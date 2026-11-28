@@ -109,6 +109,10 @@ type
     destructor Destroy; override;
     { Computes the styles that are dirty. }
     procedure UpdateStyles;
+    { Whether UpdateStyles has work to do: the sheets are dirty, or the
+      document is marked (an appended rule marks only the document, its
+      targets are found when styles update) or something below it. }
+    function StylesDirty: Boolean;
     { The media environment changed (viewport size, scale, color scheme). }
     procedure SetEnvironment(const Environment: TCssMediaEnvironment);
     { Sets an element's dynamic states (hover, focus ...): the web view. }
@@ -774,6 +778,16 @@ begin
   FEngine.ResetAncestors;
   StyleChildren(FDocument, nil, False);
   Data^.Flags := Data^.Flags - [ndStyleDirty, ndDescendantStyleDirty];
+end;
+
+function TDocumentStyler.StylesDirty: Boolean;
+var
+  Data: PNodeData;
+begin
+  if FSheetsDirty or not FNewRuleTargets.Empty then
+    Exit(True);
+  Data := ExistingNodeData(FDocument);
+  Result := (Data <> nil) and ([ndStyleDirty, ndDescendantStyleDirty] * Data^.Flags <> []);
 end;
 
 procedure TDocumentStyler.MarkSiblingsDirty(Parent: TNode);
