@@ -24,7 +24,7 @@
   dir=ltr and dir=rtl give theirs; dir=auto (and a bdi element without a
   valid dir) takes the direction of the first strong character of its
   text: a text control's value, a slot's assigned nodes in a shadow
-  tree, else the element's descendant text, skipping bdi, script,
+  tree (when it has some), else the element's descendant text, skipping bdi, script,
   style and textarea elements and elements with a dir of their own. With
   no strong character it is ltr. An element without a valid dir takes
   its parent's, a shadow tree's top elements their host's.
@@ -217,21 +217,26 @@ begin
       Result := sdLeftToRight;
     Exit;
   end;
+  { A slot with assigned nodes reads them (an assigned element that hides
+    its text from auto-directional ancestors counts for nothing), one
+    without its own children, the default content. }
   if Element.IsSlot and IsInShadowTree(Element) then
   begin
     Nodes := Element.AssignedNodes;
-    for Index := 0 to High(Nodes) do
+    if Length(Nodes) > 0 then
     begin
-      if Nodes[Index].IsText then
-        Result := FirstStrongDirection(TText(Nodes[Index]).Data)
-      else if Nodes[Index].IsElement then
-        Result := ContainedTextDirection(TElement(Nodes[Index]))
-      else
+      for Index := 0 to High(Nodes) do
+      begin
         Result := sdNone;
-      if Result <> sdNone then
-        Exit;
+        if Nodes[Index].IsText then
+          Result := FirstStrongDirection(TText(Nodes[Index]).Data)
+        else if Nodes[Index].IsElement and not HidesTextFromAutoDirection(TElement(Nodes[Index])) then
+          Result := ContainedTextDirection(TElement(Nodes[Index]));
+        if Result <> sdNone then
+          Exit;
+      end;
+      Exit(sdNone);
     end;
-    Exit(sdNone);
   end;
   Result := ContainedTextDirection(Element);
 end;
