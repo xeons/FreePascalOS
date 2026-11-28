@@ -232,6 +232,11 @@ type
       negative when nothing reaches out); kept from layout to layout and
       found again only below boxes that were laid out. }
     DescendantRight, DescendantBottom: Single;
+    { The furthest right and bottom edges of its in-flow content (its
+      children's margin boxes and its line fragments), relative to its
+      border box: what its end padding is added to in its scrolling
+      area. Kept and found again like DescendantRight. }
+    ContentRight, ContentBottom: Single;
     { Inline content (bfChildrenInline). }
     Inline: TInlineContent;
     { Scrolling (bfScrollContainer): the size of the scrollable
@@ -402,6 +407,8 @@ begin
   LastAvailableWidth := -1;
   DescendantRight := NoDescendantExtent;
   DescendantBottom := NoDescendantExtent;
+  ContentRight := NoDescendantExtent;
+  ContentBottom := NoDescendantExtent;
   MinContentWidth := -1;
   MaxContentWidth := -1;
   Inc(LiveBoxCount);
