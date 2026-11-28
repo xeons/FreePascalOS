@@ -29,29 +29,34 @@
   descendants' border boxes and line fragments, and its in-flow content
   (its children's margin boxes and its line fragments) with its end
   padding added, so that the content can be scrolled to that padding
-  (CSS Overflow 3, section 2.2, as browsers make it: a descendant
-  further down is not given the padding); the viewport's makes the
-  document's size. Each box keeps the right and bottom edges its
-  descendants reach (DescendantRight, DescendantBottom) and those of its
-  in-flow content (ContentRight, ContentBottom), relative to its border
-  box, so after a layout only the boxes that were laid out
-  (bfOverflowDirty) and their ancestors (bfChildOverflowDirty) find
-  theirs again, from their children's - as Gecko stores overflow areas
-  on each frame and updates them bottom-up for the frames reflowed.
+  (CSS Overflow 3, section 2.2; a descendant further down is not given
+  the padding, as in browsers); the viewport's makes the document's
+  size. Each box keeps the right and bottom edges its descendants reach
+  (DescendantRight, DescendantBottom) and those of its in-flow content
+  (ContentRight, ContentBottom), relative to its border box, so after a
+  layout only the boxes that were laid out (bfOverflowDirty) and their
+  ancestors (bfChildOverflowDirty) find theirs again, from their
+  children's - as Gecko stores overflow areas on each frame and updates
+  them bottom-up for the frames reflowed.
 
-  What a child adds: its border box (moved by position: relative; not a
-  text box's or line break's, their fragments count instead; nothing
-  for an empty box, one without width and height) and, unless it clips
-  its overflow, its descendants' extent. Its margin box (the right
-  margin as its style sets it) adds to the in-flow content unless it is
-  absolutely positioned; its bottom margin
-  only when the box keeps it inside (a margin collapsing through the
-  box's bottom is not its content). Fixed boxes add nothing (they
-  scroll with the viewport, not in it). An inline box's descendants are
-  placed relative to its containing block, so it passes their extent up
-  unmoved. Inline boxes and table row groups, rows and column groups
-  are placed by their parent's layout without one of their own, so they
-  are looked at again whenever their parent is.
+  What a child adds: its border box (moved by position: relative and
+  translation; not a text box's or line break's, their fragments count
+  instead; nothing for an empty box, one without width and height) and,
+  unless it clips its overflow, its descendants' extent. Its margin box,
+  moved the same, adds to the in-flow content unless it is absolutely
+  positioned or empty, with the right margin its style sets. A margin
+  reserves room to scroll to only in a scroll container (CSS Overflow 4:
+  a flex item's end margin); elsewhere a negative one still draws the
+  content in. In a block container that scrolls the children's bottom
+  margins are collapsed as its layout collapsed them (a self-collapsing
+  last child's with the one before); another box takes a child's bottom
+  margin only where it cannot collapse through its own bottom. Fixed
+  boxes add nothing (they scroll with the viewport, not in it). An
+  inline box's descendants are placed relative to its containing block,
+  so it passes their extent up unmoved. Inline boxes and table row
+  groups, rows and column groups are placed by their parent's layout
+  without one of their own, so they are looked at again whenever their
+  parent is.
 }
 unit Web.Layout.Overflow;
 
@@ -136,15 +141,25 @@ end;
 procedure UpdateBox(Box: TLayoutBox);
 var
   Child: TLayoutBox;
-  Right, Bottom, ContentRight, ContentBottom, ChildX, ChildY, MarginBottom: Single;
+  Right, Bottom, ContentRight, ContentBottom, ChildX, ChildY, MarginRight, MarginBottom: Single;
+  ChainEnd, ChainPositive, ChainNegative: Single;
   Index: Integer;
   Fragment: PLineFragment;
-  KeepsMargins: Boolean;
+  Scrolls, ChainsMargins, KeepsMargins, Empty: Boolean;
 begin
   Right := NoDescendantExtent;
   Bottom := NoDescendantExtent;
   ContentRight := NoDescendantExtent;
   ContentBottom := NoDescendantExtent;
+  Scrolls := bfScrollContainer in Box.Flags;
+  { A scrolling block container's block children: their bottom margins
+    collapse along the chain of them, ending at the last one's border
+    box (ChainEnd) with the margins collapsed since (ChainPositive and
+    ChainNegative), as its layout collapsed them. }
+  ChainsMargins := Scrolls and (Box.Kind in [bkBlock, bkTableCell]) and not (bfChildrenInline in Box.Flags);
+  ChainEnd := Box.ContentTop;
+  ChainPositive := 0;
+  ChainNegative := 0;
   KeepsMargins := KeepsBottomMargins(Box);
   Child := Box.FirstChild;
   while Child <> nil do
@@ -160,21 +175,44 @@ begin
     begin
       ChildX := Child.X + Child.RelativeX;
       ChildY := Child.Y + Child.RelativeY;
+      Empty := (Child.Width <= 0) and (Child.Height <= 0);
       { A text box's or line break's fragments count instead (a line
         break box has no position of its own). }
-      if not (Child.Kind in [bkText, bkLineBreak]) then
+      if not (Child.Kind in [bkText, bkLineBreak]) and not Child.IsAbsolutelyPositioned then
       begin
-        if (Child.Width > 0) or (Child.Height > 0) then
-          Reach(Right, Bottom, ChildX + Child.Width, ChildY + Child.Height);
-        if not Child.IsAbsolutelyPositioned then
+        MarginRight := SetAsideRightMargin(Box, Child);
+        if ChainsMargins and not Child.IsFloating then
+        begin
+          if Child.CollapsesThrough then
+          begin
+            ChainPositive := Max(ChainPositive, Child.BottomPositive);
+            ChainNegative := Min(ChainNegative, Child.BottomNegative);
+          end
+          else
+          begin
+            ChainEnd := ChildY + Child.Height;
+            ChainPositive := Child.BottomPositive;
+            ChainNegative := Child.BottomNegative;
+          end;
+          if not Empty then
+            Reach(ContentRight, ContentBottom, ChildX + Child.Width + MarginRight,
+              ChainEnd + ChainPositive + ChainNegative);
+        end
+        else if not Empty then
         begin
           MarginBottom := 0;
           if KeepsMargins then
             MarginBottom := Child.Margin[sideBottom];
-          Reach(ContentRight, ContentBottom, Child.X + Child.Width + SetAsideRightMargin(Box, Child),
-            Child.Y + Child.Height + MarginBottom);
+          if not Scrolls then
+          begin
+            MarginRight := Min(0, MarginRight);
+            MarginBottom := Min(0, MarginBottom);
+          end;
+          Reach(ContentRight, ContentBottom, ChildX + Child.Width + MarginRight, ChildY + Child.Height + MarginBottom);
         end;
       end;
+      if not (Child.Kind in [bkText, bkLineBreak]) and not Empty then
+        Reach(Right, Bottom, ChildX + Child.Width, ChildY + Child.Height);
       if not (bfClipsOverflow in Child.Flags) then
         Reach(Right, Bottom, ChildX + Child.DescendantRight, ChildY + Child.DescendantBottom);
     end;
