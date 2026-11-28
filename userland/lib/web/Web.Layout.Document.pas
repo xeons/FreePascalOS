@@ -653,10 +653,8 @@ var
   Data: PNodeData;
 begin
   Data := ExistingNodeData(FDocument);
-  Result := FFullRebuild or FBoxesChanged or FLayoutDirty or (FRoot = nil) or FStyler.SheetsDirty or
-    { The document's own style mark: a rule appended from script marks
-      only the document (its targets are found when styles update). }
-    ((Data <> nil) and ([ndStyleDirty, ndDescendantStyleDirty, ndDescendantBoxesDirty] * Data^.Flags <> []));
+  Result := FFullRebuild or FBoxesChanged or FLayoutDirty or (FRoot = nil) or FStyler.StylesDirty or
+    ((Data <> nil) and (ndDescendantBoxesDirty in Data^.Flags));
   if (FRoot <> nil) and ([bfNeedsLayout, bfChildNeedsLayout] * FRoot.Flags <> []) then
     Result := True;
   if not Result and (FResources.FrameCount > 0) then
@@ -666,11 +664,8 @@ begin
 end;
 
 procedure TDocumentLayout.UpdateStyles;
-var
-  Data: PNodeData;
 begin
-  Data := ExistingNodeData(FDocument);
-  if not FStyler.SheetsDirty and ((Data = nil) or not (ndDescendantStyleDirty in Data^.Flags)) then
+  if not FStyler.StylesDirty then
     Exit;
   EnterPhase(PhaseStyle);
   try

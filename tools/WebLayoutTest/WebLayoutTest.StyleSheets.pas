@@ -18,7 +18,9 @@
 
 {
   CSSOM changes restyle: a rule appended to the last sheet (indexed at
-  once, as insertRule at the end does), a rule deleted (indexed again),
+  once, as insertRule at the end does; also when only the styles are
+  brought up to date, as getComputedStyle does), a rule deleted (indexed
+  again),
   a rule's declarations changed in place, and an adopted constructed
   sheet, each painted.
 }
@@ -35,7 +37,7 @@ implementation
 
 uses
   SysUtils, TestChecks, Drawing.Colors, Drawing.Surfaces, Drawing.Rectangles, Web.Dom, Web.Layout.Document,
-  Web.Paint.Painter, Css.Stylesheets, Css.Parser, Css.Declarations, Css.Tokens, Css.Tokenizer,
+  Web.Paint.Painter, Css.Stylesheets, Css.Parser, Css.Selectors, Css.ComputedStyle, Css.PropertyIds, Css.Declarations, Css.Tokens, Css.Tokenizer,
   Web.Style.DocumentSheets, WebLayoutTest.Pages;
 
 const
@@ -63,8 +65,9 @@ var
   Surface: TSurface;
   Sheets: TDocumentSheets;
   Sheet, Made: TCssStyleSheet;
-  Rule: TCssRule;
+  Rule, ColorRule: TCssRule;
   Adopted: TCssStyleSheetList;
+  Style: TCssComputedStyle;
 
   procedure Repaint;
   begin
@@ -89,6 +92,17 @@ begin
     Check(Layout.NeedsUpdate, 'cssom: an appended rule makes style due');
     Repaint;
     Check(PixelIs(Surface, RgbColor(0, 0, 255)), 'cssom: an appended rule restyles');
+    { getComputedStyle brings only the styles up to date. }
+    ColorRule := ParseSingleRule('div { color: #00ff00 }', coAuthor);
+    Sheet.InsertRuleAt(ColorRule, Length(Sheet.Rules));
+    Sheets.RuleAppended(Sheet, ColorRule);
+    Layout.UpdateStyles;
+    Style := Layout.Styler.StyleForScript(Document.Body.FirstElementChild, peNone);
+    Check((Style <> nil) and (Style.SerializeProperty(cpColor) = 'rgb(0, 255, 0)'),
+      'cssom: an appended rule applies when only the styles are brought up to date');
+    Style.Release;
+    Sheets.RetireRule(Sheet.ExtractRuleAt(2));
+    Sheets.ContentsChanged(Sheet);
     { In place, as CSSStyleRule.style does. }
     TCssStyleRule(Rule).Declarations.Clear;
     TCssStyleRule(Rule).Declarations.AddParsed('background',

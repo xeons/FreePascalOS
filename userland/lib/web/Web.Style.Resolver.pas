@@ -104,11 +104,16 @@ type
     procedure ShadowSheetsChanged(Node: TNode);
     function UpdateShadowScope(Host: TElement): Boolean;
     procedure MarkAssignedNodesDirty(Slot: TElement);
+    procedure MarkAutoDirectionDirty(Node: TNode);
   public
     constructor Create(Document: TDocument; Resources: TDocumentResources);
     destructor Destroy; override;
     { Computes the styles that are dirty. }
     procedure UpdateStyles;
+    { Whether UpdateStyles has work to do: the sheets are dirty, or the
+      document is marked (an appended rule marks only the document, its
+      targets are found when styles update) or something below it. }
+    function StylesDirty: Boolean;
     { The media environment changed (viewport size, scale, color scheme). }
     procedure SetEnvironment(const Environment: TCssMediaEnvironment);
     { Sets an element's dynamic states (hover, focus ...): the web view. }
@@ -166,8 +171,8 @@ implementation
 
 uses
   Css.PropertyIds, Css.StateInvalidation, Css.NameInvalidation, Css.StyleStructs, Css.ComputedValues, Css.Keywords,
-  Css.Parser, Web.Style.Hints, Web.Style.UserAgent, Web.Style.AttributeChanges, Web.Fetch.Requests,
-  Web.Fetch.CspChecks;
+  Css.Parser, Web.Style.Hints, Web.Style.UserAgent, Web.Style.AttributeChanges, Web.Dom.Directionality,
+  Web.Fetch.Requests, Web.Fetch.CspChecks;
 
 type
   { A shadow tree's style scope with the sheets version it collected. }
@@ -776,6 +781,16 @@ begin
   Data^.Flags := Data^.Flags - [ndStyleDirty, ndDescendantStyleDirty];
 end;
 
+function TDocumentStyler.StylesDirty: Boolean;
+var
+  Data: PNodeData;
+begin
+  if FSheetsDirty or not FNewRuleTargets.Empty then
+    Exit(True);
+  Data := ExistingNodeData(FDocument);
+  Result := (Data <> nil) and ([ndStyleDirty, ndDescendantStyleDirty] * Data^.Flags <> []);
+end;
+
 procedure TDocumentStyler.MarkSiblingsDirty(Parent: TNode);
 var
   Child: TNode;
@@ -851,6 +866,7 @@ begin
     end;
   CheckSheetOwner(Target);
   MarkSiblingsDirty(Target);
+  MarkAutoDirectionDirty(Target);
   if Assigned(FOnChildrenChanged) then
     FOnChildrenChanged(Target);
 end;
@@ -932,6 +948,10 @@ begin
       Exclude(Data^.Flags, ndClassesKnown);
     Include(Data^.Flags, ndHintsDirty);
     MarkAttributeChangeDirty(Element, LocalName, NamespaceId, OldValue);
+    { An element with a dir of its own hides its text from an
+      auto-directional ancestor. }
+    if (LocalName = AtomDir) and (NamespaceId = NamespaceNone) then
+      MarkAutoDirectionDirty(Element.ParentNode);
     if IsStyleSheetOwner(Element) then
     begin
       FSheetsDirty := True;
@@ -977,6 +997,40 @@ begin
       MarkSubtreeStyleDirty(Nodes[Index]);
 end;
 
+{ The direction of an auto-directional element (dir=auto, bdi) comes
+  from its text, and :dir() of everything in it with it: a change of
+  Node's text or children styles again the auto-directional elements
+  whose text Node is part of, up to the first element that hides its
+  text from those above (Web.Dom.Directionality), and an auto-directional
+  slot Node is assigned to. Nothing when no selector asked for a
+  direction yet. }
+procedure TDocumentStyler.MarkAutoDirectionDirty(Node: TNode);
+var
+  Slot: TElement;
+begin
+  if not FAdapter.DirectionalityAsked then
+    Exit;
+  while Node <> nil do
+  begin
+    if FDocument.HasShadowRoots then
+    begin
+      Slot := Node.AssignedSlot;
+      if (Slot <> nil) and IsAutoDirectional(Slot) then
+        MarkSubtreeStyleDirty(Slot);
+    end;
+    if Node.IsElement then
+    begin
+      if IsAutoDirectional(TElement(Node)) then
+        MarkSubtreeStyleDirty(Node);
+      if HidesTextFromAutoDirection(TElement(Node)) then
+        Exit;
+    end
+    else if not Node.IsText then
+      Exit;
+    Node := Node.ParentNode;
+  end;
+end;
+
 procedure TDocumentStyler.SlotAssignmentChanged(Slot: TElement);
 begin
   if not Slot.IsConnected then
@@ -999,6 +1053,7 @@ begin
     Exit;
   if Node.ParentNode <> nil then
     CheckSheetOwner(Node.ParentNode);
+  MarkAutoDirectionDirty(Node);
   if Assigned(FOnTextChanged) then
     FOnTextChanged(Node);
 end;
