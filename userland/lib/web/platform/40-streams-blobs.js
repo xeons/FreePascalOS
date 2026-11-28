@@ -515,15 +515,19 @@
         return "data:" + (type || "application/octet-stream") + ";base64," + btoa(binary);
       });
     }
+    // File API 7.3.2: the read in progress ends (its tasks do nothing
+    // more); loadend only when no handler of abort started a new read.
     abort() {
       const state = readerStates.get(this);
-      if (state.readyState === 1) {
-        state.readyState = 2;
+      if (state.readyState !== 1) {
         state.result = null;
-        state.aborted = true;
-        fireProgress(this, "abort");
-        fireProgress(this, "loadend");
+        return;
       }
+      state.readyState = 2;
+      state.result = null;
+      state.read = null;
+      fireProgress(this, "abort");
+      if (state.readyState !== 1) fireProgress(this, "loadend");
     }
   }
   FileReader.EMPTY = 0;
@@ -539,6 +543,11 @@
   }
   internal.fireProgress = fireProgress;
 
+  // File API 7.3.1, read operation: loadstart in one task, the bytes
+  // read (progress, load, loadend) in the next. Each read is an object
+  // of its own, state.read while it is current: abort() and a read
+  // started by a handler of this one (after abort, or from load) end it,
+  // and its tasks then stop.
   function readBlob(reader, object, convert) {
     const state = readerStates.get(reader);
     if (!(object instanceof Blob)) throw new TypeError("parameter 1 is not of type 'Blob'.");
@@ -546,17 +555,24 @@
       "InvalidStateError");
     state.readyState = 1;
     state.result = null;
-    state.aborted = false;
+    state.error = null;
+    const read = {};
+    state.read = read;
     const bytes = blob(object).bytes;
     const type = blob(object).type;
     internal.queueTask(function () {
-      if (state.aborted) return;
+      if (state.read !== read) return;
       fireProgress(reader, "loadstart", 0, bytes.length);
-      state.readyState = 2;
-      state.result = convert(bytes, type);
-      fireProgress(reader, "progress", bytes.length, bytes.length);
-      fireProgress(reader, "load", bytes.length, bytes.length);
-      fireProgress(reader, "loadend", bytes.length, bytes.length);
+      internal.queueTask(function () {
+        if (state.read !== read) return;
+        fireProgress(reader, "progress", bytes.length, bytes.length);
+        if (state.read !== read) return;
+        state.readyState = 2;
+        state.read = null;
+        state.result = convert(bytes, type);
+        fireProgress(reader, "load", bytes.length, bytes.length);
+        if (state.readyState !== 1) fireProgress(reader, "loadend", bytes.length, bytes.length);
+      });
     });
   }
 

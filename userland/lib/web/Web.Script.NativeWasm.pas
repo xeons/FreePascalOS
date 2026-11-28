@@ -173,7 +173,7 @@ var
   Scope, Factory, WindowInternal: TJsValue;
   Engine: TJsEngine;
   Natives, Internal: TJsObject;
-  Index: Integer;
+  Index, Mark: Integer;
 begin
   Result := JsUndefined;
   Scope := Arg(Args, ArgCount, 0);
@@ -184,21 +184,29 @@ begin
   if Engine = nil then
     Exit;
   Natives := Engine.NewObject;
-  DefineWasmNativesIn(Engine, Context, Natives);
-  { The window's helpers (tasks, the Response internals) through the
-    prototype; clone hooks of its own, which nothing calls: structured
-    clone is the window's. }
-  WindowInternal := Context.Singleton(SingletonPlatformInternal);
-  Internal := Engine.NewObject;
-  if JsIsObject(WindowInternal) then
-    Internal.Proto := JsAsObject(WindowInternal);
-  Engine.SetProperty(JsObjectValue(Internal), 'cloneHooks', Engine.NewArray([]));
-  for Index := 0 to PlatformScriptCount - 1 do
-    if Pos('-webassembly', PlatformScriptNames[Index]) > 0 then
-    begin
-      Factory := Engine.EvaluateBuiltin(PlatformScriptSource(Index), 'platform/' + PlatformScriptNames[Index]);
-      Engine.Call(Factory, JsUndefined, [JsObjectValue(Natives), Scope, JsObjectValue(Internal)]);
-    end;
+  { Natives and Internal are held only here while the scripts run (and
+    collect): rooted until then. }
+  Mark := Engine.Runtime.PushRoot(JsObjectValue(Natives));
+  try
+    DefineWasmNativesIn(Engine, Context, Natives);
+    { The window's helpers (tasks, the Response internals) through the
+      prototype; clone hooks of its own, which nothing calls: structured
+      clone is the window's. }
+    WindowInternal := Context.Singleton(SingletonPlatformInternal);
+    Internal := Engine.NewObject;
+    Engine.Runtime.PushRoot(JsObjectValue(Internal));
+    if JsIsObject(WindowInternal) then
+      Internal.Proto := JsAsObject(WindowInternal);
+    Engine.SetProperty(JsObjectValue(Internal), 'cloneHooks', Engine.NewArray([]));
+    for Index := 0 to PlatformScriptCount - 1 do
+      if Pos('-webassembly', PlatformScriptNames[Index]) > 0 then
+      begin
+        Factory := Engine.EvaluateBuiltin(PlatformScriptSource(Index), 'platform/' + PlatformScriptNames[Index]);
+        Engine.Call(Factory, JsUndefined, [JsObjectValue(Natives), Scope, JsObjectValue(Internal)]);
+      end;
+  finally
+    Engine.Runtime.PopRoots(Mark);
+  end;
   Result := JsObjectValue(Natives);
 end;
 

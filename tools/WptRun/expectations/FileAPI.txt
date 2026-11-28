@@ -329,17 +329,6 @@
   Blob Determing Encoding with UTF-16BE BOM
   Blob Determing Encoding with UTF-16LE BOM
   Blob Determing Encoding with type attribute
-/FileAPI/reading-data-section/FileReader-multiple-reads.any.html
-  !harness ERROR
-  A new read in a load handler suppresses the old read loadend
-  A new read in an abort handler before loadstart suppresses the old read
-  A new read in an abort handler suppresses the old read loadend
-/FileAPI/reading-data-section/FileReader-multiple-reads.any.worker.html
-  !harness TIMEOUT
-  A new read in a load handler suppresses the old read loadend
-  A new read in an abort handler before loadstart suppresses the old read
-  A new read in an abort handler suppresses the old read loadend
-  test abort and restart in onloadstart event for readAsText
 /FileAPI/reading-data-section/filereader_abort.any.html
   !passing
 /FileAPI/reading-data-section/filereader_abort.any.worker.html
@@ -375,16 +364,16 @@
 /FileAPI/reading-data-section/filereader_readystate.any.worker.html
   !passing
 /FileAPI/reading-data-section/filereader_result.any.html
-  !passing
-  readAsArrayBuffer
-  readAsBinaryString
-  readAsDataURL
-  readAsText
+  result is null during "progress" event for readAsArrayBuffer
+  result is null during "progress" event for readAsBinaryString
+  result is null during "progress" event for readAsDataURL
+  result is null during "progress" event for readAsText
 /FileAPI/reading-data-section/filereader_result.any.worker.html
-  !passing
-  readAsBinaryString
-  readAsDataURL
-  readAsText
+  readAsArrayBuffer
+  result is null during "progress" event for readAsArrayBuffer
+  result is null during "progress" event for readAsBinaryString
+  result is null during "progress" event for readAsDataURL
+  result is null during "progress" event for readAsText
 /FileAPI/url/cross-global-revoke.sub.html
   It is possible to revoke same-origin blob URLs from different frames.
 /FileAPI/url/multi-global-origin-serialization.sub.html
