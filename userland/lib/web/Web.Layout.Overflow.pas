@@ -58,6 +58,12 @@ uses
   up to date, and the scroll sizes of the scroll containers below Root
   (the viewport's own is its owner's to set from Root's extent). }
 procedure UpdateScrollableOverflow(Root: TLayoutBox);
+{ The size of a box's scrolling area (CSSOM View's scrollWidth and
+  scrollHeight): its scrollable overflow from its padding box's origin,
+  at least the padding box. A scroll container keeps it in its
+  ScrollWidth and ScrollHeight; another box's is found from its
+  descendant extent when asked. }
+procedure ScrollingAreaSize(Box: TLayoutBox; out Width, Height: Single);
 
 implementation
 
@@ -81,18 +87,19 @@ begin
   Result := ([bfOverflowDirty, bfChildOverflowDirty] * Child.Flags <> []) or (Child.Kind in PlacedWithParentKinds);
 end;
 
-{ A scroll container's scrollable overflow from its padding box's
-  origin, at least the padding box. }
-procedure SetScrollSize(Box: TLayoutBox);
+procedure ScrollingAreaSize(Box: TLayoutBox; out Width, Height: Single);
 var
   InnerRight, InnerBottom: Single;
 begin
   InnerRight := Max(0, Box.DescendantRight - Box.Border[sideLeft]);
   InnerBottom := Max(0, Box.DescendantBottom - Box.Border[sideTop]);
-  Box.ScrollWidth := Max(InnerRight + Box.Padding[sideRight], Box.Width - Box.Border[sideLeft] -
-    Box.Border[sideRight]);
-  Box.ScrollHeight := Max(InnerBottom + Box.Padding[sideBottom], Box.Height - Box.Border[sideTop] -
-    Box.Border[sideBottom]);
+  Width := Max(InnerRight + Box.Padding[sideRight], Box.Width - Box.Border[sideLeft] - Box.Border[sideRight]);
+  Height := Max(InnerBottom + Box.Padding[sideBottom], Box.Height - Box.Border[sideTop] - Box.Border[sideBottom]);
+end;
+
+procedure SetScrollSize(Box: TLayoutBox);
+begin
+  ScrollingAreaSize(Box, Box.ScrollWidth, Box.ScrollHeight);
 end;
 
 procedure UpdateBox(Box: TLayoutBox);
