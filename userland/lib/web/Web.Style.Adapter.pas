@@ -42,6 +42,7 @@ type
     FDocument: TDocument;
     { The classes of the detached element asked about last. }
     FDetachedClasses: TCssAtomArray;
+    FDirectionalityAsked: Boolean;
   public
     constructor Create(Document: TDocument);
     function LocalName(Element: TCssElement): TCssAtom; override;
@@ -77,6 +78,9 @@ type
     function HasPart(Element: TCssElement; const Name: string): Boolean; override;
     function HasCustomState(Element: TCssElement; const Name: string): Boolean; override;
     property Document: TDocument read FDocument;
+    { Some selector asked for an element's directionality (:dir()): text
+      changes may then change styles (Web.Dom.Directionality). }
+    property DirectionalityAsked: Boolean read FDirectionalityAsked;
   end;
 
 { The element's id as a libcss atom (kept in its node data). }
@@ -86,10 +90,10 @@ implementation
 
 uses
   Web.Style.Atoms, Web.Style.NodeData,
-  Web.Dom.FormControls;
+  Web.Dom.FormControls, Web.Dom.Directionality;
 
 var
-  AtomLangAttribute, AtomDirAttribute, AtomOpenAttribute: TAtom;
+  AtomLangAttribute, AtomOpenAttribute: TAtom;
 
 function ElementIdAtom(Element: TElement): TCssAtom;
 var
@@ -428,21 +432,12 @@ begin
 end;
 
 function TDomElementAdapter.Direction(Element: TCssElement): TCssDirection;
-var
-  Node: TElement;
-  Value: string;
 begin
-  Node := TElement(Element);
-  while Node <> nil do
-  begin
-    Value := AsciiLowerCase(Node.AttributeValueOf(AtomDirAttribute));
-    if Value = 'rtl' then
-      Exit(dirRightToLeft);
-    if Value = 'ltr' then
-      Exit(dirLeftToRight);
-    Node := Node.ParentElement;
-  end;
-  Result := dirLeftToRight;
+  FDirectionalityAsked := True;
+  if ElementDirectionality(TElement(Element)) = tdRightToLeft then
+    Result := dirRightToLeft
+  else
+    Result := dirLeftToRight;
 end;
 
 function TDomElementAdapter.QuirksMode: TCssQuirksMode;
@@ -479,6 +474,5 @@ end;
 
 initialization
   AtomLangAttribute := Atomize('lang');
-  AtomDirAttribute := Atomize('dir');
   AtomOpenAttribute := Atomize('open');
 end.

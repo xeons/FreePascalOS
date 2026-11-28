@@ -16960,7 +16960,13 @@ removals, imports, other at-rules and subjects naming none of these
 restyle everything. An element declaring variables keeps its old custom
 property set when the new one is equal, so its children's sets and the
 substitution cache stay valid and an equal set does not restyle the
-children. A change of states
+children. :dir() matches the HTML directionality
+(`Web.Dom.Directionality`): dir=auto and bdi take the first strong
+character of their text (a text control's value, a slot's assigned
+nodes), and an element without a valid dir its parent's or, at the top
+of a shadow tree, its host's; once a selector asked for a direction, a
+text or child change restyles the auto-directional elements whose text
+it is part of. A change of states
 (:hover, :focus, :active ...) restyles only what the selectors reading
 those states can reach (libcss's `Css.StateInvalidation`, built with the
 rule index: each compound with a state pseudo-class, keyed by its type,

@@ -104,6 +104,7 @@ type
     procedure ShadowSheetsChanged(Node: TNode);
     function UpdateShadowScope(Host: TElement): Boolean;
     procedure MarkAssignedNodesDirty(Slot: TElement);
+    procedure MarkAutoDirectionDirty(Node: TNode);
   public
     constructor Create(Document: TDocument; Resources: TDocumentResources);
     destructor Destroy; override;
@@ -170,8 +171,8 @@ implementation
 
 uses
   Css.PropertyIds, Css.StateInvalidation, Css.NameInvalidation, Css.StyleStructs, Css.ComputedValues, Css.Keywords,
-  Css.Parser, Web.Style.Hints, Web.Style.UserAgent, Web.Style.AttributeChanges, Web.Fetch.Requests,
-  Web.Fetch.CspChecks;
+  Css.Parser, Web.Style.Hints, Web.Style.UserAgent, Web.Style.AttributeChanges, Web.Dom.Directionality,
+  Web.Fetch.Requests, Web.Fetch.CspChecks;
 
 type
   { A shadow tree's style scope with the sheets version it collected. }
@@ -865,6 +866,7 @@ begin
     end;
   CheckSheetOwner(Target);
   MarkSiblingsDirty(Target);
+  MarkAutoDirectionDirty(Target);
   if Assigned(FOnChildrenChanged) then
     FOnChildrenChanged(Target);
 end;
@@ -946,6 +948,10 @@ begin
       Exclude(Data^.Flags, ndClassesKnown);
     Include(Data^.Flags, ndHintsDirty);
     MarkAttributeChangeDirty(Element, LocalName, NamespaceId, OldValue);
+    { An element with a dir of its own hides its text from an
+      auto-directional ancestor. }
+    if (LocalName = AtomDir) and (NamespaceId = NamespaceNone) then
+      MarkAutoDirectionDirty(Element.ParentNode);
     if IsStyleSheetOwner(Element) then
     begin
       FSheetsDirty := True;
@@ -991,6 +997,40 @@ begin
       MarkSubtreeStyleDirty(Nodes[Index]);
 end;
 
+{ The direction of an auto-directional element (dir=auto, bdi) comes
+  from its text, and :dir() of everything in it with it: a change of
+  Node's text or children styles again the auto-directional elements
+  whose text Node is part of, up to the first element that hides its
+  text from those above (Web.Dom.Directionality), and an auto-directional
+  slot Node is assigned to. Nothing when no selector asked for a
+  direction yet. }
+procedure TDocumentStyler.MarkAutoDirectionDirty(Node: TNode);
+var
+  Slot: TElement;
+begin
+  if not FAdapter.DirectionalityAsked then
+    Exit;
+  while Node <> nil do
+  begin
+    if FDocument.HasShadowRoots then
+    begin
+      Slot := Node.AssignedSlot;
+      if (Slot <> nil) and IsAutoDirectional(Slot) then
+        MarkSubtreeStyleDirty(Slot);
+    end;
+    if Node.IsElement then
+    begin
+      if IsAutoDirectional(TElement(Node)) then
+        MarkSubtreeStyleDirty(Node);
+      if HidesTextFromAutoDirection(TElement(Node)) then
+        Exit;
+    end
+    else if not Node.IsText then
+      Exit;
+    Node := Node.ParentNode;
+  end;
+end;
+
 procedure TDocumentStyler.SlotAssignmentChanged(Slot: TElement);
 begin
   if not Slot.IsConnected then
@@ -1013,6 +1053,7 @@ begin
     Exit;
   if Node.ParentNode <> nil then
     CheckSheetOwner(Node.ParentNode);
+  MarkAutoDirectionDirty(Node);
   if Assigned(FOnTextChanged) then
     FOnTextChanged(Node);
 end;
