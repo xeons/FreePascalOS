@@ -654,7 +654,9 @@ var
 begin
   Data := ExistingNodeData(FDocument);
   Result := FFullRebuild or FBoxesChanged or FLayoutDirty or (FRoot = nil) or FStyler.SheetsDirty or
-    ((Data <> nil) and ((ndDescendantStyleDirty in Data^.Flags) or (ndDescendantBoxesDirty in Data^.Flags)));
+    { The document's own style mark: a rule appended from script marks
+      only the document (its targets are found when styles update). }
+    ((Data <> nil) and ([ndStyleDirty, ndDescendantStyleDirty, ndDescendantBoxesDirty] * Data^.Flags <> []));
   if (FRoot <> nil) and ([bfNeedsLayout, bfChildNeedsLayout] * FRoot.Flags <> []) then
     Result := True;
   if not Result and (FResources.FrameCount > 0) then
