@@ -53,4 +53,28 @@ Activities outside the scope of this exception remain governed by the GNU Genera
 
 This exception does not exempt FreePascalOS, Covered Components, modifications to Covered Components, or derivative works of their implementations from the applicable requirements of the GNU General Public License, except as expressly provided herein.
 
-When conveying
+When conveying a Covered Component, whether separately or incorporated into an Independent Application, the distributor must comply with the applicable requirements of the GNU General Public License with respect to that Covered Component, including applicable copyright notice, licensing, and Corresponding Source obligations.
+
+The Corresponding Source required under this section does not include the source code of an Independent Application solely because that application exercises the permissions granted by this exception.
+
+Nothing in this exception permits the relicensing of a Covered Component or modifications to its implementation under proprietary terms.
+
+## 7. Third-Party Components
+
+This exception applies only to material for which the applicable copyright holders have granted these additional permissions.
+
+Third-party software, libraries, firmware, dependencies, and other incorporated material remain subject to their respective licensing terms.
+
+Nothing in this exception grants permissions concerning third-party material beyond those authorized by its respective copyright holders.
+
+## 8. Modified Versions
+
+If you modify a Covered Component, you may extend this exception to your modified version, but you are not obligated to do so.
+
+If you do not wish to extend this exception to your modified version, you may remove the exception notice in accordance with Section 7 of the GNU General Public License.
+
+## 9. Reservation of Rights
+
+Nothing in this exception restricts any rights otherwise granted under the GNU General Public License.
+
+Except for the additional permissions expressly granted herein, all applicable terms and conditions of the GNU General Public License, version 3, remain in effect.
