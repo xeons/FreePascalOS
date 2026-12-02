@@ -990,7 +990,8 @@ registered:
    and the uAPI.
 
 Kernel options, besides `gpu.disable=amdgpu` and `gpu.only=amdgpu`:
-`amdgpu.stage=N` (stop after step N, logging the state; default 8),
+`amdgpu.stage=N` (stop after step N, logging the state; default 1, the
+probe, until the stages are known to work on the cards),
 `amdgpu.display=off` (no DCN takeover: the GOP's framebuffer stays),
 `amdgpu.gfx=off` (no engines, no render node), `amdgpu.verbose` (the
 bring-up's register writes logged), `amdgpu.dumpdiscovery` (the
@@ -1052,7 +1053,8 @@ On each desktop (Navi 22 and Navi 48):
    modes, `taking over the firmware's pipe ...`). On a hang the log file
    still ends at the step that hung: power off, boot the normal choice,
    bring the log.
-5. With the display stage (`amdgpu.stage=7` or the default): the log
+5. With the display stage (the menu's "AMD graphics: every stage
+   written", `amdgpu.stage=8`): the log
    says `KMS: pipe N is CRTC M, WxH at R Hz` and `/dev/dri/cardN`;
    as root, `kmstest` lists the objects, `kmstest -s CONNECTOR:WxH`
    shows colour bars (flipped into VRAM) and the console comes back when

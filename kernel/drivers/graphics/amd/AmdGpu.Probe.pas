@@ -77,6 +77,7 @@ const
   OptionEngines = 'amdgpu.gfx';
   OptionVerbose = 'amdgpu.verbose';
   OptionDumpDiscovery = 'amdgpu.dumpdiscovery';
+  AmdDefaultStage = AmdStageProbe;
 
 { Navi 2x (Navi 21 73A0-73BF, Navi 22 73C0-73DF, Navi 23 73E0-73FF,
   Navi 24 7420-743F) and Navi 4x (Navi 44 and 48, 7550-75BF). }
@@ -97,7 +98,9 @@ procedure ReadOptions(out Options: TAmdOptions);
 var
   Stage: QWord;
 begin
-  Options.LastStage := AmdLastStage;
+  { Until the stages are known to work on the cards, a boot that does
+    not ask runs the probe only (it changes nothing). }
+  Options.LastStage := AmdDefaultStage;
   if GetKernelOptionNumber(OptionStage, Stage) and (Stage >= AmdStageProbe) and (Stage <= AmdLastStage) then
     Options.LastStage := Stage;
   Options.DisplayEnabled := not OptionIsOff(OptionDisplay);

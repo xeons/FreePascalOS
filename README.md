@@ -482,7 +482,7 @@ and reports. It boots on UEFI PCs from 2012 on.
    Raspberry Pi Imager's "use custom", Rufus in DD mode on Windows).
 3. **Boot it**: the firmware's boot menu (F12, F11, F8 or Esc at power on,
    depending on the maker) lists the stick as a UEFI USB device.
-4. **Choose** in FreePascalOS's boot menu (8 seconds, keys 1-8, Enter for
+4. **Choose** in FreePascalOS's boot menu (8 seconds, keys 1-9, Enter for
    the first):
    - *Start FreePascalOS*: the usual graphical start;
    - *Safe graphics*: no native graphics driver, only the framebuffer the
