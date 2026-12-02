@@ -111,8 +111,20 @@ type
 
 { --- Framebuffers ----------------------------------------------------------------- }
 
-{ A kernel framebuffer of Width x Height on Buffer (its lines Width * 4
-  bytes), with one reference and an id. }
+{ The bytes of a line of Width pixels, as the driver wants lines aligned
+  (its DumbPitchAlignment). }
+function OutputPitch(Device: PGraphicsDevice; Width: LongWord): QWord;
+var
+  Alignment: QWord;
+begin
+  Result := QWord(Width) * BytesPerPixel;
+  Alignment := Device^.Kms.DumbPitchAlignment;
+  if Alignment > 1 then
+    Result := (Result + Alignment - 1) div Alignment * Alignment;
+end;
+
+{ A kernel framebuffer of Width x Height on Buffer (its lines as
+  OutputPitch says), with one reference and an id. }
 function MakeFramebuffer(Device: PGraphicsDevice; Buffer: PGraphicsBufferObject; Width, Height,
   PixelFormat: LongWord): PKmsFramebuffer;
 begin
@@ -124,7 +136,7 @@ begin
   Result^.PixelFormat := PixelFormat;
   ReferenceBufferObject(Buffer);
   Result^.Buffers[0] := Buffer;
-  Result^.Pitches[0] := Width * BytesPerPixel;
+  Result^.Pitches[0] := LongWord(OutputPitch(Device, Width));
   Result^.Modifier := DrmFormatModLinear;
   if RegisterKmsFramebuffer(Device, Result) <> ErrorNone then
   begin
@@ -149,6 +161,30 @@ end;
 
 procedure DescribeCursor(Output: PEmulatedOutput; Commit: PKmsCommit); forward;
 
+{ The connector's own mode of the output's size (the preferred one if
+  several are), so a driver showing what the firmware set keeps its
+  timings; made-up timings when the connector has none of that size. }
+function OutputMode(Output: PEmulatedOutput): TDrmModeModeinfo;
+var
+  Connector: PKmsConnector;
+  Index: LongInt;
+  Found: Boolean;
+begin
+  Connector := @Output^.Device^.Kms.Connectors[Output^.Connector];
+  Found := False;
+  for Index := 0 to Connector^.ModeCount - 1 do
+    if (Connector^.Modes[Index].Hdisplay = Output^.Width) and (Connector^.Modes[Index].Vdisplay = Output^.Height) and
+       (not Found or ((Connector^.Modes[Index].ModeType and DrmModeTypePreferred) <> 0)) then
+    begin
+      Result := Connector^.Modes[Index];
+      if Found then
+        Break;
+      Found := True;
+    end;
+  if not Found then
+    Result := MakeKmsMode(Output^.Width, Output^.Height, 60, True);
+end;
+
 { The output's mode, primary plane and cursor in a commit. }
 function DescribeOutput(Output: PEmulatedOutput; Commit: PKmsCommit): LongInt;
 var
@@ -160,7 +196,7 @@ var
 begin
   Device := Output^.Device;
   Crtc := @Device^.Kms.Crtcs[Output^.Crtc].Header;
-  Mode := MakeKmsMode(Output^.Width, Output^.Height, 60, True);
+  Mode := OutputMode(Output);
   Blob := CreateKmsBlob(Device, @Mode, SizeOf(Mode), nil);
   if Blob = nil then
     Exit(ErrorOutOfMemory);
@@ -259,7 +295,7 @@ var
 begin
   Output := PEmulatedOutput(Adapter^.Context);
   Device := Output^.Device;
-  Pitch := QWord(Width) * BytesPerPixel;
+  Pitch := OutputPitch(Device, Width);
   if Pitch * Height > Output^.Buffer^.Size then
     Exit(False);
   AcquireMutex(Device^.Lock);
@@ -367,7 +403,7 @@ begin
     end;
     if (Wanted.Width < Output^.Width) or (Wanted.Height < Output^.Height) then
       Continue;
-    if CreateBufferObject(Output^.Device, QWord(Wanted.Width) * Wanted.Height * BytesPerPixel,
+    if CreateBufferObject(Output^.Device, OutputPitch(Output^.Device, Wanted.Width) * Wanted.Height,
        BufferContiguous or BufferKernel, Output^.Buffer) = ErrorNone then
     begin
       MaximumWidth := Wanted.Width;
@@ -455,7 +491,7 @@ begin
   Adapter.PixelFormat := DisplayFormatBlueGreenRed;
   Adapter.Width := Output^.Width;
   Adapter.Height := Output^.Height;
-  Adapter.Pitch := QWord(Output^.Width) * BytesPerPixel;
+  Adapter.Pitch := OutputPitch(Device, Output^.Width);
   if Device^.Kms.Connectors[Connector].EdidBytes >= EdidBlockSize then
   begin
     CopyMemory(@Adapter.Edid[0], @Device^.Kms.Connectors[Connector].Edid[0], EdidBlockSize);

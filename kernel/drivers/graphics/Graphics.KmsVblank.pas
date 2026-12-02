@@ -231,7 +231,13 @@ begin
   Vblank^.Time := ClockNanoseconds;
   SendDueWaiters(Device, Crtc);
   Commit := Vblank^.PendingCommit;
-  Vblank^.PendingCommit := nil;
+  { Not on the screen yet (written just after this vblank began): it
+    stays for the next one. }
+  if (Commit <> nil) and Assigned(Device^.Operations^.CommitLatched) and
+     not Device^.Operations^.CommitLatched(Device, Crtc) then
+    Commit := nil
+  else
+    Vblank^.PendingCommit := nil;
   if Commit <> nil then
   begin
     Commit^.CrtcsPending := Commit^.CrtcsPending and not (LongWord(1) shl Crtc);

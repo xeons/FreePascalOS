@@ -60,6 +60,28 @@ function ParseEdid(Block: PByte; out Size: TEdidSize): Boolean;
   make). }
 procedure AddEdidModes(Block: PByte; var List: TDisplayModeList);
 
+type
+  { A detailed timing descriptor's timings (sync offsets from the end of
+    the active part, as the EDID gives them). }
+  TEdidDetailedTiming = record
+    ClockKilohertz: LongWord;
+    HorizontalActive: LongWord;
+    HorizontalBlank: LongWord;
+    HorizontalSyncOffset: LongWord;
+    HorizontalSyncWidth: LongWord;
+    VerticalActive: LongWord;
+    VerticalBlank: LongWord;
+    VerticalSyncOffset: LongWord;
+    VerticalSyncWidth: LongWord;
+    PositiveHorizontalSync: Boolean;
+    PositiveVerticalSync: Boolean;
+    Interlaced: Boolean;
+  end;
+
+{ Descriptor Index (0..3) of a base block, if it is a timing (a driver
+  that keeps the mode the firmware set finds its exact clock there). }
+function ReadEdidDetailedTiming(Block: PByte; Index: LongInt; out Timing: TEdidDetailedTiming): Boolean;
+
 implementation
 
 uses
@@ -186,6 +208,37 @@ begin
   AddDetailedModes(Block, List);
   AddStandardModes(Block, List);
   AddEstablishedModes(Block, List);
+end;
+
+function ReadEdidDetailedTiming(Block: PByte; Index: LongInt; out Timing: TEdidDetailedTiming): Boolean;
+const
+  DigitalSeparateSync = $18;
+var
+  Descriptor: PByte;
+begin
+  ZeroMemory(@Timing, SizeOf(Timing));
+  Result := False;
+  if (Block = nil) or (Index < 0) or (Index >= DescriptorCount) then
+    Exit;
+  Descriptor := Block + FirstDescriptor + Index * DescriptorSize;
+  if (Descriptor[0] = 0) and (Descriptor[1] = 0) then
+    Exit;
+  Timing.ClockKilohertz := (LongWord(Descriptor[0]) or (LongWord(Descriptor[1]) shl 8)) * 10;
+  Timing.HorizontalActive := Descriptor[2] or (LongWord(Descriptor[4] shr 4) shl 8);
+  Timing.HorizontalBlank := Descriptor[3] or (LongWord(Descriptor[4] and $0F) shl 8);
+  Timing.VerticalActive := Descriptor[5] or (LongWord(Descriptor[7] shr 4) shl 8);
+  Timing.VerticalBlank := Descriptor[6] or (LongWord(Descriptor[7] and $0F) shl 8);
+  Timing.HorizontalSyncOffset := Descriptor[8] or (LongWord((Descriptor[11] shr 6) and 3) shl 8);
+  Timing.HorizontalSyncWidth := Descriptor[9] or (LongWord((Descriptor[11] shr 4) and 3) shl 8);
+  Timing.VerticalSyncOffset := (Descriptor[10] shr 4) or (LongWord((Descriptor[11] shr 2) and 3) shl 4);
+  Timing.VerticalSyncWidth := (Descriptor[10] and $0F) or (LongWord(Descriptor[11] and 3) shl 4);
+  Timing.Interlaced := (Descriptor[17] and $80) <> 0;
+  if (Descriptor[17] and DigitalSeparateSync) = DigitalSeparateSync then
+  begin
+    Timing.PositiveVerticalSync := (Descriptor[17] and $04) <> 0;
+    Timing.PositiveHorizontalSync := (Descriptor[17] and $02) <> 0;
+  end;
+  Result := (Timing.HorizontalActive <> 0) and (Timing.VerticalActive <> 0);
 end;
 
 end.

@@ -349,6 +349,12 @@ type
       timer at the mode's rate). }
     EnableVblank: function(Device: PGraphicsDevice; Crtc: LongInt): Boolean;
     DisableVblank: procedure(Device: PGraphicsDevice; Crtc: LongInt);
+    { KMS: whether what the last commit wrote for a CRTC has reached the
+      screen (double-buffered registers latch at a vblank; a commit made
+      just after one shows at the next), asked at each vblank while a
+      commit waits; False keeps it waiting for the next vblank. nil: the
+      first vblank shows it. Dispatch level, VblankLock held. }
+    CommitLatched: function(Device: PGraphicsDevice; Crtc: LongInt): Boolean;
     { Power. }
     Suspend: procedure(Device: PGraphicsDevice);
     Resume: procedure(Device: PGraphicsDevice);
