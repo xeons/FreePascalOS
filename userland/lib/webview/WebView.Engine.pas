@@ -384,7 +384,13 @@ type
     function StatesOf(Element: TElement): TCssElementStates;
     procedure SetStatus(const Value: string);
     function ResolveLink(Link: TElement): string;
+    { A link activated from the keyboard: its click, then the link. }
     procedure ActivateLink(Link: TElement; Disposition: TLinkDisposition);
+    { Fires the click (auxclick for the middle button) at ClickTarget, the
+      element under the pointer, and follows the link unless a handler
+      cancelled it. }
+    procedure ActivateClickedLink(Link: TElement; Disposition: TLinkDisposition; ClickTarget: TElement;
+      Button: LongWord);
     function DispositionFor(Button, Modifiers: LongWord; Link: TElement): TLinkDisposition;
     procedure SetFocusedElement(Element: TElement; ShowFocus: Boolean);
     { Script scrolled the viewport or a scroll container. }

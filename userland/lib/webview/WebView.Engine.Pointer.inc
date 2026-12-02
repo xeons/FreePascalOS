@@ -342,7 +342,15 @@ begin
   end;
 end;
 
+function DomButtonOf(Button: LongWord): SmallInt; forward;
+
 procedure TWebEngineView.ActivateLink(Link: TElement; Disposition: TLinkDisposition);
+begin
+  ActivateClickedLink(Link, Disposition, Link, ButtonLeft);
+end;
+
+procedure TWebEngineView.ActivateClickedLink(Link: TElement; Disposition: TLinkDisposition; ClickTarget: TElement;
+  Button: LongWord);
 var
   UrlText: string;
   Target: TUrlRecord;
@@ -351,10 +359,21 @@ var
   ScrollX, ScrollY: Single;
   Source, Destination: TNavigable;
 begin
+  { The page sees the click first, whatever opens the link (a new tab
+    for target=_blank, a modifier, the middle button), at the element
+    clicked (an image in the link, say), and may cancel it; the link is
+    resolved after, as its handlers may change it. }
+  if Button = ButtonMiddle then
+  begin
+    if not FireMouse(ClickTarget, 'auxclick', DomButtonOf(ButtonMiddle), 1) then
+      Exit;
+  end
+  else if not FireClick(ClickTarget) then
+    Exit;
+  if not Link.IsConnected then
+    Exit;
   UrlText := ResolveLink(Link);
   if UrlText = '' then
-    Exit;
-  if (Disposition = LinkInView) and not FireClick(Link) then
     Exit;
   if not ParseUrl(UrlText, Target) or (Target.Scheme = 'javascript') then
     Exit;
@@ -480,6 +499,7 @@ begin
   begin
     FPressButton := ButtonMiddle;
     HoldElement(FPressedLink, LinkElementOf(Hit.Node));
+    HoldElement(FPressedTarget, Hit.Element);
     Exit;
   end;
   if Button <> ButtonLeft then
@@ -630,28 +650,59 @@ begin
   end;
 end;
 
+{ Where a click lands (UI Events): the nearest element holding both the
+  one pressed and the one released over, as the page may have replaced
+  the pressed element meanwhile (a thumbnail swapped for a preview on
+  hover); nil when either is missing or they are in different trees. }
+function ClickTargetOf(Pressed, Released: TElement): TElement;
+var
+  Node, Walk: TNode;
+begin
+  Result := nil;
+  if (Pressed = nil) or (Released = nil) then
+    Exit;
+  Node := Released;
+  while Node <> nil do
+  begin
+    Walk := Pressed;
+    while (Walk <> nil) and (Walk <> Node) do
+      Walk := Walk.ParentNode;
+    if Walk = Node then
+    begin
+      if Node.IsElement then
+        Result := TElement(Node);
+      Exit;
+    end;
+    Node := Node.ParentNode;
+  end;
+end;
+
 procedure TWebEngineView.ReleaseAt(constref Hit: THitTestResult; Button: LongWord);
 var
-  Link, Control, Target: TElement;
+  Control, Target, Clicked, ClickedLink: TElement;
 begin
   FireMouse(Hit.Element, 'mouseup', DomButtonOf(Button), FClickCount);
   if Button <> FPressButton then
     Exit;
   { Held here while they are acted on: the handlers of the click may make
-    the view let go of the pressed elements. }
-  Link := nil;
+    the view let go of the pressed elements, or take them out. }
   Control := nil;
   Target := nil;
-  HoldElement(Link, FPressedLink);
+  Clicked := nil;
+  ClickedLink := nil;
   HoldElement(Control, FPressedControl);
   HoldElement(Target, FPressedTarget);
+  HoldElement(Clicked, ClickTargetOf(Target, Hit.Element));
+  HoldElement(ClickedLink, LinkElementOf(Clicked));
   try
     FPressButton := 0;
+    HoldElement(FPressedLink, nil);
     if Button = ButtonMiddle then
     begin
-      if (Link <> nil) and (LinkElementOf(Hit.Node) = Link) then
-        ActivateLink(Link, DispositionFor(ButtonMiddle, HeldModifiers, Link));
-      HoldElement(FPressedLink, nil);
+      if ClickedLink <> nil then
+        ActivateClickedLink(ClickedLink, DispositionFor(ButtonMiddle, HeldModifiers, ClickedLink), Clicked,
+          ButtonMiddle);
+      HoldElement(FPressedTarget, nil);
       Exit;
     end;
     SetChain(FActiveChain, nil);
@@ -661,20 +712,20 @@ begin
     begin
       if (Control <> nil) and (FormControlOf(Hit.Node) = Control) then
         ActivateControl(Control)
-      else if (Link <> nil) and (LinkElementOf(Hit.Node) = Link) then
-        ActivateLink(Link, DispositionFor(ButtonLeft, HeldModifiers, Link))
-      else if (Hit.Element <> nil) and (Hit.Element = Target) then
+      else if ClickedLink <> nil then
+        ActivateClickedLink(ClickedLink, DispositionFor(ButtonLeft, HeldModifiers, ClickedLink), Clicked, ButtonLeft)
+      else if Clicked <> nil then
       begin
-        ClickElement(Hit.Element);
-        if (FClickCount = 2) and Hit.Element.IsConnected then
-          FireMouse(Hit.Element, 'dblclick', 0, 2);
+        ClickElement(Clicked);
+        if (FClickCount = 2) and Clicked.IsConnected then
+          FireMouse(Clicked, 'dblclick', 0, 2);
       end;
     end;
-    HoldElement(FPressedLink, nil);
     HoldElement(FPressedControl, nil);
     HoldElement(FPressedTarget, nil);
   finally
-    HoldElement(Link, nil);
+    HoldElement(ClickedLink, nil);
+    HoldElement(Clicked, nil);
     HoldElement(Control, nil);
     HoldElement(Target, nil);
   end;
