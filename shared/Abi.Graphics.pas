@@ -25,7 +25,8 @@
 {
   The graphics devices' interface (docs/Graphics.md): Linux's DRM ioctls,
   records and constants (Abi.Graphics.inc, Abi.GraphicsModes.inc), the
-  virtio GPU's own (Abi.GraphicsVirtio.inc) and this system's additions
+  virtio GPU's own (Abi.GraphicsVirtio.inc), the i915 driver's
+  (Abi.GraphicsIntel.inc) and this system's additions
   (Abi.GraphicsSystem.inc). The C headers <freepascalos/drm/*.h> are
   generated from the include files.
 
@@ -40,6 +41,7 @@ interface
 {$include Abi.Graphics.inc}
 {$include Abi.GraphicsModes.inc}
 {$include Abi.GraphicsVirtio.inc}
+{$include Abi.GraphicsIntel.inc}
 {$include Abi.GraphicsSystem.inc}
 
 implementation

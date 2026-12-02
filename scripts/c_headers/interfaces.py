@@ -311,6 +311,30 @@ Copyright 2013 Red Hat
 All Rights Reserved."""),
 )
 
+GRAPHICS_INTEL = Interface(
+    name='graphics-intel',
+    source='shared/Abi.GraphicsIntel.inc',
+    header='freepascalos/drm/i915_drm.h',
+    summary="""\
+The i915 driver's own ioctls for C (the subset of Linux's i915_drm.h that
+Mesa's iris and ANV use on Gen12), with Linux's names, numbers and
+layouts, from shared/Abi.GraphicsIntel.inc (docs/Graphics.md).""",
+    constant_prefix='',
+    type_prefix='',
+    uses=(GRAPHICS,),
+    renamed={
+        'ExecObjectSupports48bAddress': 'EXEC_OBJECT_SUPPORTS_48B_ADDRESS',
+        'I915Bit6SwizzleNone': 'I915_BIT_6_SWIZZLE_NONE',
+    },
+    members={
+        'TDrmI915GemExecbuffer2.Dr1': ('DR1', None),
+        'TDrmI915GemExecbuffer2.Dr4': ('DR4', None),
+    },
+    notice=derived_notice('include/uapi/drm/i915_drm.h', """\
+Copyright 2003 Tungsten Graphics, Inc., Cedar Park, Texas.
+All Rights Reserved."""),
+)
+
 GRAPHICS_SYSTEM = Interface(
     name='graphics-system',
     source='shared/Abi.GraphicsSystem.inc',
@@ -326,4 +350,5 @@ shared/Abi.GraphicsSystem.inc (docs/Graphics.md).""",
 )
 
 INTERFACES = {interface.name: interface
-              for interface in (SYSTEM_CALLS, EXAMPLE, GRAPHICS, GRAPHICS_MODES, GRAPHICS_VIRTIO, GRAPHICS_SYSTEM)}
+              for interface in (SYSTEM_CALLS, EXAMPLE, GRAPHICS, GRAPHICS_MODES, GRAPHICS_VIRTIO, GRAPHICS_INTEL,
+                                GRAPHICS_SYSTEM)}

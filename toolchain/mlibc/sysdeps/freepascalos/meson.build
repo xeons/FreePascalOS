@@ -151,6 +151,7 @@ if not no_headers
 		'include/freepascalos/drm/drm.h',
 		'include/freepascalos/drm/drm_mode.h',
 		'include/freepascalos/drm/virtgpu_drm.h',
+		'include/freepascalos/drm/i915_drm.h',
 		'include/freepascalos/drm/fpos_drm.h',
 		subdir: 'freepascalos/drm',
 	)

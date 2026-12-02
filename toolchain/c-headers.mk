@@ -99,9 +99,10 @@ c-abi-layout-test: $(C_ABI_HEADER)
 # machine's Linux headers (/usr/include/drm, when there) through the stand-ins
 # in toolchain/linux-drm-headers, which must print the same: Linux's names,
 # numbers and layouts.
-GRAPHICS_INTERFACES := graphics graphics-modes graphics-virtio graphics-system
-GRAPHICS_LINUX_INTERFACES := graphics graphics-modes graphics-virtio
+GRAPHICS_INTERFACES := graphics graphics-modes graphics-virtio graphics-intel graphics-system
+GRAPHICS_LINUX_INTERFACES := graphics graphics-modes graphics-virtio graphics-intel
 GRAPHICS_ABI_SOURCES := shared/Abi.Graphics.inc shared/Abi.GraphicsModes.inc shared/Abi.GraphicsVirtio.inc \
+	shared/Abi.GraphicsIntel.inc \
 	shared/Abi.GraphicsSystem.inc
 GRAPHICS_ABI_INCLUDE := $(C_HEADERS_DIRECTORY)/graphics
 GRAPHICS_ABI_STAMP := $(GRAPHICS_ABI_INCLUDE)/.generated
@@ -122,7 +123,7 @@ $(GRAPHICS_ABI_STAMP): $(C_HEADER_GENERATOR) $(GRAPHICS_ABI_SOURCES)
 
 graphics-abi-check: $(GRAPHICS_ABI_STAMP)
 	@mkdir -p $(C_HEADERS_DIRECTORY)
-	@printf '#include <freepascalos/drm/%s>\n' drm.h drm_mode.h virtgpu_drm.h fpos_drm.h \
+	@printf '#include <freepascalos/drm/%s>\n' drm.h drm_mode.h virtgpu_drm.h i915_drm.h fpos_drm.h \
 		> $(C_HEADERS_DIRECTORY)/graphics-user.c
 	$(HOST_CC) -std=c11 $(C_ABI_WARNINGS) -fsyntax-only -I$(GRAPHICS_ABI_INCLUDE) $(C_HEADERS_DIRECTORY)/graphics-user.c
 	$(HOST_CXX) -std=c++20 $(C_ABI_WARNINGS) -fsyntax-only -I$(GRAPHICS_ABI_INCLUDE) -x c++ \
