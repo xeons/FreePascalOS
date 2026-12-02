@@ -34,7 +34,11 @@
 
   The choice is made here, in the kernel, rather than by a handler in
   every program's runtime, so that it also holds for a program that is
-  stuck or that never looks at its queue.
+  stuck or that never looks at its queue. A program that took a request
+  and has not answered it within the grace period
+  (EndRequestGraceMilliseconds: it never read its queue, or its handler
+  hangs) is not asked again: the next request ends it at once, as a
+  second Ctrl-C or a second kill would be expected to.
 
   A process already being ended counts as asked but gets nothing more.
   A group or session asked from a program leaves that program out (it
@@ -75,6 +79,7 @@ implementation
 uses
   Processes.Signals,
   Abi.SystemCalls,
+  Kernel.Clock,
   Processes.NotificationQueue,
   Processes.Security,
   Processes.Termination,
@@ -118,14 +123,18 @@ begin
   if Process^.TerminationRequested then
     Exit;
   if NotificationIsSelected(Process^.Notifications, LongWord(1) shl Reason) then
-    PostNotification(Process^.Notifications, NotificationEndRequested, Reason, SenderProcessId, 0)
+  begin
+    { Queued, unless an earlier one is overdue: then it is ended. }
+    if PostEndRequest(Process^.Notifications, Reason, SenderProcessId, UptimeMilliseconds,
+      EndRequestGraceMilliseconds) then
+      Exit;
+  end
   { A C program that handles or ignores SIGTERM, SIGHUP or SIGINT gets
     the signal (Processes.Signals). }
-  else if not EndRequestTakenAsSignalLocked(Process, Reason, SenderProcessId) then
-  begin
-    Process^.Posix.EndSignal := SignalOfEndReason(Reason);
-    RequestProcessTerminationLocked(Process, EndStatusOf(Reason));
-  end;
+  else if EndRequestTakenAsSignalLocked(Process, Reason, SenderProcessId) then
+    Exit;
+  Process^.Posix.EndSignal := SignalOfEndReason(Reason);
+  RequestProcessTerminationLocked(Process, EndStatusOf(Reason));
 end;
 
 function ControlledByTerminal(Process: PProcess; Terminal: Pointer): Boolean;

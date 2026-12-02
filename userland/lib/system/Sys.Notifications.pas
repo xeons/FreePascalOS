@@ -35,7 +35,15 @@
   program's queue: the program includes NotificationsHandle in the
   handles it waits for (Sys.Objects.WaitForHandles) and reads it with
   ReceiveNotification once it is ready. A program that would rather
-  not wait for them itself can have a thread do it (Sys.EndRequests).
+  not wait for them itself can have a thread do it (Sys.Termination,
+  Sys.TerminalResizes).
+
+  Taking an end request answers it: the program heard it. One taken by
+  the system's grace period (EndRequestGraceMilliseconds) never
+  answered - the program never read its queue - makes the next request
+  end the program at once. A thread that runs handlers holds the answer
+  back (HoldAnswer) and answers once they returned (AnswerEndRequest),
+  so a handler that hangs leaves the request unanswered.
 
   What the program takes is remembered here, so taking more adds to it
   without a moment in which nothing is taken.
@@ -57,11 +65,15 @@ function LeaveNotifications(Mask: LongWord): LongWord;
 { What the program takes itself. }
 function TakenNotifications: LongWord;
 
-{ Takes the oldest waiting notification; False if none waits. }
-function ReceiveNotification(out Notification: TAbiNotification): Boolean;
+{ Takes the oldest waiting notification; False if none waits. An end
+  request taken with HoldAnswer stays unanswered until AnswerEndRequest. }
+function ReceiveNotification(out Notification: TAbiNotification; HoldAnswer: Boolean = False): Boolean;
 { Waits up to Timeout milliseconds (InfiniteWait: no limit) for a
   notification and takes it; False if none came. }
-function WaitForNotification(out Notification: TAbiNotification; Timeout: Int64): Boolean;
+function WaitForNotification(out Notification: TAbiNotification; Timeout: Int64;
+  HoldAnswer: Boolean = False): Boolean;
+{ Answers the end requests taken: the program heard them and lives on. }
+procedure AnswerEndRequest;
 
 { Asks process ProcessId (0: this one) to end for Reason (EndReason*):
   ErrorNone, ErrorNoSuchProcess or ErrorNotPermitted. }
@@ -116,17 +128,27 @@ begin
   Result := Taken;
 end;
 
-function ReceiveNotification(out Notification: TAbiNotification): Boolean;
+function ReceiveNotification(out Notification: TAbiNotification; HoldAnswer: Boolean): Boolean;
+var
+  Flags: LongWord;
 begin
-  Result := KernelReceiveNotification(Notification) = 0;
+  Flags := 0;
+  if HoldAnswer then
+    Flags := ReceiveHoldsEndRequest;
+  Result := KernelReceiveNotification(Notification, Flags) = 0;
 end;
 
-function WaitForNotification(out Notification: TAbiNotification; Timeout: Int64): Boolean;
+function WaitForNotification(out Notification: TAbiNotification; Timeout: Int64; HoldAnswer: Boolean): Boolean;
 var
   Handle: Int64;
 begin
   Handle := NotificationsHandle;
-  Result := (KernelWaitForHandles(@Handle, 1, Timeout, 0) = 0) and ReceiveNotification(Notification);
+  Result := (KernelWaitForHandles(@Handle, 1, Timeout, 0) = 0) and ReceiveNotification(Notification, HoldAnswer);
+end;
+
+procedure AnswerEndRequest;
+begin
+  KernelAnswerEndRequest;
 end;
 
 function AskProcessToEnd(ProcessId: QWord; Reason: LongWord): LongInt;

@@ -792,8 +792,9 @@ begin
     CallWatchShutdown: Result := PerformWatchShutdown;
     { Notifications (Processes.NotificationCalls). }
     CallSelectNotifications: Result := PerformSelectNotifications(Argument0);
-    CallReceiveNotification: Result := PerformReceiveNotification(Argument0);
+    CallReceiveNotification: Result := PerformReceiveNotification(Argument0, Argument1);
     CallRequestEnd: Result := PerformRequestEnd(Argument0, Argument1, Argument2);
+    CallAnswerEndRequest: Result := PerformAnswerEndRequest;
     { Watching files and folders (Processes.WatchCalls). }
     CallCreateWatch: Result := PerformCreateWatch(Argument0, Argument1);
     CallReadWatch: Result := PerformReadWatch(Int64(Argument0), Argument1, Argument2);

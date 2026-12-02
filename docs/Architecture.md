@@ -2501,8 +2501,8 @@ discipline** (`Io.LineDiscipline`), shared by the console and every
 pseudo-terminal: the input ring (filled from any level, dropping what
 does not fit, or from a thread that waits while there is no room), line
 editing with echo (Backspace takes back a whole UTF-8 character),
-character-at-a-time reading, Ctrl-D as end of file, the interrupt key
-mode (Ctrl-C and Ctrl-Z noted for the signal thread, see "Ctrl-C"), the
+character-at-a-time reading with its read limits, Ctrl-D as end of
+file, the interrupt key mode (Ctrl-C and Ctrl-Z noted for the signal thread, see "Ctrl-C"), the
 pending interrupt, the modes, the window size and the foreground group,
 readiness events for waiting (`Readable`: a read would not wait;
 `InputRoom`: typing would not wait) and the hang-up. Echo goes to the
@@ -2510,8 +2510,45 @@ terminal's output routine: the kernel log's outputs for the console
 (`Io.Console`), the master's output buffer for a pseudo-terminal.
 `Io.TerminalRequests` handles reads and the console control requests
 for any terminal device (`ControlGetConsoleMode` to
-`ControlSetConsoleSize`, and `ControlGetTerminalNumber`); every terminal
-device points at its line discipline (`TDeviceObject.Terminal`).
+`ControlSetConsoleSize`, `ControlGetTerminalNumber`, the read limits and
+`ControlFlushConsoleInput`); every terminal device points at its line
+discipline (`TDeviceObject.Terminal`).
+
+**Reading keys.** A full-screen program (an editor, a pager, a text
+user interface) reads without line editing, and needs what Unix
+terminals give it through termios:
+
+- *Enter as it is.* Without line editing Enter reads as a line feed;
+  with `ConsoleModeKeepReturn` (termios without `ICRNL`, which
+  `CFMakeRaw` clears) it reads as the carriage return (13) a terminal
+  sends, so a program can tell Enter from Ctrl-J.
+- *Read limits* (termios' `VMIN` and `VTIME`, in milliseconds):
+  `ControlSetConsoleReadLimits` with the fewest characters a read waits
+  for and a timeout. The default, 1 and none, is what reads always did:
+  wait for one character and take whatever else is there. Minimum 0 and
+  a timeout waits at most that long for the first character (a read of
+  0 bytes when nothing came); minimum 0 and no timeout never waits (a
+  poll for keys); a minimum and a timeout let the timeout run between
+  characters once the first came, which is how a program tells Escape
+  alone from the start of an escape sequence (an arrow key sends
+  `ESC [ A` in one go; a lone ESC is followed by nothing within 0.1 s).
+  The line discipline waits for the next character with a deadline
+  (`WaitForCharacterWithin`, polling the serial console as before) and
+  stops early when the program is alerted (a read that took nothing
+  then reports "interrupted", one that took some returns them).
+  Setting the mode puts the default limits back: a program that never
+  heard of them (the shell's line editor, which sets its mode before
+  every line) is never left with the limits of a program that ended
+  without restoring them, so a program sets its limits after its mode.
+- *Throwing typed input away*: `ControlFlushConsoleInput` (`TCSAFLUSH`,
+  `tcflush`).
+- *The window size* and its changes: `ControlGetConsoleSize`, and the
+  terminal-resized notification (below; `Sys.TerminalResizes`).
+
+`Sys.Console` has them as `SetConsoleReadLimits`,
+`GetConsoleReadLimits` and `FlushConsoleInput`; Pascal programs
+written for Unix use them through the `termio` unit (see "The runtime
+library").
 
 `CallCreatePseudoTerminal(TerminalAddress, Size)` takes a pair from the
 pool (`Io.PseudoTerminals`: up to 16, made as first needed, reused once
@@ -12038,14 +12075,104 @@ hang-up asks every process the terminal controls (reason hang-up), and
 a new size is told to the foreground group's processes that selected
 it. A stopped process that took a request acts on it once continued.
 
+**Answering, and the grace period.** Taking a request is not enough to
+keep the kernel out: a program could take requests and then never read
+its queue (its loop is stuck), or read them on a thread whose handler
+hangs. So an end request is *outstanding* from the moment it is queued
+until the process answers it, and one left outstanding for
+`EndRequestGraceMilliseconds` (3 seconds) or more makes the next
+request for that process end it at once with the reason's status, as
+if it had not taken it: a second Ctrl-C, a second `kill`, a second
+"End task" after a while. Reading the request with
+`CallReceiveNotification` answers it (the program's loop is alive and
+heard it), so programs with a loop of their own - windows, the shell,
+the service and session managers - answer without doing anything. A
+thread that runs handlers reads with `ReceiveHoldsEndRequest` and
+answers with `CallAnswerEndRequest` (275) once they returned, so a
+handler that hangs leaves the request unanswered. A program that
+answered and carried on gets a full grace period for the next request.
+Requests within the grace period are merged into the queued one as
+before. The notification queue keeps the state
+(`EndRequestOutstanding`, `EndRequestQueuedAt`; `PostEndRequest` refuses
+an overdue request and `Processes.EndRequests` ends the process instead),
+under the queue's spin lock. A forced end (`CallTerminateProcess`,
+`kill -9`) never looks at any of this.
+
 **In libsystem.** `Sys.Notifications`: `TakeNotifications` and
 `LeaveNotifications` (it remembers the mask, so taking more never
-leaves a moment with nothing taken), `ReceiveNotification`,
-`WaitForNotification`, `AskProcessToEnd`, `AskGroupToEnd`,
-`AskSessionToEnd`, `EndReasonName` and `EndStatusOf`.
-`Sys.EndRequests.HandleEndRequests(Handler, Mask)` is for programs with
-no wait of their own: a thread of the runtime waits for the requests
-and calls the handler for each (it usually tidies up and calls Halt).
+leaves a moment with nothing taken), `ReceiveNotification` and
+`WaitForNotification` (with `HoldAnswer`), `AnswerEndRequest`,
+`AskProcessToEnd`, `AskGroupToEnd`, `AskSessionToEnd`, `EndReasonName`
+and `EndStatusOf`.
+
+**Termination handlers** (`Sys.Termination`) are for programs with no
+wait of their own - a server blocked in `accept`, a tool computing, a
+program written for Unix or Windows that expects a signal or console
+control handler. Nothing runs code behind the program's back: a thread
+of the runtime (`Sys.NotificationThread`, named "notifications")
+waits for the program's notifications and runs the handlers there.
+
+```pascal
+uses Sys.Termination;
+
+function StopGateway(const Request: TTerminationRequest): Boolean;
+begin
+  Gateway.Stop;                 { writes out its state }
+  DeleteFile(RunFilePath);
+  Halt(0);                      { finalization runs, output is flushed }
+  Result := True;
+end;
+
+AddTerminationHandler(@StopGateway, [TerminationInterrupt, TerminationTerminate]);
+```
+
+- `AddTerminationHandler(Handler, Kinds)` (a plain function or a method)
+  and `RemoveTerminationHandler`; kinds are `TerminationInterrupt`
+  (Ctrl-C), `TerminationTerminate` (asked: `kill`, the task manager, a
+  service stop, the shutdown, logging off) and `TerminationHangUp` (the
+  terminal went away). `AddEndReasonHandler(Handler, Mask)` takes
+  NotifyEnd* bits for finer choices. The request says its kind, its
+  `EndReason*` and the sender.
+- The newest handler runs first; one returning True dealt with the
+  request (the program carries on, or it ended itself), False passes it
+  on; if none dealt with it the program ends through `Halt` with the
+  reason's status (130, 143, 129). A handler may do anything a thread
+  may: take locks, write files, wait for children.
+- The kinds that have a handler are taken (`TakeNotifications`), the
+  others are left to the kernel, so a program without handlers - or
+  with them for Ctrl-C only, asked to end - ends at once as it always
+  did. Removing the last handler of a kind leaves it to the kernel
+  again.
+- The kernel stays in charge: a forced end ends the program whatever its
+  handlers do, and a handler that has not returned within the grace
+  period does not keep the next request from ending the program.
+
+`Sys.TerminalResizes.SetTerminalResizeHandler(Handler)` runs a handler
+with the terminal's new size on the same thread (`SIGWINCH`).
+`Sys.EndRequests.HandleEndRequests(Handler, Mask)`, the older
+single-handler form, goes through `Sys.Termination`. A program uses the
+notification thread or reads its queue itself, not both.
+
+**Coming from Unix or Windows.** The system has no signals for Pascal
+programs; the usual patterns map onto handlers:
+
+| Unix (`fpSignal`, `fpSigAction`) | Windows (`SetConsoleCtrlHandler`) | FreePascalOS |
+|---|---|---|
+| `SIGINT` | `CTRL_C_EVENT`, `CTRL_BREAK_EVENT` | `TerminationInterrupt` |
+| `SIGTERM` | `CTRL_SHUTDOWN_EVENT`, `CTRL_LOGOFF_EVENT` | `TerminationTerminate` (the reason tells which) |
+| `SIGHUP` | `CTRL_CLOSE_EVENT` | `TerminationHangUp` |
+| `SIGWINCH` | (console buffer events) | `SetTerminalResizeHandler` |
+| `SIGKILL` | `TerminateProcess` | cannot be caught (`kill -9`, `kill -f`) |
+| `SIG_IGN` for `SIGINT` | a handler returning TRUE | a handler that returns True |
+
+Unlike a Unix signal handler, the handler does not interrupt the main
+thread (no async-signal-safety rules, no `EINTR` to retry: the main
+thread's waits go on); like a Windows handler it runs on its own thread
+and returns True when it handled the event. A Unix program that sets a
+flag in its handler and checks it in its loop does the same here, and
+wakes its loop if it waits (an event among its handles, or closing what
+it blocks on). C programs keep their signals (see "C library and
+toolchain").
 
 **Who takes what.**
 
@@ -12063,8 +12190,8 @@ before: the interactive shell ignores Ctrl-C and is ended by a hang-up
 (129). `kill` (`Util.Commands.SendSignal`) asks: TERM (the default),
 HUP and INT become end requests with the reasons asked, hang-up and
 interrupt, so a program that takes none of them still ends with 143,
-129 or 130; KILL (`kill -9`) and the other ending signals end the
-program at once whatever it takes; a negative PID asks a whole group
+129 or 130; KILL (`kill -9`, `kill -f`) and the other ending signals
+end the program at once whatever it takes; a negative PID asks a whole group
 (`kill -TERM -- -PGID`), or with KILL ends every process of it
 (`TerminateProcessGroup` in `Sys.ProcessList`, which looks again until
 none is left). `pkill` and `timeout` send the same way.
@@ -12081,6 +12208,21 @@ refused for root's process and its group; and, on a pseudo-terminal,
 Ctrl-C taken by the foreground program and a new size told to it.
 coretest also checks `kill`, `kill -9`, `-INT` and `-HUP` on programs
 that take requests and programs that do not.
+
+`terminationtest` (run by coretest) checks the handlers in copies of
+itself: a handler of the terminate kind removing its run file and
+ending with its own status (42); a program without handlers ending at
+once (143), one asked for a kind it has no handler for (129), and one
+whose handler was removed again (143); a forced end ending a program
+with a handler without running it (137); a handler that hangs keeping
+neither a forced end nor a second request after the grace period (130)
+from ending its program, while a second request within it does
+nothing; a handler that carries on, so a request after the grace
+period is a new one it hears again; a handler that passes the request
+on (143); a method as handler; and on a pseudo-terminal Ctrl-C and the
+hang-up taken by handlers (42, 43) and a new size heard by a resize
+handler. coretest also runs `kill` and `kill -f` on a program with a
+handler (42, then 137 with its run file left behind).
 
 ### File attributes
 
@@ -13509,6 +13651,46 @@ the rest. The generic code comes from the compiler's source tree
   collation) is installed with it, so `AnsiUpperCase`, `AnsiCompareText`
   and friends handle every character.
 - `classes.pp` and `tthread.inc` – Classes with the portable TThread.
+
+Units Free Pascal has on Unix that terminal programs use are in
+libsystem with the same interface where the system can give it:
+
+- `termio` (`userland/lib/system/termio.pas`): `Termios`/`TTermios`
+  with the Linux flag values, `TCGetAttr`, `TCSetAttr` (`TCSANOW`,
+  `TCSADRAIN`, `TCSAFLUSH`), `CFMakeRaw`, `CFSetISpeed` and friends,
+  `TCFlush`, `TCDrain`, `TCFlow`, `TCSendBreak`, `TCGetPGrp`/`TCSetPGrp`,
+  `IsATTY` (a handle or a `Text`) and `TTYName`. `ECHO`, `ICANON` and
+  `ISIG` are the console modes, `ICRNL` is `ConsoleModeKeepReturn`
+  (cleared), `VMIN` and `VTIME` the read limits (tenths of a second as
+  milliseconds; see "Pseudo-terminals"); the other flags are kept and
+  given back but change nothing (output always goes to the next line on
+  a line feed, input is 8-bit). The window size, which Unix programs
+  read with `fpIOCtl(TIOCGWINSZ)`, is `TCGetWinSize` and `TCSetWinSize`
+  (POSIX's `tcgetwinsize`) with a `TWinSize` record. Handles are the
+  system's (0, 1, 2 the standard ones, as on Unix); there is no errno,
+  so a call that returns -1 leaves its error in `TermioLastError`. A
+  raw-mode program:
+
+  ```pascal
+  TCGetAttr(0, Saved);
+  Raw := Saved;
+  CFMakeRaw(Raw);
+  Raw.c_cc[VMIN] := 1;
+  Raw.c_cc[VTIME] := 1;          { 0.1 s between the bytes of a key }
+  TCSetAttr(0, TCSAFLUSH, Raw);
+  ...                            { read keys from handle 0 }
+  TCSetAttr(0, TCSANOW, Saved);
+  ```
+
+  A full-screen program hears a new window size through
+  `Sys.TerminalResizes` and requests to end through `Sys.Termination`
+  (see "Notifications and requests to end"). `termiotest` (run by
+  coretest) drives a copy of itself on a pseudo-terminal: `IsATTY` and
+  `TTYName`, the first settings, raw mode, a key read without Enter,
+  Enter as a carriage return, reads that never wait and that wait 0.3 s,
+  an escape sequence read whole and a lone Escape told from it, typed
+  input flushed, the default read limits back after setting the mode,
+  the window size and a new one, and the settings given back.
 
 System lives in libsystem.so, shared by the program and all its
 libraries, but the compiler puts the unit tables (`INITFINAL`, the

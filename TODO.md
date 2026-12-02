@@ -346,6 +346,15 @@ how the existing pieces fit together.
       service stop, shutdown, log off, hang-up, Ctrl-C - and the terminal's
       size); the kernel ends a program for a request it does not take, as
       before (timers are waitable objects; processor exceptions are catchable)
+- [x] Termination handlers for programs without a loop of their own (Sys.Termination:
+      interrupt, terminate, hang-up, run on the runtime's notification thread;
+      Sys.TerminalResizes), and a grace period: an end request taken but not
+      answered for 3 s lets the next one end the program at once (CallAnswerEndRequest)
+- [x] Terminal programs: the termio unit (TTermios, TCGetAttr/TCSetAttr, CFMakeRaw,
+      IsATTY, TCGetWinSize), read limits (VMIN/VTIME), Enter as a carriage return,
+      flushing typed input
+- [ ] The C library's termios onto the read limits, ConsoleModeKeepReturn and
+      ControlFlushConsoleInput (it maps only ECHO, ICANON and ISIG today)
 - [x] Users, groups and permission checks: real/effective/saved ids, supplementary
       groups, umask, set-user-ID programs; open, create, remove, rename, search,
       chmod, chown, times and execute are checked

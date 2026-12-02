@@ -23,10 +23,11 @@
 }
 
 {
-  Console settings: echo and line editing, and the screen size. They
-  work the same on every terminal: the console and pseudo-terminals
-  (/dev/ptsN, a terminal window's), which programs are told are
-  consoles too.
+  Console settings: echo and line editing, how reads wait, and the
+  screen size. They work the same on every terminal: the console and
+  pseudo-terminals (/dev/ptsN, a terminal window's), which programs are
+  told are consoles too. The termio unit puts the Unix termios names on
+  them.
 }
 unit Sys.Console;
 
@@ -36,9 +37,18 @@ interface
 
 { True if Handle is the console. }
 function IsConsole(Handle: Int64): Boolean;
-{ ConsoleModeEcho and ConsoleModeLineEditing bits, or a negative error. }
+{ ConsoleMode* bits, or a negative error. }
 function GetConsoleMode(Handle: Int64): Int64;
+{ Sets the ConsoleMode* bits, and the default read limits with them. }
 function SetConsoleMode(Handle: Int64; Mode: LongWord): LongInt;
+{ How a read without line editing waits (ControlSetConsoleReadLimits):
+  for at least Minimum characters, with a timeout in milliseconds (0:
+  none) for the first (Minimum 0) or between characters. Set after the
+  mode. }
+function SetConsoleReadLimits(Handle: Int64; Minimum, TimeoutMilliseconds: LongWord): LongInt;
+function GetConsoleReadLimits(Handle: Int64; out Minimum, TimeoutMilliseconds: LongWord): LongInt;
+{ Throws away what was typed and not yet read. }
+function FlushConsoleInput(Handle: Int64): LongInt;
 procedure GetConsoleSize(Handle: Int64; out Rows, Columns: LongInt);
 { What the terminal's window shows (a terminal window tells its
   pseudo-terminal when it is resized). }
@@ -73,6 +83,33 @@ end;
 function SetConsoleMode(Handle: Int64; Mode: LongWord): LongInt;
 begin
   Result := ErrorCodeOf(KernelControlHandle(Handle, ControlSetConsoleMode, Mode));
+end;
+
+function SetConsoleReadLimits(Handle: Int64; Minimum, TimeoutMilliseconds: LongWord): LongInt;
+begin
+  if (Minimum > ConsoleReadMinimumMask) or (TimeoutMilliseconds > ConsoleReadTimeoutLimit) then
+    Exit(ErrorInvalidArgument);
+  Result := ErrorCodeOf(KernelControlHandle(Handle, ControlSetConsoleReadLimits,
+    QWord(Minimum) or (QWord(TimeoutMilliseconds) shl ConsoleReadTimeoutShift)));
+end;
+
+function GetConsoleReadLimits(Handle: Int64; out Minimum, TimeoutMilliseconds: LongWord): LongInt;
+var
+  Limits: Int64;
+begin
+  Minimum := 1;
+  TimeoutMilliseconds := 0;
+  Limits := KernelControlHandle(Handle, ControlGetConsoleReadLimits, 0);
+  if Limits < 0 then
+    Exit(ErrorCodeOf(Limits));
+  Minimum := LongWord(Limits and ConsoleReadMinimumMask);
+  TimeoutMilliseconds := LongWord(Limits shr ConsoleReadTimeoutShift);
+  Result := ErrorNone;
+end;
+
+function FlushConsoleInput(Handle: Int64): LongInt;
+begin
+  Result := ErrorCodeOf(KernelControlHandle(Handle, ControlFlushConsoleInput, 0));
 end;
 
 function SetForegroundGroup(Handle: Int64; GroupId: Int64): LongInt;

@@ -21,9 +21,9 @@
   console (Drivers.ConsoleDevice) and the pseudo-terminals
   (Drivers.PseudoTerminalDevices): reads go through the terminal's line
   discipline, and the control requests (the Abi Control* values for
-  consoles) get and set its modes and size, set and get the foreground
-  process group, take a pending Ctrl-C and tell a pseudo-terminal's
-  number.
+  consoles) get and set its modes, read limits and size, set and get
+  the foreground process group, take a pending Ctrl-C, throw away typed
+  input and tell a pseudo-terminal's number.
 
   Every terminal device points at its line discipline (TDeviceObject's
   Terminal), which is also how the process layer knows a terminal when
@@ -75,6 +75,17 @@ begin
   Result := ErrorNone;
 end;
 
+function SetReadLimitsRequest(var Terminal: TLineDiscipline; Argument: QWord): LongInt;
+var
+  Timeout: QWord;
+begin
+  Timeout := Argument shr ConsoleReadTimeoutShift;
+  if Timeout > ConsoleReadTimeoutLimit then
+    Exit(ErrorInvalidArgument);
+  SetTerminalReadLimits(Terminal, LongWord(Argument and ConsoleReadMinimumMask), LongWord(Timeout));
+  Result := ErrorNone;
+end;
+
 function ControlTerminalRequest(var Terminal: TLineDiscipline; var Request: TIoRequest): LongInt;
 begin
   Result := ErrorNone;
@@ -83,6 +94,13 @@ begin
       Request.Information := GetTerminalMode(Terminal);
     ControlSetConsoleMode:
       SetTerminalMode(Terminal, LongWord(Request.ControlArgument));
+    ControlSetConsoleReadLimits:
+      Result := SetReadLimitsRequest(Terminal, Request.ControlArgument);
+    ControlGetConsoleReadLimits:
+      Request.Information := (Int64(Terminal.ReadTimeoutMilliseconds) shl ConsoleReadTimeoutShift) or
+        Terminal.ReadMinimum;
+    ControlFlushConsoleInput:
+      FlushTerminalInput(Terminal);
     ControlGetConsoleSize:
       Request.Information := (Int64(Terminal.Rows) shl 16) or Terminal.Columns;
     ControlSetConsoleSize:

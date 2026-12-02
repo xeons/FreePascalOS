@@ -311,8 +311,10 @@ const
     place of the ones it took; returns the previous mask. A new program
     starts with none. }
   CallSelectNotifications = 91;
-  { (NotificationAddress): takes the oldest notification into a
-    TAbiNotification. ErrorWouldBlock if none waits. }
+  { (NotificationAddress, Flags): takes the oldest notification into a
+    TAbiNotification. ErrorWouldBlock if none waits. Taking an end
+    request answers it (see CallAnswerEndRequest), unless Flags has
+    ReceiveHoldsEndRequest. }
   CallReceiveNotification = 92;
   { (TargetKind, TargetId, Reason): asks a process (EndTargetProcess,
     TargetId 0: the caller), every process of a group (EndTargetGroup)
@@ -325,12 +327,31 @@ const
     interrupt), as it always was. Groups and sessions leave the caller
     out. Returns how many were asked; ErrorNoSuchProcess for none,
     ErrorNotPermitted if all of them belong to another user (root may
-    ask anyone). }
+    ask anyone). A process that took the reason but has left an earlier
+    end request unanswered for EndRequestGraceMilliseconds or more (a
+    program that never reads its queue, a handler that hangs) is not
+    asked again: it is ended at once, with the reason's status, as if
+    it had not taken it. }
   CallRequestEnd = 93;
+  { (): the end requests the caller has taken are answered: it heard them
+    and lives on, so the next one is a new request with a grace period of
+    its own. Taking a request with CallReceiveNotification answers it;
+    a thread that runs handlers takes it with ReceiveHoldsEndRequest and
+    answers once they returned, so that a handler that hangs leaves the
+    request unanswered. Returns ErrorNone. (Numbered after the rest.) }
+  CallAnswerEndRequest = 275;
 
   { The pseudo-handle of the calling process's notification queue, for
     CallWaitForHandles. }
   NotificationsHandle = -2;
+
+  { Flags of CallReceiveNotification: an end request taken stays
+    unanswered until CallAnswerEndRequest. }
+  ReceiveHoldsEndRequest = $01;
+  { How long an end request a process took may stay unanswered before
+    the next request for it ends it at once (a second Ctrl-C, a second
+    kill). }
+  EndRequestGraceMilliseconds = 3000;
 
   { TAbiNotification.Kind }
   { Something asks the process to end: Reason says who or why. }
@@ -1162,7 +1183,7 @@ const
   { (Job, InformationAddress): a TAbiJobInformation. }
   CallGetJobInformation = 274;
 
-  CallCount = 275;
+  CallCount = 276;
 
   { CallSyncMemory flags (the Linux MS_* values). }
   SyncMemoryAsync = 1;
@@ -1553,6 +1574,27 @@ const
   { Returns 1 (and forgets it) if Ctrl-C was passed to the reader since
     the last call, else 0. }
   ControlTakePendingInterrupt = 10;
+  { How a read waits without line editing (termios' VMIN and VTIME, in
+    milliseconds): the argument is the fewest characters a read waits
+    for (ConsoleReadMinimumMask) or (the timeout in milliseconds shl
+    ConsoleReadTimeoutShift). Minimum 1 and no timeout is the default:
+    a read waits for one character and takes whatever else is there.
+    With a timeout and minimum 0, a read waits at most that long for
+    the first character (0 bytes if none came); with both, the timeout
+    runs between characters once the first came; with neither, a read
+    never waits (0 bytes when nothing was typed). A read never waits
+    for more than it asked for. Setting the mode (ControlSetConsoleMode)
+    puts the default back, so a program that changes the mode sets
+    these after it, and one that never heard of them is not left with
+    another program's. }
+  ControlSetConsoleReadLimits = 11;
+  ControlGetConsoleReadLimits = 12;
+  { Throws away what was typed and not yet read. }
+  ControlFlushConsoleInput = 13;
+  ConsoleReadMinimumMask = $FFFF;
+  ConsoleReadTimeoutShift = 16;
+  { The longest read timeout: about 18 minutes. }
+  ConsoleReadTimeoutLimit = $FFFFF;
   { Requests of CallControlHandle on an audio output (/dev/audio). Each
     open of the device is a stream of its own, mixed with the others. A
     format is the sample rate shl 16 or the channels shl 8 or the sample
@@ -1696,8 +1738,14 @@ const
   AudioSampleFloat32 = 5;
   ConsoleModeEcho = $01;
   ConsoleModeLineEditing = $02;
-  { Ctrl-C ends the foreground process group instead of being read. }
+  { Ctrl-C asks the foreground process group to end (and Ctrl-Z stops
+    it) instead of being read. }
   ConsoleModeInterruptKey = $04;
+  { Without line editing, Enter reads as a carriage return (13), as a
+    terminal sends it, instead of a line feed (termios without ICRNL). }
+  ConsoleModeKeepReturn = $08;
+  { Every mode bit; the default is all of them but ConsoleModeKeepReturn. }
+  ConsoleModeAll = ConsoleModeEcho or ConsoleModeLineEditing or ConsoleModeInterruptKey or ConsoleModeKeepReturn;
 
   { GroupId of TAbiProcessCreation. }
   GroupInherit = 0;
