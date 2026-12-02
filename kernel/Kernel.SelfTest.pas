@@ -129,23 +129,37 @@ begin
 end;
 
 procedure TestKernelHeap;
+const
+  { The system threads started before the self tests (the network, the
+    boot log file, ACPI) use the heap meanwhile and may grow it during
+    a round; a leak grows it in every round. }
+  RoundCount = 4;
 var
-  Statistics: TPhysicalMemoryStatistics;
-  FreePagesAfterFirstRound: QWord;
+  PagesBefore, PagesAfter: QWord;
+  Round: Integer;
+  Settled: Boolean;
 begin
   { The first round may grow the size classes; those pages are kept for
-    reuse. A second identical round must then not need any more memory.
+    reuse. A later identical round must then not need any more memory.
     With heap checks, freed blocks wait in a quarantine instead of being
     reused at once: each round empties it before counting. }
   ExerciseHeapOnce;
   FlushKernelHeapQuarantine;
-  GetPhysicalMemoryStatistics(Statistics);
-  FreePagesAfterFirstRound := Statistics.FreePages;
-
-  ExerciseHeapOnce;
-  FlushKernelHeapQuarantine;
-  GetPhysicalMemoryStatistics(Statistics);
-  Check(Statistics.FreePages = FreePagesAfterFirstRound, 'kernel heap leaked physical pages');
+  PagesAfter := KernelHeapPagesOwned;
+  Settled := False;
+  for Round := 1 to RoundCount do
+  begin
+    PagesBefore := PagesAfter;
+    ExerciseHeapOnce;
+    FlushKernelHeapQuarantine;
+    PagesAfter := KernelHeapPagesOwned;
+    if PagesAfter <= PagesBefore then
+    begin
+      Settled := True;
+      Break;
+    end;
+  end;
+  Check(Settled, 'kernel heap leaked physical pages');
 
   ReportPassed('kernel heap');
 end;

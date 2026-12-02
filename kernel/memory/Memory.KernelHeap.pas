@@ -65,6 +65,10 @@ procedure FlushKernelHeapQuarantine;
 
 procedure WriteKernelHeapSummary;
 
+{ The pages the heap holds: its size classes' and its large
+  allocations'. }
+function KernelHeapPagesOwned: QWord;
+
 type
   { Frees memory for an allocation of PageCount pages that failed;
     returns False where it cannot (wrong level, nothing to free). }
@@ -411,6 +415,18 @@ end;
 procedure FlushKernelHeapQuarantine;
 begin
   PushFreeSmallBlocks(ReleaseWholeQuarantine);
+end;
+
+function KernelHeapPagesOwned: QWord;
+var
+  ClassIndex: Integer;
+  PreviousLevel: TPriorityLevel;
+begin
+  PreviousLevel := AcquireSpinLock(HeapLock);
+  Result := LargeAllocationPages;
+  for ClassIndex := 0 to SizeClassCount - 1 do
+    Result := Result + SizeClasses[ClassIndex].PagesOwned;
+  ReleaseSpinLock(HeapLock, PreviousLevel);
 end;
 
 procedure WriteKernelHeapSummary;
