@@ -24,7 +24,9 @@
   the plus adds a desktop and shows it; a right click opens its menu
   (OnMenu: the desktop under the pointer, or -1). Its tooltip is the
   desktop's name. It is laid out along the taskbar, across it on a
-  vertical one.
+  vertical one. In the outlined look the screens are rounded tiles with
+  an outline, the shown one filled with the accent, and the plus a flat
+  part that lights up under the pointer.
 
   It says "place desktop-N X Y" (from 1) and "place desktop-add X Y".
 }
@@ -36,6 +38,7 @@ unit Desktop.DesktopSwitcher;
 interface
 
 uses
+  Drawing.Colors,
   Drawing.Rectangles,
   Drawing.Canvas,
   Controls.Base,
@@ -56,6 +59,7 @@ type
     function BoxBounds(Index: LongInt): TRectangle;
     function BoxAt(X, Y: LongInt): LongInt;
     function AddBox: LongInt;
+    procedure PaintBoxFace(var Canvas: TCanvas; Index: LongInt; const Box: TRectangle; out TextColor: TColor);
   protected
     procedure Paint(var Canvas: TCanvas); override;
     procedure PointerMove(X, Y: LongInt; Buttons: LongWord); override;
@@ -80,12 +84,12 @@ implementation
 uses
   SysUtils,
   Abi.SystemCalls,
-  Drawing.Colors,
   Drawing.Bevels,
   Windowing.Theme,
   Windowing.Connection,
   Windowing.Windows,
   Controls.Text,
+  Controls.OutlinedParts,
   Desktop.Report;
 
 const
@@ -161,16 +165,78 @@ begin
   Result := -1;
 end;
 
+{ A desktop's screen (or the plus) without its number and dots; the
+  colour they are drawn in comes back in TextColor. }
+procedure TDesktopSwitcher.PaintBoxFace(var Canvas: TCanvas; Index: LongInt; const Box: TRectangle;
+  out TextColor: TColor);
+var
+  Face: TColor;
+  Edge: TColor;
+begin
+  if Theme.OutlinedLook then
+  begin
+    if Index = AddBox then
+    begin
+      if Index = FHot then
+        DrawOutlinedFlatPart(Canvas, Box, PartStateHot, False);
+      TextColor := Theme.TaskbarText;
+    end
+    else if Index = FDesktops.Current then
+    begin
+      if Index = FHot then
+        Face := Theme.AccentHot
+      else
+        Face := Theme.Accent;
+      DrawOutlinedBox(Canvas, Box, ControlRadius, Face, Theme.AccentPressed);
+      TextColor := Theme.AccentText;
+    end
+    else
+    begin
+      Face := Theme.Field;
+      Edge := Theme.Outline;
+      if Index = FHot then
+      begin
+        Face := Theme.AccentSoft;
+        Edge := Theme.Accent;
+      end;
+      DrawOutlinedBox(Canvas, Box, ControlRadius, Face, Edge);
+      TextColor := Theme.FieldText;
+    end;
+    Exit;
+  end;
+  if Index = AddBox then
+  begin
+    if Index = FHot then
+      FillRectangle(Canvas, Box, MixColors(Theme.TaskbarFace, Theme.Highlight, 96));
+    TextColor := Theme.TaskbarText;
+    Exit;
+  end;
+  if Index = FDesktops.Current then
+  begin
+    Face := Theme.Selection;
+    TextColor := Theme.SelectionText;
+  end
+  else
+  begin
+    Face := Theme.Field;
+    if Index = FHot then
+      Face := MixColors(Theme.Field, Theme.Selection, 48);
+    TextColor := Theme.FieldText;
+  end;
+  FillRectangle(Canvas, Box, Face);
+  DrawBevel(Canvas, Box, SunkenThemeBevel);
+end;
+
 procedure TDesktopSwitcher.Paint(var Canvas: TCanvas);
 var
   Index: LongInt;
   Box: TRectangle;
-  Face: TColor;
   TextColor: TColor;
   Dot: LongInt;
   Dots: LongInt;
   Side: LongInt;
   Middle: LongInt;
+  DotBox: TRectangle;
 begin
   Side := Scaled(3);
   if Side < 2 then
@@ -178,27 +244,12 @@ begin
   for Index := 0 to BoxCount - 1 do
   begin
     Box := BoxBounds(Index);
+    PaintBoxFace(Canvas, Index, Box, TextColor);
     if Index = AddBox then
     begin
-      if Index = FHot then
-        FillRectangle(Canvas, Box, MixColors(Theme.TaskbarFace, Theme.Highlight, 96));
-      DrawTextInBox(Canvas, ControlBoldFace, '+', Box, AlignTextCenter, Theme.TaskbarText);
+      DrawTextInBox(Canvas, ControlBoldFace, '+', Box, AlignTextCenter, TextColor);
       Continue;
     end;
-    if Index = FDesktops.Current then
-    begin
-      Face := Theme.Selection;
-      TextColor := Theme.SelectionText;
-    end
-    else
-    begin
-      Face := Theme.Field;
-      if Index = FHot then
-        Face := MixColors(Theme.Field, Theme.Selection, 48);
-      TextColor := Theme.FieldText;
-    end;
-    FillRectangle(Canvas, Box, Face);
-    DrawBevel(Canvas, Box, SunkenThemeBevel);
     DrawTextInBox(Canvas, ControlFace, IntToStr(Index + 1), MakeRectangle(Box.Left, Box.Top, RectangleWidth(Box),
       RectangleHeight(Box) - Side - Scaled(1)), AlignTextCenter, TextColor);
     { A dot for each window, up to four. }
@@ -209,8 +260,13 @@ begin
       Dots := 4;
     Middle := (Box.Left + Box.Right) div 2 - (Dots * (Side + Scaled(1))) div 2;
     for Dot := 0 to Dots - 1 do
-      FillRectangle(Canvas, MakeRectangle(Middle + Dot * (Side + Scaled(1)), Box.Bottom - Side - Scaled(2), Side,
-        Side), TextColor);
+    begin
+      DotBox := MakeRectangle(Middle + Dot * (Side + Scaled(1)), Box.Bottom - Side - Scaled(2), Side, Side);
+      if Theme.OutlinedLook then
+        FillRoundedBox(Canvas, DotBox, Side div 2, TextColor)
+      else
+        FillRectangle(Canvas, DotBox, TextColor);
+    end;
   end;
 end;
 

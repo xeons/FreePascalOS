@@ -81,6 +81,7 @@ uses
   Windowing.Theme,
   Windowing.Connection,
   Controls.Text,
+  Controls.OutlinedParts,
   Desktop.TaskbarOptions,
   Desktop.TaskbarPlace,
   Desktop.SmallPictures,
@@ -153,12 +154,15 @@ var
   Side: LongInt;
 begin
   FillRectangle(Canvas, MakeRectangle(0, 0, PixelWidth, PixelHeight), Theme.TrayFace);
-  DrawBevel(Canvas, MakeRectangle(0, 0, PixelWidth, PixelHeight), RaisedThemeBevel);
+  if not Theme.OutlinedLook then
+    DrawBevel(Canvas, MakeRectangle(0, 0, PixelWidth, PixelHeight), RaisedThemeBevel);
   Side := Scaled(IconSize);
   for Place := 0 to High(FIcons) do
   begin
     Box := CellBounds(Place);
-    if Place = FHot then
+    if (Place = FHot) and Theme.OutlinedLook then
+      DrawOutlinedFlatPart(Canvas, Box, PartStateHot, False)
+    else if Place = FHot then
       FillRectangle(Canvas, Box, MixColors(Theme.TrayFace, Theme.Selection, 64));
     Icon := MakeRectangle(Box.Left + (RectangleWidth(Box) - Side) div 2, Box.Top + (RectangleHeight(Box) - Side) div 2,
       Side, Side);

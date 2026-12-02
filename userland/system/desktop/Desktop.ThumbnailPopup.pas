@@ -117,7 +117,6 @@ uses
   SysUtils,
   Abi.SystemCalls,
   Drawing.Colors,
-  Drawing.Bevels,
   Image.Surfaces,
   Windowing.Protocol,
   Windowing.Theme,
@@ -130,6 +129,8 @@ uses
   Controls.Text,
   Controls.IconTheme,
   Controls.WindowIcons,
+  Controls.OutlinedParts,
+  Desktop.FlyoutPainting,
   Desktop.TaskIcons,
   Desktop.SmallPictures,
   Desktop.TaskbarPlace,
@@ -218,7 +219,8 @@ begin
       Height := Length(FCells) * Height + Padding;
   end;
   PlaceNextToTaskbar(Anchor, Width, Height, Left, Top);
-  inherited Create('Thumbnails', Left, Top, Width, Height, WindowTopmost or WindowNoActivate, AOwner);
+  inherited Create('Thumbnails', Left, Top, Width, Height,
+    WindowTopmost or WindowNoActivate or WindowPopupShape, AOwner);
   Root.OnPaint := @PaintCells;
 end;
 
@@ -387,17 +389,12 @@ var
   Button: TThumbnailButton;
   Picture: TRectangle;
 begin
-  FillRectangle(Canvas, MakeRectangle(0, 0, PixelWidth, PixelHeight), Theme.Menu);
-  DrawBevel(Canvas, MakeRectangle(0, 0, PixelWidth, PixelHeight), RaisedThemeBevel);
+  PaintFlyoutFace(Canvas, MakeRectangle(0, 0, PixelWidth, PixelHeight));
   Side := Scaled(16);
   for Index := 0 to High(FCells) do
   begin
     Cell := CellBounds(Index);
-    if Index = FHot then
-    begin
-      FillRectangle(Canvas, Cell, MixColors(Theme.Menu, Theme.MenuSelection, 64));
-      DrawRectangleOutline(Canvas, Cell, Theme.MenuSelection);
-    end;
+    PaintFlyoutCell(Canvas, Cell, Index = FHot, False);
     if FListed then
       Box := Cell
     else
@@ -411,8 +408,7 @@ begin
     if Index = FHot then
     begin
       Box := CloseBox(Index);
-      if FHotPart = PartClose then
-        FillRectangle(Canvas, Box, Theme.Error);
+      PaintCloseFace(Canvas, Box, FHotPart = PartClose);
       Glyph := InflateRectangle(Box, -Scaled(3));
       if not DrawThemeIcon(Canvas, 'action-close', Glyph) then
         DrawRectangleOutline(Canvas, Glyph, Theme.MenuText);
@@ -428,28 +424,28 @@ begin
         FCells[Index].Picture.Height);
       DrawSurface(Canvas, ImageSurface(FCells[Index].Picture), MakeRectangle(0, 0, FCells[Index].Picture.Width,
         FCells[Index].Picture.Height), Box.Left, Box.Top, False, AlphaOpaque);
-      DrawRectangleOutline(Canvas, InflateRectangle(Box, 1), Theme.Shadow);
+      DrawPictureFrame(Canvas, InflateRectangle(Box, 1));
     end
     else
-      DrawRectangleOutline(Canvas, Picture, Theme.Shadow);
+      DrawPictureFrame(Canvas, Picture);
     for Place := 0 to MaximumThumbnailButtons - 1 do
     begin
       Button := FCells[Index].Buttons[Place];
       if Button.Number = 0 then
         Continue;
       Box := ButtonBox(Index, Place);
-      FillRectangle(Canvas, Box, Theme.Face);
       if (Index = FHot) and (FHotPart = PartButton + Place) and Button.Enabled then
-        DrawBevel(Canvas, Box, SunkenThemeBevel)
+        PaintSmallButton(Canvas, Box, PartStateHot)
       else
-        DrawBevel(Canvas, Box, RaisedThemeBevel);
+        PaintSmallButton(Canvas, Box, PartStateNormal);
       Glyph := InflateRectangle(Box, -Scaled(4));
       if not DrawThemeIcon(Canvas, Button.IconName, Glyph) then
         DrawRectangleOutline(Canvas, Glyph, Theme.FaceText);
       if not Button.Enabled then
-        FillRectangle(Canvas, Box, WithAlpha(Theme.Face, 160));
+        FillRectangle(Canvas, Box, WithAlpha(Theme.Menu, 160));
     end;
   end;
+  DrawFlyoutOutline(Canvas, MakeRectangle(0, 0, PixelWidth, PixelHeight));
 end;
 
 procedure TThumbnailPopup.PartAt(X, Y: LongInt; out Cell, Part: LongInt);

@@ -165,6 +165,9 @@ begin
   FThumbnails.OnPointerOutside := @ThumbnailsLeft;
   FThumbnails.OnDone := @ThumbnailsDone;
   FThumbnails.Open;
+  { The thumbnails show the title: the button's tooltip goes. }
+  if FOwner.Hints <> nil then
+    FOwner.Hints.Dismiss;
 end;
 
 procedure TTaskbarPreviews.Close;

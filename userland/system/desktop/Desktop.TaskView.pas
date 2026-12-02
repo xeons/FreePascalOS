@@ -37,6 +37,10 @@
   view-close-TITLE X Y", "place view-desktop-N X Y" (from 1), "place
   view-desktop-close-N X Y", "place view-desktop-add X Y", and
   "view-moved TITLE N" when a window is dragged to desktop N.
+
+  In the outlined look the windows are rounded cards centred over a
+  darkened wallpaper, the chosen one outlined in the accent, and the
+  desktops' tiles are rounded with the shown one in the accent.
 }
 unit Desktop.TaskView;
 
@@ -127,6 +131,8 @@ uses
   Controls.Keys,
   Controls.IconTheme,
   Controls.WindowIcons,
+  Controls.OutlinedParts,
+  Desktop.FlyoutPainting,
   Desktop.TaskIcons,
   Desktop.SmallPictures,
   Desktop.Report;
@@ -184,6 +190,8 @@ var
   Count: LongInt;
   InRow: LongInt;
   Left: LongInt;
+  Top: LongInt;
+  Rows: LongInt;
 begin
   CellWidth := Scaled(PictureWidth + 2 * CellPadding);
   CellHeight := Scaled(PictureHeight + TitleHeight + 2 * CellPadding);
@@ -191,10 +199,18 @@ begin
   InRow := Columns;
   if Count - (Index div Columns) * Columns < InRow then
     InRow := Count - (Index div Columns) * Columns;
-  { Each row centred. }
+  { Each row centred; in the outlined look the rows too, above the
+    desktops' strip. }
   Left := (PixelWidth - InRow * CellWidth) div 2;
-  Result := MakeRectangle(Left + (Index mod Columns) * CellWidth, Scaled(CellPadding) +
-    (Index div Columns) * CellHeight, CellWidth, CellHeight);
+  Top := Scaled(CellPadding);
+  if Theme.OutlinedLook then
+  begin
+    Rows := (Count + Columns - 1) div Columns;
+    if (StripTop - Rows * CellHeight) div 2 > Top then
+      Top := (StripTop - Rows * CellHeight) div 2;
+  end;
+  Result := MakeRectangle(Left + (Index mod Columns) * CellWidth, Top + (Index div Columns) * CellHeight, CellWidth,
+    CellHeight);
 end;
 
 function TTaskView.CloseBox(Index: LongInt): TRectangle;
@@ -333,10 +349,91 @@ end;
 
 procedure DrawCloseGlyph(var Canvas: TCanvas; const Box: TRectangle; Hot: Boolean);
 begin
-  if Hot then
-    FillRectangle(Canvas, Box, Theme.Error);
+  PaintCloseFace(Canvas, Box, Hot);
   if not DrawThemeIcon(Canvas, 'action-close', InflateRectangle(Box, -Scaled(3))) then
     DrawRectangleOutline(Canvas, Box, Theme.FaceText);
+end;
+
+procedure PaintAddTile(var Canvas: TCanvas; const Tile: TRectangle);
+begin
+  if Theme.OutlinedLook then
+  begin
+    DrawOutlinedButtonRadius(Canvas, Tile, PartStateNormal, EmphasisPlain, Scaled(Theme.WindowRadius));
+    DrawTextInBox(Canvas, ControlBoldFace, '+  New desktop', Tile, AlignTextCenter, Theme.FaceText);
+    Exit;
+  end;
+  FillRectangle(Canvas, Tile, Theme.Field);
+  DrawBevel(Canvas, Tile, RaisedThemeBevel);
+  DrawTextInBox(Canvas, ControlBoldFace, '+  New desktop', Tile, AlignTextCenter, Theme.FieldText);
+end;
+
+{ A desktop's tile: a little of the wallpaper, the shown one framed. }
+procedure PaintDesktopTile(var Canvas: TCanvas; const Tile: TRectangle; Shown: Boolean);
+var
+  Radius: LongInt;
+begin
+  if Theme.OutlinedLook then
+  begin
+    Radius := Scaled(Theme.WindowRadius);
+    FillRoundedGradient(Canvas, InflateRectangle(Tile, -1), Radius - 1, Theme.WallpaperTop, Theme.WallpaperBottom);
+    if Shown then
+    begin
+      DrawRoundedOutline(Canvas, Tile, Radius, 2 * OutlineWidth, Theme.Accent);
+      DrawFocusRing(Canvas, Tile, Radius);
+    end
+    else
+      DrawRoundedOutline(Canvas, Tile, Radius, OutlineWidth, Theme.Outline);
+    Exit;
+  end;
+  FillRectangle(Canvas, Tile, Theme.Desktop);
+  if Shown then
+  begin
+    DrawRectangleOutline(Canvas, InflateRectangle(Tile, Scaled(2)), Theme.Selection);
+    DrawRectangleOutline(Canvas, InflateRectangle(Tile, Scaled(3)), Theme.Selection);
+  end
+  else
+    DrawRectangleOutline(Canvas, Tile, Theme.Shadow);
+end;
+
+{ A window's cell: in the outlined look always a rounded card (outlined
+  in the accent when chosen or under the pointer); otherwise only the
+  chosen one and the one under the pointer are lit. }
+procedure PaintWindowCell(var Canvas: TCanvas; const Cell: TRectangle; Chosen, Hot: Boolean);
+var
+  Radius: LongInt;
+  Card: TRectangle;
+begin
+  if not Theme.OutlinedLook then
+  begin
+    if Chosen or Hot then
+    begin
+      FillRectangle(Canvas, Cell, MixColors(Theme.Menu, Theme.MenuSelection, 64));
+      DrawRectangleOutline(Canvas, Cell, Theme.MenuSelection);
+    end;
+    Exit;
+  end;
+  Radius := Scaled(Theme.WindowRadius);
+  { A gap between neighbouring cards. }
+  Card := InflateRectangle(Cell, -Scaled(CellPadding) div 3);
+  if Chosen then
+  begin
+    DrawOutlinedBox(Canvas, Card, Radius, Theme.Menu, Theme.Accent);
+    DrawRoundedOutline(Canvas, Card, Radius, 2 * OutlineWidth, Theme.Accent);
+  end
+  else if Hot then
+    DrawOutlinedBox(Canvas, Card, Radius, Theme.Menu, MixColors(Theme.Outline, Theme.Accent, 160))
+  else
+    DrawOutlinedBox(Canvas, Card, Radius, Theme.Menu, Theme.Outline);
+end;
+
+{ The text colour over a cell: on the cards, the menu's; otherwise the
+  desktop's, straight on the darkened backdrop. }
+function CellTextColor: TColor;
+begin
+  if Theme.OutlinedLook then
+    Result := Theme.MenuText
+  else
+    Result := Theme.DesktopIconText;
 end;
 
 procedure TTaskView.PaintTiles(var Canvas: TCanvas);
@@ -350,26 +447,20 @@ var
   Side: LongInt;
 begin
   FillRectangle(Canvas, MakeRectangle(0, StripTop, PixelWidth, Scaled(StripHeight)), Theme.Face);
-  FillRectangle(Canvas, MakeRectangle(0, StripTop, PixelWidth, 1), Theme.Shadow);
+  if Theme.OutlinedLook then
+    DrawSeparatorHorizontal(Canvas, 0, PixelWidth, StripTop)
+  else
+    FillRectangle(Canvas, MakeRectangle(0, StripTop, PixelWidth, 1), Theme.Shadow);
   Side := Scaled(16);
   for Index := 0 to FDesktops.Count do
   begin
     Tile := TileBounds(Index);
     if Index = FDesktops.Count then
     begin
-      FillRectangle(Canvas, Tile, Theme.Field);
-      DrawBevel(Canvas, Tile, RaisedThemeBevel);
-      DrawTextInBox(Canvas, ControlBoldFace, '+  New desktop', Tile, AlignTextCenter, Theme.FieldText);
+      PaintAddTile(Canvas, Tile);
       Continue;
     end;
-    FillRectangle(Canvas, Tile, Theme.Desktop);
-    if Index = FDesktops.Current then
-    begin
-      DrawRectangleOutline(Canvas, InflateRectangle(Tile, Scaled(2)), Theme.Selection);
-      DrawRectangleOutline(Canvas, InflateRectangle(Tile, Scaled(3)), Theme.Selection);
-    end
-    else
-      DrawRectangleOutline(Canvas, Tile, Theme.Shadow);
+    PaintDesktopTile(Canvas, Tile, Index = FDesktops.Current);
     { Its windows' icons in a row. }
     Icons := 0;
     for Place := 0 to FWindowList.Count - 1 do
@@ -400,24 +491,24 @@ var
   Icon: TRectangle;
   Side: LongInt;
 begin
-  FillRectangle(Canvas, MakeRectangle(0, 0, PixelWidth, PixelHeight), MixColors(Theme.Desktop, Theme.DarkShadow,
-    128));
+  if Theme.OutlinedLook then
+    FillVerticalGradient(Canvas, MakeRectangle(0, 0, PixelWidth, PixelHeight), MixColors(Theme.WallpaperTop,
+      ColorBlack, 110), MixColors(Theme.WallpaperBottom, ColorBlack, 110))
+  else
+    FillRectangle(Canvas, MakeRectangle(0, 0, PixelWidth, PixelHeight), MixColors(Theme.Desktop, Theme.DarkShadow,
+      128));
   Side := Scaled(16);
   for Index := 0 to High(FIds) do
   begin
     Cell := CellBounds(Index);
-    if (Index = FChosen) or (Index = FHot) then
-    begin
-      FillRectangle(Canvas, Cell, MixColors(Theme.Menu, Theme.MenuSelection, 64));
-      DrawRectangleOutline(Canvas, Cell, Theme.MenuSelection);
-    end;
+    PaintWindowCell(Canvas, Cell, Index = FChosen, Index = FHot);
     Icon := MakeRectangle(Cell.Left + Scaled(CellPadding), Cell.Top + Scaled(CellPadding) + (Scaled(TitleHeight) -
       Side) div 2, Side, Side);
     if not DrawTaskIcon(Canvas, FIds[Index], Icon) then
       DrawTaskWindowMark(Canvas, Icon);
     DrawTextInBox(Canvas, ControlFace, FTitles[Index], MakeRectangle(Icon.Right + Scaled(6), Cell.Top +
       Scaled(CellPadding), RectangleWidth(Cell) - 2 * Scaled(CellPadding) - Side - Scaled(CloseSize + 8),
-      Scaled(TitleHeight)), AlignTextLeft, Theme.DesktopIconText);
+      Scaled(TitleHeight)), AlignTextLeft, CellTextColor);
     if Index = FHot then
       DrawCloseGlyph(Canvas, CloseBox(Index), False);
     if (FPictures[Index] <> nil) and not (FDragging and (Index = FPressed)) then
@@ -427,6 +518,8 @@ begin
         FPictures[Index].Width, FPictures[Index].Height);
       DrawSurface(Canvas, ImageSurface(FPictures[Index]), MakeRectangle(0, 0, FPictures[Index].Width,
         FPictures[Index].Height), Box.Left, Box.Top, False, AlphaOpaque);
+      if Theme.OutlinedLook then
+        DrawPictureFrame(Canvas, InflateRectangle(Box, 1));
     end;
   end;
   if Length(FIds) = 0 then

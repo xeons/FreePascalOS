@@ -43,6 +43,9 @@
   (Desktop.Balloons), the volume control and the list of network
   interfaces, and its own menu (Desktop.TaskbarMenu). The clock is
   checked every second, and the volume and network icons with it.
+
+  In the outlined look its face is the theme's taskbar colour with a
+  separator line along its inner edge, whichever edge it is on.
 }
 unit Desktop.Taskbar;
 
@@ -128,6 +131,7 @@ type
     procedure TrayChanged;
     function ButtonPlace(Group, Window: LongInt): TRectangle;
     procedure SwitcherTaskView;
+    procedure PaintFace(Sender: TControl; var Canvas: TCanvas);
   protected
     procedure Resized; override;
     procedure PointerDown(X, Y: LongInt; Button: LongWord); override;
@@ -136,6 +140,7 @@ type
     procedure PointerLeave; override;
     procedure TimerFired(TimerId: LongWord); override;
     procedure CloseRequested; override;
+    procedure Paint(var Canvas: TCanvas; const Area: TRectangle); override;
   public
     { On the first display, whose logical place and size these are. }
     constructor CreateTaskbar(WindowList: TWindowList; Desktops: TVirtualDesktops; const Display: TRectangle);
@@ -194,6 +199,7 @@ uses
   Windowing.Displays,
   Windowing.SettingsChanges,
   Controls.Popups,
+  Controls.OutlinedParts,
   Desktop.Clock,
   Desktop.Settings,
   Desktop.TaskbarSettings,
@@ -234,6 +240,7 @@ begin
   Bounds := TaskbarRectangle(Display, FOptions.Edge, TaskbarThickness(FOptions), False);
   inherited Create('Taskbar', Bounds.Left, Bounds.Top, RectangleWidth(Bounds), RectangleHeight(Bounds),
     WindowTopmost or WindowNoActivate);
+  Root.OnPaint := @PaintFace;
   FStartButton := TStartButton.Create(Root);
   FStartButton.Text := 'Start';
   FStartButton.OnClick := @StartClicked;
@@ -280,6 +287,31 @@ begin
   FTaskbarMenu.Free;
   FSwitcherMenu.Free;
   inherited Destroy;
+end;
+
+{ The outlined look's face: the taskbar colour (the root has filled the
+  window's face). }
+procedure TTaskbarWindow.PaintFace(Sender: TControl; var Canvas: TCanvas);
+begin
+  if Theme.OutlinedLook then
+    FillRectangle(Canvas, MakeRectangle(0, 0, PixelWidth, PixelHeight), Theme.TaskbarFace);
+end;
+
+{ The separator along the inner edge, over the parts that reach it. }
+procedure TTaskbarWindow.Paint(var Canvas: TCanvas; const Area: TRectangle);
+var
+  Line: LongInt;
+begin
+  inherited Paint(Canvas, Area);
+  if not Theme.OutlinedLook then
+    Exit;
+  Line := OutlineWidth;
+  case FOptions.Edge of
+    EdgeBottom: DrawSeparatorHorizontal(Canvas, 0, PixelWidth, 0);
+    EdgeTop: DrawSeparatorHorizontal(Canvas, 0, PixelWidth, PixelHeight - Line);
+    EdgeLeft: DrawSeparatorVertical(Canvas, PixelWidth - Line, 0, PixelHeight);
+    EdgeRight: DrawSeparatorVertical(Canvas, 0, 0, PixelHeight);
+  end;
 end;
 
 function TTaskbarWindow.Thickness: LongInt;

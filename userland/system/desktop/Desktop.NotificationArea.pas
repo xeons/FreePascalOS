@@ -32,7 +32,9 @@
   control, the network's the list of interfaces, a program's is passed
   to the program), a click on the clock too (OnClockClicked: the
   calendar). Changes are said on the standard output ("notification N
-  TEXT", "notification-gone N").
+  TEXT", "notification-gone N"). In the outlined look it is flat on the
+  taskbar, the chevron, icon or clock under the pointer on a soft
+  rounded face.
 }
 unit Desktop.NotificationArea;
 
@@ -75,6 +77,7 @@ type
     FOnClockClicked: TControlEvent;
     FOnChevronClicked: TControlEvent;
     FClicked: LongInt;
+    FHotPart: LongInt;
     function GetIconCount: LongInt;
     function GetIcon(Index: LongInt): TNotificationIcon;
     function IconAt(X, Y: LongInt): LongInt;
@@ -82,10 +85,16 @@ type
     function ShownCount: LongInt;
     function IconsPerRow: LongInt;
     procedure RemoveIcon(Index: LongInt);
+    function PartAt(X, Y: LongInt): LongInt;
+    function PartBounds(Part: LongInt): TRectangle;
+    procedure PaintOutlinedFace(var Canvas: TCanvas);
   protected
     procedure Paint(var Canvas: TCanvas); override;
+    procedure PointerMove(X, Y: LongInt; Buttons: LongWord); override;
+    procedure PointerLeave; override;
     procedure PointerUp(X, Y: LongInt; Button: LongWord); override;
   public
+    constructor Create(AParent: TControl); override;
     { Takes an EventNotificationIconChanged; ProgramName is the name of
       the icon's program. }
     procedure TakeChange(const Message: TWindowMessage; const ProgramName: string);
@@ -125,6 +134,7 @@ uses
   Windowing.Theme,
   Windowing.Connection,
   Controls.Text,
+  Controls.OutlinedParts,
   Desktop.SmallPictures,
   Desktop.TaskbarSettings,
   Desktop.TaskbarOptionStore,
@@ -138,6 +148,17 @@ const
   Padding = 6;
   ChevronWidth = 14;
   ClockRowHeight = 22;
+  { The parts the pointer can be over (PartAt): besides an icon's index,
+    none, the chevron and the clock. }
+  NoPart = -3;
+  ChevronPart = -2;
+  ClockPart = -1;
+
+constructor TNotificationArea.Create(AParent: TControl);
+begin
+  inherited Create(AParent);
+  FHotPart := NoPart;
+end;
 
 function TNotificationArea.GetIconCount: LongInt;
 begin
@@ -365,6 +386,50 @@ begin
     FillRectangle(Canvas, MakeRectangle(Middle - Row, Top + Row, 2 * Row + 1, 1), Theme.TrayText);
 end;
 
+function TNotificationArea.PartAt(X, Y: LongInt): LongInt;
+begin
+  if RectangleContainsPoint(ChevronBounds, X, Y) then
+    Exit(ChevronPart);
+  if RectangleContainsPoint(ClockBounds, X, Y) then
+    Exit(ClockPart);
+  Result := IconAt(X, Y);
+  if Result < 0 then
+    Result := NoPart;
+end;
+
+{ The face a part lights up on: a little round an icon or the chevron,
+  the clock's box a little inside the area's height. }
+function TNotificationArea.PartBounds(Part: LongInt): TRectangle;
+var
+  Around: LongInt;
+begin
+  Around := Scaled(IconGap) div 2;
+  case Part of
+    NoPart:
+      Result := MakeRectangle(0, 0, 0, 0);
+    ChevronPart:
+      Result := InflateRectangle(ChevronBounds, Around);
+    ClockPart:
+      begin
+        Result := ClockBounds;
+        Result.Left := Result.Left - Around;
+        Result.Right := Result.Right + Around;
+        Result.Top := Result.Top + Scaled(1);
+        Result.Bottom := Result.Bottom - Scaled(1);
+      end;
+  else
+    Result := InflateRectangle(IconBounds(Part), Around);
+  end;
+end;
+
+procedure TNotificationArea.PaintOutlinedFace(var Canvas: TCanvas);
+begin
+  FillRectangle(Canvas, MakeRectangle(0, 0, RectangleWidth(PixelBounds), RectangleHeight(PixelBounds)),
+    Theme.TrayFace);
+  if FHotPart <> NoPart then
+    DrawOutlinedFlatPart(Canvas, PartBounds(FHotPart), PartStateHot, False);
+end;
+
 procedure TNotificationArea.Paint(var Canvas: TCanvas);
 var
   Box: TRectangle;
@@ -372,8 +437,13 @@ var
   ClockBox: TRectangle;
 begin
   Box := MakeRectangle(0, 0, RectangleWidth(PixelBounds), RectangleHeight(PixelBounds));
-  FillRectangle(Canvas, Box, Theme.TrayFace);
-  DrawEdge(Canvas, Box, Theme.Shadow, Theme.Highlight);
+  if Theme.OutlinedLook then
+    PaintOutlinedFace(Canvas)
+  else
+  begin
+    FillRectangle(Canvas, Box, Theme.TrayFace);
+    DrawEdge(Canvas, Box, Theme.Shadow, Theme.Highlight);
+  end;
   if HasHiddenIcons then
     DrawChevron(Canvas, ChevronBounds);
   for Index := 0 to High(FIcons) do
@@ -384,6 +454,27 @@ begin
     DrawTextInBox(Canvas, ControlFace, FClock, ClockBox, AlignTextCenter, Theme.TrayText)
   else
     DrawTextInBox(Canvas, ControlFace, FClock, ClockBox, AlignTextRight, Theme.TrayText);
+end;
+
+procedure TNotificationArea.PointerMove(X, Y: LongInt; Buttons: LongWord);
+var
+  Part: LongInt;
+begin
+  Part := PartAt(X, Y);
+  if Part = FHotPart then
+    Exit;
+  FHotPart := Part;
+  if Theme.OutlinedLook then
+    Invalidate;
+end;
+
+procedure TNotificationArea.PointerLeave;
+begin
+  if FHotPart = NoPart then
+    Exit;
+  FHotPart := NoPart;
+  if Theme.OutlinedLook then
+    Invalidate;
 end;
 
 procedure TNotificationArea.PointerUp(X, Y: LongInt; Button: LongWord);

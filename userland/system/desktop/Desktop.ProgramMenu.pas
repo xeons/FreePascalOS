@@ -86,7 +86,6 @@ uses
   SysUtils,
   Abi.SystemCalls,
   Drawing.Colors,
-  Drawing.Bevels,
   Windowing.Protocol,
   Windowing.Theme,
   Windowing.Connection,
@@ -94,9 +93,11 @@ uses
   Controls.Text,
   Controls.Keys,
   Controls.IconTheme,
+  Controls.OutlinedParts,
   Configuration.ProgramMenuLists,
   Configuration.ProgramMenus,
   Desktop.Programs,
+  Desktop.FlyoutPainting,
   Desktop.TaskbarPlace,
   Desktop.Report;
 
@@ -211,8 +212,7 @@ var
   TextColor: TColor;
   Side: LongInt;
 begin
-  FillRectangle(Canvas, MakeRectangle(0, 0, PixelWidth, PixelHeight), Theme.Menu);
-  DrawBevel(Canvas, MakeRectangle(0, 0, PixelWidth, PixelHeight), RaisedThemeBevel);
+  PaintFlyoutFace(Canvas, MakeRectangle(0, 0, PixelWidth, PixelHeight));
   Side := Scaled(IconSize);
   for Index := 0 to High(FRows) do
   begin
@@ -222,19 +222,14 @@ begin
     case FRows[Index].Kind of
       RowHeading:
         DrawTextInBox(Canvas, ControlBoldFace, FRows[Index].Text, MakeRectangle(Row.Left + Scaled(6), Top,
-          RectangleWidth(Row) - Scaled(6), Height), AlignTextLeft, Theme.Shadow);
+          RectangleWidth(Row) - Scaled(6), Height), AlignTextLeft, FlyoutHeadingColor);
       RowSeparator:
-        begin
-          FillRectangle(Canvas, MakeRectangle(Row.Left + Scaled(4), Top + Height div 2 - 1, RectangleWidth(Row) -
-            Scaled(8), 1), Theme.Shadow);
-          FillRectangle(Canvas, MakeRectangle(Row.Left + Scaled(4), Top + Height div 2, RectangleWidth(Row) -
-            Scaled(8), 1), Theme.Highlight);
-        end;
+        DrawFlyoutSeparator(Canvas, Row.Left + Scaled(4), Row.Right - Scaled(4), Top + Height div 2);
     else
       TextColor := Theme.MenuText;
       if Index = FHot then
       begin
-        FillRectangle(Canvas, Row, Theme.MenuSelection);
+        PaintHotRow(Canvas, Row);
         TextColor := Theme.MenuSelectionText;
       end;
       Icon := MakeRectangle(Row.Left + Scaled(6), Top + (Height - Side) div 2, Side, Side);
@@ -248,7 +243,9 @@ begin
       begin
         Icon := PinBox(Index);
         Icon := MakeRectangle(Icon.Left + (Height - Side) div 2, Icon.Top + (Height - Side) div 2, Side, Side);
-        if FPinHot then
+        if FPinHot and Theme.OutlinedLook then
+          DrawRoundedOutline(Canvas, InflateRectangle(Icon, Scaled(3)), Scaled(4), OutlineWidth, TextColor)
+        else if FPinHot then
           DrawRectangleOutline(Canvas, InflateRectangle(Icon, Scaled(2)), TextColor);
         if FRows[Index].Kind = RowPinnedItem then
           DrawThemeIcon(Canvas, 'action-unpin', Icon)

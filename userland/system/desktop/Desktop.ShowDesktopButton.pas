@@ -22,7 +22,9 @@
   windows back: Desktop.ShowDesktop, OnClick); the pointer resting on it
   peeks at the desktop (every window an outline: the display server's
   peek) when the taskbar's Peek option is on (OnPeek), until it leaves.
-  Its tooltip says what it does.
+  Its tooltip says what it does. In the outlined look it is a slim
+  strip set off by a separator, softly tinted under the pointer and in
+  the accent's pale tint while held.
 }
 unit Desktop.ShowDesktopButton;
 
@@ -46,6 +48,7 @@ type
     FHeld: Boolean;
     FHorizontal: Boolean;
     FOnHover: TPeekEvent;
+    procedure PaintOutlined(var Canvas: TCanvas; const Box: TRectangle);
   protected
     procedure Paint(var Canvas: TCanvas); override;
     procedure PointerDown(X, Y: LongInt; Button: LongWord); override;
@@ -69,7 +72,8 @@ uses
   Drawing.Colors,
   Drawing.Bevels,
   Windowing.Theme,
-  Windowing.Connection;
+  Windowing.Connection,
+  Controls.OutlinedParts;
 
 constructor TShowDesktopButton.Create(AParent: TControl);
 begin
@@ -84,12 +88,36 @@ begin
   Result := 14;
 end;
 
+procedure TShowDesktopButton.PaintOutlined(var Canvas: TCanvas; const Box: TRectangle);
+var
+  Face: TColor;
+  Inset: LongInt;
+begin
+  Face := Theme.TaskbarFace;
+  if FHeld then
+    Face := Theme.AccentSoft
+  else if FHot then
+    Face := MixColors(Theme.TaskbarFace, Theme.AccentSoft, 140);
+  FillRectangle(Canvas, Box, Face);
+  { The separator that sets it off, short of the taskbar's edges. }
+  Inset := Scaled(4);
+  if FHorizontal then
+    DrawSeparatorVertical(Canvas, 0, Inset, RectangleHeight(Box) - Inset)
+  else
+    DrawSeparatorHorizontal(Canvas, Inset, RectangleWidth(Box) - Inset, 0);
+end;
+
 procedure TShowDesktopButton.Paint(var Canvas: TCanvas);
 var
   Box: TRectangle;
   Face: TColor;
 begin
   Box := MakeRectangle(0, 0, RectangleWidth(PixelBounds), RectangleHeight(PixelBounds));
+  if Theme.OutlinedLook then
+  begin
+    PaintOutlined(Canvas, Box);
+    Exit;
+  end;
   Face := Theme.TaskbarFace;
   if FHeld then
     Face := Theme.TaskButtonActiveFace

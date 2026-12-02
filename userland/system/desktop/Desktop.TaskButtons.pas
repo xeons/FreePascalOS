@@ -28,7 +28,11 @@
   (the band's timer turns FlashOn); several windows show the edges of
   further buttons behind; the progress tints the button from the left
   and an overlay sits on the icon's corner when the program asks
-  (Desktop.TaskButtonPainting). The pointer over it lightens it.
+  (Desktop.TaskButtonPainting). The pointer over it lightens it. In
+  the outlined look the buttons are rounded and flat: a pinned program's
+  shows only under the pointer, a running window's has a quiet outlined
+  face, the active window's the accent's pale tint and a short accent
+  bar, and one asking for attention glows amber.
 
   What the pointer does is passed on with the modifiers held: a click
   (let go over it), a middle click, a right click (let go: the release
@@ -46,8 +50,10 @@ interface
 
 uses
   Drawing.Rectangles,
+  Drawing.Colors,
   Drawing.Canvas,
-  Controls.Base;
+  Controls.Base,
+  Controls.OutlinedParts;
 
 type
   TTaskButtonLook = record
@@ -94,6 +100,12 @@ type
     function Contains(X, Y: LongInt): Boolean;
     procedure SetFlashOn(Value: Boolean);
     procedure SetPhase(Value: LongInt);
+    function OutlinedStackCount: LongInt;
+    function PartState: TPartState;
+    function PaintBevelledFace(var Canvas: TCanvas; const Box: TRectangle; out TextColor: TColor;
+      out Face: TColor): TRectangle;
+    function PaintOutlinedFace(var Canvas: TCanvas; const Box: TRectangle; out TextColor: TColor;
+      out Face: TColor): TRectangle;
   protected
     procedure Paint(var Canvas: TCanvas); override;
     procedure PointerDown(X, Y: LongInt; Button: LongWord); override;
@@ -129,7 +141,6 @@ implementation
 
 uses
   Abi.SystemCalls,
-  Drawing.Colors,
   Drawing.Bevels,
   Windowing.Protocol,
   Windowing.Theme,
@@ -198,33 +209,47 @@ var
   Side: LongInt;
   Height: LongInt;
 begin
+  { Pressed in, the bevelled look moves what it shows a pixel; the
+    outlined look stays flat. }
   Shift := 0;
-  if FLook.Active or FHeld then
+  if (FLook.Active or FHeld) and not Theme.OutlinedLook then
     Shift := 1;
   Side := Scaled(IconSize);
   Height := RectangleHeight(PixelBounds);
   if FLook.Captioned then
     Result := MakeRectangle(Scaled(Spacing) + Shift, (Height - Side) div 2 + Shift, Side, Side)
   else
-    Result := MakeRectangle((RectangleWidth(PixelBounds) - Side) div 2 + Shift, (Height - Side) div 2 + Shift, Side,
-      Side);
+    Result := MakeRectangle((RectangleWidth(StackedFaceBox(MakeRectangle(0, 0, RectangleWidth(PixelBounds), Height),
+      OutlinedStackCount)) - Side) div 2 + Shift, (Height - Side) div 2 + Shift, Side, Side);
 end;
 
-procedure TTaskButton.Paint(var Canvas: TCanvas);
-var
-  Box: TRectangle;
-  Shift: LongInt;
-  Mark: TRectangle;
-  Caption: TRectangle;
-  Pressed: Boolean;
-  TextColor: TColor;
-  Face: TColor;
+{ The windows the outlined look shows as cards behind the button (none
+  in the bevelled look, whose edges are drawn inside it). }
+function TTaskButton.OutlinedStackCount: LongInt;
 begin
-  Box := MakeRectangle(0, 0, RectangleWidth(PixelBounds), RectangleHeight(PixelBounds));
-  Pressed := FLook.Active or FHeld;
-  Shift := 0;
+  if Theme.OutlinedLook then
+    Result := FLook.WindowCount
+  else
+    Result := 1;
+end;
+
+function TTaskButton.PartState: TPartState;
+begin
+  if FHeld then
+    Result := PartStatePressed
+  else if FHot then
+    Result := PartStateHot
+  else
+    Result := PartStateNormal;
+end;
+
+{ The bevelled look: a raised button, pressed in on a lighter face for
+  the active window, the selection colour while flashing. }
+function TTaskButton.PaintBevelledFace(var Canvas: TCanvas; const Box: TRectangle; out TextColor: TColor;
+  out Face: TColor): TRectangle;
+begin
   TextColor := Theme.TaskbarText;
-  if Pressed then
+  if FLook.Active or FHeld then
     Face := Theme.TaskButtonActiveFace
   else if FHot then
     Face := MixColors(Theme.TaskbarFace, Theme.Highlight, 96)
@@ -238,15 +263,90 @@ begin
   FillRectangle(Canvas, Box, Face);
   { The progress behind what the button shows, inside its edge. }
   DrawProgress(Canvas, InflateRectangle(Box, -Scaled(2)), Face, FLook.ProgressState, FLook.ProgressValue, FPhase);
-  if Pressed then
-  begin
-    DrawBevel(Canvas, Box, SunkenThemeBevel);
-    Shift := 1;
-  end
+  if FLook.Active or FHeld then
+    DrawBevel(Canvas, Box, SunkenThemeBevel)
   else
     DrawBevel(Canvas, Box, RaisedThemeBevel);
   DrawStackEdges(Canvas, Box, FLook.WindowCount);
+  Result := Box;
+end;
+
+{ The outlined look: a pinned program's button is flat until the pointer
+  comes; a running window's has a quiet outlined face; the active
+  window's is checked (the accent's pale tint) with a short accent bar
+  under the icon; one asking for attention glows amber; further
+  windows are cards behind it. }
+function TTaskButton.PaintOutlinedFace(var Canvas: TCanvas; const Box: TRectangle; out TextColor: TColor;
+  out Face: TColor): TRectangle;
+var
+  Running: Boolean;
+  Bar: TRectangle;
+  Icon: TRectangle;
+  BarLength: LongInt;
+  BarThickness: LongInt;
+begin
+  TextColor := Theme.TaskbarText;
+  Result := StackedFaceBox(Box, FLook.WindowCount);
+  Running := (FLook.WindowCount > 0) or (FLook.IconWindowId <> 0);
+  Face := MixColors(Theme.TaskbarFace, Theme.Field, 150);
+  if FLook.Attention and FFlashOn then
+  begin
+    Face := MixColors(Theme.TaskbarFace, AttentionAmber, 110);
+    DrawStackCards(Canvas, Box, FLook.WindowCount, Face);
+    DrawOutlinedBox(Canvas, Result, ControlRadius, Face, AttentionAmber);
+  end
+  else if FLook.Active then
+  begin
+    Face := Theme.AccentSoft;
+    DrawStackCards(Canvas, Box, FLook.WindowCount, Face);
+    DrawOutlinedFlatPart(Canvas, Result, PartState, True);
+  end
+  else if Running and (PartState = PartStateNormal) then
+  begin
+    DrawStackCards(Canvas, Box, FLook.WindowCount, Face);
+    DrawOutlinedBox(Canvas, Result, ControlRadius, Face, MixColors(Theme.Separator, Theme.Outline, 96));
+  end
+  else
+  begin
+    if Running then
+      DrawStackCards(Canvas, Box, FLook.WindowCount, Face);
+    Face := Theme.TaskbarFace;
+    DrawOutlinedFlatPart(Canvas, Result, PartState, False);
+    if PartState = PartStateHot then
+      Face := Theme.ButtonHotTop;
+  end;
+  { The progress inside the outline. }
+  DrawProgress(Canvas, InflateRectangle(Result, -2 * OutlineWidth), Face, FLook.ProgressState, FLook.ProgressValue,
+    FPhase);
+  if FLook.Active and (FLook.ProgressState = TaskbarProgressNone) then
+  begin
+    { Under the icon, clear of the caption. }
+    Icon := IconBox;
+    BarThickness := Scaled(2);
+    BarLength := RectangleWidth(Icon) * 3 div 4;
+    Bar := MakeRectangle((Icon.Left + Icon.Right - BarLength) div 2, Result.Bottom - OutlineWidth - BarThickness,
+      BarLength, BarThickness);
+    FillRoundedBox(Canvas, Bar, BarThickness div 2, Theme.Accent);
+  end;
+end;
+
+procedure TTaskButton.Paint(var Canvas: TCanvas);
+var
+  Box: TRectangle;
+  FaceBox: TRectangle;
+  Shift: LongInt;
+  Mark: TRectangle;
+  Caption: TRectangle;
+  TextColor: TColor;
+  Face: TColor;
+begin
+  Box := MakeRectangle(0, 0, RectangleWidth(PixelBounds), RectangleHeight(PixelBounds));
+  if Theme.OutlinedLook then
+    FaceBox := PaintOutlinedFace(Canvas, Box, TextColor, Face)
+  else
+    FaceBox := PaintBevelledFace(Canvas, Box, TextColor, Face);
   Mark := IconBox;
+  Shift := Mark.Top - (RectangleHeight(Box) - RectangleHeight(Mark)) div 2;
   if FLook.IconWindowId <> 0 then
   begin
     if not DrawTaskIcon(Canvas, FLook.IconWindowId, Mark) then
@@ -260,9 +360,14 @@ begin
   if FLook.Captioned then
   begin
     Caption := MakeRectangle(Mark.Right + Scaled(Spacing), Shift,
-      RectangleWidth(Box) - Mark.Right - 2 * Scaled(Spacing), RectangleHeight(Box));
+      FaceBox.Right - Mark.Right - 2 * Scaled(Spacing), RectangleHeight(Box));
     if FLook.Minimized and not (FLook.Attention and FFlashOn) then
-      TextColor := Theme.Shadow;
+    begin
+      if Theme.OutlinedLook then
+        TextColor := MixColors(Theme.TaskbarText, Face, 110)
+      else
+        TextColor := Theme.Shadow;
+    end;
     if FLook.Active then
       DrawTextInBox(Canvas, ControlBoldFace, FLook.Caption, Caption, AlignTextLeft, TextColor)
     else

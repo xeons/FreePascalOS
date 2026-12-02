@@ -36,10 +36,14 @@ unit Desktop.SmallPictures;
 interface
 
 uses
+  Drawing.Colors,
   Drawing.Rectangles,
   Drawing.Canvas;
 
 procedure DrawStartMark(const Canvas: TCanvas; const Box: TRectangle);
+{ The Start mark in one colour, for a button filled with the accent: a
+  sun rising over the horizon with three rays above it. }
+procedure DrawStartGlyph(const Canvas: TCanvas; const Box: TRectangle; Color: TColor);
 procedure DrawTaskWindowMark(const Canvas: TCanvas; const Box: TRectangle);
 { Picture: NotificationPicture* (Windowing.Protocol); an unknown one is
   drawn as information. }
@@ -48,7 +52,6 @@ procedure DrawNotificationPicture(const Canvas: TCanvas; Picture: LongWord; cons
 implementation
 
 uses
-  Drawing.Colors,
   Drawing.Rasterizer,
   Windowing.Protocol,
   Controls.PictureGrid,
@@ -80,6 +83,35 @@ begin
     PrecisePoint(22, 14.5), PrecisePoint(29.5, 20), PrecisePoint(27, 25.5), PrecisePoint(21, 29.5),
     PrecisePoint(11, 29.5), PrecisePoint(5, 25.5)], HillColor, ColorTransparent, 0);
   DrawGridRing(Canvas, Grid, 16, 16, 15, 1.6, OutlineColor);
+end;
+
+procedure DrawStartGlyph(const Canvas: TCanvas; const Box: TRectangle; Color: TColor);
+const
+  { The sun's half disc in points along its arc. }
+  ArcSteps = 16;
+  CenterX = 16;
+  Horizon = 20;
+  SunRadius = 8;
+var
+  Grid: TPictureGrid;
+  Sun: array[0..ArcSteps] of TPrecisePoint;
+  Step: LongInt;
+  Angle: Double;
+begin
+  Grid := GridFor(Box);
+  for Step := 0 to ArcSteps do
+  begin
+    Angle := Pi + Step * Pi / ArcSteps;
+    Sun[Step] := PrecisePoint(CenterX + SunRadius * Cos(Angle), Horizon + SunRadius * Sin(Angle));
+  end;
+  DrawGridPolygon(Canvas, Grid, Sun, Color, ColorTransparent, 0);
+  { The rays: up, and either side at an angle. }
+  DrawGridLine(Canvas, Grid, 16, 3, 16, 7.5, 2.6, Color);
+  DrawGridLine(Canvas, Grid, 5.5, 8, 8.5, 11, 2.6, Color);
+  DrawGridLine(Canvas, Grid, 26.5, 8, 23.5, 11, 2.6, Color);
+  { The horizon and a shorter line below it. }
+  DrawGridLine(Canvas, Grid, 3, 23.5, 29, 23.5, 2.6, Color);
+  DrawGridLine(Canvas, Grid, 9, 28, 23, 28, 2.6, Color);
 end;
 
 procedure DrawTaskWindowMark(const Canvas: TCanvas; const Box: TRectangle);

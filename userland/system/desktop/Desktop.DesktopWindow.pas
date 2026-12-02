@@ -108,6 +108,7 @@ uses
   Windowing.SettingsChanges,
   Controls.Keys,
   Controls.Text,
+  Controls.OutlinedParts,
   Desktop.Programs,
   Desktop.ProgramPictures,
   Desktop.Wallpaper,
@@ -253,11 +254,28 @@ procedure TDesktopWindow.PaintIcon(var Canvas: TCanvas; Index: LongInt);
 var
   Picture: TRectangle;
   Caption: TRectangle;
+  Around: TRectangle;
 begin
   Picture := PictureBounds(Index);
   Caption := CaptionBounds(Index);
+  if (Index = FSelected) and Theme.OutlinedLook then
+  begin
+    { The outlined look: picture and caption on a rounded, translucent
+      box of the accent with a light edge; the caption keeps its shadow. }
+    Around.Left := Picture.Left;
+    if Caption.Left < Around.Left then
+      Around.Left := Caption.Left;
+    Around.Right := Picture.Right;
+    if Caption.Right > Around.Right then
+      Around.Right := Caption.Right;
+    Around.Top := Picture.Top;
+    Around.Bottom := Caption.Bottom;
+    Around := InflateRectangle(Around, Scaled(2));
+    FillRoundedBox(Canvas, Around, ControlRadius, WithAlpha(Theme.Accent, 120));
+    DrawRoundedOutline(Canvas, Around, ControlRadius, OutlineWidth, WithAlpha(Theme.AccentSoft, 210));
+  end;
   DrawProgramPicture(Canvas, DesktopPrograms[Index], Picture);
-  if Index = FSelected then
+  if (Index = FSelected) and not Theme.OutlinedLook then
   begin
     FillRectangle(Canvas, Picture, SelectedTint);
     FillRectangle(Canvas, Caption, Theme.Selection);

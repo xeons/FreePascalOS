@@ -21,7 +21,9 @@
   bold caption on a raised button, pressed in while its menu is open.
   A press opens the menu at once (OnClick), as a menu bar's heading
   does, so the release lands on the open menu's owner and chooses
-  nothing.
+  nothing. In the outlined look it is a rounded square in the accent's
+  gradient (lighter under the pointer, darker while its menu is open)
+  with the mark drawn in one colour, the text colour on the accent.
 }
 unit Desktop.StartButton;
 
@@ -31,6 +33,7 @@ unit Desktop.StartButton;
 interface
 
 uses
+  Drawing.Rectangles,
   Drawing.Canvas,
   Controls.Base;
 
@@ -38,10 +41,14 @@ type
   TStartButton = class(TControl)
   private
     FDown: Boolean;
+    FHot: Boolean;
     procedure SetDown(Value: Boolean);
+    procedure PaintOutlined(var Canvas: TCanvas; const Box: TRectangle);
   protected
     procedure Paint(var Canvas: TCanvas); override;
     procedure PointerDown(X, Y: LongInt; Button: LongWord); override;
+    procedure PointerEnter; override;
+    procedure PointerLeave; override;
   public
     { The width it wants (logical units). }
     function PreferredWidth: LongInt;
@@ -53,11 +60,12 @@ implementation
 
 uses
   Abi.SystemCalls,
-  Drawing.Rectangles,
+  Drawing.Colors,
   Drawing.Bevels,
   Windowing.Theme,
   Windowing.Connection,
   Controls.Text,
+  Controls.OutlinedParts,
   Desktop.SmallPictures;
 
 const
@@ -68,6 +76,8 @@ const
 function TStartButton.PreferredWidth: LongInt;
 begin
   Result := Spacing + MarkSize + Spacing + Unscaled(TextWidth(ControlBoldFace, Text)) + 2 * Spacing;
+  if Theme.OutlinedLook then
+    Inc(Result, 2 * Spacing);
 end;
 
 procedure TStartButton.SetDown(Value: Boolean);
@@ -78,6 +88,35 @@ begin
   Invalidate;
 end;
 
+procedure TStartButton.PaintOutlined(var Canvas: TCanvas; const Box: TRectangle);
+var
+  State: TPartState;
+  Mark: TRectangle;
+  Caption: TRectangle;
+  Color: TColor;
+begin
+  if FDown then
+    State := PartStatePressed
+  else if FHot then
+    State := PartStateHot
+  else
+    State := PartStateNormal;
+  DrawOutlinedButton(Canvas, Box, State, EmphasisPrimary);
+  Color := ButtonTextColor(State, EmphasisPrimary);
+  if Text = '' then
+    Mark := MakeRectangle((RectangleWidth(Box) - Scaled(MarkSize)) div 2, (RectangleHeight(Box) - Scaled(MarkSize))
+      div 2, Scaled(MarkSize), Scaled(MarkSize))
+  else
+    Mark := MakeRectangle(Scaled(Spacing + 2), (RectangleHeight(Box) - Scaled(MarkSize)) div 2, Scaled(MarkSize),
+      Scaled(MarkSize));
+  DrawStartGlyph(Canvas, Mark, Color);
+  if Text = '' then
+    Exit;
+  Caption := MakeRectangle(Mark.Right + Scaled(Spacing), 0, RectangleWidth(Box) - Mark.Right - Scaled(Spacing),
+    RectangleHeight(Box));
+  DrawTextInBox(Canvas, ControlBoldFace, Text, Caption, AlignTextLeft, Color);
+end;
+
 procedure TStartButton.Paint(var Canvas: TCanvas);
 var
   Box: TRectangle;
@@ -86,6 +125,11 @@ var
   Caption: TRectangle;
 begin
   Box := MakeRectangle(0, 0, RectangleWidth(PixelBounds), RectangleHeight(PixelBounds));
+  if Theme.OutlinedLook then
+  begin
+    PaintOutlined(Canvas, Box);
+    Exit;
+  end;
   { The theme's gold (lighter at the top; held down, the other way
     round) or the plain face. }
   if not Theme.TintedStartButton then
@@ -114,6 +158,18 @@ procedure TStartButton.PointerDown(X, Y: LongInt; Button: LongWord);
 begin
   if Button = ButtonLeft then
     Click;
+end;
+
+procedure TStartButton.PointerEnter;
+begin
+  FHot := True;
+  Invalidate;
+end;
+
+procedure TStartButton.PointerLeave;
+begin
+  FHot := False;
+  Invalidate;
 end;
 
 end.

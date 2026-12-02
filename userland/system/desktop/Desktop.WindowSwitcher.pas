@@ -83,7 +83,6 @@ implementation
 uses
   SysUtils,
   Drawing.Colors,
-  Drawing.Bevels,
   Image.Surfaces,
   Windowing.Protocol,
   Windowing.Theme,
@@ -95,6 +94,7 @@ uses
   Windowing.WindowThumbnails,
   Controls.Text,
   Controls.WindowIcons,
+  Desktop.FlyoutPainting,
   Desktop.TaskIcons,
   Desktop.SmallPictures,
   Desktop.Report;
@@ -145,7 +145,8 @@ begin
     Display.LogicalHeight := Height;
   end;
   inherited Create('Switch windows', Display.Left + (Display.LogicalWidth - Width) div 2,
-    Display.Top + (Display.LogicalHeight - Height) div 2, Width, Height, WindowTopmost or WindowNoActivate);
+    Display.Top + (Display.LogicalHeight - Height) div 2, Width, Height,
+    WindowTopmost or WindowNoActivate or WindowPopupShape);
   Root.OnPaint := @PaintCells;
   FChosen := 0;
   if Length(FIds) > 1 then
@@ -206,18 +207,12 @@ var
   Icon: TRectangle;
   Side: LongInt;
 begin
-  FillRectangle(Canvas, MakeRectangle(0, 0, PixelWidth, PixelHeight), Theme.Menu);
-  DrawBevel(Canvas, MakeRectangle(0, 0, PixelWidth, PixelHeight), RaisedThemeBevel);
+  PaintFlyoutFace(Canvas, MakeRectangle(0, 0, PixelWidth, PixelHeight));
   Side := Scaled(32);
   for Index := 0 to High(FIds) do
   begin
     Cell := CellBounds(Index);
-    if Index = FChosen then
-    begin
-      FillRectangle(Canvas, Cell, MixColors(Theme.Menu, Theme.MenuSelection, 64));
-      DrawRectangleOutline(Canvas, Cell, Theme.MenuSelection);
-      DrawRectangleOutline(Canvas, InflateRectangle(Cell, -1), Theme.MenuSelection);
-    end;
+    PaintFlyoutCell(Canvas, Cell, False, Index = FChosen);
     Box := InflateRectangle(Cell, -Scaled(CellPadding));
     if FPictures[Index] <> nil then
     begin
@@ -226,7 +221,7 @@ begin
         FPictures[Index].Height);
       DrawSurface(Canvas, ImageSurface(FPictures[Index]), MakeRectangle(0, 0, FPictures[Index].Width,
         FPictures[Index].Height), Box.Left, Box.Top, False, AlphaOpaque);
-      DrawRectangleOutline(Canvas, InflateRectangle(Box, 1), Theme.Shadow);
+      DrawPictureFrame(Canvas, InflateRectangle(Box, 1));
     end;
     { The window's icon over the bottom left of its picture. }
     Icon := MakeRectangle(Cell.Left + Scaled(CellPadding), Cell.Bottom - Scaled(CellPadding) - Side, Side, Side);
@@ -240,6 +235,7 @@ begin
   else
     DrawTextInBox(Canvas, ControlFace, 'No windows', MakeRectangle(0, 0, PixelWidth, PixelHeight), AlignTextCenter,
       Theme.MenuText);
+  DrawFlyoutOutline(Canvas, MakeRectangle(0, 0, PixelWidth, PixelHeight));
 end;
 
 procedure TWindowSwitcher.Step(Count: LongInt; Rows: Boolean);

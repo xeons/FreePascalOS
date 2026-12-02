@@ -27,7 +27,8 @@
   forward), and so is its going (Windowing.Shell's AnswerNotification).
   Those that come meanwhile wait their turn. The user can keep a
   program's icon from showing them (Taskbar/Icons: hide): the taskbar
-  drops them before they get here.
+  drops them before they get here. In the outlined look it is a rounded
+  card in the menu's colours with the accent along its left side.
 
   It says "balloon TITLE" when one shows, "balloon-clicked TITLE" and
   "balloon-gone TITLE", and "place balloon X Y" and "place
@@ -113,6 +114,8 @@ uses
   Windowing.Shell,
   Controls.Text,
   Controls.IconTheme,
+  Controls.OutlinedParts,
+  Desktop.FlyoutPainting,
   Desktop.SmallPictures,
   Desktop.TaskbarOptions,
   Desktop.TaskbarPlace,
@@ -286,7 +289,8 @@ begin
   { At the notification area's end of the taskbar. }
   if IsHorizontal(TaskbarEdge) then
     Left := TaskbarBounds.Right - BalloonWidth - Padding;
-  inherited Create('Notification', Left, Top, BalloonWidth, Height, WindowTopmost or WindowNoActivate, AOwner);
+  inherited Create('Notification', Left, Top, BalloonWidth, Height,
+    WindowTopmost or WindowNoActivate or WindowPopupShape, AOwner);
   Root.OnPaint := @PaintBalloon;
   StartTimer(GoneTimer, DisplayMilliseconds);
 end;
@@ -306,24 +310,42 @@ var
   Index: LongInt;
   TextLeft: LongInt;
   Top: LongInt;
+  Face: TColor;
+  TextColor: TColor;
 begin
   Box := MakeRectangle(0, 0, PixelWidth, PixelHeight);
-  FillRectangle(Canvas, Box, Theme.Tooltip);
-  DrawRectangleOutline(Canvas, Box, Theme.TooltipText);
+  if Theme.OutlinedLook then
+  begin
+    Face := Theme.Menu;
+    TextColor := Theme.MenuText;
+    FillRectangle(Canvas, Box, Face);
+    FillRoundedBox(Canvas, MakeRectangle(Scaled(3), Scaled(Padding), Scaled(3), PixelHeight - 2 * Scaled(Padding)),
+      Scaled(1), Theme.Accent);
+  end
+  else
+  begin
+    Face := Theme.Tooltip;
+    TextColor := Theme.TooltipText;
+    FillRectangle(Canvas, Box, Face);
+    DrawRectangleOutline(Canvas, Box, TextColor);
+  end;
   Icon := MakeRectangle(Scaled(Padding), Scaled(Padding), Scaled(IconSize), Scaled(IconSize));
   DrawNotificationPicture(Canvas, FBalloon.Picture, Icon);
   TextLeft := Icon.Right + Scaled(Padding);
   DrawTextInBox(Canvas, ControlBoldFace, FBalloon.Title, MakeRectangle(TextLeft, Scaled(Padding),
-    CloseBox.Left - TextLeft, Scaled(LineHeight)), AlignTextLeft, Theme.TooltipText);
+    CloseBox.Left - TextLeft, Scaled(LineHeight)), AlignTextLeft, TextColor);
   Top := Scaled(Padding + LineHeight + 4);
   for Index := 0 to High(FLines) do
     DrawTextInBox(Canvas, ControlFace, FLines[Index], MakeRectangle(TextLeft, Top + Index * Scaled(LineHeight),
-      PixelWidth - TextLeft - Scaled(Padding), Scaled(LineHeight)), AlignTextLeft, Theme.TooltipText);
+      PixelWidth - TextLeft - Scaled(Padding), Scaled(LineHeight)), AlignTextLeft, TextColor);
   Icon := InflateRectangle(CloseBox, -Scaled(2));
-  if FCloseHot then
-    FillRectangle(Canvas, CloseBox, MixColors(Theme.Tooltip, Theme.TooltipText, 48));
+  if FCloseHot and Theme.OutlinedLook then
+    DrawOutlinedFlatPart(Canvas, CloseBox, PartStateHot, False)
+  else if FCloseHot then
+    FillRectangle(Canvas, CloseBox, MixColors(Face, TextColor, 48));
   if not DrawThemeIcon(Canvas, 'action-close', Icon) then
-    DrawRectangleOutline(Canvas, Icon, Theme.TooltipText);
+    DrawRectangleOutline(Canvas, Icon, TextColor);
+  DrawFlyoutOutline(Canvas, Box);
 end;
 
 procedure TBalloonWindow.Finish(Clicked: Boolean);

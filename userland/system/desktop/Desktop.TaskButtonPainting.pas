@@ -24,6 +24,12 @@
   colour when stopped; a band moving to and fro when its length is
   unknown), the edges of further buttons behind it when it holds
   several windows, and an overlay picture over the icon's corner.
+
+  In the outlined look the progress is a rounded tint in the accent
+  (amber when paused, the error colour when stopped), further windows
+  are rounded cards peeking out behind the button's right side, and an
+  overlay sits on a small badge of the taskbar's face so it reads over
+  any icon.
 }
 unit Desktop.TaskButtonPainting;
 
@@ -37,6 +43,11 @@ uses
   Drawing.Rectangles,
   Drawing.Canvas;
 
+const
+  { The outlined look's colour for what waits on the user: a button
+    asking for attention, a paused progress. }
+  AttentionAmber = $FFF0A30A;
+
 { The progress in Box (the button inside its edge), over Face: State and
   Value as RequestSetTaskbarProgress has them; Phase moves an unknown
   length's band (0 to 99). }
@@ -45,6 +56,13 @@ procedure DrawProgress(const Canvas: TCanvas; const Box: TRectangle; Face: TColo
 { Edges of further buttons behind Box, along its right side, for a
   button holding Count windows (one edge for two, two for more). }
 procedure DrawStackEdges(const Canvas: TCanvas; const Box: TRectangle; Count: LongInt);
+{ The outlined look's stack: the button's own face in Box, narrowed to
+  leave room on the right for the cards of further windows behind it
+  (Box itself for a single window). }
+function StackedFaceBox(const Box: TRectangle; Count: LongInt): TRectangle;
+{ The cards of further windows behind the face StackedFaceBox gives,
+  Fill their face. }
+procedure DrawStackCards(const Canvas: TCanvas; const Box: TRectangle; Count: LongInt; Fill: TColor);
 { Overlay picture Name over the bottom right of the icon in IconBox. }
 procedure DrawOverlay(const Canvas: TCanvas; const IconBox: TRectangle; const Name: string);
 
@@ -54,7 +72,26 @@ uses
   Windowing.Protocol,
   Windowing.Theme,
   Windowing.Connection,
-  Controls.IconTheme;
+  Controls.IconTheme,
+  Controls.OutlinedParts;
+
+function ProgressColor(State: LongWord): TColor;
+begin
+  case State of
+    TaskbarProgressPaused:
+      if Theme.OutlinedLook then
+        Result := AttentionAmber
+      else
+        Result := Theme.DisabledText;
+    TaskbarProgressError:
+      Result := Theme.Error;
+  else
+    if Theme.OutlinedLook then
+      Result := Theme.Accent
+    else
+      Result := Theme.Selection;
+  end;
+end;
 
 procedure DrawProgress(const Canvas: TCanvas; const Box: TRectangle; Face: TColor; State: LongWord; Value: LongInt;
   Phase: LongInt);
@@ -64,17 +101,11 @@ var
   Color: TColor;
   BandWidth: LongInt;
   Thickness: LongInt;
+  Radius: LongInt;
 begin
   if (State = TaskbarProgressNone) or (RectangleWidth(Box) <= 2) then
     Exit;
-  case State of
-    TaskbarProgressPaused:
-      Color := Theme.DisabledText;
-    TaskbarProgressError:
-      Color := Theme.Error;
-  else
-    Color := Theme.Selection;
-  end;
+  Color := ProgressColor(State);
   Done := Box;
   if State = TaskbarProgressIndeterminate then
   begin
@@ -90,10 +121,23 @@ begin
     Done.Right := Box.Left + Int64(RectangleWidth(Box)) * Value div TaskbarProgressMaximum;
   if RectangleWidth(Done) <= 0 then
     Exit;
-  FillRectangle(Canvas, Done, MixColors(Face, Color, 72));
   Thickness := Scaled(2);
   if Thickness < 1 then
     Thickness := 1;
+  if Theme.OutlinedLook then
+  begin
+    { A rounded tint, its line kept off the rounded ends. }
+    Radius := ControlRadius - OutlineWidth;
+    if Radius > RectangleWidth(Done) div 2 then
+      Radius := RectangleWidth(Done) div 2;
+    FillRoundedBox(Canvas, Done, Radius, MixColors(Face, Color, 64));
+    Line := MakeRectangle(Done.Left + Radius div 2, Done.Bottom - Thickness, RectangleWidth(Done) - Radius,
+      Thickness);
+    if RectangleWidth(Line) > 0 then
+      FillRoundedBox(Canvas, Line, Thickness div 2, Color);
+    Exit;
+  end;
+  FillRectangle(Canvas, Done, MixColors(Face, Color, 72));
   Line := MakeRectangle(Done.Left, Done.Bottom - Thickness, RectangleWidth(Done), Thickness);
   FillRectangle(Canvas, Line, Color);
 end;
@@ -124,6 +168,50 @@ begin
   end;
 end;
 
+{ How many cards show behind a button of Count windows, and how far
+  apart (pixels). }
+function StackCards(Count: LongInt): LongInt;
+begin
+  if Count < 2 then
+    Result := 0
+  else if Count = 2 then
+    Result := 1
+  else
+    Result := 2;
+end;
+
+function StackStep: LongInt;
+begin
+  Result := Scaled(3);
+  if Result < 2 then
+    Result := 2;
+end;
+
+function StackedFaceBox(const Box: TRectangle; Count: LongInt): TRectangle;
+begin
+  Result := Box;
+  Result.Right := Result.Right - StackCards(Count) * StackStep;
+end;
+
+procedure DrawStackCards(const Canvas: TCanvas; const Box: TRectangle; Count: LongInt; Fill: TColor);
+var
+  Face: TRectangle;
+  Card: TRectangle;
+  Index: LongInt;
+  Step: LongInt;
+begin
+  Face := StackedFaceBox(Box, Count);
+  Step := StackStep;
+  { The farthest first, each a step to the right and a little shorter. }
+  for Index := StackCards(Count) downto 1 do
+  begin
+    Card := OffsetRectangle(Face, Index * Step, 0);
+    Card.Top := Card.Top + Index * Step;
+    Card.Bottom := Card.Bottom - Index * Step;
+    DrawOutlinedBox(Canvas, Card, ControlRadius, Fill, Theme.Outline);
+  end;
+end;
+
 procedure DrawOverlay(const Canvas: TCanvas; const IconBox: TRectangle; const Name: string);
 var
   Side: LongInt;
@@ -135,6 +223,8 @@ begin
   if Side < 6 then
     Side := 6;
   Box := MakeRectangle(IconBox.Right - Side + Side div 4, IconBox.Bottom - Side + Side div 4, Side, Side);
+  if Theme.OutlinedLook then
+    FillRoundedBox(Canvas, InflateRectangle(Box, Scaled(1)), Side div 3, Theme.TaskbarFace);
   DrawThemeIcon(Canvas, Name, Box);
 end;
 
