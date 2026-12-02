@@ -11511,16 +11511,28 @@ end is never stuck in a lock.
 The loader lays out thread-local storage with the static model of x86-64
 variant II: the TLS block of the program and of each library loaded with
 it sits at a fixed offset below the thread pointer, and the thread pointer
-points at a control block whose first word points to itself (`%fs:0`),
-followed by a word for the user runtime and the thread id
-(`ThreadBlock*` in `Abi.SystemCalls`). Every new thread gets fresh copies
-of the TLS images. The loader handles the TLS relocations DTPMOD64,
-DTPOFF64, TPOFF64 and TPOFF32; a module's "id" is its offset from the
-thread pointer, so `__tls_get_addr` in the System unit is one addition.
-On AArch64 the layout is variant I instead (see "The AArch64 port"),
-with a word below the thread pointer for the runtime; the processor's
-layout and relocation numbers are in
-`kernel/processes/<arch>/Processes.Arch.ImageFormat`.
+points at a control block whose first word points to itself (`%fs:0`).
+Every new thread gets fresh copies of the TLS images. The loader handles
+the TLS relocations DTPMOD64, DTPOFF64, TPOFF64 and TPOFF32; a module's
+"id" is its offset from the thread pointer, so `__tls_get_addr` in the
+System unit is one addition. On AArch64 the layout is variant I instead
+(see "The AArch64 port"); the processor's layout and relocation numbers
+are in `kernel/processes/<arch>/Processes.Arch.ImageFormat`.
+
+The control block (`ThreadBlock*` in `Abi.SystemCalls`) has the C
+library's layout, mlibc's `Tcb`, so that C libraries a Pascal program
+loads run on its threads (see "C libraries in Pascal programs"): on
+x86-64 256 bytes from the thread pointer up - the self pointer at
+`%fs:0`, the user runtime's two words at `%fs:8` (the runtime word,
+where libsystem keeps the threadvar block) and `%fs:16` (the dynamic
+TLS vector), which are the two words mlibc's dynamic linker keeps for
+its own TLS vector (in a Pascal program the dynamic linker is the kernel
+with libsystem), the thread id (32 bits) at `%fs:24`, where mlibc's
+locks read it, and the stack protector's guard at `%fs:0x28`; on
+AArch64 the block ends with the ABI's 16 bytes at the thread pointer
+and lies in the 240 bytes below it, the runtime word at -120, the
+vector at -112 and the thread id at -104. The kernel fills in the self
+pointer and the thread id; the rest starts zero.
 
 The static layout is fixed once the program is loaded, so a library
 with a TLS segment opened later with `LoadLibrary` gets **dynamic TLS**:
@@ -11531,8 +11543,8 @@ thread's block of it the first time the thread touches it
 (`rtl/fpc/sysdyntls.inc`), from what `CallGetModuleTls(Handle, Address)`
 (150) says: where the image is, the block's size and alignment. Each
 thread has one vector of block pointers (in the control block's
-`ThreadBlockDynamicVectorOffset` word: `%fs:24` on x86-64, below the
-thread pointer on AArch64), entries by module handle; libraries are
+`ThreadBlockDynamicVectorOffset` word: `%fs:16` on x86-64, 112 bytes
+below the thread pointer on AArch64), entries by module handle; libraries are
 never unloaded, so a filled entry stays valid and needs no generation
 check, and the AArch64 resolver finds it without a call (only the first
 access saves every register and calls Pascal). Vectors and blocks are
@@ -13276,9 +13288,13 @@ for both architectures.
 Programs and libraries are position independent ELF files (`ld -pie` and
 `ld -shared`), linked with `--hash-style=sysv`. The kernel's loader
 (`Processes.ImageLoader`) does the work of a dynamic linker: it maps each
-segment, loads every `DT_NEEDED` library from `/lib`, else from
-`/usr/local/lib` where ported software's libraries go (once per process),
-and applies the relocations (RELATIVE, 64, GLOB_DAT, JUMP_SLOT and COPY),
+segment, loads every `DT_NEEDED` library (once per process) - from the
+folders of the needing module's run path (`DT_RUNPATH`, else `DT_RPATH`:
+absolute folders, or `$ORIGIN` for its own), then from `/lib`,
+`/usr/local/lib` where ported software's libraries go and `/usr/lib`
+where the C runtime's are (`Processes.LibrarySearch`; a bare name given
+to `LoadLibrary` is looked for in the same three) - and applies the
+relocations (RELATIVE, 64, GLOB_DAT, JUMP_SLOT and COPY),
 binding every symbol at load time by searching the modules in load order.
 Libraries are linked with `-Bsymbolic`, so references to their own
 symbols are bound when they are linked and need no lookup (libsystem has
@@ -14339,8 +14355,10 @@ C and C++ programs run beside the Pascal ones: a GCC cross toolchain for
 the targets `x86_64-freepascalos` and `aarch64-freepascalos`, the C
 library **mlibc** (managarm's, MIT licensed) with a FreePascalOS sysdeps
 layer, libgcc and libstdc++, so POSIX software can be ported (the ports
-system builds with it). Pascal programs are untouched: the two worlds
-share the kernel's system calls and nothing else.
+system builds with it). Pascal programs keep their own runtime, and can
+load the C libraries this toolchain builds (sqlite3, zlib, ...) the way
+Free Pascal programs do on Linux (see "C libraries in Pascal
+programs").
 
 ### Building it
 
@@ -14486,11 +14504,142 @@ Libraries for C programs live in `/usr/lib` (the C runtime) and
 `ld.so` looks in `LD_LIBRARY_PATH`, then in those two (its default
 paths, `-Ddefault_library_paths` in `toolchain/build-toolchain.sh`), and
 an rpath a port links with is honoured too. The kernel's loader, for
-Pascal programs, looks in `/lib` and then `/usr/local/lib`; it never
-loads a C library for a C program. Nor does a Pascal program load a C library (one
-linked against mlibc's `libc.so`, such as the sqlite3 port's
-`libsqlite3.so`): its LoadLibrary is that loader, which finds no
-`libc.so` on its folders and does not set a process up for mlibc.
+Pascal programs, looks in a module's run path, then `/lib`,
+`/usr/local/lib` and `/usr/lib`; it never loads a library for a C
+program.
+
+### C libraries in Pascal programs
+
+A Pascal program loads a C library - one linked against mlibc's
+`libc.so`, such as the sqlite3 port's `libsqlite3.so`, or anything
+`-shared` from this toolchain - with the ordinary `LoadLibrary` and
+`GetProcedureAddress` (dynlibs, Free Pascal's sqlite3dyn and the like)
+or `Sys.Libraries`; the library calls back into the program through
+function pointers (sqlite's custom SQL functions, `qsort`). One process
+then hosts both runtimes. Who does what:
+
+- **Loading: the kernel's loader**, the program's dynamic linker, for C
+  libraries as for Pascal ones. The library's `DT_NEEDED` entries bring
+  `libgcc_s.so.1` and `libc.so` from `/usr/lib`, and `libc.so`'s brings
+  mlibc's `ld.so`; the loader binds every symbol in one global scope,
+  the program and its libraries first, so the C libraries' references
+  to `__tls_get_addr` reach libsystem's and the program's callbacks are
+  plain addresses. libsystem exports no C names a C library could take
+  for its own (`malloc`, `free`, `write`, ...: those are libc's).
+- **`ld.so`, hosted.** mlibc's `libc.so` calls into its dynamic linker
+  for `dlopen`, `dlsym`, `dladdr`, `dl_iterate_phdr`, `_dl_find_object`,
+  the initial stack, TLS and new threads' control blocks
+  (`__dlapi_*`, `__rtld_allocateTcb`). Here `ld.so` was mapped by the
+  kernel like any library (it needs nothing and has only relative
+  relocations) and its `interpreterMain` never ran. Its one initializer
+  (`start_hosting` in `toolchain/mlibc/sysdeps/freepascalos/generic/hosted-rtld.cpp`)
+  sees that - `interpreterMain` sets the entry stack before it runs
+  `ld.so`'s initializers - and takes the program's initial stack from
+  the arguments the Pascal runtime gives every initializer (argv - 1 is
+  argc on the stack); from then on the entry points
+  (`toolchain/patches/mlibc/0006-rtld-hosted-by-kernel-loader.patch`)
+  hand their calls to hosted-rtld.cpp: `dlopen` goes through the Pascal
+  runtime's own `LoadLibrary` (`__fpos_load_library`, exported by
+  libsystem: the same lock, initializers and finalizers as a Pascal
+  `LoadLibrary`), `dlsym` through `CallFindSymbol` (`RTLD_DEFAULT`
+  walks every module in load order), `dladdr`, `dl_iterate_phdr` and
+  `_dl_find_object` through `CallGetModuleDetails` (276: a module's
+  span, program headers and TLS module id) and the module's own dynamic
+  symbol table, `__dlapi_get_tls` through libsystem's `__tls_get_addr`.
+  C programs, where `ld.so` is the interpreter, are untouched.
+- **Initialization.** The kernel collects the new libraries'
+  initializers, dependencies first (`ld.so`, `libc.so`, `libgcc_s`, the
+  library), and `LoadLibrary` runs them before it returns: `libc.so`'s
+  take `environ` (mlibc's own copy of the program's environment),
+  `program_invocation_name` and the standard streams from the entry
+  stack, the clock page and `getauxval` from its auxiliary vector. Their
+  finalizers run when the program ends, newest library first, before
+  the Pascal units are finalized; `libc.so`'s flushes every stream
+  (`0008-flush-streams-in-libc-destructor.patch`), as nothing calls
+  `exit()`.
+- **Threads.** Every thread's control block has mlibc's `Tcb` layout
+  (see "Thread-local storage and initialization"; static asserts in
+  hosted-rtld.cpp check it against `Abi.SystemCalls`), with the thread
+  id where mlibc's mutexes, recursive locks and `pthread_self` look, so
+  C code runs on the threads the Pascal runtime makes. mlibc's fields
+  start zero there: cancellation off, no key array until
+  `pthread_setspecific` makes one
+  (`0007-thread-keys-for-foreign-threads.patch`). A thread the C
+  library starts (`pthread_create`) gets its control block from
+  `CallCreateThreadStorage` (197): a thread data region laid out as the
+  kernel lays out every thread's, the program's static TLS in it, which
+  the thread loads itself (`CallCreateThreadOnStack`, as in a C
+  program); mlibc keeps control blocks after `pthread_join`, so the
+  region stays until the process ends. Pascal code called on such a
+  thread gets its threadvar block and dynamic TLS when it first needs
+  them, as on any thread the runtime did not start.
+- **Thread-local storage.** `libc.so` and the C library are loaded
+  after the program started, so their TLS is dynamic: `errno`
+  (`__mlibc_errno`) and a library's `__thread` variables are each
+  thread's own, made from the image when a thread first touches them
+  (`rtl/fpc/sysdyntls.inc`; TLS descriptors on AArch64 get libsystem's
+  `__tlsdesc_dynamic`). A library with initial exec accesses gets a
+  block in the static surplus.
+- **Memory.** mlibc's `malloc` takes its pages from the kernel
+  (`CallMapMemory`), the Pascal heap its own (`CallAllocateMemory`):
+  two heaps over one page allocator, each with its own lock. Memory goes
+  back to the allocator it came from: what the C library allocates is
+  freed with its function (`sqlite3_free`, `free`), what Pascal
+  allocates with `FreeMem`.
+- **Files and standard streams.** mlibc's descriptors are the kernel's
+  handles, the Pascal runtime's too, so `stdin`, `stdout` and `stderr`
+  are handles 0, 1 and 2 of the process: a C library's `fprintf(stderr,
+  ...)` reaches the program's standard error. Each runtime buffers its
+  own streams (Pascal's `FlushStandardStreams`, C's `fflush`), so
+  output written by both is ordered only at flushes.
+- **Floating point.** The Pascal runtime unmasks the invalid operation,
+  division by zero and overflow exceptions (x86-64 traps; on AArch64
+  `-CE` code checks FPSR after floating point operations, which also
+  sees flags C code left there). C code expects them masked: a program
+  masks them while it calls C (`SetExceptionMask` from Math), as Free
+  Pascal programs do on other systems.
+
+The alternative was to let mlibc's `ld.so` load C libraries into a
+Pascal process: it would have found them itself and given C code its own
+`dlopen`, but there would be two dynamic linkers with two views of the
+process - C code could not see the program's symbols, each would keep
+its own TLS scheme and module list, and `ld.so` would have had to be
+taught to adopt threads it did not make and a thread pointer it does
+not own, which is most of what is done here anyway. One loader, one
+module list and one TLS scheme for both runtimes keeps symbol lookup,
+initialization order, crash reports (the modules are the kernel's) and
+`dl_iterate_phdr` consistent, and leaves `ld.so` a thin interface.
+
+What does not work (yet): C signal handlers (`signal`, `sigaction`) in
+a Pascal program, as the process's signal and exception dispatchers are
+the Pascal runtime's (mlibc's are installed only when a C program
+starts); `exit()` from C ends the process without the Pascal
+finalization (and `atexit` handlers run only then); thread-local
+destructors and key destructors of C code do not run when a Pascal
+thread ends, and its key array is not freed; `pthread_join` or
+`pthread_detach` on a Pascal thread; the C runtime's `environ` is its
+own copy (`setenv` in one runtime is not seen by the other); `RTLD_NEXT`
+searches the modules loaded after the caller's with their needs;
+versioned symbols are bound by name alone (C++ libraries with several
+versions of one symbol); and a process holds at most 32 modules. The
+x86-64 C side is built and checked; the AArch64 layout is the same
+Tcb (its offsets are checked when mlibc is built for AArch64).
+
+`clibtest` (a coretest line, when `/usr/lib/libcinterop.so` is there)
+loads `libcinterop.so` (`toolchain/ctest/cinterop.c`, built by `make
+c-runtime`) by its bare name with dynlibs and checks `errno`, a
+`__thread` variable, `malloc` and `free` across the boundary, `stderr`
+and a `stdout` buffer flushed at exit, `getenv`, mutexes (a recursive
+one) and keys on Pascal threads, callbacks into Pascal (`qsort`, and a
+Pascal function on a thread the library started with
+`pthread_create`, using threadvars and strings), `dladdr`,
+`dl_iterate_phdr`, `dlopen` and `dlsym`. `sqlitetest` (when the sqlite3
+port is on the disk) opens an in-memory database through dynlibs and
+again through Free Pascal's sqlite3dyn unit (built from the compiler's
+package sources), creates and fills a table, queries it with a prepared
+statement and with `sqlite3_exec` and a Pascal row callback, registers
+Pascal functions as SQL functions (a number, and a string sqlite
+copies) and frees sqlite's error message with `sqlite3_free`.
 
 ### Ports
 
@@ -14516,7 +14665,9 @@ thread pointer, futexes over `WaitOnAddress`/`WakeAddress`, clocks over
 `CallGetPreciseTime`, or for `CLOCK_REALTIME` and `CLOCK_MONOTONIC` the
 clock page with no system call, `clockpage.cpp`; `memory.cpp`; `files-core.cpp` and `files.cpp`;
 `directories.cpp`; `threads.cpp`; `process.cpp`; `signals.cpp`;
-`sockets.cpp`; `polling.cpp`; `terminal.cpp`; `system.cpp`), the start
+`sockets.cpp`; `polling.cpp`; `terminal.cpp`; `system.cpp`;
+`hosted-rtld.cpp`, `ld.so`'s side in a Pascal program, see "C libraries
+in Pascal programs"), the start
 files and the thread entry in `arch/<cpu>/`, and the ABI headers:
 mlibc's Linux ABI (errno values, `struct stat`, `O_*`, signal numbers,
 `termios`, socket constants) - the kernel's error codes already are the
@@ -14761,6 +14912,7 @@ kernel (`Processes.PosixMemoryCalls`, `Processes.MemoryMapping`,
 | 192 | `CallPendingSignals` () | sigpending |
 | 193-195 | `CallSetProcessGroup`, `CallCreateSession`, `CallGetProcessGroupOf` | setpgid, setsid, getpgid/getsid (setpgid, and `CallCreateProcess` with a group id, join only a group of the caller's session: `ErrorNotPermitted` for another session's group, a number no process has, or a new session) |
 | 196 | `CallGetParentProcessId` () | getppid |
+| 197 | `CallCreateThreadStorage` () | a thread data region (static TLS and control block) for a thread `pthread_create` starts in a Pascal program; returns its thread pointer |
 
 **fork** makes a process object with the caller's credentials,
 directories, group, session, terminal, limits, restrictions, exception

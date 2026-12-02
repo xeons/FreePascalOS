@@ -333,6 +333,9 @@ begin
   Check(ThreadAdd(0) = ElfThreadValue, '__thread starts from the image');
   Check(ThreadAdd(8) = ElfThreadValue + 8, '__thread keeps its value');
   CheckMemory;
+  { Pascal's buffered output first, so C's line starts a line of its own
+    when both go to one file. }
+  FlushStandardStreams;
   Check(WriteStandardError('clibtest: written by C to stderr') > 0, 'fprintf to stderr');
   Check(BufferStandardOutput('clibtest: buffered by C, flushed at exit') = 1, 'fputs to stdout');
   CEnvironment := GetEnvironment('PATH');

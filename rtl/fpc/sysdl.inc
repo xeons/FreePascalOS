@@ -37,6 +37,12 @@
   made per thread when first touched (sysdyntls.inc). Loading is
   serialized by a lock an initializer may take again (it may load a
   library itself).
+
+  C libraries load the same way: their needs bring mlibc's libc.so and
+  ld.so from /usr/lib, ld.so's initializer takes the initial stack from
+  the arguments given here, and C code's dlopen comes back through
+  __fpos_load_library (docs/Architecture.md, "C libraries in Pascal
+  programs").
 }
 
 {$i syslibraries.inc}

@@ -405,9 +405,10 @@ int find_object(void *address, struct dl_find_object *result) {
 }
 
 Tcb *allocate_tcb() {
+	// As ld.so's own allocateTcb, which cannot fail either: pthread_create
+	// has no way to report it.
 	long thread_pointer = call(FPOS_CALL_CREATE_THREAD_STORAGE);
-	if (error_of(thread_pointer))
-		return nullptr;
+	__ensure(!error_of(thread_pointer) && "no thread storage for a new thread");
 	auto tcb = reinterpret_cast<Tcb *>(thread_pointer + tcb_offset_from_thread_pointer);
 	// The kernel zeroed it (the Pascal runtime's words too: it makes its
 	// blocks when the thread first needs them) and wrote the self pointer

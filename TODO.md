@@ -2633,3 +2633,15 @@ in the order they would be built:
       (AuxiliaryClockPage) instead of a system call
 - [x] C ports through the ports tool (config.sub and libtool taught the
       target automatically): zlib, lua, sqlite3, bash tried on the system
+- [x] C libraries in Pascal programs: the kernel's loader finds libc.so and
+      ld.so in /usr/lib (and a module's DT_RUNPATH), ld.so hosted serves
+      libc.so over the kernel and libsystem (toolchain/patches/mlibc/0006-0008,
+      hosted-rtld.cpp), every thread's control block is mlibc's Tcb,
+      CallCreateThreadStorage (197) and CallGetModuleDetails (276);
+      clibtest and sqlitetest (coretest lines) - not yet run on the system
+- [ ] C libraries in Pascal programs, the rest: C signal handlers (the
+      dispatchers are the Pascal runtime's); thread-local and key
+      destructors of C code when a Pascal thread ends (and its key array);
+      atexit handlers at the Pascal program's end; RTLD_NEXT precisely;
+      versioned symbols (C++ libraries); the AArch64 side built and run
+      (the Tcb offsets are checked when mlibc is built for AArch64)
