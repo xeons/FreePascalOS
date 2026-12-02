@@ -44,9 +44,13 @@ type
 function AllocateKernelStack(SizeInBytes: QWord; out Stack: TKernelStack): Boolean;
 procedure FreeKernelStack(var Stack: TKernelStack);
 
+{ How many kernel stacks are allocated now. }
+function KernelStackCount: Int64;
+
 implementation
 
 uses
+  Runtime.Atomic,
   Memory.Layout,
   Memory.PhysicalPages,
   Memory.VirtualRanges,
@@ -55,6 +59,14 @@ uses
 
 const
   GuardPageCount = 1;
+
+var
+  LiveStackCount: Int64 = 0;
+
+function KernelStackCount: Int64;
+begin
+  Result := AtomicFetchAndAdd(LiveStackCount, 0);
+end;
 
 function AllocateKernelStack(SizeInBytes: QWord; out Stack: TKernelStack): Boolean;
 var
@@ -79,6 +91,7 @@ begin
 
   Stack.Base := FirstStackPage;
   Stack.Top := FirstStackPage + StackPageCount * PageSize;
+  AtomicIncrement(LiveStackCount);
   Result := True;
 end;
 
@@ -93,6 +106,7 @@ begin
   FreeVirtualRange(Stack.Base - GuardPageCount * PageSize, StackPageCount + GuardPageCount);
   Stack.Base := 0;
   Stack.Top := 0;
+  AtomicDecrement(LiveStackCount);
 end;
 
 end.

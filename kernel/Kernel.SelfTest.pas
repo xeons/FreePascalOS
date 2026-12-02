@@ -44,6 +44,7 @@ uses
   Memory.Layout,
   Memory.PhysicalPages,
   Memory.KernelHeap,
+  Memory.KernelStacks,
   Kernel.PriorityLevel,
   Kernel.Threads,
   Kernel.Scheduler,
@@ -382,16 +383,19 @@ end;
 procedure TestThreadExitAndCleanup;
 const
   ThreadCount = 20;
+  { The idle thread cleans up exited threads; how long it may take. }
+  CleanupWaitMilliseconds = 2000;
+  CleanupPollMilliseconds = 20;
 var
-  Statistics: TPhysicalMemoryStatistics;
-  FreePagesBefore: QWord;
-  Index: Integer;
+  StacksBefore: Int64;
+  Index, Waited: Integer;
   Thread: PThread;
 begin
-  { Let threads from earlier tests finish and be cleaned up first. }
+  { Let threads from earlier tests finish and be cleaned up first. The
+    kernel stacks are counted, not the free pages: the system threads
+    started before the self tests allocate meanwhile. }
   SleepMilliseconds(50);
-  GetPhysicalMemoryStatistics(Statistics);
-  FreePagesBefore := Statistics.FreePages;
+  StacksBefore := KernelStackCount;
 
   for Index := 1 to ThreadCount do
   begin
@@ -400,12 +404,13 @@ begin
     Check(Thread <> nil, 'could not create a short lived thread');
   end;
 
-  { The idle thread cleans up exited threads; give it a chance to run. }
-  SleepMilliseconds(100);
-
-  GetPhysicalMemoryStatistics(Statistics);
-  Check(Statistics.FreePages + 8 >= FreePagesBefore,
-    'exited threads did not release their stacks');
+  Waited := 0;
+  while (KernelStackCount > StacksBefore) and (Waited < CleanupWaitMilliseconds) do
+  begin
+    SleepMilliseconds(CleanupPollMilliseconds);
+    Inc(Waited, CleanupPollMilliseconds);
+  end;
+  Check(KernelStackCount <= StacksBefore, 'exited threads did not release their stacks');
   ReportPassed('thread exit and cleanup');
 end;
 
