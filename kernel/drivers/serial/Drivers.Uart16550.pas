@@ -54,6 +54,7 @@ function Transmitter16550IsIdle(var Hardware: TSerialHardware): Boolean;
 procedure Enable16550Interrupts(var Hardware: TSerialHardware; Enabled: Boolean);
 procedure Enable16550TransmitInterrupt(var Hardware: TSerialHardware; Enabled: Boolean);
 function Interrupt16550IsPending(var Hardware: TSerialHardware): Boolean;
+procedure Retrigger16550Interrupt(var Hardware: TSerialHardware);
 function Read16550ModemInputs(var Hardware: TSerialHardware): LongWord;
 function Read16550ModemOutputs(constref Hardware: TSerialHardware): LongWord;
 procedure Set16550ModemOutputs(var Hardware: TSerialHardware; Dtr, Rts: Boolean);
@@ -339,6 +340,14 @@ begin
     Exit(True);
   end;
   Result := (Identification and IdentificationNonePending) = 0;
+end;
+
+procedure Retrigger16550Interrupt(var Hardware: TSerialHardware);
+begin
+  { The UART drops its interrupt output while none is enabled and raises
+    it again for what is still pending. }
+  WriteRegister(Hardware, RegisterInterruptEnable, 0);
+  WriteInterruptEnable(Hardware);
 end;
 
 function Read16550ModemInputs(var Hardware: TSerialHardware): LongWord;

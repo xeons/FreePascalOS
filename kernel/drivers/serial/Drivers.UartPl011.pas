@@ -54,6 +54,7 @@ function TransmitterPl011IsIdle(var Hardware: TSerialHardware): Boolean;
 procedure EnablePl011Interrupts(var Hardware: TSerialHardware; Enabled: Boolean);
 procedure EnablePl011TransmitInterrupt(var Hardware: TSerialHardware; Enabled: Boolean);
 function InterruptPl011IsPending(var Hardware: TSerialHardware): Boolean;
+procedure RetriggerPl011Interrupt(var Hardware: TSerialHardware);
 function ReadPl011ModemInputs(var Hardware: TSerialHardware): LongWord;
 function ReadPl011ModemOutputs(constref Hardware: TSerialHardware): LongWord;
 procedure SetPl011ModemOutputs(var Hardware: TSerialHardware; Dtr, Rts: Boolean);
@@ -333,6 +334,12 @@ begin
   if (Pending and (InterruptsModem or InterruptsErrors)) <> 0 then
     WriteRegister(Hardware, RegisterInterruptClear, Pending and (InterruptsModem or InterruptsErrors));
   Result := Pending <> 0;
+end;
+
+procedure RetriggerPl011Interrupt(var Hardware: TSerialHardware);
+begin
+  WriteRegister(Hardware, RegisterInterruptMask, 0);
+  WriteInterruptMask(Hardware);
 end;
 
 function ReadPl011ModemInputs(var Hardware: TSerialHardware): LongWord;
