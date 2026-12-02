@@ -3096,3 +3096,4 @@ const
 
 {$include Abi.Networking.inc}
 {$include Abi.EventDescriptors.inc}
+{$include Abi.SerialPorts.inc}

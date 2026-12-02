@@ -40,8 +40,9 @@
   AML, and with it PCI interrupt routing), which needs PCI configuration
   space, and InitializeIoSystem finishes:
 
-    1. Storage, sound, network and USB drivers; storage registers whole-disk
-       block devices, with the statistics filter on each disk
+    1. Serial ports, storage, sound, network and USB drivers; storage
+       registers whole-disk block devices, with the statistics filter on
+       each disk
     2. Partition tables, which register partition block devices
     3. Device objects for all of them (/dev/disk0, /dev/disk0p1, ...)
     4. File systems, which mount every recognizable volume
@@ -110,6 +111,7 @@ uses
   Debug.Output,
   Io.InterruptRouting,
   Drivers.SerialDevice,
+  Drivers.SerialPorts,
   Drivers.Ps2Keyboard,
   Io.ConsoleInput,
   Drivers.DiskDevices,
@@ -231,6 +233,10 @@ begin
   end;
   { The PCI I/O space window (AArch64: from the root bridge's _CRS). }
   InitializePciPortWindow;
+  { Serial ports for programs (the console's stays the kernel's): the
+    ACPI namespace and device tree describe them, PCs' COM ports are
+    probed. }
+  InitializeSerialPorts;
   InitializeBlockDevices;
   RegisterBlockIoPowerHandler;
   { The image a network boot brought (ramdisk0), the system volume. }

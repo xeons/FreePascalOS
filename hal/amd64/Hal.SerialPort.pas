@@ -53,6 +53,11 @@ type
 { COM1 interrupts on ISA IRQ 4. }
 function SerialPortInterrupt: TSerialInterrupt;
 
+{ Where the console's port is, so the serial port driver leaves it to
+  the kernel: an I/O port (IsPortIo) or a physical address. False if
+  there is no console port. }
+function SerialConsoleLocation(out IsPortIo: Boolean; out Address: QWord): Boolean;
+
 implementation
 
 uses
@@ -152,6 +157,13 @@ begin
   Result.LevelTriggered := False;
   Result.ActiveLow := False;
   Result.Number := Com1Irq;
+end;
+
+function SerialConsoleLocation(out IsPortIo: Boolean; out Address: QWord): Boolean;
+begin
+  IsPortIo := True;
+  Address := Com1BasePort;
+  Result := PortIsPresent;
 end;
 
 procedure EnableSerialReceiveInterrupt;
