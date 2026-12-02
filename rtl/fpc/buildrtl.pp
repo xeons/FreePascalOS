@@ -38,7 +38,7 @@ interface
 uses
   objpas, fpintres, strings, ctypes, getopts,
   sysconst, sysutils, typinfo, math, types, rtlconsts, classes, fgl,
-  unicodedata, character, charset, unicodeducet, fpwidestring,
+  unicodedata, character, charset, fpwidestring, unicodecasemapping, exactstringcompare,
   strutils, dateutils, varutils, variants, convutils, system.uitypes,
   contnrs, syncobjs;
 
