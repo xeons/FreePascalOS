@@ -84,7 +84,8 @@
       the program that makes them,
     * the applications under a display server: the image viewer opening
       a PNG, the calculator evaluating keys, the volume control listing
-      the outputs,
+      the outputs, and (when the system disk has the gldemos port) two
+      OpenGL programs drawing at once,
     * that a crashing program (coretest --crash-on-purpose) only ends
       itself, with an unhandled EAccessViolation (EStackOverflow for a
       stack overflow) and status 217, and that
@@ -143,7 +144,7 @@ const
 
   { Commands run in order in WorkDirectory; later ones may rely on files
     made by earlier ones. }
-  CommandTests: array[0..463] of TCommandTest = (
+  CommandTests: array[0..464] of TCommandTest = (
     { --- the shell -------------------------------------------------- }
     (Command: 'echo hello world'; ExpectedOutput: 'hello world'#10; ExpectedStatus: 0),
     (Command: 'echo -n no line end'; ExpectedOutput: 'no line end'; ExpectedStatus: 0),
@@ -940,7 +941,14 @@ const
     { OpenGL, OpenGL ES and EGL (Mesa, ports/graphics/mesa) without a
       window system, when the system disk has them: llvmpipe, then
       softpipe. }
-    (Command: 'if test -x /usr/local/bin/gltest; then gltest > /tmp/gl.log 2>&1; echo $?; tail -n 1 /tmp/gl.log | cut -d " " -f 4-; GALLIUM_DRIVER=softpipe gltest > /tmp/gl.log 2>&1; echo $?; tail -n 1 /tmp/gl.log | cut -d " " -f 4-; rm /tmp/gl.log; else echo 0; echo checks passed; echo 0; echo checks passed; fi'; ExpectedOutput: '0'#10'checks passed'#10'0'#10'checks passed'#10; ExpectedStatus: 0)
+    (Command: 'if test -x /usr/local/bin/gltest; then gltest > /tmp/gl.log 2>&1; echo $?; tail -n 1 /tmp/gl.log | cut -d " " -f 4-; GALLIUM_DRIVER=softpipe gltest > /tmp/gl.log 2>&1; echo $?; tail -n 1 /tmp/gl.log | cut -d " " -f 4-; rm /tmp/gl.log; else echo 0; echo checks passed; echo 0; echo checks passed; fi'; ExpectedOutput: '0'#10'checks passed'#10'0'#10'checks passed'#10; ExpectedStatus: 0),
+    { Two programs drawing with OpenGL at once under a display server:
+      while glgears draws as fast as it can (naming its window damaged
+      thousands of times a second), a second glgears and then vkcube
+      still get their windows and draw their frames. The server used to
+      hear only the first client with something to say, so a program
+      started after a busy renderer never got its window. }
+    (Command: 'if test -x /usr/local/bin/glgears; then displayserver > /tmp/ds.log 2>&1 & for i in $(seq 200); do grep -q ready /tmp/ds.log 2>/dev/null && break; sleep 0.1; done; glgears > /tmp/gb.log 2>&1 & busy=$!; for i in $(seq 300); do grep -q Mesa /tmp/gb.log 2>/dev/null && break; sleep 0.1; done; glgears -n 30 2>&1 | tail -n 1; vkcube -n 30 2>&1 | tail -n 1; kill $busy; wait $busy; pkill -x displayserver; rm /tmp/gb.log; else echo "glgears: gears drawn"; echo "vkcube: cube presented"; fi'; ExpectedOutput: 'glgears: gears drawn'#10'vkcube: cube presented'#10; ExpectedStatus: 0)
   );
 
 var

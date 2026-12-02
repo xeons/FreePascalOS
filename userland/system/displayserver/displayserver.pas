@@ -116,6 +116,70 @@ begin
   Result := Second;
 end;
 
+{ Serves the handle at Index in the wait's list: the input device (0),
+  the port (1), a client's channel (up to ClientsEnd) or a handle of the
+  settings. A client is found by its channel: one that left meanwhile is
+  not served. }
+procedure ServeHandle(const Handles: array of Int64; Index, ClientsEnd: LongInt);
+var
+  Client: TClient;
+begin
+  if Index = 0 then
+    ProcessInput
+  else if Index = 1 then
+    AcceptClients(Port)
+  else if Index < ClientsEnd then
+  begin
+    Client := ClientWithChannel(Handles[Index]);
+    if Client <> nil then
+      ServeClient(Client);
+  end
+  else
+    SettingsHandleReady(Handles[Index]);
+end;
+
+{ The place in Handles of the first of those from First on (up to Count)
+  that is ready now, without waiting; -1 if none is. }
+function NextReadyHandle(const Handles: array of Int64; First, Count: LongInt): LongInt;
+var
+  Rest: array[0..MaximumWaitHandles - 1] of Int64;
+  Index: LongInt;
+  Ready: Int64;
+begin
+  if First >= Count then
+    Exit(-1);
+  for Index := First to Count - 1 do
+    Rest[Index - First] := Handles[Index];
+  Ready := WaitForHandles(Slice(Rest, Count - First), 0);
+  if Ready < 0 then
+    Exit(-1);
+  Result := First + LongInt(Ready);
+end;
+
+{ Serves the handle the wait named (Ready) and then every other one
+  after it that is ready too, before the screen is composed again. The
+  wait names only the first ready handle of its list, so serving that
+  one alone would let a program that always has something to say (a
+  renderer naming a frame damaged thousands of times a second) hold off
+  every program after it for ever: a new program's hello and window
+  would go unanswered and its answers to pings unread, and it would be
+  called not responding. A client that leaves closes its channel, which
+  makes the rest of the list stale: the next turn of the loop makes it
+  again. }
+procedure ServeReadyHandles(const Handles: array of Int64; Ready, ClientsEnd, Count: LongInt);
+var
+  ClientsBefore: LongInt;
+begin
+  while Ready >= 0 do
+  begin
+    ClientsBefore := ClientCount;
+    ServeHandle(Handles, Ready, ClientsEnd);
+    if ClientCount < ClientsBefore then
+      Break;
+    Ready := NextReadyHandle(Handles, Ready + 1, Count);
+  end;
+end;
+
 procedure ServeForever;
 var
   Handles: array[0..MaximumWaitHandles - 1] of Int64;
@@ -136,14 +200,8 @@ begin
     ClientsEnd := Count;
     AddSettingsHandles(Handles, Count);
     Ready := WaitForHandles(Slice(Handles, Count), SoonerWaitTime(SettingsWaitTime, ResponsivenessWaitTime));
-    if Ready = 0 then
-      ProcessInput
-    else if Ready = 1 then
-      AcceptClients(Port)
-    else if (Ready >= 2) and (Ready < ClientsEnd) then
-      ServeClient(Clients[Ready - 2])
-    else if (Ready >= ClientsEnd) and (Ready < Count) then
-      SettingsHandleReady(Handles[Ready])
+    if (Ready >= 0) and (Ready < Count) then
+      ServeReadyHandles(Slice(Handles, Count), LongInt(Ready), ClientsEnd, Count)
     else if Ready = -ErrorInterrupted then
       Break;
     DeliverSettingsChanges;

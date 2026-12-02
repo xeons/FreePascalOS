@@ -3218,7 +3218,15 @@ window; Alt+F4 asks it to close. Events for a program are sent without
 waiting, so one that stops reading cannot hold up the others; a program
 that ends loses its
 windows. Everything waits in one place: the input device, the port and
-every client's channel in one `CallWaitForHandles`.
+every client's channel in one `CallWaitForHandles`. The wait names only
+the first ready handle of its list, so after serving that one the server
+asks again, without waiting, for the next ready one after it, until every
+handle that was ready has had its turn before the screen is composed; a
+client's turn carries out at most 256 of its requests. A program that
+always has something to say (a renderer naming its window damaged
+thousands of times a second) thus cannot hold off the programs after it
+in the list: before, a program started beside a running `glgears` never
+got its window, and was called not responding.
 
 The mouse's settings (`Server.MouseSettings`): a speed (1 to 20; 10
 moves the pointer as far as the mouse says) multiplies a mouse's
@@ -15704,8 +15712,11 @@ it.
 
 `ports/image.list` puts gldemos (and so mesa) on the system disk, and a
 coretest line runs `gltest` on llvmpipe and on softpipe when the disk
-has it; `glgears -n` and `vkcube -n` need the display server and are
-tried in a session (`scripts/take-screenshots.py` plans).
+has it; `glgears -n` and `vkcube -n` need the display server: another
+coretest line starts one and runs `glgears` drawing freely, then
+`glgears -n 30` and `vkcube -n 30` beside it (both must get their windows
+and draw), and the programs are tried in a session
+(`scripts/take-screenshots.py` plans).
 
 `ports/games/doomgeneric` is Doom on the same header: doomgeneric (id
 Software's Doom source, as Chocolate Doom keeps it, behind six platform

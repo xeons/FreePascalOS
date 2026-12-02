@@ -49,6 +49,10 @@ uses
 const
   { Wait handles: the input device and the port take two of 64. }
   MaximumClients = 62;
+  { The requests a client's turn carries out at most: one that sends
+    faster than the server carries them out must not keep it from the
+    other clients, the input and the screen. }
+  MessagesPerTurn = 256;
 
 type
   { A connected program. }
@@ -75,8 +79,12 @@ var
   Clients: array of TClient;
 
 function ClientCount: LongInt;
+{ The client at the other end of Channel; nil if none is. }
+function ClientWithChannel(Channel: Int64): TClient;
 
 procedure AcceptClients(Port: Int64);
+{ Carries out what the client sent: at most MessagesPerTurn requests,
+  the rest on its next turn. }
 procedure ServeClient(Client: TClient);
 procedure SendToClient(Client: TClient; var Message: TWindowMessage);
 
@@ -128,6 +136,16 @@ end;
 function ClientCount: LongInt;
 begin
   Result := Length(Clients);
+end;
+
+function ClientWithChannel(Channel: Int64): TClient;
+var
+  Index: LongInt;
+begin
+  for Index := 0 to High(Clients) do
+    if Clients[Index].Channel = Channel then
+      Exit(Clients[Index]);
+  Result := nil;
 end;
 
 procedure SendToClient(Client: TClient; var Message: TWindowMessage);
@@ -583,8 +601,10 @@ var
   Length: QWord;
   HandleCount: QWord;
   Error: LongInt;
+  Served: LongInt;
 begin
-  repeat
+  for Served := 1 to MessagesPerTurn do
+  begin
     Handles[0] := -1;
     Error := ReceiveMessage(Client.Channel, @Message, SizeOf(Message), Length, Handles, HandleCount);
     if Error = ErrorWouldBlock then
@@ -600,7 +620,7 @@ begin
       CarryOut(Client, Message, Handles[0])
     else if Handles[0] >= 0 then
       CloseHandle(Handles[0]);
-  until False;
+  end;
 end;
 
 end.
