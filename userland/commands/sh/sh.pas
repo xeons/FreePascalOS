@@ -310,21 +310,27 @@ end;
 
 var
   FirstArgument: string;
+  CommandIndex: Integer;
 begin
   SetDefaultVariables;
   ScriptName := string(Argument(0));
   FirstArgument := '';
   if ArgumentTotal >= 2 then
     FirstArgument := string(Argument(1));
+  { sh -c -- COMMAND: "--" ends the options (the C library's system()
+    runs commands so). }
+  CommandIndex := 2;
+  if (FirstArgument = '-c') and (ArgumentTotal >= 4) and (string(Argument(2)) = '--') then
+    CommandIndex := 3;
 
-  if (ArgumentTotal >= 3) and (FirstArgument = '-c') then
+  if (ArgumentTotal > CommandIndex) and (FirstArgument = '-c') then
   begin
-    if ArgumentTotal >= 4 then
-      ScriptName := string(Argument(3));
-    SetPositionalParameters(ArgumentsFrom(4));
-    ExecuteText(string(Argument(2)));
+    if ArgumentTotal > CommandIndex + 1 then
+      ScriptName := string(Argument(CommandIndex + 1));
+    SetPositionalParameters(ArgumentsFrom(CommandIndex + 2));
+    ExecuteText(string(Argument(CommandIndex)));
   end
-  else if (ArgumentTotal = 2) and (FirstArgument = '-c') then
+  else if (FirstArgument = '-c') then
   begin
     WriteStringLine(StandardError, 'sh: -c: option requires an argument');
     Halt(StatusSyntaxError);

@@ -143,7 +143,7 @@ const
 
   { Commands run in order in WorkDirectory; later ones may rely on files
     made by earlier ones. }
-  CommandTests: array[0..462] of TCommandTest = (
+  CommandTests: array[0..463] of TCommandTest = (
     { --- the shell -------------------------------------------------- }
     (Command: 'echo hello world'; ExpectedOutput: 'hello world'#10; ExpectedStatus: 0),
     (Command: 'echo -n no line end'; ExpectedOutput: 'no line end'; ExpectedStatus: 0),
@@ -469,6 +469,7 @@ const
     { --- job control ------------------------------------------------- }
     (Command: 'sleep 5 & jobs; kill %1; wait %1; echo $?'; ExpectedOutput: '[1]+  Running                 sleep 5 &'#10'143'#10; ExpectedStatus: 0),
     (Command: 'sleep 1 & jobs -p > jp; read p < jp; test "$p" = "$!" && echo same; wait; echo $?'; ExpectedOutput: 'same'#10'0'#10; ExpectedStatus: 0),
+    (Command: 'sh -c -- ''echo $0 $1'' name argument'; ExpectedOutput: 'name argument'#10; ExpectedStatus: 0),
     (Command: 'sh -c "exit 3" & wait $!; echo $?; wait 99999 2>/dev/null; echo $?; wait; echo $?'; ExpectedOutput: '3'#10'127'#10'0'#10; ExpectedStatus: 0),
     { kill: TERM, HUP and INT ask a program to end (one that takes the
       request ends as it chooses, one that does not with 128 + the
