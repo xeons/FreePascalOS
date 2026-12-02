@@ -269,8 +269,11 @@ end;
 
 procedure EnableIntelRenderInterrupts(Gpu: PIntelGpu; Bits: LongWord);
 begin
-  IntelWrite32(Gpu^.Mmio, Gen11RenderCopyInterruptEnable, Bits shl 16);
+  { Both halves enabled (render high, copy low); both engines' masks
+    take the high half, as gen11_gt_irq_postinstall writes them. }
+  IntelWrite32(Gpu^.Mmio, Gen11RenderCopyInterruptEnable, (Bits shl 16) or Bits);
   IntelWrite32(Gpu^.Mmio, Gen11RenderInterruptMask, not (Bits shl 16));
+  IntelWrite32(Gpu^.Mmio, Gen11CopyInterruptMask, not (Bits shl 16));
 end;
 
 function ConnectIntelInterrupts(Gpu: PIntelGpu; PipeEvents: TIntelPipeEventRoutine;

@@ -1,0 +1,224 @@
+{
+  FreePascalOS
+  Copyright (C) 2026 Brandon Scott
+
+  This program is free software: you can redistribute it and/or modify
+  it under the terms of the GNU General Public License as published by
+  the Free Software Foundation, either version 3 of the License, or
+  (at your option) any later version.
+
+  This program is distributed in the hope that it will be useful,
+  but WITHOUT ANY WARRANTY; without even the implied warranty of
+  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+  GNU General Public License for more details.
+
+  You should have received a copy of the GNU General Public License
+  along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+  The command sequences follow Linux's
+  drivers/gpu/drm/i915/gt/gen8_engine_cs.c and gen8_engine_cs.h
+  (gen12_emit_flush_rcs, gen12_emit_flush_xcs, gen12_emit_aux_table_inv,
+  gen8_emit_bb_start, gen12_emit_fini_breadcrumb_rcs/_xcs,
+  gen8_emit_wa_tail):
+
+  Copyright 2014 Intel Corporation
+
+  Permission is hereby granted, free of charge, to any person obtaining a
+  copy of this software and associated documentation files (the "Software"),
+  to deal in the Software without restriction, including without limitation
+  the rights to use, copy, modify, merge, publish, distribute, sublicense,
+  and/or sell copies of the Software, and to permit persons to whom the
+  Software is furnished to do so, subject to the following conditions:
+
+  The above copyright notice and this permission notice (including the next
+  paragraph) shall be included in all copies or substantial portions of the
+  Software.
+
+  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+  IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+  FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.  IN NO EVENT SHALL
+  THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+  LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+  FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
+  IN THE SOFTWARE.
+}
+
+{
+  What the driver writes into a context's ring for one job (docs/Graphics.md,
+  "GT: memory, engines, submission"): the caches invalidated (and the
+  AUX table's translations), the batch started in the context's PPGTT,
+  the caches flushed and the job's sequence number written to the
+  engine's status page through the GGTT, a user interrupt, and two
+  padding dwords so the tail always moves. Every sequence has a fixed
+  size, so the ring's room is known before writing. Pure: tested on the
+  host.
+}
+unit Drivers.IntelRingCommands;
+
+{$mode objfpc}
+
+interface
+
+type
+  TIntelEngineClass = (IntelRenderClass, IntelCopyClass, IntelVideoClass, IntelVideoEnhancementClass);
+
+  { Dwords written into a buffer, Count of them so far. }
+  TRingWriter = record
+    Dwords: PLongWord;
+    Count: LongWord;
+    Capacity: LongWord;
+    Overflowed: Boolean;
+  end;
+
+const
+  { The most a job's commands take (dwords). }
+  MaximumJobDwords = 64;
+
+procedure BeginRingWriter(out Writer: TRingWriter; Dwords: PLongWord; Capacity: LongWord);
+procedure EmitDword(var Writer: TRingWriter; Value: LongWord);
+{ Caches and TLBs invalidated before a batch (with the AUX table's when
+  AuxRegister is not 0). }
+procedure EmitInvalidate(var Writer: TRingWriter; EngineClass: TIntelEngineClass; AuxRegister: LongWord);
+{ MI_BATCH_BUFFER_START of a batch at Address in the PPGTT. }
+procedure EmitBatchStart(var Writer: TRingWriter; Address: QWord);
+{ The end of a job: caches flushed, Seqno written at GGTT address
+  SeqnoAddress, a user interrupt; then the padding. }
+procedure EmitBreadcrumb(var Writer: TRingWriter; EngineClass: TIntelEngineClass; SeqnoAddress, Seqno: LongWord);
+{ A dword stored at a GGTT address (the self test). }
+procedure EmitStoreDword(var Writer: TRingWriter; Address, Value: LongWord);
+
+implementation
+
+uses
+  Drivers.IntelEngineRegisters;
+
+procedure BeginRingWriter(out Writer: TRingWriter; Dwords: PLongWord; Capacity: LongWord);
+begin
+  Writer.Dwords := Dwords;
+  Writer.Count := 0;
+  Writer.Capacity := Capacity;
+  Writer.Overflowed := False;
+end;
+
+procedure EmitDword(var Writer: TRingWriter; Value: LongWord);
+begin
+  if Writer.Count >= Writer.Capacity then
+  begin
+    Writer.Overflowed := True;
+    Exit;
+  end;
+  Writer.Dwords[Writer.Count] := Value;
+  Inc(Writer.Count);
+end;
+
+{ PIPE_CONTROL of six dwords. }
+procedure EmitPipeControl(var Writer: TRingWriter; Group0, Group1, Address, Value: LongWord);
+begin
+  EmitDword(Writer, PipeControlCommand or (6 - 2) or Group0);
+  EmitDword(Writer, Group1);
+  EmitDword(Writer, Address);
+  EmitDword(Writer, 0);
+  EmitDword(Writer, Value);
+  EmitDword(Writer, 0);
+end;
+
+{ MI_ARB_CHECK with the pre-parser switch: the pre-parser may not run
+  past a TLB invalidation. }
+function PreparserDisable(Disable: Boolean): LongWord;
+begin
+  Result := MiArbCheck or (1 shl 8) or LongWord(Ord(Disable));
+end;
+
+procedure EmitAuxInvalidate(var Writer: TRingWriter; AuxRegister: LongWord);
+begin
+  if AuxRegister = 0 then
+    Exit;
+  EmitDword(Writer, MiLoadRegisterImmediate(1) or MiLriMmioRemap);
+  EmitDword(Writer, AuxRegister);
+  EmitDword(Writer, AuxInvalidate);
+  { Wait until the register reads back 0: the invalidation is done. }
+  EmitDword(Writer, MiSemaphoreWaitToken or MiSemaphoreRegisterPoll or MiSemaphorePoll or MiSemaphoreSadEqualSdd);
+  EmitDword(Writer, 0);
+  EmitDword(Writer, AuxRegister);
+  EmitDword(Writer, 0);
+  EmitDword(Writer, 0);
+end;
+
+procedure EmitInvalidate(var Writer: TRingWriter; EngineClass: TIntelEngineClass; AuxRegister: LongWord);
+var
+  Flags: LongWord;
+begin
+  EmitDword(Writer, PreparserDisable(True));
+  if EngineClass = IntelRenderClass then
+  begin
+    Flags := PipeControlCommandCacheInvalidate or PipeControlTlbInvalidate or
+      PipeControlInstructionCacheInvalidate or PipeControlTextureCacheInvalidate or
+      PipeControlVfCacheInvalidate or PipeControlConstantCacheInvalidate or PipeControlStateCacheInvalidate or
+      PipeControlStoreDataIndex or PipeControlQwordWrite or PipeControlCsStall;
+    EmitPipeControl(Writer, 0, Flags, ContextScratchOffset, 0);
+  end
+  else
+  begin
+    Flags := MiFlushDw or MiFlushDwStoreIndex or MiFlushDwOperationStoreDword or MiInvalidateTlb;
+    if EngineClass = IntelVideoClass then
+      Flags := Flags or MiInvalidateBsd;
+    EmitDword(Writer, Flags);
+    EmitDword(Writer, ContextScratchOffset);
+    EmitDword(Writer, 0);
+    EmitDword(Writer, 0);
+  end;
+  EmitAuxInvalidate(Writer, AuxRegister);
+  EmitDword(Writer, PreparserDisable(False));
+end;
+
+procedure EmitBatchStart(var Writer: TRingWriter; Address: QWord);
+begin
+  EmitDword(Writer, MiArbOnOff or MiArbEnable);
+  EmitDword(Writer, MiBatchBufferStartGen8 or MiBatchBufferPpgtt);
+  EmitDword(Writer, LongWord(Address));
+  EmitDword(Writer, LongWord(Address shr 32));
+  EmitDword(Writer, MiArbOnOff);
+  EmitDword(Writer, MiNoop);
+end;
+
+procedure EmitBreadcrumb(var Writer: TRingWriter; EngineClass: TIntelEngineClass; SeqnoAddress, Seqno: LongWord);
+var
+  Flags: LongWord;
+begin
+  if EngineClass = IntelRenderClass then
+  begin
+    Flags := PipeControlCsStall or PipeControlTlbInvalidate or PipeControlTileCacheFlush or
+      PipeControlRenderTargetCacheFlush or PipeControlDepthCacheFlush or PipeControlDcFlushEnable or
+      PipeControlFlushEnable or PipeControlFlushL3 or PipeControlDepthStall;
+    EmitPipeControl(Writer, PipeControl0HdcPipelineFlush, Flags, 0, 0);
+    EmitPipeControl(Writer, 0, PipeControlFlushEnable or PipeControlCsStall or PipeControlQwordWrite or
+      PipeControlGlobalGtt, SeqnoAddress, Seqno);
+  end
+  else
+  begin
+    { A stalling flush, then the store. }
+    EmitDword(Writer, MiFlushDw);
+    EmitDword(Writer, 0);
+    EmitDword(Writer, 0);
+    EmitDword(Writer, 0);
+    EmitDword(Writer, MiFlushDw or MiFlushDwOperationStoreDword);
+    EmitDword(Writer, SeqnoAddress or MiFlushDwUseGtt);
+    EmitDword(Writer, 0);
+    EmitDword(Writer, Seqno);
+  end;
+  EmitDword(Writer, MiUserInterrupt);
+  EmitDword(Writer, MiArbOnOff or MiArbEnable);
+  { The padding: a preemption point and a no-op. }
+  EmitDword(Writer, MiArbCheck);
+  EmitDword(Writer, MiNoop);
+end;
+
+procedure EmitStoreDword(var Writer: TRingWriter; Address, Value: LongWord);
+begin
+  EmitDword(Writer, MiStoreDwordImmediate or MiUseGgtt);
+  EmitDword(Writer, Address);
+  EmitDword(Writer, 0);
+  EmitDword(Writer, Value);
+end;
+
+end.

@@ -42,6 +42,7 @@ uses
   Drivers.IntelStolen,
   Drivers.IntelVbt,
   Drivers.IntelGtTopology,
+  Drivers.IntelEngineTypes,
   Drivers.IntelDisplayRegisters;
 
 const
@@ -149,6 +150,7 @@ type
     DmcAllowed: Boolean;
     GtAllowed: Boolean;
     DumpRegisters: Boolean;
+    EnginesAllowed: Boolean;
     { Interrupts: what the handler saw (atomic bit sets), for the
       deferred call; the pipe interrupts unmasked. }
     InterruptsConnected: Boolean;
@@ -179,6 +181,11 @@ type
     Topology: TIntelGtTopology;
     TimestampFrequency: LongWord;
     EngineMask: LongWord;
+    { The engines (Drivers.IntelEngines), started when the GT is. }
+    Engines: array[0..MaximumIntelEngines - 1] of TIntelEngine;
+    GtStarted: Boolean;
+    { Software context ids given out (Drivers.IntelHardwareContexts). }
+    NextContextId: LongWord;
   end;
 
   { A buffer object's Intel side (TGraphicsBufferObject.DriverData). }

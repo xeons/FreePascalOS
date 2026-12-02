@@ -90,7 +90,9 @@ uses
   Drivers.IntelForcewake,
   Drivers.IntelGtIdentity,
   Drivers.IntelIoctls,
-  Drivers.IntelContextIoctls;
+  Drivers.IntelContextIoctls,
+  Drivers.IntelEngines,
+  Drivers.IntelGtStart;
 
 const
   IntelVendorId = $8086;
@@ -137,6 +139,7 @@ begin
   Gpu^.ModesetAllowed := OptionIsOn('intel.modeset', False);
   Gpu^.DmcAllowed := OptionIsOn('intel.dmc', True);
   Gpu^.GtAllowed := OptionIsOn('intel.gt', True);
+  Gpu^.EnginesAllowed := OptionIsOn('intel.engines', True);
   Gpu^.DumpRegisters := OptionIsOn('intel.dump', False);
 end;
 
@@ -285,11 +288,6 @@ begin
   end;
 end;
 
-procedure IgnoreEngineEvents(Gpu: PIntelGpu; Events: LongWord);
-begin
-  { The engines are not started yet. }
-end;
-
 { Up to the readout; False (logged) if the GPU is not as expected. }
 function BringUp(Gpu: PIntelGpu): Boolean;
 var
@@ -358,7 +356,7 @@ begin
     Log('not taking the display over; the firmware''s framebuffer stays');
     Exit;
   end;
-  ConnectIntelInterrupts(Gpu, @HandleIntelPipeEvents, @IgnoreEngineEvents);
+  ConnectIntelInterrupts(Gpu, @HandleIntelPipeEvents, @HandleIntelEngineEvents);
   if Gpu^.GtAllowed then
     IdentifyIntelGt(Gpu)
   else
@@ -386,6 +384,10 @@ begin
   FlushBootLogFile(BootLogFlushMilliseconds);
   Result := StartDisplayEmulation(@Gpu^.Graphics) > 0;
   DumpIntelDisplayRegisters(Gpu, 'after the first commit');
+  if Gpu^.GtIdentified and Gpu^.EnginesAllowed then
+    StartIntelGt(Gpu)
+  else if Gpu^.GtIdentified then
+    Log('intel.engines=off: the engines are not started');
   DebugBeginMessage;
   DebugWriteTag('intel');
   if Result then

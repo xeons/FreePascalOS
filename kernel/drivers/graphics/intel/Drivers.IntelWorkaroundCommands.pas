@@ -1,0 +1,113 @@
+{
+  FreePascalOS
+  Copyright (C) 2026 Brandon Scott
+
+  This program is free software: you can redistribute it and/or modify
+  it under the terms of the GNU General Public License as published by
+  the Free Software Foundation, either version 3 of the License, or
+  (at your option) any later version.
+
+  This program is distributed in the hope that it will be useful,
+  but WITHOUT ANY WARRANTY; without even the implied warranty of
+  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+  GNU General Public License for more details.
+
+  You should have received a copy of the GNU General Public License
+  along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+  The context workarounds are Linux's gen12_ctx_workarounds_init
+  (drivers/gpu/drm/i915/gt/intel_workarounds.c), written as
+  intel_engine_emit_ctx_wa writes them:
+
+  Copyright 2014-2018 Intel Corporation
+
+  Permission is hereby granted, free of charge, to any person obtaining a
+  copy of this software and associated documentation files (the "Software"),
+  to deal in the Software without restriction, including without limitation
+  the rights to use, copy, modify, merge, publish, distribute, sublicense,
+  and/or sell copies of the Software, and to permit persons to whom the
+  Software is furnished to do so, subject to the following conditions:
+
+  The above copyright notice and this permission notice (including the next
+  paragraph) shall be included in all copies or substantial portions of the
+  Software.
+
+  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+  IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+  FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.  IN NO EVENT SHALL
+  THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+  LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+  FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
+  IN THE SOFTWARE.
+}
+
+{
+  The Gen12 render context's workarounds as one MI_LOAD_REGISTER_IMM
+  (docs/Graphics.md, "GT"), written at the start of every render
+  context's first job: a context starts from the engine's power-on state
+  (restore inhibited), so it inherits none. Masked registers get their
+  bits with the mask; the others get only the bits set, as Linux writes
+  them. Pure: tested on the host.
+}
+unit Drivers.IntelWorkaroundCommands;
+
+{$mode objfpc}
+
+interface
+
+uses
+  Drivers.IntelRingCommands;
+
+const
+  HizChicken = $7018;
+  Gen11CommonSliceChicken3 = $7304;
+
+procedure EmitContextWorkarounds(var Writer: TRingWriter; EngineClass: TIntelEngineClass);
+
+implementation
+
+uses
+  Drivers.IntelEngineRegisters;
+
+const
+  Gen12DisableCpsAwareColorPipe = 1 shl 9;
+  Gen8CsChicken1 = $2580;
+  PreemptGpgpuLevelMask = $6;
+  PreemptGpgpuThreadGroupLevel = $2;
+  Gen12FfMode2 = $6604;
+  FfMode2Value = LongWord((224 shl 24) or (4 shl 16));
+  HzDepthTestLeGeOptimizationDisable = 1 shl 13;
+  CommonSliceChicken4 = $7300;
+  DisableTdcLoadBalancingCalculation = 1 shl 6;
+  Gen8WmChicken2 = $5584;
+  WaitOnDepthStallDoneDisable = 1 shl 5;
+
+function Masked(Bits: LongWord): LongWord;
+begin
+  Result := (Bits shl 16) or Bits;
+end;
+
+procedure EmitRegister(var Writer: TRingWriter; Offset, Value: LongWord);
+begin
+  EmitDword(Writer, Offset);
+  EmitDword(Writer, Value);
+end;
+
+procedure EmitContextWorkarounds(var Writer: TRingWriter; EngineClass: TIntelEngineClass);
+const
+  Registers = 6;
+begin
+  if EngineClass <> IntelRenderClass then
+    Exit;
+  EmitDword(Writer, MiLoadRegisterImmediate(Registers));
+  EmitRegister(Writer, Gen11CommonSliceChicken3, Masked(Gen12DisableCpsAwareColorPipe));
+  EmitRegister(Writer, Gen8CsChicken1, (PreemptGpgpuLevelMask shl 16) or PreemptGpgpuThreadGroupLevel);
+  EmitRegister(Writer, Gen12FfMode2, FfMode2Value);
+  EmitRegister(Writer, HizChicken, Masked(HzDepthTestLeGeOptimizationDisable));
+  EmitRegister(Writer, CommonSliceChicken4, Masked(DisableTdcLoadBalancingCalculation));
+  EmitRegister(Writer, Gen8WmChicken2, WaitOnDepthStallDoneDisable);
+  { An even number of dwords: 1 + 12 + this. }
+  EmitDword(Writer, MiNoop);
+end;
+
+end.

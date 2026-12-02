@@ -34,7 +34,8 @@ uses
   SysUtils,
   IntelTestSupport,
   EncodingTests,
-  VbtTests;
+  VbtTests,
+  EngineTests;
 
 begin
   RunPlatformTests;
@@ -42,6 +43,7 @@ begin
   RunGttEntryTests;
   RunModeTimingTests;
   RunTopologyTests;
+  RunEngineTests;
   RunVbtTests;
   if Failures > 0 then
   begin

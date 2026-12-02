@@ -1,0 +1,138 @@
+{
+  FreePascalOS
+  Copyright (C) 2026 Brandon Scott
+
+  This program is free software: you can redistribute it and/or modify
+  it under the terms of the GNU General Public License as published by
+  the Free Software Foundation, either version 3 of the License, or
+  (at your option) any later version.
+
+  This program is distributed in the hope that it will be useful,
+  but WITHOUT ANY WARRANTY; without even the implied warranty of
+  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+  GNU General Public License for more details.
+
+  You should have received a copy of the GNU General Public License
+  along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+  The context's memory follows Linux's drivers/gpu/drm/i915/gt/intel_lrc.c
+  (lrc_alloc, lrc_init_state: the image, a page for the indirect
+  workaround batch, the ring):
+
+  Copyright 2014 Intel Corporation
+
+  Permission is hereby granted, free of charge, to any person obtaining a
+  copy of this software and associated documentation files (the "Software"),
+  to deal in the Software without restriction, including without limitation
+  the rights to use, copy, modify, merge, publish, distribute, sublicense,
+  and/or sell copies of the Software, and to permit persons to whom the
+  Software is furnished to do so, subject to the following conditions:
+
+  The above copyright notice and this permission notice (including the next
+  paragraph) shall be included in all copies or substantial portions of the
+  Software.
+
+  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+  IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+  FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.  IN NO EVENT SHALL
+  THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+  LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+  FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
+  IN THE SOFTWARE.
+}
+
+{
+  Hardware contexts (docs/Graphics.md, "GT: memory, engines, submission"):
+  for one GEM context on one engine, the logical ring context image (the
+  per-process status page, the register state, the rest the engine saves)
+  plus one page Linux keeps for Gen12's indirect workaround batch, and a
+  ring, all in the GGTT. A new context's image is laid out with restore
+  inhibited, so its first submission starts from the engine's power-on
+  state; the engine saves the whole image at every switch after that.
+  Passive level.
+}
+unit Drivers.IntelHardwareContexts;
+
+{$mode objfpc}
+
+interface
+
+uses
+  Drivers.IntelGpuState,
+  Drivers.IntelEngineTypes,
+  Drivers.IntelPpgtt;
+
+{ A context of Engine running in Ppgtt (referenced for it); nil if memory
+  or the GGTT ran out (logged). }
+function CreateHardwareContext(Gpu: PIntelGpu; Engine: PIntelEngine; Ppgtt: PIntelPpgtt): PIntelHardwareContext;
+procedure DestroyHardwareContext(Gpu: PIntelGpu; Context: PIntelHardwareContext);
+{ Its register state page. }
+function ContextRegisterState(Context: PIntelHardwareContext): PLongWord;
+
+implementation
+
+uses
+  Memory.KernelHeap,
+  Debug.Output,
+  Drivers.IntelGttEntries,
+  Drivers.IntelEngineRegisters,
+  Drivers.IntelContextImage,
+  Drivers.IntelGgttObjects;
+
+const
+  MaximumContextId = 2047;
+  { The per-process status page comes first. }
+  RegisterStatePage = 1;
+  WorkaroundBatchPages = 1;
+
+function ContextRegisterState(Context: PIntelHardwareContext): PLongWord;
+begin
+  Result := GgttObjectAddress(Context^.State) + RegisterStatePage * (GttPageSize div 4);
+end;
+
+function NextId(Gpu: PIntelGpu): LongWord;
+begin
+  Inc(Gpu^.NextContextId);
+  if (Gpu^.NextContextId = 0) or (Gpu^.NextContextId > MaximumContextId) then
+    Gpu^.NextContextId := 1;
+  Result := Gpu^.NextContextId;
+end;
+
+function CreateHardwareContext(Gpu: PIntelGpu; Engine: PIntelEngine; Ppgtt: PIntelPpgtt): PIntelHardwareContext;
+var
+  State: PRegisterState;
+begin
+  Result := AllocateZeroedKernelMemory(SizeOf(TIntelHardwareContext));
+  if Result = nil then
+    Exit;
+  if not CreateGgttObject(Gpu, QWord(Engine^.ContextPages + WorkaroundBatchPages) * GttPageSize, Result^.State) or
+     not CreateGgttObject(Gpu, IntelRingBytes, Result^.Ring) then
+  begin
+    FreeGgttObject(Gpu, Result^.State);
+    FreeKernelMemory(Result);
+    DebugBeginMessage;
+    DebugWriteTag('intel');
+    DebugWriteLine('no memory or GGTT room for a hardware context');
+    DebugEndMessage;
+    Exit(nil);
+  end;
+  Result^.Engine := Engine;
+  Result^.Ppgtt := Ppgtt;
+  ReferencePpgtt(Ppgtt);
+  Result^.Id := NextId(Gpu);
+  State := PRegisterState(ContextRegisterState(Result));
+  LayOutRegisterState(State^, Engine^.EngineClass, Engine^.Base);
+  InitializeRegisterState(State^, Result^.Ring.Address, IntelRingBytes, Ppgtt^.Pml4, True);
+end;
+
+procedure DestroyHardwareContext(Gpu: PIntelGpu; Context: PIntelHardwareContext);
+begin
+  if Context = nil then
+    Exit;
+  FreeGgttObject(Gpu, Context^.Ring);
+  FreeGgttObject(Gpu, Context^.State);
+  DereferencePpgtt(Context^.Ppgtt);
+  FreeKernelMemory(Context);
+end;
+
+end.
