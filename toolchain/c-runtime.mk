@@ -22,7 +22,9 @@
 #                      sysroot build/sysroot/<arch>)
 #   make c-runtime     Put the C runtime (/usr/lib: ld.so, libc.so, libm.so,
 #                      libgcc_s, libstdc++ ...) and the C test programs
-#                      (/usr/bin: hello, hello-static, ctest, cxxtest) into
+#                      (/usr/bin: hello, hello-static, ctest, cxxtest; /usr/lib:
+#                      libctestplugin.so, and libcinterop.so, which the Pascal
+#                      clibtest loads) into
 #                      the userland build, for the system disk; nothing
 #                      without the toolchain
 #   make c-test        Boot with /usr/bin/ctest as the first program and
@@ -98,6 +100,7 @@ c-runtime-files:
 		fi; \
 	done
 	$(C_CC) $(C_FLAGS) -fPIC -shared -o $(C_RUNTIME_OUTPUT)/lib/libctestplugin.so toolchain/ctest/plugin.c
+	$(C_CC) $(C_FLAGS) -fPIC -shared -pthread -o $(C_RUNTIME_OUTPUT)/lib/libcinterop.so toolchain/ctest/cinterop.c
 	$(C_CC) $(C_FLAGS) -o $(C_RUNTIME_OUTPUT)/bin/hello toolchain/ctest/hello.c
 	$(C_CC) $(C_FLAGS) -static -o $(C_RUNTIME_OUTPUT)/bin/hello-static toolchain/ctest/hello.c
 	$(C_CC) $(C_FLAGS) -pthread -o $(C_RUNTIME_OUTPUT)/bin/ctest toolchain/ctest/ctest*.c -lm -ldl
@@ -107,7 +110,8 @@ c-runtime-files:
 		$(C_CXX) $(C_FLAGS) -pthread -o $(C_RUNTIME_OUTPUT)/bin/cxxtest toolchain/ctest/cxxtest.cpp; \
 	fi
 	@if [ -x $(C_CLANG) ]; then $(MAKE) --no-print-directory c-runtime-clang-files; fi
-	$(C_STRIP) --strip-unneeded $(C_RUNTIME_OUTPUT)/bin/* $(C_RUNTIME_OUTPUT)/lib/libctestplugin.so
+	$(C_STRIP) --strip-unneeded $(C_RUNTIME_OUTPUT)/bin/* $(C_RUNTIME_OUTPUT)/lib/libctestplugin.so \
+		$(C_RUNTIME_OUTPUT)/lib/libcinterop.so
 
 # The test programs built with Clang: the C suite linked by GNU ld, the
 # C++ test with libstdc++, and a static program linked by ld.lld.
