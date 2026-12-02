@@ -773,6 +773,202 @@ driver the host's capabilities. Mesa is then built with
 `-Dgallium-drivers=llvmpipe,softpipe,virgl` and its DRI loader on libdrm,
 and EGL's platform gains GPU buffers (below).
 
+## The Intel driver (Iris Xe, Gen12)
+
+The first real GPU: the Iris Xe of Alder Lake-P (GT2, 8086:46A6, graphics
+version 12 "Xe-LP", display version 13 "ADL-P"; Raptor Lake-P/U and
+Alder Lake-N share it) and, where it costs little, Tiger Lake (the same
+graphics, display version 12). Linux drives it with i915
+(`drivers/gpu/drm/i915`); its xe driver takes it only with
+`force_probe`, and Mesa's iris (OpenGL) and ANV (Vulkan) use i915's
+interface on these chips, so that is the interface this driver serves.
+
+### Where it comes from
+
+Nearly all of i915 is MIT licensed (the files say `SPDX-License-Identifier:
+MIT` or carry Intel's MIT notice); each derived unit keeps the notice
+below this system's GPL header and names the files it follows. What is
+GPL-2.0-only in Linux is not translated: the early quirks that find the
+stolen memory (`arch/x86/kernel/early-quirks.c`) are written from the
+register descriptions (BDSM, GGC in Intel's documentation and in i915's
+MIT headers), Linux's `dma-fence`, `dma-resv` and IRQ helpers are the
+framework's units. Register names, offsets and fields come from i915's
+headers (`i915_reg.h`, `gt/intel_gt_regs.h`, `display/*_regs.h`,
+`include/drm/intel/*.h`) and Intel's published Programmer's Reference
+Manuals for Tiger Lake and Alder Lake.
+
+| Unit (`kernel/drivers/graphics/intel/`) | What | From |
+|---|---|---|
+| `Drivers.IntelGpu` | probe, bring-up order, registration, the console's display | `i915_driver.c`, `i915_pci.c` |
+| `Drivers.IntelPlatforms` | device IDs, platform and display version | `include/drm/intel/pciids.h`, `intel_device_info.c` |
+| `Drivers.IntelRegisters`, `Drivers.IntelDisplayRegisters` | register offsets and fields | the headers above |
+| `Drivers.IntelMmio` | register access, waits with timeouts, masked bits | `intel_uncore.c` |
+| `Drivers.IntelForcewake` | the GT's power domains held awake | `intel_uncore.c` |
+| `Drivers.IntelStolen` | stolen memory and the GGTT's size from PCI configuration | the GGC/BDSM descriptions |
+| `Drivers.IntelGgtt` | the global GTT: entries, binding, invalidation | `gt/intel_ggtt.c`, `gt/gen8_ppgtt.c` (entry format) |
+| `Drivers.IntelPch` | which south bridge (Tiger Point, Alder Point) | `display/intel_pch.c` |
+| `Drivers.IntelVbt`, `Drivers.IntelOpRegion` | the video BIOS tables: ports, panel, eDP power sequencing | `display/intel_bios.c`, `intel_vbt_defs.h`, `intel_opregion.c` |
+| `Drivers.IntelPowerWells` | the display's power wells | `display/intel_display_power_well.c` |
+| `Drivers.IntelDmc`, `Drivers.IntelDmcFirmware` | the display microcontroller's firmware | `display/intel_dmc.c` |
+| `Drivers.IntelInterrupts` | the master interrupt, display and engine interrupts | `i915_irq.c`, `display/intel_display_irq.c`, `gt/intel_gt_irq.c` |
+| `Drivers.IntelDisplayReadout` | the firmware's pipes, transcoders, ports and planes read back | `display/intel_display.c` (state readout), `intel_ddi.c` |
+| `Drivers.IntelPlanes`, `Drivers.IntelCursor` | the universal planes and the cursor | `display/skl_universal_plane.c`, `intel_cursor.c` |
+| `Drivers.IntelKms` | the framework's KMS operations | `display/intel_atomic*.c`, `intel_display.c` |
+| `Drivers.IntelBuffers` | buffer objects in the GGTT, caching, flushing | `gem/i915_gem_*.c` |
+
+### Bring-up order
+
+Every step logs (`[intel] ...`), every hardware wait has a timeout, and
+any surprise stops the driver with the firmware's framebuffer left as it
+was, so the machine always boots to a picture:
+
+1. **Probe**: an Intel display controller (00:02.0) whose ID is in the
+   table; `GraphicsDriverMayStart('intel', ...)`; `intel.display=off`,
+   `intel.gt=off` and `intel.dmc=off` narrow what it does. BAR 0
+   (GTTMMADR, 16 MiB: registers in the low half, the GGTT's entries from
+   8 MiB) is mapped uncached; BAR 2 (GMADR, the aperture) is not used.
+2. **Identity**: platform, stepping (the revision), display version,
+   the south bridge (the ISA bridge at 00:1F.0: Alder Point, Tiger
+   Point), the stolen memory (BDSM at configuration offset C0h, its size
+   from GGC at 50h: GMS in 32 MiB units, 4 MiB units from F0h; the GGTT's
+   from GGMS) and the fuses (the display's `SKL_FUSE_STATUS`).
+3. **The video BIOS tables**: the OpRegion (ASLS, read by
+   `Io.GraphicsOpRegion`) and its VBT: the child devices (which DDI port
+   is eDP, HDMI, DP or Type-C, their AUX channel and DDC pin), the panel
+   type, its eDP power sequencing and backlight, the panel's timings.
+4. **Display power**: the power wells the firmware turned on are
+   requested by the driver too (the driver's request bits are set for
+   every well the firmware's request bits name), so they stay on; DC
+   states stay off. The DMC firmware (`i915/adlp_dmc.bin`, else
+   `adlp_dmc_ver2_16.bin`; `tgl_dmc_ver2_12.bin`) is parsed, checked and
+   loaded into the main and pipe microcontrollers, after the boot log
+   is flushed; it is only needed for the DC power states, which come
+   later, so a missing or refused file changes nothing else.
+5. **Interrupts**: MSI (`ConnectPciMessageInterrupt`); the handler
+   disables the master interrupt, takes the display pipes' and the
+   engines' identity bits, acknowledges them and queues a deferred call
+   that runs the vblank handling and the engine completions.
+6. **Display takeover** (Linux's "fastboot"): every enabled transcoder
+   is read back (timings, the DDI port and mode, the bits per colour,
+   the sync polarities, the link M/N), its pipe's first plane (format,
+   tiling, stride, the GGTT address it scans) and the GGTT entries
+   behind it. The pixel clock is measured from the pipe's frame counter
+   against the kernel's clock when the EDID or VBT cannot name it.
+   Each enabled pipe becomes a CRTC with a primary plane (and a cursor
+   plane), its port a connector (eDP-1, DP-n, HDMI-A-n from the VBT's
+   child devices; the eDP panel's EDID through the firmware's boot
+   information or AUX), with the read-back mode as its current and
+   preferred mode. The GGTT range the firmware's framebuffer occupies
+   is kept out of the allocator until the plane stops showing it.
+7. **Registration**: the graphics device (`i915`, so libdrm and Mesa
+   know it), then the display emulation, whose first commit moves the
+   plane from the firmware's framebuffer to the emulation's (the
+   console's) without a modeset; the firmware display is then not
+   registered (`Drivers.Displays` asks the Intel driver first, as it
+   asks Bochs).
+8. **GT**, after the display, in a thread of its own so a hang there
+   never holds up the boot: forcewake, the GT's workarounds and MOCS,
+   the engines' rings, a context switch to prove the render engine runs
+   (a store of a value through the GGTT, read back), then the render
+   node.
+
+### Display
+
+- **Takeover first, modesetting second.** The first version keeps the
+  firmware's mode, link and clocks and owns the planes: page flips on
+  the primary plane (the surface address written, latched at the next
+  vblank: the vblank interrupt is the KMS core's vblank, and a commit
+  counts as shown only once `PLANE_SURFLIVE` says so, the framework's
+  `CommitLatched` operation), the cursor plane (64x64 ARGB, its own DDB
+  share and watermarks), `ACTIVE=0` as the plane turned off. A commit
+  that would need a different mode is refused (`EINVAL`, logged) unless
+  `intel.modeset=on`.
+- **Full modesetting** (`intel.modeset=on` until it is proven): the DDI
+  enable and disable sequences (`intel_ddi.c`), the combo PHYs and the
+  Type-C (Dekel) PHYs, the display PLLs (`intel_dpll_mgr.c`), the CDCLK,
+  DisplayPort through AUX (`intel_dp_aux.c`: DPCD, EDID over I2C-over-AUX)
+  with link training (`intel_dp_link_training.c`: clock recovery, then
+  channel equalization, retried at lower rates and lane counts), eDP
+  with panel power sequencing (`intel_pps.c`, the VBT's delays) and the
+  backlight, HDMI through GMBUS (EDID over DDC) with TMDS clocks and
+  the scrambling rules, the DDB and watermarks (`skl_watermark.c`) for
+  every plane. PSR stays off.
+- **Scanout buffers** are bound into the GGTT at 256 KiB alignment
+  (linear and X-tiled; ADL-P scans tiled buffers through a display page
+  table, a later step, so it takes linear ones only for now). The
+  display does not snoop the processor's caches: buffers drawn by the
+  processor are flushed (`clflush`) for the damaged rows on `DIRTYFB`
+  and for the whole buffer on a flip without damage.
+- **Formats**: XRGB8888, ARGB8888, XBGR8888, ABGR8888 on the primary
+  plane (more with overlays later), ARGB8888 on the cursor.
+
+### GT: memory, engines, submission
+
+- **GGTT**: the whole 4 GiB of entries (8 MiB at BAR 0 + 8 MiB), an
+  allocator over it (`Graphics.RangeAllocator`) keeping out the
+  firmware's framebuffer, the GuC's top (above FEE00000h, unused while
+  the GuC is not) and a scratch page every unused entry points at.
+  Entries are the page's address with the present bit; after writing
+  them the GTT is flushed (`GFX_FLSH_CNTL`).
+- **PPGTT**: a 48-bit address space per context (four levels of 512
+  entries, `gen8_ppgtt.c`'s format: present, writable, the PAT index
+  bits), each level a page of the driver's; unmapped ranges point at a
+  scratch page table, so stray accesses read zeros instead of faulting.
+  i915's softpin is the binding: execbuffer's objects carry their GPU
+  addresses (`EXEC_OBJECT_PINNED`), which the driver maps into the
+  context's address space.
+- **Submission: execlists first.** Linux defaults to the GuC on
+  Alder Lake and to execlists on Tiger Lake; both work on both. Execlists
+  (`gt/intel_execlists_submission.c`, `intel_lrc.c`) need no firmware and
+  no message protocol with a microcontroller: the driver writes a
+  context descriptor to the engine's submit queue and reads the context
+  status buffer when the engine switches. The GuC (and the HuC, for
+  media) are loaded later when power management (SLPC) or media needs
+  them; the firmware files are installed already.
+- **Engines**: render (RCS0) first, then the copy engine (BCS0), video
+  (VCS0, VCS2) and video enhancement (VECS0). Each has a ring per
+  context (in its logical ring context image), a hardware status page,
+  and the framework's scheduler (`RunJob` writes the batch start and a
+  breadcrumb, the breadcrumb's user interrupt signals the hardware
+  fence).
+- **Hangs**: the scheduler's timeout (10 s) and a heartbeat; an engine
+  reset (`GEN11_GRDOM_RENDER` ...) first, a full GT reset if that fails;
+  the guilty context's fence fails with `ECANCELED`.
+
+### The i915 interface served
+
+What Mesa's iris and ANV ask of an i915 node (Linux's `i915_drm.h`,
+declared in `shared/Abi.GraphicsIntel.inc`):
+
+| Ioctl | Served as |
+|---|---|
+| `GETPARAM` | chipset ID, revision, `HAS_EXEC_SOFTPIN`, `HAS_EXEC_FENCE_ARRAY`, `HAS_EXEC_TIMELINE_FENCES`, `HAS_CONTEXT_ISOLATION`, `MMAP_GTT_VERSION`, `MMAP_VERSION`, `CS_TIMESTAMP_FREQUENCY`, `HAS_SCHEDULER`, `SUBSLICE_TOTAL`, `EU_TOTAL`, `HAS_USERPTR_PROBE` 0 ... |
+| `QUERY` | `TOPOLOGY_INFO`, `ENGINE_INFO`, `MEMORY_REGIONS`, `HWCONFIG_BLOB` (empty: no GuC) |
+| `GEM_CREATE`, `GEM_CREATE_EXT` | a buffer object in system memory (the `MEMORY_REGIONS` extension naming system memory only) |
+| `GEM_MMAP_OFFSET` | the fake offset; WB on these LLC chips, WC asked for is given as WB with flushing at scanout |
+| `GEM_SET_DOMAIN`, `GEM_SET_CACHING`, `GEM_GET_CACHING`, `GEM_WAIT`, `GEM_BUSY`, `GEM_MADVISE`, `GEM_SET_TILING`/`GET_TILING` | bookkeeping over the framework's buffers and fences |
+| `GEM_CONTEXT_CREATE_EXT`, `DESTROY`, `GETPARAM`, `SETPARAM` | a context with its own PPGTT (`VM`), engines map, priority, `RECOVERABLE`, `BAN_PERIOD` |
+| `GEM_VM_CREATE`, `GEM_VM_DESTROY` | address spaces shared between contexts |
+| `GEM_EXECBUFFER2(_WR)` | a job on the engine's scheduler: softpinned objects, `I915_EXEC_FENCE_ARRAY`/timeline fences from sync objects, `FENCE_IN`/`OUT` sync files, `BATCH_FIRST`, `NO_RELOC` |
+| `REG_READ` | the render engine's timestamp |
+| `GET_RESET_STATS` | the context's guilty count |
+
+### Tests
+
+- Host (`make intel-gpu-test`): the GGTT and PPGTT entry encoding, the
+  stolen-memory decoding, the VBT parser against a made-up VBT with
+  every block it reads (and a real VBT a hardware report saved, when
+  one is in `tools/IntelGpuTest/data`), the DMC firmware parser against
+  linux-firmware's `adlp_dmc.bin` when the download is there, the mode
+  read back from transcoder timings, the DisplayPort link training
+  state machine against scripted sinks.
+- QEMU cannot emulate this GPU: `scripts/test-virtio-gpu.py` and the
+  other display tests show that nothing else changed.
+- On the laptop: the checklist "Intel graphics on real hardware" in
+  "Running on real machines" of Architecture.md (the USB image's menu
+  choices, the log lines to expect, `intel.dump=on` for a register dump
+  in the boot log, what to send back).
+
 ## User mode
 
 - **libdrm** (`ports/graphics/libdrm`, 2.4.x, MIT): built with its
