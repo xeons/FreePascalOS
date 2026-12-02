@@ -19,7 +19,7 @@
 {
   kill - end processes
 
-  kill [-s SIGNAL | -SIGNAL] PID...
+  kill [-s SIGNAL | -SIGNAL | -f] PID...
   kill -l [NUMBER]...
 
   The system has no signals; each becomes what it stands for
@@ -27,8 +27,11 @@
   program to end, for the reason "asked", "hang-up" or "interrupt": a
   program that takes requests to end may tidy up first (save its work,
   ask its user) or refuse; any other program ends at once with status
-  128 + the signal number, as before. KILL (kill -9) and the other
-  signals that would end a program end it at once, whatever it takes.
+  128 + the signal number, as before. A program that took a request and
+  did not answer it within the grace period (3 seconds: a handler that
+  hangs) is ended at once by the next. KILL (kill -9, kill -f) and the
+  other signals that would end a program end it at once, whatever it
+  takes.
   STOP, TSTP, TTIN and TTOU stop it and CONT continues it; the others
   (and signal 0) only check that the process exists. A negative PID
   names a process group: it can be asked to end, stopped and continued
@@ -49,12 +52,13 @@ uses
   Sys.Streams;
 
 const
-  Usage = 'Usage: kill [-s SIGNAL | -SIGNAL] PID...'#10 +
+  Usage = 'Usage: kill [-s SIGNAL | -SIGNAL | -f] PID...'#10 +
     '  or:  kill -l [SIGNAL]...'#10 +
     'Send signals to processes, or list signals. TERM (the default), HUP and INT'#10 +
     'ask a process to end and let it tidy up first; KILL (-9) ends it at once.'#10#10 +
     '  -s, --signal=SIGNAL, -SIGNAL'#10 +
     '                   specify the name or number of the signal to be sent'#10 +
+    '  -f, --force      end the processes at once (the same as -KILL)'#10 +
     '  -l, --list       list signal names, or convert signal names to/from numbers'#10;
 
 var
@@ -135,7 +139,12 @@ begin
   if (Option = '-l') or (Option = '--list') or (Option = '-L') or (Option = '--table') then
     ListSignals(1);
 
-  if (Option = '-s') or (Option = '--signal') or (Option = '-n') then
+  if (Option = '-f') or (Option = '--force') then
+  begin
+    Signal := SignalKill;
+    First := 1;
+  end
+  else if (Option = '-s') or (Option = '--signal') or (Option = '-n') then
   begin
     if Length(Arguments) < 2 then
       Fail(1, 'option requires an argument -- ''s''');

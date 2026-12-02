@@ -47,6 +47,11 @@
     * notifications and requests to end: taken or left to the system,
       groups, sessions, a handler thread, permissions, Ctrl-C taken by a
       program and a terminal's new size (notifytest),
+    * termination handlers: a request tidied up after, left to the
+      system, forced ends, a handler that hangs, Ctrl-C and the hang-up
+      on a terminal (terminationtest), kill and kill -f,
+    * the termio unit: raw mode, timed reads, escape sequences and the
+      window size on a pseudo-terminal (termiotest),
     * stuck programs ended in every way they can be stuck (hangtest),
     * settings: file locks and the settings files, several programs
       writing at once (settingstest), the settings tool, who may change
@@ -135,7 +140,7 @@ const
 
   { Commands run in order in WorkDirectory; later ones may rely on files
     made by earlier ones. }
-  CommandTests: array[0..454] of TCommandTest = (
+  CommandTests: array[0..457] of TCommandTest = (
     { --- the shell -------------------------------------------------- }
     (Command: 'echo hello world'; ExpectedOutput: 'hello world'#10; ExpectedStatus: 0),
     (Command: 'echo -n no line end'; ExpectedOutput: 'no line end'; ExpectedStatus: 0),
@@ -580,6 +585,17 @@ const
     { Notifications: end requests taken or not, groups, sessions, a
       handler thread, permissions, Ctrl-C and a new size on a terminal. }
     (Command: 'notifytest > notify.log; echo $?; grep -E ''FAIL|received'' notify.log; tail -n 1 notify.log | cut -d " " -f 3-'; ExpectedOutput: '0'#10'checks, 0 failed'#10; ExpectedStatus: 0),
+    { Termination handlers (Sys.Termination): a request taken, tidied
+      up after and ended with the program's own status; none, another
+      kind or a removed handler left to the system; forced ends; a
+      handler that hangs; Ctrl-C, the hang-up and a new size on a
+      terminal. kill -f ends a program with a handler at once. }
+    (Command: 'terminationtest > termination.log; echo $?; grep -E ''FAIL|not ready'' termination.log; tail -n 1 termination.log | cut -d " " -f 3-'; ExpectedOutput: '0'#10'checks, 0 failed'#10; ExpectedStatus: 0),
+    (Command: 'terminationtest --handle t 42 kt.run > kt.out & until grep -q ready kt.out 2>/dev/null; do sleep 0.1; done; kill $!; wait $!; echo $?; terminationtest --handle t 42 kt.run > kt.out & until grep -q ready kt.out 2>/dev/null; do sleep 0.1; done; kill -f $!; wait $!; echo $?; test -e kt.run && echo left; rm -f kt.out kt.run'; ExpectedOutput: '42'#10'137'#10'left'#10; ExpectedStatus: 0),
+    { The termio unit on a pseudo-terminal: raw keys, Enter, reads that
+      wait a while or not at all, escape sequences, flushing, the
+      window size. }
+    (Command: 'termiotest > termio.log; echo $?; grep -E ''FAIL|received'' termio.log; tail -n 1 termio.log | cut -d " " -f 3-'; ExpectedOutput: '0'#10'checks, 0 failed'#10; ExpectedStatus: 0),
     { Settings (libconfiguration): file locks, the files, several
       writers at once (settingstest); the settings tool in both scopes,
       the user's over the system's, fixed values, who may write what and

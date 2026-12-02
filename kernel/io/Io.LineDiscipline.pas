@@ -32,7 +32,13 @@
       Ctrl-D on an empty line reads as end of file. Escape sequences
       (arrow keys and the like) are ignored while editing a line;
     * character at a time (raw): each character is handed out as it
-      arrives, Enter as a line feed, echoed if echo is on.
+      arrives, Enter as a line feed (or as the carriage return it is,
+      in ConsoleModeKeepReturn), echoed if echo is on. How long a read
+      waits is set by the read limits, termios' VMIN and VTIME: by
+      default for one character, then it takes what else is there; a
+      program reading keys can ask for a timeout (to tell Escape alone
+      from the start of an escape sequence) or for no wait at all.
+      Setting the mode puts the default limits back.
 
   With the interrupt key mode on, Ctrl-C and Ctrl-Z never reach the
   ring: the terminal notes them and wakes the signal thread
@@ -48,9 +54,10 @@
 
   The terminal also keeps its window size, which whoever draws it sets
   (the console's is fixed; a terminal window tells its pseudo-terminal)
-  and programs ask for; there is no notification when it changes, so
-  programs ask whenever they lay something out (the shell's line editor
-  does before every line).
+  and programs ask for; a change is told to the foreground group through
+  the signal thread (programs that selected NotifyTerminalResized), and
+  the others ask whenever they lay something out (the shell's line
+  editor does before every line).
 
   Echo and the "^C" after an interrupt go to the terminal's ShowOutput
   routine: the kernel's debug output for the console, the master's
@@ -77,6 +84,10 @@ const
   TerminalRingCapacity = 1024;
   DefaultTerminalColumns = 80;
   DefaultTerminalRows = 25;
+  { The read limits a terminal starts with (and gets back whenever its
+    mode is set): wait for one character, no timeout. }
+  DefaultTerminalReadMinimum = 1;
+  DefaultTerminalReadTimeout = 0;
   { ReadFromTerminal and WriteTerminalInput: the wait was cut short by an
     alert (the process is being ended or stopped) before anything moved. }
   TerminalTransferInterrupted = -1;
@@ -110,6 +121,11 @@ type
     PendingStart: LongWord;
     PendingLength: LongWord;
     Mode: LongWord;
+    { Without line editing: the fewest characters a read waits for, and
+      the timeout in milliseconds (0: none) for the first character
+      (ReadMinimum 0) or between characters (see ControlSetConsoleReadLimits). }
+    ReadMinimum: LongWord;
+    ReadTimeoutMilliseconds: LongWord;
     Rows: LongWord;
     Columns: LongWord;
     { The process group that Ctrl-C ends and Ctrl-Z stops (0 = none). }
@@ -161,7 +177,11 @@ function WriteTerminalInput(var Terminal: TLineDiscipline; Source: PByte; Count:
 function ReadFromTerminal(var Terminal: TLineDiscipline; Destination: PByte; Count: QWord): Int64;
 
 function GetTerminalMode(var Terminal: TLineDiscipline): LongWord;
+{ Sets the mode, and puts the default read limits back. }
 procedure SetTerminalMode(var Terminal: TLineDiscipline; Mode: LongWord);
+procedure SetTerminalReadLimits(var Terminal: TLineDiscipline; Minimum, TimeoutMilliseconds: LongWord);
+{ Throws away the typed input not yet read. }
+procedure FlushTerminalInput(var Terminal: TLineDiscipline);
 procedure SetTerminalSize(var Terminal: TLineDiscipline; Rows, Columns: LongWord);
 procedure SetTerminalForegroundGroup(var Terminal: TLineDiscipline; GroupId: QWord);
 
@@ -191,6 +211,7 @@ uses
   Kernel.PriorityLevel,
   Kernel.Threads,
   Kernel.Scheduler,
+  Kernel.Clock,
   Io.TerminalSignals;
 
 const
@@ -205,7 +226,7 @@ const
   TerminalDefaultMode = ConsoleModeEcho or ConsoleModeLineEditing or ConsoleModeInterruptKey;
 
 type
-  TCharacterWait = (CharacterArrived, CharacterWaitAlerted, CharacterWaitHungUp);
+  TCharacterWait = (CharacterArrived, CharacterWaitAlerted, CharacterWaitHungUp, CharacterWaitTimedOut);
   TLineResult = (LineReady, LineEndOfFile, LineInterrupted);
 
 { --- The ring and readiness -------------------------------------------- }
@@ -359,6 +380,8 @@ begin
   Terminal.PendingStart := 0;
   Terminal.PendingLength := 0;
   Terminal.Mode := TerminalDefaultMode;
+  Terminal.ReadMinimum := DefaultTerminalReadMinimum;
+  Terminal.ReadTimeoutMilliseconds := DefaultTerminalReadTimeout;
   Terminal.Rows := DefaultTerminalRows;
   Terminal.Columns := DefaultTerminalColumns;
   Terminal.ForegroundGroup := 0;
@@ -454,11 +477,19 @@ end;
 
 { --- Reading -------------------------------------------------------------- }
 
-function WaitForCharacter(var Terminal: TLineDiscipline; out Character: Char): TCharacterWait;
+{ Waits up to TimeoutMilliseconds (InfiniteTimeout: as long as it
+  takes) for a character. }
+function WaitForCharacterWithin(var Terminal: TLineDiscipline; out Character: Char;
+  TimeoutMilliseconds: QWord): TCharacterWait;
 var
   Timeout: QWord;
+  Deadline: QWord;
+  Now: QWord;
   Poll: TTerminalPollRoutine;
 begin
+  Deadline := InfiniteTimeout;
+  if TimeoutMilliseconds <> InfiniteTimeout then
+    Deadline := UptimeMilliseconds + TimeoutMilliseconds;
   repeat
     if TakeRingCharacter(Terminal, Character) then
       Exit(CharacterArrived);
@@ -472,11 +503,24 @@ begin
       Timeout := Terminal.PollIntervalMilliseconds
     else
       Timeout := InfiniteTimeout;
+    if Deadline <> InfiniteTimeout then
+    begin
+      Now := UptimeMilliseconds;
+      if Now >= Deadline then
+        Exit(CharacterWaitTimedOut);
+      if Deadline - Now < Timeout then
+        Timeout := Deadline - Now;
+    end;
     { The ring is empty now: a writer waiting for room may go on. }
     UpdateTerminalReadiness(Terminal);
     if WaitForEventWithOptions(Terminal.InputAvailable, Timeout, True) = WaitAlerted then
       Exit(CharacterWaitAlerted);
   until False;
+end;
+
+function WaitForCharacter(var Terminal: TLineDiscipline; out Character: Char): TCharacterWait;
+begin
+  Result := WaitForCharacterWithin(Terminal, Character, InfiniteTimeout);
 end;
 
 { Like WaitForCharacter, but only if a character is already there. }
@@ -573,26 +617,57 @@ begin
   until False;
 end;
 
-{ Character at a time: waits for the first, then takes what is there. }
+{ How long a character-at-a-time read that has taken Taken of Count
+  characters waits for the next one: milliseconds, InfiniteTimeout, or
+  0 when it is done. }
+function NextCharacterWait(var Terminal: TLineDiscipline; Taken, Count: QWord): QWord;
+var
+  Minimum: QWord;
+  Timeout: QWord;
+begin
+  Minimum := Terminal.ReadMinimum;
+  if Minimum > Count then
+    Minimum := Count;
+  Timeout := Terminal.ReadTimeoutMilliseconds;
+  if Minimum = 0 then
+  begin
+    { At most the timeout for the first character; none after it. }
+    if Taken > 0 then
+      Exit(0);
+    Exit(Timeout);
+  end;
+  if Taken >= Minimum then
+    Exit(0);
+  { The first character is waited for as long as it takes; the timeout,
+    if there is one, runs between characters. }
+  if (Taken = 0) or (Timeout = 0) then
+    Exit(InfiniteTimeout);
+  Result := Timeout;
+end;
+
+{ Character at a time: takes what is there, waiting as the read limits
+  say. }
 function ReadCharacters(var Terminal: TLineDiscipline; Destination: PByte; Count: QWord): Int64;
 var
   Character: Char;
   Waited: TCharacterWait;
+  Wait: QWord;
 begin
   Result := 0;
   while QWord(Result) < Count do
   begin
-    if Result = 0 then
+    if not TryTakeCharacter(Terminal, Character) then
     begin
-      Waited := WaitForCharacter(Terminal, Character);
-      if Waited = CharacterWaitAlerted then
+      Wait := NextCharacterWait(Terminal, QWord(Result), Count);
+      if Wait = 0 then
+        Break;
+      Waited := WaitForCharacterWithin(Terminal, Character, Wait);
+      if (Waited = CharacterWaitAlerted) and (Result = 0) then
         Exit(TerminalTransferInterrupted);
-      if Waited = CharacterWaitHungUp then
-        Exit(0);
-    end
-    else if not TryTakeCharacter(Terminal, Character) then
-      Break;
-    if Character = KeyCarriageReturn then
+      if Waited <> CharacterArrived then
+        Break;
+    end;
+    if (Character = KeyCarriageReturn) and ((Terminal.Mode and ConsoleModeKeepReturn) = 0) then
       Character := KeyLineFeed;
     EchoCharacter(Terminal, Character);
     Destination[Result] := Byte(Character);
@@ -657,8 +732,22 @@ end;
 
 procedure SetTerminalMode(var Terminal: TLineDiscipline; Mode: LongWord);
 begin
-  Terminal.Mode := Mode and TerminalDefaultMode;
+  Terminal.Mode := Mode and ConsoleModeAll;
+  Terminal.ReadMinimum := DefaultTerminalReadMinimum;
+  Terminal.ReadTimeoutMilliseconds := DefaultTerminalReadTimeout;
   { Whether a part of a line is enough to read depends on the mode. }
+  UpdateTerminalReadiness(Terminal);
+end;
+
+procedure SetTerminalReadLimits(var Terminal: TLineDiscipline; Minimum, TimeoutMilliseconds: LongWord);
+begin
+  Terminal.ReadMinimum := Minimum;
+  Terminal.ReadTimeoutMilliseconds := TimeoutMilliseconds;
+end;
+
+procedure FlushTerminalInput(var Terminal: TLineDiscipline);
+begin
+  ClearRing(Terminal);
   UpdateTerminalReadiness(Terminal);
 end;
 

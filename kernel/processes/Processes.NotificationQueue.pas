@@ -37,6 +37,14 @@
   Selected holds the Notify* bits the process takes itself; what it does
   not select never reaches the queue (Processes.EndRequests acts for
   it).
+
+  An end request is outstanding from the moment it is queued until the
+  process answers it: by taking it, or, when a handler thread takes it
+  holding the answer back, by CallAnswerEndRequest once its handlers
+  returned. One left outstanding past the grace period means the
+  program is not dealing with it (its loop is stuck, a handler hangs):
+  PostEndRequest then refuses the next one, and the process is ended
+  instead (Processes.EndRequests).
 }
 unit Processes.NotificationQueue;
 
@@ -62,6 +70,10 @@ type
     ReadyEvent: TEvent;
     { Notify* bits: what the process takes itself. }
     Selected: LongWord;
+    { An end request was queued (at EndRequestQueuedAt, uptime
+      milliseconds) and not yet answered. }
+    EndRequestOutstanding: Boolean;
+    EndRequestQueuedAt: QWord;
   end;
   PNotificationQueue = ^TNotificationQueue;
 
@@ -69,8 +81,17 @@ procedure InitializeNotificationQueue(out Queue: TNotificationQueue);
 { Adds a notification (merged into a waiting one of the same kind and
   reason). Any level up to DispatchLevel. }
 procedure PostNotification(var Queue: TNotificationQueue; Kind, Reason: LongWord; SenderProcessId, Value: QWord);
-{ Takes the oldest notification; False if none waits. }
+{ Queues an end request for Reason (Now: UptimeMilliseconds), unless
+  one has been outstanding for GraceMilliseconds or more: then nothing
+  is queued and the result is False. }
+function PostEndRequest(var Queue: TNotificationQueue; Reason: LongWord; SenderProcessId: QWord;
+  Now, GraceMilliseconds: QWord): Boolean;
+{ Takes the oldest notification; False if none waits. An end request
+  taken stays outstanding until AnswerEndRequests. }
 function TakeNotification(var Queue: TNotificationQueue; out Notification: TAbiNotification): Boolean;
+{ The end requests taken so far are answered: the process lives on and
+  heard them. Now: UptimeMilliseconds. }
+procedure AnswerEndRequests(var Queue: TNotificationQueue; Now: QWord);
 { Sets what the process takes itself; returns what it took before. }
 function SelectNotifications(var Queue: TNotificationQueue; Mask: LongWord): LongWord;
 { True if the process takes the notifications of bit NotifyBit (Notify*)
@@ -87,6 +108,8 @@ begin
   InitializeSpinLock(Queue.Lock);
   Queue.Count := 0;
   Queue.Selected := 0;
+  Queue.EndRequestOutstanding := False;
+  Queue.EndRequestQueuedAt := 0;
   InitializeEvent(Queue.ReadyEvent, EventKindNotification, False);
 end;
 
@@ -102,12 +125,30 @@ begin
   Result := -1;
 end;
 
-procedure PostNotification(var Queue: TNotificationQueue; Kind, Reason: LongWord; SenderProcessId, Value: QWord);
+{ Whether an end request still waits in the queue. }
+function HoldsEndRequestLocked(var Queue: TNotificationQueue): Boolean;
 var
-  PreviousLevel: TPriorityLevel;
   Index: LongInt;
 begin
-  PreviousLevel := AcquireSpinLock(Queue.Lock);
+  for Index := 0 to Queue.Count - 1 do
+    if Queue.Entries[Index].Kind = NotificationEndRequested then
+      Exit(True);
+  Result := False;
+end;
+
+{ An end request was answered: the next one still queued (if any) is
+  outstanding from now on. }
+procedure AnswerEndRequestLocked(var Queue: TNotificationQueue; Now: QWord);
+begin
+  Queue.EndRequestOutstanding := HoldsEndRequestLocked(Queue);
+  Queue.EndRequestQueuedAt := Now;
+end;
+
+procedure PostNotificationLocked(var Queue: TNotificationQueue; Kind, Reason: LongWord;
+  SenderProcessId, Value: QWord);
+var
+  Index: LongInt;
+begin
   Index := IndexOfSameLocked(Queue, Kind, Reason);
   if (Index < 0) and (Queue.Count < NotificationQueueCapacity) then
   begin
@@ -122,6 +163,42 @@ begin
     Queue.Entries[Index].Value := Value;
     SignalEvent(Queue.ReadyEvent);
   end;
+end;
+
+procedure PostNotification(var Queue: TNotificationQueue; Kind, Reason: LongWord; SenderProcessId, Value: QWord);
+var
+  PreviousLevel: TPriorityLevel;
+begin
+  PreviousLevel := AcquireSpinLock(Queue.Lock);
+  PostNotificationLocked(Queue, Kind, Reason, SenderProcessId, Value);
+  ReleaseSpinLock(Queue.Lock, PreviousLevel);
+end;
+
+function PostEndRequest(var Queue: TNotificationQueue; Reason: LongWord; SenderProcessId: QWord;
+  Now, GraceMilliseconds: QWord): Boolean;
+var
+  PreviousLevel: TPriorityLevel;
+begin
+  PreviousLevel := AcquireSpinLock(Queue.Lock);
+  Result := not Queue.EndRequestOutstanding or (Now - Queue.EndRequestQueuedAt < GraceMilliseconds);
+  if Result then
+  begin
+    if not Queue.EndRequestOutstanding then
+    begin
+      Queue.EndRequestOutstanding := True;
+      Queue.EndRequestQueuedAt := Now;
+    end;
+    PostNotificationLocked(Queue, NotificationEndRequested, Reason, SenderProcessId, 0);
+  end;
+  ReleaseSpinLock(Queue.Lock, PreviousLevel);
+end;
+
+procedure AnswerEndRequests(var Queue: TNotificationQueue; Now: QWord);
+var
+  PreviousLevel: TPriorityLevel;
+begin
+  PreviousLevel := AcquireSpinLock(Queue.Lock);
+  AnswerEndRequestLocked(Queue, Now);
   ReleaseSpinLock(Queue.Lock, PreviousLevel);
 end;
 
