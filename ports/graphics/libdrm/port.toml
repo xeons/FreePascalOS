@@ -18,7 +18,7 @@ license = "MIT"
 license_files = ["xf86drm.c"]
 maintainer = "FreePascalOS ports"
 categories = ["graphics"]
-status = "untested"
+status = "tested"
 architectures = ["x86_64", "aarch64"]
 notes = """
 The platform patch (xf86drm.c): FreePascalOS has no st_rdev for device

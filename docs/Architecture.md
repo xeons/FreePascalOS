@@ -1852,6 +1852,24 @@ directory: `Processes.FileCalls` recognizes those paths (and `/dev`
 itself, which lists the devices), checks the permission bits on open and
 sends reads, writes, seeks (block devices) and control requests to the
 device. The first program's standard handles are opened on `console`.
+`/dev/dri/NAME` is the device `NAME` (the graphics nodes `card0`,
+`renderD128`, as Linux programs open them; docs/Graphics.md).
+
+A control request either carries a number (`CallControlHandle`) or a
+record (`CallControlHandleWithData`, 277: the kernel copies the record
+in, the driver works on its copy as the request's buffer, and the
+kernel copies it back; what an ioctl with an argument structure is). A
+driver whose records name further memory or handles (the graphics
+devices' arrays, strings, shared buffers) reaches its caller's through
+`Io.Requester` while its dispatch routine runs in the caller's thread:
+the checked copies of `Processes.UserAccess` and the caller's handle
+table, never user pointers directly. A device may give a mapping as a
+list of ordinary pages (`TIoRequest.MapPages`, mapped and referenced
+like a section's) instead of a contiguous physical range, `mmap` of a
+device handle is the device's mapping (`MAP_SHARED`, no `MAP_FIXED`),
+and a device file may keep a ready event of its own
+(`TDeviceFile.ReadyEvent`, preferred to the device's by the waits and
+polls) for devices whose opens each have their own input.
 
 ### SD cards
 
@@ -3027,35 +3045,44 @@ firmware's mode; another starts in the mode its EDID prefers (else
 1024x768).
 
 The virtio GPU (Drivers.VirtioGpu, virtio 1.x on PCI, 1AF4:1050; 2D
-only) makes each enabled scanout a display, after the Bochs devices (the
-first display when the firmware left no framebuffer: its own graphics
-output on a virtio GPU only blits). The device has no video memory: a
-scanout shows a resource the host keeps, copied from guest memory. Each
-scanout gets a physically contiguous framebuffer of ordinary memory big
-enough for the largest mode offered (2560x1600, else 1920x1200 or
-1280x1024 if that much is not to be had) as the resource's backing, its
-lines the width times 4 bytes; a flushed rectangle is copied to the host
-(transfer to host) and shown (resource flush) in one batch of commands,
-the only ones copied. The display information gives each scanout's
-preferred mode, the EDID (when the device offers it) the rest of the
-list and the DPI; setting a mode makes a resource of that size on the
-same memory, shows it on the scanout and drops the old one. The cursor
-is the host's: a 64x64 resource backed by the display's cursor image
-page, copied to the host and given to the cursor queue with its hotspot
-when the image changes, moved with move-cursor commands
-(Drivers.VirtioGpuCursor). The driver logs each scanout ("scanout 0:
-1024x768, up to 2560x1600, EDID, hardware cursor"), the cursor shown,
-hidden or given an image with its place, and where it comes to rest
-after moving (a quarter of a second after the last move, so the test can
-follow it without a line a move). Control commands go in batches on the
-control queue (one page a command, the request then the answer) and are
-waited for on an event the queue interrupt signals (MSI-X), polling
-without one (Drivers.VirtioGpuQueues; the protocol's records in
-Drivers.VirtioGpuProtocol, resources in Drivers.VirtioGpuResources). A
-virtio GPU whose BAR 0 holds the firmware's framebuffer (virtio-vga used
-as VGA) is left alone, so the console keeps it. Waking from suspend
-resets the device: its queues are given again and every resource made
-again on the memory it had, shown and flushed, the cursor too.
+only) is a driver of the graphics framework (docs/Graphics.md): a KMS
+device `/dev/dri/card0` whose scanouts are CRTCs with a primary and a
+cursor plane and Virtual connectors (the display information gives each
+scanout's preferred mode, the EDID the rest of the list and the DPI).
+Its outputs are display devices too, after the Bochs devices (the first
+display when the firmware left no framebuffer: its own graphics output
+on a virtio GPU only blits), through the framework's display emulation
+(Graphics.DisplayEmulation, Linux's fbdev emulation): each gets a
+physically contiguous buffer object big enough for the largest mode
+offered (2560x1600, else 1920x1200 or 1280x1024 if that much is not to
+be had) as its framebuffer, shown with kernel commits; a flushed
+rectangle is the framebuffer's damage, which the driver copies to the
+host (transfer to host) and shows (resource flush); setting a mode is
+an atomic modeset; the cursor is the CRTC's cursor plane, the host's
+cursor (update and move cursor on the cursor queue). The driver logs
+each scanout ("scanout 0: 1024x768, up to 2560x1600, EDID, hardware
+cursor"), the cursor shown, hidden or given an image with its place,
+and where it comes to rest after moving (a quarter of a second after
+the last move, so the test can follow it without a line a move).
+Control commands go in batches on the control queue (one page a
+command, the request then the answer, a descriptor between them for
+data such as a resource's memory entries) and are waited for on an
+event the queue interrupt signals (MSI-X), polling without one
+(Drivers.VirtioGpuQueues). A virtio GPU whose BAR 0 holds the firmware's
+framebuffer (virtio-vga used as VGA) is left alone, so the console keeps
+it. Waking from suspend resets the device: its queues are given again,
+every resource made again on the pages it had, and the framework
+commits the whole state again, cursor and all.
+
+`ControlDisplayGetGraphicsOutput` (215) on such a display tells the
+card's minor and the connector's id; `Sys.Display` then drives the
+output through the card itself (Sys.DisplayKms): the program becomes
+the card's master, its framebuffer is a dumb buffer of its own on the
+primary plane (an atomic commit), a flush is that framebuffer's damage
+(`DIRTYFB`), the cursor is the cursor plane (`CURSOR2` with its hotspot)
+and a mode an atomic modeset. So `display`, `displaybench` and the
+display server use KMS on virtio-gpu, and the console's display
+emulation shows again when they let go of the card.
 
 The mode list (Drivers.DisplayModes) is the EDID's modes (detailed
 timing descriptors, standard timings and established timings,
@@ -3103,9 +3130,13 @@ with a hardware cursor; its first line says how the display is driven.
 The virtio GPU test (`scripts/test-virtio-gpu.py`, part of `make test`;
 skipped when QEMU has no `virtio-gpu-pci` device, its display module not
 installed) boots with the standard VGA and a virtio GPU (1024x768) and
-checks the scanout in the kernel's log, `display -d 1` (flushed, with a
-hardware cursor), a filled picture in the device's screen dump,
-`displaybench`, and the display server: its presentation line, the
+checks the scanout and the graphics device in the kernel's log,
+`graphicstest` (the graphics framework through `/dev/dri/card0`),
+`drmtest` (libdrm), `kmstest`'s list of the KMS objects, a mode it sets
+with a colour (in the device's screen dump) and its flips with events,
+`display -d 1` (flushed, with a hardware cursor), a filled picture in
+the device's screen dump, `displaybench`, and the display server: its
+presentation line (through KMS), the
 desktop and a window in the device's screen dump, the hardware cursor
 shown and moved with the tablet (QEMU's screen dump leaves the host's
 cursor out, so the driver's log says where it is and the dump must show
@@ -3113,8 +3144,8 @@ no pointer drawn by the server there), hidden with the server drawing
 the arrow once the pointer is back on the first display, a mode set
 and set back, and suspend to RAM with the cursor shown on the virtio
 display (the window in the dump and the cursor shown and moving after
-waking). Under KVM `displaybench -d 1` gives about 1400 full frames, 15000
-256x256 frames and 160000 cursor moves a second.
+waking). Under KVM `displaybench -d 1` (through KMS) gives about 1300
+full frames, 10000 256x256 frames and 46000 cursor moves a second.
 
 ### Graphics devices (DRM and KMS)
 
@@ -15160,6 +15191,15 @@ pool's rounding to pages can wrap. C++ `operator new` throws
   `CallWaitForHandles` on those it can wait for (at most 64), checking
   every 10 ms for what it cannot (a socket's room to write, a full
   eventfd's). epoll has no such limit (the kernel's event polls).
+- **Device control**: an `ioctl` the C library does not answer itself
+  goes to the device (`device-control.cpp`): with the record its
+  request number describes (Linux's encoding: the size and direction)
+  through `CallControlHandleWithData`, or with the argument itself
+  through `CallControlHandle` when the number carries no size. That is
+  how libdrm and Mesa reach the graphics devices. The graphics headers
+  `<freepascalos/drm/*.h>` (generated, docs/Graphics.md) and
+  `<sys/sysmacros.h>` (`major`, `minor`, `makedev` in glibc's encoding)
+  are installed beside the C library's.
 - **Terminals**: `termios` maps `ECHO`, `ICANON` and `ISIG` onto the
   console's modes and keeps the rest of the structure;
   `TIOCGWINSZ`/`TIOCSWINSZ`, `TIOCGPGRP`/`TIOCSPGRP`, `FIONREAD` and

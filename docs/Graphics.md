@@ -29,19 +29,26 @@ user mode (libdrm, Mesa); tests; the order of work; and what is done.
 
 | Path | What |
 |---|---|
-| `shared/Abi.Graphics.inc` | The DRM core and KMS ABI: ioctl numbers, capabilities, records (Linux's `drm.h` and `drm_mode.h` subsets), with Linux's numbers and layouts |
+| `shared/Abi.Graphics.inc` | The DRM core ABI: ioctl numbers (the mode ioctls' too), capabilities, buffer and sync object records, events (Linux's `drm.h` subset), with Linux's numbers and layouts |
+| `shared/Abi.GraphicsModes.inc` | KMS: mode objects, properties, the mode ioctls' records, pixel formats (Linux's `drm_mode.h` and `drm_fourcc.h` subsets) |
 | `shared/Abi.GraphicsVirtio.inc` | virtio-gpu's driver-private ioctls (Linux's `virtgpu_drm.h`) |
-| `shared/Abi.SystemCalls.inc` | `CallControlHandleWithData` (the ioctl path with a record) |
+| `shared/Abi.GraphicsSystem.inc` | This system's additions: `DRM_IOCTL_FPOS_GET_NODE`, plane types, connector states |
+| `shared/Abi.Graphics.pas` | The unit that includes the four |
+| `shared/Abi.SystemCalls.inc` | `CallControlHandleWithData` (the ioctl path with a record), `ControlDisplayGetGraphicsOutput` |
+| `kernel/io/Io.Requester.pas` | A dispatch routine's access to its caller's memory and handles |
 | `kernel/drivers/graphics/Graphics.*` | The framework |
 | `kernel/drivers/virtio/Drivers.VirtioGpu*` | The virtio-gpu driver |
-| `userland/lib/system/Sys.Graphics*.pas` | Pascal wrappers of the ioctls (the display server's KMS path, the tests) |
-| `ports/graphics/libdrm` | libdrm, with the platform patch |
-| `userland/tests/graphicstest.pas`, `userland/commands/display/kmstest.pas` | The OS test of the framework (coretest lines) and a modetest-like tool |
-| `tools/GraphicsLogicTest` | Host tests of the pure logic |
+| `userland/lib/system/Sys.Graphics.pas`, `Sys.Kms.pas`, `Sys.DisplayKms.pas` | Pascal wrappers of the ioctls; KMS objects and atomic commits; displays driven through KMS (the display server's path) |
+| `ports/graphics/libdrm`, `ports/graphics/drmtest` | libdrm with the platform patch, and its check on the system |
+| `userland/tests/graphicstest.pas`, `userland/commands/display/kmstest.pas` | The OS test of the framework and a modetest-like tool |
+| `tools/GraphicsLogicTest` | Host tests of the pure logic (`make graphics-logic-test`) |
+| `toolchain/linux-drm-headers` | Stand-ins that lay the generated headers' layout test out over Linux's own headers |
 
-The C headers `<freepascalos/drm/drm.h>` and `<freepascalos/drm/drm_mode.h>`
-are generated from the two include files (`scripts/make-c-headers.py`,
-interfaces `graphics` and `graphics-virtio`); see "The ABI in C".
+The C headers `<freepascalos/drm/drm.h>`, `drm_mode.h`, `virtgpu_drm.h`
+and `fpos_drm.h` are generated from the four include files
+(`scripts/make-c-headers.py`, interfaces `graphics`, `graphics-modes`,
+`graphics-virtio`, `graphics-system`) and installed with the C library;
+see "The ABI in C".
 
 ## The pieces
 
@@ -51,9 +58,13 @@ interfaces `graphics` and `graphics-virtio`); see "The ABI in C".
         |  ioctl -> CallControlHandle / CallControlHandleWithData
         |  mmap  -> CallMapMemory / CallMapHandle    read/poll: events
   ------+-----------------------------------------------------------------
-  Graphics.Nodes        the two I/O devices of a GPU, dispatch
+  Graphics.Types        the records: device, driver operations, files,
+                        buffer objects, KMS objects, commits
+  Graphics.Devices      registering a GPU, its two nodes, files, power
   Graphics.Ioctls       ioctl table: number -> handler, checks, copy in/out
-  Graphics.Files        per-open state: handles, events, caps, master
+                        (Graphics.CoreIoctls, SyncObjectIoctls, KmsIoctls,
+                        KmsCommitIoctls)
+  Graphics.Events       a file's events (flip completions, vblanks)
   Graphics.BufferObjects   GEM-like buffer objects
   Graphics.MemoryManager   placements, eviction (TTM-like)
   Graphics.AddressSpaces   GPU virtual memory (VM binding)
@@ -63,7 +74,8 @@ interfaces `graphics` and `graphics-virtio`); see "The ABI in C".
   Graphics.Sharing      buffers and fences as handles (dma-buf, sync_file)
   Graphics.Kms*         modesetting: objects, properties, atomic, vblank
   Graphics.DisplayEmulation   KMS outputs as /dev/displayN (fbdev-like)
-  Graphics.Firmware, Graphics.Power, Graphics.Recovery
+  (planned: Graphics.AddressSpaces, Graphics.Reservations,
+   Graphics.Firmware, Graphics.Recovery)
   ------+-----------------------------------------------------------------
         |  TGraphicsDriverOperations (one table per driver)
   Drivers.VirtioGpu*   (later: Drivers.Intel*, Drivers.Amd*)
@@ -98,8 +110,9 @@ which device a handle is, in place of Linux's `st_rdev` and sysfs.
 
 ## Files: what an open node holds
 
-Each open of a node is a **graphics file** (`TGraphicsFile`,
-`Graphics.Files`, the device file's context; `struct drm_file` in
+Each open of a node is a **graphics file** (`TGraphicsFile` in
+`Graphics.Types`, made by `Graphics.Devices`, the device file's
+context; `struct drm_file` in
 Linux): the node it was opened on, the client capabilities it set
 (`DRM_CLIENT_CAP_UNIVERSAL_PLANES`, `_ATOMIC`, `_STEREO_3D`,
 `_ASPECT_RATIO`, `_WRITEBACK_CONNECTORS`, `_CURSOR_PLANE_HOTSPOT`), its
@@ -197,7 +210,7 @@ Swapping system pages to disk is not done (the kernel has no swap).
 
 The logic (placement, LRU order, which buffers to evict, the range
 allocator) is pure, in `Graphics.RangeAllocator` and
-`Graphics.EvictionPolicy`, and tested on the host.
+`Graphics.MemoryManager`, and tested on the host.
 
 ### Mapping into programs
 
@@ -392,7 +405,7 @@ with Linux's names, are what atomic clients use:
   `non-desktop`, `TILE`.
 
 Drivers add their own (`max bpc`, `Broadcast RGB`, `content type`...).
-A **blob** (`Graphics.KmsBlobs`) is an immutable byte string with an id:
+A **blob** (`Graphics.KmsObjects`) is an immutable byte string with an id:
 a mode (`struct drm_mode_modeinfo`), an EDID, gamma tables, damage
 rectangles; programs make them (`CREATEPROPBLOB`) and destroy them;
 the core makes the EDID and `IN_FORMATS` blobs.
@@ -431,7 +444,7 @@ in-fence, rotation, zpos) and connector (CRTC, encoder). A commit
 
 The checks of step 4 are pure functions of the state and are tested on
 the host. **Legacy** ioctls are carried out as atomic commits
-(`Graphics.KmsLegacy`, Linux's "atomic helpers"): `SETCRTC` (mode, a
+(`Graphics.KmsCommitIoctls`, Linux's "atomic helpers"): `SETCRTC` (mode, a
 framebuffer on the primary plane, connectors), `PAGE_FLIP` (the primary
 plane's framebuffer, at the next vblank, with an event; `DRM_MODE_PAGE_FLIP_ASYNC`
 where the driver allows tearing), `SETPLANE`, `CURSOR`/`CURSOR2` (on the
@@ -501,14 +514,24 @@ screen through KMS instead (next section).
 ## The display server as a KMS client
 
 The display server keeps composing as it does (a back buffer per
-screen); what changes is presenting on a screen backed by KMS
-(`Server.KmsScreens`, over `Sys.Graphics`):
+screen); what changes is presenting on a screen backed by KMS. Done so
+far (`Sys.DisplayKms`, under `Sys.Display`, so `display` and
+`displaybench` do the same):
 
-- At start each display device is opened as now; one that names a
-  graphics output is closed again, and its card is opened once
-  (`/dev/dri/cardN`; the server becomes master) for all of its screens;
-  each screen gets a CRTC, the connector, the primary plane and the
-  cursor plane, and the mode it had.
+- Each display device is opened as before; one that names a graphics
+  output (`ControlDisplayGetGraphicsOutput`) is then driven through its
+  card, opened once per program for all of its outputs (`/dev/dri/cardN`;
+  the program becomes master): a CRTC, the connector, the primary plane
+  and the cursor plane, in the mode the display had, committed
+  atomically.
+- One dumb buffer per screen is its framebuffer, and a present is the
+  damaged rectangles copied into it and named with `DIRTYFB`, which
+  virtio-gpu copies to the host.
+- The pointer is the cursor plane (legacy `CURSOR2` with the hotspot,
+  carried out as immediate cursor commits); modes are atomic modesets.
+
+Next:
+
 - Each screen has **two dumb buffers** (framebuffers): the server copies
   the damaged rectangles into the back one, then commits it to the
   primary plane with `FB_DAMAGE_CLIPS` and a flip event (atomic,
@@ -643,7 +666,7 @@ Resets are logged (`[graphics] virtio_gpu: ring
 
 ## How drivers plug in
 
-A driver fills a `TGraphicsDriverOperations` record (`Graphics.Driver`)
+A driver fills a `TGraphicsDriverOperations` record (`Graphics.Types`)
 and registers each device it finds (PCI probing stays the driver's:
 `Io.Pci`, `ConnectPciInterrupt`, `GetPciDmaAttributes`):
 
@@ -706,21 +729,33 @@ gives the user a desktop at native resolution:
 
 ## virtio-gpu, the first driver
 
-`Drivers.VirtioGpu*` is a KMS and GEM driver on the framework
-(Linux's `drivers/gpu/drm/virtio`, MIT, as the reference):
+`Drivers.VirtioGpu*` is a KMS and GEM driver on the framework (written
+from the virtio specification and the 2D driver the kernel had; its
+units: `Drivers.VirtioGpu` the probe and registration, `VirtioGpuKms`
+the commits, `VirtioGpuResources` the host resources, `VirtioGpuCursor`
+the cursor plane, `VirtioGpuState` the records, `VirtioGpuQueues` the
+control and cursor queues):
 
 - each scanout is a CRTC with a primary plane and a cursor plane, a
   virtual encoder and a `Virtual-N` connector (its modes from the display
-  information and the EDID); a vblank is made by a timer at 60 Hz;
-- a buffer object is a host resource (2D: `RESOURCE_CREATE_2D`) backed
-  by the buffer's pages (`RESOURCE_ATTACH_BACKING` with an entry per run
-  of contiguous pages); showing a framebuffer is `SET_SCANOUT` (on a
-  change of buffer) and `TRANSFER_TO_HOST_2D` + `RESOURCE_FLUSH` of the
-  damage (all of it without damage clips); the cursor plane is the
-  cursor queue (`UPDATE_CURSOR`, `MOVE_CURSOR`);
+  information and the EDID, made into timings at 60 Hz); its vblank is
+  the KMS core's timer at the mode's rate;
+- a buffer object gets a host resource (2D: `RESOURCE_CREATE_2D`) when
+  first shown, of the framebuffer's size and format, backed by the
+  buffer's pages (`RESOURCE_ATTACH_BACKING`, its memory entries - one per
+  run of contiguous pages - in a descriptor of their own after the
+  command: three descriptors a command slot); showing a framebuffer is
+  `SET_SCANOUT` (on a change of buffer or source rectangle, then all of
+  it copied) and `TRANSFER_TO_HOST_2D` + `RESOURCE_FLUSH` of the damage
+  clips; a dumb buffer's lines are its width's (the host copies by the
+  resource's width); the cursor plane is the cursor queue
+  (`UPDATE_CURSOR`, `MOVE_CURSOR`), the hotspot's place the plane's
+  CRTC_X/Y plus HOTSPOT_X/Y;
 - commits are done on the control queue, flips complete at the next
   vblank tick after the host answered;
-- the driver-private ioctls of Linux's `virtgpu_drm.h`: `GETPARAM`
+- waking from suspend resets the device, makes every resource again on
+  its pages, and the framework's commit shows everything anew;
+- planned: the driver-private ioctls of Linux's `virtgpu_drm.h`: `GETPARAM`
   (`3D_FEATURES` 0 without virgl, `CAPSET_QUERY_FIX`, `RESOURCE_BLOB`,
   `HOST_VISIBLE`, `CONTEXT_INIT`), `RESOURCE_CREATE` (2D), `RESOURCE_INFO`,
   `MAP`, `WAIT`, `TRANSFER_TO_HOST`/`FROM_HOST`, `EXECBUFFER`, `GET_CAPS`,
@@ -743,12 +778,15 @@ and EGL's platform gains GPU buffers (below).
 - **libdrm** (`ports/graphics/libdrm`, 2.4.x, MIT): built with its
   core library only (no Intel/AMD/Nouveau helper libraries yet; `amdgpu`
   and `intel` are enabled when those drivers come). The platform patch:
-  `__freepascalos__` takes the BSD-like paths of `xf86drm.c` where they
-  fit, and the device discovery (`drmGetDevice2`, `drmGetDevices2`,
+  `__freepascalos__` takes Linux's ioctl macros (`<sys/ioccom.h>` has
+  Linux's encoding), and the device discovery (`drmGetDevice2`, `drmGetDevices2`,
   `drmGetNodeTypeFromFd`, `drmGetDeviceNameFromFd2`, `drmGetMinorNameForFD`,
-  the PCI information) asks `DRM_IOCTL_FPOS_GET_NODE` and probes
-  `/dev/dri/card0..15` and `renderD128..143` instead of reading sysfs;
-  ioctls go through mlibc's `ioctl`, `mmap` maps buffers.
+  the PCI information) asks `DRM_IOCTL_FPOS_GET_NODE` (from
+  `<freepascalos/drm/fpos_drm.h>`, installed with the C library) and
+  tries the card nodes `/dev/dri/card0` and up instead of reading
+  sysfs; ioctls go through mlibc's `ioctl`, `mmap` maps buffers. Built
+  static, as the ports are; `drmtest` (`ports/graphics/drmtest`, on the
+  system disk) checks it on a device.
 - **Mesa**: today the software renderers, presenting through the display
   server's windows. With a GPU: the DRI loader finds the driver from the
   render node's version name and PCI ids (libdrm), the EGL platform
@@ -771,8 +809,8 @@ and EGL's platform gains GPU buffers (below).
   drive, a modeset without `ALLOW_MODESET`).
 - **C ABI**: `make c-abi-layout-test` covers the graphics interfaces
   too, against the generated header and against Linux's headers.
-- **In QEMU**: `graphicstest` (`userland/tests`, run by coretest when a
-  graphics device is there; coretest-style lines): version, caps, client
+- **In QEMU**: `graphicstest` (`userland/tests`; a line a check, run by
+  the virtio-gpu test, where there is a device): version, caps, client
   caps, the node information, dumb buffers created, mapped, written and
   read back, PRIME export/import within the process and to a child
   through a handle passed to it, sync objects (create, signal, wait,
@@ -782,18 +820,62 @@ and EGL's platform gains GPU buffers (below).
   (modetest-like) lists the KMS objects and properties and can set a
   mode and show a pattern (`kmstest -s CONNECTOR:WIDTHxHEIGHT`).
   `scripts/test-virtio-gpu.py` boots with a virtio GPU and checks the
-  driver's log, `graphicstest`, `kmstest`'s picture in the device's
-  screen dump, and the display server presenting through KMS.
+  driver's log, `graphicstest`, `drmtest` (libdrm), `kmstest`'s list,
+  its picture in the device's screen dump and its flips with events, and
+  the display server presenting through KMS, besides what it checked
+  before (display devices, displaybench, the hardware cursor, modes,
+  suspend to RAM).
 
 ## What is done
 
-See the end of this file: "Status" is kept up to date as the work goes.
+Done, and tested where it says so:
 
-## Status
+- **ABI**: the four include files and their generated C headers; `make
+  c-abi-layout-test` lays them out over the generated headers and over
+  the build machine's Linux headers, and they agree (sizes, offsets,
+  every ioctl number and constant). `CallControlHandleWithData` and
+  mlibc's `ioctl` forwarding every request with a record; `mmap` of
+  device handles; `/dev/dri/NAME`; per-open ready events for poll.
+- **Pure logic** (`make graphics-logic-test`, 129 checks): range
+  allocator (against a model, 20000 random requests), memory manager
+  (placement order, LRU eviction, pinned and busy buffers, fallbacks,
+  failed moves), fence order, timeline points, scheduler choice, handle
+  tables, KMS checks.
+- **Kernel framework**: devices and nodes, files with handle tables,
+  events and the master, buffer objects (system memory, contiguous for
+  the kernel's own) with fake mmap offsets and page-list mappings,
+  fences, binary and timeline sync objects with every sync object ioctl,
+  sharing buffers, sync objects and fences as handles (PRIME, sync
+  files: poll and import, not yet `SYNC_IOC_MERGE`), the KMS objects,
+  standard properties, blobs, framebuffers, atomic commits (test-only,
+  nonblocking, flip events, out-fences, in-fences waited in the ioctl),
+  vblanks (interrupt or timer), legacy ioctls as commits, cursor commits
+  that show at once, the display emulation, the scheduler, suspend and
+  resume (the state committed again).
+- **virtio-gpu** on the framework (2D): KMS with flips, damage and the
+  cursor plane, the display emulation for the console and display
+  devices, suspend to RAM; `scripts/test-virtio-gpu.py` passes with all
+  of it, including graphicstest (53 checks), kmstest's picture and flips,
+  drmtest (30 checks through libdrm) and the display server on KMS.
+- **User mode**: `Sys.Graphics`, `Sys.Kms`, `Sys.DisplayKms` (the display
+  server, `display` and `displaybench` drive virtio outputs through KMS
+  with damage), `graphicstest`, `kmstest`, the libdrm port and drmtest.
 
-- [ ] Design (this document)
-- [ ] ABI include files and generated C headers, checked against Linux's
-- [ ] Kernel framework
-- [ ] virtio-gpu on it
-- [ ] User mode (libdrm, display server, tools)
-- [ ] Tests
+Not done yet (next, roughly in order):
+
+- virgl 3D on virtio-gpu (a render node, `GETPARAM`, contexts, 3D
+  resources, `EXECBUFFER` through the scheduler with fences from the
+  control queue's answers, `GET_CAPS`), then Mesa built with virgl and
+  its DRI path on libdrm; the virtio ioctls are declared
+  (`Abi.GraphicsVirtio.inc`) but not served.
+- Page flips in the display server (two buffers, flip events in its
+  wait), zero-copy scanout of client buffers.
+- `Graphics.Reservations` (implicit synchronization), `Graphics.AddressSpaces`
+  (GPU virtual memory), `Graphics.Firmware` (candidate lists with
+  versions over `Io.Firmware`, and a larger size limit), `Graphics.Recovery`
+  (the scheduler's timeouts handled: engine reset, guilty contexts),
+  hotplug events, gamma and CTM, `SYNC_IOC_MERGE`, nonblocking commits
+  that wait for in-fences on the commit thread, buffers moved out of
+  VRAM on page faults; PRIME between two devices.
+- A render node for devices that render; the coretest line for
+  graphicstest (it runs in the virtio-gpu test, where a device is).
