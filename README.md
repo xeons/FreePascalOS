@@ -320,7 +320,9 @@ c-toolchain`); without it `make system-disk` leaves those ports out.
 ## Requirements
 
 - Free Pascal 3.2.2 (`fpc`, x86-64 compiler) and its sources (`fpc-src`,
-  expected in `/usr/lib/fpc/src`; set `FPC_SOURCE` otherwise). The
+  expected in `/usr/lib/fpc/src`; set `FPC_SOURCE` otherwise, e.g.
+  `FPC_SOURCE=/usr/share/fpcsrc/3.2.2` for Debian's and Ubuntu's
+  `fpc-source`, whose patched and cleaned tree the build handles). The
   system is compiled with its own Free Pascal target
   (`x86_64-freepascalos`, `aarch64-freepascalos`): the first `make`
   builds that compiler by itself from the installed sources and the

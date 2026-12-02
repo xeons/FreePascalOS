@@ -147,22 +147,20 @@ index e1cce1d..db5b4fa 100644
  
         { all systems that use garbage collection for reference-counted types }
         systems_garbage_collected_managed_types = [
-@@ -391,13 +392,13 @@ interface
- 
+@@ -392,5 +393,5 @@ interface
         { all systems where a value parameter passed by reference must be copied
           on the caller side rather than on the callee side }
 -       systems_caller_copy_addr_value_para = [system_aarch64_ios,system_aarch64_darwin,system_aarch64_linux];
 +       systems_caller_copy_addr_value_para = [system_aarch64_ios,system_aarch64_darwin,system_aarch64_linux,system_aarch64_freepascalos];
  
         { pointer checking (requires special code in FPC_CHECKPOINTER,
-          and can never work for libc-based targets or any other program
+@@ -398,5 +399,5 @@ interface
           linking to an external library)
         }
 -       systems_support_checkpointer = systems_linux
 +       systems_support_checkpointer = systems_linux + systems_freepascalos
                               + [system_i386_win32]
                               + [system_i386_GO32V2]
-                              + [system_i386_os2]
 diff --git a/compiler/x86/agx86att.pas b/compiler/x86/agx86att.pas
 index 54817ee..4337047 100644
 --- a/compiler/x86/agx86att.pas

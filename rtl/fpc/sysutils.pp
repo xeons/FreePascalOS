@@ -27,11 +27,15 @@
   (rtl/objpas/sysutils) with the operating system parts on the kernel's
   system calls.
 
-  Text is UTF-8. The Unicode string manager of fpwidestring (case
-  mapping from the Unicode tables, comparison by the Unicode collation
-  algorithm with the root collation) is installed whenever SysUtils is
-  used, so AnsiUpperCase, AnsiCompareText and friends handle every
-  character.
+  Text is UTF-8. The Unicode string manager of fpwidestring is
+  installed whenever SysUtils is used, so AnsiUpperCase, AnsiLowerCase
+  and friends map the case of every character by the Unicode tables
+  (through UnicodeCaseMapping, which mends fpwidestring's UTF-8 results).
+  Comparisons are exact, as Free Pascal's on Linux without cwstring
+  (ExactStringCompare): AnsiCompareStr and the other case-sensitive ones
+  compare the bytes (code point order), AnsiCompareText and the other
+  case-insensitive ones the bytes after Unicode upper-casing; nothing is
+  collated, so spaces and punctuation are never ignored.
 
   File handles are kernel handles. File dates (FileAge, FileGetDate,
   TSearchRec.Time) use the packed DOS format of the generic code, in UTC
@@ -68,11 +72,12 @@ implementation
 
 uses
   SysConst,
-  { The root Unicode collation (DUCET), registered first so that the
-    string manager compares by it; then the manager, installed before
-    SysUtils initializes. }
-  UnicodeDucet,
-  fpwidestring;
+  { The Unicode string manager, with UTF-8 case mapping that keeps the
+    length right and exact comparisons, installed before SysUtils
+    initializes. }
+  fpwidestring,
+  UnicodeCaseMapping,
+  ExactStringCompare;
 
 {$i Abi.SystemCalls.inc}
 {$i Abi.ErrorMessages.inc}

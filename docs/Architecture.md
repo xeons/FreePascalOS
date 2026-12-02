@@ -164,9 +164,14 @@ in `toolchain/fpc`:
   library (see below) brings its library into the link.
 
 `toolchain/fpc/prepare-source.sh` copies the compiler sources from
-`FPC_SOURCE` (the fpc-src package, or the official
-`fpc-3.2.2.source.tar.gz` unpacked), lays the new files over them and
-applies the patches; `scripts/build-cross-compiler.sh` builds the host's
+`FPC_SOURCE` (the fpc-src package, Debian's and Ubuntu's fpc-source in
+`/usr/share/fpcsrc/3.2.2`, or the official `fpc-3.2.2.source.tar.gz`
+unpacked), lays the new files over them and applies the patches. The
+patches apply to Debian's patched tree too (the `systems.pas` hunks keep
+clear of the `systems_ppc_toc` block its ppc64el-toc-fixes adds), and
+the message tables Debian's cleaned sources lack (`msgtxt.inc`,
+`msgidx.inc`) are made with the compiler's `msg2inc` from `errore.msg`;
+`scripts/build-cross-compiler.sh` builds the host's
 compiler from the result (`build/toolchain/ppcx64`, which also compiles
 the loader for win64 and the kernel for linux, and `ppcrossa64`). The
 whole userland is compiled for the new target. The target defines
@@ -321,8 +326,9 @@ The IDE and the LCL come later; what they need:
   registry), fcl-extra, paszlib, fcl-db and fcl-web for packages built
   on them, simpleipc (one instance), and Lazarus's own LazUtils,
   CodeTools, SynEdit, IDEIntf and BuildIntf over them; units like
-  `dynlibs` and `fileutil` take their Unix paths unless taught this
-  system.
+  `fileutil` take their Unix paths unless taught this system (`dynlibs`,
+  `dos` and a LazUtils compatible `Masks` are in the runtime library,
+  see "The runtime library").
 - **Debugging**: the IDE's debugger needs either GDB (a port) or FpDebug
   taught the system's process control: stopping another process,
   reading and writing its memory and registers, breakpoints and single
@@ -13647,10 +13653,56 @@ the rest. The generic code comes from the compiler's source tree
   Pascal libraries loaded at run time.
 - `sysutils.pp` – files, directories, `FindFirst`, file dates, disks,
   time, environment, `ExecuteProcess` and error messages on the system
-  calls; the Unicode string manager (`fpwidestring` with the root
-  collation) is installed with it, so `AnsiUpperCase`, `AnsiCompareText`
-  and friends handle every character.
+  calls; the Unicode string manager (`fpwidestring`) is installed with
+  it, so `AnsiUpperCase`, `AnsiLowerCase` and friends map the case of
+  every character.
+- `unicodecasemapping.pp` – mends fpwidestring's UTF-8 case mapping,
+  which in release 3.2.2 returned the result with a #0 after it (and so
+  made `AnsiStrUpper` and `AnsiStrLower` fail with a range error);
+  malformed UTF-8 keeps its bytes.
+- `exactstringcompare.pp` – the manager's comparisons, exact as Free
+  Pascal's on Linux without cwstring: case-sensitive ones (`CompareStr`,
+  `AnsiCompareStr`, `AnsiStrComp`, `AnsiStrLComp`) compare the bytes,
+  which is code point order for UTF-8; case-insensitive ones
+  (`AnsiCompareText`, `AnsiStrIComp`, `AnsiStrLIComp`, and so
+  `TStringList` lookups, sorting and duplicate checks) the bytes after
+  the simple Unicode upper-casing (`'é'` is `'É'`; `'ß'` stays `'ß'`, so
+  `'straße'` is not `'STRASSE'`); UnicodeString and WideString ones the
+  UTF-16 code units, with `coIgnoreCase` after upper-casing. Nothing is
+  collated: spaces and punctuation always count (with the root Unicode
+  collation, which SysUtils used to install, `'X-Foo'` and `'XFoo'`
+  compared equal and Indy misread HTTP request lines). `UnicodeDucet`
+  is no longer built into libsystem; a program that wants collation
+  compiles it from the FPC sources and calls `unicodedata` itself.
 - `classes.pp` and `tthread.inc` – Classes with the portable TThread.
+- `dynlibs.inc` – FreePascalOS's part of FPC's generic `dynlibs` unit
+  (`rtl/inc/dynlibs.pas`, built from the FPC sources): `TLibHandle`,
+  `NilHandle`, `SharedSuffix` (`so`), `LoadLibrary`, `SafeLoadLibrary`,
+  `GetProcedureAddress`, `GetProcAddress`, `UnloadLibrary`,
+  `FreeLibrary` and `GetLoadErrorStr` go through the manager System
+  installs (`sysdl.inc`); `GetLoadErrorStr` says what failed as dlerror
+  does (`libfoo.so: No such file or directory`).
+- `dos.pp` – the Turbo Pascal compatible Dos unit: FPC's declarations
+  and portable part (`rtl/inc/dosh.inc`, `dos.inc`) with the rest on
+  SysUtils: `FindFirst`/`FindNext`/`FindClose` with `SearchRec`,
+  `GetFAttr`/`SetFAttr`, `GetFTime`/`SetFTime`, `FExpand`, `FSearch`,
+  `DiskFree`/`DiskSize` (drive 0 the current directory's volume, any
+  other the system volume), `GetEnv`/`EnvCount`/`EnvStr`,
+  `GetDate`/`GetTime` (UTC), `DosVersion` (the kernel's release), `Exec`
+  with `DosExitCode`, and `DosError` with the DOS codes; `SetDate` and
+  `SetTime` change nothing.
+- `masks.pp` – `Masks` with the interface of Lazarus' LazUtils unit
+  (written here, not copied): `TMask`, `TMaskList`, `MatchesMask`,
+  `MatchesMaskList`, `MatchesWindowsMask`, `MatchesWindowsMaskList`;
+  `*`, `?`, `[set]`, `[a-z]`, `[!set]` and `[^set]` over UTF-8
+  characters, case-insensitive unless asked, `EMaskError` for a set
+  without its `]`.
+
+The extra units are compiled into libsystem with the rest
+(`rtl/fpc/buildrtl.pp`) and their units go to
+`/usr/lib/fpc/3.2.2/units/<cpu>-freepascalos/rtl`, so programs compiled
+for the target, inside the system or by the cross compiler, find them
+like SysUtils.
 
 Units Free Pascal has on Unix that terminal programs use are in
 libsystem with the same interface where the system can give it:
@@ -13705,7 +13757,11 @@ goes, so a program that hangs or crashes does not lose its diagnostics
 (coretest checks the order through a pipe). Times are UTC in the
 runtime (SysUtils' `Now`); programs show local times through
 `Sys.LocalTime` (see "Time zones"). The runtime is checked by `rtltest` (strings, arrays,
-exceptions, classes, generics, files, searching, threads, processes).
+exceptions, classes, generics, files, searching, threads, processes),
+the units for programs from other systems by `rtlcompattest` (exact
+comparisons, dynlibs, dos, masks), and the case mapping, comparisons
+and masks also on the host by `make runtime-text-test`
+(`tools/RuntimeTextTest`, over the host's fpwidestring).
 
 ### Images
 

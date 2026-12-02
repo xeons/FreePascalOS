@@ -40,6 +40,8 @@
 }
 
 {$i syslibraries.inc}
+{ AbiErrorMessage, for GetLoadErrorStr. }
+{$i Abi.ErrorMessages.inc}
 
 type
   TLibraryInitializer = procedure(Count: LongInt; Arguments, Environment: PPChar); cdecl;
@@ -49,7 +51,10 @@ const
   InitializerBatch = 16;
 
 var
+  { Why the last LoadLibrary failed (an Abi error code, 0 if it did not),
+    and the name it was given. }
   LastLoadError: LongInt = 0;
+  LastLoadName: ShortString = '';
   LibraryLockState: LongInt = 0;
   LibraryLockOwner: QWord = 0;
   LibraryLockDepth: LongInt = 0;
@@ -189,6 +194,7 @@ begin
   if CallResult < 0 then
   begin
     LastLoadError := LongInt(-CallResult);
+    LastLoadName := Name;
     SysLoadLibraryA := NilHandle;
   end
   else
@@ -224,15 +230,13 @@ begin
   SysUnloadLibrary := Lib <> NilHandle;
 end;
 
+{ As dlerror words it: the library's name and what went wrong. }
 function SysGetLoadErrorStr: String;
 begin
   if LastLoadError = 0 then
     SysGetLoadErrorStr := ''
   else
-  begin
-    Str(LastLoadError, SysGetLoadErrorStr);
-    SysGetLoadErrorStr := 'error ' + SysGetLoadErrorStr;
-  end;
+    SysGetLoadErrorStr := LastLoadName + ': ' + AbiErrorMessage(LastLoadError);
 end;
 
 const
