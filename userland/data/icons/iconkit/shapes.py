@@ -52,6 +52,8 @@ CHARCOAL = '#3a3f4a'
 PAPER = '#ffffff'
 PAPER_SHADE = '#e3e8f1'
 INK = '#1b2030'
+# Ink for marks drawn on dark surfaces (an icon's -on-dark variant).
+LIGHT_INK = '#d8dce4'
 
 
 # --- shapes on a face --------------------------------------------------------------

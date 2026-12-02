@@ -313,7 +313,16 @@ def draw_redo(pen):
 
 @icon('action-bold', 'Bold')
 def draw_bold(pen):
-    # A heavy capital B of shapes.
+    bold_glyph(pen, '#5a6478', INK)
+
+
+@icon('action-bold-on-dark', 'Bold (on dark surfaces)')
+def draw_bold_on_dark(pen):
+    bold_glyph(pen, '#ffffff', '#c9d0dc')
+
+
+def bold_glyph(pen, top_colour, ink):
+    # A heavy capital B of shapes, shaded from top_colour down to ink.
     ctx = pen.ctx
     ctx.new_path()
     left, top, bottom = 11.0, 6.0, 42.0
@@ -337,7 +346,7 @@ def draw_bold(pen):
     ctx.curve_to(30.5, 35.5, 30.5, 26.0, 25.5, 26.0)
     ctx.close_path()
     ctx.set_fill_rule(cairo.FILL_RULE_EVEN_ODD)
-    pen.fill(pen.vertical('#5a6478', INK, top, bottom), INK)
+    pen.fill(pen.vertical(top_colour, ink, top, bottom), ink)
     ctx.set_fill_rule(cairo.FILL_RULE_WINDING)
 
 

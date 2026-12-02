@@ -28,7 +28,7 @@ from .pen import Projection, lighter, darker, outline_of
 from .shapes import (box, plane_shape, plane_stroke, poly_path, rect_path, circle_path, block_arrow, curved_arrow,
                      gear, sphere, sphere_gloss, glyph_plus, glyph_check, BLUE, BLUE_LIGHT, BLUE_DEEP, NAVY, GREEN,
                      GREEN_DEEP, RED, RED_DEEP, ORANGE, INK, SILVER, SILVER_TOP, SILVER_SIDE, SILVER_OUTLINE,
-                     CHARCOAL, GOLD, GOLD_LIGHT, GOLD_DEEP, GOLD_OUTLINE, PAPER, PAPER_SHADE, TEAL)
+                     CHARCOAL, GOLD, GOLD_LIGHT, GOLD_DEEP, GOLD_OUTLINE, PAPER, PAPER_SHADE, TEAL, LIGHT_INK)
 from .folders import folder
 from .filetypes import page, text_lines
 from .objects import monitor, star, slab
@@ -350,6 +350,12 @@ def draw_new_tab(pen):
 def draw_close(pen):
     size = 30.0 if not pen.small else 36.0
     solid_mark(pen, thick_cross(pen, 23.0, 23.0, size, CHARCOAL), CHARCOAL)
+
+
+@icon('action-close-on-dark', 'Close (on dark surfaces)')
+def draw_close_on_dark(pen):
+    size = 30.0 if not pen.small else 36.0
+    solid_mark(pen, thick_cross(pen, 23.0, 23.0, size, LIGHT_INK), LIGHT_INK)
 
 
 def pane_window(pen):

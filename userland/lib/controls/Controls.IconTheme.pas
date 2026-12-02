@@ -33,6 +33,11 @@
   file, a broken one), the caller draws its own picture instead, as the
   stock icons (Controls.Icons) and the taskbar's pictures do, so the
   system still has icons without the theme's files.
+
+  On a dark theme (Contour Dark: the face's relative luminance low) an
+  icon drawn in dark ink alone (the bold glyph, the close cross) is
+  taken from its light variant, NAME-on-dark, when the theme has one,
+  so it reads on the dark surfaces.
 }
 unit Controls.IconTheme;
 
@@ -56,6 +61,9 @@ function DrawThemeIconAt(const Canvas: TCanvas; const Name: string; X, Y, Logica
   (up to three times its logical size: 300 %); -1 if it has no file. }
 function AddThemeIcon(List: TImageList; const Name: string): LongInt;
 function ThemeIconExists(const Name: string): Boolean;
+{ The file name an icon is drawn from on the current theme: Name, or its
+  light variant on a dark theme. }
+function ThemedIconName(const Name: string): string;
 
 implementation
 
@@ -63,12 +71,27 @@ uses
   Drawing.Colors,
   Image.Model,
   Image.Surfaces,
+  Windowing.Theme,
+  Windowing.Accents,
   Windowing.Connection,
   Controls.IconFiles;
 
 const
   { The largest scale an image list's pictures are wanted at. }
   MostUsefulScale = 3;
+  { The suffix of an icon's light variant, and how dark a theme's face is
+    for it to be used (relative luminance). }
+  OnDarkSuffix = '-on-dark';
+  DarkFaceLuminance = 0.2;
+
+function ThemedIconName(const Name: string): string;
+begin
+  Result := Name;
+  if (Name = '') or (Pos('/', Name) > 0) or (RelativeLuminance(Theme.Face) >= DarkFaceLuminance) then
+    Exit;
+  if IconFileExists(Name + OnDarkSuffix) then
+    Result := Name + OnDarkSuffix;
+end;
 
 function ThemeIconExists(const Name: string): Boolean;
 begin
@@ -91,7 +114,7 @@ begin
     Side := RectangleHeight(Box);
   if Side <= 0 then
     Exit(IconFileExists(Name));
-  Picture := IconPicture(Name, Side);
+  Picture := IconPicture(ThemedIconName(Name), Side);
   Result := Picture <> nil;
   if Result then
     DrawPicture(Canvas, Picture, Box.Left + (RectangleWidth(Box) - Side) div 2,
@@ -116,7 +139,7 @@ begin
   Result := -1;
   if List = nil then
     Exit;
-  IconFile := FindIconFile(Name);
+  IconFile := FindIconFile(ThemedIconName(Name));
   if IconFile = nil then
     Exit;
   Largest := List.Width;
