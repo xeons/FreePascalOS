@@ -20,7 +20,7 @@
   hwreport - write down what the machine is made of, for a driver
   developer
 
-  hwreport [-o DIRECTORY] [--no-rom] [--power-off]
+  hwreport [-o DIRECTORY] [--no-rom] [--no-amdgpu] [--power-off]
 
   Writes a folder (on the boot volume, FreePascalOS/reports/report-...,
   so it comes back on the USB stick the machine started from) with
@@ -33,6 +33,9 @@
     - each graphics device's video BIOS: its expansion ROM where the
       firmware gave it an address (vbios-rom-*.rom), Intel's OpRegion
       and VBT (opregion-*.bin, vbt-*.bin);
+    - each AMD GPU's IP discovery binary (amdgpu-discovery-*.bin) and
+      the registers the AMD driver reads first (amdgpu-registers-*.txt;
+      --no-amdgpu leaves them alone);
     - every ACPI table (acpi/*.dat, with the VFCT's AMD video BIOS as
       vbios-vfct-*.rom and the graphics names the DSDT and SSDTs hold);
     - every PCI function: IDs, class, subsystem, revision, BARs (size,
@@ -67,6 +70,7 @@ uses
   HardwareReport.Pci,
   HardwareReport.Displays,
   HardwareReport.VideoBios,
+  HardwareReport.AmdGpu,
   HardwareReport.Acpi;
 
 const
@@ -75,11 +79,13 @@ const
     'memory map, processor, kernel log) into a folder on the boot volume.'#10#10 +
     '  -o, --output=DIRECTORY  put the report''s folder in DIRECTORY instead'#10 +
     '      --no-rom            do not read the graphics devices'' expansion ROMs'#10 +
+    '      --no-amdgpu         do not read the AMD GPUs'' discovery tables and registers'#10 +
     '      --power-off         power the machine off once the report is written'#10;
 
   OptionOutput = 1;
   OptionNoRom = 2;
   OptionPowerOff = 3;
+  OptionNoAmdGpu = 4;
 
   PreviousBootLogs = 5;
   PowerOffDelaySeconds = 20;
@@ -87,6 +93,7 @@ const
 var
   OutputBase: string;
   ReadRoms: Boolean;
+  ReadAmdGpus: Boolean;
   PowerOffAfter: Boolean;
 
 procedure Say(const Text: string);
@@ -109,15 +116,18 @@ var
 begin
   OutputBase := '';
   ReadRoms := True;
+  ReadAmdGpus := True;
   PowerOffAfter := False;
   CommandLine := TCommandLine.Create([
     CommandOption('o', 'output', True, OptionOutput),
     CommandOption(#0, 'no-rom', False, OptionNoRom),
+    CommandOption(#0, 'no-amdgpu', False, OptionNoAmdGpu),
     CommandOption(#0, 'power-off', False, OptionPowerOff)], Usage);
   while CommandLine.NextOption(Code, Value) do
     case Code of
       OptionOutput: OutputBase := Value;
       OptionNoRom: ReadRoms := False;
+      OptionNoAmdGpu: ReadAmdGpus := False;
       OptionPowerOff: PowerOffAfter := True;
     end;
   if CommandLine.OperandCount > 0 then
@@ -148,6 +158,7 @@ begin
     Say('Reading the display path and the video BIOS...');
     DescribeDisplayPath(Writer, Functions, KernelOptions);
     DescribeVideoBios(Writer, Functions, ReadRoms);
+    DescribeAmdGpus(Writer, Functions, ReadAmdGpus);
     Say('Reading the ACPI tables...');
     DescribeAcpiTables(Writer);
     DescribePciFunctions(Writer, Functions);

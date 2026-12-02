@@ -152,6 +152,9 @@ function FindVfctImage(Table: PByte; TableLength: LongWord; Bus, Device, Functio
 
 implementation
 
+uses
+  Runtime.Memory;
+
 const
   RomHeaderPointer = $48;
   StringCountOffset = $2F;
@@ -352,7 +355,7 @@ var
   Index: LongWord;
   TableOffset: Word;
 begin
-  FillChar(Bios, SizeOf(Bios), 0);
+  ZeroMemory(@Bios, SizeOf(Bios));
   Result := CheckAtomBios(Data, Size);
   if Result <> AtomBiosParsed then
     Exit;

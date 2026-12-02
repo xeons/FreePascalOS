@@ -1072,11 +1072,11 @@ AMDGPU_LOGIC_SOURCES := $(wildcard tools/AmdGpuLogicTest/*.pas) $(wildcard kerne
 	kernel/drivers/graphics/amd/AmdGpu.AtomTables.pas kernel/drivers/graphics/amd/AmdGpu.FirmwareFiles.pas \
 	kernel/drivers/graphics/amd/AmdGpu.PageTables.pas kernel/drivers/graphics/amd/AmdGpu.InterruptRing.pas \
 	kernel/drivers/graphics/amd/AmdGpu.RingBuffer.pas kernel/drivers/graphics/amd/AmdGpu.RegisterTypes.pas \
-	kernel/drivers/graphics/amd/AmdGpu.Reg.*.pas)
+	kernel/drivers/graphics/amd/AmdGpu.Reg.*.pas) shared/Runtime.Memory.pas
 
 $(AMDGPU_LOGIC_TEST): $(AMDGPU_LOGIC_SOURCES)
 	@mkdir -p build/tools/amdgpu-logic-units
-	$(FPC) -O2 -Cr -Co -Futools/AmdGpuLogicTest -Fukernel/drivers/graphics/amd -FEbuild/tools \
+	$(FPC) -O2 -Cr -Co -Futools/AmdGpuLogicTest -Fukernel/drivers/graphics/amd -Fushared -FEbuild/tools \
 		-FUbuild/tools/amdgpu-logic-units tools/AmdGpuLogicTest/AmdGpuLogicTest.pas
 
 amdgpu-logic-test: $(AMDGPU_LOGIC_TEST)

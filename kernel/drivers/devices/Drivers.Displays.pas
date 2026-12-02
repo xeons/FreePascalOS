@@ -48,7 +48,8 @@ uses
   Drivers.GraphicsOptions,
   Drivers.BochsDisplay,
   Drivers.NarrowFramebuffer,
-  Drivers.VirtioGpu;
+  Drivers.VirtioGpu,
+  AmdGpu.Probe;
 
 const
   BytesPerPixel = 4;
@@ -94,6 +95,10 @@ begin
     RegisterFirmwareDisplay(Framebuffer);
   RegisterOtherBochsDisplays;
   RegisterVirtioGpuDisplays(Framebuffer);
+  { Native drivers of real GPUs bring their cards up on threads of
+    their own; the firmware's framebuffer above stays the console until
+    one registers a KMS device. }
+  StartAmdGpus;
 end;
 
 end.

@@ -155,6 +155,9 @@ function MakeGartEntry(Generation: TAmdPageTableGeneration; BusAddress: QWord): 
 
 implementation
 
+uses
+  Runtime.Memory;
+
 function SetMemoryType(Generation: TAmdPageTableGeneration; Flags: QWord; MemoryType: Byte): QWord;
 begin
   if Generation = PageTablesGmc10 then
@@ -305,7 +308,7 @@ function MakeGartEntry(Generation: TAmdPageTableGeneration; BusAddress: QWord): 
 var
   Attributes: TAmdPageAttributes;
 begin
-  FillChar(Attributes, SizeOf(Attributes), 0);
+  ZeroMemory(@Attributes, SizeOf(Attributes));
   Attributes.System := True;
   Attributes.Snooped := True;
   Attributes.Readable := True;

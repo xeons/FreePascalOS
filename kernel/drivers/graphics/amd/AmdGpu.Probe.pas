@@ -1,0 +1,263 @@
+{
+  FreePascalOS
+  Copyright (C) 2026 Brandon Scott
+
+  This program is free software: you can redistribute it and/or modify
+  it under the terms of the GNU General Public License as published by
+  the Free Software Foundation, either version 3 of the License, or
+  (at your option) any later version.
+
+  This program is distributed in the hope that it will be useful,
+  but WITHOUT ANY WARRANTY; without even the implied warranty of
+  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+  GNU General Public License for more details.
+
+  You should have received a copy of the GNU General Public License
+  along with this program.  If not, see <https://www.gnu.org/licenses/>.
+}
+
+{
+  Finding AMD GPUs and starting the driver on them (docs/Graphics.md,
+  "The AMD driver", "Order of bring-up and options"): the PCI ids of the
+  Navi 2x and Navi 4x families (which chip it really is, IP discovery
+  says), the graphics options (gpu.disable=amdgpu, gpu.only, gpu=safe:
+  Drivers.GraphicsOptions) and the driver's own (amdgpu.stage,
+  amdgpu.display, amdgpu.gfx, amdgpu.verbose, amdgpu.dumpdiscovery), the
+  BARs, and a thread per GPU that runs the bring-up's stages, so the
+  boot never waits for a GPU. Until the display stage registers the
+  card with the graphics framework, the firmware's framebuffer stays the
+  console, whatever happens here.
+
+  The PCI ids are Linux's (drivers/gpu/drm/amd/amdgpu/amdgpu_drv.c:
+  CHIP_NAVY_FLOUNDER and its family's ranges; Navi 4x chips Linux takes
+  by class and IP discovery).
+}
+unit AmdGpu.Probe;
+
+{$mode objfpc}
+
+interface
+
+{ Starts the driver on every AMD GPU it knows that the graphics options
+  allow. Returns at once: each GPU's bring-up runs on its own thread. }
+procedure StartAmdGpus;
+
+implementation
+
+uses
+  Runtime.Memory,
+  Runtime.Text,
+  Memory.KernelHeap,
+  Memory.DeviceMapping,
+  Kernel.Options,
+  Kernel.SpinLock,
+  Kernel.Threads,
+  Processes.Thread,
+  Io.Pci,
+  Debug.Output,
+  Drivers.GraphicsOptions,
+  AmdGpu.Device,
+  AmdGpu.Log,
+  AmdGpu.Identify;
+
+const
+  AmdVendorId = $1002;
+  PciClassDisplay = $03;
+
+  RegistersBar = 5;
+  DoorbellsBar = 2;
+  VramBar = 0;
+
+  OptionStage = 'amdgpu.stage';
+  OptionDisplay = 'amdgpu.display';
+  OptionEngines = 'amdgpu.gfx';
+  OptionVerbose = 'amdgpu.verbose';
+  OptionDumpDiscovery = 'amdgpu.dumpdiscovery';
+
+{ Navi 2x (Navi 21 73A0-73BF, Navi 22 73C0-73DF, Navi 23 73E0-73FF,
+  Navi 24 7420-743F) and Navi 4x (Navi 44 and 48, 7550-75BF). }
+function IsKnownDevice(DeviceId: Word): Boolean;
+begin
+  Result := ((DeviceId >= $73A0) and (DeviceId <= $743F)) or ((DeviceId >= $7550) and (DeviceId <= $75BF));
+end;
+
+function OptionIsOff(Name: PChar): Boolean;
+var
+  Value: array[0..15] of Char;
+begin
+  Result := GetKernelOptionValue(Name, @Value[0], SizeOf(Value)) and
+    (TextIsEqual(@Value[0], 'off') or TextIsEqual(@Value[0], '0') or TextIsEqual(@Value[0], 'no'));
+end;
+
+procedure ReadOptions(out Options: TAmdOptions);
+var
+  Stage: QWord;
+begin
+  Options.LastStage := AmdLastStage;
+  if GetKernelOptionNumber(OptionStage, Stage) and (Stage >= AmdStageProbe) and (Stage <= AmdLastStage) then
+    Options.LastStage := Stage;
+  Options.DisplayEnabled := not OptionIsOff(OptionDisplay);
+  Options.EnginesEnabled := not OptionIsOff(OptionEngines);
+  Options.Verbose := KernelOptionIsSet(OptionVerbose);
+  Options.DumpDiscovery := KernelOptionIsSet(OptionDumpDiscovery);
+end;
+
+procedure WriteHexDigits(Destination: PChar; Value: LongWord; Digits: LongInt);
+const
+  HexDigits: PChar = '0123456789abcdef';
+var
+  Index: LongInt;
+begin
+  for Index := Digits - 1 downto 0 do
+  begin
+    Destination[Index] := HexDigits[Value and $F];
+    Value := Value shr 4;
+  end;
+end;
+
+{ "amdgpu 0000:03:00.0". }
+procedure MakeName(Gpu: PAmdGpu);
+var
+  Name: PChar;
+begin
+  Name := @Gpu^.Name[0];
+  CopyText(Name, 'amdgpu ', SizeOf(Gpu^.Name));
+  WriteHexDigits(Name + 7, Gpu^.Pci^.Segment, 4);
+  Name[11] := ':';
+  WriteHexDigits(Name + 12, Gpu^.Pci^.Bus, 2);
+  Name[14] := ':';
+  WriteHexDigits(Name + 15, Gpu^.Pci^.Device, 2);
+  Name[17] := '.';
+  WriteHexDigits(Name + 18, Gpu^.Pci^.FunctionNumber, 1);
+  Name[19] := #0;
+end;
+
+procedure LogBar(Gpu: PAmdGpu; What: PChar; Physical, Bytes: QWord);
+begin
+  AmdLogBegin(Gpu);
+  DebugWrite(What);
+  DebugWrite(' at 0x');
+  DebugWriteHex(Physical, 1);
+  DebugWrite(', ');
+  DebugWriteSize(Bytes);
+  DebugWriteLine('');
+  AmdLogEnd;
+end;
+
+function MapBars(Gpu: PAmdGpu): Boolean;
+var
+  Bar: TPciBar;
+begin
+  Result := False;
+  if not PciReadBar(Gpu^.Pci, RegistersBar, Bar) or Bar.IsIoPort or (Bar.PhysicalAddress = 0) or
+     (Bar.SizeInBytes = 0) then
+  begin
+    AmdLog(Gpu, 'BAR 5 (the registers) is not set up; leaving the GPU alone');
+    Exit;
+  end;
+  Gpu^.RegistersPhysical := Bar.PhysicalAddress;
+  Gpu^.RegistersBytes := Bar.SizeInBytes;
+  if PciReadBar(Gpu^.Pci, DoorbellsBar, Bar) and not Bar.IsIoPort then
+  begin
+    Gpu^.DoorbellsPhysical := Bar.PhysicalAddress;
+    Gpu^.DoorbellsBytes := Bar.SizeInBytes;
+  end;
+  if PciReadBar(Gpu^.Pci, VramBar, Bar) and not Bar.IsIoPort then
+  begin
+    Gpu^.VramBarPhysical := Bar.PhysicalAddress;
+    Gpu^.VramBarBytes := Bar.SizeInBytes;
+  end;
+  LogBar(Gpu, 'registers (BAR 5)', Gpu^.RegistersPhysical, Gpu^.RegistersBytes);
+  LogBar(Gpu, 'doorbells (BAR 2)', Gpu^.DoorbellsPhysical, Gpu^.DoorbellsBytes);
+  LogBar(Gpu, 'VRAM aperture (BAR 0)', Gpu^.VramBarPhysical, Gpu^.VramBarBytes);
+  { The GOP had memory decoding on; keep it so (bus mastering is turned
+    on by the stages that need it). }
+  if (PciRead16(Gpu^.Pci, PciConfigurationCommand) and PciCommandMemorySpace) = 0 then
+  begin
+    AmdLog(Gpu, 'memory decoding was off; turning it on');
+    PciEnableDevice(Gpu^.Pci, False);
+  end;
+  Gpu^.Registers := MapDeviceMemory(Gpu^.RegistersPhysical, Gpu^.RegistersBytes);
+  if Gpu^.Registers = nil then
+  begin
+    AmdLog(Gpu, 'the register BAR could not be mapped');
+    Exit;
+  end;
+  Result := True;
+end;
+
+{ The bring-up's stages, in order; each says what it does first. }
+procedure RunBringUp(Context: Pointer);
+var
+  Gpu: PAmdGpu;
+begin
+  Gpu := PAmdGpu(Context);
+  AmdAnnounceStep(Gpu, 'stage 1 (probe): identifying the GPU, nothing is changed');
+  if not IdentifyAmdGpu(Gpu) then
+  begin
+    Gpu^.FailedStage := AmdStageProbe;
+    AmdLog(Gpu, 'stopping after the probe; the firmware''s framebuffer stays');
+    Exit;
+  end;
+  Gpu^.StageReached := AmdStageProbe;
+  if Gpu^.Options.LastStage <= AmdStageProbe then
+  begin
+    AmdLog(Gpu, 'amdgpu.stage=1: stopping after the probe as asked');
+    Exit;
+  end;
+  AmdLog(Gpu, 'the stages after the probe are not written yet; the firmware''s framebuffer stays');
+end;
+
+procedure StartGpu(Pci: PPciDevice);
+var
+  Gpu: PAmdGpu;
+begin
+  Gpu := AllocateZeroedKernelMemory(SizeOf(TAmdGpu));
+  if Gpu = nil then
+    Exit;
+  Gpu^.Pci := Pci;
+  Gpu^.MemoryIndexHigh := -1;
+  InitializeSpinLock(Gpu^.IndexLock);
+  MakeName(Gpu);
+  ReadOptions(Gpu^.Options);
+  AmdLogBegin(Gpu);
+  DebugWrite('AMD GPU ');
+  DebugWriteHex(Pci^.VendorId, 4);
+  DebugWrite(':');
+  DebugWriteHex(Pci^.DeviceId, 4);
+  DebugWrite(' revision ');
+  DebugWriteHex(Pci^.Revision, 2);
+  DebugWrite(', running the stages up to ');
+  DebugWriteDecimal(Gpu^.Options.LastStage);
+  DebugWrite(' (');
+  DebugWrite(AmdStageName(Gpu^.Options.LastStage));
+  DebugWrite(')');
+  if not Gpu^.Options.DisplayEnabled then
+    DebugWrite(', display off');
+  if not Gpu^.Options.EnginesEnabled then
+    DebugWrite(', engines off');
+  DebugWriteLine('');
+  AmdLogEnd;
+  if not MapBars(Gpu) then
+    Exit;
+  if CreateSystemThread(@RunBringUp, Gpu, DefaultThreadPriority, 'AmdGpu', False) = nil then
+    AmdLog(Gpu, 'no thread for the bring-up');
+end;
+
+procedure StartAmdGpus;
+var
+  Index: LongInt;
+  Pci: PPciDevice;
+begin
+  for Index := 0 to PciDeviceCount - 1 do
+  begin
+    Pci := PciDeviceAt(Index);
+    if (Pci^.VendorId <> AmdVendorId) or (Pci^.ClassCode <> PciClassDisplay) or not IsKnownDevice(Pci^.DeviceId) then
+      Continue;
+    if not GraphicsDriverMayStart(GraphicsDriverAmd, Pci) then
+      Continue;
+    StartGpu(Pci);
+  end;
+end;
+
+end.

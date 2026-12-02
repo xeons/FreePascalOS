@@ -238,6 +238,9 @@ function AmdDiscoveryChecksum(Data: PByte; Count: LongWord): Word;
 
 implementation
 
+uses
+  Runtime.Memory;
+
 const
   { binary_header: the table list starts here in versions 0 and 1;
     version 2 adds num_tables and padding before it. }
@@ -518,7 +521,7 @@ begin
     begin
       if not Fits(EntryOffset, IpEntryBytes, Size) then
         Exit(DiscoveryOutOfBounds);
-      FillChar(Entry, SizeOf(Entry), 0);
+      ZeroMemory(@Entry, SizeOf(Entry));
       Entry.Die := Die;
       Entry.HardwareId := Read16(Data, EntryOffset);
       Entry.Instance := Data[EntryOffset + 2];
@@ -672,7 +675,7 @@ var
   BinarySize: LongWord;
   Table: LongWord;
 begin
-  FillChar(Discovery, SizeOf(Discovery), 0);
+  ZeroMemory(@Discovery, SizeOf(Discovery));
   if Size < BinaryHeaderTablesV1 then
     Exit(DiscoveryTooSmall);
   if Read32(Data, 0) <> AmdDiscoveryBinarySignature then

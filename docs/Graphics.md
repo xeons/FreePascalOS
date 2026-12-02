@@ -1014,16 +1014,22 @@ On each desktop (Navi 22 and Navi 48):
    Secure Boot off.
 2. Boot "Write a hardware report" once: the report folder
    (`FreePascalOS/reports/report-DATE-TIME`) gets, besides what it had,
-   `amdgpu/discovery.bin` (the IP discovery binary, read through
-   `MM_INDEX`/`MM_DATA` only) and `amdgpu/registers.txt` (the
-   identification and state registers the driver reads first), next to
-   the VFCT's video BIOS it already saved. Send the folder.
-3. Boot "AMD graphics: probe only" (`gpu.only=amdgpu amdgpu.stage=1`):
-   the screen stays the GOP's; the log (`/var/log/boot-latest.log` on
-   the stick, or `netlog`) has lines tagged `amdgpu`: the PCI function
-   and BARs, the video BIOS (where it came from, its part number and
-   version), every IP block with its version and register bases, VRAM's
-   size, posted or not. Send the log.
+   `amdgpu-discovery-BUS-DEV.FN.bin` (the IP discovery binary, read
+   through `MM_INDEX`/`MM_DATA` only) and `amdgpu-registers-BUS-DEV.FN.txt`
+   (the registers the driver reads first: memory size, the PSP's
+   mailboxes, VRAM's place, the display pipes the GOP lit; also in
+   report.txt's "AMD GPUs" section), next to the VFCT's video BIOS
+   it already saved (`hwreport --no-amdgpu` leaves the GPU alone). Send
+   the folder.
+3. Boot "AMD graphics: probe only" (`gpu.only=amdgpu amdgpu.stage=1
+   amdgpu.dumpdiscovery`): the screen stays the GOP's; the log
+   (`/var/log/boot-latest.log` on the stick, or `netlog`) has lines
+   tagged `amdgpu 0000:BB:DD.F`: the PCI ids and BARs, the video BIOS
+   (where it came from, its part number, version, boot clocks, the VRAM
+   the firmware keeps), every IP block with its version and register
+   bases, the GC table, VRAM's size and place, the generation, each
+   display pipe (on or off, size, totals, pitch, format, the address it
+   scans out), and the discovery binary in hex. Send the log.
 4. Then the later stages one by one (`amdgpu.stage=4`, `5`, `6`, `7`,
    editing `menu.txt` or the menu's AMD lines), each with the lines it
    logs: PSP (`SOS running, version ...`, `ring created`, `TMR at ...`,

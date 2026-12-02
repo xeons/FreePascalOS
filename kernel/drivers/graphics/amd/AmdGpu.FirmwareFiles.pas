@@ -117,6 +117,9 @@ function PspPartName(Part: TPspPart): PChar;
 
 implementation
 
+uses
+  Runtime.Memory;
+
 const
   PartNames: array[TPspPart] of PChar = ('SOS', 'system driver', 'KDB', 'TOC', 'SPL', 'RL', 'SoC driver',
     'interface driver', 'debug driver', 'RAS driver', 'key manager');
@@ -156,7 +159,7 @@ end;
 
 function ParseAmdFirmwareHeader(Data: PByte; Size: LongWord; out Header: TAmdFirmwareHeader): TAmdFirmwareResult;
 begin
-  FillChar(Header, SizeOf(Header), 0);
+  ZeroMemory(@Header, SizeOf(Header));
   if (Data = nil) or (Size < AmdFirmwareHeaderBytes) then
     Exit(FirmwareTooSmall);
   Header.TotalBytes := Read32(Data, 0);
@@ -296,7 +299,7 @@ end;
 
 function ParsePspSosFile(Data: PByte; Size: LongWord; out Sos: TPspSosFile): TAmdFirmwareResult;
 begin
-  FillChar(Sos, SizeOf(Sos), 0);
+  ZeroMemory(@Sos, SizeOf(Sos));
   Result := ParseAmdFirmwareHeader(Data, Size, Sos.Header);
   if Result <> FirmwareParsed then
     Exit;
