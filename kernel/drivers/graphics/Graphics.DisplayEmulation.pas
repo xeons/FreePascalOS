@@ -111,6 +111,26 @@ type
 
 { --- Framebuffers ----------------------------------------------------------------- }
 
+{ The emulation's buffers: kernel memory the console draws in, in the
+  device's own memory when its scanout needs it (a discrete GPU's VRAM),
+  else contiguous system memory. }
+function ScanoutBufferFlags(Device: PGraphicsDevice): LongWord;
+begin
+  if Device^.Kms.ScanoutInDeviceMemory then
+    Result := BufferDeviceMemory or BufferKernel
+  else
+    Result := BufferContiguous or BufferKernel;
+end;
+
+{ Where the processor finds a buffer of ScanoutBufferFlags, physically. }
+function BufferPhysicalAddress(Buffer: PGraphicsBufferObject): QWord;
+begin
+  if (Buffer^.Flags and BufferDeviceMemory) <> 0 then
+    Result := Buffer^.DeviceMemory.Physical
+  else
+    Result := Buffer^.ContiguousMemory.Physical;
+end;
+
 { A kernel framebuffer of Width x Height on Buffer (its lines Width * 4
   bytes), with one reference and an id. }
 function MakeFramebuffer(Device: PGraphicsDevice; Buffer: PGraphicsBufferObject; Width, Height,
@@ -267,7 +287,7 @@ begin
   Result := Framebuffer <> nil;
   if Result then
   begin
-    ZeroMemory(Output^.Buffer^.ContiguousMemory.Address, Pitch * Height);
+    ZeroMemory(BufferKernelAddress(Output^.Buffer, 0), Pitch * Height);
     OldFramebuffer := Output^.Framebuffer;
     OldWidth := Output^.Width;
     OldHeight := Output^.Height;
@@ -368,7 +388,7 @@ begin
     if (Wanted.Width < Output^.Width) or (Wanted.Height < Output^.Height) then
       Continue;
     if CreateBufferObject(Output^.Device, QWord(Wanted.Width) * Wanted.Height * BytesPerPixel,
-       BufferContiguous or BufferKernel, Output^.Buffer) = ErrorNone then
+       ScanoutBufferFlags(Output^.Device), Output^.Buffer) = ErrorNone then
     begin
       MaximumWidth := Wanted.Width;
       MaximumHeight := Wanted.Height;
@@ -442,7 +462,7 @@ begin
   if not AllocateOutputBuffer(Output, Adapter.MaximumWidth, Adapter.MaximumHeight) then
     Exit;
   if Output^.CursorPlane >= 0 then
-    CreateBufferObject(Device, CursorSize * CursorSize * BytesPerPixel, BufferContiguous or BufferKernel,
+    CreateBufferObject(Device, CursorSize * CursorSize * BytesPerPixel, ScanoutBufferFlags(Device),
       Output^.CursorBuffer);
   AcquireMutex(Device^.Lock);
   Output^.Framebuffer := MakeFramebuffer(Device, Output^.Buffer, Output^.Width, Output^.Height, DrmFormatXrgb8888);
@@ -450,7 +470,7 @@ begin
   ReleaseMutex(Device^.Lock);
   if not Result then
     Exit;
-  Adapter.FramebufferPhysical := Output^.Buffer^.ContiguousMemory.Physical;
+  Adapter.FramebufferPhysical := BufferPhysicalAddress(Output^.Buffer);
   Adapter.FramebufferBytes := Output^.Buffer^.Size;
   Adapter.PixelFormat := DisplayFormatBlueGreenRed;
   Adapter.Width := Output^.Width;
@@ -462,7 +482,10 @@ begin
     Adapter.HasEdid := True;
   end;
   Adapter.SetMode := @SetEmulatedMode;
-  Adapter.Capabilities := DisplayCapabilityMemoryFramebuffer;
+  { Device memory (VRAM through a BAR) is mapped write-combined, system
+    memory cached. }
+  if (Output^.Buffer^.Flags and BufferDeviceMemory) = 0 then
+    Adapter.Capabilities := DisplayCapabilityMemoryFramebuffer;
   if Assigned(Device^.Operations^.DirtyFramebuffer) then
   begin
     Adapter.Flush := @FlushEmulated;
@@ -470,7 +493,7 @@ begin
   end;
   if Output^.CursorBuffer <> nil then
   begin
-    Adapter.CursorImagePhysical := Output^.CursorBuffer^.ContiguousMemory.Physical;
+    Adapter.CursorImagePhysical := BufferPhysicalAddress(Output^.CursorBuffer);
     Adapter.UpdateCursor := @UpdateEmulatedCursor;
     Adapter.Capabilities := Adapter.Capabilities or DisplayCapabilityHardwareCursor;
   end;

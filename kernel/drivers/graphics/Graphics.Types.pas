@@ -100,6 +100,10 @@ const
   BufferKernel = $02;
   { A dumb buffer: linear, drawn by the processor, for scanout. }
   BufferDumb = $04;
+  { In the device's own memory (a discrete GPU's VRAM), which the
+    processor reaches through a BAR: no pages; DeviceMemory says where,
+    the driver's AllocateDeviceMemory gives it. }
+  BufferDeviceMemory = $08;
 
 type
   PGraphicsDevice = ^TGraphicsDevice;
@@ -115,6 +119,19 @@ type
 
   { --- Buffer objects -------------------------------------------------------- }
 
+  { Where a BufferDeviceMemory buffer is. }
+  TGraphicsDeviceMemory = record
+    { The processor's physical address of it (in a BAR): mappings into
+      programs are of this range, write-combined. }
+    Physical: QWord;
+    { The kernel's mapping of it. }
+    Kernel: PByte;
+    { The device's own address of it (an AMD GPU's MC address). }
+    DeviceAddress: QWord;
+    { The driver's (its allocation). }
+    Allocation: Pointer;
+  end;
+
   TGraphicsBufferObject = record
     References: Int64;
     Device: PGraphicsDevice;
@@ -126,6 +143,8 @@ type
     Pages: PPhysicalAddress;
     { BufferContiguous: the run, and where the kernel reaches it. }
     ContiguousMemory: TDmaBuffer;
+    { BufferDeviceMemory: where it is (Pages is nil). }
+    DeviceMemory: TGraphicsDeviceMemory;
     { Where the memory manager keeps it. }
     Placed: TPlacedBuffer;
     { Its fake offset for mmap on the node (in pages; not allocated until
@@ -330,6 +349,10 @@ type
     DestroyBuffer: procedure(Device: PGraphicsDevice; Buffer: PGraphicsBufferObject);
     { Moves a buffer between memory domains (Graphics.MemoryManager). }
     MoveBuffer: TMoveBufferRoutine;
+    { The device memory of a BufferDeviceMemory buffer (Size bytes: it
+      sets Buffer^.DeviceMemory), and giving it back. }
+    AllocateDeviceMemory: function(Device: PGraphicsDevice; Buffer: PGraphicsBufferObject): LongInt;
+    FreeDeviceMemory: procedure(Device: PGraphicsDevice; Buffer: PGraphicsBufferObject);
     { Its ioctls (DrmCommandBase + n). }
     Ioctls: PGraphicsIoctl;
     IoctlCount: LongInt;
@@ -394,6 +417,10 @@ type
     { What a dumb buffer's lines are aligned to (bytes; virtual hardware
       that copies by the width wants 1). }
     DumbPitchAlignment: LongWord;
+    { Scanout needs the device's own memory (a discrete GPU): dumb
+      buffers and the display emulation's framebuffers are made there
+      (BufferDeviceMemory). }
+    ScanoutInDeviceMemory: Boolean;
     AsyncPageFlip: Boolean;
     { A display emulation of the kernel's (Graphics.DisplayEmulation) and
       its state, committed again when the master lets go. }

@@ -606,7 +606,10 @@ begin
   if Alignment = 0 then
     Alignment := 64;
   Pitch := (QWord(Request^.Width) * ((Request^.Bpp + 7) div 8) + Alignment - 1) div Alignment * Alignment;
-  Result := CreateBufferObject(Device, Pitch * Request^.Height, BufferDumb, Buffer);
+  if Device^.Kms.ScanoutInDeviceMemory then
+    Result := CreateBufferObject(Device, Pitch * Request^.Height, BufferDumb or BufferDeviceMemory, Buffer)
+  else
+    Result := CreateBufferObject(Device, Pitch * Request^.Height, BufferDumb, Buffer);
   if Result <> ErrorNone then
     Exit;
   Buffer^.Pitch := LongWord(Pitch);

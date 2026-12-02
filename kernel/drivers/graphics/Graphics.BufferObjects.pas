@@ -140,6 +140,13 @@ procedure FreeBufferMemory(Buffer: PGraphicsBufferObject);
 var
   Index: QWord;
 begin
+  if (Buffer^.Flags and BufferDeviceMemory) <> 0 then
+  begin
+    if (Buffer^.DeviceMemory.Kernel <> nil) and Assigned(Buffer^.Device^.Operations^.FreeDeviceMemory) then
+      Buffer^.Device^.Operations^.FreeDeviceMemory(Buffer^.Device, Buffer);
+    Buffer^.DeviceMemory.Kernel := nil;
+    Exit;
+  end;
   if Buffer^.Pages = nil then
     Exit;
   if (Buffer^.Flags and BufferContiguous) <> 0 then
@@ -157,6 +164,15 @@ var
   Index: QWord;
 begin
   Result := False;
+  if (Buffer^.Flags and BufferDeviceMemory) <> 0 then
+  begin
+    if not Assigned(Buffer^.Device^.Operations^.AllocateDeviceMemory) or
+       (Buffer^.Device^.Operations^.AllocateDeviceMemory(Buffer^.Device, Buffer) <> ErrorNone) or
+       (Buffer^.DeviceMemory.Kernel = nil) then
+      Exit;
+    ZeroMemory(Buffer^.DeviceMemory.Kernel, Buffer^.Size);
+    Exit(True);
+  end;
   Buffer^.Pages := PPhysicalAddress(AllocateZeroedKernelMemory(Buffer^.PageCount * SizeOf(TPhysicalAddress)));
   if Buffer^.Pages = nil then
     Exit;
@@ -230,9 +246,17 @@ begin
   Placement.Flags := 0;
   if (Flags and BufferContiguous) <> 0 then
     Placement.Flags := PlacementContiguous;
+  { Device memory is the driver's to place (it stays where it was
+    given until the memory manager runs the device's VRAM domain). }
+  if (Flags and BufferDeviceMemory) <> 0 then
+  begin
+    Placement.Domain := GraphicsDomainVram;
+    Placement.Flags := PlacementContiguous or PlacementMappable;
+  end;
   InitializePlacedBuffer(Buffer^.Placed, Buffer, Size, PageSize, [Placement]);
   AcquireMutex(Device^.BufferLock);
-  ValidatePlacedBuffer(Device^.Memory, @Buffer^.Placed);
+  if (Flags and BufferDeviceMemory) = 0 then
+    ValidatePlacedBuffer(Device^.Memory, @Buffer^.Placed);
   Inc(Device^.BufferCount);
   ReleaseMutex(Device^.BufferLock);
   Result := ErrorNone;
@@ -373,6 +397,8 @@ end;
 
 function BufferKernelAddress(Buffer: PGraphicsBufferObject; Offset: QWord): Pointer;
 begin
+  if (Buffer^.Flags and BufferDeviceMemory) <> 0 then
+    Exit(Buffer^.DeviceMemory.Kernel + Offset);
   if (Buffer^.Flags and BufferContiguous) <> 0 then
     Exit(Buffer^.ContiguousMemory.Address + Offset);
   Result := PByte(PhysicalToVirtual(Buffer^.Pages[Offset shr PageShift])) + (Offset and PageOffsetMask);

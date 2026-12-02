@@ -232,7 +232,8 @@ begin
   Result := DispatchGraphicsIoctl(File_^.Device, File_, Request.ControlCode, Request.Buffer, Request.Length);
 end;
 
-{ mmap at a buffer's fake offset: its pages. }
+{ mmap at a buffer's fake offset: its pages, or its range of the BAR
+  (device memory, write-combined). }
 function MapNode(Device: PDeviceObject; var Request: TIoRequest): LongInt;
 var
   File_: PGraphicsFile;
@@ -245,7 +246,13 @@ begin
     Exit(ErrorInvalidArgument);
   { The pages are referenced by the mapping right after this; the
     buffer's own handle keeps them meanwhile. }
-  Request.MapPages := @Buffer^.Pages[Inside shr PageShift];
+  if (Buffer^.Flags and BufferDeviceMemory) <> 0 then
+  begin
+    Request.MapPhysical := Buffer^.DeviceMemory.Physical + Inside;
+    Request.MapWriteCombining := True;
+  end
+  else
+    Request.MapPages := @Buffer^.Pages[Inside shr PageShift];
   DereferenceBufferObject(Buffer);
   Result := ErrorNone;
 end;

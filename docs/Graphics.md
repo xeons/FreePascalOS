@@ -217,6 +217,16 @@ allocator) is pure, in `Graphics.RangeAllocator` and
 
 ### Mapping into programs
 
+**Device memory** (`BufferDeviceMemory`): a discrete GPU scans out
+of its own VRAM only, so a buffer can live there instead of in pages:
+the driver's `AllocateDeviceMemory` places it and fills its
+`DeviceMemory` (the processor's physical address through the BAR, the
+kernel's mapping, the device's own address), `FreeDeviceMemory` gives it
+back; such a buffer has no pages and the memory manager does not move
+it (it is the driver's until the VRAM domain runs). A device that sets
+`Kms.ScanoutInDeviceMemory` gets its dumb buffers and its display
+emulation's framebuffers made there.
+
 A buffer is mapped with `mmap` on the node's handle at the buffer's
 **fake offset** (`MODE_MAP_DUMB` and the drivers' map ioctls return it:
 a page-aligned range of a 2^40-sized offset space, given out by a range
@@ -226,7 +236,8 @@ allocator per device, as Linux's `drm_vma_offset_manager`), or with
 its pages: system and GTT buffers as a **page list** (`TIoRequest.MapPages`:
 each page referenced by the mapping, so pages stay valid while mapped
 even if the buffer is destroyed), VRAM buffers as a physical range of the
-BAR, write-combined. A buffer mapped by a program is pinned in a domain
+BAR, write-combined (device memory buffers: their range of the BAR).
+A buffer mapped by a program is pinned in a domain
 the processor can reach for as long as the mapping lasts: page faults
 that move it on demand (Linux's `ttm_bo_vm_fault`) are a later step,
 needed for VRAM pressure on AMD.
@@ -678,6 +689,7 @@ and registers each device it finds (PCI probing stays the driver's:
 | `OpenFile`, `CloseFile` | per-file state (contexts, VMs) |
 | `CreateBuffer`, `DestroyBuffer` | the driver's side of a buffer object (dumb buffers, the core's own) |
 | `MoveBuffer` | move a buffer between domains (the memory manager), returning a fence |
+| `AllocateDeviceMemory`, `FreeDeviceMemory` | place a `BufferDeviceMemory` buffer in the device's own memory (VRAM) and give it back |
 | `MapBuffer` | the pages or physical range a mapping gets, and its caching |
 | `Ioctls` | the driver's ioctl table (`DRM_COMMAND_BASE` + n) |
 | `GetParameter` | driver-specific `GET_CAP` answers |
