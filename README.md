@@ -30,7 +30,9 @@ taken by `scripts/take-screenshots.py` from the plans in
 | ![A terminal running sysinfo](docs/screenshots/sysinfo.png) | ![Paint and the calculator](docs/screenshots/paint-calculator.png) |
 | A terminal running `sysinfo` | Paint and the calculator |
 | ![The controls tour](docs/screenshots/controls.png) | ![Doom with Freedoom](docs/screenshots/doom.png) |
-| The controls tour: banded group boxes, split buttons, progress | Doom (the doomgeneric port) playing Freedoom: Phase 1 |
+| The controls tour: lists, group boxes, split buttons, progress | Doom (the doomgeneric port) playing Freedoom: Phase 1 |
+| ![A taskbar button's thumbnail](docs/screenshots/taskbar-thumbnails.png) | ![The overview of the virtual desktops](docs/screenshots/taskbar-overview.png) |
+| The taskbar: pinned programs, a button per window, a window's live thumbnail with its program's buttons, the desktop switcher | The overview (Super+Tab): the desktop's windows, and a tile for each virtual desktop to show, add, remove or drag a window onto |
 
 The gears, the cube, Doom and the C programs need the C toolchain (`make
 c-toolchain`); without it `make system-disk` leaves those ports out.
@@ -142,6 +144,16 @@ c-toolchain`); without it `make system-disk` leaves those ports out.
   times in `date`, `ls -l`, Notepad and the taskbar clock (`TZ=` for one
   program), and setting the clock (`date -s`), written to the battery
   backed clock.
+- **The desktop**: the Contour theme (light or dark) with rounded
+  windows and pop-ups, shadows composed by the display server, crisp
+  outlines round the controls and rounded buttons in gradients of an
+  accent colour the user picks; Sunrise and Classic too. A taskbar with
+  pinned programs and windows grouped by program, live thumbnails,
+  progress and overlays on the buttons, programs' menus of recent and
+  pinned items, a window menu, peek, a show-desktop button, hidden
+  notification icons, notifications and a calendar; virtual desktops
+  with a switcher on the taskbar and an overview, Alt+Tab, snapping
+  windows to the edges, and the Super keys for all of it.
 - **The Control Panel** (`controlpanel`, on the Start menu): display
   (resolution and scale, kept only when "Keep these settings?" is
   answered in time), mouse, keyboard layout and repeat, sound, date and

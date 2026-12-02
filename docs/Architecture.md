@@ -3930,7 +3930,11 @@ the accent under the pointer, darker and shaded along the top when held,
 flat and quiet when disabled, the default button in the accent's
 gradient with its text colour; fields (edit boxes, memos, lists, trees,
 grids, combo and date boxes) white with an outline that turns the accent
-and doubles when focused; a focus ring (`FocusRingWidth`, `FocusRingGap`
+and doubles when focused; selections in lists, trees, list views and
+the item view as rounded boxes of the accent's pale tint a little inside
+the row, cell or caption, the text kept in the field's colour and the
+focused item outlined in the accent (`DrawItemSelection`,
+`DrawItemFocus`); a focus ring (`FocusRingWidth`, `FocusRingGap`
 outside, the accent a little translucent) that the parent draws round a
 focused button, check box, radio button, slider, tab or swatch
 (`TControl.ShowsFocusRing`, `FocusRingBounds`, `FocusRingRadius`; the
@@ -4320,7 +4324,12 @@ a name without a file remembered as such (`LoadThemeIcon`,
 for the test). `Controls.IconTheme` draws one into a box
 (`DrawThemeIcon`, `DrawThemeIconAt`) or adds every size to an image
 list (`AddThemeIcon`), each saying whether the icon was there so the
-caller can draw its own picture instead. From the theme: the stock
+caller can draw its own picture instead. On a dark theme (the face's
+relative luminance under 0.2: Contour Dark) an icon drawn in dark ink
+alone is taken from its light variant, `NAME-on-dark`, when the theme
+has one (`ThemedIconName`; `action-bold-on-dark`, `action-close-on-dark`),
+so the bold glyph and the close crosses read on dark surfaces; an image
+list keeps the pictures it was given. From the theme: the stock
 icons, the desktop's icons and the Start menu's
 (`Desktop.ProgramPictures.ProgramIconNames`; Lock, Log off, Suspend and
 Shut down too), the notification area's pictures (the
@@ -5166,6 +5175,37 @@ thumbnails, the one used last first, starting on the one before the
 active; Tab (Shift+Tab, the arrows) chooses while Alt is held, letting
 go activates it, Escape leaves everything as it was.
 
+In the outlined look (Contour) the shell draws as the controls do. The
+taskbar is filled with `TaskbarFace` and set off by a separator along
+its inner edge, whichever edge it is on. Its buttons are rounded and
+flat: a pinned program's shows only under the pointer (the button
+family's hot face), a running window's is an outline on the taskbar's
+face, the active window's is checked (`DrawOutlinedFlatPart`: the
+accent's pale tint) with a short accent bar under its icon, a window
+asking for attention glows amber, further windows of a button are
+rounded cards behind its right side, the progress is a rounded tint in
+the accent (amber when paused, the error colour when stopped) and an
+overlay sits on a small badge of the taskbar's face. The Start button
+is a rounded square in the accent's gradient (`DrawOutlinedButton`,
+`EmphasisPrimary`; `StartMenuBand` is off) with the sunrise mark drawn
+in one colour, the text colour on the accent
+(`Desktop.SmallPictures.DrawStartGlyph`). The switcher's screens are
+rounded tiles with an outline, the shown one filled with the accent; the
+notification area is flat, the chevron, icon or clock under the pointer
+on a soft face; the show-desktop strip is set off by a separator. The
+pop-ups - a program's menu, the thumbnails, the window switcher, the
+hidden icons and the notifications - are windows made with
+`WindowPopupShape` (rounded and shadowed by the display server) painted
+from `Desktop.FlyoutPainting`: a flat face in the menu colour with a
+rounded outline, rounded rows and cells in the accent, headings in the
+link colour, separator lines, rounded close and thumbnail buttons. The
+overview centres the windows as rounded cards over a darkened gradient
+of the wallpaper and shows the desktops as rounded tiles, the shown one
+outlined in the accent with the focus ring round it; a chosen desktop
+icon sits on a rounded, translucent box of the accent. Everything is
+drawn again when the theme or the accent changes. Sunrise and Classic
+keep their bevels.
+
 The keys the shell takes for the whole desktop are `Desktop.ShellKeys`':
 Ctrl+Shift+Escape opens the task manager (or brings the one the shell
 started forward if it still has a window, found by its process in the
@@ -5183,7 +5223,8 @@ one shown, Shift+Ctrl+Super+Left and Right take the active window along,
 and Alt+Tab switches windows.
 
 The notification area (`Desktop.TaskbarTray`, `Desktop.NotificationArea`)
-is a sunken panel with the icons, in the order they came, and the clock
+is a sunken panel (flat in the outlined look) with the icons, in the
+order they came, and the clock
 (`Desktop.Clock`: HH:MM in the local time of the system's time zone,
 `Sys.LocalTime`), checked every second; a tooltip shows when the pointer
 has rested on an icon for half a second. The icons the user chose to
