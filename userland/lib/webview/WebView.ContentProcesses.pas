@@ -136,6 +136,7 @@ uses
   Sys.Processes,
   Windowing.Connection,
   Windowing.Theme,
+  Windowing.Accents,
   Web.Script.Watchdog,
   WebIpc.Endpoints,
   WebIpc.ViewMessages,
@@ -326,7 +327,7 @@ begin
   if CreateChannel(First, Second) <> ErrorNone then
     Exit;
   Arguments := nil;
-  SetLength(Arguments, 8);
+  SetLength(Arguments, 9);
   Arguments[0] := FProgramPath;
   Arguments[1] := '--channel=' + IntToStr(Second);
   Arguments[2] := '--site=' + Site;
@@ -338,6 +339,8 @@ begin
     Arguments[7] := '--sandbox'
   else
     Arguments[7] := '--no-sandbox';
+  { The accent too: the content process does not read the settings. }
+  Arguments[8] := '--accent=' + AccentToText(Theme.Accent);
   ArgumentPointers := nil;
   SetLength(ArgumentPointers, Length(Arguments) + 1);
   for Index := 0 to High(Arguments) do

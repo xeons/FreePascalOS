@@ -42,6 +42,8 @@ type
     ScriptRunLimitMilliseconds: QWord;
     MemoryLimitMegabytes: LongWord;
     ThemeKey: string;
+    { The accent of a theme that follows one ("#rrggbb"), or ''. }
+    Accent: string;
     Sandbox: Boolean;
   end;
 
@@ -62,6 +64,8 @@ uses
   Windowing.HandleWatches,
   Windowing.Connection,
   Windowing.Theme,
+  Windowing.Accents,
+  Drawing.Colors,
   Web.Fetch.NetworkContexts,
   Web.Storage,
   Web.Script.Watchdog,
@@ -123,6 +127,8 @@ begin
       Options.MemoryLimitMegabytes := StrToIntDef(Value, 0)
     else if OptionValue(ParamStr(Index), '--theme', Value) then
       Options.ThemeKey := Value
+    else if OptionValue(ParamStr(Index), '--accent', Value) then
+      Options.Accent := Value
     else if ParamStr(Index) = '--no-sandbox' then
       Options.Sandbox := False
     else if ParamStr(Index) = '--sandbox' then
@@ -354,10 +360,13 @@ function RunContentProcess(constref Options: TContentOptions): LongInt;
 var
   Runner: TContentProcessRunner;
   Hello: string;
+  Accent: TColor;
 begin
   UseScale(Options.ScalePercent, Options.Dpi);
   if Options.ThemeKey <> '' then
     LoadThemeByKey(Options.ThemeKey);
+  if Theme.AccentFollowsSetting and ParseAccent(Options.Accent, Accent) then
+    ApplyAccent(Theme, Accent);
   if Options.ScriptRunLimitMilliseconds = 0 then
     ScriptRunLimitMilliseconds := High(QWord) div 2
   else
