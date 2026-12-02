@@ -2484,21 +2484,27 @@ def shell_places(marker):
     return places()
 
 
-def latest_shell_log(marker):
-    # The shell's log as the last cat of it showed it (each cat shows all
-    # of it), so a line can be counted to see whether it came again.
-    shell_places(marker)
-    return log_since(marker + ' $m')
+shell_counts = [0]
+
+
+def shell_log_count(line_start):
+    # How many lines of the shell's log start with LINE_START (counted by
+    # grep in the system: far less to send over the serial line than the
+    # whole log, which grows long).
+    shell_counts[0] += 1
+    marker = 'COUNT' + str(shell_counts[0])
+    type_on_serial(b"m=DONE; grep -c '^" + line_start.encode() + b"' /tmp/s.log; echo " + marker.encode() + b' $m\r')
+    wait_for(marker + ' DONE', 10)
+    found = re.findall(rb'\n(\d+)\r?\n' + marker.encode() + rb' DONE', bytes(received))
+    return int(found[-1]) if found else 0
 
 
 def wait_for_new_place(name, seconds, before):
     # Until the shell said where NAME is more often than BEFORE times (a
     # menu opened again: its items are said each time it opens).
     deadline = time.time() + seconds
-    attempt = 0
     while time.time() < deadline:
-        attempt += 1
-        if latest_shell_log('NEWPLACE' + str(attempt)).count(('place ' + name + ' ').encode()) > before:
+        if shell_log_count('place ' + name + ' ') > before:
             return True
         time.sleep(0.5)
     return False
@@ -2600,7 +2606,7 @@ checks.append(('desktop: a new window is placed inside the work area',
                wait_for('LOW DONE', 10) and b'moved 600 566' in log_since('w6.log; echo LOW')))
 place = shell_places('ICONS')
 if 'task-First' in place:
-    minimize_items = latest_shell_log('FIRSTMENU').count(b'place context-minimize ')
+    minimize_items = shell_log_count('place context-minimize ')
     hold_key('shift', True)
     right_click_at(*place['task-First'])
     hold_key('shift', False)
@@ -2867,14 +2873,14 @@ checks.append(('virtual desktops: Ctrl+Super+Right shows the next, without the w
                back_again(500, 300) == 'f0e8d0'))
 click_at(320, 220)
 time.sleep(1)
-desktops_before = latest_shell_log('TAKE-ALONG').count(b'\ndesktops 1 4')
+desktops_before = shell_log_count('desktops 1 4')
 press('shift-ctrl-meta_l-right')
 # Taken along: the next desktop is shown, with the window on it.
 deadline = time.time() + 15
 attempt = 0
 while time.time() < deadline:
     attempt += 1
-    if latest_shell_log('TAKEN' + str(attempt)).count(b'\ndesktops 1 4') > desktops_before:
+    if shell_log_count('desktops 1 4') > desktops_before:
         break
     time.sleep(0.5)
 taken_along = screen_when(window_drawn, 15)
@@ -2973,7 +2979,7 @@ if 'name-header' in place:
 if 'row-' + str(polite_burn) in place:
     # The menu's items are said when it opens: waited for, since a menu
     # opened before said where its items were (elsewhere).
-    menu_items = latest_shell_log('MENU1-BEFORE').count(b'place menu-end ')
+    menu_items = shell_log_count('place menu-end ')
     right_click_at(*place['row-' + str(polite_burn)])
     wait_for_new_place('menu-end', 20, menu_items)
     place = shell_places('MENU1')
@@ -2989,7 +2995,7 @@ place = shell_places('STUBBORN')
 if 'row-' + str(stubborn_burn) in place:
     # The menu's items are said when it opens: waited for, since a menu
     # opened before said where its items were (elsewhere).
-    menu_items = latest_shell_log('MENU2-BEFORE').count(b'place menu-end ')
+    menu_items = shell_log_count('place menu-end ')
     right_click_at(*place['row-' + str(stubborn_burn)])
     wait_for_new_place('menu-end', 20, menu_items)
     place = shell_places('MENU2')
@@ -3003,7 +3009,7 @@ stayed = (('asked ' + str(stubborn_burn)).encode() in stubborn_log and
 if 'row-' + str(stubborn_burn) in place:
     # The menu's items are said when it opens: waited for, since a menu
     # opened before said where its items were (elsewhere).
-    menu_items = latest_shell_log('MENU3-BEFORE').count(b'place menu-end ')
+    menu_items = shell_log_count('place menu-end ')
     right_click_at(*place['row-' + str(stubborn_burn)])
     wait_for_new_place('menu-end', 20, menu_items)
     place = shell_places('MENU3')
