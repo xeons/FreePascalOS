@@ -344,6 +344,10 @@ c-toolchain`); without it `make system-disk` leaves those ports out.
   Pillow uses; or `python-freetype-py`), for the host tests' fixtures
 - Python's cairo bindings (`python-cairo`), which draw the icons and the
   pointer's pictures when the system disk is built
+- A host C and C++ compiler (`cc`, `c++`; GCC or Clang), for the host
+  checks of the C headers generated from the Pascal declarations
+  (`make c-abi-check c-abi-layout-test c-header-example-test`, part of
+  `make test`); with Clang the AArch64 side is compiled too
 
 On Arch based systems:
 `pacman -S fpc fpc-src patch qemu-system-x86 edk2-ovmf mtools dosfstools exfatprogs e2fsprogs python openssl terminus-font python-pillow freetype2 python-cairo`.
