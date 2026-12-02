@@ -80,18 +80,21 @@ cp -r "$esp_directory" "$test_esp_directory"
 # device treated as not cache coherent).
 netlog_port=$((40000 + $$ % 20000))
 netlog_received="$build_directory/test-netlog.log"
-# A second serial port (COM2, /dev/serial1) wired to itself: QEMU's pipe
-# backend reads NAME.in and writes NAME.out, here one FIFO, so whatever
-# the guest sends comes back. serialtest checks the port through it
-# (serialloop=serial1 says it must). The FIFO holds 64 KiB: a guest that
-# sent more without reading would stall QEMU, which serialtest never does.
+# A second serial port wired to itself: QEMU's pipe backend reads
+# NAME.in and writes NAME.out, here one FIFO, so whatever the guest sends
+# comes back. serialtest checks the port through it (serialloop=serial2
+# says it must). It is COM3 (3E8h, /dev/serial2) on an IRQ of its own:
+# the firmware makes COM1 and COM2 its consoles, and on COM2 its own
+# output came back as keys and stopped the boot at its menu. The FIFO
+# holds 64 KiB: a guest that sent more without reading would stall QEMU,
+# which serialtest never does.
 serial_loop="$build_directory/test-serial-loop"
 rm -f "$serial_loop.in" "$serial_loop.out"
 mkfifo "$serial_loop.out"
 ln -s "$(basename "$serial_loop.out")" "$serial_loop.in"
 if [[ -n "${system_disk_image:-}" ]]; then
     # hangdump: if the tests stop making progress, the log shows why.
-    echo "test-exit fstest heapchecks init=/bin/coretest hangdump=20 netlog=10.0.2.2:$netlog_port netdhcp=0 serialloop=serial1 ${TEST_KERNEL_OPTIONS:-}" \
+    echo "test-exit fstest heapchecks init=/bin/coretest hangdump=20 netlog=10.0.2.2:$netlog_port netdhcp=0 serialloop=serial2 ${TEST_KERNEL_OPTIONS:-}" \
         > "$test_esp_directory/FreePascalOS/options.txt"
 else
     echo "test-exit fstest heapchecks ${TEST_KERNEL_OPTIONS:-}" > "$test_esp_directory/FreePascalOS/options.txt"
@@ -282,7 +285,8 @@ timeout "$timeout_seconds" qemu-system-x86_64 \
     "${sd_card_arguments[@]}" \
     -device i6300esb \
     -serial file:"$serial_log" \
-    -serial pipe:"$serial_loop" \
+    -chardev pipe,id=serialloop,path="$serial_loop" \
+    -device isa-serial,chardev=serialloop,iobase=0x3e8,irq=5,index=2 \
     -display none -no-reboot \
     < /dev/null > /dev/null 2>&1
 qemu_status=$?
@@ -451,10 +455,10 @@ case "$qemu_status" in
                 exit 1
             fi
         done
-        # The second serial port (COM2, wired to itself): found by the
+        # The second serial port (COM3, wired to itself): found by the
         # serial port driver, interrupt driven; serialtest used it.
-        if ! grep -q '\[serial\] serial1: 16550 at I/O 2F8h.*, interrupts' "$serial_log"; then
-            echo "TEST FAILED: COM2 did not become /dev/serial1 with interrupts"
+        if ! grep -q '\[serial\] serial2: 16550 at I/O 3E8h.*, interrupts' "$serial_log"; then
+            echo "TEST FAILED: COM3 did not become /dev/serial2 with interrupts"
             exit 1
         fi
         # The hardware watchdog (QEMU's i6300esb, after every other PCI
