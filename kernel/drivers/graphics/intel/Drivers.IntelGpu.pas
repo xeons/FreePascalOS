@@ -61,6 +61,7 @@ uses
   Runtime.Text,
   Memory.KernelHeap,
   Memory.DeviceMapping,
+  Kernel.Mutex,
   Kernel.Options,
   Io.Pci,
   Io.PlatformDevices,
@@ -85,7 +86,11 @@ uses
   Drivers.IntelDisplayReadout,
   Drivers.IntelKms,
   Drivers.IntelBuffers,
-  Drivers.IntelDiagnostics;
+  Drivers.IntelDiagnostics,
+  Drivers.IntelForcewake,
+  Drivers.IntelGtIdentity,
+  Drivers.IntelIoctls,
+  Drivers.IntelContextIoctls;
 
 const
   IntelVendorId = $8086;
@@ -241,6 +246,9 @@ begin
   Graphics^.VersionPatchlevel := 0;
   Graphics^.Features := GraphicsFeatureModeset or GraphicsFeaturePrime or GraphicsFeatureSyncObjects or
     GraphicsFeatureTimelineSyncObjects or GraphicsFeatureAtomic;
+  { The render node once the GT is known (its engines come later). }
+  if Gpu^.GtIdentified then
+    Graphics^.Features := Graphics^.Features or GraphicsFeatureRender;
   Graphics^.BusIdentity.Bus := DrmNodeBusPci;
   Graphics^.BusIdentity.PciDomain := Gpu^.Pci^.Segment;
   Graphics^.BusIdentity.PciBus := Gpu^.Pci^.Bus;
@@ -264,6 +272,11 @@ begin
   Operations.AtomicCommit := @IntelAtomicCommit;
   Operations.DirtyFramebuffer := @IntelDirtyFramebuffer;
   Operations.CommitLatched := @IntelCommitLatched;
+  Operations.OpenFile := @OpenIntelFile;
+  Operations.CloseFile := @CloseIntelFile;
+  PrepareIntelIoctls;
+  Operations.Ioctls := @IntelIoctlTable[0];
+  Operations.IoctlCount := Length(IntelIoctlTable);
   { Without the interrupt the KMS core's timer stands in for vblanks. }
   if InterruptsConnected then
   begin
@@ -285,6 +298,7 @@ var
 begin
   Result := False;
   GetPciDmaAttributes(Gpu^.Pci, Gpu^.Dma);
+  InitializeMutex(Gpu^.ForcewakeLock);
   ReadStolenMemory(Gpu);
   DetectIntelSouthBridge(Gpu);
   if not MapRegisters(Gpu, GgttPhysical) then
@@ -345,6 +359,10 @@ begin
     Exit;
   end;
   ConnectIntelInterrupts(Gpu, @HandleIntelPipeEvents, @IgnoreEngineEvents);
+  if Gpu^.GtAllowed then
+    IdentifyIntelGt(Gpu)
+  else
+    Log('intel.gt=off: no render node');
   SetOperations(Gpu^.InterruptsConnected);
   DescribeDevice(Gpu);
   PrepareGraphicsDevice(@Gpu^.Graphics);

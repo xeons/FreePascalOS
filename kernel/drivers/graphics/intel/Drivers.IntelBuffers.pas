@@ -34,6 +34,9 @@ uses
   Graphics.Types,
   Drivers.IntelGpuState;
 
+{ The buffer's Intel record, made when first asked for; nil if memory is
+  short. }
+function IntelBufferData(Buffer: PGraphicsBufferObject): PIntelBuffer;
 { The GPU address of the buffer's first page in the GGTT, binding it if
   it is not bound (Alignment: IntelScanoutAlignment or
   IntelCursorAlignment); 0 if the GGTT has no room or memory is short. }
@@ -44,10 +47,25 @@ procedure DestroyIntelBuffer(Device: PGraphicsDevice; Buffer: PGraphicsBufferObj
 implementation
 
 uses
+  Abi.Graphics,
   Runtime.Memory,
   Memory.KernelHeap,
   Debug.Output,
   Drivers.IntelGgtt;
+
+function IntelBufferData(Buffer: PGraphicsBufferObject): PIntelBuffer;
+begin
+  Result := PIntelBuffer(Buffer^.DriverData);
+  if Result <> nil then
+    Exit;
+  Result := AllocateZeroedKernelMemory(SizeOf(TIntelBuffer));
+  if Result = nil then
+    Exit;
+  { The GPU reaches system memory through the LLC, coherent with the
+    processor's caches (the display does not: Drivers.IntelCacheFlush). }
+  Result^.Caching := I915CachingCached;
+  Buffer^.DriverData := Result;
+end;
 
 function BindBufferForScanout(Gpu: PIntelGpu; Buffer: PGraphicsBufferObject; Alignment: QWord): QWord;
 var
@@ -56,14 +74,9 @@ begin
   Result := 0;
   if (Buffer = nil) or (Buffer^.Pages = nil) then
     Exit;
-  Intel := PIntelBuffer(Buffer^.DriverData);
+  Intel := IntelBufferData(Buffer);
   if Intel = nil then
-  begin
-    Intel := AllocateZeroedKernelMemory(SizeOf(TIntelBuffer));
-    if Intel = nil then
-      Exit;
-    Buffer^.DriverData := Intel;
-  end;
+    Exit;
   if Intel^.GgttBound and ((Intel^.GgttNode.Start and (Alignment - 1)) = 0) then
     Exit(Intel^.GgttNode.Start);
   { Bound before at a smaller alignment (a cursor buffer now wanted on a

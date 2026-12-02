@@ -33,6 +33,7 @@ procedure RunPlatformTests;
 procedure RunStolenMemoryTests;
 procedure RunGttEntryTests;
 procedure RunModeTimingTests;
+procedure RunTopologyTests;
 
 implementation
 
@@ -44,6 +45,7 @@ uses
   Drivers.IntelStolen,
   Drivers.IntelGttEntries,
   Drivers.IntelModeTimings,
+  Drivers.IntelGtTopology,
   IntelTestSupport;
 
 const
@@ -176,6 +178,38 @@ begin
   Clock := ClockFromRefresh(2102, 1216, 144030);
   Check(Abs(Int64(Clock) - 368140) < 370, 'the clock of a measured refresh is ' + IntToStr(Clock));
   CheckNumber(ClockFromLinkMn(270000, 0, 0), 0, 'no link N: no clock');
+end;
+
+procedure RunTopologyTests;
+var
+  Topology: TIntelGtTopology;
+  Answer: array[0..63] of Byte;
+  Header: ^TDrmI915QueryTopologyInfo;
+  Data: PByte;
+begin
+  { GT2: six DSS, all EU pairs enabled: 96 EUs. }
+  DecodeGtTopology($3F, $00, Topology);
+  CheckNumber(Topology.SubsliceCount, 6, 'GT2''s dual subslices');
+  CheckNumber(Topology.EuMask, $FFFF, 'GT2''s EUs per DSS');
+  CheckNumber(Topology.EuTotal, 96, 'GT2''s EUs');
+  { Two DSS fused off, one EU pair off: 4 * 14. }
+  DecodeGtTopology($0F, $80, Topology);
+  CheckNumber(Topology.EuTotal, 56, 'a fused GT''s EUs');
+  CheckNumber(Topology.EuMask, $3FFF, 'the last pair off');
+  CheckNumber(TopologyQueryBytes, 16 + 14, 'the topology answer''s bytes');
+  BuildTopologyQuery(Topology, @Answer[0]);
+  Header := @Answer[0];
+  Check((Header^.MaxSlices = 1) and (Header^.MaxSubslices = 6) and (Header^.MaxEusPerSubslice = 16),
+    'the topology answer''s maxima');
+  Check((Header^.SubsliceOffset = 1) and (Header^.SubsliceStride = 1) and (Header^.EuOffset = 2) and
+    (Header^.EuStride = 2), 'the topology answer''s offsets');
+  Data := @Answer[16];
+  Check((Data[0] = 1) and (Data[1] = $0F), 'the slice and DSS masks');
+  Check((Data[2] = $FF) and (Data[3] = $3F) and (Data[2 + 4 * 2] = 0), 'DSS 0''s EUs, DSS 4 fused off');
+  { RPM_CONFIG0: crystal 19.2 MHz (1 in bits 5:3), CTC shift 3: no division. }
+  CheckNumber(DecodeTimestampFrequency((1 shl 3) or (3 shl 1), 0, 0), 19200000, 'a 19.2 MHz timestamp');
+  CheckNumber(DecodeTimestampFrequency((2 shl 3) or (2 shl 1), 0, 0), 19200000, '38.4 MHz halved');
+  CheckNumber(DecodeTimestampFrequency(0, 1, 23), 24000000 + 1000000, 'the divider: 24 MHz plus 1/1');
   CheckNumber(ClockFromLinkMn(270000, 371811, 524288), 191477, 'a DP link''s pixel clock from M/N');
 end;
 

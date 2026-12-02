@@ -41,6 +41,7 @@ uses
   Drivers.IntelMmio,
   Drivers.IntelStolen,
   Drivers.IntelVbt,
+  Drivers.IntelGtTopology,
   Drivers.IntelDisplayRegisters;
 
 const
@@ -170,6 +171,14 @@ type
     FirmwareEdid: array[0..127] of Byte;
     HasFirmwareEdid: Boolean;
     DmcLoaded: Boolean;
+    { Forcewake holds (Drivers.IntelForcewake). }
+    ForcewakeLock: TMutex;
+    ForcewakeHolds: LongInt;
+    { The GT as its fuses describe it (Drivers.IntelGtIdentity). }
+    GtIdentified: Boolean;
+    Topology: TIntelGtTopology;
+    TimestampFrequency: LongWord;
+    EngineMask: LongWord;
   end;
 
   { A buffer object's Intel side (TGraphicsBufferObject.DriverData). }
@@ -178,6 +187,38 @@ type
     { Where it is in the GGTT while bound (scanout). }
     GgttNode: TRangeNode;
     GgttBound: Boolean;
+    { What programs said of it (I915Caching*, I915Tiling*, its stride). }
+    Caching: LongWord;
+    Tiling: LongWord;
+    TilingStride: LongWord;
+  end;
+
+  PIntelContext = ^TIntelContext;
+  { A GEM context of a file (i915's I915_CONTEXT_PARAM_*). }
+  TIntelContext = record
+    InUse: Boolean;
+    { The address space (0: the context's own). }
+    VmId: LongWord;
+    Priority: Int64;
+    Recoverable: Boolean;
+    Bannable: Boolean;
+    NoErrorCapture: Boolean;
+    Persistence: Boolean;
+    { Engines map set (I915_CONTEXT_PARAM_ENGINES): how many. }
+    EngineCount: LongWord;
+  end;
+
+const
+  MaximumIntelContexts = 64;
+  MaximumIntelVms = 64;
+
+type
+  { A file's driver state (TGraphicsFile.DriverData): its contexts (id 0
+    the default one) and address spaces (ids from 1). }
+  PIntelFile = ^TIntelFile;
+  TIntelFile = record
+    Contexts: array[0..MaximumIntelContexts - 1] of TIntelContext;
+    VmsInUse: array[1..MaximumIntelVms] of Boolean;
   end;
 
 { The driver's device of a framework device. }

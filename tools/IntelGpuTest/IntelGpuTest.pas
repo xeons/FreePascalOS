@@ -20,7 +20,8 @@
   Host test of the Intel GPU driver's pure logic (make intel-gpu-test,
   docs/Graphics.md "The Intel driver", "Tests"): platforms and south
   bridges by device ID, the stolen memory and GGTT size, GGTT and PPGTT
-  entries, transcoder timings as modes and EDID timings, and the VBT
+  entries, transcoder timings as modes and EDID timings, the GT topology
+  and timestamp frequency from the fuses, and the VBT
   parser.
 
   Prints every failed check and exits with 1 if there was one.
@@ -40,6 +41,7 @@ begin
   RunStolenMemoryTests;
   RunGttEntryTests;
   RunModeTimingTests;
+  RunTopologyTests;
   RunVbtTests;
   if Failures > 0 then
   begin

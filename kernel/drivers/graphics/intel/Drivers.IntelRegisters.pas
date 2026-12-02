@@ -162,6 +162,8 @@ const
   { The command streamer's timestamp frequency (from the crystal). }
   Gen11RpmConfig0 = $D00;
   Gen9TimestampOverride = $44074;
+  CtcMode = $A26C;
+  CtcSourceDivideLogic = $1;
   { The GT's current frequency (bits 19:11, in 50/3 MHz units). }
   Gen12RpStatus1 = $1381B4;
 
