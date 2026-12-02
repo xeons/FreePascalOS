@@ -186,6 +186,16 @@ begin
   SysLoadLibraryHandle := CallResult;
 end;
 
+{ dlopen for C code in this program: mlibc's ld.so, which serves libc.so
+  when a C library was loaded (toolchain/mlibc, hosted-rtld.cpp), loads
+  through here, so that a library C code opens gets the same lock,
+  initializers and finalizers as one Pascal code opens. Returns the
+  module handle, or a negative Abi error code. }
+function LoadLibraryForCRuntime(Name: PChar): Int64; cdecl; [public, alias: '__fpos_load_library'];
+begin
+  LoadLibraryForCRuntime := SysLoadLibraryHandle(Name);
+end;
+
 function SysLoadLibraryA(const Name: RawByteString): TLibHandle;
 var
   CallResult: Int64;

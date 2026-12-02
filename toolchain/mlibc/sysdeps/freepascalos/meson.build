@@ -34,10 +34,13 @@ sysdep_supported_options = {
 
 arch = host_machine.cpu_family()
 
+# ld.so also serves libc.so in Pascal programs, where the kernel loaded
+# it (generic/hosted-rtld.cpp, toolchain/patches/mlibc/0006-*).
 rtld_sources += files(
 	'generic/core.cpp',
 	'generic/memory.cpp',
 	'generic/files-core.cpp',
+	'generic/hosted-rtld.cpp',
 )
 
 libc_sources += files(

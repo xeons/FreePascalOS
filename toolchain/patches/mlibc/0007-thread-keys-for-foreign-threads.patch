@@ -1,0 +1,56 @@
+Thread keys work on threads mlibc did not start.
+
+A Pascal program that loads a C library runs C code on threads its own
+runtime made: their thread control blocks have mlibc's layout (the
+kernel lays them out so) but nobody gave them the key array
+__rtld_allocateTcb makes for mlibc's threads. pthread_getspecific on
+such a thread returns null for a key it never set, and
+pthread_setspecific makes the array the first time (ENOMEM if it
+cannot).
+
+--- a/options/internal/generic/threads.cpp	2026-12-01 20:04:41.576334651 -0600
++++ b/options/internal/generic/threads.cpp	2026-12-01 20:06:02.425145980 -0600
+@@ -535,6 +535,23 @@
+ 	return 0;
+ }
+ 
++namespace {
++
++// A thread mlibc did not start (one of a program whose runtime loaded
++// libc.so) has no key array until it first sets a key.
++bool ensure_local_keys(Tcb *self) {
++	using LocalKeyArray = frg::array<Tcb::LocalKey, PTHREAD_KEYS_MAX>;
++	if (self->localKeys)
++		return true;
++	void *memory = getAllocator().allocate(sizeof(LocalKeyArray));
++	if (!memory)
++		return false;
++	self->localKeys = new (memory) LocalKeyArray();
++	return true;
++}
++
++} // namespace
++
+ void *thread_key_get(__mlibc_uintptr key) {
+ 	auto self = mlibc::get_current_tcb();
+ 	auto g = frg::guard(&key_mutex_);
+@@ -542,6 +559,9 @@
+ 	if (key >= PTHREAD_KEYS_MAX || !key_globals_[key].in_use)
+ 		return nullptr;
+ 
++	if (!self->localKeys)
++		return nullptr;
++
+ 	if (key_globals_[key].generation > (*self->localKeys)[key].generation) {
+ 		(*self->localKeys)[key].value = nullptr;
+ 		(*self->localKeys)[key].generation = key_globals_[key].generation;
+@@ -557,6 +577,9 @@
+ 	if (key >= PTHREAD_KEYS_MAX || !key_globals_[key].in_use)
+ 		return EINVAL;
+ 
++	if (!ensure_local_keys(self))
++		return ENOMEM;
++
+ 	(*self->localKeys)[key].value = const_cast<void *>(value);
+ 	(*self->localKeys)[key].generation = key_globals_[key].generation;
+ 
