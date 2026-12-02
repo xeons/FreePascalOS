@@ -594,14 +594,18 @@ var
   Request: ^TDrmModeCreateDumb;
   Buffer: PGraphicsBufferObject;
   Pitch: QWord;
+  Alignment: QWord;
 begin
   Request := Data;
   if (Request^.Width = 0) or (Request^.Height = 0) or (Request^.Flags <> 0) or
      not ((Request^.Bpp = 8) or (Request^.Bpp = 16) or (Request^.Bpp = 24) or (Request^.Bpp = 32)) or
      (Request^.Width > 16384) or (Request^.Height > 16384) then
     Exit(ErrorInvalidArgument);
-  { Lines aligned to 64 bytes. }
-  Pitch := (QWord(Request^.Width) * ((Request^.Bpp + 7) div 8) + 63) and not QWord(63);
+  { Lines aligned as the device wants (64 bytes unless it says). }
+  Alignment := Device^.Kms.DumbPitchAlignment;
+  if Alignment = 0 then
+    Alignment := 64;
+  Pitch := (QWord(Request^.Width) * ((Request^.Bpp + 7) div 8) + Alignment - 1) div Alignment * Alignment;
   Result := CreateBufferObject(Device, Pitch * Request^.Height, BufferDumb, Buffer);
   if Result <> ErrorNone then
     Exit;

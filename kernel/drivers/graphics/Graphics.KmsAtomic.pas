@@ -45,6 +45,12 @@ uses
   Graphics.KmsState,
   Graphics.Types;
 
+const
+  { A commit flag of the kernel's own: the commit counts as shown at
+    once, without waiting for a vblank or for commits in flight - cursor
+    updates (Linux's legacy cursor path), which do not tear. }
+  KmsCommitImmediate = LongWord($80000000);
+
 { The commit thread of a device (letting go of replaced states). }
 procedure StartKmsCommits(Device: PGraphicsDevice);
 { A commit starting from the device's state, for File (nil: the
@@ -376,7 +382,9 @@ begin
     AbandonKmsCommit(Device, Commit);
     Exit;
   end;
-  Result := WaitForCrtcs(Device, Commit, (Flags and DrmModeAtomicNonblock) <> 0);
+  Result := ErrorNone;
+  if (Flags and KmsCommitImmediate) = 0 then
+    Result := WaitForCrtcs(Device, Commit, (Flags and DrmModeAtomicNonblock) <> 0);
   if (Result = ErrorNone) and ((Flags and DrmModePageFlipEvent) <> 0) then
     Result := PrepareEvents(Commit, UserData);
   if Result = ErrorNone then
@@ -412,9 +420,10 @@ begin
   AtomicIncrement(Commit^.References);
   PreviousLevel := AcquireSpinLock(Device^.VblankLock);
   Pending := 0;
-  for Index := 0 to Device^.Kms.Description.CrtcCount - 1 do
-    if ((Commit^.Crtcs and (LongWord(1) shl Index)) <> 0) and Device^.Kms.State.Crtcs[Index].Active then
-      Pending := Pending or (LongWord(1) shl Index);
+  if (Flags and KmsCommitImmediate) = 0 then
+    for Index := 0 to Device^.Kms.Description.CrtcCount - 1 do
+      if ((Commit^.Crtcs and (LongWord(1) shl Index)) <> 0) and Device^.Kms.State.Crtcs[Index].Active then
+        Pending := Pending or (LongWord(1) shl Index);
   Commit^.CrtcsPending := Pending;
   if Pending = 0 then
     CommitShown(Device, Commit)
@@ -426,7 +435,7 @@ begin
         QueueCommitForVblankLocked(Device, Index, Commit);
       end;
   ReleaseSpinLock(Device^.VblankLock, PreviousLevel);
-  if (Flags and DrmModeAtomicNonblock) = 0 then
+  if (Flags and (DrmModeAtomicNonblock or KmsCommitImmediate)) = 0 then
   begin
     ReleaseMutex(Device^.Lock);
     WaitForEventWithOptions(Commit^.Done, CommitWaitMilliseconds, False);

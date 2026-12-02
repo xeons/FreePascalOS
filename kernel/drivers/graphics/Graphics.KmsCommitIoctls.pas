@@ -501,7 +501,7 @@ begin
     SetRole(Device, File_, Commit, Item, KmsRoleCrtcY, QWord(Int64(Request.Y)));
   end;
   if Result = ErrorNone then
-    Result := CommitKms(Device, Commit, 0, 0)
+    Result := CommitKms(Device, Commit, KmsCommitImmediate, 0)
   else
     AbandonKmsCommit(Device, Commit);
   { The state holds the framebuffer now; its id and the reference made

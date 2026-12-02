@@ -21,9 +21,10 @@
   queue, cursor commands on the cursor queue.
 
   Control commands go in batches: each is begun in a slot of its own (a
-  page: the request at its start, the answer after it, each slot two
-  descriptors), then the batch is sent with one notification and waited
-  for until every answer is in. The device carries out a queue's
+  page: the request at its start, the answer after it; three descriptors
+  a slot, the middle one for data that follows the request, such as the
+  memory entries of a resource's backing), then the batch is sent with
+  one notification and waited for until every answer is in. The device carries out a queue's
   commands in order, so a batch can copy a rectangle to the host and
   then show it. The wait sleeps on an event the queue interrupt signals
   (MSI-X, through a deferred call), looking again every few
@@ -65,6 +66,8 @@ const
   GpuSlotBytes = 4096;
   GpuAnswerRoom = GpuSlotBytes - GpuRequestRoom;
   GpuCursorCommandRoom = 64;
+  { Request, data, answer. }
+  DescriptorsPerSlot = 3;
 
 type
   PGpuDevice = ^TGpuDevice;
@@ -101,6 +104,11 @@ function RestartGpuQueues(Device: PGpuDevice): Boolean;
 { Begins a command of RequestBytes in the next slot: the request,
   zeroed with its type set, to fill in; nil when the batch is full. }
 function BeginGpuCommand(Device: PGpuDevice; CommandType: LongWord; RequestBytes: LongWord): Pointer;
+{ The same with DataBytes of shared DMA memory (at DataAddress, the
+  device's address) following the request; the memory must stay until
+  the batch has run. }
+function BeginGpuCommandWithData(Device: PGpuDevice; CommandType: LongWord; RequestBytes: LongWord;
+  DataAddress: QWord; DataBytes: LongWord): Pointer;
 { Sends the batch and waits for every answer; True if each is an OK_*
   answer. The batch is empty again either way. }
 function RunGpuCommands(Device: PGpuDevice): Boolean;
@@ -152,7 +160,7 @@ begin
   if not SetUpVirtqueue(Device^.Virtio, GpuControlQueue, Device^.ControlQueue) or
      not SetUpVirtqueue(Device^.Virtio, GpuCursorQueue, Device^.CursorQueue) then
     Exit;
-  Device^.CommandSlotCount := Device^.ControlQueue.Size div 2;
+  Device^.CommandSlotCount := Device^.ControlQueue.Size div DescriptorsPerSlot;
   if Device^.CommandSlotCount > GpuCommandSlots then
     Device^.CommandSlotCount := GpuCommandSlots;
   Device^.CursorSlotCount := Device^.CursorQueue.Size;
@@ -194,11 +202,13 @@ begin
   Device^.Failed := not Result;
 end;
 
-function BeginGpuCommand(Device: PGpuDevice; CommandType: LongWord; RequestBytes: LongWord): Pointer;
+function BeginGpuCommandWithData(Device: PGpuDevice; CommandType: LongWord; RequestBytes: LongWord;
+  DataAddress: QWord; DataBytes: LongWord): Pointer;
 var
   Slot: LongInt;
   Request: PByte;
   Request0: PVirtqueueDescriptor;
+  Data: PVirtqueueDescriptor;
   Answer: PVirtqueueDescriptor;
 begin
   if (Device^.BatchCount >= Device^.CommandSlotCount) or (RequestBytes > GpuRequestRoom) or
@@ -208,18 +218,33 @@ begin
   Request := Device^.SlotPages[Slot];
   FillMemory(Request, GpuSlotBytes, 0);
   PLongWord(Request)^ := CommandType;
-  Request0 := @Device^.ControlQueue.Descriptors[Slot * 2];
-  Answer := @Device^.ControlQueue.Descriptors[Slot * 2 + 1];
+  Request0 := @Device^.ControlQueue.Descriptors[Slot * DescriptorsPerSlot];
+  Data := @Device^.ControlQueue.Descriptors[Slot * DescriptorsPerSlot + 1];
+  Answer := @Device^.ControlQueue.Descriptors[Slot * DescriptorsPerSlot + 2];
   Request0^.Address := Device^.SlotMemory[Slot].DeviceAddress;
   Request0^.Length := RequestBytes;
   Request0^.Flags := VirtqueueDescriptorNext;
-  Request0^.Next := Word(Slot * 2 + 1);
+  if DataBytes > 0 then
+  begin
+    Request0^.Next := Word(Slot * DescriptorsPerSlot + 1);
+    Data^.Address := DataAddress;
+    Data^.Length := DataBytes;
+    Data^.Flags := VirtqueueDescriptorNext;
+    Data^.Next := Word(Slot * DescriptorsPerSlot + 2);
+  end
+  else
+    Request0^.Next := Word(Slot * DescriptorsPerSlot + 2);
   Answer^.Address := Device^.SlotMemory[Slot].DeviceAddress + GpuRequestRoom;
   Answer^.Length := GpuAnswerRoom;
   Answer^.Flags := VirtqueueDescriptorWrite;
   Answer^.Next := 0;
   Inc(Device^.BatchCount);
   Result := Request;
+end;
+
+function BeginGpuCommand(Device: PGpuDevice; CommandType: LongWord; RequestBytes: LongWord): Pointer;
+begin
+  Result := BeginGpuCommandWithData(Device, CommandType, RequestBytes, 0, 0);
 end;
 
 function GpuAnswer(Device: PGpuDevice; Index: LongInt): Pointer;
@@ -249,8 +274,8 @@ begin
   begin
     if TakeVirtqueueUsedChain(Device^.ControlQueue, Head, Length) then
     begin
-      Slot := Head div 2;
-      if ((Head mod 2) = 0) and (Slot < Count) and not Answered[Slot] then
+      Slot := Head div DescriptorsPerSlot;
+      if ((Head mod DescriptorsPerSlot) = 0) and (Slot < Count) and not Answered[Slot] then
       begin
         Answered[Slot] := True;
         Inc(Taken);
@@ -280,7 +305,7 @@ begin
   if Count = 0 then
     Exit(True);
   for Index := 0 to Count - 1 do
-    OfferVirtqueueChain(Device^.ControlQueue, Word(Index * 2));
+    OfferVirtqueueChain(Device^.ControlQueue, Word(Index * DescriptorsPerSlot));
   NotifyVirtqueue(Device^.ControlQueue);
   Result := WaitForAnswers(Device, Count);
   if not Result then

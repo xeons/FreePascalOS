@@ -391,6 +391,9 @@ type
     CursorHeight: LongWord;
     PreferredDepth: LongWord;
     PreferShadow: Boolean;
+    { What a dumb buffer's lines are aligned to (bytes; virtual hardware
+      that copies by the width wants 1). }
+    DumbPitchAlignment: LongWord;
     AsyncPageFlip: Boolean;
     { A display emulation of the kernel's (Graphics.DisplayEmulation) and
       its state, committed again when the master lets go. }

@@ -147,6 +147,8 @@ begin
   Result := SetPropertyValue(Device, nil, Commit^.State, Item, Device^.Kms.Properties[Role], Value);
 end;
 
+procedure DescribeCursor(Output: PEmulatedOutput; Commit: PKmsCommit); forward;
+
 { The output's mode, primary plane and cursor in a commit. }
 function DescribeOutput(Output: PEmulatedOutput; Commit: PKmsCommit): LongInt;
 var
@@ -179,6 +181,19 @@ begin
   SetRole(Device, Commit, Plane, KmsRoleCrtcY, 0);
   SetRole(Device, Commit, Plane, KmsRoleCrtcW, Output^.Width);
   Result := SetRole(Device, Commit, Plane, KmsRoleCrtcH, Output^.Height);
+  if Result = ErrorNone then
+    DescribeCursor(Output, Commit);
+end;
+
+{ The output's cursor plane in a commit. }
+procedure DescribeCursor(Output: PEmulatedOutput; Commit: PKmsCommit);
+var
+  Device: PGraphicsDevice;
+  Crtc: PKmsObject;
+  Plane: PKmsObject;
+begin
+  Device := Output^.Device;
+  Crtc := @Device^.Kms.Crtcs[Output^.Crtc].Header;
   if (Output^.CursorPlane < 0) or (Output^.CursorFramebuffer = nil) then
     Exit;
   Plane := @Device^.Kms.Planes[Output^.CursorPlane].Header;
@@ -202,9 +217,10 @@ begin
   SetRole(Device, Commit, Plane, KmsRoleHotspotY, Output^.Cursor.HotspotY);
 end;
 
-{ Commits the output as it should be (the device's Lock held); False if
-  a program is master or the commit failed. }
-function CommitOutput(Output: PEmulatedOutput): Boolean;
+{ Commits the output as it should be (the device's Lock held; Flags:
+  KmsCommitImmediate for the cursor alone); False if a program is
+  master or the commit failed. }
+function CommitOutputWith(Output: PEmulatedOutput; Flags: LongWord): Boolean;
 var
   Device: PGraphicsDevice;
   Commit: PKmsCommit;
@@ -215,12 +231,19 @@ begin
   Commit := BeginKmsCommit(Device, nil);
   if Commit = nil then
     Exit(False);
-  if DescribeOutput(Output, Commit) <> ErrorNone then
+  if (Flags and KmsCommitImmediate) <> 0 then
+    DescribeCursor(Output, Commit)
+  else if DescribeOutput(Output, Commit) <> ErrorNone then
   begin
     AbandonKmsCommit(Device, Commit);
     Exit(False);
   end;
-  Result := CommitKms(Device, Commit, DrmModeAtomicAllowModeset, 0) = ErrorNone;
+  Result := CommitKms(Device, Commit, DrmModeAtomicAllowModeset or Flags, 0) = ErrorNone;
+end;
+
+function CommitOutput(Output: PEmulatedOutput): Boolean;
+begin
+  Result := CommitOutputWith(Output, 0);
 end;
 
 { --- The display device's routines ------------------------------------------------------ }
@@ -309,7 +332,7 @@ begin
     end;
   end;
   if Device^.Master = nil then
-    Result := CommitOutput(Output);
+    Result := CommitOutputWith(Output, KmsCommitImmediate);
   ReleaseMutex(Device^.Lock);
 end;
 

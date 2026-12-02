@@ -54,6 +54,7 @@ const
   GpuCommandResourceFlush = $0104;
   GpuCommandTransferToHost2d = $0105;
   GpuCommandResourceAttachBacking = $0106;
+  GpuCommandResourceDetachBacking = $0107;
   GpuCommandGetEdid = $010A;
   GpuCommandUpdateCursor = $0300;
   GpuCommandMoveCursor = $0301;
@@ -67,6 +68,7 @@ const
   GpuFormatBlueGreenRedAlpha = 1;
   GpuFormatBlueGreenRedUnused = 2;
   GpuFormatRedGreenBlueUnused = 134;
+  GpuFormatRedGreenBlueAlpha = 121;
 
   GpuEdidBytes = 1024;
 
@@ -133,12 +135,11 @@ type
     Padding: LongWord;
   end;
 
-  { With one memory entry: each backing here is contiguous. }
-  TGpuAttachBacking = packed record
+  { Followed by EntryCount memory entries (in a descriptor of their own). }
+  TGpuAttachBackingHeader = packed record
     Header: TGpuHeader;
     ResourceId: LongWord;
     EntryCount: LongWord;
-    Entry: TGpuMemoryEntry;
   end;
 
   TGpuSetScanout = packed record
