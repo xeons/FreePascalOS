@@ -58,6 +58,9 @@ type
     Limit: PtrUInt;
     procedure Initialize(Window: PtrUInt);
     procedure Release;
+    { Drops what is buffered (the application reads no more); the
+      offsets and the final size stay. }
+    procedure Discard;
     function Insert(Offset: QWord; Source: PByte; Count: QWord; Fin: Boolean): TQuicInsertResult;
     { Notes the final size of a reset stream. }
     function SetFinalSize(Size: QWord): TQuicInsertResult;
@@ -111,6 +114,11 @@ begin
     end;
   end;
   Buffer.Data := NewData;
+end;
+
+procedure TQuicReceiveBuffer.Discard;
+begin
+  Release;
 end;
 
 function TQuicReceiveBuffer.SetFinalSize(Size: QWord): TQuicInsertResult;

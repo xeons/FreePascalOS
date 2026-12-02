@@ -162,7 +162,7 @@ begin
     SentStopSending:
       begin
         Stream := FindStream(State, Frame.Number);
-        if (Stream <> nil) and not Stream^.PeerReset and not Stream^.Receive.Finished then
+        if (Stream <> nil) and not Stream^.PeerReset and not Stream^.Receive.FinalSizeKnown then
           Stream^.StopSendingPending := True;
       end;
     SentHandshakeDone:

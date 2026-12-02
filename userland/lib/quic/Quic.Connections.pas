@@ -347,7 +347,7 @@ begin
   while True do
   begin
     Stream := FindStream(FState, StreamId);
-    if (Stream = nil) or not Stream^.CanReceive then
+    if (Stream = nil) or not Stream^.CanReceive or Stream^.ReceiveAbandoned then
       Exit(QuicErrorInvalidStream);
     if Stream^.PeerReset then
     begin
@@ -420,7 +420,12 @@ begin
   Stream := FindStream(FState, StreamId);
   if (Stream = nil) or not Stream^.CanReceive then
     Exit(QuicErrorInvalidStream);
-  if not Stream^.StopSendingRequested and not Stream^.Receive.Finished and not Stream^.PeerReset then
+  { Whatever the peer sent or still sends on it counts as consumed from
+    now on, or the connection's window would shrink by it for good. }
+  AbandonStreamReceive(FState, Stream);
+  { Once its final size is known the peer has sent everything: nothing
+    to stop. }
+  if not Stream^.StopSendingRequested and not Stream^.Receive.FinalSizeKnown and not Stream^.PeerReset then
   begin
     Stream^.StopSendingRequested := True;
     Stream^.StopSendingCode := ErrorCode;

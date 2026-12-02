@@ -376,6 +376,26 @@ begin
     Check((Held.Outcome.Code = HttpCanceled) and (GetTickCount64 - Started < 3000), 'client: a task canceled');
     Held.Free;
     Check(GetText(Client, 'https://h2.test/hello', Status) = 'hello', 'client: the connection goes on after a cancel');
+    { Responses left after their heads, each with as much unread as its
+      stream's window let come: together more than the connection's
+      window, which must still be whole for a large response after
+      them. }
+    AllGood := True;
+    for Index := 1 to 20 do
+    begin
+      Request := MakeRequest('GET', 'https://h2.test/big');
+      try
+        Outcome := Client.Execute(Request, Response);
+        if not HttpSucceeded(Outcome) then
+          AllGood := False;
+        Sleep(20);
+        Response.Free;
+      finally
+        Request.Free;
+      end;
+    end;
+    Check(AllGood and (Length(GetText(Client, 'https://h2.test/big', Status)) = 3 * 1024 * 1024) and
+      (Connector.Connects = 1), 'client: the connection window is whole after 20 responses left unread');
   finally
     Client.Free;
     Connector.Free;

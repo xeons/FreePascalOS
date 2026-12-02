@@ -578,11 +578,16 @@ begin
   if not Stream.HeadReceived or Stream.RemoteEnded then
   begin
     StreamError(Stream, ErrorProtocol, 'DATA before the head or after the end');
+    { Refused, but it took from the connection's window: given back. }
+    Inc(FUnacknowledged, Header.Length);
+    GiveBackWindow(nil, 0);
     Exit;
   end;
   if Header.Length > Stream.ReceiveWindow then
   begin
     StreamError(Stream, ErrorFlowControl, 'more data than the stream window');
+    Inc(FUnacknowledged, Header.Length);
+    GiveBackWindow(nil, 0);
     Exit;
   end;
   Dec(Stream.ReceiveWindow, Header.Length);

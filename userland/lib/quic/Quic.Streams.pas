@@ -82,6 +82,14 @@ type
     PeerResetCode: QWord;
     { The application has been told of the end (0 read, or the reset). }
     EndSeen: Boolean;
+    { The application reads no more of it (it asked the peer to stop):
+      what is buffered is dropped and what still comes is not kept. }
+    ReceiveAbandoned: Boolean;
+    { How far its bytes count as consumed for the connection's flow
+      control: read, or given up with the stream. Every byte the peer
+      sent must come to count, or the connection's window shrinks for
+      good. }
+    ConsumedOffset: QWord;
   end;
   PQuicStream = ^TQuicStream;
 
@@ -122,8 +130,11 @@ function StreamReceiveDone(Stream: PQuicStream): Boolean;
 begin
   if not Stream^.CanReceive then
     Exit(True);
-  if Stream^.StopSendingRequested then
-    Exit(not Stream^.StopSendingPending);
+  { A stream given up stays until its final size is known (its FIN or
+    the peer's RESET_STREAM): only then has everything the peer sent on
+    it been counted for the connection's flow control. }
+  if Stream^.ReceiveAbandoned then
+    Exit(not Stream^.StopSendingPending and (Stream^.PeerReset or Stream^.Receive.FinalSizeKnown));
   Result := Stream^.EndSeen;
 end;
 

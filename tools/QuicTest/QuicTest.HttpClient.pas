@@ -24,7 +24,8 @@
   Http3.HttpConnections, made by a factory registered for "h3" as
   Http3.SystemConnections registers the system's: bodies large and
   small, a POST with trailers, 204, 103, threads sharing the
-  connection, a cancel, the priority, GOAWAY; then the fallbacks: after
+  connection, a cancel, responses given up on that must leave the
+  connection's flow control window whole, the priority, GOAWAY; then the fallbacks: after
   GOAWAY the server is gone and the alternative fails (TCP again,
   marked broken), and an alternative whose UDP is dropped silently
   falls back to TCP within the alternative's timeout.
@@ -342,6 +343,60 @@ begin
   Result := True;
 end;
 
+{ Responses given up on (the head taken and the rest left, as a browser
+  leaves an image it no longer needs; and stopped while their bodies
+  come) must give their bytes back to the connection's flow control
+  window: together they are far more than the window, and a whole large
+  response must still come on the same connection afterwards. }
+procedure TestCancelsKeepTheWindow(Client: THttpClient);
+var
+  Request: THttpRequest;
+  Response: THttpResponse;
+  Outcome: THttpResult;
+  Text: string;
+  Round, CallsBefore: Integer;
+  Token: THttpCancelToken;
+  Canceller: TCancelThread;
+  HeadsGood: Boolean;
+begin
+  CallsBefore := FactoryCalls;
+  HeadsGood := True;
+  for Round := 1 to 16 do
+  begin
+    if not THttpRequest.FromText('GET', 'https://h3.test/size/200000', Request) then
+      Exit;
+    try
+      Outcome := Client.Execute(Request, Response);
+      if not HttpSucceeded(Outcome) or (Response.Status <> 200) then
+        HeadsGood := False;
+      { Time for the whole body to arrive, unread. }
+      Sleep(30);
+      Response.Free;
+    finally
+      Request.Free;
+    end;
+  end;
+  Check(HeadsGood, 'HTTP/3 in libhttp: 16 responses left after their heads');
+  for Round := 1 to 3 do
+  begin
+    Token := THttpCancelToken.Create;
+    Canceller := TCancelThread.Create(Token, 30);
+    try
+      Outcome := Fetch(Client, 'GET', 'https://h3.test/size/3000000', nil, Response, Text, Token);
+      Response.Free;
+    finally
+      Canceller.WaitFor;
+      Canceller.Free;
+      Token.Free;
+    end;
+  end;
+  Outcome := Fetch(Client, 'GET', 'https://h3.test/size/2000000', nil, Response, Text);
+  Check(HttpSucceeded(Outcome) and (Length(Text) = 2000000) and PatternIsRight(Text) and
+    (FactoryCalls = CallsBefore), 'HTTP/3 in libhttp: 2 MB on the same connection after 6 MB given up (' +
+    Outcome.Text + ')');
+  Response.Free;
+end;
+
 procedure TestOverHttp3(Client: THttpClient; Connector: TPipeConnector);
 var
   Response: THttpResponse;
@@ -437,6 +492,9 @@ begin
   Outcome := Fetch(Client, 'GET', 'https://h3.test/hello', nil, Response, Text);
   Check(HttpSucceeded(Outcome) and (Text = 'Hello, HTTP/3!') and (FactoryCalls = CallsBefore),
     'HTTP/3 in libhttp: the connection goes on after the cancel');
+  Response.Free;
+  TestCancelsKeepTheWindow(Client);
+  Outcome := Fetch(Client, 'GET', 'https://h3.test/hello', nil, Response, Text);
   if Response <> nil then
   begin
     Response.Reprioritize(MakePriority(1, True));

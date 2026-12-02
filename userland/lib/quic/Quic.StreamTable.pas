@@ -35,7 +35,10 @@
     connection within its MAX_DATA; what the peer sends must stay within
     what this side gave (FLOW_CONTROL_ERROR), and as the application
     reads, the limits move on by the window (MAX_STREAM_DATA, MAX_DATA)
-    once half of it is used;
+    once half of it is used; the bytes of a stream the application gave
+    up on (STOP_SENDING) or the peer reset count as used too, all of
+    them up to its final size, so the connection's window never shrinks
+    by what was left unread;
   - forgetting streams that are done, which gives the peer room for a
     new one of the kind (MAX_STREAMS).
 }
@@ -65,6 +68,13 @@ function StreamForFrame(State: PQuicConnectionState; Id: QWord; out Code: QWord)
 function NoteStreamDataReceived(State: PQuicConnectionState; Stream: PQuicStream; Highest: QWord): Boolean;
 { The application read Count bytes: limits move on when due. }
 procedure NoteStreamDataRead(State: PQuicConnectionState; Stream: PQuicStream; Count: QWord);
+{ The stream's bytes up to UpTo count as consumed for the connection
+  (read, or never to be read); MAX_DATA moves on when due. }
+procedure ConsumeStreamData(State: PQuicConnectionState; Stream: PQuicStream; UpTo: QWord);
+{ The application reads no more of the stream: what is buffered and
+  what still comes count as consumed at once, and nothing more is
+  kept. }
+procedure AbandonStreamReceive(State: PQuicConnectionState; Stream: PQuicStream);
 { The peer's limits from its transport parameters, for the streams
   open now and to come. }
 procedure ApplyPeerStreamLimits(State: PQuicConnectionState);
@@ -218,9 +228,23 @@ begin
   Result := State^.DataReceived <= State^.LocalMaxData;
 end;
 
+procedure ConsumeStreamData(State: PQuicConnectionState; Stream: PQuicStream; UpTo: QWord);
+begin
+  if UpTo > Stream^.ConsumedOffset then
+  begin
+    State^.DataConsumed := State^.DataConsumed + (UpTo - Stream^.ConsumedOffset);
+    Stream^.ConsumedOffset := UpTo;
+  end;
+  { Half the window used: give the peer a new limit. }
+  if State^.DataConsumed + State^.Options.ConnectionWindow div 2 >= State^.LocalMaxData then
+  begin
+    State^.LocalMaxData := State^.DataConsumed + State^.Options.ConnectionWindow;
+    State^.MaxDataPending := True;
+  end;
+end;
+
 procedure NoteStreamDataRead(State: PQuicConnectionState; Stream: PQuicStream; Count: QWord);
 begin
-  State^.DataConsumed := State^.DataConsumed + Count;
   { Half the window used: give the peer a new limit. }
   if not Stream^.Receive.FinalSizeKnown and
      (Stream^.Receive.ReadOffset + Stream^.ReceiveWindow div 2 >= Stream^.ReceiveLimit) then
@@ -228,11 +252,20 @@ begin
     Stream^.ReceiveLimit := Stream^.Receive.ReadOffset + Stream^.ReceiveWindow;
     Stream^.MaxStreamDataPending := True;
   end;
-  if State^.DataConsumed + State^.Options.ConnectionWindow div 2 >= State^.LocalMaxData then
-  begin
-    State^.LocalMaxData := State^.DataConsumed + State^.Options.ConnectionWindow;
-    State^.MaxDataPending := True;
-  end;
+  ConsumeStreamData(State, Stream, Stream^.ConsumedOffset + Count);
+end;
+
+procedure AbandonStreamReceive(State: PQuicConnectionState; Stream: PQuicStream);
+begin
+  if Stream^.ReceiveAbandoned then
+    Exit;
+  Stream^.ReceiveAbandoned := True;
+  { The peer needs no more room on it. }
+  Stream^.MaxStreamDataPending := False;
+  { Everything up to the highest offset was counted as received (gaps
+    included): all of it is consumed now. }
+  ConsumeStreamData(State, Stream, Stream^.Receive.HighestOffset);
+  Stream^.Receive.Discard;
 end;
 
 procedure ApplyPeerStreamLimits(State: PQuicConnectionState);
