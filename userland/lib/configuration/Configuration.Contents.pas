@@ -61,7 +61,9 @@ uses
   Configuration.NetworkState,
   Configuration.NetworkStatus,
   Configuration.ProgramInfo,
-  Configuration.ProgramFolders;
+  Configuration.ProgramFolders,
+  Configuration.ProgramMenuLists,
+  Configuration.ProgramMenus;
 
 implementation
 

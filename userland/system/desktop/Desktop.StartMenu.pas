@@ -50,20 +50,33 @@ unit Desktop.StartMenu;
 interface
 
 uses
+  Drawing.Rectangles,
   Controls.Base,
   Controls.Window,
   Controls.ImageList,
   Controls.Menus;
 
 type
+  { Whether program ProgramName is pinned to the taskbar; pinning or
+    unpinning it. }
+  TProgramPinnedQuery = function(const ProgramName: string): Boolean of object;
+  TProgramPinChange = procedure(const ProgramName: string; Pinned: Boolean) of object;
+
   TStartMenu = class
   private
     FMenu: TMenuItem;
     FImages: TImageList;
     FOnClosed: TControlEvent;
+    FOwner: TControlWindow;
+    FAnchor: TRectangle;
+    FPinMenu: TMenuItem;
+    FIsPinned: TProgramPinnedQuery;
+    FOnPinChanged: TProgramPinChange;
     procedure SetItemIcon(Item: TMenuItem; const IconName: string);
     procedure AddPrograms;
     procedure ProgramChosen(Item: TMenuItem);
+    procedure ProgramSecondaryClick(Item: TMenuItem);
+    procedure PinChosen(Item: TMenuItem);
     procedure ShutDownChosen(Item: TMenuItem);
     procedure LogOffChosen(Item: TMenuItem);
     procedure LockChosen(Item: TMenuItem);
@@ -72,11 +85,15 @@ type
   public
     constructor Create;
     destructor Destroy; override;
-    { Opens it for Owner (the taskbar) with its bottom left corner at
-      (Left, Bottom), screen logical units. }
-    procedure Open(Owner: TControlWindow; Left, Bottom: LongInt);
+    { Opens it for Owner (the taskbar) next to the taskbar from Anchor
+      (the Start button, screen logical units), lined up with it. }
+    procedure Open(Owner: TControlWindow; const Anchor: TRectangle);
     { When it closes, chosen from or not. }
     property OnClosed: TControlEvent read FOnClosed write FOnClosed;
+    { A right click on a program offers to pin it to the taskbar, or
+      unpin it. }
+    property IsPinned: TProgramPinnedQuery read FIsPinned write FIsPinned;
+    property OnPinChanged: TProgramPinChange read FOnPinChanged write FOnPinChanged;
   end;
 
 implementation
@@ -96,8 +113,11 @@ uses
   Controls.Icons,
   Controls.IconTheme,
   Configuration.ProgramInfo,
+  Windowing.Displays,
   Desktop.Programs,
   Desktop.Locking,
+  Desktop.TaskbarOptions,
+  Desktop.TaskbarPlace,
   Desktop.Report;
 
 const
@@ -161,6 +181,7 @@ end;
 destructor TStartMenu.Destroy;
 begin
   FMenu.Free;
+  FPinMenu.Free;
   FImages.Free;
   inherited Destroy;
 end;
@@ -192,6 +213,7 @@ begin
     end;
     Item := Submenu.Add(DesktopPrograms[Index].Caption, @ProgramChosen);
     Item.Tag := Index;
+    Item.OnSecondaryClick := @ProgramSecondaryClick;
     SetItemIcon(Item, DesktopPrograms[Index].IconName);
     if Item.ImageIndex < 0 then
       SetItemIcon(Item, DesktopPrograms[Index].ThemeIconName);
@@ -241,14 +263,73 @@ begin
   end;
 end;
 
-procedure TStartMenu.Open(Owner: TControlWindow; Left, Bottom: LongInt);
+procedure TStartMenu.Open(Owner: TControlWindow; const Anchor: TRectangle);
 var
   List: TMenuList;
+  Width: LongInt;
+  Height: LongInt;
+  Left: LongInt;
+  Top: LongInt;
 begin
+  FOwner := Owner;
+  FAnchor := Anchor;
   Owner.PrepareToReceive;
+  MeasurePopupMenu(FMenu, Width, Height);
+  PlaceNextToTaskbar(Anchor, Width, Height, Left, Top);
+  { Lined up with the Start button along a horizontal taskbar. }
+  if IsHorizontal(TaskbarEdge) then
+  begin
+    Left := Anchor.Left;
+    KeepOnDisplay(Left, Top, Width, Height);
+  end;
   { Its places are said as it opens (TellPlaces). }
-  List := ShowPopupMenuAbove(Owner, FMenu, Left, Bottom);
+  if TaskbarEdge = EdgeBottom then
+    List := ShowPopupMenuAbove(Owner, FMenu, Left, Top + Height)
+  else
+    List := ShowPopupMenu(Owner, FMenu, Left, Top);
   TPopupWindow(List.Host.OwnerWindow).OnDismiss := FOnClosed;
+end;
+
+{ A right click on a program: Open, and pinning it to the taskbar. }
+procedure TStartMenu.ProgramSecondaryClick(Item: TMenuItem);
+var
+  Pin: TMenuItem;
+  Command: string;
+  Width: LongInt;
+  Height: LongInt;
+  Left: LongInt;
+  Top: LongInt;
+  List: TMenuList;
+begin
+  if (FOwner = nil) or (Item.Tag < 0) or (Item.Tag >= DesktopProgramCount) then
+    Exit;
+  Command := DesktopPrograms[Item.Tag].Command;
+  FreeAndNil(FPinMenu);
+  FPinMenu := TMenuItem.Create('');
+  FPinMenu.Add('&Open', @ProgramChosen).Tag := Item.Tag;
+  if Assigned(FIsPinned) and FIsPinned(Command) then
+    Pin := FPinMenu.Add('Unpin from tas&kbar', @PinChosen)
+  else
+    Pin := FPinMenu.Add('Pin to tas&kbar', @PinChosen);
+  Pin.Tag := Item.Tag;
+  MeasurePopupMenu(FPinMenu, Width, Height);
+  PlaceNextToTaskbar(FAnchor, Width, Height, Left, Top);
+  List := ShowPopupMenu(FOwner, FPinMenu, Left, Top);
+  TWindow(List.Host.OwnerWindow).PrepareToReceive;
+  SayPlace('start-pin', TWindow(List.Host.OwnerWindow), Scaled(40),
+    Scaled(PopupMenuItemTop(FPinMenu, 1) + Theme.MenuItemHeight div 2));
+end;
+
+procedure TStartMenu.PinChosen(Item: TMenuItem);
+var
+  Command: string;
+  Pinned: Boolean;
+begin
+  Command := DesktopPrograms[Item.Tag].Command;
+  Pinned := Assigned(FIsPinned) and FIsPinned(Command);
+  Say('menu ' + Item.Caption);
+  if Assigned(FOnPinChanged) then
+    FOnPinChanged(Command, not Pinned);
 end;
 
 procedure TStartMenu.ProgramChosen(Item: TMenuItem);

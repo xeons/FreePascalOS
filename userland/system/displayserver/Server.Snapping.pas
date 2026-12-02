@@ -98,6 +98,20 @@ begin
   Result := ClientInsideFrame(Frame, WindowMetric(Window, Theme.BorderWidth), WindowMetric(Window, Theme.TitleHeight));
 end;
 
+function OtherSide(Kind: TSnapKind): TSnapKind;
+begin
+  if Kind = SnapLeft then
+    Result := SnapRight
+  else
+    Result := SnapLeft;
+end;
+
+function RectanglesEqual(const First, Second: TRectangle): Boolean;
+begin
+  Result := (First.Left = Second.Left) and (First.Top = Second.Top) and (First.Right = Second.Right) and
+    (First.Bottom = Second.Bottom);
+end;
+
 procedure SnapWindow(Window: TServerWindow; Kind: TSnapKind);
 var
   Frame: TRectangle;
@@ -118,11 +132,24 @@ begin
       ToggleMaximized(Window);
     Exit;
   end;
+  Frame := SnappedFrame(Kind, WorkArea(WindowScreen(Window)), FrameRectangle(Window));
+  if Window.Snapped and (Kind in [SnapLeft, SnapRight]) then
+  begin
+    { Snapped to this side already: nothing; to the other side: the
+      size it had comes back (Super+Left, then Super+Right). }
+    if RectanglesEqual(ClientRectangle(Window), ClientForFrame(Window, Frame)) then
+      Exit;
+    if RectanglesEqual(ClientRectangle(Window), ClientForFrame(Window, SnappedFrame(OtherSide(Kind),
+       WorkArea(WindowScreen(Window)), FrameRectangle(Window)))) then
+    begin
+      RestoreSnapped(Window);
+      Exit;
+    end;
+  end;
   if not Window.Maximized and not Window.Snapped then
     Window.RestoreBounds := ClientRectangle(Window);
   Window.Maximized := False;
   Window.Snapped := True;
-  Frame := SnappedFrame(Kind, WorkArea(WindowScreen(Window)), FrameRectangle(Window));
   RequestResize(Window, ClientForFrame(Window, Frame));
 end;
 

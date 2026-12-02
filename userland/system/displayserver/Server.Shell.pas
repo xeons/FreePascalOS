@@ -178,6 +178,8 @@ begin
     Result := Result or ShellWindowAttention;
   if IsOnEveryDesktop(Window) then
     Result := Result or ShellWindowAllDesktops;
+  if Window.Snapped then
+    Result := Result or ShellWindowSnapped;
   if Window.Maximized then
     Result := Result or ShellWindowMaximized;
   if (Window.Flags and WindowResizable) <> 0 then

@@ -755,6 +755,8 @@ const
   ShellWindowAllDesktops = $40;
   { It asks for the user's attention (RequestFlashWindow). }
   ShellWindowAttention = $80;
+  { Snapped to a half or the height of its work area (ManageSnapLeft...). }
+  ShellWindowSnapped = $100;
 
   { What a notification icon shows (drawn by the shell; a click on a
     volume picture opens the shell's volume control, on a network

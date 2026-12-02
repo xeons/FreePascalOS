@@ -77,6 +77,7 @@ uses
   Audio.Outputs,
   Controls.Text,
   Desktop.Programs,
+  Desktop.TaskbarPlace,
   Desktop.Report;
 
 const
@@ -86,15 +87,16 @@ const
 
 constructor TVolumePopup.CreateVolumePopup(AOwner: TControlWindow; Left, Bottom: LongInt);
 var
+  Anchor: LongInt;
   Top: LongInt;
   Frame: TPanel;
   Caption: TLabel;
   State: TAudioOutputState;
   HasOutput: Boolean;
 begin
-  Left := Left - PopupWidth div 2;
-  Top := Bottom - PopupHeight;
-  KeepOnDisplay(Left, Top, PopupWidth, PopupHeight);
+  { Next to the taskbar, wherever it is (kept on the display). }
+  Anchor := Left;
+  PlaceNextToTaskbarAt(Anchor, Bottom, PopupWidth, PopupHeight, Left, Top);
   inherited CreatePopup(AOwner, Left, Top, PopupWidth, PopupHeight);
   FOutput := DefaultAudioOutput;
   HasOutput := DescribeAudioOutput(FOutput, State);

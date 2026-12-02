@@ -85,6 +85,7 @@ uses
   Desktop.NetworkIndicator,
   Desktop.PopupHeading,
   Desktop.Programs,
+  Desktop.TaskbarPlace,
   Desktop.Report;
 
 const
@@ -160,6 +161,7 @@ end;
 
 constructor TNetworkPopup.CreateNetworkPopup(AOwner: TControlWindow; Left, Bottom: LongInt);
 var
+  Anchor: LongInt;
   Top: LongInt;
   Height: LongInt;
   RowsHeight: LongInt;
@@ -177,9 +179,9 @@ begin
   if RowsHeight = 0 then
     RowsHeight := NetworkRowHeight;
   Height := Margin + CaptionHeight + RowsHeight + ButtonHeight + Margin;
-  Left := Left - PopupWidth div 2;
-  Top := Bottom - Height;
-  KeepOnDisplay(Left, Top, PopupWidth, Height);
+  { Next to the taskbar, wherever it is (kept on the display). }
+  Anchor := Left;
+  PlaceNextToTaskbarAt(Anchor, Bottom, PopupWidth, Height, Left, Top);
   inherited CreatePopup(AOwner, Left, Top, PopupWidth, Height);
   { A raised edge, as a menu has, sets it off from what is behind. }
   Frame := TPanel.Create(Root);
