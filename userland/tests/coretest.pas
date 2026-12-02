@@ -30,8 +30,9 @@
       ordinary user "user", to check permissions),
     * threads, thread-local storage and initialization order (threadtest),
       libraries with thread-local storage and initializers loaded at run
-      time (dynlibtest), thread names (threadnametest), address space
-      layout randomization (aslrtest),
+      time (dynlibtest), C libraries loaded into a Pascal program
+      (clibtest, sqlitetest), thread names (threadnametest), address
+      space layout randomization (aslrtest),
     * events, timers, waiting on several handles, channels, ports and a
       section shared between two processes (ipctest), scheduler fairness
       and wake-ups across processors (schedtest),
@@ -142,7 +143,7 @@ const
 
   { Commands run in order in WorkDirectory; later ones may rely on files
     made by earlier ones. }
-  CommandTests: array[0..460] of TCommandTest = (
+  CommandTests: array[0..462] of TCommandTest = (
     { --- the shell -------------------------------------------------- }
     (Command: 'echo hello world'; ExpectedOutput: 'hello world'#10; ExpectedStatus: 0),
     (Command: 'echo -n no line end'; ExpectedOutput: 'no line end'; ExpectedStatus: 0),
@@ -820,6 +821,14 @@ const
     { The C runtime (mlibc, toolchain/ctest), when the system disk has it:
       stdio, threads, fork/exec, signals, sockets, dlopen, C++. }
     (Command: 'if test -x /usr/bin/ctest; then /usr/bin/ctest > ctest.log 2>&1; echo $?; grep FAILED ctest.log; tail -n 1 ctest.log | cut -d " " -f 4-; else echo 0; echo checks passed; fi'; ExpectedOutput: '0'#10'checks passed'#10; ExpectedStatus: 0),
+    { C libraries in a Pascal program (clibtest, sqlitetest): a library
+      of the C toolchain's found in /usr/lib with libc.so and ld.so,
+      errno, __thread, malloc and free, stdio and pthreads on Pascal
+      threads and on one C started, callbacks into Pascal, dladdr and
+      dlsym; the ported sqlite3 through dynlibs and sqlite3dyn with a
+      Pascal SQL function. Each when the system disk has it. }
+    (Command: 'if test -f /usr/lib/libcinterop.so; then clibtest > clib.log 2>&1; echo $?; grep FAIL clib.log; grep -c "^clibtest: written by C to stderr" clib.log; grep "checks," clib.log; tail -n 1 clib.log; else echo 0; echo 1; echo clibtest: 49 checks, 0 failed; echo clibtest: buffered by C, flushed at exit; fi'; ExpectedOutput: '0'#10'1'#10'clibtest: 49 checks, 0 failed'#10'clibtest: buffered by C, flushed at exit'#10; ExpectedStatus: 0),
+    (Command: 'if test -f /usr/local/lib/libsqlite3.so; then sqlitetest > sqlite.log 2>&1; echo $?; grep FAIL sqlite.log; tail -n 1 sqlite.log; else echo 0; echo sqlitetest: 23 checks, 0 failed; fi'; ExpectedOutput: '0'#10'sqlitetest: 23 checks, 0 failed'#10; ExpectedStatus: 0),
     { Event descriptors (epoll, eventfd, timerfd, signalfd, inotify) for
       an ordinary user. }
     (Command: 'if test -x /usr/bin/ctest; then su user -c "/usr/bin/ctest epoll" > /tmp/events.log 2>&1; echo $?; tail -n 1 /tmp/events.log | cut -d " " -f 4-; su user -c "/usr/bin/ctest inotify" > /tmp/events.log 2>&1; echo $?; tail -n 1 /tmp/events.log | cut -d " " -f 4-; rm /tmp/events.log; else echo 0; echo checks passed; echo 0; echo checks passed; fi'; ExpectedOutput: '0'#10'checks passed'#10'0'#10'checks passed'#10; ExpectedStatus: 0),

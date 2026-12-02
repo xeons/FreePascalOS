@@ -1,0 +1,23 @@
+libc.so's destructor flushes the streams.
+
+A program that is not mlibc's - a Pascal program that loaded a C
+library - ends through its own runtime, which runs libc.so's
+destructors but never calls exit(), so what stdout (or any FILE) still
+buffered was lost. __mlibc_do_destructors now flushes every stream
+after __cxa_finalize; in a C program exit() flushes them again once
+every destructor ran, as before.
+
+--- a/options/lsb/generic/dso_exit.cpp	2026-12-01 20:04:41.577073780 -0600
++++ b/options/lsb/generic/dso_exit.cpp	2026-12-01 20:06:23.517164226 -0600
+@@ -66,6 +66,11 @@
+ [[gnu::destructor]] void __mlibc_do_destructors() {
+ 	// In normal programs this call to __cxa_finalize is provided by libgcc.
+ 	__cxa_finalize(&__dso_handle);
++	// A program that is not mlibc's (one whose runtime loaded libc.so)
++	// never calls exit() here: its runtime calls this destructor when it
++	// ends, the last chance to write what the streams still hold. In a C
++	// program exit() flushes them again after every destructor ran.
++	mlibc::flush_all_files();
+ }
+ 
+ void __mlibc_do_finalize() {

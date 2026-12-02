@@ -53,44 +53,51 @@ end;
 
 { --- Thread control block (ThreadBlock* in Abi.SystemCalls) ------------- }
 
-{ The thread pointer: TPIDR_EL0, which points at the control block. }
+{ The thread pointer: TPIDR_EL0, which points at the end of the control
+  block (its last 16 bytes); the runtime's words lie below it. }
 function ThreadPointer: Pointer; assembler; nostackframe;
 asm
   mrs x0, tpidr_el0
 end;
 
-{ The runtime word is at offset 0, the thread id at offset 8. }
+{ The runtime word: 120 bytes below the thread pointer
+  (ThreadBlockRuntimeOffset). }
 function ReadRuntimeWord: Pointer; assembler; nostackframe;
 asm
   mrs x1, tpidr_el0
+  sub x1, x1, #120
   ldr x0, [x1]
 end;
 
 procedure WriteRuntimeWord(Value: Pointer); assembler; nostackframe;
 asm
   mrs x1, tpidr_el0
+  sub x1, x1, #120
   str x0, [x1]
 end;
 
+{ The thread id the kernel stored, 32 bits, 104 bytes below the thread
+  pointer (ThreadBlockIdOffset); loading W0 clears the upper half. }
 function KernelThreadId: QWord; assembler; nostackframe;
 asm
   mrs x1, tpidr_el0
-  ldr x0, [x1, #8]
+  sub x1, x1, #104
+  ldr w0, [x1]
 end;
 
-{ The thread's dynamic TLS vector (sysdyntls.inc), in the word below the
-  control block (ThreadBlockDynamicVectorOffset). }
+{ The thread's dynamic TLS vector (sysdyntls.inc), 112 bytes below the
+  thread pointer (ThreadBlockDynamicVectorOffset). }
 function ReadDynamicVector: Pointer; assembler; nostackframe;
 asm
   mrs x1, tpidr_el0
-  sub x1, x1, #8
+  sub x1, x1, #112
   ldr x0, [x1]
 end;
 
 procedure WriteDynamicVector(Value: Pointer); assembler; nostackframe;
 asm
   mrs x1, tpidr_el0
-  sub x1, x1, #8
+  sub x1, x1, #112
   str x0, [x1]
 end;
 
@@ -121,7 +128,7 @@ asm
   stp x1, x2, [sp, #-32]!
   str x3, [sp, #16]
   mrs x1, tpidr_el0
-  sub x1, x1, #8
+  sub x1, x1, #112
   ldr x2, [x1]
   cbz x2, .LMakeBlock
   lsr x3, x0, #32

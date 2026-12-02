@@ -30,6 +30,12 @@
   and keeps them with the library's module until the runtime takes
   them, which it does before LoadLibrary returns. Everything happens
   under the process's lock, as loading does.
+
+  CallGetModuleDetails describes a loaded module the way a dynamic
+  linker's interface does (its program headers, its TLS module id):
+  in a Pascal program that has loaded C libraries, mlibc's dynamic
+  linker answers dl_iterate_phdr, dladdr and _dl_find_object with it
+  (toolchain/mlibc, the hosted dynamic linker).
 }
 unit Processes.ModuleCalls;
 
@@ -47,17 +53,20 @@ function NoteLibraryInitializers(Process: PProcess; ModuleHandle: Integer): Long
 
 function PerformGetModuleTls(ModuleHandle: Int64; InformationAddress: QWord): Int64;
 function PerformTakeModuleInitializers(ModuleHandle: Int64; ListsAddress: QWord): Int64;
+function PerformGetModuleDetails(ModuleHandle: Int64; DetailsAddress: QWord): Int64;
 
 implementation
 
 uses
   Runtime.Memory,
+  Runtime.Text,
   Abi.SystemCalls,
   Memory.KernelHeap,
   Kernel.Mutex,
   Processes.Thread,
   Processes.ImageLoader,
   Processes.ImageInitializers,
+  Processes.Arch.ImageFormat,
   Processes.UserAccess;
 
 function Failure(Error: LongInt): Int64;
@@ -214,6 +223,51 @@ begin
   if (Error = ErrorNone) or (Error = ErrorMessageTooLong) then
     if CopyToUser(ListsAddress, @Request, SizeOf(Request)) <> ErrorNone then
       Error := ErrorBadAddress;
+  if Error <> ErrorNone then
+    Exit(Failure(Error));
+  Result := 0;
+end;
+
+
+{ The module id TLS relocations against Module get (0 without TLS). }
+function TlsModuleIdOf(Module: PLoadedModule): QWord;
+begin
+  if not Module^.HasThreadLocalStorage then
+    Exit(0);
+  if Module^.HasDynamicTls then
+    Result := TlsDynamicModuleTag or QWord(Module^.Handle)
+  else
+    Result := QWord(TlsBlockDisplacement(Module^.TlsOffset));
+end;
+
+function PerformGetModuleDetails(ModuleHandle: Int64; DetailsAddress: QWord): Int64;
+var
+  Process: PProcess;
+  Module: PLoadedModule;
+  Details: TAbiModuleDetails;
+  Error: LongInt;
+begin
+  Process := CurrentProcess;
+  FillMemory(@Details, SizeOf(Details), 0);
+  Error := ErrorNone;
+  AcquireMutex(Process^.Lock);
+  Module := ModuleOf(Process, ModuleHandle);
+  if Module = nil then
+    Error := ErrorBadHandle
+  else
+  begin
+    Details.Base := Module^.Base;
+    Details.Limit := Module^.Limit;
+    Details.ImageStart := Module^.ImageStart;
+    Details.ImageEnd := Module^.ImageEnd;
+    Details.ProgramHeaderAddress := Module^.ProgramHeaderAddress;
+    Details.ProgramHeaderCount := Module^.ProgramHeaderCount;
+    Details.TlsModuleId := TlsModuleIdOf(Module);
+    CopyText(@Details.Name[0], @Module^.Name[0], AbiModuleNameCapacity);
+  end;
+  ReleaseMutex(Process^.Lock);
+  if Error = ErrorNone then
+    Error := CopyToUser(DetailsAddress, @Details, SizeOf(Details));
   if Error <> ErrorNone then
     Exit(Failure(Error));
   Result := 0;

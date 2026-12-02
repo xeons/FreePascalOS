@@ -33,13 +33,14 @@ against mlibc's libc.so and loaded by mlibc's ld.so, for C programs
 (-lsqlite3 now links it; the static library stays for -static and for
 those that want it). Like the shell it is built single threaded
 (--disable-threadsafe: SQLITE_THREADSAFE=0), so a program must use it
-from one thread at a time. Free Pascal programs built with the system's own
-runtime library cannot load it: their LoadLibrary is the kernel's
-loader, which looks in /lib and /usr/local/lib and does not run mlibc
-(libc.so is in /usr/lib, and mlibc expects its ld.so to have set the
-process up). FPC's sqlite3dyn asks for 'libsqlite3.so' (SharedSuffix of
-rtl/fpc/sysdlh.inc), which is the name installed here, so the name
-resolves; loading it needs a C library a Pascal process can host.
+from one thread at a time. Free Pascal programs load it too: FPC's
+sqlite3dyn asks for 'libsqlite3.so' (SharedSuffix of rtl/fpc/sysdlh.inc),
+the name installed here, and the kernel's loader brings libc.so and
+mlibc's ld.so from /usr/lib with it, ld.so serving libc.so in the Pascal
+process (docs/Architecture.md, "C libraries in Pascal programs");
+callbacks such as Pascal SQL functions work. Mask the floating point
+exceptions (SetExceptionMask) while sqlite runs, as on other systems.
+sqlitetest checks it on the system.
 """
 
 [[sources]]

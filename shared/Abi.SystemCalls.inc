@@ -741,7 +741,16 @@ const
   CallGetProcessGroupOf = 195;
   { (): the parent's id. }
   CallGetParentProcessId = 196;
-  { 197-199 are kept for this block. }
+  { (): the data of a thread to come: a region like the one every thread
+    of the process gets, its static thread-local storage blocks fresh
+    copies of the modules' images and its thread control block (the
+    C library's, ThreadBlock*) zero but for the self pointer. Returns
+    the thread pointer to give the thread. The region is the caller's
+    until the process ends: the C library of a Pascal program makes the
+    control blocks of the threads it starts this way (a thread made
+    with CallCreateThreadOnStack then loads it). }
+  CallCreateThreadStorage = 197;
+  { 198-199 are kept for this block. }
 
   { --- Named objects and the object namespace (200-207) -----------------
     Objects have names in a tree of directories, written with
@@ -1183,7 +1192,18 @@ const
   { (Job, InformationAddress): a TAbiJobInformation. }
   CallGetJobInformation = 274;
 
-  CallCount = 276;
+  { --- Loaded modules (276) ---------------------------------------------- }
+
+  { (ModuleHandle, AddressOfTAbiModuleDetails): where a module of the
+    calling process (by handle: its index in load order, the program
+    0) lies and what a dynamic linker's interface tells of it - its
+    program headers, its thread-local storage module id - as the C
+    library's dl_iterate_phdr, dladdr and _dl_find_object need them in
+    a Pascal program, whose dynamic linker is the kernel.
+    ErrorBadHandle past the last module. }
+  CallGetModuleDetails = 276;
+
+  CallCount = 277;
 
   { CallSyncMemory flags (the Linux MS_* values). }
   SyncMemoryAsync = 1;
@@ -1493,31 +1513,47 @@ const
   MaximumThreadStackSize = 64 * 1024 * 1024;
 
 {$ifdef CPUAARCH64}
-  { The thread control block the thread pointer (TPIDR_EL0) of every
-    user thread points at (AArch64 TLS variant I: the control block is
-    the ABI's 16 bytes, and static thread-local storage follows it). The
-    kernel fills in the thread id; the runtime word belongs to the user
-    runtime (libsystem keeps the thread's threadvar block there). }
-  ThreadBlockRuntimeOffset = 0;
-  ThreadBlockIdOffset = 8;
+  { The thread control block of every user thread. Its layout is the C
+    library's (mlibc's Tcb; toolchain/mlibc/sysdeps/freepascalos checks
+    that the two agree), so that C libraries loaded into a Pascal
+    program run on the program's threads. AArch64 TLS variant I: the
+    thread pointer (TPIDR_EL0) points at the ABI's 16 bytes, static
+    thread-local storage follows them, and the C library's block ends
+    with them: the rest of it lies below the thread pointer, in
+    ThreadBlockBelowSize bytes that are zero when a thread starts. There
+    the two words mlibc's dynamic linker keeps for its thread-local
+    storage vector are the user runtime's (in a Pascal program the
+    dynamic linker is the kernel with libsystem): the runtime word
+    (libsystem keeps the thread's threadvar block there) and the dynamic
+    thread-local storage vector (Sys.DynamicTls in rtl/fpc); then comes
+    the thread id (32 bits), which the kernel fills in and the C
+    library's locks use. }
   ThreadBlockSize = 16;
-  { A word below the control block, zero when a thread starts, for the
-    user runtime: libsystem keeps the thread's dynamic thread-local
-    storage vector there (Sys.DynamicTls in rtl/fpc). }
-  ThreadBlockDynamicVectorOffset = -8;
+  ThreadBlockBelowSize = 240;
+  ThreadBlockRuntimeOffset = -120;
+  ThreadBlockDynamicVectorOffset = -112;
+  ThreadBlockIdOffset = -104;
 {$else}
   { The thread control block the thread pointer (%fs base) of every user
     thread points at (x86-64 TLS variant II: static thread-local storage
-    lies just below it). The kernel fills in the self pointer and the
-    thread id; the runtime word belongs to the user runtime (libsystem
-    keeps the thread's threadvar block there). }
+    lies just below it). Its layout is the C library's (mlibc's Tcb;
+    toolchain/mlibc/sysdeps/freepascalos checks that the two agree), so
+    that C libraries loaded into a Pascal program run on the program's
+    threads: the self pointer (%fs:0), which the kernel fills in; the
+    two words mlibc's dynamic linker keeps for its thread-local storage
+    vector, which are the user runtime's (in a Pascal program the
+    dynamic linker is the kernel with libsystem): the runtime word
+    (libsystem keeps the thread's threadvar block there) and the dynamic
+    thread-local storage vector (Sys.DynamicTls in rtl/fpc); the thread
+    id (32 bits), which the kernel fills in and the C library's locks
+    use; the stack protector's guard at %fs:0x28, where the compilers
+    look for it. The rest is zero when a thread starts and belongs to
+    the C library. }
   ThreadBlockSelfOffset = 0;
   ThreadBlockRuntimeOffset = 8;
-  ThreadBlockIdOffset = 16;
-  { A word for the user runtime, zero when a thread starts: libsystem
-    keeps the thread's dynamic thread-local storage vector there. }
-  ThreadBlockDynamicVectorOffset = 24;
-  ThreadBlockSize = 64;
+  ThreadBlockDynamicVectorOffset = 16;
+  ThreadBlockIdOffset = 24;
+  ThreadBlockSize = 256;
 {$endif}
 
   { Auxiliary vector entries the kernel adds to the initial stack for
@@ -2857,6 +2893,26 @@ type
     Alignment: QWord;
   end;
   PAbiModuleTls = ^TAbiModuleTls;
+
+  { What CallGetModuleDetails gives. Base and Limit as in
+    TAbiModuleInformation; ImageStart and ImageEnd: the pages its
+    loadable segments cover; its program headers as mapped in the
+    process (ProgramHeaderCount entries at ProgramHeaderAddress); the
+    module id its TLS relocations (R_*_DTPMOD64) get (0 for a module
+    without thread-local storage: a static block's id is its distance
+    from the thread pointer, a dynamic one's carries
+    TlsDynamicModuleTag). }
+  TAbiModuleDetails = record
+    Base: QWord;
+    Limit: QWord;
+    ImageStart: QWord;
+    ImageEnd: QWord;
+    ProgramHeaderAddress: QWord;
+    ProgramHeaderCount: QWord;
+    TlsModuleId: QWord;
+    Name: array[0..AbiModuleNameCapacity - 1] of Char;
+  end;
+  PAbiModuleDetails = ^TAbiModuleDetails;
 
   { CallTakeModuleInitializers: arrays of code addresses the caller
     provides (address and capacity) and the kernel fills (count). }

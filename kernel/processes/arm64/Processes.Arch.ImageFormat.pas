@@ -29,12 +29,14 @@
   model. A module's TlsOffset is the distance from the thread pointer up
   to its block.
 
-      region start           thread pointer
-      | (alignment) runtime word | control block | program TLS block | ... |
+      region start                    thread pointer
+      | (alignment) control block, part below | 16 bytes | program TLS block | ... |
 
-  The word just below the thread pointer belongs to the user runtime
-  (ThreadBlockDynamicVectorOffset: its dynamic TLS vector); the thread
-  pointer lies the largest TLS alignment (at least 16 bytes) into the
+  The thread control block is the C library's (Abi.SystemCalls,
+  ThreadBlock*): it ends with the ABI's 16 bytes at the thread pointer
+  and the rest of it lies in the ThreadBlockBelowSize bytes below, which
+  hold the user runtime's words too. The thread pointer lies that much
+  rounded up to the largest TLS alignment (at least 16 bytes) into the
   region, which starts on a page, so it stays aligned for every block.
 
   TLS descriptors (R_AARCH64_TLSDESC, what C compilers use for the
@@ -132,13 +134,13 @@ end;
 procedure LayOutThreadRegion(StaticTlsSize, Alignment: QWord; out RegionSize, ThreadPointerOffset: QWord);
 begin
   { The region starts on a page and alignments are at most a page, so a
-    thread pointer Alignment bytes in is aligned for every block, with
-    room below it for the runtime's word. }
+    thread pointer a multiple of Alignment bytes in is aligned for every
+    block; below it lies the rest of the control block. }
   if StaticTlsSize < ThreadBlockSize then
     StaticTlsSize := ThreadBlockSize;
   if Alignment < 16 then
     Alignment := 16;
-  ThreadPointerOffset := Alignment;
+  ThreadPointerOffset := (ThreadBlockBelowSize + Alignment - 1) and not (Alignment - 1);
   RegionSize := (ThreadPointerOffset + StaticTlsSize + 15) and not QWord(15);
 end;
 

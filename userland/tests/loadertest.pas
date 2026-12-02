@@ -368,14 +368,15 @@ begin
   Result := RecurseWithoutEnd(Depth + 1) + Padding[(Depth + 1) and 255];
 end;
 
-{ The thread id the thread block holds (ThreadBlockIdOffset). }
+{ The thread id the thread block holds (ThreadBlockIdOffset, 32 bits). }
 function ThreadBlockId: QWord; assembler; nostackframe;
 asm
 {$ifdef CPUX86_64}
-  movq %fs:16, %rax
+  movl %fs:24, %eax
 {$else}
   mrs x0, tpidr_el0
-  ldr x0, [x0, #8]
+  sub x0, x0, #104
+  ldr w0, [x0]
 {$endif}
 end;
 

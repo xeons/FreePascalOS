@@ -60,6 +60,10 @@ const
   DynamicInitFunction = 12;
   DynamicFiniFunction = 13;
   DynamicSharedObjectName = 14;
+  { Folders to look for the module's needed libraries in (DT_RPATH, and
+    DT_RUNPATH, which replaces it), colon-separated. }
+  DynamicRPath = 15;
+  DynamicRunPath = 29;
   DynamicPltRelocationType = 20;
   DynamicJumpRelocations = 23;
   DynamicInitArray = 25;

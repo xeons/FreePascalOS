@@ -1,0 +1,99 @@
+ld.so can serve libc.so in a program whose loader is not ld.so.
+
+On FreePascalOS a Pascal program's libraries are loaded by the kernel,
+and a C library it loads (sqlite3, zlib, ...) brings libc.so, which
+brings ld.so: the kernel maps ld.so as an ordinary library, ld.so's
+interpreterMain never runs, and libc.so's calls into it (__dlapi_open,
+__dlapi_resolve, __dlapi_iterate_phdr, __rtld_allocateTcb, ...) must be
+answered over the kernel's loader instead of ld.so's own object lists,
+which are empty. Each entry point libc.so calls asks
+fpos::hosted::active() first and, in such a program, hands the call to
+sysdeps/freepascalos/generic/hosted-rtld.cpp; C programs, where ld.so
+is the interpreter, are untouched. __dlapi_entrystack, __dlapi_error
+and __dlapi_get_config need no change: hosted-rtld.cpp sets the globals
+they read.
+
+--- a/options/rtld/generic/main.cpp	2026-12-01 20:04:41.574106143 -0600
++++ b/options/rtld/generic/main.cpp	2026-12-01 20:05:42.857131842 -0600
+@@ -20,6 +20,17 @@
+ #include "elf.hpp"
+ #include "linker.hpp"
+ 
++// On FreePascalOS, ld.so may also be loaded by the kernel into a Pascal
++// program that loads C libraries, instead of running as the interpreter
++// of a C program: it then answers libc.so over the kernel's loader
++// (sysdeps/freepascalos/generic/hosted-rtld.cpp).
++#ifdef __freepascalos__
++#include <mlibc/hosted-rtld.hpp>
++#define HOSTED_RTLD_DELEGATE(call) do { if (fpos::hosted::active()) return fpos::hosted::call; } while (0)
++#else
++#define HOSTED_RTLD_DELEGATE(call) do { } while (0)
++#endif
++
+ #if __MLIBC_POSIX_OPTION
+ #include <dlfcn.h>
+ #endif
+@@ -229,6 +240,7 @@
+ }
+ 
+ extern "C" [[ gnu::visibility("default") ]] void *__rtld_allocateTcb() {
++	HOSTED_RTLD_DELEGATE(allocate_tcb());
+ 	auto tcb = allocateTcb();
+ 	initTlsObjects(tcb, globalScope->_objects, false);
+ 	return tcb;
+@@ -701,6 +713,7 @@
+ 
+ extern "C" [[ gnu::visibility("default") ]]
+ void *__dlapi_get_tls(struct __abi_tls_entry *entry) {
++	HOSTED_RTLD_DELEGATE(get_tls(entry));
+ 	return reinterpret_cast<char *>(accessDtv(entry->object)) + entry->offset;
+ }
+ 
+@@ -710,6 +723,7 @@
+ }
+ 
+ extern "C" [[ gnu::visibility("default") ]] void __dlapi_exit() {
++	HOSTED_RTLD_DELEGATE(exit());
+ 	initialRepository->destructObjects();
+ }
+ 
+@@ -717,6 +731,7 @@
+ 
+ extern "C" [[ gnu::visibility("default") ]]
+ void *__dlapi_open(const char *file, int flags, void *returnAddress) {
++	HOSTED_RTLD_DELEGATE(open(file, flags, returnAddress));
+ 	if (rtldConfig.debug)
+ 		mlibc::infoLogger() << "rtld: __dlapi_open(" << (file ? file : "nullptr") << ")" << frg::endlog;
+ 
+@@ -806,6 +821,7 @@
+ 
+ extern "C" [[ gnu::visibility("default") ]]
+ void *__dlapi_resolve(void *handle, const char *string, void *returnAddress, const char *version) {
++	HOSTED_RTLD_DELEGATE(resolve(handle, string, returnAddress));
+ 	if (rtldConfig.debug) {
+ 		const char *name;
+ 		bool quote = false;
+@@ -972,6 +988,7 @@
+ 
+ extern "C" [[ gnu::visibility("default") ]]
+ int __dlapi_reverse(const void *ptr, __dlapi_symbol *info) {
++	HOSTED_RTLD_DELEGATE(reverse(ptr, info));
+ 	if (rtldConfig.debug)
+ 		mlibc::infoLogger() << "rtld: __dlapi_reverse(" << ptr << ")" << frg::endlog;
+ 
+@@ -1081,6 +1098,7 @@
+ 
+ extern "C" [[ gnu::visibility("default") ]]
+ int __dlapi_iterate_phdr(int (*callback)(struct dl_phdr_info *, size_t, void*), void *data) {
++	HOSTED_RTLD_DELEGATE(iterate_phdr(callback, data));
+ 	int last_return = 0;
+ 	for (auto object : initialRepository->loadedObjects) {
+ 		struct dl_phdr_info info;
+@@ -1123,6 +1141,7 @@
+ #if __MLIBC_GLIBC_OPTION
+ 
+ extern "C" [[gnu::visibility("default")]] int __dlapi_find_object(void *address, dl_find_object *result) {
++	HOSTED_RTLD_DELEGATE(find_object(address, result));
+ 	for (const SharedObject *object : initialRepository->loadedObjects) {
+ 		bool found_address = false;
+ 		uintptr_t map_start = UINTPTR_MAX;

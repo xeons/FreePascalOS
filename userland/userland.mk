@@ -662,6 +662,11 @@ $(STATICTLS_LIBRARY): $(SYSTEM_LIBRARY) $(STATICTLS_SOURCE)
 
 $(USER_PROGRAM_OUTPUT)/latelibtest: $(STATICTLS_LIBRARY) $(DYNPASCAL_LIBRARY)
 
+# sqlitetest uses Free Pascal's own sqlite3dyn unit (from the compiler's
+# package sources) besides dynlibs: the ported sqlite3, a C library,
+# loaded into a Pascal program.
+$(USER_PROGRAM_OUTPUT)/sqlitetest: EXTRA_PROGRAM_UNITS := -Fu$(FPC_PACKAGE_SOURCE)/sqlite/src
+
 # Programs that need more libraries than the usual three.
 $(USER_PROGRAM_OUTPUT)/threadtest: EXTRA_PROGRAM_LIBRARIES := -ltlstest
 $(USER_PROGRAM_OUTPUT)/threadtest: $(TLSTEST_LIBRARY)
