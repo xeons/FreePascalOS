@@ -43,6 +43,7 @@ uses
   Drivers.IntelVbt,
   Drivers.IntelGtTopology,
   Drivers.IntelEngineTypes,
+  Drivers.IntelVmBindings,
   Drivers.IntelDisplayRegisters;
 
 const
@@ -53,6 +54,7 @@ const
   IntelScanoutAlignment = 256 * 1024;
   IntelCursorAlignment = 4096;
   IntelCursorSize = 64;
+  MaximumIntelEngineMap = 8;
 
 type
   TIntelGgtt = record
@@ -211,8 +213,14 @@ type
     Bannable: Boolean;
     NoErrorCapture: Boolean;
     Persistence: Boolean;
-    { Engines map set (I915_CONTEXT_PARAM_ENGINES): how many. }
+    { The engines map (I915_CONTEXT_PARAM_ENGINES; EngineCount 0: the
+      legacy ring selectors), as engine indices (-1: an invalid slot). }
     EngineCount: LongWord;
+    EngineMap: array[0..MaximumIntelEngineMap - 1] of LongInt;
+    { Its address space, referenced (made at its first job when it has
+      none of its own choosing), and its state on each engine. }
+    Vm: PIntelVm;
+    Hardware: array[0..MaximumIntelEngines - 1] of PIntelHardwareContext;
   end;
 
 const
@@ -225,7 +233,7 @@ type
   PIntelFile = ^TIntelFile;
   TIntelFile = record
     Contexts: array[0..MaximumIntelContexts - 1] of TIntelContext;
-    VmsInUse: array[1..MaximumIntelVms] of Boolean;
+    Vms: array[1..MaximumIntelVms] of PIntelVm;
   end;
 
 { The driver's device of a framework device. }

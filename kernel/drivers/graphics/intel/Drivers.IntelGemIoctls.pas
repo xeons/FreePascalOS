@@ -78,7 +78,10 @@ implementation
 uses
   Abi.SystemCalls,
   Abi.Graphics,
+  Kernel.Mutex,
+  Kernel.Clock,
   Io.Requester,
+  Graphics.Fences,
   Graphics.BufferObjects,
   Drivers.IntelGpuState,
   Drivers.IntelBuffers;
@@ -86,6 +89,23 @@ uses
 const
   MaximumExtensions = 16;
   GttPageBytes = 4096;
+
+{ Waits for the last job that wrote Buffer (its fence referenced under
+  the buffer lock, waited for without it). }
+function WaitForWriter(Buffer: PGraphicsBufferObject; Deadline: QWord): LongInt;
+var
+  Fence: PGraphicsFence;
+begin
+  AcquireMutex(Buffer^.Device^.BufferLock);
+  Fence := Buffer^.WriteFence;
+  if Fence <> nil then
+    ReferenceFence(Fence);
+  ReleaseMutex(Buffer^.Device^.BufferLock);
+  if Fence = nil then
+    Exit(ErrorNone);
+  Result := WaitForFence(Fence, Deadline, True);
+  DereferenceFence(Fence);
+end;
 
 { A new buffer of Size bytes (rounded to pages) with a handle of File's. }
 function CreateHandle(Device: PGraphicsDevice; File_: PGraphicsFile; var Size: QWord; out Handle: LongWord): LongInt;
@@ -219,8 +239,8 @@ begin
   Buffer := LookupBufferHandle(File_, Request^.Handle);
   if Buffer = nil then
     Exit(ErrorNotFound);
+  Result := WaitForWriter(Buffer, FenceDeadlineNever);
   DereferenceBufferObject(Buffer);
-  Result := ErrorNone;
 end;
 
 function HandleGemSetCaching(Device: PGraphicsDevice; File_: PGraphicsFile; Data: Pointer): LongInt;
@@ -336,7 +356,11 @@ begin
   Buffer := LookupBufferHandle(File_, Request^.Handle);
   if Buffer = nil then
     Exit(ErrorNotFound);
+  { Linux's busy word: the writing engine's class in the low half; the
+    engines reading are not tracked. }
   Request^.Busy := 0;
+  if not FenceIsSignaled(Buffer^.WriteFence) then
+    Request^.Busy := $00010001;
   DereferenceBufferObject(Buffer);
   Result := ErrorNone;
 end;
@@ -352,8 +376,16 @@ begin
   Buffer := LookupBufferHandle(File_, Request^.BoHandle);
   if Buffer = nil then
     Exit(ErrorNotFound);
+  { timeout_ns is relative; negative waits for ever. }
+  if Request^.TimeoutNs < 0 then
+    Result := WaitForWriter(Buffer, FenceDeadlineNever)
+  else
+  begin
+    Result := WaitForWriter(Buffer, ClockNanoseconds + QWord(Request^.TimeoutNs));
+    if Result = ErrorTimedOut then
+      Request^.TimeoutNs := 0;
+  end;
   DereferenceBufferObject(Buffer);
-  Result := ErrorNone;
 end;
 
 end.

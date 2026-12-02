@@ -36,7 +36,8 @@ uses
   Graphics.Scheduler,
   Drivers.IntelGpuState,
   Drivers.IntelEngineTypes,
-  Drivers.IntelRingCommands;
+  Drivers.IntelRingCommands,
+  Drivers.IntelVmBindings;
 
 const
   MaximumJobBuffers = 512;
@@ -44,7 +45,9 @@ const
 type
   PIntelJob = ^TIntelJob;
   TIntelJob = record
+    { Referenced for the job, as its address space is. }
     Context: PIntelHardwareContext;
+    Vm: PIntelVm;
     Commands: array[0..MaximumJobDwords - 1] of LongWord;
     CommandCount: LongWord;
     { BufferCount referenced buffers (kernel memory, freed with the job). }
@@ -63,7 +66,8 @@ uses
   Graphics.Fences,
   Graphics.BufferObjects,
   Drivers.IntelEngines,
-  Drivers.IntelEngineReset;
+  Drivers.IntelEngineReset,
+  Drivers.IntelHardwareContexts;
 
 const
   JobTimeoutMilliseconds = 10000;
@@ -105,6 +109,8 @@ begin
     DereferenceBufferObject(Data^.Buffers[Index - 1]);
   if Data^.Buffers <> nil then
     FreeKernelMemory(Data^.Buffers);
+  DereferenceHardwareContext(PIntelGpu(PIntelEngine(Scheduler^.Context)^.Gpu), Data^.Context);
+  DereferenceIntelVm(Data^.Vm);
   FreeKernelMemory(Data);
   Job^.DriverData := nil;
 end;

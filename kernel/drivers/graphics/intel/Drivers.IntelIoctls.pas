@@ -20,7 +20,7 @@
   The i915 node's own ioctls (docs/Graphics.md, "The i915 interface
   served"): the table the framework dispatches DrmCommandBase + n through
   (Graphics.Ioctls), all of them allowed on the render node. Execbuffer
-  answers ENODEV until the engines run (logged once).
+  answers ENODEV until an engine passed its self test.
 }
 unit Drivers.IntelIoctls;
 
@@ -40,28 +40,11 @@ procedure PrepareIntelIoctls;
 implementation
 
 uses
-  Abi.SystemCalls,
   Abi.Graphics,
-  Debug.Output,
+  Drivers.IntelExecbuffer,
   Drivers.IntelGemIoctls,
   Drivers.IntelContextIoctls,
   Drivers.IntelQueryIoctls;
-
-var
-  ExecbufferRefusalLogged: Boolean;
-
-function HandleExecbuffer2(Device: PGraphicsDevice; File_: PGraphicsFile; Data: Pointer): LongInt;
-begin
-  if not ExecbufferRefusalLogged then
-  begin
-    ExecbufferRefusalLogged := True;
-    DebugBeginMessage;
-    DebugWriteTag('intel');
-    DebugWriteLine('execbuffer refused: the engines are not started yet');
-    DebugEndMessage;
-  end;
-  Result := ErrorNoDevice;
-end;
 
 procedure Put(Index: LongInt; Code: QWord; Handler: TGraphicsIoctlHandler);
 begin

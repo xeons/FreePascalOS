@@ -131,6 +131,9 @@ procedure AddJobDependency(Job: PGraphicsJob; Fence: PGraphicsFence);
 { Queues the job; returns its finished fence (referenced for the
   caller). }
 function PushGraphicsJob(Job: PGraphicsJob): PGraphicsFence;
+{ Frees a job that was made but never pushed (a submission that failed
+  after CreateGraphicsJob): the driver's FreeJob, its dependencies. }
+procedure DiscardGraphicsJob(Job: PGraphicsJob);
 { Stops picking jobs (a reset), and starts again. }
 procedure StopGraphicsScheduler(Scheduler: PGraphicsScheduler);
 procedure ResumeGraphicsScheduler(Scheduler: PGraphicsScheduler);
@@ -390,6 +393,11 @@ begin
   ReferenceFence(Fence);
   Job^.Dependencies[Job^.DependencyCount] := Fence;
   Inc(Job^.DependencyCount);
+end;
+
+procedure DiscardGraphicsJob(Job: PGraphicsJob);
+begin
+  FreeJob(Job^.Entity^.Scheduler, Job);
 end;
 
 function PushGraphicsJob(Job: PGraphicsJob): PGraphicsFence;

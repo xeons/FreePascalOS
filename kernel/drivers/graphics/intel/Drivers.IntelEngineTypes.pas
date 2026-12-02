@@ -66,6 +66,10 @@ type
   PIntelHardwareContext = ^TIntelHardwareContext;
   TIntelHardwareContext = record
     Engine: PIntelEngine;
+    { The file's reference and one for each job of it not yet freed. }
+    References: Int64;
+    { Its scheduler entity was set up (the engine runs a scheduler). }
+    HasEntity: Boolean;
     { The per-process status page and the register state, then the rest
       of the image. }
     State: TIntelGgttObject;

@@ -65,13 +65,16 @@ uses
 { A context of Engine running in Ppgtt (referenced for it); nil if memory
   or the GGTT ran out (logged). }
 function CreateHardwareContext(Gpu: PIntelGpu; Engine: PIntelEngine; Ppgtt: PIntelPpgtt): PIntelHardwareContext;
-procedure DestroyHardwareContext(Gpu: PIntelGpu; Context: PIntelHardwareContext);
+procedure ReferenceHardwareContext(Context: PIntelHardwareContext);
+{ Drops a reference; the last frees the context. }
+procedure DereferenceHardwareContext(Gpu: PIntelGpu; Context: PIntelHardwareContext);
 { Its register state page. }
 function ContextRegisterState(Context: PIntelHardwareContext): PLongWord;
 
 implementation
 
 uses
+  Runtime.Atomic,
   Memory.KernelHeap,
   Debug.Output,
   Drivers.IntelGttEntries,
@@ -117,6 +120,7 @@ begin
     Exit(nil);
   end;
   Result^.Engine := Engine;
+  Result^.References := 1;
   Result^.Ppgtt := Ppgtt;
   ReferencePpgtt(Ppgtt);
   Result^.Id := NextId(Gpu);
@@ -125,9 +129,14 @@ begin
   InitializeRegisterState(State^, Result^.Ring.Address, IntelRingBytes, Ppgtt^.Pml4, True);
 end;
 
-procedure DestroyHardwareContext(Gpu: PIntelGpu; Context: PIntelHardwareContext);
+procedure ReferenceHardwareContext(Context: PIntelHardwareContext);
 begin
-  if Context = nil then
+  AtomicIncrement(Context^.References);
+end;
+
+procedure DereferenceHardwareContext(Gpu: PIntelGpu; Context: PIntelHardwareContext);
+begin
+  if (Context = nil) or (AtomicDecrement(Context^.References) <> 0) then
     Exit;
   FreeGgttObject(Gpu, Context^.Ring);
   FreeGgttObject(Gpu, Context^.State);
