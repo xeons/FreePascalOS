@@ -75,6 +75,7 @@ type
     procedure EngineChosen(Item: TMenuItem);
     procedure ManageChosen(Item: TMenuItem);
     procedure SetEngineName(const Value: string);
+    procedure EditFocusChanged(Sender: TControl);
   protected
     procedure Paint(var Canvas: TCanvas); override;
     procedure PlaceChildren(const Area: TRectangle); override;
@@ -108,6 +109,7 @@ uses
   Controls.Keys,
   Controls.Text,
   Controls.Painting,
+  Controls.OutlinedParts,
   Controls.IconTheme,
   Controls.LayoutRules;
 
@@ -123,7 +125,9 @@ var
   Size: LongInt;
 begin
   Box := MakeRectangle(0, 0, RectangleWidth(PixelBounds), RectangleHeight(PixelBounds));
-  if FHot then
+  if FHot and Theme.OutlinedLook then
+    DrawOutlinedFlatPart(Canvas, Box, PartStateHot, False)
+  else if FHot then
     FillRectangle(Canvas, Box, Theme.HotButtonFace);
   Size := Min(Scaled(16), RectangleHeight(Box) - Scaled(4));
   case FKind of
@@ -136,7 +140,10 @@ begin
           DrawThemeIcon(Canvas, 'action-search', Icon);
         ArrowBox := MakeRectangle(Icon.Right, Box.Top, Box.Right - Icon.Right, RectangleHeight(Box));
         DrawArrowGlyph(Canvas, ArrowBox, ArrowDown, Max(2, Scaled(2)), Theme.FieldText);
-        DrawVerticalLine(Canvas, Box.Right - 1, Box.Top + Scaled(3), Box.Bottom - Scaled(3), Theme.Shadow);
+        if Theme.OutlinedLook then
+          DrawSeparatorVertical(Canvas, Box.Right - OutlineWidth, Box.Top + Scaled(3), Box.Bottom - Scaled(3))
+        else
+          DrawVerticalLine(Canvas, Box.Right - 1, Box.Top + Scaled(3), Box.Bottom - Scaled(3), Theme.Shadow);
       end;
     SearchGoButton:
       begin
@@ -183,6 +190,7 @@ begin
   FEdit.Borderless := True;
   FEdit.Placeholder := ChooseText;
   FEdit.OnKeyDown := @EditKey;
+  FEdit.OnFocusChanged := @EditFocusChanged;
   FGoButton := TSearchBarButton.Create(Self);
   FGoButton.FBar := Self;
   FGoButton.FKind := SearchGoButton;
@@ -207,7 +215,7 @@ var
   Inner: TRectangle;
   Engine, Go: LongInt;
 begin
-  Inner := InflateRectangle(Area, -BevelWidth);
+  Inner := InflateRectangle(Area, -FieldInset);
   Engine := Scaled(EngineButtonWidth);
   Go := Scaled(GoButtonWidth);
   PlaceChild(FEngineButton, MakeRectangle(Inner.Left, Inner.Top, Engine, RectangleHeight(Inner)));
@@ -221,8 +229,13 @@ var
   Box: TRectangle;
 begin
   Box := MakeRectangle(0, 0, RectangleWidth(PixelBounds), RectangleHeight(PixelBounds));
-  FillRectangle(Canvas, Box, Theme.Field);
-  DrawSunkenBevel(Canvas, Box);
+  DrawFieldBox(Canvas, Box, Theme.Field, FEdit.Focused, Enabled);
+end;
+
+{ The outlined field's edge shows where the keyboard is. }
+procedure TSearchBar.EditFocusChanged(Sender: TControl);
+begin
+  Invalidate;
 end;
 
 procedure TSearchBar.SetEngineName(const Value: string);

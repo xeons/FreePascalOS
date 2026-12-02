@@ -129,6 +129,7 @@ type
     procedure Go(const Typed: string; NewTab: Boolean);
     function GetImages: TImageList;
     procedure SetImages(Value: TImageList);
+    procedure EditFocusChanged(Sender: TControl);
   protected
     procedure Paint(var Canvas: TCanvas); override;
     procedure PlaceChildren(const Area: TRectangle); override;
@@ -184,6 +185,7 @@ uses
   Controls.Keys,
   Controls.Text,
   Controls.Painting,
+  Controls.OutlinedParts,
   Controls.DragData,
   Controls.IconTheme,
   Controls.LayoutRules;
@@ -281,16 +283,28 @@ var
 begin
   Box := MakeRectangle(0, 0, RectangleWidth(PixelBounds), RectangleHeight(PixelBounds));
   TextColor := Theme.FieldText;
-  if FBar.FSecureHost <> '' then
+  if Theme.OutlinedLook then
   begin
-    { A secure site: its name on a band of the selection's colour. }
-    FillRectangle(Canvas, Box, MixColors(Theme.Selection, Theme.Field, 200));
-    TextColor := Theme.SelectionText;
+    { A secure site: its name on the accent's pale tint, rounded as the
+      field is. }
+    if FBar.FSecureHost <> '' then
+      DrawOutlinedFlatPart(Canvas, Box, PartStateNormal, True)
+    else if FHot then
+      DrawOutlinedFlatPart(Canvas, Box, PartStateHot, False);
   end
-  else if FHot then
-    FillRectangle(Canvas, Box, Theme.HotButtonFace);
-  if FHot then
-    DrawRaisedEdge(Canvas, Box);
+  else
+  begin
+    if FBar.FSecureHost <> '' then
+    begin
+      { A secure site: its name on a band of the selection's colour. }
+      FillRectangle(Canvas, Box, MixColors(Theme.Selection, Theme.Field, 200));
+      TextColor := Theme.SelectionText;
+    end
+    else if FHot then
+      FillRectangle(Canvas, Box, Theme.HotButtonFace);
+    if FHot then
+      DrawRaisedEdge(Canvas, Box);
+  end;
   Size := Scaled(IconSize);
   IconBox := MakeRectangle(Box.Left + Scaled(4), Box.Top + (RectangleHeight(Box) - Size) div 2, Size, Size);
   Icon := FBar.FFavicon;
@@ -358,7 +372,9 @@ var
   Size: LongInt;
 begin
   Box := MakeRectangle(0, 0, RectangleWidth(PixelBounds), RectangleHeight(PixelBounds));
-  if FHot then
+  if FHot and Theme.OutlinedLook then
+    DrawOutlinedFlatPart(Canvas, Box, PartStateHot, False)
+  else if FHot then
     FillRectangle(Canvas, Box, Theme.HotButtonFace);
   case FKind of
     GlyphDropMarker:
@@ -368,8 +384,12 @@ begin
         Size := Min(Scaled(14), RectangleHeight(Box) - Scaled(4));
         Star := MakeRectangle(Box.Left + (RectangleWidth(Box) - Size) div 2, Box.Top + (RectangleHeight(Box) - Size) div 2,
           Size, Size);
-        if FBar.FBookmarked then
+        if FBar.FBookmarked and Theme.OutlinedLook then
+          DrawBookmarkStar(Canvas, Star, True, Theme.Accent, Theme.AccentPressed)
+        else if FBar.FBookmarked then
           DrawBookmarkStar(Canvas, Star, True, Theme.ActiveTitleStart, Theme.DarkShadow)
+        else if Theme.OutlinedLook then
+          DrawBookmarkStar(Canvas, Star, False, Theme.Field, Theme.Outline)
         else
           DrawBookmarkStar(Canvas, Star, False, Theme.Field, Theme.Shadow);
       end;
@@ -413,6 +433,7 @@ begin
   FEdit.Borderless := True;
   FEdit.OnKeyDown := @EditKey;
   FEdit.OnChange := @EditChanged;
+  FEdit.OnFocusChanged := @EditFocusChanged;
   FEdit.Hint := 'Type an address, or words to look for in your history and bookmarks (Ctrl+L)';
   FDropMarker := TLocationGlyph.Create(Self);
   FDropMarker.FBar := Self;
@@ -453,7 +474,7 @@ var
   Inner: TRectangle;
   IdentityWidth, Glyph: LongInt;
 begin
-  Inner := InflateRectangle(Area, -BevelWidth);
+  Inner := InflateRectangle(Area, -FieldInset);
   IdentityWidth := Scaled(FIdentity.PreferredSize.Width);
   Glyph := Scaled(GlyphWidth);
   PlaceChild(FIdentity, MakeRectangle(Inner.Left, Inner.Top, IdentityWidth, RectangleHeight(Inner)));
@@ -468,8 +489,13 @@ var
   Box: TRectangle;
 begin
   Box := MakeRectangle(0, 0, RectangleWidth(PixelBounds), RectangleHeight(PixelBounds));
-  FillRectangle(Canvas, Box, Theme.Field);
-  DrawSunkenBevel(Canvas, Box);
+  DrawFieldBox(Canvas, Box, Theme.Field, FEdit.Focused, Enabled);
+end;
+
+{ The outlined field's edge shows where the keyboard is. }
+procedure TLocationBar.EditFocusChanged(Sender: TControl);
+begin
+  Invalidate;
 end;
 
 function TLocationBar.GetText: string;
