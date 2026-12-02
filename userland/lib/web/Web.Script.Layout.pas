@@ -86,6 +86,7 @@ uses
   Css.Serialization,
   Web.Layout.Boxes,
   Web.Layout.BoxGeometry,
+  Web.Layout.Overflow,
   Web.Layout.TextOffsets,
   Web.Layout.Transforms,
   Web.Paint.DisplayList,
@@ -243,6 +244,7 @@ function TDocumentScriptLayout.ScrollGeometry(Element: TElement; out ClientLeft,
   ScrollWidth, ScrollHeight, ScrollLeft, ScrollTop: Double): Boolean;
 var
   Box: TLayoutBox;
+  AreaWidth, AreaHeight: Single;
 begin
   ClientLeft := 0;
   ClientTop := 0;
@@ -272,6 +274,14 @@ begin
     ScrollHeight := Box.ScrollHeight;
     ScrollLeft := Box.ScrollX;
     ScrollTop := Box.ScrollY;
+  end
+  else
+  begin
+    { Another box's scrolling area is its overflow all the same (a box
+      with overflow: visible or clip reports what it would scroll). }
+    ScrollingAreaSize(Box, AreaWidth, AreaHeight);
+    ScrollWidth := AreaWidth;
+    ScrollHeight := AreaHeight;
   end;
   if Element = Element.NodeDocument.DocumentElement then
   begin

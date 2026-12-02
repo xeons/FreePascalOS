@@ -360,6 +360,7 @@ procedure AddBoxItems(var State: TCollectState; Box: TLayoutBox);
 var
   Child: TLayoutBox;
   Item: PInlineItem;
+  Wraps: Boolean;
 begin
   case Box.Kind of
     bkText:
@@ -391,10 +392,15 @@ begin
       State.Items.Add(ikAbsolute, Box)
     else if Box.IsInlineLevel then
     begin
-      if (State.Items.Count > 0) and (State.Items.Items[State.Items.Count - 1].Kind = ikText) then
+      { The soft wrap opportunities on either side of an atomic inline
+        are the white-space of the box it is in to allow (the nearest
+        common ancestor of it and its neighbours, CSS Text 3 section
+        5.1): none in a nowrap or pre box. }
+      Wraps := (Box.Parent = nil) or (Box.Parent.Style = nil) or BreakRulesOf(Box.Parent.Style).Wrap;
+      if Wraps and (State.Items.Count > 0) and (State.Items.Items[State.Items.Count - 1].Kind = ikText) then
         State.Items.Items[State.Items.Count - 1].CanBreakAfter := True;
       Item := State.Items.Add(ikAtomic, Box);
-      Item^.CanBreakAfter := True;
+      Item^.CanBreakAfter := Wraps;
       State.PreviousSpace := False;
       State.PreviousCodePoint := $FFFC;
     end

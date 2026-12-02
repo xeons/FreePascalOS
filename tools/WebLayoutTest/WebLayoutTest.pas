@@ -56,6 +56,7 @@ begin
   CheckReferencePages(ParamStr(1), Update);
   CheckIncrementalLayout;
   CheckStateInvalidation;
+  CheckOverflowChanges;
   CheckHitTesting;
   CheckViewportOverflow;
   CheckPainting;

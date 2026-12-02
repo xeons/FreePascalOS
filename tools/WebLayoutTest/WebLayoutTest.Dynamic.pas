@@ -30,6 +30,7 @@ interface
 
 procedure CheckIncrementalLayout;
 procedure CheckStateInvalidation;
+procedure CheckOverflowChanges;
 procedure CheckHitTesting;
 
 implementation
@@ -81,21 +82,28 @@ begin
   end;
 end;
 
-procedure CheckSame(Layout: TDocumentLayout; Document: TDocument; const Name: string);
+{ Whether the layout brought up to date is the page laid out afresh
+  (the two printed when not). }
+function SameAsFresh(Layout: TDocumentLayout; Document: TDocument): Boolean;
 var
   Updated, Fresh: string;
 begin
   Layout.Update;
   Updated := DumpLayoutTree(Layout.Root);
   Fresh := FreshDump(Document, Layout.ViewportWidth);
-  if Updated <> Fresh then
+  Result := Updated = Fresh;
+  if not Result then
   begin
     WriteLn('--- updated');
     Write(Updated);
     WriteLn('--- fresh');
     Write(Fresh);
   end;
-  Check(Updated = Fresh, 'incremental: ' + Name);
+end;
+
+procedure CheckSame(Layout: TDocumentLayout; Document: TDocument; const Name: string);
+begin
+  Check(SameAsFresh(Layout, Document), 'incremental: ' + Name);
 end;
 
 procedure CheckIncrementalLayout;
@@ -278,6 +286,63 @@ begin
     CheckSame(Layout, Document, 'states: :has() hover gone');
   finally
     FreeLayout(Layout, Document);
+  end;
+end;
+
+{ A box that becomes a scroll container, or stops being one, finds its
+  scrollable overflow again even when its children's layouts are kept;
+  a style change of several properties at once lays out like a fresh
+  page. }
+procedure CheckOverflowChanges;
+const
+  Overflows: array[0..3] of string = ('hidden', 'auto', 'scroll', 'clip');
+  Displays: array[0..6] of string = ('block', 'flow-root', 'flex', 'inline-flex', 'grid', 'inline-grid',
+    'inline-block');
+var
+  Document: TDocument;
+  Layout: TDocumentLayout;
+  Target: TElement;
+  OverflowIndex, DisplayIndex: Integer;
+  Same: Boolean;
+  Shown: string;
+begin
+  { As cssom-view/scrollWidthHeight-contain-layout.html changes it. }
+  Layout := LayoutText('<!doctype html><style>#target { contain: layout; height: 0; width: 0 }</style>' +
+    '<body><div id=target><div style="height: 2000px"></div></div></body>', 600, Document);
+  try
+    Target := Document.GetElementById('target');
+    for OverflowIndex := Low(Overflows) to High(Overflows) do
+    begin
+      Same := True;
+      for DisplayIndex := Low(Displays) to High(Displays) do
+      begin
+        Shown := 'display: ' + Displays[DisplayIndex] + '; padding: 2px; border: 3px solid';
+        Target.SetAttribute('style', Shown);
+        Same := SameAsFresh(Layout, Document) and Same;
+        Target.SetAttribute('style', Shown + '; overflow: ' + Overflows[OverflowIndex]);
+        Same := SameAsFresh(Layout, Document) and Same;
+        Target.SetAttribute('style', '');
+        Same := SameAsFresh(Layout, Document) and Same;
+      end;
+      Check(Same, 'incremental: overflow ' + Overflows[OverflowIndex] + ' set and taken away again');
+    end;
+  finally
+    FreeLayout(Layout, Document);
+    Document := nil;
+  end;
+  Layout := LayoutText('<!doctype html><style>.fixed { position: fixed; left: 20px; top: 20px; width: 300px }' +
+    '.box { display: inline-block; width: 60px; height: 20px; vertical-align: middle }' +
+    '.negative { position: relative; z-index: -1 }</style>' +
+    '<body><div id=fixed class=fixed><span class=box style="width: 200px"></span>' +
+    '<span class="negative box"></span></div></body>', 600, Document);
+  try
+    Target := Document.GetElementById('fixed');
+    Target.SetAttribute('style', 'width: 100px; overflow: auto; white-space: nowrap');
+    CheckSame(Layout, Document, 'overflow: fixed box becomes a scroll container');
+    Check(Layout.BoxOf(Target).ScrollWidth = 260, 'overflow: no soft wrap between atomic inlines in a nowrap box');
+  finally
+    FreeLayout(Layout, Document);
+    Document := nil;
   end;
 end;
 
