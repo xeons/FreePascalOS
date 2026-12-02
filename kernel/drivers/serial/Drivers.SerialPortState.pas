@@ -108,7 +108,8 @@ procedure UnlockSerialPort(var Port: TSerialPort; WereEnabled: Boolean);
 
 { The work of an interrupt (or a poll); lock held. }
 procedure ServiceSerialPortLocked(var Port: TSerialPort);
-{ Starts sending what waits in the transmit ring; lock held. }
+{ Starts sending what waits in the transmit ring (taking what was
+  received first); lock held. }
 procedure StartTransmitterLocked(var Port: TSerialPort);
 { Drives DTR and RTS as asked, RTS as flow control has it; lock held. }
 procedure ApplyModemOutputsLocked(var Port: TSerialPort);
@@ -134,7 +135,7 @@ uses
 
 const
   { Bounds the work of one interrupt if bytes keep coming. }
-  MaximumServicePasses = 8;
+  MaximumServicePasses = 32;
   MaximumBytesPerPass = 256;
   { RTS goes off with this little room left in the receive ring (what a
     sender's FIFO may still send after it), and on again once the ring is
@@ -245,20 +246,26 @@ begin
   Result := not FlowControlIsOn(Port) or Port.UartWatchesCts or ((Port.ModemInputs and SerialModemCts) <> 0);
 end;
 
-procedure StartTransmitterLocked(var Port: TSerialPort);
+{ Gives the transmitter at most one FIFO's worth. Writing more because
+  it still says it has room would be wrong for a UART that sends at once
+  (a virtual one, QEMU's): in loopback every byte written is received
+  at once, and more than the receive FIFO holds, written before the
+  receiver is emptied again, overruns it. }
+procedure FillTransmitterLocked(var Port: TSerialPort);
 var
   Room: LongWord;
   Value: Byte;
   Written: LongWord;
 begin
   Written := 0;
-  while not SerialRingIsEmpty(Port.Transmit) and TransmitterMayRun(Port) and
-        (Written < MaximumBytesPerPass) do
+  while (Written < Port.Hardware.TransmitFifoDepth) and not SerialRingIsEmpty(Port.Transmit) and
+        TransmitterMayRun(Port) do
   begin
     Room := SerialTransmitRoom(Port.Hardware);
     if Room = 0 then
       Break;
-    while (Room > 0) and TakeSerialByte(Port.Transmit, Value) do
+    while (Room > 0) and (Written < Port.Hardware.TransmitFifoDepth) and
+          TakeSerialByte(Port.Transmit, Value) do
     begin
       TransmitSerialByte(Port.Hardware, Value);
       Dec(Room);
@@ -270,17 +277,32 @@ begin
   EnableSerialTransmitInterrupt(Port.Hardware, not SerialRingIsEmpty(Port.Transmit) and TransmitterMayRun(Port));
 end;
 
+procedure StartTransmitterLocked(var Port: TSerialPort);
+begin
+  { What arrived first, so the receive FIFO has room for what this may
+    bring back at once. }
+  DrainReceiverLocked(Port);
+  FillTransmitterLocked(Port);
+end;
+
 procedure ServiceSerialPortLocked(var Port: TSerialPort);
 var
   Pass: Integer;
+  StillPending: Boolean;
 begin
   Pass := 0;
   repeat
     Inc(Pass);
     DrainReceiverLocked(Port);
     Port.ModemInputs := ReadSerialModemInputs(Port.Hardware);
-    StartTransmitterLocked(Port);
-  until not SerialInterruptIsPending(Port.Hardware) or (Pass >= MaximumServicePasses);
+    FillTransmitterLocked(Port);
+    StillPending := SerialInterruptIsPending(Port.Hardware);
+  until not StillPending or (Pass >= MaximumServicePasses);
+  { Left asking (bytes keep coming, or a UART that sends at once keeps
+    its transmitter empty): an edge triggered line would never fire
+    again, so the UART is made to raise it afresh. }
+  if StillPending then
+    RetriggerSerialInterrupt(Port.Hardware);
 end;
 
 procedure SetEventLocked(var Event: TEvent; Signaled: Boolean);

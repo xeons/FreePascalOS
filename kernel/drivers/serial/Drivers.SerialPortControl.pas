@@ -103,6 +103,7 @@ begin
     StartTransmitterLocked(Port);
   end;
   UnlockSerialPort(Port, WereEnabled);
+  RefreshSerialPortEvents(Port);
 end;
 
 function SetModemLines(var Port: TSerialPort; Argument: QWord): LongInt;

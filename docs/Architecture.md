@@ -2012,7 +2012,13 @@ travel packed in a QWord (`shared/SerialLineSettings`).
   counted as `SerialErrorBufferFull`), records overrun, parity, framing
   and break, reads the modem inputs and refills the transmitter from a
   4 KiB ring, looping until the UART asks for nothing more (an edge
-  triggered ISA line must go quiet to fire again). RTS/CTS: the
+  triggered ISA line must go quiet to fire again; after 32 rounds the
+  UART's interrupts are turned off and on, so it raises the line
+  afresh). The transmitter gets one FIFO's worth at a time, after the
+  receiver was emptied: a UART that sends at once (QEMU's, or any
+  virtual one) receives in loopback every byte as it is written, and
+  writing more while it still said it had room overran its receive
+  FIFO. RTS/CTS: the
   transmitter runs only while CTS is on (the 16550 has no flow control
   of its own: the driver checks CTS before each refill and a modem
   status interrupt restarts it), and RTS goes off when the receive ring

@@ -107,6 +107,10 @@ procedure EnableSerialTransmitInterrupt(var Hardware: TSerialHardware; Enabled: 
   PL011's error and modem interrupts). }
 function SerialInterruptIsPending(var Hardware: TSerialHardware): Boolean;
 
+{ Makes a UART that is still asking for attention raise its line
+  afresh (interrupts off and on again), for an edge triggered line. }
+procedure RetriggerSerialInterrupt(var Hardware: TSerialHardware);
+
 { The modem inputs as SerialModemCts, SerialModemDsr, SerialModemRing,
   SerialModemCarrier bits. }
 function ReadSerialModemInputs(var Hardware: TSerialHardware): LongWord;
@@ -226,6 +230,15 @@ begin
     SerialHardware16550: Result := Interrupt16550IsPending(Hardware);
   else
     Result := InterruptPl011IsPending(Hardware);
+  end;
+end;
+
+procedure RetriggerSerialInterrupt(var Hardware: TSerialHardware);
+begin
+  case Hardware.Kind of
+    SerialHardware16550: Retrigger16550Interrupt(Hardware);
+  else
+    RetriggerPl011Interrupt(Hardware);
   end;
 end;
 
