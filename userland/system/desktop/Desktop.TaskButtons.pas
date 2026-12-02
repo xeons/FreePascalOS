@@ -26,8 +26,8 @@
   caption bold; a minimized window's caption is drawn in the shadow
   colour; one asking for attention flashes in the selection colour
   (the band's timer turns FlashOn); several windows show the edges of
-  further buttons behind; a progress bar runs along the bottom and an
-  overlay sits on the icon's corner when the program asks
+  further buttons behind; the progress tints the button from the left
+  and an overlay sits on the icon's corner when the program asks
   (Desktop.TaskButtonPainting). The pointer over it lightens it.
 
   What the pointer does is passed on with the modifiers held: a click
@@ -146,7 +146,6 @@ const
   { Logical units. }
   IconSize = 16;
   Spacing = 4;
-  ProgressHeight = 4;
   { How far the pointer goes before a press becomes a drag. }
   DragDistance = 6;
 
@@ -220,7 +219,6 @@ var
   Pressed: Boolean;
   TextColor: TColor;
   Face: TColor;
-  Bar: TRectangle;
 begin
   Box := MakeRectangle(0, 0, RectangleWidth(PixelBounds), RectangleHeight(PixelBounds));
   Pressed := FLook.Active or FHeld;
@@ -238,6 +236,8 @@ begin
     TextColor := Theme.SelectionText;
   end;
   FillRectangle(Canvas, Box, Face);
+  { The progress behind what the button shows, inside its edge. }
+  DrawProgress(Canvas, InflateRectangle(Box, -Scaled(2)), Face, FLook.ProgressState, FLook.ProgressValue, FPhase);
   if Pressed then
   begin
     DrawBevel(Canvas, Box, SunkenThemeBevel);
@@ -267,12 +267,6 @@ begin
       DrawTextInBox(Canvas, ControlBoldFace, FLook.Caption, Caption, AlignTextLeft, TextColor)
     else
       DrawTextInBox(Canvas, ControlFace, FLook.Caption, Caption, AlignTextLeft, TextColor);
-  end;
-  if FLook.ProgressState <> TaskbarProgressNone then
-  begin
-    Bar := MakeRectangle(Scaled(3), RectangleHeight(Box) - Scaled(ProgressHeight) - Scaled(2),
-      RectangleWidth(Box) - Scaled(6), Scaled(ProgressHeight));
-    DrawProgressBar(Canvas, Bar, FLook.ProgressState, FLook.ProgressValue, FPhase);
   end;
 end;
 

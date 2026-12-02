@@ -82,6 +82,7 @@ type
     procedure Carry(Command: TShellCommand; Number: LongInt);
     procedure WindowsChanged;
     procedure DesktopsChanged;
+    procedure TaskbarPlaced;
     procedure EndRequested(Reason: LongWord);
     procedure OpenTaskManager;
     procedure OpenProperties;
@@ -143,6 +144,8 @@ begin
   FTaskbar.OnTaskManagerChosen := @OpenTaskManager;
   FTaskbar.OnPropertiesChosen := @OpenProperties;
   FTaskbar.OnTaskViewChosen := @ToggleTaskView;
+  FTaskbar.OnPlaced := @TaskbarPlaced;
+  TaskbarPlaced;
 end;
 
 destructor TShell.Destroy;
@@ -507,6 +510,19 @@ begin
     FTaskbar.WindowsChanged;
   if (FTaskView <> nil) and not FTaskView.Closing then
     FTaskView.Refresh;
+end;
+
+{ The icons stand where the taskbar leaves room on the first display. }
+procedure TShell.TaskbarPlaced;
+var
+  Area: TRectangle;
+  Display: TDisplayInformation;
+begin
+  if (FTaskbar = nil) or (Length(FDesktopWindows) = 0) or not DescribeDisplay(0, Display) then
+    Exit;
+  Area := FTaskbar.WorkArea;
+  FDesktopWindows[0].SetIconArea(MakeRectangle(Area.Left - Display.Left, Area.Top - Display.Top,
+    RectangleWidth(Area), RectangleHeight(Area)));
 end;
 
 procedure TShell.DesktopsChanged;

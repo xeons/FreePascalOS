@@ -100,6 +100,7 @@ type
     FMoving: Boolean;
     FOnTaskManagerChosen: TTaskbarEvent;
     FOnPropertiesChosen: TTaskbarEvent;
+    FOnPlaced: TTaskbarEvent;
     function Thickness: LongInt;
     procedure Place;
     procedure ArrangeControls;
@@ -165,12 +166,18 @@ type
       Alt+Space). }
     procedure OpenWindowMenu(WindowId: LongWord; Left, Top: LongInt);
     procedure OpenStartMenu;
+    { What it leaves of its display to the windows (logical units of the
+      desktop). }
+    function WorkArea: TRectangle;
     { The user's choices about the notification icons (a dialog). }
     procedure CustomizeNotificationIcons;
     property Options: TTaskbarOptions read FOptions;
     property Band: TTaskBand read FBand;
     property OnTaskManagerChosen: TTaskbarEvent read FOnTaskManagerChosen write FOnTaskManagerChosen;
     property OnPropertiesChosen: TTaskbarEvent read FOnPropertiesChosen write FOnPropertiesChosen;
+    { It was placed again (another edge, size, or hiding): what it leaves
+      of the display may be new (WorkArea). }
+    property OnPlaced: TTaskbarEvent read FOnPlaced write FOnPlaced;
     { The switcher's menu's Task view (the overview of the desktops). }
     property OnTaskViewChosen: TTaskbarEvent read FOnTaskViewChosen write FOnTaskViewChosen;
   end;
@@ -295,8 +302,15 @@ begin
     SetClientSize(RectangleWidth(Bounds), RectangleHeight(Bounds))
   else
     ArrangeControls;
-  Area := WorkAreaBeside(FDisplay, FOptions.Edge, Thickness, FOptions.AutoHide);
+  Area := WorkArea;
   SetWorkArea(0, Area.Left, Area.Top, RectangleWidth(Area), RectangleHeight(Area));
+  if Assigned(FOnPlaced) then
+    FOnPlaced();
+end;
+
+function TTaskbarWindow.WorkArea: TRectangle;
+begin
+  Result := WorkAreaBeside(FDisplay, FOptions.Edge, Thickness, FOptions.AutoHide);
 end;
 
 procedure TTaskbarWindow.PlaceOnDisplay(const Display: TRectangle);
@@ -358,6 +372,11 @@ var
 begin
   Width := ClientWidth;
   FStartButton.SetBounds(Margin, Margin, Width - 2 * Margin, PartHeight);
+  { Too narrow for its caption: the mark alone. }
+  if FStartButton.PreferredWidth > Width - 2 * Margin then
+    FStartButton.Text := ''
+  else
+    FStartButton.Text := 'Start';
   Top := Margin + PartHeight + Gap;
   Bottom := ClientHeight - TShowDesktopButton.Thickness;
   FShowDesktop.SetBounds(0, Bottom, Width, TShowDesktopButton.Thickness);
@@ -385,7 +404,10 @@ begin
   FShowDesktop.Horizontal := Horizontal;
   FSwitcher.Visible := FOptions.DesktopSwitcher;
   if Horizontal then
-    ArrangeHorizontally
+  begin
+    FStartButton.Text := 'Start';
+    ArrangeHorizontally;
+  end
   else
     ArrangeVertically;
   FBand.Refresh;

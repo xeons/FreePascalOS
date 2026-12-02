@@ -18,10 +18,11 @@
 
 {
   The parts of a taskbar button besides its face, icon and caption, all
-  in the theme's colours: the progress bar along its bottom (the
-  selection colour going on, the disabled text's when paused, the
-  error colour when stopped; a band moving to and fro when its length
-  is unknown), the edges of the buttons behind it when it holds
+  in the theme's colours: the progress behind its content (the share
+  done tinted, with a line of the full colour along the bottom: the
+  selection colour going on, the disabled text's when paused, the error
+  colour when stopped; a band moving to and fro when its length is
+  unknown), the edges of further buttons behind it when it holds
   several windows, and an overlay picture over the icon's corner.
 }
 unit Desktop.TaskButtonPainting;
@@ -32,16 +33,17 @@ unit Desktop.TaskButtonPainting;
 interface
 
 uses
+  Drawing.Colors,
   Drawing.Rectangles,
   Drawing.Canvas;
 
-{ The bar in Box (the button's bottom strip): State and Value as
-  RequestSetTaskbarProgress has them; Phase moves an unknown length's
-  band (0 to 99). }
-procedure DrawProgressBar(const Canvas: TCanvas; const Box: TRectangle; State: LongWord; Value: LongInt;
+{ The progress in Box (the button inside its edge), over Face: State and
+  Value as RequestSetTaskbarProgress has them; Phase moves an unknown
+  length's band (0 to 99). }
+procedure DrawProgress(const Canvas: TCanvas; const Box: TRectangle; Face: TColor; State: LongWord; Value: LongInt;
   Phase: LongInt);
-{ Edges of further buttons behind Box, to its right, for a button
-  holding Count windows (one edge for two, two for more). }
+{ Edges of further buttons behind Box, along its right side, for a
+  button holding Count windows (one edge for two, two for more). }
 procedure DrawStackEdges(const Canvas: TCanvas; const Box: TRectangle; Count: LongInt);
 { Overlay picture Name over the bottom right of the icon in IconBox. }
 procedure DrawOverlay(const Canvas: TCanvas; const IconBox: TRectangle; const Name: string);
@@ -49,25 +51,22 @@ procedure DrawOverlay(const Canvas: TCanvas; const IconBox: TRectangle; const Na
 implementation
 
 uses
-  Drawing.Colors,
   Windowing.Protocol,
   Windowing.Theme,
   Windowing.Connection,
   Controls.IconTheme;
 
-procedure DrawProgressBar(const Canvas: TCanvas; const Box: TRectangle; State: LongWord; Value: LongInt;
+procedure DrawProgress(const Canvas: TCanvas; const Box: TRectangle; Face: TColor; State: LongWord; Value: LongInt;
   Phase: LongInt);
 var
-  Bar: TRectangle;
+  Done: TRectangle;
+  Line: TRectangle;
   Color: TColor;
-  Width: LongInt;
   BandWidth: LongInt;
+  Thickness: LongInt;
 begin
   if (State = TaskbarProgressNone) or (RectangleWidth(Box) <= 2) then
     Exit;
-  FillRectangle(Canvas, Box, Theme.Field);
-  DrawRectangleOutline(Canvas, Box, Theme.Shadow);
-  Bar := InflateRectangle(Box, -1);
   case State of
     TaskbarProgressPaused:
       Color := Theme.DisabledText;
@@ -76,45 +75,52 @@ begin
   else
     Color := Theme.Selection;
   end;
+  Done := Box;
   if State = TaskbarProgressIndeterminate then
   begin
-    { A band a third of the bar wide, going to and fro. }
-    BandWidth := RectangleWidth(Bar) div 3;
+    { A band a third of the button wide, going to and fro. }
+    BandWidth := RectangleWidth(Box) div 3;
     if Phase < 50 then
-      Bar.Left := Bar.Left + (RectangleWidth(Bar) - BandWidth) * Phase div 50
+      Done.Left := Box.Left + (RectangleWidth(Box) - BandWidth) * Phase div 50
     else
-      Bar.Left := Bar.Left + (RectangleWidth(Bar) - BandWidth) * (100 - Phase) div 50;
-    Bar.Right := Bar.Left + BandWidth;
+      Done.Left := Box.Left + (RectangleWidth(Box) - BandWidth) * (100 - Phase) div 50;
+    Done.Right := Done.Left + BandWidth;
   end
   else
-  begin
-    Width := Int64(RectangleWidth(Bar)) * Value div TaskbarProgressMaximum;
-    Bar.Right := Bar.Left + Width;
-  end;
-  if RectangleWidth(Bar) > 0 then
-    FillRectangle(Canvas, Bar, Color);
+    Done.Right := Box.Left + Int64(RectangleWidth(Box)) * Value div TaskbarProgressMaximum;
+  if RectangleWidth(Done) <= 0 then
+    Exit;
+  FillRectangle(Canvas, Done, MixColors(Face, Color, 72));
+  Thickness := Scaled(2);
+  if Thickness < 1 then
+    Thickness := 1;
+  Line := MakeRectangle(Done.Left, Done.Bottom - Thickness, RectangleWidth(Done), Thickness);
+  FillRectangle(Canvas, Line, Color);
 end;
 
 procedure DrawStackEdges(const Canvas: TCanvas; const Box: TRectangle; Count: LongInt);
 var
   Step: LongInt;
-  Edge: TRectangle;
   Index: LongInt;
   Edges: LongInt;
+  X: LongInt;
 begin
   if Count < 2 then
     Exit;
   Edges := 1;
   if Count > 2 then
     Edges := 2;
-  Step := Scaled(2);
-  if Step < 1 then
-    Step := 1;
-  for Index := Edges downto 1 do
+  Step := Scaled(3);
+  if Step < 2 then
+    Step := 2;
+  for Index := 1 to Edges do
   begin
-    Edge := MakeRectangle(Box.Right - Index * Step, Box.Top + Index * Step, Step,
-      RectangleHeight(Box) - 2 * Index * Step);
-    FillRectangle(Canvas, Edge, Theme.Shadow);
+    { A dark line and a light one, like the edge of a button. }
+    X := Box.Right - 1 - Index * Step;
+    FillRectangle(Canvas, MakeRectangle(X, Box.Top + Index * Step, 1, RectangleHeight(Box) - 2 * Index * Step),
+      Theme.Shadow);
+    FillRectangle(Canvas, MakeRectangle(X + 1, Box.Top + Index * Step, 1, RectangleHeight(Box) - 2 * Index * Step),
+      Theme.Highlight);
   end;
 end;
 

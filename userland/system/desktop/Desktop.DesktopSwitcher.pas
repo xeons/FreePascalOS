@@ -128,7 +128,7 @@ begin
   if FHorizontal then
     Result := BoxCount * (BoxWidth + BoxGap) + BoxGap
   else
-    Result := BoxCount * (Thickness * 2 div 3 + BoxGap) + BoxGap;
+    Result := BoxCount * (Thickness * 2 div 5 + BoxGap) + BoxGap;
 end;
 
 function TDesktopSwitcher.BoxBounds(Index: LongInt): TRectangle;
@@ -146,8 +146,8 @@ begin
   end
   else
   begin
-    Step := (Width * 2 div 3) + Scaled(BoxGap);
-    Result := MakeRectangle(Scaled(4), Scaled(BoxGap) + Index * Step, Width - Scaled(8), Width * 2 div 3);
+    Step := (Width * 2 div 5) + Scaled(BoxGap);
+    Result := MakeRectangle(Scaled(4), Scaled(BoxGap) + Index * Step, Width - Scaled(8), Width * 2 div 5);
   end;
 end;
 
