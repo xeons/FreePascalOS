@@ -1,0 +1,387 @@
+{
+  FreePascalOS
+  Copyright (C) 2026 Brandon Scott
+
+  This program is free software: you can redistribute it and/or modify
+  it under the terms of the GNU General Public License as published by
+  the Free Software Foundation, either version 3 of the License, or
+  (at your option) any later version.
+
+  This program is distributed in the hope that it will be useful,
+  but WITHOUT ANY WARRANTY; without even the implied warranty of
+  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+  GNU General Public License for more details.
+
+  You should have received a copy of the GNU General Public License
+  along with this program.  If not, see <https://www.gnu.org/licenses/>.
+}
+
+{
+  The Intel GPU driver (docs/Graphics.md, "The Intel driver"): the Iris Xe
+  of Alder Lake-P and its relatives, and Tiger Lake. Linux's driver name,
+  i915, so libdrm and Mesa know the device.
+
+  RegisterIntelConsoleDisplay brings the GPU up in the order the design
+  gives - probe, identity, stolen memory and GGTT, the VBT, the power
+  wells, the interrupt, the firmware's display read back - and takes the
+  firmware's pipes over: the graphics device /dev/dri/card0 with a CRTC,
+  planes and a connector for each, and the display emulation's
+  framebuffer moved onto the console's pipe. It returns False, leaving
+  the hardware as the firmware left it, whenever anything is not as
+  expected before that moment; Drivers.Displays then registers the
+  firmware's framebuffer as before.
+
+  The kernel options (besides gpu.disable=intel, gpu.only, gpu=safe):
+
+    intel.display=off   the driver leaves the GPU alone
+    intel.cursor=off    no cursor plane (the display server draws the
+                        pointer itself)
+    intel.dump=on       the display registers in the log, before and
+                        after the takeover
+}
+unit Drivers.IntelGpu;
+
+{$mode objfpc}
+
+interface
+
+uses
+  Boot.Information;
+
+{ Takes over the firmware's display on an Intel GPU; True if the console
+  now runs on it (the firmware framebuffer must then not be registered). }
+function RegisterIntelConsoleDisplay(const Framebuffer: TFramebufferInformation): Boolean;
+
+implementation
+
+uses
+  Abi.SystemCalls,
+  Abi.Graphics,
+  Runtime.Memory,
+  Runtime.Text,
+  Memory.KernelHeap,
+  Memory.DeviceMapping,
+  Kernel.Options,
+  Io.Pci,
+  Io.PlatformDevices,
+  Io.GraphicsOpRegion,
+  Io.BootLogFile,
+  Debug.Output,
+  Drivers.GraphicsOptions,
+  Graphics.Types,
+  Graphics.Devices,
+  Graphics.DisplayEmulation,
+  Drivers.IntelPlatforms,
+  Drivers.IntelRegisters,
+  Drivers.IntelDisplayRegisters,
+  Drivers.IntelMmio,
+  Drivers.IntelStolen,
+  Drivers.IntelGgtt,
+  Drivers.IntelGpuState,
+  Drivers.IntelPch,
+  Drivers.IntelVbt,
+  Drivers.IntelPowerWells,
+  Drivers.IntelInterrupts,
+  Drivers.IntelDisplayReadout,
+  Drivers.IntelKms,
+  Drivers.IntelBuffers,
+  Drivers.IntelDiagnostics;
+
+const
+  IntelVendorId = $8086;
+  PciClassDisplay = $03;
+  PciSubsystemVendorOffset = $2C;
+  PciSubsystemOffset = $2E;
+  { The largest framebuffer the planes take (Linux's limits for display
+    12 and 13). }
+  MaximumFramebufferWidth = 5120;
+  MaximumFramebufferHeight = 4096;
+  LinearPitchAlignment = 64;
+  BootLogFlushMilliseconds = 3000;
+  OptionValueCapacity = 16;
+
+var
+  Operations: TGraphicsDriverOperations;
+
+procedure Log(What: PChar);
+begin
+  DebugBeginMessage;
+  DebugWriteTag('intel');
+  DebugWriteLine(What);
+  DebugEndMessage;
+end;
+
+{ Whether kernel option Name is "off" (Default when it is not given). }
+function OptionIsOn(Name: PChar; Default: Boolean): Boolean;
+var
+  Value: array[0..OptionValueCapacity - 1] of Char;
+begin
+  Result := Default;
+  if not GetKernelOptionValue(Name, @Value[0], SizeOf(Value)) then
+    Exit;
+  if TextIsEqual(@Value[0], 'off') or TextIsEqual(@Value[0], '0') or TextIsEqual(@Value[0], 'no') then
+    Result := False
+  else if TextIsEqual(@Value[0], 'on') or TextIsEqual(@Value[0], '1') or TextIsEqual(@Value[0], 'yes') then
+    Result := True;
+end;
+
+procedure ReadOptions(Gpu: PIntelGpu);
+begin
+  Gpu^.DisplayAllowed := OptionIsOn('intel.display', True);
+  Gpu^.CursorAllowed := OptionIsOn('intel.cursor', True);
+  Gpu^.ModesetAllowed := OptionIsOn('intel.modeset', False);
+  Gpu^.DmcAllowed := OptionIsOn('intel.dmc', True);
+  Gpu^.GtAllowed := OptionIsOn('intel.gt', True);
+  Gpu^.DumpRegisters := OptionIsOn('intel.dump', False);
+end;
+
+{ The Intel display controller the driver knows, and its index. }
+function FindIntelGpu(out Index: LongInt; out Facts: TIntelPlatformFacts): PPciDevice;
+var
+  Device: PPciDevice;
+  Candidate: LongInt;
+begin
+  for Candidate := 0 to PciDeviceCount - 1 do
+  begin
+    Device := PciDeviceAt(Candidate);
+    if (Device^.VendorId = IntelVendorId) and (Device^.ClassCode = PciClassDisplay) and
+       FindIntelPlatform(Device^.DeviceId, Facts) then
+    begin
+      Index := Candidate;
+      Exit(Device);
+    end;
+  end;
+  Index := -1;
+  Result := nil;
+end;
+
+function MapRegisters(Gpu: PIntelGpu; out GgttPhysical: QWord): Boolean;
+var
+  Bar: TPciBar;
+begin
+  Result := False;
+  GgttPhysical := 0;
+  if not PciReadBar(Gpu^.Pci, IntelRegistersBar, Bar) or Bar.IsIoPort or (Bar.PhysicalAddress = 0) or
+     (Bar.SizeInBytes < IntelGgttOffsetInBar + Gpu^.Stolen.GgttEntryBytes) then
+  begin
+    Log('BAR 0 is missing or too small');
+    Exit;
+  end;
+  Gpu^.Mmio.Size := IntelRegistersSize;
+  Gpu^.Mmio.Registers := PByte(MapDeviceMemory(Bar.PhysicalAddress, IntelRegistersSize));
+  if Gpu^.Mmio.Registers = nil then
+  begin
+    Log('the registers could not be mapped');
+    Exit;
+  end;
+  GgttPhysical := Bar.PhysicalAddress + IntelGgttOffsetInBar;
+  if PciReadBar(Gpu^.Pci, IntelApertureBar, Bar) and not Bar.IsIoPort then
+    Gpu^.ApertureBase := Bar.PhysicalAddress;
+  Result := True;
+end;
+
+procedure ReadStolenMemory(Gpu: PIntelGpu);
+begin
+  DecodeIntelStolenMemory(PciRead16(Gpu^.Pci, IntelConfigGraphicsControl),
+    PciRead32(Gpu^.Pci, IntelConfigStolenBaseLow), PciRead32(Gpu^.Pci, IntelConfigStolenBaseHigh), Gpu^.Stolen);
+end;
+
+procedure ReadVbt(Gpu: PIntelGpu);
+var
+  Total: Int64;
+  Copied: QWord;
+  Data: PByte;
+  Start: LongInt;
+begin
+  Total := ReadGraphicsOpRegion(Gpu^.PciIndex, 0, nil, 0, Copied);
+  if Total <= 0 then
+  begin
+    Log('no OpRegion (ASLS) for the VBT');
+    Exit;
+  end;
+  Data := AllocateKernelMemory(Total);
+  if Data = nil then
+    Exit;
+  ReadGraphicsOpRegion(Gpu^.PciIndex, 0, Data, Total, Copied);
+  Start := FindVbtInOpRegion(Data, Copied);
+  if Start >= 0 then
+    ParseIntelVbt(Data + Start, Copied - LongWord(Start), Gpu^.Facts.DisplayVersion, Gpu^.Vbt);
+  FreeKernelMemory(Data);
+end;
+
+{ Keeps the GGTT range the console's plane scans out of the allocator. }
+procedure KeepFirmwareFramebuffer(Gpu: PIntelGpu);
+var
+  Pipe: LongInt;
+  Readout: ^TIntelPipeReadout;
+  Size: QWord;
+begin
+  for Pipe := 0 to MaximumIntelPipes - 1 do
+  begin
+    Readout := @Gpu^.Pipes[Pipe].Readout;
+    if not Readout^.Lit or ((Readout^.PlaneControl and PlaneEnable) = 0) then
+      Continue;
+    Size := (QWord(Readout^.PlaneStrideBytes) * Readout^.PlaneHeight + 4095) and not QWord(4095);
+    if not KeepFirmwareGgttRange(Gpu, Readout^.PlaneSurface, Size) then
+      Log('the firmware''s framebuffer range in the GGTT overlaps another; it is not kept');
+  end;
+end;
+
+procedure DescribeDevice(Gpu: PIntelGpu);
+var
+  Graphics: PGraphicsDevice;
+begin
+  Graphics := @Gpu^.Graphics;
+  CopyText(@Graphics^.Name[0], 'i915', GraphicsNameLength);
+  Graphics^.DriverOptionName := GraphicsDriverIntel;
+  CopyText(@Graphics^.Date[0], '20230929', GraphicsNameLength);
+  CopyText(@Graphics^.Description[0], 'Intel Graphics', GraphicsDescriptionLength);
+  Graphics^.VersionMajor := 1;
+  Graphics^.VersionMinor := 6;
+  Graphics^.VersionPatchlevel := 0;
+  Graphics^.Features := GraphicsFeatureModeset or GraphicsFeaturePrime or GraphicsFeatureSyncObjects or
+    GraphicsFeatureTimelineSyncObjects or GraphicsFeatureAtomic;
+  Graphics^.BusIdentity.Bus := DrmNodeBusPci;
+  Graphics^.BusIdentity.PciDomain := Gpu^.Pci^.Segment;
+  Graphics^.BusIdentity.PciBus := Gpu^.Pci^.Bus;
+  Graphics^.BusIdentity.PciDevice := Gpu^.Pci^.Device;
+  Graphics^.BusIdentity.PciFunction := Gpu^.Pci^.FunctionNumber;
+  Graphics^.BusIdentity.PciRevision := Gpu^.Pci^.Revision;
+  Graphics^.BusIdentity.VendorId := Gpu^.Pci^.VendorId;
+  Graphics^.BusIdentity.DeviceId := Gpu^.Pci^.DeviceId;
+  Graphics^.BusIdentity.SubvendorId := PciRead16(Gpu^.Pci, PciSubsystemVendorOffset);
+  Graphics^.BusIdentity.SubdeviceId := PciRead16(Gpu^.Pci, PciSubsystemOffset);
+  Graphics^.Dma := Gpu^.Dma;
+  Graphics^.Operations := @Operations;
+  Graphics^.Context := Gpu;
+end;
+
+procedure SetOperations(InterruptsConnected: Boolean);
+begin
+  ZeroMemory(@Operations, SizeOf(Operations));
+  Operations.DestroyBuffer := @DestroyIntelBuffer;
+  Operations.AtomicCheck := @IntelAtomicCheck;
+  Operations.AtomicCommit := @IntelAtomicCommit;
+  Operations.DirtyFramebuffer := @IntelDirtyFramebuffer;
+  Operations.CommitLatched := @IntelCommitLatched;
+  { Without the interrupt the KMS core's timer stands in for vblanks. }
+  if InterruptsConnected then
+  begin
+    Operations.EnableVblank := @IntelEnableVblank;
+    Operations.DisableVblank := @IntelDisableVblank;
+  end;
+end;
+
+procedure IgnoreEngineEvents(Gpu: PIntelGpu; Events: LongWord);
+begin
+  { The engines are not started yet. }
+end;
+
+{ Up to the readout; False (logged) if the GPU is not as expected. }
+function BringUp(Gpu: PIntelGpu): Boolean;
+var
+  GgttPhysical: QWord;
+  Pipe: LongInt;
+begin
+  Result := False;
+  GetPciDmaAttributes(Gpu^.Pci, Gpu^.Dma);
+  ReadStolenMemory(Gpu);
+  DetectIntelSouthBridge(Gpu);
+  if not MapRegisters(Gpu, GgttPhysical) then
+    Exit;
+  PciEnableDevice(Gpu^.Pci, True);
+  LogIntelIdentity(Gpu);
+  if not InitializeIntelGgtt(Gpu, GgttPhysical) then
+    Exit;
+  ReadVbt(Gpu);
+  LogIntelVbt(Gpu);
+  DumpIntelDisplayRegisters(Gpu, 'as the firmware left them');
+  if not KeepFirmwarePowerWells(Gpu) then
+    Exit;
+  if ReadFirmwareDisplay(Gpu) = 0 then
+  begin
+    Log('the firmware lit no pipe: the display is left to it');
+    Exit;
+  end;
+  for Pipe := 0 to MaximumIntelPipes - 1 do
+    LogPipeReadout(Gpu, Pipe);
+  KeepFirmwareFramebuffer(Gpu);
+  Result := True;
+end;
+
+function RegisterIntelConsoleDisplay(const Framebuffer: TFramebufferInformation): Boolean;
+var
+  Gpu: PIntelGpu;
+  Pci: PPciDevice;
+  Index: LongInt;
+  Facts: TIntelPlatformFacts;
+  Taken: LongInt;
+begin
+  Result := False;
+  Pci := FindIntelGpu(Index, Facts);
+  if (Pci = nil) or not GraphicsDriverMayStart(GraphicsDriverIntel, Pci) then
+    Exit;
+  Gpu := AllocateZeroedKernelMemory(SizeOf(TIntelGpu));
+  if Gpu = nil then
+    Exit;
+  Gpu^.Pci := Pci;
+  Gpu^.PciIndex := Index;
+  Gpu^.Facts := Facts;
+  ReadOptions(Gpu);
+  if not Gpu^.DisplayAllowed then
+  begin
+    Log('intel.display=off: the display is left to the firmware');
+    Exit;
+  end;
+  Gpu^.FirmwareFramebufferPhysical := Framebuffer.PhysicalBase;
+  if Framebuffer.HasEdid <> 0 then
+  begin
+    CopyMemory(@Gpu^.FirmwareEdid[0], @Framebuffer.Edid[0], EdidBlockSize);
+    Gpu^.HasFirmwareEdid := True;
+  end;
+  if not BringUp(Gpu) then
+  begin
+    Log('not taking the display over; the firmware''s framebuffer stays');
+    Exit;
+  end;
+  ConnectIntelInterrupts(Gpu, @HandleIntelPipeEvents, @IgnoreEngineEvents);
+  SetOperations(Gpu^.InterruptsConnected);
+  DescribeDevice(Gpu);
+  PrepareGraphicsDevice(@Gpu^.Graphics);
+  Gpu^.Graphics.Kms.MaximumWidth := MaximumFramebufferWidth;
+  Gpu^.Graphics.Kms.MaximumHeight := MaximumFramebufferHeight;
+  Gpu^.Graphics.Kms.DumbPitchAlignment := LinearPitchAlignment;
+  Taken := AddIntelKmsObjects(Gpu);
+  if Taken = 0 then
+  begin
+    QuietIntelInterrupts(Gpu);
+    Log('no pipe can be taken over; the firmware''s framebuffer stays');
+    Exit;
+  end;
+  if RegisterGraphicsDevice(@Gpu^.Graphics) <> ErrorNone then
+  begin
+    QuietIntelInterrupts(Gpu);
+    Log('the graphics device could not be registered; the firmware''s framebuffer stays');
+    Exit;
+  end;
+  { The first commit moves the plane: the log on the disk first. }
+  FlushBootLogFile(BootLogFlushMilliseconds);
+  Result := StartDisplayEmulation(@Gpu^.Graphics) > 0;
+  DumpIntelDisplayRegisters(Gpu, 'after the first commit');
+  DebugBeginMessage;
+  DebugWriteTag('intel');
+  if Result then
+  begin
+    DebugWriteDecimal(Taken);
+    DebugWrite(' pipe(s) taken over, ');
+    if Gpu^.InterruptsConnected then
+      DebugWriteLine('vblanks by MSI')
+    else
+      DebugWriteLine('vblanks by timer');
+  end
+  else
+    DebugWriteLine('the display emulation did not start; the firmware''s framebuffer is the console');
+  DebugEndMessage;
+end;
+
+end.

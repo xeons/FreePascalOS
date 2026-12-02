@@ -20,8 +20,9 @@
   Finding the displays, the console's first.
 
   The first display is the one the firmware showed the boot on: if a
-  native driver knows its adapter (Drivers.BochsDisplay) it drives it
-  and its modes can be changed; otherwise the firmware's framebuffer is
+  native driver knows its adapter (Drivers.BochsDisplay; on x86-64 the
+  Intel GPU's, Drivers.IntelGpu, which takes the firmware's pipes over)
+  it drives it; otherwise the firmware's framebuffer is
   used as it is, in the one mode the firmware set. Then every other
   adapter a native driver finds is a display of its own: the other Bochs
   devices, then each scanout of a virtio GPU (Drivers.VirtioGpu), which
@@ -48,6 +49,9 @@ uses
   Drivers.GraphicsOptions,
   Drivers.BochsDisplay,
   Drivers.NarrowFramebuffer,
+{$ifdef CPUX86_64}
+  Drivers.IntelGpu,
+{$endif}
   Drivers.VirtioGpu;
 
 const
@@ -87,10 +91,20 @@ begin
   RegisterDisplay(Adapter);
 end;
 
+{ A native driver that takes the firmware's display over (its console). }
+function RegisterNativeConsoleDisplay(const Framebuffer: TFramebufferInformation): Boolean;
+begin
+  Result := RegisterBochsConsoleDisplay(Framebuffer);
+{$ifdef CPUX86_64}
+  if not Result then
+    Result := RegisterIntelConsoleDisplay(Framebuffer);
+{$endif}
+end;
+
 procedure InitializeDisplays(const Framebuffer: TFramebufferInformation);
 begin
   WriteGraphicsOptionsSummary;
-  if not RegisterBochsConsoleDisplay(Framebuffer) then
+  if not RegisterNativeConsoleDisplay(Framebuffer) then
     RegisterFirmwareDisplay(Framebuffer);
   RegisterOtherBochsDisplays;
   RegisterVirtioGpuDisplays(Framebuffer);

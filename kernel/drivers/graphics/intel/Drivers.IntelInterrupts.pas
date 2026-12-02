@@ -1,0 +1,306 @@
+{
+  FreePascalOS
+  Copyright (C) 2026 Brandon Scott
+
+  This program is free software: you can redistribute it and/or modify
+  it under the terms of the GNU General Public License as published by
+  the Free Software Foundation, either version 3 of the License, or
+  (at your option) any later version.
+
+  This program is distributed in the hope that it will be useful,
+  but WITHOUT ANY WARRANTY; without even the implied warranty of
+  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+  GNU General Public License for more details.
+
+  You should have received a copy of the GNU General Public License
+  along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+  The order of the handler follows Linux's drivers/gpu/drm/i915/i915_irq.c
+  (gen11_irq_handler), display/intel_display_irq.c and gt/intel_gt_irq.c
+  (gen11_gt_identity_handler):
+
+  Copyright 2003 Tungsten Graphics, Inc., Cedar Park, Texas.
+  Copyright 2019 Intel Corporation
+  All Rights Reserved.
+
+  Permission is hereby granted, free of charge, to any person obtaining a
+  copy of this software and associated documentation files (the "Software"),
+  to deal in the Software without restriction, including without limitation
+  the rights to use, copy, modify, merge, publish, distribute, sublicense,
+  and/or sell copies of the Software, and to permit persons to whom the
+  Software is furnished to do so, subject to the following conditions:
+
+  The above copyright notice and this permission notice (including the next
+  paragraph) shall be included in all copies or substantial portions of the
+  Software.
+
+  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+  IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+  FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.  IN NO EVENT SHALL
+  THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+  LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+  FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
+  IN THE SOFTWARE.
+}
+
+{
+  The Intel GPU's interrupt (docs/Graphics.md, "Bring-up order"), one MSI
+  vector. The handler runs at device level: it turns the master interrupt
+  off, takes each display pipe's identity bits (acknowledging them) and
+  each GT source's identity (through the selector, acknowledging it),
+  remembers them, turns the master back on and queues a deferred call;
+  that call (dispatch level) hands vblanks and flips to the KMS side and
+  engine completions to the GT side through the routines given here, and
+  counts and logs FIFO underruns.
+
+  A pipe's interrupts are enabled (IER) for vblank, plane 1's flip and
+  underruns from the start and masked (IMR) but the underrun; vblanks are
+  unmasked while someone wants them.
+}
+unit Drivers.IntelInterrupts;
+
+{$mode objfpc}
+
+interface
+
+uses
+  Drivers.IntelGpuState;
+
+type
+  TIntelPipeEventRoutine = procedure(Gpu: PIntelGpu; Pipe: LongInt; Events: LongWord);
+  TIntelEngineEventRoutine = procedure(Gpu: PIntelGpu; Events: LongWord);
+
+{ Quiets every interrupt source, then connects the MSI vector and turns
+  the display's interrupts on. False (logged) without MSI. }
+function ConnectIntelInterrupts(Gpu: PIntelGpu; PipeEvents: TIntelPipeEventRoutine;
+  EngineEvents: TIntelEngineEventRoutine): Boolean;
+{ Unmasks / masks the vblank interrupt of Pipe (any level up to
+  dispatch). }
+procedure UnmaskIntelPipeVblank(Gpu: PIntelGpu; Pipe: LongInt);
+procedure MaskIntelPipeVblank(Gpu: PIntelGpu; Pipe: LongInt);
+{ Enables an engine source's interrupt bits (render and copy share one
+  register: the render engine's in the high half). }
+procedure EnableIntelRenderInterrupts(Gpu: PIntelGpu; Bits: LongWord);
+{ Everything off (before the device is given up or suspended). }
+procedure QuietIntelInterrupts(Gpu: PIntelGpu);
+
+implementation
+
+uses
+  Runtime.Atomic,
+  Kernel.Interrupts,
+  Kernel.Arch.TrapFrame,
+  Kernel.PriorityLevel,
+  Kernel.SpinLock,
+  Kernel.DeferredCalls,
+  Io.PciMessageInterrupts,
+  Debug.Output,
+  Drivers.IntelRegisters,
+  Drivers.IntelDisplayRegisters,
+  Drivers.IntelMmio;
+
+const
+  PipeEnabledEvents = PipeInterruptVblank or PipeInterruptPlane1FlipDone or PipeInterruptFifoUnderrun;
+  IdentityWaitMicroseconds = 100;
+  UnderrunsToLog = 8;
+  AllMasked = LongWord($FFFFFFFF);
+
+var
+  PipeEventRoutine: TIntelPipeEventRoutine;
+  EngineEventRoutine: TIntelEngineEventRoutine;
+
+procedure QuietIntelInterrupts(Gpu: PIntelGpu);
+var
+  Pipe: LongInt;
+begin
+  IntelWrite32(Gpu^.Mmio, Gen11GraphicsMasterInterrupt, 0);
+  IntelWrite32(Gpu^.Mmio, DisplayInterruptControl, 0);
+  for Pipe := 0 to MaximumIntelPipes - 1 do
+  begin
+    IntelWrite32(Gpu^.Mmio, PipeInterruptRegister(PipeInterruptMask, Pipe), AllMasked);
+    IntelWrite32(Gpu^.Mmio, PipeInterruptRegister(PipeInterruptEnable, Pipe), 0);
+    IntelWrite32(Gpu^.Mmio, PipeInterruptRegister(PipeInterruptIdentity, Pipe), AllMasked);
+  end;
+  IntelWrite32(Gpu^.Mmio, Gen11RenderCopyInterruptEnable, 0);
+  IntelWrite32(Gpu^.Mmio, Gen11RenderInterruptMask, AllMasked);
+  IntelWrite32(Gpu^.Mmio, Gen11CopyInterruptMask, AllMasked);
+end;
+
+{ One GT source's identity (gen11_gt_engine_identity): selected, then
+  valid within a few microseconds; acknowledged by writing it back. }
+function TakeGtIdentity(Gpu: PIntelGpu; Bit: LongInt): LongWord;
+begin
+  IntelWrite32(Gpu^.Mmio, Gen11InterruptSelector0, LongWord(1) shl Bit);
+  if not IntelSpinFor(Gpu^.Mmio, Gen11InterruptIdentity0, Gen11InterruptDataValid, Gen11InterruptDataValid,
+     IdentityWaitMicroseconds) then
+    Exit(0);
+  Result := IntelRead32(Gpu^.Mmio, Gen11InterruptIdentity0);
+  IntelWrite32(Gpu^.Mmio, Gen11InterruptIdentity0, Gen11InterruptDataValid);
+end;
+
+procedure TakeGtInterrupts(Gpu: PIntelGpu);
+var
+  Pending: LongWord;
+  Bit: LongInt;
+  Identity: LongWord;
+begin
+  Pending := IntelRead32(Gpu^.Mmio, Gen11GtInterruptDword0);
+  if Pending = 0 then
+    Exit;
+  for Bit := 0 to 31 do
+    if (Pending and (LongWord(1) shl Bit)) <> 0 then
+    begin
+      Identity := TakeGtIdentity(Gpu, Bit);
+      if (Identity and Gen11InterruptEngineMask) <> 0 then
+        AtomicOr(Gpu^.PendingEngineEvents, PtrUInt(1) shl Bit);
+    end;
+  IntelWrite32(Gpu^.Mmio, Gen11GtInterruptDword0, Pending);
+end;
+
+procedure TakeDisplayInterrupts(Gpu: PIntelGpu);
+var
+  Control: LongWord;
+  Pipe: LongInt;
+  Identity: LongWord;
+begin
+  Control := IntelRead32(Gpu^.Mmio, DisplayInterruptControl);
+  if Control = 0 then
+    Exit;
+  IntelWrite32(Gpu^.Mmio, DisplayInterruptControl, 0);
+  for Pipe := 0 to MaximumIntelPipes - 1 do
+    if (Control and (DisplayInterruptPipeA shl Pipe)) <> 0 then
+    begin
+      Identity := IntelRead32(Gpu^.Mmio, PipeInterruptRegister(PipeInterruptIdentity, Pipe));
+      if Identity <> 0 then
+      begin
+        IntelWrite32(Gpu^.Mmio, PipeInterruptRegister(PipeInterruptIdentity, Pipe), Identity);
+        AtomicOr(Gpu^.PendingPipeEvents[Pipe], Identity);
+      end;
+    end;
+  IntelWrite32(Gpu^.Mmio, DisplayInterruptControl, DisplayInterruptEnable);
+end;
+
+procedure HandleIntelInterrupt(Frame: PTrapFrame; Context: Pointer);
+var
+  Gpu: PIntelGpu;
+  Master: LongWord;
+begin
+  Gpu := PIntelGpu(Context);
+  IntelWrite32(Gpu^.Mmio, Gen11GraphicsMasterInterrupt, 0);
+  Master := IntelRead32(Gpu^.Mmio, Gen11GraphicsMasterInterrupt);
+  if Master <> 0 then
+  begin
+    AtomicIncrement(Gpu^.InterruptCount);
+    if (Master and Gen11GtDword0Interrupt) <> 0 then
+      TakeGtInterrupts(Gpu);
+    if (Master and Gen11DisplayInterrupt) <> 0 then
+      TakeDisplayInterrupts(Gpu);
+  end;
+  IntelWrite32(Gpu^.Mmio, Gen11GraphicsMasterInterrupt, Gen11MasterInterruptEnable);
+  if Master <> 0 then
+    QueueDeferredCall(Gpu^.InterruptCall);
+end;
+
+procedure LogUnderrun(Gpu: PIntelGpu; Pipe: LongInt);
+begin
+  AtomicIncrement(Gpu^.UnderrunCount);
+  if Gpu^.UnderrunsLogged >= UnderrunsToLog then
+    Exit;
+  Inc(Gpu^.UnderrunsLogged);
+  DebugBeginMessage;
+  DebugWriteTag('intel');
+  DebugWrite('pipe ');
+  DebugWrite(PipeLetter(Pipe));
+  DebugWrite(' FIFO underrun');
+  if Gpu^.UnderrunsLogged = UnderrunsToLog then
+    DebugWrite(' (no more will be logged)');
+  DebugWriteLine('');
+  DebugEndMessage;
+end;
+
+procedure RunInterruptCall(Context: Pointer);
+var
+  Gpu: PIntelGpu;
+  Pipe: LongInt;
+  Events: LongWord;
+  EngineEvents: LongWord;
+begin
+  Gpu := PIntelGpu(Context);
+  for Pipe := 0 to MaximumIntelPipes - 1 do
+  begin
+    Events := LongWord(AtomicExchange(Gpu^.PendingPipeEvents[Pipe], 0));
+    if Events = 0 then
+      Continue;
+    if (Events and PipeInterruptFifoUnderrun) <> 0 then
+      LogUnderrun(Gpu, Pipe);
+    if Assigned(PipeEventRoutine) then
+      PipeEventRoutine(Gpu, Pipe, Events);
+  end;
+  EngineEvents := LongWord(AtomicExchange(Gpu^.PendingEngineEvents, 0));
+  if (EngineEvents <> 0) and Assigned(EngineEventRoutine) then
+    EngineEventRoutine(Gpu, EngineEvents);
+end;
+
+procedure WritePipeMask(Gpu: PIntelGpu; Pipe: LongInt);
+begin
+  IntelWrite32(Gpu^.Mmio, PipeInterruptRegister(PipeInterruptMask, Pipe),
+    not Gpu^.PipeInterruptsUnmasked[Pipe]);
+end;
+
+procedure UnmaskIntelPipeVblank(Gpu: PIntelGpu; Pipe: LongInt);
+var
+  PreviousLevel: TPriorityLevel;
+begin
+  PreviousLevel := AcquireSpinLockAtLevel(Gpu^.PipeInterruptLock, DeviceLevelHighest);
+  Gpu^.PipeInterruptsUnmasked[Pipe] := Gpu^.PipeInterruptsUnmasked[Pipe] or PipeInterruptVblank;
+  WritePipeMask(Gpu, Pipe);
+  ReleaseSpinLock(Gpu^.PipeInterruptLock, PreviousLevel);
+end;
+
+procedure MaskIntelPipeVblank(Gpu: PIntelGpu; Pipe: LongInt);
+var
+  PreviousLevel: TPriorityLevel;
+begin
+  PreviousLevel := AcquireSpinLockAtLevel(Gpu^.PipeInterruptLock, DeviceLevelHighest);
+  Gpu^.PipeInterruptsUnmasked[Pipe] := Gpu^.PipeInterruptsUnmasked[Pipe] and not LongWord(PipeInterruptVblank);
+  WritePipeMask(Gpu, Pipe);
+  ReleaseSpinLock(Gpu^.PipeInterruptLock, PreviousLevel);
+end;
+
+procedure EnableIntelRenderInterrupts(Gpu: PIntelGpu; Bits: LongWord);
+begin
+  IntelWrite32(Gpu^.Mmio, Gen11RenderCopyInterruptEnable, Bits shl 16);
+  IntelWrite32(Gpu^.Mmio, Gen11RenderInterruptMask, not (Bits shl 16));
+end;
+
+function ConnectIntelInterrupts(Gpu: PIntelGpu; PipeEvents: TIntelPipeEventRoutine;
+  EngineEvents: TIntelEngineEventRoutine): Boolean;
+var
+  Pipe: LongInt;
+begin
+  PipeEventRoutine := PipeEvents;
+  EngineEventRoutine := EngineEvents;
+  InitializeSpinLock(Gpu^.PipeInterruptLock);
+  InitializeDeferredCall(Gpu^.InterruptCall, @RunInterruptCall, Gpu);
+  QuietIntelInterrupts(Gpu);
+  Result := ConnectPciMessageInterrupt(Gpu^.Pci, @HandleIntelInterrupt, Gpu);
+  if not Result then
+  begin
+    DebugBeginMessage;
+    DebugWriteTag('intel');
+    DebugWriteLine('no MSI vector: vblanks come from the KMS core''s timer');
+    DebugEndMessage;
+    Exit;
+  end;
+  for Pipe := 0 to MaximumIntelPipes - 1 do
+  begin
+    Gpu^.PipeInterruptsUnmasked[Pipe] := PipeInterruptFifoUnderrun;
+    WritePipeMask(Gpu, Pipe);
+    IntelWrite32(Gpu^.Mmio, PipeInterruptRegister(PipeInterruptEnable, Pipe), PipeEnabledEvents);
+  end;
+  IntelWrite32(Gpu^.Mmio, DisplayInterruptControl, DisplayInterruptEnable);
+  IntelWrite32(Gpu^.Mmio, Gen11GraphicsMasterInterrupt, Gen11MasterInterruptEnable);
+  Gpu^.InterruptsConnected := True;
+end;
+
+end.

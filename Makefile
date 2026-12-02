@@ -245,6 +245,7 @@ KERNEL_UNIT_DIRECTORIES := \
 	kernel/drivers/devices \
 	kernel/drivers/bus \
 	kernel/drivers/graphics \
+	kernel/drivers/graphics/intel \
 	kernel/filesystems \
 	kernel/runtime kernel/runtime/$(ARCH) \
 	kernel/debug \
@@ -271,7 +272,7 @@ KERNEL_LINKER_SCRIPT := kernel/link/$(ARCH).ld
 LOADER_EFI := $(BUILD_DIRECTORY)/$(EFI_BOOT_FILE)
 KERNEL_ELF := $(BUILD_DIRECTORY)/kernel.elf
 
-.PHONY: unicode-test runtime-text-test call-frame-info-test all loader kernel esp run debug test test-disk image font clean check-kernel imaging-controls-test icon-test apps-test paint-test aml-test region-tree-test mapped-file-test frame-run-test clock-page-test hpet-test mount-test scheduler-policy-test responsiveness-policy-test acpi-power-test sntp-test aslr-test acpi-device-test device-tree-test gem-descriptor-test serial-port-test hdmi-audio-test usb-descriptor-test nvme-queue-test acpi-table-test virtio-used-ring-test graphics-logic-test tcp-test drawing-test font-test text-test chart-test settings-test files-test browser-test controls-test date-controls-test shell-test suspend-stress \
+.PHONY: unicode-test runtime-text-test call-frame-info-test all loader kernel esp run debug test test-disk image font clean check-kernel imaging-controls-test icon-test apps-test paint-test aml-test region-tree-test mapped-file-test frame-run-test clock-page-test hpet-test mount-test scheduler-policy-test responsiveness-policy-test acpi-power-test sntp-test aslr-test acpi-device-test device-tree-test gem-descriptor-test serial-port-test hdmi-audio-test usb-descriptor-test nvme-queue-test acpi-table-test virtio-used-ring-test graphics-logic-test intel-gpu-test tcp-test drawing-test font-test text-test chart-test settings-test files-test browser-test controls-test date-controls-test shell-test suspend-stress \
 	crypto-test tls-test wget-test http-test ipv6-test network-protocol-test image-test compression-test archive-test decompression-test media-test video-test ssh-test netstat-test av1-test \
 	ports-test pkg-test quic-test css-test wasm-test wasm-spec-test wasm-spec-test-3 svg-test web-test javascript-test test262 test262-expectations web-layout-test webrender web-load-test web-script-test webbrowse wpt web-ipc-test navigation-controls-test update-fonts
 
@@ -642,7 +643,7 @@ $(TEST_DISK): scripts/make-test-disk.sh scripts/exfat-tool.py
 
 test-disk: $(TEST_DISK)
 
-test: unicode-test runtime-text-test c-abi-check c-abi-layout-test c-header-example-test call-frame-info-test native-fpc-test aml-test region-tree-test mapped-file-test frame-run-test mount-test file-system-image-test scheduler-policy-test responsiveness-policy-test clock-page-test aslr-test acpi-device-test acpi-power-test sntp-test device-tree-test gem-descriptor-test serial-port-test hdmi-audio-test usb-descriptor-test nvme-queue-test acpi-table-test virtio-used-ring-test graphics-logic-test tcp-test pi5-eeprom-test drawing-test font-test text-test chart-test settings-test files-test browser-test controls-test date-controls-test shell-test apps-test paint-test crypto-test tls-test wget-test http-test ipv6-test network-protocol-test image-test compression-test archive-test decompression-test media-test video-test ssh-test netstat-test av1-test \
+test: unicode-test runtime-text-test c-abi-check c-abi-layout-test c-header-example-test call-frame-info-test native-fpc-test aml-test region-tree-test mapped-file-test frame-run-test mount-test file-system-image-test scheduler-policy-test responsiveness-policy-test clock-page-test aslr-test acpi-device-test acpi-power-test sntp-test device-tree-test gem-descriptor-test serial-port-test hdmi-audio-test usb-descriptor-test nvme-queue-test acpi-table-test virtio-used-ring-test graphics-logic-test intel-gpu-test tcp-test pi5-eeprom-test drawing-test font-test text-test chart-test settings-test files-test browser-test controls-test date-controls-test shell-test apps-test paint-test crypto-test tls-test wget-test http-test ipv6-test network-protocol-test image-test compression-test archive-test decompression-test media-test video-test ssh-test netstat-test av1-test \
 		quic-test css-test wasm-test svg-test web-test javascript-test web-layout-test web-load-test web-script-test web-ipc-test navigation-controls-test imaging-controls-test icon-test cache-policy-test ports-test pkg-test hpet-test clang-driver-test esp $(TEST_DISK) \
 		$(SYSTEM_DISK)
 	scripts/test-qemu.sh $(ARCH) $(ESP_DIRECTORY) $(TEST_DISK) $(SYSTEM_DISK)
@@ -1060,6 +1061,21 @@ $(GRAPHICS_LOGIC_TEST): $(GRAPHICS_LOGIC_SOURCES)
 
 graphics-logic-test: $(GRAPHICS_LOGIC_TEST)
 	$(GRAPHICS_LOGIC_TEST)
+
+# The Intel GPU driver's pure logic (docs/Graphics.md, "The Intel driver"):
+# platforms, stolen memory, GTT entries, mode timings, the VBT parser.
+INTEL_GPU_TEST := build/tools/IntelGpuTest
+INTEL_GPU_SOURCES := $(wildcard tools/IntelGpuTest/*.pas) $(wildcard kernel/drivers/graphics/intel/*.pas) \
+	kernel/drivers/devices/Drivers.Edid.pas kernel/drivers/devices/Drivers.DisplayModes.pas \
+	shared/Abi.Graphics.pas $(GRAPHICS_ABI_SOURCES)
+
+$(INTEL_GPU_TEST): $(INTEL_GPU_SOURCES)
+	@mkdir -p build/tools/intel-gpu-units
+	$(FPC) -O2 -Cr -Co -Futools/IntelGpuTest -Fukernel/drivers/graphics/intel -Fukernel/drivers/devices -Fushared \
+		-FEbuild/tools -FUbuild/tools/intel-gpu-units tools/IntelGpuTest/IntelGpuTest.pas
+
+intel-gpu-test: $(INTEL_GPU_TEST)
+	$(INTEL_GPU_TEST)
 
 # What a virtio device writes into a used ring, checked (Drivers.VirtioUsedRing).
 VIRTIO_USED_RING_TEST := build/tools/VirtioUsedRingTest
