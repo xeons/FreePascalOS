@@ -81,6 +81,7 @@ uses
   Sys.Display,
   Sys.Graphics,
   Sys.Kms,
+  Sys.DisplayKms,
   Sys.Objects,
   Sys.Semaphores,
   Sys.NamedObjects,

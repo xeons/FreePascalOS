@@ -76,6 +76,9 @@ type
     Capabilities: LongWord;
     { With DisplayCapabilityHardwareCursor: the cursor image area. }
     CursorPixels: PLongWord;
+    { A graphics card's output driven through KMS (Sys.DisplayKms), nil
+      for a display used through its display device alone. }
+    Kms: Pointer;
   end;
 
 { Returns ErrorNone or an error code (ErrorBusy: another program has
@@ -103,10 +106,14 @@ function SetDisplayCursorImage(const Display: TDisplay; Image: PLongWord; Width,
 { The hotspot's place, pixels of the mode. }
 function MoveDisplayCursor(const Display: TDisplay; X, Y: LongInt): LongInt;
 function ShowDisplayCursor(const Display: TDisplay; Visible: Boolean): LongInt;
+{ Whether the display is a graphics card's output this program drives
+  through KMS (its own framebuffer on the card, docs/Graphics.md). }
+function DisplayUsesGraphicsCard(const Display: TDisplay): Boolean;
 
 implementation
 
 uses
+  Sys.DisplayKms,
   Runtime.Memory,
   Runtime.Text,
   Sys.Kernel,
@@ -169,6 +176,52 @@ begin
     Display.CursorPixels := PLongWord(Address);
 end;
 
+{ The scale for a DPI, as the kernel works it out: to the nearest
+  quarter of 96, at least 100%. }
+function ScaleForDpi(Dpi: LongWord): LongWord;
+begin
+  Result := (Dpi * 100 + DisplayBaseDpi * 25 div 2) div (DisplayBaseDpi * 25) * 25;
+  if Result < 100 then
+    Result := 100;
+end;
+
+{ A display that is a graphics card's output is driven through the card
+  (Sys.DisplayKms): its framebuffer and cursor become the program's own
+  on the card. Left as it is if that cannot be done. }
+procedure DriveThroughCard(var Display: TDisplay);
+var
+  Output: Int64;
+  Kms: PKmsDisplay;
+begin
+  Output := KernelControlHandle(Display.Handle, ControlDisplayGetGraphicsOutput, 0);
+  if Output < 0 then
+    Exit;
+  if StartKmsDisplay(LongInt(QWord(Output) and $FFFFFFFF), LongWord(QWord(Output) shr 32), Display.Width,
+     Display.Height, Kms) <> ErrorNone then
+    Exit;
+  Display.Kms := Kms;
+  if Display.Pixels <> nil then
+    KernelFreeMemory(Display.Pixels);
+  if Display.CursorPixels <> nil then
+    KernelFreeMemory(Display.CursorPixels);
+  Display.Pixels := PLongWord(Kms^.Buffer.Pixels);
+  Display.Pitch := Kms^.Buffer.Pitch;
+  Display.Format := DisplayFormatBlueGreenRed;
+  Display.Capabilities := (Display.Capabilities or DisplayCapabilityNeedsFlush or
+    DisplayCapabilityMemoryFramebuffer) and not LongWord(DisplayCapabilityHardwareCursor);
+  Display.CursorPixels := nil;
+  if Kms^.CursorId <> 0 then
+  begin
+    Display.CursorPixels := PLongWord(Kms^.Cursor.Pixels);
+    Display.Capabilities := Display.Capabilities or DisplayCapabilityHardwareCursor;
+  end;
+end;
+
+function DisplayUsesGraphicsCard(const Display: TDisplay): Boolean;
+begin
+  Result := Display.Kms <> nil;
+end;
+
 function OpenDisplay(out Display: TDisplay; Number: LongInt): LongInt;
 var
   Path: array[0..31] of Char;
@@ -186,6 +239,7 @@ begin
     Exit;
   end;
   MapCursorImage(Display);
+  DriveThroughCard(Display);
 end;
 
 function DisplayModeCount(const Display: TDisplay): LongInt;
@@ -218,6 +272,21 @@ function SetDisplayMode(var Display: TDisplay; Width, Height: LongWord): LongInt
 var
   Value: Int64;
 begin
+  if Display.Kms <> nil then
+  begin
+    Result := SetKmsDisplayMode(PKmsDisplay(Display.Kms), Width, Height);
+    if Result <> ErrorNone then
+      Exit;
+    Display.Width := Width;
+    Display.Height := Height;
+    Display.Pixels := PLongWord(PKmsDisplay(Display.Kms)^.Buffer.Pixels);
+    Display.Pitch := PKmsDisplay(Display.Kms)^.Buffer.Pitch;
+    { The DPI follows the mode, as the kernel's display device has it. }
+    if Display.WidthMillimetres > 0 then
+      Display.Dpi := (Width * 254 + Display.WidthMillimetres * 5) div (Display.WidthMillimetres * 10);
+    Display.ScalePercent := ScaleForDpi(Display.Dpi);
+    Exit;
+  end;
   Value := KernelControlHandle(Display.Handle, ControlDisplaySetMode, QWord(Width) or (QWord(Height) shl 32));
   if Value < 0 then
     Exit(ErrorCodeOf(Value));
@@ -230,7 +299,18 @@ begin
 end;
 
 procedure CloseDisplay(var Display: TDisplay);
+var
+  Kms: PKmsDisplay;
 begin
+  if Display.Kms <> nil then
+  begin
+    { The framebuffer and cursor are the card's buffers: they go with it. }
+    Kms := PKmsDisplay(Display.Kms);
+    StopKmsDisplay(Kms);
+    Display.Kms := nil;
+    Display.Pixels := nil;
+    Display.CursorPixels := nil;
+  end;
   if Display.Pixels <> nil then
     KernelFreeMemory(Display.Pixels);
   if Display.CursorPixels <> nil then
@@ -286,6 +366,8 @@ begin
     Bottom := LongInt(Display.Height);
   if (Right <= X) or (Bottom <= Y) then
     Exit(ErrorNone);
+  if Display.Kms <> nil then
+    Exit(FlushKmsDisplay(PKmsDisplay(Display.Kms), X, Y, Right - X, Bottom - Y));
   Result := ControlResult(KernelControlHandle(Display.Handle, ControlDisplayFlush, QWord(X) or (QWord(Y) shl 16) or
     (QWord(Right - X) shl 32) or (QWord(Bottom - Y) shl 48)));
 end;
@@ -304,18 +386,24 @@ begin
   for Row := 0 to Height - 1 do
     CopyMemory(PByte(Display.CursorPixels) + PtrUInt(Row) * DisplayCursorSize * SizeOf(LongWord),
       PByte(Image) + PtrUInt(Row) * PtrUInt(Width) * SizeOf(LongWord), PtrUInt(Width) * SizeOf(LongWord));
+  if Display.Kms <> nil then
+    Exit(SetKmsCursorImage(PKmsDisplay(Display.Kms), HotspotX, HotspotY));
   Result := ControlResult(KernelControlHandle(Display.Handle, ControlDisplaySetCursorImage,
     QWord(HotspotX) or (QWord(HotspotY) shl 16)));
 end;
 
 function MoveDisplayCursor(const Display: TDisplay; X, Y: LongInt): LongInt;
 begin
+  if Display.Kms <> nil then
+    Exit(MoveKmsCursor(PKmsDisplay(Display.Kms), X, Y));
   Result := ControlResult(KernelControlHandle(Display.Handle, ControlDisplayMoveCursor,
     QWord(LongWord(X)) or (QWord(LongWord(Y)) shl 32)));
 end;
 
 function ShowDisplayCursor(const Display: TDisplay; Visible: Boolean): LongInt;
 begin
+  if Display.Kms <> nil then
+    Exit(ShowKmsCursor(PKmsDisplay(Display.Kms), Visible));
   Result := ControlResult(KernelControlHandle(Display.Handle, ControlDisplayShowCursor, Ord(Visible)));
 end;
 

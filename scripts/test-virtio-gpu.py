@@ -365,14 +365,16 @@ checks.append(('displaybench: full-screen, partial and cursor rates',
                in received))
 
 # The display server: the classic theme's plain desktop colour, a window
-# on the virtio display.
+# on the virtio display, which it drives through KMS (its own framebuffer
+# on card0, marked damaged; the pointer on the cursor plane).
 type_on_serial(b'settings set -s Appearance/Theme classic; m=DONE; echo CLASSIC $m\r')
 wait_for('CLASSIC DONE', 10)
 type_on_serial(b'displayserver &\r')
-presented = wait_for('displayserver: display 1 presents damaged rectangles copied and flushed to the device, '
-                     'hardware pointer', 30)
+presented = wait_for('displayserver: display 1 presents damaged rectangles copied to its own framebuffer on the '
+                     'graphics card (KMS) and marked damaged, hardware pointer', 30)
 placed = wait_for_pattern(r'displayserver: display 1: 1024x768 at 1280,0, (\d+) DPI, scale (\d+)%', 5)
-checks.append(('the display server flushes the virtio display and uses its cursor', presented and placed is not None))
+checks.append(('the display server drives the virtio display through KMS and uses its cursor plane',
+               presented and placed is not None))
 scale = int(placed.group(2)) if placed else 100
 time.sleep(1)
 type_on_serial(b'wintest -t Virtio -x 1400 -y 100 -c 80C0F0 > /tmp/virtio.log &\r')
