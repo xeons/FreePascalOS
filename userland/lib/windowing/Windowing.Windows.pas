@@ -101,9 +101,14 @@ uses
   Windowing.WindowIcons;
 
 type
+  TWindow = class;
+  { Number: the thumbnail button pressed (Windowing.TaskbarButtons). }
+  TThumbnailButtonEvent = procedure(Sender: TWindow; Number: LongWord) of object;
+
   TWindow = class(TMessageReceiver)
   private
     FId: LongWord;
+    FOnThumbnailButton: TThumbnailButtonEvent;
     FFlags: LongWord;
     FTitle: string;
     FIconName: string;
@@ -260,6 +265,9 @@ type
     { The window it belongs to and stays above (nil: none); never one it
       owns. }
     property Owner: TWindow read FOwner write SetOwner;
+    { One of its buttons under its thumbnail on the taskbar was pressed
+      (Windowing.TaskbarButtons). }
+    property OnThumbnailButton: TThumbnailButtonEvent read FOnThumbnailButton write FOnThumbnailButton;
     { A disabled window is not activated and gets no input (the server
       sees to it). }
     property Enabled: Boolean read FEnabled write SetEnabled;
@@ -308,6 +316,7 @@ uses
   Windowing.HandleWatches,
   Windowing.EndRequests,
   Windowing.Shell,
+  Windowing.Notifications,
   Windowing.Clipboard;
 
 const
@@ -975,6 +984,13 @@ begin
     DeliverShellEvent(Message);
     Exit;
   end;
+  { What became of this program's notifications, a click on its
+    notification icon: no window's. }
+  if IsNotificationEvent(Message.Kind) then
+  begin
+    DeliverNotificationEvent(Message);
+    Exit;
+  end;
   { The clipboard: no window's. }
   if IsClipboardEvent(Message.Kind) then
   begin
@@ -1051,6 +1067,9 @@ begin
       end;
     EventScaleChanged:
       Window.TakeNewScale(Message.Code, LongWord(Message.Value));
+    EventThumbnailButtonPressed:
+      if Assigned(Window.FOnThumbnailButton) then
+        Window.FOnThumbnailButton(Window, LongWord(Message.Value));
   end;
 end;
 

@@ -28,6 +28,13 @@
   its release neither, so a program never sees half a key. The keys go
   when the shell does. While the screen is locked (Server.ScreenLock)
   they are swallowed: neither the shell nor any window hears them.
+
+  A key taken to hold the keyboard (HotkeyHoldsKeyboard: Alt+Tab, a
+  window switcher shown while Alt is held) sends every key after it to
+  the shell as well (EventHotkey with HotkeyHeldKey, pressed or let
+  go), until the modifiers it was taken with are all let go: then the
+  shell hears HotkeyReleased and the keys go to the active window
+  again.
 }
 unit Server.Hotkeys;
 
@@ -38,8 +45,9 @@ interface
 uses
   Abi.SystemCalls;
 
-{ Takes (Take) or gives back the key Code with Modifiers for the shell. }
-procedure SetHotkey(Code, Modifiers: LongWord; Take: Boolean);
+{ Takes (Take) or gives back the key Code with Modifiers for the shell;
+  Flags: HotkeyHoldsKeyboard. }
+procedure SetHotkey(Code, Modifiers: LongWord; Take: Boolean; Flags: LongWord);
 { The shell is gone: so are its keys. }
 procedure ForgetHotkeys;
 { True if the key event is the shell's (it has been sent there): it must
@@ -54,7 +62,7 @@ uses
   Server.ScreenLock;
 
 const
-  MaximumHotkeys = 16;
+  MaximumHotkeys = 64;
   { The modifiers that tell one key combination from another. }
   ComparedModifiers = ModifierShift or ModifierControl or ModifierAlt or ModifierAltGr or ModifierSuper;
   NoKey = High(LongWord);
@@ -63,6 +71,7 @@ type
   THotkey = record
     Code: LongWord;
     Modifiers: LongWord;
+    Flags: LongWord;
   end;
 
 var
@@ -70,6 +79,9 @@ var
   HotkeyCount: LongInt;
   { A key that was taken when pressed: its release is taken too. }
   HeldHotkeyCode: LongWord = NoKey;
+  { While a key that holds the keyboard is held: the modifiers it was
+    taken with (0: none is held). }
+  HoldingModifiers: LongWord;
 
 function IndexOfHotkey(Code, Modifiers: LongWord): LongInt;
 var
@@ -81,16 +93,19 @@ begin
   Result := -1;
 end;
 
-procedure SetHotkey(Code, Modifiers: LongWord; Take: Boolean);
+procedure SetHotkey(Code, Modifiers: LongWord; Take: Boolean; Flags: LongWord);
 var
   Index: LongInt;
 begin
   Modifiers := Modifiers and ComparedModifiers;
   Index := IndexOfHotkey(Code, Modifiers);
-  if Take and (Index < 0) and (HotkeyCount < MaximumHotkeys) then
+  if Take and (Index >= 0) then
+    Hotkeys[Index].Flags := Flags
+  else if Take and (HotkeyCount < MaximumHotkeys) then
   begin
     Hotkeys[HotkeyCount].Code := Code;
     Hotkeys[HotkeyCount].Modifiers := Modifiers;
+    Hotkeys[HotkeyCount].Flags := Flags;
     Inc(HotkeyCount);
   end
   else if not Take and (Index >= 0) then
@@ -104,12 +119,44 @@ procedure ForgetHotkeys;
 begin
   HotkeyCount := 0;
   HeldHotkeyCode := NoKey;
+  HoldingModifiers := 0;
+end;
+
+procedure TellShell(Code, Modifiers, Flags: LongWord; Value: LongInt);
+var
+  Message: TWindowMessage;
+begin
+  Message := NewMessage(EventHotkey, 0);
+  Message.Code := Code;
+  Message.Modifiers := Modifiers;
+  Message.Flags := Flags;
+  Message.Value := Value;
+  if not ScreenLocked then
+    SendToShell(Message);
+end;
+
+{ A key while a key holding the keyboard is held: the shell's, and the
+  hold ends with its modifiers. }
+procedure TakeHeldKey(const Event: TAbiInputEvent);
+begin
+  HeldHotkeyCode := NoKey;
+  TellShell(Event.Code, Event.Modifiers, HotkeyHeldKey, Event.Value);
+  if (Event.Modifiers and HoldingModifiers) = 0 then
+  begin
+    HoldingModifiers := 0;
+    TellShell(0, Event.Modifiers, HotkeyReleased, 0);
+  end;
 end;
 
 function TakeHotkeyEvent(const Event: TAbiInputEvent): Boolean;
 var
-  Message: TWindowMessage;
+  Index: LongInt;
 begin
+  if HoldingModifiers <> 0 then
+  begin
+    TakeHeldKey(Event);
+    Exit(True);
+  end;
   if Event.Value = 0 then
   begin
     Result := Event.Code = HeldHotkeyCode;
@@ -117,14 +164,14 @@ begin
       HeldHotkeyCode := NoKey;
     Exit;
   end;
-  if IndexOfHotkey(Event.Code, Event.Modifiers and ComparedModifiers) < 0 then
+  Index := IndexOfHotkey(Event.Code, Event.Modifiers and ComparedModifiers);
+  if Index < 0 then
     Exit(False);
   HeldHotkeyCode := Event.Code;
-  Message := NewMessage(EventHotkey, 0);
-  Message.Code := Event.Code;
-  Message.Modifiers := Event.Modifiers;
-  if not ScreenLocked then
-    SendToShell(Message);
+  TellShell(Event.Code, Event.Modifiers, 0, 1);
+  if ((Hotkeys[Index].Flags and HotkeyHoldsKeyboard) <> 0) and (Hotkeys[Index].Modifiers <> 0) and
+     not ScreenLocked then
+    HoldingModifiers := Hotkeys[Index].Modifiers;
   Result := True;
 end;
 

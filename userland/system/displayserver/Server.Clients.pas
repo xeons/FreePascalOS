@@ -111,7 +111,11 @@ uses
   Server.DataOffers,
   Server.WindowIcons,
   Server.ScreenLock,
-  Server.Responsiveness;
+  Server.Responsiveness,
+  Server.VirtualDesktops,
+  Server.TaskbarStates,
+  Server.Thumbnails,
+  Server.Peek;
 
 constructor TClient.Create(ClientChannel: Int64; ClientProcessId: QWord; ClientUserId: LongWord);
 begin
@@ -235,6 +239,7 @@ begin
   end;
   LogicalToDesktop(Message.Left, Message.Top, Window.ClientLeft, Window.ClientTop);
   Window.Title := MessageText(Message);
+  PutOnCurrentDesktop(Window);
   Reply := NewMessage(EventWindowCreated, Window.Id);
   SendToClient(Client, Reply);
   { The program drew it at display 0's scale (what it was welcomed with);
@@ -318,7 +323,11 @@ begin
   { Its windows' list follows from the server's loop (Server.Shell);
     the icons there are already are told now. }
   if Reply.Value <> 0 then
+  begin
     TellShellAllNotificationIcons;
+    TellShellDesktops;
+    TellShellAllTaskbarStates;
+  end;
 end;
 
 procedure SendWelcome(Client: TClient);
@@ -439,7 +448,11 @@ begin
       ListWindowsFor(Client);
     RequestRegisterHotkey:
       if IsShell(Client) then
-        SetHotkey(Message.Code, Message.Modifiers, Message.Value <> 0);
+        SetHotkey(Message.Code, Message.Modifiers, Message.Value <> 0, Message.Flags);
+    RequestDesktops:
+      CarryOutDesktopsRequest(Client, Message);
+    RequestPeek:
+      CarryOutPeekRequest(Client, Message);
   else
     Result := False;
   end;
@@ -471,17 +484,39 @@ begin
     CreateWindowFor(Client, Message, Handle);
     Exit;
   end;
+  { Notifications: a section comes with RequestShowNotification. }
+  if CarryOutNotificationRequest(Client, Message, Handle) then
+    Exit;
   if Message.Kind = RequestManageWindow then
   begin
     if Handle >= 0 then
       CloseHandle(Handle);
     Window := FindWindow(Message.Window);
     if (Window <> nil) and MayManageWindow(Client, Window) then
-      ManageWindow(Window, Message.Code);
+      ManageWindow(Window, Message);
+    Exit;
+  end;
+  { About windows that may be another program's: its taskbar button
+    (the shell presses a thumbnail button), its thumbnail. }
+  if (Message.Kind = RequestDescribeWindowThumbnail) or (Message.Kind = RequestPressThumbnailButton) then
+  begin
+    if Handle >= 0 then
+      CloseHandle(Handle);
+    Window := FindWindow(Message.Window);
+    if Message.Kind = RequestDescribeWindowThumbnail then
+      DescribeThumbnail(Client, Window, Message.Width, Message.Height)
+    else if Window <> nil then
+      CarryOutTaskbarRequest(Client, Window, Message);
     Exit;
   end;
   Window := OwnWindow(Client, Message);
   if Window = nil then
+  begin
+    if Handle >= 0 then
+      CloseHandle(Handle);
+    Exit;
+  end;
+  if CarryOutTaskbarRequest(Client, Window, Message) then
   begin
     if Handle >= 0 then
       CloseHandle(Handle);
@@ -519,7 +554,12 @@ begin
          Window.ClientTop + Message.Top, Message.Width, Message.Height), ClientRectangle(Window), Changed) then
         AddDamage(Changed);
     RequestActivate:
-      ActivateWindow(Window);
+      { A program does not switch the virtual desktop: its window
+        asks for attention there instead. }
+      if IsOnCurrentDesktop(Window) then
+        ActivateWindow(Window)
+      else
+        AskForAttention(DesktopHolder(Window));
     RequestSetCapture:
       SetPointerCapture(Window, Message.Value <> 0);
     RequestSetPointerLock:

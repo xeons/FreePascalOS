@@ -25,7 +25,19 @@
   gives (programs' numbers may clash). They are kept while no shell runs,
   so a shell that starts later still shows them, and they go when their
   program ends. What an icon shows is one of the pictures the shell
-  draws (NotificationPicture*): programs send no pixels.
+  draws (NotificationPicture*): programs send no pixels. The shell hears
+  each icon's program (its process) and the program's own number for
+  it, so it can keep the user's choices about an icon; a click on an
+  icon the shell does not handle itself is told to its program
+  (RequestClickNotificationIcon, EventNotificationIconClicked).
+
+  Notifications are messages a program shows in a pop-up by the
+  notification area (RequestShowNotification): a picture, a title and
+  a text, which travel in a section. The server numbers them, passes
+  them to the shell (EventNotificationShown) and tells the program
+  what became of each (clicked, or gone: EventNotificationAnswered,
+  from RequestAnswerNotification) if it still runs. Without a shell
+  they are dropped.
 }
 unit Server.Notifications;
 
@@ -35,6 +47,7 @@ unit Server.Notifications;
 interface
 
 uses
+  Windowing.Protocol,
   Server.Clients;
 
 { Shows (Show) or takes away the icon Client numbers Code, with Picture
@@ -45,15 +58,23 @@ procedure SetNotificationIcon(Client: TClient; Code: LongWord; Show: Boolean; Pi
 procedure ForgetClientNotificationIcons(Client: TClient);
 { Tells the shell (just registered) about every icon there is. }
 procedure TellShellAllNotificationIcons;
+{ Carries out RequestShowNotification (Handle: its section, closed
+  here), RequestAnswerNotification and RequestClickNotificationIcon;
+  False if Message is none of them. }
+function CarryOutNotificationRequest(Client: TClient; const Message: TWindowMessage; Handle: Int64): Boolean;
 
 implementation
 
 uses
-  Windowing.Protocol,
+  Abi.SystemCalls,
+  Sys.Objects,
   Server.Shell;
 
 const
   MaximumIcons = 64;
+  { Notifications the server remembers the programs of (the oldest go
+    first: the shell answers long before). }
+  MaximumPendingNotifications = 64;
 
 type
   TNotificationIcon = record
@@ -66,9 +87,18 @@ type
     Tooltip: string;
   end;
 
+  TPendingNotification = record
+    { The server's number for it, the program's, and the program. }
+    Number: LongWord;
+    Code: LongWord;
+    Client: TClient;
+  end;
+
 var
   Icons: array of TNotificationIcon;
   NextNumber: LongWord = 1;
+  Pending: array of TPendingNotification;
+  NextNotificationNumber: LongWord = 1;
 
 function IndexOfIcon(Client: TClient; Code: LongWord): LongInt;
 var
@@ -88,6 +118,8 @@ begin
   Message.Code := Icon.Number;
   Message.Value := Ord(Shown);
   Message.Flags := Icon.Picture;
+  Message.Width := LongInt(Icon.Client.ProcessId);
+  Message.Height := LongInt(Icon.Code);
   SetMessageText(Message, Icon.Tooltip);
   SendToShell(Message);
 end;
@@ -136,6 +168,132 @@ begin
   for Index := High(Icons) downto 0 do
     if Icons[Index].Client = Client then
       RemoveIcon(Index);
+  { Their answers have nobody to go to. }
+  for Index := High(Pending) downto 0 do
+    if Pending[Index].Client = Client then
+      Delete(Pending, Index, 1);
+end;
+
+{ The bytes of a notification's section (at most
+  MaximumNotificationBytes). }
+function SectionText(Handle: Int64; Length: LongInt): string;
+var
+  Bytes: Pointer;
+begin
+  Result := '';
+  if (Handle < 0) or (Length <= 0) then
+    Exit;
+  if Length > MaximumNotificationBytes then
+    Length := MaximumNotificationBytes;
+  Bytes := MapSection(Handle, 0, QWord(Length));
+  if Bytes = nil then
+    Exit;
+  SetLength(Result, Length);
+  Move(Bytes^, Result[1], Length);
+  UnmapSection(Bytes);
+end;
+
+{ The server's number of Client's icon Code (0: none). }
+function IconNumber(Client: TClient; Code: LongWord): LongWord;
+var
+  Index: LongInt;
+begin
+  Result := 0;
+  if Code = 0 then
+    Exit;
+  Index := IndexOfIcon(Client, Code);
+  if Index >= 0 then
+    Result := Icons[Index].Number;
+end;
+
+procedure ShowNotification(Client: TClient; const Message: TWindowMessage; Handle: Int64);
+var
+  Text: string;
+  Shown: TWindowMessage;
+  Section: Int64;
+  Bytes: Pointer;
+begin
+  Text := SectionText(Handle, Message.Width);
+  if not ShellRuns or (Text = '') then
+    Exit;
+  Section := CreateSection(QWord(Length(Text)));
+  if Section < 0 then
+    Exit;
+  Bytes := MapSection(Section, 0, QWord(Length(Text)));
+  if Bytes = nil then
+  begin
+    CloseHandle(Section);
+    Exit;
+  end;
+  Move(Text[1], Bytes^, Length(Text));
+  UnmapSection(Bytes);
+  if Length(Pending) = MaximumPendingNotifications then
+    Delete(Pending, 0, 1);
+  SetLength(Pending, Length(Pending) + 1);
+  Pending[High(Pending)].Number := NextNotificationNumber;
+  Pending[High(Pending)].Code := Message.Code;
+  Pending[High(Pending)].Client := Client;
+  Shown := NewMessage(EventNotificationShown, 0);
+  Shown.Value := LongInt(NextNotificationNumber);
+  Shown.Code := IconNumber(Client, LongWord(Message.Value));
+  Shown.Flags := Message.Flags;
+  Shown.Width := Length(Text);
+  Shown.Height := LongInt(Client.ProcessId);
+  Inc(NextNotificationNumber);
+  SendToShellWithHandle(Shown, Section);
+  CloseHandle(Section);
+end;
+
+procedure AnswerNotification(Number, Answer: LongWord);
+var
+  Index: LongInt;
+  Message: TWindowMessage;
+begin
+  for Index := 0 to High(Pending) do
+    if Pending[Index].Number = Number then
+    begin
+      Message := NewMessage(EventNotificationAnswered, 0);
+      Message.Code := Answer;
+      Message.Value := LongInt(Pending[Index].Code);
+      SendToClient(Pending[Index].Client, Message);
+      Delete(Pending, Index, 1);
+      Exit;
+    end;
+end;
+
+procedure ClickIcon(Number: LongWord; Button: LongInt);
+var
+  Index: LongInt;
+  Message: TWindowMessage;
+begin
+  for Index := 0 to High(Icons) do
+    if Icons[Index].Number = Number then
+    begin
+      Message := NewMessage(EventNotificationIconClicked, 0);
+      Message.Code := Icons[Index].Code;
+      Message.Value := Button;
+      SendToClient(Icons[Index].Client, Message);
+      Exit;
+    end;
+end;
+
+function CarryOutNotificationRequest(Client: TClient; const Message: TWindowMessage; Handle: Int64): Boolean;
+begin
+  Result := True;
+  case Message.Kind of
+    RequestShowNotification:
+      ShowNotification(Client, Message, Handle);
+    RequestAnswerNotification:
+      if IsShell(Client) then
+        AnswerNotification(LongWord(Message.Value), Message.Code);
+    RequestClickNotificationIcon:
+      if IsShell(Client) then
+        ClickIcon(Message.Code, Message.Value);
+  else
+    Result := False;
+  end;
+  if Result and (Handle >= 0) then
+    CloseHandle(Handle);
 end;
 
 procedure TellShellAllNotificationIcons;

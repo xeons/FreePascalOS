@@ -51,6 +51,8 @@ uses
   Windowing.Shell,
   Windowing.WindowList,
   Windowing.WindowIcons,
+  Windowing.WindowThumbnails,
+  Windowing.TaskbarButtons,
   Windowing.Sessions,
   Windowing.Notifications,
   Windowing.EndRequests,
