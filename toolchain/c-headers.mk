@@ -93,6 +93,70 @@ c-abi-layout-test: $(C_ABI_HEADER)
 	@echo "c-abi-layout-test: $$(grep -c '^record' $(C_ABI_LAYOUT_DIRECTORY)/c.txt) records and" \
 		"$$(grep -c '^constant' $(C_ABI_LAYOUT_DIRECTORY)/c.txt) constants agree"
 
+# The graphics devices' interfaces (docs/Graphics.md): <freepascalos/drm/*.h>,
+# compiled as C and C++ in c-abi-check and laid out in c-abi-layout-test like
+# abi.h - and, for those that are Linux's, laid out once more over the build
+# machine's Linux headers (/usr/include/drm, when there) through the stand-ins
+# in toolchain/linux-drm-headers, which must print the same: Linux's names,
+# numbers and layouts.
+GRAPHICS_INTERFACES := graphics graphics-modes graphics-virtio graphics-system
+GRAPHICS_LINUX_INTERFACES := graphics graphics-modes graphics-virtio
+GRAPHICS_ABI_SOURCES := shared/Abi.Graphics.inc shared/Abi.GraphicsModes.inc shared/Abi.GraphicsVirtio.inc \
+	shared/Abi.GraphicsSystem.inc
+GRAPHICS_ABI_INCLUDE := $(C_HEADERS_DIRECTORY)/graphics
+GRAPHICS_ABI_STAMP := $(GRAPHICS_ABI_INCLUDE)/.generated
+LINUX_DRM_HEADER := /usr/include/drm/drm.h
+LINUX_DRM_STAND_INS := toolchain/linux-drm-headers
+
+.PHONY: graphics-abi-check graphics-abi-layout-test
+c-abi-header: $(GRAPHICS_ABI_STAMP)
+c-abi-check: graphics-abi-check
+c-abi-layout-test: graphics-abi-layout-test
+
+$(GRAPHICS_ABI_STAMP): $(C_HEADER_GENERATOR) $(GRAPHICS_ABI_SOURCES)
+	@for interface in $(GRAPHICS_INTERFACES); do \
+		echo "python3 -B scripts/make-c-headers.py header $$interface $(GRAPHICS_ABI_INCLUDE)"; \
+		python3 -B scripts/make-c-headers.py header $$interface $(GRAPHICS_ABI_INCLUDE) || exit 1; \
+	done
+	@touch $@
+
+graphics-abi-check: $(GRAPHICS_ABI_STAMP)
+	@mkdir -p $(C_HEADERS_DIRECTORY)
+	@printf '#include <freepascalos/drm/%s>\n' drm.h drm_mode.h virtgpu_drm.h fpos_drm.h \
+		> $(C_HEADERS_DIRECTORY)/graphics-user.c
+	$(HOST_CC) -std=c11 $(C_ABI_WARNINGS) -fsyntax-only -I$(GRAPHICS_ABI_INCLUDE) $(C_HEADERS_DIRECTORY)/graphics-user.c
+	$(HOST_CXX) -std=c++20 $(C_ABI_WARNINGS) -fsyntax-only -I$(GRAPHICS_ABI_INCLUDE) -x c++ \
+		$(C_HEADERS_DIRECTORY)/graphics-user.c
+
+graphics-abi-layout-test: $(GRAPHICS_ABI_STAMP)
+	@for interface in $(GRAPHICS_INTERFACES); do \
+		directory=$(C_ABI_LAYOUT_DIRECTORY)/$$interface; \
+		rm -rf $$directory; \
+		mkdir -p $$directory; \
+		echo "layout of $$interface (generated header)"; \
+		python3 -B scripts/make-c-headers.py layout-test $$interface $$directory/layout.c $$directory/Layout.pas \
+			|| exit 1; \
+		$(HOST_CC) -std=c11 -w -I$(GRAPHICS_ABI_INCLUDE) -o $$directory/layout-c $$directory/layout.c || exit 1; \
+		$(FPC) -O- -FE$$directory -FU$$directory $$directory/Layout.pas > $$directory/fpc.log \
+			|| { cat $$directory/fpc.log; exit 1; }; \
+		$$directory/layout-c > $$directory/c.txt; \
+		$$directory/Layout > $$directory/pascal.txt; \
+		diff -u $$directory/pascal.txt $$directory/c.txt || exit 1; \
+	done
+	@if [ -f $(LINUX_DRM_HEADER) ]; then \
+		for interface in $(GRAPHICS_LINUX_INTERFACES); do \
+			directory=$(C_ABI_LAYOUT_DIRECTORY)/$$interface; \
+			echo "layout of $$interface (Linux's headers)"; \
+			$(HOST_CC) -std=c11 -D_GNU_SOURCE -w -I$(LINUX_DRM_STAND_INS) -o $$directory/linux-c \
+				$$directory/layout.c || exit 1; \
+			$$directory/linux-c > $$directory/linux.txt; \
+			diff -u $$directory/pascal.txt $$directory/linux.txt || exit 1; \
+		done; \
+		echo "c-abi-layout-test: the graphics interfaces agree with Linux's headers"; \
+	else \
+		echo "c-abi-layout-test: no $(LINUX_DRM_HEADER), the graphics interfaces are not compared with Linux's"; \
+	fi
+
 C_HEADER_EXAMPLE_DIRECTORY := $(C_HEADERS_DIRECTORY)/example
 C_HEADER_EXAMPLE_SOURCES := tools/CHeaderTest/ExampleInterface.pas tools/CHeaderTest/ExampleLibrary.pas \
 	tools/CHeaderTest/ExampleClient.c tools/CHeaderTest/test-generator.py

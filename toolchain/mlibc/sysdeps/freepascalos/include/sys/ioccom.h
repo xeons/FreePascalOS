@@ -23,8 +23,9 @@
  * number in bits 0-7. mlibc has them only in its linux option (from
  * Linux's <asm/ioctl.h>); software written for the BSDs and Linux
  * (Mesa's DRM and sync file headers, for one) finds them here, under
- * the BSD name. The kernel answers no such request yet: ioctl gives
- * ENOTTY, as for any request a descriptor does not know.
+ * the BSD name. ioctl sends a request it does not answer itself to the
+ * device with the record the encoding describes (device-control.cpp);
+ * a descriptor that does not know the request gives ENOTTY.
  */
 #ifndef _SYS_IOCCOM_H
 #define _SYS_IOCCOM_H

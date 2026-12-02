@@ -57,6 +57,9 @@ function OpenDeviceDirectory(out OpenFile: PDeviceFile): LongInt;
 function ReadDevice(OpenFile: PDeviceFile; Buffer: Pointer; Length: QWord): Int64;
 function WriteDevice(OpenFile: PDeviceFile; Buffer: Pointer; Length: QWord): Int64;
 function ControlDevice(OpenFile: PDeviceFile; Code: QWord; Argument: QWord): Int64;
+{ A control request with a record of Length bytes in kernel memory, which
+  the driver reads and changes in place (the request's buffer). }
+function ControlDeviceWithData(OpenFile: PDeviceFile; Code: QWord; Data: Pointer; Length: QWord): Int64;
 { pread and pwrite of a block device: at Offset, its position left
   alone. ErrorIllegalSeek for other devices. }
 function ReadDeviceAt(OpenFile: PDeviceFile; Buffer: Pointer; Length: QWord; Offset: QWord): Int64;
@@ -234,6 +237,25 @@ begin
   Request.OpenFile := OpenFile;
   Request.ControlCode := Code;
   Request.ControlArgument := Argument;
+  Error := CallDriverAndWaitBounded(OpenFile^.Device, Request, True);
+  if Error <> ErrorNone then
+    Exit(-Int64(Error));
+  Result := Request.Information;
+end;
+
+function ControlDeviceWithData(OpenFile: PDeviceFile; Code: QWord; Data: Pointer; Length: QWord): Int64;
+var
+  Request: TIoRequest;
+  Error: LongInt;
+begin
+  if OpenFile^.IsDirectory then
+    Exit(-Int64(ErrorUnsupported));
+  FillMemory(@Request, SizeOf(Request), 0);
+  Request.Operation := IoFunctionControl;
+  Request.OpenFile := OpenFile;
+  Request.ControlCode := Code;
+  Request.Buffer := Data;
+  Request.Length := Length;
   Error := CallDriverAndWaitBounded(OpenFile^.Device, Request, True);
   if Error <> ErrorNone then
     Exit(-Int64(Error));

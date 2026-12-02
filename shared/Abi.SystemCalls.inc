@@ -1203,7 +1203,24 @@ const
     ErrorBadHandle past the last module. }
   CallGetModuleDetails = 276;
 
-  CallCount = 277;
+  { --- Device control with a record (277) ------------------------------- }
+
+  { (Handle, Code, DataAddress, DataBytes, Direction): a control request
+    with a record, as an ioctl with an argument structure is: the kernel
+    copies DataBytes (at most MaximumControlDataBytes) from DataAddress
+    when Direction has ControlDataIn, sends the request with that copy,
+    and copies it back when Direction has ControlDataOut. Returns the
+    request's result. The graphics devices take Linux's ioctl numbers as
+    codes (docs/Graphics.md); the C library's ioctl uses this call for
+    every request whose number carries a size. }
+  CallControlHandleWithData = 277;
+
+  CallCount = 278;
+
+  { The Direction of CallControlHandleWithData. }
+  ControlDataIn = 1;
+  ControlDataOut = 2;
+  MaximumControlDataBytes = 16383;
 
   { CallSyncMemory flags (the Linux MS_* values). }
   SyncMemoryAsync = 1;

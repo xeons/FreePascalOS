@@ -23,6 +23,7 @@
 #include "kernel.hpp"
 #include "descriptors.hpp"
 #include "pseudoterminals.hpp"
+#include "device-control.hpp"
 
 #include <errno.h>
 #include <string.h>
@@ -207,7 +208,8 @@ int Sysdeps<Ioctl>::operator()(int fd, unsigned long request, void *arg, int *re
 		case TIOCNOTTY:
 			return fpos::ensure_terminal(fd);
 		default:
-			return EINVAL;
+			// Anything else is the device's (device-control.cpp).
+			return fpos::control_device(fd, request, arg, result);
 	}
 }
 

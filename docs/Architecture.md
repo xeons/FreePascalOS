@@ -15239,6 +15239,23 @@ place is the interface's entry in `scripts/c_headers/interfaces.py`.
 Two declarations that would take one C name are an error, unless they
 are in the two branches of an `{$ifdef}`.
 
+**Headers that build on others.** An interface may name others it uses
+(`uses` in `interfaces.py`): its header includes theirs, and their
+constants and records may appear in its declarations (the Pascal unit
+includes their files first; so does the layout test's Pascal program).
+The graphics devices' headers work so (docs/Graphics.md):
+`<freepascalos/drm/drm.h>`, `drm_mode.h` and `virtgpu_drm.h` from
+`shared/Abi.Graphics*.inc`, whose Pascal names are Linux's words
+(`DrmIoctlModeAtomic`, `TDrmModeAtomic.CountProps`) with no prefix added,
+so the C names are Linux's own (`DRM_IOCTL_MODE_ATOMIC`, `struct
+drm_mode_atomic`, `count_props`), and `<freepascalos/drm/fpos_drm.h>`
+(this system's additions). `make c-abi-layout-test` lays the first three
+out a second time over the build machine's Linux headers
+(`/usr/include/drm`, through the stand-ins in
+`toolchain/linux-drm-headers` that name the parts of an ioctl number
+Linux spells as `<asm/ioctl.h>` macros): sizes, offsets, ioctl numbers
+and constants must be Linux's.
+
 **The build.** The generated headers are not committed. `unpack` in
 `toolchain/build-toolchain.sh` writes `abi.h` into mlibc's copy of the
 sysdeps, and `mlibc-headers` and `mlibc` write it again before they

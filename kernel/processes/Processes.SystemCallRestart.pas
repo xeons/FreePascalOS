@@ -74,7 +74,7 @@ uses
 function IsRestartableCall(Number: QWord): Boolean;
 begin
   case Number of
-    CallRead, CallWrite, CallOpen, CallControlHandle, CallWaitForProcess, CallWaitForThread,
+    CallRead, CallWrite, CallOpen, CallControlHandle, CallControlHandleWithData, CallWaitForProcess, CallWaitForThread,
     CallSendMessage, CallReceiveMessage, CallAcceptSocket, CallSendSocket, CallReceiveSocket,
     CallWaitForChild:
       Result := True;

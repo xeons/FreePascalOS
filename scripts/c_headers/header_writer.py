@@ -119,6 +119,8 @@ class HeaderWriter:
         guard = self.interface.guard
         lines += ['#ifndef ' + guard, '#define ' + guard, '']
         lines.append('#include <stdint.h>')
+        for used in translation.used:
+            lines.append('#include <%s>' % used.interface.header)
         if translation.uses_type('bool'):
             lines.append('#include <stdbool.h>')
         if translation.uses_type('size_t'):

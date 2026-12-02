@@ -66,6 +66,7 @@ function PerformSetPathAttributes(PathAddress: QWord; ChangesAddress: QWord; Fol
 function PerformCreateHardLink(ExistingAddress: QWord; NewAddress: QWord): Int64;
 function PerformSetRootDirectory(PathAddress: QWord): Int64;
 function PerformControlHandle(Handle: Int64; Request: QWord; Argument: QWord): Int64;
+function PerformControlHandleWithData(Handle: Int64; Request, DataAddress, DataBytes, Direction: QWord): Int64;
 function PerformSync: Int64;
 function PerformCreateFifo(PathAddress: QWord): Int64;
 
@@ -89,6 +90,7 @@ uses
   Processes.Paths,
   Processes.Thread,
   Processes.UserAccess,
+  Processes.ObjectCalls,
   Processes.Security,
   FileSystem.Security,
   Kernel.Clock,
@@ -1208,6 +1210,50 @@ begin
   { The console's requests are handled by its driver
     (Drivers.ConsoleDevice). }
   Result := ControlDevice(PDeviceFile(ObjectBody), Request, Argument);
+end;
+
+{ A control request with a record: copied in (ControlDataIn), handed to
+  the driver as the request's buffer, copied back out (ControlDataOut).
+  Only devices take records. }
+function PerformControlHandleWithData(Handle: Int64; Request, DataAddress, DataBytes, Direction: QWord): Int64;
+var
+  OpenFile: PDeviceFile;
+  Kind: THandleKind;
+  ObjectBody: Pointer;
+  Data: Pointer;
+  Error: LongInt;
+begin
+  if (DataBytes = 0) or (DataBytes > MaximumControlDataBytes) or
+     ((Direction and not QWord(ControlDataIn or ControlDataOut)) <> 0) then
+    Exit(Failure(ErrorInvalidArgument));
+  OpenFile := PDeviceFile(ReferenceHandleOfKind(Handle, HandleKindDevice));
+  if OpenFile = nil then
+  begin
+    if LookupCurrentHandle(Handle, Kind, ObjectBody) then
+      Exit(Failure(ErrorUnsupported));
+    Exit(Failure(ErrorBadHandle));
+  end;
+  Data := AllocateZeroedKernelMemory(DataBytes);
+  if Data = nil then
+  begin
+    DereferenceObject(OpenFile);
+    Exit(Failure(ErrorOutOfMemory));
+  end;
+  Error := ErrorNone;
+  if (Direction and ControlDataIn) <> 0 then
+    Error := CopyFromUser(Data, DataAddress, DataBytes);
+  if Error = ErrorNone then
+  begin
+    Result := ControlDeviceWithData(OpenFile, Request, Data, DataBytes);
+    if (Result >= 0) and ((Direction and ControlDataOut) <> 0) then
+      Error := CopyToUser(DataAddress, Data, DataBytes);
+    if Error <> ErrorNone then
+      Result := Failure(Error);
+  end
+  else
+    Result := Failure(Error);
+  FreeKernelMemory(Data);
+  DereferenceObject(OpenFile);
 end;
 
 end.

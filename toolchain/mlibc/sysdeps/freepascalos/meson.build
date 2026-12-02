@@ -60,6 +60,7 @@ libc_sources += files(
 	'generic/polling.cpp',
 	'generic/sockets.cpp',
 	'generic/terminal.cpp',
+	'generic/device-control.cpp',
 	'generic/signals.cpp',
 	'generic/timers.cpp',
 	'generic/clocks.cpp',
