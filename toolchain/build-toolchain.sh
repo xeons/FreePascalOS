@@ -34,7 +34,9 @@
 # continues where the first stopped; name steps to run only those):
 #
 #   fetch          download and verify the archives
-#   unpack         unpack and patch them under build/toolchain/src
+#   unpack         unpack and patch them under build/toolchain/src, with
+#                  mlibc's sysdeps and the C system call header generated
+#                  from the Pascal declarations (scripts/make-c-headers.py)
 #   binutils       as, ld, ar, objdump, ...
 #   mlibc-headers  mlibc's headers into the sysroot
 #   gcc            the compilers alone (stage 1: no C library yet)
@@ -42,6 +44,9 @@
 #   mlibc          mlibc (ld.so, libc.so, libc.a, crt files)
 #   libgcc         all of libgcc: libgcc_eh.a, libgcc_s.so, crtbegin/crtend
 #   libstdcxx      libstdc++ (stage 2: C++ against mlibc)
+#
+# mlibc-headers and mlibc run again whenever mlibc's patches, the sysdeps or
+# the Pascal declarations the header is made from changed since they ran.
 #
 # Nothing is installed outside build/. The sources are never committed.
 
@@ -100,7 +105,30 @@ ALL_STEPS=(fetch unpack binutils mlibc-headers gcc libgcc-static mlibc libgcc li
 
 log() { echo "build-toolchain [$TRIPLET]: $*"; }
 done_step() { [ -f "$STAMPS/$1" ]; }
-mark_step() { mkdir -p "$STAMPS"; touch "$STAMPS/$1"; }
+
+# What mlibc is built from: its patches and the sysdeps as copied, the
+# generated header included.
+mlibc_inputs_checksum() {
+  { cat "$ROOT/toolchain/patches/mlibc"/*.patch 2> /dev/null
+    find "$SRC/$MLIBC/sysdeps/freepascalos" -type f -print0 2> /dev/null | sort -z | xargs -0 -r cat
+  } | sha256sum | cut -d ' ' -f 1
+}
+
+# A step's stamp; mlibc's steps remember the inputs they were built from.
+mark_step() {
+  mkdir -p "$STAMPS"
+  case "$1" in
+    mlibc-headers|mlibc) mlibc_inputs_checksum > "$STAMPS/$1" ;;
+    *) touch "$STAMPS/$1" ;;
+  esac
+}
+
+step_is_current() {
+  done_step "$1" || return 1
+  case "$1" in
+    mlibc-headers|mlibc) [ "$(cat "$STAMPS/$1")" = "$(mlibc_inputs_checksum)" ] ;;
+  esac
+}
 
 export PATH="$PREFIX/bin:$PATH"
 
@@ -147,6 +175,18 @@ tree_is_current() {
   [ -f "$SRC/.patched-$1" ] && [ "$(cat "$SRC/.patched-$1")" = "$(patches_checksum "$2")" ]
 }
 
+# <freepascalos/abi.h>, the call numbers, flags and records of
+# shared/Abi.SystemCalls.inc for C, into mlibc's copy of the sysdeps;
+# written again by the steps that build mlibc, so that they never take a
+# header older than the Pascal declarations.
+generate_c_headers() {
+  if [ ! -d "$SRC/$MLIBC/sysdeps/freepascalos" ]; then
+    echo "build-toolchain: mlibc is not unpacked (run the unpack step first)" >&2
+    exit 1
+  fi
+  python3 -B "$ROOT/scripts/make-c-headers.py" header system-calls "$SRC/$MLIBC/sysdeps/freepascalos/include"
+}
+
 step_unpack() {
   mkdir -p "$SRC"
   if ! tree_is_current "$BINUTILS" binutils; then
@@ -173,6 +213,7 @@ step_unpack() {
   unpack_archive "$MLIBC.tar.gz" "$MLIBC"
   apply_patches "$SRC/$MLIBC" mlibc
   cp -r "$ROOT/toolchain/mlibc/sysdeps/freepascalos" "$SRC/$MLIBC/sysdeps/"
+  generate_c_headers
   local subproject archive name
   # GCC brings its own freestanding C headers (stddef.h, immintrin.h,
   # ...), newer than freestnd-c-hdrs' copies, so only the C++ ones are
@@ -226,6 +267,7 @@ EOF
 }
 
 step_mlibc_headers() {
+  generate_c_headers
   write_meson_cross_file
   local dir="$WORK/build-mlibc-headers"
   rm -rf "$dir"
@@ -260,6 +302,7 @@ step_gcc() {
 }
 
 step_mlibc() {
+  generate_c_headers
   write_meson_cross_file
   local dir="$WORK/build-mlibc"
   rm -rf "$dir"
@@ -306,8 +349,9 @@ if [ "$#" -gt 0 ]; then
   for step in "$@"; do run_step "$step"; done
 else
   for step in "${ALL_STEPS[@]}"; do
-    # unpack refreshes mlibc every time; the rest run once.
-    if [ "$step" = fetch ] || [ "$step" = unpack ] || ! done_step "$step"; then
+    # unpack refreshes mlibc every time; the rest run once (mlibc's again
+    # when what it is built from changed).
+    if [ "$step" = fetch ] || [ "$step" = unpack ] || ! step_is_current "$step"; then
       run_step "$step"
     fi
   done

@@ -133,7 +133,11 @@ if not no_headers
 		subdir: 'abi-bits',
 		follow_symlinks: true,
 	)
+	# abi.h is generated from the Pascal declarations into this copy of
+	# the sysdeps (toolchain/build-toolchain.sh); it is not in the
+	# repository.
 	install_headers(
+		'include/freepascalos/abi.h',
 		'include/freepascalos/syscall.h',
 		'include/freepascalos/windowing.h',
 		subdir: 'freepascalos',
