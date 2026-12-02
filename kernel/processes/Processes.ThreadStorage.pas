@@ -30,9 +30,16 @@
   followed by zeros (.tbss).
 
   The control block's layout is part of the ABI (ThreadBlock* in
-  Abi.SystemCalls): on x86-64 a pointer to itself, as %fs:0 must hold,
-  then a word for the user runtime and the thread id; on AArch64 the
-  runtime word and the thread id.
+  Abi.SystemCalls): the C library's thread control block, in which the
+  kernel fills in the thread id (32 bits) and on x86-64 a pointer to
+  itself, as %fs:0 must hold; the rest starts zero (the user runtime's
+  words among it).
+
+  A region may also be made for a thread that does not exist yet
+  (CreateThreadStorage through CallCreateThreadStorage): the C library
+  of a Pascal program makes its threads' control blocks that way, as
+  the threads it starts must see the same static thread-local storage
+  as the program's own (toolchain/mlibc, the hosted dynamic linker).
 }
 unit Processes.ThreadStorage;
 
@@ -139,9 +146,13 @@ begin
 end;
 
 function RecordThreadId(Process: PProcess; ThreadPointer: QWord; ThreadId: QWord): LongInt;
+var
+  StoredId: LongWord;
 begin
-  Result := WriteIntoAddressSpace(Process^.AddressSpace, ThreadPointer + ThreadBlockIdOffset,
-    @ThreadId, SizeOf(ThreadId));
+  { 32 bits, as the C library's pid_t; thread ids stay far below. }
+  StoredId := LongWord(ThreadId);
+  Result := WriteIntoAddressSpace(Process^.AddressSpace, QWord(Int64(ThreadPointer) + ThreadBlockIdOffset),
+    @StoredId, SizeOf(StoredId));
 end;
 
 procedure ReleaseThreadStorage(Process: PProcess; RegionStart: QWord);

@@ -33,10 +33,15 @@
        page whose rest is bss) are built once and kept in the image's
        section (Processes.ImageSections) with its headers; pages of bss
        alone are zero filled on demand.
-    2. For every needed library not loaded yet, find it in /lib of the
-       system volume and map it at a random free place of the library
-       window (Processes.AddressLayout; with aslr=off, at the next free
-       library address); repeat for its own needs.
+    2. For every needed library not loaded yet, find it (the module's
+       run path, then /lib, /usr/local/lib and /usr/lib of the system
+       volume: Processes.LibrarySearch) and map it at a random free
+       place of the library window (Processes.AddressLayout; with
+       aslr=off, at the next free library address); repeat for its own
+       needs. A C library a Pascal program loads brings mlibc's libc.so
+       and ld.so from /usr/lib this way: ld.so then serves libc.so as
+       the face of this loader (toolchain/mlibc, the hosted dynamic
+       linker).
     3. Apply every relocation of every newly loaded module. Symbols are
        looked up in load order (the program first, then libraries in the
        order they were loaded), the same "global scope" rule a Unix
@@ -246,9 +251,6 @@ function InterpreterOf(const Target: TLoadTarget; MainModule: PLoadedModule): PL
   caller; still the caller's), named KernelPath. }
 function LoadLibraryImage(const Target: TLoadTarget; LibraryFile: POpenFile; KernelPath: PChar;
   out ModuleHandle: Integer): LongInt;
-{ The kernel path of library Name in library folder FolderIndex (0: /lib,
-  1: /usr/local/lib) of the system volume; False past the last folder. }
-function LibraryFolderPath(FolderIndex: Integer; Name: PChar; Path: PChar; Capacity: QWord): Boolean;
 function FindExportedSymbol(Process: PProcess; ModuleHandle: Integer; Name: PChar;
   out Address: QWord): LongInt;
 procedure ReleaseModules(Process: PProcess);
@@ -276,6 +278,7 @@ uses
   Processes.ImageSections,
   Processes.MappedFiles,
   Processes.Paths,
+  Processes.LibrarySearch,
   Processes.RelocatedCopies,
   Processes.Arch.ImageFormat,
   Kernel.Options;
@@ -292,10 +295,6 @@ const
   StaticTlsSurplusAlignment = 64;
   MinimumThreadPointerAlignment = 16;
   MaximumInitializers = 4096;
-  { Where libraries named without a folder are looked for, in order:
-    the system's, then ported software's (ports/README.md, "Prefix"). }
-  LibraryFolderCount = 2;
-  LibraryFolders: array[0..LibraryFolderCount - 1] of PChar = ('/lib/', '/usr/local/lib/');
   MaximumInterpreterPath = 256;
 
 var
@@ -343,6 +342,11 @@ type
     FiniArraySize: QWord;
     HasPreinitArray: Boolean;
     Flags: QWord;
+    { DT_RUNPATH and DT_RPATH: offsets in the string table. }
+    RunPathOffset: QWord;
+    HasRunPath: Boolean;
+    RPathOffset: QWord;
+    HasRPath: Boolean;
     NeededOffsets: array[0..MaximumNeededLibraries - 1] of QWord;
     NeededCount: Integer;
   end;
@@ -1021,6 +1025,16 @@ begin
         DynamicFiniArraySize: Dynamic.FiniArraySize := Entry[EntryIndex].Value;
         DynamicPreinitArray, DynamicPreinitArraySize: Dynamic.HasPreinitArray := True;
         DynamicFlags: Dynamic.Flags := Entry[EntryIndex].Value;
+        DynamicRunPath:
+          begin
+            Dynamic.RunPathOffset := Entry[EntryIndex].Value;
+            Dynamic.HasRunPath := True;
+          end;
+        DynamicRPath:
+          begin
+            Dynamic.RPathOffset := Entry[EntryIndex].Value;
+            Dynamic.HasRPath := True;
+          end;
       end;
       Inc(EntryIndex);
     end;
@@ -1218,15 +1232,6 @@ begin
   Result := ErrorNone;
 end;
 
-function LibraryFolderPath(FolderIndex: Integer; Name: PChar; Path: PChar; Capacity: QWord): Boolean;
-begin
-  if (FolderIndex < 0) or (FolderIndex >= LibraryFolderCount) then
-    Exit(False);
-  SystemVolumePath(LibraryFolders[FolderIndex], Path, Capacity);
-  CopyText(@Path[TextLength(Path)], Name, Capacity - TextLength(Path));
-  Result := True;
-end;
-
 function NameHasSlash(Name: PChar): Boolean;
 var
   Index: PtrUInt;
@@ -1241,16 +1246,34 @@ begin
   Result := False;
 end;
 
-{ Loads the libraries a module needs, from /lib of the system volume,
-  else from /usr/local/lib. }
+{ The module's run path (DT_RUNPATH, else DT_RPATH) in its string
+  table, or nil. }
+function RunPathOf(Module: PLoadedModule; const Dynamic: TDynamicInformation): PChar;
+var
+  Offset: QWord;
+begin
+  Result := nil;
+  if Dynamic.HasRunPath then
+    Offset := Dynamic.RunPathOffset
+  else if Dynamic.HasRPath then
+    Offset := Dynamic.RPathOffset
+  else
+    Exit;
+  if Offset < Module^.StringsSize then
+    Result := Module^.Strings + Offset;
+end;
+
+{ Loads the libraries a module (loaded from KernelPath) needs, from the
+  folders of its run path, then the system's library folders
+  (Processes.LibrarySearch). }
 function LoadNeededLibraries(const Target: TLoadTarget; Module: PLoadedModule;
-  const Dynamic: TDynamicInformation): LongInt;
+  const Dynamic: TDynamicInformation; KernelPath: PChar): LongInt;
 var
   NeededIndex: Integer;
   LibraryName: PChar;
   LibraryPath: array[0..ProcessPathCapacity - 1] of Char;
   Existing: Integer;
-  FolderIndex: Integer;
+  Search: TLibrarySearch;
 begin
   Result := ErrorNone;
   for NeededIndex := 0 to Dynamic.NeededCount - 1 do
@@ -1266,12 +1289,11 @@ begin
     Existing := FindModuleByName(ModuleList(Target), LibraryName);
     if Existing < 0 then
     begin
-      FolderIndex := 0;
-      repeat
-        LibraryFolderPath(FolderIndex, LibraryName, @LibraryPath[0], ProcessPathCapacity);
+      BeginLibrarySearch(Search, RunPathOf(Module, Dynamic), KernelPath);
+      Result := ErrorNotFound;
+      while (Result = ErrorNotFound) and
+            NextLibraryCandidate(Search, LibraryName, @LibraryPath[0], ProcessPathCapacity) do
         Result := LoadModule(Target, nil, @LibraryPath[0], False, False, Existing);
-        Inc(FolderIndex);
-      until (Result <> ErrorNotFound) or (FolderIndex >= LibraryFolderCount);
       if Result <> ErrorNone then
         Exit;
     end;
@@ -1497,7 +1519,7 @@ begin
   if HasInterpreter then
     Result := LoadInterpreter(Target, Module, @InterpreterPath[0])
   else
-    Result := LoadNeededLibraries(Target, Module, Dynamic);
+    Result := LoadNeededLibraries(Target, Module, Dynamic, KernelPath);
 end;
 
 { --- Symbols and relocation ------------------------------------------ }

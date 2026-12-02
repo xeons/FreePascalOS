@@ -80,6 +80,7 @@ uses
   Processes.Paths,
   Processes.Thread,
   Processes.ImageLoader,
+  Processes.LibrarySearch,
   Processes.UserProcess,
   Processes.UserAccess,
   Processes.Termination,
@@ -555,8 +556,8 @@ begin
   if Error <> ErrorNone then
     Exit(Failure(Error));
 
-  { A bare name is looked for in /lib, then /usr/local/lib, like a
-    needed library. }
+  { A bare name is looked for in /lib, then /usr/local/lib, then
+    /usr/lib, like a needed library (Processes.LibrarySearch). }
   BareName := (UserPath[0] <> '/') and (UserPath[0] <> '.');
   if not BareName then
   begin
@@ -882,6 +883,7 @@ begin
     CallListThreads: Result := PerformListThreads(Argument0, Argument1, Argument2);
     CallGetModuleTls: Result := PerformGetModuleTls(Int64(Argument0), Argument1);
     CallTakeModuleInitializers: Result := PerformTakeModuleInitializers(Int64(Argument0), Argument1);
+    CallGetModuleDetails: Result := PerformGetModuleDetails(Int64(Argument0), Argument1);
     { --- Virtual memory (Processes.VirtualMemoryCalls) --- }
     CallReserveMemory: Result := PerformReserveMemory(Argument0, Argument1);
     CallCommitMemory: Result := PerformCommitMemory(Argument0, Argument1, Argument2);
@@ -906,6 +908,7 @@ begin
       Argument5);
     CallUnmapMemory: Result := PerformUnmapMemory(Argument0, Argument1);
     CallCreateThreadOnStack: Result := PerformCreateThreadOnStack(Argument0, Argument1, Argument2);
+    CallCreateThreadStorage: Result := PerformCreateThreadStorage;
     CallWaitForChild: Result := PerformWaitForChild(Int64(Argument0), Argument1, Argument2);
     CallSetSignalDispatcher: Result := PerformSetSignalDispatcher(Argument0);
     CallSendSignal: Result := PerformSendSignal(Int64(Argument0), Argument1);

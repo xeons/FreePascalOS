@@ -20,7 +20,9 @@
   System calls of the POSIX block for memory and threads (the C
   library's): CallMapMemory (mmap), CallUnmapMemory (munmap) and
   CallCreateThreadOnStack (a thread on a stack the caller made, as
-  pthread_create wants). The mapping work is Processes.MemoryMapping's.
+  pthread_create wants) and CallCreateThreadStorage (the thread data of
+  such a thread in a Pascal program, Processes.ThreadStorage). The
+  mapping work is Processes.MemoryMapping's.
 }
 unit Processes.PosixMemoryCalls;
 
@@ -31,6 +33,7 @@ interface
 function PerformMapMemory(Address, Length, Protection, Flags: QWord; Handle: Int64; Offset: QWord): Int64;
 function PerformUnmapMemory(Address, Length: QWord): Int64;
 function PerformCreateThreadOnStack(EntryPoint, Argument, StackPointer: QWord): Int64;
+function PerformCreateThreadStorage: Int64;
 
 implementation
 
@@ -48,6 +51,7 @@ uses
   Processes.MappedFileChanges,
   Processes.MemoryMapping,
   Processes.UserThread,
+  Processes.ThreadStorage,
   FileSystem.Files;
 
 function Failure(Error: LongInt): Int64;
@@ -137,6 +141,20 @@ begin
     Exit(Failure(Error));
   DereferenceObject(Thread);
   Result := Handle;
+end;
+
+function PerformCreateThreadStorage: Int64;
+var
+  RegionStart: QWord;
+  ThreadPointer: QWord;
+  Error: LongInt;
+begin
+  { Nobody releases the region but the process's end: the control block
+    must outlive its thread for pthread_join (mlibc keeps them all). }
+  Error := CreateThreadStorage(CurrentProcess, RegionStart, ThreadPointer);
+  if Error <> ErrorNone then
+    Exit(Failure(Error));
+  Result := Int64(ThreadPointer);
 end;
 
 end.

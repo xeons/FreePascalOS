@@ -72,21 +72,22 @@ asm
   movq %rdi, %fs:8
 end;
 
+{ The thread id the kernel stored (32 bits; the move clears the upper half). }
 function KernelThreadId: QWord; assembler; nostackframe;
 asm
-  movq %fs:16, %rax
+  movl %fs:24, %eax
 end;
 
 { The thread's dynamic TLS vector (sysdyntls.inc), in the control block
   (ThreadBlockDynamicVectorOffset). }
 function ReadDynamicVector: Pointer; assembler; nostackframe;
 asm
-  movq %fs:24, %rax
+  movq %fs:16, %rax
 end;
 
 procedure WriteDynamicVector(Value: Pointer); assembler; nostackframe;
 asm
-  movq %rdi, %fs:24
+  movq %rdi, %fs:16
 end;
 
 { --- Processor exceptions ------------------------------------------------ }
