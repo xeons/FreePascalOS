@@ -110,6 +110,27 @@ procedure DrawItemFocusFrame(const Canvas: TCanvas; const Box: TRectangle; OnSel
   selection, in its text colour: Color is Theme.SelectionText),
   otherwise the dotted frame in Color. }
 procedure DrawThemeFocusFrame(const Canvas: TCanvas; const Box: TRectangle; Color: TColor);
+{ An item's selection (a list's or tree's row, a cell, a caption): in
+  the outlined look a rounded box of the accent's pale tint a little
+  inside Box (ItemSelectionBox), its text in the field's colour;
+  otherwise Box filled with the selection colour, its text in the
+  selection's. SelectedItemTextColor is that text colour. }
+function ItemSelectionBox(const Box: TRectangle): TRectangle;
+{ The box to give DrawItemSelection and DrawItemFocus for a caption that
+  fits its text closely (a tree node's, an icon's name): so much larger
+  in the outlined look that the selection's box is the caption's own. }
+function ItemCaptionBox(const TextBox: TRectangle): TRectangle;
+procedure DrawItemSelection(const Canvas: TCanvas; const Box: TRectangle);
+function SelectedItemTextColor: TColor;
+{ The item under the pointer, tinted: rounded inside Box in the outlined
+  look, Box itself otherwise; Tint is how far towards the selection
+  colour the bevelled look goes (0 to 255). }
+procedure DrawItemHot(const Canvas: TCanvas; const Box: TRectangle; Tint: Byte);
+{ The focused item's frame round Box: in the outlined look the accent's
+  rounded outline on the selection's box, otherwise the dotted frame in
+  TextColor (the item's text colour). }
+procedure DrawItemFocus(const Canvas: TCanvas; const Box: TRectangle; TextColor: TColor);
+
 { A separator line, OutlineWidth thick, from (Left, Top) across to Right,
   or down to Bottom. }
 procedure DrawSeparatorHorizontal(const Canvas: TCanvas; Left, Right, Top: LongInt);
@@ -357,6 +378,69 @@ begin
     DrawItemFocusFrame(Canvas, Box, Color = Theme.SelectionText)
   else
     DrawFocusFrame(Canvas, Box, Color);
+end;
+
+function ItemSelectionBox(const Box: TRectangle): TRectangle;
+begin
+  Result := Box;
+  if not Theme.OutlinedLook then
+    Exit;
+  if RectangleWidth(Result) > 4 * Scaled(2) then
+  begin
+    Result.Left := Result.Left + Scaled(2);
+    Result.Right := Result.Right - Scaled(2);
+  end;
+  if RectangleHeight(Result) > Scaled(12) then
+  begin
+    Result.Top := Result.Top + Scaled(1);
+    Result.Bottom := Result.Bottom - Scaled(1);
+  end;
+end;
+
+function ItemCaptionBox(const TextBox: TRectangle): TRectangle;
+begin
+  Result := TextBox;
+  if not Theme.OutlinedLook then
+    Exit;
+  Result.Left := Result.Left - Scaled(2);
+  Result.Right := Result.Right + Scaled(2);
+  if RectangleHeight(Result) + 2 * Scaled(1) > Scaled(12) then
+  begin
+    Result.Top := Result.Top - Scaled(1);
+    Result.Bottom := Result.Bottom + Scaled(1);
+  end;
+end;
+
+procedure DrawItemSelection(const Canvas: TCanvas; const Box: TRectangle);
+begin
+  if Theme.OutlinedLook then
+    FillRoundedBox(Canvas, ItemSelectionBox(Box), Scaled(4), Theme.AccentSoft)
+  else
+    FillRectangle(Canvas, Box, Theme.Selection);
+end;
+
+function SelectedItemTextColor: TColor;
+begin
+  if Theme.OutlinedLook then
+    Result := Theme.FieldText
+  else
+    Result := Theme.SelectionText;
+end;
+
+procedure DrawItemHot(const Canvas: TCanvas; const Box: TRectangle; Tint: Byte);
+begin
+  if Theme.OutlinedLook then
+    FillRoundedBox(Canvas, ItemSelectionBox(Box), Scaled(4), MixColors(Theme.Field, Theme.AccentSoft, 150))
+  else
+    FillRectangle(Canvas, Box, MixColors(Theme.Field, Theme.Selection, Tint));
+end;
+
+procedure DrawItemFocus(const Canvas: TCanvas; const Box: TRectangle; TextColor: TColor);
+begin
+  if Theme.OutlinedLook then
+    DrawRoundedOutline(Canvas, ItemSelectionBox(Box), Scaled(4), OutlineWidth, Theme.Accent)
+  else
+    DrawFocusFrame(Canvas, Box, TextColor);
 end;
 
 procedure DrawSeparatorHorizontal(const Canvas: TCanvas; Left, Right, Top: LongInt);

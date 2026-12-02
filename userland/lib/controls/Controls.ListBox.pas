@@ -277,20 +277,23 @@ end;
 procedure TListBox.PaintItem(var Canvas: TCanvas; Index: LongInt; const Row: TRectangle);
 var
   TextRow: TRectangle;
+  TextBox: TRectangle;
 begin
   TextRow := Row;
   TextRow.Left := TextRow.Left + ItemIndent;
+  { The text clear of the outlined look's rounded selection inside the row. }
+  TextBox := InflateRectangle(TextRow, -Scaled(2));
+  if Theme.OutlinedLook then
+    TextBox.Left := TextBox.Left + Scaled(4);
   if Index = FItemIndex then
   begin
-    FillRectangle(Canvas, TextRow, Theme.Selection);
-    DrawTextInBox(Canvas, ControlFace, FItems[Index], InflateRectangle(TextRow, -Scaled(2)), AlignTextLeft,
-      Theme.SelectionText);
+    DrawItemSelection(Canvas, TextRow);
+    DrawTextInBox(Canvas, ControlFace, FItems[Index], TextBox, AlignTextLeft, SelectedItemTextColor);
     if Focused then
-      DrawThemeFocusFrame(Canvas, TextRow, Theme.SelectionText);
+      DrawItemFocus(Canvas, TextRow, SelectedItemTextColor);
   end
   else
-    DrawTextInBox(Canvas, ControlFace, FItems[Index], InflateRectangle(TextRow, -Scaled(2)), AlignTextLeft,
-      Theme.FieldText);
+    DrawTextInBox(Canvas, ControlFace, FItems[Index], TextBox, AlignTextLeft, Theme.FieldText);
 end;
 
 procedure TListBox.PointerDown(X, Y: LongInt; Button: LongWord);

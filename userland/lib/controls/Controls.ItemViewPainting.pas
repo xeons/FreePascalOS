@@ -301,7 +301,7 @@ end;
 function TextColorFor(const State: TItemPaintState; Dimmed: Boolean): TColor;
 begin
   if State.Selected or State.DropTarget then
-    Result := Theme.SelectionText
+    Result := SelectedItemTextColor
   else if Dimmed then
     Result := MixColors(Theme.Field, Theme.FieldText, 140)
   else
@@ -310,7 +310,7 @@ end;
 
 function QuieterColorFor(const State: TItemPaintState): TColor;
 begin
-  if State.Selected or State.DropTarget then
+  if (State.Selected or State.DropTarget) and not Theme.OutlinedLook then
     Result := Theme.SelectionText
   else
     Result := MixColors(Theme.Field, Theme.FieldText, 150);
@@ -319,9 +319,9 @@ end;
 procedure PaintBackground(const Canvas: TCanvas; const Box: TRectangle; const State: TItemPaintState);
 begin
   if State.Selected or State.DropTarget then
-    FillRectangle(Canvas, Box, Theme.Selection)
+    DrawItemSelection(Canvas, Box)
   else if State.Hot then
-    FillRectangle(Canvas, Box, MixColors(Theme.Field, Theme.Selection, HotTint));
+    DrawItemHot(Canvas, Box, HotTint);
 end;
 
 procedure PaintCheck(const Canvas: TCanvas; Mode: TItemViewMode; const Cell: TRectangle;
@@ -372,7 +372,7 @@ begin
         RectangleWidth(NameBox), LineHeight), AlignTextCenter, Color);
   end;
   if State.Focused then
-    DrawThemeFocusFrame(Canvas, InflateRectangle(Cell, -Scaled(1)), TextColorFor(State, False));
+    DrawItemFocus(Canvas, InflateRectangle(Cell, -Scaled(1)), TextColorFor(State, False));
 end;
 
 procedure PaintSmallItem(const Canvas: TCanvas; Item: TItemViewItem; Mode: TItemViewMode; const Cell: TRectangle;
@@ -397,7 +397,7 @@ begin
     DrawTextInBox(Canvas, ControlFace, Item.Caption, MakeRectangle(NameBox.Left + Scaled(2), NameBox.Top,
       RectangleWidth(NameBox) - Scaled(2), RectangleHeight(NameBox)), AlignTextLeft, TextColorFor(State, Item.Dimmed));
   if State.Focused then
-    DrawThemeFocusFrame(Canvas, Highlight, TextColorFor(State, False));
+    DrawItemFocus(Canvas, Highlight, TextColorFor(State, False));
 end;
 
 function AlignmentOf(Value: LongInt): THorizontalAlignment;
@@ -447,7 +447,7 @@ begin
     Left := Left + Columns.Widths[Index];
   end;
   if State.Focused then
-    DrawThemeFocusFrame(Canvas, Row, Color);
+    DrawItemFocus(Canvas, Row, Color);
 end;
 
 { A meter: a sunken well filled to Permille (the theme's progress
@@ -499,7 +499,7 @@ begin
     DrawTextInBox(Canvas, ControlFace, Item.Cells[TileColumns[Index]], Line, AlignTextLeft, QuieterColorFor(State));
   end;
   if State.Focused then
-    DrawThemeFocusFrame(Canvas, InflateRectangle(Cell, -Scaled(1)), TextColorFor(State, False));
+    DrawItemFocus(Canvas, InflateRectangle(Cell, -Scaled(1)), TextColorFor(State, False));
 end;
 
 procedure PaintContentItem(const Canvas: TCanvas; Item: TItemViewItem; Mode: TItemViewMode; const Cell: TRectangle;
@@ -543,7 +543,7 @@ begin
   end;
   DrawHorizontalLine(Canvas, Cell.Left, Cell.Right, Cell.Bottom - 1, MixColors(Theme.Field, Theme.Shadow, 110));
   if State.Focused then
-    DrawThemeFocusFrame(Canvas, MakeRectangle(Cell.Left, Cell.Top, RectangleWidth(Cell), RectangleHeight(Cell) - 1),
+    DrawItemFocus(Canvas, MakeRectangle(Cell.Left, Cell.Top, RectangleWidth(Cell), RectangleHeight(Cell) - 1),
       TextColorFor(State, False));
 end;
 

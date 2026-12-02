@@ -237,8 +237,8 @@ begin
   TextColor := Theme.FieldText;
   if Highlighted then
   begin
-    FillRectangle(Canvas, Cell, Theme.Selection);
-    TextColor := Theme.SelectionText;
+    DrawItemSelection(Canvas, Cell);
+    TextColor := SelectedItemTextColor;
   end;
   Left := Cell.Left;
   for Column := 0 to High(Widths) do
@@ -259,7 +259,7 @@ begin
     Left := Left + Widths[Column];
   end;
   if FocusFrame then
-    DrawThemeFocusFrame(Canvas, Cell, TextColor);
+    DrawItemFocus(Canvas, Cell, TextColor);
 end;
 
 function SmallIconBox(const Cell: TRectangle): TRectangle;
@@ -368,12 +368,12 @@ begin
   TextColor := Theme.FieldText;
   if Highlighted then
   begin
-    FillRectangle(Canvas, TextBox, Theme.Selection);
-    TextColor := Theme.SelectionText;
+    DrawItemSelection(Canvas, ItemCaptionBox(TextBox));
+    TextColor := SelectedItemTextColor;
   end;
   DrawTextInBox(Canvas, ControlFace, Caption, InflateRectangle(TextBox, -Scaled(2)), Alignment, TextColor);
   if FocusFrame then
-    DrawThemeFocusFrame(Canvas, TextBox, TextColor);
+    DrawItemFocus(Canvas, ItemCaptionBox(TextBox), TextColor);
 end;
 
 procedure PaintSmallIconItem(const Canvas: TCanvas; Item: TListItem; const Cell: TRectangle;
@@ -432,15 +432,15 @@ begin
   TextColor := Theme.FieldText;
   if Highlighted then
   begin
-    FillRectangle(Canvas, TextBox, Theme.Selection);
-    TextColor := Theme.SelectionText;
+    DrawItemSelection(Canvas, ItemCaptionBox(TextBox));
+    TextColor := SelectedItemTextColor;
   end;
   DrawTextInBox(Canvas, ControlFace, FirstLine, MakeRectangle(TextBox.Left + Scaled(2), TextBox.Top + Scaled(1),
     Width - Scaled(4), LineHeight), AlignTextCenter, TextColor);
   DrawTextInBox(Canvas, ControlFace, SecondLine, MakeRectangle(TextBox.Left + Scaled(2), TextBox.Top + Scaled(1) +
     LineHeight, Width - Scaled(4), LineHeight), AlignTextCenter, TextColor);
   if FocusFrame then
-    DrawThemeFocusFrame(Canvas, TextBox, TextColor);
+    DrawItemFocus(Canvas, ItemCaptionBox(TextBox), TextColor);
 end;
 
 end.

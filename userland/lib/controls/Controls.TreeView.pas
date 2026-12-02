@@ -715,11 +715,11 @@ begin
     TextBox := MakeRectangle(NodeTextLeft(Node), Top, TextWidth(ControlFace, Node.Text) + Scaled(4), RowHeight);
     if (Node = FSelected) or (Node = FDropTarget) then
     begin
-      FillRectangle(Inner, TextBox, Theme.Selection);
+      DrawItemSelection(Inner, ItemCaptionBox(TextBox));
       DrawTextInBox(Inner, ControlFace, Node.Text, InflateRectangle(TextBox, -Scaled(2)), AlignTextLeft,
-        Theme.SelectionText);
+        SelectedItemTextColor);
       if Focused and (Node = FSelected) then
-        DrawThemeFocusFrame(Inner, TextBox, Theme.SelectionText);
+        DrawItemFocus(Inner, ItemCaptionBox(TextBox), SelectedItemTextColor);
     end
     else
       DrawTextInBox(Inner, ControlFace, Node.Text, InflateRectangle(TextBox, -Scaled(2)), AlignTextLeft,

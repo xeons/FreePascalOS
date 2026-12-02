@@ -123,7 +123,8 @@ uses
   Windowing.Theme,
   Windowing.Connection,
   Controls.Text,
-  Controls.Painting;
+  Controls.Painting,
+  Controls.OutlinedParts;
 
 const
   TwoLineRowHeight = 36;
@@ -177,7 +178,7 @@ begin
     TitleColor := Theme.FieldText;
     DetailColor := Theme.Link;
     Background := Theme.Field;
-    if Index = FPopup.FHighlighted then
+    if (Index = FPopup.FHighlighted) and not Theme.OutlinedLook then
     begin
       Background := Theme.Selection;
       TitleColor := Theme.SelectionText;
@@ -186,6 +187,9 @@ begin
     else if Odd(Index) then
       Background := MixColors(Theme.Field, Theme.Face, 40);
     FillRectangle(Canvas, Row, Background);
+    { The outlined look's highlight: the rounded selection, the text kept. }
+    if (Index = FPopup.FHighlighted) and Theme.OutlinedLook then
+      DrawItemSelection(Canvas, Row);
     IconBox := MakeRectangle(Row.Left + Scaled(4), Row.Top + Scaled(3), Size, Size);
     if (FPopup.FImages <> nil) and FPopup.FImages.ValidIndex(Item.ImageIndex) then
       FPopup.FImages.DrawInBox(Canvas, Item.ImageIndex, IconBox);
@@ -195,7 +199,7 @@ begin
     begin
       Dec(MarkLeft, Scaled(StarSize));
       DrawStar(Canvas, MarkLeft + Scaled(StarSize) div 2, Row.Top + Scaled(10), Scaled(StarSize) div 2, Theme.Selection);
-      if Index = FPopup.FHighlighted then
+      if (Index = FPopup.FHighlighted) and not Theme.OutlinedLook then
         DrawStar(Canvas, MarkLeft + Scaled(StarSize) div 2, Row.Top + Scaled(10), Scaled(StarSize) div 2,
           Theme.SelectionText);
       Dec(MarkLeft, Scaled(4));
