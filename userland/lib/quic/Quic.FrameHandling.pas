@@ -118,6 +118,18 @@ begin
     Exit(Violation(State, TransportFlowControlError, Frame.FrameType, 'stream data beyond its limit'));
   if not NoteStreamDataReceived(State, Stream, Highest) then
     Exit(Violation(State, TransportFlowControlError, Frame.FrameType, 'data beyond the connection limit'));
+  if Stream^.ReceiveAbandoned then
+  begin
+    { Nobody reads it: only its size matters, consumed at once. }
+    if Stream^.Receive.FinalSizeKnown and (Highest > Stream^.Receive.FinalSize) then
+      Exit(Violation(State, TransportFinalSizeError, Frame.FrameType, 'stream data beyond its final size'));
+    if Frame.Fin and (Stream^.Receive.SetFinalSize(Highest) <> InsertAccepted) then
+      Exit(Violation(State, TransportFinalSizeError, Frame.FrameType, 'the final size changed'));
+    if Highest > Stream^.Receive.HighestOffset then
+      Stream^.Receive.HighestOffset := Highest;
+    ConsumeStreamData(State, Stream, Stream^.Receive.HighestOffset);
+    Exit(True);
+  end;
   case Stream^.Receive.Insert(Frame.Offset, Frame.Data, Frame.DataLength, Frame.Fin) of
     InsertBeyondLimit:
       Exit(Violation(State, TransportFlowControlError, Frame.FrameType, 'stream data beyond its window'));
@@ -150,7 +162,7 @@ begin
     Stream^.PeerReset := True;
     Stream^.PeerResetCode := Frame.ErrorCode;
     { The bytes never read count as consumed for the connection. }
-    State^.DataConsumed := State^.DataConsumed + (Frame.FinalSize - Stream^.Receive.ReadOffset);
+    ConsumeStreamData(State, Stream, Frame.FinalSize);
     Stream^.MaxStreamDataPending := False;
   end;
   Result := True;
