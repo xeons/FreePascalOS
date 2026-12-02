@@ -809,8 +809,9 @@ and EGL's platform gains GPU buffers (below).
   drive, a modeset without `ALLOW_MODESET`).
 - **C ABI**: `make c-abi-layout-test` covers the graphics interfaces
   too, against the generated header and against Linux's headers.
-- **In QEMU**: `graphicstest` (`userland/tests`; a line a check, run by
-  the virtio-gpu test, where there is a device): version, caps, client
+- **In QEMU**: `graphicstest` (`userland/tests`; a line a check; coretest
+  runs it without its KMS part, passing when there is no device, the
+  virtio-gpu test all of it): version, caps, client
   caps, the node information, dumb buffers created, mapped, written and
   read back, PRIME export/import within the process and to a child
   through a handle passed to it, sync objects (create, signal, wait,
@@ -877,5 +878,4 @@ Not done yet (next, roughly in order):
   hotplug events, gamma and CTM, `SYNC_IOC_MERGE`, nonblocking commits
   that wait for in-fences on the commit thread, buffers moved out of
   VRAM on page faults; PRIME between two devices.
-- A render node for devices that render; the coretest line for
-  graphicstest (it runs in the virtio-gpu test, where a device is).
+- A render node for devices that render.
