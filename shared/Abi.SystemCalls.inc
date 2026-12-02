@@ -1212,7 +1212,24 @@ const
     Abi.HardwareData.inc. }
   CallReadHardwareData = 277;
 
-  CallCount = 278;
+  { --- Device control with a record (278) ------------------------------- }
+
+  { (Handle, Code, DataAddress, DataBytes, Direction): a control request
+    with a record, as an ioctl with an argument structure is: the kernel
+    copies DataBytes (at most MaximumControlDataBytes) from DataAddress
+    when Direction has ControlDataIn, sends the request with that copy,
+    and copies it back when Direction has ControlDataOut. Returns the
+    request's result. The graphics devices take Linux's ioctl numbers as
+    codes (docs/Graphics.md); the C library's ioctl uses this call for
+    every request whose number carries a size. }
+  CallControlHandleWithData = 278;
+
+  CallCount = 279;
+
+  { The Direction of CallControlHandleWithData. }
+  ControlDataIn = 1;
+  ControlDataOut = 2;
+  MaximumControlDataBytes = 16383;
 
   { CallSyncMemory flags (the Linux MS_* values). }
   SyncMemoryAsync = 1;
@@ -1734,6 +1751,11 @@ const
     clamped to 0..65535) or (1 shl 32 when shown), and the moves the
     device was told of since the display was opened from bit 33 up. }
   ControlDisplayGetCursorState = 214;
+  { The graphics output a display device shows (a KMS device's connector
+    the kernel drives as a display, docs/Graphics.md): the card's minor
+    or (the connector's id shl 32); ErrorUnsupported for a display that
+    is not one. }
+  ControlDisplayGetGraphicsOutput = 215;
   { Requests of CallControlHandle on a file or directory handle: an
     advisory lock on the whole file, as flock does it. The lock belongs
     to the open file (shared by handles duplicated from it, passed to
@@ -2034,8 +2056,12 @@ const
   ErrorInProgress = 115;
   { A semaphore released past its limit. }
   ErrorOverflow = 75;
-  { A timer descriptor's timer was canceled by the clock being set. }
+  { A timer descriptor's timer was canceled by the clock being set; GPU
+    work a reset dropped (docs/Graphics.md). }
   ErrorCanceled = 125;
+  { A wait for a graphics sync object ran out of time (Linux's ETIME,
+    which libdrm and Mesa look for). }
+  ErrorTimerExpired = 62;
 
   { --- Standard handles ------------------------------------------------ }
 

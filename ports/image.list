@@ -14,6 +14,10 @@ binutils
 # OpenGL and OpenGL ES (Mesa, software rendering) with their tests and
 # demonstrations. Skipped without the C toolchain.
 gldemos
+# libdrm's check on the graphics devices (docs/Graphics.md; libdrm, the
+# library Mesa's drivers use, is linked into it). Skipped without the C
+# toolchain.
+drmtest
 # The Lua interpreter and SQLite's shell: ported C programs to run in the
 # terminal. Skipped without the C toolchain.
 lua

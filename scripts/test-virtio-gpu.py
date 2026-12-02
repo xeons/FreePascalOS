@@ -307,6 +307,47 @@ def point_tablet_at(x, y):
 checks.append(('the driver found the scanout, with its EDID and hardware cursor',
                re.search(rb'scanout 0: 1024x768, up to \d+x\d+, EDID, hardware cursor', bytes(received)) is not None))
 checks.append(('the scanout is the second display', b'display1 1024x768' in received))
+checks.append(('the graphics framework registered the device (card0)',
+               re.search(rb'virtio_gpu: card0, 1 CRTCs, 2 planes, 1 connectors', bytes(received)) is not None))
+
+# The graphics framework on it (docs/Graphics.md): graphicstest's checks
+# of buffers, PRIME, sync objects and KMS through /dev/dri/card0.
+type_on_serial(b'graphicstest > /tmp/graphics.log; echo GRAPHICS $?; grep FAIL /tmp/graphics.log; '
+               b'tail -n 1 /tmp/graphics.log\r')
+graphics_done = wait_for_pattern(r'graphicstest: (all \d+ checks passed|\d+ of \d+ checks failed)', 60)
+for line in re.findall(rb'graphicstest: FAIL: [^\r\n]*', bytes(received)):
+    print('[virtio-gpu] ' + line.decode(errors='replace'))
+checks.append(('graphicstest: buffers, PRIME, sync objects and KMS through /dev/dri/card0',
+               graphics_done and b'GRAPHICS 0' in received and
+               re.search(rb'graphicstest: all \d+ checks passed', bytes(received)) is not None))
+
+# libdrm (the port, as Mesa uses it) on the same device, when the system
+# disk has drmtest.
+type_on_serial(b'if test -x /usr/local/bin/drmtest; then drmtest > /tmp/drm.log; echo DRM $?; '
+               b'grep FAIL /tmp/drm.log; tail -n 1 /tmp/drm.log; else echo DRM 0; echo drmtest: skipped; fi\r')
+drm_done = wait_for_pattern(r'drmtest: (all \d+ checks passed|\d+ of \d+ checks failed|skipped)', 60)
+for line in re.findall(rb'drmtest: FAIL: [^\r\n]*', bytes(received)):
+    print('[virtio-gpu] ' + line.decode(errors='replace'))
+checks.append(('drmtest: libdrm finds the device and drives it (PRIME, sync objects, KMS)',
+               drm_done is not None and b'DRM 0' in received))
+
+# kmstest: the objects and their properties listed, then a mode set with
+# a colour through an atomic commit (in a screen dump of the device),
+# and colour bars flipped with their events.
+type_on_serial(b'kmstest > /tmp/kms.log; grep -c FB_ID /tmp/kms.log; grep -c preferred /tmp/kms.log; '
+               b'm=DONE; echo LISTED $m\r')
+listed = wait_for('LISTED DONE', 30)
+checks.append(('kmstest lists the KMS objects and their properties',
+               listed and re.search(rb'\r?\n2\r?\n1\r?\nLISTED DONE', bytes(received)) is not None))
+type_on_serial(b'kmstest -s 1024x768 -p 993366 -t 3; m=DONE; echo COLOURED $m\r')
+time.sleep(2)
+coloured = take_screen('video1')
+checks.append(('kmstest sets a mode with its own framebuffer (a screen dump of the device)',
+               wait_for('COLOURED DONE', 20) and coloured.size == (1024, 768) and coloured(512, 384) == '993366'
+               and b'kmstest: connector' in received))
+type_on_serial(b'kmstest -s 1024x768 -t 3; m=DONE; echo BARS $m\r')
+checks.append(('kmstest flips colour bars with their events',
+               wait_for('BARS DONE', 20) and b'kmstest: 3 flips with their events' in received))
 
 # The display as a program sees it.
 type_on_serial(b'display -d 1; m=DONE; echo SECOND $m\r')
@@ -334,14 +375,16 @@ checks.append(('displaybench: full-screen, partial and cursor rates',
                in received))
 
 # The display server: the classic theme's plain desktop colour, a window
-# on the virtio display.
+# on the virtio display, which it drives through KMS (its own framebuffer
+# on card0, marked damaged; the pointer on the cursor plane).
 type_on_serial(b'settings set -s Appearance/Theme classic; m=DONE; echo CLASSIC $m\r')
 wait_for('CLASSIC DONE', 10)
 type_on_serial(b'displayserver &\r')
-presented = wait_for('displayserver: display 1 presents damaged rectangles copied and flushed to the device, '
-                     'hardware pointer', 30)
+presented = wait_for('displayserver: display 1 presents damaged rectangles copied to its own framebuffer on the '
+                     'graphics card (KMS) and marked damaged, hardware pointer', 30)
 placed = wait_for_pattern(r'displayserver: display 1: 1024x768 at 1280,0, (\d+) DPI, scale (\d+)%', 5)
-checks.append(('the display server flushes the virtio display and uses its cursor', presented and placed is not None))
+checks.append(('the display server drives the virtio display through KMS and uses its cursor plane',
+               presented and placed is not None))
 scale = int(placed.group(2)) if placed else 100
 time.sleep(1)
 type_on_serial(b'wintest -t Virtio -x 1400 -y 100 -c 80C0F0 > /tmp/virtio.log &\r')

@@ -17,37 +17,26 @@
 }
 
 {
-  The virtio GPU (virtio 1.x on PCI, 1AF4:1050), in 2D: each enabled
-  scanout is a display of its own.
+  The virtio GPU (virtio 1.x on PCI, 1AF4:1050), a driver of the
+  graphics framework (docs/Graphics.md, "virtio-gpu, the first driver"):
+  a device /dev/dri/cardN with KMS - each scanout a CRTC with a primary
+  and a cursor plane, a virtual encoder and a Virtual-N connector whose
+  modes come from the display information and the EDID - and dumb
+  buffers, PRIME and sync objects; Linux's driver name (virtio_gpu), so
+  libdrm and Mesa know it. Rendering (virgl) is the next step: the
+  device has no render node yet.
 
-  The device has no video memory to draw in: a scanout shows a resource
-  the host keeps, copied from guest memory. So each scanout gets a
-  framebuffer of ordinary memory, physically contiguous and big enough
-  for the largest mode offered (2560x1600, or less if that much cannot
-  be found), which the program maps and draws in like any framebuffer;
-  then it names the rectangles it drew (ControlDisplayFlush) and only
-  those are copied to the host and shown (transfer to host, flush). The
-  display says so (DisplayCapabilityNeedsFlush), so a program copies
-  and flushes only what changed.
-
-  Modes: the display information gives each scanout's preferred size
-  (and whether it is enabled), the EDID (when the device offers it) the
-  rest of the list and the physical size. Setting a mode makes a
-  resource of that size on the same memory (lines of width times 4
-  bytes), shows it on the scanout and drops the old one; the picture is
-  cleared.
-
-  The cursor (Drivers.VirtioGpuCursor) is the host's, from a 64 x 64
-  resource on the display's cursor image page.
+  Each output is also a display device (/dev/display1...), through the
+  framework's display emulation, as the text console and Sys.Display
+  programs use it; the display server drives it through KMS instead.
 
   A device whose memory holds the firmware's framebuffer (virtio-vga
-  used through its VGA side) is left alone: the firmware's framebuffer
-  is the console's display, as before. Without any virtio GPU nothing
-  changes.
+  used through its VGA side) is left alone: the firmware's framebuffer is
+  the console's display, as before.
 
   Suspend to RAM: waking resets the device, so the queues are given
-  again and every resource made again on the memory it had (which kept
-  the picture), shown and flushed, and the cursor too.
+  again and every resource made again on the pages it had; the framework
+  then commits the whole state again, which shows everything anew.
 }
 unit Drivers.VirtioGpu;
 
@@ -58,178 +47,56 @@ interface
 uses
   Boot.Information;
 
-{ Registers a display for each enabled scanout of every virtio GPU but
-  one holding Framebuffer; returns how many. }
+{ Registers every virtio GPU but one holding Framebuffer as a graphics
+  device and shows its outputs as display devices; returns how many
+  displays that made. }
 function RegisterVirtioGpuDisplays(const Framebuffer: TFramebufferInformation): LongInt;
 
 implementation
 
 uses
   Abi.SystemCalls,
+  Abi.Graphics,
   Runtime.Memory,
-  Memory.Layout,
-  Io.Dma,
+  Runtime.Text,
   Memory.KernelHeap,
   Kernel.Mutex,
   Io.Pci,
   Io.PowerManagement,
   Debug.Output,
   Drivers.Edid,
-  Drivers.DisplayDevice,
+  Drivers.DisplayModes,
   Drivers.VirtioPci,
   Drivers.VirtioGpuProtocol,
   Drivers.VirtioGpuQueues,
+  Drivers.VirtioGpuState,
   Drivers.VirtioGpuResources,
   Drivers.VirtioGpuCursor,
-  Drivers.GraphicsOptions;
+  Drivers.GraphicsOptions,
+  Drivers.VirtioGpuKms,
+  Graphics.Types,
+  Graphics.KmsState,
+  Graphics.KmsObjects,
+  Graphics.Devices,
+  Graphics.DisplayEmulation;
 
 const
-  BytesPerPixel = 4;
+  VgaFramebufferBar = 0;
   FallbackWidth = 1024;
   FallbackHeight = 768;
-  MaximumScanoutsUsed = 8;
-  VgaFramebufferBar = 0;
+  ModeLimitWidth = 2560;
+  ModeLimitHeight = 1600;
+  { Where a PCI function's subsystem ids are in its configuration space. }
+  PciSubsystemVendorOffset = $2C;
+  PciSubsystemOffset = $2E;
 
-type
-  TFramebufferBudget = record
-    Width: LongWord;
-    Height: LongWord;
-  end;
-
-const
-  { Tried in turn: the largest mode the framebuffer can hold. }
-  Budgets: array[0..2] of TFramebufferBudget = (
-    (Width: 2560; Height: 1600),
-    (Width: 1920; Height: 1200),
-    (Width: 1280; Height: 1024));
+  Formats: array[0..3] of LongWord = (DrmFormatXrgb8888, DrmFormatArgb8888, DrmFormatXbgr8888, DrmFormatAbgr8888);
+  CursorFormats: array[0..0] of LongWord = (DrmFormatArgb8888);
 
 var
-  Scanouts: array[0..MaximumScanoutsUsed - 1] of TGpuScanout;
-  ScanoutCount: LongInt;
+  Operations: TGraphicsDriverOperations;
 
-{ --- Showing ------------------------------------------------------------------- }
-
-{ What was drawn (through the caches, by whoever maps the framebuffer)
-  in Height lines from line Y of a resource Width pixels wide reaches
-  memory before the device copies it (nothing for a device that snoops;
-  the maintenance by the kernel's address reaches every mapping of the
-  same memory). }
-procedure CleanFramebufferRows(Scanout: PGpuScanout; Width, Y, Height: LongWord);
-var
-  Pitch: QWord;
-  Start: QWord;
-  Bytes: QWord;
-begin
-  Pitch := QWord(Width) * BytesPerPixel;
-  Start := QWord(Y) * Pitch;
-  Bytes := QWord(Height) * Pitch;
-  if (Start >= Scanout^.FramebufferBytes) or (Bytes = 0) then
-    Exit;
-  if Bytes > Scanout^.FramebufferBytes - Start then
-    Bytes := Scanout^.FramebufferBytes - Start;
-  PrepareDmaToDevice(Scanout^.Device^.Virtio.Dma, Scanout^.FramebufferMemory.Address + Start, Bytes);
-end;
-
-{ Makes a Width x Height resource on the scanout's memory and shows it,
-  dropping the one it had. The batch is empty; the lock is held. }
-function ShowNewResource(Scanout: PGpuScanout; Width, Height: LongWord): Boolean;
-var
-  Device: PGpuDevice;
-  ResourceId: LongWord;
-  OldResourceId: LongWord;
-begin
-  Device := Scanout^.Device;
-  ResourceId := NewGpuResourceId(Device);
-  OldResourceId := Scanout^.ResourceId;
-  ZeroMemory(Scanout^.FramebufferMemory.Address, QWord(Width) * Height * BytesPerPixel);
-  CleanFramebufferRows(Scanout, Width, 0, Height);
-  Result := BeginCreateResource(Device, ResourceId, GpuFormatBlueGreenRedUnused, Width, Height) and
-    BeginAttachBacking(Device, ResourceId, Scanout^.FramebufferMemory.DeviceAddress,
-      QWord(Width) * Height * BytesPerPixel) and
-    BeginSetScanout(Device, Scanout^.Index, ResourceId, Width, Height) and
-    BeginTransferToHost(Device, ResourceId, Width, 0, 0, Width, Height) and
-    BeginFlushResource(Device, ResourceId, 0, 0, Width, Height) and
-    RunGpuCommands(Device);
-  if not Result then
-    Exit;
-  Scanout^.ResourceId := ResourceId;
-  Scanout^.Width := Width;
-  Scanout^.Height := Height;
-  if OldResourceId <> 0 then
-  begin
-    BeginUnreferenceResource(Device, OldResourceId);
-    RunGpuCommands(Device);
-  end;
-end;
-
-function SetGpuMode(Adapter: PDisplayAdapter; Width, Height: LongWord; out Pitch: QWord): Boolean;
-var
-  Scanout: PGpuScanout;
-begin
-  Scanout := PGpuScanout(Adapter^.Context);
-  Pitch := QWord(Width) * BytesPerPixel;
-  if QWord(Width) * Height * BytesPerPixel > Scanout^.FramebufferBytes then
-    Exit(False);
-  AcquireMutex(Scanout^.Device^.Lock);
-  Result := ShowNewResource(Scanout, Width, Height);
-  ReleaseMutex(Scanout^.Device^.Lock);
-end;
-
-function FlushGpu(Adapter: PDisplayAdapter; X, Y, Width, Height: LongWord): Boolean;
-var
-  Scanout: PGpuScanout;
-  Device: PGpuDevice;
-begin
-  Scanout := PGpuScanout(Adapter^.Context);
-  Device := Scanout^.Device;
-  AcquireMutex(Device^.Lock);
-  CleanFramebufferRows(Scanout, Scanout^.Width, Y, Height);
-  Result := BeginTransferToHost(Device, Scanout^.ResourceId, Scanout^.Width, X, Y, Width, Height) and
-    BeginFlushResource(Device, Scanout^.ResourceId, X, Y, Width, Height) and RunGpuCommands(Device);
-  ReleaseMutex(Device^.Lock);
-end;
-
-{ --- Suspend to RAM ----------------------------------------------------------- }
-
-procedure SuspendGpu(Context: Pointer);
-begin
-  { Nothing in flight: every command is waited for under the lock. }
-end;
-
-{ The resource made again on the memory it had (the picture kept). }
-procedure RestoreScanout(Scanout: PGpuScanout);
-var
-  Device: PGpuDevice;
-begin
-  Device := Scanout^.Device;
-  CleanFramebufferRows(Scanout, Scanout^.Width, 0, Scanout^.Height);
-  if not BeginCreateResource(Device, Scanout^.ResourceId, GpuFormatBlueGreenRedUnused, Scanout^.Width,
-       Scanout^.Height) or
-     not BeginAttachBacking(Device, Scanout^.ResourceId, Scanout^.FramebufferMemory.DeviceAddress,
-       QWord(Scanout^.Width) * Scanout^.Height * BytesPerPixel) or
-     not BeginSetScanout(Device, Scanout^.Index, Scanout^.ResourceId, Scanout^.Width, Scanout^.Height) or
-     not BeginTransferToHost(Device, Scanout^.ResourceId, Scanout^.Width, 0, 0, Scanout^.Width, Scanout^.Height) or
-     not BeginFlushResource(Device, Scanout^.ResourceId, 0, 0, Scanout^.Width, Scanout^.Height) then
-    Exit;
-  RunGpuCommands(Device);
-  RestoreGpuCursor(Scanout);
-end;
-
-procedure ResumeGpu(Context: Pointer);
-var
-  Device: PGpuDevice;
-  Index: LongInt;
-begin
-  Device := PGpuDevice(Context);
-  Device^.PollOnly := True;
-  if RestartGpuQueues(Device) then
-    for Index := 0 to ScanoutCount - 1 do
-      if Scanouts[Index].Device = Device then
-        RestoreScanout(@Scanouts[Index]);
-  Device^.PollOnly := False;
-end;
-
-{ --- Finding the scanouts ----------------------------------------------------- }
+{ --- Finding the scanouts ---------------------------------------------------- }
 
 { virtio-vga keeps its VGA framebuffer in BAR 0. }
 function HoldsFramebuffer(Pci: PPciDevice; Physical: QWord): Boolean;
@@ -237,8 +104,8 @@ var
   Bar: TPciBar;
 begin
   Result := (Physical <> 0) and PciReadBar(Pci, VgaFramebufferBar, Bar) and not Bar.IsIoPort and
-    (Bar.PhysicalAddress <> 0) and
-    (Bar.SizeInBytes > 0) and (Physical >= Bar.PhysicalAddress) and (Physical < Bar.PhysicalAddress + Bar.SizeInBytes);
+    (Bar.PhysicalAddress <> 0) and (Bar.SizeInBytes > 0) and (Physical >= Bar.PhysicalAddress) and
+    (Physical < Bar.PhysicalAddress + Bar.SizeInBytes);
 end;
 
 function ReadDisplayInfo(Device: PGpuDevice; out Info: TGpuDisplayInfo): Boolean;
@@ -250,13 +117,13 @@ begin
     Info := PGpuDisplayInfo(GpuAnswer(Device, 0))^;
 end;
 
-{ The scanout's EDID base block into the adapter, if the device has one. }
-procedure ReadEdid(Device: PGpuDevice; Scanout: LongWord; var Adapter: TDisplayAdapter);
+{ The scanout's EDID base block; False if the device has none. }
+function ReadEdid(Device: PGpuDevice; Scanout: LongWord; Edid: PByte): Boolean;
 var
   Command: ^TGpuGetEdid;
   Answer: PGpuEdid;
-  Size: TEdidSize;
 begin
+  Result := False;
   if not Device^.HasEdid then
     Exit;
   Command := BeginGpuCommand(Device, GpuCommandGetEdid, SizeOf(TGpuGetEdid));
@@ -268,46 +135,10 @@ begin
   Answer := PGpuEdid(GpuAnswer(Device, 0));
   if Answer^.Size < EdidBlockSize then
     Exit;
-  CopyMemory(@Adapter.Edid[0], @Answer^.Edid[0], EdidBlockSize);
-  Adapter.HasEdid := ParseEdid(@Adapter.Edid[0], Size);
+  CopyMemory(Edid, @Answer^.Edid[0], EdidBlockSize);
+  Result := True;
 end;
 
-{ Contiguous memory for the largest budget that can be had, at least
-  Width x Height. }
-function AllocateFramebuffer(Scanout: PGpuScanout; Width, Height: LongWord; out MaximumWidth,
-  MaximumHeight: LongWord): Boolean;
-var
-  Index: LongInt;
-  Bytes: QWord;
-  Wanted: TFramebufferBudget;
-begin
-  for Index := Low(Budgets) to High(Budgets) + 1 do
-  begin
-    if Index <= High(Budgets) then
-      Wanted := Budgets[Index]
-    else
-    begin
-      Wanted.Width := Width;
-      Wanted.Height := Height;
-    end;
-    if (Wanted.Width < Width) or (Wanted.Height < Height) then
-      Continue;
-    Bytes := RoundUpToPage(QWord(Wanted.Width) * Wanted.Height * BytesPerPixel);
-    { Drawn in through the caches: streaming memory, cleaned before each
-      copy to the host. }
-    if AllocateDmaBuffer(Scanout^.Device^.Virtio.Dma, Bytes, DmaStreaming, Scanout^.FramebufferMemory) then
-    begin
-      Scanout^.FramebufferPhysical := Scanout^.FramebufferMemory.Physical;
-      Scanout^.FramebufferBytes := Bytes;
-      MaximumWidth := Wanted.Width;
-      MaximumHeight := Wanted.Height;
-      Exit(True);
-    end;
-  end;
-  Result := False;
-end;
-
-{ Why a device or a scanout is not used. }
 procedure LogFailure(What: PChar);
 begin
   DebugBeginMessage;
@@ -316,51 +147,111 @@ begin
   DebugEndMessage;
 end;
 
-procedure LogScanout(Scanout: PGpuScanout; const Adapter: TDisplayAdapter; UsesInterrupts: Boolean);
+procedure LogScanout(Gpu: PVirtioGpu; Index: LongWord; Width, Height: LongWord; HasEdid: Boolean);
 begin
   DebugBeginMessage;
   DebugWriteTag('virtio-gpu');
   DebugWrite('scanout ');
-  DebugWriteDecimal(Scanout^.Index);
+  DebugWriteDecimal(Index);
   DebugWrite(': ');
-  DebugWriteDecimal(Scanout^.Width);
+  DebugWriteDecimal(Width);
   DebugWrite('x');
-  DebugWriteDecimal(Scanout^.Height);
+  DebugWriteDecimal(Height);
   DebugWrite(', up to ');
-  DebugWriteDecimal(Adapter.MaximumWidth);
+  DebugWriteDecimal(ModeLimitWidth);
   DebugWrite('x');
-  DebugWriteDecimal(Adapter.MaximumHeight);
-  if Adapter.HasEdid then
+  DebugWriteDecimal(ModeLimitHeight);
+  if HasEdid then
     DebugWrite(', EDID');
-  if (Adapter.Capabilities and DisplayCapabilityHardwareCursor) <> 0 then
-    DebugWrite(', hardware cursor');
-  if UsesInterrupts then
+  DebugWrite(', hardware cursor');
+  if Gpu^.Gpu.Virtio.UsesInterrupts then
     DebugWriteLine(', interrupts by MSI-X')
   else
     DebugWriteLine(', polled');
   DebugEndMessage;
 end;
 
-{ Sets the scanout up in its preferred mode and registers its display. }
-procedure StartScanout(Device: PGpuDevice; Index: LongWord; const Mode: TGpuDisplayMode);
+{ The connector's modes: the preferred one first (the display
+  information's, else the EDID's), then the EDID's and the common
+  sizes. }
+procedure GiveConnectorModes(Gpu: PVirtioGpu; Connector: LongInt; Width, Height: LongWord; HasEdid: Boolean;
+  Edid: PByte);
 var
-  Scanout: PGpuScanout;
-  Adapter: TDisplayAdapter;
+  List: TDisplayModeList;
+  Limits: TDisplayModeLimits;
+  Modes: array[0..MaximumConnectorModes - 1] of TDrmModeModeinfo;
+  Count: LongInt;
+  Index: LongInt;
+  Size: TEdidSize;
+  WidthMillimetres: LongWord;
+  HeightMillimetres: LongWord;
+begin
+  Limits.MaximumWidth := ModeLimitWidth;
+  Limits.MaximumHeight := ModeLimitHeight;
+  Limits.FramebufferBytes := QWord(ModeLimitWidth) * ModeLimitHeight * 4;
+  BeginModeList(List, Limits);
+  if HasEdid then
+    AddEdidModes(Edid, List);
+  AddCommonDisplayModes(List);
+  SortDisplayModes(List);
+  Count := 0;
+  Modes[Count] := MakeKmsMode(Width, Height, 60, True);
+  Inc(Count);
+  for Index := List.Count - 1 downto 0 do
+  begin
+    if Count = MaximumConnectorModes then
+      Break;
+    if (List.Modes[Index].Width = Width) and (List.Modes[Index].Height = Height) then
+      Continue;
+    Modes[Count] := MakeKmsMode(List.Modes[Index].Width, List.Modes[Index].Height, 60, False);
+    Inc(Count);
+  end;
+  WidthMillimetres := 0;
+  HeightMillimetres := 0;
+  if HasEdid and ParseEdid(Edid, Size) then
+  begin
+    WidthMillimetres := Size.WidthMillimetres;
+    HeightMillimetres := Size.HeightMillimetres;
+  end;
+  if HasEdid then
+    SetKmsConnectorModes(@Gpu^.Graphics, Connector, DrmConnectionConnected, Modes[0..Count - 1], WidthMillimetres,
+      HeightMillimetres, Edid, EdidBlockSize)
+  else
+    SetKmsConnectorModes(@Gpu^.Graphics, Connector, DrmConnectionConnected, Modes[0..Count - 1], 0, 0, nil, 0);
+end;
+
+{ Adds a scanout's CRTC, planes, encoder and connector. }
+procedure AddScanout(Gpu: PVirtioGpu; Index: LongWord; const Mode: TGpuDisplayMode);
+var
+  Scanout: PGpuScanoutState;
+  Graphics: PGraphicsDevice;
+  Edid: array[0..EdidBlockSize - 1] of Byte;
+  HasEdid: Boolean;
+  Size: TEdidSize;
   Width: LongWord;
   Height: LongWord;
-  Size: TEdidSize;
+  Crtc: LongInt;
+  Encoder: LongInt;
+  Connector: LongInt;
 begin
-  if ScanoutCount = MaximumScanoutsUsed then
+  if Gpu^.ScanoutCount = MaximumGpuScanouts then
     Exit;
-  Scanout := @Scanouts[ScanoutCount];
-  ZeroMemory(Scanout, SizeOf(Scanout^));
-  Scanout^.Device := Device;
+  Graphics := @Gpu^.Graphics;
+  Crtc := AddKmsCrtc(Graphics);
+  if Crtc < 0 then
+    Exit;
+  Scanout := @Gpu^.Scanouts[Gpu^.ScanoutCount];
   Scanout^.Index := Index;
-  ZeroMemory(@Adapter, SizeOf(Adapter));
-  ReadEdid(Device, Index, Adapter);
+  Scanout^.Crtc := Crtc;
+  Scanout^.PrimaryPlane := AddKmsPlane(Graphics, KmsPlanePrimary, LongWord(1) shl Crtc, Formats, False);
+  Scanout^.CursorPlane := AddKmsPlane(Graphics, KmsPlaneCursor, LongWord(1) shl Crtc, CursorFormats, False);
+  Encoder := AddKmsEncoder(Graphics, DrmModeEncoderVirtual, LongWord(1) shl Crtc);
+  Connector := AddKmsConnector(Graphics, DrmModeConnectorVirtual, Encoder);
+  InitializeGpuCursor(Scanout);
+  HasEdid := ReadEdid(@Gpu^.Gpu, Index, @Edid[0]);
   Width := Mode.Rectangle.Width;
   Height := Mode.Rectangle.Height;
-  if ((Width = 0) or (Height = 0)) and Adapter.HasEdid and ParseEdid(@Adapter.Edid[0], Size) then
+  if ((Width = 0) or (Height = 0)) and HasEdid and ParseEdid(@Edid[0], Size) then
   begin
     Width := Size.PreferredWidth;
     Height := Size.PreferredHeight;
@@ -370,85 +261,135 @@ begin
     Width := FallbackWidth;
     Height := FallbackHeight;
   end;
-  if not AllocateFramebuffer(Scanout, Width, Height, Adapter.MaximumWidth, Adapter.MaximumHeight) then
+  GiveConnectorModes(Gpu, Connector, Width, Height, HasEdid, @Edid[0]);
+  Inc(Gpu^.ScanoutCount);
+  LogScanout(Gpu, Index, Width, Height, HasEdid);
+end;
+
+{ --- Suspend to RAM ------------------------------------------------------------ }
+
+procedure SuspendGpu(Context: Pointer);
+begin
+  { Nothing in flight: every command is waited for under the lock. }
+end;
+
+procedure ResumeGpu(Context: Pointer);
+var
+  Gpu: PVirtioGpu;
+  Index: LongInt;
+begin
+  Gpu := PVirtioGpu(Context);
+  AcquireMutex(Gpu^.Gpu.Lock);
+  Gpu^.Gpu.PollOnly := True;
+  if RestartGpuQueues(@Gpu^.Gpu) then
+    RecreateGpuResources(Gpu);
+  Gpu^.Gpu.PollOnly := False;
+  { The host shows nothing now: the framework's commit after waking
+    (Graphics.Devices) shows everything again. }
+  for Index := 0 to Gpu^.ScanoutCount - 1 do
   begin
-    LogFailure('no contiguous memory for a framebuffer');
-    Exit;
+    Gpu^.Scanouts[Index].ShownResource := 0;
+    Gpu^.Scanouts[Index].CursorShown := False;
+    Gpu^.Scanouts[Index].CursorFramebuffer := nil;
   end;
-  if not ShowNewResource(Scanout, Width, Height) then
-  begin
-    LogFailure('the device refused the scanout''s resource');
-    Exit;
-  end;
-  Adapter.FramebufferPhysical := Scanout^.FramebufferPhysical;
-  Adapter.FramebufferBytes := Scanout^.FramebufferBytes;
-  Adapter.PixelFormat := DisplayFormatBlueGreenRed;
-  Adapter.Width := Width;
-  Adapter.Height := Height;
-  Adapter.Pitch := QWord(Width) * BytesPerPixel;
-  Adapter.SetMode := @SetGpuMode;
-  Adapter.Flush := @FlushGpu;
-  Adapter.Capabilities := DisplayCapabilityNeedsFlush or DisplayCapabilityMemoryFramebuffer;
-  Adapter.Context := Scanout;
-  Adapter.DriverName := GraphicsDriverVirtioGpu;
-  if AllocateDmaBuffer(Device^.Virtio.Dma, DisplayCursorImageBytes, DmaStreaming, Scanout^.CursorImageMemory) then
-    Scanout^.CursorImagePhysical := Scanout^.CursorImageMemory.Physical;
-  if (Scanout^.CursorImagePhysical <> 0) and SetUpGpuCursor(Scanout) then
-  begin
-    Adapter.CursorImagePhysical := Scanout^.CursorImagePhysical;
-    Adapter.UpdateCursor := @UpdateGpuCursor;
-    Adapter.Capabilities := Adapter.Capabilities or DisplayCapabilityHardwareCursor;
-  end;
-  Inc(ScanoutCount);
-  LogScanout(Scanout, Adapter, Device^.Virtio.UsesInterrupts);
-  RegisterDisplay(Adapter);
+  ReleaseMutex(Gpu^.Gpu.Lock);
+end;
+
+{ --- The device ----------------------------------------------------------------- }
+
+procedure DescribeDevice(Gpu: PVirtioGpu; Pci: PPciDevice);
+var
+  Graphics: PGraphicsDevice;
+begin
+  Graphics := @Gpu^.Graphics;
+  CopyText(@Graphics^.Name[0], 'virtio_gpu', GraphicsNameLength);
+  Graphics^.DriverOptionName := GraphicsDriverVirtioGpu;
+  CopyText(@Graphics^.Date[0], '0', GraphicsNameLength);
+  CopyText(@Graphics^.Description[0], 'virtio GPU', GraphicsDescriptionLength);
+  Graphics^.VersionMajor := 0;
+  Graphics^.VersionMinor := 1;
+  Graphics^.VersionPatchlevel := 0;
+  Graphics^.Features := GraphicsFeatureModeset or GraphicsFeaturePrime or GraphicsFeatureSyncObjects or
+    GraphicsFeatureTimelineSyncObjects or GraphicsFeatureAtomic;
+  Graphics^.BusIdentity.Bus := DrmNodeBusPci;
+  Graphics^.BusIdentity.PciDomain := Pci^.Segment;
+  Graphics^.BusIdentity.PciBus := Pci^.Bus;
+  Graphics^.BusIdentity.PciDevice := Pci^.Device;
+  Graphics^.BusIdentity.PciFunction := Pci^.FunctionNumber;
+  Graphics^.BusIdentity.PciRevision := Pci^.Revision;
+  Graphics^.BusIdentity.VendorId := Pci^.VendorId;
+  Graphics^.BusIdentity.DeviceId := Pci^.DeviceId;
+  Graphics^.BusIdentity.SubvendorId := PciRead16(Pci, PciSubsystemVendorOffset);
+  Graphics^.BusIdentity.SubdeviceId := PciRead16(Pci, PciSubsystemOffset);
+  Graphics^.Dma := Gpu^.Gpu.Virtio.Dma;
+  Graphics^.Operations := @Operations;
+  Graphics^.Context := Gpu;
 end;
 
 function StartDevice(Pci: PPciDevice): LongInt;
 var
-  Device: PGpuDevice;
+  Gpu: PVirtioGpu;
   Accepted: QWord;
   Info: TGpuDisplayInfo;
   Index: LongWord;
   ScanoutsOffered: LongWord;
-  Before: LongInt;
 begin
   Result := 0;
-  Device := PGpuDevice(AllocateZeroedKernelMemory(SizeOf(TGpuDevice)));
-  if Device = nil then
+  Gpu := AllocateZeroedKernelMemory(SizeOf(TVirtioGpu));
+  if Gpu = nil then
     Exit;
-  if not OpenVirtioDevice(Pci, Device^.Virtio) then
+  if not OpenVirtioDevice(Pci, Gpu^.Gpu.Virtio) then
   begin
     LogFailure('not a virtio 1.x device');
     Exit;
   end;
-  if not NegotiateVirtioFeatures(Device^.Virtio, QWord(1) shl GpuFeatureEdid, Accepted) or
-     not SetUpGpuQueues(Device) then
+  if not NegotiateVirtioFeatures(Gpu^.Gpu.Virtio, QWord(1) shl GpuFeatureEdid, Accepted) or
+     not SetUpGpuQueues(@Gpu^.Gpu) then
   begin
     LogFailure('the features or the queues were refused');
-    FailVirtioDevice(Device^.Virtio);
+    FailVirtioDevice(Gpu^.Gpu.Virtio);
     Exit;
   end;
-  Device^.HasEdid := (Accepted and (QWord(1) shl GpuFeatureEdid)) <> 0;
-  if not ReadDisplayInfo(Device, Info) then
+  Gpu^.Gpu.HasEdid := (Accepted and (QWord(1) shl GpuFeatureEdid)) <> 0;
+  if not ReadDisplayInfo(@Gpu^.Gpu, Info) then
   begin
     LogFailure('no answer to the display information');
-    FailVirtioDevice(Device^.Virtio);
+    FailVirtioDevice(Gpu^.Gpu.Virtio);
     Exit;
   end;
-  ScanoutsOffered := PLongWord(Device^.Virtio.DeviceConfiguration + GpuConfigurationScanoutCount)^;
+  DescribeDevice(Gpu, Pci);
+  PrepareGraphicsDevice(@Gpu^.Graphics);
+  Gpu^.Graphics.Kms.MaximumWidth := ModeLimitWidth * 2;
+  Gpu^.Graphics.Kms.MaximumHeight := ModeLimitHeight * 2;
+  { The host copies lines of the resource's width. }
+  Gpu^.Graphics.Kms.DumbPitchAlignment := 4;
+  ScanoutsOffered := PLongWord(Gpu^.Gpu.Virtio.DeviceConfiguration + GpuConfigurationScanoutCount)^;
   if ScanoutsOffered > GpuMaximumScanouts then
     ScanoutsOffered := GpuMaximumScanouts;
-  Before := ScanoutCount;
   for Index := 0 to GpuMaximumScanouts - 1 do
     if (Index < ScanoutsOffered) and (Info.Modes[Index].Enabled <> 0) then
-      StartScanout(Device, Index, Info.Modes[Index]);
+      AddScanout(Gpu, Index, Info.Modes[Index]);
   { None enabled (no monitor said so): the first anyway. }
-  if (ScanoutCount = Before) and (ScanoutsOffered > 0) then
-    StartScanout(Device, 0, Info.Modes[0]);
-  Result := ScanoutCount - Before;
-  if Result > 0 then
-    RegisterPowerHandler('virtio GPU', PowerStageDevices, @SuspendGpu, @ResumeGpu, Device);
+  if (Gpu^.ScanoutCount = 0) and (ScanoutsOffered > 0) then
+    AddScanout(Gpu, 0, Info.Modes[0]);
+  if Gpu^.ScanoutCount = 0 then
+    Exit;
+  if RegisterGraphicsDevice(@Gpu^.Graphics) <> ErrorNone then
+  begin
+    LogFailure('the graphics device could not be registered');
+    Exit;
+  end;
+  RegisterPowerHandler('virtio GPU', PowerStageDevices, @SuspendGpu, @ResumeGpu, Gpu);
+  Result := StartDisplayEmulation(@Gpu^.Graphics);
+end;
+
+procedure SetOperations;
+begin
+  ZeroMemory(@Operations, SizeOf(Operations));
+  Operations.DestroyBuffer := @GpuDestroyBuffer;
+  Operations.AtomicCheck := @GpuAtomicCheck;
+  Operations.AtomicCommit := @GpuAtomicCommit;
+  Operations.DirtyFramebuffer := @GpuDirtyFramebuffer;
 end;
 
 function RegisterVirtioGpuDisplays(const Framebuffer: TFramebufferInformation): LongInt;
@@ -457,6 +398,7 @@ var
   Pci: PPciDevice;
 begin
   Result := 0;
+  SetOperations;
   for Index := 0 to PciDeviceCount - 1 do
   begin
     Pci := PciDeviceAt(Index);

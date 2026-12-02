@@ -86,6 +86,18 @@ class LayoutTestWriter:
                                          "SizeOf(%s(nil)^.%s));" % (label, pointer_type, field_name,
                                                                      pointer_type, field_name))
 
+    def used_translations(self):
+        """The used interfaces, each once, those they use first."""
+        order = []
+
+        def visit(translation):
+            for used in translation.used:
+                visit(used)
+                if all(known.interface.name != used.interface.name for known in order):
+                    order.append(used)
+        visit(self.translation)
+        return order
+
     def current_pascal_conditions(self):
         """The conditional directives open at this point, to declare the
         record's pointer type under them too."""
@@ -134,7 +146,8 @@ class LayoutTestWriter:
     def pascal_program(self):
         source = os.path.join(self.translation.root, self.translation.interface.source)
         if source.endswith('.inc'):
-            declarations = ['{$include %s}' % source]
+            declarations = ['{$include %s}' % os.path.join(self.translation.root, used.interface.source)
+                            for used in self.used_translations()] + ['{$include %s}' % source]
         else:
             declarations = ['uses', '  %s;' % os.path.splitext(os.path.basename(source))[0]]
         types = ['type']

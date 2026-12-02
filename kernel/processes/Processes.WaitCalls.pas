@@ -112,6 +112,8 @@ begin
     Exit(nil);
   if ((OpenFile^.OpenFlags and OpenRead) = 0) and ((OpenFile^.OpenFlags and OpenWrite) <> 0) then
     Result := PEvent(OpenFile^.Device^.WritableEvent)
+  else if OpenFile^.ReadyEvent <> nil then
+    Result := PEvent(OpenFile^.ReadyEvent)
   else
     Result := PEvent(OpenFile^.Device^.ReadyEvent);
   if Result = nil then

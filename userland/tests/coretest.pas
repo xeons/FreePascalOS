@@ -938,6 +938,11 @@ const
     { mediaplay -k on an AV1 WebM file (libmedia's Matroska demuxer, libav1
       through the decoder registry): each frame's MD5 equal to aomdec's. }
     (Command: 'av1check -w av1.webm && mediaplay -k av1.webm | cut -d " " -f 1-3,5-6'; ExpectedOutput: 'video 0 0 96x64 0762dfed594d30ab891f2de41b9feb27'#10'video 0 1 96x64 13a3749cecc7669a8b00fddb862133ed'#10'video 0 2 96x64 a1a0c2e746c23b3a80713c7b8c825355'#10'video 0 3 96x64 74364920439733dea9d93806b303dee2'#10'video 0 4 96x64 8f6ce7d9548204ca6e0bb3e0e8f27ce4'#10'video 0 5 96x64 2d0a1296efa4b3efa7169f35289b0635'#10; ExpectedStatus: 0),
+    { The graphics framework (docs/Graphics.md) on the first graphics
+      device, when there is one (else graphicstest says so and passes);
+      its KMS part is left out here: another program may have the
+      screen. scripts/test-virtio-gpu.py runs all of it. }
+    (Command: 'graphicstest -n > /tmp/graphics.log; echo $?; grep -c FAIL /tmp/graphics.log; tail -n 1 /tmp/graphics.log | grep -c "checks passed"; rm /tmp/graphics.log'; ExpectedOutput: '0'#10'0'#10'1'#10; ExpectedStatus: 0),
     { OpenGL, OpenGL ES and EGL (Mesa, ports/graphics/mesa) without a
       window system, when the system disk has them: llvmpipe, then
       softpipe. }

@@ -25,7 +25,8 @@
   whether writes may be combined (Io.DeviceFiles.QueryDeviceMapping);
   the pages go into a device region of the address space
   (Processes.AddressSpace), writable if the handle was opened for
-  writing. A section's pages are mapped writable, each with a reference
+  writing - or, for a device whose memory is ordinary pages (a graphics
+  buffer object), which pages, mapped like a section's. A section's pages are mapped writable, each with a reference
   of its own. A regular file is mapped through its mapped file
   (Processes.MappedFiles): shared (writable with MapWritable if the
   handle was opened for writing: what is written reaches the file), or
@@ -141,6 +142,7 @@ var
   OpenedFile: POpenFile;
   Physical: QWord;
   WriteCombining: Boolean;
+  Pages: Pointer;
   Error: LongInt;
   Start: QWord;
 begin
@@ -159,8 +161,13 @@ begin
   OpenFile := ReferenceDeviceFile(Handle);
   if OpenFile = nil then
     Exit(MapSection(Handle, Offset, Length));
-  Error := QueryDeviceMapping(OpenFile, Offset, Length, Physical, WriteCombining);
-  if Error = ErrorNone then
+  Error := QueryDeviceMapping(OpenFile, Offset, Length, Physical, WriteCombining, Pages);
+  if (Error = ErrorNone) and (Pages <> nil) then
+    { Ordinary pages (a graphics buffer object's): referenced, like a
+      section's. }
+    Error := MapPagesIntoAddressSpace(CurrentProcess^.AddressSpace, PPhysicalAddress(Pages),
+      Length shr PageShift, (OpenFile^.OpenFlags and OpenWrite) <> 0, Start)
+  else if Error = ErrorNone then
     Error := MapDeviceIntoAddressSpace(CurrentProcess^.AddressSpace, Physical, Length,
       (OpenFile^.OpenFlags and OpenWrite) <> 0, WriteCombining, Start);
   DereferenceObject(OpenFile);

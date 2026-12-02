@@ -168,7 +168,9 @@ end;
 
 function DescribePresentation(Screen: PScreen): string;
 begin
-  if DisplayNeedsFlush(Screen^.Device) then
+  if DisplayUsesGraphicsCard(Screen^.Device) then
+    Result := 'damaged rectangles copied to its own framebuffer on the graphics card (KMS) and marked damaged'
+  else if DisplayNeedsFlush(Screen^.Device) then
     Result := 'damaged rectangles copied and flushed to the device'
   else
     Result := 'damaged rectangles copied to the framebuffer';

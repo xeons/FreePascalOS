@@ -94,6 +94,7 @@ class Translation:
         self.interface = interface
         self.root = root
         self.included_files = []
+        self.used = [Translation(used, root) for used in interface.uses]
         tokens = tokenize_file(os.path.join(root, interface.source), self.included_files)
         self.items = parse_declarations(tokens, interface.skipped)
         self.constants = {}
@@ -101,7 +102,23 @@ class Translation:
         self.values = {}
         self.types = {}
         self.c_names = {}
+        for used in self.used:
+            self.know_declarations_of(used)
         self.resolve()
+
+    def know_declarations_of(self, used):
+        """The constants and records of a used interface, referred to by
+        their C names there (its header is included)."""
+        self.constants.update(used.constants)
+        self.constant_kinds.update(used.constant_kinds)
+        self.values.update(used.values)
+        for name, (kind, declaration) in used.types.items():
+            if kind == 'foreign':
+                self.types[name] = (kind, declaration)
+            elif kind == 'record':
+                self.types[name] = ('foreign', 'struct ' + used.type_c_name(name))
+            else:
+                self.types[name] = ('foreign', used.c_spelling(NamedType(name, None)))
 
     # --- Names ----------------------------------------------------------------
 
@@ -249,6 +266,8 @@ class Translation:
                 raise TranslationError(type_reference.location, 'type %s has no fixed C equivalent' % name)
             raise TranslationError(type_reference.location, 'unknown type %s' % name)
         kind, declaration = self.types[name]
+        if kind == 'foreign':
+            return declaration
         if kind == 'record':
             return 'struct ' + self.type_c_name(name)
         if kind == 'pointer':

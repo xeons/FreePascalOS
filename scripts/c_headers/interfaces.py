@@ -57,11 +57,15 @@ class Interface:
                as a QWord) or a parameter.
     skipped    Pascal name -> why it is not in the header. Nothing else is
                left out: a declaration that cannot be translated is an
-               error until it is skipped here."""
+               error until it is skipped here.
+    uses       the interfaces whose declarations this one refers to (as
+               the Pascal unit includes their files first): their headers
+               are included, their constants and records known."""
 
     def __init__(self, name, source, header, summary, constant_prefix, type_prefix, routine_prefix='',
-                 stripped_prefixes=(), renamed=None, members=None, skipped=None, notice=GPL_NOTICE):
+                 stripped_prefixes=(), renamed=None, members=None, skipped=None, notice=GPL_NOTICE, uses=()):
         self.name = name
+        self.uses = tuple(uses)
         self.source = source
         self.header = header
         self.summary = summary
@@ -150,4 +154,176 @@ Pascal library's flat cdecl interface translated to C.''',
     routine_prefix='',
 )
 
-INTERFACES = {interface.name: interface for interface in (SYSTEM_CALLS, EXAMPLE)}
+MIT_PERMISSION = """Permission is hereby granted, free of charge, to any person obtaining a
+copy of this software and associated documentation files (the "Software"),
+to deal in the Software without restriction, including without limitation
+the rights to use, copy, modify, merge, publish, distribute, sublicense,
+and/or sell copies of the Software, and to permit persons to whom the
+Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice (including the next
+paragraph) shall be included in all copies or substantial portions of the
+Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.  IN NO EVENT SHALL
+THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR
+OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE,
+ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
+OTHER DEALINGS IN THE SOFTWARE."""
+
+
+def derived_notice(source, copyrights):
+    """The notice of a header whose names and layouts are a Linux uapi
+    header's (MIT)."""
+    return (LINKING_EXCEPTION_NOTICE + '\n\nThe names, numbers and record layouts are those of Linux\'s\n' + source +
+            ' (SPDX-License-Identifier: MIT):\n\n' + copyrights + '\n\n' + MIT_PERMISSION)
+
+
+# The graphics devices (docs/Graphics.md). The Pascal names are Linux's
+# words (DrmIoctlModeAtomic, TDrmModeAtomic.CountProps), so the C names are
+# Linux's own (DRM_IOCTL_MODE_ATOMIC, struct drm_mode_atomic, count_props):
+# no prefix is added, and where Linux runs words together or keeps small
+# letters, the C name is given here.
+GRAPHICS = Interface(
+    name='graphics',
+    source='shared/Abi.Graphics.inc',
+    header='freepascalos/drm/drm.h',
+    summary="""\
+The graphics devices' core interface for C: the ioctl numbers,
+capabilities, buffer and sync object records and events of Linux's
+drm.h, with Linux's names, numbers and layouts, from
+shared/Abi.Graphics.inc (docs/Graphics.md).""",
+    constant_prefix='',
+    type_prefix='',
+    renamed={
+        'DrmClientCapStereo3d': 'DRM_CLIENT_CAP_STEREO_3D',
+        # Linux's enumeration drm_vblank_seq_type.
+        'DrmVblankAbsolute': '_DRM_VBLANK_ABSOLUTE',
+        'DrmVblankRelative': '_DRM_VBLANK_RELATIVE',
+        'DrmVblankHighCrtcMask': '_DRM_VBLANK_HIGH_CRTC_MASK',
+        'DrmVblankHighCrtcShift': '_DRM_VBLANK_HIGH_CRTC_SHIFT',
+        'DrmVblankEvent': '_DRM_VBLANK_EVENT',
+        'DrmVblankFlip': '_DRM_VBLANK_FLIP',
+        'DrmVblankNextOnMiss': '_DRM_VBLANK_NEXTONMISS',
+        'DrmVblankSecondary': '_DRM_VBLANK_SECONDARY',
+        'DrmVblankSignal': '_DRM_VBLANK_SIGNAL',
+        'DrmIoctlModeGetResources': 'DRM_IOCTL_MODE_GETRESOURCES',
+        'DrmIoctlModeGetCrtc': 'DRM_IOCTL_MODE_GETCRTC',
+        'DrmIoctlModeSetCrtc': 'DRM_IOCTL_MODE_SETCRTC',
+        'DrmIoctlModeGetGamma': 'DRM_IOCTL_MODE_GETGAMMA',
+        'DrmIoctlModeSetGamma': 'DRM_IOCTL_MODE_SETGAMMA',
+        'DrmIoctlModeGetEncoder': 'DRM_IOCTL_MODE_GETENCODER',
+        'DrmIoctlModeGetConnector': 'DRM_IOCTL_MODE_GETCONNECTOR',
+        'DrmIoctlModeGetProperty': 'DRM_IOCTL_MODE_GETPROPERTY',
+        'DrmIoctlModeSetProperty': 'DRM_IOCTL_MODE_SETPROPERTY',
+        'DrmIoctlModeGetPropertyBlob': 'DRM_IOCTL_MODE_GETPROPBLOB',
+        'DrmIoctlModeGetFramebuffer': 'DRM_IOCTL_MODE_GETFB',
+        'DrmIoctlModeAddFramebuffer': 'DRM_IOCTL_MODE_ADDFB',
+        'DrmIoctlModeRemoveFramebuffer': 'DRM_IOCTL_MODE_RMFB',
+        'DrmIoctlModeDirtyFramebuffer': 'DRM_IOCTL_MODE_DIRTYFB',
+        'DrmIoctlModeGetPlaneResources': 'DRM_IOCTL_MODE_GETPLANERESOURCES',
+        'DrmIoctlModeGetPlane': 'DRM_IOCTL_MODE_GETPLANE',
+        'DrmIoctlModeSetPlane': 'DRM_IOCTL_MODE_SETPLANE',
+        'DrmIoctlModeAddFramebuffer2': 'DRM_IOCTL_MODE_ADDFB2',
+        'DrmIoctlModeObjectGetProperties': 'DRM_IOCTL_MODE_OBJ_GETPROPERTIES',
+        'DrmIoctlModeObjectSetProperty': 'DRM_IOCTL_MODE_OBJ_SETPROPERTY',
+        'DrmIoctlModeCreatePropertyBlob': 'DRM_IOCTL_MODE_CREATEPROPBLOB',
+        'DrmIoctlModeDestroyPropertyBlob': 'DRM_IOCTL_MODE_DESTROYPROPBLOB',
+        'DrmIoctlModeGetFramebuffer2': 'DRM_IOCTL_MODE_GETFB2',
+        'DrmIoctlModeCloseFramebuffer': 'DRM_IOCTL_MODE_CLOSEFB',
+    },
+    members={
+        'TDrmVersion.Name': (None, 'char *'),
+        'TDrmVersion.Date': (None, 'char *'),
+        'TDrmVersion.Desc': (None, 'char *'),
+        'TDrmUnique.Unique': (None, 'char *'),
+        'TDrmSetVersion.DrmDiMajor': ('drm_di_major', None),
+        'TDrmSetVersion.DrmDiMinor': ('drm_di_minor', None),
+        'TDrmSetVersion.DrmDdMajor': ('drm_dd_major', None),
+        'TDrmSetVersion.DrmDdMinor': ('drm_dd_minor', None),
+        'TDrmWaitVblankRequest.SequenceType': ('type', None),
+        'TDrmWaitVblankReply.SequenceType': ('type', None),
+        'TDrmEvent.EventType': ('type', None),
+    },
+    notice=derived_notice('include/uapi/drm/drm.h', """\
+Copyright 1999 Precision Insight, Inc., Cedar Park, Texas.
+Copyright 2000 VA Linux Systems, Inc., Sunnyvale, California.
+All rights reserved."""),
+)
+
+GRAPHICS_MODES = Interface(
+    name='graphics-modes',
+    source='shared/Abi.GraphicsModes.inc',
+    header='freepascalos/drm/drm_mode.h',
+    summary="""\
+Modesetting for C: the constants and records of Linux's drm_mode.h (and
+the pixel formats and modifiers of drm_fourcc.h) with Linux's names,
+numbers and layouts, from shared/Abi.GraphicsModes.inc
+(docs/Graphics.md).""",
+    constant_prefix='',
+    type_prefix='',
+    renamed={
+        'DrmModeConnectorUnknown': 'DRM_MODE_CONNECTOR_Unknown',
+        'DrmModeConnectorDisplayPort': 'DRM_MODE_CONNECTOR_DisplayPort',
+        'DrmModeConnectorEdp': 'DRM_MODE_CONNECTOR_eDP',
+        'DrmModeRotate0': 'DRM_MODE_ROTATE_0',
+        'DrmModeRotate90': 'DRM_MODE_ROTATE_90',
+        'DrmModeRotate180': 'DRM_MODE_ROTATE_180',
+        'DrmModeRotate270': 'DRM_MODE_ROTATE_270',
+    },
+    members={
+        'TDrmModeModeinfo.ModeType': ('type', None),
+    },
+    notice=derived_notice('include/uapi/drm/drm_mode.h and drm_fourcc.h', """\
+Copyright (c) 2007 Dave Airlie <airlied@linux.ie>
+Copyright (c) 2007 Jakob Bornecrantz <wallbraker@gmail.com>
+Copyright (c) 2008 Red Hat Inc.
+Copyright (c) 2007-2008 Tungsten Graphics, Inc., Cedar Park, TX., USA
+Copyright (c) 2007-2008 Intel Corporation
+Copyright 2011 Intel Corporation"""),
+)
+
+GRAPHICS_VIRTIO = Interface(
+    name='graphics-virtio',
+    source='shared/Abi.GraphicsVirtio.inc',
+    header='freepascalos/drm/virtgpu_drm.h',
+    summary="""\
+The virtio GPU's own ioctls for C (Linux's virtgpu_drm.h), with Linux's
+names, numbers and layouts, from shared/Abi.GraphicsVirtio.inc
+(docs/Graphics.md).""",
+    constant_prefix='',
+    type_prefix='',
+    uses=(GRAPHICS,),
+    renamed={
+        'VirtgpuParam3dFeatures': 'VIRTGPU_PARAM_3D_FEATURES',
+        'VirtgpuParamSupportedCapsetIds': 'VIRTGPU_PARAM_SUPPORTED_CAPSET_IDs',
+        'VirtgpuBlobMemHost3d': 'VIRTGPU_BLOB_MEM_HOST3D',
+        'VirtgpuBlobMemHost3dGuest': 'VIRTGPU_BLOB_MEM_HOST3D_GUEST',
+        'TDrmVirtgpu3dBox': 'drm_virtgpu_3d_box',
+        'TDrmVirtgpu3dTransferToHost': 'drm_virtgpu_3d_transfer_to_host',
+        'TDrmVirtgpu3dTransferFromHost': 'drm_virtgpu_3d_transfer_from_host',
+        'TDrmVirtgpu3dWait': 'drm_virtgpu_3d_wait',
+    },
+    notice=derived_notice('include/uapi/drm/virtgpu_drm.h', """\
+Copyright 2013 Red Hat
+All Rights Reserved."""),
+)
+
+GRAPHICS_SYSTEM = Interface(
+    name='graphics-system',
+    source='shared/Abi.GraphicsSystem.inc',
+    header='freepascalos/drm/fpos_drm.h',
+    summary="""\
+What FreePascalOS's graphics devices have beyond Linux's interface, for
+C: DRM_IOCTL_FPOS_GET_NODE (which node and device a handle is) and the
+values Linux keeps out of its kernel headers, from
+shared/Abi.GraphicsSystem.inc (docs/Graphics.md).""",
+    constant_prefix='',
+    type_prefix='',
+    notice=LINKING_EXCEPTION_NOTICE,
+)
+
+INTERFACES = {interface.name: interface
+              for interface in (SYSTEM_CALLS, EXAMPLE, GRAPHICS, GRAPHICS_MODES, GRAPHICS_VIRTIO, GRAPHICS_SYSTEM)}

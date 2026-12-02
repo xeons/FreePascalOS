@@ -736,6 +736,8 @@ begin
     CallTerminateProcess: Result := PerformTerminateProcess(Argument0, Argument1);
     CallSetRootDirectory: Result := PerformSetRootDirectory(Argument0);
     CallControlHandle: Result := PerformControlHandle(Int64(Argument0), Argument1, Argument2);
+    CallControlHandleWithData: Result := PerformControlHandleWithData(Int64(Argument0), Argument1, Argument2,
+      Argument3, Argument4);
     CallSetInterruptIgnored: Result := PerformSetInterruptIgnored(Argument0);
     CallGetProcessGroup: Result := Int64(CurrentProcess^.GroupId);
 
@@ -1073,6 +1075,7 @@ begin
   InitializePosixTimers;
   InitializeEventDescriptorCalls;
   InitializeHardwareDataCalls;
+  InitializeRequesterServices;
   { From here on the kernel touches user memory only through checked
     copies, so SMAP can be turned on. }
   InitializeUserCopy;

@@ -1,0 +1,38 @@
+# A test of libdrm on the system's graphics devices, kept in the port's
+# files/ and built against the libdrm port.
+
+[port]
+name = "drmtest"
+version = "1.0"
+revision = 0
+summary = "Checks libdrm on the system's graphics devices"
+description = """
+drmtest uses libdrm as Mesa and Linux KMS programs do: device discovery
+(drmGetDevices2), the node's type and names from a descriptor, the
+version and capabilities, a dumb buffer mapped and shared as a handle
+(PRIME), sync objects and timelines, and the KMS resources, connector,
+planes and an atomic commit tested through xf86drmMode.
+"""
+homepage = "https://gitlab.freedesktop.org/mesa/drm"
+license = "GPL-3.0-or-later"
+license_files = ["port:files/COPYING"]
+maintainer = "FreePascalOS ports"
+categories = ["graphics"]
+status = "tested"
+architectures = ["x86_64", "aarch64"]
+
+[dependencies]
+build = ["libdrm"]
+
+[build]
+system = "custom"
+toolchain = "c"
+
+[build.steps]
+build = [
+    "$CC $CFLAGS $LDFLAGS -Wall -I${SYSROOT}${PREFIX}/include/libdrm -o drmtest ${FILES}/drmtest.c -ldrm",
+]
+install = [
+    "mkdir -p ${STAGE}${PREFIX}/bin",
+    "install -m 0755 drmtest ${STAGE}${PREFIX}/bin/drmtest",
+]

@@ -81,6 +81,7 @@ begin
     ErrorInProgress: AbiErrorMessage := 'Operation now in progress';
     ErrorOverflow: AbiErrorMessage := 'Value too large for defined data type';
     ErrorCanceled: AbiErrorMessage := 'Operation canceled';
+    ErrorTimerExpired: AbiErrorMessage := 'Timer expired';
   else
     AbiErrorMessage := 'Unknown error';
   end;

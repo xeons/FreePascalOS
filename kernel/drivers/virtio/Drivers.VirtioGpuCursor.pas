@@ -17,14 +17,15 @@
 }
 
 {
-  A virtio GPU scanout's cursor: drawn by the host over the picture,
-  from a 64 x 64 resource of its own.
+  A virtio GPU scanout's cursor plane: drawn by the host over the
+  picture, from a 64 x 64 resource made of the plane's framebuffer.
 
-  The resource is backed by the display's cursor image page, which the
-  program maps and writes the image into; a new image is copied to the
-  host (on the control queue) and then given to the cursor with its
-  hotspot (update cursor, on the cursor queue). Moving sends only the
-  place (move cursor); hiding is an update naming no resource.
+  A new framebuffer on the plane is copied to the host (on the control
+  queue) and given to the cursor with its hotspot (update cursor, on the
+  cursor queue); a move sends only the place (move cursor); turning the
+  plane off is an update naming no resource. The place the host is told
+  is the hotspot's: the plane's CRTC_X and CRTC_Y plus its hotspot
+  (HOTSPOT_X, HOTSPOT_Y).
 
   The log says when the cursor is shown, hidden or given a new image,
   and where it came to rest after moving: a timer looks a quarter of a
@@ -38,47 +39,38 @@ unit Drivers.VirtioGpuCursor;
 interface
 
 uses
-  Drivers.DisplayDevice,
-  Drivers.VirtioGpuResources;
+  Graphics.KmsState,
+  Drivers.VirtioGpuState;
 
-{ Makes the scanout's cursor resource on CursorImageMemory; False if
-  the device refused it. Called with the batch empty. }
-function SetUpGpuCursor(Scanout: PGpuScanout): Boolean;
-{ The adapter's UpdateCursor (Context is the scanout). }
-function UpdateGpuCursor(Adapter: PDisplayAdapter; const Cursor: TDisplayCursor; ImageChanged: Boolean): Boolean;
-{ After waking: the resource made again and the cursor as it was. }
-procedure RestoreGpuCursor(Scanout: PGpuScanout);
+const
+  GpuCursorSize = 64;
+
+{ Sets the scanout's cursor timer up. }
+procedure InitializeGpuCursor(Scanout: PGpuScanoutState);
+{ Tells the host what the scanout's cursor plane is now (Plane, its new
+  state; Active: the CRTC is on). The device's lock is held. }
+function UpdateGpuCursorPlane(Gpu: PVirtioGpu; Scanout: PGpuScanoutState; const Plane: TKmsPlaneState;
+  Active: Boolean): Boolean;
+{ After waking: the cursor shown again as it was. }
+procedure RestoreGpuCursor(Gpu: PVirtioGpu; Scanout: PGpuScanoutState);
 
 implementation
 
 uses
+  Abi.Graphics,
   Runtime.Memory,
-  Io.Dma,
-  Kernel.Mutex,
   Kernel.Timers,
   Kernel.DeferredCalls,
   Debug.Output,
+  Graphics.Types,
   Drivers.VirtioGpuProtocol,
-  Drivers.VirtioGpuQueues;
+  Drivers.VirtioGpuQueues,
+  Drivers.VirtioGpuResources;
 
 const
-  CursorSize = 64;
-  CursorImageBytes = CursorSize * CursorSize * 4;
   RestLogMilliseconds = 250;
-  MaximumLoggedScanouts = 16;
 
-type
-  TRestLog = record
-    Scanout: PGpuScanout;
-    Timer: TTimer;
-    Call: TDeferredCall;
-  end;
-
-var
-  RestLogs: array[0..MaximumLoggedScanouts - 1] of TRestLog;
-  RestLogCount: LongInt;
-
-procedure WriteCursorLine(Scanout: PGpuScanout; What: PChar);
+procedure WriteCursorLine(Scanout: PGpuScanoutState; What: PChar);
 begin
   DebugBeginMessage;
   DebugWriteTag('virtio-gpu');
@@ -87,151 +79,115 @@ begin
   DebugWrite(' cursor ');
   DebugWrite(What);
   DebugWrite(' at ');
-  DebugWriteSignedDecimal(Scanout^.Cursor.X);
+  DebugWriteSignedDecimal(Scanout^.CursorX);
   DebugWrite(',');
-  DebugWriteSignedDecimal(Scanout^.Cursor.Y);
+  DebugWriteSignedDecimal(Scanout^.CursorY);
   DebugWriteLine('');
   DebugEndMessage;
-  Scanout^.LoggedX := Scanout^.Cursor.X;
-  Scanout^.LoggedY := Scanout^.Cursor.Y;
+  Scanout^.LoggedX := Scanout^.CursorX;
+  Scanout^.LoggedY := Scanout^.CursorY;
 end;
 
 procedure LogRestingPlace(Context: Pointer);
 var
-  Scanout: PGpuScanout;
+  Scanout: PGpuScanoutState;
 begin
-  Scanout := PGpuScanout(Context);
-  if Scanout^.CursorShown and ((Scanout^.Cursor.X <> Scanout^.LoggedX) or (Scanout^.Cursor.Y <> Scanout^.LoggedY)) then
+  Scanout := PGpuScanoutState(Context);
+  if Scanout^.CursorShown and ((Scanout^.CursorX <> Scanout^.LoggedX) or (Scanout^.CursorY <> Scanout^.LoggedY)) then
     WriteCursorLine(Scanout, 'moved');
 end;
 
-function RestLogOf(Scanout: PGpuScanout): LongInt;
-var
-  Index: LongInt;
+procedure InitializeGpuCursor(Scanout: PGpuScanoutState);
 begin
-  for Index := 0 to RestLogCount - 1 do
-    if RestLogs[Index].Scanout = Scanout then
-      Exit(Index);
-  Result := -1;
+  InitializeTimer(Scanout^.RestTimer);
+  InitializeDeferredCall(Scanout^.RestCall, @LogRestingPlace, Scanout);
 end;
 
-procedure LogAfterRest(Scanout: PGpuScanout);
-var
-  Index: LongInt;
-begin
-  Index := RestLogOf(Scanout);
-  if Index >= 0 then
-    SetTimer(RestLogs[Index].Timer, RestLogMilliseconds, RestLogs[Index].Call);
-end;
-
-procedure AddRestLog(Scanout: PGpuScanout);
-begin
-  if RestLogCount = MaximumLoggedScanouts then
-    Exit;
-  RestLogs[RestLogCount].Scanout := Scanout;
-  InitializeTimer(RestLogs[RestLogCount].Timer);
-  InitializeDeferredCall(RestLogs[RestLogCount].Call, @LogRestingPlace, Scanout);
-  Inc(RestLogCount);
-end;
-
-function SetUpGpuCursor(Scanout: PGpuScanout): Boolean;
-var
-  Device: PGpuDevice;
-begin
-  Device := Scanout^.Device;
-  Scanout^.CursorResourceId := NewGpuResourceId(Device);
-  Result := BeginCreateResource(Device, Scanout^.CursorResourceId, GpuFormatBlueGreenRedAlpha, CursorSize,
-      CursorSize) and
-    BeginAttachBacking(Device, Scanout^.CursorResourceId, Scanout^.CursorImageMemory.DeviceAddress,
-      CursorImageBytes) and
-    RunGpuCommands(Device);
-  if Result then
-    AddRestLog(Scanout);
-end;
-
-function SendCursor(Scanout: PGpuScanout; CommandType: LongWord; ResourceId: LongWord): Boolean;
+function SendCursor(Gpu: PVirtioGpu; Scanout: PGpuScanoutState; CommandType, ResourceId: LongWord): Boolean;
 var
   Command: TGpuUpdateCursor;
 begin
   ZeroMemory(@Command, SizeOf(Command));
   Command.Header.CommandType := CommandType;
   Command.Position.ScanoutId := Scanout^.Index;
-  Command.Position.X := LongWord(Scanout^.Cursor.X);
-  Command.Position.Y := LongWord(Scanout^.Cursor.Y);
+  Command.Position.X := LongWord(Scanout^.CursorX);
+  Command.Position.Y := LongWord(Scanout^.CursorY);
   Command.ResourceId := ResourceId;
-  Command.HotspotX := Scanout^.Cursor.HotspotX;
-  Command.HotspotY := Scanout^.Cursor.HotspotY;
-  Result := SendGpuCursorCommand(Scanout^.Device, Command);
+  Command.HotspotX := LongWord(Scanout^.HotspotX);
+  Command.HotspotY := LongWord(Scanout^.HotspotY);
+  Result := SendGpuCursorCommand(@Gpu^.Gpu, Command);
 end;
 
-{ The image copied to the host, then the cursor shown with it. }
-function ShowImage(Scanout: PGpuScanout): Boolean;
+{ The framebuffer's picture copied to the host, then given to the
+  cursor. }
+function ShowImage(Gpu: PVirtioGpu; Scanout: PGpuScanoutState; Framebuffer: PKmsFramebuffer): Boolean;
 var
-  Device: PGpuDevice;
+  Resource: PGpuResource;
+  Buffer: PGraphicsBufferObject;
 begin
-  Device := Scanout^.Device;
-  { What was drawn into the image (through the caches) reaches memory
-    before the device copies it. }
-  PrepareDmaToDevice(Device^.Virtio.Dma, Scanout^.CursorImageMemory.Address, CursorImageBytes);
-  Result := BeginTransferToHost(Device, Scanout^.CursorResourceId, CursorSize, 0, 0, CursorSize, CursorSize) and
-    RunGpuCommands(Device) and SendCursor(Scanout, GpuCommandUpdateCursor, Scanout^.CursorResourceId);
+  Buffer := Framebuffer^.Buffers[0];
+  Resource := EnsureBufferResource(Gpu, Buffer, GpuCursorSize, GpuCursorSize, GpuFormatBlueGreenRedAlpha);
+  if Resource = nil then
+    Exit(False);
+  CleanBufferRows(Gpu, Buffer, Framebuffer^.Pitches[0], 0, GpuCursorSize);
+  Scanout^.CursorResource := Resource^.Id;
+  Result := BeginTransferToHost(@Gpu^.Gpu, Resource^.Id, GpuCursorSize, 0, 0, GpuCursorSize, GpuCursorSize) and
+    RunGpuCommands(@Gpu^.Gpu) and SendCursor(Gpu, Scanout, GpuCommandUpdateCursor, Resource^.Id);
 end;
 
-function TellDevice(Scanout: PGpuScanout; ImageChanged: Boolean): Boolean;
+function UpdateGpuCursorPlane(Gpu: PVirtioGpu; Scanout: PGpuScanoutState; const Plane: TKmsPlaneState;
+  Active: Boolean): Boolean;
+var
+  Framebuffer: PKmsFramebuffer;
+  Visible: Boolean;
+  X: LongInt;
+  Y: LongInt;
 begin
-  if not Scanout^.Cursor.Visible then
+  Framebuffer := PKmsFramebuffer(Plane.Framebuffer.Framebuffer);
+  Visible := Active and (Framebuffer <> nil) and (Plane.Crtc = Scanout^.Crtc);
+  if not Visible then
   begin
-    Result := not Scanout^.CursorShown or SendCursor(Scanout, GpuCommandUpdateCursor, 0);
+    Result := True;
     if Scanout^.CursorShown then
+    begin
+      Result := SendCursor(Gpu, Scanout, GpuCommandUpdateCursor, 0);
       WriteCursorLine(Scanout, 'hidden');
+    end;
     Scanout^.CursorShown := False;
+    Scanout^.CursorFramebuffer := nil;
     Exit;
   end;
-  if ImageChanged or not Scanout^.CursorShown then
+  X := Plane.CrtcX + Plane.HotspotX;
+  Y := Plane.CrtcY + Plane.HotspotY;
+  if (Framebuffer <> Scanout^.CursorFramebuffer) or not Scanout^.CursorShown or
+     (Plane.HotspotX <> Scanout^.HotspotX) or (Plane.HotspotY <> Scanout^.HotspotY) then
   begin
-    Result := ShowImage(Scanout);
+    Scanout^.CursorX := X;
+    Scanout^.CursorY := Y;
+    Scanout^.HotspotX := Plane.HotspotX;
+    Scanout^.HotspotY := Plane.HotspotY;
+    Result := ShowImage(Gpu, Scanout, Framebuffer);
     if not Scanout^.CursorShown then
       WriteCursorLine(Scanout, 'shown')
     else
       WriteCursorLine(Scanout, 'given an image');
     Scanout^.CursorShown := True;
+    Scanout^.CursorFramebuffer := Framebuffer;
     Exit;
   end;
-  Result := SendCursor(Scanout, GpuCommandMoveCursor, Scanout^.CursorResourceId);
-  LogAfterRest(Scanout);
+  Result := True;
+  if (X = Scanout^.CursorX) and (Y = Scanout^.CursorY) then
+    Exit;
+  Scanout^.CursorX := X;
+  Scanout^.CursorY := Y;
+  Result := SendCursor(Gpu, Scanout, GpuCommandMoveCursor, Scanout^.CursorResource);
+  SetTimer(Scanout^.RestTimer, RestLogMilliseconds, Scanout^.RestCall);
 end;
 
-function UpdateGpuCursor(Adapter: PDisplayAdapter; const Cursor: TDisplayCursor; ImageChanged: Boolean): Boolean;
-var
-  Scanout: PGpuScanout;
+procedure RestoreGpuCursor(Gpu: PVirtioGpu; Scanout: PGpuScanoutState);
 begin
-  Scanout := PGpuScanout(Adapter^.Context);
-  AcquireMutex(Scanout^.Device^.Lock);
-  Scanout^.Cursor := Cursor;
-  { A new image while hidden is only copied when it shows. }
-  if ImageChanged and not Cursor.Visible then
-    Result := True
-  else
-    Result := TellDevice(Scanout, ImageChanged);
-  ReleaseMutex(Scanout^.Device^.Lock);
-end;
-
-procedure RestoreGpuCursor(Scanout: PGpuScanout);
-var
-  WasShown: Boolean;
-begin
-  if Scanout^.CursorResourceId = 0 then
-    Exit;
-  if not BeginCreateResource(Scanout^.Device, Scanout^.CursorResourceId, GpuFormatBlueGreenRedAlpha, CursorSize,
-       CursorSize) or
-     not BeginAttachBacking(Scanout^.Device, Scanout^.CursorResourceId, Scanout^.CursorImageMemory.DeviceAddress,
-       CursorSize * CursorSize * 4) or
-     not RunGpuCommands(Scanout^.Device) then
-    Exit;
-  WasShown := Scanout^.CursorShown;
-  Scanout^.CursorShown := False;
-  if WasShown then
-    TellDevice(Scanout, True);
+  if Scanout^.CursorShown and (Scanout^.CursorResource <> 0) then
+    SendCursor(Gpu, Scanout, GpuCommandUpdateCursor, Scanout^.CursorResource);
 end;
 
 end.
