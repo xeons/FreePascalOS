@@ -14204,7 +14204,7 @@ steps on the command line to run only those):
 The paths are stable (the ports system and anyone else rely on them):
 
     build/toolchain/<triplet>/bin/<triplet>-gcc, -g++, -ld, -ar, -strip ...
-    build/sysroot/<arch>/usr/include     mlibc's headers (and <freepascalos/syscall.h>)
+    build/sysroot/<arch>/usr/include     mlibc's headers (and <freepascalos/syscall.h>, <freepascalos/abi.h>)
     build/sysroot/<arch>/usr/lib         crt files, libc, ld.so, libgcc_s, libstdc++
 
 The compiler is configured `--with-sysroot` (so `-I`/`-L` need nothing
@@ -14351,9 +14351,10 @@ clock page with no system call, `clockpage.cpp`; `memory.cpp`; `files-core.cpp` 
 files and the thread entry in `arch/<cpu>/`, and the ABI headers:
 mlibc's Linux ABI (errno values, `struct stat`, `O_*`, signal numbers,
 `termios`, socket constants) - the kernel's error codes already are the
-Linux errno numbers - with the call numbers and records in
-`include/freepascalos/syscall.h` (installed, for programs that want the
-native calls). mlibc's "linux" option is off (it needs Linux's kernel
+Linux errno numbers - with the calls in `include/freepascalos/syscall.h`
+and the call numbers, flags and records in `<freepascalos/abi.h>`, which
+is generated from the Pascal declarations (both installed, for programs
+that want the native calls; next section). mlibc's "linux" option is off (it needs Linux's kernel
 headers); posix, glibc and bsd are on (`madvise` and `mincore` are
 built for the bsd option too, `toolchain/patches/mlibc`), and so are its separate
 linux-epoll, linux-eventfd, linux-timerfd and linux-signalfd options
@@ -14468,6 +14469,103 @@ pool's rounding to pages can wrap. C++ `operator new` throws
   `CallGetCredentials`/`CallSetUserIds`/`CallSetGroupIds` (and
   `getpwnam` from `/etc/passwd`, which mlibc reads itself), resource
   limits as constants.
+
+### C headers from Pascal declarations
+
+C code uses FreePascalOS's interfaces as the Pascal side declares them,
+never through hand-made copies that drift: `scripts/make-c-headers.py`
+(Python 3, nothing else) writes C headers from the Pascal source. The
+first is `<freepascalos/abi.h>`, every call number, flag, error code and
+record of `shared/Abi.SystemCalls.inc` (with `Abi.Networking.inc` and
+`Abi.EventDescriptors.inc`, which it includes); `<freepascalos/syscall.h>`
+keeps only what is genuinely C - the `fpos_syscall0` to `fpos_syscall6`
+wrappers in inline assembly and `fpos_error_of` - and includes it.
+
+**What is translated.** A header is made from one Pascal file: an
+include file whole, a unit's interface up to `implementation`. There
+are no markers in the Pascal source; a declaration is in the header by
+being in the file, and the Pascal files stay as they are read. The
+parser (`scripts/c_headers/`) understands
+
+- constants: integers in any base, string literals, expressions of
+  other constants with `+ - * div mod or and xor not shl shr`, casts to
+  the fixed-size integer types (`LongWord(1) shl 28`) and `Low`/`High`
+  of them; the C side keeps the expression over the C names, widened
+  where C's `int` would overflow what Free Pascal computes in 64 bits;
+- records, `packed` (`__attribute__((packed))`) or under
+  `{$packrecords N}` (`#pragma pack`), their fields of `Byte`,
+  `ShortInt`, `Word`, `SmallInt`, `LongWord`, `LongInt`, `QWord`,
+  `Int64`, `Char`, `Boolean` (`bool`), `Single`, `Double`, `Pointer`,
+  `PtrUInt`, `PtrInt`, `SizeUInt`, `PChar`, `PPChar`, `^T`, pointer
+  types, arrays from 0 (several dimensions too; `array[0..Capacity - 1]`
+  becomes `[FPOS_CAPACITY]`) and other records; `Integer` and the like,
+  whose size depends on the mode, are refused;
+- `PName = ^TName` is not written (C says `struct x *`), `TName = type
+  Pointer` is an opaque handle (`typedef struct x_object *x;`), other
+  aliases are typedefs;
+- `cdecl` routines and procedural types, for libraries' C interfaces: a
+  prototype with C types, `var`/`out` parameters as pointers, `constref`
+  as pointers to const, `varargs` as `...`; a `const` record parameter
+  (Free Pascal may pass it by reference) and records passed or returned
+  by value are refused;
+- `{$ifdef CPUAARCH64}`/`{$else}`/`{$endif}` (and `CPUX86_64`) become
+  `#if defined(__aarch64__)` blocks;
+- the comments, carried over in the source's order, the Pascal names in
+  them of two words or more replaced by the C ones. A file's leading
+  comments (its license notice and what it says of itself) are left out.
+
+Anything else - an enumeration, a set, a variant record, a typed
+constant, a variable, a routine that is not `cdecl`, an unknown type or
+directive - stops the generator with its file and line. What should not
+reach C is named, with the reason, in the header's `skipped` table, and
+nothing is left out otherwise; a skipped or renamed name that is no
+longer declared is an error too.
+
+**Names.** Constants are the prefix and the words of the Pascal name in
+capitals (`CallGetTime`: `FPOS_CALL_GET_TIME`), records `struct` and
+the words in small letters without the `T` (`TAbiFileInformation`:
+`struct fpos_file_information`), fields and parameters the words in
+small letters (`SizeInBytes`: `size_in_bytes`); an interface may drop a
+prefix (`Abi`: `AbiTextCapacity` is `FPOS_TEXT_CAPACITY`). Where a C
+name differs - the names the C library had before the header was
+generated (`ChangeFieldMode` is `FPOS_CHANGE_MODE`), `IPv4` written
+with two capitals - and where a field needs a C type of its own (an
+address the Pascal side keeps as a `QWord`, `const char *` for a string
+the kernel only reads; allowed only for pointer-sized fields), the one
+place is the interface's entry in `scripts/c_headers/interfaces.py`.
+Two declarations that would take one C name are an error, unless they
+are in the two branches of an `{$ifdef}`.
+
+**The build.** The generated headers are not committed. `unpack` in
+`toolchain/build-toolchain.sh` writes `abi.h` into mlibc's copy of the
+sysdeps, and `mlibc-headers` and `mlibc` write it again before they
+build; both run again (in a run naming no steps) whenever mlibc's
+patches, the sysdeps or the header changed, a checksum in their stamps
+telling. The sysdeps' `meson.build` installs it beside `syscall.h`.
+
+**The checks**, all on the host and in `make test`:
+
+- `make c-abi-check` generates `abi.h` into `build/c-headers`, compiles
+  it through `syscall.h` as C11 and C++20 with `-Wall -Wextra -Werror
+  -pedantic` (and for AArch64 with Clang, when there is one), and checks
+  that every `FPOS_`/`fpos_` name in mlibc's sysdeps, the ports and the C
+  tests is declared by the generated header, the hand-written ones or
+  the file itself: a Pascal constant renamed or removed fails here
+  rather than in the C library's build.
+- `make c-abi-layout-test` has the generator write two programs: one in
+  C over the header and one in Pascal over the include file itself,
+  printing the size and every field's offset and size of each record
+  and each constant's value under the Pascal names. Built for the host
+  (the same layout as the target's for these fixed-size types) and
+  compared line by line.
+- `make c-header-example-test` runs `tools/CHeaderTest/test-generator.py`
+  (each refusal above, skipping, stale table entries, shared C names,
+  64-bit constant values, records and prototypes), then does the
+  layout comparison for
+  `tools/CHeaderTest/ExampleInterface.pas`, a small library interface
+  (an opaque handle, a record passed by reference and filled in, a
+  callback, a string buffer), builds `ExampleLibrary` from it as a
+  shared library and calls it from C through the generated `example.h`.
 
 ### The POSIX block of system calls (180-199)
 
