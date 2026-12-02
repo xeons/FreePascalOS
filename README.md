@@ -494,7 +494,8 @@ and reports. It boots on UEFI PCs from 2012 on.
    - *Native graphics: AMD only* / *Intel only* (`gpu.only=...`), *AMD
      graphics: probe only* (the AMD driver identifies the card and logs
      what it found, changing nothing: docs/Graphics.md, "Trying the AMD
-     driver on the real cards") and the kernel debug shell.
+     driver on the real cards"), *AMD graphics: every stage written*
+     (`amdgpu.stage=8`) and the kernel debug shell.
 
    The menu is `\FreePascalOS\menu.txt` on the stick's FAT partition,
    readable and editable on any computer: each line is a title, `|` and
