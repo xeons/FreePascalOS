@@ -45,6 +45,7 @@ uses
   Abi.SystemCalls,
   Runtime.Memory,
   Drivers.DisplayDevice,
+  Drivers.GraphicsOptions,
   Drivers.BochsDisplay,
   Drivers.NarrowFramebuffer,
   Drivers.VirtioGpu;
@@ -73,6 +74,7 @@ begin
   Adapter.FramebufferBytes := Adapter.Pitch * Framebuffer.Height;
   Adapter.MaximumWidth := Framebuffer.Width;
   Adapter.MaximumHeight := Framebuffer.Height;
+  Adapter.DriverName := 'firmware';
   if Framebuffer.PixelFormat = PixelFormatRedGreenBlue then
     Adapter.PixelFormat := DisplayFormatRedGreenBlue
   else
@@ -87,6 +89,7 @@ end;
 
 procedure InitializeDisplays(const Framebuffer: TFramebufferInformation);
 begin
+  WriteGraphicsOptionsSummary;
   if not RegisterBochsConsoleDisplay(Framebuffer) then
     RegisterFirmwareDisplay(Framebuffer);
   RegisterOtherBochsDisplays;

@@ -46,6 +46,7 @@ uses
   Loader.Memory,
   Loader.FileLoading,
   Loader.Options,
+  Loader.BootMenu,
   Loader.NetworkBoot,
   Loader.KernelImage,
   Loader.Graphics,
@@ -71,6 +72,17 @@ begin
   Table := FindConfigurationTable(Acpi20TableGuid);
   if Table = nil then
     Table := FindConfigurationTable(Acpi10TableGuid);
+  Result := QWord(Table);
+end;
+
+{ The SMBIOS entry point, the newer one if the firmware has both. }
+function FindSmbiosEntryPoint: QWord;
+var
+  Table: Pointer;
+begin
+  Table := FindConfigurationTable(Smbios3TableGuid);
+  if Table = nil then
+    Table := FindConfigurationTable(SmbiosTableGuid);
   Result := QWord(Table);
 end;
 
@@ -237,9 +249,11 @@ begin
     PrintLine('Framebuffer: none (serial output only)');
 
   BootInformation^.AcpiRootPointer := FindAcpiRootPointer;
+  BootInformation^.SmbiosEntryPoint := FindSmbiosEntryPoint;
   BootInformation^.FirmwareTime := ReadFirmwareTime;
   LoadLocalOptions(BootInformation^);
   BootingFromNetwork := StartBootFromNetwork(BootInformation^);
+  RunBootMenu(BootInformation^);
   if BootInformation^.CommandLine[0] <> #0 then
   begin
     PrintText('Kernel options: ');

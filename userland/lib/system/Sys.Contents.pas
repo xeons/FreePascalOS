@@ -54,6 +54,7 @@ uses
   Sys.ProgramFolders,
   Sys.Processes,
   Sys.Processor,
+  Sys.HardwareData,
   Sys.ProcessList,
   Sys.SystemUsage,
   Sys.MemoryStatus,

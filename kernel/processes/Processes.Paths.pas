@@ -51,6 +51,11 @@ const
 { Picks the system volume. Returns False if there is none. }
 function SelectSystemVolume: Boolean;
 function SystemVolumeName: PChar;
+{ Finds the volume SelectSystemVolume would pick without picking it:
+  its name into Name (VolumeNameLength characters), and whether it lies
+  on the RAM disk. For those that must not change the choice (the boot
+  log, which looks before the first program starts). }
+function LocateSystemVolume(Name: PChar; out OnRamDisk: Boolean): Boolean;
 
 { Turns a user path (absolute or relative to Process's current directory)
   into a normalized absolute user path, resolving "." and "..".
@@ -97,18 +102,23 @@ begin
     SetSystemVolume(FindVolumeByName(@SystemVolume[0]));
 end;
 
-function FindSystemVolume: Boolean;
+function LocateSystemVolume(Name: PChar; out OnRamDisk: Boolean): Boolean;
 var
   RequestedName: array[0..VolumeNameLength - 1] of Char;
   Index: Integer;
   Volume: PVolume;
 begin
-  SystemVolume[0] := #0;
-  if GetKernelOptionValue('root', @RequestedName[0], VolumeNameLength) and
-     (FindVolumeByName(@RequestedName[0]) <> nil) then
+  OnRamDisk := False;
+  Name[0] := #0;
+  if GetKernelOptionValue('root', @RequestedName[0], VolumeNameLength) then
   begin
-    CopyText(@SystemVolume[0], @RequestedName[0], VolumeNameLength);
-    Exit(True);
+    Volume := FindVolumeByName(@RequestedName[0]);
+    if Volume <> nil then
+    begin
+      CopyText(Name, @RequestedName[0], VolumeNameLength);
+      OnRamDisk := IsRamDiskDevice(Volume^.Device);
+      Exit(True);
+    end;
   end;
 
   for Index := 0 to VolumeCount - 1 do
@@ -116,7 +126,8 @@ begin
     Volume := VolumeAt(Index);
     if TextIsEqual(@Volume^.VolumeLabel[0], SystemVolumeLabel) and IsRamDiskDevice(Volume^.Device) then
     begin
-      CopyText(@SystemVolume[0], @Volume^.Name[0], VolumeNameLength);
+      CopyText(Name, @Volume^.Name[0], VolumeNameLength);
+      OnRamDisk := True;
       Exit(True);
     end;
   end;
@@ -126,11 +137,22 @@ begin
     Volume := VolumeAt(Index);
     if TextIsEqual(@Volume^.VolumeLabel[0], SystemVolumeLabel) then
     begin
-      CopyText(@SystemVolume[0], @Volume^.Name[0], VolumeNameLength);
+      CopyText(Name, @Volume^.Name[0], VolumeNameLength);
       Exit(True);
     end;
   end;
   Result := False;
+end;
+
+function FindSystemVolume: Boolean;
+var
+  Name: array[0..VolumeNameLength - 1] of Char;
+  OnRamDisk: Boolean;
+begin
+  SystemVolume[0] := #0;
+  Result := LocateSystemVolume(@Name[0], OnRamDisk);
+  if Result then
+    CopyText(@SystemVolume[0], @Name[0], VolumeNameLength);
 end;
 
 function SystemVolumeName: PChar;

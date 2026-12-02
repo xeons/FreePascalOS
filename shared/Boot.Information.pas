@@ -37,7 +37,7 @@ interface
 const
   { 'FPOSBOOT' in little endian ASCII. }
   BootInformationSignature = QWord($544F4F42534F5046);
-  BootInformationVersion = 6;
+  BootInformationVersion = 7;
 
   MaximumMemoryRegions = 512;
 
@@ -143,6 +143,11 @@ type
       (AcpiRootPointer) instead. }
     DeviceTreePhysicalBase: QWord;
     DeviceTreeSizeInBytes: QWord;
+
+    { Physical address of the firmware's SMBIOS entry point ("_SM3_" or
+      "_SM_"), or zero: the machine's and the board's maker and model,
+      for the hardware report (since version 7). }
+    SmbiosEntryPoint: QWord;
 
     MemoryRegionCount: QWord;
     MemoryRegions: array[0..MaximumMemoryRegions - 1] of TMemoryRegion;

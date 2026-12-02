@@ -163,6 +163,16 @@ const
     Data1: $EB9D2D30; Data2: $2D88; Data3: $11D3;
     Data4: ($9A, $16, $00, $90, $27, $3F, $C1, $4D));
 
+  { The SMBIOS 3 entry point ("_SM3_", 64-bit), and the older one
+    ("_SM_"). }
+  Smbios3TableGuid: TEfiGuid = (
+    Data1: $F2FD1544; Data2: $9794; Data3: $4A2C;
+    Data4: ($99, $2E, $E5, $BB, $CF, $20, $E3, $94));
+
+  SmbiosTableGuid: TEfiGuid = (
+    Data1: $EB9D2D31; Data2: $2D88; Data3: $11D3;
+    Data4: ($9A, $16, $00, $90, $27, $3F, $C1, $4D));
+
 implementation
 
 end.

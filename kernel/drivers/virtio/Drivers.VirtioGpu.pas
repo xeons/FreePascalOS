@@ -80,7 +80,8 @@ uses
   Drivers.VirtioGpuProtocol,
   Drivers.VirtioGpuQueues,
   Drivers.VirtioGpuResources,
-  Drivers.VirtioGpuCursor;
+  Drivers.VirtioGpuCursor,
+  Drivers.GraphicsOptions;
 
 const
   BytesPerPixel = 4;
@@ -389,6 +390,7 @@ begin
   Adapter.Flush := @FlushGpu;
   Adapter.Capabilities := DisplayCapabilityNeedsFlush or DisplayCapabilityMemoryFramebuffer;
   Adapter.Context := Scanout;
+  Adapter.DriverName := GraphicsDriverVirtioGpu;
   if AllocateDmaBuffer(Device^.Virtio.Dma, DisplayCursorImageBytes, DmaStreaming, Scanout^.CursorImageMemory) then
     Scanout^.CursorImagePhysical := Scanout^.CursorImageMemory.Physical;
   if (Scanout^.CursorImagePhysical <> 0) and SetUpGpuCursor(Scanout) then
@@ -459,7 +461,7 @@ begin
   begin
     Pci := PciDeviceAt(Index);
     if (Pci^.VendorId <> VirtioVendorId) or (Pci^.DeviceId <> VirtioModernDeviceIdBase + VirtioDeviceTypeGpu) or
-       HoldsFramebuffer(Pci, Framebuffer.PhysicalBase) then
+       HoldsFramebuffer(Pci, Framebuffer.PhysicalBase) or not GraphicsDriverMayStart(GraphicsDriverVirtioGpu, Pci) then
       Continue;
     Result := Result + StartDevice(Pci);
   end;
