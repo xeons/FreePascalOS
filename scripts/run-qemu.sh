@@ -28,7 +28,11 @@
 # A disk image after --copy is not booted itself but a fresh copy of it
 # (<name>-session.img), so the session leaves it as it was: the test
 # disk, which the tests expect as built (its orphans, its journals to
-# replay).
+# replay). SERIAL2 attaches a second serial port, COM2 (/dev/serial1 for
+# programs; the first stays the kernel's), to a QEMU character device:
+# SERIAL2=tcp:127.0.0.1:5555,server=on,wait=off (connect with nc or
+# socat), SERIAL2=pty (a host terminal device), or SERIAL2=pipe:NAME
+# with NAME.in and NAME.out one FIFO, which loops it back to itself.
 
 set -euo pipefail
 
@@ -121,6 +125,11 @@ if [[ "${AUDIO:-}" != none ]]; then
         -device hda-micro,audiodev=microphone0)
 fi
 
+serial2_arguments=()
+if [[ -n "${SERIAL2:-}" ]]; then
+    serial2_arguments=(-serial "$SERIAL2")
+fi
+
 exec "$qemu_binary" \
     "${machine_arguments[@]}" \
     -m "${MEMORY:-8G}" \
@@ -129,6 +138,7 @@ exec "$qemu_binary" \
     -drive if=pflash,format=raw,file="$firmware_variables" \
     -drive format=raw,file=fat:rw:"$esp_directory" \
     -serial stdio \
+    "${serial2_arguments[@]}" \
     -no-reboot \
     -device qemu-xhci,id=xhci \
     -device usb-tablet,bus=xhci.0 \

@@ -80,9 +80,18 @@ cp -r "$esp_directory" "$test_esp_directory"
 # device treated as not cache coherent).
 netlog_port=$((40000 + $$ % 20000))
 netlog_received="$build_directory/test-netlog.log"
+# A second serial port (COM2, /dev/serial1) wired to itself: QEMU's pipe
+# backend reads NAME.in and writes NAME.out, here one FIFO, so whatever
+# the guest sends comes back. serialtest checks the port through it
+# (serialloop=serial1 says it must). The FIFO holds 64 KiB: a guest that
+# sent more without reading would stall QEMU, which serialtest never does.
+serial_loop="$build_directory/test-serial-loop"
+rm -f "$serial_loop.in" "$serial_loop.out"
+mkfifo "$serial_loop.out"
+ln -s "$(basename "$serial_loop.out")" "$serial_loop.in"
 if [[ -n "${system_disk_image:-}" ]]; then
     # hangdump: if the tests stop making progress, the log shows why.
-    echo "test-exit fstest heapchecks init=/bin/coretest hangdump=20 netlog=10.0.2.2:$netlog_port netdhcp=0 ${TEST_KERNEL_OPTIONS:-}" \
+    echo "test-exit fstest heapchecks init=/bin/coretest hangdump=20 netlog=10.0.2.2:$netlog_port netdhcp=0 serialloop=serial1 ${TEST_KERNEL_OPTIONS:-}" \
         > "$test_esp_directory/FreePascalOS/options.txt"
 else
     echo "test-exit fstest heapchecks ${TEST_KERNEL_OPTIONS:-}" > "$test_esp_directory/FreePascalOS/options.txt"
@@ -273,9 +282,11 @@ timeout "$timeout_seconds" qemu-system-x86_64 \
     "${sd_card_arguments[@]}" \
     -device i6300esb \
     -serial file:"$serial_log" \
+    -serial pipe:"$serial_loop" \
     -display none -no-reboot \
     < /dev/null > /dev/null 2>&1
 qemu_status=$?
+rm -f "$serial_loop.in" "$serial_loop.out"
 # The last datagrams may still be on their way.
 sleep 1
 kill "$netlog_process" 2> /dev/null
@@ -440,6 +451,12 @@ case "$qemu_status" in
                 exit 1
             fi
         done
+        # The second serial port (COM2, wired to itself): found by the
+        # serial port driver, interrupt driven; serialtest used it.
+        if ! grep -q '\[serial\] serial1: 16550 at I/O 2F8h.*, interrupts' "$serial_log"; then
+            echo "TEST FAILED: COM2 did not become /dev/serial1 with interrupts"
+            exit 1
+        fi
         # The hardware watchdog (QEMU's i6300esb, after every other PCI
         # device): found, and kept from resetting the machine by the
         # kernel timer during the self test (a reset would have ended

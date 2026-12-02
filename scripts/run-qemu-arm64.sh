@@ -45,6 +45,9 @@
 #                  (sdhci-pci; the image's size must be a power of two)
 #   SERIAL         where the serial port goes (default stdio, e.g.
 #                  file:log.txt)
+#   SERIAL2        a second UART (virt's second PL011, /dev/serial1 for
+#                  programs) and where it goes, e.g.
+#                  tcp:127.0.0.1:5555,server=on,wait=off
 #
 # Arguments after "--" go to QEMU as they are (devices, a network of
 # its own instead of the default virtio network card).
@@ -148,6 +151,11 @@ if [[ "${AUDIO:-}" != none ]]; then
         -device hda-micro,audiodev=run-microphone)
 fi
 
+serial2_arguments=()
+if [[ -n "${SERIAL2:-}" ]]; then
+    serial2_arguments=(-serial "$SERIAL2")
+fi
+
 exec "$qemu_binary" \
     -machine "$machine" \
     -cpu "${CPU:-cortex-a72}" \
@@ -160,6 +168,7 @@ exec "$qemu_binary" \
     -device ramfb \
     -device qemu-xhci,id=xhci -device usb-kbd,bus=xhci.0 -device usb-tablet,bus=xhci.0 \
     -serial "${SERIAL:-stdio}" \
+    "${serial2_arguments[@]}" \
     -no-reboot \
     "${audio_arguments[@]}" \
     "${extra_arguments[@]}" \
