@@ -3054,9 +3054,23 @@ if notepad_window and 'program-' + notepad_window.group(1).decode() in place:
     place = shell_places('BACK')
     click_at(*place['program-' + notepad_window.group(1).decode()])
     click_at(*place['end-program'])
-    time.sleep(2)
-    press('alt-n')
-    wait_for_task_manager(['ended ' + notepad_window.group(2).decode()], 20)
+    # No is pressed once Notepad asks (under TCG its question can take
+    # longer than a fixed wait), and again if the key came before the
+    # message box took the keyboard.
+    deadline = time.time() + 30
+    attempt = 0
+    while time.time() < deadline:
+        attempt += 1
+        type_on_serial(b'm=DONE; cat /tmp/n9.log; echo ASKED' + str(attempt).encode() + b' $m\r')
+        wait_for('ASKED' + str(attempt) + ' DONE', 10)
+        notepad_log = log_since('echo ASKED' + str(attempt) + ' $m')
+        if b'answer no' in notepad_log:
+            break
+        if b'asking save' in notepad_log:
+            time.sleep(1)
+            press('alt-n')
+        time.sleep(1)
+    wait_for_task_manager(['ended ' + notepad_window.group(2).decode()], 30)
 type_on_serial(b'm=DONE; cat /tmp/n9.log; echo NOTEPAD9 $m\r')
 wait_for('NOTEPAD9 DONE', 10)
 switched_log = log_since('NOTEPAD $m')
@@ -3077,7 +3091,11 @@ if 'taskbar-task-manager' in place:
     time.sleep(1.5)
     shell_places('CHOSEN')
     press('alt-f4')
-    time.sleep(1.5)
+    # Until it has ended (it keeps its settings as it closes).
+    for attempt in range(20):
+        type_on_serial(b't=GONE; pgrep -x taskmanager > /dev/null || echo TM $t ' + str(attempt).encode() + b'\r')
+        if wait_for('TM GONE ' + str(attempt), 1.5):
+            break
 type_on_serial(b'pgrep -x taskmanager || echo gone; settings get TaskManager/Tab; settings get TaskManager/Width; '
                b'settings delete TaskManager; m=DONE; echo CLOSED $m\r')
 closed = wait_for('CLOSED DONE', 15)

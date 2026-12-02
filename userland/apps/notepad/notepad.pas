@@ -56,6 +56,7 @@
     replaced COUNT        Replace All
     wrap on|off ROWS      word wrap toggled, and the rows the text takes
     font TENTHS WEIGHT FAMILY  a face chosen
+    asking save           it asks whether to save the changes
     answer yes|no|cancel  the answer to saving changes
     exit                  the program ends
   The units are in userland/apps/notepad: Notepad.Files (reading and
