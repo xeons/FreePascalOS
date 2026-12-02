@@ -21,8 +21,10 @@
 
   What needs drawing again is collected as a region (AddDamage: a window
   moved, a program drew). Compose draws only that, in the back buffer:
-  the desktop, then each visible window from the bottom up (its frame,
-  then its surface), all clipped to the damage, so what lies under a
+  the desktop, then each visible window from the bottom up (its shadow
+  over what is behind it, its frame, its surface, its outline, and its
+  rounded corners mixed with what is behind: Server.WindowShadows,
+  Server.WindowCorners), all clipped to the damage, so what lies under a
   window is covered by it; then the damaged parts go to the screen
   (Server.Presentation). The pointer is not composed: the device draws
   it, or it is blended over the picture as it is presented
@@ -75,7 +77,10 @@ uses
   Server.Frames,
   Server.Presentation,
   Server.DragFeedback,
-  Server.ScreenLock;
+  Server.ScreenLock,
+  Server.WindowShapes,
+  Server.WindowShadows,
+  Server.WindowCorners;
 
 var
   Damage: TRegion;
@@ -91,7 +96,7 @@ end;
 
 procedure DamageWindow(Window: TServerWindow);
 begin
-  AddDamage(FrameRectangle(Window));
+  AddDamage(VisualRectangle(Window));
 end;
 
 function HasDamage: Boolean;
@@ -107,6 +112,27 @@ end;
 procedure AddPresentOnly(const Region: TRegion);
 begin
   AddRegionToRegion(PresentOnly, Region);
+end;
+
+{ One window over what is drawn below it. }
+procedure ComposeWindow(const Canvas: TCanvas; Window: TServerWindow);
+var
+  Corners: TKeptCorners;
+  Touched: TRectangle;
+begin
+  if not IntersectRectangles(OffsetRectangle(VisualRectangle(Window), Canvas.OriginX, Canvas.OriginY),
+    RegionBounds(Canvas.Clip), Touched) then
+    Exit;
+  DrawWindowShadow(Canvas, Window);
+  KeepWindowCorners(Canvas, Window, Corners);
+  if IsFramed(Window) then
+    DrawFrame(Canvas, Window, Window = ActiveWindow);
+  if Window.Surface.Pixels <> nil then
+    DrawSurface(Canvas, Window.Surface, MakeRectangle(0, 0, Window.Surface.Width, Window.Surface.Height),
+      Window.ClientLeft, Window.ClientTop, False, 255);
+  if IsFramed(Window) then
+    DrawFrameOutline(Canvas, Window, Window = ActiveWindow);
+  BlendWindowCorners(Canvas, Corners);
 end;
 
 procedure ComposeScreen(Screen: PScreen);
@@ -132,11 +158,7 @@ begin
     Window := Windows[Index];
     if not Window.Visible or not WindowUsable(Window) then
       Continue;
-    if IsFramed(Window) then
-      DrawFrame(Canvas, Window, Window = ActiveWindow);
-    if Window.Surface.Pixels <> nil then
-      DrawSurface(Canvas, Window.Surface, MakeRectangle(0, 0, Window.Surface.Width, Window.Surface.Height),
-        Window.ClientLeft, Window.ClientTop, False, 255);
+    ComposeWindow(Canvas, Window);
   end;
   if OutlineVisible then
   begin

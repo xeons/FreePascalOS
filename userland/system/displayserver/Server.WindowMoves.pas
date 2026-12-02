@@ -26,9 +26,14 @@
   was hidden before). Dragging a big window then costs a copy instead
   of drawing every window under it again.
 
+  Only what the window covers fully is copied: not its shadow nor its
+  rounded corners, which are mixed with what is behind them
+  (Server.WindowShapes' opaque region); they are drawn again.
+
   A pixel can be copied only if the back buffer has it right: it is not
   waiting to be drawn again (pending damage, such as a program's new
-  drawing), no window above covers it at the old place or the new one,
+  drawing), no window above covers it (or its shadow) at the old place
+  or the new one,
   and both places are on the same screen (each screen has its own back
   buffer: what crosses from one screen to another is drawn again). A
   resize outline is drawn over everything, so its place is damaged first
@@ -78,7 +83,8 @@ uses
   SysUtils,
   Sys.Streams,
   Server.Screen,
-  Server.Composer;
+  Server.Composer,
+  Server.WindowShapes;
 
 type
   { One screen's back buffer as it was before the full redraw. }
@@ -90,7 +96,7 @@ var
   ChecksDiffering: LongWord;
   Snapshots: array[0..MaximumScreens - 1] of TScreenSnapshot;
 
-{ What the windows above Window cover. }
+{ What the windows above Window cover, their shadows too. }
 procedure CollectCovering(Window: TServerWindow; out Covering: TRegion);
 var
   Index: LongInt;
@@ -101,7 +107,7 @@ begin
   for Index := 0 to WindowCount - 1 do
   begin
     if Above and Windows[Index].Visible then
-      AddRectangleToRegion(Covering, FrameRectangle(Windows[Index]));
+      AddRectangleToRegion(Covering, VisualRectangle(Windows[Index]));
     if Windows[Index] = Window then
       Above := True;
   end;
@@ -194,12 +200,12 @@ end;
   buffer: pixels both taken from and put on that screen. Pixels that go
   from one screen to another are not copied (they are in different
   buffers) but drawn again. }
-procedure CollectCopiedOnScreen(Screen: PScreen; const OldFrame: TRectangle; DeltaX, DeltaY: LongInt;
-  const Covering, Pending: TRegion; out Copied: TRegion);
+procedure CollectCopiedOnScreen(Window: TServerWindow; Screen: PScreen; const OldFrame: TRectangle;
+  DeltaX, DeltaY: LongInt; const Covering, Pending: TRegion; out Copied: TRegion);
 begin
   { The old place's pixels on this screen that are right and the
-    window's... }
-  SetRegionToRectangle(Copied, OldFrame);
+    window's alone... }
+  OpaqueRegionOf(Window, OldFrame, Copied);
   IntersectRegionWithRectangle(Copied, Screen^.Bounds);
   SubtractRegionFromRegion(Copied, Covering);
   SubtractRegionFromRegion(Copied, Pending);
@@ -233,7 +239,7 @@ begin
   ClearRegion(Copied);
   for Index := 0 to ScreenCount - 1 do
   begin
-    CollectCopiedOnScreen(@Screens[Index], OldFrame, DeltaX, DeltaY, Covering, Pending, CopiedOnScreen);
+    CollectCopiedOnScreen(Window, @Screens[Index], OldFrame, DeltaX, DeltaY, Covering, Pending, CopiedOnScreen);
     if RegionIsEmpty(CopiedOnScreen) then
       Continue;
     CopyRegionPixels(@Screens[Index], CopiedOnScreen, DeltaX, DeltaY);
@@ -241,8 +247,8 @@ begin
   end;
   if not RegionIsEmpty(Copied) then
     AddPresentOnly(Copied);
-  SetRegionToRectangle(Redrawn, OldFrame);
-  AddRectangleToRegion(Redrawn, NewFrame);
+  SetRegionToRectangle(Redrawn, VisualRectangleOf(Window, OldFrame));
+  AddRectangleToRegion(Redrawn, VisualRectangle(Window));
   SubtractRegionFromRegion(Redrawn, Copied);
   DamageRegion(Redrawn);
   MovedSinceCheck := True;

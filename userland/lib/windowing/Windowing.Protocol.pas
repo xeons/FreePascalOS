@@ -565,6 +565,11 @@ const
   { Below every other window, always (the shell's desktop). It can have
     the keyboard but is never raised over other windows. }
   WindowDesktop = $10;
+  { A pop-up (menu, list, tooltip) with no frame: the server rounds its
+    corners at the theme's menu radius and gives it a soft shadow, when
+    the theme has them (the window draws its own outline along the
+    same rounded edge). }
+  WindowPopupShape = $20;
 
   { --- The shell ---------------------------------------------------------- }
 

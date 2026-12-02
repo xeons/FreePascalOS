@@ -52,6 +52,9 @@ type
 function TitleBarRectangle(Window: TServerWindow): TRectangle;
 function TitleButtonRectangle(Window: TServerWindow; Button: THitArea): TRectangle;
 procedure DrawFrame(const Canvas: TCanvas; Window: TServerWindow; Active: Boolean);
+{ In the outlined look: the window's outline along its rounded frame
+  (drawn after its surface, so the corners' arcs lie over it). }
+procedure DrawFrameOutline(const Canvas: TCanvas; Window: TServerWindow; Active: Boolean);
 function HitTest(Window: TServerWindow; X, Y: LongInt): THitArea;
 
 implementation
@@ -67,7 +70,9 @@ uses
   Server.Screen,
   Server.TitleButtons,
   Server.TitleButtonPainting,
-  Server.TitleIcon;
+  Server.TitleIcon,
+  Server.WindowShapes,
+  Drawing.SmoothRoundedRectangles;
 
 function TitleBarRectangle(Window: TServerWindow): TRectangle;
 var
@@ -102,10 +107,15 @@ begin
   Right := Bar.Right - Gap;
   if Button <> HitClose then
   begin
-    { Maximize and minimize sit together, a gap left of close. }
+    { Maximize and minimize sit together, a gap left of close (in the
+      outlined look each button a gap from the next). }
     Right := Right - Width - Gap;
     if Button = HitMinimize then
+    begin
       Right := Right - Width;
+      if Theme.OutlinedLook then
+        Right := Right - Gap;
+    end;
   end;
   Result := MakeRectangle(Right - Width, Bar.Top + (RectangleHeight(Bar) - Height) div 2, Width, Height);
 end;
@@ -152,6 +162,8 @@ begin
   Look.Active := Active;
   Look.Pixel := WindowPixel(Window);
   Look.GlyphMargin := WindowMetric(Window, 4);
+  Look.Radius := WindowMetric(Window, Theme.ControlRadius);
+  Look.Line := BevelLineWidth(WindowScale(Window));
   PaintTitleButton(Canvas, TitleButtonRectangle(Window, Button), Look);
 end;
 
@@ -232,6 +244,64 @@ begin
     Result := Result + NotRespondingTitleSuffix;
 end;
 
+{ The outlined look's frame: the title bar tinted down to a separator
+  line above the client area, the face round the rest (the outline
+  comes after the surface, DrawFrameOutline). }
+procedure DrawOutlinedBackground(const Canvas: TCanvas; Window: TServerWindow; Active: Boolean);
+var
+  Frame: TRectangle;
+  Client: TRectangle;
+  Top: TColor;
+  Bottom: TColor;
+  Line: LongInt;
+  Radius: LongInt;
+  Bar: TRectangle;
+  Separator: TColor;
+begin
+  Frame := FrameRectangle(Window);
+  Client := ClientRectangle(Window);
+  Line := BevelLineWidth(WindowScale(Window));
+  if Active then
+  begin
+    Top := Theme.ActiveTitleStart;
+    Bottom := Theme.ActiveTitleEnd;
+    Separator := MixColors(Theme.Separator, Theme.WindowOutline, 90);
+  end
+  else
+  begin
+    Top := Theme.InactiveTitleStart;
+    Bottom := Theme.InactiveTitleEnd;
+    Separator := Theme.Separator;
+  end;
+  Bar := MakeRectangle(Frame.Left, Frame.Top, RectangleWidth(Frame), Client.Top - Frame.Top);
+  FillVerticalGradient(Canvas, Bar, Top, Bottom);
+  FillRectangle(Canvas, MakeRectangle(Bar.Left, Bar.Bottom - Line, RectangleWidth(Bar), Line), Separator);
+  FillRectangle(Canvas, MakeRectangle(Frame.Left, Client.Top, Client.Left - Frame.Left, RectangleHeight(Client)),
+    Theme.Face);
+  FillRectangle(Canvas, MakeRectangle(Client.Right, Client.Top, Frame.Right - Client.Right, RectangleHeight(Client)),
+    Theme.Face);
+  FillRectangle(Canvas, MakeRectangle(Frame.Left, Client.Bottom, RectangleWidth(Frame), Frame.Bottom - Client.Bottom),
+    Theme.Face);
+  { A sheen just inside the outline along the top. }
+  Radius := WindowCornerRadius(Window);
+  FillRectangle(Canvas, MakeRectangle(Frame.Left + Radius, Frame.Top + Line, RectangleWidth(Frame) - 2 * Radius, Line),
+    FadeColor(Theme.Highlight, $A0));
+end;
+
+procedure DrawFrameOutline(const Canvas: TCanvas; Window: TServerWindow; Active: Boolean);
+var
+  Color: TColor;
+begin
+  if not Theme.OutlinedLook then
+    Exit;
+  if Active then
+    Color := Theme.WindowOutline
+  else
+    Color := Theme.InactiveWindowOutline;
+  DrawSmoothRoundedRectangleOutline(Canvas, FrameRectangle(Window), WindowCornerRadius(Window),
+    BevelLineWidth(WindowScale(Window)), Color);
+end;
+
 procedure DrawFrame(const Canvas: TCanvas; Window: TServerWindow; Active: Boolean);
 var
   Frame: TRectangle;
@@ -245,16 +315,23 @@ var
 begin
   Frame := FrameRectangle(Window);
   Client := ClientRectangle(Window);
-  { The face around the client area (the client area is drawn over it). }
-  FillRectangle(Canvas, MakeRectangle(Frame.Left, Frame.Top, RectangleWidth(Frame), Client.Top - Frame.Top), Theme.Face);
-  FillRectangle(Canvas, MakeRectangle(Frame.Left, Client.Top, Client.Left - Frame.Left, RectangleHeight(Client)), Theme.Face);
-  FillRectangle(Canvas, MakeRectangle(Client.Right, Client.Top, Frame.Right - Client.Right, RectangleHeight(Client)),
-    Theme.Face);
-  FillRectangle(Canvas, MakeRectangle(Frame.Left, Client.Bottom, RectangleWidth(Frame), Frame.Bottom - Client.Bottom),
-    Theme.Face);
-  DrawBevel(Canvas, Frame, RaisedThemeBevel);
   Bar := TitleBarRectangle(Window);
-  DrawTitleBackground(Canvas, Window, Bar, Active);
+  if Theme.OutlinedLook then
+    DrawOutlinedBackground(Canvas, Window, Active)
+  else
+  begin
+    { The face around the client area (the client area is drawn over it). }
+    FillRectangle(Canvas, MakeRectangle(Frame.Left, Frame.Top, RectangleWidth(Frame), Client.Top - Frame.Top),
+      Theme.Face);
+    FillRectangle(Canvas, MakeRectangle(Frame.Left, Client.Top, Client.Left - Frame.Left, RectangleHeight(Client)),
+      Theme.Face);
+    FillRectangle(Canvas, MakeRectangle(Client.Right, Client.Top, Frame.Right - Client.Right, RectangleHeight(Client)),
+      Theme.Face);
+    FillRectangle(Canvas, MakeRectangle(Frame.Left, Client.Bottom, RectangleWidth(Frame), Frame.Bottom - Client.Bottom),
+      Theme.Face);
+    DrawBevel(Canvas, Frame, RaisedThemeBevel);
+    DrawTitleBackground(Canvas, Window, Bar, Active);
+  end;
   if Active then
     TextColor := Theme.ActiveTitleText
   else
@@ -289,9 +366,9 @@ var
   Bottom: Boolean;
 begin
   Frame := FrameRectangle(Window);
-  if not RectangleContainsPoint(Frame, X, Y) then
+  if not WindowTakesPointer(Window, X, Y) then
     Exit(HitNothing);
-  if RectangleContainsPoint(ClientRectangle(Window), X, Y) then
+  if InWindowShape(Window, X, Y) and RectangleContainsPoint(ClientRectangle(Window), X, Y) then
     Exit(HitClient);
   if not IsFramed(Window) then
     Exit(HitNothing);
