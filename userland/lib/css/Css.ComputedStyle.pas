@@ -173,9 +173,55 @@ begin
   Result := PhysicalProperty(Id, Mode, Style.Keyword(cpDirection) = kwRtl);
 end;
 
+{ A grid line serialized as a bare line name (not auto, a number or a
+  span). }
+function IsGridLineName(const Line: string): Boolean;
+begin
+  Result := (Line <> '') and (Line <> 'auto') and (Pos(' ', Line) = 0) and
+    not (Line[1] in ['0'..'9', '-', '+']);
+end;
+
+{ CSS Grid: an end line is left out when it is the start line's name
+  repeated or auto after a start that is not a name. }
+function GridEndOmitted(const Start, Finish: string): Boolean;
+begin
+  if IsGridLineName(Start) then
+    Result := Finish = Start
+  else
+    Result := Finish = 'auto';
+end;
+
+{ grid-row and grid-column (start / end) and grid-area (row start /
+  column start / row end / column end), with the ends that can be
+  left out left out. }
+function SerializeGridLines(const Parts: array of string): string;
+var
+  Count, Index: Integer;
+begin
+  Count := System.Length(Parts);
+  if Count = 4 then
+  begin
+    if GridEndOmitted(Parts[1], Parts[3]) then
+    begin
+      Count := 3;
+      if GridEndOmitted(Parts[0], Parts[2]) then
+      begin
+        Count := 2;
+        if GridEndOmitted(Parts[0], Parts[1]) then
+          Count := 1;
+      end;
+    end;
+  end
+  else if GridEndOmitted(Parts[0], Parts[1]) then
+    Count := 1;
+  Result := Parts[0];
+  for Index := 1 to Count - 1 do
+    Result := Result + ' / ' + Parts[Index];
+end;
+
 { CSSOM: a shorthand's computed value from its longhands' when they can
-  be written as it (the box sides, pairs, a border side), the longhands'
-  common value, else ''. }
+  be written as it (the box sides, pairs, a border side, grid lines),
+  the longhands' common value, else ''. }
 function SerializeShorthand(Style: TCssComputedStyle; Id: TCssPropertyId): string;
 var
   Longhands: TCssPropertyIdArray;
@@ -217,6 +263,8 @@ begin
       Result := Parts[0] + ' ' + Parts[1] + ' ' + Parts[2];
     cpFlexFlow:
       Result := Parts[0] + ' ' + Parts[1];
+    cpGridRow, cpGridColumn, cpGridArea:
+      Result := SerializeGridLines(Parts);
   else
     if AllSame then
       Result := Parts[0];
