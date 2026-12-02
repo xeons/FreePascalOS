@@ -145,7 +145,9 @@ begin
       { The first code after a clear is a literal. }
       if Code >= ClearCode then
         Break;
-      Output[Written] := Code;
+      { A minimum code size above 8 gives literals past 255: an index
+        is a byte, as in the table's own literal strings. }
+      Output[Written] := Code and $FF;
       Inc(Written);
       Previous := Code;
       Continue;
