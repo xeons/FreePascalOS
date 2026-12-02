@@ -141,6 +141,7 @@ type
     procedure TimerFired(TimerId: LongWord); override;
     procedure CloseRequested; override;
     procedure Paint(var Canvas: TCanvas; const Area: TRectangle); override;
+    procedure ThemeChanged; override;
   public
     { On the first display, whose logical place and size these are. }
     constructor CreateTaskbar(WindowList: TWindowList; Desktops: TVirtualDesktops; const Display: TRectangle);
@@ -312,6 +313,14 @@ begin
     EdgeLeft: DrawSeparatorVertical(Canvas, PixelWidth - Line, 0, PixelHeight);
     EdgeRight: DrawSeparatorVertical(Canvas, 0, 0, PixelHeight);
   end;
+end;
+
+{ Another theme (or accent) may size the parts differently: the Start
+  button's width, the text of the clock. }
+procedure TTaskbarWindow.ThemeChanged;
+begin
+  inherited ThemeChanged;
+  ArrangeControls;
 end;
 
 function TTaskbarWindow.Thickness: LongInt;

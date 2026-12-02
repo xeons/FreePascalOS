@@ -311,7 +311,6 @@ begin
   begin
     if Running then
       DrawStackCards(Canvas, Box, FLook.WindowCount, Face);
-    Face := Theme.TaskbarFace;
     DrawOutlinedFlatPart(Canvas, Result, PartState, False);
     if PartState = PartStateHot then
       Face := Theme.ButtonHotTop;
