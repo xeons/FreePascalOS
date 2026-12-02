@@ -34,6 +34,16 @@ GNU General Public License for more details.
 You should have received a copy of the GNU General Public License
 along with this program.  If not, see <https://www.gnu.org/licenses/>.'''
 
+# For headers independent programs compile against (the system's
+# interfaces, as the Pascal units they come from carry it).
+LINKING_EXCEPTION_NOTICE = GPL_NOTICE + '''
+
+As an additional permission under section 7 of the GNU General Public
+License, version 3, this file is covered by the FreePascalOS Platform
+Linking Exception, version 1.0: independent applications targeting
+FreePascalOS may link with it under terms of their choice. See the
+LICENSE.exception file for the exact terms.'''
+
 
 class Interface:
     """A header made from one Pascal file (with the files it includes): an
@@ -122,6 +132,7 @@ SizeInBytes is size_in_bytes (an Abi prefix is dropped).''',
         'TAbiLocalMessage.HandlesAddress': ('handles', 'int64_t *'),
         'TAbiLocalMessage.NameAddress': ('name', 'struct fpos_local_socket_name *'),
     },
+    notice=LINKING_EXCEPTION_NOTICE,
 )
 
 # The example of a library's C interface (make c-header-example-test):
