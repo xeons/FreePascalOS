@@ -62,6 +62,7 @@ type
   protected
     procedure PointerMove(X, Y: LongInt; Buttons: LongWord); override;
     procedure PointerUp(X, Y: LongInt; Button: LongWord); override;
+    procedure KeyDown(Code, Character, Modifiers: LongWord); override;
   public
     { The hidden icons of Area, opening from (X, Y) of the screen. }
     constructor CreateOverflow(AOwner: TControlWindow; Area: TNotificationArea; X, Y: LongInt);
@@ -83,7 +84,8 @@ uses
   Desktop.TaskbarOptions,
   Desktop.TaskbarPlace,
   Desktop.SmallPictures,
-  Desktop.Report;
+  Desktop.Report,
+  Controls.Keys;
 
 const
   { Logical units. }
@@ -219,6 +221,15 @@ begin
   Dismiss;
   if Assigned(Handler) then
     Handler(FIndexes[Place], Button);
+end;
+
+{ Escape closes it, as it closes a menu. }
+procedure TNotificationOverflow.KeyDown(Code, Character, Modifiers: LongWord);
+begin
+  if Code = KeyEscape then
+    Dismiss
+  else
+    inherited KeyDown(Code, Character, Modifiers);
 end;
 
 end.

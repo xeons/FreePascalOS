@@ -58,6 +58,7 @@ type
     procedure SettingsClicked(Sender: TControl);
   protected
     procedure TimerFired(TimerId: LongWord); override;
+    procedure KeyDown(Code, Character, Modifiers: LongWord); override;
   public
     { Next to the taskbar at the clock (X, Y on the screen, logical
       units), with the extra clocks ExtraClocks (zone, tab, label). }
@@ -80,7 +81,8 @@ uses
   Desktop.Programs,
   Desktop.TaskbarOptions,
   Desktop.TaskbarPlace,
-  Desktop.Report;
+  Desktop.Report,
+  Controls.Keys;
 
 const
   { Logical units. }
@@ -207,6 +209,15 @@ procedure TCalendarFlyout.SettingsClicked(Sender: TControl);
 begin
   Dismiss;
   StartCommand('controlpanel', 'datetime', 'Control Panel');
+end;
+
+{ Escape closes it, as it closes a menu. }
+procedure TCalendarFlyout.KeyDown(Code, Character, Modifiers: LongWord);
+begin
+  if Code = KeyEscape then
+    Dismiss
+  else
+    inherited KeyDown(Code, Character, Modifiers);
 end;
 
 end.

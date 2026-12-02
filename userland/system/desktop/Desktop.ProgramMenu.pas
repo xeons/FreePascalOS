@@ -342,6 +342,11 @@ begin
     Choose(FHot, False);
     Exit;
   end;
+  if Code = KeyEscape then
+  begin
+    Dismiss;
+    Exit;
+  end;
   inherited KeyDown(Code, Character, Modifiers);
 end;
 
