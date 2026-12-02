@@ -14127,7 +14127,10 @@ Libraries for C programs live in `/usr/lib` (the C runtime) and
 paths, `-Ddefault_library_paths` in `toolchain/build-toolchain.sh`), and
 an rpath a port links with is honoured too. The kernel's loader, for
 Pascal programs, looks in `/lib` and then `/usr/local/lib`; it never
-loads a C library for a C program.
+loads a C library for a C program. Nor does a Pascal program load a C library (one
+linked against mlibc's `libc.so`, such as the sqlite3 port's
+`libsqlite3.so`): its LoadLibrary is that loader, which finds no
+`libc.so` on its folders and does not set a process up for mlibc.
 
 ### Ports
 

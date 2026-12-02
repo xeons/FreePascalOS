@@ -135,7 +135,7 @@ const
 
   { Commands run in order in WorkDirectory; later ones may rely on files
     made by earlier ones. }
-  CommandTests: array[0..454] of TCommandTest = (
+  CommandTests: array[0..455] of TCommandTest = (
     { --- the shell -------------------------------------------------- }
     (Command: 'echo hello world'; ExpectedOutput: 'hello world'#10; ExpectedStatus: 0),
     (Command: 'echo -n no line end'; ExpectedOutput: 'no line end'; ExpectedStatus: 0),
@@ -787,6 +787,11 @@ const
     { The loader finds a library named without a folder in /usr/local/lib
       (ported software's) when /lib has none. }
     (Command: 'mkdir -p /usr/local/lib; cp /lib/libplugin.so /usr/local/lib/libportplugin.so; /bin/coretest --load-library libportplugin.so; rm /usr/local/lib/libportplugin.so; /bin/coretest --load-library libportplugin.so; echo $?'; ExpectedOutput: 'loaded libportplugin.so'#10'cannot load libportplugin.so'#10'1'#10; ExpectedStatus: 0),
+    { The sqlite3 port's shared library, when the disk carries the port
+      (built with the C toolchain): libsqlite3.so.0 and libsqlite3.so
+      lead to it, and it exports sqlite3_libversion (checked with nm,
+      when the binutils port is there too). }
+    (Command: 'if test -e /usr/local/lib/libsqlite3.so.0; then test -e /usr/local/lib/libsqlite3.so && echo linked; if command -v nm > /dev/null; then nm -D /usr/local/lib/libsqlite3.so.0 | grep -c " T sqlite3_libversion$"; else echo 1; fi; else echo linked; echo 1; fi'; ExpectedOutput: 'linked'#10'1'#10; ExpectedStatus: 0),
     { The C runtime (mlibc, toolchain/ctest), when the system disk has it:
       stdio, threads, fork/exec, signals, sockets, dlopen, C++. }
     (Command: 'if test -x /usr/bin/ctest; then /usr/bin/ctest > ctest.log 2>&1; echo $?; grep FAILED ctest.log; tail -n 1 ctest.log | cut -d " " -f 4-; else echo 0; echo checks passed; fi'; ExpectedOutput: '0'#10'checks passed'#10; ExpectedStatus: 0),
