@@ -1,0 +1,6 @@
+# MP 11.0 (Navi 22's PSP and SMU), Linux's psp_v11_0.c and smu_v11_0.c.
+unit AmdGpu.Reg.Mp110
+header mp/mp_11_0
+MP0_SMN_C2PMSG_33
+MP0_SMN_C2PMSG_35
+MP0_SMN_C2PMSG_81

@@ -1,0 +1,6 @@
+# MMHUB 4.1.0 (Navi 48), Linux's mmhub_v4_1_0.c.
+unit AmdGpu.Reg.Mmhub410
+header mmhub/mmhub_4_1_0
+MMMC_VM_FB_LOCATION_BASE FB_BASE
+MMMC_VM_FB_LOCATION_TOP FB_TOP
+MMMC_VM_FB_OFFSET FB_OFFSET
