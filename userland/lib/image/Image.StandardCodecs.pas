@@ -26,7 +26,8 @@
   The library's own formats, registered with Image.Codecs. Formats
   with a real signature first; DIB, recognised only by its header's
   shape, last. Calling RegisterStandardImageCodecs again does nothing;
-  Image.Files calls it before it looks for a codec.
+  Image.Files calls it before it looks for a codec (from any thread:
+  the first call registers them all before any call returns).
 
   PNG and TIFF use libcompression's deflate. JPEG XL is decoded only.
   ICO's PNG entries find the PNG decoder through the embedded image
@@ -55,13 +56,11 @@ uses
   Image.Jxl.Codec;
 
 var
+  RegistrationLock: TRTLCriticalSection;
   Registered: Boolean = False;
 
-procedure RegisterStandardImageCodecs;
+procedure RegisterAll;
 begin
-  if Registered then
-    Exit;
-  Registered := True;
   RegisterImageDecoder(TPngDecoder);
   RegisterImageDecoder(TBmpDecoder);
   RegisterImageDecoder(TIcoDecoder);
@@ -83,4 +82,22 @@ begin
   RegisterImageEncoder(TWebPEncoder);
 end;
 
+procedure RegisterStandardImageCodecs;
+begin
+  EnterCriticalSection(RegistrationLock);
+  try
+    if not Registered then
+    begin
+      RegisterAll;
+      Registered := True;
+    end;
+  finally
+    LeaveCriticalSection(RegistrationLock);
+  end;
+end;
+
+initialization
+  InitCriticalSection(RegistrationLock);
+finalization
+  DoneCriticalSection(RegistrationLock);
 end.

@@ -38,6 +38,12 @@
   A document model that uses this table for its own names (libweb
   does) hands element names, ids and classes to the selector matcher
   without any mapping.
+
+  Threads share the table (a page's styles on the main thread, SVG
+  images decoded on workers). Interning and lookups by name hold a
+  lock; an atom's name and lowercase form are read without one: they
+  live in blocks that never move once made (growing the table adds
+  blocks), and an atom is counted only once its entry is written.
 }
 unit Css.Atoms;
 
@@ -76,10 +82,24 @@ implementation
 uses
   Css.Keywords;
 
+const
+  AtomBlockBits = 10;
+  AtomBlockSize = 1 shl AtomBlockBits;
+  { 64 million atoms; only the blocks used are allocated. }
+  MaximumAtomBlocks = 65536;
+
+type
+  TAtomBlock = record
+    Names: array[0..AtomBlockSize - 1] of string;
+    Lowercase: array[0..AtomBlockSize - 1] of TCssAtom;
+    NameHashes: array[0..AtomBlockSize - 1] of LongWord;
+  end;
+  PAtomBlock = ^TAtomBlock;
+
 var
-  AtomNames: array of string;
-  AtomLowercase: array of TCssAtom;
-  AtomNameHashes: array of LongWord;
+  Blocks: array[0..MaximumAtomBlocks - 1] of PAtomBlock;
+  BlockCount: Integer = 0;
+  { Atoms below Count have their entries written. }
   Count: Integer = 0;
   { Open addressing; each slot holds an atom + 1, 0 is empty. }
   Slots: array of LongWord;
@@ -119,6 +139,16 @@ begin
   Result := True;
 end;
 
+function EntryBlock(Atom: TCssAtom): PAtomBlock; inline;
+begin
+  Result := Blocks[Atom shr AtomBlockBits];
+end;
+
+function EntryIndex(Atom: TCssAtom): LongWord; inline;
+begin
+  Result := Atom and (AtomBlockSize - 1);
+end;
+
 function HashName(const Name: string): LongWord;
 var
   Index: Integer;
@@ -150,7 +180,7 @@ begin
   Mask := SlotMask;
   for Index := 0 to Count - 1 do
   begin
-    Slot := AtomNameHashes[Index] and Mask;
+    Slot := EntryBlock(Index)^.NameHashes[EntryIndex(Index)] and Mask;
     while Slots[Slot] <> 0 do
       Slot := (Slot + 1) and Mask;
     Slots[Slot] := LongWord(Index) + 1;
@@ -169,7 +199,8 @@ begin
     Entry := Slots[Slot];
     if Entry = 0 then
       Exit;
-    if (AtomNameHashes[Entry - 1] = Hash) and (AtomNames[Entry - 1] = Name) then
+    if (EntryBlock(Entry - 1)^.NameHashes[EntryIndex(Entry - 1)] = Hash) and
+      (EntryBlock(Entry - 1)^.Names[EntryIndex(Entry - 1)] = Name) then
       Exit(Entry - 1);
     Slot := (Slot + 1) and SlotMask;
   until False;
@@ -193,19 +224,25 @@ function AddAtom(const Name: string; Hash: LongWord): TCssAtom;
 var
   Slot: LongWord;
   Lower: string;
+  Block: PAtomBlock;
 begin
   if (Count + 1) * 2 > Length(Slots) then
     Grow;
-  if Count >= Length(AtomNames) then
+  if Count shr AtomBlockBits >= BlockCount then
   begin
-    SetLength(AtomNames, Count * 2 + 256);
-    SetLength(AtomLowercase, Length(AtomNames));
-    SetLength(AtomNameHashes, Length(AtomNames));
+    if BlockCount = MaximumAtomBlocks then
+      { Out of atoms: a heap overflow. }
+      RunError(203);
+    New(Blocks[BlockCount]);
+    Inc(BlockCount);
   end;
   Result := TCssAtom(Count);
-  AtomNames[Count] := Name;
-  AtomNameHashes[Count] := Hash;
-  AtomLowercase[Count] := Result;
+  Block := EntryBlock(Result);
+  Block^.Names[EntryIndex(Result)] := Name;
+  Block^.NameHashes[EntryIndex(Result)] := Hash;
+  Block^.Lowercase[EntryIndex(Result)] := Result;
+  { The entry is seen whole by a thread that sees the new count. }
+  WriteBarrier;
   Inc(Count);
   Slot := Hash and SlotMask;
   while Slots[Slot] <> 0 do
@@ -213,7 +250,7 @@ begin
   Slots[Slot] := Result + 1;
   Lower := AsciiLowercase(Name);
   if Lower <> Name then
-    AtomLowercase[Result] := InternUnlocked(Lower);
+    Block^.Lowercase[EntryIndex(Result)] := InternUnlocked(Lower);
 end;
 
 procedure Lock; inline;
@@ -259,15 +296,20 @@ function AtomText(Atom: TCssAtom): string;
 begin
   Result := '';
   if Atom < TCssAtom(Count) then
-    Result := AtomNames[Atom];
+  begin
+    ReadBarrier;
+    Result := EntryBlock(Atom)^.Names[EntryIndex(Atom)];
+  end;
 end;
 
 function LowercaseAtom(Atom: TCssAtom): TCssAtom;
 begin
+  Result := Atom;
   if Atom < TCssAtom(Count) then
-    Result := AtomLowercase[Atom]
-  else
-    Result := Atom;
+  begin
+    ReadBarrier;
+    Result := EntryBlock(Atom)^.Lowercase[EntryIndex(Atom)];
+  end;
 end;
 
 function AtomCount: Integer;
@@ -279,11 +321,10 @@ function AtomTableBytes: PtrUInt;
 var
   Index: Integer;
 begin
-  Result := PtrUInt(Length(Slots)) * SizeOf(LongWord) +
-    PtrUInt(Length(AtomNames)) * (SizeOf(string) + SizeOf(TCssAtom) + SizeOf(LongWord));
+  Result := PtrUInt(Length(Slots)) * SizeOf(LongWord) + PtrUInt(BlockCount) * SizeOf(TAtomBlock);
   for Index := 0 to Count - 1 do
-    if AtomNames[Index] <> '' then
-      Inc(Result, PtrUInt(Length(AtomNames[Index])) + 1 + 2 * SizeOf(PtrInt));
+    if EntryBlock(Index)^.Names[EntryIndex(Index)] <> '' then
+      Inc(Result, PtrUInt(Length(EntryBlock(Index)^.Names[EntryIndex(Index)])) + 1 + 2 * SizeOf(PtrInt));
 end;
 
 procedure SeedKeywords;
@@ -292,13 +333,12 @@ var
   Atom: TCssAtom;
 begin
   { Atom 0 is the empty name. }
-  SetLength(AtomNames, 1024);
-  SetLength(AtomLowercase, 1024);
-  SetLength(AtomNameHashes, 1024);
+  New(Blocks[0]);
+  BlockCount := 1;
   Grow;
-  AtomNames[0] := '';
-  AtomNameHashes[0] := HashName('');
-  AtomLowercase[0] := 0;
+  Blocks[0]^.Names[0] := '';
+  Blocks[0]^.NameHashes[0] := HashName('');
+  Blocks[0]^.Lowercase[0] := 0;
   Count := 1;
   for Keyword := Succ(Low(TCssKeyword)) to High(TCssKeyword) do
   begin
@@ -309,6 +349,16 @@ begin
   end;
 end;
 
+procedure FreeBlocks;
+var
+  Index: Integer;
+begin
+  for Index := 0 to BlockCount - 1 do
+    Dispose(Blocks[Index]);
+  BlockCount := 0;
+  Count := 0;
+end;
+
 initialization
   SeedKeywords;
   InitCriticalSection(TableLock);
@@ -316,4 +366,5 @@ initialization
 finalization
   LockReady := False;
   DoneCriticalSection(TableLock);
+  FreeBlocks;
 end.

@@ -109,13 +109,17 @@ end;
 
 { Shares (fractions adding up to one) as whole weights adding up to
   WeightUnit exactly: rounded, and what rounding lost or gained given
-  to the largest. }
+  to (taken from) the largest. Shrinking by hundreds, rounding gains
+  more than the largest has: the rest is taken from the others in
+  turn, so that no weight is negative. }
 procedure AddShares(var Axis: TAxisWeights; const Shares: array of Double; Count: LongInt);
 var
   Index: LongInt;
   Total: LongInt;
   Largest: LongInt;
   Start: LongInt;
+  Excess: LongInt;
+  Taken: LongInt;
 begin
   Start := Axis.Used;
   Total := 0;
@@ -127,7 +131,24 @@ begin
     if Axis.Weights[Axis.Used - 1] > Axis.Weights[Largest] then
       Largest := Axis.Used - 1;
   end;
-  Axis.Weights[Largest] := Axis.Weights[Largest] + WeightUnit - Total;
+  Excess := Total - WeightUnit;
+  if Excess <= Axis.Weights[Largest] then
+  begin
+    Axis.Weights[Largest] := Axis.Weights[Largest] - Excess;
+    Exit;
+  end;
+  Dec(Excess, Axis.Weights[Largest]);
+  Axis.Weights[Largest] := 0;
+  Index := Start;
+  while Excess > 0 do
+  begin
+    Taken := Axis.Weights[Index];
+    if Taken > Excess then
+      Taken := Excess;
+    Dec(Axis.Weights[Index], Taken);
+    Dec(Excess, Taken);
+    Inc(Index);
+  end;
 end;
 
 { The weights for scaling SourceLength pixels to TargetLength. }

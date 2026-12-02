@@ -267,9 +267,12 @@ begin
     else
       Entry.Count := ReadLong(Position + 4);
     TypeSize := TiffTypeSize(Entry.FieldType);
-    ValueSize := Entry.Count * TypeSize;
+    { A count past the file's size is refused when the values are read;
+      it must not overflow here. }
     if (TypeSize > 0) and (Entry.Count > Length(FData)) then
-      ValueSize := High(Int64);
+      ValueSize := High(Int64)
+    else
+      ValueSize := Entry.Count * TypeSize;
     if ValueSize <= InlineSize then
       Entry.ValueOffset := Position + EntrySize - InlineSize
     else if FBigTiff then

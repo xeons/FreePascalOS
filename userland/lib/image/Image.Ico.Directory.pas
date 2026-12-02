@@ -52,6 +52,7 @@ uses
   SysUtils,
   Image.Errors,
   Image.ByteReaders,
+  Image.Model,
   Image.Codecs;
 
 const
@@ -202,8 +203,12 @@ begin
   end
   else if Entry.Size >= 16 then
   begin
-    { The DIB's own header (a 40-byte one, as icons have). }
-    if PeekLongLittle(FData, Start) >= 40 then
+    { The DIB's own header (a 40-byte one, as icons have), when its
+      sizes make sense (a damaged one leaves the directory's). }
+    if (PeekLongLittle(FData, Start) >= 40) and (LongInt(PeekLongLittle(FData, Start + 4)) > 0) and
+      (LongInt(PeekLongLittle(FData, Start + 4)) <= MaximumImageSide) and
+      (LongInt(PeekLongLittle(FData, Start + 8)) div 2 > 0) and
+      (LongInt(PeekLongLittle(FData, Start + 8)) div 2 <= MaximumImageSide) then
     begin
       Entry.Width := LongInt(PeekLongLittle(FData, Start + 4));
       Entry.Height := LongInt(PeekLongLittle(FData, Start + 8)) div 2;
@@ -285,7 +290,8 @@ begin
     if SkipPng and FEntries[Index].IsPng then
       Continue;
     Area := Int64(FEntries[Index].Width) * FEntries[Index].Height;
-    if (Area > BestArea) or ((Area = BestArea) and (FEntries[Index].BitsPerPixel > FEntries[Best].BitsPerPixel)) then
+    if (Best < 0) or (Area > BestArea) or
+      ((Area = BestArea) and (FEntries[Index].BitsPerPixel > FEntries[Best].BitsPerPixel)) then
     begin
       Best := Index;
       BestArea := Area;

@@ -51,6 +51,7 @@ interface
 uses
   SysUtils,
   Image.Errors,
+  Image.Model,
   Image.Jxl.BitReader,
   Image.Jxl.Headers;
 
@@ -413,8 +414,11 @@ begin
     Width := DivideRoundingUp(Width, Int64(1) shl (3 * Header.LowFrequencyLevel));
     Height := DivideRoundingUp(Height, Int64(1) shl (3 * Header.LowFrequencyLevel));
   end;
-  if (Width <= 0) or (Height <= 0) or (Width > 1 shl 30) or (Height > 1 shl 30) then
+  if (Width <= 0) or (Height <= 0) then
     RaiseBadFrame('bad frame size');
+  { Before the group counts are worked out from it (they would not fit
+    for a frame the spec's 2^30 a side allows). }
+  CheckImageSize(Width, Height);
   HorizontalShift := MaximumHorizontalShift(Header);
   VerticalShift := MaximumVerticalShift(Header);
   Dimensions.UpsampledWidth := Width;
