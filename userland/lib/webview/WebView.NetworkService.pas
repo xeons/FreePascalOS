@@ -220,6 +220,14 @@ begin
   Done.Text := Outcome.Text;
   Done.ErrorCode := Outcome.ErrorCode;
   Done.Retryable := Outcome.Retryable;
+  { Failures are told on the error output with the protocol they went
+    over: one origin's requests failing in every tab shows there. }
+  if not HttpSucceeded(Outcome) and (Outcome.Code <> HttpCanceled) then
+    if Task_.Response <> nil then
+      WriteLn(StdErr, '[network] ', SerializeUrl(Task_.Request.Url), ' failed over ',
+        ProtocolName(Task_.Response.Protocol), ': ', Outcome.Text)
+    else
+      WriteLn(StdErr, '[network] ', SerializeUrl(Task_.Request.Url), ' failed: ', Outcome.Text);
   Network.FProcess.Send(IpcHopDone, 0, 0, EncodeHopOutcome(Done));
   Finished := True;
 end;
