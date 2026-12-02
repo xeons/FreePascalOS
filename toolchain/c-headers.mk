@@ -42,7 +42,9 @@ C_HEADERS_DIRECTORY := build/c-headers
 C_HEADER_GENERATOR := scripts/make-c-headers.py $(wildcard scripts/c_headers/*.py)
 C_ABI_INCLUDE := $(C_HEADERS_DIRECTORY)/system-calls
 C_ABI_HEADER := $(C_ABI_INCLUDE)/freepascalos/abi.h
-C_ABI_SOURCES := shared/Abi.SystemCalls.inc shared/Abi.Networking.inc shared/Abi.EventDescriptors.inc
+# Abi.SystemCalls.inc includes the other Abi.*.inc files (Abi.HardwareData.inc
+# among them), so the header depends on all of them.
+C_ABI_SOURCES := $(wildcard shared/Abi.*.inc)
 MLIBC_SYSDEPS_DIRECTORY := toolchain/mlibc/sysdeps/freepascalos
 # The hand-written headers beside the generated one, and the C and C++ code
 # whose FPOS_/fpos_ names must be declared.
