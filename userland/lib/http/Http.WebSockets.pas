@@ -25,8 +25,9 @@
 {
   A WebSocket connection of a client (RFC 6455) over a connection of
   its own made by a client's connector (TCP, TLS for https; HTTP/1.1
-  only, so "h2" is not offered by ALPN), with the client's cookie jar
-  and user agent.
+  only, so "h2" is not offered by ALPN; through a CONNECT tunnel when
+  the client's proxy applies), with the client's cookie jar and user
+  agent.
 
   Two threads: the reader connects, sends the handshake
   (Http.WebSocketHandshake), checks the answer and then reads frames
@@ -420,7 +421,7 @@ begin
   if Settings.TimeoutMilliseconds = 0 then
     Settings.TimeoutMilliseconds := WebSocketConnectTimeoutMilliseconds;
   Transport := nil;
-  Connected := FClient.Connector.Connect(FOptions.Url, Settings, FClient.CurrentObserver, Transport);
+  Connected := FClient.OpenStream(FOptions.Url, Settings, Transport);
   if not HttpSucceeded(Connected) then
   begin
     Transport.Free;

@@ -97,6 +97,13 @@ type
     Compression: TCompressionChoice;
     { Name the file after the URL a redirection ends at. }
     TrustServerNames: Boolean;
+    { Proxies as the environment says (http_proxy, https_proxy,
+      no_proxy) unless --no-proxy or -e use_proxy=off; -e http_proxy=,
+      https_proxy= and no_proxy= override the environment ('' keeps it). }
+    UseProxy: Boolean;
+    HttpProxy: string;
+    HttpsProxy: string;
+    NoProxy: string;
     { -r, -l (0: no limit), -np, -k, -p, -A, -R, robots.txt (-e
       robots=off), -P. }
     Recursive: Boolean;
@@ -128,6 +135,7 @@ begin
   Settings.Http3 := True;
   Settings.UseCookies := True;
   Settings.UseNetrc := True;
+  Settings.UseProxy := True;
   Settings.Compression := CompressionNone;
   Settings.MaximumDepth := DefaultRecursionDepth;
   Settings.RespectRobots := True;

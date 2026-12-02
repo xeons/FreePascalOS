@@ -34,7 +34,9 @@
   --no-check-certificate. Hosts are looked up by Sys.HostNames; numeric
   addresses need no DNS. One connection is kept alive between requests
   to the same server; cookies are kept (and read from and written to
-  Netscape cookie files); 401 is answered with Basic or Digest
+  Netscape cookie files); proxies are taken from http_proxy,
+  https_proxy, all_proxy and no_proxy (libhttp; --no-proxy: none),
+  CONNECT tunnels for https; 401 is answered with Basic or Digest
   credentials (given, or from ~/.netrc); gzip bodies are decoded with
   --compression. -r fetches a site recursively (-l, -np, -A, -R,
   robots.txt), -p a page's requisites, -k converts the links of what
@@ -88,6 +90,8 @@ const
     '                              or never (the default: --http3)'#10 +
     '      --alt-svc-file=FILE     read the advertised alternatives from FILE and'#10 +
     '                              write them back at the end'#10 +
+    '      --no-proxy              do not use the proxies of http_proxy, https_proxy'#10 +
+    '                              (and all_proxy; no_proxy lists hosts to reach directly)'#10 +
     '      --compression=TYPE      auto, gzip (ask for gzip and decode it) or none'#10 +
     '      --trust-server-names    name the file after the last URL of a redirection'#10 +
     #10 +
@@ -110,7 +114,9 @@ const
     '  -P, --directory-prefix=DIR  save everything under DIR'#10 +
     '  -nH, --no-host-directories  no folder per host'#10 +
     '  -nd, --no-directories       no folders at all'#10 +
-    '  -e, --execute=COMMAND       robots=off, robots=on, netrc=off, netrc=on'#10 +
+    '  -e, --execute=COMMAND       robots=off, robots=on, netrc=off, netrc=on,'#10 +
+    '                              use_proxy=off, use_proxy=on, http_proxy=URL,'#10 +
+    '                              https_proxy=URL, no_proxy=LIST'#10 +
     #10 +
     '      --help                  show this help'#10 +
     '      --version               show the version'#10;
@@ -151,6 +157,7 @@ const
   OptionHttp3 = 34;
   OptionNoHttp3 = 35;
   OptionAltSvcFile = 36;
+  OptionNoProxy = 37;
 
   MaximumTimeoutSeconds = 24 * 3600;
   MaximumTries = 1000000;
@@ -252,6 +259,14 @@ begin
     Settings.RespectRobots := ParseSwitch(Command, Value)
   else if Command = 'netrc' then
     Settings.UseNetrc := ParseSwitch(Command, Value)
+  else if Command = 'use_proxy' then
+    Settings.UseProxy := ParseSwitch(Command, Value)
+  else if Command = 'http_proxy' then
+    Settings.HttpProxy := Value
+  else if Command = 'https_proxy' then
+    Settings.HttpsProxy := Value
+  else if Command = 'no_proxy' then
+    Settings.NoProxy := Value
   else
     Fail(ExitParseError, Format('unknown command ''%s''', [Command]));
 end;
@@ -322,6 +337,7 @@ begin
       OptionHttp3: Settings.Http3 := True;
       OptionNoHttp3: Settings.Http3 := False;
       OptionAltSvcFile: Settings.AltSvcFile := Value;
+      OptionNoProxy: Settings.UseProxy := False;
       OptionCompression: ParseCompression(Value, Settings);
       OptionTrustServerNames: Settings.TrustServerNames := True;
       OptionNoCookies: Settings.UseCookies := False;
@@ -431,6 +447,7 @@ begin
     CommandOption(#0, 'http3', False, OptionHttp3),
     CommandOption(#0, 'no-http3', False, OptionNoHttp3),
     CommandOption(#0, 'alt-svc-file', True, OptionAltSvcFile),
+    CommandOption(#0, 'no-proxy', False, OptionNoProxy),
     CommandOption(#0, 'compression', True, OptionCompression),
     CommandOption(#0, 'trust-server-names', False, OptionTrustServerNames),
     CommandOption(#0, 'no-cookies', False, OptionNoCookies),

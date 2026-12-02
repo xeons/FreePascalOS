@@ -32,6 +32,13 @@
   Connections that do not run over such a transport (HTTP/3 over QUIC)
   come from the connection factories registered in Http.AltServices.
 
+  Through a proxy the client asks the connector for a connection to the
+  proxy (ConnectToProxy: Connect to the proxy's URL, TLS to it for an
+  https:// proxy, HTTP/1.1 only) and, once a CONNECT tunnel stands, for
+  TLS to the origin inside it (SecureTunnel). A connector that does not
+  reach a network (a test's pipes) says so by SupportsProxies, and its
+  client ignores proxy settings.
+
   Plain Pascal (the RTL only), checked on the host by tools/HttpTest.
 }
 unit Http.Connectors;
@@ -43,6 +50,7 @@ interface
 
 uses
   Http.Observers,
+  Http.Proxies,
   Http.Results,
   Http.Transports,
   Url.Records;
@@ -54,6 +62,16 @@ type
       whether HTTP/2 was chosen); the failure otherwise. }
     function Connect(constref Url: TUrlRecord; constref Settings: THttpClientSettings; Observer: THttpClientObserver;
       out Transport: THttpTransport): THttpResult; virtual; abstract;
+    { The client applies proxy settings (False unless overridden). }
+    function SupportsProxies: Boolean; virtual;
+    { A transport to the proxy itself. }
+    function ConnectToProxy(constref Proxy: THttpProxy; constref Settings: THttpClientSettings;
+      Observer: THttpClientObserver; out Transport: THttpTransport): THttpResult; virtual;
+    { TLS to the URL's origin (its name for SNI and the certificate
+      check) over a tunnel, offering "h2" when HTTP/2 is allowed. Takes
+      over Tunnel: it is part of Transport, or freed on a failure. }
+    function SecureTunnel(Tunnel: THttpTransport; constref Url: TUrlRecord; constref Settings: THttpClientSettings;
+      Observer: THttpClientObserver; out Transport: THttpTransport): THttpResult; virtual;
   end;
 
 { "https://host:port" }
@@ -68,6 +86,29 @@ implementation
 
 uses
   SysUtils;
+
+function THttpConnector.SupportsProxies: Boolean;
+begin
+  Result := False;
+end;
+
+function THttpConnector.ConnectToProxy(constref Proxy: THttpProxy; constref Settings: THttpClientSettings;
+  Observer: THttpClientObserver; out Transport: THttpTransport): THttpResult;
+var
+  ProxySettings: THttpClientSettings;
+begin
+  ProxySettings := Settings;
+  ProxySettings.AllowHttp2 := False;
+  Result := Connect(Proxy.Url, ProxySettings, Observer, Transport);
+end;
+
+function THttpConnector.SecureTunnel(Tunnel: THttpTransport; constref Url: TUrlRecord;
+  constref Settings: THttpClientSettings; Observer: THttpClientObserver; out Transport: THttpTransport): THttpResult;
+begin
+  Tunnel.Free;
+  Transport := nil;
+  Result := HttpFailure(HttpTlsFailed, 'this connector cannot run TLS through a proxy');
+end;
 
 function OriginKeyOf(constref Url: TUrlRecord): string;
 begin

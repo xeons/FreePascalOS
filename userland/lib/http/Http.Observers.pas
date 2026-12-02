@@ -39,6 +39,7 @@ unit Http.Observers;
 interface
 
 uses
+  Http.Proxies,
   Tls.CipherSuites;
 
 const
@@ -71,6 +72,8 @@ type
       when a request does not set it. }
     AcceptEncoding: string;
     MaximumRedirects: Integer;
+    { The environment's proxies unless set otherwise (Http.Proxies). }
+    Proxy: THttpProxySettings;
   end;
 
   THttpClientObserver = class
@@ -115,6 +118,7 @@ begin
   Result.AltServiceTimeoutMilliseconds := DefaultAltServiceTimeoutMilliseconds;
   Result.AcceptEncoding := SupportedAcceptEncoding;
   Result.MaximumRedirects := DefaultMaximumRedirects;
+  Result.Proxy := EnvironmentProxySettings;
 end;
 
 procedure THttpClientObserver.LookingUp(const Host: string);

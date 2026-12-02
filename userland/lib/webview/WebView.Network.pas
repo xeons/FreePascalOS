@@ -33,6 +33,10 @@
   wants it links libquic and calls Http3.SystemConnections.EnableHttp3
   before its first web view; Http3Allowed turns its use on and off.
 
+  Proxies are the environment's (http_proxy, https_proxy, no_proxy:
+  libhttp's Http.Proxies) until a program sets others or none
+  (SetNetworkProxySettings: the browser's connection settings).
+
   What a browser's options and tools set, for the whole program (the
   browser process: its content processes' exchanges, cookies and
   storage go through this network): private browsing (a fresh cookie
@@ -53,6 +57,7 @@ interface
 
 uses
   SysUtils,
+  Http.Proxies,
   Tls.CertificateSummaries,
   Web.Fetch.NetworkContexts,
   Web.Storage,
@@ -101,6 +106,9 @@ function SharedNetworkContext: TNetworkContext;
   factory is registered). }
 function Http3Allowed: Boolean;
 procedure SetHttp3Allowed(Allowed: Boolean);
+{ The proxies the shared network uses (the environment's until set). }
+function NetworkProxySettings: THttpProxySettings;
+procedure SetNetworkProxySettings(constref Settings: THttpProxySettings);
 { Frees the shared context (at the program's end; web views must be gone). }
 procedure FreeSharedNetworkContext;
 { Where localStorage is kept, a file per origin (set before the first
@@ -183,6 +191,8 @@ var
   SharedCookies: TCookieJar = nil;
   SharedCache: THttpCache = nil;
   AllowHttp3: Boolean = True;
+  { Default: HttpProxyFromEnvironment. }
+  ProxyChoice: THttpProxySettings;
   StorageFolder: string = '';
   SharedStorage: TWebStorageRegistry = nil;
   { Private browsing's stores: made the first time, emptied (not freed:
@@ -301,6 +311,7 @@ begin
     Settings := DefaultClientSettings;
     Settings.UserAgent := WebViewUserAgent;
     Settings.AllowHttp3 := AllowHttp3;
+    Settings.Proxy := ProxyChoice;
     Client := CreateSystemClient(Settings);
     { The client does not own its jar and cache. }
     SharedCookies := TCookieJar.Create;
@@ -338,6 +349,18 @@ begin
   Settings := Shared.Client.Settings;
   Settings.AllowHttp3 := Allowed;
   Shared.Client.Settings := Settings;
+end;
+
+function NetworkProxySettings: THttpProxySettings;
+begin
+  Result := ProxyChoice;
+end;
+
+procedure SetNetworkProxySettings(constref Settings: THttpProxySettings);
+begin
+  ProxyChoice := Settings;
+  if Shared <> nil then
+    Shared.Client.Proxy := Settings;
 end;
 
 { ---- private browsing ---- }

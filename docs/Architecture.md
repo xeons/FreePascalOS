@@ -7641,6 +7641,8 @@ builds on the host (`make http-test`).
   Http.Cookies (Http.CookieDates, Http.CookieFiles, Http.PublicSuffixes)
   Http.Cache (Http.CacheControl, Http.DiskCache)   Http.ContentDecoding
   Http.AltServices  Alt-Svc, and the connection factories (h3 plugs in)
+  Http.Routes       direct, forward proxy or CONNECT tunnel (Http.Proxies,
+                    Http.ProxyBypass, Http.ProxyTunnels)
   Http.ConnectionPool   Http.Connectors (Http.SocketConnector: the system's)
 =========== Http.Connections: THttpConnection / THttpExchange =============
   HTTP/1.1: Http.Http1Connections (Http.ResponseHeads, Http.Chunks)
@@ -7843,6 +7845,41 @@ thread safe.
   HTTPS DNS records (RFC 9460) are not looked up: libsystem's resolver
   keeps no data of unknown record types.
 
+**Proxies** (`Http.Proxies`, `Http.ProxyBypass`, `Http.ProxyTunnels`,
+`Http.Routes`). A client's `Proxy` settings (in `THttpClientSettings`)
+are the environment's by default, read for each new connection as curl
+reads them: http_proxy then HTTP_PROXY for http://, https_proxy then
+HTTPS_PROXY for https://, all_proxy/ALL_PROXY for either, empty meaning
+unset; or given (`ManualProxySettings`: a proxy for each scheme and the
+exceptions), or off (`NoProxySettings`). The exceptions are curl's
+NO_PROXY: comma (or space) separated names matching themselves and every
+name under them (a leading dot means the same), IPv4 and IPv6 addresses
+and CIDR ranges (names are not looked up), an optional ":port", and "*".
+A proxy is "[http://|https://][user:password@]host[:port]" (1080 without
+a port for http://, 443 for https://; other schemes such as socks5:// fail
+the request with `HttpProxyFailed`); its user and password are
+percent-decoded and sent as Basic Proxy-Authorization. An http:// request
+goes to the proxy over HTTP/1.1 with the URL as its target (absolute-form,
+without credentials or fragment); an https:// request (and a WebSocket's
+own stream, `THttpClient.OpenStream`) through a CONNECT tunnel, then TLS
+to the origin inside it with the origin's name for SNI and the
+certificate check, ALPN offering h2 as on a direct connection; for an
+https:// proxy the connection to it is TLS too (http/1.1 only), and the
+origin's TLS runs inside that (`THttpLayeredTlsTransport` over libtls's
+`TTlsSocketSession.OpenOver`). A CONNECT answered with anything but 2xx
+is `HttpProxyFailed` with the status as its error code and the status
+and reason in the text (407: credentials missing, or refused); a
+forwarded request's 407 is just its response. Connections are pooled per
+route ("origin via proxy", the proxy's user part of its key), and
+alternative services are neither used nor learned through a proxy, so
+HTTP/3 never goes around one. A connector says whether it reaches a
+network (`SupportsProxies`); a test's pipes do not, and their clients
+ignore proxy settings. wget follows the environment (`--no-proxy`, and
+`-e use_proxy=`, `http_proxy=`, `https_proxy=`, `no_proxy=`); the
+browser's Connection Settings choose none, the session's environment
+("system") or one manual proxy for both schemes (`WebView.Network`'s
+`SetNetworkProxySettings`).
+
 **WebSockets** (`Http.WebSockets`, RFC 6455 with RFC 7692's
 permessage-deflate). A `TWebSocketConnection` makes a connection of its
 own through the client's connector (HTTP/1.1 only: "h2" is not offered;
@@ -7873,7 +7910,8 @@ with Failed and the reason when it failed). `DiscardWebSocketConnection`
 aborts and frees a connection on a thread of its own, so nobody waits
 for the network to let go of one.
 
-Not here yet: proxies (wget had none), 100-continue, HTTP/2 PING
+Not here yet: SOCKS proxies, proxy authentication other than Basic,
+100-continue, HTTP/2 PING
 keep-alive, HSTS and CORS (libweb's), the full UTS #46 table, WebSockets
 over HTTP/2 (RFC 8441) and HTTP/3 (RFC 9220).
 
@@ -7895,7 +7933,13 @@ malformed response, priorities, GOAWAY), and the client over a
 connector of pipes (keep-alive and a stale connection, gzip and
 deflate, redirects with their method rules and limit, cookies, the
 cache fresh and revalidated, Basic, Alt-Svc, eight fetch tasks on one
-HTTP/2 connection, a cancel), WebSockets (RFC 6455's accept example and
+HTTP/2 connection, a cancel), proxies (NO_PROXY matching as a table,
+proxy URLs and the environment's precedence, then the client through a
+small proxy over pipes: forwarded http:// with the absolute-form target
+and its connection kept, CONNECT tunnels with the origin's name for TLS
+and HTTP/2 inside, pooling per proxy, Basic credentials, 407 without and
+with wrong credentials, a refused CONNECT, Alt-Svc ignored, NO_PROXY and
+turned-off proxies going direct), WebSockets (RFC 6455's accept example and
 section 5.7's frames, the frame reader fed a byte at a time and every
 failure it must find, UTF-8 edge cases, RFC 7692's compressed examples
 and context takeover, the extension answer, the handshake's checks,

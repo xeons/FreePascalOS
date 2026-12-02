@@ -154,6 +154,7 @@ uses
   Controls.MessageBoxes,
   Controls.Dialogs,
   WebView.Network,
+  Http.Proxies,
   Windowing.EndRequests,
   Browser.Profile,
   Browser.Output,
@@ -163,6 +164,33 @@ uses
 const
   SessionSaveDelay = 2000;
 
+{ The connection settings as libhttp's: "system" is the environment of
+  the browser's session (http_proxy, https_proxy, no_proxy), "manual"
+  one proxy for http:// and https:// with its exceptions. }
+function NetworkProxiesOf(constref Settings: TBrowserSettings): THttpProxySettings;
+var
+  Proxy: string;
+begin
+  case Settings.ProxyMode of
+    ProxyNone:
+      Result := NoProxySettings;
+    ProxyManual:
+      begin
+        Proxy := Trim(Settings.ProxyHost);
+        if Proxy = '' then
+          Exit(NoProxySettings);
+        if (Pos(':', Proxy) > 0) and (Proxy[1] <> '[') and (Pos('://', Proxy) = 0) then
+          Proxy := '[' + Proxy + ']';
+        if Pos('://', Proxy) = 0 then
+          Proxy := 'http://' + Proxy;
+        Proxy := Proxy + ':' + IntToStr(Settings.ProxyPort);
+        Result := ManualProxySettings(Proxy, Proxy, Settings.NoProxyFor);
+      end;
+  else
+    Result := EnvironmentProxySettings;
+  end;
+end;
+
 constructor TBrowserApplication.Create;
 var
   Folder: string;
@@ -170,6 +198,7 @@ begin
   inherited Create;
   FSettings := LoadBrowserSettings;
   SetHttp3Allowed(FSettings.Http3);
+  SetNetworkProxySettings(NetworkProxiesOf(FSettings));
   Folder := BrowserProfileFolder;
   SetWebStorageFolder(Folder + '/storage');
   FHistory := THistoryStore.Create(Folder + '/history.txt');
@@ -464,6 +493,7 @@ var
   Index: Integer;
 begin
   SetHttp3Allowed(FSettings.Http3);
+  SetNetworkProxySettings(NetworkProxiesOf(FSettings));
   FHistory.Enabled := KeepsHistory(FSettings) and not FPrivate;
   FDownloads.Folder := FSettings.DownloadFolder;
   if FSettings.RememberDownloads then

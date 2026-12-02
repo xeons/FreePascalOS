@@ -58,6 +58,7 @@ uses
   Tls.ClientConnections,
   Tls.Connections,
   Tls.SocketTransport,
+  Tls.Transport,
   Tls.TrustStore;
 
 type
@@ -82,6 +83,9 @@ type
     destructor Destroy; override;
     { Loads the roots, makes the connection and runs the handshake. }
     function Open(Socket: Int64): LongInt;
+    { The same over another transport (TLS inside a proxy's TLS); the
+      transport's context must outlive the session. }
+    function OpenOver(constref Transport: TTlsTransport): LongInt;
     function Read(Buffer: Pointer; Length: PtrUInt): Int64;
     function Write(Buffer: Pointer; Length: PtrUInt): Int64;
     function Close: LongInt;
@@ -115,8 +119,7 @@ uses
   Sys.Time,
   Tls.Client,
   Tls.Errors,
-  Tls.SystemTrust,
-  Tls.Transport;
+  Tls.SystemTrust;
 
 constructor TTlsSocketSession.Create;
 begin
@@ -149,6 +152,13 @@ end;
 function TTlsSocketSession.Open(Socket: Int64): LongInt;
 var
   Transport: TTlsTransport;
+begin
+  MakeSocketTransport(@FTransportContext, Socket, FTimeoutMilliseconds, Transport);
+  Result := OpenOver(Transport);
+end;
+
+function TTlsSocketSession.OpenOver(constref Transport: TTlsTransport): LongInt;
+var
   ClientOptions: TTlsClientOptions;
 begin
   if FClient <> nil then
@@ -160,7 +170,6 @@ begin
   { Without roots only an unchecked connection can go ahead. }
   if (Result <> TlsErrorNone) and FVerifyCertificates then
     Exit;
-  MakeSocketTransport(@FTransportContext, Socket, FTimeoutMilliseconds, Transport);
   ClientOptions := Default(TTlsClientOptions);
   ClientOptions.ServerName := FServerName;
   ClientOptions.TrustStore := FStore;

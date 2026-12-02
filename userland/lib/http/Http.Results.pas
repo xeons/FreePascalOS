@@ -68,7 +68,11 @@ type
     HttpCanceled,
     { only-if-cached and nothing in the cache. }
     HttpNotCached,
-    HttpUnsupportedScheme);
+    HttpUnsupportedScheme,
+    { The proxy setting cannot be used (an unknown scheme), or the proxy
+      refused the tunnel (ErrorCode is its status: 407 when it wants
+      credentials or refused the ones sent, 403, 502). }
+    HttpProxyFailed);
 
   THttpResult = record
     Code: THttpResultCode;
