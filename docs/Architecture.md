@@ -342,10 +342,12 @@ The IDE and the LCL come later; what they need:
 1. **Firmware** loads `\EFI\BOOT\BOOTX64.EFI` (the loader;
    `BOOTAA64.EFI` on AArch64, see "The AArch64 port").
 2. **Loader** (`boot/uefi/OsLoader.pas`):
-   - records the GOP framebuffer and the ACPI RSDP,
+   - records the GOP framebuffer, the ACPI RSDP and the SMBIOS entry
+     point,
    - reads `\FreePascalOS\options.txt` and `\FreePascalOS\kernel.elf`
      (or fetches them, and the system image, from a server: see
-     "Network boot") and copies the kernel's segments into one
+     "Network boot"), shows the boot menu if the boot volume has one
+     (see "The boot menu") and copies the kernel's segments into one
      physically contiguous block,
    - allocates the boot information record and a 64 KiB boot stack,
    - builds page tables: the physical memory window (never executable),
@@ -383,6 +385,25 @@ back to the page allocator - all but the boot stack, which is the boot
 processor's idle thread's for good, and the device tree, which the
 drivers keep using (`[memory] Boot data given back: 16 KiB (kept: boot
 stack 64 KiB)`). The boot information must not be used after that.
+
+### The boot menu
+
+`\FreePascalOS\menu.txt` on the boot volume, when there is one, is a menu
+of kernel options the loader shows before loading the kernel
+(`Loader.BootMenu`): for a machine whose options cannot be edited where it
+stands - a PC booted from a USB stick while a new graphics driver is
+tried, which needs a way back to the firmware's framebuffer. Each line is
+`TITLE | OPTIONS`; the options of the choice taken are added to the
+command line (`Loader.Options.AppendOptions`), after options.txt's (or
+the network boot server's). A line without `|` is a setting: `timeout =
+SECONDS`, how long the first choice waits (5 by default; 0 starts it at
+once without showing the menu). Blank lines and `#` lines are ignored; at
+most 9 choices. The menu is printed on the firmware's console with a
+countdown; keys come from its simple text input (`Uefi.TextInput`,
+polled every 50 ms): 1-9 take that choice, Enter the first, any other key
+stops the countdown. Keys pressed before the menu showed are dropped. The
+USB stick (`make usb-image`) carries `boot/usb/menu.txt`: see "Trying
+drivers on a real PC".
 
 ### Network boot
 
@@ -3011,7 +3032,10 @@ mode and a routine to set one) and `RegisterDisplay` makes a device of
 it. Drivers.Displays finds them at start: the first is the firmware's
 framebuffer, driven natively if a driver knows its adapter, else used
 as it is in the one mode the firmware set; then every other adapter a
-native driver finds.
+native driver finds. A native driver asks `Drivers.GraphicsOptions`
+before it takes a device, so `gpu=safe`, `gpu.disable=` and `gpu.only=`
+can keep it away (see "Trying drivers on a real PC"); each display's log
+line ends with the driver that drives it.
 
 The native driver is Drivers.BochsDisplay: QEMU's standard VGA,
 secondary-vga and bochs-display (PCI 1234:1111). Each device is a
@@ -12062,6 +12086,7 @@ test copies to an unmapped user address.
 | Clock, time zone, keyboard (98-103) | SetWallClock, GetTimeZone, SetTimeZone, GetKeyboardSettings, SetKeyboardSettings, DescribeKeyboardLayout (changes root only; see "Time zones" and the keyboard above) |
 | Sockets (104-115) | CreateSocket, BindSocket, ListenSocket, AcceptSocket, ConnectSocket, SendSocket, ReceiveSocket, ShutdownSocket, Get/SetSocketOption, GetSocketAddress, WaitForSocket (see "Networking") |
 | Network configuration (116-123) | ListNetworkInterfaces, ConfigureNetworkInterface, ChangeRoute, ListRoutes, ListArpEntries, ListSockets, Get/SetDnsServers (changes root only) |
+| Hardware data (277) | ReadHardwareData: the kernel log, PCI functions, ACPI and SMBIOS tables, expansion ROMs, Intel's OpRegion, the memory map, the displays (see "Trying drivers on a real PC") |
 | Event descriptors (260-269) | CreateEventCounter, CreateTimerDescriptor, SetTimerDescriptor, QueryHandleReadiness, SetSignalDescriptor, CreateEventPoll, ControlEventPoll, WaitEventPoll, CreateWatchGroup, ChangeGroupWatch (eventfd, timerfd, signalfd, epoll, inotify: see "Event descriptors (260-269)") |
 
 Programs of the system's own runtime do not fork: `CreateProcess`
@@ -13005,8 +13030,9 @@ and an event in a message, changes the section and signals the event.
 **Boot modes.** Without `init=`, the first program is the service
 manager (`servicemanager`, units in `userland/system/servicemanager`). It
 reads the boot mode from the kernel's command line (`CallGetKernelOptions`,
-`Sys.KernelOptions`: anyone may read it): `mode=text` or `mode=graphical`
-(the default). Each service lists the modes it belongs to:
+`Sys.KernelOptions`: anyone may read it): `mode=text`, `mode=graphical`
+(the default) or `mode=report` (the hardware report, then power off: see
+"Trying drivers on a real PC"). Each service lists the modes it belongs to:
 
 | Service | Modes | What it is |
 |---|---|---|
@@ -13018,6 +13044,7 @@ reads the boot mode from the kernel's command line (`CallGetKernelOptions`,
 | `network` | text, graphical | the network service: the interfaces' addresses (static or DHCP), routes, DNS servers and host name, kept as Network.settings says (see "Networking") |
 | `sshd` | text, graphical | the SSH server on port 22 (see "The SSH server") |
 | `timesync` | text, graphical | the SNTP client, off by default (see "Time synchronization"; needs `network`) |
+| `hwreport` | report | `hwreport --power-off` on the console: the hardware report onto the boot volume, then power off |
 
 **Service definitions** are `/etc/services/NAME.service` (installed from
 `userland/data/etc/services`), lines of `key = value` (`Services.Definitions`):
@@ -21394,6 +21421,178 @@ seconds and sleeps 9 while the timer pets it (a reset would end QEMU,
 which runs with `-no-reboot`), and checks the pets were counted. It runs
 only under `test-exit` or with the option `watchdogtest` (on a Pi too),
 so ordinary boots do not wait for it.
+
+## Trying drivers on a real PC
+
+Graphics drivers for real cards (AMD's Navi 22 and Navi 48, Intel's Alder
+Lake-P) cannot be tried in QEMU: they are tried by booting the machines
+themselves from a USB stick. What helps there: a stick that boots
+anywhere and keeps what happened, a boot menu with a way back to the
+firmware's framebuffer, options naming which drivers may start, and a
+report of the hardware to bring back.
+
+**The USB stick.** `make usb-image` (`scripts/make-usb-image.sh`) writes
+`build/amd64/usb.img`: a GPT disk with an EFI system partition (FAT32,
+256 MiB, label FPOSBOOT: the loader as `\EFI\BOOT\BOOTX64.EFI`, the
+kernel, `boot/usb/menu.txt` as the boot menu, an empty
+`\FreePascalOS\reports`) and the system volume of `make system-disk`,
+taken out of its image, checked and grown by 1 GiB (`USB_SPARE_MIB`) with
+resize2fs, for the boot logs and whatever is tried there. The image is
+sparse (about 360 MiB of its 1.7 GiB hold data). Firmware finds the
+loader by the removable media path, so no boot entry is needed; Secure
+Boot must be off, as the loader is not signed. The kernel finds the
+system volume by its label on the USB disk (`/disk1p2` behind QEMU's
+xHCI) and mounts the ESP like any volume (`/volumes/disk1p1`). README's
+"Trying it on a real PC" has the steps (dd or an image writer, the
+firmware's boot menu).
+
+The stick's menu: start as usual; safe graphics (`gpu=safe`); text mode
+with safe graphics; write a hardware report and power off (`mode=report
+gpu=safe`); AMD or Intel native graphics only (`gpu.only=`); the kernel
+debug shell. Every choice but the report adds `panicreset=0`, so a
+panic's message stays on the screen.
+
+**The boot log** (`Io.BootLogFile`). Every boot writes its kernel log to
+`/var/log/boot-N.log` on the system volume, N one more than the newest
+there; logs older than the last 10 are removed (`bootlog=N` keeps N,
+`bootlog=off` none) and `boot-latest.log` is a symbolic link to the new
+one (relative, so it works with the volume mounted elsewhere). A system
+thread started right after the drivers (`StartBootLogFile`, before the
+displays, the network and the self tests) looks for the system volume
+every 250 ms for up to two minutes, without choosing it
+(`Processes.Paths.LocateSystemVolume`: USB storage comes a moment after
+its controller), opens the file, writes everything `Debug.LogRing` kept
+from line 1 (`[  UPTIME] TEXT`, a line too long for a ring slot joined
+again; a full slot that may still be continued waits for the next round;
+lines the ring lost are said), and from then on, every second, what is
+new, each time with a `SyncFile` (on ext4 a journal commit).
+`FlushBootLogFile` asks for it at once and waits until it is on the
+disk: for a driver about to do something that may hang the machine, and
+for the shutdown (`Processes.Shutdown` calls `FinishBootLogFile` before
+`SyncAllVolumes`). A file is not written past 64 MiB. Nothing is written
+after a panic - the disk drivers need interrupts and locks a panic
+cannot count on - so the file ends at most a second before it; the
+screen (`panicreset=0`) and the network log keep the panic itself. A
+system volume on the RAM disk (a network boot) gets no file: it is gone
+at the next reset. Under `test-exit` there is no boot log unless
+`bootlog=` asks for one.
+
+**The network log** for a machine on the desk: `netlog=ADDRESS` in the
+menu or options.txt and `scripts/netlog.py --output FILE` on the other
+machine (see "Diagnostics over the network"); it needs an Ethernet card
+with a driver (Intel e1000/e1000e, Realtek RTL8168/8125).
+
+**Which graphics drivers start** (`Drivers.GraphicsOptions`). `gpu=safe`:
+no native graphics driver, the screen is the framebuffer the firmware's
+graphics output left (Drivers.Displays registers it as it is);
+`gpu.disable=NAME[,NAME]`: these drivers do not start;
+`gpu.only=NAME[,NAME]`: only these. The names are the drivers': `bochs`,
+`virtio-gpu`, and those being written, `amdgpu` and `intel`
+(`GraphicsDriver*`). `gpu=safe` wins over the others, `gpu.disable` over
+`gpu.only`. A driver calls `GraphicsDriverMayStart(Name, Device)` once it
+has found a device it would drive and before it touches it; False means
+it leaves the device as it was, and the log says why, once per device
+(`[graphics] virtio-gpu on 00:03.0 not started: gpu.disable names it`).
+The Bochs and virtio GPU drivers do so already, so the options can be
+tried in QEMU. `InitializeDisplays` first writes a line with the options
+in effect. Each display's driver is in its log line (`..., 16 modes,
+driver bochs`) and in the hardware report (`TDisplayAdapter.DriverName`).
+
+**The hardware report** (`hwreport`, `userland/commands/hwreport`).
+`hwreport` (as root: `su -c hwreport`) writes a folder on the boot volume
+- the FAT volume with `FreePascalOS/kernel.elf`, on the system volume's
+disk if there are several - `FreePascalOS/reports/report-DATE-TIME/`
+(`-o DIRECTORY` elsewhere; `/var/log/hwreport` without a boot volume)
+with `report.txt` and the binary files it names:
+
+- the system, the kernel options, the machine from SMBIOS (firmware
+  vendor, version and date; system and board maker, product, version;
+  `smbios-entry.bin`, `smbios.bin`), the processor (CPUID signature or
+  MIDR_EL1), the firmware's memory map;
+- the display path: the graphics options, the firmware's framebuffer (GOP
+  mode, pitch, pixel format, address and the PCI BAR holding it), each
+  display with its driver, mode, framebuffer and size, and every EDID
+  (the firmware's, the displays') decoded (maker, product, timings,
+  name, range) and saved (`edid-*.bin`);
+- each graphics device's video BIOS: its expansion ROM where the firmware
+  gave it an address (`vbios-rom-BUS-DEV.FN.rom`, its images listed:
+  IDs, x86 or EFI code, length; ATOMBIOS or VBT signatures) and an Intel
+  device's OpRegion (`opregion-*.bin`: version, mailboxes) with its VBT
+  (`vbt-*.bin`, from mailbox 4 or OpRegion 2.0's separate block);
+- every ACPI table saved as `acpi/SIGNATURE[N].dat` (acpidump's names,
+  for `iasl -d`), listed with its revision and makers' IDs; the VFCT's
+  AMD video BIOS images saved as `vbios-vfct-*.rom`; the names graphics
+  drivers look for in the DSDT and SSDTs (ATRM, `_ROM`, ATIF, ATPX,
+  ATCS, OPRG, IGDS, GFX0, PEG0);
+- every PCI function: address, vendor and device (named for common
+  vendors), revision, class, subsystem, command, status and interrupt,
+  BARs (address, measured size, 32 or 64 bits, prefetchable), the
+  expansion ROM, a bridge's buses and windows, the capabilities (power
+  management states, MSI and MSI-X vectors, PCI Express version, port
+  type, payload sizes, link speed and width supported and in use, ASPM,
+  the extended capabilities with each resizable BAR's sizes) and the
+  configuration space as a hex dump; a graphics device also gets its
+  chip family by device ID and whether the firmware files of
+  `scripts/gpu-firmware.list` for it are in `/lib/firmware`;
+- the boot logs of the 5 boots before (`boot-logs/`: after a boot that
+  hung, the next one's report brings its log) and this boot's kernel
+  log (also `kernel.log`).
+
+With `--power-off` it turns the machine off 20 seconds after writing; the
+boot mode `report` (the `hwreport` service, `modes = report`) runs it so,
+and nothing else starts. `--no-rom` leaves the expansion ROMs alone.
+
+It reads everything through one system call, `CallReadHardwareData`
+(277; `Abi.HardwareData.inc`; `Sys.HardwareData` in libsystem): (Kind,
+Index, Buffer, Capacity, Offset) copies part of one item and returns its
+whole size, `ErrorNotFound` past the end of a list
+(`Processes.HardwareDataCalls`). The kinds and where they come from: the
+kernel log lines (`Debug.LogRing`), the PCI functions with their 256 or
+4096 bytes of configuration space and their BAR and ROM sizes, the
+expansion ROMs, Intel's OpRegion, the ACPI tables (the root table's,
+then the DSDT and FACS the FADT points at: `Firmware.ReportTables`), the
+SMBIOS entry point and table, the memory map regions and the firmware's
+framebuffer (`Firmware.BootFacts` keeps them, and the SMBIOS address the
+loader now passes - boot information version 7 - before the boot data
+pages go back), and the displays
+(`Drivers.DisplayDevice.DescribeDisplay`). The kernel log, the memory
+map, the firmware's framebuffer and the displays anyone may read; the
+rest root only.
+
+Nothing is changed by reading. A BAR's size is found by writing ones to
+it with the device's decoding off, which would make a framebuffer in use
+vanish for a moment, so `Io.PciSizes` measures every function's BARs and
+ROM once, right after the buses are scanned and before any driver starts
+(as Linux does at boot). An expansion ROM (`Io.PciExpansionRom`) is read
+only when the firmware gave it an address and the function decodes
+memory: its enable bit is set for the copy (32-bit reads through an
+uncached mapping) and the BAR written back. An address that is the BAR's
+own size mask (what firmware that sized but did not assign it leaves:
+FFFC0000h, the system firmware's flash) or that touches anything in the
+memory map counts as none. On UEFI machines an AMD card's ROM usually
+has no address; its video BIOS is the VFCT's. The OpRegion
+(`Io.GraphicsOpRegion`, Intel display devices only) is read at the
+address in ASLS (configuration offset FCh) only if the memory map calls
+it reserved or ACPI memory and it starts with "IntelGraphicsMem"; a VBT
+that RVDA and RVDS place outside it follows its 8 KiB.
+
+**Graphics firmware.** The AMD and Intel drivers being written load
+firmware into the cards: `scripts/gpu-firmware.list` names
+linux-firmware's files for them, as the Linux drivers request them -
+Navi 22's `amdgpu/navy_flounder_*` (CP, RLC, SDMA 5.2, PSP 11, SMU 11,
+DMCUB, VCN 3.0), Navi 48's `gc_12_0_1_*`, `psp_14_0_3_*`, `sdma_7_0_1*`,
+`smu_14_0_3*`, `dcn_4_0_1_dmcub*`, `vcn_5_0_0*`, and Alder Lake-P's (and
+Tiger Lake's) `i915/adlp_dmc*`, `adlp_guc_*`, `tgl_huc*`, `tgl_dmc*`,
+`tgl_guc_*`. They are never in this repository: `make gpu-firmware`
+(`scripts/fetch-gpu-firmware.sh`) makes a shallow, sparse clone of
+linux-firmware's official repository in
+`~/Downloads/sources/linux-firmware` with only those files, their
+licences and WHENCE, and `make system-disk` (amd64 only;
+`LINUX_FIRMWARE=` names another download or, empty, none) copies them
+unmodified into `/lib/firmware` with `LICENSE.amdgpu`, `LICENSE.i915`
+and a `WHENCE.gpu` naming the commit they came from, skipping all of it
+without a word when the download is not there. Drivers load them with
+`Io.Firmware`'s `ReadFirmwareFile`.
 
 ## The kernel debug shell
 

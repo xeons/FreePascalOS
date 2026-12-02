@@ -461,6 +461,23 @@ image: esp
 TEST_DISK := $(BUILD_DIRECTORY)/test-disk.img
 SYSTEM_DISK := $(BUILD_DIRECTORY)/system-disk.img
 
+# A USB stick for real PCs (README, "Trying it on a real PC"): one GPT
+# disk with the EFI system partition (the loader, the kernel, the boot
+# menu of boot/usb) and the system volume with room to spare for the
+# boot logs and hardware reports. Written with dd or any image writer.
+# USB_SPARE_MIB sets the free space (1024), USB_ESP_MIB the ESP's size.
+USB_IMAGE := $(BUILD_DIRECTORY)/usb.img
+
+.PHONY: usb-image gpu-firmware
+usb-image: esp $(SYSTEM_DISK)
+	scripts/make-usb-image.sh $(ESP_DIRECTORY) $(SYSTEM_DISK) boot/usb $(USB_IMAGE)
+
+# Downloads the graphics firmware of scripts/gpu-firmware.list from
+# linux-firmware into ~/Downloads/sources/linux-firmware (not into the
+# repository); make system-disk then puts it in /lib/firmware.
+gpu-firmware:
+	scripts/fetch-gpu-firmware.sh
+
 # The system image as a network boot or the Raspberry Pi 5 is served it,
 # the RAM disk: compressed (the Pi's firmware fetches it over TFTP at a
 # few hundred KiB/s and gives up on a file after 60 s), which the kernel
@@ -1373,7 +1390,7 @@ navigation-controls-test: $(NAVIGATION_CONTROLS_TEST)
 # the host too, and is checked there over a storage in memory.
 SETTINGS_TEST := build/tools/SettingsTest
 SETTINGS_TEST_SOURCES := $(wildcard tools/SettingsTest/*.pas) shared/Abi.SystemCalls.pas shared/Abi.SystemCalls.inc \
-	shared/Abi.Networking.inc shared/Abi.EventDescriptors.inc shared/Abi.SerialPorts.inc shared/Runtime.Memory.pas shared/Runtime.Text.pas \
+	shared/Abi.Networking.inc shared/Abi.EventDescriptors.inc shared/Abi.SerialPorts.inc shared/Abi.HardwareData.inc shared/Runtime.Memory.pas shared/Runtime.Text.pas \
 	userland/lib/system/Sys.InternetAddresses.pas \
 	$(filter-out %/Configuration.FileStorage.pas %/Configuration.Locations.pas %/Configuration.Contents.pas \
 		%/Configuration.NetworkStatus.pas, $(wildcard userland/lib/configuration/*.pas))

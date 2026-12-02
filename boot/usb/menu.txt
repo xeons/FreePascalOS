@@ -1,0 +1,30 @@
+# FreePascalOS boot menu (\FreePascalOS\menu.txt on the USB stick).
+#
+# One choice a line, "TITLE | OPTIONS": the options are added to those of
+# \FreePascalOS\options.txt (if there is one) when the choice is taken.
+# Keys 1-9 take a choice, Enter the first; any other key stops the
+# countdown. "timeout = SECONDS" is how long the first choice waits.
+#
+# Options for trying graphics drivers (docs/Architecture.md, "Trying it on
+# a real PC"):
+#   gpu=safe                  no native graphics driver: the firmware's
+#                             framebuffer only
+#   gpu.disable=amdgpu,intel  these drivers do not start
+#   gpu.only=amdgpu           only this one starts
+#   netlog=192.168.1.10       the kernel log to that machine on the LAN
+#                             (scripts/netlog.py there)
+#   bootlog=off               no /var/log/boot-N.log on the stick
+#   panicreset=0              keep a panic's message on the screen
+#
+# This file is plain text on the stick's FAT partition: edit it on any
+# computer to add choices (at most 9).
+
+timeout = 8
+
+Start FreePascalOS | panicreset=0
+Safe graphics: firmware framebuffer only, no native graphics driver | gpu=safe panicreset=0
+Text mode, safe graphics | mode=text gpu=safe panicreset=0
+Write a hardware report onto this stick, then power off | mode=report gpu=safe
+Native graphics: AMD only | gpu.only=amdgpu panicreset=0
+Native graphics: Intel only | gpu.only=intel panicreset=0
+Kernel debug shell before the system starts | kshell gpu=safe panicreset=0
