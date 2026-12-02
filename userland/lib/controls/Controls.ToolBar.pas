@@ -152,7 +152,8 @@ uses
   Controls.Text,
   Controls.Window,
   Controls.LayoutRules,
-  Controls.Painting;
+  Controls.Painting,
+  Controls.OutlinedParts;
 
 const
   { Logical units either side of a text button's caption. }
@@ -298,7 +299,22 @@ begin
   Arrow := ArrowWidth;
   Shift := 0;
   Pressed := (FHeld and FHovered) or FDown;
-  if Pressed then
+  if Theme.OutlinedLook then
+  begin
+    { Outlined: a soft rounded face under the pointer, deeper held, the
+      accent's tint while down (checked). }
+    if Pressed then
+      Shift := 1;
+    if FHeld and FHovered then
+      DrawOutlinedFlatPart(Canvas, Box, PartStatePressed, FDown)
+    else if FDown then
+      DrawOutlinedFlatPart(Canvas, Box, PartStateNormal, True)
+    else if FHovered and Enabled then
+      DrawOutlinedFlatPart(Canvas, Box, PartStateHot, False);
+    if FHovered and Enabled and (FDropDownKind = DropDownArrow) then
+      DrawEtchedVerticalLine(Canvas, Box.Right - Arrow, Scaled(4), Box.Bottom - Scaled(4));
+  end
+  else if Pressed then
   begin
     if FDown and not FHeld then
       FillRectangle(Canvas, Box, Theme.Light);

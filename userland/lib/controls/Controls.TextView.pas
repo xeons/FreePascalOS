@@ -198,7 +198,8 @@ uses
   Windowing.Theme,
   Windowing.Connection,
   Controls.Text,
-  Controls.Painting;
+  Controls.Painting,
+  Controls.OutlinedParts;
 
 const
   { Rows the wheel scrolls by a step. }
@@ -964,10 +965,9 @@ var
 begin
   Box := MakeRectangle(0, 0, RectangleWidth(PixelBounds), RectangleHeight(PixelBounds));
   if ShowsAsField then
-    FillRectangle(Canvas, Box, Theme.Field)
+    DrawFieldBox(Canvas, Box, Theme.Field, Focused, True)
   else
-    FillRectangle(Canvas, Box, Theme.Face);
-  DrawSunkenBevel(Canvas, Box);
+    DrawFieldBox(Canvas, Box, Theme.Face, False, Enabled);
   Face := EditFace;
   if Face = nil then
     Exit;

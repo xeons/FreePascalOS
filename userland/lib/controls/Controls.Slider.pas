@@ -67,6 +67,11 @@ type
     function PositionAt(X: LongInt): LongInt;
   protected
     procedure Paint(var Canvas: TCanvas); override;
+    procedure PaintOutlined(var Canvas: TCanvas);
+    function KnobBounds: TRectangle;
+    function ShowsFocusRing: Boolean; override;
+    function FocusRingBounds: TRectangle; override;
+    function FocusRingRadius: LongInt; override;
     procedure PointerDown(X, Y: LongInt; Button: LongWord); override;
     procedure PointerMove(X, Y: LongInt; Buttons: LongWord); override;
     procedure PointerUp(X, Y: LongInt; Button: LongWord); override;
@@ -99,7 +104,10 @@ uses
   Controls.Keys,
   Controls.Buttons,
   Controls.LayoutRules,
-  Controls.Painting;
+  Controls.Painting,
+  Controls.OutlinedParts,
+  Drawing.SmoothShapes,
+  Drawing.Colors;
 
 const
   { Logical units. }
@@ -203,6 +211,79 @@ begin
   Result := FMinimum + (Int64(X - TrackStart) * (FMaximum - FMinimum) * 2 + TrackLength) div (2 * TrackLength);
 end;
 
+{ The outlined look: a slim rounded groove, the accent along it up to a
+  round knob (white, edged in the accent; the accent's tint while
+  dragged). }
+procedure TSlider.PaintOutlined(var Canvas: TCanvas);
+var
+  Groove: TRectangle;
+  Value: LongInt;
+  TickTop: LongInt;
+  Knob: TRectangle;
+  Height: LongInt;
+  Fill: TColor;
+  Edge: TColor;
+begin
+  Height := Scaled(GrooveLogicalHeight);
+  Groove := MakeRectangle(TrackStart - Scaled(2), GrooveTop, TrackLength + Scaled(4), Height);
+  DrawOutlinedBox(Canvas, Groove, Height div 2 + 1, Theme.ScrollTrack, Theme.Outline);
+  if Enabled then
+    FillRoundedBox(Canvas, MakeRectangle(Groove.Left, Groove.Top, ThumbMiddle - Groove.Left, Height), Height div 2 + 1,
+      Theme.Accent);
+  if (FTickStep > 0) and (FMaximum > FMinimum) then
+  begin
+    TickTop := ThumbHeight + Scaled(2);
+    Value := FMinimum;
+    while Value <= FMaximum do
+    begin
+      FillRectangle(Canvas, MakeRectangle(PixelOfValue(Value), TickTop, OutlineWidth, Scaled(TickLogicalLength)),
+        Theme.Outline);
+      Value := Value + FTickStep;
+    end;
+  end;
+  Knob := KnobBounds;
+  if not Enabled then
+  begin
+    Fill := Theme.DisabledFace;
+    Edge := Theme.OutlineDisabled;
+  end
+  else if FTracking then
+  begin
+    Fill := Theme.AccentSoft;
+    Edge := Theme.AccentPressed;
+  end
+  else
+  begin
+    Fill := Theme.Field;
+    Edge := Theme.Accent;
+  end;
+  FillSmoothEllipse(Canvas, Knob, Edge);
+  FillSmoothEllipse(Canvas, InflateRectangle(Knob, -2 * OutlineWidth), Fill);
+end;
+
+function TSlider.KnobBounds: TRectangle;
+var
+  Size: LongInt;
+begin
+  Size := Scaled(14);
+  Result := MakeRectangle(ThumbMiddle - Size div 2, ThumbHeight div 2 - Size div 2, Size, Size);
+end;
+
+function TSlider.ShowsFocusRing: Boolean;
+begin
+  Result := True;
+end;
+
+function TSlider.FocusRingBounds: TRectangle;
+begin
+  Result := KnobBounds;
+end;
+
+function TSlider.FocusRingRadius: LongInt;
+begin
+  Result := Scaled(7);
+end;
+
 procedure TSlider.Paint(var Canvas: TCanvas);
 var
   Groove: TRectangle;
@@ -211,6 +292,11 @@ var
   TickTop: LongInt;
   TickX: LongInt;
 begin
+  if Theme.OutlinedLook then
+  begin
+    PaintOutlined(Canvas);
+    Exit;
+  end;
   Groove := MakeRectangle(TrackStart - Scaled(2), GrooveTop, TrackLength + Scaled(4), Scaled(GrooveLogicalHeight));
   FillRectangle(Canvas, Groove, Theme.Field);
   DrawSunkenBevel(Canvas, Groove);
@@ -238,6 +324,7 @@ begin
   SetFocus;
   FTracking := True;
   Position := PositionAt(X);
+  Invalidate;
 end;
 
 procedure TSlider.PointerMove(X, Y: LongInt; Buttons: LongWord);
@@ -251,6 +338,7 @@ begin
   if not FTracking then
     Exit;
   FTracking := False;
+  Invalidate;
   if Assigned(FOnRelease) then
     FOnRelease(Self);
 end;

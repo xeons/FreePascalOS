@@ -21,8 +21,9 @@
   wallpaper with two windows on it - an inactive one behind, an active
   one in front with its title bar and buttons, a header band, a list
   with a selected line, a progress bar and a button - all drawn in the
-  colours of the theme shown (not necessarily the one in use), in a
-  sunken frame.
+  colours of the theme shown (not necessarily the one in use, with the
+  accent it would have), in a sunken frame. A theme with the outlined
+  look is drawn rounded and outlined, its button in the accent.
 }
 unit ControlPanel.ThemePreview;
 
@@ -44,6 +45,8 @@ type
     procedure DrawWindow(var Canvas: TCanvas; const Frame: TRectangle; Active: Boolean);
     procedure DrawTitleBar(var Canvas: TCanvas; const Bar: TRectangle; Active: Boolean);
     procedure DrawContents(var Canvas: TCanvas; const Client: TRectangle);
+    procedure DrawOutlinedWindow(var Canvas: TCanvas; const Frame: TRectangle; Active: Boolean);
+    procedure DrawOutlinedContents(var Canvas: TCanvas; const Client: TRectangle);
   public
     procedure Paint(var Canvas: TCanvas); override;
     { Shows Values from now on. }
@@ -55,6 +58,7 @@ implementation
 uses
   Drawing.Colors,
   Drawing.Bevels,
+  Drawing.SmoothRoundedRectangles,
   Windowing.Connection,
   Controls.Text;
 
@@ -163,11 +167,108 @@ begin
   DrawTextInBox(Canvas, ControlFace, 'Button', Button, AlignTextCenter, FShown.FaceText);
 end;
 
+{ The outlined look's contents: a heading, a rounded list with its
+  second line chosen, a rounded progress bar in the accent and the
+  primary button in the accent's gradient. }
+procedure TThemePreview.DrawOutlinedContents(var Canvas: TCanvas; const Client: TRectangle);
+var
+  Heading: TRectangle;
+  List: TRectangle;
+  Row: TRectangle;
+  Progress: TRectangle;
+  Button: TRectangle;
+  Line: LongInt;
+  Radius: LongInt;
+begin
+  Line := Scaled(14);
+  Radius := Scaled(FShown.ControlRadius);
+  Heading := MakeRectangle(Client.Left + Scaled(6), Client.Top + Scaled(4), RectangleWidth(Client) - Scaled(12), Line);
+  DrawTextInBox(Canvas, ControlBoldFace, 'Section', Heading, AlignTextLeft, FShown.FaceText);
+  List := MakeRectangle(Heading.Left, Heading.Bottom + Scaled(4), RectangleWidth(Heading) div 2, 3 * Line + Scaled(6));
+  FillSmoothRoundedRectangle(Canvas, List, Radius, FShown.Field);
+  DrawSmoothRoundedRectangleOutline(Canvas, List, Radius, 1, FShown.Outline);
+  Row := MakeRectangle(List.Left + Scaled(3), List.Top + Scaled(3), RectangleWidth(List) - Scaled(6), Line);
+  DrawTextInBox(Canvas, ControlFace, ' Item', Row, AlignTextLeft, FShown.FieldText);
+  Row := OffsetRectangle(Row, 0, Line);
+  FillSmoothRoundedRectangle(Canvas, Row, Scaled(3), FShown.Selection);
+  DrawTextInBox(Canvas, ControlFace, ' Chosen', Row, AlignTextLeft, FShown.SelectionText);
+  Progress := MakeRectangle(List.Right + Scaled(8), List.Top + Scaled(2), Heading.Right - List.Right - Scaled(8),
+    Scaled(8));
+  FillSmoothRoundedRectangle(Canvas, Progress, Scaled(4), FShown.ProgressTrough);
+  DrawSmoothRoundedRectangleOutline(Canvas, Progress, Scaled(4), 1, FShown.Outline);
+  FillSmoothRoundedRectangle(Canvas, MakeRectangle(Progress.Left + 2, Progress.Top + 2,
+    (RectangleWidth(Progress) - 4) * 2 div 3, RectangleHeight(Progress) - 4), Scaled(2), FShown.Accent);
+  Button := MakeRectangle(Progress.Left, List.Bottom - Line - Scaled(6), RectangleWidth(Progress), Line + Scaled(6));
+  FillSmoothRoundedRectangleGradient(Canvas, Button, Radius, FShown.AccentTop, FShown.AccentBottom);
+  DrawSmoothRoundedRectangleOutline(Canvas, Button, Radius, 1, FShown.AccentPressed);
+  DrawTextInBox(Canvas, ControlFace, 'Button', Button, AlignTextCenter, FShown.AccentText);
+end;
+
+{ The outlined look's window: rounded, outlined, its title bar tinted
+  (the accent's when active) above a separator, rounded title buttons. }
+procedure TThemePreview.DrawOutlinedWindow(var Canvas: TCanvas; const Frame: TRectangle; Active: Boolean);
+var
+  Radius: LongInt;
+  Bar: TRectangle;
+  Client: TRectangle;
+  Button: TRectangle;
+  Size: LongInt;
+  Index: LongInt;
+  Top: TColor;
+  Bottom: TColor;
+  Edge: TColor;
+  TextColor: TColor;
+begin
+  Radius := Scaled(FShown.WindowRadius);
+  if Active then
+  begin
+    Top := FShown.ActiveTitleStart;
+    Bottom := FShown.ActiveTitleEnd;
+    Edge := FShown.WindowOutline;
+    TextColor := FShown.ActiveTitleText;
+  end
+  else
+  begin
+    Top := FShown.InactiveTitleStart;
+    Bottom := FShown.InactiveTitleEnd;
+    Edge := FShown.InactiveWindowOutline;
+    TextColor := FShown.InactiveTitleText;
+  end;
+  FillSmoothRoundedRectangle(Canvas, InflateRectangle(Frame, Scaled(2)), Radius + Scaled(2), $18000000);
+  FillSmoothRoundedRectangle(Canvas, Frame, Radius, FShown.Face);
+  Bar := MakeRectangle(Frame.Left, Frame.Top, RectangleWidth(Frame), Scaled(20));
+  FillSmoothRoundedRectangleGradient(Canvas, MakeRectangle(Bar.Left, Bar.Top, RectangleWidth(Bar), RectangleHeight(Bar)
+    + Radius), Radius, Top, Bottom);
+  FillRectangle(Canvas, MakeRectangle(Frame.Left + 1, Bar.Bottom, RectangleWidth(Frame) - 2, Radius), FShown.Face);
+  FillRectangle(Canvas, MakeRectangle(Frame.Left + 1, Bar.Bottom - 1, RectangleWidth(Frame) - 2, 1), FShown.Separator);
+  DrawTextInBox(Canvas, ControlBoldFace, 'Window', MakeRectangle(Bar.Left + Scaled(6), Bar.Top, RectangleWidth(Bar),
+    RectangleHeight(Bar)), AlignTextLeft, TextColor);
+  Size := RectangleHeight(Bar) - Scaled(6);
+  for Index := 1 to 3 do
+  begin
+    Button := MakeRectangle(Bar.Right - Scaled(3) - Index * (Size + Scaled(3)), Bar.Top + Scaled(3), Size, Size);
+    if Active then
+    begin
+      FillSmoothRoundedRectangleGradient(Canvas, Button, Scaled(3), FShown.ButtonTop, FShown.ButtonBottom);
+      DrawSmoothRoundedRectangleOutline(Canvas, Button, Scaled(3), 1, MixColors(FShown.Outline, Bottom, 110));
+    end;
+  end;
+  DrawSmoothRoundedRectangleOutline(Canvas, Frame, Radius, 1, Edge);
+  Client := MakeRectangle(Frame.Left + 1, Bar.Bottom, RectangleWidth(Frame) - 2, Frame.Bottom - Bar.Bottom - 1);
+  if Active then
+    DrawOutlinedContents(Canvas, Client);
+end;
+
 procedure TThemePreview.DrawWindow(var Canvas: TCanvas; const Frame: TRectangle; Active: Boolean);
 var
   Bar: TRectangle;
   Client: TRectangle;
 begin
+  if FShown.OutlinedLook then
+  begin
+    DrawOutlinedWindow(Canvas, Frame, Active);
+    Exit;
+  end;
   FillRectangle(Canvas, Frame, FShown.Face);
   DrawBevel(Canvas, Frame, RaisedOf(FShown));
   Bar := MakeRectangle(Frame.Left + Scaled(3), Frame.Top + Scaled(3), RectangleWidth(Frame) - Scaled(6), Scaled(18));

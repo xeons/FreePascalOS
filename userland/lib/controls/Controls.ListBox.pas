@@ -107,7 +107,8 @@ uses
   Windowing.Connection,
   Controls.Keys,
   Controls.Text,
-  Controls.Painting;
+  Controls.Painting,
+  Controls.OutlinedParts;
 
 constructor TListBox.Create(AParent: TControl);
 begin
@@ -253,8 +254,7 @@ var
   Right: LongInt;
 begin
   Box := MakeRectangle(0, 0, RectangleWidth(PixelBounds), RectangleHeight(PixelBounds));
-  FillRectangle(Canvas, Box, Theme.Field);
-  DrawSunkenBevel(Canvas, Box);
+  DrawFieldBox(Canvas, Box, Theme.Field, Focused, Enabled);
   Right := RectangleWidth(Box) - BevelWidth;
   if FScrollBar.Visible then
     Right := Right - RectangleWidth(FScrollBar.PixelBounds);

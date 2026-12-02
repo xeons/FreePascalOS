@@ -67,7 +67,8 @@ uses
   Windowing.Connection,
   Windowing.Displays,
   Controls.Text,
-  Controls.Painting;
+  Controls.Painting,
+  Controls.OutlinedParts;
 
 const
   { Logical units: around the text, and between the box and the point. }
@@ -94,7 +95,7 @@ constructor TTooltipWindow.CreateTooltip(Described: TWindow; Lines: TStringList;
   Height: LongInt);
 begin
   FLines := Lines;
-  inherited Create('', Left, Top, Width, Height, WindowTopmost or WindowNoActivate, Described);
+  inherited Create('', Left, Top, Width, Height, WindowTopmost or WindowNoActivate or WindowPopupShape, Described);
 end;
 
 destructor TTooltipWindow.Destroy;
@@ -113,7 +114,11 @@ var
 begin
   Box := MakeRectangle(0, 0, PixelWidth, PixelHeight);
   FillRectangle(Canvas, Box, Theme.Tooltip);
-  DrawThickOutline(Canvas, Box, BevelLine, Theme.TooltipBorder);
+  if Theme.OutlinedLook then
+    { Rounded like the pop-ups (the server cuts the same corners). }
+    DrawRoundedOutline(Canvas, Box, MenuRadius, OutlineWidth, Theme.TooltipBorder)
+  else
+    DrawThickOutline(Canvas, Box, BevelLine, Theme.TooltipBorder);
   Inner := InflateRectangle(Box, -Scaled(Padding));
   LineHeight := TextHeight(ControlFace);
   { One line is centred; several are read from the left. }

@@ -41,6 +41,7 @@ uses
   Controls.Labels,
   Controls.Panels,
   Controls.Painting,
+  Controls.OutlinedParts,
   Controls.Buttons,
   Controls.Toggles,
   Controls.Clipboard,

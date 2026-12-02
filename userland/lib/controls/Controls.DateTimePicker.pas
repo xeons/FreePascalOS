@@ -192,7 +192,8 @@ uses
   Controls.Buttons,
   Controls.CheckMarks,
   Controls.LayoutRules,
-  Controls.Painting;
+  Controls.Painting,
+  Controls.OutlinedParts;
 
 function TPickerCalendar.KeyDown(Code, Character, Modifiers: LongWord): Boolean;
 begin
@@ -843,10 +844,9 @@ var
 begin
   Box := MakeRectangle(0, 0, RectangleWidth(PixelBounds), RectangleHeight(PixelBounds));
   if Enabled then
-    FillRectangle(Canvas, Box, Theme.Field)
+    DrawFieldBox(Canvas, Box, Theme.Field, Focused, True)
   else
-    FillRectangle(Canvas, Box, Theme.Face);
-  DrawSunkenBevel(Canvas, Box);
+    DrawFieldBox(Canvas, Box, Theme.Face, False, False);
   if ControlFace = nil then
     Exit;
   Button := ButtonBounds;

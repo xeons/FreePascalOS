@@ -187,7 +187,8 @@ uses
   Controls.LayoutRules,
   Controls.Painting,
   Controls.PartPainting,
-  Controls.BreadcrumbLayout;
+  Controls.BreadcrumbLayout,
+  Controls.OutlinedParts;
 
 const
   { Logical units. }
@@ -744,8 +745,7 @@ var
   Index: LongInt;
 begin
   Box := MakeRectangle(0, 0, RectangleWidth(PixelBounds), RectangleHeight(PixelBounds));
-  FillRectangle(Canvas, Box, Theme.Field);
-  DrawSunkenBevel(Canvas, Box);
+  DrawFieldBox(Canvas, Box, Theme.Field, Focused, Enabled);
   if FEditing then
     Exit;
   Arrange;

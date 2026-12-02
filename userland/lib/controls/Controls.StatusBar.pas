@@ -69,7 +69,8 @@ uses
   Windowing.Connection,
   Controls.Text,
   Controls.LayoutRules,
-  Controls.Painting;
+  Controls.Painting,
+  Controls.OutlinedParts;
 
 constructor TStatusBar.Create(AParent: TControl);
 begin
@@ -177,7 +178,11 @@ var
   Grip: LongInt;
 begin
   Strip := MakeRectangle(0, Scaled(2), RectangleWidth(PixelBounds), RectangleHeight(PixelBounds) - Scaled(2));
-  DrawSunkenEdge(Canvas, Strip);
+  if Theme.OutlinedLook then
+    { Outlined: one separator line along the top. }
+    DrawSeparatorHorizontal(Canvas, 0, RectangleWidth(PixelBounds), 0)
+  else
+    DrawSunkenEdge(Canvas, Strip);
   Grip := Scaled(14);
   Left := 0;
   for Index := 0 to High(FWidths) do

@@ -44,6 +44,7 @@ interface
 
 uses
   Classes,
+  Drawing.Rectangles,
   Drawing.Canvas,
   Controls.Base,
   Controls.Popups,
@@ -73,6 +74,7 @@ type
     procedure ListDismissed(Sender: TControl);
   protected
     procedure Paint(var Canvas: TCanvas); override;
+    procedure PaintOutlined(var Canvas: TCanvas; const Box: TRectangle);
     procedure PointerDown(X, Y: LongInt; Button: LongWord); override;
     function KeyDown(Code, Character, Modifiers: LongWord): Boolean; override;
   public
@@ -92,7 +94,6 @@ implementation
 
 uses
   Abi.SystemCalls,
-  Drawing.Rectangles,
   Drawing.Bevels,
   Drawing.Shapes,
   Windowing.Theme,
@@ -102,7 +103,10 @@ uses
   Controls.Window,
   Controls.Buttons,
   Controls.LayoutRules,
-  Controls.Painting;
+  Controls.Painting,
+  Controls.OutlinedParts,
+  Controls.PartPainting,
+  Drawing.Colors;
 
 const
   MaximumDroppedItems = 8;
@@ -234,6 +238,29 @@ begin
   ItemIndex := Index;
 end;
 
+{ The outlined look: a field (its outline the accent's while focused or
+  open) with a chevron at its right end. }
+procedure TComboBox.PaintOutlined(var Canvas: TCanvas; const Box: TRectangle);
+var
+  Arrow: TRectangle;
+  Field: TRectangle;
+  TextColor: TColor;
+begin
+  DrawFieldBox(Canvas, Box, Theme.Field, Focused or DroppedDown, Enabled);
+  Arrow := MakeRectangle(Box.Right - Scaled(Theme.ScrollBarWidth + 4), 0, Scaled(Theme.ScrollBarWidth + 4),
+    RectangleHeight(Box));
+  TextColor := Theme.FieldText;
+  if not Enabled then
+    TextColor := Theme.DisabledText;
+  if DroppedDown then
+    DrawChevronGlyph(Canvas, Arrow, ArrowUp, Scaled(8), Theme.Accent)
+  else
+    DrawChevronGlyph(Canvas, Arrow, ArrowDown, Scaled(8), TextColor);
+  Field := MakeRectangle(FieldInset + Scaled(3), FieldInset, Arrow.Left - FieldInset - Scaled(3),
+    RectangleHeight(Box) - 2 * FieldInset);
+  DrawTextInBox(Canvas, ControlFace, Text, Field, AlignTextLeft, TextColor);
+end;
+
 procedure TComboBox.Paint(var Canvas: TCanvas);
 var
   Box: TRectangle;
@@ -242,6 +269,11 @@ var
   Inset: LongInt;
 begin
   Box := MakeRectangle(0, 0, RectangleWidth(PixelBounds), RectangleHeight(PixelBounds));
+  if Theme.OutlinedLook then
+  begin
+    PaintOutlined(Canvas, Box);
+    Exit;
+  end;
   Inset := BevelWidth;
   FillRectangle(Canvas, Box, Theme.Field);
   DrawSunkenBevel(Canvas, Box);

@@ -29,6 +29,9 @@
   one of the radio buttons that share its parent: checking it unchecks
   the others. Both announce a change (OnChange, NotifyChanged). Alt and
   the mnemonic ("&Remember") focuses one and toggles or checks it.
+  In the outlined look the box or circle fills with the accent when
+  checked, its outline takes the accent's tint under the pointer, and
+  the focus ring goes round the box or circle.
 }
 unit Controls.Toggles;
 
@@ -38,6 +41,7 @@ unit Controls.Toggles;
 interface
 
 uses
+  Drawing.Rectangles,
   Drawing.Canvas,
   Controls.Base;
 
@@ -45,8 +49,16 @@ type
   TToggle = class(TControl)
   private
     FChecked: Boolean;
+    FHot: Boolean;
     procedure SetChecked(Value: Boolean);
   protected
+    procedure PointerEnter; override;
+    procedure PointerLeave; override;
+    function ShowsFocusRing: Boolean; override;
+    function FocusRingBounds: TRectangle; override;
+    { The box or circle. }
+    function MarkBounds: TRectangle;
+    property Hot: Boolean read FHot;
     procedure PointerUp(X, Y: LongInt; Button: LongWord); override;
     function KeyDown(Code, Character, Modifiers: LongWord): Boolean; override;
     procedure Toggle; virtual; abstract;
@@ -69,8 +81,11 @@ type
   end;
 
   TRadioButton = class(TToggle)
+  private
+    procedure PaintOutlinedCircle(var Canvas: TCanvas; const Mark: TRectangle);
   protected
     procedure Paint(var Canvas: TCanvas); override;
+    function FocusRingRadius: LongInt; override;
     procedure Toggle; override;
     procedure CheckedChanged; override;
   end;
@@ -79,7 +94,7 @@ implementation
 
 uses
   Abi.SystemCalls,
-  Drawing.Rectangles,
+  Drawing.Colors,
   Drawing.Bevels,
   Drawing.Shapes,
   Drawing.SmoothShapes,
@@ -89,7 +104,8 @@ uses
   Controls.Text,
   Controls.LayoutRules,
   Controls.CheckMarks,
-  Controls.Painting;
+  Controls.Painting,
+  Controls.OutlinedParts;
 
 constructor TToggle.Create(AParent: TControl);
 begin
@@ -109,6 +125,35 @@ end;
 
 procedure TToggle.CheckedChanged;
 begin
+end;
+
+procedure TToggle.PointerEnter;
+begin
+  FHot := True;
+  if Theme.OutlinedLook then
+    Invalidate;
+end;
+
+procedure TToggle.PointerLeave;
+begin
+  FHot := False;
+  if Theme.OutlinedLook then
+    Invalidate;
+end;
+
+function TToggle.ShowsFocusRing: Boolean;
+begin
+  Result := True;
+end;
+
+function TToggle.MarkBounds: TRectangle;
+begin
+  Result := MakeRectangle(0, (RectangleHeight(PixelBounds) - MarkSize) div 2, MarkSize, MarkSize);
+end;
+
+function TToggle.FocusRingBounds: TRectangle;
+begin
+  Result := MarkBounds;
 end;
 
 procedure TToggle.PointerUp(X, Y: LongInt; Button: LongWord);
@@ -178,7 +223,7 @@ begin
     DrawMnemonicTextInBox(Canvas, ControlFace, Text, Box, AlignTextLeft, Theme.FaceText)
   else
     DrawDisabledMnemonicText(Canvas, ControlFace, Text, Box.Left, (RectangleHeight(Box) - TextHeight(ControlFace)) div 2);
-  if Focused then
+  if Focused and not Theme.OutlinedLook then
     DrawFocusFrame(Canvas, MakeRectangle(TextLeft - Scaled(2), (RectangleHeight(Box) - TextHeight(ControlFace)) div 2 - 1,
       MnemonicTextWidth(ControlFace, Text) + Scaled(4), TextHeight(ControlFace) + 2), Theme.FaceText);
 end;
@@ -195,8 +240,8 @@ var
   Size: LongInt;
 begin
   Size := MarkSize;
-  DrawCheckMark(Canvas, MakeRectangle(0, (RectangleHeight(PixelBounds) - Size) div 2, Size, Size), States[Checked],
-    True);
+  DrawCheckMarkHot(Canvas, MakeRectangle(0, (RectangleHeight(PixelBounds) - Size) div 2, Size, Size), States[Checked],
+    Enabled, Hot);
   PaintText(Canvas);
 end;
 
@@ -220,6 +265,51 @@ begin
   end;
 end;
 
+{ The outlined look's circle: an outlined white ring, or the accent
+  filled with a dot of its text colour when checked. }
+procedure TRadioButton.PaintOutlinedCircle(var Canvas: TCanvas; const Mark: TRectangle);
+var
+  Edge: TColor;
+  Fill: TColor;
+  Dot: TColor;
+  Size: LongInt;
+begin
+  Size := RectangleWidth(Mark);
+  if not Enabled then
+  begin
+    Edge := Theme.OutlineDisabled;
+    Fill := Theme.DisabledFace;
+    Dot := Theme.DisabledText;
+  end
+  else if Checked then
+  begin
+    Edge := Theme.AccentPressed;
+    if Hot then
+      Fill := Theme.AccentHot
+    else
+      Fill := Theme.Accent;
+    Dot := Theme.AccentText;
+  end
+  else
+  begin
+    if Hot then
+      Edge := Theme.OutlineHot
+    else
+      Edge := Theme.Outline;
+    Fill := Theme.Field;
+    Dot := Fill;
+  end;
+  FillSmoothEllipse(Canvas, Mark, Edge);
+  FillSmoothEllipse(Canvas, InflateRectangle(Mark, -OutlineWidth), Fill);
+  if Checked then
+    FillSmoothEllipse(Canvas, InflateRectangle(Mark, -((Size * 3 + 5) div 10)), Dot);
+end;
+
+function TRadioButton.FocusRingRadius: LongInt;
+begin
+  Result := MarkSize div 2;
+end;
+
 procedure TRadioButton.Paint(var Canvas: TCanvas);
 var
   Mark: TRectangle;
@@ -227,6 +317,12 @@ var
 begin
   Size := MarkSize;
   Mark := MakeRectangle(0, (RectangleHeight(PixelBounds) - Size) div 2, Size, Size);
+  if Theme.OutlinedLook then
+  begin
+    PaintOutlinedCircle(Canvas, Mark);
+    PaintText(Canvas);
+    Exit;
+  end;
   { Anti-aliased, each ring blended over the one outside it, so the
     circle is round at any size. }
   FillSmoothEllipse(Canvas, Mark, Theme.Shadow);

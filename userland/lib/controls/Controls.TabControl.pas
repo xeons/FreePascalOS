@@ -66,11 +66,14 @@ type
     function GetPageCount: LongInt;
     procedure SetPageIndex(Value: LongInt);
     procedure PaintTab(var Canvas: TCanvas; Index: LongInt);
+    procedure PaintOutlinedTab(var Canvas: TCanvas; Index: LongInt);
   protected
     procedure Paint(var Canvas: TCanvas); override;
     procedure PointerDown(X, Y: LongInt; Button: LongWord); override;
     function KeyDown(Code, Character, Modifiers: LongWord): Boolean; override;
     procedure Layout; override;
+    function ShowsFocusRing: Boolean; override;
+    function FocusRingBounds: TRectangle; override;
   public
     constructor Create(AParent: TControl); override;
     destructor Destroy; override;
@@ -101,7 +104,9 @@ uses
   Controls.Icons,
   Controls.Panels,
   Controls.LayoutRules,
-  Controls.Painting;
+  Controls.Painting,
+  Controls.OutlinedParts,
+  Drawing.Colors;
 
 const
   { Logical units between a tab's picture and its caption. }
@@ -276,6 +281,67 @@ end;
   joins its page with no line between them; its picture and caption
   stay in the middle of the part above the frame, and the focus frame,
   when it has the focus, goes around them. }
+{ The outlined look's tab: the caption (and picture) on the face, the
+  chosen one in the face's text with the accent's bar along its foot,
+  the others quieter. }
+procedure TTabControl.PaintOutlinedTab(var Canvas: TCanvas; Index: LongInt);
+var
+  Tab: TRectangle;
+  Content: TRectangle;
+  Picture: TRectangle;
+  Caption: TRectangle;
+  Size: LongInt;
+  ContentWidth: LongInt;
+  State: TImageDrawState;
+  Chosen: Boolean;
+  TextColor: TColor;
+  Bar: LongInt;
+begin
+  Chosen := Index = FPageIndex;
+  Tab := MakeRectangle(TabLeft(Index), 0, TabWidth(Index), TabHeight);
+  ContentWidth := MnemonicTextWidth(ControlFace, Pages[Index].Text);
+  Size := Scaled(SmallIconSize);
+  if TabHasImage(Index) then
+    ContentWidth := ContentWidth + Size + Scaled(ImageGap);
+  Content := MakeRectangle(Tab.Left + (RectangleWidth(Tab) - ContentWidth) div 2, Tab.Top, ContentWidth,
+    RectangleHeight(Tab));
+  Caption := Content;
+  if TabHasImage(Index) then
+  begin
+    Picture := MakeRectangle(Content.Left, Tab.Top + (RectangleHeight(Tab) - Size) div 2, Size, Size);
+    State := ImageDrawNormal;
+    if not Enabled then
+      State := ImageDrawDisabled;
+    FImages.DrawInBox(Canvas, FPageImages[Index], Picture, State);
+    Caption.Left := Picture.Right + Scaled(ImageGap);
+  end;
+  if not Enabled then
+    TextColor := Theme.DisabledText
+  else if Chosen then
+    TextColor := Theme.FaceText
+  else
+    TextColor := MixColors(Theme.FaceText, Theme.Face, 90);
+  DrawMnemonicTextInBox(Canvas, ControlFace, Pages[Index].Text, Caption, AlignTextLeft, TextColor);
+  if Chosen then
+  begin
+    Bar := Scaled(3);
+    FillRoundedBox(Canvas, MakeRectangle(Tab.Left + Scaled(6), Tab.Bottom - Bar, RectangleWidth(Tab) - Scaled(12),
+      Bar), Bar div 2, Theme.Accent);
+  end;
+end;
+
+function TTabControl.ShowsFocusRing: Boolean;
+begin
+  Result := (FPageIndex >= 0) and (FPageIndex < FPages.Count);
+end;
+
+function TTabControl.FocusRingBounds: TRectangle;
+begin
+  { Above the accent's bar along the tab's foot. }
+  Result := MakeRectangle(TabLeft(FPageIndex) + Scaled(2), Scaled(4), TabWidth(FPageIndex) - Scaled(4),
+    TabHeight - Scaled(11));
+end;
+
 procedure TTabControl.PaintTab(var Canvas: TCanvas; Index: LongInt);
 var
   Tab: TRectangle;
@@ -345,6 +411,14 @@ begin
   Box := MakeRectangle(0, 0, RectangleWidth(PixelBounds), RectangleHeight(PixelBounds));
   FillRectangle(Canvas, Box, Theme.Face);
   Frame := MakeRectangle(0, TabHeight, RectangleWidth(Box), RectangleHeight(Box) - TabHeight);
+  if Theme.OutlinedLook then
+  begin
+    { The pages' frame, the tabs above its top edge. }
+    DrawOutlinedGroupFrame(Canvas, Frame);
+    for Index := 0 to FPages.Count - 1 do
+      PaintOutlinedTab(Canvas, Index);
+    Exit;
+  end;
   DrawRaisedBevel(Canvas, Frame);
   { The chosen tab last: it overlaps its neighbours, not they it. }
   for Index := 0 to FPages.Count - 1 do

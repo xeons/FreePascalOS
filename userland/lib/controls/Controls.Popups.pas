@@ -30,7 +30,10 @@
   while it is open: TControlWindow.Popup). While shown it holds the
   pointer (captured), so it sees a press anywhere: one outside it
   dismisses it (OnDismiss). Positions are on the screen, in logical
-  units.
+  units. Its corners are rounded and it has a shadow where the theme
+  has them (WindowPopupShape: the display server does both); it then
+  draws its outline along the same rounded edge over what its controls
+  drew.
 
   A dismissed pop-up is freed later, from the message loop (posted), and
   never while one of its own events is still being handled: an item
@@ -47,6 +50,8 @@ unit Controls.Popups;
 interface
 
 uses
+  Drawing.Rectangles,
+  Drawing.Canvas,
   Windowing.Protocol,
   Controls.Base,
   Controls.Window;
@@ -85,6 +90,7 @@ type
     procedure TimerFired(TimerId: LongWord); override;
     procedure CloseRequested; override;
     procedure ThemeChanged; override;
+    procedure Paint(var Canvas: TCanvas; const Area: TRectangle); override;
     { A modal window's pop-ups (a combo box's list in a dialog) work. }
     function AcceptsInputWhileModal: Boolean; override;
   public
@@ -125,7 +131,9 @@ implementation
 
 uses
   Windowing.Messages,
-  Windowing.Connection;
+  Windowing.Connection,
+  Windowing.Theme,
+  Controls.OutlinedParts;
 
 const
   MessageFreePopup = 2;
@@ -179,8 +187,15 @@ end;
 constructor TPopupWindow.CreatePopup(AOwner: TControlWindow; Left, Top, Width, Height: LongInt);
 begin
   { Owned by the window it pops up from, which it stays above. }
-  inherited Create('', Left, Top, Width, Height, WindowTopmost or WindowNoActivate, AOwner);
+  inherited Create('', Left, Top, Width, Height, WindowTopmost or WindowNoActivate or WindowPopupShape, AOwner);
   FTakesKeys := True;
+end;
+
+procedure TPopupWindow.Paint(var Canvas: TCanvas; const Area: TRectangle);
+begin
+  inherited Paint(Canvas, Area);
+  if Theme.OutlinedLook then
+    DrawRoundedOutline(Canvas, MakeRectangle(0, 0, PixelWidth, PixelHeight), MenuRadius, OutlineWidth, Theme.Outline);
 end;
 
 destructor TPopupWindow.Destroy;

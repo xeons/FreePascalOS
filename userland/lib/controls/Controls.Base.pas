@@ -258,6 +258,14 @@ type
     procedure FocusChanged; virtual;
     procedure EnabledChanged; virtual;
     procedure TextChanged; virtual;
+    { In the outlined look, while it has the focus the parent draws the
+      focus ring around FocusRingBounds (its own pixels; the whole
+      control by default) with corners of FocusRingRadius pixels (the
+      controls' radius). Fields show their focus by their outline and
+      leave this False. }
+    function ShowsFocusRing: Boolean; virtual;
+    function FocusRingBounds: TRectangle; virtual;
+    function FocusRingRadius: LongInt; virtual;
     { The size changed: place the children (PlaceChildren, in the client
       area), then lay each of them out in turn. }
     procedure Layout; virtual;
@@ -472,7 +480,8 @@ implementation
 uses
   Windowing.Theme,
   Windowing.Connection,
-  Controls.Text;
+  Controls.Text,
+  Controls.OutlinedParts;
 
 const
   { Layouts that ask for more layout (a scroll bar shown as the content
@@ -1105,8 +1114,13 @@ end;
 
 procedure TControl.Invalidate;
 begin
-  if FHost <> nil then
-    FHost.InvalidatePixels(FPixelBounds);
+  if FHost = nil then
+    Exit;
+  FHost.InvalidatePixels(FPixelBounds);
+  { The focus ring may reach outside: it is drawn again with it. }
+  if Theme.OutlinedLook and Focused and ShowsFocusRing then
+    FHost.InvalidatePixels(InflateRectangle(OffsetRectangle(FocusRingBounds, FPixelBounds.Left, FPixelBounds.Top),
+      FocusRingReach + 1));
 end;
 
 procedure TControl.SetFocus;
@@ -1139,6 +1153,19 @@ begin
   SetCanvasOrigin(Canvas, Control.FPixelBounds.Left, Control.FPixelBounds.Top);
 end;
 
+{ The focus ring of Child, if it is focused and shows one, over what the
+  parent and its children drew (Canvas is the parent's own). }
+procedure PaintChildFocusRing(const Canvas: TCanvas; Parent, Child: TControl);
+var
+  Ring: TRectangle;
+begin
+  if not Theme.OutlinedLook or not Child.FVisible or not Child.Focused or not Child.ShowsFocusRing then
+    Exit;
+  Ring := OffsetRectangle(Child.FocusRingBounds, Child.FPixelBounds.Left - Parent.FPixelBounds.Left,
+    Child.FPixelBounds.Top - Parent.FPixelBounds.Top);
+  DrawFocusRing(Canvas, Ring, Child.FocusRingRadius);
+end;
+
 procedure TControl.PaintAll(var Canvas: TCanvas);
 var
   Own: TCanvas;
@@ -1155,6 +1182,23 @@ begin
     FOnPaint(Self, Own);
   for Index := 0 to FChildren.Count - 1 do
     TControl(FChildren[Index]).PaintAll(Own);
+  for Index := 0 to FChildren.Count - 1 do
+    PaintChildFocusRing(Own, Self, TControl(FChildren[Index]));
+end;
+
+function TControl.ShowsFocusRing: Boolean;
+begin
+  Result := False;
+end;
+
+function TControl.FocusRingBounds: TRectangle;
+begin
+  Result := MakeRectangle(0, 0, RectangleWidth(FPixelBounds), RectangleHeight(FPixelBounds));
+end;
+
+function TControl.FocusRingRadius: LongInt;
+begin
+  Result := ControlRadius;
 end;
 
 procedure TControl.ReceiveMessage(var Message: TPostedMessage);
@@ -1342,6 +1386,10 @@ end;
 
 procedure TControl.HandleFocusChanged;
 begin
+  { The ring outside the control comes or goes with the focus. }
+  if Theme.OutlinedLook and ShowsFocusRing and (FHost <> nil) then
+    FHost.InvalidatePixels(InflateRectangle(OffsetRectangle(FocusRingBounds, FPixelBounds.Left, FPixelBounds.Top),
+      FocusRingReach + 1));
   FocusChanged;
   if Assigned(FOnFocusChanged) then
     FOnFocusChanged(Self);

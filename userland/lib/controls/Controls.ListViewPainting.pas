@@ -89,7 +89,9 @@ uses
   Controls.Buttons,
   Controls.Icons,
   Controls.ImageList,
-  Controls.Painting;
+  Controls.Painting,
+  Controls.OutlinedParts,
+  Controls.PartPainting;
 
 const
   { Logical units. }
@@ -125,6 +127,39 @@ begin
   FillPolygon(Canvas, Arrow, Theme.Shadow);
 end;
 
+{ The outlined look's header: the field's face with the captions in a
+  quieter text, a separator after each column and one along the foot. }
+procedure PaintOutlinedListHeader(const Canvas: TCanvas; const Box: TRectangle; Captions: TStrings;
+  const Widths: array of LongInt; SortColumn: LongInt; SortAscending: Boolean);
+const
+  Directions: array[Boolean] of TArrowDirection = (ArrowDown, ArrowUp);
+var
+  Column: LongInt;
+  Left: LongInt;
+  Cell: TRectangle;
+  TextBox: TRectangle;
+  TextColor: TColor;
+begin
+  FillRectangle(Canvas, Box, Theme.Field);
+  TextColor := MixColors(Theme.FaceText, Theme.Field, 70);
+  Left := Box.Left;
+  for Column := 0 to Captions.Count - 1 do
+  begin
+    Cell := MakeRectangle(Left, Box.Top, Widths[Column], RectangleHeight(Box));
+    TextBox := InflateRectangle(Cell, -Scaled(CellPadding));
+    if Column = SortColumn then
+    begin
+      TextBox.Right := TextBox.Right - Scaled(ArrowRoom);
+      DrawChevronGlyph(Canvas, MakeRectangle(Cell.Right - Scaled(ArrowRoom), Cell.Top, Scaled(ArrowRoom),
+        RectangleHeight(Cell)), Directions[SortAscending], Scaled(7), Theme.Accent);
+    end;
+    DrawTextInBox(Canvas, ControlFace, Captions[Column], TextBox, AlignTextLeft, TextColor);
+    DrawSeparatorVertical(Canvas, Cell.Right - OutlineWidth, Cell.Top + Scaled(4), Cell.Bottom - Scaled(4));
+    Left := Left + Widths[Column];
+  end;
+  DrawSeparatorHorizontal(Canvas, Box.Left, Box.Right, Box.Bottom - OutlineWidth);
+end;
+
 procedure PaintListHeader(const Canvas: TCanvas; const Box: TRectangle; Captions: TStrings;
   const Widths: array of LongInt; SortColumn: LongInt; SortAscending: Boolean);
 var
@@ -133,6 +168,11 @@ var
   Cell: TRectangle;
   TextBox: TRectangle;
 begin
+  if Theme.OutlinedLook then
+  begin
+    PaintOutlinedListHeader(Canvas, Box, Captions, Widths, SortColumn, SortAscending);
+    Exit;
+  end;
   Left := Box.Left;
   for Column := 0 to Captions.Count - 1 do
   begin

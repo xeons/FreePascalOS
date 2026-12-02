@@ -115,6 +115,7 @@ type
     procedure SetHeaderStyle(Value: TGroupHeaderStyle);
     procedure PaintEtched(var Canvas: TCanvas; const Box: TRectangle);
     procedure PaintBanded(var Canvas: TCanvas; const Box: TRectangle);
+    procedure PaintOutlined(var Canvas: TCanvas; const Box: TRectangle);
   protected
     procedure Paint(var Canvas: TCanvas); override;
   public
@@ -142,7 +143,8 @@ uses
   Controls.Text,
   Controls.LayoutRules,
   Controls.SplitRules,
-  Controls.Painting;
+  Controls.Painting,
+  Controls.OutlinedParts;
 
 const
   { Logical units: a step of the arrows (and each wheel step, three of
@@ -463,6 +465,8 @@ begin
   Box := MakeRectangle(0, 0, RectangleWidth(PixelBounds), RectangleHeight(PixelBounds));
   if ShowsBand then
     PaintBanded(Canvas, Box)
+  else if Theme.OutlinedLook then
+    PaintOutlined(Canvas, Box)
   else
     PaintEtched(Canvas, Box);
 end;
@@ -501,6 +505,26 @@ begin
     Exit;
   DrawMnemonicTextInBox(Canvas, ControlBoldFace, Text, MakeRectangle(Band.Left + Scaled(7), Band.Top,
     RectangleWidth(Band) - Scaled(9), RectangleHeight(Band) - Line), AlignTextLeft, HeaderBandText(Kind));
+end;
+
+{ The outlined look: a rounded frame in the separators' colour, the
+  caption in bold on the face across its top edge. }
+procedure TGroupBox.PaintOutlined(var Canvas: TCanvas; const Box: TRectangle);
+var
+  TextTop: LongInt;
+  Indent: LongInt;
+  Width: LongInt;
+begin
+  FillRectangle(Canvas, Box, Theme.Face);
+  TextTop := TextHeight(ControlFace) div 2;
+  DrawOutlinedGroupFrame(Canvas, MakeRectangle(0, TextTop, RectangleWidth(Box), RectangleHeight(Box) - TextTop));
+  if Text = '' then
+    Exit;
+  Indent := Scaled(8);
+  Width := MnemonicTextWidth(ControlBoldFace, Text) + Scaled(6);
+  FillRectangle(Canvas, MakeRectangle(Indent, 0, Width, TextHeight(ControlFace)), Theme.Face);
+  DrawMnemonicTextInBox(Canvas, ControlBoldFace, Text, MakeRectangle(Indent + Scaled(3), 0, Width,
+    TextHeight(ControlFace)), AlignTextLeft, Theme.FaceText);
 end;
 
 procedure TGroupBox.PaintEtched(var Canvas: TCanvas; const Box: TRectangle);

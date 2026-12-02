@@ -37,6 +37,11 @@
   (the rest clicks as usual); a drop-down button (ButtonDropDown) opens
   the menu wherever it is pressed (Space, Enter, its mnemonic and Alt
   with Down do too; Alt with Down also opens a split button's menu).
+
+  In the outlined look (Controls.OutlinedParts) a button is a rounded
+  square with a gradient: the default button in the accent's, the
+  others neutral with an accent-tinted edge under the pointer; the focus
+  shows as the focus ring around it.
 }
 unit Controls.Buttons;
 
@@ -73,6 +78,7 @@ type
     function OnArrowPart(X: LongInt): Boolean;
     function Inside(X, Y: LongInt): Boolean;
     function CurrentLook: TButtonLook;
+    procedure PaintOutlined(var Canvas: TCanvas; const Box: TRectangle; Look: TButtonLook);
   protected
     procedure Paint(var Canvas: TCanvas); override;
     procedure PointerEnter; override;
@@ -82,6 +88,7 @@ type
     procedure PointerUp(X, Y: LongInt; Button: LongWord); override;
     function KeyDown(Code, Character, Modifiers: LongWord): Boolean; override;
     procedure EnabledChanged; override;
+    function ShowsFocusRing: Boolean; override;
   public
     constructor Create(AParent: TControl); override;
     function MatchesMnemonic(Character: LongWord): Boolean; override;
@@ -121,6 +128,7 @@ uses
   Controls.Keys,
   Controls.Text,
   Controls.Painting,
+  Controls.OutlinedParts,
   Controls.Window,
   Controls.LayoutRules;
 
@@ -138,11 +146,23 @@ begin
   end;
 end;
 
+const
+  OutlinedStates: array[TButtonLook] of TPartState = (PartStateNormal, PartStateHot, PartStatePressed);
+
 procedure DrawButtonFaceLook(const Canvas: TCanvas; const Box: TRectangle; Look: TButtonLook; Outlined: Boolean);
 var
   Inner: TRectangle;
   Outline: LongInt;
 begin
+  if Theme.OutlinedLook then
+  begin
+    { Outlined: the default (primary) button in the accent. }
+    if Outlined then
+      DrawOutlinedButton(Canvas, Box, OutlinedStates[Look], EmphasisPrimary)
+    else
+      DrawOutlinedButton(Canvas, Box, OutlinedStates[Look], EmphasisPlain);
+    Exit;
+  end;
   Inner := Box;
   FillRectangle(Canvas, Box, ButtonFaceColor(Look));
   if Outlined then
@@ -167,6 +187,11 @@ end;
 
 procedure DrawFlatButtonFace(const Canvas: TCanvas; const Box: TRectangle; Look: TButtonLook);
 begin
+  if Theme.OutlinedLook then
+  begin
+    DrawOutlinedFlatPart(Canvas, Box, OutlinedStates[Look], False);
+    Exit;
+  end;
   { As it is, it shows what it sits on. }
   case Look of
     ButtonLookHot:
@@ -243,13 +268,19 @@ var
   Look: TButtonLook;
   Shift: LongInt;
   ArrowColor: TColor;
+  TextColor: TColor;
 begin
   Box := MakeRectangle(0, 0, RectangleWidth(PixelBounds), RectangleHeight(PixelBounds));
   Look := CurrentLook;
-  if FFlat then
+  if Theme.OutlinedLook then
+    PaintOutlined(Canvas, Box, Look)
+  else if FFlat then
     DrawFlatButtonFace(Canvas, Box, Look)
   else
     DrawButtonFaceLook(Canvas, Box, Look, FIsDefault or Focused);
+  TextColor := Theme.FaceText;
+  if Theme.OutlinedLook and FIsDefault and not FFlat then
+    TextColor := Theme.AccentText;
   Shift := 0;
   if Look = ButtonLookPressed then
     Shift := 1;
@@ -260,19 +291,40 @@ begin
     ArrowBox := MakeRectangle(ArrowPartLeft, 0, Scaled(ArrowPartWidth), RectangleHeight(Box));
     if FKind = ButtonSplit then
       DrawEtchedVerticalLine(Canvas, ArrowBox.Left, Scaled(4), RectangleHeight(Box) - Scaled(4));
-    ArrowColor := Theme.FaceText;
+    ArrowColor := TextColor;
     if not Enabled then
       ArrowColor := Theme.DisabledText;
     DrawArrowGlyph(Canvas, OffsetRectangle(ArrowBox, Shift, Shift), ArrowDown, Scaled(4), ArrowColor);
     TextBox.Right := ArrowBox.Left - Scaled(2);
   end;
   if Enabled then
-    DrawMnemonicTextInBox(Canvas, ControlFace, Text, TextBox, AlignTextCenter, Theme.FaceText)
+    DrawMnemonicTextInBox(Canvas, ControlFace, Text, TextBox, AlignTextCenter, TextColor)
   else
     DrawDisabledMnemonicText(Canvas, ControlFace, Text, TextBox.Left + (RectangleWidth(TextBox) -
       MnemonicTextWidth(ControlFace, Text)) div 2, TextBox.Top + (RectangleHeight(TextBox) - TextHeight(ControlFace)) div 2);
-  if Focused then
+  { The outlined look's focus is the ring the parent draws. }
+  if Focused and not Theme.OutlinedLook then
     DrawFocusFrame(Canvas, InflateRectangle(Box, -Scaled(4)), Theme.FaceText);
+end;
+
+procedure TButton.PaintOutlined(var Canvas: TCanvas; const Box: TRectangle; Look: TButtonLook);
+var
+  State: TPartState;
+begin
+  State := OutlinedStates[Look];
+  if not Enabled then
+    State := PartStateDisabled;
+  if FFlat then
+    DrawOutlinedFlatPart(Canvas, Box, State, False)
+  else if FIsDefault then
+    DrawOutlinedButton(Canvas, Box, State, EmphasisPrimary)
+  else
+    DrawOutlinedButton(Canvas, Box, State, EmphasisPlain);
+end;
+
+function TButton.ShowsFocusRing: Boolean;
+begin
+  Result := True;
 end;
 
 const
