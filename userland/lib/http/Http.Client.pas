@@ -798,6 +798,10 @@ begin
     Response.UrlList := UrlList;
     if Validated and (Response.Status = 304) then
     begin
+      { Untracked before it is freed: a cancel from another thread must
+        not reach a freed response. }
+      if Token <> nil then
+        Token.Untrack;
       Fields := Response.Headers.FieldArray;
       Response.Discard;
       FreeAndNil(Response);
@@ -810,8 +814,6 @@ begin
       Response := ResponseFromCache(Request, Updated);
       Updated.Free;
       Response.UrlList := UrlList;
-      if Token <> nil then
-        Token.Untrack;
       if Assigned(OnHead) and not OnHead(Response) then
         Exit(HttpFailure(HttpCanceled, 'stopped'));
       Exit(DeliverBody(Request, Response, Sink, False, 0, 0, Token));
