@@ -506,7 +506,7 @@ const
     (Command: 'rtltest > rt.log; echo $?; grep FAIL rt.log; tail -n 1 rt.log | cut -d " " -f 3-'; ExpectedOutput: '0'#10'passed, 0 failed'#10; ExpectedStatus: 0),
     { What the runtime gives programs from other systems: exact string
       comparisons, dynlibs, dos, masks. }
-    (Command: 'rtlcompattest > rc.log; echo $?; grep FAIL rc.log; tail -n 1 rc.log | cut -d " " -f 3-'; ExpectedOutput: '0'#10'passed, 0 failed'#10; ExpectedStatus: 0),
+    (Command: 'rtlcompattest > rc.log; echo $?; grep FAIL rc.log; grep "^rtlcompattest: " rc.log | cut -d " " -f 3-'; ExpectedOutput: '0'#10'passed, 0 failed'#10; ExpectedStatus: 0),
     { Heap checking (HEAP_CHECKS): what it promises, and each mistake
       ends the program - a use after free with an unhandled
       EAccessViolation (heaptest has SysUtils, through libcoreutils:
