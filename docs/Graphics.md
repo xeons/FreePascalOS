@@ -38,6 +38,9 @@ user mode (libdrm, Mesa); tests; the order of work; and what is done.
 | `kernel/io/Io.Requester.pas` | A dispatch routine's access to its caller's memory and handles |
 | `kernel/drivers/graphics/Graphics.*` | The framework |
 | `kernel/drivers/virtio/Drivers.VirtioGpu*` | The virtio-gpu driver |
+| `kernel/drivers/graphics/intel/Drivers.Intel*` | The Intel driver (Iris Xe, Gen12; see "The Intel driver") |
+| `shared/Abi.GraphicsIntel.inc` | The i915 ioctls (Linux's `i915_drm.h` subset), C header `<freepascalos/drm/i915_drm.h>` |
+| `tools/IntelGpuTest` | Host tests of the Intel driver's pure logic (`make intel-gpu-test`) |
 | `userland/lib/system/Sys.Graphics.pas`, `Sys.Kms.pas`, `Sys.DisplayKms.pas` | Pascal wrappers of the ioctls; KMS objects and atomic commits; displays driven through KMS (the display server's path) |
 | `ports/graphics/libdrm`, `ports/graphics/drmtest` | libdrm with the platform patch, and its check on the system |
 | `userland/tests/graphicstest.pas`, `userland/commands/display/kmstest.pas` | The OS test of the framework and a modetest-like tool |
@@ -807,14 +810,18 @@ Manuals for Tiger Lake and Alder Lake.
 | `Drivers.IntelStolen` | stolen memory and the GGTT's size from PCI configuration | the GGC/BDSM descriptions |
 | `Drivers.IntelGgtt` | the global GTT: entries, binding, invalidation | `gt/intel_ggtt.c`, `gt/gen8_ppgtt.c` (entry format) |
 | `Drivers.IntelPch` | which south bridge (Tiger Point, Alder Point) | `display/intel_pch.c` |
-| `Drivers.IntelVbt`, `Drivers.IntelOpRegion` | the video BIOS tables: ports, panel, eDP power sequencing | `display/intel_bios.c`, `intel_vbt_defs.h`, `intel_opregion.c` |
+| `Drivers.IntelVbt` | the video BIOS table (read from the OpRegion by `Io.GraphicsOpRegion`): ports, panel, eDP power sequencing | `display/intel_bios.c`, `intel_vbt_defs.h` |
 | `Drivers.IntelPowerWells` | the display's power wells | `display/intel_display_power_well.c` |
-| `Drivers.IntelDmc`, `Drivers.IntelDmcFirmware` | the display microcontroller's firmware | `display/intel_dmc.c` |
+| `Drivers.IntelDmc`, `Drivers.IntelDmcFirmware` (planned) | the display microcontroller's firmware | `display/intel_dmc.c` |
 | `Drivers.IntelInterrupts` | the master interrupt, display and engine interrupts | `i915_irq.c`, `display/intel_display_irq.c`, `gt/intel_gt_irq.c` |
 | `Drivers.IntelDisplayReadout` | the firmware's pipes, transcoders, ports and planes read back | `display/intel_display.c` (state readout), `intel_ddi.c` |
-| `Drivers.IntelPlanes`, `Drivers.IntelCursor` | the universal planes and the cursor | `display/skl_universal_plane.c`, `intel_cursor.c` |
+| `Drivers.IntelPlanes` | the first universal plane and the cursor, vblank evasion, latching | `display/skl_universal_plane.c`, `intel_cursor.c` |
 | `Drivers.IntelKms` | the framework's KMS operations | `display/intel_atomic*.c`, `intel_display.c` |
-| `Drivers.IntelBuffers` | buffer objects in the GGTT, caching, flushing | `gem/i915_gem_*.c` |
+| `Drivers.IntelBuffers`, `Drivers.IntelCacheFlush` | buffer objects in the GGTT; CLFLUSH of what the display shows | `gem/i915_gem_*.c` |
+| `Drivers.IntelGttEntries`, `Drivers.IntelModeTimings`, `Drivers.IntelGtTopology` | pure encodings: GTT entries, timings as modes, the GT's topology and timestamp frequency (host-tested) | `gt/gen8_ppgtt.c`, `display/intel_display.c`, `gt/intel_sseu.c` |
+| `Drivers.IntelGtIdentity` | the GT's fuses read and logged | `gt/intel_engine_cs.c`, `gt/intel_sseu.c` |
+| `Drivers.IntelIoctls`, `Drivers.IntelGemIoctls`, `Drivers.IntelContextIoctls`, `Drivers.IntelQueryIoctls` | the i915 ioctls | `gem/i915_gem_*.c`, `i915_getparam.c`, `i915_query.c` |
+| `Drivers.IntelDiagnostics` | identity, VBT and register dumps in the log | - |
 
 ### Bring-up order
 
@@ -965,9 +972,39 @@ declared in `shared/Abi.GraphicsIntel.inc`):
 - QEMU cannot emulate this GPU: `scripts/test-virtio-gpu.py` and the
   other display tests show that nothing else changed.
 - On the laptop: the checklist "Intel graphics on real hardware" in
-  "Running on real machines" of Architecture.md (the USB image's menu
-  choices, the log lines to expect, `intel.dump=on` for a register dump
+  "Trying drivers on a real PC" of Architecture.md (the USB image's menu
+  choice, the log lines to expect, `intel.dump=on` for a register dump
   in the boot log, what to send back).
+
+### Status of the Intel driver
+
+Written, built, host-tested where pure, not yet run on the hardware:
+
+- Steps 1-7 of the bring-up (no DMC yet), the display takeover with
+  flips, vblank interrupts, `CommitLatched`, the cursor plane where the
+  firmware left it a DDB share, the display emulation as the console,
+  CLFLUSH of shown buffers; the GT's identity under forcewake; the
+  render node with the i915 ioctls above but execbuffer (ENODEV).
+- `make intel-gpu-test` (101 checks: platforms, south bridges, stolen
+  memory, GTT and PPGTT entries, timings and EDID timings with the
+  laptop panel's EDID, the GT topology answer, timestamp frequencies,
+  the VBT parser against a made-up VBT, its every cut and noise);
+  `c-abi-layout-test` lays `i915_drm.h` out against Linux's.
+
+Next, in order: the DMC (`Drivers.IntelDmcFirmware` parser against
+linux-firmware's files, then loading the main DMC behind `intel.dmc`);
+the engines with execlists (engine reset, hardware status page, the
+first context with restore inhibited to make the default image, ring
+and breadcrumb, the context status buffer read on the context-switch
+interrupt, the framework's scheduler `RunJob`), a store-dword self test
+through the GGTT, then PPGTT address spaces bound by softpin and
+`EXECBUFFER2` with fences; the GT workarounds and MOCS; hang detection
+and engine reset; full modesetting (`intel.modeset`: DDI sequences, PHYs,
+PLLs, CDCLK, AUX and DP link training, PPS, HDMI over GMBUS, watermarks);
+Mesa's iris and ANV (`-Dgallium-drivers=...,iris -Dvulkan-drivers=intel`,
+libdrm's `intel` part) once execbuffer runs; suspend to RAM (the
+firmware does not set the display up on waking, so it needs full
+modesetting).
 
 ## User mode
 

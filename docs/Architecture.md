@@ -21588,7 +21588,7 @@ interrupts. Its options, besides `gpu.disable=intel`, `gpu.only=intel`
 and `gpu=safe`: `intel.display=off` (the driver leaves the GPU alone),
 `intel.cursor=off` (no cursor plane: the display server draws the pointer
 itself; the cursor plane exists only where the firmware gave the cursor
-a DDB share), `intel.dump=on` (the display registers in the log before
+a DDB share), `intel.gt=off` (no GT identity, no render node), `intel.dump=on` (the display registers in the log before
 and after the takeover). Mode changes are refused (logged) until full
 modesetting is written. The checklist for a laptop:
 
