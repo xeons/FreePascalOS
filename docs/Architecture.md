@@ -3116,6 +3116,17 @@ display (the window in the dump and the cursor shown and moving after
 waking). Under KVM `displaybench -d 1` gives about 1400 full frames, 15000
 256x256 frames and 160000 cursor moves a second.
 
+### Graphics devices (DRM and KMS)
+
+GPUs are driven through a DRM-compatible framework in the kernel
+(`kernel/drivers/graphics`): buffer objects, a TTM-like memory manager,
+fences and sync objects, a job scheduler per ring, buffer sharing as
+handles and atomic modesetting, reached by programs as
+`/dev/dri/cardN` and `/dev/dri/renderD128...` with Linux's ioctls (so
+libdrm and Mesa's drivers run on it). Its design, the user-mode
+interface and how the Intel and AMD drivers plug in are in
+[docs/Graphics.md](Graphics.md); virtio-gpu is its first driver.
+
 ### The display server
 
 `displayserver` is an ordinary program that owns the display and the
