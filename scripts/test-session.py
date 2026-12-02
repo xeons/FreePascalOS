@@ -359,8 +359,9 @@ checks = []
 # The default theme's colours (Windowing.ContourTheme with the default
 # blue accent, Windowing.Accents), which the session shows: nothing sets
 # Appearance/Theme or Appearance/Accent on this system. The taskbar's
-# face (the window face), the wallpaper's top and the lock screen's (both
-# worked out from the accent).
+# face (Theme.TaskbarFace, Contour's window face, which the taskbar fills
+# and its windows' buttons keep inside their outlines), the wallpaper's
+# top and the lock screen's (both worked out from the accent).
 TASKBAR_FACE = 'f3f4f7'
 WALLPAPER_TOP = '133670'
 LOCK_TOP = '0c2245'

@@ -272,7 +272,7 @@ begin
 end;
 
 { The outlined look: a pinned program's button is flat until the pointer
-  comes; a running window's has a quiet outlined face; the active
+  comes; a running window's is outlined on the taskbar's face; the active
   window's is checked (the accent's pale tint) with a short accent bar
   under the icon; one asking for attention glows amber; further
   windows are cards behind it. }
@@ -288,7 +288,8 @@ begin
   TextColor := Theme.TaskbarText;
   Result := StackedFaceBox(Box, FLook.WindowCount);
   Running := (FLook.WindowCount > 0) or (FLook.IconWindowId <> 0);
-  Face := MixColors(Theme.TaskbarFace, Theme.Field, 150);
+  { A running window's face is the taskbar's own, set off by its outline. }
+  Face := Theme.TaskbarFace;
   if FLook.Attention and FFlashOn then
   begin
     Face := MixColors(Theme.TaskbarFace, AttentionAmber, 110);
