@@ -244,6 +244,7 @@ KERNEL_UNIT_DIRECTORIES := \
 	kernel/drivers/serial \
 	kernel/drivers/devices \
 	kernel/drivers/bus \
+	kernel/drivers/graphics \
 	kernel/filesystems \
 	kernel/runtime kernel/runtime/$(ARCH) \
 	kernel/debug \

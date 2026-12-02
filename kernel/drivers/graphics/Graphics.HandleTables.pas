@@ -81,10 +81,13 @@ procedure EmptyHandleTable(var Table: THandleTable; Visitor: THandleVisitor; Con
 
 implementation
 
+uses
+  Runtime.Memory;
+
 procedure InitializeHandleTable(out Table: THandleTable; Allocate: THandleChunkAllocate;
   Release: THandleChunkFree);
 begin
-  FillChar(Table, SizeOf(Table), 0);
+  ZeroMemory(@Table, SizeOf(Table));
   Table.FirstFreeHint := 1;
   Table.Allocate := Allocate;
   Table.Release := Release;
@@ -113,7 +116,7 @@ begin
   Result := PHandleChunk(Table.Allocate(SizeOf(THandleChunk)));
   if Result = nil then
     Exit;
-  FillChar(Result^, SizeOf(THandleChunk), 0);
+  ZeroMemory(@Result^, SizeOf(THandleChunk));
   Table.Chunks[Index] := Result;
 end;
 

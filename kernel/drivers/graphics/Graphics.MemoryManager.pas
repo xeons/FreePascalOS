@@ -154,6 +154,9 @@ function EvictMemoryDomain(var Manager: TGraphicsMemoryManager; Domain: TGraphic
 
 implementation
 
+uses
+  Runtime.Memory;
+
 procedure InitializeMemoryManager(out Manager: TGraphicsMemoryManager; Move: TMoveBufferRoutine;
   IsBusy: TBufferBusyRoutine; WaitIdle: TBufferWaitRoutine; Context: Pointer);
 var
@@ -161,7 +164,7 @@ var
 begin
   for Domain := Low(TGraphicsDomain) to High(TGraphicsDomain) do
   begin
-    FillChar(Manager.Domains[Domain], SizeOf(TGraphicsMemoryDomain), 0);
+    ZeroMemory(@Manager.Domains[Domain], SizeOf(TGraphicsMemoryDomain));
     InitializeRangeAllocator(Manager.Domains[Domain].Ranges, 0, 0);
   end;
   Manager.Domains[GraphicsDomainSystem].Present := True;
@@ -186,7 +189,7 @@ procedure InitializePlacedBuffer(out Buffer: TPlacedBuffer; Owner: Pointer; Size
 var
   Index: LongInt;
 begin
-  FillChar(Buffer, SizeOf(Buffer), 0);
+  ZeroMemory(@Buffer, SizeOf(Buffer));
   Buffer.Owner := Owner;
   Buffer.Size := Size;
   Buffer.Alignment := Alignment;

@@ -104,8 +104,10 @@ type
     { A cursor plane's hotspot (virtual drivers). }
     HotspotX: LongInt;
     HotspotY: LongInt;
-    { The blob of damage rectangles (FB_DAMAGE_CLIPS; 0: all of it). }
+    { The blob of damage rectangles (FB_DAMAGE_CLIPS; 0: all of it), and
+      the KMS core's blob record. }
     DamageBlob: LongWord;
+    DamageBlobObject: Pointer;
     { A fence to wait for before showing it (a referenced fence). }
     InFence: Pointer;
     Changed: Boolean;
@@ -115,8 +117,10 @@ type
     Enable: Boolean;
     Active: Boolean;
     Mode: TDrmModeModeinfo;
-    { The blob the mode came from (0: none, the mode is off). }
+    { The blob the mode came from (0: none, the mode is off), and the
+      KMS core's blob record. }
     ModeBlob: LongWord;
+    ModeBlobObject: Pointer;
     { A flip completion event asked for, and its user data. }
     EventRequested: Boolean;
     EventUserData: QWord;
@@ -157,11 +161,14 @@ function ModeRefreshMillihertz(const Mode: TDrmModeModeinfo): QWord;
 
 implementation
 
+uses
+  Runtime.Memory;
+
 procedure InitializeKmsState(out State: TKmsState);
 var
   Index: LongInt;
 begin
-  FillChar(State, SizeOf(State), 0);
+  ZeroMemory(@State, SizeOf(State));
   for Index := 0 to MaximumKmsPlanes - 1 do
   begin
     State.Planes[Index].Crtc := NoKmsCrtc;
@@ -190,6 +197,7 @@ begin
     State.Planes[Index].Changed := False;
     State.Planes[Index].InFence := nil;
     State.Planes[Index].DamageBlob := 0;
+    State.Planes[Index].DamageBlobObject := nil;
   end;
   for Index := 0 to MaximumKmsConnectors - 1 do
     State.Connectors[Index].Changed := False;

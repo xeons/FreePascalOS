@@ -100,9 +100,12 @@ function TakeEntityJobs(Entity: PSchedulerEntity): PSchedulerJobLink;
 
 implementation
 
+uses
+  Runtime.Memory;
+
 procedure InitializeSchedulerQueues(out Queues: TSchedulerQueues; QueueDepth: LongWord);
 begin
-  FillChar(Queues, SizeOf(Queues), 0);
+  ZeroMemory(@Queues, SizeOf(Queues));
   if QueueDepth = 0 then
     QueueDepth := 1;
   Queues.QueueDepth := QueueDepth;
@@ -110,7 +113,7 @@ end;
 
 procedure InitializeSchedulerEntity(out Entity: TSchedulerEntity; Owner: Pointer; Priority: TSchedulerPriority);
 begin
-  FillChar(Entity, SizeOf(Entity), 0);
+  ZeroMemory(@Entity, SizeOf(Entity));
   Entity.Owner := Owner;
   Entity.Priority := Priority;
 end;

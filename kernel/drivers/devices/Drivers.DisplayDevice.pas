@@ -113,6 +113,10 @@ type
       memory, physically contiguous, and the routine. }
     CursorImagePhysical: QWord;
     UpdateCursor: TUpdateCursorRoutine;
+    { A KMS device's output shown as this display (Graphics.DisplayEmulation):
+      the card's minor and the connector's id (0: not one). }
+    GraphicsMinor: LongInt;
+    GraphicsConnectorId: LongWord;
     { The driver's own. }
     Context: Pointer;
   end;
@@ -468,6 +472,12 @@ begin
       Result := ShowCursor(Display, Request.ControlArgument <> 0);
     ControlDisplayGetCursorState:
       Request.Information := CursorState(Display);
+    ControlDisplayGetGraphicsOutput:
+      if Display^.Adapter.GraphicsConnectorId = 0 then
+        Result := ErrorUnsupported
+      else
+        Request.Information := PackPair(LongWord(Display^.Adapter.GraphicsMinor),
+          Display^.Adapter.GraphicsConnectorId);
   else
     Result := ErrorUnsupported;
   end;

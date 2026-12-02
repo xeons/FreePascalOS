@@ -1742,6 +1742,11 @@ const
     clamped to 0..65535) or (1 shl 32 when shown), and the moves the
     device was told of since the display was opened from bit 33 up. }
   ControlDisplayGetCursorState = 214;
+  { The graphics output a display device shows (a KMS device's connector
+    the kernel drives as a display, docs/Graphics.md): the card's minor
+    or (the connector's id shl 32); ErrorUnsupported for a display that
+    is not one. }
+  ControlDisplayGetGraphicsOutput = 215;
   { Requests of CallControlHandle on a file or directory handle: an
     advisory lock on the whole file, as flock does it. The lock belongs
     to the open file (shared by handles duplicated from it, passed to
@@ -2042,8 +2047,12 @@ const
   ErrorInProgress = 115;
   { A semaphore released past its limit. }
   ErrorOverflow = 75;
-  { A timer descriptor's timer was canceled by the clock being set. }
+  { A timer descriptor's timer was canceled by the clock being set; GPU
+    work a reset dropped (docs/Graphics.md). }
   ErrorCanceled = 125;
+  { A wait for a graphics sync object ran out of time (Linux's ETIME,
+    which libdrm and Mesa look for). }
+  ErrorTimerExpired = 62;
 
   { --- Standard handles ------------------------------------------------ }
 
