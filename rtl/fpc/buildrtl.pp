@@ -40,7 +40,7 @@ uses
   sysconst, sysutils, typinfo, math, types, rtlconsts, classes, fgl,
   unicodedata, character, charset, fpwidestring, unicodecasemapping, exactstringcompare,
   strutils, dateutils, varutils, variants, convutils, system.uitypes,
-  contnrs, syncobjs;
+  contnrs, syncobjs, dynlibs, dos, masks;
 
 implementation
 
