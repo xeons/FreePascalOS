@@ -37,11 +37,11 @@
     ProgramMenus/notepad/Pinned    the user's, in their order
     ProgramMenus/notepad/Tasks     the program's
 
-  each a list of lines (Configuration.ProgramMenuLists). A program
-  calls NoteOpened when it opens a document (the file manager a folder,
-  the browser a page), and SetProgramTasks once, at start; the shell
-  pins, unpins and forgets items. Program names that are not settings
-  names are ignored.
+  each a list of lines (Configuration.ProgramMenuLists; the store:
+  Configuration.ProgramMenuStore). A program calls NoteOpened when it
+  opens a document (the file manager a folder, the browser a page), and
+  SetProgramTasks once, at start; the shell pins, unpins and forgets
+  items. Program names that are not settings names are ignored.
 }
 unit Configuration.ProgramMenus;
 
@@ -52,12 +52,8 @@ interface
 
 uses
   SysUtils,
-  Configuration.ProgramMenuLists;
-
-const
-  ProgramMenusGroup = 'ProgramMenus';
-  MostRecent = 15;
-  MostFrequent = 15;
+  Configuration.ProgramMenuLists,
+  Configuration.ProgramMenuStore;
 
 { The name this program is known by: its executable's. }
 function CurrentProgramName: string;
@@ -85,7 +81,6 @@ implementation
 
 uses
   Configuration.Settings,
-  Configuration.Names,
   Configuration.Locations;
 
 function CurrentProgramName: string;
@@ -93,49 +88,13 @@ begin
   Result := ExtractFileName(ParamStr(0));
 end;
 
-function ListPath(const ProgramName, List: string): string;
-begin
-  Result := ProgramMenusGroup + SettingsPathSeparator + ProgramName + SettingsPathSeparator + List;
-end;
-
-function ReadLines(const ProgramName, List: string): TStringArray;
-var
-  Store: TSettings;
-begin
-  Result := nil;
-  if not IsSettingsName(ProgramName) then
-    Exit;
-  Store := OpenSettings;
-  try
-    Result := Store.ReadList(ListPath(ProgramName, List), nil);
-  finally
-    Store.Free;
-  end;
-end;
-
-procedure WriteLines(Store: TSettings; const ProgramName, List: string; const Lines: TStringArray);
-begin
-  Store.WriteList(ListPath(ProgramName, List), Lines);
-end;
-
 procedure NoteOpened(const ProgramName, Target, Title: string);
 var
   Store: TSettings;
-  Item: TProgramMenuItem;
-  Recent: TProgramMenuItems;
-  Frequent: TProgramMenuItems;
 begin
-  if not IsSettingsName(ProgramName) or (Target = '') then
-    Exit;
-  Item := ProgramMenuItem(Target, Title);
   Store := OpenSettings;
   try
-    Recent := DecodeMenuItems(Store.ReadList(ListPath(ProgramName, 'Recent'), nil));
-    Frequent := DecodeMenuItems(Store.ReadList(ListPath(ProgramName, 'Frequent'), nil));
-    PutFirst(Recent, Item, MostRecent);
-    CountOpened(Frequent, Item, MostFrequent);
-    WriteLines(Store, ProgramName, 'Recent', EncodeMenuItems(Recent));
-    WriteLines(Store, ProgramName, 'Frequent', EncodeMenuItems(Frequent));
+    NoteOpenedIn(Store, ProgramName, Target, Title);
   finally
     { Freeing the settings flushes them. }
     Store.Free;
@@ -150,24 +109,10 @@ end;
 procedure SetProgramTasks(const ProgramName: string; const Tasks: TProgramTasks);
 var
   Store: TSettings;
-  Lines: TStringArray;
-  Old: TStringArray;
-  Index: LongInt;
-  Same: Boolean;
 begin
-  if not IsSettingsName(ProgramName) then
-    Exit;
-  Lines := EncodeTasks(Tasks);
   Store := OpenSettings;
   try
-    { Written only when they change: every start sets them. }
-    Old := Store.ReadList(ListPath(ProgramName, 'Tasks'), nil);
-    Same := Length(Old) = Length(Lines);
-    for Index := 0 to High(Lines) do
-      if Same and (Old[Index] <> Lines[Index]) then
-        Same := False;
-    if not Same then
-      WriteLines(Store, ProgramName, 'Tasks', Lines);
+    SetProgramTasksIn(Store, ProgramName, Tasks);
   finally
     Store.Free;
   end;
@@ -179,70 +124,84 @@ begin
 end;
 
 function RecentItems(const ProgramName: string): TProgramMenuItems;
+var
+  Store: TSettings;
 begin
-  Result := DecodeMenuItems(ReadLines(ProgramName, 'Recent'));
+  Store := OpenSettings;
+  try
+    Result := RecentItemsIn(Store, ProgramName);
+  finally
+    Store.Free;
+  end;
 end;
 
 function FrequentItems(const ProgramName: string): TProgramMenuItems;
+var
+  Store: TSettings;
 begin
-  Result := DecodeMenuItems(ReadLines(ProgramName, 'Frequent'));
+  Store := OpenSettings;
+  try
+    Result := FrequentItemsIn(Store, ProgramName);
+  finally
+    Store.Free;
+  end;
 end;
 
 function PinnedItems(const ProgramName: string): TProgramMenuItems;
+var
+  Store: TSettings;
 begin
-  Result := DecodeMenuItems(ReadLines(ProgramName, 'Pinned'));
+  Store := OpenSettings;
+  try
+    Result := PinnedItemsIn(Store, ProgramName);
+  finally
+    Store.Free;
+  end;
 end;
 
 function ProgramTasks(const ProgramName: string): TProgramTasks;
-begin
-  Result := DecodeTasks(ReadLines(ProgramName, 'Tasks'));
-end;
-
-procedure ChangePinned(const ProgramName: string; const Item: TProgramMenuItem; Pin: Boolean);
 var
   Store: TSettings;
-  Pinned: TProgramMenuItems;
 begin
-  if not IsSettingsName(ProgramName) then
-    Exit;
   Store := OpenSettings;
   try
-    Pinned := DecodeMenuItems(Store.ReadList(ListPath(ProgramName, 'Pinned'), nil));
-    if Pin then
-      AddOnce(Pinned, Item)
-    else
-      RemoveTarget(Pinned, Item.Target);
-    WriteLines(Store, ProgramName, 'Pinned', EncodeMenuItems(Pinned));
+    Result := ProgramTasksIn(Store, ProgramName);
   finally
     Store.Free;
   end;
 end;
 
 procedure PinItem(const ProgramName: string; const Item: TProgramMenuItem);
+var
+  Store: TSettings;
 begin
-  ChangePinned(ProgramName, Item, True);
+  Store := OpenSettings;
+  try
+    ChangePinnedIn(Store, ProgramName, Item, True);
+  finally
+    Store.Free;
+  end;
 end;
 
 procedure UnpinItem(const ProgramName, Target: string);
+var
+  Store: TSettings;
 begin
-  ChangePinned(ProgramName, ProgramMenuItem(Target, ''), False);
+  Store := OpenSettings;
+  try
+    ChangePinnedIn(Store, ProgramName, ProgramMenuItem(Target, ''), False);
+  finally
+    Store.Free;
+  end;
 end;
 
 procedure ForgetItem(const ProgramName, Target: string);
 var
   Store: TSettings;
-  Items: TProgramMenuItems;
 begin
-  if not IsSettingsName(ProgramName) then
-    Exit;
   Store := OpenSettings;
   try
-    Items := DecodeMenuItems(Store.ReadList(ListPath(ProgramName, 'Recent'), nil));
-    RemoveTarget(Items, Target);
-    WriteLines(Store, ProgramName, 'Recent', EncodeMenuItems(Items));
-    Items := DecodeMenuItems(Store.ReadList(ListPath(ProgramName, 'Frequent'), nil));
-    RemoveTarget(Items, Target);
-    WriteLines(Store, ProgramName, 'Frequent', EncodeMenuItems(Items));
+    ForgetItemIn(Store, ProgramName, Target);
   finally
     Store.Free;
   end;

@@ -127,6 +127,7 @@ uses
   Controls.Text,
   Desktop.SmallPictures,
   Desktop.TaskbarSettings,
+  Desktop.TaskbarOptionStore,
   Desktop.Clock,
   Desktop.Report;
 

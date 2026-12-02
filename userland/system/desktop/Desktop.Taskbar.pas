@@ -190,6 +190,7 @@ uses
   Desktop.Clock,
   Desktop.Settings,
   Desktop.TaskbarSettings,
+  Desktop.TaskbarOptionStore,
   Desktop.TaskbarGeometry,
   Desktop.TaskbarPlace,
   Desktop.ProgramMenu,

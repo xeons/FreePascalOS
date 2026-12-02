@@ -49,6 +49,9 @@
 #                   docking, flow and table panels, split containers)
 #   make navigation-controls-test  Check the plain logic of libcontrols' tab
 #                   strip, breadcrumb bar, command bar and transfer rates on the host
+#   make shell-test  Check the taskbar's grouping, button layout, options and
+#                   program menus and the display server's virtual desktops,
+#                   snapping and shaking on the host
 #   make settings-test  Check the settings library on the host (files, escaping,
 #                   layering, two writers, damaged files, the network's
 #                   settings and state files)
@@ -265,7 +268,7 @@ KERNEL_LINKER_SCRIPT := kernel/link/$(ARCH).ld
 LOADER_EFI := $(BUILD_DIRECTORY)/$(EFI_BOOT_FILE)
 KERNEL_ELF := $(BUILD_DIRECTORY)/kernel.elf
 
-.PHONY: unicode-test runtime-text-test call-frame-info-test all loader kernel esp run debug test test-disk image font clean check-kernel imaging-controls-test icon-test apps-test paint-test aml-test region-tree-test mapped-file-test frame-run-test clock-page-test hpet-test mount-test scheduler-policy-test responsiveness-policy-test acpi-power-test sntp-test aslr-test acpi-device-test device-tree-test gem-descriptor-test serial-port-test hdmi-audio-test usb-descriptor-test nvme-queue-test acpi-table-test virtio-used-ring-test tcp-test drawing-test font-test text-test chart-test settings-test files-test browser-test controls-test date-controls-test suspend-stress \
+.PHONY: unicode-test runtime-text-test call-frame-info-test all loader kernel esp run debug test test-disk image font clean check-kernel imaging-controls-test icon-test apps-test paint-test aml-test region-tree-test mapped-file-test frame-run-test clock-page-test hpet-test mount-test scheduler-policy-test responsiveness-policy-test acpi-power-test sntp-test aslr-test acpi-device-test device-tree-test gem-descriptor-test serial-port-test hdmi-audio-test usb-descriptor-test nvme-queue-test acpi-table-test virtio-used-ring-test tcp-test drawing-test font-test text-test chart-test settings-test files-test browser-test controls-test date-controls-test shell-test suspend-stress \
 	crypto-test tls-test wget-test http-test ipv6-test network-protocol-test image-test compression-test archive-test decompression-test media-test video-test ssh-test netstat-test av1-test \
 	ports-test pkg-test quic-test css-test wasm-test wasm-spec-test wasm-spec-test-3 svg-test web-test javascript-test test262 test262-expectations web-layout-test webrender web-load-test web-script-test webbrowse wpt web-ipc-test navigation-controls-test update-fonts
 
@@ -619,7 +622,7 @@ $(TEST_DISK): scripts/make-test-disk.sh scripts/exfat-tool.py
 
 test-disk: $(TEST_DISK)
 
-test: unicode-test runtime-text-test c-abi-check c-abi-layout-test c-header-example-test call-frame-info-test native-fpc-test aml-test region-tree-test mapped-file-test frame-run-test mount-test file-system-image-test scheduler-policy-test responsiveness-policy-test clock-page-test aslr-test acpi-device-test acpi-power-test sntp-test device-tree-test gem-descriptor-test serial-port-test hdmi-audio-test usb-descriptor-test nvme-queue-test acpi-table-test virtio-used-ring-test tcp-test pi5-eeprom-test drawing-test font-test text-test chart-test settings-test files-test browser-test controls-test date-controls-test apps-test paint-test crypto-test tls-test wget-test http-test ipv6-test network-protocol-test image-test compression-test archive-test decompression-test media-test video-test ssh-test netstat-test av1-test \
+test: unicode-test runtime-text-test c-abi-check c-abi-layout-test c-header-example-test call-frame-info-test native-fpc-test aml-test region-tree-test mapped-file-test frame-run-test mount-test file-system-image-test scheduler-policy-test responsiveness-policy-test clock-page-test aslr-test acpi-device-test acpi-power-test sntp-test device-tree-test gem-descriptor-test serial-port-test hdmi-audio-test usb-descriptor-test nvme-queue-test acpi-table-test virtio-used-ring-test tcp-test pi5-eeprom-test drawing-test font-test text-test chart-test settings-test files-test browser-test controls-test date-controls-test shell-test apps-test paint-test crypto-test tls-test wget-test http-test ipv6-test network-protocol-test image-test compression-test archive-test decompression-test media-test video-test ssh-test netstat-test av1-test \
 		quic-test css-test wasm-test svg-test web-test javascript-test web-layout-test web-load-test web-script-test web-ipc-test navigation-controls-test imaging-controls-test icon-test cache-policy-test ports-test pkg-test hpet-test clang-driver-test esp $(TEST_DISK) \
 		$(SYSTEM_DISK)
 	scripts/test-qemu.sh $(ARCH) $(ESP_DIRECTORY) $(TEST_DISK) $(SYSTEM_DISK)
@@ -1384,6 +1387,31 @@ settings-test: $(SETTINGS_TEST)
 	@$(SETTINGS_TEST) > build/tools/settings-test.out || \
 		{ grep -A2 FAIL build/tools/settings-test.out; echo "SETTINGS TEST FAILED (build/tools/settings-test.out)"; exit 1; }
 	@echo "SETTINGS TEST PASSED: $$(tail -n 1 build/tools/settings-test.out | cut -d ' ' -f 2-)"
+
+# The plain logic of the desktop shell's taskbar (grouping and laying out
+# buttons, its place, options and settings, arranging windows, programs'
+# menus) and of the display server's window management (virtual desktops,
+# snapping, shaking) builds for the host too, and is checked there; the
+# settings in memory as the settings test keeps them.
+SHELL_TEST := build/tools/ShellTest
+SHELL_TEST_SOURCES := $(wildcard tools/ShellTest/*.pas) tools/SettingsTest/SettingsTest.MemoryStorage.pas \
+	userland/system/displayserver/Server.DesktopRules.pas userland/system/displayserver/Server.SnapGeometry.pas \
+	userland/system/displayserver/Server.ShakeDetector.pas userland/system/desktop/Desktop.TaskbarOptions.pas \
+	userland/system/desktop/Desktop.TaskGroups.pas userland/system/desktop/Desktop.TaskLayout.pas \
+	userland/system/desktop/Desktop.TaskbarGeometry.pas userland/system/desktop/Desktop.WindowArrangement.pas \
+	userland/system/desktop/Desktop.TaskbarOptionStore.pas userland/system/desktop/Desktop.ProgramMenuRows.pas \
+	userland/lib/drawing/Drawing.Rectangles.pas $(SETTINGS_TEST_SOURCES)
+
+$(SHELL_TEST): $(SHELL_TEST_SOURCES)
+	@mkdir -p build/tools/shell-test-units
+	fpc -Mobjfpc -O2 -Cr -vew -Futools/ShellTest -Futools/SettingsTest -Fuuserland/system/displayserver \
+		-Fuuserland/system/desktop -Fuuserland/lib/drawing -Fuuserland/lib/configuration -Fuuserland/lib/system \
+		-Fushared -Fishared -FUbuild/tools/shell-test-units -o$@ tools/ShellTest/ShellTest.pas
+
+shell-test: $(SHELL_TEST)
+	@$(SHELL_TEST) > build/tools/shell-test.out || \
+		{ grep -A1 FAIL build/tools/shell-test.out; echo "SHELL TEST FAILED (build/tools/shell-test.out)"; exit 1; }
+	@echo "SHELL TEST PASSED: $$(tail -n 1 build/tools/shell-test.out | cut -d ' ' -f 3-)"
 
 # libcryptography's algorithms for TLS (all but Crypto.Random, which needs
 # the kernel) build for the host too, and are checked there against

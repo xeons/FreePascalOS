@@ -63,6 +63,7 @@ uses
   Configuration.ProgramInfo,
   Configuration.ProgramFolders,
   Configuration.ProgramMenuLists,
+  Configuration.ProgramMenuStore,
   Configuration.ProgramMenus;
 
 implementation
