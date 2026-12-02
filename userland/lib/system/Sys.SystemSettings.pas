@@ -108,11 +108,15 @@ const
     DHCP gives); SearchDomain: where names without a dot are looked up
     (or empty). Written to Network.settings as above. }
   SystemRequestSetDnsServers = 12;
-  { Text: the theme's key (Windowing.Theme: "sunrise", "classic"), a
+  { Text: the theme's key (Windowing.Theme: "contour", "classic"), a
     short name of lower-case letters, digits and hyphens; remembered as
     Appearance/Theme, which the display server and every program
     follow. Anyone may, as the look is the machine's. }
   SystemRequestSetTheme = 13;
+  { Text: the accent (Windowing.Accents: a preset's name, "blue", or a
+    colour, "#1f6feb"); remembered as Appearance/Accent, which the
+    themes that follow an accent use. Anyone may, as with the theme. }
+  SystemRequestSetAccent = 14;
 
   SystemFlagMuted = $01;
   SystemFlagAdministrator = $02;

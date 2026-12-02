@@ -23,7 +23,7 @@
 }
 
 {
-  The Sunrise theme, the default: classic-modern, warm and crisp.
+  The Sunrise theme: classic-modern, warm and crisp.
   Golden title bars deepening from light yellow to amber, with gold
   bevelled title buttons and heavy black glyphs; a cool lavender-grey
   face with honest raised and sunken bevels; gold header bands on group
@@ -45,6 +45,9 @@ uses
 function SunriseThemeValues: TTheme;
 
 implementation
+
+uses
+  Windowing.Accents;
 
 const
   { The gold of title bars, header bands and the Start button. }
@@ -224,6 +227,7 @@ begin
   SetSunriseStyle(Result);
   SetSunriseMetrics(Result);
   SetSunriseControlLook(Result);
+  FillAccentFromTheme(Result);
 end;
 
 end.

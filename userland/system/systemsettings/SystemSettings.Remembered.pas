@@ -24,7 +24,8 @@
     Sound/N/Volume        output N's volume, 0-100
     Sound/N/Muted         whether output N is muted
     Sound/DefaultOutput   the default output's number
-    Appearance/Theme      the theme's key (sunrise, classic)
+    Appearance/Theme      the theme's key (contour, contour-dark, sunrise, classic)
+    Appearance/Accent     the accent: a preset's name (blue) or #rrggbb
 
   At start the service gives the kernel what is kept (the kernel starts
   in UTC, every output at its driver's volume, the first output the
@@ -45,6 +46,7 @@ function RememberTimeZone(const Name: string): LongInt;
 function RememberOutput(Output: Integer; Volume: LongWord; Muted: Boolean): LongInt;
 function RememberDefaultOutput(Output: Integer): LongInt;
 function RememberTheme(const Key: string): LongInt;
+function RememberAccent(const Accent: string): LongInt;
 
 implementation
 
@@ -62,6 +64,7 @@ const
   TimeZoneSetting = 'Time/Zone';
   DefaultOutputSetting = 'Sound/DefaultOutput';
   ThemeSetting = 'Appearance/Theme';
+  AccentSetting = 'Appearance/Accent';
 
 function VolumeSetting(Output: Integer): string;
 begin
@@ -155,6 +158,15 @@ var
 begin
   Store := OpenSystemSettings;
   Store.WriteInteger(DefaultOutputSetting, Output, ScopeSystem);
+  Result := Keep(Store);
+end;
+
+function RememberAccent(const Accent: string): LongInt;
+var
+  Store: TSettings;
+begin
+  Store := OpenSystemSettings;
+  Store.WriteString(AccentSetting, Accent, ScopeSystem);
   Result := Keep(Store);
 end;
 

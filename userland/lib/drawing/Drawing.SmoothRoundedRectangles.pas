@@ -63,11 +63,18 @@ procedure FillSmoothRoundedRectangle(const Canvas: TCanvas; const Bounds: TRecta
   Color: TColor);
 procedure DrawSmoothRoundedRectangleOutline(const Canvas: TCanvas; const Bounds: TRectangle; Radius,
   Thickness: Double; Color: TColor);
+{ The rounded rectangle filled with a vertical gradient: TopColor on its
+  first row of pixels to BottomColor on its last (a row at a time, its
+  edges anti-aliased). }
+procedure FillSmoothRoundedRectangleGradient(const Canvas: TCanvas; const Bounds: TRectangle; Radius: Double;
+  TopColor, BottomColor: TColor);
 
 implementation
 
 uses
-  Math;
+  Math,
+  Drawing.Regions,
+  Drawing.CoverageBlending;
 
 const
   { How far an edge may stray from a corner's arc, in pixels. }
@@ -278,6 +285,42 @@ begin
     AddShapeRoundedRectangle(Shape, Bounds.Left + Thickness, Bounds.Top + Thickness, Bounds.Right - Thickness,
       Bounds.Bottom - Thickness, Max(0, Radius - Thickness), False);
   FillShape(Canvas, Shape, Color);
+end;
+
+procedure FillSmoothRoundedRectangleGradient(const Canvas: TCanvas; const Bounds: TRectangle; Radius: Double;
+  TopColor, BottomColor: TColor);
+var
+  Shape: TCoverageShape;
+  OnSurface: TRectangle;
+  Area: TRectangle;
+  Coverage: TCoverageBytes;
+  Width: LongInt;
+  Steps: LongInt;
+  Y: LongInt;
+  Color: TColor;
+begin
+  if RectangleIsEmpty(Bounds) then
+    Exit;
+  if TopColor = BottomColor then
+  begin
+    FillSmoothRoundedRectangle(Canvas, Bounds, Radius, TopColor);
+    Exit;
+  end;
+  OnSurface := OffsetRectangle(Bounds, Canvas.OriginX, Canvas.OriginY);
+  if not IntersectRectangles(OnSurface, RegionBounds(Canvas.Clip), Area) then
+    Exit;
+  BeginShape(Shape);
+  AddShapeRoundedRectangle(Shape, OnSurface.Left, OnSurface.Top, OnSurface.Right, OnSurface.Bottom, Radius, True);
+  Coverage := ShapeCoverageBytes(Shape, Area, FillRuleNonZero);
+  Width := RectangleWidth(Area);
+  Steps := RectangleHeight(OnSurface) - 1;
+  if Steps < 1 then
+    Steps := 1;
+  for Y := Area.Top to Area.Bottom - 1 do
+  begin
+    Color := MixColors(TopColor, BottomColor, Byte(((Y - OnSurface.Top) * 255 + Steps div 2) div Steps));
+    BlendMaskSpan(Canvas, Y, Area.Left, @Coverage[(Y - Area.Top) * Width], Width, Color);
+  end;
 end;
 
 end.

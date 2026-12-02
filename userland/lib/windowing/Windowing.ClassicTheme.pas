@@ -46,6 +46,7 @@ function ClassicThemeValues: TTheme;
 implementation
 
 uses
+  Windowing.Accents,
   Drawing.Colors;
 
 procedure SetClassicColors(var Values: TTheme);
@@ -215,6 +216,7 @@ begin
   SetClassicStyle(Result);
   SetClassicMetrics(Result);
   SetClassicControlLook(Result);
+  FillAccentFromTheme(Result);
 end;
 
 end.

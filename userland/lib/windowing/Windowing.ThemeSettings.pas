@@ -26,7 +26,10 @@
   Which theme is in use: the system's setting Appearance/Theme (a
   theme's key, Windowing.Theme), the same for every user and for the
   display server, so frames and controls always match. Missing or
-  naming no theme: the default (Sunrise).
+  naming no theme: the default (Contour). A theme that follows the
+  accent (TTheme.AccentFollowsSetting) takes it from Appearance/Accent
+  (Windowing.Accents: a preset's name or "#rrggbb"; missing or wrong:
+  the default blue), the same for everyone too.
 
   It is the machine's look, so anyone may change it: the Control Panel
   asks the system settings service (SystemRequestSetTheme), root may
@@ -43,6 +46,9 @@ unit Windowing.ThemeSettings;
 
 interface
 
+uses
+  Drawing.Colors;
+
 const
   AppearanceGroup = 'Appearance';
   ThemeSetting = 'Appearance/Theme';
@@ -51,6 +57,10 @@ const
 
 { The theme's key the system's settings name ('' when none). }
 function SystemThemeKey: string;
+{ The accent the system's settings name (the setting's text, '' when
+  none; and the colour, the default when none or not one). }
+function SystemAccentText: string;
+function SystemAccent: TColor;
 { Puts the theme the system's settings name in Theme; True if that
   changed which theme Theme is. }
 function ApplySystemTheme: Boolean;
@@ -60,7 +70,8 @@ implementation
 uses
   Configuration.Settings,
   Configuration.Locations,
-  Windowing.Theme;
+  Windowing.Theme,
+  Windowing.Accents;
 
 function SystemThemeKey: string;
 var
@@ -74,13 +85,34 @@ begin
   end;
 end;
 
+function SystemAccentText: string;
+var
+  Store: TSettings;
+begin
+  Store := OpenSystemSettings;
+  try
+    Result := Store.ReadString(AccentSetting, '');
+  finally
+    Store.Free;
+  end;
+end;
+
+function SystemAccent: TColor;
+begin
+  ParseAccent(SystemAccentText, Result);
+end;
+
 function ApplySystemTheme: Boolean;
 var
   Before: string;
+  AccentBefore: TColor;
 begin
   Before := Theme.Key;
+  AccentBefore := Theme.Accent;
   LoadThemeByKey(SystemThemeKey);
-  Result := Theme.Key <> Before;
+  if Theme.AccentFollowsSetting then
+    ApplyAccent(Theme, SystemAccent);
+  Result := (Theme.Key <> Before) or (Theme.Accent <> AccentBefore);
 end;
 
 end.

@@ -125,6 +125,35 @@ begin
     Say('theme ' + Key + ' kept');
 end;
 
+{ A preset's name (as a theme's key: letters, digits and hyphens) or
+  "#" and six hexadecimal digits. }
+function IsAccentText(const Text: string): Boolean;
+var
+  Index: Integer;
+begin
+  if (Length(Text) = 7) and (Text[1] = '#') then
+  begin
+    Result := True;
+    for Index := 2 to 7 do
+      if not (Text[Index] in ['0'..'9', 'a'..'f', 'A'..'F']) then
+        Result := False;
+  end
+  else
+    Result := IsThemeKey(Text);
+end;
+
+function SetAccent(const Request: TSystemSettingsRequest): LongInt;
+var
+  Accent: string;
+begin
+  Accent := LowerCase(TextOf(Request.Text));
+  if not IsAccentText(Accent) then
+    Exit(ErrorInvalidArgument);
+  Result := RememberAccent(Accent);
+  if Result = ErrorNone then
+    Say('accent ' + Accent + ' kept');
+end;
+
 function AddAccount(const Request: TSystemSettingsRequest): LongInt;
 var
   Name: string;
@@ -196,6 +225,7 @@ begin
     SystemRequestSetNetworkInterface: Result := SetNetworkInterface(Request);
     SystemRequestSetDnsServers: Result := SetDnsServers(Request);
     SystemRequestSetTheme: Result := SetTheme(Request);
+    SystemRequestSetAccent: Result := SetAccent(Request);
   else
     Result := ErrorInvalidArgument;
   end;
