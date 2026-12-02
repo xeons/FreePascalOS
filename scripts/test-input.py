@@ -2563,13 +2563,15 @@ if 'task-First' in place:
     hold_key('shift', True)
     right_click_at(*place['task-First'])
     hold_key('shift', False)
+    wait_for_shell_log(['place context-restore'], 10)
     place = shell_places('CONTEXT')
     if 'context-restore' in place:
         click_at(*place['context-restore'])
 type_on_serial(b'm=DONE; cat /tmp/w5.log; echo RESTORED $m\r')
 wait_for('RESTORED DONE', 10)
 checks.append(('desktop: a taskbar button\'s menu restores its window',
-               re.search(rb'resized 1280 748\r?\n(moved 100 100\r?\n)?resized 300 200', log_since('MAXIMIZED DONE'))
+               re.search(rb'resized 1280 748\r?\n(key 0x\w+\r?\n)*(moved 100 100\r?\n)?resized 300 200',
+                         log_since('MAXIMIZED DONE'))
                is not None))
 type_on_serial(b'wintest -t Low -x 600 -y 700 > /tmp/w6.log &\r')
 time.sleep(2)
@@ -2605,6 +2607,7 @@ checks.append(('window icons: a program\'s icon in its title bar and on its task
                button_icon_red))
 if 'task-Controls-tour' in place:
     right_click_at(*place['task-Controls-tour'])
+    wait_for_shell_log(['place menu-close-window'], 10)
     place = shell_places('TOURMENU')
     if 'menu-close-window' in place:
         click_at(*place['menu-close-window'])
@@ -2674,6 +2677,14 @@ def job_pid(marker):
     return int(found[-1]) if found else 0
 
 
+def taskbar_buttons():
+    # The taskbar's buttons now: the desktop's latest "buttons" line (the
+    # places are every place ever said, so a button that went is still
+    # among them).
+    lines = re.findall(rb'\nbuttons([^\r\n]*)', bytes(received))
+    return lines[-1].decode().split() if lines else []
+
+
 def wintest_log(marker):
     type_on_serial(b'm=DONE; cat /tmp/w7.log; echo ' + marker.encode() + b' $m\r')
     wait_for(marker + ' DONE', 10)
@@ -2707,6 +2718,7 @@ wait_for_shell_log(['place task-Calculator'], 20)
 place = shell_places('CALCULATOR')
 if 'task-Calculator' in place:
     right_click_at(*place['task-Calculator'])
+    wait_for_shell_log(['place menu-pin-this-program-to-the-taskbar'], 10)
     place = shell_places('PROGRAMMENU')
     if 'menu-pin-this-program-to-the-taskbar' in place:
         click_at(*place['menu-pin-this-program-to-the-taskbar'])
@@ -2725,6 +2737,7 @@ checks.append(('taskbar: a program pinned from its menu keeps a button that star
                pinned_kept and b'pinned-start calculator' in log_since('PINNEDBUTTON $m')))
 if 'task-Calculator' in place:
     right_click_at(*place['task-Calculator'])
+    wait_for_shell_log(['place menu-unpin-this-program-from-the-taskbar'], 10)
     place = shell_places('UNPINMENU')
     if 'menu-unpin-this-program-from-the-taskbar' in place:
         click_at(*place['menu-unpin-this-program-from-the-taskbar'])
@@ -2736,21 +2749,23 @@ if 'task-Calculator' in place:
     if 'menu-close-window' in place:
         click_at(*place['menu-close-window'])
         wait_for_shell_log(['task-gone'], 20)
-place = shell_places('CALCGONE')
+shell_places('CALCGONE')
 checks.append(('taskbar: unpinned, the program\'s button goes with its window',
-               b'unpinned calculator' in log_since('UNPINMENU $m') and 'pinned-calculator' not in place and
-               'task-Calculator' not in place))
+               b'unpinned calculator' in log_since('UNPINMENU $m') and 'pinned-calculator' not in taskbar_buttons()
+               and 'task-Calculator' not in taskbar_buttons()))
 type_on_serial(b'settings set Taskbar/Combine always; m=DONE; echo COMBINED $m\r')
 wait_for('COMBINED DONE', 10)
 time.sleep(1.5)
-place = shell_places('GROUPED')
-grouped = 'group-wintest' in place and 'task-Pinned' not in place and 'task-Low' not in place
+shell_places('GROUPED')
+buttons = taskbar_buttons()
+grouped = 'group-wintest' in buttons and 'task-Pinned' not in buttons and 'task-Low' not in buttons
 type_on_serial(b'settings delete Taskbar/Combine; m=DONE; echo UNCOMBINED $m\r')
 wait_for('UNCOMBINED DONE', 10)
 time.sleep(1.5)
 place = shell_places('UNGROUPED')
+buttons = taskbar_buttons()
 checks.append(('taskbar: a program\'s windows combined on one button, and apart again',
-               grouped and 'task-Pinned' in place and 'task-Low' in place))
+               grouped and 'task-Pinned' in buttons and 'task-Low' in buttons))
 wintest_log('BEFORE-SHOW-DESKTOP')
 if 'show-desktop' in place:
     click_at(*place['show-desktop'])
@@ -2763,8 +2778,8 @@ else:
     hidden = shown = take_screen()
 show_log = wintest_log('SHOWN-DESKTOP')
 checks.append(('taskbar: the show-desktop button minimizes the windows and brings them back',
-               b'visible 0' in show_log and b'visible 1' in show_log and hidden(320, 220) != 'f0e8d0' and
-               shown(320, 220) == 'f0e8d0'))
+               b'visible 0' in show_log and b'visible 1' in show_log and hidden(500, 300) != 'f0e8d0' and
+               shown(500, 300) == 'f0e8d0'))
 click_at(320, 220)
 press('meta_l-left')
 time.sleep(1.5)
@@ -2786,8 +2801,8 @@ place = shell_places('DESKTOPS')
 desktops_log = log_since('BEFORE-SHOW-DESKTOP')
 checks.append(('virtual desktops: Ctrl+Super+Right shows the next, without the window; Ctrl+Super+Left the first',
                b'desktops 1 4' in desktops_log and b'desktops 0 4' in desktops_log and
-               before_switch(320, 220) == 'f0e8d0' and other_desktop(320, 220) != 'f0e8d0' and
-               back_again(320, 220) == 'f0e8d0'))
+               before_switch(500, 300) == 'f0e8d0' and other_desktop(500, 300) != 'f0e8d0' and
+               back_again(500, 300) == 'f0e8d0'))
 click_at(320, 220)
 press('shift-ctrl-meta_l-right')
 time.sleep(1.5)
@@ -2802,7 +2817,7 @@ press('shift-ctrl-meta_l-left')
 time.sleep(1.5)
 place = shell_places('MOVED')
 checks.append(('virtual desktops: Shift+Ctrl+Super+Right takes the active window to the next desktop',
-               taken_along(320, 220) == 'f0e8d0' and left_behind(320, 220) != 'f0e8d0' and
+               taken_along(500, 300) == 'f0e8d0' and left_behind(500, 300) != 'f0e8d0' and
                re.search(rb'task \d+ active Pinned', log_since('DESKTOPS $m')) is not None))
 press('alt-tab')
 time.sleep(1.5)

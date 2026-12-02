@@ -32,10 +32,11 @@
   another order; a pinned program's new place is kept. The pointer
   resting on a button asks for its thumbnails (OnPreview).
 
-  Each change is said ("task-button PROGRAM N CAPTIONED" when the
-  buttons are laid out again) and where each button is ("place
-  task-TITLE X Y" for a window's, "place pinned-PROGRAM X Y" for a
-  program's).
+  Where each button is is said ("place task-TITLE X Y" for a window's,
+  "place group-PROGRAM X Y" for a program's several windows, "place
+  pinned-PROGRAM X Y" for a pinned program's without windows), and
+  every button there is in one line when that changes ("buttons
+  NAME...").
 }
 unit Desktop.TaskBand;
 
@@ -80,6 +81,8 @@ type
     FOnMenu: TTaskMenuEvent;
     FOnPreview: TTaskPreviewEvent;
     FOnPinnedChanged: TTaskBandEvent;
+    { The buttons last said ("buttons NAME..."). }
+    FToldButtons: string;
     function ButtonCount: LongInt;
     function Button(Index: LongInt): TTaskButton;
     function GroupedWindows: TGroupedWindows;
@@ -411,10 +414,12 @@ var
   Place: TRectangle;
   Name: string;
   Window: TWindow;
+  Names: string;
 begin
   if Host = nil then
     Exit;
   Window := TWindow(Host.OwnerWindow);
+  Names := '';
   for Index := 0 to ButtonCount - 1 do
   begin
     Place := Button(Index).PixelBounds;
@@ -425,12 +430,19 @@ begin
     else
       Name := 'pinned-' + GroupProgram(Button(Index).Group);
     SayPlace(Name, Window, (Place.Left + Place.Right) div 2, (Place.Top + Place.Bottom) div 2);
+    Names := Names + ' ' + StringReplace(Name, ' ', '-', [rfReplaceAll]);
     if Button(Index).Look.WindowCount = 1 then
     begin
       Place := OffsetRectangle(Button(Index).IconBox, Place.Left, Place.Top);
       SayPlace('task-icon-' + Button(Index).Look.Caption, Window, (Place.Left + Place.Right) div 2,
         (Place.Top + Place.Bottom) div 2);
     end;
+  end;
+  { Every button there is now, in one line, when that changed. }
+  if Names <> FToldButtons then
+  begin
+    FToldButtons := Names;
+    Say('buttons' + Names);
   end;
 end;
 
