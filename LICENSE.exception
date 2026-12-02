@@ -1,0 +1,56 @@
+# FreePascalOS Platform Linking Exception
+Version 1.0
+
+Additional permissions under Section 7 of the GNU General Public License, version 3.
+
+## 1. Purpose
+
+The purpose of this exception is to permit the development, distribution, and execution of independently licensed applications targeting FreePascalOS while preserving the copyleft requirements of the GNU General Public License for FreePascalOS itself and its constituent components.
+
+## 2. Definitions
+
+**FreePascalOS** refers to the FreePascalOS operating system, including its kernel, hardware abstraction layers, system services, system libraries, runtime libraries, and associated software components.
+
+**Covered Component** refers to a component of FreePascalOS licensed under the GNU General Public License, version 3, for which the applicable copyright holders have expressly granted this exception.
+
+**Independent Application** refers to a software program or module that is not otherwise derived from the implementation of a Covered Component, except through the activities expressly permitted by this exception.
+
+**FreePascalOS Environment** refers to an execution environment provided by FreePascalOS, including modified versions of FreePascalOS and instances executing on physical hardware, within virtual machines, or through hardware emulation.
+
+## 3. Application Development and Distribution
+
+The copyright holders grant permission to develop, compile, reproduce, execute, and distribute Independent Applications targeting the FreePascalOS Environment under licensing terms of the application's author's or distributor's choice, including proprietary, commercial, and open-source licenses.
+
+An Independent Application shall not become subject to the GNU General Public License solely because it:
+
+- Executes within the FreePascalOS Environment.
+- Invokes FreePascalOS system calls or system services.
+- Utilizes public application programming interfaces (APIs) or application binary interfaces (ABIs).
+- Utilizes covered system libraries, runtime libraries, or software development kits.
+- Communicates with FreePascalOS components through supported interfaces or interprocess communication mechanisms.
+
+## 4. Static and Dynamic Linking
+
+Permission is granted to statically or dynamically link Covered Components with Independent Applications targeting the FreePascalOS Environment and to reproduce and distribute the resulting executables under licensing terms of the distributor's choice, subject to the conditions of this exception.
+
+This permission includes the incorporation of covered interface declarations, Pascal unit interfaces, constants, type definitions, inline functions, macros, and compiler-generated runtime code where necessary for the compilation, linking, and execution of an Independent Application.
+
+The licensing terms of an Independent Application need not be compatible with the GNU General Public License solely as a consequence of exercising these additional permissions.
+
+## 5. Platform Limitation
+
+The additional permissions granted by this exception apply exclusively to Independent Applications, or platform-specific builds thereof, targeting execution within the FreePascalOS Environment.
+
+This exception does not grant additional permissions for the incorporation, porting, adaptation, or static or dynamic linking of Covered Components into applications targeting execution independently of FreePascalOS or within another operating system environment.
+
+The use of Covered Components within compatibility layers, reimplementations, or other environments that do not constitute an instance or modified version of FreePascalOS is not covered by this exception.
+
+Applications targeting multiple operating systems may benefit from this exception for their FreePascalOS-specific builds. Builds targeting other operating systems do not receive these additional permissions.
+
+Activities outside the scope of this exception remain governed by the GNU General Public License without the additional permissions granted herein, unless separately authorized by the applicable copyright holders.
+
+## 6. Preservation of Copyleft
+
+This exception does not exempt FreePascalOS, Covered Components, modifications to Covered Components, or derivative works of their implementations from the applicable requirements of the GNU General Public License, except as expressly provided herein.
+
+When conveying

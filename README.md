@@ -586,10 +586,15 @@ docs/               Architecture notes
 
 ## License
 
-FreePascalOS is free software: you can redistribute it and/or modify it
-under the terms of the GNU General Public License as published by the Free
-Software Foundation, either version 3 of the License, or (at your option)
-any later version. See `LICENSE` for the full text.
+FreePascalOS is licensed under the **GNU General Public License, version 3 (GPLv3)**, with additional permissions granted to designated components under the **FreePascalOS Platform Linking Exception (FPOS-PLE), Version 1.0**.
+
+The exception permits independent applications targeting FreePascalOS to be developed and distributed under licensing terms of their choice, including proprietary, commercial, and open-source licenses. Applications may utilize system calls, public APIs, and statically or dynamically link against covered system libraries and runtime components without becoming subject to GPLv3 solely as a result of such use.
+
+The additional permissions are specific to the FreePascalOS operating system environment, including supported forks, virtualized instances, and emulated environments. They do not extend to applications targeting other operating systems or to the incorporation of covered libraries into unrelated proprietary software.
+
+FreePascalOS itself, its covered system components, and modifications to their implementations remain subject to GPLv3.
+
+See [LICENSE](LICENSE) and [LICENSE.exception](LICENSE.exception) for the complete licensing terms.
 
 ## Licenses of included material
 
