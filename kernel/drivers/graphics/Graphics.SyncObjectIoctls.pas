@@ -183,8 +183,8 @@ var
 begin
   if List.Objects <> nil then
   begin
-    for Index := 0 to List.Count - 1 do
-      DereferenceSyncObject(List.Objects[Index]);
+    for Index := 1 to List.Count do
+      DereferenceSyncObject(List.Objects[Index - 1]);
     FreeKernelMemory(List.Objects);
   end;
   if List.Points <> nil then
