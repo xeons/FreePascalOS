@@ -1,0 +1,10 @@
+# The boot menu's "hardware report" choice (kernel option mode=report):
+# writes the hardware report onto the boot volume (the USB stick the
+# machine started from, FreePascalOS/reports), then powers the machine
+# off. Nothing else starts in that mode.
+description   = Hardware report onto the boot volume, then power off
+program       = /bin/hwreport
+arguments     = --power-off
+console       = yes
+modes         = report
+restart       = never
