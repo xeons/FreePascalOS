@@ -83,6 +83,9 @@ type
     FOnPinnedChanged: TTaskBandEvent;
     { The buttons last said ("buttons NAME..."). }
     FToldButtons: string;
+    { Where the buttons were last said to be. }
+    FToldPlaces: string;
+    function ButtonPlaceName(Index: LongInt): string;
     function ButtonCount: LongInt;
     function Button(Index: LongInt): TTaskButton;
     function GroupedWindows: TGroupedWindows;
@@ -408,29 +411,46 @@ begin
   Refresh;
 end;
 
+{ The name a button's place is said under. }
+function TTaskBand.ButtonPlaceName(Index: LongInt): string;
+begin
+  if Button(Index).Look.WindowCount = 1 then
+    Result := 'task-' + Button(Index).Look.Caption
+  else if Button(Index).Look.WindowCount > 1 then
+    Result := 'group-' + GroupProgram(Button(Index).Group)
+  else
+    Result := 'pinned-' + GroupProgram(Button(Index).Group);
+end;
+
 procedure TTaskBand.TellPlaces;
 var
   Index: LongInt;
   Place: TRectangle;
-  Name: string;
   Window: TWindow;
   Names: string;
+  Places: string;
 begin
   if Host = nil then
     Exit;
   Window := TWindow(Host.OwnerWindow);
+  { Said again only when a button came, went or moved (the band is laid
+    out again at every change of a window). }
+  Places := Format('%d,%d', [Window.ScreenLeft, Window.ScreenTop]);
+  for Index := 0 to ButtonCount - 1 do
+  begin
+    Place := Button(Index).PixelBounds;
+    Places := Places + Format(' %s@%d,%d,%d,%d', [ButtonPlaceName(Index), Place.Left, Place.Top, Place.Right,
+      Place.Bottom]);
+  end;
+  if Places = FToldPlaces then
+    Exit;
+  FToldPlaces := Places;
   Names := '';
   for Index := 0 to ButtonCount - 1 do
   begin
     Place := Button(Index).PixelBounds;
-    if Button(Index).Look.WindowCount = 1 then
-      Name := 'task-' + Button(Index).Look.Caption
-    else if Button(Index).Look.WindowCount > 1 then
-      Name := 'group-' + GroupProgram(Button(Index).Group)
-    else
-      Name := 'pinned-' + GroupProgram(Button(Index).Group);
-    SayPlace(Name, Window, (Place.Left + Place.Right) div 2, (Place.Top + Place.Bottom) div 2);
-    Names := Names + ' ' + StringReplace(Name, ' ', '-', [rfReplaceAll]);
+    SayPlace(ButtonPlaceName(Index), Window, (Place.Left + Place.Right) div 2, (Place.Top + Place.Bottom) div 2);
+    Names := Names + ' ' + StringReplace(ButtonPlaceName(Index), ' ', '-', [rfReplaceAll]);
     if Button(Index).Look.WindowCount = 1 then
     begin
       Place := OffsetRectangle(Button(Index).IconBox, Place.Left, Place.Top);

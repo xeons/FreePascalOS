@@ -139,6 +139,7 @@ var
 begin
   if not FEditor.Modified then
     Exit(True);
+  Say('asking save');
   Answer := ShowMessageBox(ProgramName, 'The text in ' + DocumentName + ' has changed.'#10#10 +
     'Do you want to save the changes?', MessageYesNoCancel, SignWarning, Self);
   case Answer of

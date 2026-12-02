@@ -2484,6 +2484,32 @@ def shell_places(marker):
     return places()
 
 
+shell_counts = [0]
+
+
+def shell_log_count(line_start):
+    # How many lines of the shell's log start with LINE_START (counted by
+    # grep in the system: far less to send over the serial line than the
+    # whole log, which grows long).
+    shell_counts[0] += 1
+    marker = 'COUNT' + str(shell_counts[0])
+    type_on_serial(b"m=DONE; grep -c '^" + line_start.encode() + b"' /tmp/s.log; echo " + marker.encode() + b' $m\r')
+    wait_for(marker + ' DONE', 10)
+    found = re.findall(rb'\n(\d+)\r?\n' + marker.encode() + rb' DONE', bytes(received))
+    return int(found[-1]) if found else 0
+
+
+def wait_for_new_place(name, seconds, before):
+    # Until the shell said where NAME is more often than BEFORE times (a
+    # menu opened again: its items are said each time it opens).
+    deadline = time.time() + seconds
+    while time.time() < deadline:
+        if shell_log_count('place ' + name + ' ') > before:
+            return True
+        time.sleep(0.5)
+    return False
+
+
 def log_since(marker):
     return bytes(received[received.rfind(marker.encode()):])
 
@@ -2579,6 +2605,16 @@ type_on_serial(b'm=DONE; cat /tmp/w6.log; echo LOW $m\r')
 checks.append(('desktop: a new window is placed inside the work area',
                wait_for('LOW DONE', 10) and b'moved 600 566' in log_since('w6.log; echo LOW')))
 place = shell_places('ICONS')
+if 'task-First' in place:
+    minimize_items = shell_log_count('place context-minimize ')
+    hold_key('shift', True)
+    right_click_at(*place['task-First'])
+    hold_key('shift', False)
+    if wait_for_new_place('context-minimize', 15, minimize_items):
+        place = shell_places('FIRSTMENUOPEN')
+        click_at(*place['context-minimize'])
+        time.sleep(1)
+place = shell_places('ICONS-UNCOVERED')
 if 'icon-controlstour' in place:
     double_click_at(*place['icon-controlstour'])
     wait_for_shell_log(['place help', 'place task-Controls-tour'], 30)
@@ -2780,23 +2816,55 @@ show_log = wintest_log('SHOWN-DESKTOP')
 checks.append(('taskbar: the show-desktop button minimizes the windows and brings them back',
                b'visible 0' in show_log and b'visible 1' in show_log and hidden(500, 300) != 'f0e8d0' and
                shown(500, 300) == 'f0e8d0'))
+resizes_before = len(re.findall(rb'resized \d+ \d+', wintest_log('BEFORE-SNAP')))
 click_at(320, 220)
 press('meta_l-left')
-time.sleep(1.5)
-snapped_log = wintest_log('SNAPPED')
-snapped = re.search(rb'resized (\d+) (\d+)', snapped_log)
+deadline = time.time() + 20
+snapped = None
+attempt = 0
+while snapped is None and time.time() < deadline:
+    attempt += 1
+    resizes = re.findall(rb'resized (\d+) (\d+)', wintest_log('SNAPPED' + str(attempt)))
+    if len(resizes) > resizes_before:
+        snapped = resizes[-1]
+    else:
+        time.sleep(1)
 press('meta_l-down')
-time.sleep(1.5)
+unsnapped = False
+deadline = time.time() + 20
+attempt = 0
+while not unsnapped and time.time() < deadline:
+    attempt += 1
+    resizes = re.findall(rb'resized (\d+) (\d+)', wintest_log('UNSNAPPED' + str(attempt)))
+    unsnapped = len(resizes) > resizes_before + 1 and resizes[-1] == (b'300', b'200')
+    if not unsnapped:
+        time.sleep(1)
+time.sleep(1)
 checks.append(('windows: Super+Left snaps the active window to the left half, Super+Down restores it',
-               snapped is not None and 600 <= int(snapped.group(1)) <= 640 and int(snapped.group(2)) > 700 and
-               b'resized 300 200' in wintest_log('UNSNAPPED')))
+               snapped is not None and 600 <= int(snapped[0]) <= 640 and int(snapped[1]) > 700 and unsnapped))
+def screen_when(test, seconds):
+    # The screen once TEST(pixel) holds, or as it is after SECONDS.
+    deadline = time.time() + seconds
+    while True:
+        screen = take_screen()
+        if test(screen) or time.time() >= deadline:
+            return screen
+        time.sleep(0.5)
+
+
+def window_drawn(screen):
+    return screen(500, 300) == 'f0e8d0'
+
+
+def window_not_drawn(screen):
+    return screen(500, 300) != 'f0e8d0'
+
+
 before_switch = take_screen()
 press('ctrl-meta_l-right')
-time.sleep(1.5)
-other_desktop = take_screen()
+other_desktop = screen_when(window_not_drawn, 15)
 press('ctrl-meta_l-left')
-time.sleep(1.5)
-back_again = take_screen()
+back_again = screen_when(window_drawn, 15)
 place = shell_places('DESKTOPS')
 desktops_log = log_since('BEFORE-SHOW-DESKTOP')
 checks.append(('virtual desktops: Ctrl+Super+Right shows the next, without the window; Ctrl+Super+Left the first',
@@ -2804,17 +2872,27 @@ checks.append(('virtual desktops: Ctrl+Super+Right shows the next, without the w
                before_switch(500, 300) == 'f0e8d0' and other_desktop(500, 300) != 'f0e8d0' and
                back_again(500, 300) == 'f0e8d0'))
 click_at(320, 220)
-press('shift-ctrl-meta_l-right')
-time.sleep(1.5)
-taken_along = take_screen()
-press('ctrl-meta_l-left')
-time.sleep(1.5)
-left_behind = take_screen()
-press('ctrl-meta_l-right')
 time.sleep(1)
+desktops_before = shell_log_count('desktops 1 4')
+press('shift-ctrl-meta_l-right')
+# Taken along: the next desktop is shown, with the window on it.
+deadline = time.time() + 15
+attempt = 0
+while time.time() < deadline:
+    attempt += 1
+    if shell_log_count('desktops 1 4') > desktops_before:
+        break
+    time.sleep(0.5)
+taken_along = screen_when(window_drawn, 15)
+press('ctrl-meta_l-left')
+left_behind = screen_when(window_not_drawn, 15)
+press('ctrl-meta_l-right')
+screen_when(window_drawn, 15)
 click_at(320, 220)
+time.sleep(1)
 press('shift-ctrl-meta_l-left')
-time.sleep(1.5)
+screen_when(window_drawn, 15)
+time.sleep(1)
 place = shell_places('MOVED')
 checks.append(('virtual desktops: Shift+Ctrl+Super+Right takes the active window to the next desktop',
                taken_along(500, 300) == 'f0e8d0' and left_behind(500, 300) != 'f0e8d0' and
@@ -2899,7 +2977,11 @@ if 'name-header' in place:
         time.sleep(1.5)
     place = shell_places('BYNAME')
 if 'row-' + str(polite_burn) in place:
+    # The menu's items are said when it opens: waited for, since a menu
+    # opened before said where its items were (elsewhere).
+    menu_items = shell_log_count('place menu-end ')
     right_click_at(*place['row-' + str(polite_burn)])
+    wait_for_new_place('menu-end', 20, menu_items)
     place = shell_places('MENU1')
     if 'menu-end' in place:
         click_at(*place['menu-end'])
@@ -2911,7 +2993,11 @@ checks.append(('task manager: End asks a process to end, and it ends',
 # The stubborn one: asked, it stays; End now (Yes) ends it outright.
 place = shell_places('STUBBORN')
 if 'row-' + str(stubborn_burn) in place:
+    # The menu's items are said when it opens: waited for, since a menu
+    # opened before said where its items were (elsewhere).
+    menu_items = shell_log_count('place menu-end ')
     right_click_at(*place['row-' + str(stubborn_burn)])
+    wait_for_new_place('menu-end', 20, menu_items)
     place = shell_places('MENU2')
     if 'menu-end' in place:
         click_at(*place['menu-end'])
@@ -2921,7 +3007,11 @@ stubborn_log = log_since('MENU2 $m')
 stayed = (('asked ' + str(stubborn_burn)).encode() in stubborn_log and
           ('ended ' + str(stubborn_burn)).encode() not in stubborn_log)
 if 'row-' + str(stubborn_burn) in place:
+    # The menu's items are said when it opens: waited for, since a menu
+    # opened before said where its items were (elsewhere).
+    menu_items = shell_log_count('place menu-end ')
     right_click_at(*place['row-' + str(stubborn_burn)])
+    wait_for_new_place('menu-end', 20, menu_items)
     place = shell_places('MENU3')
     if 'menu-end-now' in place:
         click_at(*place['menu-end-now'])
@@ -2970,9 +3060,23 @@ if notepad_window and 'program-' + notepad_window.group(1).decode() in place:
     place = shell_places('BACK')
     click_at(*place['program-' + notepad_window.group(1).decode()])
     click_at(*place['end-program'])
-    time.sleep(2)
-    press('alt-n')
-    wait_for_task_manager(['ended ' + notepad_window.group(2).decode()], 20)
+    # No is pressed once Notepad asks (under TCG its question can take
+    # longer than a fixed wait), and again if the key came before the
+    # message box took the keyboard.
+    deadline = time.time() + 30
+    attempt = 0
+    while time.time() < deadline:
+        attempt += 1
+        type_on_serial(b'm=DONE; cat /tmp/n9.log; echo ASKED' + str(attempt).encode() + b' $m\r')
+        wait_for('ASKED' + str(attempt) + ' DONE', 10)
+        notepad_log = log_since('echo ASKED' + str(attempt) + ' $m')
+        if b'answer no' in notepad_log:
+            break
+        if b'asking save' in notepad_log:
+            time.sleep(1)
+            press('alt-n')
+        time.sleep(1)
+    wait_for_task_manager(['ended ' + notepad_window.group(2).decode()], 30)
 type_on_serial(b'm=DONE; cat /tmp/n9.log; echo NOTEPAD9 $m\r')
 wait_for('NOTEPAD9 DONE', 10)
 switched_log = log_since('NOTEPAD $m')
@@ -2993,7 +3097,11 @@ if 'taskbar-task-manager' in place:
     time.sleep(1.5)
     shell_places('CHOSEN')
     press('alt-f4')
-    time.sleep(1.5)
+    # Until it has ended (it keeps its settings as it closes).
+    for attempt in range(20):
+        type_on_serial(b't=GONE; pgrep -x taskmanager > /dev/null || echo TM $t ' + str(attempt).encode() + b'\r')
+        if wait_for('TM GONE ' + str(attempt), 1.5):
+            break
 type_on_serial(b'pgrep -x taskmanager || echo gone; settings get TaskManager/Tab; settings get TaskManager/Width; '
                b'settings delete TaskManager; m=DONE; echo CLOSED $m\r')
 closed = wait_for('CLOSED DONE', 15)
