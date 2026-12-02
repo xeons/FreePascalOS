@@ -87,6 +87,8 @@ uses
   Windowing.Windows,
   Controls.FileNames,
   Svg.Images,
+  Configuration.ProgramMenuLists,
+  Configuration.ProgramMenus,
   FileManager.Locations,
   FileManager.MainWindow;
 
@@ -104,9 +106,22 @@ begin
     Result := PageLocation(LocationHome);
 end;
 
+{ What the file manager's menu on the taskbar offers besides its places. }
+procedure OfferTasks;
+var
+  Tasks: TProgramTasks;
+begin
+  Tasks := nil;
+  Insert(ProgramTask('Home', 'Home', 'home'), Tasks, Length(Tasks));
+  Insert(ProgramTask('Computer', 'Computer', 'computer'), Tasks, Length(Tasks));
+  Insert(ProgramTask('Recycle bin', 'Recycle bin', 'trash-empty'), Tasks, Length(Tasks));
+  SetProgramTasksHere(Tasks);
+end;
+
 var
   Window: TFileManagerWindow;
 begin
+  OfferTasks;
   Window := TFileManagerWindow.Create;
   Window.NewTab(StartLocation);
   if Window.TabCount = 0 then

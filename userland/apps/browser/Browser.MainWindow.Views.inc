@@ -92,7 +92,13 @@ begin
   Index := TabOfView(Sender);
   Say('state ' + StateNames[State]);
   if State = LoadingComplete then
+  begin
     Say('loaded ' + Sender.Url);
+    { Among the recent pages of the browser's menu on the taskbar. }
+    if BrowserApp.Settings.RememberHistory and ((Pos('http://', Sender.Url) = 1) or
+       (Pos('https://', Sender.Url) = 1)) then
+      NoteOpenedHere(Sender.Url, Sender.Title);
+  end;
   { A navigation that made no page (a download, a stop): the bar shows
     the page's address again. }
   if (State in [LoadingIdle, LoadingComplete]) and (Index >= 0) then

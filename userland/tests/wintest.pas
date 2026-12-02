@@ -20,13 +20,20 @@
   wintest - a window on the display server, for testing it
 
   wintest [-t TITLE] [-x LEFT] [-y TOP] [-w WIDTH] [-h HEIGHT] [-c RRGGBB] [-b] [-n TOOLTIP]
+          [-p PERCENT] [-o ICON] [-f] [-B] [-m TITLE:TEXT]
 
   Connects to the display server and shows a framed, resizable window
   (position and size in logical units, 1/96 inch) filled with a colour,
   with its title written in it. With -b the pointer is a text beam over
   the left half of it (a pointer area). With -n it puts an icon in the
   shell's notification area with that tooltip (it goes when wintest
-  ends). Prints what happens to it, a line each:
+  ends). For the taskbar: -p puts a progress bar on its button at
+  PERCENT, -o an overlay (a name of the icon theme), -f asks for
+  attention once it is no longer active (the button flashes until the
+  window is activated again), -B gives
+  its thumbnail two buttons (action-play and action-pause, numbered 1
+  and 2), -m shows a notification (a title and a text). Prints what
+  happens to it, a line each:
 
     created N              shown as window N
     active 1 / active 0    got or lost the keyboard
@@ -39,6 +46,11 @@
                            to another display, or its display changed):
                            it draws itself again at the same logical size
     close                  its close button was pressed: it ends
+    flashing               it asked for attention (-f)
+    thumbnail-button N     its thumbnail's button N was pressed
+    notification-clicked N B  its notification icon N was clicked
+    notification-answer C N   what became of its notification N
+                           (C: 1 clicked, 2 gone)
 
   Talks the protocol directly (Windowing.Protocol).
 }
@@ -67,9 +79,12 @@ uses
 
 const
   Usage: PChar = 'Usage: wintest [-t TITLE] [-x LEFT] [-y TOP] [-w WIDTH] [-h HEIGHT] [-c RRGGBB] [-b] [-n TOOLTIP]'#10 +
+    '               [-p PERCENT] [-o ICON] [-f] [-B] [-m TITLE:TEXT]'#10 +
     'Show a window on the display server and print what happens to it.'#10 +
     '  -b  the pointer is a text beam over the left half of the window'#10 +
-    '  -n  an icon in the notification area with this tooltip'#10;
+    '  -n  an icon in the notification area with this tooltip'#10 +
+    '  -p  a progress bar on its taskbar button; -o an overlay on it'#10 +
+    '  -f  ask for attention; -B two thumbnail buttons; -m a notification'#10;
   OptionTitle = 1;
   OptionLeft = 2;
   OptionTop = 3;
@@ -78,6 +93,11 @@ const
   OptionColor = 6;
   OptionBeam = 7;
   OptionNotification = 8;
+  OptionProgress = 9;
+  OptionOverlay = 10;
+  OptionFlash = 11;
+  OptionThumbnailButtons = 12;
+  OptionMessage = 13;
   BeamArea = 1;
   ConnectTries = 50;
   ReplyTimeout = 5000;
@@ -99,6 +119,11 @@ var
   BeamOverLeftHalf: Boolean;
   ShowNotification: Boolean;
   NotificationTooltip: string;
+  ProgressPercent: LongInt = -1;
+  OverlayName: string;
+  AskAttention: Boolean;
+  ThumbnailButtons: Boolean;
+  NotificationMessage: string;
 
 procedure Say(const Text: string);
 begin
@@ -218,6 +243,76 @@ begin
   Say(Format('scale %u %u'#10, [Scale, Dpi]));
 end;
 
+{ A thumbnail button: Place, Number, its icon and tooltip. }
+procedure SetThumbnailButton(Place: LongInt; Number: LongWord; const IconAndTooltip: string);
+var
+  Request: TWindowMessage;
+begin
+  Request := NewMessage(RequestSetThumbnailButton, WindowId);
+  Request.Code := LongWord(Place);
+  Request.Value := LongInt(Number);
+  SetMessageText(Request, IconAndTooltip);
+  Send(Request, -1);
+end;
+
+{ The notification TITLE:TEXT, its title and text in a section. }
+procedure SendNotification(const TitleAndText: string);
+var
+  Content: string;
+  Colon: LongInt;
+  Request: TWindowMessage;
+  Bytes: Pointer;
+  NotificationSection: Int64;
+begin
+  Content := TitleAndText;
+  Colon := Pos(':', Content);
+  if Colon > 0 then
+    Content[Colon] := #10;
+  NotificationSection := CreateSection(QWord(Length(Content)));
+  if NotificationSection < 0 then
+    Exit;
+  Bytes := MapSection(NotificationSection, 0, QWord(Length(Content)));
+  if Bytes <> nil then
+  begin
+    Move(Content[1], Bytes^, Length(Content));
+    UnmapSection(Bytes);
+  end;
+  Request := NewMessage(RequestShowNotification, 0);
+  Request.Code := 7;
+  Request.Value := 1;
+  Request.Flags := NotificationPictureInformation;
+  Request.Width := Length(Content);
+  Send(Request, NotificationSection);
+  CloseHandle(NotificationSection);
+end;
+
+{ What -p, -o, -f, -B and -m ask the shell's taskbar to show. }
+procedure AskTheTaskbar;
+var
+  Request: TWindowMessage;
+begin
+  if ProgressPercent >= 0 then
+  begin
+    Request := NewMessage(RequestSetTaskbarProgress, WindowId);
+    Request.Code := TaskbarProgressNormal;
+    Request.Value := ProgressPercent * TaskbarProgressMaximum div 100;
+    Send(Request, -1);
+  end;
+  if OverlayName <> '' then
+  begin
+    Request := NewMessage(RequestSetTaskbarOverlay, WindowId);
+    SetMessageText(Request, OverlayName);
+    Send(Request, -1);
+  end;
+  if ThumbnailButtons then
+  begin
+    SetThumbnailButton(0, 1, 'action-play'#9'Play');
+    SetThumbnailButton(1, 2, 'action-pause'#9'Pause');
+  end;
+  if NotificationMessage <> '' then
+    SendNotification(NotificationMessage);
+end;
+
 procedure HandleEvents;
 var
   Message: TWindowMessage;
@@ -226,7 +321,18 @@ begin
   while Receive(Message, InfiniteWait) do
     case Message.Kind of
       EventActivated:
-        Say(Format('active %d'#10, [Message.Value]));
+        begin
+          Say(Format('active %d'#10, [Message.Value]));
+          { -f: once it is no longer active, it asks for attention. }
+          if AskAttention and (Message.Value = 0) then
+          begin
+            AskAttention := False;
+            Request := NewMessage(RequestFlashWindow, WindowId);
+            Request.Value := 1;
+            Send(Request, -1);
+            Say('flashing'#10);
+          end;
+        end;
       EventVisibilityChanged:
         Say(Format('visible %d'#10, [Message.Value]));
       EventPointerButton:
@@ -249,6 +355,12 @@ begin
         { For window 0 it is about the first display, not this window. }
         if Message.Window = WindowId then
           TakeNewScale(Message.Code, LongWord(Message.Value));
+      EventThumbnailButtonPressed:
+        Say(Format('thumbnail-button %d'#10, [Message.Value]));
+      EventNotificationIconClicked:
+        Say(Format('notification-clicked %u %d'#10, [Message.Code, Message.Value]));
+      EventNotificationAnswered:
+        Say(Format('notification-answer %u %d'#10, [Message.Code, Message.Value]));
       EventCloseRequested:
         begin
           Say('close'#10);
@@ -281,7 +393,10 @@ begin
     CommandOption('x', 'left', True, OptionLeft), CommandOption('y', 'top', True, OptionTop),
     CommandOption('w', 'width', True, OptionWidth), CommandOption('h', 'height', True, OptionHeight),
     CommandOption('c', 'color', True, OptionColor), CommandOption('b', 'beam', False, OptionBeam),
-    CommandOption('n', 'notify', True, OptionNotification)], Usage);
+    CommandOption('n', 'notify', True, OptionNotification), CommandOption('p', 'progress', True, OptionProgress),
+    CommandOption('o', 'overlay', True, OptionOverlay), CommandOption('f', 'flash', False, OptionFlash),
+    CommandOption('B', 'thumbnail-buttons', False, OptionThumbnailButtons),
+    CommandOption('m', 'message', True, OptionMessage)], Usage);
   while CommandLine.NextOption(Code, OptionValue) do
     case Code of
       OptionTitle:
@@ -293,6 +408,14 @@ begin
           ShowNotification := True;
           NotificationTooltip := OptionValue;
         end;
+      OptionOverlay:
+        OverlayName := OptionValue;
+      OptionFlash:
+        AskAttention := True;
+      OptionThumbnailButtons:
+        ThumbnailButtons := True;
+      OptionMessage:
+        NotificationMessage := OptionValue;
       OptionColor:
         begin
           if not ParseHexadecimalDigits(OptionValue, ColorValue) or (ColorValue > $FFFFFF) then
@@ -308,6 +431,7 @@ begin
           OptionTop: Top := Number;
           OptionWidth: Width := Number;
           OptionHeight: Height := Number;
+          OptionProgress: ProgressPercent := Number;
         end;
       end;
     end;
@@ -344,5 +468,6 @@ begin
     SetMessageText(Message, NotificationTooltip);
     Send(Message, -1);
   end;
+  AskTheTaskbar;
   HandleEvents;
 end.

@@ -199,7 +199,8 @@ uses
   FileManager.ErrorTexts,
   FileManager.Launching,
   FileManager.TestPlaces,
-  FileManager.Output;
+  FileManager.Output,
+  Configuration.ProgramMenus;
 
 type
   { Controls.FolderListing has a TFolderEntry of its own. }
@@ -506,6 +507,10 @@ begin
   UpdateStatus;
   SelectionShown;
   Say('folder ' + LocationAddress(Location) + ' ' + IntToStr(FView.Count));
+  { Folders visited are the file manager's recent and frequent places in
+    its menu on the taskbar. }
+  if Location.Kind = LocationFolder then
+    NoteOpenedHere(Location.Path, '');
   TellPlaces;
 end;
 
