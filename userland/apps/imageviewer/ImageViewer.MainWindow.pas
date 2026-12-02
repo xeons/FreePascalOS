@@ -48,6 +48,7 @@ unit ImageViewer.MainWindow;
 interface
 
 uses
+  Windowing.Windows,
   Classes,
   Configuration.Changes,
   Image.Model,
@@ -119,6 +120,7 @@ type
     procedure SettingsChanged(const Group: string; const Changes: TSettingChanges);
     procedure OpenChosen(Item: TMenuItem);
     procedure SaveAsChosen(Item: TMenuItem);
+    procedure ThumbnailButtonPressed(Sender: TWindow; Number: LongWord);
     procedure NextChosen(Item: TMenuItem);
     procedure PreviousChosen(Item: TMenuItem);
     procedure PropertiesChosen(Item: TMenuItem);
@@ -170,7 +172,6 @@ uses
   SysUtils,
   Math,
   Abi.SystemCalls,
-  Windowing.Windows,
   Windowing.Clipboard,
   Windowing.SettingsChanges,
   Windowing.Connection,
@@ -190,7 +191,14 @@ uses
   ImageViewer.FolderImages,
   ImageViewer.Saving,
   ImageViewer.Settings,
-  ImageViewer.Output;
+  ImageViewer.Output,
+  Windowing.TaskbarButtons,
+  Configuration.ProgramMenus;
+
+const
+  { The thumbnail buttons' numbers. }
+  PreviousButton = 1;
+  NextButton = 2;
 
 const
   ProgramName = 'Image Viewer';
@@ -230,6 +238,10 @@ begin
   FStatusBarItem.Checked := Settings.StatusBarShown;
   FColorItem.Checked := FColorManagement;
   Root.OnDragOver := @RootDragOver;
+  { Previous and Next under the window's thumbnail on the taskbar. }
+  SetThumbnailButton(Id, 0, PreviousButton, 'action-back', 'Previous picture', True);
+  SetThumbnailButton(Id, 1, NextButton, 'action-forward', 'Next picture', True);
+  OnThumbnailButton := @ThumbnailButtonPressed;
   Root.OnDragDrop := @RootDragDrop;
   PlaceStatusPanels;
   UpdateTitle;
@@ -505,6 +517,8 @@ begin
   if Loaded is TAnimatedImage then
     FTurn := TurnOfExif(OrientationToExif(Loaded.Orientation));
   FPath := FullPath;
+  { Among the recent pictures of the viewer's menu on the taskbar. }
+  NoteOpenedHere(FullPath, '');
   FFileSize := FileSizeOf(FullPath);
   ListFolderImages(ExtractFileDir(FullPath), FFolderImages);
   FView.Picture.TakeImage(Loaded);
@@ -677,6 +691,15 @@ begin
     Exit;
   SaveImageAs(Self, FView.Picture.Image, FView.Picture.CurrentPicture, not IsNoTurn(FTurn), StartFolder,
     ChangeFileExt(ExtractFileName(FPath), '.png'), Saved);
+end;
+
+procedure TImageViewerWindow.ThumbnailButtonPressed(Sender: TWindow; Number: LongWord);
+begin
+  Say(Format('thumbnail-button %u', [Number]));
+  if Number = PreviousButton then
+    Navigate(-1)
+  else if Number = NextButton then
+    Navigate(1);
 end;
 
 procedure TImageViewerWindow.NextChosen(Item: TMenuItem);

@@ -3555,6 +3555,105 @@ keeps the icons, numbered its own way since programs' numbers may
 clash, passes them to the shell (`EventNotificationIconChanged`, all of
 them when a shell registers) and drops a program's icons when it ends.
 
+Virtual desktops (`Server.VirtualDesktops`, the rules in
+`Server.DesktopRules`): the server is the authority on which windows
+show. Every window is on one desktop (the one shown when it was made)
+or on all of them (`ManageAllDesktops`); a window owned by another is
+where its owner is, and the shell's windows, desktop windows and
+topmost ones are on every desktop. Only the windows of the desktop
+shown are drawn, are under the pointer, take keys and can be active:
+`WindowUsable` (`Server.ScreenLock`) asks `IsOnCurrentDesktop` too, so
+every place that leaves out windows behind the lock leaves these out
+the same way. Programs are not told: their windows stay shown as far as
+they know. The shell decides how many there are (one without a shell),
+takes one away (its windows join the one before it, the first's the
+next; the desktops after it are numbered one less) and shows one
+(`RequestDesktops` 48 with `DesktopsSetCount`, `DesktopsRemove`,
+`DesktopsSwitch`), and moves windows between them
+(`ManageMoveToDesktop`); it hears `EventShellDesktops` (146: the one
+shown and how many) after each change and when it registers. Switching
+remembers the active window of the desktop left and gives the keyboard
+back to the one the new desktop had, else to its top window. Activating
+a window from the shell (`ManageActivate`, restore, maximize, snap)
+shows its desktop first; a program activating its own window on
+another desktop does not switch: the window asks for attention there.
+`EventShellWindowChanged` carries the window's desktop (Height) and
+`ShellWindowAllDesktops`.
+
+Thumbnails (`Server.Thumbnails`): `RequestDescribeWindowThumbnail` (54)
+for a window the program may list (the shell: any) is answered by
+`EventWindowThumbnail` (148) with the window's surface as its program
+last drew it, shrunk to fit the size asked (each pixel the average of
+those it covers, the sides in proportion), in a section, as a window
+icon's picture travels; it works for windows that are covered,
+minimized or on another desktop, and asking again keeps a preview live
+(`Windowing.WindowThumbnails`).
+
+Peek (`Server.Peek`): while the shell asks for it (`RequestPeek` 55:
+Value 1 with the window, 0 for the bare desktop; Value 0 ends it) that
+window is drawn as it is, even minimized, and every other window of the
+programs only as an outline of its frame (the drag outline's colours);
+the desktop and the shell's own windows are drawn as always. Composing
+asks `DrawPeekedWindow` for each window first; nothing else changes.
+
+What a program's taskbar button shows (`Server.TaskbarStates`, kept with
+the window): a progress bar (`RequestSetTaskbarProgress` 49: none,
+normal, paused, error, of unknown length, and 0 to 1000), an overlay
+(`RequestSetTaskbarOverlay` 50: a name of the icon theme), a request for
+attention (`RequestFlashWindow` 51, which ends when the window is
+activated: `ShellWindowAttention`), and up to seven thumbnail buttons
+(`RequestSetThumbnailButton` 52: a place, the program's number, an icon
+and a tooltip, enabled or not). The progress and the attention travel
+with the window's state (`EventShellWindowChanged`'s Left and Top, its
+flags), an overlay and a button as they change (`EventShellWindowOverlay`
+153, `EventShellThumbnailButton` 154; all of them when a shell
+registers). A thumbnail button the user presses
+(`RequestPressThumbnailButton` 53, the shell's) reaches its program as
+`EventThumbnailButtonPressed` (147). `Windowing.TaskbarButtons` wraps
+these for programs; `TWindow.OnThumbnailButton` hears the presses.
+
+Snapping (`Server.Snapping`, the geometry in `Server.SnapGeometry`): a
+title bar dragged until the pointer touches the left or right edge of
+the desktop (not the edge between two displays) shows an outline of
+that half of the display's work area, the top of a display an outline
+of the work area; let go there, the window snaps or is maximized. A top
+border let go at the top of the display stretches the window to the
+work area's height. A snapped window keeps the size it had
+(`RestoreBounds`, as a maximized one does); restoring it, snapping it to
+the other side, or dragging it away by its title bar gives that back
+(a maximized window dragged by its title bar too), the pointer at the
+same place along the title bar. The shell snaps windows from the
+keyboard (`ManageSnapLeft`, `ManageSnapRight`,
+`ManageMaximizeVertically`; `ShellWindowSnapped` in their state) and
+places them (`ManagePlace`: cascading, tiling). Shaking a window by its
+title bar (`Server.ShakeDetector`: three turns of strokes of at least
+24 units within 800 ms) minimizes every other window of the programs on
+the desktop shown (`Server.Shaking`); shaking it again brings them back.
+
+The window's menu: a right click on a title bar, or Alt+Space, asks the
+shell to show it (`EventShellWindowMenu` 152, with where), so the menu
+is the shell's (Restore, Minimize, Maximize, snapping, moving to another
+desktop, all desktops, Close).
+
+Keys the shell takes may hold the keyboard (`HotkeyHoldsKeyboard` in
+`RequestRegisterHotkey`'s Flags: Alt+Tab): after such a key every key
+goes to the shell (`EventHotkey` with `HotkeyHeldKey`, pressed or let
+go) until the modifiers it was taken with are all let go, which the
+shell hears as `HotkeyReleased`. Up to 64 keys may be taken.
+
+Notifications from programs (`Server.Notifications`): besides icons, a
+program may show a message with a picture, a title and a text in a
+pop-up by the notification area (`RequestShowNotification` 56, the text
+in a section of at most 2048 bytes). The server passes it to the shell
+(`EventNotificationShown` 149, with the icon it comes from and the
+program's process) and tells the program what became of it
+(`EventNotificationAnswered` 150, clicked or gone, from the shell's
+`RequestAnswerNotification` 57); a click on an icon the shell does not
+answer itself reaches its program (`RequestClickNotificationIcon` 58,
+`EventNotificationIconClicked` 151). `EventNotificationIconChanged`
+carries each icon's program (its process) and the program's own number
+for it, which the shell keeps the user's choices by.
+
 The protocol's numbers: requests 1 to 26 (hello to the window requests
 up to `RequestSetScale` = 12; the display requests 13 to 15; then
 `RequestSetOwner` = 16, `RequestSetPointerShape` = 17,
@@ -3584,7 +3683,11 @@ and drags' 126 to 135: `EventDataRender` = 126, `EventDataDelivered` =
 `EventClipboardLost` = 130, `EventDragEnter` = 131, `EventDragOver` =
 132, `EventDragLeave` = 133, `EventDrop` = 134, `EventDragFinished` =
 135; `EventScreenLock` = 140, `EventIdleDescribed` = 141,
-`EventWindowIconDescribed` = 142, `EventPing` = 143).
+`EventWindowIconDescribed` = 142, `EventPing` = 143); the virtual
+desktops, the taskbar's buttons, thumbnails, peek and notifications in
+48 to 58 (`RequestDesktops` = 48 to `RequestClickNotificationIcon` =
+58) and 146 to 154 (`EventShellDesktops` = 146 to
+`EventShellThumbnailButton` = 154).
 
 The clipboard (`Server.DataOffers`) is the server's. A program offers
 data in one or more formats (`RequestOfferData` with
@@ -3962,7 +4065,30 @@ shapes) and the speed, the item, the time left and the items left. The
 program calls `UpdateProgress` as it goes; `Controls.TransferRates`
 turns its samples into a smoothed rate (the plain average for the first
 seconds, then an exponential moving average; paused time skipped), a
-time left ("About 2 minutes") and sizes ("34 MB").
+time left ("About 2 minutes") and sizes ("34 MB"). Its owner's taskbar
+button shows the progress too (paused in its own colour) until the
+dialog goes.
+
+The taskbar, for programs: `Windowing.TaskbarButtons` puts a progress
+bar on a window's button (`SetTaskbarProgress`, `SetTaskbarProgressOf`:
+normal, paused, error or of unknown length), an overlay on it
+(`SetTaskbarOverlay`: a name of the icon theme), asks for attention
+(`FlashTaskbarButton`) and gives its thumbnail up to seven buttons
+(`SetThumbnailButton`; a press reaches `TWindow.OnThumbnailButton`: the
+image viewer's Previous and Next); `Windowing.WindowThumbnails` gives a
+window's thumbnail; `Windowing.Notifications`' `ShowNotification` shows
+a message with a title and a text by the notification area, and
+`OnNotificationAnswered` and `OnNotificationIconClicked` hear what came
+of it and clicks on the program's icons. A program's menu on the
+taskbar comes from `Configuration.ProgramMenus` (kept in the user's
+settings, group ProgramMenus, a section per program named by its
+executable; the store `Configuration.ProgramMenuStore`, the lists
+`Configuration.ProgramMenuLists`): `NoteOpened` when a document or
+place is opened (Notepad's files, the image viewer's pictures, the file
+manager's folders, Tuxcat's pages: the recent and frequent items) and
+`SetProgramTasks` for what the program offers (the file manager's Home,
+Computer and Recycle bin; Tuxcat's New window, Downloads and History);
+the shell pins, unpins and forgets items.
 
 **Layout without positions.** A control's place comes from its parent's
 `Layout`, which calls `PlaceChildren` with the parent's client area
@@ -4936,77 +5062,190 @@ a message box. The pictures (`Desktop.ProgramPictures`,
 design units, scaled to the box with libdrawing's anti-aliased shapes).
 
 The taskbar (`Desktop.Taskbar`): a topmost window that never takes the
-keyboard, 30 logical units high along the bottom of the first display,
-which the shell keeps out of that display's work area
-(`SetWorkArea`), so maximized windows stop above it. It is placed again
-(and the desktops too) when the server says the displays changed. The
+keyboard, along an edge of the first display (the bottom unless the user
+moved it), which the shell keeps out of that display's work area
+(`SetWorkArea`; `Desktop.TaskbarGeometry`), so maximized windows stop
+beside it and the desktop's icons stand in what it leaves. It is placed
+again (and the desktops too) when the server says the displays changed.
+What it is like follows the user's options (`Desktop.TaskbarOptions`,
+kept in the group Taskbar by `Desktop.TaskbarSettings`, taken at once
+when they change anywhere): locked or not (unlocked, its inner edge is
+dragged to give it up to four rows, or columns along a side, and the
+taskbar itself dragged to another edge), hiding itself (it slides off
+but for a sliver and comes back when the pointer reaches the edge),
+small icons, how buttons combine, peek, the windows of every desktop or
+of the one shown, the desktops' switcher, how many desktops and their
+names, the pinned programs and more clocks. Its parts, along it: the
 Start button (`Desktop.StartButton`: a sunrise mark and a bold caption,
-pressed in while its menu is open) opens the Start menu on the press
-(`Desktop.StartMenu`: a submenu for each category with programs, in
-the categories' order, its programs by name, each with its icon; then
-Lock, Log off, Suspend and Shut down, opened
-just above the taskbar). Both ask in a message box, then ask the
-session manager (`Windowing.Sessions`, see "Startup, services and
-sessions"): Log off ends the session, Shut down turns the computer off
-(the session manager is root; the user is not). Lock and Suspend, next
-to them, act at once (`Desktop.Locking`): the session manager shows the
-lock screen, or suspends the computer (locking it first when the user
-wants it locked on resume); Super+L and Ctrl+Alt+L, keys the shell
-takes for the whole desktop, lock it too. A desktop started by hand,
-with no session manager, ends itself to log off, calls the system's
-shutdown and suspend itself (root only) and cannot lock. The window list
-(`Desktop.WindowList`) follows the server's events; each window shown or
-minimized has a button (`Desktop.TaskButtons`: a small window mark and
-the title; pressed in on a lighter face, its title bold, for the active
-window; the title greyed when minimized), the buttons sharing the room
-between the Start button and the notification area, at most 160
-logical units each. Since the taskbar never has the keyboard, a click
-leaves the active window active: on its button it minimizes it, on
-another's it activates that window (restoring it if minimized). A right
-click, when let go, opens Restore, Minimize, Maximize and Close for that
-window (each greyed when it cannot be done); a right click on the
-taskbar itself opens a menu with the Task Manager (just above it).
-Ctrl+Shift+Escape is a key the shell takes for the whole desktop (see
-the display server's keys): it opens the task manager, or brings the
-one the shell started forward if it still has a window (found by its
-process in the window list), as the taskbar's menu does. The notification area
-(`Desktop.NotificationArea`) is a sunken panel with the icons, left to
-right in the order they came, and the clock (`Desktop.Clock`: HH:MM in
-the local time of the system's time zone, `Sys.LocalTime`), checked
-every second; a tooltip shows when the pointer has rested on an icon
-for half a second. The shell shows two icons of its own through the same
-interface as any program. The first is the volume (`Desktop.VolumeIndicator`), the
-default output's, looked at every second with the clock, a loudspeaker
-crossed out when muted, its tooltip "Volume: 80%". A click on a volume
-icon opens the volume control (`Desktop.VolumePopup`): a pop-up above
-it, like a menu, with the volume on a slider and Mute, which act on the
-output at once, and Mixer..., which opens the volume control's window
-(`volumecontrol`); when it closes, a change is kept by the
-system settings service. The second is the network
-(`Desktop.NetworkIndicator`): how the most connected interface is doing
-(`Configuration.NetworkStatus`) - two linked screens when connected, its
-tooltip "eth0: 10.0.2.15 — connected"; dots of waiting while
-connecting; a warning sign when linked without an address; a red cross
-without a cable (or when nothing is configured); grey screens without
-any network adapter (`NotificationPictureNetwork*`). The network
-service's state folder is watched, and the kernel's link looked at
-every second with the clock. A click on it opens the list of interfaces
-(`Desktop.NetworkPopup`): each with its picture, name and state,
-address and adapter, a third line with its global IPv6 addresses when
-it has any (the row grows by a line, in logical units like the rest),
-and Network settings..., which opens the Control
-Panel's Network page. The desktop has no notification balloons yet, so
-a link going down or up is only shown by the icon.
+pressed in while its menu is open) opens the Start menu
+(`Desktop.StartMenu`: a submenu for each category with programs, in the
+categories' order, its programs by name, each with its icon, a right
+click on one offering Open and pinning it to the taskbar
+(`Controls.Menus`' `OnSecondaryClick`); then Lock, Log off, Suspend and
+Shut down, opened next to the taskbar wherever it is,
+`Desktop.TaskbarPlace`). Log off and Shut down ask in a message box,
+then ask the session manager (`Windowing.Sessions`, see "Startup,
+services and sessions"): Log off ends the session, Shut down turns the
+computer off (the session manager is root; the user is not). Lock and
+Suspend, next to them, act at once (`Desktop.Locking`): the session
+manager shows the lock screen, or suspends the computer (locking it
+first when the user wants it locked on resume); Super+L and Ctrl+Alt+L
+lock it too. A desktop started by hand, with no session manager, ends
+itself to log off, calls the system's shutdown and suspend itself (root
+only) and cannot lock.
+
+The band of buttons (`Desktop.TaskBand`) follows the window list
+(`Desktop.WindowList`: the server's events, each window's program - the
+name its process runs as, `Desktop.ProgramIdentity` - its desktop,
+progress, overlay and thumbnail buttons, and the order windows were
+active in). Windows are grouped by program with the pinned programs
+(`Desktop.TaskGroups`: pinned ones first, in their order, then programs
+as their windows came; buttons dragged along the band change the order,
+a pinned program's place is kept), and laid out by the combining mode
+(`Desktop.TaskLayout`): always combined (one square button per program,
+no captions), combined when full (a captioned button per window while
+they fit at their least width, else the programs with the most windows
+combined first), or never; captioned buttons share the room up to 160
+units each, flow over the rows, and stack along a vertical taskbar
+(captions only when it is wide enough). A button (`Desktop.TaskButtons`,
+`Desktop.TaskButtonPainting`) shows the window's icon (`Desktop.TaskIcons`)
+or the program's picture, its title or the program's name, pressed in on
+a lighter face for the active window, the title greyed when minimized,
+edges of further buttons for several windows, the progress tinting it
+from the left (the selection colour, the disabled text's when paused,
+the error colour when stopped, a moving band when of unknown length), an
+overlay on the icon's corner and, for a window asking for attention, a
+flash in the selection colour. A click activates the window, or
+minimizes it when active; on a program's button with several windows it
+activates the one used last (or the next when one is active); on a
+pinned program's, Shift+click or a middle click it starts the program
+anew. A right click (or a drag up) opens the program's menu
+(`Desktop.ProgramMenu`, the rows `Desktop.ProgramMenuRows`): the items
+pinned there, the ones opened most often and lately
+(`Configuration.ProgramMenus`, which programs fill), each with a pin
+that pins it to the top or unpins it, the program's tasks, then the
+program itself, Pin or Unpin this program, and Close window or Close all
+windows. A Shift+right click opens the window's menu
+(`Desktop.WindowMenu`, also from a title bar's right click and
+Alt+Space): Restore, Minimize, Maximize, Snap left and right, Move to
+desktop (or a new one), Show on all desktops, Close; for a program's
+several windows Restore all, Minimize all and Close all. The pointer
+resting on a button shows its thumbnails (`Desktop.TaskbarPreviews`,
+`Desktop.ThumbnailPopup`: one per window, from the server, asked again
+every second; its title, icon and close button, its program's thumbnail
+buttons; a list of titles when too many to show; a click activates the
+window, a middle click closes it; resting on one peeks at it with the
+others as outlines when Peek is on).
+
+After the band come the virtual desktops' switcher
+(`Desktop.DesktopSwitcher`: a small screen per desktop, numbered, the one
+shown in the selection colour, a dot per window, and a plus that adds
+one; a click shows it, the wheel the next, a right click its menu,
+`Desktop.SwitcherMenu`: switch to it, rename it, `Desktop.RenameDialog`,
+remove it, a new desktop, the overview), the notification area and the
+show-desktop button at the very end (`Desktop.ShowDesktopButton`: a click
+minimizes the windows of the desktop shown or brings them back,
+`Desktop.ShowDesktop`; resting on it peeks at the desktop). A right
+click where no button is opens the taskbar's own menu
+(`Desktop.TaskbarMenu`): Toolbars (the switcher shown or not), Cascade
+windows, Show windows stacked, Show windows side by side
+(`Desktop.WindowArrangement`, the server's `ManagePlace`), Show the
+desktop, Task Manager, Lock the taskbar and Properties
+(`Desktop.TaskbarProperties`: every option, two more clocks, the
+notification icons' choices). The virtual desktops as the shell sees
+them are `Desktop.VirtualDesktops` (asking the server, following its
+events, keeping the number and names); the overview
+(`Desktop.TaskView`, Super+Tab or the switcher's menu) shows the windows
+of the desktop shown as thumbnails over the work area and a tile per
+desktop along the bottom: a click on a thumbnail activates it, its close
+button closes it, a thumbnail dragged onto a tile moves the window
+there, a click on a tile shows that desktop, its close button removes
+it, the last tile adds one. Alt+Tab shows the window switcher
+(`Desktop.WindowSwitcher`): the windows of the desktop shown as
+thumbnails, the one used last first, starting on the one before the
+active; Tab (Shift+Tab, the arrows) chooses while Alt is held, letting
+go activates it, Escape leaves everything as it was.
+
+The keys the shell takes for the whole desktop are `Desktop.ShellKeys`':
+Ctrl+Shift+Escape opens the task manager (or brings the one the shell
+started forward if it still has a window, found by its process in the
+window list, as the taskbar's menu does), Super+L and Ctrl+Alt+L lock,
+Super+1 to Super+9 activate or start the Nth button's program (Shift:
+start it anew), Super+T goes from button to button showing each one's
+thumbnails while Super is held and activates the last, Super+B opens the
+hidden notification icons, Super+D shows the desktop, Super+Home
+minimizes all but the active window, Super+Left and Super+Right snap
+the active window, Super+Up maximizes it, Super+Down restores or
+minimizes it, Shift+Super+Up stretches it to the work area's height,
+Super+Tab opens the overview, Ctrl+Super+Left and Right show the desktop
+before or after, Ctrl+Super+D adds a desktop, Ctrl+Super+F4 removes the
+one shown, Shift+Ctrl+Super+Left and Right take the active window along,
+and Alt+Tab switches windows.
+
+The notification area (`Desktop.TaskbarTray`, `Desktop.NotificationArea`)
+is a sunken panel with the icons, in the order they came, and the clock
+(`Desktop.Clock`: HH:MM in the local time of the system's time zone,
+`Sys.LocalTime`), checked every second; a tooltip shows when the pointer
+has rested on an icon for half a second. The icons the user chose to
+hide (Taskbar/Icons: hide, or show only its notifications) are behind a
+chevron (`Desktop.NotificationOverflow`, also Super+B) with Customize...
+(`Desktop.NotificationIconsDialog`: a choice per icon). A click on a
+program's icon is passed to the program. Programs' notifications show
+one at a time in a pop-up by the notification area (`Desktop.Balloons`:
+the program's picture, a bold title, the text wrapped, a close button;
+they go after eight seconds, held while the pointer is on them; a click
+is told to the program; none from a program whose icon the user hid
+entirely). A click on the clock opens a calendar (`Desktop.CalendarFlyout`:
+the time with seconds and the date, a month calendar, the extra clocks
+of Taskbar/ExtraClocks, each a zone of the system's time zones with a
+label, and the Control Panel's date and time page). The shell shows two
+icons of its own through the same interface as any program. The first
+is the volume (`Desktop.VolumeIndicator`), the default output's, looked
+at every second with the clock, a loudspeaker crossed out when muted,
+its tooltip "Volume: 80%". A click on a volume icon opens the volume
+control (`Desktop.VolumePopup`): a pop-up next to it, like a menu, with
+the volume on a slider and Mute, which act on the output at once, and
+Mixer..., which opens the volume control's window (`volumecontrol`);
+when it closes, a change is kept by the system settings service. The
+second is the network (`Desktop.NetworkIndicator`): how the most
+connected interface is doing (`Configuration.NetworkStatus`) - two
+linked screens when connected, its tooltip "eth0: 10.0.2.15 —
+connected"; dots of waiting while connecting; a warning sign when linked
+without an address; a red cross without a cable (or when nothing is
+configured); grey screens without any network adapter
+(`NotificationPictureNetwork*`). The network service's state folder is
+watched, and the kernel's link looked at every second with the clock. A
+click on it opens the list of interfaces (`Desktop.NetworkPopup`): each
+with its picture, name and state, address and adapter, a third line
+with its global IPv6 addresses when it has any (the row grows by a line,
+in logical units like the rest), and Network settings..., which opens
+the Control Panel's Network page.
 
 `desktop` prints what happens (`asking log off`, `logging off`, `menu Lock`, `menu Suspend`, `hotkey lock`,
-`locking`, `suspending`, `task N STATE TITLE` and `task-gone N`
+`locking`, `suspending`, `task N STATE TITLE`, `task-overlay N NAME`,
+`task-thumbnail-button N PLACE NUMBER TOOLTIP` and `task-gone N`
 for the list, `started COMMAND`, `menu TEXT`, `context ITEM`, `clock
 HH:MM`, `notification N TEXT`, `tooltip TEXT`, `hotkey task manager`,
-`context task manager`, `volume-popup`, `volume N`, `mute on|off`,
-`volume-kept N`, `network-popup`, `network-popup-row NAME SUMMARY`) and
-where things are
-(`place NAME X Y`: the Start button and menu items, the icons, the task
-buttons and their menu's items, the clock, the notification icons). The
+`hotkey button N`, `context task manager`, `volume-popup`, `volume N`,
+`mute on|off`, `volume-kept N`, `network-popup`, `network-popup-row NAME
+SUMMARY`, `pinned PROGRAM`, `unpinned PROGRAM`, `pinned-start PROGRAM`,
+`task-new PROGRAM`, `task-order PROGRAMS`, `program-menu PROGRAM`,
+`program-menu-chose TEXT`, `window-menu N`, `thumbnails N`, `peek N`,
+`peek-end`, `thumbnail-chose TITLE`, `show-desktop`, `desktops CURRENT
+COUNT`, `desktop-add`, `desktop-remove N`, `switcher N`,
+`switcher-chose TITLE`, `task-view N`, `task-view-closed`, `view-moved
+TITLE N`, `balloon TITLE`, `balloon-clicked TITLE`, `balloon-gone
+TITLE`, `notification-overflow N`, `calendar-flyout`, `taskbar EDGE
+ROWS`, `taskbar-hidden`, `taskbar-shown`) and where things are (`place
+NAME X Y`: the Start button and menu items, the icons, the task buttons
+- `task-TITLE`, `group-PROGRAM`, `pinned-PROGRAM` - and their menus'
+items - `menu-TEXT`, `menu-pin-TEXT`, `context-ITEM` - thumbnails, the
+desktops' switcher and overview, the clock, the notification icons, the
+chevron and the show-desktop button). Its plain logic builds on the
+host too (`make shell-test`, tools/ShellTest: grouping and laying out
+buttons, the taskbar's place and options and what the settings keep,
+arranging windows, programs' menus, and the display server's desktop
+rules, snapping and shaking). The
 input test starts the server and the shell and checks the wallpaper on
 both displays, the taskbar, the Start button, the clock and the volume
 icon in screen dumps, that a second shell is refused; that a `wintest`
@@ -5014,13 +5253,23 @@ window gets a button (and its `-n` icon), that a click on the wallpaper
 takes the keyboard from it and its button gives it back, that its
 button then minimizes it (hidden, the program told) and restores it;
 that maximized it is 1280x752 (the work area less its title bar) with
-the taskbar still showing, and that its button's menu restores it; that
+the taskbar still showing, and that its button's window menu (a
+Shift+right click) restores it; that
 a new window low on the screen is moved up into the work area; that a
-double click on an icon starts controlstour, whose button's menu closes
-it; that the Start menu starts dialogtour and that Shut down asks first
-(Escape says no); and that wintest's icon (the third, after the
+double click on an icon starts controlstour, whose button's program menu
+closes it; that the Start menu starts dialogtour and that Shut down asks
+first (Escape says no); that wintest's icon (the third, after the
 shell's volume and network icons) shows its tooltip and goes when
-wintest ends.
+wintest ends; that a wintest window's overlay and thumbnail buttons
+reach the desktop, its thumbnail shows when the pointer rests on its
+button and its program hears a thumbnail button; that the calculator
+pinned from its program menu keeps a button that starts it again and is
+unpinned; that Taskbar/Combine "always" puts both wintest windows on one
+button; that the show-desktop button minimizes the windows and brings
+them back; that Super+Left snaps a window and Super+Down restores it;
+that Ctrl+Super+Right and Left switch virtual desktops (the window not
+drawn on the other) and Shift+Ctrl+Super+Right takes it along; and that
+Alt+Tab switches and Super+Tab opens the overview.
 
 ### The task manager
 

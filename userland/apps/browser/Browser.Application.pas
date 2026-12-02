@@ -159,7 +159,11 @@ uses
   Browser.Profile,
   Browser.Output,
   Browser.MainWindow,
-  Browser.DownloadsWindow;
+  Browser.DownloadsWindow,
+  Windowing.Protocol,
+  Windowing.Notifications,
+  Configuration.ProgramMenuLists,
+  Configuration.ProgramMenus;
 
 const
   SessionSaveDelay = 2000;
@@ -669,6 +673,11 @@ begin
     begin
       Item.EndReported := True;
       Say('download ' + Item.FileName + ' ' + StateNames[Item.State]);
+      { A notification by the taskbar's notification area. }
+      if Item.State = DownloadDone then
+        ShowNotification(1, NotificationPictureInformation, 'Download complete', Item.FileName)
+      else if Item.State = DownloadFailed then
+        ShowNotification(1, NotificationPictureWarning, 'Download failed', Item.FileName);
       FDownloads.Reap;
     end;
     for Index := 0 to FWindows.Count - 1 do

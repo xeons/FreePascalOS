@@ -2462,10 +2462,10 @@ checks.append(('terminal: the next window starts at the size the last one closed
 # on the wallpaper takes the keyboard from it, a click on its button
 # gives it back, another minimizes it (it is hidden, the program told)
 # and a third restores it. Maximized, it stops above the taskbar
-# (1280x748: the work area less the title bar), and its button's menu
-# restores it. A new window low on the screen is moved into the work
-# area. A double click on an icon starts controlstour, whose button's
-# menu closes it; the Start menu starts dialogtour, and its Shut down
+# (1280x748: the work area less the title bar), and its button's window
+# menu (Shift+right click) restores it. A new window low on the screen
+# is moved into the work area. A double click on an icon starts
+# controlstour, whose button's program menu (a right click) closes it; the Start menu starts dialogtour, and its Shut down
 # asks first (Escape says no). The pointer resting on wintest's icon
 # shows its tooltip; when wintest ends, its icon and button go.
 def colour_near(colour, expected, tolerance):
@@ -2560,7 +2560,9 @@ checks.append(('desktop: a maximized window stops above the taskbar',
                maximized(640, 785) == 'cbc6bd'))
 place = shell_places('MENU')
 if 'task-First' in place:
+    hold_key('shift', True)
     right_click_at(*place['task-First'])
+    hold_key('shift', False)
     place = shell_places('CONTEXT')
     if 'context-restore' in place:
         click_at(*place['context-restore'])
@@ -2604,12 +2606,12 @@ checks.append(('window icons: a program\'s icon in its title bar and on its task
 if 'task-Controls-tour' in place:
     right_click_at(*place['task-Controls-tour'])
     place = shell_places('TOURMENU')
-    if 'context-close' in place:
-        click_at(*place['context-close'])
+    if 'menu-close-window' in place:
+        click_at(*place['menu-close-window'])
         wait_for_shell_log(['task-gone'], 20)
 place = shell_places('CLOSED')
-checks.append(('desktop: a taskbar button\'s menu closes its window',
-               b'context close' in log_since('TOUR $m') and
+checks.append(('desktop: a taskbar button\'s program menu closes its window',
+               b'program-menu-chose close window' in log_since('TOUR $m') and
                re.search(rb'task-gone \d+', log_since('TOURMENU $m')) is not None))
 # The programs are in a submenu for each category: the Dialogs tour in
 # Development's.
@@ -2653,6 +2655,169 @@ shell_places('GONE')
 checks.append(('desktop: a notification icon\'s tooltip; the icon goes with its program',
                tooltip_shown and b'tooltip Hello' in log_since('ASKED $m') and
                b'notification-gone 3' in log_since('ENDED $m')))
+# The taskbar's buttons, menus and thumbnails, and the windows' places:
+# a wintest window (Pinned) asks for a progress bar, an overlay and two
+# thumbnail buttons, which the desktop hears; the pointer resting on its
+# button shows its thumbnail, whose second button its program hears.
+# The calculator pinned from its button's program menu keeps a button
+# when it ends, which starts it again, and is unpinned again. With
+# Taskbar/Combine "always" the two wintest windows (Low and Pinned)
+# share a button. The show-desktop button minimizes the windows and
+# brings them back; Super+Left snaps the active window to the left half
+# and Super+Down gives it its size back; Ctrl+Super+Right shows the
+# next virtual desktop, where the window is not drawn, Ctrl+Super+Left
+# the first again; Shift+Ctrl+Super+Right takes the active window along
+# to the next desktop; Alt+Tab switches windows and Super+Tab opens the
+# overview, which Escape closes.
+def job_pid(marker):
+    found = re.findall((marker + r' (\d+)').encode(), bytes(received))
+    return int(found[-1]) if found else 0
+
+
+def wintest_log(marker):
+    type_on_serial(b'm=DONE; cat /tmp/w7.log; echo ' + marker.encode() + b' $m\r')
+    wait_for(marker + ' DONE', 10)
+    return log_since('cat /tmp/w7.log; echo ' + marker)
+
+
+type_on_serial(b'wintest -t Pinned -x 300 -y 150 -p 40 -o overlay-attention -B > /tmp/w7.log & echo PINNED-PID $!\r')
+wait_for('PINNED-PID', 10)
+pinned_pid = job_pid('PINNED-PID')
+time.sleep(2)
+place = shell_places('PINNEDWIN')
+pinned_log = log_since('PINNEDWIN $m')
+checks.append(('taskbar: a program\'s overlay and thumbnail buttons reach the desktop',
+               'task-Pinned' in place and re.search(rb'task-overlay \d+ overlay-attention', bytes(received)) is not None
+               and re.search(rb'task-thumbnail-button \d+ 1 2 Pause', bytes(received)) is not None))
+if 'task-Pinned' in place:
+    point_tablet_at(*place['task-Pinned'])
+    time.sleep(2)
+    place = shell_places('THUMBNAILS')
+    if 'thumbnail-button-Pinned-2' in place:
+        click_at(*place['thumbnail-button-Pinned-2'])
+        time.sleep(1)
+    point_tablet_at(640, 300)
+    time.sleep(1)
+checks.append(('taskbar: a button\'s thumbnail, and its button heard by its program',
+               b'thumbnails 1' in log_since('PINNEDWIN $m') and b'thumbnail-button 2' in wintest_log('THUMBBUTTON')))
+type_on_serial(b'calculator > /tmp/calc7.log & echo CALC-PID $!\r')
+wait_for('CALC-PID', 10)
+calculator_pid = job_pid('CALC-PID')
+wait_for_shell_log(['place task-Calculator'], 20)
+place = shell_places('CALCULATOR')
+if 'task-Calculator' in place:
+    right_click_at(*place['task-Calculator'])
+    place = shell_places('PROGRAMMENU')
+    if 'menu-pin-this-program-to-the-taskbar' in place:
+        click_at(*place['menu-pin-this-program-to-the-taskbar'])
+        time.sleep(1)
+type_on_serial(b'kill ' + str(calculator_pid).encode() + b'; m=DONE; echo CALC-ENDED $m\r')
+wait_for('CALC-ENDED DONE', 10)
+time.sleep(1.5)
+place = shell_places('PINNEDBUTTON')
+pinned_kept = b'program-menu calculator' in log_since('CALCULATOR $m') and b'pinned calculator' in \
+    log_since('CALCULATOR $m') and 'pinned-calculator' in place
+if 'pinned-calculator' in place:
+    click_at(*place['pinned-calculator'])
+    wait_for_shell_log(['started calculator', 'place task-Calculator'], 20)
+place = shell_places('RESTARTED')
+checks.append(('taskbar: a program pinned from its menu keeps a button that starts it again',
+               pinned_kept and b'pinned-start calculator' in log_since('PINNEDBUTTON $m')))
+if 'task-Calculator' in place:
+    right_click_at(*place['task-Calculator'])
+    place = shell_places('UNPINMENU')
+    if 'menu-unpin-this-program-from-the-taskbar' in place:
+        click_at(*place['menu-unpin-this-program-from-the-taskbar'])
+        time.sleep(1)
+place = shell_places('UNPINNED')
+if 'task-Calculator' in place:
+    right_click_at(*place['task-Calculator'])
+    place = shell_places('CLOSEMENU')
+    if 'menu-close-window' in place:
+        click_at(*place['menu-close-window'])
+        wait_for_shell_log(['task-gone'], 20)
+place = shell_places('CALCGONE')
+checks.append(('taskbar: unpinned, the program\'s button goes with its window',
+               b'unpinned calculator' in log_since('UNPINMENU $m') and 'pinned-calculator' not in place and
+               'task-Calculator' not in place))
+type_on_serial(b'settings set Taskbar/Combine always; m=DONE; echo COMBINED $m\r')
+wait_for('COMBINED DONE', 10)
+time.sleep(1.5)
+place = shell_places('GROUPED')
+grouped = 'group-wintest' in place and 'task-Pinned' not in place and 'task-Low' not in place
+type_on_serial(b'settings delete Taskbar/Combine; m=DONE; echo UNCOMBINED $m\r')
+wait_for('UNCOMBINED DONE', 10)
+time.sleep(1.5)
+place = shell_places('UNGROUPED')
+checks.append(('taskbar: a program\'s windows combined on one button, and apart again',
+               grouped and 'task-Pinned' in place and 'task-Low' in place))
+wintest_log('BEFORE-SHOW-DESKTOP')
+if 'show-desktop' in place:
+    click_at(*place['show-desktop'])
+    time.sleep(1)
+    hidden = take_screen()
+    click_at(*place['show-desktop'])
+    time.sleep(1)
+    shown = take_screen()
+else:
+    hidden = shown = take_screen()
+show_log = wintest_log('SHOWN-DESKTOP')
+checks.append(('taskbar: the show-desktop button minimizes the windows and brings them back',
+               b'visible 0' in show_log and b'visible 1' in show_log and hidden(320, 220) != 'f0e8d0' and
+               shown(320, 220) == 'f0e8d0'))
+click_at(320, 220)
+press('meta_l-left')
+time.sleep(1.5)
+snapped_log = wintest_log('SNAPPED')
+snapped = re.search(rb'resized (\d+) (\d+)', snapped_log)
+press('meta_l-down')
+time.sleep(1.5)
+checks.append(('windows: Super+Left snaps the active window to the left half, Super+Down restores it',
+               snapped is not None and 600 <= int(snapped.group(1)) <= 640 and int(snapped.group(2)) > 700 and
+               b'resized 300 200' in wintest_log('UNSNAPPED')))
+before_switch = take_screen()
+press('ctrl-meta_l-right')
+time.sleep(1.5)
+other_desktop = take_screen()
+press('ctrl-meta_l-left')
+time.sleep(1.5)
+back_again = take_screen()
+place = shell_places('DESKTOPS')
+desktops_log = log_since('BEFORE-SHOW-DESKTOP')
+checks.append(('virtual desktops: Ctrl+Super+Right shows the next, without the window; Ctrl+Super+Left the first',
+               b'desktops 1 4' in desktops_log and b'desktops 0 4' in desktops_log and
+               before_switch(320, 220) == 'f0e8d0' and other_desktop(320, 220) != 'f0e8d0' and
+               back_again(320, 220) == 'f0e8d0'))
+click_at(320, 220)
+press('shift-ctrl-meta_l-right')
+time.sleep(1.5)
+taken_along = take_screen()
+press('ctrl-meta_l-left')
+time.sleep(1.5)
+left_behind = take_screen()
+press('ctrl-meta_l-right')
+time.sleep(1)
+click_at(320, 220)
+press('shift-ctrl-meta_l-left')
+time.sleep(1.5)
+place = shell_places('MOVED')
+checks.append(('virtual desktops: Shift+Ctrl+Super+Right takes the active window to the next desktop',
+               taken_along(320, 220) == 'f0e8d0' and left_behind(320, 220) != 'f0e8d0' and
+               re.search(rb'task \d+ active Pinned', log_since('DESKTOPS $m')) is not None))
+press('alt-tab')
+time.sleep(1.5)
+press('meta_l-tab')
+time.sleep(2)
+overview_place = shell_places('OVERVIEW')
+press('esc')
+time.sleep(1)
+shell_places('OVERVIEW-CLOSED')
+checks.append(('windows: Alt+Tab switches; Super+Tab opens the overview of the desktop, Escape closes it',
+               b'switcher-chose' in log_since('MOVED $m') and b'task-view ' in log_since('MOVED $m') and
+               'view-desktop-2' in overview_place and b'task-view-closed' in log_since('OVERVIEW $m')))
+type_on_serial(b'kill ' + str(pinned_pid).encode() + b'; m=DONE; echo PINNED-ENDED $m\r')
+wait_for('PINNED-ENDED DONE', 10)
+time.sleep(1)
 # The task manager (taskmanager), opened with Ctrl+Shift+Escape (a key
 # the desktop takes for the whole desktop): two busy programs (burn,
 # the second ignoring requests to end) are at the top of its Processes

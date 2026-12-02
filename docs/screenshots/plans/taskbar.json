@@ -1,0 +1,12 @@
+[["sleep", 3],
+ ["sh", "echo hello > /tmp/a.txt; echo world > /tmp/b.txt"],
+ ["sh", "notepad /tmp/a.txt > /dev/null 2>&1 &"], ["sleep", 3],
+ ["sh", "notepad /tmp/b.txt > /dev/null 2>&1 &"], ["sleep", 3],
+ ["sh", "imageviewer /volumes/disk0p1/sample.png > /dev/null 2>&1 &"], ["sleep", 4],
+ ["move", 620, 785], ["sleep", 3], ["shot", "taskbar-thumbnail"],
+ ["move", 640, 300], ["sleep", 2],
+ ["rclick", 290, 785], ["sleep", 2], ["shot", "taskbar-program-menu"],
+ ["key", "esc"], ["sleep", 1],
+ ["key", "meta_l-tab"], ["sleep", 3], ["shot", "taskbar-overview"],
+ ["key", "esc"], ["sleep", 1]
+]

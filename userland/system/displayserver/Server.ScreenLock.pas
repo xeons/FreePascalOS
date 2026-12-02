@@ -53,9 +53,10 @@ uses
 
 { The screen is locked. }
 function ScreenLocked: Boolean;
-{ Whether Window may be seen and take input now: any window while the
-  screen is not locked; while it is, only the windows of the program
-  holding the lock. }
+{ Whether Window may be seen and take input now: any window of the
+  virtual desktop shown (Server.VirtualDesktops) while the screen is not
+  locked; while it is, only the windows of the program holding the
+  lock. }
 function WindowUsable(Window: TServerWindow): Boolean;
 { Carries out RequestLockScreen, RequestDescribeIdle and
   RequestRepaintDisplays; False if Message is none of them. }
@@ -73,7 +74,8 @@ uses
   Server.Screen,
   Server.Composer,
   Server.Actions,
-  Server.Input;
+  Server.Input,
+  Server.VirtualDesktops;
 
 const
   RootUserId = 0;
@@ -93,7 +95,8 @@ end;
 
 function WindowUsable(Window: TServerWindow): Boolean;
 begin
-  Result := not Locked or ((Window <> nil) and (LockOwner <> nil) and (Window.Client = LockOwner));
+  Result := (not Locked or ((Window <> nil) and (LockOwner <> nil) and (Window.Client = LockOwner))) and
+    IsOnCurrentDesktop(Window);
 end;
 
 procedure NoteInput;

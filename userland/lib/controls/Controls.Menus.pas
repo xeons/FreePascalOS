@@ -96,6 +96,7 @@ type
     FTag: PtrInt;
     FParent: TMenuItem;
     FOnClick: TMenuItemEvent;
+    FOnSecondaryClick: TMenuItemEvent;
     FOnOpening: TMenuItemEvent;
     FOnOpened: TMenuListEvent;
     FImages: TImageList;
@@ -128,6 +129,10 @@ type
     property Count: LongInt read GetCount;
     property Items[Index: LongInt]: TMenuItem read GetItem; default;
     property Tag: PtrInt read FTag write FTag;
+    { A right click let go over the item: when set, the menus close and
+      this is called instead of choosing it (a program in a launcher's
+      menu offering more, such as pinning it). }
+    property OnSecondaryClick: TMenuItemEvent read FOnSecondaryClick write FOnSecondaryClick;
     { The pictures of the items below it, and of theirs unless they have
       their own (shared: the menu does not own it). }
     property Images: TImageList read FImages write FImages;
@@ -1045,12 +1050,21 @@ end;
 procedure TMenuList.PointerUp(X, Y: LongInt; Button: LongWord);
 var
   Index: LongInt;
+  Item: TMenuItem;
 begin
   if not FPopup.ContainsPixel(X, Y) then
     Exit;
   Index := ItemAt(Y);
   if Index < 0 then
     Exit;
+  if (Button = ButtonRight) and Assigned(FMenu[Index].OnSecondaryClick) and FMenu[Index].Enabled and
+     not FMenu[Index].IsSeparator then
+  begin
+    Item := FMenu[Index];
+    CloseAll;
+    Item.OnSecondaryClick(Item);
+    Exit;
+  end;
   { A click on a submenu's item opens it without waiting. }
   if (FMenu[Index].Count > 0) and FMenu[Index].Enabled and not FMenu[Index].IsSeparator then
   begin

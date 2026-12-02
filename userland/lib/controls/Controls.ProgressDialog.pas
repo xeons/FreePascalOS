@@ -37,7 +37,9 @@
 
   It is not modal: the program shows it (Show, perhaps only once the
   operation has run for a while), calls UpdateProgress as work gets
-  done, and hides or frees it at the end. It is centred on its owner.
+  done, and hides or frees it at the end. It is centred on its owner,
+  whose taskbar button shows the progress too (Windowing.TaskbarButtons:
+  paused in its own colour), until the dialog goes.
 }
 unit Controls.ProgressDialog;
 
@@ -79,6 +81,9 @@ type
     FTimeLabel: TLabel;
     FItemsLabel: TLabel;
     FPaused: Boolean;
+    { What the owner's taskbar button was told last. }
+    FTaskbarState: LongWord;
+    FTaskbarValue: LongInt;
     FCancelled: Boolean;
     FPercent: LongInt;
     FOnPauseChanged: TPauseChangedEvent;
@@ -92,6 +97,7 @@ type
     function GetDetailsShown: Boolean;
     procedure ShowPercent;
     procedure PlaceDetails;
+    procedure ShowOnTaskbar;
   protected
     procedure CloseRequested; override;
   public
@@ -125,7 +131,9 @@ implementation
 
 uses
   SysUtils,
-  Sys.Time;
+  Sys.Time,
+  Windowing.Protocol,
+  Windowing.TaskbarButtons;
 
 const
   { Logical units. }
@@ -187,6 +195,8 @@ end;
 
 destructor TProgressDialog.Destroy;
 begin
+  if (Owner <> nil) and (FTaskbarState <> TaskbarProgressNone) then
+    SetTaskbarProgress(Owner.Id, TaskbarProgressNone, 0);
   inherited Destroy;
   FMeter.Free;
 end;
@@ -259,6 +269,27 @@ begin
   UpdateProgressAt(UptimeMilliseconds, BytesDone, BytesTotal, ItemsDone, ItemsTotal, CurrentName);
 end;
 
+{ The owner's taskbar button: the share done, paused or not (told only
+  when it changes). }
+procedure TProgressDialog.ShowOnTaskbar;
+var
+  State: LongWord;
+  Value: LongInt;
+begin
+  if Owner = nil then
+    Exit;
+  if FPaused then
+    State := TaskbarProgressPaused
+  else
+    State := TaskbarProgressNormal;
+  Value := FPercent * TaskbarProgressMaximum div 100;
+  if (State = FTaskbarState) and (Value = FTaskbarValue) then
+    Exit;
+  FTaskbarState := State;
+  FTaskbarValue := Value;
+  SetTaskbarProgress(Owner.Id, State, Value);
+end;
+
 procedure TProgressDialog.UpdateProgressAt(TimeMilliseconds: QWord; BytesDone, BytesTotal: QWord; ItemsDone,
   ItemsTotal: LongInt; const CurrentName: string);
 var
@@ -293,6 +324,7 @@ begin
     BytesLeft := BytesTotal - BytesDone;
   FItemsLabel.Text := 'Items remaining: ' + ItemsRemainingText(ItemsLeft, BytesLeft);
   FGraph.Invalidate;
+  ShowOnTaskbar;
 end;
 
 procedure TProgressDialog.SetPaused(Value: Boolean);
@@ -307,6 +339,7 @@ begin
   else
     FPauseButton.Text := 'Pause';
   ShowPercent;
+  ShowOnTaskbar;
   if Assigned(FOnPauseChanged) then
     FOnPauseChanged(Self, FPaused);
 end;

@@ -86,7 +86,8 @@ uses
   Controls.MessageBoxes,
   Controls.FileDialog,
   Controls.FileNames,
-  Notepad.Output;
+  Notepad.Output,
+  Configuration.ProgramMenus;
 
 const
   ProgramName = 'Notepad';
@@ -193,6 +194,8 @@ begin
   FPath := FullPath;
   FFormat := Format;
   FEditor.SetAllText(Text);
+  { In Notepad's menu on the taskbar, among the recent files. }
+  NoteOpenedHere(FPath, '');
   Say('opened ' + FPath);
   Say('first-line ' + FEditor.Lines[0]);
   DocumentChanged;
@@ -221,6 +224,7 @@ begin
   end;
   FPath := APath;
   FEditor.Modified := False;
+  NoteOpenedHere(FPath, '');
   Say('saved ' + FPath);
   DocumentChanged;
   Result := True;

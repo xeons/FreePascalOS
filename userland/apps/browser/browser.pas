@@ -74,6 +74,8 @@ uses
   WebView.Network,
   WebView.Control,
   WebView.ContentProcesses,
+  Configuration.ProgramMenuLists,
+  Configuration.ProgramMenus,
   Browser.Settings,
   Browser.Application;
 
@@ -81,8 +83,21 @@ var
   Index: Integer;
   Settings: TBrowserSettings;
   Addresses: TStringArray;
+{ What the browser's menu on the taskbar offers besides its pages. }
+procedure OfferTasks;
+var
+  Tasks: TProgramTasks;
+begin
+  Tasks := nil;
+  Insert(ProgramTask('New window', 'about:home', 'action-new'), Tasks, Length(Tasks));
+  Insert(ProgramTask('Downloads', 'about:downloads', 'folder-downloads'), Tasks, Length(Tasks));
+  Insert(ProgramTask('History', 'about:history', 'recent'), Tasks, Length(Tasks));
+  SetProgramTasksHere(Tasks);
+end;
+
 begin
   EnableHttp3;
+  OfferTasks;
   Settings := LoadBrowserSettings;
   if not Settings.SeparateProcesses then
     DefaultWebViewProcessModel := ProcessModelInProcess;

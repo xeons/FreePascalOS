@@ -17,26 +17,32 @@
 }
 
 {
-  The taskbar: a strip along the bottom of the first display with the
-  Start button, a button for each window of the other programs, and the
-  notification area with the clock.
+  The taskbar: a strip along an edge of the first display (the bottom,
+  unless the user moved it) with the Start button, the band of program
+  and window buttons (Desktop.TaskBand), the virtual desktops' switcher
+  (Desktop.DesktopSwitcher), the notification area with the clock, and
+  the show-desktop button at the very end.
 
   It is a topmost window that never takes the keyboard, so clicking it
-  leaves the keyboard with the window that had it: a click on the active
-  window's button minimizes it, on another's activates it (restoring it
-  if minimized). A right click on a button opens Restore, Minimize,
-  Maximize and Close for that window; on the taskbar itself, a menu
-  with the Task Manager. The buttons share what is left
-  between the Start button and the notification area, each at most
-  MaximumButtonWidth wide. The clock is checked every second and drawn
-  when the minute changes, and the volume and network icons with it
-  (Desktop.VolumeIndicator, Desktop.NetworkIndicator); a notification
-  icon's tooltip shows when the pointer has rested on it for a moment
-  (the window's hints, Controls.Hints: the icon's hint), a
-  click on a volume icon opens the volume control (Desktop.VolumePopup)
-  and on a network icon the list of interfaces (Desktop.NetworkPopup).
-  The clock follows the user's settings as they change (its format,
-  Desktop.Settings) and a new time zone at once.
+  leaves the keyboard with the window that had it. Its strip is kept
+  out of the display's work area (none of it when it hides itself), so
+  maximized windows stop beside it. What it is like follows the user's
+  options (Desktop.TaskbarSettings, taken at once when they change):
+  locked or not (unlocked, its inner edge can be dragged to make it a
+  row thicker or thinner, and the taskbar itself dragged to another
+  edge), hiding itself (it slides off but for a sliver, and comes back
+  when the pointer reaches the edge), small icons, its edge, its rows,
+  how buttons combine, peeking, and whose windows it shows.
+
+  What opens from it opens next to it (Desktop.TaskbarPlace): the Start
+  menu, a program's menu (Desktop.ProgramMenu), a window's menu
+  (Desktop.WindowMenu), the thumbnails of a button the pointer rests on
+  (Desktop.ThumbnailPopup), the calendar from the clock
+  (Desktop.CalendarFlyout), the hidden notification icons
+  (Desktop.NotificationOverflow), programs' notifications
+  (Desktop.Balloons), the volume control and the list of network
+  interfaces, and its own menu (Desktop.TaskbarMenu). The clock is
+  checked every second, and the volume and network icons with it.
 }
 unit Desktop.Taskbar;
 
@@ -53,18 +59,19 @@ uses
   Windowing.Protocol,
   Controls.Base,
   Controls.Window,
-  Controls.Menus,
   Desktop.WindowList,
+  Desktop.TaskbarOptions,
   Desktop.StartButton,
-  Desktop.TaskButtons,
-  Desktop.NotificationArea,
-  Desktop.VolumeIndicator,
-  Desktop.NetworkIndicator,
-  Desktop.StartMenu;
-
-const
-  { Logical units. }
-  TaskbarHeight = 30;
+  Desktop.StartMenu,
+  Desktop.TaskBand,
+  Desktop.DesktopSwitcher,
+  Desktop.ShowDesktopButton,
+  Desktop.TaskbarTray,
+  Desktop.TaskbarPreviews,
+  Desktop.WindowMenu,
+  Desktop.TaskbarMenu,
+  Desktop.SwitcherMenu,
+  Desktop.VirtualDesktops;
 
 type
   TTaskbarEvent = procedure of object;
@@ -72,52 +79,107 @@ type
   TTaskbarWindow = class(TControlWindow)
   private
     FWindowList: TWindowList;
+    FDesktops: TVirtualDesktops;
+    FOptions: TTaskbarOptions;
+    FDisplay: TRectangle;
+    FHidden: Boolean;
     FStartButton: TStartButton;
     FStartMenu: TStartMenu;
-    FNotificationArea: TNotificationArea;
-    FButtons: TList;
-    FContextMenu: TMenuItem;
-    FContextWindowId: LongWord;
-    FTaskbarMenu: TMenuItem;
+    FBand: TTaskBand;
+    FSwitcher: TDesktopSwitcher;
+    FTray: TTaskbarTray;
+    FShowDesktop: TShowDesktopButton;
+    FPreviews: TTaskbarPreviews;
+    FWindowMenu: TWindowMenu;
+    FTaskbarMenu: TTaskbarMenu;
+    FSwitcherMenu: TSwitcherMenu;
+    FOnTaskViewChosen: TTaskbarEvent;
+    FDesktopPeeking: Boolean;
+    { Dragging the taskbar (unlocked): its inner edge, or itself. }
+    FResizing: Boolean;
+    FMoving: Boolean;
     FOnTaskManagerChosen: TTaskbarEvent;
-    FVolumeIndicator: TVolumeIndicator;
-    FNetworkIndicator: TNetworkIndicator;
-    procedure IconClicked(Sender: TControl);
-    procedure OpenVolumePopup(Left: LongInt);
-    procedure OpenNetworkPopup(Left: LongInt);
-    function ButtonCount: LongInt;
-    function Button(Index: LongInt): TTaskButton;
-    function ButtonFor(WindowId: LongWord): TTaskButton;
-    function WindowHasButton(WindowId: LongWord): Boolean;
+    FOnPropertiesChosen: TTaskbarEvent;
+    FOnPlaced: TTaskbarEvent;
+    function Thickness: LongInt;
+    procedure Place;
     procedure ArrangeControls;
+    procedure ArrangeHorizontally;
+    procedure ArrangeVertically;
+    procedure TellPlaces;
+    procedure SetHidden(Value: Boolean);
+    function ScreenRectangleOf(const Pixels: TRectangle): TRectangle;
+    function OnInnerEdge(X, Y: LongInt): Boolean;
+    function IsBare(X, Y: LongInt): Boolean;
     procedure StartClicked(Sender: TControl);
     procedure StartMenuClosed(Sender: TControl);
-    procedure TaskClicked(Sender: TControl);
-    procedure TaskContextMenu(Sender: TControl; X, Y: LongInt; PressedButton: LongWord);
-    procedure ContextChosen(Item: TMenuItem);
-    procedure ShowTaskbarMenu(X, Y: LongInt);
-    procedure TaskManagerChosen(Item: TMenuItem);
+    procedure BandMenu(Sender: TTaskBand; Kind: TTaskMenuKind; Group, Window: LongInt; X, Y: LongInt);
+    procedure BandPreview(Sender: TTaskBand; Group, Window: LongInt; const Button: TRectangle; Shown: Boolean);
+    procedure PinChanged(const ProgramName: string; Pinned: Boolean);
+    function ProgramPinned(const ProgramName: string): Boolean;
+    procedure ShowDesktopClicked(Sender: TControl);
+    procedure ShowDesktopHover(Sender: TShowDesktopButton; Hovering: Boolean);
+    procedure SwitcherMenu(Sender: TDesktopSwitcher; Desktop: LongInt; X, Y: LongInt);
+    procedure TaskbarCommand(Command: TTaskbarCommand);
+    procedure Arrange(Command: TTaskbarCommand);
     procedure HintShown(Sender: TControl; const Text: string);
-    procedure TellPlaces;
-    procedure ClockSettingsChanged(const Group: string; const Changes: TSettingChanges);
+    procedure SettingsChanged(const Group: string; const Changes: TSettingChanges);
+    procedure CountDesktopWindows;
+    procedure TrayChanged;
+    function ButtonPlace(Group, Window: LongInt): TRectangle;
+    procedure SwitcherTaskView;
   protected
     procedure Resized; override;
+    procedure PointerDown(X, Y: LongInt; Button: LongWord); override;
+    procedure PointerMove(X, Y: LongInt; Buttons: LongWord); override;
     procedure PointerUp(X, Y: LongInt; ReleasedButton: LongWord); override;
+    procedure PointerLeave; override;
     procedure TimerFired(TimerId: LongWord); override;
     procedure CloseRequested; override;
   public
-    { Along the bottom of a display whose logical place and size these
-      are. }
-    constructor CreateTaskbar(WindowList: TWindowList; DisplayLeft, DisplayTop, DisplayWidth, DisplayHeight: LongInt);
+    { On the first display, whose logical place and size these are. }
+    constructor CreateTaskbar(WindowList: TWindowList; Desktops: TVirtualDesktops; const Display: TRectangle);
     destructor Destroy; override;
-    { Follows the window list: a button for each window it shows. }
+    { Follows the window list. }
     procedure WindowsChanged;
     { Takes an EventNotificationIconChanged. }
     procedure NotificationIconChanged(const Message: TWindowMessage);
-    { Moves to the bottom of the display, now this place and size. }
-    procedure PlaceOnDisplay(DisplayLeft, DisplayTop, DisplayWidth, DisplayHeight: LongInt);
-    { The taskbar's menu's Task Manager was chosen. }
+    { Takes an EventNotificationShown. }
+    procedure NotificationShown(const Message: TWindowMessage);
+    { The display was laid out again: this is its place and size now. }
+    procedure PlaceOnDisplay(const Display: TRectangle);
+    { The options changed (or were read again). }
+    procedure TakeOptions(const Options: TTaskbarOptions);
+    { Super+N: the Nth button's program (from 0); StartAnew: started
+      anew. }
+    procedure ActivateButton(Index: LongInt; StartAnew: Boolean);
+    { Super+T: the next button's thumbnails (Step 1) or the one before. }
+    procedure CycleButtons(Step: LongInt);
+    { Super+T let go: the button cycled to is activated. }
+    procedure FinishCycling;
+    { Super+B: the hidden notification icons. }
+    procedure OpenNotificationOverflow;
+    procedure ToggleShowDesktop;
+    { The virtual desktops changed (Desktop.VirtualDesktops). }
+    procedure DesktopsChanged;
+    { The menu of window WindowId at (Left, Top) of the screen (the title bar's,
+      Alt+Space). }
+    procedure OpenWindowMenu(WindowId: LongWord; Left, Top: LongInt);
+    procedure OpenStartMenu;
+    { What it leaves of its display to the windows (logical units of the
+      desktop). }
+    function WorkArea: TRectangle;
+    { The user's choices about the notification icons (a dialog). }
+    procedure CustomizeNotificationIcons;
+    property Options: TTaskbarOptions read FOptions;
+    property Band: TTaskBand read FBand;
     property OnTaskManagerChosen: TTaskbarEvent read FOnTaskManagerChosen write FOnTaskManagerChosen;
+    property OnPropertiesChosen: TTaskbarEvent read FOnPropertiesChosen write FOnPropertiesChosen;
+    { It was placed again (another edge, size, or hiding): what it leaves
+      of the display may be new (WorkArea). }
+    property OnPlaced: TTaskbarEvent read FOnPlaced write FOnPlaced;
+    { The switcher's menu's Task view (the overview of the desktops). }
+    property OnTaskViewChosen: TTaskbarEvent read FOnTaskViewChosen write FOnTaskViewChosen;
   end;
 
 implementation
@@ -129,145 +191,248 @@ uses
   Windowing.Connection,
   Windowing.Windows,
   Windowing.Shell,
+  Windowing.Displays,
   Windowing.SettingsChanges,
   Controls.Popups,
   Desktop.Clock,
   Desktop.Settings,
-  Desktop.VolumePopup,
-  Desktop.NetworkPopup,
+  Desktop.TaskbarSettings,
+  Desktop.TaskbarOptionStore,
+  Desktop.TaskbarGeometry,
+  Desktop.TaskbarPlace,
+  Desktop.ProgramMenu,
+  Desktop.WindowArrangement,
+  Desktop.ShowDesktop,
   Desktop.Report;
 
 const
   ClockTimer = 1;
+  AnimationTimer = 2;
+  HideTimer = 3;
+  DesktopPeekTimer = 4;
   ClockCheckMilliseconds = 1000;
-  { Logical units: around and between the parts, the buttons' height. }
+  AnimationMilliseconds = 100;
+  HideMilliseconds = 700;
+  DesktopPeekMilliseconds = 500;
+  { Logical units: around and between the parts, the Start button's and
+    the notification area's height. }
   Margin = 3;
   Gap = 4;
-  ButtonHeight = 24;
-  MaximumButtonWidth = 160;
+  PartHeight = 24;
+  { How close to the inner edge a press resizes the taskbar. }
+  EdgeGrip = 4;
 
-constructor TTaskbarWindow.CreateTaskbar(WindowList: TWindowList; DisplayLeft, DisplayTop, DisplayWidth,
-  DisplayHeight: LongInt);
+constructor TTaskbarWindow.CreateTaskbar(WindowList: TWindowList; Desktops: TVirtualDesktops;
+  const Display: TRectangle);
+var
+  Bounds: TRectangle;
 begin
   FWindowList := WindowList;
-  FButtons := TList.Create;
-  inherited Create('Taskbar', DisplayLeft, DisplayTop + DisplayHeight - TaskbarHeight, DisplayWidth, TaskbarHeight,
+  FDesktops := Desktops;
+  FDisplay := Display;
+  FOptions := ReadTaskbarOptions;
+  Bounds := TaskbarRectangle(Display, FOptions.Edge, TaskbarThickness(FOptions), False);
+  inherited Create('Taskbar', Bounds.Left, Bounds.Top, RectangleWidth(Bounds), RectangleHeight(Bounds),
     WindowTopmost or WindowNoActivate);
   FStartButton := TStartButton.Create(Root);
   FStartButton.Text := 'Start';
   FStartButton.OnClick := @StartClicked;
   FStartMenu := TStartMenu.Create;
   FStartMenu.OnClosed := @StartMenuClosed;
-  FNotificationArea := TNotificationArea.Create(Root);
+  FStartMenu.IsPinned := @ProgramPinned;
+  FStartMenu.OnPinChanged := @PinChanged;
+  FBand := TTaskBand.CreateBand(Root, WindowList);
+  FBand.OnMenu := @BandMenu;
+  FBand.OnPreview := @BandPreview;
+  FSwitcher := TDesktopSwitcher.CreateSwitcher(Root, Desktops);
+  FSwitcher.OnMenu := @SwitcherMenu;
+  FTray := TTaskbarTray.Create(Self, Root);
+  FTray.OnLayoutChanged := @TrayChanged;
+  FTray.ExtraClocks := FOptions.ExtraClocks;
+  FShowDesktop := TShowDesktopButton.Create(Root);
+  FShowDesktop.OnClick := @ShowDesktopClicked;
+  FShowDesktop.OnHover := @ShowDesktopHover;
+  FWindowMenu := TWindowMenu.Create;
+  FTaskbarMenu := TTaskbarMenu.Create;
+  FTaskbarMenu.OnChosen := @TaskbarCommand;
   Hints.OnShown := @HintShown;
-  FNotificationArea.OnIconClicked := @IconClicked;
   ClockFormat := RememberedClockFormat;
-  FNotificationArea.SetClock(ClockText);
-  SubscribeToSettings(DesktopSettingsGroup, @ClockSettingsChanged);
-  SubscribeToSettings(TimeSettingsGroup, @ClockSettingsChanged);
-  FVolumeIndicator := TVolumeIndicator.Create;
-  FVolumeIndicator.Refresh;
-  FNetworkIndicator := TNetworkIndicator.Create;
-  FNetworkIndicator.Refresh;
-  ArrangeControls;
+  FTray.SetClock(ClockText);
+  SubscribeToSettings(DesktopSettingsGroup, @SettingsChanged);
+  SubscribeToSettings(TimeSettingsGroup, @SettingsChanged);
+  SubscribeToSettings(TaskbarSettingsGroup, @SettingsChanged);
+  FPreviews := TTaskbarPreviews.Create(Self, FBand, WindowList, @ButtonPlace);
+  FPreviews.UsePeek := FOptions.Peek;
+  FSwitcherMenu := TSwitcherMenu.Create(Desktops);
+  FSwitcherMenu.OnTaskView := @SwitcherTaskView;
+  FBand.SetOptions(FOptions);
+  Place;
   StartTimer(ClockTimer, ClockCheckMilliseconds);
 end;
 
 destructor TTaskbarWindow.Destroy;
 begin
-  UnsubscribeFromSettings(@ClockSettingsChanged);
+  UnsubscribeFromSettings(@SettingsChanged);
+  FPreviews.Free;
+  FTray.Free;
   FStartMenu.Free;
-  FContextMenu.Free;
+  FWindowMenu.Free;
   FTaskbarMenu.Free;
-  FButtons.Free;
-  FVolumeIndicator.Free;
-  FNetworkIndicator.Free;
+  FSwitcherMenu.Free;
   inherited Destroy;
 end;
 
-function TTaskbarWindow.ButtonCount: LongInt;
+function TTaskbarWindow.Thickness: LongInt;
 begin
-  Result := FButtons.Count;
+  Result := TaskbarThickness(FOptions);
 end;
 
-function TTaskbarWindow.Button(Index: LongInt): TTaskButton;
-begin
-  Result := TTaskButton(FButtons[Index]);
-end;
-
-function TTaskbarWindow.ButtonFor(WindowId: LongWord): TTaskButton;
+{ Moves to its edge (slid away when hidden) and keeps its strip out of
+  the work area. }
+procedure TTaskbarWindow.Place;
 var
-  Index: LongInt;
+  Bounds: TRectangle;
+  Area: TRectangle;
 begin
-  for Index := 0 to ButtonCount - 1 do
-    if Button(Index).WindowId = WindowId then
-      Exit(Button(Index));
-  Result := nil;
+  Bounds := TaskbarRectangle(FDisplay, FOptions.Edge, Thickness, FHidden);
+  TaskbarEdge := FOptions.Edge;
+  TaskbarBounds := TaskbarRectangle(FDisplay, FOptions.Edge, Thickness, False);
+  MoveTo(Bounds.Left, Bounds.Top);
+  if (ClientWidth <> RectangleWidth(Bounds)) or (ClientHeight <> RectangleHeight(Bounds)) then
+    SetClientSize(RectangleWidth(Bounds), RectangleHeight(Bounds))
+  else
+    ArrangeControls;
+  Area := WorkArea;
+  SetWorkArea(0, Area.Left, Area.Top, RectangleWidth(Area), RectangleHeight(Area));
+  if Assigned(FOnPlaced) then
+    FOnPlaced();
 end;
 
-procedure TTaskbarWindow.PlaceOnDisplay(DisplayLeft, DisplayTop, DisplayWidth, DisplayHeight: LongInt);
+function TTaskbarWindow.WorkArea: TRectangle;
 begin
-  MoveTo(DisplayLeft, DisplayTop + DisplayHeight - TaskbarHeight);
-  if (ClientWidth <> DisplayWidth) or (ClientHeight <> TaskbarHeight) then
-    SetClientSize(DisplayWidth, TaskbarHeight);
+  Result := WorkAreaBeside(FDisplay, FOptions.Edge, Thickness, FOptions.AutoHide);
+end;
+
+procedure TTaskbarWindow.PlaceOnDisplay(const Display: TRectangle);
+begin
+  FDisplay := Display;
+  Place;
+end;
+
+procedure TTaskbarWindow.TakeOptions(const Options: TTaskbarOptions);
+begin
+  FOptions := Options;
+  FPreviews.UsePeek := FOptions.Peek;
+  FTray.ExtraClocks := FOptions.ExtraClocks;
+  if not FOptions.AutoHide then
+    FHidden := False;
+  FBand.SetOptions(FOptions);
+  FDesktops.TakeOptions(FOptions);
+  Place;
+  if FOptions.AutoHide and not FHidden then
+    StartTimer(HideTimer, HideMilliseconds);
+end;
+
+procedure TTaskbarWindow.ArrangeHorizontally;
+var
+  StartWidth: LongInt;
+  AreaWidth: LongInt;
+  SwitcherWidth: LongInt;
+  Right: LongInt;
+  Top: LongInt;
+  Height: LongInt;
+begin
+  Height := ClientHeight;
+  Top := (Height - PartHeight) div 2;
+  if FOptions.Rows > 1 then
+    Top := (Height div FOptions.Rows - PartHeight) div 2;
+  StartWidth := FStartButton.PreferredWidth;
+  FStartButton.SetBounds(Margin, Top, StartWidth, PartHeight);
+  Right := ClientWidth - TShowDesktopButton.Thickness;
+  FShowDesktop.SetBounds(Right, 0, TShowDesktopButton.Thickness, Height);
+  AreaWidth := FTray.Area.PreferredWidth;
+  Right := Right - Gap - AreaWidth;
+  FTray.Area.SetBounds(Right, (Height - PartHeight) div 2, AreaWidth, PartHeight);
+  if FOptions.DesktopSwitcher then
+  begin
+    SwitcherWidth := FSwitcher.PreferredLength(PartHeight);
+    Right := Right - Gap - SwitcherWidth;
+    FSwitcher.SetBounds(Right, (Height - PartHeight) div 2, SwitcherWidth, PartHeight);
+  end;
+  FBand.SetBounds(Margin + StartWidth + Gap, 0, Right - Gap - (Margin + StartWidth + Gap), Height);
+end;
+
+procedure TTaskbarWindow.ArrangeVertically;
+var
+  Width: LongInt;
+  Bottom: LongInt;
+  AreaHeight: LongInt;
+  SwitcherHeight: LongInt;
+  Top: LongInt;
+begin
+  Width := ClientWidth;
+  FStartButton.SetBounds(Margin, Margin, Width - 2 * Margin, PartHeight);
+  { Too narrow for its caption: the mark alone. }
+  if FStartButton.PreferredWidth > Width - 2 * Margin then
+    FStartButton.Text := ''
+  else
+    FStartButton.Text := 'Start';
+  Top := Margin + PartHeight + Gap;
+  Bottom := ClientHeight - TShowDesktopButton.Thickness;
+  FShowDesktop.SetBounds(0, Bottom, Width, TShowDesktopButton.Thickness);
+  AreaHeight := FTray.Area.PreferredHeight(Width - 2 * Margin);
+  Bottom := Bottom - Gap - AreaHeight;
+  FTray.Area.SetBounds(Margin, Bottom, Width - 2 * Margin, AreaHeight);
+  if FOptions.DesktopSwitcher then
+  begin
+    SwitcherHeight := FSwitcher.PreferredLength(Width);
+    Bottom := Bottom - Gap - SwitcherHeight;
+    FSwitcher.SetBounds(0, Bottom, Width, SwitcherHeight);
+  end;
+  FBand.SetBounds(Margin, Top, Width - 2 * Margin, Bottom - Gap - Top);
 end;
 
 procedure TTaskbarWindow.ArrangeControls;
 var
-  StartWidth: LongInt;
-  AreaWidth: LongInt;
-  ButtonsLeft: LongInt;
-  Room: LongInt;
-  Width: LongInt;
-  Index: LongInt;
-  Top: LongInt;
+  Horizontal: Boolean;
 begin
   if FStartButton = nil then
     Exit;
-  Top := (TaskbarHeight - ButtonHeight) div 2;
-  StartWidth := FStartButton.PreferredWidth;
-  FStartButton.SetBounds(Margin, Top, StartWidth, ButtonHeight);
-  AreaWidth := FNotificationArea.PreferredWidth;
-  FNotificationArea.SetBounds(ClientWidth - Margin - AreaWidth, Top, AreaWidth, ButtonHeight);
-  ButtonsLeft := Margin + StartWidth + Gap;
-  Room := ClientWidth - Margin - AreaWidth - Gap - ButtonsLeft;
-  if ButtonCount > 0 then
+  Horizontal := IsHorizontal(FOptions.Edge);
+  FTray.Area.Vertical := not Horizontal;
+  FSwitcher.Horizontal := Horizontal;
+  FShowDesktop.Horizontal := Horizontal;
+  FSwitcher.Visible := FOptions.DesktopSwitcher;
+  if Horizontal then
   begin
-    Width := Room div ButtonCount - Gap;
-    if Width > MaximumButtonWidth then
-      Width := MaximumButtonWidth;
-    for Index := 0 to ButtonCount - 1 do
-      Button(Index).SetBounds(ButtonsLeft + Index * (Width + Gap), Top, Width, ButtonHeight);
-  end;
+    FStartButton.Text := 'Start';
+    ArrangeHorizontally;
+  end
+  else
+    ArrangeVertically;
+  FBand.Refresh;
   Invalidate;
   TellPlaces;
 end;
 
+{ A rectangle of the window's pixels on the screen, logical units. }
+function TTaskbarWindow.ScreenRectangleOf(const Pixels: TRectangle): TRectangle;
+begin
+  Result := MakeRectangle(ScreenLeft + Unscaled(Pixels.Left), ScreenTop + Unscaled(Pixels.Top),
+    Unscaled(RectangleWidth(Pixels)), Unscaled(RectangleHeight(Pixels)));
+end;
+
 procedure TTaskbarWindow.TellPlaces;
 var
-  Index: LongInt;
   Bounds: TRectangle;
 begin
   Bounds := FStartButton.PixelBounds;
   SayPlace('start', Self, (Bounds.Left + Bounds.Right) div 2, (Bounds.Top + Bounds.Bottom) div 2);
-  for Index := 0 to ButtonCount - 1 do
-  begin
-    Bounds := Button(Index).PixelBounds;
-    SayPlace('task-' + Button(Index).Text, Self, (Bounds.Left + Bounds.Right) div 2, (Bounds.Top + Bounds.Bottom) div 2);
-    Bounds := OffsetRectangle(Button(Index).IconBox, Bounds.Left, Bounds.Top);
-    SayPlace('task-icon-' + Button(Index).Text, Self, (Bounds.Left + Bounds.Right) div 2,
-      (Bounds.Top + Bounds.Bottom) div 2);
-  end;
-  for Index := 0 to FNotificationArea.IconCount - 1 do
-  begin
-    Bounds := OffsetRectangle(FNotificationArea.IconBounds(Index), FNotificationArea.PixelBounds.Left,
-      FNotificationArea.PixelBounds.Top);
-    SayPlace(Format('notification-%u', [FNotificationArea.Icons[Index].Number]), Self,
-      (Bounds.Left + Bounds.Right) div 2, (Bounds.Top + Bounds.Bottom) div 2);
-  end;
-  Bounds := OffsetRectangle(FNotificationArea.ClockBounds, FNotificationArea.PixelBounds.Left,
-    FNotificationArea.PixelBounds.Top);
-  SayPlace('clock', Self, (Bounds.Left + Bounds.Right) div 2, (Bounds.Top + Bounds.Bottom) div 2);
+  FTray.TellPlaces;
+  Bounds := FShowDesktop.PixelBounds;
+  SayPlace('show-desktop', Self, (Bounds.Left + Bounds.Right) div 2, (Bounds.Top + Bounds.Bottom) div 2);
+  if FOptions.DesktopSwitcher then
+    FSwitcher.TellPlaces;
 end;
 
 procedure TTaskbarWindow.Resized;
@@ -276,77 +441,56 @@ begin
   ArrangeControls;
 end;
 
-function TTaskbarWindow.WindowHasButton(WindowId: LongWord): Boolean;
-var
-  Index: LongInt;
-begin
-  Index := FWindowList.IndexOf(WindowId);
-  Result := (Index >= 0) and FWindowList.HasButton(Index);
-end;
-
-{ A task button's caption: the window's title, and that its program
-  does not respond (the display server's ShellWindowNotResponding). }
-function TaskTitle(const Title: string; Flags: LongWord): string;
-begin
-  if (Flags and ShellWindowNotResponding) <> 0 then
-    Result := Title + ' (Not responding)'
-  else
-    Result := Title;
-end;
-
 procedure TTaskbarWindow.WindowsChanged;
+begin
+  FBand.Refresh;
+  CountDesktopWindows;
+  { The thumbnails shown follow the windows of their button. }
+  FPreviews.Refresh;
+  if FBand.Animating then
+    StartTimer(AnimationTimer, AnimationMilliseconds);
+end;
+
+{ The switcher's dots: the windows on each desktop. }
+procedure TTaskbarWindow.CountDesktopWindows;
 var
+  Counts: array of LongInt;
   Index: LongInt;
   Entry: TTaskWindow;
-  TaskButton: TTaskButton;
-  Ordered: TList;
 begin
-  { Buttons of windows that went (or have no button now) go. }
-  for Index := ButtonCount - 1 downto 0 do
-    if not WindowHasButton(Button(Index).WindowId) then
-    begin
-      TaskButton := Button(Index);
-      FButtons.Delete(Index);
-      TaskButton.Free;
-    end;
-  { The rest follow the list's order, new ones made. }
-  Ordered := TList.Create;
+  Counts := nil;
+  SetLength(Counts, FDesktops.Count);
   for Index := 0 to FWindowList.Count - 1 do
   begin
-    if not FWindowList.HasButton(Index) then
-      Continue;
     Entry := FWindowList[Index];
-    TaskButton := ButtonFor(Entry.Id);
-    if TaskButton = nil then
-    begin
-      TaskButton := TTaskButton.Create(Root);
-      TaskButton.WindowId := Entry.Id;
-      TaskButton.OnClick := @TaskClicked;
-      TaskButton.OnContextMenu := @TaskContextMenu;
-    end;
-    TaskButton.ShowState(TaskTitle(Entry.Title, Entry.Flags), (Entry.Flags and ShellWindowActive) <> 0,
-      (Entry.Flags and ShellWindowMinimized) <> 0, Entry.IconVersion);
-    Ordered.Add(TaskButton);
+    if FWindowList.HasButton(Index) and ((Entry.Flags and ShellWindowAllDesktops) = 0) and
+       (Entry.Desktop >= 0) and (Entry.Desktop < Length(Counts)) then
+      Inc(Counts[Entry.Desktop]);
   end;
-  FButtons.Free;
-  FButtons := Ordered;
-  ArrangeControls;
+  FSwitcher.SetWindowCounts(Counts);
 end;
 
-procedure TTaskbarWindow.NotificationIconChanged(const Message: TWindowMessage);
+procedure TTaskbarWindow.DesktopsChanged;
 begin
-  FNotificationArea.TakeChange(Message);
-  { The icon under the pointer may be another one now. }
-  Hints.Dismiss;
+  FBand.SetCurrentDesktop(FDesktops.Current);
+  CountDesktopWindows;
+  FPreviews.Close;
   ArrangeControls;
 end;
 
-procedure TTaskbarWindow.StartClicked(Sender: TControl);
+{ --- The Start menu ------------------------------------------------------------- }
+
+procedure TTaskbarWindow.OpenStartMenu;
 begin
   if FStartButton.Down then
     Exit;
   FStartButton.Down := True;
-  FStartMenu.Open(Self, ScreenLeft + FStartButton.Bounds.Left, ScreenTop);
+  FStartMenu.Open(Self, ScreenRectangleOf(FStartButton.PixelBounds));
+end;
+
+procedure TTaskbarWindow.StartClicked(Sender: TControl);
+begin
+  OpenStartMenu;
 end;
 
 procedure TTaskbarWindow.StartMenuClosed(Sender: TControl);
@@ -354,91 +498,104 @@ begin
   FStartButton.Down := False;
 end;
 
-procedure TTaskbarWindow.TaskClicked(Sender: TControl);
-var
-  TaskButton: TTaskButton;
+function TTaskbarWindow.ProgramPinned(const ProgramName: string): Boolean;
 begin
-  TaskButton := TTaskButton(Sender);
-  if TaskButton.Active then
-    ManageWindow(TaskButton.WindowId, ManageMinimize)
-  else
-    ManageWindow(TaskButton.WindowId, ManageActivate);
+  Result := FBand.IsPinned(ProgramName);
 end;
 
-procedure TTaskbarWindow.TaskContextMenu(Sender: TControl; X, Y: LongInt; PressedButton: LongWord);
-var
-  TaskButton: TTaskButton;
-  Index: LongInt;
-  Flags: LongWord;
-  Item: TMenuItem;
-  List: TMenuList;
-  MenuWindow: TWindow;
+procedure TTaskbarWindow.PinChanged(const ProgramName: string; Pinned: Boolean);
 begin
-  TaskButton := TTaskButton(Sender);
-  Index := FWindowList.IndexOf(TaskButton.WindowId);
-  if Index < 0 then
+  FBand.SetPinned(ProgramName, Pinned);
+  FOptions := FBand.Options;
+end;
+
+{ --- The band's menus and thumbnails --------------------------------------------- }
+
+procedure TTaskbarWindow.BandMenu(Sender: TTaskBand; Kind: TTaskMenuKind; Group, Window: LongInt; X, Y: LongInt);
+var
+  Menu: TProgramMenu;
+  Anchor: TRectangle;
+  Windows: TLongWordArray;
+begin
+  FPreviews.Close;
+  Anchor := ScreenRectangleOf(OffsetRectangle(FBand.ButtonBounds(Group, Window), FBand.PixelBounds.Left,
+    FBand.PixelBounds.Top));
+  Windows := FBand.GroupWindowIds(Group);
+  if (Window >= 0) and (Window < Length(Windows)) then
+    Windows := Copy(Windows, Window, 1);
+  if Kind = TaskMenuWindow then
+  begin
+    FWindowMenu.Open(Self, FWindowList, Windows, FDesktops, ScreenLeft + Unscaled(FBand.PixelBounds.Left + X),
+      ScreenTop + Unscaled(FBand.PixelBounds.Top + Y));
     Exit;
-  Flags := FWindowList[Index].Flags;
-  FContextWindowId := TaskButton.WindowId;
-  FContextMenu.Free;
-  FContextMenu := TMenuItem.Create('');
-  Item := FContextMenu.Add('&Restore');
-  Item.Tag := ManageRestore;
-  Item.Enabled := (Flags and (ShellWindowMinimized or ShellWindowMaximized)) <> 0;
-  Item := FContextMenu.Add('Mi&nimize');
-  Item.Tag := ManageMinimize;
-  Item.Enabled := (Flags and ShellWindowMinimized) = 0;
-  Item := FContextMenu.Add('Ma&ximize');
-  Item.Tag := ManageMaximize;
-  Item.Enabled := ((Flags and ShellWindowMaximized) = 0) and ((Flags and ShellWindowResizable) <> 0);
-  FContextMenu.AddSeparator;
-  Item := FContextMenu.Add('&Close');
-  Item.Tag := ManageClose;
-  List := ShowPopupMenu(Self, FContextMenu, ScreenLeft + Unscaled(TaskButton.PixelBounds.Left + X),
-    ScreenTop + Unscaled(TaskButton.PixelBounds.Top + Y), @ContextChosen);
-  MenuWindow := TWindow(List.Host.OwnerWindow);
-  MenuWindow.PrepareToReceive;
-  for Index := 0 to FContextMenu.Count - 1 do
-    if not FContextMenu[Index].IsSeparator then
-      SayPlace('context-' + LowerCase(FContextMenu[Index].Caption), MenuWindow, Scaled(40),
-        Scaled(PopupMenuItemTop(FContextMenu, Index) + Theme.MenuItemHeight div 2));
+  end;
+  Menu := TProgramMenu.CreateProgramMenu(Self, FBand.GroupProgram(Group), FBand.GroupCaption(Group),
+    FBand.GroupPinned(Group), FBand.GroupWindowIds(Group), Anchor);
+  Menu.OnPinChanged := @PinChanged;
+  Menu.Open;
 end;
 
-procedure TTaskbarWindow.ContextChosen(Item: TMenuItem);
-begin
-  Say('context ' + LowerCase(Item.Caption));
-  ManageWindow(FContextWindowId, LongWord(Item.Tag));
-end;
-
-{ A right click let go on the taskbar itself, where no button is. }
-procedure TTaskbarWindow.PointerUp(X, Y: LongInt; ReleasedButton: LongWord);
-begin
-  inherited PointerUp(X, Y, ReleasedButton);
-  if (ReleasedButton = ButtonRight) and (Root.ControlAt(X, Y) = Root) then
-    ShowTaskbarMenu(X, Y);
-end;
-
-procedure TTaskbarWindow.ShowTaskbarMenu(X, Y: LongInt);
+procedure TTaskbarWindow.OpenWindowMenu(WindowId: LongWord; Left, Top: LongInt);
 var
-  List: TMenuList;
-  MenuWindow: TWindow;
+  Windows: TLongWordArray;
 begin
-  FTaskbarMenu.Free;
-  FTaskbarMenu := TMenuItem.Create('');
-  FTaskbarMenu.Add('Task &Manager', @TaskManagerChosen);
-  { Above the taskbar, which is at the bottom of the display. }
-  List := ShowPopupMenuAbove(Self, FTaskbarMenu, ScreenLeft + Unscaled(X), ScreenTop);
-  MenuWindow := TWindow(List.Host.OwnerWindow);
-  MenuWindow.PrepareToReceive;
-  SayPlace('taskbar-task-manager', MenuWindow, Scaled(40), Scaled(PopupMenuItemTop(FTaskbarMenu, 0) +
-    Theme.MenuItemHeight div 2));
+  Windows := nil;
+  Insert(WindowId, Windows, 0);
+  FWindowMenu.Open(Self, FWindowList, Windows, FDesktops, Left, Top);
 end;
 
-procedure TTaskbarWindow.TaskManagerChosen(Item: TMenuItem);
+procedure TTaskbarWindow.BandPreview(Sender: TTaskBand; Group, Window: LongInt; const Button: TRectangle;
+  Shown: Boolean);
 begin
-  Say('context task manager');
-  if Assigned(FOnTaskManagerChosen) then
-    FOnTaskManagerChosen();
+  FPreviews.ButtonHovered(Group, Window, Shown);
+end;
+
+{ A button's place on the screen, for what opens from it. }
+function TTaskbarWindow.ButtonPlace(Group, Window: LongInt): TRectangle;
+begin
+  Result := ScreenRectangleOf(OffsetRectangle(FBand.ButtonBounds(Group, Window), FBand.PixelBounds.Left,
+    FBand.PixelBounds.Top));
+end;
+
+procedure TTaskbarWindow.CycleButtons(Step: LongInt);
+begin
+  FPreviews.Cycle(Step);
+end;
+
+procedure TTaskbarWindow.FinishCycling;
+begin
+  FPreviews.FinishCycling;
+end;
+
+procedure TTaskbarWindow.NotificationIconChanged(const Message: TWindowMessage);
+begin
+  FTray.IconChanged(Message);
+end;
+
+procedure TTaskbarWindow.NotificationShown(const Message: TWindowMessage);
+begin
+  FTray.NotificationShown(Message);
+end;
+
+procedure TTaskbarWindow.OpenNotificationOverflow;
+begin
+  FTray.OpenOverflow;
+end;
+
+procedure TTaskbarWindow.CustomizeNotificationIcons;
+begin
+  FTray.CustomizeIcons;
+end;
+
+procedure TTaskbarWindow.TrayChanged;
+begin
+  ArrangeControls;
+end;
+
+procedure TTaskbarWindow.ActivateButton(Index: LongInt; StartAnew: Boolean);
+begin
+  if (Index >= 0) and (Index < FBand.GroupCount) then
+    FBand.ActivateGroup(Index, StartAnew);
 end;
 
 procedure TTaskbarWindow.HintShown(Sender: TControl; const Text: string);
@@ -446,61 +603,304 @@ begin
   Say('tooltip ' + Text);
 end;
 
-procedure TTaskbarWindow.TimerFired(TimerId: LongWord);
+{ --- Show desktop, desktops, the taskbar's menu --------------------------------------- }
+
+procedure TTaskbarWindow.ToggleShowDesktop;
 begin
-  if TimerId = ClockTimer then
+  Say('show-desktop');
+  Desktop.ShowDesktop.ToggleShowDesktop(FWindowList, FDesktops.Current);
+end;
+
+procedure TTaskbarWindow.ShowDesktopClicked(Sender: TControl);
+begin
+  StopTimer(DesktopPeekTimer);
+  if FDesktopPeeking then
   begin
-    FNotificationArea.SetClock(ClockText);
-    FVolumeIndicator.Refresh;
-    FNetworkIndicator.Refresh;
+    FDesktopPeeking := False;
+    PeekAtWindow(0, False);
+  end;
+  Say('show-desktop');
+  Desktop.ShowDesktop.ToggleShowDesktop(FWindowList, FDesktops.Current);
+end;
+
+procedure TTaskbarWindow.ShowDesktopHover(Sender: TShowDesktopButton; Hovering: Boolean);
+begin
+  if Hovering and FOptions.Peek then
+  begin
+    StartTimer(DesktopPeekTimer, DesktopPeekMilliseconds);
+    Exit;
+  end;
+  StopTimer(DesktopPeekTimer);
+  if FDesktopPeeking then
+  begin
+    FDesktopPeeking := False;
+    PeekAtWindow(0, False);
+    Say('peek-end');
   end;
 end;
 
-{ The clock's format, or the time zone: shown at once, with the room the
-  clock now needs. }
-procedure TTaskbarWindow.ClockSettingsChanged(const Group: string; const Changes: TSettingChanges);
+procedure TTaskbarWindow.SwitcherMenu(Sender: TDesktopSwitcher; Desktop: LongInt; X, Y: LongInt);
 begin
+  FSwitcherMenu.Open(Self, Desktop, ScreenLeft + Unscaled(Sender.PixelBounds.Left + X),
+    ScreenTop + Unscaled(Sender.PixelBounds.Top + Y));
+end;
+
+procedure TTaskbarWindow.SwitcherTaskView;
+begin
+  if Assigned(FOnTaskViewChosen) then
+    FOnTaskViewChosen();
+end;
+
+procedure TTaskbarWindow.TaskbarCommand(Command: TTaskbarCommand);
+var
+  NewOptions: TTaskbarOptions;
+begin
+  case Command of
+    CommandDesktopSwitcher, CommandLock:
+      begin
+        NewOptions := FOptions;
+        if Command = CommandLock then
+          NewOptions.Locked := not NewOptions.Locked
+        else
+          NewOptions.DesktopSwitcher := not NewOptions.DesktopSwitcher;
+        WriteTaskbarOptions(NewOptions);
+        TakeOptions(NewOptions);
+      end;
+    CommandCascade, CommandStacked, CommandSideBySide:
+      Arrange(Command);
+    CommandShowDesktop:
+      Desktop.ShowDesktop.ToggleShowDesktop(FWindowList, FDesktops.Current);
+    CommandTaskManager:
+      if Assigned(FOnTaskManagerChosen) then
+        FOnTaskManagerChosen();
+    CommandProperties:
+      if Assigned(FOnPropertiesChosen) then
+        FOnPropertiesChosen();
+  end;
+end;
+
+{ The shown windows of the desktop shown, arranged in the work area. }
+procedure TTaskbarWindow.Arrange(Command: TTaskbarCommand);
+var
+  Windows: TLongWordArray;
+  Index: LongInt;
+  Entry: TTaskWindow;
+  Area: TRectangle;
+  Frames: TFrames;
+  Kind: TArrangement;
+begin
+  Windows := nil;
+  for Index := 0 to FWindowList.Count - 1 do
+  begin
+    Entry := FWindowList[Index];
+    if ((Entry.Flags and ShellWindowVisible) <> 0) and (((Entry.Flags and ShellWindowAllDesktops) <> 0) or
+       (Entry.Desktop = FDesktops.Current)) then
+      Insert(Entry.Id, Windows, Length(Windows));
+  end;
+  Area := WorkAreaBeside(FDisplay, FOptions.Edge, Thickness, FOptions.AutoHide);
+  case Command of
+    CommandCascade:
+      Kind := ArrangeCascade;
+    CommandStacked:
+      Kind := ArrangeStacked;
+  else
+    Kind := ArrangeSideBySide;
+  end;
+  Frames := ArrangeWindows(Kind, Length(Windows), Area, Theme.TitleHeight + Theme.BorderWidth);
+  Say(Format('arrange %d', [Length(Windows)]));
+  for Index := 0 to High(Windows) do
+    PlaceWindow(Windows[Index], Frames[Index].Left, Frames[Index].Top, RectangleWidth(Frames[Index]),
+      RectangleHeight(Frames[Index]));
+end;
+
+{ --- The pointer on the taskbar itself ----------------------------------------------- }
+
+procedure TTaskbarWindow.SetHidden(Value: Boolean);
+begin
+  if Value = FHidden then
+    Exit;
+  FHidden := Value;
+  Say(BoolToStr(Value, 'taskbar-hidden', 'taskbar-shown'));
+  Place;
+end;
+
+{ Near the edge facing the screen (pixels of the window). }
+function TTaskbarWindow.OnInnerEdge(X, Y: LongInt): Boolean;
+var
+  Grip: LongInt;
+begin
+  Grip := Scaled(EdgeGrip);
+  case FOptions.Edge of
+    EdgeBottom:
+      Result := Y < Grip;
+    EdgeTop:
+      Result := Y >= PixelHeight - Grip;
+    EdgeLeft:
+      Result := X >= PixelWidth - Grip;
+  else
+    Result := X < Grip;
+  end;
+end;
+
+{ No part of the taskbar is at (X, Y): the taskbar itself, or the band
+  where it has no button. }
+function TTaskbarWindow.IsBare(X, Y: LongInt): Boolean;
+var
+  Control: TControl;
+begin
+  Control := Root.ControlAt(X, Y);
+  Result := (Control = Root) or (Control = FBand);
+end;
+
+procedure TTaskbarWindow.PointerDown(X, Y: LongInt; Button: LongWord);
+begin
+  inherited PointerDown(X, Y, Button);
+  if (Button <> ButtonLeft) or FOptions.Locked then
+    Exit;
+  if not IsBare(X, Y) then
+    Exit;
+  if OnInnerEdge(X, Y) then
+    FResizing := True
+  else
+    FMoving := True;
+  SetCapture(True);
+end;
+
+procedure TTaskbarWindow.PointerMove(X, Y: LongInt; Buttons: LongWord);
+var
+  ScreenX: LongInt;
+  ScreenY: LongInt;
+  Size: LongInt;
+  NewOptions: TTaskbarOptions;
+  Edge: TTaskbarEdge;
+begin
+  inherited PointerMove(X, Y, Buttons);
+  StopTimer(HideTimer);
+  if FHidden then
+    SetHidden(False);
+  if not FOptions.Locked and not FResizing and not FMoving then
+  begin
+    if OnInnerEdge(X, Y) and IsBare(X, Y) then
+    begin
+      if IsHorizontal(FOptions.Edge) then
+        SetPointerShape(PointerResizeVertical)
+      else
+        SetPointerShape(PointerResizeHorizontal);
+    end
+    else
+      SetPointerShape(PointerArrow);
+  end;
+  if not FResizing and not FMoving then
+    Exit;
+  ScreenX := ScreenLeft + Unscaled(X);
+  ScreenY := ScreenTop + Unscaled(Y);
+  NewOptions := FOptions;
+  if FMoving then
+  begin
+    Edge := NearestEdge(FDisplay, ScreenX, ScreenY);
+    if Edge = FOptions.Edge then
+      Exit;
+    NewOptions.Edge := Edge;
+  end
+  else
+  begin
+    case FOptions.Edge of
+      EdgeBottom:
+        Size := FDisplay.Bottom - ScreenY;
+      EdgeTop:
+        Size := ScreenY - FDisplay.Top;
+      EdgeLeft:
+        Size := ScreenX - FDisplay.Left;
+    else
+      Size := FDisplay.Right - ScreenX;
+    end;
+    NewOptions.Rows := RowsForThickness(FOptions, Size);
+    if NewOptions.Rows = FOptions.Rows then
+      Exit;
+  end;
+  FOptions := NewOptions;
+  FBand.SetOptions(FOptions);
+  Place;
+end;
+
+procedure TTaskbarWindow.PointerUp(X, Y: LongInt; ReleasedButton: LongWord);
+begin
+  inherited PointerUp(X, Y, ReleasedButton);
+  if FResizing or FMoving then
+  begin
+    FResizing := False;
+    FMoving := False;
+    SetCapture(False);
+    { Kept for the next time (the change comes back as a settings
+      change, which changes nothing more). }
+    WriteTaskbarOptions(FOptions);
+    Say(Format('taskbar %s %d', [EdgeName(FOptions.Edge), FOptions.Rows]));
+    Exit;
+  end;
+  { A right click let go on the taskbar itself, where no button is. }
+  if (ReleasedButton = ButtonRight) and IsBare(X, Y) then
+  begin
+    FPreviews.Close;
+    FTaskbarMenu.Open(Self, ScreenLeft + Unscaled(X), ScreenTop + Unscaled(Y), FOptions.Locked,
+      FOptions.DesktopSwitcher);
+  end;
+end;
+
+procedure TTaskbarWindow.PointerLeave;
+begin
+  inherited PointerLeave;
+  if FOptions.AutoHide then
+    StartTimer(HideTimer, HideMilliseconds);
+end;
+
+procedure TTaskbarWindow.TimerFired(TimerId: LongWord);
+begin
+  case TimerId of
+    ClockTimer:
+      begin
+        FTray.SetClock(ClockText);
+        FTray.Tick;
+      end;
+    AnimationTimer:
+      if FBand.Animating then
+        FBand.Tick
+      else
+        StopTimer(AnimationTimer);
+    HideTimer:
+      begin
+        StopTimer(HideTimer);
+        { Not while something opened from it is up. }
+        if FOptions.AutoHide and (Popup = nil) and not FPreviews.Showing then
+          SetHidden(True)
+        else if FOptions.AutoHide then
+          StartTimer(HideTimer, HideMilliseconds);
+      end;
+    DesktopPeekTimer:
+      begin
+        StopTimer(DesktopPeekTimer);
+        FDesktopPeeking := True;
+        PeekAtWindow(0, True);
+        Say('peek 0');
+      end;
+  end;
+end;
+
+{ The clock's format, a new time zone, or the taskbar's options: taken at
+  once. }
+procedure TTaskbarWindow.SettingsChanged(const Group: string; const Changes: TSettingChanges);
+begin
+  if Group = TaskbarSettingsGroup then
+  begin
+    TakeOptions(ReadTaskbarOptions);
+    FTray.ReadVisibility;
+    ArrangeControls;
+    Exit;
+  end;
   if (Group = DesktopSettingsGroup) and not ChangesInclude(Changes, ClockFormatSetting) then
     Exit;
   ClockFormat := RememberedClockFormat;
-  FNotificationArea.SetClock(ClockText);
+  FTray.SetClock(ClockText);
   ArrangeControls;
-end;
-
-procedure TTaskbarWindow.OpenVolumePopup(Left: LongInt);
-var
-  VolumeControl: TVolumePopup;
-begin
-  VolumeControl := TVolumePopup.CreateVolumePopup(Self, Left, ScreenTop);
-  VolumeControl.Open;
-end;
-
-procedure TTaskbarWindow.OpenNetworkPopup(Left: LongInt);
-var
-  NetworkList: TNetworkPopup;
-begin
-  NetworkList := TNetworkPopup.CreateNetworkPopup(Self, Left, ScreenTop);
-  NetworkList.Open;
-end;
-
-procedure TTaskbarWindow.IconClicked(Sender: TControl);
-var
-  Index: LongInt;
-  Icon: TRectangle;
-  Picture: LongWord;
-  Left: LongInt;
-begin
-  Index := FNotificationArea.Clicked;
-  if Index < 0 then
-    Exit;
-  Picture := FNotificationArea.Icons[Index].Picture;
-  Icon := OffsetRectangle(FNotificationArea.IconBounds(Index), FNotificationArea.PixelBounds.Left,
-    FNotificationArea.PixelBounds.Top);
-  Left := ScreenLeft + Unscaled((Icon.Left + Icon.Right) div 2);
-  if Picture in [NotificationPictureVolume, NotificationPictureVolumeMuted] then
-    OpenVolumePopup(Left)
-  else if IsNetworkPicture(Picture) then
-    OpenNetworkPopup(Left);
 end;
 
 procedure TTaskbarWindow.CloseRequested;

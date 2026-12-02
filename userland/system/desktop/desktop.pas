@@ -24,29 +24,35 @@
   Becomes the display server's shell (one runs at a time) and shows a
   desktop on every display (a drawn wallpaper; on the first, an icon for
   each installed program, from its folder under /app: a double click or
-  Enter starts it) and a taskbar along the bottom of the first display:
-  the Start menu (the programs by category, Lock,
-  Log off, Suspend and Shut down, through the session manager that
-  started it), a
-  button for each window of the other programs (a click
-  activates it, or minimizes it if it is active; a right click offers
-  Restore, Minimize, Maximize and Close; on the taskbar itself, the Task
-  Manager), the notification area and a clock (HH:MM in the system's
-  time zone, or H:MM AM/PM when the user's Desktop/ClockFormat is
-  "12-hour"). Ctrl+Shift+Escape, a key the desktop takes for
-  the whole desktop, opens the task manager (or brings the one it
-  opened forward); Super+L and Ctrl+Alt+L lock the screen (the session
-  manager shows the lock screen). Maximized windows
-  stop above the taskbar. -w names a wallpaper image, kept for when
-  images can be read (libimage); until then the drawn design shows. The
-  image is kept in the user's settings (Desktop/Wallpaper), so a desktop
-  started without -w shows the one chosen last. Its settings are taken
-  at once when they change while it runs (Desktop.Settings): the
-  clock's format, the wallpaper, and a new time zone.
+  Enter starts it) and a taskbar along an edge of the first display
+  (the bottom unless moved): the Start menu (the programs by category,
+  Lock, Log off, Suspend and Shut down, through the session manager
+  that started it), the pinned programs and the other programs'
+  windows grouped by program (a click activates or minimizes; a right
+  click opens the program's menu with its recent and pinned items and
+  tasks, a Shift+right click the window's menu; the pointer resting on
+  a button shows live thumbnails and peeks), the virtual desktops'
+  switcher, the notification area with hidden icons behind a chevron,
+  programs' notifications and a clock with a calendar, and the
+  show-desktop button; on the taskbar itself, its menu (arranging
+  windows, the task manager, locking, properties). Maximized windows
+  stop beside the taskbar. The Super keys work the taskbar, the windows
+  and the virtual desktops (Super+Tab: the overview), Alt+Tab switches
+  windows, Ctrl+Shift+Escape opens the task manager (or brings the one
+  it opened forward), Super+L and Ctrl+Alt+L lock the screen (the
+  session manager shows the lock screen). -w names a wallpaper image,
+  kept for when images can be read (libimage); until then the drawn
+  design shows. The image is kept in the user's settings
+  (Desktop/Wallpaper), so a desktop started without -w shows the one
+  chosen last. Its settings are taken at once when they change while it
+  runs (Desktop.Settings, Desktop.TaskbarSettings): the clock's format,
+  the wallpaper, a new time zone and the taskbar's options.
 
   Prints what happens, a line each:
 
     place NAME X Y        where NAME is on the screen (pixels): start,
+                          pinned-PROGRAM, group-PROGRAM, menu-TEXT,
+                          thumbnail-TITLE, desktop-N, show-desktop,
                           start-category-CATEGORY, start-lock,
                           start-logoff, start-suspend and
                           start-shutdown (when the menu opens),
@@ -94,14 +100,20 @@
                           changed in the settings)
 
   The units are in userland/system/desktop: Desktop.Shell (putting it
-  together), Desktop.DesktopWindow and Desktop.Wallpaper (the desktop),
-  Desktop.Programs (what it offers and starting it), Desktop.Taskbar,
-  Desktop.StartButton, Desktop.StartMenu, Desktop.TaskButtons,
-  Desktop.TaskIcons, Desktop.WindowList, Desktop.NotificationArea, Desktop.Clock,
-  Desktop.VolumeIndicator, Desktop.VolumePopup, Desktop.NetworkIndicator
-  and Desktop.NetworkPopup (the taskbar), Controls.PictureGrid, Desktop.ProgramPictures and
-  Desktop.SmallPictures (the pictures), Desktop.Locking (locking and
-  suspending), Desktop.Report (what it prints).
+  together, Desktop.ShellKeys), Desktop.DesktopWindow and
+  Desktop.Wallpaper (the desktop), Desktop.Programs (what it offers and
+  starting it), Desktop.Taskbar and its parts (Desktop.TaskBand,
+  Desktop.TaskButtons, Desktop.TaskGroups, Desktop.TaskLayout,
+  Desktop.TaskbarPreviews, Desktop.ThumbnailPopup, Desktop.ProgramMenu,
+  Desktop.WindowMenu, Desktop.TaskbarMenu, Desktop.DesktopSwitcher,
+  Desktop.TaskbarTray, Desktop.NotificationArea, Desktop.Balloons,
+  Desktop.CalendarFlyout, Desktop.ShowDesktopButton, the options in
+  Desktop.TaskbarOptions and Desktop.TaskbarSettings), the virtual
+  desktops (Desktop.VirtualDesktops, Desktop.TaskView), the window
+  switcher (Desktop.WindowSwitcher), Controls.PictureGrid,
+  Desktop.ProgramPictures and Desktop.SmallPictures (the pictures),
+  Desktop.Locking (locking and suspending), Desktop.Report (what it
+  prints).
 }
 program DesktopShell;
 

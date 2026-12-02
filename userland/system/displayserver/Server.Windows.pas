@@ -112,6 +112,19 @@ type
       program set (Server.PointerAreas). }
     PointerShape: LongWord;
     PointerAreas: array[1..MaximumPointerAreas] of TPointerArea;
+    { The virtual desktop it is on, or every one (Server.VirtualDesktops;
+      an owned window goes with its owner). }
+    DesktopNumber: LongInt;
+    OnAllDesktops: Boolean;
+    { What its taskbar button shows (Server.TaskbarStates): attention
+      asked for, a progress bar, an overlay, thumbnail buttons. }
+    TaskbarState: TObject;
+    { Snapped to a half or the height of its work area
+      (Server.Snapping); RestoreBounds then holds the size it had. }
+    Snapped: Boolean;
+    { What the shell last heard of its desktop and progress. }
+    ToldDesktop: LongInt;
+    ToldProgress: LongInt;
     constructor Create(WindowId: LongWord; Owner: TObject; WindowFlags: LongWord; OwningWindow: TServerWindow);
     destructor Destroy; override;
   end;
@@ -179,6 +192,7 @@ end;
 destructor TServerWindow.Destroy;
 begin
   IconPictures.Free;
+  TaskbarState.Free;
   inherited Destroy;
 end;
 

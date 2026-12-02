@@ -17,17 +17,22 @@
 }
 
 {
-  The notification area at the taskbar's right end: a sunken panel with
-  the programs' notification icons (Windowing.Notifications; the display
+  The notification area at the taskbar's end: a sunken panel with the
+  programs' notification icons (Windowing.Notifications; the display
   server passes them on as EventNotificationIconChanged) and the clock.
 
-  Icons stand left to right in the order they came. An icon's tooltip
-  is its hint (HintAt), which the taskbar window's hints show when the
-  pointer rests on it (Controls.Hints); a click on one is told
-  (OnIconClicked:
-  the volume's opens the volume control, the network's the list of
-  interfaces). Changes are said on the standard output
-  ("notification N TEXT", "notification-gone N").
+  Icons stand in the order they came; the ones the user chose to hide
+  (Taskbar/Icons in the settings: hide, or show only its notifications;
+  Desktop.TaskbarSettings) are behind a chevron before the others, which
+  opens them in a pop-up (OnChevronClicked). Along a vertical taskbar
+  the icons wrap into rows, the clock below them. An icon's tooltip is
+  its hint (HintAt), which the taskbar window's hints show when the
+  pointer rests on it (Controls.Hints); a click on an icon is told
+  (OnIconClicked, with the button: the volume's opens the volume
+  control, the network's the list of interfaces, a program's is passed
+  to the program), a click on the clock too (OnClockClicked: the
+  calendar). Changes are said on the standard output ("notification N
+  TEXT", "notification-gone N").
 }
 unit Desktop.NotificationArea;
 
@@ -40,45 +45,75 @@ uses
   Drawing.Rectangles,
   Drawing.Canvas,
   Windowing.Protocol,
-  Controls.Base;
+  Controls.Base,
+  Desktop.TaskbarOptions;
 
 type
   TNotificationIcon = record
+    { The server's number for it. }
     Number: LongWord;
     Picture: LongWord;
     Tooltip: string;
+    { Its program's process and its own number for it, and the key the
+      user's choice about it is kept by (program.number). }
+    ProcessId: QWord;
+    ProgramCode: LongWord;
+    Key: string;
+    Visibility: TIconVisibility;
   end;
+  TNotificationIcons = array of TNotificationIcon;
+
+  TNotificationArea = class;
+  TIconClickEvent = procedure(Sender: TNotificationArea; Index: LongInt; Button: LongWord) of object;
 
   TNotificationArea = class(TControl)
   private
-    FIcons: array of TNotificationIcon;
+    FIcons: TNotificationIcons;
     FClock: string;
-    FOnIconClicked: TControlEvent;
+    FVertical: Boolean;
+    FOnIconClicked: TIconClickEvent;
+    FOnClockClicked: TControlEvent;
+    FOnChevronClicked: TControlEvent;
     FClicked: LongInt;
     function GetIconCount: LongInt;
     function GetIcon(Index: LongInt): TNotificationIcon;
     function IconAt(X, Y: LongInt): LongInt;
+    function ShownPlace(Index: LongInt): LongInt;
+    function ShownCount: LongInt;
+    function IconsPerRow: LongInt;
     procedure RemoveIcon(Index: LongInt);
   protected
     procedure Paint(var Canvas: TCanvas); override;
     procedure PointerUp(X, Y: LongInt; Button: LongWord); override;
   public
-    { Takes an EventNotificationIconChanged. }
-    procedure TakeChange(const Message: TWindowMessage);
+    { Takes an EventNotificationIconChanged; ProgramName is the name of
+      the icon's program. }
+    procedure TakeChange(const Message: TWindowMessage; const ProgramName: string);
     procedure SetClock(const TimeText: string);
+    { The user's choices changed: each icon's is read again. }
+    procedure ReadVisibility;
     { The width it wants for its icons and the clock (logical units). }
     function PreferredWidth: LongInt;
-    { Icon Index's place and the clock's, in the control's pixels. }
+    { Laid out along a vertical taskbar Width wide: the height it wants. }
+    function PreferredHeight(Width: LongInt): LongInt;
+    function HasHiddenIcons: Boolean;
+    { Icon Index's place (empty when hidden), the chevron's and the
+      clock's, in the control's pixels. }
     function IconBounds(Index: LongInt): TRectangle;
+    function ChevronBounds: TRectangle;
     function ClockBounds: TRectangle;
+    function IndexOfNumber(Number: LongWord): LongInt;
     property IconCount: LongInt read GetIconCount;
     property Icons[Index: LongInt]: TNotificationIcon read GetIcon;
     property Clock: string read FClock;
+    property Vertical: Boolean read FVertical write FVertical;
     { An icon's tooltip, about the icon. }
     function HintAt(X, Y: LongInt; out Area: TRectangle): string; override;
     { The icon clicked last (for OnIconClicked). }
     property Clicked: LongInt read FClicked;
-    property OnIconClicked: TControlEvent read FOnIconClicked write FOnIconClicked;
+    property OnIconClicked: TIconClickEvent read FOnIconClicked write FOnIconClicked;
+    property OnClockClicked: TControlEvent read FOnClockClicked write FOnClockClicked;
+    property OnChevronClicked: TControlEvent read FOnChevronClicked write FOnChevronClicked;
   end;
 
 implementation
@@ -91,6 +126,8 @@ uses
   Windowing.Connection,
   Controls.Text,
   Desktop.SmallPictures,
+  Desktop.TaskbarSettings,
+  Desktop.TaskbarOptionStore,
   Desktop.Clock,
   Desktop.Report;
 
@@ -99,6 +136,8 @@ const
   IconSize = 16;
   IconGap = 4;
   Padding = 6;
+  ChevronWidth = 14;
+  ClockRowHeight = 22;
 
 function TNotificationArea.GetIconCount: LongInt;
 begin
@@ -110,15 +149,111 @@ begin
   Result := FIcons[Index];
 end;
 
+function TNotificationArea.HasHiddenIcons: Boolean;
+var
+  Index: LongInt;
+begin
+  for Index := 0 to High(FIcons) do
+    if FIcons[Index].Visibility <> IconShown then
+      Exit(True);
+  Result := False;
+end;
+
+function TNotificationArea.ShownCount: LongInt;
+var
+  Index: LongInt;
+begin
+  Result := 0;
+  for Index := 0 to High(FIcons) do
+    if FIcons[Index].Visibility = IconShown then
+      Inc(Result);
+end;
+
+{ Its place among the shown icons, or -1 when hidden. }
+function TNotificationArea.ShownPlace(Index: LongInt): LongInt;
+var
+  Before: LongInt;
+begin
+  if FIcons[Index].Visibility <> IconShown then
+    Exit(-1);
+  Result := 0;
+  for Before := 0 to Index - 1 do
+    if FIcons[Before].Visibility = IconShown then
+      Inc(Result);
+end;
+
+function TNotificationArea.IndexOfNumber(Number: LongWord): LongInt;
+var
+  Index: LongInt;
+begin
+  for Index := 0 to High(FIcons) do
+    if FIcons[Index].Number = Number then
+      Exit(Index);
+  Result := -1;
+end;
+
+function ChevronRoom(Hidden: Boolean): LongInt;
+begin
+  if Hidden then
+    Result := ChevronWidth + IconGap
+  else
+    Result := 0;
+end;
+
 function TNotificationArea.PreferredWidth: LongInt;
 begin
-  Result := Padding + Length(FIcons) * (IconSize + IconGap) +
+  Result := Padding + ChevronRoom(HasHiddenIcons) + ShownCount * (IconSize + IconGap) +
     PixelsToLogicalCeiling(TextWidth(ControlFace, WidestClockText)) + Padding;
 end;
 
-function TNotificationArea.IconBounds(Index: LongInt): TRectangle;
+function TNotificationArea.IconsPerRow: LongInt;
 begin
-  Result := MakeRectangle(Scaled(Padding + Index * (IconSize + IconGap)),
+  Result := (Unscaled(RectangleWidth(PixelBounds)) - 2 * Padding + IconGap) div (IconSize + IconGap);
+  if Result < 1 then
+    Result := 1;
+end;
+
+function TNotificationArea.PreferredHeight(Width: LongInt): LongInt;
+var
+  PerRow: LongInt;
+  Count: LongInt;
+begin
+  PerRow := (Width - 2 * Padding + IconGap) div (IconSize + IconGap);
+  if PerRow < 1 then
+    PerRow := 1;
+  Count := ShownCount;
+  if HasHiddenIcons then
+    Inc(Count);
+  Result := Padding + ((Count + PerRow - 1) div PerRow) * (IconSize + IconGap) + ClockRowHeight + Padding div 2;
+end;
+
+function TNotificationArea.ChevronBounds: TRectangle;
+begin
+  if not HasHiddenIcons then
+    Exit(MakeRectangle(0, 0, 0, 0));
+  if FVertical then
+    Result := MakeRectangle(Scaled(Padding), Scaled(Padding), Scaled(IconSize), Scaled(IconSize))
+  else
+    Result := MakeRectangle(Scaled(Padding), (RectangleHeight(PixelBounds) - Scaled(IconSize)) div 2,
+      Scaled(ChevronWidth), Scaled(IconSize));
+end;
+
+function TNotificationArea.IconBounds(Index: LongInt): TRectangle;
+var
+  Place: LongInt;
+begin
+  Place := ShownPlace(Index);
+  if Place < 0 then
+    Exit(MakeRectangle(0, 0, 0, 0));
+  if FVertical then
+  begin
+    { After the chevron, in rows. }
+    if HasHiddenIcons then
+      Inc(Place);
+    Exit(MakeRectangle(Scaled(Padding + (Place mod IconsPerRow) * (IconSize + IconGap)),
+      Scaled(Padding + (Place div IconsPerRow) * (IconSize + IconGap)), Scaled(IconSize), Scaled(IconSize)));
+  end;
+  Result := MakeRectangle(Scaled(Padding + ChevronRoom(HasHiddenIcons) + Place * (IconSize + IconGap)),
     (RectangleHeight(PixelBounds) - Scaled(IconSize)) div 2, Scaled(IconSize), Scaled(IconSize));
 end;
 
@@ -126,7 +261,10 @@ function TNotificationArea.ClockBounds: TRectangle;
 var
   Left: LongInt;
 begin
-  Left := Scaled(Padding + Length(FIcons) * (IconSize + IconGap));
+  if FVertical then
+    Exit(MakeRectangle(0, RectangleHeight(PixelBounds) - Scaled(ClockRowHeight), RectangleWidth(PixelBounds),
+      Scaled(ClockRowHeight)));
+  Left := Scaled(Padding + ChevronRoom(HasHiddenIcons) + ShownCount * (IconSize + IconGap));
   Result := MakeRectangle(Left, 0, RectangleWidth(PixelBounds) - Left - Scaled(Padding), RectangleHeight(PixelBounds));
 end;
 
@@ -135,7 +273,7 @@ var
   Index: LongInt;
 begin
   for Index := 0 to High(FIcons) do
-    if RectangleContainsPoint(IconBounds(Index), X, Y) then
+    if (FIcons[Index].Visibility = IconShown) and RectangleContainsPoint(IconBounds(Index), X, Y) then
       Exit(Index);
   Result := -1;
 end;
@@ -146,6 +284,11 @@ var
 begin
   Area := MakeRectangle(0, 0, 0, 0);
   Result := '';
+  if RectangleContainsPoint(ChevronBounds, X, Y) then
+  begin
+    Area := ChevronBounds;
+    Exit('Show hidden icons');
+  end;
   Index := IconAt(X, Y);
   if Index < 0 then
     Exit;
@@ -165,60 +308,103 @@ end;
 procedure TNotificationArea.RemoveIcon(Index: LongInt);
 begin
   Say(Format('notification-gone %u', [FIcons[Index].Number]));
-  while Index < High(FIcons) do
-  begin
-    FIcons[Index] := FIcons[Index + 1];
-    Inc(Index);
-  end;
-  SetLength(FIcons, Length(FIcons) - 1);
+  Delete(FIcons, Index, 1);
 end;
 
-procedure TNotificationArea.TakeChange(const Message: TWindowMessage);
+procedure TNotificationArea.TakeChange(const Message: TWindowMessage; const ProgramName: string);
 var
   Index: LongInt;
 begin
-  Index := 0;
-  while (Index < Length(FIcons)) and (FIcons[Index].Number <> Message.Code) do
-    Inc(Index);
+  Index := IndexOfNumber(Message.Code);
   if Message.Value = 0 then
   begin
-    if Index < Length(FIcons) then
+    if Index >= 0 then
       RemoveIcon(Index);
-  end
-  else
-  begin
-    if Index = Length(FIcons) then
-    begin
-      SetLength(FIcons, Index + 1);
-      FIcons[Index].Number := Message.Code;
-    end;
-    FIcons[Index].Picture := Message.Flags;
-    FIcons[Index].Tooltip := MessageText(Message);
-    Say(Format('notification %u %s', [Message.Code, FIcons[Index].Tooltip]));
+    Invalidate;
+    Exit;
   end;
+  if Index < 0 then
+  begin
+    Index := Length(FIcons);
+    SetLength(FIcons, Index + 1);
+    FIcons[Index].Number := Message.Code;
+    FIcons[Index].ProcessId := QWord(LongWord(Message.Width));
+    FIcons[Index].ProgramCode := LongWord(Message.Height);
+    FIcons[Index].Key := NotificationIconKey(ProgramName, FIcons[Index].ProgramCode);
+    FIcons[Index].Visibility := ReadIconVisibility(FIcons[Index].Key);
+  end;
+  FIcons[Index].Picture := Message.Flags;
+  FIcons[Index].Tooltip := MessageText(Message);
+  Say(Format('notification %u %s', [Message.Code, FIcons[Index].Tooltip]));
   Invalidate;
+end;
+
+procedure TNotificationArea.ReadVisibility;
+var
+  Index: LongInt;
+begin
+  for Index := 0 to High(FIcons) do
+    FIcons[Index].Visibility := ReadIconVisibility(FIcons[Index].Key);
+  Invalidate;
+end;
+
+{ A small arrow pointing away from the taskbar's edge: the hidden icons. }
+procedure DrawChevron(const Canvas: TCanvas; const Box: TRectangle);
+var
+  Middle: LongInt;
+  Row: LongInt;
+  Rows: LongInt;
+  Top: LongInt;
+begin
+  Rows := RectangleHeight(Box) div 4;
+  if Rows < 2 then
+    Rows := 2;
+  Middle := (Box.Left + Box.Right) div 2;
+  Top := (Box.Top + Box.Bottom) div 2 - Rows div 2;
+  for Row := 0 to Rows - 1 do
+    FillRectangle(Canvas, MakeRectangle(Middle - Row, Top + Row, 2 * Row + 1, 1), Theme.TrayText);
 end;
 
 procedure TNotificationArea.Paint(var Canvas: TCanvas);
 var
   Box: TRectangle;
   Index: LongInt;
+  ClockBox: TRectangle;
 begin
   Box := MakeRectangle(0, 0, RectangleWidth(PixelBounds), RectangleHeight(PixelBounds));
   FillRectangle(Canvas, Box, Theme.TrayFace);
   DrawEdge(Canvas, Box, Theme.Shadow, Theme.Highlight);
+  if HasHiddenIcons then
+    DrawChevron(Canvas, ChevronBounds);
   for Index := 0 to High(FIcons) do
-    DrawNotificationPicture(Canvas, FIcons[Index].Picture, IconBounds(Index));
-  DrawTextInBox(Canvas, ControlFace, FClock, ClockBounds, AlignTextRight, Theme.TrayText);
+    if FIcons[Index].Visibility = IconShown then
+      DrawNotificationPicture(Canvas, FIcons[Index].Picture, IconBounds(Index));
+  ClockBox := ClockBounds;
+  if FVertical then
+    DrawTextInBox(Canvas, ControlFace, FClock, ClockBox, AlignTextCenter, Theme.TrayText)
+  else
+    DrawTextInBox(Canvas, ControlFace, FClock, ClockBox, AlignTextRight, Theme.TrayText);
 end;
 
 procedure TNotificationArea.PointerUp(X, Y: LongInt; Button: LongWord);
 begin
-  if Button <> ButtonLeft then
+  if not (Button in [ButtonLeft, ButtonRight, ButtonMiddle]) then
     Exit;
+  if RectangleContainsPoint(ChevronBounds, X, Y) then
+  begin
+    if (Button = ButtonLeft) and Assigned(FOnChevronClicked) then
+      FOnChevronClicked(Self);
+    Exit;
+  end;
+  if RectangleContainsPoint(ClockBounds, X, Y) then
+  begin
+    if (Button = ButtonLeft) and Assigned(FOnClockClicked) then
+      FOnClockClicked(Self);
+    Exit;
+  end;
   FClicked := IconAt(X, Y);
   if (FClicked >= 0) and Assigned(FOnIconClicked) then
-    FOnIconClicked(Self);
+    FOnIconClicked(Self, FClicked, Button);
 end;
 
 end.

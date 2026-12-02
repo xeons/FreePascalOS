@@ -77,6 +77,7 @@ uses
   Server.Frames,
   Server.Presentation,
   Server.DragFeedback,
+  Server.Peek,
   Server.ScreenLock,
   Server.WindowShapes,
   Server.WindowShadows,
@@ -156,6 +157,9 @@ begin
   for Index := 0 to WindowCount - 1 do
   begin
     Window := Windows[Index];
+    { A peek draws the windows its way (Server.Peek). }
+    if DrawPeekedWindow(Canvas, Window) then
+      Continue;
     if not Window.Visible or not WindowUsable(Window) then
       Continue;
     ComposeWindow(Canvas, Window);

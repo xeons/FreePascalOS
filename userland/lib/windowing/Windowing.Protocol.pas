@@ -228,9 +228,10 @@ const
     Modifiers: the ones that must be held with it (ModifierShift,
     ModifierControl, ModifierAlt, ModifierAltGr, ModifierSuper of
     Abi.SystemCalls; the locks are ignored); Value: 1 to
-    take the key, 0 to give it back. From then on the key pressed with
-    exactly those modifiers goes to the shell (EventHotkey), not to the
-    active window. Not answered; the keys go when the shell does. }
+    take the key, 0 to give it back; Flags: HotkeyHoldsKeyboard. From
+    then on the key pressed with exactly those modifiers goes to the
+    shell (EventHotkey), not to the active window. Not answered; the
+    keys go when the shell does. }
   RequestRegisterHotkey = 26;
   { Window 0. Answered by EventKeyboardSettings. }
   RequestGetKeyboardSettings = 27;
@@ -342,6 +343,70 @@ const
     is hidden or goes, or the screen locks (EventPointerLock Value 0). }
   RequestSetPointerLock = 47;
 
+  { Virtual desktops (Server.VirtualDesktops). Window 0, from the shell
+    only; Code: DesktopsSetCount (Value: how many, 1 to
+    MaximumDesktops; new ones come at the end, and the windows of
+    desktops that go move to the last one left), DesktopsRemove (Value:
+    the desktop that goes: its windows move to the one before it, or to
+    the next for the first, and the desktops after it are numbered one
+    less) or DesktopsSwitch (Value: the desktop shown from now on).
+    Every window is on one desktop (the one shown when it was made; a
+    window owned by another is where its owner is) or on all of them;
+    only those of the desktop shown are drawn, take input and can be
+    active. The shell hears EventShellDesktops. }
+  RequestDesktops = 48;
+  { The taskbar button's progress bar for this window. Window: one of
+    this program's; Code: TaskbarProgress*, the bar's state (None takes
+    it away); Value: how far, 0 to TaskbarProgressMaximum. }
+  RequestSetTaskbarProgress = 49;
+  { A small picture over the corner of the window's taskbar button (a
+    badge: a status, a count). Window: one of this program's; Text: a
+    name of the icon theme, '' for none. }
+  RequestSetTaskbarOverlay = 50;
+  { Window: one of this program's; Value 1: it asks for the user's
+    attention (its taskbar button flashes) until it is activated; 0 it
+    no longer does. }
+  RequestFlashWindow = 51;
+  { A button under the window's thumbnail on the taskbar (up to
+    MaximumThumbnailButtons: a media player's play and pause). Window:
+    one of this program's; Code: its place, 0 to
+    MaximumThumbnailButtons - 1, from the left; Value: the program's
+    number for it (EventThumbnailButtonPressed gives it back), 0 takes
+    the button away; Flags: ThumbnailButtonDisabled; Text: a name of the
+    icon theme, a tab, then its tooltip. }
+  RequestSetThumbnailButton = 52;
+  { From the shell only. Window: a window with thumbnail buttons;
+    Value: the number of the one the user pressed. Its program hears
+    EventThumbnailButtonPressed. }
+  RequestPressThumbnailButton = 53;
+  { Window: one this program may list (the shell: any); Width, Height:
+    the largest the picture may be, in pixels. Answered by
+    EventWindowThumbnail: its client area shrunk to fit, its sides in
+    proportion. }
+  RequestDescribeWindowThumbnail = 54;
+  { From the shell only. Value 1: only Window is shown as it is (also a
+    minimized one; 0: no window, the bare desktop), every other window
+    of the programs just as an outline, the shell's own windows (the
+    taskbar) as they are, until Value 0 ends it. }
+  RequestPeek = 55;
+  { A message from this program in a pop-up by the notification area.
+    Window 0; Code: the program's number for it (its answer comes with
+    it); Value: the number of the program's notification icon it comes
+    from (0: none); Flags: NotificationPicture*; Width: its length in
+    bytes, at most MaximumNotificationBytes; Handle: a section holding
+    its title, a line feed and its text (UTF-8). The shell hears
+    EventNotificationShown; the program hears EventNotificationAnswered
+    when the user clicks it or it goes. }
+  RequestShowNotification = 56;
+  { From the shell only. Value: the server's number of a notification
+    (EventNotificationShown); Code: NotificationAnswer*, what became of
+    it. Its program hears EventNotificationAnswered. }
+  RequestAnswerNotification = 57;
+  { From the shell only. Code: the server's number of a notification
+    icon; Value: the button it was clicked with. Its program hears
+    EventNotificationIconClicked. }
+  RequestClickNotificationIcon = 58;
+
   { --- Events: server to program ---------------------------------------- }
 
   { Width, Height: the screen in pixels; Value: its DPI; Code: its scale
@@ -406,7 +471,9 @@ const
     ShellWindow*; Code: the display it is on; Value: the process of the
     program it belongs to; Width: its icon's version (a number that
     changes whenever its icon does, 0 if it never had one: ask for the
-    icon with RequestDescribeWindowIcon). }
+    icon with RequestDescribeWindowIcon); Height: the virtual desktop it
+    is on (see ShellWindowAllDesktops); Left, Top: its taskbar
+    progress's state and value (RequestSetTaskbarProgress). }
   EventShellWindowChanged = 118;
   { To the shell. Window: a window it was told about is gone (or is no
     longer a top-level window: it was given an owner). }
@@ -420,7 +487,10 @@ const
   EventDisplaysChanged = 121;
   { Window 0, to the shell. Code: the icon's number (the server's, the
     same for as long as the icon lives); Value: 1 shown or changed, 0
-    gone; Flags: NotificationPicture*; Text: its tooltip. }
+    gone; Flags: NotificationPicture*; Text: its tooltip; Width: the
+    process of its program; Height: the program's own number for it
+    (together they tell one icon from another the next time, for the
+    user's choices about it). }
   EventNotificationIconChanged = 122;
   { The answer to RequestListWindows, one per window. Window: the
     window (0: the list is over); Text: its title; Flags: ShellWindow*;
@@ -428,7 +498,9 @@ const
     Width: its icon's version, as in EventShellWindowChanged. }
   EventWindowListed = 123;
   { Window 0, to the shell: a key it took (RequestRegisterHotkey) was
-    pressed. Code: the key; Modifiers: as in EventKey. }
+    pressed. Code: the key; Modifiers: as in EventKey; Flags:
+    HotkeyHeldKey or HotkeyReleased while a key that holds the keyboard
+    is held (Value: 1 pressed, 0 let go), else 0. }
   EventHotkey = 124;
   { Window 0. Text: the keyboards' layout (us, uk, de, fr); Code: the
     delay before a held key repeats, in milliseconds; Value: the
@@ -499,9 +571,82 @@ const
     not hear the request): the shell offers to end it. Value: the
     program's process; Text: the window's title. }
   EventShellEndTaskOffered = 145;
+  { To the shell: the virtual desktops (RequestDesktops), when they
+    change and when it registers. Code: the desktop shown; Value: how
+    many there are. }
+  EventShellDesktops = 146;
+  { Window: one of this program's; Value: the number of its thumbnail
+    button the user pressed (RequestSetThumbnailButton). }
+  EventThumbnailButtonPressed = 147;
+  { The answer to RequestDescribeWindowThumbnail. Window: as asked (0 if
+    the program may not see it); Width, Height: the picture's size (0
+    if there is none: the window has no surface); Handle: a section of
+    Width x Height pixels (blue, green, red, alpha), the program's to
+    close. }
+  EventWindowThumbnail = 148;
+  { To the shell: a program's notification (RequestShowNotification).
+    Value: the server's number for it (RequestAnswerNotification);
+    Code: the server's number of the notification icon it comes from
+    (0: none); Flags: NotificationPicture*; Width: its length in bytes;
+    Height: the process of its program; Handle: a section holding its
+    title, a line feed and its text, the shell's to close. }
+  EventNotificationShown = 149;
+  { To the program a notification came from. Code: NotificationAnswer*;
+    Value: the program's number for it. }
+  EventNotificationAnswered = 150;
+  { To the program a notification icon belongs to: the user clicked it.
+    Code: the program's number for the icon; Value: the button. }
+  EventNotificationIconClicked = 151;
+  { To the shell: the user asked for a window's menu (a right click on
+    its title bar, Alt+Space). Window: the window; Left, Top: where to
+    open it, logical units of the desktop. }
+  EventShellWindowMenu = 152;
+  { To the shell: a window's taskbar overlay changed
+    (RequestSetTaskbarOverlay). Window: the window; Text: the icon
+    theme's name, '' for none. }
+  EventShellWindowOverlay = 153;
+  { To the shell: a window's thumbnail button changed
+    (RequestSetThumbnailButton). Window, Code, Value, Flags and Text as
+    the program gave them. }
+  EventShellThumbnailButton = 154;
 
   { EventPointerMove's Flags: the motion of a locked pointer. }
   PointerMoveLocked = $01;
+
+  { RequestRegisterHotkey's Flags: once the key is pressed every key
+    goes to the shell (EventHotkey with HotkeyHeldKey) until the
+    modifiers taken with it are all let go (an EventHotkey with
+    HotkeyReleased ends it): a window switcher held open with Alt. }
+  HotkeyHoldsKeyboard = $01;
+  { EventHotkey's Flags: a key pressed (Value 1) or let go (Value 0)
+    while a key that holds the keyboard is held; and the end of that. }
+  HotkeyHeldKey = $01;
+  HotkeyReleased = $02;
+
+  { RequestDesktops' Code. }
+  DesktopsSetCount = 1;
+  DesktopsRemove = 2;
+  DesktopsSwitch = 3;
+  MaximumDesktops = 16;
+
+  { RequestSetTaskbarProgress's Code: no bar, a bar going on, paused
+    (yellow), stopped by an error (red), or going on for an unknown
+    time (a moving band). }
+  TaskbarProgressNone = 0;
+  TaskbarProgressNormal = 1;
+  TaskbarProgressPaused = 2;
+  TaskbarProgressError = 3;
+  TaskbarProgressIndeterminate = 4;
+  TaskbarProgressMaximum = 1000;
+
+  MaximumThumbnailButtons = 7;
+  ThumbnailButtonDisabled = $01;
+
+  { What became of a notification: the user clicked it, or it went
+    (closed, or its time was up). }
+  NotificationAnswerClicked = 1;
+  NotificationAnswerDismissed = 2;
+  MaximumNotificationBytes = 2048;
 
   { RequestHello's Flags. }
   HelloAnswersPings = $01;
@@ -586,6 +731,19 @@ const
   ManageRestore = 3;
   ManageMaximize = 4;
   ManageClose = 5;
+  { Value: the virtual desktop it goes to (RequestDesktops). }
+  ManageMoveToDesktop = 6;
+  { Value 1: on every virtual desktop; 0: only on the one shown. }
+  ManageAllDesktops = 7;
+  { Left, Top, Width, Height: its frame's new place and size (logical
+    units of the desktop); no longer maximized or snapped. }
+  ManagePlace = 8;
+  { Snapped to fill the left or right half of its display's work area,
+    or the work area's height at the width it has (the size it had
+    comes back when it is restored or dragged away). }
+  ManageSnapLeft = 9;
+  ManageSnapRight = 10;
+  ManageMaximizeVertically = 11;
 
   { EventShellWindowChanged's Flags. Visible: on the screen; Minimized:
     hidden by minimizing (it comes back from the taskbar); Active: it or
@@ -598,6 +756,12 @@ const
   { Its program has not answered the server's EventPing for a while: it
     has stopped serving its windows (busy or stuck). }
   ShellWindowNotResponding = $20;
+  { On every virtual desktop. }
+  ShellWindowAllDesktops = $40;
+  { It asks for the user's attention (RequestFlashWindow). }
+  ShellWindowAttention = $80;
+  { Snapped to a half or the height of its work area (ManageSnapLeft...). }
+  ShellWindowSnapped = $100;
 
   { What a notification icon shows (drawn by the shell; a click on a
     volume picture opens the shell's volume control, on a network

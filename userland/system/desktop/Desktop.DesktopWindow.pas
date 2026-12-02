@@ -57,6 +57,9 @@ type
     { The selection before files were dragged over the icons. }
     FSelectedBeforeDrag: LongInt;
     FDragOverIcons: Boolean;
+    { Where the icons stand: the part of the window the taskbar leaves
+      (logical units of the window). }
+    FIconArea: TRectangle;
     procedure EndDragOverIcons;
     function IconCount: LongInt;
     function RowsPerColumn: LongInt;
@@ -86,6 +89,9 @@ type
     destructor Destroy; override;
     { Says where each icon is (for tests). }
     procedure TellPlaces;
+    { The icons stand in Area (logical units of the window: what the
+      taskbar leaves of the display); empty: the whole window. }
+    procedure SetIconArea(const Area: TRectangle);
     property DisplayNumber: LongInt read FDisplayNumber;
   end;
 
@@ -152,8 +158,13 @@ begin
 end;
 
 function TDesktopWindow.RowsPerColumn: LongInt;
+var
+  Height: LongInt;
 begin
-  Result := (ClientHeight - 2 * GridMargin) div CellHeight;
+  Height := ClientHeight;
+  if RectangleHeight(FIconArea) > 0 then
+    Height := RectangleHeight(FIconArea);
+  Result := (Height - 2 * GridMargin) div CellHeight;
   if Result < 1 then
     Result := 1;
 end;
@@ -165,8 +176,18 @@ var
 begin
   Column := Index div RowsPerColumn;
   Row := Index mod RowsPerColumn;
-  Result := MakeRectangle(Scaled(GridMargin + Column * CellWidth), Scaled(GridMargin + Row * CellHeight),
-    Scaled(CellWidth), Scaled(CellHeight));
+  Result := MakeRectangle(Scaled(FIconArea.Left + GridMargin + Column * CellWidth),
+    Scaled(FIconArea.Top + GridMargin + Row * CellHeight), Scaled(CellWidth), Scaled(CellHeight));
+end;
+
+procedure TDesktopWindow.SetIconArea(const Area: TRectangle);
+begin
+  if (Area.Left = FIconArea.Left) and (Area.Top = FIconArea.Top) and (Area.Right = FIconArea.Right) and
+     (Area.Bottom = FIconArea.Bottom) then
+    Exit;
+  FIconArea := Area;
+  Invalidate;
+  TellPlaces;
 end;
 
 function TDesktopWindow.PictureBounds(Index: LongInt): TRectangle;

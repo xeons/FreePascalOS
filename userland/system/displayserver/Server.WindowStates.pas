@@ -17,9 +17,12 @@
 }
 
 {
-  A window's states as the user sees them: minimized, maximized or
-  neither, and the commands that move between them (the title buttons,
-  the shell's taskbar: RequestManageWindow).
+  A window's states as the user sees them: minimized, maximized,
+  snapped (Server.Snapping) or none of these, and the commands that move
+  between them (the title buttons, the shell's taskbar:
+  RequestManageWindow), with those that move a window to another
+  virtual desktop (Server.VirtualDesktops) or place it. A window
+  brought forward from another desktop shows that desktop.
 
   Minimizing hides a window (and the windows it owns) but marks it, so
   the shell keeps its taskbar button and can bring it back; its program
@@ -35,12 +38,16 @@ unit Server.WindowStates;
 interface
 
 uses
+  Windowing.Protocol,
   Server.Windows;
 
 { Hides the window as minimized (nothing if it is not shown). }
 procedure MinimizeWindow(Window: TServerWindow);
 { Carries out a Manage* command (Windowing.Protocol) on the window. }
 procedure ManageWindow(Window: TServerWindow; Command: LongWord);
+{ The same, from RequestManageWindow (Code: the command; Value, Left,
+  Top, Width, Height: what it takes). }
+procedure ManageWindow(Window: TServerWindow; const Message: TWindowMessage);
 { Asks the window's program to close it (its close button, Alt+F4, the
   taskbar); a program that does not respond is offered to the shell to
   end (EventShellEndTaskOffered). }
@@ -49,10 +56,12 @@ procedure AskToClose(Window: TServerWindow);
 implementation
 
 uses
-  Windowing.Protocol,
   Server.Clients,
   Server.Shell,
-  Server.Actions;
+  Server.Actions,
+  Server.SnapGeometry,
+  Server.Snapping,
+  Server.VirtualDesktops;
 
 procedure MinimizeWindow(Window: TServerWindow);
 begin
@@ -86,9 +95,13 @@ begin
   end;
 end;
 
-procedure ManageWindow(Window: TServerWindow; Command: LongWord);
+procedure ManageWindow(Window: TServerWindow; const Message: TWindowMessage);
 begin
-  case Command of
+  { A window brought forward shows its virtual desktop. }
+  if Message.Code in [ManageActivate, ManageRestore, ManageMaximize, ManageSnapLeft, ManageSnapRight,
+    ManageMaximizeVertically] then
+    ShowDesktopOfWindow(Window);
+  case Message.Code of
     ManageActivate:
       if Window.Minimized then
         RestoreFromMinimized(Window)
@@ -100,17 +113,49 @@ begin
       if Window.Minimized then
         RestoreFromMinimized(Window)
       else if Window.Maximized then
-        ToggleMaximized(Window);
+        ToggleMaximized(Window)
+      else if Window.Snapped then
+        RestoreSnapped(Window);
     ManageMaximize:
       begin
         RestoreFromMinimized(Window);
-        if not Window.Maximized and ((Window.Flags and WindowResizable) <> 0) then
-          ToggleMaximized(Window);
+        SnapWindow(Window, SnapMaximize);
         ActivateWindow(Window);
       end;
     ManageClose:
       AskToClose(Window);
+    ManageMoveToDesktop:
+      MoveWindowToDesktop(Window, Message.Value);
+    ManageAllDesktops:
+      SetOnEveryDesktop(Window, Message.Value <> 0);
+    ManagePlace:
+      begin
+        RestoreFromMinimized(Window);
+        PlaceWindowFrame(Window, Message.Left, Message.Top, Message.Width, Message.Height);
+      end;
+    ManageSnapLeft, ManageSnapRight, ManageMaximizeVertically:
+      begin
+        RestoreFromMinimized(Window);
+        case Message.Code of
+          ManageSnapLeft:
+            SnapWindow(Window, SnapLeft);
+          ManageSnapRight:
+            SnapWindow(Window, SnapRight);
+        else
+          SnapWindow(Window, SnapVertical);
+        end;
+        ActivateWindow(Window);
+      end;
   end;
+end;
+
+procedure ManageWindow(Window: TServerWindow; Command: LongWord);
+var
+  Message: TWindowMessage;
+begin
+  Message := NewMessage(RequestManageWindow, Window.Id);
+  Message.Code := Command;
+  ManageWindow(Window, Message);
 end;
 
 end.

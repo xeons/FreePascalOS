@@ -115,11 +115,18 @@ uses
   Server.WindowMoves,
   Server.Hotkeys,
   Server.DataDrag,
+  Server.Snapping,
+  Server.Shaking,
+  Server.Shell,
   Server.ScreenLock;
 
 const
   EventsPath: PChar = '/dev/events';
   ScanF4 = $3E;
+  ScanSpace = $39;
+  { Logical units the pointer goes before a maximized or snapped window
+    dragged by its title bar takes back its size. }
+  UnsnapDistance = 6;
 
 type
   TDrag = (DragNone, DragMove, DragResize, DragButton);
@@ -137,6 +144,9 @@ var
   DragStartX: LongInt;
   DragStartY: LongInt;
   DragStartBounds: TRectangle;
+  { A maximized or snapped window's title bar is dragged: it takes back
+    its size once the pointer has gone far enough. }
+  DragUnsnaps: Boolean;
   { The window the pointer is locked to (nil: none), and where the
     pointer stays meanwhile. }
   Locked: TServerWindow;
@@ -396,12 +406,16 @@ begin
   DragStartX := PointerX;
   DragStartY := PointerY;
   DragStartBounds := ClientRectangle(Window);
+  DragUnsnaps := False;
   case Area of
     HitTitle:
-      if Window.Maximized then
-        Drag := DragNone
-      else
+      begin
         Drag := DragMove;
+        DragUnsnaps := (Window.Maximized or Window.Snapped) and ((Window.Flags and WindowResizable) <> 0);
+        if Window.Maximized and not DragUnsnaps then
+          Drag := DragNone;
+        StartShakeWatch(Window, PointerX);
+      end;
     HitClose, HitMaximize, HitMinimize:
       begin
         Drag := DragButton;
@@ -426,8 +440,13 @@ begin
   TrackTitleButton(nil, HitNothing, False);
   case Drag of
     DragMove:
+      { A maximized or snapped window that never moved is left as it
+        is. }
+      if not DragUnsnaps then
       begin
         ReportMoveChecks;
+        { Let go at an edge of the desktop: it snaps. }
+        FinishSnapDrag(Window, PointerX, PointerY);
         { Dropped on another screen: it takes that screen's scale. }
         SettleWindowOnScreen(Window);
       end;
@@ -435,7 +454,10 @@ begin
       begin
         AddDamage(Outline);
         OutlineVisible := False;
-        RequestResize(Window, ResizedBounds);
+        { The top border let go at the top of the display: the whole
+          height of the work area. }
+        if not ((DragArea = HitTop) and FinishBorderSnap(Window, PointerY)) then
+          RequestResize(Window, ResizedBounds);
         SettleWindowOnScreen(Window);
       end;
     DragButton:
@@ -532,8 +554,20 @@ begin
   case Drag of
     DragMove:
       begin
+        if DragUnsnaps then
+        begin
+          if (Abs(PointerX - DragStartX) < WindowMetric(DragWindow, UnsnapDistance)) and
+             (Abs(PointerY - DragStartY) < WindowMetric(DragWindow, UnsnapDistance)) then
+            Exit;
+          DragUnsnaps := False;
+          DragStartBounds := UnsnapForDrag(DragWindow, PointerX);
+          DragStartX := PointerX;
+          DragStartY := PointerY;
+        end;
         MoveWindowTo(DragWindow, DragStartBounds.Left + PointerX - DragStartX,
           DragStartBounds.Top + PointerY - DragStartY);
+        ShowSnapPreview(DragWindow, PointerX, PointerY);
+        NoteDragForShake(DragWindow, PointerX);
         Exit;
       end;
     DragResize:
@@ -603,6 +637,12 @@ begin
     SendPointerEvent(Window, EventPointerButton, Button, Ord(Pressed));
     Exit;
   end;
+  { A right click on the title bar: the shell shows the window's menu. }
+  if Pressed and (Button = ButtonRight) and (Area = HitTitle) then
+  begin
+    TellShellWindowMenu(Window, PointerX, PointerY);
+    Exit;
+  end;
   if not Pressed or (Button <> ButtonLeft) then
     Exit;
   if Area <> HitTitle then
@@ -660,6 +700,15 @@ begin
     if ScreenLocked then
       Exit;
     AskToClose(ActiveWindow);
+    Exit;
+  end;
+  { Alt+Space: the active window's menu, from the shell, below the left
+    of its title bar. }
+  if (Target = ActiveWindow) and (Event.Code = ScanSpace) and (Event.Value <> 0) and
+     ((Event.Modifiers and ModifierAlt) <> 0) and IsTopLevelWindow(ActiveWindow) and ShellRuns then
+  begin
+    if not ScreenLocked then
+      TellShellWindowMenu(ActiveWindow, FrameRectangle(ActiveWindow).Left, ActiveWindow.ClientTop);
     Exit;
   end;
   Message := NewMessage(EventKey, Target.Id);

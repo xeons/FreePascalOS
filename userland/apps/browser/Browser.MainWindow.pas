@@ -245,6 +245,7 @@ type
     procedure ApplySettings;
     procedure BookmarksChanged;
     procedure SearchEnginesChanged;
+    procedure ShowDownloadsOnTaskbar;
     procedure DownloadChanged(Item: TDownloadItem);
     procedure RunCommand(Command: LongInt);
     { Prints where the bars are (tests): "layout menu Y toolbars Y tabs Y
@@ -295,7 +296,10 @@ uses
   Browser.BookmarkDialogs,
   Browser.IdentityPopup,
   Browser.AboutDialog,
-  Browser.SearchEngineDialog;
+  Browser.SearchEngineDialog,
+  Windowing.Protocol,
+  Windowing.TaskbarButtons,
+  Configuration.ProgramMenus;
 
 const
   ProgramName = 'Tuxcat';
@@ -520,10 +524,45 @@ begin
     FToolbars.SearchBar.EngineName := BrowserApp.Settings.SearchEngine;
 end;
 
+{ The window's taskbar button shows how the running downloads go
+  together (a moving band while one's length is unknown). }
+procedure TBrowserWindow.ShowDownloadsOnTaskbar;
+var
+  Index: Integer;
+  Item: TDownloadItem;
+  Done: Int64;
+  Total: Int64;
+  Unknown: Boolean;
+  Running: Boolean;
+begin
+  Done := 0;
+  Total := 0;
+  Unknown := False;
+  Running := False;
+  for Index := 0 to BrowserApp.Downloads.Count - 1 do
+  begin
+    Item := BrowserApp.Downloads.Items[Index];
+    if Item.State <> DownloadRunning then
+      Continue;
+    Running := True;
+    if Item.Total <= 0 then
+      Unknown := True;
+    Inc(Done, Item.Received);
+    Inc(Total, Item.Total);
+  end;
+  if not Running then
+    SetTaskbarProgress(Id, TaskbarProgressNone, 0)
+  else if Unknown then
+    SetTaskbarProgress(Id, TaskbarProgressIndeterminate, 0)
+  else
+    SetTaskbarProgressOf(Id, Done, Total);
+end;
+
 procedure TBrowserWindow.DownloadChanged(Item: TDownloadItem);
 var
   Running: Integer;
 begin
+  ShowDownloadsOnTaskbar;
   Running := BrowserApp.Downloads.RunningCount;
   if Running = 0 then
     FStatusBar.DownloadsText := ''

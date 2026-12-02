@@ -23,8 +23,10 @@
   The first program to ask becomes the shell; others are refused while
   it lives. It is told about each top-level window of the other programs
   (framed, owned by no window, not a desktop): its title, whether it is
-  shown, minimized, active or maximized, the display it is on, and its
-  icon's version (Server.WindowIcons).
+  shown, minimized, active or maximized, the display it is on, its
+  icon's version (Server.WindowIcons), the virtual desktop it is on
+  (Server.VirtualDesktops), and what it asks its taskbar button to show
+  (attention, progress: Server.TaskbarStates).
   Rather than every place that changes a window telling the shell,
   TellShellAboutWindows compares each window with what the shell last
   heard of it (kept in the window: ToldFlags, ToldTitle...) once per
@@ -58,6 +60,13 @@ procedure TellShellAboutWindows;
 procedure TellShellDisplaysChanged;
 { Sends Message to the shell, if there is one. }
 procedure SendToShell(var Message: TWindowMessage);
+{ The same with a handle (a section; it stays the caller's). }
+procedure SendToShellWithHandle(var Message: TWindowMessage; Handle: Int64);
+{ There is a shell. }
+function ShellRuns: Boolean;
+{ Tells the shell the user asked for the window's menu, to open at
+  (X, Y) (desktop pixels). }
+procedure TellShellWindowMenu(Window: TServerWindow; X, Y: LongInt);
 { A window a taskbar or a task manager lists: framed, owned by no
   window, not a desktop. }
 function IsTopLevelWindow(Window: TServerWindow): Boolean;
@@ -67,9 +76,15 @@ function WindowStateFlags(Window: TServerWindow): LongWord;
 implementation
 
 uses
+  Abi.SystemCalls,
+  Sys.Objects,
   Server.Composer,
+  Server.Desktop,
   Server.WindowIcons,
-  Server.WorkAreas;
+  Server.WorkAreas,
+  Server.VirtualDesktops,
+  Server.TaskbarStates,
+  Server.Peek;
 
 var
   ShellClient: TClient;
@@ -83,6 +98,26 @@ procedure SendToShell(var Message: TWindowMessage);
 begin
   if ShellClient <> nil then
     SendToClient(ShellClient, Message);
+end;
+
+procedure SendToShellWithHandle(var Message: TWindowMessage; Handle: Int64);
+begin
+  if ShellClient <> nil then
+    SendMessage(ShellClient.Channel, @Message, SizeOf(Message), [Handle]);
+end;
+
+function ShellRuns: Boolean;
+begin
+  Result := ShellClient <> nil;
+end;
+
+procedure TellShellWindowMenu(Window: TServerWindow; X, Y: LongInt);
+var
+  Message: TWindowMessage;
+begin
+  Message := NewMessage(EventShellWindowMenu, Window.Id);
+  DesktopToLogical(X, Y, Message.Left, Message.Top);
+  SendToShell(Message);
 end;
 
 { Every window as if the shell had never heard of it. }
@@ -110,6 +145,8 @@ begin
   ShellClient := nil;
   ForgetWhatShellWasTold;
   ClearWorkAreas;
+  EndPeek;
+  ForgetDesktops;
 end;
 
 function IsTopLevelWindow(Window: TServerWindow): Boolean;
@@ -125,6 +162,8 @@ begin
 end;
 
 function WindowStateFlags(Window: TServerWindow): LongWord;
+var
+  Active: Boolean;
 begin
   Result := 0;
   if Window.Visible then
@@ -132,8 +171,15 @@ begin
   if Window.Minimized then
     Result := Result or ShellWindowMinimized;
   { Its dialog having the keyboard counts as its own. }
-  if (ActiveWindow <> nil) and ((ActiveWindow = Window) or IsOwnedBy(ActiveWindow, Window)) then
+  Active := (ActiveWindow <> nil) and ((ActiveWindow = Window) or IsOwnedBy(ActiveWindow, Window));
+  if Active then
     Result := Result or ShellWindowActive;
+  if WantsAttention(Window, Active) then
+    Result := Result or ShellWindowAttention;
+  if IsOnEveryDesktop(Window) then
+    Result := Result or ShellWindowAllDesktops;
+  if Window.Snapped then
+    Result := Result or ShellWindowSnapped;
   if Window.Maximized then
     Result := Result or ShellWindowMaximized;
   if (Window.Flags and WindowResizable) <> 0 then
@@ -164,18 +210,24 @@ var
 begin
   Flags := WindowStateFlags(Window);
   if Window.ToldShell and (Window.ToldFlags = Flags) and (Window.ToldScreen = Window.ScreenNumber) and
-     (Window.ToldTitle = Window.Title) and (Window.ToldIconVersion = ShownIconVersion(Window)) then
+     (Window.ToldTitle = Window.Title) and (Window.ToldIconVersion = ShownIconVersion(Window)) and
+     (Window.ToldDesktop = Window.DesktopNumber) and (Window.ToldProgress = PackedProgress(Window)) then
     Exit;
   Window.ToldShell := True;
   Window.ToldFlags := Flags;
   Window.ToldScreen := Window.ScreenNumber;
   Window.ToldTitle := Window.Title;
   Window.ToldIconVersion := ShownIconVersion(Window);
+  Window.ToldDesktop := Window.DesktopNumber;
+  Window.ToldProgress := PackedProgress(Window);
   Message := NewMessage(EventShellWindowChanged, Window.Id);
   Message.Flags := Flags;
   Message.Code := LongWord(Window.ScreenNumber);
   Message.Value := LongInt(TClient(Window.Client).ProcessId);
   Message.Width := LongInt(ShownIconVersion(Window));
+  Message.Height := Window.DesktopNumber;
+  Message.Left := LongInt(LongWord(Window.ToldProgress) shr 16);
+  Message.Top := Window.ToldProgress and $FFFF;
   SetMessageText(Message, Window.Title);
   SendToShell(Message);
 end;
