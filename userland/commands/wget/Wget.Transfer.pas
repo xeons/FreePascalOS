@@ -247,6 +247,12 @@ begin
       end;
     HttpTlsFailed:
       Say(Fetch, Format('ERROR: TLS connection to %s failed: %s.'#10, [Host, Failure.Text]));
+    HttpProxyFailed:
+      begin
+        Say(Fetch, Format('ERROR: proxy: %s.'#10, [Failure.Text]));
+        if Failure.ErrorCode = 407 then
+          Fetch.ExitStatus := ExitAuthenticationFailure;
+      end;
     HttpConnectFailed:
       ;
     HttpTimedOut:

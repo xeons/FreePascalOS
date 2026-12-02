@@ -26,7 +26,7 @@
   The contents of libhttp.so: the URL Standard (Url.*) and an HTTP
   client (Http.*) speaking HTTP/1.1 and HTTP/2 over TCP and TLS, with
   cookies, a cache, authentication, redirects, content decoding,
-  alternative services (where HTTP/3 plugs in), fetches on threads and
+  proxies (forward and CONNECT tunnels), alternative services (where HTTP/3 plugs in), fetches on threads and
   WebSocket connections (RFC 6455 with permessage-deflate).
   Compiling this unit compiles all of them.
 
@@ -74,8 +74,12 @@ uses
   Http.Http2Frames,
   Http.Http2Streams,
   Http.Http2Connections,
+  Http.ProxyBypass,
+  Http.Proxies,
   Http.Observers,
+  Http.ProxyTunnels,
   Http.Connectors,
+  Http.Routes,
   Http.ConnectionPool,
   Http.AltServices,
   Http.CookieDates,

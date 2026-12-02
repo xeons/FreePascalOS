@@ -1,5 +1,7 @@
 # SQLite: the amalgamation's configure (autosetup, which takes --host and
-# --prefix like autoconf), the static library and the sqlite3 shell.
+# --prefix like autoconf), the shared and the static library and the
+# sqlite3 shell (linked with the library's code itself, so it needs no
+# libsqlite3.so).
 # Options and a flavour show how they work. Tested on the
 # system (the shell's
 # terminal width needs struct winsize from <sys/ioctl.h>).
@@ -7,12 +9,14 @@
 [port]
 name = "sqlite3"
 version = "3.54.1"
-revision = 0
+revision = 1
 summary = "Self-contained SQL database engine and its shell"
 description = """
 SQLite is a small, fast, self-contained, high-reliability, full-featured
 SQL database engine. This port installs the sqlite3 command line shell,
-the static library, its header and pkg-config file. FTS5 full-text
+the shared library (libsqlite3.so.0, the soname, and libsqlite3.so,
+links to libsqlite3.so.VERSION), the static library, the header and the
+pkg-config file. FTS5 full-text
 search is an option (on by default); sqlite3@minimal leaves it, JSON and
 the math functions out.
 """
@@ -23,6 +27,20 @@ maintainer = "FreePascalOS ports"
 categories = ["databases"]
 status = "tested"
 architectures = ["x86_64", "aarch64"]
+notes = """
+The shared library is a C library like any other of the ports: linked
+against mlibc's libc.so and loaded by mlibc's ld.so, for C programs
+(-lsqlite3 now links it; the static library stays for -static and for
+those that want it). Like the shell it is built single threaded
+(--disable-threadsafe: SQLITE_THREADSAFE=0), so a program must use it
+from one thread at a time. Free Pascal programs built with the system's own
+runtime library cannot load it: their LoadLibrary is the kernel's
+loader, which looks in /lib and /usr/local/lib and does not run mlibc
+(libc.so is in /usr/lib, and mlibc expects its ld.so to have set the
+process up). FPC's sqlite3dyn asks for 'libsqlite3.so' (SharedSuffix of
+rtl/fpc/sysdlh.inc), which is the name installed here, so the name
+resolves; loading it needs a C library a Pascal process can host.
+"""
 
 [[sources]]
 url = "https://www.sqlite.org/2026/sqlite-autoconf-3540100.tar.gz"
@@ -36,7 +54,7 @@ provides = ["libsqlite3"]
 
 [build]
 system = "autotools"
-configure_args = ["--disable-shared", "--disable-load-extension", "--disable-readline", "--disable-threadsafe"]
+configure_args = ["--soname=legacy", "--disable-load-extension", "--disable-readline", "--disable-threadsafe"]
 
 [options.fts5]
 description = "FTS5 full-text search"
@@ -58,4 +76,5 @@ summary = "Self-contained SQL database engine, without FTS5, JSON and math"
 options = { fts5 = false, json = false, math = false }
 
 [test]
-system = ["echo 'select 6*7;' | sqlite3 | grep -qx 42"]
+system = ["echo 'select 6*7;' | sqlite3 | grep -qx 42",
+          "test -e /usr/local/lib/libsqlite3.so.0 && test -e /usr/local/lib/libsqlite3.so"]

@@ -82,12 +82,28 @@ uses
   Util.Messages,
   Http.CookieFiles,
   Http.Observers,
+  Http.Proxies,
   Http.SocketConnector,
   Http3.SystemConnections;
 
 function CurrentUnixTime: Int64;
 begin
   Result := Int64(CurrentTime);
+end;
+
+function ProxySettingsOf(constref Settings: TWgetSettings): THttpProxySettings;
+begin
+  if not Settings.UseProxy then
+    Exit(NoProxySettings);
+  if (Settings.HttpProxy = '') and (Settings.HttpsProxy = '') and (Settings.NoProxy = '') then
+    Exit(EnvironmentProxySettings);
+  Result := ReadEnvironmentProxySettings;
+  if Settings.HttpProxy <> '' then
+    Result.HttpProxy := Settings.HttpProxy;
+  if Settings.HttpsProxy <> '' then
+    Result.HttpsProxy := Settings.HttpsProxy;
+  if Settings.NoProxy <> '' then
+    Result.NoProxy := Settings.NoProxy;
 end;
 
 function ClientSettingsOf(constref Settings: TWgetSettings): THttpClientSettings;
@@ -103,6 +119,7 @@ begin
   Result.AllowHttp3 := Settings.Http3;
   { wget asks for codings itself, and only with --compression. }
   Result.AcceptEncoding := '';
+  Result.Proxy := ProxySettingsOf(Settings);
 end;
 
 constructor TWgetSession.Create(constref Settings: TWgetSettings);

@@ -29,6 +29,10 @@
   host and port). Reads wait at most the timeout (the socket's wait,
   or libtls's), Shutdown ends the socket so a blocked read returns.
 
+  THttpLayeredTlsTransport runs TLS over another transport: to an
+  https:// origin through a tunnel of an https:// proxy, so TLS inside
+  the proxy's TLS.
+
   FreePascalOS only (sockets and TLS sessions).
 }
 unit Http.SocketTransports;
@@ -60,6 +64,24 @@ type
     function Write(Buffer: Pointer; Count: PtrUInt): Boolean; override;
     procedure Shutdown; override;
     procedure Close; override;
+    { TLS runs on it. }
+    function IsSecure: Boolean;
+  end;
+
+  THttpLayeredTlsTransport = class(THttpTransport)
+  private
+    FInner: THttpTransport;
+    FSession: TTlsSocketSession;
+  public
+    { Takes over the inner transport. }
+    constructor Create(Inner: THttpTransport);
+    destructor Destroy; override;
+    function StartTls(const ServerName: string; Port: Word; constref Settings: THttpClientSettings;
+      Observer: THttpClientObserver): THttpResult;
+    function Read(Buffer: Pointer; Count: PtrUInt): Int64; override;
+    function Write(Buffer: Pointer; Count: PtrUInt): Boolean; override;
+    procedure Shutdown; override;
+    procedure Close; override;
   end;
 
 implementation
@@ -73,6 +95,7 @@ uses
   Tls.Certificates,
   Tls.CertificateSummaries,
   Tls.Connections,
+  Tls.Transport,
   Http.ConnectionSecurity;
 
 function TlsVersionName(Version: Word): string;
@@ -125,6 +148,71 @@ end;
 const
   TimeoutText = 'Connection timed out';
 
+{ A session set up as the settings say, not opened yet. }
+function NewSession(const ServerName: string; Port: Word; constref Settings: THttpClientSettings;
+  TimeoutMilliseconds: Int64): TTlsSocketSession;
+begin
+  Result := TTlsSocketSession.Create;
+  Result.ServerName := ServerName;
+  Result.Port := Port;
+  Result.VerifyCertificates := Settings.VerifyCertificates;
+  if Settings.HasTrustFile then
+    Result.TrustFile := Settings.TrustFile;
+  Result.TimeoutMilliseconds := TimeoutMilliseconds;
+  if Settings.AllowHttp2 then
+    Result.ApplicationProtocol := 'h2,http/1.1'
+  else
+    Result.ApplicationProtocol := 'http/1.1';
+  Result.CipherSuites := Settings.CipherSuites;
+end;
+
+{ What the handshake's Error means; after a success the protocol ALPN
+  chose and the connection noted (Http.ConnectionSecurity). }
+function HandshakeOutcome(Session: TTlsSocketSession; Error: LongInt; const ServerName: string; Port: Word;
+  Observer: THttpClientObserver; out NegotiatedProtocol: string): THttpResult;
+var
+  Ignored: LongInt;
+begin
+  NegotiatedProtocol := '';
+  if Error <> TlsErrorNone then
+  begin
+    if TlsErrorIsCertificateError(Error) then
+      Exit(HttpFailure(HttpCertificateFailed, Session.DescribeError(Error), Error));
+    if Error = TlsErrorTimedOut then
+      Exit(HttpFailure(HttpTimedOut, Session.DescribeError(Error), Error));
+    Exit(HttpFailure(HttpTlsFailed, Session.DescribeError(Error), Error));
+  end;
+  Ignored := Session.IgnoredCertificateError;
+  if (Ignored <> TlsErrorNone) and (Observer <> nil) then
+    Observer.CertificateNotVerified(ServerName, Session.DescribeError(Ignored));
+  if Session.Client <> nil then
+    NegotiatedProtocol := Session.Client.SelectedProtocol;
+  NoteConnectionSecurity(Session, ServerName, Port);
+  Result := HttpOk;
+end;
+
+{ A session read whose failure is a transport's. }
+function SessionRead(Session: TTlsSocketSession; Buffer: Pointer; Count: PtrUInt;
+  out Failure: THttpTransportFailure; out FailureText: string): Int64;
+begin
+  Failure := TransportFailureNone;
+  FailureText := '';
+  Result := Session.Read(Buffer, Count);
+  if Result < 0 then
+  begin
+    if Result = TlsErrorTimedOut then
+    begin
+      Failure := TransportFailureTimeout;
+      FailureText := TimeoutText;
+    end
+    else
+    begin
+      Failure := TransportFailureTls;
+      FailureText := Session.DescribeError(LongInt(Result));
+    end;
+  end;
+end;
+
 constructor THttpSocketTransport.Create(Socket: Int64; Timeout: Int64);
 begin
   inherited Create;
@@ -140,54 +228,30 @@ end;
 
 function THttpSocketTransport.StartTls(const ServerName: string; Port: Word; constref Settings: THttpClientSettings;
   Observer: THttpClientObserver): THttpResult;
-var
-  Error, Ignored: LongInt;
 begin
-  FSession := TTlsSocketSession.Create;
-  FSession.ServerName := ServerName;
-  FSession.Port := Port;
-  FSession.VerifyCertificates := Settings.VerifyCertificates;
-  if Settings.HasTrustFile then
-    FSession.TrustFile := Settings.TrustFile;
-  FSession.TimeoutMilliseconds := FTimeoutMilliseconds;
-  if Settings.AllowHttp2 then
-    FSession.ApplicationProtocol := 'h2,http/1.1'
-  else
-    FSession.ApplicationProtocol := 'http/1.1';
-  FSession.CipherSuites := Settings.CipherSuites;
-  Error := FSession.Open(FSocket);
-  if Error <> TlsErrorNone then
-  begin
-    if TlsErrorIsCertificateError(Error) then
-      Exit(HttpFailure(HttpCertificateFailed, FSession.DescribeError(Error), Error));
-    if Error = TlsErrorTimedOut then
-      Exit(HttpFailure(HttpTimedOut, FSession.DescribeError(Error), Error));
-    Exit(HttpFailure(HttpTlsFailed, FSession.DescribeError(Error), Error));
-  end;
-  Ignored := FSession.IgnoredCertificateError;
-  if (Ignored <> TlsErrorNone) and (Observer <> nil) then
-    Observer.CertificateNotVerified(ServerName, FSession.DescribeError(Ignored));
-  if FSession.Client <> nil then
-    FNegotiatedProtocol := FSession.Client.SelectedProtocol;
-  NoteConnectionSecurity(FSession, ServerName, Port);
-  Result := HttpOk;
+  FSession := NewSession(ServerName, Port, Settings, FTimeoutMilliseconds);
+  Result := HandshakeOutcome(FSession, FSession.Open(FSocket), ServerName, Port, Observer, FNegotiatedProtocol);
+end;
+
+function THttpSocketTransport.IsSecure: Boolean;
+begin
+  Result := FSession <> nil;
 end;
 
 function THttpSocketTransport.Read(Buffer: Pointer; Count: PtrUInt): Int64;
 var
   Waited: Int64;
+  ReadFailure: THttpTransportFailure;
+  FailureText: string;
 begin
   if FSocket < 0 then
     Exit(0);
   if FSession <> nil then
   begin
-    Result := FSession.Read(Buffer, Count);
+    Result := SessionRead(FSession, Buffer, Count, ReadFailure, FailureText);
     if Result < 0 then
     begin
-      if Result = TlsErrorTimedOut then
-        SetFailure(TransportFailureTimeout, LongInt(Result), TimeoutText)
-      else
-        SetFailure(TransportFailureTls, LongInt(Result), FSession.DescribeError(LongInt(Result)));
+      SetFailure(ReadFailure, LongInt(Result), FailureText);
       Result := -1;
     end;
     Exit;
@@ -250,6 +314,94 @@ begin
   if FSocket >= 0 then
     CloseSocket(FSocket);
   FSocket := -1;
+end;
+
+{ THttpLayeredTlsTransport }
+
+function SendThroughInner(Context: Pointer; Buffer: PByte; Length: PtrUInt): Int64;
+begin
+  if THttpTransport(Context).Write(Buffer, Length) then
+    Result := Length
+  else
+    Result := TlsErrorTransportFailed;
+end;
+
+function ReceiveThroughInner(Context: Pointer; Buffer: PByte; Length: PtrUInt): Int64;
+var
+  Inner: THttpTransport;
+begin
+  Inner := THttpTransport(Context);
+  Result := Inner.Read(Buffer, Length);
+  if Result < 0 then
+  begin
+    if Inner.Failure = TransportFailureTimeout then
+      Result := TlsErrorTimedOut
+    else
+      Result := TlsErrorTransportFailed;
+  end;
+end;
+
+constructor THttpLayeredTlsTransport.Create(Inner: THttpTransport);
+begin
+  inherited Create;
+  FInner := Inner;
+  FTimeoutMilliseconds := Inner.TimeoutMilliseconds;
+end;
+
+destructor THttpLayeredTlsTransport.Destroy;
+begin
+  Close;
+  FInner.Free;
+  inherited Destroy;
+end;
+
+function THttpLayeredTlsTransport.StartTls(const ServerName: string; Port: Word;
+  constref Settings: THttpClientSettings; Observer: THttpClientObserver): THttpResult;
+var
+  Through: TTlsTransport;
+begin
+  Through.Context := FInner;
+  Through.Send := @SendThroughInner;
+  Through.Receive := @ReceiveThroughInner;
+  FSession := NewSession(ServerName, Port, Settings, FTimeoutMilliseconds);
+  Result := HandshakeOutcome(FSession, FSession.OpenOver(Through), ServerName, Port, Observer, FNegotiatedProtocol);
+end;
+
+function THttpLayeredTlsTransport.Read(Buffer: Pointer; Count: PtrUInt): Int64;
+var
+  ReadFailure: THttpTransportFailure;
+  FailureText: string;
+begin
+  if FSession = nil then
+    Exit(0);
+  Result := SessionRead(FSession, Buffer, Count, ReadFailure, FailureText);
+  if Result < 0 then
+  begin
+    SetFailure(ReadFailure, LongInt(Result), FailureText);
+    Result := -1;
+  end;
+end;
+
+function THttpLayeredTlsTransport.Write(Buffer: Pointer; Count: PtrUInt): Boolean;
+begin
+  Result := (FSession <> nil) and (FSession.Write(Buffer, Count) = Int64(Count));
+  if not Result then
+    SetFailure(TransportFailureTls, TlsErrorTransportFailed, 'the TLS connection failed');
+end;
+
+procedure THttpLayeredTlsTransport.Shutdown;
+begin
+  FInner.Shutdown;
+end;
+
+procedure THttpLayeredTlsTransport.Close;
+begin
+  if FSession <> nil then
+  begin
+    FSession.Close;
+    FreeAndNil(FSession);
+  end;
+  FInner.Close;
 end;
 
 end.

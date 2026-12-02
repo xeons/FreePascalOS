@@ -48,6 +48,12 @@
   token stops it from another thread. Http.FetchTasks runs fetches on
   threads; Get is the one-line form.
 
+  Proxies (Http.Proxies; the environment's unless the settings say
+  otherwise): an http:// request goes to a forward proxy with the URL as
+  its target, an https:// one through a CONNECT tunnel with TLS to the
+  origin inside (Http.Routes); connections are pooled per proxy, and
+  alternative services are neither used nor learned through a proxy.
+
   Thread safe: one client serves any number of threads.
 
   Plain Pascal over a connector, checked on the host by tools/HttpTest.
@@ -71,7 +77,10 @@ uses
   Http.Cookies,
   Http.Messages,
   Http.Observers,
+  Http.Proxies,
   Http.Results,
+  Http.Routes,
+  Http.Transports,
   Url.Records;
 
 type
@@ -101,6 +110,9 @@ type
   THttpClient = class
   private
     FSettings: THttpClientSettings;
+    { Guards FSettings.Proxy, whose texts may change while requests run
+      (a browser's settings). }
+    FSettingsLock: TRTLCriticalSection;
     FConnector: THttpConnector;
     FOwnsConnector: Boolean;
     FPool: THttpConnectionPool;
@@ -114,17 +126,22 @@ type
     FOffline: Boolean;
     function Observer: THttpClientObserver;
     function Now: Int64;
-    procedure PrepareHead(Request: THttpRequest; out Head: THttpRequestHead; out SentAuthorization: Boolean);
+    procedure PrepareHead(Request: THttpRequest; constref Route: THttpRoute; out Head: THttpRequestHead;
+      out SentAuthorization: Boolean);
     function OpenAlternative(constref Url: TUrlRecord; constref Service: THttpAltService;
       Factory: THttpConnectionFactory; out Connection: THttpConnection; out Exchange: THttpExchange): Boolean;
-    function OpenConnection(constref Url: TUrlRecord; out Connection: THttpConnection;
+    function OpenConnection(constref Url: TUrlRecord; constref Route: THttpRoute; out Connection: THttpConnection;
       out Exchange: THttpExchange): THttpResult;
-    function ObtainConnection(constref Url: TUrlRecord; ForceNew: Boolean; out Connection: THttpConnection;
-      out Exchange: THttpExchange; out Reused: Boolean): THttpResult;
+    function ObtainConnection(constref Url: TUrlRecord; constref Route: THttpRoute; ForceNew: Boolean;
+      out Connection: THttpConnection; out Exchange: THttpExchange; out Reused: Boolean): THttpResult;
     procedure Abandon(Exchange: THttpExchange; Connection: THttpConnection);
     function ShouldFallBack(Request: THttpRequest; WasAlternative: Boolean; constref Failure: THttpResult;
       SendFailed: Boolean): Boolean;
-    procedure TakeResponseFields(Request: THttpRequest; Response: THttpResponse);
+    procedure TakeResponseFields(Request: THttpRequest; Response: THttpResponse; constref Route: THttpRoute);
+    function GetSettings: THttpClientSettings;
+    procedure SetSettings(const Value: THttpClientSettings);
+    function GetProxy: THttpProxySettings;
+    procedure SetProxy(const Value: THttpProxySettings);
     function ResponseFromCache(Request: THttpRequest; Entry: THttpCacheEntry): THttpResponse;
     function DeliverBody(Request: THttpRequest; Response: THttpResponse; Sink: THttpBodySink;
       CacheIt: Boolean; RequestTime, ResponseTime: Int64; Token: THttpCancelToken): THttpResult;
@@ -149,7 +166,15 @@ type
       beside the client's own (WebSockets). }
     function CurrentObserver: THttpClientObserver;
     function UnixTimeNow: Int64;
-    property Settings: THttpClientSettings read FSettings write FSettings;
+    { A byte stream to the URL's origin (TLS for https) for a protocol
+      of its own (WebSockets): direct, or through a CONNECT tunnel when
+      a proxy applies. Settings as the client's may differ (no h2). }
+    function OpenStream(constref Url: TUrlRecord; constref StreamSettings: THttpClientSettings;
+      out Transport: THttpTransport): THttpResult;
+    property Settings: THttpClientSettings read GetSettings write SetSettings;
+    { Settings.Proxy: from the environment (the default), given, or off
+      (EnvironmentProxySettings, ManualProxySettings, NoProxySettings). }
+    property Proxy: THttpProxySettings read GetProxy write SetProxy;
     { How connections are made (the system's sockets, a test's pipes). }
     property Connector: THttpConnector read FConnector;
     property Pool: THttpConnectionPool read FPool;
@@ -183,7 +208,6 @@ uses
   Http.Methods,
   Http.Redirects,
   Http.StatusCodes,
-  Http.Transports,
   Url.Origins;
 
 const
@@ -299,6 +323,7 @@ constructor THttpClient.Create(constref Settings: THttpClientSettings; Connector
 begin
   inherited Create;
   FSettings := Settings;
+  InitCriticalSection(FSettingsLock);
   FConnector := Connector;
   FOwnsConnector := OwnsConnector;
   FPool := THttpConnectionPool.Create;
@@ -314,6 +339,7 @@ begin
   FSilentObserver.Free;
   if FOwnsConnector then
     FConnector.Free;
+  DoneCriticalSection(FSettingsLock);
   inherited Destroy;
 end;
 
@@ -340,7 +366,61 @@ begin
   Result := FClock();
 end;
 
-procedure THttpClient.PrepareHead(Request: THttpRequest; out Head: THttpRequestHead; out SentAuthorization: Boolean);
+function THttpClient.GetSettings: THttpClientSettings;
+begin
+  EnterCriticalSection(FSettingsLock);
+  try
+    Result := FSettings;
+  finally
+    LeaveCriticalSection(FSettingsLock);
+  end;
+end;
+
+procedure THttpClient.SetSettings(const Value: THttpClientSettings);
+begin
+  EnterCriticalSection(FSettingsLock);
+  try
+    FSettings := Value;
+  finally
+    LeaveCriticalSection(FSettingsLock);
+  end;
+end;
+
+function THttpClient.GetProxy: THttpProxySettings;
+begin
+  EnterCriticalSection(FSettingsLock);
+  try
+    Result := FSettings.Proxy;
+  finally
+    LeaveCriticalSection(FSettingsLock);
+  end;
+end;
+
+procedure THttpClient.SetProxy(const Value: THttpProxySettings);
+begin
+  EnterCriticalSection(FSettingsLock);
+  try
+    FSettings.Proxy := Value;
+  finally
+    LeaveCriticalSection(FSettingsLock);
+  end;
+end;
+
+function THttpClient.OpenStream(constref Url: TUrlRecord; constref StreamSettings: THttpClientSettings;
+  out Transport: THttpTransport): THttpResult;
+var
+  Route: THttpRoute;
+begin
+  Transport := nil;
+  if FOffline then
+    Exit(HttpFailure(HttpConnectFailed, 'offline'));
+  Result := ChooseRoute(FConnector, StreamSettings.Proxy, Url, True, Route);
+  if HttpSucceeded(Result) then
+    Result := OpenRoute(FConnector, Route, Url, StreamSettings, Observer, Transport);
+end;
+
+procedure THttpClient.PrepareHead(Request: THttpRequest; constref Route: THttpRoute; out Head: THttpRequestHead;
+  out SentAuthorization: Boolean);
 var
   Fields: THttpHeaders;
   Index: Integer;
@@ -359,6 +439,8 @@ begin
     Target := '/';
   if Url.HasQuery then
     Target := Target + '?' + Url.Query;
+  if Route.Kind = RouteForward then
+    Target := AbsoluteTargetOf(Url);
   Head.Target := Target;
   Head.Priority := Request.Priority;
   Head.Body := Request.Body;
@@ -396,6 +478,8 @@ begin
       if Cookie <> '' then
         Fields.Add('cookie', Cookie);
     end;
+    if (Route.Kind = RouteForward) and Route.Proxy.HasCredentials and not Request.Headers.Has('proxy-authorization') then
+      Fields.Add('proxy-authorization', ProxyAuthorizationOf(Route.Proxy));
     if ConnectionField <> '' then
       Fields.Add('connection', ConnectionField);
     SetLength(Head.Fields, Fields.Count);
@@ -426,8 +510,8 @@ begin
   Result := True;
 end;
 
-function THttpClient.OpenConnection(constref Url: TUrlRecord; out Connection: THttpConnection;
-  out Exchange: THttpExchange): THttpResult;
+function THttpClient.OpenConnection(constref Url: TUrlRecord; constref Route: THttpRoute;
+  out Connection: THttpConnection; out Exchange: THttpExchange): THttpResult;
 var
   Transport: THttpTransport;
   Key: string;
@@ -437,14 +521,16 @@ var
 begin
   Connection := nil;
   Exchange := nil;
-  Key := OriginKeyOf(Url);
-  if (Url.Scheme = 'https') and FAltServices.Choose(Key, Now, FSettings.AllowHttp3, Service, Factory) and
+  Key := Route.Key;
+  if (Route.Kind = RouteDirect) and (Url.Scheme = 'https') and
+     FAltServices.Choose(Key, Now, FSettings.AllowHttp3, Service, Factory) and
      OpenAlternative(Url, Service, Factory, Connection, Exchange) then
     Exit(HttpOk);
-  Result := FConnector.Connect(Url, FSettings, Observer, Transport);
+  Result := OpenRoute(FConnector, Route, Url, FSettings, Observer, Transport);
   if not HttpSucceeded(Result) then
     Exit;
-  if FSettings.AllowHttp2 and (Transport.NegotiatedProtocol = 'h2') then
+  { A forward proxy speaks HTTP/1.1 for every origin. }
+  if FSettings.AllowHttp2 and (Route.Kind <> RouteForward) and (Transport.NegotiatedProtocol = 'h2') then
   begin
     Http2 := THttp2Connection.Create(Transport, Key);
     Result := Http2.Open;
@@ -462,8 +548,8 @@ begin
   Result := HttpOk;
 end;
 
-function THttpClient.ObtainConnection(constref Url: TUrlRecord; ForceNew: Boolean; out Connection: THttpConnection;
-  out Exchange: THttpExchange; out Reused: Boolean): THttpResult;
+function THttpClient.ObtainConnection(constref Url: TUrlRecord; constref Route: THttpRoute; ForceNew: Boolean;
+  out Connection: THttpConnection; out Exchange: THttpExchange; out Reused: Boolean): THttpResult;
 var
   Service: THttpAltService;
   Factory: THttpConnectionFactory;
@@ -475,8 +561,8 @@ begin
     { Once an origin advertised an alternative, new requests move to it
       (a connection to it, or a new one) and leave the origin's own
       connections; while it is broken they stay. }
-    if (Url.Scheme = 'https') and FAltServices.Choose(OriginKeyOf(Url), Now, FSettings.AllowHttp3, Service,
-       Factory) then
+    if (Route.Kind = RouteDirect) and (Url.Scheme = 'https') and
+       FAltServices.Choose(OriginKeyOf(Url), Now, FSettings.AllowHttp3, Service, Factory) then
     begin
       Protocols := [Low(THttpProtocol)..High(THttpProtocol)];
       if IsHttp3ProtocolId(Service.ProtocolId) then
@@ -491,7 +577,7 @@ begin
       if OpenAlternative(Url, Service, Factory, Connection, Exchange) then
         Exit(HttpOk);
     end;
-    Connection := FPool.Acquire(OriginKeyOf(Url), Exchange);
+    Connection := FPool.Acquire(Route.Key, Exchange);
     if Connection <> nil then
     begin
       Reused := True;
@@ -499,7 +585,7 @@ begin
       Exit(HttpOk);
     end;
   end;
-  Result := OpenConnection(Url, Connection, Exchange);
+  Result := OpenConnection(Url, Route, Connection, Exchange);
 end;
 
 procedure THttpClient.Abandon(Exchange: THttpExchange; Connection: THttpConnection);
@@ -526,14 +612,14 @@ begin
   Result := True;
 end;
 
-procedure THttpClient.TakeResponseFields(Request: THttpRequest; Response: THttpResponse);
+procedure THttpClient.TakeResponseFields(Request: THttpRequest; Response: THttpResponse; constref Route: THttpRoute);
 var
   Value: string;
 begin
   if (FCookies <> nil) and (Request.CredentialsMode <> CredentialsOmit) then
     for Value in Response.Headers.GetAll('set-cookie') do
       FCookies.SetCookieFromResponse(Request.Url, Value, Request.CookieContext, Now);
-  if (Request.Url.Scheme = 'https') and Response.Headers.Has('alt-svc') then
+  if (Route.Kind = RouteDirect) and (Request.Url.Scheme = 'https') and Response.Headers.Has('alt-svc') then
     FAltServices.Update(OriginKeyOf(Request.Url), Response.Headers.Combined('alt-svc'), Now);
 end;
 
@@ -545,20 +631,24 @@ var
   Exchange: THttpExchange;
   Reused, ForceNew, SentAuthorization, WasAlternative: Boolean;
   Attempt: Integer;
+  Route: THttpRoute;
 begin
   Response := nil;
   if (Request.Url.Scheme <> 'http') and (Request.Url.Scheme <> 'https') then
     Exit(HttpFailure(HttpUnsupportedScheme, 'only http and https are supported'));
   if FOffline then
     Exit(HttpFailure(HttpConnectFailed, 'offline'));
-  PrepareHead(Request, Head, SentAuthorization);
+  Result := ChooseRoute(FConnector, GetProxy, Request.Url, False, Route);
+  if not HttpSucceeded(Result) then
+    Exit;
+  PrepareHead(Request, Route, Head, SentAuthorization);
   ForceNew := False;
   Result := HttpOk;
   for Attempt := 1 to MaximumAttempts do
   begin
     if (Attempt > 1) and (Request.Body <> nil) and not Request.Body.Rewind then
       Exit;
-    Result := ObtainConnection(Request.Url, ForceNew, Connection, Exchange, Reused);
+    Result := ObtainConnection(Request.Url, Route, ForceNew, Connection, Exchange, Reused);
     if not HttpSucceeded(Result) then
       Exit;
     if Exchange = nil then
@@ -614,7 +704,7 @@ begin
     Response.SentAuthorization := SentAuthorization;
     if Token <> nil then
       Token.Track(Response);
-    TakeResponseFields(Request, Response);
+    TakeResponseFields(Request, Response, Route);
     Exit(HttpOk);
   end;
 end;

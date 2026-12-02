@@ -22,7 +22,7 @@
     HttpTest                      the URL Standard, HPACK (RFC 7541
                                   appendix C), HTTP/2 frames, HTTP/1.1
                                   and HTTP/2 over pipes, the client,
-                                  WebSockets
+                                  proxies (a test proxy), WebSockets
     HttpTest hpack-export FILE    blocks for libnghttp2 to decode
     HttpTest hpack-import FILE    libnghttp2's blocks decoded
     HttpTest interop PORT         against scripts/test-web-server.py
@@ -47,6 +47,7 @@ uses
   HttpTest.Interop,
   HttpTest.Loopback,
   HttpTest.Client,
+  HttpTest.Proxies,
   HttpTest.CookiesAndCache,
   HttpTest.Urls,
   HttpTest.WebSockets;
@@ -74,6 +75,7 @@ begin
   TestHttp2Frames;
   TestLoopback;
   TestClient;
+  TestProxies;
   TestCookiesAndCache(ExtractFilePath(ParamStr(0)));
   TestWebSockets;
   FinishChecks('http test');

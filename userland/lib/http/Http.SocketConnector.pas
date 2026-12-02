@@ -29,6 +29,9 @@
   until one takes it, and for https TLS over it (Http.SocketTransports)
   offering "h2" when HTTP/2 is allowed. The observer hears each step.
 
+  Through a proxy: TLS to the origin over the CONNECT tunnel's socket,
+  or over the TLS to an https:// proxy (THttpLayeredTlsTransport).
+
   CreateSystemClient makes a client with this connector and the
   system's clock.
 
@@ -54,6 +57,9 @@ type
   public
     function Connect(constref Url: TUrlRecord; constref Settings: THttpClientSettings; Observer: THttpClientObserver;
       out Transport: THttpTransport): THttpResult; override;
+    function SupportsProxies: Boolean; override;
+    function SecureTunnel(Tunnel: THttpTransport; constref Url: TUrlRecord; constref Settings: THttpClientSettings;
+      Observer: THttpClientObserver; out Transport: THttpTransport): THttpResult; override;
   end;
 
 function SystemUnixTime: Int64;
@@ -203,6 +209,34 @@ begin
   end;
   Transport := Secure;
   Result := HttpOk;
+end;
+
+function THttpSocketConnector.SupportsProxies: Boolean;
+begin
+  Result := True;
+end;
+
+function THttpSocketConnector.SecureTunnel(Tunnel: THttpTransport; constref Url: TUrlRecord;
+  constref Settings: THttpClientSettings; Observer: THttpClientObserver; out Transport: THttpTransport): THttpResult;
+var
+  Layered: THttpLayeredTlsTransport;
+begin
+  Transport := nil;
+  if (Tunnel is THttpSocketTransport) and not THttpSocketTransport(Tunnel).IsSecure then
+  begin
+    Result := THttpSocketTransport(Tunnel).StartTls(HostNameOf(Url), UrlEffectivePort(Url), Settings, Observer);
+    if HttpSucceeded(Result) then
+      Transport := Tunnel
+    else
+      Tunnel.Free;
+    Exit;
+  end;
+  Layered := THttpLayeredTlsTransport.Create(Tunnel);
+  Result := Layered.StartTls(HostNameOf(Url), UrlEffectivePort(Url), Settings, Observer);
+  if HttpSucceeded(Result) then
+    Transport := Layered
+  else
+    Layered.Free;
 end;
 
 end.
