@@ -51,6 +51,8 @@ uses
   Processes.MappedFileChanges,
   Processes.MemoryMapping,
   Processes.UserThread,
+  Processes.AddressSpace,
+  Processes.MappingCalls,
   Processes.ThreadStorage,
   FileSystem.Files;
 
@@ -61,6 +63,7 @@ end;
 
 function PerformMapMemory(Address, Length, Protection, Flags: QWord; Handle: Int64; Offset: QWord): Int64;
 var
+  OpenDevice: Pointer;
   OpenedFile: POpenFile;
   MappedFile: PMappedFile;
   IsPrivate: Boolean;
@@ -73,6 +76,16 @@ begin
   HandleIsWritable := False;
   if (Flags and PosixMapAnonymous) = 0 then
   begin
+    { A device's memory (a graphics buffer object at its offset): a
+      shared mapping wherever the kernel puts it. }
+    OpenDevice := ReferenceHandleOfKind(Handle, HandleKindDevice);
+    if OpenDevice <> nil then
+    begin
+      DereferenceObject(OpenDevice);
+      if ((Flags and PosixMapFixed) <> 0) or ((Flags and PosixMapShared) = 0) then
+        Exit(Failure(ErrorInvalidArgument));
+      Exit(PerformMapHandle(Handle, Offset, Length, 0));
+    end;
     OpenedFile := POpenFile(ReferenceHandleOfKind(Handle, HandleKindFile));
     if OpenedFile = nil then
       Exit(Failure(ErrorBadHandle));
@@ -105,6 +118,9 @@ end;
 
 function PerformUnmapMemory(Address, Length: QWord): Int64;
 begin
+  { A device's or a section's mapping goes whole (as CallFreeMemory). }
+  if (Length <> 0) and IsWholeHandleMapping(CurrentProcess^.AddressSpace, Address, Length) then
+    Exit(-Int64(FreeUserMemory(CurrentProcess^.AddressSpace, Address)));
   Result := -Int64(UnmapMemory(CurrentProcess^.AddressSpace, Address, Length));
   { What an unmapped writable mapping wrote reaches the file. }
   FlushPendingMappedFileWriteBacks;

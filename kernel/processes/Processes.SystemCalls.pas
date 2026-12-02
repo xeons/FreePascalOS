@@ -1071,6 +1071,7 @@ begin
   InitializeWaitCalls;
   InitializePosixTimers;
   InitializeEventDescriptorCalls;
+  InitializeRequesterServices;
   { From here on the kernel touches user memory only through checked
     copies, so SMAP can be turned on. }
   InitializeUserCopy;

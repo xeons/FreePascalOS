@@ -273,6 +273,10 @@ function FindFreeRange(Space: PAddressSpace; Length: QWord; Base, Limit: QWord;
 { Run time allocations (backing for the user heap). }
 function AllocateUserMemory(Space: PAddressSpace; Length: QWord; out Start: QWord): LongInt;
 function FreeUserMemory(Space: PAddressSpace; Start: QWord): LongInt;
+{ Whether [Start, Start + Length) is exactly one mapping of a handle's
+  memory (a device's or a section's: what munmap of a device mapping
+  names). }
+function IsWholeHandleMapping(Space: PAddressSpace; Start, Length: QWord): Boolean;
 { A run time allocation that belongs to the thread OwnerThreadId (its
   threadvar block): freed like any other, or given back by
   ReleaseThreadOwnedMemory when the thread ends. }
@@ -1114,6 +1118,18 @@ end;
 function FreeUserMemory(Space: PAddressSpace; Start: QWord): LongInt;
 begin
   Result := RemoveRegion(Space, Start, False);
+end;
+
+function IsWholeHandleMapping(Space: PAddressSpace; Start, Length: QWord): Boolean;
+var
+  Region: PUserRegion;
+  PreviousLevel: TPriorityLevel;
+begin
+  PreviousLevel := AcquireSpinLock(Space^.Lock);
+  Region := RegionStartingAtLocked(Space, Start);
+  Result := (Region <> nil) and ((Region^.Kind = RegionKindDevice) or (Region^.Kind = RegionKindSection)) and
+    (Region^.Length = RoundUpToPage(Length));
+  ReleaseSpinLock(Space^.Lock, PreviousLevel);
 end;
 
 procedure ReleaseThreadOwnedMemory(Space: PAddressSpace; Start: QWord; OwnerThreadId: QWord);

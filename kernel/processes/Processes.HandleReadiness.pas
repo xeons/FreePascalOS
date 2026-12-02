@@ -87,7 +87,11 @@ begin
   if OpenFile^.IsDirectory or (OpenFile^.Device = nil) then
     Exit;
   if (OpenFile^.OpenFlags and OpenRead) <> 0 then
-    ForReading := PEvent(OpenFile^.Device^.ReadyEvent);
+  begin
+    ForReading := PEvent(OpenFile^.ReadyEvent);
+    if ForReading = nil then
+      ForReading := PEvent(OpenFile^.Device^.ReadyEvent);
+  end;
   if (OpenFile^.OpenFlags and OpenWrite) <> 0 then
     ForWriting := PEvent(OpenFile^.Device^.WritableEvent);
 end;

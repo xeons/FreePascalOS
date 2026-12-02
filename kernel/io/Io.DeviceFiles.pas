@@ -65,9 +65,11 @@ function ControlDeviceWithData(OpenFile: PDeviceFile; Code: QWord; Data: Pointer
 function ReadDeviceAt(OpenFile: PDeviceFile; Buffer: Pointer; Length: QWord; Offset: QWord): Int64;
 function WriteDeviceAt(OpenFile: PDeviceFile; Buffer: Pointer; Length: QWord; Offset: QWord): Int64;
 { Asks the driver for the device memory a program may map: Length bytes
-  at Offset (page aligned). Returns ErrorNone or an Abi error code. }
+  at Offset (page aligned): contiguous from Physical, or the pages listed
+  at Pages (when not nil; ordinary memory, each page referenced by the
+  mapping). Returns ErrorNone or an Abi error code. }
 function QueryDeviceMapping(OpenFile: PDeviceFile; Offset, Length: QWord; out Physical: QWord;
-  out WriteCombining: Boolean): LongInt;
+  out WriteCombining: Boolean; out Pages: Pointer): LongInt;
 { Block devices only; Origin is an Abi Seek* value. Returns the new
   position or minus an Abi error. }
 function SeekDevice(OpenFile: PDeviceFile; Offset: Int64; Origin: QWord): Int64;
@@ -263,12 +265,13 @@ begin
 end;
 
 function QueryDeviceMapping(OpenFile: PDeviceFile; Offset, Length: QWord; out Physical: QWord;
-  out WriteCombining: Boolean): LongInt;
+  out WriteCombining: Boolean; out Pages: Pointer): LongInt;
 var
   Request: TIoRequest;
 begin
   Physical := 0;
   WriteCombining := False;
+  Pages := nil;
   if OpenFile^.IsDirectory then
     Exit(ErrorUnsupported);
   if OpenFile^.Device^.Driver^.Dispatch[IoFunctionMap] = nil then
@@ -283,6 +286,7 @@ begin
     Exit;
   Physical := Request.MapPhysical;
   WriteCombining := Request.MapWriteCombining;
+  Pages := Request.MapPages;
 end;
 
 function SeekDevice(OpenFile: PDeviceFile; Offset: Int64; Origin: QWord): Int64;

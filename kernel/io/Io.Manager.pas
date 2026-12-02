@@ -103,7 +103,8 @@ type
   TIoFunction = (IoFunctionOpen, IoFunctionClose, IoFunctionRead, IoFunctionWrite,
     IoFunctionControl, IoFunctionFlush,
     { Which memory of the device a program may map: Offset and Length
-      (page aligned) in, MapPhysical and MapWriteCombining out. }
+      (page aligned) in, MapPhysical and MapWriteCombining out - or
+      MapPages, for memory made of pages that are not contiguous. }
     IoFunctionMap,
     { Block devices: the Length bytes at Offset (whole blocks) hold
       nothing worth keeping (TRIM, deallocate, unmap); they may read
@@ -144,9 +145,13 @@ type
     ControlArgument: QWord;
     { Set by the driver: bytes moved, or the result of a control request. }
     Information: Int64;
-    { Map: set by the driver. }
+    { Map: set by the driver: the physical memory, contiguous; or, for
+      ordinary pages, MapPages: the addresses of the Length div page size
+      pages (an array the driver keeps valid until the request is done),
+      each of which the mapping references. }
     MapPhysical: QWord;
     MapWriteCombining: Boolean;
+    MapPages: Pointer;
 
     { Set when the request completes: ErrorNone or an Abi error code. }
     Status: LongInt;
@@ -231,6 +236,11 @@ type
     OpenFlags: LongWord;
     { The driver's state for this open. }
     Context: Pointer;
+    { A notification event the driver keeps signaled while a read of
+      this open would not wait, for a device whose opens each have
+      their own input (a graphics node's events); nil: the device's
+      ReadyEvent. }
+    ReadyEvent: Pointer;
     { The /dev directory itself: Device is nil and ReadDirectoryIndex is
       the next device to list. }
     IsDirectory: Boolean;

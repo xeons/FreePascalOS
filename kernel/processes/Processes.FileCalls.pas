@@ -67,6 +67,9 @@ function PerformCreateHardLink(ExistingAddress: QWord; NewAddress: QWord): Int64
 function PerformSetRootDirectory(PathAddress: QWord): Int64;
 function PerformControlHandle(Handle: Int64; Request: QWord; Argument: QWord): Int64;
 function PerformControlHandleWithData(Handle: Int64; Request, DataAddress, DataBytes, Direction: QWord): Int64;
+{ Gives the drivers the calling process's memory and handles
+  (Io.Requester). }
+procedure InitializeRequesterServices;
 function PerformSync: Int64;
 function PerformCreateFifo(PathAddress: QWord): Int64;
 
@@ -91,6 +94,7 @@ uses
   Processes.Thread,
   Processes.UserAccess,
   Processes.ObjectCalls,
+  Io.Requester,
   Processes.Security,
   FileSystem.Security,
   Kernel.Clock,
@@ -170,6 +174,10 @@ begin
     CopyText(@Name[3], @Rest[4], DeviceNameLength - 3);
     Exit(DeviceEntry);
   end;
+  { /dev/dri/NAME is the graphics node NAME (card0, renderD128: the names
+    Linux programs open, docs/Graphics.md). }
+  if (Rest[0] = 'd') and (Rest[1] = 'r') and (Rest[2] = 'i') and (Rest[3] = '/') and (Rest[4] <> #0) then
+    Rest := @Rest[4];
   if (Rest^ = #0) or (TextLength(Rest) >= DeviceNameLength) then
     Exit;
   Index := 0;
@@ -1254,6 +1262,29 @@ begin
     Result := Failure(Error);
   FreeKernelMemory(Data);
   DereferenceObject(OpenFile);
+end;
+
+{ --- What drivers reach of the calling process (Io.Requester) ---------- }
+
+function InsertRequesterDeviceFile(OpenFile: PDeviceFile): Int64;
+begin
+  Result := InsertCurrentHandle(HandleKindDevice, OpenFile);
+end;
+
+function ReferenceRequesterHandle(Handle: Int64): PDeviceFile;
+begin
+  Result := PDeviceFile(ReferenceHandleOfKind(Handle, HandleKindDevice));
+end;
+
+procedure InitializeRequesterServices;
+var
+  Services: TRequesterServices;
+begin
+  Services.CopyFrom := @CopyFromUser;
+  Services.CopyTo := @CopyToUser;
+  Services.InsertDeviceFile := @InsertRequesterDeviceFile;
+  Services.ReferenceDeviceFile := @ReferenceRequesterHandle;
+  SetRequesterServices(Services);
 end;
 
 end.
