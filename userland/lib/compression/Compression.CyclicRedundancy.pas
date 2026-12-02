@@ -155,4 +155,10 @@ begin
   Result := not Value;
 end;
 
+initialization
+  { A program (its units initialized before any thread starts) has the
+    tables before two threads could fill them at once; the kernel,
+    whose units are not initialized, makes them when first asked. }
+  PrepareCrc32Tables;
+  PrepareCrc64Table;
 end.

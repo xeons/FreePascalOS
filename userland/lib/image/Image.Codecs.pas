@@ -43,6 +43,11 @@
   later is used without the container knowing of it. A PNG with no PNG
   decoder registered (a program that registers codecs itself, without
   Image.StandardCodecs) is ImageErrorNeedsPng.
+
+  The registry may be used from several threads (a browser decodes on
+  workers while another document registers its codecs): a registration
+  makes a new list under a lock, and a lookup goes through the list as
+  it was when it started.
 }
 unit Image.Codecs;
 
@@ -120,9 +125,35 @@ function DecodeEmbeddedImage(const Data: TBytes): TImage;
 
 implementation
 
+type
+  TImageDecoderClassArray = array of TImageDecoderClass;
+  TImageEncoderClassArray = array of TImageEncoderClass;
+
 var
-  Decoders: array of TImageDecoderClass;
-  Encoders: array of TImageEncoderClass;
+  RegistryLock: TRTLCriticalSection;
+  { Replaced, never changed in place, when a codec is registered. }
+  Decoders: TImageDecoderClassArray;
+  Encoders: TImageEncoderClassArray;
+
+function RegisteredDecoders: TImageDecoderClassArray;
+begin
+  EnterCriticalSection(RegistryLock);
+  try
+    Result := Decoders;
+  finally
+    LeaveCriticalSection(RegistryLock);
+  end;
+end;
+
+function RegisteredEncoders: TImageEncoderClassArray;
+begin
+  EnterCriticalSection(RegistryLock);
+  try
+    Result := Encoders;
+  finally
+    LeaveCriticalSection(RegistryLock);
+  end;
+end;
 
 constructor TImageDecoder.Create;
 begin
@@ -192,51 +223,65 @@ procedure RegisterImageDecoder(DecoderClass: TImageDecoderClass);
 var
   Index: LongInt;
 begin
-  for Index := 0 to Length(Decoders) - 1 do
-    if Decoders[Index] = DecoderClass then
-      Exit;
-  SetLength(Decoders, Length(Decoders) + 1);
-  Decoders[High(Decoders)] := DecoderClass;
+  EnterCriticalSection(RegistryLock);
+  try
+    for Index := 0 to Length(Decoders) - 1 do
+      if Decoders[Index] = DecoderClass then
+        Exit;
+    Decoders := Concat(Decoders, [DecoderClass]);
+  finally
+    LeaveCriticalSection(RegistryLock);
+  end;
 end;
 
 procedure RegisterImageEncoder(EncoderClass: TImageEncoderClass);
 var
   Index: LongInt;
 begin
-  for Index := 0 to Length(Encoders) - 1 do
-    if Encoders[Index] = EncoderClass then
-      Exit;
-  SetLength(Encoders, Length(Encoders) + 1);
-  Encoders[High(Encoders)] := EncoderClass;
+  EnterCriticalSection(RegistryLock);
+  try
+    for Index := 0 to Length(Encoders) - 1 do
+      if Encoders[Index] = EncoderClass then
+        Exit;
+    Encoders := Concat(Encoders, [EncoderClass]);
+  finally
+    LeaveCriticalSection(RegistryLock);
+  end;
 end;
 
 function FindImageDecoder(const Data: TBytes): TImageDecoderClass;
 var
+  Registered: TImageDecoderClassArray;
   Index: LongInt;
 begin
-  for Index := 0 to Length(Decoders) - 1 do
-    if Decoders[Index].CanDecode(Data) then
-      Exit(Decoders[Index]);
+  Registered := RegisteredDecoders;
+  for Index := 0 to Length(Registered) - 1 do
+    if Registered[Index].CanDecode(Data) then
+      Exit(Registered[Index]);
   Result := nil;
 end;
 
 function FindImageDecoderForFormat(Format: TImageFormat): TImageDecoderClass;
 var
+  Registered: TImageDecoderClassArray;
   Index: LongInt;
 begin
-  for Index := 0 to Length(Decoders) - 1 do
-    if Decoders[Index].Format = Format then
-      Exit(Decoders[Index]);
+  Registered := RegisteredDecoders;
+  for Index := 0 to Length(Registered) - 1 do
+    if Registered[Index].Format = Format then
+      Exit(Registered[Index]);
   Result := nil;
 end;
 
 function FindImageEncoder(Format: TImageFormat): TImageEncoderClass;
 var
+  Registered: TImageEncoderClassArray;
   Index: LongInt;
 begin
-  for Index := 0 to Length(Encoders) - 1 do
-    if Encoders[Index].Format = Format then
-      Exit(Encoders[Index]);
+  Registered := RegisteredEncoders;
+  for Index := 0 to Length(Registered) - 1 do
+    if Registered[Index].Format = Format then
+      Exit(Registered[Index]);
   Result := nil;
 end;
 
@@ -281,4 +326,8 @@ begin
   end;
 end;
 
+initialization
+  InitCriticalSection(RegistryLock);
+finalization
+  DoneCriticalSection(RegistryLock);
 end.

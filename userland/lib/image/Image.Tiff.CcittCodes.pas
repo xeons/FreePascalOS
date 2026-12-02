@@ -142,7 +142,7 @@ type
   PCcittRunTable = ^TCcittRunTable;
   PCcittModeTable = ^TCcittModeTable;
 
-{ The tables, made the first time they are asked for. }
+{ The tables (made when the unit is initialized). }
 function WhiteRunTable: PCcittRunTable;
 function BlackRunTable: PCcittRunTable;
 function ModeTable: PCcittModeTable;
@@ -150,7 +150,7 @@ function ModeTable: PCcittModeTable;
 implementation
 
 var
-  TablesMade: Boolean = False;
+  { Made at initialization. }
   WhiteTable: TCcittRunTable;
   BlackTable: TCcittRunTable;
   Modes: TCcittModeTable;
@@ -229,28 +229,25 @@ begin
   AddModeCode('0000010', CcittModeVerticalLeft3);
   { 0000001xxx: extensions (uncompressed mode), told apart by length. }
   AddModeCode('0000001', CcittModeExtension);
-  TablesMade := True;
 end;
 
 function WhiteRunTable: PCcittRunTable;
 begin
-  if not TablesMade then
-    MakeTables;
   Result := @WhiteTable;
 end;
 
 function BlackRunTable: PCcittRunTable;
 begin
-  if not TablesMade then
-    MakeTables;
   Result := @BlackTable;
 end;
 
 function ModeTable: PCcittModeTable;
 begin
-  if not TablesMade then
-    MakeTables;
   Result := @Modes;
 end;
 
+initialization
+  { Made here, before any thread can ask for them: made lazily, a
+    second decoding thread would clear them while the first reads them. }
+  MakeTables;
 end.

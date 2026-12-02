@@ -221,11 +221,23 @@ begin
   end;
 end;
 
+{ Compiled when first needed. Two threads (a page's styles and an SVG
+  image decoded on a worker) may compile the same grammar at once: the
+  first one published is kept and the other freed, so a grammar once
+  seen is never replaced. }
 function GrammarOf(Id: TCssPropertyId): PCompiledGrammar;
+var
+  Fresh: PCompiledGrammar;
 begin
-  if Compiled[Id] = nil then
-    Compiled[Id] := Compile(PropertyTable[Id].Grammar);
   Result := Compiled[Id];
+  if Result <> nil then
+    Exit;
+  Fresh := Compile(PropertyTable[Id].Grammar);
+  Result := InterlockedCompareExchange(Pointer(Compiled[Id]), Fresh, nil);
+  if Result = nil then
+    Result := Fresh
+  else
+    Dispose(Fresh);
 end;
 
 function ParseType(var Cursor: TCssTokenCursor; TypeOf: TGrammarType): TCssValue;

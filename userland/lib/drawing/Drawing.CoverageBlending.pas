@@ -81,8 +81,7 @@ const
   LinearMaximum = 65535;
 
 var
-  TablesMade: Boolean = False;
-  { A pixel value's light, 0 to LinearMaximum. }
+  { Made at initialization. A pixel value's light, 0 to LinearMaximum. }
   ToLinear: array[0..255] of LongWord;
   { The pixel value nearest a light (rounded in pixel values). }
   FromLinear: array[0..LinearMaximum] of Byte;
@@ -112,7 +111,6 @@ begin
     FromLinear[Light] := 255;
     Inc(Light);
   end;
-  TablesMade := True;
 end;
 
 { One channel: the light of both mixed by Weight / 255, back as a value. }
@@ -135,8 +133,6 @@ begin
   Weight := Coverage;
   if Weight = 255 then
     Exit(Color);
-  if not TablesMade then
-    MakeTables;
   Result := ArgbColor(AlphaOpaque, MixChannel(RedOf(Destination), RedOf(Color), Weight),
     MixChannel(GreenOf(Destination), GreenOf(Color), Weight), MixChannel(BlueOf(Destination), BlueOf(Color), Weight));
 end;
@@ -193,4 +189,8 @@ begin
   end;
 end;
 
+initialization
+  { Made here, before any thread can ask for them: made lazily, two
+    drawing threads could read them half made. }
+  MakeTables;
 end.

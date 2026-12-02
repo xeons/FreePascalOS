@@ -51,7 +51,6 @@ implementation
 var
   { CosineTable[Frequency * 8 + Position]: C(u)/2 cos((2x + 1) u pi / 16). }
   CosineTable: array[0..63] of Double;
-  CosineTableReady: Boolean = False;
 
 procedure PrepareCosines;
 var
@@ -68,7 +67,6 @@ begin
     for Position := 0 to 7 do
       CosineTable[Frequency * 8 + Position] := Factor * Cos((2 * Position + 1) * Frequency * Pi / 16);
   end;
-  CosineTableReady := True;
 end;
 
 procedure ForwardDctBlock(Samples: PLongInt; constref Quantization: TJpegQuantizationTable; Output: PLongInt);
@@ -80,8 +78,6 @@ var
   Position: LongInt;
   Sum: Double;
 begin
-  if not CosineTableReady then
-    PrepareCosines;
   for Row := 0 to 7 do
     for Frequency := 0 to 7 do
     begin
@@ -100,4 +96,8 @@ begin
     end;
 end;
 
+initialization
+  { Made here, before any thread can ask for them: made lazily, two
+    encoding threads could read them half made. }
+  PrepareCosines;
 end.
