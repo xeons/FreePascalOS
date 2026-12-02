@@ -144,7 +144,8 @@ uses
   Windowing.Fonts,
   Windowing.Connection,
   Controls.ChartPainting,
-  Controls.LayoutRules;
+  Controls.LayoutRules,
+  Controls.Painting;
 
 const
   { The labels' size against the interface's text, in tenths of a
@@ -194,6 +195,15 @@ begin
   Result.Tooltip := Theme.Tooltip;
   Result.TooltipText := Theme.TooltipText;
   Result.Frame := SunkenThemeBevel;
+  Result.FrameRadius := 0;
+  Result.FrameOutline := Theme.Outline;
+  Result.FrameLine := BevelLine;
+  Result.Accent := 0;
+  if Theme.OutlinedLook then
+  begin
+    Result.FrameRadius := Theme.ControlRadius;
+    Result.Accent := Theme.Accent;
+  end;
   Points := Theme.TextPoints;
   if Points > 2 * LabelPointsSmaller then
     Points := Points - LabelPointsSmaller;

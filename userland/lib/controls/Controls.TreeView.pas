@@ -719,7 +719,7 @@ begin
       DrawTextInBox(Inner, ControlFace, Node.Text, InflateRectangle(TextBox, -Scaled(2)), AlignTextLeft,
         Theme.SelectionText);
       if Focused and (Node = FSelected) then
-        DrawFocusFrame(Inner, TextBox, Theme.SelectionText);
+        DrawThemeFocusFrame(Inner, TextBox, Theme.SelectionText);
     end
     else
       DrawTextInBox(Inner, ControlFace, Node.Text, InflateRectangle(TextBox, -Scaled(2)), AlignTextLeft,

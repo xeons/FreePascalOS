@@ -80,7 +80,8 @@ uses
   Controls.Text,
   Controls.LayoutRules,
   Controls.Painting,
-  Controls.PartPainting;
+  Controls.PartPainting,
+  Controls.OutlinedParts;
 
 const
   { Logical units. }
@@ -160,7 +161,7 @@ begin
     RectangleHeight(Box));
   DrawTextInBox(Canvas, ControlFace, Text, Caption, AlignTextLeft, Theme.FaceText);
   if Focused then
-    DrawFocusFrame(Canvas, InflateRectangle(Box, -Scaled(2)), Theme.FaceText);
+    DrawThemeFocusFrame(Canvas, InflateRectangle(Box, -Scaled(2)), Theme.FaceText);
 end;
 
 procedure TDisclosureButton.PointerEnter;

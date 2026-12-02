@@ -105,6 +105,11 @@ procedure DrawFocusRing(const Canvas: TCanvas; const Box: TRectangle; Radius: Lo
   it is on the selection's colour. }
 procedure DrawItemFocusFrame(const Canvas: TCanvas; const Box: TRectangle; OnSelection: Boolean);
 
+{ The focus frame of an item (a row, a cell, a day) or a small part: in
+  the outlined look a thin rounded frame in the accent (on the
+  selection, in its text colour: Color is Theme.SelectionText),
+  otherwise the dotted frame in Color. }
+procedure DrawThemeFocusFrame(const Canvas: TCanvas; const Box: TRectangle; Color: TColor);
 { A separator line, OutlineWidth thick, from (Left, Top) across to Right,
   or down to Bottom. }
 procedure DrawSeparatorHorizontal(const Canvas: TCanvas; Left, Right, Top: LongInt);
@@ -118,6 +123,7 @@ function DrawOutlinedCheckBox(const Canvas: TCanvas; const Box: TRectangle; Chec
 implementation
 
 uses
+  Drawing.Bevels,
   Drawing.SmoothRoundedRectangles,
   Windowing.Theme,
   Windowing.Connection,
@@ -343,6 +349,14 @@ begin
   else
     Color := Theme.Accent;
   DrawRoundedOutline(Canvas, Box, Scaled(3), OutlineWidth, Color);
+end;
+
+procedure DrawThemeFocusFrame(const Canvas: TCanvas; const Box: TRectangle; Color: TColor);
+begin
+  if Theme.OutlinedLook then
+    DrawItemFocusFrame(Canvas, Box, Color = Theme.SelectionText)
+  else
+    DrawFocusFrame(Canvas, Box, Color);
 end;
 
 procedure DrawSeparatorHorizontal(const Canvas: TCanvas; Left, Right, Top: LongInt);

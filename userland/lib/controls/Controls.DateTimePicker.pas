@@ -865,7 +865,7 @@ begin
   NarrowCanvasClip(Inner, MakeRectangle(BevelWidth, BevelWidth, Right - BevelWidth, RectangleHeight(Box) - 2 * BevelWidth));
   PaintFields(Inner, Box);
   if Focused and FShowCheckBox and (FFieldIndex < 0) then
-    DrawFocusFrame(Canvas, InflateRectangle(CheckBoxBounds, Scaled(1)), Theme.FieldText);
+    DrawThemeFocusFrame(Canvas, InflateRectangle(CheckBoxBounds, Scaled(1)), Theme.FieldText);
 end;
 
 end.

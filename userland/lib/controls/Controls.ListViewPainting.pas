@@ -259,7 +259,7 @@ begin
     Left := Left + Widths[Column];
   end;
   if FocusFrame then
-    DrawFocusFrame(Canvas, Cell, TextColor);
+    DrawThemeFocusFrame(Canvas, Cell, TextColor);
 end;
 
 function SmallIconBox(const Cell: TRectangle): TRectangle;
@@ -373,7 +373,7 @@ begin
   end;
   DrawTextInBox(Canvas, ControlFace, Caption, InflateRectangle(TextBox, -Scaled(2)), Alignment, TextColor);
   if FocusFrame then
-    DrawFocusFrame(Canvas, TextBox, TextColor);
+    DrawThemeFocusFrame(Canvas, TextBox, TextColor);
 end;
 
 procedure PaintSmallIconItem(const Canvas: TCanvas; Item: TListItem; const Cell: TRectangle;
@@ -440,7 +440,7 @@ begin
   DrawTextInBox(Canvas, ControlFace, SecondLine, MakeRectangle(TextBox.Left + Scaled(2), TextBox.Top + Scaled(1) +
     LineHeight, Width - Scaled(4), LineHeight), AlignTextCenter, TextColor);
   if FocusFrame then
-    DrawFocusFrame(Canvas, TextBox, TextColor);
+    DrawThemeFocusFrame(Canvas, TextBox, TextColor);
 end;
 
 end.

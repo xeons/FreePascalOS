@@ -286,7 +286,7 @@ begin
     DrawTextInBox(Canvas, ControlFace, FItems[Index], InflateRectangle(TextRow, -Scaled(2)), AlignTextLeft,
       Theme.SelectionText);
     if Focused then
-      DrawFocusFrame(Canvas, TextRow, Theme.SelectionText);
+      DrawThemeFocusFrame(Canvas, TextRow, Theme.SelectionText);
   end
   else
     DrawTextInBox(Canvas, ControlFace, FItems[Index], InflateRectangle(TextRow, -Scaled(2)), AlignTextLeft,
