@@ -23,13 +23,28 @@
 #   prepare-source.sh <output-directory>
 #
 # The sources are taken from $FPC_SOURCE (default /usr/lib/fpc/src, the
-# fpc-src package, or the official fpc-3.2.2.source tarball unpacked).
+# fpc-src package, or the official fpc-3.2.2.source tarball unpacked;
+# Debian and Ubuntu's fpc-source puts them in /usr/share/fpcsrc/3.2.2).
 #
 #   toolchain/fpc/compiler/...   new files (the FreePascalOS target units)
 #   toolchain/fpc/patches/*.patch  changes to existing files, applied in
 #                                  order with patch -p1 at the root
 #
 # The output is made again from scratch each time.
+#
+# Debian's 3.2.2 sources differ from the release in two ways that matter
+# here:
+#   - its own patches change some of the compiler's files: one of them
+#     (ppc64el-toc-fixes) adds systems_ppc_toc to compiler/systems.pas
+#     between two lines 0001-freepascalos-target.patch changes, so that
+#     patch changes them in hunks of their own with two lines of context,
+#     which apply to both trees (with fuzz on Debian's);
+#   - its fpc-source package is cleaned, so the message tables the
+#     compiler includes (compiler/msgtxt.inc and msgidx.inc, made from
+#     compiler/msg/errore.msg) are missing: they are made again with the
+#     compiler's msg2inc, built with $HOST_FPC (default fpc). Its
+#     version.pas takes the full version from version.inc, which the
+#     package has; if that is missing too, the release's is written.
 
 set -euo pipefail
 
@@ -41,6 +56,7 @@ fi
 output_directory=$1
 toolchain_directory=$(cd "$(dirname "$0")" && pwd)
 fpc_source=${FPC_SOURCE:-/usr/lib/fpc/src}
+host_fpc=${HOST_FPC:-fpc}
 
 # The parts of the source tree that are copied. The runtime library and
 # the packages are compiled straight from $FPC_SOURCE, with the
@@ -68,5 +84,28 @@ for part in $source_parts; do
 done
 
 for patch_file in "$toolchain_directory"/patches/*.patch; do
-    patch --quiet --forward -p1 -d "$output_directory" < "$patch_file"
+    if ! patch --quiet --forward -p1 -d "$output_directory" < "$patch_file"; then
+        echo "$0: $(basename "$patch_file") does not apply to the sources in $fpc_source" >&2
+        exit 1
+    fi
 done
+
+# The message tables, when the sources come without them.
+compiler_directory=$output_directory/compiler
+if [ ! -f "$compiler_directory/msgtxt.inc" ] || [ ! -f "$compiler_directory/msgidx.inc" ]; then
+    message_tool_directory=$output_directory/msg2inc
+    mkdir -p "$message_tool_directory"
+    "$host_fpc" -O1 -FE"$message_tool_directory" -FU"$message_tool_directory" \
+        "$compiler_directory/utils/msg2inc.pp" > "$message_tool_directory/build.log" 2>&1 || {
+        cat "$message_tool_directory/build.log" >&2
+        echo "$0: could not build msg2inc with $host_fpc" >&2
+        exit 1
+    }
+    (cd "$compiler_directory" && "$message_tool_directory/msg2inc" msg/errore.msg msg msg > /dev/null)
+    rm -rf "$message_tool_directory"
+fi
+
+# Debian's full version string, when its version.pas wants one.
+if grep -qi 'include version.inc' "$compiler_directory/version.pas" && [ ! -f "$compiler_directory/version.inc" ]; then
+    echo "'3.2.2'" > "$compiler_directory/version.inc"
+fi
