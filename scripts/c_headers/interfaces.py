@@ -322,7 +322,6 @@ values Linux keeps out of its kernel headers, from
 shared/Abi.GraphicsSystem.inc (docs/Graphics.md).""",
     constant_prefix='',
     type_prefix='',
-    uses=(GRAPHICS,),
     notice=LINKING_EXCEPTION_NOTICE,
 )
 

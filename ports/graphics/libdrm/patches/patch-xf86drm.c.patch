@@ -1,0 +1,318 @@
+--- a/xf86drm.c
++++ b/xf86drm.c
+@@ -80,6 +80,14 @@
+ #include "drm_fourcc.h"
+ 
+ #include "util_math.h"
++
++#ifdef __freepascalos__
++/* FreePascalOS has no st_rdev for device nodes and no sysfs: the kernel
++ * says which node and device a descriptor is (DRM_IOCTL_FPOS_GET_NODE,
++ * generated from the system's Pascal declarations), and the devices are
++ * found by trying the card nodes in turn. */
++#include <freepascalos/drm/fpos_drm.h>
++#endif
+ 
+ #ifdef __DragonFly__
+ #define DRM_MAJOR 145
+@@ -1027,6 +1035,53 @@
+         return -1;
+     };
+ }
++
++#ifdef __freepascalos__
++static const char *drmGetMinorName(int type);
++
++static int fpos_get_node(int fd, struct drm_fpos_node *node)
++{
++    memset(node, 0, sizeof(*node));
++    if (ioctl(fd, DRM_IOCTL_FPOS_GET_NODE, node))
++        return -errno;
++    return 0;
++}
++
++static int fpos_node_type(const struct drm_fpos_node *node)
++{
++    return node->node_kind == DRM_NODE_KIND_RENDER ? DRM_NODE_RENDER : DRM_NODE_PRIMARY;
++}
++
++/* The path of the device's node of the given type (NULL if it has none). */
++static char *fpos_node_path(const struct drm_fpos_node *node, int type)
++{
++    char path[DRM_NODE_NAME_MAX];
++    const char *name = drmGetMinorName(type);
++    int minor;
++
++    if (!name)
++        return NULL;
++    if (fpos_node_type(node) == type)
++        minor = node->minor;
++    else if (node->other_minor >= 0)
++        minor = node->other_minor;
++    else
++        return NULL;
++    snprintf(path, sizeof(path), "%s/%s%d", DRM_DIR_NAME, name, minor);
++    return strdup(path);
++}
++
++static char *fpos_name_for_fd(int fd, int type)
++{
++    struct drm_fpos_node node;
++
++    if (fpos_get_node(fd, &node))
++        return NULL;
++    if (type < 0)
++        type = fpos_node_type(&node);
++    return fpos_node_path(&node, type);
++}
++#endif
+ 
+ static int drmGetMinorType(int major, int minor)
+ {
+@@ -3283,7 +3338,9 @@
+ 
+ drm_public char *drmGetDeviceNameFromFd(int fd)
+ {
+-#ifdef __FreeBSD__
++#ifdef __freepascalos__
++    return fpos_name_for_fd(fd, -1);
++#elif defined(__FreeBSD__)
+     struct stat sbuf;
+     int maj, min;
+     int nodetype;
+@@ -3347,6 +3404,16 @@
+ 
+ drm_public int drmGetNodeTypeFromFd(int fd)
+ {
++#ifdef __freepascalos__
++    struct drm_fpos_node node;
++    int error = fpos_get_node(fd, &node);
++
++    if (error) {
++        errno = error == -ENOTTY ? EINVAL : -error;
++        return -1;
++    }
++    return fpos_node_type(&node);
++#else
+     struct stat sbuf;
+     int maj, min, type;
+ 
+@@ -3365,6 +3432,7 @@
+     if (type == -1)
+         errno = ENODEV;
+     return type;
++#endif
+ }
+ 
+ drm_public int drmPrimeHandleToFD(int fd, uint32_t handle, uint32_t flags,
+@@ -3411,7 +3479,9 @@
+ 
+ static char *drmGetMinorNameForFD(int fd, int type)
+ {
+-#ifdef __linux__
++#ifdef __freepascalos__
++    return fpos_name_for_fd(fd, type);
++#elif defined(__linux__)
+     DIR *sysdir;
+     struct dirent *ent;
+     struct stat sbuf;
+@@ -3639,7 +3709,7 @@
+             return DRM_BUS_VIRTIO;
+      }
+     return subsystem_type;
+-#elif defined(__OpenBSD__) || defined(__DragonFly__) || defined(__FreeBSD__)
++#elif defined(__OpenBSD__) || defined(__DragonFly__) || defined(__FreeBSD__) || defined(__freepascalos__)
+     return DRM_BUS_PCI;
+ #else
+ #warning "Missing implementation of drmParseSubsystemType"
+@@ -3773,6 +3843,9 @@
+     return 0;
+ #elif defined(__FreeBSD__)
+     return get_sysctl_pci_bus_info(maj, min, info);
++#elif defined(__freepascalos__)
++    /* fpos_make_device reads it from the kernel. */
++    return -EINVAL;
+ #else
+ #warning "Missing implementation of drmParsePciBusInfo"
+     return -EINVAL;
+@@ -3986,7 +4059,9 @@
+ 
+     return 0;
+ #else
++#ifndef __freepascalos__
+ #warning "Missing implementation of drmParsePciDeviceInfo"
++#endif
+     return -EINVAL;
+ #endif
+ }
+@@ -4215,7 +4290,9 @@
+ 
+     return 0;
+ #else
++#ifndef __freepascalos__
+ #warning "Missing implementation of drmParseUsbBusInfo"
++#endif
+     return -EINVAL;
+ #endif
+ }
+@@ -4246,7 +4323,9 @@
+ 
+     return 0;
+ #else
++#ifndef __freepascalos__
+ #warning "Missing implementation of drmParseUsbDeviceInfo"
++#endif
+     return -EINVAL;
+ #endif
+ }
+@@ -4320,7 +4399,9 @@
+ 
+     return 0;
+ #else
++#ifndef __freepascalos__
+ #warning "Missing implementation of drmParseOFBusInfo"
++#endif
+     return -EINVAL;
+ #endif
+ }
+@@ -4380,7 +4461,9 @@
+     free(*compatible);
+     return err;
+ #else
++#ifndef __freepascalos__
+ #warning "Missing implementation of drmParseOFDeviceInfo"
++#endif
+     return -EINVAL;
+ #endif
+ }
+@@ -4486,7 +4569,9 @@
+ 
+     return 0;
+ #else
++#ifndef __freepascalos__
+ #warning "Missing implementation of drmParseFauxBusInfo"
++#endif
+     return -EINVAL;
+ #endif
+ }
+@@ -4642,6 +4727,54 @@
+  *
+  * \return zero on success, negative error code otherwise.
+  */
++#ifdef __freepascalos__
++/* The device a descriptor of one of its nodes is, with both its nodes'
++ * paths and its PCI bus and device information. */
++static int fpos_make_device(int fd, drmDevicePtr *device)
++{
++    struct drm_fpos_node node;
++    drmDevicePtr dev;
++    char *addr, *path;
++    int type, other, error;
++
++    error = fpos_get_node(fd, &node);
++    if (error)
++        return error;
++    if (node.bus != DRM_NODE_BUS_PCI)
++        return -ENODEV;
++    type = fpos_node_type(&node);
++    path = fpos_node_path(&node, type);
++    if (!path)
++        return -ENOMEM;
++    dev = drmDeviceAlloc(type, path, sizeof(drmPciBusInfo), sizeof(drmPciDeviceInfo), &addr);
++    free(path);
++    if (!dev)
++        return -ENOMEM;
++    other = type == DRM_NODE_PRIMARY ? DRM_NODE_RENDER : DRM_NODE_PRIMARY;
++    path = fpos_node_path(&node, other);
++    if (path) {
++        snprintf(dev->nodes[other], drmGetMaxNodeName(), "%s", path);
++        dev->available_nodes |= 1 << other;
++        free(path);
++    }
++    dev->bustype = DRM_BUS_PCI;
++    dev->businfo.pci = (drmPciBusInfoPtr)addr;
++    dev->businfo.pci->domain = node.pci_domain;
++    dev->businfo.pci->bus = node.pci_bus;
++    dev->businfo.pci->dev = node.pci_device;
++    dev->businfo.pci->func = node.pci_function;
++    addr += sizeof(drmPciBusInfo);
++    dev->deviceinfo.pci = (drmPciDeviceInfoPtr)addr;
++    dev->deviceinfo.pci->vendor_id = node.vendor_id;
++    dev->deviceinfo.pci->device_id = node.device_id;
++    dev->deviceinfo.pci->subvendor_id = node.subvendor_id;
++    dev->deviceinfo.pci->subdevice_id = node.subdevice_id;
++    dev->deviceinfo.pci->revision_id = node.pci_revision;
++    *device = dev;
++    return 0;
++}
++#endif
++
+ drm_public int drmGetDeviceFromDevId(dev_t find_rdev, uint32_t flags, drmDevicePtr *device)
+ {
+ #ifdef __OpenBSD__
+@@ -4807,7 +4940,13 @@
+     if (!S_ISCHR(sbuf.st_mode))
+         return -EINVAL;
+ 
++#ifdef __freepascalos__
++    if (drm_device_validate_flags(flags) || device == NULL)
++        return -EINVAL;
++    return fpos_make_device(fd, device);
++#else
+     return drmGetDeviceFromDevId(sbuf.st_rdev, flags, device);
++#endif
+ }
+ 
+ /**
+@@ -4843,6 +4982,32 @@
+ drm_public int drmGetDevices2(uint32_t flags, drmDevicePtr devices[],
+                               int max_devices)
+ {
++#ifdef __freepascalos__
++    /* Every device has a card node: they are tried in turn. */
++    drmDevicePtr found;
++    char path[DRM_NODE_NAME_MAX];
++    int minor, fd, count = 0;
++
++    if (drm_device_validate_flags(flags))
++        return -EINVAL;
++    for (minor = 0; minor < DRM_MAX_MINOR; minor++) {
++        snprintf(path, sizeof(path), DRM_DEV_NAME, DRM_DIR_NAME, minor);
++        fd = open(path, O_RDWR | O_CLOEXEC);
++        if (fd < 0)
++            continue;
++        if (fpos_make_device(fd, &found) == 0) {
++            if (devices != NULL && count < max_devices)
++                devices[count] = found;
++            else
++                drmFreeDevice(&found);
++            count++;
++        }
++        close(fd);
++    }
++    if (devices != NULL)
++        return MIN2(count, max_devices);
++    return count;
++#else
+     drmDevicePtr local_devices[MAX_DRM_NODES];
+     drmDevicePtr device;
+     DIR *sysdir;
+@@ -4894,6 +5059,7 @@
+         return MIN2(device_count, max_devices);
+ 
+     return device_count;
++#endif
+ }
+ 
+ /**
+@@ -4915,7 +5081,9 @@
+ 
+ drm_public char *drmGetDeviceNameFromFd2(int fd)
+ {
+-#ifdef __linux__
++#ifdef __freepascalos__
++    return fpos_name_for_fd(fd, -1);
++#elif defined(__linux__)
+     struct stat sbuf;
+     char path[PATH_MAX + 1], *value;
+     unsigned int maj, min;

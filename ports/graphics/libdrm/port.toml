@@ -1,0 +1,67 @@
+[port]
+name = "libdrm"
+version = "2.4.134"
+revision = 0
+summary = "The user-space library of the graphics devices (DRM and KMS)"
+description = """
+libdrm wraps the graphics devices' ioctls (docs/Graphics.md): device
+discovery (drmGetDevices2), versions and capabilities, buffers shared as
+handles (PRIME), sync objects, and modesetting (xf86drmMode: resources,
+connectors, planes, properties, atomic commits, page flips and events).
+Mesa's drivers and its loader use it, as does any KMS program written for
+Linux. This port builds the core library and its modesetting part; the
+per-vendor helper libraries (intel, amdgpu, radeon, nouveau...) come with
+those kernel drivers.
+"""
+homepage = "https://gitlab.freedesktop.org/mesa/drm"
+license = "MIT"
+license_files = ["xf86drm.c"]
+maintainer = "FreePascalOS ports"
+categories = ["graphics"]
+status = "untested"
+architectures = ["x86_64", "aarch64"]
+notes = """
+The platform patch (xf86drm.c): FreePascalOS has no st_rdev for device
+nodes and no sysfs, so which node and device a descriptor is comes from
+the kernel (DRM_IOCTL_FPOS_GET_NODE, <freepascalos/drm/fpos_drm.h>, which
+the C library installs, generated from shared/Abi.GraphicsSystem.inc), and
+the devices are found by trying /dev/dri/card0 and up: drmGetDevice2,
+drmGetDevices2, drmGetNodeTypeFromFd, drmGetDeviceNameFromFd(2) and the
+primary and render node names. Ioctls go through the C library's ioctl,
+which hands every request with a record to the kernel
+(CallControlHandleWithData); buffers are mapped with mmap on the card's
+descriptor.
+"""
+
+[[sources]]
+url = "https://dri.freedesktop.org/libdrm/libdrm-2.4.134.tar.xz"
+sha256 = "ac5e74d157830eb8bee44c6a6bf3ad49774ef0dd2a72bdad74a8f20308b52a95"
+size = 437244
+extract_dir = "libdrm-2.4.134"
+
+[dependencies]
+host = ["meson", "ninja", "python3", "pkg-config"]
+provides = ["libdrm"]
+
+[build]
+system = "meson"
+toolchain = "c"
+configure_args = [
+    "-Dintel=disabled",
+    "-Damdgpu=disabled",
+    "-Dradeon=disabled",
+    "-Dnouveau=disabled",
+    "-Dvmwgfx=disabled",
+    "-Domap=disabled",
+    "-Dexynos=disabled",
+    "-Dfreedreno=disabled",
+    "-Dtegra=disabled",
+    "-Dvc4=disabled",
+    "-Detnaviv=disabled",
+    "-Dcairo-tests=disabled",
+    "-Dman-pages=disabled",
+    "-Dvalgrind=disabled",
+    "-Dtests=false",
+    "-Dudev=false",
+    "-Dinstall-test-programs=false",
+]

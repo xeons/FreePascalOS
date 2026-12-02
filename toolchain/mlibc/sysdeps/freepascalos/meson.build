@@ -146,9 +146,18 @@ if not no_headers
 		'include/freepascalos/windowing.h',
 		subdir: 'freepascalos',
 	)
+	# The same for the graphics devices' interface (docs/Graphics.md).
+	install_headers(
+		'include/freepascalos/drm/drm.h',
+		'include/freepascalos/drm/drm_mode.h',
+		'include/freepascalos/drm/virtgpu_drm.h',
+		'include/freepascalos/drm/fpos_drm.h',
+		subdir: 'freepascalos/drm',
+	)
 	install_headers(
 		'include/sys/inotify.h',
 		'include/sys/ioccom.h',
+		'include/sys/sysmacros.h',
 		subdir: 'sys',
 	)
 endif

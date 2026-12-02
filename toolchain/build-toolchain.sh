@@ -185,6 +185,12 @@ generate_c_headers() {
     exit 1
   fi
   python3 -B "$ROOT/scripts/make-c-headers.py" header system-calls "$SRC/$MLIBC/sysdeps/freepascalos/include"
+  # The graphics devices' interface (<freepascalos/drm/*.h>, docs/Graphics.md),
+  # for libdrm's platform code and programs that use the system's own ioctls.
+  local interface
+  for interface in graphics graphics-modes graphics-virtio graphics-system; do
+    python3 -B "$ROOT/scripts/make-c-headers.py" header "$interface" "$SRC/$MLIBC/sysdeps/freepascalos/include"
+  done
 }
 
 step_unpack() {

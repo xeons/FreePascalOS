@@ -321,6 +321,16 @@ checks.append(('graphicstest: buffers, PRIME, sync objects and KMS through /dev/
                graphics_done and b'GRAPHICS 0' in received and
                re.search(rb'graphicstest: all \d+ checks passed', bytes(received)) is not None))
 
+# libdrm (the port, as Mesa uses it) on the same device, when the system
+# disk has drmtest.
+type_on_serial(b'if test -x /usr/local/bin/drmtest; then drmtest > /tmp/drm.log; echo DRM $?; '
+               b'grep FAIL /tmp/drm.log; tail -n 1 /tmp/drm.log; else echo DRM 0; echo drmtest: skipped; fi\r')
+drm_done = wait_for_pattern(r'drmtest: (all \d+ checks passed|\d+ of \d+ checks failed|skipped)', 60)
+for line in re.findall(rb'drmtest: FAIL: [^\r\n]*', bytes(received)):
+    print('[virtio-gpu] ' + line.decode(errors='replace'))
+checks.append(('drmtest: libdrm finds the device and drives it (PRIME, sync objects, KMS)',
+               drm_done is not None and b'DRM 0' in received))
+
 # kmstest: the objects and their properties listed, then a mode set with
 # a colour through an atomic commit (in a screen dump of the device),
 # and colour bars flipped with their events.

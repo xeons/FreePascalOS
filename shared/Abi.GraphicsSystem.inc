@@ -29,12 +29,15 @@
   that Linux keeps out of its kernel headers but programs need (libdrm
   defines them as enumerations of its own: the plane types of the "type"
   property, a connector's status, its subpixel order), under names of
-  their own so they never meet libdrm's. Included by the unit
-  Abi.Graphics.
+  their own so they never meet libdrm's. It stands alone (its C header
+  is included beside libdrm's own drm.h, so it does not include the
+  generated one). Included by the unit Abi.Graphics.
 }
 const
-  { This system's ioctls: numbers F0h-FFh of type 'd'. }
-  DrmIoctlFposGetNode = DrmIoctlDirectionRead or (48 shl DrmIoctlSizeShift) or DrmIoctlType or $F0;
+  { This system's ioctls: numbers F0h-FFh of type 'd' (100), read by the
+    program (2 in bits 30-31), the record's size in bits 16-29. }
+  DrmFposIoctlRead = LongWord(2) shl 30;
+  DrmIoctlFposGetNode = DrmFposIoctlRead or (48 shl 16) or (100 shl 8) or $F0;
 
   { TDrmFposNode.NodeKind: the primary node (cardN) or the render node
     (renderD128 + N). }
