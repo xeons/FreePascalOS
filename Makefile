@@ -29,6 +29,8 @@
 #                   disk images damaged on purpose and at random
 #   make device-tree-test  Read a device tree laid out like the Raspberry Pi 5's (host)
 #   make gem-descriptor-test  The Pi 5 Ethernet's (Cadence GEM) DMA descriptors (host)
+#   make serial-port-test  The serial ports' rings, settings, UART divisors and line
+#                   control, and settings as text (host)
 #   make nvme-queue-test      NVMe queue pairs: identifiers, phases, late completions (host)
 #   make acpi-table-test      ACPI table lengths and checksums checked before use (host)
 #   make virtio-used-ring-test  Virtio used ring ids, lengths and queue sizes checked (host)
@@ -227,6 +229,7 @@ KERNEL_UNIT_DIRECTORIES := \
 	kernel/drivers/sound \
 	kernel/drivers/network \
 	kernel/drivers/input \
+	kernel/drivers/serial \
 	kernel/drivers/devices \
 	kernel/drivers/bus \
 	kernel/filesystems \
@@ -255,7 +258,7 @@ KERNEL_LINKER_SCRIPT := kernel/link/$(ARCH).ld
 LOADER_EFI := $(BUILD_DIRECTORY)/$(EFI_BOOT_FILE)
 KERNEL_ELF := $(BUILD_DIRECTORY)/kernel.elf
 
-.PHONY: unicode-test runtime-text-test call-frame-info-test all loader kernel esp run debug test test-disk image font clean check-kernel imaging-controls-test icon-test apps-test paint-test aml-test region-tree-test mapped-file-test frame-run-test clock-page-test hpet-test mount-test scheduler-policy-test responsiveness-policy-test acpi-power-test sntp-test aslr-test acpi-device-test device-tree-test gem-descriptor-test hdmi-audio-test usb-descriptor-test nvme-queue-test acpi-table-test virtio-used-ring-test tcp-test drawing-test font-test text-test chart-test settings-test files-test browser-test controls-test date-controls-test suspend-stress \
+.PHONY: unicode-test runtime-text-test call-frame-info-test all loader kernel esp run debug test test-disk image font clean check-kernel imaging-controls-test icon-test apps-test paint-test aml-test region-tree-test mapped-file-test frame-run-test clock-page-test hpet-test mount-test scheduler-policy-test responsiveness-policy-test acpi-power-test sntp-test aslr-test acpi-device-test device-tree-test gem-descriptor-test serial-port-test hdmi-audio-test usb-descriptor-test nvme-queue-test acpi-table-test virtio-used-ring-test tcp-test drawing-test font-test text-test chart-test settings-test files-test browser-test controls-test date-controls-test suspend-stress \
 	crypto-test tls-test wget-test http-test ipv6-test network-protocol-test image-test compression-test archive-test decompression-test media-test video-test ssh-test netstat-test av1-test \
 	ports-test pkg-test quic-test css-test wasm-test wasm-spec-test wasm-spec-test-3 svg-test web-test javascript-test test262 test262-expectations web-layout-test webrender web-load-test web-script-test webbrowse wpt web-ipc-test navigation-controls-test update-fonts
 
@@ -609,7 +612,7 @@ $(TEST_DISK): scripts/make-test-disk.sh scripts/exfat-tool.py
 
 test-disk: $(TEST_DISK)
 
-test: unicode-test runtime-text-test call-frame-info-test native-fpc-test aml-test region-tree-test mapped-file-test frame-run-test mount-test file-system-image-test scheduler-policy-test responsiveness-policy-test clock-page-test aslr-test acpi-device-test acpi-power-test sntp-test device-tree-test gem-descriptor-test hdmi-audio-test usb-descriptor-test nvme-queue-test acpi-table-test virtio-used-ring-test tcp-test pi5-eeprom-test drawing-test font-test text-test chart-test settings-test files-test browser-test controls-test date-controls-test apps-test paint-test crypto-test tls-test wget-test http-test ipv6-test network-protocol-test image-test compression-test archive-test decompression-test media-test video-test ssh-test netstat-test av1-test \
+test: unicode-test runtime-text-test call-frame-info-test native-fpc-test aml-test region-tree-test mapped-file-test frame-run-test mount-test file-system-image-test scheduler-policy-test responsiveness-policy-test clock-page-test aslr-test acpi-device-test acpi-power-test sntp-test device-tree-test gem-descriptor-test serial-port-test hdmi-audio-test usb-descriptor-test nvme-queue-test acpi-table-test virtio-used-ring-test tcp-test pi5-eeprom-test drawing-test font-test text-test chart-test settings-test files-test browser-test controls-test date-controls-test apps-test paint-test crypto-test tls-test wget-test http-test ipv6-test network-protocol-test image-test compression-test archive-test decompression-test media-test video-test ssh-test netstat-test av1-test \
 		quic-test css-test wasm-test svg-test web-test javascript-test web-layout-test web-load-test web-script-test web-ipc-test navigation-controls-test imaging-controls-test icon-test cache-policy-test ports-test pkg-test hpet-test clang-driver-test esp $(TEST_DISK) \
 		$(SYSTEM_DISK)
 	scripts/test-qemu.sh $(ARCH) $(ESP_DIRECTORY) $(TEST_DISK) $(SYSTEM_DISK)
@@ -993,6 +996,22 @@ $(GEM_DESCRIPTOR_TEST): tools/GemDescriptorTest/GemDescriptorTest.pas kernel/dri
 gem-descriptor-test: $(GEM_DESCRIPTOR_TEST)
 	$(GEM_DESCRIPTOR_TEST)
 
+# The serial ports' plain logic: the byte rings (Drivers.SerialRing), the
+# settings' QWord (SerialLineSettings), the 16550's and PL011's divisors
+# and line control (Drivers.UartFormats) and the settings as text
+# (Sys.SerialSettingsText).
+SERIAL_PORT_TEST := build/tools/SerialPortTest
+
+$(SERIAL_PORT_TEST): tools/SerialPortTest/SerialPortTest.pas kernel/drivers/serial/Drivers.SerialRing.pas \
+		kernel/drivers/serial/Drivers.UartFormats.pas shared/SerialLineSettings.pas shared/Abi.SystemCalls.pas \
+		shared/Abi.SerialPorts.inc userland/lib/system/Sys.SerialSettingsText.pas
+	@mkdir -p build/tools/serial-port-units
+	$(FPC) -O2 -Cr -Fukernel/drivers/serial -Fushared -Fishared -Fuuserland/lib/system -FEbuild/tools \
+		-FUbuild/tools/serial-port-units $<
+
+serial-port-test: $(SERIAL_PORT_TEST)
+	$(SERIAL_PORT_TEST)
+
 # What a virtio device writes into a used ring, checked (Drivers.VirtioUsedRing).
 VIRTIO_USED_RING_TEST := build/tools/VirtioUsedRingTest
 
@@ -1342,7 +1361,7 @@ navigation-controls-test: $(NAVIGATION_CONTROLS_TEST)
 # the host too, and is checked there over a storage in memory.
 SETTINGS_TEST := build/tools/SettingsTest
 SETTINGS_TEST_SOURCES := $(wildcard tools/SettingsTest/*.pas) shared/Abi.SystemCalls.pas shared/Abi.SystemCalls.inc \
-	shared/Abi.Networking.inc shared/Abi.EventDescriptors.inc shared/Runtime.Memory.pas shared/Runtime.Text.pas \
+	shared/Abi.Networking.inc shared/Abi.EventDescriptors.inc shared/Abi.SerialPorts.inc shared/Runtime.Memory.pas shared/Runtime.Text.pas \
 	userland/lib/system/Sys.InternetAddresses.pas \
 	$(filter-out %/Configuration.FileStorage.pas %/Configuration.Locations.pas %/Configuration.Contents.pas \
 		%/Configuration.NetworkStatus.pas, $(wildcard userland/lib/configuration/*.pas))

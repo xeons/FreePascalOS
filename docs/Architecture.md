@@ -1840,7 +1840,8 @@ The drivers so far:
 | `pts` and `ptmaster` (`Drivers.PseudoTerminalDevices`) | `ptsN`, `rw-rw-rw-`, made as pseudo-terminals are first needed: a terminal like the console; and an unnamed master device for each, opened only by `CallCreatePseudoTerminal` |
 | `disk` (`Drivers.DiskDevices`) | one block device per disk and partition, `rw-------` for root; any offset and length (through a one-block buffer, around the block cache: reads write the cache back first, writes drop what it holds of the disk); writing to a device that holds a mounted volume, or to a disk with a mounted partition, is refused |
 | `ps2keyboard` (`Drivers.Ps2Keyboard`) | `keyboard`, exclusive, `rw-------`: the characters typed (`Io.InputDevice`) |
-| `serial` (`Drivers.SerialDevice`) | `serial0`, exclusive, `rw-------`: the characters received on COM1 |
+| `serial` (`Drivers.SerialDevice`) | `serial0`, exclusive, `rw-------`: the characters received on the console's UART (COM1, or the SPCR's or stdout-path's), which the console holds open |
+| `serialport` (`Drivers.SerialPorts`) | `serial1`, `serial2`..., `rw-rw-rw-`: every other UART, for programs (see "Serial ports") |
 | `events` (`Io.InputEvents`) | `events`, one opener at a time, `rw-------`: every keyboard's and pointing device's input events (`TAbiInputEvent`); while open, the keyboards stop typing into the console |
 | `ahci` (`Drivers.AhciRequests`) | one unnamed device per SATA disk, asynchronous |
 | `sdhci` (`Drivers.Sdhci`) | one unnamed device per SD card, requests in the caller's thread |
@@ -1962,6 +1963,127 @@ The drivers that bind: `xhci` (`PNP0D10`, `PNP0D15`), `sdhci`
 (`BCM6E4E`). `make acpi-device-test` (run by `make test`) walks, on the
 host, a DSDT that `tools/AcpiDeviceTest/make-table.py` assembles in the
 Raspberry Pi 4 firmware's layout and checks what it finds.
+
+### Serial ports
+
+Every UART but the console's is a device programs open:
+`/dev/serial1`, `/dev/serial2`... (`Drivers.SerialPorts`, in
+`kernel/drivers/serial`). Its control requests (`ControlSerial*`) and
+their values are in `shared/Abi.SerialPorts.inc`; the line settings
+travel packed in a QWord (`shared/SerialLineSettings`).
+
+- **Finding them** (`Drivers.SerialPortDiscovery`). Platform devices:
+  the ACPI namespace's 16550s (`PNP0500`, `PNP0501`: a PC's COM ports,
+  I/O ports and IRQ from `_CRS`) and PL011s (`ARMH0011`; `ARMHB000`, the
+  SBSA generic UART, a subset without speed, format or modem lines),
+  and a device tree's `arm,pl011`, `arm,pl011-axi` (the Pi 5's RP1
+  UARTs), `arm,sbsa-uart`, `ns16550a`, `ns16550`, `ns8250` and
+  `snps,dw-apb-uart` nodes (`reg-shift`, `reg-io-width`, and the clock
+  from `clock-frequency` or the fixed clock `clocks` names). Where I/O
+  ports are real (x86-64), the standard COM ports (3F8h, 2F8h, 3E8h,
+  2E8h on IRQ 4, 3, 4, 3) nothing described, if their scratch register
+  holds a value. A COM port at its standard address is `serialN` with
+  N its COM number less one (COM2 is `serial1`); the others take the
+  lowest numbers left.
+- **The console's UART stays the kernel's.** The port `Hal.SerialPort`
+  writes the log to (COM1, or the SPCR's or stdout-path's UART:
+  `SerialConsoleLocation`) is left out: its input is `/dev/serial0`
+  (`Drivers.SerialDevice`), exclusive and held open by the console, so
+  a program opening it is told `ErrorBusy`, and nothing else ever
+  programs it. Sharing it would let a program change the speed under
+  the log or take bytes typed at the console; a kernel option to hand
+  it over is not there yet.
+- **The UARTs** (`Drivers.SerialHardware` picks `Drivers.Uart16550` or
+  `Drivers.UartPl011`). 16550s at I/O ports or memory mapped with any
+  register spacing and width: 16-byte FIFOs on a 16550A (one byte on an
+  8250/16450), receive interrupt at 8 bytes, OUT2 set only when the
+  interrupt is connected (on a PC it gates the ISA line), the
+  DesignWare UART's busy detect cleared through its status register.
+  PL011s: FIFOs at half, speed and format changed with the UART off,
+  the transmitter primed by the driver (its interrupt comes only on
+  draining past the level), CTS flow control in the UART (CTSEn).
+  Divisors and line control values (`Drivers.UartFormats`): a speed is
+  made only within 3 %; a 16550's clock is 1.8432 MHz on a PC, else what
+  the description says; with no clock known the speed stays as the
+  firmware set it (`SerialCapabilitySetSpeed` clear).
+- **Receiving and sending** (`Drivers.SerialPortState`). The interrupt
+  handler moves every received byte into an 8 KiB ring (0.7 s at
+  115200 baud before a reader that does not keep up loses anything,
+  counted as `SerialErrorBufferFull`), records overrun, parity, framing
+  and break, reads the modem inputs and refills the transmitter from a
+  4 KiB ring, looping until the UART asks for nothing more (an edge
+  triggered ISA line must go quiet to fire again). RTS/CTS: the
+  transmitter runs only while CTS is on (the 16550 has no flow control
+  of its own: the driver checks CTS before each refill and a modem
+  status interrupt restarts it), and RTS goes off when the receive ring
+  has 1 KiB left and on once a reader brought it down to a quarter.
+  The events a waiting program sees (readable: the device's
+  `ReadyEvent`; room to write: `WritableEvent`; everything sent) are
+  set under the event lock from the rings' state read under the port's
+  lock, from a deferred call the handler queues and after every read
+  and write.
+- **Interrupts.** Connected unless they would collide: the console
+  UART's line, or an edge triggered (ISA) line another port took
+  (two 16550s cannot share an ISA line, so COM3 and COM4 next to COM1
+  and COM2 are polled), or no interrupt routing. A polled port is
+  serviced every millisecond while open (a 16-byte FIFO lasts 1.4 ms at
+  115200 baud, so fast lines may lose bytes there); so is a port in
+  loopback, where a PC's 16550 cannot raise its line.
+- **Requests** (`Drivers.SerialPortRequests`, `Drivers.SerialPortControl`)
+  run in the caller's thread and wait alertably (a program blocked on
+  a port can be ended or stopped). One open for data at a time (with
+  `OpenRead` or `OpenWrite`, `ErrorBusy` otherwise); opening takes the
+  UART: reset, the port's settings (kept from one open to the next;
+  115200 8N1 at first), DTR and RTS on, interrupts on. An open with
+  neither flag only asks (what the port is, where, its settings and
+  lines); `serial list` uses it. A read takes what waits, at least one
+  byte, waiting for the first at most the read timeout
+  (`ErrorTimedOut`); a write queues everything, waiting for room at most
+  the write timeout (then what was queued, or `ErrorTimedOut`); both
+  timeouts belong to the open and start infinite;
+  `ControlSetNonBlocking` makes both fail with `ErrorWouldBlock`
+  instead. Settings, modem lines (DTR and RTS set, CTS, DSR, RI and DCD
+  read), break, purge, drain, the buffered counts, the errors since
+  last asked and the UART's own loopback (for tests without wiring) are
+  control requests. Closing lets what was written go out (as long as
+  the ring takes at the port's speed, at most 2 s), then quiets the UART
+  (interrupts, DTR, RTS, break and loopback off, rings emptied). After
+  suspend to RAM each port is set up again as it was.
+
+Programs use `Sys.SerialPorts` (libsystem): `ListSerialPorts`, and a
+`TSerialPort` object to open a port by name, configure it (a record, or
+text like `9600 8N1 rtscts`: `Sys.SerialSettingsText`), read and write
+with timeouts or without waiting, wait on its handle with others,
+drive and read the modem lines, send a break, purge and drain. The
+`serial` command (`userland/commands/serial`) lists the ports (`serial`
+or `serial list`), shows one (`serial show serial1`), changes settings
+(`serial set serial1 9600 7E1`), sends text (`serial send`), is a
+terminal (`serial terminal serial1`, Ctrl-] ends) and echoes
+(`serial echo [-c COUNT]`) or sends a break (`serial break`).
+
+Its start-up lines (the tests look for the second):
+
+    [serial] serial0: the console's UART at I/O 3F8h, kept by the kernel (its log and the console's input)
+    [serial] serial1: 16550 at I/O 2F8h, IRQ 3 (GSI 3), 1843200 Hz clock, interrupts
+
+`make serial-port-test` checks the rings, the settings' QWord, both
+UARTs' divisors and line control values and the settings as text on the
+host. `serialtest` (run by coretest) checks the console's port is busy,
+the one-opener rule and asking opens, settings, timeouts and waiting,
+then through the UART's loopback a few thousand bytes, DTR/RTS coming
+back as DSR/CTS, flow control, purge, drain and break, and through an
+external loopback the same bytes as a cable carries them: `make test`
+gives QEMU a second serial port (COM2) on a pipe whose two ends are one
+FIFO, so it loops back, and the kernel option `serialloop=serial1`
+makes that part required. By hand: `SERIAL2=pipe:NAME scripts/run-qemu.sh
+...` (NAME.in and NAME.out one FIFO), or
+`SERIAL2=tcp:127.0.0.1:5555,server=on,wait=off` and a program on the
+host at the other end (`serial echo serial1` in the guest answers it).
+QEMU's virt machine has a second PL011 when `-serial` is given twice
+(`SERIAL2` of `scripts/run-qemu-arm64.sh`). Not done yet: XON/XOFF flow
+control, the Pi 5's RP1 UARTs' pins (their GPIO functions are not
+selected, so they work only if the firmware did it) and the mini UART
+(`brcm,bcm2835-aux-uart`).
 
 ### DMA and cache coherency
 

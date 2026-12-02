@@ -61,6 +61,9 @@
                 process, instead of the place their image section was
                 given first (shared by every process, so their relocated
                 copies serve every load: Processes.ImageLoader).
+    serialloop=PORT
+                Not the kernel's: tells serialtest (userland/tests) that
+                PORT's transmit is wired to its own receive.
     tickless=off
                 Idle processors keep their 100 Hz tick (Kernel.Clock).
     idle=halt|mwait|wfi, maxcstate=N

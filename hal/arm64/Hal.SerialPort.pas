@@ -66,6 +66,11 @@ type
 { The global system interrupt the SPCR gives (level triggered). }
 function SerialPortInterrupt: TSerialInterrupt;
 
+{ Where the console's UART is, so the serial port driver leaves it to
+  the kernel: its registers' physical address (IsPortIo is False here).
+  False if there is no console UART. }
+function SerialConsoleLocation(out IsPortIo: Boolean; out Address: QWord): Boolean;
+
 implementation
 
 uses
@@ -127,6 +132,7 @@ const
 var
   Kind: TUartKind = UartNone;
   Registers: PByte = nil;
+  RegistersPhysicalAddress: QWord = 0;
   InterruptNumber: LongWord = 0;
   InterruptLevelTriggered: Boolean = True;
   InterruptActiveLow: Boolean = False;
@@ -181,6 +187,7 @@ begin
     Exit;
   end;
   Registers := PByte(PhysicalToVirtual(Uart.PhysicalAddress));
+  RegistersPhysicalAddress := Uart.PhysicalAddress;
   if NodeGicInterrupt(SystemDeviceTree^, Uart.Node, 0, Gic) then
   begin
     InterruptNumber := Gic.Intid;
@@ -216,6 +223,7 @@ begin
     Exit;
   end;
   Registers := PByte(PhysicalToVirtual(Table^.Address));
+  RegistersPhysicalAddress := Table^.Address;
   InterruptNumber := Table^.GlobalSystemInterrupt;
 end;
 
@@ -273,6 +281,13 @@ begin
     UartWide16550:
       Write16550(Uart16550InterruptEnable, InterruptEnableDataAvailable);
   end;
+end;
+
+function SerialConsoleLocation(out IsPortIo: Boolean; out Address: QWord): Boolean;
+begin
+  IsPortIo := False;
+  Address := RegistersPhysicalAddress;
+  Result := (Kind <> UartNone) and (Address <> 0);
 end;
 
 function SerialPortInterrupt: TSerialInterrupt;

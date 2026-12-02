@@ -44,6 +44,8 @@
       across refused, tmpfs pages given back, file times (mounttest),
     * pseudo-terminals: a shell on one, typed into through the master
       side, Ctrl-C, Ctrl-D, the window size and the hang-up (ptytest),
+    * serial ports: opens, settings, timeouts, the UART's loopback and a
+      port wired to itself (serialtest),
     * notifications and requests to end: taken or left to the system,
       groups, sessions, a handler thread, permissions, Ctrl-C taken by a
       program and a terminal's new size (notifytest),
@@ -140,7 +142,7 @@ const
 
   { Commands run in order in WorkDirectory; later ones may rely on files
     made by earlier ones. }
-  CommandTests: array[0..459] of TCommandTest = (
+  CommandTests: array[0..460] of TCommandTest = (
     { --- the shell -------------------------------------------------- }
     (Command: 'echo hello world'; ExpectedOutput: 'hello world'#10; ExpectedStatus: 0),
     (Command: 'echo -n no line end'; ExpectedOutput: 'no line end'; ExpectedStatus: 0),
@@ -585,6 +587,10 @@ const
     (Command: 'watchtest > watch.log; echo $?; grep -E ''FAIL|expected:|got:'' watch.log; tail -n 1 watch.log | cut -d " " -f 5-'; ExpectedOutput: '0'#10'checks passed'#10; ExpectedStatus: 0),
     (Command: 'mkdir -m 700 unreadable; su user -c "watch -t 100 unreadable" 2>&1; echo $?; su user -c "watch -t 100 ."; echo $?; rmdir unreadable'; ExpectedOutput: 'watch: unreadable: Permission denied'#10'1'#10'2'#10; ExpectedStatus: 0),
     (Command: 'ptytest > pty.log; echo $?; grep -E ''FAIL|received'' pty.log; tail -n 1 pty.log | cut -d " " -f 5-'; ExpectedOutput: '0'#10'checks passed'#10; ExpectedStatus: 0),
+    { Serial ports: the console's kept by the kernel, one opener for
+      data, settings, timeouts, the UART's loopback, and the port wired
+      to itself where the kernel option serialloop= says (serialtest). }
+    (Command: 'serialtest > serial.log; echo $?; grep FAIL serial.log; tail -n 1 serial.log | cut -d " " -f 5-'; ExpectedOutput: '0'#10'checks passed'#10; ExpectedStatus: 0),
     { Notifications: end requests taken or not, groups, sessions, a
       handler thread, permissions, Ctrl-C and a new size on a terminal. }
     (Command: 'notifytest > notify.log; echo $?; grep -E ''FAIL|received'' notify.log; tail -n 1 notify.log | cut -d " " -f 3-'; ExpectedOutput: '0'#10'checks, 0 failed'#10; ExpectedStatus: 0),
