@@ -29,7 +29,11 @@
   an embedded PNG with no PNG decoder registered) and a message for people.
 
   Decoders raise it; the convenience layer (Image.Files) passes it on,
-  and its Try routines turn it into a result.
+  and its Try routines turn it into a result. Anything else a decoder
+  raises (its own fault on data it did not expect: a range error, an
+  access violation) the convenience layer turns into
+  ImageErrorInternal, so a caller only ever sees EImageError; tests
+  look for that reason, which should never be seen.
 }
 unit Image.Errors;
 
@@ -51,7 +55,8 @@ type
     ImageErrorNeedsPng,
     ImageErrorTooLarge,
     ImageErrorNoEncoder,
-    ImageErrorFile
+    ImageErrorFile,
+    ImageErrorInternal
   );
 
   EImageError = class(Exception)
@@ -94,6 +99,7 @@ begin
     ImageErrorTooLarge: Result := 'the image is too large';
     ImageErrorNoEncoder: Result := 'no encoder for that format';
     ImageErrorFile: Result := 'the file cannot be read or written';
+    ImageErrorInternal: Result := 'the decoder failed on the image';
   else
     Result := 'image error';
   end;

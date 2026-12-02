@@ -35,6 +35,9 @@
   cannot be used is left as it is). Problems raise
   EImageError with a reason: ImageErrorUnknownFormat for content no
   decoder takes, ImageErrorFile when the file cannot be read, and the decoder's own.
+  Running out of memory is ImageErrorTooLarge, and any other exception
+  out of a decoder ImageErrorInternal (Image.Errors): whatever the
+  bytes, nothing but EImageError comes out.
   TryLoadImage gives False and the reason instead.
 
   SaveImage and EncodeImage write in the format asked for
@@ -130,7 +133,8 @@ begin
   Result := DetectImageFormat(Data);
 end;
 
-function LoadImage(const Data: TBytes; Options: TImageLoadOptions): TImage;
+{ LoadImage's work, with whatever the decoder raises passed on. }
+function DecodeImage(const Data: TBytes; Options: TImageLoadOptions): TImage;
 var
   DecoderClass: TImageDecoderClass;
   Decoder: TImageDecoder;
@@ -167,6 +171,20 @@ begin
   end;
 end;
 
+function LoadImage(const Data: TBytes; Options: TImageLoadOptions): TImage;
+begin
+  try
+    Result := DecodeImage(Data, Options);
+  except
+    on EImageError do
+      raise;
+    on EOutOfMemory do
+      raise EImageError.Create(ImageErrorTooLarge, 'out of memory');
+    on Error: Exception do
+      raise EImageError.Create(ImageErrorInternal, Error.ClassName + ': ' + Error.Message);
+  end;
+end;
+
 function LoadImage(Stream: TStream; Options: TImageLoadOptions): TImage;
 begin
   Result := LoadImage(ReadStreamBytes(Stream), Options);
@@ -187,8 +205,6 @@ begin
   except
     on Error: EImageError do
       Reason := Error.Reason;
-    on EOutOfMemory do
-      Reason := ImageErrorTooLarge;
   end;
   Result := Image <> nil;
 end;

@@ -228,7 +228,10 @@ begin
   inherited Destroy;
 end;
 
-{ Decodes and, when asked, scales down; the result is posted back. }
+{ Decodes and, when asked, scales down; the result is posted back. A
+  decoder that fails in any way, not only with EImageError, leaves the
+  result without an image: that one image is broken, the next decodes
+  as usual. One that cannot be scaled down is shown as it is. }
 function DecodeImageBytes(const Bytes: TBytes; MaximumWidth, MaximumHeight: Integer; Generation: QWord): TDecodedImage;
 var
   Image, Scaled: TImage;
@@ -236,27 +239,28 @@ var
 begin
   Result := TDecodedImage.Create;
   Result.Generation := Generation;
-  if not TryLoadImage(Bytes, Image, Reason, [ImageLoadApplyOrientation, ImageLoadConvertToSrgb]) then
+  try
+    if not TryLoadImage(Bytes, Image, Reason, [ImageLoadApplyOrientation, ImageLoadConvertToSrgb]) then
+      Exit;
+  except
     Exit;
+  end;
+  Result.Image := Image;
   Result.OriginalWidth := Image.Width;
   Result.OriginalHeight := Image.Height;
   if Image is TScalableImage then
-  begin
-    Result.Image := Image;
     Exit;
-  end;
   if (MaximumWidth > 0) and (MaximumHeight > 0) and ((Image.Width > MaximumWidth) or (Image.Height > MaximumHeight)) then
   begin
     try
       Scaled := ThumbnailImage(Image, MaximumWidth, MaximumHeight);
-      Image.Free;
-      Image := Scaled;
+      Result.Image := Scaled;
       Result.Downscaled := True;
+      Image.Free;
     except
-      on EImageError do;
+      ;
     end;
   end;
-  Result.Image := Image;
 end;
 
 constructor TDecodeJob.Create(Loader: TImageLoader; const Bytes: TBytes; Generation: QWord; MaximumWidth,
