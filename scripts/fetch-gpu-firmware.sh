@@ -1,0 +1,52 @@
+#!/usr/bin/env bash
+# FreePascalOS
+# Copyright (C) 2026 Brandon Scott
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+#
+# Downloads the graphics firmware scripts/gpu-firmware.list names, from
+# linux-firmware's official repository, into DIRECTORY (default
+# ~/Downloads/sources/linux-firmware): a shallow clone that checks out
+# only those files, their licences and WHENCE. Run again, it updates the
+# clone to linux-firmware's newest commit.
+#
+#   fetch-gpu-firmware.sh [DIRECTORY]
+#
+# The files are never put in this repository; make system-disk copies
+# them into the system disk's /lib/firmware when they are there.
+
+set -euo pipefail
+
+repository=https://git.kernel.org/pub/scm/linux/kernel/git/firmware/linux-firmware.git
+directory="${1:-$HOME/Downloads/sources/linux-firmware}"
+list="$(dirname "$0")/gpu-firmware.list"
+
+patterns=(/WHENCE)
+while read -r pattern licence; do
+    [[ -z "$pattern" || "$pattern" == \#* ]] && continue
+    patterns+=("/$pattern" "/LICENSES/$licence" "/$licence")
+done < "$list"
+
+if [[ ! -d "$directory/.git" ]]; then
+    git clone --depth 1 --filter=blob:none --no-checkout "$repository" "$directory"
+    git -C "$directory" sparse-checkout set --no-cone "${patterns[@]}"
+    git -C "$directory" checkout -f
+else
+    git -C "$directory" sparse-checkout set --no-cone "${patterns[@]}"
+    git -C "$directory" fetch --depth 1 origin
+    git -C "$directory" reset --hard FETCH_HEAD
+fi
+echo "linux-firmware $(git -C "$directory" log -1 --format='%h (%cs)') in $directory:"
+(cd "$directory" && find amdgpu i915 -type f 2> /dev/null | wc -l | xargs echo "  files:")

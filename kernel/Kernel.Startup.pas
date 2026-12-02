@@ -53,6 +53,7 @@ uses
   Kernel.BroadcastTimer,
   Kernel.ClockWatchdog,
   Firmware.Acpi,
+  Firmware.BootFacts,
   Objects.Events,
   Objects.Semaphores,
   Objects.Timers,
@@ -97,6 +98,7 @@ uses
   Objects.Manager,
   Objects.Mutexes,
   Io.Startup,
+  Io.BootLogFile,
   Network.Startup,
   Network.LogStreaming,
   Network.FallbackAddress,
@@ -380,6 +382,9 @@ begin
     their own. }
   StartAcpiPower;
   InitializeIoSystem;
+  { The kernel log in a file on the system volume, once the disks have
+    it (bootlog=). }
+  StartBootLogFile;
   { The network adapters registered with the drivers above. }
   StartNetworking;
   { Diagnostics over the network (netlog, netshell, netaddr, netdhcp). }
@@ -519,6 +524,9 @@ begin
     boot processor's settings. }
   EnableProcessorProtection;
   RecordBootRamDisk(BootInformation^);
+  { The memory map, the firmware's framebuffer and SMBIOS, for the
+    hardware report once the boot data is gone. }
+  KeepBootFacts(BootInformation^);
   InitializeExecutiveServices;
 
   { The HAL looks up its timers in the ACPI tables (the HPET). }

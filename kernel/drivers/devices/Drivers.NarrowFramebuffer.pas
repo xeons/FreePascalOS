@@ -138,6 +138,7 @@ begin
   Adapter.Capabilities := DisplayCapabilityNeedsFlush or DisplayCapabilityMemoryFramebuffer;
   Adapter.Flush := @FlushNarrowScreen;
   Adapter.Context := @NarrowScreen;
+  Adapter.DriverName := 'firmware-rgb565';
   Result := RegisterDisplay(Adapter);
 end;
 

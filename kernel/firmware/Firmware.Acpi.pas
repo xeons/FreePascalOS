@@ -61,6 +61,12 @@ function FindAcpiTable(Signature: PChar; Instance: Integer): PAcpiTableHeader;
 
 procedure WriteAcpiSummary;
 
+{ How many tables the root table lists, and the Index'th of them (from
+  0) as it is, checksum or not (for the hardware report); nil past the
+  end. }
+function AcpiRootTableCount: Integer;
+function AcpiRootTableAt(Index: Integer): PAcpiTableHeader;
+
 implementation
 
 uses
@@ -206,6 +212,18 @@ begin
     Inc(MatchesSoFar);
   end;
   Result := nil;
+end;
+
+function AcpiRootTableCount: Integer;
+begin
+  Result := TableCount;
+end;
+
+function AcpiRootTableAt(Index: Integer): PAcpiTableHeader;
+begin
+  if (Index < 0) or (Index >= TableCount) then
+    Exit(nil);
+  Result := PAcpiTableHeader(PhysicalToVirtual(TableAddresses[Index]));
 end;
 
 procedure WriteAcpiSummary;

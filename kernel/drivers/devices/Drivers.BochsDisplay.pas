@@ -70,6 +70,7 @@ uses
   Debug.Output,
   Debug.FramebufferConsole,
   Drivers.Edid,
+  Drivers.GraphicsOptions,
   Drivers.DisplayDevice;
 
 const
@@ -275,6 +276,7 @@ begin
   Adapter.PixelFormat := DisplayFormatBlueGreenRed;
   Adapter.SetMode := @SetBochsMode;
   Adapter.Context := Result;
+  Adapter.DriverName := GraphicsDriverBochs;
   ReadLargestMode(Result, Adapter.MaximumWidth, Adapter.MaximumHeight);
   { A byte at a time, as device registers are read. }
   for Index := 0 to EdidBlockSize - 1 do
@@ -309,7 +311,7 @@ begin
     Device := PciDeviceAt(Index);
     if not IsBochsDevice(Device) or not HoldsFramebuffer(Device, Framebuffer.PhysicalBase) then
       Continue;
-    if TakeDevice(Device, Adapter) = nil then
+    if not GraphicsDriverMayStart(GraphicsDriverBochs, Device) or (TakeDevice(Device, Adapter) = nil) then
       Exit;
     { The firmware's mode, where it put it. }
     Adapter.FramebufferBytes := Adapter.FramebufferBytes - (Framebuffer.PhysicalBase - Adapter.FramebufferPhysical);
@@ -357,7 +359,7 @@ begin
   for Index := 0 to PciDeviceCount - 1 do
   begin
     Device := PciDeviceAt(Index);
-    if not IsBochsDevice(Device) or IsTaken(Device) then
+    if not IsBochsDevice(Device) or IsTaken(Device) or not GraphicsDriverMayStart(GraphicsDriverBochs, Device) then
       Continue;
     if TakeDevice(Device, Adapter) = nil then
       Continue;

@@ -120,6 +120,8 @@ uses
   Kernel.Arch.ProcessorIdentity,
   { What the machine is (CallGetMachineModel). }
   Drivers.MachineModel,
+  { What it is made of, for the hardware report (CallReadHardwareData). }
+  Processes.HardwareDataCalls,
   { The POSIX block: the C library's calls. }
   Processes.PosixMemoryCalls,
   Processes.ProgramArguments,
@@ -884,6 +886,7 @@ begin
     CallGetModuleTls: Result := PerformGetModuleTls(Int64(Argument0), Argument1);
     CallTakeModuleInitializers: Result := PerformTakeModuleInitializers(Int64(Argument0), Argument1);
     CallGetModuleDetails: Result := PerformGetModuleDetails(Int64(Argument0), Argument1);
+    CallReadHardwareData: Result := PerformReadHardwareData(Argument0, Argument1, Argument2, Argument3, Argument4);
     { --- Virtual memory (Processes.VirtualMemoryCalls) --- }
     CallReserveMemory: Result := PerformReserveMemory(Argument0, Argument1);
     CallCommitMemory: Result := PerformCommitMemory(Argument0, Argument1, Argument2);
@@ -1069,6 +1072,7 @@ begin
   InitializeWaitCalls;
   InitializePosixTimers;
   InitializeEventDescriptorCalls;
+  InitializeHardwareDataCalls;
   { From here on the kernel touches user memory only through checked
     copies, so SMAP can be turned on. }
   InitializeUserCopy;

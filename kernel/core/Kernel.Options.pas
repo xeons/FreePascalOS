@@ -87,9 +87,22 @@
                 the RAM they may use (100 by default, 10 to 10000), or
                 no limit (Memory.CommitCharge, Memory.Reserves).
 
+    bootlog=off|N
+                The kernel log in /var/log/boot-N.log on the system volume,
+                the last N boots kept (Io.BootLogFile); off by default only
+                under test-exit.
+    gpu=safe, gpu.disable=NAME[,NAME], gpu.only=NAME[,NAME]
+                Which native graphics drivers may start: none (the
+                firmware's framebuffer only), not these, only these
+                (Drivers.GraphicsOptions).
+
+  The loader's boot menu (\FreePascalOS\menu.txt, Loader.BootMenu) adds
+  the options of the choice taken to those of options.txt.
+
   User mode reads the line too (CallGetKernelOptions): the service
-  manager takes mode=text or mode=graphical (the boot mode, graphical by
-  default), and login and the session manager autologin=USER.
+  manager takes mode=text, mode=graphical or mode=report (the boot mode,
+  graphical by default; report writes the hardware report and powers
+  off), and login and the session manager autologin=USER.
 }
 unit Kernel.Options;
 

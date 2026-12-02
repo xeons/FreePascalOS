@@ -64,6 +64,7 @@ unit Drivers.DisplayDevice;
 interface
 
 uses
+  Abi.SystemCalls,
   Boot.Information;
 
 type
@@ -115,6 +116,9 @@ type
     UpdateCursor: TUpdateCursorRoutine;
     { The driver's own. }
     Context: Pointer;
+    { Who drives it, for the log and the hardware report: "firmware",
+      "bochs", "virtio-gpu", ... (nil: "firmware"). }
+    DriverName: PChar;
   end;
 
 { Makes a display device of Adapter (copied). The first one registered
@@ -122,11 +126,13 @@ type
 function RegisterDisplay(const Adapter: TDisplayAdapter): Boolean;
 { How many displays there are. }
 function DisplayCount: LongInt;
+{ What display Number (0: /dev/display) is like, for the hardware
+  report; False if there is none. }
+function DescribeDisplay(Number: LongInt; out Description: TAbiDisplayDescription): Boolean;
 
 implementation
 
 uses
-  Abi.SystemCalls,
   Runtime.Memory,
   Runtime.Text,
   Memory.Layout,
@@ -527,6 +533,42 @@ begin
   CopyText(@Name[Used], FormatDecimal(Number, Digits), PtrUInt(Length(Name)) - Used);
 end;
 
+function DriverNameOf(const Adapter: TDisplayAdapter): PChar;
+begin
+  Result := Adapter.DriverName;
+  if Result = nil then
+    Result := 'firmware';
+end;
+
+function DescribeDisplay(Number: LongInt; out Description: TAbiDisplayDescription): Boolean;
+var
+  Display: PDisplay;
+begin
+  ZeroMemory(@Description, SizeOf(Description));
+  Result := (Number >= 0) and (Number < RegisteredCount);
+  if not Result then
+    Exit;
+  Display := Displays[Number];
+  CopyText(@Description.DriverName[0], DriverNameOf(Display^.Adapter), DisplayDriverNameCapacity);
+  Description.FramebufferPhysical := Display^.Adapter.FramebufferPhysical;
+  Description.FramebufferBytes := Display^.Adapter.FramebufferBytes;
+  Description.Width := Display^.Adapter.Width;
+  Description.Height := Display^.Adapter.Height;
+  Description.Pitch := Display^.Adapter.Pitch;
+  Description.PixelFormat := Display^.Adapter.PixelFormat;
+  Description.Capabilities := Display^.Adapter.Capabilities;
+  Description.MaximumWidth := Display^.Adapter.MaximumWidth;
+  Description.MaximumHeight := Display^.Adapter.MaximumHeight;
+  Description.WidthMillimetres := Display^.WidthMillimetres;
+  Description.HeightMillimetres := Display^.HeightMillimetres;
+  Description.Dpi := Display^.Dpi;
+  if Display^.Adapter.HasEdid then
+  begin
+    Description.HasEdid := 1;
+    CopyMemory(@Description.Edid[0], @Display^.Adapter.Edid[0], HardwareEdidBytes);
+  end;
+end;
+
 procedure LogDisplay(Display: PDisplay; Name: PChar);
 begin
   DebugBeginMessage;
@@ -550,7 +592,8 @@ begin
   DebugWriteDecimal(Display^.ScalePercent);
   DebugWrite('%, ');
   DebugWriteDecimal(Display^.Modes.Count);
-  DebugWriteLine(' modes');
+  DebugWrite(' modes, driver ');
+  DebugWriteLine(DriverNameOf(Display^.Adapter));
   DebugEndMessage;
 end;
 

@@ -1203,7 +1203,16 @@ const
     ErrorBadHandle past the last module. }
   CallGetModuleDetails = 276;
 
-  CallCount = 277;
+  { --- Hardware data (277) ------------------------------------------------ }
+
+  { (Kind, Index, BufferAddress, Capacity, Offset): one item of what the
+    machine is made of (HardwareData*: the kernel log, the PCI
+    functions, the ACPI tables, the memory map, the displays...), from
+    Offset, at most Capacity bytes; returns the item's whole size. See
+    Abi.HardwareData.inc. }
+  CallReadHardwareData = 277;
+
+  CallCount = 278;
 
   { CallSyncMemory flags (the Linux MS_* values). }
   SyncMemoryAsync = 1;
@@ -3201,3 +3210,4 @@ const
 {$include Abi.Networking.inc}
 {$include Abi.EventDescriptors.inc}
 {$include Abi.SerialPorts.inc}
+{$include Abi.HardwareData.inc}

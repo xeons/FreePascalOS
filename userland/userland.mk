@@ -271,7 +271,7 @@ rtl-user-flags-check:
 
 $(RTL_USER_FLAGS_STAMP): rtl-user-flags-check
 
-$(RTL_USER_DIRECTORY)/si_prc.ppu: $(wildcard rtl/fpc/*) shared/Abi.SystemCalls.inc shared/Abi.Networking.inc shared/Abi.EventDescriptors.inc shared/Abi.SerialPorts.inc \
+$(RTL_USER_DIRECTORY)/si_prc.ppu: $(wildcard rtl/fpc/*) shared/Abi.SystemCalls.inc shared/Abi.Networking.inc shared/Abi.EventDescriptors.inc shared/Abi.SerialPorts.inc shared/Abi.HardwareData.inc \
 		shared/Abi.ErrorMessages.inc $(RTL_USER_FLAGS_STAMP) | $(CROSS_COMPILER)
 	@test -f $(FPC_RTL_SOURCE)/inc/system.inc || \
 		{ echo "The Free Pascal sources are needed in $(FPC_SOURCE) (set FPC_SOURCE)"; exit 1; }
@@ -865,7 +865,17 @@ $(SYSTEM_DISK): $(CRAFTED_ELF_STAMP)
 # The system volume: an ext4 image labelled FPOSROOT.
 system-disk: $(SYSTEM_DISK)
 
+# The graphics firmware (scripts/gpu-firmware.list) goes in from a
+# linux-firmware download when there is one (scripts/fetch-gpu-firmware.sh,
+# make gpu-firmware): for the PC graphics cards, so not on arm64, whose
+# system image the Raspberry Pi fetches over TFTP. LINUX_FIRMWARE= (empty)
+# leaves it out.
+ifeq ($(ARCH),amd64)
+LINUX_FIRMWARE ?= $(HOME)/Downloads/sources/linux-firmware
+endif
+
 $(SYSTEM_DISK): userland $(NATIVE_FPC_SYSTEM_DISK_FILES) scripts/make-system-disk.sh $(wildcard userland/data/etc/*) $(wildcard userland/data/etc/*/*) \
-		$(wildcard userland/data/etc/*/*/*) \
+		$(wildcard userland/data/etc/*/*/*) scripts/gpu-firmware.list \
 		$(wildcard userland/data/pointers/*) $(AUTHORIZED_KEYS)
-	AUTHORIZED_KEYS="$(AUTHORIZED_KEYS)" NATIVE_FPC=$(NATIVE_FPC) scripts/make-system-disk.sh $(USER_BUILD_DIRECTORY) $@
+	AUTHORIZED_KEYS="$(AUTHORIZED_KEYS)" NATIVE_FPC=$(NATIVE_FPC) LINUX_FIRMWARE_DIRECTORY="$(LINUX_FIRMWARE)" \
+		scripts/make-system-disk.sh $(USER_BUILD_DIRECTORY) $@

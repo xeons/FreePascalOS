@@ -79,6 +79,7 @@ uses
   Firmware.DeviceTree,
   Io.DeviceTreeDevices,
   Io.PciResources,
+  Io.PciSizes,
   Io.PciPortWindow,
   Drivers.BrcmPcie,
   Drivers.Rp1,
@@ -203,6 +204,9 @@ begin
   InitializeBrcmPcieHosts;
   { After a native boot nobody gave the devices addresses yet. }
   AssignPciResources;
+  { The BARs' sizes for the hardware report, before any driver uses
+    a device (measuring switches its decoding off for a moment). }
+  RecordPciSizes;
   WritePciSummary;
   { The Pi 5's south bridge: its peripherals become platform devices
     with working memory and interrupts before any driver binds them. }

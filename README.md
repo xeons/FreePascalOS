@@ -300,7 +300,10 @@ c-toolchain`); without it `make system-disk` leaves those ports out.
     (changes to files and folders as they happen) and `volumes` (the
     mounted volumes, and with `-w` volumes arriving and leaving), and
     `sysinfo` (the system at a glance beside its logo: kernel, uptime,
-    shell, displays, terminal, processor, memory, disks, time zone)
+    shell, displays, terminal, processor, memory, disks, time zone), and
+    `hwreport` (everything a driver developer needs about the machine -
+    PCI devices, ACPI tables, video BIOS, EDID, memory map, the kernel
+    log - in a folder on the boot volume: "Trying it on a real PC")
   - network tools: `ping HOST` (a name or an address; `-c`, `-i`, `-W`,
     `-s`, `-t`, `-q`; replies and the summary as iputils prints them),
     `host` (`-t A|AAAA|CNAME|MX|NS|TXT|PTR|SOA|ANY`, `-v` as dig shows
@@ -410,6 +413,9 @@ make test         # boot headless, run every self test and coretest, type
                   # into the console, boot the graphical session; print
                   # TEST PASSED, INPUT TEST PASSED and SESSION TEST PASSED
 make image        # build build/amd64/FreePascalOS.img (GPT, one EFI partition)
+make usb-image    # build build/amd64/usb.img: a USB stick for real PCs (boot
+                  # menu, system volume, boot logs, hardware reports; see
+                  # "Trying it on a real PC")
 make clean
 
 make ARCH=arm64       # build build/arm64/esp for AArch64 (BOOTAA64.EFI, kernel.elf)
@@ -435,6 +441,8 @@ the `root=` option). It starts the services of the boot mode, defined in
   `make run` starts in) keeps a text login for debugging.
 - **Text** (kernel option `mode=text`): a login on the console, the screen
   and the serial port.
+- **Report** (`mode=report`): writes the hardware report (`hwreport`) onto
+  the boot volume and powers off (see "Trying it on a real PC").
 
 `autologin=USER` logs USER in without asking: the first session on the
 screen in graphical mode, every console login in text mode. So
@@ -453,6 +461,67 @@ ordinary user, `passwd` changes a password, `useradd NAME` adds a user.
 The Control Panel (Start menu, or `controlpanel [display|mouse|keyboard|
 sound|datetime|users]`) changes the machine's settings; as `user` it asks
 for root's password where it must.
+
+### Trying it on a real PC
+
+`make usb-image` builds `build/amd64/usb.img` (about 1.7 GB, so a stick of
+2 GB or more): one GPT disk with the EFI system partition (the loader, the
+kernel and a boot menu) and the system volume with 1 GB to spare for logs
+and reports. It boots on UEFI PCs from 2012 on.
+
+1. **Firmware settings.** Turn **Secure Boot off**: the loader is not
+   signed, so firmware with Secure Boot on refuses it (or says nothing and
+   skips the stick). The boot mode must be UEFI (not "legacy" or "CSM"
+   only). Some machines also want "boot from USB" allowed.
+2. **Write the stick** (everything on it is lost). On Linux, find its
+   device with `lsblk` and
+   ```
+   sudo dd if=build/amd64/usb.img of=/dev/sdX bs=4M conv=fsync status=progress
+   ```
+   or use any image writer (GNOME Disks' "Restore Disk Image", balenaEtcher,
+   Raspberry Pi Imager's "use custom", Rufus in DD mode on Windows).
+3. **Boot it**: the firmware's boot menu (F12, F11, F8 or Esc at power on,
+   depending on the maker) lists the stick as a UEFI USB device.
+4. **Choose** in FreePascalOS's boot menu (8 seconds, keys 1-7, Enter for
+   the first):
+   - *Start FreePascalOS*: the usual graphical start;
+   - *Safe graphics*: no native graphics driver, only the framebuffer the
+     firmware set up (`gpu=safe`): the choice to fall back on when a
+     driver being tried leaves the screen dark;
+   - *Text mode, safe graphics*: a login on the screen (`root`/`root`);
+   - *Write a hardware report onto this stick, then power off*: runs
+     `hwreport` and turns the machine off after 20 seconds;
+   - *Native graphics: AMD only* / *Intel only* (`gpu.only=...`) and the
+     kernel debug shell.
+
+   The menu is `\FreePascalOS\menu.txt` on the stick's FAT partition,
+   readable and editable on any computer: each line is a title, `|` and
+   kernel options (`gpu.disable=amdgpu,intel`, `netlog=192.168.1.10`,
+   `bootlog=off`, ...: docs/Architecture.md, "Trying drivers on a real
+   PC"). Options for every choice go in `\FreePascalOS\options.txt` there.
+5. **Bring the results back.** Every boot writes its kernel log to
+   `/var/log/boot-N.log` on the stick's system volume (the last 10 kept,
+   `boot-latest.log` the newest), flushed every second, so a boot that
+   hung or panicked leaves its log (up to its last second) for the next.
+   The hardware report (the menu's choice, or `su -c hwreport` in a
+   terminal) goes into `FreePascalOS/reports/report-DATE-TIME/` on the
+   FAT partition: `report.txt` (PCI devices with BARs and capabilities,
+   ACPI tables, video BIOS, EDID, memory map, processor, display path,
+   the kernel log) with the binary files it names and the earlier boot
+   logs. Plug the stick into another computer and copy that folder; the
+   boot logs are also on the ext4 partition (`/var/log` of the volume
+   labelled FPOSROOT).
+
+Without a disk to write to, or to watch a machine live, send the kernel
+log over the network: add `netlog=ADDRESS` (the other machine's IPv4
+address) to a menu line or options.txt and run `scripts/netlog.py
+--output machine.log` on that machine (UDP port 5140; the PC's Ethernet
+needs a driver: Intel e1000/e1000e or Realtek RTL8168/8125).
+
+`make gpu-firmware` downloads the firmware the AMD Navi 22 and Navi 48 and
+Intel Alder Lake-P graphics drivers will load (from linux-firmware, into
+`~/Downloads/sources/linux-firmware`, never into this repository);
+`make system-disk` and `make usb-image` then put it in `/lib/firmware`.
 
 ### Remote access
 
@@ -523,6 +592,7 @@ sudo dd if=build/amd64/FreePascalOS.img of=/dev/sdX bs=1M conv=fsync
 ```
 boot/uefi/          UEFI loader (built as a PE32+ EFI application)
   amd64/            Page table setup and kernel hand-off for x86-64
+boot/usb/           The USB stick's boot menu (menu.txt, make usb-image)
 shared/             Code and definitions used by more than one of loader,
                     kernel and userland (system call ABI, ELF, text, memory)
   amd64/            Virtual address layout for x86-64
@@ -637,6 +707,15 @@ firmware in `rtl_nic/`, under `LICENSE.r8169`). It is not covered by the
 GNU General Public License; it is distributed alongside FreePascalOS
 under its vendors' terms, and installed with its licences as
 /lib/firmware.
+
+The graphics firmware for the AMD and Intel graphics drivers (the files
+`scripts/gpu-firmware.list` names: AMD's `amdgpu/` files for Navi 22 and
+Navi 48, Intel's `i915/` DMC, GuC and HuC for Alder Lake-P and Tiger Lake)
+is not in this repository. When it has been downloaded from linux-firmware
+(`make gpu-firmware`), the system disk carries it unmodified in
+`/lib/firmware`, with linux-firmware's licences for it, `LICENSE.amdgpu`
+and `LICENSE.i915`, and a `WHENCE.gpu` saying where it came from; it is
+distributed under those terms, not under the GNU General Public License.
 
 `userland/data/etc/ssl/certs/ca-certificates.crt` is the Mozilla CA
 certificate list (from NSS's certdata.txt, as packaged in

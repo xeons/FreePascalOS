@@ -29,7 +29,8 @@
   1. asks every user process to end (reason shutdown: a program that
      takes end requests may tidy up first), waits for them a few
      seconds, then ends whatever is left and waits again;
-  2. writes everything cached out (SyncAllVolumes);
+  2. has the boot log (Io.BootLogFile) write its last lines, and writes
+     everything cached out (SyncAllVolumes);
   3. writes the closing summaries (disks, keyboards);
   4. powers off through ACPI's S5 (Io.AcpiSleep), resets the machine,
      or halts the processors.
@@ -72,6 +73,7 @@ uses
   FileSystem.Files,
   Drivers.DiskStatistics,
   Io.Startup,
+  Io.BootLogFile,
   Io.AcpiSleep,
   Processes.Thread,
   Processes.Termination,
@@ -199,6 +201,7 @@ begin
   end;
   LetCoordinatorFinish;
   EndUserProcesses;
+  FinishBootLogFile;
   SyncAllVolumes;
   WriteDiskStatistics;
   WriteKeyboardSummary;

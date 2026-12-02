@@ -1,0 +1,35 @@
+# The graphics firmware the native GPU drivers being written will load,
+# from linux-firmware (https://git.kernel.org/pub/scm/linux/kernel/git/firmware/linux-firmware.git).
+# It is not in this repository: scripts/fetch-gpu-firmware.sh downloads
+# it into ~/Downloads/sources/linux-firmware, and scripts/make-system-disk.sh
+# copies these files (when they are there) into /lib/firmware on the
+# system disk, with their licences.
+#
+# One pattern a line, as linux-firmware names the files, then the licence
+# file (in linux-firmware's LICENSES folder, or at its top in older
+# releases) that goes with them. The names are those the Linux drivers
+# request (amdgpu's MODULE_FIRMWARE lines for these IP versions, i915's
+# for Alder Lake-P).
+
+# AMD Navi 22 (RX 6700 XT; GC 10.3.2, "navy_flounder"): CP (ce, pfp, me,
+# mec, mec2), RLC, SDMA 5.2, PSP 11 (sos, ta), SMU 11 (smc), DCN 3.0
+# (dmcub), VCN 3.0.
+amdgpu/navy_flounder_*.bin          LICENSE.amdgpu
+
+# AMD Navi 48 (RX 9070 XT; GC 12.0.1): CP, RLC, MES, IMU, TOC; PSP 14.0.3;
+# SDMA 7.0.1; SMU 14.0.3; DCN 4.0.1; VCN 5.0.0.
+amdgpu/gc_12_0_1_*.bin              LICENSE.amdgpu
+amdgpu/psp_14_0_3_*.bin             LICENSE.amdgpu
+amdgpu/sdma_7_0_1*.bin              LICENSE.amdgpu
+amdgpu/smu_14_0_3*.bin              LICENSE.amdgpu
+amdgpu/dcn_4_0_1_dmcub*.bin         LICENSE.amdgpu
+amdgpu/vcn_5_0_0*.bin               LICENSE.amdgpu
+
+# Intel Alder Lake-P (and Raptor Lake-P, which uses it): display
+# microcontroller (DMC), GuC; HuC is Tiger Lake's. Tiger Lake's own DMC
+# and GuC too, for the laptops whose Iris Xe is a Tiger Lake.
+i915/adlp_dmc*.bin                  LICENSE.i915
+i915/adlp_guc_*.bin                 LICENSE.i915
+i915/tgl_huc*.bin                   LICENSE.i915
+i915/tgl_dmc*.bin                   LICENSE.i915
+i915/tgl_guc_*.bin                  LICENSE.i915

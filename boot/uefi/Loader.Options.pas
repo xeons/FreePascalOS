@@ -44,6 +44,10 @@ procedure SetCommandLineFromFile(var BootInformation: TBootInformation;
 function FindOptionValue(CommandLine: PChar; Name: PChar; Value: PChar;
   ValueCapacity: PtrUInt): Boolean;
 
+{ Adds the words of Options at the end of the command line (as far as
+  it has room). }
+procedure AppendOptions(var BootInformation: TBootInformation; Options: PChar);
+
 { Rewrites the command line as "netboot=BaseUrl" and its other words. }
 procedure PutNetworkBootFirst(var BootInformation: TBootInformation; BaseUrl: PChar);
 
@@ -141,6 +145,24 @@ begin
     AppendCharacter(Line, Length, Text^);
     Inc(Text);
   end;
+end;
+
+procedure AppendOptions(var BootInformation: TBootInformation; Options: PChar);
+var
+  Line: array[0..CommandLineCapacity - 1] of Char;
+  Length: PtrUInt;
+begin
+  while Options^ = ' ' do
+    Inc(Options);
+  if Options^ = #0 then
+    Exit;
+  Length := 0;
+  AppendText(Line, Length, @BootInformation.CommandLine[0]);
+  if Length > 0 then
+    AppendCharacter(Line, Length, ' ');
+  AppendText(Line, Length, Options);
+  Line[Length] := #0;
+  CopyText(@BootInformation.CommandLine[0], @Line[0], CommandLineCapacity);
 end;
 
 procedure PutNetworkBootFirst(var BootInformation: TBootInformation; BaseUrl: PChar);

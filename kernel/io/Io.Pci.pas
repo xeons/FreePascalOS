@@ -128,6 +128,9 @@ function PciReadBar(Device: PPciDevice; BarIndex: Integer; out Bar: TPciBar): Bo
 { Memory of Segment's buses at [BusStart, BusStart + Size) is at
   PhysicalStart for the processor (a host bridge's window). }
 procedure AddPciAddressTranslation(Segment: Word; BusStart, Size, PhysicalStart: QWord);
+{ Where the processor reaches bus address BusAddress of Segment (the
+  same address where no host window moves it). }
+function TranslateBusAddress(Segment: Word; BusAddress: QWord): QWord;
 
 { For host bridge drivers without ECAM: records a function whose
   configuration space the driver made reachable at Configuration (4 KiB,
