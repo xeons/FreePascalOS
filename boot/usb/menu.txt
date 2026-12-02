@@ -26,5 +26,5 @@ Safe graphics: firmware framebuffer only, no native graphics driver | gpu=safe p
 Text mode, safe graphics | mode=text gpu=safe panicreset=0
 Write a hardware report onto this stick, then power off | mode=report gpu=safe
 Native graphics: AMD only | gpu.only=amdgpu panicreset=0
-Native graphics: Intel only | gpu.only=intel panicreset=0
+Native graphics: Intel only, display registers in the log | gpu.only=intel intel.dump=on panicreset=0
 Kernel debug shell before the system starts | kshell gpu=safe panicreset=0

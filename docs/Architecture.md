@@ -21577,6 +21577,46 @@ tried in QEMU. `InitializeDisplays` first writes a line with the options
 in effect. Each display's driver is in its log line (`..., 16 modes,
 driver bochs`) and in the hardware report (`TDisplayAdapter.DriverName`).
 
+**Intel graphics on real hardware** (`Drivers.IntelGpu`, docs/Graphics.md
+"The Intel driver"). On Alder Lake-P (and Raptor Lake-P/U, Alder Lake-N,
+Tiger Lake) the driver takes the firmware's display over before the
+firmware's framebuffer would be registered: it keeps the mode, the link
+and the clocks the firmware set and owns the planes, so the console, the
+display server and `kmstest` run on `/dev/dri/card0` (driver name i915)
+at the panel's resolution and refresh, with page flips on vblank
+interrupts. Its options, besides `gpu.disable=intel`, `gpu.only=intel`
+and `gpu=safe`: `intel.display=off` (the driver leaves the GPU alone),
+`intel.cursor=off` (no cursor plane: the display server draws the pointer
+itself; the cursor plane exists only where the firmware gave the cursor
+a DDB share), `intel.dump=on` (the display registers in the log before
+and after the takeover). Mode changes are refused (logged) until full
+modesetting is written. The checklist for a laptop:
+
+1. `make usb-image`, write `build/amd64/usb.img` to a stick, boot it
+   (Secure Boot off); `make gpu-firmware` first puts the DMC/GuC/HuC
+   files on it (not needed yet).
+2. Menu choice "Native graphics: Intel only" (`gpu.only=intel
+   intel.dump=on`): the boot screen should go on without a flicker or a
+   mode change; the console's text then comes through the driver. If
+   the screen goes black or stays frozen, wait 30 seconds (the boot log
+   is flushed before the first commit), power off and boot "Safe
+   graphics".
+3. In the log (`/var/log/boot-latest.log` on the stick's system volume,
+   or `netlog=`): `[intel] Alder Lake-P (device 0x46a6, ...)`, the stolen
+   memory and GGTT sizes, `[intel] VBT version ...` with its outputs,
+   `[intel] power wells (...)`, `[intel] pipe A: port A, DP SST x4, 8 bpc,
+   1920x1080 ... kHz (the EDID), 144 Hz` and the plane's line, then
+   `[graphics] i915: connector 0 shown as a display device` and `[intel]
+   1 pipe(s) taken over, vblanks by MSI`. A `[intel] pipe A left to the
+   firmware: ...` or `not taking the display over` line says why the
+   firmware's framebuffer stayed; `FIFO underrun` and `PLANE_SURFLIVE
+   never showed` lines are problems to report.
+4. Start the desktop (or `kmstest`, `kmstest -s 1:1920x1080`): the
+   desktop at the panel's resolution, moving windows without tearing.
+5. Send back `hwreport`'s folder (with `vbt-*.bin`, `opregion-*.bin`, the
+   PCI dump and `kernel.log`) and the boot logs; `tools/IntelGpuTest/data/vbt.bin`
+   is where the VBT goes for `make intel-gpu-test`.
+
 **The hardware report** (`hwreport`, `userland/commands/hwreport`).
 `hwreport` (as root: `su -c hwreport`) writes a folder on the boot volume
 - the FAT volume with `FreePascalOS/kernel.elf`, on the system volume's
