@@ -21588,7 +21588,10 @@ interrupts. Its options, besides `gpu.disable=intel`, `gpu.only=intel`
 and `gpu=safe`: `intel.display=off` (the driver leaves the GPU alone),
 `intel.cursor=off` (no cursor plane: the display server draws the pointer
 itself; the cursor plane exists only where the firmware gave the cursor
-a DDB share), `intel.gt=off` (no GT identity, no render node), `intel.dump=on` (the display registers in the log before
+a DDB share), `intel.gt=off` (no GT identity, no render node), `intel.engines=off`
+(the GT identified, its engines not started: execbuffer refused),
+`intel.dmc=on` (the display microcontroller's main program loaded; off by
+default), `intel.dump=on` (the display registers in the log before
 and after the takeover). Mode changes are refused (logged) until full
 modesetting is written. The checklist for a laptop:
 
@@ -21611,6 +21614,14 @@ modesetting is written. The checklist for a laptop:
    firmware: ...` or `not taking the display over` line says why the
    firmware's framebuffer stayed; `FIFO underrun` and `PLANE_SURFLIVE
    never showed` lines are problems to report.
+   After the display: `[intel] GT: 6 dual subslices ..., 96 EUs,
+   timestamps at 19200000 Hz, engines rcs0 bcs0 vcs0 vcs2 vecs0`, then
+   `[intel] rcs0: started with execlists, self test passed in N us`, the
+   same for bcs0, and `[intel] GT running: execbuffer takes jobs`. A
+   `self test did not finish in a second` line comes with two lines of
+   the engine's registers (HEAD, TAIL, ACTHD, EXECLIST_STATUS, ESR,
+   IPEHR, INSTDONE...): send them; if the machine misbehaves after it,
+   boot with `intel.engines=off`.
 4. Start the desktop (or `kmstest`, `kmstest -s 1:1920x1080`): the
    desktop at the panel's resolution, moving windows without tearing.
 5. Send back `hwreport`'s folder (with `vbt-*.bin`, `opregion-*.bin`, the

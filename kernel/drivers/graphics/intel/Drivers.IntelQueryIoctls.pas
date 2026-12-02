@@ -127,7 +127,9 @@ begin
     I915ParamSubsliceMask: Value := LongInt(Gpu^.Topology.SubsliceMask);
     I915ParamSubsliceTotal: Value := LongInt(Gpu^.Topology.SubsliceCount);
     I915ParamEuTotal: Value := LongInt(Gpu^.Topology.EuTotal);
-    I915ParamHucStatus, I915ParamHasGpuReset, I915ParamHasUserptrProbe, I915ParamCmdParserVersion,
+    { A full reset and per-engine resets (Linux counts both). }
+    I915ParamHasGpuReset: Value := 2;
+    I915ParamHucStatus, I915ParamHasUserptrProbe, I915ParamCmdParserVersion,
     I915ParamPerfRevision:
       Value := 0;
   else

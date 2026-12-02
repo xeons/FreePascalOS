@@ -268,6 +268,17 @@ begin
   Context.EngineCount := Count;
 end;
 
+{ Whether the context ran a job on any engine. }
+function ContextHasRun(const Context: TIntelContext): Boolean;
+var
+  Index: LongInt;
+begin
+  for Index := 0 to MaximumIntelEngines - 1 do
+    if Context.Hardware[Index] <> nil then
+      Exit(True);
+  Result := False;
+end;
+
 { Sets one parameter of a context; ErrorNone or an Abi error. }
 function SetParameter(Gpu: PIntelGpu; State: PIntelFile; var Context: TIntelContext;
   const Parameter: TDrmI915GemContextParam): LongInt;
@@ -283,7 +294,7 @@ begin
           Exit(ErrorNotFound);
         { Only before the context ran: its hardware contexts point at
           the address space they were made with. }
-        if Context.Hardware[0] <> nil then
+        if ContextHasRun(Context) then
           Exit(ErrorBusy);
         ReferenceIntelVm(Vm);
         DereferenceIntelVm(Context.Vm);
