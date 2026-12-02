@@ -356,12 +356,14 @@ def places(log):
 
 checks = []
 
-# The default theme's colours (Windowing.SunriseTheme), which the session
-# shows: nothing sets Appearance/Theme on this system. The taskbar's face
-# (the window face), the wallpaper's top and the lock screen's.
-TASKBAR_FACE = 'd8d8e7'
-WALLPAPER_TOP = '4a5a9e'
-LOCK_TOP = '1e2656'
+# The default theme's colours (Windowing.ContourTheme with the default
+# blue accent, Windowing.Accents), which the session shows: nothing sets
+# Appearance/Theme or Appearance/Accent on this system. The taskbar's
+# face (the window face), the wallpaper's top and the lock screen's (both
+# worked out from the accent).
+TASKBAR_FACE = 'f3f4f7'
+WALLPAPER_TOP = '133670'
+LOCK_TOP = '0c2245'
 
 # The system comes up by itself: the service manager starts the display
 # server, then (once it is ready) the session, and the serial console.
