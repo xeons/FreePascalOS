@@ -37,18 +37,20 @@
   HardwareDataMemoryRegion, HardwareDataFirmwareFramebuffer,
   HardwareDataDisplay, HardwareDataSmbios) or raw bytes as the firmware
   or the device holds them (HardwareDataAcpiTable,
-  HardwareDataPciExpansionRom, HardwareDataGraphicsOpRegion).
+  HardwareDataPciExpansionRom, HardwareDataGraphicsOpRegion,
+  HardwareDataAmdGpuDiscovery), or text (HardwareDataAmdGpuRegisters).
 
   Nothing is changed by reading: the PCI functions' BAR sizes were
   measured when the kernel found the devices, before any driver used
   them. Only the expansion ROM is touched, its decoding switched on
   for the copy and off again, and only when the firmware gave it an
-  address.
+  address; and an AMD GPU's register window, whose address registers
+  (MM_INDEX) are written to read its VRAM.
 
   Who may read: the kernel log, the memory map and the displays anyone
   (they are in the kernel log anyway); the PCI configuration spaces,
-  the ACPI tables, SMBIOS, the expansion ROMs and the OpRegions root
-  only (ErrorNotPermitted).
+  the ACPI tables, SMBIOS, the expansion ROMs, the OpRegions and the
+  AMD GPUs' items root only (ErrorNotPermitted).
 }
 
 const
@@ -89,6 +91,15 @@ const
     structure table it names (the machine's and the board's maker,
     model, firmware version). ErrorNotFound when the firmware has none. }
   HardwareDataSmbios = 9;
+  { Index: the PCI function's place in the list. An AMD GPU's IP
+    discovery binary (the chip's blocks, versions and register bases),
+    read out of its VRAM through the MM_INDEX register window: raw bytes,
+    ErrorNotFound for any other device or when it cannot be read. }
+  HardwareDataAmdGpuDiscovery = 10;
+  { Index: the PCI function's place in the list. An AMD GPU's registers
+    the AMD driver reads first (memory size, the firmware's mailboxes,
+    VRAM's place, the display pipes the GOP lit), as text lines. }
+  HardwareDataAmdGpuRegisters = 11;
 
   HardwareLogLineCapacity = 112;
   PciConfigurationSpaceBytes = 4096;

@@ -482,7 +482,7 @@ and reports. It boots on UEFI PCs from 2012 on.
    Raspberry Pi Imager's "use custom", Rufus in DD mode on Windows).
 3. **Boot it**: the firmware's boot menu (F12, F11, F8 or Esc at power on,
    depending on the maker) lists the stick as a UEFI USB device.
-4. **Choose** in FreePascalOS's boot menu (8 seconds, keys 1-7, Enter for
+4. **Choose** in FreePascalOS's boot menu (8 seconds, keys 1-9, Enter for
    the first):
    - *Start FreePascalOS*: the usual graphical start;
    - *Safe graphics*: no native graphics driver, only the framebuffer the
@@ -491,8 +491,11 @@ and reports. It boots on UEFI PCs from 2012 on.
    - *Text mode, safe graphics*: a login on the screen (`root`/`root`);
    - *Write a hardware report onto this stick, then power off*: runs
      `hwreport` and turns the machine off after 20 seconds;
-   - *Native graphics: AMD only* / *Intel only* (`gpu.only=...`) and the
-     kernel debug shell.
+   - *Native graphics: AMD only* / *Intel only* (`gpu.only=...`), *AMD
+     graphics: probe only* (the AMD driver identifies the card and logs
+     what it found, changing nothing: docs/Graphics.md, "Trying the AMD
+     driver on the real cards"), *AMD graphics: every stage written*
+     (`amdgpu.stage=8`) and the kernel debug shell.
 
    The menu is `\FreePascalOS\menu.txt` on the stick's FAT partition,
    readable and editable on any computer: each line is a title, `|` and

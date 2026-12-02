@@ -126,7 +126,7 @@ begin
   Result := ErrorNone;
 end;
 
-{ A shared buffer maps its pages from offset 0. }
+{ A shared buffer maps its pages (or its device memory) from offset 0. }
 function MapShare(Device: PDeviceObject; var Request: TIoRequest): LongInt;
 var
   Shared: PSharedObject;
@@ -138,8 +138,15 @@ begin
   Buffer := PGraphicsBufferObject(Shared^.Target);
   if (Request.Offset >= Buffer^.Size) or (Request.Length > Buffer^.Size - Request.Offset) then
     Exit(ErrorInvalidArgument);
-  Request.MapPages := @Buffer^.Pages[Request.Offset shr PageShift];
   Result := ErrorNone;
+  { Device memory: the range of the BAR, write-combined. }
+  if (Buffer^.Flags and BufferDeviceMemory) <> 0 then
+  begin
+    Request.MapPhysical := Buffer^.DeviceMemory.Physical + Request.Offset;
+    Request.MapWriteCombining := True;
+    Exit;
+  end;
+  Request.MapPages := @Buffer^.Pages[Request.Offset shr PageShift];
 end;
 
 procedure EnsureShareDevice;

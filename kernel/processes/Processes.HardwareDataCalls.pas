@@ -22,7 +22,8 @@
   part of the kernel that knows it (Abi.HardwareData.inc lists them):
   the kernel log (Debug.LogRing), the PCI functions (Io.Pci, their sizes
   from Io.PciSizes), expansion ROMs (Io.PciExpansionRom), Intel's
-  OpRegion (Io.GraphicsOpRegion), the ACPI and SMBIOS tables
+  OpRegion (Io.GraphicsOpRegion), AMD GPUs' discovery binaries and
+  registers (AmdGpu.Report), the ACPI and SMBIOS tables
   (Firmware.ReportTables), the boot's memory map and framebuffer
   (Firmware.BootFacts) and the displays (Drivers.DisplayDevice).
 
@@ -55,6 +56,7 @@ uses
   Io.PciSizes,
   Io.PciExpansionRom,
   Io.GraphicsOpRegion,
+  AmdGpu.Report,
   Firmware.BootFacts,
   Firmware.ReportTables,
   Drivers.DisplayDevice,
@@ -284,7 +286,7 @@ begin
     HardwareDataFirmwareFramebuffer: Result := ReadFirmwareFramebuffer(Index, BufferAddress, Capacity, Offset);
     HardwareDataDisplay: Result := ReadDisplay(Index, BufferAddress, Capacity, Offset);
     HardwareDataPciFunction, HardwareDataPciExpansionRom, HardwareDataAcpiTable, HardwareDataGraphicsOpRegion,
-    HardwareDataSmbios:
+    HardwareDataSmbios, HardwareDataAmdGpuDiscovery, HardwareDataAmdGpuRegisters:
       begin
         if not CallerIsRoot then
           Exit(Failure(ErrorNotPermitted));
@@ -294,6 +296,10 @@ begin
             Result := ReadDeviceMemory(@ReadPciExpansionRom, Index, BufferAddress, Capacity, Offset);
           HardwareDataGraphicsOpRegion:
             Result := ReadDeviceMemory(@ReadGraphicsOpRegion, Index, BufferAddress, Capacity, Offset);
+          HardwareDataAmdGpuDiscovery:
+            Result := ReadDeviceMemory(@ReadAmdGpuDiscovery, Index, BufferAddress, Capacity, Offset);
+          HardwareDataAmdGpuRegisters:
+            Result := ReadDeviceMemory(@ReadAmdGpuRegisters, Index, BufferAddress, Capacity, Offset);
           HardwareDataAcpiTable: Result := ReadAcpiTable(Index, BufferAddress, Capacity, Offset);
         else
           Result := ReadSmbios(Index, BufferAddress, Capacity, Offset);

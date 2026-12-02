@@ -15,6 +15,14 @@
 #                             (scripts/netlog.py there)
 #   bootlog=off               no /var/log/boot-N.log on the stick
 #   panicreset=0              keep a panic's message on the screen
+#   amdgpu.stage=N            the AMD driver stops after stage N (1 probe,
+#                             2 common, 3 interrupts, 4 PSP, 5 SMU,
+#                             6 memory, 7 display, 8 everything;
+#                             without it: 1, the probe only)
+#   amdgpu.display=off        the AMD driver leaves the display alone
+#   amdgpu.gfx=off            the AMD driver starts no engines
+#   amdgpu.verbose            the AMD driver logs its register writes
+#   amdgpu.dumpdiscovery      the AMD GPU's discovery table in the log
 #
 # This file is plain text on the stick's FAT partition: edit it on any
 # computer to add choices (at most 9).
@@ -26,5 +34,7 @@ Safe graphics: firmware framebuffer only, no native graphics driver | gpu=safe p
 Text mode, safe graphics | mode=text gpu=safe panicreset=0
 Write a hardware report onto this stick, then power off | mode=report gpu=safe
 Native graphics: AMD only | gpu.only=amdgpu panicreset=0
+AMD graphics: probe only, nothing changed (for the log) | gpu.only=amdgpu amdgpu.stage=1 amdgpu.dumpdiscovery panicreset=0
+AMD graphics: every stage written (PSP, KMS on the GOP's pipes) | gpu.only=amdgpu amdgpu.stage=8 panicreset=0
 Native graphics: Intel only, display registers in the log | gpu.only=intel intel.dump=on panicreset=0
 Kernel debug shell before the system starts | kshell gpu=safe panicreset=0

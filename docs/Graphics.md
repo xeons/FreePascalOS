@@ -41,6 +41,9 @@ user mode (libdrm, Mesa); tests; the order of work; and what is done.
 | `kernel/drivers/graphics/intel/Drivers.Intel*` | The Intel driver (Iris Xe, Gen12; see "The Intel driver") |
 | `shared/Abi.GraphicsIntel.inc` | The i915 ioctls (Linux's `i915_drm.h` subset), C header `<freepascalos/drm/i915_drm.h>` |
 | `tools/IntelGpuTest` | Host tests of the Intel driver's pure logic (`make intel-gpu-test`) |
+| `kernel/drivers/graphics/amd/AmdGpu.*` | The AMD driver (Navi 22, Navi 48; "The AMD driver") |
+| `scripts/amd-registers.py`, `kernel/drivers/graphics/amd/registers/*.list` | The AMD register definitions generated from Linux's headers |
+| `tools/AmdGpuLogicTest` | Host tests of the AMD driver's pure logic (`make amdgpu-logic-test`) |
 | `userland/lib/system/Sys.Graphics.pas`, `Sys.Kms.pas`, `Sys.DisplayKms.pas` | Pascal wrappers of the ioctls; KMS objects and atomic commits; displays driven through KMS (the display server's path) |
 | `ports/graphics/libdrm`, `ports/graphics/drmtest` | libdrm with the platform patch, and its check on the system |
 | `userland/tests/graphicstest.pas`, `userland/commands/display/kmstest.pas` | The OS test of the framework and a modetest-like tool |
@@ -217,6 +220,16 @@ allocator) is pure, in `Graphics.RangeAllocator` and
 
 ### Mapping into programs
 
+**Device memory** (`BufferDeviceMemory`): a discrete GPU scans out
+of its own VRAM only, so a buffer can live there instead of in pages:
+the driver's `AllocateDeviceMemory` places it and fills its
+`DeviceMemory` (the processor's physical address through the BAR, the
+kernel's mapping, the device's own address), `FreeDeviceMemory` gives it
+back; such a buffer has no pages and the memory manager does not move
+it (it is the driver's until the VRAM domain runs). A device that sets
+`Kms.ScanoutInDeviceMemory` gets its dumb buffers and its display
+emulation's framebuffers made there.
+
 A buffer is mapped with `mmap` on the node's handle at the buffer's
 **fake offset** (`MODE_MAP_DUMB` and the drivers' map ioctls return it:
 a page-aligned range of a 2^40-sized offset space, given out by a range
@@ -226,7 +239,8 @@ allocator per device, as Linux's `drm_vma_offset_manager`), or with
 its pages: system and GTT buffers as a **page list** (`TIoRequest.MapPages`:
 each page referenced by the mapping, so pages stay valid while mapped
 even if the buffer is destroyed), VRAM buffers as a physical range of the
-BAR, write-combined. A buffer mapped by a program is pinned in a domain
+BAR, write-combined (device memory buffers: their range of the BAR).
+A buffer mapped by a program is pinned in a domain
 the processor can reach for as long as the mapping lasts: page faults
 that move it on demand (Linux's `ttm_bo_vm_fault`) are a later step,
 needed for VRAM pressure on AMD.
@@ -678,6 +692,7 @@ and registers each device it finds (PCI probing stays the driver's:
 | `OpenFile`, `CloseFile` | per-file state (contexts, VMs) |
 | `CreateBuffer`, `DestroyBuffer` | the driver's side of a buffer object (dumb buffers, the core's own) |
 | `MoveBuffer` | move a buffer between domains (the memory manager), returning a fence |
+| `AllocateDeviceMemory`, `FreeDeviceMemory` | place a `BufferDeviceMemory` buffer in the device's own memory (VRAM) and give it back |
 | `MapBuffer` | the pages or physical range a mapping gets, and its caching |
 | `Ioctls` | the driver's ioctl table (`DRM_COMMAND_BASE` + n) |
 | `GetParameter` | driver-specific `GET_CAP` answers |
@@ -729,6 +744,387 @@ gives the user a desktop at native resolution:
    and scanning them out.
 7. Resets, power management (RC6/runtime suspend on Intel; BACO and
    GFXOFF on AMD), suspend to RAM.
+
+## The AMD driver (amdgpu)
+
+The driver for AMD's Radeon RX 6700 XT (Navi 22, "navy_flounder": GC
+10.3.2 = gfx1031, DCN 3.0.2; PCI 1002:73DF and its siblings 73C0, 73C1,
+73C3, 73DA-73DE) and RX 9070 XT (Navi 48: GC 12.0.1 = gfx1201, DCN
+4.0.1; PCI 1002:7550 and its siblings 7551, 7590). It is a translation
+into Pascal, in this kernel's style, of the MIT-licensed parts of
+Linux's `drivers/gpu/drm/amd` (amdgpu, the display code DC, swsmu),
+with the calls into Linux's DRM helpers replaced by the framework's
+units. Every translated unit names the Linux files it comes from and
+carries AMD's MIT notice below our GPL header. The reference is Linux
+7.3 (downloaded into `~/Downloads/sources/linux`, never committed).
+
+### Structure: a common core and IP blocks per version
+
+An AMD GPU is a set of **IP blocks**, each with its own version: GC
+(graphics and compute), SDMA (copy engines), MMHUB and GFXHUB (the
+memory hubs: GPU virtual memory), OSSSYS (the interrupt handler, IH),
+MP0 (the security processor, PSP), MP1 (the system management unit,
+SMU), NBIO/NBIF (the bus interface), HDP (the host data path), DCN
+(display, run through the DMCUB microcontroller), VCN (video), UMC
+(memory controllers). Linux has one file per IP version
+(`gmc_v10_0.c`, `psp_v14_0.c`...) behind tables of functions; so does
+this driver, with records of routines instead. Its units, in
+`kernel/drivers/graphics/amd`:
+
+| Unit | What | Linux source |
+|---|---|---|
+| `AmdGpu.Probe` | PCI ids, BARs, options, the worker thread, registration with the framework | `amdgpu_drv.c`, `amdgpu_device.c` |
+| `AmdGpu.Device` | the device record: BARs, IP versions and register bases, chip facts | `amdgpu.h` |
+| `AmdGpu.Registers` | MMIO reads and writes by IP block, the indirect index/data pairs (`MM_INDEX`, SMN through NBIO's `PCIE_INDEX2`), timed register waits | `amdgpu_device.c` (`amdgpu_device_rreg`...), `soc15_common.h` |
+| `AmdGpu.Reg.*` | register offsets and fields, generated from Linux's `asic_reg` headers by `scripts/amd-registers.py` (only those used) | `include/asic_reg/*` |
+| `AmdGpu.Discovery` (pure), `AmdGpu.DiscoveryRead` | the IP discovery binary: tables, dies, IP entries, base addresses, harvest bits, the GC information table | `amdgpu_discovery.c`, `include/discovery.h` |
+| `AmdGpu.VideoBios`, `AmdGpu.AtomTables` (pure) | the video BIOS from the ACPI VFCT table or the expansion ROM; its ATOM ROM header and data tables (firmware information, VRAM information, display objects) | `amdgpu_bios.c`, `amdgpu_atomfirmware.c`, `include/atomfirmware.h` |
+| `AmdGpu.FirmwareFiles` (pure), `AmdGpu.FirmwareLoad` | firmware headers (the common header, PSP's, the GFX and SDMA ones, the TOC), the files each chip needs | `amdgpu_ucode.c`, `amdgpu_ucode.h`, `psp_gfx_if.h` |
+| `AmdGpu.Nbio*` | the bus interface: memory size, doorbell aperture, HDP flush, the interrupt control; NBIO 3.3 (Navi 22, Linux's `nbio_v2_3`), NBIF 6.3.1 (Navi 48) | `nbio_v2_3.c`, `nbif_v6_3_1.c`, `nv.c`, `soc24.c` |
+| `AmdGpu.Gmc*`, `AmdGpu.GfxHub*`, `AmdGpu.MmHub*` | the memory controller: the VRAM, AGP and GART apertures, VMID 0 (the kernel's GART) and VMIDs 1-15 (programs), TLB invalidation, faults | `gmc_v10_0.c`, `gfxhub_v2_1.c`, `mmhub_v2_0.c`; `gmc_v12_0.c`, `gfxhub_v12_0.c`, `mmhub_v4_1_0.c`; `amdgpu_gmc.c` |
+| `AmdGpu.PageTables` (pure) | page directory and page table entries of GMC 10 and 12, the levels, fragments | `amdgpu_vm_pt.c`, `gmc_v10_0.c` and `gmc_v12_0.c` (`get_vm_pde`, `get_vm_pte`) |
+| `AmdGpu.Vram`, `AmdGpu.Gart` | VRAM and the GART as the framework's memory domains; the reserved areas (the firmware's framebuffer, the discovery table, the PSP's TMR) | `amdgpu_vram_mgr.c`, `amdgpu_gart.c`, `amdgpu_gtt_mgr.c` |
+| `AmdGpu.InterruptRing` (pure), `AmdGpu.Ih*` | the IH ring: read and write pointers, wrap and overflow, the 32-byte entries (client, source, ring, VMID, PASID); OSSSYS 5.2 (Navi 22) and 7.0 (Navi 48); MSI-X | `navi10_ih.c`, `ih_v7_0.c`, `amdgpu_ih.c`, `amdgpu_irq.c` |
+| `AmdGpu.Psp*` | the PSP: the bootloader steps (KDB, SPL, system driver, SOS), its ring, the trusted memory region, loading every other firmware through it | `amdgpu_psp.c`, `psp_v11_0.c`, `psp_v14_0.c`, `psp_gfx_if.h` |
+| `AmdGpu.Smu*` | the SMU's message mailbox, its driver table, the features turned on, clock limits | `amdgpu_smu.c`, `smu_v11_0.c`, `sienna_cichlid_ppt.c`; `smu_v14_0.c`, `smu_v14_0_2_ppt.c` |
+| `AmdGpu.Dmub*`, `AmdGpu.Dcn*`, `AmdGpu.Kms*` | display: the DMCUB firmware, link encoders, AUX, DP link training, HDMI, OTG/HUBP/DPP/MPC, the CRTCs, planes, cursor, vblank; DCN 3.0.2 and 4.0.1 | `display/dmub`, `display/dc/{core,dcn30,dcn302,dcn401,link,...}`, `display/amdgpu_dm` |
+| `AmdGpu.Gfx10`, `AmdGpu.Gfx12`, `AmdGpu.Mes12`, `AmdGpu.Sdma52`, `AmdGpu.Sdma70` | the engines: CP rings (KIQ on GC 10.3, MES on GC 12), doorbells, SDMA rings, fences by interrupt | `gfx_v10_0.c`, `gfx_v12_0.c`, `mes_v12_0.c`, `sdma_v5_2.c`, `sdma_v7_0.c`, `amdgpu_ring.c`, `amdgpu_fence.c` |
+| `AmdGpu.Vm` | per-process GPU address spaces on `Graphics.AddressSpaces`: page tables in VRAM, VMIDs | `amdgpu_vm.c`, `amdgpu_ids.c` |
+| `AmdGpu.Ioctls*` | the amdgpu uAPI | `amdgpu_kms.c`, `amdgpu_gem.c`, `amdgpu_ctx.c`, `amdgpu_cs.c`, `amdgpu_bo_list.c` |
+
+`shared/Abi.GraphicsAmd.inc` holds Linux's `amdgpu_drm.h` in Pascal,
+generated back into `<freepascalos/drm/amdgpu_drm.h>` and laid out
+against Linux's header by `make c-abi-layout-test`.
+
+### Chip facts come from IP discovery
+
+Both chips carry the **IP discovery binary** in VRAM, 64 KiB below the
+top (`RCC_CONFIG_MEMSIZE` gives VRAM's size in MiB), read through the
+`MM_INDEX`/`MM_INDEX_HI`/`MM_DATA` window, which works before anything
+else is set up and does not depend on the VRAM BAR's size. It lists,
+per die, every IP block with its hardware id, instance, version
+(major.minor.revision, variant, sub-revision), harvest bits and the
+base addresses of its register segments; its GC table gives the shader
+engines, arrays, render backends, wave size, LDS size and caches that
+the INFO ioctl reports to Mesa. Only the PCI ids are known in advance
+("a Navi 2x or Navi 4x"); the IP versions pick the routines, a version
+without routines is refused with a log line naming it, and every
+register access is `base[IP][instance][segment] + offset`, as Linux's
+`SOC15_REG_OFFSET`. `AmdGpu.Discovery` checks the signatures and the
+byte-sum checksums of the binary and each table and bounds every
+offset, so a damaged table is refused, never followed.
+
+The IP versions the routines are written for (what the user's boards
+log is what counts; the table is what Linux's code expects):
+
+| IP | Navi 22 (RX 6700 XT) | Navi 48 (RX 9070 XT) |
+|---|---|---|
+| GC | 10.3.2 (gfx1031) | 12.0.1 (gfx1201) |
+| SDMA | 5.2.2 | 7.0.1 |
+| MMHUB / GFXHUB | 2.1.x / in GC 10.3 | 4.1.0 / in GC 12.0 |
+| OSSSYS (IH) | 5.2.x | 7.0.0 |
+| NBIO | 3.3.x (Linux's `nbio_v2_3`) | NBIF 6.3.1 |
+| MP0 (PSP) | 11.0.12 | 14.0.3 |
+| MP1 (SMU) | 11.0.12 (sienna_cichlid) | 14.0.3 (smu_v14_0_2) |
+| DCN | 3.0.2 | 4.0.1 |
+| HDP | 5.0.x | 7.0.0 |
+| VCN | 3.0.x | 5.0.0 |
+
+### The video BIOS
+
+`AmdGpu.VideoBios` takes the video BIOS from ACPI's **VFCT** table (the
+image the firmware ran, matched by PCI bus, device, function, vendor
+and device id) and else from the PCI expansion ROM
+(`Io.PciExpansionRom`), checks the 55h AAh signature, the PCI data
+structure and the "ATOM" string; `AmdGpu.AtomTables` reads its ROM
+header and master data table: the firmware information (the firmware
+revision, the default clocks, the capabilities), the VRAM information
+(type, width), and the display object table for the display (the
+board's connectors and encoders). These chips need no ATOM interpreter:
+the GOP has posted the card. The driver checks it as Linux's
+`amdgpu_device_need_post` does (the memory size register set, the SMU
+running) and stops, logging, if the card is not posted.
+
+### Memory: VRAM, the GART, GPU addresses
+
+The GPU's **memory controller address space** (MC) holds VRAM at the
+MMHUB's `FB_LOCATION_BASE` (as the VBIOS set it), the **AGP aperture**
+and the **GART** (a range the driver picks, 512 MiB, backed by a
+one-level page table in VRAM: VMID 0, the kernel's context). The PSP,
+the IH, the rings and the display read memory by MC address.
+`AmdGpu.Vram` is the framework's VRAM domain (`Graphics.MemoryManager`,
+a range allocator over VRAM): the processor sees the VRAM BAR (all of
+VRAM where the firmware sized a resizable BAR so, else 256 MiB; the
+driver does not resize the BAR, which would mean moving the bridges'
+windows), and areas are reserved before anything is allocated: the
+firmware's framebuffer (until KMS replaces it), the discovery table
+and the top of VRAM the firmware keeps (`fw_reserve`, the PSP's TMR).
+`AmdGpu.Gart` is the GTT domain: system pages bound into the GART's page
+table. Programs' buffers live in an address space per file
+(`AmdGpu.Vm`, VMIDs 1-15, four-level page tables in VRAM: GMC 10 and 12
+both use 48-bit virtual addresses with 4 KiB pages, fragments up to 2
+MiB, and PDEs acting as PTEs for 2 MiB pages).
+
+The framework gains what AMD needs, kept general (the Intel driver uses
+the same): buffers placed in VRAM mapped into programs as a physical
+range of the BAR, `Graphics.AddressSpaces` for GPU VMs, and
+`Graphics.Reservations` for implicit synchronization.
+
+### Interrupts
+
+One MSI-X vector (MSI where there is no MSI-X): the IH writes 32-byte
+entries into a ring in system memory and raises the vector; the handler
+reads the write pointer (from the write-back word the IH updates,
+checking its overflow bit) and queues a deferred call that walks the
+entries and dispatches by client and source id: DCN vblank and page
+flip (OTG), the CP's end-of-pipe fences, SDMA traps, VM faults (logged
+with the address and the client), the SMU's and the PSP's. A source
+stays disabled until its handler is set; an overflow of the ring is
+logged and recovered by moving the read pointer past the overwritten
+entries, as Linux does.
+
+### Firmware: the PSP loads it
+
+All engines' firmware goes through the **PSP** (Linux's
+`AMDGPU_FW_LOAD_PSP`): the driver reads the files with `Io.Firmware`
+(`/lib/firmware/amdgpu`, which `scripts/gpu-firmware.list` installs),
+checks each file's header (`AmdGpu.FirmwareFiles`), then:
+
+1. if the PSP's secure OS (SOS) is not running yet (`C2PMSG_81` zero),
+   gives the bootloader its parts in turn (PSP 11: KDB, SPL, system
+   driver, SOS; PSP 14: KDB, SPL, system, SoC, interface, debug and RAS
+   drivers, key manager, SOS - all inside `psp_14_0_3_sos.bin`), each
+   copied into a 1 MiB buffer in VRAM, with a timeout on every
+   handshake;
+2. creates the PSP's **ring** (commands in VRAM) and sets up the
+   **trusted memory region** (TMR) the SOS asks for, at the top of VRAM;
+3. loads each firmware with `GFX_CMD_ID_LOAD_IP_FW`: first the SMU's
+   (`navy_flounder_smc.bin`, `smu_14_0_3.bin`), then the RLC's, the CP's
+   (Navi 22: CE, PFP, ME, MEC, MEC2; Navi 48: PFP, ME, MEC, MES, MES1,
+   IMU), SDMA's, the DMCUB's and VCN's; then RLC autoload where the chip
+   wants it (GC 12 starts the RLC through the IMU);
+4. no trusted applications: HDCP and secure display are not done.
+
+The SMU (`AmdGpu.Smu*`) then answers its mailbox: the driver checks the
+firmware's interface version against the table layout it was written
+for, gives it the driver table's MC address, turns on the features
+Linux turns on (DPM for gfx, SoC, memory and the display's clocks;
+GFXOFF stays off at first), and reads the clock ranges for the INFO
+ioctl. If anything in steps 1-4 fails, the driver stops before it
+touches the display or the engines: the GOP's framebuffer keeps working.
+
+### Display: DC through DMCUB
+
+Display is Linux's DC, translated in its minimal path: the DC core
+(`dc.c`, `dc_resource.c`, `dc_stream.c`, the link layer for DP and
+HDMI), the DCN 3.0/3.0.2 and 4.0.1 resources and hardware sequencers
+(OTG/OPTC, HUBP, DPP, MPC, OPP, DIO link encoders, DCCG, the clock
+manager), DMUB's service (the DMCUB does the PHY programming, the AUX
+transactions and the panel sequencing on these generations), and the
+`amdgpu_dm` glue rewritten for the framework's KMS (`AmdGpu.Kms*`:
+`AtomicCheck` builds DC's streams and planes and validates the
+bandwidth with DC's `dc_validate_global_state`; `AtomicCommit` is
+`dc_commit_streams` and `dc_update_planes_and_stream`; a flip writes the
+HUBP's surface address with flip on vsync; vblank and flip-done come
+from the OTG's interrupts through the IH). The CRTCs are the OTGs (four
+on both chips) with a primary plane each (linear and the display's tiled
+layouts) and a cursor plane (the hardware has 256x256, 64x64 is
+reported), the connectors and encoders come from the VBIOS's display
+object table (DP and HDMI; DSC, MST, PSR, FreeSync and HDR later), the
+EDIDs over DDC through DMCUB, DP link training by DC's link layer.
+
+**Taking over the GOP's framebuffer**: at start the driver reads the
+pipe the GOP lit (the OTG's timing, the HUBP's surface address, pitch
+and format) and describes it as the initial KMS state, with the GOP's
+framebuffer as a reserved VRAM buffer; a first commit that keeps the
+mode only changes the surface address (no blanking), so the console and
+the display server take over without a flash. The full modeset path is
+taken only for a new mode or a new monitor.
+
+### Graphics and copy engines, and the uAPI
+
+GC 10.3 runs its gfx and compute rings straight from the CP, the KIQ
+(kernel interface queue) mapping the compute queues; GC 12 maps every
+queue through **MES** (Linux uses MES on all GC 11 and 12 chips): the
+driver starts MES (the scheduler pipe and the KIQ pipe), adds the
+kernel's gfx, compute and SDMA queues as MES queues, and rings
+doorbells. Each ring has a scheduler (`Graphics.Scheduler`) whose
+`RunJob` writes the IBs and an end-of-pipe fence (`RELEASE_MEM` with an
+interrupt); fences signal from the IH's handler. Hang recovery: the
+scheduler's timeout calls `TimedOutJob`, which tries a soft recovery
+(killing the waves of the hung VMID), then a queue reset (MES's
+`RESET_QUEUE` on GC 12, the CP's pipe reset on GC 10.3), then a full GPU
+reset (mode 1 through the PSP), marking the context guilty.
+
+The amdgpu uAPI (`AmdGpu.Ioctls*`) is what libdrm_amdgpu, radeonsi and
+RADV use: `GEM_CREATE` (VRAM, GTT, with Linux's flags), `GEM_MMAP`,
+`GEM_METADATA`, `GEM_WAIT_IDLE`, `GEM_OP`, `GEM_VA` (map, unmap,
+replace, clear in the file's VM), `CTX` (allocate, free, query state,
+priorities, stable power state), `BO_LIST`, `CS` (chunks: IBs, fences,
+dependencies, sync objects in and out with timeline points, buffer
+handles), `WAIT_CS`, `WAIT_FENCES`, `FENCE_TO_HANDLE`, `VM`
+(reserve/unreserve a VMID), `SCHED`, and `INFO` with the queries Mesa
+asks at start (`ACCEL_WORKING`, `DEV_INFO` filled from the IP
+discovery's GC table and the SMU's clocks, `HW_IP_INFO`, `HW_IP_COUNT`,
+`FW_VERSION`, `MEMORY`, `VRAM_GTT`, `VRAM_USAGE`, `GTT_USAGE`,
+`READ_MMR_REG` for the registers Linux allows, `VIDEO_CAPS`, `SENSOR`,
+`TIMESTAMP`, `NUM_HANDLES`). `GEM_USERPTR` and the user queues
+(`USERQ`) are later steps.
+
+### Order of bring-up and options
+
+The driver runs on a thread of its own, so the boot never waits for
+it; the firmware's framebuffer stays the console until KMS is
+registered:
+
+1. probe: the PCI ids, `GraphicsDriverMayStart('amdgpu', ...)`, the
+   BARs (registers at BAR 5, doorbells at BAR 2, VRAM at BAR 0), the
+   video BIOS, IP discovery, the IP versions checked, posted or not;
+2. common: bus mastering, NBIO (the doorbell aperture, the HDP's
+   remapping);
+3. the IH ring and MSI-X;
+4. PSP: bootloader steps, ring, TMR, the SMU's firmware, then the rest;
+5. SMU: version, driver table, features;
+6. GMC: the GART's table in VRAM, VMID 0, the hubs, TLB flushes; the
+   memory domains (VRAM, GTT);
+7. display: DMCUB, DC, KMS; the device registered with the framework
+   and the display emulation started (the console moves to KMS);
+8. engines: gfx, compute, SDMA (MES on GC 12), fences; the render node
+   and the uAPI.
+
+Kernel options, besides `gpu.disable=amdgpu` and `gpu.only=amdgpu`:
+`amdgpu.stage=N` (stop after step N, logging the state; default 1, the
+probe, until the stages are known to work on the cards),
+`amdgpu.display=off` (no DCN takeover: the GOP's framebuffer stays),
+`amdgpu.gfx=off` (no engines, no render node), `amdgpu.verbose` (the
+bring-up's register writes logged), `amdgpu.dumpdiscovery` (the
+discovery binary in hex in the log). Before every step the driver logs
+what it is about to do and calls `FlushBootLogFile`, so the boot log
+on the stick ends where a hang happened. Every wait on the hardware
+has a timeout and a log line naming the register and the value seen.
+A failed step leaves the GPU as the firmware left it where it can: the
+display is touched only in step 7, and a failure there before the
+first commit leaves the GOP's pipe alone.
+
+### Tests
+
+- **Host** (`make amdgpu-logic-test`, in `make test`): IP discovery
+  parsing (binaries the test builds in the real layout: v1 and v2
+  headers, 32- and 64-bit base addresses, damaged checksums, offsets out
+  of range), ATOM parsing (a synthetic ROM with the 55h AAh header, the
+  PCI data structure, the ROM header, the master data table, firmware
+  information), the VFCT's images, firmware headers (the common header,
+  PSP's multi-binary header, the TOC), page table entries against
+  values computed with Linux's macros, the IH ring's and the rings'
+  pointer arithmetic (wrap, overflow), and the display's timing math.
+  When the user's hardware reports bring the real VBIOS and discovery
+  binaries, they become test samples too.
+- **In QEMU**: nothing of the driver runs (QEMU emulates no AMD GPU);
+  `scripts/test-virtio-gpu.py` checks the framework's changes.
+- **On the hardware**: the checklist below.
+
+### Trying the AMD driver on the real cards
+
+On each desktop (Navi 22 and Navi 48):
+
+1. `make usb-image`, write `build/amd64/usb.img` to the stick (README),
+   Secure Boot off.
+2. Boot "Write a hardware report" once: the report folder
+   (`FreePascalOS/reports/report-DATE-TIME`) gets, besides what it had,
+   `amdgpu-discovery-BUS-DEV.FN.bin` (the IP discovery binary, read
+   through `MM_INDEX`/`MM_DATA` only) and `amdgpu-registers-BUS-DEV.FN.txt`
+   (the registers the driver reads first: memory size, the PSP's
+   mailboxes, VRAM's place, the display pipes the GOP lit; also in
+   report.txt's "AMD GPUs" section), next to the VFCT's video BIOS
+   it already saved (`hwreport --no-amdgpu` leaves the GPU alone). Send
+   the folder.
+3. Boot "AMD graphics: probe only" (`gpu.only=amdgpu amdgpu.stage=1
+   amdgpu.dumpdiscovery`): the screen stays the GOP's; the log
+   (`/var/log/boot-latest.log` on the stick, or `netlog`) has lines
+   tagged `amdgpu 0000:BB:DD.F`: the PCI ids and BARs, the video BIOS
+   (where it came from, its part number, version, boot clocks, the VRAM
+   the firmware keeps), every IP block with its version and register
+   bases, the GC table, VRAM's size and place, the generation, each
+   display pipe (on or off, size, totals, pitch, format, the address it
+   scans out), and the discovery binary in hex. Send the log.
+4. Then the later stages one by one (`amdgpu.stage=4`, `5`, `6`, `7`,
+   editing `menu.txt` or the menu's AMD lines), each with the lines it
+   logs: PSP (`SOS running, version ...`, `ring created`, `TMR at ...`,
+   `loaded ...` for each firmware), SMU (`interface version ...,
+   features ...`), memory (`GART at ..., VRAM ... MiB, ... MiB
+   visible`), display (`DMCUB running`, each connector with its EDID and
+   modes, `taking over the firmware's pipe ...`). On a hang the log file
+   still ends at the step that hung: power off, boot the normal choice,
+   bring the log.
+5. With the display stage (the menu's "AMD graphics: every stage
+   written", `amdgpu.stage=8`): the log
+   says `KMS: pipe N is CRTC M, WxH at R Hz` and `/dev/dri/cardN`;
+   as root, `kmstest` lists the objects, `kmstest -s CONNECTOR:WxH`
+   shows colour bars (flipped into VRAM) and the console comes back when
+   it ends; `graphicstest` and `drmtest` pass their KMS checks. Later
+   (stage 8): the desktop through KMS; with Mesa built, `gltest` and
+   `vulkaninfo` naming the GPU, then `glgears` and `vkcube`.
+
+### State of the work
+
+Done (built, host-tested where pure; not yet run on the cards):
+
+- the design above; `scripts/amd-registers.py` and the register lists
+  (NBIO 3.3, NBIF 6.3.1, MP 11.0 and 14.0.2, MMHUB 2.0 and 4.1.0, HDP
+  5.0, DCN 3.0.2 and 4.1.0);
+- the pure units with `make amdgpu-logic-test`: IP discovery, ATOM
+  tables and the VFCT, firmware headers and the PSP's secure OS
+  packages (checked against linux-firmware's own Navi 22 and Navi 48
+  files), page table entries of GMC 10 and 12, the IH ring's and
+  command rings' arithmetic, register fields;
+- stage 1 (probe): PCI ids, options, BARs, the video BIOS, IP
+  discovery, versions and generation, VRAM's size and place, the GOP's
+  pipes - read only; the hardware report's AMD items (`AmdGpu.Report`,
+  `hwreport`'s "AMD GPUs");
+- stage 2 (common): bus mastering, the HDP flush registers remapped,
+  the doorbell aperture; HDP flush and invalidate;
+- stage 4 (PSP): the VRAM window and its early allocator
+  (`AmdGpu.VramWindow`), firmware files read and checked
+  (`AmdGpu.FirmwareLoad`), the bootloader's parts, the kernel-mode
+  ring, commands with fences, the table of contents, the TMR, the SMU's
+  firmware (`AmdGpu.Psp`);
+- stage 7, first form (`AmdGpu.Kms`): the GOP's lit pipes as a KMS
+  device `/dev/dri/cardN` - a CRTC each in the GOP's mode (the OTG's
+  totals, the refresh measured from its frame counter), a primary plane
+  showing framebuffers in VRAM (dumb buffers there, through the
+  framework's device memory buffers), flips by the HUBP's surface address
+  latched at vblank, vblank from the framework's timer; no mode change,
+  scaling or cursor plane yet; a plane turned off shows the GOP's
+  framebuffer again. It runs even when the PSP stage failed (it needs
+  neither the PSP nor the SMU). The firmware's display device stays the
+  console's and the display server's: replacing `/dev/display` in place
+  by the display emulation (so there is one screen, driven through KMS)
+  is the next step of the display work; `kmstest`, `graphicstest` and
+  `drmtest` use the card meanwhile.
+
+Next, in this order:
+
+1. what the user's first logs and reports say (the IP versions, the
+   pipes, whether the secure OS already runs, the bootloader's answers);
+2. stage 3: the IH ring (OSSSYS 5.2 and 7.0) on MSI-X, with
+   `AmdGpu.InterruptRing`;
+3. stage 5: the SMU's mailbox (`smu_v11_0`/`sienna_cichlid_ppt`,
+   `smu_v14_0`/`smu_v14_0_2_ppt`): interface version, driver table,
+   features, clock limits;
+4. stage 6: GMC (the GART's table, VMID 0, the hubs, TLB invalidation)
+   and the memory manager's VRAM and GTT domains, replacing the early
+   allocator; the framework's VRAM mapping for programs;
+5. stage 7: the rest of the PSP's firmware list (`amdgpu_ucode_init_single_fw`'s
+   parts: RLC lists, CP jump tables, MES, IMU, DMCUB; RLC autoload),
+   DMCUB, the GOP pipe taken over as KMS state with flips on the HUBP's
+   surface address and vblank from the OTG, then DC's modesetting;
+6. stage 8: GFX 10.3 with KIQ and GFX 12 with MES, SDMA 5.2 and 7.0,
+   fences, VMs, the uAPI (`shared/Abi.GraphicsAmd.inc`: the C header
+   generator first needs variant records for amdgpu_drm.h's unions);
+7. Mesa's radeonsi and RADV with libdrm_amdgpu (the ports' changes,
+   built once the kernel side can run them);
+8. two-stage memory training and PSP 14's firmware reservation update,
+   if the logs show the cards need them.
 
 ## virtio-gpu, the first driver
 

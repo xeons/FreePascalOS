@@ -21638,6 +21638,13 @@ with `report.txt` and the binary files it names:
   IDs, x86 or EFI code, length; ATOMBIOS or VBT signatures) and an Intel
   device's OpRegion (`opregion-*.bin`: version, mailboxes) with its VBT
   (`vbt-*.bin`, from mailbox 4 or OpRegion 2.0's separate block);
+- each AMD GPU (`HardwareReport.AmdGpu`): its IP discovery binary
+  (`amdgpu-discovery-BUS-DEV.FN.bin`, the chip's blocks, versions and
+  register bases, which the kernel reads out of VRAM through the
+  register window `MM_INDEX`/`MM_DATA`) and the registers the AMD
+  driver's first stage reads (`amdgpu-registers-BUS-DEV.FN.txt`, also in
+  report.txt: memory size, the PSP's mailboxes, VRAM's place, the display
+  pipes the GOP lit; docs/Graphics.md, "The AMD driver");
 - every ACPI table saved as `acpi/SIGNATURE[N].dat` (acpidump's names,
   for `iasl -d`), listed with its revision and makers' IDs; the VFCT's
   AMD video BIOS images saved as `vbios-vfct-*.rom`; the names graphics
@@ -21659,7 +21666,8 @@ with `report.txt` and the binary files it names:
 
 With `--power-off` it turns the machine off 20 seconds after writing; the
 boot mode `report` (the `hwreport` service, `modes = report`) runs it so,
-and nothing else starts. `--no-rom` leaves the expansion ROMs alone.
+and nothing else starts. `--no-rom` leaves the expansion ROMs alone,
+`--no-amdgpu` the AMD GPUs' registers.
 
 It reads everything through one system call, `CallReadHardwareData`
 (277; `Abi.HardwareData.inc`; `Sys.HardwareData` in libsystem): (Kind,
@@ -21674,7 +21682,10 @@ SMBIOS entry point and table, the memory map regions and the firmware's
 framebuffer (`Firmware.BootFacts` keeps them, and the SMBIOS address the
 loader now passes - boot information version 7 - before the boot data
 pages go back), and the displays
-(`Drivers.DisplayDevice.DescribeDisplay`). The kernel log, the memory
+(`Drivers.DisplayDevice.DescribeDisplay`), and an AMD GPU's discovery
+binary and register text (`AmdGpu.Report`: the register BAR mapped for
+the reading, the binary read once per function and kept, so reading it in
+pieces is consistent). The kernel log, the memory
 map, the firmware's framebuffer and the displays anyone may read; the
 rest root only.
 
