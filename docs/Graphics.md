@@ -1052,9 +1052,13 @@ On each desktop (Navi 22 and Navi 48):
    modes, `taking over the firmware's pipe ...`). On a hang the log file
    still ends at the step that hung: power off, boot the normal choice,
    bring the log.
-5. Stage 8 (everything, the default): `kmstest`, `graphicstest`,
-   `drmtest`, the desktop in the monitor's native mode; with Mesa built,
-   `gltest` and `vulkaninfo` naming the GPU, then `glgears` and `vkcube`.
+5. With the display stage (`amdgpu.stage=7` or the default): the log
+   says `KMS: pipe N is CRTC M, WxH at R Hz` and `/dev/dri/cardN`;
+   as root, `kmstest` lists the objects, `kmstest -s CONNECTOR:WxH`
+   shows colour bars (flipped into VRAM) and the console comes back when
+   it ends; `graphicstest` and `drmtest` pass their KMS checks. Later
+   (stage 8): the desktop through KMS; with Mesa built, `gltest` and
+   `vulkaninfo` naming the GPU, then `glgears` and `vkcube`.
 
 ### State of the work
 
@@ -1078,7 +1082,20 @@ Done (built, host-tested where pure; not yet run on the cards):
   (`AmdGpu.VramWindow`), firmware files read and checked
   (`AmdGpu.FirmwareLoad`), the bootloader's parts, the kernel-mode
   ring, commands with fences, the table of contents, the TMR, the SMU's
-  firmware (`AmdGpu.Psp`).
+  firmware (`AmdGpu.Psp`);
+- stage 7, first form (`AmdGpu.Kms`): the GOP's lit pipes as a KMS
+  device `/dev/dri/cardN` - a CRTC each in the GOP's mode (the OTG's
+  totals, the refresh measured from its frame counter), a primary plane
+  showing framebuffers in VRAM (dumb buffers there, through the
+  framework's device memory buffers), flips by the HUBP's surface address
+  latched at vblank, vblank from the framework's timer; no mode change,
+  scaling or cursor plane yet; a plane turned off shows the GOP's
+  framebuffer again. It runs even when the PSP stage failed (it needs
+  neither the PSP nor the SMU). The firmware's display device stays the
+  console's and the display server's: replacing `/dev/display` in place
+  by the display emulation (so there is one screen, driven through KMS)
+  is the next step of the display work; `kmstest`, `graphicstest` and
+  `drmtest` use the card meanwhile.
 
 Next, in this order:
 

@@ -122,6 +122,23 @@ const
     (Offset: $07C3; Segment: 2),
     (Offset: $089F; Segment: 2),
     (Offset: $097B; Segment: 2));
+  { HUBPREQn_DCSURF_FLIP_CONTROL, n = 0 to 4 }
+  RegHubpreqDcsurfFlipControl: array[0..4] of TAmdRegister = (
+    (Offset: $061B; Segment: 2),
+    (Offset: $06F7; Segment: 2),
+    (Offset: $07D3; Segment: 2),
+    (Offset: $08AF; Segment: 2),
+    (Offset: $098B; Segment: 2));
+  FieldHubpreqDcsurfFlipControlSurfaceFlipType: TAmdRegisterField = (Shift: 1; Mask: $00000002);
+  FieldHubpreqDcsurfFlipControlSurfaceFlipPending: TAmdRegisterField = (Shift: 8; Mask: $00000100);
+  { OTGn_OTG_STATUS_FRAME_COUNT, n = 0 to 4 }
+  RegOtgOtgStatusFrameCount: array[0..4] of TAmdRegister = (
+    (Offset: $1B4C; Segment: 2),
+    (Offset: $1BCC; Segment: 2),
+    (Offset: $1C4C; Segment: 2),
+    (Offset: $1CCC; Segment: 2),
+    (Offset: $1D4C; Segment: 2));
+  FieldOtgOtgStatusFrameCountOtgFrameCount: TAmdRegisterField = (Shift: 0; Mask: $00FFFFFF);
 
 implementation
 

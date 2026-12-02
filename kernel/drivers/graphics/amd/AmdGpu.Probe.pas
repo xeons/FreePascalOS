@@ -60,7 +60,9 @@ uses
   AmdGpu.Log,
   AmdGpu.Identify,
   AmdGpu.Common,
-  AmdGpu.Psp;
+  AmdGpu.Psp,
+  AmdGpu.VramWindow,
+  AmdGpu.Kms;
 
 const
   AmdVendorId = $1002;
@@ -223,6 +225,7 @@ end;
 procedure RunBringUp(Context: Pointer);
 var
   Gpu: PAmdGpu;
+  PspUp: Boolean;
 begin
   Gpu := PAmdGpu(Context);
   AmdAnnounceStep(Gpu, 'stage 1 (probe): identifying the GPU, nothing is changed');
@@ -245,14 +248,33 @@ begin
   if not GoesOnAfter(Gpu, AmdStageInterrupts) then
     Exit;
   AmdAnnounceStep(Gpu, 'stage 4 (PSP): the secure OS, its ring, the TMR, the SMU firmware');
-  if not StartAmdPsp(Gpu) then
+  PspUp := StartAmdPsp(Gpu);
+  if not PspUp then
+    SayFailed(Gpu, AmdStagePsp)
+  else if not GoesOnAfter(Gpu, AmdStagePsp) then
+    Exit;
+  if PspUp then
+    AmdLog(Gpu, 'stages 5 (SMU) and 6 (memory) are not written yet; going on to the display');
+  { The display needs neither the PSP nor the SMU yet: the GOP's pipes
+    are taken as they are (AmdGpu.Kms). }
+  if (Gpu^.Options.LastStage < AmdStageDisplay) or not Gpu^.Options.DisplayEnabled then
   begin
-    SayFailed(Gpu, AmdStagePsp);
+    AmdLog(Gpu, 'the display is left alone (amdgpu.stage or amdgpu.display=off)');
     Exit;
   end;
-  if not GoesOnAfter(Gpu, AmdStagePsp) then
+  AmdAnnounceStep(Gpu, 'stage 7 (display): the GOP''s pipes as a KMS device');
+  if (Gpu^.VramWindow = nil) and not OpenVramWindow(Gpu) then
+  begin
+    SayFailed(Gpu, AmdStageDisplay);
     Exit;
-  AmdLog(Gpu, 'the stages after the PSP are not written yet; the firmware''s framebuffer stays');
+  end;
+  if not StartAmdKms(Gpu) then
+  begin
+    SayFailed(Gpu, AmdStageDisplay);
+    Exit;
+  end;
+  Gpu^.StageReached := AmdStageDisplay;
+  AmdLog(Gpu, 'stage 8 (engines) is not written yet; done');
 end;
 
 procedure StartGpu(Pci: PPciDevice);
