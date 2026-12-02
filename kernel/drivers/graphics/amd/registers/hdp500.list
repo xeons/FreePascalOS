@@ -1,0 +1,4 @@
+# HDP 5.0 (Navi 22), Linux's hdp_v5_0.c.
+unit AmdGpu.Reg.Hdp500
+header hdp/hdp_5_0_0
+HDP_READ_CACHE_INVALIDATE

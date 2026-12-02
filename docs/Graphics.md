@@ -965,7 +965,8 @@ registered:
 1. probe: the PCI ids, `GraphicsDriverMayStart('amdgpu', ...)`, the
    BARs (registers at BAR 5, doorbells at BAR 2, VRAM at BAR 0), the
    video BIOS, IP discovery, the IP versions checked, posted or not;
-2. common: NBIO (the doorbell aperture, the HDP's remapping);
+2. common: bus mastering, NBIO (the doorbell aperture, the HDP's
+   remapping);
 3. the IH ring and MSI-X;
 4. PSP: bootloader steps, ring, TMR, the SMU's firmware, then the rest;
 5. SMU: version, driver table, features;
@@ -1042,6 +1043,54 @@ On each desktop (Navi 22 and Navi 48):
 5. Stage 8 (everything, the default): `kmstest`, `graphicstest`,
    `drmtest`, the desktop in the monitor's native mode; with Mesa built,
    `gltest` and `vulkaninfo` naming the GPU, then `glgears` and `vkcube`.
+
+### State of the work
+
+Done (built, host-tested where pure; not yet run on the cards):
+
+- the design above; `scripts/amd-registers.py` and the register lists
+  (NBIO 3.3, NBIF 6.3.1, MP 11.0 and 14.0.2, MMHUB 2.0 and 4.1.0, HDP
+  5.0, DCN 3.0.2 and 4.1.0);
+- the pure units with `make amdgpu-logic-test`: IP discovery, ATOM
+  tables and the VFCT, firmware headers and the PSP's secure OS
+  packages (checked against linux-firmware's own Navi 22 and Navi 48
+  files), page table entries of GMC 10 and 12, the IH ring's and
+  command rings' arithmetic, register fields;
+- stage 1 (probe): PCI ids, options, BARs, the video BIOS, IP
+  discovery, versions and generation, VRAM's size and place, the GOP's
+  pipes - read only; the hardware report's AMD items (`AmdGpu.Report`,
+  `hwreport`'s "AMD GPUs");
+- stage 2 (common): bus mastering, the HDP flush registers remapped,
+  the doorbell aperture; HDP flush and invalidate;
+- stage 4 (PSP): the VRAM window and its early allocator
+  (`AmdGpu.VramWindow`), firmware files read and checked
+  (`AmdGpu.FirmwareLoad`), the bootloader's parts, the kernel-mode
+  ring, commands with fences, the table of contents, the TMR, the SMU's
+  firmware (`AmdGpu.Psp`).
+
+Next, in this order:
+
+1. what the user's first logs and reports say (the IP versions, the
+   pipes, whether the secure OS already runs, the bootloader's answers);
+2. stage 3: the IH ring (OSSSYS 5.2 and 7.0) on MSI-X, with
+   `AmdGpu.InterruptRing`;
+3. stage 5: the SMU's mailbox (`smu_v11_0`/`sienna_cichlid_ppt`,
+   `smu_v14_0`/`smu_v14_0_2_ppt`): interface version, driver table,
+   features, clock limits;
+4. stage 6: GMC (the GART's table, VMID 0, the hubs, TLB invalidation)
+   and the memory manager's VRAM and GTT domains, replacing the early
+   allocator; the framework's VRAM mapping for programs;
+5. stage 7: the rest of the PSP's firmware list (`amdgpu_ucode_init_single_fw`'s
+   parts: RLC lists, CP jump tables, MES, IMU, DMCUB; RLC autoload),
+   DMCUB, the GOP pipe taken over as KMS state with flips on the HUBP's
+   surface address and vblank from the OTG, then DC's modesetting;
+6. stage 8: GFX 10.3 with KIQ and GFX 12 with MES, SDMA 5.2 and 7.0,
+   fences, VMs, the uAPI (`shared/Abi.GraphicsAmd.inc`: the C header
+   generator first needs variant records for amdgpu_drm.h's unions);
+7. Mesa's radeonsi and RADV with libdrm_amdgpu (the ports' changes,
+   built once the kernel side can run them);
+8. two-stage memory training and PSP 14's firmware reservation update,
+   if the logs show the cards need them.
 
 ## virtio-gpu, the first driver
 

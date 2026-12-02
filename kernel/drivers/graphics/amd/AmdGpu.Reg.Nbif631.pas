@@ -57,6 +57,13 @@ const
   { RCC_DEV0_EPF0_RCC_CONFIG_MEMSIZE }
   RegRccConfigMemsize: TAmdRegister = (Offset: $00C3; Segment: 2);
   FieldRccConfigMemsizeConfigMemsize: TAmdRegisterField = (Shift: 0; Mask: $FFFFFFFF);
+  { BIF_BX0_REMAP_HDP_MEM_FLUSH_CNTL }
+  RegRemapHdpMemFlushCntl: TAmdRegister = (Offset: $012D; Segment: 2);
+  { BIF_BX0_REMAP_HDP_REG_FLUSH_CNTL }
+  RegRemapHdpRegFlushCntl: TAmdRegister = (Offset: $012E; Segment: 2);
+  { RCC_DEV0_EPF0_RCC_DOORBELL_APER_EN }
+  RegRccDev0Epf0RccDoorbellAperEn: TAmdRegister = (Offset: $00C0; Segment: 2);
+  FieldRccDev0Epf0RccDoorbellAperEnBifDoorbellAperEn: TAmdRegisterField = (Shift: 0; Mask: $00000001);
 
 implementation
 

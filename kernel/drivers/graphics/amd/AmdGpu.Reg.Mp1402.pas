@@ -60,6 +60,18 @@ const
   RegMpaspSmnC2pmsg35: TAmdRegister = (Offset: $0063; Segment: 0);
   { MPASP_SMN_C2PMSG_81 }
   RegMpaspSmnC2pmsg81: TAmdRegister = (Offset: $0091; Segment: 0);
+  { MPASP_SMN_C2PMSG_36 }
+  RegMpaspSmnC2pmsg36: TAmdRegister = (Offset: $0064; Segment: 0);
+  { MPASP_SMN_C2PMSG_64 }
+  RegMpaspSmnC2pmsg64: TAmdRegister = (Offset: $0080; Segment: 0);
+  { MPASP_SMN_C2PMSG_67 }
+  RegMpaspSmnC2pmsg67: TAmdRegister = (Offset: $0083; Segment: 0);
+  { MPASP_SMN_C2PMSG_69 }
+  RegMpaspSmnC2pmsg69: TAmdRegister = (Offset: $0085; Segment: 0);
+  { MPASP_SMN_C2PMSG_70 }
+  RegMpaspSmnC2pmsg70: TAmdRegister = (Offset: $0086; Segment: 0);
+  { MPASP_SMN_C2PMSG_71 }
+  RegMpaspSmnC2pmsg71: TAmdRegister = (Offset: $0087; Segment: 0);
 
 implementation
 

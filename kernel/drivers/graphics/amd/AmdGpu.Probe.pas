@@ -58,7 +58,9 @@ uses
   Drivers.GraphicsOptions,
   AmdGpu.Device,
   AmdGpu.Log,
-  AmdGpu.Identify;
+  AmdGpu.Identify,
+  AmdGpu.Common,
+  AmdGpu.Psp;
 
 const
   AmdVendorId = $1002;
@@ -186,6 +188,37 @@ begin
   Result := True;
 end;
 
+{ Whether the bring-up goes on past Stage (logging why not). }
+function GoesOnAfter(Gpu: PAmdGpu; Stage: LongInt): Boolean;
+begin
+  Gpu^.StageReached := Stage;
+  Result := Gpu^.Options.LastStage > Stage;
+  if not Result then
+  begin
+    AmdLogBegin(Gpu);
+    DebugWrite('amdgpu.stage=');
+    DebugWriteDecimal(Gpu^.Options.LastStage);
+    DebugWrite(': stopping after stage ');
+    DebugWriteDecimal(Stage);
+    DebugWrite(' (');
+    DebugWrite(AmdStageName(Stage));
+    DebugWriteLine(') as asked; the firmware''s framebuffer stays');
+    AmdLogEnd;
+  end;
+end;
+
+procedure SayFailed(Gpu: PAmdGpu; Stage: LongInt);
+begin
+  Gpu^.FailedStage := Stage;
+  AmdLogBegin(Gpu);
+  DebugWrite('stage ');
+  DebugWriteDecimal(Stage);
+  DebugWrite(' (');
+  DebugWrite(AmdStageName(Stage));
+  DebugWriteLine(') failed; stopping here, the firmware''s framebuffer stays');
+  AmdLogEnd;
+end;
+
 { The bring-up's stages, in order; each says what it does first. }
 procedure RunBringUp(Context: Pointer);
 var
@@ -195,17 +228,31 @@ begin
   AmdAnnounceStep(Gpu, 'stage 1 (probe): identifying the GPU, nothing is changed');
   if not IdentifyAmdGpu(Gpu) then
   begin
-    Gpu^.FailedStage := AmdStageProbe;
-    AmdLog(Gpu, 'stopping after the probe; the firmware''s framebuffer stays');
+    SayFailed(Gpu, AmdStageProbe);
     Exit;
   end;
-  Gpu^.StageReached := AmdStageProbe;
-  if Gpu^.Options.LastStage <= AmdStageProbe then
+  if not GoesOnAfter(Gpu, AmdStageProbe) then
+    Exit;
+  AmdAnnounceStep(Gpu, 'stage 2 (common): bus mastering, HDP remapping, doorbells');
+  if not StartAmdCommon(Gpu) then
   begin
-    AmdLog(Gpu, 'amdgpu.stage=1: stopping after the probe as asked');
+    SayFailed(Gpu, AmdStageCommon);
     Exit;
   end;
-  AmdLog(Gpu, 'the stages after the probe are not written yet; the firmware''s framebuffer stays');
+  if not GoesOnAfter(Gpu, AmdStageCommon) then
+    Exit;
+  AmdLog(Gpu, 'stage 3 (interrupts): not written yet; the PSP is polled, going on');
+  if not GoesOnAfter(Gpu, AmdStageInterrupts) then
+    Exit;
+  AmdAnnounceStep(Gpu, 'stage 4 (PSP): the secure OS, its ring, the TMR, the SMU firmware');
+  if not StartAmdPsp(Gpu) then
+  begin
+    SayFailed(Gpu, AmdStagePsp);
+    Exit;
+  end;
+  if not GoesOnAfter(Gpu, AmdStagePsp) then
+    Exit;
+  AmdLog(Gpu, 'the stages after the PSP are not written yet; the firmware''s framebuffer stays');
 end;
 
 procedure StartGpu(Pci: PPciDevice);

@@ -126,6 +126,20 @@ type
     { The MC address VRAM starts at (MMHUB's FB_LOCATION_BASE). }
     VramMcBase: QWord;
     VramMcTop: QWord;
+    { Where VRAM is for the memory controller's own physical addresses
+      (MC_VM_FB_OFFSET; Linux's vm_manager.vram_base_offset). }
+    VramBaseOffset: QWord;
+
+    { The processor's window on VRAM (the start of BAR 0, uncached) and
+      the early allocator over it (AmdGpu.VramWindow): offsets below
+      VramReservedLow hold the firmware's framebuffer. }
+    VramWindow: PByte;
+    VramWindowBytes: QWord;
+    VramReservedLow: QWord;
+    VramNextFree: QWord;
+
+    { The PSP's state (AmdGpu.Psp). }
+    Psp: Pointer;
 
     Pipes: array[0..MaximumAmdDisplayPipes - 1] of TAmdPipeState;
     PipeCount: LongInt;

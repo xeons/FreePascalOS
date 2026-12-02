@@ -272,6 +272,7 @@ procedure ReadVramLocation(Gpu: PAmdGpu);
 var
   Base: LongWord;
   Top: LongWord;
+  Offset: LongWord;
 begin
   if Gpu^.Generation = AmdGenerationNavi2x then
   begin
@@ -279,6 +280,8 @@ begin
       AmdGpu.Reg.Mmhub200.FieldMmmcVmFbLocationBaseFbBase);
     Top := GetRegisterField(ReadIpRegister(Gpu, AmdIpMmhub, AmdGpu.Reg.Mmhub200.RegMmmcVmFbLocationTop),
       AmdGpu.Reg.Mmhub200.FieldMmmcVmFbLocationTopFbTop);
+    Offset := GetRegisterField(ReadIpRegister(Gpu, AmdIpMmhub, AmdGpu.Reg.Mmhub200.RegMmmcVmFbOffset),
+      AmdGpu.Reg.Mmhub200.FieldMmmcVmFbOffsetFbOffset);
   end
   else
   begin
@@ -286,7 +289,10 @@ begin
       AmdGpu.Reg.Mmhub410.FieldMmmcVmFbLocationBaseFbBase);
     Top := GetRegisterField(ReadIpRegister(Gpu, AmdIpMmhub, AmdGpu.Reg.Mmhub410.RegMmmcVmFbLocationTop),
       AmdGpu.Reg.Mmhub410.FieldMmmcVmFbLocationTopFbTop);
+    Offset := GetRegisterField(ReadIpRegister(Gpu, AmdIpMmhub, AmdGpu.Reg.Mmhub410.RegMmmcVmFbOffset),
+      AmdGpu.Reg.Mmhub410.FieldMmmcVmFbOffsetFbOffset);
   end;
+  Gpu^.VramBaseOffset := QWord(Offset) shl 24;
   Gpu^.VramMcBase := QWord(Base) shl 24;
   Gpu^.VramMcTop := (QWord(Top) shl 24) or $FFFFFF;
 end;
@@ -460,6 +466,8 @@ begin
   DebugWriteHex(Gpu^.VramMcBase, 1);
   DebugWrite(' - 0x');
   DebugWriteHex(Gpu^.VramMcTop, 1);
+  DebugWrite(', physical base 0x');
+  DebugWriteHex(Gpu^.VramBaseOffset, 1);
   DebugWriteLine('');
   AmdLogEnd;
   LogPipes(Gpu);

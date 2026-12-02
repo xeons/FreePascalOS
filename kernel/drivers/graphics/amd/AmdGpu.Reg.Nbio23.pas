@@ -59,6 +59,13 @@ const
   { RCC_DEV0_EPF0_STRAP0 }
   RegRccDev0Epf0Strap0: TAmdRegister = (Offset: $0011; Segment: 2);
   FieldRccDev0Epf0Strap0StrapAtiRevIdDev0F0: TAmdRegisterField = (Shift: 24; Mask: $0F000000);
+  { REMAP_HDP_MEM_FLUSH_CNTL }
+  RegRemapHdpMemFlushCntl: TAmdRegister = (Offset: $012D; Segment: 2);
+  { REMAP_HDP_REG_FLUSH_CNTL }
+  RegRemapHdpRegFlushCntl: TAmdRegister = (Offset: $012E; Segment: 2);
+  { RCC_DEV0_EPF0_RCC_DOORBELL_APER_EN }
+  RegRccDev0Epf0RccDoorbellAperEn: TAmdRegister = (Offset: $00C0; Segment: 2);
+  FieldRccDev0Epf0RccDoorbellAperEnBifDoorbellAperEn: TAmdRegisterField = (Shift: 0; Mask: $00000001);
 
 implementation
 
