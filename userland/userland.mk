@@ -291,7 +291,8 @@ endif
 # shared runtime units and Sys.*.
 $(SYSTEM_LIBRARY): $(RTL_USER_DIRECTORY)/si_prc.ppu $(wildcard userland/lib/system/*.pas) \
 		shared/Runtime.Memory.pas shared/Runtime.Text.pas shared/Runtime.Time.pas shared/Abi.SystemCalls.pas \
-		shared/AddressSelection.pas shared/SerialLineSettings.pas
+		shared/AddressSelection.pas shared/SerialLineSettings.pas shared/Abi.Graphics.pas \
+		$(wildcard shared/Abi.Graphics*.inc)
 	@rm -rf $(SYSTEM_LIBRARY_OBJECTS)
 	@mkdir -p $(SYSTEM_LIBRARY_OBJECTS) $(USER_LIBRARY_OUTPUT)
 	$(TARGET_FPC) $(USER_FLAGS) -Fu$(RTL_USER_DIRECTORY) -Fushared -Fuuserland/lib/system \

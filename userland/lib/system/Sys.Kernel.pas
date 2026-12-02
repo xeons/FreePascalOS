@@ -80,6 +80,10 @@ function KernelCreateHardLink(ExistingPath, NewPath: PChar): Int64;
 function KernelTerminateProcess(ProcessId: QWord; ExitCode: LongInt): Int64;
 function KernelSetRootDirectory(Path: PChar): Int64;
 function KernelControlHandle(Handle: Int64; Request: LongWord; Argument: QWord): Int64;
+{ A control request with a record of ByteCount bytes at Data, copied in
+  and out as Direction (ControlDataIn, ControlDataOut) says. }
+function KernelControlHandleWithData(Handle: Int64; Request: QWord; Data: Pointer; ByteCount: QWord;
+  Direction: LongWord): Int64;
 function KernelSetInterruptIgnored(Ignored: Boolean): Int64;
 function KernelGetProcessGroup: Int64;
 function KernelCreatePseudoTerminal(Terminal: PAbiPseudoTerminal; Size: QWord): Int64;
@@ -417,6 +421,12 @@ end;
 function KernelControlHandle(Handle: Int64; Request: LongWord; Argument: QWord): Int64;
 begin
   Result := SystemCall(CallControlHandle, QWord(Handle), Request, Argument, 0, 0, 0);
+end;
+
+function KernelControlHandleWithData(Handle: Int64; Request: QWord; Data: Pointer; ByteCount: QWord;
+  Direction: LongWord): Int64;
+begin
+  Result := SystemCall(CallControlHandleWithData, QWord(Handle), Request, QWord(Data), ByteCount, Direction, 0);
 end;
 
 function KernelCreatePseudoTerminal(Terminal: PAbiPseudoTerminal; Size: QWord): Int64;

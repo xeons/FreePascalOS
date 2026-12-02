@@ -307,6 +307,37 @@ def point_tablet_at(x, y):
 checks.append(('the driver found the scanout, with its EDID and hardware cursor',
                re.search(rb'scanout 0: 1024x768, up to \d+x\d+, EDID, hardware cursor', bytes(received)) is not None))
 checks.append(('the scanout is the second display', b'display1 1024x768' in received))
+checks.append(('the graphics framework registered the device (card0)',
+               re.search(rb'virtio_gpu: card0, 1 CRTCs, 2 planes, 1 connectors', bytes(received)) is not None))
+
+# The graphics framework on it (docs/Graphics.md): graphicstest's checks
+# of buffers, PRIME, sync objects and KMS through /dev/dri/card0.
+type_on_serial(b'graphicstest > /tmp/graphics.log; echo GRAPHICS $?; grep FAIL /tmp/graphics.log; '
+               b'tail -n 1 /tmp/graphics.log\r')
+graphics_done = wait_for_pattern(r'graphicstest: (all \d+ checks passed|\d+ of \d+ checks failed)', 60)
+for line in re.findall(rb'graphicstest: FAIL: [^\r\n]*', bytes(received)):
+    print('[virtio-gpu] ' + line.decode(errors='replace'))
+checks.append(('graphicstest: buffers, PRIME, sync objects and KMS through /dev/dri/card0',
+               graphics_done and b'GRAPHICS 0' in received and
+               re.search(rb'graphicstest: all \d+ checks passed', bytes(received)) is not None))
+
+# kmstest: the objects and their properties listed, then a mode set with
+# a colour through an atomic commit (in a screen dump of the device),
+# and colour bars flipped with their events.
+type_on_serial(b'kmstest > /tmp/kms.log; grep -c FB_ID /tmp/kms.log; grep -c preferred /tmp/kms.log; '
+               b'm=DONE; echo LISTED $m\r')
+listed = wait_for('LISTED DONE', 30)
+checks.append(('kmstest lists the KMS objects and their properties',
+               listed and re.search(rb'\r?\n2\r?\n1\r?\nLISTED DONE', bytes(received)) is not None))
+type_on_serial(b'kmstest -s 1024x768 -p 993366 -t 3; m=DONE; echo COLOURED $m\r')
+time.sleep(2)
+coloured = take_screen('video1')
+checks.append(('kmstest sets a mode with its own framebuffer (a screen dump of the device)',
+               wait_for('COLOURED DONE', 20) and coloured.size == (1024, 768) and coloured(512, 384) == '993366'
+               and b'kmstest: connector' in received))
+type_on_serial(b'kmstest -s 1024x768 -t 3; m=DONE; echo BARS $m\r')
+checks.append(('kmstest flips colour bars with their events',
+               wait_for('BARS DONE', 20) and b'kmstest: 3 flips with their events' in received))
 
 # The display as a program sees it.
 type_on_serial(b'display -d 1; m=DONE; echo SECOND $m\r')

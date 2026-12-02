@@ -56,6 +56,7 @@ uses
 const
   { The most handles one wait or array ioctl names. }
   MaximumSyncObjectCount = 256;
+  AnyRecheckMilliseconds = 10;
 
 function Supported(Device: PGraphicsDevice): Boolean;
 begin
@@ -246,6 +247,21 @@ begin
   Result := QWord(TimeoutNanoseconds);
 end;
 
+{ Whether a fence that is there has signalled (First: its index). }
+function SignaledAmongPresent(Fences: PPointer; const List: TSyncObjectArray; out First: LongWord): Boolean;
+var
+  Index: LongWord;
+begin
+  for Index := 1 to List.Count do
+    if (Fences[Index - 1] <> nil) and FenceIsSignaled(PGraphicsFence(Fences[Index - 1])) then
+    begin
+      First := Index - 1;
+      Exit(True);
+    end;
+  First := 0;
+  Result := False;
+end;
+
 { Waits for the fences of List's points to be put in (WAIT_FOR_SUBMIT),
   then for them to signal (unless AvailableOnly). }
 function WaitForSyncObjects(var List: TSyncObjectArray; Flags: LongWord; Deadline: QWord;
@@ -257,10 +273,12 @@ var
   Index: LongWord;
   Missing: Boolean;
   WaitAll: Boolean;
+  AnySignaled: Boolean;
   Timeout: QWord;
   Now: QWord;
 begin
   FirstSignaled := 0;
+  AnySignaled := False;
   WaitAll := (Flags and DrmSyncobjWaitFlagsWaitAll) <> 0;
   Fences := AllocateZeroedKernelMemory(QWord(List.Count) * SizeOf(Pointer));
   Waiters := AllocateZeroedKernelMemory(QWord(List.Count) * SizeOf(TSyncObjectWaiter));
@@ -290,6 +308,12 @@ begin
         Missing := True;
     if not Missing then
       Break;
+    { Waiting for any: one that is there and signalled is enough. }
+    if not WaitAll and SignaledAmongPresent(Fences, List, FirstSignaled) then
+    begin
+      AnySignaled := True;
+      Break;
+    end;
     if (Flags and (DrmSyncobjWaitFlagsWaitForSubmit or DrmSyncobjWaitFlagsWaitAvailable)) = 0 then
     begin
       Result := ErrorInvalidArgument;
@@ -305,6 +329,10 @@ begin
       Timeout := High(QWord)
     else
       Timeout := (Deadline - Now + 999999) div 1000000;
+    { Waiting for any: a fence that is there may signal meanwhile, which
+      no change of the objects tells; look again now and then. }
+    if not WaitAll and (Timeout > AnyRecheckMilliseconds) then
+      Timeout := AnyRecheckMilliseconds;
     if WaitForEventWithOptions(Changed, Timeout, True) = WaitAlerted then
     begin
       Result := ErrorInterrupted;
@@ -313,7 +341,7 @@ begin
   end;
   for Index := 0 to List.Count - 1 do
     RemoveSyncObjectWaiter(List.Objects[Index], @Waiters[Index]);
-  if (Result = ErrorNone) and ((Flags and DrmSyncobjWaitFlagsWaitAvailable) = 0) then
+  if (Result = ErrorNone) and not AnySignaled and ((Flags and DrmSyncobjWaitFlagsWaitAvailable) = 0) then
   begin
     Result := WaitForFences(Fences, List.Count, WaitAll, Deadline, True, FirstSignaled);
     if Result = ErrorTimedOut then
