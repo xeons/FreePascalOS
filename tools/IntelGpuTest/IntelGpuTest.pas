@@ -35,7 +35,8 @@ uses
   IntelTestSupport,
   EncodingTests,
   VbtTests,
-  EngineTests;
+  EngineTests,
+  DmcTests;
 
 begin
   RunPlatformTests;
@@ -44,6 +45,7 @@ begin
   RunModeTimingTests;
   RunTopologyTests;
   RunEngineTests;
+  RunDmcTests;
   RunVbtTests;
   if Failures > 0 then
   begin

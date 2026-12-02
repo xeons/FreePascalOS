@@ -38,6 +38,11 @@
                         pointer itself)
     intel.dump=on       the display registers in the log, before and
                         after the takeover
+    intel.gt=off        no GT: no render node
+    intel.engines=off   the GT identified, its engines not started
+    intel.dmc=on        the display microcontroller's main program
+                        loaded (off by default: only the display C
+                        states, still off, need it)
 }
 unit Drivers.IntelGpu;
 
@@ -92,7 +97,8 @@ uses
   Drivers.IntelIoctls,
   Drivers.IntelContextIoctls,
   Drivers.IntelEngines,
-  Drivers.IntelGtStart;
+  Drivers.IntelGtStart,
+  Drivers.IntelDmc;
 
 const
   IntelVendorId = $8086;
@@ -137,7 +143,7 @@ begin
   Gpu^.DisplayAllowed := OptionIsOn('intel.display', True);
   Gpu^.CursorAllowed := OptionIsOn('intel.cursor', True);
   Gpu^.ModesetAllowed := OptionIsOn('intel.modeset', False);
-  Gpu^.DmcAllowed := OptionIsOn('intel.dmc', True);
+  Gpu^.DmcAllowed := OptionIsOn('intel.dmc', False);
   Gpu^.GtAllowed := OptionIsOn('intel.gt', True);
   Gpu^.EnginesAllowed := OptionIsOn('intel.engines', True);
   Gpu^.DumpRegisters := OptionIsOn('intel.dump', False);
@@ -310,6 +316,8 @@ begin
   DumpIntelDisplayRegisters(Gpu, 'as the firmware left them');
   if not KeepFirmwarePowerWells(Gpu) then
     Exit;
+  if Gpu^.DmcAllowed then
+    LoadIntelDmc(Gpu);
   if ReadFirmwareDisplay(Gpu) = 0 then
   begin
     Log('the firmware lit no pipe: the display is left to it');

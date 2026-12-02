@@ -1066,7 +1066,8 @@ graphics-logic-test: $(GRAPHICS_LOGIC_TEST)
 	$(GRAPHICS_LOGIC_TEST)
 
 # The Intel GPU driver's pure logic (docs/Graphics.md, "The Intel driver"):
-# platforms, stolen memory, GTT entries, mode timings, the VBT parser.
+# platforms, stolen memory, GTT entries, mode timings, the VBT parser, the
+# engines' context layout and commands, the DMC firmware parser.
 INTEL_GPU_TEST := build/tools/IntelGpuTest
 INTEL_GPU_SOURCES := $(wildcard tools/IntelGpuTest/*.pas) $(wildcard kernel/drivers/graphics/intel/*.pas) \
 	kernel/drivers/devices/Drivers.Edid.pas kernel/drivers/devices/Drivers.DisplayModes.pas \
@@ -1077,8 +1078,9 @@ $(INTEL_GPU_TEST): $(INTEL_GPU_SOURCES)
 	$(FPC) -O2 -Cr -Co -Futools/IntelGpuTest -Fukernel/drivers/graphics/intel -Fukernel/drivers/devices -Fushared \
 		-FEbuild/tools -FUbuild/tools/intel-gpu-units tools/IntelGpuTest/IntelGpuTest.pas
 
+# The DMC files of linux-firmware's download are parsed too when it is there.
 intel-gpu-test: $(INTEL_GPU_TEST)
-	$(INTEL_GPU_TEST)
+	$(INTEL_GPU_TEST) "$(LINUX_FIRMWARE)"
 # The AMD driver's pure logic (docs/Graphics.md, "The AMD driver"): IP
 # discovery, ATOM tables and the VFCT, firmware headers, page tables, the
 # interrupt and command rings, register fields.
