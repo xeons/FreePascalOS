@@ -103,7 +103,8 @@ uses
   Windowing.Connection,
   Controls.Keys,
   Controls.LayoutRules,
-  Controls.Painting;
+  Controls.Painting,
+  Controls.OutlinedParts;
 
 constructor TSplitter.Create(AParent: TControl);
 begin
@@ -210,7 +211,7 @@ begin
   if Theme.SplitterGrip then
     DrawGripDots(Canvas, Box, IsVertical);
   if Focused then
-    DrawFocusFrame(Canvas, InflateRectangle(Box, -1), Theme.FaceText);
+    DrawThemeFocusFrame(Canvas, InflateRectangle(Box, -1), Theme.FaceText);
 end;
 
 procedure TSplitter.PointerDown(X, Y: LongInt; Button: LongWord);

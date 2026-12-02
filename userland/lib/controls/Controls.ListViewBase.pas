@@ -158,7 +158,8 @@ uses
   Controls.Text,
   Controls.Icons,
   Controls.ListViewPainting,
-  Controls.Painting;
+  Controls.Painting,
+  Controls.OutlinedParts;
 
 const
   EdgeGrip = 3;
@@ -632,8 +633,7 @@ var
   VisiblePart: TRectangle;
 begin
   Box := MakeRectangle(0, 0, RectangleWidth(PixelBounds), RectangleHeight(PixelBounds));
-  FillRectangle(Canvas, Box, Theme.Field);
-  DrawSunkenBevel(Canvas, Box);
+  DrawFieldBox(Canvas, Box, Theme.Field, Focused, Enabled);
   Inner := Canvas;
   NarrowCanvasClip(Inner, InflateRectangle(Box, -BevelWidth));
   Widths := PixelWidths;

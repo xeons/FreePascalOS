@@ -129,7 +129,8 @@ uses
   Controls.Clipboard,
   Controls.SystemDrag,
   Controls.LayoutRules,
-  Controls.Painting;
+  Controls.Painting,
+  Controls.OutlinedParts;
 
 constructor TEditBox.Create(AParent: TControl);
 begin
@@ -461,12 +462,17 @@ var
   SelectionRight: LongInt;
 begin
   Box := MakeRectangle(0, 0, RectangleWidth(PixelBounds), RectangleHeight(PixelBounds));
-  if Enabled and not FReadOnly then
-    FillRectangle(Canvas, Box, Theme.Field)
+  if FBorderless then
+  begin
+    if Enabled and not FReadOnly then
+      FillRectangle(Canvas, Box, Theme.Field)
+    else
+      FillRectangle(Canvas, Box, Theme.Face);
+  end
+  else if Enabled and not FReadOnly then
+    DrawFieldBox(Canvas, Box, Theme.Field, Focused, True)
   else
-    FillRectangle(Canvas, Box, Theme.Face);
-  if not FBorderless then
-    DrawSunkenBevel(Canvas, Box);
+    DrawFieldBox(Canvas, Box, Theme.Face, Focused and Enabled, Enabled);
   if ControlFace = nil then
     Exit;
   { Text stays inside the bevel. }

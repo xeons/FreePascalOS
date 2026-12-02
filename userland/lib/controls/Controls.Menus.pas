@@ -284,7 +284,8 @@ uses
   Controls.Keys,
   Controls.Icons,
   Controls.Text,
-  Controls.Painting;
+  Controls.Painting,
+  Controls.OutlinedParts;
 
 const
   { Logical units: a pop-up menu's raised edge, inside which its items
@@ -585,8 +586,14 @@ var
   TextLeft: LongInt;
 begin
   Box := MakeRectangle(0, 0, RectangleWidth(PixelBounds), RectangleHeight(PixelBounds));
-  FillRectangle(Canvas, Box, Theme.Face);
-  DrawRaisedBevel(Canvas, Box);
+  if Theme.OutlinedLook then
+    { The menu's face; the pop-up draws its rounded outline over it. }
+    FillRectangle(Canvas, Box, Theme.Menu)
+  else
+  begin
+    FillRectangle(Canvas, Box, Theme.Face);
+    DrawRaisedBevel(Canvas, Box);
+  end;
   Inset := Scaled(MenuInset);
   IconColumn := Scaled(Theme.MenuIconColumnWidth);
   ColumnRight := Inset + IconColumn;
@@ -614,10 +621,20 @@ begin
       Continue;
     end;
     TextColor := Theme.FaceText;
+    if Theme.OutlinedLook then
+      TextColor := Theme.MenuText;
     if Index = FHighlighted then
     begin
-      FillRectangle(Canvas, Row, Theme.Selection);
-      TextColor := Theme.SelectionText;
+      if Theme.OutlinedLook then
+      begin
+        FillRoundedBox(Canvas, Row, Scaled(4), Theme.MenuSelection);
+        TextColor := Theme.MenuSelectionText;
+      end
+      else
+      begin
+        FillRectangle(Canvas, Row, Theme.Selection);
+        TextColor := Theme.SelectionText;
+      end;
     end;
     if not Item.Enabled then
       TextColor := Theme.DisabledText;
@@ -634,7 +651,9 @@ begin
         State := ImageDrawDisabled;
       Pictures.DrawInBox(Canvas, Item.ImageIndex, Picture, State);
       { Checked: a frame around its picture. }
-      if Item.Checked then
+      if Item.Checked and Theme.OutlinedLook then
+        DrawRoundedOutline(Canvas, InflateRectangle(Picture, Scaled(2)), Scaled(3), OutlineWidth, TextColor)
+      else if Item.Checked then
         DrawRectangleOutline(Canvas, InflateRectangle(Picture, Scaled(2)), TextColor);
     end
     else if Item.Checked then
@@ -1196,7 +1215,12 @@ begin
   begin
     Heading := MakeRectangle(HeadingLeft(Index), 1, HeadingWidth(Index), RectangleHeight(Box) - 2);
     TextColor := Theme.FaceText;
-    if (Index = FOpenIndex) or (Index = FPickedIndex) then
+    if ((Index = FOpenIndex) or (Index = FPickedIndex)) and Theme.OutlinedLook then
+    begin
+      FillRoundedBox(Canvas, InflateRectangle(Heading, -Scaled(1)), Scaled(4), Theme.MenuSelection);
+      TextColor := Theme.MenuSelectionText;
+    end
+    else if (Index = FOpenIndex) or (Index = FPickedIndex) then
     begin
       FillRectangle(Canvas, Heading, Theme.Selection);
       TextColor := Theme.SelectionText;

@@ -202,7 +202,9 @@ procedure DrawDisabledText(const Canvas: TCanvas; Face: PFontFace; const Text: s
 begin
   if Face = nil then
     Exit;
-  DrawText(Canvas, Face^, X + 1, Y + 1, PChar(Text), Theme.Highlight);
+  { The emboss (none where the theme has it transparent). }
+  if AlphaOf(Theme.DisabledTextEmboss) <> 0 then
+    DrawText(Canvas, Face^, X + 1, Y + 1, PChar(Text), Theme.DisabledTextEmboss);
   DrawText(Canvas, Face^, X, Y, PChar(Text), Theme.DisabledText);
 end;
 
@@ -350,8 +352,11 @@ begin
   if Face = nil then
     Exit;
   Shown := TextWithoutMnemonic(Text);
-  DrawText(Canvas, Face^, X + 1, Y + 1, PChar(Shown), Theme.Highlight);
-  UnderlineMnemonic(Canvas, Face, Text, Shown, X + 1, Y + 1, Theme.Highlight);
+  if AlphaOf(Theme.DisabledTextEmboss) <> 0 then
+  begin
+    DrawText(Canvas, Face^, X + 1, Y + 1, PChar(Shown), Theme.DisabledTextEmboss);
+    UnderlineMnemonic(Canvas, Face, Text, Shown, X + 1, Y + 1, Theme.DisabledTextEmboss);
+  end;
   DrawText(Canvas, Face^, X, Y, PChar(Shown), Theme.DisabledText);
   UnderlineMnemonic(Canvas, Face, Text, Shown, X, Y, Theme.DisabledText);
 end;

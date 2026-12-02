@@ -676,7 +676,7 @@ checks.append(('display modes: a second display, driven natively',
 # The graphical checks below look at exact pixels of the Classic theme
 # (the look the system had first: its colours are what they name), so
 # the system's theme setting is Classic from here on; the display
-# server's own section switches to the default (Sunrise) and back while
+# server's own section switches to Sunrise and back while
 # it runs, to check the theme is followed live.
 type_on_serial(b'settings set -s Appearance/Theme classic; m=DONE; echo CLASSIC $m\r')
 checks.append(('theme: the system\'s setting set to Classic', wait_for('CLASSIC DONE', 10)))

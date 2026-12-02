@@ -199,7 +199,8 @@ uses
   Controls.Keys,
   Controls.Text,
   Controls.Buttons,
-  Controls.Painting;
+  Controls.Painting,
+  Controls.OutlinedParts;
 
 function LocalToday: TCalendarDate;
 var
@@ -789,9 +790,9 @@ begin
   DrawTextInBox(Canvas, Font, Caption, Face, AlignTextCenter, TextColor);
   if HasFocusFrame then
     if Selected then
-      DrawFocusFrame(Canvas, InflateRectangle(Face, -1), Theme.SelectionText)
+      DrawThemeFocusFrame(Canvas, InflateRectangle(Face, -1), Theme.SelectionText)
     else
-      DrawFocusFrame(Canvas, InflateRectangle(Face, -1), Theme.FieldText);
+      DrawThemeFocusFrame(Canvas, InflateRectangle(Face, -1), Theme.FieldText);
 end;
 
 procedure TCalendar.PaintHeader(var Canvas: TCanvas; const Parts: TCalendarLayout);

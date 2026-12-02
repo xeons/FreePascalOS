@@ -26,6 +26,10 @@
   Check marks: the sunken box of a check box, empty, ticked or (for a
   check box with a third state) partly filled, drawn wherever one is
   wanted: check boxes, the items of a checked list box, the date picker.
+  In the outlined look the box is rounded: outlined and white when
+  unchecked (the outline tinted with the accent under the pointer),
+  filled with the accent and a smooth tick (or bar) in the accent's
+  text colour when checked.
 }
 unit Controls.CheckMarks;
 
@@ -48,15 +52,20 @@ function CheckMarkSize: LongInt;
 { The box in Box (square, CheckMarkSize), its mark for State; greyed
   when not Enabled. }
 procedure DrawCheckMark(const Canvas: TCanvas; const Box: TRectangle; State: TCheckState; Enabled: Boolean);
+{ The same, lit when Hot (under the pointer). }
+procedure DrawCheckMarkHot(const Canvas: TCanvas; const Box: TRectangle; State: TCheckState; Enabled, Hot: Boolean);
 
 implementation
 
 uses
   Drawing.Bevels,
   Drawing.Shapes,
+  Drawing.Rasterizer,
+  Drawing.SmoothLines,
   Windowing.Theme,
   Windowing.Connection,
-  Controls.Painting;
+  Controls.Painting,
+  Controls.OutlinedParts;
 
 function CheckMarkSize: LongInt;
 begin
@@ -82,10 +91,54 @@ begin
   end;
 end;
 
+{ A smooth tick in Box: from the left middle down to two fifths across,
+  then up to the top right. }
+procedure DrawSmoothTick(const Canvas: TCanvas; const Box: TRectangle; Color: TColor);
+var
+  Points: array[0..2] of TPrecisePoint;
+  Width: Double;
+  Height: Double;
+begin
+  Width := RectangleWidth(Box);
+  Height := RectangleHeight(Box);
+  Points[0] := PrecisePoint(Box.Left + Width * 0.22, Box.Top + Height * 0.52);
+  Points[1] := PrecisePoint(Box.Left + Width * 0.42, Box.Top + Height * 0.72);
+  Points[2] := PrecisePoint(Box.Left + Width * 0.78, Box.Top + Height * 0.30);
+  DrawSmoothPolyline(Canvas, Points, Scaled(100) / 100 * 1.8, Color);
+end;
+
+procedure DrawOutlinedCheckMark(const Canvas: TCanvas; const Box: TRectangle; State: TCheckState;
+  Enabled, Hot: Boolean);
+var
+  MarkColor: TColor;
+  Bar: LongInt;
+begin
+  MarkColor := DrawOutlinedCheckBox(Canvas, Box, State <> CheckUnchecked, Hot, Enabled);
+  case State of
+    CheckChecked: DrawSmoothTick(Canvas, Box, MarkColor);
+    CheckMixed:
+      begin
+        Bar := Scaled(2);
+        FillRectangle(Canvas, MakeRectangle(Box.Left + Scaled(3), Box.Top + (RectangleHeight(Box) - Bar) div 2,
+          RectangleWidth(Box) - 2 * Scaled(3), Bar), MarkColor);
+      end;
+  end;
+end;
+
 procedure DrawCheckMark(const Canvas: TCanvas; const Box: TRectangle; State: TCheckState; Enabled: Boolean);
+begin
+  DrawCheckMarkHot(Canvas, Box, State, Enabled, False);
+end;
+
+procedure DrawCheckMarkHot(const Canvas: TCanvas; const Box: TRectangle; State: TCheckState; Enabled, Hot: Boolean);
 var
   MarkColor: TColor;
 begin
+  if Theme.OutlinedLook then
+  begin
+    DrawOutlinedCheckMark(Canvas, Box, State, Enabled, Hot);
+    Exit;
+  end;
   if Enabled then
   begin
     FillRectangle(Canvas, Box, Theme.Field);

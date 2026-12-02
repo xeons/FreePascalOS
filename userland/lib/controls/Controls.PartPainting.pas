@@ -70,7 +70,8 @@ uses
   Drawing.SmoothLines,
   Drawing.SmoothShapes,
   Windowing.Theme,
-  Windowing.Connection;
+  Windowing.Connection,
+  Controls.OutlinedParts;
 
 function GlyphStroke: Double;
 begin
@@ -85,6 +86,14 @@ var
 begin
   if Look = PartNormal then
     Exit;
+  if Theme.OutlinedLook then
+  begin
+    if Look = PartPressed then
+      DrawOutlinedFlatPart(Canvas, Box, PartStatePressed, False)
+    else
+      DrawOutlinedFlatPart(Canvas, Box, PartStateHot, False);
+    Exit;
+  end;
   if Look = PartPressed then
     Face := Theme.PressedButtonFace
   else

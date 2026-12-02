@@ -45,6 +45,7 @@ uses
   Drawing.Rasterizer,
   Drawing.SmoothLines,
   Drawing.SmoothShapes,
+  Drawing.SmoothRoundedRectangles,
   Drawing.Scaling,
   DrawingTest.Checks;
 
@@ -459,10 +460,56 @@ begin
   FreeSurface(Source);
 end;
 
+{ A rounded rectangle filled with a vertical gradient: the same shape as
+  filled with one colour, the first row the top colour, the last the
+  bottom one, and the middle in between. }
+procedure TestRoundedGradient;
+var
+  Surface: TSurface;
+  Plain: TSurface;
+  Canvas: TCanvas;
+  X: Integer;
+  Y: Integer;
+  SameShape: Boolean;
+  Middle: TColor;
+begin
+  Surface := NewSurface(20, 21, ColorBlack);
+  Plain := NewSurface(20, 21, ColorBlack);
+  BeginCanvas(Canvas, Surface);
+  FillSmoothRoundedRectangleGradient(Canvas, MakeRectangle(0, 0, 20, 21), 5, ColorWhite, ColorWhite);
+  BeginCanvas(Canvas, Plain);
+  FillSmoothRoundedRectangle(Canvas, MakeRectangle(0, 0, 20, 21), 5, ColorWhite);
+  SameShape := True;
+  for Y := 0 to 20 do
+    for X := 0 to 19 do
+      if GetSurfacePixel(Surface, X, Y) <> GetSurfacePixel(Plain, X, Y) then
+        SameShape := False;
+  Check('rounded gradient: one colour is the plain rounded fill', SameShape);
+  FillRectangle(Canvas, SurfaceBounds(Plain), ColorBlack);
+  BeginCanvas(Canvas, Surface);
+  FillRectangle(Canvas, SurfaceBounds(Surface), ColorBlack);
+  FillSmoothRoundedRectangleGradient(Canvas, MakeRectangle(0, 0, 20, 21), 5, $FFFF0000, $FF0000FF);
+  Middle := GetSurfacePixel(Surface, 10, 10);
+  Check('rounded gradient: red at the top, blue at the foot, half way between',
+    (GetSurfacePixel(Surface, 10, 0) = $FFFF0000) and (GetSurfacePixel(Surface, 10, 20) = $FF0000FF) and
+    (Abs(RedOf(Middle) - 128) <= 1) and (Abs(BlueOf(Middle) - 128) <= 1));
+  Check('rounded gradient: its corners cut', (GetSurfacePixel(Surface, 0, 0) = ColorBlack) and
+    (GetSurfacePixel(Surface, 19, 20) = ColorBlack) and (GetSurfacePixel(Surface, 0, 10) = Middle));
+  { Clipped to the canvas: nothing outside the clip changes. }
+  FillRectangle(Canvas, SurfaceBounds(Surface), ColorBlack);
+  NarrowCanvasClip(Canvas, MakeRectangle(0, 0, 10, 21));
+  FillSmoothRoundedRectangleGradient(Canvas, MakeRectangle(0, 0, 20, 21), 5, $FFFF0000, $FF0000FF);
+  Check('rounded gradient: clipped', (GetSurfacePixel(Surface, 15, 10) = ColorBlack) and
+    (GetSurfacePixel(Surface, 5, 10) = Middle));
+  FreeSurface(Surface);
+  FreeSurface(Plain);
+end;
+
 procedure TestSmoothing;
 begin
   TestRasterizer;
   TestSmoothEllipses;
+  TestRoundedGradient;
   TestSmoothLines;
   TestSmoothPolygons;
   TestSmoothScaling;

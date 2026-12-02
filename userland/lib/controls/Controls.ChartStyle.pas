@@ -61,8 +61,17 @@ type
     AxisLine: TColor;
     Tooltip: TColor;
     TooltipText: TColor;
-    { The sunken box of a framed chart. }
+    { The sunken box of a framed chart; or, when FrameRadius (logical
+      units) is above 0, a rounded outline of FrameOutline, FrameLine
+      pixels wide (the outlined look). }
     Frame: TBevelColors;
+    FrameRadius: LongInt;
+    FrameOutline: TColor;
+    FrameLine: LongInt;
+    { The first series' (and slice's) colour when it has none of its
+      own, instead of the palette's first: the theme's accent (0: the
+      palette's). }
+    Accent: TColor;
     LabelFace: PFontFace;
     TitleFace: PFontFace;
   end;
@@ -98,6 +107,10 @@ begin
   Result.Tooltip := $FFF4EFD8;
   Result.TooltipText := $FF000000;
   Result.Frame := SunkenBevel($FFFFFFFF, $FFE2DED6, $FF7E7A72, $FF35322D);
+  Result.FrameRadius := 0;
+  Result.FrameOutline := 0;
+  Result.FrameLine := 1;
+  Result.Accent := 0;
   Result.LabelFace := LabelFace;
   Result.TitleFace := TitleFace;
 end;
@@ -141,14 +154,18 @@ end;
 function SeriesColor(Model: TChartModel; SeriesIndex: LongInt; const Style: TChartStyle): TColor;
 begin
   Result := Model[SeriesIndex].Color;
-  if Result = 0 then
+  if (Result = 0) and (SeriesIndex = 0) and (Style.Accent <> 0) then
+    Result := Style.Accent
+  else if Result = 0 then
     Result := ChartPaletteColor(SeriesIndex, Style.Background);
 end;
 
 function SliceColor(Series: TChartSeries; PointIndex: LongInt; const Style: TChartStyle): TColor;
 begin
   Result := Series.Points[PointIndex].Color;
-  if Result = 0 then
+  if (Result = 0) and (PointIndex = 0) and (Style.Accent <> 0) then
+    Result := Style.Accent
+  else if Result = 0 then
     Result := ChartPaletteColor(PointIndex, Style.Background);
 end;
 

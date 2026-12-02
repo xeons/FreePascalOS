@@ -27,6 +27,14 @@
                       top, a one-line bevel of its own, and a heavy
                       black glyph; pale on an inactive window
 
+    outlined          a rounded square (Contour): a soft gradient
+                      with a quiet outline, the button family's hot
+                      gradient and accent-tinted edge under the pointer
+                      (the close button red with a white glyph), darker
+                      when held; thin anti-aliased glyphs; on an
+                      inactive window only the glyph, pale, until the
+                      pointer comes
+
   Either way a pressed button's glyph moves down and right as if pushed
   in. Pixel is a logical unit in pixels (at least 1): lines and glyphs
   grow with the scale.
@@ -54,6 +62,10 @@ type
     Pixel: LongInt;
     { How far the glyph's square is from the box's top and bottom. }
     GlyphMargin: LongInt;
+    { The outlined look: the corner radius and an outline's width
+      (pixels). }
+    Radius: LongInt;
+    Line: LongInt;
   end;
 
 procedure PaintTitleButton(const Canvas: TCanvas; const Box: TRectangle; const Look: TTitleButtonLook);
@@ -64,6 +76,8 @@ uses
   Drawing.Colors,
   Drawing.Bevels,
   Drawing.Shapes,
+  Drawing.SmoothLines,
+  Drawing.SmoothRoundedRectangles,
   Windowing.Theme;
 
 { A diagonal line Thickness pixels wide (from left to right). }
@@ -238,9 +252,127 @@ begin
     DrawGlyph(Canvas, GlyphSquare(Box, Look), Look.Glyph, 2 * Pixel, Pixel, GlyphColor, Face);
 end;
 
+{ A thin glyph, drawn with anti-aliased strokes Stroke pixels wide in
+  the square Glyph. }
+procedure DrawThinGlyph(const Canvas: TCanvas; const Glyph: TRectangle; Kind: TTitleGlyph; Stroke: Double;
+  Color: TColor);
+var
+  Left: Double;
+  Top: Double;
+  Size: Double;
+  Half: Double;
+  Part: LongInt;
+  Back: TRectangle;
+  Front: TRectangle;
+  Line: LongInt;
+begin
+  Size := RectangleWidth(Glyph);
+  Left := Glyph.Left;
+  Top := Glyph.Top;
+  Half := Stroke / 2;
+  Line := Round(Stroke);
+  if Line < 1 then
+    Line := 1;
+  case Kind of
+    GlyphClose:
+      begin
+        DrawSmoothLine(Canvas, Left + Half, Top + Half, Left + Size - Half, Top + Size - Half, Stroke, Color);
+        DrawSmoothLine(Canvas, Left + Size - Half, Top + Half, Left + Half, Top + Size - Half, Stroke, Color);
+      end;
+    GlyphMinimize:
+      FillRectangle(Canvas, MakeRectangle(Glyph.Left, Glyph.Top + (RectangleHeight(Glyph) - Line) div 2,
+        RectangleWidth(Glyph), Line), Color);
+    GlyphMaximize:
+      DrawSmoothRoundedRectangleOutline(Canvas, Glyph, Line, Line, Color);
+    GlyphRestore:
+      begin
+        Part := RectangleWidth(Glyph) - RectangleWidth(Glyph) div 4;
+        Back := MakeRectangle(Glyph.Right - Part, Glyph.Top, Part, Part);
+        Front := MakeRectangle(Glyph.Left, Glyph.Bottom - Part, Part, Part);
+        { Of the window behind, only what the front one leaves: its top
+          and right sides and the ends of its left and bottom ones. }
+        FillRectangle(Canvas, MakeRectangle(Back.Left, Back.Top, RectangleWidth(Back), Line), Color);
+        FillRectangle(Canvas, MakeRectangle(Back.Right - Line, Back.Top, Line, RectangleHeight(Back)), Color);
+        FillRectangle(Canvas, MakeRectangle(Back.Left, Back.Top, Line, Front.Top - Back.Top), Color);
+        FillRectangle(Canvas, MakeRectangle(Front.Right, Back.Bottom - Line, Back.Right - Front.Right, Line), Color);
+        DrawSmoothRoundedRectangleOutline(Canvas, Front, Line, Line, Color);
+      end;
+  end;
+end;
+
+procedure PaintOutlinedButton(const Canvas: TCanvas; const Box: TRectangle; const Look: TTitleButtonLook);
+var
+  Top: TColor;
+  Bottom: TColor;
+  Edge: TColor;
+  GlyphColor: TColor;
+  Glyph: TRectangle;
+  Inset: LongInt;
+  Close: Boolean;
+  Shown: Boolean;
+begin
+  Close := Look.Glyph = GlyphClose;
+  Shown := True;
+  GlyphColor := Theme.TitleButtonGlyph;
+  if Look.Pressed and Close then
+  begin
+    Top := MixColors(Theme.CloseButtonHot, $FF000000, 50);
+    Bottom := Top;
+    Edge := MixColors(Theme.CloseButtonHot, $FF000000, 90);
+    GlyphColor := Theme.CloseButtonHotGlyph;
+  end
+  else if Look.Hot and Close then
+  begin
+    Top := MixColors(Theme.CloseButtonHot, $FFFFFFFF, 30);
+    Bottom := Theme.CloseButtonHot;
+    Edge := MixColors(Theme.CloseButtonHot, $FF000000, 60);
+    GlyphColor := Theme.CloseButtonHotGlyph;
+  end
+  else if Look.Pressed then
+  begin
+    Top := Theme.ButtonPressedTop;
+    Bottom := Theme.ButtonPressedBottom;
+    Edge := Theme.OutlineHot;
+  end
+  else if Look.Hot then
+  begin
+    Top := Theme.ButtonHotTop;
+    Bottom := Theme.ButtonHotBottom;
+    Edge := Theme.OutlineHot;
+  end
+  else if Look.Active then
+  begin
+    { Quiet: a light face over the tinted bar, a soft edge. }
+    Top := FadeColor(Theme.ButtonTop, $C0);
+    Bottom := FadeColor(Theme.ButtonBottom, $A0);
+    Edge := MixColors(Theme.Outline, Theme.ActiveTitleEnd, 110);
+  end
+  else
+  begin
+    Shown := False;
+    Top := 0;
+    Bottom := 0;
+    Edge := 0;
+    GlyphColor := Theme.InactiveTitleButtonGlyph;
+  end;
+  if Shown then
+  begin
+    FillSmoothRoundedRectangleGradient(Canvas, InflateRectangle(Box, -1), Look.Radius - 1, Top, Bottom);
+    DrawSmoothRoundedRectangleOutline(Canvas, Box, Look.Radius, Look.Line, Edge);
+  end;
+  { The glyph a little smaller than the bold looks' (a margin more). }
+  Inset := Look.Pixel;
+  Glyph := InflateRectangle(GlyphSquare(Box, Look), -Inset);
+  if RectangleWidth(Glyph) < 4 then
+    Glyph := GlyphSquare(Box, Look);
+  DrawThinGlyph(Canvas, Glyph, Look.Glyph, 1.25 * Look.Pixel, GlyphColor);
+end;
+
 procedure PaintTitleButton(const Canvas: TCanvas; const Box: TRectangle; const Look: TTitleButtonLook);
 begin
-  if Theme.TintedTitleButtons then
+  if Theme.OutlinedLook then
+    PaintOutlinedButton(Canvas, Box, Look)
+  else if Theme.TintedTitleButtons then
     PaintTintedButton(Canvas, Box, Look)
   else
     PaintPlainButton(Canvas, Box, Look);

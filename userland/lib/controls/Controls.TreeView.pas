@@ -202,7 +202,8 @@ uses
   Controls.Keys,
   Controls.Text,
   Controls.ListBox,
-  Controls.Painting;
+  Controls.Painting,
+  Controls.OutlinedParts;
 
 const
   IndentStep = 16;
@@ -675,8 +676,7 @@ var
   Size: LongInt;
 begin
   Box := MakeRectangle(0, 0, RectangleWidth(PixelBounds), RectangleHeight(PixelBounds));
-  FillRectangle(Canvas, Box, Theme.Field);
-  DrawSunkenBevel(Canvas, Box);
+  DrawFieldBox(Canvas, Box, Theme.Field, Focused, Enabled);
   Right := RectangleWidth(Box) - BevelWidth;
   if FScrollBar.Visible then
     Right := Right - RectangleWidth(FScrollBar.PixelBounds);
@@ -719,7 +719,7 @@ begin
       DrawTextInBox(Inner, ControlFace, Node.Text, InflateRectangle(TextBox, -Scaled(2)), AlignTextLeft,
         Theme.SelectionText);
       if Focused and (Node = FSelected) then
-        DrawFocusFrame(Inner, TextBox, Theme.SelectionText);
+        DrawThemeFocusFrame(Inner, TextBox, Theme.SelectionText);
     end
     else
       DrawTextInBox(Inner, ControlFace, Node.Text, InflateRectangle(TextBox, -Scaled(2)), AlignTextLeft,

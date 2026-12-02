@@ -97,6 +97,8 @@ extern "C" {
 #define FPOS_WINDOW_RESIZABLE 0x02
 #define FPOS_WINDOW_TOPMOST 0x04
 #define FPOS_WINDOW_NO_ACTIVATE 0x08
+#define FPOS_WINDOW_DESKTOP 0x10
+#define FPOS_WINDOW_POPUP_SHAPE 0x20
 
 /* EventKey's code: scan code set 1, extended keys with this bit. */
 #define FPOS_KEY_CODE_EXTENDED 0x100

@@ -3152,6 +3152,37 @@ framebuffer (`Server.Composer`, `Server.Presentation`) and, on a display
 that needs it, flushed by those rectangles (their bounding rectangle
 past eight).
 
+In a theme with rounded corners and shadows (Contour) a window has a
+shape (`Server.WindowShapes`): a framed window's corners are cut round at
+the theme's window radius (8 logical units) and a pop-up's - a window
+created with `WindowPopupShape` (menus, drop-down lists, tooltips) - at
+its menu radius (6), each over a soft shadow; a maximized window, and
+every window of Sunrise or Classic, stays a plain rectangle. The
+corners are composed, not painted by programs: before a window is drawn
+the back buffer's pixels under its four corner squares (what is behind
+it, already composed) are kept, and after its frame, surface and outline
+each pixel of those squares becomes what was behind mixed with the
+window by how much of the pixel the quarter circle covers
+(`Server.WindowCorners`, 8x8 samples a pixel, kept per radius), so a
+corner is anti-aliased over the desktop or another window. The shadow
+is the frame moved down by the theme's offset and blurred by a Gaussian
+of half the shadow's size, the product of two error-function profiles
+(across and down), in the theme's shadow colour, drawn before the window
+and only where it does not cover it (`Server.WindowShadows`). A window's
+visual rectangle (frame and shadow) is what is damaged when it appears,
+goes or moves; a move copies only what the window covers fully (its
+frame less the corner squares) and treats the shadows of the windows
+above as covering, so `--check-moves` still finds every move exact.
+The pointer goes through cut corners to what is behind, and a sizable
+window is grabbed up to `ResizeMargin` units outside its frame, which
+in Contour is a single outline. The outlined frame is a title bar
+tinted with the accent (neutral when inactive) above a separator line,
+the face round the rest, and a crisp outline (one line, two from 175%)
+drawn after the surface along the rounded edge; title buttons are
+rounded squares a gap apart with thin anti-aliased glyphs, quiet until
+the pointer comes (the button family's hot gradient and an accent-tinted
+edge), the close button red with a white glyph.
+
 The pointer is never composed (`Server.PointerPresenting`): on the
 screen it is on, a display with a hardware cursor draws it, given the
 pointer's picture for that screen's scale when the shape or the scale
@@ -3720,15 +3751,36 @@ receiver that is freed takes its queued messages with it.
 
 `Windowing.Theme` holds the theme as data: every colour, metric
 (logical units) and style flag the display server's frames, the desktop
-shell and the controls use, documented field by field in the unit. Two
-themes are built in, filling the same record: Sunrise
-(`Windowing.SunriseTheme`, the default: golden title bars running down,
+shell and the controls use, documented field by field in the unit. Four
+themes are built in, filling the same record: Contour
+(`Windowing.ContourTheme`, the default: clean light surfaces, every
+control with a crisp one-line outline and rounded corners - controls 5,
+menus 6, windows 8 units - gentle vertical gradients on buttons, soft
+shadows under windows and pop-ups, Noto Sans and DejaVu Sans Mono) and
+Contour Dark (the same on dark surfaces), both following an accent
+colour; Sunrise
+(`Windowing.SunriseTheme`: golden title bars running down,
 gold bevelled title buttons with heavy glyphs and a window icon, a
 lavender-grey face, gold header bands and a navy section variant, a
 navy selection, a blue-violet wallpaper) and Classic
 (`Windowing.ClassicTheme`: the first look, pixel for pixel). Which one
-is used is the system's setting `Appearance/Theme` (`sunrise`,
-`classic`; `Windowing.ThemeSettings`), the same for every user. Anyone
+is used is the system's setting `Appearance/Theme` (`contour`,
+`contour-dark`, `sunrise`, `classic`; `Windowing.ThemeSettings`), the
+same for every user. A theme with `AccentFollowsSetting` takes its
+accent from `Appearance/Accent` (a preset's name - blue, the default,
+indigo, violet, pink, red, orange, amber, green, teal, graphite - or
+`#rrggbb`; `SystemRequestSetAccent` = 14, anyone may) and works out
+every colour that shows a choice from it (`Windowing.Accents`,
+`ApplyAccent`): the hot and pressed shades, a pale tint (rows under the
+pointer, a checked tool button), the primary button's gradient, the
+selection, the focus ring, links (darkened until they read on the field
+at 4.5:1), progress, sliders, the calendar's bar, section bands, the
+active title bar's tint and the window's outline, the Start button, the
+wallpaper and the lock screen; text on the accent is white or near-black,
+whichever has the higher contrast (WCAG's relative luminance). The
+Control Panel's Appearance page picks it from ten swatches or the colour
+dialog (`ControlPanel.AccentPicker`) and previews the theme with it.
+Anyone
 may change it: the Control Panel's Appearance page (a list and a
 preview, `ControlPanel.AppearancePage`, `ControlPanel.ThemePreview`)
 asks the system settings service (`SystemRequestSetTheme` = 13), and
@@ -3744,8 +3796,10 @@ is). Header bands are
 `Controls.HeaderBands` (gold or navy; a plain label where the theme
 does not band panels), the Start menu's side band `Controls.MenuBand`
 (a menu's `SideBand` text). The theme also holds the font families:
-the interface's text (`TextFamily`, DejaVu Sans, proportional, TrueType)
-and a monospaced one (`FixedFamily`, Terminus, bitmap). `Windowing.Fonts`
+the interface's text (`TextFamily`: Noto Sans in Contour, DejaVu Sans
+in Sunrise and Classic; proportional, TrueType) and a monospaced one
+(`FixedFamily`: DejaVu Sans Mono in Contour, TrueType; Terminus, bitmap,
+in Sunrise and Classic). `Windowing.Fonts`
 lists each family once and picks faces from them at the display's DPI:
 the theme's text face (`TextFace`, `BoldTextFace`, `FontFace`) and the
 monospaced one (`FixedTextFace`, `FixedFontFace`), or any family by name
@@ -3764,9 +3818,30 @@ program's own icons smoothly.
 
 How the controls are painted is part of the theme too: a block of
 `Windowing.Theme` fields (style flags and the colours only some controls
-use) set by `LoadModernControlLook` (the default) or
+use) set by `LoadModernControlLook` (Sunrise's) or
 `LoadClassicControlLook` (exactly the earlier look, for the Classic
-theme and the pixel tests written for it). `Controls.Painting` holds the
+theme and the pixel tests written for it). With `OutlinedLook` (Contour)
+the controls draw the pieces of `Controls.OutlinedParts` instead of
+bevels: rounded buttons with a neutral gradient whose edge and foot take
+the accent under the pointer, darker and shaded along the top when held,
+flat and quiet when disabled, the default button in the accent's
+gradient with its text colour; fields (edit boxes, memos, lists, trees,
+grids, combo and date boxes) white with an outline that turns the accent
+and doubles when focused; a focus ring (`FocusRingWidth`, `FocusRingGap`
+outside, the accent a little translucent) that the parent draws round a
+focused button, check box, radio button, slider, tab or swatch
+(`TControl.ShowsFocusRing`, `FocusRingBounds`, `FocusRingRadius`; the
+ring's area is drawn again with the control); check boxes and radio
+buttons filled with the accent when checked; slim scroll bars (a rounded
+rail and outlined thumb, chevrons for arrows, nothing in their corners);
+menus white with a rounded accent bar on the hot item; tabs as captions
+with the accent's bar under the chosen one over a rounded page frame;
+rounded progress and slider fills in the accent; group boxes as rounded
+separator-coloured frames with a bold caption; flat list headers with
+separators; soft rounded faces on tool and part buttons; charts framed
+by a rounded outline, the first series in the accent. Every other bevel,
+edge and etched line is drawn as an outline or a separator, and disabled
+text has no emboss (`DisabledTextEmboss` transparent). `Controls.Painting` holds the
 pieces they are painted from: bevels and edges whose lines grow with the
 scale when `ScaledBevelLines` is set (`BevelLine` pixels a line: one up
 to 150%, two from 175%; `BevelWidth` is a whole two-line bevel, what a
@@ -4792,9 +4867,10 @@ another program). Its parts:
   a scrollback of 2000 lines; resizing keeps the cursor's line on the
   screen (lines above it go to the scrollback, and come back when it
   grows).
-- `Terminal.View`: a control drawing the cells in Terminus
-  (`FixedFontFace`) at 11 points at the window's DPI (10x18 pixels at
-  100 DPI), a block cursor (an outline without the focus), with a
+- `Terminal.View`: a control drawing the cells in the theme's
+  monospaced family (`FixedFontFace`: Terminus in Sunrise and Classic,
+  DejaVu Sans Mono in Contour) at 11 points at the window's DPI (10x18
+  pixels at 100 DPI in Terminus), a block cursor (an outline without the focus), with a
   scroll bar; its size gives the rows and columns, which go to the
   pseudo-terminal (`ControlSetConsoleSize`). Keys become what a
   terminal sends (`Terminal.Keys`: characters as UTF-8, Ctrl+letters as

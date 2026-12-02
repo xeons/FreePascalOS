@@ -91,7 +91,8 @@ uses
   Windowing.Connection,
   Controls.Keys,
   Controls.Text,
-  Controls.Painting;
+  Controls.Painting,
+  Controls.OutlinedParts;
 
 const
   { U+2022, the bullet, in UTF-8: what each character shows as. }
@@ -254,10 +255,9 @@ var
 begin
   Box := MakeRectangle(0, 0, RectangleWidth(PixelBounds), RectangleHeight(PixelBounds));
   if Enabled then
-    FillRectangle(Canvas, Box, Theme.Field)
+    DrawFieldBox(Canvas, Box, Theme.Field, Focused, True)
   else
-    FillRectangle(Canvas, Box, Theme.Face);
-  DrawSunkenBevel(Canvas, Box);
+    DrawFieldBox(Canvas, Box, Theme.Face, False, False);
   if ControlFace = nil then
     Exit;
   Inner := Canvas;

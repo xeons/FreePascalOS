@@ -119,7 +119,8 @@ uses
   Controls.IconTheme,
   Controls.CheckMarks,
   Controls.ListViewPainting,
-  Controls.Painting;
+  Controls.Painting,
+  Controls.OutlinedParts;
 
 const
   CellPadding = 4;
@@ -371,7 +372,7 @@ begin
         RectangleWidth(NameBox), LineHeight), AlignTextCenter, Color);
   end;
   if State.Focused then
-    DrawFocusFrame(Canvas, InflateRectangle(Cell, -Scaled(1)), TextColorFor(State, False));
+    DrawThemeFocusFrame(Canvas, InflateRectangle(Cell, -Scaled(1)), TextColorFor(State, False));
 end;
 
 procedure PaintSmallItem(const Canvas: TCanvas; Item: TItemViewItem; Mode: TItemViewMode; const Cell: TRectangle;
@@ -396,7 +397,7 @@ begin
     DrawTextInBox(Canvas, ControlFace, Item.Caption, MakeRectangle(NameBox.Left + Scaled(2), NameBox.Top,
       RectangleWidth(NameBox) - Scaled(2), RectangleHeight(NameBox)), AlignTextLeft, TextColorFor(State, Item.Dimmed));
   if State.Focused then
-    DrawFocusFrame(Canvas, Highlight, TextColorFor(State, False));
+    DrawThemeFocusFrame(Canvas, Highlight, TextColorFor(State, False));
 end;
 
 function AlignmentOf(Value: LongInt): THorizontalAlignment;
@@ -446,7 +447,7 @@ begin
     Left := Left + Columns.Widths[Index];
   end;
   if State.Focused then
-    DrawFocusFrame(Canvas, Row, Color);
+    DrawThemeFocusFrame(Canvas, Row, Color);
 end;
 
 { A meter: a sunken well filled to Permille (the theme's progress
@@ -498,7 +499,7 @@ begin
     DrawTextInBox(Canvas, ControlFace, Item.Cells[TileColumns[Index]], Line, AlignTextLeft, QuieterColorFor(State));
   end;
   if State.Focused then
-    DrawFocusFrame(Canvas, InflateRectangle(Cell, -Scaled(1)), TextColorFor(State, False));
+    DrawThemeFocusFrame(Canvas, InflateRectangle(Cell, -Scaled(1)), TextColorFor(State, False));
 end;
 
 procedure PaintContentItem(const Canvas: TCanvas; Item: TItemViewItem; Mode: TItemViewMode; const Cell: TRectangle;
@@ -542,7 +543,7 @@ begin
   end;
   DrawHorizontalLine(Canvas, Cell.Left, Cell.Right, Cell.Bottom - 1, MixColors(Theme.Field, Theme.Shadow, 110));
   if State.Focused then
-    DrawFocusFrame(Canvas, MakeRectangle(Cell.Left, Cell.Top, RectangleWidth(Cell), RectangleHeight(Cell) - 1),
+    DrawThemeFocusFrame(Canvas, MakeRectangle(Cell.Left, Cell.Top, RectangleWidth(Cell), RectangleHeight(Cell) - 1),
       TextColorFor(State, False));
 end;
 

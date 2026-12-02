@@ -59,7 +59,8 @@ uses
   Controls.ChartAxisPainting,
   Controls.ChartSeriesPainting,
   Controls.ChartPiePainting,
-  Controls.ChartTooltip;
+  Controls.ChartTooltip,
+  Drawing.SmoothRoundedRectangles;
 
 procedure PaintTitle(const Canvas: TCanvas; Model: TChartModel; const Layout: TChartLayout; const Style: TChartStyle);
 var
@@ -87,7 +88,10 @@ var
   HoverLegend: LongInt;
 begin
   ComputeChartLayout(Model, Style, Bounds, Layout);
-  if Model.Framed then
+  if Model.Framed and (Style.FrameRadius > 0) then
+    DrawSmoothRoundedRectangleOutline(Canvas, Bounds, ChartPixels(Style, Style.FrameRadius), Style.FrameLine,
+      Style.FrameOutline)
+  else if Model.Framed then
     DrawBevel(Canvas, Bounds, Style.Frame);
   FillRectangle(Canvas, Layout.Inner, Style.Background);
   HoverSeries := -1;

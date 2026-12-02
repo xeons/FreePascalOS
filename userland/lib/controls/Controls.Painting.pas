@@ -28,6 +28,11 @@
   so: Theme.ScaledBevelLines; one pixel each otherwise), etched lines,
   the golden and navy header bands, arrows, and grips.
 
+  In the outlined look (Theme.OutlinedLook) the same calls draw flat:
+  a bevel is a crisp outline (Theme.Outline), an edge or an etched line
+  a separator (Theme.Separator), a grip's dots plain; controls that
+  have a rounded look of their own draw it with Controls.OutlinedParts.
+
   BevelLine is the width of one line in pixels, BevelWidth that of a
   whole two-line bevel: what a sunken field keeps clear inside its
   edge.
@@ -112,6 +117,11 @@ end;
 
 procedure DrawThemeBevel(const Canvas: TCanvas; const Rectangle: TRectangle; const Colors: TBevelColors);
 begin
+  if Theme.OutlinedLook then
+  begin
+    DrawThickOutline(Canvas, Rectangle, BevelLine, Theme.Outline);
+    Exit;
+  end;
   DrawThemeEdge(Canvas, Rectangle, Colors.OuterLight, Colors.OuterShade);
   DrawThemeEdge(Canvas, InflateRectangle(Rectangle, -BevelLine), Colors.InnerLight, Colors.InnerShade);
 end;
@@ -128,22 +138,42 @@ end;
 
 procedure DrawRaisedEdge(const Canvas: TCanvas; const Rectangle: TRectangle);
 begin
+  if Theme.OutlinedLook then
+  begin
+    DrawThickOutline(Canvas, Rectangle, BevelLine, Theme.Separator);
+    Exit;
+  end;
   DrawThemeEdge(Canvas, Rectangle, Theme.Highlight, Theme.Shadow);
 end;
 
 procedure DrawSunkenEdge(const Canvas: TCanvas; const Rectangle: TRectangle);
 begin
+  if Theme.OutlinedLook then
+  begin
+    DrawThickOutline(Canvas, Rectangle, BevelLine, Theme.Separator);
+    Exit;
+  end;
   DrawThemeEdge(Canvas, Rectangle, Theme.Shadow, Theme.Highlight);
 end;
 
 procedure DrawEtchedHorizontalLine(const Canvas: TCanvas; Left, Right, Top: LongInt);
 begin
+  if Theme.OutlinedLook then
+  begin
+    FillRectangle(Canvas, MakeRectangle(Left, Top, Right - Left, BevelLine), Theme.Separator);
+    Exit;
+  end;
   FillRectangle(Canvas, MakeRectangle(Left, Top, Right - Left, BevelLine), Theme.Shadow);
   FillRectangle(Canvas, MakeRectangle(Left, Top + BevelLine, Right - Left, BevelLine), Theme.Highlight);
 end;
 
 procedure DrawEtchedVerticalLine(const Canvas: TCanvas; Left, Top, Bottom: LongInt);
 begin
+  if Theme.OutlinedLook then
+  begin
+    FillRectangle(Canvas, MakeRectangle(Left, Top, BevelLine, Bottom - Top), Theme.Separator);
+    Exit;
+  end;
   FillRectangle(Canvas, MakeRectangle(Left, Top, BevelLine, Bottom - Top), Theme.Shadow);
   FillRectangle(Canvas, MakeRectangle(Left + BevelLine, Top, BevelLine, Bottom - Top), Theme.Highlight);
 end;
@@ -241,6 +271,11 @@ end;
 { A raised dot: a highlight square with its shadow down and right. }
 procedure DrawGripDot(const Canvas: TCanvas; X, Y, Size: LongInt);
 begin
+  if Theme.OutlinedLook then
+  begin
+    FillRectangle(Canvas, MakeRectangle(X, Y, Size, Size), Theme.Outline);
+    Exit;
+  end;
   FillRectangle(Canvas, MakeRectangle(X + Size div 2, Y + Size div 2, Size, Size), Theme.Shadow);
   FillRectangle(Canvas, MakeRectangle(X, Y, Size, Size), Theme.Highlight);
 end;

@@ -29,6 +29,11 @@
   The arrows move by one step, a click in the track by a page, dragging
   the thumb anywhere in between; the wheel over it steps too. Each
   change is announced (OnChange, NotifyChanged).
+
+  In the outlined look it is slim: a rounded rail, a rounded outlined
+  thumb (tinted with the accent while dragged) and small chevrons for
+  arrows, nothing drawn in its corners, so it sits inside a rounded
+  field without covering its edge.
 }
 unit Controls.ScrollBar;
 
@@ -66,6 +71,7 @@ type
     function Along(X, Y: LongInt): LongInt;
     function SpanRectangle(Start, Size: LongInt): TRectangle;
     procedure DrawArrow(const Canvas: TCanvas; const Box: TRectangle; Backward: Boolean);
+    procedure PaintOutlined(var Canvas: TCanvas);
   protected
     procedure Paint(var Canvas: TCanvas); override;
     procedure PointerDown(X, Y: LongInt; Button: LongWord); override;
@@ -93,7 +99,9 @@ uses
   Windowing.Theme,
   Windowing.Connection,
   Controls.Buttons,
-  Controls.Painting;
+  Controls.Painting,
+  Controls.OutlinedParts,
+  Controls.PartPainting;
 
 constructor TScrollBar.Create(AParent: TControl);
 begin
@@ -239,8 +247,50 @@ begin
   FillPolygon(Canvas, Points, Theme.FaceText);
 end;
 
+procedure TScrollBar.PaintOutlined(var Canvas: TCanvas);
+const
+  Directions: array[TScrollBarKind, Boolean] of TArrowDirection = ((ArrowDown, ArrowUp), (ArrowRight, ArrowLeft));
+var
+  Margin: LongInt;
+  Rail: TRectangle;
+  Thumb: TRectangle;
+  Arrow: LongInt;
+  GlyphColor: TColor;
+begin
+  Margin := Scaled(2);
+  Arrow := ArrowLength;
+  GlyphColor := Theme.Outline;
+  if not Enabled then
+    GlyphColor := Theme.OutlineDisabled;
+  { The rail along the track, between the arrows. }
+  Rail := InflateRectangle(SpanRectangle(Arrow, TrackLength), -Margin);
+  if FKind = ScrollVertical then
+    Rail := MakeRectangle(Rail.Left, Rail.Top - Margin, RectangleWidth(Rail), RectangleHeight(Rail) + 2 * Margin)
+  else
+    Rail := MakeRectangle(Rail.Left - Margin, Rail.Top, RectangleWidth(Rail) + 2 * Margin, RectangleHeight(Rail));
+  FillRoundedBox(Canvas, Rail, (Breadth - 2 * Margin) div 2, Theme.ScrollTrack);
+  DrawChevronGlyph(Canvas, SpanRectangle(0, Arrow), Directions[FKind, True], Breadth div 3, GlyphColor);
+  DrawChevronGlyph(Canvas, SpanRectangle(Length - Arrow, Arrow), Directions[FKind, False], Breadth div 3, GlyphColor);
+  if not Enabled or (FMaximum - FMinimum <= FPageSize) then
+    Exit;
+  Thumb := InflateRectangle(SpanRectangle(ThumbStart, ThumbLength), -Margin);
+  if FKind = ScrollVertical then
+    Thumb := MakeRectangle(Thumb.Left, Thumb.Top - Margin, RectangleWidth(Thumb), RectangleHeight(Thumb) + 2 * Margin)
+  else
+    Thumb := MakeRectangle(Thumb.Left - Margin, Thumb.Top, RectangleWidth(Thumb) + 2 * Margin, RectangleHeight(Thumb));
+  if FDragging then
+    DrawOutlinedBox(Canvas, Thumb, (Breadth - 2 * Margin) div 2, Theme.AccentSoft, Theme.Accent)
+  else
+    DrawOutlinedBox(Canvas, Thumb, (Breadth - 2 * Margin) div 2, Theme.ButtonBottom, Theme.Outline);
+end;
+
 procedure TScrollBar.Paint(var Canvas: TCanvas);
 begin
+  if Theme.OutlinedLook then
+  begin
+    PaintOutlined(Canvas);
+    Exit;
+  end;
   { The track: lighter than the face. }
   FillRectangle(Canvas, MakeRectangle(0, 0, RectangleWidth(PixelBounds), RectangleHeight(PixelBounds)),
     Theme.ScrollTrack);
@@ -269,6 +319,7 @@ begin
   begin
     FDragging := True;
     FDragOffset := Point - ThumbStart;
+    Invalidate;
   end;
 end;
 
@@ -288,6 +339,8 @@ end;
 
 procedure TScrollBar.PointerUp(X, Y: LongInt; Button: LongWord);
 begin
+  if FDragging then
+    Invalidate;
   FDragging := False;
 end;
 

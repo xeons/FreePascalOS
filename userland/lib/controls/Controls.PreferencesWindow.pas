@@ -121,7 +121,8 @@ uses
   Controls.Panels,
   Controls.Painting,
   Controls.IconTheme,
-  Controls.LayoutRules;
+  Controls.LayoutRules,
+  Controls.OutlinedParts;
 
 const
   SelectorHeight = 62;
@@ -182,12 +183,22 @@ begin
         DrawHeaderBand(Canvas, Pane, BandHeader);
         TextColor := HeaderBandText(BandHeader);
       end
+      else if Theme.OutlinedLook then
+      begin
+        DrawOutlinedFlatPart(Canvas, Pane, PartStateNormal, True);
+        TextColor := Theme.FaceText;
+      end
       else
       begin
         FillRectangle(Canvas, Pane, Theme.Face);
         DrawSunkenEdge(Canvas, Pane);
         TextColor := Theme.FaceText;
       end;
+    end
+    else if (Index = FHot) and Theme.OutlinedLook then
+    begin
+      DrawOutlinedFlatPart(Canvas, Pane, PartStateHot, False);
+      TextColor := Theme.FaceText;
     end
     else if Index = FHot then
     begin

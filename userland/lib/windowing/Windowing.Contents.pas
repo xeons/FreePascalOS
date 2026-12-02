@@ -35,6 +35,8 @@ interface
 uses
   Windowing.Protocol,
   Windowing.Theme,
+  Windowing.Accents,
+  Windowing.ContourTheme,
   Windowing.SunriseTheme,
   Windowing.ClassicTheme,
   Windowing.ThemeSettings,

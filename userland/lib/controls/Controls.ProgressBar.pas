@@ -57,6 +57,7 @@ type
     procedure MarqueeTicked(Sender: TTimer);
     procedure PaintBlocks(const Canvas: TCanvas; const Well: TRectangle);
     procedure PaintStripes(const Canvas: TCanvas; const Well: TRectangle);
+    procedure PaintOutlined(var Canvas: TCanvas; const Box: TRectangle);
   protected
     procedure Paint(var Canvas: TCanvas); override;
   public
@@ -78,7 +79,8 @@ uses
   Windowing.Theme,
   Windowing.Connection,
   Controls.LayoutRules,
-  Controls.Painting;
+  Controls.Painting,
+  Controls.OutlinedParts;
 
 const
   { Logical units. }
@@ -213,12 +215,51 @@ begin
   end;
 end;
 
+{ The outlined look: a rounded trough with an outline, filled from the
+  left with a rounded bar in the accent's gradient; a marquee's stripes
+  run in its straight middle over the accent's tint. }
+procedure TProgressBar.PaintOutlined(var Canvas: TCanvas; const Box: TRectangle);
+var
+  Radius: LongInt;
+  Well: TRectangle;
+  Filled: LongInt;
+  Inner: LongInt;
+begin
+  Radius := RectangleHeight(Box) div 2;
+  if Radius > ControlRadius then
+    Radius := ControlRadius;
+  DrawOutlinedBox(Canvas, Box, Radius, Theme.ProgressTrough, Theme.Outline);
+  Well := InflateRectangle(Box, -Scaled(2));
+  Inner := Radius - Scaled(2);
+  if Inner < 1 then
+    Inner := 1;
+  if FMarquee then
+  begin
+    FillRoundedBox(Canvas, Well, Inner, Theme.MarqueeBackground);
+    PaintStripes(Canvas, MakeRectangle(Well.Left + Inner, Well.Top, RectangleWidth(Well) - 2 * Inner,
+      RectangleHeight(Well)));
+    Exit;
+  end;
+  if FMaximum <= FMinimum then
+    Exit;
+  Filled := Int64(RectangleWidth(Well)) * (FPosition - FMinimum) div (FMaximum - FMinimum);
+  if Filled <= 0 then
+    Exit;
+  FillRoundedGradient(Canvas, MakeRectangle(Well.Left, Well.Top, Filled, RectangleHeight(Well)), Inner,
+    Theme.AccentHot, Theme.Accent);
+end;
+
 procedure TProgressBar.Paint(var Canvas: TCanvas);
 var
   Box: TRectangle;
   Well: TRectangle;
 begin
   Box := MakeRectangle(0, 0, RectangleWidth(PixelBounds), RectangleHeight(PixelBounds));
+  if Theme.OutlinedLook then
+  begin
+    PaintOutlined(Canvas, Box);
+    Exit;
+  end;
   FillRectangle(Canvas, Box, Theme.ProgressTrough);
   DrawSunkenEdge(Canvas, Box);
   Well := InflateRectangle(Box, -Scaled(2));

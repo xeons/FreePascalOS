@@ -26,10 +26,13 @@
   The theme: the system's colours, metrics and a few style flags, the
   same for the display server (window frames), the desktop shell and
   programs (controls). It is data: every built-in theme fills the same
-  record (Windowing.SunriseTheme, the default, and Windowing.ClassicTheme,
-  the look the system had first), and the one in use is chosen by the
-  setting Appearance/Theme (Windowing.ThemeSettings), changeable while
-  everything runs.
+  record (Windowing.ContourTheme, the default, and its dark variant;
+  Windowing.SunriseTheme; Windowing.ClassicTheme, the look the system
+  had first), and the one in use is chosen by the setting
+  Appearance/Theme (Windowing.ThemeSettings), changeable while
+  everything runs. A theme may take its accent from the setting
+  Appearance/Accent and work its colours out from it
+  (Windowing.Accents).
 
   Metrics are in logical units (1/96 inch) and become pixels with the
   display's scale; the 3D edges stay one pixel per line, as edges look
@@ -293,13 +296,87 @@ type
     SplitterGrip: Boolean;
     { A scroll bar's track. }
     ScrollTrack: TColor;
+
+    { --- The outlined look and the accent (Contour) ------------------- }
+    { Controls and frames are drawn as rounded shapes with a crisp
+      outline (OutlineWidth pixels) and gentle gradients, with the
+      accent for what is chosen, checked, filled or focused, instead of
+      bevels (Controls.OutlinedParts, the display server's frames). }
+    OutlinedLook: Boolean;
+    { The accent comes from the setting Appearance/Accent and the
+      colours marked "derived" below (and the selection, links, bands,
+      title bars, progress and wallpaper) are worked out from it
+      (Windowing.Accents); otherwise they are the theme's own. }
+    AccentFollowsSetting: Boolean;
+    { The accent (derived from itself: what the setting says, or the
+      theme's default), lighter under the pointer, darker while held,
+      and the text and glyphs drawn on it (white or near-black,
+      whichever reads better). }
+    Accent: TColor;
+    AccentHot: TColor;
+    AccentPressed: TColor;
+    AccentText: TColor;
+    { Derived: a pale tint of the accent (a row under the pointer, a
+      selection in a list without the focus, a checked toolbar button). }
+    AccentSoft: TColor;
+    { Derived: the accented gradient of a default (primary) button and
+      other strongly accented parts, top to bottom. }
+    AccentTop: TColor;
+    AccentBottom: TColor;
+    { Every control's outline; under the pointer; disabled. }
+    Outline: TColor;
+    OutlineHot: TColor;
+    OutlineDisabled: TColor;
+    { Separators, group boxes' and panels' lines (quieter than an
+      outline). }
+    Separator: TColor;
+    { A plain button's neutral gradient (top, bottom), under the pointer
+      and held down; a disabled control's face. }
+    ButtonTop: TColor;
+    ButtonBottom: TColor;
+    ButtonHotTop: TColor;
+    ButtonHotBottom: TColor;
+    ButtonPressedTop: TColor;
+    ButtonPressedBottom: TColor;
+    DisabledFace: TColor;
+    { Derived: the ring around the focused control (it may be
+      translucent). }
+    FocusRing: TColor;
+    { A window's outline (active: derived, tinted with the accent), the
+      close button's face under the pointer and its glyph there. }
+    WindowOutline: TColor;
+    InactiveWindowOutline: TColor;
+    CloseButtonHot: TColor;
+    CloseButtonHotGlyph: TColor;
+    { The colour of drop shadows; its alpha is how dark they are at the
+      darkest. }
+    ShadowColor: TColor;
+    { Logical units: the corner radius of buttons, fields and other
+      controls, of menus, pop-ups and tooltips, and of windows (0:
+      square); the focus ring's width and its gap from the control. }
+    ControlRadius: LongInt;
+    MenuRadius: LongInt;
+    WindowRadius: LongInt;
+    FocusRingWidth: LongInt;
+    FocusRingGap: LongInt;
+    { Logical units: how soft a window's shadow is (its blur) and how
+      far down it falls; the same for pop-ups (0: no shadow). }
+    WindowShadowSize: LongInt;
+    WindowShadowOffset: LongInt;
+    PopupShadowSize: LongInt;
+    PopupShadowOffset: LongInt;
+    { Logical units: the band outside a sizable window's frame where the
+      pointer still grabs its edge (the frame itself may be one line). }
+    ResizeMargin: LongInt;
   end;
 
 const
   { The built-in themes' keys (the values of Appearance/Theme). }
+  ContourThemeKey = 'contour';
+  ContourDarkThemeKey = 'contour-dark';
   SunriseThemeKey = 'sunrise';
   ClassicThemeKey = 'classic';
-  DefaultThemeKey = SunriseThemeKey;
+  DefaultThemeKey = ContourThemeKey;
 
 var
   { The theme in use. }
@@ -315,8 +392,9 @@ function LoadThemeByKey(const Key: string): Boolean;
 function BuiltInThemeCount: LongInt;
 function BuiltInTheme(Index: LongInt): TTheme;
 { Only the control painting fields (the block "How controls are
-  painted") of Sunrise (the new look) or of Classic (exactly the
-  earlier look) into Theme. }
+  painted") of Sunrise (the bevelled modern look) or of Classic
+  (exactly the earlier look) into Theme; both draw bevels, not
+  outlines. }
 procedure LoadModernControlLook;
 procedure LoadClassicControlLook;
 { Pixels: one line of a bevel or edge at the display's scale. }
@@ -328,25 +406,29 @@ function SunkenThemeBevel: TBevelColors;
 implementation
 
 uses
+  Windowing.ContourTheme,
   Windowing.SunriseTheme,
   Windowing.ClassicTheme;
 
 function BuiltInThemeCount: LongInt;
 begin
-  Result := 2;
+  Result := 4;
 end;
 
 function BuiltInTheme(Index: LongInt): TTheme;
 begin
-  if Index = 1 then
-    Result := ClassicThemeValues
+  case Index of
+    1: Result := ContourDarkThemeValues;
+    2: Result := SunriseThemeValues;
+    3: Result := ClassicThemeValues;
   else
-    Result := SunriseThemeValues;
+    Result := ContourThemeValues;
+  end;
 end;
 
 procedure LoadDefaultTheme;
 begin
-  Theme := SunriseThemeValues;
+  Theme := ContourThemeValues;
 end;
 
 function LoadThemeByKey(const Key: string): Boolean;
@@ -398,6 +480,7 @@ begin
   Target.StatusBarEtched := Source.StatusBarEtched;
   Target.SplitterGrip := Source.SplitterGrip;
   Target.ScrollTrack := Source.ScrollTrack;
+  Target.OutlinedLook := Source.OutlinedLook;
 end;
 
 procedure LoadModernControlLook;

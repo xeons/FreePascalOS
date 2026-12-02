@@ -148,9 +148,10 @@ function ClientRectangle(Window: TServerWindow): TRectangle;
 { The whole window, frame included. }
 function FrameRectangle(Window: TServerWindow): TRectangle;
 function IsFramed(Window: TServerWindow): Boolean;
-{ The topmost visible window whose frame holds (X, Y), or nil; while the
-  screen is locked, only the lock screen's windows count
-  (Server.ScreenLock). }
+{ The topmost visible window whose frame holds (X, Y) (less its cut
+  corners, and with the band round a sizable one where its edges are
+  grabbed: Server.WindowShapes), or nil; while the screen is locked,
+  only the lock screen's windows count (Server.ScreenLock). }
 function WindowAt(X, Y: LongInt): TServerWindow;
 
 implementation
@@ -158,7 +159,8 @@ implementation
 uses
   Windowing.Theme,
   Server.Theme,
-  Server.ScreenLock;
+  Server.ScreenLock,
+  Server.WindowShapes;
 
 var
   NextWindowId: LongWord = 1;
@@ -360,7 +362,7 @@ var
 begin
   for Index := WindowCount - 1 downto 0 do
     if Windows[Index].Visible and WindowUsable(Windows[Index]) and
-       RectangleContainsPoint(FrameRectangle(Windows[Index]), X, Y) then
+       WindowTakesPointer(Windows[Index], X, Y) then
       Exit(Windows[Index]);
   Result := nil;
 end;

@@ -345,6 +345,9 @@ var
   Title: LongInt;
   Bounds: TRectangle;
 begin
+  { Its shadow and corners come or go with the change. }
+  if Window.Visible then
+    DamageWindow(Window);
   if Window.Maximized then
   begin
     Window.Maximized := False;

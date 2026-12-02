@@ -21,7 +21,7 @@
 
   webcontent --channel=HANDLE --site=SITE [--scale=PERCENT,DPI]
              [--script-limit=MS] [--memory-limit=MB] [--theme=KEY]
-             [--sandbox | --no-sandbox]
+             [--accent=#RRGGBB] [--sandbox | --no-sandbox]
 
   Started by a program with web views (libwebview's
   WebView.ContentProcesses), never by hand: HANDLE is its end of a
