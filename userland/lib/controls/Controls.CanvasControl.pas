@@ -46,7 +46,7 @@
   content and set the new position. The wheel scrolls the vertical bar
   (Shift or a sideways wheel the horizontal one) as a line action
   unless OnWheel handled it. ScrollContent moves the children by a
-  distance (a toolkit scrolling a box of controls).
+  distance in pixels (a toolkit scrolling a box of controls).
 
   It takes the focus when clicked (CanFocus); keys come through
   OnKeyDown, and those it does not take go to its parents as usual.
@@ -109,8 +109,8 @@ type
     procedure ReceiveMessage(var Message: TPostedMessage); override;
     function GetScrollInfo(Axis: TScrollAxis; out Info: TScrollInfo): Boolean; override;
     function SetScrollInfo(Axis: TScrollAxis; const Info: TScrollInfo): Boolean; override;
-    { Moves every child (but its scroll bars) DeltaX, DeltaY logical
-      units and paints the content again. }
+    { Moves every child (but its scroll bars) DeltaX, DeltaY pixels and
+      paints the content again. }
     procedure ScrollContent(DeltaX, DeltaY: LongInt);
     property Border: TCanvasBorder read FBorder write SetBorder;
     { Whether the content is filled with the control's colour before it
@@ -363,8 +363,12 @@ begin
     Child := Children[Index];
     if not CountsInExtent(Child) or (Child.Align <> AlignNone) then
       Continue;
-    Child.SetBounds(Child.Bounds.Left + DeltaX, Child.Bounds.Top + DeltaY, RectangleWidth(Child.Bounds),
-      RectangleHeight(Child.Bounds));
+    if Child.PixelPlaced then
+      Child.PlaceAtPixels(Child.PlacedPixels.Left + DeltaX, Child.PlacedPixels.Top + DeltaY,
+        RectangleWidth(Child.PlacedPixels), RectangleHeight(Child.PlacedPixels))
+    else
+      Child.SetBounds(Child.Bounds.Left + Unscaled(DeltaX), Child.Bounds.Top + Unscaled(DeltaY),
+        RectangleWidth(Child.Bounds), RectangleHeight(Child.Bounds));
   end;
   Invalidate;
 end;

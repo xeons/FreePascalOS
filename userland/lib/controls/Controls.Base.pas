@@ -283,6 +283,10 @@ type
     { The caret, own pixels (empty: none). }
     FCaretArea: TRectangle;
     FCaretShown: Boolean;
+    { Placed in pixels (PlaceAtPixels): FPlacedPixels, within the
+      parent's client area, is where it goes, whatever the layout. }
+    FPixelPlaced: Boolean;
+    FPlacedPixels: TRectangle;
     FOnPointerUp: TPointerEvent;
     FOnPointerMove: TPointerEvent;
     FOnPointerEnter: TControlEvent;
@@ -452,6 +456,16 @@ type
     procedure AssignBounds(Left, Top, Width, Height: LongInt);
     { The root's place, in pixels (the window's whole surface). }
     procedure SetPixelBounds(const Area: TRectangle);
+    { Puts it at (Left, Top) of its parent's client area, Width x Height
+      pixels, exactly: a toolkit that lays its controls out itself in
+      pixels. Layout leaves it there (no anchors, AutoSize or
+      constraints move it) until SetBounds or AssignBounds is called;
+      Bounds reads the same place in logical units. }
+    procedure PlaceAtPixels(Left, Top, Width, Height: LongInt);
+    { Placed by PlaceAtPixels. }
+    property PixelPlaced: Boolean read FPixelPlaced;
+    { Where PlaceAtPixels put it (within the parent's client area). }
+    property PlacedPixels: TRectangle read FPlacedPixels;
     procedure Invalidate;
     { Asks for the pointer to be locked to this control's window and its
       motion given to PointerMoveLocked (games, the Pointer Lock API), or
@@ -847,8 +861,23 @@ begin
   Result := FPixelBounds;
 end;
 
+procedure TControl.PlaceAtPixels(Left, Top, Width, Height: LongInt);
+begin
+  if Width < 0 then
+    Width := 0;
+  if Height < 0 then
+    Height := 0;
+  FPixelPlaced := True;
+  FPlacedPixels := MakeRectangle(Left, Top, Width, Height);
+  FBounds := MakeRectangle(Unscaled(Left), Unscaled(Top), Unscaled(Width), Unscaled(Height));
+  FHasAnchorReference := False;
+  if FParent <> nil then
+    FParent.RequestLayout;
+end;
+
 procedure TControl.SetBounds(Left, Top, Width, Height: LongInt);
 begin
+  FPixelPlaced := False;
   FBounds := MakeRectangle(Left, Top, Width, Height);
   FHasAnchorReference := False;
   if FParent <> nil then
@@ -857,6 +886,7 @@ end;
 
 procedure TControl.AssignBounds(Left, Top, Width, Height: LongInt);
 begin
+  FPixelPlaced := False;
   FBounds := MakeRectangle(Left, Top, Width, Height);
   FHasAnchorReference := False;
 end;
@@ -1106,6 +1136,9 @@ var
   ReferenceWidth: LongInt;
   ReferenceHeight: LongInt;
 begin
+  { Placed in pixels by its program: there, whatever else would say. }
+  if Child.FPixelPlaced then
+    Exit(OffsetRectangle(Child.FPlacedPixels, Area.Left, Area.Top));
   ClientWidth := RectangleWidth(Area);
   ClientHeight := RectangleHeight(Area);
   Size := ChildSize(Child);
