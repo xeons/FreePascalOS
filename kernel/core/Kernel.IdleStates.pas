@@ -233,7 +233,12 @@ begin
     Expected := Due - Now
   else
     Expected := 0;
-  TimerMayStop := not BroadcastOff and BroadcastIsAvailable(Processor);
+  { Not with its clock interrupt due: that interrupt is on its way and
+    must find its timer still set, as the timers it is for expire only
+    there; the broadcast's wake (a dispatch interrupt) does not expire
+    them, and the timer left at its longest (idlebroadcast=force) would
+    take the interrupt back, again on each wake. }
+  TimerMayStop := not BroadcastOff and (Due > Now) and BroadcastIsAvailable(Processor);
   Chosen := TakeState(Expected, TimerMayStop, State);
   Inc(Processor^.IdleStateEntries[Chosen]);
   StopsTimer := TimerMayStop and (ForceBroadcast or ((State.Flags and IdleStateStopsTimer) <> 0));
