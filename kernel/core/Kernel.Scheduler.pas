@@ -384,6 +384,9 @@ begin
 
   ArchSaveFpuState(FpuStateArea(PreviousThread));
   ArchRestoreFpuState(FpuStateArea(NextThread));
+  if ArchDebugRegistersActive(PreviousThread^.DebugRegisters) or
+     ArchDebugRegistersActive(NextThread^.DebugRegisters) then
+    ArchSwitchDebugRegisters(NextThread^.DebugRegisters);
 
   ArchSetThreadInterruptStack(NextThread^.StackTop);
   if NextThread^.AddressSpaceRoot <> PreviousThread^.AddressSpaceRoot then

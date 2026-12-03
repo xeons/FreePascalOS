@@ -100,6 +100,9 @@ type
     { More handles it gets, with their numbers (after the standard ones,
       so a passed 0, 1 or 2 replaces one). }
     PassedHandles: TPassedHandles;
+    { A debug port (a PDebugPort of the starting process, which holds
+      it) the process starts attached to; nil for none. }
+    DebugPort: Pointer;
   end;
 
 procedure InitializeUserProcesses;
@@ -173,6 +176,8 @@ uses
   Processes.ChildWaits,
   Processes.Signals,
   Processes.PosixTimers,
+  Processes.DebugPorts,
+  Processes.DebugEvents,
   Debug.Output;
 
 const
@@ -232,8 +237,14 @@ procedure HandleUserException(Frame: PTrapFrame; Description: PChar; FaultAddres
 var
   Process: PProcess;
 begin
+  { A debugger sees it first, and may deal with it. }
+  if ReportException(Frame, FaultAddress, True) then
+    Exit;
   { Normally the program's exception dispatcher takes it. }
   if DispatchUserException(Frame, FaultAddress) then
+    Exit;
+  { Nothing takes it: the debugger's last chance before the end. }
+  if ReportException(Frame, FaultAddress, False) then
     Exit;
   Process := CurrentProcess;
   DebugBeginMessage;
@@ -589,10 +600,18 @@ begin
     { Registered before the thread starts, so it is always found while
       it runs. }
     RegisterRunningProcess(Process);
-    Result := StartUserThread(Process, ProgramStartAddress(Target, MainModule), StackPointer, 0,
-      StackStart, Startup.Name, False, MainThread);
+    { Attached before its first thread starts, which then reports the
+      start to the debugger before the program runs. }
+    if Startup.DebugPort <> nil then
+      Result := AttachProcess(PDebugPort(Startup.DebugPort), Process);
+    if Result = ErrorNone then
+      Result := StartUserThread(Process, ProgramStartAddress(Target, MainModule), StackPointer, 0,
+        StackStart, Startup.Name, False, MainThread);
     if Result <> ErrorNone then
+    begin
+      DetachProcess(Process, nil);
       UnregisterRunningProcess(Process);
+    end;
   end;
 
   if Result <> ErrorNone then
@@ -613,6 +632,8 @@ var
   Space: PAddressSpace;
 begin
   UnregisterRunningProcess(Process);
+  { Its debugger hears of the end, and lets it go. }
+  ReportProcessExit(Process, ExitCode);
   { Its timers stop before it is marked as gone, then what of its signal
     queue is left goes (nobody finds it to send it more). }
   DeleteProcessTimers(Process);
@@ -641,6 +662,10 @@ begin
   if not Process^.IsUserProcess then
     KernelPanic('a kernel thread called ExitCurrentThread');
 
+  { A thread ending on its own (the process goes on) tells its debugger;
+    one ended with its process does not. }
+  if (Process^.ActiveUserThreads > 1) and not Process^.TerminationRequested then
+    ReportThreadExit(ExitCode);
   if LeaveCurrentUserThread(ExitCode) then
   begin
     { A termination request decides the code even for the last thread. }

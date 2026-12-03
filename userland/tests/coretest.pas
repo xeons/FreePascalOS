@@ -53,6 +53,9 @@
     * termination handlers: a request tidied up after, left to the
       system, forced ends, a handler that hangs, Ctrl-C and the hang-up
       on a terminal (terminationtest), kill and kill -f,
+    * process control for debuggers: a program started under a debug
+      port, breakpoints, watchpoints, single steps, registers, memory,
+      breaks, attaching and detaching (debugtest), and who may attach,
     * the termio unit: raw mode, timed reads, escape sequences and the
       window size on a pseudo-terminal (termiotest),
     * stuck programs ended in every way they can be stuck (hangtest),
@@ -144,7 +147,7 @@ const
 
   { Commands run in order in WorkDirectory; later ones may rely on files
     made by earlier ones. }
-  CommandTests: array[0..469] of TCommandTest = (
+  CommandTests: array[0..471] of TCommandTest = (
     { --- the shell -------------------------------------------------- }
     (Command: 'echo hello world'; ExpectedOutput: 'hello world'#10; ExpectedStatus: 0),
     (Command: 'echo -n no line end'; ExpectedOutput: 'no line end'; ExpectedStatus: 0),
@@ -604,6 +607,16 @@ const
       terminal. kill -f ends a program with a handler at once. }
     (Command: 'terminationtest > termination.log; echo $?; grep -E ''FAIL|not ready'' termination.log; tail -n 1 termination.log | cut -d " " -f 3-'; ExpectedOutput: '0'#10'checks, 0 failed'#10; ExpectedStatus: 0),
     (Command: 'terminationtest --handle t 42 kt.run > kt.out & until grep -q ready kt.out 2>/dev/null; do sleep 0.1; done; kill $!; wait $!; echo $?; terminationtest --handle t 42 kt.run > kt.out & until grep -q ready kt.out 2>/dev/null; do sleep 0.1; done; kill -f $!; wait $!; echo $?; test -e kt.run && echo left; rm -f kt.out kt.run'; ExpectedOutput: '42'#10'137'#10'left'#10; ExpectedStatus: 0),
+    { Process control for debuggers (Sys.Debugging): a program started
+      under a debug port (its start, libraries, a thread, its debug
+      output, a first chance exception, a watchpoint, a breakpoint over
+      its code, registers read and changed, a single step, its end), a
+      break of a busy program, suspending its thread, ending it while
+      attached, attaching a running program and letting it go
+      (debugtest); attaching another user's program is refused, one's
+      own is not. }
+    (Command: 'debugtest > debug.log; echo $?; grep FAIL debug.log; tail -n 1 debug.log | cut -d " " -f 3-'; ExpectedOutput: '0'#10'checks, 0 failed'#10; ExpectedStatus: 0),
+    (Command: 'su user -c "debugtest --attach $$"; sleep 5 & debugtest --attach $!; kill $!'; ExpectedOutput: 'not permitted'#10'attached'#10; ExpectedStatus: 0),
     { The termio unit on a pseudo-terminal: raw keys, Enter, reads that
       wait a while or not at all, escape sequences, flushing, the
       window size. }

@@ -88,7 +88,8 @@ uses
   Objects.TimerDescriptors,
   Processes.SignalDescriptors,
   Processes.EventPolls,
-  Processes.EventDescriptorCalls;
+  Processes.EventDescriptorCalls,
+  Processes.DebugPorts;
 
 var
   { Signaled from the start and never reset: what files wait on. }
@@ -138,6 +139,8 @@ begin
     HandleKindChannel: Result := @PChannelEnd(ObjectBody)^.Readable;
     HandleKindPort: Result := @PPort(ObjectBody)^.Pending;
     HandleKindWatch: Result := @PWatch(ObjectBody)^.Ready;
+    { An event waits to be taken. }
+    HandleKindDebugPort: Result := @PDebugPort(ObjectBody)^.EventsWaiting;
     { Data, a connection to accept, the end of the stream or an error. }
     HandleKindSocket: Result := @PSocket(ObjectBody)^.Readable;
     HandleKindLocalSocket: Result := @PLocalSocket(ObjectBody)^.Readable;

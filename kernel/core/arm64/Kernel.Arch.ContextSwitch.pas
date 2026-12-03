@@ -31,6 +31,14 @@ const
   { V0-V31, FPCR and FPSR. }
   ArchFpuStateSize = 528;
 
+type
+  { A thread's hardware breakpoints and watchpoints: none are given to
+    programs on AArch64 yet, so nothing is kept. }
+  TArchDebugRegisters = record
+    Unused: QWord;
+  end;
+  PArchDebugRegisters = ^TArchDebugRegisters;
+
 { Saves the current thread's state on its stack, stores its stack pointer
   in SavedStackPointer, then resumes the thread whose state is on top of
   NewStackPointer. Returns when the original thread is resumed again. }
@@ -55,6 +63,10 @@ procedure ArchSwitchFramePointers(SavedStackPointer: QWord; out ProgramCounter, 
 { Loads the user thread pointer: TPIDR_EL0, which user code reads for
   its thread-local storage. }
 procedure ArchSetUserThreadPointer(ThreadPointer: QWord);
+
+{ True if the thread's debug registers enable a breakpoint: never. }
+function ArchDebugRegistersActive(const Registers: TArchDebugRegisters): Boolean;
+procedure ArchSwitchDebugRegisters(const Next: TArchDebugRegisters);
 
 { Floating point and SIMD registers. The kernel itself uses none (the
   build checks), so they only change hands at a thread switch. }
@@ -109,6 +121,15 @@ end;
 procedure ArchSetUserThreadPointer(ThreadPointer: QWord);
 begin
   ArchWriteUserThreadPointer(ThreadPointer);
+end;
+
+function ArchDebugRegistersActive(const Registers: TArchDebugRegisters): Boolean;
+begin
+  Result := False;
+end;
+
+procedure ArchSwitchDebugRegisters(const Next: TArchDebugRegisters);
+begin
 end;
 
 procedure ArchSetThreadInterruptStack(StackTop: QWord);

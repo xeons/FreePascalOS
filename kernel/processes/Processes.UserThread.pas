@@ -116,7 +116,8 @@ uses
   Kernel.MutexEvents,
   Processes.AddressSpace,
   Processes.ThreadStorage,
-  Processes.UserProcess;
+  Processes.UserProcess,
+  Processes.DebugEvents;
 
 type
   TUserThreadStart = record
@@ -151,6 +152,7 @@ procedure UserThreadStart(Context: Pointer);
 var
   Start: TUserThreadStart;
   Thread: PThread;
+  StartContext: TAbiContext;
 begin
   Start := PUserThreadStart(Context)^;
   FreeKernelMemory(Context);
@@ -186,6 +188,14 @@ begin
   end;
   { POSIX: a new thread starts with its creator's mask. }
   Thread^.Posix.SignalMask := Start.SignalMask;
+  { A debugger hears of the start before the thread runs, and may change
+    the registers it starts with (Processes.DebugEvents). }
+  CurrentThread^.UserThreadPointer := Start.ThreadPointer;
+  if ReportThreadStart(Start.EntryPoint, Start.StackPointer, Start.Argument, StartContext) then
+  begin
+    SetOwnThreadPointer(CurrentThread^.UserThreadPointer);
+    ArchEnterUserModeWithContext(@StartContext);
+  end;
   SetOwnThreadPointer(Start.ThreadPointer);
   ArchEnterUserMode(Start.EntryPoint, Start.StackPointer, Start.Argument);
 end;

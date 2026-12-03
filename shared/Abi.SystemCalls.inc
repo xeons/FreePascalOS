@@ -1236,7 +1236,83 @@ const
     information from it. }
   CallGetModulePath = 279;
 
-  CallCount = 280;
+  { --- Process control for debuggers (280-292) ------------------------- }
+
+  { A debugger works through a debug port (HandleKindDebugPort): the
+    processes attached to it report what happens to them there as debug
+    events, and holding the port is the right to read and write their
+    memory and their threads' registers. While an event of a process is
+    pending (reported and not yet continued) every thread of that
+    process is held; continuing the event lets them all go on. See
+    "Process control" in docs/Architecture.md. }
+
+  { (Flags): a new debug port, a handle; waiting on it waits for an
+    event to take. Flags: 0, or DebugPortEndOnClose (the processes still
+    attached when its last handle closes are ended; without it they are
+    let go and run on). }
+  CallCreateDebugPort = 280;
+  { (Port, ProcessId): attaches a running process to the port. It is
+    held at once, and the port gets a DebugEventProcessStarted for it, a
+    DebugEventModuleLoaded for each library and a DebugEventThreadStarted
+    for each thread other than its first, all marked
+    DebugEventSynthetic. The caller must be its parent or be allowed to
+    control it (its user, or root), and a program its user may not read
+    or one running with other ids than its user's is root's alone
+    (ErrorNotPermitted). ErrorBusy if it has a debugger already,
+    ErrorInvalidArgument for the caller itself. A process can also be
+    started attached (ProcessUnderDebugger in TAbiProcessCreation): its
+    first thread then reports the start before it runs any code. }
+  CallAttachDebugPort = 281;
+  { (Port, ProcessId): lets the process go: its pending events are
+    continued (exceptions as not handled), its threads stop single
+    stepping and run on. }
+  CallDetachDebugPort = 282;
+  { (Port, EventAddress, TimeoutMilliseconds or InfiniteWait): takes the
+    next event (a TAbiDebugEvent). ErrorTimedOut when none came. }
+  CallWaitForDebugEvent = 283;
+  { (Port, ThreadId, Disposition): continues the event taken for that
+    thread: DebugContinueHandled, or DebugContinueNotHandled (an
+    exception goes on to the program's exception dispatcher, or ends it
+    as without a debugger). The process runs on once it has no other
+    pending event. }
+  CallContinueDebugEvent = 284;
+  { (Port, ProcessId, Address, BufferAddress, Length): reads from the
+    memory of an attached process; returns how many bytes were read
+    (fewer at the first page it cannot read; ErrorBadAddress for none). }
+  CallReadProcessMemory = 285;
+  { (Port, ProcessId, Address, BufferAddress, Length): writes into the
+    memory of an attached process, code included: a page of a program
+    or library is made the process's own copy first (copy on write) and
+    the processors' instruction caches see the change. Returns how many
+    bytes were written. }
+  CallWriteProcessMemory = 286;
+  { (Port, ThreadId, ContextAddress): the registers of a thread of an
+    attached process (a TAbiDebugContext): its general registers, its
+    thread pointer, its debug registers and its floating point state.
+    The thread must be held (by an event, or suspended), or waiting in a
+    system call; ErrorBusy if it does not come to one within a second. }
+  CallGetThreadContext = 287;
+  { (Port, ThreadId, ContextAddress): changes the parts of a held
+    thread's registers that TAbiDebugContext.Parts names. The trace
+    flag (single step) may be set; ErrorInvalidArgument for addresses
+    outside user memory or debug registers that would watch the
+    kernel. }
+  CallSetThreadContext = 288;
+  { (Port, ProcessId): an asynchronous break: one of its threads (the
+    first that comes to a safe point) reports DebugEventBreakRequested,
+    which holds the process as any event does. }
+  CallBreakProcess = 289;
+  { (Port, ThreadId): suspends or resumes a thread of an attached
+    process as CallSuspendThread does its own (a suspended thread stays
+    held when the process goes on); returns the previous count. }
+  CallSuspendDebuggedThread = 290;
+  CallResumeDebuggedThread = 291;
+  { (TextAddress, Length): text for the calling process's debugger
+    (DebugEventOutput, which holds the caller until it is continued).
+    ErrorNotFound when it has none. }
+  CallWriteDebugOutput = 292;
+
+  CallCount = 293;
 
   { The Direction of CallControlHandleWithData. }
   ControlDataIn = 1;
@@ -1493,6 +1569,70 @@ const
 
   { CallWaitForProcessChange: the process stopped instead of exiting. }
   WaitStatusStopped = 256;
+
+  { --- Debug ports (CallCreateDebugPort and the calls after it) -------- }
+
+  { CallCreateDebugPort flags. }
+  DebugPortEndOnClose = $01;
+
+  { TAbiDebugEvent.Kind }
+  { The process started (its first thread, before it runs) or was
+    attached: Address and Size its program's image (the pages its
+    segments cover), LoadBias what was added to its link addresses,
+    EntryPoint where the program starts, Path its file. }
+  DebugEventProcessStarted = 1;
+  { A thread started (before it runs): Address its start routine. }
+  DebugEventThreadStarted = 2;
+  DebugEventThreadExited = 3;
+  { The process ended (ExitCode). Nothing is held; it is continued only
+    to take it off the port, and it is the last event of the process. }
+  DebugEventProcessExited = 4;
+  { A library was loaded (its initializers have not run yet): Address,
+    Size, LoadBias and Path as for the program. }
+  DebugEventModuleLoaded = 5;
+  { A breakpoint instruction: Address is the instruction; the thread's
+    registers are as the processor left them (on x86-64 the instruction
+    pointer is after the INT3, on AArch64 it is at the BRK). }
+  DebugEventBreakpoint = 6;
+  { A single step ended (the trace flag, which the kernel clears now) or
+    a debug register matched (DebugStatus: DR6). Address: where the
+    thread is. }
+  DebugEventSingleStep = 7;
+  { A processor exception (ExceptionCode: Exception*, ExceptionAccess,
+    Address the instruction, FaultAddress for access violations), first
+    reported before the program's dispatcher sees it
+    (DebugEventFirstChance), and again, without the flag, when nothing
+    would take it and the process would end. }
+  DebugEventException = 8;
+  { CallBreakProcess: Address is where the thread is. }
+  DebugEventBreakRequested = 9;
+  { CallWriteDebugOutput: Address and Size the text in the process. }
+  DebugEventOutput = 10;
+
+  { TAbiDebugEvent.Flags }
+  DebugEventFirstChance = $01;
+  { Made up when a running process was attached (CallAttachDebugPort):
+    nobody waits for it, and its thread may be anywhere. }
+  DebugEventSynthetic = $02;
+
+  { CallContinueDebugEvent dispositions. }
+  DebugContinueHandled = 0;
+  DebugContinueNotHandled = 1;
+
+  { TAbiDebugContext.Parts: what CallSetThreadContext changes. }
+  DebugContextRegisters = $01;
+  DebugContextFloatingPoint = $02;
+  DebugContextDebugRegisters = $04;
+  DebugContextThreadPointer = $08;
+
+  AbiDebugPathCapacity = 1024;
+{$ifdef CPUAARCH64}
+  { V0-V31, FPSR and FPCR. }
+  AbiFloatingPointStateSize = 528;
+{$else}
+  { The FXSAVE area. }
+  AbiFloatingPointStateSize = 512;
+{$endif}
 
   { "Leave unchanged" for CallSetUserIds and CallSetGroupIds. }
   IdUnchanged = -1;
@@ -1969,6 +2109,11 @@ const
     ErrorInvalidArgument for a thread handle (those belong to the
     caller) or more than the handle limit. }
   ProcessPassHandles = $02;
+  { The record goes on with DebugPort after PassedHandleCount (and has
+    those, even without ProcessPassHandles): the new process starts
+    attached to that debug port (CallAttachDebugPort), its first thread
+    reporting DebugEventProcessStarted before it runs. }
+  ProcessUnderDebugger = $04;
 
   { Flags of CallCreateWatch: what to report. }
   { Names created, removed and renamed (files, folders, links). }
@@ -2137,6 +2282,8 @@ const
   HandleKindWatchGroup = 24;
   { A job (CallCreateJob). }
   HandleKindJob = 25;
+  { A debug port (CallCreateDebugPort). }
+  HandleKindDebugPort = 26;
 
   AbiNameCapacity = 256;
   AbiTextCapacity = 64;
@@ -2814,6 +2961,8 @@ type
       above): the address of PassedHandleCount Int64 handles. }
     PassedHandles: ^Int64;
     PassedHandleCount: QWord;
+    { Read only with ProcessUnderDebugger: a debug port handle. }
+    DebugPort: Int64;
   end;
   PAbiProcessCreation = ^TAbiProcessCreation;
 
@@ -3112,6 +3261,44 @@ type
     Context: TAbiContext;
   end;
   PAbiExceptionRecord = ^TAbiExceptionRecord;
+
+  { What CallWaitForDebugEvent gives (the fields a kind does not use are
+    zero). }
+  TAbiDebugEvent = record
+    Kind: LongWord;
+    { DebugEvent* flags. }
+    Flags: LongWord;
+    ProcessId: QWord;
+    ThreadId: QWord;
+    Address: QWord;
+    Size: QWord;
+    { Modules: what was added to its link addresses (its load base). }
+    LoadBias: QWord;
+    EntryPoint: QWord;
+    ExitCode: Int64;
+    ExceptionCode: LongWord;
+    ExceptionAccess: LongWord;
+    FaultAddress: QWord;
+    DebugStatus: QWord;
+    Path: array[0..AbiDebugPathCapacity - 1] of Char;
+  end;
+  PAbiDebugEvent = ^TAbiDebugEvent;
+
+  { A thread's registers for a debugger (CallGetThreadContext,
+    CallSetThreadContext). }
+  TAbiDebugContext = record
+    { DebugContext*: the parts CallSetThreadContext changes. }
+    Parts: QWord;
+    Registers: TAbiContext;
+    { The thread pointer (FS base; TPIDR_EL0). }
+    ThreadPointer: QWord;
+    { x86-64: DR0-DR3, DR6 and DR7 at their numbers (4 and 5 unused).
+      Only local enables, and addresses in user memory, are taken.
+      Zero on AArch64. }
+    DebugRegisters: array[0..7] of QWord;
+    FloatingPoint: array[0..AbiFloatingPointStateSize - 1] of Byte;
+  end;
+  PAbiDebugContext = ^TAbiDebugContext;
 
   { What a thread taking a signal finds on its stack (CallSetSignalDispatcher;
     struct fpos_signal_record in the C library). }

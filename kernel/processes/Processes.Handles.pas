@@ -102,6 +102,8 @@ type
     HandleKindWatchGroup,
     { A job (Processes.Jobs). }
     HandleKindJob,
+    { A debug port (Processes.DebugPorts). }
+    HandleKindDebugPort,
     { Held for an object about to be stored (ReserveHandle): taken, but
       not usable and never looked up. }
     HandleKindReserved
@@ -189,7 +191,8 @@ uses
   Objects.Manager,
   Io.Pipes,
   Processes.LocalSockets,
-  Processes.EventPolls;
+  Processes.EventPolls,
+  Processes.DebugPorts;
 
 procedure InitializeHandleTable(out Table: THandleTable);
 var
@@ -233,7 +236,13 @@ begin
     HandleKindLocalSocket: NoteLocalSocketClosed(PLocalSocket(ObjectBody));
   end;
   if NoteObjectHandleClosed(ObjectBody) then
+  begin
     ForgetObjectInEventPolls(ObjectBody);
+    { Its processes are let go (or ended), which drops their references
+      to it. }
+    if Kind = HandleKindDebugPort then
+      CloseDebugPort(PDebugPort(ObjectBody));
+  end;
 end;
 
 procedure TakeHandleReference(Kind: THandleKind; ObjectBody: Pointer);

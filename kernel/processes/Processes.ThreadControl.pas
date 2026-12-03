@@ -125,9 +125,12 @@ begin
       blocks. Requests to end set their flag before they alert, so they
       are either seen here or end the wait. }
     ClearCurrentThreadAlert;
+    { A debugger may read and change its registers meanwhile. }
+    Thread^.Debug.IsHeld := True;
     if (Thread^.SuspendCount > 0) and not Thread^.ExitRequested and
        not Process^.TerminationRequested then
       WaitForEventWithOptions(Thread^.ResumeEvent, InfiniteTimeout, True);
+    Thread^.Debug.IsHeld := False;
   end;
   if Thread^.ExitRequested and not Process^.TerminationRequested then
     ExitCurrentThread(Thread^.RequestedExitCode);

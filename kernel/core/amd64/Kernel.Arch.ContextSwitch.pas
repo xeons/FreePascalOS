@@ -41,6 +41,20 @@ interface
 const
   { The FXSAVE area. }
   ArchFpuStateSize = 512;
+  { DR7's local enables of DR0-DR3. }
+  DebugControlLocalEnables = $55;
+
+type
+  { A thread's debug registers (a debugger's watchpoints,
+    Processes.Arch.DebugContext): loaded while it runs. }
+  TArchDebugRegisters = record
+    Address: array[0..3] of QWord;
+    { DR6 as the thread's last debug exception left it. }
+    Status: QWord;
+    { DR7; nothing is loaded while it enables none. }
+    Control: QWord;
+  end;
+  PArchDebugRegisters = ^TArchDebugRegisters;
 
 { Saves the current thread's state on its stack, stores its stack pointer
   in SavedStackPointer, then resumes the thread whose state is on top of
@@ -64,6 +78,12 @@ procedure ArchSwitchFramePointers(SavedStackPointer: QWord; out ProgramCounter, 
 { Loads the user thread pointer: the FS base, which user code reaches as
   %fs:0 (thread-local storage). The kernel itself never uses FS. }
 procedure ArchSetUserThreadPointer(ThreadPointer: QWord);
+
+{ True if the thread's debug registers enable a breakpoint. }
+function ArchDebugRegistersActive(const Registers: TArchDebugRegisters): Boolean;
+{ At a switch from a thread whose debug registers were active, or to one
+  whose are: loads Next's, or turns them all off. }
+procedure ArchSwitchDebugRegisters(const Next: TArchDebugRegisters);
 
 { Floating point and SSE registers. The kernel itself uses none, so they
   only change hands at a thread switch: the scheduler saves the old
@@ -174,6 +194,27 @@ end;
 procedure ArchSetUserThreadPointer(ThreadPointer: QWord);
 begin
   WriteModelSpecificRegister(MsrFsBase, ThreadPointer);
+end;
+
+function ArchDebugRegistersActive(const Registers: TArchDebugRegisters): Boolean;
+begin
+  Result := (Registers.Control and DebugControlLocalEnables) <> 0;
+end;
+
+procedure ArchSwitchDebugRegisters(const Next: TArchDebugRegisters);
+var
+  Index: Integer;
+begin
+  if not ArchDebugRegistersActive(Next) then
+  begin
+    WriteDebugRegister(7, 0);
+    Exit;
+  end;
+  { Off while the addresses change, so no half-loaded set matches. }
+  WriteDebugRegister(7, 0);
+  for Index := 0 to 3 do
+    WriteDebugRegister(Index, Next.Address[Index]);
+  WriteDebugRegister(7, Next.Control);
 end;
 
 procedure ArchSetThreadInterruptStack(StackTop: QWord);

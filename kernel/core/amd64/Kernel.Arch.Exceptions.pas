@@ -50,8 +50,16 @@ type
     returns with them disabled. }
   TUserExceptionHandler = procedure(Frame: PTrapFrame; Description: PChar; FaultAddress: QWord);
 
+  { Offers a debug trap of user mode code (a breakpoint instruction, a
+    single step, a debug register match) to the process's debugger;
+    True if it was dealt with (Frame may be changed), False to treat it
+    as without one. Called with interrupts disabled; returns with them
+    disabled. }
+  TUserDebugTrapHandler = function(Frame: PTrapFrame): Boolean;
+
 procedure SetPageFaultResolver(Resolver: TPageFaultResolver);
 procedure SetUserExceptionHandler(Handler: TUserExceptionHandler);
+procedure SetUserDebugTrapHandler(Handler: TUserDebugTrapHandler);
 
 function IsProcessorException(Vector: Byte): Boolean;
 procedure HandleProcessorException(Frame: PTrapFrame);
@@ -69,8 +77,11 @@ uses
   Kernel.Arch.UserCopy;
 
 const
+  VectorDebug = 1;
   VectorNonMaskableInterrupt = 2;
   VectorBreakpoint = 3;
+  { DR6: which of DR0-DR3 matched. }
+  DebugStatusBreakpointHits = $0F;
 
   PageFaultPresent = 1;
   PageFaultWrite = 2;
@@ -115,6 +126,7 @@ const
 var
   PageFaultResolver: TPageFaultResolver = nil;
   UserExceptionHandler: TUserExceptionHandler = nil;
+  UserDebugTrapHandler: TUserDebugTrapHandler = nil;
 
 procedure SetPageFaultResolver(Resolver: TPageFaultResolver);
 begin
@@ -124,6 +136,11 @@ end;
 procedure SetUserExceptionHandler(Handler: TUserExceptionHandler);
 begin
   UserExceptionHandler := Handler;
+end;
+
+procedure SetUserDebugTrapHandler(Handler: TUserDebugTrapHandler);
+begin
+  UserDebugTrapHandler := Handler;
 end;
 
 function IsProcessorException(Vector: Byte): Boolean;
@@ -221,9 +238,23 @@ begin
   FaultAddress := 0;
   Vector := TrapFrameVector(Frame);
 
+  { A debugger's breakpoint, single step or watchpoint in a program. }
+  if ((Vector = VectorBreakpoint) or (Vector = VectorDebug)) and ArchFrameIsFromUserMode(Frame) and
+     Assigned(UserDebugTrapHandler) and UserDebugTrapHandler(Frame) then
+    Exit;
+
   if Vector = VectorBreakpoint then
   begin
     ReportBreakpoint(Frame);
+    Exit;
+  end;
+
+  { A watchpoint on user memory matched while the kernel copied it for a
+    system call: the program's own accesses are the ones reported. }
+  if (Vector = VectorDebug) and not ArchFrameIsFromUserMode(Frame) and
+     ((ReadDebugRegister(6) and DebugStatusBreakpointHits) <> 0) then
+  begin
+    WriteDebugRegister(6, 0);
     Exit;
   end;
 

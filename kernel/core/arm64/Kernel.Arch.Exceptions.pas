@@ -72,11 +72,17 @@ type
     access (0 for other exceptions). Called with interrupts disabled;
     returns with them disabled. }
   TUserExceptionHandler = procedure(Frame: PTrapFrame; Description: PChar; FaultAddress: QWord);
+  { Offers a debug trap of user mode code (a BRK instruction) to the
+    process's debugger; True if it was dealt with (Frame may be
+    changed), False to treat it as without one. Called with interrupts
+    disabled; returns with them disabled. }
+  TUserDebugTrapHandler = function(Frame: PTrapFrame): Boolean;
   { Acknowledges the pending interrupt and returns its vector. }
   TInterruptAcknowledger = function: Byte;
 
 procedure SetPageFaultResolver(Resolver: TPageFaultResolver);
 procedure SetUserExceptionHandler(Handler: TUserExceptionHandler);
+procedure SetUserDebugTrapHandler(Handler: TUserDebugTrapHandler);
 { Installed by the HAL once the interrupt controller works. }
 procedure SetInterruptAcknowledger(Acknowledger: TInterruptAcknowledger);
 
@@ -146,6 +152,7 @@ const
 var
   PageFaultResolver: TPageFaultResolver = nil;
   UserExceptionHandler: TUserExceptionHandler = nil;
+  UserDebugTrapHandler: TUserDebugTrapHandler = nil;
   InterruptAcknowledger: TInterruptAcknowledger = nil;
 
 procedure SetPageFaultResolver(Resolver: TPageFaultResolver);
@@ -156,6 +163,11 @@ end;
 procedure SetUserExceptionHandler(Handler: TUserExceptionHandler);
 begin
   UserExceptionHandler := Handler;
+end;
+
+procedure SetUserDebugTrapHandler(Handler: TUserDebugTrapHandler);
+begin
+  UserDebugTrapHandler := Handler;
 end;
 
 procedure SetInterruptAcknowledger(Acknowledger: TInterruptAcknowledger);
@@ -340,6 +352,11 @@ begin
   { A system call copying from or to memory another thread just freed. }
   if (Vector = VectorPageFault) and not ArchFrameIsFromUserMode(Frame) and
      RecoverFromUserCopyFault(Frame, FaultAddress) then
+    Exit;
+
+  { A debugger's breakpoint in a program (the BRK is left where it is). }
+  if (Vector = VectorBreakpoint) and ArchFrameIsFromUserMode(Frame) and
+     Assigned(UserDebugTrapHandler) and UserDebugTrapHandler(Frame) then
     Exit;
 
   if ArchFrameIsFromUserMode(Frame) and Assigned(UserExceptionHandler) then

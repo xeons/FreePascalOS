@@ -120,8 +120,10 @@ begin
       below blocks. A request to end the process sets its flag before it
       alerts, so it is either seen here or ends the wait. }
     ClearCurrentThreadAlert;
+    CurrentThreadObject^.Debug.IsHeld := True;
     if not Process^.TerminationRequested then
       WaitForEventWithOptions(Process^.ContinueEvent, InfiniteTimeout, True);
+    CurrentThreadObject^.Debug.IsHeld := False;
 
     PreviousLevel := AcquireSpinLock(Process^.StopLock);
     Dec(Process^.StoppedThreads);

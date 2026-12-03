@@ -88,6 +88,7 @@ uses
   Processes.ThreadControl,
   Processes.UserExceptions,
   Processes.Signals,
+  Processes.DebugEvents,
   Io.BoundedRequests;
 
 { Whether the calling thread must end: its process is being ended or
@@ -119,8 +120,14 @@ end;
 procedure CheckTerminationOnReturn(Frame: PTrapFrame);
 var
   Process: PProcess;
+  Thread: PThread;
 begin
   Process := CurrentProcess;
+  { While it waits below (stopped, suspended, held), a debugger finds its
+    registers in Frame. }
+  Thread := CurrentThreadObject;
+  if (Thread <> nil) and Thread^.IsUserThread then
+    Thread^.Debug.UserFrame := Frame;
   if (Process <> nil) and Process^.IsUserProcess and Process^.StopRequested then
   begin
     { Waiting blocks; interrupts must be on for that. }
@@ -135,13 +142,20 @@ begin
     RearmStackReserveIfClear(TrapFrameStackPointer(Frame));
     DisableInterrupts;
   end;
-  { A thread suspended or asked to end by another (Processes.ThreadControl). }
-  if (Process <> nil) and Process^.IsUserProcess and CurrentThreadIsAsked then
+  { A thread suspended or asked to end by another (Processes.ThreadControl),
+    or held for the process's debugger (Processes.DebugEvents): a thread
+    resumed while its process is held waits again. }
+  if (Process <> nil) and Process^.IsUserProcess and (CurrentThreadIsAsked or CurrentThreadMayBeHeld) then
   begin
     EnableInterrupts;
-    HoldCurrentThreadIfAsked;
+    repeat
+      HoldThreadForDebugger(Frame);
+      HoldCurrentThreadIfAsked;
+    until not CurrentDebugHoldIsDue;
     DisableInterrupts;
   end;
+  if (Thread <> nil) and Thread^.IsUserThread then
+    Thread^.Debug.UserFrame := nil;
   if (Process <> nil) and Process^.IsUserProcess and Process^.TerminationRequested then
   begin
     { Ending the process may block; interrupts must be on for that. }

@@ -45,7 +45,8 @@ uses
   Kernel.Events,
   Objects.Manager,
   Processes.Process,
-  Processes.PosixState;
+  Processes.PosixState,
+  Processes.DebugState;
 
 type
   PThread = ^TThread;
@@ -103,6 +104,8 @@ type
     SystemCallFrame: Pointer;
     { Its signal mask and the signals sent to it (Processes.Signals). }
     Posix: TThreadPosixState;
+    { Where a debugger finds its registers (Processes.DebugEvents). }
+    Debug: TThreadDebugState;
   end;
 
 var

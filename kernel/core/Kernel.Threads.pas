@@ -183,6 +183,9 @@ type
     { The thread's floating point and SSE registers while it does not
       run (see FpuStateArea). }
     FpuState: array[0..FpuStateSize + 15] of Byte;
+    { Its debug registers (a debugger's watchpoints), loaded while it
+      runs if they enable any (Kernel.Scheduler). }
+    DebugRegisters: TArchDebugRegisters;
 
     StartRoutine: TThreadStartRoutine;
     StartContext: Pointer;

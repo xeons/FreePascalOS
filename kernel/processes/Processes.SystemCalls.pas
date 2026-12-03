@@ -136,7 +136,11 @@ uses
   Processes.AlternateSignalStacks,
   Processes.PosixTimers,
   Processes.ProcessorClocks,
-  Processes.SystemCallRestart;
+  Processes.SystemCallRestart,
+  { Process control for debuggers (280-292). }
+  Processes.DebugPorts,
+  Processes.DebugEvents,
+  Processes.DebugCalls;
 
 const
   SystemName = 'FreePascalOS';
@@ -189,6 +193,9 @@ const
   { The bytes of TAbiProcessCreation up to Flags: the whole record as
     programs from before ProcessPassHandles know it. }
   CreationBaseSize = 10 * SizeOf(QWord);
+  { ...and ProcessPassHandles' fields; programs from before
+    ProcessUnderDebugger end there. }
+  CreationPassedHandlesSize = 12 * SizeOf(QWord);
 
 { The rest of starting a program, whose file ProgramFile is open and
   checked. }
@@ -210,9 +217,12 @@ begin
     Flags: the rest is read only when the flag says it is there. }
   FillMemory(@Creation, SizeOf(Creation), 0);
   Error := CopyFromUser(@Creation, CreationAddress, CreationBaseSize);
-  if (Error = ErrorNone) and ((Creation.Flags and ProcessPassHandles) <> 0) then
+  if (Error = ErrorNone) and ((Creation.Flags and (ProcessPassHandles or ProcessUnderDebugger)) <> 0) then
     Error := CopyFromUser(PByte(@Creation) + CreationBaseSize, CreationAddress + CreationBaseSize,
-      SizeOf(Creation) - CreationBaseSize);
+      CreationPassedHandlesSize - CreationBaseSize);
+  if (Error = ErrorNone) and ((Creation.Flags and ProcessUnderDebugger) <> 0) then
+    Error := CopyFromUser(PByte(@Creation) + CreationPassedHandlesSize,
+      CreationAddress + CreationPassedHandlesSize, SizeOf(Creation) - CreationPassedHandlesSize);
   if Error = ErrorNone then
     Error := CopyStringFromUser(QWord(Creation.Path), @UserPath[0], ProcessPathCapacity);
   if Error <> ErrorNone then
@@ -338,8 +348,21 @@ begin
   if (Creation.Flags and ProcessPassHandles) <> 0 then
     Error := CollectPassedHandles(Caller, QWord(Creation.PassedHandles), Creation.PassedHandleCount,
       Startup.PassedHandles);
+  { Started under a debugger: the caller is its parent, but a program
+    its user may not read is root's alone to debug. }
+  if (Error = ErrorNone) and ((Creation.Flags and ProcessUnderDebugger) <> 0) then
+  begin
+    Startup.DebugPort := ReferenceDebugPortHandle(Creation.DebugPort);
+    if Startup.DebugPort = nil then
+      Error := ErrorBadHandle
+    else if (ImageUnreadable or CredentialsAreSecure(Credentials)) and
+       (Caller^.Credentials.EffectiveUserId <> RootUserId) then
+      Error := ErrorNotPermitted;
+  end;
   if Error <> ErrorNone then
   begin
+    if Startup.DebugPort <> nil then
+      DereferenceObject(Startup.DebugPort);
     for StandardIndex := 0 to 2 do
       if Startup.StandardObjects[StandardIndex] <> nil then
         DereferenceObject(Startup.StandardObjects[StandardIndex]);
@@ -373,6 +396,8 @@ begin
       DereferenceObject(Startup.StandardObjects[StandardIndex]);
   end;
   ReleasePassedHandles(Startup.PassedHandles);
+  if Startup.DebugPort <> nil then
+    DereferenceObject(Startup.DebugPort);
   FreeStringList(Arguments);
   FreeStringList(Environment);
   if Error <> ErrorNone then
@@ -552,6 +577,7 @@ var
   Error: LongInt;
   FolderIndex: Integer;
   BareName: Boolean;
+  ModulesBefore: Integer;
 begin
   Process := CurrentProcess;
   Error := CopyStringFromUser(PathAddress, @UserPath[0], ProcessPathCapacity);
@@ -568,6 +594,7 @@ begin
       Exit(Failure(Error));
   end;
 
+  ModulesBefore := ModuleCountOf(Process);
   AcquireMutex(Process^.Lock);
   if BareName then
   begin
@@ -587,6 +614,8 @@ begin
   ReleaseMutex(Process^.Lock);
   if Error <> ErrorNone then
     Exit(Failure(Error));
+  { The library and those it needed, for the debugger. }
+  ReportModulesLoaded(ModulesBefore);
   Result := ModuleHandle;
 end;
 
@@ -889,6 +918,22 @@ begin
     CallTakeModuleInitializers: Result := PerformTakeModuleInitializers(Int64(Argument0), Argument1);
     CallGetModuleDetails: Result := PerformGetModuleDetails(Int64(Argument0), Argument1);
     CallGetModulePath: Result := PerformGetModulePath(Int64(Argument0), Argument1, Argument2);
+    { Process control for debuggers (280-292, Processes.DebugCalls). }
+    CallCreateDebugPort: Result := PerformCreateDebugPort(Argument0);
+    CallAttachDebugPort: Result := PerformAttachDebugPort(Int64(Argument0), Argument1);
+    CallDetachDebugPort: Result := PerformDetachDebugPort(Int64(Argument0), Argument1);
+    CallWaitForDebugEvent: Result := PerformWaitForDebugEvent(Int64(Argument0), Argument1, Int64(Argument2));
+    CallContinueDebugEvent: Result := PerformContinueDebugEvent(Int64(Argument0), Argument1, Argument2);
+    CallReadProcessMemory: Result := PerformReadProcessMemory(Int64(Argument0), Argument1, Argument2, Argument3,
+      Argument4);
+    CallWriteProcessMemory: Result := PerformWriteProcessMemory(Int64(Argument0), Argument1, Argument2, Argument3,
+      Argument4);
+    CallGetThreadContext: Result := PerformGetThreadContext(Int64(Argument0), Argument1, Argument2);
+    CallSetThreadContext: Result := PerformSetThreadContext(Int64(Argument0), Argument1, Argument2);
+    CallBreakProcess: Result := PerformBreakProcess(Int64(Argument0), Argument1);
+    CallSuspendDebuggedThread: Result := PerformSuspendDebuggedThread(Int64(Argument0), Argument1);
+    CallResumeDebuggedThread: Result := PerformResumeDebuggedThread(Int64(Argument0), Argument1);
+    CallWriteDebugOutput: Result := PerformWriteDebugOutput(Argument0, Argument1);
     CallReadHardwareData: Result := PerformReadHardwareData(Argument0, Argument1, Argument2, Argument3, Argument4);
     { --- Virtual memory (Processes.VirtualMemoryCalls) --- }
     CallReserveMemory: Result := PerformReserveMemory(Argument0, Argument1);
@@ -1038,9 +1083,15 @@ begin
     { A call cut short because the program was asked to stop runs again
       once the program is continued, so the program never sees the stop. }
     MustRestart := (Result = Failure(ErrorInterrupted)) and
-      (CurrentStopIsPending or CurrentThreadSuspendIsPending);
+      (CurrentStopIsPending or CurrentThreadSuspendIsPending or CurrentThreadHoldIsPending);
     StopCurrentThreadIfRequested;
-    HoldCurrentThreadIfAsked;
+    { Suspended, or held for the process's debugger
+      (Processes.DebugEvents): resumed while the process is held, it
+      waits again. }
+    repeat
+      HoldThreadForDebugger(nil);
+      HoldCurrentThreadIfAsked;
+    until not CurrentDebugHoldIsDue;
   until not MustRestart or CurrentProcess^.TerminationRequested;
 
   SetSystemCallResult(Frame, Result);
@@ -1060,11 +1111,16 @@ begin
   RestartInterruptedCallIfNoted(Frame);
   { A signal taken just now may have ended the process. }
   EndProcessIfTerminationRequested;
+  { The system call instruction was single stepped: the step ends here
+    rather than one instruction later. }
+  ReportSystemCallStep(Frame);
 end;
 
 procedure InitializeSystemCalls;
 begin
   InitializeJobs;
+  InitializeDebugPorts;
+  InitializeDebugEvents;
   { Pages below the critical watermark only for the kernel and the
     essential processes; commitments within the system's limit. }
   SetReserveAccessQuery(@CurrentThreadMayUseMemoryReserve);

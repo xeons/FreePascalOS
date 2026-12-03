@@ -367,6 +367,15 @@ function ReadFromAddressSpace(Space: PAddressSpace; Address: QWord; Destination:
 { WriteIntoAddressSpace for the loader: also into the read-only pages of
   program images (relocations), each made the process's own copy. }
 function WriteIntoImage(Space: PAddressSpace; Address: QWord; Source: Pointer; Length: QWord): LongInt;
+{ WriteIntoImage for a debugger (a breakpoint in a program's code): the
+  processors' instruction caches then see the bytes written. Stops at
+  the first page it may not write; Written says how far it came. }
+function WriteIntoProcessCode(Space: PAddressSpace; Address: QWord; Source: Pointer; Length: QWord;
+  out Written: QWord): LongInt;
+{ ReadFromAddressSpace page by page, stopping at the first page it may
+  not read; Done says how far it came. }
+function ReadFromAddressSpacePartly(Space: PAddressSpace; Address: QWord; Destination: Pointer; Length: QWord;
+  out Done: QWord): LongInt;
 { A kernel pointer to the page holding Address, made the process's own
   and writable for the kernel as WriteIntoImage makes it. For the
   loader, writing many values into pages it just mapped: the pointer
@@ -1896,6 +1905,56 @@ begin
       Exit(ErrorBadAddress);
     Result := PageInBackedAddress(Space, Address);
   until Result <> ErrorNone;
+end;
+
+{ TransferWithAddressSpace's work; Done counts the bytes copied before
+  a failure, and with SynchronizeCode the instruction caches are made
+  to see what was written. }
+function TransferPartly(Space: PAddressSpace; Address: QWord; KernelBuffer: PByte;
+  Length: QWord; Access: TWindowAccess; SynchronizeCode: Boolean; out Done: QWord): LongInt;
+var
+  Window: PByte;
+  ChunkBytes: QWord;
+  PreviousLevel: TPriorityLevel;
+begin
+  Done := 0;
+  if (Space = nil) or (Address >= UserSpaceLimit) or (Length > UserSpaceLimit - Address) then
+    Exit(ErrorBadAddress);
+  while Length > 0 do
+  begin
+    ChunkBytes := PageSize - (Address and PageOffsetMask);
+    if ChunkBytes > Length then
+      ChunkBytes := Length;
+    Result := PageInWindowLocking(Space, Address, Access, Window, PreviousLevel);
+    if Result <> ErrorNone then
+      Exit;
+    if Access <> WindowRead then
+    begin
+      CopyMemory(Window, KernelBuffer, ChunkBytes);
+      if SynchronizeCode then
+        SynchronizeInstructionCache(Window, ChunkBytes);
+    end
+    else
+      CopyMemory(KernelBuffer, Window, ChunkBytes);
+    ReleaseSpinLock(Space^.Lock, PreviousLevel);
+    KernelBuffer := KernelBuffer + ChunkBytes;
+    Address := Address + ChunkBytes;
+    Length := Length - ChunkBytes;
+    Done := Done + ChunkBytes;
+  end;
+  Result := ErrorNone;
+end;
+
+function WriteIntoProcessCode(Space: PAddressSpace; Address: QWord; Source: Pointer; Length: QWord;
+  out Written: QWord): LongInt;
+begin
+  Result := TransferPartly(Space, Address, PByte(Source), Length, WindowImageWrite, True, Written);
+end;
+
+function ReadFromAddressSpacePartly(Space: PAddressSpace; Address: QWord; Destination: Pointer; Length: QWord;
+  out Done: QWord): LongInt;
+begin
+  Result := TransferPartly(Space, Address, PByte(Destination), Length, WindowRead, False, Done);
 end;
 
 function TransferWithAddressSpace(Space: PAddressSpace; Address: QWord; KernelBuffer: PByte;

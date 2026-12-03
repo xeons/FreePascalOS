@@ -82,6 +82,16 @@ procedure WriteControlRegister3(Value: QWord);
 function ReadControlRegister4: QWord;
 procedure WriteControlRegister4(Value: QWord);
 
+{ The debug registers: DR0-DR3 (breakpoint addresses), DR6 (status) and
+  DR7 (control). Index is the register's number; 4 and 5 read as 0. }
+function ReadDebugRegister(Index: Integer): QWord;
+procedure WriteDebugRegister(Index: Integer; Value: QWord);
+{ Makes code just written to memory visible to instruction fetches:
+  nothing to do on x86-64, whose instruction caches follow stores (a
+  thread changed by another runs it only after a serializing return to
+  user mode). }
+procedure SynchronizeInstructionCache(Address: Pointer; SizeInBytes: QWord);
+
 { CR8 holds the task priority: interrupts in priority classes at or below
   it are held off by the local APIC. }
 function ReadTaskPriority: QWord;
@@ -182,6 +192,96 @@ end;
 function ReadControlRegister2: QWord; assembler; nostackframe;
 asm
   mov rax, cr2
+end;
+
+function ReadDebugRegister0: QWord; assembler; nostackframe;
+asm
+  mov rax, dr0
+end;
+
+function ReadDebugRegister1: QWord; assembler; nostackframe;
+asm
+  mov rax, dr1
+end;
+
+function ReadDebugRegister2: QWord; assembler; nostackframe;
+asm
+  mov rax, dr2
+end;
+
+function ReadDebugRegister3: QWord; assembler; nostackframe;
+asm
+  mov rax, dr3
+end;
+
+function ReadDebugRegister6: QWord; assembler; nostackframe;
+asm
+  mov rax, dr6
+end;
+
+function ReadDebugRegister7: QWord; assembler; nostackframe;
+asm
+  mov rax, dr7
+end;
+
+procedure WriteDebugRegister0(Value: QWord); assembler; nostackframe;
+asm
+  mov dr0, rdi
+end;
+
+procedure WriteDebugRegister1(Value: QWord); assembler; nostackframe;
+asm
+  mov dr1, rdi
+end;
+
+procedure WriteDebugRegister2(Value: QWord); assembler; nostackframe;
+asm
+  mov dr2, rdi
+end;
+
+procedure WriteDebugRegister3(Value: QWord); assembler; nostackframe;
+asm
+  mov dr3, rdi
+end;
+
+procedure WriteDebugRegister6(Value: QWord); assembler; nostackframe;
+asm
+  mov dr6, rdi
+end;
+
+procedure WriteDebugRegister7(Value: QWord); assembler; nostackframe;
+asm
+  mov dr7, rdi
+end;
+
+function ReadDebugRegister(Index: Integer): QWord;
+begin
+  case Index of
+    0: Result := ReadDebugRegister0;
+    1: Result := ReadDebugRegister1;
+    2: Result := ReadDebugRegister2;
+    3: Result := ReadDebugRegister3;
+    6: Result := ReadDebugRegister6;
+    7: Result := ReadDebugRegister7;
+  else
+    Result := 0;
+  end;
+end;
+
+procedure WriteDebugRegister(Index: Integer; Value: QWord);
+begin
+  case Index of
+    0: WriteDebugRegister0(Value);
+    1: WriteDebugRegister1(Value);
+    2: WriteDebugRegister2(Value);
+    3: WriteDebugRegister3(Value);
+    6: WriteDebugRegister6(Value);
+    7: WriteDebugRegister7(Value);
+  end;
+end;
+
+procedure SynchronizeInstructionCache(Address: Pointer; SizeInBytes: QWord);
+begin
 end;
 
 function ReadControlRegister3: QWord; assembler; nostackframe;

@@ -44,7 +44,8 @@ uses
   Processes.AddressSpace,
   Processes.Handles,
   Processes.NotificationQueue,
-  Processes.PosixState;
+  Processes.PosixState,
+  Processes.DebugState;
 
 const
   ProcessNameLength = 32;
@@ -208,6 +209,8 @@ type
     { Signals and children, for the C library's POSIX calls
       (Processes.Signals, Processes.ChildWaits). }
     Posix: TProcessPosixState;
+    { Its debugger (Processes.DebugPorts, Processes.DebugEvents). }
+    Debug: TProcessDebugState;
   end;
 
 var
@@ -325,6 +328,7 @@ begin
   InitializeSpinLock(Process^.Posix.SignalLock);
   InitializeSpinLock(Process^.Posix.UserTimeLock);
   InitializeEvent(Process^.Posix.ChildChangedEvent, EventKindNotification, False);
+  InitializeProcessDebugState(Process^.Debug);
   CopyText(@Process^.CurrentDirectory[0], '/', ProcessPathCapacity);
   CopyText(@Process^.RootDirectory[0], '/', ProcessPathCapacity);
   InitializeListHead(Process^.RunningLink);

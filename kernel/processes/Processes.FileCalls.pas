@@ -770,6 +770,7 @@ begin
     HandleKindEventPoll: Result := Abi.SystemCalls.HandleKindEventPoll;
     HandleKindWatchGroup: Result := Abi.SystemCalls.HandleKindWatchGroup;
     HandleKindJob: Result := Abi.SystemCalls.HandleKindJob;
+    HandleKindDebugPort: Result := Abi.SystemCalls.HandleKindDebugPort;
   else
     Result := Failure(ErrorBadHandle);
   end;

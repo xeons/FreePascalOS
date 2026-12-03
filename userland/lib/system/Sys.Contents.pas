@@ -62,6 +62,7 @@ uses
   Sys.Restrictions,
   Sys.PriorityClasses,
   Sys.Jobs,
+  Sys.Debugging,
   Sys.Power,
   Sys.Time,
   Sys.TimeZones,

@@ -73,7 +73,8 @@ uses
   Processes.Channels,
   Processes.SignalDescriptors,
   Processes.EventPolls,
-  Processes.LocalSockets;
+  Processes.LocalSockets,
+  Processes.DebugPorts;
 
 const
   ReadyBoth = PollReadable or PollWritable;
@@ -175,6 +176,7 @@ begin
     Processes.Handles.HandleKindChannel: Result := ReadableWhen(@PChannelEnd(ObjectBody)^.Readable);
     Processes.Handles.HandleKindPort: Result := ReadableWhen(@PPort(ObjectBody)^.Pending);
     Processes.Handles.HandleKindWatch: Result := ReadableWhen(@PWatch(ObjectBody)^.Ready);
+    Processes.Handles.HandleKindDebugPort: Result := ReadableWhen(@PDebugPort(ObjectBody)^.EventsWaiting);
   else
     Result := 0;
   end;
@@ -236,6 +238,7 @@ begin
     Processes.Handles.HandleKindChannel: AddEvent(Events, Count, @PChannelEnd(ObjectBody)^.Readable);
     Processes.Handles.HandleKindPort: AddEvent(Events, Count, @PPort(ObjectBody)^.Pending);
     Processes.Handles.HandleKindWatch: AddEvent(Events, Count, @PWatch(ObjectBody)^.Ready);
+    Processes.Handles.HandleKindDebugPort: AddEvent(Events, Count, @PDebugPort(ObjectBody)^.EventsWaiting);
   end;
   Result := Count;
 end;
