@@ -63,6 +63,10 @@ PATCHED_COMPILER_SOURCE := $(PATCHED_FPC_SOURCE)/compiler
 PPUMOVE := build/toolchain/ppumove
 
 NATIVE_FPC_BUILD_DIRECTORY := $(BUILD_DIRECTORY)/fpc
+# The cross configuration (written below): defined here, before the
+# rules that name it as a prerequisite.
+NATIVE_FPC_CROSS_CONFIGURATION_DIRECTORY := $(USER_BUILD_DIRECTORY)/fpc-cross
+NATIVE_FPC_CROSS_CONFIGURATION := $(NATIVE_FPC_CROSS_CONFIGURATION_DIRECTORY)/fpc.cfg
 NATIVE_FPC_ROOT := $(USER_BUILD_DIRECTORY)/fpc-root
 NATIVE_FPC_UNIT_ROOT := $(NATIVE_FPC_ROOT)/usr/lib/fpc/$(FPC_VERSION)/units/$(FPC_TARGET_DIRECTORY_NAME)
 NATIVE_COMPILER := $(NATIVE_FPC_ROOT)/bin/$(NATIVE_COMPILER_NAME)
@@ -171,8 +175,6 @@ $(NATIVE_FPC_CONFIGURATION): toolchain/fpc/fpc.cfg
 # against the libraries of the build. Tools that run the compiler
 # themselves take it through PPC_CONFIG_PATH (the Lazarus port's
 # lazbuild: ports/devel/lazarus).
-NATIVE_FPC_CROSS_CONFIGURATION_DIRECTORY := $(USER_BUILD_DIRECTORY)/fpc-cross
-NATIVE_FPC_CROSS_CONFIGURATION := $(NATIVE_FPC_CROSS_CONFIGURATION_DIRECTORY)/fpc.cfg
 NATIVE_FPC_CROSS_COMPILER := $(abspath $(firstword $(TARGET_FPC)))
 
 $(NATIVE_FPC_CROSS_CONFIGURATION): toolchain/fpc/fpc.mk Makefile
