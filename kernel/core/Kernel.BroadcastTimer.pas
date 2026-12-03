@@ -62,8 +62,9 @@
 
   The processor's own timer is then stale: EnterBroadcastIdle marks its
   clock interrupt time as never, so whatever comes next sets it again
-  (Kernel.Clock.RearmClockInterrupt from the idle loop, or the switch
-  away from the idle thread).
+  (Kernel.Clock.RearmClockInterrupt from the idle loop, the switch away
+  from the idle thread, or a timer or wake-up added meanwhile, which
+  must not set it for its own due time alone).
 
   Power-down tested on QEMU (kernel option idle=powerdown-test,
   AArch64): there the processor turns itself off (PSCI CPU_OFF) instead

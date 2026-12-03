@@ -106,8 +106,9 @@ function DeadlineAfterMilliseconds(Milliseconds: QWord): QWord;
 
 { Makes sure the executing processor's clock interrupt comes no later
   than Deadline (a ClockNanoseconds time), for a timer or a wake-up due
-  then that was just added on this processor. Any level up to
-  DispatchLevel. }
+  then that was just added on this processor; one whose timer stopped in
+  an idle state is set again in full first (RearmClockInterrupt). Any
+  level up to DispatchLevel. }
 procedure RequestClockInterruptBy(Deadline: QWord);
 { From the switch away from the idle thread (dispatcher lock held): the
   executing processor's tick starts again if it was stopped. }
@@ -485,6 +486,16 @@ begin
     Exit;
   WereEnabled := SaveAndDisableInterrupts;
   Processor := CurrentProcessor;
+  { Never: its timer may have stopped in an idle state
+    (Kernel.BroadcastTimer), and the due time handed to the broadcast
+    goes with the slot it clears on waking. Set for Deadline alone, the
+    timer would leave out an earlier timer or wake-up, and the idle loop
+    would not set it again (the time no longer reads never): woken by
+    the broadcast, a processor whose dispatch interrupt woke a sleeper
+    due then, with another still asleep, lost its timers due before that
+    other one's wake-up until then. So in full, due times past included. }
+  if Processor^.ClockInterruptTime = NeverDue then
+    RearmClockInterrupt;
   if Deadline < Processor^.ClockInterruptTime then
     SetClockInterruptFor(Processor, Deadline, ClockNanoseconds);
   RestoreInterrupts(WereEnabled);
