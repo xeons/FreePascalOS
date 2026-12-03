@@ -1,0 +1,20 @@
+--- a/components/fpdebug/fpdebug.lpk
++++ b/components/fpdebug/fpdebug.lpk
+@@ -179,6 +179,17 @@
+         </CustomOptions>
+       </Item>
+       <Item>
++        <Filename Value="fpdbgfreepascalosclasses.pas"/>
++        <AddToUsesPkgSection Value="False"/>
++        <UnitName Value="FpDbgFreePascalOSClasses"/>
++        <CustomOptions Items="FPMake" Version="2">
++          <_FPMake Items="AllOSes/TargetOSes">
++            <_AllOSes Value="False"/>
++            <_TargetOSes Value="freepascalos"/>
++          </_FPMake>
++        </CustomOptions>
++      </Item>
++      <Item>
+         <Filename Value="fpdbglinuxextra.pas"/>
+         <AddToUsesPkgSection Value="False"/>
+         <UnitName Value="FpDbgLinuxExtra"/>

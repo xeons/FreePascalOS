@@ -2,8 +2,10 @@
 <!-- Lazarus's settings for every user (/usr/local/etc/lazarus, Lazarus's
      secondary configuration on FreePascalOS): copied into ~/.lazarus the
      first time lazbuild (or the IDE) runs. The Lazarus sources the
-     package installs, the native Free Pascal compiler and the sources of
-     the system's units (toolchain/fpc/stage-sources.sh). -->
+     package installs, the native Free Pascal compiler, the sources of the
+     system's units (toolchain/fpc/stage-sources.sh), and FpDebug as the
+     debugger (its FreePascalOS classes run programs under the system's
+     debug ports). -->
 <CONFIG>
   <EnvironmentOptions>
     <Version Value="112"/>
@@ -11,5 +13,6 @@
     <CompilerFilename Value="/bin/fpc"/>
     <FPCSourceDirectory Value="/usr/share/fpcsrc/$(FPCVer)"/>
     <TestBuildDirectory Value="/tmp/"/>
+    <Debugger Class="TFpDebugDebugger"/>
   </EnvironmentOptions>
 </CONFIG>

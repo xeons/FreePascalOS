@@ -1,14 +1,31 @@
 --- a/components/fpdebug/fpdbgcommon.pas
 +++ b/components/fpdebug/fpdbgcommon.pas
-@@ -69,7 +69,10 @@
+@@ -14,7 +14,7 @@
+                   mtMIPS, mtMIPSEL,mtLA64, mtXTENSA, mtRISCV);
+   TBitness = (bNone, b32, b64);
+   TByteOrder = (boNone, boLSB, boMSB);
+-  TOperatingSystem = (osNone, osBSD, osDarwin, osEmbedded, osLinux, osUnix, osMac, osWindows);
++  TOperatingSystem = (osNone, osBSD, osDarwin, osEmbedded, osLinux, osUnix, osMac, osWindows, osFreePascalOS);
+ 
+   TTargetDescriptor = record
+     machineType: TMachineType;
+@@ -69,7 +69,9 @@
                     {$elseif defined(LINUX)} osLinux
                     {$elseif defined(BSD)} osBSD
                     {$elseif defined(UNIX)} osUnix
 -                   {$elseif defined(MSWINDOWS)} osWindows {$endif};
 +                   {$elseif defined(MSWINDOWS)} osWindows
-+                   { Another system (FreePascalOS): FpDebug has no process
-+                     control for it yet. }
++                   {$elseif defined(FREEPASCALOS)} osFreePascalOS
 +                   {$else} osNone {$endif};
    end;
  end;
  
+@@ -80,7 +82,7 @@
+     'old-alpha', 'ia_64', 'x86_64', 'avr', 'alpha',
+     'mips', 'mipsel', 'loongarch64', 'xtensa', 'riscv');
+   OSname: array[TOperatingSystem] of string = (
+-    'none', 'bsd', 'darwin', 'embedded', 'linux', 'unix', 'mac', 'win');
++    'none', 'bsd', 'darwin', 'embedded', 'linux', 'unix', 'mac', 'win', 'freepascalos');
+ begin
+   Result := machineNames[aTargetDescriptor.machineType] + '-' +
+             OSname[aTargetDescriptor.OS];

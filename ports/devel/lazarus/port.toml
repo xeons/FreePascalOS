@@ -25,7 +25,9 @@
 # lcllists), which the package installs built and as sources. Last, the
 # IDE itself (lazarus, startlazarus) is built the same way from a copy
 # of ide/lazarus.lpi (files/build-ide.sh) and installed in the Lazarus
-# folder, with AnchorDocking linked in (off by default).
+# folder, with AnchorDocking linked in (off by default). FpDebug has
+# FreePascalOS classes of its own (fpdbgfreepascalosclasses.pas, over
+# the system's debug ports), and LazDebuggerFp is the IDE's debugger.
 
 [port]
 name = "lazarus"
@@ -33,9 +35,10 @@ version = "4.8"
 revision = 0
 summary = "The Lazarus IDE, lazbuild and the LCL with the FreePascalOS widget set"
 description = """
-The Lazarus IDE (lazarus, or startlazarus) edits, designs, builds and
-runs LCL projects on the system with the native compiler (debugging is
-not there yet: Run without debugging runs them). lazbuild builds
+The Lazarus IDE (lazarus, or startlazarus) edits, designs, builds,
+runs and debugs LCL projects on the system with the native compiler
+(FpDebug over the system's debug ports: breakpoints, stepping, the call
+stack, watches and locals, pause, exceptions). lazbuild builds
 Lazarus projects (.lpi) and packages (.lpk) from the
 command line with the native Free Pascal compiler (/bin/fpc), compiling
 the packages a project requires first. The package installs lazbuild in

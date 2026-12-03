@@ -1,0 +1,12 @@
+--- a/components/fpdebug/fpimgreaderelf.pas
++++ b/components/fpdebug/fpimgreaderelf.pas
+@@ -161,6 +161,9 @@
+       // Default to the same as host...
+       FTargetInfo.OS := {$if defined(Linux)}osLinux
+                     {$elseif defined(Darwin)}osDarwin
++                    { FreePascalOS's programs and libraries are ELF with no
++                      OS/ABI of their own. }
++                    {$elseif defined(FREEPASCALOS)}osFreePascalOS
+                     {$else}osWindows{$endif};
+   end;
+ end;

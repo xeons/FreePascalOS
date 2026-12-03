@@ -1,0 +1,1044 @@
+--- /dev/null
++++ b/components/fpdebug/fpdbgfreepascalosclasses.pas
+@@ -0,0 +1,1041 @@
++{
++ ---------------------------------------------------------------------------
++ fpdbgfreepascalosclasses.pas  -  Native freepascal debugger
++ ---------------------------------------------------------------------------
++
++ This unit contains the debugger classes of FpDebug for FreePascalOS on
++ x86-64, over the system's process control calls (Sys.Debugging: debug
++ ports, debug events, another process's memory and threads' registers;
++ "Process control" in FreePascalOS's docs/Architecture.md).
++
++ The system's model is close to Windows': a program is started attached
++ to a debug port, every event of it (its start, libraries, threads,
++ breakpoints, single steps, exceptions, a requested break, its end) holds
++ all of its threads until it is continued, as handled or not handled, and
++ a thread's registers (with the debug registers and the FXSAVE area) are
++ read and changed while it is held. So these classes follow
++ FpDbgWinClasses: a breakpoint is stepped over with the trace flag while
++ the other threads are suspended, watchpoints are DR0-DR3, a pause is an
++ asynchronous break (CallBreakProcess).
++
++ ***************************************************************************
++ *                                                                         *
++ *   This source is free software; you can redistribute it and/or modify   *
++ *   it under the terms of the GNU General Public License as published by  *
++ *   the Free Software Foundation; either version 2 of the License, or     *
++ *   (at your option) any later version.                                   *
++ *                                                                         *
++ *   This code is distributed in the hope that it will be useful, but      *
++ *   WITHOUT ANY WARRANTY; without even the implied warranty of            *
++ *   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU     *
++ *   General Public License for more details.                              *
++ *                                                                         *
++ *   A copy of the GNU General Public License is available on the World    *
++ *   Wide Web at <http://www.gnu.org/copyleft/gpl.html>. You can also      *
++ *   obtain it by writing to the Free Software Foundation,                 *
++ *   Inc., 51 Franklin Street - Fifth Floor, Boston, MA 02110-1335, USA.   *
++ *                                                                         *
++ ***************************************************************************
++}
++unit FpDbgFreePascalOSClasses;
++
++{$mode objfpc}{$H+}
++{$IFDEF INLINE_OFF}{$INLINE OFF}{$ENDIF}
++
++interface
++
++uses
++  Classes,
++  SysUtils,
++  Maps,
++  FpDbgClasses,
++  FpDbgLoader, FpDbgDisasX86,
++  DbgIntfBaseTypes, DbgIntfDebuggerBase,
++  FpDbgInfo,
++  FpDbgUtil,
++  {$ifdef FORCE_LAZLOGGER_DUMMY} LazLoggerDummy {$else} LazLoggerBase {$endif},
++  FpDbgCommon, FpdMemoryTools,
++  FpErrorMessages,
++  FpDbgCpuX86, LazDebuggerIntfFloatTypes,
++  Abi.SystemCalls,
++  Sys.Debugging;
++
++type
++  { The FXSAVE area, as TAbiDebugContext.FloatingPoint holds it. }
++  TFxSaveArea = packed record
++    ControlWord: Word;
++    StatusWord: Word;
++    TagWord: Byte;
++    Reserved1: Byte;
++    Opcode: Word;
++    InstructionPointer: QWord;
++    DataPointer: QWord;
++    Mxcsr: DWord;
++    MxcsrMask: DWord;
++    { ST0-ST7 (80 bits each, in 16 bytes). }
++    St: array[0..7, 0..15] of Byte;
++    Xmm: array[0..15, 0..15] of Byte;
++    Reserved2: array[0..95] of Byte;
++  end;
++  PFxSaveArea = ^TFxSaveArea;
++
++  { TDbgFreePascalOSThread }
++
++  TDbgFreePascalOSThread = class(TDbgx86Thread)
++  private type
++    TBreakPointState = (bsNone, bsInSingleStep);
++  private
++    FContext: TDebugContext;
++    FStoredContext: TDebugContext;
++    FHasContext: Boolean;
++    { The general registers, or the debug registers, were changed: they
++      are written back before the process goes on. }
++    FRegistersChanged: Boolean;
++    FDebugRegistersChanged: Boolean;
++    FIsSuspended: Boolean;
++    FHasExceptionCleared: Boolean;
++    FBreakPointState: TBreakPointState;
++    FUnwinder: TDbgStackUnwinderX86MultiMethod;
++    function Port: Int64;
++    function FxSave: PFxSaveArea;
++  protected
++    procedure LoadRegisterValues; override;
++    function GetStackUnwinder: TDbgStackUnwinder; override;
++  public
++    destructor Destroy; override;
++    function ReadThreadState: boolean;
++    procedure Suspend;
++    procedure SuspendForStepOverBreakPoint;
++    procedure Resume;
++    procedure EndSingleStepOverBreakPoint;
++    procedure SetSingleStep;
++    procedure ApplyWatchPoints(AWatchPointData: TFpWatchPointData); override;
++    function DetectHardwareWatchpoint: Pointer; override;
++    procedure BeforeContinue; override;
++    function ResetInstructionPointerAfterBreakpoint: boolean; override;
++    procedure ClearExceptionSignal; override;
++
++    procedure SetRegisterValue(AName: string; AValue: QWord); override;
++    procedure StoreRegisters; override;
++    procedure RestoreRegisters; override;
++    function GetInstructionPointerRegisterValue: TDbgPtr; override;
++    function GetStackBasePointerRegisterValue: TDbgPtr; override;
++    procedure SetInstructionPointerRegisterValue(AValue: TDbgPtr); override;
++    procedure SetStackPointerRegisterValue(AValue: TDbgPtr); override;
++    function GetStackPointerRegisterValue: TDbgPtr; override;
++    property HasExceptionCleared: boolean read FHasExceptionCleared;
++  end;
++
++  { TDbgFreePascalOSProcess }
++
++  TDbgFreePascalOSProcess = class(TDbgx86Process)
++  private
++    FPort: Int64;
++    FProcessHandle: Int64;
++    FEvent: TDebugEvent;
++    FHasPendingEvent: Boolean;
++    FLoadBias: TDBGPtr;
++    FTerminated: Boolean;
++    { The program's console, when its output goes to the IDE. }
++    FOutputRead: Int64;
++    FInputWrite: Int64;
++    procedure AddLib;
++    procedure HandleException(out InterceptAtFirstChance: Boolean);
++    procedure HandleOutput;
++  protected
++    function GetHandle: THandle; override;
++    procedure InitializeLoaders; override;
++    function CreateWatchPointData: TFpWatchPointData; override;
++    function CreateThread(AthreadIdentifier: THandle; out IsMainThread: boolean): TDbgThread; override;
++    function AnalyseDebugEvent(AThread: TDbgThread): TFPDEvent; override;
++  public
++    class function isSupported(ATargetInfo: TTargetDescriptor): boolean; override;
++    constructor Create(const AFileName: string; AnOsClasses: TOSDbgClasses;
++      AMemManager: TFpDbgMemManager; AMemModel: TFpDbgMemModel; AProcessConfig: TDbgProcessConfig = nil); override;
++    destructor Destroy; override;
++
++    function StartInstance(AParams, AnEnvironment: TStrings;
++      AWorkingDirectory, AConsoleTty: string; AFlags: TStartInstanceFlags;
++      out AnError: TFpError): boolean; override;
++    function AttachToInstance(APid: Integer; out AnError: TFpError): boolean; override;
++
++    function ReadData(const AAdress: TDbgPtr; const ASize: Cardinal; out AData): Boolean; override;
++    function ReadData(const AAdress: TDbgPtr; const ASize: Cardinal; out AData; out APartSize: Cardinal): Boolean; override;
++    function WriteData(const AAdress: TDbgPtr; const ASize: Cardinal; const AData): Boolean; override;
++    function CallParamDefaultLocation(AParamIdx: Integer): TFpDbgMemLocation; override;
++
++    function CheckForConsoleOutput(ATimeOutMs: integer): integer; override;
++    function GetConsoleOutput: string; override;
++    procedure SendConsoleInput(AString: string); override;
++
++    procedure TerminateProcess; override;
++    function Pause: boolean; override;
++    function Detach(AProcess: TDbgProcess; AThread: TDbgThread): boolean; override;
++
++    function CanContinueForWatchEval(ACurrentThread: TDbgThread): boolean; override;
++    function Continue(AProcess: TDbgProcess; AThread: TDbgThread; SingleStep: boolean): boolean; override;
++    function WaitForDebugEvent(out ProcessIdentifier, ThreadIdentifier: THandle): boolean; override;
++
++    property DebugPort: Int64 read FPort;
++    property PendingEvent: TDebugEvent read FEvent;
++  end;
++  TDbgFreePascalOSProcessClass = class of TDbgFreePascalOSProcess;
++
++  { TDbgFreePascalOSLibrary }
++
++  TDbgFreePascalOSLibrary = class(TDbgLibrary)
++  protected
++    FLoadBias: TDbgPtr;
++    procedure InitializeLoaders; override;
++  public
++    constructor Create(const AProcess: TDbgProcess; const AFileName: string; const AModuleHandle: THandle;
++      const ALoadBias: TDbgPtr);
++  end;
++
++implementation
++
++uses
++  Sys.Processes,
++  Sys.Objects,
++  Sys.Kernel;
++
++var
++  DBG_VERBOSE, DBG_WARNINGS, FPDBG_FREEPASCALOS: PLazLoggerLogGroup;
++
++const
++  TraceFlag = QWord($100);
++  { DR6 as it reads with nothing reported. }
++  DebugStatusClear = QWord($FFFF0FF0);
++  ConsoleChunk = 4096;
++
++{ TDbgFreePascalOSLibrary }
++
++procedure TDbgFreePascalOSLibrary.InitializeLoaders;
++var
++  Loader: TDbgImageLoader;
++begin
++  Loader := TDbgImageLoader.Create(Name, nil, FLoadBias);
++  if Loader.IsValid then
++    Loader.AddToLoaderList(LoaderList)
++  else
++    Loader.Free;
++end;
++
++constructor TDbgFreePascalOSLibrary.Create(const AProcess: TDbgProcess; const AFileName: string;
++  const AModuleHandle: THandle; const ALoadBias: TDbgPtr);
++begin
++  FLoadBias := ALoadBias;
++  inherited Create(AProcess, AFileName, AModuleHandle);
++  SetFileName(AFileName);
++  LoadInfo;
++end;
++
++{ TDbgFreePascalOSThread }
++
++function TDbgFreePascalOSThread.Port: Int64;
++begin
++  Result := TDbgFreePascalOSProcess(Process).DebugPort;
++end;
++
++function TDbgFreePascalOSThread.FxSave: PFxSaveArea;
++begin
++  Result := PFxSaveArea(@FContext.FloatingPoint[0]);
++end;
++
++function TDbgFreePascalOSThread.ReadThreadState: boolean;
++var
++  Error: LongInt;
++begin
++  Result := True;
++  if FHasContext then
++    exit;
++  Error := GetThreadContext(Port, ID, FContext);
++  Result := Error = ErrorNone;
++  DebugLn(DBG_WARNINGS and (not Result), ['Failed to read the registers of thread ', ID, ': error ', Error]);
++  FHasContext := Result;
++  FRegistersChanged := False;
++  FDebugRegistersChanged := False;
++  FRegisterValueListValid := False;
++  FHasResetInstructionPointerAfterBreakpoint := False;
++end;
++
++function TDbgFreePascalOSThread.GetStackUnwinder: TDbgStackUnwinder;
++begin
++  if FUnwinder = nil then
++    FUnwinder := TDbgStackUnwinderX86MultiMethod.Create(Process);
++  Result := FUnwinder;
++end;
++
++destructor TDbgFreePascalOSThread.Destroy;
++begin
++  FUnwinder.Free;
++  inherited Destroy;
++end;
++
++procedure TDbgFreePascalOSThread.Suspend;
++begin
++  if FIsSuspended then
++    exit;
++  FIsSuspended := SuspendDebuggedThread(Port, ID) >= 0;
++  DebugLn(DBG_WARNINGS and (not FIsSuspended), ['Failed to suspend thread ', ID]);
++end;
++
++procedure TDbgFreePascalOSThread.SuspendForStepOverBreakPoint;
++var
++  t: TDBGPtr;
++begin
++  t := GetInstructionPointerRegisterValue;
++  if FBreakPointState = bsInSingleStep then
++    Process.TempRemoveBreakInstructionCode(t)
++  else
++  if NextIsSingleStep and (not Process.HasInsertedBreakInstructionAtLocation(t)) then begin
++    // nothing / do the single step
++  end
++  else
++    Suspend;
++end;
++
++procedure TDbgFreePascalOSThread.Resume;
++begin
++  if not FIsSuspended then
++    exit;
++  FIsSuspended := ResumeDebuggedThread(Port, ID) < 0;
++  DebugLn(DBG_WARNINGS and FIsSuspended, ['Failed to resume thread ', ID]);
++end;
++
++procedure TDbgFreePascalOSThread.EndSingleStepOverBreakPoint;
++begin
++  FBreakPointState := bsNone;
++end;
++
++procedure TDbgFreePascalOSThread.SetSingleStep;
++begin
++  NextIsSingleStep := True;
++  if not ReadThreadState then
++    exit;
++  FContext.Registers.Rflags := FContext.Registers.Rflags or TraceFlag;
++  FRegistersChanged := True;
++end;
++
++procedure TDbgFreePascalOSThread.ApplyWatchPoints(AWatchPointData: TFpWatchPointData);
++var
++  i: Integer;
++begin
++  if not ReadThreadState then
++    exit;
++  for i := 0 to 3 do
++    FContext.DebugRegisters[i] := TFpIntelWatchPointData(AWatchPointData).Dr03[i];
++  FContext.DebugRegisters[7] := (FContext.DebugRegisters[7] and $0000FF00) or
++    TFpIntelWatchPointData(AWatchPointData).Dr7;
++  FDebugRegistersChanged := True;
++end;
++
++function TDbgFreePascalOSThread.DetectHardwareWatchpoint: Pointer;
++var
++  Dr6: QWord;
++  wd: TFpIntelWatchPointData;
++begin
++  Result := nil;
++  if not ReadThreadState then
++    exit;
++  Dr6 := FContext.DebugRegisters[6];
++  wd := TFpIntelWatchPointData(Process.WatchPointData);
++  if Dr6 and 1 = 1 then Result := wd.Owner[0]
++  else if Dr6 and 2 = 2 then Result := wd.Owner[1]
++  else if Dr6 and 4 = 4 then Result := wd.Owner[2]
++  else if Dr6 and 8 = 8 then Result := wd.Owner[3];
++  if (Result = nil) and ((Dr6 and 15) <> 0) then
++    Result := Pointer(-1); // not owned watchpoint
++end;
++
++procedure TDbgFreePascalOSThread.BeforeContinue;
++var
++  Error: LongInt;
++begin
++  inherited;
++  if ID = TDbgFreePascalOSProcess(Process).PendingEvent.ThreadId then begin
++    FHasExceptionCleared := False;
++    if FHasContext and (FContext.DebugRegisters[6] <> DebugStatusClear) then begin
++      FContext.DebugRegisters[6] := DebugStatusClear;
++      FDebugRegistersChanged := True;
++    end;
++  end;
++
++  if FHasContext and (FRegistersChanged or FDebugRegistersChanged) then begin
++    FContext.Parts := 0;
++    if FRegistersChanged then
++      FContext.Parts := FContext.Parts or DebugContextRegisters;
++    if FDebugRegistersChanged then
++      FContext.Parts := FContext.Parts or DebugContextDebugRegisters;
++    Error := SetThreadContext(Port, ID, FContext);
++    DebugLn((FPDBG_FREEPASCALOS or DBG_WARNINGS) and (Error <> ErrorNone),
++      ['Failed to change the registers of thread ', ID, ': error ', Error]);
++  end;
++  FRegistersChanged := False;
++  FDebugRegistersChanged := False;
++  FHasContext := False;
++  FHasResetInstructionPointerAfterBreakpoint := False;
++end;
++
++function TDbgFreePascalOSThread.ResetInstructionPointerAfterBreakpoint: boolean;
++begin
++  Result := False;
++  if not ReadThreadState then
++    exit;
++  // The kernel reports an INT3 with RIP after it.
++  if not CheckForHardcodeBreakPoint(FContext.Registers.Rip - 1) then
++    Dec(FContext.Registers.Rip);
++  FRegistersChanged := True;
++  FHasResetInstructionPointerAfterBreakpoint := True;
++  Result := True;
++end;
++
++procedure TDbgFreePascalOSThread.ClearExceptionSignal;
++begin
++  inherited ClearExceptionSignal;
++  FHasExceptionCleared := True;
++end;
++
++procedure TDbgFreePascalOSThread.LoadRegisterValues;
++
++  function St(AIndex: Integer): String;
++  begin
++    if SizeOf(Extended) = 10 then
++      Result := FloatToStr(PExtended(@FxSave^.St[AIndex, 0])^)
++    else
++      Result := '';
++  end;
++
++var
++  i: Integer;
++begin
++  if not ReadThreadState then
++    exit;
++  with FContext.Registers do begin
++    FRegisterValueList.DbgRegisterAutoCreate['rax'].SetValue(Rax, IntToStr(Rax), 8, 0);
++    FRegisterValueList.DbgRegisterAutoCreate['rbx'].SetValue(Rbx, IntToStr(Rbx), 8, 3);
++    FRegisterValueList.DbgRegisterAutoCreate['rcx'].SetValue(Rcx, IntToStr(Rcx), 8, 2);
++    FRegisterValueList.DbgRegisterAutoCreate['rdx'].SetValue(Rdx, IntToStr(Rdx), 8, 1);
++    FRegisterValueList.DbgRegisterAutoCreate['rsi'].SetValue(Rsi, IntToStr(Rsi), 8, 4);
++    FRegisterValueList.DbgRegisterAutoCreate['rdi'].SetValue(Rdi, IntToStr(Rdi), 8, 5);
++    FRegisterValueList.DbgRegisterAutoCreate['rbp'].SetValue(Rbp, IntToStr(Rbp), 8, 6);
++    FRegisterValueList.DbgRegisterAutoCreate['rsp'].SetValue(Rsp, IntToStr(Rsp), 8, 7);
++
++    FRegisterValueList.DbgRegisterAutoCreate['r8'].SetValue(R8, IntToStr(R8), 8, 8);
++    FRegisterValueList.DbgRegisterAutoCreate['r9'].SetValue(R9, IntToStr(R9), 8, 9);
++    FRegisterValueList.DbgRegisterAutoCreate['r10'].SetValue(R10, IntToStr(R10), 8, 10);
++    FRegisterValueList.DbgRegisterAutoCreate['r11'].SetValue(R11, IntToStr(R11), 8, 11);
++    FRegisterValueList.DbgRegisterAutoCreate['r12'].SetValue(R12, IntToStr(R12), 8, 12);
++    FRegisterValueList.DbgRegisterAutoCreate['r13'].SetValue(R13, IntToStr(R13), 8, 13);
++    FRegisterValueList.DbgRegisterAutoCreate['r14'].SetValue(R14, IntToStr(R14), 8, 14);
++    FRegisterValueList.DbgRegisterAutoCreate['r15'].SetValue(R15, IntToStr(R15), 8, 15);
++
++    FRegisterValueList.DbgRegisterAutoCreate['rip'].SetValue(Rip, IntToStr(Rip), 8, 16);
++    FRegisterValueList.DbgRegisterAutoCreate['eflags'].Setx86EFlagsValue(Rflags);
++  end;
++  FRegisterValueList.DbgRegisterAutoCreate['fs_base'].SetValue(FContext.ThreadPointer,
++    IntToStr(FContext.ThreadPointer), 8, 58);
++
++  DisableFloatExceptions;
++  try
++    for i := 0 to 7 do
++      FRegisterValueList.DbgRegisterAutoCreate['st' + IntToStr(i)].SetValue(0, St(i), 10, 500 + i);
++    with FxSave^ do begin
++      FRegisterValueList.DbgRegisterAutoCreate['fctrl'].SetValue(ControlWord, IntToStr(ControlWord), 2, 510);
++      FRegisterValueList.DbgRegisterAutoCreate['fstat'].SetValue(StatusWord, IntToStr(StatusWord), 2, 511);
++      FRegisterValueList.DbgRegisterAutoCreate['ftwd'].SetValue(TagWord, IntToStr(TagWord), 2, 512);
++      FRegisterValueList.DbgRegisterAutoCreate['fop'].SetValue(Opcode, IntToStr(Opcode), 2, 513);
++      for i := 0 to 15 do
++        FRegisterValueList.DbgRegisterAutoCreate['Xmm' + IntToStr(i)].SetValue(@Xmm[i, 0], 16, 600 + i, @XmmToFormat);
++      FRegisterValueList.DbgRegisterAutoCreate['mxcsr'].SetValue(Mxcsr, IntToStr(Mxcsr), 4, 620);
++    end;
++  finally
++    EnableFloatExceptions;
++  end;
++  FRegisterValueListValid := True;
++end;
++
++procedure TDbgFreePascalOSThread.SetRegisterValue(AName: string; AValue: QWord);
++begin
++  if not ReadThreadState then
++    exit;
++  with FContext.Registers do
++    case AName of
++      'rax': Rax := AValue;
++      'rbx': Rbx := AValue;
++      'rcx': Rcx := AValue;
++      'rdx': Rdx := AValue;
++      'rsi': Rsi := AValue;
++      'rdi': Rdi := AValue;
++      'rbp': Rbp := AValue;
++      'rsp': Rsp := AValue;
++      'r8': R8 := AValue;
++      'r9': R9 := AValue;
++      'r10': R10 := AValue;
++      'r11': R11 := AValue;
++      'r12': R12 := AValue;
++      'r13': R13 := AValue;
++      'r14': R14 := AValue;
++      'r15': R15 := AValue;
++      'rip': Rip := AValue;
++    else
++      raise Exception.CreateFmt('Setting the [%s] register is not supported', [AName]);
++    end;
++  FRegistersChanged := True;
++  FRegisterValueListValid := False;
++end;
++
++procedure TDbgFreePascalOSThread.StoreRegisters;
++begin
++  ReadThreadState;
++  FStoredContext := FContext;
++end;
++
++procedure TDbgFreePascalOSThread.RestoreRegisters;
++begin
++  FContext := FStoredContext;
++  FHasContext := True;
++  FRegistersChanged := True;
++  FRegisterValueListValid := False;
++end;
++
++function TDbgFreePascalOSThread.GetInstructionPointerRegisterValue: TDbgPtr;
++begin
++  Result := 0;
++  if ReadThreadState then
++    Result := FContext.Registers.Rip;
++end;
++
++function TDbgFreePascalOSThread.GetStackBasePointerRegisterValue: TDbgPtr;
++begin
++  Result := 0;
++  if ReadThreadState then
++    Result := FContext.Registers.Rbp;
++end;
++
++procedure TDbgFreePascalOSThread.SetInstructionPointerRegisterValue(AValue: TDbgPtr);
++begin
++  if not ReadThreadState then
++    exit;
++  FContext.Registers.Rip := AValue;
++  FRegistersChanged := True;
++end;
++
++procedure TDbgFreePascalOSThread.SetStackPointerRegisterValue(AValue: TDbgPtr);
++begin
++  if not ReadThreadState then
++    exit;
++  FContext.Registers.Rsp := AValue;
++  FRegistersChanged := True;
++end;
++
++function TDbgFreePascalOSThread.GetStackPointerRegisterValue: TDbgPtr;
++begin
++  Result := 0;
++  if ReadThreadState then
++    Result := FContext.Registers.Rsp;
++end;
++
++{ TDbgFreePascalOSProcess }
++
++class function TDbgFreePascalOSProcess.isSupported(ATargetInfo: TTargetDescriptor): boolean;
++begin
++  Result := (ATargetInfo.OS = osFreePascalOS) and (ATargetInfo.machineType = mtX86_64);
++end;
++
++constructor TDbgFreePascalOSProcess.Create(const AFileName: string; AnOsClasses: TOSDbgClasses;
++  AMemManager: TFpDbgMemManager; AMemModel: TFpDbgMemModel; AProcessConfig: TDbgProcessConfig);
++begin
++  FPort := NoHandle;
++  FProcessHandle := NoHandle;
++  FOutputRead := NoHandle;
++  FInputWrite := NoHandle;
++  inherited Create(AFileName, AnOsClasses, AMemManager, AMemModel, AProcessConfig);
++end;
++
++destructor TDbgFreePascalOSProcess.Destroy;
++begin
++  if FOutputRead >= 0 then
++    CloseHandle(FOutputRead);
++  if FInputWrite >= 0 then
++    CloseHandle(FInputWrite);
++  if FProcessHandle >= 0 then
++    CloseHandle(FProcessHandle);
++  { The program, if it still runs, ends with its debugger
++    (DebugPortEndOnClose). }
++  if FPort >= 0 then
++    CloseHandle(FPort);
++  inherited Destroy;
++end;
++
++function TDbgFreePascalOSProcess.GetHandle: THandle;
++begin
++  Result := THandle(FProcessHandle);
++end;
++
++procedure TDbgFreePascalOSProcess.InitializeLoaders;
++var
++  Loader: TDbgImageLoader;
++begin
++  Loader := TDbgImageLoader.Create(Name, nil, FLoadBias);
++  if Loader.IsValid then
++    Loader.AddToLoaderList(LoaderList)
++  else
++    Loader.Free;
++end;
++
++function TDbgFreePascalOSProcess.CreateWatchPointData: TFpWatchPointData;
++begin
++  Result := TFpIntelWatchPointData.Create;
++end;
++
++function TDbgFreePascalOSProcess.CreateThread(AthreadIdentifier: THandle; out IsMainThread: boolean): TDbgThread;
++begin
++  IsMainThread := FHasPendingEvent and (FEvent.Kind = DebugEventProcessStarted) and
++    (FEvent.ThreadId = QWord(AthreadIdentifier));
++  Result := TDbgFreePascalOSThread.Create(Self, AthreadIdentifier, AthreadIdentifier);
++end;
++
++function TDbgFreePascalOSProcess.StartInstance(AParams, AnEnvironment: TStrings;
++  AWorkingDirectory, AConsoleTty: string; AFlags: TStartInstanceFlags; out AnError: TFpError): boolean;
++var
++  Arguments: array of PChar;
++  ArgumentStrings: array of AnsiString;
++  EnvironmentPointers: array of PChar;
++  Options: TProcessOptions;
++  OutputWrite, InputRead: Int64;
++  i: Integer;
++begin
++  Result := False;
++  AnError := NoError;
++  FPort := CreateDebugPort(DebugPortEndOnClose);
++  if FPort < 0 then begin
++    AnError := CreateError(fpErrCreateProcess, [Name, -FPort, 'no debug port', '']);
++    exit;
++  end;
++
++  SetLength(ArgumentStrings, AParams.Count + 1);
++  ArgumentStrings[0] := Name;
++  for i := 0 to AParams.Count - 1 do
++    ArgumentStrings[i + 1] := AParams[i];
++  SetLength(Arguments, Length(ArgumentStrings) + 1);
++  for i := 0 to High(ArgumentStrings) do
++    Arguments[i] := PChar(ArgumentStrings[i]);
++  Arguments[High(Arguments)] := nil;
++
++  DefaultProcessOptions(Options);
++  if (AnEnvironment <> nil) and (AnEnvironment.Count > 0) then begin
++    SetLength(EnvironmentPointers, AnEnvironment.Count + 1);
++    for i := 0 to AnEnvironment.Count - 1 do
++      EnvironmentPointers[i] := PChar(AnEnvironment[i]);
++    EnvironmentPointers[AnEnvironment.Count] := nil;
++    Options.Environment := @EnvironmentPointers[0];
++  end;
++  if AWorkingDirectory <> '' then
++    Options.WorkingDirectory := PChar(AWorkingDirectory);
++
++  OutputWrite := NoHandle;
++  InputRead := NoHandle;
++  if siRediretOutput in AFlags then begin
++    if (CreatePipe(FOutputRead, OutputWrite) = ErrorNone) and (CreatePipe(InputRead, FInputWrite) = ErrorNone) then begin
++      Options.InputHandle := InputRead;
++      Options.OutputHandle := OutputWrite;
++      Options.ErrorHandle := OutputWrite;
++    end
++    else
++      DebugLn(DBG_WARNINGS, 'Failed to make the pipes of the console.');
++  end;
++
++  FProcessHandle := StartProgramUnderDebugger(PChar(ArgumentStrings[0]), @Arguments[0], Options, FPort);
++  if OutputWrite >= 0 then
++    CloseHandle(OutputWrite);
++  if InputRead >= 0 then
++    CloseHandle(InputRead);
++  if FProcessHandle < 0 then begin
++    DebugLn(DBG_WARNINGS, 'Failed to start process "%s": error %d', [Name, -FProcessHandle]);
++    AnError := CreateError(fpErrCreateProcess, [Name, -FProcessHandle, 'the program could not be started', '']);
++    FProcessHandle := NoHandle;
++    exit;
++  end;
++
++  Init(ProcessIdOf(FProcessHandle), 0);
++  Result := True;
++end;
++
++function TDbgFreePascalOSProcess.AttachToInstance(APid: Integer; out AnError: TFpError): boolean;
++var
++  Error: LongInt;
++begin
++  Result := False;
++  AnError := NoError;
++  FPort := CreateDebugPort(0);
++  if FPort < 0 then begin
++    AnError := CreateError(fpErrAttachProcess, [Name, -FPort, 'no debug port', '']);
++    exit;
++  end;
++  Error := AttachDebugPort(FPort, QWord(APid));
++  if Error <> ErrorNone then begin
++    AnError := CreateError(fpErrAttachProcess, [Name, Error, 'the process could not be attached', '']);
++    exit;
++  end;
++  Init(APid, 0);
++  Result := True;
++end;
++
++function TDbgFreePascalOSProcess.ReadData(const AAdress: TDbgPtr; const ASize: Cardinal; out AData): Boolean;
++var
++  PartSize: Cardinal;
++begin
++  Result := ReadData(AAdress, ASize, AData, PartSize) and (PartSize = ASize);
++end;
++
++function TDbgFreePascalOSProcess.ReadData(const AAdress: TDbgPtr; const ASize: Cardinal; out AData;
++  out APartSize: Cardinal): Boolean;
++var
++  Count: Int64;
++begin
++  APartSize := 0;
++  Result := False;
++  if ASize = 0 then
++    exit;
++  Count := ReadProcessMemory(FPort, ProcessID, AAdress, @AData, ASize);
++  if Count > 0 then
++    APartSize := Cardinal(Count);
++  Result := APartSize > 0;
++  if Result then
++    MaskBreakpointsInReadData(AAdress, APartSize, AData);
++end;
++
++function TDbgFreePascalOSProcess.WriteData(const AAdress: TDbgPtr; const ASize: Cardinal; const AData): Boolean;
++begin
++  Result := WriteProcessMemory(FPort, ProcessID, AAdress, @AData, ASize) = Int64(ASize);
++  DebugLn(DBG_WARNINGS and (not Result), 'Failed to write %d bytes at %s', [ASize, FormatAddress(AAdress)]);
++end;
++
++function TDbgFreePascalOSProcess.CallParamDefaultLocation(AParamIdx: Integer): TFpDbgMemLocation;
++begin
++  case AParamIdx of
++   -1: Result := RegisterLoc(0); // RAX  // result
++    0: Result := RegisterLoc(5); // RDI
++    1: Result := RegisterLoc(4); // RSI
++    2: Result := RegisterLoc(1); // RDX
++    3: Result := RegisterLoc(2); // RCX
++    4: Result := RegisterLoc(8); // R8
++    5: Result := RegisterLoc(9); // R9
++  else
++    Result := UnInitializedLoc;
++  end;
++end;
++
++function TDbgFreePascalOSProcess.CheckForConsoleOutput(ATimeOutMs: integer): integer;
++begin
++  if FOutputRead < 0 then
++    exit(-1);
++  if WaitForHandle(FOutputRead, ATimeOutMs) = 0 then
++    Result := 1
++  else
++    Result := 0;
++end;
++
++function TDbgFreePascalOSProcess.GetConsoleOutput: string;
++var
++  Buffer: array[0..ConsoleChunk - 1] of Char;
++  Count: Int64;
++  Old: Integer;
++begin
++  Result := '';
++  if FOutputRead < 0 then
++    exit;
++  { A read takes what the pipe holds once it holds anything. }
++  while WaitForHandle(FOutputRead, 0) = 0 do begin
++    Count := KernelRead(FOutputRead, @Buffer[0], SizeOf(Buffer));
++    if Count <= 0 then begin
++      // The program closed its end.
++      CloseHandle(FOutputRead);
++      FOutputRead := NoHandle;
++      break;
++    end;
++    Old := Length(Result);
++    SetLength(Result, Old + Count);
++    Move(Buffer[0], Result[Old + 1], Count);
++  end;
++end;
++
++procedure TDbgFreePascalOSProcess.SendConsoleInput(AString: string);
++begin
++  if (FInputWrite < 0) or (AString = '') then
++    exit;
++  if KernelWrite(FInputWrite, @AString[1], Length(AString)) <> Length(AString) then
++    DebugLn(DBG_WARNINGS, 'Failed to send input to console.');
++end;
++
++procedure TDbgFreePascalOSProcess.TerminateProcess;
++begin
++  FTerminated := True;
++  if TerminateProgram(ProcessID, 0) <> ErrorNone then
++    DebugLn(DBG_WARNINGS, 'Failed to end process %d', [ProcessID]);
++end;
++
++function TDbgFreePascalOSProcess.Pause: boolean;
++begin
++  PauseRequested := True;
++  Result := BreakProcess(FPort, ProcessID) = ErrorNone;
++  DebugLn(DBG_WARNINGS and (not Result), 'Failed to break process %d', [ProcessID]);
++end;
++
++function TDbgFreePascalOSProcess.Detach(AProcess: TDbgProcess; AThread: TDbgThread): boolean;
++begin
++  RemoveAllBreakPoints;
++  // The registers changed for the event (the instruction pointer moved
++  // back over a breakpoint) go to the threads first.
++  ThreadsBeforeContinue;
++  Result := DetachDebugPort(FPort, ProcessID) = ErrorNone;
++  FHasPendingEvent := False;
++end;
++
++function TDbgFreePascalOSProcess.CanContinueForWatchEval(ACurrentThread: TDbgThread): boolean;
++begin
++  Result := inherited CanContinueForWatchEval(ACurrentThread);
++  Result := Result and
++    ( TDbgFreePascalOSThread(ACurrentThread).HasExceptionCleared or
++      (FEvent.Kind <> DebugEventException) );
++end;
++
++function TDbgFreePascalOSProcess.Continue(AProcess: TDbgProcess; AThread: TDbgThread; SingleStep: boolean): boolean;
++
++  function HasThreadInSkippingBreak: Boolean;
++  var
++    t: TDbgThread;
++  begin
++    Result := False;
++    for t in FThreadMap do
++      if TDbgFreePascalOSThread(t).FBreakPointState = bsInSingleStep then begin
++        Result := True;
++        break;
++      end;
++  end;
++
++var
++  EventThread, t: TDbgThread;
++  OSEventThread: TDbgFreePascalOSThread absolute EventThread;
++  OSThread: TDbgFreePascalOSThread absolute AThread;
++  HasExceptionCleared, EventThreadNeedsTempBrkRemove: Boolean;
++  Disposition: LongWord;
++begin
++  Result := True;
++  if not FHasPendingEvent then
++    exit;
++  HasExceptionCleared := (OSThread <> nil) and OSThread.FHasExceptionCleared;
++  if Assigned(AThread) and not FThreadMap.HasId(AThread.ID) then
++    AThread := nil;
++
++  (* As on Windows: a thread at a breakpoint steps over it (the breakpoint
++     taken out for that step) while the other threads are suspended. *)
++  EventThreadNeedsTempBrkRemove := False;
++  if AProcess.GetThread(FEvent.ThreadId, EventThread) then begin
++    EventThreadNeedsTempBrkRemove :=
++      (not EventThread.PausedAtHardcodeBreakPoint) and
++      Process.HasInsertedBreakInstructionAtLocation(EventThread.GetInstructionPointerRegisterValue);
++    if EventThreadNeedsTempBrkRemove then
++      OSEventThread.FBreakPointState := bsInSingleStep;
++    if ( (EventThread = AThread) and SingleStep ) or EventThreadNeedsTempBrkRemove then
++      OSEventThread.SetSingleStep;
++  end
++  else
++    EventThread := nil;
++
++  if (AThread <> nil) and (AThread <> EventThread) and SingleStep then
++    OSThread.SetSingleStep;
++
++  if EventThreadNeedsTempBrkRemove or HasThreadInSkippingBreak then
++    for t in FThreadMap do
++      TDbgFreePascalOSThread(t).SuspendForStepOverBreakPoint;
++
++  for t in FThreadMap do
++    if (t <> AThread) and (t.SuspendCount > 0) then
++      TDbgFreePascalOSThread(t).Suspend;
++
++  AProcess.ThreadsBeforeContinue;
++
++  if (FEvent.Kind = DebugEventException) and not HasExceptionCleared then
++    Disposition := DebugContinueNotHandled
++  else
++    Disposition := DebugContinueHandled;
++  if ContinueDebugEvent(FPort, FEvent.ThreadId, Disposition) <> ErrorNone then
++    DebugLn(FPDBG_FREEPASCALOS or DBG_WARNINGS, ['Failed to continue the event of thread ', FEvent.ThreadId]);
++  FHasPendingEvent := False;
++end;
++
++function TDbgFreePascalOSProcess.WaitForDebugEvent(out ProcessIdentifier, ThreadIdentifier: THandle): boolean;
++var
++  t: TDbgThread;
++  Error: LongInt;
++  Done: Boolean;
++begin
++  repeat
++    Done := True;
++    repeat
++      Error := Sys.Debugging.WaitForDebugEvent(FPort, FEvent, InfiniteWait);
++    until Error <> ErrorInterrupted;
++    Result := Error = ErrorNone;
++    DebugLn(FPDBG_FREEPASCALOS and (not Result), 'WaitForDebugEvent failed: %d', [Error]);
++    if not Result then
++      break;
++    FHasPendingEvent := True;
++
++    if FTerminated and (FEvent.Kind <> DebugEventProcessExited) and (FEvent.Kind <> DebugEventThreadExited) then begin
++      // Ending: only its end is of interest; queued breakpoints are not told.
++      ContinueDebugEvent(FPort, FEvent.ThreadId, DebugContinueHandled);
++      FHasPendingEvent := False;
++      Done := False;
++    end
++    else
++    if FEvent.ProcessId <> QWord(ProcessID) then begin
++      ContinueDebugEvent(FPort, FEvent.ThreadId, DebugContinueHandled);
++      FHasPendingEvent := False;
++      Done := False;
++    end;
++  until Done;
++
++  ProcessIdentifier := THandle(FEvent.ProcessId);
++  ThreadIdentifier := THandle(FEvent.ThreadId);
++  DebugLn(FPDBG_FREEPASCALOS, ['Event ', FEvent.Kind, ' of thread ', FEvent.ThreadId, ' at ', FormatAddress(FEvent.Address)]);
++
++  RestoreTempBreakInstructionCodes;
++  if not FTerminated then
++    for t in FThreadMap do
++      TDbgFreePascalOSThread(t).Resume;
++end;
++
++procedure TDbgFreePascalOSProcess.AddLib;
++var
++  Lib: TDbgLibrary;
++  Path: String;
++begin
++  Path := StrPas(@FEvent.Path[0]);
++  Lib := TDbgFreePascalOSLibrary.Create(Self, Path, THandle(FEvent.Address), FEvent.LoadBias);
++  AddLibrary(Lib, FEvent.Address);
++end;
++
++procedure TDbgFreePascalOSProcess.HandleException(out InterceptAtFirstChance: Boolean);
++var
++  AddressText: String;
++begin
++  InterceptAtFirstChance := True;
++  case FEvent.ExceptionCode of
++    ExceptionAccessViolation:     ExceptionClass := 'ACCESS VIOLATION';
++    ExceptionIntegerDivide:       ExceptionClass := 'INT DIVIDE BY ZERO';
++    ExceptionIntegerOverflow:     ExceptionClass := 'INT OVERFLOW';
++    ExceptionBoundRange:          ExceptionClass := 'ARRAY BOUNDS EXCEEDED';
++    ExceptionIllegalInstruction:  ExceptionClass := 'ILLEGAL INSTRUCTION';
++    ExceptionBreakpoint:          ExceptionClass := 'BREAKPOINT';
++    ExceptionFloatingPoint:       ExceptionClass := 'FLT INVALID OPERATION';
++    ExceptionSimdFloatingPoint:   ExceptionClass := 'SIMD FLOAT EXCEPTION';
++    ExceptionAlignment:           ExceptionClass := 'DATATYPE MISALIGNMENT';
++    ExceptionPrivilegedOperation: ExceptionClass := 'PRIV INSTRUCTION';
++    ExceptionStackOverflow:       ExceptionClass := 'STACK OVERFLOW';
++    ExceptionGuardPage: begin
++        // The runtime raises it as an access violation of its own.
++        ExceptionClass := 'GUARD PAGE';
++        InterceptAtFirstChance := False;
++      end;
++  else
++    InterceptAtFirstChance := False;
++    ExceptionClass := 'Unknown exception code ' + IntToStr(FEvent.ExceptionCode);
++  end;
++  ExceptionClass := 'External: ' + ExceptionClass;
++  ExceptionMessage := '';
++  if FEvent.ExceptionCode = ExceptionAccessViolation then begin
++    AddressText := FormatAddress(FEvent.FaultAddress);
++    case FEvent.ExceptionAccess of
++      AccessKindRead:    ExceptionMessage := 'Access violation reading from address ' + AddressText + '.';
++      AccessKindWrite:   ExceptionMessage := 'Access violation writing to address ' + AddressText + '.';
++      AccessKindExecute: ExceptionMessage := 'Access violation executing address ' + AddressText + '.';
++    end;
++  end;
++end;
++
++procedure TDbgFreePascalOSProcess.HandleOutput;
++var
++  Text: String;
++begin
++  if FEvent.Size = 0 then
++    exit;
++  if not ReadString(FEvent.Address, FEvent.Size, Text) then
++    exit;
++  SetLength(Text, FEvent.Size);
++  DebugLn(DBG_VERBOSE, '[%d:%d]: %s', [FEvent.ProcessId, FEvent.ThreadId, Text]);
++  if OnDebugOutputEvent <> nil then
++    OnDebugOutputEvent(Self, FEvent.ProcessId, FEvent.ThreadId, Text);
++end;
++
++function TDbgFreePascalOSProcess.AnalyseDebugEvent(AThread: TDbgThread): TFPDEvent;
++var
++  InterceptAtFirstChance: Boolean;
++begin
++  if AThread <> nil then
++    TDbgFreePascalOSThread(AThread).EndSingleStepOverBreakPoint;
++
++  case FEvent.Kind of
++    DebugEventProcessStarted: begin
++        FLoadBias := FEvent.LoadBias;
++        if ThreadID = 0 then
++          SetThreadId(FEvent.ThreadId);
++        if Name = '' then
++          SetFileName(StrPas(@FEvent.Path[0]));
++        Result := deCreateProcess;
++      end;
++    DebugEventThreadStarted:
++      Result := deInternalContinue;
++    DebugEventThreadExited: begin
++        // The thread object goes in Continue (TDbgController).
++        RemoveThread(FEvent.ThreadId);
++        Result := deInternalContinue;
++      end;
++    DebugEventModuleLoaded: begin
++        AddLib;
++        Result := deLoadLibrary;
++      end;
++    DebugEventBreakpoint: begin
++        Result := deBreakpoint;
++        if AThread <> nil then
++          TDbgFreePascalOSThread(AThread).ResetInstructionPointerAfterBreakpoint;
++      end;
++    // A single step, a watchpoint, a requested break.
++    DebugEventSingleStep, DebugEventBreakRequested:
++      Result := deBreakpoint;
++    DebugEventException: begin
++        HandleException(InterceptAtFirstChance);
++        if ((FEvent.Flags and DebugEventFirstChance) <> 0) and not InterceptAtFirstChance then
++          Result := deInternalContinue
++        else
++          Result := deException;
++      end;
++    DebugEventOutput: begin
++        HandleOutput;
++        Result := deInternalContinue;
++      end;
++    DebugEventProcessExited: begin
++        SetExitCode(DWord(FEvent.ExitCode));
++        // Nothing waits for it: it only goes off the port.
++        ContinueDebugEvent(FPort, FEvent.ThreadId, DebugContinueHandled);
++        FHasPendingEvent := False;
++        Result := deExitProcess;
++      end;
++  else
++    Result := deInternalContinue;
++  end;
++end;
++
++initialization
++  DBG_VERBOSE := DebugLogger.FindOrRegisterLogGroup('DBG_VERBOSE' {$IFDEF DBG_VERBOSE} , True {$ENDIF} );
++  DBG_WARNINGS := DebugLogger.FindOrRegisterLogGroup('DBG_WARNINGS' {$IFDEF DBG_WARNINGS} , True {$ENDIF} );
++  FPDBG_FREEPASCALOS := DebugLogger.FindOrRegisterLogGroup('FPDBG_FREEPASCALOS' {$IFDEF DebuglnFreePascalOSDebugEvents} , True {$ENDIF} );
++
++  RegisterDbgOsClasses(TOSDbgClasses.Create(
++    TDbgFreePascalOSProcess,
++    TDbgFreePascalOSThread,
++    TX86AsmDecoder
++  ));
++
++end.

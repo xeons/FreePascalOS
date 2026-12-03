@@ -1,0 +1,10 @@
+--- a/components/fpdebug/fpdbgcontroller.pas
++++ b/components/fpdebug/fpdbgcontroller.pas
+@@ -16,6 +16,7 @@
+   {$ifdef windows}  FpDbgWinClasses,  {$endif}
+   {$ifdef darwin}  FpDbgDarwinClasses,  {$endif}
+   {$ifdef linux}  FpDbgLinuxClasses,  {$endif}
++  {$if defined(freepascalos) and defined(cpux86_64)}  FpDbgFreePascalOSClasses,  {$endif}
+   FpDbgInfo, FpDbgDwarf, FpdMemoryTools, FpErrorMessages,
+   FpDbgCommon;
+ 

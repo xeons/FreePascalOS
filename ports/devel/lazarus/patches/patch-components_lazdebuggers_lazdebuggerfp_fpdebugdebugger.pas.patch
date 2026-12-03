@@ -1,0 +1,21 @@
+--- a/components/lazdebuggers/lazdebuggerfp/fpdebugdebugger.pas
++++ b/components/lazdebuggers/lazdebuggerfp/fpdebugdebugger.pas
+@@ -5052,6 +5052,7 @@
+            dcSendConsoleInput
+            {$IFDEF windows} , dcAttach, dcDetach {$ENDIF}
+            {$IFDEF linux} , dcAttach, dcDetach {$ENDIF}
++           {$IFDEF freepascalos} , dcAttach, dcDetach {$ENDIF}
+           ];
+ end;
+ 
+@@ -5065,7 +5066,9 @@
+ 
+ class function TFpDebugDebugger.SupportedFeatures: TDBGFeatures;
+ begin
+-  {$IF (defined(windows) or defined(linux)) and
++  { FreePascalOS on x86-64: FpDbgFreePascalOSClasses, over the system's
++    debug ports. }
++  {$IF (defined(windows) or defined(linux) or defined(freepascalos)) and
+        (defined(CPU386) or defined(CPUI386) or defined(CPUX86_64) or defined(CPUX64))
+   }
+   Result := [dfEvalFunctionCalls, dfThreadSuspension];
