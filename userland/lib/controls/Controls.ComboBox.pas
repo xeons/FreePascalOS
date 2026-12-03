@@ -34,6 +34,15 @@
   The text shown is always the chosen item's: when the items change
   (one renamed, inserted before it, or the list cleared), it follows,
   and so does an open list.
+
+  An editable combo box (Editable) has an edit box in its field
+  (EditBox: its selection, its limit, its case) where any text may be
+  typed: the choice follows the text when it is one of the items, and
+  each change is announced (OnChange); choosing an item puts its text
+  there. The program may draw the items itself (OnDrawItem, in the list
+  and in the field of a box that is not editable), say how many show at
+  once (DropDownCount) and hear the list open and close (OnDropDown,
+  OnCloseUp).
 }
 unit Controls.ComboBox;
 
@@ -48,10 +57,16 @@ uses
   Drawing.Canvas,
   Controls.Base,
   Controls.Popups,
+  Controls.EditBox,
   Controls.ListBox;
 
 type
   TComboBox = class;
+
+  { Draws item Index in Row: in the dropped list, or in the field
+    (InField) for the chosen one (-1: none chosen). }
+  TComboDrawItemEvent = procedure(Sender: TComboBox; var Canvas: TCanvas; Index: LongInt; const Row: TRectangle;
+    State: TListItemDrawStates; InField: Boolean) of object;
 
   { The dropped list: a click chooses. }
   TComboList = class(TListBox)
@@ -68,6 +83,20 @@ type
     FItemIndex: LongInt;
     FPopup: TPopupWindow;
     FList: TComboList;
+    FEdit: TEditBox;
+    FSyncingText: Boolean;
+    FDropDownCount: LongInt;
+    FOnDropDown: TControlEvent;
+    FOnCloseUp: TControlEvent;
+    FOnDrawItem: TComboDrawItemEvent;
+    procedure FreeAndNilEdit;
+    function GetEditable: Boolean;
+    procedure SetEditable(Value: Boolean);
+    procedure EditChanged(Sender: TControl);
+    procedure ListDrawsItem(Sender: TListBox; var Canvas: TCanvas; Index: LongInt; const Row: TRectangle;
+      State: TListItemDrawStates);
+    function FieldRectangle: TRectangle;
+    function ArrowLeft: LongInt;
     procedure SetItemIndex(Value: LongInt);
     procedure ShowChosenItem;
     procedure ItemsChanged(Sender: TObject);
@@ -77,6 +106,9 @@ type
     procedure PaintOutlined(var Canvas: TCanvas; const Box: TRectangle);
     procedure PointerDown(X, Y: LongInt; Button: LongWord); override;
     function KeyDown(Code, Character, Modifiers: LongWord): Boolean; override;
+    procedure TextChanged; override;
+    procedure Layout; override;
+    procedure LooksChanged; override;
   public
     constructor Create(AParent: TControl); override;
     destructor Destroy; override;
@@ -88,6 +120,15 @@ type
     function PreferredSize: TSize; override;
     property Items: TStringList read FItems;
     property ItemIndex: LongInt read FItemIndex write SetItemIndex;
+    { Any text may be typed in its field (False unless set). }
+    property Editable: Boolean read GetEditable write SetEditable;
+    { The edit box in the field of an editable box (nil otherwise). }
+    property EditBox: TEditBox read FEdit;
+    { The most items the dropped list shows at once (8 unless set). }
+    property DropDownCount: LongInt read FDropDownCount write FDropDownCount;
+    property OnDropDown: TControlEvent read FOnDropDown write FOnDropDown;
+    property OnCloseUp: TControlEvent read FOnCloseUp write FOnCloseUp;
+    property OnDrawItem: TComboDrawItemEvent read FOnDrawItem write FOnDrawItem;
   end;
 
 implementation
@@ -141,6 +182,115 @@ begin
   FItems := TStringList.Create;
   FItems.OnChange := @ItemsChanged;
   FItemIndex := -1;
+  FDropDownCount := MaximumDroppedItems;
+end;
+
+function TComboBox.GetEditable: Boolean;
+begin
+  Result := FEdit <> nil;
+end;
+
+procedure TComboBox.SetEditable(Value: Boolean);
+begin
+  if Value = (FEdit <> nil) then
+    Exit;
+  if Value then
+  begin
+    FEdit := TEditBox.Create(Self);
+    FEdit.Borderless := True;
+    FEdit.Text := Text;
+    FEdit.OnChange := @EditChanged;
+    FEdit.OwnFont := OwnFont;
+    { The focus goes to the field, which passes the arrows on. }
+    CanFocus := False;
+  end
+  else
+  begin
+    FreeAndNilEdit;
+    CanFocus := True;
+  end;
+  RequestLayout;
+  Invalidate;
+end;
+
+procedure TComboBox.FreeAndNilEdit;
+var
+  Edit: TEditBox;
+begin
+  Edit := FEdit;
+  FEdit := nil;
+  Edit.Free;
+end;
+
+{ Typed in the field: the text is the box's, the choice the item it
+  names, if any. }
+procedure TComboBox.EditChanged(Sender: TControl);
+begin
+  if FSyncingText then
+    Exit;
+  FSyncingText := True;
+  try
+    Text := FEdit.Text;
+    FItemIndex := FItems.IndexOf(FEdit.Text);
+  finally
+    FSyncingText := False;
+  end;
+  Changed;
+end;
+
+procedure TComboBox.TextChanged;
+begin
+  if (FEdit <> nil) and not FSyncingText and (FEdit.Text <> Text) then
+  begin
+    FSyncingText := True;
+    try
+      FEdit.Text := Text;
+      FEdit.SelectAll;
+    finally
+      FSyncingText := False;
+    end;
+  end;
+  inherited TextChanged;
+end;
+
+function TComboBox.ArrowLeft: LongInt;
+begin
+  if Theme.OutlinedLook then
+    Result := RectangleWidth(PixelBounds) - Scaled(Theme.ScrollBarWidth + 4)
+  else
+    Result := RectangleWidth(PixelBounds) - BevelWidth - Scaled(Theme.ScrollBarWidth);
+end;
+
+{ Where the text goes, own pixels. }
+function TComboBox.FieldRectangle: TRectangle;
+var
+  Inset: LongInt;
+begin
+  if Theme.OutlinedLook then
+    Inset := FieldInset
+  else
+    Inset := BevelWidth;
+  Result := MakeRectangle(Inset + 1, Inset, ArrowLeft - Inset - 1, RectangleHeight(PixelBounds) - 2 * Inset);
+end;
+
+procedure TComboBox.Layout;
+var
+  Field: TRectangle;
+begin
+  inherited Layout;
+  if FEdit = nil then
+    Exit;
+  Field := FieldRectangle;
+  FEdit.AssignBounds(Unscaled(Field.Left), Unscaled(Field.Top), Unscaled(RectangleWidth(Field)),
+    Unscaled(RectangleHeight(Field)));
+  FEdit.UpdatePixelBounds;
+end;
+
+procedure TComboBox.ListDrawsItem(Sender: TListBox; var Canvas: TCanvas; Index: LongInt; const Row: TRectangle;
+  State: TListItemDrawStates);
+begin
+  if Assigned(FOnDrawItem) then
+    FOnDrawItem(Self, Canvas, Index, Row, State, False);
 end;
 
 destructor TComboBox.Destroy;
@@ -155,7 +305,7 @@ procedure TComboBox.ShowChosenItem;
 begin
   if FItemIndex >= 0 then
     Text := FItems[FItemIndex]
-  else
+  else if FEdit = nil then
     Text := '';
   Invalidate;
 end;
@@ -203,9 +353,11 @@ begin
   if (FPopup <> nil) or (FItems.Count = 0) then
     Exit;
   Window := TControlWindow(Host.OwnerWindow);
+  if Assigned(FOnDropDown) then
+    FOnDropDown(Self);
   Rows := FItems.Count;
-  if Rows > MaximumDroppedItems then
-    Rows := MaximumDroppedItems;
+  if (FDropDownCount > 0) and (Rows > FDropDownCount) then
+    Rows := FDropDownCount;
   Height := Unscaled(Rows * (TextHeight(ControlFace) + Scaled(2)) + 4) + 1;
   FPopup := TPopupWindow.CreatePopup(Window, Window.ScreenLeft + Unscaled(PixelBounds.Left),
     Window.ScreenTop + Unscaled(PixelBounds.Bottom), Unscaled(RectangleWidth(PixelBounds)), Height);
@@ -213,6 +365,9 @@ begin
   FList := TComboList.Create(FPopup.Root);
   FList.FCombo := Self;
   FList.Align := AlignClient;
+  FList.OwnFont := OwnFont;
+  if Assigned(FOnDrawItem) then
+    FList.OnDrawItem := @ListDrawsItem;
   FList.Items.Assign(FItems);
   FList.ItemIndex := FItemIndex;
   FList.SetFocus;
@@ -225,6 +380,10 @@ begin
   FPopup := nil;
   FList := nil;
   Invalidate;
+  if FEdit <> nil then
+    FEdit.SetFocus;
+  if Assigned(FOnCloseUp) then
+    FOnCloseUp(Self);
 end;
 
 procedure TComboBox.CloseUp;
@@ -237,6 +396,8 @@ procedure TComboBox.Choose(Index: LongInt);
 begin
   CloseUp;
   ItemIndex := Index;
+  if FEdit <> nil then
+    FEdit.SelectAll;
 end;
 
 { The outlined look: a field (its outline the accent's while focused or
@@ -247,7 +408,7 @@ var
   Field: TRectangle;
   TextColor: TColor;
 begin
-  DrawFieldBox(Canvas, Box, FieldColor, Focused or DroppedDown, Enabled);
+  DrawFieldBox(Canvas, Box, FieldColor, Focused or DroppedDown or ((FEdit <> nil) and FEdit.Focused), Enabled);
   Arrow := MakeRectangle(Box.Right - Scaled(Theme.ScrollBarWidth + 4), 0, Scaled(Theme.ScrollBarWidth + 4),
     RectangleHeight(Box));
   TextColor := FieldTextColor;
@@ -259,6 +420,13 @@ begin
     DrawChevronGlyph(Canvas, Arrow, ArrowDown, Scaled(8), TextColor);
   Field := MakeRectangle(FieldInset + Scaled(3), FieldInset, Arrow.Left - FieldInset - Scaled(3),
     RectangleHeight(Box) - 2 * FieldInset);
+  if FEdit <> nil then
+    Exit;
+  if Assigned(FOnDrawItem) then
+  begin
+    FOnDrawItem(Self, Canvas, FItemIndex, Field, [], True);
+    Exit;
+  end;
   DrawStyledTextInBox(Canvas, ControlFace, OwnFont.Styles, Text, Field, AlignTextLeft, TextColor);
 end;
 
@@ -283,7 +451,11 @@ begin
   DrawButtonFace(Canvas, Button, DroppedDown, False);
   DrawArrowGlyph(Canvas, Button, ArrowDown, RectangleWidth(Button) div 4, FaceTextColor);
   Field := MakeRectangle(Inset + 1, Inset + 1, Button.Left - Inset - 2, RectangleHeight(Box) - 2 * Inset - 2);
-  if Focused and not DroppedDown then
+  if FEdit <> nil then
+    Exit;
+  if Assigned(FOnDrawItem) then
+    FOnDrawItem(Self, Canvas, FItemIndex, Field, [], True)
+  else if Focused and not DroppedDown then
   begin
     FillRectangle(Canvas, Field, Theme.Selection);
     DrawTextInBox(Canvas, ControlFace, Text, InflateRectangle(Field, -Scaled(2)), AlignTextLeft, Theme.SelectionText);
@@ -324,6 +496,17 @@ begin
     CloseUp
   else
     DropDown;
+end;
+
+procedure TComboBox.LooksChanged;
+begin
+  inherited LooksChanged;
+  if FEdit <> nil then
+  begin
+    FEdit.OwnFont := OwnFont;
+    FEdit.OwnColor := OwnColor;
+    FEdit.OwnTextColor := OwnTextColor;
+  end;
 end;
 
 function TComboBox.KeyDown(Code, Character, Modifiers: LongWord): Boolean;

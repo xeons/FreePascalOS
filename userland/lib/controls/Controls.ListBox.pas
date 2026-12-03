@@ -31,6 +31,16 @@
   click chooses, a double click (or Enter) activates (OnActivate,
   NotifyActivated); the wheel scrolls. A new choice is announced
   (OnChange, NotifyChanged).
+
+  For a toolkit's list box: several items chosen at once (MultiSelect:
+  a click toggles one; with ExtendedSelect a click chooses one, Ctrl
+  and a click toggle, Shift and a click or an arrow choose a range,
+  Selected, SelectedCount, SelectRange, SelectAll, ClearSelection;
+  ItemIndex is then the item with the focus), lines of a height of its
+  own (FixedItemHeight), items the program draws (OnDrawItem, with
+  whether each is chosen, focused, enabled), and each item's place
+  (ItemRectangle). The choices are kept by place: a list whose items
+  change count keeps them for the places still there.
 }
 unit Controls.ListBox;
 
@@ -48,6 +58,15 @@ uses
   Controls.ScrollBar;
 
 type
+  TListBox = class;
+
+  TListItemDrawState = (ItemDrawSelected, ItemDrawFocused, ItemDrawDisabled);
+  TListItemDrawStates = set of TListItemDrawState;
+  { Draws item Index in Row (Canvas: the list's, clipped to its items);
+    State: chosen, focused, the list disabled. }
+  TListDrawItemEvent = procedure(Sender: TListBox; var Canvas: TCanvas; Index: LongInt; const Row: TRectangle;
+    State: TListItemDrawStates) of object;
+
   TListBox = class(TControl)
   private
     FItems: TStringList;
@@ -57,6 +76,21 @@ type
     FLastClickTime: QWord;
     FLastClickIndex: LongInt;
     FOnActivate: TControlEvent;
+    FMultiSelect: Boolean;
+    FExtendedSelect: Boolean;
+    FChosen: array of Boolean;
+    FAnchor: LongInt;
+    FFixedItemHeight: LongInt;
+    FOnDrawItem: TListDrawItemEvent;
+    procedure SetMultiSelect(Value: Boolean);
+    procedure SetFixedItemHeight(Value: LongInt);
+    function GetSelected(Index: LongInt): Boolean;
+    procedure SetSelected(Index: LongInt; Value: Boolean);
+    function GetSelectedCount: LongInt;
+    procedure KeepChoicesInStep;
+    procedure ChooseOnly(Index: LongInt);
+    procedure ChooseByPointer(Index: LongInt);
+    procedure MoveFocusTo(Index: LongInt; Modifiers: LongWord);
     procedure ItemsChanged(Sender: TObject);
     procedure ScrollBarMoved;
     procedure SetItemIndex(Value: LongInt);
@@ -95,6 +129,24 @@ type
     property ItemIndex: LongInt read FItemIndex write SetItemIndex;
     property TopIndex: LongInt read FTopIndex write SetTopIndex;
     property OnActivate: TControlEvent read FOnActivate write FOnActivate;
+    { Item Index's line (this control's pixels, as scrolled now). }
+    function ItemRectangle(Index: LongInt): TRectangle;
+    { Chooses (or not) the items First to Last; clears every choice. }
+    procedure SelectRange(First, Last: LongInt; Value: Boolean = True);
+    procedure SelectAll;
+    procedure ClearSelection;
+    { Several items may be chosen (False unless set). }
+    property MultiSelect: Boolean read FMultiSelect write SetMultiSelect;
+    { With MultiSelect: clicks choose as file lists do (Ctrl and Shift). }
+    property ExtendedSelect: Boolean read FExtendedSelect write FExtendedSelect;
+    { Whether item Index is chosen (with MultiSelect; otherwise whether
+      it is ItemIndex). }
+    property Selected[Index: LongInt]: Boolean read GetSelected write SetSelected;
+    property SelectedCount: LongInt read GetSelectedCount;
+    { Logical units a line is high (0, the default: from the font). }
+    property FixedItemHeight: LongInt read FFixedItemHeight write SetFixedItemHeight;
+    { Set, the program draws every item instead of the list. }
+    property OnDrawItem: TListDrawItemEvent read FOnDrawItem write FOnDrawItem;
   end;
 
 const
@@ -110,6 +162,7 @@ uses
   Drawing.Bevels,
   Windowing.Theme,
   Windowing.Connection,
+  Windowing.Windows,
   Controls.Keys,
   Controls.Text,
   Controls.Painting,
@@ -137,6 +190,8 @@ end;
 
 function TListBox.ItemHeight: LongInt;
 begin
+  if FFixedItemHeight > 0 then
+    Exit(Scaled(FFixedItemHeight));
   Result := TextHeight(ControlFace) + Scaled(2);
   if Result < 1 then
     Result := 1;
@@ -179,8 +234,213 @@ begin
     FScrollBar.Visible := Needed;
 end;
 
+procedure TListBox.SetFixedItemHeight(Value: LongInt);
+begin
+  if Value < 0 then
+    Value := 0;
+  FFixedItemHeight := Value;
+  RequestLayout;
+  Invalidate;
+end;
+
+procedure TListBox.SetMultiSelect(Value: Boolean);
+begin
+  if FMultiSelect = Value then
+    Exit;
+  FMultiSelect := Value;
+  ClearSelection;
+  if Value and (FItemIndex >= 0) then
+    SetSelected(FItemIndex, True);
+end;
+
+{ The choices as many as the items. }
+procedure TListBox.KeepChoicesInStep;
+begin
+  if Length(FChosen) <> FItems.Count then
+    SetLength(FChosen, FItems.Count);
+end;
+
+function TListBox.GetSelected(Index: LongInt): Boolean;
+begin
+  if not FMultiSelect then
+    Exit(Index = FItemIndex);
+  KeepChoicesInStep;
+  Result := (Index >= 0) and (Index < Length(FChosen)) and FChosen[Index];
+end;
+
+procedure TListBox.SetSelected(Index: LongInt; Value: Boolean);
+begin
+  if not FMultiSelect then
+  begin
+    if Value then
+      ItemIndex := Index
+    else if Index = FItemIndex then
+      ItemIndex := -1;
+    Exit;
+  end;
+  KeepChoicesInStep;
+  if (Index < 0) or (Index >= Length(FChosen)) or (FChosen[Index] = Value) then
+    Exit;
+  FChosen[Index] := Value;
+  Invalidate;
+  Changed;
+end;
+
+function TListBox.GetSelectedCount: LongInt;
+var
+  Index: LongInt;
+begin
+  if not FMultiSelect then
+  begin
+    if FItemIndex >= 0 then
+      Exit(1);
+    Exit(0);
+  end;
+  KeepChoicesInStep;
+  Result := 0;
+  for Index := 0 to High(FChosen) do
+    if FChosen[Index] then
+      Inc(Result);
+end;
+
+procedure TListBox.SelectRange(First, Last: LongInt; Value: Boolean);
+var
+  Index: LongInt;
+  Swap: LongInt;
+  Any: Boolean;
+begin
+  if not FMultiSelect then
+  begin
+    if Value then
+      ItemIndex := Last;
+    Exit;
+  end;
+  KeepChoicesInStep;
+  if First > Last then
+  begin
+    Swap := First;
+    First := Last;
+    Last := Swap;
+  end;
+  if First < 0 then
+    First := 0;
+  if Last > High(FChosen) then
+    Last := High(FChosen);
+  Any := False;
+  for Index := First to Last do
+    if FChosen[Index] <> Value then
+    begin
+      FChosen[Index] := Value;
+      Any := True;
+    end;
+  if not Any then
+    Exit;
+  Invalidate;
+  Changed;
+end;
+
+procedure TListBox.SelectAll;
+begin
+  SelectRange(0, FItems.Count - 1, True);
+end;
+
+procedure TListBox.ClearSelection;
+var
+  Index: LongInt;
+  Any: Boolean;
+begin
+  Any := False;
+  for Index := 0 to High(FChosen) do
+    if FChosen[Index] then
+    begin
+      FChosen[Index] := False;
+      Any := True;
+    end;
+  if Any then
+  begin
+    Invalidate;
+    Changed;
+  end;
+end;
+
+{ Index alone chosen, the focus and the range's anchor on it. }
+procedure TListBox.ChooseOnly(Index: LongInt);
+var
+  Position: LongInt;
+begin
+  KeepChoicesInStep;
+  for Position := 0 to High(FChosen) do
+    FChosen[Position] := Position = Index;
+  FAnchor := Index;
+  FItemIndex := -2;
+  ItemIndex := Index;
+  Invalidate;
+end;
+
+{ A click on item Index with the modifiers held now. }
+procedure TListBox.ChooseByPointer(Index: LongInt);
+var
+  Modifiers: LongWord;
+begin
+  Modifiers := HeldModifiers;
+  if not FExtendedSelect then
+  begin
+    ItemIndex := Index;
+    SetSelected(Index, not GetSelected(Index));
+    FAnchor := Index;
+  end
+  else if (Modifiers and ModifierShift) <> 0 then
+  begin
+    ClearSelection;
+    SelectRange(FAnchor, Index, True);
+    ItemIndex := Index;
+  end
+  else if (Modifiers and ModifierControl) <> 0 then
+  begin
+    ItemIndex := Index;
+    SetSelected(Index, not GetSelected(Index));
+    FAnchor := Index;
+  end
+  else
+    ChooseOnly(Index);
+end;
+
+{ The arrows and their kin with several items chosen: the focus moves,
+  and with ExtendedSelect the choice follows it (a range with Shift). }
+procedure TListBox.MoveFocusTo(Index: LongInt; Modifiers: LongWord);
+begin
+  if Index >= FItems.Count then
+    Index := FItems.Count - 1;
+  if Index < 0 then
+    Index := 0;
+  if not FExtendedSelect then
+  begin
+    ItemIndex := Index;
+    Exit;
+  end;
+  if (Modifiers and ModifierShift) <> 0 then
+  begin
+    ClearSelection;
+    SelectRange(FAnchor, Index, True);
+    ItemIndex := Index;
+  end
+  else
+    ChooseOnly(Index);
+end;
+
+function TListBox.ItemRectangle(Index: LongInt): TRectangle;
+var
+  Right: LongInt;
+begin
+  Right := RectangleWidth(PixelBounds) - BevelWidth;
+  if FScrollBar.Visible then
+    Right := Right - RectangleWidth(FScrollBar.PixelBounds);
+  Result := MakeRectangle(BevelWidth, BevelWidth + (Index - FTopIndex) * ItemHeight, Right - BevelWidth, ItemHeight);
+end;
+
 procedure TListBox.ItemsChanged(Sender: TObject);
 begin
+  KeepChoicesInStep;
   if FItemIndex >= FItems.Count then
     FItemIndex := FItems.Count - 1;
   SetTopIndex(FTopIndex);
@@ -296,7 +556,39 @@ procedure TListBox.PaintItem(var Canvas: TCanvas; Index: LongInt; const Row: TRe
 var
   TextRow: TRectangle;
   TextBox: TRectangle;
+  State: TListItemDrawStates;
 begin
+  if Assigned(FOnDrawItem) then
+  begin
+    State := [];
+    if GetSelected(Index) then
+      Include(State, ItemDrawSelected);
+    if Focused and (Index = FItemIndex) then
+      Include(State, ItemDrawFocused);
+    if not Enabled then
+      Include(State, ItemDrawDisabled);
+    FOnDrawItem(Self, Canvas, Index, Row, State);
+    Exit;
+  end;
+  if FMultiSelect then
+  begin
+    TextRow := Row;
+    TextRow.Left := TextRow.Left + ItemIndent;
+    TextBox := InflateRectangle(TextRow, -Scaled(2));
+    if Theme.OutlinedLook then
+      TextBox.Left := TextBox.Left + Scaled(4);
+    if GetSelected(Index) then
+    begin
+      DrawItemSelection(Canvas, TextRow);
+      DrawStyledTextInBox(Canvas, ControlFace, OwnFont.Styles, FItems[Index], TextBox, AlignTextLeft,
+        SelectedItemTextColor);
+    end
+    else
+      DrawStyledTextInBox(Canvas, ControlFace, OwnFont.Styles, FItems[Index], TextBox, AlignTextLeft, FieldTextColor);
+    if Focused and (Index = FItemIndex) then
+      DrawItemFocus(Canvas, TextRow, FieldTextColor);
+    Exit;
+  end;
   TextRow := Row;
   TextRow.Left := TextRow.Left + ItemIndent;
   { The text clear of the outlined look's rounded selection inside the row. }
@@ -325,7 +617,10 @@ begin
   if Index < 0 then
     Exit;
   Now := UptimeMilliseconds;
-  ItemIndex := Index;
+  if FMultiSelect then
+    ChooseByPointer(Index)
+  else
+    ItemIndex := Index;
   if (Index = FLastClickIndex) and (Now - FLastClickTime <= DoubleClickMilliseconds) then
   begin
     FLastClickIndex := -1;
@@ -344,6 +639,26 @@ end;
 function TListBox.KeyDown(Code, Character, Modifiers: LongWord): Boolean;
 begin
   Result := True;
+  if FMultiSelect then
+  begin
+    case Code of
+      KeyArrowUp: MoveFocusTo(FItemIndex - 1, Modifiers);
+      KeyArrowDown: MoveFocusTo(FItemIndex + 1, Modifiers);
+      KeyPageUp: MoveFocusTo(FItemIndex - VisibleCount, Modifiers);
+      KeyPageDown: MoveFocusTo(FItemIndex + VisibleCount, Modifiers);
+      KeyHome: MoveFocusTo(0, Modifiers);
+      KeyEnd: MoveFocusTo(FItems.Count - 1, Modifiers);
+      KeySpace:
+        if FItemIndex >= 0 then
+          SetSelected(FItemIndex, not GetSelected(FItemIndex));
+    else
+      if IsEnterKey(Code) and (FItemIndex >= 0) then
+        Activate
+      else
+        Result := False;
+    end;
+    Exit;
+  end;
   case Code of
     KeyArrowUp: ItemIndex := FItemIndex - 1;
     KeyArrowDown: ItemIndex := FItemIndex + 1;
