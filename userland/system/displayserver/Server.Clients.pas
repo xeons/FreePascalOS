@@ -536,6 +536,13 @@ begin
     DescribePointerTo(Client);
     Exit;
   end;
+  if Message.Kind = RequestDescribeWindowAt then
+  begin
+    if Handle >= 0 then
+      CloseHandle(Handle);
+    DescribeWindowAtTo(Client, Message.Left, Message.Top);
+    Exit;
+  end;
   if Message.Kind = RequestRegisterDataFormat then
   begin
     if Handle >= 0 then

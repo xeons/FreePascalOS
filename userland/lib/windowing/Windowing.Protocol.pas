@@ -470,6 +470,11 @@ const
     notification icon showing NotificationPictureCustom. Answered by
     EventNotificationIconDescribed. }
   RequestDescribeNotificationIcon = 68;
+  { Window 0; Left, Top: a point of the desktop (logical units).
+    Answered by EventWindowAtDescribed: which window is there, any
+    program's (a toolkit docking a window over another, or asking what
+    is under the pointer). }
+  RequestDescribeWindowAt = 69;
 
   { --- Events: server to program ---------------------------------------- }
 
@@ -700,6 +705,11 @@ const
     size; Handle: a section of Width x Height pixels (blue, green, red,
     alpha), the shell's to close. }
   EventNotificationIconDescribed = 159;
+  { The answer to RequestDescribeWindowAt. Window: the topmost window
+    that takes the pointer there (0: none, the desktop's background, or
+    the screen is locked and it is not the lock screen's); Value: 1 if
+    it is one of the asking program's own windows, else 0. }
+  EventWindowAtDescribed = 160;
 
   { EventWheel's Code. }
   WheelVertical = 0;

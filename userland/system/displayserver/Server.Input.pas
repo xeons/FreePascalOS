@@ -93,6 +93,9 @@ procedure ReleasePointerForDrag;
 { RequestDescribePointer: where the pointer is, the buttons and keys
   held, told to Client (a TClient). }
 procedure DescribePointerTo(Client: TObject);
+{ RequestDescribeWindowAt: the window at (Left, Top), logical units of
+  the desktop, and whether it is Client's (a TClient), told to Client. }
+procedure DescribeWindowAtTo(Client: TObject; Left, Top: LongInt);
 { RequestSetPointerPosition from Client (a TClient): the pointer to
   (Left, Top), logical units of the desktop. }
 procedure SetPointerPositionFor(Client: TObject; Left, Top: LongInt);
@@ -288,6 +291,27 @@ begin
   Message.Top := Top;
   Message.Code := ButtonsHeld;
   Message.Modifiers := KeyboardModifiers;
+  SendToClient(TClient(Client), Message);
+end;
+
+procedure DescribeWindowAtTo(Client: TObject; Left, Top: LongInt);
+var
+  Message: TWindowMessage;
+  X, Y: LongInt;
+  Found: TServerWindow;
+begin
+  LogicalToDesktop(Left, Top, X, Y);
+  Found := WindowAt(X, Y);
+  if Found <> nil then
+  begin
+    Message := NewMessage(EventWindowAtDescribed, Found.Id);
+    Message.Value := Ord(Found.Client = Client);
+  end
+  else
+  begin
+    Message := NewMessage(EventWindowAtDescribed, 0);
+    Message.Value := 0;
+  end;
   SendToClient(TClient(Client), Message);
 end;
 
