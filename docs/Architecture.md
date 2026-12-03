@@ -14208,6 +14208,12 @@ independent) against the Free Pascal runtime library:
   the pull reader, the push parser, the streaming writer, JSON Pointer,
   Patch and Merge Patch, RTTI mapping. It needs only libsystem;
   `jsonformat` uses it; `make json-test` checks it on the host.
+- **libxml.so** – XML for any program (see "XML (libxml)"): a pull
+  reader, SAX and a DOM over one conforming parser (push parsing,
+  encodings, DTDs and validation, limits against hostile documents), a
+  streaming writer, Canonical XML and XPath 1.0. It needs only
+  libsystem; `xmltool` uses it, `make xml-test` checks it on the host
+  (with the W3C conformance suite).
 - **libconfiguration.so** – settings, the user's over the system's (see
   "Settings" below): `Configuration.Names`, `Configuration.Values`,
   `Configuration.Documents`, `Configuration.Storage`,
@@ -16448,6 +16454,261 @@ inheritance, patterns, clips, masks, text and its anchors, images
 from data: URLs including SVG ones, entities and namespaces) and checks
 natural sizes, renderings at other sizes and the sniffing. `SvgTest
 FONTS IN.svg OUT.png W H` draws a file for looking at.
+
+## XML (libxml)
+
+libxml (`userland/lib/xml`, `Xml.*`) is the general XML library for any
+program, in the spirit of libxml2: XML 1.0 (Fifth Edition) and
+Namespaces in XML 1.0 read by a conforming parser (non-validating by
+default, validating against the DTD on request) through three
+interfaces over one core, and written by a streaming writer, as the DOM
+serialized, or in canonical form; XPath 1.0 over the DOM. It needs only
+libsystem, builds on the host too, and `xmltool` uses it.
+
+```
+  Xml.Reader        TXmlReader: Read, NodeType, Name, LocalName, Prefix,
+                    NamespaceUri, Value, Depth, IsEmptyElement, attributes,
+                    LookupNamespace, Skip, ReadSubtree, ReadInnerXml/OuterXml
+  Xml.Sax           TXmlSaxHandler (virtual methods), TXmlSaxParser
+  Xml.Dom           TXmlDocument, TXmlElement, TXmlAttribute, TXmlText, TXmlCData,
+                    TXmlComment, TXmlProcessingInstruction, TXmlDocumentType,
+                    TXmlDocumentFragment; navigation, editing, namespace lookup
+  Xml.DomBuilder    ParseXmlDocument/Stream/File, TXmlDomBuilder (push)
+  Xml.Writer        TXmlWriter: StartDocument, StartElement(NS), Attribute(NS),
+                    Text, CData, Comment, ProcessingInstruction, Raw, EndElement
+  Xml.Serializer    SerializeXml, SaveXmlToStream/File (compact or indented)
+  Xml.Canonical     CanonicalizeXml: Canonical XML 1.0, Exclusive C14N
+  Xml.XPath         TXPathEvaluator, TXPathExpression (with Xml.XPath.*)
+=========== the core ========================================================
+  Xml.Parser        TXmlParser: Feed, FinishInput, NextEvent (Xml.Events)
+  Xml.Tokenizer     the lexical layer: tokens of the top input frame
+  Xml.DtdParser     markup declarations, parameter entities, conditional sections
+  Xml.Validation    the validity constraints of the content
+  Xml.ParserContext entity accounting, external loading, attribute normalization
+  Xml.Input         the stack of input frames (document, subsets, entities)
+  Xml.Encodings     encoding detection and decoding to UTF-8
+=========== shared ==========================================================
+  Xml.Options  Xml.Limits  Xml.Resolvers  Xml.Errors  Xml.Dtd  Xml.ContentModels
+  Xml.Namespaces  Xml.Declarations  Xml.Characters  Xml.NameMaps  Xml.Escaping
+```
+
+**One core.** `TXmlParser` is pushed bytes (`Feed`, as they come from a
+file or a socket; `FinishInput` at the end) and asked for events
+(`NextEvent`: an event, "need more input", or the end). The pull reader
+asks it for events one by one (from a string, from a stream it reads
+in chunks when the parser needs them, or pushed with `CreatePush`, where
+`Read` answers False with `NeedsInput`); SAX hands each event to a
+handler's virtual method (namespace declarations as
+`StartPrefixMapping`/`EndPrefixMapping` around their element); the DOM
+builder makes nodes of them. Text is one event across references,
+character references and entity boundaries; white space in element
+content (by the DTD) is its own kind (`xevWhitespace`, the reader's
+`xnkWhitespace`, SAX's `IgnorableWhitespace`). Every string handed out
+is UTF-8.
+
+**The tokenizer** (`Xml.Tokenizer`) reads the top frame of the input
+stack and hands out lexical tokens: character data, a character
+reference (decoded and checked), an entity reference by name, a start
+tag with its attributes as written, an end tag, CDATA, a comment, a PI,
+the XML declaration, a whole document type declaration with its
+internal subset as text. It checks only what is lexical (names, the
+syntax of each markup, "--" in comments, "]]>" in text, "<" in values)
+and knows nothing of trees, namespaces or DTDs. When a growing frame
+ends inside a token it answers "need more input" and leaves the
+position at the token's start (long comment, PI and CDATA searches
+resume where they stopped), so push parsing gives the same tokens in
+chunks of any size. It was made so that the browser's
+`Web.Xml.Parser` (whose script pausing is a loop over tokens) and
+libsvg's lenient `Svg.Xml` could later be built on it instead of
+their own scanners; neither uses it yet.
+
+**Well-formedness.** The parser keeps the document's structure (the
+XML declaration only at the very start, one document type before one
+root, nothing but comments, PIs and white space around it, matching end
+tags, elements that begin and end in the same entity, no attribute
+twice) and refuses anything else with `EXmlError`: its kind
+(not well-formed, namespace, invalid, encoding, limit, resource, usage,
+XPath), the line and column (in characters, at the token that is wrong;
+inside an internal entity's text, at the reference; inside an external
+entity, there with its system identifier) and the reason. Namespaces:
+xmlns declarations in scope per element, prefixes resolved, QNames
+checked, "xml" bound only to its namespace and nothing else to it,
+"xmlns" never declared, no `xmlns:p=""` (1.0), no two attributes with
+one expanded name, no colons in entity names, PI targets and notation
+names; `Options.Namespaces := False` reads documents that are only XML
+1.0.
+
+**Encodings.** `Xml.Encodings` finds the encoding as appendix F says: a
+byte order mark (UTF-8, UTF-16 either way), else the first four bytes
+(UTF-16 without a mark by its "<?", UCS-4 and EBCDIC recognized and
+refused as unsupported), then the encoding declaration read in that
+family. UTF-8, UTF-16LE/BE, ISO-8859-1, US-ASCII and windows-1252 (with
+their usual aliases) are decoded; any other name is refused with a
+message naming it; a declaration that contradicts the bytes (UTF-16
+declared without a mark, a UTF-8 mark with ISO-8859-1 declared) is an
+error. Decoding normalizes line breaks and checks every character
+against the Char production; bytes that are not in the encoding stop
+it, and the error is placed where the text it decoded ends. A caller
+may force an encoding known from elsewhere (`ForcedEncoding`, a
+Content-Type's charset).
+
+**DTDs.** The internal subset is always read: element types with their
+content models, attribute lists (types, enumerations, defaults; the
+first declaration of an attribute binds), general and parameter
+entities, notations, comments and PIs. Parameter entity references are
+expanded between declarations (and, in external text, inside them,
+padded with spaces, and in entity values); the frames of the input stack
+make that work across entity boundaries, and their serial numbers tell
+whether a declaration, a group or a conditional section began and ended
+in the same entity (a well-formedness error in the internal subset or
+for a parameter entity between declarations, a validity error
+otherwise). Defaults are added to start tags (`Specified` False in the
+DOM), values of types other than CDATA collapsed, ID attributes marked
+(`IsId`, `GetElementById`). An entity reference not declared is a
+well-formedness error where XML says so (no DTD, standalone, or only an
+internal subset without parameter entities) and a skipped entity
+otherwise; an entity declared outside the document is one in a
+standalone document.
+
+**External parts** are never read by default. A resolver
+(`Options.Resolver`, a method given the kind, public and system
+identifiers and the base URI) allows them: the external subset (unless
+`LoadExternalSubset` is False), external parameter entities and
+external parsed entities (unless `LoadExternalEntities` is False). Their
+bytes are decoded with their own encoding and their text declaration
+checked and taken off (an XML 1.0 document refuses an entity of a later
+version). An external parameter entity that is not read stops later
+entity and attribute-list declarations from being processed (XML 5.1).
+`TXmlFileResolver` resolves system identifiers as files, relative to
+the base, optionally only below a root folder; nothing reads a network.
+
+**Validation** (`Options.Validate`) checks every validity constraint of
+XML 1.0: the root's type; elements declared, EMPTY ones empty, element
+content matched against the content model (a Glushkov automaton whose
+states are sets of positions, so models that are not deterministic match
+too, child by child as the pull reader needs), mixed content's names;
+attributes declared, of their type (ID unique, IDREF/IDREFS resolved at
+the end, ENTITY/ENTITIES naming unparsed entities, NMTOKEN(S),
+enumerations, NOTATION), #REQUIRED present, #FIXED kept; the
+declarations' own constraints (one ID and one NOTATION attribute per
+type, ID defaults, no duplicate tokens or mixed names, unique element
+types and notations, notations declared, defaults of their type,
+xml:space); the standalone document constraints; and with namespaces,
+NCNames in ID, IDREF, ENTITY and NOTATION values. The first validity
+error ends the parse unless `CollectValidityErrors` keeps them all
+(`Diagnostics`), in which case a well-formedness error still ends it.
+
+**Limits** (`Xml.Limits`, always on, adjustable per parse): elements
+open at once (1024), name length (50 000 bytes), text, value, comment
+and entity length (64 MiB), attributes per element (10 000), entities
+nested (20), and entity expansion three ways: the total replacement text
+produced (16 MiB), and its growth over the document read so far (10
+times, once past 1 MiB), counted as each expansion begins, so a
+"billion laughs" document is refused after a megabyte of expansion
+(about 60 ms) and quadratic blowup in content or attribute values the
+same way. Content models too big to match are refused, content model
+groups and conditional sections nest at most 256 deep, an XPath
+expression at most 1000, and the DTD is limited in size. The parser
+keeps open elements and entities on stacks rather than recursing.
+
+**The DOM** keeps children as linked lists. Nodes made by the document
+or taken out of the tree belong to the caller until inserted; insertion
+keeps the tree well-formed (nothing inside itself, a document has one
+element and one document type and no text, nodes of another document
+must be imported) and refuses the rest with xeUsage. Elements and
+attributes have their qualified name, local name, prefix and namespace;
+`LookupNamespaceUri` and `LookupPrefix` walk the declarations;
+`CloneNode`, `ImportNode`, `GetElementsByTagName(NS)`, `TextContent`
+and source lines and columns are there. The document numbers its nodes
+in document order on demand (renewed after any change), which XPath
+sorts by. The document type keeps the parsed DTD.
+
+**Writing.** `TXmlWriter` writes to a stream or into a string, UTF-8
+only. A start tag stays open until content or its end comes, so its
+namespaces are worked out last: those the element and its attributes
+are in are declared when not in scope, `xmlns=""` when an element in no
+namespace is inside a default one, prefixes made up (`ns1` ...) for
+namespaced attributes without one. Text and values are escaped (also
+tabs and line breaks in values, which a parser would normalize), a
+CDATA section with "]]>" is split. With `Indent`, elements go on lines
+of their own except inside mixed content. Misuse is refused with
+xeUsage: an attribute after content, a second root, text outside the
+root, an end with nothing open, a late document type, bad names, "--" in
+a comment, "?>" in a PI, characters XML does not allow or bytes that
+are not UTF-8, anything after `EndDocument`. `Xml.Serializer` writes a
+DOM tree through it, compact or indented, with the XML declaration and
+the internal subset as read.
+
+**Canonical XML** (`Xml.Canonical`): Canonical XML 1.0 and Exclusive XML
+Canonicalization 1.0, with or without comments, of a document or of an
+element's subtree (inclusive: the apex gets the namespaces and xml:
+attributes in scope from its ancestors; exclusive: only the namespaces
+used, plus an InclusiveNamespaces prefix list). Attributes are sorted by
+namespace and local name, declarations by prefix, superfluous ones left
+out, the xml namespace never declared, empty elements get end tags,
+CDATA becomes text, and text and values are escaped as the
+recommendations say. The examples of the C14N recommendation give
+libxml2's output byte for byte.
+
+**XPath 1.0** (`Xml.XPath.*`): the lexer with section 3.7's
+disambiguation, a recursive descent parser to a syntax tree that
+evaluates itself, all thirteen axes over the DOM (reverse axes count
+predicate positions backwards; namespace nodes made by the evaluator on
+demand and owned by it), node tests, predicates, the comparison rules
+for node-sets, numbers and strings, the whole core function library
+(counting characters, not bytes), numbers written and read as XPath
+does, prefixes bound by the caller (`RegisterNamespace`), variables
+(`SetVariable` and friends) and extra functions (`RegisterFunction`).
+Results are node-sets in document order, strings, numbers or booleans;
+`SelectNodes`, `SelectSingleNode` and `EvaluateString`/`Number`/
+`Boolean` answer the usual questions. Floating point exceptions are
+masked while an expression runs.
+
+**xmltool** checks documents (`--noout`, `--valid`), prints them back
+(`--format` indents), in canonical form (`--c14n`, `--exc-c14n`) or
+queried (`--xpath EXPR`); an error is reported with its line and column
+and exit status 1. A coretest line runs it on the system.
+
+**Not done yet** (possible later additions): XML Schema, RelaxNG, XSLT,
+XInclude, XML Base on the DOM, and an HTML parser (the browser has its
+own, `Web.Html.*`); entity reference nodes in the DOM (references are
+always expanded; one not read leaves nothing); XML 1.1; encodings beyond
+the five above; the writer writes UTF-8 only; canonicalizing an
+arbitrary XPath node-set (documents and subtrees are canonicalized);
+Canonical XML 1.1.
+
+**Tests.** `make xml-test` (part of `make test`) builds the units on the
+host with range checks and runs `tools/XmlTest`: the reader (every node
+type, attributes, defaults, namespaces, Skip, ReadSubtree, inner and
+outer markup, ReadString), push parsing byte by byte and in chunks of 1
+to 7 bytes giving the same events as parsing at once, SAX, documents
+that are not well-formed refused with the right message, line and
+column; encodings (UTF-8 with and without a mark, UTF-16 both ways with
+and without, surrogate pairs, ISO-8859-1, US-ASCII, windows-1252, a
+forced encoding, Shift_JIS and UCS-4 refused by name, bytes that are not
+UTF-8 placed by line); DTD defaults and normalization, validation (each
+kind of error, and errors collected), external parts read only through a
+resolver; the limits (a billion laughs document refused in well under
+2 seconds, quadratic blowup in content and attribute values, deep
+nesting, long names and text, deep entities, many attributes); the DOM's
+navigation, editing and refusals; the writer compact and indented
+against exact output, its misuse refused, round trips through
+serialization; Canonical XML of the recommendation's examples against
+libxml2's output (`tools/XmlTest/c14n`, made by `xmllint --c14n` and
+`--exc-c14n`), and subtrees; nearly 180 XPath expressions; and hostile
+input: 9000 documents mutated at random (from a fixed seed) through the
+DOM, the writer, both canonicalizations, XPath and the reader, which may
+fail only with EXmlError and must give the same events in random chunks,
+and 20 000 random XPath expressions. Then the
+W3C XML conformance suite (xmlconf, downloaded into
+`~/Downloads/sources/xmlconf`, `XMLCONF_DIRECTORY`; skipped when it is
+not there): xmlconf.xml is read with libxml itself, external parts
+through a file resolver kept inside the suite, and every XML 1.0 Fifth
+Edition and Namespaces 1.0 test runs non-validating and validating (XML
+1.1, earlier editions only and "error" tests left out); all 1974 pass in
+both modes (valid 728, invalid 229, not-wf 1017). Failures are compared
+with `tools/XmlTest/xmlconf-expectations.txt` (empty now; `make
+xml-test-expectations` writes it), so a regression fails the run.
 
 ## Web engine (libweb)
 

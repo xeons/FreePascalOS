@@ -144,7 +144,7 @@ const
 
   { Commands run in order in WorkDirectory; later ones may rely on files
     made by earlier ones. }
-  CommandTests: array[0..466] of TCommandTest = (
+  CommandTests: array[0..467] of TCommandTest = (
     { --- the shell -------------------------------------------------- }
     (Command: 'echo hello world'; ExpectedOutput: 'hello world'#10; ExpectedStatus: 0),
     (Command: 'echo -n no line end'; ExpectedOutput: 'no line end'; ExpectedStatus: 0),
@@ -706,6 +706,8 @@ const
       number keeps its text), an error with its line and column, a value
       a JSON Pointer names. }
     (Command: 'printf ''{"b":[1,2.50,{}],"a":true}'' | jsonformat -s; printf ''[1,]'' | jsonformat 2>&1; echo $?; printf ''{"x":{"y":[7]}}'' | jsonformat -c -p /x/y'; ExpectedOutput: '{'#10'  "a": true,'#10'  "b": ['#10'    1,'#10'    2.50,'#10'    {}'#10'  ]'#10'}'#10'jsonformat: -:1:4: a comma before the end of a container'#10'1'#10'[7]'#10; ExpectedStatus: 0),
+    { libxml: xmltool evaluates XPath, writes Canonical XML and places an error by line and column. }
+    (Command: 'printf ''<r><b n="2"/><b n="3"/></r>'' | xmltool --xpath ''sum(//b/@n)''; printf ''<a xmlns:x="u"><x:b/></a>'' | xmltool --c14n; echo; printf ''<a><b>'' | xmltool --noout 2>&1; echo $?'; ExpectedOutput: '5'#10'<a xmlns:x="u"><x:b></x:b></a>'#10'xmltool: -: line 1, column 7: the document ends before the end tag of "b"'#10'1'#10; ExpectedStatus: 0),
     { libweb: htmldump parses a file into the html5lib tree format and serializes it again. }
     (Command: 'printf ''<!DOCTYPE html><title>T</title><p class=a>x&amp;y<b>z</p>'' > t.html; htmldump t.html; htmldump -s t.html; echo; rm t.html'; ExpectedOutput: '| <!DOCTYPE html>'#10'| <html>'#10'|   <head>'#10'|     <title>'#10'|       "T"'#10'|   <body>'#10'|     <p>'#10'|       class="a"'#10'|       "x&y"'#10'|       <b>'#10'|         "z"'#10'<!DOCTYPE html><html><head><title>T</title></head><body><p class="a">x&amp;y<b>z</b></p></body></html>'#10; ExpectedStatus: 0),
     { The JavaScript shell (libjavascript): code, a file with a promise job
