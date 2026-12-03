@@ -30,6 +30,10 @@ unit Kernel.SelfTest;
 
 interface
 
+{ The heap test, run before the drivers and the system threads that
+  allocate as they start (the disks, the network, the boot log file),
+  so that the heap's growth it measures is its own. }
+procedure RunEarlyKernelSelfTests;
 procedure RunKernelSelfTests;
 
 { For other self tests: report a passed test, or stop the system with a
@@ -130,37 +134,22 @@ begin
 end;
 
 procedure TestKernelHeap;
-const
-  { The system threads started before the self tests (the network, the
-    boot log file, ACPI) use the heap meanwhile and may grow it during
-    a round; a leak grows it in every round. }
-  RoundCount = 4;
 var
-  PagesBefore, PagesAfter: QWord;
-  Round: Integer;
-  Settled: Boolean;
+  PagesAfterFirstRound: QWord;
 begin
   { The first round may grow the size classes; those pages are kept for
-    reuse. A later identical round must then not need any more memory.
+    reuse. A second identical round must then not need any more memory.
     With heap checks, freed blocks wait in a quarantine instead of being
-    reused at once: each round empties it before counting. }
+    reused at once: each round empties it before counting. Only the
+    heap's own pages are counted, and the test runs before the drivers
+    and system threads start allocating (RunEarlyKernelSelfTests). }
   ExerciseHeapOnce;
   FlushKernelHeapQuarantine;
-  PagesAfter := KernelHeapPagesOwned;
-  Settled := False;
-  for Round := 1 to RoundCount do
-  begin
-    PagesBefore := PagesAfter;
-    ExerciseHeapOnce;
-    FlushKernelHeapQuarantine;
-    PagesAfter := KernelHeapPagesOwned;
-    if PagesAfter <= PagesBefore then
-    begin
-      Settled := True;
-      Break;
-    end;
-  end;
-  Check(Settled, 'kernel heap leaked physical pages');
+  PagesAfterFirstRound := KernelHeapPagesOwned;
+
+  ExerciseHeapOnce;
+  FlushKernelHeapQuarantine;
+  Check(KernelHeapPagesOwned <= PagesAfterFirstRound, 'kernel heap leaked physical pages');
 
   ReportPassed('kernel heap');
 end;
@@ -594,9 +583,13 @@ begin
   ReportPassed('processor affinity');
 end;
 
-procedure RunKernelSelfTests;
+procedure RunEarlyKernelSelfTests;
 begin
   TestKernelHeap;
+end;
+
+procedure RunKernelSelfTests;
+begin
   TestEventPingPong;
   TestSleep;
   TestPreemption;

@@ -373,6 +373,7 @@ begin
   { With the firmware's processor list read, the processors start before
     the drivers, so device interrupts can go to all of them. }
   StartSecondaryProcessors(@RunIdleLoop);
+  RunEarlyKernelSelfTests;
   InitializeBuses;
   LoadAcpiNamespaceOnLargeStack;
   { Hardware P-states where the processor has them (before ACPI's
