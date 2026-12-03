@@ -16,7 +16,8 @@ timers, `Io.Dma` for memory devices reach.
 The first driver is virtio-gpu, which QEMU emulates, so everything here
 is tested without the real hardware; the real GPUs (Intel Iris Xe on
 Alder Lake-P, 8086:46A6; AMD Radeon RX 6700 XT, Navi 22, gfx1031; RX
-9070 XT, Navi 48, gfx1201) are tested by booting real machines.
+7700S laptop GPU, Navi 33, gfx1102; RX 9070 XT, Navi 48, gfx1201) are
+tested by booting real machines.
 
 The sections: the pieces and where they live; the objects (devices and
 nodes, files, buffer objects, the memory manager, GPU virtual memory,
@@ -41,7 +42,7 @@ user mode (libdrm, Mesa); tests; the order of work; and what is done.
 | `kernel/drivers/graphics/intel/Drivers.Intel*` | The Intel driver (Iris Xe, Gen12; see "The Intel driver") |
 | `shared/Abi.GraphicsIntel.inc` | The i915 ioctls (Linux's `i915_drm.h` subset), C header `<freepascalos/drm/i915_drm.h>` |
 | `tools/IntelGpuTest` | Host tests of the Intel driver's pure logic (`make intel-gpu-test`) |
-| `kernel/drivers/graphics/amd/AmdGpu.*` | The AMD driver (Navi 22, Navi 48; "The AMD driver") |
+| `kernel/drivers/graphics/amd/AmdGpu.*` | The AMD driver (Navi 2x, Navi 3x, Navi 4x; "The AMD driver") |
 | `scripts/amd-registers.py`, `kernel/drivers/graphics/amd/registers/*.list` | The AMD register definitions generated from Linux's headers |
 | `tools/AmdGpuLogicTest` | Host tests of the AMD driver's pure logic (`make amdgpu-logic-test`) |
 | `userland/lib/system/Sys.Graphics.pas`, `Sys.Kms.pas`, `Sys.DisplayKms.pas` | Pascal wrappers of the ioctls; KMS objects and atomic commits; displays driven through KMS (the display server's path) |
@@ -725,7 +726,8 @@ gives the user a desktop at native resolution:
    cursor planes and connectors; flips on the primary plane; vblank
    interrupts; the display server on it. (Intel: `intel_display` parts of
    i915/xe: pipes, planes, DDI ports, DMC, PSR off. AMD: DC with DCN 3.0.2
-   for Navi 22 and DCN 4.0.1 for Navi 48, through DMUB.)
+   for Navi 22, DCN 3.2/3.2.1 for Navi 3x and DCN 4.0.1 for Navi 48,
+   through DMUB.)
 3. Modesetting: all modes, hotplug, several monitors, DisplayPort link
    training, HDMI.
 4. Memory: GTT (the GGTT on Intel; GART and VRAM on AMD, the TTM-like
@@ -749,8 +751,19 @@ gives the user a desktop at native resolution:
 
 The driver for AMD's Radeon RX 6700 XT (Navi 22, "navy_flounder": GC
 10.3.2 = gfx1031, DCN 3.0.2; PCI 1002:73DF and its siblings 73C0, 73C1,
-73C3, 73DA-73DE) and RX 9070 XT (Navi 48: GC 12.0.1 = gfx1201, DCN
-4.0.1; PCI 1002:7550 and its siblings 7551, 7590). It is a translation
+73C3, 73DA-73DE), the RDNA3 family (Navi 31: GC 11.0.0 = gfx1100, PCI
+1002:7440-745F; Navi 32: GC 11.0.3 = gfx1101, 7460-747F; Navi 33: GC
+11.0.2 = gfx1102, 7480-749F, which the RX 7600 and the RX 7700S laptop
+GPU, 1002:7480, are) and RX 9070 XT (Navi 48: GC 12.0.1 = gfx1201, DCN
+4.0.1; PCI 1002:7550 and its siblings 7551, 7590). Linux takes Navi 3x
+and 4x by class and IP discovery (`amdgpu_drv.c` has no ids for them);
+the driver's ranges are those AMD gave the chips, and IP discovery
+decides (`AmdGpu.ChipFamilies`). RDNA3's integrated GPUs (Phoenix: GC
+11.0.1, 11.0.4) are not driven: their PCI ids are outside the ranges,
+and the probe logs `AMD display device 1002:XXXX ... is not a discrete
+Navi 2x, 3x or 4x ...; left alone` for them (and for any other AMD
+display device); a GC 11.0.1/11.0.4 that came in anyway is refused by
+name at identification. It is a translation
 into Pascal, in this kernel's style, of the MIT-licensed parts of
 Linux's `drivers/gpu/drm/amd` (amdgpu, the display code DC, swsmu),
 with the calls into Linux's DRM helpers replaced by the framework's
@@ -774,21 +787,25 @@ this driver, with records of routines instead. Its units, in
 | Unit | What | Linux source |
 |---|---|---|
 | `AmdGpu.Probe` | PCI ids, BARs, options, the worker thread, registration with the framework | `amdgpu_drv.c`, `amdgpu_device.c` |
+| `AmdGpu.ChipFamilies` (pure) | the families (Navi 2x, 3x, 4x): PCI id ranges, the generation a GC version picks, the chips' names, RDNA3's integrated GPUs refused | `amdgpu_drv.c`, `amdgpu_discovery.c` |
 | `AmdGpu.Device` | the device record: BARs, IP versions and register bases, chip facts | `amdgpu.h` |
+| `AmdGpu.Identify` | stage 1: the video BIOS, discovery, the generation, VRAM's place, whether the firmware ran ASIC init, where the console is, the pipes the GOP lit | `amdgpu_discovery.c`, `amdgpu_device.c` (`amdgpu_device_need_post`) |
 | `AmdGpu.Registers` | MMIO reads and writes by IP block, the indirect index/data pairs (`MM_INDEX`, SMN through NBIO's `PCIE_INDEX2`), timed register waits | `amdgpu_device.c` (`amdgpu_device_rreg`...), `soc15_common.h` |
 | `AmdGpu.Reg.*` | register offsets and fields, generated from Linux's `asic_reg` headers by `scripts/amd-registers.py` (only those used) | `include/asic_reg/*` |
 | `AmdGpu.Discovery` (pure), `AmdGpu.DiscoveryRead` | the IP discovery binary: tables, dies, IP entries, base addresses, harvest bits, the GC information table | `amdgpu_discovery.c`, `include/discovery.h` |
 | `AmdGpu.VideoBios`, `AmdGpu.AtomTables` (pure) | the video BIOS from the ACPI VFCT table or the expansion ROM; its ATOM ROM header and data tables (firmware information, VRAM information, display objects) | `amdgpu_bios.c`, `amdgpu_atomfirmware.c`, `include/atomfirmware.h` |
-| `AmdGpu.FirmwareFiles` (pure), `AmdGpu.FirmwareLoad` | firmware headers (the common header, PSP's, the GFX and SDMA ones, the TOC), the files each chip needs | `amdgpu_ucode.c`, `amdgpu_ucode.h`, `psp_gfx_if.h` |
-| `AmdGpu.Nbio*` | the bus interface: memory size, doorbell aperture, HDP flush, the interrupt control; NBIO 3.3 (Navi 22, Linux's `nbio_v2_3`), NBIF 6.3.1 (Navi 48) | `nbio_v2_3.c`, `nbif_v6_3_1.c`, `nv.c`, `soc24.c` |
-| `AmdGpu.Gmc*`, `AmdGpu.GfxHub*`, `AmdGpu.MmHub*` | the memory controller: the VRAM, AGP and GART apertures, VMID 0 (the kernel's GART) and VMIDs 1-15 (programs), TLB invalidation, faults | `gmc_v10_0.c`, `gfxhub_v2_1.c`, `mmhub_v2_0.c`; `gmc_v12_0.c`, `gfxhub_v12_0.c`, `mmhub_v4_1_0.c`; `amdgpu_gmc.c` |
-| `AmdGpu.PageTables` (pure) | page directory and page table entries of GMC 10 and 12, the levels, fragments | `amdgpu_vm_pt.c`, `gmc_v10_0.c` and `gmc_v12_0.c` (`get_vm_pde`, `get_vm_pte`) |
+| `AmdGpu.FirmwareFiles` (pure), `AmdGpu.FirmwareNames` (pure), `AmdGpu.FirmwareLoad` | firmware headers (the common header, PSP's, the GFX and SDMA ones, the TOC), the files each chip needs (Navi 22 by code name, the later chips by IP version: `psp_13_0_7_sos.bin`, `gc_11_0_2_mes_2.bin`...), reading them | `amdgpu_ucode.c`, `amdgpu_ucode.h`, `amdgpu_mes.c`, `psp_gfx_if.h` |
+| `AmdGpu.Common` | stage 2, the bus interface: doorbell aperture, HDP flush remapped; NBIO 3.3 (Navi 22, Linux's `nbio_v2_3`), NBIO 4.3 (Navi 3x), NBIF 6.3.1 (Navi 48); later the interrupt control | `nbio_v2_3.c`, `nbio_v4_3.c`, `nbif_v6_3_1.c`, `nv.c`, `soc21.c`, `soc24.c` |
+| `AmdGpu.VramLocation` (pure) | where VRAM is for the GPU: the MMHUB's registers per version (2.0, 3.0.0, 3.0.2, 4.1.0) and the arithmetic from their values | `gmc_v11_0.c`, `mmhub_v3_0.c`, `mmhub_v3_0_2.c`, `amdgpu_gmc.c` |
+| `AmdGpu.Gmc*`, `AmdGpu.GfxHub*`, `AmdGpu.MmHub*` | the memory controller: the VRAM, AGP and GART apertures, VMID 0 (the kernel's GART) and VMIDs 1-15 (programs), TLB invalidation, faults | `gmc_v10_0.c`, `gfxhub_v2_1.c`, `mmhub_v2_0.c`; `gmc_v11_0.c`, `gfxhub_v3_0.c`, `mmhub_v3_0.c`, `mmhub_v3_0_2.c`; `gmc_v12_0.c`, `gfxhub_v12_0.c`, `mmhub_v4_1_0.c`; `amdgpu_gmc.c` |
+| `AmdGpu.PageTables` (pure) | page directory and page table entries of GMC 10 (also GMC 11's layout) and 12, the levels, fragments | `amdgpu_vm_pt.c`, `gmc_v10_0.c`, `gmc_v11_0.c` and `gmc_v12_0.c` (`get_vm_pde`, `get_vm_pte`) |
 | `AmdGpu.Vram`, `AmdGpu.Gart` | VRAM and the GART as the framework's memory domains; the reserved areas (the firmware's framebuffer, the discovery table, the PSP's TMR) | `amdgpu_vram_mgr.c`, `amdgpu_gart.c`, `amdgpu_gtt_mgr.c` |
-| `AmdGpu.InterruptRing` (pure), `AmdGpu.Ih*` | the IH ring: read and write pointers, wrap and overflow, the 32-byte entries (client, source, ring, VMID, PASID); OSSSYS 5.2 (Navi 22) and 7.0 (Navi 48); MSI-X | `navi10_ih.c`, `ih_v7_0.c`, `amdgpu_ih.c`, `amdgpu_irq.c` |
-| `AmdGpu.Psp*` | the PSP: the bootloader steps (KDB, SPL, system driver, SOS), its ring, the trusted memory region, loading every other firmware through it | `amdgpu_psp.c`, `psp_v11_0.c`, `psp_v14_0.c`, `psp_gfx_if.h` |
-| `AmdGpu.Smu*` | the SMU's message mailbox, its driver table, the features turned on, clock limits | `amdgpu_smu.c`, `smu_v11_0.c`, `sienna_cichlid_ppt.c`; `smu_v14_0.c`, `smu_v14_0_2_ppt.c` |
-| `AmdGpu.Dmub*`, `AmdGpu.Dcn*`, `AmdGpu.Kms*` | display: the DMCUB firmware, link encoders, AUX, DP link training, HDMI, OTG/HUBP/DPP/MPC, the CRTCs, planes, cursor, vblank; DCN 3.0.2 and 4.0.1 | `display/dmub`, `display/dc/{core,dcn30,dcn302,dcn401,link,...}`, `display/amdgpu_dm` |
-| `AmdGpu.Gfx10`, `AmdGpu.Gfx12`, `AmdGpu.Mes12`, `AmdGpu.Sdma52`, `AmdGpu.Sdma70` | the engines: CP rings (KIQ on GC 10.3, MES on GC 12), doorbells, SDMA rings, fences by interrupt | `gfx_v10_0.c`, `gfx_v12_0.c`, `mes_v12_0.c`, `sdma_v5_2.c`, `sdma_v7_0.c`, `amdgpu_ring.c`, `amdgpu_fence.c` |
+| `AmdGpu.InterruptRing` (pure), `AmdGpu.Ih*` | the IH ring: read and write pointers, wrap and overflow, the 32-byte entries (client, source, ring, VMID, PASID); OSSSYS 5.2 (Navi 22), 6.0 (Navi 3x) and 7.0 (Navi 48); MSI-X | `navi10_ih.c`, `ih_v6_0.c`, `ih_v7_0.c`, `amdgpu_ih.c`, `amdgpu_irq.c` |
+| `AmdGpu.Psp` | the PSP: the bootloader steps (KDB, SPL, system driver, SOS; on PSP 13 and 14 the SoC, interface, debug, RAS, SPDM or key manager drivers), its ring, the trusted memory region, loading every other firmware through it; PSP 11, 13 (13.0.0, 13.0.7, 13.0.10) and 14 | `amdgpu_psp.c`, `psp_v11_0.c`, `psp_v13_0.c`, `psp_v14_0.c`, `psp_gfx_if.h` |
+| `AmdGpu.Smu*` | the SMU's message mailbox, its driver table, the features turned on, clock limits | `amdgpu_smu.c`, `smu_v11_0.c`, `sienna_cichlid_ppt.c`; `smu_v13_0.c`, `smu_v13_0_0_ppt.c`, `smu_v13_0_7_ppt.c`; `smu_v14_0.c`, `smu_v14_0_2_ppt.c` |
+| `AmdGpu.DisplayRegisters` (pure) | the OTG and HUBP registers of each DCN (3.0.2, 3.2.0, 3.2.1, 4.0.1) in one record, so reading and flipping the pipes is the same code for every chip | `display/dc/hubp/dcn20/dcn20_hubp.c`, `display/dc/optc` |
+| `AmdGpu.Kms`, `AmdGpu.Dmub*`, `AmdGpu.Dcn*` | display: the GOP's pipes as KMS (`AmdGpu.Kms`); later the DMCUB firmware, link encoders, AUX, DP link training, HDMI, OTG/HUBP/DPP/MPC, the CRTCs, planes, cursor, vblank; DCN 3.0.2, 3.2.0, 3.2.1 and 4.0.1 | `display/dmub`, `display/dc/{core,dcn30,dcn302,dcn32,dcn321,dcn401,link,...}`, `display/amdgpu_dm` |
+| `AmdGpu.Gfx10`, `AmdGpu.Gfx11`, `AmdGpu.Gfx12`, `AmdGpu.Mes11`, `AmdGpu.Mes12`, `AmdGpu.Sdma52`, `AmdGpu.Sdma60`, `AmdGpu.Sdma70` | the engines: CP rings (KIQ on GC 10.3, MES on GC 11 and 12), doorbells, SDMA rings, fences by interrupt | `gfx_v10_0.c`, `gfx_v11_0.c`, `gfx_v12_0.c`, `mes_v11_0.c`, `mes_v12_0.c`, `sdma_v5_2.c`, `sdma_v6_0.c`, `sdma_v7_0.c`, `amdgpu_ring.c`, `amdgpu_fence.c` |
 | `AmdGpu.Vm` | per-process GPU address spaces on `Graphics.AddressSpaces`: page tables in VRAM, VMIDs | `amdgpu_vm.c`, `amdgpu_ids.c` |
 | `AmdGpu.Ioctls*` | the amdgpu uAPI | `amdgpu_kms.c`, `amdgpu_gem.c`, `amdgpu_ctx.c`, `amdgpu_cs.c`, `amdgpu_bo_list.c` |
 
@@ -807,7 +824,7 @@ per die, every IP block with its hardware id, instance, version
 base addresses of its register segments; its GC table gives the shader
 engines, arrays, render backends, wave size, LDS size and caches that
 the INFO ioctl reports to Mesa. Only the PCI ids are known in advance
-("a Navi 2x or Navi 4x"); the IP versions pick the routines, a version
+("a Navi 2x, 3x or 4x"); the IP versions pick the routines, a version
 without routines is refused with a log line naming it, and every
 register access is `base[IP][instance][segment] + offset`, as Linux's
 `SOC15_REG_OFFSET`. `AmdGpu.Discovery` checks the signatures and the
@@ -817,18 +834,28 @@ offset, so a damaged table is refused, never followed.
 The IP versions the routines are written for (what the user's boards
 log is what counts; the table is what Linux's code expects):
 
-| IP | Navi 22 (RX 6700 XT) | Navi 48 (RX 9070 XT) |
-|---|---|---|
-| GC | 10.3.2 (gfx1031) | 12.0.1 (gfx1201) |
-| SDMA | 5.2.2 | 7.0.1 |
-| MMHUB / GFXHUB | 2.1.x / in GC 10.3 | 4.1.0 / in GC 12.0 |
-| OSSSYS (IH) | 5.2.x | 7.0.0 |
-| NBIO | 3.3.x (Linux's `nbio_v2_3`) | NBIF 6.3.1 |
-| MP0 (PSP) | 11.0.12 | 14.0.3 |
-| MP1 (SMU) | 11.0.12 (sienna_cichlid) | 14.0.3 (smu_v14_0_2) |
-| DCN | 3.0.2 | 4.0.1 |
-| HDP | 5.0.x | 7.0.0 |
-| VCN | 3.0.x | 5.0.0 |
+| IP | Navi 22 (RX 6700 XT) | Navi 31 (RX 7900) | Navi 32 (RX 7800) | Navi 33 (RX 7600, RX 7700S) | Navi 48 (RX 9070 XT) |
+|---|---|---|---|---|---|
+| GC | 10.3.2 (gfx1031) | 11.0.0 (gfx1100) | 11.0.3 (gfx1101) | 11.0.2 (gfx1102) | 12.0.1 (gfx1201) |
+| SDMA | 5.2.2 | 6.0.0 | 6.0.3 | 6.0.2 | 7.0.1 |
+| MMHUB / GFXHUB | 2.1.x / in GC 10.3 | 3.0.0 / 3.0 | 3.0.x / 3.0.3 | 3.0.2 / 3.0 | 4.1.0 / in GC 12.0 |
+| OSSSYS (IH) | 5.2.x | 6.0.x | 6.0.x | 6.0.x | 7.0.0 |
+| NBIO | 3.3.x (Linux's `nbio_v2_3`) | 4.3.x | 4.3.x | 4.3.x | NBIF 6.3.1 |
+| MP0 (PSP) | 11.0.12 | 13.0.0 | 13.0.10 | 13.0.7 | 14.0.3 |
+| MP1 (SMU) | 11.0.12 (sienna_cichlid) | 13.0.0 (smu_v13_0_0) | 13.0.10 (smu_v13_0_0) | 13.0.7 (smu_v13_0_7) | 14.0.3 (smu_v14_0_2) |
+| DCN | 3.0.2 | 3.2.0 (dcn32) | 3.2.0 (dcn32) | 3.2.1 (dcn321) | 4.0.1 |
+| HDP | 5.0.x | 6.0.0 | 6.0.0 | 6.0.0 | 7.0.0 |
+| VCN | 3.0.x | 4.0.0 | 4.0.0 | 4.0.4 | 5.0.0 |
+
+On Navi 3x what differs between the chips is chosen by IP version, as
+Linux does: MMHUB 3.0.2 (Navi 33, `mmhub_v3_0_2.c`) has the VRAM
+location registers at other offsets than MMHUB 3.0.0 (`mmhub_v3_0.c`);
+DCN 3.2.1 is Navi 33's (`resource_parse_asic_id`), 3.2.0 the others'
+(the pipe registers are at the same places, four pipes); the PSP's
+order of the SMU firmware and the TMR depends on MP0 (13.0.0 and 13.0.7
+load the SMU firmware before the TMR's setup, 13.0.10 after it); the
+firmware files are named by IP version. NBIO 4.3 and HDP 6.0 are the
+same for all three; HDP 6.0, like 7.0, has no read cache to invalidate.
 
 ### The video BIOS
 
@@ -841,9 +868,14 @@ header and master data table: the firmware information (the firmware
 revision, the default clocks, the capabilities), the VRAM information
 (type, width), and the display object table for the display (the
 board's connectors and encoders). These chips need no ATOM interpreter:
-the GOP has posted the card. The driver checks it as Linux's
-`amdgpu_device_need_post` does (the memory size register set, the SMU
-running) and stops, logging, if the card is not posted.
+the GOP has posted the card. The driver reads the memory size register (zero:
+not posted, nothing more is done) and logs, as Linux's
+`amdgpu_device_need_post` decides it, whether the firmware ran the video
+BIOS's ASIC init (bit 9 of `BIOS_SCRATCH_7`, the scratch registers
+being where the firmware information table's
+`bios_scratch_reg_startaddr` says): a laptop's firmware may leave a
+discrete GPU that drives no display unposted, which Linux would post
+with the ATOM interpreter this driver does not have.
 
 ### Memory: VRAM, the GART, GPU addresses
 
@@ -892,17 +924,23 @@ checks each file's header (`AmdGpu.FirmwareFiles`), then:
 
 1. if the PSP's secure OS (SOS) is not running yet (`C2PMSG_81` zero),
    gives the bootloader its parts in turn (PSP 11: KDB, SPL, system
-   driver, SOS; PSP 14: KDB, SPL, system, SoC, interface, debug and RAS
+   driver, SOS; PSP 13: KDB, SPL, system, SoC, interface, debug, RAS and
+   SPDM drivers, SOS - `psp_13_0_0_sos.bin` and `psp_13_0_7_sos.bin`
+   have an SPL and no drivers, `psp_13_0_10_sos.bin` the drivers and no
+   SPL; as Linux's `psp_v13_0` does, the SPL command is given the KDB's
+   bytes; PSP 14: KDB, SPL, system, SoC, interface, debug and RAS
    drivers, key manager, SOS - all inside `psp_14_0_3_sos.bin`), each
    copied into a 1 MiB buffer in VRAM, with a timeout on every
    handshake;
 2. creates the PSP's **ring** (commands in VRAM) and sets up the
    **trusted memory region** (TMR) the SOS asks for, at the top of VRAM;
 3. loads each firmware with `GFX_CMD_ID_LOAD_IP_FW`: first the SMU's
-   (`navy_flounder_smc.bin`, `smu_14_0_3.bin`), then the RLC's, the CP's
-   (Navi 22: CE, PFP, ME, MEC, MEC2; Navi 48: PFP, ME, MEC, MES, MES1,
-   IMU), SDMA's, the DMCUB's and VCN's; then RLC autoload where the chip
-   wants it (GC 12 starts the RLC through the IMU);
+   (`navy_flounder_smc.bin`, `smu_13_0_7.bin`, `smu_14_0_3.bin`), then
+   the RLC's, the CP's (Navi 22: CE, PFP, ME, MEC, MEC2; Navi 3x: PFP,
+   ME, MEC, MES (`gc_11_0_X_mes_2.bin`), MES1, IMU; Navi 48: PFP, ME,
+   MEC, MES, MES1, IMU), SDMA's, the DMCUB's and VCN's; then RLC
+   autoload where the chip wants it (GC 11 and 12 start the RLC through
+   the IMU);
 4. no trusted applications: HDCP and secure display are not done.
 
 The SMU (`AmdGpu.Smu*`) then answers its mailbox: the driver checks the
@@ -926,12 +964,24 @@ transactions and the panel sequencing on these generations), and the
 bandwidth with DC's `dc_validate_global_state`; `AtomicCommit` is
 `dc_commit_streams` and `dc_update_planes_and_stream`; a flip writes the
 HUBP's surface address with flip on vsync; vblank and flip-done come
-from the OTG's interrupts through the IH). The CRTCs are the OTGs (four
-on both chips) with a primary plane each (linear and the display's tiled
+from the OTG's interrupts through the IH). The CRTCs are the OTGs (five on
+Navi 22's DCN 3.0.2, four on DCN 3.2 and 4.0.1) with a primary plane each (linear and the display's tiled
 layouts) and a cursor plane (the hardware has 256x256, 64x64 is
 reported), the connectors and encoders come from the VBIOS's display
 object table (DP and HDMI; DSC, MST, PSR, FreeSync and HDR later), the
 EDIDs over DDC through DMCUB, DP link training by DC's link layer.
+
+**A GPU that drives no display.** On many laptops the discrete GPU has
+no outputs of its own (or none connected): the integrated GPU shows the
+frames and the firmware's framebuffer (the console) is the integrated
+GPU's. The first stage says where the console is (`the firmware's
+framebuffer (the console) at 0x... is not in this GPU's VRAM: another
+GPU shows the console`) and how many pipes the firmware lit; with none,
+the display stage registers no KMS device, says so (`this GPU drives no
+display ...; display left alone, going on`) and is not counted as
+failed: the GPU's other stages go on, and the console stays where it is.
+A display block that is harvested or powered down (registers reading
+all ones) counts as having no lit pipe.
 
 **Taking over the GOP's framebuffer**: at start the driver reads the
 pipe the GOP lit (the OTG's timing, the HUBP's surface address, pitch
@@ -1013,22 +1063,39 @@ first commit leaves the GOP's pipe alone.
   headers, 32- and 64-bit base addresses, damaged checksums, offsets out
   of range), ATOM parsing (a synthetic ROM with the 55h AAh header, the
   PCI data structure, the ROM header, the master data table, firmware
-  information), the VFCT's images, firmware headers (the common header,
-  PSP's multi-binary header, the TOC), page table entries against
-  values computed with Linux's macros, the IH ring's and the rings'
-  pointer arithmetic (wrap, overflow), and the display's timing math.
-  When the user's hardware reports bring the real VBIOS and discovery
-  binaries, they become test samples too.
+  information, the BIOS scratch registers' place), the VFCT's images,
+  firmware headers (the common header, PSP's multi-binary header, the
+  TOC), the chip families (the PCI id ranges, the generation each GC
+  version picks, Phoenix's GC 11.0.1/11.0.4 refused), Navi 31, 32 and
+  33 discovery binaries classified as stage 1 does (generation, chip,
+  MMHUB and DCN registers, firmware names), the firmware names of every
+  chip (Navi 48's checked against the names the driver used before),
+  the MMHUB registers per version and VRAM's place from their values
+  (MMHUB 3.0's 16 MiB units, the top from VRAM's size), the DCN
+  registers per version, page table entries against values computed
+  with Linux's macros (GMC 11 in GMC 10's layout), the IH ring's and
+  the rings' pointer arithmetic (wrap, overflow), and the display's
+  timing math. linux-firmware's own files are parsed when they are in
+  `~/Downloads/sources/linux-firmware` (`make gpu-firmware` fetches
+  them) or the folder given as the test program's argument: the Navi 22
+  and Navi 48 secure OS files and, for Navi 31, 32 and 33, every file
+  `AmdGpu.FirmwareNames` names (36: the common header of each, the
+  secure OS files' parts); files that are not there are skipped with a
+  line saying how many. When the user's hardware reports bring the real
+  VBIOS and discovery binaries, they become test samples too
+  (`tools/AmdGpuLogicTest/samples/*-discovery.bin`).
 - **In QEMU**: nothing of the driver runs (QEMU emulates no AMD GPU);
   `scripts/test-virtio-gpu.py` checks the framework's changes.
 - **On the hardware**: the checklist below.
 
 ### Trying the AMD driver on the real cards
 
-On each desktop (Navi 22 and Navi 48):
+On each machine (the Navi 22 and Navi 48 desktops, the RX 7700S
+laptop):
 
-1. `make usb-image`, write `build/amd64/usb.img` to the stick (README),
-   Secure Boot off.
+1. `make gpu-firmware` (once; it fetches the Navi 3x files too), `make
+   usb-image`, write `build/amd64/usb.img` to the stick (README), Secure
+   Boot off.
 2. Boot "Write a hardware report" once: the report folder
    (`FreePascalOS/reports/report-DATE-TIME`) gets, besides what it had,
    `amdgpu-discovery-BUS-DEV.FN.bin` (the IP discovery binary, read
@@ -1047,10 +1114,27 @@ On each desktop (Navi 22 and Navi 48):
    bases, the GC table, VRAM's size and place, the generation, each
    display pipe (on or off, size, totals, pitch, format, the address it
    scans out), and the discovery binary in hex. Send the log.
+
+   On the RX 7700S laptop the lines to look for are: `AMD GPU
+   1002:7480 revision .. (by its PCI id Navi 3x (RDNA3))` and `PCI power
+   state D0`; `GC 11.0.2, DCN 3.2.1, PSP 13.0.7, SMU 13.0.7, NBIO 4.3.x,
+   MMHUB 3.0.2, OSSSYS 6.0.x, HDP 6.0.0, SDMA 6.0.2, VCN 4.0.4: Navi 3x
+   (RDNA3), Navi 33`; `VRAM at MC 0x... - 0x...`; `ASIC init done by the
+   firmware` (or `NOT done`: then the card is unposted and the later
+   stages are expected to fail); `the firmware's framebuffer (the
+   console) at 0x... is not in this GPU's VRAM` (the integrated GPU
+   shows the console) and `DCN 3.2.1: 4 pipes, 0 lit by the firmware`.
+   An integrated AMD GPU next to it shows as `AMD display device
+   1002:15bf ... left alone`. Registers reading all ones (`PCI power
+   state D3`, `RCC_CONFIG_MEMSIZE reads all ones`) mean the firmware
+   powered the discrete GPU down.
 4. Then the later stages one by one (`amdgpu.stage=4`, `5`, `6`, `7`,
    editing `menu.txt` or the menu's AMD lines), each with the lines it
-   logs: PSP (`SOS running, version ...`, `ring created`, `TMR at ...`,
-   `loaded ...` for each firmware), SMU (`interface version ...,
+   logs: PSP (`PSP 13.0.7: the driver sets the TMR up, the SMU firmware
+   goes before the TMR's setup` on Navi 33, `amdgpu/psp_13_0_7_sos.bin:
+   header v2.0 ...`, the bootloader's parts or `the secure OS already
+   runs`, `kernel-mode ring created`, `TMR of ... KiB at MC ...`,
+   `loaded the SMU firmware`), SMU (`interface version ...,
    features ...`), memory (`GART at ..., VRAM ... MiB, ... MiB
    visible`), display (`DMCUB running`, each connector with its EDID and
    modes, `taking over the firmware's pipe ...`). On a hang the log file
@@ -1058,7 +1142,11 @@ On each desktop (Navi 22 and Navi 48):
    bring the log.
 5. With the display stage (the menu's "AMD graphics: every stage
    written", `amdgpu.stage=8`): the log
-   says `KMS: pipe N is CRTC M, WxH at R Hz` and `/dev/dri/cardN`;
+   says `KMS: pipe N is CRTC M, WxH at R Hz` and `/dev/dri/cardN`; on a
+   laptop whose discrete GPU drives no display it says instead `KMS: no
+   pipe the firmware lit scans out of this GPU's VRAM ...` and `stage 7
+   (display): this GPU drives no display ...; display left alone, going
+   on`, the console staying on the integrated GPU;
    as root, `kmstest` lists the objects, `kmstest -s CONNECTOR:WxH`
    shows colour bars (flipped into VRAM) and the console comes back when
    it ends; `graphicstest` and `drmtest` pass their KMS checks. Later
@@ -1070,19 +1158,29 @@ On each desktop (Navi 22 and Navi 48):
 Done (built, host-tested where pure; not yet run on the cards):
 
 - the design above; `scripts/amd-registers.py` and the register lists
-  (NBIO 3.3, NBIF 6.3.1, MP 11.0 and 14.0.2, MMHUB 2.0 and 4.1.0, HDP
-  5.0, DCN 3.0.2 and 4.1.0);
-- the pure units with `make amdgpu-logic-test`: IP discovery, ATOM
-  tables and the VFCT, firmware headers and the PSP's secure OS
-  packages (checked against linux-firmware's own Navi 22 and Navi 48
-  files), page table entries of GMC 10 and 12, the IH ring's and
-  command rings' arithmetic, register fields;
-- stage 1 (probe): PCI ids, options, BARs, the video BIOS, IP
-  discovery, versions and generation, VRAM's size and place, the GOP's
-  pipes - read only; the hardware report's AMD items (`AmdGpu.Report`,
-  `hwreport`'s "AMD GPUs");
+  (NBIO 3.3, NBIO 4.3, NBIF 6.3.1, MP 11.0, 13.0.2 and 14.0.2, MMHUB
+  2.0, 3.0.0, 3.0.2 and 4.1.0, HDP 5.0, DCN 3.0.2, 3.2.0, 3.2.1 and
+  4.1.0);
+- Navi 3x (RDNA3: Navi 31, 32, 33) at the level of Navi 2x and 4x in
+  every stage below: the PCI ranges, the generation from GC 11.0.0,
+  11.0.2 and 11.0.3, MMHUB 3.0.0/3.0.2's VRAM location, DCN 3.2.0/3.2.1's
+  pipes, NBIO 4.3, PSP 13 (13.0.0, 13.0.7, 13.0.10) with its bootloader
+  parts and the files named by IP version; a GPU that drives no display
+  (a laptop's) is said and not counted as a failed stage;
+- the pure units with `make amdgpu-logic-test`: IP discovery and the
+  chip families, ATOM tables and the VFCT, firmware names, headers and
+  the PSP's secure OS packages (checked against linux-firmware's own
+  Navi 22, Navi 3x and Navi 48 files), VRAM's place, the display
+  registers, page table entries of GMC 10 (and 11) and 12, the IH
+  ring's and command rings' arithmetic, register fields;
+- stage 1 (probe): PCI ids, options, BARs, the PCI power state, the
+  video BIOS, IP discovery, versions and generation, VRAM's size and
+  place, whether the firmware ran ASIC init, where the console is, the
+  GOP's pipes - read only; the hardware report's AMD items
+  (`AmdGpu.Report`, `hwreport`'s "AMD GPUs");
 - stage 2 (common): bus mastering, the HDP flush registers remapped,
-  the doorbell aperture; HDP flush and invalidate;
+  the doorbell aperture; HDP flush and invalidate (HDP 5.0 only: 6.0
+  and 7.0 have no read cache);
 - stage 4 (PSP): the VRAM window and its early allocator
   (`AmdGpu.VramWindow`), firmware files read and checked
   (`AmdGpu.FirmwareLoad`), the bootloader's parts, the kernel-mode
@@ -1106,9 +1204,10 @@ Next, in this order:
 
 1. what the user's first logs and reports say (the IP versions, the
    pipes, whether the secure OS already runs, the bootloader's answers);
-2. stage 3: the IH ring (OSSSYS 5.2 and 7.0) on MSI-X, with
+2. stage 3: the IH ring (OSSSYS 5.2, 6.0 and 7.0) on MSI-X, with
    `AmdGpu.InterruptRing`;
 3. stage 5: the SMU's mailbox (`smu_v11_0`/`sienna_cichlid_ppt`,
+   `smu_v13_0`/`smu_v13_0_0_ppt` and `smu_v13_0_7_ppt`,
    `smu_v14_0`/`smu_v14_0_2_ppt`): interface version, driver table,
    features, clock limits;
 4. stage 6: GMC (the GART's table, VMID 0, the hubs, TLB invalidation)
@@ -1118,13 +1217,16 @@ Next, in this order:
    parts: RLC lists, CP jump tables, MES, IMU, DMCUB; RLC autoload),
    DMCUB, the GOP pipe taken over as KMS state with flips on the HUBP's
    surface address and vblank from the OTG, then DC's modesetting;
-6. stage 8: GFX 10.3 with KIQ and GFX 12 with MES, SDMA 5.2 and 7.0,
+6. stage 8: GFX 10.3 with KIQ, GFX 11 and 12 with MES, SDMA 5.2, 6.0
+   and 7.0,
    fences, VMs, the uAPI (`shared/Abi.GraphicsAmd.inc`: the C header
    generator first needs variant records for amdgpu_drm.h's unions);
 7. Mesa's radeonsi and RADV with libdrm_amdgpu (the ports' changes,
    built once the kernel side can run them);
 8. two-stage memory training and PSP 14's firmware reservation update,
-   if the logs show the cards need them.
+   if the logs show the cards need them; posting an unposted card (the
+   ATOM interpreter's ASIC init), if a laptop's log says `ASIC init NOT
+   done by the firmware`.
 
 ## virtio-gpu, the first driver
 
