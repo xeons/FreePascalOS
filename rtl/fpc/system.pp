@@ -139,6 +139,12 @@ function CurrentThreadId: QWord;
   cannot read): then CallGetPreciseTime does. }
 function ReadClockPageTime(Which: LongWord; out Nanoseconds: Int64): Boolean;
 
+{ Says that a back trace was written with addresses in the modules, so
+  a program that ends with an error lists its modules after it (the
+  runtime's own back trace lines do; lnfodwrf's, which name the source
+  lines instead, call this through exeinfo). }
+procedure NoteModuleBackTrace;
+
 { The Abi error of the last failed file or thread operation of this
   thread (for SysUtils.GetLastOSError). }
 function GetLastSystemError: LongInt;

@@ -1,0 +1,21 @@
+--- a/compiler/options.pas
++++ b/compiler/options.pas
+@@ -3259,7 +3259,17 @@
+       if (cs_link_smart in init_settings.globalswitches) then
+         begin
+           Message(option_dwarf_smart_linking);
+-          ForceStaticLinking;
++          { FreePascalOS's runtime library is only in libsystem.so: the
++            program stays linked against the libraries, unsmartlinked }
++          if target_info.system in systems_freepascalos then
++            begin
++              undef_system_macro('FPC_LINK_SMART');
++              def_system_macro('FPC_LINK_DYNAMIC');
++              exclude(init_settings.globalswitches,cs_link_smart);
++              include(init_settings.globalswitches,cs_link_shared);
++            end
++          else
++            ForceStaticLinking;
+         end;
+     end;
+ 

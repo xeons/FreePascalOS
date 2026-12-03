@@ -36,7 +36,7 @@
       (DT_TEXTREL) and only the relocation types the loader applies;
     * etc/fpc.cfg links against the libraries (-XD) and searches the
       units of the target;
-    * the units: System and SysUtils are FreePascalOS units marked as
+    * the units: System, SysUtils, lnfodwrf and exeinfo are FreePascalOS units marked as
       living in libsystem.so (ppumove), si_prc is not (it is linked into
       every program), and its object is there;
     * Free Pascal's packages (toolchain/fpc/packages), where they were
@@ -395,6 +395,9 @@ begin
   CheckConfiguration(Root + 'etc/fpc.cfg');
   CheckUnit(UnitDirectory + 'rtl/system.ppu', Target, True);
   CheckUnit(UnitDirectory + 'rtl/sysutils.ppu', Target, True);
+  { -gl's line information: lnfodwrf over the system's exeinfo. }
+  CheckUnit(UnitDirectory + 'rtl/lnfodwrf.ppu', Target, True);
+  CheckUnit(UnitDirectory + 'rtl/exeinfo.ppu', Target, True);
   CheckUnit(UnitDirectory + 'rtl/si_prc.ppu', Target, False);
   Check(FileExists(UnitDirectory + 'rtl/si_prc.o'), 'si_prc.o is installed with its unit');
   CheckUnit(UnitDirectory + 'system/Sys.Files.ppu', Target, True);

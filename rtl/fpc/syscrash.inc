@@ -115,6 +115,11 @@ begin
   ModuleBackTraceStr := Text;
 end;
 
+procedure NoteModuleBackTrace;
+begin
+  BackTraceWasWritten := True;
+end;
+
 procedure WriteErrorText(const Text: ShortString);
 begin
   SystemCall(CallWrite, StdErrorHandle, QWord(@Text[1]), Length(Text), 0, 0, 0);
