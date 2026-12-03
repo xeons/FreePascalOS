@@ -367,6 +367,23 @@ function WindowById(Id: LongWord): TWindow;
   gone), Window modal meanwhile: the program's other windows are disabled
   until it ends. }
 procedure RunModal(Window: TWindow; var Done: Boolean);
+
+type
+  { What making a window modal changed, for undoing it. }
+  TModalState = record
+    Window: TWindow;
+    PreviousWindow: TWindow;
+    Disabled: array of TWindow;
+  end;
+
+{ RunModal in two halves, for a toolkit that runs its own loop while a
+  window is modal (serving with ProcessPendingEvents or WaitForEvents
+  until its form has a result): BeginModal makes Window the modal one,
+  disabling the program's other windows (but those that take input
+  anyway); EndModal enables again the ones it disabled. Modal windows
+  nest: each EndModal undoes its own BeginModal. }
+function BeginModal(Window: TWindow): TModalState;
+procedure EndModal(const State: TModalState);
 { The modifiers (ModifierShift, ModifierControl, ...) held at the newest
   key or pointer event: what a click was made with (a Ctrl+click). }
 function HeldModifiers: LongWord;
@@ -1411,33 +1428,46 @@ begin
   Result := False;
 end;
 
-procedure RunModal(Window: TWindow; var Done: Boolean);
+function BeginModal(Window: TWindow): TModalState;
 var
-  Previous: TWindow;
-  PreviousDone: ^Boolean;
-  Disabled: TWindowArray;
   Index: LongInt;
 begin
-  Previous := ModalWindow;
-  PreviousDone := ModalDone;
+  Result.Window := Window;
+  Result.PreviousWindow := ModalWindow;
   ModalWindow := Window;
-  ModalDone := @Done;
   { The others are disabled for real: the server will not activate them
     or send them input, and a click on one brings this one forward. Only
     the ones disabled here are enabled again afterwards (an outer modal
     window's stay as they were). }
-  Disabled := nil;
+  Result.Disabled := nil;
   for Index := 0 to High(WindowList) do
     if WindowList[Index].Enabled and not WindowList[Index].AcceptsInputWhileModal then
-      Insert(WindowList[Index], Disabled, Length(Disabled));
-  for Index := 0 to High(Disabled) do
-    Disabled[Index].Enabled := False;
+      Insert(WindowList[Index], Result.Disabled, Length(Result.Disabled));
+  for Index := 0 to High(Result.Disabled) do
+    Result.Disabled[Index].Enabled := False;
+end;
+
+procedure EndModal(const State: TModalState);
+var
+  Index: LongInt;
+begin
+  for Index := 0 to High(State.Disabled) do
+    if IsListed(State.Disabled[Index]) then
+      State.Disabled[Index].Enabled := True;
+  ModalWindow := State.PreviousWindow;
+end;
+
+procedure RunModal(Window: TWindow; var Done: Boolean);
+var
+  PreviousDone: ^Boolean;
+  State: TModalState;
+begin
+  PreviousDone := ModalDone;
+  ModalDone := @Done;
+  State := BeginModal(Window);
   while not Done and not ConnectionBroken and not QuitRequested and (WindowById(Window.Id) = Window) do
     ServeOnce(InfiniteWait);
-  for Index := 0 to High(Disabled) do
-    if IsListed(Disabled[Index]) then
-      Disabled[Index].Enabled := True;
-  ModalWindow := Previous;
+  EndModal(State);
   ModalDone := PreviousDone;
 end;
 
