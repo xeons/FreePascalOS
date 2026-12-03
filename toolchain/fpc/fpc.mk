@@ -40,7 +40,8 @@
 # programs use most on AArch64, whose system image is the Raspberry
 # Pi's RAM disk; "all" for every one.
 # NATIVE_FPC_LIBRARIES names the libraries whose units are installed
-# (by default the ones command line programs use; "all" for every one).
+# (by default the ones command line programs use, and on x86-64 the
+# graphical ones the LCL's widget set needs; "all" for every one).
 
 NATIVE_FPC ?= yes
 FPC_VERSION := 3.2.2
@@ -76,8 +77,15 @@ NATIVE_FPC_UNITS_STAMP := $(NATIVE_FPC_UNIT_ROOT)/.staged
 include toolchain/fpc/packages/packages.mk
 NATIVE_FPC_PACKAGES_STAMP := $(FPC_PACKAGE_STAMPS)
 
-# Library name and the folder its units were compiled into.
-NATIVE_FPC_DEFAULT_LIBRARIES := system cryptography coreutils
+# Library name and the folder its units were compiled into. On x86-64
+# the graphical libraries' units are installed too: the LCL's widget set
+# (lcl/interfaces/freepascalos in the Lazarus port) is built on them.
+ifeq ($(ARCH),arm64)
+  NATIVE_FPC_DEFAULT_LIBRARIES := system cryptography coreutils
+else
+  NATIVE_FPC_DEFAULT_LIBRARIES := system cryptography coreutils drawing font compression image configuration \
+	windowing controls
+endif
 NATIVE_FPC_ALL_LIBRARIES := system cryptography coreutils audio drawing font configuration windowing controls \
 	tls image compression archive ssh http quic css json svg javascript web webipc webview
 NATIVE_FPC_LIBRARIES ?= $(NATIVE_FPC_DEFAULT_LIBRARIES)

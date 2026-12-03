@@ -48,7 +48,7 @@ PORTS_SELFTEST_PACKAGE := pkg-selftest-1.0-$(PORTS_PROCESSOR).pkg.tar.zst
 # (toolchain/fpc/fpc.mk: Free Pascal's packages are there).
 PORTS_FPC_SETTINGS := $(USER_BUILD_DIRECTORY)/ports-fpc.settings
 PORTS_STRIP := $(patsubst %ld,%strip,$(LD))
-PORTS_NATIVE_FPC := $(if $(filter yes,$(NATIVE_FPC)),native-fpc)
+PORTS_NATIVE_FPC := $(if $(filter yes,$(NATIVE_FPC)),native-fpc $(NATIVE_FPC_CROSS_CONFIGURATION))
 
 .PHONY: ports ports-fpc-settings ports-lint ports-test ports-repo ports-image
 
