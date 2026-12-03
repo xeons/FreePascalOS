@@ -917,5 +917,6 @@ endif
 $(SYSTEM_DISK): userland $(NATIVE_FPC_SYSTEM_DISK_FILES) scripts/make-system-disk.sh $(wildcard userland/data/etc/*) $(wildcard userland/data/etc/*/*) \
 		$(wildcard userland/data/etc/*/*/*) scripts/gpu-firmware.list \
 		$(wildcard userland/data/pointers/*) $(AUTHORIZED_KEYS)
-	AUTHORIZED_KEYS="$(AUTHORIZED_KEYS)" NATIVE_FPC=$(NATIVE_FPC) LINUX_FIRMWARE_DIRECTORY="$(LINUX_FIRMWARE)" \
+	AUTHORIZED_KEYS="$(AUTHORIZED_KEYS)" NATIVE_FPC=$(NATIVE_FPC) NATIVE_FPC_PACKAGES="$(NATIVE_FPC_PACKAGES)" \
+		LINUX_FIRMWARE_DIRECTORY="$(LINUX_FIRMWARE)" \
 		scripts/make-system-disk.sh $(USER_BUILD_DIRECTORY) $@

@@ -34,6 +34,11 @@
 # the library instead of copying the units in.
 #
 # NATIVE_FPC=no leaves the compiler off the system disk.
+# NATIVE_FPC_PACKAGES names Free Pascal's packages (packages.mk) that go
+# on it: all of them on x86-64 (about 90 MB, a third of it
+# rtl-generics' generics.collections.ppu), the ones command line
+# programs use most on AArch64, whose system image is the Raspberry
+# Pi's RAM disk; "all" for every one.
 # NATIVE_FPC_LIBRARIES names the libraries whose units are installed
 # (by default the ones command line programs use; "all" for every one).
 
@@ -63,7 +68,13 @@ NATIVE_COMPILER := $(NATIVE_FPC_ROOT)/bin/$(NATIVE_COMPILER_NAME)
 NATIVE_FPC_DRIVER := $(NATIVE_FPC_ROOT)/bin/fpc
 NATIVE_FPC_CONFIGURATION := $(NATIVE_FPC_ROOT)/etc/fpc.cfg
 NATIVE_FPC_UNITS_STAMP := $(NATIVE_FPC_UNIT_ROOT)/.staged
-NATIVE_FPC_PACKAGES_STAMP := $(NATIVE_FPC_UNIT_ROOT)/fcl-process/.built
+
+# Free Pascal's packages (the FCL and the RTL's other packages),
+# compiled for FreePascalOS from the patched sources and installed as
+# ordinary units (linked into the programs that use them):
+# toolchain/fpc/packages/packages.mk.
+include toolchain/fpc/packages/packages.mk
+NATIVE_FPC_PACKAGES_STAMP := $(FPC_PACKAGE_STAMPS)
 
 # Library name and the folder its units were compiled into.
 NATIVE_FPC_DEFAULT_LIBRARIES := system cryptography coreutils
@@ -72,6 +83,11 @@ NATIVE_FPC_ALL_LIBRARIES := system cryptography coreutils audio drawing font con
 NATIVE_FPC_LIBRARIES ?= $(NATIVE_FPC_DEFAULT_LIBRARIES)
 ifeq ($(NATIVE_FPC_LIBRARIES),all)
   override NATIVE_FPC_LIBRARIES := $(NATIVE_FPC_ALL_LIBRARIES)
+endif
+ifeq ($(ARCH),arm64)
+  NATIVE_FPC_PACKAGES ?= rtl-objpas rtl-extra hash paszlib fcl-base fcl-process fcl-xml fcl-json fcl-net
+else
+  NATIVE_FPC_PACKAGES ?= all
 endif
 NATIVE_FPC_LIBRARY_FILES := $(addprefix $(USER_LIBRARY_OUTPUT)/lib,$(addsuffix .so,$(NATIVE_FPC_LIBRARIES)))
 
@@ -151,21 +167,6 @@ $(NATIVE_FPC_UNITS_STAMP): $(PPUMOVE) $(NATIVE_FPC_LIBRARY_FILES)
 	cp $(RTL_USER_DIRECTORY)/si_prc.ppu $(RTL_USER_DIRECTORY)/si_prc.o \
 		$(RTL_USER_DIRECTORY)/si_dll.ppu $(RTL_USER_DIRECTORY)/si_dll.o $(NATIVE_FPC_UNIT_ROOT)/rtl/
 	$(foreach library,$(NATIVE_FPC_LIBRARIES),$(call stage-library-units,$(library),$(USER_BUILD_DIRECTORY)/$(library),$(library)))
-	@touch $@
-
-# Free Pascal's packages, compiled for FreePascalOS from the patched
-# sources and installed as ordinary units (linked into the programs that
-# use them): fcl-process (TProcess and pipe streams, on the kernel's
-# processes and pipes: toolchain/fpc/packages/fcl-process).
-FCL_PROCESS_SOURCE := $(FPC_PACKAGE_SOURCE)/fcl-process/src
-FCL_PROCESS_PLATFORM_SOURCE := toolchain/fpc/packages/fcl-process/src/freepascalos
-
-$(NATIVE_FPC_PACKAGES_STAMP): $(NATIVE_FPC_UNITS_STAMP) $(wildcard $(FCL_PROCESS_PLATFORM_SOURCE)/*)
-	@rm -rf $(dir $@)
-	@mkdir -p $(dir $@)
-	$(TARGET_FPC) $(USER_FLAGS) -Fu$(RTL_USER_DIRECTORY) -Fu$(SYSTEM_LIBRARY_OBJECTS) \
-		-Fi$(FCL_PROCESS_PLATFORM_SOURCE) -Fi$(FCL_PROCESS_SOURCE) -Fu$(FCL_PROCESS_SOURCE) -vw-n- \
-		-FU$(dir $@) $(FCL_PROCESS_SOURCE)/process.pp
 	@touch $@
 
 # The host check (make native-fpc-test, part of make test): the staged

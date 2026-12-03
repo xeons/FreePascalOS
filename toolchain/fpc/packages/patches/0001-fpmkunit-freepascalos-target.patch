@@ -1,0 +1,49 @@
+--- a/fpmkunit/src/fpmkunit.pp	2026-12-02 20:57:57.735662649 -0600
++++ b/fpmkunit/src/fpmkunit.pp	2026-12-02 21:00:48.100945773 -0600
+@@ -122,7 +122,7 @@
+     palmos,macosclassic,darwin,emx,watcom,morphos,netwlibc,
+     win64,wince,gba,nds,embedded,symbian,haiku,iphonesim,
+     aix,java,android,nativent,msdos,wii,aros,dragonfly,
+-    win16,ios
++    win16,ios,freepascalos
+   );
+   TOSes = Set of TOS;
+ 
+@@ -226,7 +226,8 @@
+     { aros }    ( false, true,  false, false, false, true,  true,  false, false, false, false, false, false, false, false, false),
+     { dragonfly}( false, false, false, false, false, true,  false, false, false, false, false, false, false, false, false, false),
+     { win16 }   ( false, false, false, false, false, false, false, false, false, false, false, false, false, true , false, false),
+-    { ios }     ( false, false, false, false, false, false,  true, false, false, false, false, false, false, false, true , false)
++    { ios }     ( false, false, false, false, false, false,  true, false, false, false, false, false, false, false, true , false),
++    {freepascalos}( false, false, false, false, false, true,  false, false, false, false, false, false, false, false, true , false)
+   );
+ 
+   // Useful
+@@ -2535,7 +2536,7 @@
+ begin
+   if APath='' then
+     result := true
+-{$ifdef unix}
++{$if defined(unix) or defined(freepascalos)}
+   else if APath[1] in AllowDirectorySeparators then
+     result := false
+ {$else}
+@@ -4675,7 +4676,7 @@
+ 
+ procedure TCustomDefaults.InitDefaults;
+ begin
+-{$ifdef unix}
++{$if defined(unix) or defined(freepascalos)}
+   UnixPaths:=True;
+ {$else}
+   UnixPaths:=False;
+@@ -4917,7 +4918,8 @@
+   inherited CompilerDefaults;
+ 
+   // Use the same algorithm as the compiler, see options.pas
+-{$ifdef Unix}
++  // (FreePascalOS keeps its units in /usr/lib/fpc/<version> too)
++{$if defined(Unix) or defined(freepascalos)}
+   BD:=FixPath(GetEnvironmentVariable('FPCDIR'), False);
+   if BD='' then
+     begin

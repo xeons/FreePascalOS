@@ -173,10 +173,21 @@ if [[ -n "${LINUX_FIRMWARE_DIRECTORY:-}" && -d "${LINUX_FIRMWARE_DIRECTORY:-}" ]
 fi
 # The native Free Pascal compiler (/bin/fpc, /bin/ppcx64 or ppca64,
 # /etc/fpc.cfg, the units in /usr/lib/fpc), when it was built
-# (toolchain/fpc/fpc.mk; NATIVE_FPC=no leaves it out).
+# (toolchain/fpc/fpc.mk; NATIVE_FPC=no leaves it out). Of Free Pascal's
+# packages (the folders marked .built) only those NATIVE_FPC_PACKAGES
+# names go on the disk ("all": every one).
 if [[ -d "$user_build_directory/fpc-root" && "${NATIVE_FPC:-yes}" == yes ]]; then
     cp -r "$user_build_directory"/fpc-root/. "$staging_directory/"
     find "$staging_directory/usr/lib/fpc" -name .staged -delete
+    native_fpc_packages=" ${NATIVE_FPC_PACKAGES:-all} "
+    while IFS= read -r built_marker; do
+        package_directory=$(dirname "$built_marker")
+        if [[ "$native_fpc_packages" != *" all "* && "$native_fpc_packages" != *" $(basename "$package_directory") "* ]]; then
+            rm -r "${package_directory:?}"
+        else
+            rm "$built_marker"
+        fi
+    done < <(find "$staging_directory/usr/lib/fpc" -name .built)
 fi
 if compgen -G "$source_directory/userland/data/etc/*" > /dev/null; then
     cp -r "$source_directory"/userland/data/etc/* "$staging_directory/etc/"
