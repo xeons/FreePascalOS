@@ -1,6 +1,6 @@
 --- /dev/null
 +++ b/components/fpdebug/fpdbgfreepascalosclasses.pas
-@@ -0,0 +1,1041 @@
+@@ -0,0 +1,1071 @@
 +{
 + ---------------------------------------------------------------------------
 + fpdbgfreepascalosclasses.pas  -  Native freepascal debugger
@@ -142,6 +142,10 @@
 +    { The program's console, when its output goes to the IDE. }
 +    FOutputRead: Int64;
 +    FInputWrite: Int64;
++    { What the console thread read (CheckForConsoleOutput) and the IDE
++      has not taken yet (GetConsoleOutput). }
++    FConsoleText: String;
++    FConsoleLock: TRTLCriticalSection;
 +    procedure AddLib;
 +    procedure HandleException(out InterceptAtFirstChance: Boolean);
 +    procedure HandleOutput;
@@ -553,13 +557,17 @@
 +  FProcessHandle := NoHandle;
 +  FOutputRead := NoHandle;
 +  FInputWrite := NoHandle;
++  InitCriticalSection(FConsoleLock);
 +  inherited Create(AFileName, AnOsClasses, AMemManager, AMemModel, AProcessConfig);
 +end;
 +
 +destructor TDbgFreePascalOSProcess.Destroy;
 +begin
++  EnterCriticalSection(FConsoleLock);
 +  if FOutputRead >= 0 then
 +    CloseHandle(FOutputRead);
++  FOutputRead := NoHandle;
++  LeaveCriticalSection(FConsoleLock);
 +  if FInputWrite >= 0 then
 +    CloseHandle(FInputWrite);
 +  if FProcessHandle >= 0 then
@@ -569,6 +577,7 @@
 +  if FPort >= 0 then
 +    CloseHandle(FPort);
 +  inherited Destroy;
++  DoneCriticalSection(FConsoleLock);
 +end;
 +
 +function TDbgFreePascalOSProcess.GetHandle: THandle;
@@ -731,36 +740,57 @@
 +end;
 +
 +function TDbgFreePascalOSProcess.CheckForConsoleOutput(ATimeOutMs: integer): integer;
-+begin
-+  if FOutputRead < 0 then
-+    exit(-1);
-+  if WaitForHandle(FOutputRead, ATimeOutMs) = 0 then
-+    Result := 1
-+  else
-+    Result := 0;
-+end;
-+
-+function TDbgFreePascalOSProcess.GetConsoleOutput: string;
 +var
 +  Buffer: array[0..ConsoleChunk - 1] of Char;
 +  Count: Int64;
 +  Old: Integer;
++  PipeHandle: Int64;
 +begin
-+  Result := '';
-+  if FOutputRead < 0 then
-+    exit;
-+  { A read takes what the pipe holds once it holds anything. }
-+  while WaitForHandle(FOutputRead, 0) = 0 do begin
-+    Count := KernelRead(FOutputRead, @Buffer[0], SizeOf(Buffer));
++  { The console thread reads here, so the program's end (the pipe at its
++    end, ready for good) is told once: -1 then, with nothing left to
++    take, which ends the thread, rather than "output" again and again. }
++  EnterCriticalSection(FConsoleLock);
++  try
++    if FConsoleText <> '' then
++      exit(1);
++    PipeHandle := FOutputRead;
++  finally
++    LeaveCriticalSection(FConsoleLock);
++  end;
++  if PipeHandle < 0 then
++    exit(-1);
++  if WaitForHandle(PipeHandle, ATimeOutMs) <> 0 then
++    exit(0);
++  Count := KernelRead(PipeHandle, @Buffer[0], SizeOf(Buffer));
++  EnterCriticalSection(FConsoleLock);
++  try
 +    if Count <= 0 then begin
 +      // The program closed its end.
-+      CloseHandle(FOutputRead);
-+      FOutputRead := NoHandle;
-+      break;
++      if FOutputRead = PipeHandle then begin
++        CloseHandle(FOutputRead);
++        FOutputRead := NoHandle;
++      end;
++      if FConsoleText <> '' then
++        exit(1);
++      exit(-1);
 +    end;
-+    Old := Length(Result);
-+    SetLength(Result, Old + Count);
-+    Move(Buffer[0], Result[Old + 1], Count);
++    Old := Length(FConsoleText);
++    SetLength(FConsoleText, Old + Count);
++    Move(Buffer[0], FConsoleText[Old + 1], Count);
++    Result := 1;
++  finally
++    LeaveCriticalSection(FConsoleLock);
++  end;
++end;
++
++function TDbgFreePascalOSProcess.GetConsoleOutput: string;
++begin
++  EnterCriticalSection(FConsoleLock);
++  try
++    Result := FConsoleText;
++    FConsoleText := '';
++  finally
++    LeaveCriticalSection(FConsoleLock);
 +  end;
 +end;
 +

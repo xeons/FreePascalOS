@@ -1,0 +1,23 @@
+--- a/components/fpdebug/fpdbgdwarfdataclasses.pas
++++ b/components/fpdebug/fpdbgdwarfdataclasses.pas
+@@ -3376,8 +3376,18 @@
+   end
+   else
+   if (Form = DW_FORM_ref_addr) then begin
+-    if FCompUnit.Version=2 then
+-      Result := FCompUnit.ReadAddressValue(InfoData, Form, Offs)
++    if FCompUnit.Version=2 then begin
++      // Dwarf 2: address-sized, but an offset into the debug_info section
++      // all the same (see above). It must not be relocated like an
++      // address: a position independent program or library is loaded at
++      // a relocation offset, which would move it out of the section (all
++      // types of other units would be lost).
++      Result := True;
++      if FCompUnit.FAddressSize = 8 then
++        Offs := PQWord(InfoData)^
++      else
++        Offs := PLongWord(InfoData)^;
++    end
+     else
+       Result := FCompUnit.ReadValue(InfoData, Form, Offs);
+     if not Result then

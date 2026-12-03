@@ -524,6 +524,10 @@ the port's settings: Run (F9) builds and starts a project under it,
 with breakpoints, stepping, the call stack, the locals, watches,
 Evaluate/Modify, Pause, Stop and stopping on exceptions; `test_debugger`
 in `scripts/test-lcl.py` drives it (docs/Lazarus.md, "Debugging").
+FpDebug needed one fix of its own for the system's position independent
+programs: a DWARF 2 `DW_FORM_ref_addr` (a type in another unit's
+compile unit, as every LCL class is to a project) was relocated like an
+address by the program's load bias.
 
 What is left:
 

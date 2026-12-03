@@ -705,7 +705,19 @@ def test_debugger():
     time.sleep(2)
     type_keys('TopLeft\n')
     time.sleep(4)
+    # A field of an object of an LCL class (its type described in the
+    # LCL's units' DWARF, another compile unit), read by the watch and
+    # copied from the watches window (its raw value, Ctrl+C).
+    key('ctrl-f5')
+    time.sleep(2)
+    type_keys('Control.Parent.Name\n')
+    time.sleep(4)
     screenshot('debugger-watches')
+    key('ctrl-c')
+    time.sleep(2)
+    copied = run('clipboard -p')
+    check('PaintForm' in copied, 'lazarus: a watch read a field of an LCL object (Control.Parent.Name: %s)'
+          % copied.strip())
     key('ctrl-alt-s')
     time.sleep(4)
     screenshot('debugger-callstack')

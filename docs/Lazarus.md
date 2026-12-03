@@ -1103,11 +1103,31 @@ information) gives lines, types, locals and parameters; the runtime in
 libsystem.so has a symbol table and call frame information but no
 DWARF, so its frames show as addresses and stepping into it steps over.
 
-Not there yet: objects of classes declared in the LCL show as "Error:
-Unknown data" in the locals and watches (the parameter `Control:
-TControl`, the form's `Shapes` field), while the program's own classes,
-records, strings and numbers show; the class's DWARF is in the program,
-so the cause is in FpDebug's reading of it, not yet found. AArch64 (FpDebug has no AArch64 classes, and the kernel
+Two fixes in FpDebug itself (port patches) were needed:
+
+- **Types of other units in a position independent program.** A
+  project is DWARF 3 and the LCL and the other packages are DWARF 2
+  (their default); a type of another unit (`TControl` of a parameter,
+  `TPaintBox` of a form's field) is a `DW_FORM_ref_addr` into the LCL's
+  compile unit. In DWARF 2 that form is address-sized, and
+  `TDwarfInformationEntry.DoReadReference` read it as an address,
+  adding the program's relocation offset (its load bias), which moved
+  the reference out of `.debug_info`: every such type was lost and its
+  values showed as "Error: Unknown data", while the program's own types
+  (references within its compile unit) were fine. On Linux programs are
+  not position independent (offset 0), so it went unseen; on
+  FreePascalOS every program is. The reference is now read as the
+  section offset it is (`fpdbgdwarfdataclasses.pas`), and
+  `test_debugger` reads `Control.Parent.Name` ('PaintForm') through a
+  watch.
+- **The console thread at the program's end.** The pipe of a program
+  that ended stays ready, so LazDebuggerFp's console thread kept
+  queueing reads; one queued while the debugger was stopping was never
+  answered and the IDE hung after Stop (now and then). The FreePascalOS
+  classes read in `CheckForConsoleOutput` and tell the end once (-1,
+  which ends the thread).
+
+Not there yet: AArch64 (FpDebug has no AArch64 classes, and the kernel
 gives no single steps there), a console terminal of its own for console
 programs (`ConsoleTty`), and redirecting the program's standard handles
 to files (`DBG_PROCESS_HAS_REDIRECT` is off with Free Pascal 3.2.2).
