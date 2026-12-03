@@ -116,6 +116,13 @@
 #                   wg-3.0 tag, downloaded into ~/Downloads/sources/wasm-spec-3.0)
 #   make svg-test   Check libsvg on the host: SVG documents drawn and probed pixel by
 #                   pixel (shapes, strokes, paints, clips, masks, text, use, images)
+#   make xml-test   Check libxml on the host: the reader, SAX, push parsing, the DOM,
+#                   the writer and round trips, encodings, DTD defaults and validation,
+#                   entity limits, Canonical XML (against libxml2's), XPath, and the W3C
+#                   XML conformance suite when it is in XMLCONF_DIRECTORY
+#                   (~/Downloads/sources/xmlconf/xmlconf; skipped when it is not)
+#   make xml-test-expectations  Write the xmlconf tests libxml fails into
+#                   tools/XmlTest/xmlconf-expectations.txt (not part of make test)
 #   make image-test  Check libimage on the host against Pillow's decoding of fixtures
 #                   made at build time (BMP, DIB, ICO, CUR, GIF, JPEG)
 #   make decompression-test  Check the RAM disk's xz and gzip decoders on the host
@@ -277,7 +284,7 @@ KERNEL_ELF := $(BUILD_DIRECTORY)/kernel.elf
 
 .PHONY: unicode-test runtime-text-test call-frame-info-test all loader kernel esp run debug test test-disk image font clean check-kernel imaging-controls-test icon-test apps-test paint-test aml-test region-tree-test mapped-file-test frame-run-test clock-page-test hpet-test mount-test scheduler-policy-test responsiveness-policy-test acpi-power-test sntp-test aslr-test acpi-device-test device-tree-test gem-descriptor-test serial-port-test hdmi-audio-test usb-descriptor-test nvme-queue-test acpi-table-test virtio-used-ring-test graphics-logic-test intel-gpu-test tcp-test drawing-test font-test text-test chart-test settings-test files-test browser-test controls-test date-controls-test shell-test suspend-stress \ amdgpu-logic-test
 	crypto-test tls-test wget-test http-test ipv6-test network-protocol-test image-test compression-test archive-test decompression-test media-test video-test ssh-test netstat-test av1-test \
-	ports-test pkg-test quic-test css-test wasm-test wasm-spec-test wasm-spec-test-3 svg-test web-test javascript-test test262 test262-expectations web-layout-test webrender web-load-test web-script-test webbrowse wpt web-ipc-test navigation-controls-test update-fonts
+	ports-test pkg-test quic-test css-test wasm-test wasm-spec-test wasm-spec-test-3 svg-test xml-test xml-test-expectations web-test javascript-test test262 test262-expectations web-layout-test webrender web-load-test web-script-test webbrowse wpt web-ipc-test navigation-controls-test update-fonts
 
 all: esp
 
@@ -647,7 +654,7 @@ $(TEST_DISK): scripts/make-test-disk.sh scripts/exfat-tool.py
 test-disk: $(TEST_DISK)
 
 test: unicode-test runtime-text-test c-abi-check c-abi-layout-test c-header-example-test call-frame-info-test native-fpc-test aml-test region-tree-test mapped-file-test frame-run-test mount-test file-system-image-test scheduler-policy-test responsiveness-policy-test clock-page-test aslr-test acpi-device-test acpi-power-test sntp-test device-tree-test gem-descriptor-test serial-port-test hdmi-audio-test usb-descriptor-test nvme-queue-test acpi-table-test virtio-used-ring-test graphics-logic-test intel-gpu-test tcp-test pi5-eeprom-test drawing-test font-test text-test chart-test settings-test files-test browser-test controls-test date-controls-test shell-test apps-test paint-test crypto-test tls-test wget-test http-test ipv6-test network-protocol-test image-test compression-test archive-test decompression-test media-test video-test ssh-test netstat-test av1-test amdgpu-logic-test \
-		quic-test css-test wasm-test svg-test web-test javascript-test web-layout-test web-load-test web-script-test web-ipc-test navigation-controls-test imaging-controls-test icon-test cache-policy-test ports-test pkg-test hpet-test clang-driver-test esp $(TEST_DISK) \
+		quic-test css-test wasm-test svg-test xml-test web-test javascript-test web-layout-test web-load-test web-script-test web-ipc-test navigation-controls-test imaging-controls-test icon-test cache-policy-test ports-test pkg-test hpet-test clang-driver-test esp $(TEST_DISK) \
 		$(SYSTEM_DISK)
 	scripts/test-qemu.sh $(ARCH) $(ESP_DIRECTORY) $(TEST_DISK) $(SYSTEM_DISK)
 	scripts/test-panic-trace.sh $(ARCH) $(ESP_DIRECTORY)
@@ -1621,6 +1628,32 @@ svg-test: $(SVG_TEST)
 	@$(SVG_TEST) userland/data/fonts > build/tools/svg-test.out || \
 		{ grep FAIL build/tools/svg-test.out; echo "SVG TEST FAILED (build/tools/svg-test.out)"; exit 1; }
 	@echo "SVG TEST PASSED: $$(tail -n 1 build/tools/svg-test.out | cut -d ' ' -f 3-)"
+
+# libxml on the host (with range checks): the parsing interfaces, the
+# DOM, the writer, encodings, DTDs, limits, Canonical XML (the C14N
+# recommendation's examples, compared with libxml2's output kept in
+# tools/XmlTest/c14n) and XPath; then the W3C XML conformance suite
+# (xmlconf) when it is downloaded, its pass rates printed and its
+# failures compared with tools/XmlTest/xmlconf-expectations.txt.
+XML_TEST := build/tools/XmlTest
+XML_TEST_UNITS := build/tools/xml-test-units
+XMLCONF_DIRECTORY ?= $(HOME)/Downloads/sources/xmlconf/xmlconf
+XML_TEST_SOURCES := $(wildcard tools/XmlTest/*.pas) tools/CryptoTest/TestChecks.pas \
+	$(filter-out %/Xml.Contents.pas,$(wildcard userland/lib/xml/*.pas))
+
+$(XML_TEST): $(XML_TEST_SOURCES)
+	@mkdir -p $(XML_TEST_UNITS)
+	fpc -Mobjfpc -O2 -Cr -vew -Futools/XmlTest -Futools/CryptoTest -Fuuserland/lib/xml \
+		-FU$(XML_TEST_UNITS) -o$@ tools/XmlTest/XmlTest.pas
+
+xml-test: $(XML_TEST)
+	@$(XML_TEST) $(XMLCONF_DIRECTORY) tools/XmlTest/xmlconf-expectations.txt > build/tools/xml-test.out || \
+		{ grep -A2 FAIL build/tools/xml-test.out; echo "XML TEST FAILED (build/tools/xml-test.out)"; exit 1; }
+	@grep -a '^xmlconf\|^skip' build/tools/xml-test.out | sed 's/^/  /'
+	@echo "XML TEST PASSED: $$(tail -n 1 build/tools/xml-test.out | cut -d ' ' -f 3-)"
+
+xml-test-expectations: $(XML_TEST)
+	$(XML_TEST) --write-expectations $(XMLCONF_DIRECTORY) tools/XmlTest/xmlconf-expectations.txt
 
 # libcompression builds for the host too, and is checked there against
 # zlib's own output (made by Python's zlib when the test is built); what

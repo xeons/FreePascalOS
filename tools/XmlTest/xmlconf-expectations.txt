@@ -1,0 +1,2 @@
+# xmlconf tests libxml is known to fail (tools/XmlTest, docs/Architecture.md "XML (libxml)").
+# Written by XmlTest --write-expectations; a mode and a test ID per line, why after "#".
