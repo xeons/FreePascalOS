@@ -90,6 +90,9 @@ procedure RefreshPointerShape;
 function LeftButtonHeld: Boolean;
 function CurrentKeyboardModifiers: LongWord;
 procedure ReleasePointerForDrag;
+{ RequestDescribePointer: where the pointer is, the buttons and keys
+  held, told to Client (a TClient). }
+procedure DescribePointerTo(Client: TObject);
 
 implementation
 
@@ -120,6 +123,8 @@ uses
   Server.Shell,
   Server.WindowSettings,
   Windowing.WindowGeometry,
+  Server.Desktop,
+  Server.Clients,
   Server.ScreenLock;
 
 const
@@ -266,6 +271,21 @@ end;
 function LeftButtonHeld: Boolean;
 begin
   Result := (ButtonsHeld and (LongWord(1) shl ButtonLeft)) <> 0;
+end;
+
+procedure DescribePointerTo(Client: TObject);
+var
+  Message: TWindowMessage;
+  Left: LongInt;
+  Top: LongInt;
+begin
+  Message := NewMessage(EventPointerDescribed, 0);
+  DesktopToLogical(PointerX, PointerY, Left, Top);
+  Message.Left := Left;
+  Message.Top := Top;
+  Message.Code := ButtonsHeld;
+  Message.Modifiers := KeyboardModifiers;
+  SendToClient(TClient(Client), Message);
 end;
 
 function CurrentKeyboardModifiers: LongWord;

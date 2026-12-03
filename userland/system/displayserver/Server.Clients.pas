@@ -488,6 +488,13 @@ begin
   { The clipboard and drags (Server.DataOffers): sections come with them. }
   if CarryOutDataRequest(Client, Message, Handle) then
     Exit;
+  if Message.Kind = RequestDescribePointer then
+  begin
+    if Handle >= 0 then
+      CloseHandle(Handle);
+    DescribePointerTo(Client);
+    Exit;
+  end;
   if Message.Kind = RequestRegisterDataFormat then
   begin
     if Handle >= 0 then

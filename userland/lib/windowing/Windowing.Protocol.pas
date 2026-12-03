@@ -435,6 +435,9 @@ const
     formats answer to text/plain, image/png, image/x-bgra and
     text/uri-list. }
   RequestRegisterDataFormat = 61;
+  { Window 0. Answered by EventPointerDescribed: where the pointer is on
+    the desktop, whatever window it is over. }
+  RequestDescribePointer = 62;
 
   { --- Events: server to program ---------------------------------------- }
 
@@ -652,6 +655,10 @@ const
     (0: no such format, an invalid name, or no room for another); Text:
     its name. }
   EventDataFormatRegistered = 156;
+  { The answer to RequestDescribePointer. Left, Top: the pointer on the
+    desktop (logical units); Code: the buttons held (bit N for button
+    N); Modifiers: the keyboard's. }
+  EventPointerDescribed = 157;
 
   { EventWheel's Code. }
   WheelVertical = 0;
