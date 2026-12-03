@@ -152,6 +152,7 @@ uses
   Controls.Keys,
   Controls.Clipboard,
   Controls.Text,
+  Windowing.PrimarySelection,
   Controls.SystemDrag;
 
 const
@@ -611,7 +612,17 @@ end;
 procedure TTextEdit.PointerDown(X, Y: LongInt; Button: LongWord);
 var
   Position: TTextPosition;
+  Pasted: string;
 begin
+  { The middle button pastes the primary selection where it is pressed. }
+  if (Button = ButtonMiddle) and not FReadOnly then
+  begin
+    Position := PositionAt(X, Y);
+    MoveCaret(Position.Line, Position.Column, False);
+    if ReadPrimarySelectionText(Pasted) and (Pasted <> '') then
+      ReplaceSelection(StringReplace(Pasted, #13, '', [rfReplaceAll]));
+    Exit;
+  end;
   if Button <> ButtonLeft then
     Exit;
   FSelecting := True;
@@ -633,6 +644,9 @@ end;
 
 procedure TTextEdit.PointerUp(X, Y: LongInt; Button: LongWord);
 begin
+  { What the pointer selected is the primary selection. }
+  if FSelecting and (Button = ButtonLeft) and HasSelection then
+    WritePrimarySelectionText(SelectedText);
   FSelecting := False;
   { Opened as the button is let go, so the release does not land on the
     menu. }

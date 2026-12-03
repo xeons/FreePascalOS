@@ -39,6 +39,8 @@ uses
   Controls.ScrollInfo,
   Controls.TabOrdering,
   Controls.TextFilters,
+  Controls.Orientation,
+  Controls.OrientedPainting,
   Controls.Base,
   Controls.Caret,
   Controls.CanvasControl,

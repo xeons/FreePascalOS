@@ -178,6 +178,7 @@ uses
   Windowing.Theme,
   Windowing.Connection,
   Controls.Keys,
+  Windowing.PrimarySelection,
   Controls.Clipboard,
   Controls.SystemDrag,
   Controls.LayoutRules,
@@ -590,7 +591,17 @@ begin
 end;
 
 procedure TEditBox.PointerDown(X, Y: LongInt; Button: LongWord);
+var
+  Pasted: string;
 begin
+  { The middle button pastes the primary selection where it is pressed. }
+  if (Button = ButtonMiddle) and not FReadOnly then
+  begin
+    MoveCaret(PositionAt(X), False);
+    if ReadPrimarySelectionText(Pasted) and (Pasted <> '') then
+      ReplaceSelection(FirstLineOf(Pasted));
+    Exit;
+  end;
   if Button <> ButtonLeft then
     Exit;
   FSelecting := True;
@@ -605,6 +616,10 @@ end;
 
 procedure TEditBox.PointerUp(X, Y: LongInt; Button: LongWord);
 begin
+  { What the pointer selected is the primary selection (a hidden text's
+    never is). }
+  if FSelecting and (Button = ButtonLeft) and HasSelection and not FHidesText then
+    WritePrimarySelectionText(SelectedText);
   FSelecting := False;
   { The context menu opens as the button is let go, so the release does
     not land on the menu. }
