@@ -195,6 +195,13 @@ class FpcSettings:
         self.startup = values["startup"]
         self.fpc_source = values["fpc_source"]
         self.strip = shlex.split(values.get("strip", "strip"))
+        # The cross compiler with a configuration of its own, for ports
+        # whose tools run the compiler themselves (PPC_CONFIG_PATH), and
+        # the native compiler's unit tree with Free Pascal's packages;
+        # empty when the build has no native compiler (NATIVE_FPC=no).
+        self.cross_compiler = values.get("cross_compiler", "")
+        self.cross_configuration = values.get("cross_configuration", "")
+        self.package_units = values.get("package_units", "")
 
     @staticmethod
     def path(layout):

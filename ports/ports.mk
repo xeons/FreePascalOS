@@ -42,9 +42,13 @@ PORTS_SOURCES := $(wildcard ports/*/*/port.toml ports/*/*/files/* ports/*/*/patc
 PORTS_SELFTEST_PACKAGE := pkg-selftest-1.0-$(PORTS_PROCESSOR).pkg.tar.zst
 
 # How Pascal ports are compiled and linked: exactly as userland.mk
-# builds a /bin program (scripts/portstool/toolchain.py reads it).
+# builds a /bin program (scripts/portstool/toolchain.py reads it); and
+# for ports whose own tools run the compiler (lazbuild), the cross
+# compiler with its configuration and the native compiler's unit tree
+# (toolchain/fpc/fpc.mk: Free Pascal's packages are there).
 PORTS_FPC_SETTINGS := $(USER_BUILD_DIRECTORY)/ports-fpc.settings
 PORTS_STRIP := $(patsubst %ld,%strip,$(LD))
+PORTS_NATIVE_FPC := $(if $(filter yes,$(NATIVE_FPC)),native-fpc)
 
 .PHONY: ports ports-fpc-settings ports-lint ports-test ports-repo ports-image
 
@@ -55,13 +59,15 @@ $(PORTS_FPC_SETTINGS): Makefile userland/userland.mk ports/ports.mk
 	@printf '%s\n' "compiler=$(TARGET_FPC)" "flags=$(USER_FLAGS)" "rtl=$(RTL_USER_DIRECTORY)" \
 		"units=$(USER_BUILD_DIRECTORY)" "libraries=$(USER_LIBRARY_OUTPUT)" "linker=$(LD)" \
 		"link_flags=$(USER_LINK_FLAGS)" "startup=$(RTL_USER_DIRECTORY)/si_prc.o" \
-		"fpc_source=$(FPC_SOURCE)" "strip=$(PORTS_STRIP)" > $@
+		"fpc_source=$(FPC_SOURCE)" "strip=$(PORTS_STRIP)" "cross_compiler=$(NATIVE_FPC_CROSS_COMPILER)" \
+		"cross_configuration=$(abspath $(NATIVE_FPC_CROSS_CONFIGURATION_DIRECTORY))" \
+		"package_units=$(abspath $(NATIVE_FPC_UNIT_ROOT))" > $@
 
-ports: userland $(PORTS_FPC_SETTINGS)
+ports: userland $(PORTS_NATIVE_FPC) $(PORTS_FPC_SETTINGS)
 	@test -n "$(PORTS)" || { echo 'make ports PORTS="NAME ..." (scripts/ports.py list shows them)'; exit 1; }
 	$(PORTS_TOOL) package $(PORTS)
 
-port-%: userland $(PORTS_FPC_SETTINGS)
+port-%: userland $(PORTS_NATIVE_FPC) $(PORTS_FPC_SETTINGS)
 	$(PORTS_TOOL) package $*
 
 ports-lint:
@@ -74,7 +80,7 @@ ports-image: $(PORTS_IMAGE_STAMP)
 
 # The userland comes first (order only: the stamp is made again when the
 # ports or the libraries Pascal ports link against change).
-$(PORTS_IMAGE_STAMP): $(PORTS_FPC_SETTINGS) $(PORTS_SOURCES) $(SYSTEM_LIBRARY) $(CORE_LIBRARY) | userland
+$(PORTS_IMAGE_STAMP): $(PORTS_FPC_SETTINGS) $(PORTS_SOURCES) $(SYSTEM_LIBRARY) $(CORE_LIBRARY) | userland $(PORTS_NATIVE_FPC)
 	@rm -rf $(PORTS_IMAGE_ROOT)
 	$(PORTS_TOOL) install-to-image --root $(PORTS_IMAGE_ROOT) --list ports/image.list
 	$(PORTS_TOOL) package pkg-selftest

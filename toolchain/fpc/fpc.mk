@@ -110,7 +110,7 @@ NATIVE_COMPILER_FLAGS := $(USER_FLAGS) -Fu$(RTL_USER_DIRECTORY) -Fu$(SYSTEM_LIBR
 	-d$(FPC_TARGET_CPU) -dGDB -dBROWSERLOG -dRELEASE -vw-n-
 
 .PHONY: native-fpc
-native-fpc: $(NATIVE_COMPILER) $(NATIVE_FPC_DRIVER) $(NATIVE_FPC_CONFIGURATION) $(NATIVE_FPC_UNITS_STAMP) \
+native-fpc: $(NATIVE_COMPILER) $(NATIVE_FPC_DRIVER) $(NATIVE_FPC_CONFIGURATION) $(NATIVE_FPC_CROSS_CONFIGURATION) $(NATIVE_FPC_UNITS_STAMP) \
 	$(NATIVE_FPC_PACKAGES_STAMP)
 
 $(PPUMOVE): $(CROSS_COMPILER)
@@ -145,6 +145,24 @@ $(NATIVE_FPC_DRIVER): $(SYSTEM_LIBRARY) $(CROSS_COMPILER)
 $(NATIVE_FPC_CONFIGURATION): toolchain/fpc/fpc.cfg
 	@mkdir -p $(dir $@)
 	cp toolchain/fpc/fpc.cfg $@
+
+# The cross compiler's configuration for building FreePascalOS programs
+# on the host as the native compiler builds them on the system: the
+# units of the staged tree (the runtime library and system libraries as
+# living in their libraries, Free Pascal's packages), linked shared
+# against the libraries of the build. Tools that run the compiler
+# themselves take it through PPC_CONFIG_PATH (the Lazarus port's
+# lazbuild: ports/devel/lazarus).
+NATIVE_FPC_CROSS_CONFIGURATION_DIRECTORY := $(USER_BUILD_DIRECTORY)/fpc-cross
+NATIVE_FPC_CROSS_CONFIGURATION := $(NATIVE_FPC_CROSS_CONFIGURATION_DIRECTORY)/fpc.cfg
+NATIVE_FPC_CROSS_COMPILER := $(abspath $(firstword $(TARGET_FPC)))
+
+$(NATIVE_FPC_CROSS_CONFIGURATION): toolchain/fpc/fpc.mk Makefile
+	@mkdir -p $(dir $@)
+	@printf '%s\n' '# Free Pascal for FreePascalOS programs, from the host (toolchain/fpc/fpc.mk)' \
+		-Tfreepascalos $(wordlist 2,$(words $(TARGET_FPC)),$(TARGET_FPC)) \
+		'-Fu$(abspath $(NATIVE_FPC_UNIT_ROOT))/*' -XD '-Fl$(abspath $(USER_LIBRARY_OUTPUT))' -OoNOSTACKFRAME \
+		$(if $(filter arm64,$(ARCH)),-CE) > $@
 
 # The units: copies of the userland's, marked by ppumove as living in
 # their library (ppumove rewrites the copies in place; -b writes the

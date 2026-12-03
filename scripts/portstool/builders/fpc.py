@@ -20,13 +20,16 @@ system's runtime library and the units of libsystem, libcryptography,
 libcoreutils and the libraries the port names, then ld -pie with the
 program start (si_prc.o) against those libraries. Units the port needs
 from the Free Pascal sources (fpc_source_paths, e.g. fcl-base's CustApp)
-are compiled into the program. Each program goes to PREFIX/bin unless
-[install] files says otherwise."""
+are compiled into the program, and Free Pascal's packages built for the
+system (fpc_packages: fcl-xml, fcl-json, ...) come from the native
+compiler's unit tree. Each program goes to PREFIX/bin unless [install]
+files says otherwise."""
 
 import glob
 import os
 import shutil
 
+from ..portfile import PortError
 from .base import Builder
 
 BASE_LIBRARIES = ("coreutils", "cryptography", "system")
@@ -57,6 +60,10 @@ class FpcBuilder(Builder):
             command.append("-Fu" + settings.absolute(settings.rtl))
             for library in ("system", "cryptography", "coreutils") + tuple(libraries):
                 command.append("-Fu" + os.path.join(settings.absolute(settings.units), library))
+            for package in port_fpc.get("fpc_packages", []):
+                if not settings.package_units:
+                    raise PortError(f"{self.port.name}: Free Pascal's packages are not built (NATIVE_FPC=no)")
+                command.append("-Fu" + os.path.join(settings.package_units, package))
             for path in port_fpc.get("search_paths", []):
                 command.append("-Fu" + self.port.resolve_port_path(context.expand(path), source))
             for path in port_fpc.get("fpc_source_paths", []):
