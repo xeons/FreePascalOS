@@ -29,6 +29,7 @@ The ports so far:
 | misc/hello | 1.0 | fpc, from `files/` | tested; on the system disk |
 | misc/pkg-selftest | 1.0 | none | tested; the package coretest installs |
 | devel/ptop | 3.2.2 | fpc, from the Free Pascal source release, one patch | tested (x86-64) |
+| devel/lazarus | 4.8 | custom: a lazbuild for the build machine from the patched sources builds lazbuild.lpi (and the lazhello sample) for FreePascalOS with the cross compiler; 21 patches teaching Lazarus the target | tested (x86-64: lazbuild builds a LazUtils project with /bin/fpc); on the system disk |
 | archivers/zlib | 1.4 | custom (zlib's own configure), signed source | untested |
 | lang/lua | 5.4.9 | custom (Lua's Makefile) | untested |
 | databases/sqlite3 | 3.54.1 | autotools (autosetup), options and a flavour | untested |
@@ -137,6 +138,8 @@ programs = [{ source = "utils/ptop.pp", name = "ptop" }]
 search_paths = ["utils"]         # -Fu, relative to the source tree (or port:files/...)
 include_paths = []               # -Fi
 fpc_source_paths = []            # folders of the build machine's Free Pascal sources
+fpc_packages = ["fcl-xml"]       # Free Pascal's packages built for the system
+                                 # (toolchain/fpc/packages/packages.mk)
 libraries = ["http", "tls"]      # system libraries beyond system, cryptography, coreutils
 flags = []
 defines = []
@@ -184,7 +187,13 @@ system = ["sqlite3 --version"]   # on the system: recorded in the package (pkg t
 Variables in arguments, environments and steps: `${PREFIX}` `${STAGE}`
 (the DESTDIR) `${SOURCE}` `${BUILD}` `${WORK}` `${SYSROOT}` `${TRIPLET}`
 `${ARCH}` (x86_64, aarch64) `${JOBS}` `${PORT}` `${FILES}` `${NAME}`
-`${VERSION}`. A port's name with a flavour is `NAME@FLAVOUR` on the
+`${VERSION}`; for a port with `toolchain = "fpc"` also
+`${FPC_CROSS_COMPILER}` (the cross compiler's executable),
+`${FPC_CROSS_CONFIGURATION}` (the folder of its configuration for
+FreePascalOS programs, for `PPC_CONFIG_PATH`: the staged units and Free
+Pascal's packages, linked against the build's libraries) and
+`${FPC_PACKAGE_UNITS}` (the native compiler's unit tree), for tools that
+run the compiler themselves (devel/lazarus's lazbuild). A port's name with a flavour is `NAME@FLAVOUR` on the
 command line (`scripts/ports.py package sqlite3@minimal`); options are
 set with `-o NAME=on|off`.
 

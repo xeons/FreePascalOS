@@ -26,3 +26,6 @@ sqlite3
 # without the C toolchain, and Freedoom (nothing to build) goes with it.
 doomgeneric
 freedoom with doomgeneric
+# lazbuild (Lazarus's build tool) with LazUtils, CodeTools and the LCL's
+# sources, building projects with the native compiler (ports/devel/lazarus).
+lazarus

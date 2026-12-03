@@ -1,0 +1,11 @@
+--- a/lcl/shellctrls.pas
++++ b/lcl/shellctrls.pas
+@@ -969,7 +969,7 @@
+   {$ifdef wince}
+   Result := '\';
+   {$endif}
+-  {$ifdef unix}
++  {$if defined(unix) or defined(FreePascalOS)}
+   Result := '/';
+   {$endif}
+   {$ifdef HASAMIGA}

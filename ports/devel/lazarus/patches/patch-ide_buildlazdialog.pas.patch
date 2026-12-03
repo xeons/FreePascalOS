@@ -1,0 +1,10 @@
+--- a/ide/buildlazdialog.pas
++++ b/ide/buildlazdialog.pas
+@@ -1228,6 +1228,7 @@
+       Add(''); //('+rsiwpDefault+')');
+       Add('Darwin');
+       Add('FreeBSD');
++      Add('FreePascalOS');
+       Add('Linux');
+       Add('NetBSD');
+       Add('OpenBSD');

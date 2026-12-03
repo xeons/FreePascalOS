@@ -1,0 +1,37 @@
+--- a/components/lazutils/fileutil.pas
++++ b/components/lazutils/fileutil.pas
+@@ -82,7 +82,8 @@
+   TSearchFileInPathFlags = set of TSearchFileInPathFlag;
+ const
+   sffFindProgramInPath = [
+-    {$IFDEF Unix}sffDontSearchInBasePath,{$ENDIF}
++    // FreePascalOS finds programs named without a folder only in PATH
++    {$IF defined(Unix) or defined(FreePascalOS)}sffDontSearchInBasePath,{$ENDIF}
+     {$IFDEF Windows}sffDequoteSearchPath,{$ENDIF}
+     sffFile,
+     sffExecutable
+@@ -224,6 +225,7 @@
+ 
+ implementation
+ 
++{$IFNDEF FreePascalOS}
+ uses
+ {$IFDEF windows}
+   Windows;
+@@ -234,6 +236,7 @@
+   Unix;
+   {$ENDIF}
+ {$ENDIF}
++{$ENDIF}
+ 
+ {$I fileutil.inc}
+ {$IFDEF windows}
+@@ -242,7 +245,7 @@
+   {$IFDEF HASAMIGA}
+   {$i unixfileutil.inc}   // Reuse UNIX code for Amiga
+   {$ELSE}
+-  {$i unixfileutil.inc}
++  {$i unixfileutil.inc}   // and for FreePascalOS: it has no Unix calls
+   {$ENDIF}
+ {$ENDIF}
+ 

@@ -1,0 +1,460 @@
+--- /dev/null
++++ b/components/lazutils/freepascaloslazfileutils.inc
+@@ -0,0 +1,457 @@
++{%MainUnit lazfileutils.pas}
++
++{
++ *****************************************************************************
++  This file is part of LazUtils.
++
++  See the file COPYING.modifiedLGPL.txt, included in this distribution,
++  for details about the license.
++ *****************************************************************************
++
++  The FreePascalOS part of LazFileUtils. Paths are written as on Unix
++  (one tree from "/", "/" between the parts, names are case sensitive)
++  and file names are UTF-8, so the generic SysUtils calls serve most of
++  it; what Unix does with stat, readlink and access is done with the
++  system's own calls (Sys.Files).
++}
++
++function FilenameIsAbsolute(const TheFilename: string):boolean;
++begin
++  Result:=FilenameIsUnixAbsolute(TheFilename);
++end;
++
++function FileOpenUTF8(const FileName: string; Mode: Integer): THandle;
++begin
++  Result := SysUtils.FileOpen(UTF8ToSys(FileName), Mode);
++end;
++
++function FileCreateUTF8(const FileName: string): THandle;
++begin
++  Result := SysUtils.FileCreate(UTF8ToSys(FileName));
++end;
++
++function FileCreateUTF8(const FileName: string; Rights: Cardinal): THandle;
++begin
++  Result := SysUtils.FileCreate(UTF8ToSys(FileName), Rights);
++end;
++
++function FileCreateUtf8(const FileName: String; ShareMode: Integer;
++  Rights: Cardinal): THandle;
++begin
++  Result := SysUtils.FileCreate(UTF8ToSys(FileName), ShareMode, Rights);
++end;
++
++function FileGetAttrUTF8(const FileName: String): Longint;
++begin
++  Result:=SysUtils.FileGetAttr(UTF8ToSys(Filename));
++end;
++
++function FileSetAttrUTF8(const Filename: String; Attr: longint): Longint;
++begin
++  Result:=SysUtils.FileSetAttr(UTF8ToSys(Filename),Attr);
++  InvalidateFileStateCache(Filename);
++end;
++
++function FileExistsUTF8(const Filename: string): boolean;
++begin
++  Result:=SysUtils.FileExists(UTF8ToSys(Filename));
++end;
++
++function DirectoryExistsUTF8(const Directory: string): Boolean;
++begin
++  Result:=SysUtils.DirectoryExists(UTF8ToSys(Directory));
++end;
++
++function FileAgeUTF8(const FileName: string): Longint;
++begin
++  Result:=SysUtils.FileAge(UTF8ToSys(Filename));
++end;
++
++function FileSetDateUTF8(const FileName: String; Age: Longint): Longint;
++begin
++  Result := SysUtils.FileSetDate(UTF8ToSys(Filename), Age);
++  InvalidateFileStateCache(Filename);
++end;
++
++function FileSizeUtf8(const Filename: string): int64;
++var
++  Information: TFileInformation;
++begin
++  if Sys.Files.GetFileInformation(PChar(UTF8ToSys(Filename)), Information)<>ErrorNone then
++    exit(-1);
++  Result := Information.SizeInBytes;
++end;
++
++{ Words for what kept a path from being looked at. }
++function PathErrorText(Error: LongInt; const AText: string): string;
++begin
++  case Error of
++  ErrorAccessDenied:
++    Result:=Format(lrsReadAccessDeniedFor, [AText]);
++  ErrorNotFound:
++    Result:=Format(lrsADirectoryComponentInDoesNotExistOrIsADanglingSyml, [AText]);
++  ErrorNotDirectory:
++    Result:=Format(lrsADirectoryComponentInIsNotADirectory, [AText]);
++  ErrorOutOfMemory:
++    Result:=lrsInsufficientMemory;
++  ErrorTooManyLinks:
++    Result:=Format(lrsHasACircularSymbolicLink, [AText]);
++  else
++    Result:='';
++  end;
++end;
++
++{------------------------------------------------------------------------------
++  function ReadAllLinks(const Filename: string;
++    ExceptionOnError: boolean): string;
++ ------------------------------------------------------------------------------}
++function ReadAllLinks(const Filename: string;
++  ExceptionOnError: boolean): string;
++var
++  LinkFilename: string;
++  AText: string;
++  Depth: Integer;
++  Information: TFileInformation;
++  Error: LongInt;
++begin
++  Result:=Filename;
++  Depth:=0;
++  while Depth<12 do begin
++    inc(Depth);
++    Error:=Sys.Files.GetLinkInformation(PChar(Result), Information);
++    if (Error=ErrorNone) and (Information.Kind<>KindSymbolicLink) then
++      // not a symbolic link, just a regular file
++      exit;
++    if Error=ErrorNone then
++      Error:=ReadLinkTarget(Result, LinkFilename);
++    if Error<>ErrorNone then begin
++      AText:=PathErrorText(Error, '"'+Filename+'"');
++      if AText='' then
++        exit;
++      if (not ExceptionOnError) then begin
++        Result:='';
++        exit;
++      end;
++      raise EFOpenError.Create(AText);
++    end;
++    if not FilenameIsAbsolute(LinkFilename) then
++      Result:=ResolveDots(ExtractFilePath(Result)+LinkFilename)
++    else
++      Result:=LinkFilename;
++  end;
++  // probably an endless loop
++  if ExceptionOnError then
++    raise EFOpenError.Create('too many links, maybe an endless loop.')
++  else
++    Result:='';
++end;
++
++{ The path with every symbolic link in it followed, as on Unix. }
++function GetPhysicalFilenameFollowingLinks(const Filename: string;
++  ExceptionOnError: boolean): string;
++var
++  OldPath: String;
++  NewPath: String;
++  p: PChar;
++begin
++  Result:=Filename;
++  p:=PChar(Result);
++  repeat
++    while p^='/' do
++      inc(p);
++    if p^=#0 then exit;
++    if p^<>'/' then
++    begin
++      repeat
++        inc(p);
++      until p^ in [#0,'/'];
++      OldPath:=LeftStr(Result,p-PChar(Result));
++      NewPath:=ReadAllLinks(OldPath,ExceptionOnError);
++      if NewPath='' then exit('');
++      if OldPath<>NewPath then
++      begin
++        Result:=NewPath+copy(Result,length(OldPath)+1,length(Result));
++        p:=PChar(Result)+length(NewPath);
++      end;
++    end;
++  until false;
++  Result:=ResolveDots(Result);
++end;
++
++function GetPhysicalFilename(const Filename: string;
++  OnError: TPhysicalFilenameOnError): string;
++begin
++  Result:=GetPhysicalFilenameFollowingLinks(Filename,OnError=pfeException);
++  if (Result='') and (OnError=pfeOriginal) then
++    Result:=Filename;
++end;
++
++function CreateDirUTF8(const NewDir: String): Boolean;
++begin
++  Result:=SysUtils.CreateDir(UTF8ToSys(NewDir));
++end;
++
++function RemoveDirUTF8(const Dir: String): Boolean;
++begin
++  Result:=SysUtils.RemoveDir(UTF8ToSys(Dir));
++end;
++
++function DeleteFileUTF8(const FileName: String): Boolean;
++begin
++  Result:=SysUtils.DeleteFile(UTF8ToSys(Filename));
++  if Result then
++    InvalidateFileStateCache;
++end;
++
++function RenameFileUTF8(const OldName, NewName: String): Boolean;
++begin
++  Result:=SysUtils.RenameFile(UTF8ToSys(OldName),UTF8ToSys(NewName));
++  if Result then
++    InvalidateFileStateCache;
++end;
++
++function SetCurrentDirUTF8(const NewDir: String): Boolean;
++begin
++  Result:=SysUtils.SetCurrentDir(UTF8ToSys(NewDir));
++end;
++
++function FindFirstUTF8(const Path: string; Attr: Longint; out Rslt: TSearchRec
++  ): Longint;
++begin
++  Result:=SysUtils.FindFirst(UTF8ToSys(Path),Attr,Rslt);
++  Rslt.Name:=SysToUTF8(Rslt.Name);
++end;
++
++function FindNextUTF8(var Rslt: TSearchRec): Longint;
++begin
++  Rslt.Name:=UTF8ToSys(Rslt.Name);
++  Result:=SysUtils.FindNext(Rslt);
++  Rslt.Name:=SysToUTF8(Rslt.Name);
++end;
++
++function ExpandFileNameUTF8(const FileName: string; BaseDir: string): string;
++var
++  IsAbs: Boolean;
++  CurDir, HomeDir, Fn: String;
++begin
++  Fn := FileName;
++  ForcePathDelims(Fn);
++  IsAbs := FileNameIsUnixAbsolute(Fn);
++  if (not IsAbs) then
++  begin
++    CurDir := GetCurrentDirUtf8;
++    if ((Length(Fn) > 1) and (Fn[1] = '~') and (Fn[2] = '/')) or (Fn = '~') then
++    begin
++      HomeDir := GetEnvironmentVariableUTF8('HOME');
++      if not FileNameIsUnixAbsolute(HomeDir) then
++        HomeDir := ExpandFileNameUtf8(HomeDir,'');
++      Fn := HomeDir + Copy(Fn,2,length(Fn));
++      IsAbs := True;
++    end;
++  end;
++  if IsAbs then
++  begin
++    Result := ResolveDots(Fn);
++  end
++  else
++  begin
++    if (BaseDir = '') then
++      Fn := IncludeTrailingPathDelimiter(CurDir) + Fn
++    else
++      Fn := IncludeTrailingPathDelimiter(BaseDir) + Fn;
++    Fn := ResolveDots(Fn);
++    //if BaseDir is not absolute then this needs to be expanded as well
++    if not FileNameIsUnixAbsolute(Fn) then
++      Fn := ExpandFileNameUtf8(Fn, '');
++    Result := Fn;
++  end;
++end;
++
++function GetCurrentDirUTF8: String;
++begin
++  Result:=SysToUTF8(SysUtils.GetCurrentDir);
++end;
++
++function FileIsExecutable(const AFilename: string): boolean;
++var
++  Information: TFileInformation;
++begin
++  // first check AFilename is not a directory and then check if executable
++  Result:=(Sys.Files.GetFileInformation(PChar(AFilename), Information)=ErrorNone)
++    and (Information.Kind=KindFile)
++    and (CheckPathAccess(PChar(AFilename), PathAccessExecute)=ErrorNone);
++end;
++
++procedure CheckIfFileIsExecutable(const AFilename: string);
++var
++  AText: String;
++  Error: LongInt;
++begin
++  // TProcess does not report, if a program can not be executed
++  // to get good error messages consider the OS
++  if not FileExistsUTF8(AFilename) then begin
++    raise Exception.Create(Format(lrsFileDoesNotExist, [AFilename]));
++  end;
++  if DirPathExists(AFilename) then begin
++    raise Exception.Create(Format(lrsFileIsADirectoryAndNotAnExecutable, [
++      AFilename]));
++  end;
++  Error:=CheckPathAccess(PChar(AFilename), PathAccessExecute);
++  if Error<>ErrorNone then
++  begin
++    AText:='"'+AFilename+'"';
++    if Error=ErrorAccessDenied then
++      AText:=Format(lrsIsNotExecutable, [AText])
++    else begin
++      AText:=PathErrorText(Error, AText);
++      if AText='' then
++        AText:=Format(lrsIsNotExecutable, ['"'+AFilename+'"']);
++    end;
++    raise Exception.Create(AText);
++  end;
++end;
++
++function FileIsSymlink(const AFilename: string): boolean;
++var
++  Information: TFileInformation;
++begin
++  Result := (Sys.Files.GetLinkInformation(PChar(AFilename), Information)=ErrorNone)
++    and (Information.Kind=KindSymbolicLink);
++end;
++
++procedure CheckIfFileIsSymlink(const AFilename: string);
++var
++  AText: string;
++  Information: TFileInformation;
++  Error: LongInt;
++begin
++  // to get good error messages consider the OS
++  if not FileExistsUTF8(AFilename) then begin
++    raise Exception.Create(Format(lrsFileDoesNotExist, [AFilename]));
++  end;
++  Error:=Sys.Files.GetLinkInformation(PChar(AFilename), Information);
++  if (Error<>ErrorNone) or (Information.Kind<>KindSymbolicLink) then begin
++    AText:='"'+AFilename+'"';
++    case Error of
++    ErrorAccessDenied:
++      AText:=Format(lrsReadAccessDeniedFor, [AText]);
++    ErrorNotFound:
++      AText:=Format(lrsADirectoryComponentInDoesNotExistOrIsADanglingSyml2, [
++        AText]);
++    ErrorNotDirectory:
++      AText:=Format(lrsADirectoryComponentInIsNotADirectory2, [Atext]);
++    ErrorOutOfMemory:
++      AText:=lrsInsufficientMemory;
++    ErrorTooManyLinks:
++      AText:=Format(lrsHasACircularSymbolicLink, [AText]);
++    else
++      AText:=Format(lrsIsNotASymbolicLink, [AText]);
++    end;
++    raise Exception.Create(AText);
++  end;
++end;
++
++function FileIsHardLink(const AFilename: string): boolean;
++var
++  Information: TFileInformation;
++begin
++  Result := (Sys.Files.GetFileInformation(PChar(UTF8ToSys(AFilename)), Information)=ErrorNone)
++    and (Information.Kind=KindFile) and (Information.LinkCount > 1);
++end;
++
++function FileIsReadable(const AFilename: string): boolean;
++begin
++  Result := CheckPathAccess(PChar(AFilename), PathAccessRead) = ErrorNone;
++end;
++
++function FileIsWritable(const AFilename: string): boolean;
++begin
++  Result := CheckPathAccess(PChar(AFilename), PathAccessWrite) = ErrorNone;
++end;
++
++function IsUNCPath(const Path: String): Boolean;
++begin
++  Result := false;
++end;
++
++function ExtractUNCVolume(const Path: String): String;
++begin
++  Result := '';
++end;
++
++function GetFileDescription(const AFilename: string): string;
++const
++  PermissionLetters: array[0..2] of Char = ('x','w','r');
++var
++  Information: TFileInformation;
++  Bit: Integer;
++begin
++  Result:='';
++  if Sys.Files.GetLinkInformation(PChar(AFilename), Information)<>ErrorNone then exit;
++
++  // file type
++  case Information.Kind of
++  KindSymbolicLink: Result:='l';
++  KindDirectory: Result:='d';
++  KindBlockDevice: Result:='b';
++  KindCharacterDevice: Result:='c';
++  KindFifo: Result:='p';
++  KindSocket: Result:='s';
++  else
++    Result:='-';
++  end;
++  // the permissions of the owner, the group and the others
++  for Bit:=8 downto 0 do
++    if (Information.Mode and (1 shl Bit))<>0 then
++      Result:=Result+PermissionLetters[Bit mod 3]
++    else
++      Result:=Result+'-';
++
++  // size
++  Result:=Result+lrsSize+IntToStr(Information.SizeInBytes);
++
++  // date + time
++  Result:=Result+lrsModified;
++  try
++    Result:=Result+FormatDateTime('DD/MM/YYYY hh:mm',
++                           FileDateToDateTime(FileAgeUTF8(AFilename)));
++  except
++    Result:=Result+'?';
++  end;
++end;
++
++function GetAppConfigDirUTF8(Global: Boolean; Create: boolean = false): string;
++begin
++  Result := SysToUTF8(SysUtils.GetAppConfigDir(Global));
++  if Result = '' then exit;
++  if Create and not ForceDirectoriesUTF8(Result) then
++    raise EInOutError.Create(Format(lrsUnableToCreateConfigDirectoryS,[Result]));
++end;
++
++function GetAppConfigFileUTF8(Global: Boolean; SubDir: boolean;
++  CreateDir: boolean): string;
++var
++  Dir: string;
++begin
++  Result := SysToUTF8(SysUtils.GetAppConfigFile(Global,SubDir));
++  if not CreateDir then exit;
++  Dir := ExtractFilePath(Result);
++  if Dir = '' then exit;
++  if not ForceDirectoriesUTF8(Dir) then
++    raise EInOutError.Create(Format(lrsUnableToCreateConfigDirectoryS,[Dir]));
++end;
++
++function GetShellLinkTarget(const FileName: string): string;
++begin
++  Result := Filename;
++end;
++
++procedure InitLazFileUtils;
++begin
++  //dummy
++end;
++
++procedure FinalizeLazFileUtils;
++begin
++  //dummy
++end;

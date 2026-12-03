@@ -1,0 +1,76 @@
+--- a/ide/packages/ideconfig/ideprocs.pp
++++ b/ide/packages/ideconfig/ideprocs.pp
+@@ -102,7 +102,11 @@
+ {$ifNdef HASAMIGA}
+ // to get more detailed error messages consider the os
+ uses
++  {$IFDEF FreePascalOS}
++  Abi.SystemCalls, Sys.Files, Sys.Information;
++  {$ELSE}
+   Unix, BaseUnix;
++  {$ENDIF}
+ {$EndIf}
+ {$EndIf}
+ 
+@@ -459,6 +463,8 @@
+   Code: TCodeBuffer;
+   {$IF defined(MSWindows) or defined(HASAMIGA)}
+   OldAttr: Longint;
++  {$ELSEIF defined(FreePascalOS)}
++  OldInfo: TFileInformation;
+   {$ELSE}
+   OldInfo: Stat;
+   {$ENDIF}
+@@ -468,6 +474,9 @@
+   // store file attributes
+   {$IF defined(MSWindows) or defined(HASAMIGA)}
+   OldAttr := FileGetAttrUTF8(Filename);
++  {$ELSEIF defined(FreePascalOS)}
++  if Sys.Files.GetFileInformation(PChar(Filename), OldInfo{%H-})<>ErrorNone then
++    exit; // can't backup this file
+   {$ELSE}
+   if FpStat(Filename, OldInfo{%H-})<>0 then
+     exit; // can't backup this file
+@@ -490,8 +499,10 @@
+   if not CopyFile(Filename, BackupFilename) then exit;
+ 
+   // restore file attributes
+-  {$IFdef MSWindows}
++  {$IF defined(MSWindows)}
+   FileSetAttrUTF8(FileName, OldAttr);
++  {$ELSEIF defined(FreePascalOS)}
++  Sys.Files.ChangeMode(PChar(Filename), OldInfo.Mode and &7777);
+   {$ELSE}
+   FpChmod(Filename, OldInfo.st_Mode and (STAT_IRWXO+STAT_IRWXG+STAT_IRWXU
+                                         +STAT_ISUID+STAT_ISGID+STAT_ISVTX));
+@@ -507,7 +518,7 @@
+ begin
+   Result:='';
+   if ProgramName='' then exit;
+-  {$IFDEF Unix}
++  {$IF defined(Unix) or defined(FreePascalOS)}
+   if ProgramName[1]='~' then begin
+     Delete(ProgramName,1,1);
+     ProgramName:=GetEnvironmentVariableUTF8('HOME')+ProgramName;
+@@ -549,10 +560,20 @@
+ end;
+ 
+ function GetCurrentChangeLog: string;
+-begin
++{$IFDEF FreePascalOS}
++var
++  NodeName: string;
++{$ENDIF}
++begin
++  {$IFDEF FreePascalOS}
++  if ReadNodeName(NodeName)<>ErrorNone then
++    NodeName:='';
++  {$ENDIF}
+   Result:='<'+GetCurrentUserName+'@'+
+   {$IF defined(MSWindows) or defined(HASAMIGA)}
+     GetEnvironmentVariableUTF8('COMPUTERNAME')
++  {$ELSEIF defined(FreePascalOS)}
++    NodeName
+   {$ELSE}
+     GetHostname
+   {$ENDIF}

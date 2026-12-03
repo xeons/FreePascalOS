@@ -1,0 +1,21 @@
+--- a/ide/packages/ideconfig/searchpathprocs.pas
++++ b/ide/packages/ideconfig/searchpathprocs.pas
+@@ -715,7 +715,7 @@
+   if (Base<>'') and not (TSPSearchFileFlag.DontSearchInBasePath in Flags) then
+   begin
+     Result:=Base+Filename;
+-    if FileExistsCached(Result) {$IFDEF Unix}and not DirPathExistsCached(Result){$ENDIF} then
++    if FileExistsCached(Result) {$IF defined(Unix) or defined(FreePascalOS)}and not DirPathExistsCached(Result){$ENDIF} then
+       exit;
+   end;
+ 
+@@ -894,7 +894,8 @@
+ 
+ function FilenamePIsAbsolute(TheFilename: PChar): boolean;
+ begin
+-  {$IFDEF Unix}
++  // FreePascalOS paths are written as on Unix
++  {$IF defined(Unix) or defined(FreePascalOS)}
+   Result:=FilenamePIsUnixAbsolute(TheFilename);
+   {$ELSE}
+   Result:=FilenamePIsWinAbsolute(TheFilename);

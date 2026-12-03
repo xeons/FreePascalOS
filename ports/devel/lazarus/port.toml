@@ -1,0 +1,103 @@
+# Lazarus's non-graphical parts for FreePascalOS: lazbuild, with
+# LazUtils, CodeTools, BuildIntf and the LCL's nogui widget set it is
+# built from, running on the system and building projects there with
+# the native compiler. The patches teach Lazarus the freepascalos
+# target: its own branches where Lazarus asks for Unix or Windows (file
+# names and links in LazUtils on Sys.Files, IDEProcs' backups, the IDE
+# configuration's paths in include/freepascalos/lazconf.inc, the LCL's
+# documents and URLs on the system's desktop programs), the target in
+# CodeTools' and the IDE's lists of systems, library names, and the
+# Unix branches that are right for it (paths written as on Unix,
+# symbolic links, configuration in the home folder), each saying why.
+#
+# The build is Lazarus's own: a lazbuild for the build machine is made
+# from the patched sources with the build machine's Free Pascal (make
+# lazbuild), and it builds lazbuild.lpi for FreePascalOS with the cross
+# compiler, the way the IDE will be built: --os=freepascalos with the
+# cross compiler's configuration (PPC_CONFIG_PATH: the system's units
+# and Free Pascal's packages, linked against the system's libraries).
+# It then builds lazhello, a console project using LazUtils, the same
+# way. The widget set (lcl/interfaces/freepascalos) is a later stage.
+
+[port]
+name = "lazarus"
+version = "4.8"
+revision = 0
+summary = "lazbuild, the Lazarus build tool, with LazUtils, CodeTools and the LCL sources"
+description = """
+lazbuild builds Lazarus projects (.lpi) and packages (.lpk) from the
+command line with the native Free Pascal compiler (/bin/fpc), compiling
+the packages a project requires first. The package installs lazbuild in
+/usr/local/bin and, in /usr/local/share/lazarus, the sources of the
+packages it can build without a widget set of its own: LazUtils,
+FreeType, CodeTools, BuildIntf and the LCL with its nogui interface,
+with the package links lazbuild loads. lazhello, a small console project
+using LazUtils, is in share/lazarus/examples/lazhello:
+
+  cp -r /usr/local/share/lazarus/examples/lazhello ~ && cd ~/lazhello
+  lazbuild lazhello.lpi && ./lazhello
+"""
+homepage = "https://www.lazarus-ide.org/"
+license = "GPL-2.0-or-later AND LGPL-2.0-or-later"
+license_files = ["COPYING.txt", "COPYING.GPL.txt", "COPYING.LGPL.txt", "COPYING.modifiedLGPL.txt"]
+maintainer = "FreePascalOS ports"
+categories = ["devel"]
+status = "tested"
+architectures = ["x86_64", "aarch64"]
+notes = """lazbuild, the IDE's and CodeTools' code are GPL-2.0-or-later; LazUtils, the LCL and \
+BuildIntf are the modified LGPL (COPYING.modifiedLGPL.txt: the LGPL with Free Pascal's static \
+linking exception). Needs Free Pascal's packages built for the system (toolchain/fpc/packages, \
+make native-fpc) and the build machine's fpc and make for the host lazbuild."""
+
+[[sources]]
+url = "https://gitlab.com/freepascal.org/lazarus/lazarus/-/archive/lazarus_4_8/lazarus-lazarus_4_8.tar.gz"
+filename = "lazarus-4.8.tar.gz"
+sha256 = "38f72afae9b9a44d3745eeb025ce9c38050efcd0d27f3f1edebc1f680c529f03"
+size = 60577831
+extract_dir = "lazarus-lazarus_4_8"
+
+[dependencies]
+host = ["fpc", "make"]
+
+[build]
+system = "custom"
+toolchain = "fpc"
+
+[build.steps]
+build = [
+  # lazbuild for the build machine, from the patched sources.
+  "make -C ${SOURCE} lazbuild FPC=fpc OPT=-vw-n- > ${WORK}/host-lazbuild.log 2>&1 || { tail -n 40 ${WORK}/host-lazbuild.log; exit 1; }",
+  "cp ${SOURCE}/lazbuild ${WORK}/host-lazbuild",
+  # lazbuild for FreePascalOS, built by it with the cross compiler. One
+  # compiler at a time and a UTF-8 locale: the build machine's lazbuild
+  # starts the compiler from several threads, and with LC_ALL=C its
+  # child could hang between fork and exec on a lock another thread held.
+  "env LC_ALL=C.UTF-8 PPC_CONFIG_PATH=${FPC_CROSS_CONFIGURATION} ${WORK}/host-lazbuild --max-process-count=1 --pcp=${WORK}/lazarus-configuration --lazarusdir=${SOURCE} --os=freepascalos --cpu=${ARCH} --ws=nogui --compiler=${FPC_CROSS_COMPILER} --bm=Release ${SOURCE}/ide/lazbuild.lpi > ${WORK}/lazbuild.log 2>&1 || { grep -E 'Error|Fatal' ${WORK}/lazbuild.log | head -n 40; exit 1; }",
+  # A console project using LazUtils, built the same way.
+  "rm -rf ${WORK}/lazhello && mkdir -p ${WORK}/lazhello && cp ${FILES}/lazhello.lpi ${FILES}/lazhello.lpr ${WORK}/lazhello/",
+  "env LC_ALL=C.UTF-8 PPC_CONFIG_PATH=${FPC_CROSS_CONFIGURATION} ${WORK}/host-lazbuild --max-process-count=1 --pcp=${WORK}/lazarus-configuration --lazarusdir=${SOURCE} --os=freepascalos --cpu=${ARCH} --ws=nogui --compiler=${FPC_CROSS_COMPILER} ${WORK}/lazhello/lazhello.lpi > ${WORK}/lazhello.log 2>&1 || { grep -E 'Error|Fatal' ${WORK}/lazhello.log | head -n 40; exit 1; }",
+]
+install = [
+  "mkdir -p ${STAGE}${PREFIX}/bin ${STAGE}${PREFIX}/etc/lazarus",
+  "cp ${SOURCE}/lazbuild ${STAGE}${PREFIX}/bin/lazbuild",
+  "cp ${FILES}/environmentoptions.xml ${STAGE}${PREFIX}/etc/lazarus/",
+  "sh ${FILES}/install-lazarus-tree.sh ${SOURCE} ${STAGE}${PREFIX}/share/lazarus",
+  "mkdir -p ${STAGE}${PREFIX}/share/lazarus/examples/lazhello",
+  "cp ${FILES}/lazhello.lpi ${FILES}/lazhello.lpr ${WORK}/lazhello/lazhello ${STAGE}${PREFIX}/share/lazarus/examples/lazhello/",
+]
+
+[install]
+docs = ["README.md"]
+strip = true
+
+[patches]
+strip = 1
+
+[test]
+system = [
+  "lazbuild --version | grep -qx 4.8",
+  "/usr/local/share/lazarus/examples/lazhello/lazhello | grep -qx 'lazhello: GRÜN on freepascalos'",
+  # As a user, so LazUtils is compiled into the configuration folder
+  # given (/tmp) rather than into /usr/local/share/lazarus.
+  "rm -rf /tmp/lazhello /tmp/lazbuild-config && su user -c 'cp -r /usr/local/share/lazarus/examples/lazhello /tmp/lazhello && rm /tmp/lazhello/lazhello && cd /tmp/lazhello && lazbuild -q --pcp=/tmp/lazbuild-config lazhello.lpi > /dev/null && ./lazhello Lazarus' | grep -qx 'lazhello: LAZARUS on freepascalos'",
+]

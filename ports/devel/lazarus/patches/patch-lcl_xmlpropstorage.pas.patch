@@ -1,0 +1,12 @@
+--- a/lcl/xmlpropstorage.pas
++++ b/lcl/xmlpropstorage.pas
+@@ -150,7 +150,8 @@
+   else if csDesigning in ComponentState then
+     raise Exception.Create('TCustomXMLPropStorage.GetXMLFileName: missing Filename')
+   else
+-    {$ifdef unix}
++{$if defined(unix) or defined(FreePascalOS)}
++    // in the user's home folder (FreePascalOS: the program's folder is not the user's to write)
+     Result:=IncludeTrailingPathDelimiter(GetEnvironmentVariableUTF8('HOME'))
+             +'.'+ExtractFileName(Application.ExeName);
+ 

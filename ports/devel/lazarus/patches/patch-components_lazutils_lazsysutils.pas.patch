@@ -1,0 +1,21 @@
+--- a/components/lazutils/lazsysutils.pas
++++ b/components/lazutils/lazsysutils.pas
+@@ -24,7 +24,7 @@
+   {$IFDEF Windows}
+     Windows,
+   {$ELSE}
+-    {$IFnDEF HASAMIGA}
++    {$IF not defined(HASAMIGA) and not defined(FreePascalOS)}
+       Unix, BaseUnix,
+     {$ENDIF}
+   {$ENDIF}
+@@ -102,7 +102,8 @@
+ end;
+ 
+ {$ELSE UNIX}
+-// Not Windows and not UNIX, so just write the most trivial code until we have something better:
++// Not Windows and not UNIX, so just write the most trivial code until we have something better
++// (on FreePascalOS Now is UTC, so this is right there):
+ function NowUTC: TDateTime;
+ begin
+   Result := Now;

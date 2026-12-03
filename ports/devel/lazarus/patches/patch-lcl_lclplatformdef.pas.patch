@@ -1,0 +1,13 @@
+--- a/lcl/lclplatformdef.pas
++++ b/lcl/lclplatformdef.pas
+@@ -93,6 +93,10 @@
+     {$IFDEF HASAMIGA}{$DEFINE WidgetSetDefined}
+     lpMUI;
+     {$ENDIF}
++    {$IFDEF FreePascalOS}{$DEFINE WidgetSetDefined}
++    // until the FreePascalOS widget set exists
++    lpNoGUI;
++    {$ENDIF}
+     {$IFNDEF WidgetSetDefined}
+     lpGtk2;
+     {$ENDIF}
