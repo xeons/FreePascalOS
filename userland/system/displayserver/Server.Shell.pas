@@ -68,7 +68,7 @@ function ShellRuns: Boolean;
   (X, Y) (desktop pixels). }
 procedure TellShellWindowMenu(Window: TServerWindow; X, Y: LongInt);
 { A window a taskbar or a task manager lists: framed, owned by no
-  window, not a desktop. }
+  window, not a desktop, not kept off the taskbar (WindowNoTaskbar). }
 function IsTopLevelWindow(Window: TServerWindow): Boolean;
 { What the window is like now (ShellWindow*). }
 function WindowStateFlags(Window: TServerWindow): LongWord;
@@ -151,7 +151,8 @@ end;
 
 function IsTopLevelWindow(Window: TServerWindow): Boolean;
 begin
-  Result := IsFramed(Window) and (Window.OwnerWindow = nil) and ((Window.Flags and WindowDesktop) = 0);
+  Result := IsFramed(Window) and (Window.OwnerWindow = nil) and
+    ((Window.Flags and (WindowDesktop or WindowNoTaskbar)) = 0);
 end;
 
 { A window the shell shows on its taskbar: another program's top-level

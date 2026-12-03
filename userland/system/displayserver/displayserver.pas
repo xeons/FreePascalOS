@@ -93,6 +93,7 @@ uses
   Server.RememberedSettings,
   Server.LiveSettings,
   Server.WindowMoves,
+  Server.WindowSettings,
   Server.Responsiveness;
 
 const
@@ -207,6 +208,7 @@ begin
     DeliverSettingsChanges;
     CheckClientsResponding;
     TellShellAboutWindows;
+    TellProgramsWindowStates;
     RefreshPointerShape;
     Compose;
     CheckMovesAgainstFullRedraw;

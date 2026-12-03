@@ -60,6 +60,13 @@
   is shown or hidden, whoever did it (EventVisibilityChanged: its owner
   was hidden, or it was minimized).
 
+  Some of a window's flags may change once it is made
+  (RequestSetWindowFlags, ChangeableWindowFlags: above the others, not
+  activated, kept off the taskbar, which title buttons it has), and a
+  program may limit the sizes its borders are dragged to
+  (RequestSetSizeLimits). It hears whenever its window is minimized,
+  maximized, restored or snapped (EventWindowState).
+
   The pointer's shape over a window's client area is the program's to
   choose (RequestSetPointerShape: for the whole client area, or for up to
   MaximumPointerAreas rectangles of it); over the frame the server picks
@@ -406,6 +413,19 @@ const
     icon; Value: the button it was clicked with. Its program hears
     EventNotificationIconClicked. }
   RequestClickNotificationIcon = 58;
+  { Window: one of this program's; Value: its flags from now on, of
+    those that may change once it is made (ChangeableWindowFlags: above
+    every other window, not activated, not on the taskbar, which title
+    buttons it has); the others stay as they were made. Raised or
+    lowered to its new layer, its frame drawn again, the shell told.
+    Not answered. }
+  RequestSetWindowFlags = 59;
+  { Window: one of this program's; Left, Top: the smallest its client
+    area may be made by dragging its borders (logical units; 0: the
+    theme's minimum); Width, Height: the largest (0: no limit). A
+    window bigger or smaller than that keeps its size until it is next
+    resized. Not answered. }
+  RequestSetSizeLimits = 60;
 
   { --- Events: server to program ---------------------------------------- }
 
@@ -423,7 +443,10 @@ const
   EventPointerMove = 104;
   { Left, Top as above; Code: the button; Value: 1 pressed, 0 released. }
   EventPointerButton = 105;
-  { Value: wheel steps, positive away from the user. }
+  { Value: wheel steps, positive away from the user (or to the right);
+    Code: WheelVertical or WheelHorizontal (a tilting wheel, a
+    touchpad's sideways motion); Left, Top: the pointer in the window's
+    surface; Modifiers: the keyboard's. }
   EventWheel = 106;
   { The pointer went out of the window. }
   EventPointerLeave = 107;
@@ -609,6 +632,23 @@ const
     (RequestSetThumbnailButton). Window, Code, Value, Flags and Text as
     the program gave them. }
   EventShellThumbnailButton = 154;
+  { Window: one of this program's, which was minimized, maximized or
+    restored (by its title buttons, the shell, a snap or the program
+    itself): Value: WindowState*, what it is now; Flags:
+    WindowStateSnapped when it fills half of its display or the height
+    of it. Sent whenever that changes, and once when it is first
+    shown. }
+  EventWindowState = 155;
+
+  { EventWheel's Code. }
+  WheelVertical = 0;
+  WheelHorizontal = 1;
+
+  { EventWindowState's Value and Flags. }
+  WindowStateNormal = 0;
+  WindowStateMinimized = 1;
+  WindowStateMaximized = 2;
+  WindowStateSnapped = $01;
 
   { EventPointerMove's Flags: the motion of a locked pointer. }
   PointerMoveLocked = $01;
@@ -715,6 +755,22 @@ const
     the theme has them (the window draws its own outline along the
     same rounded edge). }
   WindowPopupShape = $20;
+  { Not on the shell's taskbar nor in its window lists, though framed
+    and owned by none (a tool palette, a splash screen). }
+  WindowNoTaskbar = $40;
+  { Title buttons left out: minimize, maximize (a resizable window has
+    both unless told), close. }
+  WindowNoMinimizeButton = $80;
+  WindowNoMaximizeButton = $100;
+  WindowNoCloseButton = $200;
+  { A minimize button on a window whose borders do not drag (a fixed
+    size dialog that may still go to the taskbar). }
+  WindowMinimizable = $400;
+  { The flags RequestSetWindowFlags may change after the window is
+    made; the frame's own (framed, resizable, pop-up shape, desktop)
+    are given once. }
+  ChangeableWindowFlags = WindowTopmost or WindowNoActivate or WindowNoTaskbar or WindowNoMinimizeButton or
+    WindowNoMaximizeButton or WindowNoCloseButton or WindowMinimizable;
 
   { --- The shell ---------------------------------------------------------- }
 

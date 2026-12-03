@@ -125,6 +125,16 @@ type
     { What the shell last heard of its desktop and progress. }
     ToldDesktop: LongInt;
     ToldProgress: LongInt;
+    { The sizes its client area may be dragged to (logical units;
+      RequestSetSizeLimits): 0 for the theme's minimum, or no maximum. }
+    MinimumClientWidth: LongInt;
+    MinimumClientHeight: LongInt;
+    MaximumClientWidth: LongInt;
+    MaximumClientHeight: LongInt;
+    { What its program was last told of its state (EventWindowState:
+      the value and flags packed, Server.StateReports; -1: nothing
+      yet). }
+    ToldProgramState: LongInt;
     constructor Create(WindowId: LongWord; Owner: TObject; WindowFlags: LongWord; OwningWindow: TServerWindow);
     destructor Destroy; override;
   end;
@@ -187,6 +197,7 @@ begin
   Flags := WindowFlags;
   OwnerWindow := OwningWindow;
   Section := -1;
+  ToldProgramState := -1;
 end;
 
 destructor TServerWindow.Destroy;

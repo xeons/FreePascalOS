@@ -118,6 +118,8 @@ uses
   Server.Snapping,
   Server.Shaking,
   Server.Shell,
+  Server.WindowSettings,
+  Windowing.WindowGeometry,
   Server.ScreenLock;
 
 const
@@ -356,6 +358,8 @@ var
   DeltaY: LongInt;
   MinimumWidth: LongInt;
   MinimumHeight: LongInt;
+  MaximumWidth: LongInt;
+  MaximumHeight: LongInt;
 begin
   Result := DragStartBounds;
   DeltaX := PointerX - DragStartX;
@@ -368,18 +372,11 @@ begin
     Result.Top := Result.Top + DeltaY;
   if DragArea in [HitBottom, HitBottomLeft, HitBottomRight] then
     Result.Bottom := Result.Bottom + DeltaY;
-  MinimumWidth := WindowMetric(DragWindow, Theme.MinimumWidth);
-  MinimumHeight := WindowMetric(DragWindow, Theme.MinimumHeight);
-  if RectangleWidth(Result) < MinimumWidth then
-    if DragArea in [HitLeft, HitTopLeft, HitBottomLeft] then
-      Result.Left := Result.Right - MinimumWidth
-    else
-      Result.Right := Result.Left + MinimumWidth;
-  if RectangleHeight(Result) < MinimumHeight then
-    if DragArea in [HitTop, HitTopLeft, HitTopRight] then
-      Result.Top := Result.Bottom - MinimumHeight
-    else
-      Result.Bottom := Result.Top + MinimumHeight;
+  ResizeLimits(DragWindow, MinimumWidth, MinimumHeight, MaximumWidth, MaximumHeight);
+  ConstrainSpan(Result.Left, Result.Right, DragArea in [HitLeft, HitTopLeft, HitBottomLeft], MinimumWidth,
+    MaximumWidth);
+  ConstrainSpan(Result.Top, Result.Bottom, DragArea in [HitTop, HitTopLeft, HitTopRight], MinimumHeight,
+    MaximumHeight);
 end;
 
 { The outline: the frame around the client area Bounds. }
@@ -719,13 +716,18 @@ begin
   SendToProgram(Target, Message);
 end;
 
-procedure WheelTurned(Steps: LongInt);
+{ Axis: the input event's code, 0 the wheel itself, 1 a tilt or a
+  sideways scroll (WheelVertical, WheelHorizontal). }
+procedure WheelTurned(Steps: LongInt; Axis: LongWord);
 var
   Target: TServerWindow;
 begin
   Target := PointerTarget;
-  if Target <> nil then
-    SendPointerEvent(Target, EventWheel, 0, Steps);
+  if Target = nil then
+    Exit;
+  if Axis <> WheelHorizontal then
+    Axis := WheelVertical;
+  SendPointerEvent(Target, EventWheel, Axis, Steps);
 end;
 
 procedure ProcessInput;
@@ -775,7 +777,7 @@ begin
       InputEventButton:
         ButtonChanged(Events[Index].Code, Events[Index].Value <> 0, Events[Index].Time);
       InputEventWheel:
-        WheelTurned(Events[Index].Value);
+        WheelTurned(Events[Index].Value, Events[Index].Code);
       InputEventKey:
         KeyChanged(Events[Index]);
     end;

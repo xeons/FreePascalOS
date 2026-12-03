@@ -41,6 +41,8 @@ uses
   Windowing.ClassicTheme,
   Windowing.ThemeSettings,
   Windowing.Connection,
+  Windowing.WindowGeometry,
+  Windowing.InputMetrics,
   Windowing.Displays,
   Windowing.MouseSettings,
   Windowing.KeyboardSettings,

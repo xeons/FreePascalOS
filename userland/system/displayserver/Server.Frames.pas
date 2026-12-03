@@ -66,6 +66,7 @@ uses
   Drawing.Shapes,
   Font.Text,
   Windowing.Protocol,
+  Windowing.WindowGeometry,
   Server.Theme,
   Server.Screen,
   Server.TitleButtons,
@@ -87,8 +88,22 @@ begin
   Result.Bottom := Window.ClientTop - 1;
 end;
 
+{ The shared arithmetic's name for a title button area. }
+function TitleButtonOf(Button: THitArea): TTitleButton;
+begin
+  case Button of
+    HitMinimize:
+      Result := TitleButtonMinimize;
+    HitMaximize:
+      Result := TitleButtonMaximize;
+  else
+    Result := TitleButtonClose;
+  end;
+end;
+
 function TitleButtonRectangle(Window: TServerWindow; Button: THitArea): TRectangle;
 var
+  Slot: LongInt;
   Bar: TRectangle;
   Width: LongInt;
   Height: LongInt;
@@ -105,12 +120,15 @@ begin
     Inc(Width);
   Gap := WindowMetric(Window, Theme.TitleButtonGap);
   Right := Bar.Right - Gap;
-  if Button <> HitClose then
+  { Close outermost, then maximize and minimize, those shown (a slot of
+    -1, a button not shown, is taken as close's place). }
+  Slot := TitleButtonSlot(Window.Flags, TitleButtonOf(Button));
+  if Slot > 0 then
   begin
     { Maximize and minimize sit together, a gap left of close (in the
       outlined look each button a gap from the next). }
     Right := Right - Width - Gap;
-    if Button = HitMinimize then
+    if Slot > 1 then
     begin
       Right := Right - Width;
       if Theme.OutlinedLook then
@@ -120,18 +138,28 @@ begin
   Result := MakeRectangle(Right - Width, Bar.Top + (RectangleHeight(Bar) - Height) div 2, Width, Height);
 end;
 
-function HasSizeButtons(Window: TServerWindow): Boolean;
+function ShowsButton(Window: TServerWindow; Button: THitArea): Boolean;
+begin
+  Result := TitleButtonShown(Window.Flags, TitleButtonOf(Button));
+end;
+
+function IsResizable(Window: TServerWindow): Boolean;
 begin
   Result := (Window.Flags and WindowResizable) <> 0;
 end;
 
-{ The leftmost button drawn: the title stops short of it. }
+{ The leftmost button drawn (HitNothing: none): the title stops short
+  of it. }
 function LeftmostTitleButton(Window: TServerWindow): THitArea;
 begin
-  if HasSizeButtons(Window) then
+  if ShowsButton(Window, HitMinimize) then
     Result := HitMinimize
+  else if ShowsButton(Window, HitMaximize) then
+    Result := HitMaximize
+  else if ShowsButton(Window, HitClose) then
+    Result := HitClose
   else
-    Result := HitClose;
+    Result := HitNothing;
 end;
 
 { A logical unit in pixels at the window's scale, at least 1. }
@@ -342,17 +370,20 @@ begin
   begin
     { The title stops before the buttons. }
     TextClip := Canvas;
-    TextRight := TitleButtonRectangle(Window, LeftmostTitleButton(Window)).Left - WindowMetric(Window, 2);
+    if LeftmostTitleButton(Window) = HitNothing then
+      TextRight := Bar.Right - WindowMetric(Window, Theme.TitleButtonGap)
+    else
+      TextRight := TitleButtonRectangle(Window, LeftmostTitleButton(Window)).Left - WindowMetric(Window, 2);
     NarrowCanvasClip(TextClip, MakeRectangle(Bar.Left, Bar.Top, TextRight - Bar.Left, RectangleHeight(Bar)));
     DrawText(TextClip, TitleFace^, TextLeft, Bar.Top + (RectangleHeight(Bar) - TitleFace^.Height) div 2,
       ShownTitle(Window), TextColor);
   end;
-  DrawTitleButton(Canvas, Window, HitClose, Active);
-  if HasSizeButtons(Window) then
-  begin
+  if ShowsButton(Window, HitClose) then
+    DrawTitleButton(Canvas, Window, HitClose, Active);
+  if ShowsButton(Window, HitMaximize) then
     DrawTitleButton(Canvas, Window, HitMaximize, Active);
+  if ShowsButton(Window, HitMinimize) then
     DrawTitleButton(Canvas, Window, HitMinimize, Active);
-  end;
 end;
 
 function HitTest(Window: TServerWindow; X, Y: LongInt): THitArea;
@@ -372,17 +403,14 @@ begin
     Exit(HitClient);
   if not IsFramed(Window) then
     Exit(HitNothing);
-  if RectangleContainsPoint(TitleButtonRectangle(Window, HitClose), X, Y) then
+  if ShowsButton(Window, HitClose) and RectangleContainsPoint(TitleButtonRectangle(Window, HitClose), X, Y) then
     Exit(HitClose);
-  if HasSizeButtons(Window) then
-  begin
-    if RectangleContainsPoint(TitleButtonRectangle(Window, HitMaximize), X, Y) then
-      Exit(HitMaximize);
-    if RectangleContainsPoint(TitleButtonRectangle(Window, HitMinimize), X, Y) then
-      Exit(HitMinimize);
-  end;
+  if ShowsButton(Window, HitMaximize) and RectangleContainsPoint(TitleButtonRectangle(Window, HitMaximize), X, Y) then
+    Exit(HitMaximize);
+  if ShowsButton(Window, HitMinimize) and RectangleContainsPoint(TitleButtonRectangle(Window, HitMinimize), X, Y) then
+    Exit(HitMinimize);
   Border := WindowMetric(Window, Theme.BorderWidth);
-  if HasSizeButtons(Window) and not Window.Maximized then
+  if IsResizable(Window) and not Window.Maximized then
   begin
     { The corners reach a title bar's height along each edge. }
     Corner := WindowMetric(Window, Theme.TitleHeight);

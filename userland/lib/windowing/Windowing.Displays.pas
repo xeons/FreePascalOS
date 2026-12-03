@@ -37,6 +37,10 @@ unit Windowing.Displays;
 
 interface
 
+uses
+  Drawing.Rectangles,
+  Windowing.WindowGeometry;
+
 type
   TDisplayInformation = record
     { Its size in pixels, its DPI and scale. }
@@ -154,6 +158,30 @@ begin
   Result := 0;
   while DescribeDisplay(Result, Information) do
     Inc(Result);
+end;
+
+function DisplayRectangles: TDisplayRectangles;
+var
+  Information: TDisplayInformation;
+begin
+  Result := nil;
+  while DescribeDisplay(Length(Result), Information) do
+    Insert(MakeRectangle(Information.Left, Information.Top, Information.LogicalWidth, Information.LogicalHeight),
+      Result, Length(Result));
+end;
+
+function DisplayAtPoint(X, Y: LongInt): LongInt;
+begin
+  Result := DisplayIndexAtPoint(DisplayRectangles, X, Y);
+  if Result < 0 then
+    Result := 0;
+end;
+
+function DisplayForArea(Left, Top, Width, Height: LongInt): LongInt;
+begin
+  Result := DisplayIndexForArea(DisplayRectangles, MakeRectangle(Left, Top, Width, Height));
+  if Result < 0 then
+    Result := 0;
 end;
 
 function SetDisplayScale(Number: LongInt; Percent: LongWord; out Information: TDisplayInformation;

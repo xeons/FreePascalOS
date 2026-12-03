@@ -123,6 +123,7 @@ uses
   Server.VirtualDesktops,
   Server.TaskbarStates,
   Server.Thumbnails,
+  Server.WindowSettings,
   Server.Peek;
 
 constructor TClient.Create(ClientChannel: Int64; ClientProcessId: QWord; ClientUserId: LongWord);
@@ -591,6 +592,10 @@ begin
     RequestSetPointerShape:
       SetPointerArea(Window, LongWord(Message.Value), MakeRectangle(Message.Left, Message.Top, Message.Width,
         Message.Height), Message.Code);
+    RequestSetWindowFlags:
+      SetWindowFlags(Window, LongWord(Message.Value));
+    RequestSetSizeLimits:
+      SetWindowSizeLimits(Window, Message.Left, Message.Top, Message.Width, Message.Height);
   end;
 end;
 

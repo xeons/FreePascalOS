@@ -76,9 +76,9 @@ function PostMessage(Receiver: TMessageReceiver; Code: LongWord; Parameter1: Ptr
   Parameter2: PtrInt = 0): Boolean;
 
 { For the message loop: the event signaled while messages are queued,
-  and delivering them. }
+  and delivering them (True if there were any). }
 function PostedMessageEvent: Int64;
-procedure DeliverPostedMessages;
+function DeliverPostedMessages: Boolean;
 
 implementation
 
@@ -162,11 +162,12 @@ begin
   ReleaseLock(QueueLock);
 end;
 
-procedure DeliverPostedMessages;
+function DeliverPostedMessages: Boolean;
 var
   Entry: TQueuedMessage;
   Taken: Boolean;
 begin
+  Result := False;
   repeat
     AcquireLock(QueueLock);
     Taken := QueueCount > 0;
@@ -180,6 +181,8 @@ begin
       ResetEvent(QueueEvent);
     ReleaseLock(QueueLock);
     { Delivered outside the lock: the receiver may post more. }
+    if Taken then
+      Result := True;
     if Taken and (Entry.Receiver <> nil) then
     begin
       Entry.Receiver.PrepareToReceive;
