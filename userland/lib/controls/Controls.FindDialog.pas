@@ -34,6 +34,13 @@
   the close button end it. Enter in either box presses Find Next. It is
   modal, like every dialog here: the window it searches is disabled
   meanwhile, though it still shows each match as it is selected.
+
+  For a toolkit's find dialogs (the LCL's TFindDialog): a box for whole
+  words, and the parts a program wants shown (CreateFindDialogWith:
+  match case, whole word, direction, the replace dialog's direction
+  too), each of which can be disabled; and ExecuteModeless, which shows
+  it beside the window searched, that window still taking input, until
+  it is closed (OnClosed).
 }
 unit Controls.FindDialog;
 
@@ -55,12 +62,26 @@ type
   TFindDialog = class;
   TFindDialogEvent = procedure(Dialog: TFindDialog) of object;
 
+  { The parts of the dialog below the text boxes. }
+  TFindDialogPart = (FindPartMatchCase, FindPartWholeWord, FindPartDirection);
+  TFindDialogParts = set of TFindDialogPart;
+
+const
+  { What CreateFindDialog shows: match case, and the find dialog's
+    direction. }
+  DefaultFindDialogParts = [FindPartMatchCase, FindPartDirection];
+
+type
+
   TFindDialog = class(TDialog)
   private
     FReplacing: Boolean;
     FFindEdit: TEditBox;
     FReplaceEdit: TEditBox;
+    FParts: TFindDialogParts;
     FMatchCaseBox: TCheckBox;
+    FWholeWordBox: TCheckBox;
+    FDirectionBox: TControl;
     FUpButton: TRadioButton;
     FDownButton: TRadioButton;
     FFindNextButton: TButton;
@@ -80,19 +101,33 @@ type
     procedure SetMatchCase(Value: Boolean);
     function GetDirection: TSearchDirection;
     procedure SetDirection(Value: TSearchDirection);
+    function GetWholeWord: Boolean;
+    procedure SetWholeWord(Value: Boolean);
   public
     { Replacing: the replace dialog (else the find dialog). AOwner: the
       window searched. }
     constructor CreateFindDialog(const ATitle: string; Replacing: Boolean; AOwner: TWindow);
+    { The same with the parts given shown (the replace dialog gets a
+      direction only when asked). }
+    constructor CreateFindDialogWith(const ATitle: string; Replacing: Boolean; AOwner: TWindow;
+      Parts: TFindDialogParts);
     { Shows it until it is closed (the text to find selected). }
     procedure Execute;
+    { Shows it (the text to find selected) and returns at once; the
+      window searched still takes input. }
+    procedure ExecuteModeless;
+    { Greys a part out (it keeps its value). }
+    procedure EnablePart(Part: TFindDialogPart; IsEnabled: Boolean);
     { The options as Controls.TextSearch takes them (always down when
       replacing). }
     function Options: TSearchOptions;
     property FindText: string read GetFindText write SetFindText;
     property ReplaceText: string read GetReplaceText write SetReplaceText;
     property MatchCase: Boolean read GetMatchCase write SetMatchCase;
+    { Only whole words match (False without the box). }
+    property WholeWord: Boolean read GetWholeWord write SetWholeWord;
     property Direction: TSearchDirection read GetDirection write SetDirection;
+    property Parts: TFindDialogParts read FParts;
     property Replacing: Boolean read FReplacing;
     property FindEdit: TEditBox read FFindEdit;
     property ReplaceEdit: TEditBox read FReplaceEdit;
@@ -118,8 +153,18 @@ const
   FieldHeight = 22;
   ButtonLeft = 276;
   ButtonStep = 28;
+  WholeWordRowHeight = 22;
 
 constructor TFindDialog.CreateFindDialog(const ATitle: string; Replacing: Boolean; AOwner: TWindow);
+begin
+  if Replacing then
+    CreateFindDialogWith(ATitle, Replacing, AOwner, [FindPartMatchCase])
+  else
+    CreateFindDialogWith(ATitle, Replacing, AOwner, DefaultFindDialogParts);
+end;
+
+constructor TFindDialog.CreateFindDialogWith(const ATitle: string; Replacing: Boolean; AOwner: TWindow;
+  Parts: TFindDialogParts);
 var
   Height: LongInt;
 begin
@@ -127,8 +172,12 @@ begin
     Height := ReplaceDialogHeight
   else
     Height := FindDialogHeight;
+  { The whole-word box goes under the match-case box. }
+  if FindPartWholeWord in Parts then
+    Inc(Height, WholeWordRowHeight);
   inherited CreateDialog(ATitle, DialogWidth, Height, AOwner);
   FReplacing := Replacing;
+  FParts := Parts;
   BuildControls;
 end;
 
@@ -165,9 +214,17 @@ begin
   FMatchCaseBox := TCheckBox.Create(Root);
   FMatchCaseBox.Text := 'Match &case';
   FMatchCaseBox.SetBounds(DialogMargin, OptionsTop + 20, 100, 20);
-  if not FReplacing then
+  FMatchCaseBox.Visible := FindPartMatchCase in FParts;
+  if FindPartWholeWord in FParts then
+  begin
+    FWholeWordBox := TCheckBox.Create(Root);
+    FWholeWordBox.Text := '&Whole words';
+    FWholeWordBox.SetBounds(DialogMargin, OptionsTop + 20 + WholeWordRowHeight, 110, 20);
+  end;
+  if FindPartDirection in FParts then
   begin
     DirectionBox := TGroupBox.Create(Root);
+    FDirectionBox := DirectionBox;
     DirectionBox.Text := 'Direction';
     DirectionBox.SetBounds(FieldLeft + 32, OptionsTop, FieldWidth - 32, 44);
     FUpButton := TRadioButton.Create(DirectionBox);
@@ -198,6 +255,39 @@ begin
   FocusControl(FFindEdit);
   FFindEdit.SelectAll;
   ShowModal;
+end;
+
+procedure TFindDialog.ExecuteModeless;
+begin
+  FocusControl(FFindEdit);
+  FFindEdit.SelectAll;
+  ShowModeless;
+end;
+
+procedure TFindDialog.EnablePart(Part: TFindDialogPart; IsEnabled: Boolean);
+begin
+  case Part of
+    FindPartMatchCase: FMatchCaseBox.Enabled := IsEnabled;
+    FindPartWholeWord: if FWholeWordBox <> nil then FWholeWordBox.Enabled := IsEnabled;
+    FindPartDirection:
+      if FDirectionBox <> nil then
+      begin
+        FDirectionBox.Enabled := IsEnabled;
+        FUpButton.Enabled := IsEnabled;
+        FDownButton.Enabled := IsEnabled;
+      end;
+  end;
+end;
+
+function TFindDialog.GetWholeWord: Boolean;
+begin
+  Result := (FWholeWordBox <> nil) and FWholeWordBox.Checked;
+end;
+
+procedure TFindDialog.SetWholeWord(Value: Boolean);
+begin
+  if FWholeWordBox <> nil then
+    FWholeWordBox.Checked := Value;
 end;
 
 procedure TFindDialog.FindNextClicked(Sender: TControl);
