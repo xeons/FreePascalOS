@@ -860,7 +860,9 @@ const
   PointerNotAllowed = 9;
   { Picking a point precisely. }
   PointerCrosshair = 10;
-  PointerShapeCount = 11;
+  { No pointer shows over it (a video playing, a game drawing its own). }
+  PointerHidden = 11;
+  PointerShapeCount = 12;
   { Areas of a window with a shape of their own (RequestSetPointerShape). }
   MaximumPointerAreas = 15;
 

@@ -250,6 +250,9 @@ const
     '      .#.      ',
     '      .#.      ',
     '      .#.      ');
+  { No pointer at all: one clear pixel. }
+  Hidden: array[0..0] of TPointerRow = (
+    ' ');
 
 function MakePointerPattern(const Rows: array of TPointerRow; HotspotX, HotspotY: LongInt;
   out Pattern: TPointerPattern): Boolean;
@@ -286,6 +289,7 @@ begin
   MakePointerPattern(Move, 8, 8, PointerPatterns[PointerMove]);
   MakePointerPattern(NotAllowed, 7, 7, PointerPatterns[PointerNotAllowed]);
   MakePointerPattern(Crosshair, 7, 7, PointerPatterns[PointerCrosshair]);
+  MakePointerPattern(Hidden, 0, 0, PointerPatterns[PointerHidden]);
 end;
 
 initialization

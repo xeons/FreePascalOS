@@ -50,7 +50,7 @@ const
     pattern, .cur for the pictures: Server.PointerPictures). }
   PointerFileNames: array[0..PointerShapeCount - 1] of PChar = (
     'arrow', 'resize-horizontal', 'resize-vertical', 'resize-diagonal-down', 'resize-diagonal-up', 'text-beam',
-    'busy', 'hand', 'move', 'not-allowed', 'crosshair');
+    'busy', 'hand', 'move', 'not-allowed', 'crosshair', 'hidden');
 
 { Reads every shape's file over the built-in shape; the number read. }
 function LoadPointerFiles: LongInt;

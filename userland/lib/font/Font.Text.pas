@@ -137,11 +137,21 @@ function DrawText(const Canvas: TCanvas; const Face: TFontFace; X, Y: LongInt; c
   advance (0 for a control character). }
 function DrawCharacter(const Canvas: TCanvas; const Face: TFontFace; X, Y: LongInt; CodePoint: LongWord;
   Color: TColor): LongInt;
+{ DrawText as a synthetic oblique, for a face that has no italic of its
+  own: each row of a glyph moves right by Slant times its height above
+  the baseline (ObliqueSlant, about 12 degrees, is what an italic's
+  usual lean looks like). Advances are the upright ones, so the width
+  returned (and MeasureText's) is too. }
+function DrawSlantedText(const Canvas: TCanvas; const Face: TFontFace; X, Y: LongInt; const Text: string;
+  Color: TColor; Slant: Double): LongInt;
 { Text measured and drawn with exact advances and subpixel positions
   (see above); the width is rounded to whole pixels. }
 function MeasureTextPrecisely(const Face: TFontFace; const Text: string): LongInt;
 function DrawTextPrecisely(const Canvas: TCanvas; const Face: TFontFace; X, Y: LongInt; const Text: string;
   Color: TColor): LongInt;
+
+const
+  ObliqueSlant = 0.21;
 
 implementation
 
@@ -456,6 +466,62 @@ begin
       DrawBitsRow(Canvas, GlyphRow(Face, Glyph, Row), Face.Glyphs[Glyph].Width, Left, Top + Row, Color)
     else
       BlendCoverageSpan(Canvas, Top + Row, Left, GlyphRow(Face, Glyph, Row), Face.Glyphs[Glyph].Width, Color);
+end;
+
+{ DrawCharacter leaning by Slant. }
+function DrawSlantedCharacter(const Canvas: TCanvas; const Face: TFontFace; X, Y: LongInt; CodePoint: LongWord;
+  Color: TColor; Slant: Double): LongInt;
+var
+  Glyph: LongWord;
+  Row: LongInt;
+  Left: LongInt;
+  Top: LongInt;
+  Shift: LongInt;
+  Bitmap: PGlyphBitmap;
+  Fallback: PFontFace;
+begin
+  if TakesNoRoom(Face, CodePoint) then
+    Exit(0);
+  Fallback := FallbackFaceFor(Face, CodePoint);
+  if Fallback <> nil then
+    Exit(DrawSlantedCharacter(Canvas, Fallback^, X, Y + Face.Ascent - Fallback^.Ascent, CodePoint, Color, Slant));
+  Result := CharacterAdvance(Face, CodePoint);
+  Glyph := GlyphFor(Face, CodePoint);
+  if Face.Format = GlyphOutline then
+  begin
+    Bitmap := CachedGlyph(Face.Outlines, Face.Size, Glyph, 0, Face.Hinted);
+    if (Bitmap <> nil) and (Bitmap^.Width > 0) then
+      DrawGlyphBitmap(Canvas, Bitmap^, X + Canvas.OriginX, Y + Face.Ascent + Canvas.OriginY, Color, Slant);
+    Exit;
+  end;
+  Left := X + Face.Glyphs[Glyph].LeftBearing + Canvas.OriginX;
+  Top := Y + Face.Glyphs[Glyph].Top + Canvas.OriginY;
+  for Row := 0 to Face.Glyphs[Glyph].Height - 1 do
+  begin
+    Shift := Round((Face.Ascent - Face.Glyphs[Glyph].Top - Row) * Slant);
+    if Face.Format = GlyphBits then
+      DrawBitsRow(Canvas, GlyphRow(Face, Glyph, Row), Face.Glyphs[Glyph].Width, Left + Shift, Top + Row, Color)
+    else
+      BlendCoverageSpan(Canvas, Top + Row, Left + Shift, GlyphRow(Face, Glyph, Row), Face.Glyphs[Glyph].Width, Color);
+  end;
+end;
+
+function DrawSlantedText(const Canvas: TCanvas; const Face: TFontFace; X, Y: LongInt; const Text: string;
+  Color: TColor; Slant: Double): LongInt;
+var
+  Cursor: PChar;
+  CodePoint: LongWord;
+  Previous: LongWord;
+begin
+  Result := 0;
+  Cursor := PChar(Text);
+  Previous := 0;
+  while NextCharacter(Cursor, CodePoint) do
+  begin
+    Result := Result + KerningStep(Face, Previous, CodePoint);
+    Result := Result + DrawSlantedCharacter(Canvas, Face, X + Result, Y, CodePoint, Color, Slant);
+    Previous := CodePoint;
+  end;
 end;
 
 function DrawText(const Canvas: TCanvas; const Face: TFontFace; X, Y: LongInt; const Text: string;

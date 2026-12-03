@@ -35,7 +35,11 @@ interface
 uses
   Controls.Keys,
   Controls.DragData,
+  Controls.ControlLooks,
+  Controls.ScrollInfo,
+  Controls.TabOrdering,
   Controls.Base,
+  Controls.Caret,
   Controls.Text,
   Controls.Window,
   Controls.Labels,
