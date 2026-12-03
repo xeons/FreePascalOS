@@ -1,0 +1,14 @@
+# The Lazarus IDE: how the Start menu and the desktop show it
+# (Configuration.ProgramInfo). Installed as
+# /usr/local/app/lazarus/program.info, beside a link to
+# /usr/local/bin/startlazarus and Lazarus's own icon
+# (images/icons/lazarus.ico) as icons/lazarus.ico.
+
+[Program]
+Name = Lazarus
+Description = The Lazarus IDE: design forms and write, build and debug Free Pascal programs
+Category = Development
+Icon = lazarus
+Executable = startlazarus
+Keywords = ["lazarus", "ide", "pascal", "free pascal", "fpc", "lcl", "programming", "debugger"]
+Version = 4.8

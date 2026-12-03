@@ -112,6 +112,13 @@ install = [
   "cp ${SOURCE}/lazarus ${SOURCE}/startlazarus ${STAGE}${PREFIX}/share/lazarus/",
   "ln -s ../share/lazarus/lazarus ${STAGE}${PREFIX}/bin/lazarus",
   "ln -s ../share/lazarus/startlazarus ${STAGE}${PREFIX}/bin/startlazarus",
+  # The Start menu and the desktop list the programs of /usr/local/app:
+  # the IDE's folder holds its description, Lazarus's icon and a link
+  # to startlazarus.
+  "mkdir -p ${STAGE}${PREFIX}/app/lazarus/icons",
+  "install -m 0644 ${FILES}/program.info ${STAGE}${PREFIX}/app/lazarus/program.info",
+  "install -m 0644 ${SOURCE}/images/icons/lazarus.ico ${STAGE}${PREFIX}/app/lazarus/icons/lazarus.ico",
+  "ln -s ../../bin/startlazarus ${STAGE}${PREFIX}/app/lazarus/startlazarus",
   "mkdir -p ${STAGE}${PREFIX}/share/lazarus/examples/lazhello",
   "cp ${FILES}/lazhello.lpi ${FILES}/lazhello.lpr ${WORK}/lazhello/lazhello ${STAGE}${PREFIX}/share/lazarus/examples/lazhello/",
   "for sample in lclcontrols lclpaint lclpages lclmenus lclmdi lclsynedit lcllists; do cp -r ${FILES}/$sample ${STAGE}${PREFIX}/share/lazarus/examples/ && cp ${WORK}/lclsamples/$sample/$sample ${STAGE}${PREFIX}/share/lazarus/examples/$sample/; done",
@@ -127,6 +134,7 @@ strip = 1
 [test]
 system = [
   "lazbuild --version | grep -qx 4.8",
+  "test -f /usr/local/app/lazarus/program.info && test -f /usr/local/app/lazarus/icons/lazarus.ico && test -x /usr/local/app/lazarus/startlazarus",
   "/usr/local/share/lazarus/examples/lazhello/lazhello | grep -qx 'lazhello: GRÜN on freepascalos'",
   # As a user, so LazUtils is compiled into the configuration folder
   # given (/tmp) rather than into /usr/local/share/lazarus.

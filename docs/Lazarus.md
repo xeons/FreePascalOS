@@ -1288,7 +1288,9 @@ about 2 GB; the IDE is 34 MB stripped. The port installs both in
 folder) with links in `/usr/local/bin`, and in `/usr/local/etc/lazarus`
 the settings every user starts from (`environmentoptions.xml`: the
 Lazarus folder, `/bin/fpc`, the Free Pascal sources;
-`anchordockingoptions.xml`).
+`anchordockingoptions.xml`). The Start menu (Development) and the
+desktop show the IDE from `/usr/local/app/lazarus`: its `program.info`,
+Lazarus's icon (`icons/lazarus.ico`) and a link to `startlazarus`.
 
 What the build needed from Lazarus's sources (the port's patches):
 
