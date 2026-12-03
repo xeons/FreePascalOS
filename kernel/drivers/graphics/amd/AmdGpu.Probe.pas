@@ -19,18 +19,21 @@
 {
   Finding AMD GPUs and starting the driver on them (docs/Graphics.md,
   "The AMD driver", "Order of bring-up and options"): the PCI ids of the
-  Navi 2x and Navi 4x families (which chip it really is, IP discovery
-  says), the graphics options (gpu.disable=amdgpu, gpu.only, gpu=safe:
-  Drivers.GraphicsOptions) and the driver's own (amdgpu.stage,
-  amdgpu.display, amdgpu.gfx, amdgpu.verbose, amdgpu.dumpdiscovery), the
-  BARs, and a thread per GPU that runs the bring-up's stages, so the
-  boot never waits for a GPU. Until the display stage registers the
-  card with the graphics framework, the firmware's framebuffer stays the
-  console, whatever happens here.
+  Navi 2x, Navi 3x and Navi 4x families (which chip it really is, IP
+  discovery says; AmdGpu.ChipFamilies), the graphics options
+  (gpu.disable=amdgpu, gpu.only, gpu=safe: Drivers.GraphicsOptions) and
+  the driver's own (amdgpu.stage, amdgpu.display, amdgpu.gfx,
+  amdgpu.verbose, amdgpu.dumpdiscovery), the BARs, and a thread per GPU
+  that runs the bring-up's stages, so the boot never waits for a GPU.
+  Until the display stage registers the card with the graphics
+  framework, the firmware's framebuffer stays the console, whatever
+  happens here.
 
   The PCI ids are Linux's (drivers/gpu/drm/amd/amdgpu/amdgpu_drv.c:
-  CHIP_NAVY_FLOUNDER and its family's ranges; Navi 4x chips Linux takes
-  by class and IP discovery).
+  CHIP_NAVY_FLOUNDER and its family's ranges; Navi 3x and 4x chips Linux
+  takes by class and IP discovery). Another AMD display device (an
+  integrated GPU such as Phoenix's, an older card) is named in the log
+  and left alone.
 }
 unit AmdGpu.Probe;
 
@@ -38,9 +41,14 @@ unit AmdGpu.Probe;
 
 interface
 
+uses
+  Boot.Information;
+
 { Starts the driver on every AMD GPU it knows that the graphics options
-  allow. Returns at once: each GPU's bring-up runs on its own thread. }
-procedure StartAmdGpus;
+  allow. Returns at once: each GPU's bring-up runs on its own thread.
+  Framebuffer is the firmware's (the console), to tell whether a GPU
+  shows it. }
+procedure StartAmdGpus(const Framebuffer: TFramebufferInformation);
 
 implementation
 
@@ -56,6 +64,7 @@ uses
   Io.Pci,
   Debug.Output,
   Drivers.GraphicsOptions,
+  AmdGpu.ChipFamilies,
   AmdGpu.Device,
   AmdGpu.Log,
   AmdGpu.Identify,
@@ -65,7 +74,6 @@ uses
   AmdGpu.Kms;
 
 const
-  AmdVendorId = $1002;
   PciClassDisplay = $03;
 
   RegistersBar = 5;
@@ -77,14 +85,10 @@ const
   OptionEngines = 'amdgpu.gfx';
   OptionVerbose = 'amdgpu.verbose';
   OptionDumpDiscovery = 'amdgpu.dumpdiscovery';
+  PciCapabilityPowerManagement = 1;
+  { The power management capability's control and status register. }
+  PowerManagementControl = 4;
   AmdDefaultStage = AmdStageProbe;
-
-{ Navi 2x (Navi 21 73A0-73BF, Navi 22 73C0-73DF, Navi 23 73E0-73FF,
-  Navi 24 7420-743F) and Navi 4x (Navi 44 and 48, 7550-75BF). }
-function IsKnownDevice(DeviceId: Word): Boolean;
-begin
-  Result := ((DeviceId >= $73A0) and (DeviceId <= $743F)) or ((DeviceId >= $7550) and (DeviceId <= $75BF));
-end;
 
 function OptionIsOff(Name: PChar): Boolean;
 var
@@ -193,6 +197,27 @@ begin
   Result := True;
 end;
 
+{ The function's PCI power state: a laptop's firmware may leave a
+  discrete GPU that drives no display in D3, where its registers read
+  all ones. Only logged: the driver does not change it. }
+procedure LogPowerState(Gpu: PAmdGpu);
+var
+  Capability: Word;
+  State: Word;
+begin
+  Capability := FindPciCapability(Gpu^.Pci, PciCapabilityPowerManagement);
+  if Capability = 0 then
+    Exit;
+  State := PciRead16(Gpu^.Pci, Capability + PowerManagementControl) and 3;
+  AmdLogBegin(Gpu);
+  DebugWrite('PCI power state D');
+  DebugWriteDecimal(State);
+  if State <> 0 then
+    DebugWrite(': not D0, the registers will not answer (the firmware powered the GPU down)');
+  DebugWriteLine('');
+  AmdLogEnd;
+end;
+
 { Whether the bring-up goes on past Stage (logging why not). }
 function GoesOnAfter(Gpu: PAmdGpu; Stage: LongInt): Boolean;
 begin
@@ -266,21 +291,29 @@ begin
     Exit;
   end;
   AmdAnnounceStep(Gpu, 'stage 7 (display): the GOP''s pipes as a KMS device');
-  if (Gpu^.VramWindow = nil) and not OpenVramWindow(Gpu) then
+  if (Gpu^.VramWindow = nil) and (AmdLitPipeCount(Gpu) > 0) and not OpenVramWindow(Gpu) then
   begin
     SayFailed(Gpu, AmdStageDisplay);
     Exit;
   end;
-  if not StartAmdKms(Gpu) then
-  begin
-    SayFailed(Gpu, AmdStageDisplay);
-    Exit;
+  case StartAmdKms(Gpu) of
+    AmdKmsFailed:
+      begin
+        SayFailed(Gpu, AmdStageDisplay);
+        Exit;
+      end;
+    AmdKmsNoLitPipe:
+      if AmdFirmwareFramebufferIsOurs(Gpu) then
+        AmdLog(Gpu, 'stage 7 (display): the console is in this GPU''s VRAM but no pipe shows it; display left alone')
+      else
+        AmdLog(Gpu, 'stage 7 (display): this GPU drives no display (the console is another GPU''s, on a laptop the ' +
+          'integrated one); display left alone, going on');
   end;
   Gpu^.StageReached := AmdStageDisplay;
   AmdLog(Gpu, 'stage 8 (engines) is not written yet; done');
 end;
 
-procedure StartGpu(Pci: PPciDevice);
+procedure StartGpu(Pci: PPciDevice; FramebufferPhysical: QWord);
 var
   Gpu: PAmdGpu;
 begin
@@ -288,6 +321,7 @@ begin
   if Gpu = nil then
     Exit;
   Gpu^.Pci := Pci;
+  Gpu^.FirmwareFramebufferPhysical := FramebufferPhysical;
   Gpu^.MemoryIndexHigh := -1;
   InitializeSpinLock(Gpu^.IndexLock);
   MakeName(Gpu);
@@ -299,7 +333,9 @@ begin
   DebugWriteHex(Pci^.DeviceId, 4);
   DebugWrite(' revision ');
   DebugWriteHex(Pci^.Revision, 2);
-  DebugWrite(', running the stages up to ');
+  DebugWrite(' (by its PCI id ');
+  DebugWrite(AmdGenerationName(AmdGenerationOfDeviceId(Pci^.DeviceId)));
+  DebugWrite('), running the stages up to ');
   DebugWriteDecimal(Gpu^.Options.LastStage);
   DebugWrite(' (');
   DebugWrite(AmdStageName(Gpu^.Options.LastStage));
@@ -310,13 +346,36 @@ begin
     DebugWrite(', engines off');
   DebugWriteLine('');
   AmdLogEnd;
+  LogPowerState(Gpu);
   if not MapBars(Gpu) then
     Exit;
   if CreateSystemThread(@RunBringUp, Gpu, DefaultThreadPriority, 'AmdGpu', False) = nil then
     AmdLog(Gpu, 'no thread for the bring-up');
 end;
 
-procedure StartAmdGpus;
+{ "[amdgpu] AMD display device 1002:15bf on 0000:c4:00.0 is not a
+  discrete Navi 2x, 3x or 4x; left alone". }
+procedure SayUnknownDevice(Pci: PPciDevice);
+begin
+  AmdLogBegin(nil);
+  DebugWrite('AMD display device ');
+  DebugWriteHex(Pci^.VendorId, 4);
+  DebugWrite(':');
+  DebugWriteHex(Pci^.DeviceId, 4);
+  DebugWrite(' on ');
+  DebugWriteHex(Pci^.Segment, 4);
+  DebugWrite(':');
+  DebugWriteHex(Pci^.Bus, 2);
+  DebugWrite(':');
+  DebugWriteHex(Pci^.Device, 2);
+  DebugWrite('.');
+  DebugWriteHex(Pci^.FunctionNumber, 1);
+  DebugWriteLine(' is not a discrete Navi 2x, 3x or 4x (an integrated GPU such as Phoenix''s, or an older chip); ' +
+    'left alone');
+  AmdLogEnd;
+end;
+
+procedure StartAmdGpus(const Framebuffer: TFramebufferInformation);
 var
   Index: LongInt;
   Pci: PPciDevice;
@@ -324,11 +383,16 @@ begin
   for Index := 0 to PciDeviceCount - 1 do
   begin
     Pci := PciDeviceAt(Index);
-    if (Pci^.VendorId <> AmdVendorId) or (Pci^.ClassCode <> PciClassDisplay) or not IsKnownDevice(Pci^.DeviceId) then
+    if (Pci^.VendorId <> AmdVendorId) or (Pci^.ClassCode <> PciClassDisplay) then
       Continue;
+    if AmdGenerationOfDeviceId(Pci^.DeviceId) = AmdGenerationUnknown then
+    begin
+      SayUnknownDevice(Pci);
+      Continue;
+    end;
     if not GraphicsDriverMayStart(GraphicsDriverAmd, Pci) then
       Continue;
-    StartGpu(Pci);
+    StartGpu(Pci, Framebuffer.PhysicalBase);
   end;
 end;
 

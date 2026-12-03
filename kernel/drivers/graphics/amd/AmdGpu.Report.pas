@@ -64,11 +64,12 @@ uses
   AmdGpu.Registers,
   AmdGpu.DiscoveryRead,
   AmdGpu.Identify,
+  AmdGpu.ChipFamilies,
   AmdGpu.Reg.Mp110,
+  AmdGpu.Reg.Mp1302,
   AmdGpu.Reg.Mp1402;
 
 const
-  AmdVendorId = $1002;
   PciClassDisplay = $03;
   RegistersBar = 5;
   VramBar = 0;
@@ -223,12 +224,24 @@ begin
     Exit;
   Append(Builder, 'generation: ');
   Append(Builder, AmdGenerationName(Gpu^.Generation));
+  if AmdChipName(Gpu^.GcVersion) <> nil then
+  begin
+    Append(Builder, ', ');
+    Append(Builder, AmdChipName(Gpu^.GcVersion));
+  end;
+  if AmdIsRdna3Apu(Gpu^.GcVersion) then
+    Append(Builder, ' (an RDNA3 integrated GPU, which the driver does not drive)');
   Append(Builder, #10);
   case Gpu^.Generation of
     AmdGenerationNavi2x:
       begin
         AppendIpRegister(Builder, Gpu, 'MP0_SMN_C2PMSG_35 (bootloader)', AmdIpMp0, AmdGpu.Reg.Mp110.RegMp0SmnC2pmsg35);
         AppendIpRegister(Builder, Gpu, 'MP0_SMN_C2PMSG_81 (SOS)', AmdIpMp0, AmdGpu.Reg.Mp110.RegMp0SmnC2pmsg81);
+      end;
+    AmdGenerationNavi3x:
+      begin
+        AppendIpRegister(Builder, Gpu, 'MP0_SMN_C2PMSG_35 (bootloader)', AmdIpMp0, AmdGpu.Reg.Mp1302.RegMp0SmnC2pmsg35);
+        AppendIpRegister(Builder, Gpu, 'MP0_SMN_C2PMSG_81 (SOS)', AmdIpMp0, AmdGpu.Reg.Mp1302.RegMp0SmnC2pmsg81);
       end;
     AmdGenerationNavi4x:
       begin

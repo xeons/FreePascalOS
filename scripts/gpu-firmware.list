@@ -16,6 +16,29 @@
 # (dmcub), VCN 3.0.
 amdgpu/navy_flounder_*.bin          LICENSE.amdgpu
 
+# AMD Navi 3x (RDNA3): Navi 31 (RX 7900; GC 11.0.0, PSP/SMU 13.0.0,
+# DCN 3.2.0, SDMA 6.0.0, VCN 4.0.0), Navi 32 (RX 7800/7700; GC 11.0.3,
+# PSP/SMU 13.0.10, DCN 3.2.0, SDMA 6.0.3, VCN 4.0.0), Navi 33 (RX 7600,
+# RX 7700S; GC 11.0.2, PSP/SMU 13.0.7, DCN 3.2.1, SDMA 6.0.2, VCN 4.0.4):
+# CP (pfp, me, mec), RLC, MES (mes_2, mes1), IMU, the PSP's sos and ta,
+# the SMU's, DMCUB, SDMA, VCN.
+amdgpu/gc_11_0_0_*.bin              LICENSE.amdgpu
+amdgpu/gc_11_0_2_*.bin              LICENSE.amdgpu
+amdgpu/gc_11_0_3_*.bin              LICENSE.amdgpu
+amdgpu/psp_13_0_0_*.bin             LICENSE.amdgpu
+amdgpu/psp_13_0_7_*.bin             LICENSE.amdgpu
+amdgpu/psp_13_0_10_*.bin            LICENSE.amdgpu
+amdgpu/smu_13_0_0*.bin              LICENSE.amdgpu
+amdgpu/smu_13_0_7*.bin              LICENSE.amdgpu
+amdgpu/smu_13_0_10*.bin             LICENSE.amdgpu
+amdgpu/dcn_3_2_0_dmcub*.bin         LICENSE.amdgpu
+amdgpu/dcn_3_2_1_dmcub*.bin         LICENSE.amdgpu
+amdgpu/sdma_6_0_0*.bin              LICENSE.amdgpu
+amdgpu/sdma_6_0_2*.bin              LICENSE.amdgpu
+amdgpu/sdma_6_0_3*.bin              LICENSE.amdgpu
+amdgpu/vcn_4_0_0*.bin               LICENSE.amdgpu
+amdgpu/vcn_4_0_4*.bin               LICENSE.amdgpu
+
 # AMD Navi 48 (RX 9070 XT; GC 12.0.1): CP, RLC, MES, IMU, TOC; PSP 14.0.3;
 # SDMA 7.0.1; SMU 14.0.3; DCN 4.0.1; VCN 5.0.0.
 amdgpu/gc_12_0_1_*.bin              LICENSE.amdgpu

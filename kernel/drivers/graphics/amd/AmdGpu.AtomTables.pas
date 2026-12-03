@@ -31,7 +31,8 @@
   Translated from Linux's drivers/gpu/drm/amd/amdgpu/amdgpu_bios.c
   (check_atom_bios, amdgpu_acpi_vfct_bios), atom.c (atom_get_vbios_pn,
   atom_get_vbios_version, amdgpu_atom_parse_data_header),
-  amdgpu_atomfirmware.c (amdgpu_atomfirmware_allocate_fb_scratch) and the
+  amdgpu_atomfirmware.c (amdgpu_atomfirmware_allocate_fb_scratch,
+  amdgpu_atomfirmware_scratch_regs_init) and the
   layouts of drivers/gpu/drm/amd/include/atomfirmware.h and atombios.h,
   which carry this notice:
 
@@ -88,6 +89,9 @@ const
   AtomFirmwareCapVirtualization = $00000002;
   AtomFirmwareCapSramEcc = $00000200;
 
+  { BIOS_SCRATCH_7's bit for ASIC init done (ATOM_S7_ASIC_INIT_COMPLETE_MASK). }
+  AtomScratch7AsicInitComplete = $00000200;
+
   AtomStringLength = 43;
   AtomVersionLength = 32;
 
@@ -119,6 +123,10 @@ type
     BootEngineClock10Khz: LongWord;
     BootMemoryClock10Khz: LongWord;
     FirmwareCapability: LongWord;
+    { The register (an absolute dword offset) of BIOS_SCRATCH_0, whose
+      seventh neighbour says whether the firmware ran ASIC init; 0 when
+      not given. }
+    BiosScratchStart: LongWord;
     { The VRAM the firmware uses (vram_usagebyfirmware v2.1 or v2.2), in
       KiB from the start of VRAM; 0 when not given. }
     HasVramUsage: Boolean;
@@ -319,6 +327,9 @@ begin
   Bios.BootEngineClock10Khz := Read32(Data, Table.Offset + 8);
   Bios.BootMemoryClock10Khz := Read32(Data, Table.Offset + 12);
   Bios.FirmwareCapability := Read32(Data, Table.Offset + 16);
+  { amdgpu_atomfirmware_scratch_regs_init: bios_scratch_reg_startaddr. }
+  if Fits(Table.Offset, 28, Size) then
+    Bios.BiosScratchStart := Read32(Data, Table.Offset + 24);
 end;
 
 procedure ReadVramUsage(Data: PByte; Size: LongWord; var Bios: TAmdAtomBios);

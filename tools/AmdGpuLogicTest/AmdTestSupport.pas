@@ -42,6 +42,10 @@ procedure PutText(Data: PByte; Offset: LongWord; const Text: string);
 { The whole file at Path in Data; False if it is not there. }
 function ReadWholeFile(const Path: string; out Data: TBytes): Boolean;
 
+{ linux-firmware's folder, with a slash at the end: the test's argument,
+  else ~/Downloads/sources/linux-firmware. }
+function LinuxFirmwareDirectory: string;
+
 implementation
 
 uses
@@ -104,6 +108,14 @@ begin
     Stream.Free;
   end;
   Result := True;
+end;
+
+function LinuxFirmwareDirectory: string;
+begin
+  if (ParamCount >= 1) and (ParamStr(1) <> '') then
+    Result := IncludeTrailingPathDelimiter(ParamStr(1))
+  else
+    Result := GetEnvironmentVariable('HOME') + '/Downloads/sources/linux-firmware/';
 end;
 
 end.

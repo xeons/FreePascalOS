@@ -1082,13 +1082,18 @@ $(INTEL_GPU_TEST): $(INTEL_GPU_SOURCES)
 intel-gpu-test: $(INTEL_GPU_TEST)
 	$(INTEL_GPU_TEST) "$(LINUX_FIRMWARE)"
 # The AMD driver's pure logic (docs/Graphics.md, "The AMD driver"): IP
-# discovery, ATOM tables and the VFCT, firmware headers, page tables, the
+# discovery and the chip families (Navi 2x, 3x, 4x), ATOM tables and the
+# VFCT, firmware names and headers (linux-firmware's own files when they
+# are in ~/Downloads/sources/linux-firmware, or the folder given as the
+# argument), VRAM's place, the display registers, page tables, the
 # interrupt and command rings, register fields.
 AMDGPU_LOGIC_TEST := build/tools/AmdGpuLogicTest
 AMDGPU_LOGIC_SOURCES := $(wildcard tools/AmdGpuLogicTest/*.pas) $(wildcard kernel/drivers/graphics/amd/AmdGpu.Discovery.pas \
 	kernel/drivers/graphics/amd/AmdGpu.AtomTables.pas kernel/drivers/graphics/amd/AmdGpu.FirmwareFiles.pas \
 	kernel/drivers/graphics/amd/AmdGpu.PageTables.pas kernel/drivers/graphics/amd/AmdGpu.InterruptRing.pas \
 	kernel/drivers/graphics/amd/AmdGpu.RingBuffer.pas kernel/drivers/graphics/amd/AmdGpu.RegisterTypes.pas \
+	kernel/drivers/graphics/amd/AmdGpu.ChipFamilies.pas kernel/drivers/graphics/amd/AmdGpu.FirmwareNames.pas \
+	kernel/drivers/graphics/amd/AmdGpu.VramLocation.pas kernel/drivers/graphics/amd/AmdGpu.DisplayRegisters.pas \
 	kernel/drivers/graphics/amd/AmdGpu.Reg.*.pas) shared/Runtime.Memory.pas
 
 $(AMDGPU_LOGIC_TEST): $(AMDGPU_LOGIC_SOURCES)

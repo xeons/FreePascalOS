@@ -19,18 +19,22 @@
 {
   The AMD driver's second stage, "common" (docs/Graphics.md, "Order of
   bring-up and options", step 2): the bus interface set up the way
-  Linux's nv_common_hw_init (Navi 2x, NBIO 3.3 through nbio_v2_3) and
-  soc24_common_hw_init (Navi 4x, NBIF 6.3.1) do it - bus mastering, the
+  Linux's nv_common_hw_init (Navi 2x, NBIO 3.3 through nbio_v2_3),
+  soc21_common_hw_init (Navi 3x, NBIO 4.3) and soc24_common_hw_init
+  (Navi 4x, NBIF 6.3.1) do it - bus mastering, the
   HDP flush registers remapped into the hole at the top of the register
   BAR's first 512 KiB, the doorbell aperture on - and the host data path
   (HDP) flush and invalidate the other stages use around the
   processor's accesses to VRAM. ASPM and the PCIe read-request tweak of
-  init_registers are left as the firmware set them.
+  init_registers are left as the firmware set them (on NBIO 4.3.0 that
+  is the soft-reset strap of the USB-C function only).
 
   Translated from Linux's drivers/gpu/drm/amd/amdgpu/nbio_v2_3.c
   (remap_hdp_registers, enable_doorbell_aperture, set_reg_remap),
-  nbif_v6_3_1.c (the same), amdgpu_hdp.c (amdgpu_hdp_generic_flush) and
-  hdp_v5_0.c (hdp_v5_0_invalidate_hdp), which carry this notice:
+  nbio_v4_3.c and nbif_v6_3_1.c (the same), soc21.c
+  (soc21_common_hw_init), amdgpu_hdp.c (amdgpu_hdp_generic_flush) and
+  hdp_v5_0.c (hdp_v5_0_invalidate_hdp; HDP 6.0 and 7.0 have no read
+  cache to invalidate), which carry this notice:
 
   Copyright 2019 Advanced Micro Devices, Inc.
 
@@ -87,7 +91,9 @@ uses
   AmdGpu.RegisterTypes,
   AmdGpu.Registers,
   AmdGpu.Log,
+  AmdGpu.ChipFamilies,
   AmdGpu.Reg.Nbio23,
+  AmdGpu.Reg.Nbio430,
   AmdGpu.Reg.Nbif631,
   AmdGpu.Reg.Hdp500;
 
@@ -101,42 +107,66 @@ end;
 
 procedure InvalidateAmdHostDataPath(Gpu: PAmdGpu);
 begin
-  { HDP 7 (Navi 4x) has no read cache to invalidate. }
+  { HDP 6 (Navi 3x) and HDP 7 (Navi 4x) have no read cache to
+    invalidate. }
   if Gpu^.Generation <> AmdGenerationNavi2x then
     Exit;
   WriteIpRegister(Gpu, AmdIpHdp, AmdGpu.Reg.Hdp500.RegHdpReadCacheInvalidate, 1);
   ReadIpRegister(Gpu, AmdIpHdp, AmdGpu.Reg.Hdp500.RegHdpReadCacheInvalidate);
 end;
 
-procedure RemapHostDataPathRegisters(Gpu: PAmdGpu);
+type
+  { The bus interface's registers this stage writes. }
+  TBusInterfaceRegisters = record
+    RemapMemoryFlush: TAmdRegister;
+    RemapRegisterFlush: TAmdRegister;
+    DoorbellApertureEnable: TAmdRegister;
+    DoorbellApertureEnableField: TAmdRegisterField;
+  end;
+
+{ NBIO 3.3 (Navi 2x), NBIO 4.3 (Navi 3x) or NBIF 6.3.1 (Navi 4x). }
+procedure ChooseBusInterfaceRegisters(Gpu: PAmdGpu; out Registers: TBusInterfaceRegisters);
 begin
-  if Gpu^.Generation = AmdGenerationNavi2x then
-  begin
-    WriteIpRegister(Gpu, AmdIpNbio, AmdGpu.Reg.Nbio23.RegRemapHdpMemFlushCntl,
-      AmdRegisterHoleOffset + AmdRemapHdpMemoryFlush);
-    WriteIpRegister(Gpu, AmdIpNbio, AmdGpu.Reg.Nbio23.RegRemapHdpRegFlushCntl,
-      AmdRegisterHoleOffset + AmdRemapHdpRegisterFlush);
-  end
+  case Gpu^.Generation of
+    AmdGenerationNavi2x:
+      begin
+        Registers.RemapMemoryFlush := AmdGpu.Reg.Nbio23.RegRemapHdpMemFlushCntl;
+        Registers.RemapRegisterFlush := AmdGpu.Reg.Nbio23.RegRemapHdpRegFlushCntl;
+        Registers.DoorbellApertureEnable := AmdGpu.Reg.Nbio23.RegRccDev0Epf0RccDoorbellAperEn;
+        Registers.DoorbellApertureEnableField := AmdGpu.Reg.Nbio23.FieldRccDev0Epf0RccDoorbellAperEnBifDoorbellAperEn;
+      end;
+    AmdGenerationNavi3x:
+      begin
+        Registers.RemapMemoryFlush := AmdGpu.Reg.Nbio430.RegRemapHdpMemFlushCntl;
+        Registers.RemapRegisterFlush := AmdGpu.Reg.Nbio430.RegRemapHdpRegFlushCntl;
+        Registers.DoorbellApertureEnable := AmdGpu.Reg.Nbio430.RegRccDev0Epf0RccDoorbellAperEn;
+        Registers.DoorbellApertureEnableField :=
+          AmdGpu.Reg.Nbio430.FieldRccDev0Epf0RccDoorbellAperEnBifDoorbellAperEn;
+      end;
   else
-  begin
-    WriteIpRegister(Gpu, AmdIpNbio, AmdGpu.Reg.Nbif631.RegRemapHdpMemFlushCntl,
-      AmdRegisterHoleOffset + AmdRemapHdpMemoryFlush);
-    WriteIpRegister(Gpu, AmdIpNbio, AmdGpu.Reg.Nbif631.RegRemapHdpRegFlushCntl,
-      AmdRegisterHoleOffset + AmdRemapHdpRegisterFlush);
+    begin
+      Registers.RemapMemoryFlush := AmdGpu.Reg.Nbif631.RegRemapHdpMemFlushCntl;
+      Registers.RemapRegisterFlush := AmdGpu.Reg.Nbif631.RegRemapHdpRegFlushCntl;
+      Registers.DoorbellApertureEnable := AmdGpu.Reg.Nbif631.RegRccDev0Epf0RccDoorbellAperEn;
+      Registers.DoorbellApertureEnableField := AmdGpu.Reg.Nbif631.FieldRccDev0Epf0RccDoorbellAperEnBifDoorbellAperEn;
+    end;
   end;
 end;
 
-procedure EnableDoorbellAperture(Gpu: PAmdGpu);
+procedure RemapHostDataPathRegisters(Gpu: PAmdGpu; constref Registers: TBusInterfaceRegisters);
 begin
-  if Gpu^.Generation = AmdGenerationNavi2x then
-    WriteIpRegisterField(Gpu, AmdIpNbio, AmdGpu.Reg.Nbio23.RegRccDev0Epf0RccDoorbellAperEn,
-      AmdGpu.Reg.Nbio23.FieldRccDev0Epf0RccDoorbellAperEnBifDoorbellAperEn, 1)
-  else
-    WriteIpRegisterField(Gpu, AmdIpNbio, AmdGpu.Reg.Nbif631.RegRccDev0Epf0RccDoorbellAperEn,
-      AmdGpu.Reg.Nbif631.FieldRccDev0Epf0RccDoorbellAperEnBifDoorbellAperEn, 1);
+  WriteIpRegister(Gpu, AmdIpNbio, Registers.RemapMemoryFlush, AmdRegisterHoleOffset + AmdRemapHdpMemoryFlush);
+  WriteIpRegister(Gpu, AmdIpNbio, Registers.RemapRegisterFlush, AmdRegisterHoleOffset + AmdRemapHdpRegisterFlush);
+end;
+
+procedure EnableDoorbellAperture(Gpu: PAmdGpu; constref Registers: TBusInterfaceRegisters);
+begin
+  WriteIpRegisterField(Gpu, AmdIpNbio, Registers.DoorbellApertureEnable, Registers.DoorbellApertureEnableField, 1);
 end;
 
 function StartAmdCommon(Gpu: PAmdGpu): Boolean;
+var
+  Registers: TBusInterfaceRegisters;
 begin
   Result := False;
   if Gpu^.RegistersBytes < AmdRegisterHoleOffset + 4096 then
@@ -146,8 +176,9 @@ begin
   end;
   { The PSP, the IH and later the engines read and write system memory. }
   PciEnableDevice(Gpu^.Pci, True);
-  RemapHostDataPathRegisters(Gpu);
-  EnableDoorbellAperture(Gpu);
+  ChooseBusInterfaceRegisters(Gpu, Registers);
+  RemapHostDataPathRegisters(Gpu, Registers);
+  EnableDoorbellAperture(Gpu, Registers);
   AmdLogBegin(Gpu);
   DebugWrite('bus mastering on, HDP flush remapped to register offset 0x');
   DebugWriteHex(AmdRegisterHoleOffset, 1);

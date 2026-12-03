@@ -85,6 +85,7 @@ begin
   Put32(Data, FirmwareInfo + 8, 50000);
   Put32(Data, FirmwareInfo + 12, 100000);
   Put32(Data, FirmwareInfo + 16, AtomFirmwareCapPosted or AtomFirmwareCapSramEcc);
+  Put32(Data, FirmwareInfo + 24, $5C9);
   { vram_usagebyfirmware_v2_2. }
   Put16(Data, VramUsage, 48);
   Data[VramUsage + 2] := 2;
@@ -115,6 +116,7 @@ begin
   CheckNumber(Bios.FirmwareRevision, $00020001, 'firmware revision');
   CheckNumber(Bios.BootEngineClock10Khz, 50000, 'boot engine clock');
   Check((Bios.FirmwareCapability and AtomFirmwareCapPosted) <> 0, 'posted');
+  CheckNumber(Bios.BiosScratchStart, $5C9, 'BIOS_SCRATCH_0''s register (bios_scratch_reg_startaddr)');
   Check(Bios.HasVramUsage, 'firmware VRAM read');
   CheckNumber(Bios.FirmwareRegionKib, 512, 'firmware region');
   CheckNumber(Bios.DriverRegionKib, 1024, 'driver region (v2.2: 32 bits)');
@@ -271,7 +273,7 @@ var
   Data: TBytes;
   Sos: TPspSosFile;
 begin
-  Path := GetEnvironmentVariable('HOME') + '/Downloads/sources/linux-firmware/amdgpu/' + Name;
+  Path := LinuxFirmwareDirectory + 'amdgpu/' + Name;
   if not ReadWholeFile(Path, Data) then
   begin
     WriteLn('amdgpu-logic-test: ', Name, ' is not in linux-firmware here, skipped');

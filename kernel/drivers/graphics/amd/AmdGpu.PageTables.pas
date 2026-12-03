@@ -21,9 +21,10 @@
   GART, GPU addresses"): the GART's one-level table (VMID 0) and the
   programs' four-level tables (48-bit addresses: PDB2, PDB1, PDB0, PTB,
   9 bits each over 4 KiB pages), as GMC 10 (Navi 2x) and GMC 12 (Navi
-  4x) lay them out. The two differ in where the memory type, the "PDE is
-  a PTE" bit and the block fragment size are. Pure, tested on the host
-  against values worked out from Linux's macros.
+  4x) lay them out; GMC 11 (Navi 3x) uses GMC 10's layout. The two differ
+  in where the memory type, the "PDE is a PTE" bit and the block fragment
+  size are. Pure, tested on the host against values worked out from
+  Linux's macros.
 
   Entry formats (Linux's comments in gmc_v10_0.c and gmc_v12_0.c):
 
@@ -37,8 +38,10 @@
     PDE, GMC 12: 63 P, 62:58 block fragment size, the rest as GMC 10
 
   Translated from Linux's drivers/gpu/drm/amd/amdgpu/amdgpu_vm.h (the
-  AMDGPU_PTE_* and AMDGPU_PDE_* bits), gmc_v10_0.c and gmc_v12_0.c
-  (get_vm_pde, get_vm_pte) and amdgpu_vm_pt.c (amdgpu_vm_pte_fragment,
+  AMDGPU_PTE_* and AMDGPU_PDE_* bits), gmc_v10_0.c, gmc_v11_0.c (whose
+  get_vm_pte and get_vm_pde use GMC 10's AMDGPU_PTE_MTYPE_NV10 and
+  AMDGPU_PDE_PTE) and gmc_v12_0.c (get_vm_pde, get_vm_pte) and
+  amdgpu_vm_pt.c (amdgpu_vm_pte_fragment,
   the level shifts), which carry this notice:
 
   Copyright 2016 Advanced Micro Devices, Inc.
@@ -66,6 +69,9 @@ unit AmdGpu.PageTables;
 {$mode objfpc}
 
 interface
+
+uses
+  AmdGpu.ChipFamilies;
 
 const
   AmdGpuPageSize = 4096;
@@ -121,6 +127,10 @@ type
     PartiallyResident: Boolean;
   end;
 
+{ The layout of a generation's entries: GMC 10's for Navi 2x and Navi
+  3x (GMC 11), GMC 12's for Navi 4x. }
+function AmdPageTableGenerationOf(Generation: TAmdGeneration): TAmdPageTableGeneration;
+
 { The memory type bits of Flags replaced by MemoryType. }
 function SetMemoryType(Generation: TAmdPageTableGeneration; Flags: QWord; MemoryType: Byte): QWord;
 function GetMemoryType(Generation: TAmdPageTableGeneration; Flags: QWord): Byte;
@@ -157,6 +167,14 @@ implementation
 
 uses
   Runtime.Memory;
+
+function AmdPageTableGenerationOf(Generation: TAmdGeneration): TAmdPageTableGeneration;
+begin
+  if Generation = AmdGenerationNavi4x then
+    Result := PageTablesGmc12
+  else
+    Result := PageTablesGmc10;
+end;
 
 function SetMemoryType(Generation: TAmdPageTableGeneration; Flags: QWord; MemoryType: Byte): QWord;
 begin

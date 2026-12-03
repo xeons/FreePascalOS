@@ -21,12 +21,13 @@
   the PSP loads it"), stage 4 of the bring-up: unless its secure OS
   already runs (C2PMSG_81 not zero), the bootloader is given the secure
   OS file's parts one by one (PSP 11: KDB, SPL, system driver, SOS; PSP
-  14 adds the SoC, interface, debug and RAS drivers and the key manager),
-  each copied into a 1 MiB buffer in VRAM whose address (in MiB) goes to
-  C2PMSG_36 and whose kind to C2PMSG_35; then the kernel-mode ring is
-  created (4 KiB of 64-byte frames in VRAM: C2PMSG_69/70/71, then the
-  command in C2PMSG_64), commands are 1 KiB buffers in VRAM named by a
-  frame, the write pointer in C2PMSG_67, answered through a fence word
+  13 adds the SoC, interface, debug, RAS and SPDM drivers, PSP 14 the
+  SoC, interface, debug and RAS drivers and the key manager - each takes
+  those its file has), each copied into a 1 MiB buffer in VRAM whose
+  address (in MiB) goes to C2PMSG_36 and whose kind to C2PMSG_35; then
+  the kernel-mode ring is created (4 KiB of 64-byte frames in VRAM:
+  C2PMSG_69/70/71, then the command in C2PMSG_64), commands are 1 KiB
+  buffers in VRAM named by a frame, the write pointer in C2PMSG_67, answered through a fence word
   the PSP writes; the table of contents is loaded (it says how large the
   trusted memory region must be), the TMR set up, and the SMU's
   firmware loaded (first, as Linux does on these chips). The other
@@ -42,9 +43,10 @@
   (psp_hw_start, psp_ring_init, psp_ring_cmd_submit, psp_cmd_submit_buf,
   psp_load_toc, psp_tmr_init, psp_tmr_load, psp_prep_tmr_cmd_buf,
   psp_execute_ip_fw_load, psp_load_smu_fw, psp_copy_fw,
-  psp_early_init's flags), psp_v11_0.c and psp_v14_0.c (the bootloader,
-  ring_create, the write pointer) and psp_gfx_if.h (the command, response
-  and frame layouts), which carry this notice:
+  psp_early_init's flags, psp_check_pmfw_centralized_cstate_management),
+  psp_v11_0.c, psp_v13_0.c and psp_v14_0.c (the bootloader, ring_create,
+  the write pointer) and psp_gfx_if.h (the command, response and frame
+  layouts), which carry this notice:
 
   Copyright 2016 Advanced Micro Devices, Inc.
 
@@ -103,7 +105,9 @@ uses
   Kernel.Clock,
   Kernel.Scheduler,
   Debug.Output,
+  AmdGpu.ChipFamilies,
   AmdGpu.Discovery,
+  AmdGpu.FirmwareNames,
   AmdGpu.RegisterTypes,
   AmdGpu.Registers,
   AmdGpu.FirmwareFiles,
@@ -111,6 +115,7 @@ uses
   AmdGpu.Common,
   AmdGpu.Log,
   AmdGpu.Reg.Mp110,
+  AmdGpu.Reg.Mp1302,
   AmdGpu.Reg.Mp1402;
 
 const
@@ -133,6 +138,7 @@ const
   BootloaderLoadRasDriver = $E0000;
   BootloaderLoadKeyManagerDriver = $F0000;
   BootloaderLoadSplTable = $10000000;
+  BootloaderLoadSpdmDriver = $20000000;
 
   BootloaderReady = $80000000;
   { The ring's mailbox: ready, and the answer's flag and status. }
@@ -174,6 +180,13 @@ type
     Registers: TPspRegisters;
     BootloaderMask: LongWord;
     BootloaderTries: LongInt;
+    { The parts this PSP's bootloader takes (its psp_funcs'
+      bootloader_load_* routines), when the file has them. }
+    BootloaderParts: set of TPspPart;
+    { psp_v13_0_bootloader_load_spl gives the bootloader the KDB's bytes
+      with the SPL command; Linux does so on every PSP 13, and so does
+      this driver. }
+    SplFromKeyDatabase: Boolean;
     { psp_early_init's flags for the chip. }
     AutoloadSupported: Boolean;
     BootTimeTmr: Boolean;
@@ -194,7 +207,10 @@ begin
 end;
 
 procedure ChooseRegisters(Gpu: PAmdGpu; State: PPspState);
+var
+  Mp0: LongWord;
 begin
+  Mp0 := AmdIpVersionBase(Gpu^.Mp0Version);
   if Gpu^.Generation = AmdGenerationNavi2x then
   begin
     State^.Registers.Bootloader := AmdGpu.Reg.Mp110.RegMp0SmnC2pmsg35;
@@ -207,11 +223,36 @@ begin
     State^.Registers.SignOfLife := AmdGpu.Reg.Mp110.RegMp0SmnC2pmsg81;
     State^.BootloaderMask := $8000FFFF;
     State^.BootloaderTries := 20;
+    State^.BootloaderParts := [PspPartKeyDatabase, PspPartSpl, PspPartSystemDriver];
     { MP0 11.0.x: autoload, no boot-time TMR, the SMU firmware loaded
       between the TMR's allocation and its setup. }
     State^.AutoloadSupported := True;
     State^.BootTimeTmr := False;
     State^.PmfwCentralized := True;
+  end
+  else if Gpu^.Generation = AmdGenerationNavi3x then
+  begin
+    State^.Registers.Bootloader := AmdGpu.Reg.Mp1302.RegMp0SmnC2pmsg35;
+    State^.Registers.BootloaderArgument := AmdGpu.Reg.Mp1302.RegMp0SmnC2pmsg36;
+    State^.Registers.Control := AmdGpu.Reg.Mp1302.RegMp0SmnC2pmsg64;
+    State^.Registers.WritePointer := AmdGpu.Reg.Mp1302.RegMp0SmnC2pmsg67;
+    State^.Registers.RingLow := AmdGpu.Reg.Mp1302.RegMp0SmnC2pmsg69;
+    State^.Registers.RingHigh := AmdGpu.Reg.Mp1302.RegMp0SmnC2pmsg70;
+    State^.Registers.RingSize := AmdGpu.Reg.Mp1302.RegMp0SmnC2pmsg71;
+    State^.Registers.SignOfLife := AmdGpu.Reg.Mp1302.RegMp0SmnC2pmsg81;
+    { psp_v13_0_wait_for_bootloader: C2PMSG_35 exactly 0x80000000, ten
+      tries. }
+    State^.BootloaderMask := $FFFFFFFF;
+    State^.BootloaderTries := 10;
+    State^.BootloaderParts := [PspPartKeyDatabase, PspPartSpl, PspPartSystemDriver, PspPartSocDriver,
+      PspPartInterfaceDriver, PspPartDebugDriver, PspPartRasDriver, PspPartSpdmDriver];
+    State^.SplFromKeyDatabase := True;
+    { MP0 13.0.0, 13.0.7, 13.0.10: autoload, no boot-time TMR; the SMU
+      firmware between the TMR's allocation and its setup on 13.0.0 and
+      13.0.7 (DF C-states managed by the SMU), after the setup on 13.0.10. }
+    State^.AutoloadSupported := True;
+    State^.BootTimeTmr := False;
+    State^.PmfwCentralized := (Mp0 = AmdIpVersion(13, 0, 0)) or (Mp0 = AmdIpVersion(13, 0, 7));
   end
   else
   begin
@@ -225,6 +266,8 @@ begin
     State^.Registers.SignOfLife := AmdGpu.Reg.Mp1402.RegMpaspSmnC2pmsg81;
     State^.BootloaderMask := $80000000;
     State^.BootloaderTries := 10;
+    State^.BootloaderParts := [PspPartKeyDatabase, PspPartSpl, PspPartSystemDriver, PspPartSocDriver,
+      PspPartInterfaceDriver, PspPartDebugDriver, PspPartRasDriver, PspPartKeyManagerDriver];
     { MP0 14.0.3: autoload and a boot-time TMR (the TMR is not set up by
       the driver), the SMU firmware first of the rest. }
     State^.AutoloadSupported := True;
@@ -290,8 +333,9 @@ begin
   AmdLogEnd;
 end;
 
-{ psp_v11_0_bootloader_load_component (and v14's): one part to the
-  bootloader. Parts the file does not have are skipped. }
+{ psp_v11_0_bootloader_load_component (and v13's and v14's): one part to
+  the bootloader. Parts the file does not have, or this PSP does not
+  take, are skipped. }
 function LoadBootloaderPart(Gpu: PAmdGpu; Part: TPspPart; Command: LongWord): Boolean;
 var
   State: PPspState;
@@ -299,8 +343,16 @@ var
 begin
   State := StateOf(Gpu);
   Place := State^.Sos.Parts[Part];
-  if not Place.Present then
+  if not Place.Present or not (Part in State^.BootloaderParts) then
     Exit(True);
+  if (Part = PspPartSpl) and State^.SplFromKeyDatabase then
+  begin
+    if not State^.Sos.Parts[PspPartKeyDatabase].Present then
+      Exit(True);
+    Place := State^.Sos.Parts[PspPartKeyDatabase];
+    if not SecureOsIsAlive(Gpu) then
+      AmdLog(Gpu, 'PSP: the SPL command gets the KDB''s bytes, as Linux''s psp_v13_0 gives them');
+  end;
   if SecureOsIsAlive(Gpu) then
     Exit(True);
   LogPart(Gpu, Part, 'giving the bootloader the');
@@ -362,6 +414,7 @@ begin
     LoadBootloaderPart(Gpu, PspPartDebugDriver, BootloaderLoadDebugDriver) and
     LoadBootloaderPart(Gpu, PspPartRasDriver, BootloaderLoadRasDriver) and
     LoadBootloaderPart(Gpu, PspPartKeyManagerDriver, BootloaderLoadKeyManagerDriver) and
+    LoadBootloaderPart(Gpu, PspPartSpdmDriver, BootloaderLoadSpdmDriver) and
     LoadSecureOs(Gpu);
   if Result then
     AmdLogHex(Gpu, 'PSP: the secure OS runs; C2PMSG_81 = ',
@@ -620,6 +673,18 @@ begin
     Exit;
   Gpu^.Psp := State;
   ChooseRegisters(Gpu, State);
+  AmdLogBegin(Gpu);
+  DebugWrite('PSP ');
+  AmdWriteIpVersion(Gpu^.Mp0Version);
+  if State^.BootTimeTmr then
+    DebugWrite(': the firmware set the TMR up at boot')
+  else
+    DebugWrite(': the driver sets the TMR up');
+  if State^.PmfwCentralized then
+    DebugWriteLine(', the SMU firmware goes before the TMR''s setup')
+  else
+    DebugWriteLine(', the SMU firmware goes after the TMR''s setup');
+  AmdLogEnd;
   if not OpenVramWindow(Gpu) or not AllocateBuffers(Gpu) or not LoadSecureOsFile(Gpu) then
     Exit;
   AmdAnnounceStep(Gpu, 'PSP: bootloader');

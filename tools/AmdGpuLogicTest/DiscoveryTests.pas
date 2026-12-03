@@ -20,7 +20,10 @@
   AmdGpu.Discovery against binaries built here in the layout of
   include/discovery.h: binary headers v1 and v2, IP tables v3 (32-bit
   base addresses) and v4 (64-bit), the harvest and GC tables, and damaged
-  binaries (checksums, signatures, offsets out of range, truncation).
+  binaries (checksums, signatures, offsets out of range, truncation);
+  Navi 31, 32 and 33 binaries classified as the driver's first stage
+  does (generation, chip, MMHUB and DCN registers, firmware names), and
+  Phoenix's GC 11.0.1 refused.
   Samples from real boards (tools/AmdGpuLogicTest/samples/*-discovery.bin,
   from the hardware report) are parsed too when they are there.
 }
@@ -37,7 +40,11 @@ implementation
 uses
   SysUtils,
   AmdTestSupport,
-  AmdGpu.Discovery;
+  AmdGpu.Discovery,
+  AmdGpu.ChipFamilies,
+  AmdGpu.VramLocation,
+  AmdGpu.DisplayRegisters,
+  AmdGpu.FirmwareNames;
 
 type
   TTestIp = record
@@ -345,6 +352,86 @@ begin
   FindClose(Found);
 end;
 
+{ A Navi 3x chip's IP list with the versions Linux's code expects (the
+  bases are made up). SDMA0's last byte carries a variant and a
+  sub-revision, as real tables may. }
+function Navi3xIps(GcRevision, MmhubRevision, MpRevision, DcnRevision, SdmaRevision, VcnRevision: Byte):
+  specialize TArray<TTestIp>;
+begin
+  Result := nil;
+  SetLength(Result, 11);
+  Result[0] := MakeIp(AmdHwIdGc, 0, 11, 0, GcRevision, 0, [$1260, $A000, $1C000, $2402C00]);
+  Result[1] := MakeIp(AmdHwIdMmhub, 0, 3, 0, MmhubRevision, 0, [$1A000, $2408800]);
+  Result[2] := MakeIp(AmdHwIdOsssys, 0, 6, 0, 0, 0, [$4280, $240A000]);
+  Result[3] := MakeIp(AmdHwIdMp0, 0, 13, 0, MpRevision, 0, [$16000, $243FC00, $DC0000, $E00000, $E40000]);
+  Result[4] := MakeIp(AmdHwIdMp1, 0, 13, 0, MpRevision, 0, [$16000, $243FC00, $DC0000, $E00000, $E40000]);
+  Result[5] := MakeIp(AmdHwIdNbif, 0, 4, 3, 0, 0, [$0, $14, $D20, $10400, $241B000]);
+  Result[6] := MakeIp(AmdHwIdDmu, 0, 3, 2, DcnRevision, 0, [$12, $C0, $34C0, $9000, $2403C00]);
+  Result[7] := MakeIp(AmdHwIdVcn, 0, 4, 0, VcnRevision, 0, [$7800, $7E00, $2403000]);
+  Result[8] := MakeIp(AmdHwIdUmc, 0, 8, 10, 0, 0, [$14000, $2425800]);
+  Result[9] := MakeIp(AmdHwIdSdma0, 0, 6, 0, SdmaRevision, $21, [$1260, $A000, $1C000, $2402C00]);
+  Result[10] := MakeIp(AmdHwIdHdp, 0, 6, 0, 0, 0, [$F20, $240A400]);
+end;
+
+{ What AmdGpu.Identify's ClassifyAmdGpu and the later stages take from
+  a parsed Navi 3x binary. }
+procedure CheckNavi3x(const Ips: array of TTestIp; const ChipName, Mmhub, Dcn, SecureOs, Mes: string);
+var
+  Binary: TBuiltBinary;
+  Discovery: TAmdDiscovery;
+  Gc: LongWord;
+  MmhubRegisters: TAmdMmhubRegisters;
+  DcnRegisters: TAmdDcnRegisters;
+  Chip: TAmdFirmwareChip;
+  Name: TAmdFirmwareName;
+begin
+  Binary := BuildBinary(2, 4, Ips);
+  CheckNumber(Ord(ParseAmdDiscovery(@Binary.Data[0], AmdDiscoveryBytes, Discovery)), Ord(DiscoveryParsed),
+    ChipName + ' binary parses');
+  Gc := AmdIpVersionOf(Discovery, AmdIpGc);
+  Check(AmdGenerationOfGc(Gc) = AmdGenerationNavi3x, ChipName + ' is Navi 3x');
+  Check(StrPas(AmdChipName(Gc)) = ChipName, ChipName + ' named by its GC');
+  Check(ChooseAmdMmhubRegisters(AmdGenerationNavi3x, AmdIpVersionOf(Discovery, AmdIpMmhub), MmhubRegisters) and
+    (StrPas(MmhubRegisters.Name) = Mmhub), ChipName + ' gets ' + Mmhub);
+  Check(ChooseAmdDcnRegisters(AmdGenerationNavi3x, AmdIpVersionOf(Discovery, AmdIpDcn), DcnRegisters) and
+    (StrPas(DcnRegisters.Name) = Dcn) and (DcnRegisters.PipeCount = 4), ChipName + ' gets ' + Dcn);
+  Check(Discovery.Blocks[AmdIpNbio, 0].Present and (AmdIpVersionOf(Discovery, AmdIpNbio) = AmdIpVersion(4, 3, 0)),
+    ChipName + ': NBIO 4.3 from the NBIF entry');
+  Check(not Discovery.DisplayHarvested, ChipName + ': the display is not harvested');
+  Chip.Generation := AmdGenerationNavi3x;
+  Chip.GcVersion := Gc;
+  Chip.Mp0Version := AmdIpVersionOf(Discovery, AmdIpMp0);
+  Chip.Mp1Version := AmdIpVersionOf(Discovery, AmdIpMp1);
+  Chip.DcnVersion := AmdIpVersionOf(Discovery, AmdIpDcn);
+  Chip.SdmaVersion := AmdIpVersionOf(Discovery, AmdIpSdma0);
+  Chip.VcnVersion := AmdIpVersionOf(Discovery, AmdIpVcn);
+  Check(MakeAmdFirmwareName(Chip, AmdFirmwareSecureOs, Name) and (StrPas(@Name[0]) = SecureOs),
+    ChipName + ' secure OS file ' + StrPas(@Name[0]));
+  Check(MakeAmdFirmwareName(Chip, AmdFirmwareMes, Name) and (StrPas(@Name[0]) = Mes),
+    ChipName + ' MES file ' + StrPas(@Name[0]));
+end;
+
+procedure TestNavi3xClassification;
+var
+  Ips: specialize TArray<TTestIp>;
+  Binary: TBuiltBinary;
+  Discovery: TAmdDiscovery;
+begin
+  CheckNavi3x(Navi3xIps(0, 0, 0, 0, 0, 0), 'Navi 31', 'MMHUB 3.0.0', 'DCN 3.2.0', 'amdgpu/psp_13_0_0_sos.bin',
+    'amdgpu/gc_11_0_0_mes_2.bin');
+  CheckNavi3x(Navi3xIps(3, 0, 10, 0, 3, 0), 'Navi 32', 'MMHUB 3.0.0', 'DCN 3.2.0', 'amdgpu/psp_13_0_10_sos.bin',
+    'amdgpu/gc_11_0_3_mes_2.bin');
+  CheckNavi3x(Navi3xIps(2, 2, 7, 1, 2, 4), 'Navi 33', 'MMHUB 3.0.2', 'DCN 3.2.1', 'amdgpu/psp_13_0_7_sos.bin',
+    'amdgpu/gc_11_0_2_mes_2.bin');
+  { Phoenix: GC 11.0.1 is no generation the driver has routines for. }
+  Ips := Navi3xIps(1, 1, 4, 1, 1, 2);
+  Binary := BuildBinary(2, 4, Ips);
+  CheckNumber(Ord(ParseAmdDiscovery(@Binary.Data[0], AmdDiscoveryBytes, Discovery)), Ord(DiscoveryParsed),
+    'Phoenix binary parses');
+  Check(AmdGenerationOfGc(AmdIpVersionOf(Discovery, AmdIpGc)) = AmdGenerationUnknown, 'Phoenix is refused');
+  Check(AmdIsRdna3Apu(AmdIpVersionOf(Discovery, AmdIpGc)), 'Phoenix is named an RDNA3 integrated GPU');
+end;
+
 procedure RunDiscoveryTests;
 begin
   CheckNumber(AmdIpVersion(10, 3, 2), $0A030200, 'IP_VERSION(10, 3, 2)');
@@ -353,6 +440,7 @@ begin
   Check(StrComp(AmdHardwareIdName(AmdHwIdMp0), 'MP0') = 0, 'hardware id 255 is MP0');
   TestGoodBinaries;
   TestDamagedBinaries;
+  TestNavi3xClassification;
   TestSamples;
 end;
 

@@ -19,9 +19,12 @@
 {
   AmdGpu.PageTables (entries of GMC 10 and 12 against values worked out
   from Linux's AMDGPU_PTE_* and AMDGPU_PDE_* macros, the level indexes,
-  fragments), AmdGpu.InterruptRing (the IH's pointers, overflow, an
-  entry decoded), AmdGpu.RingBuffer (room, wrap, padding, the doorbell's
-  64-bit write pointer) and AmdGpu.RegisterTypes (fields).
+  fragments; GMC 11 takes GMC 10's layout), AmdGpu.VramLocation (each
+  generation's MMHUB registers, Navi 33's MMHUB 3.0.2 at its own offsets,
+  and VRAM's place from their values), AmdGpu.InterruptRing (the IH's
+  pointers, overflow, an entry decoded), AmdGpu.RingBuffer (room, wrap,
+  padding, the doorbell's 64-bit write pointer) and
+  AmdGpu.RegisterTypes (fields).
 }
 unit MemoryTests;
 
@@ -32,11 +35,16 @@ interface
 procedure RunPageTableTests;
 procedure RunRingTests;
 procedure RunRegisterTests;
+procedure RunVramLocationTests;
 
 implementation
 
 uses
+  SysUtils,
   AmdTestSupport,
+  AmdGpu.ChipFamilies,
+  AmdGpu.VramLocation,
+  AmdGpu.Discovery,
   AmdGpu.PageTables,
   AmdGpu.InterruptRing,
   AmdGpu.RingBuffer,
@@ -178,6 +186,61 @@ begin
   CheckNumber(GetRegisterField(Value, FieldRccConfigMemsizeConfigMemsize), 12288, 'memory size field');
   CheckNumber(RegRccConfigMemsize.Offset, $00C3, 'RCC_CONFIG_MEMSIZE offset (generated)');
   CheckNumber(RegRccConfigMemsize.Segment, 2, 'RCC_CONFIG_MEMSIZE segment (generated)');
+end;
+
+procedure RunVramLocationTests;
+var
+  Registers: TAmdMmhubRegisters;
+  Location: TAmdVramLocation;
+  Attributes: TAmdPageAttributes;
+begin
+  { gmc_v11_0_set_mmhub_funcs: Navi 33's MMHUB 3.0.2 has the registers
+    at other offsets than MMHUB 3.0.0's. }
+  Check(ChooseAmdMmhubRegisters(AmdGenerationNavi3x, AmdIpVersion(3, 0, 2), Registers), 'MMHUB 3.0.2 known');
+  Check(StrComp(Registers.Name, 'MMHUB 3.0.2') = 0, 'MMHUB 3.0.2 chosen for 3.0.2');
+  CheckNumber(Registers.FbLocationBase.Offset, $086C, 'MMHUB 3.0.2 MMMC_VM_FB_LOCATION_BASE');
+  CheckNumber(Registers.FbLocationTop.Offset, $086D, 'MMHUB 3.0.2 MMMC_VM_FB_LOCATION_TOP');
+  CheckNumber(Registers.FbOffset.Offset, $0857, 'MMHUB 3.0.2 MMMC_VM_FB_OFFSET');
+  CheckNumber(Registers.FbBase.Mask, $00FFFFFF, 'MMHUB 3.0 FB_BASE is 24 bits');
+  Check(ChooseAmdMmhubRegisters(AmdGenerationNavi3x, AmdIpVersion(3, 0, 0), Registers) and
+    (Registers.FbLocationBase.Offset = $08EC) and (Registers.FbOffset.Offset = $08D7),
+    'MMHUB 3.0.0 (Navi 31, 32) at 0x8EC and 0x8D7');
+  Check(StrComp(Registers.Name, 'MMHUB 3.0.0') = 0, 'MMHUB 3.0.0 chosen for 3.0.0');
+  Check(ChooseAmdMmhubRegisters(AmdGenerationNavi3x, AmdIpVersion(3, 0, 1), Registers) and
+    (StrComp(Registers.Name, 'MMHUB 3.0.0') = 0), 'other MMHUB 3.0 versions take mmhub_v3_0''s registers');
+
+  { An 8 GiB Navi 33 as a video BIOS leaves it: VRAM at MC 0x80_0000_0000
+    (FB_BASE 0x8000), its physical base 0 (FB_OFFSET 0). Bits above the
+    field are ignored. }
+  Check(ChooseAmdMmhubRegisters(AmdGenerationNavi3x, AmdIpVersion(3, 0, 2), Registers), 'MMHUB 3.0.2 again');
+  ComputeAmdVramLocation(Registers, $FF008000, $000081FF, $00000000, QWord(8) shl 30, Location);
+  CheckNumber(Location.McBase, QWord($8000000000), 'MMHUB 3.0: FB_BASE in 16 MiB units');
+  CheckNumber(Location.McTop, QWord($81FFFFFFFF), 'MMHUB 3.0: the top is the base plus VRAM''s size');
+  CheckNumber(Location.BaseOffset, 0, 'MMHUB 3.0: FB_OFFSET 0');
+  ComputeAmdVramLocation(Registers, $00008000, $000081FF, $00000010, 0, Location);
+  CheckNumber(Location.McTop, QWord($81FFFFFFFF), 'without VRAM''s size, FB_TOP gives the top');
+  CheckNumber(Location.BaseOffset, QWord($10000000), 'FB_OFFSET in 16 MiB units');
+  { A 12 GiB Navi 22 for comparison (MMHUB 2.0). }
+  Check(ChooseAmdMmhubRegisters(AmdGenerationNavi2x, AmdIpVersion(2, 1, 0), Registers) and
+    (StrComp(Registers.Name, 'MMHUB 2.0') = 0), 'Navi 2x keeps MMHUB 2.0');
+  ComputeAmdVramLocation(Registers, $00008000, $000082FF, 0, QWord(12) shl 30, Location);
+  CheckNumber(Location.McTop, QWord($82FFFFFFFF), 'MMHUB 2.0: 12 GiB');
+  Check(ChooseAmdMmhubRegisters(AmdGenerationNavi4x, AmdIpVersion(4, 1, 0), Registers) and
+    (StrComp(Registers.Name, 'MMHUB 4.1.0') = 0), 'Navi 4x keeps MMHUB 4.1.0');
+  Check(not ChooseAmdMmhubRegisters(AmdGenerationUnknown, AmdIpVersion(3, 3, 0), Registers),
+    'no MMHUB registers for an unknown generation');
+
+  { GMC 11's entries are GMC 10's (gmc_v11_0.c uses AMDGPU_PTE_MTYPE_NV10
+    and AMDGPU_PDE_PTE). }
+  Check(AmdPageTableGenerationOf(AmdGenerationNavi3x) = PageTablesGmc10, 'Navi 3x page tables in GMC 10''s layout');
+  Check(AmdPageTableGenerationOf(AmdGenerationNavi2x) = PageTablesGmc10, 'Navi 2x page tables in GMC 10''s layout');
+  Check(AmdPageTableGenerationOf(AmdGenerationNavi4x) = PageTablesGmc12, 'Navi 4x page tables in GMC 12''s layout');
+  FillChar(Attributes, SizeOf(Attributes), 0);
+  Attributes.Readable := True;
+  Attributes.Writeable := True;
+  Attributes.MemoryType := AmdMemoryTypeUncached;
+  CheckNumber(MakePageTableEntry(AmdPageTableGenerationOf(AmdGenerationNavi3x), $8000001000, Attributes),
+    QWord($0003008000001061), 'a GMC 11 uncached VRAM PTE (AMDGPU_PTE_MTYPE_NV10(UC) = 3 << 48)');
 end;
 
 end.

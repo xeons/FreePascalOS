@@ -1,0 +1,7 @@
+# MMHUB 3.0.2 (Navi 33), Linux's mmhub_v3_0_2.c: the same registers as
+# MMHUB 3.0.0 at other offsets.
+unit AmdGpu.Reg.Mmhub302
+header mmhub/mmhub_3_0_2
+MMMC_VM_FB_LOCATION_BASE FB_BASE
+MMMC_VM_FB_LOCATION_TOP FB_TOP
+MMMC_VM_FB_OFFSET FB_OFFSET

@@ -32,8 +32,10 @@ interface
 uses
   Kernel.SpinLock,
   Io.Pci,
+  AmdGpu.ChipFamilies,
   AmdGpu.Discovery,
-  AmdGpu.AtomTables;
+  AmdGpu.AtomTables,
+  AmdGpu.DisplayRegisters;
 
 const
   { The bring-up stages (docs/Graphics.md, "Order of bring-up and
@@ -48,12 +50,9 @@ const
   AmdStageEngines = 8;
   AmdLastStage = AmdStageEngines;
 
-  MaximumAmdDisplayPipes = 6;
+  MaximumAmdDisplayPipes = MaximumAmdDcnPipes;
 
 type
-  { The generations the driver has routines for. }
-  TAmdGeneration = (AmdGenerationUnknown, AmdGenerationNavi2x, AmdGenerationNavi4x);
-
   TAmdOptions = record
     { The last stage to run. }
     LastStage: LongInt;
@@ -119,6 +118,11 @@ type
     OsssysVersion: LongWord;
     SdmaVersion: LongWord;
     HdpVersion: LongWord;
+    VcnVersion: LongWord;
+    { The display registers of the chip's DCN (AmdGpu.DisplayRegisters),
+      when it has one the driver knows. }
+    Dcn: TAmdDcnRegisters;
+    HasDcn: Boolean;
 
     { RCC_CONFIG_MEMSIZE: VRAM in bytes; 0 means the card is not posted. }
     VramBytes: QWord;
@@ -129,6 +133,11 @@ type
     { Where VRAM is for the memory controller's own physical addresses
       (MC_VM_FB_OFFSET; Linux's vm_manager.vram_base_offset). }
     VramBaseOffset: QWord;
+
+    { Where the firmware's framebuffer (the console) is, physically: in
+      this GPU's VRAM BAR, or elsewhere (on a laptop, the integrated
+      GPU's); 0 when the firmware gave none. }
+    FirmwareFramebufferPhysical: QWord;
 
     { The processor's window on VRAM (the start of BAR 0, uncached) and
       the early allocator over it (AmdGpu.VramWindow): offsets below
@@ -153,7 +162,6 @@ type
   Block, in dwords; 0 (and False) when discovery gave none. }
 function AmdRegisterBase(Gpu: PAmdGpu; Block: TAmdIpBlock; Instance, Segment: LongWord; out Base: LongWord): Boolean;
 
-function AmdGenerationName(Generation: TAmdGeneration): PChar;
 function AmdStageName(Stage: LongInt): PChar;
 
 implementation
@@ -171,16 +179,6 @@ begin
     Exit;
   Base := IpInstance^.Segments[Segment];
   Result := True;
-end;
-
-function AmdGenerationName(Generation: TAmdGeneration): PChar;
-begin
-  case Generation of
-    AmdGenerationNavi2x: Result := 'Navi 2x (RDNA2)';
-    AmdGenerationNavi4x: Result := 'Navi 4x (RDNA4)';
-  else
-    Result := 'unknown';
-  end;
 end;
 
 function AmdStageName(Stage: LongInt): PChar;

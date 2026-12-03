@@ -22,9 +22,9 @@
   with the common header (its size, the header's version, the IP version
   it is for, the firmware's version, where its code is); the PSP's
   secure OS file packs the bootloader's parts (KDB, SPL, system driver,
-  SOS, TOC and on PSP 14 the SoC, interface, debug and RAS drivers and
-  the key manager), in two layouts (v1: fixed descriptors; v2: a list of
-  typed descriptors). Pure: checked on the host (tools/AmdGpuLogicTest)
+  SOS, TOC and on PSP 13 and 14 the SoC, interface, debug and RAS
+  drivers, PSP 14's key manager and PSP 13's SPDM driver), in two
+  layouts (v1: fixed descriptors; v2: a list of typed descriptors). Pure: checked on the host (tools/AmdGpuLogicTest)
   with headers like the real files'. Every part must lie inside the file.
 
   Translated from Linux's drivers/gpu/drm/amd/amdgpu/amdgpu_ucode.h
@@ -83,7 +83,7 @@ type
   { The parts of the PSP's secure OS file (enum psp_fw_type's order). }
   TPspPart = (PspPartSos, PspPartSystemDriver, PspPartKeyDatabase, PspPartTableOfContents, PspPartSpl,
     PspPartRl, PspPartSocDriver, PspPartInterfaceDriver, PspPartDebugDriver, PspPartRasDriver,
-    PspPartKeyManagerDriver);
+    PspPartKeyManagerDriver, PspPartSpdmDriver);
 
   TPspPartPlace = record
     Present: Boolean;
@@ -109,7 +109,8 @@ type
 function ParseAmdFirmwareHeader(Data: PByte; Size: LongWord; out Header: TAmdFirmwareHeader): TAmdFirmwareResult;
 
 { A PSP secure OS file (navy_flounder_sos.bin: header 1.3;
-  psp_14_0_3_sos.bin: 2.0). The system driver and the SOS must be there. }
+  psp_13_0_x_sos.bin and psp_14_0_3_sos.bin: 2.0). The system driver
+  and the SOS must be there. }
 function ParsePspSosFile(Data: PByte; Size: LongWord; out Sos: TPspSosFile): TAmdFirmwareResult;
 
 function AmdFirmwareResultText(Result_: TAmdFirmwareResult): PChar;
@@ -122,7 +123,7 @@ uses
 
 const
   PartNames: array[TPspPart] of PChar = ('SOS', 'system driver', 'KDB', 'TOC', 'SPL', 'RL', 'SoC driver',
-    'interface driver', 'debug driver', 'RAS driver', 'key manager');
+    'interface driver', 'debug driver', 'RAS driver', 'key manager', 'SPDM driver');
 
   { psp_firmware_header_v1_x: the descriptors (version, offset, size),
     after the common header. }
@@ -251,6 +252,7 @@ begin
     9: Part := PspPartDebugDriver;
     10: Part := PspPartRasDriver;
     11: Part := PspPartKeyManagerDriver;
+    12: Part := PspPartSpdmDriver;
   else
     Part := PspPartSos;
     Result := False;

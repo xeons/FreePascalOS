@@ -28,11 +28,13 @@
 
   The choice of routines by IP version follows Linux's
   amdgpu_discovery_set_ip_blocks (drivers/gpu/drm/amd/amdgpu/
-  amdgpu_discovery.c), the VRAM location gmc_v10_0_vram_gtt_location
-  and gmc_v12_0_vram_gtt_location with mmhub_v2_0_get_fb_location and
-  mmhub_v4_1_0_get_fb_location, the pipes the registers Linux's
-  gmc_v10_0_get_vbios_fb_size and DC's hubp/optc read (all MIT, see
-  AmdGpu.Discovery for the notice).
+  amdgpu_discovery.c; AmdGpu.ChipFamilies), the VRAM location the
+  vram_gtt_location of gmc_v10_0, gmc_v11_0 and gmc_v12_0 with the
+  MMHUBs' get_fb_location (AmdGpu.VramLocation), whether the card is
+  posted amdgpu_device_need_post (amdgpu_device.c), the pipes the
+  registers Linux's gmc_v10_0_get_vbios_fb_size and DC's hubp and optc
+  read (AmdGpu.DisplayRegisters) (all MIT, see AmdGpu.Discovery for the
+  notice).
 }
 unit AmdGpu.Identify;
 
@@ -53,6 +55,12 @@ function IdentifyAmdGpu(Gpu: PAmdGpu): Boolean;
   generation the driver knows, VRAM's place and the display pipes. }
 function ClassifyAmdGpu(Gpu: PAmdGpu; out Parsed: TAmdDiscoveryResult): Boolean;
 
+{ The pipes the firmware left on. }
+function AmdLitPipeCount(Gpu: PAmdGpu): LongInt;
+
+{ Whether the firmware's framebuffer lies in this GPU's VRAM BAR. }
+function AmdFirmwareFramebufferIsOurs(Gpu: PAmdGpu): Boolean;
+
 implementation
 
 uses
@@ -63,10 +71,10 @@ uses
   AmdGpu.VideoBios,
   AmdGpu.Registers,
   AmdGpu.Log,
-  AmdGpu.Reg.Mmhub200,
-  AmdGpu.Reg.Mmhub410,
-  AmdGpu.Reg.Dcn302,
-  AmdGpu.Reg.Dcn410;
+  AmdGpu.ChipFamilies,
+  AmdGpu.AtomTables,
+  AmdGpu.VramLocation,
+  AmdGpu.DisplayRegisters;
 
 const
   { Bytes of a line of the hex dump of amdgpu.dumpdiscovery. }
@@ -205,25 +213,10 @@ begin
   end;
 end;
 
-{ The routines' generation from the IP versions. }
-procedure ChooseGeneration(Gpu: PAmdGpu);
-var
-  Gc: LongWord;
-begin
-  Gc := AmdIpVersionBase(Gpu^.GcVersion);
-  if (AmdIpMajor(Gc) = 10) and (AmdIpMinor(Gc) = 3) then
-    Gpu^.Generation := AmdGenerationNavi2x
-  else if (AmdIpMajor(Gc) = 12) and (AmdIpMinor(Gc) = 0) then
-    Gpu^.Generation := AmdGenerationNavi4x
-  else
-    Gpu^.Generation := AmdGenerationUnknown;
-end;
-
 procedure LogGeneration(Gpu: PAmdGpu);
 var
-  Gc: LongWord;
+  ChipName: PChar;
 begin
-  Gc := AmdIpVersionBase(Gpu^.GcVersion);
   AmdLogBegin(Gpu);
   DebugWrite('GC ');
   AmdWriteIpVersion(Gpu^.GcVersion);
@@ -239,15 +232,28 @@ begin
   AmdWriteIpVersion(Gpu^.MmhubVersion);
   DebugWrite(', OSSSYS ');
   AmdWriteIpVersion(Gpu^.OsssysVersion);
+  DebugWrite(', HDP ');
+  AmdWriteIpVersion(Gpu^.HdpVersion);
   DebugWrite(', SDMA ');
   AmdWriteIpVersion(Gpu^.SdmaVersion);
+  DebugWrite(', VCN ');
+  AmdWriteIpVersion(Gpu^.VcnVersion);
   DebugWrite(': ');
-  DebugWriteLine(AmdGenerationName(Gpu^.Generation));
+  DebugWrite(AmdGenerationName(Gpu^.Generation));
+  ChipName := AmdChipName(Gpu^.GcVersion);
+  if (Gpu^.Generation <> AmdGenerationUnknown) and (ChipName <> nil) then
+  begin
+    DebugWrite(', ');
+    DebugWrite(ChipName);
+  end;
+  DebugWriteLine('');
   AmdLogEnd;
-  if Gpu^.Generation = AmdGenerationUnknown then
-    AmdLog(Gpu, 'the driver has routines for GC 10.3 (Navi 2x) and GC 12.0 (Navi 4x) only; stopping')
-  else if (Gc <> AmdIpVersion(10, 3, 2)) and (Gc <> AmdIpVersion(12, 0, 1)) then
-    AmdLog(Gpu, 'a sibling of the chips the driver was written for (GC 10.3.2, 12.0.1): untested');
+  if AmdIsRdna3Apu(Gpu^.GcVersion) then
+    AmdLog(Gpu, 'an RDNA3 integrated GPU (Phoenix, GC 11.0.1/11.0.4): the driver drives discrete Navi 3x only; stopping')
+  else if Gpu^.Generation = AmdGenerationUnknown then
+    AmdLog(Gpu, 'the driver has routines for GC 10.3 (Navi 2x), GC 11.0.0/11.0.2/11.0.3 (Navi 3x) and GC 12.0 (Navi 4x) only; stopping')
+  else if not AmdIsChipWrittenFor(Gpu^.GcVersion) then
+    AmdLog(Gpu, 'a sibling of the chips the driver was written for (GC 10.3.2, 11.0.0, 11.0.2, 11.0.3, 12.0.1): untested');
 end;
 
 procedure TakeVersions(Gpu: PAmdGpu);
@@ -264,81 +270,48 @@ begin
   Gpu^.OsssysVersion := AmdIpVersionOf(Discovery^, AmdIpOsssys);
   Gpu^.SdmaVersion := AmdIpVersionOf(Discovery^, AmdIpSdma0);
   Gpu^.HdpVersion := AmdIpVersionOf(Discovery^, AmdIpHdp);
+  Gpu^.VcnVersion := AmdIpVersionOf(Discovery^, AmdIpVcn);
 end;
 
-{ mmhub_v2_0_get_fb_location, mmhub_v4_1_0_get_fb_location: FB_BASE and
-  FB_TOP are in 16 MiB units. }
+{ The MMHUBs' get_fb_location and get_mc_fb_offset, through
+  AmdGpu.VramLocation. }
 procedure ReadVramLocation(Gpu: PAmdGpu);
 var
-  Base: LongWord;
-  Top: LongWord;
-  Offset: LongWord;
+  Registers: TAmdMmhubRegisters;
+  Location: TAmdVramLocation;
 begin
-  if Gpu^.Generation = AmdGenerationNavi2x then
-  begin
-    Base := GetRegisterField(ReadIpRegister(Gpu, AmdIpMmhub, AmdGpu.Reg.Mmhub200.RegMmmcVmFbLocationBase),
-      AmdGpu.Reg.Mmhub200.FieldMmmcVmFbLocationBaseFbBase);
-    Top := GetRegisterField(ReadIpRegister(Gpu, AmdIpMmhub, AmdGpu.Reg.Mmhub200.RegMmmcVmFbLocationTop),
-      AmdGpu.Reg.Mmhub200.FieldMmmcVmFbLocationTopFbTop);
-    Offset := GetRegisterField(ReadIpRegister(Gpu, AmdIpMmhub, AmdGpu.Reg.Mmhub200.RegMmmcVmFbOffset),
-      AmdGpu.Reg.Mmhub200.FieldMmmcVmFbOffsetFbOffset);
-  end
-  else
-  begin
-    Base := GetRegisterField(ReadIpRegister(Gpu, AmdIpMmhub, AmdGpu.Reg.Mmhub410.RegMmmcVmFbLocationBase),
-      AmdGpu.Reg.Mmhub410.FieldMmmcVmFbLocationBaseFbBase);
-    Top := GetRegisterField(ReadIpRegister(Gpu, AmdIpMmhub, AmdGpu.Reg.Mmhub410.RegMmmcVmFbLocationTop),
-      AmdGpu.Reg.Mmhub410.FieldMmmcVmFbLocationTopFbTop);
-    Offset := GetRegisterField(ReadIpRegister(Gpu, AmdIpMmhub, AmdGpu.Reg.Mmhub410.RegMmmcVmFbOffset),
-      AmdGpu.Reg.Mmhub410.FieldMmmcVmFbOffsetFbOffset);
-  end;
-  Gpu^.VramBaseOffset := QWord(Offset) shl 24;
-  Gpu^.VramMcBase := QWord(Base) shl 24;
-  Gpu^.VramMcTop := (QWord(Top) shl 24) or $FFFFFF;
+  if not ChooseAmdMmhubRegisters(Gpu^.Generation, Gpu^.MmhubVersion, Registers) then
+    Exit;
+  ComputeAmdVramLocation(Registers, ReadIpRegister(Gpu, AmdIpMmhub, Registers.FbLocationBase),
+    ReadIpRegister(Gpu, AmdIpMmhub, Registers.FbLocationTop), ReadIpRegister(Gpu, AmdIpMmhub, Registers.FbOffset),
+    Gpu^.VramBytes, Location);
+  Gpu^.VramMcBase := Location.McBase;
+  Gpu^.VramMcTop := Location.McTop;
+  Gpu^.VramBaseOffset := Location.BaseOffset;
 end;
 
-procedure ReadPipe302(Gpu: PAmdGpu; Pipe: LongInt; var State: TAmdPipeState);
+procedure ReadPipe(Gpu: PAmdGpu; Pipe: LongInt; var State: TAmdPipeState);
 var
+  Registers: ^TAmdDcnPipeRegisters;
+  Control: LongWord;
   Viewport: LongWord;
 begin
-  State.Enabled := GetRegisterField(ReadIpRegister(Gpu, AmdIpDcn, AmdGpu.Reg.Dcn302.RegOtgOtgControl[Pipe]),
-    AmdGpu.Reg.Dcn302.FieldOtgOtgControlOtgMasterEn) <> 0;
-  State.HorizontalTotal := GetRegisterField(ReadIpRegister(Gpu, AmdIpDcn, AmdGpu.Reg.Dcn302.RegOtgOtgHTotal[Pipe]),
-    AmdGpu.Reg.Dcn302.FieldOtgOtgHTotalOtgHTotal) + 1;
-  State.VerticalTotal := GetRegisterField(ReadIpRegister(Gpu, AmdIpDcn, AmdGpu.Reg.Dcn302.RegOtgOtgVTotal[Pipe]),
-    AmdGpu.Reg.Dcn302.FieldOtgOtgVTotalOtgVTotal) + 1;
-  Viewport := ReadIpRegister(Gpu, AmdIpDcn, AmdGpu.Reg.Dcn302.RegHubpDcsurfPriViewportDimension[Pipe]);
-  State.Width := GetRegisterField(Viewport, AmdGpu.Reg.Dcn302.FieldHubpDcsurfPriViewportDimensionPriViewportWidth);
-  State.Height := GetRegisterField(Viewport, AmdGpu.Reg.Dcn302.FieldHubpDcsurfPriViewportDimensionPriViewportHeight);
-  State.Pitch := GetRegisterField(ReadIpRegister(Gpu, AmdIpDcn, AmdGpu.Reg.Dcn302.RegHubpreqDcsurfSurfacePitch[Pipe]),
-    AmdGpu.Reg.Dcn302.FieldHubpreqDcsurfSurfacePitchPitch) + 1;
-  State.PixelFormat := GetRegisterField(ReadIpRegister(Gpu, AmdIpDcn,
-    AmdGpu.Reg.Dcn302.RegHubpDcsurfSurfaceConfig[Pipe]), AmdGpu.Reg.Dcn302.FieldHubpDcsurfSurfaceConfigSurfacePixelFormat);
-  State.SurfaceAddress := (QWord(ReadIpRegister(Gpu, AmdIpDcn,
-    AmdGpu.Reg.Dcn302.RegHubpreqDcsurfPrimarySurfaceAddressHigh[Pipe]) and $FFFF) shl 32) or
-    ReadIpRegister(Gpu, AmdIpDcn, AmdGpu.Reg.Dcn302.RegHubpreqDcsurfPrimarySurfaceAddress[Pipe]);
-end;
-
-procedure ReadPipe410(Gpu: PAmdGpu; Pipe: LongInt; var State: TAmdPipeState);
-var
-  Viewport: LongWord;
-begin
-  State.Enabled := GetRegisterField(ReadIpRegister(Gpu, AmdIpDcn, AmdGpu.Reg.Dcn410.RegOtgOtgControl[Pipe]),
-    AmdGpu.Reg.Dcn410.FieldOtgOtgControlOtgMasterEn) <> 0;
-  State.HorizontalTotal := GetRegisterField(ReadIpRegister(Gpu, AmdIpDcn, AmdGpu.Reg.Dcn410.RegOtgOtgHTotal[Pipe]),
-    AmdGpu.Reg.Dcn410.FieldOtgOtgHTotalOtgHTotal) + 1;
-  State.VerticalTotal := GetRegisterField(ReadIpRegister(Gpu, AmdIpDcn, AmdGpu.Reg.Dcn410.RegOtgOtgVTotal[Pipe]),
-    AmdGpu.Reg.Dcn410.FieldOtgOtgVTotalOtgVTotal) + 1;
-  Viewport := ReadIpRegister(Gpu, AmdIpDcn, AmdGpu.Reg.Dcn410.RegHubpDcsurfPriViewportDimension[Pipe]);
-  State.Width := GetRegisterField(Viewport, AmdGpu.Reg.Dcn410.FieldHubpDcsurfPriViewportDimensionPriViewportWidth);
-  State.Height := GetRegisterField(Viewport, AmdGpu.Reg.Dcn410.FieldHubpDcsurfPriViewportDimensionPriViewportHeight);
-  State.Pitch := GetRegisterField(ReadIpRegister(Gpu, AmdIpDcn, AmdGpu.Reg.Dcn410.RegHubpreqDcsurfSurfacePitch[Pipe]),
-    AmdGpu.Reg.Dcn410.FieldHubpreqDcsurfSurfacePitchPitch) + 1;
-  State.PixelFormat := GetRegisterField(ReadIpRegister(Gpu, AmdIpDcn,
-    AmdGpu.Reg.Dcn410.RegHubpDcsurfSurfaceConfig[Pipe]), AmdGpu.Reg.Dcn410.FieldHubpDcsurfSurfaceConfigSurfacePixelFormat);
-  State.SurfaceAddress := (QWord(ReadIpRegister(Gpu, AmdIpDcn,
-    AmdGpu.Reg.Dcn410.RegHubpreqDcsurfPrimarySurfaceAddressHigh[Pipe]) and $FFFF) shl 32) or
-    ReadIpRegister(Gpu, AmdIpDcn, AmdGpu.Reg.Dcn410.RegHubpreqDcsurfPrimarySurfaceAddress[Pipe]);
+  Registers := @Gpu^.Dcn.Pipes[Pipe];
+  Control := ReadIpRegister(Gpu, AmdIpDcn, Registers^.OtgControl);
+  { A display block that is powered down reads all ones: off. }
+  State.Enabled := (Control <> AmdUnreachableValue) and (GetRegisterField(Control, Gpu^.Dcn.OtgMasterEnable) <> 0);
+  State.HorizontalTotal := GetRegisterField(ReadIpRegister(Gpu, AmdIpDcn, Registers^.OtgHorizontalTotal),
+    Gpu^.Dcn.HorizontalTotal) + 1;
+  State.VerticalTotal := GetRegisterField(ReadIpRegister(Gpu, AmdIpDcn, Registers^.OtgVerticalTotal),
+    Gpu^.Dcn.VerticalTotal) + 1;
+  Viewport := ReadIpRegister(Gpu, AmdIpDcn, Registers^.ViewportDimension);
+  State.Width := GetRegisterField(Viewport, Gpu^.Dcn.ViewportWidth);
+  State.Height := GetRegisterField(Viewport, Gpu^.Dcn.ViewportHeight);
+  State.Pitch := GetRegisterField(ReadIpRegister(Gpu, AmdIpDcn, Registers^.SurfacePitch), Gpu^.Dcn.Pitch) + 1;
+  State.PixelFormat := GetRegisterField(ReadIpRegister(Gpu, AmdIpDcn, Registers^.SurfaceConfig),
+    Gpu^.Dcn.PixelFormat);
+  State.SurfaceAddress := (QWord(ReadIpRegister(Gpu, AmdIpDcn, Registers^.SurfaceAddressHigh) and $FFFF) shl 32) or
+    ReadIpRegister(Gpu, AmdIpDcn, Registers^.SurfaceAddress);
 end;
 
 { Reads the display pipes into Gpu^.Pipes. }
@@ -347,21 +320,83 @@ var
   Pipe: LongInt;
 begin
   Gpu^.PipeCount := 0;
+  Gpu^.HasDcn := False;
   if (Gpu^.Discovery = nil) or not Gpu^.Discovery^.Blocks[AmdIpDcn, 0].Present or
      Gpu^.Discovery^.DisplayHarvested then
     Exit;
-  if Gpu^.Generation = AmdGenerationNavi2x then
+  if not ChooseAmdDcnRegisters(Gpu^.Generation, Gpu^.DcnVersion, Gpu^.Dcn) then
+    Exit;
+  Gpu^.HasDcn := True;
+  for Pipe := 0 to Gpu^.Dcn.PipeCount - 1 do
+    ReadPipe(Gpu, Pipe, Gpu^.Pipes[Pipe]);
+  Gpu^.PipeCount := Gpu^.Dcn.PipeCount;
+end;
+
+{ amdgpu_device_need_post through amdgpu_atombios_scratch_need_asic_init:
+  whether the firmware ran the video BIOS's ASIC init. A laptop's
+  firmware may leave a GPU that drives no display unposted, and this
+  driver has no ATOM interpreter to post it. }
+procedure LogAsicInit(Gpu: PAmdGpu);
+var
+  Scratch: LongWord;
+begin
+  if not Gpu^.HasAtom or (Gpu^.Atom.BiosScratchStart = 0) then
   begin
-    for Pipe := Low(AmdGpu.Reg.Dcn302.RegOtgOtgControl) to High(AmdGpu.Reg.Dcn302.RegOtgOtgControl) do
-      ReadPipe302(Gpu, Pipe, Gpu^.Pipes[Pipe]);
-    Gpu^.PipeCount := Length(AmdGpu.Reg.Dcn302.RegOtgOtgControl);
-  end
-  else if Gpu^.Generation = AmdGenerationNavi4x then
-  begin
-    for Pipe := Low(AmdGpu.Reg.Dcn410.RegOtgOtgControl) to High(AmdGpu.Reg.Dcn410.RegOtgOtgControl) do
-      ReadPipe410(Gpu, Pipe, Gpu^.Pipes[Pipe]);
-    Gpu^.PipeCount := Length(AmdGpu.Reg.Dcn410.RegOtgOtgControl);
+    AmdLog(Gpu, 'ASIC init: unknown (the video BIOS names no BIOS_SCRATCH registers)');
+    Exit;
   end;
+  Scratch := ReadRegisterDword(Gpu, Gpu^.Atom.BiosScratchStart + 7);
+  AmdLogBegin(Gpu);
+  DebugWrite('ASIC init ');
+  if Scratch = AmdUnreachableValue then
+    DebugWrite('unknown')
+  else if (Scratch and AtomScratch7AsicInitComplete) <> 0 then
+    DebugWrite('done by the firmware')
+  else
+    DebugWrite('NOT done by the firmware (Linux would post the card; this driver cannot)');
+  DebugWrite(' (BIOS_SCRATCH_7 at dword 0x');
+  DebugWriteHex(Gpu^.Atom.BiosScratchStart + 7, 1);
+  DebugWrite(' = 0x');
+  DebugWriteHex(Scratch, 8);
+  DebugWriteLine(')');
+  AmdLogEnd;
+end;
+
+function AmdFirmwareFramebufferIsOurs(Gpu: PAmdGpu): Boolean;
+begin
+  Result := (Gpu^.FirmwareFramebufferPhysical <> 0) and (Gpu^.VramBarPhysical <> 0) and
+    (Gpu^.FirmwareFramebufferPhysical >= Gpu^.VramBarPhysical) and
+    (Gpu^.FirmwareFramebufferPhysical < Gpu^.VramBarPhysical + Gpu^.VramBarBytes);
+end;
+
+{ Whether the console is this GPU's: the firmware's framebuffer inside
+  BAR 0. On a laptop whose dGPU drives no display it is the integrated
+  GPU's. }
+procedure LogConsoleLocation(Gpu: PAmdGpu);
+begin
+  AmdLogBegin(Gpu);
+  if Gpu^.FirmwareFramebufferPhysical = 0 then
+    DebugWriteLine('the firmware gave no framebuffer')
+  else
+  begin
+    DebugWrite('the firmware''s framebuffer (the console) at 0x');
+    DebugWriteHex(Gpu^.FirmwareFramebufferPhysical, 1);
+    if AmdFirmwareFramebufferIsOurs(Gpu) then
+      DebugWriteLine(' is in this GPU''s VRAM')
+    else
+      DebugWriteLine(' is not in this GPU''s VRAM: another GPU shows the console (on a laptop, the integrated one)');
+  end;
+  AmdLogEnd;
+end;
+
+function AmdLitPipeCount(Gpu: PAmdGpu): LongInt;
+var
+  Pipe: LongInt;
+begin
+  Result := 0;
+  for Pipe := 0 to Gpu^.PipeCount - 1 do
+    if Gpu^.Pipes[Pipe].Enabled then
+      Inc(Result);
 end;
 
 procedure LogPipes(Gpu: PAmdGpu);
@@ -420,7 +455,7 @@ begin
   if Parsed <> DiscoveryParsed then
     Exit;
   TakeVersions(Gpu);
-  ChooseGeneration(Gpu);
+  Gpu^.Generation := AmdGenerationOfGc(Gpu^.GcVersion);
   if Gpu^.Generation = AmdGenerationUnknown then
     Exit;
   ReadVramLocation(Gpu);
@@ -470,6 +505,21 @@ begin
   DebugWriteHex(Gpu^.VramBaseOffset, 1);
   DebugWriteLine('');
   AmdLogEnd;
+  LogAsicInit(Gpu);
+  LogConsoleLocation(Gpu);
+  if Gpu^.HasDcn then
+  begin
+    AmdLogBegin(Gpu);
+    DebugWrite(Gpu^.Dcn.Name);
+    DebugWrite(': ');
+    DebugWriteDecimal(Gpu^.Dcn.PipeCount);
+    DebugWrite(' pipes, ');
+    DebugWriteDecimal(AmdLitPipeCount(Gpu));
+    DebugWriteLine(' lit by the firmware');
+    AmdLogEnd;
+  end
+  else
+    AmdLog(Gpu, 'no display block the driver knows (DCN absent or harvested)');
   LogPipes(Gpu);
 end;
 

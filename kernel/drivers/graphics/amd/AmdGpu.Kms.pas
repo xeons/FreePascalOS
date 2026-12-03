@@ -35,6 +35,12 @@
   (/dev/display) stays the console's and the display server's until
   the display emulation can replace it in place (next step).
 
+  A GPU with no lit pipe - a laptop's discrete GPU, whose frames the
+  integrated GPU shows, or a card with no monitor - gets no KMS device:
+  that is said and is not a failure (the driver goes on without the
+  display). The registers come from AmdGpu.DisplayRegisters, the same
+  code for DCN 3.0.2, 3.2.0, 3.2.1 and 4.0.1.
+
   The surface programming follows Linux's
   drivers/gpu/drm/amd/display/dc/hubp/dcn20/dcn20_hubp.c
   (hubp2_program_surface_flip_and_addr), which carries this notice:
@@ -68,10 +74,18 @@ interface
 uses
   AmdGpu.Device;
 
-{ Registers the GOP's pipes as a KMS device. False (logged) when no pipe
-  is lit or the device could not be registered; the screen is untouched
-  either way. }
-function StartAmdKms(Gpu: PAmdGpu): Boolean;
+type
+  TAmdKmsStart = (
+    { /dev/dri/cardN registered on the lit pipes. }
+    AmdKmsStarted,
+    { No pipe the firmware lit scans out of this GPU's VRAM: nothing to
+      take over (a laptop's discrete GPU, a card without a monitor). }
+    AmdKmsNoLitPipe,
+    AmdKmsFailed);
+
+{ Registers the GOP's pipes as a KMS device. The screen is untouched
+  whatever it returns; everything is logged. }
+function StartAmdKms(Gpu: PAmdGpu): TAmdKmsStart;
 
 implementation
 
@@ -97,8 +111,7 @@ uses
   AmdGpu.RegisterTypes,
   AmdGpu.Registers,
   AmdGpu.Log,
-  AmdGpu.Reg.Dcn302,
-  AmdGpu.Reg.Dcn410;
+  AmdGpu.DisplayRegisters;
 
 const
   BytesPerPixel = 4;
@@ -145,12 +158,7 @@ end;
 
 function FrameCount(Gpu: PAmdGpu; Pipe: LongInt): LongWord;
 begin
-  if Gpu^.Generation = AmdGenerationNavi2x then
-    Result := GetRegisterField(ReadIpRegister(Gpu, AmdIpDcn, AmdGpu.Reg.Dcn302.RegOtgOtgStatusFrameCount[Pipe]),
-      AmdGpu.Reg.Dcn302.FieldOtgOtgStatusFrameCountOtgFrameCount)
-  else
-    Result := GetRegisterField(ReadIpRegister(Gpu, AmdIpDcn, AmdGpu.Reg.Dcn410.RegOtgOtgStatusFrameCount[Pipe]),
-      AmdGpu.Reg.Dcn410.FieldOtgOtgStatusFrameCountOtgFrameCount);
+  Result := GetRegisterField(ReadIpRegister(Gpu, AmdIpDcn, Gpu^.Dcn.Pipes[Pipe].OtgFrameCount), Gpu^.Dcn.FrameCount);
 end;
 
 { Frames counted over a quarter of a second, rounded to whole hertz. }
@@ -174,28 +182,17 @@ begin
     Result := 60;
 end;
 
+{ hubp2_program_surface_flip_and_addr: the pitch, flip on vsync (type
+  0), the address's high half, then the low half, which latches it. }
 procedure ShowSurface(Gpu: PAmdGpu; Pipe: LongInt; Address: QWord; PitchPixels: LongWord);
+var
+  Registers: ^TAmdDcnPipeRegisters;
 begin
-  if Gpu^.Generation = AmdGenerationNavi2x then
-  begin
-    WriteIpRegisterField(Gpu, AmdIpDcn, AmdGpu.Reg.Dcn302.RegHubpreqDcsurfSurfacePitch[Pipe],
-      AmdGpu.Reg.Dcn302.FieldHubpreqDcsurfSurfacePitchPitch, PitchPixels - 1);
-    WriteIpRegisterField(Gpu, AmdIpDcn, AmdGpu.Reg.Dcn302.RegHubpreqDcsurfFlipControl[Pipe],
-      AmdGpu.Reg.Dcn302.FieldHubpreqDcsurfFlipControlSurfaceFlipType, 0);
-    WriteIpRegister(Gpu, AmdIpDcn, AmdGpu.Reg.Dcn302.RegHubpreqDcsurfPrimarySurfaceAddressHigh[Pipe],
-      LongWord(Address shr 32) and $FFFF);
-    WriteIpRegister(Gpu, AmdIpDcn, AmdGpu.Reg.Dcn302.RegHubpreqDcsurfPrimarySurfaceAddress[Pipe], LongWord(Address));
-  end
-  else
-  begin
-    WriteIpRegisterField(Gpu, AmdIpDcn, AmdGpu.Reg.Dcn410.RegHubpreqDcsurfSurfacePitch[Pipe],
-      AmdGpu.Reg.Dcn410.FieldHubpreqDcsurfSurfacePitchPitch, PitchPixels - 1);
-    WriteIpRegisterField(Gpu, AmdIpDcn, AmdGpu.Reg.Dcn410.RegHubpreqDcsurfFlipControl[Pipe],
-      AmdGpu.Reg.Dcn410.FieldHubpreqDcsurfFlipControlSurfaceFlipType, 0);
-    WriteIpRegister(Gpu, AmdIpDcn, AmdGpu.Reg.Dcn410.RegHubpreqDcsurfPrimarySurfaceAddressHigh[Pipe],
-      LongWord(Address shr 32) and $FFFF);
-    WriteIpRegister(Gpu, AmdIpDcn, AmdGpu.Reg.Dcn410.RegHubpreqDcsurfPrimarySurfaceAddress[Pipe], LongWord(Address));
-  end;
+  Registers := @Gpu^.Dcn.Pipes[Pipe];
+  WriteIpRegisterField(Gpu, AmdIpDcn, Registers^.SurfacePitch, Gpu^.Dcn.Pitch, PitchPixels - 1);
+  WriteIpRegisterField(Gpu, AmdIpDcn, Registers^.FlipControl, Gpu^.Dcn.FlipType, 0);
+  WriteIpRegister(Gpu, AmdIpDcn, Registers^.SurfaceAddressHigh, LongWord(Address shr 32) and $FFFF);
+  WriteIpRegister(Gpu, AmdIpDcn, Registers^.SurfaceAddress, LongWord(Address));
 end;
 
 { --- Device memory ------------------------------------------------------------ }
@@ -421,13 +418,35 @@ begin
   Operations.AtomicCommit := @KmsAtomicCommit;
 end;
 
-function StartAmdKms(Gpu: PAmdGpu): Boolean;
+{ Whether the firmware lit Pipe on a surface in this GPU's VRAM. }
+function PipeIsTakeable(Gpu: PAmdGpu; Pipe: LongInt): Boolean;
+begin
+  Result := Gpu^.Pipes[Pipe].Enabled and (Gpu^.Pipes[Pipe].Width > 0) and (Gpu^.Pipes[Pipe].Height > 0) and
+    (Gpu^.Pipes[Pipe].SurfaceAddress >= Gpu^.VramMcBase) and (Gpu^.Pipes[Pipe].SurfaceAddress <= Gpu^.VramMcTop);
+end;
+
+function StartAmdKms(Gpu: PAmdGpu): TAmdKmsStart;
 var
   Kms: PAmdKms;
   Pipe: LongInt;
   Start: QWord;
+  Takeable: LongInt;
 begin
-  Result := False;
+  Result := AmdKmsFailed;
+  Takeable := 0;
+  if Gpu^.HasDcn then
+    for Pipe := 0 to Gpu^.PipeCount - 1 do
+      if PipeIsTakeable(Gpu, Pipe) then
+        Inc(Takeable);
+  if Takeable = 0 then
+  begin
+    if not Gpu^.HasDcn then
+      AmdLog(Gpu, 'KMS: no display block the driver knows; no KMS device')
+    else
+      AmdLog(Gpu, 'KMS: no pipe the firmware lit scans out of this GPU''s VRAM (no monitor on it, or a laptop''s ' +
+        'integrated GPU shows the frames); no KMS device, the display is left alone');
+    Exit(AmdKmsNoLitPipe);
+  end;
   if Gpu^.VramWindow = nil then
   begin
     AmdLog(Gpu, 'KMS: no VRAM window (the PSP stage maps it); leaving the display alone');
@@ -455,12 +474,11 @@ begin
   Kms^.Graphics.Kms.MaximumWidth := 16384;
   Kms^.Graphics.Kms.MaximumHeight := 16384;
   for Pipe := 0 to Gpu^.PipeCount - 1 do
-    if Gpu^.Pipes[Pipe].Enabled and (Gpu^.Pipes[Pipe].Width > 0) and (Gpu^.Pipes[Pipe].Height > 0) and
-       (Gpu^.Pipes[Pipe].SurfaceAddress >= Gpu^.VramMcBase) and (Gpu^.Pipes[Pipe].SurfaceAddress <= Gpu^.VramMcTop) then
+    if PipeIsTakeable(Gpu, Pipe) then
       AddPipe(Kms, Pipe);
   if Kms^.PipeCount = 0 then
   begin
-    AmdLog(Gpu, 'KMS: no pipe the GOP lit scans out of VRAM; no KMS device');
+    AmdLog(Gpu, 'KMS: no CRTC could be added for the lit pipes; no KMS device');
     Exit;
   end;
   if RegisterGraphicsDevice(@Kms^.Graphics) <> ErrorNone then
@@ -477,7 +495,7 @@ begin
   DebugWriteDecimal((Gpu^.VramWindowBytes - Start) shr 20);
   DebugWriteLine(' MiB of VRAM for framebuffers; the firmware''s display stays the console''s');
   AmdLogEnd;
-  Result := True;
+  Result := AmdKmsStarted;
 end;
 
 end.

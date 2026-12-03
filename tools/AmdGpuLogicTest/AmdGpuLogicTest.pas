@@ -18,9 +18,12 @@
 
 {
   Host test of the AMD driver's pure logic (make amdgpu-logic-test,
-  docs/Graphics.md "The AMD driver", "Tests"): IP discovery, the video
-  BIOS's ATOM tables and the VFCT, firmware headers, page table entries,
-  the interrupt and command rings' arithmetic, register fields.
+  docs/Graphics.md "The AMD driver", "Tests"): IP discovery and the chip
+  families (Navi 2x, 3x, 4x), the video BIOS's ATOM tables and the VFCT,
+  firmware names and headers (linux-firmware's own files from the folder
+  given as the argument, else ~/Downloads/sources/linux-firmware, when
+  they are there), VRAM's place, the display registers, page table
+  entries, the interrupt and command rings' arithmetic, register fields.
 
   Prints every failed check and exits with 1 if there was one.
 }
@@ -33,13 +36,17 @@ uses
   AmdTestSupport,
   DiscoveryTests,
   BiosTests,
-  MemoryTests;
+  MemoryTests,
+  ChipTests;
 
 begin
   RunDiscoveryTests;
+  RunChipTests;
   RunBiosTests;
   RunFirmwareFileTests;
+  RunNavi3xFirmwareTests;
   RunPageTableTests;
+  RunVramLocationTests;
   RunRingTests;
   RunRegisterTests;
   if Failures > 0 then
