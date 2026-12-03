@@ -1,0 +1,20 @@
+--- a/compiler/globals.pas
++++ b/compiler/globals.pas
+@@ -1004,12 +1004,11 @@
+       {$ifdef GETENVOK}
+         {$undef GETENVOK}
+       {$else}
+-        GetEnvPchar:=StrPNew(GetEnvironmentVariable(envname));
+-        if (length(GetEnvPChar)=0) then
+-          begin
+-            FreeEnvPChar(GetEnvPChar);
+-            GetEnvPChar:=nil;
+-          end;
++        { an empty ansistring has no s[1] for StrPNew to copy from }
++        if GetEnvironmentVariable(envname)<>'' then
++          GetEnvPchar:=StrPNew(GetEnvironmentVariable(envname))
++        else
++          GetEnvPChar:=nil;
+       {$endif}
+       end;
+ 
