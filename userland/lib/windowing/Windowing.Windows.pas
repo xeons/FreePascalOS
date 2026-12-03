@@ -253,6 +253,9 @@ type
     { Gives the client area a new size (logical units): a new surface,
       Resized, painted whole before the server shows it. }
     procedure SetClientSize(Width, Height: LongInt);
+    { The same in pixels exactly (a toolkit that sizes its forms in
+      pixels at the window's scale). }
+    procedure SetClientPixelSize(Width, Height: LongInt);
     { As the title buttons do: hidden as minimized (the shell's taskbar
       brings it back), filling the display's work area, or back from
       either. }
@@ -800,6 +803,12 @@ procedure TWindow.SetClientSize(Width, Height: LongInt);
 begin
   PrepareToReceive;
   TakeNewSize(Scaled(Width), Scaled(Height), False);
+end;
+
+procedure TWindow.SetClientPixelSize(Width, Height: LongInt);
+begin
+  PrepareToReceive;
+  TakeNewSize(Width, Height, False);
 end;
 
 procedure TWindow.Minimize;
