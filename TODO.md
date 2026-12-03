@@ -1668,8 +1668,25 @@ cortex-a72` (see "The AArch64 port" in docs/Architecture.md).
 - [ ] An `as`/`ld`-free AArch64 (an internal assembler and ELF linker for
       AArch64 are only in FPC trunk)
 - [ ] Express it as a port once the ports framework lands (ports/, pkg)
-- [ ] More packages for Lazarus: fcl-xml, fcl-json, fcl-image, fcl-res,
-      fcl-registry, paszlib, simpleipc; fpmake/fpcmake knowing the OS
+- [x] Free Pascal's packages for Lazarus (toolchain/fpc/packages): fcl-base,
+      fcl-xml, fcl-json, fcl-image, fcl-res, fcl-registry, fcl-extra,
+      fcl-net, fcl-db's and fcl-web's base, fcl-passrc, fcl-js, fcl-process
+      with simpleipc on local sockets, paszlib, hash, regexpr, chm,
+      fcl-fpcunit, rtl-extra (sockets, serial), rtl-generics, rtl-console
+      (crt, keyboard, video on the terminals), fpmkunit and fppkg knowing
+      the target; make fpc-packages-test
+- [x] Lazarus taught the target, lazbuild built for and running on the
+      system (ports/devel/lazarus, docs/Lazarus.md); a coretest line builds
+      a LazUtils project with it
+- [x] Smart linking (-XX) with units in libraries; GetEnvPChar of an empty
+      variable (compiler patches 0006, 0007)
+- [ ] fpcmake knowing the OS (Lazarus is built with lazbuild instead of its
+      Makefiles, so nothing needs it yet)
+- [ ] lnfodwrf and exeinfo for FreePascalOS, so projects built with -gl (new
+      Lazarus projects' debug modes) compile and show line numbers
+- [ ] The mouse in terminals (xterm mouse reports) for rtl-console's mouse
+- [ ] TDbf (fcl-db's dBase files) on the system's file locks; rtl-extra's
+      printer once there is printing
 - [ ] The LCL widget set over libwindowing/libcontrols, then the IDE
       (see "Towards Lazarus" in docs/Architecture.md)
 - [ ] A debugger for the IDE (GDB port or FpDebug on kernel calls for
