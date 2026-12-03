@@ -1,0 +1,54 @@
+--- a/components/codetools/definetemplates.pas
++++ b/components/codetools/definetemplates.pas
+@@ -111,7 +111,7 @@
+   VirtualTempDir='TEMPORARYDIRECTORY';
+   
+   // FPC operating systems and processor types
+-  FPCOperatingSystemNames: array[1..39] of shortstring =(
++  FPCOperatingSystemNames: array[1..40] of shortstring =(
+      'linux',
+      'win32','win64','wince',
+      'darwin','macos',
+@@ -124,6 +124,7 @@
+      'beos',
+      'embedded',
+      'emx',
++     'freepascalos',
+      'freertos',
+      'gba',
+      'go32v2',
+@@ -146,7 +147,7 @@
+      'wii',
+      'wasi'
+     );
+-  FPCOperatingSystemCaptions: array[1..39] of shortstring =(
++  FPCOperatingSystemCaptions: array[1..40] of shortstring =(
+      'AIX',
+      'Amiga',
+      'Android',
+@@ -158,6 +159,7 @@
+      'Embedded',
+      'emx',
+      'FreeBSD',
++     'FreePascalOS',
+      'FreeRTOS',
+      'GBA',
+      'Go32v2',
+@@ -229,7 +231,7 @@
+     'ECMAScript6'
+     );
+ 
+-  Lazarus_CPU_OS_Widget_Combinations: array[1..106] of shortstring = (
++  Lazarus_CPU_OS_Widget_Combinations: array[1..108] of shortstring = (
+     'i386-linux-gtk',
+     'i386-linux-gtk2',
+     'i386-linux-qt',
+@@ -334,6 +336,8 @@
+     'x86_64-win64-win32',
+     'x86_64-win64-fpgui',
+     'x86_64-win64-nogui',
++    'x86_64-freepascalos-nogui',
++    'aarch64-freepascalos-nogui',
+     'm68k-amiga-mui',
+     'm68k-amiga-nogui'
+     );

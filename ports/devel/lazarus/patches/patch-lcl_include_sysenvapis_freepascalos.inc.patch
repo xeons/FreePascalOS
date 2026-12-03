@@ -1,0 +1,86 @@
+--- /dev/null
++++ b/lcl/include/sysenvapis_freepascalos.inc
+@@ -0,0 +1,83 @@
++{%MainUnit ../lclintf.pas}
++
++{
++ *****************************************************************************
++  This file is part of the Lazarus Component Library (LCL)
++
++  See the file COPYING.modifiedLGPL.txt, included in this distribution,
++  for details about the license.
++ *****************************************************************************
++
++  The FreePascalOS part: the system's desktop programs live in program
++  folders, /app/NAME/NAME (and ported ones in /usr/local/app). URLs open
++  in the Browser, folders in Files, text in Notepad and pictures in the
++  Image Viewer.
++}
++
++{ The executable of the desktop program NAME, or ''. }
++function FindDesktopProgram(const AName: String): String;
++begin
++  Result := '/app/' + AName + '/' + AName;
++  if FileIsExecutable(Result) then
++    Exit;
++  Result := '/usr/local/app/' + AName + '/' + AName;
++  if FileIsExecutable(Result) then
++    Exit;
++  Result := '';
++end;
++
++function FindDefaultBrowser(out ABrowser, AParams: String): Boolean;
++begin
++  ABrowser := FindDesktopProgram('browser');
++  AParams := '%s';
++  Result := ABrowser <> '';
++  if not Result then
++    Result := FindPredefinedBrowser(ABrowser, AParams);
++end;
++
++// Open a given URL with the default browser
++function OpenURL(AURL: String): Boolean;
++var
++  ABrowser, AParams: String;
++begin
++  if Assigned(OpenURLWidgetsetImplementation) then
++    Exit(OpenURLWidgetsetImplementation(AURL));
++
++  Result := FindDefaultBrowser(ABrowser, AParams) and
++            FileExistsUTF8(ABrowser) and FileIsExecutable(ABrowser);
++  if not Result then
++    Exit;
++  RunCmdFromPath(ABrowser, Format(AParams, [QuotedStr(AURL)]));
++end;
++
++// Open a document with the default application associated with it in the system
++function OpenDocument(APath: String): Boolean;
++var
++  Extension, AProgram: String;
++begin
++  if Assigned(OpenDocumentWidgetsetImplementation) then
++    Exit(OpenDocumentWidgetsetImplementation(APath));
++
++  if DirectoryExistsUTF8(APath) then
++    AProgram := FindDesktopProgram('files')
++  else if FileExistsUTF8(APath) then
++  begin
++    Extension := LowerCase(ExtractFileExt(APath));
++    case Extension of
++      '.htm', '.html', '.xhtml', '.svg':
++        AProgram := FindDesktopProgram('browser');
++      '.png', '.jpg', '.jpeg', '.gif', '.bmp', '.ico', '.webp':
++        AProgram := FindDesktopProgram('imageviewer');
++      '.txt', '.text', '.log', '.md', '.ini', '.cfg', '.conf', '.xml', '.json',
++      '.pas', '.pp', '.p', '.inc', '.lpr', '.lpi', '.lpk', '.lps', '.lfm':
++        AProgram := FindDesktopProgram('notepad');
++    else
++      AProgram := '';
++    end;
++  end
++  else
++    Exit(False);
++  Result := AProgram <> '';
++  if Result then
++    RunCmdFromPath(AProgram, QuotedStr(APath));
++end;

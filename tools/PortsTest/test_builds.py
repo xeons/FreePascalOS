@@ -391,6 +391,15 @@ class BuildTests(support.ScratchTestCase):
         self.assertEqual(sorted(database.installed_manifests(root)), ["app", "extra"])
         self.assertFalse(os.path.exists(self.package_path("data")))
 
+    def test_image_entries_on_some_processors(self):
+        self.make_tree({"misc/app": self.none_port("app"), "misc/pc": self.none_port("pc"),
+                        "misc/pi": self.none_port("pi")})
+        self.write("ports/image.list", "app\npc on x86_64\npi on aarch64\n")
+        root = self.path("image-root")
+        output = self.ports("install-to-image", "--root", root, "--list", self.path("ports/image.list"))
+        self.assertIn("SKIP pi: not on the x86_64 disk", output)
+        self.assertEqual(sorted(database.installed_manifests(root)), ["app", "pc"])
+
 
 if __name__ == "__main__":
     unittest.main()

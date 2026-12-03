@@ -280,7 +280,9 @@ def command_install_to_image(session, arguments):
     companions = []
     if arguments.list:
         for entry in image.read_entries(arguments.list):
-            if entry.companion is None:
+            if not entry.goes_on(session.layout.processor):
+                print(f"SKIP {entry.name}: not on the {session.layout.processor} disk")
+            elif entry.companion is None:
                 names.append(entry.name)
             else:
                 companions.append(entry)

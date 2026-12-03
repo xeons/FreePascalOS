@@ -34,6 +34,11 @@
 # the library instead of copying the units in.
 #
 # NATIVE_FPC=no leaves the compiler off the system disk.
+# NATIVE_FPC_PACKAGES names Free Pascal's packages (packages.mk) that go
+# on it: all of them on x86-64 (about 90 MB, a third of it
+# rtl-generics' generics.collections.ppu), the ones command line
+# programs use most on AArch64, whose system image is the Raspberry
+# Pi's RAM disk; "all" for every one.
 # NATIVE_FPC_LIBRARIES names the libraries whose units are installed
 # (by default the ones command line programs use; "all" for every one).
 
@@ -63,7 +68,13 @@ NATIVE_COMPILER := $(NATIVE_FPC_ROOT)/bin/$(NATIVE_COMPILER_NAME)
 NATIVE_FPC_DRIVER := $(NATIVE_FPC_ROOT)/bin/fpc
 NATIVE_FPC_CONFIGURATION := $(NATIVE_FPC_ROOT)/etc/fpc.cfg
 NATIVE_FPC_UNITS_STAMP := $(NATIVE_FPC_UNIT_ROOT)/.staged
-NATIVE_FPC_PACKAGES_STAMP := $(NATIVE_FPC_UNIT_ROOT)/fcl-process/.built
+
+# Free Pascal's packages (the FCL and the RTL's other packages),
+# compiled for FreePascalOS from the patched sources and installed as
+# ordinary units (linked into the programs that use them):
+# toolchain/fpc/packages/packages.mk.
+include toolchain/fpc/packages/packages.mk
+NATIVE_FPC_PACKAGES_STAMP := $(FPC_PACKAGE_STAMPS)
 
 # Library name and the folder its units were compiled into.
 NATIVE_FPC_DEFAULT_LIBRARIES := system cryptography coreutils
@@ -72,6 +83,11 @@ NATIVE_FPC_ALL_LIBRARIES := system cryptography coreutils audio drawing font con
 NATIVE_FPC_LIBRARIES ?= $(NATIVE_FPC_DEFAULT_LIBRARIES)
 ifeq ($(NATIVE_FPC_LIBRARIES),all)
   override NATIVE_FPC_LIBRARIES := $(NATIVE_FPC_ALL_LIBRARIES)
+endif
+ifeq ($(ARCH),arm64)
+  NATIVE_FPC_PACKAGES ?= rtl-objpas rtl-extra hash paszlib fcl-base fcl-process fcl-xml fcl-json fcl-net
+else
+  NATIVE_FPC_PACKAGES ?= all
 endif
 NATIVE_FPC_LIBRARY_FILES := $(addprefix $(USER_LIBRARY_OUTPUT)/lib,$(addsuffix .so,$(NATIVE_FPC_LIBRARIES)))
 
@@ -94,7 +110,7 @@ NATIVE_COMPILER_FLAGS := $(USER_FLAGS) -Fu$(RTL_USER_DIRECTORY) -Fu$(SYSTEM_LIBR
 	-d$(FPC_TARGET_CPU) -dGDB -dBROWSERLOG -dRELEASE -vw-n-
 
 .PHONY: native-fpc
-native-fpc: $(NATIVE_COMPILER) $(NATIVE_FPC_DRIVER) $(NATIVE_FPC_CONFIGURATION) $(NATIVE_FPC_UNITS_STAMP) \
+native-fpc: $(NATIVE_COMPILER) $(NATIVE_FPC_DRIVER) $(NATIVE_FPC_CONFIGURATION) $(NATIVE_FPC_CROSS_CONFIGURATION) $(NATIVE_FPC_UNITS_STAMP) \
 	$(NATIVE_FPC_PACKAGES_STAMP)
 
 $(PPUMOVE): $(CROSS_COMPILER)
@@ -130,6 +146,24 @@ $(NATIVE_FPC_CONFIGURATION): toolchain/fpc/fpc.cfg
 	@mkdir -p $(dir $@)
 	cp toolchain/fpc/fpc.cfg $@
 
+# The cross compiler's configuration for building FreePascalOS programs
+# on the host as the native compiler builds them on the system: the
+# units of the staged tree (the runtime library and system libraries as
+# living in their libraries, Free Pascal's packages), linked shared
+# against the libraries of the build. Tools that run the compiler
+# themselves take it through PPC_CONFIG_PATH (the Lazarus port's
+# lazbuild: ports/devel/lazarus).
+NATIVE_FPC_CROSS_CONFIGURATION_DIRECTORY := $(USER_BUILD_DIRECTORY)/fpc-cross
+NATIVE_FPC_CROSS_CONFIGURATION := $(NATIVE_FPC_CROSS_CONFIGURATION_DIRECTORY)/fpc.cfg
+NATIVE_FPC_CROSS_COMPILER := $(abspath $(firstword $(TARGET_FPC)))
+
+$(NATIVE_FPC_CROSS_CONFIGURATION): toolchain/fpc/fpc.mk Makefile
+	@mkdir -p $(dir $@)
+	@printf '%s\n' '# Free Pascal for FreePascalOS programs, from the host (toolchain/fpc/fpc.mk)' \
+		-Tfreepascalos $(wordlist 2,$(words $(TARGET_FPC)),$(TARGET_FPC)) \
+		'-Fu$(abspath $(NATIVE_FPC_UNIT_ROOT))/*' -XD '-Fl$(abspath $(USER_LIBRARY_OUTPUT))' -OoNOSTACKFRAME \
+		$(if $(filter arm64,$(ARCH)),-CE) > $@
+
 # The units: copies of the userland's, marked by ppumove as living in
 # their library (ppumove rewrites the copies in place; -b writes the
 # commands for making the library into pmove.sh instead of running
@@ -151,21 +185,6 @@ $(NATIVE_FPC_UNITS_STAMP): $(PPUMOVE) $(NATIVE_FPC_LIBRARY_FILES)
 	cp $(RTL_USER_DIRECTORY)/si_prc.ppu $(RTL_USER_DIRECTORY)/si_prc.o \
 		$(RTL_USER_DIRECTORY)/si_dll.ppu $(RTL_USER_DIRECTORY)/si_dll.o $(NATIVE_FPC_UNIT_ROOT)/rtl/
 	$(foreach library,$(NATIVE_FPC_LIBRARIES),$(call stage-library-units,$(library),$(USER_BUILD_DIRECTORY)/$(library),$(library)))
-	@touch $@
-
-# Free Pascal's packages, compiled for FreePascalOS from the patched
-# sources and installed as ordinary units (linked into the programs that
-# use them): fcl-process (TProcess and pipe streams, on the kernel's
-# processes and pipes: toolchain/fpc/packages/fcl-process).
-FCL_PROCESS_SOURCE := $(FPC_PACKAGE_SOURCE)/fcl-process/src
-FCL_PROCESS_PLATFORM_SOURCE := toolchain/fpc/packages/fcl-process/src/freepascalos
-
-$(NATIVE_FPC_PACKAGES_STAMP): $(NATIVE_FPC_UNITS_STAMP) $(wildcard $(FCL_PROCESS_PLATFORM_SOURCE)/*)
-	@rm -rf $(dir $@)
-	@mkdir -p $(dir $@)
-	$(TARGET_FPC) $(USER_FLAGS) -Fu$(RTL_USER_DIRECTORY) -Fu$(SYSTEM_LIBRARY_OBJECTS) \
-		-Fi$(FCL_PROCESS_PLATFORM_SOURCE) -Fi$(FCL_PROCESS_SOURCE) -Fu$(FCL_PROCESS_SOURCE) -vw-n- \
-		-FU$(dir $@) $(FCL_PROCESS_SOURCE)/process.pp
 	@touch $@
 
 # The host check (make native-fpc-test, part of make test): the staged
@@ -191,3 +210,28 @@ $(NATIVE_FPC_BUILD_DIRECTORY)/sample/InternalLinkSample: tools/NativeFpcTest/Int
 .PHONY: native-fpc-test
 native-fpc-test: $(NATIVE_FPC_TEST) native-fpc $(INTERNAL_LINK_SAMPLE)
 	$(NATIVE_FPC_TEST) $(FPC_TARGET_CPU) $(NATIVE_FPC_ROOT) $(INTERNAL_LINK_SAMPLE)
+
+# Free Pascal's packages against the system's runtime library (make
+# fpc-packages-test, part of make test): a program per group of packages
+# (tools/FpcPackagesTest: fcl-xml's DOM, XMLRead and XPath, fcl-json,
+# fcl-image writing and reading PNG, JPEG and BMP, fcl-process with
+# simpleipc, fcl-net and the sockets unit, fcl-db, fcl-web, fcl-res,
+# fcl-registry, fcl-passrc and fcl-js, fpmkunit knowing the target, the
+# smaller packages) compiled by the cross compiler with its configuration
+# for FreePascalOS programs, linked against the system's libraries, and
+# checked as programs the loader takes. Run on the system, each says
+# whether its classes worked ("PACKAGE: N checks passed").
+FPC_PACKAGES_TEST_DIRECTORY := $(NATIVE_FPC_BUILD_DIRECTORY)/packages-test
+FPC_PACKAGES_TEST_PROGRAMS := $(addprefix $(FPC_PACKAGES_TEST_DIRECTORY)/, \
+	$(basename $(notdir $(wildcard tools/FpcPackagesTest/*Sample.pas))))
+
+$(FPC_PACKAGES_TEST_DIRECTORY)/%: tools/FpcPackagesTest/%.pas tools/FpcPackagesTest/SampleChecks.pas \
+		$(NATIVE_FPC_PACKAGES_STAMP) $(NATIVE_FPC_CROSS_CONFIGURATION)
+	@rm -rf $(FPC_PACKAGES_TEST_DIRECTORY)/units-$*
+	@mkdir -p $(FPC_PACKAGES_TEST_DIRECTORY)/units-$*
+	$(TARGET_FPC) -n @$(NATIVE_FPC_CROSS_CONFIGURATION) -vew -Futools/FpcPackagesTest \
+		-FU$(FPC_PACKAGES_TEST_DIRECTORY)/units-$* -o$@ $<
+
+.PHONY: fpc-packages-test
+fpc-packages-test: $(NATIVE_FPC_TEST) native-fpc $(FPC_PACKAGES_TEST_PROGRAMS)
+	$(NATIVE_FPC_TEST) $(FPC_TARGET_CPU) $(NATIVE_FPC_ROOT) $(FPC_PACKAGES_TEST_PROGRAMS)

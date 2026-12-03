@@ -1,0 +1,43 @@
+--- a/fppkg/src/pkgglobals.pp	2026-12-02 21:00:48.088889745 -0600
++++ b/fppkg/src/pkgglobals.pp	2026-12-02 21:00:48.101060599 -0600
+@@ -13,7 +13,7 @@
+   fpmkunit;
+ 
+ Const
+-{$ifdef unix}
++{$if defined(unix) or defined(freepascalos)}
+   ExeExt = '';
+   AllFiles='*';
+ {$else unix}
+@@ -121,7 +121,7 @@
+ 
+ function FPPkgGetVendorName:string;
+ begin
+-{$ifdef unix}
++{$if defined(unix) or defined(freepascalos)}
+   result:='fpc';
+ {$else}
+   result:='FreePascal'
+--- a/fppkg/src/pkgoptions.pp	2026-12-02 21:00:48.089889739 -0600
++++ b/fppkg/src/pkgoptions.pp	2026-12-02 21:01:00.910678828 -0600
+@@ -987,7 +987,8 @@
+   FOptionParser.Values['AppConfigDir'] := GetFppkgConfigDir(false);
+   FOptionParser.Values['UserDir'] := GetUserDir;
+   FSaveInifileChanges := True;
+-  {$ifdef unix}
++  // FreePascalOS lays its units out as Unix does (/usr/lib/fpc/<version>)
++  {$if defined(unix) or defined(freepascalos)}
+   FLocalInstallDir:='{LocalPrefix}'+'lib'+PathDelim+'fpc'+PathDelim+'{CompilerVersion}'+PathDelim;
+   FGlobalInstallDir:='{GlobalPrefix}'+'lib'+PathDelim+'fpc'+PathDelim+'{CompilerVersion}'+PathDelim;
+   {$else unix}
+@@ -1132,8 +1133,8 @@
+ 
+   // Use the same algorithm as the compiler, see options.pas
+   // Except that the prefix is extracted and GlobalInstallDir is set using
+-  // that prefix
+-{$ifdef Unix}
++  // that prefix (FreePascalOS's is /usr, as on Unix)
++{$if defined(Unix) or defined(freepascalos)}
+   FGlobalPrefix:='/usr/local/';
+   if not DirectoryExists(FGlobalPrefix+'lib/fpc/'+FCompilerVersion+'/') and
+      DirectoryExists('/usr/lib/fpc/'+FCompilerVersion+'/') then

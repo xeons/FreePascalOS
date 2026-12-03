@@ -1,0 +1,11 @@
+--- a/components/codetools/fileprocs.pas
++++ b/components/codetools/fileprocs.pas
+@@ -259,7 +259,7 @@
+ implementation
+ 
+ // to get more detailed error messages consider the os
+-{$IF not (defined(Windows) or defined(HASAMIGA))}
++{$IF not (defined(Windows) or defined(HASAMIGA) or defined(FreePascalOS))}
+ uses
+   Unix;
+ {$ENDIF}

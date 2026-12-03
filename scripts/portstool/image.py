@@ -27,7 +27,9 @@ ports/image.list names the ports the system disk carries: one port a
 line (name, name@flavor or category/name), # comments. "PORT with
 OTHER" puts PORT on the disk only when OTHER goes on it (OTHER's package
 could be built here): data that is no use without a program, such as
-game data without the game, is left out with it.
+game data without the game, is left out with it. "PORT on PROCESSOR"
+(x86_64, aarch64, or several joined by commas) puts it only on those
+processors' disks: the AArch64 disk is the Raspberry Pi's RAM disk.
 """
 
 import os
@@ -42,11 +44,16 @@ class ImageError(PortError):
 
 
 class ImageEntry:
-    """A line of the list: a port, and the port it goes with (or None)."""
+    """A line of the list: a port, the port it goes with (or None), and
+    the processors whose disks it goes on (None: every one)."""
 
-    def __init__(self, name, companion=None):
+    def __init__(self, name, companion=None, processors=None):
         self.name = name
         self.companion = companion
+        self.processors = processors
+
+    def goes_on(self, processor):
+        return self.processors is None or processor in self.processors
 
 
 def read_entries(path):
@@ -60,8 +67,11 @@ def read_entries(path):
                 entries.append(ImageEntry(words[0]))
             elif len(words) == 3 and words[1] == "with":
                 entries.append(ImageEntry(words[0], words[2]))
+            elif len(words) == 3 and words[1] == "on":
+                entries.append(ImageEntry(words[0], processors=words[2].split(",")))
             else:
-                raise ImageError(f"{path}:{number}: PORT or PORT with OTHER, not {line.strip()!r}")
+                raise ImageError(f"{path}:{number}: PORT, PORT with OTHER or PORT on PROCESSOR, "
+                                 f"not {line.strip()!r}")
     return entries
 
 

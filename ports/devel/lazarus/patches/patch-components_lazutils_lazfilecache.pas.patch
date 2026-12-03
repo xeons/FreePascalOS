@@ -1,0 +1,19 @@
+--- a/components/lazutils/lazfilecache.pas
++++ b/components/lazutils/lazfilecache.pas
+@@ -426,13 +426,14 @@
+ 
+ function TFileStateCache.GetPhysicalFilenameCached(const AFileName: string;
+   EmptyOnError: boolean): string;
+-{$IFDEF Unix}
++// FreePascalOS has symbolic links, followed as on Unix
++{$IF defined(Unix) or defined(FreePascalOS)}
+ var
+   AFile: TFileStateCacheItem;
+   Dummy: Boolean;
+ {$ENDIF}
+ begin
+-  {$IFDEF Unix}
++  {$IF defined(Unix) or defined(FreePascalOS)}
+   Dummy := False;
+   if Check(AFilename,fsciPhysical,AFile,Dummy) then begin
+     Result:=AFile.PhysicalFilename;

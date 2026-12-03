@@ -161,7 +161,18 @@ in `toolchain/fpc`:
   GNU ld does);
 - `0004-ppudump-target-names.patch`: ppudump names the new targets;
 - `0005-units-in-shared-libraries.patch`: a unit that lives in a shared
-  library (see below) brings its library into the link.
+  library (see below) brings its library into the link;
+- `0006-smart-linking-with-units-in-libraries.patch`: smart linking
+  (`-XX`, which Lazarus's release build modes ask for) keeps a
+  FreePascalOS program linked against the libraries its units live in
+  (for other targets `-XX` drops `-XD`, and the runtime library's
+  objects are not on the system to link statically) and smart links
+  the other units; a unit marked as living in a shared library is not
+  looked for as an object;
+- `0007-environment-variables-of-other-systems.patch`: `GetEnvPChar`
+  of a system that is neither Unix nor Windows copied from the first
+  character of an empty variable's value, which has none; the native
+  compiler crashed expanding `$...$` in a message (compiling LazUtils).
 
 `toolchain/fpc/prepare-source.sh` copies the compiler sources from
 `FPC_SOURCE` (the fpc-src package, Debian's and Ubuntu's fpc-source in
@@ -257,10 +268,15 @@ into every program and library.
 | `/etc/fpc.cfg` | `-Fu/usr/lib/fpc/$fpcversion/units/$fpctarget/*`, `-XD`, `-Fl/lib`, `-OoNOSTACKFRAME` (frames for back traces), `-CE` on AArch64, `-l -viwn` |
 | `/usr/lib/fpc/3.2.2/units/<cpu>-freepascalos/rtl` | the runtime library's units (libsystem) and `si_prc`, `si_dll` with their objects |
 | `.../system`, `cryptography`, `coreutils` | the units of those libraries (`NATIVE_FPC_LIBRARIES`, `all` for every library's) |
-| `.../fcl-process` | TProcess and the pipe streams, ordinary units |
+| `.../fcl-base`, `fcl-xml`, `fcl-process`, `rtl-extra` ... | Free Pascal's packages (below), ordinary units; `NATIVE_FPC_PACKAGES` names those on the disk |
 
-About 11 MB in all (the system disk grows to fit);
-`NATIVE_FPC=no` leaves it out. The compiler and the driver are linked
+About 100 MB in all on x86-64 with every package (a third of it
+rtl-generics' `generics.collections.ppu`, as in any Free Pascal 3.2.2
+installation), 11 MB without them; on AArch64, whose system image is
+the Raspberry Pi's RAM disk, `NATIVE_FPC_PACKAGES` defaults to the
+packages command line programs use most (rtl-objpas, rtl-extra, hash,
+paszlib, fcl-base, fcl-process, fcl-xml, fcl-json, fcl-net). The system
+disk grows to fit; `NATIVE_FPC=no` leaves it all out. The compiler and the driver are linked
 by GNU ld from the host's cross compilation like the other programs.
 Programs a user compiles are linked by the internal linker on x86-64.
 
@@ -280,14 +296,67 @@ script, then needs GNU `as` and `ld` in `PATH` (the binutils port for
 `*-freepascalos`); without them `fpc -s` stops after writing
 `ppas.sh`.
 
+### Free Pascal's packages
+
+The packages the Lazarus IDE, its default packages and lazbuild use
+(found from what LazUtils, CodeTools, the LCL, the IDE and its packages
+`use`) are compiled for FreePascalOS from the 3.2.2 sources into the
+native compiler's unit tree, one folder each, as ordinary units linked
+into the programs that use them (`toolchain/fpc/packages/packages.mk`,
+included by `fpc.mk`; `make fpc-packages`):
+
+| Package | What, and what is the system's own |
+|---|---|
+| rtl-objpas | the units the runtime library lacks: FmtBCD, StdConvs, WideStrUtils, Nullable, Rtti |
+| rtl-extra | `sockets` on the kernel's network sockets (Sys.Sockets) and local sockets (Sys.LocalSockets: `AF_UNIX`, paths and abstract names), translating `sockaddr_in`, `sockaddr_in6` and `sockaddr_un`; `serial` on the serial ports' controls; ucomplex, objects, matrix, real48utils |
+| rtl-console | crt, keyboard, video and mouse on the system's terminals (`TerminalIO`: raw mode through termio, ANSI escape sequences out, VT100 and xterm key sequences in); no mouse (the terminals report none) |
+| rtl-generics, rtl-unicode | Generics.Collections and friends; the bidi units |
+| hash, paszlib, pasjpeg, libtar, tplylib, regexpr | as they are |
+| fcl-base | in full; `TEventLog`'s system log is a file in `/var/log` (the system has no log daemon) |
+| fcl-xml, fcl-json, fcl-image, fcl-res, fcl-passrc, fcl-js | as they are (fcl-image without FreeType) |
+| fcl-registry | TRegistry in an XML file (xmlreg), as everywhere but Windows |
+| fcl-extra | daemons as the service manager's services: `--background` starts the program again detached, end requests (Sys.Termination) stop the daemons |
+| fcl-process | TProcess and pipes (above); simpleipc on local sockets: the server listens on `fpc-simpleipc/ID` in the abstract namespace (with `-PID` unless Global), a client connects and writes each message, whole messages are read as they come |
+| fcl-net | ssockets with FreePascalOS branches (patch: Unix sockets on local sockets, non-blocking connects and the accept loop on `SocketWaits`, the kernel's socket waits, timeouts in milliseconds); the resolver's host lookups on Sys.HostNames, a table of well-known services |
+| fcl-db | the base: datasets (the LCL's data controls use them), in-memory, CSV, SDF and JSON datasets, the SQL parser, sqldb's framework without the client libraries' connections; not TDbf (its file locking is Unix's or Windows') |
+| fcl-web | the base: HTTP definitions, the HTTP client and server, routes, sessions, JSON-RPC (no server module glue) |
+| fcl-fpcunit, chm | the test framework; CHM files (the IDE's help) |
+| fpmkunit, fppkg | fpmake's unit knowing `freepascalos` as a target, and fppkg's (the IDE's package configuration uses them), with FreePascalOS paths laid out as Unix's (patches) |
+
+`toolchain/fpc/prepare-packages.sh` copies the packages from
+`FPC_SOURCE/packages` into `build/<arch>/fpc/package-source`, lays
+`toolchain/fpc/packages/<package>/` over them (the platform layers,
+mostly `src/freepascalos/`: the FreePascalOS variant of a package's
+per-system include files and units, on the system's own calls) and
+applies `toolchain/fpc/packages/patches/*.patch` (fpmkunit's target
+list, ssockets' and fppkg's FreePascalOS branches). Each package's
+units are compiled with `USER_FLAGS` against the runtime library and
+the system's units, a unit list and the packages it needs each, so the
+units are checked against the same RTL as the userland. Left out:
+other systems' interfaces (winunits, x11, gtk ...), C library bindings
+(fcl-db's connections, openssl, iconvenc), fcl-async (epoll and kqueue;
+nothing here uses it), the web servers' module glue, rtl-extra's ipc
+(System V IPC) and printer, fpindexer.
+
+For tools on the host that run the compiler themselves (lazbuild),
+`fpc.mk` writes the cross compiler's configuration for FreePascalOS
+programs, `build/<arch>/user/fpc-cross/fpc.cfg` (`-Tfreepascalos`, the
+staged unit tree with its packages, `-XD -Fl` the build's libraries):
+`PPC_CONFIG_PATH` pointing at its folder makes `build/toolchain/ppcx64`
+build programs as `/bin/fpc` builds them on the system. The ports reach
+the packages through `fpc_packages` and this configuration through
+`${FPC_CROSS_CONFIGURATION}` (ports/README.md).
+
 ### Ports
 
-The ports framework (`ports/`, `scripts/ports.py`, `pkg`) has not
-landed yet, so the port is a self-contained piece for it to wrap:
-inputs `FPC_SOURCE` and the userland's build, `toolchain/fpc/` holding
-the patches and new files, `prepare-source.sh`, `fpc.mk` and the
-configuration, output the staged tree `build/<arch>/user/fpc-root`
-(laid out as installed).
+The compiler itself is not a port but part of the build: inputs
+`FPC_SOURCE` and the userland's build, `toolchain/fpc/` holding the
+patches and new files, `prepare-source.sh`, `prepare-packages.sh`,
+`fpc.mk`, `packages/packages.mk` and the configuration, output the
+staged tree `build/<arch>/user/fpc-root` (laid out as installed), which
+the system disk copies. Ports build on it: an fpc port names Free
+Pascal's packages with `fpc_packages`, and devel/lazarus (lazbuild)
+runs the cross compiler with the cross configuration (above).
 
 ### Tests
 
@@ -304,9 +373,61 @@ FreePascalOS units marked as living in their library while `si_prc` is
 not, and links a sample program with the internal linker and checks it
 the same way.
 
+`make fpc-packages-test` (part of `make test`) compiles a program per
+group of packages against the system's units with the cross
+configuration (`tools/FpcPackagesTest`: fcl-base; fcl-xml's DOM,
+XMLRead, XMLWrite and XPath; fcl-json; fcl-image writing and reading
+PNG, JPEG and BMP; fcl-res; fcl-registry; fcl-process with simpleipc;
+fcl-net with a TCP echo over the loopback and a local socket pair;
+fcl-db; fcl-web; fcl-passrc and fcl-js; fpmkunit and fppkg; rtl-console
+decoding keys; the smaller packages) and checks them as programs the
+loader takes, and that the packages' units are ordinary FreePascalOS
+units. Run on the system, each prints `PACKAGE: N checks passed`; all
+of them did on x86-64. A coretest line has lazbuild (the lazarus port,
+on the system disk) build a LazUtils project with `/bin/fpc` and runs
+it.
+
 ### Towards Lazarus
 
-The IDE and the LCL come later; what they need:
+Done: Free Pascal's packages the IDE uses (above), and Lazarus 4.8
+taught the `freepascalos` target with its non-graphical parts running
+here: the devel/lazarus port builds lazbuild, LazUtils, CodeTools,
+BuildIntf, the IDE's configuration packages and the LCL with its
+`nogui` widget set for FreePascalOS, and on the system lazbuild builds
+projects with `/bin/fpc`, compiling the packages they require first
+(docs/Lazarus.md, "Building"). The port's 21 patches give Lazarus
+branches of its own for the system where it asks for Unix or Windows:
+
+- LazUtils: `freepascaloslazfileutils.inc` (file names and sizes,
+  symbolic links followed with Sys.Files, executable, readable and
+  writable by `CheckPathAccess`, file descriptions from the node's
+  kind and mode), FileUtil and lazsysutils without Unix units (`Now` is
+  UTC here), the processor count from Sys.SystemUsage, the file cache
+  following links as on Unix;
+- CodeTools: `freepascalos` (and `FreePascalOS`) in the lists of
+  systems, `x86_64-` and `aarch64-freepascalos-nogui` among the
+  combinations; the target's defines come from the compiler, as for
+  every target;
+- the IDE's packages: `include/freepascalos/lazconf.inc` (Lazarus in
+  `/usr/local/share/lazarus`, the configuration in `~/.lazarus` and
+  `/usr/local/etc/lazarus`, the system's browser), `.so` libraries with
+  `lib`, IDEProcs' backups with the file's mode (Sys.Files) and the host
+  name (Sys.Information), absolute paths and links in the search path
+  code, `FreePascalOS` in the build dialog's systems;
+- the LCL: OpenURL and OpenDocument on the system's desktop programs
+  (the Browser, Files, Notepad, the Image Viewer), `nogui` as the
+  default widget set until the system's exists, `/` as the file
+  dialogs' root, the property storages in the home folder.
+
+Where a Unix branch was right (paths written as on Unix, symbolic
+links, the home folder), the patch says why. lazbuild for the system is
+built by a lazbuild for the build machine, made from the same patched
+sources, with `--os=freepascalos` and the cross configuration: the way
+the IDE will be built, `lazbuild --os=freepascalos --ws=freepascalos
+--compiler=build/toolchain/ppcx64 ide/lazarus.lpi` with
+`PPC_CONFIG_PATH` set.
+
+What is left:
 
 - **A widget set over libwindowing and libcontrols** (`lcl/interfaces/
   freepascalos`, `LCLPlatform` `lpFreePascalOS`): a `TWidgetSet`
@@ -316,19 +437,14 @@ The IDE and the LCL come later; what they need:
   and GDI calls (`LCLIntf`: device contexts, pens, brushes, fonts,
   regions, bitmaps) onto libdrawing's surfaces and libfont, the message
   loop onto the display server's events, the clipboard, timers, the
-  cursor, and DPI from the display's scale. Lazarus itself has to learn
-  the OS name in its target lists (`IDEProcs`, codetools'
-  `DefineTemplates`, `lazbuild`), as fpmake's `TOS` and fpcmake's list
-  have to.
-- **Packages the IDE needs**, compiled as fcl-process is: rtl-objpas,
-  fcl-base, fcl-process (done), fcl-xml (configuration files), fcl-json,
-  fcl-image and fcl-res (icons, resources), fcl-registry (XML
-  registry), fcl-extra, paszlib, fcl-db and fcl-web for packages built
-  on them, simpleipc (one instance), and Lazarus's own LazUtils,
-  CodeTools, SynEdit, IDEIntf and BuildIntf over them; units like
-  `fileutil` take their Unix paths unless taught this system (`dynlibs`,
-  `dos` and a LazUtils compatible `Masks` are in the runtime library,
-  see "The runtime library").
+  cursor, and DPI from the display's scale; then `lpFreePascalOS` as
+  the default (`lclplatformdef.pas`, `nogui` for now) and in the
+  combinations.
+- **Line information** (`-gl`, which new projects' debug modes use):
+  Free Pascal's `lnfodwrf` reads the DWARF line tables through
+  `exeinfo`, which needs to find a module's file and load address here
+  (the runtime has them: `CallGetProcessModules`); until then such
+  projects need `-gl` off.
 - **Debugging**: the IDE's debugger needs either GDB (a port) or FpDebug
   taught the system's process control: stopping another process,
   reading and writing its memory and registers, breakpoints and single
@@ -15598,6 +15714,15 @@ before binding again); abstract names go with their socket. Credentials
 (`SO_PEERCRED`) are those of whoever made the peer: the connecting
 process for a server's end, the listener's maker for the client, each
 other's for a pair.
+
+Pascal programs reach them through `Sys.LocalSockets` (libsystem):
+`CreateLocalSocket`, `CreateLocalSocketPair`, `BindLocalSocket` and
+`ConnectLocalSocket` with a `TAbiLocalSocketName` (`MakeLocalSocketName`
+for a path or, with `Abstract`, a name in the abstract namespace),
+`SendLocalMessage` and `ReceiveLocalMessage`, the name, the peer's name
+and credentials, and the kind; listening, accepting and waiting are
+Sys.Sockets' as for network sockets. Free Pascal's sockets unit
+(`AF_UNIX`) and simpleipc are built on it ("Free Pascal's packages").
 ### Event descriptors (260-269)
 
 eventfd, timerfd, signalfd, epoll and inotify are kernel objects behind

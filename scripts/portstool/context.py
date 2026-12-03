@@ -117,6 +117,11 @@ class BuildContext:
             values["BUILD"] = self.build_tree
         except PortError:
             pass
+        if self.port.toolchain == "fpc":
+            settings = self.fpc_settings
+            values["FPC_CROSS_COMPILER"] = settings.cross_compiler
+            values["FPC_CROSS_CONFIGURATION"] = settings.cross_configuration
+            values["FPC_PACKAGE_UNITS"] = settings.package_units
         return values
 
     def expand(self, text):

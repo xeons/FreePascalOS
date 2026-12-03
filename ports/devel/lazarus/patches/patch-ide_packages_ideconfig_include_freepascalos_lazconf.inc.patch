@@ -1,0 +1,117 @@
+--- /dev/null
++++ b/ide/packages/ideconfig/include/freepascalos/lazconf.inc
+@@ -0,0 +1,114 @@
++{%MainUnit ../../lazconf.pp}
++
++{***************************************************************************
++                               lazconf.inc
++
++ FreePascalOS specific include file for the IDE
++
++ ***************************************************************************
++
++ ***************************************************************************
++ *                                                                         *
++ *   This source is free software; you can redistribute it and/or modify   *
++ *   it under the terms of the GNU General Public License as published by  *
++ *   the Free Software Foundation; either version 2 of the License, or     *
++ *   (at your option) any later version.                                   *
++ *                                                                         *
++ *   This code is distributed in the hope that it will be useful, but      *
++ *   WITHOUT ANY WARRANTY; without even the implied warranty of            *
++ *   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU     *
++ *   General Public License for more details.                              *
++ *                                                                         *
++ *   A copy of the GNU General Public License is available on the World    *
++ *   Wide Web at <http://www.gnu.org/copyleft/gpl.html>. You can also      *
++ *   obtain it by writing to the Free Software Foundation,                 *
++ *   Inc., 51 Franklin Street - Fifth Floor, Boston, MA 02110-1335, USA.   *
++ *                                                                         *
++ ***************************************************************************
++}
++{ FreePascalOS keeps the system's own programs in /bin and /app and ported
++  software, Lazarus among it, under /usr/local; the native compiler's
++  units are in /usr/lib/fpc/<version>. Paths are written as on Unix. }
++
++const
++  DefaultFPCSrcDirs: array[1..6] of string = (
++    // search first for sources with right version
++    '/usr/local/share/fpcsrc/$(FPCVer)',
++    '/usr/share/fpcsrc/$(FPCVer)',
++    // then search for global paths
++    '/usr/local/share/fpcsrc',
++    '/usr/share/fpcsrc',
++    '/usr/lib/fpc/src',
++    '/usr/local/lib/fpc/src'
++    );
++
++  DefaultLazarusSrcDirs: array[1..4] of string = (
++    '/usr/local/share/lazarus',
++    '/usr/local/lib/lazarus',
++    '~/pascal/lazarus',
++    '~/lazarus'
++    );
++
++var
++  PrimaryConfigPath,
++  SecondaryConfigPath: string;
++
++procedure GetDefaultLCLLibPaths(List: TStrings);
++begin
++end;
++
++function FindDefaultMakePath: string;
++begin
++  Result:=FindDefaultExecutablePath('make');
++end;
++
++function GetDefaultCompiledUnitExt(FPCVersion, FPCRelease: integer): string;
++begin
++  Result:='.ppu';
++end;
++
++// A running program's file can be replaced or removed.
++function OSLocksExecutables: boolean;
++begin
++  Result:=false;
++end;
++
++function GetDefaultTestBuildDirectory: string;
++begin
++  Result:='~/tmp/';
++end;
++
++procedure GetDefaultMakeFilenames(List: TStrings);
++begin
++  AddFilenameToList(List,'/usr/local/bin/make');
++end;
++
++procedure GetDefaultTestBuildDirs(List: TStrings);
++begin
++  AddFilenameToList(List,'~/tmp/');
++  AddFilenameToList(List,'/tmp/');
++end;
++
++// The system's web browser, in its program folder.
++procedure GetDefaultBrowser(var Browser, Params: string);
++begin
++  Params:='%s';
++  Browser:='/app/browser/browser';
++  if not FileExistsUTF8(Browser) then
++    Browser:='';
++end;
++
++{---------------------------------------------------------------------------
++  procedure InternalInit;
++ ---------------------------------------------------------------------------}
++procedure InternalInit;
++begin
++  // Only the slash is a directory separator.
++  // The RTL defines AllowDirectorySeparators ['/','\'] for historical reasons.
++  AllowDirectorySeparators:=['/'];
++
++  PrimaryConfigPath:=ExpandFileNameUTF8('~/.lazarus');
++  SecondaryConfigPath:='/usr/local/etc/lazarus';
++end;
++
++// included by lazconf.pp

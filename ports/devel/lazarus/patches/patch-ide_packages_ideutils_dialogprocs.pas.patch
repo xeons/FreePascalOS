@@ -1,0 +1,41 @@
+--- a/ide/packages/ideutils/dialogprocs.pas
++++ b/ide/packages/ideutils/dialogprocs.pas
+@@ -127,6 +127,10 @@
+ uses
+   baseunix;
+ {$ENDIF}
++{$IFDEF FreePascalOS}
++uses
++  Abi.SystemCalls, Sys.Files;
++{$ENDIF}
+ 
+ function BackupFileInteractive(const Filename: string): TModalResult;
+ begin
+@@ -500,10 +504,25 @@
+ 
+ function CreateSymlinkInteractive(const LinkFilename, TargetFilename: string;
+   ErrorButtons: TMsgDlgButtons): TModalResult;
+-begin
+-  {$IFDEF Unix}
++{$IFDEF FreePascalOS}
++var
++  CurrentTarget: string;
++{$ENDIF}
++begin
++  {$IF defined(Unix)}
+   if FpReadLink(LinkFilename)=TargetFilename then exit(mrOk);
+   while FPSymLink(PChar(TargetFilename),PChar(LinkFilename)) <> 0 do begin
++    Result:=LazMessageWorker(lisCodeToolsDefsWriteError,
++      Format(lisUnableToCreateLinkWithTarget, [LinkFilename, TargetFilename]),
++      mtError,ErrorButtons+[mbCancel,mbRetry],'');
++    if Result<>mrRetry then exit;
++  end;
++  InvalidateFileStateCache;
++  Result:=mrOk;
++  {$ELSEIF defined(FreePascalOS)}
++  if (ReadLinkTarget(LinkFilename, CurrentTarget)=ErrorNone)
++  and (CurrentTarget=TargetFilename) then exit(mrOk);
++  while Sys.Files.CreateSymbolicLink(PChar(TargetFilename),PChar(LinkFilename)) <> ErrorNone do begin
+     Result:=LazMessageWorker(lisCodeToolsDefsWriteError,
+       Format(lisUnableToCreateLinkWithTarget, [LinkFilename, TargetFilename]),
+       mtError,ErrorButtons+[mbCancel,mbRetry],'');

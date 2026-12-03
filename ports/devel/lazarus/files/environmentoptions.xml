@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Lazarus's settings for every user (/usr/local/etc/lazarus, Lazarus's
+     secondary configuration on FreePascalOS): copied into ~/.lazarus the
+     first time lazbuild (or the IDE) runs. The Lazarus sources the
+     package installs, and the native Free Pascal compiler. -->
+<CONFIG>
+  <EnvironmentOptions>
+    <Version Value="112"/>
+    <LazarusDirectory Value="/usr/local/share/lazarus"/>
+    <CompilerFilename Value="/bin/fpc"/>
+    <TestBuildDirectory Value="/tmp/"/>
+  </EnvironmentOptions>
+</CONFIG>

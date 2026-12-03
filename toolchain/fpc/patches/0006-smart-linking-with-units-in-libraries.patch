@@ -1,0 +1,34 @@
+--- a/compiler/link.pas
++++ b/compiler/link.pas
+@@ -410,9 +410,12 @@
+                  else
+                    mask:=mask or link_static;
+                end;
+-              { smart linking ? }
++              { smart linking ? (not for a unit whose code is in a shared
++                library it is linked against) }
+ 
+-              if (cs_link_smart in current_settings.globalswitches) then
++              if (cs_link_smart in current_settings.globalswitches) and
++                 not ((cs_link_shared in current_settings.globalswitches) and
++                      ((flags and uf_shared_linked)<>0)) then
+                begin
+                  if (flags and uf_smart_linked)=0 then
+                   begin
+--- a/compiler/options.pas
++++ b/compiler/options.pas
+@@ -2652,7 +2652,13 @@
+                         undef_system_macro('FPC_LINK_DYNAMIC');
+                         exclude(init_settings.globalswitches,cs_link_static);
+                         include(init_settings.globalswitches,cs_link_smart);
+-                        exclude(init_settings.globalswitches,cs_link_shared);
++                        { FreePascalOS's runtime library and system units
++                          are in shared libraries: they stay linked shared,
++                          the other units are smart linked }
++                        if target_info.system in systems_freepascalos then
++                          include(init_settings.globalswitches,cs_link_shared)
++                        else
++                          exclude(init_settings.globalswitches,cs_link_shared);
+                         LinkTypeSetExplicitly:=true;
+                       end;
+                     '-' :

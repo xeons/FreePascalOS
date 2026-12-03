@@ -1,0 +1,12 @@
+--- a/lcl/lclintf.pas
++++ b/lcl/lclintf.pas
+@@ -217,6 +217,9 @@
+ {$IFDEF HASAMIGA}
+   {$I sysenvapis_amiga.inc}
+ {$ENDIF}
++{$IFDEF FreePascalOS}
++  {$I sysenvapis_freepascalos.inc}
++{$ENDIF}
+ {$IFDEF UNIX}
+   {$IFDEF darwin}
+     {$I sysenvapis_mac.inc}

@@ -101,6 +101,7 @@
             "search_paths": {"type": "array", "items": {"type": "string"}},
             "include_paths": {"type": "array", "items": {"type": "string"}},
             "fpc_source_paths": {"type": "array", "items": {"type": "string"}, "description": "Folders of the Free Pascal source tree (FPC_SOURCE) to find units in, e.g. packages/fcl-base/src."},
+            "fpc_packages": {"type": "array", "items": {"type": "string", "pattern": "^[a-z0-9-]+$"}, "description": "Free Pascal's packages built for the system (toolchain/fpc/packages/packages.mk: fcl-xml, fcl-json, ...), from the native compiler's unit tree."},
             "libraries": {"type": "array", "items": {"type": "string"}, "description": "System libraries (lib<name>.so) to compile and link against, besides system, cryptography and coreutils."},
             "flags": {"type": "array", "items": {"type": "string"}},
             "defines": {"type": "array", "items": {"type": "string"}}

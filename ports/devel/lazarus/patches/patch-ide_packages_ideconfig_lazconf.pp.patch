@@ -1,0 +1,30 @@
+--- a/ide/packages/ideconfig/lazconf.pp
++++ b/ide/packages/ideconfig/lazconf.pp
+@@ -383,7 +383,8 @@
+       'openbsd',
+       'netbsd',
+       'dragonfly',
+-      'haiku':
++      'haiku',
++      'freepascalos':
+          Result:='.so';
+       'browser',
+       'nodejs',
+@@ -411,7 +412,8 @@
+   'ios',
+   'solaris',
+   'haiku',
+-  'android': Result:='lib';
++  'android',
++  'freepascalos': Result:='lib';
+   end;
+ end;
+ 
+@@ -437,6 +439,7 @@
+   or (CompareText(TargetOS,'netbsd')=0)
+   or (CompareText(TargetOS,'openbsd')=0)
+   or (CompareText(TargetOS,'dragonfly')=0)
++  or (CompareText(TargetOS,'freepascalos')=0)
+   then
+     Result:=ExtractFilePath(Result)+lowercase(ExtractFileName(Result));
+ end;

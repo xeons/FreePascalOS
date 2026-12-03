@@ -1,0 +1,28 @@
+--- a/components/lazutils/utf8process.pp
++++ b/components/lazutils/utf8process.pp
+@@ -74,6 +74,8 @@
+ {$ELSEIF defined(linux)}
+ {$linklib c}
+ uses ctypes;
++{$ELSEIF defined(FreePascalOS)}
++uses Sys.SystemUsage;
+ {$ENDIF}
+ 
+ {$IFDEF Linux}
+@@ -131,6 +133,16 @@
+   begin
+     Result:=sysconf(_SC_NPROCESSORS_CONF);
+   end;
++{$ELSEIF defined(FreePascalOS)}
++var
++  Usage: TSystemUsage;
++begin
++  Result:=1;
++  if GetSystemUsage(Usage)=0 then
++    Result:=OnlineProcessors(Usage);
++  if Result<1 then
++    Result:=1;
++end;
+ 
+ {$ELSE}
+   begin

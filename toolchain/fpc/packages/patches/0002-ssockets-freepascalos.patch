@@ -1,0 +1,247 @@
+--- a/fcl-net/src/ssockets.pp	2026-12-02 20:57:57.737280945 -0600
++++ b/fcl-net/src/ssockets.pp	2026-12-02 21:00:01.122519589 -0600
+@@ -203,7 +203,7 @@
+     Property Host : string Read FHost;
+   end;
+ 
+-{$ifdef Unix}
++{$if defined(Unix) or defined(FreePascalOS)}
+ 
+   { TUnixServer }
+ 
+@@ -228,7 +228,7 @@
+   TBlockingModes = Set of TBlockingMode;
+   TCheckTimeoutResult = (ctrTimeout,ctrError,ctrOK);
+ 
+-{$if defined(unix) or defined(windows)}
++{$if defined(unix) or defined(windows) or defined(FreePascalOS)}
+ {$DEFINE HAVENONBLOCKING}
+ {$endif}
+   TInetSocket = Class(TSocketStream)
+@@ -248,7 +248,7 @@
+     Property Port : Word Read FPort;
+   end;
+ 
+-{$ifdef Unix}
++{$if defined(Unix) or defined(FreePascalOS)}
+ 
+   TUnixSocket = Class(TSocketStream)
+   Private
+@@ -272,8 +272,24 @@
+ {$ifdef windows}
+   winsock2, windows,
+ {$endif}
++{$ifdef FreePascalOS}
++  SocketWaits,
++{$endif}
+   resolve;
+ 
++{$ifdef FreePascalOS}
++{ The system waits on a socket with SocketWaits, not select: these stand
++  in for select's sets and time in the code shared with Unix and Windows,
++  and hold nothing. }
++Type
++  TFDSet = record end;
++  PFDSet = ^TFDSet;
++  TTimeVal = record
++    tv_sec, tv_usec : Longint;
++  end;
++  PTimeVal = ^TTimeVal;
++{$endif}
++
+ Const
+   SocketWouldBlock = -2;
+   SocketBlockingMode = 0;
+@@ -432,7 +448,7 @@
+ end;
+ 
+ procedure TSocketStream.GetSockOptions;
+-{$ifdef windows}
++{$if defined(windows) or defined(FreePascalOS)}
+ var
+   opt: DWord;
+   olen: tsocklen;
+@@ -443,7 +459,7 @@
+   olen: tsocklen;
+ {$endif unix}
+ begin
+-  {$ifdef windows}
++  {$if defined(windows) or defined(FreePascalOS)}
+   olen:=4;
+   if fpgetsockopt(Handle, SOL_SOCKET, SO_RCVTIMEO, @opt, @olen) = 0 then
+     FIOTimeout:=opt;
+@@ -511,7 +527,7 @@
+ 
+ Var
+   E : Boolean;
+-{$ifdef windows}
++{$if defined(windows) or defined(FreePascalOS)}
+   opt: DWord;
+ {$endif windows}
+ {$ifdef unix}
+@@ -522,7 +538,7 @@
+   if FIOTimeout=AValue then Exit;
+   FIOTimeout:=AValue;
+ 
+-  {$ifdef windows}
++  {$if defined(windows) or defined(FreePascalOS)}
+   opt := AValue;
+   E:=fpsetsockopt(Handle, SOL_SOCKET, SO_RCVTIMEO, @opt, 4)<>0;
+   if not E then
+@@ -589,7 +605,7 @@
+ function TSocketServer.RunIdleLoop: Boolean;
+ 
+ // Run Accept idle loop. Return True if there is a new connection waiting
+-{$if defined(unix) or defined(windows)}
++{$if defined(unix) or defined(windows) or defined(FreePascalOS)}
+ var
+   FDS: TFDSet;
+   TimeV: TTimeVal;
+@@ -597,7 +613,7 @@
+ begin
+   Repeat
+     Result:=False;
+-{$if defined(unix) or defined(windows)}
++{$if defined(unix) or defined(windows) or defined(FreePascalOS)}
+     TimeV.tv_usec := (AcceptIdleTimeout mod 1000) * 1000;
+     TimeV.tv_sec := AcceptIdleTimeout div 1000;
+ {$endif}
+@@ -613,6 +629,9 @@
+     FD_Set(FSocket, FDS);
+     Result := Select(FSocket + 1, @FDS, @FDS, @FDS, @TimeV) > 0;
+ {$endif}
++{$ifdef FreePascalOS}
++    Result := WaitForSocketReady(FSocket, True, False, AcceptIdleTimeout) > 0;
++{$endif}
+ {$endif}
+     If not Result then
+       DoOnIdle;
+@@ -736,7 +755,7 @@
+ begin
+   L:=0;
+   ls:=0;
+-{$IFDEF UNIX}
++{$IF defined(UNIX) or defined(FreePascalOS)}
+   if not GetSockOpt(SOL_SOCKET, SO_REUSEADDR, L, LS) then
+     Raise ESocketError.CreateFmt('Failed to get SO_REUSEADDR to %d: %d',[l,socketerror]);
+   Result:=(L<>0);
+@@ -753,7 +772,7 @@
+ begin
+   L:=0;
+   ls:=0;
+-{$IFDEF UNIX}
++{$IF defined(UNIX) or defined(FreePascalOS)}
+   if Not GetSockOpt(SOL_SOCKET, SO_KEEPALIVE, L, LS) then
+     Raise ESocketError.CreateFmt('Failed to get SO_KEEPALIVE: %d',[socketerror]);
+   Result:=(L<>0);
+@@ -799,6 +818,9 @@
+ {$ifdef Unix}
+   fpfcntl(FSocket,F_SETFL,O_NONBLOCK);
+ {$endif}
++{$ifdef FreePascalOS}
++  SetSocketNonBlocking(FSocket,True);
++{$endif}
+   FNonBlocking:=True;
+ end;
+ 
+@@ -820,7 +842,7 @@
+   L : cint;
+ begin
+   L:=Ord(AValue);
+-{$IFDEF UNIX}
++{$IF defined(UNIX) or defined(FreePascalOS)}
+   if not SetSockOpt(SOL_SOCKET, SO_REUSEADDR , L, SizeOf(L)) then
+     Raise ESocketError.CreateFmt('Failed to set SO_REUSEADDR to %d: %d',[l,socketerror]);
+ {$ENDIF}
+@@ -831,7 +853,7 @@
+   L : cint;
+ begin
+   L:=Ord(AValue);
+-{$IFDEF UNIX}
++{$IF defined(UNIX) or defined(FreePascalOS)}
+   if Not SetSockOpt(SOL_SOCKET, SO_KEEPALIVE, L, SizeOf(L)) then
+     Raise ESocketError.CreateFmt('Failed to set SO_REUSEADDR to %d: %d',[l,socketerror]);
+ {$ENDIF}
+@@ -908,6 +930,11 @@
+     If R=ESysEWOULDBLOCK then
+       Raise ESocketError.Create(seAcceptWouldBlock,[socket]);
+ {$endif}
++{$ifdef FreePascalOS}
++  If (Result<0) then
++    If R=EsockEWOULDBLOCK then
++      Raise ESocketError.Create(seAcceptWouldBlock,[socket]);
++{$endif}
+   if (Result<0) or Not FAccepting then
+     begin
+     If (Result>=0) then
+@@ -921,7 +948,7 @@
+ { ---------------------------------------------------------------------
+     TUnixServer
+   ---------------------------------------------------------------------}
+-{$ifdef Unix}
++{$if defined(Unix) or defined(FreePascalOS)}
+ Constructor TUnixServer.Create(AFileName : String; AHandler : TSocketHandler = Nil);
+ 
+ Var S : Longint;
+@@ -961,7 +988,8 @@
+   L:=Length(FFileName);
+   Result:=Sockets.fpAccept(Socket,@FUnixAddr,@L);
+   If Result<0 then
+-    If SocketError=ESysEWOULDBLOCK then
++    // The sockets unit's name for it (ESysEWOULDBLOCK on Unix).
++    If SocketError=EsockEWOULDBLOCK then
+       Raise ESocketError.Create(seAcceptWouldBlock,[socket])
+     else
+       Raise ESocketError.Create(seAcceptFailed,[socket,SocketError]);
+@@ -1054,6 +1082,9 @@
+ {$ifdef windows}
+   result := ioctlsocket(ASocket,longint(FIONBIO),@ABlockMode) = 0;
+ {$endif}
++{$ifdef FreePascalOS}
++  result := SetSocketNonBlocking(ASocket, AblockMode = bmNonBlocking);
++{$endif}
+ end;
+ 
+ // Return true if a timeout happened. Will only be called in case of eWouldBlock.
+@@ -1077,6 +1108,9 @@
+   {$ifdef windows}
+     Res:=select(ASocket + 1, nil, locFDS, nil, locTimeVal); // 0 -> TimeOut
+   {$ENDIF}
++  {$ifdef FreePascalOS}
++    Res:=WaitForSocketReady(ASocket, False, True, FConnectTimeout); // 0 -> TimeOut
++  {$ENDIF}
+   if (Res=0) then
+     Result:=ctrTimeout
+   else if (Res<0) then
+@@ -1091,6 +1125,9 @@
+     {$ifdef windows}
+     if FD_ISSET(ASocket, locFDS^) then
+     {$ENDIF}
++    {$ifdef FreePascalOS}
++    if Res>0 then
++    {$ENDIF}
+       begin
+       fpGetSockOpt(ASocket, SOL_SOCKET, SO_ERROR, @Err, @ErrLen);
+       if Err=0 then // 0 -> connected
+@@ -1107,8 +1144,12 @@
+  {$IFDEF UNIX}
+     ErrWouldBlock = ESysEInprogress;
+  {$ELSE}
++ {$IFDEF FreePascalOS}
++    ErrWouldBlock = EsockEINPROGRESS;
++ {$ELSE}
+     ErrWouldBlock = WSAEWOULDBLOCK;
+  {$ENDIF}
++ {$ENDIF}
+ {$ENDIF}
+ 
+ Var
+@@ -1177,7 +1218,7 @@
+ { ---------------------------------------------------------------------
+     TUnixSocket
+   ---------------------------------------------------------------------}
+-{$ifdef Unix}
++{$if defined(Unix) or defined(FreePascalOS)}
+ Constructor TUnixSocket.Create(ASocket : Longint);
+ 
+ begin

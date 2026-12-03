@@ -1,0 +1,29 @@
+--- a/components/lazutils/lazfileutils.pas
++++ b/components/lazutils/lazfileutils.pas
+@@ -202,10 +202,14 @@
+   {$IFDEF HASAMIGA}
+   exec, amigados;
+   {$ELSE}
++  {$IFDEF FreePascalOS}
++  Abi.SystemCalls, Sys.Files;
++  {$ELSE}
+     {$IFDEF darwin}
+     MacOSAll,
+     {$ENDIF}
+     Unix, BaseUnix;
++  {$ENDIF}
+   {$ENDIF}
+ {$ENDIF}
+ 
+@@ -216,7 +220,11 @@
+   {$IFDEF HASAMIGA}
+     {$I amigalazfileutils.inc}
+   {$ELSE}
++  {$IFDEF FreePascalOS}
++    {$I freepascaloslazfileutils.inc}
++  {$ELSE}
+     {$I unixlazfileutils.inc}
++  {$ENDIF}
+   {$ENDIF}
+ {$ENDIF}
+ 
