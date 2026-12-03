@@ -494,18 +494,22 @@ libcontrols' canvas control. The port builds the LCL with it and five
 samples (`lclcontrols`, `lclpaint`, `lclpages`, `lclmenus`, `lclmdi`),
 which it installs. lazbuild on the system builds LCL programs with
 `/bin/fpc`. `make lcl-test` (`scripts/test-lcl.py`) drives the samples
-with keys and the pointer in the graphical session, and a coretest line
+with keys and the pointer in the graphical session, each under
+`HEAP_CHECKS=all`, and a coretest line
 starts one under a display server. The libraries gained list view
 columns inserted and deleted anywhere, and their units are now staged
 for the native compiler on x86-64.
 
 What is left:
 
-- **The IDE** (`ide/lazarus.lpi` built the way lazbuild is): SynEdit,
-  docking, the form designer's drawing and handles, `TOpenGLControl`
-  (an `LCLOpenGL` backend on Mesa) and drag and drop between programs.
-  docs/Lazarus.md, "What the IDE stage needs", lists what the widget
-  set has to gain for them.
+- **The IDE** (`ide/lazarus.lpi` built the way lazbuild is). SynEdit
+  already runs on the widget set (the `lclsynedit` sample: highlighting,
+  folding, selection, the caret, the clipboard), and `WindowFromPoint`
+  asks the display server (`RequestDescribeWindowAt`) as docking needs.
+  Left: input methods, docking itself, the form designer's drawing and
+  handles, `TOpenGLControl` (an `LCLOpenGL` backend on Mesa) and drag
+  and drop between programs (docs/Lazarus.md, "What the IDE stage
+  needs").
 - **Debugging**: the IDE's debugger needs either GDB (a port) or FpDebug
   taught the system's process control: stopping another process,
   reading and writing its memory and registers, breakpoints and single
@@ -21669,6 +21673,15 @@ a double free. Sizes: the kernel keeps up to 1024 small blocks or 512 KiB
 (`Memory.KernelHeapChecks`), a program up to 1024 blocks or 512 KiB
 (`rtl/fpc/sysheapquarantine.inc`); blocks over 64 KiB in user mode are
 filled and freed at once rather than pushing out everything else.
+
+**heaptrc** (`rtl/fpc/heaptrc.pp`, `-gh`) is the system's own: Free
+Pascal's must be the first memory manager, and libsystem's heap is in
+use before any program unit starts. It sits in front of the memory
+manager, keeps a table of the blocks allocated after it started (never
+touching others), and at exit prints heaptrc's summary with a call
+trace for each block not freed. It is staged as a unit a program links
+in, outside libsystem.so. Damaged and doubly freed memory stays
+`HEAP_CHECKS`' job.
 
 **User mode** (`rtl/fpc/sysheapcheck.inc` and the include files named in
 `system.pp`): a memory manager in front of Free Pascal's heap. Every block
