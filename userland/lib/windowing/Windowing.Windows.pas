@@ -391,6 +391,10 @@ function HeldModifiers: LongWord;
   the display server (a browser's content process): the modifiers held
   with the input it is handling now. }
 procedure SetHeldModifiers(Modifiers: LongWord);
+{ The pointer's buttons held at the newest pointer event (bit N for
+  button N, as EventPointerMove says): a toolkit asking whether a button
+  is down. }
+function HeldButtons: LongWord;
 { Asks every window that no other window owns to close, as its close
   button would (CloseRequested): what a request to end the program does
   by default. }
@@ -437,6 +441,12 @@ var
   { The flag that ends the innermost modal loop (RunModal), or nil. }
   ModalDone: ^Boolean;
   NewestModifiers: LongWord;
+  NewestButtons: LongWord;
+
+function HeldButtons: LongWord;
+begin
+  Result := NewestButtons;
+end;
 
 function HeldModifiers: LongWord;
 begin
@@ -1192,6 +1202,16 @@ begin
   if (Message.Kind = EventKey) or (Message.Kind = EventPointerMove) or (Message.Kind = EventPointerButton) or
      (Message.Kind = EventWheel) then
     NewestModifiers := Message.Modifiers;
+  if Message.Kind = EventPointerMove then
+    NewestButtons := Message.Code
+  else if Message.Kind = EventPointerButton then
+  begin
+    if (Message.Code >= 1) and (Message.Code <= 31) then
+      if Message.Value <> 0 then
+        NewestButtons := NewestButtons or (LongWord(1) shl Message.Code)
+      else
+        NewestButtons := NewestButtons and not (LongWord(1) shl Message.Code);
+  end;
   Window := WindowById(Message.Window);
   if Window = nil then
     Exit;

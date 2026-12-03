@@ -124,6 +124,7 @@ uses
   Server.TaskbarStates,
   Server.Thumbnails,
   Server.WindowSettings,
+  Server.DataFormats,
   Server.Peek;
 
 constructor TClient.Create(ClientChannel: Int64; ClientProcessId: QWord; ClientUserId: LongWord);
@@ -487,6 +488,13 @@ begin
   { The clipboard and drags (Server.DataOffers): sections come with them. }
   if CarryOutDataRequest(Client, Message, Handle) then
     Exit;
+  if Message.Kind = RequestRegisterDataFormat then
+  begin
+    if Handle >= 0 then
+      CloseHandle(Handle);
+    CarryOutFormatRequest(Client, MessageText(Message), Message.Code);
+    Exit;
+  end;
   { Window icons (Server.WindowIcons): pictures come in sections. }
   if CarryOutIconRequest(Client, Message, Handle) then
     Exit;

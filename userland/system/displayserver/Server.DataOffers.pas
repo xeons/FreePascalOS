@@ -66,6 +66,7 @@ uses
   Abi.SystemCalls,
   Sys.Objects,
   Server.Windows,
+  Server.DataFormats,
   Server.DataDrag;
 
 type
@@ -83,7 +84,7 @@ type
     { That program's number for the offer. }
     OwnerOfferNumber: LongWord;
     Formats: LongWord;
-    Stored: array[1..DataFormatCount] of TStoredFormat;
+    Stored: array[1..DataFormatLast] of TStoredFormat;
   end;
 
   TPendingQuestion = record
@@ -100,7 +101,7 @@ var
 
 function EveryFormat: LongWord;
 begin
-  Result := (LongWord(1) shl DataFormatCount) - 1;
+  Result := KnownDataFormats;
 end;
 
 function DragOfferOwner: TClient;
@@ -278,7 +279,7 @@ procedure ClearStore(Source: LongWord);
 var
   Format: LongWord;
 begin
-  for Format := 1 to DataFormatCount do
+  for Format := 1 to DataFormatLast do
   begin
     Stores[Source].Stored[Format].Data := nil;
     Stores[Source].Stored[Format].Held := False;
@@ -340,7 +341,7 @@ end;
 
 function KnownFormat(Format: LongWord): Boolean;
 begin
-  Result := (Format >= 1) and (Format <= DataFormatCount);
+  Result := IsKnownDataFormat(Format);
 end;
 
 procedure TakeProvidedData(Client: TClient; const Message: TWindowMessage; Handle: Int64);
@@ -417,7 +418,7 @@ begin
     Stores[Source].Owner := nil;
     Before := Stores[Source].Formats;
     { What it gave stays; what it did not can no longer be had. }
-    for Format := 1 to DataFormatCount do
+    for Format := 1 to DataFormatLast do
       if not Stores[Source].Stored[Format].Held then
       begin
         Stores[Source].Formats := Stores[Source].Formats and not DataFormatBit(Format);

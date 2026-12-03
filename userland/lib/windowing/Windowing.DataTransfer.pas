@@ -84,6 +84,12 @@ function BytesToText(const Data: TBytes): string;
 { "text", "png", "bgra", "files"; and the format a name means (0: none). }
 function DataFormatName(Format: LongWord): string;
 function DataFormatFromName(const Name: string): LongWord;
+{ A format of the program's naming ("text/html", a toolkit's own), the
+  same number every program gets for the name (RequestRegisterDataFormat;
+  0 if the server refuses it); and a registered format's name ('' if
+  unknown). Answers are kept, so each is asked once. }
+function RegisterDataFormat(const Name: string): LongWord;
+function RegisteredFormatName(Format: LongWord): string;
 
 { Offer becomes Source's data (this unit frees it when it is replaced
   or forgotten; nil offers nothing: an empty clipboard). }
@@ -120,12 +126,15 @@ uses
 const
   { Delayed rendering may encode a large image, slowly under emulation. }
   DataReplyTimeout = 30000;
+  FormatReplyTimeout = 5000;
 
 var
   Offers: array[DataSourceClipboard..DataSourceDrag] of TDataOffer;
   { How many offers this program made for each source: the server is
     told each one's number (Code of RequestOfferData). }
   OfferNumbers: array[DataSourceClipboard..DataSourceDrag] of LongWord;
+  { The registered formats' names this program knows. }
+  KnownNames: array[DataFormatFirstRegistered..DataFormatLast] of string;
 
 { --- TDataOffer ----------------------------------------------------------------- }
 
@@ -224,7 +233,10 @@ begin
     DataFormatBgra: Result := 'bgra';
     DataFormatFileList: Result := 'files';
   else
-    Result := 'format' + IntToStr(Format);
+    if (Format >= DataFormatFirstRegistered) and (Format <= DataFormatLast) and (KnownNames[Format] <> '') then
+      Result := KnownNames[Format]
+    else
+      Result := 'format' + IntToStr(Format);
   end;
 end;
 
@@ -235,7 +247,54 @@ begin
   for Format := 1 to DataFormatCount do
     if SameText(Name, DataFormatName(Format)) then
       Exit(Format);
+  for Format := DataFormatFirstRegistered to DataFormatLast do
+    if (KnownNames[Format] <> '') and SameText(Name, KnownNames[Format]) then
+      Exit(Format);
   Result := 0;
+end;
+
+{ Asks the server about a name (or, Name empty, about Format); the
+  number it gives (0: none) and its name. }
+function AskFormat(const Name: string; Format: LongWord; out Answer: string): LongWord;
+var
+  Message: TWindowMessage;
+begin
+  Result := 0;
+  Answer := '';
+  if not IsConnected then
+    Exit;
+  Message := NewMessage(RequestRegisterDataFormat, 0);
+  Message.Code := Format;
+  SetMessageText(Message, Name);
+  SendRequest(Message, -1);
+  if not WaitForEvent(EventDataFormatRegistered, FormatReplyTimeout, Message) then
+    Exit;
+  Result := Message.Code;
+  Answer := MessageText(Message);
+end;
+
+function RegisterDataFormat(const Name: string): LongWord;
+var
+  Format: LongWord;
+  Answer: string;
+begin
+  for Format := DataFormatFirstRegistered to DataFormatLast do
+    if (KnownNames[Format] <> '') and SameText(KnownNames[Format], Name) then
+      Exit(Format);
+  Result := AskFormat(Name, 0, Answer);
+  if (Result >= DataFormatFirstRegistered) and (Result <= DataFormatLast) then
+    KnownNames[Result] := Answer;
+end;
+
+function RegisteredFormatName(Format: LongWord): string;
+begin
+  Result := '';
+  if (Format < DataFormatFirstRegistered) or (Format > DataFormatLast) then
+    Exit;
+  if KnownNames[Format] = '' then
+    if AskFormat('', Format, Result) = Format then
+      KnownNames[Format] := Result;
+  Result := KnownNames[Format];
 end;
 
 { --- Sections ---------------------------------------------------------------------- }

@@ -173,6 +173,8 @@ type
     FCaret: TWindowCaret;
     FClickCounter: TClickCounter;
     FOnKeyPreview: TWindowKeyEvent;
+    FPointerShapeOverride: LongInt;
+    procedure SetPointerShapeOverride(Value: LongInt);
     procedure SetPressed(Control: TControl);
     function StartDrag(Control: TControl; Data: TDragData): Boolean;
     procedure UpdateDrag;
@@ -244,6 +246,9 @@ type
     { Sees every key first (after an open pop-up and the menu bar's
       keyboard mode, before accelerators and the focused control). }
     property OnKeyPreview: TWindowKeyEvent read FOnKeyPreview write FOnKeyPreview;
+    { A pointer shape over all of the window, whatever control is under
+      it (busy while it works); -1, the default: each control's own. }
+    property PointerShapeOverride: LongInt read FPointerShapeOverride write SetPointerShapeOverride;
   end;
 
 implementation
@@ -416,6 +421,7 @@ begin
   FHints := TWindowHints.Create(Self);
   FCaret := TWindowCaret.Create(Self);
   ResetClickCounter(FClickCounter);
+  FPointerShapeOverride := -1;
   { The surface as made (at the scale of the display the window is on),
     exactly; painted whole before it is shown. }
   FRoot.SetPixelBounds(MakeRectangle(0, 0, PixelWidth, PixelHeight));
@@ -971,12 +977,23 @@ var
   Shape: LongWord;
 begin
   Shape := PointerArrow;
-  if Control <> nil then
+  if FPointerShapeOverride >= 0 then
+    Shape := LongWord(FPointerShapeOverride)
+  else if Control <> nil then
     Shape := Control.PointerShape;
   if Shape = FShownPointerShape then
     Exit;
   FShownPointerShape := Shape;
   SetPointerShape(Shape);
+end;
+
+procedure TControlWindow.SetPointerShapeOverride(Value: LongInt);
+begin
+  FPointerShapeOverride := Value;
+  if FHovered <> nil then
+    ShowPointerShapeOf(FHovered)
+  else
+    ShowPointerShapeOf(nil);
 end;
 
 procedure TControlWindow.PointerMove(X, Y: LongInt; Buttons: LongWord);

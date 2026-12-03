@@ -426,6 +426,15 @@ const
     window bigger or smaller than that keeps its size until it is next
     resized. Not answered. }
   RequestSetSizeLimits = 60;
+  { Window 0; Text: a name for a format of the clipboard and drags
+    ("text/html", "application/x-..."; ASCII letters, digits and
+    "/.+-_", at most MaximumDataFormatNameLength), registered unless it
+    is already; or, with no text, Code: a format whose name is wanted.
+    Answered by EventDataFormatRegistered. The same name has the same
+    number for every program while the server runs; the built-in
+    formats answer to text/plain, image/png, image/x-bgra and
+    text/uri-list. }
+  RequestRegisterDataFormat = 61;
 
   { --- Events: server to program ---------------------------------------- }
 
@@ -639,6 +648,10 @@ const
     of it. Sent whenever that changes, and once when it is first
     shown. }
   EventWindowState = 155;
+  { The answer to RequestRegisterDataFormat. Code: the format's number
+    (0: no such format, an invalid name, or no room for another); Text:
+    its name. }
+  EventDataFormatRegistered = 156;
 
   { EventWheel's Code. }
   WheelVertical = 0;
@@ -716,6 +729,12 @@ const
     "file-list cut", then a file URI a line). }
   DataFormatFileList = 4;
   DataFormatCount = 4;
+  { Formats programs name (RequestRegisterDataFormat) are numbered from
+    DataFormatFirstRegistered to DataFormatLast (a set of formats is 32
+    bits). }
+  DataFormatFirstRegistered = 9;
+  DataFormatLast = 31;
+  MaximumDataFormatNameLength = TitleCapacity - 1;
 
   DataAvailable = $01;
   { The most one format may hold: 64 MiB (a 4096 x 4096 image). }
