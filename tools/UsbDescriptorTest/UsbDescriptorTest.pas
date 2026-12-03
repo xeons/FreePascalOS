@@ -220,6 +220,29 @@ begin
   Check(StrComp(UsbInterfaceKindName(Vendor^.InterfaceClass, 0, 0), 'vendor specific') = 0, 'the vendor interface''s name');
 end;
 
+procedure TestTiltingWheel;
+const
+  { A mouse with three buttons, X, Y, a wheel and the consumer page's
+    AC Pan (a tilting wheel), eight bits each. }
+  Descriptor: array[0..60] of Byte = ($05, $01, $09, $02, $A1, $01, $09, $01, $A1, $00, $05, $09, $19, $01,
+    $29, $03, $15, $00, $25, $01, $95, $03, $75, $01, $81, $02, $95, $01, $75, $05, $81, $03, $05, $01, $09,
+    $30, $09, $31, $09, $38, $15, $81, $25, $7F, $75, $08, $95, $03, $81, $06, $05, $0C, $0A, $38, $02, $95,
+    $01, $81, $06, $C0, $C0);
+  { Right button, X +2, Y -2, no wheel, tilted left. }
+  Report: array[0..4] of Byte = ($02, $02, $FE, $00, $FF);
+var
+  Description: THidDescription;
+  State: THidPointerState;
+begin
+  Check(ParseHidDescription(@Descriptor[0], Length(Descriptor), Description), 'a tilting wheel''s descriptor parses');
+  Check(Description.PointerLayout.HorizontalWheel.Present, 'its AC Pan is the sideways wheel');
+  CheckNumber(Description.PointerLayout.HorizontalWheel.BitOffset, 32, 'the sideways wheel''s bit offset');
+  ReadPointerState(Description.PointerLayout, @Report[0], Length(Report), State);
+  CheckNumber(State.HorizontalWheel, -1, 'a tilt to the left');
+  CheckNumber(State.Wheel, 0, 'the wheel itself still');
+  CheckNumber(State.X, 2, 'X beside the tilt');
+end;
+
 procedure TestBrokenConfiguration;
 var
   Configuration: TUsbConfigurationInfo;
@@ -429,6 +452,7 @@ begin
   TestAudioConfiguration;
   TestBrokenConfiguration;
   TestReceiverMouse;
+  TestTiltingWheel;
   TestBootKeyboard;
   TestCombinedInterface;
   TestBitmapKeyboard;

@@ -138,6 +138,9 @@ begin
   Pointer^.ButtonsHeld := State.Buttons;
   if State.Wheel <> 0 then
     SendEvent(Pointer, InputEventWheel, 0, State.Wheel, 0, 0);
+  { A tilt (AC Pan): Code 1, WheelHorizontal. }
+  if State.HorizontalWheel <> 0 then
+    SendEvent(Pointer, InputEventWheel, 1, State.HorizontalWheel, 0, 0);
 end;
 
 procedure ResetUsbPointer(Pointer: PUsbPointer);

@@ -3212,7 +3212,12 @@ const
   InputEventMotion = 2;
   InputEventPosition = 3;
   InputEventButton = 4;
+  { Value: steps, positive away from the user (or to the right); Code:
+    InputWheelVertical, or InputWheelHorizontal for a tilt or a sideways
+    scroll. }
   InputEventWheel = 5;
+  InputWheelVertical = 0;
+  InputWheelHorizontal = 1;
 
   KeyCodeExtended = $100;
   ButtonLeft = 1;
