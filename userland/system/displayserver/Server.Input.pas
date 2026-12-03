@@ -93,6 +93,9 @@ procedure ReleasePointerForDrag;
 { RequestDescribePointer: where the pointer is, the buttons and keys
   held, told to Client (a TClient). }
 procedure DescribePointerTo(Client: TObject);
+{ RequestSetPointerPosition from Client (a TClient): the pointer to
+  (Left, Top), logical units of the desktop. }
+procedure SetPointerPositionFor(Client: TObject; Left, Top: LongInt);
 
 implementation
 
@@ -802,6 +805,21 @@ begin
         KeyChanged(Events[Index]);
     end;
   end;
+end;
+
+procedure SetPointerPositionFor(Client: TObject; Left, Top: LongInt);
+var
+  X: LongInt;
+  Y: LongInt;
+begin
+  { Never out of a lock, nor under another program's lock screen. }
+  if PointerLockHolds or ScreenLocked then
+    Exit;
+  LogicalToDesktop(Left, Top, X, Y);
+  PointerX := X;
+  PointerY := Y;
+  FollowPointerScreen;
+  PointerMoved;
 end;
 
 end.

@@ -72,6 +72,7 @@ implementation
 uses
   Windowing.Theme,
   Drawing.Canvas,
+  Drawing.Surfaces,
   Server.Theme,
   Server.Screen,
   Server.Frames,
@@ -115,15 +116,11 @@ begin
   AddRegionToRegion(PresentOnly, Region);
 end;
 
-{ One window over what is drawn below it. }
-procedure ComposeWindow(const Canvas: TCanvas; Window: TServerWindow);
+{ A window's shadow, frame and surface on Canvas. }
+procedure DrawWindowParts(const Canvas: TCanvas; Window: TServerWindow);
 var
   Corners: TKeptCorners;
-  Touched: TRectangle;
 begin
-  if not IntersectRectangles(OffsetRectangle(VisualRectangle(Window), Canvas.OriginX, Canvas.OriginY),
-    RegionBounds(Canvas.Clip), Touched) then
-    Exit;
   DrawWindowShadow(Canvas, Window);
   KeepWindowCorners(Canvas, Window, Corners);
   if IsFramed(Window) then
@@ -134,6 +131,49 @@ begin
   if IsFramed(Window) then
     DrawFrameOutline(Canvas, Window, Window = ActiveWindow);
   BlendWindowCorners(Canvas, Corners);
+end;
+
+{ One window over what is drawn below it: within its shape if it has
+  one, and if it is not opaque drawn apart first, then blended over by
+  its opacity. }
+procedure ComposeWindow(const Canvas: TCanvas; Window: TServerWindow);
+var
+  Touched: TRectangle;
+  Target: TCanvas;
+  Shape: TRegion;
+  Apart: TSurface;
+  ApartCanvas: TCanvas;
+  Visual: TRectangle;
+begin
+  if not IntersectRectangles(OffsetRectangle(VisualRectangle(Window), Canvas.OriginX, Canvas.OriginY),
+    RegionBounds(Canvas.Clip), Touched) then
+    Exit;
+  if Window.Opacity = 0 then
+    Exit;
+  Target := Canvas;
+  if Window.HasShape then
+  begin
+    CopyRegion(Window.Shape, Shape);
+    OffsetRegion(Shape, Window.ClientLeft + Canvas.OriginX, Window.ClientTop + Canvas.OriginY);
+    IntersectRegions(Target.Clip, Shape);
+    if RegionIsEmpty(Target.Clip) then
+      Exit;
+  end;
+  if Window.Opacity = 255 then
+  begin
+    DrawWindowParts(Target, Window);
+    Exit;
+  end;
+  { Touched is in the canvas's surface: back to desktop pixels. }
+  Visual := OffsetRectangle(Touched, -Canvas.OriginX, -Canvas.OriginY);
+  if not CreateSurface(Apart, RectangleWidth(Visual), RectangleHeight(Visual), 0) then
+    Exit;
+  BeginCanvas(ApartCanvas, Apart);
+  SetCanvasOrigin(ApartCanvas, -Visual.Left, -Visual.Top);
+  DrawWindowParts(ApartCanvas, Window);
+  DrawSurface(Target, Apart, MakeRectangle(0, 0, Apart.Width, Apart.Height), Visual.Left, Visual.Top, True,
+    Window.Opacity);
+  FreeSurface(Apart);
 end;
 
 procedure ComposeScreen(Screen: PScreen);

@@ -49,6 +49,7 @@ interface
 
 uses
   Drawing.Rectangles,
+  Drawing.Regions,
   Drawing.Surfaces,
   Windowing.Protocol,
   Server.Screen;
@@ -135,6 +136,12 @@ type
       the value and flags packed, Server.StateReports; -1: nothing
       yet). }
     ToldProgramState: LongInt;
+    { How opaque it is drawn, 0 to 255 (RequestSetWindowOpacity). }
+    Opacity: Byte;
+    { Drawn and taking the pointer only where Shape lies (surface
+      pixels: RequestSetWindowShape), if HasShape. }
+    HasShape: Boolean;
+    Shape: TRegion;
     constructor Create(WindowId: LongWord; Owner: TObject; WindowFlags: LongWord; OwningWindow: TServerWindow);
     destructor Destroy; override;
   end;
@@ -198,6 +205,7 @@ begin
   OwnerWindow := OwningWindow;
   Section := -1;
   ToldProgramState := -1;
+  Opacity := 255;
 end;
 
 destructor TServerWindow.Destroy;

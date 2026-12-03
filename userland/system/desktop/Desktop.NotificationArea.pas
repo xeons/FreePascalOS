@@ -47,6 +47,7 @@ uses
   Drawing.Rectangles,
   Drawing.Canvas,
   Windowing.Protocol,
+  Windowing.WindowIcons,
   Controls.Base,
   Desktop.TaskbarOptions;
 
@@ -56,6 +57,10 @@ type
     Number: LongWord;
     Picture: LongWord;
     Tooltip: string;
+    { The program's own picture (NotificationPictureCustom) and the
+      version the server gave with it. }
+    Image: TIconPicture;
+    ImageVersion: LongWord;
     { Its program's process and its own number for it, and the key the
       user's choice about it is kept by (program.number). }
     ProcessId: QWord;
@@ -133,6 +138,8 @@ uses
   Drawing.Bevels,
   Windowing.Theme,
   Windowing.Connection,
+  Windowing.Notifications,
+  Drawing.Surfaces,
   Controls.Text,
   Controls.OutlinedParts,
   Desktop.SmallPictures,
@@ -356,6 +363,13 @@ begin
   end;
   FIcons[Index].Picture := Message.Flags;
   FIcons[Index].Tooltip := MessageText(Message);
+  { Its own picture, asked for again whenever it is new. }
+  if (Message.Flags = NotificationPictureCustom) and
+     ((FIcons[Index].Image.Width = 0) or (FIcons[Index].ImageVersion <> LongWord(Message.Left))) then
+  begin
+    FIcons[Index].ImageVersion := LongWord(Message.Left);
+    DescribeNotificationIconPicture(Message.Code, FIcons[Index].Image);
+  end;
   Say(Format('notification %u %s', [Message.Code, FIcons[Index].Tooltip]));
   Invalidate;
 end;
@@ -448,7 +462,12 @@ begin
     DrawChevron(Canvas, ChevronBounds);
   for Index := 0 to High(FIcons) do
     if FIcons[Index].Visibility = IconShown then
-      DrawNotificationPicture(Canvas, FIcons[Index].Picture, IconBounds(Index));
+      if (FIcons[Index].Picture = NotificationPictureCustom) and (FIcons[Index].Image.Width > 0) then
+        DrawSurfaceStretched(Canvas, SurfaceOnPixels(@FIcons[Index].Image.Pixels[0], FIcons[Index].Image.Width,
+          FIcons[Index].Image.Height, FIcons[Index].Image.Width * 4), MakeRectangle(0, 0, FIcons[Index].Image.Width,
+          FIcons[Index].Image.Height), IconBounds(Index), True)
+      else
+        DrawNotificationPicture(Canvas, FIcons[Index].Picture, IconBounds(Index));
   ClockBox := ClockBounds;
   if FVertical then
     DrawTextInBox(Canvas, ControlFace, FClock, ClockBox, AlignTextCenter, Theme.TrayText)

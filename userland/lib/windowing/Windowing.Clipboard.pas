@@ -198,7 +198,7 @@ var
 begin
   case Message.Kind of
     EventClipboardLost:
-      ForgetOfferNumbered(DataSourceClipboard, Message.Code);
+      ForgetOfferNumbered(LongWord(Message.Value), Message.Code);
     EventClipboardChanged:
       if Assigned(OnClipboardChanged) then
         OnClipboardChanged(Message.Flags, Message.Code <> 0);

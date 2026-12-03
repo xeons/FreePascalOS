@@ -155,6 +155,8 @@ type
     { What the server last said of its state (WindowState*). }
     FState: LongWord;
     FSnapped: Boolean;
+    FOpacity: Byte;
+    procedure SetOpacity(Value: Byte);
     function GetStayOnTop: Boolean;
     procedure SetStayOnTop(Value: Boolean);
     function GetShownOnTaskbar: Boolean;
@@ -270,6 +272,10 @@ type
     procedure SetSizeLimits(MinimumWidth, MinimumHeight, MaximumWidth, MaximumHeight: LongInt);
     { The frame round the client area (logical units; none when not
       framed). }
+    { Draws and takes the pointer only where Rectangles lie (surface
+      pixels; at most MaximumShapeRectangles): a window of any outline.
+      None takes the shape away. False if it could not be sent. }
+    function SetShape(const Rectangles: array of TRectangle): Boolean;
     function FrameExtents: TFrameExtents;
     { The window's outer edges on the desktop, frame included (logical
       units). }
@@ -344,6 +350,8 @@ type
     property WindowState: LongWord read FState;
     { Filling half of its display, or the height of it. }
     property WindowSnapped: Boolean read FSnapped;
+    { How opaque it is drawn, frame and all: 255 (the default) to 0. }
+    property Opacity: Byte read FOpacity write SetOpacity;
   end;
 
 var
@@ -418,6 +426,7 @@ uses
   Windowing.EndRequests,
   Windowing.Shell,
   Windowing.Notifications,
+  Windowing.SectionRequests,
   Windowing.Clipboard;
 
 const
@@ -537,6 +546,7 @@ begin
   FTop := Top;
   FOwner := AOwner;
   FEnabled := True;
+  FOpacity := 255;
   FLogicalWidth := Width;
   FLogicalHeight := Height;
   ClearRegion(FInvalid);
@@ -880,6 +890,57 @@ begin
   Message.Width := MaximumWidth;
   Message.Height := MaximumHeight;
   SendRequest(Message, -1);
+end;
+
+procedure TWindow.SetOpacity(Value: Byte);
+var
+  Message: TWindowMessage;
+begin
+  if FOpacity = Value then
+    Exit;
+  FOpacity := Value;
+  if FId = 0 then
+    Exit;
+  Message := NewMessage(RequestSetWindowOpacity, FId);
+  Message.Value := Value;
+  SendRequest(Message, -1);
+end;
+
+function TWindow.SetShape(const Rectangles: array of TRectangle): Boolean;
+var
+  Message: TWindowMessage;
+  Data: TBytes;
+  Index: LongInt;
+
+  procedure Put(Offset: LongInt; Value: LongInt);
+  begin
+    Data[Offset] := Byte(Value and $FF);
+    Data[Offset + 1] := Byte((Value shr 8) and $FF);
+    Data[Offset + 2] := Byte((Value shr 16) and $FF);
+    Data[Offset + 3] := Byte((LongWord(Value) shr 24) and $FF);
+  end;
+
+begin
+  Result := False;
+  if (FId = 0) or (Length(Rectangles) > MaximumShapeRectangles) then
+    Exit;
+  Message := NewMessage(RequestSetWindowShape, FId);
+  if Length(Rectangles) = 0 then
+  begin
+    SendRequest(Message, -1);
+    Exit(True);
+  end;
+  Data := nil;
+  SetLength(Data, Length(Rectangles) * 16);
+  for Index := 0 to High(Rectangles) do
+  begin
+    Put(Index * 16, Rectangles[Index].Left);
+    Put(Index * 16 + 4, Rectangles[Index].Top);
+    Put(Index * 16 + 8, Rectangles[Index].Right);
+    Put(Index * 16 + 12, Rectangles[Index].Bottom);
+  end;
+  Message.Code := Length(Rectangles);
+  Result := SendRequestWithBytes(Message, Data);
 end;
 
 function TWindow.FrameExtents: TFrameExtents;

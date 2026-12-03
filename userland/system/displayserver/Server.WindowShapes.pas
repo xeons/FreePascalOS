@@ -77,6 +77,9 @@ end;
 function WindowCornerRadius(Window: TServerWindow): LongInt;
 begin
   Result := 0;
+  { A shape of its own is its outline (RequestSetWindowShape). }
+  if Window.HasShape then
+    Exit;
   if IsFramed(Window) and not Window.Maximized then
     Result := WindowMetric(Window, Theme.WindowRadius)
   else if IsPopupShaped(Window) then
@@ -94,7 +97,7 @@ procedure WindowShadowExtent(Window: TServerWindow; out Size, Offset: LongInt);
 begin
   Size := 0;
   Offset := 0;
-  if AlphaOf(Theme.ShadowColor) = 0 then
+  if (AlphaOf(Theme.ShadowColor) = 0) or Window.HasShape then
     Exit;
   if IsFramed(Window) and not Window.Maximized then
   begin
@@ -184,6 +187,8 @@ var
 begin
   Frame := FrameRectangle(Window);
   Result := RectangleContainsPoint(Frame, X, Y) and not InCutCorner(Frame, WindowCornerRadius(Window), X, Y);
+  if Result and Window.HasShape then
+    Result := RegionContainsPoint(Window.Shape, X - Window.ClientLeft, Y - Window.ClientTop);
 end;
 
 function WindowTakesPointer(Window: TServerWindow; X, Y: LongInt): Boolean;
@@ -197,6 +202,13 @@ procedure OpaqueRegionOf(Window: TServerWindow; const Frame: TRectangle; out Reg
 var
   Radius: LongInt;
 begin
+  { Seen through (RequestSetWindowOpacity) or shaped: nothing of it can
+    be copied as it moves. }
+  if Window.HasShape or (Window.Opacity < 255) then
+  begin
+    ClearRegion(Region);
+    Exit;
+  end;
   SetRegionToRectangle(Region, Frame);
   Radius := WindowCornerRadius(Window);
   if Radius <= 0 then

@@ -129,10 +129,10 @@ const
   FormatReplyTimeout = 5000;
 
 var
-  Offers: array[DataSourceClipboard..DataSourceDrag] of TDataOffer;
+  Offers: array[DataSourceClipboard..DataSourcePrimary] of TDataOffer;
   { How many offers this program made for each source: the server is
     told each one's number (Code of RequestOfferData). }
-  OfferNumbers: array[DataSourceClipboard..DataSourceDrag] of LongWord;
+  OfferNumbers: array[DataSourceClipboard..DataSourcePrimary] of LongWord;
   { The registered formats' names this program knows. }
   KnownNames: array[DataFormatFirstRegistered..DataFormatLast] of string;
 
@@ -374,7 +374,7 @@ end;
 
 function ValidSource(Source: LongWord): Boolean;
 begin
-  Result := Source <= DataSourceDrag;
+  Result := Source <= DataSourcePrimary;
 end;
 
 procedure OfferData(Source: LongWord; Offer: TDataOffer);

@@ -46,12 +46,20 @@ unit Windowing.Notifications;
 interface
 
 uses
-  Windowing.Protocol;
+  Windowing.Protocol,
+  Windowing.WindowIcons;
 
 { Shows (or changes) this program's icon Number: Picture with Tooltip.
   The program must be connected (ConnectToDisplay). }
 procedure ShowNotificationIcon(Number: LongWord; Picture: LongWord; const Tooltip: string);
 procedure RemoveNotificationIcon(Number: LongWord);
+{ The same with the program's own picture (at most
+  MaximumNotificationPictureSide across; NotificationPictureCustom).
+  False if it is too large or empty. }
+function ShowNotificationIconPicture(Number: LongWord; const Picture: TIconPicture; const Tooltip: string): Boolean;
+{ For the shell: the picture of the icon the server numbers Number
+  (one that showed NotificationPictureCustom); False if none. }
+function DescribeNotificationIconPicture(Number: LongWord; out Picture: TIconPicture): Boolean;
 
 type
   { Code: the program's number for the notification (ShowNotification);
@@ -81,7 +89,50 @@ implementation
 uses
   Abi.SystemCalls,
   Sys.Objects,
-  Windowing.Connection;
+  Windowing.Connection,
+  Windowing.SectionRequests;
+
+function ShowNotificationIconPicture(Number: LongWord; const Picture: TIconPicture; const Tooltip: string): Boolean;
+var
+  Message: TWindowMessage;
+begin
+  Result := False;
+  if (Picture.Width > MaximumNotificationPictureSide) or (Picture.Height > MaximumNotificationPictureSide) then
+    Exit;
+  Message := NewMessage(RequestSetNotificationIcon, 0);
+  Message.Code := Number;
+  Message.Value := 1;
+  Message.Flags := NotificationPictureCustom;
+  SetMessageText(Message, Tooltip);
+  Result := SendRequestWithBytes(Message, EncodeBgraPicture(Picture));
+end;
+
+function DescribeNotificationIconPicture(Number: LongWord; out Picture: TIconPicture): Boolean;
+var
+  Message: TWindowMessage;
+  Section: Int64;
+begin
+  Picture.Width := 0;
+  Picture.Height := 0;
+  Picture.Pixels := nil;
+  Result := False;
+  if not IsConnected then
+    Exit;
+  Message := NewMessage(RequestDescribeNotificationIcon, 0);
+  Message.Code := Number;
+  SendRequest(Message, -1);
+  if not WaitForEvent(EventNotificationIconDescribed, 5000, Message) then
+    Exit;
+  Section := TakeMessageHandle(Message);
+  if Message.Code = 0 then
+  begin
+    if Section >= 0 then
+      CloseHandle(Section);
+    Exit;
+  end;
+  Picture := ReadPictureSection(Section, Message.Width, Message.Height);
+  Result := Picture.Width > 0;
+end;
 
 procedure ShowNotificationIcon(Number: LongWord; Picture: LongWord; const Tooltip: string);
 var

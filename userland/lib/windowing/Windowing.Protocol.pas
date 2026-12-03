@@ -438,6 +438,38 @@ const
   { Window 0. Answered by EventPointerDescribed: where the pointer is on
     the desktop, whatever window it is over. }
   RequestDescribePointer = 62;
+  { Window: one of this program's; Value: its opacity from now on, 0
+    (invisible) to 255 (opaque, as every window starts): the whole
+    window, frame and shadow too, blended over what is behind. Not
+    answered. }
+  RequestSetWindowOpacity = 63;
+  { Window: one of this program's; Code: how many rectangles (0: no
+    shape, the window's own rectangle again; at most
+    MaximumShapeRectangles); Width: their length in bytes; Handle: a
+    section holding them, each Left, Top, Right, Bottom (32 bits each,
+    little endian) in its surface's pixels. Only what they cover of the
+    window is drawn and takes the pointer (its frame too, which lies
+    outside its surface); no shadow. Not answered. }
+  RequestSetWindowShape = 64;
+  { Window 0; Left, Top: where the pointer goes on the desktop (logical
+    units; kept on the displays). Refused while the screen is locked by
+    another program, or the pointer is locked. Not answered. }
+  RequestSetPointerPosition = 65;
+  { Window 0; Left, Top: the hotspot; Width: the bytes of the picture
+    (DataFormatBgra: its width and height, each 1 to
+    MaximumPointerPictureSide, then its pixels); Handle: a section
+    holding it. Answered by EventPointerPictureCreated with a shape
+    number (PointerCustomFirst or more) this program's windows use as
+    any Pointer* (RequestSetPointerShape), drawn as given at every
+    scale. It lasts until RequestDestroyPointerPicture or the program
+    ends. }
+  RequestCreatePointerPicture = 66;
+  { Window 0; Code: a shape RequestCreatePointerPicture gave. }
+  RequestDestroyPointerPicture = 67;
+  { Window 0, from the shell only; Code: the server's number of a
+    notification icon showing NotificationPictureCustom. Answered by
+    EventNotificationIconDescribed. }
+  RequestDescribeNotificationIcon = 68;
 
   { --- Events: server to program ---------------------------------------- }
 
@@ -557,7 +589,8 @@ const
   EventClipboardFormats = 129;
   { Window 0: another program owns the clipboard now (or it was
     emptied): what this program offered (Code: the offer's number, as
-    the program gave it) will not be asked for again. }
+    the program gave it) will not be asked for again. Value: the source
+    it was offered for (DataSourceClipboard, or DataSourcePrimary). }
   EventClipboardLost = 130;
   { Window: the window under the pointer, which a drag came into. Left,
     Top: the pointer (surface pixels); Flags: the formats; Code: the
@@ -659,6 +692,14 @@ const
     desktop (logical units); Code: the buttons held (bit N for button
     N); Modifiers: the keyboard's. }
   EventPointerDescribed = 157;
+  { The answer to RequestCreatePointerPicture. Code: the new shape (0:
+    refused: a picture too large or malformed, or too many). }
+  EventPointerPictureCreated = 158;
+  { The answer to RequestDescribeNotificationIcon. Code: the icon's
+    number (0: no such icon or no picture); Width, Height: its picture's
+    size; Handle: a section of Width x Height pixels (blue, green, red,
+    alpha), the shell's to close. }
+  EventNotificationIconDescribed = 159;
 
   { EventWheel's Code. }
   WheelVertical = 0;
@@ -723,6 +764,10 @@ const
 
   DataSourceClipboard = 0;
   DataSourceDrag = 1;
+  { The primary selection: what was last selected, in any program (it
+    owns it from then on as for the clipboard), pasted with the middle
+    button. Programs are not told when it changes. }
+  DataSourcePrimary = 2;
 
   { Text, UTF-8. }
   DataFormatText = 1;
@@ -862,6 +907,12 @@ const
   NotificationPictureNetworkLimited = 7;
   NotificationPictureNetworkNoLink = 8;
   NotificationPictureNetworkNone = 9;
+  { The program's own picture: RequestSetNotificationIcon carries it
+    (Width: its bytes, as DataFormatBgra, at most
+    MaximumNotificationPictureSide across; Handle: a section), and the
+    shell asks for it (RequestDescribeNotificationIcon). }
+  NotificationPictureCustom = 10;
+  MaximumNotificationPictureSide = 64;
 
   { --- Pointer shapes ---------------------------------------------------- }
 
@@ -891,6 +942,14 @@ const
   PointerShapeCount = 12;
   { Areas of a window with a shape of their own (RequestSetPointerShape). }
   MaximumPointerAreas = 15;
+  { The shapes programs give pictures for (RequestCreatePointerPicture)
+    are numbered from here; at most MaximumPointerPictures at once. }
+  PointerCustomFirst = 64;
+  MaximumPointerPictures = 64;
+  MaximumPointerPictureSide = 128;
+  { A window's shape (RequestSetWindowShape) is at most this many
+    rectangles. }
+  MaximumShapeRectangles = 4096;
 
   { --- Mouse settings ---------------------------------------------------- }
 

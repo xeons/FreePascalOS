@@ -92,6 +92,9 @@ function DisplayForArea(Left, Top, Width, Height: LongInt): LongInt;
   it is over, with the buttons (bit N for button N) and modifiers held;
   False if the server did not answer. }
 function DescribePointer(out X, Y: LongInt; out Buttons, Modifiers: LongWord): Boolean;
+{ Moves the pointer to (X, Y) of the desktop (logical units); the server
+  refuses while the screen is locked or the pointer is locked. }
+procedure SetPointerPosition(X, Y: LongInt);
 
 implementation
 
@@ -187,6 +190,18 @@ begin
   Result := DisplayIndexAtPoint(DisplayRectangles, X, Y);
   if Result < 0 then
     Result := 0;
+end;
+
+procedure SetPointerPosition(X, Y: LongInt);
+var
+  Message: TWindowMessage;
+begin
+  if not IsConnected then
+    Exit;
+  Message := NewMessage(RequestSetPointerPosition, 0);
+  Message.Left := X;
+  Message.Top := Y;
+  SendRequest(Message, -1);
 end;
 
 function DescribePointer(out X, Y: LongInt; out Buttons, Modifiers: LongWord): Boolean;

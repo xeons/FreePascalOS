@@ -94,7 +94,7 @@ type
   end;
 
 var
-  Stores: array[DataSourceClipboard..DataSourceDrag] of TDataStore;
+  Stores: array[DataSourceClipboard..DataSourcePrimary] of TDataStore;
   Questions: array of TPendingQuestion;
   Watchers: array of TClient;
   ClipboardChanges: LongWord;
@@ -290,11 +290,12 @@ begin
   Stores[Source].OwnerOfferNumber := 0;
 end;
 
-procedure TellClipboardLost(Client: TClient; OfferNumber: LongWord);
+procedure TellClipboardLost(Client: TClient; Source, OfferNumber: LongWord);
 var
   Message: TWindowMessage;
 begin
   Message := NewMessage(EventClipboardLost, 0);
+  Message.Value := LongInt(Source);
   Message.Code := OfferNumber;
   SendToClient(Client, Message);
 end;
@@ -317,11 +318,12 @@ begin
     Stores[Source].OwnerOfferNumber := OfferNumber;
     Stores[Source].Formats := Formats;
   end;
-  if Source <> DataSourceClipboard then
+  if Source = DataSourceDrag then
     Exit;
   if (PreviousOwner <> nil) and (PreviousOwner <> Client) then
-    TellClipboardLost(PreviousOwner, PreviousNumber);
-  ClipboardChanged;
+    TellClipboardLost(PreviousOwner, Source, PreviousNumber);
+  if Source = DataSourceClipboard then
+    ClipboardChanged;
 end;
 
 { Drops Format from Source's offer (it cannot be had); questions about
@@ -411,7 +413,7 @@ begin
   for Index := High(Questions) downto 0 do
     if Questions[Index].Client = Client then
       Delete(Questions, Index, 1);
-  for Source := DataSourceClipboard to DataSourceDrag do
+  for Source := DataSourceClipboard to DataSourcePrimary do
   begin
     if Stores[Source].Owner <> Client then
       Continue;
@@ -455,7 +457,7 @@ begin
   Source := LongWord(Message.Value);
   if Message.Kind = RequestProvideData then
   begin
-    if Source <= DataSourceDrag then
+    if Source <= DataSourcePrimary then
       TakeProvidedData(Client, Message, Handle)
     else if Handle >= 0 then
       CloseHandle(Handle);
@@ -465,10 +467,10 @@ begin
     CloseHandle(Handle);
   case Message.Kind of
     RequestOfferData:
-      if Source <= DataSourceDrag then
+      if Source <= DataSourcePrimary then
         TakeOffer(Client, Source, Message.Flags, Message.Code);
     RequestAskData:
-      if Source <= DataSourceDrag then
+      if Source <= DataSourcePrimary then
         AskForData(Client, Source, Message.Code)
       else
         SendNoData(Client, Source, Message.Code);

@@ -81,6 +81,7 @@ uses
   Server.PointerShapes,
   Server.PointerPictures,
   Server.Screen,
+  Server.CustomPointers,
   Server.Desktop;
 
 const
@@ -140,7 +141,7 @@ end;
 
 procedure SetCursorShape(Shape: LongWord);
 begin
-  if Shape >= PointerShapeCount then
+  if not IsKnownPointerShape(Shape) then
     Shape := PointerArrow;
   Server.Cursor.Shape := Shape;
 end;
@@ -149,7 +150,14 @@ function CursorRectangle: TRectangle;
 var
   Pattern: ^TPointerPattern;
   Picture: TPointerPicture;
+  Custom: TSurface;
+  HotspotX: LongInt;
+  HotspotY: LongInt;
 begin
+  if CustomPointerPicture(Shape, Custom, HotspotX, HotspotY) then
+    Exit(MakeRectangle(PointerX - HotspotX, PointerY - HotspotY, Custom.Width, Custom.Height));
+  if Shape >= PointerShapeCount then
+    Shape := PointerArrow;
   if PointerPictureFor(Shape, PointerScalePercent, Picture) then
     Exit(MakeRectangle(PointerX - Picture.HotspotX, PointerY - Picture.HotspotY, Picture.Image.Width,
       Picture.Image.Height));
@@ -160,6 +168,8 @@ end;
 
 function CursorPictureKey: LongWord;
 begin
+  if Shape >= PointerShapeCount then
+    Exit(LongWord($80000000) or CustomPointerKey(Shape));
   Result := (Shape + 1) * 100000 + LongWord(PointerScalePercent);
 end;
 
@@ -199,6 +209,10 @@ var
   Picture: TPointerPicture;
   Drawn: ^TDrawnPattern;
 begin
+  if CustomPointerPicture(Shape, Image, HotspotX, HotspotY) then
+    Exit;
+  if Shape >= PointerShapeCount then
+    Shape := PointerArrow;
   if PointerPictureFor(Shape, PointerScalePercent, Picture) then
   begin
     Image := ImageSurface(Picture.Image);

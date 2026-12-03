@@ -55,6 +55,8 @@ uses
   Windowing.Shell,
   Windowing.WindowList,
   Windowing.WindowIcons,
+  Windowing.SectionRequests,
+  Windowing.PointerPictures,
   Windowing.WindowThumbnails,
   Windowing.TaskbarButtons,
   Windowing.Sessions,
@@ -62,6 +64,7 @@ uses
   Windowing.EndRequests,
   Windowing.DataTransfer,
   Windowing.Clipboard,
+  Windowing.PrimarySelection,
   Windowing.DragAndDrop,
   Windowing.Windows;
 
