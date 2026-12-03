@@ -235,6 +235,20 @@ begin
     Result := Now + 1;
 end;
 
+{ Interrupts disabled: moves the processor's clock interrupt to
+  Deadline (NextClockDeadline's) if that is later. An earlier one (for a
+  timer, a wake-up) stays, and so does one whose time has come: it is
+  on its way (pending, or the timer has yet to raise it, which under
+  emulation can take a while) and has not run, since it would have set
+  a time still to come; the timers and wake-ups it is for are due, so
+  Deadline leaves them out, and setting the timer for Deadline would
+  take it back and lose them until then. }
+procedure PostponeClockInterruptTo(Processor: PProcessor; Deadline: QWord; Now: QWord);
+begin
+  if (Deadline > Processor^.ClockInterruptTime) and (Processor^.ClockInterruptTime > Now) then
+    SetClockInterruptFor(Processor, Deadline, Now);
+end;
+
 procedure RearmClockInterrupt;
 var
   Processor: PProcessor;
@@ -353,9 +367,7 @@ begin
     Processor^.NextTickTime := NeverDue;
     Now := ClockNanoseconds;
     Deadline := NextClockDeadline(Processor, Now);
-    { Only later: an earlier interrupt (for a timer, a wake-up) stays. }
-    if Deadline > Processor^.ClockInterruptTime then
-      SetClockInterruptFor(Processor, Deadline, Now);
+    PostponeClockInterruptTo(Processor, Deadline, Now);
   end;
   RestoreInterrupts(WereEnabled);
 end;
@@ -387,9 +399,7 @@ begin
     Processor^.TickDeferredUntil := Now + ResidualTickNanoseconds;
     Inc(Processor^.TickDeferralCount);
     Deadline := NextClockDeadline(Processor, Now);
-    { Only later: an earlier interrupt (for a timer, a wake-up) stays. }
-    if Deadline > Processor^.ClockInterruptTime then
-      SetClockInterruptFor(Processor, Deadline, Now);
+    PostponeClockInterruptTo(Processor, Deadline, Now);
   end;
   RestoreInterrupts(WereEnabled);
 end;
