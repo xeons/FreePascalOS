@@ -428,7 +428,7 @@ here: the devel/lazarus port builds lazbuild, LazUtils, CodeTools,
 BuildIntf, the IDE's configuration packages and the LCL with its
 `nogui` widget set for FreePascalOS, and on the system lazbuild builds
 projects with `/bin/fpc`, compiling the packages they require first
-(docs/Lazarus.md, "Building"). The port's patches (48, with the widget set's) give Lazarus
+(docs/Lazarus.md, "Building"). The port's patches (67, with the widget set's and the IDE's) give Lazarus
 branches of its own for the system where it asks for Unix or Windows:
 
 - LazUtils: `freepascaloslazfileutils.inc` (file names and sizes,
@@ -500,22 +500,33 @@ starts one under a display server. The libraries gained list view
 columns inserted and deleted anywhere, and their units are now staged
 for the native compiler on x86-64.
 
+Done too: **the IDE** (`lazarus` and `startlazarus`), built by the
+port with the build machine's lazbuild from a copy of `ide/lazarus.lpi`
+with its compile reasons on (`files/build-ide.sh`; Lazarus builds its
+IDE with make) and installed in `/usr/local/share/lazarus`. On the
+system it starts with the main bar, the component palette, the object
+inspector, SynEdit's source editor and the messages window; the form
+designer takes components from the palette; projects are made, saved,
+built with `/bin/fpc` and run without debugging; files are opened and
+saved; code completion reads the sources of the system's units, which
+the native compiler's tree now carries in `/usr/share/fpcsrc/3.2.2`
+(`toolchain/fpc/stage-sources.sh`, x86-64). AnchorDocking is installed
+and off by default (docked, the IDE comes up, its headers still need
+work). `test_ide` in `scripts/test-lcl.py` drives it under
+`HEAP_CHECKS=all` (docs/Lazarus.md, "The IDE on the system").
+
 What is left:
 
-- **The IDE** (`ide/lazarus.lpi` built the way lazbuild is). SynEdit
-  already runs on the widget set (the `lclsynedit` sample: highlighting,
-  folding, selection, the caret, the clipboard), and `WindowFromPoint`
-  asks the display server (`RequestDescribeWindowAt`) as docking needs.
-  Left: input methods, docking itself, the form designer's drawing and
-  handles, `TOpenGLControl` (an `LCLOpenGL` backend on Mesa) and drag
-  and drop between programs (docs/Lazarus.md, "What the IDE stage
-  needs").
+- **Docking polish and the docked form editor**, input methods,
+  `TOpenGLControl` (an `LCLOpenGL` backend on Mesa) and drag and drop
+  between programs (docs/Lazarus.md, "What the IDE needs from the
+  widget set still").
 - **Debugging**: the IDE's debugger needs either GDB (a port) or FpDebug
   taught the system's process control: stopping another process,
   reading and writing its memory and registers, breakpoints and single
   steps, from kernel calls a debugger may use.
-- **Memory and disk**: the IDE is an executable of tens of MB and its
-  units take hundreds; it is better a package (or another volume) than
+- **Memory and disk**: the IDE is an executable of 34 MB and the units
+  it compiles take hundreds; it is better a package (or another volume) than
   part of every system disk, and the RAM disk the Pi boots from.
 
 ## Boot sequence

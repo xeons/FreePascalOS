@@ -1,6 +1,6 @@
 --- /dev/null
 +++ b/lcl/interfaces/freepascalos/fposwsspin.pp
-@@ -0,0 +1,174 @@
+@@ -0,0 +1,184 @@
 +{
 + *****************************************************************************
 +  This file is part of the Lazarus Component Library (LCL)
@@ -99,6 +99,35 @@
 +    Result := TFposSpinEditWidget(WidgetOf(ASpin.Handle));
 +end;
 +
++{ The spin edit's range, step and value on its native control. }
++procedure ApplySpinSettings(Widget: TFposSpinEditWidget; const ASpin: TCustomFloatSpinEdit);
++var
++  Minimum, Maximum: Double;
++begin
++  Widget.BeginUpdate;
++  try
++    Minimum := ASpin.MinValue;
++    Maximum := ASpin.MaxValue;
++    { The LCL limits the value only when Max is over Min (both 0 by
++      default: no limit); the native range always limits. }
++    if Maximum <= Minimum then
++    begin
++      Minimum := -MaxDouble / 2;
++      Maximum := MaxDouble / 2;
++    end;
++    Widget.UpDown.DecimalPlaces := ASpin.DecimalPlaces;
++    Widget.UpDown.SetRange(Minimum, Maximum);
++    Widget.UpDown.Increment := ASpin.Increment;
++    { Shown even when it is the same. }
++    Widget.UpDown.Value := ASpin.Value;
++    if ASpin.ValueEmpty then
++      Widget.UpDown.Editor.Text := '';
++  finally
++    Widget.FToldText := Widget.UpDown.Editor.Text;
++    Widget.EndUpdate;
++  end;
++end;
++
 +{ TFposWSCustomFloatSpinEdit }
 +
 +class function TFposWSCustomFloatSpinEdit.CreateHandle(const AWinControl: TWinControl;
@@ -112,7 +141,10 @@
 +  Widget.BeginUpdate;
 +  try
 +    TFposWSWinControl.SetupWidget(Widget, AParams);
-+    UpdateControl(TCustomFloatSpinEdit(AWinControl));
++    { The value set before the handle was made (the LCL's UpdateControl
++      needs the handle, which the control has only after this returns,
++      and a text change before then reads the native value back). }
++    ApplySpinSettings(Widget, TCustomFloatSpinEdit(AWinControl));
 +  finally
 +    Widget.EndUpdate;
 +  end;
@@ -136,32 +168,10 @@
 +class procedure TFposWSCustomFloatSpinEdit.UpdateControl(const ACustomFloatSpinEdit: TCustomFloatSpinEdit);
 +var
 +  Widget: TFposSpinEditWidget;
-+  Minimum, Maximum: Double;
 +begin
 +  Widget := SpinWidget(ACustomFloatSpinEdit);
-+  if Widget = nil then
-+    Exit;
-+  Widget.BeginUpdate;
-+  try
-+    Minimum := ACustomFloatSpinEdit.MinValue;
-+    Maximum := ACustomFloatSpinEdit.MaxValue;
-+    { The LCL lets Max be under Min (no limit): the native range must not. }
-+    if Maximum < Minimum then
-+    begin
-+      Minimum := -MaxDouble / 2;
-+      Maximum := MaxDouble / 2;
-+    end;
-+    Widget.UpDown.DecimalPlaces := ACustomFloatSpinEdit.DecimalPlaces;
-+    Widget.UpDown.SetRange(Minimum, Maximum);
-+    Widget.UpDown.Increment := ACustomFloatSpinEdit.Increment;
-+    { Shown even when it is the same. }
-+    Widget.UpDown.Value := ACustomFloatSpinEdit.Value;
-+    if ACustomFloatSpinEdit.ValueEmpty then
-+      Widget.UpDown.Editor.Text := '';
-+  finally
-+    Widget.FToldText := Widget.UpDown.Editor.Text;
-+    Widget.EndUpdate;
-+  end;
++  if Widget <> nil then
++    ApplySpinSettings(Widget, ACustomFloatSpinEdit);
 +end;
 +
 +class procedure TFposWSCustomFloatSpinEdit.SetEditorEnabled(const ACustomFloatSpinEdit: TCustomFloatSpinEdit;

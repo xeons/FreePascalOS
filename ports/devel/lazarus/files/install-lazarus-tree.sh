@@ -50,9 +50,10 @@ copy_folder components/freetype
 copy_folder components/codetools
 copy_folder components/buildintf
 # The rest of the IDE's static base packages: lazbuild loads every one
-# at start and stops when a package file is missing.
+# at start and stops when a package file is missing (and the IDE's
+# docking, which is installed in it).
 for package in lazedit ideintf synedit lazdebuggers debuggerintf fpdebug lazdebuggergdbmi lazcontrols \
-        lclextensions virtualtreeview; do
+        lclextensions virtualtreeview anchordocking; do
     copy_folder components/$package
 done
 copy_folder ide/packages

@@ -168,7 +168,7 @@
 +      Exit;
 +    end;
 +    Resolution.GetBitmap(Index, Glyph, Effect);
-+    if (Glyph.Handle <> 0) and (TObject(Glyph.Handle) is TFposBitmap) then
++    if IsLiveHandle(Glyph.Handle) and (TObject(Glyph.Handle) is TFposBitmap) then
 +      Widget.SetPicture(TFposBitmap(Glyph.Handle))
 +    else
 +      Widget.SetPicture(nil);

@@ -49,7 +49,7 @@
 +
 +function ValidDC(DC: HDC): TFposDeviceContext;
 +begin
-+  if (DC <> 0) and (TObject(DC) is TFposDeviceContext) then
++  if IsLiveHandle(DC) and (TObject(DC) is TFposDeviceContext) then
 +    Result := TFposDeviceContext(DC)
 +  else
 +    Result := nil;
@@ -57,7 +57,7 @@
 +
 +function ValidObject(GDIObject: HGDIOBJ): TFposGDIObject;
 +begin
-+  if (GDIObject <> 0) and (TObject(GDIObject) is TFposGDIObject) then
++  if IsLiveHandle(GDIObject) and (TObject(GDIObject) is TFposGDIObject) then
 +    Result := TFposGDIObject(GDIObject)
 +  else
 +    Result := nil;
@@ -65,7 +65,7 @@
 +
 +function ValidRegion(Region: HRGN): TFposRegion;
 +begin
-+  if (Region <> 0) and (TObject(Region) is TFposRegion) then
++  if IsLiveHandle(Region) and (TObject(Region) is TFposRegion) then
 +    Result := TFposRegion(Region)
 +  else
 +    Result := nil;
@@ -73,7 +73,7 @@
 +
 +function ValidBitmap(Bitmap: HBITMAP): TFposBitmap;
 +begin
-+  if (Bitmap <> 0) and (TObject(Bitmap) is TFposBitmap) then
++  if IsLiveHandle(Bitmap) and (TObject(Bitmap) is TFposBitmap) then
 +    Result := TFposBitmap(Bitmap)
 +  else
 +    Result := nil;
@@ -2032,7 +2032,7 @@
 +  X, Y: Integer;
 +  Line, MaskLine: PLongWord;
 +begin
-+  Result := (AIconInfo <> nil) and (AIcon > $10000) and (TObject(AIcon) is TFposIcon);
++  Result := (AIconInfo <> nil) and (AIcon > $10000) and IsLiveHandle(AIcon) and (TObject(AIcon) is TFposIcon);
 +  if not Result then
 +    Exit;
 +  Icon := TFposIcon(AIcon);
@@ -2063,7 +2063,7 @@
 +    Exit;
 +  if Handle <= $10000 then
 +    Result := DestroyCursor(Handle)
-+  else if TObject(Handle) is TFposIcon then
++  else if IsLiveHandle(Handle) and (TObject(Handle) is TFposIcon) then
 +    TFposIcon(Handle).Free;
 +end;
 +

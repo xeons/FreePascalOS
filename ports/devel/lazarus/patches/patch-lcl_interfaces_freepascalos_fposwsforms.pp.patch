@@ -1,6 +1,6 @@
 --- /dev/null
 +++ b/lcl/interfaces/freepascalos/fposwsforms.pp
-@@ -0,0 +1,668 @@
+@@ -0,0 +1,673 @@
 +{
 + *****************************************************************************
 +  This file is part of the Lazarus Component Library (LCL)
@@ -238,6 +238,11 @@
 +  MdiChild: TFposMdiChildWidget;
 +begin
 +  Form := TCustomForm(AWinControl);
++  { A form put in another control (a docked form, a form shown in a
++    panel: the LCL makes its handle again when its parent changes) is a
++    control there, as a TCustomControl is, not a window. }
++  if (Form.Parent <> nil) or (((AParams.Style and WS_CHILD) <> 0) and (AParams.WndParent <> 0)) then
++    Exit(TFposWSCustomControl.CreateHandle(AWinControl, AParams));
 +  { An MDI child is a child of its MDI form's area, not a window. }
 +  if (Form.FormStyle = fsMDIChild) and (Application.MainForm <> nil) and (Application.MainForm <> Form) and
 +    (Application.MainForm.FormStyle = fsMDIForm) and Application.MainForm.HandleAllocated and

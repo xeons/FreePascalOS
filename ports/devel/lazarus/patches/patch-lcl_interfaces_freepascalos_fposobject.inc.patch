@@ -411,10 +411,10 @@
 +
 +function TFreePascalOSWidgetSet.IsValidDC(DC: HDC): Boolean;
 +begin
-+  Result := (DC <> 0) and (TObject(DC) is TFposDeviceContext);
++  Result := IsLiveHandle(DC) and (TObject(DC) is TFposDeviceContext);
 +end;
 +
 +function TFreePascalOSWidgetSet.IsValidGDIObject(GDIObject: HGDIOBJ): Boolean;
 +begin
-+  Result := (GDIObject <> 0) and (TObject(GDIObject) is TFposGDIObject);
++  Result := IsLiveHandle(GDIObject) and (TObject(GDIObject) is TFposGDIObject);
 +end;

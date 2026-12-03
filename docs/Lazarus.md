@@ -980,7 +980,71 @@ typed "More" there, so it was right, and `lcllists` checks
 `Lines.Add`, `Append`, `Insert` and `Delete` against the native
 lines.
 
-## What the IDE stage needs from the widget set
+## The IDE on the system
+
+`lazarus` (or `startlazarus`) starts the IDE in the graphical session
+(screen dumps judged: `lazarus.ppm` and `lazarus-completion.ppm` in
+`build/<arch>/lcl-test`). What works, checked by `test_ide` or by hand:
+
+- the main bar with its menus, tool bar and component palette, the
+  object inspector (properties, events, the component tree), the source
+  editor (SynEdit: highlighting, folding, the gutter, dividers), the
+  messages window, the form designer (a component dropped from the
+  palette onto the form, the source and inspector following), the
+  "New ..." and Options dialogs, the native open and save dialogs;
+- a new project saved, built (Ctrl+F9: the LCL and the packages it
+  needs compiled by `/bin/fpc` into the configuration folder, about a
+  minute the first time), run (Shift+Ctrl+F9, Run without debugging)
+  and its program's window shown;
+- a project opened from the command line, a file opened (Ctrl+O),
+  edited and saved (Ctrl+S);
+- code completion and finding declarations, from the sources of the
+  system's units in `/usr/share/fpcsrc/3.2.2` (the runtime library as
+  `rtl/freepascalos`, Free Pascal's packages and the installed
+  libraries' units: `toolchain/fpc/stage-sources.sh`, about 70 MB, on
+  x86-64);
+- ending when asked to (the windows' close request), under
+  `HEAP_CHECKS=all` with no heap check report.
+
+The widget set changes it took: the LCL's critical sections
+(`InitializeCriticalSection` and the rest, on the runtime's), the
+screen's mask layout in `RawImage_DescriptionFromDevice` (monochrome
+images asked for with `riqfMono` had 0 bits a pixel), handles checked
+against a registry of live device contexts and GDI objects
+(`IsLiveHandle`: a grid freed its working canvas after releasing its
+context, and the canvas then selected its objects out of the freed
+context), spin edits limited only when Max is over Min (both 0 by
+default: no limit; the native range had clamped every value to 0) and
+given their value when the handle is made, and forms with a parent
+(docked forms, forms put in a panel) made as child controls rather
+than windows. The runtime library: `GetTempDir` gives `/tmp/` (the
+IDE's single instance server stopped on an empty name),
+`GetAppConfigDir`, `GetAppConfigFile` and `GetUserDir` are Unix's
+(fppkg looked for `/fppkg.cfg`).
+
+Not there yet:
+
+- **Debugging**: Run (F9) needs a debugger; FpDebug has no process
+  control for the system and there is no GDB. Run without debugging
+  works.
+- **Docking**: AnchorDockingDsgn is installed and off by default
+  (`anchordockingoptions.xml`). Turned on (Tools > Options >
+  Environment > Docking, from the next start) the IDE is one window with
+  the main bar, inspector, editor, messages and code explorer docked,
+  but the dock headers of some sites are drawn empty and the window
+  opens small. The docked form editor (DockedFormEditor) is not
+  installed.
+- **Build Lazarus** (rebuilding the IDE with other packages): it runs
+  make, and the IDE's own sources are not installed.
+- The first build of a project compiles the LCL into the configuration
+  folder (`~/.lazarus/lib`): on the test machine's small system disk,
+  `--pcp=/tmp/...` is needed for room.
+- The IDE's own output is block-buffered (`--debug-log=FILE
+  --debug-close-log` writes the log as it goes).
+- The FPC sources check reports them incomplete (it looks for
+  `rtl/linux/system.pp`); that is only a warning.
+
+## What the IDE needs from the widget set still
 
 - **SynEdit** runs (`lclsynedit`, checked by `test_synedit`): exact
   monospaced metrics (17-pixel lines and 8-pixel characters in the
@@ -989,19 +1053,17 @@ lines.
   composition service exists), and `ScrollWindowEx` moving pixels: it
   paints the editor again on every scroll step, which is right but
   costs a full repaint.
-- **Docking** (AnchorDocking): `WindowFromPoint` asks the display
-  server, so another program's window covering a form is seen (the
-  answer is 0 there, as the LCL maps only its own windows). The LCL's
-  drag manager, `SetCapture`, `GetCursorPos` and frameless topmost
-  windows for dock images are there; docking itself is untested.
+- **Docking** (AnchorDocking): docked forms are child controls and the
+  docked IDE comes up; its headers and first layout need work (above).
+  `WindowFromPoint` asks the display server, so another program's
+  window covering a form is seen.
 - **`TOpenGLControl`**: a native control that can host Mesa's
   rendering (the GPU work: a surface the display server composes).
   There is no `LCLOpenGL` backend for `freepascalos` yet.
-- **The form designer**: it draws on a form's surface outside painting
-  (`GetDesignerDC`, `IsDesignerDC`, `ReleaseDesignerDC` are the
-  defaults now), and it puts handles on the form's controls; the rubber
-  band (`CreateRubberBand`) uses the default, a drawn rectangle;
-  `SetDesigning` does nothing.
+- **The form designer** works with the defaults (`GetDesignerDC` and
+  the rest, the rubber band drawn): the grid, components dropped and
+  selected. Its grab handles over native controls and moving controls
+  with the pointer are lightly tried only.
 - **`TApplicationProperties`** and `TWSApplicationProperties`: the
   LCL's defaults work. Taskbar progress and overlay icons would map to
   `Windowing.TaskbarButtons`.
@@ -1102,24 +1164,63 @@ source lines: `./lazhello --raise` ends with an exception whose trace
 names `RAISEWITHBACKTRACE, line 38 of lazhello.lpr` ("Line information"
 in docs/Architecture.md). The copy the package installs is stripped.
 
-### Building the IDE (the next stage)
+### Building the IDE
 
-The IDE will be built the way lazbuild is: by the build machine's
-lazbuild, made from the patched sources, with the cross configuration:
+The IDE (`lazarus`) and `startlazarus` are built by the port like
+lazbuild and the samples: by the build machine's lazbuild, made from
+the patched sources, with the cross configuration
+(`files/build-ide.sh`, the port's last build step):
 
 ```
-env PPC_CONFIG_PATH=build/amd64/user/fpc-cross host-lazbuild \
-    --lazarusdir=SOURCE --os=freepascalos --cpu=x86_64 --ws=freepascalos \
-    --compiler=build/toolchain/ppcx64 --build-ide= ...
+sh files/build-ide.sh SOURCE LOG env LC_ALL=C.UTF-8 PPC_CONFIG_PATH=build/amd64/user/fpc-cross \
+    host-lazbuild --max-process-count=1 --pcp=CONFIG --lazarusdir=SOURCE \
+    --os=freepascalos --cpu=x86_64 --ws=freepascalos --compiler=build/toolchain/ppcx64
 ```
 
-now that the LCL has its FreePascalOS widget set (`lcl/interfaces/
-freepascalos`, `lpFreePascalOS`, the target's default in
-`lclplatformdef.pas` and in CodeTools' widget set combinations). Any
-LCL package or project cross-builds the same way, with the LCL sources
-of the patched tree and the units of Free Pascal's packages and of the
-graphical libraries
-(`build/<arch>/user/fpc-root/usr/lib/fpc/3.2.2/units/<cpu>-freepascalos/*`).
+Lazarus builds its own IDE with make (`lazbuild --build-ide` runs the
+Makefile, whose fpcmake rules know no `freepascalos`), and
+`ide/lazarus.lpi` has its compile reasons switched off for that. The
+script builds a copy instead, `ide/lazarus-freepascalos.lpi`, with:
+
+- the compile reasons on;
+- the unit folders of the two design time packages the IDE uses
+  (LazControlDsgn and SynEditDsgn, built first: lazbuild compiles a
+  design time package for a project only when it is installed in an
+  IDE);
+- AnchorDockingDsgn as a required package, linked in the way Lazarus's
+  "Build IDE" links installed packages (`include/staticpackages.inc`
+  and `-dAddStaticPkgs`);
+- the `revision.inc` the Makefile would write (the release's version).
+
+lazbuild writes a project's resources again from its .lpi; the
+released `lazarus.res` and `startlazarus.res` are put back after, so
+the tree still matches the patches. The build takes a few minutes and
+about 2 GB; the IDE is 34 MB stripped. The port installs both in
+`/usr/local/share/lazarus` (where the IDE looks for its Lazarus
+folder) with links in `/usr/local/bin`, and in `/usr/local/etc/lazarus`
+the settings every user starts from (`environmentoptions.xml`: the
+Lazarus folder, `/bin/fpc`, the Free Pascal sources;
+`anchordockingoptions.xml`).
+
+What the build needed from Lazarus's sources (the port's patches):
+
+- FpDebug (`fpdbgcommon.pas`, `fpdbgrsp.pas`) and the command line
+  debugger base (`debugprocess.pas`): a branch for a system that is
+  neither Unix nor Windows. FpDebug has no process control for the
+  system (its target is `osNone`); the debugger base waits on its
+  pipes with `Sys.Objects.WaitForHandle`;
+- `ide/lazarus.pp`: FpDebug's LLDB backend is left out (no LLDB);
+- lclextensions (`include/freepascalos`): the Windows calls the LCL has
+  no counterpart for, over LCLIntf, and `SetTimer` on the widget set's
+  timers (`CreateTimer`), for the virtual tree view;
+- the virtual tree view (`units/freepascalos`,
+  `include/intf/freepascalos`): its portable units, and alpha blending
+  on the widget set's 32-bit bitmaps;
+- `ide/main.pp`: a missing make (the system has none, and nothing the
+  IDE builds there needs one) and no debugger (none for the system yet)
+  are no reason for the setup dialog at the start;
+- `lcl.lpk` lists the widget set's files, so a changed one makes lazbuild
+  build the LCL again.
 
 ### Tests
 
@@ -1151,4 +1252,8 @@ graphical libraries
   `lclsynedit` are driven too: measured and column lists, the check
   list's header and disabled item, sorting and memo lines; SynEdit's
   folds, caret, typing, selection, clipboard, wheel and
-  `WindowFromPoint`'s answers.
+  `WindowFromPoint`'s answers. `test_ide` drives the IDE: it opens
+  `lclpaint`'s project, builds it with `/bin/fpc` (Ctrl+F9), runs it
+  (Shift+Ctrl+F9) and sees its window shown, opens a file (Ctrl+O),
+  asks for completion, saves an edit (Ctrl+S) and ends cleanly, under
+  `HEAP_CHECKS=all`.

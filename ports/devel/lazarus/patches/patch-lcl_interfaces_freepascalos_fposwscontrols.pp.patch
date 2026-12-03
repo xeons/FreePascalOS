@@ -368,7 +368,7 @@
 +  Bounds: TRectangle;
 +  Target: TPoint;
 +begin
-+  if not AWinControl.HandleAllocated or (ADC = 0) or not (TObject(ADC) is TFposDeviceContext) then
++  if not AWinControl.HandleAllocated or not IsLiveHandle(ADC) or not (TObject(ADC) is TFposDeviceContext) then
 +    Exit;
 +  Widget := WidgetOf(AWinControl.Handle);
 +  if Widget.Native = nil then

@@ -21,16 +21,22 @@
 # lpFreePascalOS, the target's default widget set: LCL controls on the
 # system's own controls of libcontrols, forms on libwindowing's windows)
 # is in the patches too: the LCL is built with it, and so are the LCL
-# samples (lclcontrols, lclpaint, lclpages, lclmenus, lclmdi), which the
-# package installs built and as sources.
+# samples (lclcontrols, lclpaint, lclpages, lclmenus, lclmdi, lclsynedit,
+# lcllists), which the package installs built and as sources. Last, the
+# IDE itself (lazarus, startlazarus) is built the same way from a copy
+# of ide/lazarus.lpi (files/build-ide.sh) and installed in the Lazarus
+# folder, with AnchorDocking linked in (off by default).
 
 [port]
 name = "lazarus"
 version = "4.8"
 revision = 0
-summary = "lazbuild, LazUtils, CodeTools and the LCL with the FreePascalOS widget set"
+summary = "The Lazarus IDE, lazbuild and the LCL with the FreePascalOS widget set"
 description = """
-lazbuild builds Lazarus projects (.lpi) and packages (.lpk) from the
+The Lazarus IDE (lazarus, or startlazarus) edits, designs, builds and
+runs LCL projects on the system with the native compiler (debugging is
+not there yet: Run without debugging runs them). lazbuild builds
+Lazarus projects (.lpi) and packages (.lpk) from the
 command line with the native Free Pascal compiler (/bin/fpc), compiling
 the packages a project requires first. The package installs lazbuild in
 /usr/local/bin and, in /usr/local/share/lazarus, the sources of the
@@ -96,7 +102,7 @@ build = [
 install = [
   "mkdir -p ${STAGE}${PREFIX}/bin ${STAGE}${PREFIX}/etc/lazarus",
   "cp ${SOURCE}/lazbuild ${STAGE}${PREFIX}/bin/lazbuild",
-  "cp ${FILES}/environmentoptions.xml ${STAGE}${PREFIX}/etc/lazarus/",
+  "cp ${FILES}/environmentoptions.xml ${FILES}/anchordockingoptions.xml ${STAGE}${PREFIX}/etc/lazarus/",
   "sh ${FILES}/install-lazarus-tree.sh ${SOURCE} ${STAGE}${PREFIX}/share/lazarus",
   # The IDE in its Lazarus folder, where it looks for it, started from
   # the command path.
@@ -126,5 +132,7 @@ system = [
   "test $(/tmp/lazhello/lazhello --raise 2>&1 | grep -c 'line [0-9]* of lazhello.lpr') -eq 2",
   # An LCL program built on the system: the LCL and its freepascalos
   # widget set compiled by /bin/fpc into the configuration folder.
+  # The IDE installed and on the command path.
+  "test -x /usr/local/share/lazarus/lazarus && test -x /usr/local/bin/startlazarus",
   "rm -rf /tmp/lclpaint /tmp/lcl-config && su user -c 'cp -r /usr/local/share/lazarus/examples/lclpaint /tmp/lclpaint && rm /tmp/lclpaint/lclpaint && cd /tmp/lclpaint && lazbuild -q --pcp=/tmp/lcl-config lclpaint.lpi > /dev/null && test -x lclpaint'",
 ]

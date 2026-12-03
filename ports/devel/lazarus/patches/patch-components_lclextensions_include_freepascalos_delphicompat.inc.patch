@@ -31,7 +31,7 @@
 +
 +function ContextOf(DC: HDC): TFposDeviceContext;
 +begin
-+  if (DC <> 0) and (TObject(DC) is TFposDeviceContext) then
++  if IsLiveHandle(DC) and (TObject(DC) is TFposDeviceContext) then
 +    Result := TFposDeviceContext(DC)
 +  else
 +    Result := nil;

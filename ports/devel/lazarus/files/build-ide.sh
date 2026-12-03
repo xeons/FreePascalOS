@@ -9,7 +9,8 @@
 # has its compile reasons switched off for that. A copy of it is built
 # instead, with the compile reasons on and the unit folders of the two
 # design time packages the IDE uses (LazControlDsgn, SynEditDsgn), which
-# lazbuild compiles for a project only when they are installed in an IDE.
+# lazbuild compiles for a project only when they are installed in an IDE,
+# and the docking package (see below).
 set -e
 source=$1
 log=$2
@@ -23,7 +24,13 @@ test -f "$source/ide/revision.inc" ||
   printf "// Written by build-ide.sh\nconst RevisionStr = %s;\n" \
     "$(cat "$source/ide/packages/ideconfig/version.inc")" > "$source/ide/revision.inc"
 
-sed -e 's|<CompileReasons Compile="False" Build="False" Run="False"/>||' \
+# The packages installed in the IDE beyond its own (as Lazarus's "Build
+# IDE" links them in: their units in include/staticpackages.inc, with
+# AddStaticPkgs): AnchorDockingDsgn, the docked IDE.
+printf "// Written by build-ide.sh\nAnchorDockingDsgn,\n" > "$source/ide/include/staticpackages.inc"
+
+sed -e 's|<CompileReasons Compile="False" Build="False" Run="False"/>|<Other><CustomOptions Value="-dAddStaticPkgs"/></Other>|' \
+    -e 's|<RequiredPackages>|<RequiredPackages><Item><PackageName Value="AnchorDockingDsgn"/></Item>|' \
     -e 's|<OtherUnitFiles Value="frames;|<OtherUnitFiles Value="../components/lazcontrols/design/lib/$(TargetCPU)-$(TargetOS)/$(LCLWidgetType);../components/synedit/design/units/$(TargetCPU)-$(TargetOS)/$(LCLWidgetType);frames;|' \
     "$source/ide/lazarus.lpi" > "$source/ide/lazarus-freepascalos.lpi"
 # lazbuild writes each project's resources again from its .lpi; the

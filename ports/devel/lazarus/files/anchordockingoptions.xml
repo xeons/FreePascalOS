@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The IDE's docking (AnchorDockingDsgn, installed in it) for every user
+     (/usr/local/etc/lazarus): off, without asking at the first start.
+     The IDE's windows are the system's windows then; Tools > Options >
+     Environment > Docking turns the docked IDE on (from the next start). -->
+<CONFIG>
+  <DoneAskUserEnableAnchorDock Value="True"/>
+</CONFIG>

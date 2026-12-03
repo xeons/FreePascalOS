@@ -1,6 +1,6 @@
 --- /dev/null
 +++ b/lcl/interfaces/freepascalos/fposobjects.pas
-@@ -0,0 +1,1384 @@
+@@ -0,0 +1,1444 @@
 +{
 + *****************************************************************************
 +  This file is part of the Lazarus Component Library (LCL)
@@ -35,7 +35,7 @@
 +  Drawing.PaintFilling,
 +  Font.Faces, Windowing.Fonts,
 +  Controls.ControlLooks,
-+  Classes, SysUtils, Types, Math, LCLType, LCLProc, LazUTF8;
++  Classes, SysUtils, Types, Math, AVL_Tree, LCLType, LCLProc, LazUTF8;
 +
 +type
 +  { The native types whose names the LCL has too. }
@@ -45,7 +45,17 @@
 +  TDoubleArray = array of Double;
 +
 +type
-+  TFposGDIObject = class
++  { Objects the LCL holds as handles (GDI objects, device contexts): each
++    is known as live from its construction to its destruction, so a stale
++    handle (a context released, an object deleted) is told from a live one
++    without reading the freed memory (IsLiveHandle). }
++  TFposHandleObject = class
++  public
++    procedure AfterConstruction; override;
++    procedure BeforeDestruction; override;
++  end;
++
++  TFposGDIObject = class(TFposHandleObject)
 +  public
 +    { Stock objects are never freed by DeleteObject. }
 +    Stock: Boolean;
@@ -150,7 +160,7 @@
 +    ViewportExtent: TPoint;
 +  end;
 +
-+  TFposDeviceContext = class
++  TFposDeviceContext = class(TFposHandleObject)
 +  private
 +    FCanvas: TCanvas;
 +    FClipValid: Boolean;
@@ -277,6 +287,10 @@
 +
 +procedure CreateStockObjects;
 +procedure FreeStockObjects;
++
++{ Whether Handle is a GDI object or device context made and not yet
++  freed. }
++function IsLiveHandle(Handle: PtrUInt): Boolean;
 +
 +implementation
 +
@@ -424,6 +438,46 @@
 +    Result := SIMPLEREGION
 +  else
 +    Result := COMPLEXREGION;
++end;
++
++{ TFposHandleObject }
++
++var
++  LiveHandles: TAVLTree;
++  LiveHandlesLock: TRTLCriticalSection;
++
++procedure TFposHandleObject.AfterConstruction;
++begin
++  inherited AfterConstruction;
++  EnterCriticalSection(LiveHandlesLock);
++  try
++    LiveHandles.Add(Self);
++  finally
++    LeaveCriticalSection(LiveHandlesLock);
++  end;
++end;
++
++procedure TFposHandleObject.BeforeDestruction;
++begin
++  EnterCriticalSection(LiveHandlesLock);
++  try
++    LiveHandles.RemovePointer(Self);
++  finally
++    LeaveCriticalSection(LiveHandlesLock);
++  end;
++  inherited BeforeDestruction;
++end;
++
++function IsLiveHandle(Handle: PtrUInt): Boolean;
++begin
++  if Handle = 0 then
++    Exit(False);
++  EnterCriticalSection(LiveHandlesLock);
++  try
++    Result := LiveHandles.Find(Pointer(Handle)) <> nil;
++  finally
++    LeaveCriticalSection(LiveHandlesLock);
++  end;
 +end;
 +
 +{ TFposDeviceContext }
@@ -1384,4 +1438,10 @@
 +  FreeAndNil(StockBitmap);
 +end;
 +
++initialization
++  InitCriticalSection(LiveHandlesLock);
++  LiveHandles := TAVLTree.Create;
++finalization
++  FreeAndNil(LiveHandles);
++  DoneCriticalSection(LiveHandlesLock);
 +end.

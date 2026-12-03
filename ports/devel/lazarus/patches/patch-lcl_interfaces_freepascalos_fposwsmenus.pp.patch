@@ -535,11 +535,11 @@
 +  Result := nil;
 +  if (ABitmap = nil) or ABitmap.Empty or not ABitmap.HandleAllocated then
 +    Exit;
-+  if not (TObject(ABitmap.Handle) is TFposBitmap) then
++  if not IsLiveHandle(ABitmap.Handle) or not (TObject(ABitmap.Handle) is TFposBitmap) then
 +    Exit;
 +  Bitmap := TFposBitmap(ABitmap.Handle);
 +  MaskBitmap := nil;
-+  Masked := ABitmap.Masked and ABitmap.MaskHandleAllocated and (TObject(ABitmap.MaskHandle) is TFposBitmap);
++  Masked := ABitmap.Masked and ABitmap.MaskHandleAllocated and IsLiveHandle(ABitmap.MaskHandle) and (TObject(ABitmap.MaskHandle) is TFposBitmap);
 +  if Masked then
 +    MaskBitmap := TFposBitmap(ABitmap.MaskHandle);
 +  Result := TImage.Create(Bitmap.Width, Bitmap.Height);
