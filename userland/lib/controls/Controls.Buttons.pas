@@ -366,7 +366,7 @@ begin
   if Text = '' then
     Exit;
   if Enabled then
-    DrawStyledCaptionInBox(Canvas, ControlFace, OwnFont.Styles, Text, TextBox, AlignTextCenter, TextColor)
+    DrawStyledCaptionInBox(Canvas, ControlFace, OwnFont.Styles, ReadingText(Text), TextBox, AlignTextCenter, TextColor)
   else
     DrawDisabledMnemonicText(Canvas, ControlFace, Text, TextBox.Left + (RectangleWidth(TextBox) - TextWide) div 2,
       TextBox.Top + (RectangleHeight(TextBox) - TextHigh) div 2);

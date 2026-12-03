@@ -286,12 +286,12 @@ var
   Room: LongInt;
 begin
   Result := 0;
-  if FAlignment = AlignTextLeft then
+  if MirroredAlignment(FAlignment) = AlignTextLeft then
     Exit;
   Room := RectangleWidth(PixelBounds) - 2 * TextLeft - TextWidth(ControlFace, ShownText);
   if Room <= 0 then
     Exit;
-  if FAlignment = AlignTextCenter then
+  if MirroredAlignment(FAlignment) = AlignTextCenter then
     Result := Room div 2
   else
     Result := Room;

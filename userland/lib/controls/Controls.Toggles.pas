@@ -170,7 +170,7 @@ var
   Left: LongInt;
 begin
   Left := 0;
-  if FMarkOnRight then
+  if FMarkOnRight xor RightToLeft then
     Left := RectangleWidth(PixelBounds) - MarkSize;
   Result := MakeRectangle(Left, (RectangleHeight(PixelBounds) - MarkSize) div 2, MarkSize, MarkSize);
 end;
@@ -249,14 +249,14 @@ var
 begin
   TextLeft := MarkSize + Scaled(5);
   Box := MakeRectangle(TextLeft, 0, RectangleWidth(PixelBounds) - TextLeft, RectangleHeight(PixelBounds));
-  if FMarkOnRight then
+  if FMarkOnRight xor RightToLeft then
   begin
     TextLeft := Scaled(2);
     Box := MakeRectangle(TextLeft, 0, RectangleWidth(PixelBounds) - MarkSize - Scaled(5) - TextLeft,
       RectangleHeight(PixelBounds));
   end;
   if Enabled then
-    DrawStyledCaptionInBox(Canvas, ControlFace, OwnFont.Styles, Text, Box, AlignTextLeft, FaceTextColor)
+    DrawStyledCaptionInBox(Canvas, ControlFace, OwnFont.Styles, ReadingText(Text), Box, MirroredAlignment(AlignTextLeft), FaceTextColor)
   else
     DrawDisabledMnemonicText(Canvas, ControlFace, Text, Box.Left, (RectangleHeight(Box) - TextHeight(ControlFace)) div 2);
   if Focused and not Theme.OutlinedLook then

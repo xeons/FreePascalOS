@@ -40,6 +40,7 @@ uses
   Controls.TabOrdering,
   Controls.TextFilters,
   Controls.Orientation,
+  Controls.BidiText,
   Controls.OrientedPainting,
   Controls.Base,
   Controls.Caret,

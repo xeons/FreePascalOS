@@ -216,9 +216,15 @@ var
   Width: LongInt;
 begin
   Width := Scaled(Theme.ScrollBarWidth);
-  { The scroll bar inside the bevel, along the right. }
-  FScrollBar.AssignBounds(Unscaled(RectangleWidth(PixelBounds) - BevelWidth - Width), Unscaled(BevelWidth), Unscaled(Width),
-    Unscaled(RectangleHeight(PixelBounds) - 2 * BevelWidth));
+  { The scroll bar inside the bevel, along the right (the left with
+    ScrollBarOnLeft; a right-to-left list mirrors its children, so the
+    place given is the other one then). }
+  if ScrollBarOnLeft xor RightToLeft then
+    FScrollBar.AssignBounds(Unscaled(BevelWidth), Unscaled(BevelWidth), Unscaled(Width),
+      Unscaled(RectangleHeight(PixelBounds) - 2 * BevelWidth))
+  else
+    FScrollBar.AssignBounds(Unscaled(RectangleWidth(PixelBounds) - BevelWidth - Width), Unscaled(BevelWidth),
+      Unscaled(Width), Unscaled(RectangleHeight(PixelBounds) - 2 * BevelWidth));
   UpdateScrollBar;
   inherited Layout;
 end;
@@ -430,12 +436,16 @@ end;
 
 function TListBox.ItemRectangle(Index: LongInt): TRectangle;
 var
+  Left: LongInt;
   Right: LongInt;
 begin
+  Left := BevelWidth;
   Right := RectangleWidth(PixelBounds) - BevelWidth;
-  if FScrollBar.Visible then
+  if FScrollBar.Visible and ScrollBarOnLeft then
+    Left := Left + RectangleWidth(FScrollBar.PixelBounds)
+  else if FScrollBar.Visible then
     Right := Right - RectangleWidth(FScrollBar.PixelBounds);
-  Result := MakeRectangle(BevelWidth, BevelWidth + (Index - FTopIndex) * ItemHeight, Right - BevelWidth, ItemHeight);
+  Result := MakeRectangle(Left, BevelWidth + (Index - FTopIndex) * ItemHeight, Right - Left, ItemHeight);
 end;
 
 procedure TListBox.ItemsChanged(Sender: TObject);
@@ -533,14 +543,12 @@ var
 begin
   Box := MakeRectangle(0, 0, RectangleWidth(PixelBounds), RectangleHeight(PixelBounds));
   DrawFieldBox(Canvas, Box, FieldColor, Focused, Enabled);
-  Right := RectangleWidth(Box) - BevelWidth;
-  if FScrollBar.Visible then
-    Right := Right - RectangleWidth(FScrollBar.PixelBounds);
+  Row := ItemRectangle(FTopIndex);
   Inner := Canvas;
-  NarrowCanvasClip(Inner, MakeRectangle(BevelWidth, BevelWidth, Right - BevelWidth, RectangleHeight(Box) - 2 * BevelWidth));
+  NarrowCanvasClip(Inner, MakeRectangle(Row.Left, BevelWidth, RectangleWidth(Row), RectangleHeight(Box) - 2 * BevelWidth));
   for Index := FTopIndex to FItems.Count - 1 do
   begin
-    Row := MakeRectangle(BevelWidth, BevelWidth + (Index - FTopIndex) * ItemHeight, Right - BevelWidth, ItemHeight);
+    Row := ItemRectangle(Index);
     if Row.Top >= RectangleHeight(Box) then
       Break;
     PaintItem(Inner, Index, Row);
@@ -580,11 +588,11 @@ begin
     if GetSelected(Index) then
     begin
       DrawItemSelection(Canvas, TextRow);
-      DrawStyledTextInBox(Canvas, ControlFace, OwnFont.Styles, FItems[Index], TextBox, AlignTextLeft,
+      DrawStyledTextInBox(Canvas, ControlFace, OwnFont.Styles, ReadingText(FItems[Index]), TextBox, MirroredAlignment(AlignTextLeft),
         SelectedItemTextColor);
     end
     else
-      DrawStyledTextInBox(Canvas, ControlFace, OwnFont.Styles, FItems[Index], TextBox, AlignTextLeft, FieldTextColor);
+      DrawStyledTextInBox(Canvas, ControlFace, OwnFont.Styles, ReadingText(FItems[Index]), TextBox, MirroredAlignment(AlignTextLeft), FieldTextColor);
     if Focused and (Index = FItemIndex) then
       DrawItemFocus(Canvas, TextRow, FieldTextColor);
     Exit;
@@ -598,12 +606,12 @@ begin
   if Index = FItemIndex then
   begin
     DrawItemSelection(Canvas, TextRow);
-    DrawStyledTextInBox(Canvas, ControlFace, OwnFont.Styles, FItems[Index], TextBox, AlignTextLeft, SelectedItemTextColor);
+    DrawStyledTextInBox(Canvas, ControlFace, OwnFont.Styles, ReadingText(FItems[Index]), TextBox, MirroredAlignment(AlignTextLeft), SelectedItemTextColor);
     if Focused then
       DrawItemFocus(Canvas, TextRow, SelectedItemTextColor);
   end
   else
-    DrawStyledTextInBox(Canvas, ControlFace, OwnFont.Styles, FItems[Index], TextBox, AlignTextLeft, FieldTextColor);
+    DrawStyledTextInBox(Canvas, ControlFace, OwnFont.Styles, ReadingText(FItems[Index]), TextBox, MirroredAlignment(AlignTextLeft), FieldTextColor);
 end;
 
 procedure TListBox.PointerDown(X, Y: LongInt; Button: LongWord);

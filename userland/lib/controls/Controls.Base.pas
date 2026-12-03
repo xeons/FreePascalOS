@@ -99,6 +99,14 @@
   (Repaint), scrolling (GetScrollInfo, SetScrollInfo, OnScroll,
   Controls.ScrollInfo) and the caret (CreateCaret, SetCaretPosition,
   ShowCaret, HideCaret, DestroyCaret: the window draws and blinks it).
+
+  Right to left (RightToLeft): the control reads and lays out for a
+  right-to-left language - its text in visual order (ReadingText,
+  Controls.BidiText), its alignments mirrored (MirroredAlignment), its
+  children placed at the mirror places of their bounds and docks (one
+  docked left goes right); and its scroll bars may go on the left
+  (ScrollBarOnLeft). Children placed in pixels are left where their
+  program put them (a toolkit mirrors its own layout).
 }
 unit Controls.Base;
 
@@ -115,6 +123,7 @@ uses
   Font.Faces,
   Windowing.Messages,
   Controls.DragData,
+  Controls.Text,
   Controls.ControlLooks,
   Controls.ScrollInfo,
   Controls.LayoutRules;
@@ -287,6 +296,8 @@ type
       parent's client area, is where it goes, whatever the layout. }
     FPixelPlaced: Boolean;
     FPlacedPixels: TRectangle;
+    FRightToLeft: Boolean;
+    FScrollBarOnLeft: Boolean;
     FOnPointerUp: TPointerEvent;
     FOnPointerMove: TPointerEvent;
     FOnPointerEnter: TControlEvent;
@@ -330,6 +341,8 @@ type
     function GetBounds: TRectangle;
     function GetPixelBounds: TRectangle;
     function GetFocused: Boolean;
+    procedure SetRightToLeft(Value: Boolean);
+    procedure SetScrollBarOnLeft(Value: Boolean);
     procedure SetColor(Value: TColor);
     procedure SetTextColor(Value: TColor);
     procedure SetFont(const Value: TControlFont);
@@ -369,6 +382,9 @@ type
     procedure VisibleChanged; virtual;
     procedure ParentChanged; virtual;
     procedure LooksChanged; virtual;
+    { RightToLeft or ScrollBarOnLeft changed: the default paints and
+      lays it out again. }
+    procedure DirectionChanged; virtual;
     { The second (or later, ClickCount) press of a run, after PointerDown
       has heard it. }
     procedure DoubleClick(X, Y: LongInt; Button: LongWord); virtual;
@@ -663,6 +679,16 @@ type
     property OnVisibleChanged: TControlEvent read FOnVisibleChanged write FOnVisibleChanged;
     property OnParentChanged: TControlEvent read FOnParentChanged write FOnParentChanged;
     property OnScroll: TScrollEvent read FOnScroll write FOnScroll;
+    { For a right-to-left language (False unless set). }
+    property RightToLeft: Boolean read FRightToLeft write SetRightToLeft;
+    { Its scroll bars at the left (the controls that have their own). }
+    property ScrollBarOnLeft: Boolean read FScrollBarOnLeft write SetScrollBarOnLeft;
+    { Text as it is drawn: in visual order if it has right-to-left
+      characters or the control is right to left; as it is otherwise. }
+    function ReadingText(const Value: string): string;
+    { Alignment as the control shows it: left and right swapped when it
+      is right to left. }
+    function MirroredAlignment(Alignment: THorizontalAlignment): THorizontalAlignment;
     property OnClick: TControlEvent read FOnClick write FOnClick;
     property OnChange: TControlEvent read FOnChange write FOnChange;
     property OnPointerDown: TPointerEvent read FOnPointerDown write FOnPointerDown;
@@ -697,7 +723,8 @@ implementation
 uses
   Windowing.Theme,
   Windowing.Connection,
-  Controls.Text,
+  Controls.BidiText,
+  Controls.Orientation,
   Controls.OutlinedParts;
 
 const
@@ -1217,11 +1244,22 @@ begin
     else if Child.FAlign = AlignNone then
       Child.FPixelBounds := AnchoredPlacement(Child, Area);
   end;
+  { Right to left: every child (but those placed in pixels) at its
+    mirror place, docks swapping sides. }
+  if FRightToLeft then
+    for Index := 0 to FChildren.Count - 1 do
+    begin
+      Child := TControl(FChildren[Index]);
+      if not Child.FPixelPlaced then
+        Child.FPixelBounds := MirrorRectangle(Child.FPixelBounds, Area);
+    end;
 end;
 
 procedure TControl.PlaceOneChild(Child: TControl);
 begin
   Child.FPixelBounds := AnchoredPlacement(Child, ClientPixelArea);
+  if FRightToLeft and not Child.FPixelPlaced then
+    Child.FPixelBounds := MirrorRectangle(Child.FPixelBounds, ClientPixelArea);
 end;
 
 procedure TControl.Layout;
@@ -1580,6 +1618,47 @@ end;
 
 procedure TControl.VisibleChanged;
 begin
+end;
+
+procedure TControl.DirectionChanged;
+begin
+  Invalidate;
+  RequestLayout;
+end;
+
+procedure TControl.SetRightToLeft(Value: Boolean);
+begin
+  if FRightToLeft = Value then
+    Exit;
+  FRightToLeft := Value;
+  DirectionChanged;
+end;
+
+procedure TControl.SetScrollBarOnLeft(Value: Boolean);
+begin
+  if FScrollBarOnLeft = Value then
+    Exit;
+  FScrollBarOnLeft := Value;
+  DirectionChanged;
+end;
+
+function TControl.ReadingText(const Value: string): string;
+begin
+  if FRightToLeft or HasRightToLeft(Value) then
+    Result := VisualOrder(Value, FRightToLeft)
+  else
+    Result := Value;
+end;
+
+function TControl.MirroredAlignment(Alignment: THorizontalAlignment): THorizontalAlignment;
+begin
+  Result := Alignment;
+  if not FRightToLeft then
+    Exit;
+  if Alignment = AlignTextLeft then
+    Result := AlignTextRight
+  else if Alignment = AlignTextRight then
+    Result := AlignTextLeft;
 end;
 
 procedure TControl.ParentChanged;

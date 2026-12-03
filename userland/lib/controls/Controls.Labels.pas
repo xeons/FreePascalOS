@@ -115,11 +115,11 @@ var
 begin
   Box := MakeRectangle(0, 0, RectangleWidth(PixelBounds), RectangleHeight(PixelBounds));
   if not FShowsMnemonic and Enabled then
-    DrawStyledTextInBox(Canvas, ControlFace, OwnFont.Styles, Text, Box, FAlignment, FaceTextColor)
+    DrawStyledTextInBox(Canvas, ControlFace, OwnFont.Styles, ReadingText(Text), Box, MirroredAlignment(FAlignment), FaceTextColor)
   else if not FShowsMnemonic then
     DrawDisabledText(Canvas, ControlFace, Text, 0, (RectangleHeight(Box) - TextHeight(ControlFace)) div 2)
   else if Enabled then
-    DrawStyledCaptionInBox(Canvas, ControlFace, OwnFont.Styles, Text, Box, FAlignment, FaceTextColor)
+    DrawStyledCaptionInBox(Canvas, ControlFace, OwnFont.Styles, ReadingText(Text), Box, MirroredAlignment(FAlignment), FaceTextColor)
   else
     DrawDisabledMnemonicText(Canvas, ControlFace, Text, 0, (RectangleHeight(Box) - TextHeight(ControlFace)) div 2);
 end;

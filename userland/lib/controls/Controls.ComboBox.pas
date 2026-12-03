@@ -427,7 +427,7 @@ begin
     FOnDrawItem(Self, Canvas, FItemIndex, Field, [], True);
     Exit;
   end;
-  DrawStyledTextInBox(Canvas, ControlFace, OwnFont.Styles, Text, Field, AlignTextLeft, TextColor);
+  DrawStyledTextInBox(Canvas, ControlFace, OwnFont.Styles, ReadingText(Text), Field, MirroredAlignment(AlignTextLeft), TextColor);
 end;
 
 procedure TComboBox.Paint(var Canvas: TCanvas);

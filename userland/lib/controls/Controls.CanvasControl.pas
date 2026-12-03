@@ -202,7 +202,9 @@ begin
   Result := inherited ClientPixelArea;
   Result := InflateRectangle(Result, -BorderWidth);
   Thickness := Scaled(Theme.ScrollBarWidth);
-  if BarIsShown(AxisVertical) then
+  if BarIsShown(AxisVertical) and ScrollBarOnLeft then
+    Result.Left := Result.Left + Thickness
+  else if BarIsShown(AxisVertical) then
     Result.Right := Result.Right - Thickness;
   if BarIsShown(AxisHorizontal) then
     Result.Bottom := Result.Bottom - Thickness;
@@ -233,7 +235,10 @@ begin
   begin
     if FBars[AxisVertical].Visible <> Vertical then
       FBars[AxisVertical].Visible := Vertical;
-    PlaceChild(FBars[AxisVertical], MakeRectangle(Area.Right, Area.Top, Thickness, RectangleHeight(Area)));
+    if ScrollBarOnLeft then
+      PlaceChild(FBars[AxisVertical], MakeRectangle(Area.Left - Thickness, Area.Top, Thickness, RectangleHeight(Area)))
+    else
+      PlaceChild(FBars[AxisVertical], MakeRectangle(Area.Right, Area.Top, Thickness, RectangleHeight(Area)));
     KeepChildOnTop(FBars[AxisVertical]);
   end;
   if FBars[AxisHorizontal] <> nil then
