@@ -32,7 +32,12 @@
   actions (Controls.ScrollInfo), what edit boxes let through
   (Controls.TextFilters), and from libwindowing frames, title buttons,
   border styles, size limits and displays (Windowing.WindowGeometry)
-  and click counting and the caret's blink (Windowing.InputMetrics).
+  and click counting and the caret's blink (Windowing.InputMetrics);
+  turned and mirrored controls and tabs at a side
+  (Controls.Orientation), right-to-left text in visual order
+  (Controls.BidiText), MDI children tiled, cascaded and lined up
+  (Controls.MdiArrangement), and file dialogs' filter lists and quoted
+  names (Controls.FileNames).
   Every check prints a line; the exit code is 1 if any failed.
 
   This is a host tool, built with the normal Free Pascal runtime library.
@@ -51,6 +56,10 @@ uses
   Controls.TabOrdering,
   Controls.ScrollInfo,
   Controls.TextFilters,
+  Controls.Orientation,
+  Controls.BidiText,
+  Controls.MdiArrangement,
+  Controls.FileNames,
   Controls.LayoutRules,
   Controls.FlowArrangement,
   Controls.TableArrangement,
@@ -563,7 +572,111 @@ begin
   Check('caret: no blinking shows it always', CaretShownAt(0, 99999, 0));
 end;
 
+procedure TestOrientation;
+var
+  Point: TPoint;
 begin
+  Point := PaintingPoint(10, 3, 100, 20, False, False);
+  Check('orientation: lying left to right, a point is itself', (Point.X = 10) and (Point.Y = 3));
+  Point := PaintingPoint(10, 3, 100, 20, False, True);
+  CheckNumber('orientation: flipped, it runs from the right', Point.X, 89);
+  Point := PaintingPoint(3, 10, 20, 100, True, False);
+  Check('orientation: upright, along is down', (Point.X = 10) and (Point.Y = 3));
+  Point := PaintingPoint(3, 10, 20, 100, True, True);
+  CheckNumber('orientation: upright and flipped, from the bottom', Point.X, 89);
+  CheckRectangle('orientation: a knob of an upright painting', ControlRectangle(MakeRectangle(30, 2, 10, 14), 20, 100,
+    True, False), 2, 30, 14, 10);
+  CheckRectangle('orientation: and flipped', ControlRectangle(MakeRectangle(30, 2, 10, 14), 20, 100, True, True),
+    2, 60, 14, 10);
+  CheckRectangle('mirror: a child at the left goes to the right', MirrorRectangle(MakeRectangle(10, 5, 30, 20),
+    MakeRectangle(0, 0, 200, 100)), 160, 5, 30, 20);
+  CheckRectangle('mirror: in an area that does not start at 0', MirrorRectangle(MakeRectangle(110, 5, 30, 20),
+    MakeRectangle(100, 0, 200, 100)), 260, 5, 30, 20);
+  CheckRectangle('tabs: a strip along the bottom', TabStripRectangle(MakeRectangle(0, 0, 300, 200), TabSideBottom, 24),
+    0, 176, 300, 24);
+  CheckRectangle('tabs: the pages above it', TabPageRectangle(MakeRectangle(0, 0, 300, 200), TabSideBottom, 24),
+    0, 0, 300, 176);
+  CheckRectangle('tabs: a strip down the left', TabStripRectangle(MakeRectangle(0, 0, 300, 200), TabSideLeft, 80),
+    0, 0, 80, 200);
+  CheckRectangle('tabs: the pages right of it', TabPageRectangle(MakeRectangle(0, 0, 300, 200), TabSideRight, 80),
+    0, 0, 220, 200);
+  Check('tabs: a side runs down', TabSideIsVertical(TabSideRight) and not TabSideIsVertical(TabSideBottom));
+end;
+
+procedure TestBidi;
+const
+  { Hebrew alef, bet, gimel. }
+  Alef = #$D7#$90;
+  Bet = #$D7#$91;
+  Gimel = #$D7#$92;
+begin
+  CheckText('bidi: left-to-right text stays', VisualOrder('Hello', False), 'Hello');
+  CheckText('bidi: Hebrew is reversed', VisualOrder(Alef + Bet + Gimel, False), Gimel + Bet + Alef);
+  CheckText('bidi: English with a Hebrew word in it', VisualOrder('ab ' + Alef + Bet + ' cd', False),
+    'ab ' + Bet + Alef + ' cd');
+  CheckText('bidi: numbers keep their order in Hebrew', VisualOrder(Alef + ' 123 ' + Bet, False),
+    Bet + ' 123 ' + Alef);
+  CheckText('bidi: English in a right-to-left paragraph', VisualOrder('ab ' + Alef, True), Alef + ' ab');
+  CheckText('bidi: brackets mirror in right-to-left runs', VisualOrder(Alef + '(' + Bet + ')' + Gimel, False),
+    Gimel + '(' + Bet + ')' + Alef);
+  Check('bidi: Hebrew is right to left', BidiClassOf($05D0) = BidiRightToLeft);
+  Check('bidi: Arabic is right to left', BidiClassOf($0627) = BidiRightToLeft);
+  Check('bidi: Arabic-Indic digits are digits', BidiClassOf($0662) = BidiDigit);
+  Check('bidi: text without right-to-left characters', not HasRightToLeft('plain'));
+end;
+
+procedure TestMdiArrangement;
+var
+  Places: TMdiRectangles;
+begin
+  Places := TileRectangles(MakeRectangle(0, 0, 400, 300), 4, True);
+  CheckRectangle('mdi: four tiled, the first', Places[0], 0, 0, 200, 150);
+  CheckRectangle('mdi: four tiled, the last', Places[3], 200, 150, 200, 150);
+  Places := TileRectangles(MakeRectangle(0, 0, 300, 200), 3, True);
+  CheckRectangle('mdi: three tiled, the last row takes its width', Places[2], 0, 100, 300, 100);
+  Places := TileRectangles(MakeRectangle(0, 0, 300, 200), 2, False);
+  CheckRectangle('mdi: two tiled one under another', Places[1], 0, 100, 300, 100);
+  Places := CascadeRectangles(MakeRectangle(0, 0, 400, 300), 3, 20, 100, 80);
+  CheckRectangle('mdi: cascading, the first', Places[0], 0, 0, 360, 260);
+  CheckRectangle('mdi: cascading, the third a step on', Places[2], 40, 40, 360, 260);
+  Places := CascadeRectangles(MakeRectangle(0, 0, 200, 200), 10, 20, 150, 150);
+  Check('mdi: a cascade that leaves the area starts again',
+    RectangleContains(MakeRectangle(0, 0, 200, 200), Places[9]));
+  Places := IconRectangles(MakeRectangle(0, 0, 400, 300), 5, 180, 30);
+  CheckRectangle('mdi: minimized along the bottom', Places[0], 0, 270, 180, 30);
+  CheckRectangle('mdi: a full row goes on above', Places[2], 0, 240, 180, 30);
+  CheckNumber('mdi: none to arrange', Length(TileRectangles(MakeRectangle(0, 0, 10, 10), 0, True)), 0);
+end;
+
+procedure TestFileDialogNames;
+var
+  Filters: TFilterEntries;
+  Names: TNameList;
+begin
+  Filters := ParseFilterList('Text files|*.txt;*.md|All files|*');
+  CheckNumber('filters: two entries', Length(Filters), 2);
+  CheckText('filters: a description', Filters[0].Description, 'Text files');
+  CheckText('filters: its patterns', Filters[0].Patterns, '*.txt;*.md');
+  CheckText('filters: the second', Filters[1].Patterns, '*');
+  Filters := ParseFilterList('*.pas');
+  Check('filters: one without a bar is its own description', (Length(Filters) = 1) and
+    (Filters[0].Description = '*.pas') and (Filters[0].Patterns = '*.pas'));
+  CheckNumber('filters: none', Length(ParseFilterList('')), 0);
+  Names := SplitQuotedNames('"a.txt" "b c.txt"');
+  Check('names: quoted ones', (Length(Names) = 2) and (Names[0] = 'a.txt') and (Names[1] = 'b c.txt'));
+  Names := SplitQuotedNames('  notes.txt ');
+  Check('names: one without quotes', (Length(Names) = 1) and (Names[0] = 'notes.txt'));
+  CheckText('names: joined again', JoinQuotedNames(SplitQuotedNames('"a" "b"')), '"a" "b"');
+  CheckText('extension: added', NameWithDefaultExtension('report', 'txt'), 'report.txt');
+  CheckText('extension: a dot given too', NameWithDefaultExtension('report', '.txt'), 'report.txt');
+  CheckText('extension: kept if it has one', NameWithDefaultExtension('report.md', 'txt'), 'report.md');
+end;
+
+begin
+  TestOrientation;
+  TestBidi;
+  TestMdiArrangement;
+  TestFileDialogNames;
   TestTabOrder;
   TestScrollInfo;
   TestTextFilters;

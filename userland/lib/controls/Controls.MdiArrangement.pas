@@ -76,11 +76,11 @@ begin
   if Count <= 0 then
     Exit;
   SetLength(Result, Count);
-  { As near a square grid as the count allows. }
-  Lines := 1;
-  while Lines * Lines < Count do
-    Inc(Lines);
-  PerLine := (Count + Lines - 1) div Lines;
+  { As near a square grid as the count allows: so many windows a line,
+    the lines that takes. }
+  PerLine := 1;
+  while PerLine * PerLine < Count do
+    Inc(PerLine);
   Lines := (Count + PerLine - 1) div PerLine;
   Width := RectangleWidth(Area);
   Height := RectangleHeight(Area);
