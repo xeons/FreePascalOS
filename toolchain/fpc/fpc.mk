@@ -67,6 +67,7 @@ NATIVE_FPC_ROOT := $(USER_BUILD_DIRECTORY)/fpc-root
 NATIVE_FPC_UNIT_ROOT := $(NATIVE_FPC_ROOT)/usr/lib/fpc/$(FPC_VERSION)/units/$(FPC_TARGET_DIRECTORY_NAME)
 NATIVE_COMPILER := $(NATIVE_FPC_ROOT)/bin/$(NATIVE_COMPILER_NAME)
 NATIVE_FPC_DRIVER := $(NATIVE_FPC_ROOT)/bin/fpc
+NATIVE_FPCRES := $(NATIVE_FPC_ROOT)/bin/fpcres
 NATIVE_FPC_CONFIGURATION := $(NATIVE_FPC_ROOT)/etc/fpc.cfg
 NATIVE_FPC_UNITS_STAMP := $(NATIVE_FPC_UNIT_ROOT)/.staged
 
@@ -102,7 +103,7 @@ NATIVE_FPC_LIBRARY_FILES := $(addprefix $(USER_LIBRARY_OUTPUT)/lib,$(addsuffix .
 # What the system disk gets (nothing with NATIVE_FPC=no).
 ifeq ($(NATIVE_FPC),yes)
   NATIVE_FPC_SYSTEM_DISK_FILES := $(NATIVE_COMPILER) $(NATIVE_FPC_DRIVER) $(NATIVE_FPC_CONFIGURATION) $(NATIVE_FPC_UNITS_STAMP) \
-	$(NATIVE_FPC_PACKAGES_STAMP)
+	$(NATIVE_FPC_PACKAGES_STAMP) $(NATIVE_FPCRES)
 else
   NATIVE_FPC_SYSTEM_DISK_FILES :=
 endif
@@ -119,7 +120,7 @@ NATIVE_COMPILER_FLAGS := $(USER_FLAGS) -Fu$(RTL_USER_DIRECTORY) -Fu$(SYSTEM_LIBR
 
 .PHONY: native-fpc
 native-fpc: $(NATIVE_COMPILER) $(NATIVE_FPC_DRIVER) $(NATIVE_FPC_CONFIGURATION) $(NATIVE_FPC_CROSS_CONFIGURATION) $(NATIVE_FPC_UNITS_STAMP) \
-	$(NATIVE_FPC_PACKAGES_STAMP)
+	$(NATIVE_FPC_PACKAGES_STAMP) $(NATIVE_FPCRES)
 
 $(PPUMOVE): $(CROSS_COMPILER)
 	@rm -rf build/toolchain/ppumove-units
@@ -149,6 +150,15 @@ $(NATIVE_FPC_DRIVER): $(SYSTEM_LIBRARY) $(CROSS_COMPILER)
 	$(TARGET_FPC) $(NATIVE_COMPILER_FLAGS) -FU$(NATIVE_FPC_BUILD_DIRECTORY)/driver \
 		-FE$(NATIVE_FPC_BUILD_DIRECTORY)/driver $(PATCHED_COMPILER_SOURCE)/utils/fpc.pp
 	$(call link-native-fpc-program,$@,$(NATIVE_FPC_BUILD_DIRECTORY)/driver)
+
+# fpcres, Free Pascal's resource compiler (utils/fpcres, on fcl-res):
+# the compiler runs it for every program with resources, so a Lazarus
+# program's forms ({$R *.lfm}) need it on the system.
+$(NATIVE_FPCRES): $(NATIVE_FPC_PACKAGES_STAMP) $(NATIVE_FPC_CROSS_CONFIGURATION)
+	@rm -rf $(NATIVE_FPC_BUILD_DIRECTORY)/fpcres
+	@mkdir -p $(NATIVE_FPC_BUILD_DIRECTORY)/fpcres $(dir $@)
+	$(TARGET_FPC) -n @$(NATIVE_FPC_CROSS_CONFIGURATION) -vew -Fu$(FPC_SOURCE)/utils/fpcres \
+		-FU$(NATIVE_FPC_BUILD_DIRECTORY)/fpcres -o$@ $(FPC_SOURCE)/utils/fpcres/fpcres.pas
 
 $(NATIVE_FPC_CONFIGURATION): toolchain/fpc/fpc.cfg
 	@mkdir -p $(dir $@)

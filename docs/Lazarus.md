@@ -853,6 +853,10 @@ control children go into (`ClientControl`).
   (drawing, font, compression, image, configuration, windowing,
   controls) are staged for the native compiler and the cross
   configuration, because the widget set is built on them.
+- `toolchain/fpc/fpc.mk`: `fpcres`, Free Pascal's resource compiler,
+  is built for the system and installed as `/bin/fpcres`. The compiler
+  runs it for every program with resources, so a program with forms
+  (`{$R *.lfm}`) could not be linked on the system without it.
 - `ports/ports.mk`: `port-%` depends on the cross configuration
   (`build/<arch>/user/fpc-cross/fpc.cfg`), which a fresh tree did not
   have.
@@ -886,7 +890,9 @@ lazbuild lclpaint.lpi
 ```
 
 lazbuild compiles the LCL and the widget set with `/bin/fpc` into
-`~/.lazarus/lib/...` the first time, then the project. Lazarus is
+`~/.lazarus/lib/...` the first time, then the project, whose forms
+`/bin/fpcres` turns into resources. Under KVM the whole of `lclpaint`,
+the LCL included, takes about 13 seconds. Lazarus is
 installed with the widget set's sources, and `freepascalos` is the
 default widget set, so nothing has to be chosen.
 
