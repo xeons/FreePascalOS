@@ -89,6 +89,8 @@ type
     procedure PaintTab(var Canvas: TCanvas; Index: LongInt);
     procedure PaintOutlinedTab(var Canvas: TCanvas; Index: LongInt);
   protected
+    { A page destroyed or moved elsewhere stops being a page. }
+    procedure ChildRemoved(Child: TControl); override;
     procedure Paint(var Canvas: TCanvas); override;
     procedure PointerDown(X, Y: LongInt; Button: LongWord); override;
     function KeyDown(Code, Character, Modifiers: LongWord): Boolean; override;
@@ -349,6 +351,31 @@ begin
     Pages[Index].Visible := Index = FPageIndex;
   Layout;
   Invalidate;
+end;
+
+procedure TTabControl.ChildRemoved(Child: TControl);
+var
+  Index, Position: LongInt;
+  WasChosen: Boolean;
+begin
+  inherited ChildRemoved(Child);
+  Index := FPages.IndexOf(Child);
+  if Index < 0 then
+    Exit;
+  { As RemovePage, but the page is not touched: it is being destroyed
+    or belongs to another parent now. }
+  WasChosen := Index = FPageIndex;
+  FPages.Delete(Index);
+  for Position := Index to FPages.Count - 1 do
+    FPageImages[Position] := FPageImages[Position + 1];
+  SetLength(FPageImages, FPages.Count);
+  if Index < FPageIndex then
+    Dec(FPageIndex);
+  if FPageIndex >= FPages.Count then
+    FPageIndex := FPages.Count - 1;
+  PagesChanged;
+  if WasChosen and (FPages.Count > 0) and not Destroying then
+    Changed;
 end;
 
 procedure TTabControl.RemovePage(Index: LongInt);
