@@ -55,6 +55,11 @@ type
     FPageIndex: LongInt;
     FImages: TImageList;
     FPageImages: array of LongInt;
+    FShowTabs: Boolean;
+    procedure SetShowTabs(Value: Boolean);
+    function GetPageCaption(Index: LongInt): string;
+    procedure SetPageCaption(Index: LongInt; const Value: string);
+    procedure PagesChanged;
     procedure SetImages(Value: TImageList);
     function GetPageImageIndex(Index: LongInt): LongInt;
     procedure SetPageImageIndex(Index, Value: LongInt);
@@ -78,6 +83,23 @@ type
     constructor Create(AParent: TControl); override;
     destructor Destroy; override;
     function AddPage(const Caption: string): TControl;
+    { A new page at Position among the others (at the end past them). }
+    function InsertPage(Position: LongInt; const Caption: string): TControl;
+    { Makes Page (any control, moved here from wherever it was) a page
+      at Position; its Text is its tab's caption. }
+    procedure AdoptPage(Page: TControl; Position: LongInt);
+    { Page Index is no longer a page (it stays a child, hidden, for the
+      program to free or move), and freed. }
+    procedure RemovePage(Index: LongInt);
+    procedure DeletePage(Index: LongInt);
+    { Page Index goes to NewIndex, its tab with it. }
+    procedure MovePage(Index, NewIndex: LongInt);
+    { The page whose tab is at (X, Y) of its pixels, or -1. }
+    function TabIndexAt(X, Y: LongInt): LongInt;
+    property PageCaption[Index: LongInt]: string read GetPageCaption write SetPageCaption;
+    { The row of tabs shows (True unless set; without it the pages fill
+      the control, the program choosing one). }
+    property ShowTabs: Boolean read FShowTabs write SetShowTabs;
     { Where page Index's tab is (pixels of the tab control). }
     function TabBounds(Index: LongInt): TRectangle;
     function MatchesMnemonic(Character: LongWord): Boolean; override;
@@ -115,6 +137,7 @@ const
 constructor TTabControl.Create(AParent: TControl);
 begin
   inherited Create(AParent);
+  FShowTabs := True;
   CanFocus := True;
   FPages := TList.Create;
   FPageIndex := -1;
@@ -190,15 +213,142 @@ end;
 
 function TTabControl.AddPage(const Caption: string): TControl;
 begin
+  Result := InsertPage(FPages.Count, Caption);
+end;
+
+function TTabControl.InsertPage(Position: LongInt; const Caption: string): TControl;
+begin
   Result := TPanel.Create(Self);
   Result.Text := Caption;
-  FPages.Add(Result);
+  AdoptPage(Result, Position);
+end;
+
+procedure TTabControl.AdoptPage(Page: TControl; Position: LongInt);
+var
+  Index: LongInt;
+begin
+  if (Page = nil) or (FPages.IndexOf(Page) >= 0) then
+    Exit;
+  if Page.Parent <> Self then
+    Page.Parent := Self;
+  if (Position < 0) or (Position > FPages.Count) then
+    Position := FPages.Count;
+  FPages.Insert(Position, Page);
   SetLength(FPageImages, FPages.Count);
-  FPageImages[FPages.Count - 1] := -1;
-  Result.Visible := FPages.Count = 1;
+  for Index := FPages.Count - 1 downto Position + 1 do
+    FPageImages[Index] := FPageImages[Index - 1];
+  FPageImages[Position] := -1;
   if FPageIndex < 0 then
-    FPageIndex := 0;
+    FPageIndex := 0
+  else if Position <= FPageIndex then
+    Inc(FPageIndex);
+  PagesChanged;
+end;
+
+{ The pages shown and placed again after they changed. }
+procedure TTabControl.PagesChanged;
+var
+  Index: LongInt;
+begin
+  if FPageIndex >= FPages.Count then
+    FPageIndex := FPages.Count - 1;
+  for Index := 0 to FPages.Count - 1 do
+    Pages[Index].Visible := Index = FPageIndex;
   Layout;
+  Invalidate;
+end;
+
+procedure TTabControl.RemovePage(Index: LongInt);
+var
+  Position: LongInt;
+  Page: TControl;
+  WasChosen: Boolean;
+begin
+  if (Index < 0) or (Index >= FPages.Count) then
+    Exit;
+  Page := Pages[Index];
+  WasChosen := Index = FPageIndex;
+  FPages.Delete(Index);
+  for Position := Index to FPages.Count - 1 do
+    FPageImages[Position] := FPageImages[Position + 1];
+  SetLength(FPageImages, FPages.Count);
+  Page.Visible := False;
+  if Index < FPageIndex then
+    Dec(FPageIndex);
+  if FPageIndex >= FPages.Count then
+    FPageIndex := FPages.Count - 1;
+  PagesChanged;
+  if WasChosen and (FPages.Count > 0) then
+    Changed;
+end;
+
+procedure TTabControl.DeletePage(Index: LongInt);
+var
+  Page: TControl;
+begin
+  if (Index < 0) or (Index >= FPages.Count) then
+    Exit;
+  Page := Pages[Index];
+  RemovePage(Index);
+  Page.Free;
+end;
+
+procedure TTabControl.MovePage(Index, NewIndex: LongInt);
+var
+  Chosen: TControl;
+  Picture: LongInt;
+  Position: LongInt;
+begin
+  if (Index < 0) or (Index >= FPages.Count) or (NewIndex < 0) or (NewIndex >= FPages.Count) or (Index = NewIndex) then
+    Exit;
+  Chosen := nil;
+  if FPageIndex >= 0 then
+    Chosen := Pages[FPageIndex];
+  Picture := FPageImages[Index];
+  FPages.Move(Index, NewIndex);
+  if Index < NewIndex then
+    for Position := Index to NewIndex - 1 do
+      FPageImages[Position] := FPageImages[Position + 1]
+  else
+    for Position := Index downto NewIndex + 1 do
+      FPageImages[Position] := FPageImages[Position - 1];
+  FPageImages[NewIndex] := Picture;
+  if Chosen <> nil then
+    FPageIndex := FPages.IndexOf(Chosen);
+  PagesChanged;
+end;
+
+function TTabControl.TabIndexAt(X, Y: LongInt): LongInt;
+var
+  Index: LongInt;
+begin
+  Result := -1;
+  if not FShowTabs or (Y < 0) or (Y >= TabHeight) then
+    Exit;
+  for Index := 0 to FPages.Count - 1 do
+    if (X >= TabLeft(Index)) and (X < TabLeft(Index) + TabWidth(Index)) then
+      Exit(Index);
+end;
+
+function TTabControl.GetPageCaption(Index: LongInt): string;
+begin
+  Result := Pages[Index].Text;
+end;
+
+procedure TTabControl.SetPageCaption(Index: LongInt; const Value: string);
+begin
+  Pages[Index].Text := Value;
+  Invalidate;
+  if AutoSize and (Parent <> nil) then
+    Parent.RequestLayout;
+end;
+
+procedure TTabControl.SetShowTabs(Value: Boolean);
+begin
+  if FShowTabs = Value then
+    Exit;
+  FShowTabs := Value;
+  RequestLayout;
   Invalidate;
 end;
 
@@ -254,9 +404,13 @@ var
   Index: LongInt;
   Area: TRectangle;
 begin
-  { Each page fills the space under the tabs, inside the frame. }
-  Area := MakeRectangle(Unscaled(3), Unscaled(TabHeight + 3), Unscaled(RectangleWidth(PixelBounds) - 6),
-    Unscaled(RectangleHeight(PixelBounds) - TabHeight - 6));
+  { Each page fills the space under the tabs, inside the frame (all of
+    it without tabs). }
+  if FShowTabs then
+    Area := MakeRectangle(Unscaled(3), Unscaled(TabHeight + 3), Unscaled(RectangleWidth(PixelBounds) - 6),
+      Unscaled(RectangleHeight(PixelBounds) - TabHeight - 6))
+  else
+    Area := MakeRectangle(0, 0, Unscaled(RectangleWidth(PixelBounds)), Unscaled(RectangleHeight(PixelBounds)));
   for Index := 0 to FPages.Count - 1 do
     Pages[Index].AssignBounds(Area.Left, Area.Top, RectangleWidth(Area), RectangleHeight(Area));
   inherited Layout;
@@ -409,7 +563,9 @@ var
   Index: LongInt;
 begin
   Box := MakeRectangle(0, 0, RectangleWidth(PixelBounds), RectangleHeight(PixelBounds));
-  FillRectangle(Canvas, Box, Theme.Face);
+  FillRectangle(Canvas, Box, FaceColor);
+  if not FShowTabs then
+    Exit;
   Frame := MakeRectangle(0, TabHeight, RectangleWidth(Box), RectangleHeight(Box) - TabHeight);
   if Theme.OutlinedLook then
   begin
@@ -432,7 +588,7 @@ procedure TTabControl.PointerDown(X, Y: LongInt; Button: LongWord);
 var
   Index: LongInt;
 begin
-  if (Button <> ButtonLeft) or (Y >= TabHeight) then
+  if (Button <> ButtonLeft) or (Y >= TabHeight) or not FShowTabs then
     Exit;
   for Index := 0 to FPages.Count - 1 do
     if (X >= TabLeft(Index)) and (X < TabLeft(Index) + TabWidth(Index)) then

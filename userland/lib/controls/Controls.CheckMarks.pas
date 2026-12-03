@@ -54,6 +54,8 @@ function CheckMarkSize: LongInt;
 procedure DrawCheckMark(const Canvas: TCanvas; const Box: TRectangle; State: TCheckState; Enabled: Boolean);
 { The same, lit when Hot (under the pointer). }
 procedure DrawCheckMarkHot(const Canvas: TCanvas; const Box: TRectangle; State: TCheckState; Enabled, Hot: Boolean);
+{ The tick alone, anti-aliased, in Box (a menu item's check). }
+procedure DrawSmoothTick(const Canvas: TCanvas; const Box: TRectangle; Color: TColor);
 
 implementation
 
