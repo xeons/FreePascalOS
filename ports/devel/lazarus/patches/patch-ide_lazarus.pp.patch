@@ -1,0 +1,13 @@
+--- a/ide/lazarus.pp
++++ b/ide/lazarus.pp
+@@ -61,7 +61,9 @@
+   LazConf, IDEGuiCmdLine,
+   Splash,
+   Main,
+-  LazDebuggerFpLldb, LazDebuggerFp, laz.virtualtreeview_package,
++  { FreePascalOS has no LLDB: FpDebug's LLDB backend is left out there. }
++  {$IFNDEF FREEPASCALOS} LazDebuggerFpLldb, {$ENDIF}
++  LazDebuggerFp, laz.virtualtreeview_package,
+   LazControlDsgn,
+   // use the custom IDE static packages AFTER 'main'
+   {$IFDEF AddStaticPkgs}

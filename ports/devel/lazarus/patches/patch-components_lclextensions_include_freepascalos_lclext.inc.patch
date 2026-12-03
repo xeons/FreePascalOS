@@ -1,0 +1,51 @@
+--- /dev/null
++++ b/components/lclextensions/include/freepascalos/lclext.inc
+@@ -0,0 +1,48 @@
++{
++  The FreePascalOS interface (lcl/interfaces/freepascalos).
++}
++
++{ A mask of the pixels of BitmapDC's bitmap that are TransparentColor
++  (set: transparent), as a one-bit bitmap the widget set's StretchMaskBlt
++  takes. }
++function CreateBitmapMask(BitmapDC: HDC; Width, Height: Integer; TransparentColor: TColor): HBITMAP;
++var
++  X, Y: Integer;
++  Wanted: TColorRef;
++  Mask: HBITMAP;
++  MaskDC: HDC;
++begin
++  Result := 0;
++  if (Width <= 0) or (Height <= 0) then
++    Exit;
++  Mask := CreateBitmap(Width, Height, 1, 1, nil);
++  MaskDC := CreateCompatibleDC(0);
++  try
++    SelectObject(MaskDC, Mask);
++    Wanted := ColorToRGB(TransparentColor);
++    for Y := 0 to Height - 1 do
++      for X := 0 to Width - 1 do
++        if ColorToRGB(WidgetSet.DCGetPixel(BitmapDC, X, Y)) = Wanted then
++          WidgetSet.DCSetPixel(MaskDC, X, Y, clWhite)
++        else
++          WidgetSet.DCSetPixel(MaskDC, X, Y, clBlack);
++  finally
++    DeleteDC(MaskDC);
++  end;
++  Result := Mask;
++end;
++
++function DirectMaskBlt(DestDC: HDC; X, Y, Width, Height: Integer; SrcDC: HDC; XSrc, YSrc: Integer; Mask: HBITMAP): Boolean;
++begin
++  Result := StretchMaskBlt(DestDC, X, Y, Width, Height, SrcDC, XSrc, YSrc, Width, Height, Mask, 0, 0, SRCCOPY);
++end;
++
++function OptimalPixelFormat: TPixelFormat;
++begin
++  Result := pf32bit;
++end;
++
++function OSSupportsUTF16: Boolean;
++begin
++  Result := False;
++end;

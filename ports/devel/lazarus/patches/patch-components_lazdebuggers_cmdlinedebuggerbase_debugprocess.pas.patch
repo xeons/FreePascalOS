@@ -1,0 +1,59 @@
+--- a/components/lazdebuggers/cmdlinedebuggerbase/debugprocess.pas
++++ b/components/lazdebuggers/cmdlinedebuggerbase/debugprocess.pas
+@@ -142,6 +142,7 @@
+ uses
+   {$IFdef MSWindows} Windows {$ENDIF}
+   {$IFDEF UNIX} Unix, BaseUnix {$ENDIF}
++  {$IF not defined(UNIX) and not defined(MSWindows)} Sys.Objects, Abi.SystemCalls {$ENDIF}
+   ;
+ 
+ var
+@@ -153,14 +154,28 @@
+ procedure TDebugProcessReadThread.Execute;
+ var
+   R: Integer;
++{$IFDEF UNIX}
+   FDS: TFDSet;
++{$ENDIF}
+ begin
+   while (not Terminated) and (FStream.Handle >= 0) do begin
++{$IFDEF UNIX}
+     FpFD_ZERO(FDS);
+     FpFD_Set(FStream.Handle, FDS);
+     // R = -1 on error, 0 on timeout, >0 on success and is number of handles
+     // FDS is changed, and indicates what descriptors have changed
+     R := FpSelect(FStream.Handle + 1, @FDS, nil, nil, 50);
++{$ELSE}
++    // FreePascalOS: wait up to 50 ms for the pipe (0: data or the writer
++    // gone; minus ErrorTimedOut: nothing yet; another error: broken)
++    R := Sys.Objects.WaitForHandle(FStream.Handle, 50);
++    if R = 0 then
++      R := 1
++    else if R = -ErrorTimedOut then
++      R := 0
++    else
++      R := -1;
++{$ENDIF}
+ 
+     if Terminated then
+       break;
+@@ -171,7 +186,7 @@
+       exit;
+     end;
+ 
+-    if (R > 0) and (FpFD_ISSET(FStream.Handle,FDS)=1) then begin
++    if (R > 0) {$IFDEF UNIX} and (FpFD_ISSET(FStream.Handle,FDS)=1) {$ENDIF} then begin
+       Queue(FOnDataAvail);
+       RTLeventWaitFor(FAsyncLoopWaitEvent);
+     end;
+@@ -460,8 +475,8 @@
+ end;
+ {$ELSE win32}
+ begin
+-  DebugLn('ToDo: implement WaitForHandles for this OS');
+-  Result := 0;
++  // FreePascalOS: whether a read of the pipe would not wait
++  Result := (AHandle >= 0) and (Sys.Objects.WaitForHandle(AHandle, 0) = 0);
+ end;
+ {$ENDIF win32}
+ {$ENDIF linux}

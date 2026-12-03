@@ -1,0 +1,261 @@
+--- /dev/null
++++ b/components/lclextensions/include/freepascalos/delphicompat.inc
+@@ -0,0 +1,258 @@
++{
++  The FreePascalOS interface (lcl/interfaces/freepascalos): the Windows
++  calls the LCL has no counterpart for, over LCLIntf and the widget
++  set's device contexts (FposObjects).
++}
++
++function CF_UNICODETEXT: TClipboardFormat;
++begin
++  { UTF-8 text: the system's only text format. }
++  Result := ClipboardRegisterFormat('text/plain');
++end;
++
++{$define HAS_GETBKCOLOR}
++{$define HAS_GETCURRENTOBJECT}
++{$define HAS_INVERTRECT}
++{$define HAS_GETTEXTEXTENTEXPOINT}
++{$define HAS_GETDOUBLECLICKTIME}
++{$define HAS_GETTEXTALIGN}
++{$define HAS_GETWINDOWDC}
++{$define HAS_OFFSETRGN}
++{$define HAS_REDRAWWINDOW}
++{$define HAS_SCROLLWINDOW}
++{$define HAS_SETBRUSHORGEX}
++
++{$i ../generic/stubs.inc}
++{$i ../generic/independentfunctions.inc}
++{$i ../generic/unicodefunctions.inc}
++
++function ContextOf(DC: HDC): TFposDeviceContext;
++begin
++  if (DC <> 0) and (TObject(DC) is TFposDeviceContext) then
++    Result := TFposDeviceContext(DC)
++  else
++    Result := nil;
++end;
++
++function GetBkColor(DC: HDC): COLORREF;
++begin
++  Result := LCLIntf.GetBkColor(DC);
++end;
++
++function BitBlt(DestDC: HDC; X, Y, Width, Height: Integer; SrcDC: HDC; XSrc, YSrc: Integer; Rop: DWORD): Boolean;
++begin
++  Result := LCLIntf.BitBlt(DestDC, X, Y, Width, Height, SrcDC, XSrc, YSrc, Rop);
++end;
++
++function GetCurrentObject(hdc: HDC; uObjectType: UINT): HGDIOBJ;
++begin
++  Result := LCLIntf.GetCurrentObject(hdc, uObjectType);
++end;
++
++function GetDoubleClickTime: UINT;
++begin
++  Result := LCLIntf.GetDoubleClickTime;
++end;
++
++function GetTextExtentExPoint(DC: HDC; Str: PChar; Count, MaxWidth: Integer; MaxCount, PartialWidths: PInteger;
++  var Size: TSize): BOOL;
++begin
++  Result := LCLIntf.GetTextExtentExPoint(DC, Str, Count, MaxWidth, MaxCount, PartialWidths, Size);
++end;
++
++function GetTextAlign(hDC: HDC): LongWord;
++var
++  Context: TFposDeviceContext;
++begin
++  Context := ContextOf(hDC);
++  if Context = nil then
++    Exit(0);
++  Result := Context.TextAlign;
++end;
++
++function GetWindowDC(hWnd: TLCLHandle): HDC;
++begin
++  Result := LCLIntf.GetDC(hWnd);
++end;
++
++function InvertRect(DC: HDC; const lprc: TRect): Boolean;
++var
++  Context: TFposDeviceContext;
++begin
++  Context := ContextOf(DC);
++  Result := (Context <> nil) and (lprc.Right > lprc.Left) and (lprc.Bottom > lprc.Top);
++  if Result then
++    Context.InvertRect(lprc);
++end;
++
++function OffsetRgn(hrgn: HRGN; nxOffset, nYOffset: longint): longint;
++begin
++  Result := LCLIntf.OffsetRgn(hrgn, nxOffset, nYOffset);
++end;
++
++function RedrawWindow(hWnd: TLCLHandle; lprcUpdate: PRECT; hrgnUpdate: HRGN; flags: LongWord): BOOLEAN;
++begin
++  Result := LCLIntf.RedrawWindow(hWnd, lprcUpdate, hrgnUpdate, flags);
++end;
++
++function ScrollWindow(hWnd: TLCLHandle; XAmount, YAmount: longint; lpRect: PRECT; lpClipRect: PRECT): Boolean;
++begin
++  Result := LCLIntf.ScrollWindowEx(hWnd, XAmount, YAmount, lpRect, lpClipRect, 0, nil, SW_INVALIDATE);
++end;
++
++function SetBrushOrgEx(DC: HDC; nXOrg, nYOrg: longint; lppt: PPOINT): Boolean;
++begin
++  { Pattern and hatch brushes are aligned to the window's surface, so
++    there is no origin to move. }
++  if lppt <> nil then
++    lppt^ := Types.Point(0, 0);
++  Result := ContextOf(DC) <> nil;
++end;
++
++{ Timers of SetTimer: the widget set's (CreateTimer), each calling its
++  function or sending LM_TIMER to its window. }
++
++type
++  TTimerID = record
++    hWnd: TLCLHandle;
++    nIDEvent: UINT_PTR;
++  end;
++
++  TFposTimerEx = class
++  private
++    FHandle: TLCLHandle;
++    FID: UINT_PTR;
++    FTimer: TLCLHandle;
++    FCallbackFunc: TTimerNotify;
++    procedure Fired;
++  public
++    destructor Destroy; override;
++    procedure Start(Interval: Integer);
++    procedure Stop;
++  end;
++
++  TTimerList = class
++  private
++    FMap: TMap;
++  public
++    constructor Create;
++    destructor Destroy; override;
++    function Get(hWnd: TLCLHandle; nIDEvent: UINT_PTR; NotifyFunc: TTimerNotify): TFposTimerEx;
++    function Find(hWnd: TLCLHandle; nIDEvent: UINT_PTR): TFposTimerEx;
++  end;
++
++var
++  FTimerList: TTimerList;
++
++procedure TFposTimerEx.Fired;
++var
++  Control: TObject;
++begin
++  if Assigned(FCallbackFunc) then
++    FCallbackFunc(FID)
++  else if FHandle <> 0 then
++  begin
++    Control := GetLCLOwnerObject(FHandle);
++    if Control is TControl then
++      LCLSendTimerMsg(TControl(Control), FID, 0);
++  end;
++end;
++
++destructor TFposTimerEx.Destroy;
++begin
++  Stop;
++  inherited Destroy;
++end;
++
++procedure TFposTimerEx.Start(Interval: Integer);
++begin
++  Stop;
++  FTimer := WidgetSet.CreateTimer(Max(Interval, 1), @Fired);
++end;
++
++procedure TFposTimerEx.Stop;
++begin
++  if FTimer <> 0 then
++    WidgetSet.DestroyTimer(FTimer);
++  FTimer := 0;
++end;
++
++constructor TTimerList.Create;
++begin
++  inherited Create;
++  FMap := TMap.Create({$ifdef CPU64}itu16{$else}itu8{$endif}, SizeOf(TFposTimerEx));
++end;
++
++destructor TTimerList.Destroy;
++var
++  Iterator: TMapIterator;
++  Timer: TFposTimerEx;
++begin
++  Iterator := TMapIterator.Create(FMap);
++  try
++    while not Iterator.EOM do
++    begin
++      Iterator.GetData(Timer);
++      Timer.Free;
++      Iterator.Next;
++    end;
++  finally
++    Iterator.Free;
++  end;
++  FMap.Free;
++  inherited Destroy;
++end;
++
++function TTimerList.Get(hWnd: TLCLHandle; nIDEvent: UINT_PTR; NotifyFunc: TTimerNotify): TFposTimerEx;
++var
++  ID: TTimerID;
++begin
++  ID.hWnd := hWnd;
++  ID.nIDEvent := nIDEvent;
++  if FMap.HasId(ID) then
++  begin
++    FMap.GetData(ID, Result);
++    Result.FCallbackFunc := NotifyFunc;
++  end
++  else
++  begin
++    Result := TFposTimerEx.Create;
++    Result.FHandle := hWnd;
++    Result.FID := nIDEvent;
++    Result.FCallbackFunc := NotifyFunc;
++    FMap.Add(ID, Result);
++  end;
++end;
++
++function TTimerList.Find(hWnd: TLCLHandle; nIDEvent: UINT_PTR): TFposTimerEx;
++var
++  ID: TTimerID;
++begin
++  Result := nil;
++  ID.hWnd := hWnd;
++  ID.nIDEvent := nIDEvent;
++  if FMap.HasId(ID) then
++    FMap.GetData(ID, Result);
++end;
++
++function KillTimer(hWnd: TLCLHandle; nIDEvent: UINT_PTR): Boolean;
++var
++  Timer: TFposTimerEx;
++begin
++  Result := True;
++  Timer := FTimerList.Find(hWnd, nIDEvent);
++  if Timer <> nil then
++    Timer.Stop;
++end;
++
++function SetTimer(hWnd: TLCLHandle; nIDEvent: UINT_PTR; uElapse: LongWord; lpTimerFunc: TTimerNotify): UINT_PTR;
++var
++  Timer: TFposTimerEx;
++begin
++  Timer := FTimerList.Get(hWnd, nIDEvent, lpTimerFunc);
++  Timer.Start(uElapse);
++  if hWnd = 0 then
++    Result := UINT_PTR(Timer)
++  else
++    Result := nIDEvent;
++end;

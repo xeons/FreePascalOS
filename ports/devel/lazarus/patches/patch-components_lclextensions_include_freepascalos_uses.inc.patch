@@ -1,0 +1,4 @@
+--- /dev/null
++++ b/components/lclextensions/include/freepascalos/uses.inc
+@@ -0,0 +1 @@
++  InterfaceBase, LCLIntf, Graphics, Math, FposObjects,

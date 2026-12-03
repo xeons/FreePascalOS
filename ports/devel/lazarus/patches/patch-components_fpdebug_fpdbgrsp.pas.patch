@@ -1,0 +1,39 @@
+--- a/components/fpdebug/fpdbgrsp.pas
++++ b/components/fpdebug/fpdbgrsp.pas
+@@ -156,10 +156,10 @@
+ uses
+   {$ifdef FORCE_LAZLOGGER_DUMMY} LazLoggerDummy {$else} LazLoggerBase {$endif}, StrUtils,
+   FpImgReaderBase,
+-  sockets,
+-  {$IFNDEF WINDOWS}BaseUnix, termio;
+-  {$ELSE}winsock2, windows;
+-  {$ENDIF}
++  sockets
++  {$IF defined(UNIX)}, BaseUnix, termio
++  {$ELSEIF defined(WINDOWS)}, winsock2, windows
++  {$ENDIF}  { another system (FreePascalOS): the sockets unit alone };
+ 
+ var
+   DBG_VERBOSE, DBG_WARNINGS, DBG_RSP: PLazLoggerLogGroup;
+@@ -226,9 +226,11 @@
+     Result := -1;
+     exit;
+   end;
++{$if defined(unix) or defined(windows)}
+   TimeV.tv_usec := timeout_ms * 1000;  // 1 msec
+   TimeV.tv_sec := 0;
+   FDS := Default(TFDSet);
++{$endif}
+ {$ifdef unix}
+   fpFD_Zero(FDS);
+   fpFD_Set(self.Handle, FDS);
+@@ -238,6 +240,9 @@
+   FD_Zero(FDS);
+   FD_Set(self.Handle, FDS);
+   Result := winsock2.Select(self.Handle + 1, @FDS, nil, nil, @TimeV);
++{$else}
++  { No select: a read waits for the data. }
++  Result := 1;
+ {$endif}
+ {$endif}
+ end;

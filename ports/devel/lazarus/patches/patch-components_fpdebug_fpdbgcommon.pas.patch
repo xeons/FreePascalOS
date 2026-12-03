@@ -1,0 +1,14 @@
+--- a/components/fpdebug/fpdbgcommon.pas
++++ b/components/fpdebug/fpdbgcommon.pas
+@@ -69,7 +69,10 @@
+                    {$elseif defined(LINUX)} osLinux
+                    {$elseif defined(BSD)} osBSD
+                    {$elseif defined(UNIX)} osUnix
+-                   {$elseif defined(MSWINDOWS)} osWindows {$endif};
++                   {$elseif defined(MSWINDOWS)} osWindows
++                   { Another system (FreePascalOS): FpDebug has no process
++                     control for it yet. }
++                   {$else} osNone {$endif};
+   end;
+ end;
+ 

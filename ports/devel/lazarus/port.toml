@@ -89,12 +89,20 @@ build = [
   # then the LCL samples against it.
   "env LC_ALL=C.UTF-8 PPC_CONFIG_PATH=${FPC_CROSS_CONFIGURATION} ${WORK}/host-lazbuild --max-process-count=1 --pcp=${WORK}/lazarus-configuration --lazarusdir=${SOURCE} --os=freepascalos --cpu=${ARCH} --ws=freepascalos --compiler=${FPC_CROSS_COMPILER} ${SOURCE}/lcl/interfaces/lcl.lpk > ${WORK}/lcl.log 2>&1 || { grep -E 'Error|Fatal' ${WORK}/lcl.log | head -n 40; exit 1; }",
   "rm -rf ${WORK}/lclsamples && mkdir -p ${WORK}/lclsamples && for sample in lclcontrols lclpaint lclpages lclmenus lclmdi lclsynedit lcllists; do cp -r ${FILES}/$sample ${WORK}/lclsamples/ && env LC_ALL=C.UTF-8 PPC_CONFIG_PATH=${FPC_CROSS_CONFIGURATION} ${WORK}/host-lazbuild --max-process-count=1 --pcp=${WORK}/lazarus-configuration --lazarusdir=${SOURCE} --os=freepascalos --cpu=${ARCH} --ws=freepascalos --compiler=${FPC_CROSS_COMPILER} ${WORK}/lclsamples/$sample/$sample.lpi > ${WORK}/$sample.log 2>&1 || { grep -E 'Error|Fatal' ${WORK}/$sample.log | head -n 40; exit 1; }; done",
+  # The IDE (lazarus) and startlazarus, built the same way from a copy
+  # of ide/lazarus.lpi (build-ide.sh says why).
+  "sh ${FILES}/build-ide.sh ${SOURCE} ${WORK}/ide.log env LC_ALL=C.UTF-8 PPC_CONFIG_PATH=${FPC_CROSS_CONFIGURATION} ${WORK}/host-lazbuild --max-process-count=1 --pcp=${WORK}/lazarus-configuration --lazarusdir=${SOURCE} --os=freepascalos --cpu=${ARCH} --ws=freepascalos --compiler=${FPC_CROSS_COMPILER} || { grep -E 'Error|Fatal' ${WORK}/ide.log | head -n 40; exit 1; }",
 ]
 install = [
   "mkdir -p ${STAGE}${PREFIX}/bin ${STAGE}${PREFIX}/etc/lazarus",
   "cp ${SOURCE}/lazbuild ${STAGE}${PREFIX}/bin/lazbuild",
   "cp ${FILES}/environmentoptions.xml ${STAGE}${PREFIX}/etc/lazarus/",
   "sh ${FILES}/install-lazarus-tree.sh ${SOURCE} ${STAGE}${PREFIX}/share/lazarus",
+  # The IDE in its Lazarus folder, where it looks for it, started from
+  # the command path.
+  "cp ${SOURCE}/lazarus ${SOURCE}/startlazarus ${STAGE}${PREFIX}/share/lazarus/",
+  "ln -s ../share/lazarus/lazarus ${STAGE}${PREFIX}/bin/lazarus",
+  "ln -s ../share/lazarus/startlazarus ${STAGE}${PREFIX}/bin/startlazarus",
   "mkdir -p ${STAGE}${PREFIX}/share/lazarus/examples/lazhello",
   "cp ${FILES}/lazhello.lpi ${FILES}/lazhello.lpr ${WORK}/lazhello/lazhello ${STAGE}${PREFIX}/share/lazarus/examples/lazhello/",
   "for sample in lclcontrols lclpaint lclpages lclmenus lclmdi lclsynedit lcllists; do cp -r ${FILES}/$sample ${STAGE}${PREFIX}/share/lazarus/examples/ && cp ${WORK}/lclsamples/$sample/$sample ${STAGE}${PREFIX}/share/lazarus/examples/$sample/; done",

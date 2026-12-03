@@ -800,6 +800,24 @@ begin
 end;
 {$endif}
 
+{ GetTempDir's folder: TMPDIR, TEMP or TMP when set (a user's own
+  choice, not for Global), else the system's /tmp, as on Unix. The
+  generic GetTempDir gives an empty name when none of these is set. }
+function SysGetTempDir(Global: Boolean): String;
+begin
+  Result := '';
+  if not Global then
+  begin
+    Result := GetEnvironmentVariable('TMPDIR');
+    if Result = '' then
+      Result := GetEnvironmentVariable('TEMP');
+    if Result = '' then
+      Result := GetEnvironmentVariable('TMP');
+  end;
+  if Result = '' then
+    Result := '/tmp/';
+end;
+
 initialization
   InitExceptions;
 {$ifdef CPUAARCH64}
@@ -809,6 +827,7 @@ initialization
   InitInternational;
   SysConfigDir := '/etc';
   OnBeep := @SysBeep;
+  OnGetTempDir := @SysGetTempDir;
 finalization
   FreeTerminateProcs;
   DoneExceptions;

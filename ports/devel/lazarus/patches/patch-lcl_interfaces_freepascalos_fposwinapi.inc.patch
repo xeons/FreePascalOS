@@ -1,6 +1,6 @@
 --- /dev/null
 +++ b/lcl/interfaces/freepascalos/fposwinapi.inc
-@@ -0,0 +1,1333 @@
+@@ -0,0 +1,1369 @@
 +{%MainUnit fposint.pp}
 +{
 + *****************************************************************************
@@ -1333,4 +1333,40 @@
 +function TFreePascalOSWidgetSet.SetMenu(AWindowHandle: HWND; AMenuHandle: HMENU): Boolean;
 +begin
 +  Result := Assigned(SetMenuHandler) and SetMenuHandler(AWindowHandle, AMenuHandle);
++end;
++
++{ Critical sections: the runtime's (TRTLCriticalSection, the system's
++  locks), each allocated for its handle. }
++
++procedure TFreePascalOSWidgetSet.InitializeCriticalSection(var CritSection: TCriticalSection);
++var
++  Section: System.PRTLCriticalSection;
++begin
++  New(Section);
++  System.InitCriticalSection(Section^);
++  CritSection := TCriticalSection(Section);
++end;
++
++procedure TFreePascalOSWidgetSet.EnterCriticalSection(var CritSection: TCriticalSection);
++begin
++  if CritSection <> 0 then
++    System.EnterCriticalSection(System.PRTLCriticalSection(CritSection)^);
++end;
++
++procedure TFreePascalOSWidgetSet.LeaveCriticalSection(var CritSection: TCriticalSection);
++begin
++  if CritSection <> 0 then
++    System.LeaveCriticalSection(System.PRTLCriticalSection(CritSection)^);
++end;
++
++procedure TFreePascalOSWidgetSet.DeleteCriticalSection(var CritSection: TCriticalSection);
++var
++  Section: System.PRTLCriticalSection;
++begin
++  if CritSection = 0 then
++    Exit;
++  Section := System.PRTLCriticalSection(CritSection);
++  System.DoneCriticalSection(Section^);
++  Dispose(Section);
++  CritSection := 0;
 +end;

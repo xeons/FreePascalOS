@@ -29,3 +29,142 @@
          </Item1>
          <Item2>
            <Identifier Value="fpGUIPlatform"/>
+@@ -131,7 +134,7 @@
+     <License Value="modified LGPL-2
+ "/>
+     <Version Major="4" Minor="8"/>
+-    <Files Count="546">
++    <Files Count="572">
+       <Item1>
+         <Filename Value="carbon/agl.pp"/>
+         <AddToUsesPkgSection Value="False"/>
+@@ -2696,6 +2699,129 @@
+         <AddToUsesPkgSection Value="False"/>
+         <UnitName Value="CocoaEvent"/>
+       </Item546>
++      <Item547>
++        <Filename Value="freepascalos/alllclintfunits.pas"/>
++        <AddToUsesPkgSection Value="False"/>
++        <UnitName Value="AllLCLIntfUnits"/>
++      </Item547>
++      <Item548>
++        <Filename Value="freepascalos/fposgdiapi.inc"/>
++        <Type Value="Include"/>
++      </Item548>
++      <Item549>
++        <Filename Value="freepascalos/fposgdiapih.inc"/>
++        <Type Value="Include"/>
++      </Item549>
++      <Item550>
++        <Filename Value="freepascalos/fposint.pp"/>
++        <AddToUsesPkgSection Value="False"/>
++        <UnitName Value="FposInt"/>
++      </Item550>
++      <Item551>
++        <Filename Value="freepascalos/fposlclintf.inc"/>
++        <Type Value="Include"/>
++      </Item551>
++      <Item552>
++        <Filename Value="freepascalos/fposlclintfh.inc"/>
++        <Type Value="Include"/>
++      </Item552>
++      <Item553>
++        <Filename Value="freepascalos/fposobject.inc"/>
++        <Type Value="Include"/>
++      </Item553>
++      <Item554>
++        <Filename Value="freepascalos/fposobjects.pas"/>
++        <AddToUsesPkgSection Value="False"/>
++        <UnitName Value="FposObjects"/>
++      </Item554>
++      <Item555>
++        <Filename Value="freepascalos/fposproc.pp"/>
++        <AddToUsesPkgSection Value="False"/>
++        <UnitName Value="FposProc"/>
++      </Item555>
++      <Item556>
++        <Filename Value="freepascalos/fposthemes.pas"/>
++        <AddToUsesPkgSection Value="False"/>
++        <UnitName Value="FposThemes"/>
++      </Item556>
++      <Item557>
++        <Filename Value="freepascalos/fposwidgets.pas"/>
++        <AddToUsesPkgSection Value="False"/>
++        <UnitName Value="FposWidgets"/>
++      </Item557>
++      <Item558>
++        <Filename Value="freepascalos/fposwinapi.inc"/>
++        <Type Value="Include"/>
++      </Item558>
++      <Item559>
++        <Filename Value="freepascalos/fposwinapih.inc"/>
++        <Type Value="Include"/>
++      </Item559>
++      <Item560>
++        <Filename Value="freepascalos/fposwsbuttons.pp"/>
++        <AddToUsesPkgSection Value="False"/>
++        <UnitName Value="FposWSButtons"/>
++      </Item560>
++      <Item561>
++        <Filename Value="freepascalos/fposwscalendar.pp"/>
++        <AddToUsesPkgSection Value="False"/>
++        <UnitName Value="FposWSCalendar"/>
++      </Item561>
++      <Item562>
++        <Filename Value="freepascalos/fposwschecklst.pp"/>
++        <AddToUsesPkgSection Value="False"/>
++        <UnitName Value="FposWSCheckLst"/>
++      </Item562>
++      <Item563>
++        <Filename Value="freepascalos/fposwscomctrls.pp"/>
++        <AddToUsesPkgSection Value="False"/>
++        <UnitName Value="FposWSComCtrls"/>
++      </Item563>
++      <Item564>
++        <Filename Value="freepascalos/fposwscontrols.pp"/>
++        <AddToUsesPkgSection Value="False"/>
++        <UnitName Value="FposWSControls"/>
++      </Item564>
++      <Item565>
++        <Filename Value="freepascalos/fposwsdialogs.pp"/>
++        <AddToUsesPkgSection Value="False"/>
++        <UnitName Value="FposWSDialogs"/>
++      </Item565>
++      <Item566>
++        <Filename Value="freepascalos/fposwsextctrls.pp"/>
++        <AddToUsesPkgSection Value="False"/>
++        <UnitName Value="FposWSExtCtrls"/>
++      </Item566>
++      <Item567>
++        <Filename Value="freepascalos/fposwsfactory.pas"/>
++        <AddToUsesPkgSection Value="False"/>
++        <UnitName Value="FposWSFactory"/>
++      </Item567>
++      <Item568>
++        <Filename Value="freepascalos/fposwsforms.pp"/>
++        <AddToUsesPkgSection Value="False"/>
++        <UnitName Value="FposWSForms"/>
++      </Item568>
++      <Item569>
++        <Filename Value="freepascalos/fposwsmenus.pp"/>
++        <AddToUsesPkgSection Value="False"/>
++        <UnitName Value="FposWSMenus"/>
++      </Item569>
++      <Item570>
++        <Filename Value="freepascalos/fposwsspin.pp"/>
++        <AddToUsesPkgSection Value="False"/>
++        <UnitName Value="FposWSSpin"/>
++      </Item570>
++      <Item571>
++        <Filename Value="freepascalos/fposwsstdctrls.pp"/>
++        <AddToUsesPkgSection Value="False"/>
++        <UnitName Value="FposWSStdCtrls"/>
++      </Item571>
++      <Item572>
++        <Filename Value="freepascalos/interfaces.pp"/>
++        <AddToUsesPkgSection Value="False"/>
++        <UnitName Value="Interfaces"/>
++      </Item572>
+     </Files>
+     <CompatibilityMode Value="True"/>
+     <LazDoc Paths="../../docs/xml/lcl"/>

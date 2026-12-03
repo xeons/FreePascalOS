@@ -1,6 +1,6 @@
 --- /dev/null
 +++ b/lcl/interfaces/freepascalos/fposwinapih.inc
-@@ -0,0 +1,100 @@
+@@ -0,0 +1,105 @@
 +{%MainUnit fposint.pp}
 +{
 + *****************************************************************************
@@ -12,7 +12,7 @@
 +
 +  The WinAPI-style calls on windows: places and sizes, states, focus and
 +  capture, properties, invalidation, scrolling, the caret, the cursor,
-+  keys, posted messages, monitors and system metrics.
++  keys, posted messages, monitors, system metrics and critical sections.
 +}
 +
 +function ClientToScreen(Handle: HWND; var P: TPoint): Boolean; override;
@@ -101,3 +101,8 @@
 +function SetMenu(AWindowHandle: HWND; AMenuHandle: HMENU): Boolean; override;
 +
 +function MessageBox(hWnd: HWND; lpText, lpCaption: PChar; uType: Cardinal = MB_OK): Integer; override;
++
++procedure InitializeCriticalSection(var CritSection: TCriticalSection); override;
++procedure EnterCriticalSection(var CritSection: TCriticalSection); override;
++procedure LeaveCriticalSection(var CritSection: TCriticalSection); override;
++procedure DeleteCriticalSection(var CritSection: TCriticalSection); override;
