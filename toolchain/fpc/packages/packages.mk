@@ -46,7 +46,7 @@
 # (System V IPC) and printer (no printing yet), and fpindexer (the IDE's
 # help reads CHM files without it).
 
-FPC_PACKAGE_NAMES := rtl-objpas rtl-extra rtl-generics rtl-unicode hash paszlib pasjpeg libtar tplylib regexpr \
+FPC_PACKAGE_NAMES := rtl-objpas rtl-extra rtl-console rtl-generics rtl-unicode hash paszlib pasjpeg libtar tplylib regexpr \
 	fcl-base fcl-xml fcl-json fcl-image fcl-res fcl-registry fcl-extra fcl-passrc fcl-js fcl-process \
 	fcl-net fcl-db fcl-web fcl-fpcunit chm fpmkunit fppkg
 
@@ -61,10 +61,12 @@ FPC_PACKAGE_PATHS_rtl-extra := src/freepascalos src/inc
 FPC_PACKAGE_UNITS_rtl-extra := src/freepascalos/sockets.pp src/freepascalos/serial.pp src/inc/ucomplex.pp \
 	src/inc/objects.pp src/inc/matrix.pp src/inc/real48utils.pp
 
-# rtl-console: crt, keyboard, video and mouse on the system's terminals.
+# rtl-console: crt, keyboard, video and mouse on the system's terminals
+# (ANSI escape sequences; unix/convert.inc's code page tables).
 FPC_PACKAGE_REQUIRES_rtl-console := rtl-extra
 FPC_PACKAGE_PATHS_rtl-console := src/freepascalos src/inc
-FPC_PACKAGE_UNITS_rtl-console := src/freepascalos/keyboard.pp src/freepascalos/mouse.pp src/freepascalos/video.pp \
+FPC_PACKAGE_INCLUDES_rtl-console := src/unix
+FPC_PACKAGE_UNITS_rtl-console := src/freepascalos/terminalio.pp src/freepascalos/keyboard.pp src/freepascalos/mouse.pp src/freepascalos/video.pp \
 	src/freepascalos/crt.pp
 
 # rtl-objpas: the units the runtime library does not have already
