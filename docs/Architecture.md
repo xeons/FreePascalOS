@@ -329,8 +329,13 @@ The IDE and the LCL come later; what they need:
   lists, editable combo boxes, mixed check boxes, toggle and picture
   buttons, virtual and checkable list views; window flags that change,
   size limits, window states, frame extents, registered clipboard
-  formats, the pointer's place, an idle hook and a split modal loop),
-  what it emulates and why, and what is still missing natively.
+  formats, the pointer's place, an idle hook and a split modal loop;
+  then window opacity and shapes, moving the pointer, custom pointer and
+  tray icon pictures, font families by name with their own italics,
+  styled font and multi-file dialogs, upright and reversed sliders and
+  progress bars, side tabs, MDI, right-to-left controls, the primary
+  selection and the drivers' horizontal wheel), and what it emulates and
+  why.
 - **Packages the IDE needs**, compiled as fcl-process is: rtl-objpas,
   fcl-base, fcl-process (done), fcl-xml (configuration files), fcl-json,
   fcl-image and fcl-res (icons, resources), fcl-registry (XML

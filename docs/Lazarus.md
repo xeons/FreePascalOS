@@ -16,7 +16,7 @@ The document has these parts:
   and member that implements it;
 - what this stage added to the native libraries;
 - what the widgetset is left to emulate, and why;
-- what is still missing natively, which the widgetset should not fake.
+- what was added for the gaps the first round left, and the later work.
 
 Lazarus 4.8's sources are the reference. They are read, never copied.
 
@@ -138,7 +138,7 @@ window origin and the saved states of `SaveDC`.
 | `TextOut`, `ExtTextOut`, `ExtUTF8Out`, `DrawText` | `Controls.ControlLooks.DrawStyledText` and `DrawStyledTextInBox` (italic is a synthetic oblique, `Font.Text.DrawSlantedText`; underline and strike-out are lines at the face's metrics). Plain text goes through `Font.Text.DrawText` and `DrawTextPrecisely` (subpixel positions). Wrapping uses `Controls.TextWrap`, "..." uses `DrawTextInBox`, and a mnemonic underline uses `DrawMnemonicTextInBox`. |
 | `GetTextExtentPoint`, `GetTextExtentExPoint`, `GetCharABCWidths` | `Font.Text.MeasureText` and `CharacterAdvance`, `Controls.Text.TextWidth`, and `CharacterOffsets` for per-character positions. |
 | `GetTextMetrics` | `TFontFace`'s `Height`, `Ascent` (descent is `Height - Ascent`), `Width` (the widest advance, every advance for a monospaced face), `UnderlineTop` and `UnderlineThickness`. |
-| `EnumFontFamiliesEx`, `Screen.Fonts` | `Windowing.Fonts.FamilyName` of the three families. Other installed families cannot be chosen yet (see "Still missing"). |
+| `EnumFontFamiliesEx`, `Screen.Fonts` | `Windowing.FontFamilies.InstalledFamilyNames`: every folder of `/lib/fonts` as a name to show ("Liberation Serif"). `TControlFont.Name` (and `ResolveFace`, `NamedFontFace`) picks any of them by name, or a generic name the font configuration knows ("monospace", "serif"). Each family's own italic and bold faces are used where its files have them; `TFontFace.Italic` says whether the italic is real, and `DrawStyledText` slants only a face that is not. |
 | `FontIsMonoSpace` | `FontFamilyFixed` and `FontFamilyMono` faces. |
 
 ### Windows, positions and states
@@ -186,9 +186,11 @@ window origin and the saved states of `SaveDC`.
 | `LM_LBUTTONDOWN` .. `LM_XBUTTONUP`, `LM_MOUSEMOVE` | `OnPointerDown`, `OnPointerUp`, `OnPointerMove` (own pixels, button: `ButtonLeft`, `ButtonRight`, `ButtonMiddle`, `ButtonFourth`, `ButtonFifth`). The shift state comes from `HeldModifiers`. |
 | `LM_LBUTTONDBLCLK`, `ssDouble`, `ssTriple`, `ssQuad` | `ClickCount` during the press (2, 3 or 4) and `OnDoubleClick`. The window counts clicks with `Windowing.InputMetrics.CountClick` (`DoubleClickTime`, `DoubleClickDistance`, the server's for title bars too). `GetDoubleClickTime` is `DoubleClickTime`. |
 | `CM_MOUSEENTER`, `CM_MOUSELEAVE` | `OnPointerEnter`, `OnPointerLeave`. |
-| `LM_MOUSEWHEEL`, `LM_MOUSEHWHEEL` | `OnWheel(Sender, X, Y, Steps, Horizontal, Modifiers, Handled)`. One step is `WHEEL_DELTA` (120). The server sends the wheel's axis (`WheelVertical`, `WheelHorizontal`), the pointer's place and the modifiers. `SPI_GETWHEELSCROLLLINES` is `WheelScrollLines`. |
+| `LM_MOUSEWHEEL`, `LM_MOUSEHWHEEL` | `OnWheel(Sender, X, Y, Steps, Horizontal, Modifiers, Handled)`. One step is `WHEEL_DELTA` (120). The server sends the wheel's axis (`WheelVertical`, `WheelHorizontal`), the pointer's place and the modifiers. A tilting wheel comes from the PS/2 driver (IntelliMouse Explorer protocol) and the USB driver (the consumer page's AC Pan). `SPI_GETWHEELSCROLLLINES` is `WheelScrollLines`. |
 | `LM_CONTEXTMENU` | `OnContextMenu(Sender, X, Y, FromKeyboard)`: a right click let go, Shift+F10 or the menu key. |
 | `GetCursorPos` | `Windowing.Displays.DescribePointer` (desktop, logical units, from the server, whatever window the pointer is over). |
+| Custom cursors (`Screen.Cursors[]` with images, `CreateIconIndirect` for a cursor) | `Windowing.PointerPictures.CreatePointerPicture(Picture, HotspotX, HotspotY)` gives a shape number from `PointerCustomFirst`, which is used as any `Pointer*` (`TControl.PointerShape`, `PointerShapeOverride`). It is drawn as given (up to `MaximumPointerPictureSide`), so give the size for the window's display. `DestroyPointerPicture` frees it. |
+| `SetCursorPos` | `Windowing.Displays.SetPointerPosition(X, Y)` (desktop, logical units). The server refuses while the screen or the pointer is locked. |
 | `SetCursor`, `Screen.Cursor`, `TWSWinControl.SetCursor` | `TControl.PointerShape` per control, or `TControlWindow.PointerShapeOverride` for the whole window (`Screen.Cursor` on every form). Cursor mapping: `crDefault`/`crArrow` to `PointerArrow`, `crIBeam` to `PointerTextBeam`, `crHourGlass`/`crSQLWait`/`crAppStart` to `PointerBusy`, `crHandPoint` to `PointerHand`, `crSizeAll`/`crDrag` to `PointerMove`, `crNo`/`crNoDrop` to `PointerNotAllowed`, `crCross` to `PointerCrosshair`, `crSizeWE`/`crHSplit` to `PointerResizeHorizontal`, `crSizeNS`/`crVSplit` to `PointerResizeVertical`, `crSizeNWSE` to `PointerResizeDiagonalDown`, `crSizeNESW` to `PointerResizeDiagonalUp`, `crNone` to `PointerHidden`. |
 | Drag threshold (`Mouse.DragThreshold`) | `Windowing.InputMetrics.DragThreshold`. |
 | Hover time (`Application.HintPause`) | `HoverTime`. |
@@ -200,8 +202,9 @@ window origin and the saved states of `SaveDC`.
 | `PostMessage`, `SendMessage` to a handle | `Windowing.Messages.PostMessage` / `DeliverMessage` to the handle's `TControl` (a `TMessageReceiver`). Codes from `MessageUser` up are the program's. |
 | `ClipboardRegisterFormat(MimeType)` | `Windowing.DataTransfer.RegisterDataFormat(Name)`. The server numbers the name the same for every program. `text/plain`, `image/png` and `text/uri-list` give the built-in formats. |
 | `ClipboardFormatToMimeType` | `DataFormatName` / `RegisteredFormatName`. |
-| `ClipboardGetOwnerShip(Type, FormatCount, Formats, OnRequest)` | A `TDataOffer` subclass with `AddLater` for each format, rendered by asking the LCL's `OnRequest` in `Render`. Then `Windowing.Clipboard.WriteClipboard(Offer)`. The primary selection has no native counterpart (see "Still missing"). |
+| `ClipboardGetOwnerShip(Type, FormatCount, Formats, OnRequest)` | A `TDataOffer` subclass with `AddLater` for each format, rendered by asking the LCL's `OnRequest` in `Render`. Then `Windowing.Clipboard.WriteClipboard(Offer)`, or `Windowing.PrimarySelection.WritePrimarySelection(Offer)` for `ctPrimarySelection`. |
 | `ClipboardGetData`, `ClipboardGetFormats` | `ReadClipboard(Format, Data)`, `ClipboardFormats` (a set of `DataFormatBit`s), `ClipboardHasFormat`. |
+| `PrimarySelection` (`ctPrimarySelection`) | `Windowing.PrimarySelection`: `WritePrimarySelection` / `WritePrimarySelectionText` when something is selected, `ReadPrimarySelection` / `ReadPrimarySelectionText` for a middle-click paste, `OwnsPrimarySelection`, `ClearPrimarySelection` (`DataSourcePrimary`; the program that loses it is told by `EventClipboardLost` with that source). Native edit boxes and text edits already do both. `ctSecondarySelection` has no counterpart. |
 | `EnumDisplayMonitors`, `GetMonitorInfo`, `MonitorFromPoint`, `MonitorFromRect`, `MonitorFromWindow`, `Screen.Monitors` | `Windowing.Displays`: `CountDisplays`, `DescribeDisplay` (pixels, DPI, scale, place on the desktop), `DescribeWorkArea`, `DisplayRectangles`, `DisplayAtPoint`, `DisplayForArea` (for `MonitorFromWindow` pass the window's `OuterBounds`). `GetDpiForMonitor` is `DescribeDisplay`'s `Dpi`. |
 | `GetSystemMetrics` | `SM_CXSCREEN`/`CY`: display 0. `SM_CXVSCROLL`: `Theme.ScrollBarWidth`. `SM_CYCAPTION`: `Theme.TitleHeight`. `SM_CXFRAME`/`SM_CXBORDER`: `Theme.BorderWidth`. `SM_CXDOUBLECLK`: `DoubleClickDistance`. `SM_CXDRAG`: `DragThreshold`. `SM_CXICON`: 32. `SM_CXSMICON`: 16. `SM_CXCURSOR`: 32. Logical units are scaled at the display's scale. |
 | `GetSysColor` | `Windowing.Theme.Theme`'s colours: `Face`, `FaceText`, `Field`, `FieldText`, `Selection`, `SelectionText`, `DisabledText`, `Highlight`, `Shadow`, `DarkShadow`, the title colours, `TooltipBack`/`TooltipText`, `Accent`. Keep the widgetset's table in step with `ThemeChanged`. |
@@ -233,8 +236,8 @@ window origin and the saved states of `SaveDC`.
 | `TabStop`, `TabOrder` | `StopsAtTab`, `TabOrder` (`Controls.TabOrdering`: each parent's children in their numbers' order, ties by creation). The LCL also does its own `SelectNext`, so `StopsAtTab` only matters when the window moves the focus natively. |
 | `Enabled` | `Enabled` (`OnEnabledChanged`). |
 | `ConstraintsChange` | Nothing: the LCL applies constraints itself. A form's constraints go to `SetSizeLimits`. |
-| `SetBiDiMode` | Not supported (see "Still missing"). |
-| `SetShape` | Not supported for children. Forms: see "Still missing". |
+| `SetBiDiMode(UseRightToLeftAlign, UseRightToLeftReading, UseRightToLeftScrollBar)` | `RightToLeft` (reading order: text in visual order by `Controls.BidiText`; alignments mirrored; native children and docks mirrored, pixel-placed children left to the LCL) and `ScrollBarOnLeft`. Labels, buttons, check boxes, radio buttons, list boxes, combo boxes and edit boxes follow it; menus follow `TMenuItem.RightToLeft`. |
+| `SetShape` | Forms: `TWindow.SetShape(rectangles)` (the `TBitmap` mask turned into rectangles, a row's runs at a time). Child controls: not shaped; the LCL's `TCustomControl` with a shape is painted by the LCL anyway. |
 | `DefaultWndHandler` | Nothing: native default behaviour already ran. |
 | `GetDoubleBuffered` | True. Every window paints into its own surface and shows it whole. |
 | `TWSControl.GetCanvasScaleFactor` | 1.0, because canvases are in pixels. |
@@ -265,14 +268,15 @@ whole client area.
 | `CreateHandle` | `TControlWindow.Create(Caption, Left, Top, Width, Height, Flags, Owner)`. `Flags` come from `Windowing.WindowGeometry.WindowFlagsForBorder` (see below). `Owner` is the popup parent or the owner form (see `SetRealPopupParent`). The window starts hidden. |
 | `SetFormBorderStyle` | `bsNone` to `BorderNone`, `bsSingle` to `BorderFixed`, `bsSizeable` to `BorderSizable`, `bsDialog` to `BorderDialog`, `bsToolWindow` to `BorderTool`, `bsSizeToolWin` to `BorderSizableTool`. Framed and resizable are given once, so a change between framed and frameless, or fixed and sizable, recreates the handle (`RecreateWnd`, as the qt widgetset does for some). |
 | `SetBorderIcons` | `biMinimize`, `biMaximize` and `biSystemMenu` (the close button) go into `WindowFlagsForBorder`'s wishes and change at run time with `SetFlags` (`WindowNoMinimizeButton`, `WindowNoMaximizeButton`, `WindowNoCloseButton`, `WindowMinimizable`). `biHelp` is not shown. |
-| `SetFormStyle(fsStayOnTop, fsSystemStayOnTop)` | `StayOnTop := True` (`WindowTopmost`, changed at run time). `fsNormal` is False. `fsMDIForm` and `fsMDIChild` act as `fsNormal` (see "Still missing"). |
+| `SetFormStyle(fsStayOnTop, fsSystemStayOnTop)` | `StayOnTop := True` (`WindowTopmost`, changed at run time). `fsNormal` is False. |
+| `fsMDIForm`, `fsMDIChild` | The MDI form's client area is a `TMdiArea` (`Controls.MdiArea`) filling it; each MDI child form's handle is a `TMdiChild` in it (not a window of the server): its caption is `Text`, its controls go inside its frame, and `Close`, `Minimize`, `Maximize` and `Restore` are its own. `OnCloseRequested` becomes the child form's `CloseQuery`; `OnActiveChildChanged` its activation. |
 | `SetShowInTaskbar` | `ShownOnTaskbar` (`WindowNoTaskbar`). Only framed windows that no other window owns are listed. |
 | `SetIcon` | `TControlWindow.SetIcon(images)`, a few sizes of the `TIcon`. |
 | `ShowModal` | `Windowing.Windows.BeginModal(Window)` (keep the `TModalState`), then `Show` and `Activate`. The LCL runs its own loop (`AppProcessMessages` / `AppWaitMessage`) until `ModalResult` is set, then `CloseModal`. |
 | `CloseModal` | `EndModal(State)`: the windows it disabled are enabled again. |
 | `SetModalResult` | Nothing native. |
 | `SetRealPopupParent` | `TWindow.Owner`: the window stays above its owner, goes with it when hidden or minimized, and shows its icon. |
-| `SetAlphaBlend` | Not supported (see "Still missing"). |
+| `SetAlphaBlend` | `TWindow.Opacity` (`AlphaBlendValue`; 255 when `AlphaBlend` is False). The server draws the window, frame and shadow apart and blends them. |
 | `SetZPosition` | `Activate` for the top. The server owns the stacking order. |
 | `SetAllowDropFiles` | See `LM_DROPFILES` above. |
 | `GetDefaultDoubleBuffered` | True. |
@@ -284,7 +288,7 @@ whole client area.
 | `LM_SIZE` with `SIZE_MINIMIZED` / `SIZE_MAXIMIZED` | `StateChanged`. |
 | Moved by the user | `Moved` (`ScreenLeft`, `ScreenTop`, the client area's place) becomes `LM_MOVE`. |
 | DPI change | `ScaleChanged` (`Scale`, `Dpi`) becomes `LM_DPICHANGED`. |
-| MDI: `ActiveMDIChild`, `Cascade`, `Tile`, `ArrangeIcons`, `Next`, `Previous`, `MDIChildCount`, `GetMDIChildren`, `GetClientHandle` | Not supported (see "Still missing"). |
+| MDI: `ActiveMDIChild`, `Cascade`, `Tile`, `ArrangeIcons`, `Next`, `Previous`, `MDIChildCount`, `GetMDIChildren`, `GetClientHandle` | `TMdiArea.ActiveChild`, `Cascade`, `Tile(Horizontal)` (`TileMode`), `ArrangeIcons`, `ActivateNext`, `ActivatePrevious`, `MdiChildCount`, `MdiChild(Index)`, and the area itself as the client handle. |
 | `THintWindow` (`TWSHintWindow`) | A frameless `TControlWindow` with `WindowNoActivate or WindowTopmost or WindowPopupShape`, owned by the form. The LCL paints it. |
 | `TWSScrollingWinControl`, `TScrollBox`, `TFrame` | `TCanvasControl` with `ScrollBarShown` and `SetScrollInfo` from the LCL's `HorzScrollBar` / `VertScrollBar`, and `ScrollContent` for the children. |
 
@@ -310,11 +314,11 @@ whole client area.
 
 | LCL | Native class | `TWS*` methods |
 |---|---|---|
-| `TPageControl`, `TTabControl` (`TWSCustomTabControl`) | `TTabControl` (`Controls.TabControl`) | `AddPage(Child, Index)`: `AdoptPage(child's native control, Index)`, so the `TTabSheet`'s own handle becomes the page. `MovePage`: `MovePage`. `RemovePage`: `RemovePage`. `SetPageIndex`: `PageIndex`. `SetTabCaption`: `PageCaption[]`. `SetImageList`: `Images` and `PageImageIndex[]`. `GetTabIndexAtPos`: `TabIndexAt`. `GetTabRect`: `TabBounds`. `ShowTabs`: `ShowTabs`. `GetCapabilities`: none of the extras. `SetTabPosition`: top only (see "Still missing"). A tab chosen fires `OnChange`. |
+| `TPageControl`, `TTabControl` (`TWSCustomTabControl`) | `TTabControl` (`Controls.TabControl`) | `AddPage(Child, Index)`: `AdoptPage(child's native control, Index)`, so the `TTabSheet`'s own handle becomes the page. `MovePage`: `MovePage`. `RemovePage`: `RemovePage`. `SetPageIndex`: `PageIndex`. `SetTabCaption`: `PageCaption[]`. `SetImageList`: `Images` and `PageImageIndex[]`. `GetTabIndexAtPos`: `TabIndexAt`. `GetTabRect`: `TabBounds`. `ShowTabs`: `ShowTabs`. `GetCapabilities`: none of the extras. `SetTabPosition`: `TabSide` (`TabSideTop`, `TabSideBottom`, `TabSideLeft`, `TabSideRight`; side tabs one under another, the text upright). A tab chosen fires `OnChange`. |
 | `TStatusBar` | `TStatusBar` (`Controls.StatusBar`) | `Update` / `PanelUpdate`: `SetPanels(widths)`, `PanelText[]`, `PanelAlignment[]`. `SimplePanel` / `SimpleText`: `ShowsSimpleText`, `SimpleText`. `psOwnerDraw` panels: `OnDrawPanel`. `SetSizeGrip`: `ShowsSizeGrip`. Panel bevels follow the theme. |
 | `TListView` | `TListView` (`Controls.ListView`) | `ColumnInsert`, `ColumnDelete`, `ColumnSetCaption`, `ColumnSetWidth`, `ColumnGetWidth`: `AddColumn`, `ColumnWidth`. Columns can only be added at the end, so the widgetset rebuilds the columns when one is inserted or deleted. `ColumnSetAlignment`: `ColumnAlignment[]`. `ColumnSetSortIndicator`: `SortByColumn`'s arrow. `ItemInsert`, `ItemDelete`, `ItemSetText`: `AddRow`, `DeleteRow`, `Cells[]`. `ItemSetImage`: `Items[].ImageIndex`. `ItemSetStateImage`: `StateIndex`. `ItemSetChecked` / `ItemGetChecked`: `Items[].Checked`. `ItemSetState` / `ItemGetState` (`lisSelected`, `lisFocused`): `Selected[]`, `ItemIndex`. `ItemDisplayRect`: `ItemBounds`, `IconBounds`, `CaptionBounds`. `ItemShow`: `ItemIndex` (scrolls to it). `GetItemAt`: `ItemAt`. `GetSelCount`: `SelectedCount`. `GetFocused` / `GetSelection`: `ItemIndex`. `GetTopItem`: `TopIndex`. `GetVisibleRowCount`: `VisibleRowCount`. `SelectAll`: `SelectAll` / `ClearSelection`. `SetViewStyle`: `ViewMode` (`vsReport` to `ViewDetails`, `vsList` to `ViewList`, `vsSmallIcon` to `ViewSmallIcons`, `vsIcon` to `ViewLargeIcons`). `SetImageList`: `Images`. `SetOwnerData`, `SetItemsCount`: `OwnerData`, `VirtualCount`, `OnRequestItem` (the LCL's `OnData`), `RefreshItems`. `SetProperty`: `lvpCheckboxes` to `Checkboxes`, `lvpGridLines` to `GridLines`, `lvpShowColumnHeaders` to `ShowColumnHeaders`, `lvpMultiSelect` to `MultiSelect`, `lvpReadOnly` (no `EditItem`). `SetSort`: `SortByColumn` / `SortWith`, and the LCL's own sort for `stData`. Custom drawing (`OnCustomDrawItem` / `OnDrawItem`, `OwnerDraw`): `OnDrawItem`. Events: `OnChange` (selection), `OnColumnClick`, `OnActivate` (double click), `OnEdited`, `OnItemChecked`, `OnStartDrag`. |
-| `TProgressBar` | `TProgressBar` (`Controls.ProgressBar`) | `ApplyChanges`, `SetPosition`: `Minimum`, `Maximum`, `Position`. `SetStyle(pbstMarquee)`: `Marquee`. `Orientation` other than horizontal and `BarShowText`: see "Still missing". |
-| `TTrackBar` | `TSlider` (`Controls.Slider`) | `ApplyChanges`: `SetRange`, `PageStep` (`PageSize`), `TickStep` (`Frequency`). `SetPosition` / `GetPosition`: `Position`. `SetTickStyle`: `TickStep` 0 for none. Changes from `OnChange`; the drag's end from `OnRelease`. Vertical orientation, selection range and `Reversed`: see "Still missing". |
+| `TProgressBar` | `TProgressBar` (`Controls.ProgressBar`) | `ApplyChanges`, `SetPosition`: `Minimum`, `Maximum`, `Position`. `SetStyle(pbstMarquee)`: `Marquee`. `Orientation`: `pbHorizontal` plain, `pbVertical` to `Vertical` (filling bottom up), `pbRightToLeft` to `Reversed`, `pbTopDown` to `Vertical` and `Reversed`. `BarShowText`: `ShowsText`. |
+| `TTrackBar` | `TSlider` (`Controls.Slider`) | `ApplyChanges`: `SetRange`, `PageStep` (`PageSize`), `TickStep` (`Frequency`), `Vertical` (`trVertical`, the minimum at the top), `Reversed`, `SelectionStart` / `SelectionEnd` (`SelStart`, `SelEnd`, shown with `ShowSelRange`). `SetPosition` / `GetPosition`: `Position`. `SetTickStyle`: `TickStep` 0 for none. Changes from `OnChange`; the drag's end from `OnRelease`. |
 | `TUpDown` | (LCL-drawn `TCustomControl`) | `TCanvasControl`. The LCL implements it with its own buttons. |
 | `TToolBar`, `TToolButton` | (LCL-drawn) | `TCanvasControl` for the bar. Buttons are LCL graphic controls, as on gtk2 and qt. |
 | `TTreeView` | (LCL-drawn `TCustomControl`) | `TCanvasControl` with `Border`, scroll bars, `OnScroll`, the caret off, the wheel. The LCL paints, hit-tests and edits it on every widgetset, so the native `TTreeView` is not used. |
@@ -330,7 +334,7 @@ whole client area.
 | `TSplitter`, `TShape`, `TPaintBox`, `TImage`, `TBevel`, `TLabeledEdit`'s label | LCL-drawn on the parent's canvas. |
 | `TNotebook`, `TPage` | `TCanvasControl` pages, shown one at a time by the LCL (or `TTabControl` with `ShowTabs := False`). |
 | `TRadioGroup`, `TCheckGroup` | Native `TGroupBox` holding native radio buttons and check boxes, which the LCL makes. |
-| `TCustomTrayIcon` | `Windowing.Notifications`: `ShowNotification` for `ShowBalloonHint`, and a notification icon. Its picture is one of the server's `NotificationPicture*` (see "Still missing"). Clicks come from `OnNotificationIconClicked`. |
+| `TCustomTrayIcon` | `Windowing.Notifications`: `ShowNotificationIconPicture(Number, Picture, Hint)` with the `TIcon`'s pixels (up to `MaximumNotificationPictureSide`; `NotificationPictureCustom`, drawn by the shell), `RemoveNotificationIcon` for `Hide`, `ShowNotification` for `ShowBalloonHint`. Clicks come from `OnNotificationIconClicked`. |
 | `TTimer` | `Controls.Timers.TTimer` (see "Timers"). |
 
 ### Menus (`wsmenus.pp`)
@@ -355,10 +359,10 @@ whole client area.
 
 | LCL | Native |
 |---|---|
-| `TOpenDialog`, `TSaveDialog` (`TWSFileDialog.ShowModal`) | `Controls.FileDialog`: `TOpenFileDialog` / `TSaveFileDialog` with a title, a start folder and one filter (the LCL's chosen filter entry). The result is `Path`. `ofOverwritePrompt` is always on for saving, and `ofFileMustExist` always on for opening. `ofAllowMultiSelect` and several filter entries: see "Still missing". |
+| `TOpenDialog`, `TSaveDialog` (`TWSFileDialog.ShowModal`) | `Controls.FileDialog`: `TOpenFileDialog` / `TSaveFileDialog` with a title and a start folder. `Filter` goes to `SetFilters` as it is ("Text|*.txt|All|*"), `FilterIndex` (1-based in the LCL) to `FilterIndex`, `DefaultExt` to `DefaultExtension`, `ofAllowMultiSelect` to `MultiSelect`. The results are `Path` (`FileName`) and `Paths` (`Files`). `ofOverwritePrompt` is always on for saving, and `ofFileMustExist` always on for opening. |
 | `TSelectDirectoryDialog` | `TChooseFolderDialog` / `ChooseFolder`. |
 | `TColorDialog` | `TColorDialog` / `ChooseColor` (`Color`, alpha `$FF`). |
-| `TFontDialog` | `TFontDialog` / `ChooseFontOfFamily` (family, size, bold). Italic, underline and strike-out are not offered (see "Still missing"). |
+| `TFontDialog` | `TFontDialog.CreateControlFontDialog` / `ChooseControlFont(var TControlFont)`: every installed family by name, the size, bold, italic, underline and strike-out, shown in the sample. |
 | `TFindDialog`, `TReplaceDialog` | `TFindDialog` (`Controls.FindDialog`): find next, replace, replace all, match case, direction. |
 | `MessageDlg`, `QuestionDlg`, `TTaskDialog` | `ShowMessageBox` / `ShowChoiceBox`. The LCL's own dialogs can be used where they need more. |
 
@@ -533,55 +537,77 @@ the default look.
   onto native controls would make them behave differently from every
   other platform's LCL.
 
-## Still missing natively
+## Added for the gaps of the first round
 
-These are not to be faked in the widgetset. Each one belongs in a
-library or the server and is the next work there.
+The first round left fourteen things missing natively. All of them are
+in the libraries now:
 
-- **Window opacity** (`AlphaBlend`, `AlphaBlendValue`). The server
-  composes windows opaquely, apart from pop-up shadows. It needs a
-  per-window opacity in `Server.Composer` and a request for it.
-- **Window shapes** (`SetShape`, `SetWindowRgn`). Only the rounded
-  pop-up shape exists. The server needs a region per window for
-  composition and hit testing.
-- **Moving the pointer** (`SetCursorPos`). The server has no request
-  for it.
-- **Custom pointer pictures** (`TCursorImage`, `Screen.Cursors[]` with
-  images, `CreateIconIndirect` for cursors). The server has a fixed set
-  of shapes (`Pointer*`). It needs pointer pictures given in a section,
-  as window icons are.
-- **Tray icons with the program's own picture.** Notification icons
-  show one of `NotificationPicture*`. The server needs pictures for
-  them, as window icons have.
-- **Font families by name.** `Windowing.Fonts` lists the theme's three
-  families. `Screen.Fonts` and `TFont.Name` need every installed family
-  listed (libfont's `Font.Configuration`) and chosen by name, with real
-  italic faces where a family has them.
-- **The font dialog's styles** (italic, underline, strike-out) and
-  **file dialogs with several filters and several files chosen**
-  (`ofAllowMultiSelect`, a filter list). Both are extensions of
-  `Controls.FontDialog` and `Controls.FileDialog`.
-- **Vertical and reversed sliders and progress bars, a slider's
-  selection range, progress text.** `TSlider` and `TProgressBar` are
-  horizontal only.
-- **Tabs at the bottom, left or right** (`TabPosition`). `TTabControl`
-  draws them on top.
-- **MDI** (`fsMDIForm`, `fsMDIChild`). There are no child windows
-  inside a window. The gtk2 widgetset does without it too.
-- **Right-to-left layouts** (`BiDiMode`). No control mirrors.
+- **Window opacity**: `RequestSetWindowOpacity`, `TWindow.Opacity`. The
+  composer draws a translucent window apart and blends it.
+- **Window shapes**: `RequestSetWindowShape`, `TWindow.SetShape`. A
+  shaped window is drawn and takes the pointer only within its
+  rectangles, has no shadow, and is never copied as it moves.
+- **Moving the pointer**: `RequestSetPointerPosition`,
+  `SetPointerPosition`.
+- **Custom pointer pictures**: `RequestCreatePointerPicture`,
+  `RequestDestroyPointerPicture` (`Server.CustomPointers`,
+  `Windowing.PointerPictures`). Their shapes are numbered from
+  `PointerCustomFirst`.
+- **Tray icons with the program's own picture**:
+  `NotificationPictureCustom` with the picture in a section,
+  `RequestDescribeNotificationIcon` for the shell, and
+  `ShowNotificationIconPicture`. The desktop's notification area draws
+  it.
+- **Font families by name**: `Windowing.FontFamilies`. Each family's
+  real italic faces are used (`TFontFace.Italic`, `SelectStyledFace`),
+  and `TControlFont.Name` picks the family.
+- **The font dialog's styles**: `CreateControlFontDialog`,
+  `ChooseControlFont`.
+- **File dialogs**: several filters with descriptions (`SetFilters`,
+  `FilterIndex`), several files (`MultiSelect`, `Paths`,
+  `ChooseFilesToOpen`) and a default extension (`DefaultExtension`).
+- **Vertical and reversed sliders and progress bars**: `Vertical` and
+  `Reversed`, painted turned by `Controls.OrientedPainting`. Sliders
+  also have a selection range, and progress bars `ShowsText`.
+- **Tabs below, left or right**: `TTabControl.TabSide`.
+- **MDI**: `Controls.MdiArea` (`TMdiArea`, `TMdiChild`, `Tile`,
+  `Cascade`, `ArrangeIcons`, `ActivateNext`, `ActivatePrevious`).
+- **Right to left**: `TControl.RightToLeft`, `ScrollBarOnLeft`,
+  `ReadingText`, `MirroredAlignment` (`Controls.BidiText`), and
+  `TMenuItem.RightToLeft`.
+- **The primary selection**: `DataSourcePrimary`,
+  `Windowing.PrimarySelection`. Native edit boxes and text edits make
+  what the pointer selects the primary selection, and paste it with
+  the middle button.
+- **The horizontal wheel from the drivers**: the PS/2 driver knocks for
+  the IntelliMouse Explorer protocol (id 4: buttons 4 and 5 and the
+  tilt), and the USB driver reads the consumer page's AC Pan field.
+  `InputEventWheel`'s `Code` is `InputWheelHorizontal` for both.
+
+### Limits of these, for the widgetset to know
+
+- A custom pointer picture is drawn at the size given, not scaled with
+  the display. Give one per display scale if it matters.
+- Right-to-left reading order is a simplified bidirectional algorithm
+  for one line without explicit embeddings (no LRE, RLE or isolates).
+  Native edit boxes align right in a right-to-left control but keep
+  their characters in logical order while editing.
+- Shapes clip a window's frame along with its client area. Shaped
+  forms are expected to be frameless (`bsNone`), as they are elsewhere.
+- MDI children are controls inside the parent window, not server
+  windows. They do not appear on the taskbar, and they are clipped to
+  the area.
+
+## Later work
+
 - **Accessibility** (`TLazAccessibleObject`). There is no accessibility
-  service yet.
-- **The primary selection.** The server has the clipboard and drags, but
-  no X11-style selection. `PrimarySelection` acts as a private
-  clipboard.
-- **A horizontal wheel from the drivers.** The protocol and libraries
-  take one (`WheelHorizontal`), but the PS/2 and USB pointer drivers
-  report only the vertical wheel, so far with input `Code` 0. A tilting
-  wheel needs the drivers to send `InputEventWheel` with `Code` 1.
+  service yet. The widgetset's `TWSLazAccessibleObject` methods should
+  do nothing until one exists.
 
 ## Tests
 
-`make controls-test` checks the pure units on the host:
+`make controls-test` checks the pure units on the host. The first
+round covers these:
 
 - the Tab order (`Controls.TabOrdering`);
 - scroll ranges, pages, positions and every scroll action, inclusive
@@ -591,6 +617,21 @@ library or the server and is the next work there.
 - frame extents, title buttons for every combination of flags, border
   styles, size limits and displays (`Windowing.WindowGeometry`);
 - click runs and the caret's blink (`Windowing.InputMetrics`).
+
+The second round adds these:
+
+- turned, flipped and mirrored geometry and tab strips
+  (`Controls.Orientation`);
+- right-to-left reading order (`Controls.BidiText`);
+- tiling, cascading and lining up MDI children
+  (`Controls.MdiArrangement`);
+- filter lists, quoted names and default extensions
+  (`Controls.FileNames`).
+
+`make usb-descriptor-test` parses a tilting wheel's report descriptor
+and report. `scripts/test-input.py`, run once under KVM against this
+build, checks the display server's pointer shapes, which are now 12
+with 12 pictures (the hidden pointer).
 
 The rest is the native libraries' run-time behaviour. It needs the
 display server and the guest: windows, painting, focus, the caret and
