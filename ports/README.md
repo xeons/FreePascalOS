@@ -396,8 +396,10 @@ against the index's size and SHA-256) with what they need.
 `ports/image.list` names the ports the system disk carries installed;
 a line `PORT with OTHER` puts PORT on it only when OTHER goes on it too
 (OTHER's package could be built here), as Freedoom's game data goes
-with the doomgeneric engine and is left out without the C toolchain.
-`make system-disk` builds their packages (and their run dependencies),
+with the doomgeneric engine and is left out without the C toolchain;
+a line `PORT on PROCESSOR` (`x86_64`, `aarch64`, or both joined by a
+comma) puts it only on those processors' disks, as lazarus stays off
+the Raspberry Pi's RAM disk. `make system-disk` builds their packages (and their run dependencies),
 installs them into `build/ARCH/ports/image-root` with `install-to-image`
 (recorded in its `/var/db/pkg`, so pkg lists, verifies and removes them
 like any other package; their install scripts are not run), adds the

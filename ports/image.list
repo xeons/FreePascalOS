@@ -4,7 +4,8 @@
 # package. One port a line: name, name@flavor or category/name. A port
 # that needs a download (DISTDIR, ~/Downloads/sources) makes the disk
 # build need it too; one this machine cannot build (no C toolchain yet)
-# is skipped. "PORT with OTHER": PORT only when OTHER is on the disk.
+# is skipped. "PORT with OTHER": PORT only when OTHER is on the disk;
+# "PORT on PROCESSOR": only on x86_64's or aarch64's.
 
 hello
 # GNU as and ld (and ar, nm, objdump ...) running on the system: native
@@ -26,6 +27,7 @@ sqlite3
 # without the C toolchain, and Freedoom (nothing to build) goes with it.
 doomgeneric
 freedoom with doomgeneric
-# lazbuild (Lazarus's build tool) with LazUtils, CodeTools and the LCL's
-# sources, building projects with the native compiler (ports/devel/lazarus).
-lazarus
+# lazbuild (Lazarus's build tool) with the IDE's base packages' sources,
+# building projects with the native compiler (ports/devel/lazarus); not on
+# the Raspberry Pi's RAM disk.
+lazarus on x86_64
