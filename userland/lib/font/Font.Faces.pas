@@ -161,6 +161,7 @@ procedure ClearFace(out Face: TFontFace);
 begin
   Face.Size := 0;
   Face.Bold := False;
+  Face.Italic := False;
   Face.Source := '';
   Face.Loaded := False;
   Face.Unusable := False;

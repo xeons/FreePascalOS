@@ -199,6 +199,8 @@ begin
     (Loaded.AnySize = Face.AnySize);
   if not Result then
     Exit;
+  { The slope was read from the file's summary; the face keeps it. }
+  Loaded.Italic := Face.Italic;
   Face := Loaded;
   Face.Source := Source;
 end;
