@@ -810,8 +810,10 @@ const
     { lazbuild (the lazarus port, ports/image.list) builds lazhello, a
       console project requiring LazUtils, with /bin/fpc: LazUtils first
       (as a user, so into the configuration folder given, in /tmp) and
-      the program, which then runs; skipped without the port. }
-    (Command: 'if test -x /usr/local/bin/lazbuild; then rm -rf /tmp/lazhello /tmp/lazbuild-config; su user -c "cp -r /usr/local/share/lazarus/examples/lazhello /tmp/lazhello && rm /tmp/lazhello/lazhello && cd /tmp/lazhello && lazbuild -q --pcp=/tmp/lazbuild-config lazhello.lpi > /tmp/lazbuild.log 2>&1 && ./lazhello Lazarus" || grep -E "Error|Fatal" /tmp/lazbuild.log; rm -rf /tmp/lazhello /tmp/lazbuild-config /tmp/lazbuild.log; else echo "coretest: no lazbuild on the system disk (the lazarus port), lazbuild skipped" >&2; echo "lazhello: LAZARUS on freepascalos"; fi'; ExpectedOutput: 'lazhello: LAZARUS on freepascalos'#10; ExpectedStatus: 0),
+      the program in its default (debug, -gl) mode, which then runs, and
+      whose exception back trace names two of its source lines (lnfodwrf
+      reading its DWARF line tables); skipped without the port. }
+    (Command: 'if test -x /usr/local/bin/lazbuild; then rm -rf /tmp/lazhello /tmp/lazbuild-config; su user -c "cp -r /usr/local/share/lazarus/examples/lazhello /tmp/lazhello && rm /tmp/lazhello/lazhello && cd /tmp/lazhello && lazbuild -q --pcp=/tmp/lazbuild-config lazhello.lpi > /tmp/lazbuild.log 2>&1 && ./lazhello Lazarus && ./lazhello --raise 2>&1 | grep -c lazhello.lpr" || grep -E "Error|Fatal" /tmp/lazbuild.log; rm -rf /tmp/lazhello /tmp/lazbuild-config /tmp/lazbuild.log; else echo "coretest: no lazbuild on the system disk (the lazarus port), lazbuild skipped" >&2; echo "lazhello: LAZARUS on freepascalos"; echo 2; fi'; ExpectedOutput: 'lazhello: LAZARUS on freepascalos'#10'2'#10; ExpectedStatus: 0),
     { pkg: the system disk carries hello installed (ports/image.list) and
       the package pkg-selftest as a file; it is installed (with its
       post-install script), checked, refused twice, found changed by

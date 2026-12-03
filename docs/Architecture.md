@@ -172,7 +172,11 @@ in `toolchain/fpc`:
 - `0007-environment-variables-of-other-systems.patch`: `GetEnvPChar`
   of a system that is neither Unix nor Windows copied from the first
   character of an empty variable's value, which has none; the native
-  compiler crashed expanding `$...$` in a message (compiling LazUtils).
+  compiler crashed expanding `$...$` in a message (compiling LazUtils);
+- `0008-debug-information-with-smart-linking.patch`: with DWARF debug
+  information `-XX` no longer forces static linking on FreePascalOS:
+  smart linking is dropped and the program stays linked against the
+  libraries (see "Line information").
 
 `toolchain/fpc/prepare-source.sh` copies the compiler sources from
 `FPC_SOURCE` (the fpc-src package, Debian's and Ubuntu's fpc-source in
@@ -239,6 +243,35 @@ internal assembler and linker stay the default and these serve C work.
 A checkout without the C toolchain makes a system disk without them,
 and the coretest line that compiles in the guest is then skipped on
 AArch64 (it checks for `/usr/local/bin/as`).
+
+### Line information
+
+`-gl` (and Lazarus's debug build modes, which new projects get) makes
+the compiler add Free Pascal's `lnfodwrf` to a program: back traces
+then name the routine, line and file of each address in a module built
+with debug information. `lnfodwrf` is the generic unit, in libsystem
+with the rest of the runtime library; under it `rtl/fpc/exeinfo.pp`
+replaces the generic `exeinfo`: `GetModuleByAddr` asks the kernel's
+loader which module an address lies in and where it was loaded
+(`CallGetModuleDetails`) and the file it came from as the process names
+it (`CallGetModulePath`, 279), so the program and libraries are found
+wherever the loader put them; the ELF sections are read from that file.
+A back trace written that way still ends with the module list (exeinfo
+calls the runtime's `NoteModuleBackTrace`):
+
+```
+An unhandled exception occurred at $00000182832DBC24:
+Exception: line info
+  $00000182832DBC24  INNER,  line 5 of gltrace.pas
+  $00000182832DBC69  OUTER,  line 10 of gltrace.pas
+  $00000182832DBC7E  main,  line 13 of gltrace.pas
+```
+
+With DWARF, Free Pascal turns smart linking (`-XX`) into static linking
+on most targets; on FreePascalOS, whose runtime library is only in
+libsystem.so, it drops smart linking and keeps the program linked
+against the libraries (patch 0008). Stripped programs (the ports'
+packages) have no line information.
 
 ### Units in libraries
 
@@ -440,11 +473,6 @@ What is left:
   cursor, and DPI from the display's scale; then `lpFreePascalOS` as
   the default (`lclplatformdef.pas`, `nogui` for now) and in the
   combinations.
-- **Line information** (`-gl`, which new projects' debug modes use):
-  Free Pascal's `lnfodwrf` reads the DWARF line tables through
-  `exeinfo`, which needs to find a module's file and load address here
-  (the runtime has them: `CallGetProcessModules`); until then such
-  projects need `-gl` off.
 - **Debugging**: the IDE's debugger needs either GDB (a port) or FpDebug
   taught the system's process control: stopping another process,
   reading and writing its memory and registers, breakpoints and single
@@ -15134,7 +15162,8 @@ then hosts both runtimes. Who does what:
   `LoadLibrary`), `dlsym` through `CallFindSymbol` (`RTLD_DEFAULT`
   walks every module in load order), `dladdr`, `dl_iterate_phdr` and
   `_dl_find_object` through `CallGetModuleDetails` (276: a module's
-  span, program headers and TLS module id) and the module's own dynamic
+  span, program headers and TLS module id; `CallGetModulePath`, 279,
+  gives its file) and the module's own dynamic
   symbol table, `__dlapi_get_tls` through libsystem's `__tls_get_addr`.
   C programs, where `ld.so` is the interpreter, are untouched.
 - **Initialization.** The kernel collects the new libraries'

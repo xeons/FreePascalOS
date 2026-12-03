@@ -1682,8 +1682,9 @@ cortex-a72` (see "The AArch64 port" in docs/Architecture.md).
       variable (compiler patches 0006, 0007)
 - [ ] fpcmake knowing the OS (Lazarus is built with lazbuild instead of its
       Makefiles, so nothing needs it yet)
-- [ ] lnfodwrf and exeinfo for FreePascalOS, so projects built with -gl (new
-      Lazarus projects' debug modes) compile and show line numbers
+- [x] lnfodwrf and exeinfo for FreePascalOS (CallGetModulePath), so projects
+      built with -gl (new Lazarus projects' debug modes) compile and show
+      line numbers
 - [ ] The mouse in terminals (xterm mouse reports) for rtl-console's mouse
 - [ ] TDbf (fcl-db's dBase files) on the system's file locks; rtl-extra's
       printer once there is printing

@@ -23,6 +23,9 @@
   compiler, then run it.
 
     lazhello [WORD]   prints "lazhello: WORD in capitals, on <system>"
+    lazhello --raise  ends with an exception, whose back trace names
+                      the source lines (the project's default build
+                      mode has debug information and -gl)
 }
 program lazhello;
 
@@ -31,9 +34,16 @@ program lazhello;
 uses
   SysUtils, LazUTF8, LazFileUtils;
 
+procedure RaiseWithBackTrace;
+begin
+  raise Exception.Create('lazhello was asked to raise');
+end;
+
 var
   Word: string;
 begin
+  if ParamStr(1) = '--raise' then
+    RaiseWithBackTrace;
   if ParamCount > 0 then
     Word := ParamStr(1)
   else

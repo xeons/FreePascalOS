@@ -100,4 +100,6 @@ system = [
   # As a user, so LazUtils is compiled into the configuration folder
   # given (/tmp) rather than into /usr/local/share/lazarus.
   "rm -rf /tmp/lazhello /tmp/lazbuild-config && su user -c 'cp -r /usr/local/share/lazarus/examples/lazhello /tmp/lazhello && rm /tmp/lazhello/lazhello && cd /tmp/lazhello && lazbuild -q --pcp=/tmp/lazbuild-config lazhello.lpi > /dev/null && ./lazhello Lazarus' | grep -qx 'lazhello: LAZARUS on freepascalos'",
+  # Built in its default (debug, -gl) mode: the back trace names its lines.
+  "test $(/tmp/lazhello/lazhello --raise 2>&1 | grep -c 'line [0-9]* of lazhello.lpr') -eq 2",
 ]

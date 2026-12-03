@@ -84,9 +84,11 @@ packages' units under the configuration folder instead
 into the packages' folders. Under KVM LazUtils and lazhello take about
 two seconds, under QEMU's emulation about thirty.
 
-Projects whose build mode asks for line information (`-gl`, the debug
-modes of new projects) do not compile yet: Free Pascal's `lnfodwrf`
-unit is not in the system's runtime library ("Towards Lazarus").
+A project's default build mode (debug information and `-gl`, as new
+Lazarus projects have, and as lazhello is built) gives back traces with
+source lines: `./lazhello --raise` ends with an exception whose trace
+names `RAISEWITHBACKTRACE, line 38 of lazhello.lpr` ("Line information"
+in docs/Architecture.md). The copy the package installs is stripped.
 
 ### Building the IDE (the next stage)
 
