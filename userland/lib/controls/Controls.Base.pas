@@ -407,7 +407,8 @@ type
     { Child is no longer one of the children: it is being destroyed, or
       it moved to another parent. A control that keeps children in lists
       of its own (a tab control's pages) forgets it here, before anything
-      asks it to paint or lay out again. The default does nothing. }
+      asks it to paint or lay out again. Never called while the control
+      itself is being destroyed. The default does nothing. }
     procedure ChildRemoved(Child: TControl); virtual;
     { The size changed: place the children (PlaceChildren, in the client
       area), then lay each of them out in turn. }
@@ -862,7 +863,10 @@ begin
   if FParent <> nil then
   begin
     FParent.FChildren.Remove(Self);
-    FParent.ChildRemoved(Self);
+    { A parent being destroyed is freeing its children itself, and a
+      subclass's destructor may have freed what ChildRemoved would use. }
+    if not FParent.FDestroying then
+      FParent.ChildRemoved(Self);
     FParent.Invalidate;
     FParent.RequestLayout;
   end;
@@ -1826,7 +1830,8 @@ begin
   begin
     FParent.Invalidate;
     FParent.FChildren.Remove(Self);
-    FParent.ChildRemoved(Self);
+    if not FParent.FDestroying then
+      FParent.ChildRemoved(Self);
     FParent.RequestLayout;
   end;
   DetachFromHost;
