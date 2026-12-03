@@ -55,7 +55,19 @@ type
     { Damage to the harness itself: a hang, a crash, heap corruption or
       leaked blocks. Empty when there was none. }
     Fault: string;
+    { With FillVolume: the free space the driver reported, what a file
+      took until a write was refused, the status that refused it, and
+      the free space reported then. }
+    FreeBeforeFill: QWord;
+    BytesFilled: QWord;
+    FillStatus: TFileSystemStatus;
+    FreeAfterFill: QWord;
   end;
+
+var
+  { The writing pass also fills the volume with one file until a write
+    is refused (and removes it). }
+  FillVolume: Boolean = False;
 
 { Image is copied: the drivers write to the copy. }
 function RunImage(const Image: TBytes; DoWrites: Boolean; out Outcome: TImageOutcome): Boolean;
@@ -226,6 +238,40 @@ begin
   Exercise(Walker, Driver^.Sync(Walker^.Volume));
 end;
 
+{ Writes one file until the driver refuses a write: the free space it
+  reported must have been there to write (the file's own block map
+  takes a little), and none left when it refuses. }
+procedure ExerciseFilling(Walker: PWalker);
+var
+  Driver: PFileSystemDriver;
+  Root: PNode;
+  FileNode: PNode;
+  Written: QWord;
+  Status: TFileSystemStatus;
+  Outcome: ^TImageOutcome;
+begin
+  Driver := Walker^.Volume^.Driver;
+  Root := Walker^.Volume^.RootNode;
+  Outcome := Walker^.Outcome;
+  Exercise(Walker, Driver^.GetFreeSpace(Walker^.Volume, Outcome^.FreeBeforeFill));
+  Status := Driver^.CreateNode(Root, 'filler.dat', NodeKindFile, nil, FileNode);
+  Exercise(Walker, Status);
+  if Status <> StatusSuccess then
+    Exit;
+  FillChar(Walker^.Buffer, SizeOf(Walker^.Buffer), $A5);
+  repeat
+    Written := 0;
+    Status := Driver^.WriteFile(FileNode, Outcome^.BytesFilled, @Walker^.Buffer[0], SizeOf(Walker^.Buffer),
+      Written);
+    Inc(Outcome^.BytesFilled, Written);
+  until (Status <> StatusSuccess) or (Written < SizeOf(Walker^.Buffer));
+  Outcome^.FillStatus := Status;
+  Exercise(Walker, Driver^.GetFreeSpace(Walker^.Volume, Outcome^.FreeAfterFill));
+  Exercise(Walker, Driver^.RemoveNode(Root, 'filler.dat', FileNode));
+  Driver^.ReleaseNode(FileNode);
+  Exercise(Walker, Driver^.Sync(Walker^.Volume));
+end;
+
 function MountWithFirstDriver(Volume: PVolume; var Outcome: TImageOutcome): Boolean;
 var
   Drivers: array[0..2] of PFileSystemDriver;
@@ -262,6 +308,8 @@ begin
     if DoWrites and not Volume^.IsReadOnly and DriverSupportsWriting(Volume^.Driver) then
     begin
       ExerciseWriting(Walker);
+      if FillVolume then
+        ExerciseFilling(Walker);
       WalkDirectory(Walker, Volume^.RootNode, 0);
     end;
   finally

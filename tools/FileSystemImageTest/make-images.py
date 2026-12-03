@@ -165,6 +165,13 @@ def ext_images(output, staging):
     # ext4 with extents, a journal and checksums: the fuzzer's base.
     make_ext(output, staging, "ext4.img", "-t", "ext4", "-J", "size=1", size_kib=8192)
     expect("ext4.img", "clean", "ext4 with journal and metadata checksums, undamaged")
+    # Groups of 1024 blocks: mke2fs leaves the empty groups past the files
+    # with block bitmaps never written (BLOCK_UNINIT), whose free blocks
+    # count in the free space; a file must be able to use them all.
+    make_ext(output, staging, "ext4-fill.img", "-t", "ext4", "-J", "size=1", "-g", "1024", size_kib=6144)
+    expect("ext4-fill.img", "fills", "ext4 filled to the last block, uninitialized groups included")
+    make_ext(output, staging, "ext2-fill.img", "-t", "ext2", size_kib=3072)
+    expect("ext2-fill.img", "fills", "ext2 filled to the last block")
     # The same without checksums, for damage that is not hidden behind them.
     ext4 = make_ext(output, staging, "ext4-plain.img", "-t", "ext4", "-J", "size=1", "-O", "^metadata_csum",
                     size_kib=8192)

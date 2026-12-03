@@ -33,6 +33,9 @@
         refuse     no driver mounts it
         corrupted  StatusCorrupted, at the mount or while walking
         survives   anything but a fault
+        fills      mounts writable, and one file takes the free space the
+                   driver reports before a write is refused (NoSpace),
+                   leaving almost none
     FileSystemImageTest --fuzz IMAGE ITERATIONS SEED
       Damages copies of IMAGE at random (bytes, words set to extremes,
       runs of zeros) and runs each; any fault fails.
@@ -81,9 +84,10 @@ begin
   if not Outcome.Mounted then
     Result := Format('not mounted (%s: %s)', [Outcome.DriverName, FileSystemStatusText(Outcome.MountStatus)])
   else
-    Result := Format('mounted by %s%s, %d nodes, first error: %s',
+    Result := Format('mounted by %s%s, %d nodes, first error: %s; filled %d of %d free bytes (%s), %d left',
       [Outcome.DriverName, BoolToStr(Outcome.IsReadOnly, ' read-only', ''), Outcome.NodesVisited,
-       FileSystemStatusText(Outcome.FirstError)]);
+       FileSystemStatusText(Outcome.FirstError), Outcome.BytesFilled, Outcome.FreeBeforeFill,
+       FileSystemStatusText(Outcome.FillStatus), Outcome.FreeAfterFill]);
 end;
 
 function OutcomeMeets(const Outcome: TImageOutcome; const Expectation: string): Boolean;
@@ -98,6 +102,13 @@ begin
     Result := (not Outcome.Mounted and (Outcome.MountStatus = StatusCorrupted)) or Outcome.SawCorrupted
   else if Expectation = 'survives' then
     Result := True
+  else if Expectation = 'fills' then
+    { Writing goes on until the free space reported is used up (all but
+      the file's block map: 4% here), and stops with NoSpace then. }
+    Result := Outcome.Mounted and not Outcome.IsReadOnly and (Outcome.FirstError = StatusSuccess) and
+      (Outcome.FillStatus = StatusNoSpace) and (Outcome.FreeBeforeFill > 0) and
+      (Outcome.BytesFilled >= Outcome.FreeBeforeFill - Outcome.FreeBeforeFill div 25) and
+      (Outcome.FreeAfterFill < 64 * 1024)
   else
     raise Exception.Create('unknown expectation ' + Expectation);
 end;
@@ -128,6 +139,7 @@ begin
       Expectation := Fields[1];
       Description := Copy(Lines[Index], Length(Fields[0]) + Length(Fields[1]) + 3, MaxInt);
       Inc(Checks);
+      FillVolume := Expectation = 'fills';
       if not RunImage(LoadImage(ImagePath), True, Outcome) then
         Fail(Format('%s (%s): %s', [Fields[0], Description, Outcome.Fault]))
       else if not OutcomeMeets(Outcome, Expectation) then

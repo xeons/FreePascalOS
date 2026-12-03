@@ -605,6 +605,85 @@ begin
     Result := Ext^.BlocksPerGroup;
 end;
 
+{ Marks in Bitmap the blocks from First (an absolute block, Count of
+  them) that lie in the group starting at GroupFirst; how many it marked
+  that were not marked yet. }
+function MarkBlocksInGroup(Bitmap: PByte; GroupFirst: QWord; Limit: LongWord; First, Count: QWord): LongWord;
+var
+  Block: QWord;
+begin
+  Result := 0;
+  Block := First;
+  while Block < First + Count do
+  begin
+    if (Block >= GroupFirst) and (Block < GroupFirst + Limit) and not BitIsSet(Bitmap, LongWord(Block - GroupFirst)) then
+    begin
+      SetBit(Bitmap, LongWord(Block - GroupFirst), True);
+      Inc(Result);
+    end;
+    Inc(Block);
+  end;
+end;
+
+{ The block bitmap of a group mke2fs left uninitialized (BLOCK_UNINIT:
+  nothing in it is allocated but its own metadata), as ext4 computes it:
+  the bitmaps and inode tables of any group that lie in it (flex_bg puts
+  them together in the first groups), and at its start the superblock
+  backup with the descriptor and reserved descriptor blocks. The blocks
+  in use must come to what the descriptor says (the group's blocks less
+  its free count); if they do not, the group is left alone. }
+function InitializeBlockBitmap(Volume: PVolume; Group: LongWord; FreeInGroup: QWord;
+  Bitmap: PByte): TFileSystemStatus;
+var
+  Ext: PExtVolume;
+  Other: array[0..MaximumDescriptorSize - 1] of Byte;
+  GroupFirst: QWord;
+  Limit, Index, OtherGroup: LongWord;
+  Expected, Marked, AtStart: QWord;
+  TableBlocks: QWord;
+begin
+  Ext := PExtVolume(Volume^.DriverData);
+  GroupFirst := QWord(Ext^.FirstDataBlock) + QWord(Group) * Ext^.BlocksPerGroup;
+  Limit := BlocksInGroup(Ext, Group);
+  if FreeInGroup > Limit then
+    Exit(StatusCorrupted);
+  Expected := Limit - FreeInGroup;
+  FillMemory(Bitmap, Ext^.BlockSize, 0);
+  { Past the group's last block (the volume's last group) the bits are set. }
+  Index := Limit;
+  while Index < LongWord(Ext^.BlockSize * 8) do
+  begin
+    SetBit(Bitmap, Index, True);
+    Inc(Index);
+  end;
+  TableBlocks := (QWord(Ext^.InodesPerGroup) * Ext^.InodeSize + Ext^.BlockSize - 1) div Ext^.BlockSize;
+  Marked := 0;
+  OtherGroup := 0;
+  while OtherGroup < Ext^.GroupCount do
+  begin
+    Result := ReadGroupDescriptor(Volume, OtherGroup, @Other[0]);
+    if Result <> StatusSuccess then
+      Exit;
+    Inc(Marked, MarkBlocksInGroup(Bitmap, GroupFirst, Limit, DescriptorValue(Ext, @Other[0],
+      DescriptorOffsetBlockBitmapLow, DescriptorOffsetBlockBitmapHigh, True), 1));
+    Inc(Marked, MarkBlocksInGroup(Bitmap, GroupFirst, Limit, DescriptorValue(Ext, @Other[0],
+      DescriptorOffsetInodeBitmapLow, DescriptorOffsetInodeBitmapHigh, True), 1));
+    Inc(Marked, MarkBlocksInGroup(Bitmap, GroupFirst, Limit, DescriptorValue(Ext, @Other[0],
+      DescriptorOffsetInodeTableLow, DescriptorOffsetInodeTableHigh, True), TableBlocks));
+    Inc(OtherGroup);
+  end;
+  if Marked > Expected then
+    Exit(StatusNoSpace);
+  { The rest is the superblock backup and the descriptor blocks, which
+    begin the group. }
+  AtStart := Expected - Marked;
+  if (AtStart > 0) and not GroupHasSuperblockBackup(Ext, Group) then
+    Exit(StatusNoSpace);
+  if MarkBlocksInGroup(Bitmap, GroupFirst, Limit, GroupFirst, AtStart) <> AtStart then
+    Exit(StatusNoSpace);
+  Result := StatusSuccess;
+end;
+
 { Searches one group for a free block at or after StartIndex and takes it. }
 function TryAllocateInGroup(Volume: PVolume; Group: LongWord; StartIndex: LongWord;
   out Block: QWord): TFileSystemStatus;
@@ -623,8 +702,6 @@ begin
   Result := ReadGroupDescriptor(Volume, Group, @Descriptor[0]);
   if Result <> StatusSuccess then
     Exit;
-  if (PWord(@Descriptor[DescriptorOffsetFlags])^ and GroupFlagBlocksUninitialized) <> 0 then
-    Exit(StatusNoSpace);
   FreeInGroup := DescriptorValue(Ext, @Descriptor[0], DescriptorOffsetFreeBlocksLow,
     DescriptorOffsetFreeBlocksHigh, False);
   if FreeInGroup = 0 then
@@ -635,6 +712,20 @@ begin
   Result := LoadBitmap(Volume, BitmapBlock, Bitmap);
   if Result <> StatusSuccess then
     Exit;
+  { A group whose bitmap was never written (mke2fs leaves the empty
+    groups at the end so): it is made now, and written below with the
+    block taken. }
+  if (PWord(@Descriptor[DescriptorOffsetFlags])^ and GroupFlagBlocksUninitialized) <> 0 then
+  begin
+    Result := InitializeBlockBitmap(Volume, Group, FreeInGroup, Bitmap);
+    if Result <> StatusSuccess then
+    begin
+      FreeKernelMemory(Bitmap);
+      Exit;
+    end;
+    PWord(@Descriptor[DescriptorOffsetFlags])^ :=
+      PWord(@Descriptor[DescriptorOffsetFlags])^ and not GroupFlagBlocksUninitialized;
+  end;
 
   Limit := BlocksInGroup(Ext, Group);
   Found := False;

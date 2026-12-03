@@ -11112,7 +11112,21 @@ one specific kind of damage each (expected to be refused, read-only or
 the bytes that are not zero, the images' metadata). Each image is
 mounted, walked, written to, unmounted and mounted again; the heap
 stand-in's guard areas catch writes outside a block, and its count of
-blocks leaks; the cache stand-in reports a loop as a hang.
+blocks leaks; the cache stand-in reports a loop as a hang. Two images
+(`ext4-fill.img` with groups of 1024 blocks, `ext2-fill.img`) are also
+filled with one file until a write is refused: the free space the
+driver reported must all be written (but for the file's block map), and
+none be left.
+
+The ext driver takes blocks from groups mke2fs left with
+`BLOCK_UNINIT` (the empty groups at the end of a volume, whose block
+bitmaps were never written) by making the bitmap first, as ext4 does:
+the bitmaps and inode tables of any group that lie in the group (flex_bg
+keeps them in the first groups), and at its start the superblock backup
+with the descriptor and reserved descriptor blocks; these must come to
+what the descriptor counts as used, or the group is left alone. Before,
+such groups counted as free space that could not be written: the system
+disk refused writes with 40 MiB still free (five groups of 8192 blocks).
 
 ### The ext3/ext4 journal
 
