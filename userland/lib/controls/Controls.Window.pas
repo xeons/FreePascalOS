@@ -450,8 +450,15 @@ end;
 
 procedure TControlWindow.Paint(var Canvas: TCanvas; const Area: TRectangle);
 begin
-  if FRoot <> nil then
-    FRoot.PaintAll(Canvas);
+  if FCaret <> nil then
+    FCaret.BeginPaint;
+  try
+    if FRoot <> nil then
+      FRoot.PaintAll(Canvas);
+  finally
+    if FCaret <> nil then
+      FCaret.EndPaint;
+  end;
   if FCaret <> nil then
     FCaret.Paint(Canvas);
 end;

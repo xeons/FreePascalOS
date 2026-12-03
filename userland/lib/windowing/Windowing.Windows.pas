@@ -983,6 +983,7 @@ var
   Canvas: TCanvas;
   Bounds: TRectangle;
   Message: TWindowMessage;
+  Painting: TRegion;
 begin
   if FSurface.Pixels = nil then
     Exit;
@@ -990,11 +991,16 @@ begin
   BeforePaint;
   if RegionIsEmpty(FInvalid) then
     Exit;
-  Bounds := RegionBounds(FInvalid);
-  BeginCanvas(Canvas, FSurface);
-  SetCanvasClip(Canvas, FInvalid);
-  Paint(Canvas, Bounds);
+  { What is invalid is taken before painting: what the painting itself
+    finds out of date and invalidates (a toolkit's editor learning its
+    folds as it draws its lines) is kept for the next paint rather than
+    forgotten. }
+  CopyRegion(FInvalid, Painting);
   ClearRegion(FInvalid);
+  Bounds := RegionBounds(Painting);
+  BeginCanvas(Canvas, FSurface);
+  SetCanvasClip(Canvas, Painting);
+  Paint(Canvas, Bounds);
   if FId = 0 then
     Exit;
   Message := NewMessage(RequestDamage, FId);
@@ -1358,12 +1364,37 @@ begin
   end;
 end;
 
-procedure PaintInvalidWindows;
+const
+  { Paints in a row that may follow from what painting invalidated,
+    before the loop waits again: a control that invalidates itself on
+    every paint costs a few more, not a loop that never waits. }
+  MaximumRepaintRounds = 3;
+
+var
+  RepaintRounds: LongInt;
+
+{ Paints every window; True if painting left something invalid (to be
+  painted again before waiting, up to MaximumRepaintRounds times in a
+  row: then what is left waits, with everything else, for the next
+  event; the count starts again once the loop has waited). }
+function PaintInvalidWindows: Boolean;
 var
   Index: LongInt;
 begin
   for Index := 0 to High(WindowList) do
     WindowList[Index].PaintNow;
+  Result := False;
+  for Index := 0 to High(WindowList) do
+    if not RegionIsEmpty(WindowList[Index].FInvalid) then
+      Result := True;
+  if not Result then
+    RepaintRounds := 0
+  else
+  begin
+    Inc(RepaintRounds);
+    if RepaintRounds > MaximumRepaintRounds then
+      Result := False;
+  end;
 end;
 
 { True once what was just handled ended the loop being run: then it
@@ -1419,7 +1450,12 @@ begin
     Result := True;
   if ConnectionBroken then
     Exit;
-  PaintInvalidWindows;
+  if PaintInvalidWindows then
+  begin
+    { Painting invalidated more: painted again at once. }
+    Timeout := 0;
+    Result := True;
+  end;
   if LoopEnding then
     Exit;
   if (Timeout = InfiniteWait) and Assigned(IdleHandler) then
@@ -1456,6 +1492,8 @@ begin
     Inc(Count);
   end;
   Ready := WaitForHandles(Slice(Handles, Count), Timeout);
+  if Timeout <> 0 then
+    RepaintRounds := 0;
   if (Ready >= 0) and (Ready < Count) then
     Result := True;
   if (NotificationsPlace >= 0) and (Ready = NotificationsPlace) then

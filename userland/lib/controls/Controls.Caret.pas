@@ -60,6 +60,11 @@ type
     FBlinkStart: QWord;
     FTimer: TTimer;
     FReceiver: TMessageReceiver;
+    { While the window paints: the caret as it was when the paint began
+      (what is changed meanwhile is painted at the end of it). }
+    FPainting: Boolean;
+    FPaintStartArea: TRectangle;
+    FPaintStartVisible: Boolean;
     procedure Blinked(Sender: TTimer);
     procedure InvalidateArea;
     function Visible: Boolean;
@@ -72,6 +77,12 @@ type
     procedure SetCaret(Control: TControl; const Area: TRectangle; Shown: Boolean);
     procedure ControlRemoved(Control: TControl);
     procedure SetWindowActive(Active: Boolean);
+    { Around the painting of the window's controls: a caret hidden and
+      shown again meanwhile (a toolkit hiding it while it draws) asks
+      for no painting; one that ends up elsewhere or otherwise has its
+      old and new places painted again. }
+    procedure BeginPaint;
+    procedure EndPaint;
     { Draws the caret over the painted window (Canvas: the window's,
       origin at its top left), where the canvas's clip lets it. }
     procedure Paint(const Canvas: TCanvas);
@@ -103,6 +114,8 @@ end;
 
 procedure TWindowCaret.InvalidateArea;
 begin
+  if FPainting then
+    Exit;
   if (FOwner <> nil) and not RectangleIsEmpty(FArea) and (FOwner.Host <> nil) then
     FOwner.Host.InvalidatePixels(FArea);
 end;
@@ -118,6 +131,10 @@ begin
   if (Control = nil) or not Shown then
     if (FOwner <> nil) and (Control <> nil) and (Control <> FOwner) then
       Exit;
+  { Nothing changes: nothing to paint again, and the blink goes on (a
+    toolkit puts its caret where it already is after every paint). }
+  if (Control = FOwner) and RectanglesAreEqual(Area, FArea) and ((Shown and (Control <> nil)) = FShown) then
+    Exit;
   InvalidateArea;
   FOwner := Control;
   FArea := Area;
@@ -152,6 +169,23 @@ begin
     Exit;
   FWindowActive := Active;
   FBlinkStart := TimerClock;
+  InvalidateArea;
+end;
+
+procedure TWindowCaret.BeginPaint;
+begin
+  FPainting := True;
+  FPaintStartArea := FArea;
+  FPaintStartVisible := Visible;
+end;
+
+procedure TWindowCaret.EndPaint;
+begin
+  FPainting := False;
+  if (Visible = FPaintStartVisible) and (not Visible or RectanglesAreEqual(FArea, FPaintStartArea)) then
+    Exit;
+  if FPaintStartVisible and (FOwner <> nil) and (FOwner.Host <> nil) and not RectangleIsEmpty(FPaintStartArea) then
+    FOwner.Host.InvalidatePixels(FPaintStartArea);
   InvalidateArea;
 end;
 
