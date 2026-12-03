@@ -110,6 +110,20 @@ function CreateHardLink(ExistingPath, NewPath: PChar): LongInt;
 function LockFile(Handle: Int64; Flags: LongWord): LongInt;
 function UnlockFile(Handle: Int64): LongInt;
 
+const
+  { What CheckPathAccess asks for (or'ed). }
+  PathAccessRead = 4;
+  PathAccessWrite = 2;
+  PathAccessExecute = 1;
+
+{ Whether this program's (real) user may read, write or execute what
+  Path names, by its mode, owner and group as the kernel checks them
+  (POSIX's access()): ErrorNone, ErrorAccessDenied, or the error that
+  kept Path from being looked at (ErrorNotFound ...). Root may read and
+  write anything, and execute what has an execute bit (or is a
+  directory). A volume mounted read-only is not looked at. }
+function CheckPathAccess(Path: PChar; Access: LongWord): LongInt;
+
 implementation
 
 uses
@@ -356,6 +370,48 @@ end;
 function UnlockFile(Handle: Int64): LongInt;
 begin
   Result := ErrorCodeOf(KernelControlHandle(Handle, ControlUnlockFile, 0));
+end;
+
+function CheckPathAccess(Path: PChar; Access: LongWord): LongInt;
+var
+  Information: TFileInformation;
+  Credentials: TAbiCredentials;
+  Allowed: LongWord;
+  Index: LongInt;
+  InGroup: Boolean;
+begin
+  Result := GetFileInformation(Path, Information);
+  if Result <> ErrorNone then
+    Exit;
+  if KernelGetCredentials(Credentials) < 0 then
+    Exit(ErrorNone);
+  if Credentials.RealUserId = 0 then
+  begin
+    if ((Access and PathAccessExecute) <> 0) and ((Information.Mode and &111) = 0)
+      and (Information.Kind <> KindDirectory) then
+      Exit(ErrorAccessDenied);
+    Exit(ErrorNone);
+  end;
+  if Credentials.RealUserId = Information.OwnerId then
+    Allowed := (Information.Mode shr 6) and 7
+  else
+  begin
+    InGroup := Credentials.RealGroupId = Information.GroupId;
+    Index := 0;
+    while not InGroup and (Index < LongInt(Credentials.GroupCount)) and (Index <= High(Credentials.Groups)) do
+    begin
+      InGroup := Credentials.Groups[Index] = Information.GroupId;
+      Inc(Index);
+    end;
+    if InGroup then
+      Allowed := (Information.Mode shr 3) and 7
+    else
+      Allowed := Information.Mode and 7;
+  end;
+  if (Access and 7 and not Allowed) <> 0 then
+    Result := ErrorAccessDenied
+  else
+    Result := ErrorNone;
 end;
 
 end.
