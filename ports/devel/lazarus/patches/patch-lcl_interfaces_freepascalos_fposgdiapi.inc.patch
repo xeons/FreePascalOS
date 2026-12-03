@@ -1,6 +1,6 @@
 --- /dev/null
 +++ b/lcl/interfaces/freepascalos/fposgdiapi.inc
-@@ -0,0 +1,2250 @@
+@@ -0,0 +1,2256 @@
 +{%MainUnit fposint.pp}
 +{
 + *****************************************************************************
@@ -1517,9 +1517,15 @@
 +
 +{ Raw images }
 +
++{ The screen's layout: 32 bits, BGRA, top-down, and its masks one bit a
++  pixel (the layout RawImage_FromBitmap gives them), which the LCL asks
++  for monochrome images (riqfMono). }
 +function TFreePascalOSWidgetSet.RawImage_DescriptionFromDevice(ADC: HDC; out ADesc: TRawImageDescription): Boolean;
 +begin
 +  ADesc.Init_BPP32_B8G8R8A8_BIO_TTB(0, 0);
++  ADesc.MaskBitsPerPixel := 1;
++  ADesc.MaskBitOrder := riboReversedBits;
++  ADesc.MaskLineEnd := rileWordBoundary;
 +  Result := True;
 +end;
 +

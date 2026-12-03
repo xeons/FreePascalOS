@@ -104,10 +104,28 @@ else
 endif
 NATIVE_FPC_LIBRARY_FILES := $(addprefix $(USER_LIBRARY_OUTPUT)/lib,$(addsuffix .so,$(NATIVE_FPC_LIBRARIES)))
 
+# The sources of the system's units (the runtime library, the packages,
+# the installed libraries' units) in /usr/share/fpcsrc/3.2.2, laid out as
+# Free Pascal's source tree, for the Lazarus IDE's code tools
+# (toolchain/fpc/stage-sources.sh). About 70 MB: on x86-64 only, not on
+# the Raspberry Pi's RAM disk.
+ifeq ($(ARCH),arm64)
+  NATIVE_FPC_SOURCES ?= no
+else
+  NATIVE_FPC_SOURCES ?= yes
+endif
+NATIVE_FPC_SOURCE_ROOT := $(NATIVE_FPC_ROOT)/usr/share/fpcsrc/$(FPC_VERSION)
+NATIVE_FPC_SOURCE_STAMP := $(NATIVE_FPC_SOURCE_ROOT)/.staged
+ifeq ($(NATIVE_FPC_SOURCES),yes)
+  NATIVE_FPC_SOURCE_FILES := $(NATIVE_FPC_SOURCE_STAMP)
+else
+  NATIVE_FPC_SOURCE_FILES :=
+endif
+
 # What the system disk gets (nothing with NATIVE_FPC=no).
 ifeq ($(NATIVE_FPC),yes)
   NATIVE_FPC_SYSTEM_DISK_FILES := $(NATIVE_COMPILER) $(NATIVE_FPC_DRIVER) $(NATIVE_FPC_CONFIGURATION) $(NATIVE_FPC_UNITS_STAMP) \
-	$(NATIVE_FPC_PACKAGES_STAMP) $(NATIVE_FPCRES)
+	$(NATIVE_FPC_PACKAGES_STAMP) $(NATIVE_FPCRES) $(NATIVE_FPC_SOURCE_FILES)
 else
   NATIVE_FPC_SYSTEM_DISK_FILES :=
 endif
@@ -124,7 +142,7 @@ NATIVE_COMPILER_FLAGS := $(USER_FLAGS) -Fu$(RTL_USER_DIRECTORY) -Fu$(SYSTEM_LIBR
 
 .PHONY: native-fpc
 native-fpc: $(NATIVE_COMPILER) $(NATIVE_FPC_DRIVER) $(NATIVE_FPC_CONFIGURATION) $(NATIVE_FPC_CROSS_CONFIGURATION) $(NATIVE_FPC_UNITS_STAMP) \
-	$(NATIVE_FPC_PACKAGES_STAMP) $(NATIVE_FPCRES)
+	$(NATIVE_FPC_PACKAGES_STAMP) $(NATIVE_FPCRES) $(NATIVE_FPC_SOURCE_FILES)
 
 $(PPUMOVE): $(CROSS_COMPILER)
 	@rm -rf build/toolchain/ppumove-units
@@ -163,6 +181,11 @@ $(NATIVE_FPCRES): $(NATIVE_FPC_PACKAGES_STAMP) $(NATIVE_FPC_CROSS_CONFIGURATION)
 	@mkdir -p $(NATIVE_FPC_BUILD_DIRECTORY)/fpcres $(dir $@)
 	$(TARGET_FPC) -n @$(NATIVE_FPC_CROSS_CONFIGURATION) -vew -Fu$(FPC_SOURCE)/utils/fpcres \
 		-FU$(NATIVE_FPC_BUILD_DIRECTORY)/fpcres -o$@ $(FPC_SOURCE)/utils/fpcres/fpcres.pas
+
+$(NATIVE_FPC_SOURCE_STAMP): toolchain/fpc/stage-sources.sh $(FPC_PACKAGE_SOURCE_STAMP) $(wildcard rtl/fpc/*) $(wildcard shared/*.pas shared/*.inc) \
+		$(foreach library,$(NATIVE_FPC_LIBRARIES),$(wildcard userland/lib/$(library)/*))
+	toolchain/fpc/stage-sources.sh $(NATIVE_FPC_SOURCE_ROOT) $(FPC_SOURCE) $(FPC_PACKAGE_SOURCE_COPY) $(FPC_TARGET_CPU) \
+		"$(FPC_PACKAGE_NAMES)" "$(NATIVE_FPC_LIBRARIES)"
 
 $(NATIVE_FPC_CONFIGURATION): toolchain/fpc/fpc.cfg
 	@mkdir -p $(dir $@)

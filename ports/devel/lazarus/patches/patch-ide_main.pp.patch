@@ -1,0 +1,33 @@
+--- a/ide/main.pp
++++ b/ide/main.pp
+@@ -1477,9 +1477,15 @@
+   end;
+ 
+   // check 'make' utility
++  // FreePascalOS has no make: its IDE is built with lazbuild, and projects
++  // and packages are built without make, so a missing one is no reason
++  // for the setup dialog there.
+   if (not ShowSetupDialog)
+   and (not SkipAllTests)
+   and (not GetSkipCheck(skcMake))
++  {$IFDEF FREEPASCALOS}
++  and FileExistsCached(EnvironmentOptions.GetParsedMakeFilename)
++  {$ENDIF}
+   and not (CheckMakeExeQuality(EnvironmentOptions.GetParsedMakeFilename,Note) in [sddqCompatible, sddqMakeNotWithFpc])
+   then begin
+     debugln(['Warning: (lazarus) incompatible make utility: ',EnvironmentOptions.GetParsedMakeFilename]);
+@@ -1494,7 +1500,13 @@
+   and (not GetSkipCheck(skcDebugger))
+   then begin
+     Note:='';
+-    if (CheckCurrentDebuggerSetup <> cdsOk) or
++    // FreePascalOS has no debugger for the IDE yet: no debugger chosen (or
++    // one that cannot run there) is no reason for the setup dialog.
++    if {$IFDEF FREEPASCALOS}
++       not (CheckCurrentDebuggerSetup in [cdsOk, cdsNoActive, cdsNotSupported]) or
++       {$ELSE}
++       (CheckCurrentDebuggerSetup <> cdsOk) or
++       {$ENDIF}
+        ( (DebuggerOptions.CurrentDebuggerPropertiesConfig<> nil) and         // should be true for cdsOk
+          (DebuggerOptions.CurrentDebuggerPropertiesConfig.NeedsExePath) and  // Which does need an exe
+          (CheckDebuggerQuality(DebuggerOptions.GetParsedDebuggerFilename)<>sdfOk)

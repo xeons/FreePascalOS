@@ -65,6 +65,12 @@ interface
 { The kernel's file system calls take single byte (UTF-8) names. }
 {$define SYSUTILS_HAS_ANSISTR_FILEUTIL_IMPL}
 {$define SYSUTILS_HAS_ANSISTR_ENVVAR_IMPL}
+{ Configuration, the user's folder and the temporary folder as on Unix
+  (HOME, SysConfigDir, XDG_CONFIG_HOME, /tmp): the generic ones are the
+  program's own folder and TEMP or TMP alone. }
+{$define HAS_OSCONFIG}
+{$define HAS_OSUSERDIR}
+{$define HAS_TEMPDIR}
 
 {$i sysutilh.inc}
 
@@ -800,11 +806,62 @@ begin
 end;
 {$endif}
 
-{ GetTempDir's folder: TMPDIR, TEMP or TMP when set (a user's own
-  choice, not for Global), else the system's /tmp, as on Unix. The
-  generic GetTempDir gives an empty name when none of these is set. }
-function SysGetTempDir(Global: Boolean): String;
+{ The user's home (HOME) with a trailing slash; '/' for a program
+  without one, as root's home is. }
+function GetUserDir: String;
 begin
+  Result := GetEnvironmentVariable('HOME');
+  if Result = '' then
+    Result := '/';
+  Result := IncludeTrailingPathDelimiter(Result);
+end;
+
+{ Where a user's configuration goes: XDG_CONFIG_HOME, else ~/.config. }
+function UserConfigFolder: String;
+begin
+  Result := GetEnvironmentVariable('XDG_CONFIG_HOME');
+  if Result = '' then
+    Result := GetUserDir + '.config/'
+  else
+    Result := IncludeTrailingPathDelimiter(Result);
+end;
+
+{ The system's (Global: SysConfigDir, /etc) or the user's configuration
+  folder of the program: [VENDOR/]APPLICATION/. }
+function GetAppConfigDir(Global: Boolean): String;
+begin
+  if Global then
+    Result := IncludeTrailingPathDelimiter(SysConfigDir)
+  else
+    Result := UserConfigFolder;
+  if VendorName <> '' then
+    Result := IncludeTrailingPathDelimiter(Result + VendorName);
+  Result := IncludeTrailingPathDelimiter(Result + ApplicationName);
+end;
+
+{ The program's configuration file there: APPLICATION.cfg, in its own
+  folder when SubDir. }
+function GetAppConfigFile(Global: Boolean; SubDir: Boolean): String;
+begin
+  if Global then
+    Result := IncludeTrailingPathDelimiter(SysConfigDir)
+  else
+    Result := UserConfigFolder;
+  if SubDir then
+  begin
+    if VendorName <> '' then
+      Result := IncludeTrailingPathDelimiter(Result + VendorName);
+    Result := IncludeTrailingPathDelimiter(Result + ApplicationName);
+  end;
+  Result := Result + ApplicationName + ConfigExtension;
+end;
+
+{ The temporary folder: OnGetTempDir's when set; else TMPDIR, TEMP or TMP
+  (a user's own choice, not for Global), else the system's /tmp/. }
+function GetTempDir(Global: Boolean): String;
+begin
+  if Assigned(OnGetTempDir) then
+    Exit(IncludeTrailingPathDelimiter(OnGetTempDir(Global)));
   Result := '';
   if not Global then
   begin
@@ -816,6 +873,7 @@ begin
   end;
   if Result = '' then
     Result := '/tmp/';
+  Result := IncludeTrailingPathDelimiter(Result);
 end;
 
 initialization
@@ -827,7 +885,6 @@ initialization
   InitInternational;
   SysConfigDir := '/etc';
   OnBeep := @SysBeep;
-  OnGetTempDir := @SysGetTempDir;
 finalization
   FreeTerminateProcs;
   DoneExceptions;

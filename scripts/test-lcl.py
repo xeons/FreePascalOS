@@ -68,7 +68,7 @@ shutil.copy(firmware_variables, os.path.join(work, 'vars.fd'))
 
 SCREEN_WIDTH, SCREEN_HEIGHT = 1280, 800
 EXAMPLES = '/usr/local/share/lazarus/examples'
-KEY_NAMES = {' ': 'spc', '-': 'minus', '.': 'dot', ',': 'comma', '\n': 'ret', '"': 'shift-apostrophe'}
+KEY_NAMES = {' ': 'spc', '-': 'minus', '.': 'dot', ',': 'comma', '\n': 'ret', '"': 'shift-apostrophe', '/': 'slash'}
 
 failures = []
 
@@ -562,7 +562,79 @@ def test_lists():
     sample.stop()
 
 
-TESTS = [test_controls, test_paint, test_pages, test_menus, test_mdi, test_synedit, test_lists]
+def poll(command, seconds):
+    """Whether command printed "yes" within seconds."""
+    deadline = time.time() + seconds
+    while time.time() < deadline:
+        if 'yes' in run(command):
+            return True
+        time.sleep(2)
+    return False
+
+
+def test_ide():
+    """The Lazarus IDE (lazarus, built for the system by the port): it
+    opens a project, builds it with /bin/fpc (the LCL and the packages it
+    needs first, into the configuration folder given), runs it, opens a
+    source file, completes an identifier and saves an edit, and ends when
+    asked to. Its output is block-buffered, so the files it writes are
+    what is waited for."""
+    if 'yes' not in run('test -x /usr/local/bin/lazarus && echo yes'):
+        check(False, 'the Lazarus IDE installed (/usr/local/bin/lazarus)')
+        return
+    run('rm -rf /tmp/ideproj /tmp/lazcfg; cp -r %s/lclpaint /tmp/ideproj && rm /tmp/ideproj/lclpaint' % EXAMPLES)
+    run('lazarus --pcp=/tmp/lazcfg /tmp/ideproj/lclpaint.lpi > /tmp/ide.log 2>&1 &')
+    check(poll('test -f /tmp/lazcfg/fpcdefines.xml && echo yes', 90),
+          'lazarus started (it asked the compiler for its defines)')
+    # The main bar, the object inspector and the scan of the Free Pascal
+    # sources (/usr/share/fpcsrc).
+    time.sleep(30)
+    screenshot('lazarus')
+    click(SCREEN_WIDTH // 2, 14)
+    key('ctrl-f9')
+    check(poll('test -x /tmp/ideproj/lclpaint && echo yes', 300),
+          'lazarus: Build (Ctrl+F9) compiled the LCL and the project with /bin/fpc')
+    time.sleep(2)
+    key('shift-ctrl-f9')
+    deadline = time.time() + 30
+    shown = False
+    while time.time() < deadline and not shown:
+        shown = 'lclpaint: shown' in run('cat /tmp/ide.log')
+        time.sleep(1)
+    check(shown, 'lazarus: Run without debugging (Shift+Ctrl+F9) started the program built')
+    run('pkill -x lclpaint')
+    time.sleep(2)
+    click(SCREEN_WIDTH // 2, 14)
+    key('ctrl-o')
+    time.sleep(3)
+    key('ctrl-a')
+    type_keys('/tmp/ideproj/lclpaint.lpr\n')
+    time.sleep(4)
+    key('ctrl-end')
+    key('up')
+    key('end')
+    key('ret')
+    type_keys('  Application.')
+    time.sleep(2)
+    key('ctrl-spc')
+    time.sleep(4)
+    screenshot('lazarus-completion')
+    key('esc')
+    type_keys('Title')
+    key('ctrl-s')
+    time.sleep(3)
+    check('yes' in run('grep -q "Application.Title$" /tmp/ideproj/lclpaint.lpr && echo yes'),
+          'lazarus: a file opened (Ctrl+O), edited and saved (Ctrl+S)')
+    ended = run('pkill -x lazarus; wait $!; echo ended $?', 60)
+    check('ended 0' in ended, 'lazarus ended cleanly when asked to (%s)' % ended.strip().replace('\n', '; '))
+    log = run('cat /tmp/ide.log')
+    check('heap check' not in log, 'lazarus: no heap check report')
+    if 'heap check' in log:
+        print(log)
+    run('cd /tmp; rm -rf /tmp/ideproj /tmp/lazcfg')
+
+
+TESTS = [test_controls, test_paint, test_pages, test_menus, test_mdi, test_synedit, test_lists, test_ide]
 
 try:
     if not wait_for('fpos login: ', 180):
