@@ -99,6 +99,8 @@ type
     procedure PointerMove(X, Y: LongInt; Buttons: LongWord); override;
     procedure PointerUp(X, Y: LongInt; Button: LongWord); override;
     function KeyDown(Code, Character, Modifiers: LongWord): Boolean; override;
+    { The edit menu, unless OnContextMenu is set: then the program's. }
+    procedure ContextMenu(X, Y: LongInt; FromKeyboard: Boolean); override;
     { Text (or files, as their paths) dropped goes where it is let go. }
     function DragOver(Data: TDragData; X, Y: LongInt; Modifiers: LongWord): TDropEffect; override;
     procedure DragDrop(Data: TDragData; X, Y: LongInt; Effect: TDropEffect); override;
@@ -111,6 +113,9 @@ type
     procedure CopyToClipboard;
     procedure PasteFromClipboard;
     procedure RunEditCommand(Command: TEditCommand);
+    { Opens the edit menu at (X, Y), its own pixels: what a right click
+      does when the program has no context menu of its own. }
+    procedure OpenEditMenu(X, Y: LongInt);
     { The selection replaced by NewText (inserted at the caret if there
       is none), as one change. }
     procedure ReplaceSelection(const NewText: string);
@@ -648,10 +653,21 @@ begin
   if FSelecting and (Button = ButtonLeft) and HasSelection then
     WritePrimarySelectionText(SelectedText);
   FSelecting := False;
-  { Opened as the button is let go, so the release does not land on the
-    menu. }
-  if Button = ButtonRight then
-    ShowEditMenu(Self, X, Y, AvailableEditCommands(HasSelection, FReadOnly), @RunEditCommand);
+end;
+
+{ The window asks for the context menu as the right button is let go,
+  so the release does not land on the menu. }
+procedure TTextEdit.ContextMenu(X, Y: LongInt; FromKeyboard: Boolean);
+begin
+  if Assigned(OnContextMenu) then
+    inherited ContextMenu(X, Y, FromKeyboard)
+  else
+    OpenEditMenu(X, Y);
+end;
+
+procedure TTextEdit.OpenEditMenu(X, Y: LongInt);
+begin
+  ShowEditMenu(Self, X, Y, AvailableEditCommands(HasSelection, FReadOnly), @RunEditCommand);
 end;
 
 end.

@@ -107,6 +107,8 @@ type
     procedure PointerUp(X, Y: LongInt; Button: LongWord); override;
     function KeyDown(Code, Character, Modifiers: LongWord): Boolean; override;
     procedure TextChanged; override;
+    { The edit menu, unless OnContextMenu is set: then the program's. }
+    procedure ContextMenu(X, Y: LongInt; FromKeyboard: Boolean); override;
     { Text (or files, as their paths) dropped goes where it is let go. }
     function DragOver(Data: TDragData; X, Y: LongInt; Modifiers: LongWord): TDropEffect; override;
     procedure DragDrop(Data: TDragData; X, Y: LongInt; Effect: TDropEffect); override;
@@ -114,6 +116,10 @@ type
     constructor Create(AParent: TControl); override;
     function PreferredSize: TSize; override;
     procedure SelectAll;
+    { Opens the edit menu (cut, copy, paste, select all) at (X, Y), its
+      own pixels: what a right click does when the program has no
+      context menu of its own. }
+    procedure OpenEditMenu(X, Y: LongInt);
     { Selects Count characters from character First (the caret at their
       end). }
     procedure SelectRange(First, Count: LongInt);
@@ -621,10 +627,21 @@ begin
   if FSelecting and (Button = ButtonLeft) and HasSelection and not FHidesText then
     WritePrimarySelectionText(SelectedText);
   FSelecting := False;
-  { The context menu opens as the button is let go, so the release does
-    not land on the menu. }
-  if Button = ButtonRight then
-    ShowEditMenu(Self, X, Y, AvailableEditCommands(HasSelection and not FHidesText, FReadOnly), @RunEditCommand);
+end;
+
+{ The window asks for the context menu as the right button is let go,
+  so the release does not land on the menu. }
+procedure TEditBox.ContextMenu(X, Y: LongInt; FromKeyboard: Boolean);
+begin
+  if Assigned(OnContextMenu) then
+    inherited ContextMenu(X, Y, FromKeyboard)
+  else
+    OpenEditMenu(X, Y);
+end;
+
+procedure TEditBox.OpenEditMenu(X, Y: LongInt);
+begin
+  ShowEditMenu(Self, X, Y, AvailableEditCommands(HasSelection and not FHidesText, FReadOnly), @RunEditCommand);
 end;
 
 procedure TEditBox.Paint(var Canvas: TCanvas);

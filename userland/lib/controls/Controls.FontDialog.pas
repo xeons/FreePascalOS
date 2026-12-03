@@ -176,6 +176,8 @@ const
   RightWidth = 232;
   PreviewTop = 118;
   PreviewHeight = 116;
+  { A row of style check boxes. }
+  StyleRowHeight = 22;
   { Sizes are looked for up to this, in tenths of a point. }
   LargestPointTenths = 2000;
   { The sizes listed for a family with every size, in tenths. }
@@ -290,6 +292,7 @@ end;
 procedure TFontDialog.BuildControls;
 var
   Caption: TLabel;
+  Shift: LongInt;
 begin
   Caption := TLabel.Create(Root);
   Caption.Text := '&Font:';
@@ -307,11 +310,16 @@ begin
   FBoldBox := TCheckBox.Create(Root);
   FBoldBox.Text := '&Bold';
   FBoldBox.SetBounds(RightLeft, ListTop, RightWidth, 20);
+  { The full dialog's style boxes take a row more above the sample. }
+  if FFull then
+    Shift := StyleRowHeight
+  else
+    Shift := 0;
   Caption := TLabel.Create(Root);
   Caption.Text := 'Sample:';
-  Caption.SetBounds(RightLeft, PreviewTop - 18, RightWidth, 16);
+  Caption.SetBounds(RightLeft, PreviewTop - 18 + Shift, RightWidth, 16);
   FPreview := TFontPreview.Create(Root);
-  FPreview.SetBounds(RightLeft, PreviewTop, RightWidth, PreviewHeight);
+  FPreview.SetBounds(RightLeft, PreviewTop + Shift, RightWidth, PreviewHeight - Shift);
   AddOkAndCancel(DialogWidth, DialogHeight);
 end;
 

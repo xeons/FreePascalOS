@@ -108,6 +108,8 @@ type
     procedure SetGridLines(Value: Boolean);
     function GetColumnAlignment(Column: LongInt): THorizontalAlignment;
     procedure SetColumnAlignment(Column: LongInt; Value: THorizontalAlignment);
+    function GetColumnCaption(Column: LongInt): string;
+    procedure SetColumnCaption(Column: LongInt; const Value: string);
     { The item of Row if it has been made (an item of a program's list
       is made when first needed); nil otherwise. }
     function CachedItem(Row: LongInt): TListItem;
@@ -155,8 +157,17 @@ type
     function SetScrollInfo(Axis: TScrollAxis; const Info: TScrollInfo): Boolean; override;
     { Width in logical units. }
     procedure AddColumn(const Caption: string; Width: LongInt);
+    { A column at Position among the others (at the end past them), and
+      column Column taken away; the rows' cells stay where they are (a
+      toolkit keeps its own columns' order). }
+    procedure InsertColumn(Position: LongInt; const Caption: string; Width: LongInt);
+    procedure DeleteColumn(Column: LongInt);
+    { Column's width, logical units. }
+    procedure SetColumnWidth(Column, Width: LongInt);
     { A row with these texts (the first column's first); its index. }
     function AddRow(const Texts: array of string): LongInt;
+    { The same at Position among the rows (at the end past them). }
+    function InsertRow(Position: LongInt; const Texts: array of string): LongInt;
     procedure DeleteRow(Index: LongInt);
     procedure Clear;
     function ColumnCount: LongInt;
@@ -207,6 +218,7 @@ type
     { Lines between the details view's rows and columns. }
     property GridLines: Boolean read FGridLines write SetGridLines;
     property ColumnAlignment[Column: LongInt]: THorizontalAlignment read GetColumnAlignment write SetColumnAlignment;
+    property ColumnCaption[Column: LongInt]: string read GetColumnCaption write SetColumnCaption;
     { The first row shown (details and list), and how many show. }
     function TopIndex: LongInt;
     function VisibleRowCount: LongInt;
@@ -435,6 +447,85 @@ begin
   Invalidate;
 end;
 
+procedure TListViewBase.InsertColumn(Position: LongInt; const Caption: string; Width: LongInt);
+var
+  Index: LongInt;
+begin
+  if (Position < 0) or (Position > FCaptions.Count) then
+    Position := FCaptions.Count;
+  FCaptions.Insert(Position, Caption);
+  SetLength(FWidths, FCaptions.Count);
+  SetLength(FNumericColumns, FCaptions.Count);
+  for Index := FCaptions.Count - 1 downto Position + 1 do
+  begin
+    FWidths[Index] := FWidths[Index - 1];
+    FNumericColumns[Index] := FNumericColumns[Index - 1];
+  end;
+  FWidths[Position] := Width;
+  FNumericColumns[Position] := False;
+  if Position < Length(FAlignments) then
+  begin
+    SetLength(FAlignments, Length(FAlignments) + 1);
+    for Index := High(FAlignments) downto Position + 1 do
+      FAlignments[Index] := FAlignments[Index - 1];
+    FAlignments[Position] := AlignTextLeft;
+  end;
+  if FSortColumn >= Position then
+    Inc(FSortColumn);
+  Invalidate;
+end;
+
+procedure TListViewBase.DeleteColumn(Column: LongInt);
+var
+  Index: LongInt;
+begin
+  if (Column < 0) or (Column >= FCaptions.Count) then
+    Exit;
+  FCaptions.Delete(Column);
+  for Index := Column to FCaptions.Count - 1 do
+  begin
+    FWidths[Index] := FWidths[Index + 1];
+    FNumericColumns[Index] := FNumericColumns[Index + 1];
+  end;
+  SetLength(FWidths, FCaptions.Count);
+  SetLength(FNumericColumns, FCaptions.Count);
+  if Column < Length(FAlignments) then
+  begin
+    for Index := Column to High(FAlignments) - 1 do
+      FAlignments[Index] := FAlignments[Index + 1];
+    SetLength(FAlignments, Length(FAlignments) - 1);
+  end;
+  if FSortColumn = Column then
+    FSortColumn := -1
+  else if FSortColumn > Column then
+    Dec(FSortColumn);
+  Invalidate;
+end;
+
+procedure TListViewBase.SetColumnWidth(Column, Width: LongInt);
+begin
+  if (Column < 0) or (Column >= FCaptions.Count) or (Width < 0) then
+    Exit;
+  FWidths[Column] := Width;
+  Invalidate;
+end;
+
+function TListViewBase.GetColumnCaption(Column: LongInt): string;
+begin
+  if (Column >= 0) and (Column < FCaptions.Count) then
+    Result := FCaptions[Column]
+  else
+    Result := '';
+end;
+
+procedure TListViewBase.SetColumnCaption(Column: LongInt; const Value: string);
+begin
+  if (Column < 0) or (Column >= FCaptions.Count) then
+    Exit;
+  FCaptions[Column] := Value;
+  Invalidate;
+end;
+
 function TListViewBase.ColumnCount: LongInt;
 begin
   Result := FCaptions.Count;
@@ -465,6 +556,28 @@ begin
   for Index := 0 to High(Texts) do
     Item.Cells[Index] := Texts[Index];
   Result := FItems.Add(Item);
+  UpdateScrollBar;
+  Invalidate;
+end;
+
+function TListViewBase.InsertRow(Position: LongInt; const Texts: array of string): LongInt;
+var
+  Item: TListItem;
+  Index: LongInt;
+begin
+  if (Position < 0) or (Position >= FItems.Count) then
+    Exit(AddRow(Texts));
+  Item := TListItem.Create(Self);
+  for Index := 0 to High(Texts) do
+    Item.Cells[Index] := Texts[Index];
+  FItems.Insert(Position, Item);
+  if FItemIndex >= Position then
+    Inc(FItemIndex);
+  if FAnchor >= Position then
+    Inc(FAnchor);
+  if FDropTarget >= Position then
+    Inc(FDropTarget);
+  Result := Position;
   UpdateScrollBar;
   Invalidate;
 end;
