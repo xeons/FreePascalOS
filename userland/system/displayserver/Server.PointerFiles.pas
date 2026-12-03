@@ -176,6 +176,9 @@ begin
   finally
     Lines.Free;
   end;
+  { A pattern clear all over is the hidden pointer: one row of it. }
+  if (UsedRows = 0) and (RowCount > 0) then
+    UsedRows := 1;
   if not HotspotFound or (UsedRows = 0) then
     Exit;
   Result := MakePointerPattern(Slice(Rows, UsedRows), HotspotX, HotspotY, Pattern);
