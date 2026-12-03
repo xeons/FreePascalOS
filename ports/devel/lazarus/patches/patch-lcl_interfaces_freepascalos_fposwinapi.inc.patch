@@ -1,6 +1,6 @@
 --- /dev/null
 +++ b/lcl/interfaces/freepascalos/fposwinapi.inc
-@@ -0,0 +1,1314 @@
+@@ -0,0 +1,1333 @@
 +{%MainUnit fposint.pp}
 +{
 + *****************************************************************************
@@ -863,21 +863,47 @@
 +    Result := nil;
 +end;
 +
++{ The handle of the deepest control of a form's window at Desktop
++  (logical units). }
++function ControlOfFormAt(Widget: TFposFormWidget; const Desktop: Drawing.Rectangles.TPoint): HWND;
++var
++  Surface: Drawing.Rectangles.TPoint;
++  FoundWidget: TFposWidget;
++begin
++  Surface := Widget.FormWindow.ScreenToSurface(Desktop);
++  FoundWidget := WidgetOfNative(Widget.FormWindow.Root.ControlAt(Surface.X, Surface.Y));
++  if FoundWidget <> nil then
++    Result := HWND(FoundWidget)
++  else
++    Result := HWND(Widget);
++end;
++
 +function TFreePascalOSWidgetSet.WindowFromPoint(Point: TPoint): HWND;
 +var
 +  Index: Integer;
 +  Form: TCustomForm;
 +  Widget: TFposFormWidget;
-+  Outer: TRectangle;
 +  Desktop: Drawing.Rectangles.TPoint;
-+  Surface: Drawing.Rectangles.TPoint;
-+  Found: TNativeControl;
-+  FoundWidget: TFposWidget;
++  WindowId: LongWord;
++  Own: Boolean;
++  Window: TWindow;
 +begin
-+  { The window under a desktop point is the server's to know; among the
-+    program's own forms, the topmost one holding it. }
 +  Result := 0;
 +  Desktop := MakePoint(ScreenToLogical(Point.X), ScreenToLogical(Point.Y));
++  { The display server knows which window is at the point, any
++    program's: one of another program (or none) is 0, as the LCL has no
++    control for it (a dock site under another program's window is not
++    one to drop on). }
++  if DescribeWindowAt(Desktop.X, Desktop.Y, WindowId, Own) then
++  begin
++    if not Own or (WindowId = 0) then
++      Exit(0);
++    Window := WindowById(WindowId);
++    if (Window is TFposFormWindow) and (TFposFormWindow(Window).Widget <> nil) then
++      Result := ControlOfFormAt(TFposFormWindow(Window).Widget, Desktop);
++    Exit;
++  end;
++  { No answer: among the program's own forms, the topmost holding it. }
 +  for Index := 0 to Screen.CustomFormZOrderCount - 1 do
 +  begin
 +    Form := Screen.CustomFormsZOrdered[Index];
@@ -886,15 +912,8 @@
 +    Widget := FormWidgetOf(Form.Handle);
 +    if (Widget = nil) or not Widget.FormWindow.Visible then
 +      Continue;
-+    Outer := Widget.FormWindow.OuterBounds;
-+    if not RectangleContainsPoint(Outer, Desktop.X, Desktop.Y) then
-+      Continue;
-+    Surface := Widget.FormWindow.ScreenToSurface(Desktop);
-+    Found := Widget.FormWindow.Root.ControlAt(Surface.X, Surface.Y);
-+    FoundWidget := WidgetOfNative(Found);
-+    if FoundWidget <> nil then
-+      Exit(HWND(FoundWidget));
-+    Exit(HWND(Widget));
++    if RectangleContainsPoint(Widget.FormWindow.OuterBounds, Desktop.X, Desktop.Y) then
++      Exit(ControlOfFormAt(Widget, Desktop));
 +  end;
 +end;
 +

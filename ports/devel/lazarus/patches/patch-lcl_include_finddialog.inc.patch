@@ -1,0 +1,56 @@
+--- a/lcl/include/finddialog.inc
++++ b/lcl/include/finddialog.inc
+@@ -375,6 +375,8 @@
+ begin
+   if FReplaceText = AValue then exit;
+   FReplaceText:=AValue;
++  if Assigned(WSFindDialogChanged) then
++    WSFindDialogChanged(Self);
+ end;
+ 
+ procedure TFindDialog.FindClick(Sender: TObject);
+@@ -454,6 +456,8 @@
+   FFindText:=AValue;
+   If Assigned(FFindForm) then
+     TFindDialogForm(FFindForm).EditFind.Text := AValue;
++  if Assigned(WSFindDialogChanged) then
++    WSFindDialogChanged(Self);
+ end;
+ 
+ procedure TFindDialog.SetLeft(const AValue: Integer);
+@@ -472,6 +476,8 @@
+     TFindDialogForm(FFindForm).WholeWordsOnlyCheckBox.Checked := (frWholeWord in FOptions);
+     TFindDialogForm(FFindForm).CaseSensitiveCheckBox.checked  := (frMatchCase in FOptions);
+   end;
++  if Assigned(WSFindDialogChanged) then
++    WSFindDialogChanged(Self);
+ end;
+ 
+ procedure TFindDialog.SetPosition(const AValue: TPoint);
+@@ -609,12 +615,16 @@
+ 
+ destructor TFindDialog.Destroy;
+ begin
++  if Assigned(WSFindDialogClose) then
++    WSFindDialogClose(Self);
+   FreeAndNil(FFindForm);
+   inherited Destroy;
+ end;
+ 
+ procedure TFindDialog.CloseDialog;
+ begin
++  if Assigned(WSFindDialogClose) then
++    WSFindDialogClose(Self);
+   if Assigned(FFindForm) then
+     FFindForm.Close;
+ end;
+@@ -622,6 +632,9 @@
+ function TFindDialog.Execute: Boolean;
+ begin
+   Result := False;
++  { The widget set's own dialog, if it has one. }
++  if Assigned(WSFindDialogExecute) and not (csDesigning in ComponentState) and WSFindDialogExecute(Self) then
++    Exit(True);
+   if not Assigned(FFindForm) then
+     FFindForm:=CreateForm;
+     

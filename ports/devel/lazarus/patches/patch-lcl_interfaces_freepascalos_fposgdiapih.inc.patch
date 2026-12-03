@@ -1,6 +1,6 @@
 --- /dev/null
 +++ b/lcl/interfaces/freepascalos/fposgdiapih.inc
-@@ -0,0 +1,131 @@
+@@ -0,0 +1,139 @@
 +{%MainUnit fposint.pp}
 +{
 + *****************************************************************************
@@ -41,6 +41,8 @@
 +function CreateFontIndirectEx(const LogFont: TLogFont; const LongFontName: string): HFONT; override;
 +function CreateBitmap(Width, Height: Integer; Planes, BitCount: Longint; BitmapBits: Pointer): HBITMAP; override;
 +function CreateCompatibleBitmap(DC: HDC; Width, Height: Integer): HBITMAP; override;
++function CreateDIBSection(DC: HDC; const BitmapInfo: tagBitmapInfo; Usage: UINT; var Bits: Pointer;
++  SectionHandle: TLCLHandle; Offset: DWORD): HBITMAP; override;
 +
 +function CreateRectRgn(X1, Y1, X2, Y2: Integer): HRGN; override;
 +function CreateEmptyRegion: hRGN; override;
@@ -68,6 +70,12 @@
 +function MoveWindowOrgEx(dc: hdc; dX, dY: Integer): Boolean; override;
 +function SetMapMode(DC: HDC; fnMapMode: Integer): Integer; override;
 +function GetMapMode(DC: HDC): Integer; override;
++function SetWindowExtEx(DC: HDC; XExtent, YExtent: Integer; OldSize: PSize): Boolean; override;
++function GetWindowExtEx(DC: HDC; Size: PSize): Integer; override;
++function SetViewPortExtEx(DC: HDC; XExtent, YExtent: Integer; OldSize: PSize): Boolean; override;
++function GetViewPortExtEx(DC: HDC; Size: PSize): Integer; override;
++function LPtoDP(DC: HDC; var Points; Count: Integer): BOOL; override;
++function DPtoLP(DC: HDC; var Points; Count: Integer): BOOL; override;
 +
 +function SetTextColor(DC: HDC; Color: TColorRef): TColorRef; override;
 +function GetTextColor(DC: HDC): TColorRef; override;

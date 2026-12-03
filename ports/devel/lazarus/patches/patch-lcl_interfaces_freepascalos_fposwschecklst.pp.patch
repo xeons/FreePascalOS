@@ -1,6 +1,6 @@
 --- /dev/null
 +++ b/lcl/interfaces/freepascalos/fposwschecklst.pp
-@@ -0,0 +1,234 @@
+@@ -0,0 +1,194 @@
 +{
 + *****************************************************************************
 +  This file is part of the Lazarus Component Library (LCL)
@@ -31,11 +31,7 @@
 +type
 +  TFposCheckListBoxWidget = class(TFposListBoxWidget)
 +  private
-+    { Per item: bit 0 disabled, bit 1 header. }
-+    FFlags: array of Byte;
 +    procedure NativeItemCheck(Sender: TNativeControl; Index: LongInt; Checked: Boolean);
-+    function GetFlag(Index: Integer; Bit: Byte): Boolean;
-+    procedure SetFlag(Index: Integer; Bit: Byte; Value: Boolean);
 +  public
 +    procedure HookEvents; override;
 +    function Checks: TCheckedListBox;
@@ -63,10 +59,6 @@
 +uses
 +  Windowing.Connection;
 +
-+const
-+  FlagDisabled = 1;
-+  FlagHeader = 2;
-+
 +{ TFposCheckListBoxWidget }
 +
 +procedure TFposCheckListBoxWidget.HookEvents;
@@ -80,46 +72,13 @@
 +  Result := TCheckedListBox(Native);
 +end;
 +
-+function TFposCheckListBoxWidget.GetFlag(Index: Integer; Bit: Byte): Boolean;
-+begin
-+  Result := (Index >= 0) and (Index < Length(FFlags)) and (FFlags[Index] and Bit <> 0);
-+end;
-+
-+procedure TFposCheckListBoxWidget.SetFlag(Index: Integer; Bit: Byte; Value: Boolean);
-+var
-+  Old: Integer;
-+begin
-+  if Index < 0 then
-+    Exit;
-+  if Index >= Length(FFlags) then
-+  begin
-+    Old := Length(FFlags);
-+    SetLength(FFlags, Index + 1);
-+    FillChar(FFlags[Old], Length(FFlags) - Old, 0);
-+  end;
-+  if Value then
-+    FFlags[Index] := FFlags[Index] or Bit
-+  else
-+    FFlags[Index] := FFlags[Index] and not Bit;
-+end;
-+
 +procedure TFposCheckListBoxWidget.NativeItemCheck(Sender: TNativeControl; Index: LongInt; Checked: Boolean);
 +var
 +  Message: TLMessage;
 +begin
++  { Headers and disabled items are never toggled by the native list. }
 +  if Updating then
 +    Exit;
-+  if GetFlag(Index, FlagDisabled) or GetFlag(Index, FlagHeader) then
-+  begin
-+    { Not the user's to toggle: back as it was. }
-+    BeginUpdate;
-+    try
-+      Checks.Checked[Index] := not Checked;
-+    finally
-+      EndUpdate;
-+    end;
-+    Exit;
-+  end;
 +  FillChar(Message, SizeOf(Message), 0);
 +  Message.Msg := LM_CHANGED;
 +  Message.WParam := Index;
@@ -147,6 +106,7 @@
 +  List.AllowMixed := TCustomCheckListBox(AWinControl).AllowGrayed;
 +  Widget := TFposCheckListBoxWidget.Create(AWinControl, List);
 +  TFposWSWinControl.SetupWidget(Widget, AParams);
++  Widget.ApplyStyle;
 +  Result := TLCLHandle(Widget);
 +end;
 +
@@ -166,7 +126,7 @@
 +  Widget: TFposCheckListBoxWidget;
 +begin
 +  Widget := CheckWidget(ACheckListBox);
-+  Result := (Widget = nil) or not Widget.GetFlag(AIndex, FlagDisabled);
++  Result := (Widget = nil) or Widget.Checks.ItemEnabled[AIndex];
 +end;
 +
 +class function TFposWSCustomCheckListBox.GetHeader(const ACheckListBox: TCustomCheckListBox;
@@ -175,7 +135,7 @@
 +  Widget: TFposCheckListBoxWidget;
 +begin
 +  Widget := CheckWidget(ACheckListBox);
-+  Result := (Widget <> nil) and Widget.GetFlag(AIndex, FlagHeader);
++  Result := (Widget <> nil) and Widget.Checks.Header[AIndex];
 +end;
 +
 +class function TFposWSCustomCheckListBox.GetState(const ACheckListBox: TCustomCheckListBox;
@@ -200,7 +160,7 @@
 +begin
 +  Widget := CheckWidget(ACheckListBox);
 +  if Widget <> nil then
-+    Widget.SetFlag(AIndex, FlagDisabled, not AEnabled);
++    Widget.Checks.ItemEnabled[AIndex] := AEnabled;
 +end;
 +
 +class procedure TFposWSCustomCheckListBox.SetHeader(const ACheckListBox: TCustomCheckListBox;
@@ -210,7 +170,7 @@
 +begin
 +  Widget := CheckWidget(ACheckListBox);
 +  if Widget <> nil then
-+    Widget.SetFlag(AIndex, FlagHeader, AHeader);
++    Widget.Checks.Header[AIndex] := AHeader;
 +end;
 +
 +class procedure TFposWSCustomCheckListBox.SetState(const ACheckListBox: TCustomCheckListBox;

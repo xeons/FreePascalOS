@@ -16,7 +16,12 @@
     updown POSITION              the up-down was clicked
     tool CAPTION                 a tool button was clicked
     tray shown                   the tray icon was put in the notification area
-    tray click                   the tray icon was clicked }
+    tray click                   the tray icon was clicked
+    images N                     the image list (rows and tabs) has N pictures
+    sortarrow COLUMN             the list view's header shows the sort arrow there
+    panel drawn INDEX            an owner-drawn status panel was drawn (once)
+    drawitem INDEX               an owner-drawn list view row was drawn (once each)
+    ticks N                      the manual track bar has N ticks of its own }
 unit PagesForm;
 
 {$mode objfpc}{$H+}
@@ -24,7 +29,7 @@ unit PagesForm;
 interface
 
 uses
-  Classes, SysUtils, Types, Forms, Controls, Graphics, ComCtrls, ExtCtrls, Calendar, StdCtrls;
+  Classes, SysUtils, Types, Forms, Controls, Graphics, ComCtrls, ExtCtrls, Calendar, StdCtrls, LCLType;
 
 type
 
@@ -45,6 +50,11 @@ type
     FUpDown: TUpDown;
     FUpDownLabel: TLabel;
     FTray: TTrayIcon;
+    FImages: TImageList;
+    FDrawn: TListView;
+    FTicks: TTrackBar;
+    FPanelTold: Boolean;
+    FRowsTold: array[0..5] of Boolean;
     procedure Tell(const What: string);
     procedure TellPlace(const What: string; Control: TControl);
     procedure PageChanged(Sender: TObject);
@@ -57,6 +67,9 @@ type
     procedure UpDownClicked(Sender: TObject; Button: TUDBtnType);
     procedure ToolClicked(Sender: TObject);
     procedure TrayClicked(Sender: TObject);
+    procedure MakeImages;
+    procedure StatusDrawPanel(StatusBar: TStatusBar; Panel: TStatusPanel; const Rect: TRect);
+    procedure DrawnDrawItem(Sender: TCustomListView; AItem: TListItem; ARect: TRect; AState: TOwnerDrawState);
   end;
 
 var
@@ -96,6 +109,7 @@ var
   Button: TToolButton;
   Picture: TBitmap;
 begin
+  MakeImages;
   FTools := TToolBar.Create(Self);
   FTools.Parent := Self;
   FTools.ShowCaptions := True;
@@ -120,14 +134,19 @@ begin
   FStatus.Panels.Add.Width := 200;
   FStatus.Panels[0].Text := 'Ready';
   FStatus.Panels[1].Text := '6 fruits';
+  FStatus.Panels.Add.Width := 120;
+  FStatus.Panels[2].Style := psOwnerDraw;
+  FStatus.OnDrawPanel := @StatusDrawPanel;
 
   FPages := TPageControl.Create(Self);
   FPages.Parent := Self;
   FPages.Align := alClient;
   FPages.BorderSpacing.Around := 6;
+  FPages.Images := FImages;
 
   Page := FPages.AddTabSheet;
   Page.Caption := 'List';
+  Page.ImageIndex := 0;
   FList := TListView.Create(Self);
   FList.Parent := Page;
   FList.Align := alClient;
@@ -137,6 +156,7 @@ begin
   FList.RowSelect := True;
   FList.Checkboxes := True;
   FList.SortType := stText;
+  FList.SmallImages := FImages;
   Column := FList.Columns.Add;
   Column.Caption := 'Fruit';
   Column.Width := 160;
@@ -153,13 +173,17 @@ begin
     Item.Caption := Fruits[Index];
     Item.SubItems.Add(Colours[Index]);
     Item.SubItems.Add(Weights[Index]);
+    Item.ImageIndex := Index mod 3;
   end;
+  { The header's arrow on the column the rows are sorted by. }
+  FList.Columns[0].SortIndicator := siAscending;
   FList.OnSelectItem := @ListSelected;
   FList.OnColumnClick := @ListColumnClicked;
   FList.OnItemChecked := @ListItemChecked;
 
   Page := FPages.AddTabSheet;
   Page.Caption := 'Tree';
+  Page.ImageIndex := 1;
   FTree := TTreeView.Create(Self);
   FTree.Parent := Page;
   FTree.Align := alClient;
@@ -181,6 +205,7 @@ begin
 
   Page := FPages.AddTabSheet;
   Page.Caption := 'Values';
+  Page.ImageIndex := 2;
   FTrack := TTrackBar.Create(Self);
   FTrack.Parent := Page;
   FTrack.SetBounds(12, 12, 260, 36);
@@ -209,6 +234,28 @@ begin
   FCalendar.SetBounds(290, 12, 250, 200);
   FCalendar.DateTime := EncodeDate(2026, 12, 2);
   FCalendar.OnChange := @CalendarChanged;
+  { A track bar with ticks of its own only. }
+  FTicks := TTrackBar.Create(Self);
+  FTicks.Parent := Page;
+  FTicks.SetBounds(12, 150, 260, 36);
+  FTicks.Max := 100;
+  FTicks.TickStyle := tsManual;
+
+  { Rows the program draws itself. }
+  Page := FPages.AddTabSheet;
+  Page.Caption := 'Drawn';
+  FDrawn := TListView.Create(Self);
+  FDrawn.Parent := Page;
+  FDrawn.Align := alClient;
+  FDrawn.BorderSpacing.Around := 6;
+  FDrawn.ViewStyle := vsReport;
+  FDrawn.ReadOnly := True;
+  FDrawn.OwnerDraw := True;
+  FDrawn.Columns.Add.Caption := 'Swatch';
+  FDrawn.Columns[0].Width := 300;
+  for Index := 0 to High(Fruits) do
+    FDrawn.Items.Add.Caption := Fruits[Index];
+  FDrawn.OnDrawItem := @DrawnDrawItem;
 
   FPages.PageIndex := 0;
   FPages.OnChange := @PageChanged;
@@ -252,6 +299,90 @@ begin
   TellPlace('status', FStatus);
   FTray.Visible := True;
   Tell('tray shown');
+  Tell('images ' + IntToStr(FImages.Count));
+  if FList.Columns[0].SortIndicator = siAscending then
+    Tell('sortarrow 0');
+  { Ticks reach only a track bar that has its handle (on every widget
+    set). }
+  FTicks.HandleNeeded;
+  FTicks.SetTick(5);
+  FTicks.SetTick(20);
+  FTicks.SetTick(45);
+  FTicks.SetTick(80);
+  Tell('ticks 4');
+end;
+
+{ Three 16x16 discs (red, yellow, green) for the rows and the tabs. }
+procedure TPagesForm.MakeImages;
+const
+  Colours: array[0..2] of TColor = (clRed, clYellow, clLime);
+var
+  Index: Integer;
+  Picture: TBitmap;
+begin
+  FImages := TImageList.Create(Self);
+  FImages.Width := 16;
+  FImages.Height := 16;
+  for Index := 0 to High(Colours) do
+  begin
+    Picture := TBitmap.Create;
+    try
+      Picture.SetSize(16, 16);
+      Picture.Canvas.Brush.Color := clWhite;
+      Picture.Canvas.FillRect(0, 0, 16, 16);
+      Picture.Canvas.Brush.Color := Colours[Index];
+      Picture.Canvas.Pen.Color := clBlack;
+      Picture.Canvas.Ellipse(1, 1, 15, 15);
+      FImages.Add(Picture, nil);
+    finally
+      Picture.Free;
+    end;
+  end;
+end;
+
+procedure TPagesForm.StatusDrawPanel(StatusBar: TStatusBar; Panel: TStatusPanel; const Rect: TRect);
+begin
+  with StatusBar.Canvas do
+  begin
+    Brush.Color := clTeal;
+    FillRect(Types.Rect(Rect.Left + 2, Rect.Top + 3, Rect.Left + 14, Rect.Bottom - 3));
+    Brush.Style := bsClear;
+    Font.Color := clTeal;
+    TextOut(Rect.Left + 18, Rect.Top + 2, 'drawn');
+  end;
+  if not FPanelTold then
+  begin
+    FPanelTold := True;
+    Tell('panel drawn ' + IntToStr(Panel.Index));
+  end;
+end;
+
+procedure TPagesForm.DrawnDrawItem(Sender: TCustomListView; AItem: TListItem; ARect: TRect;
+  AState: TOwnerDrawState);
+const
+  Colours: array[0..5] of TColor = (clRed, clYellow, clMaroon, clPurple, clBlack, clGreen);
+begin
+  with Sender.Canvas do
+  begin
+    if odSelected in AState then
+      Brush.Color := clHighlight
+    else
+      Brush.Color := clWindow;
+    FillRect(ARect);
+    Brush.Color := Colours[AItem.Index mod 6];
+    FillRect(Types.Rect(ARect.Left + 4, ARect.Top + 3, ARect.Left + 40, ARect.Bottom - 3));
+    Brush.Style := bsClear;
+    if odSelected in AState then
+      Font.Color := clHighlightText
+    else
+      Font.Color := clWindowText;
+    TextOut(ARect.Left + 48, ARect.Top + 2, AItem.Caption);
+  end;
+  if (AItem.Index <= High(FRowsTold)) and not FRowsTold[AItem.Index] then
+  begin
+    FRowsTold[AItem.Index] := True;
+    Tell('drawitem ' + IntToStr(AItem.Index));
+  end;
 end;
 
 procedure TPagesForm.PageChanged(Sender: TObject);
