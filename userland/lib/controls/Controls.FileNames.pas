@@ -32,6 +32,12 @@
   where "*" stands for any run of characters and "?" for any one, and
   letters match in either case ("*.txt" finds NOTES.TXT too); an empty
   filter lets every name through.
+
+  A list of filters to choose from is written "Description|patterns"
+  pairs joined by "|" ("Text files|*.txt;*.md|All files|*"), as
+  toolkits write them (ParseFilterList); a list without a "|" is one
+  filter, its own description. Several names typed at once are each in
+  double quotes ("a.txt" "b.txt": SplitQuotedNames, JoinQuotedNames).
 }
 unit Controls.FileNames;
 
@@ -56,6 +62,22 @@ function NameMatchesFilter(const Name, Filter: string): Boolean;
 { True if Text has "*" or "?" in it: typed as a file name, it is a new
   filter rather than a file. }
 function HasWildcards(const Text: string): Boolean;
+
+type
+  TFilterEntry = record
+    Description: string;
+    Patterns: string;
+  end;
+  TFilterEntries = array of TFilterEntry;
+  TNameList = array of string;
+
+function ParseFilterList(const Spec: string): TFilterEntries;
+{ The names of Text: each quoted one, or Text itself (trimmed) if it has
+  no quotes; empty for nothing typed. }
+function SplitQuotedNames(const Text: string): TNameList;
+function JoinQuotedNames(const Names: TNameList): string;
+{ Name with Extension (no dot) added if it has none of its own. }
+function NameWithDefaultExtension(const Name, Extension: string): string;
 
 implementation
 
@@ -191,6 +213,123 @@ begin
   finally
     Patterns.Free;
   end;
+end;
+
+function ParseFilterList(const Spec: string): TFilterEntries;
+var
+  Parts: array of string;
+  Start: LongInt;
+  Index: LongInt;
+  Count: LongInt;
+begin
+  Result := nil;
+  if Pos('|', Spec) = 0 then
+  begin
+    if Spec = '' then
+      Exit;
+    SetLength(Result, 1);
+    Result[0].Description := Spec;
+    Result[0].Patterns := Spec;
+    Exit;
+  end;
+  Parts := nil;
+  Start := 1;
+  for Index := 1 to Length(Spec) + 1 do
+    if (Index > Length(Spec)) or (Spec[Index] = '|') then
+    begin
+      SetLength(Parts, Length(Parts) + 1);
+      Parts[High(Parts)] := Copy(Spec, Start, Index - Start);
+      Start := Index + 1;
+    end;
+  Count := 0;
+  SetLength(Result, (Length(Parts) + 1) div 2);
+  Index := 0;
+  while Index < Length(Parts) do
+  begin
+    Result[Count].Description := Parts[Index];
+    if Index + 1 < Length(Parts) then
+      Result[Count].Patterns := Parts[Index + 1]
+    else
+      Result[Count].Patterns := Parts[Index];
+    if Result[Count].Description = '' then
+      Result[Count].Description := Result[Count].Patterns;
+    Inc(Count);
+    Inc(Index, 2);
+  end;
+  SetLength(Result, Count);
+end;
+
+function SplitQuotedNames(const Text: string): TNameList;
+var
+  Index: LongInt;
+  Start: LongInt;
+  Inside: Boolean;
+begin
+  Result := nil;
+  if Pos('"', Text) = 0 then
+  begin
+    if Trim(Text) <> '' then
+    begin
+      SetLength(Result, 1);
+      Result[0] := Trim(Text);
+    end;
+    Exit;
+  end;
+  Inside := False;
+  Start := 0;
+  for Index := 1 to Length(Text) do
+    if Text[Index] = '"' then
+    begin
+      if Inside then
+      begin
+        if Index > Start then
+        begin
+          SetLength(Result, Length(Result) + 1);
+          Result[High(Result)] := Copy(Text, Start, Index - Start);
+        end;
+        Inside := False;
+      end
+      else
+      begin
+        Inside := True;
+        Start := Index + 1;
+      end;
+    end;
+end;
+
+function JoinQuotedNames(const Names: TNameList): string;
+var
+  Index: LongInt;
+begin
+  if Length(Names) = 1 then
+    Exit(Names[0]);
+  Result := '';
+  for Index := 0 to High(Names) do
+  begin
+    if Index > 0 then
+      Result := Result + ' ';
+    Result := Result + '"' + Names[Index] + '"';
+  end;
+end;
+
+function NameWithDefaultExtension(const Name, Extension: string): string;
+var
+  Index: LongInt;
+begin
+  Result := Name;
+  if (Extension = '') or (Name = '') then
+    Exit;
+  for Index := Length(Name) downto 1 do
+  begin
+    if Name[Index] = '.' then
+      Exit;
+    if Name[Index] = '/' then
+      Break;
+  end;
+  if Extension[1] = '.' then
+    Result := Name + Extension
+  else
+    Result := Name + '.' + Extension;
 end;
 
 end.

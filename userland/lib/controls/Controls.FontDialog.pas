@@ -39,6 +39,11 @@
 
   ChooseFont does it in one call; TFontDialog is there for a program
   that wants more (where the sizes are, say).
+
+  The full dialog (CreateControlFontDialog, ChooseControlFont) chooses
+  a whole TControlFont: the theme's families and then every installed
+  family by name (Windowing.FontFamilies), the size, bold, and the
+  styles italic, underline and strike-out, shown in the sample.
 }
 unit Controls.FontDialog;
 
@@ -50,6 +55,7 @@ interface
 uses
   Drawing.Canvas,
   Windowing.Fonts,
+  Controls.ControlLooks,
   Controls.Base,
   Controls.ListBox,
   Controls.ComboBox,
@@ -63,10 +69,16 @@ type
     FFamily: TFontFamily;
     FPointTenths: LongWord;
     FBold: Boolean;
+    FName: string;
+    FStyles: TControlFontStyles;
   protected
     procedure Paint(var Canvas: TCanvas); override;
+    function MakeNamedFont: TControlFont;
   public
     procedure ShowFont(Family: TFontFamily; PointTenths: LongWord; Bold: Boolean);
+    { The same for a family by name ('': Family) with styles. }
+    procedure ShowStyledFont(const Name: string; Family: TFontFamily; PointTenths: LongWord; Bold: Boolean;
+      Styles: TControlFontStyles);
   end;
 
   TFontDialog = class(TCommonDialog)
@@ -76,6 +88,14 @@ type
     FSizeList: TListBox;
     FBoldBox: TCheckBox;
     FPreview: TFontPreview;
+    FFull: Boolean;
+    FItalicBox: TCheckBox;
+    FUnderlineBox: TCheckBox;
+    FStrikeOutBox: TCheckBox;
+    function GetFamilyName: string;
+    function GetStyles: TControlFontStyles;
+    function GetControlFont: TControlFont;
+    procedure BuildStyleControls;
     procedure BuildControls;
     procedure ListSizes;
     procedure ListBitmapSizes;
@@ -103,6 +123,13 @@ type
     property SizeList: TListBox read FSizeList;
     property BoldBox: TCheckBox read FBoldBox;
     property Preview: TFontPreview read FPreview;
+    { The full dialog: every installed family, and the styles. }
+    constructor CreateControlFontDialog(const ATitle: string; const InitialFont: TControlFont);
+    { The family chosen by name ('' for one of the theme's), the styles,
+      and all of it as a control's font. }
+    property FamilyName: string read GetFamilyName;
+    property Styles: TControlFontStyles read GetStyles;
+    property ControlFont: TControlFont read GetControlFont;
   end;
 
 { The text for a size in tenths of a point: "9", "10.5". }
@@ -112,6 +139,8 @@ function PointSizeText(PointTenths: LongWord): string;
 function ChooseFont(var PointTenths: LongWord; var Bold: Boolean): Boolean;
 { The same with a choice of family too. }
 function ChooseFontOfFamily(var Family: TFontFamily; var PointTenths: LongWord; var Bold: Boolean): Boolean;
+{ The full dialog: any installed family, the size, bold and the styles. }
+function ChooseControlFont(var Font: TControlFont): Boolean;
 
 implementation
 
@@ -124,7 +153,14 @@ uses
   Windowing.Theme,
   Windowing.Connection,
   Controls.Labels,
+  Windowing.FontFamilies,
   Controls.Painting;
+
+const
+  { The full dialog: its height, and where the styles go. }
+  FullDialogHeight = 278;
+  StylesTop = 96;
+  ThemeFamilyCount = 3;
 
 const
   SampleText = 'AaBbYyZz 0123';
@@ -179,12 +215,31 @@ end;
 
 { --- TFontPreview ---------------------------------------------------------- }
 
-procedure TFontPreview.ShowFont(Family: TFontFamily; PointTenths: LongWord; Bold: Boolean);
+procedure TFontPreview.ShowStyledFont(const Name: string; Family: TFontFamily; PointTenths: LongWord; Bold: Boolean;
+  Styles: TControlFontStyles);
 begin
+  FName := Name;
+  FStyles := Styles;
   FFamily := Family;
   FPointTenths := PointTenths;
   FBold := Bold;
   Invalidate;
+end;
+
+procedure TFontPreview.ShowFont(Family: TFontFamily; PointTenths: LongWord; Bold: Boolean);
+begin
+  FName := '';
+  FStyles := [];
+  FFamily := Family;
+  FPointTenths := PointTenths;
+  FBold := Bold;
+  Invalidate;
+end;
+
+function TFontPreview.MakeNamedFont: TControlFont;
+begin
+  Result := MakeControlFont(FFamily, FPointTenths, False, FStyles);
+  Result.Name := FName;
 end;
 
 procedure TFontPreview.Paint(var Canvas: TCanvas);
@@ -198,7 +253,10 @@ begin
   Box := MakeRectangle(0, 0, RectangleWidth(PixelBounds), RectangleHeight(PixelBounds));
   FillRectangle(Canvas, Box, Theme.Field);
   DrawSunkenBevel(Canvas, Box);
-  Face := FamilyFontFace(FFamily, FPointTenths, FBold);
+  if (FName <> '') or (FStyles <> []) then
+    Face := ResolveFace(MakeNamedFont, FBold)
+  else
+    Face := FamilyFontFace(FFamily, FPointTenths, FBold);
   if Face = nil then
     Exit;
   Inner := Canvas;
@@ -209,7 +267,7 @@ begin
   if Left < Scaled(4) then
     Left := Scaled(4);
   Top := (RectangleHeight(Box) - Face^.Height) div 2;
-  DrawText(Inner, Face^, Left, Top, SampleText, Theme.FieldText);
+  DrawStyledText(Inner, Face, FStyles, Left, Top, SampleText, Theme.FieldText);
 end;
 
 { --- TFontDialog ----------------------------------------------------------- }
@@ -238,9 +296,9 @@ begin
   Caption.SetBounds(DialogMargin, DialogMargin, FamilyWidth, 16);
   FFamilyBox := TComboBox.Create(Root);
   FFamilyBox.SetBounds(DialogMargin, FamilyTop, FamilyWidth, 22);
-  FFamilyBox.Items.Add(FamilyName(FontFamilyText));
-  FFamilyBox.Items.Add(FamilyName(FontFamilyFixed));
-  FFamilyBox.Items.Add(FamilyName(FontFamilyMono));
+  FFamilyBox.Items.Add(Windowing.Fonts.FamilyName(FontFamilyText));
+  FFamilyBox.Items.Add(Windowing.Fonts.FamilyName(FontFamilyFixed));
+  FFamilyBox.Items.Add(Windowing.Fonts.FamilyName(FontFamilyMono));
   Caption := TLabel.Create(Root);
   Caption.Text := '&Size (points):';
   Caption.SetBounds(DialogMargin, SizeCaptionTop, ListWidth + 8, 16);
@@ -280,7 +338,9 @@ var
   Index: LongInt;
 begin
   FSizes := nil;
-  if FamilyIsScalable(GetFamily) then
+  if GetFamilyName <> '' then
+    ListScalableSizes
+  else if FamilyIsScalable(GetFamily) then
     ListScalableSizes
   else
     ListBitmapSizes;
@@ -307,7 +367,7 @@ begin
     in any order, bold and regular mixed). }
   for Index := 0 to FamilyFaceCount(GetFamily) - 1 do
   begin
-    if FamilyFace(GetFamily, Index)^.Bold then
+    if FamilyFace(GetFamily, Index)^.Bold or FamilyFace(GetFamily, Index)^.Italic then
       Continue;
     Height := FamilyFace(GetFamily, Index)^.Size;
     Size := SmallestSizeFor(GetFamily, Height, 10);
@@ -334,7 +394,7 @@ var
 begin
   { Every size is there in a family with every size: listed if it was
     not. }
-  if FamilyIsScalable(GetFamily) and (Value > 0) and (Value <= LargestPointTenths) then
+  if ((GetFamilyName <> '') or FamilyIsScalable(GetFamily)) and (Value > 0) and (Value <= LargestPointTenths) then
   begin
     InsertSize(Value);
     if FSizeList.Items.Count <> Length(FSizes) then
@@ -363,6 +423,81 @@ begin
       Nearest := Index;
   if Nearest >= 0 then
     FSizeList.ItemIndex := Nearest;
+end;
+
+function TFontDialog.GetFamilyName: string;
+begin
+  Result := '';
+  if FFull and (FFamilyBox.ItemIndex >= ThemeFamilyCount) then
+    Result := FFamilyBox.Items[FFamilyBox.ItemIndex];
+end;
+
+function TFontDialog.GetStyles: TControlFontStyles;
+begin
+  Result := [];
+  if not FFull then
+    Exit;
+  if FItalicBox.Checked then
+    Include(Result, FontStyleItalic);
+  if FUnderlineBox.Checked then
+    Include(Result, FontStyleUnderline);
+  if FStrikeOutBox.Checked then
+    Include(Result, FontStyleStrikeOut);
+end;
+
+function TFontDialog.GetControlFont: TControlFont;
+begin
+  Result := MakeControlFont(GetFamily, GetPointTenths, GetBold, GetStyles);
+  Result.Name := GetFamilyName;
+end;
+
+procedure TFontDialog.BuildStyleControls;
+begin
+  FItalicBox := TCheckBox.Create(Root);
+  FItalicBox.Text := '&Italic';
+  FItalicBox.SetBounds(RightLeft, ListTop + 22, RightWidth, 20);
+  FUnderlineBox := TCheckBox.Create(Root);
+  FUnderlineBox.Text := '&Underline';
+  FUnderlineBox.SetBounds(RightLeft + RightWidth div 2, ListTop, RightWidth div 2, 20);
+  FStrikeOutBox := TCheckBox.Create(Root);
+  FStrikeOutBox.Text := 'Stri&ke-out';
+  FStrikeOutBox.SetBounds(RightLeft + RightWidth div 2, ListTop + 22, RightWidth div 2, 20);
+  FItalicBox.OnChange := @ChoiceChanged;
+  FUnderlineBox.OnChange := @ChoiceChanged;
+  FStrikeOutBox.OnChange := @ChoiceChanged;
+end;
+
+constructor TFontDialog.CreateControlFontDialog(const ATitle: string; const InitialFont: TControlFont);
+var
+  Names: TStringArray;
+  Index: LongInt;
+  Tenths: LongWord;
+begin
+  inherited CreateDialog(ATitle, DialogWidth, FullDialogHeight);
+  FFull := True;
+  BuildControls;
+  BuildStyleControls;
+  Names := InstalledFamilyNames;
+  for Index := 0 to High(Names) do
+    FFamilyBox.Items.Add(Names[Index]);
+  FFamilyBox.ItemIndex := Ord(InitialFont.Family);
+  if InitialFont.Name <> '' then
+    for Index := ThemeFamilyCount to FFamilyBox.Items.Count - 1 do
+      if SameText(FFamilyBox.Items[Index], InitialFont.Name) then
+        FFamilyBox.ItemIndex := Index;
+  ListSizes;
+  Tenths := InitialFont.PointTenths;
+  if Tenths = 0 then
+    Tenths := Theme.TextPoints;
+  SetPointTenths(Tenths);
+  SetBold(InitialFont.Bold);
+  FItalicBox.Checked := FontStyleItalic in InitialFont.Styles;
+  FUnderlineBox.Checked := FontStyleUnderline in InitialFont.Styles;
+  FStrikeOutBox.Checked := FontStyleStrikeOut in InitialFont.Styles;
+  FSizeList.OnChange := @ChoiceChanged;
+  FBoldBox.OnChange := @ChoiceChanged;
+  FFamilyBox.OnChange := @FamilyChanged;
+  ChoiceChanged(nil);
 end;
 
 function TFontDialog.GetFamily: TFontFamily;
@@ -402,7 +537,24 @@ end;
 
 procedure TFontDialog.ChoiceChanged(Sender: TControl);
 begin
-  FPreview.ShowFont(GetFamily, GetPointTenths, GetBold);
+  if FFull then
+    FPreview.ShowStyledFont(GetFamilyName, GetFamily, GetPointTenths, GetBold, GetStyles)
+  else
+    FPreview.ShowFont(GetFamily, GetPointTenths, GetBold);
+end;
+
+function ChooseControlFont(var Font: TControlFont): Boolean;
+var
+  Dialog: TFontDialog;
+begin
+  Dialog := TFontDialog.CreateControlFontDialog('Font', Font);
+  try
+    Result := Dialog.Execute;
+    if Result then
+      Font := Dialog.ControlFont;
+  finally
+    Dialog.Free;
+  end;
 end;
 
 function ChooseFontOfFamily(var Family: TFontFamily; var PointTenths: LongWord; var Bold: Boolean): Boolean;
