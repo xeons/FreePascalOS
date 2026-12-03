@@ -251,7 +251,7 @@ begin
   end;
   EnsureVisible(Index);
   FEditIndex := Index;
-  FEditor.StartEditing(TListItem(FItems[Index]).Caption, SelectWithoutExtension);
+  FEditor.StartEditing(GetItem(Index).Caption, SelectWithoutExtension);
   PlaceEditor;
   FEditor.UpdatePixelBounds;
   Invalidate;
@@ -277,13 +277,13 @@ begin
   if HadFocus then
     SetFocus;
   Invalidate;
-  if Accepted and (Index >= 0) and (Index < FItems.Count) and (Sender.Text <> TListItem(FItems[Index]).Caption) then
+  if Accepted and (Index >= 0) and (Index < FItems.Count) and (Sender.Text <> GetItem(Index).Caption) then
   begin
     Accept := Sender.Text <> '';
     if Assigned(FOnEdited) then
       FOnEdited(Self, Index, Sender.Text, Accept);
     if Accept and (Index < FItems.Count) then
-      TListItem(FItems[Index]).Cells[0] := Sender.Text;
+      GetItem(Index).Cells[0] := Sender.Text;
   end;
   EditingEnded;
 end;
@@ -309,7 +309,7 @@ end;
 
 function TListView.CaptionOf(Index: LongInt): string;
 begin
-  Result := TListItem(FItems[Index]).Caption;
+  Result := GetItem(Index).Caption;
 end;
 
 function TListView.FindByTyping(Character: LongWord): Boolean;
@@ -360,7 +360,7 @@ begin
     SetItemIndex(Row);
     Exit;
   end;
-  TListItem(FItems[Row]).Selected := Value;
+  GetItem(Row).Selected := Value;
 end;
 
 procedure TListView.SelectRange(First, Last: LongInt; KeepOthers: Boolean);
@@ -377,9 +377,9 @@ begin
   BeginSelectionChange;
   for Index := 0 to FItems.Count - 1 do
     if (Index >= First) and (Index <= Last) then
-      TListItem(FItems[Index]).Selected := True
+      GetItem(Index).Selected := True
     else if not KeepOthers then
-      TListItem(FItems[Index]).Selected := False;
+      GetItem(Index).Selected := False;
   EndSelectionChange;
 end;
 
@@ -403,7 +403,7 @@ var
 begin
   BeginSelectionChange;
   for Index := 0 to FItems.Count - 1 do
-    TListItem(FItems[Index]).Selected := False;
+    GetItem(Index).Selected := False;
   EndSelectionChange;
 end;
 
@@ -493,6 +493,9 @@ var
   FocusedItem: TListItem;
   AnchorItem: TListItem;
 begin
+  { A program's own items are sorted by the program. }
+  if OwnerData then
+    Exit;
   if (Column < 0) or (Column >= ColumnCount) then
     Exit;
   FSortColumn := Column;
@@ -509,6 +512,8 @@ var
   FocusedItem: TListItem;
   AnchorItem: TListItem;
 begin
+  if OwnerData then
+    Exit;
   FSortColumn := -1;
   FocusedItem := GetItem(FItemIndex);
   AnchorItem := GetItem(FAnchor);
@@ -568,7 +573,7 @@ begin
       FSelectionChanged := True;
     FItemIndex := Index;
     FAnchor := Index;
-    TListItem(FItems[Index]).Selected := not TListItem(FItems[Index]).Selected;
+    GetItem(Index).Selected := not GetItem(Index).Selected;
     Invalidate;
     EndSelectionChange;
   end
@@ -591,6 +596,13 @@ begin
   end;
   Index := ItemAtPoint(Grid, X, Y);
   Modifiers := HeldModifiers;
+  { A click on an item's check box ticks it, and chooses nothing. }
+  if (Button = ButtonLeft) and (Index >= 0) and Checkboxes and
+     RectangleContainsPoint(CheckBoxBounds(Index), X, Y) then
+  begin
+    ToggleItemCheck(Index);
+    Exit;
+  end;
   if Button = ButtonRight then
   begin
     { The context menu is for what is under the pointer: the selection
@@ -725,10 +737,15 @@ begin
     SelectAll;
     Exit;
   end;
+  if Checkboxes and (Character = SpaceCharacter) and ((Modifiers and ModifierControl) = 0) and (FItemIndex >= 0) then
+  begin
+    ToggleItemCheck(FItemIndex);
+    Exit;
+  end;
   if FMultiSelect and (Character = SpaceCharacter) and ((Modifiers and ModifierControl) <> 0) and
      (FItemIndex >= 0) then
   begin
-    TListItem(FItems[FItemIndex]).Selected := not TListItem(FItems[FItemIndex]).Selected;
+    GetItem(FItemIndex).Selected := not GetItem(FItemIndex).Selected;
     Exit;
   end;
   if IsEnterKey(Code) then

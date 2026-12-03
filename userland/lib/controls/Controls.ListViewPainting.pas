@@ -48,7 +48,11 @@ uses
   Classes,
   Drawing.Rectangles,
   Drawing.Canvas,
+  Controls.Text,
   Controls.ListItems;
+
+type
+  TColumnAlignments = array of THorizontalAlignment;
 
 { The header across Box: a button face per column (Widths in pixels),
   then one for the rest; SortColumn (-1: none) has an arrow pointing up
@@ -57,6 +61,10 @@ procedure PaintListHeader(const Canvas: TCanvas; const Box: TRectangle; Captions
   const Widths: array of LongInt; SortColumn: LongInt; SortAscending: Boolean);
 procedure PaintDetailsRow(const Canvas: TCanvas; Item: TListItem; const Cell: TRectangle;
   const Widths: array of LongInt; Highlighted, FocusFrame, ShowIcon: Boolean);
+{ The same with each column's text aligned as Alignments says (left for
+  a column it does not reach). }
+procedure PaintAlignedDetailsRow(const Canvas: TCanvas; Item: TListItem; const Cell: TRectangle;
+  const Widths: array of LongInt; const Alignments: TColumnAlignments; Highlighted, FocusFrame, ShowIcon: Boolean);
 procedure PaintSmallIconItem(const Canvas: TCanvas; Item: TListItem; const Cell: TRectangle;
   Highlighted, FocusFrame: Boolean);
 procedure PaintLargeIconItem(const Canvas: TCanvas; Item: TListItem; const Cell: TRectangle;
@@ -85,7 +93,6 @@ uses
   Drawing.Bevels,
   Windowing.Theme,
   Windowing.Connection,
-  Controls.Text,
   Controls.Buttons,
   Controls.Icons,
   Controls.ImageList,
@@ -226,7 +233,14 @@ end;
 
 procedure PaintDetailsRow(const Canvas: TCanvas; Item: TListItem; const Cell: TRectangle;
   const Widths: array of LongInt; Highlighted, FocusFrame, ShowIcon: Boolean);
+begin
+  PaintAlignedDetailsRow(Canvas, Item, Cell, Widths, nil, Highlighted, FocusFrame, ShowIcon);
+end;
+
+procedure PaintAlignedDetailsRow(const Canvas: TCanvas; Item: TListItem; const Cell: TRectangle;
+  const Widths: array of LongInt; const Alignments: TColumnAlignments; Highlighted, FocusFrame, ShowIcon: Boolean);
 var
+  Alignment: THorizontalAlignment;
   Column: LongInt;
   Left: LongInt;
   TextColor: TColor;
@@ -255,7 +269,10 @@ begin
         PaintItemIcon(Canvas, Item, IconBox);
       end;
     end;
-    DrawTextInBox(Canvas, ControlFace, Item.Cells[Column], TextBox, AlignTextLeft, TextColor);
+    Alignment := AlignTextLeft;
+    if Column < Length(Alignments) then
+      Alignment := Alignments[Column];
+    DrawTextInBox(Canvas, ControlFace, Item.Cells[Column], TextBox, Alignment, TextColor);
     Left := Left + Widths[Column];
   end;
   if FocusFrame then

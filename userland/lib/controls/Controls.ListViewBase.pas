@@ -52,13 +52,26 @@ uses
   Drawing.Canvas,
   Windowing.Messages,
   Controls.Base,
+  Controls.Text,
   Controls.ScrollBar,
   Controls.ListItems,
+  Controls.ListViewPainting,
   Controls.ListViewLayout;
 
 type
   TListViewMode = (ViewDetails, ViewList, ViewSmallIcons, ViewLargeIcons);
   TPixelWidths = array of LongInt;
+  TListViewBase = class;
+
+  TListViewItemDrawState = (ListItemDrawSelected, ListItemDrawFocused, ListItemDrawDropTarget, ListItemDrawDisabled);
+  TListViewItemDrawStates = set of TListViewItemDrawState;
+  { Draws item Index in Cell (any view; Canvas clipped to the items). }
+  TListViewDrawItemEvent = procedure(Sender: TListViewBase; var Canvas: TCanvas; Index: LongInt; const Cell: TRectangle;
+    State: TListViewItemDrawStates) of object;
+  { Fills Item (its cells, pictures, check) for row Index of a list
+    whose items are the program's (OwnerData). }
+  TListViewRequestItemEvent = procedure(Sender: TListViewBase; Index: LongInt; Item: TListItem) of object;
+  TListViewItemEvent = procedure(Sender: TListViewBase; Index: LongInt) of object;
 
   TListViewBase = class(TListItemOwner)
   protected
@@ -79,6 +92,28 @@ type
     { The item being renamed in place (-1: none): its name is left to
       the edit box over it. }
     FEditIndex: LongInt;
+    FOwnerData: Boolean;
+    FRequesting: Boolean;
+    FCheckboxes: Boolean;
+    FShowColumnHeaders: Boolean;
+    FGridLines: Boolean;
+    FAlignments: TColumnAlignments;
+    FOnDrawItem: TListViewDrawItemEvent;
+    FOnRequestItem: TListViewRequestItemEvent;
+    FOnItemChecked: TListViewItemEvent;
+    procedure SetOwnerData(Value: Boolean);
+    procedure SetVirtualCount(Value: LongInt);
+    procedure SetCheckboxes(Value: Boolean);
+    procedure SetShowColumnHeaders(Value: Boolean);
+    procedure SetGridLines(Value: Boolean);
+    function GetColumnAlignment(Column: LongInt): THorizontalAlignment;
+    procedure SetColumnAlignment(Column: LongInt; Value: THorizontalAlignment);
+    { The item of Row if it has been made (an item of a program's list
+      is made when first needed); nil otherwise. }
+    function CachedItem(Row: LongInt): TListItem;
+    { Pixels a check box takes before an item's content. }
+    function CheckRoom: LongInt;
+    procedure ToggleItemCheck(Index: LongInt);
     procedure SetDropTarget(Value: LongInt);
     procedure SetIconsInDetails(Value: Boolean);
     function HeaderHeight: LongInt;
@@ -106,6 +141,7 @@ type
     procedure UpdateScrollBar;
     procedure EnsureVisible(Index: LongInt);
     procedure ItemChanged(Item: TListItem; SelectionChanged: Boolean); override;
+    procedure PaintGridLines(const Canvas: TCanvas; const Shown: TListViewGrid; const Widths: TPixelWidths);
     procedure Paint(var Canvas: TCanvas); override;
     procedure Wheel(Steps: LongInt); override;
     procedure Layout; override;
@@ -151,6 +187,32 @@ type
     { The item shown as where a drop would go (-1: none). }
     property DropTarget: LongInt read FDropTarget write SetDropTarget;
     property IconsInDetails: Boolean read FIconsInDetails write SetIconsInDetails;
+    { The items are the program's (a virtual list): VirtualCount rows,
+      each made when first needed and filled by OnRequestItem
+      (RefreshItems asks again). AddRow and sorting are not for such a
+      list. }
+    property OwnerData: Boolean read FOwnerData write SetOwnerData;
+    property VirtualCount: LongInt read GetRowCount write SetVirtualCount;
+    { Asks OnRequestItem again for the rows First to Last that were
+      made. }
+    procedure RefreshItems(First, Last: LongInt);
+    { A check box before each item (details, list and small icons): a
+      click on it or Space toggles the item's Checked (OnItemChecked). }
+    property Checkboxes: Boolean read FCheckboxes write SetCheckboxes;
+    { Where item Index's check box is (this control's pixels, as shown
+      now). }
+    function CheckBoxBounds(Index: LongInt): TRectangle;
+    { The details view's header shows (True unless set). }
+    property ShowColumnHeaders: Boolean read FShowColumnHeaders write SetShowColumnHeaders;
+    { Lines between the details view's rows and columns. }
+    property GridLines: Boolean read FGridLines write SetGridLines;
+    property ColumnAlignment[Column: LongInt]: THorizontalAlignment read GetColumnAlignment write SetColumnAlignment;
+    { The first row shown (details and list), and how many show. }
+    function TopIndex: LongInt;
+    function VisibleRowCount: LongInt;
+    property OnDrawItem: TListViewDrawItemEvent read FOnDrawItem write FOnDrawItem;
+    property OnRequestItem: TListViewRequestItemEvent read FOnRequestItem write FOnRequestItem;
+    property OnItemChecked: TListViewItemEvent read FOnItemChecked write FOnItemChecked;
   end;
 
 implementation
@@ -159,9 +221,8 @@ uses
   Drawing.Bevels,
   Windowing.Theme,
   Windowing.Connection,
-  Controls.Text,
   Controls.Icons,
-  Controls.ListViewPainting,
+  Controls.CheckMarks,
   Controls.Painting,
   Controls.OutlinedParts;
 
@@ -180,6 +241,7 @@ begin
   FSortAscending := True;
   FDropTarget := -1;
   FEditIndex := -1;
+  FShowColumnHeaders := True;
   FScrollBar := TScrollBar.Create(Self);
   FScrollBar.ReportsToParent := True;
   FScrollBar.Visible := False;
@@ -196,6 +258,169 @@ end;
 procedure TListViewBase.ItemChanged(Item: TListItem; SelectionChanged: Boolean);
 begin
   Invalidate;
+end;
+
+{ --- The program's items, check boxes, columns ----------------------------------- }
+
+function TListViewBase.CachedItem(Row: LongInt): TListItem;
+begin
+  if (Row < 0) or (Row >= FItems.Count) then
+    Exit(nil);
+  Result := TListItem(FItems[Row]);
+end;
+
+procedure TListViewBase.SetOwnerData(Value: Boolean);
+begin
+  if FOwnerData = Value then
+    Exit;
+  Clear;
+  FOwnerData := Value;
+end;
+
+procedure TListViewBase.SetVirtualCount(Value: LongInt);
+var
+  Index: LongInt;
+begin
+  if not FOwnerData then
+    Exit;
+  if Value < 0 then
+    Value := 0;
+  for Index := Value to FItems.Count - 1 do
+    TListItem(FItems[Index]).Free;
+  FItems.Count := Value;
+  if FItemIndex >= Value then
+    FItemIndex := Value - 1;
+  if FAnchor >= Value then
+    FAnchor := Value - 1;
+  if FDropTarget >= Value then
+    FDropTarget := -1;
+  SetFirstLine(FFirstLine);
+  UpdateScrollBar;
+  Invalidate;
+end;
+
+procedure TListViewBase.RefreshItems(First, Last: LongInt);
+var
+  Index: LongInt;
+  Item: TListItem;
+  Selected: Boolean;
+  Checked: Boolean;
+begin
+  if not FOwnerData then
+    Exit;
+  if First < 0 then
+    First := 0;
+  if Last > FItems.Count - 1 then
+    Last := FItems.Count - 1;
+  for Index := First to Last do
+  begin
+    Item := TListItem(FItems[Index]);
+    if Item = nil then
+      Continue;
+    { Asked again, keeping what the user chose of it. }
+    Selected := Item.Selected;
+    Checked := Item.Checked;
+    Item.Free;
+    FItems[Index] := nil;
+    Item := GetItem(Index);
+    FRequesting := True;
+    try
+      Item.Selected := Selected;
+      Item.Checked := Checked;
+    finally
+      FRequesting := False;
+    end;
+  end;
+  Invalidate;
+end;
+
+function TListViewBase.CheckRoom: LongInt;
+begin
+  if FCheckboxes and (FViewMode <> ViewLargeIcons) then
+    Result := CheckMarkSize + Scaled(6)
+  else
+    Result := 0;
+end;
+
+function TListViewBase.CheckBoxBounds(Index: LongInt): TRectangle;
+var
+  Cell: TRectangle;
+  Size: LongInt;
+begin
+  if CheckRoom = 0 then
+    Exit(MakeRectangle(0, 0, 0, 0));
+  Cell := ItemCell(Grid, Index);
+  Size := CheckMarkSize;
+  Result := MakeRectangle(Cell.Left + Scaled(3), Cell.Top + (RectangleHeight(Cell) - Size) div 2, Size, Size);
+end;
+
+procedure TListViewBase.ToggleItemCheck(Index: LongInt);
+var
+  Item: TListItem;
+begin
+  Item := GetItem(Index);
+  if Item = nil then
+    Exit;
+  Item.Checked := not Item.Checked;
+  if Assigned(FOnItemChecked) then
+    FOnItemChecked(Self, Index);
+end;
+
+procedure TListViewBase.SetCheckboxes(Value: Boolean);
+begin
+  FCheckboxes := Value;
+  Invalidate;
+end;
+
+procedure TListViewBase.SetShowColumnHeaders(Value: Boolean);
+begin
+  FShowColumnHeaders := Value;
+  RequestLayout;
+  Invalidate;
+end;
+
+procedure TListViewBase.SetGridLines(Value: Boolean);
+begin
+  FGridLines := Value;
+  Invalidate;
+end;
+
+function TListViewBase.GetColumnAlignment(Column: LongInt): THorizontalAlignment;
+begin
+  if (Column >= 0) and (Column < Length(FAlignments)) then
+    Result := FAlignments[Column]
+  else
+    Result := AlignTextLeft;
+end;
+
+procedure TListViewBase.SetColumnAlignment(Column: LongInt; Value: THorizontalAlignment);
+var
+  Index: LongInt;
+begin
+  if Column < 0 then
+    Exit;
+  if Column >= Length(FAlignments) then
+  begin
+    Index := Length(FAlignments);
+    SetLength(FAlignments, Column + 1);
+    while Index < Length(FAlignments) do
+    begin
+      FAlignments[Index] := AlignTextLeft;
+      Inc(Index);
+    end;
+  end;
+  FAlignments[Column] := Value;
+  Invalidate;
+end;
+
+function TListViewBase.TopIndex: LongInt;
+begin
+  Result := FFirstLine;
+end;
+
+function TListViewBase.VisibleRowCount: LongInt;
+begin
+  Result := VisibleLineCount(Grid);
 end;
 
 { --- Columns and rows -------------------------------------------------------- }
@@ -250,7 +475,7 @@ var
 begin
   if (Index < 0) or (Index >= FItems.Count) then
     Exit;
-  WasSelected := TListItem(FItems[Index]).Selected;
+  WasSelected := GetItem(Index).Selected;
   TListItem(FItems[Index]).Free;
   FItems.Delete(Index);
   if FDropTarget = Index then
@@ -295,24 +520,38 @@ begin
   if (Row < 0) or (Row >= FItems.Count) then
     Exit(nil);
   Result := TListItem(FItems[Row]);
+  if Result <> nil then
+    Exit;
+  { A row of the program's list, made now and filled by it. }
+  Result := TListItem.Create(Self);
+  FItems[Row] := Result;
+  if Assigned(FOnRequestItem) then
+  begin
+    FRequesting := True;
+    try
+      FOnRequestItem(Self, Row, Result);
+    finally
+      FRequesting := False;
+    end;
+  end;
 end;
 
 function TListViewBase.GetCell(Row, Column: LongInt): string;
 begin
   if (Row < 0) or (Row >= FItems.Count) then
     Exit('');
-  Result := TListItem(FItems[Row]).Cells[Column];
+  Result := GetItem(Row).Cells[Column];
 end;
 
 procedure TListViewBase.SetCell(Row, Column: LongInt; const Value: string);
 begin
   if (Row >= 0) and (Row < FItems.Count) then
-    TListItem(FItems[Row]).Cells[Column] := Value;
+    GetItem(Row).Cells[Column] := Value;
 end;
 
 function TListViewBase.GetSelected(Row: LongInt): Boolean;
 begin
-  Result := (Row >= 0) and (Row < FItems.Count) and TListItem(FItems[Row]).Selected;
+  Result := (CachedItem(Row) <> nil) and CachedItem(Row).Selected;
 end;
 
 function TListViewBase.SelectedCount: LongInt;
@@ -321,7 +560,7 @@ var
 begin
   Result := 0;
   for Index := 0 to FItems.Count - 1 do
-    if TListItem(FItems[Index]).Selected then
+    if (CachedItem(Index) <> nil) and CachedItem(Index).Selected then
       Inc(Result);
 end;
 
@@ -344,7 +583,7 @@ end;
 
 function TListViewBase.ShowsHeader: Boolean;
 begin
-  Result := FViewMode = ViewDetails;
+  Result := (FViewMode = ViewDetails) and FShowColumnHeaders;
 end;
 
 function TListViewBase.ColumnLeft(Column: LongInt): LongInt;
@@ -422,7 +661,7 @@ begin
         Result.CellWidth := Scaled(SmallIconSize * 4);
         for Index := 0 to FItems.Count - 1 do
         begin
-          Width := SmallIconCellWidthFor(TListItem(FItems[Index]).Caption);
+          Width := SmallIconCellWidthFor(GetItem(Index).Caption);
           if Width > Result.CellWidth then
             Result.CellWidth := Width;
         end;
@@ -636,8 +875,39 @@ end;
 
 { --- Painting ---------------------------------------------------------------- }
 
-procedure TListViewBase.Paint(var Canvas: TCanvas);
+{ The details view's lines: under each row shown, and at each column's
+  right edge. }
+procedure TListViewBase.PaintGridLines(const Canvas: TCanvas; const Shown: TListViewGrid; const Widths: TPixelWidths);
 var
+  Index: LongInt;
+  Cell: TRectangle;
+  Left: LongInt;
+  Column: LongInt;
+begin
+  for Index := 0 to FItems.Count - 1 do
+  begin
+    Cell := ItemCell(Shown, Index);
+    if Cell.Top >= Shown.Area.Bottom then
+      Break;
+    if Cell.Bottom <= Shown.Area.Top then
+      Continue;
+    DrawHorizontalLine(Canvas, Shown.Area.Left, Shown.Area.Right, Cell.Bottom - 1, Theme.Separator);
+  end;
+  Left := Shown.Area.Left;
+  for Column := 0 to High(Widths) do
+  begin
+    Left := Left + Widths[Column];
+    DrawVerticalLine(Canvas, Left - 1, Shown.Area.Top, Shown.Area.Bottom, Theme.Separator);
+  end;
+end;
+
+procedure TListViewBase.Paint(var Canvas: TCanvas);
+const
+  CheckStates: array[Boolean] of TCheckState = (CheckUnchecked, CheckChecked);
+var
+  State: TListViewItemDrawStates;
+  Room: LongInt;
+  RowWidths: TPixelWidths;
   Box: TRectangle;
   Inner: TCanvas;
   Shown: TListViewGrid;
@@ -650,7 +920,7 @@ var
   VisiblePart: TRectangle;
 begin
   Box := MakeRectangle(0, 0, RectangleWidth(PixelBounds), RectangleHeight(PixelBounds));
-  DrawFieldBox(Canvas, Box, Theme.Field, Focused, Enabled);
+  DrawFieldBox(Canvas, Box, FieldColor, Focused, Enabled);
   Inner := Canvas;
   NarrowCanvasClip(Inner, InflateRectangle(Box, -BevelWidth));
   Widths := PixelWidths;
@@ -664,15 +934,43 @@ begin
     Cell := ItemCell(Shown, Index);
     if not IntersectRectangles(Cell, Shown.Area, VisiblePart) then
       Continue;
-    Item := TListItem(FItems[Index]);
+    Item := GetItem(Index);
     Highlighted := Item.Selected or (Index = FDropTarget);
     FocusFrame := (Index = FItemIndex) and Focused;
+    if Assigned(FOnDrawItem) then
+    begin
+      State := [];
+      if Item.Selected then
+        Include(State, ListItemDrawSelected);
+      if FocusFrame then
+        Include(State, ListItemDrawFocused);
+      if Index = FDropTarget then
+        Include(State, ListItemDrawDropTarget);
+      if not Enabled then
+        Include(State, ListItemDrawDisabled);
+      FOnDrawItem(Self, Inner, Index, Cell, State);
+      Continue;
+    end;
+    Room := CheckRoom;
+    if Room > 0 then
+    begin
+      DrawCheckMark(Inner, CheckBoxBounds(Index), CheckStates[Item.Checked], Enabled);
+      Cell.Left := Cell.Left + Room;
+    end;
     case FViewMode of
-      ViewDetails: PaintDetailsRow(Inner, Item, Cell, Widths, Highlighted, FocusFrame, FIconsInDetails);
+      ViewDetails:
+        begin
+          RowWidths := Copy(Widths);
+          if (Room > 0) and (Length(RowWidths) > 0) then
+            RowWidths[0] := RowWidths[0] - Room;
+          PaintAlignedDetailsRow(Inner, Item, Cell, RowWidths, FAlignments, Highlighted, FocusFrame, FIconsInDetails);
+        end;
       ViewList, ViewSmallIcons: PaintSmallIconItem(Inner, Item, Cell, Highlighted, FocusFrame);
       ViewLargeIcons: PaintLargeIconItem(Inner, Item, Cell, Highlighted, FocusFrame, Index <> FEditIndex);
     end;
   end;
+  if FGridLines and (FViewMode = ViewDetails) then
+    PaintGridLines(Inner, Shown, Widths);
 end;
 
 end.
