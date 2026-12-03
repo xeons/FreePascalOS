@@ -1020,7 +1020,10 @@ given their value when the handle is made, and forms with a parent
 than windows. The runtime library: `GetTempDir` gives `/tmp/` (the
 IDE's single instance server stopped on an empty name),
 `GetAppConfigDir`, `GetAppConfigFile` and `GetUserDir` are Unix's
-(fppkg looked for `/fppkg.cfg`).
+(fppkg looked for `/fppkg.cfg`), and `ParamStr(0)` is the program's
+file as the kernel names it (`CallGetModulePath`, as Linux's
+`/proc/self/exe`) rather than what the caller typed: startlazarus looks
+for the IDE beside itself.
 
 Not there yet:
 

@@ -409,9 +409,18 @@ begin
   ParamCount := argc - 1;
 end;
 
+{ ParamStr(0) is the program's file as the process names it (the
+  kernel's CallGetModulePath for the program, module 0), as on Linux:
+  argv[0] is what the caller typed ("lazarus" found on PATH), which says
+  nothing of where the program is. argv[0] when the path does not fit or
+  the program lies outside the root directory. }
 function ParamStr(L: LongInt): String;
+var
+  Path: array[0..255] of Char;
 begin
-  if (L >= 0) and (L < argc) then
+  if (L = 0) and (SystemCall(CallGetModulePath, 0, QWord(@Path[0]), SizeOf(Path), 0, 0, 0) > 0) then
+    ParamStr := StrPas(@Path[0])
+  else if (L >= 0) and (L < argc) then
     ParamStr := StrPas(argv[L])
   else
     ParamStr := '';
