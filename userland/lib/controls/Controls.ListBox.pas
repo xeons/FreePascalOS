@@ -66,6 +66,9 @@ type
     State: chosen, focused, the list disabled. }
   TListDrawItemEvent = procedure(Sender: TListBox; var Canvas: TCanvas; Index: LongInt; const Row: TRectangle;
     State: TListItemDrawStates) of object;
+  { How high item Index is (pixels; Height starts as the list's
+    ItemHeight). }
+  TListMeasureItemEvent = procedure(Sender: TListBox; Index: LongInt; var Height: LongInt) of object;
 
   TListBox = class(TControl)
   private
@@ -82,6 +85,30 @@ type
     FAnchor: LongInt;
     FFixedItemHeight: LongInt;
     FOnDrawItem: TListDrawItemEvent;
+    FOnMeasureItem: TListMeasureItemEvent;
+    { Item heights in pixels while OnMeasureItem is set (measured again
+      when the items, the scale or the font change). }
+    FHeights: array of LongInt;
+    FHeightsValid: Boolean;
+    FHeightsScale: LongWord;
+    FColumns: LongInt;
+    FHorizontalExtent: LongInt;
+    { The bar along the bottom: the columns' (with Columns), or the
+      items' width beyond the list's (HorizontalExtent). }
+    FSideBar: TScrollBar;
+    { Pixels the items are scrolled to the left (HorizontalExtent). }
+    FScrollLeft: LongInt;
+    procedure SetOnMeasureItem(Value: TListMeasureItemEvent);
+    procedure SetColumns(Value: LongInt);
+    procedure SetHorizontalExtent(Value: LongInt);
+    procedure MeasureItems;
+    function InnerArea: TRectangle;
+    function RowsPerColumn: LongInt;
+    function ColumnWidth: LongInt;
+    function ColumnCount: LongInt;
+    function ExtentPixels: LongInt;
+    function LastTopIndex: LongInt;
+    procedure SideBarMoved;
     procedure SetMultiSelect(Value: Boolean);
     procedure SetFixedItemHeight(Value: LongInt);
     function GetSelected(Index: LongInt): Boolean;
@@ -104,6 +131,8 @@ type
     function KeyDown(Code, Character, Modifiers: LongWord): Boolean; override;
     procedure Layout; override;
     procedure Activate; virtual;
+    { Measured heights are asked for again in the new font. }
+    procedure LooksChanged; override;
     { Draws item Index in Row (pixels, the full width of a line); the
       default draws its text after ItemIndent, highlighted when it is
       the choice, with the focus frame. }
@@ -122,8 +151,17 @@ type
     function SetScrollInfo(Axis: TScrollAxis; const Info: TScrollInfo): Boolean; override;
     { Pixels, and how many whole lines fit. }
     function ItemHeight: LongInt; virtual;
+    { Item Index's height in pixels: ItemHeight, or what OnMeasureItem
+      said. }
+    function ItemHeightOf(Index: LongInt): LongInt;
+    { The heights OnMeasureItem gave are to be asked for again (the
+      program changed them). }
+    procedure ItemHeightsChanged;
     function VisibleCount: LongInt;
+    { The item at (X, Y) of its pixels (-1 for none); ItemAt looks down
+      the first column. }
     function ItemAt(Y: LongInt): LongInt;
+    function ItemAtPoint(X, Y: LongInt): LongInt;
     property Items: TStringList read FItems;
     { -1: none. }
     property ItemIndex: LongInt read FItemIndex write SetItemIndex;
@@ -147,6 +185,17 @@ type
     property FixedItemHeight: LongInt read FFixedItemHeight write SetFixedItemHeight;
     { Set, the program draws every item instead of the list. }
     property OnDrawItem: TListDrawItemEvent read FOnDrawItem write FOnDrawItem;
+    { Set, every item has a height of its own (asked for once, and again
+      after ItemHeightsChanged); unset, every item is ItemHeight high. }
+    property OnMeasureItem: TListMeasureItemEvent read FOnMeasureItem write SetOnMeasureItem;
+    { 0 (the default): one column, scrolled up and down. More: that many
+      columns across the list, the items running down each and on into
+      the next, scrolled sideways a column at a time. }
+    property Columns: LongInt read FColumns write SetColumns;
+    { Logical units the items are wide (0, the default: the list's
+      width): wider than the list, a bar along the bottom scrolls them
+      sideways. One column only. }
+    property HorizontalExtent: LongInt read FHorizontalExtent write SetHorizontalExtent;
   end;
 
 const
@@ -156,6 +205,7 @@ const
 implementation
 
 uses
+  Math,
   Controls.ControlLooks,
   Abi.SystemCalls,
   Sys.Time,
@@ -180,6 +230,10 @@ begin
   FScrollBar.ReportsToParent := True;
   FScrollBar.Kind := ScrollVertical;
   FScrollBar.Visible := False;
+  FSideBar := TScrollBar.Create(Self);
+  FSideBar.ReportsToParent := True;
+  FSideBar.Kind := ScrollHorizontal;
+  FSideBar.Visible := False;
 end;
 
 destructor TListBox.Destroy;
@@ -197,43 +251,273 @@ begin
     Result := 1;
 end;
 
-function TListBox.VisibleCount: LongInt;
+{ The items' area: inside the bevel, less the bars shown. }
+function TListBox.InnerArea: TRectangle;
 begin
-  Result := (RectangleHeight(PixelBounds) - 2 * BevelWidth) div ItemHeight;
+  Result := MakeRectangle(BevelWidth, BevelWidth, RectangleWidth(PixelBounds) - 2 * BevelWidth,
+    RectangleHeight(PixelBounds) - 2 * BevelWidth);
+  if FScrollBar.Visible then
+    if ScrollBarOnLeft then
+      Result.Left := Result.Left + RectangleWidth(FScrollBar.PixelBounds)
+    else
+      Result.Right := Result.Right - RectangleWidth(FScrollBar.PixelBounds);
+  if FSideBar.Visible then
+    Result.Bottom := Result.Bottom - RectangleHeight(FSideBar.PixelBounds);
+end;
+
+procedure TListBox.MeasureItems;
+var
+  Index, Height: LongInt;
+begin
+  if FHeightsValid and (FHeightsScale = DisplayScale) and (Length(FHeights) = FItems.Count) then
+    Exit;
+  SetLength(FHeights, FItems.Count);
+  for Index := 0 to FItems.Count - 1 do
+  begin
+    Height := ItemHeight;
+    FOnMeasureItem(Self, Index, Height);
+    if Height < 1 then
+      Height := 1;
+    FHeights[Index] := Height;
+  end;
+  FHeightsValid := True;
+  FHeightsScale := DisplayScale;
+end;
+
+function TListBox.ItemHeightOf(Index: LongInt): LongInt;
+begin
+  if not Assigned(FOnMeasureItem) or (Index < 0) or (Index >= FItems.Count) then
+    Exit(ItemHeight);
+  MeasureItems;
+  Result := FHeights[Index];
+end;
+
+procedure TListBox.LooksChanged;
+begin
+  FHeightsValid := False;
+  inherited LooksChanged;
+end;
+
+procedure TListBox.ItemHeightsChanged;
+begin
+  FHeightsValid := False;
+  RequestLayout;
+  Invalidate;
+end;
+
+procedure TListBox.SetOnMeasureItem(Value: TListMeasureItemEvent);
+begin
+  FOnMeasureItem := Value;
+  ItemHeightsChanged;
+end;
+
+procedure TListBox.SetColumns(Value: LongInt);
+begin
+  if Value < 0 then
+    Value := 0;
+  if Value = FColumns then
+    Exit;
+  FColumns := Value;
+  FTopIndex := 0;
+  FScrollLeft := 0;
+  RequestLayout;
+  Invalidate;
+end;
+
+procedure TListBox.SetHorizontalExtent(Value: LongInt);
+begin
+  if Value < 0 then
+    Value := 0;
+  if Value = FHorizontalExtent then
+    Exit;
+  FHorizontalExtent := Value;
+  FScrollLeft := 0;
+  RequestLayout;
+  Invalidate;
+end;
+
+function TListBox.RowsPerColumn: LongInt;
+begin
+  Result := RectangleHeight(InnerArea) div ItemHeight;
   if Result < 1 then
     Result := 1;
 end;
 
+function TListBox.ColumnWidth: LongInt;
+begin
+  Result := RectangleWidth(InnerArea) div FColumns;
+  if Result < 1 then
+    Result := 1;
+end;
+
+{ Columns the items fill (with Columns). }
+function TListBox.ColumnCount: LongInt;
+begin
+  Result := (FItems.Count + RowsPerColumn - 1) div RowsPerColumn;
+end;
+
+function TListBox.ExtentPixels: LongInt;
+begin
+  Result := Scaled(FHorizontalExtent);
+end;
+
+function TListBox.VisibleCount: LongInt;
+var
+  Index, Room: LongInt;
+begin
+  if FColumns > 0 then
+    Exit(RowsPerColumn * FColumns);
+  if not Assigned(FOnMeasureItem) then
+  begin
+    Result := RectangleHeight(InnerArea) div ItemHeight;
+    if Result < 1 then
+      Result := 1;
+    Exit;
+  end;
+  { The whole items from the top one down. }
+  Result := 0;
+  Room := RectangleHeight(InnerArea);
+  Index := FTopIndex;
+  while (Index < FItems.Count) and (ItemHeightOf(Index) <= Room) do
+  begin
+    Dec(Room, ItemHeightOf(Index));
+    Inc(Result);
+    Inc(Index);
+  end;
+  if Result < 1 then
+    Result := 1;
+end;
+
+{ The highest top index that still fills the list: the last item at
+  the bottom. }
+function TListBox.LastTopIndex: LongInt;
+var
+  Room: LongInt;
+begin
+  if FColumns > 0 then
+  begin
+    Result := (ColumnCount - FColumns) * RowsPerColumn;
+    if Result < 0 then
+      Result := 0;
+    Exit;
+  end;
+  if not Assigned(FOnMeasureItem) then
+  begin
+    Result := FItems.Count - RectangleHeight(InnerArea) div ItemHeight;
+    if Result < 0 then
+      Result := 0;
+    Exit;
+  end;
+  Result := FItems.Count;
+  Room := RectangleHeight(InnerArea);
+  while (Result > 0) and (ItemHeightOf(Result - 1) <= Room) do
+  begin
+    Dec(Result);
+    Dec(Room, ItemHeightOf(Result));
+  end;
+end;
+
 function TListBox.ItemAt(Y: LongInt): LongInt;
 begin
-  Result := FTopIndex + (Y - BevelWidth) div ItemHeight;
-  if (Y < BevelWidth) or (Result >= FItems.Count) then
+  Result := ItemAtPoint(InnerArea.Left + 1, Y);
+end;
+
+function TListBox.ItemAtPoint(X, Y: LongInt): LongInt;
+var
+  Inner: TRectangle;
+  Column, Row, Top: LongInt;
+begin
+  Result := -1;
+  Inner := InnerArea;
+  if (Y < Inner.Top) or (Y >= Inner.Bottom) then
+    Exit;
+  if FColumns > 0 then
+  begin
+    if (X < Inner.Left) or (X >= Inner.Right) then
+      Exit;
+    Column := (X - Inner.Left) div ColumnWidth;
+    Row := (Y - Inner.Top) div ItemHeight;
+    if Row >= RowsPerColumn then
+      Exit;
+    Result := FTopIndex + Column * RowsPerColumn + Row;
+  end
+  else if Assigned(FOnMeasureItem) then
+  begin
+    Top := Inner.Top;
+    Result := FTopIndex;
+    while (Result < FItems.Count) and (Y >= Top + ItemHeightOf(Result)) do
+    begin
+      Inc(Top, ItemHeightOf(Result));
+      Inc(Result);
+    end;
+  end
+  else
+    Result := FTopIndex + (Y - Inner.Top) div ItemHeight;
+  if (Result < 0) or (Result >= FItems.Count) then
     Result := -1;
 end;
 
 procedure TListBox.Layout;
 var
-  Width: LongInt;
+  Width, Side: LongInt;
 begin
   Width := Scaled(Theme.ScrollBarWidth);
+  { Which bars are wanted decides where they go (UpdateScrollBar), so
+    once to decide and once to place. }
+  UpdateScrollBar;
+  if FSideBar.Visible then
+    Side := Width
+  else
+    Side := 0;
   { The scroll bar inside the bevel, along the right (the left with
     ScrollBarOnLeft; a right-to-left list mirrors its children, so the
     place given is the other one then). }
   if ScrollBarOnLeft xor RightToLeft then
     FScrollBar.AssignBounds(Unscaled(BevelWidth), Unscaled(BevelWidth), Unscaled(Width),
-      Unscaled(RectangleHeight(PixelBounds) - 2 * BevelWidth))
+      Unscaled(RectangleHeight(PixelBounds) - 2 * BevelWidth - Side))
   else
     FScrollBar.AssignBounds(Unscaled(RectangleWidth(PixelBounds) - BevelWidth - Width), Unscaled(BevelWidth),
-      Unscaled(Width), Unscaled(RectangleHeight(PixelBounds) - 2 * BevelWidth));
+      Unscaled(Width), Unscaled(RectangleHeight(PixelBounds) - 2 * BevelWidth - Side));
+  { The bottom bar inside the bevel, below the items. }
+  FSideBar.AssignBounds(Unscaled(BevelWidth), Unscaled(RectangleHeight(PixelBounds) - BevelWidth - Width),
+    Unscaled(RectangleWidth(PixelBounds) - 2 * BevelWidth), Unscaled(Width));
   UpdateScrollBar;
   inherited Layout;
 end;
 
 procedure TListBox.UpdateScrollBar;
 var
-  Needed: Boolean;
+  Needed, SideNeeded: Boolean;
+  Room: LongInt;
 begin
-  Needed := FItems.Count > VisibleCount;
+  if FColumns > 0 then
+  begin
+    { Columns scroll sideways; there is no vertical bar. }
+    if FScrollBar.Visible then
+      FScrollBar.Visible := False;
+    SideNeeded := ColumnCount > FColumns;
+    if FSideBar.Visible <> SideNeeded then
+      FSideBar.Visible := SideNeeded;
+    FSideBar.SetRange(0, ColumnCount, FColumns);
+    FSideBar.Position := FTopIndex div RowsPerColumn;
+    Exit;
+  end;
+  Room := RectangleWidth(PixelBounds) - 2 * BevelWidth;
+  if FScrollBar.Visible then
+    Dec(Room, RectangleWidth(FScrollBar.PixelBounds));
+  SideNeeded := (FHorizontalExtent > 0) and (ExtentPixels > Room);
+  if FSideBar.Visible <> SideNeeded then
+    FSideBar.Visible := SideNeeded;
+  if SideNeeded then
+  begin
+    FSideBar.SetRange(0, ExtentPixels, Room);
+    if FScrollLeft > ExtentPixels - Room then
+      FScrollLeft := ExtentPixels - Room;
+    FSideBar.Position := FScrollLeft;
+  end
+  else
+    FScrollLeft := 0;
+  Needed := LastTopIndex > 0;
   FScrollBar.SetRange(0, FItems.Count, VisibleCount);
   FScrollBar.Position := FTopIndex;
   if FScrollBar.Visible <> Needed then
@@ -436,20 +720,43 @@ end;
 
 function TListBox.ItemRectangle(Index: LongInt): TRectangle;
 var
-  Left: LongInt;
-  Right: LongInt;
+  Inner: TRectangle;
+  Offset, Column, Row, Top, Step, Width: LongInt;
 begin
-  Left := BevelWidth;
-  Right := RectangleWidth(PixelBounds) - BevelWidth;
-  if FScrollBar.Visible and ScrollBarOnLeft then
-    Left := Left + RectangleWidth(FScrollBar.PixelBounds)
-  else if FScrollBar.Visible then
-    Right := Right - RectangleWidth(FScrollBar.PixelBounds);
-  Result := MakeRectangle(Left, BevelWidth + (Index - FTopIndex) * ItemHeight, Right - Left, ItemHeight);
+  Inner := InnerArea;
+  if FColumns > 0 then
+  begin
+    Offset := Index - FTopIndex;
+    { Floor division: items before the top lie in columns to the left. }
+    if Offset >= 0 then
+      Column := Offset div RowsPerColumn
+    else
+      Column := -((-Offset + RowsPerColumn - 1) div RowsPerColumn);
+    Row := Offset - Column * RowsPerColumn;
+    Exit(MakeRectangle(Inner.Left + Column * ColumnWidth, Inner.Top + Row * ItemHeight, ColumnWidth, ItemHeight));
+  end;
+  Width := RectangleWidth(Inner);
+  if (FHorizontalExtent > 0) and (ExtentPixels > Width) then
+    Width := ExtentPixels;
+  if Assigned(FOnMeasureItem) then
+  begin
+    Top := Inner.Top;
+    if Index >= FTopIndex then
+    begin
+      for Step := FTopIndex to Index - 1 do
+        Inc(Top, ItemHeightOf(Step));
+    end
+    else
+      for Step := Index to FTopIndex - 1 do
+        Dec(Top, ItemHeightOf(Step));
+    Exit(MakeRectangle(Inner.Left - FScrollLeft, Top, Width, ItemHeightOf(Index)));
+  end;
+  Result := MakeRectangle(Inner.Left - FScrollLeft, Inner.Top + (Index - FTopIndex) * ItemHeight, Width, ItemHeight);
 end;
 
 procedure TListBox.ItemsChanged(Sender: TObject);
 begin
+  FHeightsValid := False;
   KeepChoicesInStep;
   if FItemIndex >= FItems.Count then
     FItemIndex := FItems.Count - 1;
@@ -467,8 +774,25 @@ begin
   end;
 end;
 
+procedure TListBox.SideBarMoved;
+begin
+  if FColumns > 0 then
+    SetTopIndex(FSideBar.Position * RowsPerColumn)
+  else if FSideBar.Position <> FScrollLeft then
+  begin
+    FScrollLeft := FSideBar.Position;
+    Invalidate;
+  end;
+end;
+
 procedure TListBox.ReceiveMessage(var Message: TPostedMessage);
 begin
+  if (Message.Code = MessageNotify) and (TControl(Message.Parameter1) = FSideBar) then
+  begin
+    if Message.Parameter2 = NotifyChanged then
+      SideBarMoved;
+    Exit;
+  end;
   if (Message.Code = MessageNotify) and (TControl(Message.Parameter1) = FScrollBar) then
   begin
     if Message.Parameter2 = NotifyChanged then
@@ -480,7 +804,10 @@ end;
 
 function TListBox.GetScrollInfo(Axis: TScrollAxis; out Info: TScrollInfo): Boolean;
 begin
-  Result := (Axis = AxisVertical) and FScrollBar.GetScrollInfo(Axis, Info);
+  if Axis = AxisHorizontal then
+    Result := FSideBar.Visible and FSideBar.GetScrollInfo(Axis, Info)
+  else
+    Result := (FColumns = 0) and FScrollBar.GetScrollInfo(Axis, Info);
 end;
 
 function TListBox.SetScrollInfo(Axis: TScrollAxis; const Info: TScrollInfo): Boolean;
@@ -492,21 +819,46 @@ end;
 
 procedure TListBox.SetTopIndex(Value: LongInt);
 begin
-  if Value > FItems.Count - VisibleCount then
-    Value := FItems.Count - VisibleCount;
+  if Value > LastTopIndex then
+    Value := LastTopIndex;
   if Value < 0 then
     Value := 0;
+  { With columns the top is the first item of a column. }
+  if FColumns > 0 then
+    Value := Value - Value mod RowsPerColumn;
   if Value = FTopIndex then
     Exit;
   FTopIndex := Value;
-  FScrollBar.Position := Value;
+  if FColumns > 0 then
+    FSideBar.Position := Value div RowsPerColumn
+  else
+    FScrollBar.Position := Value;
   Invalidate;
 end;
 
 procedure TListBox.EnsureVisible(Index: LongInt);
+var
+  Top: LongInt;
 begin
   if Index < FTopIndex then
     SetTopIndex(Index)
+  else if FColumns > 0 then
+  begin
+    if Index >= FTopIndex + VisibleCount then
+      SetTopIndex((Index div RowsPerColumn - FColumns + 1) * RowsPerColumn);
+  end
+  else if Assigned(FOnMeasureItem) then
+  begin
+    { Down until the item's bottom is inside. }
+    Top := FTopIndex;
+    while (Top < Index) and (ItemRectangle(Index).Bottom > InnerArea.Bottom) do
+    begin
+      Inc(Top);
+      FTopIndex := Top;
+    end;
+    FScrollBar.Position := FTopIndex;
+    Invalidate;
+  end
   else if Index >= FTopIndex + VisibleCount then
     SetTopIndex(Index - VisibleCount + 1);
 end;
@@ -535,23 +887,22 @@ end;
 
 procedure TListBox.Paint(var Canvas: TCanvas);
 var
-  Box: TRectangle;
-  Inner: TCanvas;
+  Box, Inner: TRectangle;
+  Clipped: TCanvas;
   Index: LongInt;
   Row: TRectangle;
-  Right: LongInt;
 begin
   Box := MakeRectangle(0, 0, RectangleWidth(PixelBounds), RectangleHeight(PixelBounds));
   DrawFieldBox(Canvas, Box, FieldColor, Focused, Enabled);
-  Row := ItemRectangle(FTopIndex);
-  Inner := Canvas;
-  NarrowCanvasClip(Inner, MakeRectangle(Row.Left, BevelWidth, RectangleWidth(Row), RectangleHeight(Box) - 2 * BevelWidth));
+  Inner := InnerArea;
+  Clipped := Canvas;
+  NarrowCanvasClip(Clipped, Inner);
   for Index := FTopIndex to FItems.Count - 1 do
   begin
     Row := ItemRectangle(Index);
-    if Row.Top >= RectangleHeight(Box) then
+    if (Row.Top >= Inner.Bottom) or (Row.Left >= Inner.Right) then
       Break;
-    PaintItem(Inner, Index, Row);
+    PaintItem(Clipped, Index, Row);
   end;
 end;
 
@@ -621,7 +972,7 @@ var
 begin
   if Button <> ButtonLeft then
     Exit;
-  Index := ItemAt(Y);
+  Index := ItemAtPoint(X, Y);
   if Index < 0 then
     Exit;
   Now := UptimeMilliseconds;
@@ -641,7 +992,10 @@ end;
 
 procedure TListBox.Wheel(Steps: LongInt);
 begin
-  SetTopIndex(FTopIndex - Steps * 3);
+  if FColumns > 0 then
+    SetTopIndex(FTopIndex - Steps * RowsPerColumn)
+  else
+    SetTopIndex(FTopIndex - Steps * 3);
 end;
 
 function TListBox.KeyDown(Code, Character, Modifiers: LongWord): Boolean;
@@ -652,6 +1006,16 @@ begin
     case Code of
       KeyArrowUp: MoveFocusTo(FItemIndex - 1, Modifiers);
       KeyArrowDown: MoveFocusTo(FItemIndex + 1, Modifiers);
+      KeyArrowLeft:
+        if FColumns > 0 then
+          MoveFocusTo(FItemIndex - RowsPerColumn, Modifiers)
+        else
+          Result := False;
+      KeyArrowRight:
+        if FColumns > 0 then
+          MoveFocusTo(FItemIndex + RowsPerColumn, Modifiers)
+        else
+          Result := False;
       KeyPageUp: MoveFocusTo(FItemIndex - VisibleCount, Modifiers);
       KeyPageDown: MoveFocusTo(FItemIndex + VisibleCount, Modifiers);
       KeyHome: MoveFocusTo(0, Modifiers);
@@ -670,6 +1034,16 @@ begin
   case Code of
     KeyArrowUp: ItemIndex := FItemIndex - 1;
     KeyArrowDown: ItemIndex := FItemIndex + 1;
+    KeyArrowLeft:
+      if FColumns > 0 then
+        ItemIndex := Max(FItemIndex - RowsPerColumn, 0)
+      else
+        Result := False;
+    KeyArrowRight:
+      if FColumns > 0 then
+        ItemIndex := Min(FItemIndex + RowsPerColumn, FItems.Count - 1)
+      else
+        Result := False;
     KeyPageUp: ItemIndex := FItemIndex - VisibleCount;
     KeyPageDown: ItemIndex := FItemIndex + VisibleCount;
     KeyHome: ItemIndex := 0;
