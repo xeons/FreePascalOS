@@ -428,7 +428,7 @@ here: the devel/lazarus port builds lazbuild, LazUtils, CodeTools,
 BuildIntf, the IDE's configuration packages and the LCL with its
 `nogui` widget set for FreePascalOS, and on the system lazbuild builds
 projects with `/bin/fpc`, compiling the packages they require first
-(docs/Lazarus.md, "Building"). The port's 21 patches give Lazarus
+(docs/Lazarus.md, "Building"). The port's patches (48, with the widget set's) give Lazarus
 branches of its own for the system where it asks for Unix or Windows:
 
 - LazUtils: `freepascaloslazfileutils.inc` (file names and sizes,
@@ -448,9 +448,9 @@ branches of its own for the system where it asks for Unix or Windows:
   name (Sys.Information), absolute paths and links in the search path
   code, `FreePascalOS` in the build dialog's systems;
 - the LCL: OpenURL and OpenDocument on the system's desktop programs
-  (the Browser, Files, Notepad, the Image Viewer), `nogui` as the
-  default widget set until the system's exists, `/` as the file
-  dialogs' root, the property storages in the home folder.
+  (the Browser, Files, Notepad, the Image Viewer), `freepascalos` as
+  the default widget set, `/` as the file dialogs' root, the property
+  storages in the home folder.
 
 Where a Unix branch was right (paths written as on Unix, symbolic
 links, the home folder), the patch says why. lazbuild for the system is
@@ -460,35 +460,52 @@ the IDE will be built, `lazbuild --os=freepascalos --ws=freepascalos
 --compiler=build/toolchain/ppcx64 ide/lazarus.lpi` with
 `PPC_CONFIG_PATH` set.
 
+Done too: **the LCL's widget set over libwindowing and libcontrols**
+(`lcl/interfaces/freepascalos`, `LCLPlatform` `lpFreePascalOS`, the
+target's default and in CodeTools' combinations), in the port's
+patches. docs/Lazarus.md was its brief, and now also says what it
+implements:
+
+- a `TWidgetSet` descendant whose loop is libwindowing's (with the
+  idle hook, timers on `Controls.Timers`, handles to watch, messages
+  posted from any thread);
+- handles that are native controls, whose events become `LM_*`
+  messages, with keys going to the LCL first so its shortcuts, actions
+  and dialog keys win;
+- device contexts and GDI objects over libdrawing (smoothed strokes
+  with widths, caps, joins and dashes, coverage fills, hatches,
+  regions, raw images in BGRA, masks, inverting raster operations) and
+  text over libfont;
+- the clipboard and primary selection, monitors, metrics, cursors and
+  pointer pictures, the caret, and theme services that paint the
+  LCL-drawn buttons, check marks and arrows with libcontrols' own
+  painting;
+- a `TWS*` class for forms (border styles, title buttons, stay on top,
+  taskbar, icons, owners, opacity, shapes, size limits, modal loops,
+  MDI on `TMdiArea`), the standard controls, check lists, spin edits,
+  bit buttons, page controls, list views, status bars, progress and
+  track bars, the calendar, the tray icon, menus and popup menus, and
+  the common dialogs. Every other LCL class gets the LCL's own `TWS*`
+  class, because the LCL needs one per class.
+
+The classes the LCL draws on every widget set (tree views, tool bars,
+grids, panels, speed buttons, up-downs, header controls) run on
+libcontrols' canvas control. The port builds the LCL with it and five
+samples (`lclcontrols`, `lclpaint`, `lclpages`, `lclmenus`, `lclmdi`),
+which it installs. lazbuild on the system builds LCL programs with
+`/bin/fpc`. `make lcl-test` (`scripts/test-lcl.py`) drives the samples
+with keys and the pointer in the graphical session, and a coretest line
+starts one under a display server. The libraries gained list view
+columns inserted and deleted anywhere, and their units are now staged
+for the native compiler on x86-64.
+
 What is left:
 
-- **A widget set over libwindowing and libcontrols** (`lcl/interfaces/
-  freepascalos`, `LCLPlatform` `lpFreePascalOS`): a `TWidgetSet`
-  descendant and the `TWS*` classes mapping forms to libwindowing's
-  windows and the standard controls to libcontrols' (buttons, edits,
-  memos, lists, trees, menus, dialogs, scroll bars), the LCL's `TCanvas`
-  and GDI calls (`LCLIntf`: device contexts, pens, brushes, fonts,
-  regions, bitmaps) onto libdrawing's surfaces and libfont, the message
-  loop onto the display server's events, the clipboard, timers, the
-  cursor, and DPI from the display's scale; then `lpFreePascalOS` as
-  the default (`lclplatformdef.pas`, `nogui` for now) and in the
-  combinations. docs/Lazarus.md is the widgetset's brief: the table from each
-  LCL class, `TWS*` method and LCLIntf call to the native control and
-  member that implements it, what the native libraries gained for it
-  (every control's own colour and font, the pointer's every event with
-  click counts, the wheel's axis, focus moves, capture, reparenting,
-  the Tab order, pixel placement, scroll info and a caret; canvas
-  controls for what the LCL draws itself; multi-select and owner-drawn
-  lists, editable combo boxes, mixed check boxes, toggle and picture
-  buttons, virtual and checkable list views; window flags that change,
-  size limits, window states, frame extents, registered clipboard
-  formats, the pointer's place, an idle hook and a split modal loop;
-  then window opacity and shapes, moving the pointer, custom pointer and
-  tray icon pictures, font families by name with their own italics,
-  styled font and multi-file dialogs, upright and reversed sliders and
-  progress bars, side tabs, MDI, right-to-left controls, the primary
-  selection and the drivers' horizontal wheel), and what it emulates and
-  why.
+- **The IDE** (`ide/lazarus.lpi` built the way lazbuild is): SynEdit,
+  docking, the form designer's drawing and handles, `TOpenGLControl`
+  (an `LCLOpenGL` backend on Mesa) and drag and drop between programs.
+  docs/Lazarus.md, "What the IDE stage needs", lists what the widget
+  set has to gain for them.
 - **Debugging**: the IDE's debugger needs either GDB (a port) or FpDebug
   taught the system's process control: stopping another process,
   reading and writing its memory and registers, breakpoints and single

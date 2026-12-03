@@ -1,4 +1,9 @@
-# Lazarus: the brief for the FreePascalOS widgetset
+# Lazarus: the FreePascalOS widget set
+
+The LCL's FreePascalOS widget set exists: "The widget set as built"
+below says what it implements and what not, "LCL programs for the
+system" how to build them, and "What the IDE stage needs" what comes
+next. The rest of the document is the brief it was written from.
 
 This is the brief for the stage that writes the LCL widgetset,
 `lcl/interfaces/freepascalos` (`LCLPlatform` `lpFreePascalOS`). The
@@ -16,7 +21,10 @@ The document has these parts:
   and member that implements it;
 - what this stage added to the native libraries;
 - what the widgetset is left to emulate, and why;
-- what was added for the gaps the first round left, and the later work.
+- what was added for the gaps the first round left, and the later work;
+- the widget set as built, LCL programs for the system, and what the
+  IDE stage needs;
+- building the Lazarus port, and the tests.
 
 Lazarus 4.8's sources are the reference. They are read, never copied.
 
@@ -638,10 +646,307 @@ display server and the guest: windows, painting, focus, the caret and
 the controls' events. Check it in the guest with the controls tour, and
 later with the widgetset's own tests.
 
+## The widget set as built
+
+The widget set is in the Lazarus port's patches
+(`ports/devel/lazarus/patches/patch-lcl_interfaces_freepascalos_*`):
+about 15,000 lines in `lcl/interfaces/freepascalos`, laid out as the
+other widget sets are.
+
+| Unit | What |
+|---|---|
+| `interfaces.pp` | `CreateWidgetset(TFreePascalOSWidgetSet)`: the unit every LCL program names first. |
+| `fposint.pp` with `fposobject.inc` | `TFreePascalOSWidgetSet`: the application, the loop, timers, handles to watch, posted messages, system colours, theme services. |
+| `fposwinapi(h).inc` | The WinAPI calls on windows: places, states, focus, capture, properties, invalidation, scrolling, the caret, the cursor, keys, messages, monitors, metrics, message boxes. |
+| `fposgdiapi(h).inc` | The WinAPI calls on device contexts and GDI objects, raw images, the clipboard, icons, fonts. |
+| `fposlclintf(h).inc` | Handles to watch, `PromptUser`. |
+| `fposobjects.pas` | Device contexts (`TFposDeviceContext`) and GDI objects (pens, brushes, fonts, bitmaps, regions) over libdrawing. |
+| `fposwidgets.pas` | Handles (`TFposWidget`): the LCL control, its native control, the events turned into `LM_*` messages; forms' windows (`TFposFormWindow`), MDI children. |
+| `fposproc.pp` | Virtual keys, shift states, cursors, colours. |
+| `fposthemes.pas` | `TFposThemeServices`: the parts the LCL draws itself in the system's own painting. |
+| `fposwsfactory.pas` | Which `TWS*` class serves each LCL class. |
+| `fposwscontrols.pp`, `fposwsforms.pp`, `fposwsstdctrls.pp`, `fposwsbuttons.pp`, `fposwsspin.pp`, `fposwschecklst.pp`, `fposwscomctrls.pp`, `fposwsextctrls.pp`, `fposwscalendar.pp`, `fposwsmenus.pp`, `fposwsdialogs.pp` | The `TWS*` classes. |
+
+`lclplatformdef.pas` has `lpFreePascalOS` ("freepascalos", shown as
+"FreePascalOS"), the default widget set when the target is
+FreePascalOS. CodeTools lists `x86_64-` and
+`aarch64-freepascalos-freepascalos`, and `lcl/interfaces/lcl.lpk`
+picks `freepascalos` for the target and offers it among the
+`LCLWidgetType` values.
+
+### Every LCL class needs a widget set class
+
+The LCL gives a class with no `TWS*` registration its nearest
+registered ancestor's class (wslclclasses.pp). That ancestor's VMT is
+shorter than the class's own `TWS*` class, so a call such as
+`TWSCustomEditClass(WidgetSetClass).SetMaxLength` runs past its end.
+The factory therefore registers the LCL's own `TWS*` class
+(`TWSCustomEdit` and the like) for every LCL class that has no class
+of the widget set's. The LCL then copies that class's VMT and puts in
+the widget set's overrides by name.
+
+The one exception is `TCustomUpDown`. It asks whether any
+`TWSCustomUpDown` is registered and, if one is, expects a native
+up-down and makes no buttons of its own. It is left unregistered, and
+the LCL draws its buttons through the theme services.
+
+### The application and the loop
+
+- `AppInit` connects to the display server. It takes the main
+  display's DPI and scale (`Screen.PixelsPerInch`; `Application.Scaled`
+  programs grow by it) and turns off `QuitWhenLastWindowCloses`, since
+  the LCL decides when to end.
+- `AppProcessMessages` serves what has come
+  (`ProcessPendingEvents`, with `CheckSynchronize`).
+- `AppWaitMessage` waits (`WaitForEvents`).
+- A native modal loop (a native dialog's) calls the LCL's `Idle`, so
+  timers and idle handlers keep running under native dialogs.
+- `WakeMainThread` posts a message, so `TThread.Synchronize` and
+  `QueueAsyncCall` wake the loop from any thread.
+- `CreateTimer` makes a `Controls.Timers.TTimer`. All timers share one
+  kernel timer.
+- `AddEventHandler`, `AddPipeEventHandler` and `AddProcessEventHandler`
+  map to `WatchHandle`. A process handle stops being watched when it
+  ends.
+- `PostMessage` to a handle goes through libwindowing's posted messages
+  (any thread) and is delivered when its control still exists.
+  `SendMessage` delivers at once.
+- `AppMinimize`, `AppRestore` and `AppBringToFront` act on every form.
+  `AppRemoveStayOnTopFlags` and `AppRestoreStayOnTopFlags` act on the
+  stay-on-top forms.
+
+### Handles and messages
+
+A handle is a `TFposWidget`: the LCL control, the native control that
+stands for it in its parent (its `Tag` points back), and the native
+control children go into (`ClientControl`).
+
+- The pointer: `OnPointerDown` gives `LM_*BUTTONDOWN`, or
+  `LM_*DBLCLK` (`ClickCount` 2 to 4: `ssDouble`, `ssTriple`, `ssQuad`).
+  The pointer's other events (up, move, enter, leave) give theirs.
+- The wheel gives `LM_MOUSEWHEEL` and `LM_MOUSEHWHEEL` (120 per step,
+  screen coordinates). The LCL's answer decides whether the native
+  control scrolls too.
+- Focus moves give `LM_SETFOCUS` and `LM_KILLFOCUS`; context menus give
+  `LM_CONTEXTMENU`.
+- Painting: on the controls the LCL draws and on containers,
+  `LM_PAINT` comes with a device context over the native canvas, its
+  origin at the LCL's client origin. Graphic controls are painted under
+  the native children.
+- Scroll bars of canvas controls give `LM_HSCROLL` and `LM_VSCROLL`.
+- Keys go to the form's window first (`TFposFormWindow.KeyDown`),
+  unless a pop-up or the menu bar's keyboard mode has them:
+  1. `CN_KEYDOWN`: KeyPreview, shortcuts, actions, Tab and the dialog
+     keys;
+  2. `LM_KEYDOWN`;
+  3. `IntfUTF8KeyPress`;
+  4. `CN_CHAR` and `LM_CHAR`.
+
+  Only what the LCL leaves reaches the native control. So the LCL's
+  shortcuts, `TAction`s, `KeyPreview`, `OnKeyPress` filters and default
+  and cancel buttons win, and native edits type what is left. Key-up
+  gives `CN_KEYUP` and `LM_KEYUP`.
+- Virtual keys come from scan codes (`fposproc.pp`). Letters and digits
+  follow what the layout typed, and the number pad follows Num Lock.
+- Forms: the close button gives `LM_CLOSEQUERY` (the default, freeing
+  the window, never runs). Activation gives `LM_ACTIVATE`. A state
+  change gives `LM_SIZE` with `SIZE_MINIMIZED`, `SIZE_MAXIMIZED` or
+  `SIZE_RESTORED`. A move or resize by the user gives `LM_SIZE` and
+  `LM_MOVE`, and a scale change gives `LM_DPICHANGED`.
+- Coordinates: a control's client coordinates start at its native
+  client area (inside a frame, a group box's caption, scroll bars). For
+  a scrolling control (`TScrollingWinControl`) they are moved by the
+  LCL's scroll position, and `ScrollBy` places its windowed children
+  again. Screen coordinates are pixels at the main display's scale.
+
+### LCLIntf and the WinAPI calls
+
+| Area | What is there |
+|---|---|
+| Device contexts | `BeginPaint`, `EndPaint`, `GetDC` (a control: its window's surface clipped to it and its parents; 0: a memory context), `ReleaseDC` (invalidates what was drawn), `CreateCompatibleDC`, `DeleteDC`, `SaveDC`, `RestoreDC` (pens, brushes, fonts, bitmap, clip, colours, modes, origins), `GetDeviceCaps`, `GetDeviceSize`, `GetDCOriginRelativeToWindow`. |
+| Objects | Pens (`CreatePenIndirect`, `ExtCreatePen` with caps, joins and user dashes), brushes (solid, null, hatched, pattern), fonts (`CreateFontIndirect(Ex)`: family by name, `monospace`/fixed pitch, size from `lfHeight` at the screen's DPI, bold, italic, underline, strike-out), bitmaps (`CreateBitmap` incl. 1-bit masks, `CreateCompatibleBitmap`), `SelectObject`, `DeleteObject` (deferred while selected), `GetStockObject`, `GetCurrentObject`, `GetObject` (`DIBSECTION` of a bitmap). |
+| Regions and clipping | `CreateRectRgn`, `CreateEllipticRgn`, `CreatePolygonRgn` (both fill rules; round-rect regions through the LCL's default), `CombineRgn` (all modes), `OffsetRgn`, `GetRgnBox`, `PtInRegion`, `RectInRegion`, `EqualRgn`, `SetRectRgn`, `FillRgn`, `PaintRgn`, `SelectClipRgn`, `ExtSelectClipRgn`, `IntersectClipRect`, `ExcludeClipRect`, `GetClipBox`, `GetClipRgn`, `RectVisible`. |
+| Origins | `SetWindowOrgEx`, `SetViewportOrgEx`, `MoveWindowOrgEx` and their getters; only `MM_TEXT`. |
+| Drawing | `FillRect`, `FrameRect`, `Rectangle`, `RoundRect`, `Ellipse`, `Polygon`, `Polyline`, `PolyBezier`, `Arc`, `Pie`, `Chord` and the radial and angle forms, `LineTo`, `MoveToEx`, `DrawFocusRect`, `DrawEdge`, `Frame3d`, `DrawFrameControl`, `GradientFill` (the LCL's). Lines and outlines are libdrawing's strokes (widths, caps, joins, dashes), smoothed, through pixel centres so one-pixel lines along an axis stay sharp. Fills are coverage fills. `SetROP2` with `R2_NOT`, `R2_XORPEN` and `R2_NOTXORPEN` inverts pixels. |
+| Text | `TextOut`, `ExtTextOut` (clipping, opaque box, per-character advances, alignment incl. baseline), `GetTextExtentPoint`, `GetTextExtentExPoint` (partial widths, fit count), `GetTextMetrics`, `SetTextColor`, `SetBkColor`, `SetBkMode`, `FontIsMonoSpace`, `EnumFontFamiliesEx` (every family installed, its four styles when one is named); `DrawText` is the LCL's over these. |
+| Bitmaps | `BitBlt`, `StretchBlt`, `StretchMaskBlt` (a mask's set pixels transparent; a bitmap with alpha blended; `BLACKNESS`, `WHITENESS`, `DSTINVERT`, `PATINVERT`, `PATCOPY`), `RawImage_QueryDescription` / `DescriptionFromDevice` / `DescriptionFromBitmap` (32-bit BGRA top-down), `RawImage_CreateBitmaps` (copied as they are when they have that layout, converted through `TLazIntfImage` otherwise; masks kept as 1-bit bitmaps), `RawImage_FromBitmap`, `RawImage_FromDevice`, `DCGetPixel`, `DCSetPixel`. |
+| Icons and cursors | `CreateIconIndirect` (an icon: a bitmap with the mask turned into alpha; a cursor: a pointer picture of the display server, `CreatePointerPicture`), `GetIconInfo`, `DestroyIcon`, `CreateStandardCursor` (the brief's table), `SetCursor` (`Screen.Cursor`: `PointerShapeOverride` on every form), `DestroyCursor`, `GetCursorPos`, `SetCursorPos`. |
+| Windows | `GetClientRect`, `GetClientBounds`, `GetWindowRect`, `GetWindowSize`, `GetWindowRelativePosition`, `SetWindowPos` (z-order, topmost, show and hide), `ShowWindow` (all states), `IsWindow`, `IsWindowVisible`, `IsWindowEnabled`, `EnableWindow`, `IsIconic`, `IsZoomed`, `GetParent`, `SetParent`, `ClientToScreen`, `ScreenToClient`, `WindowFromPoint` (the program's own forms), `GetProp`, `SetProp`, `RemoveProp`, `GetWindowLong` / `SetWindowLong` (style, user data), `GetLCLOwnerObject`, `InvalidateRect`, `InvalidateRgn`, `RedrawWindow`, `UpdateWindow`. |
+| Focus and capture | `GetFocus`, `SetFocus` (a control the LCL draws takes the focus when the LCL asks), `GetActiveWindow`, `SetActiveWindow`, `GetForegroundWindow`, `SetForegroundWindow`, `GetCapture`, `SetCapture`, `ReleaseCapture`. |
+| Scrolling | `SetScrollInfo`, `GetScrollInfo` (inclusive maxima, `SB_CTL` for scroll bars), `ShowScrollBar`, `EnableScrollBar`, `GetScrollBarSize`, `GetScrollbarVisible`, `ScrollWindowEx` (no blit: painted again; `SW_SCROLLCHILDREN` moves the children). |
+| The caret | `CreateCaret`, `DestroyCaret`, `SetCaretPos`, `SetCaretPosEx`, `GetCaretPos`, `ShowCaret`, `HideCaret`, `GetCaretRespondToFocus`; the window blinks it. |
+| Keys | `GetKeyState` from `HeldModifiers` and `HeldButtons` (both sides of Shift and Control alike; AltGr as `VK_RMENU`), `GetDoubleClickTime`. |
+| The clipboard | `ClipboardRegisterFormat` (built-in names, else registered with the server), `ClipboardFormatToMimeType`, `ClipboardGetData`, `ClipboardGetFormats`, `ClipboardGetOwnerShip` (rendered when asked), for `ctClipboard` and `ctPrimarySelection`. |
+| Monitors and metrics | `EnumDisplayMonitors`, `GetMonitorInfo` (work areas), `MonitorFromPoint`, `MonitorFromRect`, `MonitorFromWindow`, `GetDpiForMonitor`, `GetSystemMetrics` (screen, work area, scroll bars, captions, frames, icons, drag and double-click distances, monitors, mouse), `SystemParametersInfo` (`SPI_GETWORKAREA`, `SPI_GETWHEELSCROLLLINES`), `GetSysColor` and `GetSysColorBrush` (the theme's colours). |
+| Prompts | `MessageBox`, `PromptUser` (the LCL's `MessageDlg` and `QuestionDlg` when it uses the interface): `ShowChoiceBox`. |
+| Theme services | `TFposThemeServices` draws push buttons, tool buttons, check boxes, radio buttons, spin buttons, scroll arrows and header items with libcontrols' painting (`DrawButtonFaceLook`, `DrawFlatButtonFace`, `DrawCheckMarkHot`, `DrawArrowGlyph`), so `TSpeedButton`, `TToolButton`, `TUpDown`, grids' and trees' check boxes and `THeaderControl` look like the system's controls. |
+
+### The control classes
+
+| LCL | Widget set class | Native | Notes |
+|---|---|---|---|
+| `TWinControl`, `TCustomControl` | `TFposWSWinControl`, `TFposWSCustomControl` | `TCanvasControl` | Frame for `bsSingle`, erasing unless `csOpaque`, scroll bars the LCL drives, the focus when the LCL gives it; preferred sizes from native `PreferredSize`; `PaintTo` through `PaintAll`; bidi; z-order. |
+| `TScrollingWinControl`, `TScrollBox`, `TCustomFrame` | `TFposWSScrollingWinControl`, `TFposWSScrollBox`, `TFposWSCustomFrame` | `TCanvasControl` | Scrolled children moved by the LCL's position. |
+| `TCustomForm` | `TFposWSCustomForm` | `TFposFormWindow` with a client canvas control | Border styles and title buttons (`WindowFlagsForBorder`, changed at run time or the handle recreated), stay-on-top, taskbar, icon (`SetIconPictures`), popup parent (`Owner`), alpha blend (`Opacity`), shape (the mask's runs), constraints (`SetSizeLimits`), modal (`BeginModal`/`EndModal` around the LCL's loop); `Left`/`Top` are the frame's and `Width`/`Height` the client area's below the menu bar. |
+| `TCustomForm` (`fsMDIForm`, `fsMDIChild`) | `TFposWSCustomForm` | `TMdiArea`, `TFposMdiChildWidget` on `TMdiChild` | The area fills the client less aligned controls; the native close button becomes `CloseQuery`; size changes from tiling, cascading or dragging reach the LCL as `LM_SIZE` and `LM_MOVE`; `Cascade`, `Tile` (side by side: LCL 4.8 has no `TileMode`), `ArrangeIcons`, `Next`, `Previous`, `ActiveMDIChild`, `MDIChildCount`, `GetMDIChildren`, `GetClientHandle` (the form's own handle). |
+| `THintWindow` | `TFposWSHintWindow` | A frameless, never active, topmost window | The LCL paints it; it takes input while a form is modal. |
+| `TCustomEdit` | `TFposWSCustomEdit` | `TEditBox` | Max length, read-only, hint, alignment, numbers only, case, echo mode and password character, hide selection, selection and caret, undo, the clipboard; typing gives `CM_TEXTCHANGED`. |
+| `TCustomMemo` | `TFposWSCustomMemo` | `TTextEdit` | `Lines` is a `TStrings` over the native lines; selection through `OffsetOf`/`PositionOfOffset`; word wrap, tabs, returns, `AppendText`, undo, the clipboard. |
+| `TCustomListBox` | `TFposWSCustomListBox` | `TListBox` | A `TStrings` keeping the LCL's objects and mirroring every change; selection modes, top index, item rectangles, hit test, sorting, owner draw (`LM_DRAWLISTITEM` with a context over the native canvas); `LM_SELCHANGE`. |
+| `TCustomComboBox` | `TFposWSCustomComboBox` | `TComboBox` | Styles to `Editable` and `OnDrawItem`; edit calls on editable ones; `LM_CHANGED`, `LM_SELCHANGE`, `CBN_DROPDOWN`/`CBN_CLOSEUP`. |
+| `TCustomCheckBox`, `TToggleBox`, `TRadioButton` | `TFposWSCustomCheckBox`, `TFposWSToggleBox`, `TFposWSRadioButton` | `TCheckBox` (`AllowMixed`), `TButton` with `StaysDown`, `TRadioButton` | `LM_CHANGED`; alignment to `MarkOnRight`. |
+| `TCustomButton` | `TFposWSButton` | `TButton` | `LM_CLICKED`; `Default` sets the look, Enter stays the LCL's. |
+| `TCustomGroupBox` | `TFposWSCustomGroupBox` | `TGroupBox` | `ContentPadding` (frame and caption) makes the client area. |
+| `TCustomStaticText` | `TFposWSCustomStaticText` | `TLabel` in a `TPanel` | Sunken and single borders, alignment, accelerator character. |
+| `TCustomScrollBar` | `TFposWSScrollBar` | `TScrollBar` | Range, page, position, step; `LM_HSCROLL`/`LM_VSCROLL`. |
+| `TCustomBitBtn` | `TFposWSBitBtn` | `TButton` with a picture | The glyph in the widget's image list; layout and spacing. |
+| `TCustomFloatSpinEdit` (and `TSpinEdit`) | `TFposWSCustomFloatSpinEdit` | `TNumericUpDown` | Range, decimals, increment, value, empty value, editor enabled. |
+| `TCustomCheckListBox` | `TFposWSCustomCheckListBox` | `TCheckedListBox` | States with grayed; a toggle gives `LM_CHANGED` with the index. |
+| `TPageControl`, `TTabControl` | `TFposWSCustomTabControl` | `TTabControl` | Each `TTabSheet`'s handle adopted as a page; captions, index, tab side, `ShowTabs`, tab rectangles and hit test, hidden tabs; `TCN_SELCHANGING` (may refuse) then `TCN_SELCHANGE`. |
+| `TStatusBar` | `TFposWSStatusBar` | `TStatusBar` | Panels, simple text, size grip. |
+| `TListView` | `TFposWSCustomListView` | `TListView` | Columns inserted, deleted and moved; items, images, state images, checks, states; view styles, grid lines, headers, multi-select, owner data; `LVN_ITEMCHANGED`, `LVN_COLUMNCLICK`; rows follow the LCL's order after it sorts. |
+| `TProgressBar` | `TFposWSProgressBar` | `TProgressBar` | Range, position, marquee, vertical, reversed, text. |
+| `TTrackBar` | `TFposWSTrackBar` | `TSlider` | Range, page, ticks, orientation, reversed, selection; `LM_CHANGED`. |
+| `TCalendar` | `TFposWSCustomCalendar` | `TCalendar` | Date, limits, week numbers, first day; `LM_CHANGED`. |
+| `TCustomTrayIcon` | `TFposWSCustomTrayIcon` | `Windowing.Notifications` | The icon's picture (`ShowNotificationIconPicture`), hint, hiding, balloon hints as notifications, clicks and the popup menu. |
+| `TMainMenu`, `TPopupMenu`, `TMenuItem` | `TFposWSMainMenu`, `TFposWSPopupMenu`, `TFposWSMenuItem` | `TMenuBar`, `ShowPopupMenu`, `TMenuItem` | Items rebuilt where native menus only append; captions, shortcut text, visibility, checks and radio marks, enabled, right justified, icons; `LM_ACTIVATE` for a chosen item and for a submenu opening; the window grows by the menu bar. |
+| `TOpenDialog`, `TSaveDialog`, `TSelectDirectoryDialog`, `TColorDialog`, `TFontDialog` | `TFposWSOpenDialog` etc. | `Controls.FileDialog`, `TChooseFolderDialog`, `TColorDialog`, `ChooseControlFont` | Owned by the active form, in the native modal loop; filters, filter index, default extension, multi-select. |
+| `TTreeView`, `TToolBar`, `TToolButton`, `THeaderControl`, `TCustomPanel`, `TNotebook`, `TUpDown`, `TCustomGrid`, `TSpeedButton`, `TSplitter`, `TShape`, `TImage`, `TBevel`, `TPaintBox`, `TLabel` | The LCL's own (on `TFposWSCustomControl` where windowed) | `TCanvasControl` or the parent's canvas | Drawn by the LCL, as on every widget set; buttons and arrows through the theme services. |
+
+### Not done yet
+
+- Variable-height owner-drawn lists (one height, the LCL's
+  `ItemHeight`), list box columns and scroll width.
+- Check list headers and disabled items are kept by index and drawn
+  as ordinary items. Sorting a check list drops its checks.
+- Memo scroll-bar styles. The native vertical bar shows when needed.
+- List and tab image lists (`SetImageList`). There is no list view sort
+  arrow and no owner-drawn list view items.
+- Owner-drawn status bar panels, and a track bar's single ticks.
+- `TFindDialog` and `TReplaceDialog` use the LCL's own forms, not
+  `Controls.FindDialog`. `TTaskDialog` is the LCL's own too.
+- MDI menu merging, and MDI children's icons and taskbar entries.
+- Rotated text (`lfEscapement`), map modes other than `MM_TEXT`, world
+  transforms and radial gradient brushes.
+- Raster operations other than inverting.
+- `CreateDIBSection` and `GetDIBits`: the LCL's bitmaps go through raw
+  images instead.
+- Drag and drop between programs (`LM_DROPFILES`): the LCL's own drag
+  and drop inside a program works.
+- Accessibility (`TLazAccessibleObject`), and window shapes on child
+  controls.
+- A tray icon's own picture reaches `ShowNotificationIconPicture`, but
+  the desktop's notification area still draws its default "i".
+  `Server.Notifications` and `Desktop.NotificationArea` are the place
+  to look.
+
+### Native library changes made in this stage
+
+- `Controls.ListViewBase`: `InsertColumn`, `DeleteColumn`,
+  `SetColumnWidth`, a writable `ColumnCaption[]` and `InsertRow`. Without
+  them a column could only be appended, so the brief's plan of
+  rebuilding the columns was not workable. Existing programs see no
+  change.
+- `Controls.FontDialog`: in the full dialog, the sample moves down a
+  row so the Italic box no longer covers its caption.
+- `toolchain/fpc/fpc.mk`: on x86-64 the graphical libraries' units
+  (drawing, font, compression, image, configuration, windowing,
+  controls) are staged for the native compiler and the cross
+  configuration, because the widget set is built on them.
+- `ports/ports.mk`: `port-%` depends on the cross configuration
+  (`build/<arch>/user/fpc-cross/fpc.cfg`), which a fresh tree did not
+  have.
+
+## LCL programs for the system
+
+**On the build machine**, with the port built (`make port-lazarus`):
+
+```
+env PPC_CONFIG_PATH=build/amd64/user/fpc-cross \
+    build/amd64/ports/lazarus/host-lazbuild \
+    --lazarusdir=build/amd64/ports/lazarus/work/lazarus-lazarus_4_8 \
+    --os=freepascalos --cpu=x86_64 --ws=freepascalos \
+    --compiler=build/toolchain/ppcx64 myproject.lpi
+```
+
+lazbuild compiles LazUtils and the LCL with the widget set first, then
+the project. The program links against the system's libraries (libcontrols,
+libwindowing, libdrawing, libfont, libimage, libconfiguration,
+libcompression, libsystem). A project of the IDE's (an `.lpi` with
+`.lfm` forms) needs no change. Leave out `{$R *.res}`: lazbuild does
+not write a project resource file for this target.
+
+**On the system**, with the port installed (it is on the system disk):
+
+```
+cp -r /usr/local/share/lazarus/examples/lclpaint ~/lclpaint
+cd ~/lclpaint
+lazbuild lclpaint.lpi
+./lclpaint
+```
+
+lazbuild compiles the LCL and the widget set with `/bin/fpc` into
+`~/.lazarus/lib/...` the first time, then the project. Lazarus is
+installed with the widget set's sources, and `freepascalos` is the
+default widget set, so nothing has to be chosen.
+
+The samples, each in `/usr/local/share/lazarus/examples` built and as
+sources (`ports/devel/lazarus/files`):
+
+| Sample | What |
+|---|---|
+| `lclcontrols` | The standard controls: label, edit, button (default and cancel), check box, radio buttons in a group box, list box, combo box, memo, scroll bar, toggle box, static text, check list box, spin edits, bit button, a drawn paint box. |
+| `lclpages` | A tool bar, a page control with a list view, a tree view and a page of track bar, progress bar, up-down and calendar, a status bar, a tray icon. |
+| `lclmenus` | A main menu with submenus, checks, radio items, shortcuts and a menu filled as it opens, a popup menu, each common dialog, a message dialog. |
+| `lclmdi` | An MDI parent making, cascading, tiling, cycling and closing children with memos. |
+| `lclpaint` | A `TPaintBox` of pens, brushes, shapes, text and bitmaps, and a `TCustomControl` drawn on with the pointer and the keys. |
+
+Each sample prints what it does on its standard output
+(`NAME: shown WxH`, `NAME: place CONTROL LEFT TOP WIDTH HEIGHT` for
+the controls a test points at, then one line per action). The tests
+follow these lines.
+
+Of Lazarus's own `examples/`, `listview/listviewtest`,
+`notebook/notebooktest`, `treeview/TV_Add_Remove`, `trayicon/wndtray`
+and `NoteBk/notebk` cross-build and run. `NoteBk` once ended with an
+exception after it was killed. `listview_example` needs `heaptrc`,
+which the system's runtime library does not stage.
+
+## What the IDE stage needs from the widget set
+
+- **SynEdit**: a `TCustomControl` on `TCanvasControl` with the caret
+  (`CreateCaret`/`SetCaretPosEx`), `LM_UTF8CHAR`, scroll info,
+  `ScrollWindowEx` and `ExtTextOut` with per-character advances. All of
+  these are there, but none has been run under SynEdit. It will want
+  monospaced metrics (`GetTextMetrics`, `tmAveCharWidth`) to be exact,
+  and `IME` messages for composed input.
+- **Docking** (AnchorDocking): the LCL's drag manager, `GetCursorPos`,
+  `WindowFromPoint` (only the program's own forms are found),
+  `SetCapture`, and frameless topmost windows for the dock images.
+  Untested.
+- **`TOpenGLControl`**: a native control that can host Mesa's
+  rendering (the GPU work: a surface the display server composes).
+  There is no `LCLOpenGL` backend for `freepascalos` yet.
+- **The form designer**: the designer draws on a form's surface outside
+  painting (`GetDesignerDC`, `IsDesignerDC`, `ReleaseDesignerDC` are
+  the defaults now), and it puts handles on the form's controls. The
+  rubber band (`CreateRubberBand`) uses the default, a drawn
+  rectangle; `SetDesigning` does nothing.
+- **`TApplicationProperties`** and the `TWSApplicationProperties`
+  class: the LCL's defaults (hint timing and title) work. `TaskBar`
+  progress and overlay icons would map to `Windowing.TaskbarButtons`.
+- **Performance**: the IDE paints large canvas controls often. Thick
+  and smoothed lines go through libdrawing's coverage fills. Two things
+  would help: a fast path for one-pixel solid lines, and caching font
+  faces per DC.
+- **Drag and drop between programs** (files dropped on the IDE), a
+  tray icon picture the shell draws, and `TFindDialog` on the native
+  find dialog.
+
 ## Building
 
 Lazarus 4.8 is a port, `ports/devel/lazarus`: the GitLab release
-archive, 21 patches teaching it the `freepascalos` target (LazUtils,
+archive, 48 patches teaching it the `freepascalos` target and its widget set (LazUtils,
 CodeTools, the IDE's packages, the LCL; see "Towards Lazarus" in
 docs/Architecture.md), and a few files of the port's own. Nothing is
 built from a tree outside the ports framework, and neither Lazarus's
@@ -686,7 +991,11 @@ patches the sources in `build/<arch>/ports/lazarus/work`, then:
    against libsystem.so with the compiler's internal linker (smart
    linked: `-XX` keeps `-XD` on this target, patch 0006);
 3. the same lazbuild builds `lazhello`, a console project requiring
-   LazUtils (`files/lazhello.lpi`), for FreePascalOS.
+   LazUtils (`files/lazhello.lpi`), for FreePascalOS;
+4. it builds the LCL package (`lcl/interfaces/lcl.lpk`) with
+   `--ws=freepascalos`, into `lcl/units/x86_64-freepascalos/freepascalos`;
+5. it builds the LCL samples (`files/lclcontrols`, `lclpaint`,
+   `lclpages`, `lclmenus`, `lclmdi`) against it.
 
 One compiler runs at a time, in a UTF-8 locale: the build machine's
 lazbuild starts compilers from several threads, and in the C locale a
@@ -695,8 +1004,9 @@ child could hang between fork and exec. The package installs:
 | Path | What |
 |---|---|
 | `/usr/local/bin/lazbuild` | lazbuild (stripped, about 9 MB) |
-| `/usr/local/share/lazarus` | the package links and registrations lazbuild loads at start, and the sources of the IDE's static base packages: LazUtils, FreeType, CodeTools, BuildIntf, LazEdit, the LCL with its `nogui` interface, IDEIntf, SynEdit, the debugger interfaces and FpDebug, LazControls, the virtual tree view, LCL extensions, the IDE's packages (about 60 MB) |
+| `/usr/local/share/lazarus` | the package links and registrations lazbuild loads at start, and the sources of the IDE's static base packages: LazUtils, FreeType, CodeTools, BuildIntf, LazEdit, the LCL with its `nogui` and `freepascalos` interfaces, IDEIntf, SynEdit, the debugger interfaces and FpDebug, LazControls, the virtual tree view, LCL extensions, the IDE's packages (about 60 MB) |
 | `/usr/local/share/lazarus/examples/lazhello` | the sample, built and as sources |
+| `/usr/local/share/lazarus/examples/lcl*` | the LCL samples, built and as sources |
 | `/usr/local/etc/lazarus/environmentoptions.xml` | Lazarus's settings for every user (its secondary configuration): the Lazarus folder and `/bin/fpc`, copied into `~/.lazarus` on first use |
 | `/usr/local/share/licenses/lazarus` | COPYING.txt, the GPL, the LGPL and the modified LGPL |
 
@@ -739,12 +1049,12 @@ env PPC_CONFIG_PATH=build/amd64/user/fpc-cross host-lazbuild \
     --compiler=build/toolchain/ppcx64 --build-ide= ...
 ```
 
-once the LCL has its FreePascalOS widget set (`lcl/interfaces/
-freepascalos`, `lpFreePascalOS`, added to `lclplatformdef.pas`, which
-names `nogui` as the system's default until then, and to CodeTools'
-widget set combinations). The widget set's units cross-build the same
-way: any LCL package or project for `--ws=freepascalos`, with the LCL
-sources of the patched tree and the units of Free Pascal's packages
+now that the LCL has its FreePascalOS widget set (`lcl/interfaces/
+freepascalos`, `lpFreePascalOS`, the target's default in
+`lclplatformdef.pas` and in CodeTools' widget set combinations). Any
+LCL package or project cross-builds the same way, with the LCL sources
+of the patched tree and the units of Free Pascal's packages and of the
+graphical libraries
 (`build/<arch>/user/fpc-root/usr/lib/fpc/3.2.2/units/<cpu>-freepascalos/*`).
 
 ### Tests
@@ -754,4 +1064,19 @@ sources of the patched tree and the units of Free Pascal's packages
 - the port's `[test]` commands (`pkg test lazarus`): lazbuild's
   version, the sample built on the host running, and lazbuild building
   the sample again on the system and its running;
-- a coretest line does the last on every test run.
+- a coretest line does the last on every test run;
+- the port's `[test]` commands also build `lclpaint` on the system with
+  lazbuild as a user (the LCL and the widget set compiled by `/bin/fpc`);
+- a coretest line starts `lclcontrols` under a display server and
+  checks that it showed its form;
+- `make lcl-test` (`scripts/test-lcl.py`, part of `make test`) boots
+  the graphical session under KVM and drives every sample with keys
+  and the pointer: typing into an edit and Enter through the default
+  button, check box, radio button, list box (click and Down), toggle
+  box, paint box, check list box, spin edit, bit button and Close in
+  `lclcontrols`; a stroke drawn, the focus taken and keys in
+  `lclpaint`'s `TCustomControl`; a tool button, a list view row, the
+  tabs, a tree view node and the up-down in `lclpages`; a shortcut, a
+  message dialog, the popup menu and the native open dialog in
+  `lclmenus`; children made, cascaded, tiled and closed in `lclmdi`.
+  A screen dump of each is kept in `build/<arch>/lcl-test`.
