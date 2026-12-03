@@ -319,7 +319,18 @@ The IDE and the LCL come later; what they need:
   cursor, and DPI from the display's scale. Lazarus itself has to learn
   the OS name in its target lists (`IDEProcs`, codetools'
   `DefineTemplates`, `lazbuild`), as fpmake's `TOS` and fpcmake's list
-  have to.
+  have to. docs/Lazarus.md is the widgetset's brief: the table from each
+  LCL class, `TWS*` method and LCLIntf call to the native control and
+  member that implements it, what the native libraries gained for it
+  (every control's own colour and font, the pointer's every event with
+  click counts, the wheel's axis, focus moves, capture, reparenting,
+  the Tab order, pixel placement, scroll info and a caret; canvas
+  controls for what the LCL draws itself; multi-select and owner-drawn
+  lists, editable combo boxes, mixed check boxes, toggle and picture
+  buttons, virtual and checkable list views; window flags that change,
+  size limits, window states, frame extents, registered clipboard
+  formats, the pointer's place, an idle hook and a split modal loop),
+  what it emulates and why, and what is still missing natively.
 - **Packages the IDE needs**, compiled as fcl-process is: rtl-objpas,
   fcl-base, fcl-process (done), fcl-xml (configuration files), fcl-json,
   fcl-image and fcl-res (icons, resources), fcl-registry (XML
