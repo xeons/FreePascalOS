@@ -49,6 +49,7 @@ uses
   Windowing.LockSettings,
   Windowing.ScreenLock,
   Windowing.Fonts,
+  Windowing.FontFamilies,
   Windowing.Messages,
   Windowing.HandleWatches,
   Windowing.SettingsChanges,

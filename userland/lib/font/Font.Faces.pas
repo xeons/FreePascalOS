@@ -92,6 +92,9 @@ type
       the em its height stands for (Font.Psf). }
     Size: LongInt;
     Bold: Boolean;
+    { An italic (or oblique) face of its own: only picked when one is
+      asked for (SelectStyledFace). }
+    Italic: Boolean;
     { The file the glyphs are read from; empty for a face built in
       memory. }
     Source: string;

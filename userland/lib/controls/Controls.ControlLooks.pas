@@ -31,12 +31,14 @@
   never sets them (ResolveColor). ColorTransparent is a colour: nothing
   of its own, what is behind shows.
 
-  Fonts: a TControlFont names a family of the theme (the interface's
-  text, its monospaced one, DejaVu Sans Mono), a size in tenths of a
-  point (0: the theme's), bold, and the styles drawn over any face:
-  italic (a synthetic oblique where the family has no italic of its
-  own, Font.Text's DrawSlantedText), underlined and struck out (lines
-  at the face's underline place and through the middle of its x-height).
+  Fonts: a TControlFont names a family - any installed one by name
+  (Name: "Liberation Serif", or a generic name such as "monospace",
+  Windowing.FontFamilies), else one of the theme's (the interface's
+  text, its monospaced one, DejaVu Sans Mono) - a size in tenths of a
+  point (0: the theme's), bold, and styles: italic (the family's own
+  italic face where it has one, else a synthetic oblique, Font.Text's
+  DrawSlantedText), underlined and struck out (lines at the face's
+  underline place and through the middle of its x-height).
   The default font is the theme's text face exactly (IsDefaultFont), so
   a control that has one draws as it always did. ResolveFace picks the
   face at the DPI of the window being served (Windowing.Fonts).
@@ -68,6 +70,8 @@ type
   TControlFontStyles = set of TControlFontStyle;
 
   TControlFont = record
+    { An installed family by name ('': Family's). }
+    Name: string;
     Family: TFontFamily;
     { Tenths of a point; 0: the theme's text size. }
     PointTenths: LongWord;
@@ -103,10 +107,12 @@ implementation
 
 uses
   Font.Text,
+  Windowing.FontFamilies,
   Windowing.Theme;
 
 function DefaultControlFont: TControlFont;
 begin
+  Result.Name := '';
   Result.Family := FontFamilyText;
   Result.PointTenths := 0;
   Result.Bold := False;
@@ -116,6 +122,7 @@ end;
 function MakeControlFont(Family: TFontFamily; PointTenths: LongWord; Bold: Boolean;
   Styles: TControlFontStyles): TControlFont;
 begin
+  Result.Name := '';
   Result.Family := Family;
   Result.PointTenths := PointTenths;
   Result.Bold := Bold;
@@ -124,23 +131,47 @@ end;
 
 function IsDefaultFont(const Font: TControlFont): Boolean;
 begin
-  Result := (Font.Family = FontFamilyText) and ((Font.PointTenths = 0) or (Font.PointTenths = Theme.TextPoints)) and
+  Result := (Font.Name = '') and (Font.Family = FontFamilyText) and ((Font.PointTenths = 0) or (Font.PointTenths = Theme.TextPoints)) and
     not Font.Bold and (Font.Styles = []);
 end;
 
 function FontsAreEqual(const First, Second: TControlFont): Boolean;
 begin
-  Result := (First.Family = Second.Family) and (First.PointTenths = Second.PointTenths) and
+  Result := (First.Name = Second.Name) and (First.Family = Second.Family) and (First.PointTenths = Second.PointTenths) and
     (First.Bold = Second.Bold) and (First.Styles = Second.Styles);
+end;
+
+{ The folder of one of the theme's families. }
+function ThemeFamilyName(Family: TFontFamily): string;
+begin
+  case Family of
+    FontFamilyFixed: Result := Theme.FixedFamily;
+    FontFamilyMono: Result := 'dejavu-sans-mono';
+  else
+    Result := Theme.TextFamily;
+  end;
 end;
 
 function ResolveFace(const Font: TControlFont; Bold: Boolean): PFontFace;
 var
   Tenths: LongWord;
+  Italic: Boolean;
+  Name: string;
 begin
   Tenths := Font.PointTenths;
   if Tenths = 0 then
     Tenths := Theme.TextPoints;
+  { A family by name, or an italic face of the theme's. }
+  Name := Font.Name;
+  if (Name = '') and (FontStyleItalic in Font.Styles) then
+    Name := ThemeFamilyName(Font.Family);
+  if Name <> '' then
+  begin
+    Italic := FontStyleItalic in Font.Styles;
+    Result := NamedFontFace(Name, Tenths, Bold or Font.Bold, Italic);
+    if Result <> nil then
+      Exit;
+  end;
   if Font.Family = FontFamilyText then
     Result := FontFace(Tenths, Bold or Font.Bold)
   else
@@ -178,7 +209,8 @@ function DrawStyledText(const Canvas: TCanvas; Face: PFontFace; Styles: TControl
 begin
   if Face = nil then
     Exit(0);
-  if FontStyleItalic in Styles then
+  { A face that is italic of its own is not slanted again. }
+  if (FontStyleItalic in Styles) and not Face^.Italic then
     Result := DrawSlantedText(Canvas, Face^, X, Y, Text, Color, ObliqueSlant)
   else
     Result := DrawText(Canvas, Face^, X, Y, Text, Color);

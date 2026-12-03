@@ -203,10 +203,10 @@ begin
   Face.Source := Source;
 end;
 
-{ A TrueType font's weight, from its table directory, head and OS/2,
-  read where they are without reading the rest of the file. An italic
-  face is left out of a family's set (the interface draws upright
-  text). }
+{ A TrueType font's weight and slope, from its table directory, head
+  and OS/2, read where they are without reading the rest of the file.
+  An italic face is kept in its family's set but marked: it is only
+  picked when an italic is asked for (SelectStyledFace). }
 function ReadTrueTypeWeight(const Path: string; out Bold, Italic: Boolean): Boolean;
 var
   Summary: TFontSummary;
@@ -232,12 +232,13 @@ begin
   Bold := False;
   if KindOfFont(Name) = TrueTypeFont then
   begin
-    Result := ReadTrueTypeWeight(Path, Bold, Italic) and not Italic;
+    Result := ReadTrueTypeWeight(Path, Bold, Italic);
     if Result then
     begin
       Face.Format := GlyphOutline;
       Face.AnySize := True;
       Face.Bold := Bold;
+      Face.Italic := Italic;
       Face.Source := Path;
     end;
     Exit;
