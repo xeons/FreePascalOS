@@ -427,14 +427,90 @@ end;
 
 { --- Timers ------------------------------------------------------------ }
 
+const
+  { The runs of the timer test's call that are remembered. }
+  RecordedTimerRuns = 4;
+
 var
   TimerFiredTime: QWord;
   TimerFiredCount: Int64;
+  TimerRunTimes: array[0..RecordedTimerRuns - 1] of QWord;
+  TimerRunProcessors: array[0..RecordedTimerRuns - 1] of LongWord;
 
 procedure NoteTimerFired(Context: Pointer);
+var
+  Run: Int64;
 begin
   TimerFiredTime := ClockNanoseconds;
-  AtomicIncrement(TimerFiredCount);
+  Run := AtomicIncrement(TimerFiredCount) - 1;
+  if (Run >= 0) and (Run < RecordedTimerRuns) then
+  begin
+    TimerRunTimes[Run] := TimerFiredTime;
+    TimerRunProcessors[Run] := CurrentProcessorIndex;
+  end;
+end;
+
+{ Microseconds from Start to Time, a time before Start shown negative. }
+procedure WriteMicrosecondsSince(Start: QWord; Time: QWord);
+begin
+  if Time >= Start then
+    DebugWriteDecimal((Time - Start) div 1000)
+  else
+  begin
+    DebugWrite('-');
+    DebugWriteDecimal((Start - Time) div 1000);
+  end;
+  DebugWrite(' us');
+end;
+
+function ProcessorIndexOf(Processor: PProcessor): Int64;
+begin
+  if Processor = nil then
+    Result := -1
+  else
+    Result := Processor^.Index;
+end;
+
+{ Before the panic: how many times the call ran, when and where, and
+  where the two timers were set (times from SetTime). }
+procedure WriteTimerRuns(SetTime: QWord; constref Timer: TTimer; constref CancelledTimer: TTimer);
+var
+  Count: Int64;
+  Run: Int64;
+begin
+  Count := AtomicFetchAndAdd(TimerFiredCount, 0);
+  DebugBeginMessage;
+  DebugWriteTag('selftest');
+  DebugWrite('timers: the call ran ');
+  DebugWriteSignedDecimal(Count);
+  DebugWrite(' times by ');
+  WriteMicrosecondsSince(SetTime, ClockNanoseconds);
+  DebugWrite('; the timer due at ');
+  WriteMicrosecondsSince(SetTime, Timer.DueTime);
+  DebugWrite(' on processor ');
+  DebugWriteSignedDecimal(ProcessorIndexOf(Timer.Processor));
+  if Timer.IsSet then
+    DebugWrite(' (still set)');
+  DebugWrite(', cancelled one due at ');
+  WriteMicrosecondsSince(SetTime, CancelledTimer.DueTime);
+  DebugWrite(' on processor ');
+  DebugWriteSignedDecimal(ProcessorIndexOf(CancelledTimer.Processor));
+  if CancelledTimer.IsSet then
+    DebugWrite(' (still set)');
+  DebugWriteLine('');
+  Run := 0;
+  while (Run < Count) and (Run < RecordedTimerRuns) do
+  begin
+    DebugWrite('  run ');
+    DebugWriteSignedDecimal(Run + 1);
+    DebugWrite(' at ');
+    WriteMicrosecondsSince(SetTime, TimerRunTimes[Run]);
+    DebugWrite(' on processor ');
+    DebugWriteDecimal(TimerRunProcessors[Run]);
+    DebugWriteLine('');
+    Inc(Run);
+  end;
+  DebugEndMessage;
 end;
 
 { A timer runs its call once, not before its time; a cancelled timer
@@ -442,11 +518,13 @@ end;
 procedure TestTimers;
 const
   DelayMilliseconds = 50;
+  LateTimerWaitMilliseconds = 5000;
 var
   Timer: TTimer;
   CancelledTimer: TTimer;
   Call: TDeferredCall;
   SetTime: QWord;
+  FiredCount: Int64;
 begin
   TimerFiredCount := 0;
   InitializeTimer(Timer);
@@ -458,7 +536,19 @@ begin
   Check(CancelTimer(CancelledTimer), 'a set timer could not be cancelled');
   Check(not CancelTimer(CancelledTimer), 'a cancelled timer was still set');
   SleepMilliseconds(DelayMilliseconds * 4);
-  Check(TimerFiredCount = 1, 'a timer did not run its call exactly once');
+  FiredCount := AtomicFetchAndAdd(TimerFiredCount, 0);
+  if FiredCount <> 1 then
+  begin
+    WriteTimerRuns(SetTime, Timer, CancelledTimer);
+    { Late or lost: a while longer tells which (the test fails all the
+      same). }
+    if FiredCount = 0 then
+    begin
+      SleepMilliseconds(LateTimerWaitMilliseconds);
+      WriteTimerRuns(SetTime, Timer, CancelledTimer);
+    end;
+  end;
+  Check(FiredCount = 1, 'a timer did not run its call exactly once');
   Check(TimerFiredTime - SetTime >= DelayMilliseconds * NanosecondsPerMillisecond,
     'a timer ran its call early');
   Check(not CancelTimer(Timer), 'an expired timer was still set');
