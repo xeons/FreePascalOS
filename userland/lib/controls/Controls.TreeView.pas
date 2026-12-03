@@ -693,7 +693,7 @@ var
   Size: LongInt;
 begin
   Box := MakeRectangle(0, 0, RectangleWidth(PixelBounds), RectangleHeight(PixelBounds));
-  DrawFieldBox(Canvas, Box, Theme.Field, Focused, Enabled);
+  DrawFieldBox(Canvas, Box, FieldColor, Focused, Enabled);
   Right := RectangleWidth(Box) - BevelWidth;
   if FScrollBar.Visible then
     Right := Right - RectangleWidth(FScrollBar.PixelBounds);
@@ -713,12 +713,12 @@ begin
     if Node.ShowsToggle then
     begin
       Toggle := MakeRectangle(Left, Top + (RowHeight - Size) div 2, Size, Size);
-      FillRectangle(Inner, Toggle, Theme.Field);
+      FillRectangle(Inner, Toggle, FieldColor);
       DrawRectangleOutline(Inner, Toggle, Theme.Shadow);
       Middle := Toggle.Top + Size div 2;
-      DrawHorizontalLine(Inner, Toggle.Left + 2, Toggle.Right - 2, Middle, Theme.FieldText);
+      DrawHorizontalLine(Inner, Toggle.Left + 2, Toggle.Right - 2, Middle, FieldTextColor);
       if not Node.Expanded then
-        DrawVerticalLine(Inner, Toggle.Left + Size div 2, Toggle.Top + 2, Toggle.Bottom - 2, Theme.FieldText);
+        DrawVerticalLine(Inner, Toggle.Left + Size div 2, Toggle.Top + 2, Toggle.Bottom - 2, FieldTextColor);
     end;
     if Node.HasIcon then
     begin
@@ -740,7 +740,7 @@ begin
     end
     else
       DrawTextInBox(Inner, ControlFace, Node.Text, InflateRectangle(TextBox, -Scaled(2)), AlignTextLeft,
-        Theme.FieldText);
+        FieldTextColor);
   end;
 end;
 

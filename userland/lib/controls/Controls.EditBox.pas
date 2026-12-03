@@ -36,8 +36,16 @@
   dragging selects. The text scrolls sideways to keep the caret in view.
   Enter is left for the window (its default button). Every change of
   the text is announced (OnChange, NotifyChanged). A box that hides its
-  text (HidesText: a password) shows a dot for each character and never
-  lets it be copied or cut.
+  text (HidesText: a password) shows a dot for each character (or
+  MaskCharacter) and never lets it be copied or cut.
+
+  For a toolkit's edit: the text aligned left, centred or right while
+  it fits (Alignment); what is typed or pasted made upper or lower case
+  (CharacterCase) or kept to digits (NumbersOnly; Controls.TextFilters);
+  the selection read and set as a start and a length (SelectionStart,
+  SelectionLength, SelectRange), replaced (ReplaceSelectedText) and
+  shown also while the box has not the focus (HideSelection False); the
+  caret moved (CaretPosition); one change taken back (CanUndo, Undo).
 }
 unit Controls.EditBox;
 
@@ -50,6 +58,8 @@ uses
   Drawing.Canvas,
   Controls.DragData,
   Controls.Base,
+  Controls.Text,
+  Controls.TextFilters,
   Controls.EditCommands;
 
 type
@@ -64,6 +74,22 @@ type
     FHidesText: Boolean;
     FBorderless: Boolean;
     FPlaceholder: string;
+    FAlignment: THorizontalAlignment;
+    FCharacterCase: TCharacterCase;
+    FNumbersOnly: Boolean;
+    FHideSelection: Boolean;
+    FMaskCharacter: LongWord;
+    { The text and the caret before the last change (Undo). }
+    FUndoText: string;
+    FUndoCaret: LongInt;
+    FCanUndo: Boolean;
+    procedure SetAlignment(Value: THorizontalAlignment);
+    procedure SetCharacterCase(Value: TCharacterCase);
+    procedure SetHideSelection(Value: Boolean);
+    procedure SetMaskCharacter(Value: LongWord);
+    procedure SetCaretIndex(Value: LongInt);
+    function AlignmentShift: LongInt;
+    function Filtered(const Inserted: string): string;
     procedure SetBorderless(Value: Boolean);
     procedure SetPlaceholder(const Value: string);
     function TextLeft: LongInt;
@@ -74,9 +100,6 @@ type
     procedure MoveCaret(Position: LongInt; Extend: Boolean);
     procedure ReplaceSelection(const Inserted: string);
     procedure ScrollToCaret;
-    function SelectionStart: LongInt;
-    function SelectionEnd: LongInt;
-    function HasSelection: Boolean;
   protected
     procedure Paint(var Canvas: TCanvas); override;
     procedure PointerDown(X, Y: LongInt; Button: LongWord); override;
@@ -95,11 +118,40 @@ type
       end). }
     procedure SelectRange(First, Count: LongInt);
     function SelectedText: string;
+    { The selection's first character, its end, its length (characters;
+      the caret's place when nothing is selected). }
+    function SelectionStart: LongInt;
+    function SelectionEnd: LongInt;
+    function SelectionLength: LongInt;
+    function HasSelection: Boolean;
+    { The selection replaced by NewText (inserted at the caret if there
+      is none), as the program's change: read-only or not, filtered as
+      typing is, announced. }
+    procedure ReplaceSelectedText(const NewText: string);
+    { Whether there is a change to take back, and taking it back (the
+      text and caret before the last change). }
+    function CanUndo: Boolean;
+    procedure Undo;
     procedure CutToClipboard;
     procedure CopyToClipboard;
     procedure PasteFromClipboard;
     procedure RunEditCommand(Command: TEditCommand);
-    property CaretPosition: LongInt read FCaret;
+    { The caret's place (characters); set, it moves there and nothing is
+      selected. }
+    property CaretPosition: LongInt read FCaret write SetCaretIndex;
+    { The text's place while it fits (left unless set). }
+    property Alignment: THorizontalAlignment read FAlignment write SetAlignment;
+    { What typed and pasted letters become (as typed unless set; set, the
+      text there is changed too). }
+    property CharacterCase: TCharacterCase read FCharacterCase write SetCharacterCase;
+    { Only digits are taken (typed or pasted). }
+    property NumbersOnly: Boolean read FNumbersOnly write FNumbersOnly;
+    { True (the default): the selection shows only while it has the
+      focus. }
+    property HideSelection: Boolean read FHideSelection write SetHideSelection;
+    { The character a hidden text shows for each of its own (0, the
+      default: a dot, U+2022). }
+    property MaskCharacter: LongWord read FMaskCharacter write SetMaskCharacter;
     { 0: no limit (characters). }
     property MaximumLength: LongInt read FMaximumLength write FMaximumLength;
     property ReadOnly: Boolean read FReadOnly write FReadOnly;
@@ -118,6 +170,7 @@ implementation
 uses
   SysUtils,
   Controls.TextPositions,
+  Controls.ControlLooks,
   Abi.SystemCalls,
   Drawing.Rectangles,
   Drawing.Bevels,
@@ -125,7 +178,6 @@ uses
   Windowing.Theme,
   Windowing.Connection,
   Controls.Keys,
-  Controls.Text,
   Controls.Clipboard,
   Controls.SystemDrag,
   Controls.LayoutRules,
@@ -137,6 +189,7 @@ begin
   inherited Create(AParent);
   CanFocus := True;
   PointerShape := PointerTextBeam;
+  FHideSelection := True;
 end;
 
 const
@@ -186,14 +239,109 @@ const
   HiddenCharacter = #$E2#$80#$A2;
 
 function TEditBox.ShownText: string;
-var
-  Index: LongInt;
 begin
   if not FHidesText then
     Exit(Text);
-  Result := '';
-  for Index := 1 to CharacterCountOf(Text) do
-    Result := Result + HiddenCharacter;
+  if FMaskCharacter = 0 then
+    Result := MaskText(Text, HiddenCharacter)
+  else
+    Result := MaskText(Text, EncodeCodePoint(FMaskCharacter));
+end;
+
+procedure TEditBox.SetMaskCharacter(Value: LongWord);
+begin
+  FMaskCharacter := Value;
+  Invalidate;
+end;
+
+procedure TEditBox.SetAlignment(Value: THorizontalAlignment);
+begin
+  FAlignment := Value;
+  Invalidate;
+end;
+
+procedure TEditBox.SetHideSelection(Value: Boolean);
+begin
+  FHideSelection := Value;
+  Invalidate;
+end;
+
+procedure TEditBox.SetCharacterCase(Value: TCharacterCase);
+begin
+  FCharacterCase := Value;
+  if Value <> CaseAsTyped then
+    Text := ApplyCharacterCase(Text, Value);
+end;
+
+procedure TEditBox.SetCaretIndex(Value: LongInt);
+begin
+  MoveCaret(Value, False);
+end;
+
+{ How far right the text starts: nothing for left alignment or text that
+  does not fit (it scrolls), else what centres or right-aligns it. }
+function TEditBox.AlignmentShift: LongInt;
+var
+  Room: LongInt;
+begin
+  Result := 0;
+  if FAlignment = AlignTextLeft then
+    Exit;
+  Room := RectangleWidth(PixelBounds) - 2 * TextLeft - TextWidth(ControlFace, ShownText);
+  if Room <= 0 then
+    Exit;
+  if FAlignment = AlignTextCenter then
+    Result := Room div 2
+  else
+    Result := Room;
+end;
+
+{ What of Inserted the box takes: digits only, in its case. }
+function TEditBox.Filtered(const Inserted: string): string;
+begin
+  Result := Inserted;
+  if FNumbersOnly then
+    Result := KeepDigits(Result);
+  Result := ApplyCharacterCase(Result, FCharacterCase);
+end;
+
+function TEditBox.SelectionLength: LongInt;
+begin
+  Result := SelectionEnd - SelectionStart;
+end;
+
+procedure TEditBox.ReplaceSelectedText(const NewText: string);
+var
+  WasReadOnly: Boolean;
+begin
+  WasReadOnly := FReadOnly;
+  FReadOnly := False;
+  try
+    ReplaceSelection(NewText);
+  finally
+    FReadOnly := WasReadOnly;
+  end;
+end;
+
+function TEditBox.CanUndo: Boolean;
+begin
+  Result := FCanUndo;
+end;
+
+procedure TEditBox.Undo;
+var
+  Previous: string;
+  PreviousCaret: LongInt;
+begin
+  if not FCanUndo then
+    Exit;
+  Previous := FUndoText;
+  PreviousCaret := FUndoCaret;
+  { Undo again takes the undo back. }
+  FUndoText := Text;
+  FUndoCaret := FCaret;
+  Text := Previous;
+  MoveCaret(PreviousCaret, False);
 end;
 
 procedure TEditBox.SetHidesText(Value: Boolean);
@@ -204,7 +352,7 @@ end;
 
 function TEditBox.CaretX(Position: LongInt): LongInt;
 begin
-  Result := TextLeft - FScroll + TextWidth(ControlFace, CharactersOf(ShownText, 0, Position));
+  Result := TextLeft + AlignmentShift - FScroll + TextWidth(ControlFace, CharactersOf(ShownText, 0, Position));
 end;
 
 function TEditBox.PositionAt(X: LongInt): LongInt;
@@ -358,18 +506,30 @@ end;
 
 procedure TEditBox.ReplaceSelection(const Inserted: string);
 var
+  Taken: string;
   Count: LongInt;
   NewText: string;
   Start: LongInt;
 begin
   if FReadOnly then
     Exit;
+  Taken := Filtered(Inserted);
+  { Something typed that the box does not take (a letter in a box of
+    digits) changes nothing. }
+  if (Taken = '') and (Inserted <> '') then
+    Exit;
   Count := CharacterCountOf(Text);
   Start := SelectionStart;
-  if (FMaximumLength > 0) and (Count - (SelectionEnd - Start) + CharacterCountOf(Inserted) > FMaximumLength) then
+  if (FMaximumLength > 0) and (Count - (SelectionEnd - Start) + CharacterCountOf(Taken) > FMaximumLength) then
     Exit;
-  NewText := CharactersOf(Text, 0, Start) + Inserted + CharactersOf(Text, SelectionEnd, Count);
-  FCaret := Start + CharacterCountOf(Inserted);
+  NewText := CharactersOf(Text, 0, Start) + Taken + CharactersOf(Text, SelectionEnd, Count);
+  if NewText <> Text then
+  begin
+    FUndoText := Text;
+    FUndoCaret := FCaret;
+    FCanUndo := True;
+  end;
+  FCaret := Start + CharacterCountOf(Taken);
   FAnchor := FCaret;
   { Text's setter announces the change; the caret is set already. }
   Text := NewText;
@@ -465,14 +625,14 @@ begin
   if FBorderless then
   begin
     if Enabled and not FReadOnly then
-      FillRectangle(Canvas, Box, Theme.Field)
+      FillRectangle(Canvas, Box, FieldColor)
     else
-      FillRectangle(Canvas, Box, Theme.Face);
+      FillRectangle(Canvas, Box, FaceColor);
   end
   else if Enabled and not FReadOnly then
-    DrawFieldBox(Canvas, Box, Theme.Field, Focused, True)
+    DrawFieldBox(Canvas, Box, FieldColor, Focused, True)
   else
-    DrawFieldBox(Canvas, Box, Theme.Face, Focused and Enabled, Enabled);
+    DrawFieldBox(Canvas, Box, FaceColor, Focused and Enabled, Enabled);
   if ControlFace = nil then
     Exit;
   { Text stays inside the bevel. }
@@ -490,22 +650,22 @@ begin
     Exit;
   end;
   if Enabled then
-    DrawTextInBox(Inner, ControlFace, ShownText, MakeRectangle(TextLeft - FScroll, TextTop, 1 shl 20,
-      TextHeight(ControlFace)), AlignTextLeft, Theme.FieldText)
+    DrawStyledTextInBox(Inner, ControlFace, OwnFont.Styles, ShownText, MakeRectangle(TextLeft + AlignmentShift - FScroll,
+      TextTop, 1 shl 20, TextHeight(ControlFace)), AlignTextLeft, FieldTextColor)
   else
-    DrawDisabledText(Inner, ControlFace, ShownText, TextLeft - FScroll, TextTop);
-  if Focused and (SelectionStart <> SelectionEnd) then
+    DrawDisabledText(Inner, ControlFace, ShownText, TextLeft + AlignmentShift - FScroll, TextTop);
+  if (Focused or not FHideSelection) and (SelectionStart <> SelectionEnd) then
   begin
     SelectionLeft := CaretX(SelectionStart);
     SelectionRight := CaretX(SelectionEnd);
     FillRectangle(Inner, MakeRectangle(SelectionLeft, TextTop, SelectionRight - SelectionLeft, TextHeight(ControlFace)),
       Theme.Selection);
-    DrawTextInBox(Inner, ControlFace, CharactersOf(ShownText, SelectionStart, SelectionEnd - SelectionStart),
-      MakeRectangle(SelectionLeft, TextTop, 1 shl 20,
+    DrawStyledTextInBox(Inner, ControlFace, OwnFont.Styles, CharactersOf(ShownText, SelectionStart,
+      SelectionEnd - SelectionStart), MakeRectangle(SelectionLeft, TextTop, 1 shl 20,
       TextHeight(ControlFace)), AlignTextLeft, Theme.SelectionText);
   end;
   if Focused then
-    FillRectangle(Inner, MakeRectangle(CaretX(FCaret), TextTop, Scaled(1), TextHeight(ControlFace)), Theme.FieldText);
+    FillRectangle(Inner, MakeRectangle(CaretX(FCaret), TextTop, Scaled(1), TextHeight(ControlFace)), FieldTextColor);
 end;
 
 end.

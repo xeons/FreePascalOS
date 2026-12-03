@@ -94,6 +94,10 @@ function DrawStyledText(const Canvas: TCanvas; Face: PFontFace; Styles: TControl
   if too long). }
 procedure DrawStyledTextInBox(const Canvas: TCanvas; Face: PFontFace; Styles: TControlFontStyles;
   const Text: string; const Box: TRectangle; Alignment: THorizontalAlignment; Color: TColor);
+{ A caption ("&Save"): with no styles DrawMnemonicTextInBox, its
+  mnemonic underlined; with styles the text without its marks, styled. }
+procedure DrawStyledCaptionInBox(const Canvas: TCanvas; Face: PFontFace; Styles: TControlFontStyles;
+  const Text: string; const Box: TRectangle; Alignment: THorizontalAlignment; Color: TColor);
 
 implementation
 
@@ -218,6 +222,15 @@ begin
   Clipped := Canvas;
   NarrowCanvasClip(Clipped, Box);
   DrawStyledText(Clipped, Face, Styles, Left, Top, Shown, Color);
+end;
+
+procedure DrawStyledCaptionInBox(const Canvas: TCanvas; Face: PFontFace; Styles: TControlFontStyles;
+  const Text: string; const Box: TRectangle; Alignment: THorizontalAlignment; Color: TColor);
+begin
+  if Styles = [] then
+    DrawMnemonicTextInBox(Canvas, Face, Text, Box, Alignment, Color)
+  else
+    DrawStyledTextInBox(Canvas, Face, Styles, TextWithoutMnemonic(Text), Box, Alignment, Color);
 end;
 
 end.

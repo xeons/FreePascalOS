@@ -93,6 +93,7 @@ type
 implementation
 
 uses
+  Controls.ControlLooks,
   Abi.SystemCalls,
   Drawing.Bevels,
   Drawing.Shapes,
@@ -246,10 +247,10 @@ var
   Field: TRectangle;
   TextColor: TColor;
 begin
-  DrawFieldBox(Canvas, Box, Theme.Field, Focused or DroppedDown, Enabled);
+  DrawFieldBox(Canvas, Box, FieldColor, Focused or DroppedDown, Enabled);
   Arrow := MakeRectangle(Box.Right - Scaled(Theme.ScrollBarWidth + 4), 0, Scaled(Theme.ScrollBarWidth + 4),
     RectangleHeight(Box));
-  TextColor := Theme.FieldText;
+  TextColor := FieldTextColor;
   if not Enabled then
     TextColor := Theme.DisabledText;
   if DroppedDown then
@@ -258,7 +259,7 @@ begin
     DrawChevronGlyph(Canvas, Arrow, ArrowDown, Scaled(8), TextColor);
   Field := MakeRectangle(FieldInset + Scaled(3), FieldInset, Arrow.Left - FieldInset - Scaled(3),
     RectangleHeight(Box) - 2 * FieldInset);
-  DrawTextInBox(Canvas, ControlFace, Text, Field, AlignTextLeft, TextColor);
+  DrawStyledTextInBox(Canvas, ControlFace, OwnFont.Styles, Text, Field, AlignTextLeft, TextColor);
 end;
 
 procedure TComboBox.Paint(var Canvas: TCanvas);
@@ -275,12 +276,12 @@ begin
     Exit;
   end;
   Inset := BevelWidth;
-  FillRectangle(Canvas, Box, Theme.Field);
+  FillRectangle(Canvas, Box, FieldColor);
   DrawSunkenBevel(Canvas, Box);
   Button := MakeRectangle(Box.Right - Inset - Scaled(Theme.ScrollBarWidth), Inset, Scaled(Theme.ScrollBarWidth),
     RectangleHeight(Box) - 2 * Inset);
   DrawButtonFace(Canvas, Button, DroppedDown, False);
-  DrawArrowGlyph(Canvas, Button, ArrowDown, RectangleWidth(Button) div 4, Theme.FaceText);
+  DrawArrowGlyph(Canvas, Button, ArrowDown, RectangleWidth(Button) div 4, FaceTextColor);
   Field := MakeRectangle(Inset + 1, Inset + 1, Button.Left - Inset - 2, RectangleHeight(Box) - 2 * Inset - 2);
   if Focused and not DroppedDown then
   begin
@@ -289,7 +290,7 @@ begin
     DrawFocusFrame(Canvas, Field, Theme.SelectionText);
   end
   else
-    DrawTextInBox(Canvas, ControlFace, Text, InflateRectangle(Field, -Scaled(2)), AlignTextLeft, Theme.FieldText);
+    DrawTextInBox(Canvas, ControlFace, Text, InflateRectangle(Field, -Scaled(2)), AlignTextLeft, FieldTextColor);
 end;
 
 const

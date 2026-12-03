@@ -162,6 +162,11 @@ type
     function HasSelection: Boolean;
     { Selects from Start to Finish, the caret at Finish, and shows it. }
     procedure SelectRange(const Start, Finish: TTextPosition);
+    { A position as the characters before it in the whole text (each
+      line break counting one), and back: what a toolkit's selection
+      start and length are. }
+    function OffsetOf(const Position: TTextPosition): LongInt;
+    function PositionOfOffset(Offset: LongInt): TTextPosition;
     procedure SelectAll;
     function SelectedText: string;
     { The text from Start to Finish, lines joined with line feeds. }
@@ -450,6 +455,36 @@ begin
   Result := Axis = AxisVertical;
   if Result then
     SetTop(PlaceOfRowIndex(Info.Position));
+end;
+
+function TTextView.OffsetOf(const Position: TTextPosition): LongInt;
+var
+  Line: LongInt;
+begin
+  Result := 0;
+  for Line := 0 to Position.Line - 1 do
+    if Line < FLines.Count then
+      Result := Result + LineLength(Line) + 1;
+  Result := Result + Position.Column;
+end;
+
+function TTextView.PositionOfOffset(Offset: LongInt): TTextPosition;
+var
+  Line: LongInt;
+begin
+  if Offset < 0 then
+    Offset := 0;
+  Line := 0;
+  while (Line < FLines.Count - 1) and (Offset > LineLength(Line)) do
+  begin
+    Offset := Offset - LineLength(Line) - 1;
+    Inc(Line);
+  end;
+  if (FLines.Count > 0) and (Offset > LineLength(Line)) then
+    Offset := LineLength(Line);
+  if FLines.Count = 0 then
+    Offset := 0;
+  Result := MakePosition(Line, Offset);
 end;
 
 procedure TTextView.SetTop(Place: TRowPlace);
@@ -941,7 +976,7 @@ begin
   Last := ColumnAtX(LineLayout, Row, FScrollX + Room) + 1;
   if Last > RowEnd(LineLayout, Row) then
     Last := RowEnd(LineLayout, Row);
-  DrawLayoutRange(Canvas, Face, FLines[Line], LineLayout, Row, First, Last, RowLeft, Top, Theme.FieldText);
+  DrawLayoutRange(Canvas, Face, FLines[Line], LineLayout, Row, First, Last, RowLeft, Top, FieldTextColor);
   if not (Focused and HasSelection) then
     Exit;
   SelectionFirst := SelectionStart;
@@ -982,7 +1017,7 @@ var
 begin
   Box := MakeRectangle(0, 0, RectangleWidth(PixelBounds), RectangleHeight(PixelBounds));
   if ShowsAsField then
-    DrawFieldBox(Canvas, Box, Theme.Field, Focused, True)
+    DrawFieldBox(Canvas, Box, FieldColor, Focused, True)
   else
     DrawFieldBox(Canvas, Box, Theme.Face, False, Enabled);
   Face := EditFace;
@@ -1005,7 +1040,7 @@ begin
       PaintRow(Inner, Face, Place.Line, LineLayout, Place.Row, Top);
       if Focused and (Place.Line = Caret.Line) and (Place.Row = Caret.Row) then
         FillRectangle(Inner, MakeRectangle(TextLeft - FScrollX + XInRow(LineLayout, Place.Row, FCaret.Column), Top,
-          Scaled(1), Height), Theme.FieldText);
+          Scaled(1), Height), FieldTextColor);
       Top := Top + Height;
       Inc(Place.Row);
     end;

@@ -93,6 +93,7 @@ type
 implementation
 
 uses
+  Controls.ControlLooks,
   Abi.SystemCalls,
   Drawing.Colors,
   Drawing.Bevels,
@@ -220,12 +221,12 @@ begin
   TextLeft := MarkSize + Scaled(5);
   Box := MakeRectangle(TextLeft, 0, RectangleWidth(PixelBounds) - TextLeft, RectangleHeight(PixelBounds));
   if Enabled then
-    DrawMnemonicTextInBox(Canvas, ControlFace, Text, Box, AlignTextLeft, Theme.FaceText)
+    DrawStyledCaptionInBox(Canvas, ControlFace, OwnFont.Styles, Text, Box, AlignTextLeft, FaceTextColor)
   else
     DrawDisabledMnemonicText(Canvas, ControlFace, Text, Box.Left, (RectangleHeight(Box) - TextHeight(ControlFace)) div 2);
   if Focused and not Theme.OutlinedLook then
     DrawFocusFrame(Canvas, MakeRectangle(TextLeft - Scaled(2), (RectangleHeight(Box) - TextHeight(ControlFace)) div 2 - 1,
-      MnemonicTextWidth(ControlFace, Text) + Scaled(4), TextHeight(ControlFace) + 2), Theme.FaceText);
+      MnemonicTextWidth(ControlFace, Text) + Scaled(4), TextHeight(ControlFace) + 2), FaceTextColor);
 end;
 
 procedure TCheckBox.Toggle;

@@ -167,7 +167,7 @@ type
 
 procedure TScrollCorner.Paint(var Canvas: TCanvas);
 begin
-  FillRectangle(Canvas, MakeRectangle(0, 0, RectangleWidth(PixelBounds), RectangleHeight(PixelBounds)), Theme.Face);
+  FillRectangle(Canvas, MakeRectangle(0, 0, RectangleWidth(PixelBounds), RectangleHeight(PixelBounds)), FaceColor);
 end;
 
 { --- TPanel ---------------------------------------------------------------------- }
@@ -183,7 +183,7 @@ var
   Box: TRectangle;
 begin
   Box := MakeRectangle(0, 0, RectangleWidth(PixelBounds), RectangleHeight(PixelBounds));
-  FillRectangle(Canvas, Box, Theme.Face);
+  FillRectangle(Canvas, Box, FaceColor);
   case FEdge of
     PanelRaised: DrawRaisedEdge(Canvas, Box);
     PanelSunken: DrawSunkenEdge(Canvas, Box);
@@ -524,10 +524,10 @@ begin
   { The rounded corners: the face shows through the outermost pixels,
     the outline turns one step in. }
   Corner := 2 * Line;
-  FillRectangle(Canvas, MakeRectangle(0, 0, Corner, Line), Theme.Face);
-  FillRectangle(Canvas, MakeRectangle(0, 0, Line, Corner), Theme.Face);
-  FillRectangle(Canvas, MakeRectangle(Box.Right - Corner, 0, Corner, Line), Theme.Face);
-  FillRectangle(Canvas, MakeRectangle(Box.Right - Line, 0, Line, Corner), Theme.Face);
+  FillRectangle(Canvas, MakeRectangle(0, 0, Corner, Line), FaceColor);
+  FillRectangle(Canvas, MakeRectangle(0, 0, Line, Corner), FaceColor);
+  FillRectangle(Canvas, MakeRectangle(Box.Right - Corner, 0, Corner, Line), FaceColor);
+  FillRectangle(Canvas, MakeRectangle(Box.Right - Line, 0, Line, Corner), FaceColor);
   FillRectangle(Canvas, MakeRectangle(Line, Line, Line, Line), Theme.Shadow);
   FillRectangle(Canvas, MakeRectangle(Box.Right - 2 * Line, Line, Line, Line), Theme.Shadow);
   if Text = '' then
@@ -544,16 +544,16 @@ var
   Indent: LongInt;
   Width: LongInt;
 begin
-  FillRectangle(Canvas, Box, Theme.Face);
+  FillRectangle(Canvas, Box, FaceColor);
   TextTop := TextHeight(ControlFace) div 2;
   DrawOutlinedGroupFrame(Canvas, MakeRectangle(0, TextTop, RectangleWidth(Box), RectangleHeight(Box) - TextTop));
   if Text = '' then
     Exit;
   Indent := Scaled(8);
   Width := MnemonicTextWidth(ControlBoldFace, Text) + Scaled(6);
-  FillRectangle(Canvas, MakeRectangle(Indent, 0, Width, TextHeight(ControlFace)), Theme.Face);
+  FillRectangle(Canvas, MakeRectangle(Indent, 0, Width, TextHeight(ControlFace)), FaceColor);
   DrawMnemonicTextInBox(Canvas, ControlBoldFace, Text, MakeRectangle(Indent + Scaled(3), 0, Width,
-    TextHeight(ControlFace)), AlignTextLeft, Theme.FaceText);
+    TextHeight(ControlFace)), AlignTextLeft, FaceTextColor);
 end;
 
 procedure TGroupBox.PaintEtched(var Canvas: TCanvas; const Box: TRectangle);
@@ -565,7 +565,7 @@ var
   Indent: LongInt;
   Width: LongInt;
 begin
-  FillRectangle(Canvas, Box, Theme.Face);
+  FillRectangle(Canvas, Box, FaceColor);
   TextTop := TextHeight(ControlFace) div 2;
   { The groove's lines: as the theme's bevel lines, or (the classic
     look) as one logical unit. }
@@ -588,9 +588,9 @@ begin
     Exit;
   Indent := Scaled(8);
   Width := MnemonicTextWidth(ControlFace, Text) + Scaled(4);
-  FillRectangle(Canvas, MakeRectangle(Indent, 0, Width, TextHeight(ControlFace)), Theme.Face);
+  FillRectangle(Canvas, MakeRectangle(Indent, 0, Width, TextHeight(ControlFace)), FaceColor);
   DrawMnemonicTextInBox(Canvas, ControlFace, Text, MakeRectangle(Indent + Scaled(2), 0, Width, TextHeight(ControlFace)),
-    AlignTextLeft, Theme.FaceText);
+    AlignTextLeft, FaceTextColor);
 end;
 
 end.

@@ -104,6 +104,7 @@ const
 implementation
 
 uses
+  Controls.ControlLooks,
   Abi.SystemCalls,
   Sys.Time,
   Drawing.Bevels,
@@ -271,7 +272,7 @@ var
   Right: LongInt;
 begin
   Box := MakeRectangle(0, 0, RectangleWidth(PixelBounds), RectangleHeight(PixelBounds));
-  DrawFieldBox(Canvas, Box, Theme.Field, Focused, Enabled);
+  DrawFieldBox(Canvas, Box, FieldColor, Focused, Enabled);
   Right := RectangleWidth(Box) - BevelWidth;
   if FScrollBar.Visible then
     Right := Right - RectangleWidth(FScrollBar.PixelBounds);
@@ -305,12 +306,12 @@ begin
   if Index = FItemIndex then
   begin
     DrawItemSelection(Canvas, TextRow);
-    DrawTextInBox(Canvas, ControlFace, FItems[Index], TextBox, AlignTextLeft, SelectedItemTextColor);
+    DrawStyledTextInBox(Canvas, ControlFace, OwnFont.Styles, FItems[Index], TextBox, AlignTextLeft, SelectedItemTextColor);
     if Focused then
       DrawItemFocus(Canvas, TextRow, SelectedItemTextColor);
   end
   else
-    DrawTextInBox(Canvas, ControlFace, FItems[Index], TextBox, AlignTextLeft, Theme.FieldText);
+    DrawStyledTextInBox(Canvas, ControlFace, OwnFont.Styles, FItems[Index], TextBox, AlignTextLeft, FieldTextColor);
 end;
 
 procedure TListBox.PointerDown(X, Y: LongInt; Button: LongWord);

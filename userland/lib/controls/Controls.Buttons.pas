@@ -120,6 +120,7 @@ procedure DrawFlatButtonFace(const Canvas: TCanvas; const Box: TRectangle; Look:
 implementation
 
 uses
+  Controls.ControlLooks,
   Abi.SystemCalls,
   Drawing.Colors,
   Drawing.Bevels,
@@ -298,7 +299,7 @@ begin
     TextBox.Right := ArrowBox.Left - Scaled(2);
   end;
   if Enabled then
-    DrawMnemonicTextInBox(Canvas, ControlFace, Text, TextBox, AlignTextCenter, TextColor)
+    DrawStyledCaptionInBox(Canvas, ControlFace, OwnFont.Styles, Text, TextBox, AlignTextCenter, TextColor)
   else
     DrawDisabledMnemonicText(Canvas, ControlFace, Text, TextBox.Left + (RectangleWidth(TextBox) -
       MnemonicTextWidth(ControlFace, Text)) div 2, TextBox.Top + (RectangleHeight(TextBox) - TextHeight(ControlFace)) div 2);
