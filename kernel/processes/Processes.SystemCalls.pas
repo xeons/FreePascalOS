@@ -888,6 +888,7 @@ begin
     CallGetModuleTls: Result := PerformGetModuleTls(Int64(Argument0), Argument1);
     CallTakeModuleInitializers: Result := PerformTakeModuleInitializers(Int64(Argument0), Argument1);
     CallGetModuleDetails: Result := PerformGetModuleDetails(Int64(Argument0), Argument1);
+    CallGetModulePath: Result := PerformGetModulePath(Int64(Argument0), Argument1, Argument2);
     CallReadHardwareData: Result := PerformReadHardwareData(Argument0, Argument1, Argument2, Argument3, Argument4);
     { --- Virtual memory (Processes.VirtualMemoryCalls) --- }
     CallReserveMemory: Result := PerformReserveMemory(Argument0, Argument1);

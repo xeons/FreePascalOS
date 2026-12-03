@@ -134,6 +134,9 @@ type
   PLoadedModule = ^TLoadedModule;
   TLoadedModule = record
     Name: array[0..ModuleNameLength - 1] of Char;
+    { The file it was loaded from, as a kernel path (CallGetModulePath
+      gives it in the process's view). }
+    KernelPath: array[0..ProcessPathCapacity - 1] of Char;
     { The load bias: link address + Base = address in the process. }
     Base: QWord;
     { The end of its mapped pages (crash reports, CallGetProcessModules). }
@@ -1466,6 +1469,7 @@ begin
   if Result = ErrorNone then
   begin
     CopyText(@Module^.Name[0], FileNameOf(KernelPath), ModuleNameLength);
+    CopyText(@Module^.KernelPath[0], KernelPath, ProcessPathCapacity);
     Module^.Base := Bias;
     Module^.Limit := Bias + HighestPageEnd;
     Module^.ImageStart := Bias + LowestPage;

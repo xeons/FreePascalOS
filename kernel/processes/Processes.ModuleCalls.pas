@@ -54,6 +54,7 @@ function NoteLibraryInitializers(Process: PProcess; ModuleHandle: Integer): Long
 function PerformGetModuleTls(ModuleHandle: Int64; InformationAddress: QWord): Int64;
 function PerformTakeModuleInitializers(ModuleHandle: Int64; ListsAddress: QWord): Int64;
 function PerformGetModuleDetails(ModuleHandle: Int64; DetailsAddress: QWord): Int64;
+function PerformGetModulePath(ModuleHandle: Int64; BufferAddress: QWord; Capacity: QWord): Int64;
 
 implementation
 
@@ -67,6 +68,7 @@ uses
   Processes.ImageLoader,
   Processes.ImageInitializers,
   Processes.Arch.ImageFormat,
+  Processes.Paths,
   Processes.UserAccess;
 
 function Failure(Error: LongInt): Int64;
@@ -238,6 +240,36 @@ begin
     Result := TlsDynamicModuleTag or QWord(Module^.Handle)
   else
     Result := QWord(TlsBlockDisplacement(Module^.TlsOffset));
+end;
+
+{ The module's file as the process names it (with its terminating
+  zero, which must fit in Capacity); returns its length. }
+function PerformGetModulePath(ModuleHandle: Int64; BufferAddress: QWord; Capacity: QWord): Int64;
+var
+  Process: PProcess;
+  Module: PLoadedModule;
+  Path: array[0..ProcessPathCapacity - 1] of Char;
+  Error: LongInt;
+  Length_: QWord;
+begin
+  Process := CurrentProcess;
+  Path[0] := #0;
+  AcquireMutex(Process^.Lock);
+  Module := ModuleOf(Process, ModuleHandle);
+  if Module = nil then
+    Error := ErrorBadHandle
+  else
+    Error := ProcessViewOfKernelPath(Process, @Module^.KernelPath[0], @Path[0], ProcessPathCapacity);
+  ReleaseMutex(Process^.Lock);
+  if Error <> ErrorNone then
+    Exit(Failure(Error));
+  Length_ := TextLength(@Path[0]);
+  if Length_ + 1 > Capacity then
+    Exit(Failure(ErrorNameTooLong));
+  Error := CopyToUser(BufferAddress, @Path[0], Length_ + 1);
+  if Error <> ErrorNone then
+    Exit(Failure(Error));
+  Result := Int64(Length_);
 end;
 
 function PerformGetModuleDetails(ModuleHandle: Int64; DetailsAddress: QWord): Int64;

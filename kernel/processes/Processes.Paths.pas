@@ -74,6 +74,12 @@ function UnrootedUserPath(Process: PProcess; UserPath: PChar; Unrooted: PChar;
 
 { The kernel path of a file in the system volume, e.g. "/lib/libsystem.so". }
 procedure SystemVolumePath(SystemRelativePath: PChar; KernelPath: PChar; Capacity: PtrUInt);
+{ A kernel path as Process names it: on the system volume the path
+  from its root, elsewhere under /volumes, and inside the process's root
+  directory relative to it. ErrorNotFound if the process cannot reach
+  it (outside its root directory). }
+function ProcessViewOfKernelPath(Process: PProcess; KernelPath: PChar; UserPath: PChar;
+  Capacity: PtrUInt): LongInt;
 
 implementation
 
@@ -302,6 +308,46 @@ begin
   if not TextIsEqual(@Normalized[0], '/') then
     AppendText(KernelPath, Capacity, @Normalized[0]);
   if TextLength(KernelPath) + 1 >= Capacity then
+    Result := ErrorNameTooLong;
+end;
+
+function ProcessViewOfKernelPath(Process: PProcess; KernelPath: PChar; UserPath: PChar;
+  Capacity: PtrUInt): LongInt;
+var
+  Unrooted: array[0..ProcessPathCapacity - 1] of Char;
+  VolumeLength, RootLength: PtrUInt;
+begin
+  Result := ErrorNone;
+  Unrooted[0] := #0;
+  VolumeLength := TextLength(@SystemVolume[0]);
+  if (SystemVolume[0] <> #0) and (KernelPath[0] = '/') and
+     MemoryIsEqual(@KernelPath[1], @SystemVolume[0], VolumeLength) and
+     ((KernelPath[VolumeLength + 1] = #0) or (KernelPath[VolumeLength + 1] = '/')) then
+  begin
+    if KernelPath[VolumeLength + 1] = #0 then
+      AppendText(@Unrooted[0], ProcessPathCapacity, '/')
+    else
+      AppendText(@Unrooted[0], ProcessPathCapacity, @KernelPath[VolumeLength + 1]);
+  end
+  else
+  begin
+    AppendText(@Unrooted[0], ProcessPathCapacity, '/' + VolumesDirectoryName);
+    AppendText(@Unrooted[0], ProcessPathCapacity, KernelPath);
+  end;
+  if TextIsEqual(@Process^.RootDirectory[0], '/') then
+    CopyText(UserPath, @Unrooted[0], Capacity)
+  else
+  begin
+    RootLength := TextLength(@Process^.RootDirectory[0]);
+    if not MemoryIsEqual(@Unrooted[0], @Process^.RootDirectory[0], RootLength) or
+       ((Unrooted[RootLength] <> '/') and (Unrooted[RootLength] <> #0)) then
+      Exit(ErrorNotFound);
+    if Unrooted[RootLength] = #0 then
+      CopyText(UserPath, '/', Capacity)
+    else
+      CopyText(UserPath, @Unrooted[RootLength], Capacity);
+  end;
+  if TextLength(UserPath) + 1 >= Capacity then
     Result := ErrorNameTooLong;
 end;
 

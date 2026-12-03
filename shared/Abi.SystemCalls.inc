@@ -1224,7 +1224,19 @@ const
     every request whose number carries a size. }
   CallControlHandleWithData = 278;
 
-  CallCount = 279;
+  { --- Loaded modules, continued (279) ------------------------------------ }
+
+  { (ModuleHandle, BufferAddress, Capacity): the file a module of the
+    calling process was loaded from, as the process names it (from the
+    root of the system volume, /volumes/... for another, relative to its
+    root directory), with a terminating zero; returns its length.
+    ErrorNameTooLong when it does not fit in Capacity, ErrorBadHandle
+    past the last module, ErrorNotFound outside the root directory. The
+    runtime's line information (lnfodwrf) reads the module's debug
+    information from it. }
+  CallGetModulePath = 279;
+
+  CallCount = 280;
 
   { The Direction of CallControlHandleWithData. }
   ControlDataIn = 1;
