@@ -104,6 +104,7 @@ uses
   Sys.HostsFile,
   Sys.HostNames,
   Sys.Sockets,
+  Sys.LocalSockets,
   Sys.NetworkInterfaces,
   Sys.AddressText,
   Sys.InterfaceText,
