@@ -130,7 +130,7 @@ var
 function KeepsHandle(Kind: LongWord): Boolean;
 begin
   Result := (Kind = EventDataDelivered) or (Kind = EventWindowIconDescribed) or (Kind = EventWindowThumbnail) or
-    (Kind = EventNotificationShown);
+    (Kind = EventNotificationShown) or (Kind = EventNotificationIconDescribed);
 end;
 
 function StoreReceivedHandle(Handle: Int64): LongWord;

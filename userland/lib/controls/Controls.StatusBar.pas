@@ -30,7 +30,8 @@
   left.
 
   Each panel's text is aligned as it says (PanelAlignment), or the
-  program draws the panel (OnDrawPanel); the bar may show one text
+  program draws the panel (OnDrawPanel: every panel, unless
+  PanelOwnerDrawn leaves some to their text); the bar may show one text
   across it instead of its panels (ShowsSimpleText, SimpleText) and
   leave out its size grip (ShowsSizeGrip).
 }
@@ -58,6 +59,7 @@ type
     FTexts: array of string;
     FWidths: array of LongInt;
     FAlignments: array of THorizontalAlignment;
+    FOwnerDrawn: array of Boolean;
     FShowsSimpleText: Boolean;
     FSimpleText: string;
     FShowsSizeGrip: Boolean;
@@ -65,6 +67,8 @@ type
     function GetPanelCount: LongInt;
     function GetPanelAlignment(Index: LongInt): THorizontalAlignment;
     procedure SetPanelAlignment(Index: LongInt; Value: THorizontalAlignment);
+    function GetPanelOwnerDrawn(Index: LongInt): Boolean;
+    procedure SetPanelOwnerDrawn(Index: LongInt; Value: Boolean);
     procedure SetShowsSimpleText(Value: Boolean);
     procedure SetSimpleText(const Value: string);
     procedure SetShowsSizeGrip(Value: Boolean);
@@ -84,6 +88,9 @@ type
     property PanelText[Index: LongInt]: string read GetPanelText write SetPanelText;
     property PanelCount: LongInt read GetPanelCount;
     property PanelAlignment[Index: LongInt]: THorizontalAlignment read GetPanelAlignment write SetPanelAlignment;
+    { Whether OnDrawPanel draws panel Index (True unless set: a panel
+      set False shows its text though OnDrawPanel is assigned). }
+    property PanelOwnerDrawn[Index: LongInt]: Boolean read GetPanelOwnerDrawn write SetPanelOwnerDrawn;
     { The panel at X (its pixels), or -1. }
     function PanelAt(X: LongInt): LongInt;
     property ShowsSimpleText: Boolean read FShowsSimpleText write SetShowsSimpleText;
@@ -148,8 +155,25 @@ begin
   SetLength(FWidths, System.Length(Widths));
   SetLength(FTexts, System.Length(Widths));
   SetLength(FAlignments, System.Length(Widths));
+  SetLength(FOwnerDrawn, System.Length(Widths));
   for Index := 0 to High(Widths) do
+  begin
     FWidths[Index] := Widths[Index];
+    FOwnerDrawn[Index] := True;
+  end;
+  Invalidate;
+end;
+
+function TStatusBar.GetPanelOwnerDrawn(Index: LongInt): Boolean;
+begin
+  Result := (Index >= 0) and (Index <= High(FOwnerDrawn)) and FOwnerDrawn[Index];
+end;
+
+procedure TStatusBar.SetPanelOwnerDrawn(Index: LongInt; Value: Boolean);
+begin
+  if (Index < 0) or (Index > High(FOwnerDrawn)) or (FOwnerDrawn[Index] = Value) then
+    Exit;
+  FOwnerDrawn[Index] := Value;
   Invalidate;
 end;
 
@@ -231,7 +255,7 @@ procedure TStatusBar.PaintPanelContent(var Canvas: TCanvas; Index: LongInt; cons
 begin
   if Index < 0 then
     DrawTextInBox(Canvas, ControlFace, FSimpleText, Box, AlignTextLeft, FaceTextColor)
-  else if Assigned(FOnDrawPanel) then
+  else if Assigned(FOnDrawPanel) and GetPanelOwnerDrawn(Index) then
     FOnDrawPanel(Self, Canvas, Index, Box)
   else
     DrawTextInBox(Canvas, ControlFace, FTexts[Index], Box, FAlignments[Index], FaceTextColor);
