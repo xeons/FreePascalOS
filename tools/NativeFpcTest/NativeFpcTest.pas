@@ -23,7 +23,7 @@
   disk (toolchain/fpc/fpc.mk), and a program the cross compiler linked
   with its internal ELF linker.
 
-    NativeFpcTest <cpu> <fpc-root> [<internally-linked-program>]
+    NativeFpcTest <cpu> <fpc-root> [<internally-linked-program>...]
 
     cpu        x86_64 or aarch64
     fpc-root   the staged files (build/<arch>/user/fpc-root)
@@ -39,7 +39,13 @@
     * the units: System and SysUtils are FreePascalOS units marked as
       living in libsystem.so (ppumove), si_prc is not (it is linked into
       every program), and its object is there;
-    * the internally linked program passes the same ELF checks.
+    * Free Pascal's packages (toolchain/fpc/packages), where they were
+      built: a unit of each of fcl-base, fcl-xml, fcl-json, fcl-image,
+      fcl-process and rtl-extra is a FreePascalOS unit that is not in a
+      library (it is linked into the programs that use it);
+    * the internally linked programs pass the same ELF checks
+      (make native-fpc-test's sample; make fpc-packages-test's programs
+      using the packages, tools/FpcPackagesTest).
 
   Prints every failed check and exits with 1 if there was one.
 }
@@ -350,13 +356,22 @@ begin
   end;
 end;
 
+{ A package's unit, if the package was built: an ordinary unit of the
+  target. }
+procedure CheckPackageUnit(const UnitDirectory, PackageUnit: string; Target: Word);
+begin
+  if DirectoryExists(UnitDirectory + ExtractFileDir(PackageUnit)) then
+    CheckUnit(UnitDirectory + PackageUnit, Target, False);
+end;
+
 var
   Cpu, Root, CompilerName, UnitDirectory: string;
   Machine, Target: Word;
+  Index: Integer;
 begin
-  if (ParamCount < 2) or (ParamCount > 3) then
+  if ParamCount < 2 then
   begin
-    WriteLn('usage: NativeFpcTest <x86_64|aarch64> <fpc-root> [<internally-linked-program>]');
+    WriteLn('usage: NativeFpcTest <x86_64|aarch64> <fpc-root> [<internally-linked-program>...]');
     Halt(2);
   end;
   Cpu := ParamStr(1);
@@ -383,8 +398,14 @@ begin
   CheckUnit(UnitDirectory + 'rtl/si_prc.ppu', Target, False);
   Check(FileExists(UnitDirectory + 'rtl/si_prc.o'), 'si_prc.o is installed with its unit');
   CheckUnit(UnitDirectory + 'system/Sys.Files.ppu', Target, True);
-  if ParamCount = 3 then
-    CheckProgram(ParamStr(3), Machine);
+  CheckPackageUnit(UnitDirectory, 'fcl-base/custapp.ppu', Target);
+  CheckPackageUnit(UnitDirectory, 'fcl-xml/dom.ppu', Target);
+  CheckPackageUnit(UnitDirectory, 'fcl-json/fpjson.ppu', Target);
+  CheckPackageUnit(UnitDirectory, 'fcl-image/fpimage.ppu', Target);
+  CheckPackageUnit(UnitDirectory, 'fcl-process/process.ppu', Target);
+  CheckPackageUnit(UnitDirectory, 'rtl-extra/sockets.ppu', Target);
+  for Index := 3 to ParamCount do
+    CheckProgram(ParamStr(Index), Machine);
 
   WriteLn('NativeFpcTest: ', CheckCount, ' checks, ', FailureCount, ' failed');
   if FailureCount > 0 then

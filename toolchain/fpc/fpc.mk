@@ -210,3 +210,28 @@ $(NATIVE_FPC_BUILD_DIRECTORY)/sample/InternalLinkSample: tools/NativeFpcTest/Int
 .PHONY: native-fpc-test
 native-fpc-test: $(NATIVE_FPC_TEST) native-fpc $(INTERNAL_LINK_SAMPLE)
 	$(NATIVE_FPC_TEST) $(FPC_TARGET_CPU) $(NATIVE_FPC_ROOT) $(INTERNAL_LINK_SAMPLE)
+
+# Free Pascal's packages against the system's runtime library (make
+# fpc-packages-test, part of make test): a program per group of packages
+# (tools/FpcPackagesTest: fcl-xml's DOM, XMLRead and XPath, fcl-json,
+# fcl-image writing and reading PNG, JPEG and BMP, fcl-process with
+# simpleipc, fcl-net and the sockets unit, fcl-db, fcl-web, fcl-res,
+# fcl-registry, fcl-passrc and fcl-js, fpmkunit knowing the target, the
+# smaller packages) compiled by the cross compiler with its configuration
+# for FreePascalOS programs, linked against the system's libraries, and
+# checked as programs the loader takes. Run on the system, each says
+# whether its classes worked ("PACKAGE: N checks passed").
+FPC_PACKAGES_TEST_DIRECTORY := $(NATIVE_FPC_BUILD_DIRECTORY)/packages-test
+FPC_PACKAGES_TEST_PROGRAMS := $(addprefix $(FPC_PACKAGES_TEST_DIRECTORY)/, \
+	$(basename $(notdir $(wildcard tools/FpcPackagesTest/*Sample.pas))))
+
+$(FPC_PACKAGES_TEST_DIRECTORY)/%: tools/FpcPackagesTest/%.pas tools/FpcPackagesTest/SampleChecks.pas \
+		$(NATIVE_FPC_PACKAGES_STAMP) $(NATIVE_FPC_CROSS_CONFIGURATION)
+	@rm -rf $(FPC_PACKAGES_TEST_DIRECTORY)/units-$*
+	@mkdir -p $(FPC_PACKAGES_TEST_DIRECTORY)/units-$*
+	$(TARGET_FPC) -n @$(NATIVE_FPC_CROSS_CONFIGURATION) -vew -Futools/FpcPackagesTest \
+		-FU$(FPC_PACKAGES_TEST_DIRECTORY)/units-$* -o$@ $<
+
+.PHONY: fpc-packages-test
+fpc-packages-test: $(NATIVE_FPC_TEST) native-fpc $(FPC_PACKAGES_TEST_PROGRAMS)
+	$(NATIVE_FPC_TEST) $(FPC_TARGET_CPU) $(NATIVE_FPC_ROOT) $(FPC_PACKAGES_TEST_PROGRAMS)
