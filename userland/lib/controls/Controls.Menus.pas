@@ -108,6 +108,7 @@ type
     FVisible: Boolean;
     FCheckMark: TMenuCheckMark;
     FRightJustified: Boolean;
+    FRightToLeft: Boolean;
     function GetItem(Index: LongInt): TMenuItem;
     function GetCount: LongInt;
     function GetAllItem(Index: LongInt): TMenuItem;
@@ -150,6 +151,13 @@ type
     { A heading of a menu bar that goes to the bar's right end, with the
       headings after it (a Help menu, as some toolkits place it). }
     property RightJustified: Boolean read FRightJustified write FRightJustified;
+    { The items below it read right to left (set on a menu's top item:
+      its submenus follow): their text in visual order, aligned right,
+      the shortcuts at the left. }
+    property RightToLeft: Boolean read FRightToLeft write FRightToLeft;
+    { Whether this item's menu reads right to left (it or an item above
+      it says so). }
+    function ReadsRightToLeft: Boolean;
     property Tag: PtrInt read FTag write FTag;
     { A right click let go over the item: when set, the menus close and
       this is called instead of choosing it (a program in a launcher's
@@ -274,6 +282,8 @@ type
     { Where heading Index is across the bar (this control's pixels). }
     function HeadingLeft(Index: LongInt): LongInt;
     function HeadingWidth(Index: LongInt): LongInt;
+    { Where heading Index is in a bar read left to right. }
+    function HeadingLeftToRight(Index: LongInt): LongInt;
     { The headings; each heading's items are its menu. }
     property Menu: TMenuItem read FMenu;
     property OnChoose: TMenuItemEvent read FOnChoose write FOnChoose;
@@ -363,6 +373,20 @@ begin
     TMenuItem(FItems[FItems.Count - 1]).Free;
     FItems.Delete(FItems.Count - 1);
   end;
+end;
+
+function TMenuItem.ReadsRightToLeft: Boolean;
+var
+  Item: TMenuItem;
+begin
+  Item := Self;
+  while Item <> nil do
+  begin
+    if Item.FRightToLeft then
+      Exit(True);
+    Item := Item.FParent;
+  end;
+  Result := False;
 end;
 
 function TMenuItem.HasHiddenItems: Boolean;
@@ -727,10 +751,21 @@ begin
     else if Item.Checked then
       FillSmoothEllipse(Canvas, MakeRectangle(Row.Left + (IconColumn - Scaled(6)) div 2,
         Row.Top + RectangleHeight(Row) div 2 - Scaled(3), Scaled(6), Scaled(6)), TextColor);
-    DrawMnemonicTextInBox(Canvas, ControlFace, Item.Text, MakeRectangle(TextLeft, Row.Top,
-      Row.Right - TextLeft, RectangleHeight(Row)), AlignTextLeft, TextColor);
-    DrawTextInBox(Canvas, ControlFace, Item.ShortcutText, MakeRectangle(Row.Left, Row.Top,
-      RectangleWidth(Row) - Scaled(Theme.MenuArrowColumnWidth), RectangleHeight(Row)), AlignTextRight, TextColor);
+    if FMenu.ReadsRightToLeft then
+    begin
+      { Right to left: the text at the right, the shortcut at the left. }
+      DrawMnemonicTextInBox(Canvas, ControlFace, ReadingText(Item.Text), MakeRectangle(TextLeft, Row.Top,
+        Row.Right - TextLeft - Scaled(Theme.MenuArrowColumnWidth), RectangleHeight(Row)), AlignTextRight, TextColor);
+      DrawTextInBox(Canvas, ControlFace, Item.ShortcutText, MakeRectangle(TextLeft, Row.Top,
+        Row.Right - TextLeft, RectangleHeight(Row)), AlignTextLeft, TextColor);
+    end
+    else
+    begin
+      DrawMnemonicTextInBox(Canvas, ControlFace, Item.Text, MakeRectangle(TextLeft, Row.Top,
+        Row.Right - TextLeft, RectangleHeight(Row)), AlignTextLeft, TextColor);
+      DrawTextInBox(Canvas, ControlFace, Item.ShortcutText, MakeRectangle(Row.Left, Row.Top,
+        RectangleWidth(Row) - Scaled(Theme.MenuArrowColumnWidth), RectangleHeight(Row)), AlignTextRight, TextColor);
+    end;
     if Item.Count > 0 then
     begin
       { A small triangle in the middle of the arrow column. }
@@ -1261,6 +1296,14 @@ begin
 end;
 
 function TMenuBar.HeadingLeft(Index: LongInt): LongInt;
+begin
+  Result := HeadingLeftToRight(Index);
+  { A right-to-left bar: its headings from the right. }
+  if FMenu.RightToLeft then
+    Result := RectangleWidth(PixelBounds) - Result - HeadingWidth(Index);
+end;
+
+function TMenuBar.HeadingLeftToRight(Index: LongInt): LongInt;
 var
   Position: LongInt;
   First: LongInt;
