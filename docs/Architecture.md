@@ -515,16 +515,24 @@ and off by default (docked, the IDE comes up, its headers still need
 work). `test_ide` in `scripts/test-lcl.py` drives it under
 `HEAP_CHECKS=all` (docs/Lazarus.md, "The IDE on the system").
 
+Done too: **debugging in the IDE**. FpDebug has FreePascalOS classes
+(`fpdbgfreepascalosclasses.pas`, in the port's patches, modelled on
+FpDbgWinClasses) over the kernel's process control ("Process control
+(debuggers)" below: debug ports, debug events, another process's memory
+and registers), and LazDebuggerFp is the IDE's default debugger through
+the port's settings: Run (F9) builds and starts a project under it,
+with breakpoints, stepping, the call stack, the locals, watches,
+Evaluate/Modify, Pause, Stop and stopping on exceptions; `test_debugger`
+in `scripts/test-lcl.py` drives it (docs/Lazarus.md, "Debugging").
+
 What is left:
 
 - **Docking polish and the docked form editor**, input methods,
   `TOpenGLControl` (an `LCLOpenGL` backend on Mesa) and drag and drop
   between programs (docs/Lazarus.md, "What the IDE needs from the
   widget set still").
-- **Debugging**: the IDE's debugger needs either GDB (a port) or FpDebug
-  taught the system's process control: stopping another process,
-  reading and writing its memory and registers, breakpoints and single
-  steps, from kernel calls a debugger may use.
+- **Debugging on AArch64**: FpDebug has no AArch64 classes, and the
+  kernel gives no single steps or hardware watchpoints there yet.
 - **Memory and disk**: the IDE is an executable of 34 MB and the units
   it compiles take hundreds; it is better a package (or another volume) than
   part of every system disk, and the RAM disk the Pi boots from.
@@ -12784,6 +12792,136 @@ dispatcher itself failed. CR0.NE and CR4.OSXMMEXCPT are set, so unmasked x87 and
 exceptions arrive as #MF and #XM; Free Pascal leaves invalid operation,
 division by zero and overflow unmasked. (QEMU's emulator does not raise
 SIMD floating point exceptions; under KVM they arrive.)
+
+### Process control (debuggers)
+
+A debugger controls other programs through a **debug port**
+(`Processes.DebugPorts`, calls 280-292, wrapped by `Sys.Debugging`): an
+object (`HandleKindDebugPort`) that processes are attached to and where
+they report what happens to them as **debug events**. Holding the port
+is the right to everything else: a process's memory and its threads'
+registers are reached through a port it is attached to, so access is
+checked once, when it is attached. The shape is NT's debug object; the
+names are the system's own.
+
+| Call | What |
+|---|---|
+| `CallCreateDebugPort` (280) | a port; `DebugPortEndOnClose` ends the processes still attached when its last handle closes (otherwise they are let go) |
+| `CallAttachDebugPort` (281) | attaches a running process: made-up (`DebugEventSynthetic`) start, library and thread events follow |
+| `CallDetachDebugPort` (282) | lets it go: pending events continued, held threads no longer stepping, its debug registers off |
+| `CallWaitForDebugEvent` (283) | takes the next `TAbiDebugEvent`; the port is also waitable (`CallWaitForHandles`) |
+| `CallContinueDebugEvent` (284) | answers the event taken for a thread: `DebugContinueHandled` or `DebugContinueNotHandled` |
+| `CallReadProcessMemory`, `CallWriteProcessMemory` (285, 286) | another process's memory, page by page (a partial count at the first page that cannot be reached) |
+| `CallGetThreadContext`, `CallSetThreadContext` (287, 288) | a held thread's `TAbiDebugContext`: general registers, thread pointer, debug registers, FXSAVE area; `Parts` says what a set changes |
+| `CallBreakProcess` (289) | an asynchronous break (`DebugEventBreakRequested`) |
+| `CallSuspendDebuggedThread`, `CallResumeDebuggedThread` (290, 291) | suspension counts, as for a process's own threads |
+| `CallWriteDebugOutput` (292) | the program's own text for its debugger (`DebugEventOutput`) |
+
+**Attaching and access.** A process starts attached when its creator
+passes `ProcessUnderDebugger` and a port in `TAbiProcessCreation`
+(`StartProgramUnderDebugger`), or is attached later. The caller must be
+allowed to control it (its parent or a process of its user,
+`MayControlProcess`); a program its user may not read
+(`ImageUnreadable`) or one running with other ids than its user's
+(`CredentialsAreSecure`) is root's alone to debug, a process cannot debug
+itself, and a process has one debugger (`ErrorBusy`). A restricted
+process (`RestrictProcessControl`) debugs nobody.
+
+**Events.** Each thread reports its own events, from a point where its
+user registers are saved in a trap frame (`Processes.DebugEvents`):
+
+- its start, before it runs any code: its first entry into user mode is
+  made from a frame built for the purpose (`PrepareInitialUserFrame`),
+  which the debugger may read and change, rather than straight from the
+  start routine; the first thread of a process started under a debugger
+  reports `DebugEventProcessStarted` (the program's image, load bias,
+  entry point and file) and then `DebugEventModuleLoaded` for each
+  library loaded with it; later threads report
+  `DebugEventThreadStarted`;
+- libraries loaded later (`CallLoadLibrary`, with those they need), by
+  the thread that loaded them; a thread's end, unless its process is
+  ending; the process's end (`DebugEventProcessExited`), queued by its
+  last thread with nobody waiting, after which it leaves the port;
+- breakpoints (INT3; BRK on AArch64), single steps (RFLAGS.TF, which the
+  kernel clears as it reports the step; a stepped `syscall` instruction
+  ends its step as the call returns, not one instruction later) and
+  debug register matches, through a debug trap hook of the exception
+  code (`SetUserDebugTrapHandler`);
+- processor exceptions, first before the program's exception dispatcher
+  sees them (`DebugEventFirstChance`; handled: the thread goes on with
+  its registers as the debugger left them, not handled: dispatched as
+  usual) and again when nothing would take them and the process would
+  end;
+- a requested break, taken by the first thread that comes to a safe
+  point, and the program's debug output.
+
+A reporting thread first waits until no other thread of its process is
+reporting (one event of a process is pending at a time), then **holds**
+the process: a count of reasons (`TProcessDebugState.HoldCount`) and an
+alert to every thread, which waits at its next safe point - a system
+call or interrupt on its way back to the program
+(`HoldThreadForDebugger`, beside the stop and suspension holds) - until
+nothing holds the process. A system call the alert cut short runs again
+afterwards, as after a job control stop, and the alert is given up at
+the safe point, so it cuts nothing else short. A thread let go from a
+suspension while its process is held waits again. Made-up events of an
+attach hold the process as well, each until it is continued. While a
+thread waits it is **held** (`TThreadDebugState.IsHeld`), and its user
+registers are in its frame (`UserFrame`, or the system call's frame),
+which `CallGetThreadContext` and `CallSetThreadContext` read and change;
+a thread the debugger asks about that is still running its program is
+waited for up to a second (it comes to a safe point at the next
+interrupt: holding alerts a running thread with an inter-processor
+interrupt), and one blocked in a system call that does not end on an
+alert is read from that call's frame.
+
+A process being ended never waits for its debugger: its threads give up
+waiting for answers and holds, so ending a debuggee (or the debugger
+going away with `DebugPortEndOnClose`) never leaves it stuck. One spin
+lock (the debug lock) guards every port's queue and process list, the
+processes' ports and hold counts.
+
+**Memory.** Reads and writes go through the target's address space page
+by page (`ReadFromAddressSpacePartly`, `WriteIntoProcessCode`): a page
+not yet touched is provided, one still in its file is read; a write
+into a program's or library's code makes the page the process's own
+copy first (copy on write, as the loader's relocations do), so the
+program file and other processes keep their bytes, and then makes the
+instruction caches see it (`SynchronizeInstructionCache`: data cache
+cleaned to the point of unification and instruction cache invalidated
+on AArch64, nothing on x86-64, whose instruction fetches follow stores).
+
+**Registers.** `TAbiDebugContext` holds the general registers
+(`TAbiContext`), the thread pointer (FS base; TPIDR_EL0), DR0-DR3, DR6
+and DR7, and the thread's FXSAVE area (V0-V31, FPSR and FPCR on
+AArch64), taken from the thread's control block while it does not run.
+A set may change the trace flag and the resume flag besides what
+`CallContinue` takes. **Debug registers** are per thread
+(`TThreadControlBlock.DebugRegisters`): the scheduler loads them when it
+switches to a thread whose DR7 enables a breakpoint and turns them off
+when it switches away (`ArchSwitchDebugRegisters`); only local enables
+are taken, and a breakpoint on kernel addresses or on I/O ports is
+refused. A watchpoint on user memory that matches while the kernel
+copies that memory for a system call is ignored (the program's own
+accesses are the ones reported); the debug exception leaves DR6 in the
+thread's state for the debugger.
+
+**AArch64** builds and has the events, memory, registers and BRK
+breakpoints (the PC stays at the BRK); it has no single steps
+(MDSCR_EL1.SS) or hardware breakpoints and watchpoints yet, and FpDebug
+has no AArch64 support.
+
+**Tests**: `debugtest` (run by coretest) debugs copies of itself: a
+program started under a port (its start held at its entry point, its
+library, a thread, its debug output, a first chance access violation its
+program then catches, a DR0 watchpoint, a breakpoint over its code with
+the program file left alone, an argument register read and changed, a
+single step with the trace flag gone after it, its end with the status
+the changed argument gave), a break of a busy program with its thread
+suspended and resumed and the program ended while attached, a running
+program attached (made-up events, registers) and let go, and attaching
+itself refused; a coretest line checks that a user cannot attach root's
+program and root can attach its own.
 
 ### Ending other programs
 

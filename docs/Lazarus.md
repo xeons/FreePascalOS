@@ -1027,9 +1027,8 @@ for the IDE beside itself.
 
 Not there yet:
 
-- **Debugging**: Run (F9) needs a debugger; FpDebug has no process
-  control for the system and there is no GDB. Run without debugging
-  works.
+- **Debugging** is there (see "Debugging" below); what it lacks is
+  listed there.
 - **Docking**: AnchorDockingDsgn is installed and off by default
   (`anchordockingoptions.xml`). Turned on (Tools > Options >
   Environment > Docking, from the next start) the IDE is one window with
@@ -1046,6 +1045,65 @@ Not there yet:
   --debug-close-log` writes the log as it goes).
 - The FPC sources check reports them incomplete (it looks for
   `rtl/linux/system.pp`); that is only a warning.
+
+## Debugging
+
+FpDebug, Lazarus's own debugger, has FreePascalOS classes
+(`components/fpdebug/fpdbgfreepascalosclasses.pas`, in the port's
+patches) over the system's process control calls (`Sys.Debugging`,
+"Process control" in docs/Architecture.md), and LazDebuggerFp is the
+IDE's debugger there: the port's `environmentoptions.xml` names
+`TFpDebugDebugger`, so a new configuration has it and the IDE's start
+asks for no debugger (the setup dialog's workaround in `ide/main.pp` is
+gone; the one for make stays).
+
+How it works: `StartInstance` makes a debug port
+(`DebugPortEndOnClose`) and starts the program attached to it
+(`StartProgramUnderDebugger`); the program's output goes to a pipe the
+IDE's console window reads (`CheckForConsoleOutput`,
+`GetConsoleOutput`, `SendConsoleInput`). `WaitForDebugEvent` takes the
+port's events and `AnalyseDebugEvent` maps them as FpDbgWinClasses maps
+Windows's, which the system's model follows (every thread held while an
+event is pending, continued as handled or not handled):
+
+| Event | FpDebug |
+|---|---|
+| process started | `deCreateProcess`; its load bias goes to the image loader (programs are position independent) |
+| library loaded | `deLoadLibrary`, a `TDbgFreePascalOSLibrary` at its load bias (libsystem.so's symbol table gives `FPC_RAISEEXCEPTION` and the other breakpoints LazDebuggerFp sets for exceptions and run errors) |
+| thread started, ended | `deInternalContinue` (the thread is added or removed) |
+| breakpoint (INT3) | `deBreakpoint`, RIP moved back over the INT3 |
+| single step, watchpoint, requested break | `deBreakpoint` (the controller tells them apart; DR6 says which watchpoint) |
+| exception | first chance `deException` ("External: ACCESS VIOLATION" with the address and access, ...), continued as not handled so the program's own handler (the runtime's `EAccessViolation`) takes it unless the IDE cleared it |
+| debug output | the IDE's event log (`OnDebugOutputEvent`) |
+| process ended | `deExitProcess` with its status |
+
+Registers are a thread's `TAbiDebugContext`, read when first needed and
+written back before the process goes on if they changed; the registers
+window shows the general registers, FS base, ST0-ST7, the x87 control
+words, XMM0-XMM15 and MXCSR from the FXSAVE area. A breakpoint is
+stepped over as on Windows: taken out, the trace flag set, the other
+threads suspended for that one step. Watchpoints are DR0-DR3
+(`TFpIntelWatchPointData`); Pause is `BreakProcess`; Stop ends the
+program (`TerminateProgram`); Attach and Detach are offered
+(`AttachDebugPort`, `DetachDebugPort`). `fpdbgcommon.pas` knows the
+system as `osFreePascalOS`, which the ELF reader also takes for images
+with no OS/ABI of their own (it guessed the host's), and
+`TFpDebugDebugger.SupportedFeatures` counts it among the systems it
+runs on.
+
+What works in the IDE (checked by `test_debugger`, screen dumps
+`debugger-*.ppm`): a breakpoint set with F5, Run (F9) building the
+project and stopping on the line, the locals, a watch, Evaluate/Modify,
+the call stack, Step over (F8), Continue, Pause and Stop. The program's
+own DWARF (a project's default debug mode: DWARF 3 with line
+information) gives lines, types, locals and parameters; the runtime in
+libsystem.so has a symbol table and call frame information but no
+DWARF, so its frames show as addresses and stepping into it steps over.
+
+Not there yet: AArch64 (FpDebug has no AArch64 classes, and the kernel
+gives no single steps there), a console terminal of its own for console
+programs (`ConsoleTty`), and redirecting the program's standard handles
+to files (`DBG_PROCESS_HAS_REDIRECT` is off with Free Pascal 3.2.2).
 
 ## What the IDE needs from the widget set still
 

@@ -634,7 +634,136 @@ def test_ide():
     run('cd /tmp; rm -rf /tmp/ideproj /tmp/lazcfg')
 
 
-TESTS = [test_controls, test_paint, test_pages, test_menus, test_mdi, test_synedit, test_lists, test_ide]
+def ide_log(name):
+    return run('cat /tmp/%s' % name)
+
+
+def wait_in_log(name, text, seconds):
+    deadline = time.time() + seconds
+    while time.time() < deadline:
+        if text in ide_log(name):
+            return True
+        time.sleep(1)
+    return False
+
+
+def test_debugger():
+    """Debugging in the Lazarus IDE (FpDebug over the system's debug
+    ports): a breakpoint set in lclpaint's sources, Run (F9) builds the
+    project and starts it under the debugger, which stops on that line;
+    the locals, a watch, Evaluate/Modify and the call stack show its
+    variables; Step over (F8) runs the line; Continue (F9) lets it run;
+    Pause breaks it, Stop (Ctrl+F2) ends it, and the IDE ends cleanly.
+    The debugger's events are followed in the IDE's debug log
+    (FPDBG_FREEPASCALOS: "Event KIND of thread ..."), the windows in
+    screen dumps (debugger-*.ppm)."""
+    if 'yes' not in run('test -x /usr/local/bin/lazarus && echo yes'):
+        check(False, 'the Lazarus IDE installed (/usr/local/bin/lazarus)')
+        return
+    debug_log = 'dbg-events.log'
+    run('rm -rf /tmp/dbgproj /tmp/dbgcfg /tmp/%s; cp -r %s/lclpaint /tmp/dbgproj && rm /tmp/dbgproj/lclpaint'
+        % (debug_log, EXAMPLES))
+    run('lazarus --pcp=/tmp/dbgcfg --debug-log=/tmp/%s --debug-close-log --debug-enable=FPDBG_FREEPASCALOS '
+        '/tmp/dbgproj/lclpaint.lpi > /tmp/dbg-ide.log 2>&1 &' % debug_log)
+    check(poll('test -f /tmp/dbgcfg/fpcdefines.xml && echo yes', 90),
+          'lazarus started (it asked the compiler for its defines)')
+    time.sleep(30)
+    click(SCREEN_WIDTH // 2, 14)
+    # The debugger chosen for the system (/usr/local/etc/lazarus), with
+    # no setup dialog asking for one.
+    check('yes' in run('grep -q TFpDebugDebugger /tmp/dbgcfg/environmentoptions.xml && echo yes'),
+          'lazarus: FpDebug is the debugger')
+    # paintform.pas, line 265: TellPlace's Say, its parameters and
+    # TopLeft (a local record) set.
+    key('ctrl-o')
+    time.sleep(3)
+    key('ctrl-a')
+    type_keys('/tmp/dbgproj/paintform.pas\n')
+    time.sleep(4)
+    key('ctrl-g')
+    time.sleep(2)
+    type_keys('265\n')
+    time.sleep(1)
+    key('f5')
+    time.sleep(1)
+    screenshot('debugger-breakpoint')
+    key('f9')
+    check(poll('test -x /tmp/dbgproj/lclpaint && echo yes', 300), 'lazarus: Run (F9) built the project')
+    check(wait_in_log(debug_log, 'Event 1 ', 60), 'lazarus: the program started under the debugger')
+    check(wait_in_log(debug_log, 'Event 5 ', 30), 'lazarus: its libraries were told')
+    check(wait_in_log(debug_log, 'Event 6 ', 60), 'lazarus: it stopped at the breakpoint')
+    time.sleep(8)
+    screenshot('debugger-stopped')
+    key('ctrl-shift-l')
+    time.sleep(4)
+    screenshot('debugger-locals')
+    key('ctrl-f5')
+    time.sleep(2)
+    type_keys('TopLeft\n')
+    time.sleep(4)
+    screenshot('debugger-watches')
+    key('ctrl-alt-s')
+    time.sleep(4)
+    screenshot('debugger-callstack')
+    key('ctrl-f7')
+    time.sleep(4)
+    # The expression box of Evaluate/Modify.
+    click(640, 364)
+    type_keys('ControlName\n')
+    time.sleep(4)
+    screenshot('debugger-evaluate')
+    key('esc')
+    time.sleep(2)
+    click(700, 480)
+    steps = ide_log(debug_log).count('Event 7 ')
+    key('f8')
+    time.sleep(8)
+    check(ide_log(debug_log).count('Event 7 ') > steps, 'lazarus: Step over (F8) single stepped the program')
+    screenshot('debugger-stepped')
+    # The breakpoint off (TellPlace runs again for the Clear button), then
+    # Continue: the program runs on and shows its window.
+    key('ctrl-g')
+    time.sleep(2)
+    type_keys('265\n')
+    time.sleep(1)
+    key('f5')
+    time.sleep(1)
+    key('f9')
+    time.sleep(8)
+    screenshot('debugger-continued')
+    # Pause (the tool bar's button) and Stop, the IDE's main bar raised
+    # over the program's window first.
+    click(1000, 14)
+    time.sleep(2)
+    click(145, 99)
+    check(wait_in_log(debug_log, 'Event 9 ', 20), 'lazarus: Pause broke the running program')
+    time.sleep(3)
+    screenshot('debugger-paused')
+    click(1000, 14)
+    time.sleep(1)
+    key('ctrl-f2')
+    check(wait_in_log(debug_log, 'Event 4 ', 30), 'lazarus: Stop (Ctrl+F2) ended the program')
+    time.sleep(3)
+    screenshot('debugger-stopped-program')
+    # Asked to end, the IDE asks to save the project (its session holds
+    # the breakpoint and the watch): Yes.
+    click(1000, 14)
+    key('esc')
+    run('pkill -x lazarus')
+    time.sleep(4)
+    screenshot('debugger-ending')
+    key('ret')
+    ended = run('wait $!; echo ended $?', 60)
+    check('ended 0' in ended, 'lazarus ended cleanly when asked to (%s)' % ended.strip().replace('\n', '; '))
+    output = ide_log('dbg-ide.log')
+    check('heap check' not in output, 'lazarus: no heap check report')
+    if 'heap check' in output:
+        print(output)
+    run('pkill -x lclpaint; cd /tmp; rm -rf /tmp/dbgproj /tmp/dbgcfg')
+
+
+TESTS = [test_controls, test_paint, test_pages, test_menus, test_mdi, test_synedit, test_lists, test_ide,
+         test_debugger]
 
 try:
     if not wait_for('fpos login: ', 180):
