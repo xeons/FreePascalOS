@@ -68,7 +68,7 @@ NATIVE_FPC_PACKAGES_STAMP := $(NATIVE_FPC_UNIT_ROOT)/fcl-process/.built
 # Library name and the folder its units were compiled into.
 NATIVE_FPC_DEFAULT_LIBRARIES := system cryptography coreutils
 NATIVE_FPC_ALL_LIBRARIES := system cryptography coreutils audio drawing font configuration windowing controls \
-	tls image compression archive ssh http quic css svg javascript web webipc webview
+	tls image compression archive ssh http quic css json svg javascript web webipc webview
 NATIVE_FPC_LIBRARIES ?= $(NATIVE_FPC_DEFAULT_LIBRARIES)
 ifeq ($(NATIVE_FPC_LIBRARIES),all)
   override NATIVE_FPC_LIBRARIES := $(NATIVE_FPC_ALL_LIBRARIES)

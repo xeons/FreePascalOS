@@ -103,6 +103,10 @@
 #   make css-test   Check libcss on the host: tokenizer, parsing and serialization,
 #                   selectors, the cascade, computed values, media queries, colors
 #                   (against Python's conversions), memory and style sharing
+#   make json-test  Check libjson on the host: the parser, its options and limits, the
+#                   document model, the writer, numbers, pull and push reading, JSON
+#                   Pointer, Patch and Merge Patch, RTTI mapping; JSONTestSuite and the
+#                   json-patch tests when downloaded into ~/Downloads/sources
 #   make wasm-test  Check libwasm on the host: decoding and validation, each feature
 #                   area of 2.0 and 3.0, traps, host functions, memory growth, the
 #                   garbage collector and its protocol with an embedder's, exceptions
@@ -275,9 +279,9 @@ KERNEL_LINKER_SCRIPT := kernel/link/$(ARCH).ld
 LOADER_EFI := $(BUILD_DIRECTORY)/$(EFI_BOOT_FILE)
 KERNEL_ELF := $(BUILD_DIRECTORY)/kernel.elf
 
-.PHONY: unicode-test runtime-text-test call-frame-info-test all loader kernel esp run debug test test-disk image font clean check-kernel imaging-controls-test icon-test apps-test paint-test aml-test region-tree-test mapped-file-test frame-run-test clock-page-test hpet-test mount-test scheduler-policy-test responsiveness-policy-test acpi-power-test sntp-test aslr-test acpi-device-test device-tree-test gem-descriptor-test serial-port-test hdmi-audio-test usb-descriptor-test nvme-queue-test acpi-table-test virtio-used-ring-test graphics-logic-test intel-gpu-test tcp-test drawing-test font-test text-test chart-test settings-test files-test browser-test controls-test date-controls-test shell-test suspend-stress \ amdgpu-logic-test
+.PHONY: unicode-test runtime-text-test call-frame-info-test all loader kernel esp run debug test test-disk image font clean check-kernel imaging-controls-test icon-test apps-test paint-test aml-test region-tree-test mapped-file-test frame-run-test clock-page-test hpet-test mount-test scheduler-policy-test responsiveness-policy-test acpi-power-test sntp-test aslr-test acpi-device-test device-tree-test gem-descriptor-test serial-port-test hdmi-audio-test usb-descriptor-test nvme-queue-test acpi-table-test virtio-used-ring-test graphics-logic-test intel-gpu-test tcp-test drawing-test font-test text-test chart-test settings-test files-test browser-test controls-test date-controls-test shell-test suspend-stress amdgpu-logic-test \
 	crypto-test tls-test wget-test http-test ipv6-test network-protocol-test image-test compression-test archive-test decompression-test media-test video-test ssh-test netstat-test av1-test \
-	ports-test pkg-test quic-test css-test wasm-test wasm-spec-test wasm-spec-test-3 svg-test web-test javascript-test test262 test262-expectations web-layout-test webrender web-load-test web-script-test webbrowse wpt web-ipc-test navigation-controls-test update-fonts
+	ports-test pkg-test quic-test css-test json-test wasm-test wasm-spec-test wasm-spec-test-3 svg-test web-test javascript-test test262 test262-expectations web-layout-test webrender web-load-test web-script-test webbrowse wpt web-ipc-test navigation-controls-test update-fonts
 
 all: esp
 
@@ -647,7 +651,7 @@ $(TEST_DISK): scripts/make-test-disk.sh scripts/exfat-tool.py
 test-disk: $(TEST_DISK)
 
 test: unicode-test runtime-text-test c-abi-check c-abi-layout-test c-header-example-test call-frame-info-test native-fpc-test aml-test region-tree-test mapped-file-test frame-run-test mount-test file-system-image-test scheduler-policy-test responsiveness-policy-test clock-page-test aslr-test acpi-device-test acpi-power-test sntp-test device-tree-test gem-descriptor-test serial-port-test hdmi-audio-test usb-descriptor-test nvme-queue-test acpi-table-test virtio-used-ring-test graphics-logic-test intel-gpu-test tcp-test pi5-eeprom-test drawing-test font-test text-test chart-test settings-test files-test browser-test controls-test date-controls-test shell-test apps-test paint-test crypto-test tls-test wget-test http-test ipv6-test network-protocol-test image-test compression-test archive-test decompression-test media-test video-test ssh-test netstat-test av1-test amdgpu-logic-test \
-		quic-test css-test wasm-test svg-test web-test javascript-test web-layout-test web-load-test web-script-test web-ipc-test navigation-controls-test imaging-controls-test icon-test cache-policy-test ports-test pkg-test hpet-test clang-driver-test esp $(TEST_DISK) \
+		quic-test css-test json-test wasm-test svg-test web-test javascript-test web-layout-test web-load-test web-script-test web-ipc-test navigation-controls-test imaging-controls-test icon-test cache-policy-test ports-test pkg-test hpet-test clang-driver-test esp $(TEST_DISK) \
 		$(SYSTEM_DISK)
 	scripts/test-qemu.sh $(ARCH) $(ESP_DIRECTORY) $(TEST_DISK) $(SYSTEM_DISK)
 	scripts/test-panic-trace.sh $(ARCH) $(ESP_DIRECTORY)
@@ -1551,6 +1555,31 @@ css-test: $(CSS_TEST)
 		{ grep -A2 FAIL build/tools/css-test.out; echo "CSS TEST FAILED (build/tools/css-test.out)"; exit 1; }
 	@grep -a '^info' build/tools/css-test.out | sed 's/^info /  /'
 	@echo "CSS TEST PASSED: $$(tail -n 1 build/tools/css-test.out | cut -d ' ' -f 3-)"
+
+# libjson builds for the host too and is checked there: the parser, its
+# options and limits (a million levels deep without recursion), the
+# document model, the writer, numbers, the pull reader and the push
+# parser, damaged documents, JSON Pointer, Patch and Merge Patch, RTTI
+# mapping. nst/JSONTestSuite's test_parsing files and the json-patch
+# tests are run when they have been downloaded (into JSON_TEST_SUITE and
+# JSON_PATCH_TESTS; never part of the tree), and skipped otherwise.
+JSON_TEST := build/tools/JsonTest
+JSON_TEST_UNITS := build/tools/json-test-units
+JSON_TEST_SUITE ?= $(HOME)/Downloads/sources/JSONTestSuite/test_parsing
+JSON_PATCH_TESTS ?= $(HOME)/Downloads/sources/json-patch-tests
+JSON_TEST_SOURCES := $(wildcard tools/JsonTest/*.pas) tools/CryptoTest/TestChecks.pas \
+	$(filter-out %/Json.Contents.pas,$(wildcard userland/lib/json/*.pas))
+
+$(JSON_TEST): $(JSON_TEST_SOURCES)
+	@mkdir -p $(JSON_TEST_UNITS)
+	fpc -Mobjfpc -O2 -Cr -vew -Futools/JsonTest -Futools/CryptoTest -Fuuserland/lib/json \
+		-FU$(JSON_TEST_UNITS) -o$@ tools/JsonTest/JsonTest.pas
+
+json-test: $(JSON_TEST)
+	@$(JSON_TEST) $(JSON_TEST_SUITE) $(JSON_PATCH_TESTS) > build/tools/json-test.out || \
+		{ grep -A2 FAIL build/tools/json-test.out; echo "JSON TEST FAILED (build/tools/json-test.out)"; exit 1; }
+	@grep -a '^info' build/tools/json-test.out | grep -v 'JSONTestSuite i_' | sed 's/^info /  /'
+	@echo "JSON TEST PASSED: $$(tail -n 1 build/tools/json-test.out | cut -d ' ' -f 3-)"
 
 # libwasm on the host: small modules written in the text format (encoded by
 # the spec runner's encoder in tools/WasmSpecTest) for every feature area,

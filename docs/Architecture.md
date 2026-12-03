@@ -14203,6 +14203,11 @@ independent) against the Free Pascal runtime library:
 - **libsvg.so** – SVG documents, their rendering and SVG as an image
   (see "SVG (libsvg)"); it needs libcss, libfont, libimage and
   libdrawing. libweb uses it; `make svg-test` checks it on the host.
+- **libjson.so** – JSON reading and writing for any program (see "JSON
+  (libjson)"): the strict parser and its options, the document model,
+  the pull reader, the push parser, the streaming writer, JSON Pointer,
+  Patch and Merge Patch, RTTI mapping. It needs only libsystem;
+  `jsonformat` uses it; `make json-test` checks it on the host.
 - **libconfiguration.so** – settings, the user's over the system's (see
   "Settings" below): `Configuration.Names`, `Configuration.Values`,
   `Configuration.Documents`, `Configuration.Storage`,
@@ -15909,6 +15914,154 @@ skipped when the disk lacks them). `make c-test` boots
 every check did (`scripts/test-c-runtime.sh`, log in
 `build/amd64/c-test-serial.log`); a coretest line runs `ctest` when the
 system disk has it, and two more its `realtime-signals` and `timers` groups alone.
+
+## JSON (libjson)
+
+**libjson** (`userland/lib/json`, units `Json.*`, `libjson.so`) reads
+and writes JSON for any program: a strict RFC 8259 parser with options
+for what editors and streams write, a document model, a pull reader, a
+push parser for text that arrives in pieces, a streaming writer, JSON
+Pointer, JSON Patch, JSON Merge Patch, and objects mapped to and from
+JSON through RTTI. It needs only libsystem, and every unit builds on
+the host too. The JavaScript engine keeps its own JSON object
+(`Js.Builtins.Json`); libjson writes Doubles the way it does.
+
+```
+  Json.Parsing        ParseJson, TryParseJson, IsValidJson, ParseJsonLines,
+                      ParseJsonStream, LoadJsonFile
+  Json.Values         TJsonValue (Kind, As*, Get* with defaults, FindPath, Clone,
+                      SameValueAs, ToJson), TJsonNull, TJsonBoolean, TJsonNumber,
+                      TJsonString, TJsonArray, TJsonObject
+  Json.Reader         TJsonReader: Next, Token, StringValue, Number, Depth, Skip,
+                      ReadValue; from a string or a stream
+  Json.PushParser     TJsonPushParser: Feed, Finish, OnToken, OnDocument, TakeDocument
+  Json.Writer         TJsonWriter: BeginObject, Key, Value, BeginArray, EndObject,
+                      EndArray, EndContainer; into a string or a stream
+  Json.Serialization  JsonValueToText, WriteJsonValue, SaveJsonFile
+  Json.Pointer        ParseJsonPointer, ResolveJsonPointer, FormatJsonPointer
+  Json.Patch          ApplyJsonPatch, ApplyJsonPatchInPlace
+  Json.MergePatch     ApplyJsonMergePatch, CreateJsonMergePatch
+  Json.ObjectMapping  ObjectToJson, JsonToObject, TJsonSerializable
+=========== inside ==========================================================
+  Json.Scanner        the tokenizer everything reads through (resumable)
+  Json.TreeBuilder    tokens to values, duplicate keys
+  Json.Numbers        exact integers, Doubles with their text, shortest output
+  Json.Escaping  Json.Utf8  Json.TextBuffers  Json.KeyIndex
+  Json.ValueTrees (copies, equality)  Json.ValuePaths (dotted paths)
+  Json.Options (TJsonReaderOptions, TJsonWriterOptions)  Json.Errors
+```
+
+**Reading.** Every reader goes through `TJsonScanner`, which checks
+the grammar as the tokens come and keeps the containers it is in on a
+stack of its own, a byte per level: nothing recurses per level of the
+text, so nesting costs heap, never stack. By default it is strict RFC
+8259: one top-level value of any kind (a UTF-8 byte order mark before
+it is skipped), UTF-8 checked against the Unicode table of well-formed
+sequences (no overlong forms, no encoded surrogates, nothing past
+U+10FFFF), \u escapes with surrogate pairs joined and a lone surrogate
+refused, no leading zeros, no trailing commas, no raw control
+characters in strings. `TJsonReaderOptions` turns on `//` and `/* */`
+comments and trailing commas (`JsoncReaderOptions`, as editors'
+settings files are written), NaN and the infinities, U+FFFD for lone
+surrogates, newline-delimited JSON (a value per line, blank lines
+skipped, a value may not span lines), and picks what a duplicate key
+does: kept last in the first one's place (the default, as JSON.parse
+does), kept first, or an error. Three limits are always on: nesting
+(512 by default), the length of a string, a key or a number's text
+(64 MiB) and of the whole text (1 GiB). An error is an
+`EJsonParseError` with the line, the column in characters (CR, LF and
+CR LF each end a line), the byte offset and the reason.
+
+**Pieces.** The scanner takes text whole or appended a piece at a time.
+A token cut off at the end of what is there (a string, a number, a UTF-8
+sequence, a surrogate pair's second half, a comment, the byte order
+mark) is not an error: `Next` answers `jtNeedInput` and leaves the
+token's first byte unread, and nothing a token needs is taken until all
+of it is there. `TJsonPushParser.Feed` appends and hands every whole
+token to `OnToken` and every whole top-level value, built into a tree,
+to `OnDocument` (or keeps it for `TakeDocument`); a cut-off token is
+scanned again only once the text waiting has doubled, so a long string
+fed a byte at a time still costs linear time. `TJsonReader` over a
+stream reads in pieces the same way.
+
+**Values.** A container owns what is in it: adding hands a value over,
+freeing the root frees the tree, `Delete` and `Replace` free what they
+take out and `Extract` hands it back. A value is in one container at a
+time (a second `Add` is refused; `Clone` it), a container cannot hold
+itself, and freeing a value still in a container takes it out first.
+Objects keep their members in order and find keys through a hash table
+(seeded per process) once they have more than eight; a deletion or an
+insertion in the middle marks the table for remaking at the next
+lookup. Freeing, `Clone`, `SameValueAs` and writing walk the tree with
+lists of their own, so a tree a million levels deep is safe. Getters
+take a path, a JSON Pointer (`/servers/0/name`) or dotted
+(`servers[0].name`), and a default for a missing value or one of
+another kind.
+
+**Numbers.** An integer that fits Int64 or UInt64 stays exact (UInt64
+only past Int64's range). Anything else is a Double and keeps the text
+it was read from, which the writer prefers: a big integer, a long
+decimal, `1.0` or `1e400` (+Infinity) are written back as they came;
+`-0` is a negative zero. Text past 10^310 or under 10^-330 is decided
+by its order of magnitude; otherwise Val reads at most 40 significant
+digits with the exponent adjusted, in the widest float there is, with
+the range checked before it is stored (x87's overflow would only trap
+later). Doubles are written in the shortest form that reads back
+exactly, laid out as JavaScript's Number::toString lays it out (the
+search libjavascript uses, from the runtime's 17 correctly rounded
+digits), except that -0 stays `-0`. Numbers compare by value, so `1`,
+`1.0` and `1e0` are equal.
+
+**Writing.** `TJsonWriter` keeps only the stack of open containers and
+refuses what would not be JSON: a value where a key belongs, a key in
+an array or after a key, an end that does not match, an object ended
+after a key, a second top-level value (unless line-delimited, a value
+per line), NaN or an infinity (unless allowed), text that is not
+UTF-8. Output is compact or indented (`Pretty`, `Indent`), with
+escapes for everything past ASCII, or for `/`, `<`, `>`, `&`, `'`,
+U+2028 and U+2029 for text inside HTML; `SortKeys` orders the members
+of objects written from values. Strings escape what libjavascript's
+JSON.stringify escapes, the short forms where JSON has them.
+
+**Pointer, patches, mapping.** `Json.Pointer` is RFC 6901, the URI
+fragment form included. `ApplyJsonPatch` (RFC 6902) applies add,
+remove, replace, move, copy and test to a copy, so a patch applies
+whole or not at all. `ApplyJsonMergePatch` is RFC 7396, and
+`CreateJsonMergePatch` makes the patch between two documents. Both
+walk with lists rather than recursion. `Json.ObjectMapping` maps
+published properties by name, as fpjson's streamer does: integers of
+every size, floats, booleans, characters, every kind of string,
+enumerations by name, sets as arrays of names, TDateTime as ISO 8601
+text, dynamic arrays of all of these (arrays of arrays and of objects
+too), objects inside objects, TStrings and TCollection. Reading fills
+the object that is there; a nil object of a `TJsonSerializable` class
+(whose constructor is virtual) is made. Records are not mapped: Free
+Pascal 3.2 keeps no names for their fields.
+
+**On the system.** `jsonformat` (`/bin/jsonformat`) checks JSON and
+prints it indented or compact, with sorted keys, escapes, a value a
+pointer names, or line-delimited values; errors give the file, the
+line and the column. A coretest line runs it.
+
+**Tests.** `make json-test` (tools/JsonTest) builds libjson on the host
+with range checks: the strict grammar, error positions, every option,
+the limits (a million open arrays refused; a million levels read with
+the limit raised, then written, copied, compared and freed), the
+document model and ownership, ten thousand keys, getters and paths,
+the writer and its misuse, round trips, numbers (1e400, -0, 2^53+1,
+UInt64's largest, the largest Double and just past it, 5e-324,
+thousands of digits, twenty thousand random Doubles written and read
+back), the pull reader over a stream giving a byte at a time, the push
+parser fed a byte at a time and in random pieces, four thousand
+damaged documents (only ever refused, and the push parser agreeing),
+RFC 6901's, 6902's and 7396's examples, and RTTI mapping both ways.
+When they have been downloaded (never into the tree), it also runs
+nst/JSONTestSuite's `test_parsing` files from
+`~/Downloads/sources/JSONTestSuite` (`JSON_TEST_SUITE`): every `y_`
+file accepted and every `n_` file refused, whole and pushed a byte at
+a time, and what each `i_` file gets listed in the output; and the
+json-patch test suite from `~/Downloads/sources/json-patch-tests`
+(`JSON_PATCH_TESTS`).
 
 ## Style engine (libcss)
 

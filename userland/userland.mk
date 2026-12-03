@@ -40,6 +40,7 @@
 #                  libsystem <- libwasm (the WebAssembly engine; libweb's WebAssembly object)
 #                  libwindowing, libimage <- libcontrols (controls and dialogs)
 #                  libsystem <- libcss (the style engine; cssdump, libweb)
+#                  libsystem <- libjson (JSON reading and writing; jsonformat)
 #                  libcss, libfont, libimage <- libsvg (SVG documents and images;
 #                  libweb)
 #                  libweb, libcontrols <- libwebview (the web view control; browser)
@@ -125,6 +126,7 @@ SSH_LIBRARY_OBJECTS := $(USER_BUILD_DIRECTORY)/ssh
 QUIC_LIBRARY_OBJECTS := $(USER_BUILD_DIRECTORY)/quic
 HTTP_LIBRARY_OBJECTS := $(USER_BUILD_DIRECTORY)/http
 CSS_LIBRARY_OBJECTS := $(USER_BUILD_DIRECTORY)/css
+JSON_LIBRARY_OBJECTS := $(USER_BUILD_DIRECTORY)/json
 SVG_LIBRARY_OBJECTS := $(USER_BUILD_DIRECTORY)/svg
 WEB_LIBRARY_OBJECTS := $(USER_BUILD_DIRECTORY)/web
 JAVASCRIPT_LIBRARY_OBJECTS := $(USER_BUILD_DIRECTORY)/javascript
@@ -152,6 +154,7 @@ SSH_LIBRARY := $(USER_LIBRARY_OUTPUT)/libssh.so
 QUIC_LIBRARY := $(USER_LIBRARY_OUTPUT)/libquic.so
 HTTP_LIBRARY := $(USER_LIBRARY_OUTPUT)/libhttp.so
 CSS_LIBRARY := $(USER_LIBRARY_OUTPUT)/libcss.so
+JSON_LIBRARY := $(USER_LIBRARY_OUTPUT)/libjson.so
 SVG_LIBRARY := $(USER_LIBRARY_OUTPUT)/libsvg.so
 WEB_LIBRARY := $(USER_LIBRARY_OUTPUT)/libweb.so
 JAVASCRIPT_LIBRARY := $(USER_LIBRARY_OUTPUT)/libjavascript.so
@@ -252,7 +255,7 @@ ICONS_STAMP := $(ICON_OUTPUT)/.drawn
 .SECONDEXPANSION:
 
 userland: $(SYSTEM_LIBRARY) $(CRYPTO_LIBRARY) $(CORE_LIBRARY) $(AUDIO_LIBRARY) $(DRAWING_LIBRARY) $(FONT_LIBRARY) $(WINDOWING_LIBRARY) $(CONTROLS_LIBRARY) $(AV1_LIBRARY) \
-	$(CONFIGURATION_LIBRARY) $(TLS_LIBRARY) $(SSH_LIBRARY) $(QUIC_LIBRARY) $(HTTP_LIBRARY) $(CSS_LIBRARY) $(SVG_LIBRARY) $(WEB_LIBRARY) $(WEBIPC_LIBRARY) $(WEBVIEW_LIBRARY) $(JAVASCRIPT_LIBRARY) $(IMAGE_LIBRARY) $(COMPRESSION_LIBRARY) $(ARCHIVE_LIBRARY) $(PLUGIN_LIBRARY) $(TLSTEST_LIBRARY) $(DYNTLS_LIBRARY) $(STATICTLS_LIBRARY) $(DYNPASCAL_LIBRARY) $(MEDIA_LIBRARY) $(VIDEO_LIBRARY) $(WASM_LIBRARY) $(USER_PROGRAMS) $(SYSTEM_FONTS_STAMP) \
+	$(CONFIGURATION_LIBRARY) $(TLS_LIBRARY) $(SSH_LIBRARY) $(QUIC_LIBRARY) $(HTTP_LIBRARY) $(CSS_LIBRARY) $(JSON_LIBRARY) $(SVG_LIBRARY) $(WEB_LIBRARY) $(WEBIPC_LIBRARY) $(WEBVIEW_LIBRARY) $(JAVASCRIPT_LIBRARY) $(IMAGE_LIBRARY) $(COMPRESSION_LIBRARY) $(ARCHIVE_LIBRARY) $(PLUGIN_LIBRARY) $(TLSTEST_LIBRARY) $(DYNTLS_LIBRARY) $(STATICTLS_LIBRARY) $(DYNPASCAL_LIBRARY) $(MEDIA_LIBRARY) $(VIDEO_LIBRARY) $(WASM_LIBRARY) $(USER_PROGRAMS) $(SYSTEM_FONTS_STAMP) \
 	$(OUTLINE_FONTS_STAMP) $(ICONS_STAMP) $(APP_FOLDERS)
 
 # The compiler and the runtime library's flags: when they change (a new
@@ -446,6 +449,17 @@ $(CSS_LIBRARY): $(SYSTEM_LIBRARY) $(wildcard userland/lib/css/*.pas)
 		-FU$(CSS_LIBRARY_OBJECTS) userland/lib/css/Css.Contents.pas
 	$(LD) -shared $(USER_LIBRARY_LINK_FLAGS) -soname libcss.so -o $@ \
 		$(CSS_LIBRARY_OBJECTS)/*.o -L$(USER_LIBRARY_OUTPUT) -lsystem
+
+# libjson: JSON read strictly or with the JSONC options, into a document
+# model, pulled token by token or pushed in pieces; the streaming writer;
+# JSON Pointer, Patch and Merge Patch; RTTI mapping of objects.
+$(JSON_LIBRARY): $(SYSTEM_LIBRARY) $(wildcard userland/lib/json/*.pas)
+	@rm -rf $(JSON_LIBRARY_OBJECTS)
+	@mkdir -p $(JSON_LIBRARY_OBJECTS)
+	$(TARGET_FPC) $(USER_FLAGS) -Fu$(RTL_USER_DIRECTORY) -Fu$(SYSTEM_LIBRARY_OBJECTS) -Fuuserland/lib/json \
+		-FU$(JSON_LIBRARY_OBJECTS) userland/lib/json/Json.Contents.pas
+	$(LD) -shared $(USER_LIBRARY_LINK_FLAGS) -soname libjson.so -o $@ \
+		$(JSON_LIBRARY_OBJECTS)/*.o -L$(USER_LIBRARY_OUTPUT) -lsystem
 
 # libwasm: the WebAssembly engine (decoder, validator, compiler to slot
 # code, interpreter, store and instantiation); nothing links it yet.
@@ -762,6 +776,11 @@ CSS_PROGRAMS := $(addprefix $(USER_PROGRAM_OUTPUT)/,cssdump)
 $(CSS_PROGRAMS): EXTRA_PROGRAM_LIBRARIES := -lcss
 $(CSS_PROGRAMS): EXTRA_PROGRAM_UNITS := -Fu$(CSS_LIBRARY_OBJECTS)
 $(CSS_PROGRAMS): $(CSS_LIBRARY)
+# jsonformat checks and prints JSON through libjson.
+JSON_PROGRAMS := $(addprefix $(USER_PROGRAM_OUTPUT)/,jsonformat)
+$(JSON_PROGRAMS): EXTRA_PROGRAM_LIBRARIES := -ljson
+$(JSON_PROGRAMS): EXTRA_PROGRAM_UNITS := -Fu$(JSON_LIBRARY_OBJECTS)
+$(JSON_PROGRAMS): $(JSON_LIBRARY)
 
 # The JavaScript shell runs scripts with libjavascript.
 JAVASCRIPT_PROGRAMS := $(addprefix $(USER_PROGRAM_OUTPUT)/,js)
