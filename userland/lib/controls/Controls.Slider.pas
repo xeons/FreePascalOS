@@ -29,7 +29,8 @@
   A press on the groove puts the thumb there and drags it while the
   button is held; the arrow keys move it by one, Page Up and Page Down
   by PageStep, Home and End to the ends; the wheel steps too. Tick marks
-  under the groove show the steps (every TickStep; none if 0). Each
+  under the groove show the steps (every TickStep; none if 0), and any
+  ticks added at values of their own (AddTick). Each
   change is announced (OnChange, NotifyChanged); Tracking tells whether
   the thumb is being dragged, so a program can wait for it to be let go
   before doing something slow, which OnRelease tells.
@@ -67,7 +68,11 @@ type
     FReversed: Boolean;
     FSelectionStart: LongInt;
     FSelectionEnd: LongInt;
+    FTicks: array of LongInt;
     procedure SetVertical(Value: Boolean);
+    { Draws a tick at Value (Outlined: the outlined look's). }
+    procedure PaintTick(const Canvas: TCanvas; Value: LongInt; Outlined: Boolean);
+    procedure PaintTicks(const Canvas: TCanvas; Outlined: Boolean);
     procedure SetReversed(Value: Boolean);
     procedure SetSelectionStart(Value: LongInt);
     procedure SetSelectionEnd(Value: LongInt);
@@ -118,6 +123,10 @@ type
     { A range marked along the groove (none while they are equal). }
     property SelectionStart: LongInt read FSelectionStart write SetSelectionStart;
     property SelectionEnd: LongInt read FSelectionEnd write SetSelectionEnd;
+    { A tick mark at Value besides those of TickStep (none unless added),
+      and taking them all away again. }
+    procedure AddTick(Value: LongInt);
+    procedure ClearTicks;
   end;
 
 implementation
@@ -171,6 +180,55 @@ begin
       Width := DefaultSliderWidth;
     Result := MakeSize(ThumbLogicalHeight + 2 + TickLogicalLength + 2, Width);
   end;
+end;
+
+procedure TSlider.PaintTick(const Canvas: TCanvas; Value: LongInt; Outlined: Boolean);
+var
+  TickTop: LongInt;
+begin
+  TickTop := ThumbHeight + Scaled(2);
+  if Outlined then
+    FillRectangle(Canvas, MakeRectangle(PixelOfValue(Value), TickTop, OutlineWidth, Scaled(TickLogicalLength)),
+      Theme.Outline)
+  else
+    FillRectangle(Canvas, MakeRectangle(PixelOfValue(Value), TickTop, 1, Scaled(TickLogicalLength)), Theme.Shadow);
+end;
+
+{ Every TickStep from the minimum, and the ticks added. }
+procedure TSlider.PaintTicks(const Canvas: TCanvas; Outlined: Boolean);
+var
+  Value: LongInt;
+  Index: LongInt;
+begin
+  if FMaximum <= FMinimum then
+    Exit;
+  if FTickStep > 0 then
+  begin
+    Value := FMinimum;
+    while Value <= FMaximum do
+    begin
+      PaintTick(Canvas, Value, Outlined);
+      Value := Value + FTickStep;
+    end;
+  end;
+  for Index := 0 to High(FTicks) do
+    if (FTicks[Index] >= FMinimum) and (FTicks[Index] <= FMaximum) then
+      PaintTick(Canvas, FTicks[Index], Outlined);
+end;
+
+procedure TSlider.AddTick(Value: LongInt);
+begin
+  SetLength(FTicks, Length(FTicks) + 1);
+  FTicks[High(FTicks)] := Value;
+  Invalidate;
+end;
+
+procedure TSlider.ClearTicks;
+begin
+  if FTicks = nil then
+    Exit;
+  FTicks := nil;
+  Invalidate;
 end;
 
 procedure TSlider.SetVertical(Value: Boolean);
@@ -314,8 +372,6 @@ end;
 procedure TSlider.PaintOutlined(var Canvas: TCanvas);
 var
   Groove: TRectangle;
-  Value: LongInt;
-  TickTop: LongInt;
   Knob: TRectangle;
   Height: LongInt;
   Fill: TColor;
@@ -327,17 +383,7 @@ begin
   if Enabled then
     FillRoundedBox(Canvas, MakeRectangle(Groove.Left, Groove.Top, ThumbMiddle - Groove.Left, Height), Height div 2 + 1,
       Theme.Accent);
-  if (FTickStep > 0) and (FMaximum > FMinimum) then
-  begin
-    TickTop := ThumbHeight + Scaled(2);
-    Value := FMinimum;
-    while Value <= FMaximum do
-    begin
-      FillRectangle(Canvas, MakeRectangle(PixelOfValue(Value), TickTop, OutlineWidth, Scaled(TickLogicalLength)),
-        Theme.Outline);
-      Value := Value + FTickStep;
-    end;
-  end;
+  PaintTicks(Canvas, True);
   Knob := KnobBounds;
   if not Enabled then
   begin
@@ -391,9 +437,6 @@ procedure TSlider.PaintAlong(var Canvas: TCanvas; Length, Breadth: LongInt);
 var
   Groove: TRectangle;
   Thumb: TRectangle;
-  Value: LongInt;
-  TickTop: LongInt;
-  TickX: LongInt;
 begin
   PaintSelection(Canvas);
   if Theme.OutlinedLook then
@@ -404,17 +447,7 @@ begin
   Groove := MakeRectangle(TrackStart - Scaled(2), GrooveTop, TrackLength + Scaled(4), Scaled(GrooveLogicalHeight));
   FillRectangle(Canvas, Groove, Theme.Field);
   DrawSunkenBevel(Canvas, Groove);
-  if (FTickStep > 0) and (FMaximum > FMinimum) then
-  begin
-    TickTop := ThumbHeight + Scaled(2);
-    Value := FMinimum;
-    while Value <= FMaximum do
-    begin
-      TickX := PixelOfValue(Value);
-      FillRectangle(Canvas, MakeRectangle(TickX, TickTop, 1, Scaled(TickLogicalLength)), Theme.Shadow);
-      Value := Value + FTickStep;
-    end;
-  end;
+  PaintTicks(Canvas, False);
   Thumb := MakeRectangle(ThumbMiddle - ThumbWidth div 2, 0, ThumbWidth, ThumbHeight);
   DrawButtonFace(Canvas, Thumb, False, False);
   if Focused then

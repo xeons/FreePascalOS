@@ -197,15 +197,22 @@ begin
   DrawButtonFace(Canvas, MakeRectangle(Left, Box.Top, Box.Right - Left + Scaled(4), RectangleHeight(Box)), False, False);
 end;
 
-{ The icon of Item in Box, with its overlay. }
-procedure PaintItemIcon(const Canvas: TCanvas; Item: TListItem; const Box: TRectangle);
+{ The icon of Item in Box (Large: of the large icon view, from the
+  owner's LargeImages if it has them), with its overlay and its state
+  picture. }
+procedure PaintItemIcon(const Canvas: TCanvas; Item: TListItem; const Box: TRectangle; Large: Boolean = False);
 var
   Images: TImageList;
   State: TImageDrawState;
+  Quarter: TRectangle;
 begin
   Images := nil;
   if Item.Owner <> nil then
+  begin
     Images := Item.Owner.Images;
+    if Large and (Item.Owner.LargeImages <> nil) then
+      Images := Item.Owner.LargeImages;
+  end;
   if (Images <> nil) and Images.ValidIndex(Item.ImageIndex) then
   begin
     State := ImageDrawNormal;
@@ -218,6 +225,12 @@ begin
   else
     DrawIcon(Canvas, Item.Icon, Item.IconKind, Box);
   DrawIconOverlay(Canvas, Item.Overlay, Box);
+  if (Item.Owner <> nil) and (Item.Owner.StateImages <> nil) and Item.Owner.StateImages.ValidIndex(Item.StateIndex) then
+  begin
+    Quarter := MakeRectangle(Box.Left, Box.Top + RectangleHeight(Box) div 2, RectangleWidth(Box) div 2,
+      RectangleHeight(Box) div 2);
+    Item.Owner.StateImages.DrawInBox(Canvas, Item.StateIndex, Quarter);
+  end;
 end;
 
 function DetailsCaptionBox(const Cell: TRectangle; FirstColumnWidth: LongInt; ShowIcon: Boolean): TRectangle;
@@ -425,7 +438,7 @@ var
   TextColor: TColor;
 begin
   Icon := LargeIconBox(Cell);
-  PaintItemIcon(Canvas, Item, Icon);
+  PaintItemIcon(Canvas, Item, Icon, True);
   { (Not under an edit box renaming it: a second line would show.) }
   if not NameShown then
     Exit;

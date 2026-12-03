@@ -32,6 +32,10 @@
   close button: ResultCancel), with the dialog modal meanwhile (the
   program's other windows disabled); it returns the result. Controls go on Root as in any control window; sizes are
   logical units, so the dialog's layout is the same on every display.
+
+  ShowModeless shows it without waiting and without disabling anything
+  (a find dialog a toolkit keeps open beside its text): what would end
+  the modal loop hides it instead and tells OnClosed.
 }
 unit Controls.Dialogs;
 
@@ -54,10 +58,15 @@ const
   ResultNo = 4;
 
 type
+  TDialog = class;
+  TDialogEvent = procedure(Dialog: TDialog) of object;
+
   TDialog = class(TControlWindow)
   private
     FResult: LongInt;
     FDone: Boolean;
+    FModeless: Boolean;
+    FOnClosed: TDialogEvent;
     procedure ButtonClicked(Sender: TControl);
   protected
     procedure CloseRequested; override;
@@ -66,12 +75,19 @@ type
       window it belongs to and is centred on (nil: the screen). }
     constructor CreateDialog(const ATitle: string; Width, Height: LongInt; AOwner: TWindow = nil);
     function ShowModal: LongInt;
+    { Shows it and returns at once: it ends (hidden, ModalResult set,
+      OnClosed told) as ShowModal's loop would. }
+    procedure ShowModeless;
     procedure EndModal(AResult: LongInt);
     { A button ending the dialog with AResult; Default and Cancel make it
       the one Enter or Escape presses. }
     function AddButton(const Caption: string; AResult: LongInt; Left, Top, Width, Height: LongInt;
       IsDefault: Boolean = False; IsCancel: Boolean = False): TButton;
     property ModalResult: LongInt read FResult;
+    { Shown by ShowModeless and not ended yet. }
+    property Modeless: Boolean read FModeless;
+    { A dialog shown by ShowModeless ended. }
+    property OnClosed: TDialogEvent read FOnClosed write FOnClosed;
   end;
 
 implementation
@@ -131,11 +147,26 @@ procedure TDialog.EndModal(AResult: LongInt);
 begin
   FResult := AResult;
   FDone := True;
+  if not FModeless then
+    Exit;
+  FModeless := False;
+  Hide;
+  if Assigned(FOnClosed) then
+    FOnClosed(Self);
 end;
 
 procedure TDialog.CloseRequested;
 begin
   EndModal(ResultCancel);
+end;
+
+procedure TDialog.ShowModeless;
+begin
+  FDone := False;
+  FResult := ResultNone;
+  FModeless := True;
+  Show;
+  Activate;
 end;
 
 function TDialog.ShowModal: LongInt;

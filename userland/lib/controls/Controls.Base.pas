@@ -404,6 +404,11 @@ type
     function ShowsFocusRing: Boolean; virtual;
     function FocusRingBounds: TRectangle; virtual;
     function FocusRingRadius: LongInt; virtual;
+    { Child is no longer one of the children: it is being destroyed, or
+      it moved to another parent. A control that keeps children in lists
+      of its own (a tab control's pages) forgets it here, before anything
+      asks it to paint or lay out again. The default does nothing. }
+    procedure ChildRemoved(Child: TControl); virtual;
     { The size changed: place the children (PlaceChildren, in the client
       area), then lay each of them out in turn. }
     procedure Layout; virtual;
@@ -857,11 +862,16 @@ begin
   if FParent <> nil then
   begin
     FParent.FChildren.Remove(Self);
+    FParent.ChildRemoved(Self);
     FParent.Invalidate;
     FParent.RequestLayout;
   end;
   FChildren.Free;
   inherited Destroy;
+end;
+
+procedure TControl.ChildRemoved(Child: TControl);
+begin
 end;
 
 function TControl.GetChild(Index: LongInt): TControl;
@@ -1816,6 +1826,7 @@ begin
   begin
     FParent.Invalidate;
     FParent.FChildren.Remove(Self);
+    FParent.ChildRemoved(Self);
     FParent.RequestLayout;
   end;
   DetachFromHost;

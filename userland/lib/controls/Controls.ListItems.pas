@@ -54,13 +54,22 @@ type
   TListItemOwner = class(TControl)
   private
     FImages: TImageList;
+    FLargeImages: TImageList;
+    FStateImages: TImageList;
     procedure SetImages(Value: TImageList);
+    procedure SetLargeImages(Value: TImageList);
+    procedure SetStateImages(Value: TImageList);
   protected
     procedure ItemChanged(Item: TListItem; SelectionChanged: Boolean); virtual; abstract;
   public
     { The pictures items show by ImageIndex (shared: the list view does
       not own it). }
     property Images: TImageList read FImages write SetImages;
+    { The pictures of the large icon view (nil, the default: Images'). }
+    property LargeImages: TImageList read FLargeImages write SetLargeImages;
+    { The pictures items show by StateIndex, over their icon's lower
+      left quarter (shared; nil, the default: none). }
+    property StateImages: TImageList read FStateImages write SetStateImages;
   end;
 
   TListItem = class
@@ -117,6 +126,18 @@ implementation
 procedure TListItemOwner.SetImages(Value: TImageList);
 begin
   FImages := Value;
+  Invalidate;
+end;
+
+procedure TListItemOwner.SetLargeImages(Value: TImageList);
+begin
+  FLargeImages := Value;
+  Invalidate;
+end;
+
+procedure TListItemOwner.SetStateImages(Value: TImageList);
+begin
+  FStateImages := Value;
   Invalidate;
 end;
 

@@ -1,0 +1,11 @@
+object ListsForm: TListsForm
+  Left = 100
+  Height = 400
+  Top = 70
+  Width = 640
+  Caption = 'LCL lists'
+  ClientHeight = 400
+  ClientWidth = 640
+  OnCreate = FormCreate
+  OnShow = FormShow
+end

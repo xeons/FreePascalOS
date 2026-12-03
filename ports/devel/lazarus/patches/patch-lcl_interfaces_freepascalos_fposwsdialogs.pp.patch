@@ -1,6 +1,6 @@
 --- /dev/null
 +++ b/lcl/interfaces/freepascalos/fposwsdialogs.pp
-@@ -0,0 +1,302 @@
+@@ -0,0 +1,517 @@
 +{
 + *****************************************************************************
 +  This file is part of the Lazarus Component Library (LCL)
@@ -20,9 +20,16 @@
 +  timers, posted messages and idle handler (FposInt's IdleHandler), and
 +  is owned by the active form's window so it stays above it.
 +
-+  TFindDialog, TReplaceDialog, TTaskDialog and the message dialogs are
-+  the LCL's own forms (they ask nothing of a widget set), made of the
-+  native controls this widget set gives every LCL form.
++  TFindDialog and TReplaceDialog are the native find and replace dialog
++  (Controls.FindDialog), shown modeless as the LCL's are, through the
++  LCL's WSFindDialogExecute, WSFindDialogClose and WSFindDialogChanged
++  (dialogs.pp): what to find, what to put instead, match case, whole
++  words and direction kept in step with FindText, ReplaceText and
++  Options, its buttons the LCL's OnFind and OnReplace (frFindNext,
++  frReplace, frReplaceAll), its closing OnClose. TTaskDialog and the
++  message dialogs are the LCL's own forms (they ask nothing of a widget
++  set), made of the native controls this widget set gives every LCL
++  form.
 +}
 +unit FposWSDialogs;
 +
@@ -33,7 +40,8 @@
 +uses
 +  Windowing.Windows,
 +  Controls.ControlLooks, Controls.FileNames, Controls.CommonDialogs, Controls.FileDialog,
-+  Controls.ColorDialog, Controls.FontDialog, Windowing.Fonts,
++  Controls.ColorDialog, Controls.FontDialog, Controls.FindDialog, Controls.Dialogs, Controls.TextSearch,
++  Windowing.Fonts,
 +  Classes, SysUtils, Types,
 +  LCLType, LCLProc, Graphics, Controls, Forms, Dialogs,
 +  WSLCLClasses, WSDialogs,
@@ -86,6 +94,29 @@
 +function NativeFilterSpec(const Filter: string): string;
 +
 +implementation
++
++type
++  { TFindDialog's protected parts. }
++  TFindDialogAccess = class(TFindDialog);
++
++  { An LCL find or replace dialog and the native dialog showing it. }
++  TFposFindDialogLink = class
++  public
++    LCLDialog: TFindDialog;
++    Native: Controls.FindDialog.TFindDialog;
++    { Set while the native dialog is written from the LCL's. }
++    Writing: Boolean;
++    procedure WriteNative;
++    procedure ReadNative;
++    procedure NativeFindNext(Dialog: Controls.FindDialog.TFindDialog);
++    procedure NativeReplace(Dialog: Controls.FindDialog.TFindDialog);
++    procedure NativeReplaceAll(Dialog: Controls.FindDialog.TFindDialog);
++    procedure NativeClosed(Dialog: TDialog);
++    procedure Act(Add, Remove: TFindOptions);
++  end;
++
++var
++  FindLinks: TFPList;
 +
 +{ The window of the active form, which owns the dialog. }
 +function ActiveWindow: TWindow;
@@ -301,5 +332,189 @@
 +    Native.Free;
 +  end;
 +end;
++
++{ Find and replace }
++
++function LinkOf(ADialog: TFindDialog): TFposFindDialogLink;
++var
++  Index: Integer;
++begin
++  for Index := 0 to FindLinks.Count - 1 do
++    if TFposFindDialogLink(FindLinks[Index]).LCLDialog = ADialog then
++      Exit(TFposFindDialogLink(FindLinks[Index]));
++  Result := nil;
++end;
++
++procedure TFposFindDialogLink.WriteNative;
++begin
++  if Native = nil then
++    Exit;
++  Writing := True;
++  try
++    Native.FindText := LCLDialog.FindText;
++    if Native.Replacing then
++      Native.ReplaceText := TFindDialogAccess(LCLDialog).ReplaceText;
++    Native.MatchCase := frMatchCase in LCLDialog.Options;
++    Native.WholeWord := frWholeWord in LCLDialog.Options;
++    if frDown in LCLDialog.Options then
++      Native.Direction := SearchDown
++    else
++      Native.Direction := SearchUp;
++    Native.EnablePart(FindPartMatchCase, not (frDisableMatchCase in LCLDialog.Options));
++    Native.EnablePart(FindPartWholeWord, not (frDisableWholeWord in LCLDialog.Options));
++    Native.EnablePart(FindPartDirection, not (frDisableUpDown in LCLDialog.Options));
++  finally
++    Writing := False;
++  end;
++end;
++
++procedure TFposFindDialogLink.ReadNative;
++var
++  Options: TFindOptions;
++begin
++  Writing := True;
++  try
++    LCLDialog.FindText := Native.FindText;
++    if Native.Replacing then
++      TFindDialogAccess(LCLDialog).ReplaceText := Native.ReplaceText;
++    Options := LCLDialog.Options - [frMatchCase, frWholeWord];
++    if Native.MatchCase then
++      Include(Options, frMatchCase);
++    if Native.WholeWord then
++      Include(Options, frWholeWord);
++    if FindPartDirection in Native.Parts then
++      if Native.Direction = SearchDown then
++        Include(Options, frDown)
++      else
++        Exclude(Options, frDown);
++    LCLDialog.Options := Options;
++  finally
++    Writing := False;
++  end;
++end;
++
++procedure TFposFindDialogLink.Act(Add, Remove: TFindOptions);
++begin
++  ReadNative;
++  Writing := True;
++  try
++    LCLDialog.Options := LCLDialog.Options - Remove + Add;
++  finally
++    Writing := False;
++  end;
++  if frFindNext in Add then
++    TFindDialogAccess(LCLDialog).Find
++  else
++    TFindDialogAccess(LCLDialog).Replace;
++end;
++
++procedure TFposFindDialogLink.NativeFindNext(Dialog: Controls.FindDialog.TFindDialog);
++begin
++  Act([frFindNext], [frReplace, frReplaceAll]);
++end;
++
++procedure TFposFindDialogLink.NativeReplace(Dialog: Controls.FindDialog.TFindDialog);
++begin
++  Act([frReplace], [frFindNext, frReplaceAll]);
++end;
++
++procedure TFposFindDialogLink.NativeReplaceAll(Dialog: Controls.FindDialog.TFindDialog);
++begin
++  Act([frReplaceAll], [frFindNext, frReplace]);
++end;
++
++procedure TFposFindDialogLink.NativeClosed(Dialog: TDialog);
++begin
++  ReadNative;
++  if Assigned(LCLDialog.OnClose) then
++    LCLDialog.OnClose(LCLDialog);
++end;
++
++function NativeFindExecute(ADialog: TFindDialog): Boolean;
++var
++  Link: TFposFindDialogLink;
++  Parts: TFindDialogParts;
++  Replacing: Boolean;
++  Title: string;
++begin
++  Result := True;
++  Link := LinkOf(ADialog);
++  if Link = nil then
++  begin
++    Link := TFposFindDialogLink.Create;
++    Link.LCLDialog := ADialog;
++    FindLinks.Add(Link);
++  end;
++  if (Link.Native <> nil) and Link.Native.Modeless then
++  begin
++    Link.WriteNative;
++    Link.Native.Activate;
++    Exit;
++  end;
++  FreeAndNil(Link.Native);
++  Replacing := ADialog is TReplaceDialog;
++  Parts := [];
++  if not (frHideMatchCase in ADialog.Options) then
++    Include(Parts, FindPartMatchCase);
++  if not (frHideWholeWord in ADialog.Options) then
++    Include(Parts, FindPartWholeWord);
++  if not (frHideUpDown in ADialog.Options) then
++    Include(Parts, FindPartDirection);
++  Title := ADialog.Title;
++  if Title = '' then
++    if Replacing then
++      Title := 'Replace'
++    else
++      Title := 'Find';
++  Link.Native := Controls.FindDialog.TFindDialog.CreateFindDialogWith(Title, Replacing, ActiveWindow, Parts);
++  Link.Native.OnFindNext := @Link.NativeFindNext;
++  Link.Native.OnReplace := @Link.NativeReplace;
++  Link.Native.OnReplaceAll := @Link.NativeReplaceAll;
++  Link.Native.OnClosed := @Link.NativeClosed;
++  Link.WriteNative;
++  Link.Native.ExecuteModeless;
++  if Assigned(ADialog.OnShow) then
++    ADialog.OnShow(ADialog);
++end;
++
++procedure NativeFindClose(ADialog: TFindDialog);
++var
++  Link: TFposFindDialogLink;
++begin
++  Link := LinkOf(ADialog);
++  if Link = nil then
++    Exit;
++  if (Link.Native <> nil) and Link.Native.Modeless then
++    Link.Native.EndModal(ResultCancel);
++  { The native dialog is freed when the LCL's goes (not here: CloseDialog
++    may come from one of its own buttons). }
++  if csDestroying in ADialog.ComponentState then
++  begin
++    FindLinks.Remove(Link);
++    Link.Native.Free;
++    Link.Free;
++  end;
++end;
++
++procedure NativeFindChanged(ADialog: TFindDialog);
++var
++  Link: TFposFindDialogLink;
++begin
++  Link := LinkOf(ADialog);
++  if (Link <> nil) and not Link.Writing and (Link.Native <> nil) and Link.Native.Modeless then
++    Link.WriteNative;
++end;
++
++initialization
++  FindLinks := TFPList.Create;
++  WSFindDialogExecute := @NativeFindExecute;
++  WSFindDialogClose := @NativeFindClose;
++  WSFindDialogChanged := @NativeFindChanged;
++
++finalization
++  WSFindDialogExecute := nil;
++  WSFindDialogClose := nil;
++  WSFindDialogChanged := nil;
++  FreeAndNil(FindLinks);
 +
 +end.

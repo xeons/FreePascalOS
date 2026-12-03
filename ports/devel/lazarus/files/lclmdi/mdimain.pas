@@ -39,6 +39,9 @@ type
   private
     FMade: Integer;
     procedure ChildActivated(Sender: TObject);
+    procedure UpperItemClick(Sender: TObject);
+    procedure CountItemClick(Sender: TObject);
+    function MakeChildMenu(Child: TForm): TMainMenu;
     procedure ChildClosed(Sender: TObject; var CloseAction: TCloseAction);
     procedure TellPlace(const Title: string; Control: TControl);
   public
@@ -75,6 +78,60 @@ begin
   TellPlace('client', Self);
 end;
 
+{ A child's own main menu: a Document menu (GroupIndex 5) that the LCL
+  merges into the parent's menu bar, between File (0) and Window (9),
+  while the child is active. }
+function TMdiForm.MakeChildMenu(Child: TForm): TMainMenu;
+var
+  Heading, Item: TMenuItem;
+begin
+  Result := TMainMenu.Create(Child);
+  Heading := TMenuItem.Create(Result);
+  Heading.Caption := '&Document';
+  Heading.GroupIndex := 5;
+  Result.Items.Add(Heading);
+  Item := TMenuItem.Create(Result);
+  Item.Caption := '&Upper case';
+  Item.ShortCut := ShortCut(Ord('U'), [ssCtrl]);
+  Item.OnClick := @UpperItemClick;
+  Heading.Add(Item);
+  Item := TMenuItem.Create(Result);
+  Item.Caption := '&Count words';
+  Item.ShortCut := ShortCut(Ord('K'), [ssCtrl]);
+  Item.OnClick := @CountItemClick;
+  Heading.Add(Item);
+end;
+
+procedure TMdiForm.UpperItemClick(Sender: TObject);
+var
+  Memo: TMemo;
+begin
+  if ActiveMDIChild = nil then
+    Exit;
+  Memo := TMemo(ActiveMDIChild.Components[ActiveMDIChild.ComponentCount - 1]);
+  Memo.Lines.Text := UpperCase(Memo.Lines.Text);
+  Tell('upper ' + ActiveMDIChild.Caption);
+end;
+
+procedure TMdiForm.CountItemClick(Sender: TObject);
+var
+  Memo: TMemo;
+  Words: TStringList;
+begin
+  if ActiveMDIChild = nil then
+    Exit;
+  Memo := TMemo(ActiveMDIChild.Components[ActiveMDIChild.ComponentCount - 1]);
+  Words := TStringList.Create;
+  try
+    Words.Delimiter := ' ';
+    Words.StrictDelimiter := True;
+    Words.DelimitedText := Trim(Memo.Lines.Text);
+    Tell('words ' + IntToStr(Words.Count) + ' in ' + ActiveMDIChild.Caption);
+  finally
+    Words.Free;
+  end;
+end;
+
 procedure TMdiForm.NewItemClick(Sender: TObject);
 var
   Child: TForm;
@@ -88,6 +145,8 @@ begin
   Child.Height := 160;
   Child.OnActivate := @ChildActivated;
   Child.OnClose := @ChildClosed;
+  Child.Menu := MakeChildMenu(Child);
+  { The memo is the child's last component (UpperItemClick finds it). }
   Memo := TMemo.Create(Child);
   Memo.Parent := Child;
   Memo.Align := alClient;

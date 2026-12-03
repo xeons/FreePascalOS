@@ -1,6 +1,6 @@
 --- /dev/null
 +++ b/lcl/interfaces/freepascalos/fposobjects.pas
-@@ -0,0 +1,1053 @@
+@@ -0,0 +1,1384 @@
 +{
 + *****************************************************************************
 +  This file is part of the Lazarus Component Library (LCL)
@@ -91,8 +91,21 @@
 +    Italic: Boolean;
 +    { Tenths of a degree, anticlockwise (lfEscapement). }
 +    Angle: LongInt;
++  private
++    { The face last resolved and what it was resolved for (the DPI being
++      served and the theme's text size, which a font of no size of its
++      own takes), and the same for a size scaled by a map mode. }
++    FFace: PFontFace;
++    FFaceDpi: LongWord;
++    FFaceThemePoints: LongWord;
++    FScaledFace: PFontFace;
++    FScaledFaceDpi: LongWord;
++    FScale: Double;
++  public
 +    { The face at the DPI being served; nil if the system has no fonts. }
 +    function Face: PFontFace;
++    { The face at Scale times its size (a map mode's): Face for 1. }
++    function ScaledFace(Scale: Double): PFontFace;
 +    function Styles: TControlFontStyles;
 +  end;
 +
@@ -133,11 +146,14 @@
 +    WindowOrigin: TPoint;
 +    ViewportOrigin: TPoint;
 +    MapMode: Integer;
++    WindowExtent: TPoint;
++    ViewportExtent: TPoint;
 +  end;
 +
 +  TFposDeviceContext = class
 +  private
 +    FCanvas: TCanvas;
++    FClipValid: Boolean;
 +    FStates: array of TFposDeviceContextState;
 +    procedure SelectInto(var Field; Value: TFposGDIObject);
 +  public
@@ -168,6 +184,11 @@
 +    WindowOrigin: TPoint;
 +    ViewportOrigin: TPoint;
 +    MapMode: Integer;
++    { The map mode's scale: logical units of WindowExtent are
++      ViewportExtent pixels (1:1 for MM_TEXT; a negative extent flips
++      the axis, as MM_LOMETRIC and the like do for y). }
++    WindowExtent: TPoint;
++    ViewportExtent: TPoint;
 +    { A context drawing on ACanvas: its surface, the clip it has, and its
 +      origin as the device's origin. }
 +    constructor CreateOnCanvas(const ACanvas: TCanvas; AWindow: HWND);
@@ -178,6 +199,9 @@
 +    { The canvas to draw with now: origin at logical (0, 0), clipped to
 +      BaseClip and ClipRegion. }
 +    function Canvas: TCanvas;
++    { BaseClip or ClipRegion changed: the next Canvas works the clip out
++      again. }
++    procedure ClipChanged;
 +    { Logical to surface pixels. }
 +    function ToSurface(X, Y: LongInt): TPoint;
 +    function OriginX: LongInt;
@@ -203,6 +227,7 @@
 +    procedure Polygon(const Points: array of TPoint; Winding: Boolean);
 +    procedure FillPoints(const Points: array of TPoint; Winding: Boolean);
 +    procedure StrokePoints(const Points: array of TPoint; Closed: Boolean);
++    function StrokeAlongAxes(const Points: array of TPoint; Closed: Boolean): Boolean;
 +    procedure FillStroke(Lines: TPolylines);
 +    function Inverting: Boolean;
 +    procedure InvertLine(X1, Y1, X2, Y2: LongInt);
@@ -211,6 +236,26 @@
 +    function TextExtent(const Text: string): TSize;
 +    { Inverts the pixels of R (logical): the raster operations' stand-in. }
 +    procedure InvertRect(const R: TRect);
++    { The map mode scales (WindowExtent is not ViewportExtent). }
++    function Mapped: Boolean;
++    { A logical coordinate where the map mode puts it, in the units the
++      drawing calls take (pixels from the window origin); and back. }
++    function MapX(X: LongInt): LongInt;
++    function MapY(Y: LongInt): LongInt;
++    function MapPoint(const Point: TPoint): TPoint;
++    function MapRect(const R: TRect): TRect;
++    function UnmapX(X: LongInt): LongInt;
++    function UnmapY(Y: LongInt): LongInt;
++    function UnmapRect(const R: TRect): TRect;
++    { How many pixels one logical unit is across and down. }
++    function ScaleX: Double;
++    function ScaleY: Double;
++    { Sets the map mode, with the extents of the fixed ones (MM_LOMETRIC
++      ...) at the context's DPI. }
++    procedure SetMapping(Mode: Integer);
++    { Text drawn turned by Font.Angle (lfEscapement, tenths of a degree
++      anticlockwise) round (X, Y). }
++    procedure TextOutTurned(X, Y: LongInt; const Text: string; Face: PFontFace);
 +    procedure SetPixel(X, Y: LongInt; Color: LongWord);
 +    function GetPixel(X, Y: LongInt): LongWord;
 +  end;
@@ -237,7 +282,8 @@
 +
 +uses
 +  Font.Text,
-+  Windowing.Connection;
++  Windowing.Connection,
++  Windowing.Theme;
 +
 +function RectToRectangle(const R: TRect): TRectangle;
 +begin
@@ -275,7 +321,34 @@
 +
 +function TFposFont.Face: PFontFace;
 +begin
-+  Result := ResolveFace(Font);
++  if (FFace = nil) or (FFaceDpi <> DisplayDpi) or (FFaceThemePoints <> Theme.TextPoints) then
++  begin
++    FFace := ResolveFace(Font);
++    FFaceDpi := DisplayDpi;
++    FFaceThemePoints := Theme.TextPoints;
++  end;
++  Result := FFace;
++end;
++
++function TFposFont.ScaledFace(Scale: Double): PFontFace;
++var
++  Scaled: TControlFont;
++  Tenths: LongWord;
++begin
++  if Abs(Scale - 1) < 0.01 then
++    Exit(Face);
++  if (FScaledFace = nil) or (FScaledFaceDpi <> DisplayDpi) or (Abs(FScale - Scale) > 0.001) then
++  begin
++    Scaled := Font;
++    Tenths := Scaled.PointTenths;
++    if Tenths = 0 then
++      Tenths := Theme.TextPoints;
++    Scaled.PointTenths := Max(Round(Tenths * Scale), 10);
++    FScaledFace := ResolveFace(Scaled);
++    FScaledFaceDpi := DisplayDpi;
++    FScale := Scale;
++  end;
++  Result := FScaledFace;
 +end;
 +
 +function TFposFont.Styles: TControlFontStyles;
@@ -376,6 +449,8 @@
 +  RasterOperation := R2_COPYPEN;
 +  TextAlign := TA_LEFT or TA_TOP;
 +  MapMode := MM_TEXT;
++  WindowExtent := Types.Point(1, 1);
++  ViewportExtent := Types.Point(1, 1);
 +end;
 +
 +constructor TFposDeviceContext.CreateMemory;
@@ -456,13 +531,25 @@
 +  IntersectRegionWithRectangle(Region, SurfaceBounds(Surface));
 +end;
 +
++procedure TFposDeviceContext.ClipChanged;
++begin
++  FClipValid := False;
++end;
++
 +function TFposDeviceContext.Canvas: TCanvas;
 +begin
 +  FCanvas.Surface := Surface;
-+  EffectiveClip(FCanvas.Clip);
++  if not FClipValid then
++  begin
++    EffectiveClip(FCanvas.Clip);
++    FClipValid := True;
++  end;
 +  FCanvas.OriginX := OriginX;
 +  FCanvas.OriginY := OriginY;
 +  Result := FCanvas;
++  { A copy of its own: callers narrow the clip of what they get, and a
++    region's rectangles are a shared dynamic array. }
++  CopyRegion(FCanvas.Clip, Result.Clip);
 +end;
 +
 +function TFposDeviceContext.ClipBox: TRect;
@@ -504,6 +591,7 @@
 +    if ClipRegion = nil then
 +      ClipRegion := TFposRegion.Create;
 +    CopyRegion(TFposRegion(GDIObject).Region, ClipRegion.Region);
++    ClipChanged;
 +    Result := GDIObject;
 +  end;
 +end;
@@ -520,6 +608,7 @@
 +  SetRegionToRectangle(BaseClip, SurfaceBounds(Surface));
 +  DeviceOriginX := 0;
 +  DeviceOriginY := 0;
++  ClipChanged;
 +end;
 +
 +function TFposDeviceContext.Save: Integer;
@@ -551,6 +640,8 @@
 +  State.WindowOrigin := WindowOrigin;
 +  State.ViewportOrigin := ViewportOrigin;
 +  State.MapMode := MapMode;
++  State.WindowExtent := WindowExtent;
++  State.ViewportExtent := ViewportExtent;
 +  SetLength(FStates, Length(FStates) + 1);
 +  FStates[High(FStates)] := State;
 +  Result := Length(FStates);
@@ -590,6 +681,7 @@
 +    Dec(State.Bitmap.SelectedCount);
 +  FreeAndNil(ClipRegion);
 +  ClipRegion := State.ClipRegion;
++  ClipChanged;
 +  TextColor := State.TextColor;
 +  BackColor := State.BackColor;
 +  BackMode := State.BackMode;
@@ -599,6 +691,8 @@
 +  WindowOrigin := State.WindowOrigin;
 +  ViewportOrigin := State.ViewportOrigin;
 +  MapMode := State.MapMode;
++  WindowExtent := State.WindowExtent;
++  ViewportExtent := State.ViewportExtent;
 +  Result := True;
 +end;
 +
@@ -810,6 +904,49 @@
 +{ Strokes a polyline with the pen. Points are pixel corners; the line
 +  runs through the pixels' middles, so a one pixel line along an axis
 +  is crisp. }
++{ The fast path of a one pixel solid pen whose segments all run along
++  the axes (grids, trees, frames): each segment is a run of pixels, its
++  end left out as on every widget set, with no stroke to work out. False
++  if the pen or a segment does not allow it. }
++function TFposDeviceContext.StrokeAlongAxes(const Points: array of TPoint; Closed: Boolean): Boolean;
++var
++  Target: TCanvas;
++  Index, Last: Integer;
++  First, Second: TPoint;
++begin
++  Result := False;
++  if (Pen.Width > 1) or not ((Pen.Style and PS_STYLE_MASK) in [PS_SOLID, PS_INSIDEFRAME]) then
++    Exit;
++  Last := High(Points);
++  if Closed then
++    Inc(Last);
++  for Index := 1 to Last do
++  begin
++    First := Points[Index - 1];
++    Second := Points[Index mod Length(Points)];
++    if (First.X <> Second.X) and (First.Y <> Second.Y) then
++      Exit;
++  end;
++  Target := Canvas;
++  for Index := 1 to Last do
++  begin
++    First := Points[Index - 1];
++    Second := Points[Index mod Length(Points)];
++    if First.Y = Second.Y then
++    begin
++      if Second.X > First.X then
++        FillRectangle(Target, MakeRectangle(First.X, First.Y, Second.X - First.X, 1), Pen.Color)
++      else if Second.X < First.X then
++        FillRectangle(Target, MakeRectangle(Second.X + 1, First.Y, First.X - Second.X, 1), Pen.Color);
++    end
++    else if Second.Y > First.Y then
++      FillRectangle(Target, MakeRectangle(First.X, First.Y, 1, Second.Y - First.Y), Pen.Color)
++    else
++      FillRectangle(Target, MakeRectangle(First.X, Second.Y + 1, 1, First.Y - Second.Y), Pen.Color);
++  end;
++  Result := True;
++end;
++
 +procedure TFposDeviceContext.StrokePoints(const Points: array of TPoint; Closed: Boolean);
 +var
 +  Lines: TPolylines;
@@ -825,6 +962,8 @@
 +      InvertLine(Points[High(Points)].X, Points[High(Points)].Y, Points[0].X, Points[0].Y);
 +    Exit;
 +  end;
++  if StrokeAlongAxes(Points, Closed) then
++    Exit;
 +  SetLength(Lines, 1);
 +  Lines[0].Count := Length(Points);
 +  SetLength(Lines[0].Points, Length(Points));
@@ -929,6 +1068,28 @@
 +  Result.cy := Face^.Height;
 +end;
 +
++{ Whether the advances a program gives (ExtTextOut's Dx) are the face's
++  own: then the text is drawn as one run, not a character at a time
++  (SynEdit passes them for every line). }
++function AdvancesAreTheFonts(Face: PFontFace; const Text: string; Dx: PInteger): Boolean;
++var
++  Index, CharLength: LongInt;
++  CodePoint: Cardinal;
++begin
++  Index := 1;
++  while Index <= Length(Text) do
++  begin
++    CodePoint := UTF8CodepointToUnicode(@Text[Index], CharLength);
++    if CharLength < 1 then
++      CharLength := 1;
++    if Dx^ <> CharacterAdvance(Face^, CodePoint) then
++      Exit(False);
++    Inc(Dx);
++    Inc(Index, CharLength);
++  end;
++  Result := True;
++end;
++
 +procedure TFposDeviceContext.TextOut(X, Y: LongInt; const Text: string; Options: LongWord; ClipRect: PRect;
 +  Dx: PInteger);
 +var
@@ -940,15 +1101,21 @@
 +begin
 +  if Font = nil then
 +    Exit;
-+  Face := Font.Face;
++  Face := Font.ScaledFace(ScaleY);
 +  if Face = nil then
 +    Exit;
++  if Font.Angle mod 3600 <> 0 then
++  begin
++    TextOutTurned(X, Y, Text, Face);
++    Exit;
++  end;
 +  Target := Canvas;
 +  if (ClipRect <> nil) and (Options and ETO_CLIPPED <> 0) then
 +    NarrowCanvasClip(Target, RectToRectangle(ClipRect^));
 +  if (ClipRect <> nil) and (Options and ETO_OPAQUE <> 0) then
 +    FillRectangle(Target, RectToRectangle(ClipRect^), BackColor);
-+  Extent := TextExtent(Text);
++  Extent.cx := MeasureText(Face^, Text);
++  Extent.cy := Face^.Height;
 +  case TextAlign and (TA_LEFT or TA_RIGHT or TA_CENTER) of
 +    TA_RIGHT: Dec(X, Extent.cx);
 +    TA_CENTER: Dec(X, Extent.cx div 2);
@@ -959,7 +1126,7 @@
 +    Dec(Y, Face^.Height);
 +  if (BackMode = OPAQUE) and (Options and ETO_OPAQUE = 0) then
 +    FillRectangle(Target, MakeRectangle(X, Y, Extent.cx, Extent.cy), BackColor);
-+  if Dx <> nil then
++  if (Dx <> nil) and not AdvancesAreTheFonts(Face, Text, Dx) then
 +  begin
 +    { Each character at its own advance. }
 +    PenX := X;
@@ -977,6 +1144,170 @@
 +  end
 +  else
 +    DrawStyledText(Target, Face, Font.Styles, X, Y, Text, TextColor);
++end;
++
++{ Map modes }
++
++function TFposDeviceContext.Mapped: Boolean;
++begin
++  Result := (WindowExtent.X <> ViewportExtent.X) or (WindowExtent.Y <> ViewportExtent.Y);
++end;
++
++function TFposDeviceContext.ScaleX: Double;
++begin
++  Result := Abs(ViewportExtent.X / WindowExtent.X);
++end;
++
++function TFposDeviceContext.ScaleY: Double;
++begin
++  Result := Abs(ViewportExtent.Y / WindowExtent.Y);
++end;
++
++function TFposDeviceContext.MapX(X: LongInt): LongInt;
++begin
++  Result := Round((X - WindowOrigin.X) * ViewportExtent.X / WindowExtent.X) + WindowOrigin.X;
++end;
++
++function TFposDeviceContext.MapY(Y: LongInt): LongInt;
++begin
++  Result := Round((Y - WindowOrigin.Y) * ViewportExtent.Y / WindowExtent.Y) + WindowOrigin.Y;
++end;
++
++function TFposDeviceContext.MapPoint(const Point: TPoint): TPoint;
++begin
++  Result := Types.Point(MapX(Point.X), MapY(Point.Y));
++end;
++
++function TFposDeviceContext.MapRect(const R: TRect): TRect;
++begin
++  Result := Types.Rect(MapX(R.Left), MapY(R.Top), MapX(R.Right), MapY(R.Bottom));
++  { A flipped axis turns the rectangle over. }
++  if Result.Right < Result.Left then
++    Result := Types.Rect(Result.Right, Result.Top, Result.Left, Result.Bottom);
++  if Result.Bottom < Result.Top then
++    Result := Types.Rect(Result.Left, Result.Bottom, Result.Right, Result.Top);
++end;
++
++function TFposDeviceContext.UnmapX(X: LongInt): LongInt;
++begin
++  Result := Round((X - WindowOrigin.X) * WindowExtent.X / ViewportExtent.X) + WindowOrigin.X;
++end;
++
++function TFposDeviceContext.UnmapY(Y: LongInt): LongInt;
++begin
++  Result := Round((Y - WindowOrigin.Y) * WindowExtent.Y / ViewportExtent.Y) + WindowOrigin.Y;
++end;
++
++function TFposDeviceContext.UnmapRect(const R: TRect): TRect;
++begin
++  Result := Types.Rect(UnmapX(R.Left), UnmapY(R.Top), UnmapX(R.Right), UnmapY(R.Bottom));
++  if Result.Right < Result.Left then
++    Result := Types.Rect(Result.Right, Result.Top, Result.Left, Result.Bottom);
++  if Result.Bottom < Result.Top then
++    Result := Types.Rect(Result.Left, Result.Bottom, Result.Right, Result.Top);
++end;
++
++procedure TFposDeviceContext.SetMapping(Mode: Integer);
++var
++  Pixels: LongInt;
++begin
++  MapMode := Mode;
++  Pixels := Max(Dpi, 1);
++  case Mode of
++    MM_LOMETRIC:
++      begin
++        WindowExtent := Types.Point(254, 254);
++        ViewportExtent := Types.Point(Pixels, -Pixels);
++      end;
++    MM_HIMETRIC:
++      begin
++        WindowExtent := Types.Point(2540, 2540);
++        ViewportExtent := Types.Point(Pixels, -Pixels);
++      end;
++    MM_LOENGLISH:
++      begin
++        WindowExtent := Types.Point(100, 100);
++        ViewportExtent := Types.Point(Pixels, -Pixels);
++      end;
++    MM_HIENGLISH:
++      begin
++        WindowExtent := Types.Point(1000, 1000);
++        ViewportExtent := Types.Point(Pixels, -Pixels);
++      end;
++    MM_TWIPS:
++      begin
++        WindowExtent := Types.Point(1440, 1440);
++        ViewportExtent := Types.Point(Pixels, -Pixels);
++      end;
++    MM_ISOTROPIC, MM_ANISOTROPIC:
++      { The extents stay as they are until the program sets them. }
++      ;
++  else
++    begin
++      MapMode := MM_TEXT;
++      WindowExtent := Types.Point(1, 1);
++      ViewportExtent := Types.Point(1, 1);
++    end;
++  end;
++end;
++
++{ Turned text: drawn into a picture of its own, then laid on the canvas
++  turned round the reference point, smoothly (libdrawing's pattern
++  paint under an affine transform). }
++procedure TFposDeviceContext.TextOutTurned(X, Y: LongInt; const Text: string; Face: PFontFace);
++var
++  Picture: TSurface;
++  PictureCanvas: TCanvas;
++  Width, Height: LongInt;
++  AlignX, AlignY: Double;
++  ToSurface_, ToPicture: TAffineTransform;
++  Shape: TCoverageShape;
++  Corners: array[0..3] of TPrecisePoint;
++  Paint: TPaint;
++begin
++  Width := MeasureText(Face^, Text) + 2;
++  Height := Face^.Height + 2;
++  if BackMode = OPAQUE then
++  begin
++    if not CreateSurface(Picture, Width, Height, BackColor or $FF000000) then
++      Exit;
++  end
++  else if not CreateSurface(Picture, Width, Height, 0) then
++    Exit;
++  try
++    BeginCanvas(PictureCanvas, Picture);
++    DrawStyledText(PictureCanvas, Face, Font.Styles, 1, 1, Text, TextColor);
++    { The reference point within the picture, as TextAlign says. }
++    case TextAlign and (TA_LEFT or TA_RIGHT or TA_CENTER) of
++      TA_RIGHT: AlignX := Width - 1;
++      TA_CENTER: AlignX := Width / 2;
++    else
++      AlignX := 1;
++    end;
++    if TextAlign and TA_BASELINE = TA_BASELINE then
++      AlignY := 1 + Face^.Ascent
++    else if TextAlign and TA_BOTTOM = TA_BOTTOM then
++      AlignY := Height - 1
++    else
++      AlignY := 1;
++    { Anticlockwise on the screen, whose y runs down. }
++    ToSurface_ := CombineTransforms(TranslationTransform(X + OriginX, Y + OriginY),
++      CombineTransforms(RotationTransform(-Font.Angle / 10), TranslationTransform(-AlignX, -AlignY)));
++    if not InvertTransform(ToSurface_, ToPicture) then
++      Exit;
++    Corners[0] := TransformPoint(ToSurface_, 0, 0);
++    Corners[1] := TransformPoint(ToSurface_, Width, 0);
++    Corners[2] := TransformPoint(ToSurface_, Width, Height);
++    Corners[3] := TransformPoint(ToSurface_, 0, Height);
++    BeginShape(Shape);
++    AddShapePolygon(Shape, Corners);
++    Paint := PatternPaint(Picture, ToPicture);
++    Paint.Smooth := True;
++    PreparePaint(Paint);
++    FillShapeWithPaint(Canvas, Shape, FillRuleNonZero, Paint, 255, nil);
++  finally
++    FreeSurface(Picture);
++  end;
 +end;
 +
 +procedure TFposDeviceContext.SetPixel(X, Y: LongInt; Color: LongWord);

@@ -189,10 +189,10 @@ $(NATIVE_FPC_CROSS_CONFIGURATION): toolchain/fpc/fpc.mk Makefile
 # commands for making the library into pmove.sh instead of running
 # them, since the library is already made). si_prc and si_dll are linked
 # into every program and library, so they stay as they are, with their
-# objects.
+# objects; so does heaptrc (-gh), which a program links in itself.
 define stage-library-units
 	@mkdir -p $(NATIVE_FPC_UNIT_ROOT)/$(1)
-	@cp $(filter-out %/buildrtl.ppu %/si_prc.ppu %/si_dll.ppu,$(wildcard $(2)/*.ppu)) $(NATIVE_FPC_UNIT_ROOT)/$(1)/
+	@cp $(filter-out %/buildrtl.ppu %/si_prc.ppu %/si_dll.ppu %/heaptrc.ppu,$(wildcard $(2)/*.ppu)) $(NATIVE_FPC_UNIT_ROOT)/$(1)/
 	cd $(NATIVE_FPC_BUILD_DIRECTORY)/ppumove && $(abspath $(PPUMOVE)) -q -b -o $(3) \
 		-i $(abspath $(NATIVE_FPC_UNIT_ROOT)/$(1)) $$(cd $(abspath $(NATIVE_FPC_UNIT_ROOT)/$(1)) && ls *.ppu)
 
@@ -203,7 +203,8 @@ $(NATIVE_FPC_UNITS_STAMP): $(PPUMOVE) $(NATIVE_FPC_LIBRARY_FILES)
 	@mkdir -p $(NATIVE_FPC_BUILD_DIRECTORY)/ppumove
 	$(call stage-library-units,rtl,$(RTL_USER_DIRECTORY),system)
 	cp $(RTL_USER_DIRECTORY)/si_prc.ppu $(RTL_USER_DIRECTORY)/si_prc.o \
-		$(RTL_USER_DIRECTORY)/si_dll.ppu $(RTL_USER_DIRECTORY)/si_dll.o $(NATIVE_FPC_UNIT_ROOT)/rtl/
+		$(RTL_USER_DIRECTORY)/si_dll.ppu $(RTL_USER_DIRECTORY)/si_dll.o \
+		$(RTL_USER_DIRECTORY)/heaptrc.ppu $(RTL_USER_DIRECTORY)/heaptrc.o $(NATIVE_FPC_UNIT_ROOT)/rtl/
 	$(foreach library,$(NATIVE_FPC_LIBRARIES),$(call stage-library-units,$(library),$(USER_BUILD_DIRECTORY)/$(library),$(library)))
 	@touch $@
 

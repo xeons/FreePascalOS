@@ -1,6 +1,6 @@
 --- /dev/null
 +++ b/lcl/interfaces/freepascalos/fposwsstdctrls.pp
-@@ -0,0 +1,2354 @@
+@@ -0,0 +1,2492 @@
 +{
 + *****************************************************************************
 +  This file is part of the Lazarus Component Library (LCL)
@@ -92,6 +92,12 @@
 +    procedure Delete(Index: Integer); override;
 +    procedure Insert(Index: Integer; const S: string); override;
 +    property Target: TStrings read FTarget write FTarget;
++  public
++    { The widget's field that holds these strings, cleared when they are
++      freed: the LCL frees them (FreeStrings, from FinalizeWnd) before it
++      destroys the handle, and the widget must not reach them then. }
++    OwnerField: PPointer;
++    destructor Destroy; override;
 +  end;
 +
 +  { The items of a list or combo box: the strings and the LCL's objects
@@ -102,7 +108,6 @@
 +    FTarget: TStrings;
 +    FSorted: Boolean;
 +    FOnChanged: TNotifyEvent;
-+    procedure Mirror;
 +    procedure Changed;
 +    procedure SetSorted(Value: Boolean);
 +    function SortedIndexOf(const S: string): Integer;
@@ -126,6 +131,9 @@
 +    property Target: TStrings read FTarget write FTarget;
 +    { After every change made through these strings. }
 +    property OnChanged: TNotifyEvent read FOnChanged write FOnChanged;
++  public
++    { As TFposLinesStrings.OwnerField. }
++    OwnerField: PPointer;
 +  end;
 +
 +  { TCustomEdit }
@@ -159,12 +167,17 @@
 +    procedure NativeChanged(Sender: TNativeControl);
 +    procedure NativeDrawItem(Sender: TNativeListBox; var Canvas: TNativeCanvas; Index: LongInt;
 +      const Row: TRectangle; State: TListItemDrawStates);
++    procedure NativeMeasureItem(Sender: TNativeListBox; Index: LongInt; var Height: LongInt);
 +  public
 +    destructor Destroy; override;
 +    procedure HookEvents; override;
 +    function List: TNativeListBox;
 +    function Strings: TFposListStrings;
 +    procedure SetOwnerDraw(AOwnerDraw: Boolean);
++    procedure SetVariableHeights(AVariable: Boolean);
++    { The LCL list box's style, item height, columns and scroll width
++      on the native list. }
++    procedure ApplyStyle;
 +  end;
 +
 +  { TCustomComboBox }
@@ -178,6 +191,7 @@
 +    procedure NativeCloseUp(Sender: TNativeControl);
 +    procedure NativeDrawItem(Sender: TNativeComboBox; var Canvas: TNativeCanvas; Index: LongInt;
 +      const Row: TRectangle; State: TListItemDrawStates; InField: Boolean);
++    procedure NativeMeasureItem(Sender: TNativeComboBox; Index: LongInt; var Height: LongInt);
 +    procedure SendCommand(Code: Word);
 +  public
 +    destructor Destroy; override;
@@ -315,6 +329,9 @@
 +    class procedure SetStyle(const ACustomListBox: TCustomListBox); override;
 +    class procedure SetSorted(const ACustomListBox: TCustomListBox; AList: TStrings; ASorted: boolean); override;
 +    class procedure SetTopIndex(const ACustomListBox: TCustomListBox; const NewTopIndex: integer); override;
++    class procedure SetColumnCount(const ACustomListBox: TCustomListBox; ACount: Integer); override;
++    class function GetScrollWidth(const ACustomListBox: TCustomListBox): Integer; override;
++    class procedure SetScrollWidth(const ACustomListBox: TCustomListBox; const AScrollWidth: Integer); override;
 +  end;
 +
 +  { TFposWSListBox }
@@ -521,6 +538,13 @@
 +
 +{ TFposLinesStrings }
 +
++destructor TFposLinesStrings.Destroy;
++begin
++  if OwnerField <> nil then
++    OwnerField^ := nil;
++  inherited Destroy;
++end;
++
 +constructor TFposLinesStrings.Create(ATarget: TStrings);
 +begin
 +  inherited Create;
@@ -614,24 +638,10 @@
 +
 +destructor TFposListStrings.Destroy;
 +begin
++  if OwnerField <> nil then
++    OwnerField^ := nil;
 +  FData.Free;
 +  inherited Destroy;
-+end;
-+
-+procedure TFposListStrings.Mirror;
-+var
-+  Index: Integer;
-+begin
-+  if FTarget = nil then
-+    Exit;
-+  FTarget.BeginUpdate;
-+  try
-+    FTarget.Clear;
-+    for Index := 0 to FData.Count - 1 do
-+      FTarget.Add(FData[Index]);
-+  finally
-+    FTarget.EndUpdate;
-+  end;
 +end;
 +
 +procedure TFposListStrings.Changed;
@@ -759,19 +769,47 @@
 +
 +procedure TFposListStrings.Sort;
 +var
-+  Pairs: TStringList;
-+  Index: Integer;
++  Order: TStringList;
++  Reordered: TStringList;
++  Natives: array of TObject;
++  Index, From: Integer;
 +begin
-+  Pairs := TStringList.Create;
++  { Sorted with each item's old place, so the LCL's objects and the
++    native items' own (a check list's states and flags) go with it. }
++  Order := TStringList.Create;
++  Reordered := TStringList.Create;
 +  try
-+    Pairs.Assign(FData);
-+    Pairs.CaseSensitive := False;
-+    Pairs.Sort;
-+    FData.Assign(Pairs);
++    for Index := 0 to FData.Count - 1 do
++      Order.AddObject(FData[Index], TObject(PtrInt(Index)));
++    Order.CaseSensitive := False;
++    Order.Sort;
++    SetLength(Natives, FData.Count);
++    for Index := 0 to FData.Count - 1 do
++      if (FTarget <> nil) and (Index < FTarget.Count) then
++        Natives[Index] := FTarget.Objects[Index]
++      else
++        Natives[Index] := nil;
++    for Index := 0 to Order.Count - 1 do
++    begin
++      From := PtrInt(Order.Objects[Index]);
++      Reordered.AddObject(FData[From], FData.Objects[From]);
++    end;
++    FData.Assign(Reordered);
++    if FTarget <> nil then
++    begin
++      FTarget.BeginUpdate;
++      try
++        FTarget.Clear;
++        for Index := 0 to Order.Count - 1 do
++          FTarget.AddObject(FData[Index], Natives[PtrInt(Order.Objects[Index])]);
++      finally
++        FTarget.EndUpdate;
++      end;
++    end;
 +  finally
-+    Pairs.Free;
++    Reordered.Free;
++    Order.Free;
 +  end;
-+  Mirror;
 +  Changed;
 +end;
 +
@@ -798,7 +836,10 @@
 +destructor TFposMemoWidget.Destroy;
 +begin
 +  if FStrings <> nil then
++  begin
 +    FStrings.Target := nil;
++    FStrings.OwnerField := nil;
++  end;
 +  inherited Destroy;
 +end;
 +
@@ -817,6 +858,7 @@
 +begin
 +  if FStrings = nil then
 +    FStrings := TFposLinesStrings.Create(Memo.Lines);
++    FStrings.OwnerField := @FStrings;
 +  Result := FStrings;
 +end;
 +
@@ -864,7 +906,10 @@
 +destructor TFposListBoxWidget.Destroy;
 +begin
 +  if FStrings <> nil then
++  begin
 +    FStrings.Target := nil;
++    FStrings.OwnerField := nil;
++  end;
 +  inherited Destroy;
 +end;
 +
@@ -883,6 +928,7 @@
 +begin
 +  if FStrings = nil then
 +    FStrings := TFposListStrings.Create(List.Items);
++    FStrings.OwnerField := @FStrings;
 +  Result := FStrings;
 +end;
 +
@@ -897,6 +943,50 @@
 +    List.OnDrawItem := @NativeDrawItem
 +  else
 +    List.OnDrawItem := nil;
++end;
++
++type
++  { For the LCL's MeasureItem, which asks OnMeasureItem: LM_MEASUREITEM
++    would also make the answer the list's ItemHeight. }
++  TListBoxAccess = class(TCustomListBox);
++  TComboBoxAccess = class(TCustomComboBox);
++
++procedure TFposListBoxWidget.SetVariableHeights(AVariable: Boolean);
++begin
++  if AVariable then
++    List.OnMeasureItem := @NativeMeasureItem
++  else
++    List.OnMeasureItem := nil;
++end;
++
++procedure TFposListBoxWidget.ApplyStyle;
++var
++  Box: TCustomListBox;
++begin
++  Box := TCustomListBox(LCLObject);
++  SetOwnerDraw(Box.Style in [lbOwnerDrawFixed, lbOwnerDrawVariable, lbVirtual]);
++  { The LCL's ItemHeight is pixels; the native one logical units. }
++  if Window <> nil then
++    Window.PrepareToReceive;
++  if (Box.Style in [lbOwnerDrawFixed, lbOwnerDrawVariable]) and (Box.ItemHeight > 0) then
++    List.FixedItemHeight := Unscaled(Box.ItemHeight)
++  else
++    List.FixedItemHeight := 0;
++  { lbOwnerDrawVariable: each item as high as OnMeasureItem says. }
++  SetVariableHeights(Box.Style = lbOwnerDrawVariable);
++  List.Columns := Box.Columns;
++end;
++
++procedure TFposListBoxWidget.NativeMeasureItem(Sender: TNativeListBox; Index: LongInt; var Height: LongInt);
++var
++  Measured: Integer;
++begin
++  Measured := Height;
++  if TCustomListBox(LCLObject).ItemHeight > 0 then
++    Measured := TCustomListBox(LCLObject).ItemHeight;
++  TListBoxAccess(LCLObject).MeasureItem(Index, Measured);
++  if Measured > 0 then
++    Height := Measured;
 +end;
 +
 +{ Sends LM_DRAWLISTITEM for an item drawn on Canvas in Row. }
@@ -937,7 +1027,10 @@
 +destructor TFposComboBoxWidget.Destroy;
 +begin
 +  if FStrings <> nil then
++  begin
 +    FStrings.Target := nil;
++    FStrings.OwnerField := nil;
++  end;
 +  inherited Destroy;
 +end;
 +
@@ -969,6 +1062,7 @@
 +begin
 +  if FStrings = nil then
 +    FStrings := TFposListStrings.Create(Combo.Items);
++    FStrings.OwnerField := @FStrings;
 +  Result := FStrings;
 +end;
 +
@@ -1017,6 +1111,16 @@
 +  const Row: TRectangle; State: TListItemDrawStates; InField: Boolean);
 +begin
 +  SendDrawItem(Self, Canvas, Index, Row, State);
++end;
++
++procedure TFposComboBoxWidget.NativeMeasureItem(Sender: TNativeComboBox; Index: LongInt; var Height: LongInt);
++var
++  Measured: Integer;
++begin
++  Measured := Height;
++  TComboBoxAccess(LCLObject).MeasureItem(Index, Measured);
++  if Measured > 0 then
++    Height := Measured;
 +end;
 +
 +procedure TFposComboBoxWidget.SetOwnerDraw(AOwnerDraw: Boolean);
@@ -1400,6 +1504,10 @@
 +    Widget.HookEditBox;
 +    Widget.SetOwnerDraw(NewStyle in [csOwnerDrawFixed, csOwnerDrawVariable, csOwnerDrawEditableFixed,
 +      csOwnerDrawEditableVariable]);
++    if NewStyle in [csOwnerDrawVariable, csOwnerDrawEditableVariable] then
++      Widget.Combo.OnMeasureItem := @Widget.NativeMeasureItem
++    else
++      Widget.Combo.OnMeasureItem := nil;
 +  finally
 +    Widget.EndUpdate;
 +  end;
@@ -1499,7 +1607,8 @@
 +  List.ExtendedSelect := Box.ExtendedSelect;
 +  Widget := TFposListBoxWidget.Create(AWinControl, List);
 +  Result := FinishHandle(Widget, AParams);
-+  SetStyle(Box);
++  { The handle is not the control's yet: the widget is told directly. }
++  Widget.ApplyStyle;
 +end;
 +
 +class function TFposWSCustomListBox.GetIndexAtXY(const ACustomListBox: TCustomListBox; X, Y: integer): integer;
@@ -1511,7 +1620,7 @@
 +  if Widget = nil then
 +    Exit(-1);
 +  Origin := Widget.ClientOrigin;
-+  Result := Widget.List.ItemAt(Y + Origin.Y);
++  Result := Widget.List.ItemAtPoint(X + Origin.X, Y + Origin.Y);
 +end;
 +
 +class function TFposWSCustomListBox.GetItemIndex(const ACustomListBox: TCustomListBox): integer;
@@ -1659,12 +1768,41 @@
 +  Widget := ListWidget(ACustomListBox);
 +  if Widget = nil then
 +    Exit;
-+  { Variable heights have one height natively: the LCL's ItemHeight. }
-+  Widget.SetOwnerDraw(ACustomListBox.Style in [lbOwnerDrawFixed, lbOwnerDrawVariable, lbVirtual]);
-+  if (ACustomListBox.Style in [lbOwnerDrawFixed, lbOwnerDrawVariable]) and (ACustomListBox.ItemHeight > 0) then
-+    Widget.List.FixedItemHeight := ACustomListBox.ItemHeight
-+  else
-+    Widget.List.FixedItemHeight := 0;
++  Widget.ApplyStyle;
++end;
++
++class procedure TFposWSCustomListBox.SetColumnCount(const ACustomListBox: TCustomListBox; ACount: Integer);
++var
++  Widget: TFposListBoxWidget;
++begin
++  Widget := ListWidget(ACustomListBox);
++  if Widget <> nil then
++    Widget.List.Columns := ACount;
++end;
++
++class function TFposWSCustomListBox.GetScrollWidth(const ACustomListBox: TCustomListBox): Integer;
++var
++  Widget: TFposListBoxWidget;
++begin
++  Widget := ListWidget(ACustomListBox);
++  if Widget = nil then
++    Exit(0);
++  if Widget.Window <> nil then
++    Widget.Window.PrepareToReceive;
++  Result := Scaled(Widget.List.HorizontalExtent);
++end;
++
++class procedure TFposWSCustomListBox.SetScrollWidth(const ACustomListBox: TCustomListBox;
++  const AScrollWidth: Integer);
++var
++  Widget: TFposListBoxWidget;
++begin
++  Widget := ListWidget(ACustomListBox);
++  if Widget = nil then
++    Exit;
++  if Widget.Window <> nil then
++    Widget.Window.PrepareToReceive;
++  Widget.List.HorizontalExtent := Unscaled(AScrollWidth);
 +end;
 +
 +class procedure TFposWSCustomListBox.SetSorted(const ACustomListBox: TCustomListBox; AList: TStrings;

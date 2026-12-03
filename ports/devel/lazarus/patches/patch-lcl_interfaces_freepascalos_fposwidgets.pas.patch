@@ -1,6 +1,6 @@
 --- /dev/null
 +++ b/lcl/interfaces/freepascalos/fposwidgets.pas
-@@ -0,0 +1,1432 @@
+@@ -0,0 +1,1468 @@
 +{
 + *****************************************************************************
 +  This file is part of the Lazarus Component Library (LCL)
@@ -244,6 +244,9 @@
 +    procedure SetFocus; override;
 +    procedure ShowWindowState(Command: Integer); override;
 +    function MdiChild: TMdiChild;
++    { The parent's area is going: the native child leaves it (and lives
++      on, parentless, until this widget goes). }
++    procedure LeaveArea;
 +    property Area: TMdiArea read FArea;
 +  end;
 +
@@ -264,6 +267,10 @@
 +  { Attaches a main menu to a form (LCLIntf.SetMenu; FposWSMenus sets
 +    it). }
 +  SetMenuHandler: function(AWindowHandle: HWND; AMenuHandle: HMENU): Boolean = nil;
++  { Before a form's window paints: its menu bar made again if the LCL
++    merged another menu into it, or took one out (an MDI child's,
++    TMainMenu.Merge, which tells no widget set; FposWSMenus sets it). }
++  MenuMergeHandler: procedure(Bar: TNativeControl) = nil;
 +  { The widget set's GetSysColor (FposInt sets it). }
 +  SystemColorFunction: function(Index: Integer): DWORD = nil;
 +
@@ -893,6 +900,8 @@
 +begin
 +  if Widget <> nil then
 +    Widget.UpdateMdiArea;
++  if (Widget <> nil) and (Widget.MenuBar <> nil) and Assigned(MenuMergeHandler) then
++    MenuMergeHandler(Widget.MenuBar);
 +  inherited BeforePaint;
 +end;
 +
@@ -920,9 +929,24 @@
 +end;
 +
 +destructor TFposFormWidget.Destroy;
++var
++  Index: Integer;
++  Child: TObject;
 +begin
 +  if FModal then
 +    EndModal;
++  { MDI children outlive the area when the LCL frees the parent's handle
++    first (its children are forms of their own): their native controls
++    leave the area before the window takes it away, and go with their
++    own widgets. }
++  if FMdiArea <> nil then
++    for Index := LiveWidgets.Count - 1 downto 0 do
++    begin
++      Child := TObject(LiveWidgets[Index]);
++      if (Child is TFposMdiChildWidget) and (TFposMdiChildWidget(Child).FArea = FMdiArea) then
++        TFposMdiChildWidget(Child).LeaveArea;
++    end;
++  FActiveMdiChild := nil;
 +  if FClient <> nil then
 +    FClient.Tag := 0;
 +  if FFormWindow <> nil then
@@ -1227,6 +1251,18 @@
 +    FClient.Tag := 0;
 +  FClient := nil;
 +  inherited Destroy;
++end;
++
++procedure TFposMdiChildWidget.LeaveArea;
++begin
++  if FArea = nil then
++    Exit;
++  if Native is TMdiChild then
++  begin
++    FArea.ControlRemovedFromArea(TMdiChild(Native));
++    Native.Parent := nil;
++  end;
++  FArea := nil;
 +end;
 +
 +function TFposMdiChildWidget.MdiChild: TMdiChild;

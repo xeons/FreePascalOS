@@ -26,7 +26,9 @@ standard output: that its window was shown, and what the clicks, drags
 and keys did to the LCL's controls. Each sample tells where its
 controls are on the screen ("NAME: place CONTROL LEFT TOP WIDTH
 HEIGHT"), so the test does not depend on where windows open. A screen
-dump of each sample is kept in build/<arch>/lcl-test.
+dump of each sample is kept in build/<arch>/lcl-test. Every sample runs
+with HEAP_CHECKS=all and must end cleanly when asked to, with no heap
+check report and no exception.
 
     test-lcl.py <esp-directory> <system-disk-image>
 
@@ -44,7 +46,9 @@ import time
 
 esp_directory, system_disk = sys.argv[1], sys.argv[2]
 build_directory = os.path.dirname(esp_directory)
-work = os.path.join(build_directory, 'lcl-test')
+# LCL_TEST_WORK: another folder for the copies and screen dumps (runs
+# side by side).
+work = os.environ.get('LCL_TEST_WORK') or os.path.join(build_directory, 'lcl-test')
 shutil.rmtree(work, ignore_errors=True)
 os.makedirs(work)
 shutil.copytree(esp_directory, os.path.join(work, 'esp'))
@@ -64,7 +68,7 @@ shutil.copy(firmware_variables, os.path.join(work, 'vars.fd'))
 
 SCREEN_WIDTH, SCREEN_HEIGHT = 1280, 800
 EXAMPLES = '/usr/local/share/lazarus/examples'
-KEY_NAMES = {' ': 'spc', '-': 'minus', '.': 'dot', ',': 'comma', '\n': 'ret'}
+KEY_NAMES = {' ': 'spc', '-': 'minus', '.': 'dot', ',': 'comma', '\n': 'ret', '"': 'shift-apostrophe'}
 
 failures = []
 
@@ -201,6 +205,18 @@ def click(x, y, which='left'):
     time.sleep(0.5)
 
 
+def wheel(x, y, steps):
+    """Steps of the wheel at (x, y): positive away from the user (up)."""
+    pointer_to(x, y)
+    time.sleep(0.2)
+    name = 'wheel-up' if steps > 0 else 'wheel-down'
+    for _ in range(abs(steps)):
+        button(True, name)
+        button(False, name)
+        time.sleep(0.15)
+    time.sleep(0.4)
+
+
 def drag(x1, y1, x2, y2):
     pointer_to(x1, y1)
     time.sleep(0.2)
@@ -254,6 +270,25 @@ class Sample:
             time.sleep(0.5)
         return False
 
+    def expect_match(self, pattern, what, seconds=8):
+        """A line of the log matching pattern (after "NAME: ")."""
+        deadline = time.time() + seconds
+        found = False
+        while time.time() < deadline and not found:
+            found = any(re.match(self.name + ': ' + pattern + '$', line) for line in self.log().splitlines())
+            if not found:
+                time.sleep(0.5)
+        check(found, '%s: %s (/%s/)' % (self.name, what, pattern))
+
+    def number(self, pattern, default=0):
+        """The first number group of the log's last line matching pattern."""
+        value = default
+        for line in self.log().splitlines():
+            match = re.match(self.name + ': ' + pattern + '$', line)
+            if match:
+                value = int(match.group(1))
+        return value
+
     def expect(self, text, what, seconds=8):
         check(self.wait_line(text, seconds), '%s: %s ("%s")' % (self.name, what, text))
 
@@ -267,7 +302,20 @@ class Sample:
 
     def stop(self):
         screenshot(self.name)
-        run('pkill -x %s; cd /tmp; rm -rf /tmp/%s' % (self.name, self.name))
+        # Ended as a program is asked to (pkill: its windows asked to
+        # close), unless it closed itself; it must end cleanly, with no
+        # heap check report and no exception.
+        ended = run('pkill -x %s; wait $!; echo ended $?' % self.name, 20)
+        log = self.log()
+        # A sample that closed itself (its Close button) was reaped
+        # already: then only its log tells.
+        check('ended 0' in ended or 'not a child' in ended,
+              '%s ended cleanly (%s)' % (self.name, ended.strip().replace('\n', '; ')))
+        check('heap check' not in log, '%s: no heap check report' % self.name)
+        check('xception' not in log, '%s: no exception' % self.name)
+        if 'heap check' in log or 'xception' in log:
+            print(log)
+        run('cd /tmp; rm -rf /tmp/%s' % self.name)
         time.sleep(1)
 
 
@@ -338,6 +386,13 @@ def test_pages():
     sample.read_places()
     sample.click('updown', dy=4)
     sample.expect('updown 6', 'the up-down\'s upper button (LCL-drawn, the native button look)')
+    sample.expect('images 3', 'an image list on the list view\'s rows and the tabs')
+    sample.expect('sortarrow 0', 'the list view header\'s sort arrow')
+    sample.expect('panel drawn 2', 'an owner-drawn status panel drawn through the LCL (LM_DRAWITEM)')
+    sample.expect('ticks 4', 'a track bar with ticks of its own')
+    sample.click('tab3')
+    sample.expect('page 3 Drawn', 'the Drawn tab chosen')
+    sample.expect('drawitem 0', 'an owner-drawn list view row drawn through the LCL (CN_DRAWITEM)')
     sample.stop()
 
 
@@ -359,6 +414,62 @@ def test_menus():
     time.sleep(2)
     key('esc')
     sample.expect('open cancelled', 'the native open dialog shown and cancelled')
+    # Files to pick, in the folder the dialogs start in (the shell's, the
+    # program's).
+    run('echo a > a.txt; echo b > b.txt; mkdir sub')
+    folder = '/tmp/lclmenus/'
+    key('ctrl-o')
+    time.sleep(2)
+    type_keys('a.txt\n')
+    sample.expect('open %sa.txt filter 1' % folder, 'a file picked in the open dialog with OK')
+    key('ctrl-o')
+    time.sleep(2)
+    type_keys('"a.txt" "b.txt"\n')
+    sample.expect('open %sa.txt %sb.txt filter 1' % (folder, folder), 'two files picked at once')
+    key('ctrl-s')
+    time.sleep(2)
+    type_keys('notes\n')
+    sample.expect('save %snotes.txt' % folder, 'a name saved with the default extension added')
+    key('ctrl-s')
+    time.sleep(2)
+    type_keys('a\n')
+    time.sleep(2)
+    key('ret')
+    sample.expect('save %sa.txt' % folder, 'an existing file replaced after the overwrite question')
+    key('ctrl-d')
+    time.sleep(2)
+    type_keys('sub\n')
+    sample.expect('folder %ssub' % folder, 'a folder chosen')
+    key('ctrl-k')
+    time.sleep(2)
+    key('tab')
+    key('ctrl-a')
+    type_keys('0')
+    key('ret')
+    sample.expect('colour 00FFFF', 'a colour mixed in the colour dialog (red taken out of white)')
+    key('ctrl-t')
+    time.sleep(2)
+    key('alt-s')
+    key('down')
+    key('down')
+    key('alt-b')
+    key('ret')
+    sample.expect_match(r'font \S+ 11 bold', 'a size two steps up and bold chosen in the font dialog')
+    key('ctrl-f')
+    time.sleep(2)
+    type_keys('lines\n')
+    sample.expect('found lines at ', 'the native find dialog\'s Find Next (OnFind)')
+    key('esc')
+    sample.expect('Find closed', 'the find dialog closed (OnClose)')
+    key('ctrl-h')
+    time.sleep(2)
+    type_keys('line')
+    key('tab')
+    type_keys('row')
+    key('alt-a')
+    sample.expect('replaced all 1 line with row', 'the native replace dialog\'s Replace All (OnReplace)')
+    key('esc')
+    sample.expect('Replace closed', 'the replace dialog closed')
     sample.stop()
 
 
@@ -368,8 +479,15 @@ def test_mdi():
         return sample.stop()
     key('ctrl-n')
     sample.expect('new Document 1 children 1', 'an MDI child made')
+    # The child's Document menu is merged into the parent's bar.
+    key('alt-d')
+    time.sleep(1)
+    key('c')
+    sample.expect('words 4 in Document 1', 'the child\'s menu merged into the parent\'s bar, chosen there')
     key('ctrl-n')
     sample.expect('new Document 2 children 2', 'a second MDI child')
+    key('ctrl-u')
+    sample.expect('upper Document 2', 'a merged item\'s shortcut acts on the active child')
     key('ctrl-e')
     sample.expect('cascade', 'the children cascaded')
     key('ctrl-t')
@@ -379,7 +497,72 @@ def test_mdi():
     sample.stop()
 
 
-TESTS = [test_controls, test_paint, test_pages, test_menus, test_mdi]
+def test_synedit():
+    sample = Sample('lclsynedit')
+    if not sample.shown:
+        return sample.stop()
+    left, top, _, _ = sample.places.get('editor', (0, 0, 0, 0))
+    line = sample.number(r'metrics line (\d+) char \d+ gutter \d+', 16)
+    char = sample.number(r'metrics line \d+ char (\d+) gutter \d+', 8)
+    gutter = sample.number(r'metrics line \d+ char \d+ gutter (\d+)', 50)
+    fold_left = sample.number(r'gutter TSynGutterCodeFolding (\d+) \d+', gutter - 10)
+
+    def at(row, column):
+        return left + gutter + (column - 1) * char + 2, top + (row - 1) * line + line // 2
+
+    key('f2')
+    sample.expect('window at editor editor', 'WindowFromPoint over the editor finds it (the display server asked)')
+    sample.expect('window at corner none', 'WindowFromPoint over the bare desktop finds no window of the program')
+    # Line 8 starts the procedure: its fold box closes and opens it.
+    click(left + fold_left + 5, top + 7 * line + line // 2)
+    sample.expect('folds closed', 'a click on the folding gutter closed the procedure')
+    click(left + fold_left + 5, top + 7 * line + line // 2)
+    sample.expect('folds open', 'a second click opened it again')
+    click(*at(12, 10))
+    sample.expect('caret 12,10', 'a click put the caret in the text')
+    length = sample.number(r'length (\d+) lines \d+', 0)
+    type_keys('abc')
+    sample.expect('caret 12,13', 'typing moved the caret')
+    sample.expect_match(r'length (?!%d )\d+ lines \d+' % length, 'typing changed the text')
+    key('shift-end')
+    sample.expect_match(r'selection [1-9]\d*', 'Shift+End selected to the line\'s end')
+    key('ctrl-c')
+    key('ctrl-end')
+    sample.expect_match(r'caret \d+,\d+', 'Ctrl+End moved to the end')
+    key('ctrl-v')
+    sample.expect_match(r'length \d+ lines \d+', 'Ctrl+V pasted the copied text through the clipboard')
+    wheel(left + 300, top + 150, 5)
+    sample.expect_match(r'top (?!42$)\d+', 'the wheel scrolled the text up')
+    sample.stop()
+
+
+def test_lists():
+    sample = Sample('lcllists')
+    if not sample.shown:
+        return sample.stop()
+    sample.expect('memo 4: Inserted|A second line.|Added|Appended',
+                  'a memo\'s lines set, added, appended, inserted and deleted')
+    # The third item: below items 18 and 26 pixels high (OnMeasureItem).
+    sample.click('variable', 60, 2 + 18 + 26 + 10)
+    sample.expect('variable 2', 'an item of an owner-drawn list of its own heights picked')
+    left, top, width, height = sample.places.get('columns', (0, 0, 0, 0))
+    click(left + width // 3 + 20, top + 12)
+    sample.expect('column Name ', 'an item of the second column of a list in columns picked')
+    sample.click('checks', 10, 12)
+    sample.click('checks', 10, 72)
+    sample.click('checks', 10, 32)
+    sample.expect('check Pear True', 'a check list item ticked')
+    sample.click('sort')
+    sample.expect('sorted Apple=True,Cherry=False,Damson=False/disabled,Fruit=False/header,Pear=True',
+                  'the header and the disabled item not toggled, and checks and flags kept when sorted')
+    sample.click('combo')
+    key('down')
+    key('ret')
+    sample.expect('combo Medium', 'an item of an owner-drawn combo box of its own heights chosen')
+    sample.stop()
+
+
+TESTS = [test_controls, test_paint, test_pages, test_menus, test_mdi, test_synedit, test_lists]
 
 try:
     if not wait_for('fpos login: ', 180):
@@ -389,6 +572,9 @@ try:
     wait_for('Password: ', 10)
     type_on_serial(b'user\r')
     time.sleep(8)
+    # The heap checks on for every sample (quarantine, fill patterns,
+    # guards): a use after free or an overrun ends it with a report.
+    run('export HEAP_CHECKS=all')
     if 'yes' not in run('test -d %s/lclcontrols && echo yes' % EXAMPLES):
         print('test-lcl: no LCL samples on the system disk (the lazarus port is built for x86-64), skipped')
         raise SystemExit(0)

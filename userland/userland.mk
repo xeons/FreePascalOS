@@ -287,6 +287,7 @@ $(RTL_USER_DIRECTORY)/si_prc.ppu: $(wildcard rtl/fpc/*) shared/Abi.SystemCalls.i
 	$(TARGET_FPC) $(USER_RTL_FLAGS) -Fu$(RTL_USER_DIRECTORY) -FU$(RTL_USER_DIRECTORY) rtl/fpc/buildrtl.pp
 	$(TARGET_FPC) $(USER_RTL_FLAGS) -Fu$(RTL_USER_DIRECTORY) -FU$(RTL_USER_DIRECTORY) rtl/fpc/si_prc.pas
 	$(TARGET_FPC) $(USER_RTL_FLAGS) -Fu$(RTL_USER_DIRECTORY) -FU$(RTL_USER_DIRECTORY) rtl/fpc/si_dll.pas
+	$(TARGET_FPC) $(USER_RTL_FLAGS) -Fu$(RTL_USER_DIRECTORY) -FU$(RTL_USER_DIRECTORY) rtl/fpc/heaptrc.pp
 	@rm -f $(RTL_USER_DIRECTORY)/buildrtl.o
 ifeq ($(ARCH),arm64)
 	$(OBJCOPY) --redefine-sym FPC_THROWFPUEXCEPTION=FPC_THROWFPUEXCEPTION_RAISE $(RTL_USER_DIRECTORY)/system.o
@@ -304,7 +305,7 @@ $(SYSTEM_LIBRARY): $(RTL_USER_DIRECTORY)/si_prc.ppu $(wildcard userland/lib/syst
 	$(TARGET_FPC) $(USER_FLAGS) -Fu$(RTL_USER_DIRECTORY) -Fushared -Fuuserland/lib/system \
 		-FU$(SYSTEM_LIBRARY_OBJECTS) userland/lib/system/Sys.Contents.pas
 	$(LD) -shared $(USER_LIBRARY_LINK_FLAGS) -soname libsystem.so -o $@ \
-		$(SYSTEM_LIBRARY_OBJECTS)/*.o $(filter-out %/si_prc.o %/si_dll.o,$(wildcard $(RTL_USER_DIRECTORY)/*.o))
+		$(SYSTEM_LIBRARY_OBJECTS)/*.o $(filter-out %/si_prc.o %/si_dll.o %/heaptrc.o,$(wildcard $(RTL_USER_DIRECTORY)/*.o))
 
 # libcryptography: hashes, checksums, ciphers and random numbers.
 $(CRYPTO_LIBRARY): $(SYSTEM_LIBRARY) $(wildcard userland/lib/cryptography/*.pas)

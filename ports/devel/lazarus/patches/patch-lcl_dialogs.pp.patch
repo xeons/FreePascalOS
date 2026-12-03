@@ -1,0 +1,18 @@
+--- a/lcl/dialogs.pp
++++ b/lcl/dialogs.pp
+@@ -899,6 +899,15 @@
+ var
+   MinimumDialogButtonWidth: Integer = 75;
+   MinimumDialogButtonHeight: Integer = 25;
++  { A widget set that shows TFindDialog and TReplaceDialog with dialogs
++    of its own sets these (FreePascalOS's): Execute asks
++    WSFindDialogExecute first (True: it showed it, and the LCL's form is
++    not made); CloseDialog and the dialog's destruction tell
++    WSFindDialogClose; FindText, ReplaceText or Options set while it is
++    shown tell WSFindDialogChanged. }
++  WSFindDialogExecute: function(ADialog: TFindDialog): Boolean = nil;
++  WSFindDialogClose: procedure(ADialog: TFindDialog) = nil;
++  WSFindDialogChanged: procedure(ADialog: TFindDialog) = nil;
+ 
+ { MessageDlg }
+ 

@@ -193,6 +193,10 @@ type
     { -1 if the items are not sorted by a column. }
     property SortColumn: LongInt read FSortColumn;
     property SortAscending: Boolean read FSortAscending;
+    { Shows the header's sort arrow on Column (-1: none), up for
+      Ascending, without sorting: for a program that sorts the rows
+      itself. }
+    procedure SetSortIndicator(Column: LongInt; Ascending: Boolean);
     { Whether sorting by the column (a header click) compares numbers. }
     property ColumnNumeric[Column: LongInt]: Boolean read GetColumnNumeric write SetColumnNumeric;
     { The item shown as where a drop would go (-1: none). }
@@ -308,6 +312,17 @@ begin
     FDropTarget := -1;
   SetFirstLine(FFirstLine);
   UpdateScrollBar;
+  Invalidate;
+end;
+
+procedure TListViewBase.SetSortIndicator(Column: LongInt; Ascending: Boolean);
+begin
+  if (Column < -1) or (Column >= FCaptions.Count) then
+    Column := -1;
+  if (FSortColumn = Column) and (FSortAscending = Ascending) then
+    Exit;
+  FSortColumn := Column;
+  FSortAscending := Ascending;
   Invalidate;
 end;
 

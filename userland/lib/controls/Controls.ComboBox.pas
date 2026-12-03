@@ -68,6 +68,10 @@ type
   TComboDrawItemEvent = procedure(Sender: TComboBox; var Canvas: TCanvas; Index: LongInt; const Row: TRectangle;
     State: TListItemDrawStates; InField: Boolean) of object;
 
+  { How high item Index is in the dropped list (pixels; Height starts as
+    the list's line height). }
+  TComboMeasureItemEvent = procedure(Sender: TComboBox; Index: LongInt; var Height: LongInt) of object;
+
   { The dropped list: a click chooses. }
   TComboList = class(TListBox)
   private
@@ -89,7 +93,9 @@ type
     FOnDropDown: TControlEvent;
     FOnCloseUp: TControlEvent;
     FOnDrawItem: TComboDrawItemEvent;
+    FOnMeasureItem: TComboMeasureItemEvent;
     procedure FreeAndNilEdit;
+    procedure ListMeasuresItem(Sender: TListBox; Index: LongInt; var Height: LongInt);
     function GetEditable: Boolean;
     procedure SetEditable(Value: Boolean);
     procedure EditChanged(Sender: TControl);
@@ -129,6 +135,9 @@ type
     property OnDropDown: TControlEvent read FOnDropDown write FOnDropDown;
     property OnCloseUp: TControlEvent read FOnCloseUp write FOnCloseUp;
     property OnDrawItem: TComboDrawItemEvent read FOnDrawItem write FOnDrawItem;
+    { Set, the dropped list's items have heights of their own (with
+      OnDrawItem, for items drawn by the program). }
+    property OnMeasureItem: TComboMeasureItemEvent read FOnMeasureItem write FOnMeasureItem;
   end;
 
 implementation
@@ -286,6 +295,12 @@ begin
   FEdit.UpdatePixelBounds;
 end;
 
+procedure TComboBox.ListMeasuresItem(Sender: TListBox; Index: LongInt; var Height: LongInt);
+begin
+  if Assigned(FOnMeasureItem) then
+    FOnMeasureItem(Self, Index, Height);
+end;
+
 procedure TComboBox.ListDrawsItem(Sender: TListBox; var Canvas: TCanvas; Index: LongInt; const Row: TRectangle;
   State: TListItemDrawStates);
 begin
@@ -349,6 +364,7 @@ var
   Window: TControlWindow;
   Rows: LongInt;
   Height: LongInt;
+  Index, ItemPixels, Pixels: LongInt;
 begin
   if (FPopup <> nil) or (FItems.Count = 0) then
     Exit;
@@ -358,7 +374,22 @@ begin
   Rows := FItems.Count;
   if (FDropDownCount > 0) and (Rows > FDropDownCount) then
     Rows := FDropDownCount;
-  Height := Unscaled(Rows * (TextHeight(ControlFace) + Scaled(2)) + 4) + 1;
+  if Assigned(FOnMeasureItem) then
+  begin
+    { As high as the first Rows items measure. }
+    Pixels := 0;
+    for Index := 0 to Rows - 1 do
+    begin
+      ItemPixels := TextHeight(ControlFace) + Scaled(2);
+      FOnMeasureItem(Self, Index, ItemPixels);
+      if ItemPixels < 1 then
+        ItemPixels := 1;
+      Inc(Pixels, ItemPixels);
+    end;
+    Height := Unscaled(Pixels + 4) + 1;
+  end
+  else
+    Height := Unscaled(Rows * (TextHeight(ControlFace) + Scaled(2)) + 4) + 1;
   FPopup := TPopupWindow.CreatePopup(Window, Window.ScreenLeft + Unscaled(PixelBounds.Left),
     Window.ScreenTop + Unscaled(PixelBounds.Bottom), Unscaled(RectangleWidth(PixelBounds)), Height);
   FPopup.OnDismiss := @ListDismissed;
@@ -368,6 +399,8 @@ begin
   FList.OwnFont := OwnFont;
   if Assigned(FOnDrawItem) then
     FList.OnDrawItem := @ListDrawsItem;
+  if Assigned(FOnMeasureItem) then
+    FList.OnMeasureItem := @ListMeasuresItem;
   FList.Items.Assign(FItems);
   FList.ItemIndex := FItemIndex;
   FList.SetFocus;

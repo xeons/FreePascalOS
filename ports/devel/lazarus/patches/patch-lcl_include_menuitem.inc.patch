@@ -1,0 +1,20 @@
+--- a/lcl/include/menuitem.inc
++++ b/lcl/include/menuitem.inc
+@@ -923,8 +923,15 @@
+     else
+     if AComponent = FSubMenuImages then
+       SubMenuImages := nil
+-    {else if AComponent = FMerged then
+-      MergeWith(nil)};
++    else if AComponent = FMerged then
++    begin
++      { The merged menu went without being unmerged (an MDI child freed
++        with its parent, when Application.MainForm is nil already): forget
++        it. Its items, already freed, are not touched (MergeWith(nil)
++        would destroy their handles). }
++      FMerged := nil;
++      InvalidateMergedItems;
++    end;
+ end;
+ 
+ {------------------------------------------------------------------------------

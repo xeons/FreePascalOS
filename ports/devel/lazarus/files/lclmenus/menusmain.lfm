@@ -60,6 +60,7 @@ object MenusForm: TMenusForm
       end
       object FolderItem: TMenuItem
         Caption = 'Choose &folder...'
+        ShortCut = 16452
         OnClick = FolderItemClick
       end
       object FileLine: TMenuItem
@@ -130,16 +131,23 @@ object MenusForm: TMenusForm
       Caption = 'F&ormat'
       object FontItem: TMenuItem
         Caption = '&Font...'
+        ShortCut = 16468
         OnClick = FontItemClick
       end
       object ColourItem: TMenuItem
         Caption = '&Colour...'
+        ShortCut = 16459
         OnClick = ColourItemClick
       end
       object FindItem: TMenuItem
         Caption = 'F&ind...'
         ShortCut = 16454
         OnClick = FindItemClick
+      end
+      object ReplaceItem: TMenuItem
+        Caption = '&Replace...'
+        ShortCut = 16456
+        OnClick = ReplaceItemClick
       end
     end
     object HelpMenu: TMenuItem
@@ -211,7 +219,15 @@ object MenusForm: TMenusForm
   end
   object FindDialog: TFindDialog
     OnFind = FindDialogFind
+    OnClose = FindDialogClose
     Left = 440
+    Top = 120
+  end
+  object ReplaceDialog: TReplaceDialog
+    OnFind = FindDialogFind
+    OnReplace = ReplaceDialogReplace
+    OnClose = FindDialogClose
+    Left = 520
     Top = 120
   end
 end

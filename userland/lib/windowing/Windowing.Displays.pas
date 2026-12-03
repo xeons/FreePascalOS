@@ -92,6 +92,11 @@ function DisplayForArea(Left, Top, Width, Height: LongInt): LongInt;
   it is over, with the buttons (bit N for button N) and modifiers held;
   False if the server did not answer. }
 function DescribePointer(out X, Y: LongInt; out Buttons, Modifiers: LongWord): Boolean;
+{ The window at (X, Y) of the desktop (logical units), whatever program
+  it is: its number (0: none: the desktop's background) and whether it
+  is this program's own (WindowById then finds it); False if the server
+  did not answer. }
+function DescribeWindowAt(X, Y: LongInt; out WindowId: LongWord; out Own: Boolean): Boolean;
 { Moves the pointer to (X, Y) of the desktop (logical units); the server
   refuses while the screen is locked or the pointer is locked. }
 procedure SetPointerPosition(X, Y: LongInt);
@@ -223,6 +228,26 @@ begin
   Y := Message.Top;
   Buttons := Message.Code;
   Modifiers := Message.Modifiers;
+  Result := True;
+end;
+
+function DescribeWindowAt(X, Y: LongInt; out WindowId: LongWord; out Own: Boolean): Boolean;
+var
+  Message: TWindowMessage;
+begin
+  WindowId := 0;
+  Own := False;
+  Result := False;
+  if not IsConnected then
+    Exit;
+  Message := NewMessage(RequestDescribeWindowAt, 0);
+  Message.Left := X;
+  Message.Top := Y;
+  SendRequest(Message, -1);
+  if not WaitForEvent(EventWindowAtDescribed, ReplyTimeout, Message) then
+    Exit;
+  WindowId := Message.Window;
+  Own := Message.Value = 1;
   Result := True;
 end;
 

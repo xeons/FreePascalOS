@@ -12,7 +12,7 @@ unit PaintForm;
 interface
 
 uses
-  Classes, SysUtils, Types, Forms, Controls, Graphics, StdCtrls, ExtCtrls, LCLType;
+  Classes, SysUtils, Types, Forms, Controls, Graphics, StdCtrls, ExtCtrls, LCLType, LCLIntf;
 
 type
 
@@ -57,6 +57,7 @@ type
     FPicture: TBitmap;
     procedure Tell(const What: string);
     procedure TellPlace(const ControlName: string; Control: TControl);
+    procedure TellMapping;
     procedure MakePicture;
   end;
 
@@ -234,6 +235,25 @@ begin
   Say('shown ' + IntToStr(ClientWidth) + 'x' + IntToStr(ClientHeight));
   TellPlace('sketch', FSketch);
   TellPlace('clear', ClearButton);
+  TellMapping;
+end;
+
+{ What MM_LOMETRIC makes of 2.54 cm (an inch): the screen's DPI across,
+  and as much upwards. }
+procedure TPaintForm.TellMapping;
+var
+  Context: HDC;
+  Corner: TPoint;
+begin
+  Context := GetDC(0);
+  try
+    SetMapMode(Context, MM_LOMETRIC);
+    Corner := Types.Point(254, 254);
+    LPtoDP(Context, Corner, 1);
+    Say(Format('lometric 254 = %d,%d', [Corner.X, Corner.Y]));
+  finally
+    ReleaseDC(0, Context);
+  end;
 end;
 
 { Where a control is on the screen, for tests that point at it. }
@@ -359,6 +379,27 @@ begin
     GradientFill(Rect(10, 246, 140, 276), clNavy, clAqua, gdHorizontal);
     Draw(160, 236, FPicture);
     StretchDraw(Rect(230, 236, 290, 290), FPicture);
+    { Turned text (TFont.Orientation, tenths of a degree). }
+    Font.Color := clMaroon;
+    Font.Orientation := 300;
+    TextOut(14, 360, 'Turned 30');
+    Font.Orientation := 900;
+    TextOut(130, 370, 'Up');
+    Font.Orientation := 0;
+    { A map mode: MM_LOMETRIC, a tenth of a millimetre, y upwards: a
+      square of one centimetre above the origin moved to (170, 365). }
+    SetMapMode(Handle, MM_LOMETRIC);
+    SetViewPortOrgEx(Handle, 170, 365, nil);
+    Pen.Color := clGreen;
+    Pen.Width := 1;
+    Brush.Style := bsSolid;
+    Brush.Color := clMoneyGreen;
+    Rectangle(0, 0, 100, 100);
+    Font.Color := clGreen;
+    Brush.Style := bsClear;
+    TextOut(110, 60, '1 cm');
+    SetViewPortOrgEx(Handle, 0, 0, nil);
+    SetMapMode(Handle, MM_TEXT);
   end;
 end;
 

@@ -46,6 +46,7 @@ object MdiForm: TMdiForm
     end
     object WindowMenu: TMenuItem
       Caption = '&Window'
+      GroupIndex = 9
       object CascadeItem: TMenuItem
         Caption = '&Cascade'
         ShortCut = 16453

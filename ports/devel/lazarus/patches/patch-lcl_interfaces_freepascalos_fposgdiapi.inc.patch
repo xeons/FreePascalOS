@@ -1,6 +1,6 @@
 --- /dev/null
 +++ b/lcl/interfaces/freepascalos/fposgdiapi.inc
-@@ -0,0 +1,2048 @@
+@@ -0,0 +1,2250 @@
 +{%MainUnit fposint.pp}
 +{
 + *****************************************************************************
@@ -25,6 +25,27 @@
 +
 +type
 +  TPointArray = array of TPoint;
++
++{ Logical coordinates as the context draws them, under its map mode. }
++function MappedRect(Context: TFposDeviceContext; const R: TRect): TRect;
++begin
++  if Context.Mapped then
++    Result := Context.MapRect(R)
++  else
++    Result := R;
++end;
++
++function MappedPoints(Context: TFposDeviceContext; Points: PPoint; NumPts: Integer): TPointArray;
++var
++  Index: Integer;
++begin
++  SetLength(Result, Max(NumPts, 0));
++  for Index := 0 to NumPts - 1 do
++    if Context.Mapped then
++      Result[Index] := Context.MapPoint(Points[Index])
++    else
++      Result[Index] := Points[Index];
++end;
 +
 +function ValidDC(DC: HDC): TFposDeviceContext;
 +begin
@@ -526,6 +547,29 @@
 +  Result := HBITMAP(TFposBitmap.Create(Width, Height, $FF000000));
 +end;
 +
++{ A DIB section: a bitmap whose pixels the program writes itself. Only
++  the layout of the bitmaps (32 bits, BGRA, top-down: a negative
++  biHeight, as the LCL asks for) can share its pixels; for another the
++  answer is 0, and the LCL falls back to CreateBitmap. The pixels start
++  black and opaque, as a fresh DIB looks. }
++function TFreePascalOSWidgetSet.CreateDIBSection(DC: HDC; const BitmapInfo: tagBitmapInfo; Usage: UINT;
++  var Bits: Pointer; SectionHandle: TLCLHandle; Offset: DWORD): HBITMAP;
++var
++  Bitmap: TFposBitmap;
++begin
++  Result := 0;
++  Bits := nil;
++  with BitmapInfo.bmiHeader do
++  begin
++    if (biBitCount <> 32) or (biHeight >= 0) or (biWidth <= 0) or (biCompression <> BI_RGB) or
++      (SectionHandle <> 0) then
++      Exit;
++    Bitmap := TFposBitmap.Create(biWidth, -biHeight, $FF000000);
++  end;
++  Bits := Bitmap.Surface.Pixels;
++  Result := HBITMAP(Bitmap);
++end;
++
 +{ Regions }
 +
 +function TFreePascalOSWidgetSet.CreateRectRgn(X1, Y1, X2, Y2: Integer): HRGN;
@@ -699,6 +743,7 @@
 +  Context := ValidDC(dc);
 +  if Context = nil then
 +    Exit(ERROR);
++  Context.ClipChanged;
 +  Region := ValidRegion(rgn);
 +  if Region = nil then
 +  begin
@@ -738,7 +783,10 @@
 +var
 +  Region: TFposRegion;
 +begin
-+  Region := TFposRegion.CreateRectangle(Types.Rect(Left, Top, Right, Bottom));
++  if ValidDC(dc) <> nil then
++    Region := TFposRegion.CreateRectangle(MappedRect(ValidDC(dc), Types.Rect(Left, Top, Right, Bottom)))
++  else
++    Region := TFposRegion.CreateRectangle(Types.Rect(Left, Top, Right, Bottom));
 +  try
 +    Result := ExtSelectClipRGN(dc, HRGN(Region), RGN_AND);
 +  finally
@@ -750,7 +798,10 @@
 +var
 +  Region: TFposRegion;
 +begin
-+  Region := TFposRegion.CreateRectangle(Types.Rect(Left, Top, Right, Bottom));
++  if ValidDC(dc) <> nil then
++    Region := TFposRegion.CreateRectangle(MappedRect(ValidDC(dc), Types.Rect(Left, Top, Right, Bottom)))
++  else
++    Region := TFposRegion.CreateRectangle(Types.Rect(Left, Top, Right, Bottom));
 +  try
 +    Result := ExtSelectClipRGN(dc, HRGN(Region), RGN_DIFF);
 +  finally
@@ -766,7 +817,11 @@
 +  if Context = nil then
 +    Exit(ERROR);
 +  if lpRect <> nil then
++  begin
 +    lpRect^ := Context.ClipBox;
++    if Context.Mapped then
++      lpRect^ := Context.UnmapRect(lpRect^);
++  end;
 +  Result := ClipKind(Context);
 +end;
 +
@@ -876,16 +931,139 @@
 +  if Context = nil then
 +    Exit(0);
 +  Result := Context.MapMode;
-+  { Only MM_TEXT: one logical unit is one pixel. }
-+  Context.MapMode := MM_TEXT;
++  Context.SetMapping(fnMapMode);
 +end;
 +
 +function TFreePascalOSWidgetSet.GetMapMode(DC: HDC): Integer;
 +begin
 +  if ValidDC(DC) <> nil then
-+    Result := MM_TEXT
++    Result := ValidDC(DC).MapMode
 +  else
 +    Result := 0;
++end;
++
++{ The extents: what MM_ISOTROPIC and MM_ANISOTROPIC scale by (the other
++  modes keep theirs). MM_ISOTROPIC keeps one unit as long across as down,
++  shrinking the viewport extent that would stretch more. }
++procedure KeepIsotropic(Context: TFposDeviceContext);
++var
++  ScaleAcross, ScaleDown: Double;
++begin
++  if Context.MapMode <> MM_ISOTROPIC then
++    Exit;
++  ScaleAcross := Abs(Context.ViewportExtent.X / Context.WindowExtent.X);
++  ScaleDown := Abs(Context.ViewportExtent.Y / Context.WindowExtent.Y);
++  if ScaleAcross > ScaleDown then
++    Context.ViewportExtent.X := Round(Sign(Context.ViewportExtent.X) * ScaleDown * Abs(Context.WindowExtent.X))
++  else if ScaleDown > ScaleAcross then
++    Context.ViewportExtent.Y := Round(Sign(Context.ViewportExtent.Y) * ScaleAcross * Abs(Context.WindowExtent.Y));
++end;
++
++function TFreePascalOSWidgetSet.SetWindowExtEx(DC: HDC; XExtent, YExtent: Integer; OldSize: PSize): Boolean;
++var
++  Context: TFposDeviceContext;
++begin
++  Context := ValidDC(DC);
++  Result := (Context <> nil) and (XExtent <> 0) and (YExtent <> 0);
++  if Context = nil then
++    Exit;
++  if OldSize <> nil then
++  begin
++    OldSize^.cx := Context.WindowExtent.X;
++    OldSize^.cy := Context.WindowExtent.Y;
++  end;
++  if Result and (Context.MapMode in [MM_ISOTROPIC, MM_ANISOTROPIC]) then
++  begin
++    Context.WindowExtent := Types.Point(XExtent, YExtent);
++    KeepIsotropic(Context);
++  end;
++end;
++
++function TFreePascalOSWidgetSet.GetWindowExtEx(DC: HDC; Size: PSize): Integer;
++var
++  Context: TFposDeviceContext;
++begin
++  Context := ValidDC(DC);
++  if (Context = nil) or (Size = nil) then
++    Exit(0);
++  Size^.cx := Context.WindowExtent.X;
++  Size^.cy := Context.WindowExtent.Y;
++  Result := 1;
++end;
++
++function TFreePascalOSWidgetSet.SetViewPortExtEx(DC: HDC; XExtent, YExtent: Integer; OldSize: PSize): Boolean;
++var
++  Context: TFposDeviceContext;
++begin
++  Context := ValidDC(DC);
++  Result := (Context <> nil) and (XExtent <> 0) and (YExtent <> 0);
++  if Context = nil then
++    Exit;
++  if OldSize <> nil then
++  begin
++    OldSize^.cx := Context.ViewportExtent.X;
++    OldSize^.cy := Context.ViewportExtent.Y;
++  end;
++  if Result and (Context.MapMode in [MM_ISOTROPIC, MM_ANISOTROPIC]) then
++  begin
++    Context.ViewportExtent := Types.Point(XExtent, YExtent);
++    KeepIsotropic(Context);
++  end;
++end;
++
++function TFreePascalOSWidgetSet.GetViewPortExtEx(DC: HDC; Size: PSize): Integer;
++var
++  Context: TFposDeviceContext;
++begin
++  Context := ValidDC(DC);
++  if (Context = nil) or (Size = nil) then
++    Exit(0);
++  Size^.cx := Context.ViewportExtent.X;
++  Size^.cy := Context.ViewportExtent.Y;
++  Result := 1;
++end;
++
++{ Logical and device coordinates: device ones are pixels from the
++  context's own origin (where logical (0, 0) is under MM_TEXT with no
++  origins moved). }
++function TFreePascalOSWidgetSet.LPtoDP(DC: HDC; var Points; Count: Integer): BOOL;
++var
++  Context: TFposDeviceContext;
++  Point: PPoint;
++  Index: Integer;
++begin
++  Context := ValidDC(DC);
++  Result := Context <> nil;
++  if not Result then
++    Exit;
++  Point := @Points;
++  for Index := 0 to Count - 1 do
++  begin
++    Point^ := Context.MapPoint(Point^);
++    Point^.X := Point^.X - Context.WindowOrigin.X + Context.ViewportOrigin.X;
++    Point^.Y := Point^.Y - Context.WindowOrigin.Y + Context.ViewportOrigin.Y;
++    Inc(Point);
++  end;
++end;
++
++function TFreePascalOSWidgetSet.DPtoLP(DC: HDC; var Points; Count: Integer): BOOL;
++var
++  Context: TFposDeviceContext;
++  Point: PPoint;
++  Index: Integer;
++begin
++  Context := ValidDC(DC);
++  Result := Context <> nil;
++  if not Result then
++    Exit;
++  Point := @Points;
++  for Index := 0 to Count - 1 do
++  begin
++    Point^.X := Point^.X + Context.WindowOrigin.X - Context.ViewportOrigin.X;
++    Point^.Y := Point^.Y + Context.WindowOrigin.Y - Context.ViewportOrigin.Y;
++    Point^ := Types.Point(Context.UnmapX(Point^.X), Context.UnmapY(Point^.Y));
++    Inc(Point);
++  end;
 +end;
 +
 +{ Colours and modes }
@@ -975,7 +1153,7 @@
 +  Fill := ValidObject(Brush);
 +  Result := (Context <> nil) and (Fill is TFposBrush);
 +  if Result then
-+    Context.FillRectWithBrush(Rect, TFposBrush(Fill));
++    Context.FillRectWithBrush(MappedRect(Context, Rect), TFposBrush(Fill));
 +end;
 +
 +function TFreePascalOSWidgetSet.FrameRect(DC: HDC; const ARect: TRect; hBr: HBRUSH): Integer;
@@ -988,18 +1166,21 @@
 +  if (Context = nil) or not (Fill is TFposBrush) then
 +    Exit(0);
 +  if not TFposBrush(Fill).IsNull then
-+    Context.FrameRect(ARect, TFposBrush(Fill).Color);
++    Context.FrameRect(MappedRect(Context, ARect), TFposBrush(Fill).Color);
 +  Result := 1;
 +end;
 +
 +function TFreePascalOSWidgetSet.Rectangle(DC: HDC; X1, Y1, X2, Y2: Integer): Boolean;
 +var
 +  Context: TFposDeviceContext;
++  Bounds: TRect;
 +begin
 +  Context := ValidDC(DC);
 +  Result := Context <> nil;
-+  if Result then
-+    Context.Rectangle(Min(X1, X2), Min(Y1, Y2), Max(X1, X2), Max(Y1, Y2));
++  if not Result then
++    Exit;
++  Bounds := MappedRect(Context, Types.Rect(Min(X1, X2), Min(Y1, Y2), Max(X1, X2), Max(Y1, Y2)));
++  Context.Rectangle(Bounds.Left, Bounds.Top, Bounds.Right, Bounds.Bottom);
 +end;
 +
 +function TFreePascalOSWidgetSet.MoveToEx(DC: HDC; X, Y: Integer; OldPoint: PPoint): Boolean;
@@ -1023,7 +1204,11 @@
 +  Result := Context <> nil;
 +  if not Result then
 +    Exit;
-+  Context.Line(Context.PenPosition.X, Context.PenPosition.Y, X, Y);
++  if Context.Mapped then
++    Context.Line(Context.MapX(Context.PenPosition.X), Context.MapY(Context.PenPosition.Y), Context.MapX(X),
++      Context.MapY(Y))
++  else
++    Context.Line(Context.PenPosition.X, Context.PenPosition.Y, X, Y);
 +  Context.PenPosition := Types.Point(X, Y);
 +end;
 +
@@ -1074,11 +1259,24 @@
 +  Count: Longint; Dx: PInteger): Boolean;
 +var
 +  Context: TFposDeviceContext;
++  Box: TRect;
 +begin
 +  Context := ValidDC(DC);
 +  Result := Context <> nil;
 +  if not Result then
 +    Exit;
++  if Context.Mapped then
++  begin
++    { The text's place and box where the map mode puts them; its size
++      follows the map mode too (TFposFont.ScaledFace). }
++    if Rect <> nil then
++    begin
++      Box := Context.MapRect(Rect^);
++      Rect := @Box;
++    end;
++    X := Context.MapX(X);
++    Y := Context.MapY(Y);
++  end;
 +  if (Options and ETO_OPAQUE <> 0) and (Rect <> nil) and ((Str = nil) or (Count = 0)) then
 +  begin
 +    Context.FillRect(Rect^, Context.BackColor);
@@ -1304,6 +1502,7 @@
 +    Destination.Top := Y + Height;
 +    Destination.Bottom := Y;
 +  end;
++  Destination := MappedRect(Target, Destination);
 +  if Source = nil then
 +  begin
 +    if (Rop = BLACKNESS) or (Rop = WHITENESS) or (Rop = DSTINVERT) or (Rop = PATINVERT) then
@@ -1312,8 +1511,8 @@
 +      Target.FillRectWithBrush(Destination, Target.Brush);
 +    Exit;
 +  end;
-+  CopyPixels(Target, Destination, Source, Types.Rect(XSrc, YSrc, XSrc + Abs(SrcWidth), YSrc + Abs(SrcHeight)),
-+    ValidBitmap(Mask), XMask, YMask, Rop);
++  CopyPixels(Target, Destination, Source, MappedRect(Source, Types.Rect(XSrc, YSrc, XSrc + Abs(SrcWidth),
++    YSrc + Abs(SrcHeight))), ValidBitmap(Mask), XMask, YMask, Rop);
 +end;
 +
 +{ Raw images }
@@ -1540,17 +1739,20 @@
 +  Context := ValidDC(DC);
 +  Result := (Context <> nil) and (Points <> nil) and (NumPts > 1);
 +  if Result then
-+    Context.StrokePoints(PointsOf(Points, NumPts), False);
++    Context.StrokePoints(MappedPoints(Context, Points, NumPts), False);
 +end;
 +
 +function TFreePascalOSWidgetSet.Ellipse(DC: HDC; x1, y1, x2, y2: Integer): Boolean;
 +var
 +  Context: TFposDeviceContext;
++  Bounds: TRect;
 +begin
 +  Context := ValidDC(DC);
 +  Result := Context <> nil;
-+  if Result then
-+    Context.Ellipse(Min(x1, x2), Min(y1, y2), Max(x1, x2), Max(y1, y2));
++  if not Result then
++    Exit;
++  Bounds := MappedRect(Context, Types.Rect(Min(x1, x2), Min(y1, y2), Max(x1, x2), Max(y1, y2)));
++  Context.Ellipse(Bounds.Left, Bounds.Top, Bounds.Right, Bounds.Bottom);
 +end;
 +
 +function TFreePascalOSWidgetSet.Polygon(DC: HDC; Points: PPoint; NumPts: Integer; Winding: Boolean): Boolean;
@@ -1560,7 +1762,7 @@
 +  Context := ValidDC(DC);
 +  Result := (Context <> nil) and (Points <> nil) and (NumPts > 1);
 +  if Result then
-+    Context.Polygon(PointsOf(Points, NumPts), Winding);
++    Context.Polygon(MappedPoints(Context, Points, NumPts), Winding);
 +end;
 +
 +function TFreePascalOSWidgetSet.FillRgn(DC: HDC; RegionHnd: HRGN; hbr: HBRUSH): BOOL;

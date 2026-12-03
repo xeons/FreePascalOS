@@ -1,6 +1,6 @@
 --- /dev/null
 +++ b/lcl/interfaces/freepascalos/fposwsmenus.pp
-@@ -0,0 +1,647 @@
+@@ -0,0 +1,669 @@
 +{
 + *****************************************************************************
 +  This file is part of the Lazarus Component Library (LCL)
@@ -72,6 +72,9 @@
 +    ImageIndex: LongInt;
 +    { The handle is going away: left out when its menu is made again. }
 +    Dying: Boolean;
++    { The menu merged into this one when its native items were last made
++      (a root's: Menu.Items.Merged). }
++    FilledMerged: Menus.TMenuItem;
 +    constructor Create(AItem: Menus.TMenuItem; AMenu: TMenu);
 +    destructor Destroy; override;
 +    { The native item its children go under. }
@@ -198,8 +201,8 @@
 +  Item: Menus.TMenuItem;
 +begin
 +  Item := LCLItem;
-+  while (Item <> nil) and (Item.Parent <> nil) do
-+    Item := Item.Parent;
++  while (Item <> nil) and (Item.MergedParent <> nil) do
++    Item := Item.MergedParent;
 +  Result := HandleOf(Item);
 +  if (Result <> nil) and (Result.Menu = nil) then
 +    Result := nil;
@@ -235,14 +238,19 @@
 +  Item: Menus.TMenuItem;
 +  ItemHandle: TFposMenuHandle;
 +  Top: TFposMenuHandle;
++  Merged: TMergedMenuItems;
 +begin
 +  Parent := NativeParent;
 +  if Parent = nil then
 +    Exit;
 +  Parent.Clear;
-+  for Index := 0 to LCLItem.Count - 1 do
++  FilledMerged := LCLItem.Merged;
++  { The LCL's merged items: its own, with those of a menu merged into it
++    (an MDI child's, by GroupIndex) in their places. }
++  Merged := LCLItem.MergedItems;
++  for Index := 0 to Merged.VisibleCount - 1 do
 +  begin
-+    Item := LCLItem.Items[Index];
++    Item := Merged.VisibleItems[Index];
 +    ItemHandle := HandleOf(Item);
 +    { Hidden items have no handle; a handle going away is left out. }
 +    if (ItemHandle = nil) or ItemHandle.Dying then
@@ -342,6 +350,19 @@
 +  Form := nil;
 +end;
 +
++{ A form's bar made again when the LCL merged a menu into its menu or
++  took it out (MenuMergeHandler). }
++procedure RefreshMergedMenu(Bar: TNativeControl);
++var
++  Handle: TFposMenuHandle;
++begin
++  if (Bar = nil) or (Bar.Tag = 0) then
++    Exit;
++  Handle := TFposMenuHandle(Bar.Tag);
++  if (Handle.LCLItem <> nil) and not Handle.Dying and (Handle.LCLItem.Merged <> Handle.FilledMerged) then
++    Handle.FillNativeItems;
++end;
++
 +{ Attaching a main menu to a form (SetMenu). }
 +function AttachMainMenu(AWindowHandle: HWND; AMenuHandle: HMENU): Boolean;
 +var
@@ -374,7 +395,7 @@
 +var
 +  ParentHandle: TFposMenuHandle;
 +begin
-+  ParentHandle := HandleOf(AMenuItem.Parent);
++  ParentHandle := HandleOf(AMenuItem.MergedParent);
 +  if ParentHandle <> nil then
 +    ParentHandle.FillNativeItems;
 +end;
@@ -392,7 +413,7 @@
 +  if Handle = nil then
 +    Exit;
 +  Handle.Dying := True;
-+  ParentHandle := HandleOf(AMenuItem.Parent);
++  ParentHandle := HandleOf(AMenuItem.MergedParent);
 +  { The native item goes with its menu made again without it (unless
 +    the whole menu is going). }
 +  if (ParentHandle <> nil) and not ParentHandle.Dying and (ParentHandle.NativeParent <> nil) then
@@ -412,7 +433,7 @@
 +    kind: its menu is made again. }
 +  if AMenuItem.IsLine <> Handle.Native.IsSeparator then
 +  begin
-+    ParentHandle := HandleOf(AMenuItem.Parent);
++    ParentHandle := HandleOf(AMenuItem.MergedParent);
 +    if ParentHandle <> nil then
 +      ParentHandle.FillNativeItems;
 +  end
@@ -646,5 +667,6 @@
 +
 +initialization
 +  SetMenuHandler := @AttachMainMenu;
++  MenuMergeHandler := @RefreshMergedMenu;
 +
 +end.

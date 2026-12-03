@@ -62,6 +62,15 @@ type
     function GetChecked(Index: LongInt): Boolean;
     procedure SetChecked(Index: LongInt; Value: Boolean);
     function MarkBounds(const Row: TRectangle): TRectangle;
+    function GetHeader(Index: LongInt): Boolean;
+    procedure SetHeader(Index: LongInt; Value: Boolean);
+    function GetItemEnabled(Index: LongInt): Boolean;
+    procedure SetItemEnabled(Index: LongInt; Value: Boolean);
+    function GetFlags(Index: LongInt): PtrInt;
+    procedure SetFlags(Index: LongInt; Value: PtrInt);
+    { Whether the user may toggle item Index (not a header, not
+      disabled). }
+    function Togglable(Index: LongInt): Boolean;
   protected
     procedure PaintItem(var Canvas: TCanvas; Index: LongInt; const Row: TRectangle); override;
     function ItemIndent: LongInt; override;
@@ -82,6 +91,13 @@ type
     { Checked: the state is CheckChecked; setting it checks or unchecks. }
     property Checked[Index: LongInt]: Boolean read GetChecked write SetChecked;
     property AllowMixed: Boolean read FAllowMixed write FAllowMixed;
+    { A header: a line of bold text naming the items below it, with no
+      box, never toggled (False unless set). }
+    property Header[Index: LongInt]: Boolean read GetHeader write SetHeader;
+    { A disabled item shows greyed and is not toggled (True unless
+      set). Both follow their item as items are inserted, deleted and
+      sorted (they are kept with its check state). }
+    property ItemEnabled[Index: LongInt]: Boolean read GetItemEnabled write SetItemEnabled;
     property OnItemCheck: TItemCheckEvent read FOnItemCheck write FOnItemCheck;
   end;
 
@@ -92,14 +108,22 @@ implementation
 
 uses
   Abi.SystemCalls,
+  Drawing.Colors,
   Windowing.Connection,
   Controls.Keys,
   Controls.LayoutRules,
   Controls.Text,
   Windowing.Theme,
-  Controls.Painting;
+  Controls.Painting,
+  Controls.ControlLooks,
+  Controls.OutlinedParts;
 
 const
+  { An item's object holds its check state in its low bits and these
+    flags above them, so all three move with the item. }
+  ItemStateBits = $3;
+  ItemFlagHeader = $4;
+  ItemFlagDisabled = $8;
   { Logical units: the rows shown when it sizes itself, at most. }
   PreferredVisibleRows = 8;
   CheckedListRoom = 8;
@@ -140,24 +164,65 @@ begin
   Result := CheckMarkSize + Scaled(6);
 end;
 
+function TCheckedListBox.GetFlags(Index: LongInt): PtrInt;
+begin
+  if (Index < 0) or (Index >= Items.Count) then
+    Exit(0);
+  Result := PtrInt(Items.Objects[Index]);
+end;
+
+procedure TCheckedListBox.SetFlags(Index: LongInt; Value: PtrInt);
+begin
+  if (Index < 0) or (Index >= Items.Count) or (GetFlags(Index) = Value) then
+    Exit;
+  Items.Objects[Index] := TObject(Value);
+  Invalidate;
+end;
+
 function TCheckedListBox.GetState(Index: LongInt): TCheckState;
 var
   Stored: PtrInt;
 begin
-  if (Index < 0) or (Index >= Items.Count) then
-    Exit(CheckUnchecked);
-  Stored := PtrInt(Items.Objects[Index]);
-  if (Stored < Ord(Low(TCheckState))) or (Stored > Ord(High(TCheckState))) then
+  Stored := GetFlags(Index) and ItemStateBits;
+  if Stored > Ord(High(TCheckState)) then
     Exit(CheckUnchecked);
   Result := TCheckState(Stored);
 end;
 
 procedure TCheckedListBox.SetState(Index: LongInt; Value: TCheckState);
 begin
-  if (Index < 0) or (Index >= Items.Count) or (GetState(Index) = Value) then
-    Exit;
-  Items.Objects[Index] := TObject(PtrInt(Ord(Value)));
-  Invalidate;
+  SetFlags(Index, (GetFlags(Index) and not ItemStateBits) or Ord(Value));
+end;
+
+function TCheckedListBox.GetHeader(Index: LongInt): Boolean;
+begin
+  Result := GetFlags(Index) and ItemFlagHeader <> 0;
+end;
+
+procedure TCheckedListBox.SetHeader(Index: LongInt; Value: Boolean);
+begin
+  if Value then
+    SetFlags(Index, GetFlags(Index) or ItemFlagHeader)
+  else
+    SetFlags(Index, GetFlags(Index) and not ItemFlagHeader);
+end;
+
+function TCheckedListBox.GetItemEnabled(Index: LongInt): Boolean;
+begin
+  Result := GetFlags(Index) and ItemFlagDisabled = 0;
+end;
+
+procedure TCheckedListBox.SetItemEnabled(Index: LongInt; Value: Boolean);
+begin
+  if Value then
+    SetFlags(Index, GetFlags(Index) and not ItemFlagDisabled)
+  else
+    SetFlags(Index, GetFlags(Index) or ItemFlagDisabled);
+end;
+
+function TCheckedListBox.Togglable(Index: LongInt): Boolean;
+begin
+  Result := (Index >= 0) and (Index < Items.Count) and (GetFlags(Index) and (ItemFlagHeader or ItemFlagDisabled) = 0);
 end;
 
 function TCheckedListBox.GetChecked(Index: LongInt): Boolean;
@@ -184,7 +249,7 @@ procedure TCheckedListBox.ToggleItem(Index: LongInt);
 var
   Next: TCheckState;
 begin
-  if (Index < 0) or (Index >= Items.Count) then
+  if not Togglable(Index) then
     Exit;
   case GetState(Index) of
     CheckUnchecked: Next := CheckChecked;
@@ -205,7 +270,8 @@ var
   Index: LongInt;
 begin
   for Index := 0 to Items.Count - 1 do
-    SetState(Index, CheckChecked);
+    if not GetHeader(Index) then
+      SetState(Index, CheckChecked);
 end;
 
 procedure TCheckedListBox.UncheckAll;
@@ -236,19 +302,51 @@ begin
 end;
 
 procedure TCheckedListBox.PaintItem(var Canvas: TCanvas; Index: LongInt; const Row: TRectangle);
+var
+  TextBox: TRectangle;
+  Color: TColor;
 begin
-  inherited PaintItem(Canvas, Index, Row);
-  DrawCheckMark(Canvas, MarkBounds(Row), GetState(Index), Enabled);
+  if Togglable(Index) then
+  begin
+    inherited PaintItem(Canvas, Index, Row);
+    DrawCheckMark(Canvas, MarkBounds(Row), GetState(Index), Enabled);
+    Exit;
+  end;
+  { A header: bold text from the box's place; a disabled item: greyed
+    text and box. Either may still be the chosen line. }
+  TextBox := InflateRectangle(Row, -Scaled(2));
+  if not GetHeader(Index) then
+    TextBox.Left := Row.Left + ItemIndent;
+  if Selected[Index] then
+  begin
+    DrawItemSelection(Canvas, Row);
+    Color := SelectedItemTextColor;
+  end
+  else if GetHeader(Index) then
+    Color := FieldTextColor
+  else
+    Color := Theme.DisabledText;
+  if GetHeader(Index) then
+    DrawStyledTextInBox(Canvas, ControlBoldFace, OwnFont.Styles, ReadingText(Items[Index]), TextBox,
+      MirroredAlignment(AlignTextLeft), Color)
+  else
+  begin
+    DrawStyledTextInBox(Canvas, ControlFace, OwnFont.Styles, ReadingText(Items[Index]), TextBox,
+      MirroredAlignment(AlignTextLeft), Color);
+    DrawCheckMark(Canvas, MarkBounds(Row), GetState(Index), False);
+  end;
+  if Focused and (Index = ItemIndex) then
+    DrawItemFocus(Canvas, Row, Color);
 end;
 
 procedure TCheckedListBox.PointerDown(X, Y: LongInt; Button: LongWord);
 var
   Index: LongInt;
 begin
-  Index := ItemAt(Y);
+  Index := ItemAtPoint(X, Y);
   inherited PointerDown(X, Y, Button);
   { The box (and the space either side of it) toggles. }
-  if (Button = ButtonLeft) and (Index >= 0) and (X < BevelWidth + ItemIndent) then
+  if (Button = ButtonLeft) and (Index >= 0) and (X - ItemRectangle(Index).Left < ItemIndent) then
     ToggleItem(Index);
 end;
 
