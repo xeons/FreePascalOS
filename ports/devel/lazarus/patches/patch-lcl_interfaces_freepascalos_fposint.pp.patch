@@ -1,0 +1,145 @@
+--- /dev/null
++++ b/lcl/interfaces/freepascalos/fposint.pp
+@@ -0,0 +1,142 @@
++{
++ *****************************************************************************
++  This file is part of the Lazarus Component Library (LCL)
++
++  See the file COPYING.modifiedLGPL.txt, included in this distribution,
++  for details about the license.
++ *****************************************************************************
++
++  FposInt: the FreePascalOS widget set (LCLPlatform lpFreePascalOS). It
++  maps the LCL onto the system's own controls (libcontrols) and windows
++  (libwindowing); docs/Lazarus.md in FreePascalOS is its design.
++
++  The application's loop is libwindowing's: AppProcessMessages serves
++  whatever has come without waiting (ProcessPendingEvents), AppWaitMessage
++  waits for the next thing (WaitForEvents), and the LCL's Idle runs
++  between them. Messages posted from any thread (PostMessage,
++  TThread.Synchronize, QueueAsyncCall) go through libwindowing's posted
++  messages, which wake the loop.
++}
++unit FposInt;
++
++{$mode objfpc}{$H+}
++
++interface
++
++uses
++  { The system's units first: where the LCL has the same names (TPoint,
++    TSize, TColor, TScrollInfo, TControl), the LCL's are meant, and the
++    system's are written with their unit. }
++  Abi.SystemCalls,
++  Drawing.Colors, Drawing.Rectangles, Drawing.Regions, Drawing.Surfaces, Drawing.Canvas, Drawing.Rasterizer,
++  Font.Faces, Font.Text,
++  Windowing.Protocol, Windowing.Connection, Windowing.Windows, Windowing.Messages,
++  Windowing.Displays, Windowing.HandleWatches, Windowing.Theme, Windowing.InputMetrics,
++  Windowing.Clipboard, Windowing.DataTransfer, Windowing.PrimarySelection,
++  Windowing.PointerPictures, Windowing.FontFamilies, Windowing.Fonts, Windowing.WindowIcons,
++  Controls.Base, Controls.Window, Controls.CanvasControl, Controls.ScrollInfo, Controls.ControlLooks,
++  Controls.Timers, Controls.MessageBoxes,
++  Classes, SysUtils, Types, Math,
++  LCLType, LCLProc, LCLIntf, LMessages, LCLMessageGlue, InterfaceBase, LCLPlatformDef,
++  GraphType, FPImage, Graphics, IntfGraphics, Controls, Forms, StdCtrls, Themes, LazUTF8,
++  FposProc, FposObjects, FposWidgets, FposThemes;
++
++type
++  { A timer of CreateTimer. }
++  TFposTimer = class
++  public
++    Native: Controls.Timers.TTimer;
++    Proc: TWSTimerProc;
++    procedure Fired(Sender: Controls.Timers.TTimer);
++  end;
++
++  { A handle watched for AddEventHandler and its kin. }
++  TFposEventHandler = class
++  public
++    Handle: TLCLHandle;
++    { 0: a wait handle, 1: a pipe, 2: a process. }
++    Kind: Integer;
++    Flags: DWord;
++    Data: PtrInt;
++    Callback: TWaitHandleEvent;
++    ChildCallback: TChildExitEvent;
++    PipeCallback: TPipeEvent;
++    procedure Ready(AHandle: Int64);
++  end;
++
++  { Receives the messages posted to handles (PostMessage) and the wake
++    ups of other threads. }
++  TFposMessageReceiver = class(TMessageReceiver)
++  public
++    procedure ReceiveMessage(var Message: Windowing.Messages.TPostedMessage); override;
++  end;
++
++  { TFreePascalOSWidgetSet }
++
++  TFreePascalOSWidgetSet = class(TWidgetSet)
++  private
++    FReceiver: TFposMessageReceiver;
++    FTimers: TFPList;
++    FEventHandlers: TFPList;
++    FTerminating: Boolean;
++    FSystemColors: array[0..MAX_SYS_COLORS] of DWORD;
++    FSystemBrushes: array[0..MAX_SYS_COLORS] of TFposBrush;
++    FCaretWidget: TFposWidget;
++    FStayOnTopForms: TFPList;
++    procedure WakeUpMainThread(Sender: TObject);
++    procedure IdleNeeded(var Done: Boolean);
++  protected
++    function CreateThemeServices: TThemeServices; override;
++  public
++    constructor Create; override;
++    destructor Destroy; override;
++
++    function LCLPlatform: TLCLPlatform; override;
++    function GetLCLCapability(ACapability: TLCLCapability): PtrUInt; override;
++
++    procedure AppInit(var ScreenInfo: TScreenInfo); override;
++    procedure AppRun(const ALoop: TApplicationMainLoop); override;
++    procedure AppWaitMessage; override;
++    procedure AppProcessMessages; override;
++    procedure AppTerminate; override;
++    procedure AppMinimize; override;
++    procedure AppRestore; override;
++    procedure AppBringToFront; override;
++    procedure AppSetIcon(const Small, Big: HICON); override;
++    procedure AppSetTitle(const ATitle: string); override;
++    function AppRemoveStayOnTopFlags(const ASystemTopAlso: Boolean = False): Boolean; override;
++    function AppRestoreStayOnTopFlags(const ASystemTopAlso: Boolean = False): Boolean; override;
++
++    function DCGetPixel(CanvasHandle: HDC; X, Y: integer): TGraphicsColor; override;
++    procedure DCSetPixel(CanvasHandle: HDC; X, Y: integer; AColor: TGraphicsColor); override;
++    procedure DCRedraw(CanvasHandle: HDC); override;
++    procedure SetDesigning(AComponent: TComponent); override;
++
++    function CreateTimer(Interval: integer; TimerProc: TWSTimerProc): TLCLHandle; override;
++    function DestroyTimer(TimerHandle: TLCLHandle): boolean; override;
++
++    { The theme's colours as the LCL's system colours. }
++    procedure UpdateSystemColors;
++    function IsValidDC(DC: HDC): Boolean;
++    function IsValidGDIObject(GDIObject: HGDIOBJ): Boolean;
++    property CaretWidget: TFposWidget read FCaretWidget write FCaretWidget;
++
++    {$I fposwinapih.inc}
++    {$I fposgdiapih.inc}
++    {$I fposlclintfh.inc}
++  end;
++
++var
++  FposWidgetSet: TFreePascalOSWidgetSet = nil;
++
++implementation
++
++uses
++  FposWSFactory;
++
++{$I fposobject.inc}
++{$I fposwinapi.inc}
++{$I fposgdiapi.inc}
++{$I fposlclintf.inc}
++
++end.

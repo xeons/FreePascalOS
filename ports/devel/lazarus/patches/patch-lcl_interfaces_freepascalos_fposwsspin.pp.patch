@@ -1,0 +1,177 @@
+--- /dev/null
++++ b/lcl/interfaces/freepascalos/fposwsspin.pp
+@@ -0,0 +1,174 @@
++{
++ *****************************************************************************
++  This file is part of the Lazarus Component Library (LCL)
++
++  See the file COPYING.modifiedLGPL.txt, included in this distribution,
++  for details about the license.
++ *****************************************************************************
++
++  FposWSSpin: TSpinEdit and TFloatSpinEdit on FreePascalOS's
++  TNumericUpDown (its range, increment, decimal places and value); its
++  editor is the edit box the TCustomEdit calls work on. A value stepped
++  or typed comes back as CM_TEXTCHANGED. An empty value (ValueEmpty) is
++  the LCL's notion: the editor's text is emptied (UpdateControl) and the
++  LCL keeps the state itself.
++}
++unit FposWSSpin;
++
++{$mode objfpc}{$H+}
++
++interface
++
++uses
++  Controls.Base, Controls.EditBox, Controls.NumericUpDown,
++  Classes, SysUtils, Types, Math,
++  LCLType, LCLProc, LMessages, Controls, StdCtrls, Spin,
++  WSLCLClasses, WSControls, WSStdCtrls, WSSpin, WSProc,
++  FposProc, FposObjects, FposWidgets, FposWSControls, FposWSStdCtrls;
++
++type
++  TFposSpinEditWidget = class(TFposControlWidget)
++  private
++    { The text last told: a step changes the editor and the value, one
++      change to the LCL. }
++    FToldText: string;
++    procedure NativeChanged(Sender: TNativeControl);
++  public
++    procedure HookEvents; override;
++    function UpDown: TNumericUpDown;
++    procedure SetText(const AText: string); override;
++    function GetText: string; override;
++  end;
++
++  { TFposWSCustomFloatSpinEdit }
++
++  TFposWSCustomFloatSpinEdit = class(TWSCustomFloatSpinEdit)
++  published
++    class function CreateHandle(const AWinControl: TWinControl; const AParams: TCreateParams): TLCLHandle; override;
++    class function GetValue(const ACustomFloatSpinEdit: TCustomFloatSpinEdit): double; override;
++    class procedure UpdateControl(const ACustomFloatSpinEdit: TCustomFloatSpinEdit); override;
++    class procedure SetEditorEnabled(const ACustomFloatSpinEdit: TCustomFloatSpinEdit; AValue: Boolean); override;
++  end;
++
++implementation
++
++{ TFposSpinEditWidget }
++
++procedure TFposSpinEditWidget.HookEvents;
++begin
++  inherited HookEvents;
++  UpDown.OnValueChanged := @NativeChanged;
++  UpDown.Editor.OnChange := @NativeChanged;
++end;
++
++function TFposSpinEditWidget.UpDown: TNumericUpDown;
++begin
++  Result := TNumericUpDown(Native);
++end;
++
++procedure TFposSpinEditWidget.NativeChanged(Sender: TNativeControl);
++begin
++  if Updating or (UpDown.Editor.Text = FToldText) then
++    Exit;
++  FToldText := UpDown.Editor.Text;
++  SendSimple(CM_TEXTCHANGED);
++end;
++
++procedure TFposSpinEditWidget.SetText(const AText: string);
++begin
++  BeginUpdate;
++  try
++    UpDown.Editor.Text := AText;
++  finally
++    EndUpdate;
++  end;
++end;
++
++function TFposSpinEditWidget.GetText: string;
++begin
++  Result := UpDown.Editor.Text;
++end;
++
++function SpinWidget(const ASpin: TCustomFloatSpinEdit): TFposSpinEditWidget;
++begin
++  Result := nil;
++  if ASpin.HandleAllocated and (WidgetOf(ASpin.Handle) is TFposSpinEditWidget) then
++    Result := TFposSpinEditWidget(WidgetOf(ASpin.Handle));
++end;
++
++{ TFposWSCustomFloatSpinEdit }
++
++class function TFposWSCustomFloatSpinEdit.CreateHandle(const AWinControl: TWinControl;
++  const AParams: TCreateParams): TLCLHandle;
++var
++  UpDown: TNumericUpDown;
++  Widget: TFposSpinEditWidget;
++begin
++  UpDown := TNumericUpDown.Create(ParentClientControl(AParams, AWinControl));
++  Widget := TFposSpinEditWidget.Create(AWinControl, UpDown);
++  Widget.BeginUpdate;
++  try
++    TFposWSWinControl.SetupWidget(Widget, AParams);
++    UpdateControl(TCustomFloatSpinEdit(AWinControl));
++  finally
++    Widget.EndUpdate;
++  end;
++  Result := TLCLHandle(Widget);
++end;
++
++class function TFposWSCustomFloatSpinEdit.GetValue(const ACustomFloatSpinEdit: TCustomFloatSpinEdit): double;
++var
++  Widget: TFposSpinEditWidget;
++  Typed: Double;
++begin
++  Widget := SpinWidget(ACustomFloatSpinEdit);
++  if Widget = nil then
++    Exit(0);
++  Result := Widget.UpDown.Value;
++  { What is typed counts before the editor gives it to the value. }
++  if TryStrToFloat(Widget.UpDown.Editor.Text, Typed) then
++    Result := Typed;
++end;
++
++class procedure TFposWSCustomFloatSpinEdit.UpdateControl(const ACustomFloatSpinEdit: TCustomFloatSpinEdit);
++var
++  Widget: TFposSpinEditWidget;
++  Minimum, Maximum: Double;
++begin
++  Widget := SpinWidget(ACustomFloatSpinEdit);
++  if Widget = nil then
++    Exit;
++  Widget.BeginUpdate;
++  try
++    Minimum := ACustomFloatSpinEdit.MinValue;
++    Maximum := ACustomFloatSpinEdit.MaxValue;
++    { The LCL lets Max be under Min (no limit): the native range must not. }
++    if Maximum < Minimum then
++    begin
++      Minimum := -MaxDouble / 2;
++      Maximum := MaxDouble / 2;
++    end;
++    Widget.UpDown.DecimalPlaces := ACustomFloatSpinEdit.DecimalPlaces;
++    Widget.UpDown.SetRange(Minimum, Maximum);
++    Widget.UpDown.Increment := ACustomFloatSpinEdit.Increment;
++    { Shown even when it is the same. }
++    Widget.UpDown.Value := ACustomFloatSpinEdit.Value;
++    if ACustomFloatSpinEdit.ValueEmpty then
++      Widget.UpDown.Editor.Text := '';
++  finally
++    Widget.FToldText := Widget.UpDown.Editor.Text;
++    Widget.EndUpdate;
++  end;
++end;
++
++class procedure TFposWSCustomFloatSpinEdit.SetEditorEnabled(const ACustomFloatSpinEdit: TCustomFloatSpinEdit;
++  AValue: Boolean);
++var
++  Widget: TFposSpinEditWidget;
++begin
++  Widget := SpinWidget(ACustomFloatSpinEdit);
++  if Widget <> nil then
++    Widget.UpDown.Editor.ReadOnly := not AValue;
++end;
++
++end.

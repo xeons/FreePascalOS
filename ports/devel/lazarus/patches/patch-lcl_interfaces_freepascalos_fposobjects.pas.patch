@@ -1,0 +1,1056 @@
+--- /dev/null
++++ b/lcl/interfaces/freepascalos/fposobjects.pas
+@@ -0,0 +1,1053 @@
++{
++ *****************************************************************************
++  This file is part of the Lazarus Component Library (LCL)
++
++  See the file COPYING.modifiedLGPL.txt, included in this distribution,
++  for details about the license.
++ *****************************************************************************
++
++  FposObjects: the FreePascalOS widget set's device contexts and GDI
++  objects. A device context (HDC) is a TFposDeviceContext: a canvas of
++  libdrawing (a surface, an origin and a clip region) with the pen,
++  brush, font, bitmap and clip region selected into it, the text and
++  background colours, the background mode, the raster operation, the
++  window and viewport origins and the states SaveDC kept. Pens,
++  brushes, fonts, bitmaps and regions (HGDIOBJ) are TFposGDIObjects.
++
++  Coordinates: the device's origin (DeviceOriginX/Y) is where logical
++  (0, 0) lies on the surface before SetWindowOrgEx and SetViewportOrgEx
++  move it; BaseClip (surface pixels) is what the context may touch at
++  all (a control's area, or the part being painted), and ClipRegion
++  (device pixels, relative to the device origin) narrows it.
++}
++unit FposObjects;
++
++{$mode objfpc}{$H+}
++
++interface
++
++uses
++  Drawing.Colors, Drawing.Rectangles, Drawing.Regions, Drawing.Surfaces, Drawing.Canvas,
++  Drawing.Transforms, Drawing.Paths, Drawing.Rasterizer, Drawing.Stroking, Drawing.Dashing, Drawing.Paints,
++  Drawing.PaintFilling,
++  Font.Faces, Windowing.Fonts,
++  Controls.ControlLooks,
++  Classes, SysUtils, Types, Math, LCLType, LCLProc, LazUTF8;
++
++type
++  { The native types whose names the LCL has too. }
++  TNativeCanvas = Drawing.Canvas.TCanvas;
++  TNativePoint = Drawing.Rectangles.TPoint;
++  TNativeRegion = Drawing.Regions.TRegion;
++  TDoubleArray = array of Double;
++
++type
++  TFposGDIObject = class
++  public
++    { Stock objects are never freed by DeleteObject. }
++    Stock: Boolean;
++    { Selected into this many contexts (freed when deleted and no longer
++      selected). }
++    SelectedCount: LongInt;
++    DeletePending: Boolean;
++  end;
++
++  TFposPen = class(TFposGDIObject)
++  public
++    Style: LongWord;
++    Width: LongInt;
++    { $AARRGGBB. }
++    Color: LongWord;
++    { PS_ENDCAP_* and PS_JOIN_* of an extended pen. }
++    EndCap: LongWord;
++    Join: LongWord;
++    { The dash pattern of PS_USERSTYLE. }
++    Dashes: array of LongWord;
++    function IsNull: Boolean;
++  end;
++
++  TFposBitmap = class;
++
++  TFposBrush = class(TFposGDIObject)
++  public
++    Style: LongWord;
++    Color: LongWord;
++    Hatch: LongWord;
++    { BS_PATTERN / BS_DIBPATTERN: tiled from this bitmap's surface. }
++    Pattern: TFposBitmap;
++    function IsNull: Boolean;
++  end;
++
++  TFposFont = class(TFposGDIObject)
++  public
++    LogFont: TLogFont;
++    LongFaceName: string;
++    Font: TControlFont;
++    Underline: Boolean;
++    StrikeOut: Boolean;
++    Italic: Boolean;
++    { Tenths of a degree, anticlockwise (lfEscapement). }
++    Angle: LongInt;
++    { The face at the DPI being served; nil if the system has no fonts. }
++    function Face: PFontFace;
++    function Styles: TControlFontStyles;
++  end;
++
++  TFposBitmap = class(TFposGDIObject)
++  public
++    Surface: TSurface;
++    { Pixels with alpha of their own (else every pixel is opaque). }
++    HasAlpha: Boolean;
++    { A one-bit mask: a pixel set (not black) is transparent. }
++    Monochrome: Boolean;
++    constructor Create(AWidth, AHeight: LongInt; AFill: LongWord);
++    destructor Destroy; override;
++    function Width: LongInt;
++    function Height: LongInt;
++  end;
++
++  TFposRegion = class(TFposGDIObject)
++  public
++    Region: TRegion;
++    constructor Create;
++    constructor CreateRectangle(const R: TRect);
++    function Bounds: TRect;
++    function Kind: Integer;
++  end;
++
++  TFposDeviceContextState = record
++    Pen: TFposPen;
++    Brush: TFposBrush;
++    Font: TFposFont;
++    Bitmap: TFposBitmap;
++    ClipRegion: TFposRegion;
++    TextColor: LongWord;
++    BackColor: LongWord;
++    BackMode: Integer;
++    RasterOperation: Integer;
++    TextAlign: LongWord;
++    PenPosition: TPoint;
++    WindowOrigin: TPoint;
++    ViewportOrigin: TPoint;
++    MapMode: Integer;
++  end;
++
++  TFposDeviceContext = class
++  private
++    FCanvas: TCanvas;
++    FStates: array of TFposDeviceContextState;
++    procedure SelectInto(var Field; Value: TFposGDIObject);
++  public
++    { The surface and the pixels of it the context may draw on. }
++    Surface: TSurface;
++    BaseClip: TRegion;
++    DeviceOriginX: LongInt;
++    DeviceOriginY: LongInt;
++    { The context owns Surface (GetDC(0), a context made with
++      CreateCompatibleDC before a bitmap is selected). }
++    OwnsSurface: Boolean;
++    { The window handle it was got for (GetDC, BeginPaint), 0 for a
++      memory context. }
++    Window: HWND;
++    { The DPI fonts are measured at. }
++    Dpi: LongWord;
++    Pen: TFposPen;
++    Brush: TFposBrush;
++    Font: TFposFont;
++    Bitmap: TFposBitmap;
++    ClipRegion: TFposRegion;
++    TextColor: LongWord;
++    BackColor: LongWord;
++    BackMode: Integer;
++    RasterOperation: Integer;
++    TextAlign: LongWord;
++    PenPosition: TPoint;
++    WindowOrigin: TPoint;
++    ViewportOrigin: TPoint;
++    MapMode: Integer;
++    { A context drawing on ACanvas: its surface, the clip it has, and its
++      origin as the device's origin. }
++    constructor CreateOnCanvas(const ACanvas: TCanvas; AWindow: HWND);
++    { A memory context with a 1 x 1 surface of its own (until a bitmap
++      is selected). }
++    constructor CreateMemory;
++    destructor Destroy; override;
++    { The canvas to draw with now: origin at logical (0, 0), clipped to
++      BaseClip and ClipRegion. }
++    function Canvas: TCanvas;
++    { Logical to surface pixels. }
++    function ToSurface(X, Y: LongInt): TPoint;
++    function OriginX: LongInt;
++    function OriginY: LongInt;
++    function SelectObject(GDIObject: TFposGDIObject): TFposGDIObject;
++    { The clip box in logical coordinates. }
++    function ClipBox: TRect;
++    { The clip (BaseClip and ClipRegion) in surface pixels. }
++    procedure EffectiveClip(out Region: TRegion);
++    function Save: Integer;
++    function Restore(Index: Integer): Boolean;
++    procedure UseBitmap(ABitmap: TFposBitmap);
++    { Drawing (logical coordinates). }
++    procedure FillRect(const R: TRect; Color: LongWord);
++    procedure FillRectWithBrush(const R: TRect; ABrush: TFposBrush);
++    procedure FillHatched(const R: TRect; ABrush: TFposBrush);
++    procedure FrameRect(const R: TRect; Color: LongWord);
++    procedure Line(X1, Y1, X2, Y2: LongInt);
++    procedure Rectangle(X1, Y1, X2, Y2: LongInt);
++    procedure Ellipse(X1, Y1, X2, Y2: LongInt);
++    { A polygon filled with the brush (Winding: the non-zero rule, else
++      even-odd) and outlined with the pen. }
++    procedure Polygon(const Points: array of TPoint; Winding: Boolean);
++    procedure FillPoints(const Points: array of TPoint; Winding: Boolean);
++    procedure StrokePoints(const Points: array of TPoint; Closed: Boolean);
++    procedure FillStroke(Lines: TPolylines);
++    function Inverting: Boolean;
++    procedure InvertLine(X1, Y1, X2, Y2: LongInt);
++    function DashPattern: TDoubleArray;
++    procedure TextOut(X, Y: LongInt; const Text: string; Options: LongWord; ClipRect: PRect; Dx: PInteger);
++    function TextExtent(const Text: string): TSize;
++    { Inverts the pixels of R (logical): the raster operations' stand-in. }
++    procedure InvertRect(const R: TRect);
++    procedure SetPixel(X, Y: LongInt; Color: LongWord);
++    function GetPixel(X, Y: LongInt): LongWord;
++  end;
++
++{ Rectangles between the LCL and libdrawing. }
++function RectToRectangle(const R: TRect): TRectangle;
++function RectangleToRect(const R: TRectangle): TRect;
++{ An LCL colour (with system colours resolved by the widget set) as
++  $AARRGGBB. }
++function ColorRefToNative(Color: TColorRef): LongWord;
++
++var
++  { The widget set's stock objects. }
++  StockWhiteBrush, StockBlackBrush, StockGrayBrush, StockLightGrayBrush, StockDarkGrayBrush,
++    StockNullBrush: TFposBrush;
++  StockBlackPen, StockWhitePen, StockNullPen: TFposPen;
++  StockDefaultFont, StockFixedFont: TFposFont;
++  StockBitmap: TFposBitmap;
++
++procedure CreateStockObjects;
++procedure FreeStockObjects;
++
++implementation
++
++uses
++  Font.Text,
++  Windowing.Connection;
++
++function RectToRectangle(const R: TRect): TRectangle;
++begin
++  Result.Left := R.Left;
++  Result.Top := R.Top;
++  Result.Right := R.Right;
++  Result.Bottom := R.Bottom;
++end;
++
++function RectangleToRect(const R: TRectangle): TRect;
++begin
++  Result := Types.Rect(R.Left, R.Top, R.Right, R.Bottom);
++end;
++
++function ColorRefToNative(Color: TColorRef): LongWord;
++begin
++  Result := $FF000000 or ((Color and $FF) shl 16) or (Color and $FF00) or ((Color shr 16) and $FF);
++end;
++
++{ TFposPen }
++
++function TFposPen.IsNull: Boolean;
++begin
++  Result := (Style and PS_STYLE_MASK) = PS_NULL;
++end;
++
++{ TFposBrush }
++
++function TFposBrush.IsNull: Boolean;
++begin
++  Result := Style = BS_NULL;
++end;
++
++{ TFposFont }
++
++function TFposFont.Face: PFontFace;
++begin
++  Result := ResolveFace(Font);
++end;
++
++function TFposFont.Styles: TControlFontStyles;
++begin
++  Result := [];
++  if Italic then
++    Include(Result, FontStyleItalic);
++  if Underline then
++    Include(Result, FontStyleUnderline);
++  if StrikeOut then
++    Include(Result, FontStyleStrikeOut);
++end;
++
++{ TFposBitmap }
++
++constructor TFposBitmap.Create(AWidth, AHeight: LongInt; AFill: LongWord);
++begin
++  inherited Create;
++  if AWidth < 1 then
++    AWidth := 1;
++  if AHeight < 1 then
++    AHeight := 1;
++  if not CreateSurface(Surface, AWidth, AHeight, AFill) then
++    raise EOutOfMemory.Create('bitmap ' + IntToStr(AWidth) + 'x' + IntToStr(AHeight));
++end;
++
++destructor TFposBitmap.Destroy;
++begin
++  FreeSurface(Surface);
++  inherited Destroy;
++end;
++
++function TFposBitmap.Width: LongInt;
++begin
++  Result := Surface.Width;
++end;
++
++function TFposBitmap.Height: LongInt;
++begin
++  Result := Surface.Height;
++end;
++
++{ TFposRegion }
++
++constructor TFposRegion.Create;
++begin
++  inherited Create;
++  ClearRegion(Region);
++end;
++
++constructor TFposRegion.CreateRectangle(const R: TRect);
++begin
++  inherited Create;
++  if (R.Right > R.Left) and (R.Bottom > R.Top) then
++    SetRegionToRectangle(Region, RectToRectangle(R))
++  else
++    ClearRegion(Region);
++end;
++
++function TFposRegion.Bounds: TRect;
++begin
++  if RegionIsEmpty(Region) then
++    Result := Types.Rect(0, 0, 0, 0)
++  else
++    Result := RectangleToRect(RegionBounds(Region));
++end;
++
++function TFposRegion.Kind: Integer;
++begin
++  if RegionIsEmpty(Region) then
++    Result := NULLREGION
++  else if Region.Count = 1 then
++    Result := SIMPLEREGION
++  else
++    Result := COMPLEXREGION;
++end;
++
++{ TFposDeviceContext }
++
++constructor TFposDeviceContext.CreateOnCanvas(const ACanvas: TCanvas; AWindow: HWND);
++begin
++  inherited Create;
++  Surface := ACanvas.Surface;
++  CopyRegion(ACanvas.Clip, BaseClip);
++  DeviceOriginX := ACanvas.OriginX;
++  DeviceOriginY := ACanvas.OriginY;
++  Window := AWindow;
++  Dpi := 96;
++  Pen := StockBlackPen;
++  Brush := StockWhiteBrush;
++  Font := StockDefaultFont;
++  Inc(Pen.SelectedCount);
++  Inc(Brush.SelectedCount);
++  Inc(Font.SelectedCount);
++  TextColor := $FF000000;
++  BackColor := $FFFFFFFF;
++  BackMode := OPAQUE;
++  RasterOperation := R2_COPYPEN;
++  TextAlign := TA_LEFT or TA_TOP;
++  MapMode := MM_TEXT;
++end;
++
++constructor TFposDeviceContext.CreateMemory;
++var
++  Own: TSurface;
++  Fresh: TCanvas;
++begin
++  if not CreateSurface(Own, 1, 1, $FFFFFFFF) then
++    raise EOutOfMemory.Create('memory context');
++  BeginCanvas(Fresh, Own);
++  CreateOnCanvas(Fresh, 0);
++  OwnsSurface := True;
++  Bitmap := StockBitmap;
++  Inc(Bitmap.SelectedCount);
++end;
++
++destructor TFposDeviceContext.Destroy;
++var
++  Index: LongInt;
++begin
++  SelectInto(Pen, nil);
++  SelectInto(Brush, nil);
++  SelectInto(Font, nil);
++  SelectInto(Bitmap, nil);
++  FreeAndNil(ClipRegion);
++  for Index := 0 to High(FStates) do
++    FStates[Index].ClipRegion.Free;
++  if OwnsSurface then
++    FreeSurface(Surface);
++  inherited Destroy;
++end;
++
++procedure TFposDeviceContext.SelectInto(var Field; Value: TFposGDIObject);
++var
++  Old: TFposGDIObject;
++begin
++  Old := TFposGDIObject(Field);
++  if Old = Value then
++    Exit;
++  if Value <> nil then
++    Inc(Value.SelectedCount);
++  TFposGDIObject(Field) := Value;
++  if Old <> nil then
++  begin
++    Dec(Old.SelectedCount);
++    if Old.DeletePending and (Old.SelectedCount <= 0) and not Old.Stock then
++      Old.Free;
++  end;
++end;
++
++function TFposDeviceContext.OriginX: LongInt;
++begin
++  Result := DeviceOriginX - WindowOrigin.X + ViewportOrigin.X;
++end;
++
++function TFposDeviceContext.OriginY: LongInt;
++begin
++  Result := DeviceOriginY - WindowOrigin.Y + ViewportOrigin.Y;
++end;
++
++function TFposDeviceContext.ToSurface(X, Y: LongInt): TPoint;
++begin
++  Result.X := X + OriginX;
++  Result.Y := Y + OriginY;
++end;
++
++procedure TFposDeviceContext.EffectiveClip(out Region: TRegion);
++var
++  Narrow: TRegion;
++begin
++  CopyRegion(BaseClip, Region);
++  if ClipRegion <> nil then
++  begin
++    CopyRegion(ClipRegion.Region, Narrow);
++    OffsetRegion(Narrow, DeviceOriginX, DeviceOriginY);
++    IntersectRegions(Region, Narrow);
++  end;
++  IntersectRegionWithRectangle(Region, SurfaceBounds(Surface));
++end;
++
++function TFposDeviceContext.Canvas: TCanvas;
++begin
++  FCanvas.Surface := Surface;
++  EffectiveClip(FCanvas.Clip);
++  FCanvas.OriginX := OriginX;
++  FCanvas.OriginY := OriginY;
++  Result := FCanvas;
++end;
++
++function TFposDeviceContext.ClipBox: TRect;
++var
++  Region: TRegion;
++begin
++  EffectiveClip(Region);
++  if RegionIsEmpty(Region) then
++    Exit(Types.Rect(0, 0, 0, 0));
++  Result := RectangleToRect(OffsetRectangle(RegionBounds(Region), -OriginX, -OriginY));
++end;
++
++function TFposDeviceContext.SelectObject(GDIObject: TFposGDIObject): TFposGDIObject;
++begin
++  Result := nil;
++  if GDIObject is TFposPen then
++  begin
++    Result := Pen;
++    SelectInto(Pen, GDIObject);
++  end
++  else if GDIObject is TFposBrush then
++  begin
++    Result := Brush;
++    SelectInto(Brush, GDIObject);
++  end
++  else if GDIObject is TFposFont then
++  begin
++    Result := Font;
++    SelectInto(Font, GDIObject);
++  end
++  else if GDIObject is TFposBitmap then
++  begin
++    Result := Bitmap;
++    UseBitmap(TFposBitmap(GDIObject));
++  end
++  else if GDIObject is TFposRegion then
++  begin
++    { Selecting a region sets the clip to a copy of it. }
++    if ClipRegion = nil then
++      ClipRegion := TFposRegion.Create;
++    CopyRegion(TFposRegion(GDIObject).Region, ClipRegion.Region);
++    Result := GDIObject;
++  end;
++end;
++
++procedure TFposDeviceContext.UseBitmap(ABitmap: TFposBitmap);
++begin
++  if OwnsSurface then
++  begin
++    FreeSurface(Surface);
++    OwnsSurface := False;
++  end;
++  SelectInto(Bitmap, ABitmap);
++  Surface := ABitmap.Surface;
++  SetRegionToRectangle(BaseClip, SurfaceBounds(Surface));
++  DeviceOriginX := 0;
++  DeviceOriginY := 0;
++end;
++
++function TFposDeviceContext.Save: Integer;
++var
++  State: TFposDeviceContextState;
++begin
++  State.Pen := Pen;
++  State.Brush := Brush;
++  State.Font := Font;
++  State.Bitmap := Bitmap;
++  Inc(Pen.SelectedCount);
++  Inc(Brush.SelectedCount);
++  Inc(Font.SelectedCount);
++  if Bitmap <> nil then
++    Inc(Bitmap.SelectedCount);
++  if ClipRegion <> nil then
++  begin
++    State.ClipRegion := TFposRegion.Create;
++    CopyRegion(ClipRegion.Region, State.ClipRegion.Region);
++  end
++  else
++    State.ClipRegion := nil;
++  State.TextColor := TextColor;
++  State.BackColor := BackColor;
++  State.BackMode := BackMode;
++  State.RasterOperation := RasterOperation;
++  State.TextAlign := TextAlign;
++  State.PenPosition := PenPosition;
++  State.WindowOrigin := WindowOrigin;
++  State.ViewportOrigin := ViewportOrigin;
++  State.MapMode := MapMode;
++  SetLength(FStates, Length(FStates) + 1);
++  FStates[High(FStates)] := State;
++  Result := Length(FStates);
++end;
++
++function TFposDeviceContext.Restore(Index: Integer): Boolean;
++var
++  State: TFposDeviceContextState;
++begin
++  { Negative: relative to the newest. }
++  if Index < 0 then
++    Index := Length(FStates) + 1 + Index;
++  if (Index < 1) or (Index > Length(FStates)) then
++    Exit(False);
++  while Length(FStates) > Index do
++  begin
++    State := FStates[High(FStates)];
++    SetLength(FStates, Length(FStates) - 1);
++    Dec(State.Pen.SelectedCount);
++    Dec(State.Brush.SelectedCount);
++    Dec(State.Font.SelectedCount);
++    if State.Bitmap <> nil then
++      Dec(State.Bitmap.SelectedCount);
++    State.ClipRegion.Free;
++  end;
++  State := FStates[High(FStates)];
++  SetLength(FStates, Length(FStates) - 1);
++  SelectInto(Pen, State.Pen);
++  SelectInto(Brush, State.Brush);
++  SelectInto(Font, State.Font);
++  Dec(State.Pen.SelectedCount);
++  Dec(State.Brush.SelectedCount);
++  Dec(State.Font.SelectedCount);
++  if (State.Bitmap <> nil) and (State.Bitmap <> Bitmap) then
++    UseBitmap(State.Bitmap);
++  if State.Bitmap <> nil then
++    Dec(State.Bitmap.SelectedCount);
++  FreeAndNil(ClipRegion);
++  ClipRegion := State.ClipRegion;
++  TextColor := State.TextColor;
++  BackColor := State.BackColor;
++  BackMode := State.BackMode;
++  RasterOperation := State.RasterOperation;
++  TextAlign := State.TextAlign;
++  PenPosition := State.PenPosition;
++  WindowOrigin := State.WindowOrigin;
++  ViewportOrigin := State.ViewportOrigin;
++  MapMode := State.MapMode;
++  Result := True;
++end;
++
++procedure TFposDeviceContext.InvertRect(const R: TRect);
++var
++  Region: TRegion;
++  Area: TRectangle;
++  Index, X, Y: LongInt;
++  Row: PLongWord;
++  Piece: TRectangle;
++begin
++  EffectiveClip(Region);
++  Area := OffsetRectangle(RectToRectangle(R), OriginX, OriginY);
++  for Index := 0 to Region.Count - 1 do
++    if IntersectRectangles(Region.Rectangles[Index], Area, Piece) then
++      for Y := Piece.Top to Piece.Bottom - 1 do
++      begin
++        Row := SurfaceLine(Surface, Y);
++        for X := Piece.Left to Piece.Right - 1 do
++          Row[X] := Row[X] xor $00FFFFFF;
++      end;
++end;
++
++procedure TFposDeviceContext.FillRect(const R: TRect; Color: LongWord);
++begin
++  if (R.Right <= R.Left) or (R.Bottom <= R.Top) then
++    Exit;
++  case RasterOperation of
++    R2_NOT, R2_XORPEN, R2_NOTXORPEN:
++      InvertRect(R);
++    R2_NOP:
++      ;
++  else
++    FillRectangle(Canvas, RectToRectangle(R), Color);
++  end;
++end;
++
++{ A hatched brush: lines every 8 pixels of the surface (so hatches
++  meet across controls) over the background colour when the background
++  mode is opaque. }
++procedure TFposDeviceContext.FillHatched(const R: TRect; ABrush: TFposBrush);
++var
++  Region: TRegion;
++  Area, Piece: TRectangle;
++  Index, X, Y: LongInt;
++  Row: PLongWord;
++  Hit: Boolean;
++begin
++  if BackMode = OPAQUE then
++    FillRect(R, BackColor);
++  EffectiveClip(Region);
++  Area := OffsetRectangle(RectToRectangle(R), OriginX, OriginY);
++  for Index := 0 to Region.Count - 1 do
++    if IntersectRectangles(Region.Rectangles[Index], Area, Piece) then
++      for Y := Piece.Top to Piece.Bottom - 1 do
++      begin
++        Row := SurfaceLine(Surface, Y);
++        for X := Piece.Left to Piece.Right - 1 do
++        begin
++          case ABrush.Hatch of
++            HS_HORIZONTAL: Hit := Y and 7 = 0;
++            HS_VERTICAL: Hit := X and 7 = 0;
++            HS_FDIAGONAL: Hit := (X - Y) and 7 = 0;
++            HS_BDIAGONAL: Hit := (X + Y) and 7 = 0;
++            HS_CROSS: Hit := (X and 7 = 0) or (Y and 7 = 0);
++          else
++            Hit := ((X - Y) and 7 = 0) or ((X + Y) and 7 = 0);
++          end;
++          if Hit then
++            Row[X] := ABrush.Color or $FF000000;
++        end;
++      end;
++end;
++
++procedure TFposDeviceContext.FillRectWithBrush(const R: TRect; ABrush: TFposBrush);
++var
++  Target: TCanvas;
++  Tile: TFposBitmap;
++  X, Y: LongInt;
++begin
++  if (ABrush = nil) or ABrush.IsNull then
++    Exit;
++  if ABrush.Style = BS_HATCHED then
++  begin
++    FillHatched(R, ABrush);
++    Exit;
++  end;
++  if (ABrush.Style = BS_PATTERN) and (ABrush.Pattern <> nil) then
++  begin
++    Target := Canvas;
++    NarrowCanvasClip(Target, RectToRectangle(R));
++    Tile := ABrush.Pattern;
++    Y := R.Top - ((R.Top mod Tile.Height) + Tile.Height) mod Tile.Height;
++    while Y < R.Bottom do
++    begin
++      X := R.Left - ((R.Left mod Tile.Width) + Tile.Width) mod Tile.Width;
++      while X < R.Right do
++      begin
++        DrawSurface(Target, Tile.Surface, SurfaceBounds(Tile.Surface), X, Y, False, 255);
++        Inc(X, Tile.Width);
++      end;
++      Inc(Y, Tile.Height);
++    end;
++  end
++  else
++    FillRect(R, ABrush.Color);
++end;
++
++procedure TFposDeviceContext.FrameRect(const R: TRect; Color: LongWord);
++begin
++  if (R.Right <= R.Left) or (R.Bottom <= R.Top) then
++    Exit;
++  DrawRectangleOutline(Canvas, RectToRectangle(R), Color);
++end;
++
++function TFposDeviceContext.Inverting: Boolean;
++begin
++  Result := RasterOperation in [R2_NOT, R2_XORPEN, R2_NOTXORPEN];
++end;
++
++{ A line of pixels by Bresenham, the end point left out as on every
++  widget set: for the raster operations, which invert pixels. }
++procedure TFposDeviceContext.InvertLine(X1, Y1, X2, Y2: LongInt);
++var
++  DeltaX, DeltaY, StepX, StepY, Error, Doubled, Half, Width: LongInt;
++begin
++  Width := Max(Pen.Width, 1);
++  Half := (Width - 1) div 2;
++  DeltaX := Abs(X2 - X1);
++  DeltaY := -Abs(Y2 - Y1);
++  if X1 < X2 then StepX := 1 else StepX := -1;
++  if Y1 < Y2 then StepY := 1 else StepY := -1;
++  Error := DeltaX + DeltaY;
++  while (X1 <> X2) or (Y1 <> Y2) do
++  begin
++    InvertRect(Types.Rect(X1 - Half, Y1 - Half, X1 - Half + Width, Y1 - Half + Width));
++    Doubled := 2 * Error;
++    if Doubled >= DeltaY then
++    begin
++      Inc(Error, DeltaY);
++      Inc(X1, StepX);
++    end;
++    if Doubled <= DeltaX then
++    begin
++      Inc(Error, DeltaX);
++      Inc(Y1, StepY);
++    end;
++  end;
++end;
++
++{ The pen's dash pattern in pixels (empty: solid). }
++function TFposDeviceContext.DashPattern: TDoubleArray;
++var
++  Step: Double;
++  Index: Integer;
++begin
++  Result := nil;
++  Step := Max(Pen.Width, 1);
++  case Pen.Style and PS_STYLE_MASK of
++    PS_DASH: Result := TDoubleArray.Create(3 * Step, Step);
++    PS_DOT: Result := TDoubleArray.Create(Step, Step);
++    PS_DASHDOT: Result := TDoubleArray.Create(3 * Step, Step, Step, Step);
++    PS_DASHDOTDOT: Result := TDoubleArray.Create(3 * Step, Step, Step, Step, Step, Step);
++    PS_USERSTYLE:
++      if Length(Pen.Dashes) > 0 then
++      begin
++        SetLength(Result, Length(Pen.Dashes));
++        for Index := 0 to High(Pen.Dashes) do
++          Result[Index] := Max(Pen.Dashes[Index], 1);
++      end;
++  end;
++end;
++
++{ Fills the stroke of Lines (surface coordinates: libdrawing's coverage
++  shapes are) with the pen: its width, caps, joins and
++  dashes, smoothed. }
++procedure TFposDeviceContext.FillStroke(Lines: TPolylines);
++var
++  Stroked: TPolylines;
++  Style: TStrokeStyle;
++  Shape: TCoverageShape;
++  Pattern: TDoubleArray;
++begin
++  Pattern := DashPattern;
++  if Length(Pattern) > 0 then
++    Lines := DashPolylines(Lines, Pattern, 0);
++  Style := DefaultStrokeStyle(Max(Pen.Width, 1));
++  case Pen.EndCap of
++    PS_ENDCAP_SQUARE: Style.Cap := LineCapSquare;
++    PS_ENDCAP_FLAT: Style.Cap := LineCapButt;
++  else
++    if Pen.Width <= 1 then
++      Style.Cap := LineCapButt
++    else
++      Style.Cap := LineCapRound;
++  end;
++  case Pen.Join of
++    PS_JOIN_BEVEL: Style.Join := LineJoinBevel;
++    PS_JOIN_MITER: Style.Join := LineJoinMiter;
++  else
++    Style.Join := LineJoinRound;
++  end;
++  Stroked := StrokePolylines(Lines, Style, 0.1);
++  BeginShape(Shape);
++  AddPolylinesToShape(Shape, Stroked);
++  FillShapeWithPaint(Canvas, Shape, FillRuleNonZero, SolidPaint(Pen.Color), 255, nil);
++end;
++
++{ Strokes a polyline with the pen. Points are pixel corners; the line
++  runs through the pixels' middles, so a one pixel line along an axis
++  is crisp. }
++procedure TFposDeviceContext.StrokePoints(const Points: array of TPoint; Closed: Boolean);
++var
++  Lines: TPolylines;
++  Index: Integer;
++begin
++  if (Pen = nil) or Pen.IsNull or (Length(Points) < 2) then
++    Exit;
++  if Inverting then
++  begin
++    for Index := 1 to High(Points) do
++      InvertLine(Points[Index - 1].X, Points[Index - 1].Y, Points[Index].X, Points[Index].Y);
++    if Closed then
++      InvertLine(Points[High(Points)].X, Points[High(Points)].Y, Points[0].X, Points[0].Y);
++    Exit;
++  end;
++  SetLength(Lines, 1);
++  Lines[0].Count := Length(Points);
++  SetLength(Lines[0].Points, Length(Points));
++  for Index := 0 to High(Points) do
++    Lines[0].Points[Index] := PrecisePoint(Points[Index].X + 0.5 + OriginX, Points[Index].Y + 0.5 + OriginY);
++  Lines[0].Closed := Closed;
++  FillStroke(Lines);
++end;
++
++procedure TFposDeviceContext.Line(X1, Y1, X2, Y2: LongInt);
++begin
++  if (Pen = nil) or Pen.IsNull or ((X1 = X2) and (Y1 = Y2)) then
++    Exit;
++  StrokePoints([Types.Point(X1, Y1), Types.Point(X2, Y2)], False);
++end;
++
++procedure TFposDeviceContext.FillPoints(const Points: array of TPoint; Winding: Boolean);
++var
++  Shape: TCoverageShape;
++  Corners: array of TPrecisePoint;
++  Index: Integer;
++  Rule: TFillRule;
++begin
++  if (Brush = nil) or Brush.IsNull or (Length(Points) < 3) then
++    Exit;
++  SetLength(Corners, Length(Points));
++  for Index := 0 to High(Points) do
++    Corners[Index] := PrecisePoint(Points[Index].X + OriginX, Points[Index].Y + OriginY);
++  BeginShape(Shape);
++  AddShapePolygon(Shape, Corners);
++  if Winding then
++    Rule := FillRuleNonZero
++  else
++    Rule := FillRuleEvenOdd;
++  if Inverting then
++    InvertRect(RectangleToRect(OffsetRectangle(ShapeSurfaceBounds(Shape, 0, 0), -OriginX, -OriginY)))
++  else
++    FillShapeWithPaint(Canvas, Shape, Rule, SolidPaint(Brush.Color), 255, nil);
++end;
++
++procedure TFposDeviceContext.Polygon(const Points: array of TPoint; Winding: Boolean);
++begin
++  FillPoints(Points, Winding);
++  StrokePoints(Points, True);
++end;
++
++procedure TFposDeviceContext.Ellipse(X1, Y1, X2, Y2: LongInt);
++var
++  Shape: TCoverageShape;
++  Path: TPath;
++  Inset: Double;
++begin
++  if (X2 - X1 < 1) or (Y2 - Y1 < 1) then
++    Exit;
++  Inset := 0;
++  if (Pen <> nil) and not Pen.IsNull then
++    Inset := Max(Pen.Width, 1) / 2;
++  if (Brush <> nil) and not Brush.IsNull and not Inverting then
++  begin
++    BeginShape(Shape);
++    AddShapeEllipse(Shape, (X1 + X2) / 2 + OriginX, (Y1 + Y2) / 2 + OriginY, (X2 - X1) / 2 - Inset, (Y2 - Y1) / 2 - Inset, True);
++    FillShapeWithPaint(Canvas, Shape, FillRuleNonZero, SolidPaint(Brush.Color), 255, nil);
++  end;
++  if (Pen = nil) or Pen.IsNull or Inverting then
++    Exit;
++  BeginPath(Path);
++  PathAddEllipse(Path, (X1 + X2) / 2 + OriginX, (Y1 + Y2) / 2 + OriginY, (X2 - X1) / 2 - Inset, (Y2 - Y1) / 2 - Inset);
++  FillStroke(FlattenPath(Path, IdentityTransform, 0.1));
++end;
++
++procedure TFposDeviceContext.Rectangle(X1, Y1, X2, Y2: LongInt);
++var
++  Inset: LongInt;
++begin
++  if (Pen = nil) or Pen.IsNull then
++    Inset := 0
++  else
++    Inset := Max(Pen.Width, 1);
++  if (Brush <> nil) and not Brush.IsNull then
++    FillRectWithBrush(Types.Rect(X1, Y1, X2, Y2), Brush);
++  if Inset = 0 then
++    Exit;
++  if (Inset = 1) and ((Pen.Style and PS_STYLE_MASK) in [PS_SOLID, PS_INSIDEFRAME]) and not Inverting then
++    FrameRect(Types.Rect(X1, Y1, X2, Y2), Pen.Color)
++  else
++    StrokePoints([Types.Point(X1, Y1), Types.Point(X2 - 1, Y1), Types.Point(X2 - 1, Y2 - 1),
++      Types.Point(X1, Y2 - 1)], True);
++end;
++
++function TFposDeviceContext.TextExtent(const Text: string): TSize;
++var
++  Face: PFontFace;
++begin
++  Result.cx := 0;
++  Result.cy := 0;
++  if Font = nil then
++    Exit;
++  Face := Font.Face;
++  if Face = nil then
++    Exit;
++  Result.cx := MeasureText(Face^, Text);
++  Result.cy := Face^.Height;
++end;
++
++procedure TFposDeviceContext.TextOut(X, Y: LongInt; const Text: string; Options: LongWord; ClipRect: PRect;
++  Dx: PInteger);
++var
++  Face: PFontFace;
++  Target: TCanvas;
++  Extent: TSize;
++  Index, CharLength: LongInt;
++  PenX: LongInt;
++begin
++  if Font = nil then
++    Exit;
++  Face := Font.Face;
++  if Face = nil then
++    Exit;
++  Target := Canvas;
++  if (ClipRect <> nil) and (Options and ETO_CLIPPED <> 0) then
++    NarrowCanvasClip(Target, RectToRectangle(ClipRect^));
++  if (ClipRect <> nil) and (Options and ETO_OPAQUE <> 0) then
++    FillRectangle(Target, RectToRectangle(ClipRect^), BackColor);
++  Extent := TextExtent(Text);
++  case TextAlign and (TA_LEFT or TA_RIGHT or TA_CENTER) of
++    TA_RIGHT: Dec(X, Extent.cx);
++    TA_CENTER: Dec(X, Extent.cx div 2);
++  end;
++  if TextAlign and TA_BASELINE = TA_BASELINE then
++    Dec(Y, Face^.Ascent)
++  else if TextAlign and TA_BOTTOM = TA_BOTTOM then
++    Dec(Y, Face^.Height);
++  if (BackMode = OPAQUE) and (Options and ETO_OPAQUE = 0) then
++    FillRectangle(Target, MakeRectangle(X, Y, Extent.cx, Extent.cy), BackColor);
++  if Dx <> nil then
++  begin
++    { Each character at its own advance. }
++    PenX := X;
++    Index := 1;
++    while Index <= Length(Text) do
++    begin
++      CharLength := UTF8CodepointSize(@Text[Index]);
++      if CharLength < 1 then
++        CharLength := 1;
++      DrawStyledText(Target, Face, Font.Styles, PenX, Y, Copy(Text, Index, CharLength), TextColor);
++      Inc(PenX, Dx^);
++      Inc(Dx);
++      Inc(Index, CharLength);
++    end;
++  end
++  else
++    DrawStyledText(Target, Face, Font.Styles, X, Y, Text, TextColor);
++end;
++
++procedure TFposDeviceContext.SetPixel(X, Y: LongInt; Color: LongWord);
++begin
++  DrawPixel(Canvas, X, Y, Color);
++end;
++
++function TFposDeviceContext.GetPixel(X, Y: LongInt): LongWord;
++var
++  Point: TPoint;
++begin
++  Point := ToSurface(X, Y);
++  Result := GetSurfacePixel(Surface, Point.X, Point.Y);
++end;
++
++{ Stock objects }
++
++function MakeBrush(Style, Color: LongWord): TFposBrush;
++begin
++  Result := TFposBrush.Create;
++  Result.Stock := True;
++  Result.Style := Style;
++  Result.Color := Color;
++end;
++
++function MakePen(Style, Color: LongWord): TFposPen;
++begin
++  Result := TFposPen.Create;
++  Result.Stock := True;
++  Result.Style := Style;
++  Result.Width := 1;
++  Result.Color := Color;
++end;
++
++function MakeStockFont(Family: TFontFamily): TFposFont;
++begin
++  Result := TFposFont.Create;
++  Result.Stock := True;
++  Result.Font := DefaultControlFont;
++  Result.Font.Family := Family;
++  FillChar(Result.LogFont, SizeOf(Result.LogFont), 0);
++end;
++
++procedure CreateStockObjects;
++begin
++  StockWhiteBrush := MakeBrush(BS_SOLID, $FFFFFFFF);
++  StockBlackBrush := MakeBrush(BS_SOLID, $FF000000);
++  StockGrayBrush := MakeBrush(BS_SOLID, $FF808080);
++  StockLightGrayBrush := MakeBrush(BS_SOLID, $FFC0C0C0);
++  StockDarkGrayBrush := MakeBrush(BS_SOLID, $FF404040);
++  StockNullBrush := MakeBrush(BS_NULL, 0);
++  StockBlackPen := MakePen(PS_SOLID, $FF000000);
++  StockWhitePen := MakePen(PS_SOLID, $FFFFFFFF);
++  StockNullPen := MakePen(PS_NULL, 0);
++  StockDefaultFont := MakeStockFont(FontFamilyText);
++  StockFixedFont := MakeStockFont(FontFamilyFixed);
++  StockBitmap := TFposBitmap.Create(1, 1, $FFFFFFFF);
++  StockBitmap.Stock := True;
++end;
++
++procedure FreeStockObjects;
++begin
++  FreeAndNil(StockWhiteBrush);
++  FreeAndNil(StockBlackBrush);
++  FreeAndNil(StockGrayBrush);
++  FreeAndNil(StockLightGrayBrush);
++  FreeAndNil(StockDarkGrayBrush);
++  FreeAndNil(StockNullBrush);
++  FreeAndNil(StockBlackPen);
++  FreeAndNil(StockWhitePen);
++  FreeAndNil(StockNullPen);
++  FreeAndNil(StockDefaultFont);
++  FreeAndNil(StockFixedFont);
++  FreeAndNil(StockBitmap);
++end;
++
++end.

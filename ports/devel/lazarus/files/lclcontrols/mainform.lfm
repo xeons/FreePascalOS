@@ -1,0 +1,218 @@
+object ControlsForm: TControlsForm
+  Left = 80
+  Height = 520
+  Top = 60
+  Width = 560
+  Caption = 'LCL controls'
+  ClientHeight = 520
+  ClientWidth = 560
+  OnShow = FormShow
+  Position = poDefault
+  object NameLabel: TLabel
+    Left = 12
+    Height = 15
+    Top = 16
+    Width = 40
+    Caption = '&Name:'
+    FocusControl = NameEdit
+  end
+  object NameEdit: TEdit
+    Left = 70
+    Height = 26
+    Top = 10
+    Width = 180
+    TabOrder = 0
+    TextHint = 'Your name'
+  end
+  object GreetButton: TButton
+    Left = 260
+    Height = 28
+    Top = 9
+    Width = 90
+    Caption = '&Greet'
+    Default = True
+    TabOrder = 1
+    OnClick = GreetButtonClick
+  end
+  object GreetingLabel: TLabel
+    Left = 12
+    Height = 15
+    Top = 48
+    Width = 200
+    Caption = 'Hello!'
+  end
+  object BoldCheck: TCheckBox
+    Left = 12
+    Height = 22
+    Top = 76
+    Width = 120
+    Caption = '&Bold greeting'
+    TabOrder = 2
+    OnChange = BoldCheckChange
+  end
+  object OptionsGroup: TGroupBox
+    Left = 12
+    Height = 84
+    Top = 106
+    Width = 180
+    Caption = 'Size'
+    TabOrder = 3
+    object SmallRadio: TRadioButton
+      Left = 10
+      Height = 22
+      Top = 4
+      Width = 120
+      Caption = 'Small'
+      Checked = True
+      TabOrder = 0
+      TabStop = True
+      OnChange = RadioChange
+    end
+    object LargeRadio: TRadioButton
+      Left = 10
+      Height = 22
+      Top = 30
+      Width = 120
+      Caption = 'Large'
+      TabOrder = 1
+      OnChange = RadioChange
+    end
+  end
+  object FruitList: TListBox
+    Left = 210
+    Height = 120
+    Top = 70
+    Width = 140
+    Items.Strings = (
+      'Apple'
+      'Banana'
+      'Cherry'
+      'Damson'
+      'Elderberry'
+      'Fig'
+      'Grape'
+      'Huckleberry'
+    )
+    TabOrder = 4
+    OnSelectionChange = FruitListSelectionChange
+  end
+  object ColourCombo: TComboBox
+    Left = 370
+    Height = 26
+    Top = 10
+    Width = 170
+    ItemIndex = 0
+    Items.Strings = (
+      'Red'
+      'Green'
+      'Blue'
+    )
+    Style = csDropDownList
+    TabOrder = 5
+    Text = 'Red'
+    OnChange = ColourComboChange
+  end
+  object Swatch: TPaintBox
+    Left = 370
+    Height = 110
+    Top = 48
+    Width = 170
+    OnMouseDown = SwatchMouseDown
+    OnPaint = SwatchPaint
+  end
+  object NotesMemo: TMemo
+    Left = 12
+    Height = 110
+    Top = 204
+    Width = 338
+    Lines.Strings = (
+      'Notes go here.'
+      'A second line.'
+    )
+    ScrollBars = ssAutoVertical
+    TabOrder = 6
+    OnChange = NotesMemoChange
+  end
+  object LevelScroll: TScrollBar
+    Left = 370
+    Height = 18
+    Top = 172
+    Width = 170
+    Max = 10
+    PageSize = 1
+    TabOrder = 7
+    OnChange = LevelScrollChange
+  end
+  object ToggleBox: TToggleBox
+    Left = 370
+    Height = 28
+    Top = 204
+    Width = 170
+    Caption = '&Toggle'
+    TabOrder = 8
+    OnChange = ToggleBoxChange
+  end
+  object InfoText: TStaticText
+    Left = 370
+    Height = 22
+    Top = 244
+    Width = 170
+    Caption = '2 lines'
+    TabOrder = 9
+  end
+  object Checks: TCheckListBox
+    Left = 12
+    Height = 84
+    Top = 326
+    Width = 200
+    Items.Strings = (
+      'One'
+      'Two'
+      'Three'
+    )
+    TabOrder = 10
+    OnClickCheck = ChecksClickCheck
+  end
+  object CountSpin: TSpinEdit
+    Left = 220
+    Height = 26
+    Top = 326
+    Width = 130
+    MaxValue = 100
+    TabOrder = 11
+    Value = 5
+    OnChange = CountSpinChange
+  end
+  object PriceSpin: TFloatSpinEdit
+    Left = 220
+    Height = 26
+    Top = 362
+    Width = 130
+    DecimalPlaces = 2
+    Increment = 0.25
+    MaxValue = 10
+    TabOrder = 12
+    Value = 1.5
+  end
+  object AllButton: TBitBtn
+    Left = 370
+    Height = 30
+    Top = 326
+    Width = 170
+    Caption = 'Check &all'
+    Kind = bkAll
+    ModalResult = 0
+    TabOrder = 13
+    OnClick = AllButtonClick
+  end
+  object CloseButton: TButton
+    Left = 450
+    Height = 28
+    Top = 480
+    Width = 90
+    Cancel = True
+    Caption = 'Close'
+    TabOrder = 14
+    OnClick = CloseButtonClick
+  end
+end

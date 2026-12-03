@@ -1,0 +1,166 @@
+--- /dev/null
++++ b/lcl/interfaces/freepascalos/fposlclintf.inc
+@@ -0,0 +1,163 @@
++{%MainUnit fposint.pp}
++{
++ *****************************************************************************
++  This file is part of the Lazarus Component Library (LCL)
++
++  See the file COPYING.modifiedLGPL.txt, included in this distribution,
++  for details about the license.
++ *****************************************************************************
++
++  Handles watched from the loop (libwindowing's WatchHandle: pipes,
++  pseudo-terminal masters, processes), and the user prompted with the
++  system's message boxes.
++}
++
++function WatchFor(Owner: TFPList; AHandle: TLCLHandle; Kind: Integer; AData: PtrInt): TFposEventHandler;
++begin
++  Result := TFposEventHandler.Create;
++  Result.Handle := AHandle;
++  Result.Kind := Kind;
++  Result.Data := AData;
++  if not WatchHandle(Int64(AHandle), @Result.Ready) then
++  begin
++    Result.Free;
++    Exit(nil);
++  end;
++  Owner.Add(Result);
++end;
++
++procedure StopWatching(Owner: TFPList; Handler: TFposEventHandler);
++begin
++  if (Handler = nil) or (Owner.IndexOf(Handler) < 0) then
++    Exit;
++  StopWatchingHandle(Int64(Handler.Handle));
++  Owner.Remove(Handler);
++  Handler.Free;
++end;
++
++function TFreePascalOSWidgetSet.AddEventHandler(AHandle: TLCLHandle; AFlags: dword; AEventHandler: TWaitHandleEvent;
++  AData: PtrInt): PEventHandler;
++var
++  Handler: TFposEventHandler;
++begin
++  Handler := WatchFor(FEventHandlers, AHandle, 0, AData);
++  if Handler <> nil then
++  begin
++    Handler.Callback := AEventHandler;
++    Handler.Flags := AFlags;
++  end;
++  Result := PEventHandler(Handler);
++end;
++
++procedure TFreePascalOSWidgetSet.RemoveEventHandler(var AHandler: PEventHandler);
++begin
++  StopWatching(FEventHandlers, TFposEventHandler(AHandler));
++  AHandler := nil;
++end;
++
++procedure TFreePascalOSWidgetSet.SetEventHandlerFlags(AHandler: PEventHandler; NewFlags: dword);
++begin
++  if (AHandler <> nil) and (FEventHandlers.IndexOf(AHandler) >= 0) then
++    TFposEventHandler(AHandler).Flags := NewFlags;
++end;
++
++function TFreePascalOSWidgetSet.AddPipeEventHandler(AHandle: TLCLHandle; AEventHandler: TPipeEvent;
++  AData: PtrInt): PPipeEventHandler;
++var
++  Handler: TFposEventHandler;
++begin
++  Handler := WatchFor(FEventHandlers, AHandle, 1, AData);
++  if Handler <> nil then
++    Handler.PipeCallback := AEventHandler;
++  Result := PPipeEventHandler(Handler);
++end;
++
++procedure TFreePascalOSWidgetSet.RemovePipeEventHandler(var AHandler: PPipeEventHandler);
++begin
++  StopWatching(FEventHandlers, TFposEventHandler(AHandler));
++  AHandler := nil;
++end;
++
++function TFreePascalOSWidgetSet.AddProcessEventHandler(AHandle: TLCLHandle; AEventHandler: TChildExitEvent;
++  AData: PtrInt): PProcessEventHandler;
++var
++  Handler: TFposEventHandler;
++begin
++  Handler := WatchFor(FEventHandlers, AHandle, 2, AData);
++  if Handler <> nil then
++    Handler.ChildCallback := AEventHandler;
++  Result := PProcessEventHandler(Handler);
++end;
++
++procedure TFreePascalOSWidgetSet.RemoveProcessEventHandler(var AHandler: PProcessEventHandler);
++begin
++  StopWatching(FEventHandlers, TFposEventHandler(AHandler));
++  AHandler := nil;
++end;
++
++function TFreePascalOSWidgetSet.PromptUser(const DialogCaption, DialogMessage: String; DialogType: longint;
++  Buttons: PLongint; ButtonCount, DefaultIndex, EscapeResult: Longint): Longint;
++var
++  Options: TChoiceBoxOptions;
++  Index, Chosen: Integer;
++  Sign: TMessageSign;
++  Codes: array of Longint;
++  Caption: string;
++begin
++  SetLength(Options.Captions, ButtonCount);
++  SetLength(Codes, ButtonCount);
++  Options.CancelIndex := -1;
++  { The default button first: Enter presses the first. }
++  for Index := 0 to ButtonCount - 1 do
++  begin
++    Codes[Index] := Buttons[Index];
++    case Buttons[Index] of
++      idButtonOk: Options.Captions[Index] := 'OK';
++      idButtonCancel: Options.Captions[Index] := 'Cancel';
++      idButtonYes: Options.Captions[Index] := '&Yes';
++      idButtonNo: Options.Captions[Index] := '&No';
++      idButtonAbort: Options.Captions[Index] := '&Abort';
++      idButtonRetry: Options.Captions[Index] := '&Retry';
++      idButtonIgnore: Options.Captions[Index] := '&Ignore';
++      idButtonAll: Options.Captions[Index] := 'A&ll';
++      idButtonYesToAll: Options.Captions[Index] := 'Yes to &all';
++      idButtonNoToAll: Options.Captions[Index] := 'No to a&ll';
++      idButtonHelp: Options.Captions[Index] := '&Help';
++      idButtonClose: Options.Captions[Index] := '&Close';
++    else
++      Options.Captions[Index] := IntToStr(Buttons[Index]);
++    end;
++    if Buttons[Index] = EscapeResult then
++      Options.CancelIndex := Index;
++  end;
++  if (DefaultIndex > 0) and (DefaultIndex < ButtonCount) then
++  begin
++    { The default to the front. }
++    Caption := Options.Captions[0];
++    Options.Captions[0] := Options.Captions[DefaultIndex];
++    Options.Captions[DefaultIndex] := Caption;
++    Chosen := Codes[0];
++    Codes[0] := Codes[DefaultIndex];
++    Codes[DefaultIndex] := Chosen;
++    if Options.CancelIndex = 0 then
++      Options.CancelIndex := DefaultIndex
++    else if Options.CancelIndex = DefaultIndex then
++      Options.CancelIndex := 0;
++  end;
++  Options.CheckBoxText := '';
++  Options.Checked := False;
++  Options.OnShowing := nil;
++  case DialogType of
++    idDialogWarning: Sign := SignWarning;
++    idDialogError: Sign := SignError;
++    idDialogInfo: Sign := SignInformation;
++    idDialogConfirm: Sign := SignQuestion;
++  else
++    Sign := SignNone;
++  end;
++  Chosen := ShowChoiceBox(DialogCaption, DialogMessage, Options, Sign, ActiveFormWindow);
++  if (Chosen >= 0) and (Chosen < ButtonCount) then
++    Result := Codes[Chosen]
++  else
++    Result := EscapeResult;
++end;

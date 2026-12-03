@@ -1,0 +1,420 @@
+--- /dev/null
++++ b/lcl/interfaces/freepascalos/fposwscontrols.pp
+@@ -0,0 +1,417 @@
++{
++ *****************************************************************************
++  This file is part of the Lazarus Component Library (LCL)
++
++  See the file COPYING.modifiedLGPL.txt, included in this distribution,
++  for details about the license.
++ *****************************************************************************
++
++  FposWSControls: TWinControl and TCustomControl on FreePascalOS. Every
++  handle is a TFposWidget (FposWidgets) over a native control; the LCL
++  lays out and the native control is placed in pixels (PlaceAtPixels).
++  The controls the LCL draws itself (TCustomControl and every class
++  derived from it: grids, the tree view, the tool bar, SynEdit) are
++  libcontrols' TCanvasControl, which hands its paint, scroll bars, the
++  pointer and the keys to the LCL.
++
++  TFposWSWinControl's methods serve every native control; the classes of
++  the other units only make their own native controls and add their
++  own methods.
++}
++unit FposWSControls;
++
++{$mode objfpc}{$H+}
++
++interface
++
++uses
++  Drawing.Rectangles, Drawing.Regions, Drawing.Canvas,
++  Windowing.Connection,
++  Controls.Base, Controls.CanvasControl, Controls.ScrollInfo,
++  Classes, SysUtils, Types, Math,
++  LCLType, LCLProc, LCLIntf, LMessages, Controls, Graphics, WSControls, WSLCLClasses, WSProc,
++  FposProc, FposObjects, FposWidgets;
++
++type
++  { TFposWSDragImageListResolution }
++
++  TFposWSDragImageListResolution = class(TWSDragImageListResolution)
++  published
++  end;
++
++  { TFposWSControl }
++
++  TFposWSControl = class(TWSControl)
++  published
++    class function GetCanvasScaleFactor(const AControl: TControl): Double; override;
++  end;
++
++  { TFposWSWinControl }
++
++  TFposWSWinControl = class(TWSWinControl)
++  public
++    { Puts a new widget's native control where the LCL wants it, hidden
++      until ShowHide, and hooks its events. }
++    class procedure SetupWidget(const AWidget: TFposWidget; const AParams: TCreateParams);
++  published
++    class function CreateHandle(const AWinControl: TWinControl; const AParams: TCreateParams): TLCLHandle; override;
++    class procedure DestroyHandle(const AWinControl: TWinControl); override;
++    class function CanFocus(const AWinControl: TWinControl): Boolean; override;
++    class function GetClientBounds(const AWinControl: TWinControl; var ARect: TRect): Boolean; override;
++    class function GetClientRect(const AWinControl: TWinControl; var ARect: TRect): Boolean; override;
++    class function GetDefaultClientRect(const AWinControl: TWinControl; const aLeft, aTop, aWidth, aHeight: integer;
++      var aClientRect: TRect): Boolean; override;
++    class procedure GetPreferredSize(const AWinControl: TWinControl; var PreferredWidth, PreferredHeight: integer;
++      WithThemeSpace: Boolean); override;
++    class function GetDoubleBuffered(const AWinControl: TWinControl): Boolean; override;
++    class function GetText(const AWinControl: TWinControl; var AText: String): Boolean; override;
++    class function GetTextLen(const AWinControl: TWinControl; var ALength: Integer): Boolean; override;
++    class procedure SetBiDiMode(const AWinControl: TWinControl; UseRightToLeftAlign, UseRightToLeftReading,
++      UseRightToLeftScrollBar: Boolean); override;
++    class procedure SetBorderStyle(const AWinControl: TWinControl; const ABorderStyle: TBorderStyle); override;
++    class procedure SetBounds(const AWinControl: TWinControl; const ALeft, ATop, AWidth, AHeight: Integer); override;
++    class procedure SetPos(const AWinControl: TWinControl; const ALeft, ATop: Integer); override;
++    class procedure SetSize(const AWinControl: TWinControl; const AWidth, AHeight: Integer); override;
++    class procedure SetColor(const AWinControl: TWinControl); override;
++    class procedure SetChildZPosition(const AWinControl, AChild: TWinControl; const AOldPos, ANewPos: Integer;
++      const AChildren: TFPList); override;
++    class procedure SetFont(const AWinControl: TWinControl; const AFont: TFont); override;
++    class procedure SetText(const AWinControl: TWinControl; const AText: String); override;
++    class procedure SetCursor(const AWinControl: TWinControl; const ACursor: HCursor); override;
++    class procedure SetShape(const AWinControl: TWinControl; const AShape: HBITMAP); override;
++    class procedure ConstraintsChange(const AWinControl: TWinControl); override;
++    class procedure Invalidate(const AWinControl: TWinControl); override;
++    class procedure PaintTo(const AWinControl: TWinControl; ADC: HDC; X, Y: Integer); override;
++    class procedure Repaint(const AWinControl: TWinControl); override;
++    class procedure ShowHide(const AWinControl: TWinControl); override;
++    class procedure ScrollBy(const AWinControl: TWinControl; DeltaX, DeltaY: integer); override;
++    class procedure DefaultWndHandler(const AWinControl: TWinControl; var AMessage); override;
++  end;
++
++  { TFposWSGraphicControl }
++
++  TFposWSGraphicControl = class(TWSGraphicControl)
++  published
++  end;
++
++  { TFposWSCustomControl }
++
++  TFposWSCustomControl = class(TFposWSWinControl)
++  published
++    class function CreateHandle(const AWinControl: TWinControl; const AParams: TCreateParams): TLCLHandle; override;
++  end;
++
++  { TFposWSImageList }
++
++  TFposWSImageList = class(TWSDragImageListResolution)
++  published
++  end;
++
++{ A canvas control for a control the LCL draws, framed if the LCL asked
++  for a border. }
++function CreateCanvasControl(const AWinControl: TWinControl; const AParams: TCreateParams): TCanvasControl;
++
++implementation
++
++uses
++  Forms;
++
++function CreateCanvasControl(const AWinControl: TWinControl; const AParams: TCreateParams): TCanvasControl;
++begin
++  Result := TCanvasControl.Create(ParentClientControl(AParams, AWinControl));
++  if (AParams.ExStyle and WS_EX_CLIENTEDGE <> 0) or (AParams.Style and WS_BORDER <> 0) then
++    Result.Border := CanvasBorderField
++  else
++    Result.Border := CanvasBorderNone;
++  Result.CanFocus := AWinControl.TabStop;
++  Result.ErasesBackground := not (csOpaque in AWinControl.ControlStyle);
++  { The LCL shows bars when it sets scroll information. }
++  Result.ScrollBarShown[AxisVertical] := ScrollBarWhenNeeded;
++  Result.ScrollBarShown[AxisHorizontal] := ScrollBarWhenNeeded;
++end;
++
++{ TFposWSControl }
++
++class function TFposWSControl.GetCanvasScaleFactor(const AControl: TControl): Double;
++begin
++  { Canvases are in pixels. }
++  Result := 1.0;
++end;
++
++{ TFposWSWinControl }
++
++class procedure TFposWSWinControl.SetupWidget(const AWidget: TFposWidget; const AParams: TCreateParams);
++begin
++  AWidget.Style := AParams.Style;
++  AWidget.ExStyle := AParams.ExStyle;
++  if AWidget.Native <> nil then
++  begin
++    AWidget.Native.Visible := False;
++    AWidget.SetBounds(AParams.X, AParams.Y, AParams.Width, AParams.Height);
++  end;
++  AWidget.HookEvents;
++end;
++
++class function TFposWSWinControl.CreateHandle(const AWinControl: TWinControl; const AParams: TCreateParams): TLCLHandle;
++var
++  Widget: TFposWidget;
++begin  Widget := TFposCanvasWidget.Create(AWinControl, CreateCanvasControl(AWinControl, AParams));
++  SetupWidget(Widget, AParams);
++  Result := TLCLHandle(Widget);
++end;
++
++class procedure TFposWSWinControl.DestroyHandle(const AWinControl: TWinControl);
++var
++  Widget: TFposWidget;
++begin
++  Widget := WidgetOf(AWinControl.Handle);
++  if IsValidWidget(Widget) then
++    Widget.Free;
++end;
++
++class function TFposWSWinControl.CanFocus(const AWinControl: TWinControl): Boolean;
++var
++  Widget: TFposWidget;
++begin
++  Result := AWinControl.HandleAllocated;
++  if not Result then
++    Exit;
++  Widget := WidgetOf(AWinControl.Handle);
++  Result := (Widget.Native = nil) or (Widget.Native.Enabled and Widget.Native.Visible);
++end;
++
++class function TFposWSWinControl.GetClientBounds(const AWinControl: TWinControl; var ARect: TRect): Boolean;
++begin
++  Result := AWinControl.HandleAllocated;
++  if Result then
++    ARect := WidgetOf(AWinControl.Handle).GetClientBounds;
++end;
++
++class function TFposWSWinControl.GetClientRect(const AWinControl: TWinControl; var ARect: TRect): Boolean;
++begin
++  Result := AWinControl.HandleAllocated;
++  if Result then
++    ARect := WidgetOf(AWinControl.Handle).GetClientRect;
++end;
++
++class function TFposWSWinControl.GetDefaultClientRect(const AWinControl: TWinControl; const aLeft, aTop, aWidth,
++  aHeight: integer; var aClientRect: TRect): Boolean;
++var
++  Widget: TFposWidget;
++  Bounds: TRect;
++  Placed: TRectangle;
++begin
++  Result := False;
++  if not AWinControl.HandleAllocated then
++    Exit;
++  Widget := WidgetOf(AWinControl.Handle);
++  if (Widget.ClientControl = nil) or (Widget is TFposFormWidget) then
++    Exit;
++  { The frame and bars round the client area stay the same whatever the
++    size. }
++  Bounds := Widget.GetClientBounds;
++  Placed := Widget.ClientControl.PixelBounds;
++  aClientRect := Types.Rect(0, 0,
++    Max(aWidth - (RectangleWidth(Placed) - (Bounds.Right - Bounds.Left)), 0),
++    Max(aHeight - (RectangleHeight(Placed) - (Bounds.Bottom - Bounds.Top)), 0));
++  Result := True;
++end;
++
++class procedure TFposWSWinControl.GetPreferredSize(const AWinControl: TWinControl; var PreferredWidth,
++  PreferredHeight: integer; WithThemeSpace: Boolean);
++var
++  Widget: TFposWidget;
++  Size: Controls.Base.TSize;
++begin
++  if not AWinControl.HandleAllocated then
++    Exit;
++  Widget := WidgetOf(AWinControl.Handle);
++  if (Widget.Native = nil) or (Widget.Native is TCanvasControl) or (Widget is TFposFormWidget) then
++    Exit;
++  if Widget.Window <> nil then
++    Widget.Window.PrepareToReceive;
++  Size := Widget.Native.PreferredSize;
++  PreferredWidth := Windowing.Connection.Scaled(Size.Width);
++  PreferredHeight := Windowing.Connection.Scaled(Size.Height);
++end;
++
++class function TFposWSWinControl.GetDoubleBuffered(const AWinControl: TWinControl): Boolean;
++begin
++  { Every window paints into its own surface and shows it whole. }
++  Result := True;
++end;
++
++class function TFposWSWinControl.GetText(const AWinControl: TWinControl; var AText: String): Boolean;
++begin
++  Result := AWinControl.HandleAllocated;
++  if Result then
++    AText := WidgetOf(AWinControl.Handle).GetText;
++end;
++
++class function TFposWSWinControl.GetTextLen(const AWinControl: TWinControl; var ALength: Integer): Boolean;
++var
++  Text: string;
++begin
++  Result := GetText(AWinControl, Text);
++  if Result then
++    ALength := Length(Text);
++end;
++
++class procedure TFposWSWinControl.SetBiDiMode(const AWinControl: TWinControl; UseRightToLeftAlign,
++  UseRightToLeftReading, UseRightToLeftScrollBar: Boolean);
++var
++  Widget: TFposWidget;
++begin
++  if not AWinControl.HandleAllocated then
++    Exit;
++  Widget := WidgetOf(AWinControl.Handle);
++  if Widget.Native = nil then
++    Exit;
++  Widget.Native.RightToLeft := UseRightToLeftReading;
++  Widget.Native.ScrollBarOnLeft := UseRightToLeftScrollBar;
++end;
++
++class procedure TFposWSWinControl.SetBorderStyle(const AWinControl: TWinControl; const ABorderStyle: TBorderStyle);
++var
++  Widget: TFposWidget;
++begin
++  if not AWinControl.HandleAllocated then
++    Exit;
++  Widget := WidgetOf(AWinControl.Handle);
++  if Widget.ClientControl is TCanvasControl then
++    if ABorderStyle = bsSingle then
++      TCanvasControl(Widget.ClientControl).Border := CanvasBorderField
++    else
++      TCanvasControl(Widget.ClientControl).Border := CanvasBorderNone;
++end;
++
++class procedure TFposWSWinControl.SetBounds(const AWinControl: TWinControl; const ALeft, ATop, AWidth,
++  AHeight: Integer);
++begin  if AWinControl.HandleAllocated then
++    WidgetOf(AWinControl.Handle).SetBounds(ALeft, ATop, AWidth, AHeight);
++end;
++
++class procedure TFposWSWinControl.SetPos(const AWinControl: TWinControl; const ALeft, ATop: Integer);
++begin
++  if AWinControl.HandleAllocated then
++    WidgetOf(AWinControl.Handle).SetBounds(ALeft, ATop, AWinControl.Width, AWinControl.Height);
++end;
++
++class procedure TFposWSWinControl.SetSize(const AWinControl: TWinControl; const AWidth, AHeight: Integer);
++begin
++  if AWinControl.HandleAllocated then
++    WidgetOf(AWinControl.Handle).SetBounds(AWinControl.Left, AWinControl.Top, AWidth, AHeight);
++end;
++
++class procedure TFposWSWinControl.SetColor(const AWinControl: TWinControl);
++begin  if AWinControl.HandleAllocated then
++    WidgetOf(AWinControl.Handle).SetColor(AWinControl.Color);
++end;
++
++class procedure TFposWSWinControl.SetChildZPosition(const AWinControl, AChild: TWinControl; const AOldPos,
++  ANewPos: Integer; const AChildren: TFPList);
++var
++  Widget: TFposWidget;
++begin
++  if not AChild.HandleAllocated then
++    Exit;
++  Widget := WidgetOf(AChild.Handle);
++  if Widget.Native = nil then
++    Exit;
++  if ANewPos <= 0 then
++    Widget.Native.SendToBack
++  else if ANewPos >= AChildren.Count - 1 then
++    Widget.Native.BringToFront
++  else
++    Widget.Native.ChildIndex := Min(ANewPos, Widget.Native.Parent.ChildCount - 1);
++end;
++
++class procedure TFposWSWinControl.SetFont(const AWinControl: TWinControl; const AFont: TFont);
++begin  if AWinControl.HandleAllocated then
++    WidgetOf(AWinControl.Handle).SetFont(AFont);
++end;
++
++class procedure TFposWSWinControl.SetText(const AWinControl: TWinControl; const AText: String);
++begin  if AWinControl.HandleAllocated then
++    WidgetOf(AWinControl.Handle).SetText(AText);
++end;
++
++class procedure TFposWSWinControl.SetCursor(const AWinControl: TWinControl; const ACursor: HCursor);
++begin  if AWinControl.HandleAllocated then
++    WidgetOf(AWinControl.Handle).SetCursorShape(ACursor);
++end;
++
++class procedure TFposWSWinControl.SetShape(const AWinControl: TWinControl; const AShape: HBITMAP);
++begin
++  { Child controls are not shaped (forms are: TFposWSCustomForm). }
++end;
++
++class procedure TFposWSWinControl.ConstraintsChange(const AWinControl: TWinControl);
++begin
++  { The LCL keeps the constraints itself (forms: TFposWSCustomForm). }
++end;
++
++class procedure TFposWSWinControl.Invalidate(const AWinControl: TWinControl);
++begin
++  if AWinControl.HandleAllocated then
++    WidgetOf(AWinControl.Handle).Invalidate;
++end;
++
++class procedure TFposWSWinControl.PaintTo(const AWinControl: TWinControl; ADC: HDC; X, Y: Integer);
++var
++  Widget: TFposWidget;
++  Context: TFposDeviceContext;
++  Canvas: Drawing.Canvas.TCanvas;
++  Bounds: TRectangle;
++  Target: TPoint;
++begin
++  if not AWinControl.HandleAllocated or (ADC = 0) or not (TObject(ADC) is TFposDeviceContext) then
++    Exit;
++  Widget := WidgetOf(AWinControl.Handle);
++  if Widget.Native = nil then
++    Exit;
++  Context := TFposDeviceContext(ADC);
++  Canvas := Context.Canvas;
++  { PaintAll draws at the control's window place: move the canvas so
++    that place lands at (X, Y). }
++  Bounds := Widget.Native.PixelBounds;
++  Target := Context.ToSurface(X, Y);
++  SetCanvasOrigin(Canvas, Target.X - Bounds.Left, Target.Y - Bounds.Top);
++  Widget.Native.PaintAll(Canvas);
++end;
++
++class procedure TFposWSWinControl.Repaint(const AWinControl: TWinControl);
++begin
++  if AWinControl.HandleAllocated then
++    WidgetOf(AWinControl.Handle).Repaint;
++end;
++
++class procedure TFposWSWinControl.ShowHide(const AWinControl: TWinControl);
++begin  if AWinControl.HandleAllocated then
++    WidgetOf(AWinControl.Handle).SetVisible(AWinControl.HandleObjectShouldBeVisible);
++end;
++
++class procedure TFposWSWinControl.ScrollBy(const AWinControl: TWinControl; DeltaX, DeltaY: integer);
++begin
++  if AWinControl.HandleAllocated then
++    WidgetOf(AWinControl.Handle).ScrollBy(DeltaX, DeltaY);
++end;
++
++class procedure TFposWSWinControl.DefaultWndHandler(const AWinControl: TWinControl; var AMessage);
++begin
++  { The native control's own behaviour already ran. }
++end;
++
++{ TFposWSCustomControl }
++
++class function TFposWSCustomControl.CreateHandle(const AWinControl: TWinControl;
++  const AParams: TCreateParams): TLCLHandle;
++var
++  Widget: TFposWidget;
++begin
++  Widget := TFposCanvasWidget.Create(AWinControl, CreateCanvasControl(AWinControl, AParams));
++  SetupWidget(Widget, AParams);
++  Result := TLCLHandle(Widget);
++end;
++
++end.

@@ -19,7 +19,8 @@
 # system into DESTINATION (/usr/local/share/lazarus): the package links
 # and registrations it loads at start, the IDE's static base packages
 # (LazUtils, FreeType, CodeTools, BuildIntf, LazEdit, the LCL with its
-# nogui interface, IDEIntf, SynEdit, the debugger interfaces, LazControls,
+# nogui and freepascalos interfaces, IDEIntf, SynEdit, the debugger
+# interfaces, LazControls,
 # the IDE's own packages ...), which lazbuild loads every time.
 # Units compiled on the build machine are left out (lazbuild compiles
 # the packages again with the system's compiler, into the package's
@@ -67,6 +68,8 @@ for entry in "$source"/lcl/interfaces/*; do
     [ -f "$entry" ] && cp "$entry" "$destination/lcl/interfaces/"
 done
 copy_folder lcl/interfaces/nogui
+# The system's own widget set, which LCL programs built there use.
+copy_folder lcl/interfaces/freepascalos
 copy_file ide/packages/ideconfig/version.inc
 copy_file ide/lazarus.lpi
 

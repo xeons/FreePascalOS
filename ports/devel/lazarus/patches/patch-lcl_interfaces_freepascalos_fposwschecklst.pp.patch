@@ -1,0 +1,237 @@
+--- /dev/null
++++ b/lcl/interfaces/freepascalos/fposwschecklst.pp
+@@ -0,0 +1,234 @@
++{
++ *****************************************************************************
++  This file is part of the Lazarus Component Library (LCL)
++
++  See the file COPYING.modifiedLGPL.txt, included in this distribution,
++  for details about the license.
++ *****************************************************************************
++
++  FposWSCheckLst: TCheckListBox on FreePascalOS's TCheckedListBox (the
++  list box's TWS* calls work on it too). A box the user toggles comes
++  back as LM_CHANGED with the item's index. Headers and disabled items
++  are the LCL's extras: the widget set keeps them and undoes a toggle on
++  such an item (they are drawn as ordinary items).
++}
++unit FposWSCheckLst;
++
++{$mode objfpc}{$H+}
++
++interface
++
++uses
++  Controls.Base, Controls.CheckMarks, Controls.ListBox, Controls.CheckedListBox,
++  Classes, SysUtils, Types, Math,
++  LCLType, LCLProc, LMessages, LCLMessageGlue, Controls, StdCtrls, CheckLst,
++  WSLCLClasses, WSControls, WSStdCtrls, WSCheckLst, WSProc,
++  FposProc, FposObjects, FposWidgets, FposWSControls, FposWSStdCtrls;
++
++type
++  TFposCheckListBoxWidget = class(TFposListBoxWidget)
++  private
++    { Per item: bit 0 disabled, bit 1 header. }
++    FFlags: array of Byte;
++    procedure NativeItemCheck(Sender: TNativeControl; Index: LongInt; Checked: Boolean);
++    function GetFlag(Index: Integer; Bit: Byte): Boolean;
++    procedure SetFlag(Index: Integer; Bit: Byte; Value: Boolean);
++  public
++    procedure HookEvents; override;
++    function Checks: TCheckedListBox;
++  end;
++
++  { TFposWSCustomCheckListBox }
++
++  TFposWSCustomCheckListBox = class(TWSCustomCheckListBox)
++  published
++    class function CreateHandle(const AWinControl: TWinControl; const AParams: TCreateParams): TLCLHandle; override;
++    class function GetCheckWidth(const ACheckListBox: TCustomCheckListBox): integer; override;
++    class function GetItemEnabled(const ACheckListBox: TCustomCheckListBox; const AIndex: integer): Boolean; override;
++    class function GetHeader(const ACheckListBox: TCustomCheckListBox; const AIndex: integer): Boolean; override;
++    class function GetState(const ACheckListBox: TCustomCheckListBox; const AIndex: integer): TCheckBoxState; override;
++    class procedure SetItemEnabled(const ACheckListBox: TCustomCheckListBox; const AIndex: integer;
++      const AEnabled: Boolean); override;
++    class procedure SetHeader(const ACheckListBox: TCustomCheckListBox; const AIndex: integer;
++      const AHeader: Boolean); override;
++    class procedure SetState(const ACheckListBox: TCustomCheckListBox; const AIndex: integer;
++      const AState: TCheckBoxState); override;
++  end;
++
++implementation
++
++uses
++  Windowing.Connection;
++
++const
++  FlagDisabled = 1;
++  FlagHeader = 2;
++
++{ TFposCheckListBoxWidget }
++
++procedure TFposCheckListBoxWidget.HookEvents;
++begin
++  inherited HookEvents;
++  Checks.OnItemCheck := @NativeItemCheck;
++end;
++
++function TFposCheckListBoxWidget.Checks: TCheckedListBox;
++begin
++  Result := TCheckedListBox(Native);
++end;
++
++function TFposCheckListBoxWidget.GetFlag(Index: Integer; Bit: Byte): Boolean;
++begin
++  Result := (Index >= 0) and (Index < Length(FFlags)) and (FFlags[Index] and Bit <> 0);
++end;
++
++procedure TFposCheckListBoxWidget.SetFlag(Index: Integer; Bit: Byte; Value: Boolean);
++var
++  Old: Integer;
++begin
++  if Index < 0 then
++    Exit;
++  if Index >= Length(FFlags) then
++  begin
++    Old := Length(FFlags);
++    SetLength(FFlags, Index + 1);
++    FillChar(FFlags[Old], Length(FFlags) - Old, 0);
++  end;
++  if Value then
++    FFlags[Index] := FFlags[Index] or Bit
++  else
++    FFlags[Index] := FFlags[Index] and not Bit;
++end;
++
++procedure TFposCheckListBoxWidget.NativeItemCheck(Sender: TNativeControl; Index: LongInt; Checked: Boolean);
++var
++  Message: TLMessage;
++begin
++  if Updating then
++    Exit;
++  if GetFlag(Index, FlagDisabled) or GetFlag(Index, FlagHeader) then
++  begin
++    { Not the user's to toggle: back as it was. }
++    BeginUpdate;
++    try
++      Checks.Checked[Index] := not Checked;
++    finally
++      EndUpdate;
++    end;
++    Exit;
++  end;
++  FillChar(Message, SizeOf(Message), 0);
++  Message.Msg := LM_CHANGED;
++  Message.WParam := Index;
++  DeliverMessage(LCLObject, Message);
++end;
++
++function CheckWidget(const ACheckListBox: TCustomCheckListBox): TFposCheckListBoxWidget;
++begin
++  Result := nil;
++  if ACheckListBox.HandleAllocated and (WidgetOf(ACheckListBox.Handle) is TFposCheckListBoxWidget) then
++    Result := TFposCheckListBoxWidget(WidgetOf(ACheckListBox.Handle));
++end;
++
++{ TFposWSCustomCheckListBox }
++
++class function TFposWSCustomCheckListBox.CreateHandle(const AWinControl: TWinControl;
++  const AParams: TCreateParams): TLCLHandle;
++var
++  List: TCheckedListBox;
++  Widget: TFposCheckListBoxWidget;
++begin
++  List := TCheckedListBox.Create(ParentClientControl(AParams, AWinControl));
++  List.MultiSelect := TCustomListBox(AWinControl).MultiSelect;
++  List.ExtendedSelect := TCustomListBox(AWinControl).ExtendedSelect;
++  List.AllowMixed := TCustomCheckListBox(AWinControl).AllowGrayed;
++  Widget := TFposCheckListBoxWidget.Create(AWinControl, List);
++  TFposWSWinControl.SetupWidget(Widget, AParams);
++  Result := TLCLHandle(Widget);
++end;
++
++class function TFposWSCustomCheckListBox.GetCheckWidth(const ACheckListBox: TCustomCheckListBox): integer;
++var
++  Widget: TFposCheckListBoxWidget;
++begin
++  Widget := CheckWidget(ACheckListBox);
++  if (Widget <> nil) and (Widget.Window <> nil) then
++    Widget.Window.PrepareToReceive;
++  Result := Scaled(20);
++end;
++
++class function TFposWSCustomCheckListBox.GetItemEnabled(const ACheckListBox: TCustomCheckListBox;
++  const AIndex: integer): Boolean;
++var
++  Widget: TFposCheckListBoxWidget;
++begin
++  Widget := CheckWidget(ACheckListBox);
++  Result := (Widget = nil) or not Widget.GetFlag(AIndex, FlagDisabled);
++end;
++
++class function TFposWSCustomCheckListBox.GetHeader(const ACheckListBox: TCustomCheckListBox;
++  const AIndex: integer): Boolean;
++var
++  Widget: TFposCheckListBoxWidget;
++begin
++  Widget := CheckWidget(ACheckListBox);
++  Result := (Widget <> nil) and Widget.GetFlag(AIndex, FlagHeader);
++end;
++
++class function TFposWSCustomCheckListBox.GetState(const ACheckListBox: TCustomCheckListBox;
++  const AIndex: integer): TCheckBoxState;
++var
++  Widget: TFposCheckListBoxWidget;
++begin
++  Result := cbUnchecked;
++  Widget := CheckWidget(ACheckListBox);
++  if (Widget = nil) or (AIndex < 0) or (AIndex >= Widget.Checks.Items.Count) then
++    Exit;
++  case Widget.Checks.State[AIndex] of
++    CheckChecked: Result := cbChecked;
++    CheckMixed: Result := cbGrayed;
++  end;
++end;
++
++class procedure TFposWSCustomCheckListBox.SetItemEnabled(const ACheckListBox: TCustomCheckListBox;
++  const AIndex: integer; const AEnabled: Boolean);
++var
++  Widget: TFposCheckListBoxWidget;
++begin
++  Widget := CheckWidget(ACheckListBox);
++  if Widget <> nil then
++    Widget.SetFlag(AIndex, FlagDisabled, not AEnabled);
++end;
++
++class procedure TFposWSCustomCheckListBox.SetHeader(const ACheckListBox: TCustomCheckListBox;
++  const AIndex: integer; const AHeader: Boolean);
++var
++  Widget: TFposCheckListBoxWidget;
++begin
++  Widget := CheckWidget(ACheckListBox);
++  if Widget <> nil then
++    Widget.SetFlag(AIndex, FlagHeader, AHeader);
++end;
++
++class procedure TFposWSCustomCheckListBox.SetState(const ACheckListBox: TCustomCheckListBox;
++  const AIndex: integer; const AState: TCheckBoxState);
++var
++  Widget: TFposCheckListBoxWidget;
++begin
++  Widget := CheckWidget(ACheckListBox);
++  if (Widget = nil) or (AIndex < 0) or (AIndex >= Widget.Checks.Items.Count) then
++    Exit;
++  Widget.BeginUpdate;
++  try
++    case AState of
++      cbChecked: Widget.Checks.State[AIndex] := CheckChecked;
++      cbGrayed: Widget.Checks.State[AIndex] := CheckMixed;
++    else
++      Widget.Checks.State[AIndex] := CheckUnchecked;
++    end;
++  finally
++    Widget.EndUpdate;
++  end;
++end;
++
++end.

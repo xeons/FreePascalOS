@@ -1,0 +1,217 @@
+object MenusForm: TMenusForm
+  Left = 90
+  Height = 360
+  Top = 70
+  Width = 520
+  Caption = 'LCL menus and dialogs'
+  ClientHeight = 360
+  ClientWidth = 520
+  Menu = MainMenu
+  OnShow = FormShow
+  Position = poDefault
+  object ResultLabel: TLabel
+    Left = 12
+    Height = 15
+    Top = 10
+    Width = 400
+    Caption = 'Choose something from the menus.'
+  end
+  object NotesMemo: TMemo
+    Left = 12
+    Height = 270
+    Top = 36
+    Width = 496
+    Anchors = [akTop, akLeft, akRight, akBottom]
+    Lines.Strings = (
+      'Right-click here for the pop-up menu.'
+      'Find looks for text in these lines.'
+    )
+    PopupMenu = MemoMenu
+    ScrollBars = ssAutoVertical
+    TabOrder = 0
+  end
+  object TickLabel: TLabel
+    Left = 12
+    Height = 15
+    Top = 320
+    Width = 200
+    Anchors = [akLeft, akBottom]
+    Caption = 'Ticks: 0'
+  end
+  object MainMenu: TMainMenu
+    Left = 40
+    Top = 60
+    object FileMenu: TMenuItem
+      Caption = '&File'
+      object NewItem: TMenuItem
+        Caption = '&New'
+        ShortCut = 16462
+        OnClick = NewItemClick
+      end
+      object OpenItem: TMenuItem
+        Caption = '&Open...'
+        ShortCut = 16463
+        OnClick = OpenItemClick
+      end
+      object SaveItem: TMenuItem
+        Caption = 'Save &as...'
+        ShortCut = 16467
+        OnClick = SaveItemClick
+      end
+      object FolderItem: TMenuItem
+        Caption = 'Choose &folder...'
+        OnClick = FolderItemClick
+      end
+      object FileLine: TMenuItem
+        Caption = '-'
+      end
+      object RecentMenu: TMenuItem
+        Caption = '&Recent'
+        OnClick = RecentMenuClick
+        object RecentPlaceholder: TMenuItem
+          Caption = '(none)'
+          Enabled = False
+        end
+      end
+      object FileLine2: TMenuItem
+        Caption = '-'
+      end
+      object ExitItem: TMenuItem
+        Caption = 'E&xit'
+        OnClick = ExitItemClick
+      end
+    end
+    object EditMenu: TMenuItem
+      Caption = '&Edit'
+      object WrapItem: TMenuItem
+        Caption = '&Word wrap'
+        Checked = True
+        OnClick = WrapItemClick
+      end
+      object BoldItem: TMenuItem
+        Caption = '&Bold result'
+        ShortCut = 16450
+        OnClick = BoldItemClick
+      end
+      object EditLine: TMenuItem
+        Caption = '-'
+      end
+      object SmallItem: TMenuItem
+        Tag = 8
+        Caption = '&Small'
+        GroupIndex = 1
+        RadioItem = True
+        OnClick = SizeItemClick
+      end
+      object MediumItem: TMenuItem
+        Tag = 10
+        Caption = '&Medium'
+        Checked = True
+        GroupIndex = 1
+        RadioItem = True
+        OnClick = SizeItemClick
+      end
+      object LargeItem: TMenuItem
+        Tag = 14
+        Caption = '&Large'
+        GroupIndex = 1
+        RadioItem = True
+        OnClick = SizeItemClick
+      end
+      object EditLine2: TMenuItem
+        Caption = '-'
+      end
+      object DisabledItem: TMenuItem
+        Caption = 'Not available'
+        Enabled = False
+      end
+    end
+    object FormatMenu: TMenuItem
+      Caption = 'F&ormat'
+      object FontItem: TMenuItem
+        Caption = '&Font...'
+        OnClick = FontItemClick
+      end
+      object ColourItem: TMenuItem
+        Caption = '&Colour...'
+        OnClick = ColourItemClick
+      end
+      object FindItem: TMenuItem
+        Caption = 'F&ind...'
+        ShortCut = 16454
+        OnClick = FindItemClick
+      end
+    end
+    object HelpMenu: TMenuItem
+      Caption = '&Help'
+      RightJustify = True
+      object AboutItem: TMenuItem
+        Caption = '&About...'
+        ShortCut = 112
+        OnClick = AboutItemClick
+      end
+    end
+  end
+  object MemoMenu: TPopupMenu
+    Left = 120
+    Top = 60
+    OnPopup = MemoMenuPopup
+    OnClose = MemoMenuClose
+    object ClearItem: TMenuItem
+      Caption = '&Clear'
+      OnClick = ClearItemClick
+    end
+    object StampItem: TMenuItem
+      Caption = '&Stamp'
+      OnClick = StampItemClick
+    end
+    object PopupLine: TMenuItem
+      Caption = '-'
+    end
+    object PopupWrapItem: TMenuItem
+      Caption = '&Word wrap'
+      Checked = True
+      OnClick = WrapItemClick
+    end
+  end
+  object Ticker: TTimer
+    Interval = 500
+    OnTimer = TickerTimer
+    Left = 200
+    Top = 60
+  end
+  object OpenDialog: TOpenDialog
+    Title = 'Open a text file'
+    Filter = 'Text files|*.txt|Pascal sources|*.pas;*.pp;*.lpr|All files|*.*'
+    FilterIndex = 1
+    Options = [ofAllowMultiSelect, ofEnableSizing, ofViewDetail]
+    Left = 40
+    Top = 120
+  end
+  object SaveDialog: TSaveDialog
+    Title = 'Save the notes'
+    DefaultExt = '.txt'
+    FileName = 'notes.txt'
+    Filter = 'Text files|*.txt|All files|*.*'
+    Left = 120
+    Top = 120
+  end
+  object FolderDialog: TSelectDirectoryDialog
+    Left = 200
+    Top = 120
+  end
+  object ColourDialog: TColorDialog
+    Color = clWhite
+    Left = 280
+    Top = 120
+  end
+  object FontDialog: TFontDialog
+    Left = 360
+    Top = 120
+  end
+  object FindDialog: TFindDialog
+    OnFind = FindDialogFind
+    Left = 440
+    Top = 120
+  end
+end

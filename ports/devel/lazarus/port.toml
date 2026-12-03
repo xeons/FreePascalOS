@@ -17,25 +17,34 @@
 # cross compiler's configuration (PPC_CONFIG_PATH: the system's units
 # and Free Pascal's packages, linked against the system's libraries).
 # It then builds lazhello, a console project using LazUtils, the same
-# way. The widget set (lcl/interfaces/freepascalos) is a later stage.
+# way. The LCL's FreePascalOS widget set (lcl/interfaces/freepascalos,
+# lpFreePascalOS, the target's default widget set: LCL controls on the
+# system's own controls of libcontrols, forms on libwindowing's windows)
+# is in the patches too: the LCL is built with it, and so are the LCL
+# samples (lclcontrols, lclpaint, lclpages, lclmenus, lclmdi), which the
+# package installs built and as sources.
 
 [port]
 name = "lazarus"
 version = "4.8"
 revision = 0
-summary = "lazbuild, the Lazarus build tool, with LazUtils, CodeTools and the LCL sources"
+summary = "lazbuild, LazUtils, CodeTools and the LCL with the FreePascalOS widget set"
 description = """
 lazbuild builds Lazarus projects (.lpi) and packages (.lpk) from the
 command line with the native Free Pascal compiler (/bin/fpc), compiling
 the packages a project requires first. The package installs lazbuild in
 /usr/local/bin and, in /usr/local/share/lazarus, the sources of the
-packages it can build without a widget set of its own: LazUtils,
-FreeType, CodeTools, BuildIntf and the LCL with its nogui interface,
+packages it builds: LazUtils, FreeType, CodeTools, BuildIntf and the
+LCL with its nogui interface and the system's own widget set
+(freepascalos, the default: LCL programs show the system's controls),
 with the package links lazbuild loads. lazhello, a small console project
-using LazUtils, is in share/lazarus/examples/lazhello:
+using LazUtils, is in share/lazarus/examples/lazhello, and LCL samples
+beside it (lclcontrols, lclpaint, lclpages, lclmenus, lclmdi):
 
   cp -r /usr/local/share/lazarus/examples/lazhello ~ && cd ~/lazhello
   lazbuild lazhello.lpi && ./lazhello
+  cp -r /usr/local/share/lazarus/examples/lclpaint ~ && cd ~/lclpaint
+  lazbuild lclpaint.lpi && ./lclpaint
 """
 homepage = "https://www.lazarus-ide.org/"
 license = "GPL-2.0-or-later AND LGPL-2.0-or-later"
@@ -76,6 +85,10 @@ build = [
   # A console project using LazUtils, built the same way.
   "rm -rf ${WORK}/lazhello && mkdir -p ${WORK}/lazhello && cp ${FILES}/lazhello.lpi ${FILES}/lazhello.lpr ${WORK}/lazhello/",
   "env LC_ALL=C.UTF-8 PPC_CONFIG_PATH=${FPC_CROSS_CONFIGURATION} ${WORK}/host-lazbuild --max-process-count=1 --pcp=${WORK}/lazarus-configuration --lazarusdir=${SOURCE} --os=freepascalos --cpu=${ARCH} --ws=nogui --compiler=${FPC_CROSS_COMPILER} ${WORK}/lazhello/lazhello.lpi > ${WORK}/lazhello.log 2>&1 || { grep -E 'Error|Fatal' ${WORK}/lazhello.log | head -n 40; exit 1; }",
+  # The LCL with the system's widget set (lcl/interfaces/freepascalos),
+  # then the LCL samples against it.
+  "env LC_ALL=C.UTF-8 PPC_CONFIG_PATH=${FPC_CROSS_CONFIGURATION} ${WORK}/host-lazbuild --max-process-count=1 --pcp=${WORK}/lazarus-configuration --lazarusdir=${SOURCE} --os=freepascalos --cpu=${ARCH} --ws=freepascalos --compiler=${FPC_CROSS_COMPILER} ${SOURCE}/lcl/interfaces/lcl.lpk > ${WORK}/lcl.log 2>&1 || { grep -E 'Error|Fatal' ${WORK}/lcl.log | head -n 40; exit 1; }",
+  "rm -rf ${WORK}/lclsamples && mkdir -p ${WORK}/lclsamples && for sample in lclcontrols lclpaint lclpages lclmenus lclmdi; do cp -r ${FILES}/$sample ${WORK}/lclsamples/ && env LC_ALL=C.UTF-8 PPC_CONFIG_PATH=${FPC_CROSS_CONFIGURATION} ${WORK}/host-lazbuild --max-process-count=1 --pcp=${WORK}/lazarus-configuration --lazarusdir=${SOURCE} --os=freepascalos --cpu=${ARCH} --ws=freepascalos --compiler=${FPC_CROSS_COMPILER} ${WORK}/lclsamples/$sample/$sample.lpi > ${WORK}/$sample.log 2>&1 || { grep -E 'Error|Fatal' ${WORK}/$sample.log | head -n 40; exit 1; }; done",
 ]
 install = [
   "mkdir -p ${STAGE}${PREFIX}/bin ${STAGE}${PREFIX}/etc/lazarus",
@@ -84,6 +97,7 @@ install = [
   "sh ${FILES}/install-lazarus-tree.sh ${SOURCE} ${STAGE}${PREFIX}/share/lazarus",
   "mkdir -p ${STAGE}${PREFIX}/share/lazarus/examples/lazhello",
   "cp ${FILES}/lazhello.lpi ${FILES}/lazhello.lpr ${WORK}/lazhello/lazhello ${STAGE}${PREFIX}/share/lazarus/examples/lazhello/",
+  "for sample in lclcontrols lclpaint lclpages lclmenus lclmdi; do cp -r ${FILES}/$sample ${STAGE}${PREFIX}/share/lazarus/examples/ && cp ${WORK}/lclsamples/$sample/$sample ${STAGE}${PREFIX}/share/lazarus/examples/$sample/; done",
 ]
 
 [install]
@@ -102,4 +116,7 @@ system = [
   "rm -rf /tmp/lazhello /tmp/lazbuild-config && su user -c 'cp -r /usr/local/share/lazarus/examples/lazhello /tmp/lazhello && rm /tmp/lazhello/lazhello && cd /tmp/lazhello && lazbuild -q --pcp=/tmp/lazbuild-config lazhello.lpi > /dev/null && ./lazhello Lazarus' | grep -qx 'lazhello: LAZARUS on freepascalos'",
   # Built in its default (debug, -gl) mode: the back trace names its lines.
   "test $(/tmp/lazhello/lazhello --raise 2>&1 | grep -c 'line [0-9]* of lazhello.lpr') -eq 2",
+  # An LCL program built on the system: the LCL and its freepascalos
+  # widget set compiled by /bin/fpc into the configuration folder.
+  "rm -rf /tmp/lclpaint /tmp/lcl-config && su user -c 'cp -r /usr/local/share/lazarus/examples/lclpaint /tmp/lclpaint && rm /tmp/lclpaint/lclpaint && cd /tmp/lclpaint && lazbuild -q --pcp=/tmp/lcl-config lclpaint.lpi > /dev/null && test -x lclpaint'",
 ]

@@ -1,0 +1,671 @@
+--- /dev/null
++++ b/lcl/interfaces/freepascalos/fposwsforms.pp
+@@ -0,0 +1,668 @@
++{
++ *****************************************************************************
++  This file is part of the Lazarus Component Library (LCL)
++
++  See the file COPYING.modifiedLGPL.txt, included in this distribution,
++  for details about the license.
++ *****************************************************************************
++
++  FposWSForms: forms, frames, scroll boxes and hint windows on
++  FreePascalOS. A form is a window of the display server
++  (TFposFormWindow, a libcontrols TControlWindow) with its border style,
++  title buttons, stay-on-top, taskbar button, icon, owner, opacity and
++  shape; a modal form disables the program's other windows
++  (BeginModal / EndModal) while the LCL runs its loop. Scroll boxes and
++  frames are canvas controls whose scroll bars the LCL drives.
++}
++unit FposWSForms;
++
++{$mode objfpc}{$H+}
++
++interface
++
++uses
++  Drawing.Rectangles, Drawing.Surfaces,
++  Windowing.Protocol, Windowing.Connection, Windowing.Windows, Windowing.WindowGeometry, Windowing.WindowIcons,
++  Controls.Base, Controls.Window, Controls.CanvasControl, Controls.MdiArea,
++  Classes, SysUtils, Types, Math,
++  LCLType, LCLProc, LCLIntf, LMessages, Controls, Graphics, Forms, WSControls, WSForms, WSLCLClasses, WSProc,
++  FposProc, FposObjects, FposWidgets, FposWSControls;
++
++type
++  { TFposWSScrollingWinControl }
++
++  TFposWSScrollingWinControl = class(TWSScrollingWinControl)
++  published
++    class function CreateHandle(const AWinControl: TWinControl; const AParams: TCreateParams): TLCLHandle; override;
++    class procedure ScrollBy(const AWinControl: TWinControl; DeltaX, DeltaY: integer); override;
++  end;
++
++  { TFposWSScrollBox }
++
++  TFposWSScrollBox = class(TWSScrollBox)
++  published
++    class function CreateHandle(const AWinControl: TWinControl; const AParams: TCreateParams): TLCLHandle; override;
++  end;
++
++  { TFposWSCustomFrame }
++
++  TFposWSCustomFrame = class(TWSCustomFrame)
++  published
++    class function CreateHandle(const AWinControl: TWinControl; const AParams: TCreateParams): TLCLHandle; override;
++  end;
++
++  { TFposWSFrame }
++
++  TFposWSFrame = class(TWSFrame)
++  published
++  end;
++
++  { TFposWSCustomForm }
++
++  TFposWSCustomForm = class(TWSCustomForm)
++  public
++    { The window flags for a form's border style and title buttons. }
++    class function FlagsFor(const AForm: TCustomForm): LongWord;
++  published
++    class function CreateHandle(const AWinControl: TWinControl; const AParams: TCreateParams): TLCLHandle; override;
++    class procedure DestroyHandle(const AWinControl: TWinControl); override;
++    class procedure CloseModal(const ACustomForm: TCustomForm); override;
++    class procedure SetAllowDropFiles(const AForm: TCustomForm; AValue: Boolean); override;
++    class procedure SetAlphaBlend(const ACustomForm: TCustomForm; const AlphaBlend: Boolean;
++      const Alpha: Byte); override;
++    class procedure SetBorderIcons(const AForm: TCustomForm; const ABorderIcons: TBorderIcons); override;
++    class procedure SetFormBorderStyle(const AForm: TCustomForm; const AFormBorderStyle: TFormBorderStyle); override;
++    class procedure SetFormStyle(const AForm: TCustomform; const AFormStyle, AOldFormStyle: TFormStyle); override;
++    class procedure SetIcon(const AForm: TCustomForm; const Small, Big: HICON); override;
++    class procedure ShowModal(const ACustomForm: TCustomForm); override;
++    class procedure SetModalResult(const ACustomForm: TCustomForm; ANewValue: TModalResult); override;
++    class procedure SetRealPopupParent(const ACustomForm: TCustomForm; const APopupParent: TCustomForm); override;
++    class procedure SetShowInTaskbar(const AForm: TCustomForm; const AValue: TShowInTaskbar); override;
++    class procedure SetZPosition(const AWinControl: TWinControl; const APosition: TWSZPosition); override;
++    class function GetDefaultDoubleBuffered: Boolean; override;
++    class procedure ConstraintsChange(const AWinControl: TWinControl); override;
++    class procedure SetShape(const AWinControl: TWinControl; const AShape: HBITMAP); override;
++    class procedure SetBounds(const AWinControl: TWinControl; const ALeft, ATop, AWidth, AHeight: Integer); override;
++    class procedure ShowHide(const AWinControl: TWinControl); override;
++    class procedure SetText(const AWinControl: TWinControl; const AText: String); override;
++    class procedure SetColor(const AWinControl: TWinControl); override;
++    class procedure SetCursor(const AWinControl: TWinControl; const ACursor: HCursor); override;
++    class procedure SetFont(const AWinControl: TWinControl; const AFont: TFont); override;
++    class procedure Invalidate(const AWinControl: TWinControl); override;
++    class procedure Repaint(const AWinControl: TWinControl); override;
++    class procedure ScrollBy(const AWinControl: TWinControl; DeltaX, DeltaY: integer); override;
++    class function ActiveMDIChild(const AForm: TCustomForm): TCustomForm; override;
++    class function Cascade(const AForm: TCustomForm): Boolean; override;
++    class function GetClientHandle(const AForm: TCustomForm): HWND; override;
++    class function GetMDIChildren(const AForm: TCustomForm; AIndex: Integer): TCustomForm; override;
++    class function Next(const AForm: TCustomForm): Boolean; override;
++    class function Previous(const AForm: TCustomForm): Boolean; override;
++    class function Tile(const AForm: TCustomForm): Boolean; override;
++    class function ArrangeIcons(const AForm: TCustomForm): Boolean; override;
++    class function MDIChildCount(const AForm: TCustomForm): Integer; override;
++  end;
++
++  { TFposWSForm }
++
++  TFposWSForm = class(TWSForm)
++  published
++  end;
++
++  { TFposWSHintWindow }
++
++  TFposWSHintWindow = class(TWSHintWindow)
++  published
++    class function CreateHandle(const AWinControl: TWinControl; const AParams: TCreateParams): TLCLHandle; override;
++  end;
++
++  { TFposWSScreen }
++
++  TFposWSScreen = class(TWSScreen)
++  published
++  end;
++
++  { TFposWSApplicationProperties }
++
++  TFposWSApplicationProperties = class(TWSApplicationProperties)
++  published
++  end;
++
++{ The window of the form a handle is in, for owners and dialogs. }
++function FormWindowOfHandle(Handle: HWND): TControlWindow;
++
++implementation
++
++function FormWindowOfHandle(Handle: HWND): TControlWindow;
++var
++  Widget: TFposWidget;
++begin
++  Result := nil;
++  if Handle = 0 then
++    Exit;
++  Widget := WidgetOf(Handle);
++  if IsValidWidget(Widget) then
++    Result := Widget.Window;
++end;
++
++{ A form's popup parent: its PopupParent, the main form for pmAuto. }
++function OwnerWindowOf(const AForm: TCustomForm; WndParent: HWND): TWindow;
++var
++  Owner: TCustomForm;
++begin
++  Result := FormWindowOfHandle(WndParent);
++  if Result <> nil then
++    Exit;
++  Owner := nil;
++  case AForm.PopupMode of
++    pmExplicit: Owner := AForm.PopupParent;
++    pmAuto: if (Screen.ActiveForm <> nil) and (Screen.ActiveForm <> AForm) then Owner := Screen.ActiveForm;
++  end;
++  if (Owner <> nil) and Owner.HandleAllocated then
++    Result := FormWindowOfHandle(Owner.Handle);
++end;
++
++function FormWidget(const AWinControl: TWinControl): TFposFormWidget;
++var
++  Widget: TFposWidget;
++begin
++  Result := nil;
++  if not AWinControl.HandleAllocated then
++    Exit;
++  Widget := WidgetOf(AWinControl.Handle);
++  if Widget is TFposFormWidget then
++    Result := TFposFormWidget(Widget);
++end;
++
++{ TFposWSScrollingWinControl }
++
++class function TFposWSScrollingWinControl.CreateHandle(const AWinControl: TWinControl;
++  const AParams: TCreateParams): TLCLHandle;
++begin
++  Result := TFposWSCustomControl.CreateHandle(AWinControl, AParams);
++end;
++
++class procedure TFposWSScrollingWinControl.ScrollBy(const AWinControl: TWinControl; DeltaX, DeltaY: integer);
++begin
++  if AWinControl.HandleAllocated then
++    WidgetOf(AWinControl.Handle).ScrollBy(DeltaX, DeltaY);
++end;
++
++{ TFposWSScrollBox }
++
++class function TFposWSScrollBox.CreateHandle(const AWinControl: TWinControl; const AParams: TCreateParams): TLCLHandle;
++begin
++  Result := TFposWSCustomControl.CreateHandle(AWinControl, AParams);
++end;
++
++{ TFposWSCustomFrame }
++
++class function TFposWSCustomFrame.CreateHandle(const AWinControl: TWinControl;
++  const AParams: TCreateParams): TLCLHandle;
++begin
++  Result := TFposWSCustomControl.CreateHandle(AWinControl, AParams);
++end;
++
++{ TFposWSCustomForm }
++
++class function TFposWSCustomForm.FlagsFor(const AForm: TCustomForm): LongWord;
++var
++  Style: TWindowBorderStyle;
++  Icons: TBorderIcons;
++begin
++  case AForm.BorderStyle of
++    bsNone: Style := BorderNone;
++    bsSingle: Style := BorderFixed;
++    bsDialog: Style := BorderDialog;
++    bsToolWindow: Style := BorderTool;
++    bsSizeToolWin: Style := BorderSizableTool;
++  else
++    Style := BorderSizable;
++  end;
++  Icons := AForm.BorderIcons;
++  Result := WindowFlagsForBorder(Style, biMinimize in Icons, biMaximize in Icons, biSystemMenu in Icons);
++  if AForm.FormStyle in [fsStayOnTop, fsSystemStayOnTop] then
++    Result := Result or WindowTopmost;
++  if (AForm.ShowInTaskBar = stNever) or ((AForm.ShowInTaskBar = stDefault) and (AForm <> Application.MainForm) and
++    (Application.MainForm <> nil) and Application.MainFormOnTaskBar) then
++    Result := Result or WindowNoTaskbar;
++end;
++
++class function TFposWSCustomForm.CreateHandle(const AWinControl: TWinControl;
++  const AParams: TCreateParams): TLCLHandle;
++var
++  Form: TCustomForm;
++  Widget: TFposFormWidget;
++  MdiChild: TFposMdiChildWidget;
++begin
++  Form := TCustomForm(AWinControl);
++  { An MDI child is a child of its MDI form's area, not a window. }
++  if (Form.FormStyle = fsMDIChild) and (Application.MainForm <> nil) and (Application.MainForm <> Form) and
++    (Application.MainForm.FormStyle = fsMDIForm) and Application.MainForm.HandleAllocated and
++    (FormWidget(Application.MainForm) <> nil) then
++  begin
++    MdiChild := TFposMdiChildWidget.CreateMdiChild(AWinControl, FormWidget(Application.MainForm));
++    MdiChild.Style := AParams.Style;
++    MdiChild.ExStyle := AParams.ExStyle;
++    MdiChild.HookEvents;
++    Exit(TLCLHandle(MdiChild));
++  end;
++  Widget := TFposFormWidget.CreateForm(AWinControl, FlagsFor(Form), OwnerWindowOf(Form, AParams.WndParent));
++  Widget.Style := AParams.Style;
++  Widget.ExStyle := AParams.ExStyle;
++  Widget.FormWindow.Opacity := 255;
++  if Form.AlphaBlend then
++    Widget.FormWindow.Opacity := Form.AlphaBlendValue;
++  Widget.HookEvents;
++  if Form.FormStyle = fsMDIForm then
++    Widget.CreateMdiArea;
++  Result := TLCLHandle(Widget);
++end;
++
++class procedure TFposWSCustomForm.DestroyHandle(const AWinControl: TWinControl);
++var
++  Widget: TFposWidget;
++begin
++  Widget := WidgetOf(AWinControl.Handle);
++  if IsValidWidget(Widget) then
++    Widget.Free;
++end;
++
++class procedure TFposWSCustomForm.CloseModal(const ACustomForm: TCustomForm);
++var
++  Widget: TFposFormWidget;
++begin
++  Widget := FormWidget(ACustomForm);
++  if Widget <> nil then
++    Widget.EndModal;
++end;
++
++class procedure TFposWSCustomForm.SetAllowDropFiles(const AForm: TCustomForm; AValue: Boolean);
++begin
++  { Files dropped on a form arrive through its client canvas's drag
++    events (FposWidgets). }
++end;
++
++class procedure TFposWSCustomForm.SetAlphaBlend(const ACustomForm: TCustomForm; const AlphaBlend: Boolean;
++  const Alpha: Byte);
++var
++  Widget: TFposFormWidget;
++begin
++  Widget := FormWidget(ACustomForm);
++  if Widget = nil then
++    Exit;
++  if AlphaBlend then
++    Widget.FormWindow.Opacity := Alpha
++  else
++    Widget.FormWindow.Opacity := 255;
++end;
++
++class procedure TFposWSCustomForm.SetBorderIcons(const AForm: TCustomForm; const ABorderIcons: TBorderIcons);
++var
++  Widget: TFposFormWidget;
++begin
++  Widget := FormWidget(AForm);
++  if Widget <> nil then
++    Widget.FormWindow.SetFlags(FlagsFor(AForm));
++end;
++
++class procedure TFposWSCustomForm.SetFormBorderStyle(const AForm: TCustomForm;
++  const AFormBorderStyle: TFormBorderStyle);
++var
++  Widget: TFposFormWidget;
++  Wanted: LongWord;
++begin
++  Widget := FormWidget(AForm);
++  if Widget = nil then
++    Exit;
++  Wanted := FlagsFor(AForm);
++  { Framed and resizable are given when the window is made. }
++  if (Wanted and (WindowFramed or WindowResizable)) <>
++    (Widget.FormWindow.WindowFlags and (WindowFramed or WindowResizable)) then
++    RecreateWnd(AForm)
++  else
++    Widget.FormWindow.SetFlags(Wanted);
++end;
++
++class procedure TFposWSCustomForm.SetFormStyle(const AForm: TCustomform; const AFormStyle,
++  AOldFormStyle: TFormStyle);
++var
++  Widget: TFposFormWidget;
++begin
++  Widget := FormWidget(AForm);
++  if Widget = nil then
++    Exit;
++  if (AFormStyle in [fsMDIForm, fsMDIChild]) <> (AOldFormStyle in [fsMDIForm, fsMDIChild]) then
++    RecreateWnd(AForm)
++  else
++    Widget.FormWindow.StayOnTop := AFormStyle in [fsStayOnTop, fsSystemStayOnTop];
++end;
++
++{ The pictures of an icon handle (a bitmap with alpha). }
++function PicturesOf(Icon: HICON): TIconPictures;
++var
++  Bitmap: TFposBitmap;
++  Y: Integer;
++begin
++  Result := nil;
++  if (Icon = 0) or not (TObject(Icon) is TFposBitmap) then
++    Exit;
++  Bitmap := TFposBitmap(Icon);
++  if (Bitmap.Width > MaximumIconSide) or (Bitmap.Height > MaximumIconSide) then
++    Exit;
++  SetLength(Result, 1);
++  Result[0].Width := Bitmap.Width;
++  Result[0].Height := Bitmap.Height;
++  SetLength(Result[0].Pixels, Bitmap.Width * Bitmap.Height);
++  for Y := 0 to Bitmap.Height - 1 do
++    Move(SurfaceLine(Bitmap.Surface, Y)^, Result[0].Pixels[Y * Bitmap.Width], Bitmap.Width * 4);
++end;
++
++class procedure TFposWSCustomForm.SetIcon(const AForm: TCustomForm; const Small, Big: HICON);
++var
++  Widget: TFposFormWidget;
++  Pictures, More: TIconPictures;
++begin
++  Widget := FormWidget(AForm);
++  if Widget = nil then
++    Exit;
++  Pictures := PicturesOf(Small);
++  More := PicturesOf(Big);
++  if Length(More) > 0 then
++  begin
++    SetLength(Pictures, Length(Pictures) + 1);
++    Pictures[High(Pictures)] := More[0];
++  end;
++  if Length(Pictures) > 0 then
++    Widget.FormWindow.SetIconPictures(Pictures);
++end;
++
++class procedure TFposWSCustomForm.ShowModal(const ACustomForm: TCustomForm);
++var
++  Widget: TFposFormWidget;
++begin
++  Widget := FormWidget(ACustomForm);
++  if Widget = nil then
++    Exit;
++  Widget.BeginModal;
++  Widget.SetVisible(True);
++end;
++
++class procedure TFposWSCustomForm.SetModalResult(const ACustomForm: TCustomForm; ANewValue: TModalResult);
++begin
++end;
++
++class procedure TFposWSCustomForm.SetRealPopupParent(const ACustomForm: TCustomForm; const APopupParent: TCustomForm);
++var
++  Widget: TFposFormWidget;
++begin
++  Widget := FormWidget(ACustomForm);
++  if Widget = nil then
++    Exit;
++  if (APopupParent <> nil) and APopupParent.HandleAllocated then
++    Widget.FormWindow.Owner := FormWindowOfHandle(APopupParent.Handle)
++  else
++    Widget.FormWindow.Owner := nil;
++end;
++
++class procedure TFposWSCustomForm.SetShowInTaskbar(const AForm: TCustomForm; const AValue: TShowInTaskbar);
++var
++  Widget: TFposFormWidget;
++begin
++  Widget := FormWidget(AForm);
++  if Widget <> nil then
++    Widget.FormWindow.ShownOnTaskbar := FlagsFor(AForm) and WindowNoTaskbar = 0;
++end;
++
++class procedure TFposWSCustomForm.SetZPosition(const AWinControl: TWinControl; const APosition: TWSZPosition);
++var
++  Widget: TFposFormWidget;
++begin
++  Widget := FormWidget(AWinControl);
++  if (Widget <> nil) and (APosition = wszpFront) then
++    Widget.FormWindow.Activate;
++end;
++
++class function TFposWSCustomForm.GetDefaultDoubleBuffered: Boolean;
++begin
++  Result := True;
++end;
++
++class procedure TFposWSCustomForm.ConstraintsChange(const AWinControl: TWinControl);
++var
++  Widget: TFposFormWidget;
++  Constraints: TSizeConstraints;
++begin
++  Widget := FormWidget(AWinControl);
++  if Widget = nil then
++    Exit;
++  Constraints := AWinControl.Constraints;
++  Widget.FormWindow.PrepareToReceive;
++  Widget.FormWindow.SetSizeLimits(Unscaled(Constraints.MinWidth), Unscaled(Constraints.MinHeight),
++    Unscaled(Constraints.MaxWidth), Unscaled(Constraints.MaxHeight));
++end;
++
++class procedure TFposWSCustomForm.SetShape(const AWinControl: TWinControl; const AShape: HBITMAP);
++var
++  Widget: TFposFormWidget;
++  Bitmap: TFposBitmap;
++  Rectangles: array of TRectangle;
++  X, Y, Start: Integer;
++  Line: PLongWord;
++begin
++  Widget := FormWidget(AWinControl);
++  if Widget = nil then
++    Exit;
++  Rectangles := nil;
++  if (AShape <> 0) and (TObject(AShape) is TFposBitmap) then
++  begin
++    { The mask's set pixels, a row's runs at a time. }
++    Bitmap := TFposBitmap(AShape);
++    for Y := 0 to Bitmap.Height - 1 do
++    begin
++      Line := SurfaceLine(Bitmap.Surface, Y);
++      X := 0;
++      while X < Bitmap.Width do
++      begin
++        while (X < Bitmap.Width) and (Line[X] and $FFFFFF = 0) do
++          Inc(X);
++        Start := X;
++        while (X < Bitmap.Width) and (Line[X] and $FFFFFF <> 0) do
++          Inc(X);
++        if X > Start then
++        begin
++          SetLength(Rectangles, Length(Rectangles) + 1);
++          Rectangles[High(Rectangles)] := MakeRectangle(Start, Y + Widget.MenuHeight, X - Start, 1);
++        end;
++      end;
++    end;
++  end;
++  Widget.FormWindow.SetShape(Rectangles);
++end;
++
++class procedure TFposWSCustomForm.SetBounds(const AWinControl: TWinControl; const ALeft, ATop, AWidth,
++  AHeight: Integer);
++begin
++  if AWinControl.HandleAllocated then
++    WidgetOf(AWinControl.Handle).SetBounds(ALeft, ATop, AWidth, AHeight);
++end;
++
++class procedure TFposWSCustomForm.ShowHide(const AWinControl: TWinControl);
++begin
++  if AWinControl.HandleAllocated then
++    WidgetOf(AWinControl.Handle).SetVisible(AWinControl.HandleObjectShouldBeVisible);
++end;
++
++class procedure TFposWSCustomForm.SetText(const AWinControl: TWinControl; const AText: String);
++begin
++  if AWinControl.HandleAllocated then
++    WidgetOf(AWinControl.Handle).SetText(AText);
++end;
++
++class procedure TFposWSCustomForm.SetColor(const AWinControl: TWinControl);
++begin
++  if AWinControl.HandleAllocated then
++    WidgetOf(AWinControl.Handle).SetColor(AWinControl.Color);
++end;
++
++class procedure TFposWSCustomForm.SetCursor(const AWinControl: TWinControl; const ACursor: HCursor);
++begin
++  if AWinControl.HandleAllocated then
++    WidgetOf(AWinControl.Handle).SetCursorShape(ACursor);
++end;
++
++class procedure TFposWSCustomForm.SetFont(const AWinControl: TWinControl; const AFont: TFont);
++begin
++  { A form's font is its controls' default; the window has none. }
++end;
++
++class procedure TFposWSCustomForm.Invalidate(const AWinControl: TWinControl);
++begin
++  if AWinControl.HandleAllocated then
++    WidgetOf(AWinControl.Handle).Invalidate;
++end;
++
++class procedure TFposWSCustomForm.Repaint(const AWinControl: TWinControl);
++begin
++  if AWinControl.HandleAllocated then
++    WidgetOf(AWinControl.Handle).Repaint;
++end;
++
++class procedure TFposWSCustomForm.ScrollBy(const AWinControl: TWinControl; DeltaX, DeltaY: integer);
++begin
++  if AWinControl.HandleAllocated then
++    WidgetOf(AWinControl.Handle).ScrollBy(DeltaX, DeltaY);
++end;
++
++{ MDI: the form's area (TMdiArea) does the arranging. }
++
++function AreaOf(const AForm: TCustomForm): TMdiArea;
++var
++  Widget: TFposFormWidget;
++begin
++  Widget := FormWidget(AForm);
++  if Widget <> nil then
++    Result := Widget.MdiArea
++  else
++    Result := nil;
++end;
++
++function FormOfMdiChild(Child: TMdiChild): TCustomForm;
++var
++  Widget: TFposWidget;
++begin
++  Result := nil;
++  if (Child = nil) or (Child.Tag = 0) then
++    Exit;
++  Widget := TFposWidget(Child.Tag);
++  if IsValidWidget(Widget) and (Widget.LCLObject is TCustomForm) then
++    Result := TCustomForm(Widget.LCLObject);
++end;
++
++class function TFposWSCustomForm.ActiveMDIChild(const AForm: TCustomForm): TCustomForm;
++var
++  Area: TMdiArea;
++begin
++  Area := AreaOf(AForm);
++  if Area <> nil then
++    Result := FormOfMdiChild(Area.ActiveChild)
++  else
++    Result := nil;
++end;
++
++class function TFposWSCustomForm.Cascade(const AForm: TCustomForm): Boolean;
++var
++  Area: TMdiArea;
++begin
++  Area := AreaOf(AForm);
++  Result := Area <> nil;
++  if Result then
++    Area.Cascade;
++end;
++
++class function TFposWSCustomForm.GetClientHandle(const AForm: TCustomForm): HWND;
++begin
++  { The area is no handle of its own: the form's stands for it. }
++  if AreaOf(AForm) <> nil then
++    Result := AForm.Handle
++  else
++    Result := 0;
++end;
++
++class function TFposWSCustomForm.GetMDIChildren(const AForm: TCustomForm; AIndex: Integer): TCustomForm;
++var
++  Area: TMdiArea;
++begin
++  Result := nil;
++  Area := AreaOf(AForm);
++  if (Area <> nil) and (AIndex >= 0) and (AIndex < Area.MdiChildCount) then
++    Result := FormOfMdiChild(Area.MdiChild(AIndex));
++end;
++
++class function TFposWSCustomForm.Next(const AForm: TCustomForm): Boolean;
++var
++  Area: TMdiArea;
++begin
++  Area := AreaOf(AForm);
++  Result := Area <> nil;
++  if Result then
++    Area.ActivateNext;
++end;
++
++class function TFposWSCustomForm.Previous(const AForm: TCustomForm): Boolean;
++var
++  Area: TMdiArea;
++begin
++  Area := AreaOf(AForm);
++  Result := Area <> nil;
++  if Result then
++    Area.ActivatePrevious;
++end;
++
++class function TFposWSCustomForm.Tile(const AForm: TCustomForm): Boolean;
++var
++  Area: TMdiArea;
++begin
++  Area := AreaOf(AForm);
++  Result := Area <> nil;
++  if Result then
++    { The LCL has no tile mode: side by side. }
++    Area.Tile(True);
++end;
++
++class function TFposWSCustomForm.ArrangeIcons(const AForm: TCustomForm): Boolean;
++var
++  Area: TMdiArea;
++begin
++  Area := AreaOf(AForm);
++  Result := Area <> nil;
++  if Result then
++    Area.ArrangeIcons;
++end;
++
++class function TFposWSCustomForm.MDIChildCount(const AForm: TCustomForm): Integer;
++var
++  Area: TMdiArea;
++begin
++  Area := AreaOf(AForm);
++  if Area <> nil then
++    Result := Area.MdiChildCount
++  else
++    Result := 0;
++end;
++
++{ TFposWSHintWindow }
++
++class function TFposWSHintWindow.CreateHandle(const AWinControl: TWinControl;
++  const AParams: TCreateParams): TLCLHandle;
++var
++  Widget: TFposFormWidget;
++begin
++  { Frameless, never active, above everything; the LCL paints it. }
++  Widget := TFposFormWidget.CreateForm(AWinControl, WindowNoActivate or WindowTopmost or WindowPopupShape or
++    WindowNoTaskbar, nil);
++  Widget.FormWindow.TakesInputWhileModal := True;
++  Widget.HookEvents;
++  Result := TLCLHandle(Widget);
++end;
++
++end.

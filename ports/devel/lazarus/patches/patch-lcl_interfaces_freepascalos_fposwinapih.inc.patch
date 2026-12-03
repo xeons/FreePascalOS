@@ -1,0 +1,103 @@
+--- /dev/null
++++ b/lcl/interfaces/freepascalos/fposwinapih.inc
+@@ -0,0 +1,100 @@
++{%MainUnit fposint.pp}
++{
++ *****************************************************************************
++  This file is part of the Lazarus Component Library (LCL)
++
++  See the file COPYING.modifiedLGPL.txt, included in this distribution,
++  for details about the license.
++ *****************************************************************************
++
++  The WinAPI-style calls on windows: places and sizes, states, focus and
++  capture, properties, invalidation, scrolling, the caret, the cursor,
++  keys, posted messages, monitors and system metrics.
++}
++
++function ClientToScreen(Handle: HWND; var P: TPoint): Boolean; override;
++function ScreenToClient(Handle: HWND; var P: TPoint): Integer; override;
++
++function CreateCaret(Handle: HWND; Bitmap: hBitmap; Width, Height: Integer): Boolean; override;
++function DestroyCaret(Handle: HWND): Boolean; override;
++function SetCaretPos(X, Y: Integer): Boolean; override;
++function SetCaretPosEx(Handle: HWND; X, Y: Integer): Boolean; override;
++function GetCaretPos(var lpPoint: TPoint): Boolean; override;
++function ShowCaret(hWnd: HWND): Boolean; override;
++function HideCaret(hWnd: HWND): Boolean; override;
++function GetCaretRespondToFocus(Handle: HWND; var ShowHideOnFocus: Boolean): Boolean; override;
++function SetCaretRespondToFocus(Handle: HWND; ShowHideOnFocus: Boolean): Boolean; override;
++
++function EnableScrollBar(Wnd: HWND; wSBflags, wArrows: Cardinal): Boolean; override;
++function ShowScrollBar(Handle: HWND; wBar: Integer; bShow: Boolean): Boolean; override;
++function GetScrollInfo(Handle: HWND; SBStyle: Integer; var ScrollInfo: TScrollInfo): Boolean; override;
++function SetScrollInfo(Handle: HWND; SBStyle: Integer; ScrollInfo: TScrollInfo; Redraw: Boolean): Integer; override;
++function GetScrollBarSize(Handle: HWND; SBStyle: Integer): Integer; override;
++function GetScrollbarVisible(Handle: HWND; SBStyle: Integer): Boolean; override;
++function ScrollWindowEx(hWnd: HWND; dx, dy: Integer; prcScroll, prcClip: PRect; hrgnUpdate: HRGN;
++  prcUpdate: PRect; flags: UINT): Boolean; override;
++
++function EnableWindow(hWnd: HWND; bEnable: Boolean): Boolean; override;
++function IsWindow(Handle: HWND): Boolean; override;
++function IsWindowEnabled(Handle: HWND): Boolean; override;
++function IsWindowVisible(Handle: HWND): Boolean; override;
++function IsIconic(Handle: HWND): Boolean; override;
++function IsZoomed(Handle: HWND): Boolean; override;
++function ShowWindow(hWnd: HWND; nCmdShow: Integer): Boolean; override;
++function GetActiveWindow: HWND; override;
++function SetActiveWindow(Handle: HWND): HWND; override;
++function GetForegroundWindow: HWND; override;
++function SetForegroundWindow(hWnd: HWND): Boolean; override;
++function GetFocus: HWND; override;
++function SetFocus(hWnd: HWND): HWND; override;
++function GetCapture: HWND; override;
++function SetCapture(AHandle: HWND): HWND; override;
++function ReleaseCapture: Boolean; override;
++
++function GetClientRect(Handle: HWND; var Rect: TRect): Boolean; override;
++function GetClientBounds(Handle: HWND; var ARect: TRect): Boolean; override;
++function GetWindowRect(Handle: HWND; var Rect: TRect): Integer; override;
++function GetWindowSize(Handle: HWND; var Width, Height: Integer): Boolean; override;
++function GetWindowRelativePosition(Handle: HWND; var Left, Top: Integer): Boolean; override;
++function SetWindowPos(hWnd: HWND; hWndInsertAfter: HWND; X, Y, cx, cy: Integer; uFlags: UINT): Boolean; override;
++function GetParent(Handle: HWND): HWND; override;
++function SetParent(hWndChild: HWND; hWndParent: HWND): HWND; override;
++function GetProp(Handle: HWND; Str: PChar): Pointer; override;
++function SetProp(Handle: HWND; Str: PChar; Data: Pointer): Boolean; override;
++function RemoveProp(Handle: HWND; Str: PChar): TLCLHandle; override;
++function GetWindowLong(Handle: HWND; int: Integer): PtrInt; override;
++function SetWindowLong(Handle: HWND; Idx: Integer; NewLong: PtrInt): PtrInt; override;
++function GetLCLOwnerObject(Handle: HWND): TObject; override;
++function WindowFromPoint(Point: TPoint): HWND; override;
++
++function InvalidateRect(aHandle: HWND; ARect: PRect; bErase: Boolean): Boolean; override;
++function InvalidateRgn(Handle: HWND; Rgn: HRGN; Erase: Boolean): Boolean; override;
++function RedrawWindow(Wnd: HWND; lprcUpdate: PRECT; hrgnUpdate: HRGN; flags: UINT): Boolean; override;
++function UpdateWindow(Handle: HWND): Boolean; override;
++
++function PostMessage(Handle: HWND; Msg: Cardinal; WParam: WParam; LParam: LParam): Boolean; override;
++function SendMessage(HandleWnd: HWND; Msg: Cardinal; WParam: WParam; LParam: LParam): LResult; override;
++
++function GetCursorPos(var lpPoint: TPoint): Boolean; override;
++function SetCursorPos(X, Y: Integer): Boolean; override;
++function SetCursor(hCursor: HICON): HCURSOR; override;
++function CreateStandardCursor(ACursor: SmallInt): HCURSOR; override;
++function DestroyCursor(Handle: HCURSOR): Boolean; override;
++function GetKeyState(nVirtKey: Integer): Smallint; override;
++function GetDoubleClickTime: UINT; override;
++
++function GetSysColor(nIndex: Integer): DWORD; override;
++function GetSysColorBrush(nIndex: Integer): HBrush; override;
++function GetSystemMetrics(nIndex: Integer): Integer; override;
++function SystemParametersInfo(uiAction: DWord; uiParam: DWord; pvParam: Pointer; fWinIni: DWord): LongBool; override;
++
++function MonitorFromPoint(ptScreenCoords: TPoint; dwFlags: DWord): HMONITOR; override;
++function MonitorFromRect(lprcScreenCoords: PRect; dwFlags: DWord): HMONITOR; override;
++function MonitorFromWindow(hWnd: HWND; dwFlags: DWord): HMONITOR; override;
++function GetMonitorInfo(hMonitor: HMONITOR; lpmi: PMonitorInfo): Boolean; override;
++function EnumDisplayMonitors(hdc: HDC; lprcClip: PRect; lpfnEnum: MonitorEnumProc; dwData: LPARAM): LongBool; override;
++function GetDpiForMonitor(hmonitor: HMONITOR; dpiType: TMonitorDpiType; out dpiX: UINT; out dpiY: UINT): HRESULT; override;
++
++function SetMenu(AWindowHandle: HWND; AMenuHandle: HMENU): Boolean; override;
++
++function MessageBox(hWnd: HWND; lpText, lpCaption: PChar; uType: Cardinal = MB_OK): Integer; override;

@@ -1,0 +1,2051 @@
+--- /dev/null
++++ b/lcl/interfaces/freepascalos/fposgdiapi.inc
+@@ -0,0 +1,2048 @@
++{%MainUnit fposint.pp}
++{
++ *****************************************************************************
++  This file is part of the Lazarus Component Library (LCL)
++
++  See the file COPYING.modifiedLGPL.txt, included in this distribution,
++  for details about the license.
++ *****************************************************************************
++
++  The WinAPI-style calls on device contexts and GDI objects, over
++  libdrawing (FposObjects). Bitmaps are 32-bit BGRA, top-down, with
++  straight alpha: what the LCL's raw images describe as
++  B8G8R8A8_BIO_TTB, so most raw images are copied as they are.
++}
++
++const
++  { TEXTMETRIC's tmPitchAndFamily (the "fixed pitch" bit means a
++    variable pitch, as on Windows). }
++  TMPF_FIXED_PITCH = 1;
++  TMPF_VECTOR = 2;
++  TMPF_TRUETYPE = 4;
++
++type
++  TPointArray = array of TPoint;
++
++function ValidDC(DC: HDC): TFposDeviceContext;
++begin
++  if (DC <> 0) and (TObject(DC) is TFposDeviceContext) then
++    Result := TFposDeviceContext(DC)
++  else
++    Result := nil;
++end;
++
++function ValidObject(GDIObject: HGDIOBJ): TFposGDIObject;
++begin
++  if (GDIObject <> 0) and (TObject(GDIObject) is TFposGDIObject) then
++    Result := TFposGDIObject(GDIObject)
++  else
++    Result := nil;
++end;
++
++function ValidRegion(Region: HRGN): TFposRegion;
++begin
++  if (Region <> 0) and (TObject(Region) is TFposRegion) then
++    Result := TFposRegion(Region)
++  else
++    Result := nil;
++end;
++
++function ValidBitmap(Bitmap: HBITMAP): TFposBitmap;
++begin
++  if (Bitmap <> 0) and (TObject(Bitmap) is TFposBitmap) then
++    Result := TFposBitmap(Bitmap)
++  else
++    Result := nil;
++end;
++
++{ A context on a widget's client area in its window's surface, clipped to
++  the native control's place (and its parents'). }
++function ContextForWidget(Widget: TFposWidget): TFposDeviceContext;
++var
++  Canvas: TNativeCanvas;
++  Owner: TControlWindow;
++  Control: TNativeControl;
++  Origin: TPoint;
++  Clip: TRectangle;
++begin
++  Owner := Widget.Window;
++  if (Owner = nil) or (Owner.Surface.Pixels = nil) or (Widget.ClientControl = nil) then
++    Exit(TFposDeviceContext.CreateMemory);
++  BeginCanvas(Canvas, Owner.Surface);
++  Control := Widget.ClientControl;
++  Clip := Control.PixelBounds;
++  while Control.Parent <> nil do
++  begin
++    Control := Control.Parent;
++    IntersectRectangles(Clip, Control.PixelBounds, Clip);
++  end;
++  IntersectRegionWithRectangle(Canvas.Clip, Clip);
++  Origin := Widget.ClientToSurface(0, 0);
++  SetCanvasOrigin(Canvas, Origin.X, Origin.Y);
++  Result := TFposDeviceContext.CreateOnCanvas(Canvas, HWND(Widget));
++  Result.Dpi := Widget.Dpi;
++end;
++
++function TFreePascalOSWidgetSet.BeginPaint(Handle: HWND; var PS: TPaintStruct): HDC;
++begin
++  Result := GetDC(Handle);
++  PS.hdc := Result;
++  if Result <> 0 then
++    PS.rcPaint := TFposDeviceContext(Result).ClipBox;
++end;
++
++function TFreePascalOSWidgetSet.EndPaint(Handle: HWND; var PS: TPaintStruct): Integer;
++begin
++  Result := ReleaseDC(Handle, PS.hdc);
++end;
++
++function TFreePascalOSWidgetSet.GetDC(hWnd: HWND): HDC;
++var
++  Widget: TFposWidget;
++begin
++  Widget := ValidWidget(hWnd);
++  if Widget = nil then
++    Result := HDC(TFposDeviceContext.CreateMemory)
++  else
++    Result := HDC(ContextForWidget(Widget));
++end;
++
++function TFreePascalOSWidgetSet.ReleaseDC(hWnd: HWND; DC: HDC): Integer;
++var
++  Context: TFposDeviceContext;
++  Widget: TFposWidget;
++begin
++  Context := ValidDC(DC);
++  if Context = nil then
++    Exit(0);
++  { What was drawn outside painting shows once the window shows its
++    surface again. }
++  Widget := ValidWidget(Context.Window);
++  if (Widget <> nil) and (Widget.Window <> nil) then
++    Widget.Window.InvalidateRectangle(RegionBounds(Context.BaseClip));
++  Context.Free;
++  Result := 1;
++end;
++
++function TFreePascalOSWidgetSet.CreateCompatibleDC(DC: HDC): HDC;
++var
++  Context: TFposDeviceContext;
++begin
++  Context := TFposDeviceContext.CreateMemory;
++  if ValidDC(DC) <> nil then
++    Context.Dpi := ValidDC(DC).Dpi;
++  Result := HDC(Context);
++end;
++
++function TFreePascalOSWidgetSet.DeleteDC(hDC: HDC): Boolean;
++var
++  Context: TFposDeviceContext;
++begin
++  Context := ValidDC(hDC);
++  Result := Context <> nil;
++  Context.Free;
++end;
++
++function TFreePascalOSWidgetSet.SaveDC(DC: HDC): Integer;
++var
++  Context: TFposDeviceContext;
++begin
++  Context := ValidDC(DC);
++  if Context = nil then
++    Exit(0);
++  Result := Context.Save;
++end;
++
++function TFreePascalOSWidgetSet.RestoreDC(DC: HDC; SavedDC: Integer): Boolean;
++var
++  Context: TFposDeviceContext;
++begin
++  Context := ValidDC(DC);
++  Result := (Context <> nil) and Context.Restore(SavedDC);
++end;
++
++function TFreePascalOSWidgetSet.GetDeviceCaps(DC: HDC; Index: Integer): Integer;
++var
++  Context: TFposDeviceContext;
++  Information: TDisplayInformation;
++  Dpi: LongWord;
++begin
++  Context := ValidDC(DC);
++  if Context <> nil then
++    Dpi := Context.Dpi
++  else
++    Dpi := Screen.PixelsPerInch;
++  case Index of
++    LOGPIXELSX, LOGPIXELSY:
++      Result := Dpi;
++    BITSPIXEL:
++      Result := 32;
++    PLANES:
++      Result := 1;
++    NUMCOLORS, SIZEPALETTE:
++      Result := -1;
++    HORZRES:
++      if DescribeDisplay(0, Information) then Result := Information.Width else Result := 1024;
++    VERTRES:
++      if DescribeDisplay(0, Information) then Result := Information.Height else Result := 768;
++    HORZSIZE:
++      if DescribeDisplay(0, Information) then Result := Information.Width * 254 div (Dpi * 10) else Result := 270;
++    VERTSIZE:
++      if DescribeDisplay(0, Information) then Result := Information.Height * 254 div (Dpi * 10) else Result := 200;
++  else
++    Result := 0;
++  end;
++end;
++
++function TFreePascalOSWidgetSet.GetDeviceSize(DC: HDC; var p: TPoint): Boolean;
++var
++  Context: TFposDeviceContext;
++begin
++  Context := ValidDC(DC);
++  Result := Context <> nil;
++  if Result then
++    p := Types.Point(Context.Surface.Width, Context.Surface.Height);
++end;
++
++function TFreePascalOSWidgetSet.GetDCOriginRelativeToWindow(PaintDC: HDC; WindowHandle: HWND;
++  var OriginDiff: TPoint): Boolean;
++var
++  Context: TFposDeviceContext;
++  Widget: TFposWidget;
++  ClientOrigin: TPoint;
++begin
++  Context := ValidDC(PaintDC);
++  Widget := ValidWidget(WindowHandle);
++  Result := (Context <> nil) and (Widget <> nil);
++  if not Result then
++    Exit;
++  ClientOrigin := Widget.ClientToSurface(0, 0);
++  OriginDiff := Types.Point(Context.OriginX - ClientOrigin.X, Context.OriginY - ClientOrigin.Y);
++end;
++
++{ Objects }
++
++function TFreePascalOSWidgetSet.SelectObject(DC: HDC; GDIObj: HGDIOBJ): HGDIOBJ;
++var
++  Context: TFposDeviceContext;
++  GDIObject: TFposGDIObject;
++begin
++  Context := ValidDC(DC);
++  GDIObject := ValidObject(GDIObj);
++  if (Context = nil) or (GDIObject = nil) then
++    Exit(0);
++  if GDIObject is TFposRegion then
++    Exit(HGDIOBJ(ExtSelectClipRGN(DC, GDIObj, RGN_COPY)));
++  Result := HGDIOBJ(Context.SelectObject(GDIObject));
++end;
++
++function TFreePascalOSWidgetSet.DeleteObject(GDIObject: HGDIOBJ): Boolean;
++var
++  Item: TFposGDIObject;
++begin
++  Item := ValidObject(GDIObject);
++  Result := Item <> nil;
++  if not Result or Item.Stock then
++    Exit;
++  if Item.SelectedCount > 0 then
++    Item.DeletePending := True
++  else
++    Item.Free;
++end;
++
++function TFreePascalOSWidgetSet.GetStockObject(Value: Integer): TLCLHandle;
++begin
++  case Value of
++    WHITE_BRUSH: Result := TLCLHandle(StockWhiteBrush);
++    LTGRAY_BRUSH: Result := TLCLHandle(StockLightGrayBrush);
++    GRAY_BRUSH: Result := TLCLHandle(StockGrayBrush);
++    DKGRAY_BRUSH: Result := TLCLHandle(StockDarkGrayBrush);
++    BLACK_BRUSH: Result := TLCLHandle(StockBlackBrush);
++    NULL_BRUSH: Result := TLCLHandle(StockNullBrush);
++    WHITE_PEN: Result := TLCLHandle(StockWhitePen);
++    BLACK_PEN: Result := TLCLHandle(StockBlackPen);
++    NULL_PEN: Result := TLCLHandle(StockNullPen);
++    OEM_FIXED_FONT, ANSI_FIXED_FONT, SYSTEM_FIXED_FONT: Result := TLCLHandle(StockFixedFont);
++    ANSI_VAR_FONT, DEVICE_DEFAULT_FONT, SYSTEM_FONT, DEFAULT_GUI_FONT: Result := TLCLHandle(StockDefaultFont);
++  else
++    Result := 0;
++  end;
++end;
++
++function TFreePascalOSWidgetSet.GetCurrentObject(DC: HDC; uObjectType: UINT): HGDIOBJ;
++var
++  Context: TFposDeviceContext;
++begin
++  Result := 0;
++  Context := ValidDC(DC);
++  if Context = nil then
++    Exit;
++  case uObjectType of
++    OBJ_PEN, OBJ_EXTPEN: Result := HGDIOBJ(Context.Pen);
++    OBJ_BRUSH: Result := HGDIOBJ(Context.Brush);
++    OBJ_FONT: Result := HGDIOBJ(Context.Font);
++    OBJ_BITMAP: Result := HGDIOBJ(Context.Bitmap);
++  end;
++end;
++
++function TFreePascalOSWidgetSet.GetObject(GDIObject: HGDIOBJ; BufSize: Integer; Buf: Pointer): Integer;
++var
++  Item: TFposGDIObject;
++  Bitmap: TFposBitmap;
++  Info: tagBITMAP;
++  DIBInfo: TDIBSection;
++  Pen: TLogPen;
++  Brush: TLogBrush;
++begin
++  Result := 0;
++  Item := ValidObject(GDIObject);
++  if Item = nil then
++    Exit;
++  if Item is TFposBitmap then
++  begin
++    Bitmap := TFposBitmap(Item);
++    FillChar(DIBInfo, SizeOf(DIBInfo), 0);
++    DIBInfo.dsBm.bmType := 0;
++    DIBInfo.dsBm.bmWidth := Bitmap.Width;
++    DIBInfo.dsBm.bmHeight := Bitmap.Height;
++    DIBInfo.dsBm.bmWidthBytes := Bitmap.Surface.Stride * 4;
++    DIBInfo.dsBm.bmPlanes := 1;
++    DIBInfo.dsBm.bmBitsPixel := 32;
++    DIBInfo.dsBm.bmBits := Bitmap.Surface.Pixels;
++    DIBInfo.dsBmih.biSize := SizeOf(DIBInfo.dsBmih);
++    DIBInfo.dsBmih.biWidth := Bitmap.Width;
++    DIBInfo.dsBmih.biHeight := -Bitmap.Height;
++    DIBInfo.dsBmih.biPlanes := 1;
++    DIBInfo.dsBmih.biBitCount := 32;
++    if Buf = nil then
++      Exit(SizeOf(DIBInfo));
++    if BufSize >= SizeOf(DIBInfo) then
++    begin
++      PDIBSection(Buf)^ := DIBInfo;
++      Result := SizeOf(DIBInfo);
++    end
++    else if BufSize >= SizeOf(Info) then
++    begin
++      Info := DIBInfo.dsBm;
++      PBitmap(Buf)^ := Info;
++      Result := SizeOf(Info);
++    end;
++  end
++  else if Item is TFposFont then
++  begin
++    if Buf = nil then
++      Exit(SizeOf(TLogFont));
++    if BufSize >= SizeOf(TLogFont) then
++    begin
++      PLogFont(Buf)^ := TFposFont(Item).LogFont;
++      Result := SizeOf(TLogFont);
++    end;
++  end
++  else if Item is TFposPen then
++  begin
++    if Buf = nil then
++      Exit(SizeOf(TLogPen));
++    Pen.lopnStyle := TFposPen(Item).Style;
++    Pen.lopnWidth := Types.Point(TFposPen(Item).Width, 0);
++    Pen.lopnColor := NativeColorToRGB(TFposPen(Item).Color);
++    if BufSize >= SizeOf(TLogPen) then
++    begin
++      PLogPen(Buf)^ := Pen;
++      Result := SizeOf(TLogPen);
++    end;
++  end
++  else if Item is TFposBrush then
++  begin
++    if Buf = nil then
++      Exit(SizeOf(TLogBrush));
++    Brush.lbStyle := TFposBrush(Item).Style;
++    Brush.lbColor := NativeColorToRGB(TFposBrush(Item).Color);
++    Brush.lbHatch := TFposBrush(Item).Hatch;
++    if BufSize >= SizeOf(TLogBrush) then
++    begin
++      PLogBrush(Buf)^ := Brush;
++      Result := SizeOf(TLogBrush);
++    end;
++  end;
++end;
++
++function TFreePascalOSWidgetSet.CreatePenIndirect(const LogPen: TLogPen): HPEN;
++var
++  Pen: TFposPen;
++begin
++  Pen := TFposPen.Create;
++  Pen.Style := LogPen.lopnStyle;
++  Pen.Width := LogPen.lopnWidth.X;
++  Pen.Color := ColorRefToNative(ColorToRGB(TColor(LogPen.lopnColor)));
++  Pen.EndCap := PS_ENDCAP_ROUND;
++  Pen.Join := PS_JOIN_ROUND;
++  Result := HPEN(Pen);
++end;
++
++function TFreePascalOSWidgetSet.ExtCreatePen(dwPenStyle, dwWidth: DWord; const lplb: TLogBrush;
++  dwStyleCount: DWord; lpStyle: PDWord): HPEN;
++var
++  Pen: TFposPen;
++  Index: DWord;
++begin
++  Pen := TFposPen.Create;
++  Pen.Style := dwPenStyle and PS_STYLE_MASK;
++  Pen.Width := dwWidth;
++  Pen.Color := ColorRefToNative(ColorToRGB(TColor(lplb.lbColor)));
++  Pen.EndCap := dwPenStyle and PS_ENDCAP_MASK;
++  Pen.Join := dwPenStyle and PS_JOIN_MASK;
++  if (Pen.Style = PS_USERSTYLE) and (dwStyleCount > 0) and (lpStyle <> nil) then
++  begin
++    SetLength(Pen.Dashes, dwStyleCount);
++    for Index := 0 to dwStyleCount - 1 do
++      Pen.Dashes[Index] := lpStyle[Index];
++  end;
++  if lplb.lbStyle = BS_NULL then
++    Pen.Style := PS_NULL;
++  Result := HPEN(Pen);
++end;
++
++function TFreePascalOSWidgetSet.CreateBrushIndirect(const LogBrush: TLogBrush): HBRUSH;
++var
++  Brush: TFposBrush;
++begin
++  Brush := TFposBrush.Create;
++  Brush.Style := LogBrush.lbStyle;
++  Brush.Color := ColorRefToNative(ColorToRGB(TColor(LogBrush.lbColor)));
++  Brush.Hatch := LogBrush.lbHatch;
++  if (Brush.Style = BS_PATTERN) or (Brush.Style = BS_DIBPATTERN) then
++  begin
++    Brush.Style := BS_PATTERN;
++    Brush.Pattern := ValidBitmap(HBITMAP(LogBrush.lbHatch));
++    if Brush.Pattern = nil then
++      Brush.Style := BS_SOLID;
++  end;
++  Result := HBRUSH(Brush);
++end;
++
++function TFreePascalOSWidgetSet.CreatePatternBrush(ABitmap: HBITMAP): HBRUSH;
++var
++  Brush: TFposBrush;
++begin
++  Brush := TFposBrush.Create;
++  Brush.Style := BS_PATTERN;
++  Brush.Pattern := ValidBitmap(ABitmap);
++  if Brush.Pattern = nil then
++    Brush.Style := BS_SOLID;
++  Result := HBRUSH(Brush);
++end;
++
++function TFreePascalOSWidgetSet.CreateFontIndirect(const LogFont: TLogFont): HFONT;
++begin
++  Result := CreateFontIndirectEx(LogFont, '');
++end;
++
++function TFreePascalOSWidgetSet.CreateFontIndirectEx(const LogFont: TLogFont; const LongFontName: string): HFONT;
++var
++  Font: TFposFont;
++  Name: string;
++  Dpi: LongInt;
++begin
++  Font := TFposFont.Create;
++  Font.LogFont := LogFont;
++  Font.LongFaceName := LongFontName;
++  Font.Font := DefaultControlFont;
++  Name := LongFontName;
++  if Name = '' then
++    Name := StrPas(@LogFont.lfFaceName[0]);
++  if SameText(Name, 'default') or (Name = '') then
++    Name := '';
++  if (LogFont.lfPitchAndFamily and $3) = FIXED_PITCH then
++    Font.Font.Family := FontFamilyFixed;
++  if SameText(Name, 'monospace') or SameText(Name, 'Courier') or SameText(Name, 'Courier New') then
++  begin
++    Font.Font.Family := FontFamilyFixed;
++    Name := '';
++  end;
++  Font.Font.Name := Name;
++  { lfHeight: negative, the character height in pixels; positive, the
++    cell's; at the screen's DPI. }
++  Dpi := Screen.PixelsPerInch;
++  if Dpi <= 0 then
++    Dpi := 96;
++  if LogFont.lfHeight <> 0 then
++  begin
++    if LogFont.lfHeight < 0 then
++      Font.Font.PointTenths := (Abs(LogFont.lfHeight) * 720 + Dpi div 2) div Dpi
++    else
++      Font.Font.PointTenths := (LogFont.lfHeight * 720 * 8 div 10 + Dpi div 2) div Dpi;
++    if Font.Font.PointTenths < 10 then
++      Font.Font.PointTenths := 10;
++  end;
++  Font.Font.Bold := LogFont.lfWeight >= FW_SEMIBOLD;
++  Font.Italic := LogFont.lfItalic <> 0;
++  Font.Underline := LogFont.lfUnderline <> 0;
++  Font.StrikeOut := LogFont.lfStrikeOut <> 0;
++  Font.Angle := LogFont.lfEscapement;
++  Font.Font.Styles := Font.Styles;
++  Result := HFONT(Font);
++end;
++
++function TFreePascalOSWidgetSet.CreateBitmap(Width, Height: Integer; Planes, BitCount: Longint;
++  BitmapBits: Pointer): HBITMAP;
++var
++  Bitmap: TFposBitmap;
++  X, Y, Stride: Integer;
++  Row: PByte;
++  Line: PLongWord;
++begin
++  Bitmap := TFposBitmap.Create(Width, Height, $FF000000);
++  if BitCount = 1 then
++  begin
++    Bitmap.Monochrome := True;
++    if BitmapBits <> nil then
++    begin
++      { Rows padded to 16 bits, as Windows has them; a set bit is white. }
++      Stride := ((Width + 15) div 16) * 2;
++      for Y := 0 to Height - 1 do
++      begin
++        Row := PByte(BitmapBits) + Y * Stride;
++        Line := SurfaceLine(Bitmap.Surface, Y);
++        for X := 0 to Width - 1 do
++          if Row[X shr 3] and ($80 shr (X and 7)) <> 0 then
++            Line[X] := $FFFFFFFF;
++      end;
++    end;
++  end
++  else if (BitCount = 32) and (BitmapBits <> nil) then
++  begin
++    for Y := 0 to Height - 1 do
++      Move((PByte(BitmapBits) + Y * Width * 4)^, SurfaceLine(Bitmap.Surface, Y)^, Width * 4);
++    Bitmap.HasAlpha := True;
++  end;
++  Result := HBITMAP(Bitmap);
++end;
++
++function TFreePascalOSWidgetSet.CreateCompatibleBitmap(DC: HDC; Width, Height: Integer): HBITMAP;
++begin
++  Result := HBITMAP(TFposBitmap.Create(Width, Height, $FF000000));
++end;
++
++{ Regions }
++
++function TFreePascalOSWidgetSet.CreateRectRgn(X1, Y1, X2, Y2: Integer): HRGN;
++begin
++  Result := HRGN(TFposRegion.CreateRectangle(Types.Rect(Min(X1, X2), Min(Y1, Y2), Max(X1, X2), Max(Y1, Y2))));
++end;
++
++function TFreePascalOSWidgetSet.CreateEmptyRegion: hRGN;
++begin
++  Result := HRGN(TFposRegion.Create);
++end;
++
++function TFreePascalOSWidgetSet.CreateRegionCopy(SrcRGN: hRGN): hRGN;
++var
++  Source, Copy: TFposRegion;
++begin
++  Copy := TFposRegion.Create;
++  Source := ValidRegion(SrcRGN);
++  if Source <> nil then
++    CopyRegion(Source.Region, Copy.Region);
++  Result := HRGN(Copy);
++end;
++
++function TFreePascalOSWidgetSet.SetRectRgn(aRGN: HRGN; X1, Y1, X2, Y2: Integer): Boolean;
++var
++  Region: TFposRegion;
++begin
++  Region := ValidRegion(aRGN);
++  Result := Region <> nil;
++  if not Result then
++    Exit;
++  if (X2 > X1) and (Y2 > Y1) then
++    SetRegionToRectangle(Region.Region, MakeRectangle(X1, Y1, X2 - X1, Y2 - Y1))
++  else
++    ClearRegion(Region.Region);
++end;
++
++function TFreePascalOSWidgetSet.CombineRgn(Dest, Src1, Src2: HRGN; fnCombineMode: Longint): Longint;
++var
++  Target, First, Second: TFposRegion;
++  Work, Both: TNativeRegion;
++begin
++  Target := ValidRegion(Dest);
++  First := ValidRegion(Src1);
++  Second := ValidRegion(Src2);
++  if (Target = nil) or (First = nil) then
++    Exit(ERROR);
++  CopyRegion(First.Region, Work);
++  case fnCombineMode of
++    RGN_COPY:
++      ;
++    RGN_AND:
++      if Second <> nil then IntersectRegions(Work, Second.Region) else ClearRegion(Work);
++    RGN_OR:
++      if Second <> nil then AddRegionToRegion(Work, Second.Region);
++    RGN_DIFF:
++      if Second <> nil then SubtractRegionFromRegion(Work, Second.Region);
++    RGN_XOR:
++      if Second <> nil then
++      begin
++        CopyRegion(First.Region, Both);
++        IntersectRegions(Both, Second.Region);
++        AddRegionToRegion(Work, Second.Region);
++        SubtractRegionFromRegion(Work, Both);
++      end;
++  else
++    Exit(ERROR);
++  end;
++  CopyRegion(Work, Target.Region);
++  Result := Target.Kind;
++end;
++
++function TFreePascalOSWidgetSet.OffsetRgn(RGN: HRGN; nXOffset, nYOffset: Integer): Integer;
++var
++  Region: TFposRegion;
++begin
++  Region := ValidRegion(RGN);
++  if Region = nil then
++    Exit(ERROR);
++  OffsetRegion(Region.Region, nXOffset, nYOffset);
++  Result := Region.Kind;
++end;
++
++function TFreePascalOSWidgetSet.GetRgnBox(RGN: HRGN; lpRect: PRect): Longint;
++var
++  Region: TFposRegion;
++begin
++  Region := ValidRegion(RGN);
++  if Region = nil then
++    Exit(ERROR);
++  if lpRect <> nil then
++    lpRect^ := Region.Bounds;
++  Result := Region.Kind;
++end;
++
++function TFreePascalOSWidgetSet.PtInRegion(RGN: HRGN; X, Y: Integer): Boolean;
++var
++  Region: TFposRegion;
++begin
++  Region := ValidRegion(RGN);
++  Result := (Region <> nil) and RegionContainsPoint(Region.Region, X, Y);
++end;
++
++function TFreePascalOSWidgetSet.RectInRegion(RGN: HRGN; ARect: TRect): Boolean;
++var
++  Region: TFposRegion;
++  Work: TNativeRegion;
++begin
++  Region := ValidRegion(RGN);
++  if Region = nil then
++    Exit(False);
++  CopyRegion(Region.Region, Work);
++  IntersectRegionWithRectangle(Work, RectToRectangle(ARect));
++  Result := not RegionIsEmpty(Work);
++end;
++
++function TFreePascalOSWidgetSet.EqualRgn(Rgn1: HRGN; Rgn2: HRGN): Boolean;
++var
++  First, Second: TFposRegion;
++  Work: TNativeRegion;
++begin
++  First := ValidRegion(Rgn1);
++  Second := ValidRegion(Rgn2);
++  if (First = nil) or (Second = nil) then
++    Exit(False);
++  CopyRegion(First.Region, Work);
++  SubtractRegionFromRegion(Work, Second.Region);
++  Result := RegionIsEmpty(Work);
++  if not Result then
++    Exit;
++  CopyRegion(Second.Region, Work);
++  SubtractRegionFromRegion(Work, First.Region);
++  Result := RegionIsEmpty(Work);
++end;
++
++{ Clipping: ClipRegion is in device pixels (from the device's origin);
++  the LCL's are logical, so the window origin moves them. }
++
++function DeviceRegionOf(Context: TFposDeviceContext; Region: TFposRegion): TNativeRegion;
++begin
++  CopyRegion(Region.Region, Result);
++  OffsetRegion(Result, Context.ViewportOrigin.X - Context.WindowOrigin.X,
++    Context.ViewportOrigin.Y - Context.WindowOrigin.Y);
++end;
++
++function ClipKind(Context: TFposDeviceContext): Integer;
++var
++  Region: TNativeRegion;
++begin
++  Context.EffectiveClip(Region);
++  if RegionIsEmpty(Region) then
++    Result := NULLREGION
++  else if Region.Count = 1 then
++    Result := SIMPLEREGION
++  else
++    Result := COMPLEXREGION;
++end;
++
++function TFreePascalOSWidgetSet.SelectClipRGN(DC: hDC; RGN: HRGN): Longint;
++begin
++  Result := ExtSelectClipRGN(DC, RGN, RGN_COPY);
++end;
++
++function TFreePascalOSWidgetSet.ExtSelectClipRGN(dc: hdc; rgn: hrgn; Mode: Longint): Integer;
++var
++  Context: TFposDeviceContext;
++  Region: TFposRegion;
++  Device: TNativeRegion;
++  Whole: TNativeRegion;
++begin
++  Context := ValidDC(dc);
++  if Context = nil then
++    Exit(ERROR);
++  Region := ValidRegion(rgn);
++  if Region = nil then
++  begin
++    if Mode = RGN_COPY then
++    begin
++      FreeAndNil(Context.ClipRegion);
++      Exit(ClipKind(Context));
++    end;
++    Exit(ERROR);
++  end;
++  Device := DeviceRegionOf(Context, Region);
++  if Context.ClipRegion = nil then
++  begin
++    Context.ClipRegion := TFposRegion.Create;
++    { No clip yet: all of the base clip. }
++    CopyRegion(Context.BaseClip, Whole);
++    OffsetRegion(Whole, -Context.DeviceOriginX, -Context.DeviceOriginY);
++    CopyRegion(Whole, Context.ClipRegion.Region);
++  end;
++  case Mode of
++    RGN_COPY: CopyRegion(Device, Context.ClipRegion.Region);
++    RGN_AND: IntersectRegions(Context.ClipRegion.Region, Device);
++    RGN_OR: AddRegionToRegion(Context.ClipRegion.Region, Device);
++    RGN_DIFF: SubtractRegionFromRegion(Context.ClipRegion.Region, Device);
++    RGN_XOR:
++      begin
++        CopyRegion(Context.ClipRegion.Region, Whole);
++        IntersectRegions(Whole, Device);
++        AddRegionToRegion(Context.ClipRegion.Region, Device);
++        SubtractRegionFromRegion(Context.ClipRegion.Region, Whole);
++      end;
++  end;
++  Result := ClipKind(Context);
++end;
++
++function TFreePascalOSWidgetSet.IntersectClipRect(dc: hdc; Left, Top, Right, Bottom: Integer): Integer;
++var
++  Region: TFposRegion;
++begin
++  Region := TFposRegion.CreateRectangle(Types.Rect(Left, Top, Right, Bottom));
++  try
++    Result := ExtSelectClipRGN(dc, HRGN(Region), RGN_AND);
++  finally
++    Region.Free;
++  end;
++end;
++
++function TFreePascalOSWidgetSet.ExcludeClipRect(dc: hdc; Left, Top, Right, Bottom: Integer): Integer;
++var
++  Region: TFposRegion;
++begin
++  Region := TFposRegion.CreateRectangle(Types.Rect(Left, Top, Right, Bottom));
++  try
++    Result := ExtSelectClipRGN(dc, HRGN(Region), RGN_DIFF);
++  finally
++    Region.Free;
++  end;
++end;
++
++function TFreePascalOSWidgetSet.GetClipBox(DC: hDC; lpRect: PRect): Longint;
++var
++  Context: TFposDeviceContext;
++begin
++  Context := ValidDC(DC);
++  if Context = nil then
++    Exit(ERROR);
++  if lpRect <> nil then
++    lpRect^ := Context.ClipBox;
++  Result := ClipKind(Context);
++end;
++
++function TFreePascalOSWidgetSet.GetClipRGN(DC: hDC; RGN: hRGN): Longint;
++var
++  Context: TFposDeviceContext;
++  Region: TFposRegion;
++begin
++  Context := ValidDC(DC);
++  Region := ValidRegion(RGN);
++  if (Context = nil) or (Region = nil) then
++    Exit(-1);
++  if Context.ClipRegion = nil then
++  begin
++    ClearRegion(Region.Region);
++    Exit(0);
++  end;
++  CopyRegion(Context.ClipRegion.Region, Region.Region);
++  OffsetRegion(Region.Region, Context.WindowOrigin.X - Context.ViewportOrigin.X,
++    Context.WindowOrigin.Y - Context.ViewportOrigin.Y);
++  Result := 1;
++end;
++
++function TFreePascalOSWidgetSet.RectVisible(DC: HDC; const ARect: TRect): Boolean;
++var
++  Context: TFposDeviceContext;
++  Region: TNativeRegion;
++begin
++  Context := ValidDC(DC);
++  if Context = nil then
++    Exit(False);
++  Context.EffectiveClip(Region);
++  IntersectRegionWithRectangle(Region, OffsetRectangle(RectToRectangle(ARect), Context.OriginX, Context.OriginY));
++  Result := not RegionIsEmpty(Region);
++end;
++
++function TFreePascalOSWidgetSet.DCClipRegionValid(DC: HDC): Boolean;
++begin
++  Result := ValidDC(DC) <> nil;
++end;
++
++{ Origins }
++
++function TFreePascalOSWidgetSet.SetWindowOrgEx(dc: hdc; NewX, NewY: Integer; OldPoint: PPoint): Boolean;
++var
++  Context: TFposDeviceContext;
++begin
++  Context := ValidDC(dc);
++  Result := Context <> nil;
++  if not Result then
++    Exit;
++  if OldPoint <> nil then
++    OldPoint^ := Context.WindowOrigin;
++  Context.WindowOrigin := Types.Point(NewX, NewY);
++end;
++
++function TFreePascalOSWidgetSet.GetWindowOrgEx(dc: hdc; P: PPoint): Integer;
++var
++  Context: TFposDeviceContext;
++begin
++  Context := ValidDC(dc);
++  if (Context = nil) or (P = nil) then
++    Exit(0);
++  P^ := Context.WindowOrigin;
++  Result := 1;
++end;
++
++function TFreePascalOSWidgetSet.SetViewPortOrgEx(DC: HDC; NewX, NewY: Integer; OldPoint: PPoint): Boolean;
++var
++  Context: TFposDeviceContext;
++begin
++  Context := ValidDC(DC);
++  Result := Context <> nil;
++  if not Result then
++    Exit;
++  if OldPoint <> nil then
++    OldPoint^ := Context.ViewportOrigin;
++  Context.ViewportOrigin := Types.Point(NewX, NewY);
++end;
++
++function TFreePascalOSWidgetSet.GetViewPortOrgEx(DC: HDC; P: PPoint): Integer;
++var
++  Context: TFposDeviceContext;
++begin
++  Context := ValidDC(DC);
++  if (Context = nil) or (P = nil) then
++    Exit(0);
++  P^ := Context.ViewportOrigin;
++  Result := 1;
++end;
++
++function TFreePascalOSWidgetSet.MoveWindowOrgEx(dc: hdc; dX, dY: Integer): Boolean;
++var
++  Context: TFposDeviceContext;
++begin
++  Context := ValidDC(dc);
++  Result := Context <> nil;
++  if Result then
++    Context.WindowOrigin := Types.Point(Context.WindowOrigin.X - dX, Context.WindowOrigin.Y - dY);
++end;
++
++function TFreePascalOSWidgetSet.SetMapMode(DC: HDC; fnMapMode: Integer): Integer;
++var
++  Context: TFposDeviceContext;
++begin
++  Context := ValidDC(DC);
++  if Context = nil then
++    Exit(0);
++  Result := Context.MapMode;
++  { Only MM_TEXT: one logical unit is one pixel. }
++  Context.MapMode := MM_TEXT;
++end;
++
++function TFreePascalOSWidgetSet.GetMapMode(DC: HDC): Integer;
++begin
++  if ValidDC(DC) <> nil then
++    Result := MM_TEXT
++  else
++    Result := 0;
++end;
++
++{ Colours and modes }
++
++function TFreePascalOSWidgetSet.SetTextColor(DC: HDC; Color: TColorRef): TColorRef;
++var
++  Context: TFposDeviceContext;
++begin
++  Context := ValidDC(DC);
++  if Context = nil then
++    Exit(CLR_INVALID);
++  Result := NativeColorToRGB(Context.TextColor);
++  Context.TextColor := ColorRefToNative(ColorToRGB(TColor(Color)));
++end;
++
++function TFreePascalOSWidgetSet.GetTextColor(DC: HDC): TColorRef;
++var
++  Context: TFposDeviceContext;
++begin
++  Context := ValidDC(DC);
++  if Context = nil then
++    Exit(CLR_INVALID);
++  Result := NativeColorToRGB(Context.TextColor);
++end;
++
++function TFreePascalOSWidgetSet.SetBkColor(DC: HDC; Color: TColorRef): TColorRef;
++var
++  Context: TFposDeviceContext;
++begin
++  Context := ValidDC(DC);
++  if Context = nil then
++    Exit(CLR_INVALID);
++  Result := NativeColorToRGB(Context.BackColor);
++  Context.BackColor := ColorRefToNative(ColorToRGB(TColor(Color)));
++end;
++
++function TFreePascalOSWidgetSet.GetBkColor(DC: HDC): TColorRef;
++var
++  Context: TFposDeviceContext;
++begin
++  Context := ValidDC(DC);
++  if Context = nil then
++    Exit(CLR_INVALID);
++  Result := NativeColorToRGB(Context.BackColor);
++end;
++
++function TFreePascalOSWidgetSet.SetBkMode(DC: HDC; bkMode: Integer): Integer;
++var
++  Context: TFposDeviceContext;
++begin
++  Context := ValidDC(DC);
++  if Context = nil then
++    Exit(0);
++  Result := Context.BackMode;
++  Context.BackMode := bkMode;
++end;
++
++function TFreePascalOSWidgetSet.SetROP2(DC: HDC; Mode: Integer): Integer;
++var
++  Context: TFposDeviceContext;
++begin
++  Context := ValidDC(DC);
++  if Context = nil then
++    Exit(0);
++  Result := Context.RasterOperation;
++  Context.RasterOperation := Mode;
++end;
++
++function TFreePascalOSWidgetSet.GetROP2(DC: HDC): Integer;
++var
++  Context: TFposDeviceContext;
++begin
++  Context := ValidDC(DC);
++  if Context = nil then
++    Exit(0);
++  Result := Context.RasterOperation;
++end;
++
++{ Drawing }
++
++function TFreePascalOSWidgetSet.FillRect(DC: HDC; const Rect: TRect; Brush: HBRUSH): Boolean;
++var
++  Context: TFposDeviceContext;
++  Fill: TFposGDIObject;
++begin
++  Context := ValidDC(DC);
++  Fill := ValidObject(Brush);
++  Result := (Context <> nil) and (Fill is TFposBrush);
++  if Result then
++    Context.FillRectWithBrush(Rect, TFposBrush(Fill));
++end;
++
++function TFreePascalOSWidgetSet.FrameRect(DC: HDC; const ARect: TRect; hBr: HBRUSH): Integer;
++var
++  Context: TFposDeviceContext;
++  Fill: TFposGDIObject;
++begin
++  Context := ValidDC(DC);
++  Fill := ValidObject(hBr);
++  if (Context = nil) or not (Fill is TFposBrush) then
++    Exit(0);
++  if not TFposBrush(Fill).IsNull then
++    Context.FrameRect(ARect, TFposBrush(Fill).Color);
++  Result := 1;
++end;
++
++function TFreePascalOSWidgetSet.Rectangle(DC: HDC; X1, Y1, X2, Y2: Integer): Boolean;
++var
++  Context: TFposDeviceContext;
++begin
++  Context := ValidDC(DC);
++  Result := Context <> nil;
++  if Result then
++    Context.Rectangle(Min(X1, X2), Min(Y1, Y2), Max(X1, X2), Max(Y1, Y2));
++end;
++
++function TFreePascalOSWidgetSet.MoveToEx(DC: HDC; X, Y: Integer; OldPoint: PPoint): Boolean;
++var
++  Context: TFposDeviceContext;
++begin
++  Context := ValidDC(DC);
++  Result := Context <> nil;
++  if not Result then
++    Exit;
++  if OldPoint <> nil then
++    OldPoint^ := Context.PenPosition;
++  Context.PenPosition := Types.Point(X, Y);
++end;
++
++function TFreePascalOSWidgetSet.LineTo(DC: HDC; X, Y: Integer): Boolean;
++var
++  Context: TFposDeviceContext;
++begin
++  Context := ValidDC(DC);
++  Result := Context <> nil;
++  if not Result then
++    Exit;
++  Context.Line(Context.PenPosition.X, Context.PenPosition.Y, X, Y);
++  Context.PenPosition := Types.Point(X, Y);
++end;
++
++function TFreePascalOSWidgetSet.DrawFocusRect(DC: HDC; const Rect: TRect): Boolean;
++var
++  Context: TFposDeviceContext;
++  X, Y: Integer;
++begin
++  Context := ValidDC(DC);
++  Result := Context <> nil;
++  if not Result then
++    Exit;
++  { A dotted frame, inverted, as on every widget set. }
++  X := Rect.Left;
++  while X < Rect.Right do
++  begin
++    Context.InvertRect(Types.Rect(X, Rect.Top, X + 1, Rect.Top + 1));
++    Context.InvertRect(Types.Rect(X, Rect.Bottom - 1, X + 1, Rect.Bottom));
++    Inc(X, 2);
++  end;
++  Y := Rect.Top + 2;
++  while Y < Rect.Bottom - 1 do
++  begin
++    Context.InvertRect(Types.Rect(Rect.Left, Y, Rect.Left + 1, Y + 1));
++    Context.InvertRect(Types.Rect(Rect.Right - 1, Y, Rect.Right, Y + 1));
++    Inc(Y, 2);
++  end;
++end;
++
++{ Text }
++
++function TextOfCount(Str: PChar; Count: Integer): string;
++begin
++  if Str = nil then
++    Exit('');
++  if Count < 0 then
++    Result := StrPas(Str)
++  else
++    SetString(Result, Str, Count);
++end;
++
++function TFreePascalOSWidgetSet.TextOut(DC: HDC; X, Y: Integer; Str: PChar; Count: Integer): Boolean;
++begin
++  Result := ExtTextOut(DC, X, Y, 0, nil, Str, Count, nil);
++end;
++
++function TFreePascalOSWidgetSet.ExtTextOut(DC: HDC; X, Y: Integer; Options: Longint; Rect: PRect; Str: PChar;
++  Count: Longint; Dx: PInteger): Boolean;
++var
++  Context: TFposDeviceContext;
++begin
++  Context := ValidDC(DC);
++  Result := Context <> nil;
++  if not Result then
++    Exit;
++  if (Options and ETO_OPAQUE <> 0) and (Rect <> nil) and ((Str = nil) or (Count = 0)) then
++  begin
++    Context.FillRect(Rect^, Context.BackColor);
++    Exit;
++  end;
++  Context.TextOut(X, Y, TextOfCount(Str, Count), Options, Rect, Dx);
++end;
++
++function TFreePascalOSWidgetSet.GetTextExtentPoint(DC: HDC; Str: PChar; Count: Integer; var Size: TSize): Boolean;
++var
++  Context: TFposDeviceContext;
++begin
++  Context := ValidDC(DC);
++  Result := Context <> nil;
++  if Result then
++    Size := Context.TextExtent(TextOfCount(Str, Count));
++end;
++
++function TFreePascalOSWidgetSet.GetTextExtentExPoint(DC: HDC; Str: PChar; Count, MaxWidth: Integer;
++  MaxCount, PartialWidths: PInteger; var Size: TSize): Boolean;
++var
++  Context: TFposDeviceContext;
++  Face: PFontFace;
++  Text: string;
++  Index, Width, Characters, CharLength: Integer;
++  CodePoint: Cardinal;
++begin
++  Context := ValidDC(DC);
++  Result := Context <> nil;
++  if not Result then
++    Exit;
++  Text := TextOfCount(Str, Count);
++  Size := Context.TextExtent(Text);
++  if (MaxCount = nil) and (PartialWidths = nil) then
++    Exit;
++  Face := nil;
++  if Context.Font <> nil then
++    Face := Context.Font.Face;
++  Width := 0;
++  Characters := 0;
++  Index := 1;
++  while Index <= Length(Text) do
++  begin
++    CodePoint := UTF8CodepointToUnicode(@Text[Index], CharLength);
++    if CharLength < 1 then
++      CharLength := 1;
++    if Face <> nil then
++      Inc(Width, CharacterAdvance(Face^, CodePoint));
++    if (MaxCount <> nil) and (Width > MaxWidth) then
++      Break;
++    if PartialWidths <> nil then
++    begin
++      PartialWidths^ := Width;
++      Inc(PartialWidths);
++    end;
++    Inc(Characters);
++    Inc(Index, CharLength);
++  end;
++  if MaxCount <> nil then
++    MaxCount^ := Characters;
++end;
++
++function TFreePascalOSWidgetSet.GetTextMetrics(DC: HDC; var TM: TTextMetric): Boolean;
++var
++  Context: TFposDeviceContext;
++  Face: PFontFace;
++begin
++  Context := ValidDC(DC);
++  Result := (Context <> nil) and (Context.Font <> nil);
++  if not Result then
++    Exit;
++  Face := Context.Font.Face;
++  FillChar(TM, SizeOf(TM), 0);
++  if Face = nil then
++    Exit(False);
++  TM.tmHeight := Face^.Height;
++  TM.tmAscent := Face^.Ascent;
++  TM.tmDescent := Face^.Height - Face^.Ascent;
++  TM.tmAveCharWidth := Max(CharacterAdvance(Face^, Ord('x')), 1);
++  TM.tmMaxCharWidth := Max(Face^.Width, TM.tmAveCharWidth);
++  if Context.Font.Font.Bold then
++    TM.tmWeight := FW_BOLD
++  else
++    TM.tmWeight := FW_NORMAL;
++  TM.tmItalic := Ord(Context.Font.Italic);
++  TM.tmUnderlined := Ord(Context.Font.Underline);
++  TM.tmStruckOut := Ord(Context.Font.StrikeOut);
++  TM.tmFirstChar := ' ';
++  TM.tmLastChar := #255;
++  TM.tmDefaultChar := '?';
++  TM.tmBreakChar := ' ';
++  TM.tmDigitizedAspectX := Context.Dpi;
++  TM.tmDigitizedAspectY := Context.Dpi;
++  if Context.Font.Font.Family = FontFamilyText then
++    TM.tmPitchAndFamily := TMPF_VECTOR or TMPF_TRUETYPE or TMPF_FIXED_PITCH
++  else
++    TM.tmPitchAndFamily := TMPF_VECTOR or TMPF_TRUETYPE;
++end;
++
++function TFreePascalOSWidgetSet.FontIsMonoSpace(Font: HFont): Boolean;
++var
++  Item: TFposGDIObject;
++begin
++  Item := ValidObject(Font);
++  Result := (Item is TFposFont) and (TFposFont(Item).Font.Family in [FontFamilyFixed, FontFamilyMono]);
++end;
++
++{ Copying bitmaps }
++
++{ Draws SourceArea of Source stretched over Destination (logical) of
++  Target, blending where the source has alpha or a mask says which
++  pixels show. }
++procedure CopyPixels(Target: TFposDeviceContext; const Destination: TRect; Source: TFposDeviceContext;
++  const SourceArea: TRect; Mask: TFposBitmap; MaskX, MaskY: Integer; Rop: DWORD);
++var
++  Canvas: TNativeCanvas;
++  Piece: TSurface;
++  Area: TRectangle;
++  X, Y, Width, Height: Integer;
++  SourceLine, MaskLine: PLongWord;
++  Line: PLongWord;
++  Blend: Boolean;
++  Origin: TPoint;
++begin
++  if (Destination.Right <= Destination.Left) or (Destination.Bottom <= Destination.Top) then
++    Exit;
++  case Rop of
++    BLACKNESS:
++      begin
++        Target.FillRect(Destination, $FF000000);
++        Exit;
++      end;
++    WHITENESS:
++      begin
++        Target.FillRect(Destination, $FFFFFFFF);
++        Exit;
++      end;
++    DSTINVERT, PATINVERT:
++      begin
++        Target.InvertRect(Destination);
++        Exit;
++      end;
++  end;
++  Width := SourceArea.Right - SourceArea.Left;
++  Height := SourceArea.Bottom - SourceArea.Top;
++  if (Width <= 0) or (Height <= 0) then
++    Exit;
++  Origin := Source.ToSurface(SourceArea.Left, SourceArea.Top);
++  Area := MakeRectangle(Origin.X, Origin.Y, Width, Height);
++  Blend := (Source.Bitmap <> nil) and Source.Bitmap.HasAlpha and (Source.Surface.Pixels = Source.Bitmap.Surface.Pixels);
++  Canvas := Target.Canvas;
++  if (Mask <> nil) or (Rop = SRCINVERT) or (Rop = SRCAND) or (Rop = SRCPAINT) then
++  begin
++    { The piece the mask leaves, its pixels transparent where the mask
++      is set (a mask's white). }
++    if not CreateSurface(Piece, Width, Height, 0) then
++      Exit;
++    try
++      for Y := 0 to Height - 1 do
++      begin
++        if (Origin.Y + Y < 0) or (Origin.Y + Y >= Source.Surface.Height) then
++          Continue;
++        SourceLine := SurfaceLine(Source.Surface, Origin.Y + Y);
++        Line := SurfaceLine(Piece, Y);
++        MaskLine := nil;
++        if (Mask <> nil) and (MaskY + Y >= 0) and (MaskY + Y < Mask.Height) then
++          MaskLine := SurfaceLine(Mask.Surface, MaskY + Y);
++        for X := 0 to Width - 1 do
++        begin
++          if (Origin.X + X < 0) or (Origin.X + X >= Source.Surface.Width) then
++            Continue;
++          Line[X] := SourceLine[Origin.X + X];
++          if not Blend then
++            Line[X] := Line[X] or $FF000000;
++          if (MaskLine <> nil) and (MaskX + X >= 0) and (MaskX + X < Mask.Width) and
++            (MaskLine[MaskX + X] and $FFFFFF <> 0) then
++            Line[X] := 0;
++        end;
++      end;
++      if (Width = Destination.Right - Destination.Left) and (Height = Destination.Bottom - Destination.Top) then
++        DrawSurface(Canvas, Piece, SurfaceBounds(Piece), Destination.Left, Destination.Top, True, 255)
++      else
++        DrawSurfaceStretched(Canvas, Piece, SurfaceBounds(Piece), RectToRectangle(Destination), True);
++    finally
++      FreeSurface(Piece);
++    end;
++    Exit;
++  end;
++  if (Width = Destination.Right - Destination.Left) and (Height = Destination.Bottom - Destination.Top) then
++    DrawSurface(Canvas, Source.Surface, Area, Destination.Left, Destination.Top, Blend, 255)
++  else
++    DrawSurfaceStretched(Canvas, Source.Surface, Area, RectToRectangle(Destination), Blend);
++end;
++
++function TFreePascalOSWidgetSet.BitBlt(DestDC: HDC; X, Y, Width, Height: Integer; SrcDC: HDC; XSrc, YSrc: Integer;
++  Rop: DWORD): Boolean;
++begin
++  Result := StretchMaskBlt(DestDC, X, Y, Width, Height, SrcDC, XSrc, YSrc, Width, Height, 0, 0, 0, Rop);
++end;
++
++function TFreePascalOSWidgetSet.StretchBlt(DestDC: HDC; X, Y, Width, Height: Integer; SrcDC: HDC; XSrc, YSrc,
++  SrcWidth, SrcHeight: Integer; Rop: Cardinal): Boolean;
++begin
++  Result := StretchMaskBlt(DestDC, X, Y, Width, Height, SrcDC, XSrc, YSrc, SrcWidth, SrcHeight, 0, 0, 0, Rop);
++end;
++
++function TFreePascalOSWidgetSet.StretchMaskBlt(DestDC: HDC; X, Y, Width, Height: Integer; SrcDC: HDC; XSrc, YSrc,
++  SrcWidth, SrcHeight: Integer; Mask: HBITMAP; XMask, YMask: Integer; Rop: DWORD): Boolean;
++var
++  Target, Source: TFposDeviceContext;
++  Destination: TRect;
++begin
++  Target := ValidDC(DestDC);
++  Source := ValidDC(SrcDC);
++  Result := Target <> nil;
++  if not Result then
++    Exit;
++  Destination := Types.Rect(X, Y, X + Width, Y + Height);
++  if Width < 0 then
++    Destination := Types.Rect(X + Width, Y, X, Y + Height);
++  if Height < 0 then
++  begin
++    Destination.Top := Y + Height;
++    Destination.Bottom := Y;
++  end;
++  if Source = nil then
++  begin
++    if (Rop = BLACKNESS) or (Rop = WHITENESS) or (Rop = DSTINVERT) or (Rop = PATINVERT) then
++      CopyPixels(Target, Destination, Target, Destination, nil, 0, 0, Rop)
++    else if (Rop = PATCOPY) and (Target.Brush <> nil) then
++      Target.FillRectWithBrush(Destination, Target.Brush);
++    Exit;
++  end;
++  CopyPixels(Target, Destination, Source, Types.Rect(XSrc, YSrc, XSrc + Abs(SrcWidth), YSrc + Abs(SrcHeight)),
++    ValidBitmap(Mask), XMask, YMask, Rop);
++end;
++
++{ Raw images }
++
++function TFreePascalOSWidgetSet.RawImage_DescriptionFromDevice(ADC: HDC; out ADesc: TRawImageDescription): Boolean;
++begin
++  ADesc.Init_BPP32_B8G8R8A8_BIO_TTB(0, 0);
++  Result := True;
++end;
++
++function TFreePascalOSWidgetSet.RawImage_QueryDescription(AFlags: TRawImageQueryFlags;
++  var ADesc: TRawImageDescription): Boolean;
++begin
++  Result := inherited RawImage_QueryDescription(AFlags, ADesc);
++  if ADesc.BitsPerPixel > 8 then
++    ADesc.BitsPerPixel := 32
++  else if ADesc.BitsPerPixel > 1 then
++    ADesc.BitsPerPixel := 8;
++end;
++
++function TFreePascalOSWidgetSet.RawImage_DescriptionFromBitmap(ABitmap: HBITMAP; out ADesc: TRawImageDescription): Boolean;
++var
++  Bitmap: TFposBitmap;
++begin
++  Bitmap := ValidBitmap(ABitmap);
++  Result := Bitmap <> nil;
++  if not Result then
++  begin
++    ADesc.Init;
++    Exit;
++  end;
++  if Bitmap.Monochrome then
++    ADesc.Init_BPP1(Bitmap.Width, Bitmap.Height)
++  else if Bitmap.HasAlpha then
++    ADesc.Init_BPP32_B8G8R8A8_BIO_TTB(Bitmap.Width, Bitmap.Height)
++  else
++    ADesc.Init_BPP32_B8G8R8_BIO_TTB(Bitmap.Width, Bitmap.Height);
++end;
++
++{ Whether ADesc is the bitmaps' own layout: 32 bits, BGR(A), top-down. }
++function IsNativeLayout(const ADesc: TRawImageDescription): Boolean;
++begin
++  Result := (ADesc.Format = ricfRGBA) and (ADesc.BitsPerPixel = 32) and (ADesc.ByteOrder = riboLSBFirst) and
++    (ADesc.LineOrder = riloTopToBottom) and (ADesc.RedPrec = 8) and (ADesc.GreenPrec = 8) and
++    (ADesc.BluePrec = 8) and (ADesc.RedShift = 16) and (ADesc.GreenShift = 8) and (ADesc.BlueShift = 0) and
++    ((ADesc.AlphaPrec = 0) or ((ADesc.AlphaPrec = 8) and (ADesc.AlphaShift = 24)));
++end;
++
++function TFreePascalOSWidgetSet.RawImage_CreateBitmaps(const ARawImage: TRawImage; out ABitmap, AMask: HBitmap;
++  ASkipMask: Boolean): Boolean;
++var
++  Desc: TRawImageDescription;
++  Bitmap, MaskBitmap: TFposBitmap;
++  Image: TLazIntfImage;
++  X, Y, RowBytes: Integer;
++  Line: PLongWord;
++  Color: TFPColor;
++  Masked: Boolean;
++begin
++  ABitmap := 0;
++  AMask := 0;
++  Desc := ARawImage.Description;
++  Bitmap := TFposBitmap.Create(Desc.Width, Desc.Height, 0);
++  Bitmap.HasAlpha := Desc.AlphaPrec > 0;
++  Masked := not ASkipMask and (ARawImage.Mask <> nil) and (ARawImage.MaskSize > 0) and (Desc.MaskBitsPerPixel > 0);
++  if (Desc.Depth = 1) and (Desc.BitsPerPixel = 1) then
++    Bitmap.Monochrome := True;
++  if IsNativeLayout(Desc) and (ARawImage.Data <> nil) and (Desc.Width > 0) and (Desc.Height > 0) then
++  begin
++    RowBytes := Desc.BytesPerLine;
++    for Y := 0 to Desc.Height - 1 do
++    begin
++      Line := SurfaceLine(Bitmap.Surface, Y);
++      Move((ARawImage.Data + Y * RowBytes)^, Line^, Desc.Width * 4);
++      if Desc.AlphaPrec = 0 then
++        for X := 0 to Desc.Width - 1 do
++          Line[X] := Line[X] or $FF000000;
++    end;
++  end
++  else if (ARawImage.Data <> nil) and (Desc.Width > 0) and (Desc.Height > 0) then
++  begin
++    Image := TLazIntfImage.Create(0, 0);
++    try
++      Image.SetRawImage(ARawImage, False);
++      for Y := 0 to Desc.Height - 1 do
++      begin
++        Line := SurfaceLine(Bitmap.Surface, Y);
++        for X := 0 to Desc.Width - 1 do
++        begin
++          Color := Image.Colors[X, Y];
++          if Desc.AlphaPrec = 0 then
++            Color.Alpha := $FFFF;
++          Line[X] := (LongWord(Color.Alpha shr 8) shl 24) or (LongWord(Color.Red shr 8) shl 16) or
++            (LongWord(Color.Green shr 8) shl 8) or LongWord(Color.Blue shr 8);
++        end;
++      end;
++    finally
++      Image.Free;
++    end;
++  end;
++  if Masked then
++  begin
++    MaskBitmap := TFposBitmap.Create(Desc.Width, Desc.Height, $FF000000);
++    MaskBitmap.Monochrome := True;
++    Image := TLazIntfImage.Create(0, 0);
++    try
++      Image.SetRawImage(ARawImage, False);
++      for Y := 0 to Desc.Height - 1 do
++      begin
++        Line := SurfaceLine(MaskBitmap.Surface, Y);
++        for X := 0 to Desc.Width - 1 do
++          if Image.Masked[X, Y] then
++            Line[X] := $FFFFFFFF;
++      end;
++    finally
++      Image.Free;
++    end;
++    AMask := HBITMAP(MaskBitmap);
++  end;
++  ABitmap := HBITMAP(Bitmap);
++  Result := True;
++end;
++
++function TFreePascalOSWidgetSet.RawImage_FromBitmap(out ARawImage: TRawImage; ABitmap, AMask: HBITMAP;
++  ARect: PRect): Boolean;
++var
++  Bitmap, MaskBitmap: TFposBitmap;
++  Area: TRect;
++  Y, X, Width, Height: Integer;
++  Source: PLongWord;
++  Image: TLazIntfImage;
++begin
++  ARawImage.Init;
++  Bitmap := ValidBitmap(ABitmap);
++  Result := Bitmap <> nil;
++  if not Result then
++    Exit;
++  if ARect <> nil then
++  begin
++    Area := ARect^;
++    Types.IntersectRect(Area, Area, Types.Rect(0, 0, Bitmap.Width, Bitmap.Height));
++  end
++  else
++    Area := Types.Rect(0, 0, Bitmap.Width, Bitmap.Height);
++  Width := Max(Area.Right - Area.Left, 0);
++  Height := Max(Area.Bottom - Area.Top, 0);
++  MaskBitmap := ValidBitmap(AMask);
++  ARawImage.Description.Init_BPP32_B8G8R8A8_BIO_TTB(Width, Height);
++  if MaskBitmap <> nil then
++  begin
++    ARawImage.Description.MaskBitsPerPixel := 1;
++    ARawImage.Description.MaskBitOrder := riboReversedBits;
++    ARawImage.Description.MaskLineEnd := rileWordBoundary;
++  end;
++  ARawImage.CreateData(False);
++  for Y := 0 to Height - 1 do
++  begin
++    Source := SurfaceLine(Bitmap.Surface, Area.Top + Y) + Area.Left;
++    Move(Source^, (ARawImage.Data + Y * ARawImage.Description.BytesPerLine)^, Width * 4);
++    if not Bitmap.HasAlpha then
++      for X := 0 to Width - 1 do
++        PLongWord(ARawImage.Data + Y * ARawImage.Description.BytesPerLine)[X] :=
++          PLongWord(ARawImage.Data + Y * ARawImage.Description.BytesPerLine)[X] or $FF000000;
++  end;
++  if MaskBitmap <> nil then
++  begin
++    Image := TLazIntfImage.Create(0, 0);
++    try
++      Image.SetRawImage(ARawImage, False);
++      for Y := 0 to Height - 1 do
++        for X := 0 to Width - 1 do
++          Image.Masked[X, Y] := (Area.Left + X < MaskBitmap.Width) and (Area.Top + Y < MaskBitmap.Height) and
++            (SurfaceLine(MaskBitmap.Surface, Area.Top + Y)[Area.Left + X] and $FFFFFF <> 0);
++    finally
++      Image.Free;
++    end;
++  end;
++end;
++
++function TFreePascalOSWidgetSet.RawImage_FromDevice(out ARawImage: TRawImage; ADC: HDC; const ARect: TRect): Boolean;
++var
++  Context: TFposDeviceContext;
++  Area: TRect;
++  Y, X, Width, Height: Integer;
++  Origin: TPoint;
++  Line: PLongWord;
++begin
++  ARawImage.Init;
++  Context := ValidDC(ADC);
++  Result := Context <> nil;
++  if not Result then
++    Exit;
++  Area := ARect;
++  Width := Max(Area.Right - Area.Left, 0);
++  Height := Max(Area.Bottom - Area.Top, 0);
++  ARawImage.Description.Init_BPP32_B8G8R8A8_BIO_TTB(Width, Height);
++  ARawImage.CreateData(True);
++  for Y := 0 to Height - 1 do
++  begin
++    Line := PLongWord(ARawImage.Data + Y * ARawImage.Description.BytesPerLine);
++    for X := 0 to Width - 1 do
++    begin
++      Origin := Context.ToSurface(Area.Left + X, Area.Top + Y);
++      Line[X] := GetSurfacePixel(Context.Surface, Origin.X, Origin.Y) or $FF000000;
++    end;
++  end;
++end;
++
++{ Shapes }
++
++function PointsOf(Points: PPoint; NumPts: Integer): TPointArray;
++var
++  Index: Integer;
++begin
++  SetLength(Result, Max(NumPts, 0));
++  for Index := 0 to NumPts - 1 do
++    Result[Index] := Points[Index];
++end;
++
++function TFreePascalOSWidgetSet.Polyline(DC: HDC; Points: PPoint; NumPts: Integer): Boolean;
++var
++  Context: TFposDeviceContext;
++begin
++  Context := ValidDC(DC);
++  Result := (Context <> nil) and (Points <> nil) and (NumPts > 1);
++  if Result then
++    Context.StrokePoints(PointsOf(Points, NumPts), False);
++end;
++
++function TFreePascalOSWidgetSet.Ellipse(DC: HDC; x1, y1, x2, y2: Integer): Boolean;
++var
++  Context: TFposDeviceContext;
++begin
++  Context := ValidDC(DC);
++  Result := Context <> nil;
++  if Result then
++    Context.Ellipse(Min(x1, x2), Min(y1, y2), Max(x1, x2), Max(y1, y2));
++end;
++
++function TFreePascalOSWidgetSet.Polygon(DC: HDC; Points: PPoint; NumPts: Integer; Winding: Boolean): Boolean;
++var
++  Context: TFposDeviceContext;
++begin
++  Context := ValidDC(DC);
++  Result := (Context <> nil) and (Points <> nil) and (NumPts > 1);
++  if Result then
++    Context.Polygon(PointsOf(Points, NumPts), Winding);
++end;
++
++function TFreePascalOSWidgetSet.FillRgn(DC: HDC; RegionHnd: HRGN; hbr: HBRUSH): BOOL;
++var
++  Context: TFposDeviceContext;
++  Region: TFposRegion;
++  Fill: TFposGDIObject;
++  Index: Integer;
++begin
++  Context := ValidDC(DC);
++  Region := ValidRegion(RegionHnd);
++  Fill := ValidObject(hbr);
++  Result := (Context <> nil) and (Region <> nil) and (Fill is TFposBrush);
++  if not Result then
++    Exit;
++  for Index := 0 to Region.Region.Count - 1 do
++    Context.FillRectWithBrush(RectangleToRect(Region.Region.Rectangles[Index]), TFposBrush(Fill));
++end;
++
++function TFreePascalOSWidgetSet.PaintRgn(DC: HDC; RGN: HRGN): Boolean;
++var
++  Context: TFposDeviceContext;
++begin
++  Context := ValidDC(DC);
++  Result := (Context <> nil) and FillRgn(DC, RGN, HBRUSH(Context.Brush));
++end;
++
++{ The pixels a shape covers at least half of, as a region. }
++function RegionFromShape(const Shape: TCoverageShape; Rule: TFillRule): TFposRegion;
++var
++  Area: TRectangle;
++  Coverage: TCoverageBytes;
++  X, Y, Start, Width: Integer;
++begin
++  Result := TFposRegion.Create;
++  Area := ShapeSurfaceBounds(Shape, 0, 0);
++  if RectangleIsEmpty(Area) then
++    Exit;
++  Coverage := ShapeCoverageBytes(Shape, Area, Rule);
++  Width := RectangleWidth(Area);
++  for Y := 0 to RectangleHeight(Area) - 1 do
++  begin
++    X := 0;
++    while X < Width do
++    begin
++      while (X < Width) and (Coverage[Y * Width + X] < 128) do
++        Inc(X);
++      Start := X;
++      while (X < Width) and (Coverage[Y * Width + X] >= 128) do
++        Inc(X);
++      if X > Start then
++        AddRectangleToRegion(Result.Region, MakeRectangle(Area.Left + Start, Area.Top + Y, X - Start, 1));
++    end;
++  end;
++end;
++
++function TFreePascalOSWidgetSet.CreateEllipticRgn(X1, Y1, X2, Y2: Integer): HRGN;
++var
++  Shape: TCoverageShape;
++begin
++  BeginShape(Shape);
++  if (Abs(X2 - X1) > 0) and (Abs(Y2 - Y1) > 0) then
++    AddShapeEllipse(Shape, (X1 + X2) / 2, (Y1 + Y2) / 2, Abs(X2 - X1) / 2, Abs(Y2 - Y1) / 2, True);
++  Result := HRGN(RegionFromShape(Shape, FillRuleNonZero));
++end;
++
++function TFreePascalOSWidgetSet.CreatePolygonRgn(Points: PPoint; NumPts: Integer; FillMode: integer): HRGN;
++var
++  Shape: TCoverageShape;
++  Corners: array of TPrecisePoint;
++  Index: Integer;
++begin
++  BeginShape(Shape);
++  if (Points <> nil) and (NumPts > 2) then
++  begin
++    SetLength(Corners, NumPts);
++    for Index := 0 to NumPts - 1 do
++      Corners[Index] := PrecisePoint(Points[Index].X, Points[Index].Y);
++    AddShapePolygon(Shape, Corners);
++  end;
++  if FillMode = WINDING then
++    Result := HRGN(RegionFromShape(Shape, FillRuleNonZero))
++  else
++    Result := HRGN(RegionFromShape(Shape, FillRuleEvenOdd));
++end;
++
++{ Edges: one pixel lines of the theme's bevel colours. }
++procedure DrawBevelLines(Context: TFposDeviceContext; const R: TRect; TopLeft, BottomRight: LongWord; Sides: Cardinal);
++begin
++  if Sides and BF_TOP <> 0 then
++    Context.FillRect(Types.Rect(R.Left, R.Top, R.Right, R.Top + 1), TopLeft);
++  if Sides and BF_LEFT <> 0 then
++    Context.FillRect(Types.Rect(R.Left, R.Top, R.Left + 1, R.Bottom), TopLeft);
++  if Sides and BF_BOTTOM <> 0 then
++    Context.FillRect(Types.Rect(R.Left, R.Bottom - 1, R.Right, R.Bottom), BottomRight);
++  if Sides and BF_RIGHT <> 0 then
++    Context.FillRect(Types.Rect(R.Right - 1, R.Top, R.Right, R.Bottom), BottomRight);
++end;
++
++function TFreePascalOSWidgetSet.DrawEdge(DC: HDC; var Rect: TRect; edge: Cardinal; grfFlags: Cardinal): Boolean;
++var
++  Context: TFposDeviceContext;
++  R: TRect;
++  Highlight, Light, Shadow, Dark: LongWord;
++begin
++  Context := ValidDC(DC);
++  Result := Context <> nil;
++  if not Result then
++    Exit;
++  Highlight := RGBToNativeColor(GetSysColor(COLOR_BTNHIGHLIGHT));
++  Light := RGBToNativeColor(GetSysColor(COLOR_3DLIGHT));
++  Shadow := RGBToNativeColor(GetSysColor(COLOR_BTNSHADOW));
++  Dark := RGBToNativeColor(GetSysColor(COLOR_3DDKSHADOW));
++  if grfFlags and (BF_FLAT or BF_MONO) <> 0 then
++  begin
++    Highlight := Shadow;
++    Dark := Shadow;
++    Light := RGBToNativeColor(GetSysColor(COLOR_BTNFACE));
++  end;
++  R := Rect;
++  if edge and (BDR_RAISEDOUTER or BDR_SUNKENOUTER) <> 0 then
++  begin
++    if edge and BDR_RAISEDOUTER <> 0 then
++      DrawBevelLines(Context, R, Highlight, Dark, grfFlags)
++    else
++      DrawBevelLines(Context, R, Shadow, Highlight, grfFlags);
++    Types.InflateRect(R, -1, -1);
++  end;
++  if edge and (BDR_RAISEDINNER or BDR_SUNKENINNER) <> 0 then
++  begin
++    if edge and BDR_RAISEDINNER <> 0 then
++      DrawBevelLines(Context, R, Light, Shadow, grfFlags)
++    else
++      DrawBevelLines(Context, R, Dark, Light, grfFlags);
++    Types.InflateRect(R, -1, -1);
++  end;
++  if grfFlags and BF_MIDDLE <> 0 then
++    Context.FillRect(R, RGBToNativeColor(GetSysColor(COLOR_BTNFACE)));
++  if grfFlags and BF_ADJUST <> 0 then
++    Rect := R;
++end;
++
++function TFreePascalOSWidgetSet.Frame3d(DC: HDC; var ARect: TRect; const FrameWidth: integer;
++  const Style: TGraphicsBevelCut): Boolean;
++var
++  Context: TFposDeviceContext;
++  Index: Integer;
++  TopLeft, BottomRight: LongWord;
++begin
++  Context := ValidDC(DC);
++  Result := Context <> nil;
++  if not Result then
++    Exit;
++  case Style of
++    bvLowered:
++      begin
++        TopLeft := RGBToNativeColor(GetSysColor(COLOR_BTNSHADOW));
++        BottomRight := RGBToNativeColor(GetSysColor(COLOR_BTNHIGHLIGHT));
++      end;
++    bvRaised:
++      begin
++        TopLeft := RGBToNativeColor(GetSysColor(COLOR_BTNHIGHLIGHT));
++        BottomRight := RGBToNativeColor(GetSysColor(COLOR_BTNSHADOW));
++      end;
++  else
++    begin
++      TopLeft := 0;
++      BottomRight := 0;
++    end;
++  end;
++  for Index := 1 to FrameWidth do
++  begin
++    if Style in [bvLowered, bvRaised] then
++      DrawBevelLines(Context, ARect, TopLeft, BottomRight, BF_RECT);
++    Types.InflateRect(ARect, -1, -1);
++  end;
++end;
++
++{ Icons and cursors: an icon is a bitmap with alpha (TFposIcon); a
++  cursor is a pointer picture of the display server, its handle the
++  pointer shape plus one, as the standard cursors'. }
++
++type
++  TFposIcon = class(TFposBitmap)
++  public
++    HotspotX, HotspotY: LongInt;
++    IsIcon: Boolean;
++  end;
++
++function IconBitmapOf(IconInfo: PIconInfo): TFposIcon;
++var
++  Color, Mask: TFposBitmap;
++  X, Y: Integer;
++  Line, MaskLine: PLongWord;
++begin
++  Result := nil;
++  Color := ValidBitmap(IconInfo^.hbmColor);
++  Mask := ValidBitmap(IconInfo^.hbmMask);
++  if (Color = nil) and (Mask = nil) then
++    Exit;
++  if Color <> nil then
++    Result := TFposIcon.Create(Color.Width, Color.Height, 0)
++  else
++    Result := TFposIcon.Create(Mask.Width, Mask.Height, 0);
++  Result.HasAlpha := True;
++  for Y := 0 to Result.Height - 1 do
++  begin
++    Line := SurfaceLine(Result.Surface, Y);
++    if Color <> nil then
++    begin
++      Move(SurfaceLine(Color.Surface, Y)^, Line^, Result.Width * 4);
++      if not Color.HasAlpha then
++        for X := 0 to Result.Width - 1 do
++          Line[X] := Line[X] or $FF000000;
++    end;
++    if (Mask <> nil) and (Y < Mask.Height) then
++    begin
++      MaskLine := SurfaceLine(Mask.Surface, Y);
++      for X := 0 to Min(Result.Width, Mask.Width) - 1 do
++        if MaskLine[X] and $FFFFFF <> 0 then
++          Line[X] := 0;
++    end;
++  end;
++end;
++
++function TFreePascalOSWidgetSet.CreateIconIndirect(IconInfo: PIconInfo): HICON;
++var
++  Icon: TFposIcon;
++  Picture: TIconPicture;
++  Shape: LongWord;
++  Y: Integer;
++begin
++  Result := 0;
++  if IconInfo = nil then
++    Exit;
++  Icon := IconBitmapOf(IconInfo);
++  if Icon = nil then
++    Exit;
++  Icon.IsIcon := IconInfo^.fIcon;
++  Icon.HotspotX := IconInfo^.xHotspot;
++  Icon.HotspotY := IconInfo^.yHotspot;
++  if Icon.IsIcon then
++    Exit(HICON(Icon));
++  { A cursor: the server draws it. }
++  Picture.Width := Icon.Width;
++  Picture.Height := Icon.Height;
++  SetLength(Picture.Pixels, Icon.Width * Icon.Height);
++  for Y := 0 to Icon.Height - 1 do
++    Move(SurfaceLine(Icon.Surface, Y)^, Picture.Pixels[Y * Icon.Width], Icon.Width * 4);
++  Shape := CreatePointerPicture(Picture, Icon.HotspotX, Icon.HotspotY);
++  Icon.Free;
++  if Shape = 0 then
++    Exit(PointerShapeToCursorHandle(PointerArrow));
++  Result := PointerShapeToCursorHandle(Shape);
++end;
++
++function TFreePascalOSWidgetSet.GetIconInfo(AIcon: HICON; AIconInfo: PIconInfo): Boolean;
++var
++  Icon: TFposIcon;
++  Color, Mask: TFposBitmap;
++  X, Y: Integer;
++  Line, MaskLine: PLongWord;
++begin
++  Result := (AIconInfo <> nil) and (AIcon > $10000) and (TObject(AIcon) is TFposIcon);
++  if not Result then
++    Exit;
++  Icon := TFposIcon(AIcon);
++  Color := TFposBitmap.Create(Icon.Width, Icon.Height, 0);
++  Color.HasAlpha := True;
++  Mask := TFposBitmap.Create(Icon.Width, Icon.Height, $FF000000);
++  Mask.Monochrome := True;
++  for Y := 0 to Icon.Height - 1 do
++  begin
++    Line := SurfaceLine(Icon.Surface, Y);
++    Move(Line^, SurfaceLine(Color.Surface, Y)^, Icon.Width * 4);
++    MaskLine := SurfaceLine(Mask.Surface, Y);
++    for X := 0 to Icon.Width - 1 do
++      if Line[X] shr 24 = 0 then
++        MaskLine[X] := $FFFFFFFF;
++  end;
++  AIconInfo^.fIcon := Icon.IsIcon;
++  AIconInfo^.xHotspot := Icon.HotspotX;
++  AIconInfo^.yHotspot := Icon.HotspotY;
++  AIconInfo^.hbmColor := HBITMAP(Color);
++  AIconInfo^.hbmMask := HBITMAP(Mask);
++end;
++
++function TFreePascalOSWidgetSet.DestroyIcon(Handle: HICON): Boolean;
++begin
++  Result := Handle <> 0;
++  if not Result then
++    Exit;
++  if Handle <= $10000 then
++    Result := DestroyCursor(Handle)
++  else if TObject(Handle) is TFposIcon then
++    TFposIcon(Handle).Free;
++end;
++
++{ Font families: every family installed in /lib/fonts. }
++
++function TFreePascalOSWidgetSet.EnumFontFamiliesEx(DC: HDC; lpLogFont: PLogFont; Callback: FontEnumExProc;
++  Lparam: LParam; Flags: dword): longint;
++const
++  StyleNames: array[0..3] of string = ('Regular', 'Bold', 'Italic', 'Bold Italic');
++var
++  Names: TStringArray;
++  Wanted: string;
++  Index, Style: Integer;
++  Font: TEnumLogFontEx;
++  Metric: TNewTextMetricEx;
++
++  procedure Fill(const Name: string; StyleIndex: Integer);
++  begin
++    FillChar(Font, SizeOf(Font), 0);
++    FillChar(Metric, SizeOf(Metric), 0);
++    StrPLCopy(@Font.elfLogFont.lfFaceName[0], Name, SizeOf(Font.elfLogFont.lfFaceName) - 1);
++    StrPLCopy(@Font.elfFullName[0], Name, SizeOf(Font.elfFullName) - 1);
++    StrPLCopy(@Font.elfStyle[0], StyleNames[StyleIndex], SizeOf(Font.elfStyle) - 1);
++    Font.elfLogFont.lfCharSet := DEFAULT_CHARSET;
++    if StyleIndex in [1, 3] then
++      Font.elfLogFont.lfWeight := FW_BOLD
++    else
++      Font.elfLogFont.lfWeight := FW_NORMAL;
++    Font.elfLogFont.lfItalic := Ord(StyleIndex >= 2);
++    if Pos('mono', LowerCase(Name)) > 0 then
++      Font.elfLogFont.lfPitchAndFamily := FIXED_PITCH or FF_MODERN
++    else
++      Font.elfLogFont.lfPitchAndFamily := VARIABLE_PITCH or FF_SWISS;
++    Metric.ntmentm.ntmFlags := 0;
++  end;
++
++begin
++  Result := 0;
++  if not Assigned(Callback) then
++    Exit;
++  Names := InstalledFamilyNames;
++  Wanted := '';
++  if lpLogFont <> nil then
++    Wanted := StrPas(@lpLogFont^.lfFaceName[0]);
++  for Index := 0 to High(Names) do
++  begin
++    if Wanted = '' then
++    begin
++      Fill(Names[Index], 0);
++      Result := Callback(Font, Metric, TRUETYPE_FONTTYPE, Lparam);
++      if Result = 0 then
++        Exit;
++    end
++    else if SameText(Wanted, Names[Index]) then
++      for Style := 0 to 3 do
++      begin
++        Fill(Names[Index], Style);
++        Result := Callback(Font, Metric, TRUETYPE_FONTTYPE, Lparam);
++        if Result = 0 then
++          Exit;
++      end;
++  end;
++end;
++
++{ The clipboard and the primary selection: libwindowing's, the formats
++  numbered by the display server (text/plain, image/png and
++  text/uri-list built in, others registered by name). }
++
++type
++  TFposClipboardOffer = class(TDataOffer)
++  protected
++    function Render(Format: LongWord): TBytes; override;
++  public
++    OnRequest: TClipboardRequestEvent;
++  end;
++
++function TFposClipboardOffer.Render(Format: LongWord): TBytes;
++var
++  Stream: TMemoryStream;
++begin
++  Result := nil;
++  if not Assigned(OnRequest) then
++    Exit;
++  Stream := TMemoryStream.Create;
++  try
++    OnRequest(Format, Stream);
++    SetLength(Result, Stream.Size);
++    if Stream.Size > 0 then
++      Move(Stream.Memory^, Result[0], Stream.Size);
++  finally
++    Stream.Free;
++  end;
++end;
++
++function TFreePascalOSWidgetSet.ClipboardFormatToMimeType(FormatID: TClipboardFormat): string;
++begin
++  Result := DataFormatName(FormatID);
++end;
++
++function TFreePascalOSWidgetSet.ClipboardRegisterFormat(const AMimeType: string): TClipboardFormat;
++begin
++  Result := DataFormatFromName(AMimeType);
++  if Result = 0 then
++    Result := RegisterDataFormat(AMimeType);
++end;
++
++function TFreePascalOSWidgetSet.ClipboardGetData(ClipboardType: TClipboardType; FormatID: TClipboardFormat;
++  Stream: TStream): boolean;
++var
++  Data: TBytes;
++begin
++  Data := nil;
++  case ClipboardType of
++    ctClipboard: Result := ReadClipboard(FormatID, Data);
++    ctPrimarySelection: Result := ReadPrimarySelection(FormatID, Data);
++  else
++    Result := False;
++  end;
++  if Result and (Length(Data) > 0) then
++    Stream.WriteBuffer(Data[0], Length(Data));
++end;
++
++function TFreePascalOSWidgetSet.ClipboardGetFormats(ClipboardType: TClipboardType; var Count: integer;
++  var List: PClipboardFormat): boolean;
++var
++  Bits: LongWord;
++  Format: LongWord;
++  Text: string;
++begin
++  Count := 0;
++  List := nil;
++  case ClipboardType of
++    ctClipboard:
++      Bits := ClipboardFormats;
++    ctPrimarySelection:
++      if ReadPrimarySelectionText(Text) and (Text <> '') then
++        Bits := DataFormatBit(DataFormatText)
++      else
++        Bits := 0;
++  else
++    Exit(False);
++  end;
++  GetMem(List, 32 * SizeOf(TClipboardFormat));
++  for Format := 1 to DataFormatLast do
++    if Bits and DataFormatBit(Format) <> 0 then
++    begin
++      List[Count] := Format;
++      Inc(Count);
++    end;
++  Result := True;
++end;
++
++function TFreePascalOSWidgetSet.ClipboardGetOwnerShip(ClipboardType: TClipboardType;
++  OnRequestProc: TClipboardRequestEvent; FormatCount: integer; Formats: PClipboardFormat): boolean;
++var
++  Offer: TFposClipboardOffer;
++  Index: Integer;
++begin
++  Result := True;
++  if (FormatCount = 0) or (Formats = nil) then
++  begin
++    case ClipboardType of
++      ctClipboard: if OwnsClipboard then ClearClipboard;
++      ctPrimarySelection: if OwnsPrimarySelection then ClearPrimarySelection;
++    end;
++    Exit;
++  end;
++  Offer := TFposClipboardOffer.Create;
++  Offer.OnRequest := OnRequestProc;
++  for Index := 0 to FormatCount - 1 do
++    if (Formats[Index] >= 1) and (Formats[Index] <= DataFormatLast) then
++      Offer.AddLater(Formats[Index]);
++  case ClipboardType of
++    ctClipboard: WriteClipboard(Offer);
++    ctPrimarySelection: WritePrimarySelection(Offer);
++  else
++    begin
++      Offer.Free;
++      Result := False;
++    end;
++  end;
++end;
++
++{ Frame controls: the system's button faces, check marks and arrows
++  (FposThemes); never the default, which asks the theme services, which
++  ask this again. }
++function TFreePascalOSWidgetSet.DrawFrameControl(DC: HDC; const Rect: TRect; uType, uState: Cardinal): Boolean;
++var
++  Context: TFposDeviceContext;
++begin
++  Context := ValidDC(DC);
++  Result := (Context <> nil) and DrawNativeFrameControl(Context, Rect, uType, uState);
++end;

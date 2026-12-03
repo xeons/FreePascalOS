@@ -1,0 +1,1650 @@
+--- /dev/null
++++ b/lcl/interfaces/freepascalos/fposwscomctrls.pp
+@@ -0,0 +1,1647 @@
++{
++ *****************************************************************************
++  This file is part of the Lazarus Component Library (LCL)
++
++  See the file COPYING.modifiedLGPL.txt, included in this distribution,
++  for details about the license.
++ *****************************************************************************
++
++  FposWSComCtrls: the common controls on FreePascalOS's own controls.
++
++  Page controls (and the tab control, which the LCL builds from one) are
++  libcontrols' TTabControl: each TTabSheet's own handle, a canvas
++  control, becomes a page (AdoptPage), placed by the tab control; the
++  LCL hears a tab chosen as TCN_SELCHANGING (which may refuse it) and
++  TCN_SELCHANGE. Status bars, list views, progress bars and track bars
++  are the native ones; the list view reports selection, focus and check
++  changes as LVN_ITEMCHANGED and header clicks as LVN_COLUMNCLICK.
++
++  The tree view, tool bar, up-down and header control are drawn by the
++  LCL on every widget set: they are canvas controls (FposWSControls'
++  TCustomControl).
++}
++unit FposWSComCtrls;
++
++{$mode objfpc}{$H+}
++
++interface
++
++uses
++  Drawing.Rectangles,
++  Windowing.Connection,
++  Controls.Base, Controls.Text, Controls.CanvasControl, Controls.TabControl, Controls.StatusBar,
++  Controls.ListItems, Controls.ListViewBase, Controls.ListView, Controls.ProgressBar, Controls.Slider,
++  Classes, SysUtils, Types, Math,
++  LCLType, LCLProc, LCLIntf, LMessages, LCLMessageGlue, Controls, Graphics, ComCtrls, ImgList,
++  WSControls, WSComCtrls, WSLCLClasses, WSProc,
++  FposProc, FposObjects, FposWidgets, FposWSControls;
++
++type
++  TNativeTabControl = Controls.TabControl.TTabControl;
++  TNativeListView = Controls.ListView.TListView;
++  TNativeListItem = Controls.ListItems.TListItem;
++
++  { A page control's widget: the LCL's client area is the pages' area. }
++  TFposTabWidget = class(TFposWidget)
++  private
++    FUpdating: Boolean;
++    FLastIndex: LongInt;
++    procedure NativeChange(Sender: TNativeControl);
++    function PageArea: TRect;
++  public
++    procedure HookEvents; override;
++    function DeliversPaint: Boolean; override;
++    function ClientOrigin: TPoint; override;
++    function GetClientRect: TRect; override;
++    function GetClientBounds: TRect; override;
++    function TabControl: TNativeTabControl;
++    { Sets the page without telling the LCL. }
++    procedure SetPageQuietly(Index: LongInt);
++  end;
++
++  { A tab sheet: placed and shown by its tab control. }
++  TFposPageWidget = class(TFposCanvasWidget)
++  private
++    procedure NativeResize(Sender: TNativeControl);
++  public
++    procedure HookEvents; override;
++    procedure SetBounds(ALeft, ATop, AWidth, AHeight: Integer); override;
++    procedure SetVisible(AVisible: Boolean); override;
++  end;
++
++  { A list view: what the LCL was last told of each row's state. }
++  TFposListViewWidget = class(TFposWidget)
++  private
++    FSelected: array of Boolean;
++    FFocused: LongInt;
++    FChecked: array of Boolean;
++    procedure NativeChange(Sender: TNativeControl);
++    procedure NativeItemChecked(Sender: TListViewBase; Index: LongInt);
++    procedure NativeColumnClick(Sender: TNativeListView; Column: LongInt);
++    procedure NativeRequestItem(Sender: TListViewBase; Index: LongInt; Item: TNativeListItem);
++    procedure Notify(Code: Integer; Item, SubItem: Integer; NewState, OldState, Changed: UINT);
++  public
++    procedure HookEvents; override;
++    function ListView: TNativeListView;
++    { The rows' states as the LCL now knows them. }
++    procedure Remember;
++    procedure RowInserted(Index: Integer);
++    procedure RowDeleted(Index: Integer);
++    { The native rows again from the LCL's items (after sorting). }
++    procedure RebuildRows;
++  end;
++
++  { TFposWSCustomPage }
++
++  TFposWSCustomPage = class(TWSCustomPage)
++  published
++    class function CreateHandle(const AWinControl: TWinControl; const AParams: TCreateParams): TLCLHandle; override;
++    class procedure UpdateProperties(const ACustomPage: TCustomPage); override;
++    class procedure SetText(const AWinControl: TWinControl; const AText: String); override;
++  end;
++
++  { TFposWSCustomTabControl }
++
++  TFposWSCustomTabControl = class(TWSCustomTabControl)
++  published
++    class function CreateHandle(const AWinControl: TWinControl; const AParams: TCreateParams): TLCLHandle; override;
++    class procedure AddPage(const ATabControl: TCustomTabControl; const AChild: TCustomPage;
++      const AIndex: integer); override;
++    class procedure MovePage(const ATabControl: TCustomTabControl; const AChild: TCustomPage;
++      const NewIndex: integer); override;
++    class procedure RemovePage(const ATabControl: TCustomTabControl; const AIndex: integer); override;
++    class function GetNotebookMinTabHeight(const AWinControl: TWinControl): integer; override;
++    class function GetNotebookMinTabWidth(const AWinControl: TWinControl): integer; override;
++    class function GetTabIndexAtPos(const ATabControl: TCustomTabControl; const AClientPos: TPoint): integer; override;
++    class function GetTabRect(const ATabControl: TCustomTabControl; const AIndex: Integer): TRect; override;
++    class function GetCapabilities: TCTabControlCapabilities; override;
++    class procedure SetPageIndex(const ATabControl: TCustomTabControl; const AIndex: integer); override;
++    class procedure SetTabCaption(const ATabControl: TCustomTabControl; const AChild: TCustomPage;
++      const AText: string); override;
++    class procedure SetTabPosition(const ATabControl: TCustomTabControl; const ATabPosition: TTabPosition); override;
++    class procedure ShowTabs(const ATabControl: TCustomTabControl; AShowTabs: boolean); override;
++    class procedure UpdateProperties(const ATabControl: TCustomTabControl); override;
++  end;
++
++  { TFposWSStatusBar }
++
++  TFposWSStatusBar = class(TWSStatusBar)
++  published
++    class function CreateHandle(const AWinControl: TWinControl; const AParams: TCreateParams): TLCLHandle; override;
++    class procedure PanelUpdate(const AStatusBar: TStatusBar; PanelIndex: integer); override;
++    class procedure SetPanelText(const AStatusBar: TStatusBar; PanelIndex: integer); override;
++    class procedure SetSizeGrip(const AStatusBar: TStatusBar; SizeGrip: Boolean); override;
++    class procedure Update(const AStatusBar: TStatusBar); override;
++    class procedure GetPreferredSize(const AWinControl: TWinControl; var PreferredWidth, PreferredHeight: integer;
++      WithThemeSpace: Boolean); override;
++  end;
++
++  { TFposWSCustomListView }
++
++  TFposWSCustomListView = class(TWSCustomListView)
++  published
++    class function CreateHandle(const AWinControl: TWinControl; const AParams: TCreateParams): TLCLHandle; override;
++    class procedure ColumnDelete(const ALV: TCustomListView; const AIndex: Integer); override;
++    class function ColumnGetWidth(const ALV: TCustomListView; const AIndex: Integer;
++      const AColumn: TListColumn): Integer; override;
++    class procedure ColumnInsert(const ALV: TCustomListView; const AIndex: Integer; const AColumn: TListColumn); override;
++    class procedure ColumnMove(const ALV: TCustomListView; const AOldIndex, ANewIndex: Integer;
++      const AColumn: TListColumn); override;
++    class procedure ColumnSetAlignment(const ALV: TCustomListView; const AIndex: Integer; const AColumn: TListColumn;
++      const AAlignment: TAlignment); override;
++    class procedure ColumnSetCaption(const ALV: TCustomListView; const AIndex: Integer; const AColumn: TListColumn;
++      const ACaption: String); override;
++    class procedure ColumnSetWidth(const ALV: TCustomListView; const AIndex: Integer; const AColumn: TListColumn;
++      const AWidth: Integer); override;
++    class procedure ColumnSetVisible(const ALV: TCustomListView; const AIndex: Integer; const AColumn: TListColumn;
++      const AVisible: Boolean); override;
++
++    class procedure ItemDelete(const ALV: TCustomListView; const AIndex: Integer); override;
++    class function ItemDisplayRect(const ALV: TCustomListView; const AIndex, ASubItem: Integer;
++      ACode: TDisplayCode): TRect; override;
++    class procedure ItemExchange(const ALV: TCustomListView; AItem: TListItem; const AIndex1, AIndex2: Integer); override;
++    class procedure ItemMove(const ALV: TCustomListView; AItem: TListItem; const AFromIndex, AToIndex: Integer); override;
++    class function ItemGetChecked(const ALV: TCustomListView; const AIndex: Integer;
++      const AItem: TListItem): Boolean; override;
++    class function ItemGetPosition(const ALV: TCustomListView; const AIndex: Integer): TPoint; override;
++    class function ItemGetState(const ALV: TCustomListView; const AIndex: Integer; const AItem: TListItem;
++      const AState: TListItemState; out AIsSet: Boolean): Boolean; override;
++    class procedure ItemInsert(const ALV: TCustomListView; const AIndex: Integer; const AItem: TListItem); override;
++    class procedure ItemSetChecked(const ALV: TCustomListView; const AIndex: Integer; const AItem: TListItem;
++      const AChecked: Boolean); override;
++    class procedure ItemSetImage(const ALV: TCustomListView; const AIndex: Integer; const AItem: TListItem;
++      const ASubIndex, AImageIndex: Integer); override;
++    class procedure ItemSetStateImage(const ALV: TCustomListView; const AIndex: Integer; const AItem: TListItem;
++      const ASubIndex, AStateImageIndex: Integer); override;
++    class procedure ItemSetState(const ALV: TCustomListView; const AIndex: Integer; const AItem: TListItem;
++      const AState: TListItemState; const AIsSet: Boolean); override;
++    class procedure ItemSetText(const ALV: TCustomListView; const AIndex: Integer; const AItem: TListItem;
++      const ASubIndex: Integer; const AText: String); override;
++    class procedure ItemShow(const ALV: TCustomListView; const AIndex: Integer; const AItem: TListItem;
++      const PartialOK: Boolean); override;
++    class procedure ItemUpdate(const ALV: TCustomListView; const AIndex: Integer; const AItem: TListItem); override;
++
++    class function GetBoundingRect(const ALV: TCustomListView): TRect; override;
++    class function GetFocused(const ALV: TCustomListView): Integer; override;
++    class function GetHitTestInfoAt(const ALV: TCustomListView; X, Y: Integer): THitTests; override;
++    class function GetItemAt(const ALV: TCustomListView; x, y: integer): Integer; override;
++    class function GetSelCount(const ALV: TCustomListView): Integer; override;
++    class function GetSelection(const ALV: TCustomListView): Integer; override;
++    class function GetTopItem(const ALV: TCustomListView): Integer; override;
++    class function GetVisibleRowCount(const ALV: TCustomListView): Integer; override;
++
++    class procedure SelectAll(const ALV: TCustomListView; const AIsSet: Boolean); override;
++    class procedure SetItemsCount(const ALV: TCustomListView; const AValue: Integer); override;
++    class procedure SetOwnerData(const ALV: TCustomListView; const AValue: Boolean); override;
++    class procedure SetProperty(const ALV: TCustomListView; const AProp: TListViewProperty;
++      const AIsSet: Boolean); override;
++    class procedure SetProperties(const ALV: TCustomListView; const AProps: TListViewProperties); override;
++    class procedure SetSort(const ALV: TCustomListView; const AType: TSortType; const AColumn: Integer;
++      const ASortDirection: TSortDirection); override;
++    class procedure SetViewStyle(const ALV: TCustomListView; const AValue: TViewStyle); override;
++  end;
++
++  { TFposWSProgressBar }
++
++  TFposWSProgressBar = class(TWSProgressBar)
++  published
++    class function CreateHandle(const AWinControl: TWinControl; const AParams: TCreateParams): TLCLHandle; override;
++    class procedure ApplyChanges(const AProgressBar: TCustomProgressBar); override;
++    class procedure SetPosition(const AProgressBar: TCustomProgressBar; const NewPosition: integer); override;
++    class procedure SetStyle(const AProgressBar: TCustomProgressBar; const NewStyle: TProgressBarStyle); override;
++  end;
++
++  { TFposWSTrackBar }
++
++  TFposWSTrackBar = class(TWSTrackBar)
++  published
++    class function CreateHandle(const AWinControl: TWinControl; const AParams: TCreateParams): TLCLHandle; override;
++    class procedure ApplyChanges(const ATrackBar: TCustomTrackBar); override;
++    class function GetPosition(const ATrackBar: TCustomTrackBar): integer; override;
++    class procedure SetOrientation(const ATrackBar: TCustomTrackBar;
++      const AOrientation: TTrackBarOrientation); override;
++    class procedure SetPosition(const ATrackBar: TCustomTrackBar; const NewPosition: integer); override;
++    class procedure SetTick(const ATrackBar: TCustomTrackBar; const ATick: integer); override;
++    class procedure SetTickStyle(const ATrackBar: TCustomTrackBar; const ATickStyle: TTickStyle); override;
++  end;
++
++implementation
++
++type
++  { The list view's own scrolling to a row (protected there). }
++  TListViewAccess = class(TNativeListView);
++
++  { The changes of a track bar reach the LCL as LM_CHANGED. }
++  TFposTrackBarWidget = class(TFposWidget)
++  private
++    procedure NativeChange(Sender: TNativeControl);
++  public
++    procedure HookEvents; override;
++  end;
++
++function AlignmentOf(Alignment: TAlignment): THorizontalAlignment;
++begin
++  case Alignment of
++    taRightJustify: Result := AlignTextRight;
++    taCenter: Result := AlignTextCenter;
++  else
++    Result := AlignTextLeft;
++  end;
++end;
++
++{ The window's scale for Scaled and Unscaled. }
++procedure UseScaleOf(Widget: TFposWidget);
++begin
++  if (Widget <> nil) and (Widget.Window <> nil) then
++    Widget.Window.PrepareToReceive;
++end;
++
++function WidgetOfControl(AControl: TWinControl): TFposWidget;
++begin
++  if AControl.HandleAllocated then
++    Result := WidgetOf(AControl.Handle)
++  else
++    Result := nil;
++end;
++
++{ A rectangle of a native control's own pixels in its widget's LCL client
++  coordinates. }
++function OwnToClient(Widget: TFposWidget; const R: TRectangle): TRect;
++var
++  Origin: TPoint;
++begin
++  Origin := Widget.ClientOrigin;
++  Result := Types.Rect(R.Left - Origin.X, R.Top - Origin.Y, R.Right - Origin.X, R.Bottom - Origin.Y);
++end;
++
++{ TFposTabWidget }
++
++function TFposTabWidget.TabControl: TNativeTabControl;
++begin
++  Result := TNativeTabControl(Native);
++end;
++
++procedure TFposTabWidget.HookEvents;
++begin
++  inherited HookEvents;
++  Native.OnChange := @NativeChange;
++end;
++
++function TFposTabWidget.DeliversPaint: Boolean;
++begin
++  Result := False;
++end;
++
++function TFposTabWidget.PageArea: TRect;
++var
++  Page, Own: TRectangle;
++begin
++  Own := Native.PixelBounds;
++  if TabControl.PageCount > 0 then
++  begin
++    Page := TabControl.Pages[0].PixelBounds;
++    Result := Types.Rect(Page.Left - Own.Left, Page.Top - Own.Top, Page.Right - Own.Left, Page.Bottom - Own.Top);
++    if (Result.Right > Result.Left) and (Result.Bottom > Result.Top) then
++      Exit;
++  end;
++  { No page laid out yet: where one would go. }
++  UseScaleOf(Self);
++  if TabControl.ShowTabs then
++    Result := Types.Rect(Scaled(3), Scaled(27), RectangleWidth(Own) - Scaled(3), RectangleHeight(Own) - Scaled(3))
++  else
++    Result := Types.Rect(0, 0, RectangleWidth(Own), RectangleHeight(Own));
++  if Result.Right < Result.Left then
++    Result.Right := Result.Left;
++  if Result.Bottom < Result.Top then
++    Result.Bottom := Result.Top;
++end;
++
++function TFposTabWidget.ClientOrigin: TPoint;
++begin
++  Result := PageArea.TopLeft;
++end;
++
++function TFposTabWidget.GetClientRect: TRect;
++var
++  Area: TRect;
++begin
++  Area := PageArea;
++  Result := Types.Rect(0, 0, Area.Right - Area.Left, Area.Bottom - Area.Top);
++end;
++
++function TFposTabWidget.GetClientBounds: TRect;
++begin
++  Result := PageArea;
++end;
++
++procedure TFposTabWidget.SetPageQuietly(Index: LongInt);
++begin
++  FUpdating := True;
++  try
++    TabControl.PageIndex := Index;
++  finally
++    FUpdating := False;
++  end;
++  FLastIndex := TabControl.PageIndex;
++end;
++
++procedure TFposTabWidget.NativeChange(Sender: TNativeControl);
++var
++  Message: TLMNotify;
++  Header: TNMHdr;
++  Chosen: LongInt;
++  Owner: TCustomTabControl;
++begin
++  if FUpdating or not IsValidWidget(Self) then
++    Exit;
++  Owner := TCustomTabControl(LCLObject);
++  Chosen := TabControl.PageIndex;
++  FillChar(Header, SizeOf(Header), 0);
++  Header.hwndFrom := HWND(Self);
++  Header.idFrom := Owner.TabToPageIndex(Chosen);
++  FillChar(Message, SizeOf(Message), 0);
++  Message.Msg := CN_NOTIFY;
++  Message.NMHdr := @Header;
++  { The LCL may refuse the change (OnChanging). }
++  Header.code := TCN_SELCHANGING;
++  Message.Result := 0;
++  DeliverMessage(Owner, Message);
++  if Message.Result <> 0 then
++  begin
++    SetPageQuietly(FLastIndex);
++    Exit;
++  end;
++  Header.code := TCN_SELCHANGE;
++  Header.idFrom := Owner.TabToPageIndex(Chosen);
++  Message.Result := 0;
++  DeliverMessage(Owner, Message);
++  FLastIndex := Chosen;
++end;
++
++{ TFposPageWidget }
++
++procedure TFposPageWidget.HookEvents;
++begin
++  inherited HookEvents;
++  Native.OnResize := @NativeResize;
++end;
++
++procedure TFposPageWidget.NativeResize(Sender: TNativeControl);
++var
++  Client: TRect;
++begin
++  if not IsValidWidget(Self) or (csDestroying in LCLObject.ComponentState) then
++    Exit;
++  Client := GetClientRect;
++  { The tab control placed the page: the LCL lays its children out in
++    it. }
++  if (LCLObject.Width <> RectangleWidth(Native.PixelBounds)) or
++    (LCLObject.Height <> RectangleHeight(Native.PixelBounds)) then
++    LCLSendSizeMsg(LCLObject, RectangleWidth(Native.PixelBounds), RectangleHeight(Native.PixelBounds),
++      SIZE_RESTORED)
++  else if (LCLObject.ClientWidth <> Client.Right) or (LCLObject.ClientHeight <> Client.Bottom) then
++    LCLObject.InvalidateClientRectCache(True);
++end;
++
++procedure TFposPageWidget.SetBounds(ALeft, ATop, AWidth, AHeight: Integer);
++begin
++  { The tab control places its pages. A page not adopted yet is placed
++    as the LCL says. }
++  if (Native.Parent is TNativeTabControl) then
++    Exit;
++  inherited SetBounds(ALeft, ATop, AWidth, AHeight);
++end;
++
++procedure TFposPageWidget.SetVisible(AVisible: Boolean);
++begin
++  { The tab control shows the chosen page. }
++  if not (Native.Parent is TNativeTabControl) then
++    inherited SetVisible(AVisible);
++end;
++
++{ TFposWSCustomPage }
++
++class function TFposWSCustomPage.CreateHandle(const AWinControl: TWinControl;
++  const AParams: TCreateParams): TLCLHandle;
++var
++  Widget: TFposWidget;
++  Page: TCanvasControl;
++begin
++  Page := CreateCanvasControl(AWinControl, AParams);
++  Page.Border := CanvasBorderNone;
++  Page.CanFocus := False;
++  Widget := TFposPageWidget.Create(AWinControl, Page);
++  Page.Text := AWinControl.Caption;
++  TFposWSWinControl.SetupWidget(Widget, AParams);
++  Result := TLCLHandle(Widget);
++end;
++
++class procedure TFposWSCustomPage.UpdateProperties(const ACustomPage: TCustomPage);
++begin
++  if ACustomPage.HandleAllocated then
++    WidgetOf(ACustomPage.Handle).Native.Text := ACustomPage.Caption;
++end;
++
++class procedure TFposWSCustomPage.SetText(const AWinControl: TWinControl; const AText: String);
++begin
++  { A page's text is its tab's caption. }
++  if AWinControl.HandleAllocated then
++    WidgetOf(AWinControl.Handle).Native.Text := AText;
++end;
++
++{ TFposWSCustomTabControl }
++
++function TabWidget(const ATabControl: TWinControl): TFposTabWidget;
++var
++  Widget: TFposWidget;
++begin
++  Result := nil;
++  Widget := WidgetOfControl(ATabControl);
++  if Widget is TFposTabWidget then
++    Result := TFposTabWidget(Widget);
++end;
++
++class function TFposWSCustomTabControl.CreateHandle(const AWinControl: TWinControl;
++  const AParams: TCreateParams): TLCLHandle;
++var
++  Widget: TFposTabWidget;
++  Tabs: TNativeTabControl;
++begin
++  Tabs := TNativeTabControl.Create(ParentClientControl(AParams, AWinControl));
++  Widget := TFposTabWidget.Create(AWinControl, Tabs);
++  Widget.FLastIndex := -1;
++  case TCustomTabControl(AWinControl).TabPosition of
++    tpBottom: Tabs.TabSide := TabSideBottom;
++    tpLeft: Tabs.TabSide := TabSideLeft;
++    tpRight: Tabs.TabSide := TabSideRight;
++  end;
++  TFposWSWinControl.SetupWidget(Widget, AParams);
++  Result := TLCLHandle(Widget);
++end;
++
++class procedure TFposWSCustomTabControl.AddPage(const ATabControl: TCustomTabControl; const AChild: TCustomPage;
++  const AIndex: integer);
++var
++  Widget: TFposTabWidget;
++  Page: TFposWidget;
++begin
++  Widget := TabWidget(ATabControl);
++  if Widget = nil then
++    Exit;
++  Page := WidgetOfControl(AChild);
++  if Page = nil then
++    Page := WidgetOf(AChild.Handle);
++  Widget.FUpdating := True;
++  try
++    Page.Native.Text := AChild.Caption;
++    Widget.TabControl.AdoptPage(Page.Native, AIndex);
++    Page.Native.Visible := Widget.TabControl.PageIndex = AIndex;
++    if Widget.TabControl.PageIndex < 0 then
++      Widget.TabControl.PageIndex := 0;
++  finally
++    Widget.FUpdating := False;
++  end;
++  Widget.FLastIndex := Widget.TabControl.PageIndex;
++end;
++
++class procedure TFposWSCustomTabControl.MovePage(const ATabControl: TCustomTabControl; const AChild: TCustomPage;
++  const NewIndex: integer);
++var
++  Widget: TFposTabWidget;
++  Index: LongInt;
++  Page: TFposWidget;
++begin
++  Widget := TabWidget(ATabControl);
++  Page := WidgetOfControl(AChild);
++  if (Widget = nil) or (Page = nil) then
++    Exit;
++  for Index := 0 to Widget.TabControl.PageCount - 1 do
++    if Widget.TabControl.Pages[Index] = Page.Native then
++    begin
++      Widget.FUpdating := True;
++      try
++        Widget.TabControl.MovePage(Index, NewIndex);
++      finally
++        Widget.FUpdating := False;
++      end;
++      Widget.FLastIndex := Widget.TabControl.PageIndex;
++      Exit;
++    end;
++end;
++
++class procedure TFposWSCustomTabControl.RemovePage(const ATabControl: TCustomTabControl; const AIndex: integer);
++var
++  Widget: TFposTabWidget;
++begin
++  Widget := TabWidget(ATabControl);
++  if (Widget = nil) or (AIndex < 0) or (AIndex >= Widget.TabControl.PageCount) then
++    Exit;
++  Widget.FUpdating := True;
++  try
++    { The page stays a (hidden) child; the LCL frees or moves its handle. }
++    Widget.TabControl.RemovePage(AIndex);
++  finally
++    Widget.FUpdating := False;
++  end;
++  Widget.FLastIndex := Widget.TabControl.PageIndex;
++end;
++
++class function TFposWSCustomTabControl.GetNotebookMinTabHeight(const AWinControl: TWinControl): integer;
++var
++  Widget: TFposTabWidget;
++begin
++  Widget := TabWidget(AWinControl);
++  if Widget = nil then
++    Exit(inherited GetNotebookMinTabHeight(AWinControl));
++  Result := Widget.PageArea.Top + Widget.Native.PixelBounds.Bottom - Widget.Native.PixelBounds.Top -
++    Widget.PageArea.Bottom;
++end;
++
++class function TFposWSCustomTabControl.GetNotebookMinTabWidth(const AWinControl: TWinControl): integer;
++begin
++  Result := inherited GetNotebookMinTabWidth(AWinControl);
++end;
++
++class function TFposWSCustomTabControl.GetTabIndexAtPos(const ATabControl: TCustomTabControl;
++  const AClientPos: TPoint): integer;
++var
++  Widget: TFposTabWidget;
++  Origin: TPoint;
++begin
++  Result := -1;
++  Widget := TabWidget(ATabControl);
++  if Widget = nil then
++    Exit;
++  Origin := Widget.ClientOrigin;
++  Result := Widget.TabControl.TabIndexAt(AClientPos.X + Origin.X, AClientPos.Y + Origin.Y);
++  if Result >= 0 then
++    Result := ATabControl.TabToPageIndex(Result);
++end;
++
++class function TFposWSCustomTabControl.GetTabRect(const ATabControl: TCustomTabControl; const AIndex: Integer): TRect;
++var
++  Widget: TFposTabWidget;
++  Index: Integer;
++begin
++  Result := Types.Rect(-1, -1, -1, -1);
++  Widget := TabWidget(ATabControl);
++  if Widget = nil then
++    Exit;
++  Index := ATabControl.PageToTabIndex(AIndex);
++  if (Index < 0) or (Index >= Widget.TabControl.PageCount) then
++    Exit;
++  Result := OwnToClient(Widget, Widget.TabControl.TabBounds(Index));
++end;
++
++class function TFposWSCustomTabControl.GetCapabilities: TCTabControlCapabilities;
++begin
++  Result := [];
++end;
++
++class procedure TFposWSCustomTabControl.SetPageIndex(const ATabControl: TCustomTabControl; const AIndex: integer);
++var
++  Widget: TFposTabWidget;
++  Index: Integer;
++begin
++  Widget := TabWidget(ATabControl);
++  if Widget = nil then
++    Exit;
++  Index := ATabControl.PageToTabIndex(AIndex);
++  if Index >= 0 then
++    Widget.SetPageQuietly(Index);
++end;
++
++class procedure TFposWSCustomTabControl.SetTabCaption(const ATabControl: TCustomTabControl;
++  const AChild: TCustomPage; const AText: string);
++var
++  Page: TFposWidget;
++begin
++  Page := WidgetOfControl(AChild);
++  if Page <> nil then
++    Page.Native.Text := AText;
++  if TabWidget(ATabControl) <> nil then
++    TabWidget(ATabControl).Native.Invalidate;
++end;
++
++class procedure TFposWSCustomTabControl.SetTabPosition(const ATabControl: TCustomTabControl;
++  const ATabPosition: TTabPosition);
++var
++  Widget: TFposTabWidget;
++begin
++  Widget := TabWidget(ATabControl);
++  if Widget = nil then
++    Exit;
++  case ATabPosition of
++    tpBottom: Widget.TabControl.TabSide := TabSideBottom;
++    tpLeft: Widget.TabControl.TabSide := TabSideLeft;
++    tpRight: Widget.TabControl.TabSide := TabSideRight;
++  else
++    Widget.TabControl.TabSide := TabSideTop;
++  end;
++  ATabControl.InvalidateClientRectCache(True);
++end;
++
++class procedure TFposWSCustomTabControl.ShowTabs(const ATabControl: TCustomTabControl; AShowTabs: boolean);
++var
++  Widget: TFposTabWidget;
++begin
++  Widget := TabWidget(ATabControl);
++  if Widget = nil then
++    Exit;
++  Widget.TabControl.ShowTabs := AShowTabs;
++  ATabControl.InvalidateClientRectCache(True);
++end;
++
++class procedure TFposWSCustomTabControl.UpdateProperties(const ATabControl: TCustomTabControl);
++begin
++  SetTabPosition(ATabControl, ATabControl.TabPosition);
++  ShowTabs(ATabControl, ATabControl.ShowTabs);
++end;
++
++{ TFposWSStatusBar }
++
++function StatusBarOf(const AStatusBar: TStatusBar): Controls.StatusBar.TStatusBar;
++var
++  Widget: TFposWidget;
++begin
++  Result := nil;
++  Widget := WidgetOfControl(AStatusBar);
++  if (Widget <> nil) and (Widget.Native is Controls.StatusBar.TStatusBar) then
++    Result := Controls.StatusBar.TStatusBar(Widget.Native);
++end;
++
++class function TFposWSStatusBar.CreateHandle(const AWinControl: TWinControl;
++  const AParams: TCreateParams): TLCLHandle;
++var
++  Widget: TFposWidget;
++begin
++  Widget := TFposWidget.Create(AWinControl,
++    Controls.StatusBar.TStatusBar.Create(ParentClientControl(AParams, AWinControl)));
++  TFposWSWinControl.SetupWidget(Widget, AParams);
++  Result := TLCLHandle(Widget);
++  Update(TStatusBar(AWinControl));
++end;
++
++class procedure TFposWSStatusBar.Update(const AStatusBar: TStatusBar);
++var
++  Bar: Controls.StatusBar.TStatusBar;
++  Widths: array of LongInt;
++  Index: Integer;
++begin
++  Bar := StatusBarOf(AStatusBar);
++  if Bar = nil then
++    Exit;
++  UseScaleOf(WidgetOfControl(AStatusBar));
++  Bar.ShowsSimpleText := AStatusBar.SimplePanel or (AStatusBar.Panels.Count = 0);
++  Bar.SimpleText := AStatusBar.SimpleText;
++  if AStatusBar.Panels.Count > 0 then
++  begin
++    SetLength(Widths, AStatusBar.Panels.Count);
++    for Index := 0 to AStatusBar.Panels.Count - 1 do
++      Widths[Index] := Unscaled(AStatusBar.Panels[Index].Width);
++    Bar.SetPanels(Widths);
++    for Index := 0 to AStatusBar.Panels.Count - 1 do
++    begin
++      Bar.PanelText[Index] := AStatusBar.Panels[Index].Text;
++      Bar.PanelAlignment[Index] := AlignmentOf(AStatusBar.Panels[Index].Alignment);
++    end;
++  end;
++  Bar.ShowsSizeGrip := AStatusBar.SizeGrip;
++end;
++
++class procedure TFposWSStatusBar.PanelUpdate(const AStatusBar: TStatusBar; PanelIndex: integer);
++begin
++  Update(AStatusBar);
++end;
++
++class procedure TFposWSStatusBar.SetPanelText(const AStatusBar: TStatusBar; PanelIndex: integer);
++var
++  Bar: Controls.StatusBar.TStatusBar;
++begin
++  Bar := StatusBarOf(AStatusBar);
++  if Bar = nil then
++    Exit;
++  if AStatusBar.SimplePanel or (PanelIndex < 0) then
++    Bar.SimpleText := AStatusBar.SimpleText
++  else if PanelIndex < Bar.PanelCount then
++    Bar.PanelText[PanelIndex] := AStatusBar.Panels[PanelIndex].Text
++  else
++    Update(AStatusBar);
++end;
++
++class procedure TFposWSStatusBar.SetSizeGrip(const AStatusBar: TStatusBar; SizeGrip: Boolean);
++var
++  Bar: Controls.StatusBar.TStatusBar;
++begin
++  Bar := StatusBarOf(AStatusBar);
++  if Bar <> nil then
++    Bar.ShowsSizeGrip := SizeGrip;
++end;
++
++class procedure TFposWSStatusBar.GetPreferredSize(const AWinControl: TWinControl; var PreferredWidth,
++  PreferredHeight: integer; WithThemeSpace: Boolean);
++begin
++  TFposWSWinControl.GetPreferredSize(AWinControl, PreferredWidth, PreferredHeight, WithThemeSpace);
++end;
++
++{ TFposListViewWidget }
++
++function TFposListViewWidget.ListView: TNativeListView;
++begin
++  Result := TNativeListView(Native);
++end;
++
++procedure TFposListViewWidget.HookEvents;
++begin
++  inherited HookEvents;
++  ListView.OnChange := @NativeChange;
++  ListView.OnItemChecked := @NativeItemChecked;
++  ListView.OnColumnClick := @NativeColumnClick;
++  ListView.OnRequestItem := @NativeRequestItem;
++end;
++
++procedure TFposListViewWidget.Notify(Code: Integer; Item, SubItem: Integer; NewState, OldState, Changed: UINT);
++var
++  Message: TLMNotify;
++  ListNotice: TNMListView;
++begin
++  FillChar(ListNotice, SizeOf(ListNotice), 0);
++  ListNotice.hdr.hwndFrom := HWND(Self);
++  ListNotice.hdr.code := Code;
++  ListNotice.iItem := Item;
++  ListNotice.iSubItem := SubItem;
++  ListNotice.uNewState := NewState;
++  ListNotice.uOldState := OldState;
++  ListNotice.uChanged := Changed;
++  FillChar(Message, SizeOf(Message), 0);
++  Message.Msg := CN_NOTIFY;
++  Message.NMHdr := @ListNotice.hdr;
++  DeliverMessage(LCLObject, Message);
++end;
++
++procedure TFposListViewWidget.Remember;
++var
++  Index: Integer;
++begin
++  SetLength(FSelected, ListView.RowCount);
++  SetLength(FChecked, ListView.RowCount);
++  if ListView.OwnerData then
++  begin
++    for Index := 0 to High(FSelected) do
++    begin
++      FSelected[Index] := False;
++      FChecked[Index] := False;
++    end;
++  end
++  else
++    for Index := 0 to High(FSelected) do
++    begin
++      FSelected[Index] := ListView.Selected[Index];
++      FChecked[Index] := ListView.Items[Index].Checked;
++    end;
++  FFocused := ListView.ItemIndex;
++end;
++
++procedure TFposListViewWidget.RowInserted(Index: Integer);
++var
++  Row: Integer;
++begin
++  SetLength(FSelected, Length(FSelected) + 1);
++  SetLength(FChecked, Length(FChecked) + 1);
++  for Row := High(FSelected) downto Index + 1 do
++  begin
++    FSelected[Row] := FSelected[Row - 1];
++    FChecked[Row] := FChecked[Row - 1];
++  end;
++  if Index <= High(FSelected) then
++  begin
++    FSelected[Index] := False;
++    FChecked[Index] := False;
++  end;
++  if FFocused >= Index then
++    Inc(FFocused);
++end;
++
++procedure TFposListViewWidget.RowDeleted(Index: Integer);
++var
++  Row: Integer;
++begin
++  if (Index < 0) or (Index > High(FSelected)) then
++    Exit;
++  for Row := Index to High(FSelected) - 1 do
++  begin
++    FSelected[Row] := FSelected[Row + 1];
++    FChecked[Row] := FChecked[Row + 1];
++  end;
++  SetLength(FSelected, Length(FSelected) - 1);
++  SetLength(FChecked, Length(FChecked) - 1);
++  if FFocused = Index then
++    FFocused := -1
++  else if FFocused > Index then
++    Dec(FFocused);
++end;
++
++procedure TFposListViewWidget.NativeChange(Sender: TNativeControl);
++var
++  Index, Count: Integer;
++  NowSelected, NowFocused: Boolean;
++  OldState, NewState: UINT;
++begin
++  if not IsValidWidget(Self) or (csDestroying in LCLObject.ComponentState) then
++    Exit;
++  Count := ListView.RowCount;
++  if Length(FSelected) <> Count then
++  begin
++    SetLength(FSelected, Count);
++    SetLength(FChecked, Count);
++  end;
++  for Index := 0 to Count - 1 do
++  begin
++    if ListView.OwnerData then
++      NowSelected := ListView.Selected[Index]
++    else
++      NowSelected := ListView.Items[Index].Selected;
++    NowFocused := ListView.ItemIndex = Index;
++    if (NowSelected = FSelected[Index]) and (NowFocused = (FFocused = Index)) then
++      Continue;
++    OldState := 0;
++    NewState := 0;
++    if FSelected[Index] then
++      OldState := OldState or LVIS_SELECTED;
++    if FFocused = Index then
++      OldState := OldState or LVIS_FOCUSED;
++    if NowSelected then
++      NewState := NewState or LVIS_SELECTED;
++    if NowFocused then
++      NewState := NewState or LVIS_FOCUSED;
++    FSelected[Index] := NowSelected;
++    Notify(LVN_ITEMCHANGED, Index, 0, NewState, OldState, LVIF_STATE);
++    if not IsValidWidget(Self) then
++      Exit;
++  end;
++  FFocused := ListView.ItemIndex;
++end;
++
++procedure TFposListViewWidget.NativeItemChecked(Sender: TListViewBase; Index: LongInt);
++var
++  State: UINT;
++begin
++  State := 0;
++  if (Index >= 0) and (Index <= High(FSelected)) and FSelected[Index] then
++    State := LVIS_SELECTED;
++  if (Index >= 0) and (Index <= High(FChecked)) then
++    FChecked[Index] := ListView.Items[Index].Checked;
++  Notify(LVN_ITEMCHANGED, Index, 0, State, State, LVIF_STATE);
++end;
++
++procedure TFposListViewWidget.NativeColumnClick(Sender: TNativeListView; Column: LongInt);
++begin
++  Notify(LVN_COLUMNCLICK, -1, Column, 0, 0, 0);
++end;
++
++procedure TFposListViewWidget.NativeRequestItem(Sender: TListViewBase; Index: LongInt; Item: TNativeListItem);
++var
++  Source: TListItem;
++  SubIndex: Integer;
++begin
++  { The LCL's OnData fills its item; its texts become the row's. }
++  Source := TCustomListView(LCLObject).Items[Index];
++  if Source = nil then
++    Exit;
++  Item.Cells[0] := Source.Caption;
++  for SubIndex := 0 to Source.SubItems.Count - 1 do
++    Item.Cells[SubIndex + 1] := Source.SubItems[SubIndex];
++  Item.ImageIndex := Source.ImageIndex;
++  Item.StateIndex := Source.StateIndex;
++end;
++
++procedure TFposListViewWidget.RebuildRows;
++var
++  Owner: TCustomListView;
++  Index, SubIndex: Integer;
++  Source: TListItem;
++  Texts: array of string;
++begin
++  Owner := TCustomListView(LCLObject);
++  if Owner.OwnerData then
++  begin
++    ListView.RefreshItems(0, ListView.RowCount - 1);
++    Exit;
++  end;
++  ListView.Clear;
++  for Index := 0 to Owner.Items.Count - 1 do
++  begin
++    Source := Owner.Items[Index];
++    SetLength(Texts, Source.SubItems.Count + 1);
++    Texts[0] := Source.Caption;
++    for SubIndex := 0 to Source.SubItems.Count - 1 do
++      Texts[SubIndex + 1] := Source.SubItems[SubIndex];
++    ListView.AddRow(Texts);
++    ListView.Items[Index].ImageIndex := Source.ImageIndex;
++    ListView.Items[Index].StateIndex := Source.StateIndex;
++    ListView.Items[Index].Checked := Source.Checked;
++    ListView.Items[Index].Selected := Source.Selected;
++  end;
++  if Owner.ItemFocused <> nil then
++    ListView.ItemIndex := Owner.ItemFocused.Index;
++  Remember;
++end;
++
++{ TFposWSCustomListView }
++
++function ListWidget(const ALV: TCustomListView): TFposListViewWidget;
++var
++  Widget: TFposWidget;
++begin
++  Result := nil;
++  Widget := WidgetOfControl(ALV);
++  if Widget is TFposListViewWidget then
++    Result := TFposListViewWidget(Widget);
++end;
++
++class function TFposWSCustomListView.CreateHandle(const AWinControl: TWinControl;
++  const AParams: TCreateParams): TLCLHandle;
++var
++  Widget: TFposListViewWidget;
++  List: TNativeListView;
++begin
++  List := TNativeListView.Create(ParentClientControl(AParams, AWinControl));
++  { The LCL sorts its items itself (SortType, OnCompare). }
++  List.SortOnHeaderClick := False;
++  Widget := TFposListViewWidget.Create(AWinControl, List);
++  Widget.FFocused := -1;
++  TFposWSWinControl.SetupWidget(Widget, AParams);
++  Result := TLCLHandle(Widget);
++end;
++
++class procedure TFposWSCustomListView.ColumnDelete(const ALV: TCustomListView; const AIndex: Integer);
++var
++  Widget: TFposListViewWidget;
++begin
++  Widget := ListWidget(ALV);
++  if Widget <> nil then
++    Widget.ListView.DeleteColumn(AIndex);
++end;
++
++class function TFposWSCustomListView.ColumnGetWidth(const ALV: TCustomListView; const AIndex: Integer;
++  const AColumn: TListColumn): Integer;
++var
++  Widget: TFposListViewWidget;
++begin
++  Widget := ListWidget(ALV);
++  if (Widget = nil) or (AIndex < 0) or (AIndex >= Widget.ListView.ColumnCount) then
++    Exit(AColumn.Width);
++  UseScaleOf(Widget);
++  Result := Scaled(Widget.ListView.ColumnWidth(AIndex));
++end;
++
++class procedure TFposWSCustomListView.ColumnInsert(const ALV: TCustomListView; const AIndex: Integer;
++  const AColumn: TListColumn);
++var
++  Widget: TFposListViewWidget;
++  Width: Integer;
++begin
++  Widget := ListWidget(ALV);
++  if Widget = nil then
++    Exit;
++  UseScaleOf(Widget);
++  Width := AColumn.Width;
++  if Width <= 0 then
++    Width := 50;
++  if not AColumn.Visible then
++    Width := 0;
++  Widget.ListView.InsertColumn(AIndex, AColumn.Caption, Unscaled(Width));
++  Widget.ListView.ColumnAlignment[AIndex] := AlignmentOf(AColumn.Alignment);
++end;
++
++class procedure TFposWSCustomListView.ColumnMove(const ALV: TCustomListView; const AOldIndex, ANewIndex: Integer;
++  const AColumn: TListColumn);
++var
++  Widget: TFposListViewWidget;
++  Width: Integer;
++begin
++  Widget := ListWidget(ALV);
++  if (Widget = nil) or (AOldIndex = ANewIndex) then
++    Exit;
++  Width := Widget.ListView.ColumnWidth(AOldIndex);
++  Widget.ListView.DeleteColumn(AOldIndex);
++  Widget.ListView.InsertColumn(ANewIndex, AColumn.Caption, Width);
++  Widget.ListView.ColumnAlignment[ANewIndex] := AlignmentOf(AColumn.Alignment);
++end;
++
++class procedure TFposWSCustomListView.ColumnSetAlignment(const ALV: TCustomListView; const AIndex: Integer;
++  const AColumn: TListColumn; const AAlignment: TAlignment);
++var
++  Widget: TFposListViewWidget;
++begin
++  Widget := ListWidget(ALV);
++  if Widget <> nil then
++    Widget.ListView.ColumnAlignment[AIndex] := AlignmentOf(AAlignment);
++end;
++
++class procedure TFposWSCustomListView.ColumnSetCaption(const ALV: TCustomListView; const AIndex: Integer;
++  const AColumn: TListColumn; const ACaption: String);
++var
++  Widget: TFposListViewWidget;
++begin
++  Widget := ListWidget(ALV);
++  if Widget <> nil then
++    Widget.ListView.ColumnCaption[AIndex] := ACaption;
++end;
++
++class procedure TFposWSCustomListView.ColumnSetWidth(const ALV: TCustomListView; const AIndex: Integer;
++  const AColumn: TListColumn; const AWidth: Integer);
++var
++  Widget: TFposListViewWidget;
++begin
++  Widget := ListWidget(ALV);
++  if Widget = nil then
++    Exit;
++  UseScaleOf(Widget);
++  Widget.ListView.SetColumnWidth(AIndex, Unscaled(AWidth));
++end;
++
++class procedure TFposWSCustomListView.ColumnSetVisible(const ALV: TCustomListView; const AIndex: Integer;
++  const AColumn: TListColumn; const AVisible: Boolean);
++var
++  Widget: TFposListViewWidget;
++begin
++  Widget := ListWidget(ALV);
++  if Widget = nil then
++    Exit;
++  UseScaleOf(Widget);
++  if AVisible then
++    Widget.ListView.SetColumnWidth(AIndex, Unscaled(Max(AColumn.Width, 50)))
++  else
++    Widget.ListView.SetColumnWidth(AIndex, 0);
++end;
++
++class procedure TFposWSCustomListView.ItemDelete(const ALV: TCustomListView; const AIndex: Integer);
++var
++  Widget: TFposListViewWidget;
++begin
++  Widget := ListWidget(ALV);
++  if Widget = nil then
++    Exit;
++  Widget.RowDeleted(AIndex);
++  Widget.ListView.DeleteRow(AIndex);
++end;
++
++class function TFposWSCustomListView.ItemDisplayRect(const ALV: TCustomListView; const AIndex, ASubItem: Integer;
++  ACode: TDisplayCode): TRect;
++var
++  Widget: TFposListViewWidget;
++  Bounds: TRectangle;
++  Left, Column: Integer;
++begin
++  Result := Types.Rect(0, 0, 0, 0);
++  Widget := ListWidget(ALV);
++  if (Widget = nil) or (AIndex < 0) or (AIndex >= Widget.ListView.RowCount) then
++    Exit;
++  case ACode of
++    drIcon: Bounds := Widget.ListView.IconBounds(AIndex);
++    drLabel: Bounds := Widget.ListView.CaptionBounds(AIndex);
++  else
++    Bounds := Widget.ListView.ItemBounds(AIndex);
++  end;
++  if (ASubItem > 0) and (Widget.ListView.ViewMode = ViewDetails) then
++  begin
++    { A sub-item's cell: the columns before it across. }
++    UseScaleOf(Widget);
++    Bounds := Widget.ListView.ItemBounds(AIndex);
++    Left := Bounds.Left;
++    for Column := 0 to Min(ASubItem, Widget.ListView.ColumnCount) - 1 do
++      Inc(Left, Scaled(Widget.ListView.ColumnWidth(Column)));
++    Bounds.Left := Left;
++    if ASubItem < Widget.ListView.ColumnCount then
++      Bounds.Right := Left + Scaled(Widget.ListView.ColumnWidth(ASubItem));
++  end;
++  Result := OwnToClient(Widget, Bounds);
++end;
++
++class procedure TFposWSCustomListView.ItemExchange(const ALV: TCustomListView; AItem: TListItem; const AIndex1,
++  AIndex2: Integer);
++var
++  Widget: TFposListViewWidget;
++begin
++  Widget := ListWidget(ALV);
++  if Widget <> nil then
++    Widget.RebuildRows;
++end;
++
++class procedure TFposWSCustomListView.ItemMove(const ALV: TCustomListView; AItem: TListItem; const AFromIndex,
++  AToIndex: Integer);
++var
++  Widget: TFposListViewWidget;
++begin
++  Widget := ListWidget(ALV);
++  if Widget <> nil then
++    Widget.RebuildRows;
++end;
++
++class function TFposWSCustomListView.ItemGetChecked(const ALV: TCustomListView; const AIndex: Integer;
++  const AItem: TListItem): Boolean;
++var
++  Widget: TFposListViewWidget;
++begin
++  Widget := ListWidget(ALV);
++  if (Widget = nil) or (AIndex < 0) or (AIndex >= Widget.ListView.RowCount) then
++    Exit(False);
++  Result := Widget.ListView.Items[AIndex].Checked;
++end;
++
++class function TFposWSCustomListView.ItemGetPosition(const ALV: TCustomListView; const AIndex: Integer): TPoint;
++var
++  Widget: TFposListViewWidget;
++begin
++  Result := Types.Point(0, 0);
++  Widget := ListWidget(ALV);
++  if (Widget = nil) or (AIndex < 0) or (AIndex >= Widget.ListView.RowCount) then
++    Exit;
++  Result := OwnToClient(Widget, Widget.ListView.ItemBounds(AIndex)).TopLeft;
++end;
++
++class function TFposWSCustomListView.ItemGetState(const ALV: TCustomListView; const AIndex: Integer;
++  const AItem: TListItem; const AState: TListItemState; out AIsSet: Boolean): Boolean;
++var
++  Widget: TFposListViewWidget;
++begin
++  AIsSet := False;
++  Widget := ListWidget(ALV);
++  Result := (Widget <> nil) and (AIndex >= 0) and (AIndex < Widget.ListView.RowCount);
++  if not Result then
++    Exit;
++  case AState of
++    lisSelected: AIsSet := Widget.ListView.Selected[AIndex];
++    lisFocused: AIsSet := Widget.ListView.ItemIndex = AIndex;
++    lisDropTarget: AIsSet := Widget.ListView.DropTarget = AIndex;
++  else
++    Result := False;
++  end;
++end;
++
++class procedure TFposWSCustomListView.ItemInsert(const ALV: TCustomListView; const AIndex: Integer;
++  const AItem: TListItem);
++var
++  Widget: TFposListViewWidget;
++  Texts: array of string;
++  SubIndex, Row: Integer;
++begin
++  Widget := ListWidget(ALV);
++  if (Widget = nil) or ALV.OwnerData then
++    Exit;
++  SetLength(Texts, AItem.SubItems.Count + 1);
++  Texts[0] := AItem.Caption;
++  for SubIndex := 0 to AItem.SubItems.Count - 1 do
++    Texts[SubIndex + 1] := AItem.SubItems[SubIndex];
++  Row := Widget.ListView.InsertRow(AIndex, Texts);
++  Widget.RowInserted(Row);
++  Widget.ListView.Items[Row].ImageIndex := AItem.ImageIndex;
++  Widget.ListView.Items[Row].StateIndex := AItem.StateIndex;
++end;
++
++class procedure TFposWSCustomListView.ItemSetChecked(const ALV: TCustomListView; const AIndex: Integer;
++  const AItem: TListItem; const AChecked: Boolean);
++var
++  Widget: TFposListViewWidget;
++begin
++  Widget := ListWidget(ALV);
++  if (Widget = nil) or (AIndex < 0) or (AIndex >= Widget.ListView.RowCount) then
++    Exit;
++  Widget.ListView.Items[AIndex].Checked := AChecked;
++  if AIndex <= High(Widget.FChecked) then
++    Widget.FChecked[AIndex] := AChecked;
++end;
++
++class procedure TFposWSCustomListView.ItemSetImage(const ALV: TCustomListView; const AIndex: Integer;
++  const AItem: TListItem; const ASubIndex, AImageIndex: Integer);
++var
++  Widget: TFposListViewWidget;
++begin
++  Widget := ListWidget(ALV);
++  if (Widget <> nil) and (ASubIndex = 0) and (AIndex >= 0) and (AIndex < Widget.ListView.RowCount) then
++    Widget.ListView.Items[AIndex].ImageIndex := AImageIndex;
++end;
++
++class procedure TFposWSCustomListView.ItemSetStateImage(const ALV: TCustomListView; const AIndex: Integer;
++  const AItem: TListItem; const ASubIndex, AStateImageIndex: Integer);
++var
++  Widget: TFposListViewWidget;
++begin
++  Widget := ListWidget(ALV);
++  if (Widget <> nil) and (AIndex >= 0) and (AIndex < Widget.ListView.RowCount) then
++    Widget.ListView.Items[AIndex].StateIndex := AStateImageIndex;
++end;
++
++class procedure TFposWSCustomListView.ItemSetState(const ALV: TCustomListView; const AIndex: Integer;
++  const AItem: TListItem; const AState: TListItemState; const AIsSet: Boolean);
++var
++  Widget: TFposListViewWidget;
++begin
++  Widget := ListWidget(ALV);
++  if (Widget = nil) or (AIndex < 0) or (AIndex >= Widget.ListView.RowCount) then
++    Exit;
++  case AState of
++    lisSelected:
++      Widget.ListView.Selected[AIndex] := AIsSet;
++    lisFocused:
++      if AIsSet then
++        Widget.ListView.ItemIndex := AIndex
++      else if Widget.ListView.ItemIndex = AIndex then
++        Widget.ListView.ItemIndex := -1;
++    lisDropTarget:
++      if AIsSet then
++        Widget.ListView.DropTarget := AIndex
++      else if Widget.ListView.DropTarget = AIndex then
++        Widget.ListView.DropTarget := -1;
++  end;
++end;
++
++class procedure TFposWSCustomListView.ItemSetText(const ALV: TCustomListView; const AIndex: Integer;
++  const AItem: TListItem; const ASubIndex: Integer; const AText: String);
++var
++  Widget: TFposListViewWidget;
++begin
++  Widget := ListWidget(ALV);
++  if (Widget <> nil) and (AIndex >= 0) and (AIndex < Widget.ListView.RowCount) then
++    Widget.ListView.Cells[AIndex, ASubIndex] := AText;
++end;
++
++class procedure TFposWSCustomListView.ItemShow(const ALV: TCustomListView; const AIndex: Integer;
++  const AItem: TListItem; const PartialOK: Boolean);
++var
++  Widget: TFposListViewWidget;
++begin
++  Widget := ListWidget(ALV);
++  if (Widget <> nil) and (AIndex >= 0) and (AIndex < Widget.ListView.RowCount) then
++    TListViewAccess(Widget.ListView).EnsureVisible(AIndex);
++end;
++
++class procedure TFposWSCustomListView.ItemUpdate(const ALV: TCustomListView; const AIndex: Integer;
++  const AItem: TListItem);
++var
++  Widget: TFposListViewWidget;
++  SubIndex: Integer;
++begin
++  Widget := ListWidget(ALV);
++  if (Widget = nil) or (AIndex < 0) or (AIndex >= Widget.ListView.RowCount) or ALV.OwnerData then
++    Exit;
++  Widget.ListView.Cells[AIndex, 0] := AItem.Caption;
++  for SubIndex := 0 to AItem.SubItems.Count - 1 do
++    Widget.ListView.Cells[AIndex, SubIndex + 1] := AItem.SubItems[SubIndex];
++  Widget.ListView.Items[AIndex].ImageIndex := AItem.ImageIndex;
++end;
++
++class function TFposWSCustomListView.GetBoundingRect(const ALV: TCustomListView): TRect;
++var
++  Widget: TFposListViewWidget;
++begin
++  Widget := ListWidget(ALV);
++  if Widget = nil then
++    Exit(Types.Rect(0, 0, 0, 0));
++  Result := Widget.GetClientRect;
++end;
++
++class function TFposWSCustomListView.GetFocused(const ALV: TCustomListView): Integer;
++var
++  Widget: TFposListViewWidget;
++begin
++  Widget := ListWidget(ALV);
++  if Widget = nil then
++    Exit(-1);
++  Result := Widget.ListView.ItemIndex;
++end;
++
++class function TFposWSCustomListView.GetHitTestInfoAt(const ALV: TCustomListView; X, Y: Integer): THitTests;
++begin
++  if GetItemAt(ALV, X, Y) >= 0 then
++    Result := [htOnItem, htOnLabel]
++  else
++    Result := [htNowhere];
++end;
++
++class function TFposWSCustomListView.GetItemAt(const ALV: TCustomListView; x, y: integer): Integer;
++var
++  Widget: TFposListViewWidget;
++  Origin: TPoint;
++begin
++  Widget := ListWidget(ALV);
++  if Widget = nil then
++    Exit(-1);
++  Origin := Widget.ClientOrigin;
++  Result := Widget.ListView.ItemAt(x + Origin.X, y + Origin.Y);
++end;
++
++class function TFposWSCustomListView.GetSelCount(const ALV: TCustomListView): Integer;
++var
++  Widget: TFposListViewWidget;
++begin
++  Widget := ListWidget(ALV);
++  if Widget = nil then
++    Exit(0);
++  Result := Widget.ListView.SelectedCount;
++end;
++
++class function TFposWSCustomListView.GetSelection(const ALV: TCustomListView): Integer;
++var
++  Widget: TFposListViewWidget;
++  Index: Integer;
++begin
++  Result := -1;
++  Widget := ListWidget(ALV);
++  if Widget = nil then
++    Exit;
++  if (Widget.ListView.ItemIndex >= 0) and Widget.ListView.Selected[Widget.ListView.ItemIndex] then
++    Exit(Widget.ListView.ItemIndex);
++  for Index := 0 to Widget.ListView.RowCount - 1 do
++    if Widget.ListView.Selected[Index] then
++      Exit(Index);
++end;
++
++class function TFposWSCustomListView.GetTopItem(const ALV: TCustomListView): Integer;
++var
++  Widget: TFposListViewWidget;
++begin
++  Widget := ListWidget(ALV);
++  if Widget = nil then
++    Exit(0);
++  Result := Widget.ListView.TopIndex;
++end;
++
++class function TFposWSCustomListView.GetVisibleRowCount(const ALV: TCustomListView): Integer;
++var
++  Widget: TFposListViewWidget;
++begin
++  Widget := ListWidget(ALV);
++  if Widget = nil then
++    Exit(0);
++  Result := Widget.ListView.VisibleRowCount;
++end;
++
++class procedure TFposWSCustomListView.SelectAll(const ALV: TCustomListView; const AIsSet: Boolean);
++var
++  Widget: TFposListViewWidget;
++begin
++  Widget := ListWidget(ALV);
++  if Widget = nil then
++    Exit;
++  if AIsSet then
++    Widget.ListView.SelectAll
++  else
++    Widget.ListView.ClearSelection;
++end;
++
++class procedure TFposWSCustomListView.SetItemsCount(const ALV: TCustomListView; const AValue: Integer);
++var
++  Widget: TFposListViewWidget;
++begin
++  Widget := ListWidget(ALV);
++  if (Widget = nil) or not Widget.ListView.OwnerData then
++    Exit;
++  Widget.ListView.VirtualCount := AValue;
++  Widget.Remember;
++end;
++
++class procedure TFposWSCustomListView.SetOwnerData(const ALV: TCustomListView; const AValue: Boolean);
++var
++  Widget: TFposListViewWidget;
++begin
++  Widget := ListWidget(ALV);
++  if Widget = nil then
++    Exit;
++  Widget.ListView.OwnerData := AValue;
++  if AValue then
++    Widget.ListView.VirtualCount := ALV.Items.Count;
++  Widget.Remember;
++end;
++
++class procedure TFposWSCustomListView.SetProperty(const ALV: TCustomListView; const AProp: TListViewProperty;
++  const AIsSet: Boolean);
++var
++  Widget: TFposListViewWidget;
++begin
++  Widget := ListWidget(ALV);
++  if Widget = nil then
++    Exit;
++  case AProp of
++    lvpCheckboxes: Widget.ListView.Checkboxes := AIsSet;
++    lvpGridLines: Widget.ListView.GridLines := AIsSet;
++    lvpShowColumnHeaders: Widget.ListView.ShowColumnHeaders := AIsSet;
++    lvpMultiSelect: Widget.ListView.MultiSelect := AIsSet;
++  end;
++end;
++
++class procedure TFposWSCustomListView.SetProperties(const ALV: TCustomListView; const AProps: TListViewProperties);
++var
++  Prop: TListViewProperty;
++begin
++  for Prop := Low(TListViewProperty) to High(TListViewProperty) do
++    SetProperty(ALV, Prop, Prop in AProps);
++end;
++
++class procedure TFposWSCustomListView.SetSort(const ALV: TCustomListView; const AType: TSortType;
++  const AColumn: Integer; const ASortDirection: TSortDirection);
++var
++  Widget: TFposListViewWidget;
++begin
++  { The LCL sorted its items: the rows follow them. }
++  Widget := ListWidget(ALV);
++  if (Widget <> nil) and (AType <> stNone) then
++    Widget.RebuildRows;
++end;
++
++class procedure TFposWSCustomListView.SetViewStyle(const ALV: TCustomListView; const AValue: TViewStyle);
++var
++  Widget: TFposListViewWidget;
++begin
++  Widget := ListWidget(ALV);
++  if Widget = nil then
++    Exit;
++  case AValue of
++    vsIcon: Widget.ListView.ViewMode := ViewLargeIcons;
++    vsSmallIcon: Widget.ListView.ViewMode := ViewSmallIcons;
++    vsList: Widget.ListView.ViewMode := ViewList;
++  else
++    Widget.ListView.ViewMode := ViewDetails;
++  end;
++end;
++
++{ TFposWSProgressBar }
++
++function ProgressOf(const AProgressBar: TCustomProgressBar): Controls.ProgressBar.TProgressBar;
++var
++  Widget: TFposWidget;
++begin
++  Result := nil;
++  Widget := WidgetOfControl(AProgressBar);
++  if (Widget <> nil) and (Widget.Native is Controls.ProgressBar.TProgressBar) then
++    Result := Controls.ProgressBar.TProgressBar(Widget.Native);
++end;
++
++class function TFposWSProgressBar.CreateHandle(const AWinControl: TWinControl;
++  const AParams: TCreateParams): TLCLHandle;
++var
++  Widget: TFposWidget;
++begin
++  Widget := TFposWidget.Create(AWinControl,
++    Controls.ProgressBar.TProgressBar.Create(ParentClientControl(AParams, AWinControl)));
++  TFposWSWinControl.SetupWidget(Widget, AParams);
++  Result := TLCLHandle(Widget);
++  ApplyChanges(TCustomProgressBar(AWinControl));
++end;
++
++class procedure TFposWSProgressBar.ApplyChanges(const AProgressBar: TCustomProgressBar);
++var
++  Bar: Controls.ProgressBar.TProgressBar;
++begin
++  Bar := ProgressOf(AProgressBar);
++  if Bar = nil then
++    Exit;
++  Bar.Minimum := AProgressBar.Min;
++  Bar.Maximum := AProgressBar.Max;
++  Bar.Position := AProgressBar.Position;
++  Bar.Vertical := AProgressBar.Orientation in [pbVertical, pbTopDown];
++  Bar.Reversed := AProgressBar.Orientation in [pbRightToLeft, pbTopDown];
++  Bar.ShowsText := AProgressBar.BarShowText;
++  Bar.Marquee := AProgressBar.Style = pbstMarquee;
++end;
++
++class procedure TFposWSProgressBar.SetPosition(const AProgressBar: TCustomProgressBar; const NewPosition: integer);
++var
++  Bar: Controls.ProgressBar.TProgressBar;
++begin
++  Bar := ProgressOf(AProgressBar);
++  if Bar <> nil then
++    Bar.Position := NewPosition;
++end;
++
++class procedure TFposWSProgressBar.SetStyle(const AProgressBar: TCustomProgressBar; const NewStyle: TProgressBarStyle);
++var
++  Bar: Controls.ProgressBar.TProgressBar;
++begin
++  Bar := ProgressOf(AProgressBar);
++  if Bar <> nil then
++    Bar.Marquee := NewStyle = pbstMarquee;
++end;
++
++{ TFposTrackBarWidget }
++
++procedure TFposTrackBarWidget.HookEvents;
++begin
++  inherited HookEvents;
++  Native.OnChange := @NativeChange;
++end;
++
++procedure TFposTrackBarWidget.NativeChange(Sender: TNativeControl);
++begin
++  if IsValidWidget(Self) then
++    LCLSendChangedMsg(LCLObject);
++end;
++
++{ TFposWSTrackBar }
++
++function SliderOf(const ATrackBar: TCustomTrackBar): TSlider;
++var
++  Widget: TFposWidget;
++begin
++  Result := nil;
++  Widget := WidgetOfControl(ATrackBar);
++  if (Widget <> nil) and (Widget.Native is TSlider) then
++    Result := TSlider(Widget.Native);
++end;
++
++class function TFposWSTrackBar.CreateHandle(const AWinControl: TWinControl;
++  const AParams: TCreateParams): TLCLHandle;
++var
++  Widget: TFposWidget;
++begin
++  Widget := TFposTrackBarWidget.Create(AWinControl, TSlider.Create(ParentClientControl(AParams, AWinControl)));
++  TFposWSWinControl.SetupWidget(Widget, AParams);
++  Result := TLCLHandle(Widget);
++  ApplyChanges(TCustomTrackBar(AWinControl));
++end;
++
++class procedure TFposWSTrackBar.ApplyChanges(const ATrackBar: TCustomTrackBar);
++var
++  Slider: TSlider;
++  Event: Controls.Base.TControlEvent;
++begin
++  Slider := SliderOf(ATrackBar);
++  if Slider = nil then
++    Exit;
++  { Applying the LCL's own values is no change to tell it of. }
++  Event := Slider.OnChange;
++  Slider.OnChange := nil;
++  try
++    Slider.SetRange(ATrackBar.Min, ATrackBar.Max);
++    Slider.Position := ATrackBar.Position;
++    Slider.PageStep := ATrackBar.PageSize;
++    if ATrackBar.TickStyle = tsNone then
++      Slider.TickStep := 0
++    else
++      Slider.TickStep := ATrackBar.Frequency;
++    Slider.Vertical := ATrackBar.Orientation = trVertical;
++    Slider.Reversed := ATrackBar.Reversed;
++    if ATrackBar.ShowSelRange then
++    begin
++      Slider.SelectionStart := ATrackBar.SelStart;
++      Slider.SelectionEnd := ATrackBar.SelEnd;
++    end
++    else
++    begin
++      Slider.SelectionStart := 0;
++      Slider.SelectionEnd := 0;
++    end;
++  finally
++    Slider.OnChange := Event;
++  end;
++end;
++
++class function TFposWSTrackBar.GetPosition(const ATrackBar: TCustomTrackBar): integer;
++var
++  Slider: TSlider;
++begin
++  Slider := SliderOf(ATrackBar);
++  if Slider = nil then
++    Exit(ATrackBar.Position);
++  Result := Slider.Position;
++end;
++
++class procedure TFposWSTrackBar.SetOrientation(const ATrackBar: TCustomTrackBar;
++  const AOrientation: TTrackBarOrientation);
++var
++  Slider: TSlider;
++begin
++  Slider := SliderOf(ATrackBar);
++  if Slider <> nil then
++    Slider.Vertical := AOrientation = trVertical;
++end;
++
++class procedure TFposWSTrackBar.SetPosition(const ATrackBar: TCustomTrackBar; const NewPosition: integer);
++var
++  Slider: TSlider;
++  Event: Controls.Base.TControlEvent;
++begin
++  Slider := SliderOf(ATrackBar);
++  if Slider = nil then
++    Exit;
++  Event := Slider.OnChange;
++  Slider.OnChange := nil;
++  try
++    Slider.Position := NewPosition;
++  finally
++    Slider.OnChange := Event;
++  end;
++end;
++
++class procedure TFposWSTrackBar.SetTick(const ATrackBar: TCustomTrackBar; const ATick: integer);
++begin
++  { The native slider draws ticks every TickStep only. }
++end;
++
++class procedure TFposWSTrackBar.SetTickStyle(const ATrackBar: TCustomTrackBar; const ATickStyle: TTickStyle);
++begin
++  ApplyChanges(ATrackBar);
++end;
++
++end.

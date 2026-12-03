@@ -1,0 +1,420 @@
+--- /dev/null
++++ b/lcl/interfaces/freepascalos/fposobject.inc
+@@ -0,0 +1,417 @@
++{%MainUnit fposint.pp}
++{
++ *****************************************************************************
++  This file is part of the Lazarus Component Library (LCL)
++
++  See the file COPYING.modifiedLGPL.txt, included in this distribution,
++  for details about the license.
++ *****************************************************************************
++
++  The application: connecting to the display, the message loop over
++  libwindowing's, timers, handles to watch, posted messages, the
++  theme's colours as system colours.
++}
++
++const
++  { Posted to the widget set's receiver: Parameter1 a PFposPostedMessage
++    for a handle, or nothing (a thread woke the loop). }
++  FposMessagePosted = MessageUser + 1;
++  FposMessageWakeUp = MessageUser + 2;
++
++type
++  TFposPostedMessage = record
++    Handle: HWND;
++    Message: TLMessage;
++  end;
++  PFposPostedMessage = ^TFposPostedMessage;
++
++function GetSysColorOfWidgetSet(Index: Integer): DWORD;
++begin
++  if FposWidgetSet <> nil then
++    Result := FposWidgetSet.GetSysColor(Index)
++  else
++    Result := 0;
++end;
++
++{ TFposTimer }
++
++procedure TFposTimer.Fired(Sender: Controls.Timers.TTimer);
++begin
++  if Assigned(Proc) then
++    Proc;
++end;
++
++{ TFposEventHandler }
++
++procedure TFposEventHandler.Ready(AHandle: Int64);
++begin
++  case Kind of
++    0: if Assigned(Callback) then Callback(Data, Flags);
++    1: if Assigned(PipeCallback) then PipeCallback(Data, [prDataAvailable]);
++    2:
++      begin
++        { The process ended: the handle stays ready, so stop watching. }
++        StopWatchingHandle(Handle);
++        if Assigned(ChildCallback) then ChildCallback(Data, cerExit, 0);
++      end;
++  end;
++end;
++
++{ TFposMessageReceiver }
++
++procedure TFposMessageReceiver.ReceiveMessage(var Message: Windowing.Messages.TPostedMessage);
++var
++  Posted: PFposPostedMessage;
++  Widget: TFposWidget;
++begin
++  case Message.Code of
++    FposMessagePosted:
++      begin
++        Posted := PFposPostedMessage(Message.Parameter1);
++        try
++          Widget := WidgetOf(Posted^.Handle);
++          if IsValidWidget(Widget) and not (csDestroying in Widget.LCLObject.ComponentState) then
++            DeliverMessage(Widget.LCLObject, Posted^.Message);
++        finally
++          Dispose(Posted);
++        end;
++      end;
++    FposMessageWakeUp:
++      CheckSynchronize;
++  end;
++end;
++
++{ TFreePascalOSWidgetSet }
++
++constructor TFreePascalOSWidgetSet.Create;
++begin
++  inherited Create;
++  FposWidgetSet := Self;
++  FReceiver := TFposMessageReceiver.Create;
++  FTimers := TFPList.Create;
++  FEventHandlers := TFPList.Create;
++  FStayOnTopForms := TFPList.Create;
++  CreateStockObjects;
++  SystemColorFunction := @GetSysColorOfWidgetSet;
++  WakeMainThread := @WakeUpMainThread;
++end;
++
++destructor TFreePascalOSWidgetSet.Destroy;
++var
++  Index: Integer;
++begin
++  WakeMainThread := nil;
++  for Index := 0 to FTimers.Count - 1 do
++  begin
++    TFposTimer(FTimers[Index]).Native.Free;
++    TFposTimer(FTimers[Index]).Free;
++  end;
++  FTimers.Free;
++  for Index := 0 to FEventHandlers.Count - 1 do
++    TFposEventHandler(FEventHandlers[Index]).Free;
++  FEventHandlers.Free;
++  FStayOnTopForms.Free;
++  for Index := Low(FSystemBrushes) to High(FSystemBrushes) do
++    FreeAndNil(FSystemBrushes[Index]);
++  FreeStockObjects;
++  FReceiver.Free;
++  if FposWidgetSet = Self then
++    FposWidgetSet := nil;
++  inherited Destroy;
++end;
++
++function TFreePascalOSWidgetSet.CreateThemeServices: TThemeServices;
++begin
++  Result := TFposThemeServices.Create;
++end;
++
++function TFreePascalOSWidgetSet.LCLPlatform: TLCLPlatform;
++begin
++  Result := lpFreePascalOS;
++end;
++
++function TFreePascalOSWidgetSet.GetLCLCapability(ACapability: TLCLCapability): PtrUInt;
++begin
++  case ACapability of
++    lcCanDrawOutsideOnPaint: Result := LCL_CAPABILITY_YES;
++    lcDragDockStartOnTitleClick: Result := LCL_CAPABILITY_NO;
++    lcNeedMininimizeAppWithMainForm: Result := LCL_CAPABILITY_NO;
++    lcApplicationTitle: Result := LCL_CAPABILITY_NO;
++    lcFormIcon: Result := LCL_CAPABILITY_YES;
++    lcModalWindow: Result := LCL_CAPABILITY_YES;
++    lcAntialiasingEnabledByDefault: Result := LCL_CAPABILITY_YES;
++    lcLMHelpSupport: Result := LCL_CAPABILITY_NO;
++    lcReceivesLMClearCutCopyPasteReliably: Result := LCL_CAPABILITY_NO;
++    lcSendsUTF8KeyPress: Result := LCL_CAPABILITY_YES;
++    lcAllowChildControlsInNativeControls: Result := LCL_CAPABILITY_YES;
++    lcEmulatedMDI: Result := LCL_CAPABILITY_NO;
++    lcAccessibilitySupport: Result := LCL_CAPABILITY_NO;
++    lcTransparentWindow: Result := LCL_CAPABILITY_YES;
++    lcCanDrawHidden: Result := LCL_CAPABILITY_YES;
++    lcTextHint: Result := LCL_CAPABILITY_YES;
++  else
++    Result := inherited GetLCLCapability(ACapability);
++  end;
++end;
++
++procedure TFreePascalOSWidgetSet.AppInit(var ScreenInfo: TScreenInfo);
++var
++  Information: TDisplayInformation;
++begin
++  if ConnectToDisplay(True) <> 0 then
++    raise Exception.Create('FreePascalOS widget set: no display server to connect to');
++  { The LCL ends the program, not the last window closing. }
++  QuitWhenLastWindowCloses := False;
++  IdleHandler := @IdleNeeded;
++  FillChar(ScreenInfo, SizeOf(ScreenInfo), 0);
++  ScreenInfo.PixelsPerInchX := 96;
++  ScreenInfo.PixelsPerInchY := 96;
++  ScreenInfo.ColorDepth := 32;
++  if DescribeDisplay(0, Information) then
++  begin
++    ScreenInfo.PixelsPerInchX := Information.Dpi;
++    ScreenInfo.PixelsPerInchY := Information.Dpi;
++    UseScale(Information.ScalePercent, Information.Dpi);
++  end;
++  UpdateSystemColors;
++end;
++
++procedure TFreePascalOSWidgetSet.IdleNeeded(var Done: Boolean);
++begin
++  { A loop run natively (a native dialog's) still lets the LCL idle. }
++  if (Application <> nil) and not FTerminating then
++    Application.Idle(False);
++end;
++
++procedure TFreePascalOSWidgetSet.AppRun(const ALoop: TApplicationMainLoop);
++begin
++  if Assigned(ALoop) then
++    ALoop;
++end;
++
++procedure TFreePascalOSWidgetSet.AppWaitMessage;
++begin
++  if FTerminating or ConnectionBroken then
++  begin
++    if Application <> nil then
++      Application.Terminate;
++    Exit;
++  end;
++  WaitForEvents;
++end;
++
++procedure TFreePascalOSWidgetSet.AppProcessMessages;
++begin
++  CheckSynchronize;
++  while ProcessPendingEvents do
++    CheckSynchronize;
++  if ConnectionBroken and (Application <> nil) then
++    Application.Terminate;
++end;
++
++procedure TFreePascalOSWidgetSet.AppTerminate;
++begin
++  FTerminating := True;
++  QuitMessageLoop(0);
++end;
++
++procedure TFreePascalOSWidgetSet.AppMinimize;
++var
++  Index: Integer;
++  Form: TCustomForm;
++begin
++  for Index := 0 to Screen.CustomFormCount - 1 do
++  begin
++    Form := Screen.CustomForms[Index];
++    if Form.HandleAllocated and (Form.Parent = nil) and (WidgetOf(Form.Handle) is TFposFormWidget) then
++      TFposFormWidget(WidgetOf(Form.Handle)).FormWindow.Minimize;
++  end;
++end;
++
++procedure TFreePascalOSWidgetSet.AppRestore;
++var
++  Index: Integer;
++  Form: TCustomForm;
++begin
++  for Index := Screen.CustomFormZOrderCount - 1 downto 0 do
++  begin
++    Form := Screen.CustomFormsZOrdered[Index];
++    if Form.HandleAllocated and Form.Visible and (WidgetOf(Form.Handle) is TFposFormWidget) then
++      TFposFormWidget(WidgetOf(Form.Handle)).FormWindow.Restore;
++  end;
++end;
++
++procedure TFreePascalOSWidgetSet.AppBringToFront;
++var
++  Index: Integer;
++  Form: TCustomForm;
++begin
++  for Index := Screen.CustomFormZOrderCount - 1 downto 0 do
++  begin
++    Form := Screen.CustomFormsZOrdered[Index];
++    if Form.HandleAllocated and Form.Visible and (WidgetOf(Form.Handle) is TFposFormWidget) then
++      TFposFormWidget(WidgetOf(Form.Handle)).FormWindow.Activate;
++  end;
++end;
++
++procedure TFreePascalOSWidgetSet.AppSetIcon(const Small, Big: HICON);
++begin
++  { Each window shows its own icon, or its owner's; the main form's is
++    set by TWSCustomForm.SetIcon. }
++end;
++
++procedure TFreePascalOSWidgetSet.AppSetTitle(const ATitle: string);
++begin
++  { Taskbar buttons show each window's title. }
++end;
++
++function TFreePascalOSWidgetSet.AppRemoveStayOnTopFlags(const ASystemTopAlso: Boolean): Boolean;
++var
++  Index: Integer;
++  Form: TCustomForm;
++  Window: TControlWindow;
++begin
++  FStayOnTopForms.Clear;
++  for Index := 0 to Screen.CustomFormCount - 1 do
++  begin
++    Form := Screen.CustomForms[Index];
++    if not Form.HandleAllocated or not (WidgetOf(Form.Handle) is TFposFormWidget) then
++      Continue;
++    Window := TFposFormWidget(WidgetOf(Form.Handle)).FormWindow;
++    if Window.StayOnTop and ((Form.FormStyle = fsStayOnTop) or ASystemTopAlso) then
++    begin
++      Window.StayOnTop := False;
++      FStayOnTopForms.Add(Form);
++    end;
++  end;
++  Result := True;
++end;
++
++function TFreePascalOSWidgetSet.AppRestoreStayOnTopFlags(const ASystemTopAlso: Boolean): Boolean;
++var
++  Index: Integer;
++  Form: TCustomForm;
++begin
++  for Index := 0 to FStayOnTopForms.Count - 1 do
++  begin
++    Form := TCustomForm(FStayOnTopForms[Index]);
++    if (Screen.CustomFormIndex(Form) >= 0) and Form.HandleAllocated and
++      (WidgetOf(Form.Handle) is TFposFormWidget) then
++      TFposFormWidget(WidgetOf(Form.Handle)).FormWindow.StayOnTop := True;
++  end;
++  FStayOnTopForms.Clear;
++  Result := True;
++end;
++
++procedure TFreePascalOSWidgetSet.WakeUpMainThread(Sender: TObject);
++begin
++  Windowing.Messages.PostMessage(FReceiver, FposMessageWakeUp);
++end;
++
++function TFreePascalOSWidgetSet.DCGetPixel(CanvasHandle: HDC; X, Y: integer): TGraphicsColor;
++begin
++  if not IsValidDC(CanvasHandle) then
++    Exit(clNone);
++  Result := TGraphicsColor(NativeColorToRGB(TFposDeviceContext(CanvasHandle).GetPixel(X, Y)));
++end;
++
++procedure TFreePascalOSWidgetSet.DCSetPixel(CanvasHandle: HDC; X, Y: integer; AColor: TGraphicsColor);
++begin
++  if IsValidDC(CanvasHandle) then
++    TFposDeviceContext(CanvasHandle).SetPixel(X, Y, ColorRefToNative(ColorToRGB(AColor)));
++end;
++
++procedure TFreePascalOSWidgetSet.DCRedraw(CanvasHandle: HDC);
++begin
++end;
++
++procedure TFreePascalOSWidgetSet.SetDesigning(AComponent: TComponent);
++begin
++end;
++
++function TFreePascalOSWidgetSet.CreateTimer(Interval: integer; TimerProc: TWSTimerProc): TLCLHandle;
++var
++  Timer: TFposTimer;
++begin
++  Timer := TFposTimer.Create;
++  Timer.Proc := TimerProc;
++  Timer.Native := Controls.Timers.TTimer.Create(FReceiver);
++  Timer.Native.OnTimer := @Timer.Fired;
++  if Interval < 1 then
++    Interval := 1;
++  Timer.Native.Interval := Interval;
++  Timer.Native.Start;
++  FTimers.Add(Timer);
++  Result := TLCLHandle(Timer);
++end;
++
++function TFreePascalOSWidgetSet.DestroyTimer(TimerHandle: TLCLHandle): boolean;
++var
++  Timer: TFposTimer;
++begin
++  Timer := TFposTimer(TimerHandle);
++  Result := FTimers.Remove(Timer) >= 0;
++  if Result then
++  begin
++    Timer.Native.Free;
++    Timer.Free;
++  end;
++end;
++
++{ The theme's colours as the LCL's system colours ($00BBGGRR). }
++procedure TFreePascalOSWidgetSet.UpdateSystemColors;
++
++  procedure Put(Index: Integer; Color: LongWord);
++  begin
++    FSystemColors[Index] := NativeColorToRGB(Color);
++    if FSystemBrushes[Index] <> nil then
++      FSystemBrushes[Index].Color := Color or $FF000000;
++  end;
++
++var
++  Index: Integer;
++begin
++  for Index := Low(FSystemColors) to High(FSystemColors) do
++    FSystemColors[Index] := 0;
++  Put(COLOR_SCROLLBAR, Theme.Face);
++  Put(COLOR_BACKGROUND, Theme.Desktop);
++  Put(COLOR_ACTIVECAPTION, Theme.ActiveTitleStart);
++  Put(COLOR_INACTIVECAPTION, Theme.InactiveTitleStart);
++  Put(COLOR_MENU, Theme.Menu);
++  Put(COLOR_WINDOW, Theme.Field);
++  Put(COLOR_WINDOWFRAME, Theme.DarkShadow);
++  Put(COLOR_MENUTEXT, Theme.MenuText);
++  Put(COLOR_WINDOWTEXT, Theme.FieldText);
++  Put(COLOR_CAPTIONTEXT, Theme.ActiveTitleText);
++  Put(COLOR_ACTIVEBORDER, Theme.Face);
++  Put(COLOR_INACTIVEBORDER, Theme.Face);
++  Put(COLOR_APPWORKSPACE, Theme.Shadow);
++  Put(COLOR_HIGHLIGHT, Theme.Selection);
++  Put(COLOR_HIGHLIGHTTEXT, Theme.SelectionText);
++  Put(COLOR_BTNFACE, Theme.Face);
++  Put(COLOR_BTNSHADOW, Theme.Shadow);
++  Put(COLOR_GRAYTEXT, Theme.DisabledText);
++  Put(COLOR_BTNTEXT, Theme.FaceText);
++  Put(COLOR_INACTIVECAPTIONTEXT, Theme.InactiveTitleText);
++  Put(COLOR_BTNHIGHLIGHT, Theme.Highlight);
++  Put(COLOR_3DDKSHADOW, Theme.DarkShadow);
++  Put(COLOR_3DLIGHT, Theme.Light);
++  Put(COLOR_INFOTEXT, Theme.TooltipText);
++  Put(COLOR_INFOBK, Theme.Tooltip);
++  Put(COLOR_HOTLIGHT, Theme.Link);
++  Put(COLOR_GRADIENTACTIVECAPTION, Theme.ActiveTitleEnd);
++  Put(COLOR_GRADIENTINACTIVECAPTION, Theme.InactiveTitleEnd);
++  Put(COLOR_MENUHILIGHT, Theme.MenuSelection);
++  Put(COLOR_MENUBAR, Theme.MenuBar);
++  Put(COLOR_FORM, Theme.Face);
++end;
++
++function TFreePascalOSWidgetSet.IsValidDC(DC: HDC): Boolean;
++begin
++  Result := (DC <> 0) and (TObject(DC) is TFposDeviceContext);
++end;
++
++function TFreePascalOSWidgetSet.IsValidGDIObject(GDIObject: HGDIOBJ): Boolean;
++begin
++  Result := (GDIObject <> 0) and (TObject(GDIObject) is TFposGDIObject);
++end;

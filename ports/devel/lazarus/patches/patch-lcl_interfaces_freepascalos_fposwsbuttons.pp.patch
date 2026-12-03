@@ -1,0 +1,206 @@
+--- /dev/null
++++ b/lcl/interfaces/freepascalos/fposwsbuttons.pp
+@@ -0,0 +1,203 @@
++{
++ *****************************************************************************
++  This file is part of the Lazarus Component Library (LCL)
++
++  See the file COPYING.modifiedLGPL.txt, included in this distribution,
++  for details about the license.
++ *****************************************************************************
++
++  FposWSButtons: TBitBtn on FreePascalOS's TButton with a picture: the
++  glyph (the LCL's image for the button's normal state) goes into an
++  image list of the widget's own, placed by PictureLayout and
++  PictureSpacing. The content is centred, so Margin is not used.
++  TSpeedButton is drawn by the LCL, as on every widget set.
++}
++unit FposWSButtons;
++
++{$mode objfpc}{$H+}
++
++interface
++
++uses
++  Drawing.Surfaces,
++  Image.Model,
++  Controls.Base, Controls.Buttons, Controls.ImageList,
++  Classes, SysUtils, Types, Math,
++  LCLType, LCLProc, GraphType, Controls, Graphics, ImgList, Buttons, StdCtrls,
++  WSLCLClasses, WSControls, WSButtons, WSProc,
++  FposProc, FposObjects, FposWidgets, FposWSControls, FposWSStdCtrls;
++
++type
++  { A TBitBtn: a button with its own image list for the glyph. }
++  TFposBitBtnWidget = class(TFposButtonWidget)
++  private
++    FImages: Controls.ImageList.TImageList;
++  public
++    destructor Destroy; override;
++    { Shows Bitmap (nil: no picture), PictureWidth x PictureHeight
++      pixels. }
++    procedure SetPicture(Bitmap: TFposBitmap);
++  end;
++
++  { TFposWSBitBtn }
++
++  TFposWSBitBtn = class(TWSBitBtn)
++  published
++    class function CreateHandle(const AWinControl: TWinControl; const AParams: TCreateParams): TLCLHandle; override;
++    class procedure SetGlyph(const ABitBtn: TCustomBitBtn; const AValue: TButtonGlyph); override;
++    class procedure SetLayout(const ABitBtn: TCustomBitBtn; const AValue: TButtonLayout); override;
++    class procedure SetMargin(const ABitBtn: TCustomBitBtn; const AValue: Integer); override;
++    class procedure SetSpacing(const ABitBtn: TCustomBitBtn; const AValue: Integer); override;
++  end;
++
++  { TFposWSSpeedButton }
++
++  TFposWSSpeedButton = class(TWSSpeedButton)
++  published
++  end;
++
++implementation
++
++uses
++  Windowing.Connection;
++
++{ TFposBitBtnWidget }
++
++destructor TFposBitBtnWidget.Destroy;
++begin
++  if Native is Controls.Buttons.TButton then
++    Controls.Buttons.TButton(Native).Images := nil;
++  inherited Destroy;
++  FImages.Free;
++end;
++
++procedure TFposBitBtnWidget.SetPicture(Bitmap: TFposBitmap);
++var
++  Button: Controls.Buttons.TButton;
++  Picture: Image.Model.TImage;
++  Y: Integer;
++  LogicalSide: LongInt;
++begin
++  Button := Controls.Buttons.TButton(Native);
++  Button.ImageIndex := -1;
++  Button.Images := nil;
++  FreeAndNil(FImages);
++  if (Bitmap = nil) or (Bitmap.Width < 1) or (Bitmap.Height < 1) then
++    Exit;
++  if Window <> nil then
++    Window.PrepareToReceive;
++  LogicalSide := Max(Unscaled(Max(Bitmap.Width, Bitmap.Height)), 1);
++  FImages := Controls.ImageList.TImageList.Create(LogicalSide, LogicalSide);
++  Picture := Image.Model.TImage.Create(Bitmap.Width, Bitmap.Height);
++  try
++    for Y := 0 to Bitmap.Height - 1 do
++      Move(SurfaceLine(Bitmap.Surface, Y)^, Picture.Line(Y)^, Bitmap.Width * 4);
++    if not Bitmap.HasAlpha then
++      for Y := 0 to Bitmap.Width * Bitmap.Height - 1 do
++        Picture.Pixels[Y] := Picture.Pixels[Y] or $FF000000;
++    FImages.Add(Picture);
++  finally
++    Picture.Free;
++  end;
++  Button.PictureSize := LogicalSide;
++  Button.Images := FImages;
++  Button.ImageIndex := 0;
++end;
++
++{ TFposWSBitBtn }
++
++function PictureLayoutOf(Layout: TButtonLayout): TPictureLayout;
++begin
++  case Layout of
++    blGlyphRight: Result := PictureAfterText;
++    blGlyphTop: Result := PictureAboveText;
++    blGlyphBottom: Result := PictureBelowText;
++  else
++    Result := PictureBeforeText;
++  end;
++end;
++
++function BitBtnWidget(const ABitBtn: TCustomBitBtn): TFposBitBtnWidget;
++begin
++  Result := nil;
++  if ABitBtn.HandleAllocated and (WidgetOf(ABitBtn.Handle) is TFposBitBtnWidget) then
++    Result := TFposBitBtnWidget(WidgetOf(ABitBtn.Handle));
++end;
++
++class function TFposWSBitBtn.CreateHandle(const AWinControl: TWinControl; const AParams: TCreateParams): TLCLHandle;
++var
++  Button: Controls.Buttons.TButton;
++  Widget: TFposBitBtnWidget;
++begin
++  Button := Controls.Buttons.TButton.Create(ParentClientControl(AParams, AWinControl));
++  Button.IsDefault := TCustomBitBtn(AWinControl).Default;
++  Button.PictureLayout := PictureLayoutOf(TCustomBitBtn(AWinControl).Layout);
++  if TCustomBitBtn(AWinControl).Spacing >= 0 then
++    Button.PictureSpacing := TCustomBitBtn(AWinControl).Spacing;
++  Widget := TFposBitBtnWidget.Create(AWinControl, Button);
++  TFposWSWinControl.SetupWidget(Widget, AParams);
++  Result := TLCLHandle(Widget);
++end;
++
++class procedure TFposWSBitBtn.SetGlyph(const ABitBtn: TCustomBitBtn; const AValue: TButtonGlyph);
++var
++  Widget: TFposBitBtnWidget;
++  Glyph: Graphics.TBitmap;
++  Index: Integer;
++  Effect: TGraphicsDrawEffect;
++  Resolution: TScaledImageListResolution;
++begin
++  Widget := BitBtnWidget(ABitBtn);
++  if Widget = nil then
++    Exit;
++  if not ABitBtn.CanShowGlyph(True) then
++  begin
++    Widget.SetPicture(nil);
++    Exit;
++  end;
++  Glyph := Graphics.TBitmap.Create;
++  try
++    AValue.GetImageIndexAndEffect(bsUp, ABitBtn.Font.PixelsPerInch, ABitBtn.GetCanvasScaleFactor, Resolution,
++      Index, Effect);
++    if (Index < 0) or not Resolution.Valid then
++    begin
++      Widget.SetPicture(nil);
++      Exit;
++    end;
++    Resolution.GetBitmap(Index, Glyph, Effect);
++    if (Glyph.Handle <> 0) and (TObject(Glyph.Handle) is TFposBitmap) then
++      Widget.SetPicture(TFposBitmap(Glyph.Handle))
++    else
++      Widget.SetPicture(nil);
++  finally
++    Glyph.Free;
++  end;
++end;
++
++class procedure TFposWSBitBtn.SetLayout(const ABitBtn: TCustomBitBtn; const AValue: TButtonLayout);
++var
++  Widget: TFposBitBtnWidget;
++begin
++  Widget := BitBtnWidget(ABitBtn);
++  if Widget <> nil then
++    Controls.Buttons.TButton(Widget.Native).PictureLayout := PictureLayoutOf(AValue);
++end;
++
++class procedure TFposWSBitBtn.SetMargin(const ABitBtn: TCustomBitBtn; const AValue: Integer);
++begin
++  { The content is centred. }
++end;
++
++class procedure TFposWSBitBtn.SetSpacing(const ABitBtn: TCustomBitBtn; const AValue: Integer);
++var
++  Widget: TFposBitBtnWidget;
++begin
++  Widget := BitBtnWidget(ABitBtn);
++  if (Widget <> nil) and (AValue >= 0) then
++  begin
++    Controls.Buttons.TButton(Widget.Native).PictureSpacing := AValue;
++    Widget.Native.Invalidate;
++  end;
++end;
++
++end.

@@ -39,15 +39,17 @@
      );
  
 -  Lazarus_CPU_OS_Widget_Combinations: array[1..106] of shortstring = (
-+  Lazarus_CPU_OS_Widget_Combinations: array[1..108] of shortstring = (
++  Lazarus_CPU_OS_Widget_Combinations: array[1..110] of shortstring = (
      'i386-linux-gtk',
      'i386-linux-gtk2',
      'i386-linux-qt',
-@@ -334,6 +336,8 @@
+@@ -334,6 +336,10 @@
      'x86_64-win64-win32',
      'x86_64-win64-fpgui',
      'x86_64-win64-nogui',
++    'x86_64-freepascalos-freepascalos',
 +    'x86_64-freepascalos-nogui',
++    'aarch64-freepascalos-freepascalos',
 +    'aarch64-freepascalos-nogui',
      'm68k-amiga-mui',
      'm68k-amiga-nogui'

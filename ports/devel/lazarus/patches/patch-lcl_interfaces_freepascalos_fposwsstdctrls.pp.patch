@@ -1,0 +1,2357 @@
+--- /dev/null
++++ b/lcl/interfaces/freepascalos/fposwsstdctrls.pp
+@@ -0,0 +1,2354 @@
++{
++ *****************************************************************************
++  This file is part of the Lazarus Component Library (LCL)
++
++  See the file COPYING.modifiedLGPL.txt, included in this distribution,
++  for details about the license.
++ *****************************************************************************
++
++  FposWSStdCtrls: the LCL's standard controls on FreePascalOS's own
++  (libcontrols): TCustomEdit on TEditBox, TCustomMemo on TTextEdit,
++  TCustomListBox on TListBox, TCustomComboBox on TComboBox, check boxes
++  and radio buttons on TCheckBox and TRadioButton, TToggleBox and
++  TCustomButton on TButton, TCustomGroupBox on TGroupBox,
++  TCustomStaticText on a TLabel in a TPanel (for its border) and
++  TCustomScrollBar on TScrollBar.
++
++  What the user does comes back as the messages the LCL's classes
++  handle: CM_TEXTCHANGED for typed text, LM_SELCHANGE for a list's
++  selection, LM_CHANGED for a check box's state or a combo box's text,
++  LM_CLICKED for a button, LM_HSCROLL / LM_VSCROLL for a scroll bar,
++  CN_COMMAND with CBN_DROPDOWN / CBN_CLOSEUP for a combo box's list.
++  Changes the LCL makes itself are not echoed back (TFposControlWidget's
++  Updating).
++
++  Items: a list or combo box's TStrings is a TFposListStrings, which
++  keeps the strings with the LCL's objects (sorted when asked) and
++  mirrors every change into the native control's Items, so native item
++  data (a checked list's states) follows its item. A memo's is a
++  TFposLinesStrings over the native Lines.
++}
++unit FposWSStdCtrls;
++
++{$mode objfpc}{$H+}
++
++interface
++
++uses
++  Drawing.Rectangles, Drawing.Canvas,
++  Windowing.Theme, Windowing.Connection, Windowing.Fonts,
++  Controls.Base, Controls.Text, Controls.TextFilters, Controls.CheckMarks, Controls.EditBox, Controls.TextEdit,
++  Controls.TextPositions, Controls.ListBox, Controls.ComboBox, Controls.Toggles, Controls.Buttons, Controls.Panels,
++  Controls.Labels, Controls.ScrollBar, Controls.ScrollInfo, Controls.CanvasControl, Controls.LayoutRules,
++  Controls.NumericUpDown,
++  Classes, SysUtils, Types, Math,
++  LCLType, LCLProc, LMessages, LCLMessageGlue, Controls, Graphics, StdCtrls, Forms,
++  WSLCLClasses, WSControls, WSStdCtrls, WSProc,
++  FposProc, FposObjects, FposWidgets, FposWSControls;
++
++type
++  TNativeEditBox = Controls.EditBox.TEditBox;
++  TNativeTextEdit = Controls.TextEdit.TTextEdit;
++  TNativeListBox = Controls.ListBox.TListBox;
++  TNativeComboBox = Controls.ComboBox.TComboBox;
++  TNativeCheckBox = Controls.Toggles.TCheckBox;
++  TNativeRadioButton = Controls.Toggles.TRadioButton;
++  TNativeButton = Controls.Buttons.TButton;
++  TNativeGroupBox = Controls.Panels.TGroupBox;
++  TNativePanel = Controls.Panels.TPanel;
++  TNativeLabel = Controls.Labels.TLabel;
++  TNativeScrollBar = Controls.ScrollBar.TScrollBar;
++
++  { A widget whose own changes from the LCL are not told back to it. }
++  TFposControlWidget = class(TFposWidget)
++  private
++    FUpdating: Integer;
++  protected
++    procedure SendSimple(Message: Cardinal);
++  public
++    procedure BeginUpdate;
++    procedure EndUpdate;
++    function Updating: Boolean;
++    procedure SetText(const AText: string); override;
++  end;
++
++  { A TStrings over a native control's TStringList (a memo's Lines). }
++  TFposLinesStrings = class(TStrings)
++  private
++    FTarget: TStrings;
++  protected
++    function Get(Index: Integer): string; override;
++    function GetCount: Integer; override;
++    function GetTextStr: string; override;
++    procedure Put(Index: Integer; const S: string); override;
++    procedure SetTextStr(const Value: string); override;
++    procedure SetUpdateState(Updating: Boolean); override;
++  public
++    constructor Create(ATarget: TStrings);
++    procedure Clear; override;
++    procedure Delete(Index: Integer); override;
++    procedure Insert(Index: Integer; const S: string); override;
++    property Target: TStrings read FTarget write FTarget;
++  end;
++
++  { The items of a list or combo box: the strings and the LCL's objects
++    here, every change mirrored into Target (the native Items). }
++  TFposListStrings = class(TStrings)
++  private
++    FData: TStringList;
++    FTarget: TStrings;
++    FSorted: Boolean;
++    FOnChanged: TNotifyEvent;
++    procedure Mirror;
++    procedure Changed;
++    procedure SetSorted(Value: Boolean);
++    function SortedIndexOf(const S: string): Integer;
++  protected
++    function Get(Index: Integer): string; override;
++    function GetCount: Integer; override;
++    function GetObject(Index: Integer): TObject; override;
++    procedure Put(Index: Integer; const S: string); override;
++    procedure PutObject(Index: Integer; AObject: TObject); override;
++    procedure SetUpdateState(Updating: Boolean); override;
++  public
++    constructor Create(ATarget: TStrings);
++    destructor Destroy; override;
++    function Add(const S: string): Integer; override;
++    procedure Clear; override;
++    procedure Delete(Index: Integer); override;
++    procedure Insert(Index: Integer; const S: string); override;
++    procedure Exchange(Index1, Index2: Integer); override;
++    procedure Sort; virtual;
++    property Sorted: Boolean read FSorted write SetSorted;
++    property Target: TStrings read FTarget write FTarget;
++    { After every change made through these strings. }
++    property OnChanged: TNotifyEvent read FOnChanged write FOnChanged;
++  end;
++
++  { TCustomEdit }
++  TFposEditWidget = class(TFposControlWidget)
++  private
++    procedure NativeChanged(Sender: TNativeControl);
++  public
++    procedure HookEvents; override;
++    function Edit: TNativeEditBox;
++  end;
++
++  { TCustomMemo }
++  TFposMemoWidget = class(TFposControlWidget)
++  private
++    FStrings: TFposLinesStrings;
++    procedure NativeChanged(Sender: TNativeControl);
++  public
++    destructor Destroy; override;
++    procedure HookEvents; override;
++    function Memo: TNativeTextEdit;
++    function Strings: TFposLinesStrings;
++    procedure SetText(const AText: string); override;
++    function GetText: string; override;
++    procedure SetFont(AFont: TFont); override;
++  end;
++
++  { TCustomListBox }
++  TFposListBoxWidget = class(TFposControlWidget)
++  private
++    FStrings: TFposListStrings;
++    procedure NativeChanged(Sender: TNativeControl);
++    procedure NativeDrawItem(Sender: TNativeListBox; var Canvas: TNativeCanvas; Index: LongInt;
++      const Row: TRectangle; State: TListItemDrawStates);
++  public
++    destructor Destroy; override;
++    procedure HookEvents; override;
++    function List: TNativeListBox;
++    function Strings: TFposListStrings;
++    procedure SetOwnerDraw(AOwnerDraw: Boolean);
++  end;
++
++  { TCustomComboBox }
++  TFposComboBoxWidget = class(TFposControlWidget)
++  private
++    FStrings: TFposListStrings;
++    FLastIndex: Integer;
++    procedure NativeChanged(Sender: TNativeControl);
++    procedure NativeEditChanged(Sender: TNativeControl);
++    procedure NativeDropDown(Sender: TNativeControl);
++    procedure NativeCloseUp(Sender: TNativeControl);
++    procedure NativeDrawItem(Sender: TNativeComboBox; var Canvas: TNativeCanvas; Index: LongInt;
++      const Row: TRectangle; State: TListItemDrawStates; InField: Boolean);
++    procedure SendCommand(Code: Word);
++  public
++    destructor Destroy; override;
++    procedure HookEvents; override;
++    function Combo: TNativeComboBox;
++    function Strings: TFposListStrings;
++    procedure HookEditBox;
++    procedure SetOwnerDraw(AOwnerDraw: Boolean);
++    procedure SetText(const AText: string); override;
++    function GetText: string; override;
++  end;
++
++  { Check boxes, radio buttons and toggle boxes: LM_CHANGED. }
++  TFposToggleWidget = class(TFposControlWidget)
++  private
++    procedure NativeChanged(Sender: TNativeControl);
++  public
++    procedure HookEvents; override;
++  end;
++
++  { TCustomButton: LM_CLICKED. }
++  TFposButtonWidget = class(TFposControlWidget)
++  private
++    procedure NativeClicked(Sender: TNativeControl);
++  public
++    procedure HookEvents; override;
++  end;
++
++  { TCustomStaticText: a native label in a panel that draws its border. }
++  TFposStaticTextWidget = class(TFposControlWidget)
++  private
++    FLabel: TNativeLabel;
++    FBorder: TStaticBorderStyle;
++    procedure PanelPaint(Sender: TNativeControl; var Canvas: TNativeCanvas);
++  public
++    constructor CreateStaticText(AObject: TWinControl; AParent: TNativeControl);
++    procedure HookEvents; override;
++    procedure SetText(const AText: string); override;
++    function GetText: string; override;
++    procedure SetFont(AFont: TFont); override;
++    procedure SetBorder(ABorder: TStaticBorderStyle);
++    property TextLabel: TNativeLabel read FLabel;
++  end;
++
++  { TCustomGroupBox: its children go inside the frame, below the
++    caption (ContentPadding). }
++  TFposGroupBoxWidget = class(TFposWidget)
++  public
++    procedure UpdatePadding;
++    procedure SetText(const AText: string); override;
++    procedure SetFont(AFont: TFont); override;
++  end;
++
++  { TCustomScrollBar }
++  TFposScrollBarWidget = class(TFposControlWidget)
++  public
++    procedure HookEvents; override;
++  end;
++
++  { TFposWSScrollBar }
++
++  TFposWSScrollBar = class(TWSScrollBar)
++  published
++    class function CreateHandle(const AWinControl: TWinControl; const AParams: TCreateParams): TLCLHandle; override;
++    class procedure SetParams(const AScrollBar: TCustomScrollBar); override;
++    class procedure SetKind(const AScrollBar: TCustomScrollBar; const AIsHorizontal: Boolean); override;
++  end;
++
++  { TFposWSCustomGroupBox }
++
++  TFposWSCustomGroupBox = class(TWSCustomGroupBox)
++  published
++    class function CreateHandle(const AWinControl: TWinControl; const AParams: TCreateParams): TLCLHandle; override;
++  end;
++
++  { TFposWSGroupBox }
++
++  TFposWSGroupBox = class(TWSGroupBox)
++  published
++  end;
++
++  { TFposWSCustomComboBox }
++
++  TFposWSCustomComboBox = class(TWSCustomComboBox)
++  published
++    class function CreateHandle(const AWinControl: TWinControl; const AParams: TCreateParams): TLCLHandle; override;
++    class function GetDroppedDown(const ACustomComboBox: TCustomComboBox): Boolean; override;
++    class function GetSelStart(const ACustomComboBox: TCustomComboBox): integer; override;
++    class function GetSelLength(const ACustomComboBox: TCustomComboBox): integer; override;
++    class function GetItemIndex(const ACustomComboBox: TCustomComboBox): integer; override;
++    class function GetMaxLength(const ACustomComboBox: TCustomComboBox): integer; override;
++    class procedure SetDropDownCount(const ACustomComboBox: TCustomComboBox; NewCount: Integer); override;
++    class procedure SetDroppedDown(const ACustomComboBox: TCustomComboBox; ADroppedDown: Boolean); override;
++    class procedure SetSelStart(const ACustomComboBox: TCustomComboBox; NewStart: integer); override;
++    class procedure SetSelLength(const ACustomComboBox: TCustomComboBox; NewLength: integer); override;
++    class procedure SetItemIndex(const ACustomComboBox: TCustomComboBox; NewIndex: integer); override;
++    class procedure SetMaxLength(const ACustomComboBox: TCustomComboBox; NewLength: integer); override;
++    class procedure SetStyle(const ACustomComboBox: TCustomComboBox; NewStyle: TComboBoxStyle); override;
++    class procedure SetReadOnly(const ACustomComboBox: TCustomComboBox; NewReadOnly: boolean); override;
++    class procedure SetTextHint(const ACustomComboBox: TCustomComboBox; const ATextHint: string); override;
++    class function GetItems(const ACustomComboBox: TCustomComboBox): TStrings; override;
++    class procedure FreeItems(var AItems: TStrings); override;
++    class procedure Sort(const ACustomComboBox: TCustomComboBox; AList: TStrings; IsSorted: boolean); override;
++    class function GetItemHeight(const ACustomComboBox: TCustomComboBox): Integer; override;
++    class procedure GetPreferredSize(const AWinControl: TWinControl; var PreferredWidth, PreferredHeight: integer;
++      WithThemeSpace: Boolean); override;
++    class procedure SetItemHeight(const ACustomComboBox: TCustomComboBox; const AItemHeight: Integer); override;
++  end;
++
++  { TFposWSComboBox }
++
++  TFposWSComboBox = class(TWSComboBox)
++  published
++  end;
++
++  { TFposWSCustomListBox }
++
++  TFposWSCustomListBox = class(TWSCustomListBox)
++  published
++    class function CreateHandle(const AWinControl: TWinControl; const AParams: TCreateParams): TLCLHandle; override;
++    class function GetIndexAtXY(const ACustomListBox: TCustomListBox; X, Y: integer): integer; override;
++    class function GetItemIndex(const ACustomListBox: TCustomListBox): integer; override;
++    class function GetItemRect(const ACustomListBox: TCustomListBox; Index: integer; var ARect: TRect): boolean; override;
++    class function GetSelCount(const ACustomListBox: TCustomListBox): integer; override;
++    class function GetSelected(const ACustomListBox: TCustomListBox; const AIndex: integer): boolean; override;
++    class function GetStrings(const ACustomListBox: TCustomListBox): TStrings; override;
++    class procedure FreeStrings(var AStrings: TStrings); override;
++    class function GetTopIndex(const ACustomListBox: TCustomListBox): integer; override;
++    class procedure SelectItem(const ACustomListBox: TCustomListBox; AIndex: integer; ASelected: boolean); override;
++    class procedure SelectRange(const ACustomListBox: TCustomListBox; ALow, AHigh: integer; ASelected: boolean); override;
++    class procedure SetBorder(const ACustomListBox: TCustomListBox); override;
++    class procedure SetItemIndex(const ACustomListBox: TCustomListBox; const AIndex: integer); override;
++    class procedure SetSelectionMode(const ACustomListBox: TCustomListBox; const AExtendedSelect,
++      AMultiSelect: boolean); override;
++    class procedure SetStyle(const ACustomListBox: TCustomListBox); override;
++    class procedure SetSorted(const ACustomListBox: TCustomListBox; AList: TStrings; ASorted: boolean); override;
++    class procedure SetTopIndex(const ACustomListBox: TCustomListBox; const NewTopIndex: integer); override;
++  end;
++
++  { TFposWSListBox }
++
++  TFposWSListBox = class(TWSListBox)
++  published
++  end;
++
++  { TFposWSCustomEdit }
++
++  TFposWSCustomEdit = class(TWSCustomEdit)
++  published
++    class function CreateHandle(const AWinControl: TWinControl; const AParams: TCreateParams): TLCLHandle; override;
++    class function GetCanUndo(const ACustomEdit: TCustomEdit): Boolean; override;
++    class function GetCaretPos(const ACustomEdit: TCustomEdit): TPoint; override;
++    class function GetSelStart(const ACustomEdit: TCustomEdit): integer; override;
++    class function GetSelLength(const ACustomEdit: TCustomEdit): integer; override;
++    class procedure SetAlignment(const ACustomEdit: TCustomEdit; const AAlignment: TAlignment); override;
++    class procedure SetCaretPos(const ACustomEdit: TCustomEdit; const NewPos: TPoint); override;
++    class procedure SetCharCase(const ACustomEdit: TCustomEdit; NewCase: TEditCharCase); override;
++    class procedure SetEchoMode(const ACustomEdit: TCustomEdit; NewMode: TEchoMode); override;
++    class procedure SetHideSelection(const ACustomEdit: TCustomEdit; NewHideSelection: Boolean); override;
++    class procedure SetMaxLength(const ACustomEdit: TCustomEdit; NewLength: integer); override;
++    class procedure SetNumbersOnly(const ACustomEdit: TCustomEdit; NewNumbersOnly: Boolean); override;
++    class procedure SetPasswordChar(const ACustomEdit: TCustomEdit; NewChar: char); override;
++    class procedure SetReadOnly(const ACustomEdit: TCustomEdit; NewReadOnly: boolean); override;
++    class procedure SetSelStart(const ACustomEdit: TCustomEdit; NewStart: integer); override;
++    class procedure SetSelLength(const ACustomEdit: TCustomEdit; NewLength: integer); override;
++    class procedure SetSelText(const ACustomEdit: TCustomEdit; const NewSelText: string); override;
++    class procedure SetTextHint(const ACustomEdit: TCustomEdit; const ATextHint: string); override;
++    class procedure Cut(const ACustomEdit: TCustomEdit); override;
++    class procedure Copy(const ACustomEdit: TCustomEdit); override;
++    class procedure Paste(const ACustomEdit: TCustomEdit); override;
++    class procedure Undo(const ACustomEdit: TCustomEdit); override;
++  end;
++
++  { TFposWSCustomMemo }
++
++  TFposWSCustomMemo = class(TWSCustomMemo)
++  published
++    class function CreateHandle(const AWinControl: TWinControl; const AParams: TCreateParams): TLCLHandle; override;
++    class function GetCanUndo(const ACustomEdit: TCustomEdit): Boolean; override;
++    class function GetCaretPos(const ACustomEdit: TCustomEdit): TPoint; override;
++    class function GetSelStart(const ACustomEdit: TCustomEdit): integer; override;
++    class function GetSelLength(const ACustomEdit: TCustomEdit): integer; override;
++    class procedure SetCaretPos(const ACustomEdit: TCustomEdit; const NewPos: TPoint); override;
++    class procedure SetMaxLength(const ACustomEdit: TCustomEdit; NewLength: integer); override;
++    class procedure SetReadOnly(const ACustomEdit: TCustomEdit; NewReadOnly: boolean); override;
++    class procedure SetSelStart(const ACustomEdit: TCustomEdit; NewStart: integer); override;
++    class procedure SetSelLength(const ACustomEdit: TCustomEdit; NewLength: integer); override;
++    class procedure SetSelText(const ACustomEdit: TCustomEdit; const NewSelText: string); override;
++    class procedure Cut(const ACustomEdit: TCustomEdit); override;
++    class procedure Copy(const ACustomEdit: TCustomEdit); override;
++    class procedure Paste(const ACustomEdit: TCustomEdit); override;
++    class procedure Undo(const ACustomEdit: TCustomEdit); override;
++    class procedure AppendText(const ACustomMemo: TCustomMemo; const AText: string); override;
++    class function GetStrings(const ACustomMemo: TCustomMemo): TStrings; override;
++    class procedure FreeStrings(var AStrings: TStrings); override;
++    class procedure SetScrollbars(const ACustomMemo: TCustomMemo; const NewScrollbars: TScrollStyle); override;
++    class procedure SetWantTabs(const ACustomMemo: TCustomMemo; const NewWantTabs: boolean); override;
++    class procedure SetWantReturns(const ACustomMemo: TCustomMemo; const NewWantReturns: boolean); override;
++    class procedure SetWordWrap(const ACustomMemo: TCustomMemo; const NewWordWrap: boolean); override;
++  end;
++
++  { TFposWSEdit }
++
++  TFposWSEdit = class(TWSEdit)
++  published
++  end;
++
++  { TFposWSMemo }
++
++  TFposWSMemo = class(TWSMemo)
++  published
++  end;
++
++  { TFposWSCustomStaticText }
++
++  TFposWSCustomStaticText = class(TWSCustomStaticText)
++  published
++    class function CreateHandle(const AWinControl: TWinControl; const AParams: TCreateParams): TLCLHandle; override;
++    class procedure SetAlignment(const ACustomStaticText: TCustomStaticText; const NewAlignment: TAlignment); override;
++    class procedure SetStaticBorderStyle(const ACustomStaticText: TCustomStaticText;
++      const NewBorderStyle: TStaticBorderStyle); override;
++  end;
++
++  { TFposWSStaticText }
++
++  TFposWSStaticText = class(TWSStaticText)
++  published
++  end;
++
++  { TFposWSButtonControl }
++
++  TFposWSButtonControl = class(TWSButtonControl)
++  published
++  end;
++
++  { TFposWSButton }
++
++  TFposWSButton = class(TWSButton)
++  published
++    class function CreateHandle(const AWinControl: TWinControl; const AParams: TCreateParams): TLCLHandle; override;
++    class procedure SetDefault(const AButton: TCustomButton; ADefault: Boolean); override;
++    class procedure SetShortCut(const AButton: TCustomButton; const ShortCutK1, ShortCutK2: TShortCut); override;
++  end;
++
++  { TFposWSCustomCheckBox }
++
++  TFposWSCustomCheckBox = class(TWSCustomCheckBox)
++  published
++    class function CreateHandle(const AWinControl: TWinControl; const AParams: TCreateParams): TLCLHandle; override;
++    class function RetrieveState(const ACustomCheckBox: TCustomCheckBox): TCheckBoxState; override;
++    class procedure SetShortCut(const ACustomCheckBox: TCustomCheckBox; const ShortCutK1, ShortCutK2: TShortCut); override;
++    class procedure SetState(const ACustomCheckBox: TCustomCheckBox; const NewState: TCheckBoxState); override;
++    class procedure SetAlignment(const ACustomCheckBox: TCustomCheckBox; const NewAlignment: TLeftRight); override;
++  end;
++
++  { TFposWSCheckBox }
++
++  TFposWSCheckBox = class(TWSCheckBox)
++  published
++  end;
++
++  { TFposWSToggleBox }
++
++  TFposWSToggleBox = class(TWSToggleBox)
++  published
++    class function CreateHandle(const AWinControl: TWinControl; const AParams: TCreateParams): TLCLHandle; override;
++    class function RetrieveState(const ACustomCheckBox: TCustomCheckBox): TCheckBoxState; override;
++    class procedure SetState(const ACustomCheckBox: TCustomCheckBox; const NewState: TCheckBoxState); override;
++    class procedure SetAlignment(const ACustomCheckBox: TCustomCheckBox; const NewAlignment: TLeftRight); override;
++  end;
++
++  { TFposWSRadioButton }
++
++  TFposWSRadioButton = class(TWSRadioButton)
++  published
++    class function CreateHandle(const AWinControl: TWinControl; const AParams: TCreateParams): TLCLHandle; override;
++  end;
++
++{ The LCL's alignment as libcontrols'. }
++function NativeAlignment(Alignment: TAlignment): THorizontalAlignment;
++
++implementation
++
++function NativeAlignment(Alignment: TAlignment): THorizontalAlignment;
++begin
++  case Alignment of
++    taRightJustify: Result := AlignTextRight;
++    taCenter: Result := AlignTextCenter;
++  else
++    Result := AlignTextLeft;
++  end;
++end;
++
++{ Sets a new widget up and makes it the handle. }
++function FinishHandle(Widget: TFposWidget; const AParams: TCreateParams): TLCLHandle;
++begin
++  TFposWSWinControl.SetupWidget(Widget, AParams);
++  Result := TLCLHandle(Widget);
++end;
++
++function WidgetFor(const AWinControl: TWinControl): TFposWidget;
++begin
++  if AWinControl.HandleAllocated then
++    Result := WidgetOf(AWinControl.Handle)
++  else
++    Result := nil;
++end;
++
++{ TFposControlWidget }
++
++procedure TFposControlWidget.SendSimple(Message: Cardinal);
++begin
++  if not Updating and not (csDestroying in LCLObject.ComponentState) then
++    SendSimpleMessage(LCLObject, Message);
++end;
++
++procedure TFposControlWidget.BeginUpdate;
++begin
++  Inc(FUpdating);
++end;
++
++procedure TFposControlWidget.EndUpdate;
++begin
++  Dec(FUpdating);
++end;
++
++function TFposControlWidget.Updating: Boolean;
++begin
++  Result := FUpdating > 0;
++end;
++
++procedure TFposControlWidget.SetText(const AText: string);
++begin
++  BeginUpdate;
++  try
++    inherited SetText(AText);
++  finally
++    EndUpdate;
++  end;
++end;
++
++{ TFposLinesStrings }
++
++constructor TFposLinesStrings.Create(ATarget: TStrings);
++begin
++  inherited Create;
++  FTarget := ATarget;
++end;
++
++function TFposLinesStrings.Get(Index: Integer): string;
++begin
++  if FTarget = nil then
++    Exit('');
++  Result := FTarget[Index];
++end;
++
++function TFposLinesStrings.GetCount: Integer;
++begin
++  if FTarget = nil then
++    Exit(0);
++  Result := FTarget.Count;
++  { A text view always has a line; an empty one is no line to the LCL. }
++  if (Result = 1) and (FTarget[0] = '') then
++    Result := 0;
++end;
++
++function TFposLinesStrings.GetTextStr: string;
++begin
++  if GetCount = 0 then
++    Result := ''
++  else
++    Result := inherited GetTextStr;
++end;
++
++procedure TFposLinesStrings.Put(Index: Integer; const S: string);
++begin
++  if FTarget <> nil then
++    FTarget[Index] := S;
++end;
++
++procedure TFposLinesStrings.SetTextStr(const Value: string);
++begin
++  if FTarget = nil then
++    Exit;
++  FTarget.Text := Value;
++end;
++
++procedure TFposLinesStrings.SetUpdateState(Updating: Boolean);
++begin
++  if FTarget = nil then
++    Exit;
++  if Updating then
++    FTarget.BeginUpdate
++  else
++    FTarget.EndUpdate;
++end;
++
++procedure TFposLinesStrings.Clear;
++begin
++  if FTarget <> nil then
++    FTarget.Clear;
++end;
++
++procedure TFposLinesStrings.Delete(Index: Integer);
++begin
++  if FTarget = nil then
++    Exit;
++  if (FTarget.Count = 1) and (Index = 0) then
++    FTarget[0] := ''
++  else
++    FTarget.Delete(Index);
++end;
++
++procedure TFposLinesStrings.Insert(Index: Integer; const S: string);
++begin
++  if FTarget = nil then
++    Exit;
++  { The empty line of an empty view is not a line to the LCL: the first
++    one added takes its place. }
++  if (GetCount = 0) and (FTarget.Count = 1) then
++    FTarget[0] := S
++  else
++    FTarget.Insert(Index, S);
++end;
++
++{ TFposListStrings }
++
++constructor TFposListStrings.Create(ATarget: TStrings);
++begin
++  inherited Create;
++  FData := TStringList.Create;
++  FTarget := ATarget;
++end;
++
++destructor TFposListStrings.Destroy;
++begin
++  FData.Free;
++  inherited Destroy;
++end;
++
++procedure TFposListStrings.Mirror;
++var
++  Index: Integer;
++begin
++  if FTarget = nil then
++    Exit;
++  FTarget.BeginUpdate;
++  try
++    FTarget.Clear;
++    for Index := 0 to FData.Count - 1 do
++      FTarget.Add(FData[Index]);
++  finally
++    FTarget.EndUpdate;
++  end;
++end;
++
++procedure TFposListStrings.Changed;
++begin
++  if Assigned(FOnChanged) then
++    FOnChanged(Self);
++end;
++
++procedure TFposListStrings.SetSorted(Value: Boolean);
++begin
++  if FSorted = Value then
++    Exit;
++  FSorted := Value;
++  if FSorted then
++    Sort;
++end;
++
++function TFposListStrings.SortedIndexOf(const S: string): Integer;
++var
++  Low, High, Middle: Integer;
++begin
++  Low := 0;
++  High := FData.Count;
++  while Low < High do
++  begin
++    Middle := (Low + High) div 2;
++    if AnsiCompareText(FData[Middle], S) <= 0 then
++      Low := Middle + 1
++    else
++      High := Middle;
++  end;
++  Result := Low;
++end;
++
++function TFposListStrings.Get(Index: Integer): string;
++begin
++  Result := FData[Index];
++end;
++
++function TFposListStrings.GetCount: Integer;
++begin
++  Result := FData.Count;
++end;
++
++function TFposListStrings.GetObject(Index: Integer): TObject;
++begin
++  Result := FData.Objects[Index];
++end;
++
++procedure TFposListStrings.Put(Index: Integer; const S: string);
++var
++  Item: TObject;
++begin
++  if FSorted then
++  begin
++    Item := FData.Objects[Index];
++    Delete(Index);
++    InsertObject(SortedIndexOf(S), S, Item);
++    Exit;
++  end;
++  FData[Index] := S;
++  if FTarget <> nil then
++    FTarget[Index] := S;
++  Changed;
++end;
++
++procedure TFposListStrings.PutObject(Index: Integer; AObject: TObject);
++begin
++  FData.Objects[Index] := AObject;
++end;
++
++procedure TFposListStrings.SetUpdateState(Updating: Boolean);
++begin
++  if FTarget = nil then
++    Exit;
++  if Updating then
++    FTarget.BeginUpdate
++  else
++  begin
++    FTarget.EndUpdate;
++    Changed;
++  end;
++end;
++
++function TFposListStrings.Add(const S: string): Integer;
++begin
++  if FSorted then
++    Result := SortedIndexOf(S)
++  else
++    Result := FData.Count;
++  Insert(Result, S);
++end;
++
++procedure TFposListStrings.Clear;
++begin
++  FData.Clear;
++  if FTarget <> nil then
++    FTarget.Clear;
++  Changed;
++end;
++
++procedure TFposListStrings.Delete(Index: Integer);
++begin
++  FData.Delete(Index);
++  if (FTarget <> nil) and (Index < FTarget.Count) then
++    FTarget.Delete(Index);
++  Changed;
++end;
++
++procedure TFposListStrings.Insert(Index: Integer; const S: string);
++begin
++  FData.Insert(Index, S);
++  if FTarget <> nil then
++    FTarget.Insert(Index, S);
++  Changed;
++end;
++
++procedure TFposListStrings.Exchange(Index1, Index2: Integer);
++begin
++  FData.Exchange(Index1, Index2);
++  if FTarget <> nil then
++    FTarget.Exchange(Index1, Index2);
++  Changed;
++end;
++
++procedure TFposListStrings.Sort;
++var
++  Pairs: TStringList;
++  Index: Integer;
++begin
++  Pairs := TStringList.Create;
++  try
++    Pairs.Assign(FData);
++    Pairs.CaseSensitive := False;
++    Pairs.Sort;
++    FData.Assign(Pairs);
++  finally
++    Pairs.Free;
++  end;
++  Mirror;
++  Changed;
++end;
++
++{ TFposEditWidget }
++
++procedure TFposEditWidget.HookEvents;
++begin
++  inherited HookEvents;
++  Edit.OnChange := @NativeChanged;
++end;
++
++function TFposEditWidget.Edit: TNativeEditBox;
++begin
++  Result := TNativeEditBox(Native);
++end;
++
++procedure TFposEditWidget.NativeChanged(Sender: TNativeControl);
++begin
++  SendSimple(CM_TEXTCHANGED);
++end;
++
++{ TFposMemoWidget }
++
++destructor TFposMemoWidget.Destroy;
++begin
++  if FStrings <> nil then
++    FStrings.Target := nil;
++  inherited Destroy;
++end;
++
++procedure TFposMemoWidget.HookEvents;
++begin
++  inherited HookEvents;
++  Memo.OnChange := @NativeChanged;
++end;
++
++function TFposMemoWidget.Memo: TNativeTextEdit;
++begin
++  Result := TNativeTextEdit(Native);
++end;
++
++function TFposMemoWidget.Strings: TFposLinesStrings;
++begin
++  if FStrings = nil then
++    FStrings := TFposLinesStrings.Create(Memo.Lines);
++  Result := FStrings;
++end;
++
++procedure TFposMemoWidget.SetText(const AText: string);
++begin
++  BeginUpdate;
++  try
++    Memo.SetAllText(AText);
++  finally
++    EndUpdate;
++  end;
++end;
++
++function TFposMemoWidget.GetText: string;
++begin
++  Result := Memo.AllText;
++end;
++
++procedure TFposMemoWidget.SetFont(AFont: TFont);
++var
++  Family: TFontFamily;
++  Tenths: LongWord;
++begin
++  inherited SetFont(AFont);
++  { A text view draws in a family of its own (fixed unless told): a
++    memo's is the LCL font's, the theme's text font by default. }
++  if (AFont.Pitch = fpFixed) or SameText(AFont.Name, 'monospace') then
++    Family := FontFamilyFixed
++  else
++    Family := FontFamilyText;
++  if AFont.Size <> 0 then
++    Tenths := Abs(AFont.Size) * 10
++  else
++    Tenths := Theme.TextPoints;
++  Memo.SetFont(Family, Tenths, fsBold in AFont.Style);
++end;
++
++procedure TFposMemoWidget.NativeChanged(Sender: TNativeControl);
++begin
++  SendSimple(CM_TEXTCHANGED);
++end;
++
++{ TFposListBoxWidget }
++
++destructor TFposListBoxWidget.Destroy;
++begin
++  if FStrings <> nil then
++    FStrings.Target := nil;
++  inherited Destroy;
++end;
++
++procedure TFposListBoxWidget.HookEvents;
++begin
++  inherited HookEvents;
++  List.OnChange := @NativeChanged;
++end;
++
++function TFposListBoxWidget.List: TNativeListBox;
++begin
++  Result := TNativeListBox(Native);
++end;
++
++function TFposListBoxWidget.Strings: TFposListStrings;
++begin
++  if FStrings = nil then
++    FStrings := TFposListStrings.Create(List.Items);
++  Result := FStrings;
++end;
++
++procedure TFposListBoxWidget.NativeChanged(Sender: TNativeControl);
++begin
++  SendSimple(LM_SELCHANGE);
++end;
++
++procedure TFposListBoxWidget.SetOwnerDraw(AOwnerDraw: Boolean);
++begin
++  if AOwnerDraw then
++    List.OnDrawItem := @NativeDrawItem
++  else
++    List.OnDrawItem := nil;
++end;
++
++{ Sends LM_DRAWLISTITEM for an item drawn on Canvas in Row. }
++procedure SendDrawItem(Widget: TFposWidget; const Canvas: TNativeCanvas; Index: LongInt; const Row: TRectangle;
++  State: TListItemDrawStates);
++var
++  Context: TFposDeviceContext;
++  Item: TDrawListItemStruct;
++begin
++  Context := TFposDeviceContext.CreateOnCanvas(Canvas, HWND(Widget));
++  try
++    Context.Dpi := Widget.Dpi;
++    FillChar(Item, SizeOf(Item), 0);
++    Item.ItemID := Index;
++    Item.Area := RectangleToRect(Row);
++    Item.DC := HDC(Context);
++    Item.ItemState := [];
++    if ItemDrawSelected in State then
++      Include(Item.ItemState, odSelected);
++    if ItemDrawFocused in State then
++      Include(Item.ItemState, odFocused);
++    if ItemDrawDisabled in State then
++      Include(Item.ItemState, odDisabled);
++    LCLSendDrawListItemMsg(Widget.LCLObject, @Item);
++  finally
++    Context.Free;
++  end;
++end;
++
++procedure TFposListBoxWidget.NativeDrawItem(Sender: TNativeListBox; var Canvas: TNativeCanvas; Index: LongInt;
++  const Row: TRectangle; State: TListItemDrawStates);
++begin
++  SendDrawItem(Self, Canvas, Index, Row, State);
++end;
++
++{ TFposComboBoxWidget }
++
++destructor TFposComboBoxWidget.Destroy;
++begin
++  if FStrings <> nil then
++    FStrings.Target := nil;
++  inherited Destroy;
++end;
++
++procedure TFposComboBoxWidget.HookEvents;
++begin
++  inherited HookEvents;
++  FLastIndex := -1;
++  Combo.OnChange := @NativeChanged;
++  Combo.OnDropDown := @NativeDropDown;
++  Combo.OnCloseUp := @NativeCloseUp;
++  HookEditBox;
++end;
++
++procedure TFposComboBoxWidget.HookEditBox;
++begin
++  if Combo.EditBox <> nil then
++  begin
++    Combo.EditBox.OnChange := @NativeEditChanged;
++    Combo.EditBox.ShowHint := False;
++  end;
++end;
++
++function TFposComboBoxWidget.Combo: TNativeComboBox;
++begin
++  Result := TNativeComboBox(Native);
++end;
++
++function TFposComboBoxWidget.Strings: TFposListStrings;
++begin
++  if FStrings = nil then
++    FStrings := TFposListStrings.Create(Combo.Items);
++  Result := FStrings;
++end;
++
++procedure TFposComboBoxWidget.SendCommand(Code: Word);
++var
++  Message: TLMCommand;
++begin
++  if Updating then
++    Exit;
++  FillChar(Message, SizeOf(Message), 0);
++  Message.Msg := CN_COMMAND;
++  Message.NotifyCode := Code;
++  DeliverMessage(LCLObject, Message);
++end;
++
++procedure TFposComboBoxWidget.NativeChanged(Sender: TNativeControl);
++begin
++  if Updating then
++    Exit;
++  { A choice: the combo box's text changed with it. }
++  if Combo.ItemIndex <> FLastIndex then
++  begin
++    FLastIndex := Combo.ItemIndex;
++    if not Combo.Editable then
++      SendSimple(LM_CHANGED);
++    SendSimple(LM_SELCHANGE);
++  end;
++end;
++
++procedure TFposComboBoxWidget.NativeEditChanged(Sender: TNativeControl);
++begin
++  SendSimple(LM_CHANGED);
++end;
++
++procedure TFposComboBoxWidget.NativeDropDown(Sender: TNativeControl);
++begin
++  SendCommand(CBN_DROPDOWN);
++end;
++
++procedure TFposComboBoxWidget.NativeCloseUp(Sender: TNativeControl);
++begin
++  SendCommand(CBN_CLOSEUP);
++end;
++
++procedure TFposComboBoxWidget.NativeDrawItem(Sender: TNativeComboBox; var Canvas: TNativeCanvas; Index: LongInt;
++  const Row: TRectangle; State: TListItemDrawStates; InField: Boolean);
++begin
++  SendDrawItem(Self, Canvas, Index, Row, State);
++end;
++
++procedure TFposComboBoxWidget.SetOwnerDraw(AOwnerDraw: Boolean);
++begin
++  if AOwnerDraw then
++    Combo.OnDrawItem := @NativeDrawItem
++  else
++    Combo.OnDrawItem := nil;
++end;
++
++procedure TFposComboBoxWidget.SetText(const AText: string);
++var
++  Index: Integer;
++begin
++  BeginUpdate;
++  try
++    if Combo.EditBox <> nil then
++      Combo.EditBox.Text := AText
++    else
++    begin
++      Index := Combo.Items.IndexOf(AText);
++      Combo.ItemIndex := Index;
++      FLastIndex := Index;
++    end;
++  finally
++    EndUpdate;
++  end;
++end;
++
++function TFposComboBoxWidget.GetText: string;
++begin
++  if Combo.EditBox <> nil then
++    Result := Combo.EditBox.Text
++  else if (Combo.ItemIndex >= 0) and (Combo.ItemIndex < Combo.Items.Count) then
++    Result := Combo.Items[Combo.ItemIndex]
++  else
++    Result := '';
++end;
++
++{ TFposToggleWidget }
++
++procedure TFposToggleWidget.HookEvents;
++begin
++  inherited HookEvents;
++  Native.OnChange := @NativeChanged;
++end;
++
++procedure TFposToggleWidget.NativeChanged(Sender: TNativeControl);
++begin
++  SendSimple(LM_CHANGED);
++end;
++
++{ TFposButtonWidget }
++
++procedure TFposButtonWidget.HookEvents;
++begin
++  inherited HookEvents;
++  Native.OnClick := @NativeClicked;
++end;
++
++procedure TFposButtonWidget.NativeClicked(Sender: TNativeControl);
++begin
++  SendSimple(LM_CLICKED);
++end;
++
++{ TFposStaticTextWidget }
++
++constructor TFposStaticTextWidget.CreateStaticText(AObject: TWinControl; AParent: TNativeControl);
++var
++  Panel: TNativePanel;
++begin
++  Panel := TNativePanel.Create(AParent);
++  Panel.Edge := PanelFlat;
++  Panel.CanFocus := False;
++  FLabel := TNativeLabel.Create(Panel);
++  FLabel.Align := AlignClient;
++  FLabel.ShowHint := False;
++  inherited Create(AObject, Panel);
++end;
++
++procedure TFposStaticTextWidget.HookEvents;
++begin
++  inherited HookEvents;
++  Native.OnPaint := @PanelPaint;
++end;
++
++procedure TFposStaticTextWidget.PanelPaint(Sender: TNativeControl; var Canvas: TNativeCanvas);
++begin
++  { A single border: an outline in the theme's shadow colour. }
++  if FBorder = sbsSingle then
++    DrawRectangleOutline(Canvas, MakeRectangle(0, 0, RectangleWidth(Native.PixelBounds),
++      RectangleHeight(Native.PixelBounds)), Theme.Shadow);
++end;
++
++procedure TFposStaticTextWidget.SetText(const AText: string);
++begin
++  FLabel.Text := AText;
++end;
++
++function TFposStaticTextWidget.GetText: string;
++begin
++  Result := FLabel.Text;
++end;
++
++procedure TFposStaticTextWidget.SetFont(AFont: TFont);
++begin
++  inherited SetFont(AFont);
++  FLabel.OwnFont := Native.OwnFont;
++  FLabel.OwnTextColor := Native.OwnTextColor;
++end;
++
++procedure TFposStaticTextWidget.SetBorder(ABorder: TStaticBorderStyle);
++begin
++  FBorder := ABorder;
++  case ABorder of
++    sbsSunken: TNativePanel(Native).Edge := PanelSunken;
++  else
++    TNativePanel(Native).Edge := PanelFlat;
++  end;
++  { The label sits inside the edge. }
++  if ABorder = sbsNone then
++    TNativePanel(Native).ContentPadding := UniformSpacing(0)
++  else
++    TNativePanel(Native).ContentPadding := UniformSpacing(2);
++  Native.Invalidate;
++end;
++
++{ TFposGroupBoxWidget }
++
++procedure TFposGroupBoxWidget.UpdatePadding;
++const
++  { Logical units between the frame and the children. }
++  FrameRoom = 6;
++var
++  Box: TNativeGroupBox;
++begin
++  Box := TNativeGroupBox(Native);
++  if Window <> nil then
++    Window.PrepareToReceive;
++  Box.ContentPadding := MakeSpacing(FrameRoom, Unscaled(Box.HeaderHeight) + FrameRoom div 2, FrameRoom, FrameRoom);
++end;
++
++procedure TFposGroupBoxWidget.SetText(const AText: string);
++begin
++  inherited SetText(AText);
++  UpdatePadding;
++end;
++
++procedure TFposGroupBoxWidget.SetFont(AFont: TFont);
++begin
++  inherited SetFont(AFont);
++  UpdatePadding;
++end;
++
++{ TFposScrollBarWidget }
++
++procedure TFposScrollBarWidget.HookEvents;
++begin
++  inherited HookEvents;
++  Native.OnScroll := @NativeScroll;
++end;
++
++{ TFposWSScrollBar }
++
++class function TFposWSScrollBar.CreateHandle(const AWinControl: TWinControl; const AParams: TCreateParams): TLCLHandle;
++var
++  Bar: TNativeScrollBar;
++begin
++  Bar := TNativeScrollBar.Create(ParentClientControl(AParams, AWinControl));
++  if TCustomScrollBar(AWinControl).Kind = sbVertical then
++    Bar.Kind := ScrollVertical
++  else
++    Bar.Kind := ScrollHorizontal;
++  Bar.CanFocus := AWinControl.TabStop;
++  Result := FinishHandle(TFposScrollBarWidget.Create(AWinControl, Bar), AParams);
++  SetParams(TCustomScrollBar(AWinControl));
++end;
++
++class procedure TFposWSScrollBar.SetParams(const AScrollBar: TCustomScrollBar);
++var
++  Widget: TFposWidget;
++  Bar: TNativeScrollBar;
++begin
++  Widget := WidgetFor(AScrollBar);
++  if Widget = nil then
++    Exit;
++  Bar := TNativeScrollBar(Widget.Native);
++  { The axis is the bar's own: it takes any. }
++  Bar.SetScrollInfo(AxisVertical, ScrollInfoFromInclusive(AScrollBar.Min, AScrollBar.Max,
++    Max(AScrollBar.PageSize, 0), AScrollBar.Position));
++  Bar.Step := Max(AScrollBar.SmallChange, 1);
++end;
++
++class procedure TFposWSScrollBar.SetKind(const AScrollBar: TCustomScrollBar; const AIsHorizontal: Boolean);
++var
++  Widget: TFposWidget;
++begin
++  Widget := WidgetFor(AScrollBar);
++  if Widget = nil then
++    Exit;
++  if AIsHorizontal then
++    TNativeScrollBar(Widget.Native).Kind := ScrollHorizontal
++  else
++    TNativeScrollBar(Widget.Native).Kind := ScrollVertical;
++  Widget.Native.Invalidate;
++end;
++
++{ TFposWSCustomGroupBox }
++
++class function TFposWSCustomGroupBox.CreateHandle(const AWinControl: TWinControl;
++  const AParams: TCreateParams): TLCLHandle;
++var
++  Box: TNativeGroupBox;
++  Widget: TFposGroupBoxWidget;
++begin
++  Box := TNativeGroupBox.Create(ParentClientControl(AParams, AWinControl));
++  Box.CanFocus := False;
++  Widget := TFposGroupBoxWidget.Create(AWinControl, Box);
++  Widget.UpdatePadding;
++  Result := FinishHandle(Widget, AParams);
++end;
++
++{ TFposWSCustomComboBox }
++
++function ComboWidget(const ACustomComboBox: TCustomComboBox): TFposComboBoxWidget;
++var
++  Widget: TFposWidget;
++begin
++  Widget := WidgetFor(ACustomComboBox);
++  if Widget is TFposComboBoxWidget then
++    Result := TFposComboBoxWidget(Widget)
++  else
++    Result := nil;
++end;
++
++class function TFposWSCustomComboBox.CreateHandle(const AWinControl: TWinControl;
++  const AParams: TCreateParams): TLCLHandle;
++var
++  Combo: TNativeComboBox;
++  Widget: TFposComboBoxWidget;
++begin
++  Combo := TNativeComboBox.Create(ParentClientControl(AParams, AWinControl));
++  Combo.Editable := not (TCustomComboBox(AWinControl).Style in [csDropDownList, csOwnerDrawFixed,
++    csOwnerDrawVariable, csOwnerDrawEditableFixed, csOwnerDrawEditableVariable]) or
++    (TCustomComboBox(AWinControl).Style in [csOwnerDrawEditableFixed, csOwnerDrawEditableVariable]);
++  Combo.DropDownCount := TCustomComboBox(AWinControl).DropDownCount;
++  Widget := TFposComboBoxWidget.Create(AWinControl, Combo);
++  Result := FinishHandle(Widget, AParams);
++  Widget.SetOwnerDraw(TCustomComboBox(AWinControl).Style in [csOwnerDrawFixed, csOwnerDrawVariable,
++    csOwnerDrawEditableFixed, csOwnerDrawEditableVariable]);
++end;
++
++class function TFposWSCustomComboBox.GetDroppedDown(const ACustomComboBox: TCustomComboBox): Boolean;
++var
++  Widget: TFposComboBoxWidget;
++begin
++  Widget := ComboWidget(ACustomComboBox);
++  Result := (Widget <> nil) and Widget.Combo.DroppedDown;
++end;
++
++class function TFposWSCustomComboBox.GetSelStart(const ACustomComboBox: TCustomComboBox): integer;
++var
++  Widget: TFposComboBoxWidget;
++begin
++  Widget := ComboWidget(ACustomComboBox);
++  if (Widget <> nil) and (Widget.Combo.EditBox <> nil) then
++    Result := Widget.Combo.EditBox.SelectionStart
++  else
++    Result := 0;
++end;
++
++class function TFposWSCustomComboBox.GetSelLength(const ACustomComboBox: TCustomComboBox): integer;
++var
++  Widget: TFposComboBoxWidget;
++begin
++  Widget := ComboWidget(ACustomComboBox);
++  if (Widget <> nil) and (Widget.Combo.EditBox <> nil) then
++    Result := Widget.Combo.EditBox.SelectionLength
++  else
++    Result := 0;
++end;
++
++class function TFposWSCustomComboBox.GetItemIndex(const ACustomComboBox: TCustomComboBox): integer;
++var
++  Widget: TFposComboBoxWidget;
++begin
++  Widget := ComboWidget(ACustomComboBox);
++  if Widget <> nil then
++    Result := Widget.Combo.ItemIndex
++  else
++    Result := -1;
++end;
++
++class function TFposWSCustomComboBox.GetMaxLength(const ACustomComboBox: TCustomComboBox): integer;
++var
++  Widget: TFposComboBoxWidget;
++begin
++  Widget := ComboWidget(ACustomComboBox);
++  if (Widget <> nil) and (Widget.Combo.EditBox <> nil) then
++    Result := Widget.Combo.EditBox.MaximumLength
++  else
++    Result := 0;
++end;
++
++class procedure TFposWSCustomComboBox.SetDropDownCount(const ACustomComboBox: TCustomComboBox; NewCount: Integer);
++var
++  Widget: TFposComboBoxWidget;
++begin
++  Widget := ComboWidget(ACustomComboBox);
++  if Widget <> nil then
++    Widget.Combo.DropDownCount := NewCount;
++end;
++
++class procedure TFposWSCustomComboBox.SetDroppedDown(const ACustomComboBox: TCustomComboBox; ADroppedDown: Boolean);
++var
++  Widget: TFposComboBoxWidget;
++begin
++  Widget := ComboWidget(ACustomComboBox);
++  if Widget = nil then
++    Exit;
++  if ADroppedDown and not Widget.Combo.DroppedDown then
++    Widget.Combo.DropDown
++  else if not ADroppedDown and Widget.Combo.DroppedDown then
++    Widget.Combo.CloseUp;
++end;
++
++class procedure TFposWSCustomComboBox.SetSelStart(const ACustomComboBox: TCustomComboBox; NewStart: integer);
++var
++  Widget: TFposComboBoxWidget;
++begin
++  Widget := ComboWidget(ACustomComboBox);
++  if (Widget <> nil) and (Widget.Combo.EditBox <> nil) then
++    Widget.Combo.EditBox.SelectRange(NewStart, 0);
++end;
++
++class procedure TFposWSCustomComboBox.SetSelLength(const ACustomComboBox: TCustomComboBox; NewLength: integer);
++var
++  Widget: TFposComboBoxWidget;
++begin
++  Widget := ComboWidget(ACustomComboBox);
++  if (Widget <> nil) and (Widget.Combo.EditBox <> nil) then
++    Widget.Combo.EditBox.SelectRange(Widget.Combo.EditBox.SelectionStart, NewLength);
++end;
++
++class procedure TFposWSCustomComboBox.SetItemIndex(const ACustomComboBox: TCustomComboBox; NewIndex: integer);
++var
++  Widget: TFposComboBoxWidget;
++begin
++  Widget := ComboWidget(ACustomComboBox);
++  if Widget = nil then
++    Exit;
++  Widget.BeginUpdate;
++  try
++    Widget.Combo.ItemIndex := NewIndex;
++    Widget.FLastIndex := Widget.Combo.ItemIndex;
++  finally
++    Widget.EndUpdate;
++  end;
++end;
++
++class procedure TFposWSCustomComboBox.SetMaxLength(const ACustomComboBox: TCustomComboBox; NewLength: integer);
++var
++  Widget: TFposComboBoxWidget;
++begin
++  Widget := ComboWidget(ACustomComboBox);
++  if (Widget <> nil) and (Widget.Combo.EditBox <> nil) then
++    Widget.Combo.EditBox.MaximumLength := NewLength;
++end;
++
++class procedure TFposWSCustomComboBox.SetStyle(const ACustomComboBox: TCustomComboBox; NewStyle: TComboBoxStyle);
++var
++  Widget: TFposComboBoxWidget;
++begin
++  Widget := ComboWidget(ACustomComboBox);
++  if Widget = nil then
++    Exit;
++  Widget.BeginUpdate;
++  try
++    Widget.Combo.Editable := NewStyle in [csDropDown, csSimple, csOwnerDrawEditableFixed,
++      csOwnerDrawEditableVariable];
++    Widget.HookEditBox;
++    Widget.SetOwnerDraw(NewStyle in [csOwnerDrawFixed, csOwnerDrawVariable, csOwnerDrawEditableFixed,
++      csOwnerDrawEditableVariable]);
++  finally
++    Widget.EndUpdate;
++  end;
++end;
++
++class procedure TFposWSCustomComboBox.SetReadOnly(const ACustomComboBox: TCustomComboBox; NewReadOnly: boolean);
++var
++  Widget: TFposComboBoxWidget;
++begin
++  Widget := ComboWidget(ACustomComboBox);
++  if (Widget <> nil) and (Widget.Combo.EditBox <> nil) then
++    Widget.Combo.EditBox.ReadOnly := NewReadOnly;
++end;
++
++class procedure TFposWSCustomComboBox.SetTextHint(const ACustomComboBox: TCustomComboBox; const ATextHint: string);
++var
++  Widget: TFposComboBoxWidget;
++begin
++  Widget := ComboWidget(ACustomComboBox);
++  if (Widget <> nil) and (Widget.Combo.EditBox <> nil) then
++    Widget.Combo.EditBox.Placeholder := ATextHint;
++end;
++
++class function TFposWSCustomComboBox.GetItems(const ACustomComboBox: TCustomComboBox): TStrings;
++var
++  Widget: TFposComboBoxWidget;
++begin
++  Widget := ComboWidget(ACustomComboBox);
++  if Widget <> nil then
++    Result := Widget.Strings
++  else
++    Result := nil;
++end;
++
++class procedure TFposWSCustomComboBox.FreeItems(var AItems: TStrings);
++begin
++  { The widget's strings: kept with the widget's items until the widget
++    goes, then freed by it. }
++  if AItems is TFposListStrings then
++    TFposListStrings(AItems).Target := nil;
++  FreeAndNil(AItems);
++end;
++
++class procedure TFposWSCustomComboBox.Sort(const ACustomComboBox: TCustomComboBox; AList: TStrings; IsSorted: boolean);
++begin
++  if AList is TFposListStrings then
++    TFposListStrings(AList).Sorted := IsSorted;
++end;
++
++class function TFposWSCustomComboBox.GetItemHeight(const ACustomComboBox: TCustomComboBox): Integer;
++var
++  Widget: TFposComboBoxWidget;
++begin
++  Widget := ComboWidget(ACustomComboBox);
++  if Widget <> nil then
++    Result := Max(RectangleHeight(Widget.Combo.PixelBounds) - 6, 12)
++  else
++    Result := 16;
++end;
++
++class procedure TFposWSCustomComboBox.GetPreferredSize(const AWinControl: TWinControl; var PreferredWidth,
++  PreferredHeight: integer; WithThemeSpace: Boolean);
++begin
++  TFposWSWinControl.GetPreferredSize(AWinControl, PreferredWidth, PreferredHeight, WithThemeSpace);
++  { The LCL keeps a combo box's width as it was given. }
++  PreferredWidth := 0;
++end;
++
++class procedure TFposWSCustomComboBox.SetItemHeight(const ACustomComboBox: TCustomComboBox; const AItemHeight: Integer);
++begin
++  { The list's items are as high as its font needs. }
++end;
++
++{ TFposWSCustomListBox }
++
++function ListWidget(const ACustomListBox: TCustomListBox): TFposListBoxWidget;
++var
++  Widget: TFposWidget;
++begin
++  Widget := WidgetFor(ACustomListBox);
++  if Widget is TFposListBoxWidget then
++    Result := TFposListBoxWidget(Widget)
++  else
++    Result := nil;
++end;
++
++class function TFposWSCustomListBox.CreateHandle(const AWinControl: TWinControl;
++  const AParams: TCreateParams): TLCLHandle;
++var
++  List: TNativeListBox;
++  Widget: TFposListBoxWidget;
++  Box: TCustomListBox;
++begin
++  Box := TCustomListBox(AWinControl);
++  List := TNativeListBox.Create(ParentClientControl(AParams, AWinControl));
++  List.MultiSelect := Box.MultiSelect;
++  List.ExtendedSelect := Box.ExtendedSelect;
++  Widget := TFposListBoxWidget.Create(AWinControl, List);
++  Result := FinishHandle(Widget, AParams);
++  SetStyle(Box);
++end;
++
++class function TFposWSCustomListBox.GetIndexAtXY(const ACustomListBox: TCustomListBox; X, Y: integer): integer;
++var
++  Widget: TFposListBoxWidget;
++  Origin: TPoint;
++begin
++  Widget := ListWidget(ACustomListBox);
++  if Widget = nil then
++    Exit(-1);
++  Origin := Widget.ClientOrigin;
++  Result := Widget.List.ItemAt(Y + Origin.Y);
++end;
++
++class function TFposWSCustomListBox.GetItemIndex(const ACustomListBox: TCustomListBox): integer;
++var
++  Widget: TFposListBoxWidget;
++begin
++  Widget := ListWidget(ACustomListBox);
++  if Widget <> nil then
++    Result := Widget.List.ItemIndex
++  else
++    Result := -1;
++end;
++
++class function TFposWSCustomListBox.GetItemRect(const ACustomListBox: TCustomListBox; Index: integer;
++  var ARect: TRect): boolean;
++var
++  Widget: TFposListBoxWidget;
++  Origin: TPoint;
++begin
++  Widget := ListWidget(ACustomListBox);
++  Result := (Widget <> nil) and (Index >= 0) and (Index < Widget.List.Items.Count);
++  if not Result then
++    Exit;
++  Origin := Widget.ClientOrigin;
++  ARect := RectangleToRect(Widget.List.ItemRectangle(Index));
++  Types.OffsetRect(ARect, -Origin.X, -Origin.Y);
++end;
++
++class function TFposWSCustomListBox.GetSelCount(const ACustomListBox: TCustomListBox): integer;
++var
++  Widget: TFposListBoxWidget;
++begin
++  Widget := ListWidget(ACustomListBox);
++  if Widget <> nil then
++    Result := Widget.List.SelectedCount
++  else
++    Result := 0;
++end;
++
++class function TFposWSCustomListBox.GetSelected(const ACustomListBox: TCustomListBox; const AIndex: integer): boolean;
++var
++  Widget: TFposListBoxWidget;
++begin
++  Widget := ListWidget(ACustomListBox);
++  Result := (Widget <> nil) and Widget.List.Selected[AIndex];
++end;
++
++class function TFposWSCustomListBox.GetStrings(const ACustomListBox: TCustomListBox): TStrings;
++var
++  Widget: TFposListBoxWidget;
++begin
++  Widget := ListWidget(ACustomListBox);
++  if Widget <> nil then
++    Result := Widget.Strings
++  else
++    Result := nil;
++end;
++
++class procedure TFposWSCustomListBox.FreeStrings(var AStrings: TStrings);
++begin
++  if AStrings is TFposListStrings then
++    TFposListStrings(AStrings).Target := nil;
++  FreeAndNil(AStrings);
++end;
++
++class function TFposWSCustomListBox.GetTopIndex(const ACustomListBox: TCustomListBox): integer;
++var
++  Widget: TFposListBoxWidget;
++begin
++  Widget := ListWidget(ACustomListBox);
++  if Widget <> nil then
++    Result := Widget.List.TopIndex
++  else
++    Result := 0;
++end;
++
++class procedure TFposWSCustomListBox.SelectItem(const ACustomListBox: TCustomListBox; AIndex: integer;
++  ASelected: boolean);
++var
++  Widget: TFposListBoxWidget;
++begin
++  Widget := ListWidget(ACustomListBox);
++  if Widget = nil then
++    Exit;
++  Widget.BeginUpdate;
++  try
++    Widget.List.Selected[AIndex] := ASelected;
++  finally
++    Widget.EndUpdate;
++  end;
++end;
++
++class procedure TFposWSCustomListBox.SelectRange(const ACustomListBox: TCustomListBox; ALow, AHigh: integer;
++  ASelected: boolean);
++var
++  Widget: TFposListBoxWidget;
++begin
++  Widget := ListWidget(ACustomListBox);
++  if Widget = nil then
++    Exit;
++  Widget.BeginUpdate;
++  try
++    Widget.List.SelectRange(ALow, AHigh, ASelected);
++  finally
++    Widget.EndUpdate;
++  end;
++end;
++
++class procedure TFposWSCustomListBox.SetBorder(const ACustomListBox: TCustomListBox);
++begin
++  { Native lists always have their field's frame. }
++end;
++
++class procedure TFposWSCustomListBox.SetItemIndex(const ACustomListBox: TCustomListBox; const AIndex: integer);
++var
++  Widget: TFposListBoxWidget;
++begin
++  Widget := ListWidget(ACustomListBox);
++  if Widget = nil then
++    Exit;
++  Widget.BeginUpdate;
++  try
++    Widget.List.ItemIndex := AIndex;
++  finally
++    Widget.EndUpdate;
++  end;
++end;
++
++class procedure TFposWSCustomListBox.SetSelectionMode(const ACustomListBox: TCustomListBox; const AExtendedSelect,
++  AMultiSelect: boolean);
++var
++  Widget: TFposListBoxWidget;
++begin
++  Widget := ListWidget(ACustomListBox);
++  if Widget = nil then
++    Exit;
++  Widget.List.MultiSelect := AMultiSelect;
++  Widget.List.ExtendedSelect := AExtendedSelect;
++end;
++
++class procedure TFposWSCustomListBox.SetStyle(const ACustomListBox: TCustomListBox);
++var
++  Widget: TFposListBoxWidget;
++begin
++  Widget := ListWidget(ACustomListBox);
++  if Widget = nil then
++    Exit;
++  { Variable heights have one height natively: the LCL's ItemHeight. }
++  Widget.SetOwnerDraw(ACustomListBox.Style in [lbOwnerDrawFixed, lbOwnerDrawVariable, lbVirtual]);
++  if (ACustomListBox.Style in [lbOwnerDrawFixed, lbOwnerDrawVariable]) and (ACustomListBox.ItemHeight > 0) then
++    Widget.List.FixedItemHeight := ACustomListBox.ItemHeight
++  else
++    Widget.List.FixedItemHeight := 0;
++end;
++
++class procedure TFposWSCustomListBox.SetSorted(const ACustomListBox: TCustomListBox; AList: TStrings;
++  ASorted: boolean);
++begin
++  if AList is TFposListStrings then
++    TFposListStrings(AList).Sorted := ASorted;
++end;
++
++class procedure TFposWSCustomListBox.SetTopIndex(const ACustomListBox: TCustomListBox; const NewTopIndex: integer);
++var
++  Widget: TFposListBoxWidget;
++begin
++  Widget := ListWidget(ACustomListBox);
++  if Widget <> nil then
++    Widget.List.TopIndex := NewTopIndex;
++end;
++
++{ TFposWSCustomEdit }
++
++function EditOf(const ACustomEdit: TCustomEdit): TNativeEditBox;
++var
++  Widget: TFposWidget;
++begin
++  Result := nil;
++  Widget := WidgetFor(ACustomEdit);
++  if (Widget <> nil) and (Widget.Native is TNativeEditBox) then
++    Result := TNativeEditBox(Widget.Native)
++  else if (Widget <> nil) and (Widget.Native is TNumericUpDown) then
++    { A spin edit's editor. }
++    Result := TNumericUpDown(Widget.Native).Editor;
++end;
++
++class function TFposWSCustomEdit.CreateHandle(const AWinControl: TWinControl; const AParams: TCreateParams): TLCLHandle;
++var
++  Edit: TNativeEditBox;
++  Source: TCustomEdit;
++begin
++  Source := TCustomEdit(AWinControl);
++  Edit := TNativeEditBox.Create(ParentClientControl(AParams, AWinControl));
++  Edit.MaximumLength := Source.MaxLength;
++  Edit.ReadOnly := Source.ReadOnly;
++  Edit.Placeholder := Source.TextHint;
++  Edit.Alignment := NativeAlignment(Source.Alignment);
++  Edit.NumbersOnly := Source.NumbersOnly;
++  Result := FinishHandle(TFposEditWidget.Create(AWinControl, Edit), AParams);
++  SetEchoMode(Source, Source.EchoMode);
++  SetCharCase(Source, Source.CharCase);
++end;
++
++class function TFposWSCustomEdit.GetCanUndo(const ACustomEdit: TCustomEdit): Boolean;
++var
++  Edit: TNativeEditBox;
++begin
++  Edit := EditOf(ACustomEdit);
++  Result := (Edit <> nil) and Edit.CanUndo;
++end;
++
++class function TFposWSCustomEdit.GetCaretPos(const ACustomEdit: TCustomEdit): TPoint;
++var
++  Edit: TNativeEditBox;
++begin
++  Result := Types.Point(0, 0);
++  Edit := EditOf(ACustomEdit);
++  if Edit <> nil then
++    Result.X := Edit.CaretPosition;
++end;
++
++class function TFposWSCustomEdit.GetSelStart(const ACustomEdit: TCustomEdit): integer;
++var
++  Edit: TNativeEditBox;
++begin
++  Edit := EditOf(ACustomEdit);
++  if Edit <> nil then
++    Result := Edit.SelectionStart
++  else
++    Result := 0;
++end;
++
++class function TFposWSCustomEdit.GetSelLength(const ACustomEdit: TCustomEdit): integer;
++var
++  Edit: TNativeEditBox;
++begin
++  Edit := EditOf(ACustomEdit);
++  if Edit <> nil then
++    Result := Edit.SelectionLength
++  else
++    Result := 0;
++end;
++
++class procedure TFposWSCustomEdit.SetAlignment(const ACustomEdit: TCustomEdit; const AAlignment: TAlignment);
++var
++  Edit: TNativeEditBox;
++begin
++  Edit := EditOf(ACustomEdit);
++  if Edit <> nil then
++    Edit.Alignment := NativeAlignment(AAlignment);
++end;
++
++class procedure TFposWSCustomEdit.SetCaretPos(const ACustomEdit: TCustomEdit; const NewPos: TPoint);
++var
++  Edit: TNativeEditBox;
++begin
++  Edit := EditOf(ACustomEdit);
++  if Edit <> nil then
++    Edit.CaretPosition := NewPos.X;
++end;
++
++class procedure TFposWSCustomEdit.SetCharCase(const ACustomEdit: TCustomEdit; NewCase: TEditCharCase);
++var
++  Edit: TNativeEditBox;
++begin
++  Edit := EditOf(ACustomEdit);
++  if Edit = nil then
++    Exit;
++  case NewCase of
++    ecUppercase: Edit.CharacterCase := CaseUpper;
++    ecLowerCase: Edit.CharacterCase := CaseLower;
++  else
++    Edit.CharacterCase := CaseAsTyped;
++  end;
++end;
++
++class procedure TFposWSCustomEdit.SetEchoMode(const ACustomEdit: TCustomEdit; NewMode: TEchoMode);
++var
++  Edit: TNativeEditBox;
++begin
++  Edit := EditOf(ACustomEdit);
++  if Edit = nil then
++    Exit;
++  case NewMode of
++    emNormal:
++      Edit.HidesText := False;
++    emNone:
++      begin
++        Edit.MaskCharacter := Ord(' ');
++        Edit.HidesText := True;
++      end;
++    emPassword:
++      begin
++        if ACustomEdit.PasswordChar <> #0 then
++          Edit.MaskCharacter := Ord(ACustomEdit.PasswordChar)
++        else
++          Edit.MaskCharacter := 0;
++        Edit.HidesText := True;
++      end;
++  end;
++end;
++
++class procedure TFposWSCustomEdit.SetHideSelection(const ACustomEdit: TCustomEdit; NewHideSelection: Boolean);
++var
++  Edit: TNativeEditBox;
++begin
++  Edit := EditOf(ACustomEdit);
++  if Edit <> nil then
++    Edit.HideSelection := NewHideSelection;
++end;
++
++class procedure TFposWSCustomEdit.SetMaxLength(const ACustomEdit: TCustomEdit; NewLength: integer);
++var
++  Edit: TNativeEditBox;
++begin
++  Edit := EditOf(ACustomEdit);
++  if Edit <> nil then
++    Edit.MaximumLength := NewLength;
++end;
++
++class procedure TFposWSCustomEdit.SetNumbersOnly(const ACustomEdit: TCustomEdit; NewNumbersOnly: Boolean);
++var
++  Edit: TNativeEditBox;
++begin
++  Edit := EditOf(ACustomEdit);
++  if Edit <> nil then
++    Edit.NumbersOnly := NewNumbersOnly;
++end;
++
++class procedure TFposWSCustomEdit.SetPasswordChar(const ACustomEdit: TCustomEdit; NewChar: char);
++begin
++  SetEchoMode(ACustomEdit, ACustomEdit.EchoMode);
++end;
++
++class procedure TFposWSCustomEdit.SetReadOnly(const ACustomEdit: TCustomEdit; NewReadOnly: boolean);
++var
++  Edit: TNativeEditBox;
++begin
++  Edit := EditOf(ACustomEdit);
++  if Edit <> nil then
++    Edit.ReadOnly := NewReadOnly;
++end;
++
++class procedure TFposWSCustomEdit.SetSelStart(const ACustomEdit: TCustomEdit; NewStart: integer);
++var
++  Edit: TNativeEditBox;
++begin
++  Edit := EditOf(ACustomEdit);
++  if Edit <> nil then
++    Edit.SelectRange(NewStart, 0);
++end;
++
++class procedure TFposWSCustomEdit.SetSelLength(const ACustomEdit: TCustomEdit; NewLength: integer);
++var
++  Edit: TNativeEditBox;
++begin
++  Edit := EditOf(ACustomEdit);
++  if Edit <> nil then
++    Edit.SelectRange(Edit.SelectionStart, NewLength);
++end;
++
++class procedure TFposWSCustomEdit.SetSelText(const ACustomEdit: TCustomEdit; const NewSelText: string);
++var
++  Edit: TNativeEditBox;
++begin
++  Edit := EditOf(ACustomEdit);
++  if Edit <> nil then
++    Edit.ReplaceSelectedText(NewSelText);
++end;
++
++class procedure TFposWSCustomEdit.SetTextHint(const ACustomEdit: TCustomEdit; const ATextHint: string);
++var
++  Edit: TNativeEditBox;
++begin
++  Edit := EditOf(ACustomEdit);
++  if Edit <> nil then
++    Edit.Placeholder := ATextHint;
++end;
++
++class procedure TFposWSCustomEdit.Cut(const ACustomEdit: TCustomEdit);
++var
++  Edit: TNativeEditBox;
++begin
++  Edit := EditOf(ACustomEdit);
++  if Edit <> nil then
++    Edit.CutToClipboard;
++end;
++
++class procedure TFposWSCustomEdit.Copy(const ACustomEdit: TCustomEdit);
++var
++  Edit: TNativeEditBox;
++begin
++  Edit := EditOf(ACustomEdit);
++  if Edit <> nil then
++    Edit.CopyToClipboard;
++end;
++
++class procedure TFposWSCustomEdit.Paste(const ACustomEdit: TCustomEdit);
++var
++  Edit: TNativeEditBox;
++begin
++  Edit := EditOf(ACustomEdit);
++  if Edit <> nil then
++    Edit.PasteFromClipboard;
++end;
++
++class procedure TFposWSCustomEdit.Undo(const ACustomEdit: TCustomEdit);
++var
++  Edit: TNativeEditBox;
++begin
++  Edit := EditOf(ACustomEdit);
++  if Edit <> nil then
++    Edit.Undo;
++end;
++
++{ TFposWSCustomMemo }
++
++function MemoWidget(const ACustomEdit: TCustomEdit): TFposMemoWidget;
++var
++  Widget: TFposWidget;
++begin
++  Widget := WidgetFor(ACustomEdit);
++  if Widget is TFposMemoWidget then
++    Result := TFposMemoWidget(Widget)
++  else
++    Result := nil;
++end;
++
++class function TFposWSCustomMemo.CreateHandle(const AWinControl: TWinControl; const AParams: TCreateParams): TLCLHandle;
++var
++  Memo: TNativeTextEdit;
++  Source: TCustomMemo;
++begin
++  Source := TCustomMemo(AWinControl);
++  Memo := TNativeTextEdit.Create(ParentClientControl(AParams, AWinControl));
++  Memo.WordWrap := Source.WordWrap;
++  Memo.AcceptTabs := Source.WantTabs;
++  Memo.AcceptReturns := Source.WantReturns;
++  Memo.ReadOnly := Source.ReadOnly;
++  Memo.MaximumLength := Source.MaxLength;
++  Result := FinishHandle(TFposMemoWidget.Create(AWinControl, Memo), AParams);
++end;
++
++class function TFposWSCustomMemo.GetCanUndo(const ACustomEdit: TCustomEdit): Boolean;
++var
++  Widget: TFposMemoWidget;
++begin
++  Widget := MemoWidget(ACustomEdit);
++  Result := (Widget <> nil) and Widget.Memo.CanUndo;
++end;
++
++class function TFposWSCustomMemo.GetCaretPos(const ACustomEdit: TCustomEdit): TPoint;
++var
++  Widget: TFposMemoWidget;
++begin
++  Widget := MemoWidget(ACustomEdit);
++  if Widget <> nil then
++    Result := Types.Point(Widget.Memo.CaretColumn, Widget.Memo.CaretLine)
++  else
++    Result := Types.Point(0, 0);
++end;
++
++class function TFposWSCustomMemo.GetSelStart(const ACustomEdit: TCustomEdit): integer;
++var
++  Widget: TFposMemoWidget;
++begin
++  Widget := MemoWidget(ACustomEdit);
++  if Widget <> nil then
++    Result := Widget.Memo.OffsetOf(Widget.Memo.SelectionStart)
++  else
++    Result := 0;
++end;
++
++class function TFposWSCustomMemo.GetSelLength(const ACustomEdit: TCustomEdit): integer;
++var
++  Widget: TFposMemoWidget;
++begin
++  Widget := MemoWidget(ACustomEdit);
++  if Widget <> nil then
++    Result := Widget.Memo.OffsetOf(Widget.Memo.SelectionEnd) - Widget.Memo.OffsetOf(Widget.Memo.SelectionStart)
++  else
++    Result := 0;
++end;
++
++class procedure TFposWSCustomMemo.SetCaretPos(const ACustomEdit: TCustomEdit; const NewPos: TPoint);
++var
++  Widget: TFposMemoWidget;
++  Position: TTextPosition;
++begin
++  Widget := MemoWidget(ACustomEdit);
++  if Widget = nil then
++    Exit;
++  Position.Line := Max(0, Min(NewPos.Y, Widget.Memo.Lines.Count - 1));
++  Position.Column := Max(0, NewPos.X);
++  Widget.Memo.SelectRange(Position, Position);
++end;
++
++class procedure TFposWSCustomMemo.SetMaxLength(const ACustomEdit: TCustomEdit; NewLength: integer);
++var
++  Widget: TFposMemoWidget;
++begin
++  Widget := MemoWidget(ACustomEdit);
++  if Widget <> nil then
++    Widget.Memo.MaximumLength := NewLength;
++end;
++
++class procedure TFposWSCustomMemo.SetReadOnly(const ACustomEdit: TCustomEdit; NewReadOnly: boolean);
++var
++  Widget: TFposMemoWidget;
++begin
++  Widget := MemoWidget(ACustomEdit);
++  if Widget <> nil then
++    Widget.Memo.ReadOnly := NewReadOnly;
++end;
++
++class procedure TFposWSCustomMemo.SetSelStart(const ACustomEdit: TCustomEdit; NewStart: integer);
++var
++  Widget: TFposMemoWidget;
++  Position: TTextPosition;
++begin
++  Widget := MemoWidget(ACustomEdit);
++  if Widget = nil then
++    Exit;
++  Position := Widget.Memo.PositionOfOffset(NewStart);
++  Widget.Memo.SelectRange(Position, Position);
++end;
++
++class procedure TFposWSCustomMemo.SetSelLength(const ACustomEdit: TCustomEdit; NewLength: integer);
++var
++  Widget: TFposMemoWidget;
++  Start: TTextPosition;
++begin
++  Widget := MemoWidget(ACustomEdit);
++  if Widget = nil then
++    Exit;
++  Start := Widget.Memo.SelectionStart;
++  Widget.Memo.SelectRange(Start, Widget.Memo.PositionOfOffset(Widget.Memo.OffsetOf(Start) + NewLength));
++end;
++
++class procedure TFposWSCustomMemo.SetSelText(const ACustomEdit: TCustomEdit; const NewSelText: string);
++var
++  Widget: TFposMemoWidget;
++begin
++  Widget := MemoWidget(ACustomEdit);
++  if Widget <> nil then
++    Widget.Memo.ReplaceSelection(NewSelText);
++end;
++
++class procedure TFposWSCustomMemo.Cut(const ACustomEdit: TCustomEdit);
++var
++  Widget: TFposMemoWidget;
++begin
++  Widget := MemoWidget(ACustomEdit);
++  if Widget <> nil then
++    Widget.Memo.CutToClipboard;
++end;
++
++class procedure TFposWSCustomMemo.Copy(const ACustomEdit: TCustomEdit);
++var
++  Widget: TFposMemoWidget;
++begin
++  Widget := MemoWidget(ACustomEdit);
++  if Widget <> nil then
++    Widget.Memo.CopyToClipboard;
++end;
++
++class procedure TFposWSCustomMemo.Paste(const ACustomEdit: TCustomEdit);
++var
++  Widget: TFposMemoWidget;
++begin
++  Widget := MemoWidget(ACustomEdit);
++  if Widget <> nil then
++    Widget.Memo.PasteFromClipboard;
++end;
++
++class procedure TFposWSCustomMemo.Undo(const ACustomEdit: TCustomEdit);
++var
++  Widget: TFposMemoWidget;
++begin
++  Widget := MemoWidget(ACustomEdit);
++  if Widget <> nil then
++    Widget.Memo.Undo;
++end;
++
++class procedure TFposWSCustomMemo.AppendText(const ACustomMemo: TCustomMemo; const AText: string);
++var
++  Widget: TFposMemoWidget;
++begin
++  Widget := MemoWidget(ACustomMemo);
++  if Widget <> nil then
++    Widget.Memo.AppendText(AText);
++end;
++
++class function TFposWSCustomMemo.GetStrings(const ACustomMemo: TCustomMemo): TStrings;
++var
++  Widget: TFposMemoWidget;
++begin
++  Widget := MemoWidget(ACustomMemo);
++  if Widget <> nil then
++    Result := Widget.Strings
++  else
++    Result := nil;
++end;
++
++class procedure TFposWSCustomMemo.FreeStrings(var AStrings: TStrings);
++begin
++  { The widget frees its strings with itself; the LCL only lets go. }
++  if AStrings is TFposLinesStrings then
++    TFposLinesStrings(AStrings).Target := nil;
++  FreeAndNil(AStrings);
++end;
++
++class procedure TFposWSCustomMemo.SetScrollbars(const ACustomMemo: TCustomMemo; const NewScrollbars: TScrollStyle);
++begin
++  { The vertical bar shows when needed; without word wrap a long line
++    scrolls sideways with the caret. }
++end;
++
++class procedure TFposWSCustomMemo.SetWantTabs(const ACustomMemo: TCustomMemo; const NewWantTabs: boolean);
++var
++  Widget: TFposMemoWidget;
++begin
++  Widget := MemoWidget(ACustomMemo);
++  if Widget <> nil then
++    Widget.Memo.AcceptTabs := NewWantTabs;
++end;
++
++class procedure TFposWSCustomMemo.SetWantReturns(const ACustomMemo: TCustomMemo; const NewWantReturns: boolean);
++var
++  Widget: TFposMemoWidget;
++begin
++  Widget := MemoWidget(ACustomMemo);
++  if Widget <> nil then
++    Widget.Memo.AcceptReturns := NewWantReturns;
++end;
++
++class procedure TFposWSCustomMemo.SetWordWrap(const ACustomMemo: TCustomMemo; const NewWordWrap: boolean);
++var
++  Widget: TFposMemoWidget;
++begin
++  Widget := MemoWidget(ACustomMemo);
++  if Widget <> nil then
++    Widget.Memo.WordWrap := NewWordWrap;
++end;
++
++{ TFposWSCustomStaticText }
++
++class function TFposWSCustomStaticText.CreateHandle(const AWinControl: TWinControl;
++  const AParams: TCreateParams): TLCLHandle;
++var
++  Widget: TFposStaticTextWidget;
++  Source: TCustomStaticText;
++begin
++  Source := TCustomStaticText(AWinControl);
++  Widget := TFposStaticTextWidget.CreateStaticText(AWinControl, ParentClientControl(AParams, AWinControl));
++  Widget.TextLabel.Alignment := NativeAlignment(Source.Alignment);
++  Widget.TextLabel.ShowsMnemonic := Source.ShowAccelChar;
++  Widget.SetBorder(Source.BorderStyle);
++  Result := FinishHandle(Widget, AParams);
++end;
++
++class procedure TFposWSCustomStaticText.SetAlignment(const ACustomStaticText: TCustomStaticText;
++  const NewAlignment: TAlignment);
++var
++  Widget: TFposWidget;
++begin
++  Widget := WidgetFor(ACustomStaticText);
++  if Widget is TFposStaticTextWidget then
++    TFposStaticTextWidget(Widget).TextLabel.Alignment := NativeAlignment(NewAlignment);
++end;
++
++class procedure TFposWSCustomStaticText.SetStaticBorderStyle(const ACustomStaticText: TCustomStaticText;
++  const NewBorderStyle: TStaticBorderStyle);
++var
++  Widget: TFposWidget;
++begin
++  Widget := WidgetFor(ACustomStaticText);
++  if Widget is TFposStaticTextWidget then
++    TFposStaticTextWidget(Widget).SetBorder(NewBorderStyle);
++end;
++
++{ TFposWSButton }
++
++class function TFposWSButton.CreateHandle(const AWinControl: TWinControl; const AParams: TCreateParams): TLCLHandle;
++var
++  Button: TNativeButton;
++begin
++  Button := TNativeButton.Create(ParentClientControl(AParams, AWinControl));
++  Button.IsDefault := TCustomButton(AWinControl).Default;
++  Result := FinishHandle(TFposButtonWidget.Create(AWinControl, Button), AParams);
++end;
++
++class procedure TFposWSButton.SetDefault(const AButton: TCustomButton; ADefault: Boolean);
++var
++  Widget: TFposWidget;
++begin
++  { Drawn as the default; Enter is the LCL's (CM_DIALOGKEY), so the
++    window's DefaultControl stays unset and a button is never pressed
++    twice. }
++  Widget := WidgetFor(AButton);
++  if (Widget <> nil) and (Widget.Native is TNativeButton) then
++    TNativeButton(Widget.Native).IsDefault := ADefault;
++end;
++
++class procedure TFposWSButton.SetShortCut(const AButton: TCustomButton; const ShortCutK1, ShortCutK2: TShortCut);
++begin
++  { The caption's mnemonic, and the LCL's own shortcut handling. }
++end;
++
++{ TFposWSCustomCheckBox }
++
++function NativeCheckState(State: TCheckBoxState): TCheckState;
++begin
++  case State of
++    cbChecked: Result := CheckChecked;
++    cbGrayed: Result := CheckMixed;
++  else
++    Result := CheckUnchecked;
++  end;
++end;
++
++class function TFposWSCustomCheckBox.CreateHandle(const AWinControl: TWinControl;
++  const AParams: TCreateParams): TLCLHandle;
++var
++  Box: TNativeCheckBox;
++  Source: TCustomCheckBox;
++begin
++  Source := TCustomCheckBox(AWinControl);
++  Box := TNativeCheckBox.Create(ParentClientControl(AParams, AWinControl));
++  Box.AllowMixed := Source.AllowGrayed;
++  Box.State := NativeCheckState(Source.State);
++  Box.MarkOnRight := Source.Alignment = taLeftJustify;
++  Result := FinishHandle(TFposToggleWidget.Create(AWinControl, Box), AParams);
++end;
++
++class function TFposWSCustomCheckBox.RetrieveState(const ACustomCheckBox: TCustomCheckBox): TCheckBoxState;
++var
++  Widget: TFposWidget;
++begin
++  Result := cbUnchecked;
++  Widget := WidgetFor(ACustomCheckBox);
++  if Widget = nil then
++    Exit;
++  if Widget.Native is TNativeCheckBox then
++    case TNativeCheckBox(Widget.Native).State of
++      CheckChecked: Result := cbChecked;
++      CheckMixed: Result := cbGrayed;
++    end
++  else if (Widget.Native is TToggle) and TToggle(Widget.Native).Checked then
++    Result := cbChecked;
++end;
++
++class procedure TFposWSCustomCheckBox.SetShortCut(const ACustomCheckBox: TCustomCheckBox; const ShortCutK1,
++  ShortCutK2: TShortCut);
++begin
++end;
++
++class procedure TFposWSCustomCheckBox.SetState(const ACustomCheckBox: TCustomCheckBox;
++  const NewState: TCheckBoxState);
++var
++  Widget: TFposWidget;
++begin
++  Widget := WidgetFor(ACustomCheckBox);
++  if not (Widget is TFposControlWidget) then
++    Exit;
++  TFposControlWidget(Widget).BeginUpdate;
++  try
++    if Widget.Native is TNativeCheckBox then
++    begin
++      TNativeCheckBox(Widget.Native).AllowMixed := ACustomCheckBox.AllowGrayed or (NewState = cbGrayed);
++      TNativeCheckBox(Widget.Native).State := NativeCheckState(NewState);
++    end
++    else if Widget.Native is TToggle then
++      TToggle(Widget.Native).Checked := NewState = cbChecked;
++  finally
++    TFposControlWidget(Widget).EndUpdate;
++  end;
++end;
++
++class procedure TFposWSCustomCheckBox.SetAlignment(const ACustomCheckBox: TCustomCheckBox;
++  const NewAlignment: TLeftRight);
++var
++  Widget: TFposWidget;
++begin
++  Widget := WidgetFor(ACustomCheckBox);
++  if (Widget <> nil) and (Widget.Native is TToggle) then
++    TToggle(Widget.Native).MarkOnRight := NewAlignment = taLeftJustify;
++end;
++
++{ TFposWSToggleBox }
++
++class function TFposWSToggleBox.CreateHandle(const AWinControl: TWinControl; const AParams: TCreateParams): TLCLHandle;
++var
++  Button: TNativeButton;
++begin
++  Button := TNativeButton.Create(ParentClientControl(AParams, AWinControl));
++  Button.StaysDown := True;
++  Button.Down := TCustomCheckBox(AWinControl).State = cbChecked;
++  Result := FinishHandle(TFposToggleWidget.Create(AWinControl, Button), AParams);
++end;
++
++class function TFposWSToggleBox.RetrieveState(const ACustomCheckBox: TCustomCheckBox): TCheckBoxState;
++var
++  Widget: TFposWidget;
++begin
++  Result := cbUnchecked;
++  Widget := WidgetFor(ACustomCheckBox);
++  if (Widget <> nil) and (Widget.Native is TNativeButton) and TNativeButton(Widget.Native).Down then
++    Result := cbChecked;
++end;
++
++class procedure TFposWSToggleBox.SetState(const ACustomCheckBox: TCustomCheckBox; const NewState: TCheckBoxState);
++var
++  Widget: TFposWidget;
++begin
++  Widget := WidgetFor(ACustomCheckBox);
++  if not (Widget is TFposControlWidget) or not (Widget.Native is TNativeButton) then
++    Exit;
++  TFposControlWidget(Widget).BeginUpdate;
++  try
++    TNativeButton(Widget.Native).Down := NewState = cbChecked;
++  finally
++    TFposControlWidget(Widget).EndUpdate;
++  end;
++end;
++
++class procedure TFposWSToggleBox.SetAlignment(const ACustomCheckBox: TCustomCheckBox; const NewAlignment: TLeftRight);
++begin
++end;
++
++{ TFposWSRadioButton }
++
++class function TFposWSRadioButton.CreateHandle(const AWinControl: TWinControl; const AParams: TCreateParams): TLCLHandle;
++var
++  Button: TNativeRadioButton;
++begin
++  Button := TNativeRadioButton.Create(ParentClientControl(AParams, AWinControl));
++  Button.Checked := TCustomCheckBox(AWinControl).State = cbChecked;
++  Button.MarkOnRight := TCustomCheckBox(AWinControl).Alignment = taLeftJustify;
++  Result := FinishHandle(TFposToggleWidget.Create(AWinControl, Button), AParams);
++end;
++
++end.

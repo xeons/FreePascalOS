@@ -1,0 +1,12 @@
+object PagesForm: TPagesForm
+  Left = 90
+  Height = 440
+  Top = 70
+  Width = 600
+  Caption = 'LCL pages'
+  ClientHeight = 440
+  ClientWidth = 600
+  OnCreate = FormCreate
+  OnShow = FormShow
+  Position = poDefault
+end

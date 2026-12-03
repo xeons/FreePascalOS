@@ -1,13 +1,42 @@
 --- a/lcl/lclplatformdef.pas
 +++ b/lcl/lclplatformdef.pas
-@@ -93,6 +93,10 @@
+@@ -33,7 +33,8 @@
+     lpNoGUI,
+     lpCocoa,
+     lpCustomDrawn,
+-    lpMUI
++    lpMUI,
++    lpFreePascalOS
+     );
+ 
+   TLCLPlatforms = set of TLCLPlatform;
+@@ -58,7 +59,8 @@
+     'nogui',
+     'cocoa',
+     'customdrawn',
+-    'mui'
++    'mui',
++    'freepascalos'
+     );
+ 
+   LCLPlatformDisplayNames: array[TLCLPlatform] of string = (
+@@ -75,7 +77,8 @@
+     'NoGUI',
+     'cocoa',
+     'customdrawn (alpha)',
+-    'MUI'
++    'MUI',
++    'FreePascalOS'
+     );
+ 
+   // Used by GetDefaultLCLWidgetType
+@@ -92,6 +95,9 @@
+     {$ENDIF}
      {$IFDEF HASAMIGA}{$DEFINE WidgetSetDefined}
      lpMUI;
-     {$ENDIF}
-+    {$IFDEF FreePascalOS}{$DEFINE WidgetSetDefined}
-+    // until the FreePascalOS widget set exists
-+    lpNoGUI;
 +    {$ENDIF}
++    {$IFDEF FreePascalOS}{$DEFINE WidgetSetDefined}
++    lpFreePascalOS;
+     {$ENDIF}
      {$IFNDEF WidgetSetDefined}
      lpGtk2;
-     {$ENDIF}

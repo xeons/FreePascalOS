@@ -1,0 +1,1317 @@
+--- /dev/null
++++ b/lcl/interfaces/freepascalos/fposwinapi.inc
+@@ -0,0 +1,1314 @@
++{%MainUnit fposint.pp}
++{
++ *****************************************************************************
++  This file is part of the Lazarus Component Library (LCL)
++
++  See the file COPYING.modifiedLGPL.txt, included in this distribution,
++  for details about the license.
++ *****************************************************************************
++
++  The WinAPI-style calls on windows. The LCL's screen coordinates are
++  pixels of the main display's scale; the desktop's are logical units
++  (1/96 inch), so they are converted at the main display's scale.
++}
++
++function ScreenScalePercent: LongInt;
++var
++  Information: TDisplayInformation;
++begin
++  if DescribeDisplay(0, Information) and (Information.ScalePercent > 0) then
++    Result := Information.ScalePercent
++  else
++    Result := 100;
++end;
++
++function LogicalToScreen(Value: LongInt): LongInt;
++begin
++  Result := (Value * ScreenScalePercent + 50) div 100;
++end;
++
++function ScreenToLogical(Value: LongInt): LongInt;
++begin
++  Result := (Value * 100 + ScreenScalePercent div 2) div ScreenScalePercent;
++end;
++
++{ The screen point (LCL pixels) of a widget's client origin. }
++function WidgetScreenOrigin(Widget: TFposWidget): TPoint;
++var
++  Surface: TPoint;
++  Desktop: Drawing.Rectangles.TPoint;
++  Owner: TControlWindow;
++begin
++  Owner := Widget.Window;
++  if Owner = nil then
++    Exit(Types.Point(0, 0));
++  Surface := Widget.ClientToSurface(0, 0);
++  Desktop := Owner.SurfaceToScreen(MakePoint(Surface.X, Surface.Y));
++  Result := Types.Point(LogicalToScreen(Desktop.X), LogicalToScreen(Desktop.Y));
++end;
++
++function ValidWidget(Handle: HWND): TFposWidget;
++begin
++  Result := WidgetOf(Handle);
++  if not IsValidWidget(Result) then
++    Result := nil;
++end;
++
++function FormWidgetOf(Handle: HWND): TFposFormWidget;
++var
++  Widget: TFposWidget;
++begin
++  Widget := ValidWidget(Handle);
++  if Widget is TFposFormWidget then
++    Result := TFposFormWidget(Widget)
++  else
++    Result := nil;
++end;
++
++{ The handle of the form a native window is. }
++function HandleOfWindow(Window: TWindow): HWND;
++begin
++  if (Window is TFposFormWindow) and (TFposFormWindow(Window).Widget <> nil) then
++    Result := HWND(TFposFormWindow(Window).Widget)
++  else
++    Result := 0;
++end;
++
++function ActiveFormWindow: TFposFormWindow;
++var
++  Index: Integer;
++  Form: TCustomForm;
++  Widget: TFposFormWidget;
++begin
++  for Index := 0 to Screen.CustomFormCount - 1 do
++  begin
++    Form := Screen.CustomForms[Index];
++    if not Form.HandleAllocated then
++      Continue;
++    Widget := FormWidgetOf(Form.Handle);
++    if (Widget <> nil) and Widget.FormWindow.Active then
++      Exit(Widget.FormWindow);
++  end;
++  Result := nil;
++end;
++
++function TFreePascalOSWidgetSet.ClientToScreen(Handle: HWND; var P: TPoint): Boolean;
++var
++  Widget: TFposWidget;
++  Origin: TPoint;
++begin
++  Widget := ValidWidget(Handle);
++  Result := Widget <> nil;
++  if not Result then
++    Exit;
++  Origin := WidgetScreenOrigin(Widget);
++  Inc(P.X, Origin.X);
++  Inc(P.Y, Origin.Y);
++end;
++
++function TFreePascalOSWidgetSet.ScreenToClient(Handle: HWND; var P: TPoint): Integer;
++var
++  Widget: TFposWidget;
++  Origin: TPoint;
++begin
++  Widget := ValidWidget(Handle);
++  if Widget = nil then
++    Exit(0);
++  Origin := WidgetScreenOrigin(Widget);
++  Dec(P.X, Origin.X);
++  Dec(P.Y, Origin.Y);
++  Result := 1;
++end;
++
++{ The caret }
++
++function TFreePascalOSWidgetSet.CreateCaret(Handle: HWND; Bitmap: hBitmap; Width, Height: Integer): Boolean;
++var
++  Widget: TFposWidget;
++begin
++  Widget := ValidWidget(Handle);
++  Result := (Widget <> nil) and (Widget.ClientControl <> nil);
++  if not Result then
++    Exit;
++  if (FCaretWidget <> nil) and (FCaretWidget <> Widget) and IsValidWidget(FCaretWidget) and
++    (FCaretWidget.ClientControl <> nil) then
++    FCaretWidget.ClientControl.DestroyCaret;
++  FCaretWidget := Widget;
++  Widget.ClientControl.CreateCaret(Max(Width, 1), Max(Height, 1));
++end;
++
++function TFreePascalOSWidgetSet.DestroyCaret(Handle: HWND): Boolean;
++var
++  Widget: TFposWidget;
++begin
++  Widget := ValidWidget(Handle);
++  if Widget = nil then
++    Widget := FCaretWidget;
++  Result := IsValidWidget(Widget) and (Widget.ClientControl <> nil);
++  if Result then
++    Widget.ClientControl.DestroyCaret;
++  if Widget = FCaretWidget then
++    FCaretWidget := nil;
++end;
++
++function TFreePascalOSWidgetSet.SetCaretPos(X, Y: Integer): Boolean;
++begin
++  Result := IsValidWidget(FCaretWidget) and SetCaretPosEx(HWND(FCaretWidget), X, Y);
++end;
++
++function TFreePascalOSWidgetSet.SetCaretPosEx(Handle: HWND; X, Y: Integer): Boolean;
++var
++  Widget: TFposWidget;
++  Origin: TPoint;
++begin
++  Widget := ValidWidget(Handle);
++  Result := (Widget <> nil) and (Widget.ClientControl <> nil);
++  if not Result then
++    Exit;
++  Origin := Widget.ClientOrigin;
++  Widget.ClientControl.SetCaretPosition(X + Origin.X, Y + Origin.Y);
++end;
++
++function TFreePascalOSWidgetSet.GetCaretPos(var lpPoint: TPoint): Boolean;
++var
++  Position: Drawing.Rectangles.TPoint;
++  Origin: TPoint;
++begin
++  Result := IsValidWidget(FCaretWidget) and (FCaretWidget.ClientControl <> nil);
++  if not Result then
++    Exit;
++  Position := FCaretWidget.ClientControl.CaretPosition;
++  Origin := FCaretWidget.ClientOrigin;
++  lpPoint := Types.Point(Position.X - Origin.X, Position.Y - Origin.Y);
++end;
++
++function TFreePascalOSWidgetSet.ShowCaret(hWnd: HWND): Boolean;
++var
++  Widget: TFposWidget;
++begin
++  Widget := ValidWidget(hWnd);
++  Result := (Widget <> nil) and (Widget.ClientControl <> nil);
++  if Result then
++    Widget.ClientControl.ShowCaret;
++end;
++
++function TFreePascalOSWidgetSet.HideCaret(hWnd: HWND): Boolean;
++var
++  Widget: TFposWidget;
++begin
++  Widget := ValidWidget(hWnd);
++  Result := (Widget <> nil) and (Widget.ClientControl <> nil);
++  if Result then
++    Widget.ClientControl.HideCaret;
++end;
++
++function TFreePascalOSWidgetSet.GetCaretRespondToFocus(Handle: HWND; var ShowHideOnFocus: Boolean): Boolean;
++begin
++  { The window shows the caret only while its control has the focus. }
++  ShowHideOnFocus := True;
++  Result := True;
++end;
++
++function TFreePascalOSWidgetSet.SetCaretRespondToFocus(Handle: HWND; ShowHideOnFocus: Boolean): Boolean;
++begin
++  Result := True;
++end;
++
++{ Scrolling }
++
++function ScrollAxisOf(SBStyle: Integer; out Axis: TScrollAxis): Boolean;
++begin
++  Result := True;
++  case SBStyle of
++    SB_HORZ: Axis := AxisHorizontal;
++    SB_VERT: Axis := AxisVertical;
++  else
++    Result := False;
++  end;
++end;
++
++{ A native control the LCL sees as a scroll bar (TScrollBar) answers
++  for SB_CTL. }
++function ScrollTarget(Handle: HWND; SBStyle: Integer; out Control: TNativeControl; out Axis: TScrollAxis): Boolean;
++var
++  Widget: TFposWidget;
++begin
++  Result := False;
++  Widget := ValidWidget(Handle);
++  if (Widget = nil) or (Widget.ClientControl = nil) then
++    Exit;
++  Control := Widget.ClientControl;
++  if SBStyle = SB_CTL then
++  begin
++    if (Widget.LCLObject is TCustomScrollBar) and (TCustomScrollBar(Widget.LCLObject).Kind = sbVertical) then
++      Axis := AxisVertical
++    else
++      Axis := AxisHorizontal;
++    Control := Widget.Native;
++    Exit(True);
++  end;
++  Result := ScrollAxisOf(SBStyle, Axis);
++end;
++
++function TFreePascalOSWidgetSet.EnableScrollBar(Wnd: HWND; wSBflags, wArrows: Cardinal): Boolean;
++begin
++  Result := ValidWidget(Wnd) <> nil;
++end;
++
++function TFreePascalOSWidgetSet.ShowScrollBar(Handle: HWND; wBar: Integer; bShow: Boolean): Boolean;
++var
++  Widget: TFposWidget;
++  Shown: TScrollBarShown;
++begin
++  Widget := ValidWidget(Handle);
++  Result := (Widget <> nil) and (Widget.ClientControl is TCanvasControl);
++  if not Result then
++    Exit;
++  if bShow then
++    Shown := ScrollBarWhenNeeded
++  else
++    Shown := ScrollBarNever;
++  if wBar in [SB_HORZ, SB_BOTH] then
++    TCanvasControl(Widget.ClientControl).ScrollBarShown[AxisHorizontal] := Shown;
++  if wBar in [SB_VERT, SB_BOTH] then
++    TCanvasControl(Widget.ClientControl).ScrollBarShown[AxisVertical] := Shown;
++end;
++
++function TFreePascalOSWidgetSet.GetScrollInfo(Handle: HWND; SBStyle: Integer; var ScrollInfo: TScrollInfo): Boolean;
++var
++  Control: TNativeControl;
++  Axis: TScrollAxis;
++  Info: Controls.ScrollInfo.TScrollInfo;
++begin
++  Result := ScrollTarget(Handle, SBStyle, Control, Axis) and Control.GetScrollInfo(Axis, Info);
++  if not Result then
++    Exit;
++  if ScrollInfo.fMask and SIF_RANGE <> 0 then
++  begin
++    ScrollInfo.nMin := Info.Minimum;
++    ScrollInfo.nMax := InclusiveMaximum(Info);
++  end;
++  if ScrollInfo.fMask and SIF_PAGE <> 0 then
++    ScrollInfo.nPage := Info.PageSize;
++  if ScrollInfo.fMask and SIF_POS <> 0 then
++    ScrollInfo.nPos := Info.Position;
++  if ScrollInfo.fMask and SIF_TRACKPOS <> 0 then
++    ScrollInfo.nTrackPos := Info.TrackPosition;
++end;
++
++function TFreePascalOSWidgetSet.SetScrollInfo(Handle: HWND; SBStyle: Integer; ScrollInfo: TScrollInfo;
++  Redraw: Boolean): Integer;
++var
++  Control: TNativeControl;
++  Axis: TScrollAxis;
++  Info: Controls.ScrollInfo.TScrollInfo;
++begin
++  Result := 0;
++  if not ScrollTarget(Handle, SBStyle, Control, Axis) then
++    Exit;
++  if not Control.GetScrollInfo(Axis, Info) then
++    Info := ScrollInfoFromInclusive(0, 0, 0, 0);
++  if ScrollInfo.fMask and SIF_RANGE <> 0 then
++  begin
++    Info.Minimum := ScrollInfo.nMin;
++    Info.Maximum := ScrollInfo.nMax + 1;
++  end;
++  if ScrollInfo.fMask and SIF_PAGE <> 0 then
++    Info.PageSize := ScrollInfo.nPage;
++  if ScrollInfo.fMask and SIF_POS <> 0 then
++  begin
++    Info.Position := ScrollInfo.nPos;
++    Info.TrackPosition := ScrollInfo.nPos;
++  end;
++  Control.SetScrollInfo(Axis, Info);
++  if Control.GetScrollInfo(Axis, Info) then
++    Result := Info.Position
++  else
++    Result := ScrollInfo.nPos;
++end;
++
++function TFreePascalOSWidgetSet.GetScrollBarSize(Handle: HWND; SBStyle: Integer): Integer;
++var
++  Widget: TFposWidget;
++begin
++  Widget := ValidWidget(Handle);
++  if (Widget <> nil) and (Widget.Window <> nil) then
++    Widget.Window.PrepareToReceive;
++  Result := Scaled(Theme.ScrollBarWidth);
++end;
++
++function TFreePascalOSWidgetSet.GetScrollbarVisible(Handle: HWND; SBStyle: Integer): Boolean;
++var
++  Control: TNativeControl;
++  Axis: TScrollAxis;
++  Info: Controls.ScrollInfo.TScrollInfo;
++begin
++  Result := False;
++  if not ScrollTarget(Handle, SBStyle, Control, Axis) then
++    Exit;
++  if Control is TCanvasControl then
++    case TCanvasControl(Control).ScrollBarShown[Axis] of
++      ScrollBarAlways: Exit(True);
++      ScrollBarNever: Exit(False);
++    end;
++  if Control.GetScrollInfo(Axis, Info) then
++    Result := (Info.PageSize > 0) and (Info.Maximum - Info.Minimum > Info.PageSize);
++end;
++
++function TFreePascalOSWidgetSet.ScrollWindowEx(hWnd: HWND; dx, dy: Integer; prcScroll, prcClip: PRect;
++  hrgnUpdate: HRGN; prcUpdate: PRect; flags: UINT): Boolean;
++var
++  Widget: TFposWidget;
++begin
++  { No blit: what moved is painted again. }
++  Widget := ValidWidget(hWnd);
++  Result := Widget <> nil;
++  if not Result then
++    Exit;
++  if (flags and SW_SCROLLCHILDREN <> 0) and (Widget.ClientControl is TCanvasControl) then
++    TCanvasControl(Widget.ClientControl).ScrollContent(dx, dy)
++  else
++    Widget.Invalidate;
++  if prcUpdate <> nil then
++    GetClientRect(hWnd, prcUpdate^);
++end;
++
++{ States }
++
++function TFreePascalOSWidgetSet.EnableWindow(hWnd: HWND; bEnable: Boolean): Boolean;
++var
++  Widget: TFposWidget;
++begin
++   Widget := ValidWidget(hWnd);
++  Result := False;
++  if Widget = nil then
++    Exit;
++  Result := not IsWindowEnabled(hWnd);
++  Widget.SetEnabled(bEnable);
++end;
++
++function TFreePascalOSWidgetSet.IsWindow(Handle: HWND): Boolean;
++begin
++  Result := ValidWidget(Handle) <> nil;
++end;
++
++function TFreePascalOSWidgetSet.IsWindowEnabled(Handle: HWND): Boolean;
++var
++  Widget: TFposWidget;
++begin
++  Widget := ValidWidget(Handle);
++  if Widget = nil then
++    Exit(False);
++  if Widget is TFposFormWidget then
++    Result := TFposFormWidget(Widget).FormWindow.Enabled
++  else
++    Result := (Widget.Native <> nil) and Widget.Native.Enabled;
++end;
++
++function TFreePascalOSWidgetSet.IsWindowVisible(Handle: HWND): Boolean;
++var
++  Widget: TFposWidget;
++  Control: TNativeControl;
++begin
++  Widget := ValidWidget(Handle);
++  if Widget = nil then
++    Exit(False);
++  if Widget is TFposFormWidget then
++    Exit(TFposFormWidget(Widget).FormWindow.Visible);
++  Control := Widget.Native;
++  while Control <> nil do
++  begin
++    if not Control.Visible then
++      Exit(False);
++    Control := Control.Parent;
++  end;
++  Result := (Widget.Window <> nil) and Widget.Window.Visible;
++end;
++
++function TFreePascalOSWidgetSet.IsIconic(Handle: HWND): Boolean;
++var
++  Widget: TFposFormWidget;
++begin
++  Widget := FormWidgetOf(Handle);
++  Result := (Widget <> nil) and (Widget.FormWindow.WindowState = WindowStateMinimized);
++end;
++
++function TFreePascalOSWidgetSet.IsZoomed(Handle: HWND): Boolean;
++var
++  Widget: TFposFormWidget;
++begin
++  Widget := FormWidgetOf(Handle);
++  Result := (Widget <> nil) and (Widget.FormWindow.WindowState = WindowStateMaximized);
++end;
++
++function TFreePascalOSWidgetSet.ShowWindow(hWnd: HWND; nCmdShow: Integer): Boolean;
++var
++  Widget: TFposWidget;
++  Form: TFposFormWidget;
++begin
++  Widget := ValidWidget(hWnd);
++  Result := Widget <> nil;
++  if not Result then
++    Exit;
++  if not (Widget is TFposFormWidget) then
++  begin
++    Widget.ShowWindowState(nCmdShow);
++    Exit;
++  end;
++  Form := TFposFormWidget(Widget);
++  case nCmdShow of
++    SW_HIDE:
++      Form.SetVisible(False);
++    SW_SHOWMINIMIZED, SW_MINIMIZE:
++      begin
++        Form.SetVisible(True);
++        Form.FormWindow.Minimize;
++      end;
++    SW_SHOWMAXIMIZED:
++      begin
++        Form.SetVisible(True);
++        Form.FormWindow.Maximize;
++      end;
++    SW_RESTORE:
++      begin
++        Form.SetVisible(True);
++        Form.FormWindow.Restore;
++      end;
++  else
++    begin
++      if Form.FormWindow.WindowState <> WindowStateNormal then
++        Form.FormWindow.Restore;
++      Form.SetVisible(True);
++    end;
++  end;
++end;
++
++function TFreePascalOSWidgetSet.GetActiveWindow: HWND;
++begin
++  Result := HandleOfWindow(ActiveFormWindow);
++end;
++
++function TFreePascalOSWidgetSet.SetActiveWindow(Handle: HWND): HWND;
++var
++  Widget: TFposFormWidget;
++begin
++  Result := GetActiveWindow;
++  Widget := FormWidgetOf(Handle);
++  if Widget <> nil then
++    Widget.FormWindow.Activate;
++end;
++
++function TFreePascalOSWidgetSet.GetForegroundWindow: HWND;
++begin
++  Result := GetActiveWindow;
++end;
++
++function TFreePascalOSWidgetSet.SetForegroundWindow(hWnd: HWND): Boolean;
++var
++  Widget: TFposFormWidget;
++begin
++  Widget := FormWidgetOf(hWnd);
++  Result := Widget <> nil;
++  if Result then
++    Widget.FormWindow.Activate;
++end;
++
++function TFreePascalOSWidgetSet.GetFocus: HWND;
++var
++  Window: TFposFormWindow;
++  Widget: TFposWidget;
++begin
++  Result := 0;
++  Window := ActiveFormWindow;
++  if Window = nil then
++    Exit;
++  if Window.FocusedControl <> nil then
++  begin
++    Widget := WidgetOfNative(Window.FocusedControl);
++    if Widget <> nil then
++      Exit(HWND(Widget));
++  end;
++  Result := HandleOfWindow(Window);
++end;
++
++function TFreePascalOSWidgetSet.SetFocus(hWnd: HWND): HWND;
++var
++  Widget: TFposWidget;
++begin
++  Result := GetFocus;
++  Widget := ValidWidget(hWnd);
++  if Widget = nil then
++    Exit;
++  if Widget is TFposFormWidget then
++    TFposFormWidget(Widget).FormWindow.Activate
++  else
++  begin
++    if (Widget.Native <> nil) and not Widget.Native.CanFocus and (Widget.ClientControl = Widget.Native) then
++      { The LCL focuses its own controls (a TCustomControl, a panel):
++        the native control takes the focus for it. }
++      Widget.Native.CanFocus := True;
++    Widget.SetFocus;
++  end;
++end;
++
++function TFreePascalOSWidgetSet.GetCapture: HWND;
++var
++  Window: TFposFormWindow;
++  Captured: TNativeControl;
++  Widget: TFposWidget;
++begin
++  Result := 0;
++  Window := ActiveFormWindow;
++  if (Window = nil) or (Window.Root = nil) or (Window.Root.Host = nil) then
++    Exit;
++  Captured := Window.Root.Host.CapturedControl;
++  if Captured = nil then
++    Exit;
++  Widget := WidgetOfNative(Captured);
++  if Widget <> nil then
++    Result := HWND(Widget);
++end;
++
++function TFreePascalOSWidgetSet.SetCapture(AHandle: HWND): HWND;
++var
++  Widget: TFposWidget;
++begin
++  Result := GetCapture;
++  Widget := ValidWidget(AHandle);
++  if (Widget <> nil) and (Widget.ClientControl <> nil) then
++    Widget.ClientControl.SetCapture(True);
++end;
++
++function TFreePascalOSWidgetSet.ReleaseCapture: Boolean;
++var
++  Widget: TFposWidget;
++begin
++  Widget := ValidWidget(GetCapture);
++  Result := True;
++  if (Widget <> nil) and (Widget.ClientControl <> nil) then
++    Widget.ClientControl.SetCapture(False);
++end;
++
++{ Places and sizes }
++
++function TFreePascalOSWidgetSet.GetClientRect(Handle: HWND; var Rect: TRect): Boolean;
++var
++  Widget: TFposWidget;
++begin
++  Widget := ValidWidget(Handle);
++  Result := Widget <> nil;
++  if Result then
++    Rect := Widget.GetClientRect;
++end;
++
++function TFreePascalOSWidgetSet.GetClientBounds(Handle: HWND; var ARect: TRect): Boolean;
++var
++  Widget: TFposWidget;
++begin
++  Widget := ValidWidget(Handle);
++  Result := Widget <> nil;
++  if Result then
++    ARect := Widget.GetClientBounds;
++end;
++
++function TFreePascalOSWidgetSet.GetWindowRect(Handle: HWND; var Rect: TRect): Integer;
++var
++  Widget: TFposWidget;
++  Outer: TRectangle;
++  Origin: TPoint;
++  Bounds: TRect;
++begin
++  Widget := ValidWidget(Handle);
++  if Widget = nil then
++    Exit(0);
++  if Widget is TFposFormWidget then
++  begin
++    Outer := TFposFormWidget(Widget).FormWindow.OuterBounds;
++    Rect := Types.Rect(LogicalToScreen(Outer.Left), LogicalToScreen(Outer.Top), LogicalToScreen(Outer.Right),
++      LogicalToScreen(Outer.Bottom));
++  end
++  else
++  begin
++    Origin := WidgetScreenOrigin(Widget);
++    Bounds := Widget.GetClientBounds;
++    Dec(Origin.X, Bounds.Left - Widget.ScrollOffset.X);
++    Dec(Origin.Y, Bounds.Top - Widget.ScrollOffset.Y);
++    Rect := Types.Rect(Origin.X, Origin.Y, Origin.X + RectangleWidth(Widget.Native.PixelBounds),
++      Origin.Y + RectangleHeight(Widget.Native.PixelBounds));
++  end;
++  Result := 1;
++end;
++
++function TFreePascalOSWidgetSet.GetWindowSize(Handle: HWND; var Width, Height: Integer): Boolean;
++var
++  Widget: TFposWidget;
++  Client: TRect;
++begin
++  Widget := ValidWidget(Handle);
++  Result := Widget <> nil;
++  if not Result then
++    Exit;
++  if Widget is TFposFormWidget then
++  begin
++    Client := Widget.GetClientRect;
++    Width := Client.Right;
++    Height := Client.Bottom;
++  end
++  else
++  begin
++    Width := RectangleWidth(Widget.Native.PixelBounds);
++    Height := RectangleHeight(Widget.Native.PixelBounds);
++  end;
++end;
++
++function TFreePascalOSWidgetSet.GetWindowRelativePosition(Handle: HWND; var Left, Top: Integer): Boolean;
++var
++  Widget: TFposWidget;
++  Rect: TRect;
++  ParentWidget: TFposWidget;
++begin
++  Widget := ValidWidget(Handle);
++  Result := Widget <> nil;
++  if not Result then
++    Exit;
++  if (Widget is TFposFormWidget) and (Widget.LCLObject.Parent = nil) then
++  begin
++    GetWindowRect(Handle, Rect);
++    Left := Rect.Left;
++    Top := Rect.Top;
++    Exit;
++  end;
++  Left := Widget.LCLObject.Left;
++  Top := Widget.LCLObject.Top;
++  if (Widget.Native <> nil) and Widget.Native.PixelPlaced then
++  begin
++    Left := Widget.Native.PlacedPixels.Left;
++    Top := Widget.Native.PlacedPixels.Top;
++    if (Widget.LCLObject.Parent <> nil) and Widget.LCLObject.Parent.HandleAllocated then
++    begin
++      ParentWidget := WidgetOf(Widget.LCLObject.Parent.Handle);
++      Inc(Left, ParentWidget.ScrollOffset.X);
++      Inc(Top, ParentWidget.ScrollOffset.Y);
++    end;
++  end;
++end;
++
++function TFreePascalOSWidgetSet.SetWindowPos(hWnd: HWND; hWndInsertAfter: HWND; X, Y, cx, cy: Integer;
++  uFlags: UINT): Boolean;
++var
++  Widget: TFposWidget;
++  Left, Top, Width, Height: Integer;
++begin
++  Widget := ValidWidget(hWnd);
++  Result := Widget <> nil;
++  if not Result then
++    Exit;
++  if uFlags and (SWP_NOMOVE or SWP_NOSIZE) <> (SWP_NOMOVE or SWP_NOSIZE) then
++  begin
++    Left := X;
++    Top := Y;
++    Width := cx;
++    Height := cy;
++    if uFlags and SWP_NOMOVE <> 0 then
++    begin
++      Left := Widget.LCLObject.Left;
++      Top := Widget.LCLObject.Top;
++    end;
++    if uFlags and SWP_NOSIZE <> 0 then
++    begin
++      Width := Widget.LCLObject.Width;
++      Height := Widget.LCLObject.Height;
++    end;
++    Widget.SetBounds(Left, Top, Width, Height);
++  end;
++  if uFlags and SWP_NOZORDER = 0 then
++  begin
++    if Widget is TFposFormWidget then
++    begin
++      case hWndInsertAfter of
++        HWND_TOPMOST: TFposFormWidget(Widget).FormWindow.StayOnTop := True;
++        HWND_NOTOPMOST: TFposFormWidget(Widget).FormWindow.StayOnTop := False;
++        HWND_TOP: if uFlags and SWP_NOACTIVATE = 0 then TFposFormWidget(Widget).FormWindow.Activate;
++      end;
++    end
++    else if Widget.Native <> nil then
++      case hWndInsertAfter of
++        HWND_TOP, HWND_TOPMOST: Widget.Native.BringToFront;
++        HWND_BOTTOM: Widget.Native.SendToBack;
++      end;
++  end;
++  if uFlags and SWP_SHOWWINDOW <> 0 then
++    Widget.SetVisible(True)
++  else if uFlags and SWP_HIDEWINDOW <> 0 then
++    Widget.SetVisible(False);
++end;
++
++function TFreePascalOSWidgetSet.GetParent(Handle: HWND): HWND;
++var
++  Widget, ParentWidget: TFposWidget;
++begin
++  Result := 0;
++  Widget := ValidWidget(Handle);
++  if (Widget = nil) or (Widget is TFposFormWidget) or (Widget.Native = nil) then
++    Exit;
++  ParentWidget := WidgetOfNative(Widget.Native.Parent);
++  if ParentWidget <> nil then
++    Result := HWND(ParentWidget);
++end;
++
++function TFreePascalOSWidgetSet.SetParent(hWndChild: HWND; hWndParent: HWND): HWND;
++var
++  Child, NewParent: TFposWidget;
++begin
++  Result := GetParent(hWndChild);
++  Child := ValidWidget(hWndChild);
++  NewParent := ValidWidget(hWndParent);
++  if (Child = nil) or (Child is TFposFormWidget) or (Child.Native = nil) then
++    Exit;
++  if NewParent <> nil then
++    Child.Native.Parent := NewParent.ClientControl
++  else
++    Child.Native.Parent := nil;
++end;
++
++function TFreePascalOSWidgetSet.GetProp(Handle: HWND; Str: PChar): Pointer;
++var
++  Widget: TFposWidget;
++  Index: Integer;
++begin
++  Result := nil;
++  Widget := ValidWidget(Handle);
++  if Widget = nil then
++    Exit;
++  Index := Widget.Properties.IndexOf(Str);
++  if Index >= 0 then
++    Result := Pointer(Widget.Properties.Objects[Index]);
++end;
++
++function TFreePascalOSWidgetSet.SetProp(Handle: HWND; Str: PChar; Data: Pointer): Boolean;
++var
++  Widget: TFposWidget;
++  Index: Integer;
++begin
++   Widget := ValidWidget(Handle);
++  Result := Widget <> nil;
++  if not Result then
++    Exit;
++  Index := Widget.Properties.IndexOf(Str);
++  if Index >= 0 then
++    Widget.Properties.Objects[Index] := TObject(Data)
++  else
++    Widget.Properties.AddObject(Str, TObject(Data));
++end;
++
++function TFreePascalOSWidgetSet.RemoveProp(Handle: HWND; Str: PChar): TLCLHandle;
++var
++  Widget: TFposWidget;
++  Index: Integer;
++begin
++  Result := 0;
++  Widget := ValidWidget(Handle);
++  if Widget = nil then
++    Exit;
++  Index := Widget.Properties.IndexOf(Str);
++  if Index >= 0 then
++  begin
++    Result := TLCLHandle(Widget.Properties.Objects[Index]);
++    Widget.Properties.Delete(Index);
++  end;
++end;
++
++function TFreePascalOSWidgetSet.GetWindowLong(Handle: HWND; int: Integer): PtrInt;
++var
++  Widget: TFposWidget;
++begin
++  Result := 0;
++  Widget := ValidWidget(Handle);
++  if Widget = nil then
++    Exit;
++  case int of
++    GWL_STYLE: Result := Widget.Style;
++    GWL_EXSTYLE: Result := Widget.ExStyle;
++    GWL_USERDATA: Result := PtrInt(GetProp(Handle, 'USERDATA'));
++    GWL_ID: Result := PtrInt(Widget.LCLObject.Tag);
++  end;
++end;
++
++function TFreePascalOSWidgetSet.SetWindowLong(Handle: HWND; Idx: Integer; NewLong: PtrInt): PtrInt;
++var
++  Widget: TFposWidget;
++begin
++  Result := GetWindowLong(Handle, Idx);
++  Widget := ValidWidget(Handle);
++  if Widget = nil then
++    Exit;
++  case Idx of
++    GWL_STYLE: Widget.Style := NewLong;
++    GWL_EXSTYLE: Widget.ExStyle := NewLong;
++    GWL_USERDATA: SetProp(Handle, 'USERDATA', Pointer(NewLong));
++  end;
++end;
++
++function TFreePascalOSWidgetSet.GetLCLOwnerObject(Handle: HWND): TObject;
++var
++  Widget: TFposWidget;
++begin
++  Widget := ValidWidget(Handle);
++  if Widget <> nil then
++    Result := Widget.LCLObject
++  else
++    Result := nil;
++end;
++
++function TFreePascalOSWidgetSet.WindowFromPoint(Point: TPoint): HWND;
++var
++  Index: Integer;
++  Form: TCustomForm;
++  Widget: TFposFormWidget;
++  Outer: TRectangle;
++  Desktop: Drawing.Rectangles.TPoint;
++  Surface: Drawing.Rectangles.TPoint;
++  Found: TNativeControl;
++  FoundWidget: TFposWidget;
++begin
++  { The window under a desktop point is the server's to know; among the
++    program's own forms, the topmost one holding it. }
++  Result := 0;
++  Desktop := MakePoint(ScreenToLogical(Point.X), ScreenToLogical(Point.Y));
++  for Index := 0 to Screen.CustomFormZOrderCount - 1 do
++  begin
++    Form := Screen.CustomFormsZOrdered[Index];
++    if not Form.HandleAllocated or not Form.Visible then
++      Continue;
++    Widget := FormWidgetOf(Form.Handle);
++    if (Widget = nil) or not Widget.FormWindow.Visible then
++      Continue;
++    Outer := Widget.FormWindow.OuterBounds;
++    if not RectangleContainsPoint(Outer, Desktop.X, Desktop.Y) then
++      Continue;
++    Surface := Widget.FormWindow.ScreenToSurface(Desktop);
++    Found := Widget.FormWindow.Root.ControlAt(Surface.X, Surface.Y);
++    FoundWidget := WidgetOfNative(Found);
++    if FoundWidget <> nil then
++      Exit(HWND(FoundWidget));
++    Exit(HWND(Widget));
++  end;
++end;
++
++{ Painting }
++
++function TFreePascalOSWidgetSet.InvalidateRect(aHandle: HWND; ARect: PRect; bErase: Boolean): Boolean;
++var
++  Widget: TFposWidget;
++begin
++  Widget := ValidWidget(aHandle);
++  Result := Widget <> nil;
++  if not Result then
++    Exit;
++  if (ARect = nil) or (Widget is TFposFormWidget) then
++    Widget.Invalidate
++  else
++    Widget.InvalidateClientRect(ARect^);
++end;
++
++function TFreePascalOSWidgetSet.InvalidateRgn(Handle: HWND; Rgn: HRGN; Erase: Boolean): Boolean;
++var
++  Bounds: TRect;
++begin
++  if IsValidGDIObject(Rgn) and (TObject(Rgn) is TFposRegion) then
++  begin
++    Bounds := TFposRegion(Rgn).Bounds;
++    Result := InvalidateRect(Handle, @Bounds, Erase);
++  end
++  else
++    Result := InvalidateRect(Handle, nil, Erase);
++end;
++
++function TFreePascalOSWidgetSet.RedrawWindow(Wnd: HWND; lprcUpdate: PRECT; hrgnUpdate: HRGN; flags: UINT): Boolean;
++begin
++  if hrgnUpdate <> 0 then
++    Result := InvalidateRgn(Wnd, hrgnUpdate, flags and RDW_ERASE <> 0)
++  else
++    Result := InvalidateRect(Wnd, lprcUpdate, flags and RDW_ERASE <> 0);
++  if Result and (flags and RDW_UPDATENOW <> 0) then
++    UpdateWindow(Wnd);
++end;
++
++function TFreePascalOSWidgetSet.UpdateWindow(Handle: HWND): Boolean;
++var
++  Widget: TFposWidget;
++begin
++  Widget := ValidWidget(Handle);
++  Result := Widget <> nil;
++  if Result and (Widget.Window <> nil) then
++    Widget.Window.PaintNow;
++end;
++
++{ Messages }
++
++function TFreePascalOSWidgetSet.PostMessage(Handle: HWND; Msg: Cardinal; WParam: WParam; LParam: LParam): Boolean;
++var
++  Posted: PFposPostedMessage;
++begin
++  New(Posted);
++  Posted^.Handle := Handle;
++  FillChar(Posted^.Message, SizeOf(Posted^.Message), 0);
++  Posted^.Message.Msg := Msg;
++  Posted^.Message.WParam := WParam;
++  Posted^.Message.LParam := LParam;
++  Result := Windowing.Messages.PostMessage(FReceiver, FposMessagePosted, PtrInt(Posted));
++  if not Result then
++    Dispose(Posted);
++end;
++
++function TFreePascalOSWidgetSet.SendMessage(HandleWnd: HWND; Msg: Cardinal; WParam: WParam; LParam: LParam): LResult;
++var
++  Widget: TFposWidget;
++  Message: TLMessage;
++begin
++  Result := 0;
++  Widget := ValidWidget(HandleWnd);
++  if Widget = nil then
++    Exit;
++  FillChar(Message, SizeOf(Message), 0);
++  Message.Msg := Msg;
++  Message.WParam := WParam;
++  Message.LParam := LParam;
++  Result := DeliverMessage(Widget.LCLObject, Message);
++end;
++
++{ The pointer and keys }
++
++function TFreePascalOSWidgetSet.GetCursorPos(var lpPoint: TPoint): Boolean;
++var
++  X, Y: LongInt;
++  Buttons, Modifiers: LongWord;
++begin
++  Result := DescribePointer(X, Y, Buttons, Modifiers);
++  if Result then
++    lpPoint := Types.Point(LogicalToScreen(X), LogicalToScreen(Y));
++end;
++
++function TFreePascalOSWidgetSet.SetCursorPos(X, Y: Integer): Boolean;
++begin
++  SetPointerPosition(ScreenToLogical(X), ScreenToLogical(Y));
++  Result := True;
++end;
++
++function TFreePascalOSWidgetSet.SetCursor(hCursor: HICON): HCURSOR;
++var
++  Index: Integer;
++  Form: TCustomForm;
++  Widget: TFposFormWidget;
++  Shape: LongInt;
++begin
++  { Screen.Cursor: the whole of every form; crDefault gives each control
++    its own again. }
++  Result := 0;
++  if (hCursor = 0) or (hCursor = Screen.Cursors[crDefault]) then
++    Shape := -1
++  else
++    Shape := CursorHandleToPointerShape(hCursor);
++  for Index := 0 to Screen.CustomFormCount - 1 do
++  begin
++    Form := Screen.CustomForms[Index];
++    if not Form.HandleAllocated then
++      Continue;
++    Widget := FormWidgetOf(Form.Handle);
++    if Widget <> nil then
++      Widget.FormWindow.PointerShapeOverride := Shape;
++  end;
++end;
++
++function TFreePascalOSWidgetSet.CreateStandardCursor(ACursor: SmallInt): HCURSOR;
++begin
++  Result := PointerShapeToCursorHandle(CursorToPointerShape(ACursor));
++end;
++
++function TFreePascalOSWidgetSet.DestroyCursor(Handle: HCURSOR): Boolean;
++var
++  Shape: LongWord;
++begin
++  Shape := CursorHandleToPointerShape(Handle);
++  if Shape >= PointerCustomFirst then
++    DestroyPointerPicture(Shape);
++  Result := True;
++end;
++
++function TFreePascalOSWidgetSet.GetKeyState(nVirtKey: Integer): Smallint;
++const
++  Down = Smallint($8000);
++  Toggled = 1;
++var
++  Modifiers, Buttons: LongWord;
++begin
++  Result := 0;
++  Modifiers := HeldModifiers;
++  Buttons := HeldButtons;
++  case nVirtKey of
++    VK_SHIFT, VK_LSHIFT, VK_RSHIFT:
++      if Modifiers and ModifierShift <> 0 then Result := Down;
++    VK_CONTROL, VK_LCONTROL, VK_RCONTROL:
++      if Modifiers and ModifierControl <> 0 then Result := Down;
++    VK_MENU, VK_LMENU:
++      if Modifiers and ModifierAlt <> 0 then Result := Down;
++    VK_RMENU:
++      if Modifiers and ModifierAltGr <> 0 then Result := Down;
++    VK_LWIN, VK_RWIN:
++      if Modifiers and ModifierSuper <> 0 then Result := Down;
++    VK_CAPITAL:
++      if Modifiers and ModifierCapsLock <> 0 then Result := Toggled;
++    VK_NUMLOCK:
++      if Modifiers and ModifierNumLock <> 0 then Result := Toggled;
++    VK_SCROLL:
++      if Modifiers and ModifierScrollLock <> 0 then Result := Toggled;
++    VK_LBUTTON:
++      if Buttons and (LongWord(1) shl ButtonLeft) <> 0 then Result := Down;
++    VK_RBUTTON:
++      if Buttons and (LongWord(1) shl ButtonRight) <> 0 then Result := Down;
++    VK_MBUTTON:
++      if Buttons and (LongWord(1) shl ButtonMiddle) <> 0 then Result := Down;
++    VK_XBUTTON1:
++      if Buttons and (LongWord(1) shl ButtonFourth) <> 0 then Result := Down;
++    VK_XBUTTON2:
++      if Buttons and (LongWord(1) shl ButtonFifth) <> 0 then Result := Down;
++  end;
++end;
++
++function TFreePascalOSWidgetSet.GetDoubleClickTime: UINT;
++begin
++  Result := Windowing.InputMetrics.DoubleClickTime;
++end;
++
++{ System colours and metrics }
++
++function TFreePascalOSWidgetSet.GetSysColor(nIndex: Integer): DWORD;
++begin
++  if (nIndex < 0) or (nIndex > MAX_SYS_COLORS) then
++    Exit(0);
++  Result := FSystemColors[nIndex];
++end;
++
++function TFreePascalOSWidgetSet.GetSysColorBrush(nIndex: Integer): HBrush;
++begin
++  if (nIndex < 0) or (nIndex > MAX_SYS_COLORS) then
++    Exit(0);
++  if FSystemBrushes[nIndex] = nil then
++  begin
++    FSystemBrushes[nIndex] := TFposBrush.Create;
++    FSystemBrushes[nIndex].Stock := True;
++    FSystemBrushes[nIndex].Style := BS_SOLID;
++    FSystemBrushes[nIndex].Color := RGBToNativeColor(FSystemColors[nIndex]);
++  end;
++  Result := HBrush(FSystemBrushes[nIndex]);
++end;
++
++function TFreePascalOSWidgetSet.GetSystemMetrics(nIndex: Integer): Integer;
++var
++  Information: TDisplayInformation;
++  Left, Top, Width, Height: LongInt;
++begin
++  Result := 0;
++  case nIndex of
++    SM_CXSCREEN, SM_CXVIRTUALSCREEN:
++      if DescribeDisplay(0, Information) then Result := Information.Width;
++    SM_CYSCREEN, SM_CYVIRTUALSCREEN:
++      if DescribeDisplay(0, Information) then Result := Information.Height;
++    SM_CXMAXIMIZED, SM_CXFULLSCREEN:
++      if DescribeWorkArea(0, Left, Top, Width, Height) then Result := LogicalToScreen(Width);
++    SM_CYMAXIMIZED, SM_CYFULLSCREEN:
++      if DescribeWorkArea(0, Left, Top, Width, Height) then Result := LogicalToScreen(Height);
++    SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN:
++      Result := 0;
++    SM_CMONITORS:
++      Result := Max(CountDisplays, 1);
++    SM_CXVSCROLL, SM_CYHSCROLL, SM_CXHSCROLL, SM_CYVSCROLL, SM_CXHTHUMB, SM_CYVTHUMB:
++      Result := LogicalToScreen(Theme.ScrollBarWidth);
++    SM_CYCAPTION, SM_CYSMCAPTION:
++      Result := LogicalToScreen(Theme.TitleHeight);
++    SM_CXBORDER, SM_CYBORDER, SM_CXEDGE, SM_CYEDGE:
++      Result := 1;
++    SM_CXFRAME, SM_CYFRAME, SM_CXDLGFRAME, SM_CYDLGFRAME:
++      Result := LogicalToScreen(Theme.BorderWidth);
++    SM_CXDOUBLECLK, SM_CYDOUBLECLK:
++      Result := Windowing.InputMetrics.DoubleClickDistance * 2;
++    SM_CXDRAG, SM_CYDRAG:
++      Result := Windowing.InputMetrics.DragThreshold;
++    SM_CXICON, SM_CYICON, SM_CXCURSOR, SM_CYCURSOR:
++      Result := LogicalToScreen(32);
++    SM_CXSMICON, SM_CYSMICON:
++      Result := LogicalToScreen(16);
++    SM_CYMENU:
++      Result := LogicalToScreen(22);
++    SM_MOUSEPRESENT:
++      Result := 1;
++    SM_CMOUSEBUTTONS:
++      Result := 5;
++    SM_MOUSEWHEELPRESENT:
++      Result := 1;
++    SM_SWAPBUTTON:
++      Result := 0;
++    SM_CXMIN, SM_CYMIN, SM_CXMINTRACK, SM_CYMINTRACK:
++      Result := LogicalToScreen(100);
++    SM_CXMENUCHECK, SM_CYMENUCHECK:
++      Result := LogicalToScreen(16);
++    SM_LCLHasFormAlphaBlend:
++      Result := 1;
++  end;
++end;
++
++function TFreePascalOSWidgetSet.SystemParametersInfo(uiAction: DWord; uiParam: DWord; pvParam: Pointer;
++  fWinIni: DWord): LongBool;
++var
++  Left, Top, Width, Height: LongInt;
++begin
++  Result := True;
++  case uiAction of
++    SPI_GETWORKAREA:
++      begin
++        if not DescribeWorkArea(0, Left, Top, Width, Height) then
++          Exit(False);
++        PRect(pvParam)^ := Types.Rect(LogicalToScreen(Left), LogicalToScreen(Top),
++          LogicalToScreen(Left + Width), LogicalToScreen(Top + Height));
++      end;
++    SPI_GETWHEELSCROLLLINES:
++      PDWord(pvParam)^ := Windowing.InputMetrics.WheelScrollLines;
++  else
++    Result := False;
++  end;
++end;
++
++{ Monitors: HMONITOR is the display's number plus one. }
++
++function MonitorFromLogicalArea(const Area: TRectangle; dwFlags: DWord): HMONITOR;
++begin
++  Result := HMONITOR(DisplayForArea(Area.Left, Area.Top, RectangleWidth(Area), RectangleHeight(Area)) + 1);
++end;
++
++function TFreePascalOSWidgetSet.MonitorFromPoint(ptScreenCoords: TPoint; dwFlags: DWord): HMONITOR;
++begin
++  Result := HMONITOR(DisplayAtPoint(ScreenToLogical(ptScreenCoords.X), ScreenToLogical(ptScreenCoords.Y)) + 1);
++end;
++
++function TFreePascalOSWidgetSet.MonitorFromRect(lprcScreenCoords: PRect; dwFlags: DWord): HMONITOR;
++begin
++  if lprcScreenCoords = nil then
++    Exit(1);
++  Result := MonitorFromLogicalArea(MakeRectangle(ScreenToLogical(lprcScreenCoords^.Left),
++    ScreenToLogical(lprcScreenCoords^.Top), ScreenToLogical(lprcScreenCoords^.Right - lprcScreenCoords^.Left),
++    ScreenToLogical(lprcScreenCoords^.Bottom - lprcScreenCoords^.Top)), dwFlags);
++end;
++
++function TFreePascalOSWidgetSet.MonitorFromWindow(hWnd: HWND; dwFlags: DWord): HMONITOR;
++var
++  Widget: TFposWidget;
++begin
++  Widget := ValidWidget(hWnd);
++  if (Widget = nil) or (Widget.Window = nil) then
++    Exit(1);
++  Result := MonitorFromLogicalArea(Widget.Window.OuterBounds, dwFlags);
++end;
++
++function TFreePascalOSWidgetSet.GetMonitorInfo(hMonitor: HMONITOR; lpmi: PMonitorInfo): Boolean;
++var
++  Information: TDisplayInformation;
++  Left, Top, Width, Height: LongInt;
++begin
++  Result := (lpmi <> nil) and (hMonitor >= 1) and DescribeDisplay(LongInt(hMonitor) - 1, Information);
++  if not Result then
++    Exit;
++  lpmi^.rcMonitor := Types.Rect(LogicalToScreen(Information.Left), LogicalToScreen(Information.Top),
++    LogicalToScreen(Information.Left + Information.LogicalWidth),
++    LogicalToScreen(Information.Top + Information.LogicalHeight));
++  if DescribeWorkArea(LongInt(hMonitor) - 1, Left, Top, Width, Height) then
++    lpmi^.rcWork := Types.Rect(LogicalToScreen(Left), LogicalToScreen(Top), LogicalToScreen(Left + Width),
++      LogicalToScreen(Top + Height))
++  else
++    lpmi^.rcWork := lpmi^.rcMonitor;
++  if hMonitor = 1 then
++    lpmi^.dwFlags := MONITORINFOF_PRIMARY
++  else
++    lpmi^.dwFlags := 0;
++end;
++
++function TFreePascalOSWidgetSet.EnumDisplayMonitors(hdc: HDC; lprcClip: PRect; lpfnEnum: MonitorEnumProc;
++  dwData: LPARAM): LongBool;
++var
++  Count, Index: LongInt;
++  Info: TMonitorInfo;
++begin
++  Result := True;
++  Count := Max(CountDisplays, 1);
++  for Index := 0 to Count - 1 do
++  begin
++    Info.cbSize := SizeOf(Info);
++    if not GetMonitorInfo(HMONITOR(Index + 1), @Info) then
++      Info.rcMonitor := Types.Rect(0, 0, 0, 0);
++    if not lpfnEnum(HMONITOR(Index + 1), 0, @Info.rcMonitor, dwData) then
++      Exit(False);
++  end;
++end;
++
++function TFreePascalOSWidgetSet.GetDpiForMonitor(hmonitor: HMONITOR; dpiType: TMonitorDpiType; out dpiX: UINT;
++  out dpiY: UINT): HRESULT;
++var
++  Information: TDisplayInformation;
++begin
++  if (hmonitor >= 1) and DescribeDisplay(LongInt(hmonitor) - 1, Information) then
++  begin
++    dpiX := Information.Dpi;
++    dpiY := Information.Dpi;
++    Result := S_OK;
++  end
++  else
++  begin
++    dpiX := 96;
++    dpiY := 96;
++    Result := S_FALSE;
++  end;
++end;
++
++function TFreePascalOSWidgetSet.MessageBox(hWnd: HWND; lpText, lpCaption: PChar; uType: Cardinal): Integer;
++var
++  Buttons: TMessageButtons;
++  Sign: TMessageSign;
++  Owner: TWindow;
++  Widget: TFposWidget;
++  Chosen: LongInt;
++begin
++  case uType and $F of
++    MB_OKCANCEL: Buttons := MessageOkCancel;
++    MB_YESNO: Buttons := MessageYesNo;
++    MB_YESNOCANCEL: Buttons := MessageYesNoCancel;
++  else
++    Buttons := MessageOk;
++  end;
++  case uType and $F0 of
++    MB_ICONHAND: Sign := SignError;
++    MB_ICONQUESTION: Sign := SignQuestion;
++    MB_ICONEXCLAMATION: Sign := SignWarning;
++    MB_ICONASTERISK: Sign := SignInformation;
++  else
++    Sign := SignNone;
++  end;
++  Owner := nil;
++  Widget := ValidWidget(hWnd);
++  if Widget <> nil then
++    Owner := Widget.Window;
++  if Owner = nil then
++    Owner := ActiveFormWindow;
++  Chosen := ShowMessageBox(lpCaption, lpText, Buttons, Sign, Owner);
++  case Chosen of
++    1: Result := IDOK;
++    2: Result := IDCANCEL;
++    3: Result := IDYES;
++    4: Result := IDNO;
++  else
++    Result := IDCANCEL;
++  end;
++end;
++
++function TFreePascalOSWidgetSet.SetMenu(AWindowHandle: HWND; AMenuHandle: HMENU): Boolean;
++begin
++  Result := Assigned(SetMenuHandler) and SetMenuHandler(AWindowHandle, AMenuHandle);
++end;

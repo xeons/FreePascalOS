@@ -1,0 +1,270 @@
+--- /dev/null
++++ b/lcl/interfaces/freepascalos/fposwsextctrls.pp
+@@ -0,0 +1,267 @@
++{
++ *****************************************************************************
++  This file is part of the Lazarus Component Library (LCL)
++
++  See the file COPYING.modifiedLGPL.txt, included in this distribution,
++  for details about the license.
++ *****************************************************************************
++
++  FposWSExtCtrls: the extra controls on FreePascalOS. Panels, notebooks
++  and their pages, splitters, shapes, images, bevels and paint boxes
++  are drawn by the LCL (canvas controls, or graphic controls on their
++  parent's canvas); radio and check groups are native group boxes
++  holding native buttons, which the LCL makes. The tray icon is an icon
++  of the shell's notification area with the program's own picture
++  (Windowing.Notifications), its balloon hint a notification.
++}
++unit FposWSExtCtrls;
++
++{$mode objfpc}{$H+}
++
++interface
++
++uses
++  Abi.SystemCalls,
++  Windowing.Protocol, Windowing.WindowIcons, Windowing.Notifications,
++  Classes, SysUtils, Types, Math,
++  LCLType, LCLProc, LCLIntf, Controls, Graphics, GraphType, IntfGraphics, FPImage, Forms, Menus, ExtCtrls,
++  WSExtCtrls, WSLCLClasses;
++
++type
++  { TFposWSCustomTrayIcon }
++
++  TFposWSCustomTrayIcon = class(TWSCustomTrayIcon)
++  published
++    class function Hide(const ATrayIcon: TCustomTrayIcon): Boolean; override;
++    class function Show(const ATrayIcon: TCustomTrayIcon): Boolean; override;
++    class procedure InternalUpdate(const ATrayIcon: TCustomTrayIcon); override;
++    class function ShowBalloonHint(const ATrayIcon: TCustomTrayIcon): Boolean; override;
++    class function GetPosition(const ATrayIcon: TCustomTrayIcon): TPoint; override;
++  end;
++
++implementation
++
++type
++  { The program's tray icons by the numbers the shell knows them by. }
++  TTrayIcons = class
++  public
++    Icons: TFPList;
++    Numbers: array of LongWord;
++    NextNumber: LongWord;
++    constructor Create;
++    destructor Destroy; override;
++    function NumberOf(Icon: TCustomTrayIcon; Make: Boolean): LongWord;
++    procedure Forget(Icon: TCustomTrayIcon);
++    procedure Clicked(Number: LongWord; Button: LongWord);
++  end;
++
++var
++  TrayIcons: TTrayIcons = nil;
++
++constructor TTrayIcons.Create;
++begin
++  inherited Create;
++  Icons := TFPList.Create;
++  NextNumber := 1;
++end;
++
++destructor TTrayIcons.Destroy;
++begin
++  Icons.Free;
++  inherited Destroy;
++end;
++
++function TTrayIcons.NumberOf(Icon: TCustomTrayIcon; Make: Boolean): LongWord;
++var
++  Index: Integer;
++begin
++  Index := Icons.IndexOf(Icon);
++  if Index >= 0 then
++    Exit(Numbers[Index]);
++  if not Make then
++    Exit(0);
++  Icons.Add(Icon);
++  SetLength(Numbers, Icons.Count);
++  Numbers[Icons.Count - 1] := NextNumber;
++  Result := NextNumber;
++  Inc(NextNumber);
++end;
++
++procedure TTrayIcons.Forget(Icon: TCustomTrayIcon);
++var
++  Index, Rest: Integer;
++begin
++  Index := Icons.IndexOf(Icon);
++  if Index < 0 then
++    Exit;
++  Icons.Delete(Index);
++  for Rest := Index to High(Numbers) - 1 do
++    Numbers[Rest] := Numbers[Rest + 1];
++  SetLength(Numbers, Icons.Count);
++end;
++
++procedure TTrayIcons.Clicked(Number: LongWord; Button: LongWord);
++var
++  Index: Integer;
++  Icon: TCustomTrayIcon;
++  Place: TPoint;
++  MouseButton: TMouseButton;
++begin
++  Index := 0;
++  while (Index < Icons.Count) and (Numbers[Index] <> Number) do
++    Inc(Index);
++  if Index >= Icons.Count then
++    Exit;
++  Icon := TCustomTrayIcon(Icons[Index]);
++  GetCursorPos(Place);
++  case Button of
++    ButtonRight: MouseButton := mbRight;
++    ButtonMiddle: MouseButton := mbMiddle;
++  else
++    MouseButton := mbLeft;
++  end;
++  if Assigned(Icon.OnMouseDown) then
++    Icon.OnMouseDown(Icon, MouseButton, [], Place.X, Place.Y);
++  if Assigned(Icon.OnMouseUp) then
++    Icon.OnMouseUp(Icon, MouseButton, [], Place.X, Place.Y);
++  if MouseButton = mbLeft then
++  begin
++    if Assigned(Icon.OnClick) then
++      Icon.OnClick(Icon);
++  end
++  else if (MouseButton = mbRight) and (Icon.PopUpMenu <> nil) then
++    Icon.PopUpMenu.PopUp(Place.X, Place.Y);
++end;
++
++type
++  TTrayClickReceiver = class
++    procedure IconClicked(Number: LongWord; Button: LongWord);
++  end;
++
++procedure TTrayClickReceiver.IconClicked(Number: LongWord; Button: LongWord);
++begin
++  if TrayIcons <> nil then
++    TrayIcons.Clicked(Number, Button);
++end;
++
++var
++  ClickReceiver: TTrayClickReceiver = nil;
++
++{ The icon's picture, at most MaximumNotificationPictureSide across. }
++function PictureOf(const ATrayIcon: TCustomTrayIcon; out Picture: TIconPicture): Boolean;
++var
++  Image: TLazIntfImage;
++  Side, X, Y, SourceX, SourceY: Integer;
++  Color: TFPColor;
++  Saved: Integer;
++begin
++  Result := False;
++  Picture.Width := 0;
++  Picture.Height := 0;
++  if (ATrayIcon.Icon = nil) or (ATrayIcon.Icon.Count = 0) then
++    Exit;
++  { The size nearest the notification area's (an icon made from a
++    bitmap has no current size yet). }
++  Saved := ATrayIcon.Icon.Current;
++  ATrayIcon.Icon.Current := ATrayIcon.Icon.GetBestIndexForSize(Types.Size(32, 32));
++  try
++    Image := ATrayIcon.Icon.CreateIntfImage;
++  finally
++    ATrayIcon.Icon.Current := Saved;
++  end;
++  try
++    Side := Min(Max(Image.Width, Image.Height), MaximumNotificationPictureSide);
++    if Side <= 0 then
++      Exit;
++    Picture.Width := Side;
++    Picture.Height := Side;
++    SetLength(Picture.Pixels, Side * Side);
++    for Y := 0 to Side - 1 do
++      for X := 0 to Side - 1 do
++      begin
++        SourceX := X * Image.Width div Side;
++        SourceY := Y * Image.Height div Side;
++        Color := Image.Colors[SourceX, SourceY];
++        Picture.Pixels[Y * Side + X] := (LongWord(Color.Alpha shr 8) shl 24) or
++          (LongWord(Color.Red shr 8) shl 16) or (LongWord(Color.Green shr 8) shl 8) or LongWord(Color.Blue shr 8);
++      end;
++    Result := True;
++  finally
++    Image.Free;
++  end;
++end;
++
++{ TFposWSCustomTrayIcon }
++
++class function TFposWSCustomTrayIcon.Show(const ATrayIcon: TCustomTrayIcon): Boolean;
++var
++  Picture: TIconPicture;
++  Number: LongWord;
++begin
++  if TrayIcons = nil then
++    TrayIcons := TTrayIcons.Create;
++  if ClickReceiver = nil then
++  begin
++    ClickReceiver := TTrayClickReceiver.Create;
++    if not Assigned(OnNotificationIconClicked) then
++      OnNotificationIconClicked := @ClickReceiver.IconClicked;
++  end;
++  Number := TrayIcons.NumberOf(ATrayIcon, True);
++  if PictureOf(ATrayIcon, Picture) then
++    Result := ShowNotificationIconPicture(Number, Picture, ATrayIcon.Hint)
++  else
++  begin
++    ShowNotificationIcon(Number, NotificationPictureInformation, ATrayIcon.Hint);
++    Result := True;
++  end;
++end;
++
++class function TFposWSCustomTrayIcon.Hide(const ATrayIcon: TCustomTrayIcon): Boolean;
++var
++  Number: LongWord;
++begin
++  Result := True;
++  if TrayIcons = nil then
++    Exit;
++  Number := TrayIcons.NumberOf(ATrayIcon, False);
++  if Number = 0 then
++    Exit;
++  RemoveNotificationIcon(Number);
++  TrayIcons.Forget(ATrayIcon);
++end;
++
++class procedure TFposWSCustomTrayIcon.InternalUpdate(const ATrayIcon: TCustomTrayIcon);
++begin
++  if (TrayIcons <> nil) and (TrayIcons.NumberOf(ATrayIcon, False) <> 0) then
++    Show(ATrayIcon);
++end;
++
++class function TFposWSCustomTrayIcon.ShowBalloonHint(const ATrayIcon: TCustomTrayIcon): Boolean;
++var
++  Picture: LongWord;
++  Number: LongWord;
++begin
++  case ATrayIcon.BalloonFlags of
++    bfWarning, bfError: Picture := NotificationPictureWarning;
++  else
++    Picture := NotificationPictureInformation;
++  end;
++  Number := 0;
++  if TrayIcons <> nil then
++    Number := TrayIcons.NumberOf(ATrayIcon, False);
++  Result := ShowNotification(1, Picture, ATrayIcon.BalloonTitle, ATrayIcon.BalloonHint, Number);
++end;
++
++class function TFposWSCustomTrayIcon.GetPosition(const ATrayIcon: TCustomTrayIcon): TPoint;
++begin
++  { The shell places the icons; the pointer is where a click was. }
++  GetCursorPos(Result);
++end;
++
++finalization
++  if (ClickReceiver <> nil) and (TMethod(OnNotificationIconClicked).Data = Pointer(ClickReceiver)) then
++    OnNotificationIconClicked := nil;
++  FreeAndNil(ClickReceiver);
++  FreeAndNil(TrayIcons);
++
++end.

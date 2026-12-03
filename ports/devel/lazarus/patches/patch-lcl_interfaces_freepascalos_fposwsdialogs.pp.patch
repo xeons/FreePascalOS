@@ -1,0 +1,305 @@
+--- /dev/null
++++ b/lcl/interfaces/freepascalos/fposwsdialogs.pp
+@@ -0,0 +1,302 @@
++{
++ *****************************************************************************
++  This file is part of the Lazarus Component Library (LCL)
++
++  See the file COPYING.modifiedLGPL.txt, included in this distribution,
++  for details about the license.
++ *****************************************************************************
++
++  FposWSDialogs: the LCL's common dialogs on FreePascalOS's own
++  (libcontrols): TOpenDialog and TSaveDialog on TOpenFileDialog and
++  TSaveFileDialog (the LCL's filter list as it is, its 1-based filter
++  index, the default extension, several files), TSelectDirectoryDialog
++  on TChooseFolderDialog, TColorDialog on the colour dialog and
++  TFontDialog on the full font dialog (any installed family, size, bold,
++  italic, underline, strike-out). Each runs modally in the native modal
++  loop (TDialog.ShowModal, RunModal), which still serves the LCL's
++  timers, posted messages and idle handler (FposInt's IdleHandler), and
++  is owned by the active form's window so it stays above it.
++
++  TFindDialog, TReplaceDialog, TTaskDialog and the message dialogs are
++  the LCL's own forms (they ask nothing of a widget set), made of the
++  native controls this widget set gives every LCL form.
++}
++unit FposWSDialogs;
++
++{$mode objfpc}{$H+}
++
++interface
++
++uses
++  Windowing.Windows,
++  Controls.ControlLooks, Controls.FileNames, Controls.CommonDialogs, Controls.FileDialog,
++  Controls.ColorDialog, Controls.FontDialog, Windowing.Fonts,
++  Classes, SysUtils, Types,
++  LCLType, LCLProc, Graphics, Controls, Forms, Dialogs,
++  WSLCLClasses, WSDialogs,
++  FposProc, FposWidgets;
++
++type
++  { TFposWSCommonDialog }
++
++  TFposWSCommonDialog = class(TWSCommonDialog)
++  published
++    class function CreateHandle(const ACommonDialog: TCommonDialog): TLCLHandle; override;
++    class procedure DestroyHandle(const ACommonDialog: TCommonDialog); override;
++  end;
++
++  { TFposWSFileDialog }
++
++  TFposWSFileDialog = class(TFposWSCommonDialog)
++  published
++    class procedure ShowModal(const ACommonDialog: TCommonDialog); override;
++  end;
++
++  TFposWSOpenDialog = class(TFposWSFileDialog)
++  published
++  end;
++
++  TFposWSSaveDialog = class(TFposWSOpenDialog)
++  published
++  end;
++
++  TFposWSSelectDirectoryDialog = class(TFposWSOpenDialog)
++  published
++  end;
++
++  { TFposWSColorDialog }
++
++  TFposWSColorDialog = class(TFposWSCommonDialog)
++  published
++    class procedure ShowModal(const ACommonDialog: TCommonDialog); override;
++  end;
++
++  { TFposWSFontDialog }
++
++  TFposWSFontDialog = class(TFposWSCommonDialog)
++  published
++    class procedure ShowModal(const ACommonDialog: TCommonDialog); override;
++  end;
++
++{ The LCL's filter ("Text|*.txt|All|*.*") as the native file dialog's
++  ("*.*" means every file). }
++function NativeFilterSpec(const Filter: string): string;
++
++implementation
++
++{ The window of the active form, which owns the dialog. }
++function ActiveWindow: TWindow;
++var
++  Form: TCustomForm;
++  Widget: TFposWidget;
++begin
++  Result := nil;
++  Form := Screen.ActiveCustomForm;
++  if (Form = nil) or not Form.HandleAllocated then
++    Form := Application.MainForm;
++  if (Form = nil) or not Form.HandleAllocated then
++    Exit;
++  Widget := WidgetOf(Form.Handle);
++  if IsValidWidget(Widget) then
++    Result := Widget.Window;
++end;
++
++function NativeFilterSpec(const Filter: string): string;
++var
++  Parts: TStringList;
++  Index: Integer;
++  Patterns: string;
++begin
++  Parts := TStringList.Create;
++  try
++    Parts.StrictDelimiter := True;
++    Parts.Delimiter := '|';
++    Parts.DelimitedText := Filter;
++    Result := '';
++    Index := 0;
++    while Index + 1 < Parts.Count do
++    begin
++      Patterns := StringReplace(Parts[Index + 1], '*.*', '*', [rfReplaceAll]);
++      if Result <> '' then
++        Result := Result + '|';
++      Result := Result + Parts[Index] + '|' + Patterns;
++      Inc(Index, 2);
++    end;
++  finally
++    Parts.Free;
++  end;
++end;
++
++{ TFposWSCommonDialog }
++
++class function TFposWSCommonDialog.CreateHandle(const ACommonDialog: TCommonDialog): TLCLHandle;
++begin
++  { The native dialog lives only while it is shown: the handle is the
++    LCL dialog itself, so it is never 0. }
++  Result := TLCLHandle(ACommonDialog);
++end;
++
++class procedure TFposWSCommonDialog.DestroyHandle(const ACommonDialog: TCommonDialog);
++begin
++end;
++
++{ TFposWSFileDialog }
++
++class procedure TFposWSFileDialog.ShowModal(const ACommonDialog: TCommonDialog);
++var
++  Dialog: TOpenDialog;
++  Native: Controls.FileDialog.TFileDialog;
++  Title, StartFolder, Extension: string;
++  Index: Integer;
++begin
++  Dialog := TOpenDialog(ACommonDialog);
++  Title := Dialog.Title;
++  StartFolder := Dialog.InitialDir;
++  if (StartFolder = '') and (Dialog.FileName <> '') then
++    StartFolder := ExtractFileDir(Dialog.FileName);
++  if StartFolder = '' then
++    StartFolder := GetCurrentDir;
++  if ACommonDialog is TSelectDirectoryDialog then
++  begin
++    if Title = '' then
++      Title := 'Choose a folder';
++    if DirectoryExists(Dialog.FileName) then
++      StartFolder := Dialog.FileName;
++    Native := TChooseFolderDialog.CreateFileDialog(Title, StartFolder, '');
++  end
++  else if ACommonDialog is TSaveDialog then
++  begin
++    if Title = '' then
++      Title := 'Save';
++    Native := TSaveFileDialog.CreateFileDialog(Title, StartFolder, '');
++  end
++  else
++  begin
++    if Title = '' then
++      Title := 'Open';
++    Native := TOpenFileDialog.CreateFileDialog(Title, StartFolder, '');
++  end;
++  try
++    Native.Owner := ActiveWindow;
++    if not (ACommonDialog is TSelectDirectoryDialog) then
++    begin
++      if Dialog.Filter <> '' then
++      begin
++        Native.SetFilters(NativeFilterSpec(Dialog.Filter));
++        { The LCL's filter index counts from 1. }
++        Native.FilterIndex := Dialog.FilterIndex - 1;
++      end;
++      Extension := Dialog.DefaultExt;
++      if (Extension <> '') and (Extension[1] = '.') then
++        Delete(Extension, 1, 1);
++      Native.DefaultExtension := Extension;
++      Native.MultiSelect := (ofAllowMultiSelect in Dialog.Options) and not (ACommonDialog is TSaveDialog);
++      if Dialog.FileName <> '' then
++        Native.NameEdit.Text := ExtractFileName(Dialog.FileName);
++    end;
++    if Native.Execute then
++    begin
++      Dialog.FileName := Native.Path;
++      Dialog.Files.Clear;
++      for Index := 0 to High(Native.Paths) do
++        Dialog.Files.Add(Native.Paths[Index]);
++      if (Dialog.Files.Count = 0) and (Native.Path <> '') then
++        Dialog.Files.Add(Native.Path);
++      if not (ACommonDialog is TSelectDirectoryDialog) and (Dialog.Filter <> '') then
++        Dialog.FilterIndex := Native.FilterIndex + 1;
++      Dialog.UserChoice := mrOk;
++    end
++    else
++      Dialog.UserChoice := mrCancel;
++  finally
++    Native.Free;
++  end;
++end;
++
++{ TFposWSColorDialog }
++
++class procedure TFposWSColorDialog.ShowModal(const ACommonDialog: TCommonDialog);
++var
++  Dialog: TColorDialog;
++  Native: Controls.ColorDialog.TColorDialog;
++  Title: string;
++begin
++  Dialog := TColorDialog(ACommonDialog);
++  Title := Dialog.Title;
++  if Title = '' then
++    Title := 'Colour';
++  Native := Controls.ColorDialog.TColorDialog.CreateColorDialog(Title, RGBToNativeColor(ColorToRGB(Dialog.Color)));
++  try
++    Native.Owner := ActiveWindow;
++    if Native.Execute then
++    begin
++      Dialog.Color := TColor(NativeColorToRGB(Native.Color));
++      Dialog.UserChoice := mrOk;
++    end
++    else
++      Dialog.UserChoice := mrCancel;
++  finally
++    Native.Free;
++  end;
++end;
++
++{ TFposWSFontDialog }
++
++class procedure TFposWSFontDialog.ShowModal(const ACommonDialog: TCommonDialog);
++var
++  Dialog: TFontDialog;
++  Native: Controls.FontDialog.TFontDialog;
++  Font: TControlFont;
++  Title: string;
++  Style: TFontStyles;
++begin
++  Dialog := TFontDialog(ACommonDialog);
++  Title := Dialog.Title;
++  if Title = '' then
++    Title := 'Font';
++  Font := DefaultControlFont;
++  if not SameText(Dialog.Font.Name, 'default') and (Dialog.Font.Name <> '') then
++    Font.Name := Dialog.Font.Name;
++  if Dialog.Font.Size <> 0 then
++    Font.PointTenths := Abs(Dialog.Font.Size) * 10;
++  Font.Bold := fsBold in Dialog.Font.Style;
++  if fsItalic in Dialog.Font.Style then
++    Include(Font.Styles, FontStyleItalic);
++  if fsUnderline in Dialog.Font.Style then
++    Include(Font.Styles, FontStyleUnderline);
++  if fsStrikeOut in Dialog.Font.Style then
++    Include(Font.Styles, FontStyleStrikeOut);
++  Native := Controls.FontDialog.TFontDialog.CreateControlFontDialog(Title, Font);
++  try
++    Native.Owner := ActiveWindow;
++    if Native.Execute then
++    begin
++      Font := Native.ControlFont;
++      if Font.Name <> '' then
++        Dialog.Font.Name := Font.Name
++      else if Font.Family in [FontFamilyFixed, FontFamilyMono] then
++        Dialog.Font.Name := 'monospace'
++      else
++        Dialog.Font.Name := 'default';
++      if Font.PointTenths <> 0 then
++        Dialog.Font.Size := (Font.PointTenths + 5) div 10;
++      Style := [];
++      if Font.Bold then
++        Include(Style, fsBold);
++      if FontStyleItalic in Font.Styles then
++        Include(Style, fsItalic);
++      if FontStyleUnderline in Font.Styles then
++        Include(Style, fsUnderline);
++      if FontStyleStrikeOut in Font.Styles then
++        Include(Style, fsStrikeOut);
++      Dialog.Font.Style := Style;
++      Dialog.UserChoice := mrOk;
++    end
++    else
++      Dialog.UserChoice := mrCancel;
++  finally
++    Native.Free;
++  end;
++end;
++
++end.

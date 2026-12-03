@@ -1,0 +1,192 @@
+--- /dev/null
++++ b/lcl/interfaces/freepascalos/fposwscalendar.pp
+@@ -0,0 +1,189 @@
++{
++ *****************************************************************************
++  This file is part of the Lazarus Component Library (LCL)
++
++  See the file COPYING.modifiedLGPL.txt, included in this distribution,
++  for details about the license.
++ *****************************************************************************
++
++  FposWSCalendar: TCalendar on libcontrols' month calendar. A date
++  chosen reaches the LCL as LM_CHANGED (which tells the day, month and
++  year changes apart). Hit testing and views are not split out by the
++  native calendar: every point answers cpDate, the view is cvMonth.
++}
++unit FposWSCalendar;
++
++{$mode objfpc}{$H+}
++
++interface
++
++uses
++  Controls.Base, Controls.CalendarDates, Controls.Calendar,
++  Classes, SysUtils, Types, DateUtils,
++  LCLType, LCLProc, LCLIntf, LMessages, LCLMessageGlue, Controls, Calendar, WSCalendar, WSLCLClasses,
++  FposWidgets, FposWSControls;
++
++type
++  { TFposWSCustomCalendar }
++
++  TFposWSCustomCalendar = class(TWSCustomCalendar)
++  published
++    class function CreateHandle(const AWinControl: TWinControl; const AParams: TCreateParams): TLCLHandle; override;
++    class function GetDateTime(const ACalendar: TCustomCalendar): TDateTime; override;
++    class function HitTest(const ACalendar: TCustomCalendar; const APoint: TPoint): TCalendarPart; override;
++    class function GetCurrentView(const ACalendar: TCustomCalendar): Calendar.TCalendarView; override;
++    class procedure SetDateTime(const ACalendar: TCustomCalendar; const ADateTime: TDateTime); override;
++    class procedure SetDisplaySettings(const ACalendar: TCustomCalendar;
++      const ADisplaySettings: TDisplaySettings); override;
++    class procedure SetFirstDayOfWeek(const ACalendar: TCustomCalendar; const ADayOfWeek: TCalDayOfWeek); override;
++    class procedure SetMinMaxDate(const ACalendar: TCustomCalendar; AMinDate, AMaxDate: TDateTime); override;
++    class procedure RemoveMinMaxDates(const ACalendar: TCustomCalendar); override;
++  end;
++
++implementation
++
++type
++  TNativeCalendar = Controls.Calendar.TCalendar;
++
++  TFposCalendarWidget = class(TFposWidget)
++  private
++    FQuiet: Boolean;
++    procedure NativeChange(Sender: Controls.Base.TControl);
++  public
++    procedure HookEvents; override;
++  end;
++
++procedure TFposCalendarWidget.HookEvents;
++begin
++  inherited HookEvents;
++  Native.OnChange := @NativeChange;
++end;
++
++procedure TFposCalendarWidget.NativeChange(Sender: Controls.Base.TControl);
++begin
++  if not FQuiet and IsValidWidget(Self) then
++    LCLSendChangedMsg(LCLObject);
++end;
++
++function CalendarWidget(const ACalendar: TCustomCalendar): TFposCalendarWidget;
++var
++  Widget: TFposWidget;
++begin
++  Result := nil;
++  if not ACalendar.HandleAllocated then
++    Exit;
++  Widget := WidgetOf(ACalendar.Handle);
++  if Widget is TFposCalendarWidget then
++    Result := TFposCalendarWidget(Widget);
++end;
++
++function DateOf(const Value: TDateTime): TCalendarDate;
++var
++  Year, Month, Day: Word;
++begin
++  DecodeDate(Value, Year, Month, Day);
++  Result.Year := Year;
++  Result.Month := Month;
++  Result.Day := Day;
++end;
++
++{ TFposWSCustomCalendar }
++
++class function TFposWSCustomCalendar.CreateHandle(const AWinControl: TWinControl;
++  const AParams: TCreateParams): TLCLHandle;
++var
++  Widget: TFposCalendarWidget;
++  Native: TNativeCalendar;
++begin
++  Native := TNativeCalendar.Create(ParentClientControl(AParams, AWinControl));
++  Widget := TFposCalendarWidget.Create(AWinControl, Native);
++  TFposWSWinControl.SetupWidget(Widget, AParams);
++  Result := TLCLHandle(Widget);
++end;
++
++class function TFposWSCustomCalendar.GetDateTime(const ACalendar: TCustomCalendar): TDateTime;
++var
++  Widget: TFposCalendarWidget;
++  Day: TCalendarDate;
++begin
++  Widget := CalendarWidget(ACalendar);
++  if Widget = nil then
++    Exit(ACalendar.DateTime);
++  Day := TNativeCalendar(Widget.Native).Date;
++  if not TryEncodeDate(Day.Year, Day.Month, Day.Day, Result) then
++    Result := ACalendar.DateTime;
++end;
++
++class function TFposWSCustomCalendar.HitTest(const ACalendar: TCustomCalendar; const APoint: TPoint): TCalendarPart;
++begin
++  Result := cpDate;
++end;
++
++class function TFposWSCustomCalendar.GetCurrentView(const ACalendar: TCustomCalendar): Calendar.TCalendarView;
++begin
++  Result := cvMonth;
++end;
++
++class procedure TFposWSCustomCalendar.SetDateTime(const ACalendar: TCustomCalendar; const ADateTime: TDateTime);
++var
++  Widget: TFposCalendarWidget;
++begin
++  Widget := CalendarWidget(ACalendar);
++  if Widget = nil then
++    Exit;
++  Widget.FQuiet := True;
++  try
++    TNativeCalendar(Widget.Native).Date := DateOf(ADateTime);
++  finally
++    Widget.FQuiet := False;
++  end;
++end;
++
++class procedure TFposWSCustomCalendar.SetDisplaySettings(const ACalendar: TCustomCalendar;
++  const ADisplaySettings: TDisplaySettings);
++var
++  Widget: TFposCalendarWidget;
++begin
++  Widget := CalendarWidget(ACalendar);
++  if Widget <> nil then
++    TNativeCalendar(Widget.Native).ShowWeekNumbers := dsShowWeekNumbers in ADisplaySettings;
++end;
++
++class procedure TFposWSCustomCalendar.SetFirstDayOfWeek(const ACalendar: TCustomCalendar;
++  const ADayOfWeek: TCalDayOfWeek);
++var
++  Widget: TFposCalendarWidget;
++begin
++  Widget := CalendarWidget(ACalendar);
++  if Widget = nil then
++    Exit;
++  { The native calendar counts from Sunday (0); the LCL from Monday. }
++  if ADayOfWeek = dowDefault then
++    TNativeCalendar(Widget.Native).FirstDayOfWeek := 1
++  else
++    TNativeCalendar(Widget.Native).FirstDayOfWeek := (Ord(ADayOfWeek) + 1) mod 7;
++end;
++
++class procedure TFposWSCustomCalendar.SetMinMaxDate(const ACalendar: TCustomCalendar; AMinDate, AMaxDate: TDateTime);
++var
++  Widget: TFposCalendarWidget;
++begin
++  Widget := CalendarWidget(ACalendar);
++  if Widget = nil then
++    Exit;
++  TNativeCalendar(Widget.Native).MinDate := DateOf(AMinDate);
++  TNativeCalendar(Widget.Native).MaxDate := DateOf(AMaxDate);
++end;
++
++class procedure TFposWSCustomCalendar.RemoveMinMaxDates(const ACalendar: TCustomCalendar);
++var
++  Widget: TFposCalendarWidget;
++begin
++  Widget := CalendarWidget(ACalendar);
++  if Widget = nil then
++    Exit;
++  TNativeCalendar(Widget.Native).MinDate := NoCalendarDate;
++  TNativeCalendar(Widget.Native).MaxDate := NoCalendarDate;
++end;
++
++end.

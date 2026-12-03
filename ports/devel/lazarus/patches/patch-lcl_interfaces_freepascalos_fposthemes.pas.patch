@@ -1,0 +1,281 @@
+--- /dev/null
++++ b/lcl/interfaces/freepascalos/fposthemes.pas
+@@ -0,0 +1,278 @@
++{
++ *****************************************************************************
++  This file is part of the Lazarus Component Library (LCL)
++
++  See the file COPYING.modifiedLGPL.txt, included in this distribution,
++  for details about the license.
++ *****************************************************************************
++
++  FposThemes: the LCL's theme services on FreePascalOS. The parts the
++  LCL draws itself (speed buttons, tool buttons, up-down buttons,
++  header sections, check boxes and radio buttons in grids and trees,
++  scroll arrows) are painted with libcontrols' own painting
++  (Controls.Buttons' button faces, Controls.CheckMarks,
++  Controls.Painting's arrows), so they look like the system's controls
++  in the theme chosen (Contour, Contour Dark, Sunrise, Classic). Other
++  elements are left to the LCL's own drawing.
++}
++unit FposThemes;
++
++{$mode objfpc}{$H+}
++
++interface
++
++uses
++  Drawing.Colors, Drawing.Rectangles, Drawing.Canvas,
++  Windowing.Theme, Windowing.Connection,
++  Controls.Painting, Controls.Buttons, Controls.CheckMarks, Controls.OutlinedParts,
++  Classes, SysUtils, Types, Math, LCLType, Graphics, Themes,
++  FposObjects;
++
++type
++  TFposThemeServices = class(TThemeServices)
++  protected
++    function InitThemes: Boolean; override;
++    function UseThemes: Boolean; override;
++    function ThemedControlsEnabled: Boolean; override;
++  public
++    procedure DrawElement(DC: HDC; Details: TThemedElementDetails; const R: TRect; ClipRect: PRect = nil); override;
++  end;
++
++{ The button face, check mark or arrow of a DrawFrameControl call
++  (DFC_* and DFCS_*), drawn natively; False if it is not one of those. }
++function DrawNativeFrameControl(Context: TFposDeviceContext; const R: TRect; Kind, State: Cardinal): Boolean;
++
++implementation
++
++const
++  { Parts and states of the uxtheme classes (themes.pas names only the
++    elements). }
++  BP_PUSHBUTTON = 1;
++  BP_RADIOBUTTON = 2;
++  BP_CHECKBOX = 3;
++  TP_BUTTON = 1;
++  TP_DROPDOWNBUTTON = 2;
++  TP_SPLITBUTTON = 3;
++  TP_SPLITBUTTONDROPDOWN = 4;
++  SBP_ARROWBTN = 1;
++  HP_HEADERITEM = 1;
++
++function BoxOf(const R: TRect): TRectangle;
++begin
++  Result := MakeRectangle(R.Left, R.Top, R.Right - R.Left, R.Bottom - R.Top);
++end;
++
++{ A square of Side pixels in the middle of R. }
++function MiddleSquare(const R: TRect; Side: Integer): TRectangle;
++begin
++  Result := MakeRectangle(R.Left + (R.Right - R.Left - Side) div 2, R.Top + (R.Bottom - R.Top - Side) div 2,
++    Side, Side);
++end;
++
++procedure DrawFace(const Canvas: TNativeCanvas; const R: TRect; Look: TButtonLook; Flat: Boolean);
++begin
++  if Flat then
++    DrawFlatButtonFace(Canvas, BoxOf(R), Look)
++  else
++    DrawButtonFaceLook(Canvas, BoxOf(R), Look, Theme.OutlinedLook);
++end;
++
++procedure DrawRadio(const Canvas: TNativeCanvas; const R: TRect; Checked, Enabled, Hot: Boolean);
++var
++  Side: Integer;
++  Box: TRectangle;
++  Edge: LongWord;
++begin
++  Side := Min(CheckMarkSize, Min(R.Right - R.Left, R.Bottom - R.Top));
++  Box := MiddleSquare(R, Side);
++  if Enabled then
++    Edge := Theme.Shadow
++  else
++    Edge := Theme.DisabledText;
++  if Hot and Enabled then
++    Edge := Theme.Selection;
++  FillRoundedBox(Canvas, Box, Side div 2, Edge);
++  FillRoundedBox(Canvas, InflateRectangle(Box, -1), Side div 2 - 1, Theme.Field);
++  if Checked then
++    FillRoundedBox(Canvas, InflateRectangle(Box, -(Side div 4)), Side div 4, Theme.Selection);
++end;
++
++procedure DrawArrowButton(const Canvas: TNativeCanvas; const R: TRect; Direction: TArrowDirection; Look: TButtonLook;
++  Enabled: Boolean);
++var
++  Color: LongWord;
++begin
++  DrawFace(Canvas, R, Look, False);
++  if Enabled then
++    Color := Theme.FaceText
++  else
++    Color := Theme.DisabledText;
++  DrawArrowGlyph(Canvas, BoxOf(R), Direction, Max(Min(R.Right - R.Left, R.Bottom - R.Top) div 3, 3), Color);
++end;
++
++function LookOf(State: Integer): TButtonLook;
++begin
++  case State of
++    2: Result := ButtonLookHot;
++    3: Result := ButtonLookPressed;
++  else
++    Result := ButtonLookNormal;
++  end;
++end;
++
++{ TFposThemeServices }
++
++function TFposThemeServices.InitThemes: Boolean;
++begin
++  Result := True;
++end;
++
++function TFposThemeServices.UseThemes: Boolean;
++begin
++  Result := True;
++end;
++
++function TFposThemeServices.ThemedControlsEnabled: Boolean;
++begin
++  Result := True;
++end;
++
++procedure TFposThemeServices.DrawElement(DC: HDC; Details: TThemedElementDetails; const R: TRect; ClipRect: PRect);
++var
++  Context: TFposDeviceContext;
++  Canvas: TNativeCanvas;
++  State: TCheckState;
++  Directions: array[0..3] of TArrowDirection;
++  Index: Integer;
++begin
++  if (DC = 0) or not (TObject(DC) is TFposDeviceContext) or (R.Right <= R.Left) or (R.Bottom <= R.Top) then
++    Exit;
++  Context := TFposDeviceContext(DC);
++  Canvas := Context.Canvas;
++  if ClipRect <> nil then
++    NarrowCanvasClip(Canvas, BoxOf(ClipRect^));
++  case Details.Element of
++    teButton:
++      case Details.Part of
++        BP_PUSHBUTTON:
++          begin
++            DrawFace(Canvas, R, LookOf(Details.State), False);
++            Exit;
++          end;
++        BP_CHECKBOX:
++          begin
++            { Unchecked, checked, mixed: four states each (normal, hot,
++              pressed, disabled). }
++            case (Details.State - 1) div 4 of
++              1: State := CheckChecked;
++              2, 3: State := CheckMixed;
++            else
++              State := CheckUnchecked;
++            end;
++            DrawCheckMarkHot(Canvas, MiddleSquare(R, Min(CheckMarkSize, Min(R.Right - R.Left, R.Bottom - R.Top))),
++              State, (Details.State - 1) mod 4 <> 3, (Details.State - 1) mod 4 = 1);
++            Exit;
++          end;
++        BP_RADIOBUTTON:
++          begin
++            DrawRadio(Canvas, R, (Details.State - 1) div 4 = 1, (Details.State - 1) mod 4 <> 3,
++              (Details.State - 1) mod 4 = 1);
++            Exit;
++          end;
++      end;
++    teToolBar:
++      if Details.Part in [TP_BUTTON, TP_DROPDOWNBUTTON, TP_SPLITBUTTON, TP_SPLITBUTTONDROPDOWN] then
++      begin
++        { Normal, hot, pressed, disabled, checked, hot and checked. }
++        case Details.State of
++          2: DrawFace(Canvas, R, ButtonLookHot, True);
++          3, 5, 6: DrawFace(Canvas, R, ButtonLookPressed, True);
++        end;
++        if Details.Part in [TP_DROPDOWNBUTTON, TP_SPLITBUTTONDROPDOWN] then
++          DrawArrowGlyph(Canvas, MakeRectangle(R.Right - 12, R.Top, 12, R.Bottom - R.Top), ArrowDown, 4,
++            Theme.FaceText);
++        Exit;
++      end;
++    teSpin:
++      begin
++        { Up, down, up beside, down beside: four states each. }
++        Directions[0] := ArrowUp;
++        Directions[1] := ArrowDown;
++        Directions[2] := ArrowRight;
++        Directions[3] := ArrowLeft;
++        Index := Details.Part - 1;
++        if (Index >= 0) and (Index <= 3) then
++        begin
++          DrawArrowButton(Canvas, R, Directions[Index], LookOf(Details.State), Details.State <> 4);
++          Exit;
++        end;
++      end;
++    teScrollBar:
++      if Details.Part = SBP_ARROWBTN then
++      begin
++        Directions[0] := ArrowUp;
++        Directions[1] := ArrowDown;
++        Directions[2] := ArrowLeft;
++        Directions[3] := ArrowRight;
++        Index := Min((Details.State - 1) div 4, 3);
++        DrawArrowButton(Canvas, R, Directions[Max(Index, 0)], LookOf((Details.State - 1) mod 4 + 1),
++          (Details.State - 1) mod 4 <> 3);
++        Exit;
++      end;
++    teHeader:
++      if Details.Part = HP_HEADERITEM then
++      begin
++        DrawFace(Canvas, R, LookOf(Details.State), False);
++        Exit;
++      end;
++  end;
++  inherited DrawElement(DC, Details, R, ClipRect);
++end;
++
++function DrawNativeFrameControl(Context: TFposDeviceContext; const R: TRect; Kind, State: Cardinal): Boolean;
++var
++  Canvas: TNativeCanvas;
++  Look: TButtonLook;
++  Check: TCheckState;
++begin
++  Result := True;
++  Canvas := Context.Canvas;
++  if State and DFCS_PUSHED <> 0 then
++    Look := ButtonLookPressed
++  else if State and DFCS_HOT <> 0 then
++    Look := ButtonLookHot
++  else
++    Look := ButtonLookNormal;
++  case Kind of
++    DFC_BUTTON:
++      case State and $1F of
++        DFCS_BUTTONCHECK, DFCS_BUTTON3STATE:
++          begin
++            if State and DFCS_CHECKED <> 0 then
++              Check := CheckChecked
++            else
++              Check := CheckUnchecked;
++            DrawCheckMarkHot(Canvas, MiddleSquare(R, Min(CheckMarkSize, Min(R.Right - R.Left, R.Bottom - R.Top))),
++              Check, State and DFCS_INACTIVE = 0, Look = ButtonLookHot);
++          end;
++        DFCS_BUTTONRADIO, DFCS_BUTTONRADIOIMAGE:
++          DrawRadio(Canvas, R, State and DFCS_CHECKED <> 0, State and DFCS_INACTIVE = 0, Look = ButtonLookHot);
++      else
++        DrawFace(Canvas, R, Look, State and DFCS_FLAT <> 0);
++      end;
++    DFC_SCROLL:
++      case State and $1F of
++        DFCS_SCROLLUP: DrawArrowButton(Canvas, R, ArrowUp, Look, State and DFCS_INACTIVE = 0);
++        DFCS_SCROLLDOWN, DFCS_SCROLLCOMBOBOX: DrawArrowButton(Canvas, R, ArrowDown, Look, State and DFCS_INACTIVE = 0);
++        DFCS_SCROLLLEFT: DrawArrowButton(Canvas, R, ArrowLeft, Look, State and DFCS_INACTIVE = 0);
++        DFCS_SCROLLRIGHT: DrawArrowButton(Canvas, R, ArrowRight, Look, State and DFCS_INACTIVE = 0);
++        DFCS_SCROLLSIZEGRIP: DrawSizeGrip(Canvas, BoxOf(R));
++      else
++        Result := False;
++      end;
++  else
++    Result := False;
++  end;
++end;
++
++end.

@@ -1,0 +1,31 @@
+--- a/lcl/interfaces/lcl.lpk
++++ b/lcl/interfaces/lcl.lpk
+@@ -29,6 +29,8 @@
+       LCLWidgetType := &apos;carbon&apos;
+     else if (TargetOS=&apos;amiga&apos;) or (TargetOS=&apos;aros&apos;) or (TargetOS=&apos;morphos&apos;) then
+       LCLWidgetType := &apos;mui&apos;
++    else if TargetOS=&apos;freepascalos&apos; then
++      LCLWidgetType := &apos;freepascalos&apos;
+     else
+       LCLWidgetType:=&apos;gtk2&apos;;
+   end;
+@@ -92,7 +94,7 @@
+         <Item1>
+           <Identifier Value="LCLWidgetType"/>
+           <Description Value="gtk3"/>
+-          <Values Count="14">
++          <Values Count="15">
+             <Item1 Value="gtk"/>
+             <Item2 Value="gtk2"/>
+             <Item3 Value="qt"/>
+@@ -107,8 +109,9 @@
+             <Item12 Value="customdrawn"/>
+             <Item13 Value="gtk3"/>
+             <Item14 Value="mui"/>
++            <Item15 Value="freepascalos"/>
+           </Values>
+-          <ValueDescriptions Count="14"/>
++          <ValueDescriptions Count="15"/>
+         </Item1>
+         <Item2>
+           <Identifier Value="fpGUIPlatform"/>

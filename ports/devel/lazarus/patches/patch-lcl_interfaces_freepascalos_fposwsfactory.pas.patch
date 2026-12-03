@@ -1,0 +1,627 @@
+--- /dev/null
++++ b/lcl/interfaces/freepascalos/fposwsfactory.pas
+@@ -0,0 +1,624 @@
++{
++ *****************************************************************************
++  This file is part of the Lazarus Component Library (LCL)
++
++  See the file COPYING.modifiedLGPL.txt, included in this distribution,
++  for details about the license.
++ *****************************************************************************
++
++  FposWSFactory: which LCL classes the FreePascalOS widget set has a
++  class of its own for (the rest use the LCL's defaults). Generated from
++  the list of widgetset/wsfactory.pas.
++}
++unit FposWSFactory;
++
++{$mode objfpc}{$H+}
++
++interface
++
++uses
++  Classes, Controls, ComCtrls, Calendar, StdCtrls, Spin, Grids, Dialogs, ExtCtrls, ExtDlgs, Buttons, CheckLst,
++  Forms, Menus, ImgList, PairSplitter, ShellCtrls, RubberBand, WSLCLClasses, WSControls, WSStdCtrls, WSComCtrls,
++  WSExtCtrls, WSForms, WSMenus, WSDialogs, WSButtons, WSSpin, WSCheckLst, WSCalendar, WSGrids, WSImgList, WSExtDlgs,
++  WSPairSplitter, WSShellCtrls, WSDesigner;
++
++function RegisterCustomImageListResolution: Boolean;
++function RegisterDragImageListResolution: Boolean;
++function RegisterLazAccessibleObject: Boolean;
++function RegisterControl: Boolean;
++function RegisterWinControl: Boolean;
++function RegisterGraphicControl: Boolean;
++function RegisterCustomControl: Boolean;
++function RegisterStatusBar: Boolean;
++function RegisterTabSheet: Boolean;
++function RegisterPageControl: Boolean;
++function RegisterCustomListView: Boolean;
++function RegisterCustomProgressBar: Boolean;
++function RegisterCustomUpDown: Boolean;
++function RegisterCustomToolButton: Boolean;
++function RegisterToolBar: Boolean;
++function RegisterCustomTrackBar: Boolean;
++function RegisterCustomTreeView: Boolean;
++function RegisterCustomCalendar: Boolean;
++function RegisterCommonDialog: Boolean;
++function RegisterFileDialog: Boolean;
++function RegisterOpenDialog: Boolean;
++function RegisterSaveDialog: Boolean;
++function RegisterSelectDirectoryDialog: Boolean;
++function RegisterColorDialog: Boolean;
++function RegisterColorButton: Boolean;
++function RegisterFontDialog: Boolean;
++function RegisterTaskDialog: Boolean;
++function RegisterCustomScrollBar: Boolean;
++function RegisterCustomGroupBox: Boolean;
++function RegisterCustomComboBox: Boolean;
++function RegisterCustomListBox: Boolean;
++function RegisterCustomEdit: Boolean;
++function RegisterCustomMemo: Boolean;
++function RegisterButtonControl: Boolean;
++function RegisterCustomButton: Boolean;
++function RegisterCustomCheckBox: Boolean;
++function RegisterToggleBox: Boolean;
++function RegisterRadioButton: Boolean;
++function RegisterCustomStaticText: Boolean;
++function RegisterCustomLabel: Boolean;
++function RegisterCustomPage: Boolean;
++function RegisterCustomNotebook: Boolean;
++function RegisterCustomShape: Boolean;
++function RegisterCustomSplitter: Boolean;
++function RegisterPaintBox: Boolean;
++function RegisterCustomImage: Boolean;
++function RegisterBevel: Boolean;
++function RegisterCustomRadioGroup: Boolean;
++function RegisterCustomCheckGroup: Boolean;
++function RegisterCustomLabeledEdit: Boolean;
++function RegisterCustomPanel: Boolean;
++function RegisterCustomTrayIcon: Boolean;
++function RegisterPreviewFileControl: Boolean;
++function RegisterPreviewFileDialog: Boolean;
++function RegisterOpenPictureDialog: Boolean;
++function RegisterSavePictureDialog: Boolean;
++function RegisterCalculatorDialog: Boolean;
++function RegisterCalculatorForm: Boolean;
++function RegisterCalendarDialogForm: Boolean;
++function RegisterCalendarDialog: Boolean;
++function RegisterCustomBitBtn: Boolean;
++function RegisterCustomSpeedButton: Boolean;
++function RegisterCustomCheckListBox: Boolean;
++function RegisterScrollingWinControl: Boolean;
++function RegisterScrollBox: Boolean;
++function RegisterCustomFrame: Boolean;
++function RegisterCustomForm: Boolean;
++function RegisterHintWindow: Boolean;
++function RegisterCustomGrid: Boolean;
++function RegisterMenuItem: Boolean;
++function RegisterMenu: Boolean;
++function RegisterMainMenu: Boolean;
++function RegisterPopupMenu: Boolean;
++function RegisterPairSplitterSide: Boolean;
++function RegisterCustomPairSplitter: Boolean;
++function RegisterCustomFloatSpinEdit: Boolean;
++function RegisterCustomRubberBand: Boolean;
++function RegisterCustomShellTreeView: Boolean;
++function RegisterCustomShellListView: Boolean;
++function RegisterLazDeviceAPIs: Boolean;
++
++implementation
++
++uses
++  FposWSControls,
++  FposWSForms,
++  FposWSComCtrls,
++  FposWSExtCtrls,
++  FposWSCalendar,
++  FposWSMenus,
++  FposWSDialogs,
++  FposWSStdCtrls,
++  FposWSButtons,
++  FposWSSpin,
++  FposWSCheckLst;
++
++function RegisterCustomImageListResolution: Boolean; alias : 'WSRegisterCustomImageListResolution';
++begin
++  { The LCL's own class: its methods past TWSWinControl's must exist. }
++  RegisterWSComponent(TCustomImageListResolution, TWSCustomImageListResolution);
++  Result := True;
++end;
++
++function RegisterDragImageListResolution: Boolean; alias : 'WSRegisterDragImageListResolution';
++begin
++  RegisterWSComponent(TDragImageListResolution, TFposWSDragImageListResolution);
++  Result := True;
++end;
++
++function RegisterLazAccessibleObject: Boolean; alias : 'WSRegisterLazAccessibleObject';
++begin
++  Result := False;
++end;
++
++function RegisterControl: Boolean; alias : 'WSRegisterControl';
++begin
++  { The LCL's own class: its methods past TWSWinControl's must exist. }
++  RegisterWSComponent(TControl, TWSControl);
++  Result := True;
++end;
++
++function RegisterWinControl: Boolean; alias : 'WSRegisterWinControl';
++begin
++  RegisterWSComponent(TWinControl, TFposWSWinControl);
++  Result := True;
++end;
++
++function RegisterGraphicControl: Boolean; alias : 'WSRegisterGraphicControl';
++begin
++  { The LCL's own class: its methods past TWSWinControl's must exist. }
++  RegisterWSComponent(TGraphicControl, TWSGraphicControl);
++  Result := True;
++end;
++
++function RegisterCustomControl: Boolean; alias : 'WSRegisterCustomControl';
++begin
++  RegisterWSComponent(TCustomControl, TFposWSCustomControl);
++  Result := True;
++end;
++
++function RegisterStatusBar: Boolean; alias : 'WSRegisterStatusBar';
++begin
++  RegisterWSComponent(TStatusBar, TFposWSStatusBar);
++  Result := True;
++end;
++
++function RegisterTabSheet: Boolean; alias : 'WSRegisterTabSheet';
++begin
++  RegisterWSComponent(TTabSheet, TFposWSCustomPage);
++  Result := True;
++end;
++
++function RegisterPageControl: Boolean; alias : 'WSRegisterPageControl';
++begin
++  RegisterWSComponent(TPageControl, TFposWSCustomTabControl);
++  Result := True;
++end;
++
++function RegisterCustomListView: Boolean; alias : 'WSRegisterCustomListView';
++begin
++  RegisterWSComponent(TCustomListView, TFposWSCustomListView);
++  Result := True;
++end;
++
++function RegisterCustomProgressBar: Boolean; alias : 'WSRegisterCustomProgressBar';
++begin
++  RegisterWSComponent(TCustomProgressBar, TFposWSProgressBar);
++  Result := True;
++end;
++
++function RegisterCustomUpDown: Boolean; alias : 'WSRegisterCustomUpDown';
++begin
++  { None: the LCL draws the up-down itself when no widget set class is
++    registered for it (TCustomUpDown.FUseWS). }
++  Result := False;
++end;
++
++function RegisterCustomToolButton: Boolean; alias : 'WSRegisterCustomToolButton';
++begin
++  Result := False;
++end;
++
++function RegisterToolBar: Boolean; alias : 'WSRegisterToolBar';
++begin
++  { The LCL's own class: its methods past TWSWinControl's must exist. }
++  RegisterWSComponent(TToolBar, TWSToolBar);
++  Result := True;
++end;
++
++function RegisterCustomTrackBar: Boolean; alias : 'WSRegisterCustomTrackBar';
++begin
++  RegisterWSComponent(TCustomTrackBar, TFposWSTrackBar);
++  Result := True;
++end;
++
++function RegisterCustomTreeView: Boolean; alias : 'WSRegisterCustomTreeView';
++begin
++  { The LCL's own class: its methods past TWSWinControl's must exist. }
++  RegisterWSComponent(TCustomTreeView, TWSCustomTreeView);
++  Result := True;
++end;
++
++function RegisterCustomCalendar: Boolean; alias : 'WSRegisterCustomCalendar';
++begin
++  RegisterWSComponent(TCustomCalendar, TFposWSCustomCalendar);
++  Result := True;
++end;
++
++function RegisterCommonDialog: Boolean; alias : 'WSRegisterCommonDialog';
++begin
++  RegisterWSComponent(TCommonDialog, TFposWSCommonDialog);
++  Result := True;
++end;
++
++function RegisterFileDialog: Boolean; alias : 'WSRegisterFileDialog';
++begin
++  RegisterWSComponent(TFileDialog, TFposWSFileDialog);
++  Result := True;
++end;
++
++function RegisterOpenDialog: Boolean; alias : 'WSRegisterOpenDialog';
++begin
++  RegisterWSComponent(TOpenDialog, TFposWSOpenDialog);
++  Result := True;
++end;
++
++function RegisterSaveDialog: Boolean; alias : 'WSRegisterSaveDialog';
++begin
++  RegisterWSComponent(TSaveDialog, TFposWSSaveDialog);
++  Result := True;
++end;
++
++function RegisterSelectDirectoryDialog: Boolean; alias : 'WSRegisterSelectDirectoryDialog';
++begin
++  RegisterWSComponent(TSelectDirectoryDialog, TFposWSSelectDirectoryDialog);
++  Result := True;
++end;
++
++function RegisterColorDialog: Boolean; alias : 'WSRegisterColorDialog';
++begin
++  RegisterWSComponent(TColorDialog, TFposWSColorDialog);
++  Result := True;
++end;
++
++function RegisterColorButton: Boolean; alias : 'WSRegisterColorButton';
++begin
++  { The LCL's own class: its methods past TWSWinControl's must exist. }
++  RegisterWSComponent(TColorButton, TWSColorButton);
++  Result := True;
++end;
++
++function RegisterFontDialog: Boolean; alias : 'WSRegisterFontDialog';
++begin
++  RegisterWSComponent(TFontDialog, TFposWSFontDialog);
++  Result := True;
++end;
++
++function RegisterTaskDialog: Boolean; alias : 'WSRegisterTaskDialog';
++begin
++  { The LCL's own class: its methods past TWSWinControl's must exist. }
++  RegisterWSComponent(TCustomTaskDialog, TWSTaskDialog);
++  Result := True;
++end;
++
++function RegisterCustomScrollBar: Boolean; alias : 'WSRegisterCustomScrollBar';
++begin
++  RegisterWSComponent(TCustomScrollBar, TFposWSScrollBar);
++  Result := True;
++end;
++
++function RegisterCustomGroupBox: Boolean; alias : 'WSRegisterCustomGroupBox';
++begin
++  RegisterWSComponent(TCustomGroupBox, TFposWSCustomGroupBox);
++  Result := True;
++end;
++
++function RegisterCustomComboBox: Boolean; alias : 'WSRegisterCustomComboBox';
++begin
++  RegisterWSComponent(TCustomComboBox, TFposWSCustomComboBox);
++  Result := True;
++end;
++
++function RegisterCustomListBox: Boolean; alias : 'WSRegisterCustomListBox';
++begin
++  RegisterWSComponent(TCustomListBox, TFposWSCustomListBox);
++  Result := True;
++end;
++
++function RegisterCustomEdit: Boolean; alias : 'WSRegisterCustomEdit';
++begin
++  RegisterWSComponent(TCustomEdit, TFposWSCustomEdit);
++  Result := True;
++end;
++
++function RegisterCustomMemo: Boolean; alias : 'WSRegisterCustomMemo';
++begin
++  RegisterWSComponent(TCustomMemo, TFposWSCustomMemo);
++  Result := True;
++end;
++
++function RegisterButtonControl: Boolean; alias : 'WSRegisterButtonControl';
++begin
++  { The LCL's own class: its methods past TWSWinControl's must exist. }
++  RegisterWSComponent(TButtonControl, TWSButtonControl);
++  Result := True;
++end;
++
++function RegisterCustomButton: Boolean; alias : 'WSRegisterCustomButton';
++begin
++  RegisterWSComponent(TCustomButton, TFposWSButton);
++  Result := True;
++end;
++
++function RegisterCustomCheckBox: Boolean; alias : 'WSRegisterCustomCheckBox';
++begin
++  RegisterWSComponent(TCustomCheckBox, TFposWSCustomCheckBox);
++  Result := True;
++end;
++
++function RegisterToggleBox: Boolean; alias : 'WSRegisterToggleBox';
++begin
++  RegisterWSComponent(TToggleBox, TFposWSToggleBox);
++  Result := True;
++end;
++
++function RegisterRadioButton: Boolean; alias : 'WSRegisterRadioButton';
++begin
++  RegisterWSComponent(TRadioButton, TFposWSRadioButton);
++  Result := True;
++end;
++
++function RegisterCustomStaticText: Boolean; alias : 'WSRegisterCustomStaticText';
++begin
++  RegisterWSComponent(TCustomStaticText, TFposWSCustomStaticText);
++  Result := True;
++end;
++
++function RegisterCustomLabel: Boolean; alias : 'WSRegisterCustomLabel';
++begin
++  Result := False;
++end;
++
++function RegisterCustomPage: Boolean; alias : 'WSRegisterCustomPage';
++begin
++  RegisterWSComponent(TCustomPage, TFposWSCustomPage);
++  Result := True;
++end;
++
++function RegisterCustomNotebook: Boolean; alias : 'WSRegisterCustomNotebook';
++begin
++  RegisterWSComponent(TCustomTabControl, TFposWSCustomTabControl);
++  Result := True;
++end;
++
++function RegisterCustomShape: Boolean; alias : 'WSRegisterCustomShape';
++begin
++  { The LCL's own class: its methods past TWSWinControl's must exist. }
++  RegisterWSComponent(TCustomShape, TWSCustomShape);
++  Result := True;
++end;
++
++function RegisterCustomSplitter: Boolean; alias : 'WSRegisterCustomSplitter';
++begin
++  { The LCL's own class: its methods past TWSWinControl's must exist. }
++  RegisterWSComponent(TCustomSplitter, TWSCustomSplitter);
++  Result := True;
++end;
++
++function RegisterPaintBox: Boolean; alias : 'WSRegisterPaintBox';
++begin
++  { The LCL's own class: its methods past TWSWinControl's must exist. }
++  RegisterWSComponent(TPaintBox, TWSPaintBox);
++  Result := True;
++end;
++
++function RegisterCustomImage: Boolean; alias : 'WSRegisterCustomImage';
++begin
++  { The LCL's own class: its methods past TWSWinControl's must exist. }
++  RegisterWSComponent(TCustomImage, TWSCustomImage);
++  Result := True;
++end;
++
++function RegisterBevel: Boolean; alias : 'WSRegisterBevel';
++begin
++  { The LCL's own class: its methods past TWSWinControl's must exist. }
++  RegisterWSComponent(TBevel, TWSBevel);
++  Result := True;
++end;
++
++function RegisterCustomRadioGroup: Boolean; alias : 'WSRegisterCustomRadioGroup';
++begin
++  { The LCL's own class: its methods past TWSWinControl's must exist. }
++  RegisterWSComponent(TCustomRadioGroup, TWSCustomRadioGroup);
++  Result := True;
++end;
++
++function RegisterCustomCheckGroup: Boolean; alias : 'WSRegisterCustomCheckGroup';
++begin
++  { The LCL's own class: its methods past TWSWinControl's must exist. }
++  RegisterWSComponent(TCustomCheckGroup, TWSCustomCheckGroup);
++  Result := True;
++end;
++
++function RegisterCustomLabeledEdit: Boolean; alias : 'WSRegisterCustomLabeledEdit';
++begin
++  { The LCL's own class: its methods past TWSWinControl's must exist. }
++  RegisterWSComponent(TCustomLabeledEdit, TWSCustomLabeledEdit);
++  Result := True;
++end;
++
++function RegisterCustomPanel: Boolean; alias : 'WSRegisterCustomPanel';
++begin
++  { The LCL's own class: its methods past TWSWinControl's must exist. }
++  RegisterWSComponent(TCustomPanel, TWSCustomPanel);
++  Result := True;
++end;
++
++function RegisterCustomTrayIcon: Boolean; alias : 'WSRegisterCustomTrayIcon';
++begin
++  RegisterWSComponent(TCustomTrayIcon, TFposWSCustomTrayIcon);
++  Result := True;
++end;
++
++function RegisterPreviewFileControl: Boolean; alias : 'WSRegisterPreviewFileControl';
++begin
++  { The LCL's own class: its methods past TWSWinControl's must exist. }
++  RegisterWSComponent(TPreviewFileControl, TWSPreviewFileControl);
++  Result := True;
++end;
++
++function RegisterPreviewFileDialog: Boolean; alias : 'WSRegisterPreviewFileDialog';
++begin
++  { The LCL's own class: its methods past TWSWinControl's must exist. }
++  RegisterWSComponent(TPreviewFileDialog, TWSPreviewFileDialog);
++  Result := True;
++end;
++
++function RegisterOpenPictureDialog: Boolean; alias : 'WSRegisterOpenPictureDialog';
++begin
++  { The LCL's own class: its methods past TWSWinControl's must exist. }
++  RegisterWSComponent(TOpenPictureDialog, TWSOpenPictureDialog);
++  Result := True;
++end;
++
++function RegisterSavePictureDialog: Boolean; alias : 'WSRegisterSavePictureDialog';
++begin
++  { The LCL's own class: its methods past TWSWinControl's must exist. }
++  RegisterWSComponent(TSavePictureDialog, TWSSavePictureDialog);
++  Result := True;
++end;
++
++function RegisterCalculatorDialog: Boolean; alias : 'WSRegisterCalculatorDialog';
++begin
++  { The LCL's own class: its methods past TWSWinControl's must exist. }
++  RegisterWSComponent(TCalculatorDialog, TWSCalculatorDialog);
++  Result := True;
++end;
++
++function RegisterCalculatorForm: Boolean; alias : 'WSRegisterCalculatorForm';
++begin
++  Result := False;
++end;
++
++function RegisterCalendarDialogForm: Boolean; alias : 'WSRegisterCalendarDialogForm';
++begin
++  Result := False;
++end;
++
++function RegisterCalendarDialog: Boolean; alias : 'WSRegisterCalendarDialog';
++begin
++  { The LCL's own class: its methods past TWSWinControl's must exist. }
++  RegisterWSComponent(TCalendarDialog, TWSCalendarDialog);
++  Result := True;
++end;
++
++function RegisterCustomBitBtn: Boolean; alias : 'WSRegisterCustomBitBtn';
++begin
++  RegisterWSComponent(TCustomBitBtn, TFposWSBitBtn);
++  Result := True;
++end;
++
++function RegisterCustomSpeedButton: Boolean; alias : 'WSRegisterCustomSpeedButton';
++begin
++  { The LCL's own class: its methods past TWSWinControl's must exist. }
++  RegisterWSComponent(TCustomSpeedButton, TWSSpeedButton);
++  Result := True;
++end;
++
++function RegisterCustomCheckListBox: Boolean; alias : 'WSRegisterCustomCheckListBox';
++begin
++  RegisterWSComponent(TCustomCheckListBox, TFposWSCustomCheckListBox);
++  Result := True;
++end;
++
++function RegisterScrollingWinControl: Boolean; alias : 'WSRegisterScrollingWinControl';
++begin
++  RegisterWSComponent(TScrollingWinControl, TFposWSScrollingWinControl);
++  Result := True;
++end;
++
++function RegisterScrollBox: Boolean; alias : 'WSRegisterScrollBox';
++begin
++  RegisterWSComponent(TScrollBox, TFposWSScrollBox);
++  Result := True;
++end;
++
++function RegisterCustomFrame: Boolean; alias : 'WSRegisterCustomFrame';
++begin
++  RegisterWSComponent(TCustomFrame, TFposWSCustomFrame);
++  Result := True;
++end;
++
++function RegisterCustomForm: Boolean; alias : 'WSRegisterCustomForm';
++begin
++  RegisterWSComponent(TCustomForm, TFposWSCustomForm);
++  Result := True;
++end;
++
++function RegisterHintWindow: Boolean; alias : 'WSRegisterHintWindow';
++begin
++  RegisterWSComponent(THintWindow, TFposWSHintWindow);
++  Result := True;
++end;
++
++function RegisterCustomGrid: Boolean; alias : 'WSRegisterCustomGrid';
++begin
++  { The LCL's own class: its methods past TWSWinControl's must exist. }
++  RegisterWSComponent(TCustomGrid, TWSCustomGrid);
++  Result := True;
++end;
++
++function RegisterMenuItem: Boolean; alias : 'WSRegisterMenuItem';
++begin
++  RegisterWSComponent(TMenuItem, TFposWSMenuItem);
++  Result := True;
++end;
++
++function RegisterMenu: Boolean; alias : 'WSRegisterMenu';
++begin
++  RegisterWSComponent(TMenu, TFposWSMenu);
++  Result := True;
++end;
++
++function RegisterMainMenu: Boolean; alias : 'WSRegisterMainMenu';
++begin
++  RegisterWSComponent(TMainMenu, TFposWSMainMenu);
++  Result := True;
++end;
++
++function RegisterPopupMenu: Boolean; alias : 'WSRegisterPopupMenu';
++begin
++  RegisterWSComponent(TPopupMenu, TFposWSPopupMenu);
++  Result := True;
++end;
++
++function RegisterPairSplitterSide: Boolean; alias : 'WSRegisterPairSplitterSide';
++begin
++  { The LCL's own class: its methods past TWSWinControl's must exist. }
++  RegisterWSComponent(TPairSplitterSide, TWSPairSplitterSide);
++  Result := True;
++end;
++
++function RegisterCustomPairSplitter: Boolean; alias : 'WSRegisterCustomPairSplitter';
++begin
++  { The LCL's own class: its methods past TWSWinControl's must exist. }
++  RegisterWSComponent(TCustomPairSplitter, TWSCustomPairSplitter);
++  Result := True;
++end;
++
++function RegisterCustomFloatSpinEdit: Boolean; alias : 'WSRegisterCustomFloatSpinEdit';
++begin
++  RegisterWSComponent(TCustomFloatSpinEdit, TFposWSCustomFloatSpinEdit);
++  Result := True;
++end;
++
++function RegisterCustomRubberBand: Boolean; alias : 'WSRegisterCustomRubberBand';
++begin
++  Result := False;
++end;
++
++function RegisterCustomShellTreeView: Boolean; alias : 'WSRegisterCustomShellTreeView';
++begin
++  { The LCL's own class: its methods past TWSWinControl's must exist. }
++  RegisterWSComponent(TCustomShellTreeView, TWSCustomShellTreeView);
++  Result := True;
++end;
++
++function RegisterCustomShellListView: Boolean; alias : 'WSRegisterCustomShellListView';
++begin
++  { The LCL's own class: its methods past TWSWinControl's must exist. }
++  RegisterWSComponent(TCustomShellListView, TWSCustomShellListView);
++  Result := True;
++end;
++
++function RegisterLazDeviceAPIs: Boolean; alias : 'WSRegisterLazDeviceAPIs';
++begin
++  Result := False;
++end;
++
++end.

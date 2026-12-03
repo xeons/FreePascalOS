@@ -1,0 +1,1435 @@
+--- /dev/null
++++ b/lcl/interfaces/freepascalos/fposwidgets.pas
+@@ -0,0 +1,1432 @@
++{
++ *****************************************************************************
++  This file is part of the Lazarus Component Library (LCL)
++
++  See the file COPYING.modifiedLGPL.txt, included in this distribution,
++  for details about the license.
++ *****************************************************************************
++
++  FposWidgets: the handles of the FreePascalOS widget set. Every
++  TWinControl handle (HWND) is a TFposWidget: the LCL control, the
++  native control (libcontrols' TControl) that stands for it in its
++  parent, and the native control its children go into (ClientControl:
++  the same one for most, a form's client area for a form). The native
++  control's Tag points back at the widget, so a native event finds its
++  LCL control.
++
++  The widget hooks the On... events every native control has and turns
++  each into the LM_* message the LCL expects (LCLMessageGlue): the
++  pointer, the wheel, the focus, the context menu, painting (LM_PAINT
++  with a device context over the native canvas, for the controls the LCL
++  draws and the containers whose graphic controls it draws) and
++  scrolling. Keys reach the LCL through the form's window
++  (TFposFormWindow.KeyDown), before the native controls see them.
++
++  Coordinates: the LCL's client coordinates of a control are pixels from
++  the top left of the native client area (ClientArea: inside a frame,
++  a group box's caption, scroll bars), moved by the LCL's scroll
++  position for a scrolling control (TScrollingWinControl), whose
++  children the widget set moves as the LCL scrolls.
++}
++unit FposWidgets;
++
++{$mode objfpc}{$H+}
++
++interface
++
++uses
++  Abi.SystemCalls,
++  Drawing.Rectangles, Drawing.Regions, Drawing.Canvas, Windowing.Fonts,
++  Windowing.Protocol, Windowing.Connection, Windowing.Windows, Windowing.WindowGeometry,
++  Controls.Base, Controls.Window, Controls.CanvasControl, Controls.ScrollInfo, Controls.ControlLooks,
++  Controls.EditBox, Controls.TextEdit,
++  Controls.MdiArea,
++  Classes, SysUtils, Types, Math,
++  LCLType, LCLProc, LCLIntf, LMessages, LCLMessageGlue, Graphics, Controls, Forms,
++  FposProc, FposObjects;
++
++type
++  TNativeControl = Controls.Base.TControl;
++
++  { TFposWidget }
++
++  TFposWidget = class
++  private
++    FLCLObject: TWinControl;
++    FNative: TNativeControl;
++    FProperties: TStringList;
++    FPainting: Boolean;
++  protected
++    { The handlers of the native events. }
++    procedure NativePointerDown(Sender: TNativeControl; X, Y: LongInt; Button: LongWord); virtual;
++    procedure NativePointerUp(Sender: TNativeControl; X, Y: LongInt; Button: LongWord); virtual;
++    procedure NativePointerMove(Sender: TNativeControl; X, Y: LongInt; Buttons: LongWord); virtual;
++    procedure NativePointerEnter(Sender: TNativeControl); virtual;
++    procedure NativePointerLeave(Sender: TNativeControl); virtual;
++    procedure NativeWheel(Sender: TNativeControl; X, Y, Steps: LongInt; Horizontal: Boolean;
++      Modifiers: LongWord; var Handled: Boolean); virtual;
++    procedure NativeEnter(Sender: TNativeControl; Other: TNativeControl); virtual;
++    procedure NativeExit(Sender: TNativeControl; Other: TNativeControl); virtual;
++    procedure NativeContextMenu(Sender: TNativeControl; X, Y: LongInt; FromKeyboard: Boolean); virtual;
++    procedure NativeScroll(Sender: TNativeControl; Axis: TScrollAxis; Action: TScrollAction;
++      Position: LongInt); virtual;
++    procedure NativePaint(Sender: TNativeControl; var Canvas: TNativeCanvas); virtual;
++    procedure NativePaintContent(Sender: TNativeControl; var Canvas: TNativeCanvas); virtual;
++    { The native pointer button as the LCL's. }
++    function MouseButtonOf(Button: LongWord): TMouseButton;
++    { Sends LM_PAINT with a context over Canvas, its origin moved to the
++      LCL's client origin (OriginX, OriginY: surface pixels). }
++    procedure SendPaint(const Canvas: TNativeCanvas; OriginX, OriginY: LongInt);
++  public
++    { Style bits the LCL gave (GetWindowLong). }
++    Style: PtrInt;
++    ExStyle: PtrInt;
++    { The cursor set for the control (SetCursor), 0 for the default. }
++    Cursor: HCURSOR;
++    { The LCL's scroll position of a scrolling control: its children are
++      placed this far up and left of their bounds. }
++    ScrollOffset: TPoint;
++    constructor Create(AObject: TWinControl; ANative: TNativeControl); virtual;
++    destructor Destroy; override;
++    { Hooks the native events (pointer, wheel, focus, painting, ...). }
++    procedure HookEvents; virtual;
++    { Where the children go. }
++    function ClientControl: TNativeControl; virtual;
++    { The LCL's client origin in ClientControl's own pixels. }
++    function ClientOrigin: TPoint; virtual;
++    { A point of Sender's own pixels in the LCL's client coordinates. }
++    function ToClient(Sender: TNativeControl; X, Y: LongInt): TPoint;
++    { The LCL's client coordinates in the window's surface pixels. }
++    function ClientToSurface(X, Y: LongInt): TPoint;
++    { Whether the LCL paints on this control (LM_PAINT): the controls it
++      draws itself, and containers whose graphic controls it draws. }
++    function DeliversPaint: Boolean; virtual;
++    { The native window the control is in (nil while it has none). }
++    function Window: TControlWindow; virtual;
++    { The bounds the LCL gives, in its parent's client coordinates. }
++    procedure SetBounds(ALeft, ATop, AWidth, AHeight: Integer); virtual;
++    { The LCL's client rectangle (0, 0 at the top left). }
++    function GetClientRect: TRect; virtual;
++    { The client rectangle relative to the control's top left. }
++    function GetClientBounds: TRect; virtual;
++    procedure SetVisible(AVisible: Boolean); virtual;
++    procedure SetText(const AText: string); virtual;
++    function GetText: string; virtual;
++    procedure SetColor(AColor: TColor); virtual;
++    procedure SetFont(AFont: TFont); virtual;
++    procedure SetCursorShape(ACursor: HCURSOR); virtual;
++    procedure Invalidate; virtual;
++    procedure InvalidateClientRect(const R: TRect); virtual;
++    procedure Repaint; virtual;
++    procedure SetFocus; virtual;
++    procedure SetEnabled(AEnabled: Boolean); virtual;
++    { The LCL scrolled the content by (DeltaX, DeltaY). }
++    procedure ScrollBy(DeltaX, DeltaY: Integer); virtual;
++    { ShowWindow on a control that is not a form: shown or hidden (an
++      MDI child minimizes, maximizes and restores too). }
++    procedure ShowWindowState(Command: Integer); virtual;
++    { The window's scale ($100 = 100%) and the DPI it is drawn at. }
++    function Dpi: LongWord;
++    property LCLObject: TWinControl read FLCLObject;
++    property Native: TNativeControl read FNative write FNative;
++    property Properties: TStringList read FProperties;
++  end;
++
++  TFposWidgetClass = class of TFposWidget;
++
++  { The native control under the LCL's custom controls and containers:
++    a canvas control that hands its paint to the LCL. }
++  TFposCanvasWidget = class(TFposWidget)
++  public
++    function DeliversPaint: Boolean; override;
++  end;
++
++  TFposFormWidget = class;
++
++  { The window of a form. }
++  TFposFormWindow = class(TControlWindow)
++  protected
++    procedure CloseRequested; override;
++    procedure ActiveChanged; override;
++    procedure StateChanged; override;
++    procedure Resized; override;
++    procedure Moved; override;
++    procedure ScaleChanged; override;
++    procedure KeyDown(Code, Character, Modifiers: LongWord); override;
++    procedure KeyUp(Code, Modifiers: LongWord); override;
++    function AcceptsInputWhileModal: Boolean; override;
++    procedure BeforePaint; override;
++  public
++    Widget: TFposFormWidget;
++    { A hint window or a drag image: takes input while a form is
++      modal. }
++    TakesInputWhileModal: Boolean;
++  end;
++
++  { A form: its window, a client canvas control filling the window
++    below the main menu, and the menu bar (Controls.Menus) when it has
++    a main menu. The LCL's client area is the client canvas, so the menu
++    is outside it as on other platforms. }
++  TFposFormWidget = class(TFposWidget)
++  private
++    FFormWindow: TFposFormWindow;
++    FClient: TCanvasControl;
++    FMenuBar: TNativeControl;
++    FModalState: TModalState;
++    FModal: Boolean;
++    FShownOnce: Boolean;
++    FResizing: Boolean;
++    FMdiArea: TMdiArea;
++    FActiveMdiChild: TFposWidget;
++    procedure SetMenuBar(Value: TNativeControl);
++    procedure MdiActiveChildChanged(Sender: TNativeControl);
++  public
++    constructor CreateForm(AObject: TWinControl; AFlags: LongWord; AOwner: TWindow);
++    destructor Destroy; override;
++    procedure HookEvents; override;
++    function ClientControl: TNativeControl; override;
++    function DeliversPaint: Boolean; override;
++    function Window: TControlWindow; override;
++    procedure SetBounds(ALeft, ATop, AWidth, AHeight: Integer); override;
++    function GetClientRect: TRect; override;
++    function GetClientBounds: TRect; override;
++    procedure SetVisible(AVisible: Boolean); override;
++    procedure SetText(const AText: string); override;
++    function GetText: string; override;
++    procedure SetColor(AColor: TColor); override;
++    procedure SetCursorShape(ACursor: HCURSOR); override;
++    procedure Invalidate; override;
++    procedure Repaint; override;
++    procedure SetEnabled(AEnabled: Boolean); override;
++    procedure BeginModal;
++    procedure EndModal;
++    { The menu bar's height in pixels (0 without one). }
++    function MenuHeight: LongInt;
++    { The window's frame in pixels. }
++    function FramePixels: TFrameExtents;
++    { Tells the LCL the window's size and place now. }
++    procedure SendSizeAndPlace;
++    { Delivers a key to the LCL's focused control; True if the LCL took
++      it. }
++    function DeliverKeyDown(Code, Character, Modifiers: LongWord): Boolean;
++    procedure DeliverKeyUp(Code, Modifiers: LongWord);
++    property FormWindow: TFposFormWindow read FFormWindow;
++    property ClientCanvas: TCanvasControl read FClient;
++    property MenuBar: TNativeControl read FMenuBar write SetMenuBar;
++    { An MDI form's area for its MDI children (fsMDIForm), filling what
++      the LCL's aligned controls leave of the client area. }
++    procedure CreateMdiArea;
++    procedure UpdateMdiArea;
++    property MdiArea: TMdiArea read FMdiArea;
++  end;
++
++  { An MDI child form (fsMDIChild): a native MDI child (TMdiChild) in
++    its MDI form's area, not a window of the display server, with a
++    client canvas control filling its frame as a form has. }
++  TFposMdiChildWidget = class(TFposWidget)
++  private
++    FClient: TCanvasControl;
++    FArea: TMdiArea;
++    FPlaced: Boolean;
++    procedure CloseRequested(Sender: TNativeControl; var CanClose: Boolean);
++    procedure ClientResized(Sender: TNativeControl);
++  public
++    constructor CreateMdiChild(AObject: TWinControl; AParentForm: TFposFormWidget);
++    destructor Destroy; override;
++    function ClientControl: TNativeControl; override;
++    function DeliversPaint: Boolean; override;
++    procedure SetBounds(ALeft, ATop, AWidth, AHeight: Integer); override;
++    procedure SetVisible(AVisible: Boolean); override;
++    procedure SetColor(AColor: TColor); override;
++    procedure SetFocus; override;
++    procedure ShowWindowState(Command: Integer); override;
++    function MdiChild: TMdiChild;
++    property Area: TMdiArea read FArea;
++  end;
++
++{ The widget of a handle (nil for 0). }
++function WidgetOf(Handle: HWND): TFposWidget; inline;
++{ The widget a native control stands for: its own, or its nearest
++  ancestor's. }
++function WidgetOfNative(Control: TNativeControl): TFposWidget;
++{ The native control children of AParent's handle go into (nil without
++  a parent handle). }
++function ParentClientControl(const AParams: TCreateParams; AControl: TWinControl): TNativeControl;
++{ Every widget made and not yet freed, for IsWindow-like checks. }
++function IsValidWidget(Widget: TObject): Boolean;
++{ $AARRGGBB of an LCL colour, the theme's for clDefault (ThemeColor). }
++function NativeColorOf(AColor: TColor; ADefault: TColor = clDefault): LongWord;
++
++var
++  { Attaches a main menu to a form (LCLIntf.SetMenu; FposWSMenus sets
++    it). }
++  SetMenuHandler: function(AWindowHandle: HWND; AMenuHandle: HMENU): Boolean = nil;
++  { The widget set's GetSysColor (FposInt sets it). }
++  SystemColorFunction: function(Index: Integer): DWORD = nil;
++
++implementation
++
++var
++  LiveWidgets: TFPList;
++
++function WidgetOf(Handle: HWND): TFposWidget;
++begin
++  Result := TFposWidget(Handle);
++end;
++
++function WidgetOfNative(Control: TNativeControl): TFposWidget;
++begin
++  while Control <> nil do
++  begin
++    if Control.Tag <> 0 then
++      Exit(TFposWidget(Control.Tag));
++    Control := Control.Parent;
++  end;
++  Result := nil;
++end;
++
++function ParentClientControl(const AParams: TCreateParams; AControl: TWinControl): TNativeControl;
++var
++  ParentHandle: HWND;
++begin
++  ParentHandle := AParams.WndParent;
++  if (ParentHandle = 0) and (AControl.Parent <> nil) and AControl.Parent.HandleAllocated then
++    ParentHandle := AControl.Parent.Handle;
++  if ParentHandle = 0 then
++    Exit(nil);
++  Result := WidgetOf(ParentHandle).ClientControl;
++end;
++
++function IsValidWidget(Widget: TObject): Boolean;
++begin
++  Result := (Widget <> nil) and (LiveWidgets.IndexOf(Widget) >= 0);
++end;
++
++function NativeColorOf(AColor: TColor; ADefault: TColor): LongWord;
++var
++  Value: TColorRef;
++begin
++  if (AColor = clDefault) or (AColor = clNone) then
++    Exit(ThemeColor);
++  if (AColor = ADefault) and (ADefault <> clDefault) then
++    Exit(ThemeColor);
++  { The face and window colours of the theme: the theme draws them. }
++  case AColor of
++    clBtnFace, clForm, clWindow, clMenu, clMenuBar:
++      Exit(ThemeColor);
++  end;
++  if (AColor and SYS_COLOR_BASE <> 0) and Assigned(SystemColorFunction) then
++    Value := SystemColorFunction(AColor and $FF)
++  else
++    Value := TColorRef(AColor) and $FFFFFF;
++  Result := RGBToNativeColor(Value);
++end;
++
++{ TFposWidget }
++
++constructor TFposWidget.Create(AObject: TWinControl; ANative: TNativeControl);
++begin
++  inherited Create;
++  FLCLObject := AObject;
++  FNative := ANative;
++  FProperties := TStringList.Create;
++  FProperties.Sorted := True;
++  if FNative <> nil then
++  begin
++    FNative.Tag := PtrInt(Self);
++    { The LCL shows its own hints. }
++    FNative.ShowHint := False;
++  end;
++  LiveWidgets.Add(Self);
++end;
++
++destructor TFposWidget.Destroy;
++begin
++  LiveWidgets.Remove(Self);
++  if FNative <> nil then
++  begin
++    FNative.Tag := 0;
++    FreeAndNil(FNative);
++  end;
++  FProperties.Free;
++  inherited Destroy;
++end;
++
++procedure TFposWidget.HookEvents;
++var
++  Target: TNativeControl;
++begin
++  Target := ClientControl;
++  if Target = nil then
++    Exit;
++  Target.OnPointerDown := @NativePointerDown;
++  Target.OnPointerUp := @NativePointerUp;
++  Target.OnPointerMove := @NativePointerMove;
++  Target.OnPointerEnter := @NativePointerEnter;
++  Target.OnPointerLeave := @NativePointerLeave;
++  Target.OnWheel := @NativeWheel;
++  Target.OnEnter := @NativeEnter;
++  Target.OnExit := @NativeExit;
++  Target.OnContextMenu := @NativeContextMenu;
++  if DeliversPaint then
++  begin
++    if Target is TCanvasControl then
++    begin
++      TCanvasControl(Target).OnPaintContent := @NativePaintContent;
++      Target.OnScroll := @NativeScroll;
++    end
++    else
++      Target.OnPaint := @NativePaint;
++  end;
++end;
++
++function TFposWidget.ClientControl: TNativeControl;
++begin
++  Result := FNative;
++end;
++
++function TFposWidget.ClientOrigin: TPoint;
++var
++  Area: TRectangle;
++begin
++  if ClientControl = nil then
++    Exit(Types.Point(0, 0));
++  Area := ClientControl.ClientArea;
++  Result.X := Area.Left - ScrollOffset.X;
++  Result.Y := Area.Top - ScrollOffset.Y;
++end;
++
++function TFposWidget.ToClient(Sender: TNativeControl; X, Y: LongInt): TPoint;
++var
++  Point: Drawing.Rectangles.TPoint;
++  Origin: TPoint;
++begin
++  if (Sender <> ClientControl) and (Sender <> nil) and (ClientControl <> nil) then
++  begin
++    Point := Sender.ControlToWindow(MakePoint(X, Y));
++    Point := ClientControl.WindowToControl(Point);
++    X := Point.X;
++    Y := Point.Y;
++  end;
++  Origin := ClientOrigin;
++  Result.X := X - Origin.X;
++  Result.Y := Y - Origin.Y;
++end;
++
++function TFposWidget.ClientToSurface(X, Y: LongInt): TPoint;
++var
++  Point: Drawing.Rectangles.TPoint;
++  Origin: TPoint;
++begin
++  Origin := ClientOrigin;
++  if ClientControl = nil then
++    Exit(Types.Point(X, Y));
++  Point := ClientControl.ControlToWindow(MakePoint(X + Origin.X, Y + Origin.Y));
++  Result := Types.Point(Point.X, Point.Y);
++end;
++
++function TFposWidget.DeliversPaint: Boolean;
++begin
++  Result := (csAcceptsControls in FLCLObject.ControlStyle) or (FLCLObject is TCustomControl);
++end;
++
++function TFposWidget.Window: TControlWindow;
++var
++  Host: TControlHost;
++  Owner: TObject;
++begin
++  Result := nil;
++  if FNative = nil then
++    Exit;
++  Host := FNative.Host;
++  if Host = nil then
++    Exit;
++  Owner := Host.OwnerWindow;
++  if Owner is TControlWindow then
++    Result := TControlWindow(Owner);
++end;
++
++function TFposWidget.Dpi: LongWord;
++var
++  Owner: TControlWindow;
++begin
++  Owner := Window;
++  if Owner <> nil then
++    Result := Owner.Dpi
++  else
++    Result := Screen.PixelsPerInch;
++end;
++
++procedure TFposWidget.SetBounds(ALeft, ATop, AWidth, AHeight: Integer);
++var
++  ParentWidget: TFposWidget;
++begin
++  if FNative = nil then
++    Exit;
++  if (FLCLObject.Parent <> nil) and FLCLObject.Parent.HandleAllocated then
++  begin
++    ParentWidget := WidgetOf(FLCLObject.Parent.Handle);
++    Dec(ALeft, ParentWidget.ScrollOffset.X);
++    Dec(ATop, ParentWidget.ScrollOffset.Y);
++  end;
++  FNative.PlaceAtPixels(ALeft, ATop, Max(AWidth, 0), Max(AHeight, 0));
++end;
++
++function TFposWidget.GetClientRect: TRect;
++var
++  Area: TRectangle;
++begin
++  if ClientControl = nil then
++    Exit(Types.Rect(0, 0, FLCLObject.Width, FLCLObject.Height));
++  Area := ClientControl.ClientArea;
++  Result := Types.Rect(0, 0, Max(RectangleWidth(Area), 0), Max(RectangleHeight(Area), 0));
++end;
++
++function TFposWidget.GetClientBounds: TRect;
++var
++  Area: TRectangle;
++begin
++  if ClientControl = nil then
++    Exit(Types.Rect(0, 0, FLCLObject.Width, FLCLObject.Height));
++  Area := ClientControl.ClientArea;
++  Result := Types.Rect(Area.Left, Area.Top, Area.Right, Area.Bottom);
++end;
++
++procedure TFposWidget.SetVisible(AVisible: Boolean);
++begin
++  if FNative <> nil then
++    FNative.Visible := AVisible;
++end;
++
++procedure TFposWidget.SetText(const AText: string);
++begin
++  if FNative <> nil then
++    FNative.Text := AText;
++end;
++
++function TFposWidget.GetText: string;
++begin
++  if FNative <> nil then
++    Result := FNative.Text
++  else
++    Result := '';
++end;
++
++procedure TFposWidget.SetColor(AColor: TColor);
++begin
++  if FNative <> nil then
++    FNative.OwnColor := NativeColorOf(AColor, FLCLObject.GetDefaultColor(dctBrush));
++end;
++
++procedure TFposWidget.SetFont(AFont: TFont);
++var
++  Font: TControlFont;
++begin
++  if FNative = nil then
++    Exit;
++  if AFont.IsDefault then
++    Font := DefaultControlFont
++  else
++  begin
++    Font := DefaultControlFont;
++    if not SameText(AFont.Name, 'default') and (AFont.Name <> '') then
++      Font.Name := AFont.Name;
++    if AFont.Size <> 0 then
++      Font.PointTenths := Abs(AFont.Size) * 10;
++    Font.Bold := fsBold in AFont.Style;
++    if fsItalic in AFont.Style then
++      Include(Font.Styles, FontStyleItalic);
++    if fsUnderline in AFont.Style then
++      Include(Font.Styles, FontStyleUnderline);
++    if fsStrikeOut in AFont.Style then
++      Include(Font.Styles, FontStyleStrikeOut);
++    if AFont.Pitch = fpFixed then
++      Font.Family := FontFamilyFixed;
++  end;
++  FNative.OwnFont := Font;
++  if (AFont.Color = clDefault) or (AFont.Color = clWindowText) or (AFont.Color = clBtnText) then
++    FNative.OwnTextColor := ThemeColor
++  else
++    FNative.OwnTextColor := NativeColorOf(AFont.Color);
++end;
++
++procedure TFposWidget.SetCursorShape(ACursor: HCURSOR);
++begin
++  Cursor := ACursor;
++  if FNative <> nil then
++    FNative.PointerShape := CursorHandleToPointerShape(ACursor);
++end;
++
++procedure TFposWidget.Invalidate;
++begin
++  if FNative <> nil then
++    FNative.Invalidate;
++end;
++
++procedure TFposWidget.InvalidateClientRect(const R: TRect);
++var
++  TopLeft: TPoint;
++  Owner: TControlWindow;
++begin
++  Owner := Window;
++  if (Owner = nil) or (ClientControl = nil) then
++    Exit;
++  TopLeft := ClientToSurface(R.Left, R.Top);
++  Owner.InvalidateRectangle(MakeRectangle(TopLeft.X, TopLeft.Y, R.Right - R.Left, R.Bottom - R.Top));
++end;
++
++procedure TFposWidget.Repaint;
++begin
++  if FNative <> nil then
++    FNative.Repaint;
++end;
++
++procedure TFposWidget.SetFocus;
++begin
++  if FNative <> nil then
++    FNative.SetFocus;
++end;
++
++procedure TFposWidget.SetEnabled(AEnabled: Boolean);
++begin
++  if FNative <> nil then
++    FNative.Enabled := AEnabled;
++end;
++
++procedure TFposWidget.ScrollBy(DeltaX, DeltaY: Integer);
++var
++  Index: Integer;
++  Child: TControl;
++begin
++  { The LCL's scroll position moved by -Delta: windowed children move
++    with it, graphic ones are painted at their new places. }
++  Dec(ScrollOffset.X, DeltaX);
++  Dec(ScrollOffset.Y, DeltaY);
++  for Index := 0 to FLCLObject.ControlCount - 1 do
++  begin
++    Child := FLCLObject.Controls[Index];
++    if (Child is TWinControl) and TWinControl(Child).HandleAllocated then
++      WidgetOf(TWinControl(Child).Handle).SetBounds(Child.Left, Child.Top, Child.Width, Child.Height);
++  end;
++  Invalidate;
++end;
++
++procedure TFposWidget.ShowWindowState(Command: Integer);
++begin
++  SetVisible(Command <> SW_HIDE);
++end;
++
++function TFposWidget.MouseButtonOf(Button: LongWord): TMouseButton;
++begin
++  case Button of
++    ButtonRight: Result := mbRight;
++    ButtonMiddle: Result := mbMiddle;
++    ButtonFourth: Result := mbExtra1;
++    ButtonFifth: Result := mbExtra2;
++  else
++    Result := mbLeft;
++  end;
++end;
++
++procedure TFposWidget.NativePointerDown(Sender: TNativeControl; X, Y: LongInt; Button: LongWord);
++var
++  Point: TPoint;
++  Count: LongInt;
++begin
++  Point := ToClient(Sender, X, Y);
++  Count := Sender.ClickCount;
++  if Count >= 2 then
++    LCLSendMouseMultiClickMsg(FLCLObject, Point.X, Point.Y, MouseButtonOf(Button), Min(Count, 4), ShiftStateNow)
++  else
++    LCLSendMouseDownMsg(FLCLObject, Point.X, Point.Y, MouseButtonOf(Button), ShiftStateNow);
++end;
++
++procedure TFposWidget.NativePointerUp(Sender: TNativeControl; X, Y: LongInt; Button: LongWord);
++var
++  Point: TPoint;
++begin
++  if not IsValidWidget(Self) then
++    Exit;
++  Point := ToClient(Sender, X, Y);
++  LCLSendMouseUpMsg(FLCLObject, Point.X, Point.Y, MouseButtonOf(Button), ShiftStateNow);
++end;
++
++procedure TFposWidget.NativePointerMove(Sender: TNativeControl; X, Y: LongInt; Buttons: LongWord);
++var
++  Point: TPoint;
++begin
++  Point := ToClient(Sender, X, Y);
++  LCLSendMouseMoveMsg(FLCLObject, Point.X, Point.Y, ModifiersToShiftState(HeldModifiers, Buttons));
++end;
++
++procedure TFposWidget.NativePointerEnter(Sender: TNativeControl);
++begin
++  LCLSendMouseEnterMsg(FLCLObject);
++end;
++
++procedure TFposWidget.NativePointerLeave(Sender: TNativeControl);
++begin
++  if IsValidWidget(Self) then
++    LCLSendMouseLeaveMsg(FLCLObject);
++end;
++
++procedure TFposWidget.NativeWheel(Sender: TNativeControl; X, Y, Steps: LongInt; Horizontal: Boolean;
++  Modifiers: LongWord; var Handled: Boolean);
++var
++  Point, ScreenPoint: TPoint;
++  Message: TLMMouseEvent;
++begin
++  Point := ToClient(Sender, X, Y);
++  ScreenPoint := FLCLObject.ClientToScreen(Point);
++  FillChar(Message, SizeOf(Message), 0);
++  if Horizontal then
++    Message.Msg := LM_MOUSEHWHEEL
++  else
++    Message.Msg := LM_MOUSEWHEEL;
++  Message.X := ScreenPoint.X;
++  Message.Y := ScreenPoint.Y;
++  { Steps are positive away from the user, as WHEEL_DELTA is. }
++  Message.WheelDelta := Steps * 120;
++  Message.State := ModifiersToShiftState(Modifiers, HeldButtons);
++  Message.UserData := FLCLObject;
++  Handled := DeliverMessage(FLCLObject, Message) <> 0;
++end;
++
++procedure TFposWidget.NativeEnter(Sender: TNativeControl; Other: TNativeControl);
++begin
++  LCLSendSetFocusMsg(FLCLObject);
++end;
++
++procedure TFposWidget.NativeExit(Sender: TNativeControl; Other: TNativeControl);
++begin
++  if IsValidWidget(Self) then
++    LCLSendKillFocusMsg(FLCLObject);
++end;
++
++procedure TFposWidget.NativeContextMenu(Sender: TNativeControl; X, Y: LongInt; FromKeyboard: Boolean);
++var
++  Message: TLMContextMenu;
++  Point: TPoint;
++begin
++  FillChar(Message, SizeOf(Message), 0);
++  Message.Msg := LM_CONTEXTMENU;
++  Message.hWnd := HWND(Self);
++  if FromKeyboard then
++  begin
++    Message.XPos := -1;
++    Message.YPos := -1;
++  end
++  else
++  begin
++    Point := FLCLObject.ClientToScreen(ToClient(Sender, X, Y));
++    Message.XPos := Point.X;
++    Message.YPos := Point.Y;
++  end;
++  DeliverMessage(FLCLObject, Message);
++  { No popup menu of the LCL's: the native edits' own edit menu. }
++  if (Message.Result = 0) and IsValidWidget(Self) then
++    if Sender is TEditBox then
++      TEditBox(Sender).OpenEditMenu(X, Y)
++    else if Sender is TTextEdit then
++      TTextEdit(Sender).OpenEditMenu(X, Y);
++end;
++
++procedure TFposWidget.NativeScroll(Sender: TNativeControl; Axis: TScrollAxis; Action: TScrollAction;
++  Position: LongInt);
++var
++  Message: TLMScroll;
++begin
++  FillChar(Message, SizeOf(Message), 0);
++  if Axis = AxisVertical then
++    Message.Msg := LM_VSCROLL
++  else
++    Message.Msg := LM_HSCROLL;
++  case Action of
++    ScrollLineBack: Message.ScrollCode := SB_LINEUP;
++    ScrollLineForward: Message.ScrollCode := SB_LINEDOWN;
++    ScrollPageBack: Message.ScrollCode := SB_PAGEUP;
++    ScrollPageForward: Message.ScrollCode := SB_PAGEDOWN;
++    ScrollThumbTrack: Message.ScrollCode := SB_THUMBTRACK;
++    ScrollThumbPosition: Message.ScrollCode := SB_THUMBPOSITION;
++    ScrollToStart: Message.ScrollCode := SB_TOP;
++    ScrollToEnd: Message.ScrollCode := SB_BOTTOM;
++  else
++    Message.ScrollCode := SB_ENDSCROLL;
++  end;
++  Message.Pos := Position;
++  Message.ScrollBar := 0;
++  DeliverMessage(FLCLObject, Message);
++end;
++
++procedure TFposWidget.SendPaint(const Canvas: TNativeCanvas; OriginX, OriginY: LongInt);
++var
++  Context: TFposDeviceContext;
++  PaintStruct: TPaintStruct;
++  Own: TNativeCanvas;
++begin
++  if FPainting or (csDestroying in FLCLObject.ComponentState) then
++    Exit;
++  Own := Canvas;
++  SetCanvasOrigin(Own, OriginX, OriginY);
++  Context := TFposDeviceContext.CreateOnCanvas(Own, HWND(Self));
++  FPainting := True;
++  try
++    Context.Dpi := Dpi;
++    FillChar(PaintStruct, SizeOf(PaintStruct), 0);
++    PaintStruct.hdc := HDC(Context);
++    PaintStruct.rcPaint := Context.ClipBox;
++    LCLSendPaintMsg(FLCLObject, HDC(Context), @PaintStruct);
++  finally
++    FPainting := False;
++    Context.Free;
++  end;
++end;
++
++procedure TFposWidget.NativePaint(Sender: TNativeControl; var Canvas: TNativeCanvas);
++var
++  Origin: TPoint;
++begin
++  { Canvas: the control's top left; the LCL's origin is its client
++    origin. }
++  Origin := ClientOrigin;
++  SendPaint(Canvas, Canvas.OriginX + Origin.X, Canvas.OriginY + Origin.Y);
++end;
++
++procedure TFposWidget.NativePaintContent(Sender: TNativeControl; var Canvas: TNativeCanvas);
++begin
++  { Canvas: the content's top left already. }
++  SendPaint(Canvas, Canvas.OriginX - ScrollOffset.X, Canvas.OriginY - ScrollOffset.Y);
++end;
++
++{ TFposCanvasWidget }
++
++function TFposCanvasWidget.DeliversPaint: Boolean;
++begin
++  Result := True;
++end;
++
++{ TFposFormWindow }
++
++procedure TFposFormWindow.CloseRequested;
++begin
++  { The LCL decides (CloseQuery, OnClose, caFree): never the default,
++    which frees the window. }
++  if Widget <> nil then
++    LCLSendCloseQueryMsg(Widget.LCLObject);
++end;
++
++procedure TFposFormWindow.ActiveChanged;
++begin
++  inherited ActiveChanged;
++  if Widget = nil then
++    Exit;
++  if Active then
++    LCLSendActivateMsg(Widget.LCLObject, WA_ACTIVE, WindowState = WindowStateMinimized, HWND(Widget))
++  else
++    LCLSendActivateMsg(Widget.LCLObject, WA_INACTIVE, WindowState = WindowStateMinimized, 0);
++end;
++
++procedure TFposFormWindow.StateChanged;
++var
++  SizeType: LongInt;
++begin
++  inherited StateChanged;
++  if Widget = nil then
++    Exit;
++  case WindowState of
++    WindowStateMinimized: SizeType := SIZE_MINIMIZED;
++    WindowStateMaximized: SizeType := SIZE_MAXIMIZED;
++  else
++    SizeType := SIZE_RESTORED;
++  end;
++  LCLSendSizeMsg(Widget.LCLObject, Max(PixelWidth, 0), Max(PixelHeight - Widget.MenuHeight, 0), SizeType);
++end;
++
++procedure TFposFormWindow.Resized;
++begin
++  inherited Resized;
++  if (Widget <> nil) and not Widget.FResizing then
++    Widget.SendSizeAndPlace;
++end;
++
++procedure TFposFormWindow.Moved;
++begin
++  inherited Moved;
++  if (Widget <> nil) and not Widget.FResizing then
++    Widget.SendSizeAndPlace;
++end;
++
++procedure TFposFormWindow.ScaleChanged;
++var
++  Message: TLMessage;
++begin
++  inherited ScaleChanged;
++  if Widget = nil then
++    Exit;
++  FillChar(Message, SizeOf(Message), 0);
++  Message.Msg := LM_DPICHANGED;
++  Message.WParam := MakeWParam(Dpi, Dpi);
++  DeliverMessage(Widget.LCLObject, Message);
++end;
++
++procedure TFposFormWindow.KeyDown(Code, Character, Modifiers: LongWord);
++begin
++  { A pop-up (a menu, a dropped list) and the menu bar's keyboard mode
++    take the keys first, as they do in every program. }
++  if (Popup = nil) and ((MenuBar = nil) or not MenuBar.InMenuMode) and (Widget <> nil) then
++    if Widget.DeliverKeyDown(Code, Character, Modifiers) then
++      Exit;
++  inherited KeyDown(Code, Character, Modifiers);
++end;
++
++procedure TFposFormWindow.KeyUp(Code, Modifiers: LongWord);
++begin
++  if (Popup = nil) and (Widget <> nil) then
++    Widget.DeliverKeyUp(Code, Modifiers);
++  inherited KeyUp(Code, Modifiers);
++end;
++
++procedure TFposFormWindow.BeforePaint;
++begin
++  if Widget <> nil then
++    Widget.UpdateMdiArea;
++  inherited BeforePaint;
++end;
++
++function TFposFormWindow.AcceptsInputWhileModal: Boolean;
++begin
++  Result := TakesInputWhileModal or inherited AcceptsInputWhileModal;
++end;
++
++{ TFposFormWidget }
++
++constructor TFposFormWidget.CreateForm(AObject: TWinControl; AFlags: LongWord; AOwner: TWindow);
++begin
++  FFormWindow := TFposFormWindow.Create(AObject.Caption, AObject.Left, AObject.Top,
++    Max(AObject.Width, 1), Max(AObject.Height, 1), AFlags, AOwner);
++  FFormWindow.Widget := Self;
++  FClient := TCanvasControl.Create(FFormWindow.Root);
++  FClient.Align := AlignClient;
++  FClient.Border := CanvasBorderNone;
++  FClient.CanFocus := False;
++  FClient.ScrollBarShown[AxisVertical] := ScrollBarNever;
++  FClient.ScrollBarShown[AxisHorizontal] := ScrollBarNever;
++  inherited Create(AObject, nil);
++  FClient.Tag := PtrInt(Self);
++  FClient.ShowHint := False;
++end;
++
++destructor TFposFormWidget.Destroy;
++begin
++  if FModal then
++    EndModal;
++  if FClient <> nil then
++    FClient.Tag := 0;
++  if FFormWindow <> nil then
++  begin
++    FFormWindow.Widget := nil;
++    FreeAndNil(FFormWindow);
++  end;
++  FClient := nil;
++  FMenuBar := nil;
++  inherited Destroy;
++end;
++
++procedure TFposFormWidget.HookEvents;
++begin
++  inherited HookEvents;
++end;
++
++function TFposFormWidget.ClientControl: TNativeControl;
++begin
++  Result := FClient;
++end;
++
++function TFposFormWidget.DeliversPaint: Boolean;
++begin
++  Result := True;
++end;
++
++function TFposFormWidget.Window: TControlWindow;
++begin
++  Result := FFormWindow;
++end;
++
++procedure TFposFormWidget.SetMenuBar(Value: TNativeControl);
++begin
++  if FMenuBar = Value then
++    Exit;
++  FMenuBar := Value;
++  { The client area keeps its size: the window grows by the bar. }
++  SetBounds(LCLObject.Left, LCLObject.Top, LCLObject.Width, LCLObject.Height);
++end;
++
++function TFposFormWidget.MenuHeight: LongInt;
++begin
++  if (FMenuBar = nil) or not FMenuBar.Visible then
++    Exit(0);
++  Result := RectangleHeight(FMenuBar.PixelBounds);
++  if Result <= 0 then
++    Result := Max(RectangleHeight(FMenuBar.PixelBounds), Scaled(FMenuBar.PreferredSize.Height));
++end;
++
++function TFposFormWidget.FramePixels: TFrameExtents;
++var
++  Frame: TFrameExtents;
++begin
++  FFormWindow.PrepareToReceive;
++  Frame := FFormWindow.FrameExtents;
++  Result.Left := Scaled(Frame.Left);
++  Result.Top := Scaled(Frame.Top);
++  Result.Right := Scaled(Frame.Right);
++  Result.Bottom := Scaled(Frame.Bottom);
++end;
++
++procedure TFposFormWidget.SetBounds(ALeft, ATop, AWidth, AHeight: Integer);
++var
++  Frame: TFrameExtents;
++begin
++  if FFormWindow = nil then
++    Exit;
++  FResizing := True;
++  try
++    FFormWindow.PrepareToReceive;
++    { Left and Top are the frame's, as on every widget set; the client
++      area is AWidth x AHeight below the menu bar. }
++    Frame := FFormWindow.FrameExtents;
++    if LCLObject.Parent = nil then
++      FFormWindow.MoveTo(Unscaled(ALeft) + Frame.Left, Unscaled(ATop) + Frame.Top);
++    if (FFormWindow.PixelWidth <> AWidth) or (FFormWindow.PixelHeight <> AHeight + MenuHeight) then
++      FFormWindow.SetClientPixelSize(Max(AWidth, 1), Max(AHeight + MenuHeight, 1));
++  finally
++    FResizing := False;
++  end;
++end;
++
++procedure TFposFormWidget.SendSizeAndPlace;
++var
++  Frame: TFrameExtents;
++  Width, Height: LongInt;
++begin
++  if (FFormWindow = nil) or (csDestroying in LCLObject.ComponentState) then
++    Exit;
++  FFormWindow.PrepareToReceive;
++  Width := FFormWindow.PixelWidth;
++  Height := Max(FFormWindow.PixelHeight - MenuHeight, 0);
++  if (Width <> LCLObject.Width) or (Height <> LCLObject.Height) then
++    LCLSendSizeMsg(LCLObject, Width, Height, SIZE_RESTORED);
++  Frame := FFormWindow.FrameExtents;
++  LCLSendMoveMsg(LCLObject, Scaled(FFormWindow.ScreenLeft - Frame.Left), Scaled(FFormWindow.ScreenTop - Frame.Top));
++end;
++
++function TFposFormWidget.GetClientRect: TRect;
++begin
++  if FFormWindow = nil then
++    Exit(Types.Rect(0, 0, 0, 0));
++  Result := Types.Rect(0, 0, FFormWindow.PixelWidth, Max(FFormWindow.PixelHeight - MenuHeight, 0));
++end;
++
++function TFposFormWidget.GetClientBounds: TRect;
++begin
++  Result := GetClientRect;
++  Types.OffsetRect(Result, 0, MenuHeight);
++end;
++
++procedure TFposFormWidget.SetVisible(AVisible: Boolean);
++begin
++  if FFormWindow = nil then
++    Exit;
++  if AVisible then
++  begin
++    if not FShownOnce then
++    begin
++      FShownOnce := True;
++      SetBounds(LCLObject.Left, LCLObject.Top, LCLObject.Width, LCLObject.Height);
++    end;
++    FFormWindow.Show;
++    if not (FFormWindow.WindowFlags and WindowNoActivate <> 0) then
++      FFormWindow.Activate;
++  end
++  else
++    FFormWindow.Hide;
++end;
++
++procedure TFposFormWidget.SetText(const AText: string);
++begin
++  if FFormWindow <> nil then
++    FFormWindow.Title := AText;
++end;
++
++function TFposFormWidget.GetText: string;
++begin
++  if FFormWindow <> nil then
++    Result := FFormWindow.Title
++  else
++    Result := '';
++end;
++
++procedure TFposFormWidget.SetColor(AColor: TColor);
++begin
++  if FClient <> nil then
++    FClient.OwnColor := NativeColorOf(AColor, clForm);
++end;
++
++procedure TFposFormWidget.SetCursorShape(ACursor: HCURSOR);
++begin
++  Cursor := ACursor;
++  if FClient <> nil then
++    FClient.PointerShape := CursorHandleToPointerShape(ACursor);
++end;
++
++procedure TFposFormWidget.Invalidate;
++begin
++  if FFormWindow <> nil then
++    FFormWindow.Invalidate;
++end;
++
++procedure TFposFormWidget.Repaint;
++begin
++  if FFormWindow <> nil then
++  begin
++    FFormWindow.Invalidate;
++    FFormWindow.PaintNow;
++  end;
++end;
++
++procedure TFposFormWidget.SetEnabled(AEnabled: Boolean);
++begin
++  if FFormWindow <> nil then
++    FFormWindow.Enabled := AEnabled;
++end;
++
++procedure TFposFormWidget.BeginModal;
++begin
++  if FModal or (FFormWindow = nil) then
++    Exit;
++  FModalState := Windowing.Windows.BeginModal(FFormWindow);
++  FModal := True;
++end;
++
++procedure TFposFormWidget.EndModal;
++begin
++  if not FModal then
++    Exit;
++  FModal := False;
++  Windowing.Windows.EndModal(FModalState);
++end;
++
++procedure TFposFormWidget.CreateMdiArea;
++begin
++  if FMdiArea <> nil then
++    Exit;
++  FMdiArea := TMdiArea.Create(FClient);
++  FMdiArea.SendToBack;
++  FMdiArea.OnActiveChildChanged := @MdiActiveChildChanged;
++  UpdateMdiArea;
++end;
++
++procedure TFposFormWidget.UpdateMdiArea;
++var
++  Area: TRect;
++  Index: Integer;
++  Child: TControl;
++begin
++  if (FMdiArea = nil) or (csDestroying in LCLObject.ComponentState) then
++    Exit;
++  { What the aligned controls leave of the client area. }
++  Area := GetClientRect;
++  for Index := 0 to LCLObject.ControlCount - 1 do
++  begin
++    Child := LCLObject.Controls[Index];
++    if not Child.Visible then
++      Continue;
++    case Child.Align of
++      alTop: Area.Top := Max(Area.Top, Child.Top + Child.Height);
++      alBottom: Area.Bottom := Min(Area.Bottom, Child.Top);
++      alLeft: Area.Left := Max(Area.Left, Child.Left + Child.Width);
++      alRight: Area.Right := Min(Area.Right, Child.Left);
++    end;
++  end;
++  if (FMdiArea.PlacedPixels.Left <> Area.Left) or (FMdiArea.PlacedPixels.Top <> Area.Top) or
++    (FMdiArea.PlacedPixels.Right <> Area.Right) or (FMdiArea.PlacedPixels.Bottom <> Area.Bottom) or
++    not FMdiArea.PixelPlaced then
++    FMdiArea.PlaceAtPixels(Area.Left, Area.Top, Max(Area.Right - Area.Left, 0), Max(Area.Bottom - Area.Top, 0));
++end;
++
++procedure TFposFormWidget.MdiActiveChildChanged(Sender: TNativeControl);
++var
++  Next: TFposWidget;
++begin
++  Next := nil;
++  if (FMdiArea <> nil) and (FMdiArea.ActiveChild <> nil) and (FMdiArea.ActiveChild.Tag <> 0) then
++    Next := TFposWidget(FMdiArea.ActiveChild.Tag);
++  if Next = FActiveMdiChild then
++    Exit;
++  if IsValidWidget(FActiveMdiChild) then
++    LCLSendActivateMsg(FActiveMdiChild.LCLObject, WA_INACTIVE, False, 0);
++  FActiveMdiChild := Next;
++  if Next <> nil then
++    LCLSendActivateMsg(Next.LCLObject, WA_ACTIVE, False, HWND(Next));
++end;
++
++{ TFposMdiChildWidget }
++
++constructor TFposMdiChildWidget.CreateMdiChild(AObject: TWinControl; AParentForm: TFposFormWidget);
++var
++  Child: TMdiChild;
++begin
++  AParentForm.CreateMdiArea;
++  FArea := AParentForm.MdiArea;
++  Child := FArea.AddChild(AObject.Caption, MakeRectangle(0, 0, 0, 0));
++  Child.Visible := False;
++  FClient := TCanvasControl.Create(Child);
++  FClient.Align := AlignClient;
++  FClient.Border := CanvasBorderNone;
++  FClient.CanFocus := False;
++  FClient.ScrollBarShown[AxisVertical] := ScrollBarNever;
++  FClient.ScrollBarShown[AxisHorizontal] := ScrollBarNever;
++  inherited Create(AObject, Child);
++  FClient.Tag := PtrInt(Self);
++  FClient.ShowHint := False;
++  Child.OnCloseRequested := @CloseRequested;
++  FClient.OnResize := @ClientResized;
++end;
++
++procedure TFposMdiChildWidget.ClientResized(Sender: TNativeControl);
++var
++  Width, Height: LongInt;
++begin
++  { The area tiled, cascaded, maximized or restored the child, or the
++    user dragged its frame: the LCL lays the form out for its new
++    size. }
++  if (FClient = nil) or (csDestroying in LCLObject.ComponentState) then
++    Exit;
++  Width := RectangleWidth(FClient.PixelBounds);
++  Height := RectangleHeight(FClient.PixelBounds);
++  if (Width <> LCLObject.ClientWidth) or (Height <> LCLObject.ClientHeight) then
++    LCLSendSizeMsg(LCLObject, Max(Width, 0), Max(Height, 0), SIZE_RESTORED);
++  if Native.PixelPlaced then
++    LCLSendMoveMsg(LCLObject, Native.PlacedPixels.Left, Native.PlacedPixels.Top);
++end;
++
++destructor TFposMdiChildWidget.Destroy;
++var
++  Parent: TFposWidget;
++begin
++  if (FArea <> nil) and (Native is TMdiChild) then
++  begin
++    FArea.ControlRemovedFromArea(TMdiChild(Native));
++    Parent := WidgetOfNative(FArea);
++    if (Parent is TFposFormWidget) and (TFposFormWidget(Parent).FActiveMdiChild = Self) then
++      TFposFormWidget(Parent).FActiveMdiChild := nil;
++  end;
++  if FClient <> nil then
++    FClient.Tag := 0;
++  FClient := nil;
++  inherited Destroy;
++end;
++
++function TFposMdiChildWidget.MdiChild: TMdiChild;
++begin
++  Result := TMdiChild(Native);
++end;
++
++function TFposMdiChildWidget.ClientControl: TNativeControl;
++begin
++  Result := FClient;
++end;
++
++function TFposMdiChildWidget.DeliversPaint: Boolean;
++begin
++  Result := True;
++end;
++
++procedure TFposMdiChildWidget.CloseRequested(Sender: TNativeControl; var CanClose: Boolean);
++begin
++  { The LCL decides (CloseQuery, OnClose) and frees the handle itself. }
++  CanClose := False;
++  LCLSendCloseQueryMsg(LCLObject);
++end;
++
++procedure TFposMdiChildWidget.SetBounds(ALeft, ATop, AWidth, AHeight: Integer);
++var
++  Outer: TRectangle;
++  Inner: TRectangle;
++  FrameWidth, FrameHeight: LongInt;
++begin
++  if Native = nil then
++    Exit;
++  { The LCL's size is the client area's: the frame and title go round
++    it. A form placed by default (or at 0, 0, never placed) keeps the
++    cascaded place it got. }
++  Outer := Native.PixelBounds;
++  Inner := FClient.PixelBounds;
++  FrameWidth := RectangleWidth(Outer) - RectangleWidth(Inner);
++  FrameHeight := RectangleHeight(Outer) - RectangleHeight(Inner);
++  if (FrameWidth <= 0) or (FrameHeight <= 0) then
++  begin
++    FrameWidth := Scaled(8);
++    FrameHeight := Scaled(30);
++  end;
++  if not FPlaced and ((TCustomForm(LCLObject).Position in [poDefault, poDefaultPosOnly]) or
++    ((ALeft = 0) and (ATop = 0))) then
++  begin
++    ALeft := Native.PlacedPixels.Left;
++    ATop := Native.PlacedPixels.Top;
++  end;
++  FPlaced := True;
++  if (MdiChild.State = MdiNormal) and ((Native.PlacedPixels.Left <> ALeft) or (Native.PlacedPixels.Top <> ATop) or
++    (RectangleWidth(Native.PlacedPixels) <> Max(AWidth, 0) + FrameWidth) or
++    (RectangleHeight(Native.PlacedPixels) <> Max(AHeight, 0) + FrameHeight)) then
++    Native.PlaceAtPixels(ALeft, ATop, Max(AWidth, 0) + FrameWidth, Max(AHeight, 0) + FrameHeight);
++end;
++
++procedure TFposMdiChildWidget.SetVisible(AVisible: Boolean);
++begin
++  if Native = nil then
++    Exit;
++  Native.Visible := AVisible;
++  if AVisible then
++    FArea.Activate(MdiChild);
++end;
++
++procedure TFposMdiChildWidget.SetColor(AColor: TColor);
++begin
++  if FClient <> nil then
++    FClient.OwnColor := NativeColorOf(AColor, clForm);
++end;
++
++procedure TFposMdiChildWidget.SetFocus;
++begin
++  if Native <> nil then
++    FArea.Activate(MdiChild);
++end;
++
++procedure TFposMdiChildWidget.ShowWindowState(Command: Integer);
++begin
++  case Command of
++    SW_HIDE:
++      SetVisible(False);
++    SW_SHOWMINIMIZED, SW_MINIMIZE:
++      begin
++        SetVisible(True);
++        MdiChild.Minimize;
++      end;
++    SW_SHOWMAXIMIZED:
++      begin
++        SetVisible(True);
++        MdiChild.Maximize;
++      end;
++    SW_RESTORE:
++      begin
++        SetVisible(True);
++        MdiChild.Restore;
++      end;
++  else
++    SetVisible(True);
++  end;
++end;
++
++function TFposFormWidget.DeliverKeyDown(Code, Character, Modifiers: LongWord): Boolean;
++var
++  Target: TWinControl;
++  Focused: TFposWidget;
++  VirtualKey: Word;
++  KeyData: PtrInt;
++  IsSystemKey: Boolean;
++  Text: TUTF8Char;
++  CharCode: Word;
++begin
++  Result := False;
++  Target := LCLObject;
++  if FFormWindow.FocusedControl <> nil then
++  begin
++    Focused := WidgetOfNative(FFormWindow.FocusedControl);
++    if Focused <> nil then
++      Target := Focused.LCLObject;
++  end;
++  VirtualKey := KeyCodeToVirtualKey(Code, Character, Modifiers);
++  if VirtualKey = VK_UNKNOWN then
++    Exit;
++  KeyData := KeyDataFor(Code, Modifiers);
++  IsSystemKey := (Modifiers and ModifierAlt <> 0) and (Modifiers and ModifierControl = 0);
++  { CN_KEYDOWN: the form's KeyPreview, shortcuts, actions, Tab and the
++    dialog keys; then LM_KEYDOWN, the control's OnKeyDown. }
++  if LCLSendKeyDownEvent(Target, VirtualKey, KeyData, True, IsSystemKey) <> 0 then
++    Exit(True);
++  if VirtualKey = 0 then
++    Exit(True);
++  if not IsValidWidget(Self) or (csDestroying in Target.ComponentState) then
++    Exit(True);
++  if LCLSendKeyDownEvent(Target, VirtualKey, KeyData, False, IsSystemKey) <> 0 then
++    Exit(True);
++  if VirtualKey = 0 then
++    Exit(True);
++  if not IsValidWidget(Self) or (csDestroying in Target.ComponentState) then
++    Exit(True);
++  { The character typed: LM_UTF8CHAR, then LM_CHAR for one byte. }
++  if (Character >= 32) and (Character <> 127) and (Modifiers and ModifierControl = 0) then
++  begin
++    Text := CodePointToUTF8(Character);
++    { LCLSendUTF8KeyPress always answers 1: ask the control itself. }
++    if Target.IntfUTF8KeyPress(Text, 1, IsSystemKey) then
++      Exit(True);
++    if Text = '' then
++      Exit(True);
++    if Length(Text) = 1 then
++    begin
++      CharCode := Ord(Text[1]);
++      LCLSendCharEvent(Target, CharCode, KeyData, True, IsSystemKey, True);
++      if CharCode = 0 then
++        Exit(True);
++      LCLSendCharEvent(Target, CharCode, KeyData, False, IsSystemKey, False);
++      if CharCode = 0 then
++        Exit(True);
++    end;
++  end
++  else if Character in [8, 9, 13, 27] then
++  begin
++    CharCode := Character;
++    LCLSendCharEvent(Target, CharCode, KeyData, True, IsSystemKey, True);
++    if CharCode = 0 then
++      Exit(True);
++    LCLSendCharEvent(Target, CharCode, KeyData, False, IsSystemKey, False);
++    if CharCode = 0 then
++      Exit(True);
++  end;
++end;
++
++procedure TFposFormWidget.DeliverKeyUp(Code, Modifiers: LongWord);
++var
++  Target: TWinControl;
++  Focused: TFposWidget;
++  VirtualKey: Word;
++  KeyData: PtrInt;
++  IsSystemKey: Boolean;
++begin
++  Target := LCLObject;
++  if FFormWindow.FocusedControl <> nil then
++  begin
++    Focused := WidgetOfNative(FFormWindow.FocusedControl);
++    if Focused <> nil then
++      Target := Focused.LCLObject;
++  end;
++  VirtualKey := KeyCodeToVirtualKey(Code, 0, Modifiers);
++  if VirtualKey = VK_UNKNOWN then
++    Exit;
++  KeyData := KeyDataFor(Code, Modifiers) or (PtrInt(1) shl 30) or (PtrInt(1) shl 31);
++  IsSystemKey := (Modifiers and ModifierAlt <> 0) and (Modifiers and ModifierControl = 0);
++  if LCLSendKeyUpEvent(Target, VirtualKey, KeyData, True, IsSystemKey) <> 0 then
++    Exit;
++  if (VirtualKey = 0) or not IsValidWidget(Self) then
++    Exit;
++  LCLSendKeyUpEvent(Target, VirtualKey, KeyData, False, IsSystemKey);
++end;
++
++initialization
++  LiveWidgets := TFPList.Create;
++
++finalization
++  FreeAndNil(LiveWidgets);
++
++end.
