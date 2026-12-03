@@ -98,6 +98,11 @@ type
     { Scrolls just far enough for Control (in the panel, at any depth) to
       be seen. }
     procedure ScrollControlIntoView(Control: TControl);
+    { With AutoScroll: either bar's range (the content, logical units),
+      page (what shows) and position; a new position given scrolls
+      there. }
+    function GetScrollInfo(Axis: TScrollAxis; out Info: TScrollInfo): Boolean; override;
+    function SetScrollInfo(Axis: TScrollAxis; const Info: TScrollInfo): Boolean; override;
     property Edge: TPanelEdge read FEdge write SetEdge;
     property AutoScroll: Boolean read FAutoScroll write SetAutoScroll;
     property ScrollLeft: LongInt read FScrollLeft;
@@ -208,7 +213,9 @@ begin
   FHorizontalBar.Kind := ScrollHorizontal;
   FHorizontalBar.Step := ScrollStep;
   FHorizontalBar.Visible := False;
+  FHorizontalBar.ReportsToParent := True;
   FVerticalBar := TScrollBar.Create(Self);
+  FVerticalBar.ReportsToParent := True;
   FVerticalBar.Step := ScrollStep;
   FVerticalBar.Visible := False;
   FCorner := TScrollCorner.Create(Self);
@@ -330,6 +337,28 @@ begin
   FScrollTop := Top;
   RequestLayout;
   Invalidate;
+end;
+
+function TPanel.GetScrollInfo(Axis: TScrollAxis; out Info: TScrollInfo): Boolean;
+begin
+  Result := FAutoScroll and (FVerticalBar <> nil);
+  if not Result then
+    inherited GetScrollInfo(Axis, Info)
+  else if Axis = AxisVertical then
+    Result := FVerticalBar.GetScrollInfo(Axis, Info)
+  else
+    Result := FHorizontalBar.GetScrollInfo(Axis, Info);
+end;
+
+function TPanel.SetScrollInfo(Axis: TScrollAxis; const Info: TScrollInfo): Boolean;
+begin
+  Result := FAutoScroll;
+  if not Result then
+    Exit;
+  if Axis = AxisVertical then
+    ScrollTo(FScrollLeft, Info.Position)
+  else
+    ScrollTo(Info.Position, FScrollTop);
 end;
 
 procedure TPanel.ScrollBarMoved;

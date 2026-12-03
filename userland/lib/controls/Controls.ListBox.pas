@@ -82,6 +82,10 @@ type
     { Its scroll bar's notifications are its own business; the rest go
       to OnNotify as usual. }
     procedure ReceiveMessage(var Message: TPostedMessage); override;
+    { The vertical bar's range (the lines), page and position; a new
+      position given scrolls there (the range is the content's own). }
+    function GetScrollInfo(Axis: TScrollAxis; out Info: TScrollInfo): Boolean; override;
+    function SetScrollInfo(Axis: TScrollAxis; const Info: TScrollInfo): Boolean; override;
     { Pixels, and how many whole lines fit. }
     function ItemHeight: LongInt; virtual;
     function VisibleCount: LongInt;
@@ -119,6 +123,7 @@ begin
   FItemIndex := -1;
   FLastClickIndex := -1;
   FScrollBar := TScrollBar.Create(Self);
+  FScrollBar.ReportsToParent := True;
   FScrollBar.Kind := ScrollVertical;
   FScrollBar.Visible := False;
 end;
@@ -200,6 +205,18 @@ begin
     Exit;
   end;
   inherited ReceiveMessage(Message);
+end;
+
+function TListBox.GetScrollInfo(Axis: TScrollAxis; out Info: TScrollInfo): Boolean;
+begin
+  Result := (Axis = AxisVertical) and FScrollBar.GetScrollInfo(Axis, Info);
+end;
+
+function TListBox.SetScrollInfo(Axis: TScrollAxis; const Info: TScrollInfo): Boolean;
+begin
+  Result := Axis = AxisVertical;
+  if Result then
+    TopIndex := Info.Position;
 end;
 
 procedure TListBox.SetTopIndex(Value: LongInt);

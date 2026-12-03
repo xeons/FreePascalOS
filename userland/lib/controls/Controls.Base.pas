@@ -142,6 +142,18 @@ const
   akTop = Controls.LayoutRules.akTop;
   akRight = Controls.LayoutRules.akRight;
   akBottom = Controls.LayoutRules.akBottom;
+  { The scroll axes and actions (Controls.ScrollInfo), here too. }
+  AxisVertical = Controls.ScrollInfo.AxisVertical;
+  AxisHorizontal = Controls.ScrollInfo.AxisHorizontal;
+  ScrollLineBack = Controls.ScrollInfo.ScrollLineBack;
+  ScrollLineForward = Controls.ScrollInfo.ScrollLineForward;
+  ScrollPageBack = Controls.ScrollInfo.ScrollPageBack;
+  ScrollPageForward = Controls.ScrollInfo.ScrollPageForward;
+  ScrollThumbTrack = Controls.ScrollInfo.ScrollThumbTrack;
+  ScrollThumbPosition = Controls.ScrollInfo.ScrollThumbPosition;
+  ScrollToStart = Controls.ScrollInfo.ScrollToStart;
+  ScrollToEnd = Controls.ScrollInfo.ScrollToEnd;
+  ScrollEnded = Controls.ScrollInfo.ScrollEnded;
 
 type
 
@@ -618,6 +630,9 @@ type
     { The window's handlers call these. }
     procedure HandleFocusEntered(Previous: TControl);
     procedure HandleFocusLeft(Next: TControl);
+    { A scroll bar of its own (a list's) was moved by the user: tells
+      OnScroll (TScrollBar calls this when ReportsToParent). }
+    procedure HandleUserScrolled(Axis: TScrollAxis; Action: TScrollAction; Position: LongInt);
     { The wheel at (X, Y) of the window's pixels. }
     procedure HandleWheelAt(X, Y, Steps: LongInt; Horizontal: Boolean; Modifiers: LongWord);
     property OnPointerUp: TPointerEvent read FOnPointerUp write FOnPointerUp;
@@ -1561,6 +1576,11 @@ procedure TControl.UserScrolled(Axis: TScrollAxis; Action: TScrollAction; Positi
 begin
   if Assigned(FOnScroll) then
     FOnScroll(Self, Axis, Action, Position);
+end;
+
+procedure TControl.HandleUserScrolled(Axis: TScrollAxis; Action: TScrollAction; Position: LongInt);
+begin
+  UserScrolled(Axis, Action, Position);
 end;
 
 function TControl.GetScrollInfo(Axis: TScrollAxis; out Info: TScrollInfo): Boolean;

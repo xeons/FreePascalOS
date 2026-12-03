@@ -159,6 +159,10 @@ type
     function KeyboardContextPoint: TPoint; override;
     destructor Destroy; override;
     procedure ReceiveMessage(var Message: TPostedMessage); override;
+    { The vertical bar's range (the lines), page and position; a new
+      position given scrolls there (the range is the content's own). }
+    function GetScrollInfo(Axis: TScrollAxis; out Info: TScrollInfo): Boolean; override;
+    function SetScrollInfo(Axis: TScrollAxis; const Info: TScrollInfo): Boolean; override;
     { A node at the top level. }
     function AddRoot(const AText: string): TTreeNode;
     { A node at the top level at Position among the others. }
@@ -340,6 +344,7 @@ begin
   FShowLines := True;
   FVisible := TList.Create;
   FScrollBar := TScrollBar.Create(Self);
+  FScrollBar.ReportsToParent := True;
   FScrollBar.Visible := False;
 end;
 
@@ -603,6 +608,18 @@ begin
     Exit;
   end;
   inherited ReceiveMessage(Message);
+end;
+
+function TTreeView.GetScrollInfo(Axis: TScrollAxis; out Info: TScrollInfo): Boolean;
+begin
+  Result := (Axis = AxisVertical) and FScrollBar.GetScrollInfo(Axis, Info);
+end;
+
+function TTreeView.SetScrollInfo(Axis: TScrollAxis; const Info: TScrollInfo): Boolean;
+begin
+  Result := Axis = AxisVertical;
+  if Result then
+    SetTopIndex(Info.Position);
 end;
 
 procedure TTreeView.SetTopIndex(Value: LongInt);

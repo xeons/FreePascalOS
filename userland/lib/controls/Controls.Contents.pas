@@ -40,6 +40,7 @@ uses
   Controls.TabOrdering,
   Controls.Base,
   Controls.Caret,
+  Controls.CanvasControl,
   Controls.Text,
   Controls.Window,
   Controls.Labels,

@@ -113,6 +113,10 @@ type
     constructor Create(AParent: TControl); override;
     destructor Destroy; override;
     procedure ReceiveMessage(var Message: TPostedMessage); override;
+    { The vertical bar's range (the lines), page and position; a new
+      position given scrolls there (the range is the content's own). }
+    function GetScrollInfo(Axis: TScrollAxis; out Info: TScrollInfo): Boolean; override;
+    function SetScrollInfo(Axis: TScrollAxis; const Info: TScrollInfo): Boolean; override;
     { Width in logical units. }
     procedure AddColumn(const Caption: string; Width: LongInt);
     { A row with these texts (the first column's first); its index. }
@@ -177,6 +181,7 @@ begin
   FDropTarget := -1;
   FEditIndex := -1;
   FScrollBar := TScrollBar.Create(Self);
+  FScrollBar.ReportsToParent := True;
   FScrollBar.Visible := False;
 end;
 
@@ -568,6 +573,18 @@ begin
     Exit;
   end;
   inherited ReceiveMessage(Message);
+end;
+
+function TListViewBase.GetScrollInfo(Axis: TScrollAxis; out Info: TScrollInfo): Boolean;
+begin
+  Result := (Axis = AxisVertical) and FScrollBar.GetScrollInfo(Axis, Info);
+end;
+
+function TListViewBase.SetScrollInfo(Axis: TScrollAxis; const Info: TScrollInfo): Boolean;
+begin
+  Result := Axis = AxisVertical;
+  if Result then
+    SetFirstLine(Info.Position);
 end;
 
 procedure TListViewBase.SetFirstLine(Value: LongInt);

@@ -152,6 +152,10 @@ type
     constructor Create(AParent: TControl); override;
     destructor Destroy; override;
     procedure ReceiveMessage(var Message: TPostedMessage); override;
+    { The vertical bar's range (rows), page and position; a new position
+      given scrolls there. }
+    function GetScrollInfo(Axis: TScrollAxis; out Info: TScrollInfo): Boolean; override;
+    function SetScrollInfo(Axis: TScrollAxis; const Info: TScrollInfo): Boolean; override;
     procedure ScrollToCaret;
     function SelectionStart: TTextPosition;
     function SelectionEnd: TTextPosition;
@@ -230,6 +234,7 @@ begin
   FLines.Add('');
   FLines.OnChange := @LinesChanged;
   FScrollBar := TScrollBar.Create(Self);
+  FScrollBar.ReportsToParent := True;
   FScrollBar.Visible := False;
   FFontFamily := FontFamilyFixed;
   FFontPointTenths := Theme.TextPoints;
@@ -434,6 +439,18 @@ begin
 end;
 
 { --- Scrolling ---------------------------------------------------------------------------- }
+
+function TTextView.GetScrollInfo(Axis: TScrollAxis; out Info: TScrollInfo): Boolean;
+begin
+  Result := (Axis = AxisVertical) and FScrollBar.GetScrollInfo(Axis, Info);
+end;
+
+function TTextView.SetScrollInfo(Axis: TScrollAxis; const Info: TScrollInfo): Boolean;
+begin
+  Result := Axis = AxisVertical;
+  if Result then
+    SetTop(PlaceOfRowIndex(Info.Position));
+end;
 
 procedure TTextView.SetTop(Place: TRowPlace);
 var
