@@ -44,6 +44,8 @@ uses
   Controls.Base,
   Controls.Caret,
   Controls.CanvasControl,
+  Controls.MdiArrangement,
+  Controls.MdiArea,
   Controls.Text,
   Controls.Window,
   Controls.Labels,
