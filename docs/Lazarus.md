@@ -1094,13 +1094,20 @@ runs on.
 What works in the IDE (checked by `test_debugger`, screen dumps
 `debugger-*.ppm`): a breakpoint set with F5, Run (F9) building the
 project and stopping on the line, the locals, a watch, Evaluate/Modify,
-the call stack, Step over (F8), Continue, Pause and Stop. The program's
+the call stack, Step over (F8), Continue, an exception raised and
+caught (the IDE's notification with its class, message and line, then
+Break and Continue), Pause (stopped in libsystem.so's system call, its
+disassembly shown) and Stop. The program's
 own DWARF (a project's default debug mode: DWARF 3 with line
 information) gives lines, types, locals and parameters; the runtime in
 libsystem.so has a symbol table and call frame information but no
 DWARF, so its frames show as addresses and stepping into it steps over.
 
-Not there yet: AArch64 (FpDebug has no AArch64 classes, and the kernel
+Not there yet: objects of classes declared in the LCL show as "Error:
+Unknown data" in the locals and watches (the parameter `Control:
+TControl`, the form's `Shapes` field), while the program's own classes,
+records, strings and numbers show; the class's DWARF is in the program,
+so the cause is in FpDebug's reading of it, not yet found. AArch64 (FpDebug has no AArch64 classes, and the kernel
 gives no single steps there), a console terminal of its own for console
 programs (`ConsoleTty`), and redirecting the program's standard handles
 to files (`DBG_PROCESS_HAS_REDIRECT` is off with Free Pascal 3.2.2).

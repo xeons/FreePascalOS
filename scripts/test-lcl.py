@@ -663,6 +663,10 @@ def test_debugger():
     debug_log = 'dbg-events.log'
     run('rm -rf /tmp/dbgproj /tmp/dbgcfg /tmp/%s; cp -r %s/lclpaint /tmp/dbgproj && rm /tmp/dbgproj/lclpaint'
         % (debug_log, EXAMPLES))
+    # An exception raised and caught as the form is shown (on line 238,
+    # so the lines after keep their numbers): the debugger stops on it.
+    run("sed -i '238s/TellMapping;/TellMapping; try raise Exception.Create(ClassName); except end;/' "
+        "/tmp/dbgproj/paintform.pas")
     run('lazarus --pcp=/tmp/dbgcfg --debug-log=/tmp/%s --debug-close-log --debug-enable=FPDBG_FREEPASCALOS '
         '/tmp/dbgproj/lclpaint.lpi > /tmp/dbg-ide.log 2>&1 &' % debug_log)
     check(poll('test -f /tmp/dbgcfg/fpcdefines.xml && echo yes', 90),
@@ -728,6 +732,17 @@ def test_debugger():
     time.sleep(1)
     key('f5')
     time.sleep(1)
+    breaks = ide_log(debug_log).count('Event 6 ')
+    key('f9')
+    time.sleep(8)
+    # The exception: FpDebug's breakpoint on the runtime's
+    # FPC_RAISEEXCEPTION (in libsystem.so) stops the program and the IDE
+    # tells of it; Break, then Continue.
+    check(ide_log(debug_log).count('Event 6 ') > breaks, 'lazarus: the debugger stopped on an exception')
+    screenshot('debugger-exception')
+    key('ret')
+    time.sleep(4)
+    screenshot('debugger-exception-break')
     key('f9')
     time.sleep(8)
     screenshot('debugger-continued')
