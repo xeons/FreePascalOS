@@ -671,7 +671,15 @@ test: unicode-test runtime-text-test c-abi-check c-abi-layout-test c-header-exam
 	scripts/test-session.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
 	scripts/test-virtio-gpu.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
 	scripts/test-ssh.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
+	scripts/test-lcl.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
 	@$(MAKE) --no-print-directory arm64-test-if-available
+
+# LCL programs on the system's own controls: the lazarus port's samples
+# (built for the freepascalos widget set) driven with keys and the
+# pointer in the graphical session; also run by make test.
+.PHONY: lcl-test
+lcl-test: esp $(SYSTEM_DISK)
+	scripts/test-lcl.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
 
 # Interrupt remapping behind QEMU's Intel and AMD IOMMUs (intremap=on):
 # the console, a level triggered line, messages, and after suspend to RAM;

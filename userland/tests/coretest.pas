@@ -144,7 +144,7 @@ const
 
   { Commands run in order in WorkDirectory; later ones may rely on files
     made by earlier ones. }
-  CommandTests: array[0..468] of TCommandTest = (
+  CommandTests: array[0..469] of TCommandTest = (
     { --- the shell -------------------------------------------------- }
     (Command: 'echo hello world'; ExpectedOutput: 'hello world'#10; ExpectedStatus: 0),
     (Command: 'echo -n no line end'; ExpectedOutput: 'no line end'; ExpectedStatus: 0),
@@ -814,6 +814,10 @@ const
       whose exception back trace names two of its source lines (lnfodwrf
       reading its DWARF line tables); skipped without the port. }
     (Command: 'if test -x /usr/local/bin/lazbuild; then rm -rf /tmp/lazhello /tmp/lazbuild-config; su user -c "cp -r /usr/local/share/lazarus/examples/lazhello /tmp/lazhello && rm /tmp/lazhello/lazhello && cd /tmp/lazhello && lazbuild -q --pcp=/tmp/lazbuild-config lazhello.lpi > /tmp/lazbuild.log 2>&1 && ./lazhello Lazarus && ./lazhello --raise 2>&1 | grep -c lazhello.lpr" || grep -E "Error|Fatal" /tmp/lazbuild.log; rm -rf /tmp/lazhello /tmp/lazbuild-config /tmp/lazbuild.log; else echo "coretest: no lazbuild on the system disk (the lazarus port), lazbuild skipped" >&2; echo "lazhello: LAZARUS on freepascalos"; echo 2; fi'; ExpectedOutput: 'lazhello: LAZARUS on freepascalos'#10'2'#10; ExpectedStatus: 0),
+    { An LCL program (the lazarus port's lclcontrols sample, built for
+      the freepascalos widget set) under a display server: it shows its
+      form of native controls and says so; skipped without the port. }
+    (Command: 'if test -x /usr/local/share/lazarus/examples/lclcontrols/lclcontrols; then displayserver > /tmp/ds.log 2>&1 & for i in $(seq 200); do grep -q ready /tmp/ds.log 2>/dev/null && break; sleep 0.1; done; /usr/local/share/lazarus/examples/lclcontrols/lclcontrols > /tmp/lcl.log 2>&1 & for i in $(seq 300); do grep -q shown /tmp/lcl.log && break; sleep 0.1; done; kill $!; wait $!; grep -o "lclcontrols: shown" /tmp/lcl.log; rm /tmp/lcl.log; pkill -x displayserver; echo $?; else echo "coretest: no LCL samples on the system disk (the lazarus port), lclcontrols skipped" >&2; echo "lclcontrols: shown"; echo 0; fi'; ExpectedOutput: 'lclcontrols: shown'#10'0'#10; ExpectedStatus: 0),
     { pkg: the system disk carries hello installed (ports/image.list) and
       the package pkg-selftest as a file; it is installed (with its
       post-install script), checked, refused twice, found changed by
