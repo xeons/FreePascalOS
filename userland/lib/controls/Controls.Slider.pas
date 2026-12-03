@@ -33,6 +33,12 @@
   change is announced (OnChange, NotifyChanged); Tracking tells whether
   the thumb is being dragged, so a program can wait for it to be let go
   before doing something slow, which OnRelease tells.
+
+  It may stand upright (Vertical: its minimum at the top) and run the
+  other way (Reversed: the minimum at the right, or at the bottom); it
+  is then painted as it would lie left to right and turned
+  (Controls.OrientedPainting). A range of values may be marked along the
+  groove (SelectionStart, SelectionEnd: a toolkit's selection range).
 }
 unit Controls.Slider;
 
@@ -44,7 +50,8 @@ interface
 uses
   Drawing.Rectangles,
   Drawing.Canvas,
-  Controls.Base;
+  Controls.Base,
+  Controls.OrientedPainting;
 
 type
   TSlider = class(TControl)
@@ -56,6 +63,20 @@ type
     FTickStep: LongInt;
     FTracking: Boolean;
     FOnRelease: TControlEvent;
+    FVertical: Boolean;
+    FReversed: Boolean;
+    FSelectionStart: LongInt;
+    FSelectionEnd: LongInt;
+    procedure SetVertical(Value: Boolean);
+    procedure SetReversed(Value: Boolean);
+    procedure SetSelectionStart(Value: LongInt);
+    procedure SetSelectionEnd(Value: LongInt);
+    function LengthPixels: LongInt;
+    function BreadthPixels: LongInt;
+    { Where (X, Y) of the control falls along the groove. }
+    function Along(X, Y: LongInt): LongInt;
+    procedure PaintAlong(var Canvas: TCanvas; Length, Breadth: LongInt);
+    procedure PaintSelection(const Canvas: TCanvas);
     procedure SetPosition(Value: LongInt);
     function ThumbWidth: LongInt;
     function ThumbHeight: LongInt;
@@ -92,6 +113,11 @@ type
     property TickStep: LongInt read FTickStep write FTickStep;
     property Tracking: Boolean read FTracking;
     property OnRelease: TControlEvent read FOnRelease write FOnRelease;
+    property Vertical: Boolean read FVertical write SetVertical;
+    property Reversed: Boolean read FReversed write SetReversed;
+    { A range marked along the groove (none while they are equal). }
+    property SelectionStart: LongInt read FSelectionStart write SetSelectionStart;
+    property SelectionEnd: LongInt read FSelectionEnd write SetSelectionEnd;
   end;
 
 implementation
@@ -107,7 +133,8 @@ uses
   Controls.Painting,
   Controls.OutlinedParts,
   Drawing.SmoothShapes,
-  Drawing.Colors;
+  Drawing.Colors,
+  Controls.Orientation;
 
 const
   { Logical units. }
@@ -137,6 +164,76 @@ begin
   if Width <= 0 then
     Width := DefaultSliderWidth;
   Result := MakeSize(Width, ThumbLogicalHeight + 2 + TickLogicalLength + 2);
+  if FVertical then
+  begin
+    Width := RectangleHeight(Bounds);
+    if Width <= 0 then
+      Width := DefaultSliderWidth;
+    Result := MakeSize(ThumbLogicalHeight + 2 + TickLogicalLength + 2, Width);
+  end;
+end;
+
+procedure TSlider.SetVertical(Value: Boolean);
+begin
+  if FVertical = Value then
+    Exit;
+  FVertical := Value;
+  Invalidate;
+  if AutoSize and (Parent <> nil) then
+    Parent.RequestLayout;
+end;
+
+procedure TSlider.SetReversed(Value: Boolean);
+begin
+  FReversed := Value;
+  Invalidate;
+end;
+
+procedure TSlider.SetSelectionStart(Value: LongInt);
+begin
+  FSelectionStart := Value;
+  Invalidate;
+end;
+
+procedure TSlider.SetSelectionEnd(Value: LongInt);
+begin
+  FSelectionEnd := Value;
+  Invalidate;
+end;
+
+function TSlider.LengthPixels: LongInt;
+begin
+  if FVertical then
+    Result := RectangleHeight(PixelBounds)
+  else
+    Result := RectangleWidth(PixelBounds);
+end;
+
+function TSlider.BreadthPixels: LongInt;
+begin
+  if FVertical then
+    Result := RectangleWidth(PixelBounds)
+  else
+    Result := RectangleHeight(PixelBounds);
+end;
+
+function TSlider.Along(X, Y: LongInt): LongInt;
+begin
+  Result := PaintingPoint(X, Y, RectangleWidth(PixelBounds), RectangleHeight(PixelBounds), FVertical, FReversed).X;
+end;
+
+{ The selection range: a band of the accent's tint along the groove. }
+procedure TSlider.PaintSelection(const Canvas: TCanvas);
+var
+  First: LongInt;
+  Last: LongInt;
+begin
+  if FSelectionEnd <= FSelectionStart then
+    Exit;
+  First := PixelOfValue(FSelectionStart);
+  Last := PixelOfValue(FSelectionEnd);
+  FillRectangle(Canvas, MakeRectangle(First, GrooveTop - Scaled(2), Last - First, Scaled(GrooveLogicalHeight + 4)),
+    Theme.AccentSoft);
 end;
 
 procedure TSlider.SetRange(Minimum, Maximum: LongInt);
@@ -170,8 +267,8 @@ end;
 function TSlider.ThumbHeight: LongInt;
 begin
   Result := Scaled(ThumbLogicalHeight);
-  if Result > RectangleHeight(PixelBounds) then
-    Result := RectangleHeight(PixelBounds);
+  if Result > BreadthPixels then
+    Result := BreadthPixels;
 end;
 
 function TSlider.TrackStart: LongInt;
@@ -181,7 +278,7 @@ end;
 
 function TSlider.TrackLength: LongInt;
 begin
-  Result := RectangleWidth(PixelBounds) - 2 * TrackStart;
+  Result := LengthPixels - 2 * TrackStart;
   if Result < 1 then
     Result := 1;
 end;
@@ -276,7 +373,8 @@ end;
 
 function TSlider.FocusRingBounds: TRectangle;
 begin
-  Result := KnobBounds;
+  Result := ControlRectangle(KnobBounds, RectangleWidth(PixelBounds), RectangleHeight(PixelBounds), FVertical,
+    FReversed);
 end;
 
 function TSlider.FocusRingRadius: LongInt;
@@ -285,6 +383,11 @@ begin
 end;
 
 procedure TSlider.Paint(var Canvas: TCanvas);
+begin
+  PaintOriented(Canvas, RectangleWidth(PixelBounds), RectangleHeight(PixelBounds), FVertical, FReversed, @PaintAlong);
+end;
+
+procedure TSlider.PaintAlong(var Canvas: TCanvas; Length, Breadth: LongInt);
 var
   Groove: TRectangle;
   Thumb: TRectangle;
@@ -292,6 +395,7 @@ var
   TickTop: LongInt;
   TickX: LongInt;
 begin
+  PaintSelection(Canvas);
   if Theme.OutlinedLook then
   begin
     PaintOutlined(Canvas);
@@ -323,14 +427,14 @@ begin
     Exit;
   SetFocus;
   FTracking := True;
-  Position := PositionAt(X);
+  Position := PositionAt(Along(X, Y));
   Invalidate;
 end;
 
 procedure TSlider.PointerMove(X, Y: LongInt; Buttons: LongWord);
 begin
   if FTracking then
-    Position := PositionAt(X);
+    Position := PositionAt(Along(X, Y));
 end;
 
 procedure TSlider.PointerUp(X, Y: LongInt; Button: LongWord);

@@ -31,6 +31,14 @@
   positive towards the user). Each becomes input events: motion (right
   and down positive), a button event per change, wheel steps (positive
   away from the user).
+
+  A mouse with a wheel is then knocked again for the IntelliMouse
+  Explorer protocol (sample rates 200, 200, 80): one that answers id 4
+  has five buttons and a tilting wheel. Its fourth byte is then, by its
+  top two bits: 00 or 11, the wheel in four bits (as before) and buttons
+  4 and 5 in bits 4 and 5; 10, the wheel in six bits; 01, a sideways
+  step in six bits (positive to the right), sent as InputEventWheel with
+  Code 1 (WheelHorizontal).
 }
 unit Drivers.Ps2Mouse;
 
@@ -66,6 +74,9 @@ const
   MouseEnableReporting = $F4;
   MouseSelfTestPassed = $AA;
   MouseIdWithWheel = 3;
+  MouseIdExplorer = 4;
+  PacketFourth = $10;
+  PacketFifth = $20;
 
   PacketAlwaysSet = $08;
   PacketLeft = $01;
@@ -83,6 +94,7 @@ var
   PacketFill: Integer;
   ButtonsHeld: Byte;
   HasWheel: Boolean;
+  IsExplorer: Boolean;
 
 { --- Packets -------------------------------------------------------------- }
 
@@ -110,6 +122,50 @@ begin
     SendEvent(InputEventButton, Button, 0, 0, 0);
 end;
 
+{ A six-bit signed value from the fourth byte's low bits. }
+function SixBits(Value: Byte): LongInt;
+begin
+  Result := Value and $1F;
+  if (Value and $20) <> 0 then
+    Result := Result - 32;
+end;
+
+{ The Explorer protocol's fourth byte; Held: the first byte's buttons. }
+procedure HandleExplorerByte(Held: Byte);
+var
+  Value: Byte;
+  Steps: LongInt;
+begin
+  Value := Packet[3];
+  case Value and $C0 of
+    $80:
+      begin
+        Steps := -SixBits(Value);
+        if Steps <> 0 then
+          SendEvent(InputEventWheel, 0, Steps, 0, 0);
+      end;
+    $40:
+      begin
+        Steps := SixBits(Value);
+        if Steps <> 0 then
+          SendEvent(InputEventWheel, 1, Steps, 0, 0);
+      end;
+  else
+    begin
+      Held := Held or (Value and (PacketFourth or PacketFifth));
+      ReportButton(PacketFourth, ButtonFourth, Held);
+      ReportButton(PacketFifth, ButtonFifth, Held);
+      Steps := LongInt(Value and 8) - LongInt(Value and 7);
+      if Steps <> 0 then
+        SendEvent(InputEventWheel, 0, Steps, 0, 0);
+    end;
+  end;
+  { (Buttons 4 and 5 are only in the plain form; the others keep them.) }
+  if (Value and $C0) in [$40, $80] then
+    Held := Held or (ButtonsHeld and (PacketFourth or PacketFifth));
+  ButtonsHeld := Held;
+end;
+
 procedure HandlePacket;
 var
   DeltaX: LongInt;
@@ -133,6 +189,11 @@ begin
   ReportButton(PacketLeft, ButtonLeft, Held);
   ReportButton(PacketRight, ButtonRight, Held);
   ReportButton(PacketMiddle, ButtonMiddle, Held);
+  if IsExplorer then
+  begin
+    HandleExplorerByte(Held);
+    Exit;
+  end;
   ButtonsHeld := Held;
   if HasWheel then
   begin
@@ -195,6 +256,8 @@ begin
     Exit;
   HasWheel := SetSampleRate(200) and SetSampleRate(100) and SetSampleRate(80) and Ps2SendToMouse(MouseGetId) and
     Ps2ReadFromMouse(Answer) and (Answer = MouseIdWithWheel);
+  IsExplorer := HasWheel and SetSampleRate(200) and SetSampleRate(200) and SetSampleRate(80) and
+    Ps2SendToMouse(MouseGetId) and Ps2ReadFromMouse(Answer) and (Answer = MouseIdExplorer);
   PacketSize := 3;
   if HasWheel then
     PacketSize := 4;

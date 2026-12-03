@@ -62,6 +62,20 @@
   server says what the drop did (DragFinished), and the control pressed
   then hears the button let go.
 
+  A window may see every key before its controls do (OnKeyPreview, a
+  form's key preview): what it handles goes no further. A press that
+  follows another of the same button soon enough and near enough is a
+  double (triple, quadruple) click: the window counts them
+  (Windowing.InputMetrics) and the control hears ClickCount and
+  DoubleClick. Tab goes through the controls that take the focus and
+  stop Tab (StopsAtTab), each parent's children in their tab order
+  (TabOrder, Controls.TabOrdering). The focus moving tells the control
+  it leaves which one it goes to and the other way round (OnExit,
+  OnEnter). A control may capture the pointer on purpose
+  (TControl.SetCapture); the one that held it hears when it loses it
+  (PointerCaptureLost). The caret a control asks for is the window's
+  (Controls.Caret): drawn over what the controls painted, blinking.
+
   Mnemonics come next: Alt with a character picks the first visible,
   enabled control (in the order they were made) whose caption has that
   mnemonic, a menu bar heading among them. A window with a menu bar
@@ -83,9 +97,11 @@ uses
   Windowing.Connection,
   Windowing.Windows,
   Windowing.DragAndDrop,
+  Windowing.InputMetrics,
   Image.Model,
   Controls.DragData,
   Controls.Base,
+  Controls.Caret,
   Controls.Hints;
 
 type
@@ -112,6 +128,9 @@ type
   end;
 
   TAcceleratorEvent = procedure(Sender: TControlWindow) of object;
+  { A key, before any control has it; Handled True keeps it from them. }
+  TWindowKeyEvent = procedure(Sender: TControlWindow; Code, Character, Modifiers: LongWord;
+    var Handled: Boolean) of object;
 
   TAccelerator = record
     Code: LongWord;
@@ -151,6 +170,12 @@ type
     { Where the pointer was last (surface pixels). }
     FPointerX: LongInt;
     FPointerY: LongInt;
+    FCaret: TWindowCaret;
+    FClickCounter: TClickCounter;
+    FOnKeyPreview: TWindowKeyEvent;
+    FPointerShapeOverride: LongInt;
+    procedure SetPointerShapeOverride(Value: LongInt);
+    procedure SetPressed(Control: TControl);
     function StartDrag(Control: TControl; Data: TDragData): Boolean;
     procedure UpdateDrag;
     procedure FindDropTarget(Data: TDragData; Modifiers: LongWord);
@@ -177,6 +202,8 @@ type
     procedure PointerUp(X, Y: LongInt; Button: LongWord); override;
     procedure PointerLeave; override;
     procedure Wheel(Steps: LongInt); override;
+    procedure HorizontalWheel(Steps: LongInt); override;
+    procedure WheelAt(X, Y, Steps: LongInt; Axis: LongWord); override;
     procedure Resized; override;
     procedure ActiveChanged; override;
     function DragOver(const Drag: TDragEvent): LongWord; override;
@@ -214,6 +241,14 @@ type
     property MenuBar: TWindowMenuBar read FMenuBar write FMenuBar;
     { Shows the controls' hints. }
     property Hints: TWindowHints read FHints;
+    { The caret its controls ask for. }
+    property Caret: TWindowCaret read FCaret;
+    { Sees every key first (after an open pop-up and the menu bar's
+      keyboard mode, before accelerators and the focused control). }
+    property OnKeyPreview: TWindowKeyEvent read FOnKeyPreview write FOnKeyPreview;
+    { A pointer shape over all of the window, whatever control is under
+      it (busy while it works); -1, the default: each control's own. }
+    property PointerShapeOverride: LongInt read FPointerShapeOverride write SetPointerShapeOverride;
   end;
 
 implementation
@@ -221,6 +256,8 @@ implementation
 uses
   SysUtils,
   Abi.SystemCalls,
+  Sys.Time,
+  Controls.TabOrdering,
   Controls.WindowIcons,
   Windowing.Messages,
   Windowing.DataTransfer,
@@ -246,6 +283,9 @@ type
     function OwnerWindow: TMessageReceiver; override;
     function BeginDrag(Control: TControl; Data: TDragData): Boolean; override;
     procedure LockPointer(Control: TControl; Lock: Boolean); override;
+    function CapturedControl: TControl; override;
+    procedure PaintNow; override;
+    procedure SetCaret(Control: TControl; const Area: TRectangle; Shown: Boolean); override;
   end;
 
 constructor TWindowHost.Create(Window: TControlWindow);
@@ -271,8 +311,24 @@ end;
 
 procedure TWindowHost.CapturePointer(Control: TControl);
 begin
-  FWindow.FPressed := Control;
+  FWindow.SetPressed(Control);
   FWindow.SetCapture(Control <> nil);
+end;
+
+function TWindowHost.CapturedControl: TControl;
+begin
+  Result := FWindow.FPressed;
+end;
+
+procedure TWindowHost.PaintNow;
+begin
+  FWindow.PaintNow;
+end;
+
+procedure TWindowHost.SetCaret(Control: TControl; const Area: TRectangle; Shown: Boolean);
+begin
+  if FWindow.FCaret <> nil then
+    FWindow.FCaret.SetCaret(Control, Area, Shown);
 end;
 
 function TWindowHost.OwnerWindow: TMessageReceiver;
@@ -321,6 +377,8 @@ begin
     FWindow.FHovered := nil;
   if FWindow.FHints <> nil then
     FWindow.FHints.ControlRemoved(Control);
+  if FWindow.FCaret <> nil then
+    FWindow.FCaret.ControlRemoved(Control);
   if FWindow.FPressed = Control then
     FWindow.FPressed := nil;
   if FWindow.FDefaultControl = Control then
@@ -361,6 +419,9 @@ begin
   FRoot.SetPixelBounds(MakeRectangle(0, 0, Scaled(Width), Scaled(Height)));
   inherited Create(ATitle, Left, Top, Width, Height, AFlags, AOwner);
   FHints := TWindowHints.Create(Self);
+  FCaret := TWindowCaret.Create(Self);
+  ResetClickCounter(FClickCounter);
+  FPointerShapeOverride := -1;
   { The surface as made (at the scale of the display the window is on),
     exactly; painted whole before it is shown. }
   FRoot.SetPixelBounds(MakeRectangle(0, 0, PixelWidth, PixelHeight));
@@ -376,6 +437,8 @@ begin
   FRoot := nil;
   FHints.Free;
   FHints := nil;
+  FCaret.Free;
+  FCaret := nil;
   { A pop-up still open (a context menu: the menu bar closed its own
     menus as it went) goes with the window rather than staying on the
     screen with nothing behind it. }
@@ -389,6 +452,20 @@ procedure TControlWindow.Paint(var Canvas: TCanvas; const Area: TRectangle);
 begin
   if FRoot <> nil then
     FRoot.PaintAll(Canvas);
+  if FCaret <> nil then
+    FCaret.Paint(Canvas);
+end;
+
+{ The control the pointer is captured for from now on; the one before
+  hears that it lost it. }
+procedure TControlWindow.SetPressed(Control: TControl);
+var
+  Previous: TControl;
+begin
+  Previous := FPressed;
+  FPressed := Control;
+  if (Previous <> nil) and (Previous <> Control) then
+    Previous.HandlePointerCaptureLost;
 end;
 
 procedure TControlWindow.BeforePaint;
@@ -412,7 +489,7 @@ begin
     now, or the moves after the pop-up closes would still go to that
     control rather than to the one under the pointer. }
   if Value <> nil then
-    FPressed := nil;
+    SetPressed(nil);
 end;
 
 procedure TControlWindow.FocusControl(Control: TControl);
@@ -425,9 +502,9 @@ begin
   Previous := FFocused;
   FFocused := Control;
   if Previous <> nil then
-    Previous.HandleFocusChanged;
+    Previous.HandleFocusLeft(Control);
   if Control <> nil then
-    Control.HandleFocusChanged;
+    Control.HandleFocusEntered(Previous);
   { A scrolling panel it is in brings it into view. }
   Ancestor := nil;
   if Control <> nil then
@@ -449,6 +526,7 @@ begin
   end;
   if FFocused <> nil then
     FFocused.Invalidate;
+  FCaret.SetWindowActive(Active);
   { Keys that went to another window in between do not count. }
   FAltPressedAlone := False;
   if (FMenuBar <> nil) and FMenuBar.InMenuMode then
@@ -458,17 +536,25 @@ end;
 type
   TControlArray = array of TControl;
 
-{ Every visible, enabled control that takes the focus, in tree order. }
+{ Every visible, enabled control that takes the focus and stops Tab, in
+  tree order, each parent's children in their tab order. }
 procedure CollectFocusable(Control: TControl; var List: TControlArray);
 var
   Index: LongInt;
+  Orders: TTabOrders;
+  Sequence: TChildIndexes;
 begin
   if not Control.Visible or not Control.Enabled then
     Exit;
-  if Control.CanFocus then
+  if Control.CanFocus and Control.StopsAtTab then
     Insert(Control, List, Length(List));
+  Orders := nil;
+  SetLength(Orders, Control.ChildCount);
   for Index := 0 to Control.ChildCount - 1 do
-    CollectFocusable(Control.Children[Index], List);
+    Orders[Index] := Control.Children[Index].TabOrder;
+  Sequence := TabSequence(Orders);
+  for Index := 0 to High(Sequence) do
+    CollectFocusable(Control.Children[Sequence[Index]], List);
 end;
 
 procedure TControlWindow.MoveFocus(Forward: Boolean);
@@ -808,6 +894,7 @@ end;
 procedure TControlWindow.KeyDown(Code, Character, Modifiers: LongWord);
 var
   Control: TControl;
+  Handled: Boolean;
 begin
   FHints.Dismiss;
   if HandleDragKey(Code) then
@@ -831,6 +918,13 @@ begin
   begin
     FMenuBar.HandleKeyDown(Code, Character, Modifiers);
     Exit;
+  end;
+  if Assigned(FOnKeyPreview) then
+  begin
+    Handled := False;
+    FOnKeyPreview(Self, Code, Character, Modifiers, Handled);
+    if Handled then
+      Exit;
   end;
   if RunAccelerator(Code, Modifiers) then
     Exit;
@@ -883,12 +977,23 @@ var
   Shape: LongWord;
 begin
   Shape := PointerArrow;
-  if Control <> nil then
+  if FPointerShapeOverride >= 0 then
+    Shape := LongWord(FPointerShapeOverride)
+  else if Control <> nil then
     Shape := Control.PointerShape;
   if Shape = FShownPointerShape then
     Exit;
   FShownPointerShape := Shape;
   SetPointerShape(Shape);
+end;
+
+procedure TControlWindow.SetPointerShapeOverride(Value: LongInt);
+begin
+  FPointerShapeOverride := Value;
+  if FHovered <> nil then
+    ShowPointerShapeOf(FHovered)
+  else
+    ShowPointerShapeOf(nil);
 end;
 
 procedure TControlWindow.PointerMove(X, Y: LongInt; Buttons: LongWord);
@@ -961,9 +1066,14 @@ begin
   if Target = nil then
     Exit;
   { It gets the pointer until the button is let go. }
-  FPressed := Target;
+  SetPressed(Target);
   SetCapture(True);
-  Target.HandlePointerDown(X, Y, Button);
+  FHost.ClickCount := CountClick(FClickCounter, Button, X, Y, UptimeMilliseconds, Scaled(DoubleClickDistance));
+  try
+    Target.HandlePointerDown(X, Y, Button);
+  finally
+    FHost.ClickCount := 0;
+  end;
 end;
 
 procedure TControlWindow.PointerUp(X, Y: LongInt; Button: LongWord);
@@ -998,12 +1108,27 @@ begin
   FHovered := nil;
 end;
 
+procedure TControlWindow.WheelAt(X, Y, Steps: LongInt; Axis: LongWord);
+begin
+  FPointerX := X;
+  FPointerY := Y;
+  inherited WheelAt(X, Y, Steps, Axis);
+end;
+
 procedure TControlWindow.Wheel(Steps: LongInt);
 begin
   if FHovered <> nil then
-    FHovered.HandleWheel(Steps)
+    FHovered.HandleWheelAt(FPointerX, FPointerY, Steps, False, HeldModifiers)
   else if FFocused <> nil then
-    FFocused.HandleWheel(Steps);
+    FFocused.HandleWheelAt(FPointerX, FPointerY, Steps, False, HeldModifiers);
+end;
+
+procedure TControlWindow.HorizontalWheel(Steps: LongInt);
+begin
+  if FHovered <> nil then
+    FHovered.HandleWheelAt(FPointerX, FPointerY, Steps, True, HeldModifiers)
+  else if FFocused <> nil then
+    FFocused.HandleWheelAt(FPointerX, FPointerY, Steps, True, HeldModifiers);
 end;
 
 function TControlWindow.SetIcon(Image: TImage): Boolean;

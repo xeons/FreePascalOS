@@ -290,3 +290,10 @@ def draw_crosshair(pen):
                            (middle - 1, middle + gap, middle + 1, middle + reach)):
         pen.polygon([(x0, y0), (x1, y0), (x1, y1), (x0, y1)])
         pen.outlined()
+
+
+@pointer('hidden', 0, 0)
+def draw_hidden(pen):
+    # No pointer at all (a video, a game drawing its own): nothing is
+    # drawn, every size stays clear.
+    pass

@@ -50,11 +50,12 @@ function FramePointerShape(Area: THitArea): LongWord;
 implementation
 
 uses
-  Windowing.Protocol;
+  Windowing.Protocol,
+  Server.CustomPointers;
 
 procedure SetPointerArea(Window: TServerWindow; Area: LongWord; const Bounds: TRectangle; Shape: LongWord);
 begin
-  if Shape >= PointerShapeCount then
+  if not IsKnownPointerShape(Shape) then
     Exit;
   if Area = 0 then
     Window.PointerShape := Shape

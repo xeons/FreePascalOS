@@ -72,11 +72,16 @@ type
     FUndo: TTextUndoHistory;
     FSelecting: Boolean;
     FAcceptTabs: Boolean;
+    FAcceptReturns: Boolean;
+    FMaximumLength: LongInt;
+    { The program is changing the text (AppendText): no limit applies. }
+    FProgramChange: Boolean;
     FReadOnly: Boolean;
     FModified: Boolean;
     { ReplaceAll's changes are shown once, at the end. }
     FBatchDepth: LongInt;
     FBatchEdited: Boolean;
+    function CharacterCount: LongInt;
     procedure ReplaceRange(const Start, Finish: TTextPosition; const Inserted: string; Kind: TTextChangeKind);
     procedure TextEdited;
     procedure TypeText(const Typed: string);
@@ -122,6 +127,15 @@ type
     { Replaces every match of Pattern in the text; how many. }
     function ReplaceAll(const Pattern, Replacement: string; MatchCase: Boolean): LongInt;
     property AcceptTabs: Boolean read FAcceptTabs write FAcceptTabs;
+    { Enter starts a new line (True unless set; False leaves it for the
+      window, its default button). }
+    property AcceptReturns: Boolean read FAcceptReturns write FAcceptReturns;
+    { The most characters typing or pasting may make it (0: no limit;
+      line breaks count one each). }
+    property MaximumLength: LongInt read FMaximumLength write FMaximumLength;
+    { Text added after the last line (a new line if it has line breaks),
+      as the program's change. }
+    procedure AppendText(const Added: string);
     property ReadOnly: Boolean read FReadOnly write FReadOnly;
     { The text was changed by the user since SetAllText (or since the
       program said otherwise). }
@@ -137,6 +151,8 @@ uses
   Windowing.Windows,
   Controls.Keys,
   Controls.Clipboard,
+  Controls.Text,
+  Windowing.PrimarySelection,
   Controls.SystemDrag;
 
 const
@@ -158,6 +174,7 @@ constructor TTextEdit.Create(AParent: TControl);
 begin
   inherited Create(AParent);
   FUndo := TTextUndoHistory.Create;
+  FAcceptReturns := True;
 end;
 
 destructor TTextEdit.Destroy;
@@ -201,6 +218,38 @@ begin
   Changed;
 end;
 
+function TTextEdit.CharacterCount: LongInt;
+var
+  Line: LongInt;
+begin
+  Result := 0;
+  for Line := 0 to FLines.Count - 1 do
+    Result := Result + LineLength(Line);
+  if FLines.Count > 1 then
+    Result := Result + FLines.Count - 1;
+end;
+
+procedure TTextEdit.AppendText(const Added: string);
+var
+  WasReadOnly: Boolean;
+  Last: LongInt;
+  Ending: TTextPosition;
+begin
+  WasReadOnly := FReadOnly;
+  FReadOnly := False;
+  FProgramChange := True;
+  try
+    Last := FLines.Count - 1;
+    if Last < 0 then
+      Last := 0;
+    Ending := MakePosition(Last, LineLength(Last));
+    ReplaceRange(Ending, Ending, Added, ChangeOther);
+  finally
+    FReadOnly := WasReadOnly;
+    FProgramChange := False;
+  end;
+end;
+
 procedure TTextEdit.ReplaceRange(const Start, Finish: TTextPosition; const Inserted: string;
   Kind: TTextChangeKind);
 var
@@ -209,6 +258,9 @@ begin
   if FReadOnly then
     Exit;
   Removed := TextBetween(Start, Finish);
+  if (FMaximumLength > 0) and not FProgramChange and
+     (CharacterCount - CharacterCountOf(Removed) + CharacterCountOf(Inserted) > FMaximumLength) then
+    Exit;
   if (Removed = '') and (Inserted = '') then
     Exit;
   FUndo.AddChange(Start, Removed, Inserted, Kind);
@@ -544,7 +596,7 @@ begin
     KeyDelete:
       DeleteForward;
   else
-    if IsEnterKey(Code) then
+    if IsEnterKey(Code) and FAcceptReturns then
       ReplaceSelection(#10)
     else if (Character = TabCharacter) and FAcceptTabs then
       TypeText(#9)
@@ -560,7 +612,17 @@ end;
 procedure TTextEdit.PointerDown(X, Y: LongInt; Button: LongWord);
 var
   Position: TTextPosition;
+  Pasted: string;
 begin
+  { The middle button pastes the primary selection where it is pressed. }
+  if (Button = ButtonMiddle) and not FReadOnly then
+  begin
+    Position := PositionAt(X, Y);
+    MoveCaret(Position.Line, Position.Column, False);
+    if ReadPrimarySelectionText(Pasted) and (Pasted <> '') then
+      ReplaceSelection(StringReplace(Pasted, #13, '', [rfReplaceAll]));
+    Exit;
+  end;
   if Button <> ButtonLeft then
     Exit;
   FSelecting := True;
@@ -582,6 +644,9 @@ end;
 
 procedure TTextEdit.PointerUp(X, Y: LongInt; Button: LongWord);
 begin
+  { What the pointer selected is the primary selection. }
+  if FSelecting and (Button = ButtonLeft) and HasSelection then
+    WritePrimarySelectionText(SelectedText);
   FSelecting := False;
   { Opened as the button is let go, so the release does not land on the
     menu. }

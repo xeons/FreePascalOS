@@ -54,6 +54,12 @@ uses
   and Tooltip. }
 procedure SetNotificationIcon(Client: TClient; Code: LongWord; Show: Boolean; Picture: LongWord;
   const Tooltip: string);
+{ The same with the program's own picture (NotificationPictureCustom):
+  Length bytes of DataFormatBgra in Section, closed here. }
+procedure SetNotificationIconWithPicture(Client: TClient; Code: LongWord; const Tooltip: string; Section: Int64;
+  Length: LongInt);
+{ RequestDescribeNotificationIcon from the shell: icon Number's picture. }
+procedure DescribeNotificationIcon(Client: TClient; Number: LongWord);
 { Client is going: so are its icons. }
 procedure ForgetClientNotificationIcons(Client: TClient);
 { Tells the shell (just registered) about every icon there is. }
@@ -66,8 +72,11 @@ function CarryOutNotificationRequest(Client: TClient; const Message: TWindowMess
 implementation
 
 uses
+  SysUtils,
   Abi.SystemCalls,
   Sys.Objects,
+  Drawing.Surfaces,
+  Server.PictureSections,
   Server.Shell;
 
 const
@@ -85,6 +94,10 @@ type
     Code: LongWord;
     Picture: LongWord;
     Tooltip: string;
+    { Its own picture (NotificationPictureCustom), and a number that
+      changes with it (told to the shell in Left). }
+    Image: TSurface;
+    ImageVersion: LongWord;
   end;
 
   TPendingNotification = record
@@ -120,6 +133,7 @@ begin
   Message.Flags := Icon.Picture;
   Message.Width := LongInt(Icon.Client.ProcessId);
   Message.Height := LongInt(Icon.Code);
+  Message.Left := LongInt(Icon.ImageVersion);
   SetMessageText(Message, Icon.Tooltip);
   SendToShell(Message);
 end;
@@ -128,6 +142,7 @@ end;
 procedure RemoveIcon(Index: LongInt);
 begin
   TellShell(Icons[Index], False);
+  FreeSurface(Icons[Index].Image);
   Icons[Index] := Icons[High(Icons)];
   SetLength(Icons, Length(Icons) - 1);
 end;
@@ -159,6 +174,62 @@ begin
   { Cut short to fit a message's text, as the shell will hear it. }
   Icons[Index].Tooltip := Copy(Tooltip, 1, TitleCapacity - 1);
   TellShell(Icons[Index], True);
+end;
+
+var
+  ImageVersions: LongWord;
+
+procedure SetNotificationIconWithPicture(Client: TClient; Code: LongWord; const Tooltip: string; Section: Int64;
+  Length: LongInt);
+var
+  Data: TBytes;
+  Picture: TSurface;
+  Index: LongInt;
+begin
+  if not ReadSectionBytes(Section, Length, 8 + MaximumNotificationPictureSide * MaximumNotificationPictureSide * 4,
+     Data) or not PictureFromBytes(Data, MaximumNotificationPictureSide, Picture) then
+    Exit;
+  SetNotificationIcon(Client, Code, True, NotificationPictureCustom, Tooltip);
+  Index := IndexOfIcon(Client, Code);
+  if Index < 0 then
+  begin
+    FreeSurface(Picture);
+    Exit;
+  end;
+  FreeSurface(Icons[Index].Image);
+  Icons[Index].Image := Picture;
+  Inc(ImageVersions);
+  Icons[Index].ImageVersion := ImageVersions;
+  TellShell(Icons[Index], True);
+end;
+
+procedure DescribeNotificationIcon(Client: TClient; Number: LongWord);
+var
+  Message: TWindowMessage;
+  Index: LongInt;
+  Section: Int64;
+begin
+  Message := NewMessage(EventNotificationIconDescribed, 0);
+  Section := -1;
+  for Index := 0 to High(Icons) do
+    if (Icons[Index].Number = Number) and (Icons[Index].Image.Pixels <> nil) then
+    begin
+      Section := SectionOfPixels(Icons[Index].Image);
+      if Section >= 0 then
+      begin
+        Message.Code := Number;
+        Message.Width := Icons[Index].Image.Width;
+        Message.Height := Icons[Index].Image.Height;
+      end;
+      Break;
+    end;
+  if Section >= 0 then
+  begin
+    SendMessage(Client.Channel, @Message, SizeOf(Message), [Section]);
+    CloseHandle(Section);
+  end
+  else
+    SendToClient(Client, Message);
 end;
 
 procedure ForgetClientNotificationIcons(Client: TClient);

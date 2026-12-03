@@ -43,6 +43,7 @@ interface
 uses
   Drawing.Rectangles,
   Drawing.Canvas,
+  Controls.CheckMarks,
   Controls.Base;
 
 type
@@ -50,7 +51,9 @@ type
   private
     FChecked: Boolean;
     FHot: Boolean;
+    FMarkOnRight: Boolean;
     procedure SetChecked(Value: Boolean);
+    procedure SetMarkOnRight(Value: Boolean);
   protected
     procedure PointerEnter; override;
     procedure PointerLeave; override;
@@ -72,12 +75,28 @@ type
     procedure ActivateMnemonic(Character: LongWord); override;
     function PreferredSize: TSize; override;
     property Checked: Boolean read FChecked write SetChecked;
+    { The box or circle after the text, at the right (False unless
+      set). }
+    property MarkOnRight: Boolean read FMarkOnRight write SetMarkOnRight;
   end;
 
+  { A box ticked or not, or with AllowMixed a third, mixed state (some
+    of what it stands for): a click goes from unticked to ticked to
+    mixed and round again. }
   TCheckBox = class(TToggle)
+  private
+    FAllowMixed: Boolean;
+    FMixed: Boolean;
+    function GetState: TCheckState;
+    procedure SetState(Value: TCheckState);
   protected
     procedure Paint(var Canvas: TCanvas); override;
     procedure Toggle; override;
+    procedure CheckedChanged; override;
+  public
+    property AllowMixed: Boolean read FAllowMixed write FAllowMixed;
+    { CheckMixed only when AllowMixed or set by the program. }
+    property State: TCheckState read GetState write SetState;
   end;
 
   TRadioButton = class(TToggle)
@@ -93,6 +112,7 @@ type
 implementation
 
 uses
+  Controls.ControlLooks,
   Abi.SystemCalls,
   Drawing.Colors,
   Drawing.Bevels,
@@ -103,7 +123,6 @@ uses
   Controls.Keys,
   Controls.Text,
   Controls.LayoutRules,
-  Controls.CheckMarks,
   Controls.Painting,
   Controls.OutlinedParts;
 
@@ -147,8 +166,19 @@ begin
 end;
 
 function TToggle.MarkBounds: TRectangle;
+var
+  Left: LongInt;
 begin
-  Result := MakeRectangle(0, (RectangleHeight(PixelBounds) - MarkSize) div 2, MarkSize, MarkSize);
+  Left := 0;
+  if FMarkOnRight xor RightToLeft then
+    Left := RectangleWidth(PixelBounds) - MarkSize;
+  Result := MakeRectangle(Left, (RectangleHeight(PixelBounds) - MarkSize) div 2, MarkSize, MarkSize);
+end;
+
+procedure TToggle.SetMarkOnRight(Value: Boolean);
+begin
+  FMarkOnRight := Value;
+  Invalidate;
 end;
 
 function TToggle.FocusRingBounds: TRectangle;
@@ -219,29 +249,67 @@ var
 begin
   TextLeft := MarkSize + Scaled(5);
   Box := MakeRectangle(TextLeft, 0, RectangleWidth(PixelBounds) - TextLeft, RectangleHeight(PixelBounds));
+  if FMarkOnRight xor RightToLeft then
+  begin
+    TextLeft := Scaled(2);
+    Box := MakeRectangle(TextLeft, 0, RectangleWidth(PixelBounds) - MarkSize - Scaled(5) - TextLeft,
+      RectangleHeight(PixelBounds));
+  end;
   if Enabled then
-    DrawMnemonicTextInBox(Canvas, ControlFace, Text, Box, AlignTextLeft, Theme.FaceText)
+    DrawStyledCaptionInBox(Canvas, ControlFace, OwnFont.Styles, ReadingText(Text), Box, MirroredAlignment(AlignTextLeft), FaceTextColor)
   else
     DrawDisabledMnemonicText(Canvas, ControlFace, Text, Box.Left, (RectangleHeight(Box) - TextHeight(ControlFace)) div 2);
   if Focused and not Theme.OutlinedLook then
     DrawFocusFrame(Canvas, MakeRectangle(TextLeft - Scaled(2), (RectangleHeight(Box) - TextHeight(ControlFace)) div 2 - 1,
-      MnemonicTextWidth(ControlFace, Text) + Scaled(4), TextHeight(ControlFace) + 2), Theme.FaceText);
+      MnemonicTextWidth(ControlFace, Text) + Scaled(4), TextHeight(ControlFace) + 2), FaceTextColor);
 end;
 
 procedure TCheckBox.Toggle;
 begin
-  Checked := not Checked;
+  { Unticked, ticked, mixed (if allowed), unticked again. }
+  if FMixed then
+    State := CheckUnchecked
+  else if Checked and FAllowMixed then
+    State := CheckMixed
+  else
+    Checked := not Checked;
+end;
+
+procedure TCheckBox.CheckedChanged;
+begin
+  FMixed := False;
+end;
+
+function TCheckBox.GetState: TCheckState;
+begin
+  if FMixed then
+    Result := CheckMixed
+  else if Checked then
+    Result := CheckChecked
+  else
+    Result := CheckUnchecked;
+end;
+
+procedure TCheckBox.SetState(Value: TCheckState);
+begin
+  if Value = GetState then
+    Exit;
+  if Value = CheckMixed then
+  begin
+    { Mixed counts as not ticked for Checked. }
+    if Checked then
+      Checked := False;
+    FMixed := True;
+    Invalidate;
+    Changed;
+  end
+  else
+    Checked := Value = CheckChecked;
 end;
 
 procedure TCheckBox.Paint(var Canvas: TCanvas);
-const
-  States: array[Boolean] of TCheckState = (CheckUnchecked, CheckChecked);
-var
-  Size: LongInt;
 begin
-  Size := MarkSize;
-  DrawCheckMarkHot(Canvas, MakeRectangle(0, (RectangleHeight(PixelBounds) - Size) div 2, Size, Size), States[Checked],
-    Enabled, Hot);
+  DrawCheckMarkHot(Canvas, MarkBounds, State, Enabled, Hot);
   PaintText(Canvas);
 end;
 
@@ -316,7 +384,7 @@ var
   Size: LongInt;
 begin
   Size := MarkSize;
-  Mark := MakeRectangle(0, (RectangleHeight(PixelBounds) - Size) div 2, Size, Size);
+  Mark := MarkBounds;
   if Theme.OutlinedLook then
   begin
     PaintOutlinedCircle(Canvas, Mark);

@@ -39,6 +39,7 @@ uses
   Drawing.Canvas,
   Drawing.Rectangles,
   Controls.Base,
+  Controls.OrientedPainting,
   Controls.Timers;
 
 type
@@ -58,6 +59,14 @@ type
     procedure PaintBlocks(const Canvas: TCanvas; const Well: TRectangle);
     procedure PaintStripes(const Canvas: TCanvas; const Well: TRectangle);
     procedure PaintOutlined(var Canvas: TCanvas; const Box: TRectangle);
+    procedure PaintAlong(var Canvas: TCanvas; Length, Breadth: LongInt);
+  private
+    FVertical: Boolean;
+    FReversed: Boolean;
+    FShowsText: Boolean;
+    procedure SetVertical(Value: Boolean);
+    procedure SetReversed(Value: Boolean);
+    procedure SetShowsText(Value: Boolean);
   protected
     procedure Paint(var Canvas: TCanvas); override;
   public
@@ -69,11 +78,20 @@ type
     property Position: LongInt read FPosition write SetPosition;
     { Moving stripes instead of blocks (Position is not shown). }
     property Marquee: Boolean read FMarquee write SetMarquee;
+    { Standing upright, filling from the bottom up (from the top down if
+      Reversed too); Reversed alone fills from the right. }
+    property Vertical: Boolean read FVertical write SetVertical;
+    property Reversed: Boolean read FReversed write SetReversed;
+    { The percentage written across it. }
+    property ShowsText: Boolean read FShowsText write SetShowsText;
   end;
 
 implementation
 
 uses
+  SysUtils,
+  Controls.Text,
+  Controls.ControlLooks,
   Drawing.Colors,
   Drawing.Bevels,
   Windowing.Theme,
@@ -103,6 +121,13 @@ begin
   if Width <= 0 then
     Width := DefaultProgressWidth;
   Result := MakeSize(Width, ProgressHeight);
+  if FVertical then
+  begin
+    Width := RectangleHeight(Bounds);
+    if Width <= 0 then
+      Width := DefaultProgressWidth;
+    Result := MakeSize(ProgressHeight, Width);
+  end;
 end;
 
 constructor TProgressBar.Create(AParent: TControl);
@@ -249,12 +274,47 @@ begin
     Theme.AccentHot, Theme.Accent);
 end;
 
+procedure TProgressBar.SetVertical(Value: Boolean);
+begin
+  FVertical := Value;
+  Invalidate;
+  if AutoSize and (Parent <> nil) then
+    Parent.RequestLayout;
+end;
+
+procedure TProgressBar.SetReversed(Value: Boolean);
+begin
+  FReversed := Value;
+  Invalidate;
+end;
+
+procedure TProgressBar.SetShowsText(Value: Boolean);
+begin
+  FShowsText := Value;
+  Invalidate;
+end;
+
 procedure TProgressBar.Paint(var Canvas: TCanvas);
+var
+  Percent: LongInt;
+begin
+  PaintOriented(Canvas, RectangleWidth(PixelBounds), RectangleHeight(PixelBounds), FVertical, FVertical xor FReversed,
+    @PaintAlong);
+  if not FShowsText or FMarquee then
+    Exit;
+  Percent := 0;
+  if FMaximum > FMinimum then
+    Percent := Int64(FPosition - FMinimum) * 100 div (FMaximum - FMinimum);
+  DrawStyledTextInBox(Canvas, ControlFace, OwnFont.Styles, IntToStr(Percent) + '%', MakeRectangle(0, 0,
+    RectangleWidth(PixelBounds), RectangleHeight(PixelBounds)), AlignTextCenter, FaceTextColor);
+end;
+
+procedure TProgressBar.PaintAlong(var Canvas: TCanvas; Length, Breadth: LongInt);
 var
   Box: TRectangle;
   Well: TRectangle;
 begin
-  Box := MakeRectangle(0, 0, RectangleWidth(PixelBounds), RectangleHeight(PixelBounds));
+  Box := MakeRectangle(0, 0, Length, Breadth);
   if Theme.OutlinedLook then
   begin
     PaintOutlined(Canvas, Box);

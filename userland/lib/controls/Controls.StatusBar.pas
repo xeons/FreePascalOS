@@ -28,6 +28,11 @@
   with the panels separated by etched lines and a size grip at the
   right. Panel widths are logical units; the last one takes what is
   left.
+
+  Each panel's text is aligned as it says (PanelAlignment), or the
+  program draws the panel (OnDrawPanel); the bar may show one text
+  across it instead of its panels (ShowsSimpleText, SimpleText) and
+  leave out its size grip (ShowsSizeGrip).
 }
 unit Controls.StatusBar;
 
@@ -37,14 +42,33 @@ unit Controls.StatusBar;
 interface
 
 uses
+  Drawing.Rectangles,
   Drawing.Canvas,
-  Controls.Base;
+  Controls.Base,
+  Controls.Text;
 
 type
+  TStatusBar = class;
+  { Draws panel Index in Box (the bar's pixels). }
+  TStatusPanelDrawEvent = procedure(Sender: TStatusBar; var Canvas: TCanvas; Index: LongInt;
+    const Box: TRectangle) of object;
+
   TStatusBar = class(TControl)
   private
     FTexts: array of string;
     FWidths: array of LongInt;
+    FAlignments: array of THorizontalAlignment;
+    FShowsSimpleText: Boolean;
+    FSimpleText: string;
+    FShowsSizeGrip: Boolean;
+    FOnDrawPanel: TStatusPanelDrawEvent;
+    function GetPanelCount: LongInt;
+    function GetPanelAlignment(Index: LongInt): THorizontalAlignment;
+    procedure SetPanelAlignment(Index: LongInt; Value: THorizontalAlignment);
+    procedure SetShowsSimpleText(Value: Boolean);
+    procedure SetSimpleText(const Value: string);
+    procedure SetShowsSizeGrip(Value: Boolean);
+    procedure PaintPanelContent(var Canvas: TCanvas; Index: LongInt; const Box: TRectangle);
     function GetPanelText(Index: LongInt): string;
     procedure SetPanelText(Index: LongInt; const Value: string);
     procedure PaintSunkenPanels(var Canvas: TCanvas);
@@ -58,16 +82,23 @@ type
     procedure SetPanels(const Widths: array of LongInt);
     function PreferredSize: TSize; override;
     property PanelText[Index: LongInt]: string read GetPanelText write SetPanelText;
+    property PanelCount: LongInt read GetPanelCount;
+    property PanelAlignment[Index: LongInt]: THorizontalAlignment read GetPanelAlignment write SetPanelAlignment;
+    { The panel at X (its pixels), or -1. }
+    function PanelAt(X: LongInt): LongInt;
+    property ShowsSimpleText: Boolean read FShowsSimpleText write SetShowsSimpleText;
+    property SimpleText: string read FSimpleText write SetSimpleText;
+    { The size grip shows where the theme draws one (True unless set). }
+    property ShowsSizeGrip: Boolean read FShowsSizeGrip write SetShowsSizeGrip;
+    property OnDrawPanel: TStatusPanelDrawEvent read FOnDrawPanel write FOnDrawPanel;
   end;
 
 implementation
 
 uses
-  Drawing.Rectangles,
   Drawing.Bevels,
   Windowing.Theme,
   Windowing.Connection,
-  Controls.Text,
   Controls.LayoutRules,
   Controls.Painting,
   Controls.OutlinedParts;
@@ -77,6 +108,7 @@ begin
   inherited Create(AParent);
   SetBounds(0, 0, 0, 20);
   Align := AlignBottom;
+  FShowsSizeGrip := True;
   SetPanels([0]);
 end;
 
@@ -115,6 +147,7 @@ var
 begin
   SetLength(FWidths, System.Length(Widths));
   SetLength(FTexts, System.Length(Widths));
+  SetLength(FAlignments, System.Length(Widths));
   for Index := 0 to High(Widths) do
     FWidths[Index] := Widths[Index];
   Invalidate;
@@ -135,9 +168,78 @@ begin
   Invalidate;
 end;
 
+function TStatusBar.GetPanelCount: LongInt;
+begin
+  Result := System.Length(FWidths);
+end;
+
+function TStatusBar.GetPanelAlignment(Index: LongInt): THorizontalAlignment;
+begin
+  if (Index < 0) or (Index > High(FAlignments)) then
+    Exit(AlignTextLeft);
+  Result := FAlignments[Index];
+end;
+
+procedure TStatusBar.SetPanelAlignment(Index: LongInt; Value: THorizontalAlignment);
+begin
+  if (Index < 0) or (Index > High(FAlignments)) then
+    Exit;
+  FAlignments[Index] := Value;
+  Invalidate;
+end;
+
+procedure TStatusBar.SetShowsSimpleText(Value: Boolean);
+begin
+  FShowsSimpleText := Value;
+  Invalidate;
+end;
+
+procedure TStatusBar.SetSimpleText(const Value: string);
+begin
+  FSimpleText := Value;
+  Invalidate;
+end;
+
+procedure TStatusBar.SetShowsSizeGrip(Value: Boolean);
+begin
+  FShowsSizeGrip := Value;
+  Invalidate;
+end;
+
+function TStatusBar.PanelAt(X: LongInt): LongInt;
+var
+  Index: LongInt;
+  Left: LongInt;
+  Width: LongInt;
+begin
+  Result := -1;
+  if FShowsSimpleText then
+    Exit;
+  Left := 0;
+  for Index := 0 to High(FWidths) do
+  begin
+    Width := PanelWidth(Index, Left);
+    if (X >= Left) and (X < Left + Width) then
+      Exit(Index);
+    Left := Left + Width;
+  end;
+end;
+
+{ A panel's text in Box, or what the program draws there; Index -1 is
+  the simple text. }
+procedure TStatusBar.PaintPanelContent(var Canvas: TCanvas; Index: LongInt; const Box: TRectangle);
+begin
+  if Index < 0 then
+    DrawTextInBox(Canvas, ControlFace, FSimpleText, Box, AlignTextLeft, FaceTextColor)
+  else if Assigned(FOnDrawPanel) then
+    FOnDrawPanel(Self, Canvas, Index, Box)
+  else
+    DrawTextInBox(Canvas, ControlFace, FTexts[Index], Box, FAlignments[Index], FaceTextColor);
+end;
+
 procedure TStatusBar.Paint(var Canvas: TCanvas);
 begin
-  FillRectangle(Canvas, MakeRectangle(0, 0, RectangleWidth(PixelBounds), RectangleHeight(PixelBounds)), Theme.Face);
+  FillRectangle(Canvas, MakeRectangle(0, 0, RectangleWidth(PixelBounds), RectangleHeight(PixelBounds)), FaceColor);
   if Theme.StatusBarEtched then
     PaintEtched(Canvas)
   else
@@ -154,14 +256,20 @@ var
   Gap: LongInt;
 begin
   Gap := Scaled(2);
+  if FShowsSimpleText then
+  begin
+    Panel := MakeRectangle(0, Gap, RectangleWidth(PixelBounds) - Gap, RectangleHeight(PixelBounds) - Gap);
+    DrawSunkenEdge(Canvas, Panel);
+    PaintPanelContent(Canvas, -1, InflateRectangle(Panel, -Scaled(3)));
+    Exit;
+  end;
   Left := 0;
   for Index := 0 to High(FWidths) do
   begin
     Width := PanelWidth(Index, Left);
     Panel := MakeRectangle(Left, Gap, Width - Gap, RectangleHeight(PixelBounds) - Gap);
     DrawSunkenEdge(Canvas, Panel);
-    DrawTextInBox(Canvas, ControlFace, FTexts[Index], InflateRectangle(Panel, -Scaled(3)), AlignTextLeft,
-      Theme.FaceText);
+    PaintPanelContent(Canvas, Index, InflateRectangle(Panel, -Scaled(3)));
     Left := Left + Width;
   end;
 end;
@@ -184,6 +292,16 @@ begin
   else
     DrawSunkenEdge(Canvas, Strip);
   Grip := Scaled(14);
+  if not FShowsSizeGrip then
+    Grip := 0;
+  if FShowsSimpleText then
+  begin
+    PaintPanelContent(Canvas, -1, MakeRectangle(Scaled(5), Strip.Top, RectangleWidth(Strip) - Scaled(8) - Grip,
+      RectangleHeight(Strip)));
+    if FShowsSizeGrip then
+      DrawSizeGrip(Canvas, InflateRectangle(Strip, -BevelLine));
+    Exit;
+  end;
   Left := 0;
   for Index := 0 to High(FWidths) do
   begin
@@ -193,11 +311,12 @@ begin
       Panel.Right := Panel.Right - Grip;
     if Index > 0 then
       DrawEtchedVerticalLine(Canvas, Left, Strip.Top + Scaled(3), Strip.Bottom - Scaled(3));
-    DrawTextInBox(Canvas, ControlFace, FTexts[Index], MakeRectangle(Panel.Left + Scaled(5), Panel.Top,
-      RectangleWidth(Panel) - Scaled(8), RectangleHeight(Panel)), AlignTextLeft, Theme.FaceText);
+    PaintPanelContent(Canvas, Index, MakeRectangle(Panel.Left + Scaled(5), Panel.Top,
+      RectangleWidth(Panel) - Scaled(8), RectangleHeight(Panel)));
     Left := Left + Width;
   end;
-  DrawSizeGrip(Canvas, InflateRectangle(Strip, -BevelLine));
+  if FShowsSizeGrip then
+    DrawSizeGrip(Canvas, InflateRectangle(Strip, -BevelLine));
 end;
 
 { Pixels: panel Index's width, starting at Left (the last takes the

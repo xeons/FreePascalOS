@@ -51,15 +51,20 @@ unit Controls.Buttons;
 interface
 
 uses
+  Drawing.Colors,
   Drawing.Rectangles,
   Drawing.Canvas,
   Controls.Base,
+  Controls.ImageList,
   Controls.Menus;
 
 type
   { How a button looks: as it is, lit under the pointer, or held down. }
   TButtonLook = (ButtonLookNormal, ButtonLookHot, ButtonLookPressed);
   TButtonKind = (ButtonPush, ButtonSplit, ButtonDropDown);
+  { Where a button's picture is: before its text, after it, above or
+    below it. }
+  TPictureLayout = (PictureBeforeText, PictureAfterText, PictureAboveText, PictureBelowText);
 
   TButton = class(TControl)
   private
@@ -71,6 +76,19 @@ type
     FKind: TButtonKind;
     FDropDownMenu: TMenuItem;
     FOnDropDownChoose: TMenuItemEvent;
+    FStaysDown: Boolean;
+    FDown: Boolean;
+    FImages: TImageList;
+    FImageIndex: LongInt;
+    FPictureSize: LongInt;
+    FPictureLayout: TPictureLayout;
+    FPictureSpacing: LongInt;
+    procedure SetDown(Value: Boolean);
+    procedure SetImages(Value: TImageList);
+    procedure SetImageIndex(Value: LongInt);
+    procedure SetPictureLayout(Value: TPictureLayout);
+    function HasPicture: Boolean;
+    procedure PaintContent(var Canvas: TCanvas; const Box: TRectangle; TextColor: TColor);
     procedure SetIsDefault(Value: Boolean);
     procedure SetFlat(Value: Boolean);
     procedure SetKind(Value: TButtonKind);
@@ -106,6 +124,20 @@ type
       OnClick). }
     property DropDownMenu: TMenuItem read FDropDownMenu write FDropDownMenu;
     property OnDropDownChoose: TMenuItemEvent read FOnDropDownChoose write FOnDropDownChoose;
+    { A toggle button: each click (or Space) presses it in or lets it
+      out (Down), announced as a change (OnChange) besides the click. }
+    property StaysDown: Boolean read FStaysDown write FStaysDown;
+    { Drawn pressed in (a toggle button that is on). }
+    property Down: Boolean read FDown write SetDown;
+    { A picture beside its text: Images[ImageIndex] (the list is shared,
+      not owned; -1, the default: none), PictureSize logical units square
+      (16 unless set), placed by PictureLayout, PictureSpacing from the
+      text. }
+    property Images: TImageList read FImages write SetImages;
+    property ImageIndex: LongInt read FImageIndex write SetImageIndex;
+    property PictureSize: LongInt read FPictureSize write FPictureSize;
+    property PictureLayout: TPictureLayout read FPictureLayout write SetPictureLayout;
+    property PictureSpacing: LongInt read FPictureSpacing write FPictureSpacing;
   end;
 
 { The pressed or raised look of a button in Box. }
@@ -120,8 +152,8 @@ procedure DrawFlatButtonFace(const Canvas: TCanvas; const Box: TRectangle; Look:
 implementation
 
 uses
+  Controls.ControlLooks,
   Abi.SystemCalls,
-  Drawing.Colors,
   Drawing.Bevels,
   Windowing.Theme,
   Windowing.Connection,
@@ -211,6 +243,9 @@ constructor TButton.Create(AParent: TControl);
 begin
   inherited Create(AParent);
   CanFocus := True;
+  FImageIndex := -1;
+  FPictureSize := 16;
+  FPictureSpacing := 4;
 end;
 
 procedure TButton.SetIsDefault(Value: Boolean);
@@ -248,10 +283,110 @@ end;
 
 { Held with the pointer on it: pressed; under the pointer (and not held
   elsewhere): lit. }
+procedure TButton.SetImages(Value: TImageList);
+begin
+  FImages := Value;
+  Invalidate;
+  if AutoSize and (Parent <> nil) then
+    Parent.RequestLayout;
+end;
+
+procedure TButton.SetImageIndex(Value: LongInt);
+begin
+  FImageIndex := Value;
+  Invalidate;
+  if AutoSize and (Parent <> nil) then
+    Parent.RequestLayout;
+end;
+
+procedure TButton.SetPictureLayout(Value: TPictureLayout);
+begin
+  FPictureLayout := Value;
+  Invalidate;
+end;
+
+function TButton.HasPicture: Boolean;
+begin
+  Result := (FImages <> nil) and FImages.ValidIndex(FImageIndex);
+end;
+
+{ The picture and the text, together in the middle of Box. }
+procedure TButton.PaintContent(var Canvas: TCanvas; const Box: TRectangle; TextColor: TColor);
+var
+  Picture: LongInt;
+  Spacing: LongInt;
+  TextWide: LongInt;
+  TextHigh: LongInt;
+  Left: LongInt;
+  Top: LongInt;
+  PictureBox: TRectangle;
+  TextBox: TRectangle;
+  State: TImageDrawState;
+begin
+  Picture := Scaled(FPictureSize);
+  Spacing := Scaled(FPictureSpacing);
+  TextWide := MnemonicTextWidth(ControlFace, Text);
+  TextHigh := TextHeight(ControlFace);
+  if Text = '' then
+    Spacing := 0;
+  if FPictureLayout in [PictureBeforeText, PictureAfterText] then
+  begin
+    Left := Box.Left + (RectangleWidth(Box) - Picture - Spacing - TextWide) div 2;
+    Top := Box.Top + (RectangleHeight(Box) - Picture) div 2;
+    if FPictureLayout = PictureBeforeText then
+    begin
+      PictureBox := MakeRectangle(Left, Top, Picture, Picture);
+      TextBox := MakeRectangle(Left + Picture + Spacing, Box.Top, TextWide + 1, RectangleHeight(Box));
+    end
+    else
+    begin
+      TextBox := MakeRectangle(Left, Box.Top, TextWide + 1, RectangleHeight(Box));
+      PictureBox := MakeRectangle(Left + TextWide + Spacing, Top, Picture, Picture);
+    end;
+  end
+  else
+  begin
+    Top := Box.Top + (RectangleHeight(Box) - Picture - Spacing - TextHigh) div 2;
+    Left := Box.Left + (RectangleWidth(Box) - Picture) div 2;
+    if FPictureLayout = PictureAboveText then
+    begin
+      PictureBox := MakeRectangle(Left, Top, Picture, Picture);
+      TextBox := MakeRectangle(Box.Left, Top + Picture + Spacing, RectangleWidth(Box), TextHigh);
+    end
+    else
+    begin
+      TextBox := MakeRectangle(Box.Left, Top, RectangleWidth(Box), TextHigh);
+      PictureBox := MakeRectangle(Left, Top + TextHigh + Spacing, Picture, Picture);
+    end;
+  end;
+  State := ImageDrawNormal;
+  if not Enabled then
+    State := ImageDrawDisabled;
+  FImages.DrawInBox(Canvas, FImageIndex, PictureBox, State);
+  if Text = '' then
+    Exit;
+  if Enabled then
+    DrawStyledCaptionInBox(Canvas, ControlFace, OwnFont.Styles, ReadingText(Text), TextBox, AlignTextCenter, TextColor)
+  else
+    DrawDisabledMnemonicText(Canvas, ControlFace, Text, TextBox.Left + (RectangleWidth(TextBox) - TextWide) div 2,
+      TextBox.Top + (RectangleHeight(TextBox) - TextHigh) div 2);
+end;
+
+procedure TButton.SetDown(Value: Boolean);
+begin
+  if FDown = Value then
+    Exit;
+  FDown := Value;
+  Invalidate;
+  Changed;
+end;
+
 function TButton.CurrentLook: TButtonLook;
 begin
   Result := ButtonLookNormal;
-  if FHeld then
+  if FDown then
+    Result := ButtonLookPressed
+  else if FHeld then
   begin
     if FPointerInside then
       Result := ButtonLookPressed;
@@ -297,8 +432,10 @@ begin
     DrawArrowGlyph(Canvas, OffsetRectangle(ArrowBox, Shift, Shift), ArrowDown, Scaled(4), ArrowColor);
     TextBox.Right := ArrowBox.Left - Scaled(2);
   end;
-  if Enabled then
-    DrawMnemonicTextInBox(Canvas, ControlFace, Text, TextBox, AlignTextCenter, TextColor)
+  if HasPicture then
+    PaintContent(Canvas, TextBox, TextColor)
+  else if Enabled then
+    DrawStyledCaptionInBox(Canvas, ControlFace, OwnFont.Styles, Text, TextBox, AlignTextCenter, TextColor)
   else
     DrawDisabledMnemonicText(Canvas, ControlFace, Text, TextBox.Left + (RectangleWidth(TextBox) -
       MnemonicTextWidth(ControlFace, Text)) div 2, TextBox.Top + (RectangleHeight(TextBox) - TextHeight(ControlFace)) div 2);
@@ -340,11 +477,23 @@ var
   Height: LongInt;
 begin
   Width := PixelsToLogicalCeiling(MnemonicTextWidth(ControlFace, Text)) + ButtonTextRoomAcross;
+  Height := PixelsToLogicalCeiling(TextHeight(ControlFace)) + ButtonTextRoomDown;
+  if HasPicture and (FPictureLayout in [PictureBeforeText, PictureAfterText]) then
+  begin
+    Width := Width + FPictureSize + FPictureSpacing;
+    if FPictureSize + ButtonTextRoomDown > Height then
+      Height := FPictureSize + ButtonTextRoomDown;
+  end
+  else if HasPicture then
+  begin
+    Height := Height + FPictureSize + FPictureSpacing;
+    if FPictureSize + ButtonTextRoomAcross > Width then
+      Width := FPictureSize + ButtonTextRoomAcross;
+  end;
   if FKind <> ButtonPush then
     Width := Width + ArrowPartWidth;
   if Width < MinimumButtonWidth then
     Width := MinimumButtonWidth;
-  Height := PixelsToLogicalCeiling(TextHeight(ControlFace)) + ButtonTextRoomDown;
   if Height < MinimumButtonHeight then
     Height := MinimumButtonHeight;
   Result := MakeSize(Width, Height);
@@ -415,8 +564,11 @@ begin
     Exit;
   FHeld := False;
   Invalidate;
-  if Inside(X, Y) then
-    Click;
+  if not Inside(X, Y) then
+    Exit;
+  if FStaysDown then
+    Down := not FDown;
+  Click;
 end;
 
 function TButton.MatchesMnemonic(Character: LongWord): Boolean;
@@ -429,7 +581,11 @@ begin
   if FKind = ButtonDropDown then
     DropDown
   else
+  begin
+    if FStaysDown then
+      Down := not FDown;
     Click;
+  end;
 end;
 
 function TButton.KeyDown(Code, Character, Modifiers: LongWord): Boolean;

@@ -27,8 +27,18 @@
   sized absolutely, automatically and by percent, with spans, and free
   cells found as the table grows (Controls.TableArrangement), and split
   containers' minimum sizes and fixed panels and scrolling panels' bars
-  (Controls.SplitRules). Every check prints a line; the exit code is 1
-  if any failed.
+  (Controls.SplitRules). Then what the controls give a toolkit laid
+  over them: the Tab order (Controls.TabOrdering), scroll ranges and
+  actions (Controls.ScrollInfo), what edit boxes let through
+  (Controls.TextFilters), and from libwindowing frames, title buttons,
+  border styles, size limits and displays (Windowing.WindowGeometry)
+  and click counting and the caret's blink (Windowing.InputMetrics);
+  turned and mirrored controls and tabs at a side
+  (Controls.Orientation), right-to-left text in visual order
+  (Controls.BidiText), MDI children tiled, cascaded and lined up
+  (Controls.MdiArrangement), and file dialogs' filter lists and quoted
+  names (Controls.FileNames).
+  Every check prints a line; the exit code is 1 if any failed.
 
   This is a host tool, built with the normal Free Pascal runtime library.
 }
@@ -40,6 +50,16 @@ program ControlsTest;
 uses
   SysUtils,
   Drawing.Rectangles,
+  Windowing.Protocol,
+  Windowing.WindowGeometry,
+  Windowing.InputMetrics,
+  Controls.TabOrdering,
+  Controls.ScrollInfo,
+  Controls.TextFilters,
+  Controls.Orientation,
+  Controls.BidiText,
+  Controls.MdiArrangement,
+  Controls.FileNames,
   Controls.LayoutRules,
   Controls.FlowArrangement,
   Controls.TableArrangement,
@@ -365,7 +385,303 @@ begin
   CheckNumber('scrolling: a control in view stays', ScrollPositionToShow(50, 100, 60, 20), 50);
 end;
 
+function SequenceText(const Sequence: TChildIndexes): string;
+var
+  Index: LongInt;
 begin
+  Result := '';
+  for Index := 0 to High(Sequence) do
+  begin
+    if Index > 0 then
+      Result := Result + ',';
+    Result := Result + IntToStr(Sequence[Index]);
+  end;
+end;
+
+function Orders(const Values: array of LongInt): TTabOrders;
+var
+  Index: LongInt;
+begin
+  Result := nil;
+  SetLength(Result, Length(Values));
+  for Index := 0 to High(Values) do
+    Result[Index] := Values[Index];
+end;
+
+procedure CheckText(const Name, Got, Expected: string);
+begin
+  if Got <> Expected then
+    WriteLn('[controls]   got "', Got, '", expected "', Expected, '"');
+  Check(Name, Got = Expected);
+end;
+
+procedure TestTabOrder;
+begin
+  CheckText('tab order: none set is the order made', SequenceText(TabSequence(Orders([-1, -1, -1]))), '0,1,2');
+  CheckText('tab order: numbers given put the children in that order', SequenceText(TabSequence(Orders([2, 0, 1]))),
+    '1,2,0');
+  CheckText('tab order: equal places keep the order made', SequenceText(TabSequence(Orders([1, 1, 0]))), '2,0,1');
+  CheckText('tab order: a child without a number keeps its index as its place',
+    SequenceText(TabSequence(Orders([5, -1, 0]))), '2,1,0');
+  CheckText('tab order: no children', SequenceText(TabSequence(Orders([]))), '');
+end;
+
+procedure TestScrollInfo;
+var
+  Info: TScrollInfo;
+begin
+  Info := MakeScrollInfo(0, 100, 10, 95);
+  CheckNumber('scroll info: the position is kept to the last page', Info.Position, 90);
+  CheckNumber('scroll info: the track position follows', Info.TrackPosition, 90);
+  CheckNumber('scroll info: the highest position', HighestScrollPosition(Info), 90);
+  Check('scroll info: content longer than the page needs scrolling', ScrollIsNeeded(Info));
+  Info := MakeScrollInfo(0, 10, 20, 5);
+  CheckNumber('scroll info: everything shows, the position is the minimum', Info.Position, 0);
+  Check('scroll info: content that fits needs no scrolling', not ScrollIsNeeded(Info));
+  Info := MakeScrollInfo(10, 5, -3, 0);
+  CheckNumber('scroll info: a maximum below the minimum is the minimum', Info.Maximum, 10);
+  CheckNumber('scroll info: a negative page is none', Info.PageSize, 0);
+  CheckNumber('scroll info: a position below the minimum is the minimum', Info.Position, 10);
+  Info := ScrollInfoFromInclusive(0, 99, 10, 50);
+  CheckNumber('scroll info: an inclusive maximum is one before the end', Info.Maximum, 100);
+  CheckNumber('scroll info: and back', InclusiveMaximum(Info), 99);
+  CheckNumber('scroll action: a line forward', NextScrollPosition(Info, ScrollLineForward, 3, 0), 53);
+  CheckNumber('scroll action: a line back', NextScrollPosition(Info, ScrollLineBack, 3, 0), 47);
+  CheckNumber('scroll action: a page forward', NextScrollPosition(Info, ScrollPageForward, 3, 0), 60);
+  CheckNumber('scroll action: a page back', NextScrollPosition(Info, ScrollPageBack, 3, 0), 40);
+  CheckNumber('scroll action: the thumb tracked', NextScrollPosition(Info, ScrollThumbTrack, 3, 70), 70);
+  CheckNumber('scroll action: the thumb past the end stops at it', NextScrollPosition(Info, ScrollThumbPosition, 3, 500),
+    90);
+  CheckNumber('scroll action: to the start', NextScrollPosition(Info, ScrollToStart, 3, 0), 0);
+  CheckNumber('scroll action: to the end', NextScrollPosition(Info, ScrollToEnd, 3, 0), 90);
+  CheckNumber('scroll action: ended leaves the position', NextScrollPosition(Info, ScrollEnded, 3, 0), 50);
+  Info := MakeScrollInfo(0, 100, 0, 50);
+  CheckNumber('scroll action: a page of none still moves one', NextScrollPosition(Info, ScrollPageForward, 3, 0), 51);
+end;
+
+procedure TestTextFilters;
+begin
+  CheckText('text filters: upper case, ASCII', ApplyCharacterCase('abc xyz 12', CaseUpper), 'ABC XYZ 12');
+  CheckText('text filters: lower case, ASCII', ApplyCharacterCase('ABC Xyz', CaseLower), 'abc xyz');
+  CheckText('text filters: upper case, Latin-1', ApplyCharacterCase(#$C3#$A9't'#$C3#$A9, CaseUpper),
+    #$C3#$89'T'#$C3#$89);
+  CheckText('text filters: lower case, Latin Extended-A', ApplyCharacterCase(#$C5#$81#$C3#$93'DZ', CaseLower),
+    #$C5#$82#$C3#$B3'dz');
+  CheckText('text filters: upper case, Greek and its final sigma', ApplyCharacterCase(#$CE#$BB#$CF#$82, CaseUpper),
+    #$CE#$9B#$CE#$A3);
+  CheckText('text filters: lower case, Cyrillic', ApplyCharacterCase(#$D0#$9F#$D0#$81, CaseLower),
+    #$D0#$BF#$D1#$91);
+  CheckText('text filters: y with diaeresis to upper case', ApplyCharacterCase(#$C3#$BF, CaseUpper), #$C5#$B8);
+  CheckText('text filters: as typed leaves the text', ApplyCharacterCase('MiXeD', CaseAsTyped), 'MiXeD');
+  CheckText('text filters: a stray byte passes', ApplyCharacterCase('a'#$FF'b', CaseUpper), 'A'#$FF'B');
+  CheckText('text filters: digits kept', KeepDigits('a1b2-3.4'), '1234');
+  CheckText('text filters: characters kept, not bytes', KeepCharacters('h'#$C3#$A9'llo', 2), 'h'#$C3#$A9);
+  CheckText('text filters: a limit past the end keeps all', KeepCharacters('abc', 10), 'abc');
+  CheckText('text filters: no limit', KeepCharacters('abc', -1), 'abc');
+  CheckText('text filters: a mask per character', MaskText('a'#$C3#$A9'c', '*'), '***');
+  CheckText('text filters: a code point encoded', EncodeCodePoint($2022), #$E2#$80#$A2);
+end;
+
+procedure TestWindowGeometry;
+var
+  Frame: TFrameExtents;
+  Outer: TRectangle;
+  Start: LongInt;
+  Finish: LongInt;
+  Displays: TDisplayRectangles;
+begin
+  Frame := FrameExtentsFor(WindowFramed or WindowResizable, 4, 26);
+  CheckNumber('frame: the border at the left', Frame.Left, 4);
+  CheckNumber('frame: the border and the title bar on top', Frame.Top, 30);
+  Frame := FrameExtentsFor(WindowPopupShape, 4, 26);
+  CheckNumber('frame: none without a frame', Frame.Top + Frame.Left + Frame.Right + Frame.Bottom, 0);
+  Frame := FrameExtentsFor(WindowFramed, 4, 26);
+  Outer := OuterRectangle(MakeRectangle(100, 100, 200, 150), Frame);
+  CheckRectangle('frame: the outer edges of a client area', Outer, 96, 70, 208, 184);
+  CheckRectangle('frame: and the client area back', InnerRectangle(Outer, Frame), 100, 100, 200, 150);
+  CheckNumber('title buttons: a resizable window has three', TitleButtonCount(WindowFramed or WindowResizable), 3);
+  CheckNumber('title buttons: a fixed one only close', TitleButtonCount(WindowFramed), 1);
+  CheckNumber('title buttons: close is outermost', TitleButtonSlot(WindowFramed or WindowResizable, TitleButtonClose), 0);
+  CheckNumber('title buttons: minimize after maximize',
+    TitleButtonSlot(WindowFramed or WindowResizable, TitleButtonMinimize), 2);
+  CheckNumber('title buttons: without maximize, minimize takes its place',
+    TitleButtonSlot(WindowFramed or WindowResizable or WindowNoMaximizeButton, TitleButtonMinimize), 1);
+  CheckNumber('title buttons: a fixed window that minimizes',
+    TitleButtonSlot(WindowFramed or WindowMinimizable, TitleButtonMinimize), 1);
+  CheckNumber('title buttons: without close the others move out',
+    TitleButtonSlot(WindowFramed or WindowResizable or WindowNoCloseButton, TitleButtonMaximize), 0);
+  CheckNumber('title buttons: none asked for', TitleButtonCount(WindowFramed or WindowResizable or WindowNoCloseButton or
+    WindowNoMinimizeButton or WindowNoMaximizeButton), 0);
+  Check('border styles: none is no frame', WindowFlagsForBorder(BorderNone, True, True, True) = 0);
+  Check('border styles: sizable with every button',
+    WindowFlagsForBorder(BorderSizable, True, True, True) = WindowFramed or WindowResizable);
+  Check('border styles: a dialog never minimizes',
+    TitleButtonCount(WindowFlagsForBorder(BorderDialog, True, True, True)) = 1);
+  Check('border styles: a tool window stays off the taskbar',
+    (WindowFlagsForBorder(BorderTool, False, False, True) and WindowNoTaskbar) <> 0);
+  Check('border styles: a fixed frame may minimize',
+    TitleButtonShown(WindowFlagsForBorder(BorderFixed, True, False, True), TitleButtonMinimize));
+  Check('border styles: without close, no close button',
+    not TitleButtonShown(WindowFlagsForBorder(BorderSizable, True, True, False), TitleButtonClose));
+  Start := 100;
+  Finish := 120;
+  ConstrainSpan(Start, Finish, False, 50, 0);
+  CheckNumber('size limits: the far edge moves out to the minimum', Finish, 150);
+  Start := 100;
+  Finish := 120;
+  ConstrainSpan(Start, Finish, True, 50, 0);
+  CheckNumber('size limits: the dragged near edge moves out instead', Start, 70);
+  Start := 0;
+  Finish := 500;
+  ConstrainSpan(Start, Finish, False, 50, 300);
+  CheckNumber('size limits: kept to the maximum', Finish, 300);
+  Start := 0;
+  Finish := 200;
+  ConstrainSpan(Start, Finish, False, 50, 300);
+  CheckNumber('size limits: a size within them stays', Finish, 200);
+  Displays := nil;
+  SetLength(Displays, 2);
+  Displays[0] := MakeRectangle(0, 0, 1920, 1080);
+  Displays[1] := MakeRectangle(1920, 0, 1280, 1024);
+  CheckNumber('displays: a point on the second', DisplayIndexAtPoint(Displays, 2000, 500), 1);
+  CheckNumber('displays: a point off them all goes to the nearest', DisplayIndexAtPoint(Displays, 5000, 100), 1);
+  CheckNumber('displays: a window mostly on the first', DisplayIndexForArea(Displays,
+    MakeRectangle(1500, 100, 600, 400)), 0);
+  CheckNumber('displays: a window mostly on the second', DisplayIndexForArea(Displays,
+    MakeRectangle(1800, 100, 600, 400)), 1);
+  CheckNumber('displays: none', DisplayIndexAtPoint(nil, 0, 0), -1);
+end;
+
+procedure TestInputMetrics;
+var
+  Counter: TClickCounter;
+begin
+  ResetClickCounter(Counter);
+  CheckNumber('clicks: the first is one', CountClick(Counter, 1, 10, 10, 1000, 4), 1);
+  CheckNumber('clicks: soon after, near it, a double click', CountClick(Counter, 1, 12, 11, 1200, 4), 2);
+  CheckNumber('clicks: then a triple click', CountClick(Counter, 1, 12, 11, 1400, 4), 3);
+  CheckNumber('clicks: then a quadruple click', CountClick(Counter, 1, 12, 11, 1600, 4), 4);
+  CheckNumber('clicks: after the longest run it starts again', CountClick(Counter, 1, 12, 11, 1800, 4), 1);
+  CheckNumber('clicks: too late is a first click', CountClick(Counter, 1, 12, 11, 2400, 4), 1);
+  CheckNumber('clicks: too far is a first click', CountClick(Counter, 1, 30, 11, 2500, 4), 1);
+  CheckNumber('clicks: another button is a first click', CountClick(Counter, 2, 30, 11, 2600, 4), 1);
+  CheckNumber('clicks: a clock that went back is a first click', CountClick(Counter, 2, 30, 11, 100, 4), 1);
+  Check('caret: shown as it starts', CaretShownAt(1000, 1000));
+  Check('caret: hidden after one blink', not CaretShownAt(1000, 1000 + CaretBlinkTime));
+  Check('caret: shown again after two', CaretShownAt(1000, 1000 + 2 * CaretBlinkTime + 10));
+  Check('caret: no blinking shows it always', CaretShownAt(0, 99999, 0));
+end;
+
+procedure TestOrientation;
+var
+  Point: TPoint;
+begin
+  Point := PaintingPoint(10, 3, 100, 20, False, False);
+  Check('orientation: lying left to right, a point is itself', (Point.X = 10) and (Point.Y = 3));
+  Point := PaintingPoint(10, 3, 100, 20, False, True);
+  CheckNumber('orientation: flipped, it runs from the right', Point.X, 89);
+  Point := PaintingPoint(3, 10, 20, 100, True, False);
+  Check('orientation: upright, along is down', (Point.X = 10) and (Point.Y = 3));
+  Point := PaintingPoint(3, 10, 20, 100, True, True);
+  CheckNumber('orientation: upright and flipped, from the bottom', Point.X, 89);
+  CheckRectangle('orientation: a knob of an upright painting', ControlRectangle(MakeRectangle(30, 2, 10, 14), 20, 100,
+    True, False), 2, 30, 14, 10);
+  CheckRectangle('orientation: and flipped', ControlRectangle(MakeRectangle(30, 2, 10, 14), 20, 100, True, True),
+    2, 60, 14, 10);
+  CheckRectangle('mirror: a child at the left goes to the right', MirrorRectangle(MakeRectangle(10, 5, 30, 20),
+    MakeRectangle(0, 0, 200, 100)), 160, 5, 30, 20);
+  CheckRectangle('mirror: in an area that does not start at 0', MirrorRectangle(MakeRectangle(110, 5, 30, 20),
+    MakeRectangle(100, 0, 200, 100)), 260, 5, 30, 20);
+  CheckRectangle('tabs: a strip along the bottom', TabStripRectangle(MakeRectangle(0, 0, 300, 200), TabSideBottom, 24),
+    0, 176, 300, 24);
+  CheckRectangle('tabs: the pages above it', TabPageRectangle(MakeRectangle(0, 0, 300, 200), TabSideBottom, 24),
+    0, 0, 300, 176);
+  CheckRectangle('tabs: a strip down the left', TabStripRectangle(MakeRectangle(0, 0, 300, 200), TabSideLeft, 80),
+    0, 0, 80, 200);
+  CheckRectangle('tabs: the pages right of it', TabPageRectangle(MakeRectangle(0, 0, 300, 200), TabSideRight, 80),
+    0, 0, 220, 200);
+  Check('tabs: a side runs down', TabSideIsVertical(TabSideRight) and not TabSideIsVertical(TabSideBottom));
+end;
+
+procedure TestBidi;
+const
+  { Hebrew alef, bet, gimel. }
+  Alef = #$D7#$90;
+  Bet = #$D7#$91;
+  Gimel = #$D7#$92;
+begin
+  CheckText('bidi: left-to-right text stays', VisualOrder('Hello', False), 'Hello');
+  CheckText('bidi: Hebrew is reversed', VisualOrder(Alef + Bet + Gimel, False), Gimel + Bet + Alef);
+  CheckText('bidi: English with a Hebrew word in it', VisualOrder('ab ' + Alef + Bet + ' cd', False),
+    'ab ' + Bet + Alef + ' cd');
+  CheckText('bidi: numbers keep their order in Hebrew', VisualOrder(Alef + ' 123 ' + Bet, False),
+    Bet + ' 123 ' + Alef);
+  CheckText('bidi: English in a right-to-left paragraph', VisualOrder('ab ' + Alef, True), Alef + ' ab');
+  CheckText('bidi: brackets mirror in right-to-left runs', VisualOrder(Alef + '(' + Bet + ')' + Gimel, False),
+    Gimel + '(' + Bet + ')' + Alef);
+  Check('bidi: Hebrew is right to left', BidiClassOf($05D0) = BidiRightToLeft);
+  Check('bidi: Arabic is right to left', BidiClassOf($0627) = BidiRightToLeft);
+  Check('bidi: Arabic-Indic digits are digits', BidiClassOf($0662) = BidiDigit);
+  Check('bidi: text without right-to-left characters', not HasRightToLeft('plain'));
+end;
+
+procedure TestMdiArrangement;
+var
+  Places: TMdiRectangles;
+begin
+  Places := TileRectangles(MakeRectangle(0, 0, 400, 300), 4, True);
+  CheckRectangle('mdi: four tiled, the first', Places[0], 0, 0, 200, 150);
+  CheckRectangle('mdi: four tiled, the last', Places[3], 200, 150, 200, 150);
+  Places := TileRectangles(MakeRectangle(0, 0, 300, 200), 3, True);
+  CheckRectangle('mdi: three tiled, the last row takes its width', Places[2], 0, 100, 300, 100);
+  Places := TileRectangles(MakeRectangle(0, 0, 300, 200), 2, False);
+  CheckRectangle('mdi: two tiled one under another', Places[1], 0, 100, 300, 100);
+  Places := CascadeRectangles(MakeRectangle(0, 0, 400, 300), 3, 20, 100, 80);
+  CheckRectangle('mdi: cascading, the first', Places[0], 0, 0, 360, 260);
+  CheckRectangle('mdi: cascading, the third a step on', Places[2], 40, 40, 360, 260);
+  Places := CascadeRectangles(MakeRectangle(0, 0, 200, 200), 10, 20, 150, 150);
+  Check('mdi: a cascade that leaves the area starts again',
+    RectangleContains(MakeRectangle(0, 0, 200, 200), Places[9]));
+  Places := IconRectangles(MakeRectangle(0, 0, 400, 300), 5, 180, 30);
+  CheckRectangle('mdi: minimized along the bottom', Places[0], 0, 270, 180, 30);
+  CheckRectangle('mdi: a full row goes on above', Places[2], 0, 240, 180, 30);
+  CheckNumber('mdi: none to arrange', Length(TileRectangles(MakeRectangle(0, 0, 10, 10), 0, True)), 0);
+end;
+
+procedure TestFileDialogNames;
+var
+  Filters: TFilterEntries;
+  Names: TNameList;
+begin
+  Filters := ParseFilterList('Text files|*.txt;*.md|All files|*');
+  CheckNumber('filters: two entries', Length(Filters), 2);
+  CheckText('filters: a description', Filters[0].Description, 'Text files');
+  CheckText('filters: its patterns', Filters[0].Patterns, '*.txt;*.md');
+  CheckText('filters: the second', Filters[1].Patterns, '*');
+  Filters := ParseFilterList('*.pas');
+  Check('filters: one without a bar is its own description', (Length(Filters) = 1) and
+    (Filters[0].Description = '*.pas') and (Filters[0].Patterns = '*.pas'));
+  CheckNumber('filters: none', Length(ParseFilterList('')), 0);
+  Names := SplitQuotedNames('"a.txt" "b c.txt"');
+  Check('names: quoted ones', (Length(Names) = 2) and (Names[0] = 'a.txt') and (Names[1] = 'b c.txt'));
+  Names := SplitQuotedNames('  notes.txt ');
+  Check('names: one without quotes', (Length(Names) = 1) and (Names[0] = 'notes.txt'));
+  CheckText('names: joined again', JoinQuotedNames(SplitQuotedNames('"a" "b"')), '"a" "b"');
+  CheckText('extension: added', NameWithDefaultExtension('report', 'txt'), 'report.txt');
+  CheckText('extension: a dot given too', NameWithDefaultExtension('report', '.txt'), 'report.txt');
+  CheckText('extension: kept if it has one', NameWithDefaultExtension('report.md', 'txt'), 'report.md');
+end;
+
+begin
+  TestOrientation;
+  TestBidi;
+  TestMdiArrangement;
+  TestFileDialogNames;
+  TestTabOrder;
+  TestScrollInfo;
+  TestTextFilters;
+  TestWindowGeometry;
+  TestInputMetrics;
   TestAnchors;
   TestConstraints;
   TestDocking;

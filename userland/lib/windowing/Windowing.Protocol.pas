@@ -60,6 +60,13 @@
   is shown or hidden, whoever did it (EventVisibilityChanged: its owner
   was hidden, or it was minimized).
 
+  Some of a window's flags may change once it is made
+  (RequestSetWindowFlags, ChangeableWindowFlags: above the others, not
+  activated, kept off the taskbar, which title buttons it has), and a
+  program may limit the sizes its borders are dragged to
+  (RequestSetSizeLimits). It hears whenever its window is minimized,
+  maximized, restored or snapped (EventWindowState).
+
   The pointer's shape over a window's client area is the program's to
   choose (RequestSetPointerShape: for the whole client area, or for up to
   MaximumPointerAreas rectangles of it); over the frame the server picks
@@ -406,6 +413,63 @@ const
     icon; Value: the button it was clicked with. Its program hears
     EventNotificationIconClicked. }
   RequestClickNotificationIcon = 58;
+  { Window: one of this program's; Value: its flags from now on, of
+    those that may change once it is made (ChangeableWindowFlags: above
+    every other window, not activated, not on the taskbar, which title
+    buttons it has); the others stay as they were made. Raised or
+    lowered to its new layer, its frame drawn again, the shell told.
+    Not answered. }
+  RequestSetWindowFlags = 59;
+  { Window: one of this program's; Left, Top: the smallest its client
+    area may be made by dragging its borders (logical units; 0: the
+    theme's minimum); Width, Height: the largest (0: no limit). A
+    window bigger or smaller than that keeps its size until it is next
+    resized. Not answered. }
+  RequestSetSizeLimits = 60;
+  { Window 0; Text: a name for a format of the clipboard and drags
+    ("text/html", "application/x-..."; ASCII letters, digits and
+    "/.+-_", at most MaximumDataFormatNameLength), registered unless it
+    is already; or, with no text, Code: a format whose name is wanted.
+    Answered by EventDataFormatRegistered. The same name has the same
+    number for every program while the server runs; the built-in
+    formats answer to text/plain, image/png, image/x-bgra and
+    text/uri-list. }
+  RequestRegisterDataFormat = 61;
+  { Window 0. Answered by EventPointerDescribed: where the pointer is on
+    the desktop, whatever window it is over. }
+  RequestDescribePointer = 62;
+  { Window: one of this program's; Value: its opacity from now on, 0
+    (invisible) to 255 (opaque, as every window starts): the whole
+    window, frame and shadow too, blended over what is behind. Not
+    answered. }
+  RequestSetWindowOpacity = 63;
+  { Window: one of this program's; Code: how many rectangles (0: no
+    shape, the window's own rectangle again; at most
+    MaximumShapeRectangles); Width: their length in bytes; Handle: a
+    section holding them, each Left, Top, Right, Bottom (32 bits each,
+    little endian) in its surface's pixels. Only what they cover of the
+    window is drawn and takes the pointer (its frame too, which lies
+    outside its surface); no shadow. Not answered. }
+  RequestSetWindowShape = 64;
+  { Window 0; Left, Top: where the pointer goes on the desktop (logical
+    units; kept on the displays). Refused while the screen is locked by
+    another program, or the pointer is locked. Not answered. }
+  RequestSetPointerPosition = 65;
+  { Window 0; Left, Top: the hotspot; Width: the bytes of the picture
+    (DataFormatBgra: its width and height, each 1 to
+    MaximumPointerPictureSide, then its pixels); Handle: a section
+    holding it. Answered by EventPointerPictureCreated with a shape
+    number (PointerCustomFirst or more) this program's windows use as
+    any Pointer* (RequestSetPointerShape), drawn as given at every
+    scale. It lasts until RequestDestroyPointerPicture or the program
+    ends. }
+  RequestCreatePointerPicture = 66;
+  { Window 0; Code: a shape RequestCreatePointerPicture gave. }
+  RequestDestroyPointerPicture = 67;
+  { Window 0, from the shell only; Code: the server's number of a
+    notification icon showing NotificationPictureCustom. Answered by
+    EventNotificationIconDescribed. }
+  RequestDescribeNotificationIcon = 68;
 
   { --- Events: server to program ---------------------------------------- }
 
@@ -423,7 +487,10 @@ const
   EventPointerMove = 104;
   { Left, Top as above; Code: the button; Value: 1 pressed, 0 released. }
   EventPointerButton = 105;
-  { Value: wheel steps, positive away from the user. }
+  { Value: wheel steps, positive away from the user (or to the right);
+    Code: WheelVertical or WheelHorizontal (a tilting wheel, a
+    touchpad's sideways motion); Left, Top: the pointer in the window's
+    surface; Modifiers: the keyboard's. }
   EventWheel = 106;
   { The pointer went out of the window. }
   EventPointerLeave = 107;
@@ -522,7 +589,8 @@ const
   EventClipboardFormats = 129;
   { Window 0: another program owns the clipboard now (or it was
     emptied): what this program offered (Code: the offer's number, as
-    the program gave it) will not be asked for again. }
+    the program gave it) will not be asked for again. Value: the source
+    it was offered for (DataSourceClipboard, or DataSourcePrimary). }
   EventClipboardLost = 130;
   { Window: the window under the pointer, which a drag came into. Left,
     Top: the pointer (surface pixels); Flags: the formats; Code: the
@@ -609,6 +677,39 @@ const
     (RequestSetThumbnailButton). Window, Code, Value, Flags and Text as
     the program gave them. }
   EventShellThumbnailButton = 154;
+  { Window: one of this program's, which was minimized, maximized or
+    restored (by its title buttons, the shell, a snap or the program
+    itself): Value: WindowState*, what it is now; Flags:
+    WindowStateSnapped when it fills half of its display or the height
+    of it. Sent whenever that changes, and once when it is first
+    shown. }
+  EventWindowState = 155;
+  { The answer to RequestRegisterDataFormat. Code: the format's number
+    (0: no such format, an invalid name, or no room for another); Text:
+    its name. }
+  EventDataFormatRegistered = 156;
+  { The answer to RequestDescribePointer. Left, Top: the pointer on the
+    desktop (logical units); Code: the buttons held (bit N for button
+    N); Modifiers: the keyboard's. }
+  EventPointerDescribed = 157;
+  { The answer to RequestCreatePointerPicture. Code: the new shape (0:
+    refused: a picture too large or malformed, or too many). }
+  EventPointerPictureCreated = 158;
+  { The answer to RequestDescribeNotificationIcon. Code: the icon's
+    number (0: no such icon or no picture); Width, Height: its picture's
+    size; Handle: a section of Width x Height pixels (blue, green, red,
+    alpha), the shell's to close. }
+  EventNotificationIconDescribed = 159;
+
+  { EventWheel's Code. }
+  WheelVertical = 0;
+  WheelHorizontal = 1;
+
+  { EventWindowState's Value and Flags. }
+  WindowStateNormal = 0;
+  WindowStateMinimized = 1;
+  WindowStateMaximized = 2;
+  WindowStateSnapped = $01;
 
   { EventPointerMove's Flags: the motion of a locked pointer. }
   PointerMoveLocked = $01;
@@ -663,6 +764,10 @@ const
 
   DataSourceClipboard = 0;
   DataSourceDrag = 1;
+  { The primary selection: what was last selected, in any program (it
+    owns it from then on as for the clipboard), pasted with the middle
+    button. Programs are not told when it changes. }
+  DataSourcePrimary = 2;
 
   { Text, UTF-8. }
   DataFormatText = 1;
@@ -676,6 +781,12 @@ const
     "file-list cut", then a file URI a line). }
   DataFormatFileList = 4;
   DataFormatCount = 4;
+  { Formats programs name (RequestRegisterDataFormat) are numbered from
+    DataFormatFirstRegistered to DataFormatLast (a set of formats is 32
+    bits). }
+  DataFormatFirstRegistered = 9;
+  DataFormatLast = 31;
+  MaximumDataFormatNameLength = TitleCapacity - 1;
 
   DataAvailable = $01;
   { The most one format may hold: 64 MiB (a 4096 x 4096 image). }
@@ -715,6 +826,22 @@ const
     the theme has them (the window draws its own outline along the
     same rounded edge). }
   WindowPopupShape = $20;
+  { Not on the shell's taskbar nor in its window lists, though framed
+    and owned by none (a tool palette, a splash screen). }
+  WindowNoTaskbar = $40;
+  { Title buttons left out: minimize, maximize (a resizable window has
+    both unless told), close. }
+  WindowNoMinimizeButton = $80;
+  WindowNoMaximizeButton = $100;
+  WindowNoCloseButton = $200;
+  { A minimize button on a window whose borders do not drag (a fixed
+    size dialog that may still go to the taskbar). }
+  WindowMinimizable = $400;
+  { The flags RequestSetWindowFlags may change after the window is
+    made; the frame's own (framed, resizable, pop-up shape, desktop)
+    are given once. }
+  ChangeableWindowFlags = WindowTopmost or WindowNoActivate or WindowNoTaskbar or WindowNoMinimizeButton or
+    WindowNoMaximizeButton or WindowNoCloseButton or WindowMinimizable;
 
   { --- The shell ---------------------------------------------------------- }
 
@@ -780,6 +907,12 @@ const
   NotificationPictureNetworkLimited = 7;
   NotificationPictureNetworkNoLink = 8;
   NotificationPictureNetworkNone = 9;
+  { The program's own picture: RequestSetNotificationIcon carries it
+    (Width: its bytes, as DataFormatBgra, at most
+    MaximumNotificationPictureSide across; Handle: a section), and the
+    shell asks for it (RequestDescribeNotificationIcon). }
+  NotificationPictureCustom = 10;
+  MaximumNotificationPictureSide = 64;
 
   { --- Pointer shapes ---------------------------------------------------- }
 
@@ -804,9 +937,19 @@ const
   PointerNotAllowed = 9;
   { Picking a point precisely. }
   PointerCrosshair = 10;
-  PointerShapeCount = 11;
+  { No pointer shows over it (a video playing, a game drawing its own). }
+  PointerHidden = 11;
+  PointerShapeCount = 12;
   { Areas of a window with a shape of their own (RequestSetPointerShape). }
   MaximumPointerAreas = 15;
+  { The shapes programs give pictures for (RequestCreatePointerPicture)
+    are numbered from here; at most MaximumPointerPictures at once. }
+  PointerCustomFirst = 64;
+  MaximumPointerPictures = 64;
+  MaximumPointerPictureSide = 128;
+  { A window's shape (RequestSetWindowShape) is at most this many
+    rectangles. }
+  MaximumShapeRectangles = 4096;
 
   { --- Mouse settings ---------------------------------------------------- }
 

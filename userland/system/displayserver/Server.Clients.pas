@@ -123,6 +123,9 @@ uses
   Server.VirtualDesktops,
   Server.TaskbarStates,
   Server.Thumbnails,
+  Server.WindowSettings,
+  Server.DataFormats,
+  Server.CustomPointers,
   Server.Peek;
 
 constructor TClient.Create(ClientChannel: Int64; ClientProcessId: QWord; ClientUserId: LongWord);
@@ -187,6 +190,7 @@ begin
     if (Index < WindowCount) and (Windows[Index].Client = Client) then
       DestroyWindow(Windows[Index]);
   ForgetClientNotificationIcons(Client);
+  ForgetClientPointers(Client);
   ForgetClientData(Client);
   if IsShell(Client) then
     ForgetHotkeys;
@@ -486,6 +490,59 @@ begin
   { The clipboard and drags (Server.DataOffers): sections come with them. }
   if CarryOutDataRequest(Client, Message, Handle) then
     Exit;
+  { The program's pictures and shapes: sections come with them. }
+  case Message.Kind of
+    RequestCreatePointerPicture:
+      begin
+        CreatePointerPicture(Client, Handle, Message.Width, Message.Left, Message.Top);
+        Exit;
+      end;
+    RequestSetNotificationIcon:
+      if (Message.Flags = NotificationPictureCustom) and (Message.Value <> 0) then
+      begin
+        SetNotificationIconWithPicture(Client, Message.Code, MessageText(Message), Handle, Message.Width);
+        Exit;
+      end;
+    RequestSetWindowShape:
+      begin
+        Window := OwnWindow(Client, Message);
+        if Window <> nil then
+          SetWindowShape(Window, Message.Code, Handle, Message.Width)
+        else if Handle >= 0 then
+          CloseHandle(Handle);
+        Exit;
+      end;
+  end;
+  if (Message.Kind = RequestDestroyPointerPicture) or (Message.Kind = RequestSetPointerPosition) or
+     (Message.Kind = RequestDescribeNotificationIcon) then
+  begin
+    if Handle >= 0 then
+      CloseHandle(Handle);
+    case Message.Kind of
+      RequestDestroyPointerPicture:
+        DestroyPointerPicture(Client, Message.Code);
+      RequestSetPointerPosition:
+        SetPointerPositionFor(Client, Message.Left, Message.Top);
+    else
+      if IsShell(Client) then
+        DescribeNotificationIcon(Client, Message.Code);
+    end;
+    Exit;
+  end;
+  if Message.Kind = RequestDescribePointer then
+  begin
+    if Handle >= 0 then
+      CloseHandle(Handle);
+    DescribePointerTo(Client);
+    Exit;
+  end;
+  if Message.Kind = RequestRegisterDataFormat then
+  begin
+    if Handle >= 0 then
+      CloseHandle(Handle);
+    CarryOutFormatRequest(Client, MessageText(Message), Message.Code);
+    Exit;
+  end;
   { Window icons (Server.WindowIcons): pictures come in sections. }
   if CarryOutIconRequest(Client, Message, Handle) then
     Exit;
@@ -591,6 +648,12 @@ begin
     RequestSetPointerShape:
       SetPointerArea(Window, LongWord(Message.Value), MakeRectangle(Message.Left, Message.Top, Message.Width,
         Message.Height), Message.Code);
+    RequestSetWindowFlags:
+      SetWindowFlags(Window, LongWord(Message.Value));
+    RequestSetSizeLimits:
+      SetWindowSizeLimits(Window, Message.Left, Message.Top, Message.Width, Message.Height);
+    RequestSetWindowOpacity:
+      SetWindowOpacity(Window, Message.Value);
   end;
 end;
 

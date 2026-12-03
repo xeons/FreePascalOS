@@ -50,7 +50,8 @@
 #   make apps-test  Check the calculator's, image viewer's and volume control's
 #                   plain logic on the host
 #   make controls-test  Check libcontrols' layout arithmetic on the host (anchors,
-#                   docking, flow and table panels, split containers)
+#                   docking, flow and table panels, split containers), the Tab
+#                   order, scroll ranges, edit filters, window frames and clicks
 #   make navigation-controls-test  Check the plain logic of libcontrols' tab
 #                   strip, breadcrumb bar, command bar and transfer rates on the host
 #   make shell-test  Check the taskbar's grouping, button layout, options and
@@ -1388,17 +1389,23 @@ browser-test: $(BROWSER_TEST)
 	@echo "BROWSER TEST PASSED: $$(tail -n 1 build/tools/browser-test.out | cut -d ' ' -f 2-)"
 
 # libcontrols' layout arithmetic (anchors, docking, constraints, flow and
-# table arrangement, split containers, scrolling) builds for the host
-# too, and is checked there.
+# table arrangement, split containers, scrolling), the Tab order, scroll
+# ranges, edit boxes' filters and libwindowing's frame geometry and click
+# counting build for the host too, and are checked there.
 CONTROLS_TEST := build/tools/ControlsTest
 CONTROLS_TEST_SOURCES := tools/ControlsTest/ControlsTest.pas userland/lib/controls/Controls.LayoutRules.pas \
 	userland/lib/controls/Controls.FlowArrangement.pas userland/lib/controls/Controls.TableArrangement.pas \
-	userland/lib/controls/Controls.SplitRules.pas userland/lib/drawing/Drawing.Rectangles.pas
+	userland/lib/controls/Controls.SplitRules.pas userland/lib/drawing/Drawing.Rectangles.pas \
+	userland/lib/controls/Controls.TabOrdering.pas userland/lib/controls/Controls.ScrollInfo.pas \
+	userland/lib/controls/Controls.TextFilters.pas userland/lib/windowing/Windowing.Protocol.pas \
+	userland/lib/windowing/Windowing.WindowGeometry.pas userland/lib/windowing/Windowing.InputMetrics.pas \
+	userland/lib/controls/Controls.Orientation.pas userland/lib/controls/Controls.BidiText.pas \
+	userland/lib/controls/Controls.MdiArrangement.pas userland/lib/controls/Controls.FileNames.pas
 
 $(CONTROLS_TEST): $(CONTROLS_TEST_SOURCES)
 	@mkdir -p build/tools/controls-test-units
 	fpc -Mobjfpc -O2 -Cr -vew -Futools/ControlsTest -Fuuserland/lib/controls -Fuuserland/lib/drawing \
-		-FUbuild/tools/controls-test-units -o$@ tools/ControlsTest/ControlsTest.pas
+		-Fuuserland/lib/windowing -FUbuild/tools/controls-test-units -o$@ tools/ControlsTest/ControlsTest.pas
 
 controls-test: $(CONTROLS_TEST)
 	@$(CONTROLS_TEST) > build/tools/controls-test.out || \

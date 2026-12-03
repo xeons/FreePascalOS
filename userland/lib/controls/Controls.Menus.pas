@@ -83,6 +83,9 @@ type
   TMenuItem = class;
   TMenuList = class;
   TMenuItemEvent = procedure(Item: TMenuItem) of object;
+  { What a checked item shows: a dot (one of a group, as always) or a
+    tick (an option on or off). }
+  TMenuCheckMark = (MenuCheckDot, MenuCheckTick);
   TMenuListEvent = procedure(List: TMenuList) of object;
 
   TMenuItem = class
@@ -102,8 +105,15 @@ type
     FImages: TImageList;
     FImageIndex: LongInt;
     FSideBand: string;
+    FVisible: Boolean;
+    FCheckMark: TMenuCheckMark;
+    FRightJustified: Boolean;
+    FRightToLeft: Boolean;
     function GetItem(Index: LongInt): TMenuItem;
     function GetCount: LongInt;
+    function GetAllItem(Index: LongInt): TMenuItem;
+    function GetAllCount: LongInt;
+    function HasHiddenItems: Boolean;
   public
     constructor Create(const AText: string);
     destructor Destroy; override;
@@ -126,8 +136,28 @@ type
     property Enabled: Boolean read FEnabled write FEnabled;
     property Checked: Boolean read FChecked write FChecked;
     property IsSeparator: Boolean read FIsSeparator;
+    { The items shown: those not hidden (Visible False), in order; what
+      every menu, bar and accelerator goes by. }
     property Count: LongInt read GetCount;
     property Items[Index: LongInt]: TMenuItem read GetItem; default;
+    { Every item below it, hidden or not (what Clear and DeleteFrom
+      count by). }
+    property AllCount: LongInt read GetAllCount;
+    property AllItems[Index: LongInt]: TMenuItem read GetAllItem;
+    { Shown in its menu (True unless set). }
+    property Visible: Boolean read FVisible write FVisible;
+    { What it shows when Checked (a dot unless set). }
+    property CheckMark: TMenuCheckMark read FCheckMark write FCheckMark;
+    { A heading of a menu bar that goes to the bar's right end, with the
+      headings after it (a Help menu, as some toolkits place it). }
+    property RightJustified: Boolean read FRightJustified write FRightJustified;
+    { The items below it read right to left (set on a menu's top item:
+      its submenus follow): their text in visual order, aligned right,
+      the shortcuts at the left. }
+    property RightToLeft: Boolean read FRightToLeft write FRightToLeft;
+    { Whether this item's menu reads right to left (it or an item above
+      it says so). }
+    function ReadsRightToLeft: Boolean;
     property Tag: PtrInt read FTag write FTag;
     { A right click let go over the item: when set, the menus close and
       this is called instead of choosing it (a program in a launcher's
@@ -252,6 +282,8 @@ type
     { Where heading Index is across the bar (this control's pixels). }
     function HeadingLeft(Index: LongInt): LongInt;
     function HeadingWidth(Index: LongInt): LongInt;
+    { Where heading Index is in a bar read left to right. }
+    function HeadingLeftToRight(Index: LongInt): LongInt;
     { The headings; each heading's items are its menu. }
     property Menu: TMenuItem read FMenu;
     property OnChoose: TMenuItemEvent read FOnChoose write FOnChoose;
@@ -290,6 +322,7 @@ uses
   Controls.Icons,
   Controls.Text,
   Controls.Painting,
+  Controls.CheckMarks,
   Controls.OutlinedParts;
 
 const
@@ -307,6 +340,7 @@ begin
   inherited Create;
   FText := AText;
   FEnabled := True;
+  FVisible := True;
   FImageIndex := -1;
   FItems := TList.Create;
 end;
@@ -341,12 +375,62 @@ begin
   end;
 end;
 
+function TMenuItem.ReadsRightToLeft: Boolean;
+var
+  Item: TMenuItem;
+begin
+  Item := Self;
+  while Item <> nil do
+  begin
+    if Item.FRightToLeft then
+      Exit(True);
+    Item := Item.FParent;
+  end;
+  Result := False;
+end;
+
+function TMenuItem.HasHiddenItems: Boolean;
+var
+  Index: LongInt;
+begin
+  for Index := 0 to FItems.Count - 1 do
+    if not TMenuItem(FItems[Index]).FVisible then
+      Exit(True);
+  Result := False;
+end;
+
 function TMenuItem.GetItem(Index: LongInt): TMenuItem;
+var
+  Position: LongInt;
+begin
+  if not HasHiddenItems then
+    Exit(TMenuItem(FItems[Index]));
+  for Position := 0 to FItems.Count - 1 do
+    if TMenuItem(FItems[Position]).FVisible then
+    begin
+      if Index = 0 then
+        Exit(TMenuItem(FItems[Position]));
+      Dec(Index);
+    end;
+  Result := nil;
+end;
+
+function TMenuItem.GetCount: LongInt;
+var
+  Position: LongInt;
+begin
+  Result := 0;
+  for Position := 0 to FItems.Count - 1 do
+    if TMenuItem(FItems[Position]).FVisible then
+      Inc(Result);
+end;
+
+function TMenuItem.GetAllItem(Index: LongInt): TMenuItem;
 begin
   Result := TMenuItem(FItems[Index]);
 end;
 
-function TMenuItem.GetCount: LongInt;
+function TMenuItem.GetAllCount: LongInt;
 begin
   Result := FItems.Count;
 end;
@@ -661,13 +745,27 @@ begin
       else if Item.Checked then
         DrawRectangleOutline(Canvas, InflateRectangle(Picture, Scaled(2)), TextColor);
     end
+    else if Item.Checked and (Item.CheckMark = MenuCheckTick) then
+      DrawSmoothTick(Canvas, MakeRectangle(Row.Left + (IconColumn - Scaled(12)) div 2,
+        Row.Top + (RectangleHeight(Row) - Scaled(12)) div 2, Scaled(12), Scaled(12)), TextColor)
     else if Item.Checked then
       FillSmoothEllipse(Canvas, MakeRectangle(Row.Left + (IconColumn - Scaled(6)) div 2,
         Row.Top + RectangleHeight(Row) div 2 - Scaled(3), Scaled(6), Scaled(6)), TextColor);
-    DrawMnemonicTextInBox(Canvas, ControlFace, Item.Text, MakeRectangle(TextLeft, Row.Top,
-      Row.Right - TextLeft, RectangleHeight(Row)), AlignTextLeft, TextColor);
-    DrawTextInBox(Canvas, ControlFace, Item.ShortcutText, MakeRectangle(Row.Left, Row.Top,
-      RectangleWidth(Row) - Scaled(Theme.MenuArrowColumnWidth), RectangleHeight(Row)), AlignTextRight, TextColor);
+    if FMenu.ReadsRightToLeft then
+    begin
+      { Right to left: the text at the right, the shortcut at the left. }
+      DrawMnemonicTextInBox(Canvas, ControlFace, ReadingText(Item.Text), MakeRectangle(TextLeft, Row.Top,
+        Row.Right - TextLeft - Scaled(Theme.MenuArrowColumnWidth), RectangleHeight(Row)), AlignTextRight, TextColor);
+      DrawTextInBox(Canvas, ControlFace, Item.ShortcutText, MakeRectangle(TextLeft, Row.Top,
+        Row.Right - TextLeft, RectangleHeight(Row)), AlignTextLeft, TextColor);
+    end
+    else
+    begin
+      DrawMnemonicTextInBox(Canvas, ControlFace, Item.Text, MakeRectangle(TextLeft, Row.Top,
+        Row.Right - TextLeft, RectangleHeight(Row)), AlignTextLeft, TextColor);
+      DrawTextInBox(Canvas, ControlFace, Item.ShortcutText, MakeRectangle(Row.Left, Row.Top,
+        RectangleWidth(Row) - Scaled(Theme.MenuArrowColumnWidth), RectangleHeight(Row)), AlignTextRight, TextColor);
+    end;
     if Item.Count > 0 then
     begin
       { A small triangle in the middle of the arrow column. }
@@ -1198,9 +1296,38 @@ begin
 end;
 
 function TMenuBar.HeadingLeft(Index: LongInt): LongInt;
+begin
+  Result := HeadingLeftToRight(Index);
+  { A right-to-left bar: its headings from the right. }
+  if FMenu.RightToLeft then
+    Result := RectangleWidth(PixelBounds) - Result - HeadingWidth(Index);
+end;
+
+function TMenuBar.HeadingLeftToRight(Index: LongInt): LongInt;
 var
   Position: LongInt;
+  First: LongInt;
+  Rest: LongInt;
 begin
+  { The first right-justified heading and those after it end at the
+    bar's right. }
+  First := -1;
+  for Position := 0 to FMenu.Count - 1 do
+    if FMenu[Position].RightJustified then
+    begin
+      First := Position;
+      Break;
+    end;
+  if (First >= 0) and (Index >= First) then
+  begin
+    Rest := 0;
+    for Position := First to FMenu.Count - 1 do
+      Rest := Rest + HeadingWidth(Position);
+    Result := RectangleWidth(PixelBounds) - Scaled(2) - Rest;
+    for Position := First to Index - 1 do
+      Result := Result + HeadingWidth(Position);
+    Exit;
+  end;
   Result := Scaled(2);
   for Position := 0 to Index - 1 do
     Result := Result + HeadingWidth(Position);

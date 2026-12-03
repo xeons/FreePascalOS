@@ -50,7 +50,7 @@ const
     pattern, .cur for the pictures: Server.PointerPictures). }
   PointerFileNames: array[0..PointerShapeCount - 1] of PChar = (
     'arrow', 'resize-horizontal', 'resize-vertical', 'resize-diagonal-down', 'resize-diagonal-up', 'text-beam',
-    'busy', 'hand', 'move', 'not-allowed', 'crosshair');
+    'busy', 'hand', 'move', 'not-allowed', 'crosshair', 'hidden');
 
 { Reads every shape's file over the built-in shape; the number read. }
 function LoadPointerFiles: LongInt;
@@ -176,6 +176,9 @@ begin
   finally
     Lines.Free;
   end;
+  { A pattern clear all over is the hidden pointer: one row of it. }
+  if (UsedRows = 0) and (RowCount > 0) then
+    UsedRows := 1;
   if not HotspotFound or (UsedRows = 0) then
     Exit;
   Result := MakePointerPattern(Slice(Rows, UsedRows), HotspotX, HotspotY, Pattern);

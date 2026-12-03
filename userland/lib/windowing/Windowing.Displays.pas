@@ -37,6 +37,10 @@ unit Windowing.Displays;
 
 interface
 
+uses
+  Drawing.Rectangles,
+  Windowing.WindowGeometry;
+
 type
   TDisplayInformation = record
     { Its size in pixels, its DPI and scale. }
@@ -76,6 +80,21 @@ function DescribeWorkArea(Number: LongInt; out Left, Top, Width, Height: LongInt
   units, onto the display that point is on (or the nearest): all of it
   if it fits, its top left first. For placing dialogs and pop-ups. }
 procedure KeepOnDisplay(var Left, Top: LongInt; Width, Height: LongInt);
+{ Every display's place on the desktop (logical units), in their
+  order: what the monitors of a toolkit are. }
+function DisplayRectangles: TDisplayRectangles;
+{ The display (its number) holding the desktop point (X, Y), else the
+  nearest; and the one a box overlaps most, else the one nearest its
+  middle (logical units). 0 if nothing answers. }
+function DisplayAtPoint(X, Y: LongInt): LongInt;
+function DisplayForArea(Left, Top, Width, Height: LongInt): LongInt;
+{ Where the pointer is on the desktop (logical units), whatever window
+  it is over, with the buttons (bit N for button N) and modifiers held;
+  False if the server did not answer. }
+function DescribePointer(out X, Y: LongInt; out Buttons, Modifiers: LongWord): Boolean;
+{ Moves the pointer to (X, Y) of the desktop (logical units); the server
+  refuses while the screen is locked or the pointer is locked. }
+procedure SetPointerPosition(X, Y: LongInt);
 
 implementation
 
@@ -154,6 +173,64 @@ begin
   Result := 0;
   while DescribeDisplay(Result, Information) do
     Inc(Result);
+end;
+
+function DisplayRectangles: TDisplayRectangles;
+var
+  Information: TDisplayInformation;
+begin
+  Result := nil;
+  while DescribeDisplay(Length(Result), Information) do
+    Insert(MakeRectangle(Information.Left, Information.Top, Information.LogicalWidth, Information.LogicalHeight),
+      Result, Length(Result));
+end;
+
+function DisplayAtPoint(X, Y: LongInt): LongInt;
+begin
+  Result := DisplayIndexAtPoint(DisplayRectangles, X, Y);
+  if Result < 0 then
+    Result := 0;
+end;
+
+procedure SetPointerPosition(X, Y: LongInt);
+var
+  Message: TWindowMessage;
+begin
+  if not IsConnected then
+    Exit;
+  Message := NewMessage(RequestSetPointerPosition, 0);
+  Message.Left := X;
+  Message.Top := Y;
+  SendRequest(Message, -1);
+end;
+
+function DescribePointer(out X, Y: LongInt; out Buttons, Modifiers: LongWord): Boolean;
+var
+  Message: TWindowMessage;
+begin
+  X := 0;
+  Y := 0;
+  Buttons := 0;
+  Modifiers := 0;
+  Result := False;
+  if not IsConnected then
+    Exit;
+  Message := NewMessage(RequestDescribePointer, 0);
+  SendRequest(Message, -1);
+  if not WaitForEvent(EventPointerDescribed, ReplyTimeout, Message) then
+    Exit;
+  X := Message.Left;
+  Y := Message.Top;
+  Buttons := Message.Code;
+  Modifiers := Message.Modifiers;
+  Result := True;
+end;
+
+function DisplayForArea(Left, Top, Width, Height: LongInt): LongInt;
+begin
+  Result := DisplayIndexForArea(DisplayRectangles, MakeRectangle(Left, Top, Width, Height));
+  if Result < 0 then
+    Result := 0;
 end;
 
 function SetDisplayScale(Number: LongInt; Percent: LongWord; out Information: TDisplayInformation;

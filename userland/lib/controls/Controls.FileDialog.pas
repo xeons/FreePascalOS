@@ -46,7 +46,14 @@
   goes away, the root is shown instead.
 
   The folder dialog (ChooseFolder) takes the folder shown, or one named
-  in the name box. ChooseFileToOpen and ChooseFileToSave do it all in
+  in the name box.
+
+  For a toolkit's dialogs: a list of filters to choose from, each with
+  a description ("Text files|*.txt;*.md|All files|*", SetFilters,
+  FilterIndex: Controls.FileNames.ParseFilterList), several files
+  chosen at once in the open dialog (MultiSelect: Ctrl and Shift in the
+  list, the names quoted in the name box, the result in Paths), and an
+  extension added to a name typed without one (DefaultExtension). ChooseFileToOpen and ChooseFileToSave do it all in
   one call; the
   classes are there for a program that wants more (OnFolderShown, say,
   to know when the list changed).
@@ -60,6 +67,7 @@ interface
 
 uses
   Controls.Base,
+  Controls.FileNames,
   Controls.Labels,
   Controls.EditBox,
   Controls.ComboBox,
@@ -84,6 +92,16 @@ type
       filled again, so the row chosen anew changes nothing typed. }
     FWatch: Int64;
     FIsRefreshing: Boolean;
+    { The patterns of each entry of the filter box (its text is the
+      description). }
+    FFilterPatterns: array of string;
+    FPaths: TNameList;
+    FMultiSelect: Boolean;
+    FDefaultExtension: string;
+    procedure AddFilterEntry(const Description, Patterns: string);
+    function GetFilterIndex: LongInt;
+    procedure SetFilterIndex(Value: LongInt);
+    procedure SetMultiSelect(Value: Boolean);
     procedure BuildControls;
     { Shows Entries (those that fit the filter) in the list. }
     procedure FillList(const Entries: TFolderEntries);
@@ -100,6 +118,8 @@ type
     procedure UseFilter(const Filter: string);
     { The folder entry shown in row Row, or -1 for "..". }
     function EntryOfRow(Row: LongInt): LongInt;
+    { The files (not folders) chosen in the list. }
+    function SelectedFileNames: TNameList;
   protected
     procedure Showing; override;
     function Accept: Boolean; override;
@@ -121,6 +141,17 @@ type
     property FileList: TListView read FFileList;
     property NameEdit: TEditBox read FNameEdit;
     property FilterBox: TComboBox read FFilterBox;
+    { The filters offered from now on ("Description|patterns|..."; the
+      "every file" entry stays after them), the first chosen. }
+    procedure SetFilters(const Spec: string);
+    { Which filter is chosen (from 0). }
+    property FilterIndex: LongInt read GetFilterIndex write SetFilterIndex;
+    { Several files may be chosen (the open dialog). }
+    property MultiSelect: Boolean read FMultiSelect write SetMultiSelect;
+    { Every file chosen, once OK ended the dialog (Path is the first). }
+    property Paths: TNameList read FPaths;
+    { Added (without its dot) to a file name typed without an extension. }
+    property DefaultExtension: string read FDefaultExtension write FDefaultExtension;
     { The list shows a new folder (the first one too, before the dialog
       appears). }
     property OnFolderShown: TCommonDialogEvent read FOnFolderShown write FOnFolderShown;
@@ -157,6 +188,11 @@ function ChooseFolder(const Title, StartFolder: string; out Path: string): Boole
   replaces it). }
 function ChooseFileToSave(const Title, StartFolder, Filter: string; out Path: string;
   const InitialName: string = ''): Boolean;
+{ An open dialog choosing one or more files, with a list of filters
+  ("Description|patterns|..."; FilterIndex chooses one first and says
+  which was chosen). }
+function ChooseFilesToOpen(const Title, StartFolder, Filters: string; out Paths: TNameList;
+  var FilterIndex: LongInt): Boolean;
 
 implementation
 
@@ -169,8 +205,7 @@ uses
   Windowing.HandleWatches,
   Controls.Keys,
   Controls.Dialogs,
-  Controls.MessageBoxes,
-  Controls.FileNames;
+  Controls.MessageBoxes;
 
 const
   DialogWidth = 440;
@@ -194,8 +229,8 @@ begin
   FWatch := -1;
   BuildControls;
   if (Filter <> '') and (Filter <> EveryFileFilter) then
-    FFilterBox.Items.Add(Filter);
-  FFilterBox.Items.Add(EveryFileFilter);
+    AddFilterEntry(Filter, Filter);
+  AddFilterEntry(EveryFileFilter, EveryFileFilter);
   FFilterBox.ItemIndex := 0;
   FFilterBox.OnChange := @FilterChanged;
   if (StartFolder = '') or not ShowFolder(CleanPath(StartFolder)) then
@@ -238,9 +273,54 @@ end;
 
 function TFileDialog.CurrentFilter: string;
 begin
-  Result := FFilterBox.Text;
+  if (FFilterBox.ItemIndex >= 0) and (FFilterBox.ItemIndex <= High(FFilterPatterns)) then
+    Result := FFilterPatterns[FFilterBox.ItemIndex]
+  else
+    Result := FFilterBox.Text;
   if Result = EveryFileFilter then
     Result := '';
+end;
+
+procedure TFileDialog.AddFilterEntry(const Description, Patterns: string);
+begin
+  FFilterBox.Items.Add(Description);
+  SetLength(FFilterPatterns, FFilterBox.Items.Count);
+  FFilterPatterns[High(FFilterPatterns)] := Patterns;
+end;
+
+procedure TFileDialog.SetFilters(const Spec: string);
+var
+  Entries: TFilterEntries;
+  Index: LongInt;
+begin
+  Entries := ParseFilterList(Spec);
+  FFilterBox.OnChange := nil;
+  FFilterBox.Items.Clear;
+  FFilterPatterns := nil;
+  for Index := 0 to High(Entries) do
+    AddFilterEntry(Entries[Index].Description, Entries[Index].Patterns);
+  if Length(Entries) = 0 then
+    AddFilterEntry(EveryFileFilter, EveryFileFilter);
+  FFilterBox.ItemIndex := 0;
+  FFilterBox.OnChange := @FilterChanged;
+  ShowFolder(FFolder);
+end;
+
+function TFileDialog.GetFilterIndex: LongInt;
+begin
+  Result := FFilterBox.ItemIndex;
+end;
+
+procedure TFileDialog.SetFilterIndex(Value: LongInt);
+begin
+  if (Value >= 0) and (Value < FFilterBox.Items.Count) then
+    FFilterBox.ItemIndex := Value;
+end;
+
+procedure TFileDialog.SetMultiSelect(Value: Boolean);
+begin
+  FMultiSelect := Value;
+  FFileList.MultiSelect := Value;
 end;
 
 destructor TFileDialog.Destroy;
@@ -399,6 +479,11 @@ begin
     leaves a typed name alone, and so does the list being read again. }
   if FIsRefreshing then
     Exit;
+  if FMultiSelect and (FFileList.SelectedCount > 1) then
+  begin
+    FNameEdit.Text := JoinQuotedNames(SelectedFileNames);
+    Exit;
+  end;
   Entry := EntryOfRow(FFileList.ItemIndex);
   if (FFileList.ItemIndex < 0) or (Entry < 0) then
     Exit;
@@ -432,7 +517,10 @@ var
 begin
   Index := FFilterBox.Items.IndexOf(Filter);
   if Index < 0 then
-    Index := FFilterBox.Items.Add(Filter);
+  begin
+    AddFilterEntry(Filter, Filter);
+    Index := FFilterBox.Items.Count - 1;
+  end;
   { Choosing another entry lists the folder again (FilterChanged). }
   if Index = FFilterBox.ItemIndex then
     ShowFolder(FFolder)
@@ -445,14 +533,56 @@ begin
   ShowFolder(FFolder);
 end;
 
+function TFileDialog.SelectedFileNames: TNameList;
+var
+  Row: LongInt;
+  Entry: LongInt;
+begin
+  Result := nil;
+  for Row := 0 to FFileList.RowCount - 1 do
+    if FFileList.Selected[Row] then
+    begin
+      Entry := EntryOfRow(Row);
+      if (Entry >= 0) and not FEntries[Entry].IsFolder then
+      begin
+        SetLength(Result, Length(Result) + 1);
+        Result[High(Result)] := FEntries[Entry].Name;
+      end;
+    end;
+end;
+
 function TFileDialog.Accept: Boolean;
 var
   Typed: string;
   Chosen: string;
   Entry: LongInt;
+  Names: TNameList;
+  Index: LongInt;
 begin
   Result := False;
   Typed := Trim(FNameEdit.Text);
+  { Several names, each quoted: every one must do. }
+  if FMultiSelect and (Pos('"', Typed) > 0) then
+  begin
+    Names := SplitQuotedNames(Typed);
+    if Length(Names) = 0 then
+      Exit;
+    FPaths := nil;
+    SetLength(FPaths, Length(Names));
+    for Index := 0 to High(Names) do
+    begin
+      FPaths[Index] := CombinePath(FFolder, Names[Index]);
+      if not AcceptFile(FPaths[Index]) then
+      begin
+        FPaths := nil;
+        Exit;
+      end;
+    end;
+    FPath := FPaths[0];
+    Exit(True);
+  end;
+  if (Typed <> '') and not HasWildcards(Typed) then
+    Typed := NameWithDefaultExtension(Typed, FDefaultExtension);
   if Typed = '' then
   begin
     { Nothing typed: OK on a folder in the list opens it. }
@@ -482,6 +612,9 @@ begin
   if AcceptFile(Chosen) then
   begin
     FPath := Chosen;
+    FPaths := nil;
+    SetLength(FPaths, 1);
+    FPaths[0] := Chosen;
     Result := True;
   end;
 end;
@@ -570,6 +703,28 @@ begin
     Result := Dialog.Execute;
     if Result then
       Path := Dialog.Path;
+  finally
+    Dialog.Free;
+  end;
+end;
+
+function ChooseFilesToOpen(const Title, StartFolder, Filters: string; out Paths: TNameList;
+  var FilterIndex: LongInt): Boolean;
+var
+  Dialog: TOpenFileDialog;
+begin
+  Paths := nil;
+  Dialog := TOpenFileDialog.CreateFileDialog(Title, StartFolder, '');
+  try
+    Dialog.SetFilters(Filters);
+    Dialog.FilterIndex := FilterIndex;
+    Dialog.MultiSelect := True;
+    Result := Dialog.Execute;
+    if Result then
+    begin
+      Paths := Dialog.Paths;
+      FilterIndex := Dialog.FilterIndex;
+    end;
   finally
     Dialog.Free;
   end;

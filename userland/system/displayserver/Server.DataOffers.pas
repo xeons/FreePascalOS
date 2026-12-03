@@ -66,6 +66,7 @@ uses
   Abi.SystemCalls,
   Sys.Objects,
   Server.Windows,
+  Server.DataFormats,
   Server.DataDrag;
 
 type
@@ -83,7 +84,7 @@ type
     { That program's number for the offer. }
     OwnerOfferNumber: LongWord;
     Formats: LongWord;
-    Stored: array[1..DataFormatCount] of TStoredFormat;
+    Stored: array[1..DataFormatLast] of TStoredFormat;
   end;
 
   TPendingQuestion = record
@@ -93,14 +94,14 @@ type
   end;
 
 var
-  Stores: array[DataSourceClipboard..DataSourceDrag] of TDataStore;
+  Stores: array[DataSourceClipboard..DataSourcePrimary] of TDataStore;
   Questions: array of TPendingQuestion;
   Watchers: array of TClient;
   ClipboardChanges: LongWord;
 
 function EveryFormat: LongWord;
 begin
-  Result := (LongWord(1) shl DataFormatCount) - 1;
+  Result := KnownDataFormats;
 end;
 
 function DragOfferOwner: TClient;
@@ -278,7 +279,7 @@ procedure ClearStore(Source: LongWord);
 var
   Format: LongWord;
 begin
-  for Format := 1 to DataFormatCount do
+  for Format := 1 to DataFormatLast do
   begin
     Stores[Source].Stored[Format].Data := nil;
     Stores[Source].Stored[Format].Held := False;
@@ -289,11 +290,12 @@ begin
   Stores[Source].OwnerOfferNumber := 0;
 end;
 
-procedure TellClipboardLost(Client: TClient; OfferNumber: LongWord);
+procedure TellClipboardLost(Client: TClient; Source, OfferNumber: LongWord);
 var
   Message: TWindowMessage;
 begin
   Message := NewMessage(EventClipboardLost, 0);
+  Message.Value := LongInt(Source);
   Message.Code := OfferNumber;
   SendToClient(Client, Message);
 end;
@@ -316,11 +318,12 @@ begin
     Stores[Source].OwnerOfferNumber := OfferNumber;
     Stores[Source].Formats := Formats;
   end;
-  if Source <> DataSourceClipboard then
+  if Source = DataSourceDrag then
     Exit;
   if (PreviousOwner <> nil) and (PreviousOwner <> Client) then
-    TellClipboardLost(PreviousOwner, PreviousNumber);
-  ClipboardChanged;
+    TellClipboardLost(PreviousOwner, Source, PreviousNumber);
+  if Source = DataSourceClipboard then
+    ClipboardChanged;
 end;
 
 { Drops Format from Source's offer (it cannot be had); questions about
@@ -340,7 +343,7 @@ end;
 
 function KnownFormat(Format: LongWord): Boolean;
 begin
-  Result := (Format >= 1) and (Format <= DataFormatCount);
+  Result := IsKnownDataFormat(Format);
 end;
 
 procedure TakeProvidedData(Client: TClient; const Message: TWindowMessage; Handle: Int64);
@@ -410,14 +413,14 @@ begin
   for Index := High(Questions) downto 0 do
     if Questions[Index].Client = Client then
       Delete(Questions, Index, 1);
-  for Source := DataSourceClipboard to DataSourceDrag do
+  for Source := DataSourceClipboard to DataSourcePrimary do
   begin
     if Stores[Source].Owner <> Client then
       Continue;
     Stores[Source].Owner := nil;
     Before := Stores[Source].Formats;
     { What it gave stays; what it did not can no longer be had. }
-    for Format := 1 to DataFormatCount do
+    for Format := 1 to DataFormatLast do
       if not Stores[Source].Stored[Format].Held then
       begin
         Stores[Source].Formats := Stores[Source].Formats and not DataFormatBit(Format);
@@ -454,7 +457,7 @@ begin
   Source := LongWord(Message.Value);
   if Message.Kind = RequestProvideData then
   begin
-    if Source <= DataSourceDrag then
+    if Source <= DataSourcePrimary then
       TakeProvidedData(Client, Message, Handle)
     else if Handle >= 0 then
       CloseHandle(Handle);
@@ -464,10 +467,10 @@ begin
     CloseHandle(Handle);
   case Message.Kind of
     RequestOfferData:
-      if Source <= DataSourceDrag then
+      if Source <= DataSourcePrimary then
         TakeOffer(Client, Source, Message.Flags, Message.Code);
     RequestAskData:
-      if Source <= DataSourceDrag then
+      if Source <= DataSourcePrimary then
         AskForData(Client, Source, Message.Code)
       else
         SendNoData(Client, Source, Message.Code);

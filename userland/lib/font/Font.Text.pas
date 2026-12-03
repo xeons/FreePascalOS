@@ -119,6 +119,12 @@ function PixelHeightFor(PointTenths, Dpi: LongWord): LongInt;
 { The face for a size (see above), its glyphs read; nil if the set has
   none of that weight (then the other weight is tried) or none at all. }
 function SelectFace(var FontSet: TFontSet; PointTenths, Dpi: LongWord; Bold: Boolean): PFontFace;
+{ The same with a slope: Italic picks the family's italic face of the
+  weight if it has one, else its upright one (which the caller may slant,
+  DrawSlantedText); Italic set says which it got. SelectFace is this with
+  Italic False: italic faces are never picked by it. }
+function SelectStyledFace(var FontSet: TFontSet; PointTenths, Dpi: LongWord; Bold: Boolean;
+  var Italic: Boolean): PFontFace;
 { The pixel size of the face SelectFace would pick, without reading any
   glyphs (0 if none): to list the sizes there are. }
 function SelectedFaceSize(const FontSet: TFontSet; PointTenths, Dpi: LongWord; Bold: Boolean): LongInt;
@@ -137,11 +143,21 @@ function DrawText(const Canvas: TCanvas; const Face: TFontFace; X, Y: LongInt; c
   advance (0 for a control character). }
 function DrawCharacter(const Canvas: TCanvas; const Face: TFontFace; X, Y: LongInt; CodePoint: LongWord;
   Color: TColor): LongInt;
+{ DrawText as a synthetic oblique, for a face that has no italic of its
+  own: each row of a glyph moves right by Slant times its height above
+  the baseline (ObliqueSlant, about 12 degrees, is what an italic's
+  usual lean looks like). Advances are the upright ones, so the width
+  returned (and MeasureText's) is too. }
+function DrawSlantedText(const Canvas: TCanvas; const Face: TFontFace; X, Y: LongInt; const Text: string;
+  Color: TColor; Slant: Double): LongInt;
 { Text measured and drawn with exact advances and subpixel positions
   (see above); the width is rounded to whole pixels. }
 function MeasureTextPrecisely(const Face: TFontFace; const Text: string): LongInt;
 function DrawTextPrecisely(const Canvas: TCanvas; const Face: TFontFace; X, Y: LongInt; const Text: string;
   Color: TColor): LongInt;
+
+const
+  ObliqueSlant = 0.21;
 
 implementation
 
@@ -208,7 +224,7 @@ end;
 { The index of the face to pick among the usable ones of a weight; -1
   if there is none. A bitmap face of exactly the size wanted, else one
   of any size, else the largest not larger (or the smallest). }
-function SelectFaceIndex(const FontSet: TFontSet; Wanted: LongInt; Bold: Boolean): LongInt;
+function SelectFaceIndex(const FontSet: TFontSet; Wanted: LongInt; Bold: Boolean; Italic: Boolean = False): LongInt;
 var
   Index: LongInt;
   Smallest: LongInt;
@@ -220,7 +236,8 @@ begin
   Scalable := -1;
   for Index := 0 to FontSet.Count - 1 do
   begin
-    if (FontSet.Faces[Index].Bold <> Bold) or FontSet.Faces[Index].Unusable then
+    if (FontSet.Faces[Index].Bold <> Bold) or (FontSet.Faces[Index].Italic <> Italic) or
+       FontSet.Faces[Index].Unusable then
       Continue;
     if FontSet.Faces[Index].AnySize then
     begin
@@ -266,12 +283,12 @@ end;
 
 { The face to pick of a weight, read if it was not; faces that cannot be
   read are marked and passed over. }
-function SelectFaceOfWeight(var FontSet: TFontSet; Wanted: LongInt; Bold: Boolean): PFontFace;
+function SelectFaceOfWeight(var FontSet: TFontSet; Wanted: LongInt; Bold: Boolean; Italic: Boolean = False): PFontFace;
 var
   Index: LongInt;
 begin
   repeat
-    Index := SelectFaceIndex(FontSet, Wanted, Bold);
+    Index := SelectFaceIndex(FontSet, Wanted, Bold, Italic);
     if Index < 0 then
       Exit(nil);
     Result := @FontSet.Faces[Index];
@@ -301,6 +318,25 @@ begin
   Result := SelectFaceOfWeight(FontSet, Wanted, Bold);
   if Result = nil then
     Result := SelectFaceOfWeight(FontSet, Wanted, not Bold);
+end;
+
+function SelectStyledFace(var FontSet: TFontSet; PointTenths, Dpi: LongWord; Bold: Boolean;
+  var Italic: Boolean): PFontFace;
+var
+  Wanted: LongInt;
+begin
+  Wanted := PixelHeightFor(PointTenths, Dpi);
+  Result := nil;
+  if Italic then
+  begin
+    Result := SelectFaceOfWeight(FontSet, Wanted, Bold, True);
+    if Result = nil then
+      Result := SelectFaceOfWeight(FontSet, Wanted, not Bold, True);
+  end;
+  if Result <> nil then
+    Exit;
+  Italic := False;
+  Result := SelectFace(FontSet, PointTenths, Dpi, Bold);
 end;
 
 function SelectedFaceSize(const FontSet: TFontSet; PointTenths, Dpi: LongWord; Bold: Boolean): LongInt;
@@ -456,6 +492,62 @@ begin
       DrawBitsRow(Canvas, GlyphRow(Face, Glyph, Row), Face.Glyphs[Glyph].Width, Left, Top + Row, Color)
     else
       BlendCoverageSpan(Canvas, Top + Row, Left, GlyphRow(Face, Glyph, Row), Face.Glyphs[Glyph].Width, Color);
+end;
+
+{ DrawCharacter leaning by Slant. }
+function DrawSlantedCharacter(const Canvas: TCanvas; const Face: TFontFace; X, Y: LongInt; CodePoint: LongWord;
+  Color: TColor; Slant: Double): LongInt;
+var
+  Glyph: LongWord;
+  Row: LongInt;
+  Left: LongInt;
+  Top: LongInt;
+  Shift: LongInt;
+  Bitmap: PGlyphBitmap;
+  Fallback: PFontFace;
+begin
+  if TakesNoRoom(Face, CodePoint) then
+    Exit(0);
+  Fallback := FallbackFaceFor(Face, CodePoint);
+  if Fallback <> nil then
+    Exit(DrawSlantedCharacter(Canvas, Fallback^, X, Y + Face.Ascent - Fallback^.Ascent, CodePoint, Color, Slant));
+  Result := CharacterAdvance(Face, CodePoint);
+  Glyph := GlyphFor(Face, CodePoint);
+  if Face.Format = GlyphOutline then
+  begin
+    Bitmap := CachedGlyph(Face.Outlines, Face.Size, Glyph, 0, Face.Hinted);
+    if (Bitmap <> nil) and (Bitmap^.Width > 0) then
+      DrawGlyphBitmap(Canvas, Bitmap^, X + Canvas.OriginX, Y + Face.Ascent + Canvas.OriginY, Color, Slant);
+    Exit;
+  end;
+  Left := X + Face.Glyphs[Glyph].LeftBearing + Canvas.OriginX;
+  Top := Y + Face.Glyphs[Glyph].Top + Canvas.OriginY;
+  for Row := 0 to Face.Glyphs[Glyph].Height - 1 do
+  begin
+    Shift := Round((Face.Ascent - Face.Glyphs[Glyph].Top - Row) * Slant);
+    if Face.Format = GlyphBits then
+      DrawBitsRow(Canvas, GlyphRow(Face, Glyph, Row), Face.Glyphs[Glyph].Width, Left + Shift, Top + Row, Color)
+    else
+      BlendCoverageSpan(Canvas, Top + Row, Left + Shift, GlyphRow(Face, Glyph, Row), Face.Glyphs[Glyph].Width, Color);
+  end;
+end;
+
+function DrawSlantedText(const Canvas: TCanvas; const Face: TFontFace; X, Y: LongInt; const Text: string;
+  Color: TColor; Slant: Double): LongInt;
+var
+  Cursor: PChar;
+  CodePoint: LongWord;
+  Previous: LongWord;
+begin
+  Result := 0;
+  Cursor := PChar(Text);
+  Previous := 0;
+  while NextCharacter(Cursor, CodePoint) do
+  begin
+    Result := Result + KerningStep(Face, Previous, CodePoint);
+    Result := Result + DrawSlantedCharacter(Canvas, Face, X + Result, Y, CodePoint, Color, Slant);
+    Previous := CodePoint;
+  end;
 end;
 
 function DrawText(const Canvas: TCanvas; const Face: TFontFace; X, Y: LongInt; const Text: string;

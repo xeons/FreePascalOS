@@ -28,7 +28,12 @@
 
   The arrows move by one step, a click in the track by a page, dragging
   the thumb anywhere in between; the wheel over it steps too. Each
-  change is announced (OnChange, NotifyChanged).
+  change is announced (OnChange, NotifyChanged). What the user did is
+  told too, whether or not the position changed (OnScroll, with a
+  Controls.ScrollInfo action: a line or a page either way, the thumb
+  tracked, then let go, ScrollEnded once the button is let go); a
+  change the program makes is not. GetScrollInfo and SetScrollInfo
+  read and give its range, page and position.
 
   In the outlined look it is slim: a rounded rail, a rounded outlined
   thumb (tinted with the accent while dragged) and small chevrons for
@@ -45,6 +50,7 @@ interface
 uses
   Drawing.Rectangles,
   Drawing.Canvas,
+  Controls.ScrollInfo,
   Controls.Base;
 
 type
@@ -60,7 +66,13 @@ type
     FStep: LongInt;
     FDragging: Boolean;
     FDragOffset: LongInt;
+    { A press is moving it (an arrow, the track, the thumb). }
+    FPressing: Boolean;
+    FReportsToParent: Boolean;
+    procedure Report(Action: TScrollAction);
     procedure SetPosition(Value: LongInt);
+    procedure UserMove(Value: LongInt; Action: TScrollAction);
+    function BarAxis: TScrollAxis;
     function Length: LongInt;
     function Breadth: LongInt;
     function ArrowLength: LongInt;
@@ -81,7 +93,13 @@ type
   public
     constructor Create(AParent: TControl); override;
     procedure SetRange(Minimum, Maximum, PageSize: LongInt);
+    { Any axis: its own range, page and position. }
+    function GetScrollInfo(Axis: TScrollAxis; out Info: TScrollInfo): Boolean; override;
+    function SetScrollInfo(Axis: TScrollAxis; const Info: TScrollInfo): Boolean; override;
     property Kind: TScrollBarKind read FKind write FKind;
+    { The bar is part of its parent (a list's, a text view's): what the
+      user does with it is told on the parent's OnScroll too. }
+    property ReportsToParent: Boolean read FReportsToParent write FReportsToParent;
     property Minimum: LongInt read FMinimum;
     property Maximum: LongInt read FMaximum;
     property PageSize: LongInt read FPageSize;
@@ -307,14 +325,15 @@ begin
   if Button <> ButtonLeft then
     Exit;
   Point := Along(X, Y);
+  FPressing := True;
   if Point < ArrowLength then
-    Position := FPosition - FStep
+    UserMove(FPosition - FStep, ScrollLineBack)
   else if Point >= Length - ArrowLength then
-    Position := FPosition + FStep
+    UserMove(FPosition + FStep, ScrollLineForward)
   else if Point < ThumbStart then
-    Position := FPosition - FPageSize
+    UserMove(FPosition - FPageSize, ScrollPageBack)
   else if Point >= ThumbStart + ThumbLength then
-    Position := FPosition + FPageSize
+    UserMove(FPosition + FPageSize, ScrollPageForward)
   else
   begin
     FDragging := True;
@@ -334,19 +353,64 @@ begin
   Room := FMaximum - FMinimum - FPageSize;
   if Travel <= 0 then
     Exit;
-  Position := FMinimum + Int64(Along(X, Y) - FDragOffset - ArrowLength) * Room div Travel;
+  UserMove(FMinimum + Int64(Along(X, Y) - FDragOffset - ArrowLength) * Room div Travel, ScrollThumbTrack);
 end;
 
 procedure TScrollBar.PointerUp(X, Y: LongInt; Button: LongWord);
 begin
   if FDragging then
+  begin
     Invalidate;
+    Report(ScrollThumbPosition);
+  end;
   FDragging := False;
+  if FPressing then
+    Report(ScrollEnded);
+  FPressing := False;
 end;
 
 procedure TScrollBar.Wheel(Steps: LongInt);
 begin
-  Position := FPosition - Steps * 3 * FStep;
+  if Steps > 0 then
+    UserMove(FPosition - Steps * 3 * FStep, ScrollLineBack)
+  else
+    UserMove(FPosition - Steps * 3 * FStep, ScrollLineForward);
+end;
+
+function TScrollBar.BarAxis: TScrollAxis;
+begin
+  if FKind = ScrollHorizontal then
+    Result := AxisHorizontal
+  else
+    Result := AxisVertical;
+end;
+
+{ The user moved it: the position changes (if it can), and OnScroll
+  hears what was done either way. }
+procedure TScrollBar.UserMove(Value: LongInt; Action: TScrollAction);
+begin
+  Position := Value;
+  Report(Action);
+end;
+
+procedure TScrollBar.Report(Action: TScrollAction);
+begin
+  UserScrolled(BarAxis, Action, FPosition);
+  if FReportsToParent and (Parent <> nil) then
+    Parent.HandleUserScrolled(BarAxis, Action, FPosition);
+end;
+
+function TScrollBar.GetScrollInfo(Axis: TScrollAxis; out Info: TScrollInfo): Boolean;
+begin
+  Info := MakeScrollInfo(FMinimum, FMaximum, FPageSize, FPosition);
+  Result := True;
+end;
+
+function TScrollBar.SetScrollInfo(Axis: TScrollAxis; const Info: TScrollInfo): Boolean;
+begin
+  SetRange(Info.Minimum, Info.Maximum, Info.PageSize);
+  Position := Info.Position;
+  Result := True;
 end;
 
 end.

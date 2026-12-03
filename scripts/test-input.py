@@ -767,7 +767,7 @@ def drag(from_x, from_y, to_x, to_y):
 type_on_serial(b'displayserver --check-moves &\r')
 server_ready = wait_for('displayserver: ready (1280x800, 100 DPI, scale 100%)', 20)
 checks.append(('display server: the pointer\'s shapes read from files',
-               wait_for('displayserver: 11 of 11 pointer shapes from /lib/pointers, 11 with pictures', 10)))
+               wait_for('displayserver: 12 of 12 pointer shapes from /lib/pointers, 12 with pictures', 10)))
 type_on_serial(b'wintest -t First -x 100 -y 100 > /tmp/w1.log &\r')
 time.sleep(1.5)
 type_on_serial(b'wintest -t Second -x 250 -y 200 -c D0E8F0 -b > /tmp/w2.log &\r')

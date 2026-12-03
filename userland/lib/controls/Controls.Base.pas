@@ -77,6 +77,36 @@
   it (Controls.Hints times it), if ShowHint; one without a hint shows
   its parent's. A control whose parts have hints of their own says
   which at a point (HintAt).
+
+  Looks of its own (Controls.ControlLooks): OwnColor (its background),
+  OwnTextColor and OwnFont start as the theme's (ThemeColor, the default
+  font) and change only what a control draws with them: the faces it
+  draws its text in come from ControlFace and ControlBoldFace, its
+  colours from FaceColor, FieldColor, FaceTextColor and FieldTextColor.
+
+  Everything a toolkit laid over these controls needs to hear and do:
+  the pointer's every event (OnPointerDown, OnPointerUp, OnPointerMove,
+  OnPointerEnter, OnPointerLeave), double and later clicks (ClickCount,
+  DoubleClick, OnDoubleClick), the wheel with where it was turned, which
+  way and the modifiers (OnWheel, HorizontalWheel), keys let go
+  (OnKeyUp), the focus coming from or going to another control (OnEnter,
+  OnExit), the pointer captured on purpose (SetCapture, HasCapture,
+  PointerCaptureLost), being enabled, shown or moved to another parent
+  (OnEnabledChanged, OnVisibleChanged, Parent written, OnParentChanged),
+  its place among its siblings (BringToFront, SendToBack, ChildIndex),
+  the Tab order (StopsAtTab, TabOrder, Controls.TabOrdering), its client
+  area (ClientArea, ControlToWindow, WindowToControl), painting now
+  (Repaint), scrolling (GetScrollInfo, SetScrollInfo, OnScroll,
+  Controls.ScrollInfo) and the caret (CreateCaret, SetCaretPosition,
+  ShowCaret, HideCaret, DestroyCaret: the window draws and blinks it).
+
+  Right to left (RightToLeft): the control reads and lays out for a
+  right-to-left language - its text in visual order (ReadingText,
+  Controls.BidiText), its alignments mirrored (MirroredAlignment), its
+  children placed at the mirror places of their bounds and docks (one
+  docked left goes right); and its scroll bars may go on the left
+  (ScrollBarOnLeft). Children placed in pixels are left where their
+  program put them (a toolkit mirrors its own layout).
 }
 unit Controls.Base;
 
@@ -90,8 +120,12 @@ uses
   Drawing.Colors,
   Drawing.Rectangles,
   Drawing.Canvas,
+  Font.Faces,
   Windowing.Messages,
   Controls.DragData,
+  Controls.Text,
+  Controls.ControlLooks,
+  Controls.ScrollInfo,
   Controls.LayoutRules;
 
 type
@@ -117,6 +151,18 @@ const
   akTop = Controls.LayoutRules.akTop;
   akRight = Controls.LayoutRules.akRight;
   akBottom = Controls.LayoutRules.akBottom;
+  { The scroll axes and actions (Controls.ScrollInfo), here too. }
+  AxisVertical = Controls.ScrollInfo.AxisVertical;
+  AxisHorizontal = Controls.ScrollInfo.AxisHorizontal;
+  ScrollLineBack = Controls.ScrollInfo.ScrollLineBack;
+  ScrollLineForward = Controls.ScrollInfo.ScrollLineForward;
+  ScrollPageBack = Controls.ScrollInfo.ScrollPageBack;
+  ScrollPageForward = Controls.ScrollInfo.ScrollPageForward;
+  ScrollThumbTrack = Controls.ScrollInfo.ScrollThumbTrack;
+  ScrollThumbPosition = Controls.ScrollInfo.ScrollThumbPosition;
+  ScrollToStart = Controls.ScrollInfo.ScrollToStart;
+  ScrollToEnd = Controls.ScrollInfo.ScrollToEnd;
+  ScrollEnded = Controls.ScrollInfo.ScrollEnded;
 
 type
 
@@ -133,6 +179,26 @@ type
   TDragOverEvent = procedure(Sender: TControl; Data: TDragData; X, Y: LongInt; Modifiers: LongWord;
     var Effect: TDropEffect) of object;
   TDragDropEvent = procedure(Sender: TControl; Data: TDragData; X, Y: LongInt; Effect: TDropEffect) of object;
+  { (X, Y): the control's own pixels; Horizontal: a sideways step;
+    Handled: set True to keep the control (and its parents) from
+    scrolling. }
+  TWheelEvent = procedure(Sender: TControl; X, Y, Steps: LongInt; Horizontal: Boolean; Modifiers: LongWord;
+    var Handled: Boolean) of object;
+  TKeyUpEvent = procedure(Sender: TControl; Code, Modifiers: LongWord) of object;
+  { Other: the control the focus came from (OnEnter) or goes to
+    (OnExit); nil for none. }
+  TFocusMoveEvent = procedure(Sender: TControl; Other: TControl) of object;
+  { The user moved one of the control's scroll bars (Action) to
+    Position. }
+  TScrollEvent = procedure(Sender: TControl; Axis: TScrollAxis; Action: TScrollAction; Position: LongInt) of object;
+
+  { The types of a control's looks and scrolling, here too so a program
+    needs only this unit. }
+  TControlFont = Controls.ControlLooks.TControlFont;
+  TControlFontStyles = Controls.ControlLooks.TControlFontStyles;
+  TScrollInfo = Controls.ScrollInfo.TScrollInfo;
+  TScrollAxis = Controls.ScrollInfo.TScrollAxis;
+  TScrollAction = Controls.ScrollInfo.TScrollAction;
 
   { What a control needs of the window it is in (Controls.Window). }
   TControlHost = class(TMessageReceiver)
@@ -154,11 +220,24 @@ type
       Control's PointerMoveLocked) or lets it go; Control hears
       PointerLockChanged. By default there is no lock (refused). }
     procedure LockPointer(Control: TControl; Lock: Boolean); virtual;
+    { The control the pointer is captured for (a button held on it, or
+      SetCapture), nil for none. }
+    function CapturedControl: TControl; virtual;
+    { Paints what is invalid now rather than when the loop gets to it. }
+    procedure PaintNow; virtual;
+    { The caret: Control's, at Area (window pixels), shown or hidden;
+      Control nil takes it away. By default there is no caret. }
+    procedure SetCaret(Control: TControl; const Area: TRectangle; Shown: Boolean); virtual;
   private
     FRoot: TControl;
     FLayoutPending: Boolean;
     FLayingOut: Boolean;
+    FClickCount: LongInt;
   public
+    { The press being handled is the ClickCount-th of a run (2: a double
+      click; Windowing.InputMetrics): the window sets it before it hands
+      the press to the control. }
+    property ClickCount: LongInt read FClickCount write FClickCount;
     { Places whatever asked to be laid out again (RequestLayout) since the
       last time: the window calls this before painting and before it
       looks for the control under the pointer, and reading a control's
@@ -205,6 +284,33 @@ type
     FPointerShape: LongWord;
     FHint: string;
     FShowHint: Boolean;
+    FColor: TColor;
+    FTextColor: TColor;
+    FFont: TControlFont;
+    FTabStop: Boolean;
+    FTabOrder: LongInt;
+    { The caret, own pixels (empty: none). }
+    FCaretArea: TRectangle;
+    FCaretShown: Boolean;
+    { Placed in pixels (PlaceAtPixels): FPlacedPixels, within the
+      parent's client area, is where it goes, whatever the layout. }
+    FPixelPlaced: Boolean;
+    FPlacedPixels: TRectangle;
+    FRightToLeft: Boolean;
+    FScrollBarOnLeft: Boolean;
+    FOnPointerUp: TPointerEvent;
+    FOnPointerMove: TPointerEvent;
+    FOnPointerEnter: TControlEvent;
+    FOnPointerLeave: TControlEvent;
+    FOnDoubleClick: TPointerEvent;
+    FOnWheel: TWheelEvent;
+    FOnKeyUp: TKeyUpEvent;
+    FOnEnter: TFocusMoveEvent;
+    FOnExit: TFocusMoveEvent;
+    FOnEnabledChanged: TControlEvent;
+    FOnVisibleChanged: TControlEvent;
+    FOnParentChanged: TControlEvent;
+    FOnScroll: TScrollEvent;
     FOnClick: TControlEvent;
     FOnChange: TControlEvent;
     FOnPointerDown: TPointerEvent;
@@ -235,6 +341,18 @@ type
     function GetBounds: TRectangle;
     function GetPixelBounds: TRectangle;
     function GetFocused: Boolean;
+    procedure SetRightToLeft(Value: Boolean);
+    procedure SetScrollBarOnLeft(Value: Boolean);
+    procedure SetColor(Value: TColor);
+    procedure SetTextColor(Value: TColor);
+    procedure SetFont(const Value: TControlFont);
+    procedure SetParent(Value: TControl);
+    procedure AttachToHost(NewHost: TControlHost);
+    procedure DetachFromHost;
+    function GetChildIndex: LongInt;
+    procedure SetChildIndex(Value: LongInt);
+    function GetClickCount: LongInt;
+    procedure UpdateCaret;
     procedure ArrangeContents;
     procedure ArrangePending;
     procedure ApplyAutoSize;
@@ -258,6 +376,26 @@ type
     procedure FocusChanged; virtual;
     procedure EnabledChanged; virtual;
     procedure TextChanged; virtual;
+    { Visible changed; it has another parent now (Parent written); its
+      OwnColor, OwnTextColor or OwnFont changed (the default paints it
+      again). }
+    procedure VisibleChanged; virtual;
+    procedure ParentChanged; virtual;
+    procedure LooksChanged; virtual;
+    { RightToLeft or ScrollBarOnLeft changed: the default paints and
+      lays it out again. }
+    procedure DirectionChanged; virtual;
+    { The second (or later, ClickCount) press of a run, after PointerDown
+      has heard it. }
+    procedure DoubleClick(X, Y: LongInt; Button: LongWord); virtual;
+    { A sideways step of the wheel: by default the parent's. }
+    procedure HorizontalWheel(Steps: LongInt); virtual;
+    { The pointer was captured for it and no longer is, though no button
+      was let go over it (the window lost the keyboard, a pop-up took
+      the pointer, another control took the capture). }
+    procedure PointerCaptureLost; virtual;
+    { Tells OnScroll that the user moved a scroll bar of its. }
+    procedure UserScrolled(Axis: TScrollAxis; Action: TScrollAction; Position: LongInt);
     { In the outlined look, while it has the focus the parent draws the
       focus ring around FocusRingBounds (its own pixels; the whole
       control by default) with corners of FocusRingRadius pixels (the
@@ -334,6 +472,16 @@ type
     procedure AssignBounds(Left, Top, Width, Height: LongInt);
     { The root's place, in pixels (the window's whole surface). }
     procedure SetPixelBounds(const Area: TRectangle);
+    { Puts it at (Left, Top) of its parent's client area, Width x Height
+      pixels, exactly: a toolkit that lays its controls out itself in
+      pixels. Layout leaves it there (no anchors, AutoSize or
+      constraints move it) until SetBounds or AssignBounds is called;
+      Bounds reads the same place in logical units. }
+    procedure PlaceAtPixels(Left, Top, Width, Height: LongInt);
+    { Placed by PlaceAtPixels. }
+    property PixelPlaced: Boolean read FPixelPlaced;
+    { Where PlaceAtPixels put it (within the parent's client area). }
+    property PlacedPixels: TRectangle read FPlacedPixels;
     procedure Invalidate;
     { Asks for the pointer to be locked to this control's window and its
       motion given to PointerMoveLocked (games, the Pointer Lock API), or
@@ -401,7 +549,10 @@ type
       of it (own pixels) the hint is about: the default is Hint, about
       the whole control, if ShowHint. }
     function HintAt(X, Y: LongInt; out Area: TRectangle): string; virtual;
-    property Parent: TControl read FParent;
+    { Moves the control (and its children) to another parent, in this
+      window or another; nil takes it out of any (it is not shown until
+      it has one again). Never to itself or one of its own children. }
+    property Parent: TControl read FParent write SetParent;
     property Host: TControlHost read FHost;
     property ChildCount: LongInt read GetChildCount;
     property Children[Index: LongInt]: TControl read GetChild;
@@ -446,6 +597,98 @@ type
     property Hint: string read FHint write FHint;
     { Whether its hints show (True unless set). }
     property ShowHint: Boolean read FShowHint write FShowHint;
+    { The faces its text is drawn in: Font's (the theme's text face by
+      default). }
+    function ControlFace: PFontFace;
+    function ControlBoldFace: PFontFace;
+    { Its colours: the background of a control drawn on the window's
+      face (a label, a panel) or of a field (an edit box, a list), and
+      the text on either; OwnColor and OwnTextColor where set, else the
+      theme's. }
+    function FaceColor: TColor;
+    function FieldColor: TColor;
+    function FaceTextColor: TColor;
+    function FieldTextColor: TColor;
+    { Its background (ThemeColor, the default: the theme's;
+      ColorTransparent: none, what is behind shows) and its text's. }
+    property OwnColor: TColor read FColor write SetColor;
+    property OwnTextColor: TColor read FTextColor write SetTextColor;
+    { The font its text is drawn in (the theme's text face by default). }
+    property OwnFont: TControlFont read FFont write SetFont;
+    { Whether Tab stops at it (True unless set; only controls that take
+      the focus, CanFocus, are stopped at). }
+    property StopsAtTab: Boolean read FTabStop write FTabStop;
+    { Its place in its parent's Tab order (-1, the default: the order it
+      was made in; Controls.TabOrdering). }
+    property TabOrder: LongInt read FTabOrder write FTabOrder;
+    { The press being handled is the ClickCount-th of a run (1 outside a
+      press). }
+    property ClickCount: LongInt read GetClickCount;
+    { Captures the pointer for it (every move and the release come to it
+      wherever the pointer goes) or lets it go. }
+    procedure SetCapture(Capture: Boolean);
+    function HasCapture: Boolean;
+    procedure HandlePointerCaptureLost;
+    { Drawn last among its siblings and found first under the pointer,
+      or first and last; its index among its parent's children. }
+    procedure BringToFront;
+    procedure SendToBack;
+    property ChildIndex: LongInt read GetChildIndex write SetChildIndex;
+    { Where its children go, in its own pixels (less ContentPadding and a
+      scrolling control's bars). }
+    function ClientArea: TRectangle;
+    { A point of its own pixels in the window's surface, and back. }
+    function ControlToWindow(const Point: TPoint): TPoint;
+    function WindowToControl(const Point: TPoint): TPoint;
+    { Invalidates it and paints the window now. }
+    procedure Repaint;
+    { Its scroll bar along Axis (False if it has none it lets be asked
+      for), and a new range, page and position for it (False if it does
+      not take them). The plain control has neither. }
+    function GetScrollInfo(Axis: TScrollAxis; out Info: TScrollInfo): Boolean; virtual;
+    function SetScrollInfo(Axis: TScrollAxis; const Info: TScrollInfo): Boolean; virtual;
+    { The caret, a bar the window blinks at a place of the control while
+      it has the focus: made Width x Height pixels (hidden until
+      ShowCaret), moved to (X, Y) of its own pixels, shown and hidden,
+      taken away. }
+    procedure CreateCaret(Width, Height: LongInt);
+    procedure SetCaretPosition(X, Y: LongInt);
+    function CaretPosition: TPoint;
+    procedure ShowCaret;
+    procedure HideCaret;
+    procedure DestroyCaret;
+    { The window's handlers call these. }
+    procedure HandleFocusEntered(Previous: TControl);
+    procedure HandleFocusLeft(Next: TControl);
+    { A scroll bar of its own (a list's) was moved by the user: tells
+      OnScroll (TScrollBar calls this when ReportsToParent). }
+    procedure HandleUserScrolled(Axis: TScrollAxis; Action: TScrollAction; Position: LongInt);
+    { The wheel at (X, Y) of the window's pixels. }
+    procedure HandleWheelAt(X, Y, Steps: LongInt; Horizontal: Boolean; Modifiers: LongWord);
+    property OnPointerUp: TPointerEvent read FOnPointerUp write FOnPointerUp;
+    property OnPointerMove: TPointerEvent read FOnPointerMove write FOnPointerMove;
+    property OnPointerEnter: TControlEvent read FOnPointerEnter write FOnPointerEnter;
+    property OnPointerLeave: TControlEvent read FOnPointerLeave write FOnPointerLeave;
+    { A second (or later) press of a run: ClickCount says which. }
+    property OnDoubleClick: TPointerEvent read FOnDoubleClick write FOnDoubleClick;
+    property OnWheel: TWheelEvent read FOnWheel write FOnWheel;
+    property OnKeyUp: TKeyUpEvent read FOnKeyUp write FOnKeyUp;
+    property OnEnter: TFocusMoveEvent read FOnEnter write FOnEnter;
+    property OnExit: TFocusMoveEvent read FOnExit write FOnExit;
+    property OnEnabledChanged: TControlEvent read FOnEnabledChanged write FOnEnabledChanged;
+    property OnVisibleChanged: TControlEvent read FOnVisibleChanged write FOnVisibleChanged;
+    property OnParentChanged: TControlEvent read FOnParentChanged write FOnParentChanged;
+    property OnScroll: TScrollEvent read FOnScroll write FOnScroll;
+    { For a right-to-left language (False unless set). }
+    property RightToLeft: Boolean read FRightToLeft write SetRightToLeft;
+    { Its scroll bars at the left (the controls that have their own). }
+    property ScrollBarOnLeft: Boolean read FScrollBarOnLeft write SetScrollBarOnLeft;
+    { Text as it is drawn: in visual order if it has right-to-left
+      characters or the control is right to left; as it is otherwise. }
+    function ReadingText(const Value: string): string;
+    { Alignment as the control shows it: left and right swapped when it
+      is right to left. }
+    function MirroredAlignment(Alignment: THorizontalAlignment): THorizontalAlignment;
     property OnClick: TControlEvent read FOnClick write FOnClick;
     property OnChange: TControlEvent read FOnChange write FOnChange;
     property OnPointerDown: TPointerEvent read FOnPointerDown write FOnPointerDown;
@@ -480,7 +723,8 @@ implementation
 uses
   Windowing.Theme,
   Windowing.Connection,
-  Controls.Text,
+  Controls.BidiText,
+  Controls.Orientation,
   Controls.OutlinedParts;
 
 const
@@ -501,6 +745,19 @@ procedure TControlHost.LockPointer(Control: TControl; Lock: Boolean);
 begin
   if Lock then
     Control.HandlePointerLockChanged(False);
+end;
+
+function TControlHost.CapturedControl: TControl;
+begin
+  Result := nil;
+end;
+
+procedure TControlHost.PaintNow;
+begin
+end;
+
+procedure TControlHost.SetCaret(Control: TControl; const Area: TRectangle; Shown: Boolean);
+begin
 end;
 
 procedure TControlHost.PerformPendingLayout;
@@ -541,6 +798,11 @@ begin
   FEnabled := True;
   FAnchors := DefaultAnchors;
   FShowHint := True;
+  FColor := ThemeColor;
+  FTextColor := ThemeColor;
+  FFont := DefaultControlFont;
+  FTabStop := True;
+  FTabOrder := -1;
   FParent := AParent;
   if FParent <> nil then
   begin
@@ -626,8 +888,23 @@ begin
   Result := FPixelBounds;
 end;
 
+procedure TControl.PlaceAtPixels(Left, Top, Width, Height: LongInt);
+begin
+  if Width < 0 then
+    Width := 0;
+  if Height < 0 then
+    Height := 0;
+  FPixelPlaced := True;
+  FPlacedPixels := MakeRectangle(Left, Top, Width, Height);
+  FBounds := MakeRectangle(Unscaled(Left), Unscaled(Top), Unscaled(Width), Unscaled(Height));
+  FHasAnchorReference := False;
+  if FParent <> nil then
+    FParent.RequestLayout;
+end;
+
 procedure TControl.SetBounds(Left, Top, Width, Height: LongInt);
 begin
+  FPixelPlaced := False;
   FBounds := MakeRectangle(Left, Top, Width, Height);
   FHasAnchorReference := False;
   if FParent <> nil then
@@ -636,6 +913,7 @@ end;
 
 procedure TControl.AssignBounds(Left, Top, Width, Height: LongInt);
 begin
+  FPixelPlaced := False;
   FBounds := MakeRectangle(Left, Top, Width, Height);
   FHasAnchorReference := False;
 end;
@@ -685,6 +963,9 @@ begin
     if Outermost then
       FHost.FLayingOut := False;
   end;
+  { The caret moves with it. }
+  if not RectangleIsEmpty(FCaretArea) then
+    UpdateCaret;
   if Assigned(FOnResize) then
     FOnResize(Self);
 end;
@@ -882,6 +1163,9 @@ var
   ReferenceWidth: LongInt;
   ReferenceHeight: LongInt;
 begin
+  { Placed in pixels by its program: there, whatever else would say. }
+  if Child.FPixelPlaced then
+    Exit(OffsetRectangle(Child.FPlacedPixels, Area.Left, Area.Top));
   ClientWidth := RectangleWidth(Area);
   ClientHeight := RectangleHeight(Area);
   Size := ChildSize(Child);
@@ -960,11 +1244,22 @@ begin
     else if Child.FAlign = AlignNone then
       Child.FPixelBounds := AnchoredPlacement(Child, Area);
   end;
+  { Right to left: every child (but those placed in pixels) at its
+    mirror place, docks swapping sides. }
+  if FRightToLeft then
+    for Index := 0 to FChildren.Count - 1 do
+    begin
+      Child := TControl(FChildren[Index]);
+      if not Child.FPixelPlaced then
+        Child.FPixelBounds := MirrorRectangle(Child.FPixelBounds, Area);
+    end;
 end;
 
 procedure TControl.PlaceOneChild(Child: TControl);
 begin
   Child.FPixelBounds := AnchoredPlacement(Child, ClientPixelArea);
+  if FRightToLeft and not Child.FPixelPlaced then
+    Child.FPixelBounds := MirrorRectangle(Child.FPixelBounds, ClientPixelArea);
 end;
 
 procedure TControl.Layout;
@@ -1084,6 +1379,12 @@ begin
     FParent.RequestLayout;
     FParent.Invalidate;
   end;
+  { A hidden control's caret is not drawn. }
+  if FCaretShown then
+    UpdateCaret;
+  VisibleChanged;
+  if Assigned(FOnVisibleChanged) then
+    FOnVisibleChanged(Self);
 end;
 
 procedure TControl.SetEnabled(Value: Boolean);
@@ -1093,6 +1394,8 @@ begin
   FEnabled := Value;
   EnabledChanged;
   Invalidate;
+  if Assigned(FOnEnabledChanged) then
+    FOnEnabledChanged(Self);
 end;
 
 procedure TControl.SetText(const Value: string);
@@ -1313,6 +1616,369 @@ procedure TControl.TextChanged;
 begin
 end;
 
+procedure TControl.VisibleChanged;
+begin
+end;
+
+procedure TControl.DirectionChanged;
+begin
+  Invalidate;
+  RequestLayout;
+end;
+
+procedure TControl.SetRightToLeft(Value: Boolean);
+begin
+  if FRightToLeft = Value then
+    Exit;
+  FRightToLeft := Value;
+  DirectionChanged;
+end;
+
+procedure TControl.SetScrollBarOnLeft(Value: Boolean);
+begin
+  if FScrollBarOnLeft = Value then
+    Exit;
+  FScrollBarOnLeft := Value;
+  DirectionChanged;
+end;
+
+function TControl.ReadingText(const Value: string): string;
+begin
+  if FRightToLeft or HasRightToLeft(Value) then
+    Result := VisualOrder(Value, FRightToLeft)
+  else
+    Result := Value;
+end;
+
+function TControl.MirroredAlignment(Alignment: THorizontalAlignment): THorizontalAlignment;
+begin
+  Result := Alignment;
+  if not FRightToLeft then
+    Exit;
+  if Alignment = AlignTextLeft then
+    Result := AlignTextRight
+  else if Alignment = AlignTextRight then
+    Result := AlignTextLeft;
+end;
+
+procedure TControl.ParentChanged;
+begin
+end;
+
+procedure TControl.LooksChanged;
+begin
+  Invalidate;
+end;
+
+procedure TControl.DoubleClick(X, Y: LongInt; Button: LongWord);
+begin
+end;
+
+procedure TControl.HorizontalWheel(Steps: LongInt);
+begin
+  if FParent <> nil then
+    FParent.HorizontalWheel(Steps);
+end;
+
+procedure TControl.PointerCaptureLost;
+begin
+end;
+
+procedure TControl.UserScrolled(Axis: TScrollAxis; Action: TScrollAction; Position: LongInt);
+begin
+  if Assigned(FOnScroll) then
+    FOnScroll(Self, Axis, Action, Position);
+end;
+
+procedure TControl.HandleUserScrolled(Axis: TScrollAxis; Action: TScrollAction; Position: LongInt);
+begin
+  UserScrolled(Axis, Action, Position);
+end;
+
+function TControl.GetScrollInfo(Axis: TScrollAxis; out Info: TScrollInfo): Boolean;
+begin
+  Info := MakeScrollInfo(0, 0, 0, 0);
+  Result := False;
+end;
+
+function TControl.SetScrollInfo(Axis: TScrollAxis; const Info: TScrollInfo): Boolean;
+begin
+  Result := False;
+end;
+
+{ --- Looks --------------------------------------------------------------------- }
+
+function TControl.ControlFace: PFontFace;
+begin
+  if IsDefaultFont(FFont) then
+    Result := Controls.Text.ControlFace
+  else
+    Result := ResolveFace(FFont);
+end;
+
+function TControl.ControlBoldFace: PFontFace;
+begin
+  if IsDefaultFont(FFont) then
+    Result := Controls.Text.ControlBoldFace
+  else
+    Result := ResolveFace(FFont, True);
+end;
+
+function TControl.FaceColor: TColor;
+begin
+  Result := ResolveColor(FColor, Theme.Face);
+end;
+
+function TControl.FieldColor: TColor;
+begin
+  Result := ResolveColor(FColor, Theme.Field);
+end;
+
+function TControl.FaceTextColor: TColor;
+begin
+  Result := ResolveColor(FTextColor, Theme.FaceText);
+end;
+
+function TControl.FieldTextColor: TColor;
+begin
+  Result := ResolveColor(FTextColor, Theme.FieldText);
+end;
+
+procedure TControl.SetColor(Value: TColor);
+begin
+  if FColor = Value then
+    Exit;
+  FColor := Value;
+  LooksChanged;
+end;
+
+procedure TControl.SetTextColor(Value: TColor);
+begin
+  if FTextColor = Value then
+    Exit;
+  FTextColor := Value;
+  LooksChanged;
+end;
+
+procedure TControl.SetFont(const Value: TControlFont);
+begin
+  if FontsAreEqual(FFont, Value) then
+    Exit;
+  FFont := Value;
+  LooksChanged;
+  { Its preferred size follows its text's face. }
+  if FAutoSize and (FParent <> nil) then
+    FParent.RequestLayout;
+end;
+
+{ --- Parents and siblings ------------------------------------------------------- }
+
+{ The control and its children leave the window they were in: whatever
+  the window kept of them (the focus, the pointer, a drag) lets go. }
+procedure TControl.DetachFromHost;
+var
+  Index: LongInt;
+begin
+  for Index := 0 to FChildren.Count - 1 do
+    TControl(FChildren[Index]).DetachFromHost;
+  if FHost <> nil then
+    FHost.ControlRemoved(Self);
+  FHost := nil;
+end;
+
+procedure TControl.AttachToHost(NewHost: TControlHost);
+var
+  Index: LongInt;
+begin
+  FHost := NewHost;
+  FHasAnchorReference := False;
+  for Index := 0 to FChildren.Count - 1 do
+    TControl(FChildren[Index]).AttachToHost(NewHost);
+end;
+
+procedure TControl.SetParent(Value: TControl);
+var
+  Ancestor: TControl;
+begin
+  if (Value = FParent) or FDestroying then
+    Exit;
+  { The root stays the root; nothing goes into itself. }
+  if (FHost <> nil) and (FHost.FRoot = Self) then
+    Exit;
+  Ancestor := Value;
+  while Ancestor <> nil do
+  begin
+    if Ancestor = Self then
+      Exit;
+    Ancestor := Ancestor.FParent;
+  end;
+  if FParent <> nil then
+  begin
+    FParent.Invalidate;
+    FParent.FChildren.Remove(Self);
+    FParent.RequestLayout;
+  end;
+  DetachFromHost;
+  FParent := Value;
+  FPixelBounds := MakeRectangle(0, 0, 0, 0);
+  if FParent <> nil then
+  begin
+    FParent.FChildren.Add(Self);
+    AttachToHost(FParent.FHost);
+    FParent.RequestLayout;
+    RequestLayout;
+  end;
+  ParentChanged;
+  if Assigned(FOnParentChanged) then
+    FOnParentChanged(Self);
+end;
+
+function TControl.GetChildIndex: LongInt;
+begin
+  if FParent = nil then
+    Exit(0);
+  Result := FParent.FChildren.IndexOf(Self);
+end;
+
+procedure TControl.SetChildIndex(Value: LongInt);
+var
+  Index: LongInt;
+begin
+  if FParent = nil then
+    Exit;
+  if Value < 0 then
+    Value := 0;
+  if Value > FParent.FChildren.Count - 1 then
+    Value := FParent.FChildren.Count - 1;
+  Index := FParent.FChildren.IndexOf(Self);
+  if (Index < 0) or (Index = Value) then
+    Exit;
+  FParent.FChildren.Move(Index, Value);
+  { Docked siblings dock in the order they were made: the place may
+    change; and what overlaps is drawn in the new order. }
+  FParent.RequestLayout;
+  Invalidate;
+end;
+
+procedure TControl.BringToFront;
+begin
+  if FParent <> nil then
+    SetChildIndex(FParent.FChildren.Count - 1);
+end;
+
+procedure TControl.SendToBack;
+begin
+  SetChildIndex(0);
+end;
+
+function TControl.ClientArea: TRectangle;
+begin
+  Result := OffsetRectangle(ClientPixelArea, -PixelBounds.Left, -PixelBounds.Top);
+end;
+
+function TControl.ControlToWindow(const Point: TPoint): TPoint;
+begin
+  Result := MakePoint(Point.X + PixelBounds.Left, Point.Y + PixelBounds.Top);
+end;
+
+function TControl.WindowToControl(const Point: TPoint): TPoint;
+begin
+  Result := MakePoint(Point.X - PixelBounds.Left, Point.Y - PixelBounds.Top);
+end;
+
+procedure TControl.Repaint;
+begin
+  Invalidate;
+  if FHost <> nil then
+    FHost.PaintNow;
+end;
+
+{ --- The pointer's capture ------------------------------------------------------- }
+
+function TControl.GetClickCount: LongInt;
+begin
+  Result := 1;
+  if (FHost <> nil) and (FHost.FClickCount > 1) then
+    Result := FHost.FClickCount;
+end;
+
+procedure TControl.SetCapture(Capture: Boolean);
+begin
+  if FHost = nil then
+    Exit;
+  if Capture then
+    FHost.CapturePointer(Self)
+  else if FHost.CapturedControl = Self then
+    FHost.CapturePointer(nil);
+end;
+
+function TControl.HasCapture: Boolean;
+begin
+  Result := (FHost <> nil) and (FHost.CapturedControl = Self);
+end;
+
+procedure TControl.HandlePointerCaptureLost;
+begin
+  PointerCaptureLost;
+end;
+
+{ --- The caret ---------------------------------------------------------------- }
+
+{ Tells the window where the caret is and whether it shows: only while
+  the control is visible and has the focus. }
+procedure TControl.UpdateCaret;
+begin
+  if FHost = nil then
+    Exit;
+  if RectangleIsEmpty(FCaretArea) then
+    FHost.SetCaret(Self, FCaretArea, False)
+  else
+    FHost.SetCaret(Self, OffsetRectangle(FCaretArea, FPixelBounds.Left, FPixelBounds.Top),
+      FCaretShown and FVisible and Focused);
+end;
+
+procedure TControl.CreateCaret(Width, Height: LongInt);
+begin
+  if Width < 1 then
+    Width := 1;
+  if Height < 1 then
+    Height := 1;
+  FCaretArea := MakeRectangle(FCaretArea.Left, FCaretArea.Top, Width, Height);
+  FCaretShown := False;
+  UpdateCaret;
+end;
+
+procedure TControl.SetCaretPosition(X, Y: LongInt);
+begin
+  FCaretArea := MakeRectangle(X, Y, RectangleWidth(FCaretArea), RectangleHeight(FCaretArea));
+  UpdateCaret;
+end;
+
+function TControl.CaretPosition: TPoint;
+begin
+  Result := MakePoint(FCaretArea.Left, FCaretArea.Top);
+end;
+
+procedure TControl.ShowCaret;
+begin
+  FCaretShown := True;
+  UpdateCaret;
+end;
+
+procedure TControl.HideCaret;
+begin
+  FCaretShown := False;
+  UpdateCaret;
+end;
+
+procedure TControl.DestroyCaret;
+begin
+  FCaretShown := False;
+  FCaretArea := MakeRectangle(FCaretArea.Left, FCaretArea.Top, 0, 0);
+  if FHost <> nil then
+    FHost.SetCaret(nil, FCaretArea, False);
+end;
+
 { The handlers translate to the control's own pixels and fire events. }
 
 procedure TControl.HandlePointerDown(X, Y: LongInt; Button: LongWord);
@@ -1324,29 +1990,62 @@ begin
   if Assigned(FOnPointerDown) then
     FOnPointerDown(Self, X - FPixelBounds.Left, Y - FPixelBounds.Top, Button);
   PointerDown(X - FPixelBounds.Left, Y - FPixelBounds.Top, Button);
+  if (FHost = nil) or (FHost.FClickCount < 2) then
+    Exit;
+  DoubleClick(X - FPixelBounds.Left, Y - FPixelBounds.Top, Button);
+  if Assigned(FOnDoubleClick) then
+    FOnDoubleClick(Self, X - FPixelBounds.Left, Y - FPixelBounds.Top, Button);
 end;
 
 procedure TControl.HandlePointerMove(X, Y: LongInt; Buttons: LongWord);
 begin
-  if FEnabled then
-    PointerMove(X - FPixelBounds.Left, Y - FPixelBounds.Top, Buttons);
+  if not FEnabled then
+    Exit;
+  PointerMove(X - FPixelBounds.Left, Y - FPixelBounds.Top, Buttons);
+  if Assigned(FOnPointerMove) then
+    FOnPointerMove(Self, X - FPixelBounds.Left, Y - FPixelBounds.Top, Buttons);
 end;
 
 procedure TControl.HandlePointerUp(X, Y: LongInt; Button: LongWord);
 begin
-  if FEnabled then
-    PointerUp(X - FPixelBounds.Left, Y - FPixelBounds.Top, Button);
+  if not FEnabled then
+    Exit;
+  PointerUp(X - FPixelBounds.Left, Y - FPixelBounds.Top, Button);
+  if Assigned(FOnPointerUp) then
+    FOnPointerUp(Self, X - FPixelBounds.Left, Y - FPixelBounds.Top, Button);
 end;
 
 procedure TControl.HandlePointerEnter;
 begin
-  if FEnabled then
-    PointerEnter;
+  if not FEnabled then
+    Exit;
+  PointerEnter;
+  if Assigned(FOnPointerEnter) then
+    FOnPointerEnter(Self);
 end;
 
 procedure TControl.HandlePointerLeave;
 begin
   PointerLeave;
+  if Assigned(FOnPointerLeave) then
+    FOnPointerLeave(Self);
+end;
+
+procedure TControl.HandleWheelAt(X, Y, Steps: LongInt; Horizontal: Boolean; Modifiers: LongWord);
+var
+  Handled: Boolean;
+begin
+  if not FEnabled then
+    Exit;
+  Handled := False;
+  if Assigned(FOnWheel) then
+    FOnWheel(Self, X - FPixelBounds.Left, Y - FPixelBounds.Top, Steps, Horizontal, Modifiers, Handled);
+  if Handled then
+    Exit;
+  if Horizontal then
+    HorizontalWheel(Steps)
+  else
+    Wheel(Steps);
 end;
 
 procedure TControl.HandleWheel(Steps: LongInt);
@@ -1381,7 +2080,27 @@ end;
 
 procedure TControl.HandleKeyUp(Code, Modifiers: LongWord);
 begin
+  if Assigned(FOnKeyUp) then
+    FOnKeyUp(Self, Code, Modifiers);
   KeyUp(Code, Modifiers);
+end;
+
+procedure TControl.HandleFocusEntered(Previous: TControl);
+begin
+  HandleFocusChanged;
+  if not RectangleIsEmpty(FCaretArea) then
+    UpdateCaret;
+  if Assigned(FOnEnter) then
+    FOnEnter(Self, Previous);
+end;
+
+procedure TControl.HandleFocusLeft(Next: TControl);
+begin
+  HandleFocusChanged;
+  if not RectangleIsEmpty(FCaretArea) then
+    UpdateCaret;
+  if Assigned(FOnExit) then
+    FOnExit(Self, Next);
 end;
 
 procedure TControl.HandleFocusChanged;

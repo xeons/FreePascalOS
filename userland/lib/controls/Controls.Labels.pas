@@ -63,6 +63,7 @@ type
 implementation
 
 uses
+  Controls.ControlLooks,
   Drawing.Rectangles,
   Windowing.Theme,
   Controls.LayoutRules;
@@ -114,11 +115,11 @@ var
 begin
   Box := MakeRectangle(0, 0, RectangleWidth(PixelBounds), RectangleHeight(PixelBounds));
   if not FShowsMnemonic and Enabled then
-    DrawTextInBox(Canvas, ControlFace, Text, Box, FAlignment, Theme.FaceText)
+    DrawStyledTextInBox(Canvas, ControlFace, OwnFont.Styles, ReadingText(Text), Box, MirroredAlignment(FAlignment), FaceTextColor)
   else if not FShowsMnemonic then
     DrawDisabledText(Canvas, ControlFace, Text, 0, (RectangleHeight(Box) - TextHeight(ControlFace)) div 2)
   else if Enabled then
-    DrawMnemonicTextInBox(Canvas, ControlFace, Text, Box, FAlignment, Theme.FaceText)
+    DrawStyledCaptionInBox(Canvas, ControlFace, OwnFont.Styles, ReadingText(Text), Box, MirroredAlignment(FAlignment), FaceTextColor)
   else
     DrawDisabledMnemonicText(Canvas, ControlFace, Text, 0, (RectangleHeight(Box) - TextHeight(ControlFace)) div 2);
 end;

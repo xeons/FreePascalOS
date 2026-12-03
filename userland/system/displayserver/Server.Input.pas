@@ -90,6 +90,12 @@ procedure RefreshPointerShape;
 function LeftButtonHeld: Boolean;
 function CurrentKeyboardModifiers: LongWord;
 procedure ReleasePointerForDrag;
+{ RequestDescribePointer: where the pointer is, the buttons and keys
+  held, told to Client (a TClient). }
+procedure DescribePointerTo(Client: TObject);
+{ RequestSetPointerPosition from Client (a TClient): the pointer to
+  (Left, Top), logical units of the desktop. }
+procedure SetPointerPositionFor(Client: TObject; Left, Top: LongInt);
 
 implementation
 
@@ -118,6 +124,10 @@ uses
   Server.Snapping,
   Server.Shaking,
   Server.Shell,
+  Server.WindowSettings,
+  Windowing.WindowGeometry,
+  Server.Desktop,
+  Server.Clients,
   Server.ScreenLock;
 
 const
@@ -266,6 +276,21 @@ begin
   Result := (ButtonsHeld and (LongWord(1) shl ButtonLeft)) <> 0;
 end;
 
+procedure DescribePointerTo(Client: TObject);
+var
+  Message: TWindowMessage;
+  Left: LongInt;
+  Top: LongInt;
+begin
+  Message := NewMessage(EventPointerDescribed, 0);
+  DesktopToLogical(PointerX, PointerY, Left, Top);
+  Message.Left := Left;
+  Message.Top := Top;
+  Message.Code := ButtonsHeld;
+  Message.Modifiers := KeyboardModifiers;
+  SendToClient(TClient(Client), Message);
+end;
+
 function CurrentKeyboardModifiers: LongWord;
 begin
   Result := KeyboardModifiers;
@@ -356,6 +381,8 @@ var
   DeltaY: LongInt;
   MinimumWidth: LongInt;
   MinimumHeight: LongInt;
+  MaximumWidth: LongInt;
+  MaximumHeight: LongInt;
 begin
   Result := DragStartBounds;
   DeltaX := PointerX - DragStartX;
@@ -368,18 +395,11 @@ begin
     Result.Top := Result.Top + DeltaY;
   if DragArea in [HitBottom, HitBottomLeft, HitBottomRight] then
     Result.Bottom := Result.Bottom + DeltaY;
-  MinimumWidth := WindowMetric(DragWindow, Theme.MinimumWidth);
-  MinimumHeight := WindowMetric(DragWindow, Theme.MinimumHeight);
-  if RectangleWidth(Result) < MinimumWidth then
-    if DragArea in [HitLeft, HitTopLeft, HitBottomLeft] then
-      Result.Left := Result.Right - MinimumWidth
-    else
-      Result.Right := Result.Left + MinimumWidth;
-  if RectangleHeight(Result) < MinimumHeight then
-    if DragArea in [HitTop, HitTopLeft, HitTopRight] then
-      Result.Top := Result.Bottom - MinimumHeight
-    else
-      Result.Bottom := Result.Top + MinimumHeight;
+  ResizeLimits(DragWindow, MinimumWidth, MinimumHeight, MaximumWidth, MaximumHeight);
+  ConstrainSpan(Result.Left, Result.Right, DragArea in [HitLeft, HitTopLeft, HitBottomLeft], MinimumWidth,
+    MaximumWidth);
+  ConstrainSpan(Result.Top, Result.Bottom, DragArea in [HitTop, HitTopLeft, HitTopRight], MinimumHeight,
+    MaximumHeight);
 end;
 
 { The outline: the frame around the client area Bounds. }
@@ -719,13 +739,18 @@ begin
   SendToProgram(Target, Message);
 end;
 
-procedure WheelTurned(Steps: LongInt);
+{ Axis: the input event's code, 0 the wheel itself, 1 a tilt or a
+  sideways scroll (WheelVertical, WheelHorizontal). }
+procedure WheelTurned(Steps: LongInt; Axis: LongWord);
 var
   Target: TServerWindow;
 begin
   Target := PointerTarget;
-  if Target <> nil then
-    SendPointerEvent(Target, EventWheel, 0, Steps);
+  if Target = nil then
+    Exit;
+  if Axis <> WheelHorizontal then
+    Axis := WheelVertical;
+  SendPointerEvent(Target, EventWheel, Axis, Steps);
 end;
 
 procedure ProcessInput;
@@ -775,11 +800,26 @@ begin
       InputEventButton:
         ButtonChanged(Events[Index].Code, Events[Index].Value <> 0, Events[Index].Time);
       InputEventWheel:
-        WheelTurned(Events[Index].Value);
+        WheelTurned(Events[Index].Value, Events[Index].Code);
       InputEventKey:
         KeyChanged(Events[Index]);
     end;
   end;
+end;
+
+procedure SetPointerPositionFor(Client: TObject; Left, Top: LongInt);
+var
+  X: LongInt;
+  Y: LongInt;
+begin
+  { Never out of a lock, nor under another program's lock screen. }
+  if PointerLockHolds or ScreenLocked then
+    Exit;
+  LogicalToDesktop(Left, Top, X, Y);
+  PointerX := X;
+  PointerY := Y;
+  FollowPointerScreen;
+  PointerMoved;
 end;
 
 end.

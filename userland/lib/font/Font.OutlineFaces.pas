@@ -94,6 +94,7 @@ begin
   Face.Outlines := Font;
   Face.Hinted := Source.Hinted;
   Face.Bold := Source.Bold;
+  Face.Italic := Source.Italic;
   Face.Source := Source.Source;
   Face.Size := PixelSize;
   Face.GlyphCount := Source.GlyphCount;

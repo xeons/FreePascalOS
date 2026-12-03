@@ -98,6 +98,11 @@ type
     { Scrolls just far enough for Control (in the panel, at any depth) to
       be seen. }
     procedure ScrollControlIntoView(Control: TControl);
+    { With AutoScroll: either bar's range (the content, logical units),
+      page (what shows) and position; a new position given scrolls
+      there. }
+    function GetScrollInfo(Axis: TScrollAxis; out Info: TScrollInfo): Boolean; override;
+    function SetScrollInfo(Axis: TScrollAxis; const Info: TScrollInfo): Boolean; override;
     property Edge: TPanelEdge read FEdge write SetEdge;
     property AutoScroll: Boolean read FAutoScroll write SetAutoScroll;
     property ScrollLeft: LongInt read FScrollLeft;
@@ -162,7 +167,7 @@ type
 
 procedure TScrollCorner.Paint(var Canvas: TCanvas);
 begin
-  FillRectangle(Canvas, MakeRectangle(0, 0, RectangleWidth(PixelBounds), RectangleHeight(PixelBounds)), Theme.Face);
+  FillRectangle(Canvas, MakeRectangle(0, 0, RectangleWidth(PixelBounds), RectangleHeight(PixelBounds)), FaceColor);
 end;
 
 { --- TPanel ---------------------------------------------------------------------- }
@@ -178,7 +183,7 @@ var
   Box: TRectangle;
 begin
   Box := MakeRectangle(0, 0, RectangleWidth(PixelBounds), RectangleHeight(PixelBounds));
-  FillRectangle(Canvas, Box, Theme.Face);
+  FillRectangle(Canvas, Box, FaceColor);
   case FEdge of
     PanelRaised: DrawRaisedEdge(Canvas, Box);
     PanelSunken: DrawSunkenEdge(Canvas, Box);
@@ -208,7 +213,9 @@ begin
   FHorizontalBar.Kind := ScrollHorizontal;
   FHorizontalBar.Step := ScrollStep;
   FHorizontalBar.Visible := False;
+  FHorizontalBar.ReportsToParent := True;
   FVerticalBar := TScrollBar.Create(Self);
+  FVerticalBar.ReportsToParent := True;
   FVerticalBar.Step := ScrollStep;
   FVerticalBar.Visible := False;
   FCorner := TScrollCorner.Create(Self);
@@ -330,6 +337,28 @@ begin
   FScrollTop := Top;
   RequestLayout;
   Invalidate;
+end;
+
+function TPanel.GetScrollInfo(Axis: TScrollAxis; out Info: TScrollInfo): Boolean;
+begin
+  Result := FAutoScroll and (FVerticalBar <> nil);
+  if not Result then
+    inherited GetScrollInfo(Axis, Info)
+  else if Axis = AxisVertical then
+    Result := FVerticalBar.GetScrollInfo(Axis, Info)
+  else
+    Result := FHorizontalBar.GetScrollInfo(Axis, Info);
+end;
+
+function TPanel.SetScrollInfo(Axis: TScrollAxis; const Info: TScrollInfo): Boolean;
+begin
+  Result := FAutoScroll;
+  if not Result then
+    Exit;
+  if Axis = AxisVertical then
+    ScrollTo(FScrollLeft, Info.Position)
+  else
+    ScrollTo(Info.Position, FScrollTop);
 end;
 
 procedure TPanel.ScrollBarMoved;
@@ -495,10 +524,10 @@ begin
   { The rounded corners: the face shows through the outermost pixels,
     the outline turns one step in. }
   Corner := 2 * Line;
-  FillRectangle(Canvas, MakeRectangle(0, 0, Corner, Line), Theme.Face);
-  FillRectangle(Canvas, MakeRectangle(0, 0, Line, Corner), Theme.Face);
-  FillRectangle(Canvas, MakeRectangle(Box.Right - Corner, 0, Corner, Line), Theme.Face);
-  FillRectangle(Canvas, MakeRectangle(Box.Right - Line, 0, Line, Corner), Theme.Face);
+  FillRectangle(Canvas, MakeRectangle(0, 0, Corner, Line), FaceColor);
+  FillRectangle(Canvas, MakeRectangle(0, 0, Line, Corner), FaceColor);
+  FillRectangle(Canvas, MakeRectangle(Box.Right - Corner, 0, Corner, Line), FaceColor);
+  FillRectangle(Canvas, MakeRectangle(Box.Right - Line, 0, Line, Corner), FaceColor);
   FillRectangle(Canvas, MakeRectangle(Line, Line, Line, Line), Theme.Shadow);
   FillRectangle(Canvas, MakeRectangle(Box.Right - 2 * Line, Line, Line, Line), Theme.Shadow);
   if Text = '' then
@@ -515,16 +544,16 @@ var
   Indent: LongInt;
   Width: LongInt;
 begin
-  FillRectangle(Canvas, Box, Theme.Face);
+  FillRectangle(Canvas, Box, FaceColor);
   TextTop := TextHeight(ControlFace) div 2;
   DrawOutlinedGroupFrame(Canvas, MakeRectangle(0, TextTop, RectangleWidth(Box), RectangleHeight(Box) - TextTop));
   if Text = '' then
     Exit;
   Indent := Scaled(8);
   Width := MnemonicTextWidth(ControlBoldFace, Text) + Scaled(6);
-  FillRectangle(Canvas, MakeRectangle(Indent, 0, Width, TextHeight(ControlFace)), Theme.Face);
+  FillRectangle(Canvas, MakeRectangle(Indent, 0, Width, TextHeight(ControlFace)), FaceColor);
   DrawMnemonicTextInBox(Canvas, ControlBoldFace, Text, MakeRectangle(Indent + Scaled(3), 0, Width,
-    TextHeight(ControlFace)), AlignTextLeft, Theme.FaceText);
+    TextHeight(ControlFace)), AlignTextLeft, FaceTextColor);
 end;
 
 procedure TGroupBox.PaintEtched(var Canvas: TCanvas; const Box: TRectangle);
@@ -536,7 +565,7 @@ var
   Indent: LongInt;
   Width: LongInt;
 begin
-  FillRectangle(Canvas, Box, Theme.Face);
+  FillRectangle(Canvas, Box, FaceColor);
   TextTop := TextHeight(ControlFace) div 2;
   { The groove's lines: as the theme's bevel lines, or (the classic
     look) as one logical unit. }
@@ -559,9 +588,9 @@ begin
     Exit;
   Indent := Scaled(8);
   Width := MnemonicTextWidth(ControlFace, Text) + Scaled(4);
-  FillRectangle(Canvas, MakeRectangle(Indent, 0, Width, TextHeight(ControlFace)), Theme.Face);
+  FillRectangle(Canvas, MakeRectangle(Indent, 0, Width, TextHeight(ControlFace)), FaceColor);
   DrawMnemonicTextInBox(Canvas, ControlFace, Text, MakeRectangle(Indent + Scaled(2), 0, Width, TextHeight(ControlFace)),
-    AlignTextLeft, Theme.FaceText);
+    AlignTextLeft, FaceTextColor);
 end;
 
 end.

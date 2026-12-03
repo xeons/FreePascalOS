@@ -72,7 +72,11 @@ type
     FOverlay: TIconOverlay;
     FImageIndex: LongInt;
     FSelected: Boolean;
+    FChecked: Boolean;
+    FStateIndex: LongInt;
     FData: Pointer;
+    procedure SetChecked(Value: Boolean);
+    procedure SetStateIndex(Value: LongInt);
     function GetCell(Column: LongInt): string;
     procedure SetCell(Column: LongInt; const Value: string);
     procedure SetIcon(const Value: TSurface);
@@ -100,6 +104,11 @@ type
     property ImageIndex: LongInt read FImageIndex write SetImageIndex;
     property Owner: TListItemOwner read FOwner;
     property Selected: Boolean read FSelected write SetSelected;
+    { Its check box ticked (a list view with Checkboxes shows it). }
+    property Checked: Boolean read FChecked write SetChecked;
+    { A second picture of the list's StateImages before its own (-1, the
+      default: none). }
+    property StateIndex: LongInt read FStateIndex write SetStateIndex;
     property Data: Pointer read FData write FData;
   end;
 
@@ -113,11 +122,30 @@ end;
 
 constructor TListItem.Create(AOwner: TListItemOwner);
 begin
+  FStateIndex := -1;
   inherited Create;
   FOwner := AOwner;
   FCells := TStringList.Create;
   FIconKind := StockIconDocument;
   FImageIndex := -1;
+end;
+
+procedure TListItem.SetChecked(Value: Boolean);
+begin
+  if FChecked = Value then
+    Exit;
+  FChecked := Value;
+  if FOwner <> nil then
+    FOwner.ItemChanged(Self, False);
+end;
+
+procedure TListItem.SetStateIndex(Value: LongInt);
+begin
+  if FStateIndex = Value then
+    Exit;
+  FStateIndex := Value;
+  if FOwner <> nil then
+    FOwner.ItemChanged(Self, False);
 end;
 
 destructor TListItem.Destroy;

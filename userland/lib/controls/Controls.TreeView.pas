@@ -159,6 +159,10 @@ type
     function KeyboardContextPoint: TPoint; override;
     destructor Destroy; override;
     procedure ReceiveMessage(var Message: TPostedMessage); override;
+    { The vertical bar's range (the lines), page and position; a new
+      position given scrolls there (the range is the content's own). }
+    function GetScrollInfo(Axis: TScrollAxis; out Info: TScrollInfo): Boolean; override;
+    function SetScrollInfo(Axis: TScrollAxis; const Info: TScrollInfo): Boolean; override;
     { A node at the top level. }
     function AddRoot(const AText: string): TTreeNode;
     { A node at the top level at Position among the others. }
@@ -340,6 +344,7 @@ begin
   FShowLines := True;
   FVisible := TList.Create;
   FScrollBar := TScrollBar.Create(Self);
+  FScrollBar.ReportsToParent := True;
   FScrollBar.Visible := False;
 end;
 
@@ -605,6 +610,18 @@ begin
   inherited ReceiveMessage(Message);
 end;
 
+function TTreeView.GetScrollInfo(Axis: TScrollAxis; out Info: TScrollInfo): Boolean;
+begin
+  Result := (Axis = AxisVertical) and FScrollBar.GetScrollInfo(Axis, Info);
+end;
+
+function TTreeView.SetScrollInfo(Axis: TScrollAxis; const Info: TScrollInfo): Boolean;
+begin
+  Result := Axis = AxisVertical;
+  if Result then
+    SetTopIndex(Info.Position);
+end;
+
 procedure TTreeView.SetTopIndex(Value: LongInt);
 begin
   if Value > FVisible.Count - VisibleRows then
@@ -676,7 +693,7 @@ var
   Size: LongInt;
 begin
   Box := MakeRectangle(0, 0, RectangleWidth(PixelBounds), RectangleHeight(PixelBounds));
-  DrawFieldBox(Canvas, Box, Theme.Field, Focused, Enabled);
+  DrawFieldBox(Canvas, Box, FieldColor, Focused, Enabled);
   Right := RectangleWidth(Box) - BevelWidth;
   if FScrollBar.Visible then
     Right := Right - RectangleWidth(FScrollBar.PixelBounds);
@@ -696,12 +713,12 @@ begin
     if Node.ShowsToggle then
     begin
       Toggle := MakeRectangle(Left, Top + (RowHeight - Size) div 2, Size, Size);
-      FillRectangle(Inner, Toggle, Theme.Field);
+      FillRectangle(Inner, Toggle, FieldColor);
       DrawRectangleOutline(Inner, Toggle, Theme.Shadow);
       Middle := Toggle.Top + Size div 2;
-      DrawHorizontalLine(Inner, Toggle.Left + 2, Toggle.Right - 2, Middle, Theme.FieldText);
+      DrawHorizontalLine(Inner, Toggle.Left + 2, Toggle.Right - 2, Middle, FieldTextColor);
       if not Node.Expanded then
-        DrawVerticalLine(Inner, Toggle.Left + Size div 2, Toggle.Top + 2, Toggle.Bottom - 2, Theme.FieldText);
+        DrawVerticalLine(Inner, Toggle.Left + Size div 2, Toggle.Top + 2, Toggle.Bottom - 2, FieldTextColor);
     end;
     if Node.HasIcon then
     begin
@@ -723,7 +740,7 @@ begin
     end
     else
       DrawTextInBox(Inner, ControlFace, Node.Text, InflateRectangle(TextBox, -Scaled(2)), AlignTextLeft,
-        Theme.FieldText);
+        FieldTextColor);
   end;
 end;
 

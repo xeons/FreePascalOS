@@ -98,6 +98,8 @@ type
     X: THidField;
     Y: THidField;
     Wheel: THidField;
+    { The consumer page's AC Pan: a tilting wheel's sideways steps. }
+    HorizontalWheel: THidField;
     Buttons: array[1..MaximumPointerButtons] of THidField;
   end;
 
@@ -152,6 +154,8 @@ type
     X: LongInt;
     Y: LongInt;
     Wheel: LongInt;
+    { Sideways steps, positive to the right. }
+    HorizontalWheel: LongInt;
     { Bit N set: button N (1-5) held. }
     Buttons: LongWord;
   end;
@@ -245,6 +249,8 @@ const
   UsageX = $30;
   UsageY = $31;
   UsageWheel = $38;
+  PageConsumer = $0C;
+  UsageAcPan = $238;
   UsageLeftControl = $E0;
   UsageRightGui = $E7;
 
@@ -426,6 +432,8 @@ begin
   end
   else if Usage = (PageGenericDesktop shl 16) or UsageWheel then
     Report.PointerFields.Wheel := Field
+  else if Usage = (PageConsumer shl 16) or UsageAcPan then
+    Report.PointerFields.HorizontalWheel := Field
   else if (Usage shr 16) = PageButton then
   begin
     Button := Usage and $FFFF;
@@ -780,6 +788,7 @@ begin
   State.X := ReadHidField(Layout.UsesReportIds, Layout.X, Report, ReportLength);
   State.Y := ReadHidField(Layout.UsesReportIds, Layout.Y, Report, ReportLength);
   State.Wheel := ReadHidField(Layout.UsesReportIds, Layout.Wheel, Report, ReportLength);
+  State.HorizontalWheel := ReadHidField(Layout.UsesReportIds, Layout.HorizontalWheel, Report, ReportLength);
   State.Buttons := 0;
   for Button := 1 to MaximumPointerButtons do
     if ReadHidField(Layout.UsesReportIds, Layout.Buttons[Button], Report, ReportLength) <> 0 then

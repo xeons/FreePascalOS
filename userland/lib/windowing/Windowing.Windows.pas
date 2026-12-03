@@ -72,6 +72,26 @@
   The theme is followed too: when the setting Appearance/Theme changes,
   Theme takes the new one and every window is told (ThemeChanged).
 
+  What a window is like once made: its flags of ChangeableWindowFlags
+  (above every other window, StayOnTop; on the taskbar or not,
+  ShownOnTaskbar; its title buttons) change with SetFlags; the sizes
+  its borders may be dragged to with SetSizeLimits. Its state -
+  minimized, maximized or neither, and snapped - is what the server
+  last said (WindowState, WindowSnapped, StateChanged). The frame round a framed
+  window is FrameExtents (logical units, the theme's), so a toolkit
+  that places windows by their outer edges can (OuterBounds).
+
+  The wheel: WheelAt hears every step with where the pointer is and
+  which way (WheelVertical, WheelHorizontal); by default it calls Wheel
+  for the wheel itself and HorizontalWheel for a sideways one.
+
+  ProcessPendingEvents serves whatever is there without waiting (a long
+  operation keeping its windows alive), WaitForEvents serves the next
+  thing that comes (waiting for it), and IdleHandler, when set, runs
+  each time the loop has served everything and is about to wait: unless
+  it says it is done, the loop does not wait but comes back to it (work
+  done a piece at a time while nothing else happens).
+
   RunMessageLoop serves every window until QuitMessageLoop, or until the
   last window is gone (if QuitWhenLastWindowCloses), the program's
   own handles it watches (Windowing.HandleWatches), and requests to end
@@ -98,10 +118,13 @@ uses
   Windowing.Protocol,
   Windowing.Messages,
   Windowing.DragAndDrop,
+  Windowing.WindowGeometry,
   Windowing.WindowIcons;
 
 type
   TWindow = class;
+  { Done: set False to be called again at once rather than waited for. }
+  TIdleEvent = procedure(var Done: Boolean) of object;
   { Number: the thumbnail button pressed (Windowing.TaskbarButtons). }
   TThumbnailButtonEvent = procedure(Sender: TWindow; Number: LongWord) of object;
 
@@ -129,6 +152,15 @@ type
     { The scale and DPI of the display it is on. }
     FScale: LongWord;
     FDpi: LongWord;
+    { What the server last said of its state (WindowState*). }
+    FState: LongWord;
+    FSnapped: Boolean;
+    FOpacity: Byte;
+    procedure SetOpacity(Value: Byte);
+    function GetStayOnTop: Boolean;
+    procedure SetStayOnTop(Value: Boolean);
+    function GetShownOnTaskbar: Boolean;
+    procedure SetShownOnTaskbar(Value: Boolean);
     function CreateSurface(Width, Height: LongInt; out Section: Int64; out Surface: TSurface): Boolean;
     procedure ReleaseSurface;
     procedure TakeNewSize(Width, Height: LongInt; ScaleWasChanged: Boolean);
@@ -159,6 +191,16 @@ type
     procedure PointerUp(X, Y: LongInt; Button: LongWord); virtual;
     procedure PointerLeave; virtual;
     procedure Wheel(Steps: LongInt); virtual;
+    { A sideways step (a tilting wheel, a touchpad): positive to the
+      right. }
+    procedure HorizontalWheel(Steps: LongInt); virtual;
+    { Every wheel event: the pointer at (X, Y) of the surface, Steps
+      along Axis (WheelVertical, WheelHorizontal). The default calls
+      Wheel or HorizontalWheel. }
+    procedure WheelAt(X, Y, Steps: LongInt; Axis: LongWord); virtual;
+    { The server minimized, maximized or restored it, or it was snapped
+      (WindowState and WindowSnapped are the new ones). }
+    procedure StateChanged; virtual;
     { The surface has a new size (Width x Height pixels): lay out again.
       Everything is invalid already. }
     procedure Resized; virtual;
@@ -213,12 +255,35 @@ type
     { Gives the client area a new size (logical units): a new surface,
       Resized, painted whole before the server shows it. }
     procedure SetClientSize(Width, Height: LongInt);
+    { The same in pixels exactly (a toolkit that sizes its forms in
+      pixels at the window's scale). }
+    procedure SetClientPixelSize(Width, Height: LongInt);
     { As the title buttons do: hidden as minimized (the shell's taskbar
       brings it back), filling the display's work area, or back from
       either. }
     procedure Minimize;
     procedure Maximize;
     procedure Restore;
+    { Its flags from now on, of ChangeableWindowFlags (the rest stay as
+      it was made). }
+    procedure SetFlags(Value: LongWord);
+    { The smallest and largest its client area may be dragged to
+      (logical units; 0: the theme's minimum, no maximum). }
+    procedure SetSizeLimits(MinimumWidth, MinimumHeight, MaximumWidth, MaximumHeight: LongInt);
+    { The frame round the client area (logical units; none when not
+      framed). }
+    { Draws and takes the pointer only where Rectangles lie (surface
+      pixels; at most MaximumShapeRectangles): a window of any outline.
+      None takes the shape away. False if it could not be sent. }
+    function SetShape(const Rectangles: array of TRectangle): Boolean;
+    function FrameExtents: TFrameExtents;
+    { The window's outer edges on the desktop, frame included (logical
+      units). }
+    function OuterBounds: TRectangle;
+    { A point of the surface (pixels) on the desktop (logical units),
+      and back. }
+    function SurfaceToScreen(const Point: TPoint): TPoint;
+    function ScreenToSurface(const Point: TPoint): TPoint;
     procedure Invalidate;
     procedure InvalidateRectangle(const Area: TRectangle);
     { Paints what is invalid now (the loop does this before waiting). }
@@ -274,10 +339,26 @@ type
     { Where the client area is on the screen (logical units). }
     property ScreenLeft: LongInt read FLeft;
     property ScreenTop: LongInt read FTop;
+    { Window* as made, with the changes SetFlags made since. }
+    property WindowFlags: LongWord read FFlags;
+    { Above every other window (WindowTopmost). }
+    property StayOnTop: Boolean read GetStayOnTop write SetStayOnTop;
+    { On the shell's taskbar (unless WindowNoTaskbar; only framed
+      windows owned by none are). }
+    property ShownOnTaskbar: Boolean read GetShownOnTaskbar write SetShownOnTaskbar;
+    { WindowStateNormal, WindowStateMinimized or WindowStateMaximized. }
+    property WindowState: LongWord read FState;
+    { Filling half of its display, or the height of it. }
+    property WindowSnapped: Boolean read FSnapped;
+    { How opaque it is drawn, frame and all: 255 (the default) to 0. }
+    property Opacity: Byte read FOpacity write SetOpacity;
   end;
 
 var
   QuitWhenLastWindowCloses: Boolean = True;
+  { Runs whenever the loop has served everything and would wait (nil:
+    none). }
+  IdleHandler: TIdleEvent;
   { The window whose modal loop runs (RunModal), or nil. }
   ModalWindow: TWindow;
 
@@ -285,11 +366,35 @@ var
   the last window closed, 1 if the display server went away). }
 function RunMessageLoop: LongInt;
 procedure QuitMessageLoop(Code: LongInt);
+{ Serves whatever has come (events, posted messages, timers and handles
+  that are ready) and paints, without waiting; True if there was
+  anything. }
+function ProcessPendingEvents: Boolean;
+{ Waits for the next thing to come and serves it (and what came with
+  it). }
+procedure WaitForEvents;
 function WindowById(Id: LongWord): TWindow;
 { Serves the windows until Done is set (or the window or the server is
   gone), Window modal meanwhile: the program's other windows are disabled
   until it ends. }
 procedure RunModal(Window: TWindow; var Done: Boolean);
+
+type
+  { What making a window modal changed, for undoing it. }
+  TModalState = record
+    Window: TWindow;
+    PreviousWindow: TWindow;
+    Disabled: array of TWindow;
+  end;
+
+{ RunModal in two halves, for a toolkit that runs its own loop while a
+  window is modal (serving with ProcessPendingEvents or WaitForEvents
+  until its form has a result): BeginModal makes Window the modal one,
+  disabling the program's other windows (but those that take input
+  anyway); EndModal enables again the ones it disabled. Modal windows
+  nest: each EndModal undoes its own BeginModal. }
+function BeginModal(Window: TWindow): TModalState;
+procedure EndModal(const State: TModalState);
 { The modifiers (ModifierShift, ModifierControl, ...) held at the newest
   key or pointer event: what a click was made with (a Ctrl+click). }
 function HeldModifiers: LongWord;
@@ -297,6 +402,10 @@ function HeldModifiers: LongWord;
   the display server (a browser's content process): the modifiers held
   with the input it is handling now. }
 procedure SetHeldModifiers(Modifiers: LongWord);
+{ The pointer's buttons held at the newest pointer event (bit N for
+  button N, as EventPointerMove says): a toolkit asking whether a button
+  is down. }
+function HeldButtons: LongWord;
 { Asks every window that no other window owns to close, as its close
   button would (CloseRequested): what a request to end the program does
   by default. }
@@ -317,6 +426,7 @@ uses
   Windowing.EndRequests,
   Windowing.Shell,
   Windowing.Notifications,
+  Windowing.SectionRequests,
   Windowing.Clipboard;
 
 const
@@ -343,6 +453,12 @@ var
   { The flag that ends the innermost modal loop (RunModal), or nil. }
   ModalDone: ^Boolean;
   NewestModifiers: LongWord;
+  NewestButtons: LongWord;
+
+function HeldButtons: LongWord;
+begin
+  Result := NewestButtons;
+end;
 
 function HeldModifiers: LongWord;
 begin
@@ -430,6 +546,7 @@ begin
   FTop := Top;
   FOwner := AOwner;
   FEnabled := True;
+  FOpacity := 255;
   FLogicalWidth := Width;
   FLogicalHeight := Height;
   ClearRegion(FInvalid);
@@ -698,6 +815,12 @@ begin
   TakeNewSize(Scaled(Width), Scaled(Height), False);
 end;
 
+procedure TWindow.SetClientPixelSize(Width, Height: LongInt);
+begin
+  PrepareToReceive;
+  TakeNewSize(Width, Height, False);
+end;
+
 procedure TWindow.Minimize;
 begin
   ManageWindow(FId, ManageMinimize);
@@ -711,6 +834,135 @@ end;
 procedure TWindow.Restore;
 begin
   ManageWindow(FId, ManageRestore);
+end;
+
+procedure TWindow.SetFlags(Value: LongWord);
+var
+  Message: TWindowMessage;
+  NewFlags: LongWord;
+begin
+  NewFlags := (FFlags and not ChangeableWindowFlags) or (Value and ChangeableWindowFlags);
+  if NewFlags = FFlags then
+    Exit;
+  FFlags := NewFlags;
+  if FId = 0 then
+    Exit;
+  Message := NewMessage(RequestSetWindowFlags, FId);
+  Message.Value := LongInt(FFlags and ChangeableWindowFlags);
+  SendRequest(Message, -1);
+end;
+
+function TWindow.GetStayOnTop: Boolean;
+begin
+  Result := (FFlags and WindowTopmost) <> 0;
+end;
+
+procedure TWindow.SetStayOnTop(Value: Boolean);
+begin
+  if Value then
+    SetFlags(FFlags or WindowTopmost)
+  else
+    SetFlags(FFlags and not WindowTopmost);
+end;
+
+function TWindow.GetShownOnTaskbar: Boolean;
+begin
+  Result := (FFlags and WindowNoTaskbar) = 0;
+end;
+
+procedure TWindow.SetShownOnTaskbar(Value: Boolean);
+begin
+  if Value then
+    SetFlags(FFlags and not WindowNoTaskbar)
+  else
+    SetFlags(FFlags or WindowNoTaskbar);
+end;
+
+procedure TWindow.SetSizeLimits(MinimumWidth, MinimumHeight, MaximumWidth, MaximumHeight: LongInt);
+var
+  Message: TWindowMessage;
+begin
+  if FId = 0 then
+    Exit;
+  Message := NewMessage(RequestSetSizeLimits, FId);
+  Message.Left := MinimumWidth;
+  Message.Top := MinimumHeight;
+  Message.Width := MaximumWidth;
+  Message.Height := MaximumHeight;
+  SendRequest(Message, -1);
+end;
+
+procedure TWindow.SetOpacity(Value: Byte);
+var
+  Message: TWindowMessage;
+begin
+  if FOpacity = Value then
+    Exit;
+  FOpacity := Value;
+  if FId = 0 then
+    Exit;
+  Message := NewMessage(RequestSetWindowOpacity, FId);
+  Message.Value := Value;
+  SendRequest(Message, -1);
+end;
+
+function TWindow.SetShape(const Rectangles: array of TRectangle): Boolean;
+var
+  Message: TWindowMessage;
+  Data: TBytes;
+  Index: LongInt;
+
+  procedure Put(Offset: LongInt; Value: LongInt);
+  begin
+    Data[Offset] := Byte(Value and $FF);
+    Data[Offset + 1] := Byte((Value shr 8) and $FF);
+    Data[Offset + 2] := Byte((Value shr 16) and $FF);
+    Data[Offset + 3] := Byte((LongWord(Value) shr 24) and $FF);
+  end;
+
+begin
+  Result := False;
+  if (FId = 0) or (Length(Rectangles) > MaximumShapeRectangles) then
+    Exit;
+  Message := NewMessage(RequestSetWindowShape, FId);
+  if Length(Rectangles) = 0 then
+  begin
+    SendRequest(Message, -1);
+    Exit(True);
+  end;
+  Data := nil;
+  SetLength(Data, Length(Rectangles) * 16);
+  for Index := 0 to High(Rectangles) do
+  begin
+    Put(Index * 16, Rectangles[Index].Left);
+    Put(Index * 16 + 4, Rectangles[Index].Top);
+    Put(Index * 16 + 8, Rectangles[Index].Right);
+    Put(Index * 16 + 12, Rectangles[Index].Bottom);
+  end;
+  Message.Code := Length(Rectangles);
+  Result := SendRequestWithBytes(Message, Data);
+end;
+
+function TWindow.FrameExtents: TFrameExtents;
+begin
+  Result := FrameExtentsFor(FFlags, Theme.BorderWidth, Theme.TitleHeight);
+end;
+
+function TWindow.OuterBounds: TRectangle;
+begin
+  Result := OuterRectangle(MakeRectangle(FLeft, FTop, ClientWidth, ClientHeight), FrameExtents);
+end;
+
+function TWindow.SurfaceToScreen(const Point: TPoint): TPoint;
+begin
+  PrepareToReceive;
+  Result := MakePoint(FLeft + Unscaled(Point.X), FTop + Unscaled(Point.Y));
+end;
+
+function TWindow.ScreenToSurface(const Point: TPoint): TPoint;
+begin
+  PrepareToReceive;
+  Result := MakePoint(Scaled(Point.X - FLeft), Scaled(Point.Y - FTop));
 end;
 
 procedure TWindow.Invalidate;
@@ -844,6 +1096,22 @@ begin
 end;
 
 procedure TWindow.Wheel(Steps: LongInt);
+begin
+end;
+
+procedure TWindow.HorizontalWheel(Steps: LongInt);
+begin
+end;
+
+procedure TWindow.WheelAt(X, Y, Steps: LongInt; Axis: LongWord);
+begin
+  if Axis = WheelHorizontal then
+    HorizontalWheel(Steps)
+  else
+    Wheel(Steps);
+end;
+
+procedure TWindow.StateChanged;
 begin
 end;
 
@@ -1001,8 +1269,19 @@ begin
   { This program's drag is over, whether or not its window still is. }
   if Message.Kind = EventDragFinished then
     ForgetOwnDrag;
-  if (Message.Kind = EventKey) or (Message.Kind = EventPointerMove) or (Message.Kind = EventPointerButton) then
+  if (Message.Kind = EventKey) or (Message.Kind = EventPointerMove) or (Message.Kind = EventPointerButton) or
+     (Message.Kind = EventWheel) then
     NewestModifiers := Message.Modifiers;
+  if Message.Kind = EventPointerMove then
+    NewestButtons := Message.Code
+  else if Message.Kind = EventPointerButton then
+  begin
+    if (Message.Code >= 1) and (Message.Code <= 31) then
+      if Message.Value <> 0 then
+        NewestButtons := NewestButtons or (LongWord(1) shl Message.Code)
+      else
+        NewestButtons := NewestButtons and not (LongWord(1) shl Message.Code);
+  end;
   Window := WindowById(Message.Window);
   if Window = nil then
     Exit;
@@ -1044,7 +1323,13 @@ begin
     EventPointerLeave:
       Window.PointerLeave;
     EventWheel:
-      Window.Wheel(Message.Value);
+      Window.WheelAt(Message.Left, Message.Top, Message.Value, Message.Code);
+    EventWindowState:
+      begin
+        Window.FState := LongWord(Message.Value);
+        Window.FSnapped := (Message.Flags and WindowStateSnapped) <> 0;
+        Window.StateChanged;
+      end;
     EventResized:
       Window.TakeNewSize(Message.SurfaceWidth, Message.SurfaceHeight, False);
     EventActivated:
@@ -1108,9 +1393,12 @@ begin
     end;
 end;
 
-{ Delivers what has come, paints, and waits for more (once). }
-procedure ServeOnce;
+{ Delivers what has come, paints, and waits for more (once), at most
+  Timeout milliseconds; True if anything was served. The idle handler
+  runs before an endless wait, which it may turn into none. }
+function ServeOnce(Timeout: Int64): Boolean;
 var
+  IdleDone: Boolean;
   Handles: array[0..MaximumTimers + MaximumHandleWatches + 2] of Int64;
   Count: LongInt;
   Index: LongInt;
@@ -1121,15 +1409,29 @@ var
   Window: TWindow;
   TimerId: LongWord;
 begin
-  DeliverPostedMessages;
+  Result := DeliverPostedMessages;
   while NextEvent(Message) do
+  begin
     Dispatch(Message);
-  DeliverPostedMessages;
+    Result := True;
+  end;
+  if DeliverPostedMessages then
+    Result := True;
   if ConnectionBroken then
     Exit;
   PaintInvalidWindows;
   if LoopEnding then
     Exit;
+  if (Timeout = InfiniteWait) and Assigned(IdleHandler) then
+  begin
+    IdleDone := True;
+    IdleHandler(IdleDone);
+    { More work to do: whatever is ready is served, nothing waited for. }
+    if not IdleDone then
+      Timeout := 0;
+    if LoopEnding then
+      Exit;
+  end;
   Handles[0] := DisplayChannel;
   Handles[1] := PostedMessageEvent;
   Count := 2;
@@ -1153,7 +1455,9 @@ begin
     Handles[Count] := WatchedHandle(Index);
     Inc(Count);
   end;
-  Ready := WaitForHandles(Slice(Handles, Count), InfiniteWait);
+  Ready := WaitForHandles(Slice(Handles, Count), Timeout);
+  if (Ready >= 0) and (Ready < Count) then
+    Result := True;
   if (NotificationsPlace >= 0) and (Ready = NotificationsPlace) then
     ServeNotifications
   else if (Ready >= 2) and (Ready < 2 + TimerCount) then
@@ -1178,9 +1482,30 @@ begin
       QuitRequested := True;
     if QuitRequested then
       Break;
-    ServeOnce;
+    ServeOnce(InfiniteWait);
   until False;
   Result := QuitCode;
+end;
+
+function ProcessPendingEvents: Boolean;
+var
+  Rounds: LongInt;
+begin
+  Result := False;
+  { A bounded number of rounds: a timer due again at once must not keep
+    the caller here. }
+  Rounds := 0;
+  while (Rounds < 64) and not ConnectionBroken and ServeOnce(0) do
+  begin
+    Result := True;
+    Inc(Rounds);
+  end;
+end;
+
+procedure WaitForEvents;
+begin
+  if not ConnectionBroken then
+    ServeOnce(InfiniteWait);
 end;
 
 function IsListed(Window: TWindow): Boolean;
@@ -1193,33 +1518,46 @@ begin
   Result := False;
 end;
 
-procedure RunModal(Window: TWindow; var Done: Boolean);
+function BeginModal(Window: TWindow): TModalState;
 var
-  Previous: TWindow;
-  PreviousDone: ^Boolean;
-  Disabled: TWindowArray;
   Index: LongInt;
 begin
-  Previous := ModalWindow;
-  PreviousDone := ModalDone;
+  Result.Window := Window;
+  Result.PreviousWindow := ModalWindow;
   ModalWindow := Window;
-  ModalDone := @Done;
   { The others are disabled for real: the server will not activate them
     or send them input, and a click on one brings this one forward. Only
     the ones disabled here are enabled again afterwards (an outer modal
     window's stay as they were). }
-  Disabled := nil;
+  Result.Disabled := nil;
   for Index := 0 to High(WindowList) do
     if WindowList[Index].Enabled and not WindowList[Index].AcceptsInputWhileModal then
-      Insert(WindowList[Index], Disabled, Length(Disabled));
-  for Index := 0 to High(Disabled) do
-    Disabled[Index].Enabled := False;
+      Insert(WindowList[Index], Result.Disabled, Length(Result.Disabled));
+  for Index := 0 to High(Result.Disabled) do
+    Result.Disabled[Index].Enabled := False;
+end;
+
+procedure EndModal(const State: TModalState);
+var
+  Index: LongInt;
+begin
+  for Index := 0 to High(State.Disabled) do
+    if IsListed(State.Disabled[Index]) then
+      State.Disabled[Index].Enabled := True;
+  ModalWindow := State.PreviousWindow;
+end;
+
+procedure RunModal(Window: TWindow; var Done: Boolean);
+var
+  PreviousDone: ^Boolean;
+  State: TModalState;
+begin
+  PreviousDone := ModalDone;
+  ModalDone := @Done;
+  State := BeginModal(Window);
   while not Done and not ConnectionBroken and not QuitRequested and (WindowById(Window.Id) = Window) do
-    ServeOnce;
-  for Index := 0 to High(Disabled) do
-    if IsListed(Disabled[Index]) then
-      Disabled[Index].Enabled := True;
-  ModalWindow := Previous;
+    ServeOnce(InfiniteWait);
+  EndModal(State);
   ModalDone := PreviousDone;
 end;
 

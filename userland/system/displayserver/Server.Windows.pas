@@ -49,6 +49,7 @@ interface
 
 uses
   Drawing.Rectangles,
+  Drawing.Regions,
   Drawing.Surfaces,
   Windowing.Protocol,
   Server.Screen;
@@ -125,6 +126,22 @@ type
     { What the shell last heard of its desktop and progress. }
     ToldDesktop: LongInt;
     ToldProgress: LongInt;
+    { The sizes its client area may be dragged to (logical units;
+      RequestSetSizeLimits): 0 for the theme's minimum, or no maximum. }
+    MinimumClientWidth: LongInt;
+    MinimumClientHeight: LongInt;
+    MaximumClientWidth: LongInt;
+    MaximumClientHeight: LongInt;
+    { What its program was last told of its state (EventWindowState:
+      the value and flags packed, Server.StateReports; -1: nothing
+      yet). }
+    ToldProgramState: LongInt;
+    { How opaque it is drawn, 0 to 255 (RequestSetWindowOpacity). }
+    Opacity: Byte;
+    { Drawn and taking the pointer only where Shape lies (surface
+      pixels: RequestSetWindowShape), if HasShape. }
+    HasShape: Boolean;
+    Shape: TRegion;
     constructor Create(WindowId: LongWord; Owner: TObject; WindowFlags: LongWord; OwningWindow: TServerWindow);
     destructor Destroy; override;
   end;
@@ -187,6 +204,8 @@ begin
   Flags := WindowFlags;
   OwnerWindow := OwningWindow;
   Section := -1;
+  ToldProgramState := -1;
+  Opacity := 255;
 end;
 
 destructor TServerWindow.Destroy;
