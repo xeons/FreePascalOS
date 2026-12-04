@@ -3895,8 +3895,9 @@ title bar dragged until the pointer touches the left or right edge of
 the desktop (not the edge between two displays) shows an outline of
 that half of the display's work area, the top of a display an outline
 of the work area; let go there, the window snaps or is maximized. A top
-border let go at the top of the display stretches the window to the
-work area's height. A snapped window keeps the size it had
+border let go at the top of the display, or a double click on the top
+or bottom border (`Server.DoubleClicks`' `FramePressIsDoubleClick`),
+stretches the window to the work area's height. A snapped window keeps the size it had
 (`RestoreBounds`, as a maximized one does); restoring it, snapping it to
 the other side, or dragging it away by its title bar gives that back
 (a maximized window dragged by its title bar too), the pointer at the
@@ -4275,7 +4276,8 @@ is slow to apply) and status bar (`Controls.Text` draws text fitted
 with "..."), list box,
 multi-line edit box (`Controls.TextEdit`: positions are a line and a
 character), combo box (its text always the chosen item's, also when the
-items change under it), menu bar and pop-up menus (`Controls.Menus`),
+items change under it), menu bar and pop-up menus (`Controls.Menus`;
+an item marked `IsDefault`, what a double click would do, is bold),
 toolbar, tab control, tree view (dotted lines joining nodes to their
 parents and siblings, drawn a row at a time, as thick as the display's
 scale makes a logical unit; a small stock icon before a node's text if
@@ -5154,6 +5156,13 @@ own controls, icons and themes (Sunrise and Classic). PLACE is a folder
   program" makes it the default; "Choose a default" from the menu). A
   file opened goes to the recent files; one inside an archive is
   extracted to `~/.cache/files-open` first.
+- **For other programs** (`FileManager.ShellVerbs`): `files --open
+  PATH` opens a path as a double click would, `--open-with PATH` asks
+  which program, `--properties PATH` shows the properties dialog and
+  `--compress PATH...` makes a ZIP file beside the first path with the
+  progress dialog, each without a window of its own and ending when done.
+  The desktop opens files, shows their properties and sends them to a
+  compressed folder this way.
 - **File operations** run one after another on a thread
   (`FileManager.OperationRunner`, `FileManager.OperationWorker`): copy,
   move (a rename within a volume), delete for good, move to the recycle
@@ -5250,8 +5259,10 @@ zipfile and tarfile.
 
 `terminal` (`userland/apps/terminal/terminal.pas` with its units, installed as `/app/terminal`)
 is a window running the shell on a pseudo-terminal of its own;
-`terminal` with no arguments opens one (`-x`, `-y` place it, `-e` runs
-another program). Its parts:
+`terminal` with no arguments opens one (`-x`, `-y` place it, `-e`
+runs another program, with the operands after it as that program's
+arguments: the desktop's Run as administrator is `terminal -e /bin/su
+-- -c PROGRAM`). Its parts:
 
 - `Terminal.Session`: creates the pseudo-terminal, starts `/bin/sh` on
   it (`StartOnTerminal`: the shell's own group, its controlling
@@ -5349,20 +5360,89 @@ same twice running (`Desktop.Slideshow`), the one shown kept so the
 next session goes on from it. A picture that cannot be read leaves the
 drawn design. `-w IMAGE` makes IMAGE the wallpaper (style picture). The
 Control Panel's Desktop background page sets them all.
-On the first display the programs' icons (`Desktop.Programs`: every
-program installed in a folder under `/app` and not hidden, read once
-when the desktop starts; see "Program folders") stand, in the Start
-menu's order, in a grid of
-equal cells in columns from the top left, all in logical units: a
-picture above a caption, the selected one tinted with its caption on
-the selection colour. A click selects, a double click (two presses
-within 500 ms) or Enter starts the program, the arrow keys move the
-selection. A program is started with `StartProgram` in a process group
-of its own; one that is not installed, or cannot start, is reported in
-a message box. The pictures (`Desktop.ProgramPictures`,
-`Desktop.SmallPictures`) are the shell's own designs on a 32-step grid
-(`Controls.PictureGrid`: rounded boxes, polygons, lines, discs and rings in
-design units, scaled to the box with libdrawing's anti-aliased shapes).
+On the first display stand the desktop's icons (`Desktop.IconView`, a
+control over the wallpaper; `Desktop.DesktopItems`,
+`Desktop.DesktopFolder`): the system's icons the user chose in Desktop
+icon settings (`Desktop.IconSettingsDialog`: Computer, Home, Network,
+Recycle bin - its picture full or empty - and Control Panel), the files
+and folders of the user's Desktop folder (`~/Desktop`, made if missing,
+names starting with a dot left out; a symbolic link is a shortcut, drawn
+as what it points to with the shortcut arrow over it), and the installed
+programs (`Desktop.Programs`: every program in a folder under `/app` and
+not hidden, see "Program folders"; their pictures are the shell's own
+designs, `Desktop.ProgramPictures`, on `Controls.PictureGrid`'s 32-step
+grid, unless the program or the theme has an icon). The Desktop folder
+and the recycle bin are watched (`Sys.FileWatches`): a change anywhere
+reads the icons again 300 ms later. How they show is the user's
+(`Desktop.IconSettings`, group Desktop: `IconSize`, `AutoArrange`,
+`AlignToGrid`, `ShowIcons`, `SortBy`, `SystemIcons`, `IconPlaces`),
+taken at once when it changes. Where they stand is
+`Desktop.IconArrangement`'s, in logical units of what the taskbar leaves
+of the display: cells in columns from the top left, as large as the
+icon size needs (a picture over two caption lines, 76 units wide at
+least); with Auto arrange the icons fill the cells in their order,
+otherwise each keeps the place it was given (kept under its key, so it
+is there in the next session): on the nearest free cell with Align to
+grid, exactly where it was let go without; new ones take the first free
+cells, files dropped or pasted where it happened. The order
+(`SortDesktopItems`): the system's icons first, then folders, then the
+rest by name (natural order), size, type or date (the newest first);
+Sort by places every icon in that order. An icon (`Desktop.IconPainting`)
+is its picture at exactly the icon size (the icon theme's file of that
+size, `Controls.IconFiles`; View's sizes are 16, 32 and 48 units, Ctrl
+with the wheel steps through the files' own 16, 20, 24, 32, 40, 48, 64
+and 96, the icons keeping their columns and rows) over its caption,
+wrapped to two lines and cut short with "...", shown whole while
+selected; in the outlined look a selected icon sits on a rounded,
+translucent box of the accent with a light edge, the one under the
+pointer on a fainter one, the focused one has the edge alone; the
+bevelled looks tint the picture and put the caption on the selection
+colour; a file cut to the clipboard is faded. A click selects (Ctrl adds
+or takes away, Shift selects from the anchor), a double click or Enter
+opens, a drag on the wallpaper draws a rubber band selecting what it
+touches, the arrows go to the nearest icon that way (Shift adds it),
+typing goes to the name that starts so (`Controls.TypeAhead`), Ctrl+A
+selects everything. The pointer resting on an icon shows its tooltip:
+the name, type, a shortcut's target, a file's size and when it was
+changed. F2 puts the caption in an edit box (`Controls.ListEditing`'s
+`TCaptionEditor`: Enter or a click elsewhere keeps the new name, Escape
+the old). Dragging icons carries their files (a file list) to any
+program; let go on the desktop they move there; onto a folder's icon
+they go into it, onto the recycle bin into it, onto a program's icon
+the program opens them. Files dropped from elsewhere (Files, say) come
+into the Desktop folder where they are let go: what a drop does is
+`Desktop.DropRules`': with no key held they move within a volume and are
+copied onto another, Ctrl copies, Shift moves, Ctrl+Shift or Alt makes
+shortcuts. The menus (`Desktop.DesktopMenus`; `Desktop.DesktopCommands`
+carries them out; letters choose as everywhere): a right click on the
+wallpaper offers View (Large, Medium and Small icons, Auto arrange
+icons, Align icons to grid, Show desktop icons), Sort by (Name, Size,
+Item type, Date modified), Refresh (F5), Paste and Paste shortcut, Undo
+and Redo (saying what), New (Folder - Ctrl+Shift+N -, Shortcut, Text
+document, Markdown document, Web page and each file in `~/Templates`; a
+new item is put up for renaming), Desktop icon settings, Screen
+resolution (the Control Panel's Display page) and Personalize (its
+Appearance page, with Desktop background beside it); a right click on
+an icon offers Open (the default, in bold: `Controls.Menus`'
+`IsDefault`), Open with..., Run as administrator for a program (in a
+terminal through `su`, which asks for root's password: `terminal -e
+/bin/su -- -c PROGRAM`), Open file location for a shortcut, Send to
+(Compressed (zipped) folder, Desktop (create shortcut), Documents and
+each removable drive), Cut, Copy (Ctrl+X, Ctrl+C), Create shortcut,
+Delete (to the recycle bin; Shift+Delete deletes for good after asking),
+Rename and Properties (Alt+Enter); the recycle bin's Empty recycle bin,
+the computer's Manage (the task manager) and Properties (system
+information). Folders, Home, Computer, Network and the recycle bin open
+in Files; a file opens with its type's program, which Files decides,
+and Files shows Open with, a file's properties (with a shortcut's
+target on the General page) and makes the compressed folder: `files
+--open`, `--open-with`, `--properties` and `--compress`
+(`FileManager.ShellVerbs`), so the types and dialogs are one program's.
+What the desktop does to files (`Desktop.FileActions`: new folders and
+files, renames, moves, copies, shortcuts - symbolic links -, the recycle
+bin, `Util.Trash`) is undone with Ctrl+Z and done again with Ctrl+Y
+through the history the file manager uses too (`Util.FileUndo` in
+libcoreutils). Gadgets are left out.
 
 The taskbar (`Desktop.Taskbar`): a topmost window that never takes the
 keyboard, along an edge of the first display (the bottom unless the user
@@ -5376,11 +5456,25 @@ when they change anywhere): locked or not (unlocked, its inner edge is
 dragged to give it up to four rows, or columns along a side, and the
 taskbar itself dragged to another edge), hiding itself (it slides off
 but for a sliver and comes back when the pointer reaches the edge),
-small icons, how buttons combine, peek, the windows of every desktop or
+small taskbar buttons, how buttons combine, peek, the windows of every desktop or
 of the one shown, the desktops' switcher, how many desktops and their
-names, the pinned programs and more clocks. Its parts, along it: the
-Start button (`Desktop.StartButton`: a sunrise mark and a bold caption,
-pressed in while its menu is open) opens the Start menu
+names, the pinned programs and more clocks. Its dimensions are those of
+the classic large-icon taskbar and its "Use small taskbar buttons"
+setting (`Desktop.TaskbarMetrics`, logical units, multiplied by the
+display scale like everything else): 40 high with buttons 60 wide every
+62 units, 38 high in the row, with 32-unit icons; small, 30 high,
+buttons 44 wide every 46, 28 high, 16-unit icons; a vertical taskbar's
+column is 62 or 46 wide; a captioned button is 72 to 160 wide; the Start
+button has 54 units; the notification icons are 16 in 24 units each; the
+clock shows the date under the time with large buttons, the time alone
+with small ones; the show-desktop strip is 15 wide. Icons are drawn at
+exactly those sizes from an icon file's entry of that size
+(`Controls.IconFiles`), and a window's own pictures are asked for at
+both (`Desktop.TaskIcons`), so none is a smaller picture grown. Its
+parts, along it: the Start button (`Desktop.StartButton`: in the
+outlined look a rounded square in the accent with the sunrise mark,
+in the middle of its room; in the bevelled looks the mark and a bold
+caption; pressed in while its menu is open) opens the Start menu
 (`Desktop.StartMenu`: a submenu for each category with programs, in the
 categories' order, its programs by name, each with its icon, a right
 click on one offering Open and pinning it to the taskbar
@@ -5571,23 +5665,34 @@ COUNT`, `desktop-add`, `desktop-remove N`, `switcher N`,
 `switcher-chose TITLE`, `task-view N`, `task-view-closed`, `view-moved
 TITLE N`, `balloon TITLE`, `balloon-clicked TITLE`, `balloon-gone
 TITLE`, `notification-overflow N`, `calendar-flyout`, `taskbar EDGE
-ROWS`, `taskbar-hidden`, `taskbar-shown`) and where things are (`place
-NAME X Y`: the Start button and menu items, the icons, the task buttons
+ROWS`, `taskbar-hidden`, `taskbar-shown`, `work-area X Y WIDTH HEIGHT`;
+for the desktop's icons `desktop-menu desktop|item`, `context ITEM`,
+`icon-size N`, `selected N`, `sorted KEY`, `moved-icons N`,
+`drag-start N`, `rename-start NAME`, `rename-cancelled`, `renamed OLD
+NEW`, `new-folder NAME`, `new-file NAME`, `new-shortcut NAME TARGET`,
+`moved N`, `copied N`, `linked N`, `trashed N`, `deleted N`,
+`emptied-trash N`, `clipboard copy|cut N`, `undo WHAT`, `redo WHAT`,
+`wallpaper DESCRIPTION`) and where things are (`place NAME X Y`: the
+Start button and menu items, the icons - `icon-COMMAND` for a program,
+`icon-file:NAME` and `icon-system:NAME`, spaces as underscores -, the
+desktop's menus' items - `desktop-menu-ITEM` -, the task buttons
 - `task-TITLE`, `group-PROGRAM`, `pinned-PROGRAM` - and their menus'
 items - `menu-TEXT`, `menu-pin-TEXT`, `context-ITEM` - thumbnails, the
 desktops' switcher and overview, the clock, the notification icons, the
 chevron and the show-desktop button). Its plain logic builds on the
 host too (`make shell-test`, tools/ShellTest: grouping and laying out
 buttons, the taskbar's place and options and what the settings keep,
-arranging windows, programs' menus, and the display server's desktop
-rules, snapping and shaking). The
+arranging windows, programs' menus, the dimensions with large and small
+buttons, the wallpaper's placement and slideshow, the desktop's icons'
+order, grid, places and sizes and what a drop does, and the display
+server's desktop rules, snapping and shaking). The
 input test starts the server and the shell and checks the wallpaper on
 both displays, the taskbar, the Start button, the clock and the volume
 icon in screen dumps, that a second shell is refused; that a `wintest`
 window gets a button (and its `-n` icon), that a click on the wallpaper
 takes the keyboard from it and its button gives it back, that its
 button then minimizes it (hidden, the program told) and restores it;
-that maximized it is 1280x752 (the work area less its title bar) with
+that maximized it is 1280x738 (the work area less its title bar) with
 the taskbar still showing, and that its button's window menu (a
 Shift+right click) restores it; that
 a new window low on the screen is moved up into the work area; that a
@@ -5604,7 +5709,12 @@ button; that the show-desktop button minimizes the windows and brings
 them back; that Super+Left snaps a window and Super+Down restores it;
 that Ctrl+Super+Right and Left switch virtual desktops (the window not
 drawn on the other) and Shift+Ctrl+Super+Right takes it along; and that
-Alt+Tab switches and Super+Tab opens the overview.
+Alt+Tab switches and Super+Tab opens the overview; that the desktop's
+menu (a right click on the wallpaper, then its letters) makes the icons
+small with View > Small icons, kept in the settings, and makes a folder
+in `~/Desktop` with New > Folder; that F2 renames it in place, Delete
+moves it to the recycle bin and Ctrl+Z brings it back; and that small
+taskbar buttons make the work area 770 high, large ones 760.
 
 ### The task manager
 
