@@ -5868,6 +5868,44 @@ Notepad, Switch To brings it forward and End Program makes it ask
 about saving (No) and end, and that the taskbar's menu brings the task
 manager forward and, closed with Alt+F4, it has kept its tab and size.
 
+### The Log Viewer
+
+`logviewer` (`userland/apps/logviewer`, Start menu: System) shows the
+system's log (see "Logging"). On the left a tree: All Channels and
+each channel with how many records it holds ("(own records)" where the
+user may read only their own, "(administrators)" where nothing), then
+the user's Custom Views. On the right a filter - the levels as check
+boxes, a source, a time range (any time, the last hour, 24 hours, 7
+days, or a range of one's own, written as the log command takes it),
+a process id or user name and a text - above the list of records:
+Level (with its icon), Date and Time, Source, Event, User, Process and
+the message's first line. A click on a header sorts by it (the service
+sorts; again for the other way), the columns' edges drag to resize
+them. The record chosen shows whole under the list (a splitter between;
+View > Details Pane hides it): every part, the message and the fields,
+as text that can be selected, and Copy (also Ctrl+Shift+C) puts it on
+the clipboard. Live (the command bar's Pause and Go Live, View > Live
+Updates) hears new records: twice a second at most the list asks again
+and the tree's counts follow; in a newest-first list the rows in view
+stay where they are unless the list is at its top. Export (Ctrl+S)
+writes what the list shows into a file, text, JSON or CSV by its name's
+end; Save View keeps the filter under a name (the user's settings,
+group LogViewer, with the window's size and panes); Clear removes a
+channel's records after asking, Properties shows its records and size
+and sets its largest size and retention: both administrators'. The
+records come a page of 200 at a time as rows are shown (16 pages kept),
+in a list view of the program's rows: libcontrols' virtual list
+(`OwnerData`) paints only the rows in view and lets go of the rows it
+made once it holds more than 2048, but for those near the ones shown
+and the selected ones, and choosing a row or clearing the selection
+looks only at the rows made, so a list of a hundred thousand records
+scrolls as one of a hundred. The keys: Tab between the parts, the
+arrows, Page Up and Down, Home and End in the list and the tree, F5
+asks again, Ctrl+F goes to the search box; the controls' hints name
+them. It prints `records N`, `chose NAME`, `sort KEY ORDER`, `live
+on|off`, `new records N` and the places of its parts (`place NAME X
+Y`) for tests and screenshot plans (`docs/screenshots/plans/logviewer.json`).
+
 ### The image viewer, the calculator and the volume control
 
 The three are laid out without a single position of their own: docking,
@@ -11782,10 +11820,10 @@ The user mode sources are in `userland/`, sorted by what a program is:
 
 | Folder | What is in it | Installed as |
 |---|---|---|
-| `apps/NAME/` | a desktop program: `NAME.pas`, its units, `program.info`, its own `icons/` (browser, files, paint, terminal, taskmanager, notepad, calculator, imageviewer, controlpanel, volumecontrol) | `/app/NAME/` |
+| `apps/NAME/` | a desktop program: `NAME.pas`, its units, `program.info`, its own `icons/` (browser, files, paint, terminal, taskmanager, logviewer, notepad, calculator, imageviewer, controlpanel, volumecontrol) | `/app/NAME/` |
 | `apps/demos/NAME/` | the same for the demos and tours (controlsdemo, controlstour, dialogtour) | `/app/NAME/` |
-| `system/` | services, the session programs and the browser's content process: a folder each for those with units (servicemanager, displayserver, sessionmanager, desktop, network, timesync, systemsettings, sshd, sftp-server, webcontent), `login.pas` | `/bin/NAME` |
-| `commands/` | command line tools: `coreutils/` (the standard utilities, a file each), `files/`, `networking/`, `administration/`, `display/`, `media/` and `web/` (the other single-file tools by topic), and a folder each for the tools with units of their own (sh, sed, printf, wget, ssh, pkg, nc, netstat, ss, js, mediaplay, sysinfo, webrender) | `/bin/NAME` |
+| `system/` | services, the session programs and the browser's content process: a folder each for those with units (servicemanager, logservice, displayserver, sessionmanager, desktop, network, timesync, systemsettings, sshd, sftp-server, webcontent), `login.pas` | `/bin/NAME` |
+| `commands/` | command line tools: `coreutils/` (the standard utilities, a file each), `files/`, `networking/`, `administration/`, `display/`, `media/` and `web/` (the other single-file tools by topic), and a folder each for the tools with units of their own (sh, sed, printf, wget, ssh, pkg, log, nc, netstat, ss, js, mediaplay, sysinfo, webrender) | `/bin/NAME` |
 | `tests/` | test and benchmark programs: a file each, a folder each for those with units (av1check, dnstest, hangtest, networktest, threadtest) | `/bin/NAME` |
 | `lib/NAME/` | the shared libraries, `libNAME.so` | `/lib` |
 | `data/` | what is not compiled: `etc/` (copied to `/etc`), `fonts/` (the outline fonts and their licences), `icons/` (`make-icons.py`, which draws the icon theme and the pointers' pictures), `pointers/` | `/etc`, `/lib/fonts`, `/usr/share/icons`, `/lib/pointers` |
@@ -13625,6 +13663,7 @@ reads the boot mode from the kernel's command line (`CallGetKernelOptions`,
 | `serialconsole` | graphical | `login` on the console, which is only the serial port while the display server has the screen and the keyboards: a text console for debugging |
 | `displayserver` | graphical | the display server; ready once its port takes clients |
 | `session` | graphical | the session manager (needs `displayserver`) |
+| `logservice` | text, graphical | the log service: the kernel's log, the services' output and what programs log, kept in channels (see "Logging") |
 | `systemsettings` | text, graphical | the system settings service: the machine's remembered settings at start, root's changes for the users who may |
 | `network` | text, graphical | the network service: the interfaces' addresses (static or DHCP), routes, DNS servers and host name, kept as Network.settings says (see "Networking") |
 | `sshd` | text, graphical | the SSH server on port 22 (see "The SSH server") |
@@ -13641,7 +13680,9 @@ ready first), `modes`, `restart` (`never`, `on-failure`, `always`),
 `ready` (`started`, or `notify`: once it says so), `stop-timeout`
 (seconds a stopped service has to end once asked; 5) and `console` (`yes`:
 the console as its standard handles and its foreground; otherwise its
-output goes to `/var/log/NAME.log`, its input is `/dev/null`). A wrong
+output goes into two pipes, whose text the manager adds to
+`/var/log/NAME.log` and hands to the log service a line at a time, and
+its input is `/dev/null`; see "Logging"). A wrong
 line is reported with its number and the service never starts, nor does
 one that needs a missing service, one that needs one that cannot start,
 or one whose needs go round in a circle (`Services.Catalog`).
@@ -13667,8 +13708,8 @@ ended too, and its policy decides: started again after `restart-delay`
 ("restarting"), up to `restart-limit` times in a row (a run of half a
 minute starts the count again), then "failed"; or "stopped". Every
 start writes a line into the service's log, and the manager's own
-lines (started, ready, ended, given up, stopped) go to the console and
-`/var/log/servicemanager.log`.
+lines (started, ready, ended, given up, stopped) go to the console,
+`/var/log/servicemanager.log` and the log (source `servicemanager`).
 
 **The `service` command** talks to the manager's port `servicemanager`
 (`Sys.ServiceControl`: a `TServiceRequest`, answered with the status of
@@ -14750,6 +14791,15 @@ independent) against the Free Pascal runtime library:
   streaming writer, Canonical XML and XPath 1.0. It needs only
   libsystem; `xmltool` uses it, `make xml-test` checks it on the host
   (with the W3C conformance suite).
+- **liblogging.so** – the system's log for its readers and its service
+  (see "Logging"): the journals' format, segments and channels with
+  rotation and retention (`Logging.JournalFormat`,
+  `Logging.JournalSegment`, `Logging.Journal`), filters
+  (`Logging.Filters`), export as text, JSON and CSV (`Logging.Export`),
+  times as people write them (`Logging.TimeRanges`) and the log
+  service's client (`Logging.Client`). It needs libcryptography (CRC-32C)
+  and libjson; writing records is libsystem's (`Sys.Logging`). All but
+  the client and the times build on the host: `make logging-test`.
 - **libconfiguration.so** – settings, the user's over the system's (see
   "Settings" below): `Configuration.Names`, `Configuration.Values`,
   `Configuration.Documents`, `Configuration.Storage`,
@@ -22140,6 +22190,212 @@ a region per block, but first-fit reuse would not keep freed addresses
 unused; it needs a reserve / commit / decommit system call first (see
 TODO.md).
 
+## Logging
+
+The system keeps one log: structured records in channels, kept on the
+disk by the log service and read through it. What logged on its own
+before stays as it was (the tests read those files); the log service
+takes all of it in as well.
+
+**What there was, and where it goes now.**
+
+| Before | What it is | In the log |
+|---|---|---|
+| The kernel's log (`Debug.LogRing`) | every line the kernel writes and everything programs write to the console, in memory from the boot's first line (the first 1024 lines for good, the rest in a ring of 3072); read with `CallReadHardwareData` (`HardwareDataKernelLogLine`) by hwreport, sent to `netlog.py` (`netlog=`), echoed on the serial port and the screen | the kernel's own lines as records of source `kernel` (System) from line 1 of the boot; a line now says where it came from (`Origin`: the kernel, or a program writing to the console, which `Io.Console` marks), and the console's lines are left out |
+| The boot log (`Io.BootLogFile`) | the kernel log of each boot in `/var/log/boot-N.log`, written by the kernel before any program runs; hwreport copies the earlier ones | unchanged (it also holds a panic's last second, which no program can) |
+| Crash reports | the kernel's report of a program it ended, with its symbolized back trace (`Processes.UserBackTrace`), under `[process]` in the kernel log | one record each: error, event 1, the back trace's lines in its message, fields `Program` and `ProcessId` |
+| The services' logs | each service's standard output and error in `/var/log/NAME.log`, written by the service into a file the manager opened; `test-session.py` and `test-ssh.py` read the session manager's (with the desktop's) and sshd's | the manager gives a service two pipes and carries what comes into `NAME.log` byte for byte, and each line into the log as a record of the service's name, System (`Services.OutputRelays`) |
+| The service manager's messages | the console and `/var/log/servicemanager.log` | also records of source `servicemanager` |
+| Log-ons and refusals | `login`'s "Login incorrect"; the session manager's and sshd's log lines; the system settings service's refusals in its log | records of the Security channel: `login` and `session` (a log-on, a refused one; the screen unlocked, an unlock refused), `sshd` (a log-on; a refused key, password or certificate), `su` (a user becoming another, a refused password), `systemsettings` (a wrong password, a request not permitted), `log` (a refused read of Security, clear or limit change; a channel cleared) |
+| Packages | pkg's messages on the terminal | records of the Setup channel: installed, upgraded, removed (fields `Package`, `Version`) |
+
+There was no audit log; the Security channel is the first.
+
+**Records** (`Sys.LogRecords`, libsystem) carry the time twice - the
+wall clock and the time since the machine started, in nanoseconds -
+with the boot's number, a severity (debug, info, notice, warning,
+error, critical), the channel, the source (a registered name), an event
+id the source numbers its kinds of event with, the process, its
+program, the user (number and name) and the session that wrote it, the
+message (up to 8 KiB) and up to 32 fields (a name and a value each). A
+record's binary form, the same on the way to the service and in the
+journals, is a version byte, the fixed numbers little endian, then the
+texts as a variable-length length and their UTF-8 bytes; a whole record
+is at most 15 KiB (fields past it are left out), so it always fits a
+message (`Sys.LogEncoding` reads and writes the parts).
+
+**Channels.** System (the kernel, drivers, services), Security
+(log-ons, refused ones, privilege changes, access refusals),
+Application (programs), Setup (packages), and the channels sources
+register. A record goes to the channel it asks for, else its source's,
+else Application.
+
+**Writing** (`Sys.Logging`, libsystem, so every program has it):
+
+    LogInfo('backup', 'copied 120 files');
+    LogWarning('backup', 'disk nearly full', ['Volume', '/home', 'Free', '3%']);
+    LogEvent('backup', SeverityError, 12, 'could not copy', ['File', Name]);
+    LogToChannel(ChannelSecurity, 'su', SeverityNotice, 1, 'user became root', []);
+
+Writing never waits. A record goes into the process's queue (a thousand
+records or 512 KiB; past that the oldest go, and a record saying how
+many is sent first) and is sent at once, in one message with whatever
+else waits, over a connection made for that delivery and closed after
+it: the service holds no connection for programs that log now and then,
+and each batch is attested as the process is when it is sent (su writes
+before it gives up root). When the service does not run yet or cannot
+take more, the records wait for the next record written,
+`DeliverQueuedLog` (the service manager calls it each turn) or
+`FlushLog`. A program ending with records left writes them to the spool
+folder (`/var/log/spool`, root's alone, so only root's programs can)
+with its process id, user and program, and the service takes them when
+it starts; so nothing written at boot is lost. A failed connection
+costs a system call at most once a second, and FlushLog does not wait
+for a service that does not run. Debug records are dropped by the
+service unless their source's debug switch is on.
+
+**Transport** (`Sys.LogProtocol`): the port `log` (`LOG_SERVICE_PORT`
+names another, for tests). Every message starts with a 16-byte header
+(code, status, count, flags). `Submit` is not answered. `Query` sends a
+filter (`Logging.Filters`) and is answered with how many records match;
+the service keeps their places on the connection, and `Fetch` pages
+through them (as many as fit 16 KiB a page). `Follow` turns a
+connection into a follower: each new record it may read that matches
+comes as a `Records` message. `Channels`, `Sources`, `Clear`,
+`SetChannel`, `RegisterSource` and `SetSourceDebug` complete it.
+Readers use liblogging's `Logging.Client` (`TLogClient`,
+`TLogFollower`).
+
+**Identity from the kernel.** `CallGetChannelPeer` gives the peer's
+session and process name too (`TAbiChannelPeer.SessionId`,
+`ProcessName`), as they were when it connected. The service writes the
+process, program, user and session the kernel names into every record
+and marks it attested; whatever the record said is replaced. Only root
+may send a record for another process (`LogRecordFlagForwarded`: the
+service manager for a service's output; spooled records), which then
+names the forwarder in its field `ForwardedBy`. A source registered to
+another user cannot be used: the record is kept under the writer's
+program's name (or `unregistered`), marked redirected, with
+`ClaimedSource`. Security takes only root's records; System, Setup and
+a source's own channel take root's and those of the sources registered
+for them; anything else goes to Application with `RequestedChannel`
+(`LogService.Intake`).
+
+**Storage** (liblogging's `Logging.JournalFormat`,
+`Logging.JournalSegment`, `Logging.Journal`): `/var/log/journal/CHANNEL/`
+holds segments, `NNNNNNNN.journal`, each with an index,
+`NNNNNNNN.index`. A segment is a 64-byte header (the magic `FPOSJRNL`,
+the format's version, its number, the channel, when it was made) and
+frames, 8-byte aligned: a 16-byte frame header (the magic `LREC`, the
+body's length, the CRC-32C of the body and of the three before) and the
+record. The index has 48 bytes a record: where its frame is, its
+sequence, time, severity, process, user, event id, boot and a hash of
+its source, so a query picks records (a time range finds its first one
+by a binary search) without reading them. Records are only added to the
+newest segment, one write a frame and one an index entry; the journals
+are synced a second after a record, at once after an error or worse.
+Opening a segment checks the index against the frames, indexes frames
+written after its last entry and makes it again if it does not agree;
+the newest segment is cut back to its last whole frame, so a frame torn
+by a crash is skipped and written over, and a damaged frame in the
+middle is passed over by looking for the next whole one. A segment is
+closed at an eighth of the channel's size (between 64 KiB and 8 MiB);
+then the oldest segments go while the channel is over its size or their
+newest record is older than its retention (looked at hourly too). The
+newest segment never goes. Defaults: System and Application 16 MiB and
+30 days, Security 8 MiB and 90 days, Setup 4 MiB and 365 days, a
+source's own channel 4 MiB and 30 days. The file `state` holds the
+boot's number, when it started and how far the kernel's log was read
+in it (a service started again in the same boot takes no line twice; a
+start more than 5 seconds from the remembered one is a new boot). When
+`/var/log/journal` cannot be written, the journals live on the memory
+volume (`/tmp/.log-journal`) and every channel says it is volatile.
+
+**Access.** A log reader - root, a member of `wheel` (the
+administrators) or of `logreaders` (`/etc/group`) - reads every channel.
+Anyone else reads Application and the sources' own channels whole, their
+own records of System and Setup (the service narrows the filter to their
+user), and nothing of Security; asking for Security is refused and noted
+there. Only administrators clear a channel or change its limits; a
+source's debug switch is its owner's or an administrator's
+(`LogService.Callers`, `LogService.Queries`).
+
+**Reading.** A filter (`Logging.Filters`) chooses channels, severities,
+sources, a process, a user (number or name), an event id, a boot, a time
+range and a text, looked for in any case in the message, the source, the
+program and the fields' values; and the order: by time (the journals
+merged), severity, source, event, user, process or channel, either way,
+equal keys by time. Records export as lines, details, JSON (one object a
+line, through libjson's writer) or CSV (`Logging.Export`).
+
+**The service** (`logservice`, units in `userland/system/logservice`,
+root; the `logservice` service, ready once its port takes requests;
+nothing needs it). One loop waits on the port, every connection, its
+notifications and what is due next: a new connection's messages are
+read at once (a writer has usually sent and gone); the kernel's log is
+read twice a second (`LogService.KernelFeed`: the boot's start plus a
+line's uptime is its time, `[tag]` its field `Subsystem`, a panic
+critical, failures errors or warnings, the colour codes gone);
+followers get their new records once a turn; a request to end syncs
+everything. Its own events are records of source `log`. `--directory`,
+`--port`, `--settings` and `--spool` run a second one (logtest does).
+The service manager starts it with the others and carries its output
+like theirs; when it stops before the others at a shutdown, what they
+write afterwards goes to the spool and is taken at the next start.
+
+**Configuration** (libconfiguration, system scope, group `Logging`,
+written only when something changes): `Channels.NAME.MaximumBytes` and
+`RetentionDays`, `Sources.NAME.Channel`, `Owner` and `Debug`, and
+`Debug` for every source. The system's sources are known without it:
+`kernel`, `servicemanager`, every service of `/etc/services`, `log`,
+`session` and `systemsettings` (System), `login`, `su` and `sshd`
+(Security), `pkg` (Setup), all root's.
+
+**The log command** (`log`, units in `userland/commands/log`):
+
+    log [show] [-c CHANNEL] [-p LEVEL|LOW..HIGH] [-s SOURCE] [-k] [-P PID]
+        [-u USER] [-e ID] [-S TIME] [-U TIME] [-b] [--boot N] [-g TEXT]
+        [-n N] [--sort KEY] [-r] [-x] [-F text|json|csv]
+    log -f | follow ...          the last ten, then each new record
+    log export -F json -O FILE   the records into a file
+    log channels | sources
+    log clear CHANNEL            administrators
+    log limits CHANNEL [-m SIZE] [-d DAYS]
+    log write [-s SOURCE] [-p LEVEL] [-e ID] [-c CHANNEL] [-a NAME=VALUE]... [--count N] MESSAGE
+    log register SOURCE [CHANNEL]
+    log debug SOURCE on|off
+
+Times are local (`Logging.TimeRanges`): `2026-12-03 10:00`, `10:00`,
+`today`, `yesterday`, `-2h`, `@SECONDS`. The Log Viewer is described
+with the desktop programs ("The Log Viewer").
+
+**Not done yet.** Records carried from a service's output have the
+service's identity, not that of the child that wrote the line (the
+desktop's lines are the session manager's); the kernel's own access
+refusals are not audited; a panic reaches the log only in the next
+boot's `boot-N.log`, which the service does not take in; the kernel's
+lines have no severity of their own (it is guessed from their words);
+journals are not signed or sealed; records are not sent to another
+machine.
+
+**Tests.** `make logging-test` (part of `make test`, `tools/LoggingTest`)
+builds the portable units on the host: records' binary form, limits and
+damaged bytes; filters; a segment written and read, a torn last frame
+skipped and cut off, garbage after the frames, an index short, torn,
+lost or wrong, a damaged frame passed over; a channel rotating, keeping
+its size and retention, cleared, opened again with its records and
+sequence; index queries checked against a plain scan; the export.
+coretest runs `logtest`: a second service; a record kept with the
+process, program and user the kernel says; the kernel's log from the
+boot's first lines; an ordinary user's records kept as theirs, kept out
+of Security and root's sources, refused Security, clearing and limits
+(each noted in Security), registering a source with a channel of its
+own; a follower; queries by severity, event, text and time, in either
+order; `log export` as JSON and CSV, `log write` and `log show -x`;
+limits and clearing by root; the service ended and started again
+keeping its records and sequence and taking a spooled record, and ended
+at once with a torn record at a journal's end, starting past it.
+
 ## Back traces and crash reports
 
 **Kernel back traces.** A panic ends with the chain of calls that led
@@ -22238,7 +22494,9 @@ Modules:
 The kernel's own report of a program it ends (no dispatcher, the
 dispatcher failed) does the same in the kernel log
 (`Processes.LoadedModules`), with the chain of calls that led to the
-fault between the first line and the modules (`Processes.UserBackTrace`):
+fault between the first line and the modules (`Processes.UserBackTrace`;
+the log service keeps each such report as one error record of the
+System channel, see "Logging"):
 
 ```
 [process] coretest (44): page fault at 0x0000000000407AB6 (coretest+0x7AB6) accessing 0x0000000000000000, terminated

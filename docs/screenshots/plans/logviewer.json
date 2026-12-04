@@ -1,0 +1,13 @@
+[["sh", "log write -s backup -p warning -a Volume=/home 'disk nearly full'"],
+ ["sh", "log write -s backup -p error -e 12 -a File=/home/user/notes.txt 'could not copy a file'"],
+ ["serial", "su -c 'logviewer > /tmp/logviewer.out 2>&1 &'"],
+ ["sleep", 1],
+ ["serial", "root"],
+ ["sleep", 6],
+ ["click", 148, 148],
+ ["sleep", 2],
+ ["click", 500, 198],
+ ["sleep", 2],
+ ["move", 1250, 760],
+ ["sleep", 1],
+ ["shot", "logviewer"]]
