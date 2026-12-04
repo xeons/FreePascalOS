@@ -29,7 +29,8 @@
       start time more than a few seconds from the remembered one is a
       new boot;
     - writing out: the journals are synced a second after a record
-      came, at once for an error or worse;
+      came, a tenth of a second after an error or worse (records that
+      come together share the sync);
     - keeping within the limits: each channel's size and retention,
       looked at as segments fill and once an hour.
 
@@ -112,6 +113,7 @@ uses
 const
   StateFileName = 'state';
   SyncDelayMilliseconds = 1000;
+  UrgentSyncDelayMilliseconds = 100;
   LimitsPeriodMilliseconds = 3600 * 1000;
   NewBootSlackNanoseconds = Int64(5) * 1000000000;
 
@@ -263,8 +265,13 @@ begin
     Exit;
   Inc(FNextSequence);
   Now := UptimeMilliseconds;
+  { Synced soon, an error or worse sooner; many records at once share
+    one sync (each would wait for the disk). }
   if LogRecord.Severity >= SeverityError then
-    Journal.Sync
+  begin
+    if (FSyncDue = 0) or (FSyncDue > Now + UrgentSyncDelayMilliseconds) then
+      FSyncDue := Now + UrgentSyncDelayMilliseconds;
+  end
   else if FSyncDue = 0 then
     FSyncDue := Now + SyncDelayMilliseconds;
 end;

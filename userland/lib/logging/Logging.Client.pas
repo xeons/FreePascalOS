@@ -124,10 +124,13 @@ uses
   Abi.SystemCalls,
   Sys.Errors,
   Sys.LogEncoding,
-  Sys.Objects;
+  Sys.Objects,
+  Sys.Processes,
+  Sys.Time;
 
 const
   HeaderBytes = SizeOf(TLogMessageHeader);
+  BusyPatienceMilliseconds = 3000;
 
 function DecodeRecordList(Data: PByte; Count: LongWord; RecordCount: LongWord): TLogRecords;
 var
@@ -172,10 +175,25 @@ begin
   inherited Destroy;
 end;
 
+{ A connection to Name, tried again for a while when the port is busy
+  (connections wait to be accepted there: a burst of writers). }
+function ConnectPatiently(const Name: string): Int64;
+var
+  Deadline: QWord;
+begin
+  Deadline := UptimeMilliseconds + BusyPatienceMilliseconds;
+  repeat
+    Result := ConnectPort(PChar(Name));
+    if (Result <> -ErrorBusy) or (UptimeMilliseconds >= Deadline) then
+      Exit;
+    SleepMilliseconds(10);
+  until False;
+end;
+
 function TLogClient.Connect: LongInt;
 begin
   Disconnect;
-  FChannel := ConnectPort(PChar(FPortName));
+  FChannel := ConnectPatiently(FPortName);
   if FChannel < 0 then
   begin
     Result := ErrorCodeOf(FChannel);
@@ -397,7 +415,7 @@ begin
   Name := PortName;
   if Name = '' then
     Name := LogPortName;
-  FChannel := ConnectPort(PChar(Name));
+  FChannel := ConnectPatiently(Name);
   if FChannel < 0 then
   begin
     Result := ErrorCodeOf(FChannel);

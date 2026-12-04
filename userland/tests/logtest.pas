@@ -413,6 +413,9 @@ end;
 
 procedure CheckQueries;
 var
+  Error: LongInt;
+  Waited: LongInt;
+  First: LongInt;
   Filter: TLogFilter;
   Records: TLogRecords;
   Index: LongInt;
@@ -422,12 +425,21 @@ begin
   Before := WallClockNanoseconds;
   for Index := 1 to 30 do
     LogEvent('logtest-query', TLogSeverity(Index mod 6), Index mod 3, Format('query record %d', [Index]), []);
-  FlushLog(5000);
+  Check('the records reach the service', FlushLog(20000));
   Filter := EmptyFilter;
   AddFilterSource(Filter, 'logtest-query');
-  Query(Filter, Records);
+  Error := Query(Filter, Records);
+  Waited := 0;
+  First := Length(Records);
+  while (Length(Records) <> 25) and (Waited < 50) do
+  begin
+    SleepMilliseconds(100);
+    Inc(Waited);
+    Query(Filter, Records);
+  end;
   { Debug records are dropped unless asked for. }
-  Check(Format('records of a source (%d)', [Length(Records)]), Length(Records) = 25);
+  Check(Format('records of a source (%d; first %d, error %d, after %d ms)', [Length(Records), First, Error,
+    Waited * 100]), (Length(Records) = 25) and (Waited = 0));
   Ordered := True;
   for Index := 1 to High(Records) do
     if Records[Index].Sequence < Records[Index - 1].Sequence then

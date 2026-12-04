@@ -239,7 +239,8 @@ const
     MaximumPortNameLength characters). ErrorExists if the name is taken. }
   CallCreatePort = 80;
   { (NameAddress): connects to a port: one end of a new channel, whose
-    other end waits at the port to be accepted. ErrorNotFound. }
+    other end waits at the port to be accepted. ErrorNotFound;
+    ErrorBusy when MaximumPendingConnections wait there already. }
   CallConnectPort = 81;
   { (PortHandle): the end of the oldest connection waiting at the port,
     or ErrorWouldBlock. }
@@ -1536,6 +1537,10 @@ const
   MaximumMessageBytes = 16 * 1024;
   MaximumMessageHandles = 8;
   MaximumQueuedMessages = 64;
+  { Connections waiting at a port to be accepted (CallConnectPort is
+    refused with ErrorBusy past it): a server of programs that connect
+    for each request, as the log service's writers do, sees bursts. }
+  MaximumPendingConnections = 64;
 
   ShutdownPowerOff = 0;
   ShutdownReboot = 1;

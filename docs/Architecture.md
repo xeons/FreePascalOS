@@ -22293,7 +22293,8 @@ sequence, time, severity, process, user, event id, boot and a hash of
 its source, so a query picks records (a time range finds its first one
 by a binary search) without reading them. Records are only added to the
 newest segment, one write a frame and one an index entry; the journals
-are synced a second after a record, at once after an error or worse.
+are synced a second after a record, a tenth of a second after an error
+or worse (records that come together share the sync).
 Opening a segment checks the index against the frames, indexes frames
 written after its last entry and makes it again if it does not agree;
 the newest segment is cut back to its last whole frame, so a frame torn

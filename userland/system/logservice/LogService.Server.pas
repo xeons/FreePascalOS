@@ -82,8 +82,11 @@ type
     FStopping: Boolean;
     FSeenSources: TStringList;
     FSelf: TLogCaller;
+    FTakingWaiting: Boolean;
     procedure AcceptWaiting;
-    procedure DropOldestReader;
+    procedure TakeWaitingRecords(Asking: TLogConnection);
+    procedure SweepConnections;
+    procedure MakeRoom;
     procedure Drop(Connection: TLogConnection);
     function Serve(Connection: TLogConnection): Boolean;
     procedure Handle(Connection: TLogConnection; Data: PByte; Count: LongWord);
@@ -321,24 +324,63 @@ begin
     if not Serve(Connection) then
       Drop(Connection)
     else if FConnections.Count > MaximumConnections then
-      DropOldestReader;
+      MakeRoom;
   until False;
 end;
 
-{ No room to wait on every connection: the oldest that does not follow
-  goes (a reader's client connects again when it next asks). }
-procedure TLogServer.DropOldestReader;
+{ Serves every connection something waits on (a writer's records, a
+  reader's request, the end of one whose other end went), dropping
+  those that are over: the loop hears one handle a turn, and a burst of
+  writers would otherwise leave their finished connections behind. }
+procedure TLogServer.SweepConnections;
 var
   Index: LongInt;
+  Connection: TLogConnection;
 begin
-  for Index := 0 to FConnections.Count - 1 do
-    if not TLogConnection(FConnections[Index]).Following then
+  Index := FConnections.Count - 1;
+  while Index >= 0 do
+  begin
+    if Index < FConnections.Count then
     begin
-      { What it sent so far is kept first. }
-      Serve(TLogConnection(FConnections[Index]));
-      Drop(TLogConnection(FConnections[Index]));
+      Connection := TLogConnection(FConnections[Index]);
+      if WaitForHandle(Connection.Channel, 0) = ErrorNone then
+        if not Serve(Connection) then
+          Drop(Connection);
+    end;
+    Dec(Index);
+  end;
+end;
+
+{ No room to wait on every connection: the finished ones go first; then
+  the oldest that is quiet (no query, not following: a writer that has
+  not sent yet, whose writer sends again later), then the oldest that
+  does not follow (its reader's client connects again). }
+procedure TLogServer.MakeRoom;
+var
+  Index: LongInt;
+  Connection: TLogConnection;
+begin
+  SweepConnections;
+  if FConnections.Count <= MaximumConnections then
+    Exit;
+  for Index := 0 to FConnections.Count - 1 do
+  begin
+    Connection := TLogConnection(FConnections[Index]);
+    if not Connection.Following and (Connection.Query = nil) then
+    begin
+      Drop(Connection);
       Exit;
     end;
+  end;
+  for Index := 0 to FConnections.Count - 1 do
+  begin
+    Connection := TLogConnection(FConnections[Index]);
+    if not Connection.Following then
+    begin
+      Drop(Connection);
+      Exit;
+    end;
+  end;
   Drop(TLogConnection(FConnections[FConnections.Count - 1]));
 end;
 
@@ -440,6 +482,36 @@ end;
 
 { --- Reading --------------------------------------------------------------------- }
 
+{ Before a reader is answered, the records other connections sent and
+  the loop has not read yet are taken: a program that wrote and then
+  asked finds what it wrote (its writing connection may have been
+  accepted before its records came, and wait behind the port). }
+procedure TLogServer.TakeWaitingRecords(Asking: TLogConnection);
+var
+  Index: LongInt;
+  Connection: TLogConnection;
+  Over: TList;
+begin
+  if FTakingWaiting then
+    Exit;
+  FTakingWaiting := True;
+  Over := TList.Create;
+  try
+    for Index := 0 to FConnections.Count - 1 do
+    begin
+      Connection := TLogConnection(FConnections[Index]);
+      if (Connection <> Asking) and not Connection.Following then
+        if not Serve(Connection) then
+          Over.Add(Connection);
+    end;
+    for Index := 0 to Over.Count - 1 do
+      Drop(TLogConnection(Over[Index]));
+  finally
+    Over.Free;
+    FTakingWaiting := False;
+  end;
+end;
+
 procedure TLogServer.Query(Connection: TLogConnection; Data: PByte; Count: LongWord);
 var
   Filter: TLogFilter;
@@ -450,6 +522,7 @@ begin
     Answer(Connection, ErrorInvalidArgument, 0, 0, nil);
     Exit;
   end;
+  TakeWaitingRecords(Connection);
   FreeAndNil(Connection.Query);
   Connection.Query := TQueryResult.Create;
   Connection.Query.Build(FStore, Connection.Caller, Filter, RefusedChannel);
@@ -590,6 +663,7 @@ var
   Journal: TChannelJournal;
   Flags: LongWord;
 begin
+  TakeWaitingRecords(Connection);
   StartWriter(Writer, 1024);
   for Index := 0 to FStore.ChannelCount - 1 do
   begin
@@ -844,6 +918,7 @@ begin
       if not Serve(Connection) then
         Drop(Connection);
     end;
+    SweepConnections;
     if FReadsKernel and (UptimeMilliseconds >= FKernelDue) then
     begin
       ReadKernel;
