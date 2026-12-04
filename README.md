@@ -33,6 +33,8 @@ taken by `scripts/take-screenshots.py` from the plans in
 | The controls tour: lists, group boxes, split buttons, progress | Doom (the doomgeneric port) playing Freedoom: Phase 1 |
 | ![A taskbar button's thumbnail](docs/screenshots/taskbar-thumbnails.png) | ![The overview of the virtual desktops](docs/screenshots/taskbar-overview.png) |
 | The taskbar: pinned programs, a button per window, a window's live thumbnail with its program's buttons, the desktop switcher | The overview (Super+Tab): the desktop's windows, and a tile for each virtual desktop to show, add, remove or drag a window onto |
+| ![The Log Viewer](docs/screenshots/logviewer.png) | |
+| The Log Viewer: the channels of the system's log, the Security channel's log-ons and su, a record's details | |
 
 The gears, the cube, Doom and the C programs need the C toolchain (`make
 c-toolchain`); without it `make system-disk` leaves those ports out.
@@ -258,6 +260,16 @@ c-toolchain`); without it `make system-disk` leaves those ports out.
   graphs of the processors (each one too) and the memory over the last
   minute. Named pipes on ext volumes (`mkfifo`, `mknod NAME p`), and
   the space files take on the volume (`du`, `ls -s`, `stat %b`).
+- **The system's log**: a log service (`logservice`) keeps structured
+  records - times, severity, source, event id, the writer's process,
+  program, user and session as the kernel attests them, message and
+  fields - in the channels System, Security, Application and Setup (and
+  those sources register), as journals in `/var/log/journal` with an
+  index, rotation, retention and torn-record recovery; the kernel's boot
+  log, the services' output, log-ons, su and package changes go in.
+  Programs write with `LogInfo('source', 'message')` (libsystem); `log`
+  shows, follows, filters and exports (JSON, CSV), the Log Viewer shows
+  it in a window (see "Logging" in docs/Architecture.md).
 - **A userland written in Free Pascal**:
   - `libsystem.so`: system calls, heap, buffered streams, printf style
     formatting, files, processes, environment, time, console settings
@@ -636,6 +648,8 @@ userland/
   lib/tls/          libtls.so: the Tls.* units (TLS 1.3 client, certificates)
   lib/coreutils/    libcoreutils.so: the Util.* units shared by the tools
   lib/configuration/ libconfiguration.so: the Configuration.* units (settings)
+  lib/logging/      liblogging.so: the Logging.* units (the log's journals,
+                    filters, export, the log service's client)
   lib/plugin/       libplugin.so, loaded at run time by coretest
   apps/<name>/      A desktop program's folder: <name>.pas, its units,
                     program.info and own icons, installed as /app/<name>
@@ -664,6 +678,7 @@ tools/DrawingTest/  Checks libdrawing and libfont on the host
 tools/FontTest/     Checks libfont's TrueType fonts on the host against FreeType
 tools/TextTest/     Checks the multi-line edit box's logic on the host
 tools/SettingsTest/ Checks the settings library on the host
+tools/LoggingTest/  Checks the log's records, journals and export on the host
 tools/FilesTest/    Checks the file manager's plain logic on the host
 tools/CryptoTest/   Checks libcryptography's TLS algorithms on the host
 tools/TlsTest/      Checks libtls on the host (with test certificates,

@@ -148,6 +148,8 @@ const
   MaximumConnections = MaximumWaitHandles - 2;
   KernelPeriodMilliseconds = 500;
   FollowerQueueLimit = 2000;
+  { Sources named by records, offered to readers (Sources). }
+  SeenSourceLimit = 1000;
 
 destructor TLogConnection.Destroy;
 begin
@@ -204,7 +206,8 @@ var
 begin
   if not FStore.Append(LogRecord) then
     Exit;
-  FSeenSources.Add(LogRecord.Source);
+  if FSeenSources.Count < SeenSourceLimit then
+    FSeenSources.Add(LogRecord.Source);
   Bytes := nil;
   for Index := 0 to FConnections.Count - 1 do
   begin

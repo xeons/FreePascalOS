@@ -378,6 +378,10 @@ begin
     First := Last;
     Last := Swap;
   end;
+  if First < 0 then
+    First := 0;
+  if Last > FItems.Count - 1 then
+    Last := FItems.Count - 1;
   BeginSelectionChange;
   for Index := First to Last do
     GetItem(Index).Selected := True;
