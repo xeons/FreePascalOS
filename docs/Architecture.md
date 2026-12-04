@@ -3422,13 +3422,26 @@ frame less the corner squares) and treats the shadows of the windows
 above as covering, so `--check-moves` still finds every move exact.
 The pointer goes through cut corners to what is behind, and a sizable
 window is grabbed up to `ResizeMargin` units outside its frame, which
-in Contour is a single outline. The outlined frame is a title bar
-tinted with the accent (neutral when inactive) above a separator line,
-the face round the rest, and a crisp outline (one line, two from 175%)
-drawn after the surface along the rounded edge; title buttons are
-rounded squares a gap apart with thin anti-aliased glyphs, quiet until
-the pointer comes (the button family's hot gradient and an accent-tinted
-edge), the close button red with a white glyph.
+in Contour is a single outline. The outlined frame is a title bar in a
+deep tint of the accent (a shade of it in Contour Dark; neutral when
+inactive), its title white or near-black, whichever reads better on it,
+above a separator line, the face round the rest, and a crisp outline
+(one line, two from 175%) drawn after the surface along the rounded
+edge. Contour's title buttons are glass (`GlassTitleButtons`): a group
+of rounded buttons sitting together at the right of the bar, the
+group's ends rounded and its joins straight lines, minimize amber,
+maximize and restore green, close red and wider
+(`CloseTitleButtonWidth`); each has a glossy upper half with a bright
+sheen, a deeper lower half lit by a glow along its foot, a crisp dark
+outline with a faint light edge inside it, and a white glyph over a soft
+shadow. Under the pointer a button brightens and its glow grows,
+fading in and out (`Server.TitleButtons`, with libcontrols' fade levels,
+`Controls.FadeLevels`: while a glow moves the server's loop wakes every
+16 ms and damages just that button, otherwise it sleeps as before);
+held, it darkens and its glyph is pushed in; on an inactive window the
+buttons are muted towards grey until the pointer lights one in colour.
+Their places, hit areas and the title's room follow the same widths at
+every scale (`Server.Frames`' `TitleButtonRectangle`).
 
 The pointer is never composed (`Server.PointerPresenting`): on the
 screen it is on, a display with a hardware cursor draws it, given the
@@ -4137,7 +4150,9 @@ active title bar's tint and the window's outline, the Start button, the
 wallpaper and the lock screen; text on the accent is white or near-black,
 whichever has the higher contrast (WCAG's relative luminance). The
 Control Panel's Appearance page picks it from ten swatches or the colour
-dialog (`ControlPanel.AccentPicker`) and previews the theme with it.
+dialog (`ControlPanel.AccentPicker`) and previews the theme with it;
+`appearance` shows both settings, and `appearance -t THEME` and
+`appearance -a ACCENT` change them through the same service.
 Anyone
 may change it: the Control Panel's Appearance page (a list and a
 preview, `ControlPanel.AppearancePage`, `ControlPanel.ThemePreview`)
@@ -4196,8 +4211,17 @@ focused button, check box, radio button, slider, tab or swatch
 ring's area is drawn again with the control); check boxes and radio
 buttons filled with the accent when checked; slim scroll bars (a rounded
 rail and outlined thumb, chevrons for arrows, nothing in their corners);
-menus white with a rounded accent bar on the hot item; tabs as captions
-with the accent's bar under the chosen one over a rounded page frame;
+menus white with a rounded accent bar on the hot item; tabs as real tab
+shapes (`Controls.TabPainting`, for tab controls and document tab
+strips alike): rounded where they point away from the pages and
+outlined in `TabOutline`, the chosen one in the pages' face
+(`TabSelectedFace`) running over the pages' outline so it joins its page
+with no line between them, in front of its neighbours, with the
+accent's bar (`TabAccentBarHeight`) along its outer edge and the focus
+ring inside it; the others a little lower on a recessed surface
+(`TabFace`) that fades smoothly towards `TabHotFace` under the pointer
+and back when it leaves; a disabled tab flat and quiet; tabs below or at
+the sides drawn the same way turned;
 rounded progress and slider fills in the accent; group boxes as rounded
 separator-coloured frames with a bold caption; flat list headers with
 separators; soft rounded faces on tool and part buttons; charts framed
@@ -4242,9 +4266,28 @@ tree of them: it paints them, sends the pointer to the control under it
 the pointer for the window meanwhile), keys to the focused one (and up
 to its parents until one uses them), moves the focus with Tab and
 Shift+Tab, and presses the default and cancel buttons on Enter and
-Escape. So far: label, panel, group box, button, check box, radio button
-(one checked among its siblings), edit box (one line, UTF-8 by
-characters, caret, selection, scrolling), progress bar, scroll bar,
+Escape. The caret is the window's (`Controls.Caret`), one for its
+focused control: a toolkit asks for one the window draws by inverting
+the pixels under it (`CreateCaret`, `SetCaretPosition`, `ShowCaret`,
+what the LCL uses), and the text boxes (edit, password, multi-line, and
+so the combo box's and numeric up/down's edit and the LCL's edits and
+memos) draw their own bar and tell the window where it is as they paint
+(`PlaceOwnCaret`, drawing it when `OwnCaretShowsNow`). Either way the
+window blinks it at the setting `Keyboard/CaretBlinkTime` (milliseconds
+shown, then hidden; 530 when missing, 0: no blinking;
+`Windowing.CaretSettings`, read when a program first needs it),
+painting only the caret's rectangle each time; it is shown again at
+once on every key and every move, a toolkit that hides it while it
+paints and shows it where it was does not start its blink over, and it
+is hidden with its timer stopped while the window is inactive or
+nothing has a caret, so an idle window never wakes for it. Fades of a
+control's parts (a tab under the pointer) are `Controls.Fades`: a level
+from 0 to 255 per part eased towards a target (`Controls.FadeLevels`),
+a timer ticking every 16 ms only while something fades and telling the
+control which parts to paint again (`InvalidatePart`). So far: label,
+panel, group box, button, check box, radio button (one checked among
+its siblings), edit box (one line, UTF-8 by characters, caret,
+selection, scrolling), progress bar, scroll bar,
 slider (`Controls.Slider`: a value on a groove with tick marks, the
 thumb put where the groove is pressed and dragged, the arrow keys,
 Page Up and Down, Home and End; `OnRelease` once a drag ends, for what
@@ -4252,7 +4295,19 @@ is slow to apply) and status bar (`Controls.Text` draws text fitted
 with "..."), list box,
 multi-line edit box (`Controls.TextEdit`: positions are a line and a
 character), combo box (its text always the chosen item's, also when the
-items change under it), menu bar and pop-up menus (`Controls.Menus`),
+items change under it), menu bar and pop-up menus (`Controls.Menus`;
+a menu stays inside the work area of the display it opens on,
+`Controls.MenuPlacement` and `Windowing.Displays`' `WorkAreaAtPoint`:
+a context menu with no room below or to the right opens above or to the
+left of its point, a drop-down with no room below its heading opens
+above it, a submenu opens beside its item where it is seen, to the left
+without room to the right, moved up to fit; a menu taller than its room
+is cut to it and scrolls, under arrows at its top and bottom that scroll
+it while the pointer rests on them, faster with a button held, and with
+the wheel, and Up, Down, Home, End, Page Up, Page Down and an item's
+letter bring the item they pick into view; the LCL's menus are these, so
+its programs' long menus scroll too; a combo box's list is placed the
+same way),
 toolbar, tab control, tree view (dotted lines joining nodes to their
 parents and siblings, drawn a row at a time, as thick as the display's
 scale makes a logical unit; a small stock icon before a node's text if
@@ -4283,9 +4338,12 @@ and the hovered tab and a middle click (`OnCloseTab`), a tab dragged
 sideways moving among the others as it goes (`OnTabMoved`), dragged
 out above or below the strip and let go there (`OnTabDraggedOut`, with
 the screen point, logical units, for a new window), a right click
-(`OnTabContextMenu`). With header bands the strip is recessed and the
-active tab is the face running into the content below with a gold line
-on top; the classic look has bevelled tabs. `TabBounds`,
+(`OnTabContextMenu`). In the outlined look its tabs are a tab control's
+(standing on a line along the strip's foot, the active one joining what
+is below with the accent along its top, the others fading lighter under
+the pointer); with header bands the strip is recessed and the active
+tab is the face running into the content below with a gold line on top;
+the classic look has bevelled tabs. `TabBounds`,
 `CloseButtonBounds`, `NewTabButtonBounds` (pixels) are for tests.
 
 `Controls.BreadcrumbBar`: `TBreadcrumbBar`, an address bar that looks
@@ -4373,7 +4431,9 @@ The arithmetic is apart from the controls, in units that build on the
 host and are checked there (`make controls-test`, tools/ControlsTest):
 `Controls.LayoutRules` (anchors, docking, constraints, a place in a
 cell), `Controls.FlowArrangement`, `Controls.TableArrangement` and
-`Controls.SplitRules`. Changes do not lay out at once: `SetBounds`,
+`Controls.SplitRules`; so do where menus go and how far a long one
+scrolls (`Controls.MenuPlacement`) and fades' levels
+(`Controls.FadeLevels`). Changes do not lay out at once: `SetBounds`,
 `Align`, `Visible`, anchors, margins, padding, constraints, `AutoSize`
 and new or freed children call `RequestLayout`, which marks the control
 (and the path to it) and the window's host; the host lays out the marked
@@ -13742,6 +13802,7 @@ Who follows what:
 | Control Panel (writes), session manager (reads) | user | `ScreenLock/AfterMinutes` (0: never), `ScreenLock/OnResume` (`Windowing.LockSettings`) |
 | files | user | `Files/View`, `Files/SortColumn`, `Files/SortAscending`, `Files/ShowHidden` (as chosen), `Files/Window/*` and `Files/PlacesWidth` (when it closes), `Files/ProgressDelay` |
 | keyboardsettings `-r`, Control Panel, session manager, display server | user (system: what the login window has) | `Keyboard/Layout`, `Keyboard/RepeatDelay`, `Keyboard/RepeatRate` (`Windowing.KeyboardSettings`), given to the display server as the mouse's are |
+| every window program (read once, when it first needs a caret) | user (system) | `Keyboard/CaretBlinkTime`: milliseconds the caret is shown, then hidden (100 to 5000; 0: no blinking; 530 when missing; `Windowing.CaretSettings`) |
 | system settings service | system | `Time/Zone`; `Sound/N/Volume`, `Sound/N/Muted`, `Sound/DefaultOutput`, given to the kernel at start; `Network/Interfaces/NAME/*`, `Network/DnsServers`, `Network/SearchDomain` for an administrator (the network service applies them) |
 | network service (reads; the Control Panel writes through the system settings service) | system | `Network/HostName`, `Network/DnsServers`, `Network/SearchDomain`, `Network/Interfaces/NAME/Method`, `.../Address`, `.../Gateway`, `.../Up`, applied as soon as the file changes |
 

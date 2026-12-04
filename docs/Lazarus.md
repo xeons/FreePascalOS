@@ -182,7 +182,7 @@ window origin and the saved states of `SaveDC`.
 | `CreateCaret(Handle, Bitmap, Width, Height)` | `TControl.CreateCaret(Width, Height)`. |
 | `SetCaretPos`, `SetCaretPosEx`, `GetCaretPos` | `SetCaretPosition(X, Y)` and `CaretPosition`, in the control's own pixels. For a `TCanvasControl`, add its client area's offset (`ClientArea.Left/Top`). |
 | `ShowCaret`, `HideCaret`, `DestroyCaret` | `ShowCaret`, `HideCaret`, `DestroyCaret`. |
-| Blinking, focus | The window's `TWindowCaret` (`Controls.Caret`). It blinks every `CaretBlinkTime`, shows only while the control has the focus and the window is active, and draws by inverting the pixels under it. `GetCaretRespondToFocus` is True. |
+| Blinking, focus | The window's `TWindowCaret` (`Controls.Caret`). It blinks at the setting `Keyboard/CaretBlinkTime` (530 ms by default, `Windowing.CaretSettings`), shows only while the control has the focus and the window is active (its timer stopped otherwise), starts shown again on every key and move, and draws by inverting the pixels under it. Hiding it and showing it again in the same place while painting (as a toolkit does around its drawing) does not start the blink over. The native edits and memos the widget set maps onto blink through the same caret (`PlaceOwnCaret`). `GetCaretRespondToFocus` is True. |
 
 ### Input: keys, pointer, wheel
 
@@ -350,7 +350,7 @@ whole client area.
 | LCL / `TWS*` | Native (`Controls.Menus`) |
 |---|---|
 | `TWSMenu.CreateHandle` (main menu) | A `TMenuBar` on the form's root, docked to the top. Its `Menu` holds the headings. |
-| `TWSPopupMenu.Popup(X, Y)` | `ShowPopupMenu(Window, Menu, X, Y, OnChoose)` (desktop, logical units). |
+| `TWSPopupMenu.Popup(X, Y)` | `ShowPopupMenu(Window, Menu, X, Y, OnChoose)` (desktop, logical units). Like every native menu it stays inside the work area of its display, flipping above or left of the point, and a menu taller than the room scrolls (arrows, the wheel, the keys), so the IDE's long menus and their submenus fit. |
 | `TWSMenuItem.CreateHandle`, `AttachMenu` | A `TMenuItem` added to its parent (`Add`, or `AddSeparator` for `-`). Reorder by rebuilding the parent's items: `Clear` / `DeleteFrom` and add again. |
 | `SetCaption` | `Text` (with `&` for the mnemonic). |
 | `SetShortCut` | `ShortcutText`, and `AddItemAccelerator(Window, Item, Code, Modifiers)` for the key. |
