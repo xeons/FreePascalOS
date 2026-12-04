@@ -107,7 +107,10 @@ uses
   Sys.Time,
   Windowing.HandleWatches,
   Session.UserSettings,
-  Session.Report;
+  Session.Report,
+  Sys.LogRecords,
+  Sys.Logging,
+  Session.Events;
 
 const
   PollMilliseconds = 100;
@@ -169,6 +172,8 @@ begin
   FSessionId := QWord(ProcessIdOf(Process));
   WatchHandle(FProcess, @DesktopEnded);
   Say(Format('%s logged in (session %d)', [UserName, FSessionId]));
+  LogToChannel(ChannelSecurity, 'session', SeverityNotice, SessionEventLoggedOn, Format('%s logged on (session %d)',
+    [UserName, FSessionId]), ['User', UserName, 'Session', IntToStr(FSessionId)]);
   Result := True;
 end;
 

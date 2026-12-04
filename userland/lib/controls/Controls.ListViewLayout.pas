@@ -62,6 +62,9 @@ function LineCount(const Grid: TListViewGrid): LongInt;
 { Whole lines that fit in the area (at least one). }
 function VisibleLineCount(const Grid: TListViewGrid): LongInt;
 function LineOfItem(const Grid: TListViewGrid; Index: LongInt): LongInt;
+{ The items on the lines shown now, a part shown one included: First to
+  Last (Last < First when there are none). }
+procedure VisibleItemRange(const Grid: TListViewGrid; out First, Last: LongInt);
 { Item Index's cell as scrolled now (it may be outside the area). }
 function ItemCell(const Grid: TListViewGrid; Index: LongInt): TRectangle;
 { The item whose cell holds (X, Y), or -1. }
@@ -102,6 +105,19 @@ end;
 function LineOfItem(const Grid: TListViewGrid; Index: LongInt): LongInt;
 begin
   Result := Index div ItemsPerLine(Grid);
+end;
+
+procedure VisibleItemRange(const Grid: TListViewGrid; out First, Last: LongInt);
+var
+  PerLine: LongInt;
+begin
+  PerLine := ItemsPerLine(Grid);
+  First := Grid.FirstLine * PerLine;
+  if First < 0 then
+    First := 0;
+  Last := (Grid.FirstLine + VisibleLineCount(Grid) + 1) * PerLine - 1;
+  if Last > Grid.ItemCount - 1 then
+    Last := Grid.ItemCount - 1;
 end;
 
 function ItemCell(const Grid: TListViewGrid; Index: LongInt): TRectangle;

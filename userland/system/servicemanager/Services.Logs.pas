@@ -26,7 +26,10 @@
   started, ready, ended, started again, given up on, stopped - go to the
   console (the serial port and, while no display server has it, the
   screen) and to LOGDIRECTORY/servicemanager.log, each starting with the
-  uptime in seconds.
+  uptime in seconds, and to the system's log (source "servicemanager",
+  System channel; queued until the log service runs, Sys.Logging).
+  What services write goes to the system's log too
+  (Services.OutputRelays).
 }
 unit Services.Logs;
 
@@ -48,6 +51,8 @@ procedure Say(const Text: string);
 { The log file of service Name, opened to add to (a handle), with a
   first line saying why; NoHandle if it cannot be opened. }
 function OpenServiceLog(const Name, Heading: string): Int64;
+{ The same without the line: another handle adding to it. }
+function ReopenServiceLog(const Name: string): Int64;
 
 implementation
 
@@ -55,6 +60,8 @@ uses
   SysUtils,
   Abi.SystemCalls,
   Sys.Files,
+  Sys.LogRecords,
+  Sys.Logging,
   Sys.Streams,
   Sys.Time;
 
@@ -91,8 +98,19 @@ begin
   WriteAll(Handle, PChar(Line), Length(Line));
 end;
 
+function SeverityOfMessage(const Text: string): TLogSeverity;
+begin
+  if (Pos('failed', Text) > 0) or (Pos('gave up', Text) > 0) or (Pos('did not stop', Text) > 0) then
+    Result := SeverityError
+  else if (Pos('cannot', Text) > 0) or (Pos('starting again', Text) > 0) or (Pos('not ready', Text) > 0) then
+    Result := SeverityWarning
+  else
+    Result := SeverityInfo;
+end;
+
 procedure Say(const Text: string);
 begin
+  LogToChannel(ChannelSystem, ManagerLogName, SeverityOfMessage(Text), 0, Text, []);
   PrintStringLine('servicemanager: ' + Text);
   FlushStream(StandardOutput);
   if ManagerLog = NoHandle then
@@ -101,6 +119,13 @@ begin
     WriteLineTo(ManagerLog, Stamp + Text)
   else
     ManagerLog := NoHandle;
+end;
+
+function ReopenServiceLog(const Name: string): Int64;
+begin
+  Result := OpenFile(PChar(LogDirectory + '/' + Name + '.log'), LogMode);
+  if Result < 0 then
+    Result := NoHandle;
 end;
 
 function OpenServiceLog(const Name, Heading: string): Int64;

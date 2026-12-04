@@ -239,7 +239,8 @@ const
     MaximumPortNameLength characters). ErrorExists if the name is taken. }
   CallCreatePort = 80;
   { (NameAddress): connects to a port: one end of a new channel, whose
-    other end waits at the port to be accepted. ErrorNotFound. }
+    other end waits at the port to be accepted. ErrorNotFound;
+    ErrorBusy when MaximumPendingConnections wait there already. }
   CallConnectPort = 81;
   { (PortHandle): the end of the oldest connection waiting at the port,
     or ErrorWouldBlock. }
@@ -281,8 +282,8 @@ const
     may read it. }
   CallGetKernelOptions = 87;
   { (Channel, PeerAddress): who holds the other end of a channel: fills
-    a TAbiChannelPeer with the process (and its user and group, as they
-    were) that connected to the caller's port, or that accepted the
+    a TAbiChannelPeer with the process (and its user, group, session and
+    name, as they were) that connected to the caller's port, or that accepted the
     caller's connection, or that made the pair. ErrorNotFound while a
     connection waits to be accepted. }
   CallGetChannelPeer = 88;
@@ -1531,9 +1532,15 @@ const
   { CallWaitForHandles: every handle at once. }
   WaitForAll = $01;
   MaximumPortNameLength = 24;
+  { TAbiChannelPeer.ProcessName, ended by a zero. }
+  ChannelPeerNameCapacity = 32;
   MaximumMessageBytes = 16 * 1024;
   MaximumMessageHandles = 8;
   MaximumQueuedMessages = 64;
+  { Connections waiting at a port to be accepted (CallConnectPort is
+    refused with ErrorBusy past it): a server of programs that connect
+    for each request, as the log service's writers do, sees bursts. }
+  MaximumPendingConnections = 64;
 
   ShutdownPowerOff = 0;
   ShutdownReboot = 1;
@@ -3163,6 +3170,11 @@ type
     { The effective ids when it connected or accepted. }
     UserId: LongWord;
     GroupId: LongWord;
+    { Its session (see ProcessNewSession) and its name (the program's
+      file name, as the process list gives it), as they were then: what
+      the log service writes into a record as its writer's. }
+    SessionId: QWord;
+    ProcessName: array[0..ChannelPeerNameCapacity - 1] of Char;
   end;
   PAbiChannelPeer = ^TAbiChannelPeer;
 

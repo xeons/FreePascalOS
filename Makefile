@@ -60,6 +60,8 @@
 #   make settings-test  Check the settings library on the host (files, escaping,
 #                   layering, two writers, damaged files, the network's
 #                   settings and state files)
+#   make logging-test  Check the log's records, filters, journals (rotation,
+#                   retention, torn records, index queries) and export on the host
 #   make crypto-test  Check libcryptography's TLS algorithms on the host against
 #                   published known answers
 #   make compression-test  Check libcompression on the host against zlib's
@@ -287,7 +289,7 @@ KERNEL_LINKER_SCRIPT := kernel/link/$(ARCH).ld
 LOADER_EFI := $(BUILD_DIRECTORY)/$(EFI_BOOT_FILE)
 KERNEL_ELF := $(BUILD_DIRECTORY)/kernel.elf
 
-.PHONY: unicode-test runtime-text-test call-frame-info-test all loader kernel esp run debug test test-disk image font clean check-kernel imaging-controls-test icon-test apps-test paint-test aml-test region-tree-test mapped-file-test frame-run-test clock-page-test hpet-test mount-test scheduler-policy-test responsiveness-policy-test acpi-power-test sntp-test aslr-test acpi-device-test device-tree-test gem-descriptor-test serial-port-test hdmi-audio-test usb-descriptor-test nvme-queue-test acpi-table-test virtio-used-ring-test graphics-logic-test intel-gpu-test tcp-test drawing-test font-test text-test chart-test settings-test files-test browser-test controls-test date-controls-test shell-test suspend-stress amdgpu-logic-test \
+.PHONY: unicode-test runtime-text-test call-frame-info-test all loader kernel esp run debug test test-disk image font clean check-kernel imaging-controls-test icon-test apps-test paint-test aml-test region-tree-test mapped-file-test frame-run-test clock-page-test hpet-test mount-test scheduler-policy-test responsiveness-policy-test acpi-power-test sntp-test aslr-test acpi-device-test device-tree-test gem-descriptor-test serial-port-test hdmi-audio-test usb-descriptor-test nvme-queue-test acpi-table-test virtio-used-ring-test graphics-logic-test intel-gpu-test tcp-test drawing-test font-test text-test chart-test settings-test logging-test files-test browser-test controls-test date-controls-test shell-test suspend-stress amdgpu-logic-test \
 	crypto-test tls-test wget-test http-test ipv6-test network-protocol-test image-test compression-test archive-test decompression-test media-test video-test ssh-test netstat-test av1-test \
 	ports-test pkg-test quic-test css-test json-test wasm-test wasm-spec-test wasm-spec-test-3 svg-test xml-test xml-test-expectations web-test javascript-test test262 test262-expectations web-layout-test webrender web-load-test web-script-test webbrowse wpt web-ipc-test navigation-controls-test update-fonts
 
@@ -658,7 +660,7 @@ $(TEST_DISK): scripts/make-test-disk.sh scripts/exfat-tool.py
 
 test-disk: $(TEST_DISK)
 
-test: unicode-test runtime-text-test c-abi-check c-abi-layout-test c-header-example-test call-frame-info-test native-fpc-test fpc-packages-test aml-test region-tree-test mapped-file-test frame-run-test mount-test file-system-image-test scheduler-policy-test responsiveness-policy-test clock-page-test aslr-test acpi-device-test acpi-power-test sntp-test device-tree-test gem-descriptor-test serial-port-test hdmi-audio-test usb-descriptor-test nvme-queue-test acpi-table-test virtio-used-ring-test graphics-logic-test intel-gpu-test tcp-test pi5-eeprom-test drawing-test font-test text-test chart-test settings-test files-test browser-test controls-test date-controls-test shell-test apps-test paint-test crypto-test tls-test wget-test http-test ipv6-test network-protocol-test image-test compression-test archive-test decompression-test media-test video-test ssh-test netstat-test av1-test amdgpu-logic-test \
+test: unicode-test runtime-text-test c-abi-check c-abi-layout-test c-header-example-test call-frame-info-test native-fpc-test fpc-packages-test aml-test region-tree-test mapped-file-test frame-run-test mount-test file-system-image-test scheduler-policy-test responsiveness-policy-test clock-page-test aslr-test acpi-device-test acpi-power-test sntp-test device-tree-test gem-descriptor-test serial-port-test hdmi-audio-test usb-descriptor-test nvme-queue-test acpi-table-test virtio-used-ring-test graphics-logic-test intel-gpu-test tcp-test pi5-eeprom-test drawing-test font-test text-test chart-test settings-test logging-test files-test browser-test controls-test date-controls-test shell-test apps-test paint-test crypto-test tls-test wget-test http-test ipv6-test network-protocol-test image-test compression-test archive-test decompression-test media-test video-test ssh-test netstat-test av1-test amdgpu-logic-test \
 		quic-test css-test json-test wasm-test svg-test xml-test web-test javascript-test web-layout-test web-load-test web-script-test web-ipc-test navigation-controls-test imaging-controls-test icon-test cache-policy-test ports-test pkg-test hpet-test clang-driver-test esp $(TEST_DISK) \
 		$(SYSTEM_DISK)
 	scripts/test-qemu.sh $(ARCH) $(ESP_DIRECTORY) $(TEST_DISK) $(SYSTEM_DISK)
@@ -671,8 +673,16 @@ test: unicode-test runtime-text-test c-abi-check c-abi-layout-test c-header-exam
 	scripts/test-session.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
 	scripts/test-virtio-gpu.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
 	scripts/test-ssh.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
+	scripts/test-logging.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
 	scripts/test-lcl.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
 	@$(MAKE) --no-print-directory arm64-test-if-available
+
+# The log service as the system starts it (text mode): the boot's kernel
+# lines, the services' output, Security, a record written kept across a
+# reboot; also run by make test.
+.PHONY: logging-reboot-test
+logging-reboot-test: esp $(SYSTEM_DISK)
+	scripts/test-logging.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
 
 # LCL programs on the system's own controls: the lazarus port's samples
 # (built for the freepascalos widget set) driven with keys and the
@@ -1495,6 +1505,26 @@ settings-test: $(SETTINGS_TEST)
 	@$(SETTINGS_TEST) > build/tools/settings-test.out || \
 		{ grep -A2 FAIL build/tools/settings-test.out; echo "SETTINGS TEST FAILED (build/tools/settings-test.out)"; exit 1; }
 	@echo "SETTINGS TEST PASSED: $$(tail -n 1 build/tools/settings-test.out | cut -d ' ' -f 2-)"
+
+# The log's records, filters, journals (segments, indexes, rotation,
+# retention, torn and damaged frames) and export build for the host too,
+# and are checked there (tools/LoggingTest).
+LOGGING_TEST := build/tools/LoggingTest
+LOGGING_TEST_SOURCES := tools/LoggingTest/LoggingTest.pas userland/lib/system/Sys.LogRecords.pas \
+	userland/lib/system/Sys.LogEncoding.pas userland/lib/cryptography/Crypto.Checksums.pas \
+	$(filter-out %/Logging.Client.pas %/Logging.Contents.pas %/Logging.TimeRanges.pas, $(wildcard userland/lib/logging/*.pas)) \
+	$(wildcard userland/lib/json/*.pas)
+
+$(LOGGING_TEST): $(LOGGING_TEST_SOURCES)
+	@mkdir -p build/tools/logging-test-units
+	fpc -Mobjfpc -O2 -Cr -vew -Futools/LoggingTest -Fuuserland/lib/logging -Fuuserland/lib/json \
+		-Fuuserland/lib/cryptography -FUbuild/tools/logging-test-units -o$@ tools/LoggingTest/LoggingTest.pas \
+		-Fuuserland/lib/system
+
+logging-test: $(LOGGING_TEST)
+	@$(LOGGING_TEST) build/tools/logging-test-work > build/tools/logging-test.out || \
+		{ grep -A2 FAIL build/tools/logging-test.out; echo "LOGGING TEST FAILED (build/tools/logging-test.out)"; exit 1; }
+	@echo "LOGGING TEST PASSED: $$(tail -n 1 build/tools/logging-test.out | cut -d ' ' -f 2-)"
 
 # The plain logic of the desktop shell's taskbar (grouping and laying out
 # buttons, its place, options and settings, arranging windows, programs'

@@ -67,7 +67,9 @@ uses
   Sshd.Forwarding,
   Sshd.HostKeyStore,
   Sshd.Sessions,
-  Sshd.Log;
+  Sshd.Log,
+  Sys.LogRecords,
+  Sys.Logging;
 
 const
   SoftwareVersion = 'FreePascalOS_1.0';
@@ -266,6 +268,9 @@ begin
     MatchContextFor(FAuthenticator.UserName, FPeerAddress, FLocalPort));
   FContext.Options := FAuthenticator.Options;
   LogLine(Format('%s logged in with %s from %s', [FAuthenticator.UserName, FAuthenticator.Method, FPeerText]));
+  LogToChannel(ChannelSecurity, 'sshd', SeverityNotice, 1, Format('%s logged in with %s from %s',
+    [FAuthenticator.UserName, FAuthenticator.Method, FPeerText]), ['User', FAuthenticator.UserName, 'Method',
+    FAuthenticator.Method, 'Peer', FPeerText]);
   FConnection := TSshConnection.Create(FTransport);
   FConnection.OnChannelOpen := @OpenChannel;
   FConnection.OnGlobalRequest := @GlobalRequest;

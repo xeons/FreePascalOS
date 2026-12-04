@@ -309,6 +309,10 @@ end;
 
 function TListView.CaptionOf(Index: LongInt): string;
 begin
+  { Typing looks through the rows of a program's list that are made
+    (those near the ones shown), not through every one. }
+  if FOwnerData and (CachedItem(Index) = nil) then
+    Exit('');
   Result := GetItem(Index).Caption;
 end;
 
@@ -374,12 +378,19 @@ begin
     First := Last;
     Last := Swap;
   end;
+  if First < 0 then
+    First := 0;
+  if Last > FItems.Count - 1 then
+    Last := FItems.Count - 1;
   BeginSelectionChange;
-  for Index := 0 to FItems.Count - 1 do
-    if (Index >= First) and (Index <= Last) then
-      GetItem(Index).Selected := True
-    else if not KeepOthers then
-      GetItem(Index).Selected := False;
+  for Index := First to Last do
+    GetItem(Index).Selected := True;
+  { A row of the program's list not made yet is not selected: only the
+    rows made are looked at. }
+  if not KeepOthers then
+    for Index := 0 to FItems.Count - 1 do
+      if ((Index < First) or (Index > Last)) and (CachedItem(Index) <> nil) then
+        CachedItem(Index).Selected := False;
   EndSelectionChange;
 end;
 
@@ -403,7 +414,8 @@ var
 begin
   BeginSelectionChange;
   for Index := 0 to FItems.Count - 1 do
-    GetItem(Index).Selected := False;
+    if CachedItem(Index) <> nil then
+      CachedItem(Index).Selected := False;
   EndSelectionChange;
 end;
 

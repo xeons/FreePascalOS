@@ -64,10 +64,6 @@ uses
   Kernel.Mutex,
   Processes.Handles;
 
-const
-  { (The message and queue limits are the Abi's.) }
-  MaximumPendingConnections = 16;
-
 type
   PChannelMessage = ^TChannelMessage;
   TChannelMessage = record

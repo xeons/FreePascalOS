@@ -66,6 +66,9 @@
     * the service manager: definitions, the start order, readiness,
       restarts, logs, the service command (servicetest), and login with
       a right and a wrong password,
+    * the log service (logtest): records attested by the kernel, the
+      kernel's boot log, what an ordinary user may write and read,
+      following, queries, export, restarts and torn records,
     * the Control Panel's subsystems: time zones and local times (date,
       timezone), the system settings service (the zone, the clock, the
       volumes and default output kept, refusals), accounts (useradd,
@@ -147,7 +150,7 @@ const
 
   { Commands run in order in WorkDirectory; later ones may rely on files
     made by earlier ones. }
-  CommandTests: array[0..471] of TCommandTest = (
+  CommandTests: array[0..472] of TCommandTest = (
     { --- the shell -------------------------------------------------- }
     (Command: 'echo hello world'; ExpectedOutput: 'hello world'#10; ExpectedStatus: 0),
     (Command: 'echo -n no line end'; ExpectedOutput: 'no line end'; ExpectedStatus: 0),
@@ -639,6 +642,13 @@ const
     (Command: 'rm -rf /home/user/.settings; su user -c "settings watch -n 1 -T 30 Test" > uw.log & until grep -q watching uw.log 2>/dev/null; do sleep 0.1; done; su user -c "settings set Test/X 1"; wait $!; echo $?; cat uw.log; settings watch -T 1 Test; echo $?; rm -rf /home/user/.settings uw.log'; ExpectedOutput: '0'#10'watching Test'#10'Test/X = 1 (was not set)'#10'watching Test'#10'0'#10; ExpectedStatus: 0),
     { The service manager and the service command (a second manager). }
     (Command: 'servicetest > svc.log; echo $?; grep -E ''FAIL|received'' svc.log; tail -n 1 svc.log | cut -d " " -f 3-'; ExpectedOutput: '0'#10'checks, 0 failed'#10; ExpectedStatus: 0),
+    { The log service (a second one, port "logtest"): records kept with
+      the writer's process, program and user as the kernel says; the
+      kernel's boot log; an ordinary user kept out of Security and from
+      writing as root's sources; a follower; queries, export, limits,
+      clearing; the service started again keeps its records, starts
+      past a torn one and takes the spool. }
+    (Command: 'logtest > lt.log; echo $?; grep FAIL lt.log; tail -n 1 lt.log | cut -d " " -f 3-'; ExpectedOutput: '0'#10'checks, 0 failed'#10; ExpectedStatus: 0),
     { login: a right and a wrong password (read from a pipe), root only,
       the user's groups (supplementary ones from /etc/group), home and
       environment. }

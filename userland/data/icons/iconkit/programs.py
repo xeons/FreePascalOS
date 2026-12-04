@@ -25,7 +25,7 @@ import math
 from .catalog import icon, group
 from .pen import Projection, lighter, darker, outline_of, mix
 from .shapes import (box, plane_shape, plane_stroke, poly_path, rect_path, circle_path, globe, sphere, sphere_gloss,
-                     badge, gear, block_arrow, magnifier, glyph_question, glyph_info,
+                     badge, gear, block_arrow, magnifier, glyph_question, glyph_info, warning_triangle,
                      SILVER, SILVER_TOP, SILVER_SIDE, SILVER_OUTLINE, BLUE, BLUE_LIGHT, BLUE_DEEP, NAVY, TEAL, INK,
                      GREEN, GREEN_LIGHT, GREEN_DEEP, RED, RED_LIGHT, RED_DEEP, ORANGE, PURPLE, PURPLE_LIGHT, CHARCOAL,
                      GOLD, GOLD_LIGHT, GOLD_DEEP, GOLD_OUTLINE, PAPER, PAPER_SHADE)
@@ -249,6 +249,12 @@ def draw_help(pen):
 def draw_system_info(pen):
     monitor(pen, 5.0, 36.0, 34.0, 25.0, 4.0)
     badge(pen, 34.0, 34.0, 10.0 if not pen.small else 12.0, BLUE, glyph_info)
+
+
+@icon('app-log-viewer', 'Log viewer')
+def draw_log_viewer(pen):
+    page(pen, lambda pen: text_lines(pen, '#4a6fae', count=5 if not pen.small else 3))
+    warning_triangle(pen, 33.0, 34.0, 18.0 if not pen.small else 22.0)
 
 
 @icon('app-volume-control', 'Volume control')

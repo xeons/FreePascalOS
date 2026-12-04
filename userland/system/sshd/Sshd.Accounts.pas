@@ -88,10 +88,15 @@ uses
   Ssh.PublicKeys,
   Ssh.Certificates,
   Ssh.AddressPatterns,
-  Sshd.Log;
+  Sshd.Log,
+  Sys.LogRecords,
+  Sys.Logging;
 
 const
   PauseAfterWrongPasswordMilliseconds = 1000;
+  { The sshd source's event ids in the Security channel (1, a log-on,
+    is Sshd.ConnectionLoop's). }
+  SshdEventLogOnRefused = 2;
   LockedShell = '/bin/false';
 
 function MatchContextFor(const User: string; const PeerAddress: string; LocalPort: Word): TSshdMatchContext;
@@ -389,6 +394,11 @@ end;
 procedure TSystemAccountPolicy.Note(const Text: string);
 begin
   LogLine(Text);
+  { A refused key, password or certificate is a failed log-on. }
+  if (Pos(' refused for ', Text) > 0) or (Pos('not signed by its CA', Text) > 0) or
+     (Pos('is not trusted', Text) > 0) then
+    LogToChannel(ChannelSecurity, 'sshd', SeverityWarning, SshdEventLogOnRefused, 'log-on refused: ' + Text,
+      ['Peer', FPeerAddress]);
 end;
 
 end.

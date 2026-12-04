@@ -79,6 +79,9 @@ function CurrentDirectoryPath(out Path: string): LongInt;
 function ChangeDirectory(Path: PChar): LongInt;
 
 function SyncFileSystems: LongInt;
+{ Waits until what was written to the file behind Handle is on the disk
+  (DataOnly: its contents, as fdatasync). }
+function SyncFile(Handle: Int64; DataOnly: Boolean = False): LongInt;
 
 type
   TAttributeChanges = TAbiAttributeChanges;
@@ -271,6 +274,16 @@ end;
 function SyncFileSystems: LongInt;
 begin
   Result := ErrorCodeOf(KernelSync);
+end;
+
+function SyncFile(Handle: Int64; DataOnly: Boolean): LongInt;
+var
+  Flags: QWord;
+begin
+  Flags := 0;
+  if DataOnly then
+    Flags := SyncHandleDataOnly;
+  Result := ErrorCodeOf(SystemCall(CallSyncHandle, QWord(Handle), Flags, 0, 0, 0, 0));
 end;
 
 function SetPathAttributes(Path: PChar; const Changes: TAttributeChanges;

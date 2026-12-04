@@ -47,7 +47,9 @@ uses
   Util.CommandLine,
   Util.Commands,
   Util.Messages,
-  Util.Passwords;
+  Util.Passwords,
+  Sys.LogRecords,
+  Sys.Logging;
 
 const
   Usage = 'Usage: su [OPTION]... [-] [USER]'#10 +
@@ -64,6 +66,9 @@ const
   MaximumGroups = 32;
   StatusFailed = 1;
   StatusCannotRun = 126;
+  { The su source's events in the Security channel. }
+  SuEventBecame = 1;
+  SuEventRefused = 2;
 
 var
   Login: Boolean;
@@ -140,7 +145,13 @@ begin
     end;
   end;
   if Check <> PasswordAccepted then
+  begin
+    LogToChannel(ChannelSecurity, 'su', SeverityWarning, SuEventRefused, Format('%s failed to become %s',
+      [UserNameOrNumber(CurrentRealUserId), TargetName]), ['User', UserNameOrNumber(CurrentRealUserId), 'Target',
+      TargetName]);
+    FlushLog(1000);
     Fail(StatusFailed, 'Authentication failure');
+  end;
 end;
 
 procedure BecomeUser(TargetId, TargetGroup: LongWord);
@@ -172,6 +183,12 @@ begin
     TargetGroup := TargetId;
 
   Authenticate;
+  { Written while su is still root (set-user-ID): the record is let into
+    Security only from root. }
+  LogToChannel(ChannelSecurity, 'su', SeverityNotice, SuEventBecame, Format('%s became %s',
+    [UserNameOrNumber(CurrentRealUserId), TargetName]), ['User', UserNameOrNumber(CurrentRealUserId), 'Target',
+    TargetName]);
+  FlushLog(1000);
   BecomeUser(TargetId, TargetGroup);
 
   if not HasShell then

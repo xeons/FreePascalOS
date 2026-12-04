@@ -42,6 +42,9 @@
 #                  libwindowing, libimage <- libcontrols (controls and dialogs)
 #                  libsystem <- libcss (the style engine; cssdump, libweb)
 #                  libsystem <- libjson (JSON reading and writing; jsonformat)
+#                  libcryptography, libjson <- liblogging (the log's journals,
+#                  filters, export and the log service's client; logservice,
+#                  log, the Log Viewer)
 #                  libcss, libfont, libimage <- libsvg (SVG documents and images;
 #                  libweb)
 #                  libweb, libcontrols <- libwebview (the web view control; browser)
@@ -129,6 +132,7 @@ QUIC_LIBRARY_OBJECTS := $(USER_BUILD_DIRECTORY)/quic
 HTTP_LIBRARY_OBJECTS := $(USER_BUILD_DIRECTORY)/http
 CSS_LIBRARY_OBJECTS := $(USER_BUILD_DIRECTORY)/css
 JSON_LIBRARY_OBJECTS := $(USER_BUILD_DIRECTORY)/json
+LOGGING_LIBRARY_OBJECTS := $(USER_BUILD_DIRECTORY)/logging
 SVG_LIBRARY_OBJECTS := $(USER_BUILD_DIRECTORY)/svg
 WEB_LIBRARY_OBJECTS := $(USER_BUILD_DIRECTORY)/web
 JAVASCRIPT_LIBRARY_OBJECTS := $(USER_BUILD_DIRECTORY)/javascript
@@ -158,6 +162,7 @@ QUIC_LIBRARY := $(USER_LIBRARY_OUTPUT)/libquic.so
 HTTP_LIBRARY := $(USER_LIBRARY_OUTPUT)/libhttp.so
 CSS_LIBRARY := $(USER_LIBRARY_OUTPUT)/libcss.so
 JSON_LIBRARY := $(USER_LIBRARY_OUTPUT)/libjson.so
+LOGGING_LIBRARY := $(USER_LIBRARY_OUTPUT)/liblogging.so
 SVG_LIBRARY := $(USER_LIBRARY_OUTPUT)/libsvg.so
 WEB_LIBRARY := $(USER_LIBRARY_OUTPUT)/libweb.so
 JAVASCRIPT_LIBRARY := $(USER_LIBRARY_OUTPUT)/libjavascript.so
@@ -258,7 +263,7 @@ ICONS_STAMP := $(ICON_OUTPUT)/.drawn
 .SECONDEXPANSION:
 
 userland: $(SYSTEM_LIBRARY) $(CRYPTO_LIBRARY) $(CORE_LIBRARY) $(AUDIO_LIBRARY) $(DRAWING_LIBRARY) $(FONT_LIBRARY) $(WINDOWING_LIBRARY) $(CONTROLS_LIBRARY) $(AV1_LIBRARY) \
-	$(CONFIGURATION_LIBRARY) $(TLS_LIBRARY) $(SSH_LIBRARY) $(QUIC_LIBRARY) $(HTTP_LIBRARY) $(CSS_LIBRARY) $(JSON_LIBRARY) $(SVG_LIBRARY) $(WEB_LIBRARY) $(WEBIPC_LIBRARY) $(WEBVIEW_LIBRARY) $(JAVASCRIPT_LIBRARY) $(IMAGE_LIBRARY) $(COMPRESSION_LIBRARY) $(ARCHIVE_LIBRARY) $(XML_LIBRARY) $(PLUGIN_LIBRARY) $(TLSTEST_LIBRARY) $(DYNTLS_LIBRARY) $(STATICTLS_LIBRARY) $(DYNPASCAL_LIBRARY) $(MEDIA_LIBRARY) $(VIDEO_LIBRARY) $(WASM_LIBRARY) $(USER_PROGRAMS) $(SYSTEM_FONTS_STAMP) \
+	$(CONFIGURATION_LIBRARY) $(TLS_LIBRARY) $(SSH_LIBRARY) $(QUIC_LIBRARY) $(HTTP_LIBRARY) $(CSS_LIBRARY) $(JSON_LIBRARY) $(LOGGING_LIBRARY) $(SVG_LIBRARY) $(WEB_LIBRARY) $(WEBIPC_LIBRARY) $(WEBVIEW_LIBRARY) $(JAVASCRIPT_LIBRARY) $(IMAGE_LIBRARY) $(COMPRESSION_LIBRARY) $(ARCHIVE_LIBRARY) $(XML_LIBRARY) $(PLUGIN_LIBRARY) $(TLSTEST_LIBRARY) $(DYNTLS_LIBRARY) $(STATICTLS_LIBRARY) $(DYNPASCAL_LIBRARY) $(MEDIA_LIBRARY) $(VIDEO_LIBRARY) $(WASM_LIBRARY) $(USER_PROGRAMS) $(SYSTEM_FONTS_STAMP) \
 	$(OUTLINE_FONTS_STAMP) $(ICONS_STAMP) $(APP_FOLDERS)
 
 # The compiler and the runtime library's flags: when they change (a new
@@ -453,6 +458,18 @@ $(CSS_LIBRARY): $(SYSTEM_LIBRARY) $(wildcard userland/lib/css/*.pas)
 		-FU$(CSS_LIBRARY_OBJECTS) userland/lib/css/Css.Contents.pas
 	$(LD) -shared $(USER_LIBRARY_LINK_FLAGS) -soname libcss.so -o $@ \
 		$(CSS_LIBRARY_OBJECTS)/*.o -L$(USER_LIBRARY_OUTPUT) -lsystem
+
+# liblogging: the log service's journals (segments with their indexes,
+# rotation, retention, torn records skipped), the filters readers ask
+# with, records as text, JSON and CSV, and the service's client.
+$(LOGGING_LIBRARY): $(CRYPTO_LIBRARY) $(JSON_LIBRARY) $(wildcard userland/lib/logging/*.pas)
+	@rm -rf $(LOGGING_LIBRARY_OBJECTS)
+	@mkdir -p $(LOGGING_LIBRARY_OBJECTS)
+	$(TARGET_FPC) $(USER_FLAGS) -Fu$(RTL_USER_DIRECTORY) -Fu$(SYSTEM_LIBRARY_OBJECTS) -Fu$(CRYPTO_LIBRARY_OBJECTS) \
+		-Fu$(JSON_LIBRARY_OBJECTS) -Fuuserland/lib/logging -FU$(LOGGING_LIBRARY_OBJECTS) \
+		userland/lib/logging/Logging.Contents.pas
+	$(LD) -shared $(USER_LIBRARY_LINK_FLAGS) -soname liblogging.so -o $@ \
+		$(LOGGING_LIBRARY_OBJECTS)/*.o -L$(USER_LIBRARY_OUTPUT) -ljson -lcryptography -lsystem
 
 # libjson: JSON read strictly or with the JSONC options, into a document
 # model, pulled token by token or pushed in pieces; the streaming writer;
@@ -709,6 +726,15 @@ $(GRAPHICAL_PROGRAMS): EXTRA_PROGRAM_UNITS := -Fu$(DRAWING_LIBRARY_OBJECTS) -Fu$
 	-Fu$(CONFIGURATION_LIBRARY_OBJECTS) -Fu$(WINDOWING_LIBRARY_OBJECTS) -Fu$(CONTROLS_LIBRARY_OBJECTS) \
 	-Fu$(COMPRESSION_LIBRARY_OBJECTS) -Fu$(IMAGE_LIBRARY_OBJECTS)
 $(GRAPHICAL_PROGRAMS): $(CONTROLS_LIBRARY)
+# The Log Viewer reads the log service through liblogging's client.
+LOG_VIEWER_PROGRAMS := $(addprefix $(APP_PROGRAM_OUTPUT)/,logviewer)
+$(LOG_VIEWER_PROGRAMS): EXTRA_PROGRAM_LIBRARIES := -llogging -ljson -lcontrols -lwindowing -lconfiguration -lfont \
+	-limage -lcompression -ldrawing
+$(LOG_VIEWER_PROGRAMS): EXTRA_PROGRAM_UNITS := -Fu$(LOGGING_LIBRARY_OBJECTS) -Fu$(JSON_LIBRARY_OBJECTS) \
+	-Fu$(DRAWING_LIBRARY_OBJECTS) -Fu$(FONT_LIBRARY_OBJECTS) -Fu$(CONFIGURATION_LIBRARY_OBJECTS) \
+	-Fu$(WINDOWING_LIBRARY_OBJECTS) -Fu$(CONTROLS_LIBRARY_OBJECTS) -Fu$(COMPRESSION_LIBRARY_OBJECTS) \
+	-Fu$(IMAGE_LIBRARY_OBJECTS)
+$(LOG_VIEWER_PROGRAMS): $(CONTROLS_LIBRARY) $(LOGGING_LIBRARY)
 # Graphical programs that set the sound outputs too.
 GRAPHICAL_SOUND_PROGRAMS := $(addprefix $(USER_PROGRAM_OUTPUT)/,desktop) $(addprefix $(APP_PROGRAM_OUTPUT)/,controlpanel volumecontrol)
 $(GRAPHICAL_SOUND_PROGRAMS): EXTRA_PROGRAM_LIBRARIES := -lcontrols -lwindowing -lconfiguration -lfont -limage \
@@ -792,6 +818,14 @@ CSS_PROGRAMS := $(addprefix $(USER_PROGRAM_OUTPUT)/,cssdump)
 $(CSS_PROGRAMS): EXTRA_PROGRAM_LIBRARIES := -lcss
 $(CSS_PROGRAMS): EXTRA_PROGRAM_UNITS := -Fu$(CSS_LIBRARY_OBJECTS)
 $(CSS_PROGRAMS): $(CSS_LIBRARY)
+# The log service keeps its journals through liblogging and its limits
+# and sources in the settings; the log command and logtest read it
+# through liblogging's client.
+LOGGING_PROGRAMS := $(addprefix $(USER_PROGRAM_OUTPUT)/,logservice log logtest)
+$(LOGGING_PROGRAMS): EXTRA_PROGRAM_LIBRARIES := -llogging -ljson -lconfiguration
+$(LOGGING_PROGRAMS): EXTRA_PROGRAM_UNITS := -Fu$(LOGGING_LIBRARY_OBJECTS) -Fu$(JSON_LIBRARY_OBJECTS) \
+	-Fu$(CONFIGURATION_LIBRARY_OBJECTS)
+$(LOGGING_PROGRAMS): $(LOGGING_LIBRARY) $(CONFIGURATION_LIBRARY)
 # jsonformat checks and prints JSON through libjson.
 JSON_PROGRAMS := $(addprefix $(USER_PROGRAM_OUTPUT)/,jsonformat)
 $(JSON_PROGRAMS): EXTRA_PROGRAM_LIBRARIES := -ljson

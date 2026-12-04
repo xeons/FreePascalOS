@@ -93,7 +93,10 @@ uses
   Session.Report,
   Session.Requests,
   Session.ScreenLock,
-  Session.UserSession;
+  Session.UserSession,
+  Sys.LogRecords,
+  Sys.Logging,
+  Session.Events;
 
 type
   TSessionManager = class
@@ -159,6 +162,8 @@ begin
   if not Result then
   begin
     Say('login refused for ' + Name);
+    LogToChannel(ChannelSecurity, 'session', SeverityWarning, SessionEventLogOnRefused,
+      'log-on refused for ' + Name + ' at the login window', ['User', Name]);
     Exit;
   end;
   FWindow.Hide;

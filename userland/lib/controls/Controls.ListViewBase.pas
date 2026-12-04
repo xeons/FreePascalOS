@@ -94,6 +94,8 @@ type
     FEditIndex: LongInt;
     FOwnerData: Boolean;
     FRequesting: Boolean;
+    { Rows of the program's list made and kept now. }
+    FCachedCount: LongInt;
     FCheckboxes: Boolean;
     FShowColumnHeaders: Boolean;
     FGridLines: Boolean;
@@ -116,6 +118,7 @@ type
     { Pixels a check box takes before an item's content. }
     function CheckRoom: LongInt;
     procedure ToggleItemCheck(Index: LongInt);
+    procedure TrimItemCache(FirstShown, LastShown: LongInt);
     procedure SetDropTarget(Value: LongInt);
     procedure SetIconsInDetails(Value: Boolean);
     function HeaderHeight: LongInt;
@@ -244,6 +247,10 @@ uses
 
 const
   EdgeGrip = 3;
+  { A list of the program's lets go of the rows it made once it keeps
+    more than this, but for those this near the ones shown. }
+  OwnerDataCacheLimit = 2048;
+  OwnerDataCacheMargin = 256;
 
 constructor TListViewBase.Create(AParent: TControl);
 begin
@@ -302,7 +309,11 @@ begin
   if Value < 0 then
     Value := 0;
   for Index := Value to FItems.Count - 1 do
-    TListItem(FItems[Index]).Free;
+    if FItems[Index] <> nil then
+    begin
+      TListItem(FItems[Index]).Free;
+      Dec(FCachedCount);
+    end;
   FItems.Count := Value;
   if FItemIndex >= Value then
     FItemIndex := Value - 1;
@@ -349,6 +360,7 @@ begin
     Checked := Item.Checked;
     Item.Free;
     FItems[Index] := nil;
+    Dec(FCachedCount);
     Item := GetItem(Index);
     FRequesting := True;
     try
@@ -630,6 +642,7 @@ begin
   for Index := 0 to FItems.Count - 1 do
     TListItem(FItems[Index]).Free;
   FItems.Clear;
+  FCachedCount := 0;
   FItemIndex := -1;
   FAnchor := -1;
   FDropTarget := -1;
@@ -653,6 +666,7 @@ begin
   { A row of the program's list, made now and filled by it. }
   Result := TListItem.Create(Self);
   FItems[Row] := Result;
+  Inc(FCachedCount);
   if Assigned(FOnRequestItem) then
   begin
     FRequesting := True;
@@ -1011,8 +1025,11 @@ var
   Cell: TRectangle;
   Left: LongInt;
   Column: LongInt;
+  First: LongInt;
+  Last: LongInt;
 begin
-  for Index := 0 to FItems.Count - 1 do
+  VisibleItemRange(Shown, First, Last);
+  for Index := First to Last do
   begin
     Cell := ItemCell(Shown, Index);
     if Cell.Top >= Shown.Area.Bottom then
@@ -1046,6 +1063,8 @@ var
   Highlighted: Boolean;
   FocusFrame: Boolean;
   VisiblePart: TRectangle;
+  FirstShown: LongInt;
+  LastShown: LongInt;
 begin
   Box := MakeRectangle(0, 0, RectangleWidth(PixelBounds), RectangleHeight(PixelBounds));
   DrawFieldBox(Canvas, Box, FieldColor, Focused, Enabled);
@@ -1057,7 +1076,10 @@ begin
       FSortColumn, FSortAscending);
   Shown := Grid;
   NarrowCanvasClip(Inner, Shown.Area);
-  for Index := 0 to FItems.Count - 1 do
+  { Only the items on the lines shown: a list of the program's may hold
+    a hundred thousand rows. }
+  VisibleItemRange(Shown, FirstShown, LastShown);
+  for Index := FirstShown to LastShown do
   begin
     Cell := ItemCell(Shown, Index);
     if not IntersectRectangles(Cell, Shown.Area, VisiblePart) then
@@ -1099,6 +1121,29 @@ begin
   end;
   if FGridLines and (FViewMode = ViewDetails) then
     PaintGridLines(Inner, Shown, Widths);
+  if FOwnerData and (FCachedCount > OwnerDataCacheLimit) then
+    TrimItemCache(FirstShown, LastShown);
+end;
+
+{ The program's rows made for showing are let go again, but for those
+  near the ones shown, the selected ones and the focused one (a list
+  scrolled from end to end would otherwise keep every row). }
+procedure TListViewBase.TrimItemCache(FirstShown, LastShown: LongInt);
+var
+  Index: LongInt;
+  Item: TListItem;
+begin
+  for Index := 0 to FItems.Count - 1 do
+  begin
+    Item := TListItem(FItems[Index]);
+    if (Item = nil) or Item.Selected or Item.Checked or (Index = FItemIndex) or (Index = FAnchor) or
+       (Index = FEditIndex) or ((Index >= FirstShown - OwnerDataCacheMargin) and
+       (Index <= LastShown + OwnerDataCacheMargin)) then
+      Continue;
+    Item.Free;
+    FItems[Index] := nil;
+    Dec(FCachedCount);
+  end;
 end;
 
 end.
