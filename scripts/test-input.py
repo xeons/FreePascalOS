@@ -2454,7 +2454,7 @@ checks.append(('terminal: the next window starts at the size the last one closed
                re.search(('\n%d\r?\n' % new_rows).encode(), bytes(received[closed_from:])) is not None))
 
 # The desktop shell (desktop): a wallpaper on both displays (its sky
-# starts 0f2c42 at the top), the taskbar along the bottom of the first (30 high: 770-799) with the
+# starts 0f2c42 at the top), the taskbar along the bottom of the first (40 high: 760-799) with the
 # Start button, the clock and the shell's own notification icons (a
 # loudspeaker with its blue sound waves, then the network's); a second
 # shell is refused. A window
@@ -2462,7 +2462,7 @@ checks.append(('terminal: the next window starts at the size the last one closed
 # on the wallpaper takes the keyboard from it, a click on its button
 # gives it back, another minimizes it (it is hidden, the program told)
 # and a third restores it. Maximized, it stops above the taskbar
-# (1280x748: the work area less the title bar), and its button's window
+# (1280x738: the work area less the title bar), and its button's window
 # menu (Shift+right click) restores it. A new window low on the screen
 # is moved into the work area. A double click on an icon starts
 # controlstour, whose button's program menu (a right click) closes it; the Start menu starts dialogtour, and its Shut down
@@ -2582,7 +2582,7 @@ maximized = take_screen()
 type_on_serial(b'm=DONE; cat /tmp/w5.log; echo MAXIMIZED $m\r')
 wait_for('MAXIMIZED DONE', 10)
 checks.append(('desktop: a maximized window stops above the taskbar',
-               b'resized 1280 748' in log_since('BUTTONS DONE') and maximized(640, 765) == 'f0e8d0' and
+               b'resized 1280 738' in log_since('BUTTONS DONE') and maximized(640, 755) == 'f0e8d0' and
                maximized(640, 785) == 'cbc6bd'))
 place = shell_places('MENU')
 if 'task-First' in place:
@@ -2596,14 +2596,14 @@ if 'task-First' in place:
 type_on_serial(b'm=DONE; cat /tmp/w5.log; echo RESTORED $m\r')
 wait_for('RESTORED DONE', 10)
 checks.append(('desktop: a taskbar button\'s menu restores its window',
-               re.search(rb'resized 1280 748\r?\n(key 0x\w+\r?\n)*(moved 100 100\r?\n)?resized 300 200',
+               re.search(rb'resized 1280 738\r?\n(key 0x\w+\r?\n)*(moved 100 100\r?\n)?resized 300 200',
                          log_since('MAXIMIZED DONE'))
                is not None))
 type_on_serial(b'wintest -t Low -x 600 -y 700 > /tmp/w6.log &\r')
 time.sleep(2)
 type_on_serial(b'm=DONE; cat /tmp/w6.log; echo LOW $m\r')
 checks.append(('desktop: a new window is placed inside the work area',
-               wait_for('LOW DONE', 10) and b'moved 600 566' in log_since('w6.log; echo LOW')))
+               wait_for('LOW DONE', 10) and b'moved 600 556' in log_since('w6.log; echo LOW')))
 place = shell_places('ICONS')
 if 'task-First' in place:
     minimize_items = shell_log_count('place context-minimize ')
@@ -2911,6 +2911,86 @@ checks.append(('windows: Alt+Tab switches; Super+Tab opens the overview of the d
 type_on_serial(b'kill ' + str(pinned_pid).encode() + b'; m=DONE; echo PINNED-ENDED $m\r')
 wait_for('PINNED-ENDED DONE', 10)
 time.sleep(1)
+
+# The desktop's icons and menus: a right click on the wallpaper opens the
+# desktop's menu, whose letters choose (View, then Small icons: the
+# icons' size is kept in the settings; Medium icons again); New > Folder
+# makes "New folder" in ~/Desktop and puts it up for renaming (Escape
+# keeps the name); F2 on it renames it in place; Delete moves it to the
+# recycle bin and Ctrl+Z brings it back. Small taskbar buttons make the
+# taskbar 30 high: the work area grows by 10.
+def open_desktop_menu(keys):
+    before = shell_log_count('desktop-menu desktop')
+    right_click_at(1100, 300)
+    deadline = time.time() + 10
+    while time.time() < deadline and shell_log_count('desktop-menu desktop') <= before:
+        time.sleep(0.5)
+    time.sleep(0.5)
+    for key in keys:
+        press(key)
+        time.sleep(0.6)
+
+
+def desktop_listing(marker):
+    type_on_serial(b'm=DONE; ls -1 ~/Desktop; echo ' + marker.encode() + b' $m\r')
+    wait_for(marker + ' DONE', 10)
+    return bytes(received[received.rfind(b'ls -1 ~/Desktop'):])
+
+
+type_on_serial(b'rm -rf ~/Desktop/* ~/.local/share/Trash; m=DONE; echo ICONS-START $m\r')
+wait_for('ICONS-START DONE', 10)
+time.sleep(1)
+click_at(1100, 300)
+open_desktop_menu(['v', 's'])
+wait_for_shell_log(['icon-size 16'], 10)
+type_on_serial(b'm=DONE; settings get Desktop/IconSize; echo SMALL-ICONS $m\r')
+wait_for('SMALL-ICONS DONE', 10)
+checks.append(('desktop: its menu\'s View > Small icons makes the icons small, kept in the settings',
+               re.search(rb'\n16\r?\nSMALL-ICONS DONE', log_since('ICONS-START DONE')) is not None))
+open_desktop_menu(['v', 'm'])
+wait_for_shell_log(['icon-size 32'], 10)
+open_desktop_menu(['w', 'f'])
+made = wait_for_shell_log(['new-folder New folder', 'rename-start New folder'], 10)
+press('esc')
+time.sleep(1)
+listing = desktop_listing('NEW-FOLDER')
+checks.append(('desktop: New > Folder makes a folder in ~/Desktop',
+               made and b'New folder' in listing))
+place = shell_places('NEW-FOLDER-PLACE')
+renamed = False
+if 'icon-file:New_folder' in place:
+    click_at(*place['icon-file:New_folder'])
+    time.sleep(0.5)
+    press('f2')
+    time.sleep(0.8)
+    type_on_keyboard('Plans')
+    press('ret')
+    renamed = wait_for_shell_log(['renamed New folder Plans'], 10)
+listing = desktop_listing('RENAMED')
+checks.append(('desktop: F2 renames an icon in place',
+               renamed and b'Plans' in listing and b'New folder' not in listing))
+place = shell_places('RENAMED-PLACE')
+trashed = False
+if 'icon-file:Plans' in place:
+    click_at(*place['icon-file:Plans'])
+    time.sleep(0.5)
+    press('delete')
+    trashed = wait_for_shell_log(['trashed 1'], 10)
+type_on_serial(b'm=DONE; ls -1 ~/.local/share/Trash/files; ls -1 ~/Desktop | grep -c Plans; echo TRASHED $m\r')
+wait_for('TRASHED DONE', 10)
+checks.append(('desktop: Delete moves an icon\'s file to the recycle bin',
+               trashed and re.search(rb'Plans\r?\n0\r?\nTRASHED DONE', log_since('RENAMED-PLACE DONE')) is not None))
+press('ctrl-z')
+undone = wait_for_shell_log(['undo delete'], 10)
+time.sleep(1)
+listing = desktop_listing('UNDONE')
+checks.append(('desktop: Ctrl+Z brings it back from the recycle bin', undone and b'Plans' in listing))
+type_on_serial(b'settings set Taskbar/SmallIcons true; m=DONE; echo SMALL-TASKBAR $m\r')
+small_taskbar = wait_for_shell_log(['work-area 0 0 1280 770'], 10)
+type_on_serial(b'settings set Taskbar/SmallIcons false; m=DONE; echo LARGE-TASKBAR $m\r')
+large_taskbar = wait_for_shell_log(['work-area 0 0 1280 760'], 10)
+checks.append(('taskbar: small taskbar buttons make it 30 high (the work area 770), large 40 (760)',
+               small_taskbar and large_taskbar))
 # The task manager (taskmanager), opened with Ctrl+Shift+Escape (a key
 # the desktop takes for the whole desktop): two busy programs (burn,
 # the second ignoring requests to end) are at the top of its Processes

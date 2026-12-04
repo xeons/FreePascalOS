@@ -17,18 +17,19 @@
 }
 
 {
-  A desktop window: the wallpaper covering one display, and on the
-  first display the programs' icons.
+  A desktop window: the wallpaper covering one display, and on the first
+  display the desktop's icons (Desktop.IconView: the user's Desktop
+  folder, the system's icons and the programs; the menus and commands
+  are Desktop.DesktopCommands').
 
   It is a desktop to the display server (WindowDesktop): always below
   every other window, never raised over them, though it takes the
-  keyboard when clicked. The icons stand in a grid of equal cells, in
-  columns from the top left, each a picture above its caption, all in
-  logical units. A click selects an icon (or none, on the wallpaper); a
-  double click, or Enter, starts its program; the arrow keys move the
-  selection. Files dragged onto an icon (from Files) are opened with its
-  program (Desktop.FileDrops); the icon is selected while they are over
-  it.
+  keyboard when clicked. The Desktop folder and the recycle bin are
+  watched (Sys.FileWatches): a change reads the icons again a moment
+  later, so files made, renamed or removed anywhere show at once and the
+  recycle bin's icon is full or empty as it is. The settings (group
+  Desktop) are followed as they change: the icons' options and the
+  wallpaper (Desktop.Wallpaper; a slideshow moves on with a timer).
 }
 unit Desktop.DesktopWindow;
 
@@ -38,50 +39,46 @@ unit Desktop.DesktopWindow;
 interface
 
 uses
+  Classes,
   Drawing.Rectangles,
   Drawing.Surfaces,
   Drawing.Canvas,
   Windowing.Windows,
   Configuration.Changes,
-  Windowing.DragAndDrop;
+  Controls.Window,
+  Controls.DragData,
+  Desktop.IconView,
+  Desktop.DesktopCommands;
 
 type
-  TDesktopWindow = class(TWindow)
+  TDesktopWindow = class(TControlWindow)
   private
     FDisplayNumber: LongInt;
     FShowsIcons: Boolean;
     FWallpaper: TSurface;
-    FSelected: LongInt;
-    FLastClickIndex: LongInt;
-    FLastClickTime: QWord;
-    { The selection before files were dragged over the icons. }
-    FSelectedBeforeDrag: LongInt;
-    FDragOverIcons: Boolean;
-    { Where the icons stand: the part of the window the taskbar leaves
-      (logical units of the window). }
-    FIconArea: TRectangle;
-    procedure EndDragOverIcons;
-    function IconCount: LongInt;
-    function RowsPerColumn: LongInt;
-    { Cell Index's rectangle in surface pixels. }
-    function CellBounds(Index: LongInt): TRectangle;
-    function PictureBounds(Index: LongInt): TRectangle;
-    function CaptionBounds(Index: LongInt): TRectangle;
-    function IconAt(X, Y: LongInt): LongInt;
-    procedure Select(Index: LongInt);
-    procedure MoveSelection(Rows, Columns: LongInt);
-    procedure PaintIcon(var Canvas: TCanvas; Index: LongInt);
+    FView: TDesktopIconView;
+    FCommands: TDesktopCommands;
+    FFolderWatch: Int64;
+    FTrashWatch: Int64;
+    procedure PaintWallpaper(Sender: TDesktopIconView; var Canvas: TCanvas);
+    procedure ViewOpen(Sender: TDesktopIconView);
+    procedure ViewMenu(Sender: TDesktopIconView; OnItem: Boolean; X, Y: LongInt);
+    procedure ViewKey(Sender: TDesktopIconView; Code, Modifiers: LongWord; var Handled: Boolean);
+    procedure ViewDrop(Sender: TDesktopIconView; Paths: TStrings; Target: LongInt; Effect: TDropEffect;
+      X, Y: LongInt);
+    procedure ViewRenamed(Sender: TDesktopIconView; Index: LongInt; const NewName: string);
+    procedure ViewSizeChanged(Sender: TDesktopIconView);
     procedure DesktopSettingsChanged(const Group: string; const Changes: TSettingChanges);
+    procedure WatchFolders;
+    procedure StopWatching;
+    procedure FolderChanged(Handle: Int64);
+    procedure StartSlideshowTimer;
+    procedure PlaceView;
   protected
-    procedure Paint(var Canvas: TCanvas; const Area: TRectangle); override;
     procedure Resized; override;
     procedure ThemeChanged; override;
-    procedure PointerDown(X, Y: LongInt; Button: LongWord); override;
-    procedure KeyDown(Code, Character, Modifiers: LongWord); override;
+    procedure TimerFired(TimerId: LongWord); override;
     procedure CloseRequested; override;
-    function DragOver(const Drag: TDragEvent): LongWord; override;
-    procedure DragLeave; override;
-    procedure Drop(const Drag: TDragEvent); override;
   public
     { Covers the display numbered DisplayNumber: Left, Top, Width,
       Height in logical units of the desktop. }
@@ -98,226 +95,219 @@ type
 implementation
 
 uses
-  Classes,
+  SysUtils,
   Abi.SystemCalls,
-  Sys.Time,
+  Sys.Files,
+  Sys.FileWatches,
+  Sys.Objects,
+  Util.Trash,
   Drawing.Colors,
   Windowing.Protocol,
   Windowing.Theme,
   Windowing.Connection,
   Windowing.SettingsChanges,
-  Controls.Keys,
-  Controls.Text,
-  Controls.OutlinedParts,
-  Desktop.Programs,
-  Desktop.ProgramPictures,
+  Windowing.HandleWatches,
   Desktop.Wallpaper,
   Desktop.Settings,
-  Desktop.FileDrops,
+  Desktop.IconSettings,
+  Desktop.DesktopFolder,
   Desktop.Report;
 
 const
-  { Logical units: the grid's margin, a cell, the picture in it and the
-    caption under it. }
-  GridMargin = 10;
-  CellWidth = 100;
-  CellHeight = 76;
-  PictureSize = 32;
-  PictureTop = 6;
-  CaptionTop = 42;
-  CaptionHeight = 18;
-  DoubleClickMilliseconds = 500;
-  { How dark the shadow under a caption's letters is. }
-  CaptionShadowAlpha = $C0;
-  { What a selected picture is tinted with. }
-  SelectedTint = $60284C82;
+  RefreshTimer = 1;
+  SlideshowTimer = 2;
+  { A burst of changes is read once, this long after the first. }
+  RefreshMilliseconds = 300;
 
 constructor TDesktopWindow.CreateDesktop(DisplayNumber: LongInt; Left, Top, Width, Height: LongInt;
   ShowsIcons: Boolean);
 begin
   FDisplayNumber := DisplayNumber;
   FShowsIcons := ShowsIcons;
-  FSelected := -1;
-  FLastClickIndex := -1;
+  FFolderWatch := -1;
+  FTrashWatch := -1;
   inherited Create('Desktop', Left, Top, Width, Height, WindowDesktop);
+  FView := TDesktopIconView.CreateView(Root, ShowsIcons);
+  FView.OnPaintBackground := @PaintWallpaper;
+  FView.OnOpen := @ViewOpen;
+  FView.OnMenu := @ViewMenu;
+  FView.OnCommandKey := @ViewKey;
+  FView.OnDropFiles := @ViewDrop;
+  FView.OnRenamed := @ViewRenamed;
+  FView.OnSizeChanged := @ViewSizeChanged;
+  FCommands := TDesktopCommands.Create(Self, FView);
+  PlaceView;
+  if ShowsIcons then
+  begin
+    FView.SetOptions(ReadDesktopIconOptions);
+    FView.Reload;
+    WatchFolders;
+  end;
   SubscribeToSettings(DesktopSettingsGroup, @DesktopSettingsChanged);
+  StartSlideshowTimer;
+  FView.SetFocus;
 end;
 
 destructor TDesktopWindow.Destroy;
 begin
   UnsubscribeFromSettings(@DesktopSettingsChanged);
+  StopWatching;
+  FCommands.Free;
   FreeSurface(FWallpaper);
   inherited Destroy;
 end;
 
-function TDesktopWindow.IconCount: LongInt;
+procedure TDesktopWindow.PlaceView;
 begin
-  if FShowsIcons then
-    Result := DesktopProgramCount
-  else
-    Result := 0;
+  if FView <> nil then
+    FView.AssignBounds(0, 0, ClientWidth, ClientHeight);
 end;
 
-function TDesktopWindow.RowsPerColumn: LongInt;
-var
-  Height: LongInt;
-begin
-  Height := ClientHeight;
-  if RectangleHeight(FIconArea) > 0 then
-    Height := RectangleHeight(FIconArea);
-  Result := (Height - 2 * GridMargin) div CellHeight;
-  if Result < 1 then
-    Result := 1;
-end;
-
-function TDesktopWindow.CellBounds(Index: LongInt): TRectangle;
-var
-  Column: LongInt;
-  Row: LongInt;
-begin
-  Column := Index div RowsPerColumn;
-  Row := Index mod RowsPerColumn;
-  Result := MakeRectangle(Scaled(FIconArea.Left + GridMargin + Column * CellWidth),
-    Scaled(FIconArea.Top + GridMargin + Row * CellHeight), Scaled(CellWidth), Scaled(CellHeight));
-end;
-
-procedure TDesktopWindow.SetIconArea(const Area: TRectangle);
-begin
-  if (Area.Left = FIconArea.Left) and (Area.Top = FIconArea.Top) and (Area.Right = FIconArea.Right) and
-     (Area.Bottom = FIconArea.Bottom) then
-    Exit;
-  FIconArea := Area;
-  Invalidate;
-  TellPlaces;
-end;
-
-function TDesktopWindow.PictureBounds(Index: LongInt): TRectangle;
-var
-  Cell: TRectangle;
-begin
-  Cell := CellBounds(Index);
-  Result := MakeRectangle(Cell.Left + (RectangleWidth(Cell) - Scaled(PictureSize)) div 2, Cell.Top + Scaled(PictureTop),
-    Scaled(PictureSize), Scaled(PictureSize));
-end;
-
-function TDesktopWindow.CaptionBounds(Index: LongInt): TRectangle;
-var
-  Cell: TRectangle;
-  Width: LongInt;
-begin
-  Cell := CellBounds(Index);
-  Width := TextWidth(ControlFace, DesktopPrograms[Index].Caption) + Scaled(6);
-  if Width > RectangleWidth(Cell) - Scaled(4) then
-    Width := RectangleWidth(Cell) - Scaled(4);
-  Result := MakeRectangle(Cell.Left + (RectangleWidth(Cell) - Width) div 2, Cell.Top + Scaled(CaptionTop), Width,
-    Scaled(CaptionHeight));
-end;
-
-function TDesktopWindow.IconAt(X, Y: LongInt): LongInt;
-var
-  Index: LongInt;
-begin
-  for Index := 0 to IconCount - 1 do
-    if RectangleContainsPoint(PictureBounds(Index), X, Y) or RectangleContainsPoint(CaptionBounds(Index), X, Y) then
-      Exit(Index);
-  Result := -1;
-end;
-
-procedure TDesktopWindow.Select(Index: LongInt);
-begin
-  if Index = FSelected then
-    Exit;
-  if FSelected >= 0 then
-    InvalidateRectangle(CellBounds(FSelected));
-  FSelected := Index;
-  if FSelected >= 0 then
-    InvalidateRectangle(CellBounds(FSelected));
-end;
-
-procedure TDesktopWindow.MoveSelection(Rows, Columns: LongInt);
-var
-  Target: LongInt;
-begin
-  if IconCount = 0 then
-    Exit;
-  if FSelected < 0 then
-  begin
-    Select(0);
-    Exit;
-  end;
-  Target := FSelected + Rows + Columns * RowsPerColumn;
-  if (Target >= 0) and (Target < IconCount) then
-    Select(Target);
-end;
-
-procedure TDesktopWindow.PaintIcon(var Canvas: TCanvas; Index: LongInt);
-var
-  Picture: TRectangle;
-  Caption: TRectangle;
-  Around: TRectangle;
-begin
-  Picture := PictureBounds(Index);
-  Caption := CaptionBounds(Index);
-  if (Index = FSelected) and Theme.OutlinedLook then
-  begin
-    { The outlined look: picture and caption on a rounded, translucent
-      box of the accent with a light edge; the caption keeps its shadow. }
-    Around.Left := Picture.Left;
-    if Caption.Left < Around.Left then
-      Around.Left := Caption.Left;
-    Around.Right := Picture.Right;
-    if Caption.Right > Around.Right then
-      Around.Right := Caption.Right;
-    Around.Top := Picture.Top;
-    Around.Bottom := Caption.Bottom;
-    Around := InflateRectangle(Around, Scaled(2));
-    FillRoundedBox(Canvas, Around, ControlRadius, WithAlpha(Theme.Accent, 120));
-    DrawRoundedOutline(Canvas, Around, ControlRadius, OutlineWidth, WithAlpha(Theme.AccentSoft, 210));
-  end;
-  DrawProgramPicture(Canvas, DesktopPrograms[Index], Picture);
-  if (Index = FSelected) and not Theme.OutlinedLook then
-  begin
-    FillRectangle(Canvas, Picture, SelectedTint);
-    FillRectangle(Canvas, Caption, Theme.Selection);
-    DrawTextInBox(Canvas, ControlFace, DesktopPrograms[Index].Caption, Caption, AlignTextCenter, Theme.SelectionText);
-    Exit;
-  end;
-  DrawTextInBox(Canvas, ControlFace, DesktopPrograms[Index].Caption, OffsetRectangle(Caption, 1, 1),
-    AlignTextCenter, WithAlpha(Theme.DesktopIconTextShadow, CaptionShadowAlpha));
-  DrawTextInBox(Canvas, ControlFace, DesktopPrograms[Index].Caption, Caption, AlignTextCenter, Theme.DesktopIconText);
-end;
-
-procedure TDesktopWindow.Paint(var Canvas: TCanvas; const Area: TRectangle);
-var
-  Index: LongInt;
+procedure TDesktopWindow.PaintWallpaper(Sender: TDesktopIconView; var Canvas: TCanvas);
 begin
   if (FWallpaper.Width <> PixelWidth) or (FWallpaper.Height <> PixelHeight) then
     RenderWallpaper(FWallpaper, PixelWidth, PixelHeight);
   if FWallpaper.Pixels <> nil then
-    DrawSurface(Canvas, FWallpaper, Area, Area.Left, Area.Top, False, 255)
+    DrawSurface(Canvas, FWallpaper, MakeRectangle(0, 0, FWallpaper.Width, FWallpaper.Height), 0, 0, False, 255)
   else
-    FillRectangle(Canvas, Area, Theme.Desktop);
-  for Index := 0 to IconCount - 1 do
-    PaintIcon(Canvas, Index);
+    FillRectangle(Canvas, MakeRectangle(0, 0, PixelWidth, PixelHeight), Theme.Desktop);
 end;
 
-{ A new wallpaper chosen elsewhere: drawn again (said once, by the
-  first desktop window to hear of it). }
-procedure TDesktopWindow.DesktopSettingsChanged(const Group: string; const Changes: TSettingChanges);
+procedure TDesktopWindow.StartSlideshowTimer;
 var
-  Path: string;
+  Interval: QWord;
 begin
-  if not ChangesInclude(Changes, WallpaperSetting) then
+  StopTimer(SlideshowTimer);
+  { One window moves the slideshow on for all. }
+  if FDisplayNumber <> 0 then
     Exit;
-  Path := RememberedWallpaper;
-  if Path <> WallpaperImagePath then
-  begin
-    WallpaperImagePath := Path;
-    Say('wallpaper ' + Path);
-  end;
-  FreeSurface(FWallpaper);
-  Invalidate;
+  Interval := SlideshowIntervalMilliseconds;
+  if Interval > 0 then
+    StartTimer(SlideshowTimer, Interval);
 end;
+
+{ The settings changed: the wallpaper, or how the icons show. }
+procedure TDesktopWindow.DesktopSettingsChanged(const Group: string; const Changes: TSettingChanges);
+begin
+  if WallpaperChangesMatter(Changes) then
+  begin
+    FreeSurface(FWallpaper);
+    Invalidate;
+    if FDisplayNumber = 0 then
+      Say('wallpaper ' + DescribeWallpaper);
+    StartSlideshowTimer;
+  end;
+  if FShowsIcons and (ChangesInclude(Changes, IconSizeSetting) or ChangesInclude(Changes, AutoArrangeSetting) or
+     ChangesInclude(Changes, AlignToGridSetting) or ChangesInclude(Changes, ShowIconsSetting) or
+     ChangesInclude(Changes, SortBySetting) or ChangesInclude(Changes, SystemIconsSetting)) then
+    FView.SetOptions(ReadDesktopIconOptions);
+end;
+
+procedure TDesktopWindow.TimerFired(TimerId: LongWord);
+begin
+  case TimerId of
+    RefreshTimer:
+      begin
+        StopTimer(RefreshTimer);
+        FView.Reload;
+      end;
+    SlideshowTimer:
+      begin
+        AdvanceSlideshow;
+        FreeSurface(FWallpaper);
+        Invalidate;
+      end;
+  else
+    inherited TimerFired(TimerId);
+  end;
+end;
+
+{ --- watching --- }
+
+procedure TDesktopWindow.WatchFolders;
+var
+  Trash: string;
+begin
+  StopWatching;
+  FFolderWatch := WatchPath(PChar(DesktopFolderPath), WatchNames or WatchContents or WatchAttributes);
+  if (FFolderWatch >= 0) and not WatchHandle(FFolderWatch, @FolderChanged) then
+  begin
+    CloseHandle(FFolderWatch);
+    FFolderWatch := -1;
+  end;
+  Trash := HomeTrashFolder + '/files';
+  if not PathExists(PChar(Trash)) then
+    Exit;
+  FTrashWatch := WatchPath(PChar(Trash), WatchNames);
+  if (FTrashWatch >= 0) and not WatchHandle(FTrashWatch, @FolderChanged) then
+  begin
+    CloseHandle(FTrashWatch);
+    FTrashWatch := -1;
+  end;
+end;
+
+procedure TDesktopWindow.StopWatching;
+begin
+  if FFolderWatch >= 0 then
+  begin
+    StopWatchingHandle(FFolderWatch);
+    CloseHandle(FFolderWatch);
+    FFolderWatch := -1;
+  end;
+  if FTrashWatch >= 0 then
+  begin
+    StopWatchingHandle(FTrashWatch);
+    CloseHandle(FTrashWatch);
+    FTrashWatch := -1;
+  end;
+end;
+
+procedure TDesktopWindow.FolderChanged(Handle: Int64);
+var
+  Reader: TFileChangeReader;
+  Change: TFileChange;
+begin
+  if ReadFileChanges(Reader, Handle) <> ErrorNone then
+    Exit;
+  while NextFileChange(Reader, Change) do
+    ;
+  StartTimer(RefreshTimer, RefreshMilliseconds);
+end;
+
+{ --- the view's events --- }
+
+procedure TDesktopWindow.ViewOpen(Sender: TDesktopIconView);
+begin
+  FCommands.OpenSelection;
+end;
+
+procedure TDesktopWindow.ViewMenu(Sender: TDesktopIconView; OnItem: Boolean; X, Y: LongInt);
+begin
+  FCommands.OpenMenu(OnItem, X, Y);
+end;
+
+procedure TDesktopWindow.ViewKey(Sender: TDesktopIconView; Code, Modifiers: LongWord; var Handled: Boolean);
+begin
+  Handled := FCommands.HandleKey(Code, Modifiers);
+end;
+
+procedure TDesktopWindow.ViewDrop(Sender: TDesktopIconView; Paths: TStrings; Target: LongInt; Effect: TDropEffect;
+  X, Y: LongInt);
+begin
+  FCommands.DropFiles(Paths, Target, Effect, X, Y);
+end;
+
+procedure TDesktopWindow.ViewRenamed(Sender: TDesktopIconView; Index: LongInt; const NewName: string);
+begin
+  FCommands.Renamed(Index, NewName);
+end;
+
+procedure TDesktopWindow.ViewSizeChanged(Sender: TDesktopIconView);
+begin
+  WriteDesktopIconOptions(FView.Options);
+end;
+
+{ --- the window --- }
 
 { The wallpaper's colours are the theme's: drawn again. }
 procedure TDesktopWindow.ThemeChanged;
@@ -329,109 +319,18 @@ end;
 procedure TDesktopWindow.Resized;
 begin
   inherited Resized;
+  PlaceView;
   TellPlaces;
 end;
 
 procedure TDesktopWindow.TellPlaces;
-var
-  Index: LongInt;
-  Picture: TRectangle;
 begin
-  for Index := 0 to IconCount - 1 do
-  begin
-    Picture := PictureBounds(Index);
-    SayPlace('icon-' + DesktopPrograms[Index].Command, Self, (Picture.Left + Picture.Right) div 2,
-      (Picture.Top + Picture.Bottom) div 2);
-  end;
+  FView.TellPlaces;
 end;
 
-procedure TDesktopWindow.PointerDown(X, Y: LongInt; Button: LongWord);
-var
-  Index: LongInt;
-  Now: QWord;
+procedure TDesktopWindow.SetIconArea(const Area: TRectangle);
 begin
-  if Button <> ButtonLeft then
-    Exit;
-  Index := IconAt(X, Y);
-  Select(Index);
-  Now := UptimeMilliseconds;
-  if (Index >= 0) and (Index = FLastClickIndex) and (Now - FLastClickTime <= DoubleClickMilliseconds) then
-  begin
-    FLastClickIndex := -1;
-    StartDesktopProgram(Index);
-    Exit;
-  end;
-  FLastClickIndex := Index;
-  FLastClickTime := Now;
-end;
-
-procedure TDesktopWindow.KeyDown(Code, Character, Modifiers: LongWord);
-begin
-  if IsEnterKey(Code) then
-  begin
-    if FSelected >= 0 then
-      StartDesktopProgram(FSelected);
-  end
-  else if Code = KeyArrowDown then
-    MoveSelection(1, 0)
-  else if Code = KeyArrowUp then
-    MoveSelection(-1, 0)
-  else if Code = KeyArrowRight then
-    MoveSelection(0, 1)
-  else if Code = KeyArrowLeft then
-    MoveSelection(0, -1);
-end;
-
-procedure TDesktopWindow.EndDragOverIcons;
-begin
-  if not FDragOverIcons then
-    Exit;
-  FDragOverIcons := False;
-  Select(FSelectedBeforeDrag);
-end;
-
-function TDesktopWindow.DragOver(const Drag: TDragEvent): LongWord;
-var
-  Index: LongInt;
-begin
-  Result := 0;
-  Index := -1;
-  if FShowsIcons and DragCarriesFiles(Drag) then
-    Index := IconAt(Drag.X, Drag.Y);
-  if Index < 0 then
-  begin
-    EndDragOverIcons;
-    Exit;
-  end;
-  if not FDragOverIcons then
-  begin
-    FSelectedBeforeDrag := FSelected;
-    FDragOverIcons := True;
-  end;
-  Select(Index);
-  { The files stay where they are: the program opens them there. }
-  Result := DropEffectLink;
-end;
-
-procedure TDesktopWindow.DragLeave;
-begin
-  EndDragOverIcons;
-end;
-
-procedure TDesktopWindow.Drop(const Drag: TDragEvent);
-var
-  Index: LongInt;
-  Paths: TStringList;
-begin
-  Index := IconAt(Drag.X, Drag.Y);
-  EndDragOverIcons;
-  Paths := TStringList.Create;
-  try
-    if ReadDroppedPaths(Paths) then
-      OpenDroppedFiles(Index, Paths);
-  finally
-    Paths.Free;
-  end;
+  FView.SetIconArea(Area);
 end;
 
 procedure TDesktopWindow.CloseRequested;

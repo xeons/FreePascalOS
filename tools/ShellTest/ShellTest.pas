@@ -39,6 +39,7 @@ uses
   ShellTest.Server,
   ShellTest.Band,
   ShellTest.Options,
+  ShellTest.DesktopIcons,
   ShellTest.Wallpaper;
 
 begin
@@ -53,6 +54,9 @@ begin
   CheckArrangement;
   CheckOptionStore;
   CheckProgramMenus;
+  CheckDesktopSorting;
+  CheckIconArrangement;
+  CheckDesktopDrops;
   CheckWallpaperPlacement;
   CheckDesktopBackgroundSettings;
   CheckSlideshowChoice;

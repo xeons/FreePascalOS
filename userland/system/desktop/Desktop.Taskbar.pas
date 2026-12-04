@@ -348,6 +348,7 @@ begin
     ArrangeControls;
   Area := WorkArea;
   SetWorkArea(0, Area.Left, Area.Top, RectangleWidth(Area), RectangleHeight(Area));
+  Say(Format('work-area %d %d %d %d', [Area.Left, Area.Top, RectangleWidth(Area), RectangleHeight(Area)]));
   if Assigned(FOnPlaced) then
     FOnPlaced();
 end;
