@@ -79,8 +79,12 @@ ports-repo:
 ports-image: $(PORTS_IMAGE_STAMP)
 
 # The userland comes first (order only: the stamp is made again when the
-# ports or the libraries Pascal ports link against change).
-$(PORTS_IMAGE_STAMP): $(PORTS_FPC_SETTINGS) $(PORTS_SOURCES) $(SYSTEM_LIBRARY) $(CORE_LIBRARY) | userland $(PORTS_NATIVE_FPC)
+# ports or the libraries Pascal ports are compiled against change: the
+# Lazarus widget set subclasses libcontrols' classes, so it is built
+# again when they change, scripts/portstool/phases.py's fingerprint).
+PORTS_PASCAL_LIBRARIES := $(SYSTEM_LIBRARY) $(CORE_LIBRARY) $(CRYPTO_LIBRARY) $(DRAWING_LIBRARY) $(FONT_LIBRARY) \
+	$(CONFIGURATION_LIBRARY) $(WINDOWING_LIBRARY) $(CONTROLS_LIBRARY) $(IMAGE_LIBRARY) $(COMPRESSION_LIBRARY)
+$(PORTS_IMAGE_STAMP): $(PORTS_FPC_SETTINGS) $(PORTS_SOURCES) $(PORTS_PASCAL_LIBRARIES) | userland $(PORTS_NATIVE_FPC)
 	@rm -rf $(PORTS_IMAGE_ROOT)
 	$(PORTS_TOOL) install-to-image --root $(PORTS_IMAGE_ROOT) --list ports/image.list
 	$(PORTS_TOOL) package pkg-selftest

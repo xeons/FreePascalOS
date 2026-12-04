@@ -82,7 +82,12 @@ class PortBuild:
     def fingerprint(self):
         """What the build depends on besides the distfiles: every file of
         the port's folder, the options and flavour, and (for Pascal
-        ports) the system's runtime and libraries."""
+        ports) the system's runtime and every one of its libraries. A
+        Pascal port is compiled against the libraries' units: one that
+        subclasses their classes or sets their properties (the Lazarus
+        widget set over libcontrols) has their fields' places built in,
+        so a library whose classes changed must build it again, or it
+        writes to the wrong fields."""
         digest = hashlib.sha256()
         for directory, folders, files in os.walk(self.port.directory):
             folders.sort()
@@ -99,8 +104,12 @@ class PortBuild:
             except PortError:
                 settings = None
         if settings is not None:
-            for path in (settings.absolute(settings.startup),
-                         os.path.join(settings.absolute(settings.libraries), "libsystem.so")):
+            libraries = settings.absolute(settings.libraries)
+            paths = [settings.absolute(settings.startup)]
+            if os.path.isdir(libraries):
+                paths += [os.path.join(libraries, name) for name in sorted(os.listdir(libraries))
+                          if name.endswith(".so")]
+            for path in paths:
                 if os.path.exists(path):
                     info = os.stat(path)
                     digest.update(f"{path}:{info.st_size}:{info.st_mtime_ns}".encode())

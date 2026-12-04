@@ -784,7 +784,7 @@ def test_debugger():
     check('ended 0' in ended, 'lazarus ended cleanly when asked to (%s)' % ended.strip().replace('\n', '; '))
     output = ide_log('dbg-ide.log')
     check('heap check' not in output, 'lazarus: no heap check report')
-    if 'heap check' in output:
+    if 'heap check' in output or 'ended 0' not in ended:
         print(output)
     run('pkill -x lclpaint; cd /tmp; rm -rf /tmp/dbgproj /tmp/dbgcfg')
 
