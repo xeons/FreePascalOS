@@ -82,6 +82,8 @@ type
     FHot: LongInt;
     FDropTarget: LongInt;
     FCutKeys: TStringList;
+    { The places said last (TellPlaces), NAME=SAID. }
+    FSaidPlaces: TStringList;
     FOptions: TDesktopIconOptions;
     FPlaces: TSavedPlaces;
     { Logical units of the window: what the taskbar leaves. }
@@ -227,6 +229,7 @@ begin
   FRenameIndex := -1;
   FCutKeys := TStringList.Create;
   FCutKeys.Sorted := True;
+  FSaidPlaces := TStringList.Create;
   FOptions := DefaultDesktopIconOptions;
   ResetTypeAhead(FTypeAhead);
   ShowHint := True;
@@ -236,6 +239,7 @@ end;
 destructor TDesktopIconView.Destroy;
 begin
   FCutKeys.Free;
+  FSaidPlaces.Free;
   inherited Destroy;
 end;
 
@@ -662,19 +666,26 @@ var
   Window: TWindow;
   Index: LongInt;
   Center: TPoint;
+  Name: string;
+  Said: string;
 begin
   if not FShowsIcons or not FOptions.ShowIcons or (Host = nil) then
     Exit;
   Window := TWindow(Host.OwnerWindow);
+  { Only the places that changed: the log is read over a serial line. }
   for Index := 0 to High(FItems) do
   begin
     Center := ItemCenter(Index);
     if FItems[Index].Kind = DesktopItemProgram then
-      SayPlace('icon-' + DesktopPrograms[FItems[Index].ProgramIndex].Command, Window, Center.X + PixelBounds.Left,
-        Center.Y + PixelBounds.Top)
+      Name := 'icon-' + DesktopPrograms[FItems[Index].ProgramIndex].Command
     else
-      SayPlace('icon-' + StringReplace(FItems[Index].Key, ' ', '_', [rfReplaceAll]), Window,
-        Center.X + PixelBounds.Left, Center.Y + PixelBounds.Top);
+      Name := 'icon-' + StringReplace(FItems[Index].Key, ' ', '_', [rfReplaceAll]);
+    Said := Format('%d %d %d %d', [Window.ScreenLeft, Window.ScreenTop, Center.X + PixelBounds.Left,
+      Center.Y + PixelBounds.Top]);
+    if FSaidPlaces.Values[Name] = Said then
+      Continue;
+    FSaidPlaces.Values[Name] := Said;
+    SayPlace(Name, Window, Center.X + PixelBounds.Left, Center.Y + PixelBounds.Top);
   end;
 end;
 
