@@ -1426,12 +1426,13 @@ controls-test: $(CONTROLS_TEST)
 # checked there.
 APPS_TEST := build/tools/AppsTest
 APPS_TEST_SOURCES := $(wildcard tools/AppsTest/*.pas) $(wildcard userland/apps/calculator/Calculator.*.pas) \
-	$(wildcard userland/apps/imageviewer/ImageViewer.*.pas) $(wildcard userland/apps/volumecontrol/VolumeControl.*.pas)
+	$(wildcard userland/apps/imageviewer/ImageViewer.*.pas) $(wildcard userland/apps/volumecontrol/VolumeControl.*.pas) \
+	userland/lib/image/Image.FolderPictures.pas
 
 $(APPS_TEST): $(APPS_TEST_SOURCES)
 	@mkdir -p build/tools/apps-test-units
 	fpc -Mobjfpc -O2 -Cr -vew -Futools/AppsTest -Fuuserland/apps/calculator -Fuuserland/apps/imageviewer \
-		-Fuuserland/apps/volumecontrol -FUbuild/tools/apps-test-units -o$@ tools/AppsTest/AppsTest.pas
+		-Fuuserland/apps/volumecontrol -Fuuserland/lib/image -FUbuild/tools/apps-test-units -o$@ tools/AppsTest/AppsTest.pas
 
 apps-test: $(APPS_TEST)
 	@$(APPS_TEST) > build/tools/apps-test.out || \
@@ -1496,8 +1497,9 @@ settings-test: $(SETTINGS_TEST)
 
 # The plain logic of the desktop shell's taskbar (grouping and laying out
 # buttons, its place, options and settings, arranging windows, programs'
-# menus) and of the display server's window management (virtual desktops,
-# snapping, shaking) builds for the host too, and is checked there; the
+# menus, the wallpaper's placement, settings and slideshow) and of the
+# display server's window management (virtual desktops, snapping,
+# shaking) builds for the host too, and is checked there; the
 # settings in memory as the settings test keeps them.
 SHELL_TEST := build/tools/ShellTest
 SHELL_TEST_SOURCES := $(wildcard tools/ShellTest/*.pas) tools/SettingsTest/SettingsTest.MemoryStorage.pas \
@@ -1506,13 +1508,14 @@ SHELL_TEST_SOURCES := $(wildcard tools/ShellTest/*.pas) tools/SettingsTest/Setti
 	userland/system/desktop/Desktop.TaskGroups.pas userland/system/desktop/Desktop.TaskLayout.pas \
 	userland/system/desktop/Desktop.TaskbarGeometry.pas userland/system/desktop/Desktop.WindowArrangement.pas \
 	userland/system/desktop/Desktop.TaskbarOptionStore.pas userland/system/desktop/Desktop.ProgramMenuRows.pas \
-	userland/lib/drawing/Drawing.Rectangles.pas $(SETTINGS_TEST_SOURCES)
+	userland/system/desktop/Desktop.WallpaperPlacement.pas userland/system/desktop/Desktop.Slideshow.pas \
+	userland/lib/image/Image.FolderPictures.pas userland/lib/drawing/Drawing.Rectangles.pas $(SETTINGS_TEST_SOURCES)
 
 $(SHELL_TEST): $(SHELL_TEST_SOURCES)
 	@mkdir -p build/tools/shell-test-units
 	fpc -Mobjfpc -O2 -Cr -vew -Futools/ShellTest -Futools/SettingsTest -Fuuserland/system/displayserver \
 		-Fuuserland/system/desktop -Fuuserland/lib/drawing -Fuuserland/lib/configuration -Fuuserland/lib/system \
-		-Fushared -Fishared -FUbuild/tools/shell-test-units -o$@ tools/ShellTest/ShellTest.pas
+		-Fuuserland/lib/image -Fushared -Fishared -FUbuild/tools/shell-test-units -o$@ tools/ShellTest/ShellTest.pas
 
 shell-test: $(SHELL_TEST)
 	@$(SHELL_TEST) > build/tools/shell-test.out || \

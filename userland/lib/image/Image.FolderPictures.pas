@@ -14,18 +14,24 @@
 
   You should have received a copy of the GNU General Public License
   along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+  As an additional permission under section 7 of the GNU General Public
+  License, version 3, this file is covered by the FreePascalOS Platform
+  Linking Exception, version 1.0: independent applications targeting
+  FreePascalOS may link with it under terms of their choice. See the
+  LICENSE.exception file for the exact terms.
 }
 
 {
-  The images beside the one shown, for Next and Previous: the files of
-  its folder whose names end in an extension of a format libimage reads
+  The pictures of a folder (the image viewer's Next and Previous, the
+  desktop's slideshow): the files whose names end in an extension of a format libimage reads
   (BMP, DIB, ICO, CUR, GIF, JPEG, PNG, APNG, TIFF, WebP, JPEG XL), in
   name order without regard to case, numbers compared as numbers
   ("img2" before "img10"). Going past the last comes back to the first.
 
   Plain logic: the host checks it (make apps-test).
 }
-unit ImageViewer.FolderImages;
+unit Image.FolderPictures;
 
 {$mode objfpc}
 {$H+}

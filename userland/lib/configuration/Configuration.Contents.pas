@@ -64,7 +64,8 @@ uses
   Configuration.ProgramFolders,
   Configuration.ProgramMenuLists,
   Configuration.ProgramMenuStore,
-  Configuration.ProgramMenus;
+  Configuration.ProgramMenus,
+  Configuration.DesktopBackground;
 
 implementation
 

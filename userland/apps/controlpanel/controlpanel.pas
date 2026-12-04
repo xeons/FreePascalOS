@@ -34,6 +34,11 @@
                it is on, the DNS servers and search domain, and how it
                is doing (state, lease, counters), as it changes
     users      adding and removing users, passwords, full names, groups
+    lock       locking the screen after a while, and on waking
+    appearance the theme and the accent colour
+    background what is behind the desktop's icons: the drawn design, a
+               picture (fill, fit, stretch, tile, centre), a solid
+               colour or a slideshow of a folder's pictures
 
   PAGE opens that page first. The display, mouse and keyboard settings
   go to the display server; the mouse's and keyboard's are kept in the
