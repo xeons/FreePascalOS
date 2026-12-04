@@ -37,7 +37,7 @@ uses
   AppsTest.Checks,
   ImageViewer.ViewGeometry,
   ImageViewer.Orientations,
-  ImageViewer.FolderImages;
+  Image.FolderPictures;
 
 procedure TestZoom;
 begin

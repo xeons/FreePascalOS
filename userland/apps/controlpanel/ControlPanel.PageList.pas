@@ -80,6 +80,8 @@ begin
     Result := 'app-contacts'
   else if PageName = 'lock' then
     Result := 'action-lock'
+  else if PageName = 'background' then
+    Result := 'file-image'
   else
     Result := 'app-control-panel';
 end;

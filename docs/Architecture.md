@@ -5328,11 +5328,26 @@ shell runs.
 The desktop (`Desktop.DesktopWindow`): a desktop window (`WindowDesktop`)
 covers each display, so it stays below everything else and is never
 raised over a window, though clicking it gives it the keyboard. Its
-wallpaper (`Desktop.Wallpaper`) is a drawn design: a night-blue sky
-lightening downwards, a pale moon with a halo and three translucent
-bands of rolling water, all anti-aliased, drawn once per size into a
-surface of its own and copied from when the window paints. `-w IMAGE`
-names a wallpaper image, kept for when libimage can read one (step 8).
+wallpaper (`Desktop.Wallpaper`) is what the user chose
+(`Configuration.DesktopBackground`, keys of the group Desktop:
+`WallpaperStyle`, `Wallpaper`, `WallpaperPosition`, `WallpaperColor`,
+`SlideshowFolder`, `SlideshowInterval`, `SlideshowShuffle`,
+`SlideshowPicture`), drawn once per size into a surface of its own and
+copied from when the window paints, and drawn again at once when the
+settings change. The styles: the theme's drawn design
+(`Desktop.WallpaperDesign`: a sky lightening downwards, a pale moon
+with a halo and three translucent bands of rolling water or hills, all
+anti-aliased); a picture (any format libimage reads, turned as its
+EXIF orientation says, kept once read: `Desktop.WallpaperPictures`)
+placed to fill the screen (cut to it), fit it (bands of the colour
+beside), stretched, tiled or centred (`Desktop.WallpaperPlacement`),
+scaled with the Mitchell filter over the solid colour; the solid colour
+alone; or a slideshow of a folder's pictures (`Image.FolderPictures`)
+changing every interval, in natural name order or shuffled, never the
+same twice running (`Desktop.Slideshow`), the one shown kept so the
+next session goes on from it. A picture that cannot be read leaves the
+drawn design. `-w IMAGE` makes IMAGE the wallpaper (style picture). The
+Control Panel's Desktop background page sets them all.
 On the first display the programs' icons (`Desktop.Programs`: every
 program installed in a folder under `/app` and not hidden, read once
 when the desktop starts; see "Program folders") stand, in the Start
@@ -5708,7 +5723,7 @@ spot under the pointer, dragging). Turns and flips compose into one of
 EXIF's orientations for the picture box (`ImageViewer.Orientations`);
 animations play, pause (Space) and step (. and ,); Right and Left (while
 the picture fits) and Page Down and Up go through the folder's images in
-natural name order (`ImageViewer.FolderImages`); F11 is full screen
+natural name order (`Image.FolderPictures`); F11 is full screen
 (menus and bars hidden, maximized). Colour management (on unless turned
 off) converts from the file's ICC profile or PNG gamma to sRGB
 (`TImage.ConvertToSrgb`), and the properties panel (Alt+Enter, the
@@ -5775,7 +5790,8 @@ Apply along the bottom. Apply can be
 pressed once a page was changed, and applies every page that was; OK
 does the same and closes the window unless a change failed; Cancel and
 the close button forget what was not applied. PAGE (`display`, `mouse`,
-`keyboard`, `sound`, `datetime`, `network`, `users`, `lock`) opens that page
+`keyboard`, `sound`, `datetime`, `network`, `users`, `lock`, `appearance`,
+`background`) opens that page
 first; the Start menu and a desktop icon open it, the volume control
 its Sound page, the network icon's pop-up its Network page. Everything is in logical units and points, so it looks the same
 at every scale.
@@ -5790,6 +5806,7 @@ at every scale.
 | Network | per interface: on or off, an address from DHCP, a static one (address, prefix or netmask, gateway) or none; IPv6 from routers (and DHCPv6 when they say), always from DHCPv6, a fixed IPv6 address (and gateway) or off, with the IPv6 addresses (DHCPv6 ones marked), the router it has and what DHCPv6 is doing; the DNS servers (from DHCP or these) and the search domain; a Status tab with the state, address, gateway, DNS, the lease (obtained, expires, server), the adapter and the packets and bytes each way, kept up to date | the system settings service, as an administrator (`SystemRequestSetNetworkInterface`, `SystemRequestSetDnsServers`), which checks every value again and writes `Network.settings`; the network service applies it |
 | Users | add a user (name, full name, password, administrator), remove one (with their home or not), a new password, the full name and groups | the system settings service (`Util.AccountChanges`), at once when each dialog is accepted (`ControlPanel.UserDialogs`) |
 | Screen Lock | locking by itself after 1 to 60 minutes without input (off at first), locking before suspending (on at first) | kept in the user's settings (`Windowing.LockSettings`), which the session manager reads |
+| Desktop background | the drawn design, a picture (a Browse button, the file dialog) with its position - fill, fit, stretch, tile or centre - a solid colour (the colour dialog; also beside a fitted or centred picture) or a slideshow of a folder (chosen in the folder dialog) changing every 10 seconds to every day, shuffled or not (`ControlPanel.BackgroundPage`) | kept in the user's settings (`Configuration.DesktopBackground`), which the desktop follows at once |
 
 **Root's changes from a user's Control Panel.** The Control Panel runs
 as whoever started it. What only root may change goes to the system

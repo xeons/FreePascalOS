@@ -19,7 +19,9 @@
 {
   The desktop's settings (the user's over the system's, group Desktop):
 
-    Wallpaper = "/home/user/sky.bmp"   the image behind the icons (-w)
+    Wallpaper = "/home/user/sky.bmp"   the image behind the icons (-w;
+                                       the other wallpaper keys are
+                                       Configuration.DesktopBackground's)
     ClockFormat = "24-hour"            the taskbar clock: "24-hour"
                                        (14:05) or "12-hour" (2:05 PM)
 
@@ -51,7 +53,8 @@ implementation
 
 uses
   Configuration.Settings,
-  Configuration.Locations;
+  Configuration.Locations,
+  Configuration.DesktopBackground;
 
 const
   TwelveHourName = '12-hour';
@@ -71,6 +74,8 @@ var
 begin
   Store := OpenSettings;
   Store.WriteString(WallpaperSetting, Path);
+  { A picture named (-w) is shown, whatever the style was. }
+  Store.WriteString(WallpaperStyleSetting, WallpaperStyleNames[WallpaperPicture]);
   { Freeing the settings flushes them. }
   Store.Free;
 end;
