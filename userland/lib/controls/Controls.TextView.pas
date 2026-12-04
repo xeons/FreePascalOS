@@ -203,6 +203,7 @@ implementation
 uses
   Drawing.Rectangles,
   Drawing.Bevels,
+  Windowing.InputMetrics,
   Windowing.Protocol,
   Windowing.Theme,
   Windowing.Connection,
@@ -1014,6 +1015,8 @@ var
   LineLayout: TLineLayout;
   Top: LongInt;
   Height: LongInt;
+  TextArea: TRectangle;
+  CaretBar: TRectangle;
 begin
   Box := MakeRectangle(0, 0, RectangleWidth(PixelBounds), RectangleHeight(PixelBounds));
   if ShowsAsField then
@@ -1027,7 +1030,9 @@ begin
   if FScrollBar.Visible then
     Right := Right - RectangleWidth(FScrollBar.PixelBounds);
   Inner := Canvas;
-  NarrowCanvasClip(Inner, MakeRectangle(BevelWidth, BevelWidth, Right - BevelWidth, RectangleHeight(Box) - 2 * BevelWidth));
+  TextArea := MakeRectangle(BevelWidth, BevelWidth, Right - BevelWidth, RectangleHeight(Box) - 2 * BevelWidth);
+  NarrowCanvasClip(Inner, TextArea);
+  CaretBar := MakeRectangle(0, 0, 0, 0);
   Caret := PlaceOfCaret;
   Height := LineHeight;
   Place := FTop;
@@ -1038,14 +1043,23 @@ begin
     while (Place.Row < RowCountOfLayout(LineLayout)) and (Top < RectangleHeight(Box)) do
     begin
       PaintRow(Inner, Face, Place.Line, LineLayout, Place.Row, Top);
-      if Focused and (Place.Line = Caret.Line) and (Place.Row = Caret.Row) then
-        FillRectangle(Inner, MakeRectangle(TextLeft - FScrollX + XInRow(LineLayout, Place.Row, FCaret.Column), Top,
-          Scaled(1), Height), FieldTextColor);
+      if (Place.Line = Caret.Line) and (Place.Row = Caret.Row) then
+        CaretBar := MakeRectangle(TextLeft - FScrollX + XInRow(LineLayout, Place.Row, FCaret.Column), Top,
+          Scaled(CaretWidth), Height);
       Top := Top + Height;
       Inc(Place.Row);
     end;
     Place := MakeRowPlace(Place.Line + 1, 0);
   end;
+  { The caret, blinked by the window (only it is painted again as it
+    blinks): none while its row is scrolled away. }
+  if not Focused then
+    Exit;
+  if not IntersectRectangles(CaretBar, TextArea, CaretBar) then
+    CaretBar := MakeRectangle(0, 0, 0, 0);
+  PlaceOwnCaret(CaretBar);
+  if OwnCaretShowsNow then
+    FillRectangle(Inner, CaretBar, FieldTextColor);
 end;
 
 end.

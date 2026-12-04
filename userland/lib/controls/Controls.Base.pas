@@ -98,7 +98,9 @@
   area (ClientArea, ControlToWindow, WindowToControl), painting now
   (Repaint), scrolling (GetScrollInfo, SetScrollInfo, OnScroll,
   Controls.ScrollInfo) and the caret (CreateCaret, SetCaretPosition,
-  ShowCaret, HideCaret, DestroyCaret: the window draws and blinks it).
+  ShowCaret, HideCaret, DestroyCaret: the window draws and blinks it;
+  or PlaceOwnCaret and OwnCaretShowsNow for a caret the control draws
+  and the window blinks, Controls.Caret).
 
   Right to left (RightToLeft): the control reads and lays out for a
   right-to-left language - its text in visual order (ReadingText,
@@ -228,6 +230,10 @@ type
     { The caret: Control's, at Area (window pixels), shown or hidden;
       Control nil takes it away. By default there is no caret. }
     procedure SetCaret(Control: TControl; const Area: TRectangle; Shown: Boolean); virtual;
+    { Whether Control's caret, which it draws itself, is to be drawn now
+      (the window blinks it). By default it does not blink: it shows
+      while Control has the focus. }
+    function CaretShowsNow(Control: TControl): Boolean; virtual;
   private
     FRoot: TControl;
     FLayoutPending: Boolean;
@@ -292,6 +298,8 @@ type
     { The caret, own pixels (empty: none). }
     FCaretArea: TRectangle;
     FCaretShown: Boolean;
+    { The control draws its caret itself (PlaceOwnCaret). }
+    FCaretPaintedByControl: Boolean;
     { Placed in pixels (PlaceAtPixels): FPlacedPixels, within the
       parent's client area, is where it goes, whatever the layout. }
     FPixelPlaced: Boolean;
@@ -489,6 +497,9 @@ type
     { Where PlaceAtPixels put it (within the parent's client area). }
     property PlacedPixels: TRectangle read FPlacedPixels;
     procedure Invalidate;
+    { Only Area of it (its own pixels) is painted again (a part that
+      changed alone: a tab fading, a caret blinking). }
+    procedure InvalidatePart(const Area: TRectangle);
     { Asks for the pointer to be locked to this control's window and its
       motion given to PointerMoveLocked (games, the Pointer Lock API), or
       lets it go; PointerLockChanged says how it went. }
@@ -663,6 +674,15 @@ type
     procedure ShowCaret;
     procedure HideCaret;
     procedure DestroyCaret;
+    { A caret the control draws itself (an edit box's): Area (its own
+      pixels; empty: none) is where it is, which the window blinks,
+      painting only Area again each time. The control calls it as it
+      paints, while it has the focus, and draws the bar only when
+      OwnCaretShowsNow says so (the window active, the control focused,
+      the blink in its shown half). }
+    procedure PlaceOwnCaret(const Area: TRectangle);
+    function OwnCaretShowsNow: Boolean;
+    property CaretPaintedByControl: Boolean read FCaretPaintedByControl;
     { The window's handlers call these. }
     procedure HandleFocusEntered(Previous: TControl);
     procedure HandleFocusLeft(Next: TControl);
@@ -764,6 +784,11 @@ end;
 
 procedure TControlHost.SetCaret(Control: TControl; const Area: TRectangle; Shown: Boolean);
 begin
+end;
+
+function TControlHost.CaretShowsNow(Control: TControl): Boolean;
+begin
+  Result := FocusedControl = Control;
 end;
 
 procedure TControlHost.PerformPendingLayout;
@@ -1440,6 +1465,16 @@ begin
       FocusRingReach + 1));
 end;
 
+procedure TControl.InvalidatePart(const Area: TRectangle);
+var
+  Shown: TRectangle;
+begin
+  if FHost = nil then
+    Exit;
+  if IntersectRectangles(OffsetRectangle(Area, FPixelBounds.Left, FPixelBounds.Top), FPixelBounds, Shown) then
+    FHost.InvalidatePixels(Shown);
+end;
+
 procedure TControl.SetFocus;
 begin
   if (FHost <> nil) and FCanFocus and FEnabled and FVisible then
@@ -1961,6 +1996,7 @@ begin
     Height := 1;
   FCaretArea := MakeRectangle(FCaretArea.Left, FCaretArea.Top, Width, Height);
   FCaretShown := False;
+  FCaretPaintedByControl := False;
   UpdateCaret;
 end;
 
@@ -1987,8 +2023,25 @@ begin
   UpdateCaret;
 end;
 
+procedure TControl.PlaceOwnCaret(const Area: TRectangle);
+begin
+  FCaretPaintedByControl := True;
+  FCaretShown := not RectangleIsEmpty(Area);
+  if FCaretShown then
+    FCaretArea := Area
+  else
+    FCaretArea := MakeRectangle(FCaretArea.Left, FCaretArea.Top, 0, 0);
+  UpdateCaret;
+end;
+
+function TControl.OwnCaretShowsNow: Boolean;
+begin
+  Result := FVisible and Focused and (FHost <> nil) and FHost.CaretShowsNow(Self);
+end;
+
 procedure TControl.DestroyCaret;
 begin
+  FCaretPaintedByControl := False;
   FCaretShown := False;
   FCaretArea := MakeRectangle(FCaretArea.Left, FCaretArea.Top, 0, 0);
   if FHost <> nil then

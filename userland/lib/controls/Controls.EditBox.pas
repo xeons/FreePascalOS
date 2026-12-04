@@ -55,6 +55,7 @@ unit Controls.EditBox;
 interface
 
 uses
+  Drawing.Rectangles,
   Drawing.Canvas,
   Controls.DragData,
   Controls.Base,
@@ -102,6 +103,7 @@ type
     procedure ScrollToCaret;
   protected
     procedure Paint(var Canvas: TCanvas); override;
+    procedure PaintCaret(var Canvas: TCanvas; TextTop: LongInt; const Face: TRectangle);
     procedure PointerDown(X, Y: LongInt; Button: LongWord); override;
     procedure PointerMove(X, Y: LongInt; Buttons: LongWord); override;
     procedure PointerUp(X, Y: LongInt; Button: LongWord); override;
@@ -178,8 +180,8 @@ uses
   Controls.TextPositions,
   Controls.ControlLooks,
   Abi.SystemCalls,
-  Drawing.Rectangles,
   Drawing.Bevels,
+  Windowing.InputMetrics,
   Windowing.Protocol,
   Windowing.Theme,
   Windowing.Connection,
@@ -696,8 +698,23 @@ begin
       SelectionEnd - SelectionStart), MakeRectangle(SelectionLeft, TextTop, 1 shl 20,
       TextHeight(ControlFace)), AlignTextLeft, Theme.SelectionText);
   end;
-  if Focused then
-    FillRectangle(Inner, MakeRectangle(CaretX(FCaret), TextTop, Scaled(1), TextHeight(ControlFace)), FieldTextColor);
+  PaintCaret(Inner, TextTop, Face);
+end;
+
+{ The caret, blinked by the window (it places it, only it is painted
+  again as it blinks), and drawn when it shows; inside Face. }
+procedure TEditBox.PaintCaret(var Canvas: TCanvas; TextTop: LongInt; const Face: TRectangle);
+var
+  Bar: TRectangle;
+begin
+  if not Focused then
+    Exit;
+  Bar := MakeRectangle(CaretX(FCaret), TextTop, Scaled(CaretWidth), TextHeight(ControlFace));
+  if not IntersectRectangles(Bar, Face, Bar) then
+    Bar := MakeRectangle(0, 0, 0, 0);
+  PlaceOwnCaret(Bar);
+  if OwnCaretShowsNow then
+    FillRectangle(Canvas, Bar, FieldTextColor);
 end;
 
 end.
