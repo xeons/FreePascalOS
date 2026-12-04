@@ -89,9 +89,7 @@ uses
   Pkg.Database,
   Pkg.FileSystem,
   Pkg.Paths,
-  Pkg.Versions,
-  Sys.LogRecords,
-  Sys.Logging;
+  Pkg.Versions;
 
 function DependencyInstalled(Context: TPackageContext; const Text: string): Boolean;
 var
@@ -399,17 +397,9 @@ begin
   RemoveLeftovers;
   FContext.Database.Store(Manifest, FArchive.Description, FArchive.Scripts, FAutomatic);
   if Upgrading then
-  begin
-    FContext.Say(Format('upgraded %s to %s', [Manifest.Name, Manifest.FullVersion]));
-    LogToChannel(ChannelSetup, 'pkg', SeverityNotice, 2, Format('upgraded %s to %s', [Manifest.Name,
-      Manifest.FullVersion]), ['Package', Manifest.Name, 'Version', Manifest.FullVersion]);
-  end
+    FContext.Changed(pcUpgraded, Manifest.Name, Manifest.FullVersion)
   else
-  begin
-    FContext.Say(Format('installed %s %s', [Manifest.Name, Manifest.FullVersion]));
-    LogToChannel(ChannelSetup, 'pkg', SeverityNotice, 1, Format('installed %s %s', [Manifest.Name,
-      Manifest.FullVersion]), ['Package', Manifest.Name, 'Version', Manifest.FullVersion]);
-  end;
+    FContext.Changed(pcInstalled, Manifest.Name, Manifest.FullVersion);
   RunScript('post-install', False);
 end;
 

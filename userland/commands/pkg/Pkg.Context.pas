@@ -44,6 +44,10 @@ type
     of object;
   { Fetches Url into TargetPath; False with a Problem when it cannot. }
   TUrlFetcher = function(const Url, TargetPath: string; out Problem: string): Boolean of object;
+  { A package installed, upgraded or removed; OnChange hears of each
+    (the system's Setup log records them). }
+  TPackageChange = (pcInstalled, pcUpgraded, pcRemoved);
+  TChangeRecorder = procedure(Change: TPackageChange; const Name, FullVersion: string) of object;
 
   TPackageContext = class
   private
@@ -58,15 +62,22 @@ type
     OnWarning: TMessageEvent;
     RunScript: TScriptRunner;
     FetchUrl: TUrlFetcher;
+    OnChange: TChangeRecorder;
     constructor Create(const Root: string);
     destructor Destroy; override;
     procedure Say(const Text: string);
     procedure Warn(const Text: string);
+    { Says what changed and records it (OnChange). }
+    procedure Changed(Change: TPackageChange; const Name, FullVersion: string);
     { ROOT/Relative. }
     function Path(const Relative: string): string;
     property Root: string read FRoot;
     property Database: TPackageDatabase read FDatabase;
   end;
+
+{ "installed NAME VERSION", "upgraded NAME to VERSION", "removed NAME
+  VERSION". }
+function DescribeChange(Change: TPackageChange; const Name, FullVersion: string): string;
 
 implementation
 
@@ -100,6 +111,20 @@ begin
     OnWarning(Text)
   else
     Say(Text);
+end;
+
+function DescribeChange(Change: TPackageChange; const Name, FullVersion: string): string;
+const
+  Verbs: array[TPackageChange] of string = ('installed %s %s', 'upgraded %s to %s', 'removed %s %s');
+begin
+  Result := Format(Verbs[Change], [Name, FullVersion]);
+end;
+
+procedure TPackageContext.Changed(Change: TPackageChange; const Name, FullVersion: string);
+begin
+  Say(DescribeChange(Change, Name, FullVersion));
+  if Assigned(OnChange) then
+    OnChange(Change, Name, FullVersion);
 end;
 
 function TPackageContext.Path(const Relative: string): string;

@@ -41,6 +41,9 @@ type
     function FetchUrl(const Url, TargetPath: string; out Problem: string): Boolean;
     procedure PrintMessage(const Text: string);
     procedure PrintWarning(const Text: string);
+    { A Setup log record of the change (event 1 installed, 2 upgraded,
+      3 removed). }
+    procedure RecordChange(Change: TPackageChange; const Name, FullVersion: string);
   end;
 
 { A context for Root with the system's services (Services stays alive
@@ -53,6 +56,8 @@ uses
   Classes,
   SysUtils,
   Sys.Environment,
+  Sys.LogRecords,
+  Sys.Logging,
   Sys.Processes,
   Http.BodySinks,
   Http.Client,
@@ -188,6 +193,12 @@ begin
   WriteLn(StdErr, Text);
 end;
 
+procedure TSystemServices.RecordChange(Change: TPackageChange; const Name, FullVersion: string);
+begin
+  LogToChannel(ChannelSetup, 'pkg', SeverityNotice, Ord(Change) + 1, DescribeChange(Change, Name, FullVersion),
+    ['Package', Name, 'Version', FullVersion]);
+end;
+
 function CreateSystemContext(const Root: string; Services: TSystemServices): TPackageContext;
 begin
   Result := TPackageContext.Create(Root);
@@ -195,6 +206,7 @@ begin
   Result.OnWarning := @Services.PrintWarning;
   Result.RunScript := @Services.RunScript;
   Result.FetchUrl := @Services.FetchUrl;
+  Result.OnChange := @Services.RecordChange;
 end;
 
 end.

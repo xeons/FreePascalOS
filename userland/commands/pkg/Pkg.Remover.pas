@@ -47,9 +47,7 @@ uses
   Pkg.FileSystem,
   Pkg.Hashing,
   Pkg.Manifests,
-  Pkg.Paths,
-  Sys.LogRecords,
-  Sys.Logging;
+  Pkg.Paths;
 
 function Contains(const Items: TStringArray; const Value: string): Boolean;
 var
@@ -136,9 +134,7 @@ begin
   Manifest := TPackageManifest.Create(Manifest.Text);
   try
     Context.Database.Forget(Name);
-    Context.Say(Format('removed %s %s', [Name, FullVersion]));
-    LogToChannel(ChannelSetup, 'pkg', SeverityNotice, 3, Format('removed %s %s', [Name, FullVersion]),
-      ['Package', Name, 'Version', FullVersion]);
+    Context.Changed(pcRemoved, Name, FullVersion);
     if (PostRemoveScript <> '') and Assigned(Context.RunScript) then
     begin
       Context.Say(Format('running the post-remove script of %s', [Name]));
