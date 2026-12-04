@@ -55,6 +55,13 @@ function PerformGetProcessGroupOf(ProcessId, Which: QWord): Int64;
   the groups a new process may be started in (CallCreateProcess
   GroupId), as setpgid may join. }
 function GroupExistsInSession(GroupId, SessionId: QWord): Boolean;
+{ Whether Caller may start a process in group GroupId: a running member
+  of the caller's session is in it, or the group's leader has ended but
+  is still the caller's to collect - a process it holds a handle to, or
+  a child it has not waited for - as a group lives while its members are
+  zombies (POSIX). A shell starting a pipeline puts the later commands
+  in the first one's group, and the first may already have ended. }
+function GroupJoinable(Caller: PProcess; GroupId: QWord): Boolean;
 
 implementation
 
@@ -69,6 +76,7 @@ uses
   Objects.Manager,
   Processes.Thread,
   Processes.UserAccess,
+  Processes.Handles,
   Processes.Signals;
 
 const
@@ -305,6 +313,37 @@ begin
   LockProcessRegistry;
   Result := GroupExistsInSessionLocked(GroupId, SessionId);
   UnlockProcessRegistry;
+end;
+
+function IsEndedLeader(Candidate: PProcess; GroupId, SessionId: QWord): Boolean;
+begin
+  Result := (Candidate <> nil) and Candidate^.HasExited and (Candidate^.ProcessId = GroupId) and
+    (Candidate^.GroupId = GroupId) and (Candidate^.SessionId = SessionId);
+end;
+
+function GroupJoinable(Caller: PProcess; GroupId: QWord): Boolean;
+var
+  Index: LongInt;
+  Handle: LongWord;
+  Kind: THandleKind;
+  ObjectBody: Pointer;
+begin
+  if GroupExistsInSession(GroupId, Caller^.SessionId) then
+    Exit(True);
+  Result := False;
+  AcquireMutex(Caller^.Lock);
+  for Index := 0 to Caller^.Posix.ChildCount - 1 do
+    if IsEndedLeader(PProcess(Caller^.Posix.Children[Index]), GroupId, Caller^.SessionId) then
+      Result := True;
+  Handle := 0;
+  while not Result and (Handle < HandleNumberBound(Caller^.Handles)) do
+  begin
+    if LookupHandle(Caller^.Handles, Handle, Kind, ObjectBody) and (Kind = HandleKindProcess) and
+       IsEndedLeader(PProcess(ObjectBody), GroupId, Caller^.SessionId) then
+      Result := True;
+    Inc(Handle);
+  end;
+  ReleaseMutex(Caller^.Lock);
 end;
 
 function PerformSetProcessGroup(ProcessId, GroupId: QWord): Int64;

@@ -365,6 +365,7 @@ end;
 
 procedure TestGroup;
 var
+  Ended: LongInt;
   First: Int64;
   Second: Int64;
   GroupId: QWord;
@@ -381,6 +382,16 @@ begin
   Check('no program started in a group nobody has', StartChild(['--leave'], 999999, False) = -ErrorNotPermitted);
   Check('nor in a group while leading a new session', StartChild(['--leave'], Int64(CurrentProcessGroup), True) =
     -ErrorNotPermitted);
+  { A pipeline's later commands join the first one's group even when
+    it has ended already: while its starter still holds it. }
+  First := StartChild(['--end-now'], GroupNew, False);
+  GroupId := QWord(ProcessIdOf(First));
+  Check('a group''s leader ends', (WaitForProgramWithTimeout(First, ChildTimeout, Ended) = ErrorNone) and
+    (Ended = 7));
+  Second := StartChild(['--end-now'], Int64(GroupId), False);
+  Check('a program starts in the group of an ended leader still held', (Second >= 0) and (StatusOf(Second) = 7));
+  CloseHandle(First);
+  Check('but not once it is let go', StartChild(['--end-now'], Int64(GroupId), False) = -ErrorNotPermitted);
   CloseChildOutput;
 end;
 
@@ -519,6 +530,8 @@ begin
     Say('ready');
     SleepForever;
   end;
+  if ParamStr(1) = '--end-now' then
+    Halt(7);
   if ParamStr(1) = '--handler' then
   begin
     HandleEndRequests(@HandlerSaysAndEnds, NotifyEndRequests);

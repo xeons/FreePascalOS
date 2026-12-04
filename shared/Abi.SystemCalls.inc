@@ -2955,7 +2955,10 @@ type
     { GroupInherit, GroupNew (a group led by the new process) or the id
       of an existing group of the caller's session to join (as setpgid:
       ErrorNotPermitted for another session's group, a number no
-      process has, or with ProcessNewSession). }
+      process has, or with ProcessNewSession). A group whose leader has
+      ended counts while the caller still holds the leader (a handle to
+      it, or a child not waited for): the later commands of a pipeline
+      join the first one's group even when it ended first. }
     GroupId: Int64;
     { nil: the caller's user and groups. Otherwise who the new process
       runs as (its real, effective and saved ids and its supplementary

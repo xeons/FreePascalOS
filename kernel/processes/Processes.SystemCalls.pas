@@ -316,7 +316,7 @@ begin
       leads a new session leads its own group. }
     if (Creation.Flags and ProcessNewSession) <> 0 then
       Exit(Failure(ErrorNotPermitted));
-    if not GroupExistsInSession(QWord(Creation.GroupId), Caller^.SessionId) then
+    if not GroupJoinable(Caller, QWord(Creation.GroupId)) then
       Exit(Failure(ErrorNotPermitted));
     Startup.GroupId := QWord(Creation.GroupId);
   end;
