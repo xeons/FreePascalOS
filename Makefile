@@ -673,8 +673,16 @@ test: unicode-test runtime-text-test c-abi-check c-abi-layout-test c-header-exam
 	scripts/test-session.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
 	scripts/test-virtio-gpu.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
 	scripts/test-ssh.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
+	scripts/test-logging.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
 	scripts/test-lcl.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
 	@$(MAKE) --no-print-directory arm64-test-if-available
+
+# The log service as the system starts it (text mode): the boot's kernel
+# lines, the services' output, Security, a record written kept across a
+# reboot; also run by make test.
+.PHONY: logging-reboot-test
+logging-reboot-test: esp $(SYSTEM_DISK)
+	scripts/test-logging.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
 
 # LCL programs on the system's own controls: the lazarus port's samples
 # (built for the freepascalos widget set) driven with keys and the

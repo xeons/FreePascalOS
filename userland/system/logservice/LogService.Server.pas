@@ -331,6 +331,8 @@ begin
   for Index := 0 to FConnections.Count - 1 do
     if not TLogConnection(FConnections[Index]).Following then
     begin
+      { What it sent so far is kept first. }
+      Serve(TLogConnection(FConnections[Index]));
       Drop(TLogConnection(FConnections[Index]));
       Exit;
     end;

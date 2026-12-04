@@ -190,7 +190,7 @@ begin
     AddLogField(LogRecord, 'Stream', 'error')
   else
     AddLogField(LogRecord, 'Stream', 'output');
-  SubmitLogRecord(LogRecord);
+  QueueLogRecord(LogRecord);
 end;
 
 procedure RemoveRelay(Relay: TOutputRelay);
@@ -221,6 +221,7 @@ begin
   begin
     if Relay.Partial <> '' then
       ForwardLine(Relay, Relay.Partial);
+    DeliverQueuedLog;
     RemoveRelay(Relay);
     Exit(False);
   end;
@@ -240,6 +241,8 @@ begin
     ForwardLine(Relay, Relay.Partial);
     Relay.Partial := '';
   end;
+  { The chunk's lines in one message. }
+  DeliverQueuedLog;
   Result := True;
 end;
 

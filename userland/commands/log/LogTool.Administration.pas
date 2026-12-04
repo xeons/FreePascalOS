@@ -221,7 +221,8 @@ end;
 
 function WriteRecord(const Options: TLogOptions): LongInt;
 var
-  Fields: array of string;
+  LogRecord: TLogRecord;
+  Field: LongInt;
   Message: string;
   Index: LongInt;
   Source: string;
@@ -243,12 +244,19 @@ begin
   else
     for Index := 1 to Options.RepeatCount do
     begin
-      Fields := Copy(Options.Fields);
-      SetLength(Fields, Length(Fields) + 2);
-      Fields[High(Fields) - 1] := 'Copy';
-      Fields[High(Fields)] := IntToStr(Index);
-      LogToChannel(Options.Channel, Source, Options.Severity, Options.EventId, Message, Fields);
-      { Handed over in batches: the queue holds a thousand. }
+      LogRecord := NewLogRecord(Source, Message, Options.Severity);
+      LogRecord.Channel := Options.Channel;
+      LogRecord.EventId := Options.EventId;
+      Field := 0;
+      while Field + 1 <= High(Options.Fields) do
+      begin
+        AddLogField(LogRecord, Options.Fields[Field], Options.Fields[Field + 1]);
+        Inc(Field, 2);
+      end;
+      AddLogField(LogRecord, 'Copy', IntToStr(Index));
+      QueueLogRecord(LogRecord);
+      { Handed over in batches (as many to a message as fit): the queue
+        holds a thousand. }
       if Index mod 500 = 0 then
         FlushLog(10000);
     end;

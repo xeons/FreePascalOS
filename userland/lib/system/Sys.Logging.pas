@@ -42,7 +42,10 @@
   or is busy, records wait in the queue (up to QueueRecordLimit; past it
   the oldest go, and a record saying how many went is sent in their
   place) and go with the next record written, with DeliverQueuedLog, or
-  when the program ends. A program ending with records the service
+  when the program ends; and a thread of the library tries every second
+  meanwhile (for ten minutes at most), so a program that logs once and
+  then waits a long time - login, waiting for the user's shell - still
+  hands its records over once the service runs. A program ending with records the service
   never took writes them to the spool folder (/var/log/spool) if it may
   (root), where the service picks them up when it starts; so nothing
   written at boot is lost. Not reaching the service costs a failed
@@ -85,6 +88,9 @@ procedure LogToChannel(const Channel, Source: string; Severity: TLogSeverity; Ev
   and program the record is about (the service manager for a service's
   output); from anyone else the service writes its own identity. }
 procedure SubmitLogRecord(const LogRecord: TLogRecord);
+{ The same, only queued: sent with the next record, DeliverQueuedLog or
+  FlushLog (several records written together go in one message). }
+procedure QueueLogRecord(const LogRecord: TLogRecord);
 
 { Sends what is queued if the service takes it now; True when nothing
   is left. }
@@ -118,6 +124,7 @@ uses
   Sys.LogProtocol,
   Sys.Objects,
   Sys.Processes,
+  Sys.Threads,
   Sys.Time;
 
 const
@@ -131,6 +138,8 @@ var
   DroppedCount: QWord = 0;
   { The last attempt found no service at all (not a busy one). }
   ServiceMissing: Boolean = False;
+  { The thread delivering what waits runs. }
+  RetryThreadRuns: Boolean = False;
   NextAttempt: QWord = 0;
 
 { --- The queue (QueueLock held) ------------------------------------------------- }
@@ -269,23 +278,92 @@ begin
   end;
 end;
 
+{ --- Delivering later -------------------------------------------------------------- }
+
+const
+  RetryTries = 600;
+
+{ Tries every second until the queue is empty (or ten minutes went). }
+function RetryDelivery(Argument: Pointer): LongInt;
+var
+  Attempt: LongInt;
+  Empty: Boolean;
+begin
+  Empty := False;
+  for Attempt := 1 to RetryTries do
+  begin
+    SleepMilliseconds(RetryMilliseconds);
+    AcquireLock(QueueLock);
+    try
+      NextAttempt := 0;
+      SendQueued;
+      Empty := Length(Queue) = 0;
+      if Empty then
+        RetryThreadRuns := False;
+    finally
+      ReleaseLock(QueueLock);
+    end;
+    if Empty then
+      Exit(0);
+  end;
+  AcquireLock(QueueLock);
+  RetryThreadRuns := False;
+  ReleaseLock(QueueLock);
+  Result := 0;
+end;
+
+{ With the lock held: records are left, so a thread keeps trying. }
+procedure RetryLaterIfLeft;
+var
+  Thread: Int64;
+begin
+  if (Length(Queue) = 0) or RetryThreadRuns then
+    Exit;
+  Thread := CreateThread(@RetryDelivery, nil, 64 * 1024);
+  if Thread >= 0 then
+  begin
+    RetryThreadRuns := True;
+    CloseThreadHandle(Thread);
+  end;
+end;
+
 { --- Writing --------------------------------------------------------------------- }
 
-procedure SubmitLogRecord(const LogRecord: TLogRecord);
+function StampedBytes(const LogRecord: TLogRecord): TBytes;
 var
   Stamped: TLogRecord;
-  Bytes: TBytes;
 begin
   Stamped := LogRecord;
   if Stamped.WallClockNanoseconds = 0 then
     Stamped.WallClockNanoseconds := WallClockNanoseconds;
   if Stamped.MonotonicNanoseconds = 0 then
     Stamped.MonotonicNanoseconds := MonotonicNanoseconds;
-  Bytes := EncodeLogRecord(Stamped);
+  Result := EncodeLogRecord(Stamped);
+end;
+
+procedure SubmitLogRecord(const LogRecord: TLogRecord);
+var
+  Bytes: TBytes;
+begin
+  Bytes := StampedBytes(LogRecord);
   AcquireLock(QueueLock);
   try
     Enqueue(Bytes);
     SendQueued;
+    RetryLaterIfLeft;
+  finally
+    ReleaseLock(QueueLock);
+  end;
+end;
+
+procedure QueueLogRecord(const LogRecord: TLogRecord);
+var
+  Bytes: TBytes;
+begin
+  Bytes := StampedBytes(LogRecord);
+  AcquireLock(QueueLock);
+  try
+    Enqueue(Bytes);
   finally
     ReleaseLock(QueueLock);
   end;
@@ -382,6 +460,7 @@ begin
   AcquireLock(QueueLock);
   try
     SendQueued;
+    RetryLaterIfLeft;
     Result := Length(Queue) = 0;
   finally
     ReleaseLock(QueueLock);
