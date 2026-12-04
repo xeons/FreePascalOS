@@ -236,7 +236,6 @@ constructor TTabStrip.Create(AParent: TControl);
 begin
   inherited Create(AParent);
   FActiveIndex := -1;
-  FFades.Clear;
   FHotIndex := -1;
   FPressedClose := -1;
   FMiddlePressed := -1;
@@ -391,6 +390,7 @@ begin
     FActiveIndex := 0
   else if Index <= FActiveIndex then
     Inc(FActiveIndex);
+  FFades.Clear;
   Invalidate;
   Result := Index;
 end;
@@ -437,6 +437,8 @@ begin
     Dec(FActiveIndex)
   else if (FromIndex > FActiveIndex) and (ToIndex <= FActiveIndex) then
     Inc(FActiveIndex);
+  { (Fades are by index.) }
+  FFades.Clear;
   Invalidate;
 end;
 
@@ -445,6 +447,7 @@ begin
   ClearHeld;
   FTabs := nil;
   FActiveIndex := -1;
+  FFades.Clear;
   FHotIndex := -1;
   Invalidate;
 end;

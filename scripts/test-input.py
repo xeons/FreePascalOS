@@ -1171,6 +1171,46 @@ def client_area_of_tour(pixel):
 
 owned_box_above = False
 menus_survived = False
+caret_while_active = []
+caret_while_inactive = []
+long_menu_opened = None
+
+
+def caret_pixels_at(x, y):
+    # How many caret-black pixels (Classic's field text on its white
+    # field) a quick screen dump has just right of (x, y), the inside
+    # edge of an edit box: the caret of an empty one. (take_screen
+    # waits a second, nearly two blinks, so it would see the same half
+    # of the blink each time.)
+    try:
+        os.remove(screen_path)
+    except OSError:
+        pass
+    send_to_monitor('screendump ' + screen_path + '\n')
+    data = b''
+    for _ in range(50):
+        time.sleep(0.02)
+        try:
+            data = open(screen_path, 'rb').read()
+        except OSError:
+            continue
+        header = re.match(rb'P6\s+(\d+)\s+(\d+)\s+255\s', data)
+        if header and len(data) >= header.end() + int(header.group(1)) * int(header.group(2)) * 3:
+            break
+    header = re.match(rb'P6\s+(\d+)\s+(\d+)\s+255\s', data)
+    if not header:
+        return -1
+    width = int(header.group(1))
+    count = 0
+    for row in range(y - 6, y + 7):
+        for column in range(x + 1, x + 10):
+            offset = header.end() + (row * width + column) * 3
+            if data[offset:offset + 3] == b'\x00\x00\x00':
+                count += 1
+    return count
+
+
+
 hint_pixels = []
 picture_pixels = ('', '')
 def places():
@@ -1335,6 +1375,57 @@ if tour_started:
             time.sleep(0.8)
             pixel = take_screen()
             picture_pixels = (pixel(*place['picture-border']), pixel(*place['picture-inside']))
+    # The caret, in the empty edit box on the Text page: while the window
+    # is active it blinks (dark pixels at the left of the box in some
+    # quick screen dumps and not in others); while a message box is
+    # active instead (Ctrl+M) the window shows no caret at all.
+    if all(name in place for name in ('text-tab', 'caret-box', 'caret-box-inside')):
+        click_at(*place['text-tab'])
+        time.sleep(0.5)
+        click_at(*place['caret-box'])
+        point_tablet_at(80, 30)
+        time.sleep(0.3)
+        inside_x, inside_y = place['caret-box-inside']
+        for _ in range(12):
+            caret_while_active.append(caret_pixels_at(inside_x, inside_y))
+            time.sleep(0.17)
+        press('ctrl-m')
+        time.sleep(1)
+        for _ in range(6):
+            caret_while_inactive.append(caret_pixels_at(inside_x, inside_y))
+            time.sleep(0.17)
+        press('esc')
+        time.sleep(0.8)
+    # The status bar's context menu: 60 items, more than the screen
+    # holds, opened low on the window. It stays on the screen, above the
+    # taskbar, and scrolls: End picks the last item, the wheel scrolls
+    # (a press in its middle then picks an item further down than the
+    # one there when it opened).
+    if 'status' in place:
+        long_from = len(received)
+        right_click_at(*place['status'])
+        time.sleep(1)
+        press('end')
+        time.sleep(0.3)
+        press('ret')
+        time.sleep(0.5)
+        right_click_at(*place['status'])
+        time.sleep(1)
+        type_on_serial(b'm=DONE; cat /tmp/t.log; echo LONG $m\r')
+        wait_for('LONG DONE', 10)
+        place = places()
+        opened = re.findall(rb'long-menu (-?\d+) (-?\d+) (\d) (\d+)', bytes(received[long_from:]))
+        if opened and 'long-menu-middle' in place:
+            long_menu_opened = tuple(int(value) for value in opened[-1])
+            point_tablet_at(*place['long-menu-middle'])
+            time.sleep(0.3)
+            move_ps2_mouse('mouse_move 0 0 -1\n')
+            move_ps2_mouse('mouse_move 0 0 -1\n')
+            time.sleep(0.5)
+            click_at(*place['long-menu-middle'])
+            time.sleep(0.5)
+        else:
+            press('esc')
     # The Layout page, then the window's bottom right corner (its client
     # area ends at 540,400; the frame is 4 wide) dragged 60 right and 40
     # down: the tour says where the anchored button is each time.
@@ -1383,6 +1474,19 @@ checks.append(('controls tour: a hint shows when the pointer rests on a control 
                tour_ok and b'hint Bold / Makes the text bold (stays down)' in log_from_here and
                'f4efd8' in hint_pixels))
 checks.append(('controls tour: a timer ticks', tour_ok and b'tick 3' in log_from_here))
+checks.append(('controls tour: the caret blinks in a focused edit box (shown, hidden, shown again)',
+               len(caret_while_active) == 12 and min(caret_while_active) >= 0 and
+               sum(1 for before, after in zip(caret_while_active, caret_while_active[1:])
+                   if (before > 0) != (after > 0)) >= 2))
+checks.append(('controls tour: no caret in a window that is not active',
+               len(caret_while_inactive) == 6 and all(count == 0 for count in caret_while_inactive)))
+checks.append(('controls tour: a 60-item menu stays on the screen above the taskbar and scrolls',
+               long_menu_opened is not None and long_menu_opened[0] >= 0 and long_menu_opened[1] <= 800 and
+               long_menu_opened[2] == 1))
+long_chosen = [int(number) for number in re.findall(rb'long Item (\d+)', log_from_here)]
+checks.append(('controls tour: End picks a long menu\'s last item, the wheel scrolls it',
+               tour_ok and long_menu_opened is not None and len(long_chosen) >= 2 and long_chosen[0] == 60 and
+               long_chosen[1] > long_menu_opened[3]))
 checks.append(('controls tour: a split button\'s arrow opens its menu',
                tour_ok and b'looks Second choice' in log_from_here))
 checks.append(('controls tour: a picture box shows an animation read from a file, transparent in its middle',

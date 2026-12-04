@@ -416,6 +416,11 @@ var
 begin
   if FPageIndex >= FPages.Count then
     FPageIndex := FPages.Count - 1;
+  { The tabs moved under the pointer: no hover is kept (a page freed
+    leaves no fade behind for another at its address). }
+  FHotIndex := -1;
+  if FFades <> nil then
+    FFades.Clear;
   for Index := 0 to FPages.Count - 1 do
     Pages[Index].Visible := Index = FPageIndex;
   Layout;
