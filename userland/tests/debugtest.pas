@@ -36,6 +36,13 @@
     * one that spins: an asynchronous break (the busy thread brought to
       a safe point), suspending and resuming its thread, ending it while
       attached;
+    * one blocked in a system call, broken into again and again: each
+      break taken by the blocked thread, its sleep going on after each
+      (not cut short);
+    * one with a spinning thread, a sleeping one and one that writes
+      debug output without pause, broken into again and again while
+      its output events come and are continued: every break told once,
+      none lost behind the output;
     * one attached while it sleeps: the made-up start and library
       events, its registers, and letting it go again;
     * attaching itself, which is refused.
@@ -45,6 +52,8 @@
     --debuggee     the program debugged above; ends with Marker(5)
     --spin         spins forever
     --sleep        says "ready" and sleeps
+    --block        sleeps in one long system call, over and over
+    --busy         spins, sleeps and writes debug output in three threads
     --attach PID   tries to attach PID and says what came of it
 
   Each check prints a line; the exit status is 1 if any failed.
@@ -115,6 +124,8 @@ end;
 var
   WatchedValue: LongInt = 0;
   SpinCounter: QWord = 0;
+  { How often --block's long sleep came back. }
+  BlockReturns: QWord = 0;
 
 function Marker(Value: LongInt): LongInt;
 begin
@@ -162,6 +173,51 @@ begin
   repeat
     SleepMilliseconds(100);
   until False;
+end;
+
+procedure RunBlocker;
+begin
+  repeat
+    SleepMilliseconds(600000);
+    Inc(BlockReturns);
+  until False;
+end;
+
+function SpinBody(Argument: Pointer): PtrInt;
+begin
+  repeat
+    Inc(SpinCounter);
+  until False;
+  Result := 0;
+end;
+
+function SleepBody(Argument: Pointer): PtrInt;
+begin
+  repeat
+    SleepMilliseconds(600000);
+  until False;
+  Result := 0;
+end;
+
+function OutputBody(Argument: Pointer): PtrInt;
+begin
+  repeat
+    WriteDebugOutput('busy');
+  until False;
+  Result := 0;
+end;
+
+procedure RunBusy;
+var
+  Spinner: TThreadID;
+begin
+  Spinner := BeginThread(@SpinBody, nil);
+  BeginThread(@SleepBody, nil);
+  BeginThread(@OutputBody, nil);
+  { The spinner never ends: a wait that comes back was cut short by a
+    break or hold, which the program must never see. }
+  WaitForThreadTerminate(Spinner, 0);
+  Halt(3);
 end;
 
 procedure RunAttacher;
@@ -533,6 +589,169 @@ begin
   CloseHandle(Port);
 end;
 
+{ --- Breaks again and again ------------------------------------------------------ }
+
+const
+  BreakRounds = 25;
+
+{ Starts a copy under a new port and continues its start and libraries;
+  -1 if it did not start. }
+function StartRunningCopy(const Option: string; out Port: Int64; out ProcessId, MainThreadId, Bias: QWord): Int64;
+var
+  Event: TDebugEvent;
+  Count: Integer;
+begin
+  Port := CreateDebugPort(DebugPortEndOnClose);
+  Result := StartCopy(Port, Option, True);
+  MainThreadId := 0;
+  Bias := 0;
+  ProcessId := 0;
+  if Result < 0 then
+    Exit;
+  ProcessId := QWord(ProcessIdOf(Result));
+  if ContinueUntil(Port, DebugEventProcessStarted, Event, EventTimeout) then
+  begin
+    MainThreadId := Event.ThreadId;
+    Bias := Event.LoadBias;
+    ContinueDebugEvent(Port, Event.ThreadId, DebugContinueHandled);
+  end;
+  { Its libraries and threads (a copy that writes output never goes
+    quiet). }
+  for Count := 1 to 100 do
+  begin
+    if WaitForDebugEvent(Port, Event, 300) <> ErrorNone then
+      Break;
+    ContinueDebugEvent(Port, Event.ThreadId, DebugContinueHandled);
+  end;
+end;
+
+procedure EndRunningCopy(Port, Process: Int64; ProcessId: QWord);
+var
+  Event: TDebugEvent;
+  Status: LongInt;
+begin
+  TerminateProgram(ProcessId, 77);
+  Check('it is ended', ContinueUntil(Port, DebugEventProcessExited, Event, EventTimeout) and
+    (Event.ExitCode = 77));
+  ContinueDebugEvent(Port, Event.ThreadId, DebugContinueHandled);
+  Status := WaitForProgram(Process);
+  Check(Format('and it ended (%d)', [Status]), Status = 77);
+  CloseHandle(Process);
+  CloseHandle(Port);
+end;
+
+{ A thread in a blocking system call: alerted out of its wait, it takes
+  the break, and its call runs again when the process goes on. }
+procedure TestBreakInBlockingCall;
+var
+  Port, Process: Int64;
+  ProcessId, MainThreadId, Bias, Returns: QWord;
+  Event: TDebugEvent;
+  Round, Broken: Integer;
+  Context: TDebugContext;
+  RegistersRead: Boolean;
+begin
+  Process := StartRunningCopy('--block', Port, ProcessId, MainThreadId, Bias);
+  if (Process < 0) or (MainThreadId = 0) then
+  begin
+    Check('a blocked program is started', False);
+    Exit;
+  end;
+  Broken := 0;
+  RegistersRead := True;
+  for Round := 1 to BreakRounds do
+  begin
+    if BreakProcess(Port, ProcessId) <> ErrorNone then
+      Break;
+    if not ContinueUntil(Port, DebugEventBreakRequested, Event, EventTimeout) or
+       (Event.ThreadId <> MainThreadId) then
+      Break;
+    Inc(Broken);
+    if (GetThreadContext(Port, Event.ThreadId, Context) <> ErrorNone) or (InstructionPointer(Context) = 0) then
+      RegistersRead := False;
+    ContinueDebugEvent(Port, Event.ThreadId, DebugContinueHandled);
+    { Now and then at once, now and then once it waits again. }
+    if Odd(Round) then
+      SleepMilliseconds(20);
+  end;
+  Check(Format('a thread blocked in a system call breaks every time (%d of %d)', [Broken, BreakRounds]),
+    Broken = BreakRounds);
+  Check('its registers are read at each break', RegistersRead);
+  Returns := 1;
+  ReadProcessMemory(Port, ProcessId, InCopy(@BlockReturns, Bias), @Returns, SizeOf(Returns));
+  Check(Format('its sleep goes on after each break (came back %d times)', [Returns]), Returns = 0);
+  EndRunningCopy(Port, Process, ProcessId);
+end;
+
+{ Breaks asked for while other events come and go: every one told,
+  once, by a thread of the process. }
+procedure TestBreaksAmongEvents;
+var
+  Port, Process: Int64;
+  ProcessId, MainThreadId, Bias: QWord;
+  Event: TDebugEvent;
+  Round, Broken, Outputs, Extra: Integer;
+  TookBreak, PendingAsked: Boolean;
+begin
+  Process := StartRunningCopy('--busy', Port, ProcessId, MainThreadId, Bias);
+  if (Process < 0) or (MainThreadId = 0) then
+  begin
+    Check('a busy program is started', False);
+    Exit;
+  end;
+  Broken := 0;
+  Outputs := 0;
+  Extra := 0;
+  PendingAsked := True;
+  for Round := 1 to BreakRounds do
+  begin
+    if Odd(Round) then
+    begin
+      { Asked for while an output event is taken and not continued: the
+        thread that takes it waits for that one to be answered. }
+      if not ContinueUntil(Port, DebugEventOutput, Event, EventTimeout) then
+      begin
+        PendingAsked := False;
+        Break;
+      end;
+      Inc(Outputs);
+      if BreakProcess(Port, ProcessId) <> ErrorNone then
+        Break;
+      ContinueDebugEvent(Port, Event.ThreadId, DebugContinueHandled);
+    end
+    else if BreakProcess(Port, ProcessId) <> ErrorNone then
+      Break;
+    TookBreak := False;
+    repeat
+      if WaitForDebugEvent(Port, Event, EventTimeout) <> ErrorNone then
+        Break;
+      case Event.Kind of
+        DebugEventBreakRequested: TookBreak := True;
+        DebugEventOutput: Inc(Outputs);
+      end;
+      ContinueDebugEvent(Port, Event.ThreadId, DebugContinueHandled);
+    until TookBreak;
+    if not TookBreak then
+      Break;
+    Inc(Broken);
+    { A second break would come before the next output. }
+    if (WaitForDebugEvent(Port, Event, EventTimeout) = ErrorNone) then
+    begin
+      if Event.Kind = DebugEventBreakRequested then
+        Inc(Extra)
+      else if Event.Kind = DebugEventOutput then
+        Inc(Outputs);
+      ContinueDebugEvent(Port, Event.ThreadId, DebugContinueHandled);
+    end;
+  end;
+  Check(Format('breaks among its output events are each told (%d of %d)', [Broken, BreakRounds]),
+    Broken = BreakRounds);
+  Check('half of them asked for while an output event was pending', PendingAsked);
+  Check(Format('and its output went on between them (%d events)', [Outputs]), Outputs >= BreakRounds);
+  Check(Format('no break is told twice (%d more)', [Extra]), Extra = 0);
+  EndRunningCopy(Port, Process, ProcessId);
+end;
+
 { --- Attaching a running program -------------------------------------------------- }
 
 procedure TestAttach;
@@ -598,9 +817,15 @@ begin
     RunSleeper;
   if ParamStr(1) = '--attach' then
     RunAttacher;
+  if ParamStr(1) = '--block' then
+    RunBlocker;
+  if ParamStr(1) = '--busy' then
+    RunBusy;
 
   TestDebuggedProgram;
   TestBreak;
+  TestBreakInBlockingCall;
+  TestBreaksAmongEvents;
   TestAttach;
   WriteString(StandardOutput, Format('debugtest: %d checks, %d failed'#10, [Checks, Failures]));
   if Failures > 0 then

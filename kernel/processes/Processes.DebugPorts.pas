@@ -40,7 +40,9 @@
   goes when its last reference does.
 
   One spin lock, the debug lock, guards every port's queue and process
-  list, the processes' Debug.Port, their hold counts and the entries.
+  list, the processes' Debug.Port, their hold counts and the entries,
+  and the threads' AlertedForHold with the alert it goes with. The
+  thread list lock and the dispatcher lock are taken after it.
 }
 unit Processes.DebugPorts;
 
@@ -394,6 +396,10 @@ end;
 
 { --- Holding ------------------------------------------------------------- }
 
+{ The debug lock held: a thread forgets the reason and the alert
+  together under it too (Processes.DebugEvents.ForgetHoldAlert), so it
+  never keeps an alert whose reason it forgot - one that would cut short
+  the system call it makes again and reach the program. }
 procedure AlertForHold(Thread: PThread; Context: Pointer);
 begin
   if not Thread^.IsUserThread then
@@ -403,8 +409,12 @@ begin
 end;
 
 procedure AlertThreadsForHold(Process: PProcess);
+var
+  PreviousLevel: TPriorityLevel;
 begin
+  PreviousLevel := AcquireDebugLock;
   VisitProcessThreads(Process, @AlertForHold, nil);
+  ReleaseDebugLock(PreviousLevel);
 end;
 
 procedure HoldProcess(Process: PProcess);
@@ -415,8 +425,8 @@ begin
   if Process^.Debug.HoldCount = 0 then
     ResetEvent(Process^.Debug.ReleasedEvent);
   Inc(Process^.Debug.HoldCount);
-  ReleaseDebugLock(PreviousLevel);
   VisitProcessThreads(Process, @AlertForHold, nil);
+  ReleaseDebugLock(PreviousLevel);
 end;
 
 procedure ReleaseProcess(Process: PProcess);
@@ -530,8 +540,10 @@ var
   Link: PListEntry;
   Entry: PDebugEventEntry;
   Found: PDebugEventEntry;
+  FoundHasWaiter: Boolean;
 begin
   Found := nil;
+  FoundHasWaiter := False;
   PreviousLevel := AcquireDebugLock;
   Link := Port^.Entries.Next;
   while (Link <> @Port^.Entries) and (Found = nil) do
@@ -547,13 +559,17 @@ begin
     InitializeListHead(Found^.Link);
     Found^.Continued := True;
     Found^.Disposition := Disposition;
-    if Found^.HasWaiter then
+    { An entry with a waiter is the waiter's from here: it may see
+      Continued, free the entry and go on before the lock is let go, so
+      nothing of it is read after that. }
+    FoundHasWaiter := Found^.HasWaiter;
+    if FoundHasWaiter then
       SignalEvent(Found^.Answered);
   end;
   ReleaseDebugLock(PreviousLevel);
   if Found = nil then
     Exit(ErrorNotFound);
-  if not Found^.HasWaiter then
+  if not FoundHasWaiter then
   begin
     if Found^.HoldsProcess then
       ReleaseProcess(Found^.Process);
