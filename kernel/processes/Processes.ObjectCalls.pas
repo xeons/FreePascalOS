@@ -77,6 +77,7 @@ uses
   Processes.Channels,
   Processes.Restrictions,
   Runtime.Atomic,
+  Runtime.Memory,
   Memory.Layout,
   Memory.CommitCharge,
   Processes.AddressSpace;
@@ -322,10 +323,14 @@ var
   Process: PProcess;
 begin
   Process := CurrentProcess;
+  ZeroMemory(@Holder, SizeOf(Holder));
   Holder.ProcessId := Process^.ProcessId;
   AcquireMutex(Process^.Lock);
   Holder.UserId := Process^.Credentials.EffectiveUserId;
   Holder.GroupId := Process^.Credentials.EffectiveGroupId;
+  Holder.SessionId := Process^.SessionId;
+  CopyMemory(@Holder.ProcessName[0], @Process^.Name[0], ChannelPeerNameCapacity - 1);
+  Holder.ProcessName[ChannelPeerNameCapacity - 1] := #0;
   ReleaseMutex(Process^.Lock);
 end;
 

@@ -36,6 +36,13 @@
   that line, or the oldest one still kept after it (a gap the reader can
   see in the numbers).
 
+  Each line also says where it came from (Origin): the kernel's own
+  messages, or what programs wrote to the console (Io.Console marks its
+  writes with SetLogCaptureFromConsole). A line is the console's when
+  its first character was; the log service (userland/system/logservice)
+  takes the kernel's lines as records and leaves the console's, which
+  the programs log themselves.
+
   Writers are Debug.Output's callers, at any level, with its lock held;
   the slots have a spin lock of their own (taken at HighLevel) so that
   readers see whole lines. Nothing here allocates, waits or signals, so
@@ -49,6 +56,9 @@ interface
 
 const
   LogLineCapacity = 112;
+  { TLogLine.Origin. }
+  LogOriginKernel = 0;
+  LogOriginConsole = 1;
   StartSlotCount = 1024;
   RingSlotCount = 3072;
 
@@ -58,7 +68,8 @@ type
     Length: Word;
     { The rest of a line too long for one slot. }
     Continued: Boolean;
-    Reserved: Byte;
+    { LogOriginKernel or LogOriginConsole. }
+    Origin: Byte;
     UptimeNanoseconds: QWord;
     Text: array[0..LogLineCapacity - 1] of Char;
   end;
@@ -66,6 +77,11 @@ type
 
 { Called by Debug.Output for every character it writes. }
 procedure CaptureLogCharacter(Character: Char);
+
+{ The characters captured from now on are written by programs to the
+  console (True) or are the kernel's (False). Called with Debug.Output's
+  lock held. }
+procedure SetLogCaptureFromConsole(FromConsole: Boolean);
 
 { The sequence number the next finished line will get. }
 function NextLogSequence: LongWord;
@@ -96,6 +112,10 @@ var
   PendingText: array[0..LogLineCapacity - 1] of Char;
   PendingLength: LongWord = 0;
   PendingIsContinuation: Boolean = False;
+  { Where the pending line's first character came from, and where the
+    characters come from now. }
+  PendingOrigin: Byte = LogOriginKernel;
+  CaptureFromConsole: Boolean = False;
   { The number of the next line to finish; lines are numbered from 1. }
   NextSequence: LongWord = 1;
 
@@ -129,7 +149,7 @@ begin
   Slot^.Sequence := NextSequence;
   Slot^.Length := PendingLength;
   Slot^.Continued := PendingIsContinuation;
-  Slot^.Reserved := 0;
+  Slot^.Origin := PendingOrigin;
   Slot^.UptimeNanoseconds := HalClockNanoseconds;
   CopyMemory(@Slot^.Text[0], @PendingText[0], PendingLength);
   Inc(NextSequence);
@@ -153,10 +173,22 @@ begin
     begin
       if PendingLength >= LogLineCapacity then
         FinishPendingLine(True);
+      if PendingLength = 0 then
+      begin
+        if CaptureFromConsole then
+          PendingOrigin := LogOriginConsole
+        else
+          PendingOrigin := LogOriginKernel;
+      end;
       PendingText[PendingLength] := Character;
       Inc(PendingLength);
     end;
   end;
+end;
+
+procedure SetLogCaptureFromConsole(FromConsole: Boolean);
+begin
+  CaptureFromConsole := FromConsole;
 end;
 
 function NextLogSequence: LongWord;

@@ -71,7 +71,8 @@ uses
   Kernel.Events,
   Kernel.Panic,
   Objects.Manager,
-  Debug.Output;
+  Debug.Output,
+  Debug.LogRing;
 
 const
   PollIntervalMilliseconds = 10;
@@ -141,12 +142,16 @@ var
   Index: QWord;
 begin
   DebugBeginMessage;
+  { A program's output: the kernel log keeps it apart from the kernel's
+    own lines (Debug.LogRing). }
+  SetLogCaptureFromConsole(True);
   Index := 0;
   while Index < ByteCount do
   begin
     DebugWriteCharacter(Char(Source[Index]));
     Inc(Index);
   end;
+  SetLogCaptureFromConsole(False);
   DebugEndMessage;
 end;
 

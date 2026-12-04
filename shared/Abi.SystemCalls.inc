@@ -281,8 +281,8 @@ const
     may read it. }
   CallGetKernelOptions = 87;
   { (Channel, PeerAddress): who holds the other end of a channel: fills
-    a TAbiChannelPeer with the process (and its user and group, as they
-    were) that connected to the caller's port, or that accepted the
+    a TAbiChannelPeer with the process (and its user, group, session and
+    name, as they were) that connected to the caller's port, or that accepted the
     caller's connection, or that made the pair. ErrorNotFound while a
     connection waits to be accepted. }
   CallGetChannelPeer = 88;
@@ -1531,6 +1531,8 @@ const
   { CallWaitForHandles: every handle at once. }
   WaitForAll = $01;
   MaximumPortNameLength = 24;
+  { TAbiChannelPeer.ProcessName, ended by a zero. }
+  ChannelPeerNameCapacity = 32;
   MaximumMessageBytes = 16 * 1024;
   MaximumMessageHandles = 8;
   MaximumQueuedMessages = 64;
@@ -3163,6 +3165,11 @@ type
     { The effective ids when it connected or accepted. }
     UserId: LongWord;
     GroupId: LongWord;
+    { Its session (see ProcessNewSession) and its name (the program's
+      file name, as the process list gives it), as they were then: what
+      the log service writes into a record as its writer's. }
+    SessionId: QWord;
+    ProcessName: array[0..ChannelPeerNameCapacity - 1] of Char;
   end;
   PAbiChannelPeer = ^TAbiChannelPeer;
 

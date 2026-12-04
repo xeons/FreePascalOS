@@ -102,6 +102,9 @@ const
   HardwareDataAmdGpuRegisters = 11;
 
   HardwareLogLineCapacity = 112;
+  { TAbiKernelLogLine.Origin. }
+  KernelLogOriginKernel = 0;
+  KernelLogOriginConsole = 1;
   PciConfigurationSpaceBytes = 4096;
   PciBarCount = 6;
   HardwareEdidBytes = 128;
@@ -114,7 +117,9 @@ type
     Length: Word;
     { 1 when this is the rest of the line before (too long for one). }
     Continued: Byte;
-    Reserved: Byte;
+    { KernelLogOriginKernel: the kernel's own message;
+      KernelLogOriginConsole: what a program wrote to the console. }
+    Origin: Byte;
     UptimeNanoseconds: QWord;
     Text: array[0..HardwareLogLineCapacity - 1] of Char;
   end;

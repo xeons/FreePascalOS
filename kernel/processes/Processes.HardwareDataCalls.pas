@@ -120,6 +120,7 @@ begin
   Item.Sequence := Line.Sequence;
   Item.Length := Line.Length;
   Item.Continued := Ord(Line.Continued);
+  Item.Origin := Line.Origin;
   Item.UptimeNanoseconds := Line.UptimeNanoseconds;
   CopyMemory(@Item.Text[0], @Line.Text[0], Line.Length);
   Result := CopyItem(@Item, SizeOf(Item), BufferAddress, Capacity, Offset);

@@ -1,0 +1,455 @@
+{
+  FreePascalOS
+  Copyright (C) 2026 Brandon Scott
+
+  This program is free software: you can redistribute it and/or modify
+  it under the terms of the GNU General Public License as published by
+  the Free Software Foundation, either version 3 of the License, or
+  (at your option) any later version.
+
+  This program is distributed in the hope that it will be useful,
+  but WITHOUT ANY WARRANTY; without even the implied warranty of
+  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+  GNU General Public License for more details.
+
+  You should have received a copy of the GNU General Public License
+  along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+  As an additional permission under section 7 of the GNU General Public
+  License, version 3, this file is covered by the FreePascalOS Platform
+  Linking Exception, version 1.0: independent applications targeting
+  FreePascalOS may link with it under terms of their choice. See the
+  LICENSE.exception file for the exact terms.
+}
+
+{
+  Writing to the system's log (the log service, Sys.LogProtocol).
+
+    LogInfo('backup', 'copied 120 files');
+    LogWarning('backup', 'disk nearly full', ['Volume', '/home', 'Free', '3%']);
+    LogEvent('backup', SeverityError, 12, 'could not copy', ['File', Name]);
+
+  The source is a name the program logs as (usually its own); the
+  service files the record in the source's channel (Application unless
+  the source is registered for another: System, Security, Setup or one
+  of its own). Who wrote it - the process, its program, user and
+  session - the service learns from the kernel, so a writer cannot say
+  it is someone else.
+
+  Writing never waits: a record is put in the process's queue and sent
+  at once when the service can take it, in one message with whatever
+  else is queued; when the service does not run yet (early in the boot)
+  or is busy, records wait in the queue (up to QueueRecordLimit; past it
+  the oldest go, and a record saying how many went is sent in their
+  place) and go with the next record written, with DeliverQueuedLog, or
+  when the program ends. A program ending with records the service
+  never took writes them to the spool folder (/var/log/spool) if it may
+  (root), where the service picks them up when it starts; so nothing
+  written at boot is lost. Not reaching the service costs a failed
+  connection attempt at most once a second.
+
+  Safe to call from any thread.
+}
+unit Sys.Logging;
+
+{$mode objfpc}
+{$H+}
+
+interface
+
+uses
+  Sys.LogRecords;
+
+procedure LogDebug(const Source, Message: string); overload;
+procedure LogDebug(const Source, Message: string; const Fields: array of string); overload;
+procedure LogInfo(const Source, Message: string); overload;
+procedure LogInfo(const Source, Message: string; const Fields: array of string); overload;
+procedure LogNotice(const Source, Message: string); overload;
+procedure LogNotice(const Source, Message: string; const Fields: array of string); overload;
+procedure LogWarning(const Source, Message: string); overload;
+procedure LogWarning(const Source, Message: string; const Fields: array of string); overload;
+procedure LogError(const Source, Message: string); overload;
+procedure LogError(const Source, Message: string; const Fields: array of string); overload;
+procedure LogCritical(const Source, Message: string); overload;
+procedure LogCritical(const Source, Message: string; const Fields: array of string); overload;
+{ A record with an event id (the source's number for this kind of event)
+  and fields given as name, value, name, value... }
+procedure LogEvent(const Source: string; Severity: TLogSeverity; EventId: LongWord; const Message: string;
+  const Fields: array of string);
+{ The same in a given channel (one the source may write: the service
+  keeps a record asking for another in the source's own, and says so). }
+procedure LogToChannel(const Channel, Source: string; Severity: TLogSeverity; EventId: LongWord;
+  const Message: string; const Fields: array of string);
+{ Any record: its times are set now if they are 0. A privileged writer
+  (root) may set LogRecordFlagForwarded with the process, user, session
+  and program the record is about (the service manager for a service's
+  output); from anyone else the service writes its own identity. }
+procedure SubmitLogRecord(const LogRecord: TLogRecord);
+
+{ Sends what is queued if the service takes it now; True when nothing
+  is left. }
+function DeliverQueuedLog: Boolean;
+{ Keeps trying for up to Milliseconds; True when everything went. }
+function FlushLog(Milliseconds: LongWord): Boolean;
+{ Records waiting in the queue. }
+function QueuedLogRecordCount: LongInt;
+
+const
+  QueueRecordLimit = 1024;
+  QueueByteLimit = 512 * 1024;
+  SpoolDirectory = '/var/log/spool';
+
+implementation
+
+uses
+  SysUtils,
+  Abi.SystemCalls,
+  Sys.Errors,
+  Sys.Files,
+  Sys.Locks,
+  Sys.LogProtocol,
+  Sys.Objects,
+  Sys.Processes,
+  Sys.Time;
+
+const
+  RetryMilliseconds = 1000;
+  HeaderBytes = SizeOf(TLogMessageHeader);
+
+var
+  QueueLock: TLock;
+  Queue: array of TBytes;
+  QueueBytes: LongInt = 0;
+  DroppedCount: QWord = 0;
+  Connection: Int64 = -1;
+  NextAttempt: QWord = 0;
+
+{ --- The queue (QueueLock held) ------------------------------------------------- }
+
+procedure DropOldest;
+var
+  Index: LongInt;
+begin
+  Dec(QueueBytes, Length(Queue[0]));
+  for Index := 0 to High(Queue) - 1 do
+    Queue[Index] := Queue[Index + 1];
+  SetLength(Queue, Length(Queue) - 1);
+  Inc(DroppedCount);
+end;
+
+procedure Enqueue(const Bytes: TBytes);
+begin
+  while (Length(Queue) > 0) and ((Length(Queue) >= QueueRecordLimit) or
+    (QueueBytes + Length(Bytes) > QueueByteLimit)) do
+    DropOldest;
+  SetLength(Queue, Length(Queue) + 1);
+  Queue[High(Queue)] := Bytes;
+  Inc(QueueBytes, Length(Bytes));
+end;
+
+{ The record saying how many the queue lost, put first. }
+procedure NoteDropped;
+var
+  Notice: TLogRecord;
+  Bytes: TBytes;
+  Index: LongInt;
+begin
+  if DroppedCount = 0 then
+    Exit;
+  Notice := NewLogRecord('log', Format('%d records were lost: the log service did not take them in time',
+    [DroppedCount]), SeverityWarning);
+  Notice.WallClockNanoseconds := WallClockNanoseconds;
+  Notice.MonotonicNanoseconds := MonotonicNanoseconds;
+  AddLogField(Notice, 'Lost', IntToStr(DroppedCount));
+  Bytes := EncodeLogRecord(Notice);
+  SetLength(Queue, Length(Queue) + 1);
+  for Index := High(Queue) downto 1 do
+    Queue[Index] := Queue[Index - 1];
+  Queue[0] := Bytes;
+  Inc(QueueBytes, Length(Bytes));
+  DroppedCount := 0;
+end;
+
+function Connected: Boolean;
+var
+  Now: QWord;
+begin
+  if Connection >= 0 then
+    Exit(True);
+  Now := UptimeMilliseconds;
+  if Now < NextAttempt then
+    Exit(False);
+  Connection := ConnectPort(PChar(LogPortName));
+  if Connection < 0 then
+  begin
+    Connection := -1;
+    NextAttempt := Now + RetryMilliseconds;
+    Exit(False);
+  end;
+  Result := True;
+end;
+
+procedure Disconnect;
+begin
+  if Connection >= 0 then
+    CloseHandle(Connection);
+  Connection := -1;
+  NextAttempt := UptimeMilliseconds + RetryMilliseconds;
+end;
+
+{ Sends queued records, as many to a message as fit, until the queue is
+  empty or the service cannot take more now. }
+procedure SendQueued;
+var
+  Message: array of Byte;
+  Header: PLogMessageHeader;
+  Used: LongInt;
+  Taken: LongInt;
+  RecordLength: LongWord;
+  Error: LongInt;
+  Index: LongInt;
+begin
+  if Length(Queue) = 0 then
+    Exit;
+  if not Connected then
+    Exit;
+  NoteDropped;
+  SetLength(Message, LogMessageCapacity);
+  while Length(Queue) > 0 do
+  begin
+    Used := HeaderBytes;
+    Taken := 0;
+    while (Taken < Length(Queue)) and (Used + 4 + Length(Queue[Taken]) <= LogMessageCapacity) do
+    begin
+      RecordLength := Length(Queue[Taken]);
+      Move(RecordLength, Message[Used], 4);
+      Move(Queue[Taken][0], Message[Used + 4], RecordLength);
+      Inc(Used, 4 + LongInt(RecordLength));
+      Inc(Taken);
+    end;
+    if Taken = 0 then
+    begin
+      { Larger than a message can be (it cannot be: records are cut). }
+      DropOldest;
+      Continue;
+    end;
+    Header := PLogMessageHeader(@Message[0]);
+    Header^.Code := LogRequestSubmit;
+    Header^.Status := 0;
+    Header^.Count := Taken;
+    Header^.Flags := 0;
+    Error := Sys.Objects.SendMessage(Connection, @Message[0], Used, []);
+    if Error = ErrorWouldBlock then
+      Exit;
+    if Error <> ErrorNone then
+    begin
+      Disconnect;
+      Exit;
+    end;
+    for Index := 0 to Taken - 1 do
+      Dec(QueueBytes, Length(Queue[Index]));
+    Queue := Copy(Queue, Taken, Length(Queue) - Taken);
+  end;
+end;
+
+{ --- Writing --------------------------------------------------------------------- }
+
+procedure SubmitLogRecord(const LogRecord: TLogRecord);
+var
+  Stamped: TLogRecord;
+  Bytes: TBytes;
+begin
+  Stamped := LogRecord;
+  if Stamped.WallClockNanoseconds = 0 then
+    Stamped.WallClockNanoseconds := WallClockNanoseconds;
+  if Stamped.MonotonicNanoseconds = 0 then
+    Stamped.MonotonicNanoseconds := MonotonicNanoseconds;
+  Bytes := EncodeLogRecord(Stamped);
+  AcquireLock(QueueLock);
+  try
+    Enqueue(Bytes);
+    SendQueued;
+  finally
+    ReleaseLock(QueueLock);
+  end;
+end;
+
+procedure LogToChannel(const Channel, Source: string; Severity: TLogSeverity; EventId: LongWord;
+  const Message: string; const Fields: array of string);
+var
+  LogRecord: TLogRecord;
+  Index: LongInt;
+begin
+  LogRecord := NewLogRecord(Source, Message, Severity);
+  LogRecord.Channel := Channel;
+  LogRecord.EventId := EventId;
+  Index := 0;
+  while Index + 1 <= High(Fields) do
+  begin
+    AddLogField(LogRecord, Fields[Index], Fields[Index + 1]);
+    Inc(Index, 2);
+  end;
+  SubmitLogRecord(LogRecord);
+end;
+
+procedure LogEvent(const Source: string; Severity: TLogSeverity; EventId: LongWord; const Message: string;
+  const Fields: array of string);
+begin
+  LogToChannel('', Source, Severity, EventId, Message, Fields);
+end;
+
+procedure LogDebug(const Source, Message: string);
+begin
+  LogEvent(Source, SeverityDebug, 0, Message, []);
+end;
+
+procedure LogDebug(const Source, Message: string; const Fields: array of string);
+begin
+  LogEvent(Source, SeverityDebug, 0, Message, Fields);
+end;
+
+procedure LogInfo(const Source, Message: string);
+begin
+  LogEvent(Source, SeverityInfo, 0, Message, []);
+end;
+
+procedure LogInfo(const Source, Message: string; const Fields: array of string);
+begin
+  LogEvent(Source, SeverityInfo, 0, Message, Fields);
+end;
+
+procedure LogNotice(const Source, Message: string);
+begin
+  LogEvent(Source, SeverityNotice, 0, Message, []);
+end;
+
+procedure LogNotice(const Source, Message: string; const Fields: array of string);
+begin
+  LogEvent(Source, SeverityNotice, 0, Message, Fields);
+end;
+
+procedure LogWarning(const Source, Message: string);
+begin
+  LogEvent(Source, SeverityWarning, 0, Message, []);
+end;
+
+procedure LogWarning(const Source, Message: string; const Fields: array of string);
+begin
+  LogEvent(Source, SeverityWarning, 0, Message, Fields);
+end;
+
+procedure LogError(const Source, Message: string);
+begin
+  LogEvent(Source, SeverityError, 0, Message, []);
+end;
+
+procedure LogError(const Source, Message: string; const Fields: array of string);
+begin
+  LogEvent(Source, SeverityError, 0, Message, Fields);
+end;
+
+procedure LogCritical(const Source, Message: string);
+begin
+  LogEvent(Source, SeverityCritical, 0, Message, []);
+end;
+
+procedure LogCritical(const Source, Message: string; const Fields: array of string);
+begin
+  LogEvent(Source, SeverityCritical, 0, Message, Fields);
+end;
+
+{ --- Delivering ------------------------------------------------------------------ }
+
+function DeliverQueuedLog: Boolean;
+begin
+  AcquireLock(QueueLock);
+  try
+    SendQueued;
+    Result := Length(Queue) = 0;
+  finally
+    ReleaseLock(QueueLock);
+  end;
+end;
+
+function FlushLog(Milliseconds: LongWord): Boolean;
+var
+  Deadline: QWord;
+begin
+  Deadline := UptimeMilliseconds + Milliseconds;
+  repeat
+    AcquireLock(QueueLock);
+    try
+      { Try to connect at once rather than after the usual pause. }
+      if Connection < 0 then
+        NextAttempt := 0;
+      SendQueued;
+      Result := Length(Queue) = 0;
+    finally
+      ReleaseLock(QueueLock);
+    end;
+    if Result or (UptimeMilliseconds >= Deadline) then
+      Exit;
+    SleepMilliseconds(20);
+  until False;
+end;
+
+function QueuedLogRecordCount: LongInt;
+begin
+  AcquireLock(QueueLock);
+  Result := Length(Queue);
+  ReleaseLock(QueueLock);
+end;
+
+{ The records the service never took, into the spool folder for it to
+  pick up when it starts (only where this process may write: root). }
+procedure SpoolQueued;
+var
+  Path: string;
+  Handle: Int64;
+  Index: LongInt;
+  RecordLength: LongWord;
+begin
+  if Length(Queue) = 0 then
+    Exit;
+  Path := Format('%s/%d-%d.records', [SpoolDirectory, CurrentProcessId, MonotonicNanoseconds]);
+  Handle := OpenFile(PChar(Path), OpenWrite or OpenCreate or OpenExclusive);
+  if Handle < 0 then
+    Exit;
+  for Index := 0 to High(Queue) do
+  begin
+    RecordLength := Length(Queue[Index]);
+    WriteAll(Handle, @RecordLength, 4);
+    WriteAll(Handle, @Queue[Index][0], RecordLength);
+  end;
+  CloseFile(Handle);
+  Queue := nil;
+  QueueBytes := 0;
+end;
+
+procedure FinishLog;
+begin
+  if QueuedLogRecordCount = 0 then
+  begin
+    if Connection >= 0 then
+      CloseHandle(Connection);
+    Exit;
+  end;
+  FlushLog(250);
+  AcquireLock(QueueLock);
+  try
+    SpoolQueued;
+    if Connection >= 0 then
+      CloseHandle(Connection);
+    Connection := -1;
+  finally
+    ReleaseLock(QueueLock);
+  end;
+end;
+
+initialization
+  InitializeLock(QueueLock);
+
+finalization
+  FinishLog;
+
+end.
