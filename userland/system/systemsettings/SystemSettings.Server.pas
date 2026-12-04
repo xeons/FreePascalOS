@@ -48,7 +48,9 @@ uses
   Util.Accounts,
   SystemSettings.Authorization,
   SystemSettings.Requests,
-  SystemSettings.Report;
+  SystemSettings.Report,
+  Sys.LogRecords,
+  Sys.Logging;
 
 const
   { The port takes one place in the wait. }
@@ -130,9 +132,16 @@ begin
   if Reply.Error = ErrorNone then
     Reply.Error := CarryOutRequest(Peer, Request)
   else
+  begin
     Say(Format('request %d of %s refused: wrong password', [Request.Code, CallerName(Peer)]));
+    LogToChannel(ChannelSecurity, 'systemsettings', SeverityWarning, 1, Format('request %d of %s refused: a wrong ' +
+      'password', [Request.Code, CallerName(Peer)]), ['User', CallerName(Peer), 'Request', IntToStr(Request.Code)]);
+  end;
   if Reply.Error <> ErrorNone then
     Say(Format('request %d of %s: %s', [Request.Code, CallerName(Peer), ErrorMessage(Reply.Error)]));
+  if Reply.Error = ErrorNotPermitted then
+    LogToChannel(ChannelSecurity, 'systemsettings', SeverityWarning, 2, Format('request %d of %s refused: not ' +
+      'permitted', [Request.Code, CallerName(Peer)]), ['User', CallerName(Peer), 'Request', IntToStr(Request.Code)]);
   FillChar(Request, SizeOf(Request), 0);
   SendMessage(Connections[Index], @Reply, SizeOf(Reply), []);
   Result := True;

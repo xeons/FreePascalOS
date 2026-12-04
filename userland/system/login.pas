@@ -55,7 +55,14 @@ uses
   Util.Input,
   Util.Logins,
   Util.Messages,
-  Util.Passwords;
+  Util.Passwords,
+  Sys.LogRecords,
+  Sys.Logging;
+
+const
+  { The login source's events in the Security channel. }
+  LoginEventLoggedOn = 1;
+  LoginEventRefused = 2;
 
 const
   Usage = 'Usage: login [-a] [-f USER] [-e PROGRAM]'#10 +
@@ -149,6 +156,8 @@ begin
     ForgetPassword(Password);
     if Right then
       Exit(True);
+    LogToChannel(ChannelSecurity, 'login', SeverityWarning, LoginEventRefused, 'log-on refused for ' + Name,
+      ['User', Name]);
     PrintStringLine('Login incorrect');
     FlushStream(StandardOutput);
     SleepMilliseconds(PauseAfterWrongMilliseconds);
@@ -214,5 +223,7 @@ begin
     Fail(StatusNobodyLoggedIn, 'only root may log users in');
   if not ChooseAccount(Account) then
     Halt(StatusNobodyLoggedIn);
+  LogToChannel(ChannelSecurity, 'login', SeverityNotice, LoginEventLoggedOn, Account.Name + ' logged on',
+    ['User', Account.Name]);
   Halt(RunUserProgram(Account));
 end.

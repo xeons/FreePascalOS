@@ -89,7 +89,8 @@ procedure SubmitLogRecord(const LogRecord: TLogRecord);
 { Sends what is queued if the service takes it now; True when nothing
   is left. }
 function DeliverQueuedLog: Boolean;
-{ Keeps trying for up to Milliseconds; True when everything went. }
+{ Keeps trying for up to Milliseconds while the service runs but is busy
+  (not when it does not run); True when everything went. }
 function FlushLog(Milliseconds: LongWord): Boolean;
 { Records waiting in the queue. }
 function QueuedLogRecordCount: LongInt;
@@ -128,6 +129,8 @@ var
   Queue: array of TBytes;
   QueueBytes: LongInt = 0;
   DroppedCount: QWord = 0;
+  { The last attempt found no service at all (not a busy one). }
+  ServiceMissing: Boolean = False;
   NextAttempt: QWord = 0;
 
 { --- The queue (QueueLock held) ------------------------------------------------- }
@@ -189,6 +192,7 @@ begin
   if Now < NextAttempt then
     Exit(False);
   Channel := ConnectPort(PChar(LogPortName));
+  ServiceMissing := Channel = -ErrorNotFound;
   if Channel < 0 then
   begin
     Channel := -1;
@@ -399,7 +403,8 @@ begin
     finally
       ReleaseLock(QueueLock);
     end;
-    if Result or (UptimeMilliseconds >= Deadline) then
+    { Waiting helps a busy service, not one that does not run. }
+    if Result or ServiceMissing or (UptimeMilliseconds >= Deadline) then
       Exit;
     SleepMilliseconds(20);
   until False;

@@ -83,7 +83,10 @@ uses
   Windowing.HandleWatches,
   Windowing.ScreenLock,
   Windowing.LockSettings,
-  Session.Report;
+  Session.Report,
+  Sys.LogRecords,
+  Sys.Logging,
+  Session.Events;
 
 constructor TScreenLock.Create(Session: TUserSession);
 begin
@@ -148,12 +151,16 @@ begin
   if not Result then
   begin
     Say('unlock refused for ' + FSession.UserName);
+    LogToChannel(ChannelSecurity, 'session', SeverityWarning, SessionEventUnlockRefused,
+      'unlocking the screen refused for ' + FSession.UserName, ['User', FSession.UserName]);
     Exit;
   end;
   FWindow.Hide;
   LockScreen(False);
   FLocked := False;
   Say('screen unlocked by ' + FSession.UserName);
+  LogToChannel(ChannelSecurity, 'session', SeverityInfo, SessionEventUnlocked,
+    'the screen was unlocked by ' + FSession.UserName, ['User', FSession.UserName]);
 end;
 
 procedure TScreenLock.Release;

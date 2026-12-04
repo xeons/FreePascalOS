@@ -24,8 +24,10 @@
   else (Services.Manager) and, as text comes, adds it to the service's
   log file (LOGDIRECTORY/NAME.log, unchanged: the tests read it) and
   hands each line to the log service (Sys.Logging) as a record of the
-  System channel with the service's name as its source: information
-  from the standard output, a warning from the error output. The record
+  System channel with the service's name as its source: an error or a
+  warning when the line says so (error, failed, cannot; warning,
+  refused, denied), else information from the standard output and a
+  notice from the error output. The record
   is about the service's process, its user and session, not the
   manager's (LogRecordFlagForwarded, which only root may send).
 
@@ -150,6 +152,24 @@ begin
       Relays[Index].ProcessId := ProcessId;
 end;
 
+{ What a line says of itself; else information (the standard output) or
+  a notice (the error output, where some programs write everything). }
+function SeverityOfLine(const Line: string; FromErrorOutput: Boolean): TLogSeverity;
+var
+  Lower: string;
+begin
+  Lower := LowerCase(Line);
+  if (Pos('error', Lower) > 0) or (Pos('failed', Lower) > 0) or (Pos('cannot', Lower) > 0) or
+     (Pos('could not', Lower) > 0) then
+    Result := SeverityError
+  else if (Pos('warning', Lower) > 0) or (Pos('refused', Lower) > 0) or (Pos('denied', Lower) > 0) then
+    Result := SeverityWarning
+  else if FromErrorOutput then
+    Result := SeverityNotice
+  else
+    Result := SeverityInfo;
+end;
+
 procedure ForwardLine(Relay: TOutputRelay; const Line: string);
 var
   LogRecord: TLogRecord;
@@ -157,10 +177,7 @@ var
 begin
   if Trim(Line) = '' then
     Exit;
-  if Relay.IsErrorOutput then
-    Severity := SeverityWarning
-  else
-    Severity := SeverityInfo;
+  Severity := SeverityOfLine(Line, Relay.IsErrorOutput);
   LogRecord := NewLogRecord(Relay.ServiceName, Line, Severity);
   LogRecord.Channel := ChannelSystem;
   LogRecord.Flags := LogRecordFlagForwarded;
