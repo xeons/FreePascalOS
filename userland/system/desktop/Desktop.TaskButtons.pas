@@ -71,6 +71,8 @@ type
     ProgressState: LongWord;
     ProgressValue: LongInt;
     OverlayName: string;
+    { The icon's size, logical units (Desktop.TaskbarMetrics). }
+    IconSize: LongInt;
   end;
 
   TTaskButton = class;
@@ -155,8 +157,10 @@ uses
 
 const
   { Logical units. }
-  IconSize = 16;
+  DefaultIconSize = 16;
   Spacing = 4;
+  { A large icon's room before it in a captioned button. }
+  LargeSpacing = 8;
   { How far the pointer goes before a press becomes a drag. }
   DragDistance = 6;
 
@@ -172,7 +176,8 @@ begin
     (First.ProgramIndex = Second.ProgramIndex) and (First.WindowCount = Second.WindowCount) and
     (First.Active = Second.Active) and (First.Minimized = Second.Minimized) and
     (First.Attention = Second.Attention) and (First.ProgressState = Second.ProgressState) and
-    (First.ProgressValue = Second.ProgressValue) and (First.OverlayName = Second.OverlayName);
+    (First.ProgressValue = Second.ProgressValue) and (First.OverlayName = Second.OverlayName) and
+    (First.IconSize = Second.IconSize);
 end;
 
 procedure TTaskButton.ShowLook(const Look: TTaskButtonLook);
@@ -205,6 +210,7 @@ end;
 
 function TTaskButton.IconBox: TRectangle;
 var
+  Before: LongInt;
   Shift: LongInt;
   Side: LongInt;
   Height: LongInt;
@@ -214,10 +220,16 @@ begin
   Shift := 0;
   if (FLook.Active or FHeld) and not Theme.OutlinedLook then
     Shift := 1;
-  Side := Scaled(IconSize);
+  Side := FLook.IconSize;
+  if Side <= 0 then
+    Side := DefaultIconSize;
+  Before := Spacing;
+  if Side > DefaultIconSize then
+    Before := LargeSpacing;
+  Side := Scaled(Side);
   Height := RectangleHeight(PixelBounds);
   if FLook.Captioned then
-    Result := MakeRectangle(Scaled(Spacing) + Shift, (Height - Side) div 2 + Shift, Side, Side)
+    Result := MakeRectangle(Scaled(Before) + Shift, (Height - Side) div 2 + Shift, Side, Side)
   else
     Result := MakeRectangle((RectangleWidth(StackedFaceBox(MakeRectangle(0, 0, RectangleWidth(PixelBounds), Height),
       OutlinedStackCount)) - Side) div 2 + Shift, (Height - Side) div 2 + Shift, Side, Side);

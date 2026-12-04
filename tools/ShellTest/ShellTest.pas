@@ -47,6 +47,7 @@ begin
   CheckLayout;
   CheckOptions;
   CheckGeometry;
+  CheckMetrics;
   CheckArrangement;
   CheckOptionStore;
   CheckProgramMenus;

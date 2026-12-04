@@ -40,6 +40,11 @@ var
 function ClockText: string;
 { The widest text the clock shows in its format, for its room. }
 function WidestClockText: string;
+{ Today's date as the clock shows it under the time on a large taskbar:
+  D/M/YYYY beside a 24-hour clock, M/D/YYYY beside a 12-hour one. }
+function ClockDateText: string;
+{ The widest date the clock shows. }
+function WidestClockDateText: string;
 
 implementation
 
@@ -63,6 +68,22 @@ begin
     Result := Format('%d:%.2d AM', [Hour, Local.DateTime.Minute])
   else
     Result := Format('%d:%.2d PM', [Hour, Local.DateTime.Minute]);
+end;
+
+function ClockDateText: string;
+var
+  Local: TLocalTime;
+begin
+  DecodeLocalTime(CurrentTime, Local);
+  if ClockFormat = ClockTwentyFourHours then
+    Result := Format('%d/%d/%d', [Local.DateTime.Day, Local.DateTime.Month, Local.DateTime.Year])
+  else
+    Result := Format('%d/%d/%d', [Local.DateTime.Month, Local.DateTime.Day, Local.DateTime.Year]);
+end;
+
+function WidestClockDateText: string;
+begin
+  Result := '00/00/0000';
 end;
 
 function WidestClockText: string;

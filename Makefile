@@ -1504,7 +1504,8 @@ SHELL_TEST_SOURCES := $(wildcard tools/ShellTest/*.pas) tools/SettingsTest/Setti
 	userland/system/displayserver/Server.DesktopRules.pas userland/system/displayserver/Server.SnapGeometry.pas \
 	userland/system/displayserver/Server.ShakeDetector.pas userland/system/desktop/Desktop.TaskbarOptions.pas \
 	userland/system/desktop/Desktop.TaskGroups.pas userland/system/desktop/Desktop.TaskLayout.pas \
-	userland/system/desktop/Desktop.TaskbarGeometry.pas userland/system/desktop/Desktop.WindowArrangement.pas \
+	userland/system/desktop/Desktop.TaskbarGeometry.pas userland/system/desktop/Desktop.TaskbarMetrics.pas \
+	userland/system/desktop/Desktop.WindowArrangement.pas \
 	userland/system/desktop/Desktop.TaskbarOptionStore.pas userland/system/desktop/Desktop.ProgramMenuRows.pas \
 	userland/lib/drawing/Drawing.Rectangles.pas $(SETTINGS_TEST_SOURCES)
 

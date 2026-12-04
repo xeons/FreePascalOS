@@ -38,12 +38,8 @@ uses
   Desktop.TaskbarOptions;
 
 const
-  { Logical units: a row's height, a column's width (small icons and
-    not), what stays on the display of a hidden taskbar. }
-  RowThickness = 30;
-  SmallRowThickness = 24;
-  ColumnThickness = 64;
-  SmallColumnThickness = 48;
+  { Logical units: what stays on the display of a hidden taskbar (a
+    row's height and a column's width are Desktop.TaskbarMetrics'). }
   HiddenSliver = 2;
 
 { How thick the taskbar is with Options. }
@@ -63,19 +59,18 @@ function RowsForThickness(const Options: TTaskbarOptions; Size: LongInt): LongIn
 
 implementation
 
+uses
+  Desktop.TaskbarMetrics;
+
 function UnitThickness(const Options: TTaskbarOptions): LongInt;
+var
+  Metrics: TTaskbarMetrics;
 begin
+  Metrics := TaskbarMetricsFor(Options.SmallIcons);
   if IsHorizontal(Options.Edge) then
-  begin
-    if Options.SmallIcons then
-      Result := SmallRowThickness
-    else
-      Result := RowThickness;
-  end
-  else if Options.SmallIcons then
-    Result := SmallColumnThickness
+    Result := Metrics.RowThickness
   else
-    Result := ColumnThickness;
+    Result := Metrics.ColumnThickness;
 end;
 
 function TaskbarThickness(const Options: TTaskbarOptions): LongInt;

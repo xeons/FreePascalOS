@@ -28,7 +28,8 @@
   act when let go over them (close asks the program, maximize toggles,
   minimize hides the window as minimized: Server.WindowStates). The title button under the pointer looks hot, and
   pressed while held (Server.TitleButtons); a double click on a title
-  bar maximizes the window or restores it (Server.DoubleClicks). A
+  bar maximizes the window or restores it, one on its top or bottom
+  border stretches it to the work area's height (Server.DoubleClicks). A
   window dropped on another screen takes its scale. Keys go to the
   active window, but for the shell's keys for the whole desktop
   (Server.Hotkeys); Alt+F4 asks it to close. Pointer events carry the
@@ -125,6 +126,7 @@ uses
   Server.Hotkeys,
   Server.DataDrag,
   Server.Snapping,
+  Server.SnapGeometry,
   Server.Shaking,
   Server.Shell,
   Server.WindowSettings,
@@ -689,7 +691,17 @@ begin
   end;
   if not Pressed or (Button <> ButtonLeft) then
     Exit;
-  if Area <> HitTitle then
+  if Area in [HitTop, HitBottom] then
+  begin
+    { A double click on the top or bottom border stretches the window to
+      the work area's height. }
+    if FramePressIsDoubleClick(Window, Ord(Area), PointerX, PointerY, Time) and
+       ((Window.Flags and WindowResizable) <> 0) and not Window.Maximized then
+      SnapWindow(Window, SnapVertical)
+    else
+      StartDrag(Window, Area);
+  end
+  else if Area <> HitTitle then
   begin
     TitlePressIsDoubleClick(nil, PointerX, PointerY, Time);
     StartDrag(Window, Area);

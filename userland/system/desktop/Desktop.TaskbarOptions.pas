@@ -23,7 +23,8 @@
 
     Locked              the taskbar cannot be moved or resized
     AutoHide            it slides away until the pointer reaches its edge
-    SmallIcons          a thinner taskbar with smaller buttons
+    SmallIcons          small taskbar buttons: a 30-unit taskbar with 16-unit
+                        icons instead of 40 and 32 (Desktop.TaskbarMetrics)
     Edge                the display edge it runs along: bottom, top,
                         left or right
     Rows                how many rows of buttons (1 to MaximumRows)

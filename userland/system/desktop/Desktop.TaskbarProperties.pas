@@ -18,7 +18,7 @@
 
 {
   The taskbar's properties (its menu's Properties): lock the taskbar,
-  hide it by itself, small icons, its place on the display, how buttons
+  hide it by itself, small taskbar buttons, its place on the display, how buttons
   combine, peeking, the windows of every virtual desktop or of the one
   shown, the desktops' switcher and how many desktops, up to two more
   clocks (a time zone and a label each) and the notification area's
@@ -137,7 +137,7 @@ begin
   Inc(Top, RowHeight);
   FAutoHide := AddCheck('A&uto-hide the taskbar', Top);
   Inc(Top, RowHeight);
-  FSmall := AddCheck('Use s&mall icons', Top);
+  FSmall := AddCheck('Use s&mall taskbar buttons', Top);
   Inc(Top, RowHeight + 4);
   FEdge := AddChoice('Taskbar &location on screen:', Top, ['Bottom', 'Top', 'Left', 'Right']);
   Inc(Top, RowHeight + 6);
