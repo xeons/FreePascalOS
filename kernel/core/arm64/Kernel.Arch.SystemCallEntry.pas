@@ -60,7 +60,8 @@ implementation
 
 uses
   Kernel.Arch.Cpu,
-  Kernel.Processors;
+  Kernel.Processors,
+  Kernel.ProcessorTime;
 
 const
   NumberRegister = 8;
@@ -112,10 +113,13 @@ end;
 
 procedure DispatchSystemCall(Frame: PTrapFrame);
 begin
+  { Timed while the tick is deferred (Kernel.ProcessorTime). }
+  NoteKernelEntryFromUser;
   EnableInterrupts;
   if Assigned(RegisteredHandler) then
     RegisteredHandler(Frame);
   DisableInterrupts;
+  NoteReturnToUser;
 end;
 
 end.

@@ -77,6 +77,7 @@ uses
   Kernel.Arch.UserMode,
   Kernel.PriorityLevel,
   Kernel.Panic,
+  Kernel.ProcessorTime,
   Debug.Output;
 
 type
@@ -171,7 +172,12 @@ end;
 procedure DispatchInterrupt(Frame: PTrapFrame);
 var
   Vector: Byte;
+  FromUserMode: Boolean;
 begin
+  { Timed while the tick is deferred (Kernel.ProcessorTime). }
+  FromUserMode := ArchFrameIsFromUserMode(Frame);
+  if FromUserMode then
+    NoteKernelEntryFromUser;
   Vector := TrapFrameVector(Frame);
   if IsProcessorException(Vector) then
     HandleProcessorException(Frame)
@@ -180,6 +186,8 @@ begin
 
   if ArchFrameIsFromUserMode(Frame) and Assigned(UserModeReturnHook) then
     UserModeReturnHook(Frame);
+  if ArchFrameIsFromUserMode(Frame) then
+    NoteReturnToUser;
 end;
 
 end.

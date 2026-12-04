@@ -370,6 +370,15 @@ begin
   { Another thread runs: a deferred tick starts again (the next dispatch
     defers it anew if that one runs alone). }
   ResumeClockTick(PreviousThread);
+  { The last clock interrupt's sample (user mode or not) was of the
+    thread switched away from, or of the idle loop: the ticks a deferral
+    skips are charged to the mode it says, and a newcomer that runs
+    alone has its tick deferred at once (below), before any clock
+    interrupt samples it. Until one does, the sample is what the
+    newcomer runs: its program for a user thread, the kernel for a
+    kernel thread. (A busy loop after a wait was charged as kernel time
+    by the idle loop's sample.) }
+  Processor^.LastTickInUserMode := NextThread^.SchedulingGroup <> nil;
   { The tick stopped while the processor idled (Kernel.Clock). }
   if (PreviousThread = Processor^.IdleThread) and (NextThread <> PreviousThread) then
     RestartClockTick

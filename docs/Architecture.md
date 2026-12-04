@@ -1279,7 +1279,21 @@ them between processors and changing their priorities.
   once (`DeferOrResumeClockTickLocked` in `SwitchToThread`), so a
   thread waking now and then beside a busy one costs the busy one no
   tick (it used to cost one each time: a processor spinning beside a
-  service polling every 50 ms took 20 ticks a second). The kernel self
+  service polling every 50 ms took 20 ticks a second). The ticks a
+  deferral skips are split between user mode and the kernel by time:
+  while the tick is deferred, the running thread's crossings (system
+  calls, interrupts and exceptions from user mode, and the returns) are
+  timed on its processor (`NoteKernelEntryFromUser`, `NoteReturnToUser`,
+  `ChargeDeferredTicks` in Kernel.ProcessorTime), and the residual tick,
+  a resume and a reading of the times split the skipped ticks in that
+  proportion; outside a deferral a crossing costs one look at a field.
+  They used to go whole to the mode the last clock interrupt had found,
+  and that one could be the idle loop's (a thread deferred at once as it
+  was switched to was never sampled) or a moment the program was being
+  loaded: usagetest's one-second busy loop was charged as kernel time
+  now and then under TCG. With no crossing timed the last sample still
+  decides, and a switch makes it the newcomer's (its program for a user
+  thread, the kernel for a kernel thread). The kernel self
   test runs such a waker on the spinner's processor (25 sleeps and 10
   kernel timers set there, all checked for lateness) and allows at most
   10 ticks for its 35 wake-ups. An

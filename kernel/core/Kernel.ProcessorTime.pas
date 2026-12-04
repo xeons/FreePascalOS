@@ -36,6 +36,16 @@
   found the thread), since timing every system call and interrupt would
   cost every one of them something; the exact run time is split in the
   ticks' proportion (SplitRunTime).
+
+  A thread running alone has its tick deferred (dynamic tick,
+  Kernel.Clock) and is not sampled for up to a second; the ticks skipped
+  are charged afterwards. Then, and only then, its crossings between
+  user mode and the kernel are timed (NoteKernelEntryFromUser,
+  NoteReturnToUser: system calls, interrupts and exceptions), and the
+  skipped ticks are split by those times (ChargeDeferredTicks). One
+  sample for the whole span charged a busy loop as kernel time when the
+  last clock interrupt before it had found the kernel (the idle loop, a
+  program being loaded).
 }
 unit Kernel.ProcessorTime;
 
@@ -65,6 +75,19 @@ procedure StartProcessorTime(Processor: PProcessor; Now: QWord);
   in the kernel. }
 procedure ChargeClockTicks(Thread: PThreadControlBlock; Ticks: QWord; InUserMode: Boolean);
 
+{ The tick of Processor (the executing one) is deferred from Now: its
+  running thread's crossings are timed from here, in the kernel. }
+procedure StartDeferredSplit(Processor: PProcessor; Now: QWord);
+{ The running thread crosses into the kernel from user mode, or back.
+  Cheap unless the executing processor's tick is deferred. }
+procedure NoteKernelEntryFromUser;
+procedure NoteReturnToUser;
+{ Charges Ticks a deferral of Processor's tick skipped to Thread, split
+  between user mode and the kernel as its crossings were timed (the last
+  clock interrupt's sample if none were), and times afresh from Now.
+  The executing processor, in the kernel, interrupts disabled. }
+procedure ChargeDeferredTicks(Processor: PProcessor; Thread: PThreadControlBlock; Ticks, Now: QWord);
+
 { Thread's times so far, the run going on now included. }
 procedure GetThreadTimes(Thread: PThreadControlBlock; out Times: TThreadTimes);
 procedure AddThreadTimes(var Total: TThreadTimes; const Times: TThreadTimes);
@@ -79,6 +102,7 @@ procedure GetProcessorTimes(Index: LongWord; out BusyNanoseconds, IdleNanosecond
 implementation
 
 uses
+  Kernel.Arch.Cpu,
   Kernel.PriorityLevel,
   Kernel.Clock,
   Kernel.ReadyQueues,
@@ -126,13 +150,95 @@ begin
     Thread^.KernelTicks := Thread^.KernelTicks + Ticks;
 end;
 
+procedure StartDeferredSplit(Processor: PProcessor; Now: QWord);
+begin
+  Processor^.DeferredSplitMark := Now;
+  Processor^.DeferredUserNanoseconds := 0;
+  Processor^.DeferredKernelNanoseconds := 0;
+  Processor^.DeferredInUserMode := False;
+end;
+
+{ Ends the stretch since the mark in the mode it was in. }
+procedure CloseDeferredStretch(Processor: PProcessor; Now: QWord);
+var
+  Stretch: QWord;
+begin
+  Stretch := ElapsedSince(Processor^.DeferredSplitMark, Now);
+  Processor^.DeferredSplitMark := Now;
+  if Processor^.DeferredInUserMode then
+    Processor^.DeferredUserNanoseconds := Processor^.DeferredUserNanoseconds + Stretch
+  else
+    Processor^.DeferredKernelNanoseconds := Processor^.DeferredKernelNanoseconds + Stretch;
+end;
+
+procedure NoteCrossing(ToUserMode: Boolean);
+var
+  WereEnabled: Boolean;
+  Processor: PProcessor;
+begin
+  WereEnabled := SaveAndDisableInterrupts;
+  Processor := CurrentProcessor;
+  if Processor^.TickDeferredUntil <> 0 then
+  begin
+    { An entry from user mode ends a stretch in user mode, whatever the
+      last note said (a thread starts its program without one). }
+    Processor^.DeferredInUserMode := not ToUserMode;
+    CloseDeferredStretch(Processor, ClockNanoseconds);
+    Processor^.DeferredInUserMode := ToUserMode;
+  end;
+  RestoreInterrupts(WereEnabled);
+end;
+
+procedure NoteKernelEntryFromUser;
+begin
+  NoteCrossing(False);
+end;
+
+procedure NoteReturnToUser;
+begin
+  NoteCrossing(True);
+end;
+
+{ Ticks divided as User to Kernel; Fallback when nothing was timed. }
+procedure SplitTicks(Ticks, User, Kernel: QWord; Fallback: Boolean; out UserTicks: QWord);
+begin
+  if User + Kernel = 0 then
+  begin
+    if Fallback then
+      UserTicks := Ticks
+    else
+      UserTicks := 0;
+  end
+  else
+    UserTicks := (Ticks * User + (User + Kernel) div 2) div (User + Kernel);
+  if UserTicks > Ticks then
+    UserTicks := Ticks;
+end;
+
+procedure ChargeDeferredTicks(Processor: PProcessor; Thread: PThreadControlBlock; Ticks, Now: QWord);
+var
+  UserTicks: QWord;
+begin
+  { The executing processor is in the kernel now. }
+  CloseDeferredStretch(Processor, Now);
+  SplitTicks(Ticks, Processor^.DeferredUserNanoseconds, Processor^.DeferredKernelNanoseconds,
+    Processor^.LastTickInUserMode, UserTicks);
+  if UserTicks > 0 then
+    ChargeClockTicks(Thread, UserTicks, True);
+  if Ticks > UserTicks then
+    ChargeClockTicks(Thread, Ticks - UserTicks, False);
+  StartDeferredSplit(Processor, Now);
+end;
+
 procedure GetThreadTimes(Thread: PThreadControlBlock; out Times: TThreadTimes);
 var
   PreviousLevel: TPriorityLevel;
   Processor: PProcessor;
   Now: QWord;
   Pending: QWord;
-  PendingInUserMode: Boolean;
+  PendingUser: QWord;
+  PendingKernel: QWord;
+  PendingUserTicks: QWord;
 begin
   { The processor it ran on last charges it when it switches away, and
     knows since when it runs if it still does. }
@@ -148,7 +254,7 @@ begin
   Now := ClockNanoseconds;
   Times.RunNanoseconds := Thread^.RunNanoseconds;
   Pending := 0;
-  PendingInUserMode := False;
+  PendingUserTicks := 0;
   if (Thread^.State = ThreadStateRunning) and (Processor^.RunningThread = Thread) then
   begin
     Times.RunNanoseconds := Times.RunNanoseconds + ElapsedSince(Processor^.RunningSince, Now);
@@ -159,16 +265,22 @@ begin
        (Now >= Processor^.NextTickTime) then
     begin
       Pending := (Now - Processor^.NextTickTime) div NanosecondsPerTick + 1;
-      PendingInUserMode := Processor^.LastTickInUserMode;
+      { Split as they will be (ChargeDeferredTicks), the stretch going
+        on counted in the mode it is in. }
+      PendingUser := Processor^.DeferredUserNanoseconds;
+      PendingKernel := Processor^.DeferredKernelNanoseconds;
+      if Processor^.DeferredInUserMode then
+        PendingUser := PendingUser + ElapsedSince(Processor^.DeferredSplitMark, Now)
+      else
+        PendingKernel := PendingKernel + ElapsedSince(Processor^.DeferredSplitMark, Now);
+      SplitTicks(Pending, PendingUser, PendingKernel, Processor^.LastTickInUserMode, PendingUserTicks);
     end;
   end;
   UnlockProcessorAndLower(Processor, PreviousLevel);
   Times.UserTicks := Thread^.UserTicks;
   Times.KernelTicks := Thread^.KernelTicks;
-  if PendingInUserMode then
-    Times.UserTicks := Times.UserTicks + Pending
-  else
-    Times.KernelTicks := Times.KernelTicks + Pending;
+  Times.UserTicks := Times.UserTicks + PendingUserTicks;
+  Times.KernelTicks := Times.KernelTicks + (Pending - PendingUserTicks);
 end;
 
 procedure AddThreadTimes(var Total: TThreadTimes; const Times: TThreadTimes);

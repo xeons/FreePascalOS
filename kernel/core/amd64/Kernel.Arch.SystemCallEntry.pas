@@ -70,7 +70,8 @@ uses
   Kernel.Arch.Cpu,
   Kernel.Arch.DescriptorTables,
   Kernel.Arch.ProcessorBlock,
-  Kernel.Processors;
+  Kernel.Processors,
+  Kernel.ProcessorTime;
 
 const
   MsrStar = $C0000081;
@@ -91,7 +92,10 @@ var
 
 procedure DispatchSystemCall(Frame: PTrapFrame);
 begin
+  { Timed while the tick is deferred (Kernel.ProcessorTime). }
+  NoteKernelEntryFromUser;
   RegisteredHandler(Frame);
+  NoteReturnToUser;
 end;
 
 procedure SystemCallEntry; assembler; nostackframe;

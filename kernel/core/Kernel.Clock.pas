@@ -270,8 +270,11 @@ end;
   None while the processor idles: its tick stops (or stays stopped)
   instead. }
 function TakeElapsedTicks(Processor: PProcessor; Now: QWord): QWord;
+var
+  EndsDeferral: Boolean;
 begin
   Result := 0;
+  EndsDeferral := False;
   if StopsTickWhenIdle and (Processor^.RunningThread = Processor^.IdleThread) then
   begin
     Processor^.NextTickTime := NeverDue;
@@ -292,12 +295,21 @@ begin
     if Now < Processor^.TickDeferredUntil then
       Exit;
     Processor^.TickDeferredUntil := 0;
+    EndsDeferral := True;
   end;
   if Now >= Processor^.NextTickTime then
   begin
     { Normally one; more if the interrupt came late. }
     Result := (Now - Processor^.NextTickTime) div NanosecondsPerTick + 1;
     Processor^.NextTickTime := Processor^.NextTickTime + Result * NanosecondsPerTick;
+    { The residual tick: the ticks the deferral skipped are split as its
+      crossings were timed; this one is sampled where it found the
+      processor, as every tick is. }
+    if EndsDeferral and (Result > 1) then
+    begin
+      ChargeDeferredTicks(Processor, Processor^.RunningThread, Result - 1, Now);
+      Result := 1;
+    end;
   end;
 end;
 
@@ -399,6 +411,7 @@ begin
     Now := ClockNanoseconds;
     Processor^.TickDeferredUntil := Now + ResidualTickNanoseconds;
     Inc(Processor^.TickDeferralCount);
+    StartDeferredSplit(Processor, Now);
     Deadline := NextClockDeadline(Processor, Now);
     PostponeClockInterruptTo(Processor, Deadline, Now);
   end;
@@ -426,7 +439,7 @@ begin
       if (Thread <> nil) and (Now >= Processor^.NextTickTime) then
       begin
         Skipped := (Now - Processor^.NextTickTime) div NanosecondsPerTick + 1;
-        ChargeClockTicks(PThreadControlBlock(Thread), Skipped, Processor^.LastTickInUserMode);
+        ChargeDeferredTicks(Processor, PThreadControlBlock(Thread), Skipped, Now);
       end;
       Processor^.NextTickTime := Now + NanosecondsPerTick;
     end;

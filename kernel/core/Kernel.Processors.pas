@@ -97,8 +97,18 @@ type
     { How often the tick was deferred so. }
     TickDeferralCount: QWord;
     { Whether the last clock interrupt found the processor in user mode:
-      the ticks a deferral skipped are charged to that mode. }
+      the ticks a deferral skipped are charged to that mode when the
+      deferral timed no crossings (below). }
     LastTickInUserMode: Boolean;
+    { While the tick is deferred, the running thread's crossings between
+      user mode and the kernel are timed (Kernel.ProcessorTime): since
+      when it is in the mode it is in (DeferredSplitMark,
+      DeferredInUserMode) and how long it spent in each so far. The
+      ticks the deferral skips are split by these times. }
+    DeferredSplitMark: QWord;
+    DeferredUserNanoseconds: QWord;
+    DeferredKernelNanoseconds: QWord;
+    DeferredInUserMode: Boolean;
     { How many clock interrupts it took (its tick stops while it idles,
       so an idle processor takes few), and how often it entered each of
       the idle states (Kernel.IdleStates). }
