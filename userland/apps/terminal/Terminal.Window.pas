@@ -70,7 +70,7 @@ type
     constructor Create(Left, Top, Rows, Columns: LongInt);
     destructor Destroy; override;
     { Starts ShellPath on a new pseudo-terminal; False if it could not. }
-    function StartShell(const ShellPath: string): Boolean;
+    function StartShell(const ShellPath: string; const Arguments: array of string): Boolean;
   end;
 
 implementation
@@ -128,13 +128,13 @@ begin
   inherited Destroy;
 end;
 
-function TTerminalWindow.StartShell(const ShellPath: string): Boolean;
+function TTerminalWindow.StartShell(const ShellPath: string; const Arguments: array of string): Boolean;
 var
   Error: LongInt;
   CellWidth: LongInt;
   CellHeight: LongInt;
 begin
-  Error := FSession.Start(ShellPath, FView.Emulator.Screen.Rows, FView.Emulator.Screen.Columns);
+  Error := FSession.Start(ShellPath, Arguments, FView.Emulator.Screen.Rows, FView.Emulator.Screen.Columns);
   Result := Error = 0;
   FView.CellSize(CellWidth, CellHeight);
   if Result then
