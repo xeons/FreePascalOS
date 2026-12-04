@@ -244,7 +244,8 @@ begin
   else
     Result := AnswerNoDebugger;
   Thread^.Debug.IsHeld := False;
-  Thread^.Debug.AlertedForHold := False;
+  { AlertedForHold stays: a hold's alert that came after the last wait
+    above is still pending, and its reason with it (ForgetHoldAlert). }
   ReleaseProcess(Process);
   LeaveReporting(Process);
   Thread^.Debug.UserFrame := SavedFrame;
@@ -261,18 +262,26 @@ end;
 { --- Holding at safe points ---------------------------------------------- }
 
 { Gives up the alert that brought the thread here for a hold, unless
-  something else it must act on alerted it too. }
+  something else it must act on alerted it too. The reason and the alert
+  go together, under the debug lock as they are given
+  (Processes.DebugPorts.AlertForHold): an alert left pending with its
+  reason forgotten would cut short the system call made again, and
+  ErrorInterrupted would reach the program. Elsewhere the alert alone
+  is cleared before a wait; the reason left set costs a look here. }
 procedure ForgetHoldAlert(Thread: PThread);
 var
   Process: PProcess;
+  PreviousLevel: TPriorityLevel;
 begin
   if not Thread^.Debug.AlertedForHold then
     Exit;
-  Thread^.Debug.AlertedForHold := False;
   Process := Thread^.Process;
+  PreviousLevel := AcquireDebugLock;
+  Thread^.Debug.AlertedForHold := False;
   if not Process^.TerminationRequested and not Process^.StopRequested and (Thread^.SuspendCount = 0) and
      not Thread^.ExitRequested and not Thread^.Posix.AlertedForSignal then
     ClearCurrentThreadAlert;
+  ReleaseDebugLock(PreviousLevel);
 end;
 
 function CurrentThreadMayBeHeld: Boolean;
@@ -358,7 +367,7 @@ begin
       WaitForEventWithOptions(Process^.Debug.ReleasedEvent, InfiniteTimeout, True);
   end;
   Thread^.Debug.IsHeld := False;
-  Thread^.Debug.AlertedForHold := False;
+  { AlertedForHold stays, as in ReportEvent. }
   Thread^.Debug.UserFrame := SavedFrame;
 end;
 

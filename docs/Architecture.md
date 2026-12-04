@@ -13092,7 +13092,14 @@ call or interrupt on its way back to the program
 (`HoldThreadForDebugger`, beside the stop and suspension holds) - until
 nothing holds the process. A system call the alert cut short runs again
 afterwards, as after a job control stop, and the alert is given up at
-the safe point, so it cuts nothing else short. A thread let go from a
+the safe point, so it cuts nothing else short. The alert's reason
+(`TThreadDebugState.AlertedForHold`) is what makes a call cut short run
+again, so the reason and the alert are given and given up together
+under the debug lock, and the reason is never dropped on its own: holds
+come one after another (every event and every break alerts all the
+threads), and an alert left pending after its reason was forgotten cut
+the call made again short and handed `ErrorInterrupted` to the program
+(a thread waiting for another to end saw it end). A thread let go from a
 suspension while its process is held waits again. Made-up events of an
 attach hold the process as well, each until it is continued. While a
 thread waits it is **held** (`TThreadDebugState.IsHeld`), and its user
@@ -13108,7 +13115,12 @@ A process being ended never waits for its debugger: its threads give up
 waiting for answers and holds, so ending a debuggee (or the debugger
 going away with `DebugPortEndOnClose`) never leaves it stuck. One spin
 lock (the debug lock) guards every port's queue and process list, the
-processes' ports and hold counts.
+processes' ports and hold counts, and the threads' hold alerts. An
+event a thread waits on is that thread's once it is continued: it may
+see the answer, free the entry and go on before `CallContinueDebugEvent`
+lets the lock go, so the call reads nothing of the entry after that
+(reading it afterwards freed it twice or released a hold of no process,
+a kernel panic in `ReleaseProcess` that stopped the IDE's debugger).
 
 **Memory.** Reads and writes go through the target's address space page
 by page (`ReadFromAddressSpacePartly`, `WriteIntoProcessCode`): a page
@@ -13147,7 +13159,13 @@ program then catches, a DR0 watchpoint, a breakpoint over its code with
 the program file left alone, an argument register read and changed, a
 single step with the trace flag gone after it, its end with the status
 the changed argument gave), a break of a busy program with its thread
-suspended and resumed and the program ended while attached, a running
+suspended and resumed and the program ended while attached, 25 breaks
+of a program blocked in a long sleep (each taken by that thread, the
+sleep going on after each), 25 breaks of a program that spins, sleeps
+and writes debug output without pause, half of them asked for while an
+output event is taken and not continued (each told once, the output
+going on between them, and its main thread's wait for another thread
+never cut short), a running
 program attached (made-up events, registers) and let go, and attaching
 itself refused; a coretest line checks that a user cannot attach root's
 program and root can attach its own.

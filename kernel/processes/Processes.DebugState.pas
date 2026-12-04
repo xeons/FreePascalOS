@@ -70,7 +70,8 @@ type
     { It told the port it started (or the attach did for it). }
     StartReported: Boolean;
     { It was alerted to come to a safe point and be held: the alert is
-      given up there, and a system call it cut short runs again. }
+      given up there, together with this (both under the debug lock),
+      and a system call it cut short runs again. }
     AlertedForHold: Boolean;
   end;
 
