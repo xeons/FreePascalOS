@@ -94,6 +94,7 @@ type
     FShortcutText: string;
     FEnabled: Boolean;
     FChecked: Boolean;
+    FIsDefault: Boolean;
     FIsSeparator: Boolean;
     FItems: TList;
     FTag: PtrInt;
@@ -135,6 +136,9 @@ type
     property ShortcutText: string read FShortcutText write FShortcutText;
     property Enabled: Boolean read FEnabled write FEnabled;
     property Checked: Boolean read FChecked write FChecked;
+    { The item a double click would choose (a context menu's Open):
+      drawn in bold. }
+    property IsDefault: Boolean read FIsDefault write FIsDefault;
     property IsSeparator: Boolean read FIsSeparator;
     { The items shown: those not hidden (Visible False), in order; what
       every menu, bar and accelerator goes by. }
@@ -314,6 +318,7 @@ uses
   Drawing.Colors,
   Drawing.Bevels,
   Drawing.Shapes,
+  Font.Faces,
   Drawing.SmoothShapes,
   Windowing.Theme,
   Windowing.Connection,
@@ -499,6 +504,15 @@ begin
     Result := 0;
 end;
 
+{ The face an item's text is drawn in: bold for the default item. }
+function MenuItemFace(Item: TMenuItem): PFontFace;
+begin
+  if Item.IsDefault then
+    Result := ControlBoldFace
+  else
+    Result := ControlFace;
+end;
+
 procedure MeasurePopupMenu(Menu: TMenuItem; out Width, Height: LongInt);
 var
   Index: LongInt;
@@ -512,7 +526,7 @@ begin
   for Index := 0 to Menu.Count - 1 do
   begin
     Height := Height + ItemHeightOf(Menu[Index]);
-    Measured := Unscaled(MnemonicTextWidth(ControlFace, Menu[Index].Text));
+    Measured := Unscaled(MnemonicTextWidth(MenuItemFace(Menu[Index]), Menu[Index].Text));
     if Measured > TextPart then
       TextPart := Measured;
     Measured := Unscaled(TextWidth(ControlFace, Menu[Index].ShortcutText));
@@ -754,14 +768,14 @@ begin
     if FMenu.ReadsRightToLeft then
     begin
       { Right to left: the text at the right, the shortcut at the left. }
-      DrawMnemonicTextInBox(Canvas, ControlFace, ReadingText(Item.Text), MakeRectangle(TextLeft, Row.Top,
+      DrawMnemonicTextInBox(Canvas, MenuItemFace(Item), ReadingText(Item.Text), MakeRectangle(TextLeft, Row.Top,
         Row.Right - TextLeft - Scaled(Theme.MenuArrowColumnWidth), RectangleHeight(Row)), AlignTextRight, TextColor);
       DrawTextInBox(Canvas, ControlFace, Item.ShortcutText, MakeRectangle(TextLeft, Row.Top,
         Row.Right - TextLeft, RectangleHeight(Row)), AlignTextLeft, TextColor);
     end
     else
     begin
-      DrawMnemonicTextInBox(Canvas, ControlFace, Item.Text, MakeRectangle(TextLeft, Row.Top,
+      DrawMnemonicTextInBox(Canvas, MenuItemFace(Item), Item.Text, MakeRectangle(TextLeft, Row.Top,
         Row.Right - TextLeft, RectangleHeight(Row)), AlignTextLeft, TextColor);
       DrawTextInBox(Canvas, ControlFace, Item.ShortcutText, MakeRectangle(Row.Left, Row.Top,
         RectangleWidth(Row) - Scaled(Theme.MenuArrowColumnWidth), RectangleHeight(Row)), AlignTextRight, TextColor);
