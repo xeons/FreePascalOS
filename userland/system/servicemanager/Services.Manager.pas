@@ -46,7 +46,9 @@ uses
   Abi.SystemCalls,
   Sys.Notifications,
   Sys.Objects,
+  Sys.Logging,
   Sys.Processes,
+  Services.OutputRelays,
   Services.Definitions,
   Services.Catalog,
   Services.Control,
@@ -54,8 +56,11 @@ uses
   Services.Supervisor,
   Services.Shutdown;
 
+const
+  LogRetryMilliseconds = 1000;
+
 type
-  TWaitSource = (SourceShutdown, SourceNotifications, SourcePort, SourceClient, SourceService);
+  TWaitSource = (SourceShutdown, SourceNotifications, SourcePort, SourceClient, SourceService, SourceOutput);
 
   TWaitList = record
     Handles: array[0..MaximumWaitHandles - 1] of Int64;
@@ -63,6 +68,7 @@ type
     { The client's position, or the service. }
     Clients: array[0..MaximumWaitHandles - 1] of LongInt;
     ProcessServices: array[0..MaximumWaitHandles - 1] of TService;
+    OutputRelays: array[0..MaximumWaitHandles - 1] of TOutputRelay;
     Count: LongInt;
   end;
 
@@ -75,6 +81,7 @@ begin
   List.Sources[List.Count] := Source;
   List.Clients[List.Count] := Client;
   List.ProcessServices[List.Count] := Service;
+  List.OutputRelays[List.Count] := nil;
   Inc(List.Count);
 end;
 
@@ -93,6 +100,21 @@ begin
   for Index := 0 to High(ServiceTable) do
     if ServiceTable[Index].HasProcess then
       AddToWaitList(List, ServiceTable[Index].ProcessHandle, SourceService, 0, ServiceTable[Index]);
+  for Index := 0 to High(Relays) do
+    if List.Count < MaximumWaitHandles then
+    begin
+      AddToWaitList(List, Relays[Index].ReadHandle, SourceOutput, 0, nil);
+      List.OutputRelays[List.Count - 1] := Relays[Index];
+    end;
+end;
+
+{ How long to wait: until the next deadline, and while records wait for
+  the log service, a second at most. }
+function WaitTimeout: Int64;
+begin
+  Result := MillisecondsToNextDeadline;
+  if (QueuedLogRecordCount > 0) and ((Result < 0) or (Result > LogRetryMilliseconds)) then
+    Result := LogRetryMilliseconds;
 end;
 
 procedure WantBootModeServices(const BootMode: string);
@@ -139,18 +161,25 @@ begin
     else
       StartWaitingServices;
     BuildWaitList(List, ShutdownEvent);
-    Ready := WaitForHandles(Slice(List.Handles, List.Count), MillisecondsToNextDeadline);
+    Ready := WaitForHandles(Slice(List.Handles, List.Count), WaitTimeout);
     if (Ready >= 0) and (Ready < List.Count) then
       case List.Sources[Ready] of
         SourceShutdown: BeginShutdown('the system is shutting down', EndReasonShutdown);
         SourceNotifications: ActOnNotifications;
         SourcePort: AcceptClients;
         SourceClient: ServeClient(List.Clients[Ready]);
-        SourceService: ServiceProcessEnded(List.ProcessServices[Ready]);
+        SourceService:
+          begin
+            DrainRelaysOf(List.ProcessServices[Ready].Definition.Name);
+            ServiceProcessEnded(List.ProcessServices[Ready]);
+          end;
+        SourceOutput: CarryOutput(List.OutputRelays[Ready]);
       end;
     HandleDeadlines;
+    DeliverQueuedLog;
   until False;
   Say('every service has stopped');
+  FlushLog(500);
 end;
 
 end.

@@ -809,6 +809,14 @@ CSS_PROGRAMS := $(addprefix $(USER_PROGRAM_OUTPUT)/,cssdump)
 $(CSS_PROGRAMS): EXTRA_PROGRAM_LIBRARIES := -lcss
 $(CSS_PROGRAMS): EXTRA_PROGRAM_UNITS := -Fu$(CSS_LIBRARY_OBJECTS)
 $(CSS_PROGRAMS): $(CSS_LIBRARY)
+# The log service keeps its journals through liblogging and its limits
+# and sources in the settings; the log command and logtest read it
+# through liblogging's client.
+LOGGING_PROGRAMS := $(addprefix $(USER_PROGRAM_OUTPUT)/,logservice log logtest)
+$(LOGGING_PROGRAMS): EXTRA_PROGRAM_LIBRARIES := -llogging -ljson -lconfiguration
+$(LOGGING_PROGRAMS): EXTRA_PROGRAM_UNITS := -Fu$(LOGGING_LIBRARY_OBJECTS) -Fu$(JSON_LIBRARY_OBJECTS) \
+	-Fu$(CONFIGURATION_LIBRARY_OBJECTS)
+$(LOGGING_PROGRAMS): $(LOGGING_LIBRARY) $(CONFIGURATION_LIBRARY)
 # jsonformat checks and prints JSON through libjson.
 JSON_PROGRAMS := $(addprefix $(USER_PROGRAM_OUTPUT)/,jsonformat)
 $(JSON_PROGRAMS): EXTRA_PROGRAM_LIBRARIES := -ljson

@@ -1504,7 +1504,7 @@ settings-test: $(SETTINGS_TEST)
 LOGGING_TEST := build/tools/LoggingTest
 LOGGING_TEST_SOURCES := tools/LoggingTest/LoggingTest.pas userland/lib/system/Sys.LogRecords.pas \
 	userland/lib/system/Sys.LogEncoding.pas userland/lib/cryptography/Crypto.Checksums.pas \
-	$(filter-out %/Logging.Client.pas %/Logging.Contents.pas, $(wildcard userland/lib/logging/*.pas)) \
+	$(filter-out %/Logging.Client.pas %/Logging.Contents.pas %/Logging.TimeRanges.pas, $(wildcard userland/lib/logging/*.pas)) \
 	$(wildcard userland/lib/json/*.pas)
 
 $(LOGGING_TEST): $(LOGGING_TEST_SOURCES)

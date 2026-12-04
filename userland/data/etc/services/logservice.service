@@ -1,0 +1,14 @@
+# The log service: keeps the kernel's log, the services' output and what
+# programs log (Sys.Logging) in the channels System, Security,
+# Application and Setup, as journals in /var/log/journal, and answers
+# the log command and the Log Viewer. Nothing needs it: records written
+# before it is ready wait in their writers.
+description   = The system's log
+program       = /bin/logservice
+modes         = text graphical
+ready         = notify
+ready-timeout = 15
+restart       = always
+restart-limit = 5
+restart-delay = 1
+stop-timeout  = 5

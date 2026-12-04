@@ -46,7 +46,8 @@ uses
   Logging.Filters,
   Logging.Journal,
   Logging.Export,
-  Logging.Client;
+  Logging.Client,
+  Logging.TimeRanges;
 
 implementation
 

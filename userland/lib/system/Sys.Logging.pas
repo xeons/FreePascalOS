@@ -98,15 +98,22 @@ const
   QueueRecordLimit = 1024;
   QueueByteLimit = 512 * 1024;
   SpoolDirectory = '/var/log/spool';
+  { Names another spool folder (a second service in a test). }
+  LogSpoolVariable = 'LOG_SPOOL_DIRECTORY';
+  { 'LSPL': the start of a spool file. }
+  SpoolMagic = $4C50534C;
 
 implementation
 
 uses
   SysUtils,
   Abi.SystemCalls,
+  Sys.Environment,
   Sys.Errors,
   Sys.Files,
+  Sys.Kernel,
   Sys.Locks,
+  Sys.LogEncoding,
   Sys.LogProtocol,
   Sys.Objects,
   Sys.Processes,
@@ -121,7 +128,6 @@ var
   Queue: array of TBytes;
   QueueBytes: LongInt = 0;
   DroppedCount: QWord = 0;
-  Connection: Int64 = -1;
   NextAttempt: QWord = 0;
 
 { --- The queue (QueueLock held) ------------------------------------------------- }
@@ -170,36 +176,48 @@ begin
   DroppedCount := 0;
 end;
 
-function Connected: Boolean;
+{ A connection for one delivery: the service learns from the kernel who
+  connected, so every batch is attested as the process is when it is
+  sent. Connections are not kept, so the service holds none for
+  programs that log now and then. }
+function ConnectToService(out Channel: Int64): Boolean;
 var
   Now: QWord;
 begin
-  if Connection >= 0 then
-    Exit(True);
   Now := UptimeMilliseconds;
+  Channel := -1;
   if Now < NextAttempt then
     Exit(False);
-  Connection := ConnectPort(PChar(LogPortName));
-  if Connection < 0 then
+  Channel := ConnectPort(PChar(LogPortName));
+  if Channel < 0 then
   begin
-    Connection := -1;
+    Channel := -1;
     NextAttempt := Now + RetryMilliseconds;
     Exit(False);
   end;
   Result := True;
 end;
 
-procedure Disconnect;
-begin
-  if Connection >= 0 then
-    CloseHandle(Connection);
-  Connection := -1;
-  NextAttempt := UptimeMilliseconds + RetryMilliseconds;
-end;
+procedure SendQueuedOn(Channel: Int64); forward;
 
 { Sends queued records, as many to a message as fit, until the queue is
   empty or the service cannot take more now. }
 procedure SendQueued;
+var
+  Channel: Int64;
+begin
+  if Length(Queue) = 0 then
+    Exit;
+  if not ConnectToService(Channel) then
+    Exit;
+  try
+    SendQueuedOn(Channel);
+  finally
+    CloseHandle(Channel);
+  end;
+end;
+
+procedure SendQueuedOn(Channel: Int64);
 var
   Message: array of Byte;
   Header: PLogMessageHeader;
@@ -209,10 +227,6 @@ var
   Error: LongInt;
   Index: LongInt;
 begin
-  if Length(Queue) = 0 then
-    Exit;
-  if not Connected then
-    Exit;
   NoteDropped;
   SetLength(Message, LogMessageCapacity);
   while Length(Queue) > 0 do
@@ -238,12 +252,11 @@ begin
     Header^.Status := 0;
     Header^.Count := Taken;
     Header^.Flags := 0;
-    Error := Sys.Objects.SendMessage(Connection, @Message[0], Used, []);
-    if Error = ErrorWouldBlock then
-      Exit;
+    Error := Sys.Objects.SendMessage(Channel, @Message[0], Used, []);
     if Error <> ErrorNone then
     begin
-      Disconnect;
+      { The service is busy (a full connection) or went away: later. }
+      NextAttempt := UptimeMilliseconds + RetryMilliseconds;
       Exit;
     end;
     for Index := 0 to Taken - 1 do
@@ -380,8 +393,7 @@ begin
     AcquireLock(QueueLock);
     try
       { Try to connect at once rather than after the usual pause. }
-      if Connection < 0 then
-        NextAttempt := 0;
+      NextAttempt := 0;
       SendQueued;
       Result := Length(Queue) = 0;
     finally
@@ -401,20 +413,37 @@ begin
 end;
 
 { The records the service never took, into the spool folder for it to
-  pick up when it starts (only where this process may write: root). }
+  pick up when it starts (only where this process may write: root). A
+  spool file starts with SpoolMagic, the writer's process id, effective
+  user id and program name (the folder is root's alone, so the service
+  believes it), then each record as its length and its bytes. }
 procedure SpoolQueued;
 var
+  Folder: string;
   Path: string;
   Handle: Int64;
   Index: LongInt;
   RecordLength: LongWord;
+  Writer: TLogByteWriter;
+  Credentials: TAbiCredentials;
 begin
   if Length(Queue) = 0 then
     Exit;
-  Path := Format('%s/%d-%d.records', [SpoolDirectory, CurrentProcessId, MonotonicNanoseconds]);
+  Folder := GetVariable(LogSpoolVariable);
+  if Folder = '' then
+    Folder := SpoolDirectory;
+  Path := Format('%s/%d-%d.records', [Folder, CurrentProcessId, MonotonicNanoseconds]);
   Handle := OpenFile(PChar(Path), OpenWrite or OpenCreate or OpenExclusive);
   if Handle < 0 then
     Exit;
+  FillChar(Credentials, SizeOf(Credentials), 0);
+  KernelGetCredentials(Credentials);
+  StartWriter(Writer, 64);
+  PutLongWord(Writer, SpoolMagic);
+  PutQWord(Writer, QWord(CurrentProcessId));
+  PutLongWord(Writer, Credentials.EffectiveUserId);
+  PutText(Writer, ExtractFileName(ParamStr(0)), 32);
+  WriteAll(Handle, @Writer.Bytes[0], Writer.Count);
   for Index := 0 to High(Queue) do
   begin
     RecordLength := Length(Queue[Index]);
@@ -427,20 +456,34 @@ begin
 end;
 
 procedure FinishLog;
+var
+  ServiceRuns: Boolean;
+  Probe: Int64;
 begin
   if QueuedLogRecordCount = 0 then
-  begin
-    if Connection >= 0 then
-      CloseHandle(Connection);
     Exit;
+  AcquireLock(QueueLock);
+  try
+    NextAttempt := 0;
+    SendQueued;
+    ServiceRuns := False;
+    if Length(Queue) > 0 then
+    begin
+      Probe := ConnectPort(PChar(LogPortName));
+      ServiceRuns := Probe >= 0;
+      if ServiceRuns then
+        CloseHandle(Probe);
+    end;
+  finally
+    ReleaseLock(QueueLock);
   end;
-  FlushLog(250);
+  { A service that runs but is busy gets a moment; one that does not run
+    is not waited for. }
+  if ServiceRuns then
+    FlushLog(250);
   AcquireLock(QueueLock);
   try
     SpoolQueued;
-    if Connection >= 0 then
-      CloseHandle(Connection);
-    Connection := -1;
   finally
     ReleaseLock(QueueLock);
   end;

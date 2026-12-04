@@ -26,7 +26,9 @@
   and SERVICE_PORT for telling the manager it is ready
   (Sys.ServiceControl). A service on the console gets the console as
   its three standard handles and its foreground (it may read it: login);
-  any other reads nothing (/dev/null) and writes to its log.
+  any other reads nothing (/dev/null) and writes into pipes whose text
+  the manager adds to its log file and the system's log
+  (Services.OutputRelays).
 }
 unit Services.Launch;
 
@@ -52,11 +54,13 @@ uses
   SysUtils,
   Abi.SystemCalls,
   Sys.Files,
+  Sys.Objects,
   Sys.Processes,
   Sys.ServiceControl,
   Util.Commands,
   Util.Logins,
-  Services.Logs;
+  Services.Logs,
+  Services.OutputRelays;
 
 type
   TLaunchEnvironment = record
@@ -107,8 +111,12 @@ var
   Arguments: TTextVector;
   Options: TProcessOptions;
   NullInput: Int64;
+  OutputPipe: Int64;
+  ErrorPipe: Int64;
   Process: Int64;
 begin
+  OutputPipe := NoHandle;
+  ErrorPipe := NoHandle;
   if not FindLoginAccount(Service.Definition.UserName, Account) then
   begin
     Service.Reason := 'its user ' + Service.Definition.UserName + ' does not exist';
@@ -130,7 +138,15 @@ begin
     NullInput := OpenFile('/dev/null', OpenRead or OpenWrite);
     Options.InputHandle := NullInput;
     Service.LogHandle := OpenServiceLog(Service.Definition.Name, 'starting ' + Service.Definition.ProgramPath);
-    if Service.LogHandle <> NoHandle then
+    if CreateRelays(Service.Definition.Name, Service.Definition.ProgramPath, Account.Name, Account.Identity.UserId,
+      Service.LogHandle, OutputPipe, ErrorPipe) then
+    begin
+      { The relays add to the log file now. }
+      Service.LogHandle := NoHandle;
+      Options.OutputHandle := OutputPipe;
+      Options.ErrorHandle := ErrorPipe;
+    end
+    else if Service.LogHandle <> NoHandle then
     begin
       Options.OutputHandle := Service.LogHandle;
       Options.ErrorHandle := Service.LogHandle;
@@ -144,6 +160,14 @@ begin
   Process := StartProgram(PChar(Service.Definition.ProgramPath), @Arguments[0], Options);
   if NullInput >= 0 then
     CloseFile(NullInput);
+  { The service holds the pipes' ends now: once it and what it starts
+    have closed them, the relays hear the end. }
+  if OutputPipe <> NoHandle then
+    CloseHandle(OutputPipe);
+  if ErrorPipe <> NoHandle then
+    CloseHandle(ErrorPipe);
+  if Process >= 0 then
+    SetRelayProcess(Service.Definition.Name, QWord(ProcessIdOf(Process)));
   if Process < 0 then
   begin
     if Service.LogHandle <> NoHandle then
