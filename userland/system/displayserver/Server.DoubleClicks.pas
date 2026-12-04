@@ -17,7 +17,9 @@
 }
 
 {
-  Double clicks on title bars (which maximize a window or restore it).
+  Double clicks on title bars (which maximize a window or restore it)
+  and on the top and bottom borders (which stretch a window to the work
+  area's height).
 
   A press is the second of a double click if the one before it was on
   the same window's title bar, at most DoubleClickTime milliseconds
@@ -42,6 +44,9 @@ const
   it ends a double click. Window nil: a press elsewhere (it breaks a
   pair). }
 function TitlePressIsDoubleClick(Window: TServerWindow; X, Y: LongInt; Time: QWord): Boolean;
+{ The same for a press on a part of Window's frame (Part tells the parts
+  apart: a press on another part does not end the pair). }
+function FramePressIsDoubleClick(Window: TServerWindow; Part: LongInt; X, Y: LongInt; Time: QWord): Boolean;
 { The window is going. }
 procedure ForgetWindowInDoubleClicks(Window: TServerWindow);
 
@@ -51,13 +56,22 @@ const
   { Logical units the pointer may move between the two presses. }
   DoubleClickDistance = 4;
 
+const
+  TitlePart = -1;
+
 var
   LastWindow: TServerWindow;
+  LastPart: LongInt;
   LastX: LongInt;
   LastY: LongInt;
   LastTime: QWord;
 
 function TitlePressIsDoubleClick(Window: TServerWindow; X, Y: LongInt; Time: QWord): Boolean;
+begin
+  Result := FramePressIsDoubleClick(Window, TitlePart, X, Y, Time);
+end;
+
+function FramePressIsDoubleClick(Window: TServerWindow; Part: LongInt; X, Y: LongInt; Time: QWord): Boolean;
 var
   Distance: LongInt;
 begin
@@ -66,13 +80,14 @@ begin
   Distance := 0;
   if Window <> nil then
     Distance := WindowMetric(Window, DoubleClickDistance);
-  Result := (Window <> nil) and (Window = LastWindow) and (Time >= LastTime) and
+  Result := (Window <> nil) and (Window = LastWindow) and (Part = LastPart) and (Time >= LastTime) and
     (Time - LastTime <= DoubleClickTime) and (Abs(X - LastX) <= Distance) and (Abs(Y - LastY) <= Distance);
   if Result then
     LastWindow := nil
   else
   begin
     LastWindow := Window;
+    LastPart := Part;
     LastX := X;
     LastY := Y;
     LastTime := Time;

@@ -38,6 +38,7 @@ interface
 
 uses
   Image.Errors,
+  Image.FolderPictures,
   Image.Metadata,
   Image.Model,
   Image.Frames,

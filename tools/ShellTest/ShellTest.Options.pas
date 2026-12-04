@@ -33,6 +33,7 @@ interface
 
 procedure CheckOptions;
 procedure CheckGeometry;
+procedure CheckMetrics;
 procedure CheckArrangement;
 procedure CheckOptionStore;
 procedure CheckProgramMenus;
@@ -49,6 +50,7 @@ uses
   SettingsTest.MemoryStorage,
   Desktop.TaskbarOptions,
   Desktop.TaskbarGeometry,
+  Desktop.TaskbarMetrics,
   Desktop.TaskbarOptionStore,
   Desktop.WindowArrangement,
   Desktop.ProgramMenuRows,
@@ -89,7 +91,7 @@ var
 begin
   Options := DefaultTaskbarOptions;
   Display := MakeRectangle(0, 0, 1280, 800);
-  CheckNumber('taskbar: a row 30 high', TaskbarThickness(Options), 30);
+  CheckNumber('taskbar: a row 40 high with large buttons', TaskbarThickness(Options), 40);
   Check('taskbar: along the bottom', SameRectangle(TaskbarRectangle(Display, EdgeBottom, 30, False),
     MakeRectangle(0, 770, 1280, 30)));
   Check('taskbar: hidden, a sliver stays', SameRectangle(TaskbarRectangle(Display, EdgeBottom, 30, True),
@@ -105,15 +107,40 @@ begin
   Check('taskbar: dragged near an edge goes there', (NearestEdge(Display, 20, 400) = EdgeLeft) and
     (NearestEdge(Display, 640, 10) = EdgeTop) and (NearestEdge(Display, 1270, 300) = EdgeRight) and
     (NearestEdge(Display, 640, 790) = EdgeBottom));
-  CheckNumber('taskbar: dragged to 62 high, two rows', RowsForThickness(Options, 62), 2);
+  CheckNumber('taskbar: dragged to 82 high, two rows', RowsForThickness(Options, 82), 2);
   CheckNumber('taskbar: never more than the most rows', RowsForThickness(Options, 1000), MaximumRows);
   Options.SmallIcons := True;
+  CheckNumber('taskbar: small buttons, a row 30 high', TaskbarThickness(Options), 30);
+  Check('taskbar: small buttons leave the windows 30 more', SameRectangle(WorkAreaBeside(Display, EdgeBottom,
+    TaskbarThickness(Options), False), MakeRectangle(0, 0, 1280, 770)));
   Options.Rows := 2;
-  CheckNumber('taskbar: small icons, thinner rows', TaskbarThickness(Options), 48);
+  CheckNumber('taskbar: small buttons, two rows', TaskbarThickness(Options), 60);
   Options.Edge := EdgeRight;
   Options.SmallIcons := False;
   Options.Rows := 1;
-  CheckNumber('taskbar: a column 64 wide', TaskbarThickness(Options), 64);
+  CheckNumber('taskbar: a column 62 wide', TaskbarThickness(Options), 62);
+  Options.SmallIcons := True;
+  CheckNumber('taskbar: a small buttons'' column 46 wide', TaskbarThickness(Options), 46);
+end;
+
+procedure CheckMetrics;
+var
+  Large: TTaskbarMetrics;
+  Small: TTaskbarMetrics;
+begin
+  Large := TaskbarMetricsFor(False);
+  Small := TaskbarMetricsFor(True);
+  CheckNumber('metrics: large, 40 high', Large.RowThickness, 40);
+  CheckNumber('metrics: large, a button every 62', Large.ButtonLength + Large.ButtonGap, 62);
+  CheckNumber('metrics: large, 32 icons', Large.IconSize, 32);
+  Check('metrics: large, the button inside the row', Large.ButtonThickness < Large.RowThickness);
+  Check('metrics: large, the date under the clock', Large.ClockShowsDate);
+  CheckNumber('metrics: small, 30 high', Small.RowThickness, 30);
+  CheckNumber('metrics: small, a button every 46', Small.ButtonLength + Small.ButtonGap, 46);
+  CheckNumber('metrics: small, 16 icons', Small.IconSize, 16);
+  Check('metrics: small, only the time', not Small.ClockShowsDate);
+  CheckNumber('metrics: the Start button''s room', Small.StartLength, Large.StartLength);
+  CheckNumber('metrics: notification icons stay 16', Small.NotificationIconSize, Large.NotificationIconSize);
 end;
 
 procedure CheckArrangement;

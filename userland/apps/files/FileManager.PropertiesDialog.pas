@@ -256,6 +256,9 @@ begin
   FTop := Margin + 48;
   AddRow(FGeneral, 'Type:', TypeTextOf(FItem));
   AddRow(FGeneral, 'Location:', ParentFolderOf(FPath));
+  { A shortcut (a symbolic link): what it points to. }
+  if FItem.IsLink then
+    AddRow(FGeneral, 'Target:', FItem.LinkTarget);
   if FItem.Kind = ItemFolder then
   begin
     FSizeLabel := AddRow(FGeneral, 'Size:', 'Counting...');

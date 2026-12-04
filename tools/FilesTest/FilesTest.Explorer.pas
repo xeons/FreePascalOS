@@ -21,7 +21,7 @@
   (Controls.NaturalOrder), file kinds (FileManager.FileKinds), calendar
   days (FileManager.CivilDates), the search box's syntax (FileManager.
   SearchQuery), batch renaming (FileManager.BatchNames), undo and redo
-  (FileManager.UndoHistory), name conflicts (FileManager.ConflictPolicy),
+  (Util.FileUndo), name conflicts (FileManager.ConflictPolicy),
   which programs open a type (FileManager.TypeAssociations, over
   program.info texts), the trash's info files (Util.TrashInfo), grouping
   (FileManager.Grouping) and WAV headers (FileManager.AudioInfo).
@@ -53,7 +53,7 @@ uses
   FileManager.CivilDates,
   FileManager.SearchQuery,
   FileManager.BatchNames,
-  FileManager.UndoHistory,
+  Util.FileUndo,
   FileManager.ConflictPolicy,
   FileManager.TypeAssociations,
   FileManager.Grouping,

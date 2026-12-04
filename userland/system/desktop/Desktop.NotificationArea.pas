@@ -77,6 +77,8 @@ type
   private
     FIcons: TNotificationIcons;
     FClock: string;
+    FClockDate: string;
+    FSmallButtons: Boolean;
     FVertical: Boolean;
     FOnIconClicked: TIconClickEvent;
     FOnClockClicked: TControlEvent;
@@ -90,6 +92,7 @@ type
     function ShownCount: LongInt;
     function IconsPerRow: LongInt;
     procedure RemoveIcon(Index: LongInt);
+    function ShowsDate: Boolean;
     function PartAt(X, Y: LongInt): LongInt;
     function PartBounds(Part: LongInt): TRectangle;
     procedure PaintOutlinedFace(var Canvas: TCanvas);
@@ -121,6 +124,9 @@ type
     property Icons[Index: LongInt]: TNotificationIcon read GetIcon;
     property Clock: string read FClock;
     property Vertical: Boolean read FVertical write FVertical;
+    { On a taskbar with small buttons the clock shows only the time; on
+      one with large buttons (horizontal) the date under it. }
+    property SmallButtons: Boolean read FSmallButtons write FSmallButtons;
     { An icon's tooltip, about the icon. }
     function HintAt(X, Y: LongInt; out Area: TRectangle): string; override;
     { The icon clicked last (for OnIconClicked). }
@@ -150,8 +156,10 @@ uses
 
 const
   { Logical units. }
+  { A notification icon and the room between two (Desktop.TaskbarMetrics:
+    16 in 24 units each). }
   IconSize = 16;
-  IconGap = 4;
+  IconGap = 8;
   Padding = 6;
   ChevronWidth = 14;
   ClockRowHeight = 22;
@@ -228,10 +236,25 @@ begin
     Result := 0;
 end;
 
-function TNotificationArea.PreferredWidth: LongInt;
+function TNotificationArea.ShowsDate: Boolean;
 begin
-  Result := Padding + ChevronRoom(HasHiddenIcons) + ShownCount * (IconSize + IconGap) +
-    PixelsToLogicalCeiling(TextWidth(ControlFace, WidestClockText)) + Padding;
+  Result := not FSmallButtons and not FVertical;
+end;
+
+function TNotificationArea.PreferredWidth: LongInt;
+var
+  ClockWidth: LongInt;
+  DateWidth: LongInt;
+begin
+  ClockWidth := PixelsToLogicalCeiling(TextWidth(ControlFace, WidestClockText));
+  if ShowsDate then
+  begin
+    DateWidth := PixelsToLogicalCeiling(TextWidth(ControlFace, WidestClockDateText));
+    if DateWidth > ClockWidth then
+      ClockWidth := DateWidth;
+    Inc(ClockWidth, 2 * Padding);
+  end;
+  Result := Padding + ChevronRoom(HasHiddenIcons) + ShownCount * (IconSize + IconGap) + ClockWidth + Padding;
 end;
 
 function TNotificationArea.IconsPerRow: LongInt;
@@ -325,9 +348,13 @@ begin
 end;
 
 procedure TNotificationArea.SetClock(const TimeText: string);
+var
+  Date: string;
 begin
-  if TimeText = FClock then
+  Date := ClockDateText;
+  if (TimeText = FClock) and (Date = FClockDate) then
     Exit;
+  FClockDate := Date;
   FClock := TimeText;
   Say('clock ' + TimeText);
   Invalidate;
@@ -446,6 +473,7 @@ end;
 
 procedure TNotificationArea.Paint(var Canvas: TCanvas);
 var
+  Line: LongInt;
   Box: TRectangle;
   Index: LongInt;
   ClockBox: TRectangle;
@@ -469,7 +497,16 @@ begin
       else
         DrawNotificationPicture(Canvas, FIcons[Index].Picture, IconBounds(Index));
   ClockBox := ClockBounds;
-  if FVertical then
+  if ShowsDate then
+  begin
+    { The time over the date, both centred. }
+    Line := RectangleHeight(ClockBox) div 2;
+    DrawTextInBox(Canvas, ControlFace, FClock, MakeRectangle(ClockBox.Left, ClockBox.Top + Scaled(1),
+      RectangleWidth(ClockBox), Line), AlignTextCenter, Theme.TrayText);
+    DrawTextInBox(Canvas, ControlFace, FClockDate, MakeRectangle(ClockBox.Left, ClockBox.Top + Line - Scaled(1),
+      RectangleWidth(ClockBox), Line), AlignTextCenter, Theme.TrayText);
+  end
+  else if FVertical then
     DrawTextInBox(Canvas, ControlFace, FClock, ClockBox, AlignTextCenter, Theme.TrayText)
   else
     DrawTextInBox(Canvas, ControlFace, FClock, ClockBox, AlignTextRight, Theme.TrayText);

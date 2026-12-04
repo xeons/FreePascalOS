@@ -54,7 +54,7 @@
 
   The units are in userland/apps/imageviewer: ImageViewer.ViewGeometry (zoom
   and pan arithmetic), ImageViewer.Orientations (turns),
-  ImageViewer.FolderImages (next and previous), ImageViewer.ImageView
+  Image.FolderPictures (next and previous), ImageViewer.ImageView
   (the scrolling view), ImageViewer.Properties, ImageViewer.Saving,
   ImageViewer.MainWindow, ImageViewer.Settings and ImageViewer.Output.
 }

@@ -30,7 +30,7 @@
   * Drag and drop: moved or copied as FileManager.DropRules says (Ctrl
     and Shift choose); folders dropped on Home are pinned.
   * Undo and redo (Ctrl+Z, Ctrl+Y) of renames, new items, copies, moves
-    and moves to the recycle bin (FileManager.UndoHistory), carried out
+    and moves to the recycle bin (Util.FileUndo), carried out
     with the same operations.
 
   Copies, moves, deletes, compressing and extracting run one after
@@ -53,7 +53,7 @@ uses
   FileManager.BrowserWindow,
   FileManager.OperationTypes,
   FileManager.OperationRunner,
-  FileManager.UndoHistory;
+  Util.FileUndo;
 
 type
   TCommandWindow = class(TBrowserWindow)

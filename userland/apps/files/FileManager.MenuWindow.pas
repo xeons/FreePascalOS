@@ -115,7 +115,7 @@ uses
   FileManager.Templates,
   FileManager.Handlers,
   FileManager.Commands,
-  FileManager.UndoHistory,
+  Util.FileUndo,
   FileManager.NavigationPane,
   FileManager.SidePane,
   FileManager.Launching,

@@ -63,7 +63,7 @@ type
     destructor Destroy; override;
     { Makes the pseudo-terminal and starts ShellPath on it. Returns 0 or
       an error code. }
-    function Start(const ShellPath: string; Rows, Columns: LongInt): LongInt;
+    function Start(const ShellPath: string; const Arguments: array of string; Rows, Columns: LongInt): LongInt;
     procedure Send(const Bytes: string);
     { Tells the terminal its window's new size. }
     procedure Resize(Rows, Columns: LongInt);
@@ -107,15 +107,23 @@ begin
   inherited Destroy;
 end;
 
-function TTerminalSession.Start(const ShellPath: string; Rows, Columns: LongInt): LongInt;
+function TTerminalSession.Start(const ShellPath: string; const Arguments: array of string; Rows,
+  Columns: LongInt): LongInt;
 var
-  Arguments: TTextVector;
+  Words: array of string;
+  Index: LongInt;
+  Vector: TTextVector;
 begin
   Result := CreatePseudoTerminal(Rows, Columns, FTerminal);
   if Result <> ErrorNone then
     Exit;
-  Arguments := TextVector([ShellPath]);
-  FShell := StartOnTerminal(PChar(ShellPath), @Arguments[0], FTerminal.TerminalHandle);
+  Words := nil;
+  SetLength(Words, Length(Arguments) + 1);
+  Words[0] := ShellPath;
+  for Index := 0 to High(Arguments) do
+    Words[Index + 1] := Arguments[Index];
+  Vector := TextVector(Words);
+  FShell := StartOnTerminal(PChar(ShellPath), @Vector[0], FTerminal.TerminalHandle);
   { Only the shell (and what it starts) holds the terminal now. }
   KernelClose(FTerminal.TerminalHandle);
   FTerminal.TerminalHandle := NoHandle;

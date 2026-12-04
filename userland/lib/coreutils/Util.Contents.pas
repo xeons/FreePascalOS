@@ -61,7 +61,8 @@ uses
   Util.CommandLine,
   Util.Numbers,
   Util.TrashInfo,
-  Util.Trash;
+  Util.Trash,
+  Util.FileUndo;
 
 implementation
 

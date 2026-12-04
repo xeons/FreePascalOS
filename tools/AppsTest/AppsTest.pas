@@ -29,7 +29,7 @@
   parentheses, functions, integers) and keys (Calculator.Engine); the
   image viewer's zoom and pan arithmetic and turning
   (ImageViewer.ViewGeometry, ImageViewer.Orientations) and finding the
-  next image in a folder (ImageViewer.FolderImages); the volume
+  next image in a folder (Image.FolderPictures); the volume
   control's peak levels (VolumeControl.Levels). Every check prints a
   line; the exit code is 1 if any failed.
 

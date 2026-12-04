@@ -148,17 +148,11 @@ uses
   Windowing.Shell,
   Desktop.Programs,
   Desktop.TaskbarSettings,
+  Desktop.TaskbarMetrics,
   Desktop.Report;
 
 const
-  { Logical units. }
-  ButtonThickness = 24;
-  SmallButtonThickness = 20;
-  IconButtonLength = 40;
-  SmallIconButtonLength = 30;
-  LeastCaptionedLength = 72;
-  MostCaptionedLength = 160;
-  Gap = 4;
+  { Logical units (the rest are Desktop.TaskbarMetrics'). }
   { A vertical band at least this wide shows captions. }
   CaptionsWidth = 120;
 
@@ -222,6 +216,8 @@ begin
 end;
 
 function TTaskBand.Metrics: TBandMetrics;
+var
+  Sizes: TTaskbarMetrics;
 begin
   Result.Horizontal := IsHorizontal(FOptions.Edge);
   Result.Width := RectangleWidth(PixelBounds);
@@ -229,19 +225,12 @@ begin
   Result.Rows := FOptions.Rows;
   if not Result.Horizontal then
     Result.Rows := 1;
-  if FOptions.SmallIcons then
-  begin
-    Result.ButtonThickness := Scaled(SmallButtonThickness);
-    Result.IconButtonLength := Scaled(SmallIconButtonLength);
-  end
-  else
-  begin
-    Result.ButtonThickness := Scaled(ButtonThickness);
-    Result.IconButtonLength := Scaled(IconButtonLength);
-  end;
-  Result.LeastCaptionedLength := Scaled(LeastCaptionedLength);
-  Result.MostCaptionedLength := Scaled(MostCaptionedLength);
-  Result.Gap := Scaled(Gap);
+  Sizes := TaskbarMetricsFor(FOptions.SmallIcons);
+  Result.ButtonThickness := Scaled(Sizes.ButtonThickness);
+  Result.IconButtonLength := Scaled(Sizes.ButtonLength);
+  Result.LeastCaptionedLength := Scaled(Sizes.LeastCaptionedLength);
+  Result.MostCaptionedLength := Scaled(Sizes.MostCaptionedLength);
+  Result.Gap := Scaled(Sizes.ButtonGap);
   Result.CaptionsWhenVertical := Result.Width >= Scaled(CaptionsWidth);
 end;
 
@@ -309,6 +298,7 @@ begin
   Result.ProgramIndex := IndexOfDesktopProgram(Group.ProgramName);
   Result.Captioned := Laid.Captioned;
   Result.Caption := GroupCaption(Laid.Group);
+  Result.IconSize := TaskbarMetricsFor(FOptions.SmallIcons).IconSize;
   if Laid.Window >= 0 then
   begin
     Index := FWindowList.IndexOf(Group.Windows[Laid.Window]);

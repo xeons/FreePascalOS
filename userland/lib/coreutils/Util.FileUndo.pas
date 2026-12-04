@@ -14,10 +14,17 @@
 
   You should have received a copy of the GNU General Public License
   along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+  As an additional permission under section 7 of the GNU General Public
+  License, version 3, this file is covered by the FreePascalOS Platform
+  Linking Exception, version 1.0: independent applications targeting
+  FreePascalOS may link with it under terms of their choice. See the
+  LICENSE.exception file for the exact terms.
 }
 
 {
-  Undo and redo (Ctrl+Z, Ctrl+Y) of what the file manager did to files.
+  Undo and redo (Ctrl+Z, Ctrl+Y) of what a program did to files: the
+  file manager's and the desktop's.
 
   Each thing done is an entry: a rename, a new item, a copy, a move or
   a move to the trash, with the pairs of paths it touched (where from,
@@ -27,7 +34,7 @@
   empties the redo list. At most MostEntries are kept.
 
   PlanFor says what undoing (or redoing) an entry takes, as steps the
-  window carries out with its usual operations:
+  program carries out with its usual operations:
 
     rename          undo: rename back          redo: rename again
     new item        undo: to the trash         redo: make it again
@@ -35,9 +42,9 @@
     move            undo: move back            redo: move again
     to the trash    undo: restore              redo: to the trash again
 
-  Plain logic, checked on the host (make files-test).
+  Plain logic, checked on the host (make files-test, make shell-test).
 }
-unit FileManager.UndoHistory;
+unit Util.FileUndo;
 
 {$mode objfpc}
 {$H+}

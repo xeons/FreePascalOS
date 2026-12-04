@@ -1357,7 +1357,7 @@ FILES_TEST_SOURCES := tools/FilesTest/FilesTest.pas userland/lib/controls/Contro
 	userland/lib/controls/Controls.NaturalOrder.pas userland/lib/coreutils/Util.TrashInfo.pas \
 	userland/apps/files/FileManager.FileKinds.pas userland/apps/files/FileManager.CivilDates.pas \
 	userland/apps/files/FileManager.SearchQuery.pas userland/apps/files/FileManager.BatchNames.pas \
-	userland/apps/files/FileManager.UndoHistory.pas userland/apps/files/FileManager.ConflictPolicy.pas \
+	userland/lib/coreutils/Util.FileUndo.pas userland/apps/files/FileManager.ConflictPolicy.pas \
 	userland/apps/files/FileManager.TypeAssociations.pas userland/lib/configuration/Configuration.ProgramInfo.pas \
 	userland/apps/files/FileManager.Grouping.pas userland/apps/files/FileManager.AudioInfo.pas \
 	userland/apps/files/FileManager.ArchiveSearch.pas tools/FilesTest/FilesTest.ArchiveSearch.pas \
@@ -1427,12 +1427,13 @@ controls-test: $(CONTROLS_TEST)
 # checked there.
 APPS_TEST := build/tools/AppsTest
 APPS_TEST_SOURCES := $(wildcard tools/AppsTest/*.pas) $(wildcard userland/apps/calculator/Calculator.*.pas) \
-	$(wildcard userland/apps/imageviewer/ImageViewer.*.pas) $(wildcard userland/apps/volumecontrol/VolumeControl.*.pas)
+	$(wildcard userland/apps/imageviewer/ImageViewer.*.pas) $(wildcard userland/apps/volumecontrol/VolumeControl.*.pas) \
+	userland/lib/image/Image.FolderPictures.pas
 
 $(APPS_TEST): $(APPS_TEST_SOURCES)
 	@mkdir -p build/tools/apps-test-units
 	fpc -Mobjfpc -O2 -Cr -vew -Futools/AppsTest -Fuuserland/apps/calculator -Fuuserland/apps/imageviewer \
-		-Fuuserland/apps/volumecontrol -FUbuild/tools/apps-test-units -o$@ tools/AppsTest/AppsTest.pas
+		-Fuuserland/apps/volumecontrol -Fuuserland/lib/image -FUbuild/tools/apps-test-units -o$@ tools/AppsTest/AppsTest.pas
 
 apps-test: $(APPS_TEST)
 	@$(APPS_TEST) > build/tools/apps-test.out || \
@@ -1497,23 +1498,29 @@ settings-test: $(SETTINGS_TEST)
 
 # The plain logic of the desktop shell's taskbar (grouping and laying out
 # buttons, its place, options and settings, arranging windows, programs'
-# menus) and of the display server's window management (virtual desktops,
-# snapping, shaking) builds for the host too, and is checked there; the
+# menus, the wallpaper's placement, settings and slideshow) and of the
+# display server's window management (virtual desktops, snapping,
+# shaking) builds for the host too, and is checked there; the
 # settings in memory as the settings test keeps them.
 SHELL_TEST := build/tools/ShellTest
 SHELL_TEST_SOURCES := $(wildcard tools/ShellTest/*.pas) tools/SettingsTest/SettingsTest.MemoryStorage.pas \
 	userland/system/displayserver/Server.DesktopRules.pas userland/system/displayserver/Server.SnapGeometry.pas \
 	userland/system/displayserver/Server.ShakeDetector.pas userland/system/desktop/Desktop.TaskbarOptions.pas \
 	userland/system/desktop/Desktop.TaskGroups.pas userland/system/desktop/Desktop.TaskLayout.pas \
-	userland/system/desktop/Desktop.TaskbarGeometry.pas userland/system/desktop/Desktop.WindowArrangement.pas \
+	userland/system/desktop/Desktop.TaskbarGeometry.pas userland/system/desktop/Desktop.TaskbarMetrics.pas \
+	userland/system/desktop/Desktop.WindowArrangement.pas \
 	userland/system/desktop/Desktop.TaskbarOptionStore.pas userland/system/desktop/Desktop.ProgramMenuRows.pas \
-	userland/lib/drawing/Drawing.Rectangles.pas $(SETTINGS_TEST_SOURCES)
+	userland/system/desktop/Desktop.DesktopItems.pas userland/system/desktop/Desktop.IconArrangement.pas \
+	userland/system/desktop/Desktop.DropRules.pas userland/lib/controls/Controls.NaturalOrder.pas \
+	userland/lib/controls/Controls.DragData.pas userland/lib/controls/Controls.FileNames.pas \
+	userland/system/desktop/Desktop.WallpaperPlacement.pas userland/system/desktop/Desktop.Slideshow.pas \
+	userland/lib/image/Image.FolderPictures.pas userland/lib/drawing/Drawing.Rectangles.pas $(SETTINGS_TEST_SOURCES)
 
 $(SHELL_TEST): $(SHELL_TEST_SOURCES)
 	@mkdir -p build/tools/shell-test-units
 	fpc -Mobjfpc -O2 -Cr -vew -Futools/ShellTest -Futools/SettingsTest -Fuuserland/system/displayserver \
 		-Fuuserland/system/desktop -Fuuserland/lib/drawing -Fuuserland/lib/configuration -Fuuserland/lib/system \
-		-Fushared -Fishared -FUbuild/tools/shell-test-units -o$@ tools/ShellTest/ShellTest.pas
+		-Fuuserland/lib/image -Fuuserland/lib/controls -Fushared -Fishared -FUbuild/tools/shell-test-units -o$@ tools/ShellTest/ShellTest.pas
 
 shell-test: $(SHELL_TEST)
 	@$(SHELL_TEST) > build/tools/shell-test.out || \

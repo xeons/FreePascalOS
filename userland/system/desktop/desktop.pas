@@ -22,9 +22,10 @@
   desktop [-w IMAGE]
 
   Becomes the display server's shell (one runs at a time) and shows a
-  desktop on every display (a drawn wallpaper; on the first, an icon for
-  each installed program, from its folder under /app: a double click or
-  Enter starts it) and a taskbar along an edge of the first display
+  desktop on every display (the wallpaper the user chose; on the first,
+  the system's icons, the files of ~/Desktop and an icon for each
+  installed program, with the desktop's menus) and a taskbar along an
+  edge of the first display
   (the bottom unless moved): the Start menu (the programs by category,
   Lock, Log off, Suspend and Shut down, through the session manager
   that started it), the pinned programs and the other programs'
@@ -101,13 +102,19 @@
 
   The units are in userland/system/desktop: Desktop.Shell (putting it
   together, Desktop.ShellKeys), Desktop.DesktopWindow and
-  Desktop.Wallpaper (the desktop), Desktop.Programs (what it offers and
+  Desktop.Wallpaper (the desktop), its icons (Desktop.IconView,
+  Desktop.DesktopItems, Desktop.DesktopFolder, Desktop.IconArrangement,
+  Desktop.IconPainting, Desktop.IconSettings, Desktop.DropRules), their
+  menus and commands (Desktop.DesktopMenus, Desktop.DesktopCommands,
+  Desktop.FileActions, Desktop.ShortcutWizard,
+  Desktop.IconSettingsDialog), Desktop.Programs (what it offers and
   starting it), Desktop.Taskbar and its parts (Desktop.TaskBand,
   Desktop.TaskButtons, Desktop.TaskGroups, Desktop.TaskLayout,
   Desktop.TaskbarPreviews, Desktop.ThumbnailPopup, Desktop.ProgramMenu,
   Desktop.WindowMenu, Desktop.TaskbarMenu, Desktop.DesktopSwitcher,
   Desktop.TaskbarTray, Desktop.NotificationArea, Desktop.Balloons,
-  Desktop.CalendarFlyout, Desktop.ShowDesktopButton, the options in
+  Desktop.CalendarFlyout, Desktop.ShowDesktopButton, the dimensions in
+  Desktop.TaskbarMetrics, the options in
   Desktop.TaskbarOptions and Desktop.TaskbarSettings), the virtual
   desktops (Desktop.VirtualDesktops, Desktop.TaskView), the window
   switcher (Desktop.WindowSwitcher), Controls.PictureGrid,

@@ -115,7 +115,7 @@ uses
   FileManager.FileKinds,
   FileManager.ConflictNames,
   FileManager.BatchNames,
-  FileManager.UndoHistory,
+  Util.FileUndo,
   FileManager.OperationTypes,
   FileManager.Associations,
   FileManager.Handlers,

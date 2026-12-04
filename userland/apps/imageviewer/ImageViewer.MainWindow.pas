@@ -36,7 +36,7 @@
 
   An image comes from the command line, the open dialog, or files
   dropped anywhere on the window; Next and Previous go through the
-  images of its folder (ImageViewer.FolderImages). Colour management,
+  images of its folder (Image.FolderPictures). Colour management,
   the panels and the bars are kept in the user's settings
   (ImageViewer.Settings) and taken again when they change elsewhere.
 }
@@ -188,7 +188,7 @@ uses
   Controls.MessageBoxes,
   Controls.ImageClipboard,
   ImageViewer.ViewGeometry,
-  ImageViewer.FolderImages,
+  Image.FolderPictures,
   ImageViewer.Saving,
   ImageViewer.Settings,
   ImageViewer.Output,

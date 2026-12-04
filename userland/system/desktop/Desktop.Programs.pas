@@ -76,6 +76,9 @@ function IndexOfDesktopProgram(const Command: string): LongInt;
   program's. }
 function StartCommand(const Command, Argument, Caption: string): Boolean;
 function StartCommand(const Command, Argument, Caption: string; out ProcessId: QWord): Boolean;
+{ Starts Command (found as StartCommand finds it, or a full path) with
+  Arguments, in the same way. }
+function StartCommandWith(const Command: string; const Arguments: array of string; const Caption: string): Boolean;
 
 implementation
 
@@ -176,6 +179,47 @@ begin
     Exit(False);
   end;
   Result := StartProgramFile(FullPath, Command, Argument, Caption, ProcessId);
+end;
+
+function StartCommandWith(const Command: string; const Arguments: array of string; const Caption: string): Boolean;
+var
+  FullPath: string;
+  Words: array of string;
+  Vector: TTextVector;
+  Options: TProcessOptions;
+  Process: Int64;
+  Index: LongInt;
+  Said: string;
+begin
+  Result := False;
+  if (Command <> '') and (Command[1] = '/') then
+    FullPath := Command
+  else if not FindProgramPath(Command, FullPath) then
+  begin
+    ReportFailure(Caption, Command, 'is not installed.');
+    Exit;
+  end;
+  Words := nil;
+  SetLength(Words, Length(Arguments) + 1);
+  Words[0] := Command;
+  Said := Command;
+  for Index := 0 to High(Arguments) do
+  begin
+    Words[Index + 1] := Arguments[Index];
+    Said := Said + ' ' + Arguments[Index];
+  end;
+  Vector := TextVector(Words);
+  DefaultProcessOptions(Options);
+  Options.GroupId := GroupNew;
+  Process := StartProgram(PChar(FullPath), @Vector[0], Options);
+  if Process < 0 then
+  begin
+    ReportFailure(Caption, Command, 'could not be started.');
+    Exit;
+  end;
+  CloseHandle(Process);
+  Say('started ' + Said);
+  Result := True;
 end;
 
 function StartDesktopProgram(Index: LongInt): Boolean;

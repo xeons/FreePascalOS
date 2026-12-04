@@ -23,7 +23,9 @@
   does, so the release lands on the open menu's owner and chooses
   nothing. In the outlined look it is a rounded square in the accent's
   gradient (lighter under the pointer, darker while its menu is open)
-  with the mark drawn in one colour, the text colour on the accent.
+  with the mark drawn in one colour, the text colour on the accent;
+  without a caption the square stands in the middle of the button's
+  room (the taskbar gives it Desktop.TaskbarMetrics' StartLength).
 }
 unit Desktop.StartButton;
 
@@ -42,6 +44,7 @@ type
   private
     FDown: Boolean;
     FHot: Boolean;
+    FMarkSize: LongInt;
     procedure SetDown(Value: Boolean);
     procedure PaintOutlined(var Canvas: TCanvas; const Box: TRectangle);
   protected
@@ -54,6 +57,8 @@ type
     function PreferredWidth: LongInt;
     { Drawn pressed in (its menu is open). }
     property Down: Boolean read FDown write SetDown;
+    { The mark's size without a caption (logical units; 0: the usual). }
+    property MarkSize: LongInt read FMarkSize write FMarkSize;
   end;
 
 implementation
@@ -72,6 +77,8 @@ const
   { Logical units. }
   MarkSize = 16;
   Spacing = 4;
+  { Around the square of a button without a caption. }
+  SquareMargin = 3;
 
 function TStartButton.PreferredWidth: LongInt;
 begin
@@ -91,6 +98,9 @@ end;
 procedure TStartButton.PaintOutlined(var Canvas: TCanvas; const Box: TRectangle);
 var
   State: TPartState;
+  Side: LongInt;
+  Glyph: LongInt;
+  Square: TRectangle;
   Mark: TRectangle;
   Caption: TRectangle;
   Color: TColor;
@@ -101,17 +111,27 @@ begin
     State := PartStateHot
   else
     State := PartStateNormal;
-  DrawOutlinedButton(Canvas, Box, State, EmphasisPrimary);
   Color := ButtonTextColor(State, EmphasisPrimary);
   if Text = '' then
-    Mark := MakeRectangle((RectangleWidth(Box) - Scaled(MarkSize)) div 2, (RectangleHeight(Box) - Scaled(MarkSize))
-      div 2, Scaled(MarkSize), Scaled(MarkSize))
-  else
-    Mark := MakeRectangle(Scaled(Spacing + 2), (RectangleHeight(Box) - Scaled(MarkSize)) div 2, Scaled(MarkSize),
+  begin
+    Side := RectangleWidth(Box);
+    if RectangleHeight(Box) < Side then
+      Side := RectangleHeight(Box);
+    Side := Side - 2 * Scaled(SquareMargin);
+    Square := MakeRectangle(Box.Left + (RectangleWidth(Box) - Side) div 2,
+      Box.Top + (RectangleHeight(Box) - Side) div 2, Side, Side);
+    DrawOutlinedButton(Canvas, Square, State, EmphasisPrimary);
+    Glyph := Scaled(MarkSize);
+    if FMarkSize > 0 then
+      Glyph := Scaled(FMarkSize);
+    Mark := MakeRectangle(Square.Left + (Side - Glyph) div 2, Square.Top + (Side - Glyph) div 2, Glyph, Glyph);
+    DrawStartGlyph(Canvas, Mark, Color);
+    Exit;
+  end;
+  DrawOutlinedButton(Canvas, Box, State, EmphasisPrimary);
+  Mark := MakeRectangle(Scaled(Spacing + 2), (RectangleHeight(Box) - Scaled(MarkSize)) div 2, Scaled(MarkSize),
       Scaled(MarkSize));
   DrawStartGlyph(Canvas, Mark, Color);
-  if Text = '' then
-    Exit;
   Caption := MakeRectangle(Mark.Right + Scaled(Spacing), 0, RectangleWidth(Box) - Mark.Right - Scaled(Spacing),
     RectangleHeight(Box));
   DrawTextInBox(Canvas, ControlBoldFace, Text, Caption, AlignTextLeft, Color);

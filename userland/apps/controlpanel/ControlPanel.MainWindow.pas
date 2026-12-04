@@ -105,6 +105,7 @@ uses
   ControlPanel.UsersPage,
   ControlPanel.LockPage,
   ControlPanel.AppearancePage,
+  ControlPanel.BackgroundPage,
   ControlPanel.Report;
 
 const
@@ -147,6 +148,7 @@ begin
   AddPage(TUsersPage.CreatePage(Root, Self, 'Users'));
   AddPage(TLockPage.CreatePage(Root, Self, 'Screen Lock'));
   AddPage(TAppearancePage.CreatePage(Root, Self, 'Appearance'));
+  AddPage(TBackgroundPage.CreatePage(Root, Self, 'Desktop background'));
   FPageList.OnChange := @PageChosen;
   ButtonTop := WindowHeight - DialogMargin - DialogButtonHeight;
   ButtonLeft := WindowWidth - DialogMargin - 3 * DialogButtonWidth - 2 * DialogButtonGap;

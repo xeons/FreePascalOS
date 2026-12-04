@@ -107,6 +107,8 @@ type
     function Thickness: LongInt;
     procedure Place;
     procedure ArrangeControls;
+    function PartHeight: LongInt;
+    function SwitcherHeight: LongInt;
     procedure ArrangeHorizontally;
     procedure ArrangeVertically;
     procedure TellPlaces;
@@ -206,6 +208,7 @@ uses
   Desktop.TaskbarSettings,
   Desktop.TaskbarOptionStore,
   Desktop.TaskbarGeometry,
+  Desktop.TaskbarMetrics,
   Desktop.TaskbarPlace,
   Desktop.ProgramMenu,
   Desktop.WindowArrangement,
@@ -221,11 +224,11 @@ const
   AnimationMilliseconds = 100;
   HideMilliseconds = 700;
   DesktopPeekMilliseconds = 500;
-  { Logical units: around and between the parts, the Start button's and
-    the notification area's height. }
+  { Logical units: around and between the parts, the switcher's most
+    height (the rest are Desktop.TaskbarMetrics'). }
   Margin = 3;
   Gap = 4;
-  PartHeight = 24;
+  MostSwitcherHeight = 24;
   { How close to the inner edge a press resizes the taskbar. }
   EdgeGrip = 4;
 
@@ -345,6 +348,7 @@ begin
     ArrangeControls;
   Area := WorkArea;
   SetWorkArea(0, Area.Left, Area.Top, RectangleWidth(Area), RectangleHeight(Area));
+  Say(Format('work-area %d %d %d %d', [Area.Left, Area.Top, RectangleWidth(Area), RectangleHeight(Area)]));
   if Assigned(FOnPlaced) then
     FOnPlaced();
 end;
@@ -374,61 +378,110 @@ begin
     StartTimer(HideTimer, HideMilliseconds);
 end;
 
+{ The Start button's, the switcher's and the notification area's
+  heights across a horizontal taskbar (its first row), logical units. }
+function TTaskbarWindow.PartHeight: LongInt;
+begin
+  Result := TaskbarMetricsFor(FOptions.SmallIcons).ButtonThickness;
+end;
+
+function TTaskbarWindow.SwitcherHeight: LongInt;
+begin
+  Result := PartHeight - 2 * Margin;
+  if Result > MostSwitcherHeight then
+    Result := MostSwitcherHeight;
+end;
+
 procedure TTaskbarWindow.ArrangeHorizontally;
 var
+  Sizes: TTaskbarMetrics;
   StartWidth: LongInt;
   AreaWidth: LongInt;
   SwitcherWidth: LongInt;
   Right: LongInt;
-  Top: LongInt;
+  RowHeight: LongInt;
   Height: LongInt;
+  Part: LongInt;
 begin
+  Sizes := TaskbarMetricsFor(FOptions.SmallIcons);
   Height := ClientHeight;
-  Top := (Height - PartHeight) div 2;
+  RowHeight := Height;
   if FOptions.Rows > 1 then
-    Top := (Height div FOptions.Rows - PartHeight) div 2;
-  StartWidth := FStartButton.PreferredWidth;
-  FStartButton.SetBounds(Margin, Top, StartWidth, PartHeight);
-  Right := ClientWidth - TShowDesktopButton.Thickness;
-  FShowDesktop.SetBounds(Right, 0, TShowDesktopButton.Thickness, Height);
+    RowHeight := Height div FOptions.Rows;
+  Part := PartHeight;
+  if Part > RowHeight then
+    Part := RowHeight;
+  { The outlined look's Start button has the round mark's room; the
+    bevelled looks keep their caption. }
+  if Theme.OutlinedLook then
+  begin
+    FStartButton.Text := '';
+    StartWidth := Sizes.StartLength;
+    FStartButton.SetBounds(0, 0, StartWidth, RowHeight);
+  end
+  else
+  begin
+    FStartButton.Text := 'Start';
+    StartWidth := Margin + FStartButton.PreferredWidth;
+    FStartButton.SetBounds(Margin, (RowHeight - Part) div 2, StartWidth - Margin, Part);
+  end;
+  FStartButton.MarkSize := Sizes.StartMarkSize;
+  Right := ClientWidth - Sizes.ShowDesktopLength;
+  FShowDesktop.SetBounds(Right, 0, Sizes.ShowDesktopLength, Height);
+  FTray.Area.SmallButtons := FOptions.SmallIcons;
   AreaWidth := FTray.Area.PreferredWidth;
   Right := Right - Gap - AreaWidth;
-  FTray.Area.SetBounds(Right, (Height - PartHeight) div 2, AreaWidth, PartHeight);
+  FTray.Area.SetBounds(Right, (Height - Part) div 2, AreaWidth, Part);
   if FOptions.DesktopSwitcher then
   begin
-    SwitcherWidth := FSwitcher.PreferredLength(PartHeight);
+    SwitcherWidth := FSwitcher.PreferredLength(SwitcherHeight);
     Right := Right - Gap - SwitcherWidth;
-    FSwitcher.SetBounds(Right, (Height - PartHeight) div 2, SwitcherWidth, PartHeight);
+    FSwitcher.SetBounds(Right, (Height - SwitcherHeight) div 2, SwitcherWidth, SwitcherHeight);
   end;
-  FBand.SetBounds(Margin + StartWidth + Gap, 0, Right - Gap - (Margin + StartWidth + Gap), Height);
+  FBand.SetBounds(StartWidth + Gap, 0, Right - Gap - (StartWidth + Gap), Height);
 end;
 
 procedure TTaskbarWindow.ArrangeVertically;
 var
+  Sizes: TTaskbarMetrics;
   Width: LongInt;
   Bottom: LongInt;
   AreaHeight: LongInt;
-  SwitcherHeight: LongInt;
+  SwitcherLength: LongInt;
+  StartHeight: LongInt;
   Top: LongInt;
 begin
+  Sizes := TaskbarMetricsFor(FOptions.SmallIcons);
   Width := ClientWidth;
-  FStartButton.SetBounds(Margin, Margin, Width - 2 * Margin, PartHeight);
-  { Too narrow for its caption: the mark alone. }
-  if FStartButton.PreferredWidth > Width - 2 * Margin then
-    FStartButton.Text := ''
+  FStartButton.MarkSize := Sizes.StartMarkSize;
+  if Theme.OutlinedLook then
+  begin
+    FStartButton.Text := '';
+    StartHeight := Sizes.RowThickness;
+    FStartButton.SetBounds(0, 0, Width, StartHeight);
+  end
   else
-    FStartButton.Text := 'Start';
-  Top := Margin + PartHeight + Gap;
-  Bottom := ClientHeight - TShowDesktopButton.Thickness;
-  FShowDesktop.SetBounds(0, Bottom, Width, TShowDesktopButton.Thickness);
+  begin
+    StartHeight := Margin + PartHeight;
+    FStartButton.SetBounds(Margin, Margin, Width - 2 * Margin, PartHeight);
+    { Too narrow for its caption: the mark alone. }
+    if FStartButton.PreferredWidth > Width - 2 * Margin then
+      FStartButton.Text := ''
+    else
+      FStartButton.Text := 'Start';
+  end;
+  Top := StartHeight + Gap;
+  Bottom := ClientHeight - Sizes.ShowDesktopLength;
+  FShowDesktop.SetBounds(0, Bottom, Width, Sizes.ShowDesktopLength);
+  FTray.Area.SmallButtons := FOptions.SmallIcons;
   AreaHeight := FTray.Area.PreferredHeight(Width - 2 * Margin);
   Bottom := Bottom - Gap - AreaHeight;
   FTray.Area.SetBounds(Margin, Bottom, Width - 2 * Margin, AreaHeight);
   if FOptions.DesktopSwitcher then
   begin
-    SwitcherHeight := FSwitcher.PreferredLength(Width);
-    Bottom := Bottom - Gap - SwitcherHeight;
-    FSwitcher.SetBounds(0, Bottom, Width, SwitcherHeight);
+    SwitcherLength := FSwitcher.PreferredLength(Width);
+    Bottom := Bottom - Gap - SwitcherLength;
+    FSwitcher.SetBounds(0, Bottom, Width, SwitcherLength);
   end;
   FBand.SetBounds(Margin, Top, Width - 2 * Margin, Bottom - Gap - Top);
 end;
@@ -445,10 +498,7 @@ begin
   FShowDesktop.Horizontal := Horizontal;
   FSwitcher.Visible := FOptions.DesktopSwitcher;
   if Horizontal then
-  begin
-    FStartButton.Text := 'Start';
-    ArrangeHorizontally;
-  end
+    ArrangeHorizontally
   else
     ArrangeVertically;
   FBand.Refresh;

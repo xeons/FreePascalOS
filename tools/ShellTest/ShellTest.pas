@@ -22,7 +22,8 @@
   shell-test): grouping and laying out buttons, the virtual desktops'
   rules, snapping and shaking, the taskbar's place and options, arranging
   windows, and what the settings keep (the options, the notification
-  icons' choices, the programs' menus).
+  icons' choices, the programs' menus), and the wallpaper's placement,
+  settings and slideshow.
 
   Prints a line per check and "SHELL TEST: N passed, M failed" at the
   end; exits 1 if any failed.
@@ -37,7 +38,9 @@ uses
   ShellTest.Checks,
   ShellTest.Server,
   ShellTest.Band,
-  ShellTest.Options;
+  ShellTest.Options,
+  ShellTest.DesktopIcons,
+  ShellTest.Wallpaper;
 
 begin
   CheckDesktopRules;
@@ -47,9 +50,16 @@ begin
   CheckLayout;
   CheckOptions;
   CheckGeometry;
+  CheckMetrics;
   CheckArrangement;
   CheckOptionStore;
   CheckProgramMenus;
+  CheckDesktopSorting;
+  CheckIconArrangement;
+  CheckDesktopDrops;
+  CheckWallpaperPlacement;
+  CheckDesktopBackgroundSettings;
+  CheckSlideshowChoice;
   WriteLn(Format('SHELL TEST: %d passed, %d failed', [Passed, Failed]));
   if Failed > 0 then
     Halt(1);

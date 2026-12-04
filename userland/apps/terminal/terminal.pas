@@ -19,9 +19,10 @@
 {
   terminal - a terminal window running the shell
 
-  terminal [-x LEFT] [-y TOP] [-e PROGRAM]
+  terminal [-x LEFT] [-y TOP] [-e PROGRAM [ARGUMENT...]]
 
-  Opens a window on the display server with a shell (or PROGRAM) on a
+  Opens a window on the display server with a shell (or PROGRAM, with
+  the ARGUMENTs after it) on a
   pseudo-terminal of its own: a VT100/ANSI terminal of 25 rows of 80
   columns to start with, which follows the window's size. The size the
   window has when it closes is kept in the user's settings
@@ -59,7 +60,8 @@ const
     'Open a terminal window running the shell.'#10#10 +
     '  -x LEFT      where the window goes across (default 100)'#10 +
     '  -y TOP       and down (default 80)'#10 +
-    '  -e PROGRAM   run PROGRAM instead of /bin/sh'#10;
+    '  -e PROGRAM   run PROGRAM instead of /bin/sh (the operands after it'#10 +
+    '               are its arguments)'#10;
 
   OptionLeft = 1;
   OptionTop = 2;
@@ -73,6 +75,7 @@ var
   Left: LongInt;
   Top: LongInt;
   ProgramPath: string;
+  ProgramArguments: TStringArray;
   Window: TTerminalWindow;
   Remembered: TTerminalSettings;
 begin
@@ -83,12 +86,15 @@ begin
     CommandOption('x', 'left', True, OptionLeft),
     CommandOption('y', 'top', True, OptionTop),
     CommandOption('e', 'execute', True, OptionProgram)], Usage);
+  { What follows PROGRAM is its own (su -c COMMAND...). }
+  CommandLine.StopAtFirstOperand := True;
   while CommandLine.NextOption(Code, Value) do
     case Code of
       OptionLeft: Left := StrToIntDef(Value, Left);
       OptionTop: Top := StrToIntDef(Value, Top);
       OptionProgram: ProgramPath := Value;
     end;
+  ProgramArguments := CommandLine.Operands;
   CommandLine.Free;
   if ConnectToDisplay <> ErrorNone then
     Fail(1, 'no display server');
@@ -98,7 +104,7 @@ begin
   DefaultBackgroundColor := Remembered.BackgroundColor;
   Window := TTerminalWindow.Create(Left, Top, Remembered.Rows, Remembered.Columns);
   Window.Show;
-  if not Window.StartShell(ProgramPath) then
+  if not Window.StartShell(ProgramPath, ProgramArguments) then
     Halt(1);
   RunMessageLoop;
 end.
