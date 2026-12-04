@@ -20,6 +20,8 @@
   files - the file manager
 
   files [PLACE]
+  files --open|--open-with|--properties PATH
+  files --compress PATH...
 
   A window with tabs showing a place: a folder (PLACE relative to the
   current folder), a page ("Home", the default; "Gallery", "Computer",
@@ -36,6 +38,8 @@
     FileManager.CommandWindow    delete, the clipboard, drops, undo
     FileManager.BrowserWindow    the layout, tabs, going places, search
     FileManager.FolderView       the page's items, watched
+    FileManager.ShellVerbs       --open, --open-with, --properties and
+                                 --compress, for the desktop
     FileManager.Sources          what each page shows
     FileManager.NavigationPane   the tree at the left, volumes watched
     FileManager.SidePane         the details and preview panes
@@ -90,7 +94,8 @@ uses
   Configuration.ProgramMenuLists,
   Configuration.ProgramMenus,
   FileManager.Locations,
-  FileManager.MainWindow;
+  FileManager.MainWindow,
+  FileManager.ShellVerbs;
 
 { Where to start: the place named (a path relative to the current
   folder, or a page's name), or Home. }
@@ -121,6 +126,8 @@ end;
 var
   Window: TFileManagerWindow;
 begin
+  if RunShellVerb then
+    Exit;
   OfferTasks;
   Window := TFileManagerWindow.Create;
   Window.NewTab(StartLocation);
