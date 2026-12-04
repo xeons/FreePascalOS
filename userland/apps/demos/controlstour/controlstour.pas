@@ -22,9 +22,9 @@
 
   controlstour
 
-  A menu bar (File, Help), a toolbar, a tab control with eight pages
-  (a list box and a combo box; a multi-line edit box and two edit boxes
-  to copy and paste between; a tree view; a list view, several items
+  A menu bar (File, Help), a toolbar, a tab control with nine pages
+  (a list box and a combo box; a multi-line edit box, two edit boxes
+  to copy and paste between and an empty one; a tree view; a list view, several items
   selectable and sorted by a header click, with buttons for its views;
   a checked list box, numeric up/down boxes, date and time pickers and
   a month calendar; pictures: an animated picture box, a paint box moved
@@ -35,7 +35,9 @@
   container holding a flow panel of buttons that wrap, a form in a table
   and a panel that scrolls, over a bar whose button is anchored to the
   bottom right, so it follows the window's corner when the window is
-  resized) and a status bar; controls have hints (tooltips);
+  resized; and one whose tab is disabled) and a status bar, whose
+  context menu has 60 items (too many for the screen: it scrolls);
+  controls have hints (tooltips);
   Ctrl+M asks a question in a message box, Help >
   About shows one. Menus, items and tabs have mnemonics (Alt+H opens
   Help; F10 or Alt alone picks the menu bar). Prints what happens, a
@@ -66,6 +68,11 @@
     time TEXT|none        the time picker's time (none: unchecked)
     calendar FIRST LAST   the calendar's selected dates
     hint TEXT             a tooltip was shown (its lines joined by " / ")
+    long-menu TOP BOTTOM SCROLLS MIDDLE  the status bar's long menu
+                          opened: its top and bottom on the screen, 1 if
+                          it scrolls, the item in its middle
+    place long-menu-middle X Y  the middle of that menu
+    long TEXT             an item of that menu was chosen
   and what the Pictures and Charts pages print (Tour.Pictures,
   Tour.Charts). File > Exit ends it.
 }
@@ -154,6 +161,11 @@ type
     FCharts: TChartsPage;
     FLooks: TLooksShowcase;
     FChartsPageIndex: LongInt;
+    FCaretBox: TEditBox;
+    FLongMenu: TMenuItem;
+    procedure StatusContextMenu(Sender: TControl; X, Y: LongInt; FromKeyboard: Boolean);
+    procedure LongMenuOpened(List: TMenuList);
+    procedure LongItemChosen(Item: TMenuItem);
     procedure HintShown(Sender: TControl; const Text: string);
     procedure MenuChosen(Item: TMenuItem);
     procedure ExitChosen(Item: TMenuItem);
@@ -190,6 +202,7 @@ constructor TTourWindow.Create;
 var
   FileMenu: TMenuItem;
   HelpMenu: TMenuItem;
+  Index: LongInt;
 begin
   inherited Create('Controls tour', 60, 40, 480, 360);
   IconName := 'app-components';
@@ -218,6 +231,11 @@ begin
   FBold.Hint := 'Bold'#10'Makes the text bold (stays down)';
   FStatus := TStatusBar.Create(Root);
   FStatus.PanelText[0] := 'Ready';
+  FStatus.OnContextMenu := @StatusContextMenu;
+  FLongMenu := TMenuItem.Create('');
+  for Index := 1 to 60 do
+    FLongMenu.Add('Item ' + IntToStr(Index), @LongItemChosen);
+  FLongMenu.OnOpened := @LongMenuOpened;
   FTabs := TTabControl.Create(Root);
   FTabs.Align := AlignClient;
   FTabs.Images := FImages;
@@ -255,6 +273,9 @@ begin
   FCopyBox.Text := 'copy me';
   FPasteBox := TEditBox.Create(Page);
   FPasteBox.SetBounds(160, 166, 140, 22);
+  { Empty, for watching its caret blink. }
+  FCaretBox := TEditBox.Create(Page);
+  FCaretBox.SetBounds(312, 166, 100, 22);
   Page := FTabs.AddPage('T&ree');
   Page.OnNotify := @ChildNotified;
   FTree := TTreeView.Create(Page);
@@ -288,6 +309,8 @@ begin
   FPictures.Page.OnNotify := @ChildNotified;
   BuildChartsPage;
   BuildLayoutPage;
+  { A page that cannot be chosen: its tab is disabled. }
+  FTabs.AddPage('Off').Enabled := False;
 end;
 
 { No positions computed but the anchored button's, placed once from the
@@ -444,6 +467,7 @@ begin
   inherited Destroy;
   FImages.Free;
   FLooks.Free;
+  FLongMenu.Free;
 end;
 
 procedure TTourWindow.HintShown(Sender: TControl; const Text: string);
@@ -570,6 +594,38 @@ begin
     RectangleHeight(FLooks.SplitButton.PixelBounds) div 2);
   TellPlace('split-menu-2', FLooks.SplitButton, Scaled(30), RectangleHeight(FLooks.SplitButton.PixelBounds) +
     Scaled(2 + Theme.MenuPadding + Theme.MenuItemHeight + Theme.MenuItemHeight div 2));
+  { The status bar (its long menu), and the empty edit box on the Text
+    page: a point to click on it, and the left of its inside, where the
+    caret is. }
+  TellPlace('status', FStatus, Scaled(40), RectangleHeight(FStatus.PixelBounds) div 2);
+  TellPlace('caret-box', FCaretBox, RectangleWidth(FCaretBox.PixelBounds) - Scaled(10),
+    RectangleHeight(FCaretBox.PixelBounds) div 2);
+  TellPlace('caret-box-inside', FCaretBox, 0, RectangleHeight(FCaretBox.PixelBounds) div 2);
+end;
+
+procedure TTourWindow.StatusContextMenu(Sender: TControl; X, Y: LongInt; FromKeyboard: Boolean);
+begin
+  ShowPopupMenu(Self, FLongMenu, ScreenLeft + Unscaled(Sender.PixelBounds.Left + X),
+    ScreenTop + Unscaled(Sender.PixelBounds.Top + Y));
+end;
+
+procedure TTourWindow.LongMenuOpened(List: TMenuList);
+var
+  MenuWindow: TControlWindow;
+  Middle: LongInt;
+begin
+  MenuWindow := TControlWindow(List.Host.OwnerWindow);
+  Middle := MenuWindow.PixelHeight div 2;
+  Say(Format('long-menu %d %d %d %d', [Scaled(MenuWindow.ScreenTop),
+    Scaled(MenuWindow.ScreenTop) + MenuWindow.PixelHeight,
+    Ord(List.Scrolls), List.ItemIndexAt(Middle) + 1]));
+  Say(Format('place long-menu-middle %d %d', [Scaled(MenuWindow.ScreenLeft) + MenuWindow.PixelWidth div 2,
+    Scaled(MenuWindow.ScreenTop) + Middle]));
+end;
+
+procedure TTourWindow.LongItemChosen(Item: TMenuItem);
+begin
+  Say('long ' + Item.Caption);
 end;
 
 procedure TTourWindow.ItemChecked(Sender: TControl; Index: LongInt; Checked: Boolean);

@@ -1408,7 +1408,8 @@ CONTROLS_TEST_SOURCES := tools/ControlsTest/ControlsTest.pas userland/lib/contro
 	userland/lib/controls/Controls.TextFilters.pas userland/lib/windowing/Windowing.Protocol.pas \
 	userland/lib/windowing/Windowing.WindowGeometry.pas userland/lib/windowing/Windowing.InputMetrics.pas \
 	userland/lib/controls/Controls.Orientation.pas userland/lib/controls/Controls.BidiText.pas \
-	userland/lib/controls/Controls.MdiArrangement.pas userland/lib/controls/Controls.FileNames.pas
+	userland/lib/controls/Controls.MdiArrangement.pas userland/lib/controls/Controls.FileNames.pas \
+	userland/lib/controls/Controls.MenuPlacement.pas userland/lib/controls/Controls.FadeLevels.pas
 
 $(CONTROLS_TEST): $(CONTROLS_TEST_SOURCES)
 	@mkdir -p build/tools/controls-test-units

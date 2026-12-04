@@ -36,8 +36,10 @@
   turned and mirrored controls and tabs at a side
   (Controls.Orientation), right-to-left text in visual order
   (Controls.BidiText), MDI children tiled, cascaded and lined up
-  (Controls.MdiArrangement), and file dialogs' filter lists and quoted
-  names (Controls.FileNames).
+  (Controls.MdiArrangement), file dialogs' filter lists and quoted
+  names (Controls.FileNames), where menus go on the screen and how far a
+  long one scrolls (Controls.MenuPlacement), and fades' levels
+  (Controls.FadeLevels).
   Every check prints a line; the exit code is 1 if any failed.
 
   This is a host tool, built with the normal Free Pascal runtime library.
@@ -60,6 +62,8 @@ uses
   Controls.BidiText,
   Controls.MdiArrangement,
   Controls.FileNames,
+  Controls.MenuPlacement,
+  Controls.FadeLevels,
   Controls.LayoutRules,
   Controls.FlowArrangement,
   Controls.TableArrangement,
@@ -572,6 +576,78 @@ begin
   Check('caret: no blinking shows it always', CaretShownAt(0, 99999, 0));
 end;
 
+procedure CheckPlacement(const Name: string; const Got: TMenuPlacement; Left, Top, Height: LongInt;
+  Scrolls: Boolean);
+begin
+  CheckNumber(Name + ' (left)', Got.Left, Left);
+  CheckNumber(Name + ' (top)', Got.Top, Top);
+  CheckNumber(Name + ' (height)', Got.Height, Height);
+  Check(Name + ' (scrolls or not)', Got.Scrolls = Scrolls);
+end;
+
+procedure TestMenuPlacement;
+var
+  WorkArea: TRectangle;
+  Placement: TMenuPlacement;
+  Offset: LongInt;
+begin
+  { A 1280 x 800 screen with a 40 high taskbar along the bottom. }
+  WorkArea := MakeRectangle(0, 0, 1280, 760);
+  CheckPlacement('menus: a context menu with room opens at its point',
+    PlaceMenuAtPoint(100, 100, 200, 300, WorkArea), 100, 100, 300, False);
+  CheckPlacement('menus: no room below, it opens above its point',
+    PlaceMenuAtPoint(100, 600, 200, 300, WorkArea), 100, 300, 300, False);
+  CheckPlacement('menus: no room right, it opens left of its point',
+    PlaceMenuAtPoint(1200, 100, 200, 300, WorkArea), 1000, 100, 300, False);
+  CheckPlacement('menus: room neither way, moved up to fit above the taskbar',
+    PlaceMenuAtPoint(100, 400, 200, 500, WorkArea), 100, 260, 500, False);
+  { 60 items of 28: 1680 high, opened near the bottom. }
+  Placement := PlaceMenuAtPoint(300, 700, 220, 1680, WorkArea);
+  CheckPlacement('menus: taller than the screen, cut to the work area and scrolled', Placement, 300, 0, 760, True);
+  CheckPlacement('menus: a drop-down below its heading',
+    PlaceMenuFromBox(MakeRectangle(40, 30, 50, 24), 200, 300, False, WorkArea), 40, 54, 300, False);
+  CheckPlacement('menus: a drop-down near the bottom opens above its heading',
+    PlaceMenuFromBox(MakeRectangle(40, 600, 50, 24), 200, 300, False, WorkArea), 40, 300, 300, False);
+  CheckPlacement('menus: a long drop-down takes the room below and scrolls',
+    PlaceMenuFromBox(MakeRectangle(40, 30, 50, 24), 200, 1680, False, WorkArea), 40, 54, 706, True);
+  CheckPlacement('menus: from a taskbar button, above it',
+    PlaceMenuFromBox(MakeRectangle(0, 760, 0, 0), 300, 500, True, WorkArea), 0, 260, 500, False);
+  CheckPlacement('menus: a long Start menu cut to the room above the taskbar',
+    PlaceMenuFromBox(MakeRectangle(0, 760, 0, 0), 300, 1680, True, WorkArea), 0, 0, 760, True);
+  CheckPlacement('menus: a drop-down at the right edge ends at its heading',
+    PlaceMenuFromBox(MakeRectangle(1200, 30, 60, 24), 200, 100, False, WorkArea), 1060, 54, 100, False);
+  CheckPlacement('menus: a submenu to the right of its parent',
+    PlaceSubmenu(100, 300, 200, 180, 200, WorkArea), 300, 200, 200, False);
+  CheckPlacement('menus: no room right, a submenu to the left',
+    PlaceSubmenu(1000, 1200, 200, 180, 200, WorkArea), 820, 200, 200, False);
+  CheckPlacement('menus: a submenu low down moves up',
+    PlaceSubmenu(100, 300, 700, 180, 200, WorkArea), 300, 560, 200, False);
+  CheckPlacement('menus: a long submenu scrolls',
+    PlaceSubmenu(100, 300, 500, 180, 1000, WorkArea), 300, 0, 760, True);
+  CheckPlacement('menus: on a second display to the right',
+    PlaceMenuAtPoint(1500, 700, 200, 300, MakeRectangle(1280, 0, 1024, 768)), 1500, 400, 300, False);
+  CheckNumber('menu scroll: not before the top', ClampMenuScroll(-5, 1680, 700), 0);
+  CheckNumber('menu scroll: not past the last item', ClampMenuScroll(5000, 1680, 700), 980);
+  CheckNumber('menu scroll: a short menu does not scroll', ClampMenuScroll(40, 300, 700), 0);
+  Offset := ScrollToShow(0, 1652, 1680, 700);
+  CheckNumber('menu scroll: End shows the last item at the bottom', Offset, 980);
+  CheckNumber('menu scroll: Home shows the first at the top', ScrollToShow(Offset, 0, 28, 700), 0);
+  CheckNumber('menu scroll: an item in view moves nothing', ScrollToShow(100, 200, 228, 700), 100);
+end;
+
+procedure TestFadeLevels;
+begin
+  CheckNumber('fades: at the start, where it was', FadeLevelAt(0, 255, 1000, 1000, 120), 0);
+  CheckNumber('fades: at the end, the target', FadeLevelAt(0, 255, 1000, 1120, 120), 255);
+  CheckNumber('fades: past the end, the target', FadeLevelAt(0, 255, 1000, 5000, 120), 255);
+  Check('fades: half way it is more than half there (eased out)', FadeLevelAt(0, 255, 1000, 1060, 120) > 160);
+  Check('fades: going back down', FadeLevelAt(255, 0, 1000, 1060, 120) < 100);
+  CheckNumber('fades: no duration, at once', FadeLevelAt(10, 200, 1000, 1000, 0), 200);
+  Check('fades: over at its end', FadeIsOver(1000, 1120, 120) and not FadeIsOver(1000, 1119, 120));
+  CheckNumber('fades: half the way, half the time', FadeDurationFor(128, 255, 220), 110);
+  CheckNumber('fades: nowhere to go, no time', FadeDurationFor(255, 255, 220), 0);
+end;
+
 procedure TestOrientation;
 var
   Point: TPoint;
@@ -677,6 +753,8 @@ begin
   TestBidi;
   TestMdiArrangement;
   TestFileDialogNames;
+  TestMenuPlacement;
+  TestFadeLevels;
   TestTabOrder;
   TestScrollInfo;
   TestTextFilters;

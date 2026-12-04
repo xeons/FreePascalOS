@@ -80,6 +80,11 @@ function DescribeWorkArea(Number: LongInt; out Left, Top, Width, Height: LongInt
   units, onto the display that point is on (or the nearest): all of it
   if it fits, its top left first. For placing dialogs and pop-ups. }
 procedure KeepOnDisplay(var Left, Top: LongInt; Width, Height: LongInt);
+{ The work area (DescribeWorkArea) of the display holding the desktop
+  point (X, Y), else of the nearest, as a rectangle of the desktop in
+  logical units: where a menu opened there must stay. Without an answer,
+  the display itself; without displays, everything. }
+function WorkAreaAtPoint(X, Y: LongInt): TRectangle;
 { Every display's place on the desktop (logical units), in their
   order: what the monitors of a toolkit are. }
 function DisplayRectangles: TDisplayRectangles;
@@ -322,6 +327,23 @@ begin
   else if Top >= Information.Top + Information.LogicalHeight then
     DeltaY := Top - (Information.Top + Information.LogicalHeight) + 1;
   Result := DeltaX * DeltaX + DeltaY * DeltaY;
+end;
+
+function WorkAreaAtPoint(X, Y: LongInt): TRectangle;
+var
+  Number: LongInt;
+  Left: LongInt;
+  Top: LongInt;
+  Width: LongInt;
+  Height: LongInt;
+  Information: TDisplayInformation;
+begin
+  Number := DisplayAtPoint(X, Y);
+  if DescribeWorkArea(Number, Left, Top, Width, Height) and (Width > 0) and (Height > 0) then
+    Exit(MakeRectangle(Left, Top, Width, Height));
+  if DescribeDisplay(Number, Information) then
+    Exit(MakeRectangle(Information.Left, Information.Top, Information.LogicalWidth, Information.LogicalHeight));
+  Result := MakeRectangle(-$1000000, -$1000000, $2000000, $2000000);
 end;
 
 procedure KeepOnDisplay(var Left, Top: LongInt; Width, Height: LongInt);

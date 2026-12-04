@@ -47,6 +47,7 @@ uses
   Controls.FadeLevels,
   Controls.Fades,
   Controls.TabPainting,
+  Controls.MenuPlacement,
   Controls.CanvasControl,
   Controls.MdiArrangement,
   Controls.MdiArea,

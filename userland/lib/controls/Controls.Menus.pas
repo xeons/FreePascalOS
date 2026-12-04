@@ -51,6 +51,16 @@
   Right go between submenus and the bar's menus. Only the newest pop-up holds the pointer, so it passes what
   happens over the others (its parents, the menu bar) on to them.
 
+  A menu stays inside the work area of the display it opens on, above
+  the taskbar (Controls.MenuPlacement): one with no room below opens
+  above (a drop-down above its heading), one with no room to the right
+  opens to the left, a submenu beside its item where that item is seen.
+  One taller than the room it has is cut to it and scrolls: arrows at
+  its top and bottom scroll it while the pointer rests on them (faster
+  with a button held), as does the wheel, and the keys (Up, Down, Home,
+  End, Page Up, Page Down, an item's letter) bring the item they pick
+  into view.
+
   Items and headings may have mnemonics ("&File", Controls.Text): Alt
   and a heading's letter opens its menu (the window asks the bar like
   any other control), and in an open menu an item's letter, with or
@@ -87,6 +97,12 @@ type
     tick (an option on or off). }
   TMenuCheckMark = (MenuCheckDot, MenuCheckTick);
   TMenuListEvent = procedure(List: TMenuList) of object;
+  { What a menu is opened from (where it is placed again when the theme
+    changes): a point (a context menu), a box it drops from (a menu
+    bar's heading) or rises from (a taskbar's button), or its parent
+    menu's item (a submenu: the box's left and right are the parent's,
+    its top the submenu's). }
+  TMenuAnchorKind = (MenuAnchorPoint, MenuAnchorBelowBox, MenuAnchorAboveBox, MenuAnchorBesideParent);
 
   TMenuItem = class
   private
@@ -205,10 +221,37 @@ type
     { The band down its side (nil: none), and whether it was opened
       above a point (its bottom kept there when its size changes). }
     FBand: TMenuBand;
-    FOpenedAbove: Boolean;
+    FAnchorKind: TMenuAnchorKind;
+    FAnchor: TRectangle;
     FOnClosed: TMenuListEvent;
+    { Cut to the room it has: its items scroll (pixels), under arrows
+      that scroll them while pointed at (by ScrollDirection: -1 up, 1
+      down, 0 still; faster with a button held). }
+    FScrolls: Boolean;
+    FScrollOffset: LongInt;
+    FScrollTimer: TTimer;
+    FScrollDirection: LongInt;
+    FButtonsHeld: LongWord;
+    { Where item Index starts among all the items (pixels from the top
+      of a menu that is not scrolled), and where in the menu as it is
+      scrolled. }
+    function ItemContentTop(Index: LongInt): LongInt;
     function ItemTop(Index: LongInt): LongInt;
     function ItemAt(Y: LongInt): LongInt;
+    { Pixels: an arrow's band (0 for a menu that does not scroll), the
+      items' view between them, and all of the items. }
+    function ScrollArrowHeight: LongInt;
+    function ViewHeight: LongInt;
+    function ContentHeight: LongInt;
+    procedure ScrollTo(Offset: LongInt);
+    procedure ScrollIntoView(Index: LongInt);
+    procedure SetScrollDirection(Direction: LongInt);
+    procedure ScrollTimerFired(Sender: TTimer);
+    procedure PaintScrollArrows(var Canvas: TCanvas);
+    { Highlights Index from the keyboard: brought into view. }
+    procedure HighlightFromKeyboard(Index: LongInt);
+    { The first or last item that is not a line, from Index going Step. }
+    function SelectableFrom(Index, Step: LongInt): LongInt;
     procedure Highlight(Index: LongInt);
     procedure HighlightFirst;
     procedure OpenSubmenu;
@@ -233,12 +276,20 @@ type
     procedure Paint(var Canvas: TCanvas); override;
     procedure PointerMove(X, Y: LongInt; Buttons: LongWord); override;
     procedure PointerUp(X, Y: LongInt; Button: LongWord); override;
+    procedure Wheel(Steps: LongInt); override;
     function KeyDown(Code, Character, Modifiers: LongWord): Boolean; override;
   public
     destructor Destroy; override;
     { Closes this menu and every one it came from. }
     procedure CloseAll;
     property Menu: TMenuItem read FMenu;
+    { Whether it was cut to the room it has and scrolls, how far it is
+      scrolled (pixels) and which item is highlighted (-1: none). }
+    property Scrolls: Boolean read FScrolls;
+    property ScrollOffset: LongInt read FScrollOffset;
+    property Highlighted: LongInt read FHighlighted;
+    { The item at Y of the menu's pixels, as it is scrolled (-1: none). }
+    function ItemIndexAt(Y: LongInt): LongInt;
     { Its pop-up closed (chosen from or not; before the chosen item's
       OnClick runs): what opened it may look as it did again. }
     property OnClosed: TMenuListEvent read FOnClosed write FOnClosed;
@@ -298,9 +349,13 @@ function PopupMenuItemTop(Menu: TMenuItem; Index: LongInt): LongInt;
 function ShowPopupMenu(Owner: TControlWindow; Menu: TMenuItem; Left, Top: LongInt;
   OnChoose: TMenuItemEvent = nil): TMenuList;
 { The same with the menu's bottom left at (Left, Bottom): a menu opened
-  above a taskbar's button. Its bottom stays there when the theme
-  changes its height. }
+  above a taskbar's button (below it if there is no room above). Its
+  bottom stays there when the theme changes its height. }
 function ShowPopupMenuAbove(Owner: TControlWindow; Menu: TMenuItem; Left, Bottom: LongInt;
+  OnChoose: TMenuItemEvent = nil): TMenuList;
+{ Opens Menu's items below Box (a button's place on the screen, logical
+  units), above it if there is no room below. }
+function ShowPopupMenuFromBox(Owner: TControlWindow; Menu: TMenuItem; const Box: TRectangle;
   OnChoose: TMenuItemEvent = nil): TMenuList;
 { Code with Modifiers (an accelerator of Window) chooses Item, as a click
   on it would, if it is enabled once its menu's OnOpening has run. The
@@ -310,7 +365,9 @@ procedure AddItemAccelerator(Window: TControlWindow; Item: TMenuItem; Code, Modi
 implementation
 
 uses
+  Math,
   Abi.SystemCalls,
+  Drawing.Regions,
   Drawing.Colors,
   Drawing.Bevels,
   Drawing.Shapes,
@@ -323,6 +380,7 @@ uses
   Controls.Text,
   Controls.Painting,
   Controls.CheckMarks,
+  Controls.MenuPlacement,
   Controls.OutlinedParts;
 
 const
@@ -332,6 +390,14 @@ const
   { Milliseconds the pointer rests on an item before its submenu opens,
     or before it takes over from an open submenu it crossed. }
   SubmenuDelay = 350;
+  { A scrolling menu: its arrows' bands (logical units), the
+    milliseconds between steps while one is pointed at, and the share
+    of an item a step goes (a whole one with a button held). }
+  ScrollArrowBand = 16;
+  ScrollStepInterval = 30;
+  ScrollStepDivisor = 4;
+  { Items the wheel scrolls a step. }
+  WheelItems = 3;
 
 { --- TMenuItem ------------------------------------------------------------------ }
 
@@ -534,29 +600,46 @@ begin
     Result := Result + ItemHeightOf(Menu[Position]);
 end;
 
-{ A menu list in a new pop-up at (Left, Top) of the screen, logical;
-  Above: Top is where its bottom goes. }
-function OpenMenuList(Owner: TControlWindow; Menu: TMenuItem; Left, Top: LongInt;
-  Above: Boolean = False): TMenuList;
+{ Where a menu Width x Height opened from Anchor (Kind) goes, inside the
+  work area there (logical units of the screen). }
+function PlaceMenu(Kind: TMenuAnchorKind; const Anchor: TRectangle; Width, Height: LongInt): TMenuPlacement;
+var
+  WorkArea: TRectangle;
+begin
+  WorkArea := WorkAreaAtPoint(Anchor.Left, Anchor.Top);
+  case Kind of
+    MenuAnchorBelowBox: Result := PlaceMenuFromBox(Anchor, Width, Height, False, WorkArea);
+    MenuAnchorAboveBox: Result := PlaceMenuFromBox(Anchor, Width, Height, True, WorkArea);
+    MenuAnchorBesideParent:
+      Result := PlaceSubmenu(Anchor.Left, Anchor.Right, Anchor.Top, Width, Height, WorkArea);
+  else
+    Result := PlaceMenuAtPoint(Anchor.Left, Anchor.Top, Width, Height, WorkArea);
+  end;
+end;
+
+{ A menu list in a new pop-up, placed from Anchor (logical units of the
+  screen) as Kind says. }
+function OpenMenuList(Owner: TControlWindow; Menu: TMenuItem; Kind: TMenuAnchorKind;
+  const Anchor: TRectangle): TMenuList;
 var
   Width: LongInt;
   Height: LongInt;
+  Placement: TMenuPlacement;
   Popup: TPopupWindow;
 begin
   if Assigned(Menu.OnOpening) then
     Menu.OnOpening(Menu);
   MeasurePopupMenu(Menu, Width, Height);
-  if Above then
-    Top := Top - Height;
-  { Kept on the display it opens on. }
-  KeepOnDisplay(Left, Top, Width, Height);
-  Popup := TPopupWindow.CreatePopup(Owner, Left, Top, Width, Height);
+  Placement := PlaceMenu(Kind, Anchor, Width, Height);
+  Popup := TPopupWindow.CreatePopup(Owner, Placement.Left, Placement.Top, Width, Placement.Height);
   Result := TMenuList.Create(Popup.Root);
   Result.Align := AlignClient;
   Result.CanFocus := True;
   Result.FMenu := Menu;
   Result.FPopup := Popup;
-  Result.FOpenedAbove := Above;
+  Result.FAnchorKind := Kind;
+  Result.FAnchor := Anchor;
+  Result.FScrolls := Placement.Scrolls;
   Result.FHighlighted := -1;
   Result.FPendingIndex := -1;
   Result.UpdateBand;
@@ -573,14 +656,21 @@ end;
 function ShowPopupMenu(Owner: TControlWindow; Menu: TMenuItem; Left, Top: LongInt;
   OnChoose: TMenuItemEvent): TMenuList;
 begin
-  Result := OpenMenuList(Owner, Menu, Left, Top);
+  Result := OpenMenuList(Owner, Menu, MenuAnchorPoint, MakeRectangle(Left, Top, 0, 0));
   Result.FOnChoose := OnChoose;
 end;
 
 function ShowPopupMenuAbove(Owner: TControlWindow; Menu: TMenuItem; Left, Bottom: LongInt;
   OnChoose: TMenuItemEvent): TMenuList;
 begin
-  Result := OpenMenuList(Owner, Menu, Left, Bottom, True);
+  Result := OpenMenuList(Owner, Menu, MenuAnchorAboveBox, MakeRectangle(Left, Bottom, 0, 0));
+  Result.FOnChoose := OnChoose;
+end;
+
+function ShowPopupMenuFromBox(Owner: TControlWindow; Menu: TMenuItem; const Box: TRectangle;
+  OnChoose: TMenuItemEvent): TMenuList;
+begin
+  Result := OpenMenuList(Owner, Menu, MenuAnchorBelowBox, Box);
   Result.FOnChoose := OnChoose;
 end;
 
@@ -614,29 +704,27 @@ begin
 end;
 
 { The theme changed while the menu is open: its size and band are the
-  new theme's (the bottom kept in place for a menu opened above a
-  point). A submenu, placed by the old sizes, closes. }
+  new theme's, placed again from where it was opened (a menu opened
+  above a point keeps its bottom there). A submenu, placed by the old
+  sizes, closes. }
 procedure TMenuList.FitToTheme;
 var
   Width: LongInt;
   Height: LongInt;
-  Left: LongInt;
-  Top: LongInt;
+  Placement: TMenuPlacement;
 begin
   CloseSubmenu;
   MeasurePopupMenu(FMenu, Width, Height);
-  Left := FPopup.ScreenLeft;
-  Top := FPopup.ScreenTop;
-  if FOpenedAbove then
-    Top := Top + FPopup.ClientHeight - Height;
-  KeepOnDisplay(Left, Top, Width, Height);
-  FPopup.SetClientSize(Width, Height);
-  FPopup.MoveTo(Left, Top);
+  Placement := PlaceMenu(FAnchorKind, FAnchor, Width, Height);
+  FScrolls := Placement.Scrolls;
+  FPopup.SetClientSize(Width, Placement.Height);
+  FPopup.MoveTo(Placement.Left, Placement.Top);
   UpdateBand;
+  ScrollTo(FScrollOffset);
   Invalidate;
 end;
 
-function TMenuList.ItemTop(Index: LongInt): LongInt;
+function TMenuList.ItemContentTop(Index: LongInt): LongInt;
 var
   Position: LongInt;
 begin
@@ -645,10 +733,144 @@ begin
     Result := Result + Scaled(ItemHeightOf(FMenu[Position]));
 end;
 
+function TMenuList.ItemTop(Index: LongInt): LongInt;
+begin
+  Result := ItemContentTop(Index) - FScrollOffset + ScrollArrowHeight;
+end;
+
+function TMenuList.ScrollArrowHeight: LongInt;
+begin
+  if FScrolls then
+    Result := Scaled(ScrollArrowBand)
+  else
+    Result := 0;
+end;
+
+function TMenuList.ViewHeight: LongInt;
+begin
+  Result := RectangleHeight(PixelBounds) - 2 * ScrollArrowHeight;
+end;
+
+function TMenuList.ContentHeight: LongInt;
+begin
+  Result := ItemContentTop(FMenu.Count) + Scaled(MenuInset);
+end;
+
+procedure TMenuList.ScrollTo(Offset: LongInt);
+begin
+  if FScrolls then
+    Offset := ClampMenuScroll(Offset, ContentHeight, ViewHeight)
+  else
+    Offset := 0;
+  if Offset = FScrollOffset then
+    Exit;
+  { A submenu stays beside where its item was: it goes. }
+  CloseSubmenu;
+  FScrollOffset := Offset;
+  Invalidate;
+end;
+
+procedure TMenuList.ScrollIntoView(Index: LongInt);
+var
+  Top: LongInt;
+  Bottom: LongInt;
+begin
+  if not FScrolls or (Index < 0) or (Index >= FMenu.Count) then
+    Exit;
+  { The first and last items with the padding beyond them, so the
+    arrows say there is nothing further. }
+  Top := ItemContentTop(Index);
+  if Index = 0 then
+    Top := 0;
+  Bottom := ItemContentTop(Index + 1);
+  if Index = FMenu.Count - 1 then
+    Bottom := ContentHeight;
+  ScrollTo(ScrollToShow(FScrollOffset, Top, Bottom, ViewHeight));
+end;
+
+procedure TMenuList.SetScrollDirection(Direction: LongInt);
+begin
+  if Direction = FScrollDirection then
+    Exit;
+  FScrollDirection := Direction;
+  if Direction = 0 then
+  begin
+    if FScrollTimer <> nil then
+      FScrollTimer.Stop;
+    Exit;
+  end;
+  if FScrollTimer = nil then
+  begin
+    FScrollTimer := TTimer.Create(FPopup);
+    FScrollTimer.OnTimer := @ScrollTimerFired;
+  end;
+  FScrollTimer.Interval := ScrollStepInterval;
+  FScrollTimer.Start;
+end;
+
+procedure TMenuList.ScrollTimerFired(Sender: TTimer);
+var
+  Step: LongInt;
+begin
+  if FPopup.Closing or (FScrollDirection = 0) then
+  begin
+    SetScrollDirection(0);
+    Exit;
+  end;
+  Step := Scaled(Theme.MenuItemHeight);
+  if FButtonsHeld = 0 then
+    Step := (Step + ScrollStepDivisor - 1) div ScrollStepDivisor;
+  ScrollTo(FScrollOffset + FScrollDirection * Step);
+end;
+
+procedure TMenuList.Wheel(Steps: LongInt);
+begin
+  ScrollTo(FScrollOffset - Steps * WheelItems * Scaled(Theme.MenuItemHeight));
+end;
+
+{ An arrow in the middle of each band, quiet where the items go no
+  further that way. }
+procedure TMenuList.PaintScrollArrows(var Canvas: TCanvas);
+var
+  Band: LongInt;
+  Middle: LongInt;
+  Half: LongInt;
+  Arrow: array[0..2] of TPoint;
+  Color: TColor;
+  Bottom: LongInt;
+begin
+  Band := ScrollArrowHeight;
+  Middle := RectangleWidth(PixelBounds) div 2;
+  Half := Scaled(4);
+  Bottom := RectangleHeight(PixelBounds);
+  Color := Theme.MenuText;
+  if FScrollOffset <= 0 then
+    Color := Theme.DisabledText;
+  Arrow[0] := MakePoint(Middle - Half, Band div 2 + Half div 2);
+  Arrow[1] := MakePoint(Middle + Half, Band div 2 + Half div 2);
+  Arrow[2] := MakePoint(Middle, Band div 2 - Half div 2);
+  FillPolygon(Canvas, Arrow, Color);
+  Color := Theme.MenuText;
+  if FScrollOffset >= ClampMenuScroll(MaxInt div 2, ContentHeight, ViewHeight) then
+    Color := Theme.DisabledText;
+  Arrow[0] := MakePoint(Middle - Half, Bottom - Band div 2 - Half div 2);
+  Arrow[1] := MakePoint(Middle + Half, Bottom - Band div 2 - Half div 2);
+  Arrow[2] := MakePoint(Middle, Bottom - Band div 2 + Half div 2);
+  FillPolygon(Canvas, Arrow, Color);
+end;
+
+function TMenuList.ItemIndexAt(Y: LongInt): LongInt;
+begin
+  Result := ItemAt(Y);
+end;
+
 function TMenuList.ItemAt(Y: LongInt): LongInt;
 var
   Index: LongInt;
 begin
+  { On an arrow: no item. }
+  if FScrolls and ((Y < ScrollArrowHeight) or (Y >= RectangleHeight(PixelBounds) - ScrollArrowHeight)) then
+    Exit(-1);
   for Index := 0 to FMenu.Count - 1 do
     if (Y >= ItemTop(Index)) and (Y < ItemTop(Index + 1)) then
       Exit(Index);
@@ -673,6 +895,7 @@ var
   IconColumn: LongInt;
   ColumnRight: LongInt;
   TextLeft: LongInt;
+  WholeClip: TRegion;
 begin
   Box := MakeRectangle(0, 0, RectangleWidth(PixelBounds), RectangleHeight(PixelBounds));
   if Theme.OutlinedLook then
@@ -694,10 +917,19 @@ begin
       RectangleHeight(Box) - 2 * BevelWidth), Theme.MenuIconColumn);
     DrawEtchedVerticalLine(Canvas, ColumnRight - BevelLine, BevelWidth, RectangleHeight(Box) - BevelWidth);
   end;
+  CopyRegion(Canvas.Clip, WholeClip);
+  if FScrolls then
+  begin
+    PaintScrollArrows(Canvas);
+    { The items between the arrows only. }
+    NarrowCanvasClip(Canvas, MakeRectangle(0, ScrollArrowHeight, RectangleWidth(Box), ViewHeight));
+  end;
   for Index := 0 to FMenu.Count - 1 do
   begin
     Item := FMenu[Index];
     Row := MakeRectangle(Inset, ItemTop(Index), RectangleWidth(Box) - 2 * Inset, ItemTop(Index + 1) - ItemTop(Index));
+    if (Row.Bottom <= 0) or (Row.Top >= RectangleHeight(Box)) then
+      Continue;
     if Item.IsSeparator then
     begin
       { A groove in the middle of its row: under the text, past the icon
@@ -777,6 +1009,7 @@ begin
       FillPolygon(Canvas, Arrow, TextColor);
     end;
   end;
+  Canvas.Clip := WholeClip;
 end;
 
 { Highlights item Index (-1: none) at once, closing any submenu open; a
@@ -890,6 +1123,13 @@ var
   Index: LongInt;
   Toward: Boolean;
 begin
+  { On an arrow, the items scroll that way while it stays there. }
+  if FScrolls and (LocalY < ScrollArrowHeight) then
+    SetScrollDirection(-1)
+  else if FScrolls and (LocalY >= RectangleHeight(PixelBounds) - ScrollArrowHeight) then
+    SetScrollDirection(1)
+  else
+    SetScrollDirection(0);
   Index := ItemAt(LocalY);
   if (Index >= 0) and FMenu[Index].IsSeparator then
     Index := -1;
@@ -948,6 +1188,7 @@ end;
 procedure TMenuList.PointerLeft;
 begin
   FPointerSeen := False;
+  SetScrollDirection(0);
   if FSubmenu = nil then
     Highlight(-1)
   else if FPendingIndex <> FHighlighted then
@@ -965,15 +1206,32 @@ begin
   for Index := 0 to FMenu.Count - 1 do
     if not FMenu[Index].IsSeparator and FMenu[Index].Enabled then
     begin
-      Highlight(Index);
+      HighlightFromKeyboard(Index);
       Exit;
     end;
   for Index := 0 to FMenu.Count - 1 do
     if not FMenu[Index].IsSeparator then
     begin
-      Highlight(Index);
+      HighlightFromKeyboard(Index);
       Exit;
     end;
+end;
+
+procedure TMenuList.HighlightFromKeyboard(Index: LongInt);
+begin
+  ScrollIntoView(Index);
+  Highlight(Index);
+end;
+
+function TMenuList.SelectableFrom(Index, Step: LongInt): LongInt;
+begin
+  Result := -1;
+  while (Index >= 0) and (Index < FMenu.Count) do
+  begin
+    if not FMenu[Index].IsSeparator then
+      Exit(Index);
+    Index := Index + Step;
+  end;
 end;
 
 procedure TMenuList.OpenSubmenu;
@@ -985,10 +1243,11 @@ begin
   StopHoverTimer;
   FPendingIndex := FHighlighted;
   Window := FPopup.OwnerWindow;
-  { Over this menu's edge, its first item level with this one. }
-  FSubmenu := OpenMenuList(Window, FMenu[FHighlighted],
-    FPopup.ScreenLeft + Unscaled(PixelBounds.Right) - MenuInset,
-    FPopup.ScreenTop + Unscaled(ItemTop(FHighlighted)) - MenuInset);
+  { Over this menu's edge (the right one, else the left), its first item
+    level with this one where it is seen. }
+  FSubmenu := OpenMenuList(Window, FMenu[FHighlighted], MenuAnchorBesideParent,
+    MakeRectangle(FPopup.ScreenLeft + MenuInset, FPopup.ScreenTop + Unscaled(ItemTop(FHighlighted)) - MenuInset,
+    Unscaled(PixelBounds.Right) - 2 * MenuInset, 0));
   FSubmenu.FParentList := Self;
   FSubmenu.FMenuBar := FMenuBar;
   FSubmenu.FOnChoose := FOnChoose;
@@ -1089,6 +1348,7 @@ end;
 
 procedure TMenuList.PointerMove(X, Y: LongInt; Buttons: LongWord);
 begin
+  FButtonsHeld := Buttons;
   if FPopup.ContainsPixel(X, Y) then
   begin
     { In this menu: the menus it came from keep it open. }
@@ -1142,6 +1402,7 @@ begin
     FMenuBar.ConcealIfDone;
   end;
   FHoverTimer.Free;
+  FScrollTimer.Free;
   inherited Destroy;
 end;
 
@@ -1187,7 +1448,7 @@ begin
       Continue;
     if Item.Count > 0 then
     begin
-      Highlight(Index);
+      HighlightFromKeyboard(Index);
       OpenSubmenu;
       if FSubmenu <> nil then
         FSubmenu.HighlightFirst;
@@ -1205,12 +1466,30 @@ var
   Step: LongInt;
   Tries: LongInt;
   Heading: LongInt;
+  Rows: LongInt;
 begin
   Result := True;
   Step := 0;
   case Code of
     KeyArrowUp: Step := -1;
     KeyArrowDown: Step := 1;
+    KeyHome: HighlightFromKeyboard(SelectableFrom(0, 1));
+    KeyEnd: HighlightFromKeyboard(SelectableFrom(FMenu.Count - 1, -1));
+    KeyPageUp, KeyPageDown:
+      begin
+        { A view's worth of items that way. }
+        Index := FHighlighted;
+        if Index < 0 then
+          Index := 0;
+        Rows := ViewHeight div Scaled(Theme.MenuItemHeight);
+        if Rows < 1 then
+          Rows := 1;
+        if Code = KeyPageUp then
+          Index := SelectableFrom(Max(Index - Rows, 0), 1)
+        else
+          Index := SelectableFrom(Min(Index + Rows, FMenu.Count - 1), -1);
+        HighlightFromKeyboard(Index);
+      end;
     KeyEscape:
       if FParentList <> nil then
         FParentList.CloseSubmenu
@@ -1268,7 +1547,7 @@ begin
     if not FMenu[Index].IsSeparator then
       Break;
   end;
-  Highlight(Index);
+  HighlightFromKeyboard(Index);
 end;
 
 { --- TMenuBar ------------------------------------------------------------------------ }
@@ -1391,9 +1670,11 @@ begin
     Reveal;
     Window := TControlWindow(Host.OwnerWindow);
     FOpenIndex := Index;
-    FOpenList := OpenMenuList(Window, FMenu[Index],
-      Window.ScreenLeft + Unscaled(PixelBounds.Left + HeadingLeft(Index)),
-      Window.ScreenTop + Unscaled(PixelBounds.Bottom));
+    { Below its heading (above it without room below). }
+    FOpenList := OpenMenuList(Window, FMenu[Index], MenuAnchorBelowBox,
+      MakeRectangle(Window.ScreenLeft + Unscaled(PixelBounds.Left + HeadingLeft(Index)),
+      Window.ScreenTop + Unscaled(PixelBounds.Top), Unscaled(HeadingWidth(Index)),
+      Unscaled(RectangleHeight(PixelBounds))));
     FOpenList.FMenuBar := Self;
     FOpenList.FOnChoose := FOnChoose;
   end;

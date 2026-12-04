@@ -270,12 +270,17 @@ var
   Height: LongInt;
   Left: LongInt;
   Top: LongInt;
+  Bottom: LongInt;
 begin
   FOwner := Owner;
   FAnchor := Anchor;
   Owner.PrepareToReceive;
   MeasurePopupMenu(FMenu, Width, Height);
   PlaceNextToTaskbar(Anchor, Width, Height, Left, Top);
+  { (Where its bottom goes above a taskbar along the bottom, before it is
+    moved onto the display: a menu taller than the room above is cut to
+    it and scrolls, Controls.Menus.) }
+  Bottom := Top + Height;
   { Lined up with the Start button along a horizontal taskbar. }
   if IsHorizontal(TaskbarEdge) then
   begin
@@ -284,7 +289,7 @@ begin
   end;
   { Its places are said as it opens (TellPlaces). }
   if TaskbarEdge = EdgeBottom then
-    List := ShowPopupMenuAbove(Owner, FMenu, Left, Top + Height)
+    List := ShowPopupMenuAbove(Owner, FMenu, Left, Bottom)
   else
     List := ShowPopupMenu(Owner, FMenu, Left, Top);
   TPopupWindow(List.Host.OwnerWindow).OnDismiss := FOnClosed;
