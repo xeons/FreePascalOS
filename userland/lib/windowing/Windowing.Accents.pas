@@ -345,6 +345,11 @@ begin
   Values.CloseButtonHot := Values.TitleButtonHotFace;
   Values.CloseButtonHotGlyph := Values.TitleButtonGlyph;
   Values.ShadowColor := $00000000;
+  Values.TabSelectedFace := Values.Face;
+  Values.TabFace := Values.Face;
+  Values.TabHotFace := Values.HotButtonFace;
+  Values.TabOutline := Values.Shadow;
+  Values.TabAccentBarHeight := 3;
 end;
 
 end.

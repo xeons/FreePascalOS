@@ -81,6 +81,9 @@ type
     TooltipText: TColor;
     TooltipBorder: TColor;
     Shadow: TColor;
+    TabFace: TColor;
+    TabHotFace: TColor;
+    TabOutline: TColor;
   end;
 
 const
@@ -106,7 +109,10 @@ const
     Tooltip: $FF2D3239;
     TooltipText: $FFF5F7FA;
     TooltipBorder: $FF16191E;
-    Shadow: $58000000);
+    Shadow: $58000000;
+    TabFace: $FFE3E6EB;
+    TabHotFace: $FFEEF0F4;
+    TabOutline: $FFA9B0BA);
 
   DarkGround: TContourGround = (
     Face: $FF24272D;
@@ -130,7 +136,10 @@ const
     Tooltip: $FFE7E9ED;
     TooltipText: $FF1C2026;
     TooltipBorder: $FF9AA1AB;
-    Shadow: $90000000);
+    Shadow: $90000000;
+    TabFace: $FF1C1E23;
+    TabHotFace: $FF2E3239;
+    TabOutline: $FF5A616C);
 
 procedure SetGroundColors(var Values: TTheme; const Ground: TContourGround);
 begin
@@ -214,6 +223,12 @@ begin
   Values.HeaderBandBottom := Ground.ButtonBottom;
   Values.HeaderBandEdge := Ground.Separator;
   Values.HeaderBandText := Ground.Text;
+
+  { The chosen tab is the pages' face; the others sit a little deeper. }
+  Values.TabSelectedFace := Ground.Face;
+  Values.TabFace := Ground.TabFace;
+  Values.TabHotFace := Ground.TabHotFace;
+  Values.TabOutline := Ground.TabOutline;
 end;
 
 procedure SetContourStyle(var Values: TTheme);
@@ -270,6 +285,7 @@ begin
   Values.PopupShadowSize := 8;
   Values.PopupShadowOffset := 2;
   Values.ResizeMargin := 6;
+  Values.TabAccentBarHeight := 3;
 end;
 
 function ContourValues(const Key, DisplayName: string; const Ground: TContourGround): TTheme;
