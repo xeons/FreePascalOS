@@ -101,6 +101,34 @@ begin
   end;
 end;
 
+{ A button's width: close's may be wider (glass buttons); the glyph's
+  square as far from each side as from the top and bottom, whole pixels
+  at every scale. }
+function ButtonWidth(Window: TServerWindow; Button: TTitleButton; Height: LongInt): LongInt;
+begin
+  if Theme.GlassTitleButtons and (Button = TitleButtonClose) then
+    Result := WindowMetric(Window, Theme.CloseTitleButtonWidth)
+  else
+    Result := WindowMetric(Window, Theme.TitleButtonWidth);
+  if Odd(Result - Height) then
+    Inc(Result);
+end;
+
+{ The glass buttons sit together, close outermost (ending at Right),
+  then maximize and minimize, those shown. }
+function GlassButtonRectangle(Window: TServerWindow; Button: THitArea; Right, Top, Height: LongInt): TRectangle;
+var
+  Slot: LongInt;
+  Other: TTitleButton;
+begin
+  Slot := TitleButtonSlot(Window.Flags, TitleButtonOf(Button));
+  for Other := Low(TTitleButton) to High(TTitleButton) do
+    if TitleButtonShown(Window.Flags, Other) and (TitleButtonSlot(Window.Flags, Other) < Slot) then
+      Right := Right - ButtonWidth(Window, Other, Height);
+  Result := MakeRectangle(Right - ButtonWidth(Window, TitleButtonOf(Button), Height), Top,
+    ButtonWidth(Window, TitleButtonOf(Button), Height), Height);
+end;
+
 function TitleButtonRectangle(Window: TServerWindow; Button: THitArea): TRectangle;
 var
   Slot: LongInt;
@@ -120,6 +148,8 @@ begin
     Inc(Width);
   Gap := WindowMetric(Window, Theme.TitleButtonGap);
   Right := Bar.Right - Gap;
+  if Theme.GlassTitleButtons then
+    Exit(GlassButtonRectangle(Window, Button, Right, Bar.Top + (RectangleHeight(Bar) - Height) div 2, Height));
   { Close outermost, then maximize and minimize, those shown (a slot of
     -1, a button not shown, is taken as close's place). }
   Slot := TitleButtonSlot(Window.Flags, TitleButtonOf(Button));
@@ -192,6 +222,11 @@ begin
   Look.GlyphMargin := WindowMetric(Window, 4);
   Look.Radius := WindowMetric(Window, Theme.ControlRadius);
   Look.Line := BevelLineWidth(WindowScale(Window));
+  Look.Glow := TitleButtonGlow(Window, Button);
+  { The glass group's ends are rounded, the joins between its buttons
+    straight. }
+  Look.RoundRight := TitleButtonSlot(Window.Flags, TitleButtonOf(Button)) <= 0;
+  Look.RoundLeft := TitleButtonSlot(Window.Flags, TitleButtonOf(Button)) >= TitleButtonCount(Window.Flags) - 1;
   PaintTitleButton(Canvas, TitleButtonRectangle(Window, Button), Look);
 end;
 

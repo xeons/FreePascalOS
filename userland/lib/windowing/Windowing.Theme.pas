@@ -378,6 +378,18 @@ type
     TabHotFace: TColor;
     TabOutline: TColor;
     TabAccentBarHeight: LongInt;
+    { Title buttons of glass (GlassTitleButtons, Contour): rounded and
+      grouped together at the right of the bar, each in its own colour
+      (minimize, maximize and restore, close) under a glossy upper half
+      and over a glow along its foot, with white glyphs; muted on an
+      inactive window; brightening smoothly under the pointer. The close
+      button is CloseTitleButtonWidth logical units wide, the others
+      TitleButtonWidth. }
+    GlassTitleButtons: Boolean;
+    MinimizeGlass: TColor;
+    MaximizeGlass: TColor;
+    CloseGlass: TColor;
+    CloseTitleButtonWidth: LongInt;
   end;
 
 const

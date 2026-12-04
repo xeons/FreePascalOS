@@ -94,7 +94,8 @@ uses
   Server.LiveSettings,
   Server.WindowMoves,
   Server.WindowSettings,
-  Server.Responsiveness;
+  Server.Responsiveness,
+  Server.TitleButtons;
 
 const
   Usage: PChar = 'Usage: displayserver [--check-moves]'#10 +
@@ -200,7 +201,8 @@ begin
     end;
     ClientsEnd := Count;
     AddSettingsHandles(Handles, Count);
-    Ready := WaitForHandles(Slice(Handles, Count), SoonerWaitTime(SettingsWaitTime, ResponsivenessWaitTime));
+    Ready := WaitForHandles(Slice(Handles, Count), SoonerWaitTime(SoonerWaitTime(SettingsWaitTime,
+      ResponsivenessWaitTime), TitleButtonFadeWaitTime));
     if (Ready >= 0) and (Ready < Count) then
       ServeReadyHandles(Slice(Handles, Count), LongInt(Ready), ClientsEnd, Count)
     else if Ready = -ErrorInterrupted then
@@ -210,6 +212,7 @@ begin
     TellShellAboutWindows;
     TellProgramsWindowStates;
     RefreshPointerShape;
+    StepTitleButtonFades;
     Compose;
     CheckMovesAgainstFullRedraw;
     PresentPointer;

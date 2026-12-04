@@ -35,6 +35,20 @@
                       inactive window only the glyph, pale, until the
                       pointer comes
 
+    glass             grouped rounded rectangles (Contour's
+                      GlassTitleButtons), the group's ends rounded and
+                      its joins straight lines: minimize amber,
+                      maximize and restore green, close red and wider;
+                      each a glossy upper half with a bright sheen, a
+                      deeper lower half lit by a glow along its foot, a
+                      crisp dark outline and a faint light edge inside
+                      it, and a white glyph with a soft shadow. Under
+                      the pointer it brightens and its glow grows as
+                      the server fades it in (Glow); held, it is darker,
+                      its sheen dimmer and its glyph pushed in; on an
+                      inactive window it is muted towards grey until
+                      the pointer lights it in colour
+
   Either way a pressed button's glyph moves down and right as if pushed
   in. Pixel is a logical unit in pixels (at least 1): lines and glyphs
   grow with the scale.
@@ -66,6 +80,11 @@ type
       (pixels). }
     Radius: LongInt;
     Line: LongInt;
+    { The glass look: how far it has brightened towards its hot look (0
+      to 255), and which of its ends are the group's (rounded). }
+    Glow: Byte;
+    RoundLeft: Boolean;
+    RoundRight: Boolean;
   end;
 
 procedure PaintTitleButton(const Canvas: TCanvas; const Box: TRectangle; const Look: TTitleButtonLook);
@@ -368,9 +387,110 @@ begin
   DrawThinGlyph(Canvas, Glyph, Look.Glyph, 1.25 * Look.Pixel, GlyphColor);
 end;
 
+{ The glass's own colour for the glyph's button, muted towards the
+  inactive bar's grey on an inactive window unless the pointer lights
+  it, brighter as it glows, darker while held. }
+function GlassColor(const Look: TTitleButtonLook): TColor;
+var
+  Muted: TColor;
+  Gray: Byte;
+  Base: TColor;
+begin
+  case Look.Glyph of
+    GlyphMinimize: Base := Theme.MinimizeGlass;
+    GlyphMaximize, GlyphRestore: Base := Theme.MaximizeGlass;
+  else
+    Base := Theme.CloseGlass;
+  end;
+  if not Look.Active then
+  begin
+    Gray := Byte((RedOf(Base) * 30 + GreenOf(Base) * 59 + BlueOf(Base) * 11) div 100);
+    Muted := MixColors(ArgbColor($FF, Gray, Gray, Gray), Theme.InactiveTitleStart, 110);
+    Muted := MixColors(Muted, Base, 50);
+    Base := MixColors(Muted, Base, Look.Glow);
+  end;
+  { Brighter, not paler: towards a warm white only a little. }
+  Result := MixColors(Base, $FFFFF6E0, Look.Glow * 28 div 255);
+  if Look.Pressed then
+    Result := MixColors(Base, $FF000000, 70);
+end;
+
+procedure PaintGlassButton(const Canvas: TCanvas; const Box: TRectangle; const Look: TTitleButtonLook);
+var
+  Clipped: TCanvas;
+  Half: TCanvas;
+  Shape: TRectangle;
+  Part: TRectangle;
+  Sheen: TRectangle;
+  Glyph: TRectangle;
+  Shadow: TRectangle;
+  Base: TColor;
+  Edge: TColor;
+  Glow: TColor;
+  Radius: LongInt;
+  Line: LongInt;
+  Middle: LongInt;
+  SheenAlpha: Byte;
+begin
+  Radius := Look.Radius;
+  Line := Look.Line;
+  Base := GlassColor(Look);
+  Edge := MixColors(Base, $FF000000, 130);
+  { The rounded shape runs on past a join, where the clip cuts it: only
+    the group's ends are rounded. }
+  Shape := Box;
+  if not Look.RoundLeft then
+    Shape.Left := Shape.Left - 2 * Radius;
+  if not Look.RoundRight then
+    Shape.Right := Shape.Right + 2 * Radius;
+  Clipped := Canvas;
+  NarrowCanvasClip(Clipped, Box);
+  Middle := Box.Top + RectangleHeight(Box) div 2;
+  { The upper half: light, shading down towards the middle. }
+  Half := Clipped;
+  NarrowCanvasClip(Half, MakeRectangle(Box.Left, Box.Top, RectangleWidth(Box), Middle - Box.Top));
+  Part := MakeRectangle(Shape.Left, Shape.Top, RectangleWidth(Shape), Middle - Shape.Top + 2 * Radius);
+  FillSmoothRoundedRectangleGradient(Half, InflateRectangle(Part, -1), Radius - 1, MixColors(Base, $FFFFFFFF, 120),
+    MixColors(Base, $FFFFFFFF, 40));
+  { The lower half: deeper at the middle, lit by a glow along the foot
+    (stronger as the button glows). }
+  Glow := MixColors(Base, $FFFFF2C8, 55 + Look.Glow * 75 div 255);
+  if Look.Pressed then
+    Glow := MixColors(Base, $FFFFFFFF, 25);
+  Half := Clipped;
+  NarrowCanvasClip(Half, MakeRectangle(Box.Left, Middle, RectangleWidth(Box), Box.Bottom - Middle));
+  Part := MakeRectangle(Shape.Left, Middle - 2 * Radius, RectangleWidth(Shape), Shape.Bottom - Middle + 2 * Radius);
+  FillSmoothRoundedRectangleGradient(Half, InflateRectangle(Part, -1), Radius - 1, MixColors(Base, $FF000000, 60),
+    Glow);
+  { The sheen: a bright band over the upper half, fading downwards. }
+  SheenAlpha := $A0;
+  if Look.Pressed then
+    SheenAlpha := $50;
+  Sheen := MakeRectangle(Shape.Left + 2 * Line, Box.Top + 2 * Line, RectangleWidth(Shape) - 4 * Line,
+    (RectangleHeight(Box) * 9) div 20);
+  FillSmoothRoundedRectangleGradient(Clipped, Sheen, Radius - 2 * Line, FadeColor($FFFFFFFF, SheenAlpha),
+    FadeColor($FFFFFFFF, $18));
+  { A faint light edge inside the crisp dark outline; a join is a line
+    of the outline's colour. }
+  DrawSmoothRoundedRectangleOutline(Clipped, InflateRectangle(Shape, -Line), Radius - Line, Line,
+    FadeColor($FFFFFFFF, $58));
+  DrawSmoothRoundedRectangleOutline(Clipped, Shape, Radius, Line, Edge);
+  if not Look.RoundLeft then
+    FillRectangle(Clipped, MakeRectangle(Box.Left, Box.Top, Line, RectangleHeight(Box)), Edge);
+  { The glyph, white over a soft shadow. }
+  Glyph := InflateRectangle(GlyphSquare(Box, Look), -Look.Pixel);
+  if RectangleWidth(Glyph) < 4 then
+    Glyph := GlyphSquare(Box, Look);
+  Shadow := OffsetRectangle(Glyph, 0, Look.Pixel);
+  DrawThinGlyph(Clipped, Shadow, Look.Glyph, 2 * Look.Pixel, FadeColor($FF000000, $60));
+  DrawThinGlyph(Clipped, Glyph, Look.Glyph, 2 * Look.Pixel, $FFFFFFFF);
+end;
+
 procedure PaintTitleButton(const Canvas: TCanvas; const Box: TRectangle; const Look: TTitleButtonLook);
 begin
-  if Theme.OutlinedLook then
+  if Theme.GlassTitleButtons then
+    PaintGlassButton(Canvas, Box, Look)
+  else if Theme.OutlinedLook then
     PaintOutlinedButton(Canvas, Box, Look)
   else if Theme.TintedTitleButtons then
     PaintTintedButton(Canvas, Box, Look)

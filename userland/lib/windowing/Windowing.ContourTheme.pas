@@ -248,15 +248,20 @@ begin
   Values.SplitterGrip := False;
   Values.OutlinedLook := True;
   Values.AccentFollowsSetting := True;
+  Values.GlassTitleButtons := True;
+  Values.MinimizeGlass := $FFE3A21A;
+  Values.MaximizeGlass := $FF3A9A48;
+  Values.CloseGlass := $FFD43B2A;
 end;
 
 procedure SetContourMetrics(var Values: TTheme);
 begin
   Values.BorderWidth := 1;
   Values.TitleHeight := 30;
-  Values.TitleButtonWidth := 28;
-  Values.TitleButtonHeight := 22;
-  Values.TitleButtonGap := 4;
+  Values.TitleButtonWidth := 30;
+  Values.TitleButtonHeight := 20;
+  Values.TitleButtonGap := 6;
+  Values.CloseTitleButtonWidth := 46;
   Values.TitleTextIndent := 8;
   Values.MinimumWidth := 140;
   Values.MinimumHeight := 32;
