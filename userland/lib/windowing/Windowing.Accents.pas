@@ -281,20 +281,22 @@ begin
   Values.SectionBandEdge := Values.AccentPressed;
   Values.SectionBandText := Values.AccentText;
 
-  { The active window: its bar tinted with the accent, its outline
-    toward it; the title stays the face's text. }
+  { The active window: its bar a deep tint of the accent (a shade of it
+    on dark surfaces), its outline toward it; the title white or
+    near-black, whichever reads better on the bar's middle. }
   if Dark then
   begin
-    Values.ActiveTitleStart := MixColors(Values.Face, Accent, 48);
-    Values.ActiveTitleEnd := MixColors(Values.Face, Accent, 40);
-    Values.WindowOutline := MixColors(Values.Face, Accent, 150);
+    Values.ActiveTitleStart := MixColors(Values.Face, Accent, 120);
+    Values.ActiveTitleEnd := MixColors(Values.Face, Accent, 100);
+    Values.WindowOutline := MixColors(Values.Face, Accent, 170);
   end
   else
   begin
-    Values.ActiveTitleStart := MixColors(Values.Face, Accent, 30);
-    Values.ActiveTitleEnd := MixColors(Values.Face, Accent, 42);
-    Values.WindowOutline := MixColors(Values.Outline, Accent, 130);
+    Values.ActiveTitleStart := MixColors(Values.Face, Accent, 125);
+    Values.ActiveTitleEnd := MixColors(Values.Face, Accent, 150);
+    Values.WindowOutline := MixColors(Values.Outline, Accent, 150);
   end;
+  Values.ActiveTitleText := TextColorOn(MixColors(Values.ActiveTitleStart, Values.ActiveTitleEnd, 128));
   Values.ActiveTitleEdge := ColorTransparent;
   Values.TitleButtonPressedFace := MixColors(Values.ActiveTitleEnd, Accent, 70);
   Values.DragOutlineLight := Values.AccentHot;
@@ -345,6 +347,16 @@ begin
   Values.CloseButtonHot := Values.TitleButtonHotFace;
   Values.CloseButtonHotGlyph := Values.TitleButtonGlyph;
   Values.ShadowColor := $00000000;
+  Values.TabSelectedFace := Values.Face;
+  Values.TabFace := Values.Face;
+  Values.TabHotFace := Values.HotButtonFace;
+  Values.TabOutline := Values.Shadow;
+  Values.TabAccentBarHeight := 3;
+  Values.GlassTitleButtons := False;
+  Values.MinimizeGlass := Values.TitleButtonFace;
+  Values.MaximizeGlass := Values.TitleButtonFace;
+  Values.CloseGlass := Values.TitleButtonFace;
+  Values.CloseTitleButtonWidth := Values.TitleButtonWidth;
 end;
 
 end.

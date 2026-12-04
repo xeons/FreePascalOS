@@ -286,6 +286,7 @@ type
     function CapturedControl: TControl; override;
     procedure PaintNow; override;
     procedure SetCaret(Control: TControl; const Area: TRectangle; Shown: Boolean); override;
+    function CaretShowsNow(Control: TControl): Boolean; override;
   end;
 
 constructor TWindowHost.Create(Window: TControlWindow);
@@ -329,6 +330,11 @@ procedure TWindowHost.SetCaret(Control: TControl; const Area: TRectangle; Shown:
 begin
   if FWindow.FCaret <> nil then
     FWindow.FCaret.SetCaret(Control, Area, Shown);
+end;
+
+function TWindowHost.CaretShowsNow(Control: TControl): Boolean;
+begin
+  Result := (FWindow.FCaret <> nil) and FWindow.FCaret.ShowsNow(Control);
 end;
 
 function TWindowHost.OwnerWindow: TMessageReceiver;
@@ -904,6 +910,8 @@ var
   Handled: Boolean;
 begin
   FHints.Dismiss;
+  { A caret that is typed with stays visible. }
+  FCaret.RestartBlink;
   if HandleDragKey(Code) then
     Exit;
   { (Alt repeats while held: still alone.) Alt pressed with Ctrl or

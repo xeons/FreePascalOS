@@ -41,10 +41,15 @@
   (OnTabDraggedOut, with where on the screen it was let go). A right
   click (or the context menu key) gives OnTabContextMenu.
 
-  With header bands (Sunrise) the strip is recessed, the active tab is
-  the face colour running down into the content below with a gold line
-  along its top, and the others are flat between thin separators; the
-  classic look has bevelled tabs like a tab control's.
+  In the outlined look (Contour) the tabs are a tab control's
+  (Controls.TabPainting): real tab shapes standing on the line along
+  the strip's foot, the active one joining what is below with the
+  accent's bar along its top, the others on a recessed surface that
+  fades lighter under the pointer (Controls.Fades). With header bands
+  (Sunrise) the strip is recessed, the active tab is the face colour
+  running down into the content below with a gold line along its top,
+  and the others are flat between thin separators; the classic look has
+  bevelled tabs like a tab control's.
 }
 unit Controls.TabStrip;
 
@@ -57,6 +62,8 @@ uses
   Drawing.Rectangles,
   Drawing.Canvas,
   Controls.Base,
+  Controls.Fades,
+  Controls.TabPainting,
   Controls.ImageList;
 
 type
@@ -82,6 +89,9 @@ type
     FImages: TImageList;
     { Under the pointer: a tab, its close button, the "+" button. }
     FHotIndex: LongInt;
+    { The tabs' hover fades (keyed by index; forgotten when tabs come,
+      go or move). }
+    FFades: TFades;
     FHotClose: Boolean;
     FHotNewTab: Boolean;
     { Pressed: a tab's close button, the "+" button, a tab with the
@@ -128,6 +138,9 @@ type
     procedure PaintBackground(var Canvas: TCanvas);
     procedure PaintTab(var Canvas: TCanvas; Index: LongInt; const Tab: TRectangle);
     procedure PaintTabFace(var Canvas: TCanvas; Index: LongInt; const Tab: TRectangle);
+    procedure SetHotIndex(Value: LongInt);
+    procedure FadeFrame(Key: PtrInt);
+    function LookOf(Index: LongInt): TTabLook;
     procedure PaintTabContent(var Canvas: TCanvas; Index: LongInt; const Tab: TRectangle);
     procedure PaintNewTabButton(var Canvas: TCanvas);
   protected
@@ -139,6 +152,7 @@ type
     procedure ContextMenu(X, Y: LongInt; FromKeyboard: Boolean); override;
   public
     constructor Create(AParent: TControl); override;
+    destructor Destroy; override;
     { A new tab after the last; its index. }
     function AddTab(const Caption: string; ImageIndex: LongInt = -1): LongInt;
     { A new tab at Index (the ones from there move up); Index. }
@@ -190,6 +204,9 @@ uses
   Controls.LayoutRules,
   Controls.Painting,
   Controls.PartPainting,
+  Controls.OutlinedParts,
+  Controls.FadeLevels,
+  Controls.Orientation,
   Controls.TabStripLayout;
 
 const
@@ -223,8 +240,35 @@ begin
   FPressedClose := -1;
   FMiddlePressed := -1;
   FHeldIndex := -1;
+  FFades := TFades.Create(Self);
+  FFades.OnFrame := @FadeFrame;
   SetBounds(0, 0, 0, StripHeight);
   Align := AlignTop;
+end;
+
+destructor TTabStrip.Destroy;
+begin
+  FFades.Free;
+  FFades := nil;
+  inherited Destroy;
+end;
+
+procedure TTabStrip.SetHotIndex(Value: LongInt);
+begin
+  if Value = FHotIndex then
+    Exit;
+  if FHotIndex >= 0 then
+    FFades.FadeTo(FHotIndex, 0, HoverFadeOutTime);
+  FHotIndex := Value;
+  if Value >= 0 then
+    FFades.FadeTo(Value, 255, HoverFadeInTime);
+  Invalidate;
+end;
+
+procedure TTabStrip.FadeFrame(Key: PtrInt);
+begin
+  if ValidIndex(Key) then
+    InvalidatePart(TabBounds(Key));
 end;
 
 function TTabStrip.PreferredSize: TSize;
@@ -346,6 +390,7 @@ begin
     FActiveIndex := 0
   else if Index <= FActiveIndex then
     Inc(FActiveIndex);
+  FFades.Clear;
   Invalidate;
   Result := Index;
 end;
@@ -364,6 +409,7 @@ begin
     Dec(FActiveIndex);
   if FActiveIndex >= Length(FTabs) then
     FActiveIndex := High(FTabs);
+  FFades.Clear;
   FHotIndex := -1;
   FHotClose := False;
   Invalidate;
@@ -391,6 +437,8 @@ begin
     Dec(FActiveIndex)
   else if (FromIndex > FActiveIndex) and (ToIndex <= FActiveIndex) then
     Inc(FActiveIndex);
+  { (Fades are by index.) }
+  FFades.Clear;
   Invalidate;
 end;
 
@@ -399,6 +447,7 @@ begin
   ClearHeld;
   FTabs := nil;
   FActiveIndex := -1;
+  FFades.Clear;
   FHotIndex := -1;
   Invalidate;
 end;
@@ -522,11 +571,7 @@ var
 begin
   Index := TabAt(X, Y);
   { The hot tab first: whether it has a close button depends on it. }
-  if Index <> FHotIndex then
-  begin
-    FHotIndex := Index;
-    Invalidate;
-  end;
+  SetHotIndex(Index);
   Close := (Index >= 0) and CloseButtonAt(Index, X, Y);
   NewTab := RectangleContainsPoint(NewTabButtonBounds, X, Y);
   if (Close <> FHotClose) or (NewTab <> FHotNewTab) then
@@ -692,7 +737,7 @@ procedure TTabStrip.PointerLeave;
 begin
   if FHeldIndex >= 0 then
     Exit;
-  FHotIndex := -1;
+  SetHotIndex(-1);
   FHotClose := False;
   FHotNewTab := False;
   Invalidate;
@@ -732,7 +777,12 @@ var
 begin
   Box := MakeRectangle(0, 0, RectangleWidth(PixelBounds), RectangleHeight(PixelBounds));
   Line := BevelLine;
-  if Theme.HeaderBandsShown then
+  if Theme.OutlinedLook then
+  begin
+    FillRectangle(Canvas, Box, Theme.Face);
+    FillRectangle(Canvas, MakeRectangle(0, Box.Bottom - Line, Box.Right, Line), Theme.TabOutline);
+  end
+  else if Theme.HeaderBandsShown then
   begin
     FillRectangle(Canvas, Box, MixColors(Theme.Face, Theme.Shadow, 70));
     FillRectangle(Canvas, MakeRectangle(0, Box.Bottom - Line, Box.Right, Line), Theme.Shadow);
@@ -744,6 +794,18 @@ begin
   end;
 end;
 
+function TTabStrip.LookOf(Index: LongInt): TTabLook;
+var
+  Hot: Byte;
+begin
+  Hot := 0;
+  if Index <> FActiveIndex then
+    Hot := FFades.Level(Index);
+  if (Index = FHeldIndex) and (Index <> FActiveIndex) then
+    Hot := 255;
+  Result := MakeTabLook(Index = FActiveIndex, Enabled, Hot);
+end;
+
 procedure TTabStrip.PaintTabFace(var Canvas: TCanvas; Index: LongInt; const Tab: TRectangle);
 var
   Line: LongInt;
@@ -752,6 +814,13 @@ var
 begin
   Line := BevelLine;
   Active := Index = FActiveIndex;
+  if Theme.OutlinedLook then
+  begin
+    { Standing on the strip's foot line, which the active tab covers. }
+    Face := MakeRectangle(Tab.Left, Tab.Top, RectangleWidth(Tab), RectangleHeight(Tab) - Line);
+    DrawOutlinedTab(Canvas, Face, TabSideTop, LookOf(Index));
+    Exit;
+  end;
   if Theme.HeaderBandsShown then
   begin
     if Active then
@@ -816,9 +885,12 @@ var
   Size: LongInt;
   Look: TPartLook;
   Middle: LongInt;
+  TextColor: TColor;
 begin
   Content := MakeRectangle(Tab.Left + Scaled(TabPadding), Tab.Top, RectangleWidth(Tab) - 2 * Scaled(TabPadding),
     RectangleHeight(Tab));
+  if Theme.OutlinedLook and (Index = FActiveIndex) then
+    Content.Top := Content.Top + OutlinedTabBarDepth div 2;
   if not Theme.HeaderBandsShown and (Index <> FActiveIndex) then
     Content.Top := Content.Top + Scaled(2);
   Middle := Content.Top + RectangleHeight(Content) div 2;
@@ -842,8 +914,12 @@ begin
     FImages.DrawInBox(Canvas, FTabs[Index].ImageIndex, Picture);
     Content.Left := Picture.Right + Scaled(TabImageGap);
   end;
+  if Theme.OutlinedLook then
+    TextColor := OutlinedTabTextColor(LookOf(Index))
+  else
+    TextColor := Theme.FaceText;
   if RectangleWidth(Content) > 0 then
-    DrawTextInBox(Canvas, ControlFace, FTabs[Index].Caption, Content, AlignTextLeft, Theme.FaceText);
+    DrawTextInBox(Canvas, ControlFace, FTabs[Index].Caption, Content, AlignTextLeft, TextColor);
 end;
 
 procedure TTabStrip.PaintTab(var Canvas: TCanvas; Index: LongInt; const Tab: TRectangle);

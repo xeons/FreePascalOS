@@ -143,6 +143,8 @@ type
 implementation
 
 uses
+  Windowing.Displays,
+  Controls.MenuPlacement,
   Controls.ControlLooks,
   Abi.SystemCalls,
   Drawing.Bevels,
@@ -365,6 +367,8 @@ var
   Rows: LongInt;
   Height: LongInt;
   Index, ItemPixels, Pixels: LongInt;
+  Box: TRectangle;
+  Placement: TMenuPlacement;
 begin
   if (FPopup <> nil) or (FItems.Count = 0) then
     Exit;
@@ -390,8 +394,12 @@ begin
   end
   else
     Height := Unscaled(Rows * (TextHeight(ControlFace) + Scaled(2)) + 4) + 1;
-  FPopup := TPopupWindow.CreatePopup(Window, Window.ScreenLeft + Unscaled(PixelBounds.Left),
-    Window.ScreenTop + Unscaled(PixelBounds.Bottom), Unscaled(RectangleWidth(PixelBounds)), Height);
+  { Below the box, above it without room below, inside the work area
+    (the list scrolls if it is cut to the room there is). }
+  Box := MakeRectangle(Window.ScreenLeft + Unscaled(PixelBounds.Left), Window.ScreenTop + Unscaled(PixelBounds.Top),
+    Unscaled(RectangleWidth(PixelBounds)), Unscaled(RectangleHeight(PixelBounds)));
+  Placement := PlaceMenuFromBox(Box, RectangleWidth(Box), Height, False, WorkAreaAtPoint(Box.Left, Box.Top));
+  FPopup := TPopupWindow.CreatePopup(Window, Placement.Left, Placement.Top, RectangleWidth(Box), Placement.Height);
   FPopup.OnDismiss := @ListDismissed;
   FList := TComboList.Create(FPopup.Root);
   FList.FCombo := Self;

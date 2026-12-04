@@ -86,6 +86,7 @@ uses
   Abi.SystemCalls,
   Drawing.Rectangles,
   Drawing.Bevels,
+  Windowing.InputMetrics,
   Windowing.Protocol,
   Windowing.Theme,
   Windowing.Connection,
@@ -252,6 +253,7 @@ var
   TextLeft: LongInt;
   TextTop: LongInt;
   DotsWidth: LongInt;
+  Caret: TRectangle;
 begin
   Box := MakeRectangle(0, 0, RectangleWidth(PixelBounds), RectangleHeight(PixelBounds));
   if Enabled then
@@ -282,9 +284,16 @@ begin
       AlignTextLeft, Theme.FieldText)
   else
     DrawDisabledText(Inner, ControlFace, Dots, TextLeft, TextTop);
-  if Focused and Enabled then
-    FillRectangle(Inner, MakeRectangle(TextLeft + DotsWidth, TextTop, Scaled(1), TextHeight(ControlFace)),
-      Theme.FieldText);
+  { The caret after the dots, blinked by the window (only it is painted
+    again as it blinks). }
+  if not Focused then
+    Exit;
+  Caret := MakeRectangle(TextLeft + DotsWidth, TextTop, Scaled(CaretWidth), TextHeight(ControlFace));
+  if not Enabled or not IntersectRectangles(Caret, InflateRectangle(Box, -BevelWidth), Caret) then
+    Caret := MakeRectangle(0, 0, 0, 0);
+  PlaceOwnCaret(Caret);
+  if OwnCaretShowsNow then
+    FillRectangle(Inner, Caret, Theme.FieldText);
 end;
 
 end.

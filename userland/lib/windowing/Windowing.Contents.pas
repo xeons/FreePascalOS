@@ -43,6 +43,7 @@ uses
   Windowing.Connection,
   Windowing.WindowGeometry,
   Windowing.InputMetrics,
+  Windowing.CaretSettings,
   Windowing.Displays,
   Windowing.MouseSettings,
   Windowing.KeyboardSettings,

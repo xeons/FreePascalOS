@@ -368,6 +368,28 @@ type
     { Logical units: the band outside a sizable window's frame where the
       pointer still grabs its edge (the frame itself may be one line). }
     ResizeMargin: LongInt;
+    { Tabs (tab controls' and document tab strips'): the chosen tab's
+      face (the pages' own, which it joins), the others' on their
+      slightly recessed surface, the surface they fade to under the
+      pointer, and the outline round tabs and pages; the height (logical
+      units) of the accent's bar along the chosen tab's outer edge. }
+    TabSelectedFace: TColor;
+    TabFace: TColor;
+    TabHotFace: TColor;
+    TabOutline: TColor;
+    TabAccentBarHeight: LongInt;
+    { Title buttons of glass (GlassTitleButtons, Contour): rounded and
+      grouped together at the right of the bar, each in its own colour
+      (minimize, maximize and restore, close) under a glossy upper half
+      and over a glow along its foot, with white glyphs; muted on an
+      inactive window; brightening smoothly under the pointer. The close
+      button is CloseTitleButtonWidth logical units wide, the others
+      TitleButtonWidth. }
+    GlassTitleButtons: Boolean;
+    MinimizeGlass: TColor;
+    MaximizeGlass: TColor;
+    CloseGlass: TColor;
+    CloseTitleButtonWidth: LongInt;
   end;
 
 const
