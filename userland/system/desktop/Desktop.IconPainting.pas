@@ -48,8 +48,10 @@ type
     Selected: Boolean;
     Hot: Boolean;
     Focused: Boolean;
-    { Cut to the clipboard, or a target under a drag (drawn as hot). }
+    { Cut to the clipboard. }
     Faded: Boolean;
+    { Being renamed: the edit box is where the caption was. }
+    CaptionHidden: Boolean;
   end;
 
 { The caption's lines Width pixels wide (at most MostLines; 0: all). }
@@ -229,6 +231,8 @@ begin
   DrawDesktopItemPicture(Canvas, Item, Picture);
   if Look.Faded then
     FillRectangle(Canvas, Picture, WithAlpha(Theme.Desktop, 110));
+  if Look.CaptionHidden then
+    Exit;
   MostLines := 2;
   if Look.Selected then
     MostLines := 0;

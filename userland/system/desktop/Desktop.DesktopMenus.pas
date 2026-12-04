@@ -159,7 +159,7 @@ begin
     AddCommand(New, State.Templates[Index], CommandNewFromTemplate, OnChosen, Index);
   Result.AddSeparator;
   AddCommand(Result, 'Desktop &icon settings', CommandIconSettings, OnChosen);
-  AddCommand(Result, 'Sc&reen resolution', CommandScreenResolution, OnChosen);
+  AddCommand(Result, 'Screen resol&ution', CommandScreenResolution, OnChosen);
   AddCommand(Result, 'Pe&rsonalize', CommandPersonalize, OnChosen);
 end;
 

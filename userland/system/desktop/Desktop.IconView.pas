@@ -629,9 +629,9 @@ begin
     begin
       if FSelected[Index] <> (Pass = 1) then
         Continue;
-      if (Index = FRenameIndex) and Renaming then
-        Continue;
       Look := Default(TIconLook);
+      { Its caption is in the edit box. }
+      Look.CaptionHidden := (Index = FRenameIndex) and Renaming;
       Look.Selected := FSelected[Index];
       Look.Hot := (Index = FHot) or (Index = FDropTarget);
       Look.Focused := (Index = FFocus) and Focused;
@@ -1176,7 +1176,13 @@ var
   Action: TFileListAction;
   Index: LongInt;
   Own: Boolean;
+  Here: TDropEffect;
 begin
+  { Where it is let go decides (the pointer may not have been seen there
+    before the drop). }
+  Here := DragOver(Data, X, Y, HeldModifiers);
+  if Here <> DropNone then
+    Effect := Here;
   Index := FDropTarget;
   DragLeave;
   FDragging := False;
@@ -1222,9 +1228,12 @@ begin
   FRenameIndex := Index;
   Cell := CellPixels(Index);
   Caption := IconCaptionBox(Cell, IconPixels, FItems[Index].Caption, False);
-  FEditor.StartEditing(FItems[Index].Caption, FItems[Index].Kind = DesktopItemFile);
+  { Placed before it starts, so the text is laid out in its width. }
   FEditor.AssignBounds(Unscaled(Cell.Left) - 8, Unscaled(Caption.Top) - 3, Unscaled(RectangleWidth(Cell)) + 16, 22);
   FEditor.UpdatePixelBounds;
+  FEditor.StartEditing(FItems[Index].Caption, FItems[Index].Kind = DesktopItemFile);
+  FEditor.UpdatePixelBounds;
+  FEditor.Invalidate;
   Say('rename-start ' + FItems[Index].Caption);
   Invalidate;
 end;
