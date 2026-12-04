@@ -1357,7 +1357,7 @@ FILES_TEST_SOURCES := tools/FilesTest/FilesTest.pas userland/lib/controls/Contro
 	userland/lib/controls/Controls.NaturalOrder.pas userland/lib/coreutils/Util.TrashInfo.pas \
 	userland/apps/files/FileManager.FileKinds.pas userland/apps/files/FileManager.CivilDates.pas \
 	userland/apps/files/FileManager.SearchQuery.pas userland/apps/files/FileManager.BatchNames.pas \
-	userland/apps/files/FileManager.UndoHistory.pas userland/apps/files/FileManager.ConflictPolicy.pas \
+	userland/lib/coreutils/Util.FileUndo.pas userland/apps/files/FileManager.ConflictPolicy.pas \
 	userland/apps/files/FileManager.TypeAssociations.pas userland/lib/configuration/Configuration.ProgramInfo.pas \
 	userland/apps/files/FileManager.Grouping.pas userland/apps/files/FileManager.AudioInfo.pas \
 	userland/apps/files/FileManager.ArchiveSearch.pas tools/FilesTest/FilesTest.ArchiveSearch.pas \

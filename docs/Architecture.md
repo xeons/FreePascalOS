@@ -5166,7 +5166,8 @@ own controls, icons and themes (Sunrise and Classic). PLACE is a folder
   a graph of the speed). A name taken asks Replace, Skip, Keep both
   (numbered) or Stop, comparing the two (`FileManager.ConflictPolicy`),
   "for all current items"; errors ask Skip or Stop. Undo and redo
-  (Ctrl+Z, Ctrl+Y, `FileManager.UndoHistory`) cover renames, new items,
+  (Ctrl+Z, Ctrl+Y, `Util.FileUndo` in libcoreutils, shared with the
+  desktop) cover renames, new items,
   copies, moves, moves to the recycle bin, compressing and extracting.
   Drag and drop within a window, between tabs (onto the navigation
   pane) and between windows and programs (the toolkit's system drag)
