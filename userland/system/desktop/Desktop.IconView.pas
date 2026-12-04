@@ -91,6 +91,9 @@ type
     FPressY: LongInt;
     FPressed: Boolean;
     FDragging: Boolean;
+    { A click on one of several selected icons selects it alone when let
+      go without a drag. }
+    FSelectOnRelease: Boolean;
     FBanding: Boolean;
     FBand: TRectangle;
     FBandKeeps: array of Boolean;
@@ -710,6 +713,7 @@ begin
   FPressY := Y;
   FPressed := True;
   FDragging := False;
+  FSelectOnRelease := False;
   if Index >= 0 then
   begin
     if (Modifiers and ModifierControl) <> 0 then
@@ -729,6 +733,7 @@ begin
     else
     begin
       FFocus := Index;
+      FSelectOnRelease := SelectedCount > 1;
       Invalidate;
     end;
     Exit;
@@ -800,6 +805,9 @@ end;
 
 procedure TDesktopIconView.PointerUp(X, Y: LongInt; Button: LongWord);
 begin
+  if FSelectOnRelease and FPressed and not FDragging and (FPressIndex >= 0) and (FPressIndex <= High(FItems)) then
+    SelectOnly(FPressIndex);
+  FSelectOnRelease := False;
   if FBanding then
   begin
     FBanding := False;
