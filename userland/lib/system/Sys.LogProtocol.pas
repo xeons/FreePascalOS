@@ -106,6 +106,8 @@ const
   LogChannelFlagReadable = $02;
   { One of the system's own (System, Security, Application, Setup). }
   LogChannelFlagBuiltIn = $04;
+  { The caller may read its own records of it only. }
+  LogChannelFlagOwnRecords = $08;
 
   { A source's flags. }
   LogSourceFlagDebug = $01;

@@ -1,0 +1,11 @@
+# Log Viewer: how the Start menu and the desktop show it
+# (Configuration.ProgramInfo). Installed as /app/logviewer/program.info.
+
+[Program]
+Name = Log Viewer
+Description = The records of the system's log: services, security and programs
+Category = System
+Icon = app-log-viewer
+Executable = logviewer
+Keywords = ["log", "events", "journal", "security", "errors"]
+Version = 1.0

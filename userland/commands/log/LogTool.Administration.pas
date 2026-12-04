@@ -221,6 +221,7 @@ end;
 
 function WriteRecord(const Options: TLogOptions): LongInt;
 var
+  Fields: array of string;
   Message: string;
   Index: LongInt;
   Source: string;
@@ -237,8 +238,21 @@ begin
   Source := Options.Source;
   if Source = '' then
     Source := 'log';
-  LogToChannel(Options.Channel, Source, Options.Severity, Options.EventId, Message, Options.Fields);
-  if not FlushLog(3000) then
+  if Options.RepeatCount <= 1 then
+    LogToChannel(Options.Channel, Source, Options.Severity, Options.EventId, Message, Options.Fields)
+  else
+    for Index := 1 to Options.RepeatCount do
+    begin
+      Fields := Copy(Options.Fields);
+      SetLength(Fields, Length(Fields) + 2);
+      Fields[High(Fields) - 1] := 'Copy';
+      Fields[High(Fields)] := IntToStr(Index);
+      LogToChannel(Options.Channel, Source, Options.Severity, Options.EventId, Message, Fields);
+      { Handed over in batches: the queue holds a thousand. }
+      if Index mod 500 = 0 then
+        FlushLog(10000);
+    end;
+  if not FlushLog(10000) then
   begin
     Report('the log service did not take the record (it is kept for when it runs)');
     Exit(1);

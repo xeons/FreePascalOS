@@ -52,6 +52,9 @@ type
     EventId: LongWord;
     Channel: string;
     Fields: array of string;
+    { log write: how many times (each with its number in the field
+      Copy). }
+    RepeatCount: LongInt;
     { log limits. }
     MaximumBytes: Int64;
     RetentionDays: Int64;
@@ -97,6 +100,7 @@ const
     '  -F, --format=FORMAT    text, json (one object a line) or csv'#10 +
     '  -O, --output=FILE      into FILE (export)'#10 +
     '  -a, --field=NAME=VALUE a field of the record written (again for more)'#10 +
+    '      --count=N          write the record N times (the field Copy numbers them)'#10 +
     '  -m, --max-size=SIZE    a channel''s size (bytes; K, M or G)'#10 +
     '  -d, --retention=DAYS   how long a channel keeps records (0: while there is room)'#10;
 
@@ -132,6 +136,7 @@ const
   OptionField = 20;
   OptionMaximumSize = 21;
   OptionRetention = 22;
+  OptionCount = 23;
 
   CommandNames: array[TLogCommand] of string = ('show', 'follow', 'export', 'channels', 'sources', 'clear', 'limits',
     'write', 'register', 'debug');
@@ -253,7 +258,8 @@ begin
     CommandOption('O', 'output', True, OptionOutput),
     CommandOption('a', 'field', True, OptionField),
     CommandOption('m', 'max-size', True, OptionMaximumSize),
-    CommandOption('d', 'retention', True, OptionRetention)], Usage);
+    CommandOption('d', 'retention', True, OptionRetention),
+    CommandOption(#0, 'count', True, OptionCount)], Usage);
   while CommandLine.NextOption(Code, Value) do
     case Code of
       OptionChannel:
@@ -314,6 +320,7 @@ begin
         end;
       OptionMaximumSize: Options.MaximumBytes := ParseSize(Value);
       OptionRetention: Options.RetentionDays := ParseCount(Value, 'the retention');
+      OptionCount: Options.RepeatCount := ParseCount(Value, 'the count');
     end;
   Options.Operands := CommandLine.Operands;
   CommandLine.Free;

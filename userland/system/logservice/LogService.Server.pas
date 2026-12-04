@@ -592,8 +592,10 @@ begin
     Flags := 0;
     if FStore.Volatile then
       Flags := Flags or LogChannelFlagVolatile;
-    if ChannelAccessOf(Connection.Caller, Journal.Name) = AccessAll then
-      Flags := Flags or LogChannelFlagReadable;
+    case ChannelAccessOf(Connection.Caller, Journal.Name) of
+      AccessAll: Flags := Flags or LogChannelFlagReadable;
+      AccessOwnRecords: Flags := Flags or LogChannelFlagOwnRecords;
+    end;
     if IsBuiltInChannel(Journal.Name) then
       Flags := Flags or LogChannelFlagBuiltIn;
     PutText(Writer, Journal.Name, LogMaximumNameBytes);
