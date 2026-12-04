@@ -1103,7 +1103,7 @@ information) gives lines, types, locals and parameters; the runtime in
 libsystem.so has a symbol table and call frame information but no
 DWARF, so its frames show as addresses and stepping into it steps over.
 
-Two fixes in FpDebug itself (port patches) were needed:
+Three fixes in FpDebug itself (port patches) were needed:
 
 - **Types of other units in a position independent program.** A
   project is DWARF 3 and the LCL and the other packages are DWARF 2
@@ -1126,6 +1126,19 @@ Two fixes in FpDebug itself (port patches) were needed:
   answered and the IDE hung after Stop (now and then). The FreePascalOS
   classes read in `CheckForConsoleOutput` and tell the end once (-1,
   which ends the thread).
+- **Memory caches in worker threads.** Locals, watches, Evaluate/Modify
+  and the call stack are evaluated in FpDebug's worker threads, which
+  add and remove the memory caches of `TFpDbgMemCacheManagerSimple`
+  (`fpdmemorytools.pas`) in an `AVL_Tree.TAVLTree`. Every such tree
+  takes its nodes from one shared pool (`NodeMemManager`), which is not
+  thread safe, and the main thread's trees (codetools, the widget set's
+  handles) use it at the same time: its count went wrong, and the IDE
+  ended with "TAVLTreeNodeMemManager.DisposeNode: FCount (-1) is
+  negative" (exit 217) as the widget set freed its stock objects. That
+  tree has nodes of its own now (`SetNodeManager(nil)`, as LazUtils'
+  maps do); the race is FpDebug's on every system, only more likely here.
+  The widget set's tree of live handles, used from any thread under its
+  lock, has its own nodes too.
 
 Not there yet: AArch64 (FpDebug has no AArch64 classes, and the kernel
 gives no single steps there), a console terminal of its own for console

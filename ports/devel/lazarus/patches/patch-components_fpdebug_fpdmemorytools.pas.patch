@@ -1,0 +1,13 @@
+--- a/components/fpdebug/fpdmemorytools.pas
++++ b/components/fpdebug/fpdmemorytools.pas
+@@ -1806,6 +1806,10 @@
+ begin
+   FCaches := TAVLTree.Create;
+   FCaches.OnCompare := @CompareNodes;
++  // Watches, locals and the call stack are evaluated in worker threads,
++  // which add and remove caches while the main thread uses other trees:
++  // AVL_Tree's shared node pool (NodeMemManager) is not thread safe.
++  FCaches.SetNodeManager(nil);
+ end;
+ 
+ destructor TFpDbgMemCacheManagerSimple.Destroy;

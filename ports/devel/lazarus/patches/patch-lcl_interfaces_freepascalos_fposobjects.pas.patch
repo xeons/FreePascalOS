@@ -1,6 +1,6 @@
 --- /dev/null
 +++ b/lcl/interfaces/freepascalos/fposobjects.pas
-@@ -0,0 +1,1444 @@
+@@ -0,0 +1,1448 @@
 +{
 + *****************************************************************************
 +  This file is part of the Lazarus Component Library (LCL)
@@ -1441,6 +1441,10 @@
 +initialization
 +  InitCriticalSection(LiveHandlesLock);
 +  LiveHandles := TAVLTree.Create;
++  { Its own nodes: handles may come and go in other threads (under
++    LiveHandlesLock), and AVL_Tree's shared node pool is not thread
++    safe. }
++  LiveHandles.SetNodeManager(nil);
 +finalization
 +  FreeAndNil(LiveHandles);
 +  DoneCriticalSection(LiveHandlesLock);
