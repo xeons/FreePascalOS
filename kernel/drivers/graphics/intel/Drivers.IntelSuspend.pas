@@ -230,8 +230,8 @@ begin
     Log('suspend: no memory to keep the GGTT''s entries (they will be lost)');
     Exit;
   end;
-  for Index := 0 to SavedGgttCount - 1 do
-    SavedGgtt[Index] := Gpu^.Ggtt.Entries[Index];
+  for Index := 1 to SavedGgttCount do
+    SavedGgtt[Index - 1] := Gpu^.Ggtt.Entries[Index - 1];
 end;
 
 procedure RestoreGgtt(Gpu: PIntelGpu);
@@ -240,8 +240,8 @@ var
 begin
   if SavedGgtt = nil then
     Exit;
-  for Index := 0 to SavedGgttCount - 1 do
-    Gpu^.Ggtt.Entries[Index] := SavedGgtt[Index];
+  for Index := 1 to SavedGgttCount do
+    Gpu^.Ggtt.Entries[Index - 1] := SavedGgtt[Index - 1];
   InvalidateIntelGgtt(Gpu);
   FreeKernelMemory(SavedGgtt);
   SavedGgtt := nil;

@@ -84,12 +84,12 @@ const
 { Drops the signalled readers (BufferLock held). }
 procedure PruneReaders(Buffer: PGraphicsBufferObject);
 var
-  Index: LongWord;
+  Index: LongInt;
   Kept: LongWord;
   Fence: PGraphicsFence;
 begin
   Kept := 0;
-  for Index := 0 to Buffer^.ReadFenceCount - 1 do
+  for Index := 0 to LongInt(Buffer^.ReadFenceCount) - 1 do
   begin
     Fence := PGraphicsFence(Buffer^.ReadFences[Index]);
     if FenceIsSignaled(Fence) then
@@ -125,14 +125,14 @@ end;
 
 function AddBufferReadFence(Buffer: PGraphicsBufferObject; Fence: PGraphicsFence): Boolean;
 var
-  Index: LongWord;
+  Index: LongInt;
   Old: PGraphicsFence;
 begin
   Result := True;
   if (Fence = nil) or FenceIsSignaled(Fence) then
     Exit;
   { A later fence of the same timeline stands for the earlier. }
-  for Index := 0 to Buffer^.ReadFenceCount - 1 do
+  for Index := 0 to LongInt(Buffer^.ReadFenceCount) - 1 do
   begin
     Old := PGraphicsFence(Buffer^.ReadFences[Index]);
     if Old^.Context = Fence^.Context then
@@ -154,9 +154,9 @@ end;
 
 procedure DropReaders(Buffer: PGraphicsBufferObject);
 var
-  Index: LongWord;
+  Index: LongInt;
 begin
-  for Index := 0 to Buffer^.ReadFenceCount - 1 do
+  for Index := 0 to LongInt(Buffer^.ReadFenceCount) - 1 do
     DereferenceFence(PGraphicsFence(Buffer^.ReadFences[Index]));
   Buffer^.ReadFenceCount := 0;
 end;
@@ -176,7 +176,7 @@ end;
 function ReferenceBufferFences(Buffer: PGraphicsBufferObject; Writing: Boolean; Fences: PPointer;
   Capacity: LongWord): LongWord;
 var
-  Index: LongWord;
+  Index: LongInt;
   Fence: PGraphicsFence;
 begin
   Result := 0;
@@ -188,7 +188,7 @@ begin
   end;
   if not Writing then
     Exit;
-  for Index := 0 to Buffer^.ReadFenceCount - 1 do
+  for Index := 0 to LongInt(Buffer^.ReadFenceCount) - 1 do
   begin
     Fence := PGraphicsFence(Buffer^.ReadFences[Index]);
     if FenceIsSignaled(Fence) or (Result >= Capacity) then
@@ -204,7 +204,7 @@ function WaitForBufferFences(Buffer: PGraphicsBufferObject; Writing: Boolean; De
 var
   Fences: array[0..MaximumBufferFences - 1] of Pointer;
   Count: LongWord;
-  Index: LongWord;
+  Index: LongInt;
   First: LongWord;
 begin
   repeat
@@ -214,7 +214,7 @@ begin
     if Count = 0 then
       Exit(ErrorNone);
     Result := WaitForFences(@Fences[0], Count, True, Deadline, Alertable, First);
-    for Index := 0 to Count - 1 do
+    for Index := 0 to LongInt(Count) - 1 do
       DereferenceFence(PGraphicsFence(Fences[Index]));
     { A full list may have left readers out: look again. }
   until (Result <> ErrorNone) or (Count < Length(Fences));
@@ -227,11 +227,11 @@ end;
 
 function BufferHasPendingReaders(Buffer: PGraphicsBufferObject): Boolean;
 var
-  Index: LongWord;
+  Index: LongInt;
 begin
   Result := False;
   AcquireMutex(Buffer^.Device^.BufferLock);
-  for Index := 0 to Buffer^.ReadFenceCount - 1 do
+  for Index := 0 to LongInt(Buffer^.ReadFenceCount) - 1 do
     if not FenceIsSignaled(PGraphicsFence(Buffer^.ReadFences[Index])) then
     begin
       Result := True;
@@ -242,9 +242,9 @@ end;
 
 procedure VisitBufferReaders(Buffer: PGraphicsBufferObject; Visit: TBufferFenceVisitor; Context: Pointer);
 var
-  Index: LongWord;
+  Index: LongInt;
 begin
-  for Index := 0 to Buffer^.ReadFenceCount - 1 do
+  for Index := 0 to LongInt(Buffer^.ReadFenceCount) - 1 do
     if not FenceIsSignaled(PGraphicsFence(Buffer^.ReadFences[Index])) then
       Visit(PGraphicsFence(Buffer^.ReadFences[Index]), Context);
 end;
