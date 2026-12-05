@@ -1053,7 +1053,7 @@ ordinary program's thread at 8.
 
 A thread that waits for a lock whose owner the kernel knows - a kernel
 mutex (`Kernel.Mutex`), or a user-mode lock naming its owner (see
-"Priority-inheriting user locks" below) - lends the owner its priority
+"Priority-inheriting user locks") - lends the owner its priority
 if the owner's is lower (`Kernel.PriorityInheritance`). So a renderer
 holding a file system lock cannot keep the display server waiting while
 busier programs run.
@@ -12429,12 +12429,56 @@ the task manager's process properties. `threadnametest` (a coretest
 line) names threads both ways and reads them back through the kernel
 and through `ps -L`.
 
-User-mode locks (`Sys.Locks`) take and release a free lock with one atomic
-instruction. Only a contended lock enters the kernel: `WaitOnAddress` (45)
-sleeps while a 32-bit word still holds a given value, comparing it under
-the same lock that `WakeAddress` (46) takes, so no wake-up is lost
-(`Processes.AddressWait`). The waits are alertable, so a process asked to
-end is never stuck in a lock.
+Plain address waits: `WaitOnAddress` (45) sleeps while a 32-bit word
+still holds a given value, comparing it under the same lock that
+`WakeAddress` (46) takes, so no wake-up is lost (`Processes.AddressWait`).
+The waits are alertable, so a process asked to end is never stuck in
+one. The runtime's events and its internal word locks use them.
+
+#### Priority-inheriting user locks
+
+User-mode locks (`Sys.Locks`) and the runtime's critical sections
+(`TRTLCriticalSection`, `rtl/fpc/systhrd.inc`) keep their owner in the
+lock word, as Linux's priority-inheriting futexes do: 0 when free, else
+the owner's thread id (`AddressLockOwnerMask`, 30 bits) with
+`AddressLockWaiters` set while threads wait in the kernel. User mode
+takes a free lock by compare and exchange of 0 with its id and gives it
+up by exchanging its id back to 0; when either fails it calls the kernel
+(`Processes.AddressLocks`):
+
+- `CallLockAddress(Address, Timeout)` (293): a free word becomes the
+  caller's; a held one gets `AddressLockWaiters`, and the caller waits
+  as a waiter of the lock's `TInheritanceLock` (see "Priority
+  inheritance"): the owner, found by its id among the process's
+  threads, runs at least at the caller's priority, along chains of
+  owners too. `ErrorDeadlock` if the caller owns it already;
+  `ErrorTimedOut`; `ErrorInterrupted` when alerted (the runtime asks
+  again).
+- `CallUnlockAddress(Address)` (294): hands the lock to the most
+  important waiter - its id written into the word (with
+  `AddressLockWaiters` if others remain), made the owner, woken - or
+  frees it. A waiter whose wait ended meanwhile but was picked owns it
+  all the same.
+- A contended lock has a record (`TAddressLock`, keyed by address space
+  and address) from its first waiter to its last. `RecordLock` covers
+  the records and every change of a word made by the kernel, so the
+  waiters and the word agree; it comes before the address space's lock
+  (each word exchange, `CompareExchangeInAddressSpace`, takes it
+  briefly), the process's thread list lock and the dispatcher lock. A
+  word is made ready for writing at passive level before `RecordLock`;
+  if its page went meanwhile the call starts over.
+- A thread that ends gives its locks to their waiters with
+  `AddressLockOwnerDied` set (`ReleaseAddressLocksOfThread`, from
+  `LeaveCurrentUserThread`); a word naming a thread no longer in the
+  process (one that ended, or a forked child's copy of a lock its
+  parent's other thread held) is taken over by the next thread asking,
+  and may be given up by a thread that does not own it.
+
+Locks must be released by the thread that took them (every `TLock` user
+does). `schedtest` (a coretest line) holds a lock in a thread two
+priorities down while a thread one priority down computes on the same
+processor: asking for the lock, the main thread gets it at once - the
+holder inherits its priority - instead of after the 4 s starvation boost.
 
 ### Thread-local storage and initialization
 
@@ -12604,7 +12648,7 @@ test copies to an unmapped user address.
 | Terminals | CreatePseudoTerminal (see "Pseudo-terminals") |
 | Paths | GetPathInformation, ReadDirectory, CreateDirectory, Remove, Rename, CreateSymbolicLink, ReadSymbolicLink, CreateHardLink, SetPathAttributes, Get/SetCurrentDirectory, SetRootDirectory |
 | Processes | CreateProcess, WaitForProcess (with a timeout), TerminateProcess, Exit, GetProcessId, CreatePipe, DuplicateHandle, Sleep |
-| Threads | CreateThread, ExitThread, WaitForThread, GetThreadId, SetThreadPointer, WaitOnAddress, WakeAddress, SetThreadName (148), ListThreads (149) |
+| Threads | CreateThread, ExitThread, WaitForThread, GetThreadId, SetThreadPointer, WaitOnAddress, WakeAddress, SetThreadName (148), ListThreads (149), LockAddress (293), UnlockAddress (294) |
 | Users and processes (50-69) | ListProcesses, GetCredentials, SetUserIds, SetGroupIds, SetGroups, SetUmask, GetPriority, SetPriority, CreateFifo |
 | Job control | StopProcesses, ContinueProcesses, WaitForProcessChange |
 | Notifications (91-93) | SelectNotifications, ReceiveNotification, RequestEnd (see "Notifications and requests to end") |

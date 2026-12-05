@@ -40,6 +40,8 @@ function PerformSetThreadPointer(Address: QWord): Int64;
 function PerformGetThreadId(Handle: Int64): Int64;
 function PerformWaitOnAddress(Address: QWord; ExpectedValue: QWord; Timeout: Int64): Int64;
 function PerformWakeAddress(Address: QWord; Count: QWord): Int64;
+function PerformLockAddress(Address: QWord; Timeout: Int64): Int64;
+function PerformUnlockAddress(Address: QWord): Int64;
 
 implementation
 
@@ -60,7 +62,8 @@ uses
   Processes.UserThread,
   Processes.UserProcess,
   Processes.UserAccess,
-  Processes.AddressWait;
+  Processes.AddressWait,
+  Processes.AddressLocks;
 
 const
   { Where a new thread's stack ends: the entry point is entered as if
@@ -84,6 +87,7 @@ end;
 procedure InitializeThreadCalls;
 begin
   InitializeAddressWaits;
+  InitializeAddressLocks;
 end;
 
 { Returns a referenced thread, or nil if Handle is not a thread handle. }
@@ -214,6 +218,20 @@ begin
   if Address >= UserSpaceLimit then
     Exit(Failure(ErrorBadAddress));
   Result := Int64(WakeAddress(CurrentProcess^.AddressSpace, Address, Count));
+end;
+
+function PerformLockAddress(Address: QWord; Timeout: Int64): Int64;
+begin
+  if Address >= UserSpaceLimit then
+    Exit(Failure(ErrorBadAddress));
+  Result := -Int64(LockAddress(CurrentProcess, Address, KernelTimeoutFrom(Timeout)));
+end;
+
+function PerformUnlockAddress(Address: QWord): Int64;
+begin
+  if Address >= UserSpaceLimit then
+    Exit(Failure(ErrorBadAddress));
+  Result := -Int64(UnlockAddress(CurrentProcess, Address));
 end;
 
 end.

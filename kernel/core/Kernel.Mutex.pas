@@ -72,7 +72,7 @@ uses
 
 procedure InitializeMutex(out Mutex: TMutex);
 begin
-  InitializeInheritanceLock(Mutex.Inheritance);
+  InitializeInheritanceLock(Mutex.Inheritance, InheritanceLockKernelMutex);
   Mutex.RecursionCount := 0;
 end;
 

@@ -29,13 +29,22 @@
       after the busy thread's 20 ms time slice;
     * starvation: a thread one priority below the busy one does not run
       at first, but within some seconds (the starvation boost, after
-      about 4 s ready) it does.
+      about 4 s ready) it does;
+    * priority inheritance: a thread two priorities down holds a user
+      lock (Sys.Locks, whose word names its holder) while one a
+      priority down computes without pause; when this thread asks for
+      the lock, the holder runs at this thread's priority, past the
+      busy one, and hands the lock over at once - not after the
+      starvation boost seconds later.
 
   Then, on every processor (the stress run, alone with --stress-only):
   threads in a ring each wait for their semaphore and release the
   next's, many rounds over, together with pairs ping-ponging an event,
   so wake-ups cross processors all the time; every hand-over must
-  arrive and the counts must add up.
+  arrive and the counts must add up. And a user lock contended by
+  threads that wait for ever and threads whose waits time out after a
+  millisecond, so hand-overs race waits ending: the lock must stay
+  exclusive and the counts add up.
 
   Prints a line per check and "schedtest: N of M checks passed"; the exit
   status is 1 if any failed.
@@ -48,6 +57,7 @@ uses
   Abi.SystemCalls,
   SysUtils,
   Sys.Kernel,
+  Sys.Locks,
   Sys.Objects,
   Sys.Processes,
   Sys.Streams,
@@ -223,6 +233,97 @@ begin
   KernelSetAffinity(0, High(QWord));
 end;
 
+{ --- One processor: priority inheritance through a user lock --- }
+
+var
+  InheritLock: TLock;
+  HolderReady: LongInt = 0;
+  ReleaseRequested: LongInt = 0;
+  HolderWord: LongInt = 0;
+  HolderId: QWord = 0;
+  StopMiddle: LongInt = 0;
+  MiddleLowered: LongInt = 0;
+
+{ Two priorities down: takes the lock, then keeps it until asked to give
+  it up - which it can only see if it runs. }
+function HolderMain(Argument: Pointer): LongInt;
+begin
+  LowerCurrentThreadPriority(-2);
+  AcquireLock(InheritLock);
+  HolderId := GetCurrentThreadId;
+  HolderWord := InheritLock.State;
+  InterlockedExchange(HolderReady, 1);
+  while InterlockedCompareExchange(ReleaseRequested, 0, 0) = 0 do
+    ;
+  ReleaseLock(InheritLock);
+  Result := 0;
+end;
+
+{ One priority down: computes without pause, above the holder. }
+function MiddleMain(Argument: Pointer): LongInt;
+begin
+  LowerCurrentThreadPriority(-1);
+  InterlockedExchange(MiddleLowered, 1);
+  while InterlockedCompareExchange(StopMiddle, 0, 0) = 0 do
+    ;
+  Result := 0;
+end;
+
+procedure TestPriorityInheritance;
+var
+  Holder, Middle: Int64;
+  Waited: Integer;
+  Started: QWord;
+  WaitedMilliseconds: QWord;
+  ExitCode: LongInt;
+begin
+  Check('held to one processor for priority inheritance', KernelSetAffinity(0, 1) >= 0);
+  InitializeLock(InheritLock);
+  Holder := CreateThread(@HolderMain, nil);
+  Check('the lock holder started', Holder >= 0);
+  Waited := 0;
+  while (InterlockedCompareExchange(HolderReady, 0, 0) = 0) and (Waited < 10000) do
+  begin
+    SleepMilliseconds(10);
+    Inc(Waited, 10);
+  end;
+  Check('the holder took the lock', HolderReady = 1);
+  Check('the lock word names its holder', (HolderWord and AddressLockOwnerMask) = LongInt(HolderId and AddressLockOwnerMask));
+  Middle := CreateThread(@MiddleMain, nil);
+  Check('the busy middle thread started', Middle >= 0);
+  Waited := 0;
+  while (InterlockedCompareExchange(MiddleLowered, 0, 0) = 0) and (Waited < 10000) do
+  begin
+    SleepMilliseconds(10);
+    Inc(Waited, 10);
+  end;
+  SleepMilliseconds(100);
+  { The holder cannot run now; only inheritance lets it. }
+  InterlockedExchange(ReleaseRequested, 1);
+  Started := UptimeNanoseconds;
+  AcquireLock(InheritLock);
+  WaitedMilliseconds := (UptimeNanoseconds - Started) div 1000000;
+  Note(Format('a lock held below a busy thread was handed over after %d ms', [WaitedMilliseconds]));
+  Check('a low-priority holder of a user lock runs past a busy thread (priority inheritance)',
+    WaitedMilliseconds < 1000);
+  Check('the lock word names its new holder',
+    (InheritLock.State and AddressLockOwnerMask) = LongInt(GetCurrentThreadId and AddressLockOwnerMask));
+  ReleaseLock(InheritLock);
+  Check('a released lock is free', InheritLock.State = 0);
+  InterlockedExchange(StopMiddle, 1);
+  if Middle >= 0 then
+  begin
+    WaitForThread(Middle, 10000, ExitCode);
+    CloseThreadHandle(Middle);
+  end;
+  if Holder >= 0 then
+  begin
+    WaitForThread(Holder, 10000, ExitCode);
+    CloseThreadHandle(Holder);
+  end;
+  KernelSetAffinity(0, High(QWord));
+end;
+
 { --- Every processor: wake-ups crossing processors --- }
 
 var
@@ -284,6 +385,104 @@ begin
   Result := 0;
 end;
 
+{ --- Every processor: a user lock with waits timing out --- }
+
+const
+  LockHolderCount = 3;
+  TimedWaiterCount = 3;
+  LockRounds = 3000;
+
+var
+  ContendedLock: TLock;
+  InsideLock: LongInt = 0;
+  LockOverlaps: LongInt = 0;
+  GuardedCount: Int64 = 0;
+  TimedSuccesses: LongInt = 0;
+  TimedStopped: LongInt = 0;
+
+procedure InsideContendedLock;
+var
+  Value: Int64;
+  Spin: Integer;
+begin
+  if InterlockedIncrement(InsideLock) <> 1 then
+    InterlockedIncrement(LockOverlaps);
+  Value := GuardedCount;
+  for Spin := 1 to 50 do
+    ReadBarrier;
+  GuardedCount := Value + 1;
+  InterlockedDecrement(InsideLock);
+end;
+
+function LockHolderMain(Argument: Pointer): LongInt;
+var
+  Round: Integer;
+begin
+  for Round := 1 to LockRounds do
+  begin
+    AcquireLock(ContendedLock);
+    InsideContendedLock;
+    ReleaseLock(ContendedLock);
+  end;
+  Result := 0;
+end;
+
+{ Asks the kernel for the lock with a 1 ms (or no) wait, over and over. }
+function TimedWaiterMain(Argument: Pointer): LongInt;
+var
+  Round: Integer;
+begin
+  Round := 0;
+  while InterlockedCompareExchange(TimedStopped, 0, 0) = 0 do
+  begin
+    Inc(Round);
+    if SystemCall(CallLockAddress, QWord(@ContendedLock.State), QWord(Round and 1), 0, 0, 0, 0) = 0 then
+    begin
+      InsideContendedLock;
+      InterlockedIncrement(TimedSuccesses);
+      ReleaseLock(ContendedLock);
+    end;
+  end;
+  Result := 0;
+end;
+
+procedure TestContendedUserLock;
+var
+  Holders: array[0..LockHolderCount - 1] of Int64;
+  Waiters: array[0..TimedWaiterCount - 1] of Int64;
+  Index: Integer;
+  ExitCode: LongInt;
+  AllEnded: Boolean;
+begin
+  InitializeLock(ContendedLock);
+  for Index := 0 to TimedWaiterCount - 1 do
+    Waiters[Index] := CreateThread(@TimedWaiterMain, nil);
+  for Index := 0 to LockHolderCount - 1 do
+    Holders[Index] := CreateThread(@LockHolderMain, nil);
+  AllEnded := True;
+  for Index := 0 to LockHolderCount - 1 do
+  begin
+    if (Holders[Index] < 0) or (WaitForThread(Holders[Index], StressWaitMilliseconds, ExitCode) <> 0) then
+      AllEnded := False;
+    if Holders[Index] >= 0 then
+      CloseThreadHandle(Holders[Index]);
+  end;
+  InterlockedExchange(TimedStopped, 1);
+  for Index := 0 to TimedWaiterCount - 1 do
+  begin
+    if (Waiters[Index] < 0) or (WaitForThread(Waiters[Index], StressWaitMilliseconds, ExitCode) <> 0) then
+      AllEnded := False;
+    if Waiters[Index] >= 0 then
+      CloseThreadHandle(Waiters[Index]);
+  end;
+  Note(Format('user lock: %d holds, %d of them after waits that may time out',
+    [GuardedCount, TimedSuccesses]));
+  Check('user lock stress: every thread ended', AllEnded);
+  Check('user lock stress: never held by two threads at once', LockOverlaps = 0);
+  Check('user lock stress: the holds add up', GuardedCount = Int64(LockHolderCount) * LockRounds + TimedSuccesses);
+  Check('user lock stress: the lock is free at the end', ContendedLock.State = 0);
+end;
+
 procedure TestCrossProcessorStress;
 var
   Threads: array[0..RingThreadCount + PingPongPairs * 2 - 1] of Int64;
@@ -343,8 +542,12 @@ end;
 
 begin
   if not ((ParamCount = 1) and (ParamStr(1) = '--stress-only')) then
+  begin
     TestOnOneProcessor;
+    TestPriorityInheritance;
+  end;
   TestCrossProcessorStress;
+  TestContendedUserLock;
   WriteString(StandardOutput, Format('schedtest: %d of %d checks passed'#10, [Checks - Failures, Checks]));
   FlushStream(StandardOutput);
   if Failures > 0 then

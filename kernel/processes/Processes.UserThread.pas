@@ -117,7 +117,8 @@ uses
   Processes.AddressSpace,
   Processes.ThreadStorage,
   Processes.UserProcess,
-  Processes.DebugEvents;
+  Processes.DebugEvents,
+  Processes.AddressLocks;
 
 type
   TUserThreadStart = record
@@ -301,6 +302,9 @@ begin
   { The mutexes it still owns are abandoned: freed, and their next
     owners told (Kernel.MutexEvents). }
   AbandonOwnedMutexEvents(@Thread^.ControlBlock);
+  { Its priority-inheriting user locks go to their waiters
+    (Processes.AddressLocks), while its address space is still there. }
+  ReleaseAddressLocksOfThread(Thread);
 
   { Unmapping the stack is safe: this thread runs on its kernel stack. }
   if Thread^.UserStackStart <> 0 then

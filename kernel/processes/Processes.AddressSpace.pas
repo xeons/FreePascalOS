@@ -364,6 +364,14 @@ function WriteIntoAddressSpace(Space: PAddressSpace; Address: QWord; Source: Poi
   Length: QWord): LongInt;
 function ReadFromAddressSpace(Space: PAddressSpace; Address: QWord; Destination: Pointer;
   Length: QWord): LongInt;
+{ An atomic compare and exchange of the aligned 32-bit word at Address
+  (a user-mode lock word): stores NewValue if it holds Comparand, and
+  gives back what it held either way. The page is brought in and made
+  the process's own if it may sleep; at DispatchLevel, a page not ready
+  for writing gives ErrorBadAddress (the caller makes it ready first
+  with the same call at PassiveLevel). }
+function CompareExchangeInAddressSpace(Space: PAddressSpace; Address: QWord;
+  Comparand, NewValue: LongWord; out Previous: LongWord): LongInt;
 { WriteIntoAddressSpace for the loader: also into the read-only pages of
   program images (relocations), each made the process's own copy. }
 function WriteIntoImage(Space: PAddressSpace; Address: QWord; Source: Pointer; Length: QWord): LongInt;
@@ -2008,6 +2016,24 @@ function ReadFromAddressSpace(Space: PAddressSpace; Address: QWord; Destination:
   Length: QWord): LongInt;
 begin
   Result := TransferWithAddressSpace(Space, Address, PByte(Destination), Length, WindowRead);
+end;
+
+function CompareExchangeInAddressSpace(Space: PAddressSpace; Address: QWord;
+  Comparand, NewValue: LongWord; out Previous: LongWord): LongInt;
+var
+  Window: PByte;
+  PreviousLevel: TPriorityLevel;
+begin
+  Previous := 0;
+  if (Space = nil) or ((Address and 3) <> 0) or (Address >= UserSpaceLimit) then
+    Exit(ErrorBadAddress);
+  Result := PageInWindowLocking(Space, Address, WindowWrite, Window, PreviousLevel);
+  if Result <> ErrorNone then
+    Exit;
+  { The window is the page's kernel alias: the same memory as the
+    process's mapping, so user mode sees the exchange atomically. }
+  Previous := AtomicCompareExchange32(PLongWord(Window)^, NewValue, Comparand);
+  ReleaseSpinLock(Space^.Lock, PreviousLevel);
 end;
 
 function WritablePageWindow(Space: PAddressSpace; Address: QWord; out Window: PByte): LongInt;

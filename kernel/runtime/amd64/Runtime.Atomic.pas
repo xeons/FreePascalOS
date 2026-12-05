@@ -50,7 +50,10 @@ function AtomicExchange(var Target: PtrUInt; NewValue: PtrUInt): PtrUInt;
 function AtomicCompareExchange(var Target: PtrUInt; NewValue: PtrUInt;
   ExpectedValue: PtrUInt): PtrUInt;
 
-{ Reads Target with acquire semantics. }
+{ The same for a 32-bit word (a user-mode lock word, say). }
+function AtomicCompareExchange32(var Target: LongWord; NewValue: LongWord;
+  ExpectedValue: LongWord): LongWord;
+
 { Sets Bits in Target, atomically. }
 procedure AtomicOr(var Target: PtrUInt; Bits: PtrUInt);
 function AtomicLoad(var Target: PtrUInt): PtrUInt;
@@ -94,6 +97,13 @@ function AtomicCompareExchange(var Target: PtrUInt; NewValue: PtrUInt;
 asm
   mov rax, rdx
   lock cmpxchg [rdi], rsi
+end;
+
+function AtomicCompareExchange32(var Target: LongWord; NewValue: LongWord;
+  ExpectedValue: LongWord): LongWord; assembler; nostackframe;
+asm
+  mov eax, edx
+  lock cmpxchg dword ptr [rdi], esi
 end;
 
 procedure AtomicOr(var Target: PtrUInt; Bits: PtrUInt); assembler; nostackframe;

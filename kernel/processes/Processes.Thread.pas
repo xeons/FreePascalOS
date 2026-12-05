@@ -106,6 +106,10 @@ type
     Posix: TThreadPosixState;
     { Where a debugger finds its registers (Processes.DebugEvents). }
     Debug: TThreadDebugState;
+    { It has given up its priority-inheriting user locks as it ends
+      (Processes.AddressLocks, under that unit's lock): a lock naming
+      it from now on is taken over. }
+    AddressLocksReleased: Boolean;
   end;
 
 var

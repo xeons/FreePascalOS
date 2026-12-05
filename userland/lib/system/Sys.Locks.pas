@@ -25,15 +25,19 @@
 {
   Locks for threads of one process.
 
-  A lock is one 32-bit word: 0 when free, 1 when held, 2 when held and
-  other threads may be sleeping on it. Taking a free lock and releasing
-  an uncontended one are a single atomic instruction in user mode; the
-  kernel is involved only when threads actually have to wait, through
-  CallWaitOnAddress ("sleep while the word is still 2") and
-  CallWakeAddress.
+  A lock is one 32-bit word: 0 when free, else the id of the thread that
+  holds it (with AddressLockWaiters set while others wait in the
+  kernel). Taking a free lock and releasing an uncontended one are a
+  single compare and exchange in user mode; only when that fails does
+  the kernel step in (CallLockAddress, CallUnlockAddress). Since the
+  word names the owner, a thread waiting for the lock lends the owner
+  its priority until it releases it (priority inheritance): a busy
+  thread of middling priority cannot keep a low-priority holder - and
+  through it the waiter - off the processor. A lock whose holder ended
+  is taken over by the next thread that asks for it.
 
-  Locks are not recursive: a thread that takes a lock it already holds
-  waits forever.
+  A lock must be released by the thread that took it. Locks are not
+  recursive: a thread that takes a lock it already holds waits forever.
 }
 unit Sys.Locks;
 
@@ -73,8 +77,19 @@ uses
 
 const
   LockFree = 0;
-  LockHeld = 1;
-  LockHeldWithWaiters = 2;
+
+{ The word naming the calling thread as a lock's holder; 0 if its id
+  does not fit (then the kernel does every step). }
+function OwnerWord: LongInt; inline;
+var
+  Id: QWord;
+begin
+  Id := CurrentThreadId;
+  if (Id = 0) or (Id > AddressLockOwnerMask) then
+    Result := 0
+  else
+    Result := LongInt(Id);
+end;
 
 {$ifdef CPUX86_64}
 function AtomicCompareExchange32(var Target: LongInt; NewValue, Comparand: LongInt): LongInt;
@@ -123,33 +138,58 @@ begin
 end;
 
 function TryAcquireLock(var Lock: TLock): Boolean;
+var
+  Me: LongInt;
 begin
-  Result := AtomicCompareExchange32(Lock.State, LockHeld, LockFree) = LockFree;
+  Me := OwnerWord;
+  if Me = 0 then
+    Exit(SystemCall(CallLockAddress, QWord(@Lock.State), 0, 0, 0, 0, 0) = 0);
+  Result := AtomicCompareExchange32(Lock.State, Me, LockFree) = LockFree;
+end;
+
+{ A lock that cannot be had (the caller holds it already): waits for
+  ever, as a thread that takes its own lock again always did. }
+procedure WaitForever(var Lock: TLock);
+var
+  Nobody: LongInt;
+begin
+  Nobody := 0;
+  while True do
+    SystemCall(CallWaitOnAddress, QWord(@Nobody), 0, QWord(InfiniteWait), 0, 0, 0);
 end;
 
 procedure AcquireLock(var Lock: TLock);
 var
-  Previous: LongInt;
+  Me: LongInt;
+  Status: Int64;
 begin
-  Previous := AtomicCompareExchange32(Lock.State, LockHeld, LockFree);
-  if Previous = LockFree then
+  Me := OwnerWord;
+  if (Me <> 0) and (AtomicCompareExchange32(Lock.State, Me, LockFree) = LockFree) then
     Exit;
-  { Contended: mark that someone waits, then sleep until the lock is
-    handed back as free. Whoever takes it from here leaves the waiters
-    mark set, so its release wakes the next sleeper. }
-  if Previous <> LockHeldWithWaiters then
-    Previous := AtomicExchange32(Lock.State, LockHeldWithWaiters);
-  while Previous <> LockFree do
-  begin
-    SystemCall(CallWaitOnAddress, QWord(@Lock.State), LockHeldWithWaiters, QWord(InfiniteWait), 0, 0, 0);
-    Previous := AtomicExchange32(Lock.State, LockHeldWithWaiters);
-  end;
+  { Contended: the kernel queues the caller and lends the holder its
+    priority until the lock is handed over. Asked to stop or end
+    meanwhile (ErrorInterrupted), it asks again once it goes on. }
+  repeat
+    Status := SystemCall(CallLockAddress, QWord(@Lock.State), QWord(InfiniteWait), 0, 0, 0, 0);
+    if Status = -ErrorDeadlock then
+      WaitForever(Lock);
+    { Out of memory for the kernel's record of the lock, say: again in
+      a moment. }
+    if (Status <> 0) and (Status <> -ErrorInterrupted) then
+      SystemCall(CallSleep, 1, 0, 0, 0, 0, 0);
+  until Status = 0;
 end;
 
 procedure ReleaseLock(var Lock: TLock);
+var
+  Me: LongInt;
 begin
-  if AtomicExchange32(Lock.State, LockFree) = LockHeldWithWaiters then
-    SystemCall(CallWakeAddress, QWord(@Lock.State), 1, 0, 0, 0, 0);
+  Me := OwnerWord;
+  if (Me <> 0) and (AtomicCompareExchange32(Lock.State, LockFree, Me) = Me) then
+    Exit;
+  { Others wait (or the kernel took it for this thread): the kernel
+    hands it to the most important of them. }
+  SystemCall(CallUnlockAddress, QWord(@Lock.State), 0, 0, 0, 0, 0);
 end;
 
 end.

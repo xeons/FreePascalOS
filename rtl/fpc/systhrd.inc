@@ -47,7 +47,11 @@
   only root may raise one.
 
   Locks are one word: 0 free, 1 held, 2 held with sleepers. Critical
-  sections add an owner and a depth, as they must be recursive.
+  sections add an owner and a depth, as they must be recursive, and
+  their word names the owner (its thread id, with AddressLockWaiters
+  while others wait): a contended one is taken and given up through
+  CallLockAddress and CallUnlockAddress, so the kernel lends the owner
+  the priority of the threads waiting for it (priority inheritance).
 }
 
 const
@@ -332,6 +336,41 @@ end;
 
 { --- Critical sections ------------------------------------------------------ }
 
+{ The word naming the calling thread as an owner; 0 if its id does not
+  fit (the kernel then does every step). }
+function OwnerWord: LongInt;
+var
+  Id: QWord;
+begin
+  Id := KernelThreadId;
+  if (Id = 0) or (Id > AddressLockOwnerMask) then
+    OwnerWord := 0
+  else
+    OwnerWord := LongInt(Id);
+end;
+
+procedure AcquireOwnedWordLock(var State: LongInt; Me: LongInt);
+var
+  Status: Int64;
+begin
+  if (Me <> 0) and (InterlockedCompareExchange(State, Me, LockFree) = LockFree) then
+    Exit;
+  repeat
+    Status := SystemCall(CallLockAddress, QWord(@State), QWord(InfiniteWait), 0, 0, 0, 0);
+    { Asked to stop meanwhile (ErrorInterrupted): again once it goes on;
+      out of memory for the kernel's record: again in a moment. }
+    if (Status <> 0) and (Status <> -ErrorInterrupted) then
+      SystemCall(CallSleep, 1, 0, 0, 0, 0, 0);
+  until Status = 0;
+end;
+
+procedure ReleaseOwnedWordLock(var State: LongInt; Me: LongInt);
+begin
+  if (Me <> 0) and (InterlockedCompareExchange(State, LockFree, Me) = Me) then
+    Exit;
+  SystemCall(CallUnlockAddress, QWord(@State), 0, 0, 0, 0, 0);
+end;
+
 procedure SysInitCriticalSection(var CS);
 begin
   FillChar(CS, SizeOf(TRTLCriticalSection), 0);
@@ -353,7 +392,7 @@ begin
       Inc(Depth);
       Exit;
     end;
-    AcquireWordLock(State);
+    AcquireOwnedWordLock(State, OwnerWord);
     Owner := Me;
     Depth := 1;
   end;
@@ -362,6 +401,7 @@ end;
 function SysTryEnterCriticalSection(var CS): LongInt;
 var
   Me: QWord;
+  Word: LongInt;
 begin
   Me := KernelThreadId;
   with TRTLCriticalSection(CS) do
@@ -371,7 +411,13 @@ begin
       Inc(Depth);
       Exit(1);
     end;
-    if InterlockedCompareExchange(State, LockHeld, LockFree) <> LockFree then
+    Word := OwnerWord;
+    if Word = 0 then
+    begin
+      if SystemCall(CallLockAddress, QWord(@State), 0, 0, 0, 0, 0) <> 0 then
+        Exit(0);
+    end
+    else if InterlockedCompareExchange(State, Word, LockFree) <> LockFree then
       Exit(0);
     Owner := Me;
     Depth := 1;
@@ -387,7 +433,7 @@ begin
     if Depth > 0 then
       Exit;
     Owner := 0;
-    ReleaseWordLock(State);
+    ReleaseOwnedWordLock(State, OwnerWord);
   end;
 end;
 

@@ -778,6 +778,8 @@ begin
     CallGetThreadId: Result := PerformGetThreadId(Int64(Argument0));
     CallWaitOnAddress: Result := PerformWaitOnAddress(Argument0, Argument1, Int64(Argument2));
     CallWakeAddress: Result := PerformWakeAddress(Argument0, Argument1);
+    CallLockAddress: Result := PerformLockAddress(Argument0, Int64(Argument1));
+    CallUnlockAddress: Result := PerformUnlockAddress(Argument0);
     { --- Users, permissions, process information and priorities --- }
     CallListProcesses: Result := PerformListProcesses(Argument0, Argument1);
     CallGetCredentials: Result := PerformGetCredentials(Argument0);

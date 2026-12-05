@@ -47,6 +47,10 @@ function AtomicExchange(var Target: PtrUInt; NewValue: PtrUInt): PtrUInt;
 function AtomicCompareExchange(var Target: PtrUInt; NewValue: PtrUInt;
   ExpectedValue: PtrUInt): PtrUInt;
 
+{ The same for a 32-bit word (a user-mode lock word, say). }
+function AtomicCompareExchange32(var Target: LongWord; NewValue: LongWord;
+  ExpectedValue: LongWord): LongWord;
+
 { Sets Bits in Target, atomically. }
 procedure AtomicOr(var Target: PtrUInt; Bits: PtrUInt);
 
@@ -65,6 +69,8 @@ function ArchAtomicFetchAndAdd(var Value: Int64; Amount: Int64): Int64; external
 function ArchAtomicExchange(var Target: PtrUInt; NewValue: PtrUInt): PtrUInt; external name 'ArchAtomicExchange';
 function ArchAtomicCompareExchange(var Target: PtrUInt; NewValue: PtrUInt; ExpectedValue: PtrUInt): PtrUInt;
   external name 'ArchAtomicCompareExchange';
+function ArchAtomicCompareExchange32(var Target: LongWord; NewValue: LongWord; ExpectedValue: LongWord): LongWord;
+  external name 'ArchAtomicCompareExchange32';
 procedure ArchAtomicOr(var Target: PtrUInt; Bits: PtrUInt); external name 'ArchAtomicOr';
 function ArchAtomicLoad(var Target: PtrUInt): PtrUInt; external name 'ArchAtomicLoad';
 procedure ArchAtomicStore(var Target: PtrUInt; Value: PtrUInt); external name 'ArchAtomicStore';
@@ -94,6 +100,12 @@ function AtomicCompareExchange(var Target: PtrUInt; NewValue: PtrUInt;
   ExpectedValue: PtrUInt): PtrUInt;
 begin
   Result := ArchAtomicCompareExchange(Target, NewValue, ExpectedValue);
+end;
+
+function AtomicCompareExchange32(var Target: LongWord; NewValue: LongWord;
+  ExpectedValue: LongWord): LongWord;
+begin
+  Result := ArchAtomicCompareExchange32(Target, NewValue, ExpectedValue);
 end;
 
 procedure AtomicOr(var Target: PtrUInt; Bits: PtrUInt);

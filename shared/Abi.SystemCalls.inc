@@ -1312,8 +1312,34 @@ const
     (DebugEventOutput, which holds the caller until it is continued).
     ErrorNotFound when it has none. }
   CallWriteDebugOutput = 292;
+  { (Address, TimeoutMilliseconds or InfiniteWait): takes the
+    priority-inheriting lock whose 32-bit word is at Address (see
+    AddressLockOwnerMask): free, it becomes the caller's; held, the
+    caller waits, and the owner runs at least at the caller's priority
+    meanwhile (and so on along a chain of owners waiting themselves),
+    until it hands the lock over - to the most important waiter, with
+    the word changed to name it. A lock whose owner ended is taken over
+    with AddressLockOwnerDied set. ErrorNone once the caller owns it,
+    ErrorTimedOut, ErrorInterrupted (alerted), ErrorDeadlock if the
+    caller owns it already, ErrorUnsupported for a thread id that does
+    not fit the word. }
+  CallLockAddress = 293;
+  { (Address): gives up the priority-inheriting lock at Address, which
+    the caller owns: handed to its most important waiter, or freed (0).
+    ErrorNotPermitted if another thread of the process owns it. }
+  CallUnlockAddress = 294;
 
-  CallCount = 293;
+  CallCount = 295;
+
+  { The word of a priority-inheriting lock (CallLockAddress): 0 when
+    free, else the owner's thread id in the low 30 bits, with
+    AddressLockWaiters set while threads wait in the kernel. User mode
+    takes a free lock by compare and exchange of 0 with its thread id
+    and gives it up by exchanging its id back to 0; when either fails
+    it calls the kernel. }
+  AddressLockOwnerMask = $3FFFFFFF;
+  AddressLockOwnerDied = $40000000;
+  AddressLockWaiters = $80000000;
 
   { The Direction of CallControlHandleWithData. }
   ControlDataIn = 1;
@@ -2226,6 +2252,8 @@ const
   { A wait for a graphics sync object ran out of time (Linux's ETIME,
     which libdrm and Mesa look for). }
   ErrorTimerExpired = 62;
+  { Taking a lock the caller owns already (CallLockAddress). }
+  ErrorDeadlock = 35;
 
   { --- Standard handles ------------------------------------------------ }
 

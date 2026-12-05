@@ -82,6 +82,7 @@ begin
     ErrorOverflow: AbiErrorMessage := 'Value too large for defined data type';
     ErrorCanceled: AbiErrorMessage := 'Operation canceled';
     ErrorTimerExpired: AbiErrorMessage := 'Timer expired';
+    ErrorDeadlock: AbiErrorMessage := 'Resource deadlock avoided';
   else
     AbiErrorMessage := 'Unknown error';
   end;

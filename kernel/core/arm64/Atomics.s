@@ -74,6 +74,21 @@ ROUTINE ArchAtomicCompareExchange
     mov     x0, x3
     ret
 
+// LongWord ArchAtomicCompareExchange32(var Target: LongWord; NewValue; ExpectedValue): the old value
+ROUTINE ArchAtomicCompareExchange32
+1:  ldaxr   w3, [x0]
+    cmp     w3, w2
+    b.ne    2f
+    stlxr   w4, w1, [x0]
+    cbnz    w4, 1b
+    dmb     ish
+    mov     w0, w3
+    ret
+2:  clrex
+    dmb     ish
+    mov     w0, w3
+    ret
+
 // ArchAtomicOr(var Target: QWord; Bits: QWord)
 ROUTINE ArchAtomicOr
 1:  ldaxr   x2, [x0]

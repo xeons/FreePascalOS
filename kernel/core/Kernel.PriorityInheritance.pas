@@ -58,9 +58,15 @@ uses
 const
   MaximumInheritanceChainDepth = 8;
 
+  { TInheritanceLock.Kind. }
+  InheritanceLockKernelMutex = 0;
+  InheritanceLockAddress = 1;
+
 type
   PInheritanceLock = ^TInheritanceLock;
   TInheritanceLock = record
+    { InheritanceLockKernelMutex or InheritanceLockAddress. }
+    Kind: LongWord;
     Owner: PThreadControlBlock;
     { TInheritanceWaiter.Link, in the order they came. }
     Waiters: TListEntry;
@@ -77,7 +83,7 @@ type
     Thread: PThreadControlBlock;
   end;
 
-procedure InitializeInheritanceLock(out Lock: TInheritanceLock);
+procedure InitializeInheritanceLock(out Lock: TInheritanceLock; Kind: LongWord);
 { Sets up the inheritance fields of a new thread. }
 procedure InitializeThreadInheritance(Thread: PThreadControlBlock);
 
@@ -95,6 +101,8 @@ procedure RemoveInheritanceWaiterLocked(var Lock: TInheritanceLock; var Waiter: 
 function FirstInheritanceWaiterLocked(var Lock: TInheritanceLock): PInheritanceWaiter;
 function MostImportantInheritanceWaiterLocked(var Lock: TInheritanceLock): PInheritanceWaiter;
 function InheritanceLockHasWaiters(var Lock: TInheritanceLock): Boolean;
+{ The first contended lock of kind Kind Thread owns, or nil. }
+function FirstOwnedInheritanceLockLocked(Thread: PThreadControlBlock; Kind: LongWord): PInheritanceLock;
 { Lock changes hands (NewOwner may be nil): the old owner keeps only
   what its other locks' waiters are owed, the new one inherits from
   the waiters that remain. }
@@ -122,8 +130,9 @@ begin
   Result := PInheritanceLock(ContainingRecord(Entry, FieldOffset(PInheritanceLock(nil)^.OwnerLink)));
 end;
 
-procedure InitializeInheritanceLock(out Lock: TInheritanceLock);
+procedure InitializeInheritanceLock(out Lock: TInheritanceLock; Kind: LongWord);
 begin
+  Lock.Kind := Kind;
   Lock.Owner := nil;
   InitializeListHead(Lock.Waiters);
   InitializeListHead(Lock.OwnerLink);
@@ -140,6 +149,21 @@ end;
 function InheritanceLockHasWaiters(var Lock: TInheritanceLock): Boolean;
 begin
   Result := not ListIsEmpty(Lock.Waiters);
+end;
+
+function FirstOwnedInheritanceLockLocked(Thread: PThreadControlBlock; Kind: LongWord): PInheritanceLock;
+var
+  Entry: PListEntry;
+begin
+  Entry := Thread^.OwnedInheritanceLocks.Next;
+  while Entry <> @Thread^.OwnedInheritanceLocks do
+  begin
+    Result := LockFromOwnerLink(Entry);
+    if Result^.Kind = Kind then
+      Exit;
+    Entry := Entry^.Next;
+  end;
+  Result := nil;
 end;
 
 function HighestWaiterPriority(var Lock: TInheritanceLock): LongWord;
