@@ -60,6 +60,7 @@ uses
   Sys.Locks,
   Sys.Objects,
   Sys.SchedulingGroups,
+  Sys.Processors,
   Sys.Processes,
   Sys.Streams,
   Sys.Threads,
@@ -564,6 +565,89 @@ begin
   Check('an empty group is removed', DeleteSchedulingGroup(LongWord(Id)) = 0);
 end;
 
+{ --- Isolated processors (schedtest --isolation, booted with isolcpus=) --- }
+
+var
+  IsolationStop: LongInt = 0;
+
+function IsolationSpinner(Argument: Pointer): LongInt;
+begin
+  while InterlockedCompareExchange(IsolationStop, 0, 0) = 0 do
+    ;
+  Result := 0;
+end;
+
+{ The processor every thread of this process but the caller last ran
+  on, as a mask. }
+procedure NoteWhereThreadsRan(var Ran: TProcessorMask);
+var
+  Threads: TThreadDetailsList;
+  Index: Integer;
+begin
+  if ListThreads(0, Threads) < 0 then
+    Exit;
+  for Index := 0 to High(Threads) do
+    if Threads[Index].ThreadId <> GetCurrentThreadId then
+      IncludeInMask(Ran, Threads[Index].LastProcessor);
+end;
+
+procedure TestIsolation;
+var
+  Topology: TProcessorTopologyArray;
+  Isolated: Integer;
+  Index, Round: Integer;
+  Spinners: array[0..7] of Int64;
+  Ran, Pinned: TProcessorMask;
+  ExitCode: LongInt;
+begin
+  Topology := GetProcessorTopology;
+  Isolated := -1;
+  for Index := 0 to High(Topology) do
+    if Topology[Index].Isolated <> 0 then
+      Isolated := Index;
+  if Isolated < 0 then
+  begin
+    Note('no isolated processor (boot with isolcpus=): nothing to check');
+    Exit;
+  end;
+  { Twice as many busy threads as processors, the default affinity: none
+    may run on the isolated processor. }
+  ClearProcessorMask(Ran);
+  IsolationStop := 0;
+  for Index := 0 to High(Spinners) do
+    Spinners[Index] := CreateThread(@IsolationSpinner, nil);
+  for Round := 1 to 10 do
+  begin
+    SleepMilliseconds(50);
+    NoteWhereThreadsRan(Ran);
+  end;
+  InterlockedExchange(IsolationStop, 1);
+  for Index := 0 to High(Spinners) do
+    if Spinners[Index] >= 0 then
+    begin
+      WaitForThread(Spinners[Index], 10000, ExitCode);
+      CloseThreadHandle(Spinners[Index]);
+    end;
+  Check(Format('no ordinary thread ran on isolated processor %d', [Isolated]), not MaskHas(Ran, Isolated));
+  { Named by the affinity, it runs there. }
+  ClearProcessorMask(Pinned);
+  IncludeInMask(Pinned, Isolated);
+  Check('a process may name the isolated processor', SetProcessAffinity(0, Pinned) = 0);
+  ClearProcessorMask(Ran);
+  IsolationStop := 0;
+  Spinners[0] := CreateThread(@IsolationSpinner, nil);
+  SleepMilliseconds(100);
+  NoteWhereThreadsRan(Ran);
+  InterlockedExchange(IsolationStop, 1);
+  if Spinners[0] >= 0 then
+  begin
+    WaitForThread(Spinners[0], 10000, ExitCode);
+    CloseThreadHandle(Spinners[0]);
+  end;
+  Check('a thread whose affinity names it runs on the isolated processor', MaskHas(Ran, Isolated));
+  KernelSetAffinity(0, High(QWord));
+end;
+
 { --- Every processor: wake-ups crossing processors --- }
 
 var
@@ -783,6 +867,13 @@ end;
 begin
   if (ParamCount = 1) and (ParamStr(1) = '--spin') then
     Halt(SpinAndReport);
+  if (ParamCount = 1) and (ParamStr(1) = '--isolation') then
+  begin
+    TestIsolation;
+    WriteString(StandardOutput, Format('schedtest: %d of %d checks passed'#10, [Checks - Failures, Checks]));
+    FlushStream(StandardOutput);
+    Halt(Ord(Failures > 0));
+  end;
   if not ((ParamCount = 1) and (ParamStr(1) = '--stress-only')) then
   begin
     TestOnOneProcessor;
@@ -791,6 +882,7 @@ begin
     TestRealTimePolicies;
     TestTimerSlack;
     TestGroupCap;
+    TestIsolation;
   end;
   TestCrossProcessorStress;
   TestContendedUserLock;

@@ -86,6 +86,7 @@ uses
   Kernel.SchedulerLatencySelfTest,
   Kernel.ProcessorTopology,
   Power.HardwareFeedback,
+  Kernel.ProcessorIsolation,
   Kernel.RealTimePolicy,
   Kernel.PriorityInheritanceSelfTest,
   Kernel.ClockSelfTest,
@@ -394,6 +395,7 @@ begin
   { The memory nodes, and where the boot processor sits; each of the
     others describes itself as it starts (Kernel.ProcessorTopology). }
   InitializeProcessorTopology;
+  InitializeProcessorIsolation;
   DescribeThisProcessor(0);
   StartSecondaryProcessors(@RunIdleLoop);
   WriteProcessorTopology;

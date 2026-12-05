@@ -61,6 +61,8 @@ uses
   Kernel.Arch.Cpu,
   Kernel.PriorityLevel,
   Kernel.ReadyQueues,
+  Kernel.ProcessorSets,
+  Kernel.ProcessorIsolation,
   Debug.Output,
   Objects.Manager,
   Processes.Thread,
@@ -520,7 +522,15 @@ var
   Deadline: QWord;
   SavedPriority: LongWord;
 begin
-  GroupSize := OnlineProcessorCount - 1;
+  { The processors they may spread over: not the tester's, nor isolated
+    ones (isolcpus=: their default affinity keeps them off). }
+  GroupSize := OnlineProcessorCount - ProcessorSetCount(ProcessorSetAnd(IsolatedProcessorSet, OnlineProcessorSet));
+  Dec(GroupSize);
+  if GroupSize < 1 then
+  begin
+    ReportPassed('threads woken together spread (too few processors: nothing to check)');
+    Exit;
+  end;
   if GroupSize > MaximumGroupThreads then
     GroupSize := MaximumGroupThreads;
   GroupParked := 0;

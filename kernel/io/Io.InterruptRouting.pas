@@ -88,6 +88,7 @@ function ConnectMessageInterrupt(RequesterId: LongWord; Handler: TInterruptHandl
 implementation
 
 uses
+  Kernel.ProcessorIsolation,
   Runtime.Atomic,
   Kernel.Arch.TrapFrame,
   Hal.InterruptVectors,
@@ -133,9 +134,12 @@ begin
     LastTargetIndex := (LastTargetIndex + 1) mod ProcessorTotal;
     Result := ProcessorByIndex(LastTargetIndex);
     Inc(Steps);
-  until ((LastTargetIndex <> 0) and Result^.IsOnline) or (Steps > ProcessorTotal);
-  if not Result^.IsOnline then
-    Result := CurrentProcessor;
+  { Not the boot processor while there are others, nor an isolated one
+    (Kernel.ProcessorIsolation). }
+  until ((LastTargetIndex <> 0) and Result^.IsOnline and not ProcessorIsIsolated(LastTargetIndex)) or
+    (Steps > ProcessorTotal);
+  if not Result^.IsOnline or ProcessorIsIsolated(Result^.Index) then
+    Result := ProcessorByIndex(0);
 end;
 
 procedure ReportConnection(Source: PChar; Number: LongInt; Vector: Byte; Target: PProcessor);

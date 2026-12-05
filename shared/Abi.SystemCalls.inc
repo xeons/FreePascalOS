@@ -2584,6 +2584,9 @@ type
     Online: LongWord;
     { How many hardware threads its core has. }
     ThreadsInCore: LongWord;
+    { 1 if isolated (isolcpus=): only threads that name it run there. }
+    Isolated: LongWord;
+    Reserved: LongWord;
   end;
   PAbiProcessorTopology = ^TAbiProcessorTopology;
 

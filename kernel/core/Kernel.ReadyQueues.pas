@@ -160,6 +160,7 @@ uses
   Kernel.ThreadQos,
   Kernel.RealTimePolicy,
   Kernel.SchedulingGroups,
+  Kernel.ProcessorIsolation,
   Kernel.VirtualTime;
 
 var
@@ -269,6 +270,10 @@ function ThreadMayRunOn(Thread: PThreadControlBlock; Processor: PProcessor): Boo
 var
   Online: TProcessorSet;
 begin
+  { An isolated processor takes only threads that name it
+    (Kernel.ProcessorIsolation). }
+  if ProcessorIsIsolated(Processor^.Index) then
+    Exit(AffinityAllowsIsolated(Thread^.AffinityMask, Processor^.Index));
   if ProcessorSetHas(Thread^.AffinityMask, Processor^.Index) then
     Exit(True);
   Online := OnlineProcessorSet;

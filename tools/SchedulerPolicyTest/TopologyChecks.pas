@@ -71,6 +71,12 @@ begin
   Check(not ProcessorSetsIntersect(ProcessorSetOf(3), ProcessorSetOf(200)), 'disjoint sets');
   Check(ProcessorSetsEqual(ProcessorSetAnd(ProcessorSetOf(200), FullProcessorSet), ProcessorSetOf(200)),
     'and with every processor keeps the set');
+  Check(ParseProcessorList('2-3,6', Processors) and (ProcessorSetCount(Processors) = 3) and
+    ProcessorSetHas(Processors, 6) and not ProcessorSetHas(Processors, 4), 'a list "2-3,6"');
+  Check(ParseProcessorList('255', Processors) and ProcessorSetHas(Processors, 255), 'the last processor');
+  Check(not ParseProcessorList('3-1', Processors), 'a backwards range is refused');
+  Check(not ParseProcessorList('256', Processors), 'past the limit is refused');
+  Check(not ParseProcessorList('1,,2', Processors), 'an empty item is refused');
 end;
 
 { --- CPUID tables ---------------------------------------------------- }

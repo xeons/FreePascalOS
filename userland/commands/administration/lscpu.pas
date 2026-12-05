@@ -180,6 +180,12 @@ begin
   Field('On-line processors', ListOf(Online));
   if GetProcessAffinity(0, Usable) = 0 then
     Field('Usable here (affinity)', ListOf(Usable));
+  ClearProcessorMask(Kind);
+  for Index := 0 to High(Topology) do
+    if Topology[Index].Isolated <> 0 then
+      IncludeInMask(Kind, Index);
+  if not MaskIsEmpty(Kind) then
+    Field('Isolated', ListOf(Kind));
   if Cores > 0 then
     Field('Threads per core', IntToStr((Length(Topology) + Cores - 1) div Cores));
   if Packages > 0 then

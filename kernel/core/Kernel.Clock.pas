@@ -151,6 +151,7 @@ uses
   Kernel.Timers,
   Kernel.Options,
   Kernel.WallClock,
+  Kernel.ProcessorIsolation,
   Kernel.BroadcastTimer,
   Kernel.ClockPage,
   Kernel.Threads,
@@ -399,6 +400,10 @@ begin
   Result := StopsTickWhenIdle and DefersTickWhenAlone;
 end;
 
+const
+  { How many residual ticks' time an isolated processor waits. }
+  IsolatedResidualFactor = 10;
+
 procedure DeferClockTick;
 var
   Processor: PProcessor;
@@ -413,7 +418,12 @@ begin
   if (Processor^.NextTickTime <> NeverDue) and (Processor^.TickDeferredUntil = 0) then
   begin
     Now := ClockNanoseconds;
-    Processor^.TickDeferredUntil := Now + ResidualTickNanoseconds;
+    { An isolated processor's lone thread is left alone longer
+      (Kernel.ProcessorIsolation). }
+    if ProcessorIsIsolated(Processor^.Index) then
+      Processor^.TickDeferredUntil := Now + ResidualTickNanoseconds * IsolatedResidualFactor
+    else
+      Processor^.TickDeferredUntil := Now + ResidualTickNanoseconds;
     Inc(Processor^.TickDeferralCount);
     StartDeferredSplit(Processor, Now);
     Deadline := NextClockDeadline(Processor, Now);

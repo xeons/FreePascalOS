@@ -1309,6 +1309,30 @@ most 64, eight deep, each with an id, a name and a parent; rules in
   process in a group capped at 20 ms of every 100 ms and sees it get
   about 20 % of a processor, the group throttled and then removed.
 
+### Processor isolation
+
+The kernel option `isolcpus=LIST` ("2-3,6"; never the boot processor)
+keeps processors for the threads that ask for them, as Linux's
+isolcpus and nohz_full (`Kernel.ProcessorIsolation`):
+
+- Only a thread whose affinity names the processor, and is not the
+  default (every processor), runs there (`ThreadMayRunOn`): ordinary
+  threads are never placed there, steal nothing from there and are not
+  stolen by it; a program pinned there (`taskset -c 3 ...`) has it to
+  itself.
+- No device interrupt is routed there (`Io.InterruptRouting`: the
+  round robin of IOAPIC and MSI destinations skips it).
+- A thread running alone there keeps its tick deferred ten times as
+  long as elsewhere (a residual tick every 10 s): with nothing else
+  queued, no clock interrupt disturbs it in between, unless it sets a
+  timer.
+- The boot log lists them under `[topology]`; `TAbiProcessorTopology.
+  Isolated` and `lscpu` show them.
+- Kernel self tests that need idle processors count only the others.
+  `schedtest`, booted with `isolcpus=3`, checks that eight busy threads
+  of the default affinity never run on processor 3 and that a process
+  naming it does run there.
+
 ### Priority boosts
 
 Priorities 1-15 are the *variable class*, 16-31 the *real-time class*

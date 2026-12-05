@@ -107,6 +107,7 @@ uses
   Kernel.PriorityLevel,
   Kernel.Processors,
   Kernel.Arch.ProcessorTopology,
+  Kernel.ProcessorIsolation,
   Hal.HardwareFeedback,
   Firmware.AcpiNuma,
   Debug.Output;
@@ -466,6 +467,17 @@ begin
     else
       DebugWriteLine('the core types (efficient at 3/5)');
   end;
+  if not ProcessorSetIsEmpty(IsolatedProcessorSet) then
+  begin
+    DebugWrite('  isolated (isolcpus): ');
+    for Index := 0 to MaximumProcessors - 1 do
+      if ProcessorIsIsolated(Index) then
+      begin
+        DebugWriteDecimal(Index);
+        DebugWrite(' ');
+      end;
+    DebugWriteLine('');
+  end;
   for Index := 0 to MaximumProcessors - 1 do
   begin
     Place := @Places[Index];
@@ -560,6 +572,7 @@ begin
     end;
     if (Processor <> nil) and Processor^.IsOnline then
       Item.Online := 1;
+    Item.Isolated := Ord(ProcessorIsIsolated(Index));
     Records[Index] := Item;
     Inc(Index);
   end;

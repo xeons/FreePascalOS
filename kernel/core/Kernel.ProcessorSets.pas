@@ -64,6 +64,9 @@ function ProcessorSetAndNot(const First, Second: TProcessorSet): TProcessorSet;
 function ProcessorSetCount(const Processors: TProcessorSet): LongWord;
 { The lowest index in the set at or above From, or -1. }
 function NextProcessorInSet(const Processors: TProcessorSet; From: LongWord): LongInt;
+{ A list such as "2-3,6" (as kernel options and taskset -c give) into
+  Processors; False for anything else. }
+function ParseProcessorList(Text: PChar; out Processors: TProcessorSet): Boolean;
 
 implementation
 
@@ -219,6 +222,51 @@ begin
     end;
   end;
   Result := -1;
+end;
+
+function ParseProcessorList(Text: PChar; out Processors: TProcessorSet): Boolean;
+var
+  Position: Integer;
+  Low, High, Index: LongWord;
+
+  function ReadNumber(out Number: LongWord): Boolean;
+  begin
+    Number := 0;
+    Result := Text[Position] in ['0'..'9'];
+    while Text[Position] in ['0'..'9'] do
+    begin
+      Number := Number * 10 + LongWord(Ord(Text[Position]) - Ord('0'));
+      if Number >= MaximumProcessors then
+        Exit(False);
+      Inc(Position);
+    end;
+  end;
+
+begin
+  Processors := EmptyProcessorSet;
+  Result := False;
+  if (Text = nil) or (Text[0] = #0) then
+    Exit;
+  Position := 0;
+  repeat
+    if not ReadNumber(Low) then
+      Exit;
+    High := Low;
+    if Text[Position] = '-' then
+    begin
+      Inc(Position);
+      if not ReadNumber(High) or (High < Low) then
+        Exit;
+    end;
+    for Index := Low to High do
+      IncludeProcessor(Processors, Index);
+    if Text[Position] = #0 then
+      Break;
+    if Text[Position] <> ',' then
+      Exit;
+    Inc(Position);
+  until False;
+  Result := True;
 end;
 
 end.
