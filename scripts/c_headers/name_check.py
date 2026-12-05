@@ -34,8 +34,22 @@ NOT_TYPES = frozenset(('return', 'case', 'goto', 'else', 'sizeof', 'new', 'delet
                        'decltype', 'alignof', 'co_return', 'co_yield', 'do'))
 
 
+INCLUDE_LINE = re.compile(r'^[ \t]*#[ \t]*include[^\n]*', re.M)
+
+
+def blanked(match):
+    """A comment as the line breaks it spans (so line numbers stay right),
+    a string or character literal as an empty string."""
+    text = match.group(0)
+    if text[0] == '/':
+        return ' ' + '\n' * text.count('\n')
+    return '""'
+
+
 def without_comments(text):
-    return COMMENT_OR_STRING.sub(lambda match: ' ' if match.group(0)[0] == '/' else '""', text)
+    """The code without comments, literals or #include lines (a header's
+    file name, such as fpos_drm.h, is not a name the source uses)."""
+    return INCLUDE_LINE.sub('', COMMENT_OR_STRING.sub(blanked, text))
 
 
 def defined_names(text):
