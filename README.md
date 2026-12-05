@@ -37,8 +37,8 @@ taken by `scripts/take-screenshots.py` from the plans in
 | The Log Viewer: the channels of the system's log, the Security channel's log-ons and su, a record's details | The Control Panel's Processors page: two packages of two cores with two threads each, how busy each is |
 | ![The task manager's Performance tab](docs/screenshots/task-manager-performance.png) | ![The task manager's scheduling columns](docs/screenshots/task-manager-scheduling.png) |
 | The task manager's Performance tab: a graph per processor, grouped by package and core, and the processor's summary | The task manager's scheduling columns (priority class, QoS, policy, affinity, group, processor, switches) and a process's threads |
-| ![The Control Panel's Power page](docs/screenshots/control-panel-power.png) | |
-| The Control Panel's Power page: the power profile, the battery, how the processors' clocks are driven | |
+| ![The Control Panel's Power page](docs/screenshots/control-panel-power.png) | ![The Lazarus IDE](docs/screenshots/lazarus.png) |
+| The Control Panel's Power page: the power profile, the battery, how the processors' clocks are driven | The Lazarus IDE (the port of Lazarus 4.8 on the system's own LCL widget set): the lclpaint sample's form in the designer, its source in SynEdit and the object inspector |
 
 The gears, the cube, Doom and the C programs need the C toolchain (`make
 c-toolchain`); without it `make system-disk` leaves those ports out.

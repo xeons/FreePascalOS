@@ -1,0 +1,13 @@
+[["sh", "cp -r /usr/local/share/lazarus/examples/lclpaint /tmp/lclpaint"],
+ ["sh", "lazarus --pcp=/tmp/lazcfg /tmp/lclpaint/lclpaint.lpi /tmp/lclpaint/paintform.pas > /tmp/laz.out 2>&1 &"],
+ ["sleep", 45],
+ ["click", 640, 400],
+ ["key", "f12"],
+ ["sleep", 4],
+ ["drag", 400, 95, 850, 300],
+ ["sleep", 2],
+ ["click", 625, 731],
+ ["sleep", 2],
+ ["move", 1250, 760],
+ ["sleep", 1],
+ ["shot", "e"]]
