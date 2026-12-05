@@ -83,6 +83,9 @@ type
       interrupt, read and cleared in one atomic exchange by the dispatch
       interrupt (Kernel.Scheduler). }
     QuantumHasExpired: PtrUInt;
+    { When the running thread's time slice ends (clock nanoseconds),
+      measured, not counted in ticks (Kernel.Scheduler); its lock. }
+    SliceEndTime: QWord;
     { Its clock (Kernel.Clock): when its next 10 ms tick is due
       (High(QWord): the tick is stopped, while it idles) and when its
       clock interrupt is set to come (High(QWord): not set), in clock

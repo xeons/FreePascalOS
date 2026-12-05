@@ -81,12 +81,19 @@ uses
   Kernel.Threads;
 
 const
+  { The time slice, in 10 ms ticks' worth of measured time
+    (Kernel.VirtualTime.DefaultSliceNanoseconds). }
   QuantumTicks = 2;
 
-{ For the self tests only: the time slice in ticks (QuantumTicks; 0
-  puts it back), so that a test can make a slice that never ends in
+{ For the self tests only: the time slice in ticks' worth (QuantumTicks;
+  0 puts it back), so that a test can make a slice that never ends in
   time and see whether something else reschedules. }
 procedure SetTimeSliceTicksForTest(Ticks: LongInt);
+{ The same in nanoseconds (0 puts it back). }
+procedure SetTimeSliceNanosecondsForTest(Nanoseconds: QWord);
+{ When Processor's clock interrupt must come to end its running thread's
+  time slice: NeverDue while nothing waits behind it (or it idles). }
+function SchedulerSliceDeadline(Processor: PProcessor): QWord;
 
 { Limits Thread to the processors in Mask (an empty set: any). A thread
   running or queued where it may no longer run moves at once. }
@@ -240,6 +247,7 @@ uses
   Kernel.ProcessorTopology,
   Kernel.ProcessorPerformance,
   Kernel.PlacementPolicy,
+  Kernel.VirtualTime,
   Kernel.FairShare,
   Kernel.SchedulingGroups,
   Kernel.Arch.ProcessorBlock,
@@ -260,7 +268,6 @@ type
   end;
 
 var
-  SliceTicks: LongInt = QuantumTicks;
   DispatcherLock: TSpinLock;
   TerminatedThreads: TListEntry;
   Handovers: array[0..MaximumProcessors - 1] of TSwitchHandover;
@@ -380,13 +387,20 @@ procedure SwitchToThread(NextThread: PThreadControlBlock; HandsOverDispatcherLoc
 var
   Processor: PProcessor;
   PreviousThread: PThreadControlBlock;
+  Now: QWord;
 begin
   Processor := CurrentProcessor;
   PreviousThread := Processor^.RunningThread;
   Handovers[Processor^.Index].HandsOverDispatcherLock := HandsOverDispatcherLock;
-  ChargeRunningThreadLocked(Processor, ClockNanoseconds);
+  Now := ClockNanoseconds;
+  { Its virtual run time: the order among its priority (Kernel.VirtualTime). }
+  if (PreviousThread <> Processor^.IdleThread) and (Now > Processor^.RunningSince) then
+    PreviousThread^.VirtualRuntime := PreviousThread^.VirtualRuntime + (Now - Processor^.RunningSince);
+  ChargeRunningThreadLocked(Processor, Now);
   NextThread^.State := ThreadStateRunning;
-  NextThread^.QuantumRemaining := SliceTicks;
+  { A slice of measured time, ended by the clock interrupt set for it
+    while others wait (SchedulerSliceDeadline). }
+  Processor^.SliceEndTime := Now + CurrentSliceNanoseconds;
   Processor^.RunningThread := NextThread;
   NextThread^.LastProcessorIndex := Processor^.Index;
   { Cache warmth (Kernel.PlacementPolicy): until when it last ran. }
@@ -419,7 +433,11 @@ begin
   { The thread switched to may be alone already (the one it ran beside
     blocked): its tick is deferred at once rather than at the next one. }
   if NextThread <> Processor^.IdleThread then
+  begin
     DeferOrResumeClockTickLocked(Processor, NextThread);
+    if ReadyThreadCountOf(Processor) > 0 then
+      RequestClockInterruptBy(Processor^.SliceEndTime);
+  end;
 
   ArchSaveFpuState(FpuStateArea(PreviousThread));
   ArchRestoreFpuState(FpuStateArea(NextThread));
@@ -557,12 +575,16 @@ begin
   begin
     if SliceOver then
     begin
-      Running^.QuantumRemaining := SliceTicks;
+      Processor^.SliceEndTime := ClockNanoseconds + CurrentSliceNanoseconds;
       { A thread running on: its utilisation grows, and the clock
         follows. }
       NoteTick(Processor, Running, ClockNanoseconds);
     end;
     DeferOrResumeClockTickLocked(Processor, Running);
+    { Others wait behind it (one just came): its slice end is set on
+      the clock. }
+    if (Running <> Processor^.IdleThread) and (ReadyThreadCountOf(Processor) > 0) then
+      RequestClockInterruptBy(Processor^.SliceEndTime);
     UnlockProcessor(Processor);
     ApplyPendingPerformance(Processor);
     Exit;
@@ -789,17 +811,28 @@ begin
       if ClockHasDynamicTick and not ClockTickIsDeferred(Processor) and
          (ReadyThreadCountOf(Processor) = 0) then
         DispatchNeeded := True;
-      Thread^.QuantumRemaining := Thread^.QuantumRemaining - LongInt(ElapsedTicks);
-      if Thread^.QuantumRemaining <= 0 then
-      begin
-        AtomicStore(Processor^.QuantumHasExpired, 1);
-        DispatchNeeded := True;
-      end;
     end;
+  end;
+  { The slice is measured time: over when its end has come, whatever
+    brought this interrupt (the tick, a timer, the slice end itself). }
+  Thread := Processor^.RunningThread;
+  if (Thread <> Processor^.IdleThread) and SliceHasEnded(Now, Processor^.SliceEndTime) and
+     (AtomicLoad(Processor^.QuantumHasExpired) = 0) then
+  begin
+    AtomicStore(Processor^.QuantumHasExpired, 1);
+    DispatchNeeded := True;
   end;
 
   if DispatchNeeded then
     HalRequestSoftwareInterrupt(DispatchLevel);
+end;
+
+function SchedulerSliceDeadline(Processor: PProcessor): QWord;
+begin
+  if (Processor^.RunningThread = Processor^.IdleThread) or (ReadyThreadCountOf(Processor) = 0) then
+    Result := NeverDue
+  else
+    Result := Processor^.SliceEndTime;
 end;
 
 function SchedulerHousekeepingTime(Processor: PProcessor): QWord;
@@ -1117,11 +1150,19 @@ begin
   ReleaseDispatcherLock(PreviousLevel);
 end;
 
+procedure SetTimeSliceNanosecondsForTest(Nanoseconds: QWord);
+begin
+  if Nanoseconds = 0 then
+    Nanoseconds := DefaultSliceNanoseconds;
+  SetSliceNanoseconds(Nanoseconds);
+end;
+
 procedure SetTimeSliceTicksForTest(Ticks: LongInt);
 begin
   if Ticks <= 0 then
-    Ticks := QuantumTicks;
-  SliceTicks := Ticks;
+    SetSliceNanoseconds(DefaultSliceNanoseconds)
+  else
+    SetSliceNanoseconds(QWord(Ticks) * DefaultSliceNanoseconds div QuantumTicks);
 end;
 
 function TicksToMilliseconds(Ticks: QWord): QWord;
@@ -1249,6 +1290,7 @@ begin
   InitializeThreadInheritance(IdleThread);
   IdleThread^.AddressSpaceRoot := KernelPageTableRoot;
   Processor^.QuantumHasExpired := 0;
+  Processor^.SliceEndTime := NeverDue;
   Processor^.IdleThread := IdleThread;
   Processor^.RunningThread := IdleThread;
   SetRunningPriority(Processor, IdlePriority);
@@ -1292,7 +1334,7 @@ begin
   InitializeThreadInheritance(Thread);
   Thread^.SchedulingGroup := nil;
   Thread^.ReadySince := 0;
-  Thread^.QuantumRemaining := QuantumTicks;
+  Thread^.VirtualRuntime := 0;
   Thread^.AffinityMask := FullProcessorSet;
   Thread^.LastProcessorIndex := CurrentProcessorIndexOrZero;
   Thread^.LastRanUntil := 0;

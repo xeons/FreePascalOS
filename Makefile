@@ -834,7 +834,7 @@ cache-policy-test: $(CACHE_POLICY_TEST)
 SCHEDULER_POLICY_TEST := build/tools/SchedulerPolicyTest
 
 $(SCHEDULER_POLICY_TEST): tools/SchedulerPolicyTest/SchedulerPolicyTest.pas tools/SchedulerPolicyTest/TopologyChecks.pas \
-		tools/SchedulerPolicyTest/PerformanceChecks.pas kernel/core/Kernel.PerformancePolicy.pas \
+		tools/SchedulerPolicyTest/PerformanceChecks.pas kernel/core/Kernel.PerformancePolicy.pas kernel/core/Kernel.VirtualTime.pas \
 		kernel/core/Kernel.PriorityBoosts.pas kernel/core/Kernel.ProcessorSets.pas kernel/core/Kernel.CpuidTopology.pas \
 		kernel/core/Kernel.TopologyDefinitions.pas kernel/core/Kernel.PlacementPolicy.pas kernel/core/Kernel.FairShare.pas
 	@mkdir -p build/tools/scheduler-policy-units

@@ -397,6 +397,76 @@ begin
   ReportPassed('a lowered priority gives way at once');
 end;
 
+{ --- Slices of measured time ------------------------------------------- }
+
+{ Two threads of one priority spinning on the test processor take turns
+  every slice; with a 2 ms slice, measured and ended by the clock
+  interrupt set for it, they change turns far more often than the 10 ms
+  tick could make them. }
+
+const
+  ShortSliceNanoseconds = 2 * NanosecondsPerMillisecond;
+  TurnWatchMilliseconds = 200;
+  { 100 expected; 20 is all 10 ms ticks could give. }
+  LeastTurns = 40;
+
+var
+  LastRunner: PtrUInt;
+  Turns: Int64;
+  StopTurns: PtrUInt;
+  TurnersReady: Int64;
+  TurnersFinished: Int64;
+  AllTurnersFinished: TEvent;
+
+procedure TurnTakerMain(Context: Pointer);
+var
+  Me: PtrUInt;
+begin
+  Me := PtrUInt(Context);
+  MoveToTestProcessor;
+  AtomicIncrement(TurnersReady);
+  while AtomicLoad(StopTurns) = 0 do
+    if AtomicLoad(LastRunner) <> Me then
+    begin
+      AtomicStore(LastRunner, Me);
+      AtomicIncrement(Turns);
+    end;
+  if AtomicIncrement(TurnersFinished) = 2 then
+    SignalEvent(AllTurnersFinished);
+end;
+
+procedure TestMeasuredSlices;
+var
+  First, Second: PThread;
+  Deadline: QWord;
+  Counted: Int64;
+begin
+  LastRunner := 0;
+  Turns := 0;
+  StopTurns := 0;
+  TurnersReady := 0;
+  TurnersFinished := 0;
+  InitializeEvent(AllTurnersFinished, EventKindNotification, False);
+  SetTimeSliceNanosecondsForTest(ShortSliceNanoseconds);
+  First := CreateSystemThread(@TurnTakerMain, Pointer(1), DefaultThreadPriority, 'TurnTaker1', True);
+  Second := CreateSystemThread(@TurnTakerMain, Pointer(2), DefaultThreadPriority, 'TurnTaker2', True);
+  Check((First <> nil) and (Second <> nil), 'could not create the slice test''s threads');
+  Deadline := DeadlineAfterMilliseconds(WaitLimitMilliseconds);
+  while (AtomicFetchAndAdd(TurnersReady, 0) < 2) and (ClockNanoseconds < Deadline) do
+    SleepMilliseconds(1);
+  SleepMilliseconds(20);
+  AtomicExchange(PtrUInt(Turns), 0);
+  SleepMilliseconds(TurnWatchMilliseconds);
+  Counted := AtomicFetchAndAdd(Turns, 0);
+  AtomicStore(StopTurns, 1);
+  WaitForEvent(AllTurnersFinished);
+  SetTimeSliceNanosecondsForTest(0);
+  DereferenceObject(First);
+  DereferenceObject(Second);
+  Check(Counted >= LeastTurns, 'two spinning threads did not take turns every (measured) slice');
+  ReportPassed('time slices end by measured time');
+end;
+
 { --- Threads woken together ------------------------------------------ }
 
 { Threads that last ran on one processor, woken together (one signal of
@@ -521,6 +591,7 @@ begin
   TestRefusedStealInWindow;
   TestPriorityLoweringLatency;
   TestGroupWakeSpreads;
+  TestMeasuredSlices;
   SetThreadAffinity(CurrentThread, AllProcessors);
 end;
 

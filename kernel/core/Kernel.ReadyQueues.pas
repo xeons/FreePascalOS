@@ -127,6 +127,10 @@ function TakeReadyThreadFor(Processor: PProcessor; MinimumPriority: Integer): PT
 function PullThreadForIdleProcessor(Processor: PProcessor): Boolean;
 function StealWasRefused(Processor: PProcessor): Boolean;
 
+{ The time slice (Kernel.VirtualTime), set by the scheduler. }
+function CurrentSliceNanoseconds: QWord;
+procedure SetSliceNanoseconds(Nanoseconds: QWord);
+
 { Threads in all queues (read without locks: a moment's figure). }
 function ReadyThreadTotal: LongWord;
 { Threads in Processor's queues: exact under its lock, else a moment's
@@ -147,7 +151,21 @@ uses
   Kernel.Clock,
   Kernel.PriorityBoosts,
   Kernel.PlacementPolicy,
-  Kernel.ProcessorTopology;
+  Kernel.ProcessorTopology,
+  Kernel.VirtualTime;
+
+var
+  SliceNanoseconds: QWord = DefaultSliceNanoseconds;
+
+function CurrentSliceNanoseconds: QWord;
+begin
+  Result := SliceNanoseconds;
+end;
+
+procedure SetSliceNanoseconds(Nanoseconds: QWord);
+begin
+  SliceNanoseconds := Nanoseconds;
+end;
 
 function ThreadCorePreference(Thread: PThreadControlBlock): LongWord;
 begin
@@ -169,6 +187,9 @@ type
     { A steal from another queue found its lock taken (see the unit
       comment); 1 or 0. }
     StealRefused: PtrUInt;
+    { Each priority's floor of virtual run time: the most of the threads
+      it gave out (Kernel.VirtualTime). }
+    VirtualFloors: array[0..PriorityCount - 1] of QWord;
   end;
   PReadyQueue = ^TReadyQueue;
 
@@ -409,12 +430,22 @@ end;
 procedure EnqueueReadyThread(Thread: PThreadControlBlock; Processor: PProcessor);
 var
   Queue: PReadyQueue;
+  Entry: PListEntry;
+  Head: PListEntry;
 begin
   Queue := QueueOf(Processor);
   Thread^.State := ThreadStateReady;
   Thread^.ReadySince := ClockNanoseconds;
   Thread^.QueuedProcessorIndex := Processor^.Index;
-  InsertAtTail(Queue^.Queues[Thread^.Priority], @Thread^.SchedulerLink);
+  { Among its priority, by virtual run time (held within a slice of the
+    queue's floor); from the tail, where a busy thread belongs. }
+  Thread^.VirtualRuntime := ClampVirtualRuntime(Thread^.VirtualRuntime, Queue^.VirtualFloors[Thread^.Priority],
+    CurrentSliceNanoseconds);
+  Head := @Queue^.Queues[Thread^.Priority];
+  Entry := Head^.Previous;
+  while (Entry <> Head) and RunsBefore(Thread^.VirtualRuntime, ThreadFromSchedulerLink(Entry)^.VirtualRuntime) do
+    Entry := Entry^.Previous;
+  InsertBefore(Entry^.Next, @Thread^.SchedulerLink);
   Queue^.PriorityMask := Queue^.PriorityMask or (LongWord(1) shl Thread^.Priority);
   Inc(Queue^.Count);
 end;
@@ -425,6 +456,8 @@ var
 begin
   Queue := @ReadyQueues[Thread^.QueuedProcessorIndex];
   RemoveListEntry(@Thread^.SchedulerLink);
+  if Thread^.VirtualRuntime > Queue^.VirtualFloors[Thread^.Priority] then
+    Queue^.VirtualFloors[Thread^.Priority] := Thread^.VirtualRuntime;
   if ListIsEmpty(Queue^.Queues[Thread^.Priority]) then
     Queue^.PriorityMask := Queue^.PriorityMask and not (LongWord(1) shl Thread^.Priority);
   Dec(Queue^.Count);

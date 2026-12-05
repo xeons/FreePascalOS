@@ -126,7 +126,9 @@ type
     InheritedPriority: LongWord;
     OwnedInheritanceLocks: TListEntry;
     BlockingInheritanceLock: Pointer;
-    QuantumRemaining: LongInt;
+    { Nanoseconds run, for the order among threads of its priority
+      (Kernel.VirtualTime); its queue's processor lock. }
+    VirtualRuntime: QWord;
     { The process's threads, for fair share (Kernel.SchedulingGroups);
       nil for kernel threads. }
     SchedulingGroup: PSchedulingGroup;

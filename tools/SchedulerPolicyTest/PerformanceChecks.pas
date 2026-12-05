@@ -22,7 +22,8 @@
   level asked for under each power profile, urgent threads, the thermal
   ceiling, the energy preferences, the steps; and a small simulation of
   a processor through a busy stretch, an idle one and an interactive
-  thread's short runs.
+  thread's short runs. Time slices and the virtual run time order
+  (Kernel.VirtualTime).
 }
 unit PerformanceChecks;
 
@@ -39,7 +40,8 @@ implementation
 
 uses
   SysUtils,
-  Kernel.PerformancePolicy;
+  Kernel.PerformancePolicy,
+  Kernel.VirtualTime;
 
 const
   Millisecond = QWord(1000000);
@@ -92,6 +94,18 @@ begin
   Check(Utilisation < 120, Format('1 ms of every 16: %d', [Utilisation]));
   Check(DesiredPerformance(Utilisation, Utilisation, False, ProfileBalanced, 1024) < 160,
     'a light thread asks for a low clock');
+
+  { Time slices and the order among one priority (Kernel.VirtualTime). }
+  Check(ClampVirtualRuntime(0, 100 * Millisecond, 20 * Millisecond) = 80 * Millisecond,
+    'a long sleeper gets at most a slice''s head start');
+  Check(ClampVirtualRuntime(500 * Millisecond, 100 * Millisecond, 20 * Millisecond) = 120 * Millisecond,
+    'a thread from a processor that counted further lands within a slice');
+  Check(ClampVirtualRuntime(105 * Millisecond, 100 * Millisecond, 20 * Millisecond) = 105 * Millisecond,
+    'a thread near the floor keeps its time');
+  Check(ClampVirtualRuntime(0, 5 * Millisecond, 20 * Millisecond) = 0, 'no wrap below zero');
+  Check(RunsBefore(10, 20) and not RunsBefore(20, 20), 'less run time first; ties keep arrival order');
+  Check(SliceHasEnded(30 * Millisecond, 30 * Millisecond) and not SliceHasEnded(29 * Millisecond, 30 * Millisecond),
+    'a slice ends at its end time');
 end;
 
 end.

@@ -224,6 +224,10 @@ begin
   Housekeeping := SchedulerHousekeepingTime(Processor);
   if Housekeeping < Result then
     Result := Housekeeping;
+  { The running thread's slice end, while others wait behind it. }
+  Housekeeping := SchedulerSliceDeadline(Processor);
+  if (Housekeeping < Result) and (Housekeeping > Now) then
+    Result := Housekeeping;
   { The boot processor wakes those whose timer stops while idle (unless
     the platform's timer does, Kernel.BroadcastTimer). }
   if (Processor^.Index = 0) and not BroadcastUsesDevice then

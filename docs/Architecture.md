@@ -906,9 +906,29 @@ Rules that follow from this:
   (296) a byte array as wide as the kernel's sets (`Sys.Processors`).
   `taskset` takes masks and lists of any width, and `nproc` counts only
   the processors the process may use.
-- Time slices of `QuantumTicks` clock ticks (100 Hz) rotate threads of
-  equal priority. Timeouts and sleeps end when due, to well under a
-  millisecond (see The clock and timers).
+- **Time slices** are measured time (`Kernel.VirtualTime`, 20 ms,
+  `DefaultSliceNanoseconds`), not counted in 100 Hz ticks: a switch sets
+  the processor's `SliceEndTime`, and while threads wait behind the
+  running one the processor's clock interrupt is set for that moment
+  (`SchedulerSliceDeadline`, part of `NextClockDeadline`; armed at the
+  switch, or by the dispatch interrupt when a thread arrives behind a
+  thread that ran alone). Any clock interrupt that finds the end passed
+  ends the slice. A thread alone keeps its tick deferred and its slice
+  ends at the next interrupt that comes anyway (the residual tick), as
+  before; the load averages and the starvation scan are unchanged.
+- **Order within a priority.** Each thread has a virtual run time (the
+  nanoseconds it ran); a processor's queue of a priority keeps its
+  threads in that order (an earliest-eligible order, as Linux's EEVDF
+  and FreeBSD's ULE favour threads that use little of their share), so
+  among equals the one that ran least goes first instead of strict
+  arrival order. Each queue has a floor (the most of the threads it gave
+  out), and a thread entering it is held within one slice of the floor:
+  a long sleeper gets at most a slice's head start, and one from another
+  processor lands among the others. Priorities, wake boosts preempting at
+  once, starvation boosts, fair-share penalties and priority classes all
+  stay on top: this orders threads of one priority only. Timeouts and
+  sleeps end when due, to well under a millisecond (see The clock and
+  timers).
 - The clock interrupt never switches threads itself. It requests the dispatch
   software interrupt (a self-IPI on the dispatch vector), which the APIC
   delivers as soon as the processor drops below `DispatchLevel`. The same
@@ -1338,6 +1358,12 @@ work, and the test fails). And with the time slice stretched beyond
 any wait (`SetTimeSliceTicksForTest`), lowering a spinning thread's
 priority below a ready thread's must hand over the processor at once
 (without the reschedule `SetThreadPriority` asks for, it never would).
+Threads that last ran on one processor and are woken together must
+spread over the idle processors at once (the waker spins above them, so
+its own processor's steal cannot hide a pile-up). And with a 2 ms slice
+(`SetTimeSliceNanosecondsForTest`) two threads spinning on one processor
+must take turns at least 40 times in 200 ms, which slices counted in
+10 ms ticks could not give.
 
 Kernel self tests (`Kernel.SynchronizationSelfTest`) run on every boot:
 semaphore counts, limits and consumers in several threads; readers and
