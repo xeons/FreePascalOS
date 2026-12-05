@@ -1,6 +1,6 @@
 --- /dev/null
 +++ b/src/vulkan/wsi/wsi_common_freepascalos.c
-@@ -0,0 +1,416 @@
+@@ -0,0 +1,418 @@
 +/*
 + * Copyright © 2026 Brandon Scott
 + *
@@ -256,6 +256,11 @@
 +   int32_t width = MIN2((int32_t)chain->extent.width, window->width);
 +   int32_t height = MIN2((int32_t)chain->extent.height, window->height);
 +
++   /* A hardware driver (ANV) renders into the linear, host-visible image
++    * asynchronously: wait for the present submission's fence first. */
++   if (!chain->base.wsi->sw && chain->base.fences[image_index] != VK_NULL_HANDLE)
++      chain->base.wsi->WaitForFences(chain->base.device, 1, &chain->base.fences[image_index], true, UINT64_MAX);
++
 +   if (source && window->pixels && width > 0 && height > 0) {
 +      for (int32_t row = 0; row < height; row++) {
 +         memcpy(window->pixels + (size_t)row * window->width, source, (size_t)width * 4);
@@ -306,9 +311,6 @@
 +   uint32_t image_count = MAX2(pCreateInfo->minImageCount, 2);
 +   uint32_t image = 0;
 +   VkResult result;
-+
-+   if (!wsi_device->sw)
-+      return VK_ERROR_FEATURE_NOT_PRESENT;
 +
 +   chain = vk_zalloc(pAllocator, sizeof(*chain) + image_count * sizeof(chain->images[0]), 8,
 +                     VK_SYSTEM_ALLOCATION_SCOPE_OBJECT);

@@ -32,7 +32,10 @@
 #include <vulkan/vulkan.h>
 #include <freepascalos/windowing.h>
 #include <dlfcn.h>
+#include <fcntl.h>
 #include <math.h>
+#include <sys/ioctl.h>
+#include <unistd.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -79,13 +82,47 @@ typedef VkResult(VKAPI_PTR *negotiate_function)(uint32_t *version);
 INSTANCE_FUNCTIONS(DECLARE)
 DEVICE_FUNCTIONS(DECLARE)
 
+/* Whether the first render node is an i915 device (ANV's). */
+static int intel_gpu_present(void)
+{
+	char name[16] = "";
+	struct {
+		int major, minor, patchlevel;
+		size_t name_len;
+		char *name;
+		size_t date_len;
+		char *date;
+		size_t desc_len;
+		char *desc;
+	} version = { .name_len = sizeof(name) - 1, .name = name };
+	int fd = open("/dev/dri/renderD128", O_RDWR);
+	int intel;
+	if (fd < 0)
+		return 0;
+	/* DRM_IOCTL_VERSION: _IOWR('d', 0x00, struct drm_version). */
+	intel = ioctl(fd, (3UL << 30) | (sizeof(version) << 16) | ('d' << 8), &version) == 0 &&
+		strcmp(name, "i915") == 0;
+	close(fd);
+	return intel;
+}
+
 static int load_driver(void)
 {
 	negotiate_function negotiate;
 	uint32_t interface_version = 5;
-	void *driver = dlopen("libvulkan_lvp.so", RTLD_NOW | RTLD_LOCAL);
+	/* ANV on an Intel GPU it drives, lavapipe else; VKCUBE_DRIVER names one. */
+	const char *wanted = getenv("VKCUBE_DRIVER");
+	void *driver = NULL;
+	if (wanted)
+		driver = dlopen(wanted, RTLD_NOW | RTLD_LOCAL);
+	else if (intel_gpu_present())
+		driver = dlopen("libvulkan_intel.so", RTLD_NOW | RTLD_LOCAL);
+	if (driver)
+		printf("vkcube: using %s\n", wanted ? wanted : "libvulkan_intel.so (ANV)");
+	if (!driver)
+		driver = dlopen("libvulkan_lvp.so", RTLD_NOW | RTLD_LOCAL);
 	if (!driver) {
-		fprintf(stderr, "vkcube: cannot open libvulkan_lvp.so: %s\n", dlerror());
+		fprintf(stderr, "vkcube: cannot open a Vulkan driver: %s\n", dlerror());
 		return 0;
 	}
 	negotiate = (negotiate_function)dlsym(driver, "vk_icdNegotiateLoaderICDInterfaceVersion");

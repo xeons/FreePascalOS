@@ -1,6 +1,18 @@
 --- a/src/egl/drivers/dri2/egl_dri2.h
 +++ b/src/egl/drivers/dri2/egl_dri2.h
-@@ -565,6 +565,17 @@
+@@ -381,6 +381,11 @@
+    struct dri_image *front;
+    enum pipe_format visual;
+ 
++#ifdef HAVE_FREEPASCALOS_PLATFORM
++   /* A hardware driver's back buffer, copied into the window on swap. */
++   struct dri_image *fpos_back;
++#endif
++
+    int out_fence_fd;
+    EGLBoolean enable_out_fence;
+ 
+@@ -565,6 +570,17 @@
  EGLBoolean
  dri2_initialize_surfaceless(_EGLDisplay *disp);
  

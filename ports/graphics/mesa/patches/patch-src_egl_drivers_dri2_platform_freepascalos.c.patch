@@ -1,6 +1,6 @@
 --- /dev/null
 +++ b/src/egl/drivers/dri2/platform_freepascalos.c
-@@ -0,0 +1,316 @@
+@@ -0,0 +1,587 @@
 +/*
 + * Copyright © 2026 Brandon Scott
 + *
@@ -23,12 +23,21 @@
 + * DEALINGS IN THE SOFTWARE.
 + */
 +
++#include <fcntl.h>
++#include <stdio.h>
 +#include <stdlib.h>
 +#include <string.h>
++#include <unistd.h>
 +#include <freepascalos/windowing.h>
 +
 +#include "egl_dri2.h"
++#include "eglcurrent.h"
++#include "eglglobals.h"
 +#include "dri_util.h"
++#include "dri_screen.h"
++#include "loader.h"
++#include "pipe/p_screen.h"
++#include "util/u_debug.h"
 +#include "main/glconfig.h"
 +#include "util/format/u_formats.h"
 +
@@ -283,11 +292,273 @@
 +   }
 +}
 +
++/* --- A hardware driver (iris on an i915 render node) -----------------------
++ *
++ * The driver renders into images of its own (the image loader: a back
++ * buffer for a window, a front one for a pbuffer); at eglSwapBuffers the
++ * back buffer is mapped for reading (the driver copies a tiled image to a
++ * linear staging buffer for that) and copied into the window's shared
++ * surface, which the display server is told is damaged. The back buffer
++ * stays, so the swap preserves it; a window that changed size gets new
++ * images at the next frame.
++ */
++
++static struct dri_image *
++fpos_alloc_image(struct dri2_egl_display *dri2_dpy,
++                 struct dri2_egl_surface *dri2_surf)
++{
++   return dri_create_image(dri2_dpy->dri_screen_render_gpu,
++                           dri2_surf->base.Width, dri2_surf->base.Height,
++                           dri2_surf->visual, NULL, 0, 0, NULL);
++}
++
++static void
++fpos_free_images(struct dri2_egl_surface *dri2_surf)
++{
++   if (dri2_surf->fpos_back) {
++      dri2_destroy_image(dri2_surf->fpos_back);
++      dri2_surf->fpos_back = NULL;
++   }
++   if (dri2_surf->front) {
++      dri2_destroy_image(dri2_surf->front);
++      dri2_surf->front = NULL;
++   }
++}
++
++static int
++fpos_image_get_buffers(struct dri_drawable *driDrawable, unsigned int format,
++                       uint32_t *stamp, void *loaderPrivate,
++                       uint32_t buffer_mask, struct __DRIimageList *buffers)
++{
++   struct dri2_egl_surface *dri2_surf = loaderPrivate;
++   struct dri2_egl_display *dri2_dpy =
++      dri2_egl_display(dri2_surf->base.Resource.Display);
++   struct fpos_window *window = fpos_surface_window(dri2_surf);
++
++   buffers->image_mask = 0;
++   buffers->front = NULL;
++   buffers->back = NULL;
++
++   /* A window that changed size: new images of its size. */
++   if (window && (window->width != dri2_surf->base.Width ||
++                  window->height != dri2_surf->base.Height)) {
++      fpos_free_images(dri2_surf);
++      dri2_surf->base.Width = window->width;
++      dri2_surf->base.Height = window->height;
++   }
++
++   if (window && (buffer_mask & __DRI_IMAGE_BUFFER_BACK)) {
++      if (!dri2_surf->fpos_back) {
++         dri2_surf->fpos_back = fpos_alloc_image(dri2_dpy, dri2_surf);
++         if (!dri2_surf->fpos_back)
++            return 0;
++      }
++      buffers->image_mask |= __DRI_IMAGE_BUFFER_BACK;
++      buffers->back = dri2_surf->fpos_back;
++   }
++   if (!window || (buffer_mask & __DRI_IMAGE_BUFFER_FRONT)) {
++      if (!dri2_surf->front) {
++         dri2_surf->front = fpos_alloc_image(dri2_dpy, dri2_surf);
++         if (!dri2_surf->front)
++            return 0;
++      }
++      buffers->image_mask |= __DRI_IMAGE_BUFFER_FRONT;
++      buffers->front = dri2_surf->front;
++   }
++   return 1;
++}
++
++static void
++fpos_flush_front_buffer(struct dri_drawable *driDrawable, void *loaderPrivate)
++{
++}
++
++static unsigned
++fpos_get_capability(void *loaderPrivate, enum dri_loader_cap cap)
++{
++   switch (cap) {
++   case DRI_LOADER_CAP_RGBA_ORDERING:
++      return 1;
++   default:
++      return 0;
++   }
++}
++
++static const __DRIimageLoaderExtension fpos_image_loader_extension = {
++   .getBuffers = fpos_image_get_buffers,
++   .flushFrontBuffer = fpos_flush_front_buffer,
++   .getCapability = fpos_get_capability,
++};
++
++static const struct dri_loader_funcs fpos_image_loader_funcs = {
++   .image_lookup = &image_lookup_extension,
++   .image = &fpos_image_loader_extension,
++};
++
++static _EGLSurface *
++fpos_create_hardware_surface(_EGLDisplay *disp, EGLint type, _EGLConfig *conf,
++                             void *native_surface, const EGLint *attrib_list)
++{
++   struct dri2_egl_display *dri2_dpy = dri2_egl_display(disp);
++   _EGLSurface *surface =
++      fpos_create_surface(disp, type, conf, native_surface, attrib_list);
++   struct dri2_egl_surface *dri2_surf;
++   const struct dri_config *config;
++
++   if (!surface)
++      return NULL;
++   dri2_surf = dri2_egl_surface(surface);
++   config = dri2_get_dri_config(dri2_egl_config(conf), type,
++                                dri2_surf->base.GLColorspace);
++   dri2_surf->visual = dri2_image_format_for_pbuffer_config(dri2_dpy, config);
++   if (dri2_surf->visual == PIPE_FORMAT_NONE) {
++      driDestroyDrawable(dri2_surf->dri_drawable);
++      dri2_fini_surface(surface);
++      free(dri2_surf);
++      _eglError(EGL_BAD_MATCH, "fpos_create_hardware_surface");
++      return NULL;
++   }
++   return surface;
++}
++
++static _EGLSurface *
++fpos_create_hardware_window_surface(_EGLDisplay *disp, _EGLConfig *conf,
++                                    void *native_window,
++                                    const EGLint *attrib_list)
++{
++   return fpos_create_hardware_surface(disp, EGL_WINDOW_BIT, conf,
++                                       native_window, attrib_list);
++}
++
++static _EGLSurface *
++fpos_create_hardware_pbuffer_surface(_EGLDisplay *disp, _EGLConfig *conf,
++                                     const EGLint *attrib_list)
++{
++   return fpos_create_hardware_surface(disp, EGL_PBUFFER_BIT, conf, NULL,
++                                       attrib_list);
++}
++
++static EGLBoolean
++fpos_destroy_hardware_surface(_EGLDisplay *disp, _EGLSurface *surf)
++{
++   fpos_free_images(dri2_egl_surface(surf));
++   return fpos_destroy_surface(disp, surf);
++}
++
++static EGLBoolean
++fpos_swap_hardware_buffers(_EGLDisplay *disp, _EGLSurface *draw,
++                           const EGLint *rects, EGLint numRects)
++{
++   struct dri2_egl_surface *dri2_surf = dri2_egl_surface(draw);
++   struct fpos_window *window = fpos_surface_window(dri2_surf);
++   struct dri2_egl_context *dri2_ctx;
++   _EGLContext *context = _eglGetCurrentContext();
++   int width, height, stride, row;
++   void *data = NULL;
++   char *map;
++
++   if (!window)
++      return EGL_TRUE;
++   dri2_flush_drawable_for_swapbuffers(disp, draw);
++   if (!dri2_surf->fpos_back || !context || !window->pixels)
++      return EGL_TRUE;
++   dri2_ctx = dri2_egl_context(context);
++   width = MIN2(window->width, dri2_surf->base.Width);
++   height = MIN2(window->height, dri2_surf->base.Height);
++   map = dri2_map_image(dri2_ctx->dri_context, dri2_surf->fpos_back, 0, 0,
++                        width, height, __DRI_IMAGE_TRANSFER_READ, &stride,
++                        &data);
++   if (!map)
++      return _eglError(EGL_BAD_ALLOC, "eglSwapBuffers: the back buffer "
++                                      "could not be mapped");
++   for (row = 0; row < height; row++)
++      memcpy(window->pixels + (size_t)row * window->width,
++             map + (size_t)row * stride, (size_t)width * 4);
++   dri2_unmap_image(dri2_ctx->dri_context, dri2_surf->fpos_back, data);
++   fpos_window_damage(window, 0, 0, width, height);
++   return EGL_TRUE;
++}
++
++static EGLint
++fpos_query_hardware_buffer_age(_EGLDisplay *disp, _EGLSurface *surf)
++{
++   /* The back buffer is kept and copied: last frame's contents. */
++   return 1;
++}
++
++static const struct dri2_egl_display_vtbl fpos_hardware_display_vtbl = {
++   .create_window_surface = fpos_create_hardware_window_surface,
++   .create_pbuffer_surface = fpos_create_hardware_pbuffer_surface,
++   .destroy_surface = fpos_destroy_hardware_surface,
++   .create_image = dri2_create_image_khr,
++   .swap_buffers = fpos_swap_hardware_buffers,
++   .swap_interval = fpos_swap_interval,
++   .query_buffer_age = fpos_query_hardware_buffer_age,
++};
++
++/* A render node whose driver the loader knows (iris for an i915 GPU of
++ * Gen12): the display's screen made with it. LIBGL_ALWAYS_SOFTWARE=1 or
++ * no such node: false, and the software path is used. */
++static bool
++fpos_initialize_hardware(_EGLDisplay *disp)
++{
++   struct dri2_egl_display *dri2_dpy = dri2_egl_display(disp);
++   char path[64];
++
++   if (debug_get_bool_option("LIBGL_ALWAYS_SOFTWARE", false))
++      return false;
++   for (int minor = 128; minor < 136; minor++) {
++      snprintf(path, sizeof(path), "/dev/dri/renderD%d", minor);
++      int fd = loader_open_device(path);
++      if (fd < 0)
++         continue;
++      char *driver_name = loader_get_driver_for_fd(fd);
++      /* The hardware drivers this build has. */
++      if (!driver_name || strcmp(driver_name, "iris") != 0) {
++         free(driver_name);
++         close(fd);
++         continue;
++      }
++      dri2_dpy->fd_render_gpu = fd;
++      dri2_dpy->fd_display_gpu = fd;
++      dri2_dpy->driver_name = driver_name;
++      dri2_dpy->loader_funcs = &fpos_image_loader_funcs;
++      if (dri2_create_screen(disp) &&
++          dri2_dpy->dri_screen_render_gpu->base.screen->caps.graphics) {
++         if (!dri2_setup_device(disp, EGL_FALSE))
++            _eglLog(_EGL_WARNING, "freepascalos: no EGLDevice for %s", path);
++         return true;
++      }
++      _eglLog(_EGL_WARNING, "freepascalos: the %s driver did not start on %s; "
++              "falling back to software", driver_name, path);
++      if (dri2_dpy->dri_screen_render_gpu) {
++         driDestroyScreen(dri2_dpy->dri_screen_render_gpu);
++         dri2_dpy->dri_screen_render_gpu = NULL;
++         dri2_dpy->dri_screen_display_gpu = NULL;
++      }
++      free(dri2_dpy->driver_name);
++      dri2_dpy->driver_name = NULL;
++      close(fd);
++      dri2_dpy->fd_render_gpu = -1;
++      dri2_dpy->fd_display_gpu = -1;
++   }
++   return false;
++}
++
 +EGLBoolean
 +dri2_initialize_freepascalos(_EGLDisplay *disp)
 +{
 +   struct dri2_egl_display *dri2_dpy = dri2_egl_display(disp);
 +   const char *error;
++
++   if (fpos_initialize_hardware(disp)) {
++      dri2_setup_screen(disp);
++      disp->Extensions.EXT_buffer_age = EGL_TRUE;
++      disp->Extensions.EXT_swap_buffers_with_damage = EGL_TRUE;
++      fpos_add_configs(disp);
++      dri2_dpy->vtbl = &fpos_hardware_display_vtbl;
++      return EGL_TRUE;
++   }
 +
 +   dri2_dpy->driver_name = strdup("swrast");
 +   if (!dri2_dpy->driver_name) {

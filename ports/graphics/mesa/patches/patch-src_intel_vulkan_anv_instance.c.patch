@@ -1,0 +1,12 @@
+--- a/src/intel/vulkan/anv_instance.c
++++ b/src/intel/vulkan/anv_instance.c
+@@ -56,6 +56,9 @@
+ #endif
+ #ifdef VK_USE_PLATFORM_WAYLAND_KHR
+    .KHR_wayland_surface                      = true,
++#endif
++#ifdef VK_USE_PLATFORM_FREEPASCALOS_FPOS
++   .FPOS_window_surface                       = true,
+ #endif
+ #ifdef VK_USE_PLATFORM_XCB_KHR
+    .KHR_xcb_surface                          = true,

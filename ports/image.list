@@ -19,6 +19,10 @@ gldemos
 # library Mesa's drivers use, is linked into it). Skipped without the C
 # toolchain.
 drmtest
+# The Intel GPU's step-by-step check for real hardware (docs/Architecture.md,
+# "Intel graphics on real hardware"): node, buffers, execbuffer on every
+# engine, a blit, OpenGL ES through iris, Vulkan through ANV.
+intel-gpu-check on x86_64
 # The Lua interpreter and SQLite's shell: ported C programs to run in the
 # terminal. Skipped without the C toolchain.
 lua

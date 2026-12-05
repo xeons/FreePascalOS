@@ -1,0 +1,42 @@
+# The Intel GPU check for the laptop (docs/Architecture.md, "Intel
+# graphics on real hardware"), kept in the port's files/ and built against
+# libdrm and Mesa.
+
+[port]
+name = "intel-gpu-check"
+version = "1.0"
+revision = 0
+summary = "Checks an Intel GPU step by step and prints a report to send back"
+description = """
+intel-gpu-check runs increasingly complex checks on an Intel Gen12 GPU
+(Iris Xe): the i915 render node and what it reports (PCI id, EUs,
+frequencies, RC6, engines), a buffer created, mapped and read back,
+MI_STORE_DATA_IMM through execbuffer on every engine, a blit on the copy
+engine, an OpenGL ES clear read back through EGL with iris, and a Vulkan
+clear through ANV. Each step prints PASS, FAIL or SKIP with what it saw;
+the summary at the end is what to send back.
+"""
+homepage = "https://gitlab.freedesktop.org/mesa/mesa"
+license = "GPL-3.0-or-later"
+license_files = ["port:files/COPYING"]
+maintainer = "FreePascalOS ports"
+categories = ["graphics"]
+status = "untested"
+architectures = ["x86_64"]
+
+[dependencies]
+build = ["libdrm", "mesa"]
+run = ["mesa"]
+
+[build]
+system = "custom"
+toolchain = "c"
+
+[build.steps]
+build = [
+    "$CC $CFLAGS $LDFLAGS -Wall -I${SYSROOT}${PREFIX}/include/libdrm -o intel-gpu-check ${FILES}/intel-gpu-check.c -ldrm -lEGL -lGLESv2 -ldl",
+]
+install = [
+    "mkdir -p ${STAGE}${PREFIX}/bin",
+    "install -m 0755 intel-gpu-check ${STAGE}${PREFIX}/bin/intel-gpu-check",
+]
