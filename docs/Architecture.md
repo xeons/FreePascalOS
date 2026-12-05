@@ -23532,12 +23532,20 @@ a DDB share), `intel.gt=off` (no GT identity, no render node), `intel.engines=of
 (the GT identified, its engines not started: execbuffer refused),
 `intel.dmc=on` (the display microcontroller's main program loaded; off by
 default), `intel.dump=on` (the display registers in the log before
-and after the takeover). Mode changes are refused (logged) until full
-modesetting is written. The checklist for a laptop:
+and after the takeover). Each new GT feature can be switched off on its
+own to isolate a failure: `intel.selftest=off` (no blit and render batch
+self tests), `intel.execlists=single` (one context at a time, no
+preemption: the first version's submission), `intel.preempt=off`,
+`intel.timeslice=off`, `intel.defaultimage=off` (new contexts start with
+restore inhibited), `intel.video=off` (no video engines), `intel.rc6=off`,
+`intel.rps=off` (the GT stays at the firmware's frequency),
+`intel.forcewake=hold` (the GT never sleeps). `intel.modeset=on` tries
+mode changes (off by default: only DP/eDP pipes the firmware lit, within
+its link and CDCLK; everything else is refused with its reason logged)
+and logs the outputs' DPCD and EDID at boot. The checklist for a laptop:
 
-1. `make usb-image`, write `build/amd64/usb.img` to a stick, boot it
-   (Secure Boot off); `make gpu-firmware` first puts the DMC/GuC/HuC
-   files on it (not needed yet).
+1. `make gpu-firmware usb-image`, write `build/amd64/usb.img` to a stick,
+   boot it (Secure Boot off).
 2. Menu choice "Native graphics: Intel only" (`gpu.only=intel
    intel.dump=on`): the boot screen should go on without a flicker or a
    mode change; the console's text then comes through the driver. If
@@ -23554,19 +23562,48 @@ modesetting is written. The checklist for a laptop:
    firmware: ...` or `not taking the display over` line says why the
    firmware's framebuffer stayed; `FIFO underrun` and `PLANE_SURFLIVE
    never showed` lines are problems to report.
-   After the display: `[intel] GT: 6 dual subslices ..., 96 EUs,
-   timestamps at 19200000 Hz, engines rcs0 bcs0 vcs0 vcs2 vecs0`, then
-   `[intel] rcs0: started with execlists, self test passed in N us`, the
-   same for bcs0, and `[intel] GT running: execbuffer takes jobs`. A
-   `self test did not finish in a second` line comes with two lines of
-   the engine's registers (HEAD, TAIL, ACTHD, EXECLIST_STATUS, ESR,
-   IPEHR, INSTDONE...): send them; if the machine misbehaves after it,
-   boot with `intel.engines=off`.
-4. Start the desktop (or `kmstest`, `kmstest -s 1:1920x1080`): the
+   The GT, in this order: `[intel] GT: 6 dual subslices ..., 96 EUs,
+   timestamps at 19200000 Hz, engines rcs0 bcs0 vcs0 vcs2 vecs0`;
+   `[intel] execlists: two ports, preemption, 1 ms timeslices`; a
+   `GT page fault left by the firmware` line if the firmware left one;
+   per engine `[intel] rcs0: started with execlists, store-dword self
+   test passed in N us` and `[intel] rcs0: default context image recorded
+   (LRI ..., RING_HEAD ..., CONTEXT_CONTROL ...)` (likewise bcs0, vcs0,
+   vcs1, vecs0); `[intel] bcs0: blit (XY_COLOR_BLT, XY_SRC_COPY_BLT in the
+   PPGTT) self test passed`; `[intel] rcs0: render batch (PIPE_CONTROL
+   post-sync, MI_STORE_DATA_IMM in the PPGTT) self test passed`; `[intel]
+   GT power: RC6 on, RPS host-driven: RP0 ... MHz, RP1 ... MHz, RPn ...
+   MHz, profile range ...; now ... MHz`; `[intel] GT running: execbuffer
+   takes jobs`. A failing step says FAILED with the values it read, the
+   engine's registers (HEAD, TAIL, ACTHD, EXECLIST_STATUS, ESR, IPEHR,
+   INSTDONE, CSB_PTR...) and any GT page fault (address, engine, type):
+   send those lines, then boot again with the option of that step off
+   (a store-dword failure: `intel.engines=off`; a default image refusal:
+   `intel.defaultimage=off`; hangs after a while: `intel.execlists=single`,
+   then `intel.rc6=off intel.forcewake=hold`).
+4. `intel-gpu-check` in a terminal (as any user): it checks the node, a
+   buffer, store-dword through execbuffer on every engine, a blit, an
+   OpenGL ES clear through EGL with iris and a Vulkan clear through ANV,
+   one PASS/FAIL line each, and ends with a summary line: send all its
+   lines. `gltest` (GL_RENDERER should name Mesa Intel graphics, not
+   llvmpipe), `glgears` and `vkcube` (it says it uses ANV) in the desktop
+   show the 3D path on screen; `LIBGL_ALWAYS_SOFTWARE=1` and
+   `VKCUBE_DRIVER=libvulkan_lvp.so` compare with the software path.
+5. Start the desktop (or `kmstest`, `kmstest -s 1:1920x1080`): the
    desktop at the panel's resolution, moving windows without tearing.
-5. Send back `hwreport`'s folder (with `vbt-*.bin`, `opregion-*.bin`, the
-   PCI dump and `kernel.log`) and the boot logs; `tools/IntelGpuTest/data/vbt.bin`
-   is where the VBT goes for `make intel-gpu-test`.
+   Optionally, with `intel.modeset=on`: the log's `modeset probe` lines
+   (reference clock, CDCLK, DPLL clocks, panel power, each output's DPCD
+   and EDID), then a lower mode on the panel (`kmstest -s 1:1280x720` or
+   the Display settings): it works or logs why it was refused.
+6. Optionally suspend (`suspend -t 20`): the log's `[intel] suspend:` and
+   `[intel] resume:` lines say whether the GT came back and whether each
+   pipe's transcoder ran again (the display's resume is a register replay
+   until full modesetting exists: a dark panel after waking is expected
+   and worth reporting with those lines).
+7. Send back `hwreport`'s folder (with `vbt-*.bin`, `opregion-*.bin`, the
+   PCI dump and `kernel.log`), the boot logs and `intel-gpu-check`'s
+   output; `tools/IntelGpuTest/data/vbt.bin` is where the VBT goes for
+   `make intel-gpu-test`.
 
 **The hardware report** (`hwreport`, `userland/commands/hwreport`).
 `hwreport` (as root: `su -c hwreport`) writes a folder on the boot volume

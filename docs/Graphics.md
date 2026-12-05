@@ -1325,6 +1325,14 @@ Manuals for Tiger Lake and Alder Lake.
 | `Drivers.IntelEngineReset`, `Drivers.IntelSubmission`, `Drivers.IntelGtStart`, `Drivers.IntelWorkarounds` | engine reset, the scheduler's operations, the GT's start and self tests, workarounds, whitelist, MOCS | `gt/intel_reset.c`, `intel_workarounds.c`, `intel_mocs.c` |
 | `Drivers.IntelExecbuffer` | `EXECBUFFER2` | `gem/i915_gem_execbuffer.c` |
 | `Drivers.IntelDmcFirmware`, `Drivers.IntelDmc` | the DMC firmware parsed (host-tested) and loaded | `display/intel_dmc.c` |
+| `Drivers.IntelSelfTests` | the boot self tests: store-dword, blit, render batch; GT faults | `gt/intel_migrate.c`, `gen8_engine_cs.c`, `intel_gt.c` |
+| `Drivers.IntelExeclists`, `Drivers.IntelExeclistPlanner`, `Drivers.IntelContextStatus`, `Drivers.IntelGtWorker` | two-port execlists, preemption, timeslices, the CSB (planner and CSB host-tested), the GT worker | `gt/intel_execlists_submission.c` |
+| `Drivers.IntelDefaultImage` | the recorded default context image | `gt/intel_gt.c`, `intel_lrc.c` |
+| `Drivers.IntelGtPower`, `Drivers.IntelRpsPolicy`, `Drivers.IntelForcewakeRanges` | park/unpark, RC6, host RPS and its policy, the Gen12 forcewake ranges (pure parts host-tested) | `gt/intel_rc6.c`, `intel_rps.c`, `intel_uncore.c` |
+| `Drivers.IntelBindingRanges` | address-space binding ranges (host-tested) | - |
+| `Drivers.IntelDisplayClocks`, `Drivers.IntelWatermarks`, `Drivers.IntelDpTraining` | combo PLL, CDCLK, M/N, watermarks, DP link training (host-tested) | `display/intel_dpll_mgr.c`, `intel_cdclk.c`, `skl_watermark.c`, `intel_dp_link_training.c` |
+| `Drivers.IntelAux`, `Drivers.IntelGmbus`, `Drivers.IntelModeset` | AUX and GMBUS, the modeset probe and mode changes (`intel.modeset=on`) | `display/intel_dp_aux.c`, `intel_gmbus.c` |
+| `Drivers.IntelSuspend` | suspend to RAM | `i915_driver.c`, `gt/intel_ggtt.c` |
 
 ### Bring-up order
 
@@ -1487,61 +1495,103 @@ Written, built, host-tested where pure, not yet run on the hardware:
   interrupts, `CommitLatched`, the cursor plane where the firmware left
   it a DDB share, the display emulation as the console, CLFLUSH of shown
   buffers. The main DMC behind `intel.dmc=on`.
-- GT: forcewake held while the GT runs (no RC6 yet), the Gen12
-  workarounds (GT, render engine, context), the register whitelist and
-  the MOCS tables; the render and copy engines with execlists, each
-  proven by a store-dword self test before its scheduler starts; the
-  video engines are described but not started (their interrupts are in
-  the GT's second dword). Every new hardware context starts with restore
-  inhibited (no recorded default image yet) and gets the context
-  workarounds in its first job.
+- GT bring-up checked against i915: forcewake per domain (render, GT,
+  each media box), the Gen12 workarounds (GT, render engine, context,
+  among them SAMPLER_MODE's indirect state override Mesa needs, GARBCNTL,
+  RING_CMD_CCTL and Wa_14011060649), the private PAT
+  (`tgl_setup_private_ppat`), the register whitelist, the MOCS tables,
+  RPCS in render contexts, GT page faults logged with their address.
+- Boot self tests (`Drivers.IntelSelfTests`): store-dword on every engine
+  (gating), a blit on bcs0 (XY_COLOR_BLT and XY_SRC_COPY_BLT in the
+  kernel's PPGTT), a render batch on rcs0 (PIPE_CONTROL post-sync write
+  and MI_STORE_DATA_IMM from a batch in the PPGTT); `intel.selftest=off`.
+- A recorded default context image per engine (`Drivers.IntelDefaultImage`,
+  `__engines_record_defaults`): the kernel context's first request runs
+  with restore inhibited and the context workarounds, the saved image is
+  checked and kept, new contexts copy it (`intel.defaultimage=off`
+  falls back to restore inhibit).
+- Execlists (`Drivers.IntelExeclists`, `Drivers.IntelExeclistPlanner`,
+  `Drivers.IntelContextStatus`): per-context timelines and breadcrumbs,
+  two ports, Gen12 CSB decoding, lite restores, priority preemption with
+  i915's preempt busy-wait, 1 ms timeslices among equal priorities, a
+  640 ms preemption timeout and the 10 s job timeout resetting the engine
+  and blaming the context the CSB says was running (only its requests
+  are canceled), a GT worker thread for passive-level work. Options
+  `intel.execlists=single`, `intel.preempt=off`, `intel.timeslice=off`.
+- The video engines vcs0, vcs1 (VCS2 in hardware) and vecs0 started with
+  the GT's second interrupt dword, offered through ENGINE_INFO and the
+  BSD/VEBOX selectors (`intel.video=off`).
+- Implicit synchronization with readers (`Graphics.BufferFences`), weak
+  address-space bindings unbound when a buffer goes, userptr not offered
+  (HAS_USERPTR_PROBE 0: the memory manager has no long-term pin of user
+  pages that survives copy-on-write and mapped-file eviction).
+- Power (`Drivers.IntelGtPower`): the GT awake while busy and parked
+  after 100 ms idle (forcewake let go, RC6 entered), RC6 as
+  `gen11_rc6_enable` without the GuC, host-driven RPS with i915's policy
+  (`Drivers.IntelRpsPolicy`), the system power profile setting the soft
+  limits (Power saver caps the GT at RP1), frequencies and RC6 residency
+  in the boot log and through GETPARAM (`DRM_FPOS_I915_PARAM_*`,
+  Abi.GraphicsSystem). GuC and HuC are not loaded: host submission and
+  host RPS, as i915 without the GuC; no media path needs the HuC yet.
+  Options `intel.rc6=off`, `intel.rps=off`, `intel.forcewake=hold`.
+- Modesetting groundwork behind `intel.modeset=on` (off by default):
+  host-tested combo PHY DPLL settings for DP and HDMI with their read
+  back, ADL-P's CDCLK, M/N, plane watermarks and DDB split, DP link
+  training against scripted sinks; on the hardware AUX (DPCD, EDID),
+  GMBUS EDID, a boot probe of every output, and mode changes on a lit
+  DP/eDP pipe within the trained link and CDCLK. Not written yet (needs
+  register dumps from the laptop): PLL/PHY programming and link training
+  at a new rate, the combo PHY calibration, Type-C (Dekel) PHYs and FIA,
+  CDCLK changes (pcode), HDMI modes, enabling dark ports, HPD-driven
+  hotplug of new monitors, PSR.
+- Suspend to RAM (`Drivers.IntelSuspend`): the GT restarted fully, the
+  GGTT rewritten; the display replayed from saved registers with eDP fast
+  link training (a best effort until full modesetting).
 - The render node's ioctls, with `EXECBUFFER2` running softpinned jobs in
-  per-context or shared PPGTTs, implicit synchronization through each
-  buffer's last writer, sync objects (binary and timeline) and sync
-  files; GEM wait/busy/set-domain follow the last writer; a job that does
-  not finish in 10 s resets its engine and marks its context guilty.
-- `make intel-gpu-test` (163 checks with linux-firmware's DMC files);
-  `c-abi-layout-test` lays `i915_drm.h` out against Linux's.
+  per-context or shared PPGTTs, sync objects (binary and timeline) and
+  sync files.
+- `make intel-gpu-test`: 365 checks (encodings against i915's, context
+  layout, CSB sequences, the planner, forcewake ranges, RPS policy, PLLs,
+  CDCLK, M/N, watermarks, link training, bindings, the DMC files);
+  `c-abi-layout-test` lays `i915_drm.h` and the system's parameters out.
 
-Known limits: one job on an engine at a time (no ELSP pairing, no
-preemption); read fences are not tracked for implicit sync (only the
-last writer); bindings are replaced, not unbound, when a buffer goes
-(the address space keeps it until something else is bound there or the
-space goes); no userptr; HuC/GuC not loaded; no recorded default context
-image; no RC6/RPS (the GT runs at the firmware's frequency, forcewake
-held).
+Next: hardware results from the laptop (`intel-gpu-check`'s report and
+the boot log); then full modesetting at new rates and on Type-C ports,
+the zero-copy present path, the GuC's SLPC if host RPS proves weak.
 
-Next, in order: hardware results from the laptop; then Mesa (below);
-the video engines (the GT's second interrupt dword); a recorded default
-context image; ELSP pairs and preemption; RC6 and frequency management
-(host RPS or the GuC's SLPC); full modesetting (`intel.modeset`: DDI
-sequences, PHYs, PLLs, CDCLK, AUX and DP link training, PPS, HDMI over
-GMBUS, watermarks); suspend to RAM (it needs full modesetting).
+**Mesa on the Intel driver.** The Mesa port builds iris and ANV beside
+llvmpipe, softpipe and lavapipe, on the DRM path (`system_has_kms_drm`,
+libdrm's device discovery through `DRM_IOCTL_FPOS_GET_NODE`). Mesa 26.3
+compiles iris's and ANV's internal OpenCL C kernels at build time with
+`mesa_clc` and `vtn_bindgen2`, build-machine programs: the port's
+`pre_configure` builds SPIRV-LLVM-Translator and a tools-only native Mesa
+against the build machine's LLVM and Clang (`files/build-host-tools.sh`)
+and the cross build finds them through a meson native file
+(`-Dmesa-clc=system`; `-Dintel-rt=disabled`). Patches beyond the
+software build's: futexes on the kernel's address waits, the DRM format
+modifier field, ANV's `VK_FPOS_window_surface`, the hardware paths of
+EGL and the WSI below.
 
-**Mesa on the Intel driver (prepared, not built).** The Mesa port builds
-llvmpipe/softpipe/lavapipe on the "pseudo-drm" frontend (no libdrm). For
-iris and ANV it needs: libdrm built as a dependency of Mesa (its core
-library is enough: iris and ANV carry their own copy of `i915_drm.h` and
-`intel_*` code; `-Dintel=disabled` stays), Mesa's meson options
-`-Dgallium-drivers=llvmpipe,softpipe,iris -Dvulkan-drivers=swrast,intel
--Dintel-clc=disabled -Dintel-rt=disabled` with `-Dplatforms=freepascalos`
-and the DRM loader enabled for the system (the `detect_os.h` and
-`meson.build` patches: `with_platform_drm`-style device discovery through
-libdrm's `drmGetDevices2`, which the libdrm port already answers from
-`DRM_IOCTL_FPOS_GET_NODE`), the EGL platform `freepascalos` taught to
-open the render node and allocate its back buffers with the driver
-(linear, then copied into the window's shared surface on swap until the
-display server takes GPU buffers), and ANV's WSI on the same copy path
-(`wsi_common_freepascalos.c` already presents CPU images). The build uses
-a reflink copy of the main checkout's LLVM. It waits for the self test
-and a first `EXECBUFFER2` on the laptop, so that a failed Mesa run is
-not confused with a kernel that never ran a batch.
+**Presenting GPU frames.** EGL's `freepascalos` platform takes the first
+render node whose driver is iris (`LIBGL_ALWAYS_SOFTWARE=1` keeps
+software): the driver renders into images of its own (the image loader),
+and at `eglSwapBuffers` the back image is mapped for reading and copied
+into the window's shared surface, which the display server is told is
+damaged; resized windows get new images at the next frame; pbuffers get
+a front image. ANV's swapchain images are linear and host visible (the
+WSI's CPU image path), and presenting waits for the present submission's
+fence before copying them into the window. Without an i915 node (QEMU,
+virtio-gpu) both fall back to llvmpipe and lavapipe; `vkcube` loads ANV
+only on an i915 render node. Not done yet: the zero-copy path (the
+display server taking PRIME buffers with fences from clients and
+scanning them out or compositing them on the GPU); the copy path costs
+a read-back of each frame.
 
 ## User mode
 
 - **libdrm** (`ports/graphics/libdrm`, 2.4.x, MIT): built with its
-  core library only (no Intel/AMD/Nouveau helper libraries yet; `amdgpu`
-  and `intel` are enabled when those drivers come). The platform patch:
+  core library only (iris and ANV carry their own i915 code; the
+  `amdgpu` helper library comes with that driver). The platform patch:
   `__freepascalos__` takes Linux's ioctl macros (`<sys/ioccom.h>` has
   Linux's encoding), and the device discovery (`drmGetDevice2`, `drmGetDevices2`,
   `drmGetNodeTypeFromFd`, `drmGetDeviceNameFromFd2`, `drmGetMinorNameForFD`,
@@ -1551,13 +1601,9 @@ not confused with a kernel that never ran a batch.
   sysfs; ioctls go through mlibc's `ioctl`, `mmap` maps buffers. Built
   static, as the ports are; `drmtest` (`ports/graphics/drmtest`, on the
   system disk) checks it on a device.
-- **Mesa**: today the software renderers, presenting through the display
-  server's windows. With a GPU: the DRI loader finds the driver from the
-  render node's version name and PCI ids (libdrm), the EGL platform
-  `freepascalos` gains a DRI image path (buffers allocated with the
-  driver, shared with the display server as shared buffer handles,
-  presented by sending them), Vulkan WSI the same. The pseudo-drm patch is
-  replaced by the real DRM path when the first GPU driver lands.
+- **Mesa**: iris and ANV on an i915 render node, presenting by copying
+  frames into the display server's windows (see "Presenting GPU frames"
+  above); llvmpipe, softpipe and lavapipe otherwise, chosen at start.
 
 ## Tests
 
