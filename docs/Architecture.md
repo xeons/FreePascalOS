@@ -1246,6 +1246,26 @@ the real-time class a policy (`TThreadControlBlock.SchedulingPolicy`):
   net), and that a 2 ms / 10 ms deadline thread spinning takes about
   200 ms of a second.
 
+### Timer slack
+
+A thread's timed wait (a sleep, a wait with a timeout) has a soft due
+time and a hard one, soft + the thread's slack (`Kernel.TimerSlack`,
+`TThreadControlBlock.WakeUpSlack`, set as it enters the sleep queue).
+The processor's `NextWakeUpTime` is the earliest hard due time of its
+sleepers (the queue stays in soft order; the look stops at the first
+soft time past the earliest hard one), so its clock interrupt comes
+then and ends every wait whose soft time has come: waits that could be
+late go along with the one that could not, and an idle processor wakes
+once instead of once per sleeper, as Linux's timer slack and other
+systems' coalescing do. The slack: none for kernel threads (the
+kernel's own timing and the precision its clock self tests require)
+and real-time threads; otherwise the quality of service's (see "Thread
+quality of service": 50 us by default, none for Interactive, 10 ms for
+Background, 50 ms for Maintenance). Timer objects (`Kernel.Timers`, the
+timers programs create) keep exact due times. `schedtest` sees 1 ms
+sleeps end about on time for an Interactive thread and some 10 ms late
+for a Background one on an idle machine.
+
 ### Priority boosts
 
 Priorities 1-15 are the *variable class*, 16-31 the *real-time class*

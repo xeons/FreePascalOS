@@ -44,6 +44,7 @@ uses
   Kernel.PlacementPolicy,
   Kernel.ThreadQos,
   Kernel.RealTimePolicy,
+  Kernel.TimerSlack,
   Kernel.VirtualTime;
 
 const
@@ -140,6 +141,14 @@ begin
   Check(SliceEndFor(PolicyRoundRobin, True, 100, 20, 0, High(QWord)) = 120, 'round robin has the slice');
   Check(SliceEndFor(PolicyDeadline, True, 100, 20, 5, High(QWord)) = 105, 'a deadline thread runs to its budget');
   Check(SliceEndFor(PolicyNormal, False, 100, 20, 0, 3) = 120, 'the safety net leaves ordinary threads alone');
+
+  { Timer slack (Kernel.TimerSlack). }
+  Check(TimerSlackFor(True, False, QosBackground) = 0, 'kernel threads keep exact timers');
+  Check(TimerSlackFor(False, True, QosBackground) = 0, 'real-time threads keep exact timers');
+  Check(TimerSlackFor(False, False, QosDefault) = 50000, 'an ordinary thread: 50 us');
+  Check(TimerSlackFor(False, False, QosBackground) = 10 * Millisecond, 'a background thread: 10 ms');
+  Check(LatestWakeUp(100, 50) = 150, 'the hard due time is soft + slack');
+  Check(LatestWakeUp(High(QWord) - 10, 50) = High(QWord), 'never stays never');
 
   Check(SliceHasEnded(30 * Millisecond, 30 * Millisecond) and not SliceHasEnded(29 * Millisecond, 30 * Millisecond),
     'a slice ends at its end time');

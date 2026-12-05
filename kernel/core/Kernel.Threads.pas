@@ -173,6 +173,9 @@ type
       clock nanoseconds). }
     TimerLink: TListEntry;
     WakeUpTime: QWord;
+    { How long after WakeUpTime the wait may end, to end with others
+      (Kernel.TimerSlack). }
+    WakeUpSlack: QWord;
     SleepProcessorIndex: LongWord;
 
     { Where a waiting thread is linked, so whatever ends the wait (a

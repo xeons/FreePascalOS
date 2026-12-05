@@ -470,6 +470,41 @@ begin
   KernelSetAffinity(0, High(QWord));
 end;
 
+{ --- Timer slack --- }
+
+{ The average lateness of 1 ms sleeps, in microseconds, at Qos. }
+function SleepLateness(Qos: LongWord): Int64;
+const
+  Rounds = 20;
+var
+  Round: Integer;
+  Started: QWord;
+  Total: Int64;
+begin
+  SetThreadQos(Qos);
+  Total := 0;
+  for Round := 1 to Rounds do
+  begin
+    Started := UptimeNanoseconds;
+    SleepMilliseconds(1);
+    Total := Total + Int64(UptimeNanoseconds - Started) - 1000000;
+  end;
+  SetThreadQos(ThreadQosDefault);
+  Result := Total div Rounds div 1000;
+end;
+
+procedure TestTimerSlack;
+var
+  Exact, Batched: Int64;
+begin
+  Exact := SleepLateness(ThreadQosInteractive);
+  Batched := SleepLateness(ThreadQosBackground);
+  Note(Format('1 ms sleeps end on average %d us late interactive, %d us late in the background', [Exact, Batched]));
+  Check('an interactive thread''s sleeps end on time (no slack)', Exact < 2000);
+  Check('a background thread''s sleeps may wait to end with others (10 ms of slack)',
+    (Batched > Exact) and (Batched <= 12000));
+end;
+
 { --- Every processor: wake-ups crossing processors --- }
 
 var
@@ -693,6 +728,7 @@ begin
     TestPriorityInheritance;
     TestQualityOfService;
     TestRealTimePolicies;
+    TestTimerSlack;
   end;
   TestCrossProcessorStress;
   TestContendedUserLock;

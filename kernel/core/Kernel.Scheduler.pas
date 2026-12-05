@@ -267,6 +267,7 @@ uses
   Kernel.VirtualTime,
   Kernel.ThreadQos,
   Kernel.RealTimePolicy,
+  Kernel.TimerSlack,
   Kernel.Options,
   Abi.SystemCalls,
   Kernel.FairShare,
@@ -780,15 +781,30 @@ begin
   Processor^.NextWakeUpTime := NeverDue;
 end;
 
+{ The earliest hard due time (soft + slack) of the processor's sleepers:
+  when its clock interrupt must come. The queue is in soft order, so the
+  look stops at the first sleeper whose soft time is past the earliest
+  hard time found. }
 procedure UpdateNextWakeUpTime(Processor: PProcessor);
 var
-  First: PListEntry;
+  Entry: PListEntry;
+  Sleeper: PThreadControlBlock;
+  Earliest: QWord;
+  Hard: QWord;
 begin
-  First := FirstListEntry(Processor^.SleepQueue);
-  if First = nil then
-    Processor^.NextWakeUpTime := NeverDue
-  else
-    Processor^.NextWakeUpTime := ThreadFromTimerLink(First)^.WakeUpTime;
+  Earliest := NeverDue;
+  Entry := Processor^.SleepQueue.Next;
+  while Entry <> @Processor^.SleepQueue do
+  begin
+    Sleeper := ThreadFromTimerLink(Entry);
+    if Sleeper^.WakeUpTime >= Earliest then
+      Break;
+    Hard := LatestWakeUp(Sleeper^.WakeUpTime, Sleeper^.WakeUpSlack);
+    if Hard < Earliest then
+      Earliest := Hard;
+    Entry := Entry^.Next;
+  end;
+  Processor^.NextWakeUpTime := Earliest;
 end;
 
 procedure InsertIntoSleepQueue(Thread: PThreadControlBlock);
@@ -797,6 +813,7 @@ var
   Entry: PListEntry;
 begin
   Processor := CurrentProcessor;
+  Thread^.WakeUpSlack := TimerSlackFor(Thread^.SchedulingGroup = nil, ThreadIsRealTimeNow(Thread), Thread^.Qos);
   { Keep the queue ordered by wake-up time; equal times stay in order. }
   Entry := Processor^.SleepQueue.Next;
   while (Entry <> @Processor^.SleepQueue) and
@@ -806,7 +823,7 @@ begin
   Thread^.IsOnSleepQueue := True;
   Thread^.SleepProcessorIndex := Processor^.Index;
   UpdateNextWakeUpTime(Processor);
-  RequestClockInterruptBy(Thread^.WakeUpTime);
+  RequestClockInterruptBy(Processor^.NextWakeUpTime);
 end;
 
 procedure RemoveFromSleepQueue(Thread: PThreadControlBlock);
