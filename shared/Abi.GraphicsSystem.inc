@@ -68,6 +68,19 @@ const
   DrmSubpixelVerticalBgr = 5;
   DrmSubpixelNone = 6;
 
+  { The i915 driver's GETPARAM values of this system (Linux shows these
+    in sysfs: gt_act_freq_mhz, gt_cur_freq_mhz, gt_min/max_freq_mhz,
+    gt_RP0/RP1/RPn_freq_mhz, rc6_residency_ms), far above Linux's own
+    parameter numbers: the GT's frequencies in MHz and RC6 residency. }
+  DrmFposI915ParamActualFrequency = $46500000;
+  DrmFposI915ParamRequestedFrequency = $46500001;
+  DrmFposI915ParamMinimumFrequency = $46500002;
+  DrmFposI915ParamMaximumFrequency = $46500003;
+  DrmFposI915ParamRp0Frequency = $46500004;
+  DrmFposI915ParamRpnFrequency = $46500005;
+  DrmFposI915ParamRp1Frequency = $46500006;
+  DrmFposI915ParamRc6ResidencyMs = $46500007;
+
 type
   TDrmFposNode = record
     { DrmNodeKind*. }

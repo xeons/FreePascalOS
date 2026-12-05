@@ -84,8 +84,10 @@ procedure EnableIntelRenderInterrupts(Gpu: PIntelGpu; Bits: LongWord);
 { The video engines' (VCS0/VCS1 pair, VCS2/VCS3 pair, VECS0/VECS1 pair)
   for the pairs with an engine present. }
 procedure EnableIntelVideoInterrupts(Gpu: PIntelGpu; Bits: LongWord; Video0, Video2, VideoEnhancement0: Boolean);
-{ The GT power management interrupt bits (RPS thresholds); 0: none. }
+{ The GT power management interrupt bits enabled (RPS thresholds; 0:
+  none), all masked; then which are unmasked. }
 procedure SetIntelPmInterrupts(Gpu: PIntelGpu; Bits: LongWord);
+procedure SetIntelPmInterruptMask(Gpu: PIntelGpu; Unmasked: LongWord);
 { Everything off (before the device is given up or suspended). }
 procedure QuietIntelInterrupts(Gpu: PIntelGpu);
 
@@ -174,7 +176,12 @@ begin
     begin
       Identity := TakeGtIdentity(Gpu, Bank, Bit);
       if (Bank = 0) and (Bit = Gen11SourceGtPm) then
-        AtomicOr(Gpu^.PendingPmEvents, PtrUInt(Identity and Gen11InterruptEngineMask))
+      begin
+        { gen11_rps_irq_handler: masked until the GT worker has served
+          them. }
+        IntelWrite32(Gpu^.Mmio, Gen11GpmInterruptMask, $FFFF0000);
+        AtomicOr(Gpu^.PendingPmEvents, PtrUInt(Identity and Gen11InterruptEngineMask));
+      end
       else if (Identity and Gen11InterruptEngineMask) <> 0 then
         AtomicOr(Gpu^.PendingEngineEvents, PtrUInt(1) shl (Bank * 32 + Bit));
     end;
@@ -321,10 +328,15 @@ end;
 
 procedure SetIntelPmInterrupts(Gpu: PIntelGpu; Bits: LongWord);
 begin
-  { The GT's power management events (GEN11_GPM_WGBOXPERF): the RPS
-    up/down thresholds, in the low half. }
-  IntelWrite32(Gpu^.Mmio, Gen11GpmInterruptEnable, Bits);
-  IntelWrite32(Gpu^.Mmio, Gen11GpmInterruptMask, not Bits);
+  { The GT's power management events (GEN11_GPM_WGBOXPERF): the PM
+    bits in the upper half (intel_gt_pm_irq.c); masked until asked. }
+  IntelWrite32(Gpu^.Mmio, Gen11GpmInterruptEnable, (Bits and $FFFF) shl 16);
+  IntelWrite32(Gpu^.Mmio, Gen11GpmInterruptMask, $FFFF0000);
+end;
+
+procedure SetIntelPmInterruptMask(Gpu: PIntelGpu; Unmasked: LongWord);
+begin
+  IntelWrite32(Gpu^.Mmio, Gen11GpmInterruptMask, ((not Unmasked) and $FFFF) shl 16);
 end;
 
 function ConnectIntelInterrupts(Gpu: PIntelGpu; PipeEvents: TIntelPipeEventRoutine;

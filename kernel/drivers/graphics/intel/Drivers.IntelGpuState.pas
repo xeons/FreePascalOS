@@ -166,6 +166,9 @@ type
     TimeslicingAllowed: Boolean;
     DefaultImageAllowed: Boolean;
     VideoEnginesAllowed: Boolean;
+    Rc6Allowed: Boolean;
+    RpsAllowed: Boolean;
+    ForcewakeHeldForGood: Boolean;
     { The GT worker (Drivers.IntelGtWorker): woken for work that needs
       passive level (resets asked for by timers, contexts let go). }
     WorkerWakeup: TEvent;

@@ -72,6 +72,7 @@ uses
   Io.Requester,
   Drivers.IntelGpuState,
   Drivers.IntelGtTopology,
+  Drivers.IntelGtPower,
   Drivers.IntelGtIdentity,
   Drivers.IntelForcewake,
   Drivers.IntelMmio;
@@ -132,6 +133,15 @@ begin
     I915ParamHucStatus, I915ParamHasUserptrProbe, I915ParamCmdParserVersion,
     I915ParamPerfRevision:
       Value := 0;
+    { This system's: the GT's frequencies and RC6 residency. }
+    DrmFposI915ParamActualFrequency: Value := LongInt(IntelGtFrequency(Gpu, GtFrequencyActual));
+    DrmFposI915ParamRequestedFrequency: Value := LongInt(IntelGtFrequency(Gpu, GtFrequencyRequested));
+    DrmFposI915ParamMinimumFrequency: Value := LongInt(IntelGtFrequency(Gpu, GtFrequencyMinimum));
+    DrmFposI915ParamMaximumFrequency: Value := LongInt(IntelGtFrequency(Gpu, GtFrequencyMaximum));
+    DrmFposI915ParamRp0Frequency: Value := LongInt(IntelGtFrequency(Gpu, GtFrequencyRp0));
+    DrmFposI915ParamRpnFrequency: Value := LongInt(IntelGtFrequency(Gpu, GtFrequencyRpn));
+    DrmFposI915ParamRp1Frequency: Value := LongInt(IntelGtFrequency(Gpu, GtFrequencyRp1));
+    DrmFposI915ParamRc6ResidencyMs: Value := LongInt(IntelGtFrequency(Gpu, GtRc6ResidencyMilliseconds));
   else
     Result := False;
   end;

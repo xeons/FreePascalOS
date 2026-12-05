@@ -65,6 +65,7 @@ uses
   Drivers.IntelExeclists,
   Drivers.IntelDefaultImage,
   Drivers.IntelGtWorker,
+  Drivers.IntelGtPower,
   Drivers.IntelWorkarounds;
 
 const
@@ -131,7 +132,7 @@ var
   Engine: PIntelEngine;
 begin
   Gpu := PIntelGpu(Context);
-  StartIntelGtWorker(Gpu, nil);
+  StartIntelGtWorker(Gpu, @RunIntelGtPowerHousekeeping);
   LogSubmissionOptions(Gpu);
   if not AcquireIntelForcewake(Gpu) then
   begin
@@ -184,6 +185,8 @@ begin
       Engine^.Started := False;
   end;
   DereferencePpgtt(Ppgtt);
+  StartIntelGtPower(Gpu);
+  FinishIntelGtBoot(Gpu);
   if Gpu^.GtStarted then
     Log(nil, 'GT running: execbuffer takes jobs')
   else

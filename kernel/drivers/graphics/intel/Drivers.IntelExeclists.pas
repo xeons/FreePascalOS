@@ -136,6 +136,7 @@ uses
   Drivers.IntelGgttObjects,
   Drivers.IntelHardwareContexts,
   Drivers.IntelEngines,
+  Drivers.IntelGtPower,
   Drivers.IntelWorkaroundCommands;
 
 const
@@ -693,6 +694,9 @@ begin
   Engine := Context^.Engine;
   if Count > MaximumJobDwords then
     Exit;
+  { The GT woken (forcewake, RC6's timers, RPS) before an engine is
+    touched. }
+  MarkIntelGtBusy(Gpu);
   AcquireMutex(Engine^.SubmitLock);
   Seqno := Context^.Seqno + 1;
   BeginRingWriter(Writer, @Buffer[0], Length(Buffer));

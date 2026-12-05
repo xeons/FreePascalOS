@@ -38,6 +38,7 @@ uses
   EngineTests,
   ExeclistTests,
   BindingTests,
+  PowerTests,
   DmcTests;
 
 begin
@@ -49,6 +50,7 @@ begin
   RunEngineTests;
   RunExeclistTests;
   RunBindingTests;
+  RunPowerTests;
   RunDmcTests;
   RunVbtTests;
   if Failures > 0 then

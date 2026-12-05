@@ -52,6 +52,11 @@
                         contexts start with restore inhibited and carry
                         the context workarounds
     intel.video=on      the video engines (vcs0, vcs1, vecs0) started
+    intel.rc6=off       no render standby (RC6)
+    intel.rps=off       no frequency management: the GT stays at the
+                        firmware's frequency
+    intel.forcewake=hold  every forcewake domain held for good: the GT
+                        never parks (the first version's behaviour)
     intel.dmc=on        the display microcontroller's main program
                         loaded (off by default: only the display C
                         states, still off, need it)
@@ -174,6 +179,9 @@ begin
   Gpu^.TimeslicingAllowed := OptionIsOn('intel.timeslice', True);
   Gpu^.DefaultImageAllowed := OptionIsOn('intel.defaultimage', True);
   Gpu^.VideoEnginesAllowed := OptionIsOn('intel.video', False);
+  Gpu^.Rc6Allowed := OptionIsOn('intel.rc6', True);
+  Gpu^.RpsAllowed := OptionIsOn('intel.rps', True);
+  Gpu^.ForcewakeHeldForGood := OptionIs('intel.forcewake', 'hold');
   Gpu^.DumpRegisters := OptionIsOn('intel.dump', False);
 end;
 
