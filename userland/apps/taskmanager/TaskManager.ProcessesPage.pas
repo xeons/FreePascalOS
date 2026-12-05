@@ -19,20 +19,27 @@
 {
   The Processes tab: every process in a list - its name, id, user, its
   share of the processors since the last look, its own memory, threads,
-  state and session - sorted by any column (a click on its header,
-  again to turn the order round), several selected at once.
+  state and session, and whichever of the scheduling columns View >
+  Select Columns adds (TaskManager.ProcessColumns: priority class,
+  quality of service, policy, base and current priority, affinity,
+  scheduling group, the processor it runs on and its kind of core,
+  processor time, context switches) - sorted by any column (a click on
+  its header, again to turn the order round), several selected at once.
 
   The list is brought up to date in place at each look: rows of
   processes that ended go, new ones are added, the others' cells
   change, and the order is kept by the chosen column, the selection and
   the focus staying with their processes. Only this user's processes
-  are listed unless "Show processes from all users" is ticked.
+  are listed unless "Show processes from all users" is ticked; "Show
+  threads" puts the chosen process's threads below the list
+  (TaskManager.ThreadsPane).
 
-  A right click (or Shift+F10) on the selection opens End (ask the
-  processes to end), End now (outright, after asking), Stop, Continue,
-  Priority and Properties; the button below and the Delete key ask the
-  selected processes to end. What this user may not do to another's
-  processes is greyed out (only root acts on others').
+  A right click (or Shift+F10) on the selection opens End, End now,
+  Stop, Continue, Priority (nice), Priority class, Quality of service,
+  Set affinity, Real-time policy, Move to group and Properties; the
+  button below and the Delete key ask the selected processes to end.
+  What this user may not do to another's processes is greyed out (only
+  root acts on others'); what the kernel refuses anyway is told.
 }
 unit TaskManager.ProcessesPage;
 
@@ -49,18 +56,11 @@ uses
   Controls.ListItems,
   Controls.ListView,
   Controls.Menus,
+  Sys.SchedulingGroups,
   TaskManager.Sampler,
-  TaskManager.ProcessActions;
-
-const
-  ColumnName = 0;
-  ColumnProcessId = 1;
-  ColumnUser = 2;
-  ColumnProcessor = 3;
-  ColumnMemory = 4;
-  ColumnThreads = 5;
-  ColumnState = 6;
-  ColumnSession = 7;
+  TaskManager.ProcessColumns,
+  TaskManager.ProcessActions,
+  TaskManager.ThreadsPane;
 
 type
   { What a row shows, as numbers for sorting. }
@@ -74,6 +74,23 @@ type
     State: LongWord;
     SessionId: QWord;
     Nice: LongInt;
+    PriorityClass: LongWord;
+    Qos: LongInt;
+    MixedQos: Boolean;
+    Policy: LongWord;
+    PolicyText: string;
+    BasePriority: LongWord;
+    CurrentPriority: LongWord;
+    AffinityCount: LongWord;
+    AffinityText: string;
+    GroupId: LongWord;
+    GroupName: string;
+    RunningOn: LongInt;
+    CoreType: LongWord;
+    ProcessorNanoseconds: QWord;
+    UserNanoseconds: QWord;
+    KernelNanoseconds: QWord;
+    Switches: QWord;
     MayActOn: Boolean;
   end;
   PProcessRow = ^TProcessRow;
@@ -85,26 +102,40 @@ type
     FWindow: TControlWindow;
     FSampler: TUsageSampler;
     FList: TListView;
+    FColumns: TProcessColumns;
     FShowAllUsers: TCheckBox;
+    FShowThreads: TCheckBox;
+    FThreads: TThreadsPane;
     FEndButton: TButton;
     FMenu: TMenuItem;
+    FGroups: TSchedulingGroupArray;
     FOnSortChanged: TSortChangedEvent;
+    FOnShowThreadsChanged: TControlEvent;
     function RowOf(Index: LongInt): PProcessRow;
     function RowIndexOf(ProcessId: QWord): LongInt;
     function IsListed(Index: LongInt): Boolean;
+    procedure FillScheduling(Row: PProcessRow);
     procedure FillRow(Index: LongInt; SamplerIndex: LongInt);
+    procedure ShowCells(Index: LongInt);
     procedure RemoveRow(Index: LongInt);
     procedure SortRows;
     procedure TellTopRows;
+    procedure UpdateThreads;
+    function GroupNameOf(Id: LongWord): string;
     function SelectedTargets(OnlyAllowed: Boolean): TProcessTargets;
+    function FocusedRow: PProcessRow;
     function CompareRows(Sender: TListView; First, Second: TListItem; Column: LongInt): LongInt;
     procedure ColumnClicked(Sender: TListView; Column: LongInt);
     procedure ShowAllUsersChanged(Sender: TControl);
+    procedure ShowThreadsChanged(Sender: TControl);
+    procedure ListChanged(Sender: TControl);
     procedure EndClicked(Sender: TControl);
     procedure ListKey(Sender: TControl; Code, Character, Modifiers: LongWord; var Handled: Boolean);
     procedure ContextMenuWanted(Sender: TControl; X, Y: LongInt; FromKeyboard: Boolean);
     procedure BuildMenu;
     procedure MenuChosen(Item: TMenuItem);
+    function GetShowThreads: Boolean;
+    procedure SetShowThreads(Value: Boolean);
   protected
     procedure Layout; override;
   public
@@ -112,11 +143,17 @@ type
     destructor Destroy; override;
     { Brings the list up to date with the sampler's newest look. }
     procedure Update;
+    { Sorts by Column (a TProcessColumn's number) if it is shown. }
     procedure SortBy(Column: LongInt; Ascending: Boolean);
+    { Shows these columns (the name always first). }
+    procedure SetColumns(const Columns: TProcessColumns);
     { Says where its parts are (when the tab is shown). }
     procedure TellPlaces;
     property List: TListView read FList;
+    property Columns: TProcessColumns read FColumns;
+    property ShowThreads: Boolean read GetShowThreads write SetShowThreads;
     property OnSortChanged: TSortChangedEvent read FOnSortChanged write FOnSortChanged;
+    property OnShowThreadsChanged: TControlEvent read FOnShowThreadsChanged write FOnShowThreadsChanged;
   end;
 
 implementation
@@ -126,14 +163,20 @@ uses
   Abi.SystemCalls,
   Drawing.Rectangles,
   Sys.ProcessList,
+  Sys.Processors,
+  Sys.Threads,
   Windowing.Theme,
   Windowing.Connection,
   Windowing.Windows,
   Controls.Keys,
   Util.Accounts,
+  SystemPanels.ProcessorLayout,
+  SystemPanels.SchedulingText,
+  TaskManager.Targets,
   TaskManager.Formatting,
   TaskManager.PropertiesDialog,
   TaskManager.NotResponding,
+  TaskManager.SchedulingActions,
   TaskManager.Output;
 
 const
@@ -141,7 +184,8 @@ const
   Margin = 6;
   ButtonWidth = 100;
   ButtonHeight = 24;
-  CheckBoxWidth = 240;
+  CheckBoxWidth = 220;
+  ThreadsCheckBoxWidth = 110;
   { How many of the first rows are told after each look. }
   ToldRows = 5;
 
@@ -150,8 +194,13 @@ const
   ActionStop = 3;
   ActionContinue = 4;
   ActionProperties = 5;
+  ActionAffinity = 6;
+  ActionRealTime = 7;
+  ActionMoveToGroup = 8;
   { Priorities: ActionPriority + the index in PriorityNiceValues. }
   ActionPriority = 10;
+  ActionPriorityClass = 20;
+  ActionQos = 30;
 
 constructor TProcessesPage.CreatePage(AParent: TControl; Window: TControlWindow; Sampler: TUsageSampler);
 begin
@@ -159,23 +208,22 @@ begin
   FWindow := Window;
   FSampler := Sampler;
   FList := TListView.Create(Self);
-  FList.AddColumn('Name', 120);
-  FList.AddColumn('PID', 50);
-  FList.AddColumn('User', 70);
-  FList.AddColumn('CPU', 56);
-  FList.AddColumn('Memory', 80);
-  FList.AddColumn('Threads', 62);
-  FList.AddColumn('State', 100);
-  FList.AddColumn('Session', 60);
   FList.MultiSelect := True;
   FList.SortOnHeaderClick := True;
   FList.OnCompare := @CompareRows;
   FList.OnColumnClick := @ColumnClicked;
   FList.OnContextMenu := @ContextMenuWanted;
   FList.OnKeyDown := @ListKey;
+  FList.OnChange := @ListChanged;
+  SetColumns(DefaultProcessColumns);
   FShowAllUsers := TCheckBox.Create(Self);
   FShowAllUsers.Text := '&Show processes from all users';
   FShowAllUsers.OnChange := @ShowAllUsersChanged;
+  FShowThreads := TCheckBox.Create(Self);
+  FShowThreads.Text := 'Show &threads';
+  FShowThreads.OnChange := @ShowThreadsChanged;
+  FThreads := TThreadsPane.CreatePane(Self, Window);
+  FThreads.Visible := False;
   FEndButton := TButton.Create(Self);
   FEndButton.Text := '&End Process';
   FEndButton.OnClick := @EndClicked;
@@ -193,17 +241,43 @@ end;
 
 procedure TProcessesPage.Layout;
 var
-  Width: LongInt;
-  Height: LongInt;
-  BarTop: LongInt;
+  Width, Height, BarTop, ListHeight: LongInt;
 begin
   Width := Unscaled(RectangleWidth(PixelBounds));
   Height := Unscaled(RectangleHeight(PixelBounds));
   BarTop := Height - Margin - ButtonHeight;
-  FList.AssignBounds(Margin, Margin, Width - 2 * Margin, BarTop - 2 * Margin);
+  ListHeight := BarTop - 2 * Margin;
+  if FThreads.Visible then
+  begin
+    ListHeight := ListHeight * 3 div 5;
+    FThreads.AssignBounds(Margin, Margin + ListHeight + Margin, Width - 2 * Margin, BarTop - 3 * Margin - ListHeight);
+  end;
+  FList.AssignBounds(Margin, Margin, Width - 2 * Margin, ListHeight);
   FShowAllUsers.AssignBounds(Margin, BarTop + 3, CheckBoxWidth, ButtonHeight - 6);
+  FShowThreads.AssignBounds(Margin + CheckBoxWidth + 8, BarTop + 3, ThreadsCheckBoxWidth, ButtonHeight - 6);
   FEndButton.AssignBounds(Width - Margin - ButtonWidth, BarTop, ButtonWidth, ButtonHeight);
   inherited Layout;
+end;
+
+procedure TProcessesPage.SetColumns(const Columns: TProcessColumns);
+var
+  Index: LongInt;
+  Sorted: LongInt;
+  Ascending: Boolean;
+begin
+  Sorted := -1;
+  Ascending := FList.SortAscending;
+  if (FList.SortColumn >= 0) and (FList.SortColumn <= High(FColumns)) then
+    Sorted := Ord(FColumns[FList.SortColumn]);
+  while FList.ColumnCount > 0 do
+    FList.DeleteColumn(FList.ColumnCount - 1);
+  FColumns := ProcessColumnsFromNames(ProcessColumnsToNames(Columns));
+  for Index := 0 to High(FColumns) do
+    FList.AddColumn(ProcessColumnCaptions[FColumns[Index]], ProcessColumnWidths[FColumns[Index]]);
+  for Index := 0 to FList.RowCount - 1 do
+    ShowCells(Index);
+  if Sorted >= 0 then
+    SortBy(Sorted, Ascending);
 end;
 
 function TProcessesPage.RowOf(Index: LongInt): PProcessRow;
@@ -231,6 +305,80 @@ begin
     (Details^.EffectiveUserId = CurrentUserId);
 end;
 
+function TProcessesPage.GroupNameOf(Id: LongWord): string;
+var
+  Index: LongInt;
+begin
+  if Id = 0 then
+    Exit('-');
+  for Index := 0 to High(FGroups) do
+    if FGroups[Index].Id = Id then
+      Exit(StrPas(@FGroups[Index].Name[0]));
+  Result := IntToStr(Id);
+end;
+
+function CoreTypeOf(const Topology: TProcessorTopologyArray; Processor: LongInt): LongWord;
+var
+  Index: LongInt;
+begin
+  Result := ProcessorCoreTypeUnknown;
+  for Index := 0 to High(Topology) do
+    if LongInt(Topology[Index].ProcessorIndex) = Processor then
+      Exit(Topology[Index].CoreType);
+end;
+
+{ The scheduling columns from each thread's details, read only when
+  such a column is shown. }
+procedure TProcessesPage.FillScheduling(Row: PProcessRow);
+var
+  Threads: TThreadSchedulingList;
+  Mask: TProcessorMask;
+  Index: LongInt;
+  Thread: TAbiThreadSchedulingDetails;
+begin
+  Row^.Qos := -1;
+  Row^.MixedQos := False;
+  Row^.Policy := SchedulingPolicyNormal;
+  Row^.PolicyText := 'Normal';
+  Row^.CurrentPriority := Row^.BasePriority;
+  Row^.RunningOn := -1;
+  Row^.Switches := 0;
+  if AnyThreadColumn(FColumns) and (ListThreadScheduling(Row^.ProcessId, Threads) = 0) then
+  begin
+    for Index := 0 to High(Threads) do
+    begin
+      Thread := Threads[Index];
+      if Row^.Qos < 0 then
+        Row^.Qos := Thread.Qos
+      else if LongWord(Row^.Qos) <> Thread.Qos then
+        Row^.MixedQos := True;
+      if (Thread.Policy <> SchedulingPolicyNormal) and (Row^.Policy = SchedulingPolicyNormal) then
+      begin
+        Row^.Policy := Thread.Policy;
+        Row^.PolicyText := PolicyShortText(Thread.Policy, Thread.BasePriority, Thread.Deadline);
+      end;
+      if Index = 0 then
+        Row^.CurrentPriority := Thread.CurrentPriority
+      else if Thread.CurrentPriority > Row^.CurrentPriority then
+        Row^.CurrentPriority := Thread.CurrentPriority;
+      if (Thread.State = ThreadDetailsRunning) or (Row^.RunningOn < 0) then
+        Row^.RunningOn := Thread.LastProcessor;
+      Row^.Switches := Row^.Switches + Thread.VoluntarySwitches + Thread.InvoluntarySwitches;
+    end;
+    Row^.CoreType := CoreTypeOf(FSampler.Topology, Row^.RunningOn);
+  end;
+  Row^.AffinityText := '';
+  Row^.AffinityCount := 0;
+  if (ProcessColumnPosition(FColumns, ColumnAffinity) >= 0) and (GetProcessAffinity(Row^.ProcessId, Mask) = 0) then
+  begin
+    Row^.AffinityCount := MaskCount(Mask);
+    if Row^.AffinityCount >= LongWord(Length(FSampler.Topology)) then
+      Row^.AffinityText := 'all'
+    else
+      Row^.AffinityText := ProcessorListText(Mask);
+  end;
+end;
+
 procedure TProcessesPage.FillRow(Index: LongInt; SamplerIndex: LongInt);
 var
   Details: PProcessDetails;
@@ -247,18 +395,73 @@ begin
   Row^.State := Details^.State;
   Row^.SessionId := Details^.SessionId;
   Row^.Nice := Details^.Nice;
+  Row^.PriorityClass := Details^.PriorityClass;
+  Row^.BasePriority := Details^.Priority;
+  Row^.GroupId := Details^.SchedulingGroupId;
+  Row^.GroupName := GroupNameOf(Details^.SchedulingGroupId);
+  Row^.ProcessorNanoseconds := Details^.ProcessorNanoseconds;
+  Row^.UserNanoseconds := Details^.UserNanoseconds;
+  Row^.KernelNanoseconds := Details^.KernelNanoseconds;
   Row^.MayActOn := MayActOn(Details^);
-  FList.Cells[Index, ColumnName] := Row^.Name;
-  FList.Cells[Index, ColumnProcessId] := IntToStr(Row^.ProcessId);
-  FList.Cells[Index, ColumnUser] := Row^.UserName;
-  FList.Cells[Index, ColumnProcessor] := FormatPercent(Row^.ProcessorTenths);
-  FList.Cells[Index, ColumnMemory] := FormatBytes(Row^.PrivateBytes);
-  FList.Cells[Index, ColumnThreads] := IntToStr(Row^.ThreadCount);
-  if IsNotResponding(Row^.ProcessId) then
-    FList.Cells[Index, ColumnState] := 'not responding'
-  else
-    FList.Cells[Index, ColumnState] := ProcessStateName(Row^.State);
-  FList.Cells[Index, ColumnSession] := IntToStr(Row^.SessionId);
+  FillScheduling(Row);
+  ShowCells(Index);
+end;
+
+procedure TProcessesPage.ShowCells(Index: LongInt);
+var
+  Row: PProcessRow;
+  Position: LongInt;
+  Cell: string;
+begin
+  Row := RowOf(Index);
+  for Position := 0 to High(FColumns) do
+  begin
+    case FColumns[Position] of
+      ColumnName: Cell := Row^.Name;
+      ColumnProcessId: Cell := IntToStr(Row^.ProcessId);
+      ColumnUser: Cell := Row^.UserName;
+      ColumnProcessor: Cell := FormatPercent(Row^.ProcessorTenths);
+      ColumnMemory: Cell := FormatBytes(Row^.PrivateBytes);
+      ColumnThreads: Cell := IntToStr(Row^.ThreadCount);
+      ColumnState:
+        if IsNotResponding(Row^.ProcessId) then
+          Cell := 'not responding'
+        else
+          Cell := ProcessStateName(Row^.State);
+      ColumnSession: Cell := IntToStr(Row^.SessionId);
+      ColumnPriorityClass: Cell := PriorityClassName(Row^.PriorityClass);
+      ColumnQos:
+        if Row^.Qos < 0 then
+          Cell := '-'
+        else if Row^.MixedQos then
+          Cell := QosName(Row^.Qos) + ', mixed'
+        else
+          Cell := QosName(Row^.Qos);
+      ColumnPolicy: Cell := Row^.PolicyText;
+      ColumnBasePriority: Cell := IntToStr(Row^.BasePriority);
+      ColumnCurrentPriority: Cell := IntToStr(Row^.CurrentPriority);
+      ColumnAffinity: Cell := Row^.AffinityText;
+      ColumnGroup: Cell := Row^.GroupName;
+      ColumnRunningOn:
+        if Row^.RunningOn < 0 then
+          Cell := '-'
+        else
+          Cell := 'CPU ' + IntToStr(Row^.RunningOn);
+      ColumnCoreType:
+        begin
+          Cell := CoreTypeName(Row^.CoreType);
+          if Cell = '' then
+            Cell := '-';
+        end;
+      ColumnProcessorTime: Cell := FormatProcessorTime(Row^.ProcessorNanoseconds);
+      ColumnUserTime: Cell := FormatProcessorTime(Row^.UserNanoseconds);
+      ColumnKernelTime: Cell := FormatProcessorTime(Row^.KernelNanoseconds);
+      ColumnSwitches: Cell := IntToStr(Row^.Switches);
+    else
+      Cell := '';
+    end;
+    FList.Cells[Index, Position] := Cell;
+  end;
 end;
 
 procedure TProcessesPage.RemoveRow(Index: LongInt);
@@ -275,6 +478,8 @@ var
   Found: Boolean;
   Row: PProcessRow;
 begin
+  if ProcessColumnPosition(FColumns, ColumnGroup) >= 0 then
+    FGroups := ListSchedulingGroups;
   { The rows of processes that ended, or are no longer to be listed. }
   for Index := FList.RowCount - 1 downto 0 do
   begin
@@ -300,6 +505,20 @@ begin
   end;
   SortRows;
   TellTopRows;
+  UpdateThreads;
+end;
+
+procedure TProcessesPage.UpdateThreads;
+var
+  Row: PProcessRow;
+begin
+  if not FThreads.Visible then
+    Exit;
+  Row := FocusedRow;
+  if Row = nil then
+    FThreads.ShowProcess(MakeTarget(0, ''), False, FSampler.Topology)
+  else
+    FThreads.ShowProcess(MakeTarget(Row^.ProcessId, Row^.Name), Row^.MayActOn, FSampler.Topology);
 end;
 
 procedure TProcessesPage.SortRows;
@@ -309,8 +528,14 @@ begin
 end;
 
 procedure TProcessesPage.SortBy(Column: LongInt; Ascending: Boolean);
+var
+  Position: LongInt;
 begin
-  FList.SortByColumn(Column, Ascending);
+  if (Column < Ord(Low(TProcessColumn))) or (Column > Ord(High(TProcessColumn))) then
+    Exit;
+  Position := ProcessColumnPosition(FColumns, TProcessColumn(Column));
+  if Position >= 0 then
+    FList.SortByColumn(Position, Ascending);
 end;
 
 { "process PID NAME CPU MEMORY" and where its row is, for the first
@@ -337,6 +562,11 @@ begin
   end;
 end;
 
+function CompareNumbers(A, B: QWord): LongInt;
+begin
+  Result := Ord(A > B) - Ord(A < B);
+end;
+
 function TProcessesPage.CompareRows(Sender: TListView; First, Second: TListItem; Column: LongInt): LongInt;
 var
   A: PProcessRow;
@@ -344,30 +574,48 @@ var
 begin
   A := PProcessRow(First.Data);
   B := PProcessRow(Second.Data);
-  case Column of
-    ColumnName: Result := CompareText(A^.Name, B^.Name);
-    ColumnUser: Result := CompareText(A^.UserName, B^.UserName);
-    ColumnProcessor: Result := LongInt(A^.ProcessorTenths) - LongInt(B^.ProcessorTenths);
-    ColumnMemory: Result := Ord(A^.PrivateBytes > B^.PrivateBytes) - Ord(A^.PrivateBytes < B^.PrivateBytes);
-    ColumnThreads: Result := LongInt(A^.ThreadCount) - LongInt(B^.ThreadCount);
-    ColumnState: Result := LongInt(A^.State) - LongInt(B^.State);
-    ColumnSession: Result := Ord(A^.SessionId > B^.SessionId) - Ord(A^.SessionId < B^.SessionId);
-  else
-    Result := 0;
-  end;
+  Result := 0;
+  if (Column >= 0) and (Column <= High(FColumns)) then
+    case FColumns[Column] of
+      ColumnName: Result := CompareText(A^.Name, B^.Name);
+      ColumnUser: Result := CompareText(A^.UserName, B^.UserName);
+      ColumnProcessor: Result := LongInt(A^.ProcessorTenths) - LongInt(B^.ProcessorTenths);
+      ColumnMemory: Result := CompareNumbers(A^.PrivateBytes, B^.PrivateBytes);
+      ColumnThreads: Result := LongInt(A^.ThreadCount) - LongInt(B^.ThreadCount);
+      ColumnState: Result := LongInt(A^.State) - LongInt(B^.State);
+      ColumnSession: Result := CompareNumbers(A^.SessionId, B^.SessionId);
+      ColumnPriorityClass: Result := LongInt(A^.PriorityClass) - LongInt(B^.PriorityClass);
+      ColumnQos: Result := A^.Qos - B^.Qos;
+      ColumnPolicy: Result := LongInt(A^.Policy) - LongInt(B^.Policy);
+      ColumnBasePriority: Result := LongInt(A^.BasePriority) - LongInt(B^.BasePriority);
+      ColumnCurrentPriority: Result := LongInt(A^.CurrentPriority) - LongInt(B^.CurrentPriority);
+      ColumnAffinity: Result := LongInt(A^.AffinityCount) - LongInt(B^.AffinityCount);
+      ColumnGroup: Result := CompareText(A^.GroupName, B^.GroupName);
+      ColumnRunningOn: Result := A^.RunningOn - B^.RunningOn;
+      ColumnCoreType: Result := LongInt(A^.CoreType) - LongInt(B^.CoreType);
+      ColumnProcessorTime: Result := CompareNumbers(A^.ProcessorNanoseconds, B^.ProcessorNanoseconds);
+      ColumnUserTime: Result := CompareNumbers(A^.UserNanoseconds, B^.UserNanoseconds);
+      ColumnKernelTime: Result := CompareNumbers(A^.KernelNanoseconds, B^.KernelNanoseconds);
+      ColumnSwitches: Result := CompareNumbers(A^.Switches, B^.Switches);
+    end;
   { Equal rows keep an order (by id), so the list does not shuffle them
     at every look. }
   if Result = 0 then
-    Result := Ord(A^.ProcessId > B^.ProcessId) - Ord(A^.ProcessId < B^.ProcessId);
+    Result := CompareNumbers(A^.ProcessId, B^.ProcessId);
 end;
 
 procedure TProcessesPage.ColumnClicked(Sender: TListView; Column: LongInt);
 const
   Directions: array[Boolean] of string = ('descending', 'ascending');
+var
+  Id: LongInt;
 begin
-  Say('sort ' + IntToStr(FList.SortColumn) + ' ' + Directions[FList.SortAscending]);
+  Id := FList.SortColumn;
+  if (Id >= 0) and (Id <= High(FColumns)) then
+    Id := Ord(FColumns[Id]);
+  Say('sort ' + IntToStr(Id) + ' ' + Directions[FList.SortAscending]);
   if Assigned(FOnSortChanged) then
-    FOnSortChanged(FList.SortColumn, FList.SortAscending);
+    FOnSortChanged(Id, FList.SortAscending);
 end;
 
 procedure TProcessesPage.ShowAllUsersChanged(Sender: TControl);
@@ -376,6 +624,45 @@ const
 begin
   Say('all-users ' + OnOff[FShowAllUsers.Checked]);
   Update;
+end;
+
+function TProcessesPage.GetShowThreads: Boolean;
+begin
+  Result := FShowThreads.Checked;
+end;
+
+procedure TProcessesPage.SetShowThreads(Value: Boolean);
+begin
+  FShowThreads.Checked := Value;
+  FThreads.Visible := Value;
+  Layout;
+  UpdateThreads;
+end;
+
+procedure TProcessesPage.ShowThreadsChanged(Sender: TControl);
+const
+  OnOff: array[Boolean] of string = ('off', 'on');
+begin
+  FThreads.Visible := FShowThreads.Checked;
+  Layout;
+  Invalidate;
+  UpdateThreads;
+  Say('show-threads ' + OnOff[FShowThreads.Checked]);
+  if Assigned(FOnShowThreadsChanged) then
+    FOnShowThreadsChanged(Self);
+end;
+
+procedure TProcessesPage.ListChanged(Sender: TControl);
+begin
+  UpdateThreads;
+end;
+
+function TProcessesPage.FocusedRow: PProcessRow;
+begin
+  if (FList.ItemIndex >= 0) and (FList.ItemIndex < FList.RowCount) then
+    Result := RowOf(FList.ItemIndex)
+  else
+    Result := nil;
 end;
 
 function TProcessesPage.SelectedTargets(OnlyAllowed: Boolean): TProcessTargets;
@@ -421,16 +708,17 @@ var
   AnyAllowed: Boolean;
   AnyStopped: Boolean;
   AnyRunning: Boolean;
-  FocusedNice: LongInt;
-  Row: PProcessRow;
+  Chosen: PProcessRow;
   Item: TMenuItem;
-  Priority: TMenuItem;
+  Submenu: TMenuItem;
+  Row: PProcessRow;
+  Level: LongWord;
 begin
   AnySelected := False;
   AnyAllowed := False;
   AnyStopped := False;
   AnyRunning := False;
-  FocusedNice := High(LongInt);
+  Chosen := FocusedRow;
   for Index := 0 to FList.RowCount - 1 do
     if FList.Selected[Index] then
     begin
@@ -439,8 +727,6 @@ begin
       AnyAllowed := AnyAllowed or Row^.MayActOn;
       AnyStopped := AnyStopped or (Row^.State = ProcessStateStopped);
       AnyRunning := AnyRunning or (Row^.State <> ProcessStateStopped);
-      if Index = FList.ItemIndex then
-        FocusedNice := Row^.Nice;
     end;
   FMenu.Free;
   FMenu := TMenuItem.Create('');
@@ -458,18 +744,43 @@ begin
   Item.Tag := ActionContinue;
   Item.Enabled := AnyAllowed and AnyStopped;
   FMenu.AddSeparator;
-  Priority := FMenu.Add('&Priority');
-  Priority.Enabled := AnyAllowed;
+  Submenu := FMenu.Add('&Priority');
+  Submenu.Enabled := AnyAllowed;
   for Index := 0 to High(PriorityNiceValues) do
   begin
-    Item := Priority.Add(PriorityCaptions[Index], @MenuChosen);
+    Item := Submenu.Add(PriorityCaptions[Index], @MenuChosen);
     Item.Tag := ActionPriority + Index;
-    Item.Checked := PriorityNiceValues[Index] = FocusedNice;
+    Item.Checked := (Chosen <> nil) and (PriorityNiceValues[Index] = Chosen^.Nice);
   end;
+  Submenu := FMenu.Add('Priority c&lass');
+  Submenu.Enabled := AnyAllowed;
+  for Level := PriorityClassIdle to PriorityClassSystem do
+  begin
+    Item := Submenu.Add(PriorityClassCaptions[Level], @MenuChosen);
+    Item.Tag := ActionPriorityClass + LongInt(Level);
+    Item.Checked := (Chosen <> nil) and (Chosen^.PriorityClass = Level);
+  end;
+  Submenu := FMenu.Add('&Quality of service');
+  Submenu.Enabled := AnyAllowed;
+  for Level := ThreadQosInteractive to ThreadQosMaintenance do
+  begin
+    Item := Submenu.Add(QosCaptions[Level], @MenuChosen);
+    Item.Tag := ActionQos + LongInt(Level);
+    Item.Checked := (Chosen <> nil) and (Chosen^.Qos = LongInt(Level)) and not Chosen^.MixedQos;
+  end;
+  Item := FMenu.Add('Set &affinity...', @MenuChosen);
+  Item.Tag := ActionAffinity;
+  Item.Enabled := (Chosen <> nil) and Chosen^.MayActOn;
+  Item := FMenu.Add('Real-&time policy...', @MenuChosen);
+  Item.Tag := ActionRealTime;
+  Item.Enabled := Chosen <> nil;
+  Item := FMenu.Add('Move to &group...', @MenuChosen);
+  Item.Tag := ActionMoveToGroup;
+  Item.Enabled := Chosen <> nil;
   FMenu.AddSeparator;
   Item := FMenu.Add('P&roperties', @MenuChosen);
   Item.Tag := ActionProperties;
-  Item.Enabled := FList.ItemIndex >= 0;
+  Item.Enabled := Chosen <> nil;
   if not AnySelected then
     for Index := 0 to FMenu.Count - 1 do
       FMenu[Index].Enabled := False;
@@ -477,8 +788,8 @@ end;
 
 procedure TProcessesPage.ContextMenuWanted(Sender: TControl; X, Y: LongInt; FromKeyboard: Boolean);
 const
-  PlaceNames: array[1..5] of string = ('menu-end', 'menu-end-now', 'menu-stop', 'menu-continue',
-    'menu-properties');
+  PlaceNames: array[1..8] of string = ('menu-end', 'menu-end-now', 'menu-stop', 'menu-continue',
+    'menu-properties', 'menu-affinity', 'menu-realtime', 'menu-group');
 var
   Shown: TMenuList;
   MenuWindow: TWindow;
@@ -501,39 +812,57 @@ end;
 procedure TProcessesPage.MenuChosen(Item: TMenuItem);
 var
   Details: TProcessDetails;
+  Chosen: PProcessRow;
 begin
+  Chosen := FocusedRow;
   case Item.Tag of
     ActionEnd: AskToEnd(FWindow, SelectedTargets(False));
     ActionEndNow: EndNow(FWindow, SelectedTargets(False));
     ActionStop: StopTargets(FWindow, SelectedTargets(False));
     ActionContinue: ContinueTargets(FWindow, SelectedTargets(False));
     ActionProperties:
-      if (FList.ItemIndex >= 0) and GetProcessDetails(RowOf(FList.ItemIndex)^.ProcessId, Details) then
+      if (Chosen <> nil) and GetProcessDetails(Chosen^.ProcessId, Details) then
         ShowProcessProperties(FWindow, Details);
+    ActionAffinity:
+      if Chosen <> nil then
+        SetTargetAffinity(FWindow, MakeTarget(Chosen^.ProcessId, Chosen^.Name));
+    ActionRealTime:
+      if Chosen <> nil then
+        SetTargetRealTime(FWindow, MakeTarget(Chosen^.ProcessId, Chosen^.Name), AllThreadsOfProcess);
+    ActionMoveToGroup:
+      if Chosen <> nil then
+        MoveTargetToGroup(FWindow, MakeTarget(Chosen^.ProcessId, Chosen^.Name), Chosen^.GroupId);
   else
     if (Item.Tag >= ActionPriority) and (Item.Tag <= ActionPriority + High(PriorityNiceValues)) then
-      SetTargetsPriority(FWindow, SelectedTargets(False), PriorityNiceValues[Item.Tag - ActionPriority]);
+      SetTargetsPriority(FWindow, SelectedTargets(False), PriorityNiceValues[Item.Tag - ActionPriority])
+    else if (Item.Tag >= ActionPriorityClass) and (Item.Tag <= ActionPriorityClass + PriorityClassSystem) then
+      SetTargetsPriorityClass(FWindow, SelectedTargets(False), LongWord(Item.Tag - ActionPriorityClass))
+    else if (Item.Tag >= ActionQos) and (Item.Tag <= ActionQos + ThreadQosMaintenance) then
+      SetTargetsQos(FWindow, SelectedTargets(False), AllThreadsOfProcess, LongWord(Item.Tag - ActionQos));
   end;
 end;
 
 procedure TProcessesPage.TellPlaces;
 var
-  Column: LongInt;
+  Position: LongInt;
   Left: LongInt;
+  Column: TProcessColumn;
 begin
   SayControlPlace('end-process', FWindow, FEndButton);
   SayControlPlace('all-users', FWindow, FShowAllUsers);
-  { The middle of the CPU column's header. }
+  SayControlPlace('show-threads', FWindow, FShowThreads);
+  { The middle of each shown column's header ("cpu-header",
+    "name-header", "affinity-header"...). }
   Left := 0;
-  for Column := 0 to ColumnProcessor - 1 do
-    Left := Left + FList.ColumnWidth(Column);
-  SayPlace('cpu-header', FWindow, FList.PixelBounds.Left + 2 + Scaled(Left + FList.ColumnWidth(ColumnProcessor) div 2),
-    FList.PixelBounds.Top + FList.HeaderMiddle);
-  { The middle of the Name column's header (sorted by name, rows keep
-    their places while their figures change and other processes come and
-    go elsewhere in the list). }
-  SayPlace('name-header', FWindow, FList.PixelBounds.Left + 2 + Scaled(FList.ColumnWidth(ColumnName) div 2),
-    FList.PixelBounds.Top + FList.HeaderMiddle);
+  for Position := 0 to High(FColumns) do
+  begin
+    Column := FColumns[Position];
+    SayPlace(ProcessColumnNames[Column] + '-header', FWindow, FList.PixelBounds.Left + 2 +
+      Scaled(Left + FList.ColumnWidth(Position) div 2), FList.PixelBounds.Top + FList.HeaderMiddle);
+    Left := Left + FList.ColumnWidth(Position);
+  end;
+  if FThreads.Visible then
+    SayControlPlace('threads-pane', FWindow, FThreads);
 end;
 
 end.

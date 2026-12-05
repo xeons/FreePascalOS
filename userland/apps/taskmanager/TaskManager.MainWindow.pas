@@ -17,15 +17,16 @@
 }
 
 {
-  The task manager's window: the menus, the three tabs (Programs,
-  Processes, Performance), and a status bar with the number of
+  The task manager's window: the menus, the four tabs (Programs,
+  Processes, Performance, Groups), and a status bar with the number of
   processes, how busy the processors are and how much memory is in use.
 
   It looks at the system at the chosen speed (View > Update Speed: twice
   a second, every second, every four seconds, or paused; Refresh Now,
   F5, looks at once) and brings every tab up to date. The window's
-  size, the tab, the Processes list's sort and the speed are kept in
-  the user's settings (TaskManager.Settings).
+  size, the tab, the Processes list's sort and columns, whether it shows
+  threads, the processors' graphs (one, or each: View > CPU History)
+  and the speed are kept in the user's settings (TaskManager.Settings).
 }
 unit TaskManager.MainWindow;
 
@@ -43,7 +44,8 @@ uses
   TaskManager.Sampler,
   TaskManager.ProgramsPage,
   TaskManager.ProcessesPage,
-  TaskManager.PerformancePage;
+  TaskManager.PerformancePage,
+  TaskManager.GroupsPage;
 
 type
   TTaskManagerWindow = class(TControlWindow)
@@ -55,7 +57,9 @@ type
     FProgramsPage: TProgramsPage;
     FProcessesPage: TProcessesPage;
     FPerformancePage: TPerformancePage;
+    FGroupsPage: TGroupsPage;
     FSpeedItems: array[0..3] of TMenuItem;
+    FHistoryItems: array[Boolean] of TMenuItem;
     FUpdateMilliseconds: LongWord;
     { Where the window was when the places were told (the server may
       move a new window to fit the display). }
@@ -77,6 +81,9 @@ type
     procedure RefreshChosen(Item: TMenuItem);
     procedure SpeedChosen(Item: TMenuItem);
     procedure AboutChosen(Item: TMenuItem);
+    procedure ColumnsChosen(Item: TMenuItem);
+    procedure HistoryChosen(Item: TMenuItem);
+    procedure ShowThreadsChanged(Sender: TControl);
   protected
     procedure Resized; override;
     procedure TimerFired(TimerId: LongWord); override;
@@ -105,6 +112,8 @@ uses
   TaskManager.Targets,
   TaskManager.ProcessActions,
   TaskManager.OfferBox,
+  TaskManager.ProcessColumns,
+  TaskManager.ColumnsDialog,
   TaskManager.Output;
 
 const
@@ -115,7 +124,7 @@ const
   EndWatchMilliseconds = 1000;
   { Logical units: the status bar's panels. }
   StatusPanelWidth = 150;
-  TabNames: array[0..2] of string = ('programs', 'processes', 'performance');
+  TabNames: array[0..3] of string = ('programs', 'processes', 'performance', 'groups');
   Speeds: array[0..3] of LongWord = (HighUpdateMilliseconds, NormalUpdateMilliseconds, LowUpdateMilliseconds,
     PausedUpdateMilliseconds);
   SpeedNames: array[0..3] of string = ('high', 'normal', 'low', 'paused');
@@ -132,7 +141,13 @@ begin
   FStatusBar := TStatusBar.Create(Root);
   PlaceStatusPanels;
   BuildPages;
+  FProcessesPage.SetColumns(Settings.Columns);
   FProcessesPage.SortBy(Settings.SortColumn, Settings.SortAscending);
+  FProcessesPage.ShowThreads := Settings.ShowThreads;
+  FProcessesPage.OnShowThreadsChanged := @ShowThreadsChanged;
+  FPerformancePage.ShowEachProcessor := Settings.EachProcessor;
+  FHistoryItems[False].Checked := not Settings.EachProcessor;
+  FHistoryItems[True].Checked := Settings.EachProcessor;
   FTabs.PageIndex := Settings.TabIndex;
   FTabs.OnChange := @TabChanged;
   FUpdateMilliseconds := Settings.UpdateMilliseconds;
@@ -167,6 +182,13 @@ begin
   FSpeedItems[3] := Speed.Add('&Paused', @SpeedChosen);
   for Index := 0 to High(FSpeedItems) do
     FSpeedItems[Index].Tag := Index;
+  Menu.AddSeparator;
+  Menu.Add('&Select Columns...', @ColumnsChosen);
+  Speed := Menu.Add('&CPU History');
+  FHistoryItems[False] := Speed.Add('&One Graph, All Processors', @HistoryChosen);
+  FHistoryItems[False].Tag := 0;
+  FHistoryItems[True] := Speed.Add('One Graph &Per Processor', @HistoryChosen);
+  FHistoryItems[True].Tag := 1;
   Menu := FMenuBar.Menu.Add('&Help');
   Menu.Add('&About Task Manager', @AboutChosen);
 end;
@@ -182,6 +204,8 @@ begin
   FProcessesPage.OnSortChanged := @SortChanged;
   FPerformancePage := TPerformancePage.CreatePage(FTabs.AddPage('Per&formance'), Self, FSampler);
   FPerformancePage.Align := AlignClient;
+  FGroupsPage := TGroupsPage.CreatePage(FTabs.AddPage('Gro&ups'), Self);
+  FGroupsPage.Align := AlignClient;
 end;
 
 procedure TTaskManagerWindow.PlaceStatusPanels;
@@ -215,6 +239,7 @@ begin
   FProgramsPage.Update;
   FProcessesPage.Update;
   FPerformancePage.Update;
+  FGroupsPage.Update;
   NoticeEndedProcesses(FSampler);
   ShowStatus;
   if (ScreenLeft <> FToldLeft) or (ScreenTop <> FToldTop) then
@@ -250,6 +275,7 @@ begin
     0: FProgramsPage.TellPlaces;
     1: FProcessesPage.TellPlaces;
     2: FPerformancePage.TellPlaces;
+    3: FGroupsPage.TellPlaces;
   end;
 end;
 
@@ -328,6 +354,40 @@ begin
   SetUpdateSpeed(Speeds[Item.Tag]);
   RememberUpdateSpeed(Speeds[Item.Tag]);
   Say('speed ' + SpeedNames[Item.Tag]);
+end;
+
+procedure TTaskManagerWindow.ColumnsChosen(Item: TMenuItem);
+var
+  Columns: TProcessColumns;
+begin
+  Columns := FProcessesPage.Columns;
+  if not ChooseProcessColumns(Self, Columns) then
+    Exit;
+  FProcessesPage.SetColumns(Columns);
+  RememberColumns(FProcessesPage.Columns);
+  Say('columns ' + string.Join(',', ProcessColumnsToNames(FProcessesPage.Columns)));
+  Refresh;
+  if FTabs.PageIndex = 1 then
+    TellTabPlaces;
+end;
+
+procedure TTaskManagerWindow.HistoryChosen(Item: TMenuItem);
+var
+  Each: Boolean;
+begin
+  Each := Item.Tag = 1;
+  FPerformancePage.ShowEachProcessor := Each;
+  FHistoryItems[False].Checked := not Each;
+  FHistoryItems[True].Checked := Each;
+  RememberEachProcessor(Each);
+  Say('cpu-history ' + BoolToStr(Each, 'each', 'all'));
+  if FTabs.PageIndex = 2 then
+    TellTabPlaces;
+end;
+
+procedure TTaskManagerWindow.ShowThreadsChanged(Sender: TControl);
+begin
+  RememberShowThreads(FProcessesPage.ShowThreads);
 end;
 
 procedure TTaskManagerWindow.AboutChosen(Item: TMenuItem);

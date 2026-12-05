@@ -27,8 +27,10 @@
   processors (four processors kept busy are 100%, one of them 25%, as
   task managers show it); a processor's is the busy time it added over
   all the time it added. Each look also adds a sample to the histories
-  the Performance tab draws: all the processors together, each one, and
-  the memory in use.
+  the Performance tab draws: all the processors together, each one (as
+  many as the kernel runs: CallListProcessorUsage), and the memory in
+  use; and it reads the processors' layout (online, offline, isolated)
+  and each one's clock request.
 }
 unit TaskManager.Sampler;
 
@@ -42,6 +44,7 @@ uses
   Abi.SystemCalls,
   Sys.ProcessList,
   Sys.SystemUsage,
+  Sys.Processors,
   TaskManager.History;
 
 type
@@ -53,8 +56,12 @@ type
     FNewest: LongInt;
     FLooks: LongInt;
     FAllProcessors: TUsageHistory;
-    FEachProcessor: array[0..AbiRecordProcessorSlots - 1] of TUsageHistory;
+    FEachProcessor: array of TUsageHistory;
     FMemory: TUsageHistory;
+    FProcessorUsages: array[0..1] of TProcessorUsageArray;
+    FTopology: TProcessorTopologyArray;
+    FPerformances: TProcessorPerformanceArray;
+    function GetEachProcessorCount: LongInt;
     function GetProcess(Index: LongInt): PProcessDetails;
     function GetProcessCount: LongInt;
     function GetUsage: TSystemUsage;
@@ -82,13 +89,21 @@ type
     property AllProcessorsHistory: PUsageHistory read GetAllProcessorsHistory;
     property ProcessorHistory[Index: LongInt]: PUsageHistory read GetProcessorHistory;
     property MemoryHistory: PUsageHistory read GetMemoryHistory;
+    { How many processors have a history (every processor the kernel
+      started, CallListProcessorUsage). }
+    property EachProcessorCount: LongInt read GetEachProcessorCount;
+    { The processors' layout and each one's clock request, as of the
+      newest look. }
+    property Topology: TProcessorTopologyArray read FTopology;
+    property Performances: TProcessorPerformanceArray read FPerformances;
+    { Processor Index's share of its time since the last look, in tenths
+      of a percent (0 for one offline). }
+    function EachProcessorBusy(Index: LongInt): LongWord;
   end;
 
 implementation
 
 constructor TUsageSampler.Create;
-var
-  Index: LongInt;
 begin
   inherited Create;
   InitializeProcessSnapshot(FSnapshots[0]);
@@ -96,8 +111,7 @@ begin
   FillChar(FUsages, SizeOf(FUsages), 0);
   ClearHistory(FAllProcessors);
   ClearHistory(FMemory);
-  for Index := 0 to AbiRecordProcessorSlots - 1 do
-    ClearHistory(FEachProcessor[Index]);
+  FEachProcessor := nil;
 end;
 
 destructor TUsageSampler.Destroy;
@@ -108,10 +122,27 @@ begin
 end;
 
 procedure TUsageSampler.Refresh;
+var
+  Index: LongInt;
 begin
   FNewest := 1 - FNewest;
   TakeProcessSnapshot(FSnapshots[FNewest]);
   GetSystemUsage(FUsages[FNewest]);
+  FProcessorUsages[FNewest] := GetProcessorUsages;
+  FTopology := GetProcessorTopology;
+  FPerformances := GetProcessorPerformances;
+  { A history for every processor, made once their number is known
+    (more when one is plugged in). }
+  Index := Length(FEachProcessor);
+  if Length(FProcessorUsages[FNewest]) > Index then
+  begin
+    SetLength(FEachProcessor, Length(FProcessorUsages[FNewest]));
+    while Index < Length(FEachProcessor) do
+    begin
+      ClearHistory(FEachProcessor[Index]);
+      Inc(Index);
+    end;
+  end;
   Inc(FLooks);
   { The first look has nothing to compare with. }
   if FLooks > 1 then
@@ -123,8 +154,8 @@ var
   Index: LongInt;
 begin
   AddSample(FAllProcessors, AllProcessorsBusy);
-  for Index := 0 to AbiRecordProcessorSlots - 1 do
-    AddSample(FEachProcessor[Index], ProcessorBusyTenths(FUsages[1 - FNewest], FUsages[FNewest], Index));
+  for Index := 0 to High(FEachProcessor) do
+    AddSample(FEachProcessor[Index], EachProcessorBusy(Index));
   AddSample(FMemory, MemoryInUseTenths);
 end;
 
@@ -192,7 +223,34 @@ end;
 
 function TUsageSampler.GetProcessorHistory(Index: LongInt): PUsageHistory;
 begin
+  if (Index < 0) or (Index > High(FEachProcessor)) then
+    Exit(nil);
   Result := @FEachProcessor[Index];
+end;
+
+function TUsageSampler.GetEachProcessorCount: LongInt;
+begin
+  Result := Length(FEachProcessor);
+end;
+
+function TUsageSampler.EachProcessorBusy(Index: LongInt): LongWord;
+var
+  Earlier, Later: TAbiProcessorUsage;
+  Busy, All: QWord;
+begin
+  Result := 0;
+  if (FLooks < 2) or (Index < 0) or (Index > High(FProcessorUsages[FNewest])) or
+     (Index > High(FProcessorUsages[1 - FNewest])) then
+    Exit;
+  Earlier := FProcessorUsages[1 - FNewest][Index];
+  Later := FProcessorUsages[FNewest][Index];
+  if (Later.Online = 0) or (Later.BusyNanoseconds < Earlier.BusyNanoseconds) or
+     (Later.IdleNanoseconds < Earlier.IdleNanoseconds) then
+    Exit;
+  Busy := Later.BusyNanoseconds - Earlier.BusyNanoseconds;
+  All := Busy + (Later.IdleNanoseconds - Earlier.IdleNanoseconds);
+  if All > 0 then
+    Result := LongWord(Busy * 1000 div All);
 end;
 
 function TUsageSampler.GetMemoryHistory: PUsageHistory;
