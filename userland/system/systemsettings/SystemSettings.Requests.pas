@@ -23,7 +23,8 @@
   outputs (Audio.Outputs), the accounts through Util.AccountChanges, the
   same routines useradd, userdel and usermod use, and the network's
   settings into the file the network service applies
-  (SystemSettings.Network). What is to last is kept in the system's
+  (SystemSettings.Network), the processors and the scheduler through the
+  kernel (SystemSettings.Processors). What is to last is kept in the system's
   settings (SystemSettings.Remembered).
 }
 unit SystemSettings.Requests;
@@ -50,6 +51,7 @@ uses
   Util.AccountChanges,
   SystemSettings.Remembered,
   SystemSettings.Network,
+  SystemSettings.Processors,
   SystemSettings.Report;
 
 function TextOf(const Field: array of Char): string;
@@ -226,6 +228,15 @@ begin
     SystemRequestSetDnsServers: Result := SetDnsServers(Request);
     SystemRequestSetTheme: Result := SetTheme(Request);
     SystemRequestSetAccent: Result := SetAccent(Request);
+    SystemRequestSetPowerProfile: Result := SetPowerProfileRequest(Request);
+    SystemRequestSetPerformanceLimits: Result := SetPerformanceLimitsRequest(Request);
+    SystemRequestSetProcessorOnline: Result := SetProcessorOnlineRequest(Request);
+    SystemRequestCreateSchedulingGroup: Result := CreateGroupRequest(Request);
+    SystemRequestDeleteSchedulingGroup: Result := DeleteGroupRequest(Request);
+    SystemRequestSetSchedulingGroupLimits: Result := SetGroupLimitsRequest(Request);
+    SystemRequestMoveToSchedulingGroup: Result := MoveToGroupRequest(Request);
+    SystemRequestSetThreadScheduling: Result := SetThreadSchedulingRequest(Request);
+    SystemRequestSetBootOption: Result := SetBootOptionRequest(Request);
   else
     Result := ErrorInvalidArgument;
   end;

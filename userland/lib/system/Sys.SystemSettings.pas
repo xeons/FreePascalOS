@@ -27,16 +27,18 @@
   makes the changes to the machine that only root may make, for the
   users who may ask for them: the time zone, the date and time, the
   sound outputs' remembered volumes and the default output, the user
-  accounts, and the network's settings (each interface's address or
-  DHCP, the DNS servers).
+  accounts, the network's settings (each interface's address or DHCP,
+  the DNS servers), the power profile and the processors' limits,
+  processors taken offline, scheduling groups, real-time policies of
+  other users' threads and the kernel options of the next boots.
 
   It runs as root and serves the port "systemsettings". The kernel tells
   it who connected (CallGetChannelPeer), and it decides by that and by
   the password a request carries (Authorization):
     - root may ask for anything, without a password;
     - anyone may set the sound (the volumes, the mute, the default
-      output), as anyone at the machine could turn its knobs, and the
-      theme (the look of every window);
+      output), as anyone at the machine could turn its knobs, the
+      theme (the look of every window) and the power profile;
     - a user may change their own password and full name with their own
       password;
     - everything else needs an administrator: root's password, or the
@@ -117,11 +119,48 @@ const
     colour, "#1f6feb"); remembered as Appearance/Accent, which the
     themes that follow an accent use. Anyone may, as with the theme. }
   SystemRequestSetAccent = 14;
+  { Profile: the power profile (PowerProfile*), applied and remembered
+    as Power/Profile. Anyone may, as anyone at the machine could pick
+    how it trades speed for battery. }
+  SystemRequestSetPowerProfile = 15;
+  { MinimumLevel, MaximumLevel: the range of performance levels the
+    processors' clock requests are held within (0 ..
+    PerformanceLevelScale; 0 and the scale: no limit), applied and
+    remembered (Power/MinimumLevel, Power/MaximumLevel). }
+  SystemRequestSetPerformanceLimits = 16;
+  { ProcessorIndex; Flags: SystemFlagOnline to bring it back, else it is
+    taken out of scheduling (never the boot processor or the last one).
+    For this boot only. }
+  SystemRequestSetProcessorOnline = 17;
+  { Text: the new scheduling group's name; GroupId: the group it goes
+    in (0: the top). The new group's id: Sys.SchedulingGroups'
+    FindSchedulingGroup. }
+  SystemRequestCreateSchedulingGroup = 18;
+  { GroupId: an empty group to remove. }
+  SystemRequestDeleteSchedulingGroup = 19;
+  { GroupId, Weight (1-10000), QuotaNanoseconds of every
+    PeriodNanoseconds (0: no cap). }
+  SystemRequestSetSchedulingGroupLimits = 20;
+  { ProcessId into GroupId (0: out of every named group). }
+  SystemRequestMoveToSchedulingGroup = 21;
+  { ProcessId, ThreadId (AllThreadsOfProcess: every thread), Policy
+    (SchedulingPolicy*), Priority (16-30 for first in first out and
+    round robin), RuntimeNanoseconds, DeadlineNanoseconds and
+    PeriodNanoseconds for the deadline policy. ErrorBusy: the deadline
+    threads would not fit (admission). }
+  SystemRequestSetThreadScheduling = 22;
+  { Text: one kernel option for the next boots, "NAME=VALUE" (or
+    "NAME=" to remove it): isolcpus (a processor list, never processor
+    0) or realtimelimit (a percentage, 0 or 100: none). Written into the
+    boot volume's options file (Util.BootOptions); ErrorNotFound when
+    there is no boot volume to write to (a network boot). }
+  SystemRequestSetBootOption = 23;
 
   SystemFlagMuted = $01;
   SystemFlagAdministrator = $02;
   SystemFlagRemoveHome = $04;
   SystemFlagInterfaceUp = $08;
+  SystemFlagOnline = $10;
 
   SystemNameCapacity = 32;
   SystemTextCapacity = 256;
@@ -160,6 +199,21 @@ type
     NetworkIpv6Method: array[0..SystemMethodCapacity - 1] of Char;
     NetworkIpv6Address: array[0..SystemIpv6AddressCapacity - 1] of Char;
     NetworkIpv6Gateway: array[0..SystemIpv6AddressCapacity - 1] of Char;
+    { The processors and scheduling (codes 15-22). }
+    Profile: LongWord;
+    MinimumLevel: LongWord;
+    MaximumLevel: LongWord;
+    ProcessorIndex: LongWord;
+    GroupId: LongWord;
+    Weight: LongWord;
+    Policy: LongWord;
+    Priority: LongWord;
+    ProcessId: QWord;
+    ThreadId: QWord;
+    QuotaNanoseconds: QWord;
+    PeriodNanoseconds: QWord;
+    RuntimeNanoseconds: QWord;
+    DeadlineNanoseconds: QWord;
   end;
 
   TSystemSettingsReply = record

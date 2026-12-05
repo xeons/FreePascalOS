@@ -62,7 +62,9 @@ uses
   Util.Numbers,
   Util.TrashInfo,
   Util.Trash,
-  Util.FileUndo;
+  Util.FileUndo,
+  Util.KernelOptionText,
+  Util.BootOptions;
 
 implementation
 

@@ -50,57 +50,13 @@ implementation
 uses
   Classes,
   Abi.SystemCalls,
-  Sys.Information;
+  Util.BootOptions;
 
 const
-  VolumesDirectory = '/volumes/';
   BootFolder = 'FreePascalOS';
   ReportsFolder = 'reports';
   FallbackDirectory = '/var/log/hwreport';
   LogDirectory = '/var/log/';
-
-{ The disk part of a volume name: "usb0p2" -> "usb0". }
-function DiskOf(const VolumeName: string): string;
-var
-  Position: Integer;
-begin
-  Position := Length(VolumeName);
-  while (Position > 0) and (VolumeName[Position] in ['0'..'9']) do
-    Dec(Position);
-  if (Position > 1) and (VolumeName[Position] = 'p') then
-    Result := Copy(VolumeName, 1, Position - 1)
-  else
-    Result := VolumeName;
-end;
-
-function FindBootVolume: string;
-var
-  Index: Integer;
-  Volume: TVolumeInformation;
-  SystemDisk: string;
-  Name: string;
-begin
-  Result := '';
-  SystemDisk := '';
-  Index := 0;
-  while GetVolume(Index, Volume) do
-  begin
-    if Volume.IsSystemVolume <> 0 then
-      SystemDisk := DiskOf(PChar(@Volume.Name[0]));
-    Inc(Index);
-  end;
-  Index := 0;
-  while GetVolume(Index, Volume) do
-  begin
-    Name := PChar(@Volume.Name[0]);
-    if (Volume.IsReadOnly = 0) and FileExists(VolumesDirectory + Name + '/' + BootFolder + '/kernel.elf') then
-    begin
-      if (Result = '') or (DiskOf(Name) = SystemDisk) then
-        Result := VolumesDirectory + Name;
-    end;
-    Inc(Index);
-  end;
-end;
 
 function MakeReportFolder(const Base: string): string;
 var

@@ -28,6 +28,8 @@
     Appearance/Accent     the accent: a preset's name (blue) or #rrggbb
     Power/Profile         the power profile: performance, balanced or
                           power-saver (powerstat --profile keeps it)
+    Power/MinimumLevel    the range the processors' clock requests are
+    Power/MaximumLevel    held within (0-1024; Control Panel, Power)
 
   At start the service gives the kernel what is kept (the kernel starts
   in UTC, every output at its driver's volume, the first output the
@@ -49,6 +51,8 @@ function RememberOutput(Output: Integer; Volume: LongWord; Muted: Boolean): Long
 function RememberDefaultOutput(Output: Integer): LongInt;
 function RememberTheme(const Key: string): LongInt;
 function RememberAccent(const Accent: string): LongInt;
+function RememberPowerProfile(Profile: LongWord): LongInt;
+function RememberPerformanceLimits(Minimum, Maximum: LongWord): LongInt;
 
 implementation
 
@@ -134,6 +138,20 @@ begin
     Say('the kept power profile ' + Name + ' is not known: staying balanced');
 end;
 
+procedure ApplyPerformanceLimits(Store: TSettings);
+var
+  Minimum, Maximum: Int64;
+begin
+  Minimum := Store.ReadIntegerWithin('Power/MinimumLevel', 0, 0, PerformanceLevelScale);
+  Maximum := Store.ReadIntegerWithin('Power/MaximumLevel', PerformanceLevelScale, 0, PerformanceLevelScale);
+  if (Minimum = 0) and (Maximum = PerformanceLevelScale) then
+    Exit;
+  if SetPerformanceLimits(LongWord(Minimum), LongWord(Maximum)) = 0 then
+    Say(Format('performance limits %d-%d', [Minimum, Maximum]))
+  else
+    Say(Format('the kept performance limits %d-%d were refused', [Minimum, Maximum]));
+end;
+
 procedure ApplyRememberedSettings;
 var
   Store: TSettings;
@@ -142,6 +160,7 @@ begin
   ApplyTimeZone(Store);
   ApplyOutputs(Store);
   ApplyPowerProfile(Store);
+  ApplyPerformanceLimits(Store);
   Store.Free;
 end;
 
@@ -194,6 +213,25 @@ var
 begin
   Store := OpenSystemSettings;
   Store.WriteString(ThemeSetting, Key, ScopeSystem);
+  Result := Keep(Store);
+end;
+
+function RememberPowerProfile(Profile: LongWord): LongInt;
+var
+  Store: TSettings;
+begin
+  Store := OpenSystemSettings;
+  Store.WriteString('Power/Profile', PowerProfileName(Profile), ScopeSystem);
+  Result := Keep(Store);
+end;
+
+function RememberPerformanceLimits(Minimum, Maximum: LongWord): LongInt;
+var
+  Store: TSettings;
+begin
+  Store := OpenSystemSettings;
+  Store.WriteInteger('Power/MinimumLevel', Minimum, ScopeSystem);
+  Store.WriteInteger('Power/MaximumLevel', Maximum, ScopeSystem);
   Result := Keep(Store);
 end;
 

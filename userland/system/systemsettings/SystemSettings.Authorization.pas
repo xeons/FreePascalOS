@@ -95,7 +95,8 @@ begin
   if Peer.UserId = RootId then
     Exit(ErrorNone);
   case Request.Code of
-    SystemRequestSetVolume, SystemRequestSetDefaultOutput, SystemRequestSetTheme, SystemRequestSetAccent:
+    SystemRequestSetVolume, SystemRequestSetDefaultOutput, SystemRequestSetTheme, SystemRequestSetAccent,
+    SystemRequestSetPowerProfile:
       Exit(ErrorNone);
   end;
   Password := @Request.Authorization[0];
