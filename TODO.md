@@ -44,13 +44,38 @@ how the existing pieces fit together.
 - [x] Device interrupts spread over the processors (round robin, not the boot one)
 - [x] Batched TLB shootdowns for large unmaps (one interrupt per 32-page run)
 - [x] Processor affinity for threads and processes (taskset)
+- [x] Processor layout (Kernel.ProcessorTopology, Kernel.CpuidTopology:
+      packages, cores, SMT siblings, L2/L3 groups from CPUID 1Fh/0Bh, 4,
+      8000_001Dh, or the MPIDR and the device tree's cpu-map; NUMA nodes and
+      distances from the SRAT/SLIT, Firmware.AcpiNuma); placement prefers an
+      idle core over a busy core's sibling, then cache-hot and near
+      processors (Kernel.PlacementPolicy); up to 256 processors (processor
+      sets, calls 295-299); lscpu, wide taskset and nproc; make topology-test
+- [x] Hybrid processors: kind of core and capacity from CPUID 1Ah and Intel's
+      hardware feedback interface (Hal.HardwareFeedback) or
+      capacity-dmips-mhz; real-time, boosted and Interactive threads on fast
+      cores, Idle and Background on efficient ones, a thread moved when its
+      kind of core frees
+- [x] A processor given a thread is not taken as idle for the next one
+      until it runs it (threads woken together spread out; a self test)
+- [x] Processor isolation (isolcpus=LIST, Kernel.ProcessorIsolation: no
+      default-affinity threads or device interrupts there, a longer
+      deferred tick) and taking processors offline at run time
+      (CallSetProcessorOnline 312, chcpu; its threads, timed waits and
+      timers moved)
+- [ ] Offlining: retarget the message interrupts already routed to the
+      processor (needs the drivers or the remapping tables), then park it
+      through the freeze path (PSCI CPU_OFF on AArch64)
+- [ ] NUMA: node-local page allocation (a free list per node, first touch
+      from the running processor's node; Memory.PhysicalPages has one free
+      list); ACPI PPTT and CPPC capacities on arm64 servers booted through
+      ACPI
 
 ## Kernel core
 
 - [ ] Boot self tests that can fail on a heavily loaded host under TCG
-      (seen with ~24 busy loops plus several QEMUs): thread exit stack
-      release (fixed 100 ms sleep against the global free page count),
-      shared lock readers holding it together, the clock page's uptime and
+      (seen with ~24 busy loops plus several QEMUs): shared lock readers
+      holding it together, the clock page's uptime and
       wall clock against the kernel's, unmounting the memory volume, the
       HPET broadcast ending late, "sleep took far too long", an idle
       processor refusing a steal; make each deterministic or tolerant of
@@ -69,6 +94,14 @@ how the existing pieces fit together.
       prints only the failing command, not the expected and received output, and the
       next run overwrites build/arm64/test-arm64-coretest.log — print both and keep
       the log of a failed run
+- [x] Self test and clock races fixed: the heap test runs before the drivers
+      and system threads (RunEarlyKernelSelfTests) and counts the heap's own
+      pages (KernelHeapPagesOwned); thread exit counts kernel stacks
+      (KernelStackCount); a failing timers test says whether the timer was
+      late or lost; the scheduler stress starts its ring after the meddler;
+      lost timers fixed (a timer added on a processor whose timer stopped
+      in idle rearms it in full, a due clock interrupt is not moved later,
+      no timer-stopping idle state while one is due)
 - [x] Timeouts on waits, and alertable waits (`WaitForEventWithOptions`)
 - [x] Mutexes (owner tracking, recursion)
 - [x] Semaphores and reader/writer locks (kernel; semaphore objects for programs,
@@ -92,11 +125,46 @@ how the existing pieces fit together.
       up to two levels below the base while over its share of the processors)
 - [x] Priority inheritance for kernel mutexes; the memory pressure thread in the
       real-time class
-- [ ] Priority inheritance for user-mode locks (WaitOnAddress has no owner; would
-      need an owner-recording lock call) and for shared locks' exclusive holders
+- [x] Priority inheritance across several mutexes (the highest owed priority
+      kept, recomputed on each release), handed to the next owner at once,
+      along chains of owners (8 steps), following waiters' priority changes;
+      decay, fair share and starvation boosts stop at it
+      (Kernel.PriorityInheritance)
+- [x] Priority-inheriting user locks (CallLockAddress 293, CallUnlockAddress
+      294: owner's thread id in the lock word, owner-died hand-over);
+      Sys.Locks and the runtime's critical sections use them
+- [ ] Priority inheritance for shared locks' exclusive holders
 - [ ] Foreground boost: the display server telling the kernel the process of the
       focused window, for a longer time slice or a level above its class
-- [ ] Processor rate limits per job (a ceiling, not only fair share)
+- [x] Processor limits per group: named scheduling groups, nested (at most 64,
+      eight deep), each with a weight and a hard cap per period like cgroup
+      cpu.max (Kernel.GroupRegistry, Kernel.GroupLimits; calls 307-311);
+      children join their parent's group; cpulimit; the service manager's
+      cpu-weight and cpu-max
+- [ ] Scheduling groups per session and per user made by the session
+      manager; groups kept across boots; a service's group made before it
+      starts (a process it starts in its first moments escapes the group)
+- [x] Time slices by measured time (20 ms of clock time to SliceEndTime, the
+      clock interrupt set for it) and, within a priority, an earliest-eligible
+      virtual run time order (Kernel.VirtualTime, EEVDF-like)
+- [x] Per-thread quality of service (Kernel.ThreadQos: Interactive ..
+      Maintenance as a priority offset, the kind of core, the clock range
+      and the timer slack; calls 302, 303); the display server and audio
+      Interactive, hidden web content Background
+- [x] Real-time policies (Kernel.RealTimePolicy): FIFO and round robin in
+      16-30, deadline (runtime, deadline, period) with admission control;
+      realtimelimit= (95 % by default); calls 304-306 with a per-process
+      allowance granted by root; the audio mixer FIFO at 24
+- [x] Timer slack (Kernel.TimerSlack): soft and hard due times, waits ended
+      together; per quality of service, none for kernel and real-time threads
+- [x] Scheduling seen and changed from user mode: CallListThreadScheduling
+      (313: policy, QoS, priorities, inheritance, throttling, processor,
+      utilisation, user/kernel time, context switches),
+      CallSetProcessThreadQos and CallSetProcessThreadScheduling (314, 315)
+- [x] Deferred-tick processor time split between user mode and the kernel
+      by the thread's crossings, not charged whole to the last sample
+- [ ] An I/O scheduler, so a thread's quality of service also gives its
+      disk requests a priority
 - [ ] responsivetest (scripts/test-responsiveness.sh) not yet run in the suite:
       tune its lateness allowances once seen under TCG and KVM
 - [x] Stack back trace in the panic screen (frame pointer walk, kernel
@@ -135,6 +203,21 @@ how the existing pieces fit together.
       without ARAT) with a broadcast timer (boot processor; self test,
       idlebroadcast=force); _PDC/_OSC before _CST; ACPI P-states
       (_PSS/_PCT/_PPC, governor thread) or HWP for frequency scaling on PCs
+- [x] Processor clocks driven by the scheduler (Kernel.ProcessorPerformance,
+      Kernel.PerformancePolicy: per-processor and per-thread utilisation,
+      the profile's headroom, the thermal ceiling): Intel HWP, AMD CPPC
+      through MSRs, ACPI P-states per processor through the MSR, the Pi's
+      governor following the profile; power profiles (Performance,
+      Balanced, Power saver; calls 300, 301, powerstat --profile);
+      CallGetPerformanceControl, CallListProcessorPerformance and
+      CallSetPerformanceLimits (316-318)
+- [ ] Clock drivers not done: AMD shared-memory CPPC (ACPI _CPC, older Zen 2),
+      the HWP package request, arm64 ACPI CPPC and SCMI; the real clock
+      read from APERF/MPERF (only the applied level is shown)
+- [ ] Power: display blanking after idle (the display server has no
+      blanking, the drivers no DPMS), lid actions (the lid is only a wake
+      device), configurable power and sleep buttons (the power button
+      always shuts down), sleep after idle, an AC adapter (ACPI0003) driver
 - [x] Raspberry Pi 5: the fan through RP1's PWM (with RP1's clock
       generator) for speeds between off and full (built only; falls back
       to on/off when the PWM does not read back as set)
@@ -380,6 +463,18 @@ how the existing pieces fit together.
       process marked (TProcess.ImageUnreadable)
 - [x] Spawn joins only a group of the caller's session (CallCreateProcess
       GroupId), as setpgid does
+- [x] A pipeline's later command joins the first one's group even when that
+      one has ended (a group counts while the caller still holds its
+      leader); notifytest
+- [x] Process control for debuggers (calls 280-292, Sys.Debugging): debug
+      ports, attaching at start or later, debug events (process, library
+      and thread events, INT3, single steps, debug registers, first and
+      last chance exceptions, breaks, debug output) with the process held,
+      another process's memory and registers; debugtest; races fixed
+      (ContinueDebugEvent after the waiter freed its entry, a hold's alert
+      and reason given up together)
+- [ ] Process control on AArch64: single steps and debug registers
+      (watchpoints); only BRK breakpoints, registers and memory now
 
 ## I/O
 
@@ -544,7 +639,9 @@ how the existing pieces fit together.
 - [ ] ext4: the orphan file feature (orphans are kept on the classic list)
 - [ ] ext4: modify htree indexed directories (currently read-only)
 - [ ] ext4: extent trees deeper than one index level when writing
-- [ ] ext4: allocate from block groups still marked uninitialized
+- [x] ext4: allocate from block groups still marked BLOCK_UNINIT (their
+      bitmap made first as ext4 makes it; FileSystemImageTest fills ext4
+      and ext2 images to NoSpace)
 - [ ] ext4: bigalloc, quota, encryption and case folding (currently force read-only)
 - [x] Hard links (ext), attributes (mode, owner, group, times) on all formats
 - [x] Replacing an existing file on rename (one journal transaction on ext3/ext4)
@@ -591,6 +688,14 @@ how the existing pieces fit together.
       constant-time GHASH), HKDF, X25519, big numbers, RSA PKCS #1 / PSS and
       ECDSA P-256 / P-384 signature checks
 - [x] Regular expressions (POSIX BRE and ERE) in libcoreutils
+- [x] libjson: strict RFC 8259 parser with options (JSONC, NaN, duplicate
+      keys, newline-delimited), limits, a resumable non-recursive scanner, a
+      document model with JSON Pointer access, pull reader and push parser;
+      jsonformat; make json-test
+- [x] libxml (Xml.*, in the spirit of libxml2): XML 1.0 and namespaces,
+      validating on request, pull reader, SAX and DOM over one push core,
+      encodings, entity limits, a streaming writer, Canonical XML and
+      Exclusive C14N, XPath 1.0; xmltool; make xml-test
 - [x] Named pipes in the file systems (mkfifo, mknod; ext only)
 - [x] Scheduling priorities for programs (nice, renice), load averages (uptime)
 - [x] Allocated block counts in file information (du, ls -s, stat %b)
@@ -642,6 +747,32 @@ how the existing pieces fit together.
 - [x] ps, pgrep, pkill
 - [x] Interrupt driven console input (keyboard and serial)
 
+## Logging
+
+- [x] Records (Sys.LogRecords) and a writer in libsystem that never waits
+      (Sys.Logging; records left wait in a thread until the service runs);
+      the kernel log keeps each line's origin; liblogging's journals
+      (segments with indexes, rotated by size and age, torn frames
+      skipped), filters and export; make logging-test
+- [x] logservice: the System, Security, Application and Setup channels and
+      registered sources in /var/log/journal, who wrote a record the
+      kernel's word, readers by user and the logreaders group; services'
+      output carried by the service manager; the `log` command (show,
+      follow, export, channels); logtest; make logging-reboot-test
+- [x] Security and Setup records: log-ons and refusals (login, su, the
+      session manager, sshd, the screen lock, the system settings service),
+      pkg's installs, upgrades and removals
+- [x] Log Viewer: channels and custom views, a virtual list of records,
+      details, filters, live updates, export as text, JSON or CSV, clearing
+      and limits for administrators
+- [ ] A service's child processes' output attributed to the child (it has
+      the service's identity; the desktop's lines are the session manager's)
+- [ ] The kernel's own access refusals audited in Security; a panic taken
+      into the log (it reaches only the next boot's boot-N.log); kernel
+      lines with a severity of their own (guessed from their words now)
+- [ ] Journals signed or sealed; forwarding records to another machine
+- [ ] Try the volatile fallback (/tmp/.log-journal) and logging on arm64
+
 ## Graphical user interface
 
 A desktop in the spirit of Windows 2000 (an original look, not a copy),
@@ -668,6 +799,8 @@ normalized (0-65535), not pixels.
 - [x] The text console keeps the keyboards until a program takes them
 - [x] Mouse settings: acceleration, sensitivity and left-handed buttons (in the
       display server, step 4)
+- [x] The horizontal wheel: IntelliMouse Explorer (id 4) tilts and USB AC Pan
+      as sideways steps (InputWheelHorizontal), up to controls' OnWheel
 
 ### 2. Drawing and fonts
 - [x] Display device (/dev/display): framebuffer information, mapping the
@@ -713,6 +846,15 @@ normalized (0-65535), not pixels.
 - [x] Pressed and hot looks for the title buttons; double-click on the title bar
 - [x] Pointer shapes per window area (resize arrows, text beam), from files
 - [x] Copying only what moved when a window is dragged (instead of redrawing)
+- [x] What a toolkit's forms need: window flags changed after creation, size
+      limits, state events, frame extents, opacity and shapes, the pointer
+      moved and described, program-made pointer pictures, registered data
+      formats, the primary selection, the window at a point
+      (RequestDescribeWindowAt 69)
+- [x] Contour's glass title buttons (rounded, glossy, glowing under the
+      pointer with fades) and the active title bar a deeper tint of the
+      accent; a double click on a top or bottom border stretches a window
+      to the work area's height
 
 ### 5. Windowing and controls
 - [x] libwindowing: connecting, windows, the message loop (paint, keys, mouse,
@@ -774,6 +916,25 @@ normalized (0-65535), not pixels.
         loop's window timers)
   - [x] Chart control (line, bar, area and pie; axes, legends, scaling;
         Task Manager's graphs could move to it)
+- [x] What a toolkit laid over the controls needs (for the LCL, see
+      docs/Lazarus.md): own colours and fonts, every pointer event, click
+      counts, capture, Tab order, scroll information, canvas controls,
+      pixel placement, edit/list/combo/list view/menu/tab/status bar
+      additions, owner drawing, variable item heights, upright and
+      reversed sliders and progress bars, tabs on any side, MDI
+      (Controls.MdiArea), right to left (Controls.BidiText), modeless
+      dialogs, font and file dialog choices, ChildRemoved; make
+      controls-test
+- [x] The caret blinks in every text box and in the window caret
+      (Keyboard/CaretBlinkTime, Windowing.CaretSettings)
+- [x] Contour's tabs are tab shapes (Controls.TabPainting) that fade under the
+      pointer (Controls.Fades, Controls.FadeLevels); menus kept inside the
+      display's work area and scrolled when too long (Controls.MenuPlacement);
+      a default menu item in bold (IsDefault)
+- [ ] The browser's own tab strip (Browser.TabStrip) in Contour's tab shapes
+      and fades; a blinking caret in web form fields
+- [ ] Accessibility (no accessibility service; the LCL's
+      TLazAccessibleObject maps to nothing)
 
 ### 6. Desktop shell
 - [x] Pseudo-terminals (for terminal windows)
@@ -789,6 +950,22 @@ normalized (0-65535), not pixels.
 - [ ] Start menu: descriptions as tooltips (the menus have no tooltips
       yet), searching by name and keywords, programs installed while the
       desktop runs (it reads /app once)
+- [x] Taskbar dimensions (Desktop.TaskbarMetrics: large and small buttons,
+      "Use small taskbar buttons"); window icons asked for at both sizes
+- [x] Desktop background: the drawn design, a picture to fill, fit, stretch,
+      tile or centre, a solid colour or a slideshow of a folder
+      (Configuration.DesktopBackground, the Control Panel's Desktop
+      background page)
+- [x] Desktop icons: the user's Desktop folder (watched), the system's icons
+      and programs, on a grid or free and kept, sorted, auto arranged, three
+      sizes; selection, rubber band, keyboard, renaming in place; the
+      desktop's and items' menus (View, Sort by, Paste, Undo/Redo through
+      Util.FileUndo, New with a shortcut wizard, Open with, Send to, Run as
+      administrator, Properties...); drag and drop to and from it; Files'
+      --open, --open-with, --properties and --compress for it
+- [ ] Desktop: dragging icons with Auto arrange on reorders them (it does
+      nothing now); the Network icon opens a real page (a placeholder);
+      graphical elevation (Run as administrator runs su in a terminal)
 
 ### 7. Applications and session
 - [x] Service manager (the first user process): service definitions in
@@ -831,6 +1008,22 @@ normalized (0-65535), not pixels.
       process with End / End now / Stop / Continue / Priority / Properties,
       processor and memory graphs; processor time timed at every switch,
       per-process and system memory figures, Ctrl+Shift+Escape)
+- [x] Control Panel Power page (profile, batteries, the clock driver and
+      levels, an administrator's speed range) and Processors page (the
+      layout diagram by kind of core, offlining, memory nodes, scheduling
+      groups, isolcpus and realtimelimit of the next boots written to the
+      boot volume's options.txt or cmdline.txt: Util.BootOptions,
+      Util.KernelOptionText); the system settings service's processor and
+      scheduler requests (SystemSettings.Processors); make
+      system-panels-test, make processors-test (KVM)
+- [x] Task Manager scheduling: per-processor graphs grouped by package and
+      core (P/E, clock, offline, isolated) for every processor, a processor
+      summary; chosen columns (priority class, QoS, policy, priorities,
+      affinity, group, processor, times, switches), threads shown, priority
+      class, QoS, affinity, real-time policy and group from the menu; a
+      Groups tab; libsystempanels (the diagram, affinity, real-time and
+      group dialogs, the administrator's requests) shared with the Control
+      Panel
 - [x] Programs that stop responding: the display server pings each
       program's message loop and marks one that stops answering ("(Not
       responding)" after its titles, a flag in window lists); the task
@@ -962,8 +1155,10 @@ normalized (0-65535), not pixels.
       name or pictures, `RequestSetWindowIcon`) in title bars, on taskbar
       buttons and in the task manager, dialogs showing their owner's
 - [x] Clipboard (text and images) and drag and drop
-- [x] Themes: the theme as data (Sunrise, the default, and Classic), chosen by
-      Appearance/Theme and followed live; Control Panel Appearance page
+- [x] Themes: the theme as data (Contour, the default, and Contour Dark;
+      Sunrise and Classic), chosen by Appearance/Theme and followed live;
+      Control Panel Appearance page; the `appearance` command sets the theme
+      and accent
   - [x] Controls painted in the new look (scaled bevels, header bands, hot,
         flat, split and drop-down buttons, green and marquee progress bars),
         the earlier look kept as the classic control look
@@ -1641,9 +1836,16 @@ cortex-a72` (see "The AArch64 port" in docs/Architecture.md).
 - [ ] Rare boot hang under KVM: the SSH test once saw no shell prompt within
       180 s (it then passed 11 runs in a row); the serial log was lost, so
       catch it again
-- [ ] Self test "exited threads did not release their stacks"
-      (TestThreadExitAndCleanup) panicked once on arm64 with ten QEMU
-      machines running at once: probably a fixed wait too short under load
+- [x] Self test "exited threads did not release their stacks"
+      (TestThreadExitAndCleanup) under load: it counts kernel stacks
+      (KernelStackCount) and waits up to two seconds for the cleanup
+- [x] Incremental kernel builds no longer keep units compiled against an old
+      interface (scripts/invalidate-stale-units.py removes the users,
+      direct or not, of a unit whose interface or inline code changed)
+- [x] Input test: a look at a program's log waits for its own command's
+      marker (type_and_wait_for_marker), not an earlier identical one
+- [ ] LCL test: test_debugger once did not reach its breakpoint in the IDE
+      under heavy host load; catch it again
 
 ## Native Free Pascal
 
@@ -1688,10 +1890,37 @@ cortex-a72` (see "The AArch64 port" in docs/Architecture.md).
 - [ ] The mouse in terminals (xterm mouse reports) for rtl-console's mouse
 - [ ] TDbf (fcl-db's dBase files) on the system's file locks; rtl-extra's
       printer once there is printing
-- [ ] The LCL widget set over libwindowing/libcontrols, then the IDE
-      (see "Towards Lazarus" in docs/Architecture.md)
-- [ ] A debugger for the IDE (GDB port or FpDebug on kernel calls for
-      debugging other processes)
+- [x] The LCL widget set over libwindowing/libcontrols
+      (lcl/interfaces/freepascalos, lpFreePascalOS, the target's default;
+      docs/Lazarus.md): the loop, handles as native controls, device
+      contexts on libdrawing, a TWS* class for every LCL class; samples
+      lclcontrols, lclpaint, lclpages, lclmenus, lclmdi, lcllists,
+      lclsynedit; make lcl-test with HEAP_CHECKS=all
+- [x] fpcres on the system (lazbuild links programs with forms); heaptrc
+      (-gh) of the system's own; ParamStr(0) from CallGetModulePath;
+      GetTempDir, GetAppConfigDir and GetUserDir as on Unix
+- [x] The Lazarus IDE (lazarus, startlazarus) built (build-ide.sh) and running:
+      designer, editor, inspector, build and run, code tools on the units'
+      sources in /usr/share/fpcsrc/3.2.2 (stage-sources.sh), AnchorDocking
+      installed (off); in the Start menu (Development) and on the desktop;
+      test_ide
+- [x] A debugger for the IDE: FpDebug's FreePascalOS classes on the process
+      control calls, LazDebuggerFp the IDE's default (breakpoints, locals,
+      watches, Evaluate/Modify, call stack, stepping, exceptions, Pause,
+      Stop, attach); FpDebug fixes (DWARF 2 ref_addr in position
+      independent programs, the console thread's end, thread-safe AVL
+      nodes); test_debugger
+- [ ] Lazarus IDE: docking polish (empty dock headers, small first window;
+      DockedFormEditor), Build Lazarus (needs make and the IDE's sources),
+      a precompiled LCL instead of compiling it into ~/.lazarus on the first
+      build
+- [ ] LCL widget set: input methods, drag and drop between programs
+      (LM_DROPFILES), ScrollWindowEx moving pixels, bottom-up DIB sections,
+      GetDIBits and raster operations other than inverting, MDI children's
+      icons and taskbar entries, variable-height items in list box columns,
+      TOpenGLControl
+- [ ] FpDebug on AArch64 (needs its classes and the kernel's single steps and
+      watchpoints there); DWARF for libsystem (its frames show as addresses)
 - [ ] Compiler sources on the system or a package, so `make cycle` can run in
       the guest without an extra disk
 
@@ -1730,7 +1959,11 @@ cortex-a72` (see "The AArch64 port" in docs/Architecture.md).
 - [x] Ported graphical programs: a package installs a program folder
       (/usr/local/app/NAME/program.info) the desktop and Files list beside
       /app's
-- [x] image.list: "PORT with OTHER" (data only with its program)
+- [x] image.list: "PORT with OTHER" (data only with its program) and "PORT on
+      PROCESSOR" (lazarus on x86-64's disk only)
+- [x] A Pascal port is built again when any of the system's libraries
+      changes, not only libsystem (the fingerprint takes every library;
+      the ports image made again)
 - [x] Doom: games/doomgeneric (window, scaling, keys, sound effects through
       /dev/audio) and games/freedoom (Phase 1 and 2 IWADs in
       /usr/local/share/games/doom); built for x86-64 and AArch64
@@ -2525,13 +2758,23 @@ in the order they would be built:
 
 ## Planned: 3D graphics (OpenGL and Vulkan)
 
-- [ ] **Kernel GPU interface** (a DRM/KMS-like role, generic names):
-      display modes and outputs (scanout, page flips, vblank events,
-      hot-plugged monitors via EDID), GPU memory objects (allocate, map,
-      share between processes by handle), command submission with fences
-      and sync objects, per-process GPU contexts, and a device file per
-      GPU. Drivers: virtio-gpu 3D first (QEMU: virgl for OpenGL, venus
-      for Vulkan), then real hardware (Intel, AMD) much later.
+- [x] **Kernel GPU interface**: a DRM-compatible graphics framework
+      (docs/Graphics.md): card and render nodes, buffer objects, fences,
+      sync objects, PRIME, a job scheduler, KMS with atomic commits, flips
+      and vblank, the display emulation; Linux's DRM ioctls (Abi.Graphics*);
+      Sys.Graphics, Sys.Kms, the display server on KMS, the libdrm port;
+      virtio-gpu (2D) on it; make graphics-logic-test, test-virtio-gpu.py
+- [x] AMD driver (amdgpu, translated from Linux): Navi 2x, Navi 3x (RDNA3:
+      Navi 31, 32, 33) and Navi 4x through the probe, common, PSP and a
+      first KMS form over the GOP's pipes; make amdgpu-logic-test; built,
+      not yet run on the cards (stages behind amdgpu.stage)
+- [x] Intel driver (Iris Xe, Gen12): display takeover with flips and vblank,
+      DMC, the render and copy engines with execlists, the i915 render
+      node with EXECBUFFER2; make intel-gpu-test; not yet run on the laptop
+- [ ] GPU drivers, what is left: results from the real cards; AMD stages 3,
+      5, 6 and 8 (IH ring, SMU, GMC, GFX/SDMA with MES) and DC modesetting;
+      Intel full modesetting, RC6/RPS, preemption; virgl and venus on
+      virtio-gpu; Mesa's radeonsi/RADV and iris/ANV (see docs/Graphics.md)
 - [x] **libgl / libvulkan via Mesa**, software rendering: the ports
       graphics/mesa (26.3.1: llvmpipe, softpipe, lavapipe) and devel/llvm
       (23.1.6, LLVM's libraries for the system); EGL's native platform
@@ -2547,7 +2790,7 @@ in the order they would be built:
       presentation (a window surface per swapchain image, or the
       renderer drawing straight into the section); the shader cache
       (disabled: needs a cache folder policy); GPU buffers and
-      virgl/venus once the kernel GPU interface exists, then hardware
+      virgl/venus on the kernel's graphics framework, then the hardware
       drivers. Pascal bindings (OpenGL and Vulkan headers for FPC) so
       Pascal programs can use them.
 - [ ] Display server: GPU-composited windows (optional; keep the CPU path),
