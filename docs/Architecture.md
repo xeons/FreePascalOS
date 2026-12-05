@@ -4776,8 +4776,10 @@ strips alike): rounded where they point away from the pages and
 outlined in `TabOutline`, the chosen one in the pages' face
 (`TabSelectedFace`) running over the pages' outline so it joins its page
 with no line between them, in front of its neighbours, with the
-accent's bar (`TabAccentBarHeight`) along its outer edge and the focus
-ring inside it; the others a little lower on a recessed surface
+accent's bar (`TabAccentBarHeight`) along its outer edge and, once the
+keyboard is used on the tab control (focus by Tab, the arrow keys,
+Ctrl+Tab; not a click on a tab, `TControl.FocusingByPointer`), the
+focus ring inside it; the others a little lower on a recessed surface
 (`TabFace`) that fades smoothly towards `TabHotFace` under the pointer
 and back when it leaves; a disabled tab flat and quiet; tabs below or at
 the sides drawn the same way turned;

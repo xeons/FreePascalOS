@@ -80,6 +80,10 @@ type
       (keyed by their pages). }
     FHotIndex: LongInt;
     FFades: TFades;
+    { The focus ring shows only once the keyboard is used on it (focus
+      by Tab, the arrow keys, Ctrl+Tab), not after a click on a tab. }
+    FFocusShownToKeyboard: Boolean;
+    procedure SetFocusShownToKeyboard(Value: Boolean);
     procedure SetHotIndex(Value: LongInt);
     procedure FadeFrame(Key: PtrInt);
     function TabEnabled(Index: LongInt): Boolean;
@@ -120,6 +124,7 @@ type
     procedure PointerMove(X, Y: LongInt; Buttons: LongWord); override;
     procedure PointerLeave; override;
     function KeyDown(Code, Character, Modifiers: LongWord): Boolean; override;
+    procedure FocusChanged; override;
     procedure Layout; override;
     function ShowsFocusRing: Boolean; override;
     function FocusRingBounds: TRectangle; override;
@@ -739,7 +744,24 @@ end;
 
 function TTabControl.ShowsFocusRing: Boolean;
 begin
-  Result := (FPageIndex >= 0) and (FPageIndex < FPages.Count);
+  Result := FFocusShownToKeyboard and (FPageIndex >= 0) and (FPageIndex < FPages.Count);
+end;
+
+procedure TTabControl.SetFocusShownToKeyboard(Value: Boolean);
+begin
+  if Value = FFocusShownToKeyboard then
+    Exit;
+  { Painted again with the ring's area both before and after. }
+  Invalidate;
+  FFocusShownToKeyboard := Value;
+  Invalidate;
+end;
+
+procedure TTabControl.FocusChanged;
+begin
+  if Focused then
+    FFocusShownToKeyboard := not FocusingByPointer;
+  inherited FocusChanged;
 end;
 
 function TTabControl.FocusRingBounds: TRectangle;
@@ -868,6 +890,7 @@ var
 begin
   if (Button <> ButtonLeft) or not FShowTabs then
     Exit;
+  SetFocusShownToKeyboard(False);
   Index := TabIndexAt(X, Y);
   if TabEnabled(Index) then
     PageIndex := Index;
@@ -884,6 +907,8 @@ begin
     PageIndex := NextEnabledTab(FPageIndex, 1, True)
   else
     Result := False;
+  if Result then
+    SetFocusShownToKeyboard(True);
 end;
 
 end.

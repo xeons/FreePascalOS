@@ -285,6 +285,9 @@ type
     FVisible: Boolean;
     FEnabled: Boolean;
     FCanFocus: Boolean;
+    { True while a press of the pointer gives it the focus (FocusChanged
+      runs before PointerDown). }
+    FFocusingByPointer: Boolean;
     FText: string;
     FTag: PtrInt;
     FPointerShape: LongWord;
@@ -382,6 +385,10 @@ type
     function KeyDown(Code, Character, Modifiers: LongWord): Boolean; virtual;
     procedure KeyUp(Code, Modifiers: LongWord); virtual;
     procedure FocusChanged; virtual;
+    { During FocusChanged: the focus comes from a press of the pointer on
+      it (not the keyboard or the program), for controls that show their
+      focus only to the keyboard. }
+    property FocusingByPointer: Boolean read FFocusingByPointer;
     procedure EnabledChanged; virtual;
     procedure TextChanged; virtual;
     { Visible changed; it has another parent now (Parent written); its
@@ -2055,7 +2062,14 @@ begin
   if not FEnabled then
     Exit;
   if FCanFocus then
-    SetFocus;
+  begin
+    FFocusingByPointer := True;
+    try
+      SetFocus;
+    finally
+      FFocusingByPointer := False;
+    end;
+  end;
   if Assigned(FOnPointerDown) then
     FOnPointerDown(Self, X - FPixelBounds.Left, Y - FPixelBounds.Top, Button);
   PointerDown(X - FPixelBounds.Left, Y - FPixelBounds.Top, Button);
