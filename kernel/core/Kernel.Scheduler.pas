@@ -238,6 +238,7 @@ uses
   Kernel.PriorityBoosts,
   Kernel.PriorityInheritance,
   Kernel.ProcessorTopology,
+  Kernel.PlacementPolicy,
   Kernel.FairShare,
   Kernel.SchedulingGroups,
   Kernel.Arch.ProcessorBlock,
@@ -251,8 +252,10 @@ type
       blocked or ended). }
     HandsOverDispatcherLock: Boolean;
     { The old thread, ready, to be placed on some processor once its
-      registers are saved. }
+      registers are saved; there if PlaceHint is idle then (it moves to
+      a kind of core that suits it better: hybrid processors). }
     ThreadToPlace: PThreadControlBlock;
+    PlaceHint: PProcessor;
   end;
 
 var
@@ -263,6 +266,8 @@ var
 
   SwitchCount: Int64;
   StarvationBoostCount: Int64;
+  { Moves to a kind of core that suits the thread better (hybrid). }
+  CoreMoveCount: Int64;
 
   { Exponentially decayed run queue lengths, fixed point with
     LoadFractionBits bits after the point. }
@@ -297,12 +302,15 @@ end;
   queue of a processor chosen for it, and asks that processor to
   reschedule if Thread should run there now. No scheduling lock may be
   held; the dispatcher lock may be. }
-procedure PlaceReadyThread(Thread: PThreadControlBlock);
+procedure PlaceReadyThreadWithHint(Thread: PThreadControlBlock; Hint: PProcessor);
 var
   Target: PProcessor;
   ShouldRunNow: Boolean;
 begin
-  Target := ChooseProcessorFor(Thread);
+  if Hint <> nil then
+    Target := ChooseProcessorWithHint(Thread, Hint)
+  else
+    Target := ChooseProcessorFor(Thread);
   LockProcessor(Target);
   EnqueueReadyThread(Thread, Target);
   { A processor whose tick is deferred (its thread ran alone) needs its
@@ -313,6 +321,11 @@ begin
   UnlockProcessor(Target);
   if ShouldRunNow then
     RequestDispatchOn(Target);
+end;
+
+procedure PlaceReadyThread(Thread: PThreadControlBlock);
+begin
+  PlaceReadyThreadWithHint(Thread, nil);
 end;
 
 { --- Switching ---------------------------------------------------------- }
@@ -326,18 +339,21 @@ var
   Handover: ^TSwitchHandover;
   ReleaseDispatcher: Boolean;
   ThreadToPlace: PThreadControlBlock;
+  PlaceHint: PProcessor;
 begin
   Processor := CurrentProcessor;
   Handover := @Handovers[Processor^.Index];
   ReleaseDispatcher := Handover^.HandsOverDispatcherLock;
   ThreadToPlace := Handover^.ThreadToPlace;
+  PlaceHint := Handover^.PlaceHint;
   Handover^.HandsOverDispatcherLock := False;
   Handover^.ThreadToPlace := nil;
+  Handover^.PlaceHint := nil;
   UnlockProcessor(Processor);
   if ReleaseDispatcher then
     ReleaseSpinLockAtCurrentLevel(DispatcherLock);
   if ThreadToPlace <> nil then
-    PlaceReadyThread(ThreadToPlace);
+    PlaceReadyThreadWithHint(ThreadToPlace, PlaceHint);
 end;
 
 { Dynamic tick: a thread alone on Processor (its queues empty) needs no
@@ -464,6 +480,29 @@ begin
   SetRunningPriority(Processor, Thread^.Priority);
 end;
 
+{ Whether Thread, running on Processor, should move to an idle core of
+  another kind (Kernel.PlacementPolicy.CoreTypeToMoveTo); if so it is
+  left to be placed there once the switch away from it is over. }
+function MoveToBetterCoreLocked(Processor: PProcessor; Thread: PThreadControlBlock): Boolean;
+var
+  Wanted: LongWord;
+  Target: PProcessor;
+begin
+  Result := False;
+  Wanted := CoreTypeToMoveTo(PlaceOf(Processor^.Index)^.CoreType, ThreadCorePreference(Thread));
+  if Wanted = PlacementCoreUnknown then
+    Exit;
+  Target := FindIdleProcessorOfType(Thread, Wanted);
+  if Target = nil then
+    Exit;
+  Thread^.State := ThreadStateReady;
+  Thread^.QueuedProcessorIndex := NotQueued;
+  Handovers[Processor^.Index].ThreadToPlace := Thread;
+  Handovers[Processor^.Index].PlaceHint := Target;
+  AtomicIncrement(CoreMoveCount);
+  Result := True;
+end;
+
 { Gives the processor to a more important ready thread, to one of equal
   priority when the time slice is over, or to any if the running thread
   may no longer run here. The processor's lock is held; it is released
@@ -501,6 +540,13 @@ begin
   NextThread := TakeReadyThreadFor(Processor, MinimumPriority);
   if (NextThread = nil) and MustLeave then
     NextThread := Processor^.IdleThread;
+  { Hybrid processors: a thread that used up its slice on a kind of core
+    that does not suit it goes to an idle one that does (a busy thread
+    up to a fast core that freed, a background one down to an efficient
+    core). }
+  if (NextThread = nil) and SliceOver and (Running <> Processor^.IdleThread) and HasHybridCores then
+    if MoveToBetterCoreLocked(Processor, Running) then
+      NextThread := Processor^.IdleThread;
   if NextThread = nil then
   begin
     if SliceOver then
@@ -509,7 +555,7 @@ begin
     UnlockProcessor(Processor);
     Exit;
   end;
-  if Running <> Processor^.IdleThread then
+  if (Running <> Processor^.IdleThread) and (Handovers[Processor^.Index].ThreadToPlace <> Running) then
     RequeueRunningThreadLocked(Processor, Running);
   SwitchToThread(NextThread, False);
 end;
@@ -1184,6 +1230,7 @@ begin
   InitializeSleepQueue(Processor);
   Handovers[Processor^.Index].HandsOverDispatcherLock := False;
   Handovers[Processor^.Index].ThreadToPlace := nil;
+  Handovers[Processor^.Index].PlaceHint := nil;
   IdleThread^.State := ThreadStateRunning;
   IdleThread^.Priority := IdlePriority;
   IdleThread^.BasePriority := IdlePriority;

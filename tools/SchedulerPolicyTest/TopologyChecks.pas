@@ -279,6 +279,97 @@ begin
   Check(not ThreadIsCacheHot(0, 100), 'never ran: cold');
 end;
 
+{ Hybrid placement on Alder Lake layouts: PerformanceCores cores with
+  two threads, then EfficientCores single-thread cores; Busy[N] says
+  processor N runs something. The processor placement picks. }
+function PickOnHybrid(PerformanceCores, EfficientCores: Integer; const Busy: array of Boolean;
+  Preference: LongWord): Integer;
+var
+  Index, Count: Integer;
+  Score, Best: LongInt;
+  C: TPlacementCandidate;
+  IsPerformance: Boolean;
+  SiblingBusy: Boolean;
+begin
+  Result := -1;
+  Best := Low(LongInt);
+  Count := PerformanceCores * 2 + EfficientCores;
+  for Index := 0 to Count - 1 do
+  begin
+    if Busy[Index] then
+      Continue;
+    IsPerformance := Index < PerformanceCores * 2;
+    SiblingBusy := IsPerformance and Busy[Index xor 1];
+    C := Candidate(not SiblingBusy, False, False, False, True, True, 0);
+    if IsPerformance then
+      C.CoreType := PlacementCorePerformance
+    else
+      C.CoreType := PlacementCoreEfficient;
+    Score := PlacementScore(C, Preference);
+    if Score > Best then
+    begin
+      Best := Score;
+      Result := Index;
+    end;
+  end;
+end;
+
+procedure CheckHybrid;
+var
+  Busy: array[0..19] of Boolean;
+  Index: Integer;
+  Picked: Integer;
+begin
+  Check(CorePreferenceFor(8, 8, CorePreferenceAny) = CorePreferenceAny, 'an ordinary thread wants any core');
+  Check(CorePreferenceFor(8, 14, CorePreferenceAny) = CorePreferencePerformance, 'a boosted thread wants a fast core');
+  Check(CorePreferenceFor(10, 10, CorePreferenceAny) = CorePreferencePerformance,
+    'the Interactive class wants a fast core');
+  Check(CorePreferenceFor(4, 4, CorePreferenceAny) = CorePreferenceEfficient, 'the Idle class wants an efficient core');
+  Check(CorePreferenceFor(6, 6, CorePreferenceAny) = CorePreferenceEfficient,
+    'the Background class wants an efficient core');
+  Check(CorePreferenceFor(20, 20, CorePreferenceEfficient) = CorePreferencePerformance, 'real-time wants a fast core');
+  Check(CorePreferenceFor(8, 8, CorePreferenceEfficient) = CorePreferenceEfficient, 'a low service level wins over the class');
+  Check(CoreTypeToMoveTo(PlacementCoreEfficient, CorePreferenceAny) = PlacementCorePerformance,
+    'a busy thread on an efficient core moves up');
+  Check(CoreTypeToMoveTo(PlacementCoreEfficient, CorePreferenceEfficient) = PlacementCoreUnknown,
+    'a background thread stays on an efficient core');
+  Check(CoreTypeToMoveTo(PlacementCorePerformance, CorePreferenceEfficient) = PlacementCoreEfficient,
+    'a background thread moves down from a fast core');
+  Check(CoreTypeToMoveTo(PlacementCorePerformance, CorePreferenceAny) = PlacementCoreUnknown,
+    'an ordinary thread stays on a fast core');
+  Check(CoreTypeToMoveTo(PlacementCoreUnknown, CorePreferencePerformance) = PlacementCoreUnknown,
+    'nothing moves on a machine without core types');
+
+  { 6 + 8 (the user's laptop): all idle. }
+  for Index := 0 to High(Busy) do
+    Busy[Index] := False;
+  Picked := PickOnHybrid(6, 8, Busy, CorePreferencePerformance);
+  Check((Picked >= 0) and (Picked < 12), Format('6+8: an interactive thread gets a fast core (%d)', [Picked]));
+  Picked := PickOnHybrid(6, 8, Busy, CorePreferenceEfficient);
+  Check(Picked >= 12, Format('6+8: a background thread gets an efficient core (%d)', [Picked]));
+  { Every fast core's first thread busy: an interactive thread still
+    prefers a fast core's free sibling over an efficient core; with all
+    fast threads busy it takes an efficient core rather than wait. }
+  for Index := 0 to 5 do
+    Busy[Index * 2] := True;
+  Picked := PickOnHybrid(6, 8, Busy, CorePreferencePerformance);
+  Check((Picked >= 0) and (Picked < 12) and Odd(Picked), Format('6+8: a fast core''s sibling first (%d)', [Picked]));
+  Picked := PickOnHybrid(6, 8, Busy, CorePreferenceAny);
+  Check(Picked >= 12, Format('6+8: an ordinary thread takes a wholly idle efficient core over a busy core''s sibling (%d)', [Picked]));
+  for Index := 0 to 11 do
+    Busy[Index] := True;
+  Picked := PickOnHybrid(6, 8, Busy, CorePreferencePerformance);
+  Check(Picked >= 12, Format('6+8: with the fast cores busy an efficient core takes the work (%d)', [Picked]));
+
+  { 2 + 8. }
+  for Index := 0 to High(Busy) do
+    Busy[Index] := False;
+  Picked := PickOnHybrid(2, 8, Busy, CorePreferencePerformance);
+  Check((Picked >= 0) and (Picked < 4), Format('2+8: an interactive thread gets a fast core (%d)', [Picked]));
+  Picked := PickOnHybrid(2, 8, Busy, CorePreferenceEfficient);
+  Check(Picked >= 4, Format('2+8: a background thread gets an efficient core (%d)', [Picked]));
+end;
+
 procedure CheckCapacity;
 begin
   { Four cores with two threads: capacity 4 x 1.5 = 6 processors. }
@@ -296,6 +387,7 @@ begin
   CheckAlderLake;
   CheckZenThree;
   CheckPlacement;
+  CheckHybrid;
   CheckCapacity;
 end;
 

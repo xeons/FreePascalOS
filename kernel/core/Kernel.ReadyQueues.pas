@@ -101,6 +101,14 @@ function ChooseProcessorFor(Thread: PThreadControlBlock): PProcessor;
 { An idle processor (other than Exclude) that Thread may run on, or nil.
   No lock needed. }
 function FindIdleProcessorFor(Thread: PThreadControlBlock; Exclude: PProcessor): PProcessor;
+{ ChooseProcessorFor, but Hint if Thread may run there and it is idle. }
+function ChooseProcessorWithHint(Thread: PThreadControlBlock; Hint: PProcessor): PProcessor;
+{ An idle processor of kind CoreType (Kernel.TopologyDefinitions) that
+  Thread may run on, or nil. }
+function FindIdleProcessorOfType(Thread: PThreadControlBlock; CoreType: LongWord): PProcessor;
+{ The kind of core Thread wants (Kernel.PlacementPolicy): any, unless
+  the processors are hybrid. }
+function ThreadCorePreference(Thread: PThreadControlBlock): LongWord;
 
 { Processor's lock held. }
 procedure EnqueueReadyThread(Thread: PThreadControlBlock; Processor: PProcessor);
@@ -141,11 +149,11 @@ uses
   Kernel.PlacementPolicy,
   Kernel.ProcessorTopology;
 
-{ What kind of core Thread wants (Kernel.PlacementPolicy); refined by
-  its importance on hybrid processors. }
 function ThreadCorePreference(Thread: PThreadControlBlock): LongWord;
 begin
-  Result := CorePreferenceAny;
+  if not HasHybridCores then
+    Exit(CorePreferenceAny);
+  Result := CorePreferenceFor(Thread^.BasePriority, Thread^.Priority, CorePreferenceAny);
 end;
 
 type
@@ -346,6 +354,27 @@ begin
       BestScore := Score;
     end;
   end;
+end;
+
+function ChooseProcessorWithHint(Thread: PThreadControlBlock; Hint: PProcessor): PProcessor;
+begin
+  if UsableProcessor(Thread, Hint) and IsIdle(Hint) then
+    Result := Hint
+  else
+    Result := ChooseProcessorFor(Thread);
+end;
+
+function FindIdleProcessorOfType(Thread: PThreadControlBlock; CoreType: LongWord): PProcessor;
+var
+  Index: LongWord;
+begin
+  for Index := 0 to ProcessorTotal - 1 do
+  begin
+    Result := ProcessorByIndex(Index);
+    if UsableProcessor(Thread, Result) and IsIdle(Result) and (PlaceOf(Index)^.CoreType = CoreType) then
+      Exit;
+  end;
+  Result := nil;
 end;
 
 function ChooseProcessorFor(Thread: PThreadControlBlock): PProcessor;

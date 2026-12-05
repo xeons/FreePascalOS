@@ -61,6 +61,9 @@ type
     CoreType: LongWord;
     Capacity: LongWord;
     ThreadsInCore: LongWord;
+    { From the hardware feedback table (0-255; 0 and 0 without one). }
+    FeedbackPerformance: LongWord;
+    FeedbackEfficiency: LongWord;
     CoreSiblings: TProcessorSet;
     Level2Sharers: TProcessorSet;
     Level3Sharers: TProcessorSet;
@@ -84,6 +87,10 @@ function EffectiveCapacityThousandths: QWord;
 function CoreSiblingsIdle(Index: LongWord): Boolean;
 { True if the machine has fast and efficient cores. }
 function HasHybridCores: Boolean;
+{ Whether capacities come from the hardware feedback table, and reads it
+  again (it changed: Power.HardwareFeedback looks). }
+function UsesHardwareFeedback: Boolean;
+procedure RefreshHardwareFeedback;
 { Writes the layout to the boot log. }
 procedure WriteProcessorTopology;
 { CallGetProcessorTopology and CallGetNumaNodes: as many records as
@@ -100,6 +107,7 @@ uses
   Kernel.PriorityLevel,
   Kernel.Processors,
   Kernel.Arch.ProcessorTopology,
+  Hal.HardwareFeedback,
   Firmware.AcpiNuma,
   Debug.Output;
 
@@ -110,6 +118,7 @@ var
   LayoutLock: TSpinLock;
   CapacityThousandths: QWord = 1000;
   Hybrid: Boolean = False;
+  Feedback: Boolean = False;
 
 function PlaceOf(Index: LongWord): PProcessorPlace; inline;
 begin
@@ -205,6 +214,7 @@ var
   HasCoreTypes: Boolean;
   Total: QWord;
   FirstOfCore: Boolean;
+  HighestFeedback: LongWord;
 begin
   AssignIds(0, PackageIds);
   AssignIds(1, CoreIds);
@@ -253,6 +263,32 @@ begin
     else
       Place^.Capacity := FullCapacity;
   end;
+  { The hardware feedback table, where there is one, says better: each
+    processor's performance capability now (lowered when it runs hot),
+    against the highest. }
+  HighestFeedback := 0;
+  for Index := 0 to MaximumProcessors - 1 do
+  begin
+    Place := @Places[Index];
+    Place^.FeedbackPerformance := 0;
+    Place^.FeedbackEfficiency := 0;
+    if Place^.Known and (Place^.Raw.FeedbackRow <> TopologyNotKnown) and
+       ReadHardwareFeedback(Place^.Raw.PackageKey, Place^.Raw.FeedbackRow, Place^.FeedbackPerformance,
+         Place^.FeedbackEfficiency) and (Place^.FeedbackPerformance > HighestFeedback) then
+      HighestFeedback := Place^.FeedbackPerformance;
+  end;
+  Feedback := HighestFeedback > 0;
+  if Feedback then
+    for Index := 0 to MaximumProcessors - 1 do
+    begin
+      Place := @Places[Index];
+      if not Place^.Known or (Place^.Raw.FeedbackRow = TopologyNotKnown) then
+        Continue;
+      { 0: the processor asks not to be used now; it keeps a sliver. }
+      Place^.Capacity := Place^.FeedbackPerformance * FullCapacity div HighestFeedback;
+      if Place^.Capacity = 0 then
+        Place^.Capacity := 1;
+    end;
   { The sets. }
   for Index := 0 to MaximumProcessors - 1 do
   begin
@@ -306,6 +342,10 @@ begin
   if Index >= MaximumProcessors then
     Exit;
   ArchReadProcessorTopology(Raw);
+  { The package's feedback table, by its first processor. }
+  if Raw.FeedbackRow <> TopologyNotKnown then
+    if not StartHardwareFeedbackOnThisProcessor(Raw.PackageKey) then
+      Raw.FeedbackRow := TopologyNotKnown;
   PreviousLevel := AcquireSpinLock(LayoutLock);
   Places[Index].Raw := Raw;
   Places[Index].Known := True;
@@ -321,6 +361,20 @@ end;
 function HasHybridCores: Boolean;
 begin
   Result := Hybrid;
+end;
+
+function UsesHardwareFeedback: Boolean;
+begin
+  Result := Feedback;
+end;
+
+procedure RefreshHardwareFeedback;
+var
+  PreviousLevel: TPriorityLevel;
+begin
+  PreviousLevel := AcquireSpinLock(LayoutLock);
+  RebuildLayout;
+  ReleaseSpinLock(LayoutLock, PreviousLevel);
 end;
 
 function CoreSiblingsIdle(Index: LongWord): Boolean;
@@ -404,7 +458,13 @@ begin
     DebugWriteDecimal(Performance);
     DebugWrite(' performance threads, ');
     DebugWriteDecimal(Efficient);
-    DebugWriteLine(' efficient threads');
+    DebugWrite(' efficient threads; capacities from ');
+    if Feedback then
+      DebugWriteLine('the hardware feedback table (HFI)')
+    else if Places[0].Raw.CapacityHint > 0 then
+      DebugWriteLine('the device tree (capacity-dmips-mhz)')
+    else
+      DebugWriteLine('the core types (efficient at 3/5)');
   end;
   for Index := 0 to MaximumProcessors - 1 do
   begin
@@ -445,6 +505,13 @@ begin
       DebugWrite(' efficient');
     DebugWrite(' capacity ');
     DebugWriteDecimal(Place^.Capacity);
+    if Place^.Raw.FeedbackRow <> TopologyNotKnown then
+    begin
+      DebugWrite(' feedback ');
+      DebugWriteDecimal(Place^.FeedbackPerformance);
+      DebugWrite('/');
+      DebugWriteDecimal(Place^.FeedbackEfficiency);
+    end;
     DebugWriteLine('');
   end;
   DebugEndMessage;

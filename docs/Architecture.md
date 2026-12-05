@@ -1039,6 +1039,51 @@ one's kind of core and capacity on hybrid processors.
   to pass a node; until then a NUMA machine works, with memory spread
   as the firmware's map orders it.
 
+### Hybrid processors
+
+Processors with fast and efficient cores (Intel's hybrid parts,
+big.LITTLE): each processor has a kind of core and a capacity (1024 for
+the fastest) in `Kernel.ProcessorTopology`.
+
+- **Detection.** Intel: CPUID leaf 7 EDX bit 15 says hybrid, leaf 1Ah
+  gives each processor's core type (20h efficient, 40h performance).
+  Where the processor has the hardware feedback interface (HFI, CPUID 6
+  EAX bit 19; Thread Director, bit 23, adds classes),
+  `Hal.HardwareFeedback` gives each package a table (allocated by the
+  package's first processor, `IA32_HW_FEEDBACK_PTR` and `_CONFIG`) the
+  processor keeps current with each processor's performance and
+  efficiency capability; capacities are then performance x 1024 /
+  the highest (a 0 keeps a sliver), and `Power.HardwareFeedback` looks
+  twice a second for updates (bit 26 of `IA32_PACKAGE_THERM_STATUS`,
+  cleared to let the processor write again) and reads the table again;
+  the package thermal interrupt is not wired, and only class 0 is used.
+  AArch64: `capacity-dmips-mhz` in the device tree, scaled to the
+  highest. Without either, an efficient core counts 3/5. ACPI CPPC's
+  highest-performance values (an arm64 server's way) are not read.
+- **Policy** (`Kernel.PlacementPolicy`, pure): `CorePreferenceFor` -
+  real-time and boosted threads and the Interactive class and above
+  (base 10 or more) want fast cores, the Idle and Background classes
+  (base 6 or less) efficient ones, a thread's quality of service level
+  (see "Thread quality of service") can say either, the rest want
+  either. Placement weighs the wanted kind above everything else among
+  the idle processors; with no idle processor of that kind, any idle
+  one takes the thread rather than leave it queued (an idle processor
+  of either kind also steals as before). When a thread uses up its slice
+  on a kind of core that does not suit it - a busy thread not wanting
+  efficiency on an efficient core, a background thread on a fast core -
+  and an idle core of the other kind exists, it moves there
+  (`CoreTypeToMoveTo`, `MoveToBetterCoreLocked`: left to be placed with
+  that processor as the hint once the switch is over).
+- **Checking it.** QEMU cannot emulate a hybrid processor:
+  `tools/SchedulerPolicyTest` checks the rules and placements on 6+8 and
+  2+8 Alder Lake layouts and decodes an Alder Lake-P CPUID table. On the
+  machine itself the boot log says `[topology] ... (from CPUID extended
+  topology)`, then `hybrid: P performance threads, E efficient threads;
+  capacities from the hardware feedback table (HFI)` (or the core
+  types), and a line per processor with `performance` or `efficient`,
+  its capacity and `feedback P/E`; `[topology] hardware feedback update
+  N` lines when the table changes. `lscpu` and `lscpu -e` show the same.
+
 ### Priority boosts
 
 Priorities 1-15 are the *variable class*, 16-31 the *real-time class*

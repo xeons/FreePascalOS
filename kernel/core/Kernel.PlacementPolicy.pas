@@ -90,6 +90,22 @@ function StealDistance(SameCore, SameLevel2, SameLevel3, SameNode: Boolean): Lon
   there less than CacheHotNanoseconds before Now. }
 function ThreadIsCacheHot(LastRanUntil, Now: QWord): Boolean;
 
+{ Hybrid processors: the kind of core a thread of base priority Base,
+  running at Current, wants. Real-time and boosted (interactive)
+  threads, and those of the Interactive class and above (base 10 or
+  more), the fast cores; the Idle and Background classes (base 6 or
+  less) the efficient ones; the rest either. Quality of service (a
+  thread's own level, Kernel.ThreadQos) refines it: QosPreference is
+  what its level asks for, CorePreferenceAny for nothing. }
+function CorePreferenceFor(Base, Current: LongWord; QosPreference: LongWord): LongWord;
+
+{ A thread that used up its time slice on a core of kind Here, wanting
+  Preference: the kind of core it should move to if one of those is
+  idle (PlacementCoreUnknown: stay). A busy thread on an efficient core
+  moves up to a fast one that freed, unless it wants an efficient core;
+  one wanting an efficient core moves down from a fast one. }
+function CoreTypeToMoveTo(Here, Preference: LongWord): LongWord;
+
 implementation
 
 const
@@ -135,6 +151,32 @@ begin
     Result := DistanceSameNode
   else
     Result := DistanceRemote;
+end;
+
+function CorePreferenceFor(Base, Current: LongWord; QosPreference: LongWord): LongWord;
+const
+  LowestRealTime = 16;
+  InteractiveBase = 10;
+  BackgroundBase = 6;
+begin
+  if Current >= LowestRealTime then
+    Exit(CorePreferencePerformance);
+  if QosPreference <> CorePreferenceAny then
+    Exit(QosPreference);
+  if (Current > Base) or (Base >= InteractiveBase) then
+    Exit(CorePreferencePerformance);
+  if Base <= BackgroundBase then
+    Exit(CorePreferenceEfficient);
+  Result := CorePreferenceAny;
+end;
+
+function CoreTypeToMoveTo(Here, Preference: LongWord): LongWord;
+begin
+  Result := PlacementCoreUnknown;
+  if (Here = PlacementCoreEfficient) and (Preference <> CorePreferenceEfficient) then
+    Result := PlacementCorePerformance
+  else if (Here = PlacementCorePerformance) and (Preference = CorePreferenceEfficient) then
+    Result := PlacementCoreEfficient;
 end;
 
 function ThreadIsCacheHot(LastRanUntil, Now: QWord): Boolean;

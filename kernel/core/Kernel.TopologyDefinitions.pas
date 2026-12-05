@@ -57,6 +57,9 @@ type
     { The memory node the firmware gives with the processor (the device
       tree's numa-node-id), TopologyNotKnown if none. }
     NodeHint: LongWord;
+    { Its row in the hardware feedback table (Intel HFI, CPUID 6 EDX
+      bits 16-31), TopologyNotKnown without one. }
+    FeedbackRow: LongWord;
     { Where the layout came from, for the boot log. }
     Source: PChar;
   end;
@@ -79,6 +82,7 @@ begin
   Raw.CoreType := CoreTypeUnknown;
   Raw.CapacityHint := 0;
   Raw.NodeHint := TopologyNotKnown;
+  Raw.FeedbackRow := TopologyNotKnown;
   Raw.Source := 'none';
 end;
 

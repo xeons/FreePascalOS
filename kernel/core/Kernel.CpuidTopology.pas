@@ -32,7 +32,9 @@
     logical processors share it, which gives how many low bits of the
     APIC id the sharers differ in.
   * Hybrid processors (Intel, leaf 7 EDX bit 15): leaf 1Ah's core type,
-    20h for an efficient (Atom) core, 40h for a performance core.
+    20h for an efficient (Atom) core, 40h for a performance core; with
+    the hardware feedback interface (leaf 6 EAX bit 19) the processor's
+    row in its table (EDX bits 16-31).
 }
 unit Kernel.CpuidTopology;
 
@@ -204,6 +206,14 @@ begin
     DecodeCaches(Query, Context, $8000001D, Id, Raw)
   else if MaximumLeaf >= 4 then
     DecodeCaches(Query, Context, 4, Id, Raw);
+
+  { The hardware feedback interface's row of this processor. }
+  if MaximumLeaf >= 6 then
+  begin
+    R := Query(6, 0, Context);
+    if ((R.Eax and (1 shl 19)) <> 0) and ((R.Edx and 1) <> 0) then
+      Raw.FeedbackRow := R.Edx shr 16;
+  end;
 
   if (MaximumLeaf >= $1A) and ((Query(7, 0, Context).Edx and (1 shl 15)) <> 0) then
   begin

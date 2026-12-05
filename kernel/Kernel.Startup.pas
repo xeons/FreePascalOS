@@ -85,6 +85,7 @@ uses
   Kernel.SynchronizationSelfTest,
   Kernel.SchedulerLatencySelfTest,
   Kernel.ProcessorTopology,
+  Power.HardwareFeedback,
   Kernel.PriorityInheritanceSelfTest,
   Kernel.ClockSelfTest,
   Kernel.BoundedRequestSelfTest,
@@ -386,6 +387,8 @@ begin
   { Hardware P-states where the processor has them (before ACPI's
     performance states are looked at). }
   StartHardwarePStates;
+  { Hybrid processors' capacities as the hardware revises them. }
+  StartHardwareFeedbackWatch;
   { Thermal zones, batteries and _CST's idle states, read on a thread of
     their own. }
   StartAcpiPower;
