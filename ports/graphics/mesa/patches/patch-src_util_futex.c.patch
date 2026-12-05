@@ -1,0 +1,53 @@
+--- a/src/util/futex.c
++++ b/src/util/futex.c
+@@ -89,6 +89,50 @@
+    return _umtx_op(addr, UMTX_OP_WAIT_UINT, (uint32_t)value, uaddr, uaddr2) == -1 ? errno : 0;
+ }
+ 
++#elif defined(__freepascalos__)
++
++/* The kernel's address waits (CallWaitOnAddress, CallWakeAddress). */
++#include <errno.h>
++#include <time.h>
++#include <freepascalos/abi.h>
++#include <freepascalos/syscall.h>
++
++int futex_wake(uint32_t *addr, int32_t count)
++{
++   long result = fpos_syscall2(FPOS_CALL_WAKE_ADDRESS, (long)addr, count);
++   return result < 0 ? -1 : 0;
++}
++
++int futex_wait(uint32_t *addr, int32_t value, const struct timespec *timeout)
++{
++   long milliseconds = FPOS_INFINITE_WAIT;
++   long result;
++
++   /* The timeout is absolute on CLOCK_MONOTONIC, as Linux's FUTEX_WAIT_BITSET. */
++   if (timeout != NULL) {
++      struct timespec now;
++      int64_t left;
++
++      clock_gettime(CLOCK_MONOTONIC, &now);
++      left = ((int64_t)timeout->tv_sec - now.tv_sec) * 1000 + ((int64_t)timeout->tv_nsec - now.tv_nsec) / 1000000;
++      if (left <= 0) {
++         errno = ETIMEDOUT;
++         return -1;
++      }
++      milliseconds = left;
++   }
++   result = fpos_syscall3(FPOS_CALL_WAIT_ON_ADDRESS, (long)addr, (long)(uint32_t)value, milliseconds);
++   if (result == -FPOS_ERROR_TIMED_OUT || result == FPOS_ERROR_TIMED_OUT) {
++      errno = ETIMEDOUT;
++      return -1;
++   }
++   if (result == -FPOS_ERROR_BUSY || result == FPOS_ERROR_BUSY) {
++      errno = EAGAIN;
++      return -1;
++   }
++   return 0;
++}
++
+ #elif defined(__OpenBSD__)
+ 
+ #include <sys/futex.h>
