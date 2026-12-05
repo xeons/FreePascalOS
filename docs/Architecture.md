@@ -1333,6 +1333,38 @@ isolcpus and nohz_full (`Kernel.ProcessorIsolation`):
   of the default affinity never run on processor 3 and that a process
   naming it does run there.
 
+### Taking processors offline
+
+`SetProcessorSchedulable` (`CallSetProcessorOnline` 312, root;
+`chcpu -d LIST` / `-e LIST`) takes a processor other than the boot one
+out of scheduling at run time, and puts it back:
+
+- It leaves the scheduling set (`TProcessor.SchedulingOffline`,
+  `OnlineProcessorSet`): `ThreadMayRunOn` refuses it, so no thread is
+  placed there or stolen by it; a thread whose affinity names only it
+  may run anywhere meanwhile (no allowed processor is online).
+- The caller moves off it first; its running thread gives way at its
+  next dispatch; its queued threads are placed elsewhere
+  (`TakeAnyQueuedThread`); the timed waits begun there move to the
+  calling processor's sleep queue and its timers to the calling
+  processor's queue (`Kernel.Timers.MoveTimersHere`); no new device
+  interrupt is routed there. It then runs only its idle thread, in its
+  deepest idle state with its tick stopped.
+- What it does not do yet: retarget the device interrupts already
+  routed there (message interrupts are programmed into the devices by
+  their drivers, so moving them needs each driver, or the interrupt
+  remapping tables, to rewrite them) - the processor stays online for
+  them, and for the others' TLB shootdowns and requests, rather than
+  being parked through the suspend freeze path, which waits with
+  interrupts off and would leave those interrupts unserved. Parking it
+  (and powering it off with PSCI CPU_OFF on AArch64) is the next step
+  once interrupts are retargeted; the ACPI hot-add path then brings it
+  back as a new arrival does.
+- `TAbiProcessorTopology.Online` is 0 while it is out; `lscpu` shows the
+  on-line list. `schedtest` takes the last processor offline with a
+  thread asleep on it (its sleep still ends on time), sees busy threads
+  keep off it, and brings it back; a coretest line drives `chcpu`.
+
 ### Priority boosts
 
 Priorities 1-15 are the *variable class*, 16-31 the *real-time class*

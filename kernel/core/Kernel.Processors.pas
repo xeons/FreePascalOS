@@ -78,6 +78,10 @@ type
     { The interrupt controller's id, used to send it interrupts. }
     ApicId: LongWord;
     IsOnline: Boolean;
+    { Taken out of scheduling at run time (Kernel.Scheduler.
+      SetProcessorSchedulable): it runs no threads and holds no timers,
+      but stays online for interrupts and TLB shootdowns. }
+    SchedulingOffline: Boolean;
     IdleThread: PThreadControlBlock;
     { 1 once the running thread's time slice is over: set by the clock
       interrupt, read and cleared in one atomic exchange by the dispatch
@@ -202,8 +206,11 @@ function ProcessorBlocksAreReady: Boolean;
 { Processors that have been started (online or about to be). }
 function ProcessorTotal: LongWord;
 function OnlineProcessorCount: LongWord;
-{ The processors online now (a moment's copy). }
+{ The processors online now and taking threads (a moment's copy). }
 function OnlineProcessorSet: TProcessorSet;
+{ Takes Processor out of the scheduling set or puts it back (one caller
+  at a time: the scheduler's offlining). }
+procedure SetProcessorSchedulingOffline(Processor: PProcessor; Offline: Boolean);
 { nil past the end. }
 function ProcessorByIndex(Index: LongWord): PProcessor;
 
@@ -305,6 +312,16 @@ end;
 function OnlineProcessorSet: TProcessorSet;
 begin
   Result := OnlineProcessors;
+end;
+
+procedure SetProcessorSchedulingOffline(Processor: PProcessor; Offline: Boolean);
+begin
+  Processor^.SchedulingOffline := Offline;
+  if Offline then
+    ExcludeProcessor(OnlineProcessors, Processor^.Index)
+  else
+    IncludeProcessor(OnlineProcessors, Processor^.Index);
+  FullMemoryBarrier;
 end;
 
 function ProcessorByIndex(Index: LongWord): PProcessor;

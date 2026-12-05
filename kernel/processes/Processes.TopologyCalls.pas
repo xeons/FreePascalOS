@@ -33,6 +33,7 @@ interface
 function PerformGetProcessorTopology(Address: QWord; Capacity: QWord): Int64;
 function PerformGetNumaNodes(Address: QWord; Capacity: QWord): Int64;
 function PerformListProcessorUsage(Address: QWord; Capacity: QWord): Int64;
+function PerformSetProcessorOnline(Index, Online: QWord): Int64;
 
 implementation
 
@@ -43,7 +44,19 @@ uses
   Kernel.Processors,
   Kernel.ProcessorTime,
   Kernel.ProcessorTopology,
+  Kernel.Scheduler,
+  Processes.Process,
+  Processes.Thread,
   Processes.UserAccess;
+
+function PerformSetProcessorOnline(Index, Online: QWord): Int64;
+begin
+  if CurrentProcess^.Credentials.EffectiveUserId <> RootUserId then
+    Exit(-Int64(ErrorNotPermitted));
+  if Index > High(LongWord) then
+    Exit(-Int64(ErrorInvalidArgument));
+  Result := -Int64(SetProcessorSchedulable(LongWord(Index), Online <> 0));
+end;
 
 function Failure(Error: LongInt): Int64;
 begin

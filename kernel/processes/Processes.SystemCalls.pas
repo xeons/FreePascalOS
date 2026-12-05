@@ -885,6 +885,7 @@ begin
     CallSetSchedulingGroupLimits: Result := PerformSetSchedulingGroupLimits(Argument0, Argument1, Argument2, Argument3);
     CallMoveToSchedulingGroup: Result := PerformMoveToSchedulingGroup(Argument0, Argument1);
     CallListSchedulingGroups: Result := PerformListSchedulingGroups(Argument0, Argument1);
+    CallSetProcessorOnline: Result := PerformSetProcessorOnline(Argument0, Argument1);
     { --- Attributes of open files and volumes (Processes.FileAttributeCalls) --- }
     CallSetHandleAttributes: Result := PerformSetHandleAttributes(Int64(Argument0), Argument1);
     CallGetVolumeInformation: Result := PerformGetVolumeInformation(Argument0, Argument1);

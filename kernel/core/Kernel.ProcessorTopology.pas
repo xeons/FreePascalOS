@@ -570,7 +570,7 @@ begin
       Item.Capacity := FullCapacity;
       Item.ThreadsInCore := 1;
     end;
-    if (Processor <> nil) and Processor^.IsOnline then
+    if (Processor <> nil) and Processor^.IsOnline and not Processor^.SchedulingOffline then
       Item.Online := 1;
     Item.Isolated := Ord(ProcessorIsIsolated(Index));
     Records[Index] := Item;

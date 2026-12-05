@@ -125,6 +125,10 @@ function TakeReadyThreadFor(Processor: PProcessor; MinimumPriority: Integer): PT
   real-time safety net: the threads that are not real-time). }
 function TakeReadyThreadBelow(Processor: PProcessor; Ceiling, MinimumPriority: Integer): PThreadControlBlock;
 
+{ Any thread of Processor's queues, taken out (it is taken offline);
+  nil when they are empty. Processor's lock held. }
+function TakeAnyQueuedThread(Processor: PProcessor): PThreadControlBlock;
+
 { For an idle processor that holds no scheduling lock: moves the most
   important thread it may run from another processor's queue into its
   own (waiting for that queue's lock), if a steal was refused since the
@@ -270,6 +274,9 @@ function ThreadMayRunOn(Thread: PThreadControlBlock; Processor: PProcessor): Boo
 var
   Online: TProcessorSet;
 begin
+  { A processor taken offline takes none. }
+  if Processor^.SchedulingOffline then
+    Exit(False);
   { An isolated processor takes only threads that name it
     (Kernel.ProcessorIsolation). }
   if ProcessorIsIsolated(Processor^.Index) then
@@ -649,6 +656,22 @@ begin
       Exit;
     end;
   end;
+  Result := nil;
+end;
+
+function TakeAnyQueuedThread(Processor: PProcessor): PThreadControlBlock;
+var
+  Queue: PReadyQueue;
+  Priority: Integer;
+begin
+  Queue := QueueOf(Processor);
+  for Priority := HighestThreadPriority downto LowestThreadPriority do
+    if not ListIsEmpty(Queue^.Queues[Priority]) then
+    begin
+      Result := ThreadFromSchedulerLink(Queue^.Queues[Priority].Next);
+      RemoveReadyThread(Result);
+      Exit;
+    end;
   Result := nil;
 end;
 

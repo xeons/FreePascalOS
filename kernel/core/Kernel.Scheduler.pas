@@ -112,6 +112,18 @@ function RealTimeLimit: LongWord;
 { The deadline threads' total share, in millionths of a processor. }
 function DeadlineSharesAdmitted: QWord;
 
+{ Processor offlining at run time. Taking processor Index out of
+  scheduling (Schedulable False): no thread runs there any more - its
+  running thread leaves, its queued threads go to the others, the
+  timed waits and timers set there move to the calling processor - and
+  no device interrupt is routed there from now on; it stays online for
+  interrupts already routed there and for the other processors'
+  requests, idling in its deepest idle state. Back (True): it takes
+  threads again. ErrorNone, ErrorInvalidArgument (no such processor,
+  the boot processor, the last one taking threads), ErrorBusy (another
+  change is under way). At PassiveLevel; the caller checks permission. }
+function SetProcessorSchedulable(Index: LongWord; Schedulable: Boolean): LongInt;
+
 { Limits Thread to the processors in Mask (an empty set: any). A thread
   running or queued where it may no longer run moves at once. }
 procedure SetThreadAffinitySet(Thread: PThreadControlBlock; const Mask: TProcessorSet);
@@ -269,6 +281,7 @@ uses
   Kernel.RealTimePolicy,
   Kernel.TimerSlack,
   Kernel.GroupRegistry,
+  Kernel.Timers,
   Kernel.Options,
   Abi.SystemCalls,
   Kernel.FairShare,
@@ -1764,6 +1777,72 @@ begin
   { Its base priority (requeued at it if ready: the deadline as its
     place). }
   SetThreadPriority(Thread, NewBase);
+  Result := ErrorNone;
+end;
+
+var
+  OfflineChangeBusy: PtrUInt = 0;
+
+function SetProcessorSchedulable(Index: LongWord; Schedulable: Boolean): LongInt;
+var
+  Processor: PProcessor;
+  PreviousLevel: TPriorityLevel;
+  Thread: PThreadControlBlock;
+  Deadline: QWord;
+begin
+  Processor := ProcessorByIndex(Index);
+  if (Processor = nil) or not Processor^.IsOnline or (Index = 0) then
+    Exit(ErrorInvalidArgument);
+  if Processor^.SchedulingOffline = not Schedulable then
+    Exit(ErrorNone);
+  if not Schedulable and (ProcessorSetCount(OnlineProcessorSet) <= 1) then
+    Exit(ErrorInvalidArgument);
+  if AtomicCompareExchange(OfflineChangeBusy, 1, 0) <> 0 then
+    Exit(ErrorBusy);
+  if Schedulable then
+  begin
+    SetProcessorSchedulingOffline(Processor, False);
+    RequestDispatchOnProcessor(Processor);
+    AtomicStore(OfflineChangeBusy, 0);
+    Exit(ErrorNone);
+  end;
+
+  SetProcessorSchedulingOffline(Processor, True);
+  { Off it ourselves (its dispatch interrupt moves us). }
+  while CurrentProcessorIndexOrZero = Index do
+  begin
+    PreviousLevel := RaisePriorityLevel(DispatchLevel);
+    HalRequestSoftwareInterrupt(DispatchLevel);
+    LowerPriorityLevel(PreviousLevel);
+  end;
+  { Its running thread gives way (PreemptIfNeeded: it may not run there). }
+  RequestDispatchOnProcessor(Processor);
+  { Its queued threads go elsewhere. }
+  repeat
+    PreviousLevel := LockProcessorAtDispatchLevel(Processor);
+    Thread := TakeAnyQueuedThread(Processor);
+    UnlockProcessor(Processor);
+    if Thread <> nil then
+      PlaceReadyThread(Thread);
+    LowerPriorityLevel(PreviousLevel);
+  until Thread = nil;
+  { The timed waits begun there end here instead. }
+  PreviousLevel := AcquireDispatcherLock;
+  while not ListIsEmpty(Processor^.SleepQueue) do
+  begin
+    Thread := ThreadFromTimerLink(Processor^.SleepQueue.Next);
+    RemoveFromSleepQueue(Thread);
+    InsertIntoSleepQueue(Thread);
+  end;
+  ReleaseDispatcherLock(PreviousLevel);
+  { And the timers. }
+  MoveTimersHere(Processor);
+  { Until it runs its idle thread (a thread left in a system call with
+    interrupts off a moment longer). }
+  Deadline := DeadlineAfterMilliseconds(1000);
+  while (Processor^.RunningThread <> Processor^.IdleThread) and (ClockNanoseconds < Deadline) do
+    SleepMilliseconds(1);
+  AtomicStore(OfflineChangeBusy, 0);
   Result := ErrorNone;
 end;
 

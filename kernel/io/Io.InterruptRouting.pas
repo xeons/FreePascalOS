@@ -136,7 +136,8 @@ begin
     Inc(Steps);
   { Not the boot processor while there are others, nor an isolated one
     (Kernel.ProcessorIsolation). }
-  until ((LastTargetIndex <> 0) and Result^.IsOnline and not ProcessorIsIsolated(LastTargetIndex)) or
+  until ((LastTargetIndex <> 0) and Result^.IsOnline and not Result^.SchedulingOffline and
+         not ProcessorIsIsolated(LastTargetIndex)) or
     (Steps > ProcessorTotal);
   if not Result^.IsOnline or ProcessorIsIsolated(Result^.Index) then
     Result := ProcessorByIndex(0);

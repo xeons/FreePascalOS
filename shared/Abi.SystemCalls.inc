@@ -1398,8 +1398,14 @@ const
   { (BufferAddress, Capacity): the named groups, one TAbiSchedulingGroup
     each; returns how many there are. }
   CallListSchedulingGroups = 311;
+  { (ProcessorIndex, Online): takes a processor out of scheduling (0) or
+    puts it back (1): its threads, timed waits and timers move to the
+    others, no new device interrupt goes there; it idles until brought
+    back. Root only. ErrorInvalidArgument for the boot processor or the
+    last one taking threads, ErrorBusy while another change runs. }
+  CallSetProcessorOnline = 312;
 
-  CallCount = 312;
+  CallCount = 313;
 
   SchedulingPolicyNormal = 0;
   SchedulingPolicyFirstInFirstOut = 1;
@@ -2580,7 +2586,7 @@ type
     CoreType: LongWord;
     { Its speed against the fastest processor, which has 1024. }
     Capacity: LongWord;
-    { 1 if it runs. }
+    { 1 if it runs threads (0: not started, or taken offline). }
     Online: LongWord;
     { How many hardware threads its core has. }
     ThreadsInCore: LongWord;

@@ -62,6 +62,9 @@ function SetProcessAffinity(ProcessId: QWord; const Mask: TProcessorMask): Int64
 function GetProcessorTopology: TProcessorTopologyArray;
 function GetNumaNodes: TNumaNodeArray;
 function GetProcessorUsages: TProcessorUsageArray;
+{ Takes processor Index out of scheduling, or puts it back (root). 0 or
+  minus an Abi error. }
+function SetProcessorOnline(Index: LongWord; Online: Boolean): Int64;
 
 { The power profile (PowerProfile*), or minus an Abi error; setting it
   is for root. Names: "performance", "balanced", "power-saver". }
@@ -142,6 +145,11 @@ begin
   if Count > AbiMaximumNumaNodes then
     Count := AbiMaximumNumaNodes;
   SetLength(Result, Count);
+end;
+
+function SetProcessorOnline(Index: LongWord; Online: Boolean): Int64;
+begin
+  Result := SystemCall(CallSetProcessorOnline, Index, Ord(Online), 0, 0, 0, 0);
 end;
 
 function GetPowerProfile: Int64;

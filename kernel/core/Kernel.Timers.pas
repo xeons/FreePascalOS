@@ -79,6 +79,9 @@ procedure SetTimer(var Timer: TTimer; Milliseconds: QWord; var Call: TDeferredCa
 procedure SetTimerAt(var Timer: TTimer; DueTime: QWord; var Call: TDeferredCall);
 { Returns True if the timer was set (and now is not). }
 function CancelTimer(var Timer: TTimer): Boolean;
+{ Every timer set on Source moves to the calling processor's queue
+  (Source is taken offline). Interrupts are disabled meanwhile. }
+procedure MoveTimersHere(Source: PProcessor);
 
 { Called by the executing processor's clock interrupt: queues the calls
   of its timers due by Now. }
@@ -184,6 +187,42 @@ begin
   ReleaseSpinLockAtCurrentLevel(TimerChangeLock);
   { Interrupts are still off: this processor is the one to ask. }
   RequestClockInterruptBy(DueTime);
+  RestoreInterrupts(WereEnabled);
+end;
+
+procedure MoveTimersHere(Source: PProcessor);
+var
+  WereEnabled: Boolean;
+  Target: PProcessor;
+  Timer: PTimer;
+  Entry: PListEntry;
+begin
+  WereEnabled := SaveAndDisableInterrupts;
+  Target := CurrentProcessor;
+  if Target = Source then
+  begin
+    RestoreInterrupts(WereEnabled);
+    Exit;
+  end;
+  AcquireSpinLockAtCurrentLevel(TimerChangeLock);
+  AcquireSpinLockAtCurrentLevel(Source^.TimerQueueLock);
+  AcquireSpinLockAtCurrentLevel(Target^.TimerQueueLock);
+  while not ListIsEmpty(Source^.TimerQueue) do
+  begin
+    Timer := TimerOfLink(Source^.TimerQueue.Next);
+    RemoveListEntry(@Timer^.Link);
+    Entry := Target^.TimerQueue.Next;
+    while (Entry <> @Target^.TimerQueue) and (TimerOfLink(Entry)^.DueTime <= Timer^.DueTime) do
+      Entry := Entry^.Next;
+    InsertBefore(Entry, @Timer^.Link);
+    Timer^.Processor := Target;
+  end;
+  UpdateNextDueTimeLocked(Source);
+  UpdateNextDueTimeLocked(Target);
+  ReleaseSpinLockAtCurrentLevel(Target^.TimerQueueLock);
+  ReleaseSpinLockAtCurrentLevel(Source^.TimerQueueLock);
+  ReleaseSpinLockAtCurrentLevel(TimerChangeLock);
+  RequestClockInterruptBy(Target^.NextTimerDueTime);
   RestoreInterrupts(WereEnabled);
 end;
 

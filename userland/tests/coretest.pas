@@ -150,7 +150,7 @@ const
 
   { Commands run in order in WorkDirectory; later ones may rely on files
     made by earlier ones. }
-  CommandTests: array[0..474] of TCommandTest = (
+  CommandTests: array[0..475] of TCommandTest = (
     { --- the shell -------------------------------------------------- }
     (Command: 'echo hello world'; ExpectedOutput: 'hello world'#10; ExpectedStatus: 0),
     (Command: 'echo -n no line end'; ExpectedOutput: 'no line end'; ExpectedStatus: 0),
@@ -515,6 +515,8 @@ const
     { The processors' layout (lscpu, CallGetProcessorTopology) on the
       four-processor test machine, and an affinity list naming processors
       past 64 (CallSetAffinitySet: only those online count). }
+    { Taking a processor offline and back (chcpu, CallSetProcessorOnline). }
+    (Command: 'chcpu -d 3; lscpu | grep "^On-line" | tr -s " "; chcpu -e 3; lscpu | grep "^On-line" | tr -s " "; chcpu -d 0; echo $?'; ExpectedOutput: 'processor 3 disabled'#10'On-line processors: 0-2'#10'processor 3 enabled'#10'On-line processors: 0-3'#10'chcpu: processor 0: Invalid argument'#10'1'#10; ExpectedStatus: 0),
     { The power profile (CallSetPowerProfile, root): set, read back,
       kept in the settings, put back. }
     (Command: 'powerstat --profile power-saver; powerstat --profile; settings get -s Power/Profile; powerstat --profile balanced; settings delete -s Power; powerstat --profile turbo 2>/dev/null; echo $?'; ExpectedOutput: 'power profile: power-saver'#10'power profile: power-saver'#10'power-saver'#10'power profile: balanced'#10'2'#10; ExpectedStatus: 0),

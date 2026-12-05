@@ -648,6 +648,110 @@ begin
   KernelSetAffinity(0, High(QWord));
 end;
 
+{ --- Taking a processor offline --- }
+
+var
+  SleeperDone: LongInt = 0;
+  SleeperLate: Int64 = 0;
+  OfflineStop: LongInt = 0;
+
+{ Sleeps 500 ms on the processor it was started on (to be taken offline
+  meanwhile), noting how late it woke. }
+function OfflineSleeper(Argument: Pointer): LongInt;
+var
+  Started: QWord;
+begin
+  Started := UptimeNanoseconds;
+  SleepMilliseconds(500);
+  SleeperLate := Int64(UptimeNanoseconds - Started) div 1000000 - 500;
+  InterlockedExchange(SleeperDone, 1);
+  Result := 0;
+end;
+
+function OfflineSpinner(Argument: Pointer): LongInt;
+begin
+  while InterlockedCompareExchange(OfflineStop, 0, 0) = 0 do
+    ;
+  Result := 0;
+end;
+
+procedure TestOffline;
+var
+  Topology: TProcessorTopologyArray;
+  Target: Integer;
+  Pinned, Ran: TProcessorMask;
+  Sleeper: Int64;
+  Spinners: array[0..5] of Int64;
+  Index, Round, Waited: Integer;
+  ExitCode: LongInt;
+begin
+  Topology := GetProcessorTopology;
+  Target := High(Topology);
+  if (Target < 2) or (Topology[Target].Isolated <> 0) then
+  begin
+    Note('too few processors to take one offline: nothing to check');
+    Exit;
+  end;
+  Check('the boot processor stays', SetProcessorOnline(0, False) = -ErrorInvalidArgument);
+  { A thread asleep on the processor, its wait begun there. }
+  ClearProcessorMask(Pinned);
+  IncludeInMask(Pinned, Target);
+  SetProcessAffinity(0, Pinned);
+  SleeperDone := 0;
+  Sleeper := CreateThread(@OfflineSleeper, nil);
+  SleepMilliseconds(100);
+  KernelSetAffinity(0, High(QWord));
+  Check(Format('processor %d is taken offline', [Target]), SetProcessorOnline(Target, False) = 0);
+  Topology := GetProcessorTopology;
+  Check('the layout says it takes no threads', Topology[Target].Online = 0);
+  Waited := 0;
+  while (InterlockedCompareExchange(SleeperDone, 0, 0) = 0) and (Waited < 3000) do
+  begin
+    SleepMilliseconds(10);
+    Inc(Waited, 10);
+  end;
+  Note(Format('a sleep begun on the processor taken offline ended %d ms late', [SleeperLate]));
+  Check('a timed wait begun there still ends on time', (SleeperDone = 1) and (SleeperLate < 200));
+  if Sleeper >= 0 then
+  begin
+    WaitForThread(Sleeper, 10000, ExitCode);
+    CloseThreadHandle(Sleeper);
+  end;
+  { Busy threads keep off it. }
+  ClearProcessorMask(Ran);
+  OfflineStop := 0;
+  for Index := 0 to High(Spinners) do
+    Spinners[Index] := CreateThread(@OfflineSpinner, nil);
+  for Round := 1 to 6 do
+  begin
+    SleepMilliseconds(50);
+    NoteWhereThreadsRan(Ran);
+  end;
+  InterlockedExchange(OfflineStop, 1);
+  for Index := 0 to High(Spinners) do
+    if Spinners[Index] >= 0 then
+    begin
+      WaitForThread(Spinners[Index], 10000, ExitCode);
+      CloseThreadHandle(Spinners[Index]);
+    end;
+  Check('no thread ran on the offline processor', not MaskHas(Ran, Target));
+  Check('it comes back', SetProcessorOnline(Target, True) = 0);
+  SetProcessAffinity(0, Pinned);
+  ClearProcessorMask(Ran);
+  OfflineStop := 0;
+  Spinners[0] := CreateThread(@OfflineSpinner, nil);
+  SleepMilliseconds(100);
+  NoteWhereThreadsRan(Ran);
+  InterlockedExchange(OfflineStop, 1);
+  if Spinners[0] >= 0 then
+  begin
+    WaitForThread(Spinners[0], 10000, ExitCode);
+    CloseThreadHandle(Spinners[0]);
+  end;
+  Check('back online, it runs threads again', MaskHas(Ran, Target));
+  KernelSetAffinity(0, High(QWord));
+end;
+
 { --- Every processor: wake-ups crossing processors --- }
 
 var
@@ -883,6 +987,7 @@ begin
     TestTimerSlack;
     TestGroupCap;
     TestIsolation;
+    TestOffline;
   end;
   TestCrossProcessorStress;
   TestContendedUserLock;
