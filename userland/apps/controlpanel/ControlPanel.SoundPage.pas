@@ -83,7 +83,7 @@ uses
   Sys.SystemSettings,
   Windowing.Connection,
   Controls.MessageBoxes,
-  ControlPanel.Administrator,
+  SystemPanels.Administrator,
   ControlPanel.Report;
 
 const

@@ -75,7 +75,7 @@ uses
   Controls.MessageBoxes,
   Util.Accounts,
   Util.AccountChanges,
-  ControlPanel.Administrator,
+  SystemPanels.Administrator,
   ControlPanel.UserDialogs,
   ControlPanel.Report;
 

@@ -40,6 +40,9 @@
 #                  libsystem <- libjavascript (the ECMAScript engine; js)
 #                  libsystem <- libwasm (the WebAssembly engine; libweb's WebAssembly object)
 #                  libwindowing, libimage <- libcontrols (controls and dialogs)
+#                  libcontrols, libcoreutils <- libsystempanels (the processors'
+#                  layout, scheduling groups, affinity and real-time dialogs,
+#                  changes as an administrator; Control Panel, task manager)
 #                  libsystem <- libcss (the style engine; cssdump, libweb)
 #                  libsystem <- libjson (JSON reading and writing; jsonformat)
 #                  libcryptography, libjson <- liblogging (the log's journals,
@@ -121,6 +124,7 @@ DRAWING_LIBRARY_OBJECTS := $(USER_BUILD_DIRECTORY)/drawing
 FONT_LIBRARY_OBJECTS := $(USER_BUILD_DIRECTORY)/font
 WINDOWING_LIBRARY_OBJECTS := $(USER_BUILD_DIRECTORY)/windowing
 CONTROLS_LIBRARY_OBJECTS := $(USER_BUILD_DIRECTORY)/controls
+SYSTEM_PANELS_LIBRARY_OBJECTS := $(USER_BUILD_DIRECTORY)/systempanels
 CONFIGURATION_LIBRARY_OBJECTS := $(USER_BUILD_DIRECTORY)/configuration
 TLS_LIBRARY_OBJECTS := $(USER_BUILD_DIRECTORY)/tls
 IMAGE_LIBRARY_OBJECTS := $(USER_BUILD_DIRECTORY)/image
@@ -151,6 +155,7 @@ DRAWING_LIBRARY := $(USER_LIBRARY_OUTPUT)/libdrawing.so
 FONT_LIBRARY := $(USER_LIBRARY_OUTPUT)/libfont.so
 WINDOWING_LIBRARY := $(USER_LIBRARY_OUTPUT)/libwindowing.so
 CONTROLS_LIBRARY := $(USER_LIBRARY_OUTPUT)/libcontrols.so
+SYSTEM_PANELS_LIBRARY := $(USER_LIBRARY_OUTPUT)/libsystempanels.so
 CONFIGURATION_LIBRARY := $(USER_LIBRARY_OUTPUT)/libconfiguration.so
 TLS_LIBRARY := $(USER_LIBRARY_OUTPUT)/libtls.so
 IMAGE_LIBRARY := $(USER_LIBRARY_OUTPUT)/libimage.so
@@ -262,7 +267,7 @@ ICONS_STAMP := $(ICON_OUTPUT)/.drawn
 
 .SECONDEXPANSION:
 
-userland: $(SYSTEM_LIBRARY) $(CRYPTO_LIBRARY) $(CORE_LIBRARY) $(AUDIO_LIBRARY) $(DRAWING_LIBRARY) $(FONT_LIBRARY) $(WINDOWING_LIBRARY) $(CONTROLS_LIBRARY) $(AV1_LIBRARY) \
+userland: $(SYSTEM_LIBRARY) $(CRYPTO_LIBRARY) $(CORE_LIBRARY) $(AUDIO_LIBRARY) $(DRAWING_LIBRARY) $(FONT_LIBRARY) $(WINDOWING_LIBRARY) $(CONTROLS_LIBRARY) $(SYSTEM_PANELS_LIBRARY) $(AV1_LIBRARY) \
 	$(CONFIGURATION_LIBRARY) $(TLS_LIBRARY) $(SSH_LIBRARY) $(QUIC_LIBRARY) $(HTTP_LIBRARY) $(CSS_LIBRARY) $(JSON_LIBRARY) $(LOGGING_LIBRARY) $(SVG_LIBRARY) $(WEB_LIBRARY) $(WEBIPC_LIBRARY) $(WEBVIEW_LIBRARY) $(JAVASCRIPT_LIBRARY) $(IMAGE_LIBRARY) $(COMPRESSION_LIBRARY) $(ARCHIVE_LIBRARY) $(XML_LIBRARY) $(PLUGIN_LIBRARY) $(TLSTEST_LIBRARY) $(DYNTLS_LIBRARY) $(STATICTLS_LIBRARY) $(DYNPASCAL_LIBRARY) $(MEDIA_LIBRARY) $(VIDEO_LIBRARY) $(WASM_LIBRARY) $(USER_PROGRAMS) $(SYSTEM_FONTS_STAMP) \
 	$(OUTLINE_FONTS_STAMP) $(ICONS_STAMP) $(APP_FOLDERS)
 
@@ -636,6 +641,21 @@ $(CONTROLS_LIBRARY): $(WINDOWING_LIBRARY) $(IMAGE_LIBRARY) $(wildcard userland/l
 		$(CONTROLS_LIBRARY_OBJECTS)/*.o -L$(USER_LIBRARY_OUTPUT) -lwindowing -lconfiguration -lfont -limage \
 		-lcompression -ldrawing -lsystem
 
+# libsystempanels: what the Control Panel and the task manager share - the
+# processors' layout and its drawing, scheduling groups, the affinity and
+# real-time dialogs, changes made as an administrator.
+$(SYSTEM_PANELS_LIBRARY): $(CONTROLS_LIBRARY) $(CORE_LIBRARY) $(wildcard userland/lib/systempanels/*.pas)
+	@rm -rf $(SYSTEM_PANELS_LIBRARY_OBJECTS)
+	@mkdir -p $(SYSTEM_PANELS_LIBRARY_OBJECTS)
+	$(TARGET_FPC) $(USER_FLAGS) -Fu$(RTL_USER_DIRECTORY) -Fu$(SYSTEM_LIBRARY_OBJECTS) -Fu$(CRYPTO_LIBRARY_OBJECTS) \
+		-Fu$(CORE_LIBRARY_OBJECTS) -Fu$(DRAWING_LIBRARY_OBJECTS) -Fu$(FONT_LIBRARY_OBJECTS) \
+		-Fu$(CONFIGURATION_LIBRARY_OBJECTS) -Fu$(WINDOWING_LIBRARY_OBJECTS) -Fu$(COMPRESSION_LIBRARY_OBJECTS) \
+		-Fu$(IMAGE_LIBRARY_OBJECTS) -Fu$(CONTROLS_LIBRARY_OBJECTS) -Fuuserland/lib/systempanels \
+		-FU$(SYSTEM_PANELS_LIBRARY_OBJECTS) userland/lib/systempanels/SystemPanels.Contents.pas
+	$(LD) -shared $(USER_LIBRARY_LINK_FLAGS) -soname libsystempanels.so -o $@ \
+		$(SYSTEM_PANELS_LIBRARY_OBJECTS)/*.o -L$(USER_LIBRARY_OUTPUT) -lcontrols -lwindowing -lconfiguration -lfont \
+		-limage -lcompression -ldrawing -lcoreutils -lcryptography -lsystem
+
 $(SYSTEM_FONTS_STAMP):
 	@test -f $(TERMINUS_LICENSE) || { echo "The Terminus licence is needed in $(TERMINUS_LICENSE) (set TERMINUS_LICENSE)"; exit 1; }
 	@mkdir -p $(SYSTEM_FONT_DIRECTORY)
@@ -719,7 +739,7 @@ $(USER_PROGRAM_OUTPUT)/sqlitetest: EXTRA_PROGRAM_UNITS := -Fu$(FPC_PACKAGE_SOURC
 $(USER_PROGRAM_OUTPUT)/threadtest: EXTRA_PROGRAM_LIBRARIES := -ltlstest
 $(USER_PROGRAM_OUTPUT)/threadtest: $(TLSTEST_LIBRARY)
 GRAPHICAL_PROGRAMS := $(addprefix $(USER_PROGRAM_OUTPUT)/,drawtest displayserver displayscale displaymode mousesettings keyboardsettings wintest ownertest sessionmanager sysinfo hangtest) \
-	$(addprefix $(APP_PROGRAM_OUTPUT)/,controlsdemo controlstour dialogtour notepad terminal taskmanager calculator imageviewer paint)
+	$(addprefix $(APP_PROGRAM_OUTPUT)/,controlsdemo controlstour dialogtour notepad terminal calculator imageviewer paint)
 $(GRAPHICAL_PROGRAMS): EXTRA_PROGRAM_LIBRARIES := -lcontrols -lwindowing -lconfiguration -lfont -limage -lcompression \
 	-ldrawing
 $(GRAPHICAL_PROGRAMS): EXTRA_PROGRAM_UNITS := -Fu$(DRAWING_LIBRARY_OBJECTS) -Fu$(FONT_LIBRARY_OBJECTS) \
@@ -736,13 +756,23 @@ $(LOG_VIEWER_PROGRAMS): EXTRA_PROGRAM_UNITS := -Fu$(LOGGING_LIBRARY_OBJECTS) -Fu
 	-Fu$(IMAGE_LIBRARY_OBJECTS)
 $(LOG_VIEWER_PROGRAMS): $(CONTROLS_LIBRARY) $(LOGGING_LIBRARY)
 # Graphical programs that set the sound outputs too.
-GRAPHICAL_SOUND_PROGRAMS := $(addprefix $(USER_PROGRAM_OUTPUT)/,desktop) $(addprefix $(APP_PROGRAM_OUTPUT)/,controlpanel volumecontrol)
+GRAPHICAL_SOUND_PROGRAMS := $(addprefix $(USER_PROGRAM_OUTPUT)/,desktop) $(addprefix $(APP_PROGRAM_OUTPUT)/,volumecontrol)
 $(GRAPHICAL_SOUND_PROGRAMS): EXTRA_PROGRAM_LIBRARIES := -lcontrols -lwindowing -lconfiguration -lfont -limage \
 	-lcompression -ldrawing -laudio
 $(GRAPHICAL_SOUND_PROGRAMS): EXTRA_PROGRAM_UNITS := -Fu$(DRAWING_LIBRARY_OBJECTS) -Fu$(FONT_LIBRARY_OBJECTS) \
 	-Fu$(CONFIGURATION_LIBRARY_OBJECTS) -Fu$(WINDOWING_LIBRARY_OBJECTS) -Fu$(CONTROLS_LIBRARY_OBJECTS) \
 	-Fu$(COMPRESSION_LIBRARY_OBJECTS) -Fu$(IMAGE_LIBRARY_OBJECTS) -Fu$(AUDIO_LIBRARY_OBJECTS)
 $(GRAPHICAL_SOUND_PROGRAMS): $(CONTROLS_LIBRARY) $(AUDIO_LIBRARY)
+# The Control Panel and the task manager share libsystempanels (the
+# Control Panel sets the sound outputs too).
+SYSTEM_PANEL_PROGRAMS := $(addprefix $(APP_PROGRAM_OUTPUT)/,controlpanel taskmanager)
+$(SYSTEM_PANEL_PROGRAMS): EXTRA_PROGRAM_LIBRARIES := -lsystempanels -lcontrols -lwindowing -lconfiguration -lfont \
+	-limage -lcompression -ldrawing -laudio
+$(SYSTEM_PANEL_PROGRAMS): EXTRA_PROGRAM_UNITS := -Fu$(DRAWING_LIBRARY_OBJECTS) -Fu$(FONT_LIBRARY_OBJECTS) \
+	-Fu$(CONFIGURATION_LIBRARY_OBJECTS) -Fu$(WINDOWING_LIBRARY_OBJECTS) -Fu$(CONTROLS_LIBRARY_OBJECTS) \
+	-Fu$(COMPRESSION_LIBRARY_OBJECTS) -Fu$(IMAGE_LIBRARY_OBJECTS) -Fu$(AUDIO_LIBRARY_OBJECTS) \
+	-Fu$(SYSTEM_PANELS_LIBRARY_OBJECTS)
+$(SYSTEM_PANEL_PROGRAMS): $(SYSTEM_PANELS_LIBRARY) $(AUDIO_LIBRARY)
 # The network service reads its configuration from the settings; powerstat
 # keeps the power profile there.
 SETTINGS_PROGRAMS := $(addprefix $(USER_PROGRAM_OUTPUT)/,settings settingstest network networktest timesync appearance powerstat)

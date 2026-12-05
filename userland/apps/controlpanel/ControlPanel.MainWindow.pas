@@ -106,6 +106,8 @@ uses
   ControlPanel.LockPage,
   ControlPanel.AppearancePage,
   ControlPanel.BackgroundPage,
+  ControlPanel.PowerPage,
+  ControlPanel.ProcessorsPage,
   ControlPanel.Report;
 
 const
@@ -149,6 +151,8 @@ begin
   AddPage(TLockPage.CreatePage(Root, Self, 'Screen Lock'));
   AddPage(TAppearancePage.CreatePage(Root, Self, 'Appearance'));
   AddPage(TBackgroundPage.CreatePage(Root, Self, 'Desktop background'));
+  AddPage(TPowerPage.CreatePage(Root, Self, 'Power'));
+  AddPage(TProcessorsPage.CreatePage(Root, Self, 'Processors'));
   FPageList.OnChange := @PageChosen;
   ButtonTop := WindowHeight - DialogMargin - DialogButtonHeight;
   ButtonLeft := WindowWidth - DialogMargin - 3 * DialogButtonWidth - 2 * DialogButtonGap;

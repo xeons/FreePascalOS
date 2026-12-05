@@ -85,7 +85,7 @@ uses
   Controls.ColorDialog,
   Drawing.Colors,
   Windowing.Accents,
-  ControlPanel.Administrator,
+  SystemPanels.Administrator,
   ControlPanel.Report;
 
 const

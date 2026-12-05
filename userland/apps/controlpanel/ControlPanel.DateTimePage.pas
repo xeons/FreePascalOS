@@ -25,7 +25,7 @@
   down) follow the clock until one is edited; what they show is a local
   time of the zone chosen above. Both changes are
   root's: applying sends them to the system settings service as an
-  administrator (ControlPanel.Administrator asks for the password once).
+  administrator (SystemPanels.Administrator asks for the password once).
 }
 unit ControlPanel.DateTimePage;
 
@@ -83,7 +83,7 @@ uses
   Sys.SystemSettings,
   Windowing.Connection,
   Controls.MessageBoxes,
-  ControlPanel.Administrator,
+  SystemPanels.Administrator,
   ControlPanel.Report;
 
 const

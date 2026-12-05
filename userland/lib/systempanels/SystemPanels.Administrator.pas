@@ -14,21 +14,27 @@
 
   You should have received a copy of the GNU General Public License
   along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+  As an additional permission under section 7 of the GNU General Public
+  License, version 3, this file is covered by the FreePascalOS Platform
+  Linking Exception, version 1.0: independent applications targeting
+  FreePascalOS may link with it under terms of their choice. See the
+  LICENSE.exception file for the exact terms.
 }
 
 {
-  Making the changes only root may make, from a Control Panel run by
-  anyone: they go to the system settings service (Sys.SystemSettings),
-  which runs as root and decides who may.
+  Making the changes only root may make, from a program run by anyone
+  (the Control Panel, the task manager): they go to the system settings
+  service (Sys.SystemSettings), which runs as root and decides who may.
 
   Root asks without a password. Anyone else is asked once for an
   administrator's password (root's, or their own if they are in
-  "wheel"), which goes with every request after it until the Control
-  Panel ends, so a change of time zone and a new user do not ask twice;
+  "wheel"), which goes with every request after it until the program
+  ends, so a change of time zone and a new user do not ask twice;
   a wrong one is asked for again (three times at most). The password is
   kept in the program's memory only, and never written anywhere.
 }
-unit ControlPanel.Administrator;
+unit SystemPanels.Administrator;
 
 {$mode objfpc}
 {$H+}
@@ -59,8 +65,8 @@ uses
   Abi.SystemCalls,
   Sys.Errors,
   Util.Accounts,
-  ControlPanel.PasswordDialog,
-  ControlPanel.Report;
+  SystemPanels.PasswordDialog,
+  SystemPanels.Report;
 
 const
   MaximumQuestions = 3;

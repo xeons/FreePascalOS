@@ -82,6 +82,10 @@ begin
     Result := 'action-lock'
   else if PageName = 'background' then
     Result := 'file-image'
+  else if PageName = 'power' then
+    Result := 'status-ac-power'
+  else if PageName = 'processors' then
+    Result := 'device-processor'
   else
     Result := 'app-control-panel';
 end;

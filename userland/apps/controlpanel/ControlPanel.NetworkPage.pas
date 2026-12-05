@@ -141,7 +141,7 @@ uses
   Configuration.Settings,
   Configuration.Locations,
   Controls.MessageBoxes,
-  ControlPanel.Administrator,
+  SystemPanels.Administrator,
   ControlPanel.Report;
 
 const

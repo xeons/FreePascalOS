@@ -15,7 +15,7 @@
 # along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 """Hardware: printer, scanner, camera, webcam, audio device, keyboard,
-mouse and display."""
+mouse, display and processor."""
 
 import math
 
@@ -173,3 +173,29 @@ def draw_mouse(pen):
 @icon('device-display', 'Display')
 def draw_display(pen):
     monitor(pen, 5.0, 36.0, 34.0, 25.0, 4.0)
+
+
+@icon('device-processor', 'Processor')
+def draw_processor(pen):
+    ctx = pen.ctx
+    pins = 5 if not pen.small else 3
+    left, top, size = 9.0, 9.0, 30.0
+    # The pins along every side, then the package over them.
+    step = size / (pins + 1)
+    for index in range(1, pins + 1):
+        offset = left + index * step
+        for x, y, w, h in ((offset - 1.3, top - 5.0, 2.6, 6.0), (offset - 1.3, top + size - 1.0, 2.6, 6.0),
+                           (left - 5.0, offset - 1.3, 6.0, 2.6), (left + size - 1.0, offset - 1.3, 6.0, 2.6)):
+            pen.shape(rect_path(x, y, w, h, 0.6), pen.linear(x, y, x + w, y + h, [(0, '#f3d27a'), (1, '#b8902e')]),
+                      '#7a5c14', pen.thin)
+    pen.shape(rect_path(left, top, size, size, 3.0),
+              pen.linear(left, top, left + size, top + size, [(0, '#4a5262'), (1, '#20242c')]), '#11141a')
+    # The die: a silver square with a sheen, and its marking.
+    inner = 8.0 if not pen.small else 7.0
+    die = rect_path(left + inner, top + inner, size - 2 * inner, size - 2 * inner, 1.6)
+    pen.shape(die, pen.linear(left + inner, top + inner, left + size - inner, top + size - inner,
+                              [(0, SILVER_TOP), (0.5, SILVER), (1, SILVER_SIDE)]), SILVER_OUTLINE, pen.thin)
+    pen.gloss(die, top + inner, top + size / 2, 0.4)
+    if not pen.small:
+        pen.shape(circle_path(left + 4.0, top + 4.0, 1.2), '#8a93a2', None)
+

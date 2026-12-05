@@ -39,13 +39,19 @@
     background what is behind the desktop's icons: the drawn design, a
                picture (fill, fit, stretch, tile, centre), a solid
                colour or a slideshow of a folder's pictures
+    power      the power profile, the batteries, how the processors'
+               clocks are driven and (an administrator's) their range
+    processors the processors' layout (packages, cores, threads, kinds
+               of core, caches, memory nodes), taking one offline, the
+               scheduling groups, isolated processors and the real-time
+               limit of the next boots
 
   PAGE opens that page first. The display, mouse and keyboard settings
   go to the display server; the mouse's and keyboard's are kept in the
   user's settings, the display's in the system's. The time zone, the
   clock, the volumes, the network's settings and the accounts are
   changed by the system settings service, which asks for an
-  administrator's password where it must (ControlPanel.Administrator).
+  administrator's password where it must (SystemPanels.Administrator).
   Units in userland/apps/controlpanel.
 
   Prints what happens, a line each:
@@ -72,6 +78,14 @@
     user-added NAME, user-removed NAME, password-changed NAME,
     user-changed NAME      an account was changed
     refused CODE ERROR     the system settings service refused a request
+    processors N packages P cores C online O isolated I
+                           the Processors page read the layout
+    group NAME WEIGHT QUOTA MEMBERS
+                           a scheduling group, when the groups change
+    applied power-profile NAME, applied performance-limits MIN MAX,
+    applied processor N online|offline, applied isolcpus LIST,
+    applied realtimelimit PERCENT
+                           a Power or Processors change was made
     scale P                the window's scale is now P percent
     closed / cancelled     the window was closed (OK or its close
                            button), or Cancel was pressed
