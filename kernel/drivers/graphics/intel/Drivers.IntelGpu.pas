@@ -118,6 +118,7 @@ uses
   Drivers.IntelGtStart,
   Drivers.IntelVmBindings,
   Drivers.IntelModeset,
+  Drivers.IntelSuspend,
   Drivers.IntelDmc;
 
 const
@@ -319,6 +320,8 @@ begin
   Operations.DirtyFramebuffer := @IntelDirtyFramebuffer;
   Operations.CommitLatched := @IntelCommitLatched;
   Operations.OpenFile := @OpenIntelFile;
+  Operations.Suspend := @SuspendIntelGpu;
+  Operations.Resume := @ResumeIntelGpu;
   Operations.CloseFile := @CloseIntelFile;
   PrepareIntelIoctls;
   Operations.Ioctls := @IntelIoctlTable[0];

@@ -88,6 +88,8 @@ procedure EnableIntelVideoInterrupts(Gpu: PIntelGpu; Bits: LongWord; Video0, Vid
   none), all masked; then which are unmasked. }
 procedure SetIntelPmInterrupts(Gpu: PIntelGpu; Bits: LongWord);
 procedure SetIntelPmInterruptMask(Gpu: PIntelGpu; Unmasked: LongWord);
+{ The display's interrupts on again as at start (after waking). }
+procedure ReenableIntelInterrupts(Gpu: PIntelGpu);
 { Everything off (before the device is given up or suspended). }
 procedure QuietIntelInterrupts(Gpu: PIntelGpu);
 
@@ -337,6 +339,21 @@ end;
 procedure SetIntelPmInterruptMask(Gpu: PIntelGpu; Unmasked: LongWord);
 begin
   IntelWrite32(Gpu^.Mmio, Gen11GpmInterruptMask, ((not Unmasked) and $FFFF) shl 16);
+end;
+
+procedure ReenableIntelInterrupts(Gpu: PIntelGpu);
+var
+  Pipe: LongInt;
+begin
+  if not Gpu^.InterruptsConnected then
+    Exit;
+  for Pipe := 0 to MaximumIntelPipes - 1 do
+  begin
+    WritePipeMask(Gpu, Pipe);
+    IntelWrite32(Gpu^.Mmio, PipeInterruptRegister(PipeInterruptEnable, Pipe), PipeEnabledEvents);
+  end;
+  IntelWrite32(Gpu^.Mmio, DisplayInterruptControl, DisplayInterruptEnable);
+  IntelWrite32(Gpu^.Mmio, Gen11GraphicsMasterInterrupt, Gen11MasterInterruptEnable);
 end;
 
 function ConnectIntelInterrupts(Gpu: PIntelGpu; PipeEvents: TIntelPipeEventRoutine;

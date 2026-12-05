@@ -85,6 +85,11 @@ procedure MarkIntelGtBusy(Gpu: PIntelGpu);
 { The GT worker's round: PM interrupts (frequency steps), the power
   profile, parking an idle GT. }
 procedure RunIntelGtPowerHousekeeping(Gpu: PIntelGpu);
+{ Suspend to RAM: the GT parked whatever it holds; and after waking,
+  RC6 and RPS programmed again (the caller holds forcewake, which becomes
+  the awake GT's). }
+procedure SuspendIntelGtPower(Gpu: PIntelGpu);
+procedure ResumeIntelGtPower(Gpu: PIntelGpu);
 { A GT register read with its forcewake domains held for the read. }
 function ReadIntelGtRegister(Gpu: PIntelGpu; Offset: LongWord): LongWord;
 { The GT's frequencies in MHz (actual, requested, soft limits, RP0, RPn)
@@ -519,6 +524,44 @@ begin
     ReleaseIntelForcewake(Gpu);
     Awake := False;
   end;
+  ReleaseMutex(PowerLock);
+end;
+
+procedure SuspendIntelGtPower(Gpu: PIntelGpu);
+begin
+  if not GtPowerReady then
+    Exit;
+  AcquireMutex(PowerLock);
+  if Awake then
+  begin
+    ParkRps(Gpu);
+    ParkRc6(Gpu);
+    ReleaseIntelForcewake(Gpu);
+    Awake := False;
+  end;
+  BootHeld := False;
+  ReleaseMutex(PowerLock);
+end;
+
+procedure ResumeIntelGtPower(Gpu: PIntelGpu);
+begin
+  if not GtPowerReady then
+  begin
+    ReleaseIntelForcewake(Gpu);
+    Exit;
+  end;
+  AcquireMutex(PowerLock);
+  if Rc6Enabled then
+    EnableRc6(Gpu);
+  if RpsEnabled then
+  begin
+    RpsEnabled := False;
+    EnableRps(Gpu);
+  end;
+  Awake := True;
+  LastBusy := ClockNanoseconds;
+  UnparkRc6(Gpu);
+  UnparkRps(Gpu);
   ReleaseMutex(PowerLock);
 end;
 
