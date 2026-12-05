@@ -160,13 +160,22 @@ begin
     ApplyEngineWorkarounds(Gpu, Engine);
   end;
   EnableIntelRenderInterrupts(Gpu, GtRenderUserInterrupt or GtContextSwitchInterrupt);
+  if Gpu^.VideoEnginesAllowed then
+    EnableIntelVideoInterrupts(Gpu, GtRenderUserInterrupt or GtContextSwitchInterrupt,
+      Gpu^.Engines[IntelEngineVideo0Index].Started, Gpu^.Engines[IntelEngineVideo2Index].Started,
+      Gpu^.Engines[IntelEngineVideoEnhancementIndex].Started)
+  else
+    Log(nil, 'intel.video=off: the video engines are not started');
   for Index := 0 to MaximumIntelEngines - 1 do
   begin
     Engine := @Gpu^.Engines[Index];
     if not Engine^.Started then
       Continue;
     if not TestIntelEngineStoreDword(Gpu, Engine, Ppgtt) then
-      Engine^.Started := False
+    begin
+      Engine^.Started := False;
+      Engine^.Failed := True;
+    end
     else if Gpu^.DefaultImageAllowed then
       RecordIntelDefaultImage(Gpu, Engine);
   end;
@@ -182,7 +191,10 @@ begin
     if StartIntelScheduler(Gpu, Engine) then
       Gpu^.GtStarted := True
     else
+    begin
       Engine^.Started := False;
+      Engine^.Failed := True;
+    end;
   end;
   DereferencePpgtt(Ppgtt);
   StartIntelGtPower(Gpu);

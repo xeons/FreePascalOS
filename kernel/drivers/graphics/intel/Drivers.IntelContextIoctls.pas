@@ -78,13 +78,13 @@ function HandleVmDestroy(Device: PGraphicsDevice; File_: PGraphicsFile; Data: Po
 function HandleGetResetStats(Device: PGraphicsDevice; File_: PGraphicsFile; Data: Pointer): LongInt;
 
 { The hardware context a job of context ContextId runs in, on the engine
-  RingSelector chooses (execbuffer's ring bits: an engines map index, or
-  the legacy render/copy selectors), referenced for the job; and the
+  execbuffer's flags choose (the ring bits: an engines map index, or
+  the legacy render, copy, BSD and VEBOX selectors), referenced for the job; and the
   context's address space (referenced too). ErrorNone, ErrorNotFound (no
   such context), ErrorInvalidArgument (no such engine), ErrorNoDevice
   (the engine is not running), ErrorCanceled (the context is guilty),
   ErrorOutOfMemory. }
-function AcquireJobContext(Gpu: PIntelGpu; File_: PGraphicsFile; ContextId, RingSelector: LongWord;
+function AcquireJobContext(Gpu: PIntelGpu; File_: PGraphicsFile; ContextId, Flags: LongWord;
   out Hardware: PIntelHardwareContext; out Vm: PIntelVm): LongInt;
 
 implementation
@@ -208,7 +208,6 @@ end;
 function EngineOf(Gpu: PIntelGpu; EngineClass, Instance: Word): LongInt;
 var
   Index: LongInt;
-  Seen: LongWord;
   Wanted: TIntelEngineClass;
 begin
   Result := NoEngine;
@@ -220,14 +219,10 @@ begin
   else
     Exit;
   end;
-  Seen := 0;
   for Index := 0 to MaximumIntelEngines - 1 do
-    if Gpu^.Engines[Index].Present and (Gpu^.Engines[Index].EngineClass = Wanted) then
-    begin
-      if Seen = Instance then
-        Exit(Index);
-      Inc(Seen);
-    end;
+    if Gpu^.Engines[Index].Present and (Gpu^.Engines[Index].EngineClass = Wanted) and
+       (Gpu^.Engines[Index].UserInstance = Instance) then
+      Exit(Index);
 end;
 
 { Reads an engines map (I915_CONTEXT_PARAM_ENGINES: an extensions word,
@@ -523,9 +518,13 @@ begin
   ReleaseMutex(File_^.Lock);
 end;
 
-{ The engine a job's ring bits choose for Context, or NoEngine. }
-function SelectEngine(Gpu: PIntelGpu; const Context: TIntelContext; RingSelector: LongWord): LongInt;
+{ The engine a job's ring bits choose for Context, or NoEngine. Flags:
+  the execbuffer's flags (the ring in bits 0-5, the BSD ring in 13-14). }
+function SelectEngine(Gpu: PIntelGpu; const Context: TIntelContext; Flags: LongWord): LongInt;
+var
+  RingSelector: LongWord;
 begin
+  RingSelector := Flags and I915ExecRingMask;
   if Context.EngineCount > 0 then
   begin
     if RingSelector >= Context.EngineCount then
@@ -535,6 +534,14 @@ begin
   case RingSelector of
     I915ExecDefault, I915ExecRender: Result := IntelEngineRenderIndex;
     I915ExecBlt: Result := IntelEngineCopyIndex;
+    { I915_EXEC_BSD_RING1/2: the first or second video engine; the
+      default is the first (Linux balances between them). }
+    I915ExecBsd:
+      if ((Flags shr I915ExecBsdShift) and 3) = 2 then
+        Result := EngineOf(Gpu, I915EngineClassVideo, 1)
+      else
+        Result := EngineOf(Gpu, I915EngineClassVideo, 0);
+    I915ExecVebox: Result := EngineOf(Gpu, I915EngineClassVideoEnhance, 0);
   else
     Result := NoEngine;
   end;
@@ -550,7 +557,7 @@ begin
     Result := SchedulerPriorityNormal;
 end;
 
-function AcquireJobContext(Gpu: PIntelGpu; File_: PGraphicsFile; ContextId, RingSelector: LongWord;
+function AcquireJobContext(Gpu: PIntelGpu; File_: PGraphicsFile; ContextId, Flags: LongWord;
   out Hardware: PIntelHardwareContext; out Vm: PIntelVm): LongInt;
 var
   Context: PIntelContext;
@@ -566,7 +573,7 @@ begin
     ReleaseMutex(File_^.Lock);
     Exit(ErrorNotFound);
   end;
-  EngineIndex := SelectEngine(Gpu, Context^, RingSelector);
+  EngineIndex := SelectEngine(Gpu, Context^, Flags);
   if (EngineIndex < 0) or not Gpu^.Engines[EngineIndex].Present then
   begin
     ReleaseMutex(File_^.Lock);

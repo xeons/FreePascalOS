@@ -180,7 +180,10 @@ begin
     ApplyEngineWorkarounds(Gpu, Engine);
   end
   else
+  begin
     Engine^.Started := False;
+    Engine^.Failed := True;
+  end;
   { Guilty's requests canceled; the others go back into the ports (or,
     with the engine gone, fail as they come: RunJob refuses them). }
   FinishIntelEngineReset(Engine, Guilty);

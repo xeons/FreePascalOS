@@ -73,6 +73,9 @@ uses
   Drivers.IntelGpuState,
   Drivers.IntelGtTopology,
   Drivers.IntelGtPower,
+  Drivers.IntelRingCommands,
+  Drivers.IntelEngineTypes,
+  Drivers.IntelEngines,
   Drivers.IntelGtIdentity,
   Drivers.IntelForcewake,
   Drivers.IntelMmio;
@@ -114,10 +117,12 @@ begin
     I915ParamHasExecFence, I915ParamHasExecCapture, I915ParamHasExecBatchFirst, I915ParamHasExecFenceArray,
     I915ParamHasExecSubmitFence, I915ParamHasExecTimelineFences, I915ParamMmapGttCoherent:
       Value := 1;
-    I915ParamHasBlt: Value := Ord((Gpu^.EngineMask and IntelEngineCopy0) <> 0);
-    I915ParamHasBsd: Value := Ord((Gpu^.EngineMask and (IntelEngineVideo0 or IntelEngineVideo2)) <> 0);
-    I915ParamHasBsd2: Value := Ord((Gpu^.EngineMask and IntelEngineVideo2) <> 0);
-    I915ParamHasVebox: Value := Ord((Gpu^.EngineMask and IntelEngineVideoEnhancement0) <> 0);
+    I915ParamHasBlt: Value := Ord(IntelEngineOffered(Gpu, IntelEngineCopyIndex));
+    I915ParamHasBsd: Value := Ord(IntelEngineOffered(Gpu, IntelEngineVideo0Index) or
+      IntelEngineOffered(Gpu, IntelEngineVideo2Index));
+    I915ParamHasBsd2: Value := Ord(IntelEngineOffered(Gpu, IntelEngineVideo0Index) and
+      IntelEngineOffered(Gpu, IntelEngineVideo2Index));
+    I915ParamHasVebox: Value := Ord(IntelEngineOffered(Gpu, IntelEngineVideoEnhancementIndex));
     I915ParamHasAliasingPpgtt: Value := FullPpgtt;
     I915ParamMmapVersion: Value := 1;
     I915ParamMmapGttVersion: Value := 4;
@@ -193,29 +198,26 @@ type
   end;
 var
   Reply: TEngineAnswer;
-
-  procedure Add(Bit: LongWord; EngineClass, Instance: Word);
-  begin
-    if (Gpu^.EngineMask and Bit) = 0 then
-      Exit;
-    Reply.Engines[Reply.Header.NumEngines].Engine.EngineClass := EngineClass;
-    Reply.Engines[Reply.Header.NumEngines].Engine.EngineInstance := Instance;
-    Reply.Engines[Reply.Header.NumEngines].Flags := I915EngineInfoHasLogicalInstance;
-    Reply.Engines[Reply.Header.NumEngines].LogicalInstance := Instance;
-    Inc(Reply.Header.NumEngines);
-  end;
-
+  Index: LongInt;
+  Engine: PIntelEngine;
+const
+  UserClasses: array[TIntelEngineClass] of Word = (I915EngineClassRender, I915EngineClassCopy, I915EngineClassVideo,
+    I915EngineClassVideoEnhance);
 begin
   ZeroMemory(@Reply, SizeOf(Reply));
-  Add(IntelEngineRender0, I915EngineClassRender, 0);
-  Add(IntelEngineCopy0, I915EngineClassCopy, 0);
-  Add(IntelEngineVideo0, I915EngineClassVideo, 0);
-  { Linux numbers a class's engines from 0 as programs see them. }
-  if (Gpu^.EngineMask and IntelEngineVideo0) <> 0 then
-    Add(IntelEngineVideo2, I915EngineClassVideo, 1)
-  else
-    Add(IntelEngineVideo2, I915EngineClassVideo, 0);
-  Add(IntelEngineVideoEnhancement0, I915EngineClassVideoEnhance, 0);
+  { The engines programs may use, numbered from 0 in each class as Linux
+    numbers them (vcs2 in hardware is the second video engine). }
+  for Index := 0 to MaximumIntelEngines - 1 do
+  begin
+    Engine := @Gpu^.Engines[Index];
+    if not IntelEngineOffered(Gpu, Index) then
+      Continue;
+    Reply.Engines[Reply.Header.NumEngines].Engine.EngineClass := UserClasses[Engine^.EngineClass];
+    Reply.Engines[Reply.Header.NumEngines].Engine.EngineInstance := Engine^.UserInstance;
+    Reply.Engines[Reply.Header.NumEngines].Flags := I915EngineInfoHasLogicalInstance;
+    Reply.Engines[Reply.Header.NumEngines].LogicalInstance := Engine^.UserInstance;
+    Inc(Reply.Header.NumEngines);
+  end;
   Result := Answer(Item, @Reply, SizeOf(TDrmI915QueryEngineInfo) +
     LongInt(Reply.Header.NumEngines) * SizeOf(TDrmI915EngineInfo));
 end;

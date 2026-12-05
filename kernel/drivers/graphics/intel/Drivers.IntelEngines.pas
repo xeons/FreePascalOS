@@ -68,6 +68,9 @@ function StartIntelEngine(Gpu: PIntelGpu; Engine: PIntelEngine): Boolean;
 { The registers of a started engine written again (after a reset); the
   CSB's pointers reset (the caller resets the ports with them). }
 procedure RestartIntelEngine(Gpu: PIntelGpu; Engine: PIntelEngine);
+{ Whether programs are offered engine Index (ENGINE_INFO, GETPARAM):
+  present, not failed, and for the video engines allowed. }
+function IntelEngineOffered(Gpu: PIntelGpu; Index: LongInt): Boolean;
 { The status page as the kernel reaches it. }
 function EngineStatusPage(Engine: PIntelEngine): PLongWord;
 
@@ -129,6 +132,15 @@ begin
     Describe(@Gpu^.Engines[IntelEngineVideoEnhancementIndex], 'vecs0', IntelVideoEnhancementClass, 0, 0,
       VideoEnhancement0EngineBase, VideoBank, 31, Gen11ResetVideoEnhancement0, Gen12VideoEnhancement0AuxInvalidate,
       OtherContextPages);
+end;
+
+function IntelEngineOffered(Gpu: PIntelGpu; Index: LongInt): Boolean;
+var
+  Engine: PIntelEngine;
+begin
+  Engine := @Gpu^.Engines[Index];
+  Result := Engine^.Present and not Engine^.Failed and
+    ((Engine^.InterruptBank <> VideoBank) or Gpu^.VideoEnginesAllowed) and Gpu^.EnginesAllowed;
 end;
 
 function EngineStatusPage(Engine: PIntelEngine): PLongWord;

@@ -131,6 +131,8 @@ type
   TIntelEngine = record
     Present: Boolean;
     Started: Boolean;
+    { It failed its self test or would not reset: never offered again. }
+    Failed: Boolean;
     Name: PChar;
     EngineClass: TIntelEngineClass;
     { The instance in hardware terms (the descriptor, the CSB) and as

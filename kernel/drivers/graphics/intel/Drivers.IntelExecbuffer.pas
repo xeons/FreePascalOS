@@ -358,7 +358,7 @@ begin
      (Request^.BufferCount > MaximumJobBuffers) or
      ((Request^.NumCliprects <> 0) and ((Request^.Flags and (I915ExecFenceArray or I915ExecUseExtensions)) = 0)) then
     Exit(ErrorInvalidArgument);
-  Result := AcquireJobContext(Gpu, File_, LongWord(Request^.Rsvd1), LongWord(Request^.Flags and I915ExecRingMask),
+  Result := AcquireJobContext(Gpu, File_, LongWord(Request^.Rsvd1), LongWord(Request^.Flags),
     Hardware, Vm);
   if Result <> ErrorNone then
     Exit;
