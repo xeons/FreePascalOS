@@ -72,6 +72,9 @@ function PerformSetThreadPriority(Handle: Int64; Offset: Int64): Int64;
 function PerformGetThreadPriority(Handle: Int64): Int64;
 function PerformSetThreadQos(Handle: Int64; Qos: QWord): Int64;
 function PerformGetThreadQos(Handle: Int64): Int64;
+function PerformSetThreadScheduling(Handle: Int64; Policy, Priority, ParametersAddress: QWord): Int64;
+function PerformGetThreadScheduling(Handle: Int64; Address: QWord): Int64;
+function PerformSetRealTimeAllowance(ProcessId, Highest: QWord): Int64;
 
 implementation
 
@@ -79,6 +82,9 @@ uses
   Abi.SystemCalls,
   Kernel.Threads,
   Kernel.ThreadQos,
+  Kernel.RealTimePolicy,
+  Processes.UserAccess,
+  Processes.SecurityCalls,
   Kernel.Events,
   Kernel.Mutex,
   Kernel.Scheduler,
@@ -376,6 +382,76 @@ begin
     Exit(Failure(ErrorBadHandle));
   Result := Thread^.ControlBlock.Qos;
   DereferenceObject(Thread);
+end;
+
+function PerformSetThreadScheduling(Handle: Int64; Policy, Priority, ParametersAddress: QWord): Int64;
+var
+  Thread: PThread;
+  Parameters: TAbiDeadlineParameters;
+  Process: PProcess;
+  Needed: LongWord;
+begin
+  Parameters.RuntimeNanoseconds := 0;
+  Parameters.DeadlineNanoseconds := 0;
+  Parameters.PeriodNanoseconds := 0;
+  if (Policy = SchedulingPolicyDeadline) and
+     (CopyFromUser(@Parameters, ParametersAddress, SizeOf(Parameters)) <> ErrorNone) then
+    Exit(Failure(ErrorBadAddress));
+  Process := CurrentProcess;
+  { What it takes: the priority asked for, 31 for a deadline. }
+  Needed := 0;
+  if (Policy = SchedulingPolicyFirstInFirstOut) or (Policy = SchedulingPolicyRoundRobin) then
+    Needed := LongWord(Priority)
+  else if Policy = SchedulingPolicyDeadline then
+    Needed := DeadlinePriority;
+  if (Needed > 0) and Process^.IsUserProcess and (Process^.Credentials.EffectiveUserId <> RootUserId) and
+     (Needed > Process^.Credentials.RealTimeAllowance) then
+    Exit(Failure(ErrorNotPermitted));
+  Thread := ReferenceThread(Handle);
+  if Thread = nil then
+    Exit(Failure(ErrorBadHandle));
+  if Policy = SchedulingPolicyNormal then
+    Priority := OffsetPriority(ProcessThreadPriority(Thread^.Process), Thread^.PriorityOffset + Thread^.QosOffset);
+  Result := Failure(SetThreadSchedulingPolicy(@Thread^.ControlBlock, LongWord(Policy), LongWord(Priority),
+    Parameters.RuntimeNanoseconds, Parameters.DeadlineNanoseconds, Parameters.PeriodNanoseconds));
+  DereferenceObject(Thread);
+end;
+
+function PerformGetThreadScheduling(Handle: Int64; Address: QWord): Int64;
+var
+  Thread: PThread;
+  Scheduling: TAbiThreadScheduling;
+begin
+  Thread := ReferenceThread(Handle);
+  if Thread = nil then
+    Exit(Failure(ErrorBadHandle));
+  Scheduling.Policy := Thread^.ControlBlock.SchedulingPolicy;
+  Scheduling.Priority := Thread^.ControlBlock.BasePriority;
+  Scheduling.Deadline.RuntimeNanoseconds := Thread^.ControlBlock.DeadlineRuntime;
+  Scheduling.Deadline.DeadlineNanoseconds := Thread^.ControlBlock.DeadlineRelative;
+  Scheduling.Deadline.PeriodNanoseconds := Thread^.ControlBlock.DeadlinePeriod;
+  DereferenceObject(Thread);
+  if CopyToUser(Address, @Scheduling, SizeOf(Scheduling)) <> ErrorNone then
+    Exit(Failure(ErrorBadAddress));
+  Result := 0;
+end;
+
+function PerformSetRealTimeAllowance(ProcessId, Highest: QWord): Int64;
+var
+  Target: PProcess;
+begin
+  if Highest > DeadlinePriority then
+    Exit(Failure(ErrorInvalidArgument));
+  if CurrentProcess^.Credentials.EffectiveUserId <> RootUserId then
+    Exit(Failure(ErrorNotPermitted));
+  Target := ReferenceProcess(ProcessId);
+  if Target = nil then
+    Exit(Failure(ErrorNoSuchProcess));
+  AcquireMutex(Target^.Lock);
+  Target^.Credentials.RealTimeAllowance := LongWord(Highest);
+  ReleaseMutex(Target^.Lock);
+  DereferenceObject(Target);
+  Result := 0;
 end;
 
 end.

@@ -129,6 +129,19 @@ type
     { Its quality of service (Kernel.ThreadQos): the kind of core and
       clock it wants, its timer slack. Set by its process. }
     Qos: LongWord;
+    { Its real-time policy (Kernel.RealTimePolicy: Policy*) and, under
+      the deadline policy, its runtime, relative deadline and period,
+      the budget left in this period, the absolute deadline (also its
+      place in its queue: the nearest first) and whether it waits for
+      its next period. Dispatcher lock for changes; the budget its
+      processor's lock. }
+    SchedulingPolicy: LongWord;
+    DeadlineRuntime: QWord;
+    DeadlineRelative: QWord;
+    DeadlinePeriod: QWord;
+    DeadlineBudget: Int64;
+    AbsoluteDeadline: QWord;
+    DeadlineThrottled: Boolean;
     { Nanoseconds run, for the order among threads of its priority
       (Kernel.VirtualTime); its queue's processor lock. }
     VirtualRuntime: QWord;

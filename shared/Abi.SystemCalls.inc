@@ -1363,8 +1363,32 @@ const
   CallSetThreadQos = 302;
   { (ThreadHandle or CurrentThreadHandle): its ThreadQos*. }
   CallGetThreadQos = 303;
+  { (ThreadHandle or CurrentThreadHandle, Policy, Priority,
+    ParametersAddress): a thread of the calling process gets a
+    scheduling policy (SchedulingPolicy*): Normal (back to its class's
+    priority; Priority ignored), FirstInFirstOut or RoundRobin at
+    Priority 16-30 of the real-time class, or Deadline with the
+    TAbiDeadlineParameters at ParametersAddress (it runs above every
+    other thread, at most Runtime of every Period). Root may set any;
+    others up to their process's real-time allowance
+    (CallSetRealTimeAllowance; Deadline needs 31). ErrorBusy when the
+    deadline threads would not fit in the processors' real-time share. }
+  CallSetThreadScheduling = 304;
+  { (ThreadHandle or CurrentThreadHandle, Address): its policy, priority
+    and deadline parameters, as a TAbiThreadScheduling. }
+  CallGetThreadScheduling = 305;
+  { (ProcessId or 0, HighestPriority): the highest real-time priority
+    the process's threads may take without root (0: none; 31 allows the
+    deadline policy), inherited by the processes it starts, as Linux's
+    RLIMIT_RTPRIO granted by an rtkit-like service; root only. }
+  CallSetRealTimeAllowance = 306;
 
-  CallCount = 304;
+  CallCount = 307;
+
+  SchedulingPolicyNormal = 0;
+  SchedulingPolicyFirstInFirstOut = 1;
+  SchedulingPolicyRoundRobin = 2;
+  SchedulingPolicyDeadline = 3;
 
   ThreadQosInteractive = 0;
   ThreadQosResponsive = 1;
@@ -2545,6 +2569,20 @@ type
     ThreadsInCore: LongWord;
   end;
   PAbiProcessorTopology = ^TAbiProcessorTopology;
+
+  TAbiDeadlineParameters = record
+    RuntimeNanoseconds: QWord;
+    DeadlineNanoseconds: QWord;
+    PeriodNanoseconds: QWord;
+  end;
+  PAbiDeadlineParameters = ^TAbiDeadlineParameters;
+
+  TAbiThreadScheduling = record
+    Policy: LongWord;
+    Priority: LongWord;
+    Deadline: TAbiDeadlineParameters;
+  end;
+  PAbiThreadScheduling = ^TAbiThreadScheduling;
 
   TAbiNumaNode = record
     NodeId: LongWord;

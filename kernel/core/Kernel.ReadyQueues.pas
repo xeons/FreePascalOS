@@ -120,6 +120,11 @@ procedure RemoveReadyThread(Thread: PThreadControlBlock);
   of its queue, or nil; Processor's lock held. }
 function TakeReadyThreadFor(Processor: PProcessor; MinimumPriority: Integer): PThreadControlBlock;
 
+{ The most important thread of Processor's own queues below priority
+  Ceiling and of at least MinimumPriority, taken out, or nil (the
+  real-time safety net: the threads that are not real-time). }
+function TakeReadyThreadBelow(Processor: PProcessor; Ceiling, MinimumPriority: Integer): PThreadControlBlock;
+
 { For an idle processor that holds no scheduling lock: moves the most
   important thread it may run from another processor's queue into its
   own (waiting for that queue's lock), if a steal was refused since the
@@ -153,6 +158,7 @@ uses
   Kernel.PlacementPolicy,
   Kernel.ProcessorTopology,
   Kernel.ThreadQos,
+  Kernel.RealTimePolicy,
   Kernel.VirtualTime;
 
 var
@@ -440,8 +446,12 @@ begin
   Thread^.QueuedProcessorIndex := Processor^.Index;
   { Among its priority, by virtual run time (held within a slice of the
     queue's floor); from the tail, where a busy thread belongs. }
-  Thread^.VirtualRuntime := ClampVirtualRuntime(Thread^.VirtualRuntime, Queue^.VirtualFloors[Thread^.Priority],
-    CurrentSliceNanoseconds);
+  { A deadline thread's place is its deadline (the nearest first). }
+  if Thread^.SchedulingPolicy = PolicyDeadline then
+    Thread^.VirtualRuntime := Thread^.AbsoluteDeadline
+  else
+    Thread^.VirtualRuntime := ClampVirtualRuntime(Thread^.VirtualRuntime, Queue^.VirtualFloors[Thread^.Priority],
+      CurrentSliceNanoseconds);
   Head := @Queue^.Queues[Thread^.Priority];
   Entry := Head^.Previous;
   while (Entry <> Head) and RunsBefore(Thread^.VirtualRuntime, ThreadFromSchedulerLink(Entry)^.VirtualRuntime) do
@@ -610,6 +620,28 @@ begin
   if Own <> nil then
     RemoveReadyThread(Own);
   Result := Own;
+end;
+
+function TakeReadyThreadBelow(Processor: PProcessor; Ceiling, MinimumPriority: Integer): PThreadControlBlock;
+var
+  Queue: PReadyQueue;
+  Priority: Integer;
+begin
+  Queue := QueueOf(Processor);
+  if MinimumPriority < LowestThreadPriority then
+    MinimumPriority := LowestThreadPriority;
+  for Priority := Ceiling - 1 downto MinimumPriority do
+  begin
+    if (Queue^.PriorityMask and (LongWord(1) shl Priority)) = 0 then
+      Continue;
+    Result := FirstRunnableAt(Queue, Priority, Processor);
+    if Result <> nil then
+    begin
+      RemoveReadyThread(Result);
+      Exit;
+    end;
+  end;
+  Result := nil;
 end;
 
 function PullThreadForIdleProcessor(Processor: PProcessor): Boolean;

@@ -86,6 +86,7 @@ uses
   Kernel.SchedulerLatencySelfTest,
   Kernel.ProcessorTopology,
   Power.HardwareFeedback,
+  Kernel.RealTimePolicy,
   Kernel.PriorityInheritanceSelfTest,
   Kernel.ClockSelfTest,
   Kernel.BoundedRequestSelfTest,
@@ -347,14 +348,29 @@ end;
 { The mixer and the capture thread, only where there are outputs and
   inputs: a thread that ended at once would free its stack under the
   self tests' feet. }
+{ The audio mixer and capture threads feed and drain the devices every
+  period: real-time, first in first out (Kernel.RealTimePolicy), above
+  every program's threads; the real-time safety net still keeps a
+  runaway one from taking a whole processor. }
+procedure StartRealTimeAudioThread(Routine: TThreadStartRoutine; Name: PChar);
+const
+  AudioRealTimePriority = 24;
+var
+  Thread: PThread;
+begin
+  Thread := CreateSystemThread(Routine, nil, PhaseOneThreadPriority, Name, True);
+  if Thread = nil then
+    KernelPanicWithCode(PanicInitializationFailed, 'could not create an audio thread', 0, 0, 0, 0);
+  SetThreadSchedulingPolicy(@Thread^.ControlBlock, PolicyFirstInFirstOut, AudioRealTimePriority, 0, 0, 0);
+  DereferenceObject(Thread);
+end;
+
 procedure StartAudioThreads;
 begin
-  if (AudioOutputCount > 0) and
-     (CreateSystemThread(@RunAudioMixer, nil, PhaseOneThreadPriority, 'AudioMixer', False) = nil) then
-    KernelPanicWithCode(PanicInitializationFailed, 'could not create the audio mixer', 0, 0, 0, 0);
-  if (AudioInputCount > 0) and
-     (CreateSystemThread(@RunAudioCapture, nil, PhaseOneThreadPriority, 'AudioCapture', False) = nil) then
-    KernelPanicWithCode(PanicInitializationFailed, 'could not create the audio capture thread', 0, 0, 0, 0);
+  if AudioOutputCount > 0 then
+    StartRealTimeAudioThread(@RunAudioMixer, 'AudioMixer');
+  if AudioInputCount > 0 then
+    StartRealTimeAudioThread(@RunAudioCapture, 'AudioCapture');
 end;
 
 procedure SystemInitializationPhaseOne(Context: Pointer);

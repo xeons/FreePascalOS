@@ -58,6 +58,9 @@ unit Sys.Threads;
 
 interface
 
+uses
+  Abi.SystemCalls;
+
 type
   { Runs in the new thread; the result is its exit code. }
   TThreadRoutine = function(Argument: Pointer): LongInt;
@@ -112,6 +115,15 @@ function SetThreadName(const Name: string; ThreadId: Int64 = -1): Int64;
   0 or minus an Abi error. }
 function SetThreadQos(Qos: LongWord; Handle: Int64 = -1): Int64;
 function GetThreadQos(Handle: Int64 = -1): Int64;
+{ A real-time policy for a thread of this process (SchedulingPolicy*):
+  Normal, FirstInFirstOut or RoundRobin at Priority 16-30, or Deadline
+  with its runtime, deadline and period in nanoseconds. Root, or up to
+  the process's real-time allowance. 0 or minus an Abi error. }
+function SetThreadScheduling(Policy, Priority: LongWord; Runtime: QWord = 0; Deadline: QWord = 0;
+  Period: QWord = 0; Handle: Int64 = -1): Int64;
+function GetThreadScheduling(out Scheduling: TAbiThreadScheduling; Handle: Int64 = -1): Int64;
+{ The highest real-time priority ProcessId's threads may take (root). }
+function SetRealTimeAllowance(ProcessId: QWord; Highest: LongWord): Int64;
 
 { The threads of process ProcessId (0: this one). Returns 0 or a
   negative error code (-ErrorNotFound if there is no such process). }
@@ -123,7 +135,6 @@ function ThreadStateText(State: LongWord): string;
 implementation
 
 uses
-  Abi.SystemCalls,
   Sys.Memory;
 
 type
@@ -209,6 +220,28 @@ end;
 function GetThreadQos(Handle: Int64): Int64;
 begin
   Result := SystemCall(CallGetThreadQos, QWord(Handle), 0, 0, 0, 0, 0);
+end;
+
+function SetThreadScheduling(Policy, Priority: LongWord; Runtime: QWord; Deadline: QWord; Period: QWord;
+  Handle: Int64): Int64;
+var
+  Parameters: TAbiDeadlineParameters;
+begin
+  Parameters.RuntimeNanoseconds := Runtime;
+  Parameters.DeadlineNanoseconds := Deadline;
+  Parameters.PeriodNanoseconds := Period;
+  Result := SystemCall(CallSetThreadScheduling, QWord(Handle), Policy, Priority, QWord(@Parameters), 0, 0);
+end;
+
+function GetThreadScheduling(out Scheduling: TAbiThreadScheduling; Handle: Int64): Int64;
+begin
+  FillChar(Scheduling, SizeOf(Scheduling), 0);
+  Result := SystemCall(CallGetThreadScheduling, QWord(Handle), QWord(@Scheduling), 0, 0, 0, 0);
+end;
+
+function SetRealTimeAllowance(ProcessId: QWord; Highest: LongWord): Int64;
+begin
+  Result := SystemCall(CallSetRealTimeAllowance, ProcessId, Highest, 0, 0, 0, 0);
 end;
 
 function SetThreadName(const Name: string; ThreadId: Int64): Int64;

@@ -363,6 +363,113 @@ begin
   Check('back to the default', SetThreadQos(ThreadQosDefault) = 0);
 end;
 
+{ --- Real-time policies --- }
+
+var
+  RealTimeStop: LongInt = 0;
+  RealTimeSpins: QWord = 0;
+  RealTimeSetResult: Int64 = -1;
+  DeadlineSetResult: Int64 = -1;
+  DeadlineThreadId: QWord = 0;
+
+{ First in first out at 20, spinning: only the real-time safety net
+  lets anything else of its processor run. }
+function FifoSpinnerMain(Argument: Pointer): LongInt;
+begin
+  RealTimeSetResult := SetThreadScheduling(SchedulingPolicyFirstInFirstOut, 20);
+  while InterlockedCompareExchange(RealTimeStop, 0, 0) = 0 do
+    Inc(RealTimeSpins);
+  Result := 0;
+end;
+
+{ 2 ms of every 10 ms, spinning. }
+function DeadlineSpinnerMain(Argument: Pointer): LongInt;
+begin
+  DeadlineThreadId := GetCurrentThreadId;
+  DeadlineSetResult := SetThreadScheduling(SchedulingPolicyDeadline, 0, 2000000, 10000000, 10000000);
+  while InterlockedCompareExchange(RealTimeStop, 0, 0) = 0 do
+    ;
+  SetThreadScheduling(SchedulingPolicyNormal, 0);
+  Result := 0;
+end;
+
+function ThreadNanoseconds(Id: QWord): QWord;
+var
+  Threads: TThreadDetailsList;
+  Index: Integer;
+begin
+  Result := 0;
+  if ListThreads(0, Threads) < 0 then
+    Exit;
+  for Index := 0 to High(Threads) do
+    if Threads[Index].ThreadId = Id then
+      Result := Threads[Index].ProcessorNanoseconds;
+end;
+
+procedure TestRealTimePolicies;
+var
+  Spinner: Int64;
+  ExitCode: LongInt;
+  Started: QWord;
+  Round: Integer;
+  Scheduling: TAbiThreadScheduling;
+  Before, After: QWord;
+begin
+  Check('the deadline policy refuses a runtime longer than its period',
+    SetThreadScheduling(SchedulingPolicyDeadline, 0, 20000000, 10000000, 10000000) = -ErrorInvalidArgument);
+  Check('a real-time priority outside 16-30 is refused',
+    SetThreadScheduling(SchedulingPolicyFirstInFirstOut, 31) = -ErrorInvalidArgument);
+  Check('round robin at 18', SetThreadScheduling(SchedulingPolicyRoundRobin, 18) = 0);
+  Check('the policy reads back', (GetThreadScheduling(Scheduling) = 0) and
+    (Scheduling.Policy = SchedulingPolicyRoundRobin) and (Scheduling.Priority = 18));
+  Check('back to the normal policy', SetThreadScheduling(SchedulingPolicyNormal, 0) = 0);
+
+  { The safety net, on one processor: a spinning first-in-first-out
+    thread cannot keep this (ordinary) thread off it for ever. }
+  Check('held to one processor for the real-time tests', KernelSetAffinity(0, 1) >= 0);
+  RealTimeStop := 0;
+  Started := UptimeNanoseconds;
+  Spinner := CreateThread(@FifoSpinnerMain, nil);
+  for Round := 1 to 3 do
+    SleepMilliseconds(10);
+  { The spinner takes the processor from the first sleep on; this
+    thread comes back when the real-time share of the second is used. }
+  Note(Format('three 10 ms sleeps beside a spinning real-time thread took %d ms',
+    [(UptimeNanoseconds - Started) div 1000000]));
+  Check('the spinner took first in first out', RealTimeSetResult = 0);
+  Check('an ordinary thread runs beside a spinning real-time one (the safety net)',
+    UptimeNanoseconds - Started < QWord(5000) * 1000000);
+  Check('the real-time thread did keep it off for most of a second',
+    UptimeNanoseconds - Started > QWord(500) * 1000000);
+  InterlockedExchange(RealTimeStop, 1);
+  if Spinner >= 0 then
+  begin
+    WaitForThread(Spinner, 10000, ExitCode);
+    CloseThreadHandle(Spinner);
+  end;
+
+  { The deadline policy: 2 ms of every 10 ms, so about 200 ms of each
+    second however hard it spins. }
+  RealTimeStop := 0;
+  DeadlineThreadId := 0;
+  Spinner := CreateThread(@DeadlineSpinnerMain, nil);
+  SleepMilliseconds(100);
+  Before := ThreadNanoseconds(DeadlineThreadId);
+  SleepMilliseconds(1000);
+  After := ThreadNanoseconds(DeadlineThreadId);
+  InterlockedExchange(RealTimeStop, 1);
+  if Spinner >= 0 then
+  begin
+    WaitForThread(Spinner, 10000, ExitCode);
+    CloseThreadHandle(Spinner);
+  end;
+  Note(Format('a 2 ms / 10 ms deadline thread ran %d ms of a second', [(After - Before) div 1000000]));
+  Check('the deadline thread was admitted', DeadlineSetResult = 0);
+  Check('a deadline thread takes about its share (2 ms of 10)',
+    (After - Before >= QWord(120) * 1000000) and (After - Before <= QWord(320) * 1000000));
+  KernelSetAffinity(0, High(QWord));
+end;
+
 { --- Every processor: wake-ups crossing processors --- }
 
 var
@@ -585,6 +692,7 @@ begin
     TestOnOneProcessor;
     TestPriorityInheritance;
     TestQualityOfService;
+    TestRealTimePolicies;
   end;
   TestCrossProcessorStress;
   TestContendedUserLock;

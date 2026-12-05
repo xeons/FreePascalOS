@@ -420,7 +420,10 @@ type
 function ThreadHasChange(Thread: PThread; Change: TThreadChange; Value: QWord;
   const Mask: TProcessorSet): Boolean;
 begin
-  if Change = ChangePriority then
+  { A thread under a real-time policy keeps its own priority. }
+  if (Change = ChangePriority) and (Thread^.ControlBlock.SchedulingPolicy <> 0) then
+    Result := True
+  else if Change = ChangePriority then
     Result := Thread^.ControlBlock.BasePriority =
       OffsetPriority(LongWord(Value), Thread^.PriorityOffset + Thread^.QosOffset)
   else

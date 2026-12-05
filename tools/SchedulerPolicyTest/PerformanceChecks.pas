@@ -43,6 +43,7 @@ uses
   Kernel.PerformancePolicy,
   Kernel.PlacementPolicy,
   Kernel.ThreadQos,
+  Kernel.RealTimePolicy,
   Kernel.VirtualTime;
 
 const
@@ -120,6 +121,25 @@ begin
   Check(QosTimerSlackNanoseconds(QosBackground) > QosTimerSlackNanoseconds(QosUtility), 'more slack lower down');
   Check(CorePreferenceFor(8, 8, QosCorePreference(QosBackground)) = CorePreferenceEfficient,
     'a background thread of an ordinary program goes to efficient cores');
+
+  { Real-time policies (Kernel.RealTimePolicy). }
+  Check(RealTimeBudget(95) = 950 * Millisecond, 'the safety net: 950 ms of each second');
+  Check(RealTimeBudget(100) = 1000 * Millisecond, 'a limit of 100 % is none');
+  Check(DeadlineShare(2 * Millisecond, 10 * Millisecond) = 200000, '2 ms of 10: a fifth');
+  Check(DeadlineParametersValid(2 * Millisecond, 5 * Millisecond, 10 * Millisecond), 'runtime <= deadline <= period');
+  Check(not DeadlineParametersValid(6 * Millisecond, 5 * Millisecond, 10 * Millisecond), 'runtime past the deadline');
+  Check(not DeadlineParametersValid(1000, 5 * Millisecond, 10 * Millisecond), 'too short a runtime');
+  Check(AdmitDeadline(0, 9 * Millisecond, 10 * Millisecond, 1, 95), '0.9 of one processor fits');
+  Check(not AdmitDeadline(900000, 1 * Millisecond, 10 * Millisecond, 1, 95), '0.9 + 0.1 does not fit under 95 %');
+  Check(AdmitDeadline(3600000, 1 * Millisecond, 10 * Millisecond, 4, 95), '3.7 of four processors fits under 3.8');
+  Check(CbsNeedsRefresh(100, 50, 1000, 2000, 10000), 'a passed deadline needs a new period');
+  Check(not CbsNeedsRefresh(1000, 9000, 1000, 2000, 10000), 'a budget within its share keeps its deadline');
+  Check(CbsNeedsRefresh(8000, 9000, 1500, 2000, 10000), 'too much budget for the time left: refreshed');
+  Check(SliceEndFor(PolicyFirstInFirstOut, True, 100, 20, 0, High(QWord)) = High(QWord), 'first in first out has no slice');
+  Check(SliceEndFor(PolicyFirstInFirstOut, True, 100, 20, 0, 7) = 107, 'but the safety net cuts it');
+  Check(SliceEndFor(PolicyRoundRobin, True, 100, 20, 0, High(QWord)) = 120, 'round robin has the slice');
+  Check(SliceEndFor(PolicyDeadline, True, 100, 20, 5, High(QWord)) = 105, 'a deadline thread runs to its budget');
+  Check(SliceEndFor(PolicyNormal, False, 100, 20, 0, 3) = 120, 'the safety net leaves ordinary threads alone');
 
   Check(SliceHasEnded(30 * Millisecond, 30 * Millisecond) and not SliceHasEnded(29 * Millisecond, 30 * Millisecond),
     'a slice ends at its end time');

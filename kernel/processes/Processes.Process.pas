@@ -77,6 +77,9 @@ type
     { The processors the process's threads may run on, inherited like
       the rest. }
     AffinityMask: TProcessorSet;
+    { The highest real-time priority its threads may take without root
+      (0: none; 31: the deadline policy too), inherited likewise. }
+    RealTimeAllowance: LongWord;
   end;
 
   PProcess = ^TProcess;

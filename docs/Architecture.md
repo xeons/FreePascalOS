@@ -1194,6 +1194,58 @@ rest:
 - Tests: the mapping on the host; `schedtest` sets, reads back,
   inherits and spreads levels.
 
+### Real-time policies
+
+`Kernel.RealTimePolicy` (rules, pure) and the scheduler give threads of
+the real-time class a policy (`TThreadControlBlock.SchedulingPolicy`):
+
+- **First in, first out**: runs until it waits, yields or a more
+  important thread comes - no time slice (`SliceEndFor` gives none).
+- **Round robin**: the time slice, so threads of one real-time priority
+  take turns (what the real-time class always did).
+- **Deadline**: Runtime nanoseconds of every Period, by Deadline after
+  each period starts (Linux's SCHED_DEADLINE). Admission
+  (`AdmitDeadline`): the deadline threads' shares (runtime / period, in
+  millionths, `AdmittedShares` under `DeadlineLock`) must stay within the
+  real-time limit of the online processors, else `ErrorBusy`. Such a
+  thread runs at 31, above every other, the nearest deadline first (its
+  absolute deadline is its place in the queue, instead of a virtual run
+  time). Its budget is charged with the safety net's accounting
+  (`AccountRunLocked`) and its slice ends when the budget does (its
+  clock interrupt is set for that moment even alone); spent, the
+  dispatch interrupt makes it wait in the sleep queue for its next
+  period with that period's budget and deadline (`ThrottleDeadlineThread`;
+  its run up to then is charged to the period that ends). Waking from a
+  pause, it gets a fresh budget and deadline when the old ones would let
+  it run above its share (constant bandwidth, `CbsNeedsRefresh`). Its
+  share goes back when it leaves the policy or ends. Priority 31 is the
+  deadline threads' own: first in first out and round robin take 16-30.
+- **The safety net**: real-time threads (of any policy) may take at most
+  95 % of each second of a processor (`realtimelimit=` in percent; 100
+  or 0 turn it off). Each processor counts their time in the current
+  second; past the share it is throttled until the second ends: the
+  running real-time thread gives way to any thread of the variable
+  class in its queues, and those come before queued real-time ones
+  (real-time threads still run when nothing else is ready). A
+  first-in-first-out thread's slice ends where the share does, so the
+  check comes even without a time slice.
+- **Who may.** `CallSetThreadScheduling` (304: policy, priority,
+  `TAbiDeadlineParameters`), `CallGetThreadScheduling` (305),
+  libsystem's `SetThreadScheduling` / `GetThreadScheduling`. Root may
+  set any; other processes up to their real-time allowance
+  (`Credentials.RealTimeAllowance`, inherited by the processes they
+  start; the deadline policy needs 31), which root grants with
+  `CallSetRealTimeAllowance` (306) - as Linux's RLIMIT_RTPRIO granted by
+  rtkit. A priority class change leaves a thread under a real-time
+  policy at its own priority.
+- **Used by** the kernel's audio mixer and capture threads: first in,
+  first out at 24.
+- **Tests**: the rules on the host; `schedtest` checks the policies' use
+  and refusals, that an ordinary thread on the processor of a spinning
+  first-in-first-out thread still runs within the second (the safety
+  net), and that a 2 ms / 10 ms deadline thread spinning takes about
+  200 ms of a second.
+
 ### Priority boosts
 
 Priorities 1-15 are the *variable class*, 16-31 the *real-time class*

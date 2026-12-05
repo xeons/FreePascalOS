@@ -86,6 +86,15 @@ type
     { When the running thread's time slice ends (clock nanoseconds),
       measured, not counted in ticks (Kernel.Scheduler); its lock. }
     SliceEndTime: QWord;
+    { The real-time safety net (Kernel.RealTimePolicy): the second being
+      counted, the real-time threads' time in it, and whether they have
+      had their share of it. Its lock. }
+    RealTimeWindowStart: QWord;
+    RealTimeUsed: QWord;
+    RealTimeThrottled: Boolean;
+    { Until when the running thread's time is counted for the safety net
+      and a deadline budget (clock nanoseconds). }
+    RealTimeAccountedUntil: QWord;
     { Its clock (Kernel.Clock): when its next 10 ms tick is due
       (High(QWord): the tick is stopped, while it idles) and when its
       clock interrupt is set to come (High(QWord): not set), in clock

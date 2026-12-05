@@ -92,8 +92,25 @@ procedure SetTimeSliceTicksForTest(Ticks: LongInt);
 { The same in nanoseconds (0 puts it back). }
 procedure SetTimeSliceNanosecondsForTest(Nanoseconds: QWord);
 { When Processor's clock interrupt must come to end its running thread's
-  time slice: NeverDue while nothing waits behind it (or it idles). }
+  time slice: NeverDue while nothing waits behind it (or it idles); a
+  deadline thread's budget end always. }
 function SchedulerSliceDeadline(Processor: PProcessor): QWord;
+
+{ Real-time policies (Kernel.RealTimePolicy). Sets Thread's policy:
+  PolicyNormal with Priority its ordinary base priority; first in first
+  out or round robin with Priority in the real-time class (16-30);
+  PolicyDeadline with Runtime, Deadline and Period in nanoseconds
+  (Priority ignored: it runs at 31). ErrorNone, ErrorInvalidArgument,
+  or ErrorBusy when a deadline thread would not fit beside the others.
+  Permission is the caller's to check. }
+function SetThreadSchedulingPolicy(Thread: PThreadControlBlock; Policy, Priority: LongWord;
+  Runtime, Deadline, Period: QWord): LongInt;
+{ The real-time safety net's limit in percent of each second (100 or 0:
+  none). }
+procedure SetRealTimeLimitPercent(Percent: LongWord);
+function RealTimeLimit: LongWord;
+{ The deadline threads' total share, in millionths of a processor. }
+function DeadlineSharesAdmitted: QWord;
 
 { Limits Thread to the processors in Mask (an empty set: any). A thread
   running or queued where it may no longer run moves at once. }
@@ -249,6 +266,9 @@ uses
   Kernel.PlacementPolicy,
   Kernel.VirtualTime,
   Kernel.ThreadQos,
+  Kernel.RealTimePolicy,
+  Kernel.Options,
+  Abi.SystemCalls,
   Kernel.FairShare,
   Kernel.SchedulingGroups,
   Kernel.Arch.ProcessorBlock,
@@ -278,6 +298,12 @@ var
   { Moves to a kind of core that suits the thread better (hybrid). }
   CoreMoveCount: Int64;
 
+  { Real-time policies: the safety net's limit, the deadline threads'
+    admitted share (DeadlineLock, a leaf lock). }
+  RealTimeLimitPercent: LongWord = DefaultRealTimeLimitPercent;
+  AdmittedShares: QWord = 0;
+  DeadlineLock: TSpinLock;
+
   { Exponentially decayed run queue lengths, fixed point with
     LoadFractionBits bits after the point. }
   LoadAverage: array[0..2] of QWord;
@@ -303,6 +329,111 @@ begin
     HalRequestSoftwareInterrupt(DispatchLevel)
   else
     RequestDispatchOnProcessor(Target);
+end;
+
+{ --- Real-time accounting ----------------------------------------------- }
+
+function ThreadIsRealTimeNow(Thread: PThreadControlBlock): Boolean;
+begin
+  Result := (Thread^.Priority >= LowestRealTimePriority) or (Thread^.SchedulingPolicy = PolicyDeadline);
+end;
+
+{ Processor's lock held (or on itself with interrupts off). }
+procedure RollRealTimeWindow(Processor: PProcessor; Now: QWord);
+begin
+  if (Processor^.RealTimeWindowStart = 0) or (Now < Processor^.RealTimeWindowStart) or
+     (Now - Processor^.RealTimeWindowStart >= RealTimeWindowNanoseconds) then
+  begin
+    Processor^.RealTimeWindowStart := Now;
+    Processor^.RealTimeUsed := 0;
+    Processor^.RealTimeThrottled := False;
+  end;
+end;
+
+{ The real-time time the processor may still give in this second
+  (NeverDue: no limit). }
+function RealTimeLeft(Processor: PProcessor): QWord;
+var
+  Budget: QWord;
+begin
+  if (RealTimeLimitPercent = 0) or (RealTimeLimitPercent >= 100) then
+    Exit(NeverDue);
+  Budget := RealTimeBudget(RealTimeLimitPercent);
+  if Processor^.RealTimeUsed >= Budget then
+    Result := 0
+  else
+    Result := Budget - Processor^.RealTimeUsed;
+end;
+
+{ Counts Thread's run up to Now (not counted before) for the safety net
+  and its deadline budget. Processor's lock held. }
+procedure AccountRunLocked(Processor: PProcessor; Thread: PThreadControlBlock; Now: QWord);
+var
+  From: QWord;
+  Elapsed: QWord;
+begin
+  RollRealTimeWindow(Processor, Now);
+  From := Processor^.RunningSince;
+  if Processor^.RealTimeAccountedUntil > From then
+    From := Processor^.RealTimeAccountedUntil;
+  Processor^.RealTimeAccountedUntil := Now;
+  if (Thread = Processor^.IdleThread) or (Now <= From) then
+    Exit;
+  Elapsed := Now - From;
+  if ThreadIsRealTimeNow(Thread) then
+  begin
+    Processor^.RealTimeUsed := Processor^.RealTimeUsed + Elapsed;
+    if RealTimeLeft(Processor) = 0 then
+      Processor^.RealTimeThrottled := True;
+  end;
+  if Thread^.SchedulingPolicy = PolicyDeadline then
+    Thread^.DeadlineBudget := Thread^.DeadlineBudget - Int64(Elapsed);
+end;
+
+{ When Thread's slice ends if it starts running at Now. }
+function SliceEndOf(Processor: PProcessor; Thread: PThreadControlBlock; Now: QWord): QWord;
+var
+  Left: QWord;
+begin
+  Left := NeverDue;
+  if ThreadIsRealTimeNow(Thread) then
+    Left := RealTimeLeft(Processor);
+  Result := SliceEndFor(Thread^.SchedulingPolicy, ThreadIsRealTimeNow(Thread), Now, CurrentSliceNanoseconds,
+    Thread^.DeadlineBudget, Left);
+end;
+
+procedure SetRealTimeLimitPercent(Percent: LongWord);
+begin
+  if Percent > 100 then
+    Percent := 100;
+  RealTimeLimitPercent := Percent;
+end;
+
+function RealTimeLimit: LongWord;
+begin
+  Result := RealTimeLimitPercent;
+end;
+
+function DeadlineSharesAdmitted: QWord;
+begin
+  Result := AdmittedShares;
+end;
+
+{ Gives back a deadline thread's share (it leaves the policy or ends). }
+procedure ReleaseDeadlineShare(Thread: PThreadControlBlock);
+var
+  PreviousLevel: TPriorityLevel;
+  Share: QWord;
+begin
+  if Thread^.SchedulingPolicy <> PolicyDeadline then
+    Exit;
+  Share := DeadlineShare(Thread^.DeadlineRuntime, Thread^.DeadlinePeriod);
+  PreviousLevel := AcquireSpinLock(DeadlineLock);
+  if AdmittedShares >= Share then
+    AdmittedShares := AdmittedShares - Share
+  else
+    AdmittedShares := 0;
+  ReleaseSpinLock(DeadlineLock, PreviousLevel);
 end;
 
 { --- Placing ready threads ---------------------------------------------- }
@@ -394,14 +525,19 @@ begin
   PreviousThread := Processor^.RunningThread;
   Handovers[Processor^.Index].HandsOverDispatcherLock := HandsOverDispatcherLock;
   Now := ClockNanoseconds;
-  { Its virtual run time: the order among its priority (Kernel.VirtualTime). }
-  if (PreviousThread <> Processor^.IdleThread) and (Now > Processor^.RunningSince) then
+  { Its virtual run time: the order among its priority (Kernel.VirtualTime);
+    a deadline thread's place is its deadline instead. }
+  if (PreviousThread <> Processor^.IdleThread) and (Now > Processor^.RunningSince) and
+     (PreviousThread^.SchedulingPolicy <> PolicyDeadline) then
     PreviousThread^.VirtualRuntime := PreviousThread^.VirtualRuntime + (Now - Processor^.RunningSince);
+  { The real-time safety net and a deadline budget. }
+  AccountRunLocked(Processor, PreviousThread, Now);
   ChargeRunningThreadLocked(Processor, Now);
   NextThread^.State := ThreadStateRunning;
-  { A slice of measured time, ended by the clock interrupt set for it
-    while others wait (SchedulerSliceDeadline). }
-  Processor^.SliceEndTime := Now + CurrentSliceNanoseconds;
+  { A slice of measured time (none for first in first out, a deadline
+    thread's budget, never past the real-time share), ended by the clock
+    interrupt set for it (SchedulerSliceDeadline). }
+  Processor^.SliceEndTime := SliceEndOf(Processor, NextThread, Now);
   Processor^.RunningThread := NextThread;
   NextThread^.LastProcessorIndex := Processor^.Index;
   { Cache warmth (Kernel.PlacementPolicy): until when it last ran. }
@@ -436,7 +572,7 @@ begin
   if NextThread <> Processor^.IdleThread then
   begin
     DeferOrResumeClockTickLocked(Processor, NextThread);
-    if ReadyThreadCountOf(Processor) > 0 then
+    if (ReadyThreadCountOf(Processor) > 0) or (NextThread^.SchedulingPolicy = PolicyDeadline) then
       RequestClockInterruptBy(Processor^.SliceEndTime);
   end;
 
@@ -539,11 +675,14 @@ var
   MustLeave: Boolean;
   MinimumPriority: Integer;
   SliceOver: Boolean;
+  Now: QWord;
 begin
   Running := Processor^.RunningThread;
   { The clock interrupt sets it at a higher level on this processor, so
     read and clear in one step. }
   SliceOver := AtomicExchange(Processor^.QuantumHasExpired, 0) <> 0;
+  Now := ClockNanoseconds;
+  AccountRunLocked(Processor, Running, Now);
   if Running = Processor^.IdleThread then
   begin
     MustLeave := False;
@@ -562,7 +701,23 @@ begin
       MinimumPriority := Integer(Running^.Priority) + 1;
   end;
 
-  NextThread := TakeReadyThreadFor(Processor, MinimumPriority);
+  { The real-time safety net: past the real-time share of this second,
+    the threads that are not real-time come first, from this
+    processor's queues (real-time ones run only if there are none). }
+  NextThread := nil;
+  if Processor^.RealTimeThrottled then
+  begin
+    if (Running <> Processor^.IdleThread) and ThreadIsRealTimeNow(Running) then
+      NextThread := TakeReadyThreadBelow(Processor, LowestRealTimePriority, LowestThreadPriority)
+    else
+    begin
+      NextThread := TakeReadyThreadBelow(Processor, LowestRealTimePriority, MinimumPriority);
+      if (NextThread = nil) and (Running = Processor^.IdleThread) then
+        NextThread := TakeReadyThreadFor(Processor, MinimumPriority);
+    end;
+  end
+  else
+    NextThread := TakeReadyThreadFor(Processor, MinimumPriority);
   if (NextThread = nil) and MustLeave then
     NextThread := Processor^.IdleThread;
   { Hybrid processors: a thread that used up its slice on a kind of core
@@ -576,7 +731,7 @@ begin
   begin
     if SliceOver then
     begin
-      Processor^.SliceEndTime := ClockNanoseconds + CurrentSliceNanoseconds;
+      Processor^.SliceEndTime := SliceEndOf(Processor, Running, Now);
       { A thread running on: its utilisation grows, and the clock
         follows. }
       NoteTick(Processor, Running, ClockNanoseconds);
@@ -584,7 +739,8 @@ begin
     DeferOrResumeClockTickLocked(Processor, Running);
     { Others wait behind it (one just came): its slice end is set on
       the clock. }
-    if (Running <> Processor^.IdleThread) and (ReadyThreadCountOf(Processor) > 0) then
+    if (Running <> Processor^.IdleThread) and
+       ((ReadyThreadCountOf(Processor) > 0) or (Running^.SchedulingPolicy = PolicyDeadline)) then
       RequestClockInterruptBy(Processor^.SliceEndTime);
     UnlockProcessor(Processor);
     ApplyPendingPerformance(Processor);
@@ -719,6 +875,59 @@ end;
 
 { --- Interrupt handlers ---------------------------------------------- }
 
+{ On the processor itself, at DispatchLevel: whether its running thread
+  is a deadline thread whose budget is spent, counting its run so far. }
+function DeadlineBudgetIsSpent(Processor: PProcessor; Now: QWord): Boolean;
+var
+  Running: PThreadControlBlock;
+  From: QWord;
+  Spent: Int64;
+begin
+  Running := Processor^.RunningThread;
+  if (Running = Processor^.IdleThread) or (Running^.SchedulingPolicy <> PolicyDeadline) then
+    Exit(False);
+  From := Processor^.RunningSince;
+  if Processor^.RealTimeAccountedUntil > From then
+    From := Processor^.RealTimeAccountedUntil;
+  Spent := 0;
+  if Now > From then
+    Spent := Int64(Now - From);
+  Result := Running^.DeadlineBudget - Spent <= 0;
+end;
+
+{ The current (deadline) thread, out of budget, waits in the sleep queue
+  until its next period begins, with the budget and deadline of that
+  period; a period already begun gives them at once (a missed one). }
+procedure ThrottleDeadlineThread(Now: QWord);
+var
+  Thread: PThreadControlBlock;
+  NextPeriod: QWord;
+begin
+  AcquireSpinLockAtCurrentLevel(DispatcherLock);
+  Thread := CurrentThread;
+  { Its run so far belongs to the period that ends, not to the next
+    one's budget (the switch away would charge it there). }
+  LockProcessor(CurrentProcessor);
+  AccountRunLocked(CurrentProcessor, Thread, Now);
+  UnlockProcessor(CurrentProcessor);
+  NextPeriod := Thread^.AbsoluteDeadline - Thread^.DeadlineRelative + Thread^.DeadlinePeriod;
+  if NextPeriod <= Now then
+    NextPeriod := Now;
+  Thread^.DeadlineBudget := Int64(Thread^.DeadlineRuntime);
+  Thread^.AbsoluteDeadline := NextPeriod + Thread^.DeadlineRelative;
+  if NextPeriod > Now then
+  begin
+    Thread^.DeadlineThrottled := True;
+    Thread^.WaitIsAlertable := False;
+    Thread^.WaitResult := WaitSignaled;
+    Thread^.WakeUpTime := NextPeriod;
+    InsertIntoSleepQueue(Thread);
+    WaitCurrentThreadLocked;
+    Thread^.DeadlineThrottled := False;
+  end;
+  ReleaseSpinLockAtCurrentLevel(DispatcherLock);
+end;
+
 procedure HandleDispatchInterrupt(Frame: PTrapFrame; Context: Pointer);
 var
   Processor: PProcessor;
@@ -743,6 +952,12 @@ begin
     WakeExpiredSleepersLocked;
     BoostStarvedThreadsLocked;
     ReleaseSpinLockAtCurrentLevel(DispatcherLock);
+  end;
+  { A deadline thread out of budget waits for its next period. }
+  if DeadlineBudgetIsSpent(Processor, Now) then
+  begin
+    ThrottleDeadlineThread(Now);
+    Processor := CurrentProcessor;
   end;
   LockProcessor(Processor);
   PreemptIfNeededLocked(Processor);
@@ -830,10 +1045,12 @@ end;
 
 function SchedulerSliceDeadline(Processor: PProcessor): QWord;
 begin
-  if (Processor^.RunningThread = Processor^.IdleThread) or (ReadyThreadCountOf(Processor) = 0) then
+  if Processor^.RunningThread = Processor^.IdleThread then
     Result := NeverDue
+  else if (Processor^.RunningThread^.SchedulingPolicy = PolicyDeadline) or (ReadyThreadCountOf(Processor) > 0) then
+    Result := Processor^.SliceEndTime
   else
-    Result := Processor^.SliceEndTime;
+    Result := NeverDue;
 end;
 
 function SchedulerHousekeepingTime(Processor: PProcessor): QWord;
@@ -866,6 +1083,7 @@ procedure TerminateCurrentThread; noreturn;
 var
   Thread: PThreadControlBlock;
 begin
+  ReleaseDeadlineShare(CurrentThread);
   AcquireDispatcherLock;
   Thread := CurrentProcessor^.RunningThread;
   if Thread = CurrentProcessor^.IdleThread then
@@ -977,6 +1195,15 @@ begin
   Thread^.WaitIsAlertable := False;
   if Result = WaitSignaled then
     Thread^.Priority := BoostedPriority(Thread^.BasePriority, Thread^.Priority, Boost);
+  { A deadline thread back from a pause: a fresh budget and deadline if
+    the old ones would let it run above its share (constant bandwidth). }
+  if (Thread^.SchedulingPolicy = PolicyDeadline) and not Thread^.DeadlineThrottled and
+     CbsNeedsRefresh(ClockNanoseconds, Thread^.AbsoluteDeadline, Thread^.DeadlineBudget, Thread^.DeadlineRuntime,
+       Thread^.DeadlinePeriod) then
+  begin
+    Thread^.DeadlineBudget := Int64(Thread^.DeadlineRuntime);
+    Thread^.AbsoluteDeadline := ClockNanoseconds + Thread^.DeadlineRelative;
+  end;
   ReadyThreadLocked(Thread);
 end;
 
@@ -1301,8 +1528,13 @@ begin
 end;
 
 procedure InitializeScheduler(IdleThread: PThreadControlBlock);
+var
+  LimitOption: QWord;
 begin
   InitializeSpinLock(DispatcherLock);
+  InitializeSpinLock(DeadlineLock);
+  if GetKernelOptionNumber('realtimelimit', LimitOption) then
+    SetRealTimeLimitPercent(LongWord(LimitOption));
   InitializeReadyQueues;
   InitializeListHead(TerminatedThreads);
   SwitchCount := 0;
@@ -1337,6 +1569,10 @@ begin
   Thread^.ReadySince := 0;
   Thread^.VirtualRuntime := 0;
   Thread^.Qos := QosDefault;
+  Thread^.SchedulingPolicy := PolicyNormal;
+  Thread^.DeadlineBudget := 0;
+  Thread^.AbsoluteDeadline := 0;
+  Thread^.DeadlineThrottled := False;
   Thread^.AffinityMask := FullProcessorSet;
   Thread^.LastProcessorIndex := CurrentProcessorIndexOrZero;
   Thread^.LastRanUntil := 0;
@@ -1420,6 +1656,68 @@ end;
 function ContextSwitchCount: QWord;
 begin
   Result := QWord(SwitchCount);
+end;
+
+function SetThreadSchedulingPolicy(Thread: PThreadControlBlock; Policy, Priority: LongWord;
+  Runtime, Deadline, Period: QWord): LongInt;
+var
+  PreviousLevel: TPriorityLevel;
+  OldShare: QWord;
+  Admitted: Boolean;
+  NewBase: LongWord;
+begin
+  case Policy of
+    PolicyNormal:
+      begin
+        if (Priority < LowestThreadPriority) or (Priority >= LowestRealTimePriority) then
+          Exit(ErrorInvalidArgument);
+        NewBase := Priority;
+      end;
+    PolicyFirstInFirstOut, PolicyRoundRobin:
+      begin
+        if (Priority < LowestRealTimePriority) or (Priority >= DeadlinePriority) then
+          Exit(ErrorInvalidArgument);
+        NewBase := Priority;
+      end;
+    PolicyDeadline:
+      begin
+        if not DeadlineParametersValid(Runtime, Deadline, Period) then
+          Exit(ErrorInvalidArgument);
+        NewBase := DeadlinePriority;
+      end;
+  else
+    Exit(ErrorInvalidArgument);
+  end;
+  { The share: given back by an old deadline policy, taken by a new one. }
+  OldShare := 0;
+  if Thread^.SchedulingPolicy = PolicyDeadline then
+    OldShare := DeadlineShare(Thread^.DeadlineRuntime, Thread^.DeadlinePeriod);
+  PreviousLevel := AcquireSpinLock(DeadlineLock);
+  Admitted := True;
+  if Policy = PolicyDeadline then
+    Admitted := AdmitDeadline(AdmittedShares - OldShare, Runtime, Period, OnlineProcessorCount, RealTimeLimitPercent);
+  if Admitted then
+  begin
+    AdmittedShares := AdmittedShares - OldShare;
+    if Policy = PolicyDeadline then
+      AdmittedShares := AdmittedShares + DeadlineShare(Runtime, Period);
+  end;
+  ReleaseSpinLock(DeadlineLock, PreviousLevel);
+  if not Admitted then
+    Exit(ErrorBusy);
+
+  PreviousLevel := AcquireDispatcherLock;
+  Thread^.DeadlineRuntime := Runtime;
+  Thread^.DeadlineRelative := Deadline;
+  Thread^.DeadlinePeriod := Period;
+  Thread^.DeadlineBudget := Int64(Runtime);
+  Thread^.AbsoluteDeadline := ClockNanoseconds + Deadline;
+  Thread^.SchedulingPolicy := Policy;
+  ReleaseDispatcherLock(PreviousLevel);
+  { Its base priority (requeued at it if ready: the deadline as its
+    place). }
+  SetThreadPriority(Thread, NewBase);
+  Result := ErrorNone;
 end;
 
 end.
