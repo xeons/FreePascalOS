@@ -575,6 +575,13 @@ What is left:
    (`mode=text`) a login on the console. See "Startup, services and
    sessions".
 
+`options.txt` is the place for kernel options that last: the system
+settings service edits its words in place for the Control Panel's
+Processors page (`isolcpus=`, `realtimelimit=`; `Util.BootOptions`, see
+"The Control Panel"), on the writable boot volume the system mounts
+under `/volumes`; a Raspberry Pi started by its firmware has
+`cmdline.txt` instead, edited the same way.
+
 The loader tags its own allocations with OS-reserved UEFI memory types
 (`0x80000001`-`0x80000004`), so the memory map tells the kernel exactly which
 pages hold the kernel image, boot data, page tables and the RAM disk.
@@ -1150,7 +1157,30 @@ The scheduler drives the processors' clocks, as Linux's schedutil does
   `PowerSaver`. `powerstat --profile [performance|balanced|power-saver]`
   shows or sets it and keeps it in the system settings (`Power/Profile`),
   which the settings service gives the kernel at start
-  (`SystemSettings.Remembered`). There is no Control Panel page yet.
+  (`SystemSettings.Remembered`). The Control Panel's Power page sets it
+  through the system settings service (`SystemRequestSetPowerProfile`,
+  anyone may, as with the sound).
+- **Seen from user mode** (`Processes.PerformanceCalls`).
+  `CallGetPerformanceControl` (316) gives a `TAbiPerformanceControl`:
+  the driver's name ("Intel hardware P-states", "AMD CPPC (MSR)", "ACPI
+  performance states (MSR)", "firmware mailbox" for the Raspberry Pi's
+  governor, "none"), the profile, the thermal ceiling, the
+  administrator's range below, the processor's rated base and highest
+  clock (CPUID leaf 16h, `GetRatedFrequencies` in
+  `Kernel.Arch.ProcessorIdentity`; AArch64 processors do not say) and the
+  platform's clock range. `CallListProcessorPerformance` (317) gives each
+  processor's `TAbiProcessorPerformance`: the level its work asks for
+  now, the level last given to the driver (`AppliedPerformance`, the top
+  of its step), its utilisation and the applied level as megahertz where
+  the top is known. QEMU has no driver: the levels asked for still show,
+  nothing is applied.
+- **Limits.** `CallSetPerformanceLimits` (318, root) holds every
+  processor's request within a range of levels (`SetPerformanceLimits`,
+  `WithinLimits` after `DesiredPerformance`; the thermal ceiling still
+  wins, an idle processor asks for the range's floor), for this boot;
+  the system settings service keeps it (`Power/MinimumLevel`,
+  `Power/MaximumLevel`) and gives it to the kernel at start. The
+  Raspberry Pi's governor follows the profile only, not this range.
 - **Boot log.** The `[cpufreq]` line names the driver ("Intel hardware
   P-states", "AMD CPPC (MSR)", "ACPI performance states (MSR)" or
   "none"), its levels and the ceiling.
@@ -1191,6 +1221,10 @@ rest:
   process Background while none of its views is shown (Default again
   when one is), the log service Utility, timesync Maintenance. There is
   no I/O scheduler yet for the level to give a disk priority to.
+- `CallSetProcessThreadQos` (314) does the same for a thread of another
+  process, or all its threads (`AllThreadsOfProcess`): root, or a
+  caller of the process's user, the raises counted by the target's
+  class (`Processes.ThreadSchedulingCalls`); the task manager uses it.
 - Tests: the mapping on the host; `schedtest` sets, reads back,
   inherits and spreads levels.
 
@@ -1237,7 +1271,12 @@ the real-time class a policy (`TThreadControlBlock.SchedulingPolicy`):
   start; the deadline policy needs 31), which root grants with
   `CallSetRealTimeAllowance` (306) - as Linux's RLIMIT_RTPRIO granted by
   rtkit. A priority class change leaves a thread under a real-time
-  policy at its own priority.
+  policy at its own priority. `CallSetProcessThreadScheduling` (315)
+  sets the policy of a thread of another process (or all of them): root
+  any, a caller of the process's user up to the target's allowance
+  (`SetThreadSchedulingAs`, which the caller's own call uses too); the
+  task manager's real-time dialog asks it, and, refused, the system
+  settings service as an administrator (`SystemRequestSetThreadScheduling`).
 - **Used by** the kernel's audio mixer and capture threads: first in,
   first out at 24.
 - **Tests**: the rules on the host; `schedtest` checks the policies' use
@@ -1302,9 +1341,14 @@ most 64, eight deep, each with an id, a name and a parent; rules in
   service manager's `cpu-weight` and `cpu-max` settings put a service in
   its own group `service.NAME` (just after it starts: a process it
   starts in its first moments escapes the group).
+- The Control Panel's Processors page (Groups tab) and the task
+  manager's Groups tab show the groups as a tree, live, and make,
+  change and remove them through the system settings service
+  (`SystemRequestCreateSchedulingGroup` .. `MoveToSchedulingGroup`, an
+  administrator's) with the shared dialogs of libsystempanels.
 - Not done: groups per session and per user made by the session
-  manager, and a task manager view of the groups (`cpulimit list`
-  shows them).
+  manager, and groups kept across boots (a group made by hand lasts
+  until the system stops; a service's is made again as it starts).
 - **Tests**: the rules on the host; `schedtest` puts a spinning child
   process in a group capped at 20 ms of every 100 ms and sees it get
   about 20 % of a processor, the group throttled and then removed.
@@ -1328,6 +1372,13 @@ isolcpus and nohz_full (`Kernel.ProcessorIsolation`):
   timer.
 - The boot log lists them under `[topology]`; `TAbiProcessorTopology.
   Isolated` and `lscpu` show them.
+- The Control Panel's Processors page (Startup tab) writes `isolcpus=`
+  and `realtimelimit=` into the boot volume's options file through the
+  system settings service (`SystemRequestSetBootOption`, an
+  administrator's; `Util.BootOptions` edits the words in place in
+  `FreePascalOS/options.txt`, or a Raspberry Pi's `cmdline.txt`): they
+  take effect after a restart. A network boot takes its options from
+  the server, so there the page shows this boot's values read-only.
 - Kernel self tests that need idle processors count only the others.
   `schedtest`, booted with `isolcpus=3`, checks that eight busy threads
   of the default affinity never run on processor 3 and that a process
@@ -1361,9 +1412,34 @@ out of scheduling at run time, and puts it back:
   once interrupts are retargeted; the ACPI hot-add path then brings it
   back as a new arrival does.
 - `TAbiProcessorTopology.Online` is 0 while it is out; `lscpu` shows the
-  on-line list. `schedtest` takes the last processor offline with a
+  on-line list. The Control Panel's Processors page takes a processor
+  chosen in its diagram offline or back (after asking; never processor
+  0 or the last one running) through the system settings service
+  (`SystemRequestSetProcessorOnline`, an administrator's). `schedtest` takes the last processor offline with a
   thread asleep on it (its sleep still ends on time), sees busy threads
   keep off it, and brings it back; a coretest line drives `chcpu`.
+
+### Every thread's scheduling, seen from user mode
+
+`CallListThreadScheduling` (313, anyone, any process;
+`Processes.ThreadSchedulingCalls`, libsystem's `ListThreadScheduling`)
+gives a `TAbiThreadSchedulingDetails` per thread of a process: its
+policy and deadline parameters, quality of service, current and base
+priority (flags for a boost, an inherited priority, a deadline thread
+waiting for its period, the default affinity), the processor it runs on
+or last ran on, how many processors its affinity allows, its
+utilisation, its processor time split between user mode and the kernel
+(`GetThreadTimes`, `SplitRunTime`, as for a process) and its context
+switches. Those are counted by the switch itself
+(`TThreadControlBlock.VoluntarySwitches`, `InvoluntarySwitches`, under
+the processor's lock in `SwitchToThread`): a thread still ready as it
+leaves (preempted, its slice over, yielding, moved to a better core)
+left involuntarily; one waiting or ending, voluntarily. The task
+manager's scheduling columns and threads pane read it, and change other
+processes' threads with `CallSetProcessThreadQos` and
+`CallSetProcessThreadScheduling` (see "Thread quality of service" and
+"Real-time policies"). The older `TAbiThreadDetails` and
+`TAbiProcessDetails` keep their layouts.
 
 ### Priority boosts
 
@@ -6263,13 +6339,35 @@ status bar shows the number of processes, CPU usage and memory in use.
   at once, brought up to date in place (rows of ended processes go, new
   ones come, the selection and focus stay with their processes). Only
   this user's processes are listed unless "Show processes from all
-  users" is ticked. A right click (the list view's new `OnContextMenu`,
-  which selects the row under the pointer first; Shift+F10 too) offers
-  End (ask), End now (outright, `TerminateProcess` with status 137,
-  after a confirmation), Stop and Continue (job control), Priority
-  (High, Above normal, Normal, Below normal, Low: nice -10 to 10, the
-  current one checked) and Properties (`TaskManager.PropertiesDialog`:
-  everything the kernel says about the process). What this user may not
+  users" is ticked. View > Select Columns (`TaskManager.ColumnsDialog`,
+  `TaskManager.ProcessColumns`, kept as `TaskManager/Columns` by name)
+  adds how each process is scheduled: priority class, quality of
+  service (its threads' level, "mixed" when they differ), policy (the
+  first real-time one among its threads: "FIFO 24", "Deadline 2/10
+  ms"), base and current priority (the highest of its threads'),
+  affinity (`CallGetAffinitySet`: "all" or a list), scheduling group,
+  the processor a thread of it runs on and that processor's kind of
+  core, processor time in all, in the program and in the kernel, and
+  context switches; each thread's details are read
+  (`CallListThreadScheduling`) only while such a column is shown. "Show
+  threads" (`TaskManager.ThreadsPane`) lists the chosen process's
+  threads under the list - id, name, state, policy, QoS, base and
+  current priority (a boost or an inherited priority marked), processor
+  and kind, time, voluntary and involuntary switches - whose own menu
+  sets one thread's QoS or real-time policy. A right click (the list
+  view's `OnContextMenu`, which selects the row under the pointer first;
+  Shift+F10 too) offers End (ask), End now (outright, `TerminateProcess`
+  with status 137, after a confirmation), Stop and Continue (job
+  control), Priority (High, Above normal, Normal, Below normal, Low:
+  nice -10 to 10, the current one checked), Priority class (Idle to
+  System, `CallSetPriorityClass`), Quality of service (every thread,
+  `CallSetProcessThreadQos`), Set affinity (libsystempanels' affinity
+  dialog: the layout with a check box per processor, performance or
+  efficient cores only), Real-time policy (its real-time dialog),
+  Move to group (a group chosen from the tree, through the system
+  settings service) and Properties (`TaskManager.PropertiesDialog`:
+  everything the kernel says about the process;
+  `TaskManager.SchedulingActions`). What this user may not
   do to another user's processes is greyed out; what fails anyway (only
   root raises a priority) is told in one message box naming each process
   and why (`TaskManager.ProcessActions`). The End Process button and the
@@ -6277,15 +6375,32 @@ status bar shows the number of processes, CPU usage and memory in use.
   for a process whose windows the display server marks so
   (`TaskManager.NotResponding`, noted from the Programs tab's list at
   each look).
-- **Performance** (`TaskManager.PerformancePage`): a graph of all the
-  processors, one for each processor, one of the memory in use
-  (`TaskManager.UsageGraph`: a chart, `Controls.Charts`, of one area
-  series that scrolls - a sunken field with a light grid, the newest
-  sample at the right, a percent scale on the large graphs, the value
-  under the pointer in a tooltip; each look adds the samples the
-  history has had since, by `TUsageHistory.Total`), and the
-  numbers: processes, threads, up time, processors, context switches,
-  and what the memory is used for.
+- **Performance** (`TaskManager.PerformancePage`): the processor's model
+  (its brand string, `Sys.Processor`) over the processors' graphs -
+  one of them all, or (View > CPU History, kept as
+  `TaskManager/EachProcessor`) one per processor grouped as they sit: a
+  caption per package, a core's threads side by side and a wider gap
+  between cores, each titled with its number, P or E on hybrid
+  processors, how busy it is and its clock (megahertz where the top is
+  known, else the level the scheduler asks for), "offline" or
+  "isolated" (the sampler reads every processor's times,
+  `CallListProcessorUsage`, so more than 32 have graphs, and the
+  layout and clock requests at each look); beside them a summary: the
+  rated clock, the clock driver (and a thermal ceiling), the power
+  profile, packages, cores and threads, the kinds of core, the caches,
+  the memory nodes, the load averages, the up time, processes and
+  threads, context switches; below, a graph of the memory in use and
+  what it is used for (`TaskManager.UsageGraph`: a chart,
+  `Controls.Charts`, of one area series that scrolls - a sunken field
+  with a light grid, the newest sample at the right, a percent scale
+  on the large graphs, the value under the pointer in a tooltip; each
+  look adds the samples the history has had since, by
+  `TUsageHistory.Total`).
+- **Groups** (`TaskManager.GroupsPage`): the scheduling groups as a
+  tree, live (libsystempanels' `TSchedulingGroupList`: use, weight, cap,
+  members, throttled now and how often), with New Group, Edit and
+  Delete through the same dialog as the Control Panel's Processors page
+  (an administrator's).
 
 Ending never stops at asking (`TaskManager.ProcessActions`,
 `TaskManager.EndWatch`), since a program that has stopped responding
@@ -6304,8 +6419,9 @@ ends only the ones still running. Ending outright is
 `TerminateProcess`, which the kernel carries out whatever the program
 is doing.
 
-The window's size, the tab, the sort column and order and the update
-speed are kept in the user's settings (group `TaskManager`;
+The window's size, the tab, the sort column and order, the columns,
+whether threads are shown, the processors' graphs and the update speed
+are kept in the user's settings (group `TaskManager`;
 `TaskManager.Settings`). The desktop opens it with Ctrl+Shift+Escape,
 from the Start menu and the taskbar's menu. It prints what happens
 (`settings ...`, `tab NAME`, `process PID NAME CPU KB` for the first
@@ -6314,7 +6430,10 @@ rows after each look, `program WINDOW PID TITLE`, `cpu N% memory N%`,
 `ended-now PID`, `ended PID` once a process it ended is gone,
 `not-responding PID` when it offers to end one outright, `end-now
 cancelled`, `stopped`, `continued`, `priority`, `properties`, `error
-TEXT`) and
+TEXT`, `priority-class PID CLASS`, `qos PID TID LEVEL`, `affinity PID
+LIST`, `realtime PID TID POLICY`, `moved PID GROUP`, `group NAME USED
+WEIGHT QUOTA PERIOD MEMBERS THROTTLED` when the groups change, `columns
+NAMES`, `cpu-history all|each`, `show-threads on|off`) and
 where things are (`place NAME X Y`: the tabs, buttons, the first rows,
 the context menu's items; told again if the server moved the window).
 The input test opens it with Ctrl+Shift+Escape over two `burn` busy
@@ -6458,7 +6577,7 @@ pressed once a page was changed, and applies every page that was; OK
 does the same and closes the window unless a change failed; Cancel and
 the close button forget what was not applied. PAGE (`display`, `mouse`,
 `keyboard`, `sound`, `datetime`, `network`, `users`, `lock`, `appearance`,
-`background`) opens that page
+`background`, `power`, `processors`) opens that page
 first; the Start menu and a desktop icon open it, the volume control
 its Sound page, the network icon's pop-up its Network page. Everything is in logical units and points, so it looks the same
 at every scale.
@@ -6473,13 +6592,16 @@ at every scale.
 | Network | per interface: on or off, an address from DHCP, a static one (address, prefix or netmask, gateway) or none; IPv6 from routers (and DHCPv6 when they say), always from DHCPv6, a fixed IPv6 address (and gateway) or off, with the IPv6 addresses (DHCPv6 ones marked), the router it has and what DHCPv6 is doing; the DNS servers (from DHCP or these) and the search domain; a Status tab with the state, address, gateway, DNS, the lease (obtained, expires, server), the adapter and the packets and bytes each way, kept up to date | the system settings service, as an administrator (`SystemRequestSetNetworkInterface`, `SystemRequestSetDnsServers`), which checks every value again and writes `Network.settings`; the network service applies it |
 | Users | add a user (name, full name, password, administrator), remove one (with their home or not), a new password, the full name and groups | the system settings service (`Util.AccountChanges`), at once when each dialog is accepted (`ControlPanel.UserDialogs`) |
 | Screen Lock | locking by itself after 1 to 60 minutes without input (off at first), locking before suspending (on at first) | kept in the user's settings (`Windowing.LockSettings`), which the session manager reads |
+| Power | the power profile (Performance, Balanced, Power saver, each with a line saying what it does); the batteries (level, charging or on battery, the time left or to full; "none" on mains); how the processors' clocks are driven (the driver, the level asked for on average and the highest applied with its clock rate, the rated base and highest clock, whether a thermal ceiling holds them back); for an administrator, the range the speed is held within; what the power button and sleep do (`ControlPanel.PowerPage`) | the profile through the system settings service, anyone (`SystemRequestSetPowerProfile`, kept as `Power/Profile`); the range as an administrator (`SystemRequestSetPerformanceLimits`, kept as `Power/MinimumLevel` and `Power/MaximumLevel`) |
+| Processors | four tabs (`ControlPanel.ProcessorsPage`): Layout - the packages, cores and hardware threads drawn as they sit, coloured by kind of core, each cell with how busy it is, and one chosen there taken offline or brought back; Details - a line per processor (package, core, thread, kind, capacity, node, level 2 and 3 caches, state) and the memory nodes with their distances; Groups - the scheduling groups as a tree with New, Edit and Delete; Startup - isolated processors and the real-time limit of the next boots, with what this boot has | offline and back, groups: at once, as an administrator (`SystemRequestSetProcessorOnline`, `SystemRequestCreateSchedulingGroup` .. `SystemRequestMoveToSchedulingGroup`); Startup on Apply, as an administrator (`SystemRequestSetBootOption`, into the boot volume's options file: "takes effect after a restart") |
 | Desktop background | the drawn design, a picture (a Browse button, the file dialog) with its position - fill, fit, stretch, tile or centre - a solid colour (the colour dialog; also beside a fitted or centred picture) or a slideshow of a folder (chosen in the folder dialog) changing every 10 seconds to every day, shuffled or not (`ControlPanel.BackgroundPage`) | kept in the user's settings (`Configuration.DesktopBackground`), which the desktop follows at once |
 
 **Root's changes from a user's Control Panel.** The Control Panel runs
 as whoever started it. What only root may change goes to the system
 settings service (see "Startup, services and sessions"), which runs as
 root, asks the kernel who connected and decides
-(`ControlPanel.Administrator`): an ordinary user is asked once for an
+(`SystemPanels.Administrator`, in libsystempanels so the task manager
+asks the same way): an ordinary user is asked once for an
 administrator's password (root's, or their own if they are in `wheel`),
 which goes with every request until the Control Panel ends and is never
 written anywhere; their own password needs their present one instead.
@@ -6492,7 +6614,12 @@ NAME`, `keep-asked SECONDS`, `keep-countdown N`, `kept`, `reverted`,
 `password-asked TITLE`, `dialog TITLE`, `typed TEXT` for the keyboard's
 try box, `user-added NAME`, `user-removed NAME`, `password-changed
 NAME`, `user-changed NAME`, `refused CODE ERROR`, `scale P`, `closed`,
-`cancelled`) and where its controls are (`place NAME X Y`). The session
+`cancelled`; and from the new pages `applied power-profile NAME`,
+`applied performance-limits MIN MAX`, `processors N packages P cores C
+online O isolated I`, `processor-chosen N`, `applied processor N
+online|offline`, `group NAME WEIGHT QUOTA MEMBERS` when the groups
+change, `applied isolcpus LIST`, `applied realtimelimit PERCENT`) and
+where its controls are (`place NAME X Y`). The session
 test opens it from the Start menu as the ordinary user and, on the
 Display page, keeps 150% (remembered, the taskbar half as high again in
 a screen dump) and 100% again, and leaves a smaller mode unanswered
@@ -6534,6 +6661,58 @@ then sends each changed interface and the DNS settings as an
 administrator. The status comes from `Configuration.NetworkStatus`:
 the network service's state folder is watched (`WatchHandle`), and
 every second the kernel's link and counters are read again.
+
+**The Power and Processors pages.** The Power page reads everything
+afresh every second (`CallListBatteries`, `CallGetPerformanceControl`,
+`CallListProcessorPerformance`). What the system cannot change yet is
+said rather than offered: the power button shuts down (the kernel's
+policy in `Kernel.Startup`), sleep is the Start menu's Suspend, the lid
+is not watched, and no display is turned off after a while (the display
+server has no blanking and the drivers no DPMS). The Processors page's
+diagram is libsystempanels' `TProcessorDiagram` (compact cells,
+scrolled by the wheel when the layout is taller than the tab); its
+groups list and dialogs are the task manager's too
+(`SystemPanels.GroupList`, `SystemPanels.GroupDialog`). The Startup
+tab writes kernel options with `Util.BootOptions` (libcoreutils): the
+boot volume is the writable FAT volume with `FreePascalOS/kernel.elf`
+(the system disk's first), and the words are edited in place
+(`Util.KernelOptionText`: every word of that name goes, the new one
+takes the first one's place or the end of the last line with words),
+the new file written whole beside the old before it replaces it. There
+is no setting for a default timer slack: each thread's comes from its
+quality of service.
+
+**libsystempanels.** What the Control Panel and the task manager share
+(`userland/lib/systempanels`, on libcontrols and libcoreutils): the
+processors' layout as a tree (`SystemPanels.ProcessorLayout`: packages,
+cores, threads, kinds, caches, nodes, in words), where the diagram puts
+each part (`SystemPanels.DiagramGeometry`) and the diagram itself
+(`SystemPanels.ProcessorDiagram`: cells coloured by kind of core, the
+accent for performance cores and green for efficient ones, offline
+greyed, isolated with an amber edge, a bar of how busy; check boxes on
+each cell, or one chosen), the affinity dialog
+(`SystemPanels.AffinityDialog`: the diagram with check boxes, All,
+Performance cores only, Efficient cores only), the real-time dialog
+(`SystemPanels.RealTimeDialog`: Normal, first in first out or round
+robin at 16-30, deadline runtime, deadline and period in microseconds;
+the kernel first, then an administrator through the service; an
+admission refusal said as such), the groups list and dialog, the words
+for policies, levels, profiles, caps and use in tree order
+(`SystemPanels.SchedulingText`), and the administrator's requests with
+their password dialog (`SystemPanels.Administrator`,
+`SystemPanels.PasswordDialog`, moved from the Control Panel). The pure
+parts are checked on the host (`make system-panels-test`,
+`tools/SystemPanelsTest`).
+
+`scripts/test-processors.py` (`make processors-test`, not part of `make
+test`: it needs KVM) boots the session on `-smp
+8,sockets=2,cores=2,threads=2` in two nodes and checks that the Power
+page's Performance is the kernel's profile (`powerstat --profile`) and
+kept, that the Processors page reads 8 processors in 2 packages and 4
+cores, that the task manager's affinity dialog keeps a busy program to
+processors 2 and 3 (`taskset -p` says 2-3), and that a group made with
+`cpulimit` shows on the Groups tab and its cap set there with the group
+dialog (root's password given) is what `cpulimit list` shows.
 
 ## Sound
 
@@ -14346,10 +14525,17 @@ then it serves the port `systemsettings` (`Sys.SystemSettings` has the
 protocol: one `TSystemSettingsRequest` answered by one
 `TSystemSettingsReply`): the time zone, the clock, a volume, the
 default output, adding and removing a user, a password, a full name, a
-user's groups, and asking whether a password is an administrator's.
+user's groups, the network's settings, the theme and accent, the power
+profile and the processors' speed range (kept as `Power/...` and given
+to the kernel at start), a processor taken offline or back, scheduling
+groups made, changed, removed and joined, a real-time policy for any
+thread, a kernel option of the next boots in the boot volume's options
+file (`isolcpus`, `realtimelimit`: `SystemSettings.Processors`), and
+asking whether a password is an administrator's.
 Who may (`SystemSettings.Authorization`) is decided by who connected
 (the kernel says, `CallGetChannelPeer`) and the password the request
-carries: root asks for anything without one; anyone may set the sound;
+carries: root asks for anything without one; anyone may set the sound,
+the theme and the power profile;
 a user may change their own password and full name with their own
 password; everything else needs an administrator's password - root's,
 or the caller's own when they are in `wheel`, as sudo asks. A wrong
@@ -14645,7 +14831,7 @@ Who follows what:
 | files | user | `Files/View`, `Files/SortColumn`, `Files/SortAscending`, `Files/ShowHidden` (as chosen), `Files/Window/*` and `Files/PlacesWidth` (when it closes), `Files/ProgressDelay` |
 | keyboardsettings `-r`, Control Panel, session manager, display server | user (system: what the login window has) | `Keyboard/Layout`, `Keyboard/RepeatDelay`, `Keyboard/RepeatRate` (`Windowing.KeyboardSettings`), given to the display server as the mouse's are |
 | every window program (read once, when it first needs a caret) | user (system) | `Keyboard/CaretBlinkTime`: milliseconds the caret is shown, then hidden (100 to 5000; 0: no blinking; 530 when missing; `Windowing.CaretSettings`) |
-| system settings service | system | `Time/Zone`; `Sound/N/Volume`, `Sound/N/Muted`, `Sound/DefaultOutput`, given to the kernel at start; `Network/Interfaces/NAME/*`, `Network/DnsServers`, `Network/SearchDomain` for an administrator (the network service applies them) |
+| system settings service | system | `Time/Zone`; `Sound/N/Volume`, `Sound/N/Muted`, `Sound/DefaultOutput`, `Power/Profile`, `Power/MinimumLevel`, `Power/MaximumLevel`, given to the kernel at start; `Network/Interfaces/NAME/*`, `Network/DnsServers`, `Network/SearchDomain` for an administrator (the network service applies them) |
 | network service (reads; the Control Panel writes through the system settings service) | system | `Network/HostName`, `Network/DnsServers`, `Network/SearchDomain`, `Network/Interfaces/NAME/Method`, `.../Address`, `.../Gateway`, `.../Up`, applied as soon as the file changes |
 
 A display's mode and scale are the machine's (the screen in front of
@@ -15344,7 +15530,10 @@ independent) against the Free Pascal runtime library:
   again when they change), `Util.AccountFiles` (writing the account
   files safely, under their lock), `Util.AccountChanges` (adding,
   removing and changing accounts), `Util.SystemRequests` (asking the
-  system settings service from a tool),
+  system settings service from a tool), `Util.KernelOptionText` (a
+  kernel options file's words read and edited in place) and
+  `Util.BootOptions` (the boot volume, found as the hardware report
+  finds it, and its options file of the next boots),
   `Util.Logins` (logging a user in: the account, the password, starting
   a program as the user), `Util.LineEditor` (the shell's line editing
   and history, with `Util.LineEditing` and `Util.LineCompletion`) and

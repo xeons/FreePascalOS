@@ -38,13 +38,20 @@ output directory is docs/screenshots. A plan is a JSON list of steps:
     ["rclick", X, Y]       click the right button there
     ["sleep", SECONDS]
     ["shot", NAME]         save the screen as NAME.png
+    ["machine", {...}]     first in a plan only: how to start the machine,
+                           "smp" (QEMU's -smp), "numa" (a number of
+                           nodes), "options" (the kernel options)
 
 The plans for the README's screenshots are in docs/screenshots/plans.
 A sample picture (a drawn landscape, sample.png) is put on the EFI
 partition, which the system mounts at /volumes/disk0p1, for plans that
 open a picture; so are the pages of docs/screenshots/pages, under
 /volumes/disk0p1/pages, for plans that open one in Tuxcat. The machine
-has 4 GiB, enough for the browser on real sites.
+has 4 GiB, enough for the browser on real sites, and four processors;
+SCREENSHOT_SMP gives QEMU's -smp another value
+("8,sockets=2,cores=2,threads=2") and SCREENSHOT_NUMA=N splits the
+processors and memory into N nodes, for plans that show the processors'
+layout. Machine is used by scripts/test-processors.py too.
 """
 
 import json
@@ -97,17 +104,36 @@ def draw_sample_picture(path):
     picture.save(path)
 
 
+def numa_arguments(smp, nodes):
+    """QEMU's -numa options splitting the processors (the count -smp
+    starts with) and 4 GiB into nodes, 20 apart."""
+    if nodes < 2:
+        return []
+    count = int(smp.split(',')[0])
+    per_node = count // nodes
+    arguments = []
+    for node in range(nodes):
+        arguments += ['-object', 'memory-backend-ram,id=memory%d,size=%dM' % (node, 4096 // nodes),
+                      '-numa', 'node,nodeid=%d,cpus=%d-%d,memdev=memory%d' % (node, node * per_node,
+                                                                            (node + 1) * per_node - 1, node)]
+    for node in range(1, nodes):
+        arguments += ['-numa', 'dist,src=0,dst=%d,val=20' % node]
+    return arguments
+
+
 class Machine:
     """QEMU running the system, with its serial console, monitor and QMP.
     The sockets are named relative to the work folder: Unix socket paths
     are limited to about 108 bytes."""
 
-    def __init__(self, root, work):
+    def __init__(self, root, work, smp=None, numa_nodes=None, kernel_options='autologin=user'):
         self.work = work
+        smp = smp or os.environ.get('SCREENSHOT_SMP', '4')
+        numa_nodes = int(numa_nodes or os.environ.get('SCREENSHOT_NUMA', '0'))
         esp = os.path.join(work, 'esp')
         shutil.copytree(os.path.join(root, 'build/amd64/esp'), esp)
         with open(os.path.join(esp, 'FreePascalOS', 'options.txt'), 'w') as options:
-            options.write('autologin=user\n')
+            options.write(kernel_options + '\n')
         draw_sample_picture(os.path.join(esp, 'sample.png'))
         pages = os.path.join(root, 'docs/screenshots/pages')
         if os.path.isdir(pages):
@@ -117,7 +143,8 @@ class Machine:
         for suffix in ('.in', '.out'):
             os.mkfifo(os.path.join(work, 'serial' + suffix))
         self.process = subprocess.Popen(
-            ['qemu-system-x86_64', '-machine', 'q35', '-accel', 'kvm', '-cpu', 'host', '-m', '4G', '-smp', '4',
+            ['qemu-system-x86_64', '-machine', 'q35', '-accel', 'kvm', '-cpu', 'host', '-m', '4G', '-smp', smp,
+             *numa_arguments(smp, numa_nodes),
              '-drive', 'if=pflash,format=raw,readonly=on,file=' + FIRMWARE_CODE,
              '-drive', 'if=pflash,format=raw,file=vars.fd',
              '-drive', 'format=raw,file=fat:rw:esp',
@@ -260,7 +287,12 @@ def main():
     output = os.path.abspath(sys.argv[2] if len(sys.argv) == 3 else os.path.join(root, 'docs/screenshots'))
     os.makedirs(output, exist_ok=True)
     work = tempfile.mkdtemp(prefix='fpos-shots-')
-    machine = Machine(root, work)
+    setup = {}
+    if plan and plan[0][0] == 'machine':
+        setup = plan[0][1]
+        plan = plan[1:]
+    machine = Machine(root, work, smp=setup.get('smp'), numa_nodes=setup.get('numa'),
+                      kernel_options=setup.get('options', 'autologin=user'))
     try:
         machine.log_in()
         for step in plan:

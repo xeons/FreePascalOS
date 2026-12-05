@@ -1,0 +1,6 @@
+[["machine", {"smp": "8,sockets=2,cores=2,threads=2", "numa": 2}],
+ ["sh", "controlpanel power > /tmp/controlpanel.out 2>&1 &"],
+ ["sleep", 6],
+ ["move", 1250, 760],
+ ["sleep", 1],
+ ["shot", "control-panel-power"]]

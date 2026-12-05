@@ -33,8 +33,12 @@ taken by `scripts/take-screenshots.py` from the plans in
 | The controls tour: lists, group boxes, split buttons, progress | Doom (the doomgeneric port) playing Freedoom: Phase 1 |
 | ![A taskbar button's thumbnail](docs/screenshots/taskbar-thumbnails.png) | ![The overview of the virtual desktops](docs/screenshots/taskbar-overview.png) |
 | The taskbar: pinned programs, a button per window, a window's live thumbnail with its program's buttons, the desktop switcher | The overview (Super+Tab): the desktop's windows, and a tile for each virtual desktop to show, add, remove or drag a window onto |
-| ![The Log Viewer](docs/screenshots/logviewer.png) | |
-| The Log Viewer: the channels of the system's log, the Security channel's log-ons and su, a record's details | |
+| ![The Log Viewer](docs/screenshots/logviewer.png) | ![The Control Panel's Processors page](docs/screenshots/control-panel-processors.png) |
+| The Log Viewer: the channels of the system's log, the Security channel's log-ons and su, a record's details | The Control Panel's Processors page: two packages of two cores with two threads each, how busy each is |
+| ![The task manager's Performance tab](docs/screenshots/task-manager-performance.png) | ![The task manager's scheduling columns](docs/screenshots/task-manager-scheduling.png) |
+| The task manager's Performance tab: a graph per processor, grouped by package and core, and the processor's summary | The task manager's scheduling columns (priority class, QoS, policy, affinity, group, processor, switches) and a process's threads |
+| ![The Control Panel's Power page](docs/screenshots/control-panel-power.png) | |
+| The Control Panel's Power page: the power profile, the battery, how the processors' clocks are driven | |
 
 The gears, the cube, Doom and the C programs need the C toolchain (`make
 c-toolchain`); without it `make system-disk` leaves those ports out.

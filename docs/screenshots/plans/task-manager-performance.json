@@ -1,0 +1,8 @@
+[["machine", {"smp": "8,sockets=2,cores=2,threads=2", "numa": 2}],
+ ["sh", "burn > /tmp/burn.out 2>&1 &"],
+ ["sh", "settings set TaskManager/Width 900; settings set TaskManager/Height 620; settings set TaskManager/Tab 2"],
+ ["sh", "taskmanager > /tmp/taskmanager.out 2>&1 &"],
+ ["sleep", 15],
+ ["move", 1250, 760],
+ ["sleep", 1],
+ ["shot", "task-manager-performance"]]

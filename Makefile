@@ -52,6 +52,12 @@
 #   make controls-test  Check libcontrols' layout arithmetic on the host (anchors,
 #                   docking, flow and table panels, split containers), the Tab
 #                   order, scroll ranges, edit filters, window frames and clicks
+#   make system-panels-test  Check the processors' layout and diagram, the
+#                   scheduler's words, kernel options edited in place and the
+#                   task manager's columns on the host (libsystempanels)
+#   make processors-test  Drive the Control Panel's Power and Processors pages
+#                   and the task manager's affinity dialog and Groups tab on two
+#                   packages of SMT cores (KVM; not part of make test)
 #   make navigation-controls-test  Check the plain logic of libcontrols' tab
 #                   strip, breadcrumb bar, command bar and transfer rates on the host
 #   make shell-test  Check the taskbar's grouping, button layout, options and
@@ -291,7 +297,7 @@ KERNEL_ELF := $(BUILD_DIRECTORY)/kernel.elf
 
 .PHONY: unicode-test runtime-text-test call-frame-info-test all loader kernel esp run debug test test-disk image font clean check-kernel imaging-controls-test icon-test apps-test paint-test aml-test region-tree-test mapped-file-test frame-run-test clock-page-test hpet-test mount-test scheduler-policy-test responsiveness-policy-test topology-test acpi-power-test sntp-test aslr-test acpi-device-test device-tree-test gem-descriptor-test serial-port-test hdmi-audio-test usb-descriptor-test nvme-queue-test acpi-table-test virtio-used-ring-test graphics-logic-test intel-gpu-test tcp-test drawing-test font-test text-test chart-test settings-test logging-test files-test browser-test controls-test date-controls-test shell-test suspend-stress amdgpu-logic-test \
 	crypto-test tls-test wget-test http-test ipv6-test network-protocol-test image-test compression-test archive-test decompression-test media-test video-test ssh-test netstat-test av1-test \
-	ports-test pkg-test quic-test css-test json-test wasm-test wasm-spec-test wasm-spec-test-3 svg-test xml-test xml-test-expectations web-test javascript-test test262 test262-expectations web-layout-test webrender web-load-test web-script-test webbrowse wpt web-ipc-test navigation-controls-test update-fonts
+	ports-test pkg-test quic-test css-test json-test wasm-test wasm-spec-test wasm-spec-test-3 svg-test xml-test xml-test-expectations web-test javascript-test test262 test262-expectations web-layout-test webrender web-load-test web-script-test webbrowse wpt web-ipc-test navigation-controls-test update-fonts system-panels-test processors-test
 
 all: esp
 
@@ -663,7 +669,7 @@ $(TEST_DISK): scripts/make-test-disk.sh scripts/exfat-tool.py
 
 test-disk: $(TEST_DISK)
 
-test: unicode-test runtime-text-test c-abi-check c-abi-layout-test c-header-example-test call-frame-info-test native-fpc-test fpc-packages-test aml-test region-tree-test mapped-file-test frame-run-test mount-test file-system-image-test scheduler-policy-test responsiveness-policy-test clock-page-test aslr-test acpi-device-test acpi-power-test sntp-test device-tree-test gem-descriptor-test serial-port-test hdmi-audio-test usb-descriptor-test nvme-queue-test acpi-table-test virtio-used-ring-test graphics-logic-test intel-gpu-test tcp-test pi5-eeprom-test drawing-test font-test text-test chart-test settings-test logging-test files-test browser-test controls-test date-controls-test shell-test apps-test paint-test crypto-test tls-test wget-test http-test ipv6-test network-protocol-test image-test compression-test archive-test decompression-test media-test video-test ssh-test netstat-test av1-test amdgpu-logic-test \
+test: unicode-test runtime-text-test c-abi-check c-abi-layout-test c-header-example-test call-frame-info-test native-fpc-test fpc-packages-test aml-test region-tree-test mapped-file-test frame-run-test mount-test file-system-image-test scheduler-policy-test responsiveness-policy-test clock-page-test aslr-test acpi-device-test acpi-power-test sntp-test device-tree-test gem-descriptor-test serial-port-test hdmi-audio-test usb-descriptor-test nvme-queue-test acpi-table-test virtio-used-ring-test graphics-logic-test intel-gpu-test tcp-test pi5-eeprom-test drawing-test font-test text-test chart-test settings-test logging-test files-test browser-test controls-test date-controls-test system-panels-test shell-test apps-test paint-test crypto-test tls-test wget-test http-test ipv6-test network-protocol-test image-test compression-test archive-test decompression-test media-test video-test ssh-test netstat-test av1-test amdgpu-logic-test \
 		quic-test css-test json-test wasm-test svg-test xml-test web-test javascript-test web-layout-test web-load-test web-script-test web-ipc-test navigation-controls-test imaging-controls-test icon-test cache-policy-test ports-test pkg-test hpet-test clang-driver-test esp $(TEST_DISK) \
 		$(SYSTEM_DISK)
 	scripts/test-qemu.sh $(ARCH) $(ESP_DIRECTORY) $(TEST_DISK) $(SYSTEM_DISK)
@@ -1420,6 +1426,35 @@ browser-test: $(BROWSER_TEST)
 	@$(BROWSER_TEST) > build/tools/browser-test.out || \
 		{ grep FAIL build/tools/browser-test.out; echo "BROWSER TEST FAILED (build/tools/browser-test.out)"; exit 1; }
 	@echo "BROWSER TEST PASSED: $$(tail -n 1 build/tools/browser-test.out | cut -d ' ' -f 2-)"
+
+# The plain logic behind the Control Panel's Power and Processors pages
+# and the task manager's scheduling views: the processors' layout, the
+# diagram's places, the words for policies, caps and levels, groups in
+# tree order, kernel options edited in place, the task manager's columns.
+SYSTEM_PANELS_TEST := build/tools/SystemPanelsTest
+SYSTEM_PANELS_TEST_SOURCES := tools/SystemPanelsTest/SystemPanelsTest.pas \
+	userland/lib/systempanels/SystemPanels.ProcessorLayout.pas \
+	userland/lib/systempanels/SystemPanels.DiagramGeometry.pas \
+	userland/lib/systempanels/SystemPanels.SchedulingText.pas userland/lib/coreutils/Util.KernelOptionText.pas \
+	userland/apps/taskmanager/TaskManager.ProcessColumns.pas userland/lib/drawing/Drawing.Rectangles.pas \
+	shared/Abi.SystemCalls.pas shared/Abi.SystemCalls.inc
+
+$(SYSTEM_PANELS_TEST): $(SYSTEM_PANELS_TEST_SOURCES)
+	@mkdir -p build/tools/system-panels-test-units
+	fpc -Mobjfpc -O2 -Cr -vew -Futools/SystemPanelsTest -Fuuserland/lib/systempanels -Fuuserland/lib/coreutils \
+		-Fuuserland/lib/drawing -Fuuserland/apps/taskmanager -Fushared -FUbuild/tools/system-panels-test-units \
+		-o$@ tools/SystemPanelsTest/SystemPanelsTest.pas
+
+system-panels-test: $(SYSTEM_PANELS_TEST)
+	@$(SYSTEM_PANELS_TEST) > build/tools/system-panels-test.out || \
+		{ grep FAIL build/tools/system-panels-test.out; echo "SYSTEM PANELS TEST FAILED (build/tools/system-panels-test.out)"; exit 1; }
+	@echo "SYSTEM PANELS TEST PASSED: $$(tail -n 1 build/tools/system-panels-test.out | cut -d ' ' -f 2-)"
+
+# The Control Panel's Power and Processors pages and the task manager's
+# affinity dialog and Groups tab on two packages of SMT cores in two
+# nodes (scripts/test-processors.py; needs KVM, so not part of make test).
+processors-test: esp $(SYSTEM_DISK)
+	scripts/test-processors.py
 
 # libcontrols' layout arithmetic (anchors, docking, constraints, flow and
 # table arrangement, split containers, scrolling), the Tab order, scroll
