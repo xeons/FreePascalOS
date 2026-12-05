@@ -1382,8 +1382,24 @@ const
     deadline policy), inherited by the processes it starts, as Linux's
     RLIMIT_RTPRIO granted by an rtkit-like service; root only. }
   CallSetRealTimeAllowance = 306;
+  { (NameAddress, ParentId or 0): a named scheduling group in group
+    ParentId (0: the top); returns its id. Root only. ErrorExists for a
+    name in use, ErrorTooManyHandles when there are 64. }
+  CallCreateSchedulingGroup = 307;
+  { (GroupId): removes an empty group (ErrorBusy if anything is in it). }
+  CallDeleteSchedulingGroup = 308;
+  { (GroupId, Weight, QuotaNanoseconds, PeriodNanoseconds): its weight
+    among its siblings (1-10000, 100 each by default) and its hard cap
+    (Quota of every Period, 0: none; the period 1 ms - 1 s). Root only. }
+  CallSetSchedulingGroupLimits = 309;
+  { (ProcessId or 0, GroupId or 0): puts a process in a named group (0:
+    the top); the processes it starts are put there too. Root only. }
+  CallMoveToSchedulingGroup = 310;
+  { (BufferAddress, Capacity): the named groups, one TAbiSchedulingGroup
+    each; returns how many there are. }
+  CallListSchedulingGroups = 311;
 
-  CallCount = 307;
+  CallCount = 312;
 
   SchedulingPolicyNormal = 0;
   SchedulingPolicyFirstInFirstOut = 1;
@@ -2494,7 +2510,8 @@ type
     CommandLine: array[0..AbiCommandLineCapacity - 1] of Char;
     { PriorityClass*. }
     PriorityClass: LongWord;
-    DetailsReserved: LongWord;
+    { The named scheduling group it is in (0: none). }
+    SchedulingGroupId: LongWord;
   end;
   PAbiProcessDetails = ^TAbiProcessDetails;
 
@@ -2569,6 +2586,24 @@ type
     ThreadsInCore: LongWord;
   end;
   PAbiProcessorTopology = ^TAbiProcessorTopology;
+
+  TAbiSchedulingGroup = record
+    Id: LongWord;
+    ParentId: LongWord;
+    Weight: LongWord;
+    { Processes and groups directly in it. }
+    Members: LongWord;
+    Children: LongWord;
+    { 1 while its cap holds it back. }
+    Throttled: LongWord;
+    QuotaNanoseconds: QWord;
+    PeriodNanoseconds: QWord;
+    ThrottleCount: QWord;
+    { The processors it used lately, in thousandths. }
+    UsedThousandths: QWord;
+    Name: array[0..31] of Char;
+  end;
+  PAbiSchedulingGroup = ^TAbiSchedulingGroup;
 
   TAbiDeadlineParameters = record
     RuntimeNanoseconds: QWord;

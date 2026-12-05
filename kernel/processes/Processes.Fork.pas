@@ -54,6 +54,7 @@ function PerformForkProcess(Frame: PTrapFrame): Int64;
 implementation
 
 uses
+  Kernel.GroupRegistry,
   Runtime.Memory,
   Runtime.Text,
   Abi.SystemCalls,
@@ -81,6 +82,7 @@ end;
 procedure CopyProcessFields(Parent, Child: PProcess);
 begin
   Child^.ParentProcessId := Parent^.ProcessId;
+  MoveIntoNamedGroup(@Child^.SchedulingGroup, NamedGroupIdOf(@Parent^.SchedulingGroup));
   CopyText(@Child^.CurrentDirectory[0], @Parent^.CurrentDirectory[0], ProcessPathCapacity);
   CopyText(@Child^.RootDirectory[0], @Parent^.RootDirectory[0], ProcessPathCapacity);
   CopyText(@Child^.CommandLine[0], @Parent^.CommandLine[0], ProcessCommandLineCapacity);

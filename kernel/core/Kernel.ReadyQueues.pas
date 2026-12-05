@@ -159,6 +159,7 @@ uses
   Kernel.ProcessorTopology,
   Kernel.ThreadQos,
   Kernel.RealTimePolicy,
+  Kernel.SchedulingGroups,
   Kernel.VirtualTime;
 
 var
@@ -495,7 +496,9 @@ begin
   while Entry <> @Queue^.Queues[Priority] do
   begin
     Result := ThreadFromSchedulerLink(Entry);
-    if ThreadMayRunOn(Result, Processor) then
+    { Not one whose group used its cap for this period. }
+    if ThreadMayRunOn(Result, Processor) and
+       ((Result^.SchedulingGroup = nil) or SchedulingGroupMayRun(Result^.SchedulingGroup, ClockNanoseconds)) then
       Exit;
     Entry := Entry^.Next;
   end;

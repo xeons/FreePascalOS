@@ -47,6 +47,7 @@ procedure DescribeProcessDetails(Process: PProcess; CallerUserId: LongWord; out 
 implementation
 
 uses
+  Kernel.GroupRegistry,
   Runtime.Memory,
   Runtime.Text,
   Memory.Layout,
@@ -104,6 +105,7 @@ begin
   FillMemory(@Details, SizeOf(Details), 0);
   Details.ProcessId := Process^.ProcessId;
   Details.ParentProcessId := Process^.ParentProcessId;
+  Details.SchedulingGroupId := NamedGroupIdOf(@Process^.SchedulingGroup);
   Details.GroupId := Process^.GroupId;
   Details.SessionId := Process^.SessionId;
   Details.RealUserId := Process^.Credentials.RealUserId;

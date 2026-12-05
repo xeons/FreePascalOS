@@ -45,16 +45,47 @@ uses
   Kernel.ThreadQos,
   Kernel.RealTimePolicy,
   Kernel.TimerSlack,
+  Kernel.GroupLimits,
   Kernel.VirtualTime;
 
 const
   Millisecond = QWord(1000000);
+
+procedure RunGroupChecks(Check: TCheckRoutine);
+var
+  PeriodStart, Used, ThrottledUntil: QWord;
+begin
+  Check(GroupAllowanceThousandths(4000, 100, 200) = 2000, 'equal weights: half each');
+  Check(GroupAllowanceThousandths(4000, 300, 400) = 3000, 'weight 300 of 400: three quarters');
+  Check(GroupAllowanceThousandths(4000, 100, 0) = 4000, 'alone: everything');
+  PeriodStart := 0;
+  Used := 0;
+  ThrottledUntil := 0;
+  AccountGroupPeriod(PeriodStart, Used, ThrottledUntil, 20 * Millisecond, 100 * Millisecond, 0, 1000 * Millisecond);
+  AccountGroupPeriod(PeriodStart, Used, ThrottledUntil, 20 * Millisecond, 100 * Millisecond, 15 * Millisecond,
+    1015 * Millisecond);
+  Check(ThrottledUntil = 0, '15 ms of a 20 ms cap: still running');
+  Check(GroupQuotaLeft(Used, 20 * Millisecond) = 5 * Millisecond, '5 ms left');
+  AccountGroupPeriod(PeriodStart, Used, ThrottledUntil, 20 * Millisecond, 100 * Millisecond, 6 * Millisecond,
+    1021 * Millisecond);
+  Check(ThrottledUntil = 1100 * Millisecond, 'past the cap: held until the period ends');
+  AccountGroupPeriod(PeriodStart, Used, ThrottledUntil, 20 * Millisecond, 100 * Millisecond, 1 * Millisecond,
+    1250 * Millisecond);
+  Check((PeriodStart = 1200 * Millisecond) and (Used = Millisecond) and (ThrottledUntil = 0),
+    'a later period starts afresh, aligned');
+  Check(GroupQuotaLeft(5, 0) = High(QWord), 'no cap: no end');
+  Check(GroupLimitsValid(100, 0, 0), 'weight alone is fine');
+  Check(not GroupLimitsValid(0, 0, 0), 'weight 0 is refused');
+  Check(GroupLimitsValid(100, 200 * Millisecond, 100 * Millisecond), 'two processors'' worth is fine');
+  Check(not GroupLimitsValid(100, 20 * Millisecond, 5000 * Millisecond), 'too long a period');
+end;
 
 procedure RunPerformanceChecks(Check: TCheckRoutine);
 var
   Utilisation: LongWord;
   Step: Integer;
 begin
+  RunGroupChecks(Check);
   Check(UtilisationAfterRun(0, 32 * Millisecond) = 512, 'a 32 ms run from idle gives half');
   Check(UtilisationAfterPause(1024, 32 * Millisecond) = 512, 'a 32 ms pause from full gives half');
   Check(UtilisationAfterRun(0, 400 * Millisecond) >= 1020, 'a long run gives (nearly) full');

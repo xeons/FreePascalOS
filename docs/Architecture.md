@@ -1266,6 +1266,49 @@ timers programs create) keep exact due times. `schedtest` sees 1 ms
 sleeps end about on time for an Interactive thread and some 10 ms late
 for a Background one on an idle machine.
 
+### Group processor limits
+
+Beyond the per-process fair share, processes can be put in named
+scheduling groups, and groups in groups (`Kernel.GroupRegistry`: at
+most 64, eight deep, each with an id, a name and a parent; rules in
+`Kernel.GroupLimits`):
+
+- **Weight** (1-10000, 100 by default): among the groups of one parent a
+  group's allowance is its weight's part of the processors (counted as
+  for fair share). Every switch charges the time run to the process's
+  group and every group above it (`ChargeSchedulingGroup`); a thread
+  that uses up its slice is placed lower by the largest penalty along
+  its chain - its process against half the processors, as before, and
+  each named group against its allowance (`SchedulingGroupPenalty`).
+  Work-conserving: a group alone still gets every idle processor.
+- **Hard cap** (cgroup cpu.max): Quota nanoseconds of every Period (1 ms
+  - 1 s; the quota may exceed the period for several processors). The
+  run in the current period is counted up the chain; once a group
+  reaches its quota it is throttled until the period ends
+  (`ThrottledUntil`): queues skip its threads (`FirstRunnableAt`), a
+  running one leaves at once, its slice ends where the quota does
+  (armed even alone, `ThreadIsCapped`), and a processor left with only
+  throttled threads sets its clock for the period's end
+  (`ThrottleEndHint`) and looks again then.
+- **Managing them** (root): `CallCreateSchedulingGroup` (307),
+  `CallDeleteSchedulingGroup` (308, empty groups only),
+  `CallSetSchedulingGroupLimits` (309), `CallMoveToSchedulingGroup` (310);
+  `CallListSchedulingGroups` (311, anyone) gives each group's weight,
+  cap, members, use and throttling. A process's group is in
+  `TAbiProcessDetails.SchedulingGroupId` (the former reserved field);
+  the processes it starts (and forks) join its group; a group is left
+  when the process goes. libsystem's `Sys.SchedulingGroups`; the
+  `cpulimit` command (list, create, set -w/-m, move, run, delete); the
+  service manager's `cpu-weight` and `cpu-max` settings put a service in
+  its own group `service.NAME` (just after it starts: a process it
+  starts in its first moments escapes the group).
+- Not done: groups per session and per user made by the session
+  manager, and a task manager view of the groups (`cpulimit list`
+  shows them).
+- **Tests**: the rules on the host; `schedtest` puts a spinning child
+  process in a group capped at 20 ms of every 100 ms and sees it get
+  about 20 % of a processor, the group throttled and then removed.
+
 ### Priority boosts
 
 Priorities 1-15 are the *variable class*, 16-31 the *real-time class*

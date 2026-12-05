@@ -264,6 +264,7 @@ procedure VisitRunningProcessesLocked(Visit: TProcessVisitor; Context: Pointer);
 implementation
 
 uses
+  Kernel.GroupRegistry,
   Abi.SystemCalls,
   Kernel.SharedLocks,
   Runtime.Atomic,
@@ -304,6 +305,8 @@ begin
   { Normally released when the program exits; this covers a process that
     never started. }
   CloseAllHandles(Process^.Handles);
+  { Out of its named scheduling group, which may then be removed. }
+  LeaveNamedGroup(@Process^.SchedulingGroup);
   PublishAddressSpace(Process^.AddressSpace, nil, Space);
   DestroyAddressSpace(Space);
   if Process^.Job <> nil then

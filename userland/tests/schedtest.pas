@@ -59,6 +59,7 @@ uses
   Sys.Kernel,
   Sys.Locks,
   Sys.Objects,
+  Sys.SchedulingGroups,
   Sys.Processes,
   Sys.Streams,
   Sys.Threads,
@@ -505,6 +506,64 @@ begin
     (Batched > Exact) and (Batched <= 12000));
 end;
 
+{ --- Group processor caps --- }
+
+{ schedtest --spin: waits a moment (to be put in a group), spins for a
+  second and exits with the share of one processor it got, in percent. }
+function SpinAndReport: LongInt;
+var
+  Started, Before, After: QWord;
+  Me: QWord;
+begin
+  SleepMilliseconds(100);
+  Me := GetCurrentThreadId;
+  Before := ThreadNanoseconds(Me);
+  Started := UptimeNanoseconds;
+  while UptimeNanoseconds - Started < QWord(1000) * 1000000 do
+    ;
+  After := ThreadNanoseconds(Me);
+  Result := LongInt((After - Before) * 100 div (UptimeNanoseconds - Started));
+end;
+
+procedure TestGroupCap;
+var
+  Id: Int64;
+  Arguments: array[0..2] of PChar;
+  Options: TProcessOptions;
+  Child: Int64;
+  Percent: LongInt;
+  Groups: TSchedulingGroupArray;
+  Index: Integer;
+  Throttles: QWord;
+begin
+  Id := FindSchedulingGroup('schedtest.capped');
+  if Id = 0 then
+    Id := CreateSchedulingGroup('schedtest.capped');
+  Check('a named scheduling group is made', Id > 0);
+  Check('an invalid cap is refused', SetSchedulingGroupLimits(LongWord(Id), 100, 1, 1000) = -ErrorInvalidArgument);
+  Check('its cap is set (20 ms of every 100 ms)',
+    SetSchedulingGroupLimits(LongWord(Id), 100, 20 * 1000000, 100 * 1000000) = 0);
+  Arguments[0] := '/bin/schedtest';
+  Arguments[1] := '--spin';
+  Arguments[2] := nil;
+  DefaultProcessOptions(Options);
+  Child := StartProgram(Arguments[0], @Arguments[0], Options);
+  Check('the spinning child started', Child >= 0);
+  if Child < 0 then
+    Exit;
+  Check('the child is put in the group', MoveToSchedulingGroup(QWord(ProcessIdOf(Child)), LongWord(Id)) = 0);
+  Percent := WaitForProgram(Child);
+  Note(Format('a spinning process capped at 20 ms of every 100 ms got %d %% of a processor', [Percent]));
+  Check('a capped group gets about its cap', (Percent >= 10) and (Percent <= 30));
+  Throttles := 0;
+  Groups := ListSchedulingGroups;
+  for Index := 0 to High(Groups) do
+    if Groups[Index].Id = LongWord(Id) then
+      Throttles := Groups[Index].ThrottleCount;
+  Check('the group was throttled, as the list says', Throttles > 0);
+  Check('an empty group is removed', DeleteSchedulingGroup(LongWord(Id)) = 0);
+end;
+
 { --- Every processor: wake-ups crossing processors --- }
 
 var
@@ -722,6 +781,8 @@ begin
 end;
 
 begin
+  if (ParamCount = 1) and (ParamStr(1) = '--spin') then
+    Halt(SpinAndReport);
   if not ((ParamCount = 1) and (ParamStr(1) = '--stress-only')) then
   begin
     TestOnOneProcessor;
@@ -729,6 +790,7 @@ begin
     TestQualityOfService;
     TestRealTimePolicies;
     TestTimerSlack;
+    TestGroupCap;
   end;
   TestCrossProcessorStress;
   TestContendedUserLock;

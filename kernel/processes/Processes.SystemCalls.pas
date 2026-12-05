@@ -98,6 +98,7 @@ uses
   Processes.SecurityCalls,
   Processes.AffinityCalls,
   Processes.TopologyCalls,
+  Processes.GroupCalls,
   Processes.LimitCalls,
   Processes.MemoryCalls,
   Processes.MappedFileCalls,
@@ -879,6 +880,11 @@ begin
     CallSetThreadScheduling: Result := PerformSetThreadScheduling(Int64(Argument0), Argument1, Argument2, Argument3);
     CallGetThreadScheduling: Result := PerformGetThreadScheduling(Int64(Argument0), Argument1);
     CallSetRealTimeAllowance: Result := PerformSetRealTimeAllowance(Argument0, Argument1);
+    CallCreateSchedulingGroup: Result := PerformCreateSchedulingGroup(Argument0, Argument1);
+    CallDeleteSchedulingGroup: Result := PerformDeleteSchedulingGroup(Argument0);
+    CallSetSchedulingGroupLimits: Result := PerformSetSchedulingGroupLimits(Argument0, Argument1, Argument2, Argument3);
+    CallMoveToSchedulingGroup: Result := PerformMoveToSchedulingGroup(Argument0, Argument1);
+    CallListSchedulingGroups: Result := PerformListSchedulingGroups(Argument0, Argument1);
     { --- Attributes of open files and volumes (Processes.FileAttributeCalls) --- }
     CallSetHandleAttributes: Result := PerformSetHandleAttributes(Int64(Argument0), Argument1);
     CallGetVolumeInformation: Result := PerformGetVolumeInformation(Argument0, Argument1);

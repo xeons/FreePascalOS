@@ -144,6 +144,7 @@ function WaitForProcessExit(Process: PProcess; TimeoutMilliseconds: QWord;
 implementation
 
 uses
+  Kernel.GroupRegistry,
   Kernel.ClockPage,
   Runtime.Memory,
   Runtime.Text,
@@ -526,6 +527,9 @@ begin
   if Process = nil then
     Exit(ErrorOutOfMemory);
   Process^.ParentProcessId := Startup.ParentProcessId;
+  { In its parent's named scheduling group (Kernel.GroupRegistry). }
+  if (CurrentProcess <> nil) and (CurrentProcess^.ProcessId = Startup.ParentProcessId) then
+    MoveIntoNamedGroup(@Process^.SchedulingGroup, NamedGroupIdOf(@CurrentProcess^.SchedulingGroup));
   CopyText(@Process^.CurrentDirectory[0], Startup.WorkingDirectory, ProcessPathCapacity);
   if Startup.RootDirectory <> nil then
     CopyText(@Process^.RootDirectory[0], Startup.RootDirectory, ProcessPathCapacity);

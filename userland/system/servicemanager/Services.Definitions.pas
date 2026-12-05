@@ -47,6 +47,14 @@
                                              output and the foreground);
                                              no (the default): its output
                                              goes to its log
+    cpu-weight    = 50                       its weight among the services
+                                             (1-10000; 100 each)
+    cpu-max       = 25%                      at most this much of one
+                                             processor (or 20/100: ms of
+                                             every period); none: no cap
+
+  A service with cpu-weight or cpu-max runs in its own scheduling group,
+  "service.NAME" (Kernel.GroupRegistry), with everything it starts.
 
   Seconds may have a fraction ("0.5"). A line the parser does not know is
   an error that names the line, and the service is never started.
@@ -88,6 +96,11 @@ type
     { How long its programs have to end once asked to (stopping it). }
     StopTimeoutMilliseconds: LongInt;
     OnConsole: Boolean;
+    { Its scheduling group's weight (0: no group asked for) and cap (0:
+      none), Period nanoseconds. }
+    CpuWeight: LongWord;
+    CpuQuotaNanoseconds: QWord;
+    CpuPeriodNanoseconds: QWord;
   end;
 
 { A definition with every default and the name Name. }
@@ -126,6 +139,9 @@ begin
   Definition.Needs := nil;
   Definition.Modes := nil;
   Definition.Restart := RestartOnFailure;
+  Definition.CpuWeight := 0;
+  Definition.CpuQuotaNanoseconds := 0;
+  Definition.CpuPeriodNanoseconds := 100000000;
   Definition.RestartLimit := DefaultRestartLimit;
   Definition.RestartDelayMilliseconds := DefaultRestartDelayMilliseconds;
   Definition.Readiness := ReadyWhenStarted;
@@ -252,10 +268,38 @@ begin
 end;
 
 { Takes one "key = value" into Definition; '' or what is wrong. }
+{ "25%" (of one processor in 100 ms periods), "20/100" (milliseconds of
+  every period) or "none". }
+function ParseCpuMax(const Text: string; out Quota, Period: QWord): Boolean;
+var
+  Slash: Integer;
+  First, Second: Integer;
+begin
+  Quota := 0;
+  Period := 100000000;
+  if Text = 'none' then
+    Exit(True);
+  if (Length(Text) > 1) and (Text[Length(Text)] = '%') then
+  begin
+    Result := TryStrToInt(Copy(Text, 1, Length(Text) - 1), First) and (First > 0);
+    Quota := QWord(First) * 1000000;
+    Exit;
+  end;
+  Slash := Pos('/', Text);
+  Result := (Slash > 0) and TryStrToInt(Copy(Text, 1, Slash - 1), First) and (First > 0) and
+    TryStrToInt(Copy(Text, Slash + 1, MaxInt), Second) and (Second > 0);
+  if Result then
+  begin
+    Quota := QWord(First) * 1000000;
+    Period := QWord(Second) * 1000000;
+  end;
+end;
+
 function ApplySetting(const Key, Value: string; var Definition: TServiceDefinition): string;
 var
   Words: TStringArray;
   Index: LongInt;
+  Number: Integer;
 begin
   Result := '';
   if Key = 'description' then
@@ -331,6 +375,19 @@ begin
   begin
     if not ParseYesNo(Value, Definition.OnConsole) then
       Exit('console is yes or no');
+  end
+  else if Key = 'cpu-weight' then
+  begin
+    if not TryStrToInt(Value, Number) or (Number < 1) or (Number > 10000) then
+      Exit('cpu-weight is a number from 1 to 10000');
+    Definition.CpuWeight := LongWord(Number);
+  end
+  else if Key = 'cpu-max' then
+  begin
+    if not ParseCpuMax(Value, Definition.CpuQuotaNanoseconds, Definition.CpuPeriodNanoseconds) then
+      Exit('cpu-max is a percentage of one processor, QUOTA/PERIOD in milliseconds, or none');
+    if Definition.CpuWeight = 0 then
+      Definition.CpuWeight := 100;
   end
   else
     Result := 'unknown setting "' + Key + '"';

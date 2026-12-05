@@ -268,6 +268,7 @@ uses
   Kernel.ThreadQos,
   Kernel.RealTimePolicy,
   Kernel.TimerSlack,
+  Kernel.GroupRegistry,
   Kernel.Options,
   Abi.SystemCalls,
   Kernel.FairShare,
@@ -401,6 +402,17 @@ begin
     Left := RealTimeLeft(Processor);
   Result := SliceEndFor(Thread^.SchedulingPolicy, ThreadIsRealTimeNow(Thread), Now, CurrentSliceNanoseconds,
     Thread^.DeadlineBudget, Left);
+  { A group's hard cap ends it where the cap's period runs out. }
+  Left := SchedulingGroupQuotaLeft(Thread^.SchedulingGroup);
+  if (Left <> High(QWord)) and (Now + Left < Result) then
+    Result := Now + Left;
+end;
+
+{ Whether Thread's group (or one above it) has a hard cap, so its slice
+  end must come even while it runs alone. }
+function ThreadIsCapped(Thread: PThreadControlBlock): Boolean;
+begin
+  Result := (Thread^.SchedulingGroup <> nil) and (SchedulingGroupQuotaLeft(Thread^.SchedulingGroup) <> High(QWord));
 end;
 
 procedure SetRealTimeLimitPercent(Percent: LongWord);
@@ -573,9 +585,14 @@ begin
   if NextThread <> Processor^.IdleThread then
   begin
     DeferOrResumeClockTickLocked(Processor, NextThread);
-    if (ReadyThreadCountOf(Processor) > 0) or (NextThread^.SchedulingPolicy = PolicyDeadline) then
+    if (ReadyThreadCountOf(Processor) > 0) or (NextThread^.SchedulingPolicy = PolicyDeadline) or
+       ThreadIsCapped(NextThread) then
       RequestClockInterruptBy(Processor^.SliceEndTime);
-  end;
+  end
+  else if (ReadyThreadCountOf(Processor) > 0) and (ThrottleEndHint > Now) then
+    { Idle with only threads whose group is throttled: back when the cap's
+      period ends. }
+    RequestClockInterruptBy(ThrottleEndHint);
 
   ArchSaveFpuState(FpuStateArea(PreviousThread));
   ArchRestoreFpuState(FpuStateArea(NextThread));
@@ -693,7 +710,9 @@ begin
   begin
     if SliceOver then
       DecayRunningThreadPriority(Processor, Running);
-    MustLeave := not ThreadMayRunOn(Running, Processor);
+    { It may no longer run here, or its group used its cap. }
+    MustLeave := not ThreadMayRunOn(Running, Processor) or
+      not SchedulingGroupMayRun(Running^.SchedulingGroup, Now);
     if MustLeave then
       MinimumPriority := LowestThreadPriority
     else if SliceOver then
@@ -741,8 +760,13 @@ begin
     { Others wait behind it (one just came): its slice end is set on
       the clock. }
     if (Running <> Processor^.IdleThread) and
-       ((ReadyThreadCountOf(Processor) > 0) or (Running^.SchedulingPolicy = PolicyDeadline)) then
+       ((ReadyThreadCountOf(Processor) > 0) or (Running^.SchedulingPolicy = PolicyDeadline) or
+        ThreadIsCapped(Running)) then
       RequestClockInterruptBy(Processor^.SliceEndTime);
+    { Idle beside threads a group's cap holds back: back when the cap's
+      period ends. }
+    if (Running = Processor^.IdleThread) and (ReadyThreadCountOf(Processor) > 0) and (ThrottleEndHint > Now) then
+      RequestClockInterruptBy(ThrottleEndHint);
     UnlockProcessor(Processor);
     ApplyPendingPerformance(Processor);
     Exit;
@@ -1046,6 +1070,10 @@ begin
         DispatchNeeded := True;
     end;
   end;
+  { Idle with threads queued that a group's cap held back: the cap's
+    period may have ended. }
+  if (Processor^.RunningThread = Processor^.IdleThread) and (ReadyThreadCountOf(Processor) > 0) then
+    DispatchNeeded := True;
   { The slice is measured time: over when its end has come, whatever
     brought this interrupt (the tick, a timer, the slice end itself). }
   Thread := Processor^.RunningThread;
@@ -1064,7 +1092,8 @@ function SchedulerSliceDeadline(Processor: PProcessor): QWord;
 begin
   if Processor^.RunningThread = Processor^.IdleThread then
     Result := NeverDue
-  else if (Processor^.RunningThread^.SchedulingPolicy = PolicyDeadline) or (ReadyThreadCountOf(Processor) > 0) then
+  else if (Processor^.RunningThread^.SchedulingPolicy = PolicyDeadline) or (ReadyThreadCountOf(Processor) > 0) or
+          ThreadIsCapped(Processor^.RunningThread) then
     Result := Processor^.SliceEndTime
   else
     Result := NeverDue;
@@ -1550,6 +1579,7 @@ var
 begin
   InitializeSpinLock(DispatcherLock);
   InitializeSpinLock(DeadlineLock);
+  InitializeGroupRegistry;
   if GetKernelOptionNumber('realtimelimit', LimitOption) then
     SetRealTimeLimitPercent(LongWord(LimitOption));
   InitializeReadyQueues;

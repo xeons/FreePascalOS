@@ -51,6 +51,7 @@ function LaunchService(Service: TService): LongInt;
 implementation
 
 uses
+  Sys.SchedulingGroups,
   SysUtils,
   Abi.SystemCalls,
   Sys.Files,
@@ -102,6 +103,27 @@ begin
   for Index := 0 to High(Service.Definition.Arguments) do
     Result[Index + 1] := PChar(Service.Definition.Arguments[Index]);
   Result[High(Result)] := nil;
+end;
+
+{ A service with cpu-weight or cpu-max: into its group "service.NAME",
+  made (or found) and given the limits; what the service starts follows
+  it. }
+procedure PlaceInServiceGroup(Service: TService);
+var
+  Name: string;
+  Id: Int64;
+begin
+  if Service.Definition.CpuWeight = 0 then
+    Exit;
+  Name := 'service.' + Service.Definition.Name;
+  Id := FindSchedulingGroup(Name);
+  if Id = 0 then
+    Id := CreateSchedulingGroup(Name);
+  if Id <= 0 then
+    Exit;
+  SetSchedulingGroupLimits(LongWord(Id), Service.Definition.CpuWeight, Service.Definition.CpuQuotaNanoseconds,
+    Service.Definition.CpuPeriodNanoseconds);
+  MoveToSchedulingGroup(Service.ProcessId, LongWord(Id));
 end;
 
 function LaunchService(Service: TService): LongInt;
@@ -178,6 +200,7 @@ begin
   end;
   Service.ProcessHandle := Process;
   Service.ProcessId := QWord(ProcessIdOf(Process));
+  PlaceInServiceGroup(Service);
   Result := ErrorNone;
 end;
 

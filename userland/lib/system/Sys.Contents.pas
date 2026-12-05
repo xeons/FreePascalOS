@@ -59,6 +59,7 @@ uses
   Sys.ProcessList,
   Sys.SystemUsage,
   Sys.Processors,
+  Sys.SchedulingGroups,
   Sys.MemoryStatus,
   Sys.Restrictions,
   Sys.PriorityClasses,
