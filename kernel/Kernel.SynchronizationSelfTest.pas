@@ -545,6 +545,7 @@ procedure TestSchedulerStress;
 var
   Index: Integer;
   Total: Int64;
+  Deadline: QWord;
 begin
   RingFinished := 0;
   MeddleCount := 0;
@@ -568,6 +569,12 @@ begin
     Check(RingThreads[Index] <> nil, 'could not create a scheduler stress thread');
   end;
   StartWorker(@MeddlerMain, nil, 'StressMeddler');
+  { The ring starts once the meddler is at work: started last, it could
+    otherwise find the ring done before its first turn (seen under
+    emulation with the yielders busy). }
+  Deadline := DeadlineAfterMilliseconds(5000);
+  while (AtomicFetchAndAdd(MeddleCount, 0) = 0) and (ClockNanoseconds < Deadline) do
+    SleepMilliseconds(1);
   SignalEvent(RingEvents[0]);
   WaitForWorkers(AllRingFinished, 'threads waking each other across processors lost a wake-up');
   AtomicStore(StopMeddling, 1);
