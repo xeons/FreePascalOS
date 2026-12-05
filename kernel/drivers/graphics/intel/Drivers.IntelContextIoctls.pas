@@ -609,6 +609,7 @@ begin
       InitializeGraphicsSchedulerEntity(@Context^.Hardware[EngineIndex]^.Entity, @Engine^.Scheduler,
         PriorityOf(Context^), Context^.Hardware[EngineIndex]);
       Context^.Hardware[EngineIndex]^.HasEntity := True;
+      Context^.Hardware[EngineIndex]^.Priority := HardwarePriorityOf(PriorityOf(Context^));
     end;
   end;
   Hardware := Context^.Hardware[EngineIndex];

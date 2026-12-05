@@ -86,6 +86,7 @@ const
   RingContextControl = $244;
   RingModeGen7 = $29C;
   RingTimestamp = $358;
+  RingContextStatusBuffer = $370;
   RingContextStatusPointer = $3A0;
   RingExeclistSubmitQueue = $510;
   RingExeclistControl = $550;
@@ -128,6 +129,7 @@ const
   MiSemaphoreWaitToken = ($1C shl 23) or 3;
   MiSemaphoreRegisterPoll = $10000;
   MiSemaphorePoll = $8000;
+  MiSemaphoreGlobalGtt = $400000;
   MiSemaphoreSadEqualSdd = 4 shl 12;
   MiStoreDwordImmediate = ($20 shl 23) or 2;
   MiUseGgtt = $400000;
@@ -237,6 +239,8 @@ const
     MI_FLUSH_DW wants). }
   StatusPageSeqnoOffset = $200;
   StatusPageSelfTestOffset = $240;
+  { The preemption busy-wait's dword (I915_GEM_HWS_PREEMPT, dword 32h). }
+  StatusPagePreemptOffset = $32 * 4;
   { The scratch dword flushes write to (the per-process status page's,
     in each context: Linux's LRC_PPHWSP_SCRATCH_ADDR). }
   ContextScratchOffset = $34 * 4;

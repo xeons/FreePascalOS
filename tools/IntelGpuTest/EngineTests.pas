@@ -146,7 +146,7 @@ begin
   CheckNumber(Buffer[17], MiBatchBufferStartGen8 or MiBatchBufferPpgtt, 'MI_BATCH_BUFFER_START in the PPGTT');
   CheckNumber(Buffer[18], $23456000, 'the batch''s low address');
   CheckNumber(Buffer[19], $1, 'the batch''s high address');
-  EmitBreadcrumb(Writer, IntelRenderClass, $00800200, 77);
+  EmitBreadcrumb(Writer, IntelRenderClass, $00800200, 77, 0);
   CheckNumber(Writer.Count, 38, 'the render breadcrumb');
   CheckNumber(Buffer[30], $00800200, 'the breadcrumb''s GGTT address');
   CheckNumber(Buffer[32], 77, 'the breadcrumb''s seqno');
@@ -154,11 +154,11 @@ begin
   Check(not Writer.Overflowed, 'no overflow');
   BeginRingWriter(Writer, @Buffer[0], Length(Buffer));
   EmitInvalidate(Writer, IntelCopyClass, Gen12CopyAuxInvalidate);
-  EmitBreadcrumb(Writer, IntelCopyClass, $00800200, 9);
+  EmitBreadcrumb(Writer, IntelCopyClass, $00800200, 9, 0);
   CheckNumber(Writer.Count, 14 + 12, 'a copy job''s commands');
   CheckNumber(Buffer[14 + 5], $00800200 or MiFlushDwUseGtt, 'the copy breadcrumb''s address');
   BeginRingWriter(Writer, @Buffer[0], 4);
-  EmitBreadcrumb(Writer, IntelRenderClass, 0, 0);
+  EmitBreadcrumb(Writer, IntelRenderClass, 0, 0, 0);
   Check(Writer.Overflowed and (Writer.Count = 4), 'a full writer stops');
   BeginRingWriter(Writer, @Buffer[0], Length(Buffer));
   EmitContextWorkarounds(Writer, IntelRenderClass);

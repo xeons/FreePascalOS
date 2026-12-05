@@ -16,8 +16,8 @@
   along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
   The context's memory follows Linux's drivers/gpu/drm/i915/gt/intel_lrc.c
-  (lrc_alloc, lrc_init_state: the image, a page for the indirect
-  workaround batch, the ring):
+  (lrc_alloc, lrc_init_state with and without the engine's default
+  state, __lrc_init_regs: the image, a page after it, the ring):
 
   Copyright 2014 Intel Corporation
 
@@ -45,11 +45,15 @@
   Hardware contexts (docs/Graphics.md, "GT: memory, engines, submission"):
   for one GEM context on one engine, the logical ring context image (the
   per-process status page, the register state, the rest the engine saves)
-  plus one page Linux keeps for Gen12's indirect workaround batch, and a
-  ring, all in the GGTT. A new context's image is laid out with restore
-  inhibited, so its first submission starts from the engine's power-on
-  state; the engine saves the whole image at every switch after that.
-  Passive level.
+  plus one page of the driver's (the context's breadcrumb: the seqno of
+  its last finished request, at offset 0), and a ring, all in the GGTT.
+  A new context's image is a copy of the engine's recorded default image
+  when there is one (Drivers.IntelDefaultImage: the engine's state after
+  the context workarounds, as i915 does), with the context's own ring and
+  address space written in; otherwise it is laid out with restore
+  inhibited, so its first submission starts from whatever state the
+  engine holds and carries the context workarounds itself. The engine
+  saves the whole image at every switch after that. Passive level.
 }
 unit Drivers.IntelHardwareContexts;
 
@@ -58,6 +62,7 @@ unit Drivers.IntelHardwareContexts;
 interface
 
 uses
+  Graphics.SchedulerQueues,
   Drivers.IntelGpuState,
   Drivers.IntelEngineTypes,
   Drivers.IntelPpgtt;
@@ -70,11 +75,19 @@ procedure ReferenceHardwareContext(Context: PIntelHardwareContext);
 procedure DereferenceHardwareContext(Gpu: PIntelGpu; Context: PIntelHardwareContext);
 { Its register state page. }
 function ContextRegisterState(Context: PIntelHardwareContext): PLongWord;
+{ The execlists priority of a scheduler priority (higher runs first). }
+function HardwarePriorityOf(Priority: TSchedulerPriority): LongInt;
+
+const
+  { The kernel's contexts come before every program's. }
+  PriorityKernel = 3;
 
 implementation
 
 uses
   Runtime.Atomic,
+  Runtime.Memory,
+  Graphics.Fences,
   Memory.KernelHeap,
   Debug.Output,
   Drivers.IntelGttEntries,
@@ -125,11 +138,31 @@ begin
   Result^.Ppgtt := Ppgtt;
   ReferencePpgtt(Ppgtt);
   Result^.Id := NextId(Gpu);
+  Result^.FenceContext := AllocateFenceContexts(1);
+  Result^.BreadcrumbAddress := Result^.State.Address + Engine^.ContextPages * GttPageSize;
+  Result^.SubmittedTail := -1;
+  Result^.Priority := PriorityKernel;
+  ZeroMemory(GgttObjectAddress(Result^.State) + QWord(Engine^.ContextPages) * (GttPageSize div 4), GttPageSize);
   State := PRegisterState(ContextRegisterState(Result));
-  LayOutRegisterState(State^, Engine^.EngineClass, Engine^.Base);
-  InitializeRegisterState(State^, Result^.Ring.Address, IntelRingBytes, Ppgtt^.Pml4, True);
+  if Engine^.DefaultImage <> nil then
+  begin
+    CopyMemory(GgttObjectAddress(Result^.State), Engine^.DefaultImage, QWord(Engine^.ContextPages) * GttPageSize);
+    InitializeRegisterState(State^, Result^.Ring.Address, IntelRingBytes, Ppgtt^.Pml4, False);
+    Result^.FromDefaultImage := True;
+    Result^.WorkaroundsWritten := True;
+  end
+  else
+  begin
+    LayOutRegisterState(State^, Engine^.EngineClass, Engine^.Base);
+    InitializeRegisterState(State^, Result^.Ring.Address, IntelRingBytes, Ppgtt^.Pml4, True);
+  end;
   if Engine^.EngineClass = IntelRenderClass then
     SetRenderPowerClockState(State^);
+end;
+
+function HardwarePriorityOf(Priority: TSchedulerPriority): LongInt;
+begin
+  Result := Ord(High(TSchedulerPriority)) - Ord(Priority);
 end;
 
 procedure ReferenceHardwareContext(Context: PIntelHardwareContext);

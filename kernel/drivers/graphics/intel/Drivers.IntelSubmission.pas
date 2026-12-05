@@ -65,13 +65,18 @@ uses
   Debug.Output,
   Graphics.Fences,
   Graphics.BufferObjects,
-  Drivers.IntelEngines,
+  Drivers.IntelExeclists,
   Drivers.IntelEngineReset,
   Drivers.IntelHardwareContexts;
 
 const
   JobTimeoutMilliseconds = 10000;
-  QueueDepth = 1;
+  { Jobs given to an engine at once: with two ports and preemption the
+    driver orders them itself (Drivers.IntelExeclists); one port keeps
+    the old one-at-a-time behaviour. Below a context's request capacity
+    and the engine's runnable contexts. }
+  PairedQueueDepth = 16;
+  SingleQueueDepth = 1;
 
 var
   Operations: TSchedulerOperations;
@@ -93,6 +98,8 @@ procedure TimedOutIntelJob(Scheduler: PGraphicsScheduler; Job: PGraphicsJob);
 var
   Engine: PIntelEngine;
 begin
+  { The context the engine runs is blamed, which need not be the late
+    job's (it may wait behind it). }
   Engine := PIntelEngine(Scheduler^.Context);
   ResetIntelEngine(PIntelGpu(Engine^.Gpu), Engine);
 end;
@@ -116,7 +123,12 @@ begin
 end;
 
 function StartIntelScheduler(Gpu: PIntelGpu; Engine: PIntelEngine): Boolean;
+var
+  QueueDepth: LongWord;
 begin
+  QueueDepth := SingleQueueDepth;
+  if Engine^.PairsAllowed then
+    QueueDepth := PairedQueueDepth;
   Operations.RunJob := @RunIntelJob;
   Operations.TimedOutJob := @TimedOutIntelJob;
   Operations.FreeJob := @FreeIntelJob;

@@ -62,6 +62,9 @@ uses
   Drivers.IntelHardwareContexts,
   Drivers.IntelSubmission,
   Drivers.IntelSelfTests,
+  Drivers.IntelExeclists,
+  Drivers.IntelDefaultImage,
+  Drivers.IntelGtWorker,
   Drivers.IntelWorkarounds;
 
 const
@@ -78,6 +81,26 @@ begin
     DebugWrite(': ');
   end;
   DebugWriteLine(What);
+  DebugEndMessage;
+end;
+
+procedure LogSubmissionOptions(Gpu: PIntelGpu);
+begin
+  DebugBeginMessage;
+  DebugWriteTag('intel');
+  DebugWrite('execlists: ');
+  if Gpu^.ExeclistPairsAllowed then
+    DebugWrite('two ports')
+  else
+    DebugWrite('one port (intel.execlists=single)');
+  if Gpu^.PreemptionAllowed and Gpu^.ExeclistPairsAllowed then
+    DebugWrite(', preemption')
+  else
+    DebugWrite(', no preemption');
+  if Gpu^.TimeslicingAllowed and Gpu^.PreemptionAllowed and Gpu^.ExeclistPairsAllowed then
+    DebugWriteLine(', 1 ms timeslices')
+  else
+    DebugWriteLine(', no timeslices');
   DebugEndMessage;
 end;
 
@@ -108,6 +131,8 @@ var
   Engine: PIntelEngine;
 begin
   Gpu := PIntelGpu(Context);
+  StartIntelGtWorker(Gpu, nil);
+  LogSubmissionOptions(Gpu);
   if not AcquireIntelForcewake(Gpu) then
   begin
     Log(nil, 'the GT would not wake: no engines');
@@ -130,6 +155,7 @@ begin
     Engine := @Gpu^.Engines[Index];
     if not StartIntelEngine(Gpu, Engine) then
       Continue;
+    PrepareIntelExeclists(Engine);
     ApplyEngineWorkarounds(Gpu, Engine);
   end;
   EnableIntelRenderInterrupts(Gpu, GtRenderUserInterrupt or GtContextSwitchInterrupt);
@@ -139,8 +165,12 @@ begin
     if not Engine^.Started then
       Continue;
     if not TestIntelEngineStoreDword(Gpu, Engine, Ppgtt) then
-      Engine^.Started := False;
+      Engine^.Started := False
+    else if Gpu^.DefaultImageAllowed then
+      RecordIntelDefaultImage(Gpu, Engine);
   end;
+  if not Gpu^.DefaultImageAllowed then
+    Log(nil, 'intel.defaultimage=off: new contexts start with restore inhibited');
   RunFurtherSelfTests(Gpu, Ppgtt);
   FlushBootLogFile(BootLogFlushMilliseconds);
   for Index := 0 to MaximumIntelEngines - 1 do

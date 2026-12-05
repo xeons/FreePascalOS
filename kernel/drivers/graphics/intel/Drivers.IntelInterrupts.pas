@@ -68,7 +68,7 @@ uses
 
 type
   TIntelPipeEventRoutine = procedure(Gpu: PIntelGpu; Pipe: LongInt; Events: LongWord);
-  TIntelEngineEventRoutine = procedure(Gpu: PIntelGpu; Events: LongWord);
+  TIntelEngineEventRoutine = procedure(Gpu: PIntelGpu; Events: QWord);
 
 { Quiets every interrupt source, then connects the MSI vector and turns
   the display's interrupts on. False (logged) without MSI. }
@@ -81,6 +81,11 @@ procedure MaskIntelPipeVblank(Gpu: PIntelGpu; Pipe: LongInt);
 { Enables an engine source's interrupt bits (render and copy share one
   register: the render engine's in the high half). }
 procedure EnableIntelRenderInterrupts(Gpu: PIntelGpu; Bits: LongWord);
+{ The video engines' (VCS0/VCS1 pair, VCS2/VCS3 pair, VECS0/VECS1 pair)
+  for the pairs with an engine present. }
+procedure EnableIntelVideoInterrupts(Gpu: PIntelGpu; Bits: LongWord; Video0, Video2, VideoEnhancement0: Boolean);
+{ The GT power management interrupt bits (RPS thresholds); 0: none. }
+procedure SetIntelPmInterrupts(Gpu: PIntelGpu; Bits: LongWord);
 { Everything off (before the device is given up or suspended). }
 procedure QuietIntelInterrupts(Gpu: PIntelGpu);
 
@@ -93,6 +98,7 @@ uses
   Kernel.PriorityLevel,
   Kernel.SpinLock,
   Kernel.DeferredCalls,
+  Kernel.Events,
   Io.PciMessageInterrupts,
   Debug.Output,
   Drivers.IntelRegisters,
@@ -124,37 +130,55 @@ begin
   IntelWrite32(Gpu^.Mmio, Gen11RenderCopyInterruptEnable, 0);
   IntelWrite32(Gpu^.Mmio, Gen11RenderInterruptMask, AllMasked);
   IntelWrite32(Gpu^.Mmio, Gen11CopyInterruptMask, AllMasked);
+  IntelWrite32(Gpu^.Mmio, Gen11VideoInterruptEnable, 0);
+  IntelWrite32(Gpu^.Mmio, Gen11Video01InterruptMask, AllMasked);
+  IntelWrite32(Gpu^.Mmio, Gen11Video23InterruptMask, AllMasked);
+  IntelWrite32(Gpu^.Mmio, Gen11VideoEnhancement01InterruptMask, AllMasked);
+  IntelWrite32(Gpu^.Mmio, Gen11GpmInterruptEnable, 0);
+  IntelWrite32(Gpu^.Mmio, Gen11GpmInterruptMask, AllMasked);
 end;
 
 { One GT source's identity (gen11_gt_engine_identity): selected, then
   valid within a few microseconds; acknowledged by writing it back. }
-function TakeGtIdentity(Gpu: PIntelGpu; Bit: LongInt): LongWord;
+function TakeGtIdentity(Gpu: PIntelGpu; Bank, Bit: LongInt): LongWord;
+var
+  Selector: LongWord;
+  Identity: LongWord;
 begin
-  IntelWrite32(Gpu^.Mmio, Gen11InterruptSelector0, LongWord(1) shl Bit);
-  if not IntelSpinFor(Gpu^.Mmio, Gen11InterruptIdentity0, Gen11InterruptDataValid, Gen11InterruptDataValid,
+  Selector := Gen11InterruptSelector0 + LongWord(Bank) * 4;
+  Identity := Gen11InterruptIdentity0 + LongWord(Bank) * 4;
+  IntelWrite32(Gpu^.Mmio, Selector, LongWord(1) shl Bit);
+  if not IntelSpinFor(Gpu^.Mmio, Identity, Gen11InterruptDataValid, Gen11InterruptDataValid,
      IdentityWaitMicroseconds) then
     Exit(0);
-  Result := IntelRead32(Gpu^.Mmio, Gen11InterruptIdentity0);
-  IntelWrite32(Gpu^.Mmio, Gen11InterruptIdentity0, Gen11InterruptDataValid);
+  Result := IntelRead32(Gpu^.Mmio, Identity);
+  IntelWrite32(Gpu^.Mmio, Identity, Gen11InterruptDataValid);
 end;
 
-procedure TakeGtInterrupts(Gpu: PIntelGpu);
+{ gen11_gt_bank_handler: every source pending in the bank's dword, its
+  identity taken; the dword cleared after. Engine sources become event
+  bits (bank * 32 + bit), the GT's power management source a PM event. }
+procedure TakeGtBank(Gpu: PIntelGpu; Bank: LongInt);
 var
   Pending: LongWord;
   Bit: LongInt;
   Identity: LongWord;
+  Dword: LongWord;
 begin
-  Pending := IntelRead32(Gpu^.Mmio, Gen11GtInterruptDword0);
+  Dword := Gen11GtInterruptDword0 + LongWord(Bank) * 4;
+  Pending := IntelRead32(Gpu^.Mmio, Dword);
   if Pending = 0 then
     Exit;
   for Bit := 0 to 31 do
     if (Pending and (LongWord(1) shl Bit)) <> 0 then
     begin
-      Identity := TakeGtIdentity(Gpu, Bit);
-      if (Identity and Gen11InterruptEngineMask) <> 0 then
-        AtomicOr(Gpu^.PendingEngineEvents, PtrUInt(1) shl Bit);
+      Identity := TakeGtIdentity(Gpu, Bank, Bit);
+      if (Bank = 0) and (Bit = Gen11SourceGtPm) then
+        AtomicOr(Gpu^.PendingPmEvents, PtrUInt(Identity and Gen11InterruptEngineMask))
+      else if (Identity and Gen11InterruptEngineMask) <> 0 then
+        AtomicOr(Gpu^.PendingEngineEvents, PtrUInt(1) shl (Bank * 32 + Bit));
     end;
-  IntelWrite32(Gpu^.Mmio, Gen11GtInterruptDword0, Pending);
+  IntelWrite32(Gpu^.Mmio, Dword, Pending);
 end;
 
 procedure TakeDisplayInterrupts(Gpu: PIntelGpu);
@@ -192,7 +216,9 @@ begin
   begin
     AtomicIncrement(Gpu^.InterruptCount);
     if (Master and Gen11GtDword0Interrupt) <> 0 then
-      TakeGtInterrupts(Gpu);
+      TakeGtBank(Gpu, 0);
+    if (Master and Gen11GtDword1Interrupt) <> 0 then
+      TakeGtBank(Gpu, 1);
     if (Master and Gen11DisplayInterrupt) <> 0 then
       TakeDisplayInterrupts(Gpu);
   end;
@@ -223,7 +249,8 @@ var
   Gpu: PIntelGpu;
   Pipe: LongInt;
   Events: LongWord;
-  EngineEvents: LongWord;
+  EngineEvents: QWord;
+  PmEvents: LongWord;
 begin
   Gpu := PIntelGpu(Context);
   for Pipe := 0 to MaximumIntelPipes - 1 do
@@ -236,9 +263,12 @@ begin
     if Assigned(PipeEventRoutine) then
       PipeEventRoutine(Gpu, Pipe, Events);
   end;
-  EngineEvents := LongWord(AtomicExchange(Gpu^.PendingEngineEvents, 0));
+  EngineEvents := QWord(AtomicExchange(Gpu^.PendingEngineEvents, 0));
   if (EngineEvents <> 0) and Assigned(EngineEventRoutine) then
     EngineEventRoutine(Gpu, EngineEvents);
+  PmEvents := LongWord(AtomicExchange(Gpu^.PendingPmEvents, 0));
+  if PmEvents <> 0 then
+    SignalEvent(Gpu^.WorkerWakeup);
 end;
 
 procedure WritePipeMask(Gpu: PIntelGpu; Pipe: LongInt);
@@ -274,6 +304,27 @@ begin
   IntelWrite32(Gpu^.Mmio, Gen11RenderCopyInterruptEnable, (Bits shl 16) or Bits);
   IntelWrite32(Gpu^.Mmio, Gen11RenderInterruptMask, not (Bits shl 16));
   IntelWrite32(Gpu^.Mmio, Gen11CopyInterruptMask, not (Bits shl 16));
+end;
+
+procedure EnableIntelVideoInterrupts(Gpu: PIntelGpu; Bits: LongWord; Video0, Video2, VideoEnhancement0: Boolean);
+begin
+  { gen11_gt_irq_postinstall: both halves enabled; the masks of the pairs
+    with an engine present opened for both halves. }
+  IntelWrite32(Gpu^.Mmio, Gen11VideoInterruptEnable, (Bits shl 16) or Bits);
+  if Video0 then
+    IntelWrite32(Gpu^.Mmio, Gen11Video01InterruptMask, not ((Bits shl 16) or Bits));
+  if Video2 then
+    IntelWrite32(Gpu^.Mmio, Gen11Video23InterruptMask, not ((Bits shl 16) or Bits));
+  if VideoEnhancement0 then
+    IntelWrite32(Gpu^.Mmio, Gen11VideoEnhancement01InterruptMask, not ((Bits shl 16) or Bits));
+end;
+
+procedure SetIntelPmInterrupts(Gpu: PIntelGpu; Bits: LongWord);
+begin
+  { The GT's power management events (GEN11_GPM_WGBOXPERF): the RPS
+    up/down thresholds, in the low half. }
+  IntelWrite32(Gpu^.Mmio, Gen11GpmInterruptEnable, Bits);
+  IntelWrite32(Gpu^.Mmio, Gen11GpmInterruptMask, not Bits);
 end;
 
 function ConnectIntelInterrupts(Gpu: PIntelGpu; PipeEvents: TIntelPipeEventRoutine;

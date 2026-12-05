@@ -86,8 +86,10 @@ procedure EmitInvalidate(var Writer: TRingWriter; EngineClass: TIntelEngineClass
 { MI_BATCH_BUFFER_START of a batch at Address in the PPGTT. }
 procedure EmitBatchStart(var Writer: TRingWriter; Address: QWord);
 { The end of a job: caches flushed, Seqno written at GGTT address
-  SeqnoAddress, a user interrupt; then the padding. }
-procedure EmitBreadcrumb(var Writer: TRingWriter; EngineClass: TIntelEngineClass; SeqnoAddress, Seqno: LongWord);
+  SeqnoAddress, a user interrupt, the preemption busy-wait on the dword
+  at GGTT address PreemptAddress (0: none); then the padding. }
+procedure EmitBreadcrumb(var Writer: TRingWriter; EngineClass: TIntelEngineClass; SeqnoAddress, Seqno: LongWord;
+  PreemptAddress: LongWord);
 { A dword stored at a GGTT address (the self test). }
 procedure EmitStoreDword(var Writer: TRingWriter; Address, Value: LongWord);
 { MI_STORE_DATA_IMM of a dword at an address in the context's PPGTT. }
@@ -199,7 +201,8 @@ begin
   EmitDword(Writer, MiNoop);
 end;
 
-procedure EmitBreadcrumb(var Writer: TRingWriter; EngineClass: TIntelEngineClass; SeqnoAddress, Seqno: LongWord);
+procedure EmitBreadcrumb(var Writer: TRingWriter; EngineClass: TIntelEngineClass; SeqnoAddress, Seqno: LongWord;
+  PreemptAddress: LongWord);
 var
   Flags: LongWord;
 begin
@@ -226,6 +229,18 @@ begin
   end;
   EmitDword(Writer, MiUserInterrupt);
   EmitDword(Writer, MiArbOnOff or MiArbEnable);
+  { gen12_emit_preempt_busywait: an arbitration point, then a wait while
+    the engine's preemption dword is not 0 (the driver sets it while a
+    preemption is under way, so the engine stops at a request's end). }
+  if PreemptAddress <> 0 then
+  begin
+    EmitDword(Writer, MiArbCheck);
+    EmitDword(Writer, MiSemaphoreWaitToken or MiSemaphoreGlobalGtt or MiSemaphorePoll or MiSemaphoreSadEqualSdd);
+    EmitDword(Writer, 0);
+    EmitDword(Writer, PreemptAddress);
+    EmitDword(Writer, 0);
+    EmitDword(Writer, 0);
+  end;
   { The padding: a preemption point and a no-op. }
   EmitDword(Writer, MiArbCheck);
   EmitDword(Writer, MiNoop);

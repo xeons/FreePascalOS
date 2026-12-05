@@ -42,6 +42,16 @@
     intel.engines=off   the GT identified, its engines not started
     intel.selftest=off  no blit and render batch self tests at boot (the
                         store-dword test still gates each engine)
+    intel.execlists=single  one context on an engine at a time (no
+                        second port, no preemption: the first version's
+                        submission)
+    intel.preempt=off   no preemption (and so no timeslices): a running
+                        context keeps its engine until it is done
+    intel.timeslice=off no timeslices between contexts of one priority
+    intel.defaultimage=off  no recorded default context image: new
+                        contexts start with restore inhibited and carry
+                        the context workarounds
+    intel.video=on      the video engines (vcs0, vcs1, vecs0) started
     intel.dmc=on        the display microcontroller's main program
                         loaded (off by default: only the display C
                         states, still off, need it)
@@ -99,6 +109,7 @@ uses
   Drivers.IntelIoctls,
   Drivers.IntelContextIoctls,
   Drivers.IntelEngines,
+  Drivers.IntelExeclists,
   Drivers.IntelGtStart,
   Drivers.IntelDmc;
 
@@ -140,6 +151,14 @@ begin
     Result := True;
 end;
 
+{ Whether kernel option Name is given as Value. }
+function OptionIs(Name, Value: PChar): Boolean;
+var
+  Given: array[0..OptionValueCapacity - 1] of Char;
+begin
+  Result := GetKernelOptionValue(Name, @Given[0], SizeOf(Given)) and TextIsEqual(@Given[0], Value);
+end;
+
 procedure ReadOptions(Gpu: PIntelGpu);
 begin
   Gpu^.DisplayAllowed := OptionIsOn('intel.display', True);
@@ -149,6 +168,11 @@ begin
   Gpu^.GtAllowed := OptionIsOn('intel.gt', True);
   Gpu^.EnginesAllowed := OptionIsOn('intel.engines', True);
   Gpu^.SelfTestsAllowed := OptionIsOn('intel.selftest', True);
+  Gpu^.ExeclistPairsAllowed := not OptionIs('intel.execlists', 'single');
+  Gpu^.PreemptionAllowed := OptionIsOn('intel.preempt', True);
+  Gpu^.TimeslicingAllowed := OptionIsOn('intel.timeslice', True);
+  Gpu^.DefaultImageAllowed := OptionIsOn('intel.defaultimage', True);
+  Gpu^.VideoEnginesAllowed := OptionIsOn('intel.video', False);
   Gpu^.DumpRegisters := OptionIsOn('intel.dump', False);
 end;
 

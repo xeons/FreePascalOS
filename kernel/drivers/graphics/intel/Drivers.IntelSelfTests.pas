@@ -73,6 +73,7 @@ uses
   Drivers.IntelEngineRegisters,
   Drivers.IntelRingCommands,
   Drivers.IntelEngines,
+  Drivers.IntelExeclists,
   Drivers.IntelEngineReset,
   Drivers.IntelGgttObjects,
   Drivers.IntelHardwareContexts;
@@ -160,14 +161,14 @@ begin
     Exit;
   end;
   Status := WaitForFence(Fence, ClockNanoseconds + QWord(WaitMilliseconds) * 1000000, False);
-  if (Status <> ErrorNone) and (CompletedSeqno(Engine) = Engine^.Seqno) then
+  if (Status <> ErrorNone) and (ContextCompletedSeqno(Engine^.KernelContext) = Engine^.KernelContext^.Seqno) then
   begin
     { The breadcrumb is there but no interrupt came: say so, and retire
       the job by hand. }
     WriteEngineTag(Engine);
     DebugWriteLine('the self test''s breadcrumb arrived but its user interrupt never came');
     DebugEndMessage;
-    HandleIntelEngineEvents(Gpu, LongWord(1) shl Engine^.InterruptBit);
+    PollIntelEngine(Engine);
     Status := WaitForFence(Fence, ClockNanoseconds, False);
   end;
   DereferenceFence(Fence);

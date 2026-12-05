@@ -89,6 +89,10 @@ function ContextDescriptor(StateAddress: LongWord; ContextId: LongWord; EngineCl
   EngineInstance: LongWord): QWord;
 { Linux's hardware class number of an engine class. }
 function HardwareClassOf(EngineClass: TIntelEngineClass): LongWord;
+{ Whether a register state looks saved by the engine after a context
+  ended at RingTail: an MI_LOAD_REGISTER_IMM first, RING_START's offset
+  in place, RING_HEAD where the ring ends (Drivers.IntelDefaultImage). }
+function SavedImageIsValid(State: PLongWord; EngineBase, RingTail: LongWord): Boolean;
 
 implementation
 
@@ -202,6 +206,16 @@ procedure SetRingPointers(var State: TRegisterState; Head, Tail: LongWord);
 begin
   State[ContextRingHead] := Head;
   State[ContextRingTail] := Tail;
+end;
+
+function SavedImageIsValid(State: PLongWord; EngineBase, RingTail: LongWord): Boolean;
+const
+  RingHeadAddressMask = $001FFFFC;
+  LriOpcodeMask = LongWord($FF800000);
+begin
+  Result := ((State[1] and LriOpcodeMask) = MiLoadRegisterImmediateOpcode) and
+    (State[ContextRingStart - 1] = EngineBase + RingStart) and
+    ((State[ContextRingHead] and RingHeadAddressMask) = (RingTail and RingHeadAddressMask));
 end;
 
 function HardwareClassOf(EngineClass: TIntelEngineClass): LongWord;

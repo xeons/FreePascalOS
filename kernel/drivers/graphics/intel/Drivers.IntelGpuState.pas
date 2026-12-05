@@ -33,6 +33,7 @@ uses
   Kernel.Mutex,
   Kernel.SpinLock,
   Kernel.DeferredCalls,
+  Kernel.Events,
   Io.Pci,
   Io.Dma,
   Graphics.RangeAllocator,
@@ -160,13 +161,24 @@ type
     DumpRegisters: Boolean;
     EnginesAllowed: Boolean;
     SelfTestsAllowed: Boolean;
+    ExeclistPairsAllowed: Boolean;
+    PreemptionAllowed: Boolean;
+    TimeslicingAllowed: Boolean;
+    DefaultImageAllowed: Boolean;
+    VideoEnginesAllowed: Boolean;
+    { The GT worker (Drivers.IntelGtWorker): woken for work that needs
+      passive level (resets asked for by timers, contexts let go). }
+    WorkerWakeup: TEvent;
+    WorkerRunning: Boolean;
     { Interrupts: what the handler saw (atomic bit sets), for the
       deferred call; the pipe interrupts unmasked. }
     InterruptsConnected: Boolean;
     PendingPipeEvents: array[0..MaximumIntelPipes - 1] of PtrUInt;
-    { Bit N: engine N's user interrupt or context switch (Gen11 dword 0
-      bit numbers). }
+    { Bit Engine^.EventBit: an engine's user interrupt or context switch
+      (bank 0 bits 0-31, bank 1 bits 32-63). }
     PendingEngineEvents: PtrUInt;
+    { The GT power management identity bits not yet handled (RPS). }
+    PendingPmEvents: PtrUInt;
     InterruptCall: TDeferredCall;
     PipeInterruptsUnmasked: array[0..MaximumIntelPipes - 1] of LongWord;
     PipeInterruptLock: TSpinLock;

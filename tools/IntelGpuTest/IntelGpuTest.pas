@@ -36,6 +36,7 @@ uses
   EncodingTests,
   VbtTests,
   EngineTests,
+  ExeclistTests,
   DmcTests;
 
 begin
@@ -45,6 +46,7 @@ begin
   RunModeTimingTests;
   RunTopologyTests;
   RunEngineTests;
+  RunExeclistTests;
   RunDmcTests;
   RunVbtTests;
   if Failures > 0 then

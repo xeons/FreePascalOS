@@ -45,9 +45,13 @@
   its state is logged (head, tail, active head, the execlist status, the
   error status, the instruction being parsed), it is asked to get ready
   (RING_RESET_CTL, 700 us), reset through its GDRST domain (twice, each
-  acknowledged within 2 ms), started again, and the job that was on it
-  fails with ECANCELED, its context marked guilty. An engine that will not
-  reset is marked not started: its jobs fail from then on.
+  acknowledged within 2 ms), started again with its workarounds, and the
+  context it was running (the active port, as the CSB said; else the
+  pending one; else the context waiting longest) is guilty: its requests
+  fail with ECANCELED. The other contexts keep their work: their images
+  were saved when they left the engine, and they go back into the ports.
+  An engine that will not reset is marked not started: its jobs fail
+  from then on.
 }
 unit Drivers.IntelEngineReset;
 
@@ -76,7 +80,11 @@ uses
   Drivers.IntelRegisters,
   Drivers.IntelMmio,
   Drivers.IntelEngineRegisters,
-  Drivers.IntelEngines;
+  Drivers.IntelContextStatus,
+  Drivers.IntelEngines,
+  Drivers.IntelExeclists,
+  Drivers.IntelHardwareContexts,
+  Drivers.IntelWorkarounds;
 
 const
   ReadyWaitMicroseconds = 700;
@@ -98,11 +106,24 @@ begin
   DebugWrite(Engine^.Name);
   DebugWrite(': ');
   DebugWrite(Why);
-  DebugWrite(': seqno ');
-  DebugWriteDecimal(CompletedSeqno(Engine));
-  DebugWrite(' of ');
-  DebugWriteDecimal(Engine^.Seqno);
-  DebugWriteLine('');
+  DebugWrite(': active context ');
+  DebugWriteDecimal(ActiveExeclistContext(Engine^.Ports));
+  if Engine^.Ports.PendingValid then
+  begin
+    DebugWrite(', pending ');
+    DebugWriteDecimal(Engine^.Ports.Pending[0]);
+    DebugWrite('/');
+    DebugWriteDecimal(Engine^.Ports.Pending[1]);
+  end;
+  DebugWrite(', ');
+  DebugWriteDecimal(Engine^.RunnableCount);
+  DebugWrite(' runnable, ');
+  DebugWriteDecimal(Engine^.Submissions);
+  DebugWrite(' submissions, ');
+  DebugWriteDecimal(Engine^.Preemptions);
+  DebugWrite(' preemptions, ');
+  DebugWriteDecimal(Engine^.Timeslices);
+  DebugWriteLine(' timeslices');
   DebugWrite('      ');
   LogRegister(Gpu, Engine, 'HEAD', RingHead);
   LogRegister(Gpu, Engine, 'TAIL', RingTail);
@@ -129,12 +150,11 @@ function ResetIntelEngine(Gpu: PIntelGpu; Engine: PIntelEngine): Boolean;
 var
   Control: LongWord;
   Repeats: LongInt;
-  PreviousLevel: TPriorityLevel;
-  Fence: PGraphicsFence;
-  Context: PIntelHardwareContext;
+  Guilty: PIntelHardwareContext;
 begin
   LogIntelEngineState(Gpu, Engine, 'hung, resetting');
   AcquireMutex(Engine^.SubmitLock);
+  Guilty := BeginIntelEngineReset(Engine);
   Control := Engine^.Base + RingResetControl;
   if (IntelRead32(Gpu^.Mmio, Control) and ResetControlReady) = 0 then
   begin
@@ -154,36 +174,34 @@ begin
   end;
   IntelWrite32(Gpu^.Mmio, Control, MaskedBitDisable(ResetControlRequest));
   Inc(Engine^.Resets);
-  PreviousLevel := AcquireSpinLock(Engine^.Lock);
-  Fence := Engine^.RunningFence;
-  Context := Engine^.RunningContext;
-  Engine^.RunningFence := nil;
-  Engine^.RunningContext := nil;
-  ReleaseSpinLock(Engine^.Lock, PreviousLevel);
-  if Context <> nil then
-  begin
-    Context^.Guilty := True;
-    { The ring is abandoned where it stood: the next job starts after it. }
-    Context^.Tail := 0;
-  end;
   if Result then
-    RestartIntelEngine(Gpu, Engine)
+  begin
+    RestartIntelEngine(Gpu, Engine);
+    ApplyEngineWorkarounds(Gpu, Engine);
+  end
   else
     Engine^.Started := False;
+  { Guilty's requests canceled; the others go back into the ports (or,
+    with the engine gone, fail as they come: RunJob refuses them). }
+  FinishIntelEngineReset(Engine, Guilty);
   ReleaseMutex(Engine^.SubmitLock);
-  if Fence <> nil then
-  begin
-    SignalFence(Fence, ErrorCanceled);
-    DereferenceFence(Fence);
-  end;
   DebugBeginMessage;
   DebugWriteTag('intel');
   DebugWrite(Engine^.Name);
   if Result then
-    DebugWriteLine(': reset, the hung job canceled and its context marked guilty')
+  begin
+    DebugWrite(': reset; context ');
+    if Guilty <> nil then
+      DebugWriteDecimal(Guilty^.Id)
+    else
+      DebugWrite('(none)');
+    DebugWriteLine(' guilty, its jobs canceled; the other contexts go on');
+  end
   else
     DebugWriteLine(': did not reset; the engine is not used any more');
   DebugEndMessage;
+  if Guilty <> nil then
+    DereferenceHardwareContext(Gpu, Guilty);
 end;
 
 end.
