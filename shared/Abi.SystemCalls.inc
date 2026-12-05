@@ -1349,8 +1349,17 @@ const
     TAbiProcessorUsage each (TAbiSystemUsage holds only the first
     AbiRecordProcessorSlots); returns how many processors there are. }
   CallListProcessorUsage = 299;
+  { (): the power profile (PowerProfile*): how the processors' clocks
+    trade speed for energy (Kernel.ProcessorPerformance). }
+  CallGetPowerProfile = 300;
+  { (Profile): sets it; root only. }
+  CallSetPowerProfile = 301;
 
-  CallCount = 300;
+  CallCount = 302;
+
+  PowerProfilePerformance = 0;
+  PowerProfileBalanced = 1;
+  PowerProfilePowerSaver = 2;
 
   { The word of a priority-inheriting lock (CallLockAddress): 0 when
     free, else the owner's thread id in the low 30 bits, with

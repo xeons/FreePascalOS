@@ -35,7 +35,8 @@ program SchedulerPolicyTest;
 uses
   SysUtils,
   Kernel.PriorityBoosts,
-  TopologyChecks;
+  TopologyChecks,
+  PerformanceChecks;
 
 var
   Failures: Integer = 0;
@@ -161,6 +162,7 @@ begin
   TestEveryCombination;
   TestInheritance;
   RunTopologyChecks(@Check);
+  RunPerformanceChecks(@Check);
   if Failures > 0 then
   begin
     WriteLn('SCHEDULER POLICY TEST FAILED: ', Failures, ' checks');

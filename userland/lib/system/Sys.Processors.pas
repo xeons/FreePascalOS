@@ -63,6 +63,13 @@ function GetProcessorTopology: TProcessorTopologyArray;
 function GetNumaNodes: TNumaNodeArray;
 function GetProcessorUsages: TProcessorUsageArray;
 
+{ The power profile (PowerProfile*), or minus an Abi error; setting it
+  is for root. Names: "performance", "balanced", "power-saver". }
+function GetPowerProfile: Int64;
+function SetPowerProfile(Profile: LongWord): Int64;
+function PowerProfileName(Profile: LongWord): string;
+function ParsePowerProfile(const Name: string; out Profile: LongWord): Boolean;
+
 implementation
 
 procedure ClearProcessorMask(out Mask: TProcessorMask);
@@ -135,6 +142,42 @@ begin
   if Count > AbiMaximumNumaNodes then
     Count := AbiMaximumNumaNodes;
   SetLength(Result, Count);
+end;
+
+function GetPowerProfile: Int64;
+begin
+  Result := SystemCall(CallGetPowerProfile, 0, 0, 0, 0, 0, 0);
+end;
+
+function SetPowerProfile(Profile: LongWord): Int64;
+begin
+  Result := SystemCall(CallSetPowerProfile, Profile, 0, 0, 0, 0, 0);
+end;
+
+function PowerProfileName(Profile: LongWord): string;
+begin
+  case Profile of
+    PowerProfilePerformance: Result := 'performance';
+    PowerProfilePowerSaver: Result := 'power-saver';
+  else
+    Result := 'balanced';
+  end;
+end;
+
+function ParsePowerProfile(const Name: string; out Profile: LongWord): Boolean;
+begin
+  Result := True;
+  if Name = 'performance' then
+    Profile := PowerProfilePerformance
+  else if Name = 'balanced' then
+    Profile := PowerProfileBalanced
+  else if (Name = 'power-saver') or (Name = 'powersaver') then
+    Profile := PowerProfilePowerSaver
+  else
+  begin
+    Profile := PowerProfileBalanced;
+    Result := False;
+  end;
 end;
 
 function GetProcessorUsages: TProcessorUsageArray;

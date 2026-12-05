@@ -1084,6 +1084,61 @@ the fastest) in `Kernel.ProcessorTopology`.
   its capacity and `feedback P/E`; `[topology] hardware feedback update
   N` lines when the table changes. `lscpu` and `lscpu -e` show the same.
 
+### Processor performance (clock requests)
+
+The scheduler drives the processors' clocks, as Linux's schedutil does
+(`Kernel.ProcessorPerformance`, rules in `Kernel.PerformancePolicy`).
+
+- **Utilisation.** Every switch (`NoteSwitchLocked`, under the
+  processor's lock) updates the processor's and the two threads'
+  utilisation (0-1024) from the exact run and pause times, decayed by
+  half every 32 ms: a run pulls it toward the top, a pause toward 0. A
+  thread carries its own (`TThreadControlBlock.Utilisation`), so a busy
+  thread arriving on a processor that idled lifts it at once. A thread
+  that runs on is updated at each used up slice (`NoteTick`).
+- **The level asked for** (`DesiredPerformance`): the higher of the
+  processor's and the running thread's utilisation with the power
+  profile's headroom (Performance: half again, never under half the
+  range; Balanced: a quarter again; Power saver: none, at most three
+  quarters); the whole range for an urgent thread (real-time, or
+  boosted two levels or more: input, sound, the display); 0 when the
+  processor goes idle; never above the ceiling a thermal limit sets
+  (`SetPerformanceCeiling`, from Power.Performance's limiter). A level
+  in another of 16 steps than the one applied (or a new profile or
+  ceiling) is applied by the processor itself as the switch finishes
+  (`ApplyPendingPerformance`, no locks held), through the registered
+  driver.
+- **Drivers** (`Power.PerformanceStates`, `Hal.PerformanceControl`):
+  Intel HWP (`IA32_PM_ENABLE`, `HWP_CAPABILITIES`, `HWP_REQUEST`) or,
+  without it, AMD CPPC through MSRs (CPUID 8000_0008h EBX bit 27;
+  `CPPC_ENABLE`, `CPPC_CAP1`, `CPPC_REQ`): the level becomes the floor
+  of the range, from the bottom to the top the thermal limit allows,
+  with the profile's energy-performance preference (0, 128, 192) and
+  desired 0, so the processor still picks its clock in that range itself.
+  ACPI `_PSS` through the performance control MSR: each processor the
+  slowest state at least as fast as asked (no faster than `_PPC` and the
+  thermal limit allow); through an I/O port (one setting for all) the
+  older governor thread stays. The Raspberry Pi's clock (firmware
+  mailbox, `Power.BoardClocks`) keeps its own governor, whose
+  thresholds follow the profile. Not driven: AMD's shared-memory CPPC
+  (ACPI `_CPC`, older Zen 2 parts without the MSRs), the HWP package
+  request, arm64 ACPI CPPC and SCMI (the Pi 5's firmware offers only the
+  mailbox). `cpufreq=off|max|min` still fix it; QEMU has none of these,
+  so nothing is applied there.
+- **Power profile.** `CallGetPowerProfile` (300), `CallSetPowerProfile`
+  (301, root): `PowerProfilePerformance`, `Balanced` (the default) or
+  `PowerSaver`. `powerstat --profile [performance|balanced|power-saver]`
+  shows or sets it and keeps it in the system settings (`Power/Profile`),
+  which the settings service gives the kernel at start
+  (`SystemSettings.Remembered`). There is no Control Panel page yet.
+- **Boot log.** The `[cpufreq]` line names the driver ("Intel hardware
+  P-states", "AMD CPPC (MSR)", "ACPI performance states (MSR)" or
+  "none"), its levels and the ceiling.
+- **Tests.** `tools/SchedulerPolicyTest` (`PerformanceChecks`) checks
+  the rules and simulates a busy stretch, idling and a light
+  interactive thread; a coretest line sets, reads, keeps and restores
+  the profile.
+
 ### Priority boosts
 
 Priorities 1-15 are the *variable class*, 16-31 the *real-time class*

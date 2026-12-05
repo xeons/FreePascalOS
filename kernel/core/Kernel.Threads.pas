@@ -140,6 +140,11 @@ type
     { When it last stopped running there (clock nanoseconds), for its
       cache warmth (Kernel.PlacementPolicy). }
     LastRanUntil: QWord;
+    { How busy it has been lately (0 .. 1024) and since when that counts
+      its current run or pause, for the processor's clock
+      (Kernel.ProcessorPerformance); its processor's lock. }
+    Utilisation: LongWord;
+    UtilisationStamp: QWord;
 
     { Links the thread into a run queue, a wait queue, or the list of
       terminated threads. A thread is on at most one of these at a time. }

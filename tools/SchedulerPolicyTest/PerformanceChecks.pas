@@ -1,0 +1,97 @@
+{
+  FreePascalOS
+  Copyright (C) 2026 Brandon Scott
+
+  This program is free software: you can redistribute it and/or modify
+  it under the terms of the GNU General Public License as published by
+  the Free Software Foundation, either version 3 of the License, or
+  (at your option) any later version.
+
+  This program is distributed in the hope that it will be useful,
+  but WITHOUT ANY WARRANTY; without even the implied warranty of
+  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+  GNU General Public License for more details.
+
+  You should have received a copy of the GNU General Public License
+  along with this program.  If not, see <https://www.gnu.org/licenses/>.
+}
+
+{
+  The clock requests' rules on the host (Kernel.PerformancePolicy):
+  utilisation following runs and pauses with its 32 ms half-life, the
+  level asked for under each power profile, urgent threads, the thermal
+  ceiling, the energy preferences, the steps; and a small simulation of
+  a processor through a busy stretch, an idle one and an interactive
+  thread's short runs.
+}
+unit PerformanceChecks;
+
+{$mode objfpc}
+
+interface
+
+uses
+  TopologyChecks;
+
+procedure RunPerformanceChecks(Check: TCheckRoutine);
+
+implementation
+
+uses
+  SysUtils,
+  Kernel.PerformancePolicy;
+
+const
+  Millisecond = QWord(1000000);
+
+procedure RunPerformanceChecks(Check: TCheckRoutine);
+var
+  Utilisation: LongWord;
+  Step: Integer;
+begin
+  Check(UtilisationAfterRun(0, 32 * Millisecond) = 512, 'a 32 ms run from idle gives half');
+  Check(UtilisationAfterPause(1024, 32 * Millisecond) = 512, 'a 32 ms pause from full gives half');
+  Check(UtilisationAfterRun(0, 400 * Millisecond) >= 1020, 'a long run gives (nearly) full');
+  Check(UtilisationAfterPause(1024, 2000 * Millisecond) = 0, 'a long pause gives none');
+  Check(UtilisationAfterRun(700, 0) = 700, 'no time changes nothing');
+
+  Check(DesiredPerformance(400, 0, False, ProfileBalanced, 1024) = 500, 'balanced: a quarter of headroom');
+  Check(DesiredPerformance(400, 0, False, ProfilePerformance, 1024) = 600, 'performance: half again');
+  Check(DesiredPerformance(100, 0, False, ProfilePerformance, 1024) = 512, 'performance: never under half');
+  Check(DesiredPerformance(1000, 0, False, ProfilePowerSaver, 1024) = 768, 'power saver: at most three quarters');
+  Check(DesiredPerformance(100, 900, False, ProfileBalanced, 1024) = 1024, 'a busy thread lifts an idle processor at once');
+  Check(DesiredPerformance(0, 0, True, ProfilePowerSaver, 1024) = 1024, 'an urgent thread gets the whole range');
+  Check(DesiredPerformance(0, 0, True, ProfileBalanced, 700) = 700, 'never past the thermal ceiling');
+  Check(DesiredPerformance(1024, 1024, False, ProfilePerformance, 300) = 300, 'the ceiling caps headroom too');
+  Check(EnergyPreferenceFor(ProfilePerformance) < EnergyPreferenceFor(ProfileBalanced), 'performance favours speed');
+  Check(EnergyPreferenceFor(ProfileBalanced) < EnergyPreferenceFor(ProfilePowerSaver), 'power saver favours energy');
+  Check(PerformanceStep(0) = 0, 'step 0');
+  Check(PerformanceStep(1024) = PerformanceSteps - 1, 'the top step');
+  Check(PerformanceStep(511) <> PerformanceStep(513), 'half splits the steps');
+  Check(ThreadIsUrgent(8, 14), 'an input boost is urgent');
+  Check(ThreadIsUrgent(20, 20), 'real-time is urgent');
+  Check(not ThreadIsUrgent(8, 9), 'an event boost is not urgent');
+  Check(not ThreadIsUrgent(8, 8), 'an ordinary thread is not urgent');
+
+  { A busy stretch: 20 slices of 10 ms bring it near the top. }
+  Utilisation := 0;
+  for Step := 1 to 20 do
+    Utilisation := UtilisationAfterRun(Utilisation, 10 * Millisecond);
+  Check(Utilisation > 950, Format('200 ms busy: %d', [Utilisation]));
+  { Idle for 100 ms: well down. }
+  Utilisation := UtilisationAfterPause(Utilisation, 100 * Millisecond);
+  Check(Utilisation < 150, Format('then 100 ms idle: %d', [Utilisation]));
+  { An interactive thread: 1 ms runs every 16 ms (a frame) settles low,
+    and the balanced profile asks little for it. }
+  Utilisation := 0;
+  for Step := 1 to 100 do
+  begin
+    Utilisation := UtilisationAfterRun(Utilisation, Millisecond);
+    Utilisation := UtilisationAfterPause(Utilisation, 15 * Millisecond);
+  end;
+  Check(Utilisation < 120, Format('1 ms of every 16: %d', [Utilisation]));
+  Check(DesiredPerformance(Utilisation, Utilisation, False, ProfileBalanced, 1024) < 160,
+    'a light thread asks for a low clock');
+end;
+
+end.

@@ -57,6 +57,16 @@ procedure RequestThisProcessorHardwarePStates(Lowest, Highest, EnergyPreference:
 { What one level of the hardware's scale is in megahertz (an estimate). }
 function HardwarePStateLevelMegahertz: LongWord;
 
+{ AMD's collaborative processor performance control through MSRs
+  (CPPC; CPUID 8000_0008h EBX bit 27): like HWP, a range and an energy
+  preference the processor chooses its clock in. The capabilities are
+  the highest, nominal (as Guaranteed), lowest non-linear (as
+  MostEfficient) and lowest levels. }
+function AmdCppcIsAvailable: Boolean;
+procedure EnableAmdCppcOnThisProcessor;
+function ReadAmdCppcCapabilities(out Capabilities: THardwarePStateCapabilities): Boolean;
+procedure RequestThisProcessorAmdCppc(Lowest, Highest, EnergyPreference: Byte);
+
 implementation
 
 uses
@@ -73,6 +83,36 @@ const
   MsrHardwarePStateCapabilities = $771;
   MsrHardwarePStateRequest = $774;
   LevelMegahertz = 100;
+  AmdVendorEbx = $68747541;
+  CpuidExtendedSizes = $80000008;
+  FeatureAmdCppc = LongWord(1) shl 27;
+  MsrAmdCppcCapabilities = $C00102B0;
+  MsrAmdCppcEnable = $C00102B1;
+  MsrAmdCppcRequest = $C00102B3;
+
+var
+  { CPUID 6 EAX, read once (CPUID is slow, and leaves the virtual
+    machine under a hypervisor). }
+  ThermalPowerFeatures: LongWord;
+  ThermalPowerRead: Boolean = False;
+
+function ThermalPowerEax: LongWord;
+var
+  Registers: TCpuidResult;
+begin
+  if not ThermalPowerRead then
+  begin
+    ExecuteCpuid(0, 0, Registers);
+    ThermalPowerFeatures := 0;
+    if Registers.Eax >= CpuidThermalPower then
+    begin
+      ExecuteCpuid(CpuidThermalPower, 0, Registers);
+      ThermalPowerFeatures := Registers.Eax;
+    end;
+    ThermalPowerRead := True;
+  end;
+  Result := ThermalPowerFeatures;
+end;
 
 function PerformanceControlIsAvailable: Boolean;
 var
@@ -90,14 +130,8 @@ begin
 end;
 
 function HardwarePStatesAreAvailable: Boolean;
-var
-  Registers: TCpuidResult;
 begin
-  ExecuteCpuid(0, 0, Registers);
-  if Registers.Eax < CpuidThermalPower then
-    Exit(False);
-  ExecuteCpuid(CpuidThermalPower, 0, Registers);
-  Result := (Registers.Eax and FeatureHardwarePStates) <> 0;
+  Result := (ThermalPowerEax and FeatureHardwarePStates) <> 0;
 end;
 
 procedure EnableHardwarePStatesOnThisProcessor;
@@ -126,15 +160,13 @@ end;
 
 procedure RequestThisProcessorHardwarePStates(Lowest, Highest, EnergyPreference: Byte);
 var
-  Registers: TCpuidResult;
   Request: QWord;
 begin
   if not HardwarePStatesAreAvailable then
     Exit;
-  ExecuteCpuid(CpuidThermalPower, 0, Registers);
   { Desired 0: the processor chooses itself within the range. }
   Request := QWord(Lowest) or (QWord(Highest) shl 8);
-  if (Registers.Eax and FeatureHardwareEnergyPreference) <> 0 then
+  if (ThermalPowerEax and FeatureHardwareEnergyPreference) <> 0 then
     Request := Request or (QWord(EnergyPreference) shl 24);
   WriteModelSpecificRegister(MsrHardwarePStateRequest, Request);
 end;
@@ -142,6 +174,50 @@ end;
 function HardwarePStateLevelMegahertz: LongWord;
 begin
   Result := LevelMegahertz;
+end;
+
+function AmdCppcIsAvailable: Boolean;
+var
+  Registers: TCpuidResult;
+begin
+  ExecuteCpuid(0, 0, Registers);
+  if Registers.Ebx <> AmdVendorEbx then
+    Exit(False);
+  ExecuteCpuid($80000000, 0, Registers);
+  if Registers.Eax < CpuidExtendedSizes then
+    Exit(False);
+  ExecuteCpuid(CpuidExtendedSizes, 0, Registers);
+  Result := (Registers.Ebx and FeatureAmdCppc) <> 0;
+end;
+
+procedure EnableAmdCppcOnThisProcessor;
+begin
+  WriteModelSpecificRegister(MsrAmdCppcEnable, 1);
+end;
+
+function ReadAmdCppcCapabilities(out Capabilities: THardwarePStateCapabilities): Boolean;
+var
+  Value: QWord;
+begin
+  Capabilities.Highest := 0;
+  Capabilities.Guaranteed := 0;
+  Capabilities.MostEfficient := 0;
+  Capabilities.Lowest := 0;
+  Result := AmdCppcIsAvailable;
+  if not Result then
+    Exit;
+  Value := ReadModelSpecificRegister(MsrAmdCppcCapabilities);
+  Capabilities.Lowest := Byte(Value);
+  Capabilities.MostEfficient := Byte(Value shr 8);
+  Capabilities.Guaranteed := Byte(Value shr 16);
+  Capabilities.Highest := Byte(Value shr 24);
+end;
+
+procedure RequestThisProcessorAmdCppc(Lowest, Highest, EnergyPreference: Byte);
+begin
+  { Maximum, minimum, desired (0: the processor chooses), preference. }
+  WriteModelSpecificRegister(MsrAmdCppcRequest,
+    QWord(Highest) or (QWord(Lowest) shl 8) or (QWord(EnergyPreference) shl 24));
 end;
 
 end.

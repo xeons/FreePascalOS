@@ -238,6 +238,7 @@ uses
   Kernel.PriorityBoosts,
   Kernel.PriorityInheritance,
   Kernel.ProcessorTopology,
+  Kernel.ProcessorPerformance,
   Kernel.PlacementPolicy,
   Kernel.FairShare,
   Kernel.SchedulingGroups,
@@ -352,6 +353,8 @@ begin
   UnlockProcessor(Processor);
   if ReleaseDispatcher then
     ReleaseSpinLockAtCurrentLevel(DispatcherLock);
+  { The clock level the newcomer needs, if it moved a step. }
+  ApplyPendingPerformance(Processor);
   if ThreadToPlace <> nil then
     PlaceReadyThreadWithHint(ThreadToPlace, PlaceHint);
 end;
@@ -388,6 +391,9 @@ begin
   NextThread^.LastProcessorIndex := Processor^.Index;
   { Cache warmth (Kernel.PlacementPolicy): until when it last ran. }
   PreviousThread^.LastRanUntil := Processor^.RunningSince;
+  { Utilisations and the clock level asked for (applied as the switch
+    finishes). }
+  NoteSwitchLocked(Processor, PreviousThread, NextThread, Processor^.RunningSince);
   { A full barrier (a locked instruction): the stores above are seen
     before NeedsClockTick is read below, as SetThreadNeedsClockTick
     stores the flag before it reads them. }
@@ -550,9 +556,15 @@ begin
   if NextThread = nil then
   begin
     if SliceOver then
+    begin
       Running^.QuantumRemaining := SliceTicks;
+      { A thread running on: its utilisation grows, and the clock
+        follows. }
+      NoteTick(Processor, Running, ClockNanoseconds);
+    end;
     DeferOrResumeClockTickLocked(Processor, Running);
     UnlockProcessor(Processor);
+    ApplyPendingPerformance(Processor);
     Exit;
   end;
   if (Running <> Processor^.IdleThread) and (Handovers[Processor^.Index].ThreadToPlace <> Running) then
@@ -1284,6 +1296,8 @@ begin
   Thread^.AffinityMask := FullProcessorSet;
   Thread^.LastProcessorIndex := CurrentProcessorIndexOrZero;
   Thread^.LastRanUntil := 0;
+  Thread^.Utilisation := 0;
+  Thread^.UtilisationStamp := 0;
   Thread^.QueuedProcessorIndex := NotQueued;
   InitializeListHead(Thread^.SchedulerLink);
   InitializeListHead(Thread^.TimerLink);

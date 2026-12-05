@@ -17,17 +17,25 @@
 }
 
 {
-  The processors' clock rate on PCs: hardware P-states, or ACPI's
-  performance states.
+  The processors' clock rate on PCs: hardware P-states, AMD's CPPC, or
+  ACPI's performance states - the drivers of the scheduler's clock
+  requests (Kernel.ProcessorPerformance).
 
-  - Hardware P-states (HWP; Hal.PerformanceControl), where the processor
-    has them: turned on on every processor and given the whole range it
-    says it has, with a balanced energy preference; the processor then
-    picks its clock itself. The thermal limit (Power.Performance) lowers
-    the top of the range instead of modulating the clock.
+  - Hardware P-states (Intel HWP; Hal.PerformanceControl), where the
+    processor has them, else AMD's CPPC through MSRs: turned on on every
+    processor. Each processor then asks, as the scheduler works it out,
+    for a range from the level its work needs (the floor: utilisation
+    with the power profile's headroom, the whole range for an urgent
+    thread, the bottom while idle) to the top the thermal limit allows,
+    with the profile's energy preference; the processor picks its clock
+    in that range itself (desired 0). The thermal limit
+    (Power.Performance) lowers the top of the range instead of
+    modulating the clock.
   - Otherwise ACPI's _PSS (Firmware.AcpiProcessorControl, read by
-    Io.AcpiPower after _PDC/_OSC), carried out through the performance
-    control MSR (on every processor) or an I/O port (once): a governor
+    Io.AcpiPower after _PDC/_OSC). Through the performance control MSR
+    each processor takes the slowest state at least as fast as the level
+    the scheduler asks for (no faster than _PPC and the thermal limit
+    allow). Through an I/O port (one setting for all): a governor
     thread ("Performance") looks at the busiest processor every half
     second, as the Raspberry Pi's does (Power.BoardClocks): 60 % busy or
     more takes the fastest state allowed, three looks in a row under
@@ -74,10 +82,13 @@ uses
   Power.Performance,
   Power.EveryProcessor,
   Power.ProcessorLoad,
+  Kernel.PerformancePolicy,
+  Kernel.ProcessorPerformance,
   Debug.Output;
 
 type
   TScalingMode = (ScalingDynamic, ScalingOff, ScalingMaximum, ScalingMinimum);
+  THardwareKind = (HardwareIntel, HardwareAmd);
 
 const
   SampleMilliseconds = 500;
@@ -97,6 +108,7 @@ var
   WantsFastest: Boolean = True;
   QuietSamples: Integer = 0;
   HardwareInUse: Boolean = False;
+  HardwareKind: THardwareKind = HardwareIntel;
   Hardware: THardwarePStateCapabilities;
   HardwareHighest: Byte;
   ThermalPercent: LongWord = 100;
@@ -120,19 +132,41 @@ end;
 
 procedure EnableHardwareHere(Context: Pointer);
 begin
-  EnableHardwarePStatesOnThisProcessor;
+  if HardwareKind = HardwareAmd then
+    EnableAmdCppcOnThisProcessor
+  else
+    EnableHardwarePStatesOnThisProcessor;
 end;
 
-procedure RequestHardwareHere(Context: Pointer);
-var
-  Lowest: Byte;
+procedure RequestRange(Lowest, Highest, EnergyPreference: Byte);
 begin
+  if HardwareKind = HardwareAmd then
+    RequestThisProcessorAmdCppc(Lowest, Highest, EnergyPreference)
+  else
+    RequestThisProcessorHardwarePStates(Lowest, Highest, EnergyPreference);
+end;
+
+{ The scheduler's driver (Kernel.ProcessorPerformance): Level is the
+  floor of the range, scaled from the bottom to the allowed top. }
+procedure ApplyHardwareLevel(Level: LongWord; EnergyPreference: Byte);
+var
+  Lowest: LongWord;
+begin
+  if Level > PerformanceScale then
+    Level := PerformanceScale;
   Lowest := Hardware.Lowest;
+  if HardwareHighest > Hardware.Lowest then
+    Lowest := Hardware.Lowest + (LongWord(HardwareHighest) - Hardware.Lowest) * Level div PerformanceScale;
   if Mode = ScalingMaximum then
     Lowest := HardwareHighest;
   if Lowest > HardwareHighest then
     Lowest := HardwareHighest;
-  RequestThisProcessorHardwarePStates(Lowest, HardwareHighest, BalancedEnergyPreference);
+  RequestRange(Byte(Lowest), HardwareHighest, EnergyPreference);
+end;
+
+procedure RequestHardwareHere(Context: Pointer);
+begin
+  ApplyHardwareLevel(0, BalancedEnergyPreference);
 end;
 
 procedure ReportHardware;
@@ -158,13 +192,21 @@ begin
     Highest := Hardware.Lowest;
   HardwareHighest := Byte(Highest);
   RunOnEveryProcessor(@RequestHardwareHere, nil);
+  { Every processor asks again at its next switch, under the new top. }
+  SetPerformanceCeiling(Percent * PerformanceScale div 100);
   ReportHardware;
 end;
 
 procedure StartHardwarePStates;
 begin
   ReadMode;
-  if (Mode = ScalingOff) or not ReadHardwarePStateCapabilities(Hardware) or (Hardware.Highest = 0) then
+  if Mode = ScalingOff then
+    Exit;
+  if ReadHardwarePStateCapabilities(Hardware) and (Hardware.Highest <> 0) then
+    HardwareKind := HardwareIntel
+  else if ReadAmdCppcCapabilities(Hardware) and (Hardware.Highest <> 0) then
+    HardwareKind := HardwareAmd
+  else
     Exit;
   HardwareInUse := True;
   HardwareHighest := Hardware.Highest;
@@ -173,6 +215,13 @@ begin
   RunOnEveryProcessor(@EnableHardwareHere, nil);
   RunOnEveryProcessor(@RequestHardwareHere, nil);
   SetPerformanceLimiter(@LimitHardware);
+  if Mode = ScalingDynamic then
+  begin
+    if HardwareKind = HardwareAmd then
+      RegisterPerformanceDriver(@ApplyHardwareLevel, 'AMD CPPC (MSR)')
+    else
+      RegisterPerformanceDriver(@ApplyHardwareLevel, 'Intel hardware P-states');
+  end;
   ReportHardware;
   WritePerformanceSummary;
 end;
@@ -250,7 +299,26 @@ end;
 procedure LimitFirmware(Percent: LongWord);
 begin
   ThermalPercent := Percent;
+  SetPerformanceCeiling(Percent * PerformanceScale div 100);
   ApplyState;
+end;
+
+{ The scheduler's driver for performance states set by MSR on each
+  processor: the slowest state at least as fast as Level asks, no
+  faster than allowed. }
+procedure ApplyFirmwareLevel(Level: LongWord; EnergyPreference: Byte);
+var
+  Wanted: Integer;
+  Top: QWord;
+begin
+  Top := Firmware.States[0].FrequencyMegahertz;
+  Wanted := Firmware.Count - 1;
+  while (Wanted > 0) and (QWord(Firmware.States[Wanted].FrequencyMegahertz) * PerformanceScale < Top * Level) do
+    Dec(Wanted);
+  if Wanted < FastestPermitted then
+    Wanted := FastestPermitted;
+  WriteThisProcessorPerformanceControl(Firmware.States[Wanted].Control);
+  CurrentState := Wanted;
 end;
 
 procedure RunGovernor(Context: Pointer);
@@ -312,6 +380,13 @@ begin
     ReportFirmware;
   end;
   WritePerformanceSummary;
+  if (Mode = ScalingDynamic) and (Firmware.Count > 1) and
+     (Firmware.Control.Space = AcpiControlFixedHardware) then
+  begin
+    { Each processor its own state, as the scheduler asks. }
+    RegisterPerformanceDriver(@ApplyFirmwareLevel, 'ACPI performance states (MSR)');
+    Exit;
+  end;
   if (Mode = ScalingDynamic) and (Firmware.Count > 1) and not GovernorStarted then
   begin
     GovernorStarted := True;
@@ -361,7 +436,10 @@ begin
   DebugWriteTag('cpufreq');
   if HardwareInUse then
   begin
-    DebugWrite('hardware P-states, levels ');
+    if HardwareKind = HardwareAmd then
+      DebugWrite('AMD CPPC, levels ')
+    else
+      DebugWrite('Intel hardware P-states, levels ');
     DebugWriteDecimal(Hardware.Lowest);
     DebugWrite(' to ');
     DebugWriteDecimal(Hardware.Highest);
@@ -396,6 +474,11 @@ begin
     ScalingMaximum: DebugWrite('; fixed at the fastest (cpufreq=max)');
     ScalingMinimum: DebugWrite('; fixed at the slowest (cpufreq=min)');
   end;
+  DebugWrite('; scheduler-driven requests through ');
+  DebugWrite(PerformanceDriverName);
+  DebugWrite(', ceiling ');
+  DebugWriteDecimal(PerformanceCeiling * 100 div PerformanceScale);
+  DebugWrite('%');
   DebugWriteLine('');
   DebugEndMessage;
 end;

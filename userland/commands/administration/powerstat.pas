@@ -42,6 +42,10 @@
                            refused, and the alarm can be turned off and
                            on again; exits 1 if not
 
+    powerstat --profile [performance | balanced | power-saver]
+                           shows the power profile (how the processors'
+                           clocks trade speed for energy), or sets it
+                           and keeps it for the next boot (root)
     powerstat --clock      the kernel's clock and timers only: which
                            counter the clock reads, where the counter's
                            and the local timer's rates came from, the
@@ -72,7 +76,47 @@ uses
   Abi.SystemCalls,
   Sys.Kernel,
   Sys.Threads,
-  Sys.Power;
+  Sys.Power,
+  Sys.Processors,
+  Configuration.Settings,
+  Configuration.Locations;
+
+{ --profile: shows the profile, or sets and keeps it. }
+function ProfileCommand(const Name: string): LongInt;
+var
+  Profile: LongWord;
+  Current: Int64;
+  Store: TSettings;
+begin
+  if Name = '' then
+  begin
+    Current := GetPowerProfile;
+    if Current < 0 then
+    begin
+      WriteLn(StdErr, 'powerstat: the kernel did not say the power profile');
+      Exit(1);
+    end;
+    WriteLn('power profile: ', PowerProfileName(LongWord(Current)));
+    Exit(0);
+  end;
+  if not ParsePowerProfile(Name, Profile) then
+  begin
+    WriteLn(StdErr, 'powerstat: unknown profile ''', Name, ''' (performance, balanced or power-saver)');
+    Exit(2);
+  end;
+  if SetPowerProfile(Profile) <> 0 then
+  begin
+    WriteLn(StdErr, 'powerstat: only root may set the power profile');
+    Exit(1);
+  end;
+  Store := OpenSystemSettings;
+  Store.WriteString('Power/Profile', PowerProfileName(Profile), ScopeSystem);
+  if Store.Flush <> ErrorNone then
+    WriteLn(StdErr, 'powerstat: the profile is set, but could not be kept for the next boot');
+  Store.Free;
+  WriteLn('power profile: ', PowerProfileName(Profile));
+  Result := 0;
+end;
 
 const
   IdleBusyPercent = 10;
@@ -506,6 +550,8 @@ begin
     Halt(SetWake(ParamStr(2), ParamStr(3)));
   if (ParamCount >= 1) and (ParamStr(1) = '--check-busy') then
     Halt(CheckBusy(StrToIntDef(ParamStr(2), 3), StrToFloatDef(ParamStr(3), 5)));
+  if (ParamCount >= 1) and (ParamStr(1) = '--profile') then
+    Halt(ProfileCommand(ParamStr(2)));
   if (ParamCount >= 1) and (ParamStr(1) = '--clock') then
   begin
     ShowClockInformation;
@@ -513,7 +559,7 @@ begin
   end;
   if (ParamCount >= 1) and ((ParamStr(1) = '--help') or (ParamStr(1) = '-h')) then
   begin
-    WriteLn('usage: powerstat [--clock | --check-idle [SECONDS [LIMIT]] | --wake INDEX on|off | --check-wake | --check-busy [SECONDS [LIMIT]]]');
+    WriteLn('usage: powerstat [--clock | --profile [NAME] | --check-idle [SECONDS [LIMIT]] | --wake INDEX on|off | --check-wake | --check-busy [SECONDS [LIMIT]]]');
     Halt(0);
   end;
   if not TakeSample(First) then

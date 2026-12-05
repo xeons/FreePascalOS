@@ -32,6 +32,8 @@ interface
 function PerformGetProcessorPower(InformationAddress: QWord): Int64;
 function PerformListThermalZones(BufferAddress, Capacity: QWord): Int64;
 function PerformListBatteries(BufferAddress, Capacity: QWord): Int64;
+function PerformGetPowerProfile: Int64;
+function PerformSetPowerProfile(Profile: QWord): Int64;
 
 implementation
 
@@ -49,7 +51,25 @@ uses
   Io.AcpiPower,
   Power.Performance,
   Power.ThermalZones,
+  Kernel.ProcessorPerformance,
+  Processes.Process,
+  Processes.Thread,
   Processes.UserAccess;
+
+function PerformGetPowerProfile: Int64;
+begin
+  Result := CurrentPowerProfile;
+end;
+
+function PerformSetPowerProfile(Profile: QWord): Int64;
+begin
+  if Profile > PowerProfilePowerSaver then
+    Exit(-Int64(ErrorInvalidArgument));
+  if CurrentProcess^.Credentials.EffectiveUserId <> RootUserId then
+    Exit(-Int64(ErrorNotPermitted));
+  SetPowerProfile(LongWord(Profile));
+  Result := 0;
+end;
 
 procedure FillIdleStates(var Information: TAbiProcessorPower);
 var

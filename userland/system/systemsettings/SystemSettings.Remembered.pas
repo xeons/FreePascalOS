@@ -26,6 +26,8 @@
     Sound/DefaultOutput   the default output's number
     Appearance/Theme      the theme's key (contour, contour-dark, sunrise, classic)
     Appearance/Accent     the accent: a preset's name (blue) or #rrggbb
+    Power/Profile         the power profile: performance, balanced or
+                          power-saver (powerstat --profile keeps it)
 
   At start the service gives the kernel what is kept (the kernel starts
   in UTC, every output at its driver's volume, the first output the
@@ -56,6 +58,7 @@ uses
   Configuration.Settings,
   Configuration.Locations,
   Sys.LocalTime,
+  Sys.Processors,
   Sys.TimeZones,
   Audio.Outputs,
   SystemSettings.Report;
@@ -117,6 +120,20 @@ begin
     Say(Format('default sound output %d', [DefaultOutput]));
 end;
 
+procedure ApplyPowerProfile(Store: TSettings);
+var
+  Name: string;
+  Profile: LongWord;
+begin
+  Name := Store.ReadString('Power/Profile', '');
+  if Name = '' then
+    Exit;
+  if ParsePowerProfile(Name, Profile) and (SetPowerProfile(Profile) = 0) then
+    Say('power profile ' + Name)
+  else
+    Say('the kept power profile ' + Name + ' is not known: staying balanced');
+end;
+
 procedure ApplyRememberedSettings;
 var
   Store: TSettings;
@@ -124,6 +141,7 @@ begin
   Store := OpenSystemSettings;
   ApplyTimeZone(Store);
   ApplyOutputs(Store);
+  ApplyPowerProfile(Store);
   Store.Free;
 end;
 

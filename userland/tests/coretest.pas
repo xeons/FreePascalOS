@@ -150,7 +150,7 @@ const
 
   { Commands run in order in WorkDirectory; later ones may rely on files
     made by earlier ones. }
-  CommandTests: array[0..473] of TCommandTest = (
+  CommandTests: array[0..474] of TCommandTest = (
     { --- the shell -------------------------------------------------- }
     (Command: 'echo hello world'; ExpectedOutput: 'hello world'#10; ExpectedStatus: 0),
     (Command: 'echo -n no line end'; ExpectedOutput: 'no line end'; ExpectedStatus: 0),
@@ -515,6 +515,9 @@ const
     { The processors' layout (lscpu, CallGetProcessorTopology) on the
       four-processor test machine, and an affinity list naming processors
       past 64 (CallSetAffinitySet: only those online count). }
+    { The power profile (CallSetPowerProfile, root): set, read back,
+      kept in the settings, put back. }
+    (Command: 'powerstat --profile power-saver; powerstat --profile; settings get -s Power/Profile; powerstat --profile balanced; settings delete -s Power; powerstat --profile turbo 2>/dev/null; echo $?'; ExpectedOutput: 'power profile: power-saver'#10'power profile: power-saver'#10'power-saver'#10'power profile: balanced'#10'2'#10; ExpectedStatus: 0),
     (Command: 'lscpu | grep -E "^(Processors|Memory nodes):" | tr -s " "; lscpu -e | wc -l; taskset -c 1-3,255 nproc; echo $?'; ExpectedOutput: 'Processors: 4'#10'Memory nodes: 1'#10'5'#10'3'#10'0'#10; ExpectedStatus: 0),
     (Command: 'rtltest > rt.log; echo $?; grep FAIL rt.log; tail -n 1 rt.log | cut -d " " -f 3-'; ExpectedOutput: '0'#10'passed, 0 failed'#10; ExpectedStatus: 0),
     { What the runtime gives programs from other systems: exact string

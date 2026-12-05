@@ -29,7 +29,8 @@
 
   - Frequency scaling. A thread ("BoardClocks") looks at the processors
     every half second: when the busiest was busy 60 % of the time or
-    more, the clock goes to the most allowed; after three looks in a
+    more (85 % under the Power saver profile; always under Performance),
+    the clock goes to the most allowed; after three looks in a
     row under 25 % it goes to the least; in between it stays (the gap
     and the wait are the hysteresis). Each change is one mailbox call.
   - Thermal limit. The temperature is a thermal zone ("soc",
@@ -58,6 +59,8 @@ procedure WriteBoardPowerSummary;
 implementation
 
 uses
+  Kernel.PerformancePolicy,
+  Kernel.ProcessorPerformance,
   Runtime.Text,
   Runtime.Memory,
   Abi.SystemCalls,
@@ -78,6 +81,9 @@ uses
 type
   TScalingMode = (ScalingDynamic, ScalingOff, ScalingMaximum, ScalingMinimum);
   TFanMode = (FanAutomatic, FanAlwaysOn, FanLeftAlone);
+
+const
+  PowerSaverRaisePercent = 85;
 
 const
   SampleMilliseconds = 500;
@@ -315,6 +321,14 @@ begin
     SleepMilliseconds(SampleMilliseconds);
     Inc(Samples);
     Busiest := BusiestProcessorPercent(Load);
+    { The power profile (Kernel.ProcessorPerformance) moves the
+      thresholds: Performance raises at 30 % and never lowers, Power
+      saver only at 85 %. }
+    if CurrentPowerProfile = ProfilePerformance then
+      Busiest := 100
+    else if (CurrentPowerProfile = ProfilePowerSaver) and (Busiest < PowerSaverRaisePercent) and
+            (Busiest >= BusyPercentToRaise) then
+      Busiest := BusyPercentToRaise - 1;
     if Busiest >= BusyPercentToRaise then
     begin
       WantsMaximum := True;

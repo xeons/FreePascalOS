@@ -803,6 +803,8 @@ begin
     CallGetProcessorTopology: Result := PerformGetProcessorTopology(Argument0, Argument1);
     CallGetNumaNodes: Result := PerformGetNumaNodes(Argument0, Argument1);
     CallListProcessorUsage: Result := PerformListProcessorUsage(Argument0, Argument1);
+    CallGetPowerProfile: Result := PerformGetPowerProfile;
+    CallSetPowerProfile: Result := PerformSetPowerProfile(Argument0);
     CallShutdown: Result := PerformShutdown(Argument0);
     CallSuspend: Result := PerformSuspend;
     CallMapHandle: Result := PerformMapHandle(Int64(Argument0), Argument1, Argument2, Argument3);

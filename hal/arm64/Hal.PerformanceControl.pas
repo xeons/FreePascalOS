@@ -42,6 +42,11 @@ procedure EnableHardwarePStatesOnThisProcessor;
 function ReadHardwarePStateCapabilities(out Capabilities: THardwarePStateCapabilities): Boolean;
 procedure RequestThisProcessorHardwarePStates(Lowest, Highest, EnergyPreference: Byte);
 function HardwarePStateLevelMegahertz: LongWord;
+{ AMD CPPC: never on AArch64. }
+function AmdCppcIsAvailable: Boolean;
+procedure EnableAmdCppcOnThisProcessor;
+function ReadAmdCppcCapabilities(out Capabilities: THardwarePStateCapabilities): Boolean;
+procedure RequestThisProcessorAmdCppc(Lowest, Highest, EnergyPreference: Byte);
 
 implementation
 
@@ -79,6 +84,24 @@ end;
 function HardwarePStateLevelMegahertz: LongWord;
 begin
   Result := 0;
+end;
+
+function AmdCppcIsAvailable: Boolean;
+begin
+  Result := False;
+end;
+
+procedure EnableAmdCppcOnThisProcessor;
+begin
+end;
+
+function ReadAmdCppcCapabilities(out Capabilities: THardwarePStateCapabilities): Boolean;
+begin
+  Result := ReadHardwarePStateCapabilities(Capabilities) and False;
+end;
+
+procedure RequestThisProcessorAmdCppc(Lowest, Highest, EnergyPreference: Byte);
+begin
 end;
 
 end.
