@@ -400,6 +400,9 @@ $(KERNEL_ELF): $(RTL_KERNEL_DIRECTORY)/system.ppu $(KERNEL_ASSEMBLY_OBJECTS) FOR
 	@mkdir -p $(KERNEL_OBJECT_DIRECTORY) $(KERNEL_SYMBOLS_DIRECTORY)
 	@if [ "$$(cat $(KERNEL_FLAGS_STAMP) 2> /dev/null)" != "$(KERNEL_FLAGS)" ]; then \
 		rm -f $(KERNEL_OBJECT_DIRECTORY)/*.ppu; echo "$(KERNEL_FLAGS)" > $(KERNEL_FLAGS_STAMP); fi
+	@# FPC recompiles only the direct users of a changed interface: the
+	@# indirect ones (and the users of inline routines) are removed here.
+	@python3 scripts/invalidate-stale-units.py $(KERNEL_OBJECT_DIRECTORY) $(KERNEL_UNIT_DIRECTORIES)
 	$(TARGET_FPC) $(KERNEL_FLAGS) kernel/Kernel.Startup.pas
 	python3 scripts/make-kernel-symbols.py --empty $(KERNEL_SYMBOLS_DIRECTORY)/empty.s
 	$(TARGET_AS) -o $(KERNEL_SYMBOLS_DIRECTORY)/empty.o $(KERNEL_SYMBOLS_DIRECTORY)/empty.s
