@@ -186,6 +186,19 @@ def wait_for_after(text, start, seconds):
     return False
 
 
+def type_and_wait_for_marker(command, marker, seconds):
+    # Types command (which ends by echoing MARKER DONE) and waits for that
+    # line in what came after the typing started. A marker is often used
+    # again (FLOOK1, FLOOK2, ... in every wait for a program's log), so
+    # the earlier commands' lines must not count: found among them, the
+    # wait would end at once and the output be taken before it came (the
+    # earlier, identical command's taken instead). Under TCG a command's
+    # output often takes longer than one look at the serial line.
+    start = len(received)
+    type_on_serial(command)
+    return wait_for_after(marker + ' DONE', start, seconds)
+
+
 def report_qemu_gone():
     # QEMU ended in the middle of the test (the serial pipe broke): say
     # how it ended and what it printed, and keep everything it left, so
@@ -1508,8 +1521,7 @@ time.sleep(3)
 
 
 def dialog_places(marker):
-    type_on_serial(b'm=DONE; cat /tmp/d.log; echo ' + marker.encode() + b' $m\r')
-    wait_for(marker + ' DONE', 10)
+    type_and_wait_for_marker(b'm=DONE; cat /tmp/d.log; echo ' + marker.encode() + b' $m\r', marker, 10)
     return places()
 
 
@@ -1625,8 +1637,7 @@ time.sleep(3)
 
 
 def notepad_log(marker):
-    type_on_serial(b'm=DONE; cat /tmp/n.log; echo ' + marker.encode() + b' $m\r')
-    wait_for(marker + ' DONE', 15)
+    type_and_wait_for_marker(b'm=DONE; cat /tmp/n.log; echo ' + marker.encode() + b' $m\r', marker, 15)
     return bytes(received[received.rfind(marker.encode() + b' $m'):])
 
 
@@ -1762,8 +1773,7 @@ def shell_output(command, marker, seconds=20):
     # What the serial shell printed for command (a long command line is
     # echoed scrolled sideways, so what follows the typing is taken).
     start = len(received)
-    type_on_serial(command.encode() + b'; m=DONE; echo ' + marker.encode() + b' $m\r')
-    wait_for(marker + ' DONE', seconds)
+    type_and_wait_for_marker(command.encode() + b'; m=DONE; echo ' + marker.encode() + b' $m\r', marker, seconds)
     return bytes(received[start:])
 
 
@@ -2056,9 +2066,12 @@ def files_log(marker):
     global files_log_text
     offset = len(files_log_text.replace(b'\r\n', b'\n'))
     command = b'm=DONE; tail -c +' + str(offset + 1).encode() + b' /tmp/f.log; echo ' + marker.encode() + b' $m'
-    type_on_serial(command + b'\r')
-    wait_for(marker + ' DONE', 15)
-    output = bytes(received[received.rfind(command):])
+    start = len(received)
+    type_and_wait_for_marker(command + b'\r', marker, 15)
+    # (The command's own echo, unless it came scrolled sideways: then
+    # everything from the typing, the echo ending at its line feed.)
+    echo = received.rfind(command, start)
+    output = bytes(received[echo if echo >= 0 else start:])
     output = output[output.find(b'\n') + 1:]
     end = output.find((marker + ' DONE').encode())
     if end >= 0:
@@ -2365,8 +2378,7 @@ time.sleep(1)
 # drag from one program's window to the other's).
 def second_files_places(marker):
     start = len(received)
-    type_on_serial(b'm=DONE; cat /tmp/f2.log; echo ' + marker.encode() + b' $m\r')
-    wait_for(marker + ' DONE', 15)
+    type_and_wait_for_marker(b'm=DONE; cat /tmp/f2.log; echo ' + marker.encode() + b' $m\r', marker, 15)
     output = bytes(received[start:])
     return output, {match.group(1).decode(): (int(match.group(2)), int(match.group(3)))
                     for match in re.finditer(rb'place (\S+) (\d+) (\d+)', output)}
@@ -2583,8 +2595,7 @@ def near_pixels(pixel, x, y, reach):
 
 
 def shell_places(marker):
-    type_on_serial(b'm=DONE; cat /tmp/s.log; echo ' + marker.encode() + b' $m\r')
-    wait_for(marker + ' DONE', 10)
+    type_and_wait_for_marker(b'm=DONE; cat /tmp/s.log; echo ' + marker.encode() + b' $m\r', marker, 10)
     return places()
 
 
@@ -2597,8 +2608,8 @@ def shell_log_count(line_start):
     # whole log, which grows long).
     shell_counts[0] += 1
     marker = 'COUNT' + str(shell_counts[0])
-    type_on_serial(b"m=DONE; grep -c '^" + line_start.encode() + b"' /tmp/s.log; echo " + marker.encode() + b' $m\r')
-    wait_for(marker + ' DONE', 10)
+    type_and_wait_for_marker(b"m=DONE; grep -c '^" + line_start.encode() + b"' /tmp/s.log; echo " + marker.encode() +
+                             b' $m\r', marker, 10)
     found = re.findall(rb'\n(\d+)\r?\n' + marker.encode() + rb' DONE', bytes(received))
     return int(found[-1]) if found else 0
 
@@ -2826,8 +2837,7 @@ def taskbar_buttons():
 
 
 def wintest_log(marker):
-    type_on_serial(b'm=DONE; cat /tmp/w7.log; echo ' + marker.encode() + b' $m\r')
-    wait_for(marker + ' DONE', 10)
+    type_and_wait_for_marker(b'm=DONE; cat /tmp/w7.log; echo ' + marker.encode() + b' $m\r', marker, 10)
     return log_since('cat /tmp/w7.log; echo ' + marker)
 
 
@@ -3036,8 +3046,7 @@ def open_desktop_menu(keys):
 
 
 def desktop_listing(marker):
-    type_on_serial(b'm=DONE; ls -1 ~/Desktop; echo ' + marker.encode() + b' $m\r')
-    wait_for(marker + ' DONE', 10)
+    type_and_wait_for_marker(b'm=DONE; ls -1 ~/Desktop; echo ' + marker.encode() + b' $m\r', marker, 10)
     return bytes(received[received.rfind(b'ls -1 ~/Desktop'):])
 
 
@@ -3251,8 +3260,8 @@ if notepad_window and 'program-' + notepad_window.group(1).decode() in place:
     attempt = 0
     while time.time() < deadline:
         attempt += 1
-        type_on_serial(b'm=DONE; cat /tmp/n9.log; echo ASKED' + str(attempt).encode() + b' $m\r')
-        wait_for('ASKED' + str(attempt) + ' DONE', 10)
+        type_and_wait_for_marker(b'm=DONE; cat /tmp/n9.log; echo ASKED' + str(attempt).encode() + b' $m\r',
+                                 'ASKED' + str(attempt), 10)
         notepad_log = log_since('echo ASKED' + str(attempt) + ' $m')
         if b'answer no' in notepad_log:
             break
@@ -3335,8 +3344,7 @@ checks.append(('a USB disk plugged in: its files read, the volume removable',
 
 
 def hotplug_files_log(marker):
-    type_on_serial(b'm=DONE; cat /tmp/f2.log; echo ' + marker.encode() + b' $m\r')
-    wait_for(marker + ' DONE', 15)
+    type_and_wait_for_marker(b'm=DONE; cat /tmp/f2.log; echo ' + marker.encode() + b' $m\r', marker, 15)
     return bytes(received[received.rfind(marker.encode() + b' $m'):])
 
 
