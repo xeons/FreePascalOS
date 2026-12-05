@@ -41,6 +41,7 @@ interface
 uses
   Memory.Layout,
   Graphics.MemoryManager,
+  Graphics.BufferFences,
   Graphics.Types;
 
 const
@@ -117,14 +118,32 @@ begin
     Result := ToDomain = GraphicsDomainSystem;
 end;
 
+{ The memory manager asks with the BufferLock held: the writer and the
+  readers are read as they stand. }
 function BufferIsBusy(Buffer: PPlacedBuffer; Context: Pointer): Boolean;
+var
+  Fences: array[0..MaximumBufferFences - 1] of Pointer;
+  Count: LongWord;
+  Index: LongWord;
 begin
-  Result := not FenceIsSignaled(PGraphicsBufferObject(Buffer^.Owner)^.WriteFence);
+  Count := ReferenceBufferFences(PGraphicsBufferObject(Buffer^.Owner), True, @Fences[0], Length(Fences));
+  Result := Count > 0;
+  for Index := 1 to Count do
+    DereferenceFence(PGraphicsFence(Fences[Index - 1]));
 end;
 
 procedure WaitForBuffer(Buffer: PPlacedBuffer; Context: Pointer);
+var
+  Fences: array[0..MaximumBufferFences - 1] of Pointer;
+  Count: LongWord;
+  Index: LongWord;
+  First: LongWord;
 begin
-  WaitForFence(PGraphicsBufferObject(Buffer^.Owner)^.WriteFence, FenceDeadlineNever, False);
+  Count := ReferenceBufferFences(PGraphicsBufferObject(Buffer^.Owner), True, @Fences[0], Length(Fences));
+  if Count > 0 then
+    WaitForFences(@Fences[0], Count, True, FenceDeadlineNever, False, First);
+  for Index := 1 to Count do
+    DereferenceFence(PGraphicsFence(Fences[Index - 1]));
 end;
 
 procedure InitializeDeviceBuffers(Device: PGraphicsDevice);
@@ -297,7 +316,7 @@ begin
   Dec(Device^.BufferCount);
   Dec(Device^.BufferBytes, Buffer^.Size);
   ReleaseMutex(Device^.BufferLock);
-  DereferenceFence(Buffer^.WriteFence);
+  ReleaseBufferFences(Buffer);
   FreeBufferMemory(Buffer);
   FreeKernelMemory(Buffer);
 end;

@@ -92,6 +92,9 @@ function SubmitToIntelEngine(Gpu: PIntelGpu; Context: PIntelHardwareContext; Com
 procedure HandleIntelEngineEvents(Gpu: PIntelGpu; Events: QWord);
 { Processes an engine's events by hand (no interrupt came). }
 procedure PollIntelEngine(Engine: PIntelEngine);
+{ The i915 engine class (0 render, 1 copy, 2 video, 3 video enhancement)
+  of the engine whose request Fence is; -1 if it is not one. }
+function IntelFenceEngineClass(Fence: PGraphicsFence): LongInt;
 { The seqno a context's breadcrumb shows. }
 function ContextCompletedSeqno(Context: PIntelHardwareContext): LongWord;
 { Waits (polling, passive level) until the engine has nothing runnable
@@ -144,8 +147,25 @@ const
   RingReserveBytes = 8;
 
 var
-  FenceOperations: TFenceOperations = (Name: 'i915'; EnableSignaling: nil; Release: nil);
+  { One record per engine class, so a fence says which class ran it
+    (GEM_BUSY's engine flags). }
+  FenceOperations: array[TIntelEngineClass] of TFenceOperations = (
+    (Name: 'i915 render'; EnableSignaling: nil; Release: nil),
+    (Name: 'i915 copy'; EnableSignaling: nil; Release: nil),
+    (Name: 'i915 video'; EnableSignaling: nil; Release: nil),
+    (Name: 'i915 video enhancement'; EnableSignaling: nil; Release: nil));
   UnexpectedLogged: LongInt;
+
+function IntelFenceEngineClass(Fence: PGraphicsFence): LongInt;
+var
+  EngineClass: TIntelEngineClass;
+begin
+  if Fence <> nil then
+    for EngineClass := Low(TIntelEngineClass) to High(TIntelEngineClass) do
+      if Fence^.Operations = @FenceOperations[EngineClass] then
+        Exit(Ord(EngineClass));
+  Result := -1;
+end;
 
 type
   TSignalList = record
@@ -686,7 +706,7 @@ begin
     Engine^.StatusPage.Address + StatusPagePreemptOffset);
   Fence := nil;
   if not Writer.Overflowed then
-    Fence := CreateFence(Context^.FenceContext, Seqno, @FenceOperations);
+    Fence := CreateFence(Context^.FenceContext, Seqno, @FenceOperations[Engine^.EngineClass]);
   if Fence = nil then
   begin
     ReleaseMutex(Engine^.SubmitLock);

@@ -84,6 +84,9 @@ type
     DependencyCount: LongWord;
     DependencyCapacity: LongWord;
     DependencyCallbacks: PFenceCallback;
+    { The dependencies' memory once they outgrew the job's own (freed with
+      the job). }
+    DependencyBlock: Pointer;
     { Signalled when the hardware is done with it. }
     Finished: PGraphicsFence;
     HardwareFence: PGraphicsFence;
@@ -125,8 +128,8 @@ procedure DestroyGraphicsSchedulerEntity(Entity: PGraphicsSchedulerEntity);
 { A new job of Entity with room for Dependencies (nil if memory is short);
   the driver fills DriverData. }
 function CreateGraphicsJob(Entity: PGraphicsSchedulerEntity; MaximumDependencies: LongWord): PGraphicsJob;
-{ A fence the job waits for (referenced again; nil or signalled ones are
-  left out). }
+{ A fence the job waits for (referenced again; nil, signalled and
+  repeated ones are left out; the room grows as needed). }
 procedure AddJobDependency(Job: PGraphicsJob; Fence: PGraphicsFence);
 { Queues the job; returns its finished fence (referenced for the
   caller). }
@@ -197,6 +200,8 @@ begin
   end;
   DereferenceFence(Job^.HardwareFence);
   DereferenceFence(Job^.Finished);
+  if Job^.DependencyBlock <> nil then
+    FreeKernelMemory(Job^.DependencyBlock);
   FreeKernelMemory(Job);
 end;
 
@@ -386,10 +391,49 @@ begin
   Result^.DependencyCapacity := MaximumDependencies;
 end;
 
-procedure AddJobDependency(Job: PGraphicsJob; Fence: PGraphicsFence);
+{ Room for twice as many dependencies (before the job is pushed: no
+  callbacks are registered yet). }
+function GrowDependencies(Job: PGraphicsJob): Boolean;
+var
+  Capacity: LongWord;
+  Block: Pointer;
+  Dependencies: PPointer;
+  Callbacks: PFenceCallback;
 begin
-  if (Fence = nil) or FenceIsSignaled(Fence) or (Job^.DependencyCount >= Job^.DependencyCapacity) then
+  Capacity := Job^.DependencyCapacity * 2;
+  if Capacity < 8 then
+    Capacity := 8;
+  Block := AllocateZeroedKernelMemory(QWord(Capacity) * (SizeOf(Pointer) + SizeOf(TFenceCallback)));
+  if Block = nil then
+    Exit(False);
+  Dependencies := PPointer(Block);
+  Callbacks := PFenceCallback(PByte(Block) + QWord(Capacity) * SizeOf(Pointer));
+  if Job^.DependencyCount > 0 then
+    CopyMemory(Dependencies, Job^.Dependencies, QWord(Job^.DependencyCount) * SizeOf(Pointer));
+  if Job^.DependencyBlock <> nil then
+    FreeKernelMemory(Job^.DependencyBlock);
+  Job^.DependencyBlock := Block;
+  Job^.Dependencies := Dependencies;
+  Job^.DependencyCallbacks := Callbacks;
+  Job^.DependencyCapacity := Capacity;
+  Result := True;
+end;
+
+procedure AddJobDependency(Job: PGraphicsJob; Fence: PGraphicsFence);
+var
+  Index: LongWord;
+begin
+  if (Fence = nil) or FenceIsSignaled(Fence) then
     Exit;
+  for Index := 1 to Job^.DependencyCount do
+    if Job^.Dependencies[Index - 1] = Fence then
+      Exit;
+  if (Job^.DependencyCount >= Job^.DependencyCapacity) and not GrowDependencies(Job) then
+  begin
+    { Memory is short: wait for it here rather than lose the ordering. }
+    WaitForFence(Fence, FenceDeadlineNever, False);
+    Exit;
+  end;
   ReferenceFence(Fence);
   Job^.Dependencies[Job^.DependencyCount] := Fence;
   Inc(Job^.DependencyCount);

@@ -83,7 +83,9 @@ uses
   Graphics.SyncObjects,
   Graphics.Sharing,
   Graphics.Scheduler,
+  Graphics.BufferFences,
   Drivers.IntelGpuState,
+  Drivers.IntelBuffers,
   Drivers.IntelEngineTypes,
   Drivers.IntelRingCommands,
   Drivers.IntelVmBindings,
@@ -223,9 +225,13 @@ begin
 end;
 
 { The objects: looked up, checked, bound, their last writers waited for. }
-function AddObjects(Gpu: PIntelGpu; File_: PGraphicsFile; Vm: PIntelVm; Data: PIntelJob; Submission: PSubmission;
-  const Request: TDrmI915GemExecbuffer2; out BatchAddress: QWord): LongInt;
+function AddObjects(Device: PGraphicsDevice; File_: PGraphicsFile; Vm: PIntelVm; Data: PIntelJob;
+  Submission: PSubmission; const Request: TDrmI915GemExecbuffer2; out BatchAddress: QWord): LongInt;
 var
+  Fences: array[0..MaximumBufferFences - 1] of Pointer;
+  Count: LongWord;
+  Fence: LongWord;
+  Intel: PIntelBuffer;
   Index: LongWord;
   Entry: TDrmI915GemExecObject2;
   Buffer: PGraphicsBufferObject;
@@ -255,34 +261,43 @@ begin
     Address := Entry.Offset and AddressMask;
     if ((Address and (GttPageBytes - 1)) <> 0) or (Address + Buffer^.Size > AddressLimit) then
       Exit(ErrorInvalidArgument);
-    if not BindIntelVmBuffer(Vm, Buffer, Address) then
+    Intel := IntelBufferData(Buffer);
+    if (Intel = nil) or not BindIntelVmBuffer(Vm, Buffer, @Intel^.VmBindings, Address) then
       Exit(ErrorOutOfMemory);
-    if (Entry.Flags and ExecObjectAsync) = 0 then
-      AddJobDependency(Submission^.Job, Buffer^.WriteFence);
     Submission^.Written[Index] := (Entry.Flags and ExecObjectWrite) <> 0;
+    { Implicit synchronization: a writer waits for the last writer and the
+      readers since, a reader for the last writer. }
+    if (Entry.Flags and ExecObjectAsync) = 0 then
+    begin
+      AcquireMutex(Device^.BufferLock);
+      Count := ReferenceBufferFences(Buffer, Submission^.Written[Index], @Fences[0], Length(Fences));
+      ReleaseMutex(Device^.BufferLock);
+      for Fence := 1 to Count do
+      begin
+        AddJobDependency(Submission^.Job, PGraphicsFence(Fences[Fence - 1]));
+        DereferenceFence(PGraphicsFence(Fences[Fence - 1]));
+      end;
+    end;
     if Index = BatchIndex then
       BatchAddress := Address + Request.BatchStartOffset;
   end;
   Result := ErrorNone;
 end;
 
-{ The finished fence as each written object's last writer. }
+{ The finished fence as each written object's last writer and each read
+  one's reader (a reader that cannot be recorded counts as a writer). }
 procedure MarkWritten(Device: PGraphicsDevice; Data: PIntelJob; Submission: PSubmission; Finished: PGraphicsFence);
 var
   Index: LongWord;
   Buffer: PGraphicsBufferObject;
-  Old: PGraphicsFence;
 begin
   AcquireMutex(Device^.BufferLock);
   for Index := 1 to Data^.BufferCount do
-    if Submission^.Written[Index - 1] then
-    begin
-      Buffer := Data^.Buffers[Index - 1];
-      Old := Buffer^.WriteFence;
-      ReferenceFence(Finished);
-      Buffer^.WriteFence := Finished;
-      DereferenceFence(Old);
-    end;
+  begin
+    Buffer := Data^.Buffers[Index - 1];
+    if Submission^.Written[Index - 1] or not AddBufferReadFence(Buffer, Finished) then
+      SetBufferWriteFence(Buffer, Finished);
+  end;
   ReleaseMutex(Device^.BufferLock);
 end;
 
@@ -372,7 +387,7 @@ begin
   JobData^.Context := Hardware;
   JobData^.Vm := Vm;
   Submission^.Job^.DriverData := JobData;
-  Result := AddObjects(Gpu, File_, Vm, JobData, Submission, Request^, BatchAddress);
+  Result := AddObjects(Device, File_, Vm, JobData, Submission, Request^, BatchAddress);
   if (Result = ErrorNone) and ((Request^.Flags and I915ExecFenceIn) <> 0) then
   begin
     InFence := ImportSyncFile(LongInt(Request^.Rsvd2 and $FFFFFFFF));

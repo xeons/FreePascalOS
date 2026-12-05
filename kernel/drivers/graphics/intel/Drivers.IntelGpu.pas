@@ -111,6 +111,7 @@ uses
   Drivers.IntelEngines,
   Drivers.IntelExeclists,
   Drivers.IntelGtStart,
+  Drivers.IntelVmBindings,
   Drivers.IntelDmc;
 
 const
@@ -330,6 +331,7 @@ begin
   Result := False;
   GetPciDmaAttributes(Gpu^.Pci, Gpu^.Dma);
   InitializeMutex(Gpu^.ForcewakeLock);
+  InitializeIntelVmBindings;
   ReadStolenMemory(Gpu);
   DetectIntelSouthBridge(Gpu);
   if not MapRegisters(Gpu, GgttPhysical) then

@@ -219,6 +219,8 @@ type
     Caching: LongWord;
     Tiling: LongWord;
     TilingStride: LongWord;
+    { The address spaces it is bound in (Drivers.IntelVmBindings). }
+    VmBindings: TIntelBufferBindings;
   end;
 
   PIntelContext = ^TIntelContext;

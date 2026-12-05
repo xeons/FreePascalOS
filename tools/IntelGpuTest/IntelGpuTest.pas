@@ -37,6 +37,7 @@ uses
   VbtTests,
   EngineTests,
   ExeclistTests,
+  BindingTests,
   DmcTests;
 
 begin
@@ -47,6 +48,7 @@ begin
   RunTopologyTests;
   RunEngineTests;
   RunExeclistTests;
+  RunBindingTests;
   RunDmcTests;
   RunVbtTests;
   if Failures > 0 then

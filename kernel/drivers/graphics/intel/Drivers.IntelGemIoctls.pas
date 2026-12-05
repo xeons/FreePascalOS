@@ -83,28 +83,37 @@ uses
   Io.Requester,
   Graphics.Fences,
   Graphics.BufferObjects,
+  Graphics.BufferFences,
   Drivers.IntelGpuState,
+  Drivers.IntelExeclists,
   Drivers.IntelBuffers;
 
 const
   MaximumExtensions = 16;
   GttPageBytes = 4096;
 
-{ Waits for the last job that wrote Buffer (its fence referenced under
-  the buffer lock, waited for without it). }
-function WaitForWriter(Buffer: PGraphicsBufferObject; Deadline: QWord): LongInt;
-var
-  Fence: PGraphicsFence;
+{ Waits for the last job that wrote Buffer, and with Writing for the jobs
+  reading it too. }
+function WaitForJobs(Buffer: PGraphicsBufferObject; Writing: Boolean; Deadline: QWord): LongInt;
 begin
-  AcquireMutex(Buffer^.Device^.BufferLock);
-  Fence := Buffer^.WriteFence;
-  if Fence <> nil then
-    ReferenceFence(Fence);
-  ReleaseMutex(Buffer^.Device^.BufferLock);
-  if Fence = nil then
-    Exit(ErrorNone);
-  Result := WaitForFence(Fence, Deadline, True);
-  DereferenceFence(Fence);
+  Result := WaitForBufferFences(Buffer, Writing, Deadline, True);
+end;
+
+type
+  TBusyWord = record
+    Value: LongWord;
+  end;
+
+{ i915_gem_busy.c's __busy_read_flag for a reader. }
+procedure AddReader(Fence: PGraphicsFence; Context: Pointer);
+var
+  EngineClass: LongInt;
+begin
+  EngineClass := IntelFenceEngineClass(Fence);
+  if EngineClass < 0 then
+    TBusyWord(Context^).Value := TBusyWord(Context^).Value or $FFFF0000
+  else
+    TBusyWord(Context^).Value := TBusyWord(Context^).Value or (LongWord($10000) shl EngineClass);
 end;
 
 { A new buffer of Size bytes (rounded to pages) with a handle of File's. }
@@ -239,7 +248,8 @@ begin
   Buffer := LookupBufferHandle(File_, Request^.Handle);
   if Buffer = nil then
     Exit(ErrorNotFound);
-  Result := WaitForWriter(Buffer, FenceDeadlineNever);
+  { Writing waits for every job using it; reading for the writer. }
+  Result := WaitForJobs(Buffer, Request^.WriteDomain <> 0, FenceDeadlineNever);
   DereferenceBufferObject(Buffer);
 end;
 
@@ -351,16 +361,30 @@ function HandleGemBusy(Device: PGraphicsDevice; File_: PGraphicsFile; Data: Poin
 var
   Request: ^TDrmI915GemBusy;
   Buffer: PGraphicsBufferObject;
+  Busy: TBusyWord;
+  Writer: PGraphicsFence;
+  EngineClass: LongInt;
 begin
   Request := Data;
   Buffer := LookupBufferHandle(File_, Request^.Handle);
   if Buffer = nil then
     Exit(ErrorNotFound);
-  { Linux's busy word: the writing engine's class in the low half; the
-    engines reading are not tracked. }
-  Request^.Busy := 0;
-  if not FenceIsSignaled(Buffer^.WriteFence) then
-    Request^.Busy := $00010001;
+  { Linux's busy word: the writing engine's class + 1 in the low half (and
+    its read flag), a flag per engine class reading in the high half. }
+  Busy.Value := 0;
+  AcquireMutex(Device^.BufferLock);
+  Writer := Buffer^.WriteFence;
+  if not FenceIsSignaled(Writer) then
+  begin
+    EngineClass := IntelFenceEngineClass(Writer);
+    if EngineClass < 0 then
+      Busy.Value := $FFFFFFFF
+    else
+      Busy.Value := LongWord(EngineClass + 1) or (LongWord($10000) shl EngineClass);
+  end;
+  VisitBufferReaders(Buffer, @AddReader, @Busy);
+  ReleaseMutex(Device^.BufferLock);
+  Request^.Busy := Busy.Value;
   DereferenceBufferObject(Buffer);
   Result := ErrorNone;
 end;
@@ -378,10 +402,10 @@ begin
     Exit(ErrorNotFound);
   { timeout_ns is relative; negative waits for ever. }
   if Request^.TimeoutNs < 0 then
-    Result := WaitForWriter(Buffer, FenceDeadlineNever)
+    Result := WaitForJobs(Buffer, True, FenceDeadlineNever)
   else
   begin
-    Result := WaitForWriter(Buffer, ClockNanoseconds + QWord(Request^.TimeoutNs));
+    Result := WaitForJobs(Buffer, True, ClockNanoseconds + QWord(Request^.TimeoutNs));
     if Result = ErrorTimedOut then
       Request^.TimeoutNs := 0;
   end;

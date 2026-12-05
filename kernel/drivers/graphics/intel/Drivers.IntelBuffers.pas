@@ -51,6 +51,7 @@ uses
   Runtime.Memory,
   Memory.KernelHeap,
   Debug.Output,
+  Drivers.IntelVmBindings,
   Drivers.IntelGgtt;
 
 function IntelBufferData(Buffer: PGraphicsBufferObject): PIntelBuffer;
@@ -105,6 +106,8 @@ begin
     Exit;
   if Intel^.GgttBound then
     UnbindIntelGgtt(IntelGpuOf(Device), Intel^.GgttNode);
+  { Out of every address space before its pages go. }
+  UnbindIntelBuffer(@Intel^.VmBindings);
   Buffer^.DriverData := nil;
   FreeKernelMemory(Intel);
 end;

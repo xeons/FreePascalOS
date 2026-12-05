@@ -150,8 +150,12 @@ type
     { Its fake offset for mmap on the node (in pages; not allocated until
       first asked for). }
     MapOffset: TRangeNode;
-    { The last write's fence (implicit synchronization), referenced. }
+    { The last write's fence and the fences of the jobs reading it since
+      (implicit synchronization, Graphics.BufferFences), referenced. }
     WriteFence: PGraphicsFence;
+    ReadFences: PPointer;
+    ReadFenceCount: LongWord;
+    ReadFenceCapacity: LongWord;
     { Dumb buffers: the pitch, width and height. }
     Pitch: LongWord;
     Width: LongWord;
