@@ -1,0 +1,26 @@
+# The Wi-Fi firmware the Intel AX210-family driver (Drivers.IntelWireless)
+# loads, from linux-firmware
+# (https://git.kernel.org/pub/scm/linux/kernel/git/firmware/linux-firmware.git).
+# Like scripts/gpu-firmware.list it is not in this repository:
+# scripts/fetch-gpu-firmware.sh downloads both lists into
+# ~/Downloads/sources/linux-firmware (make wifi-firmware or make
+# gpu-firmware), and scripts/make-system-disk.sh copies what is there into
+# /lib/firmware on the system disk (and so onto the USB image).
+#
+# One pattern a line, then the licence file. The driver asks for the
+# highest firmware API it implements first (89, as Linux 7.3's iwlwifi),
+# then lower ones down to 77; only the newest is listed, to keep the disk
+# small. The .pnvm files carry the radio's per-platform tables.
+# linux-firmware keeps them in intel/iwlwifi/; the driver asks for them
+# there.
+
+# AX210 (discrete, 8086:2725): Ty MAC, GF radio.
+intel/iwlwifi/iwlwifi-ty-a0-gf-a0-89.ucode        LICENCE.iwlwifi_firmware
+intel/iwlwifi/iwlwifi-ty-a0-gf-a0.pnvm            LICENCE.iwlwifi_firmware
+
+# AX211 (CNVi in Alder Lake/Raptor Lake: 8086:51F0, 51F1, 54F0, 7A70,
+# 7AF0, 7F70): So MAC, GF radio; the So MAC with the HR radio (AX201
+# CRF in a newer platform) uses so-a0-hr-b0.
+intel/iwlwifi/iwlwifi-so-a0-gf-a0-89.ucode        LICENCE.iwlwifi_firmware
+intel/iwlwifi/iwlwifi-so-a0-gf-a0.pnvm            LICENCE.iwlwifi_firmware
+intel/iwlwifi/iwlwifi-so-a0-hr-b0-89.ucode        LICENCE.iwlwifi_firmware

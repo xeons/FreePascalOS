@@ -498,7 +498,7 @@ SYSTEM_DISK := $(BUILD_DIRECTORY)/system-disk.img
 # USB_SPARE_MIB sets the free space (1024), USB_ESP_MIB the ESP's size.
 USB_IMAGE := $(BUILD_DIRECTORY)/usb.img
 
-.PHONY: usb-image gpu-firmware
+.PHONY: usb-image gpu-firmware wifi-firmware
 usb-image: esp $(SYSTEM_DISK)
 	scripts/make-usb-image.sh $(ESP_DIRECTORY) $(SYSTEM_DISK) boot/usb $(USB_IMAGE)
 
@@ -506,6 +506,11 @@ usb-image: esp $(SYSTEM_DISK)
 # linux-firmware into ~/Downloads/sources/linux-firmware (not into the
 # repository); make system-disk then puts it in /lib/firmware.
 gpu-firmware:
+	scripts/fetch-gpu-firmware.sh
+
+# The same download, which takes scripts/wifi-firmware.list (the Intel
+# AX210-family firmware) along with the graphics list.
+wifi-firmware:
 	scripts/fetch-gpu-firmware.sh
 
 # The system image as a network boot or the Raspberry Pi 5 is served it,

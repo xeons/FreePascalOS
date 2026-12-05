@@ -45,7 +45,8 @@
 #                   <user-build-directory>/usr, see toolchain/c-runtime.mk)
 #   /lib/firmware   firmware devices load (from firmware/, with its
 #                   vendors' licences and WHENCE; and the graphics
-#                   firmware of scripts/gpu-firmware.list from a
+#                   firmware of scripts/gpu-firmware.list and the Wi-Fi
+#                   firmware of scripts/wifi-firmware.list from a
 #                   linux-firmware download, LINUX_FIRMWARE_DIRECTORY,
 #                   when there is one: scripts/fetch-gpu-firmware.sh)
 #   /tmp, /home
@@ -132,12 +133,13 @@ if [[ -d "$source_directory/firmware" ]]; then
     mkdir -p "$staging_directory/lib/firmware"
     cp -r "$source_directory"/firmware/* "$staging_directory/lib/firmware/"
 fi
-# The graphics firmware scripts/gpu-firmware.list names, from a
+# The graphics and Wi-Fi firmware scripts/gpu-firmware.list and
+# scripts/wifi-firmware.list name, from a
 # linux-firmware download (scripts/fetch-gpu-firmware.sh) when
 # LINUX_FIRMWARE_DIRECTORY names one that is there: never part of this
 # repository, so skipped without a word otherwise.
-copy_gpu_firmware() {
-    local firmware_directory="$1" target="$staging_directory/lib/firmware"
+copy_listed_firmware() {
+    local firmware_directory="$1" list="$2" kind="$3" whence="$4" target="$staging_directory/lib/firmware"
     local pattern licence file copied=0 licences=()
     while read -r pattern licence; do
         [[ -z "$pattern" || "$pattern" == \#* ]] && continue
@@ -148,7 +150,7 @@ copy_gpu_firmware() {
             copied=$((copied + 1))
             [[ " ${licences[*]} " == *" $licence "* ]] || licences+=("$licence")
         done
-    done < "$source_directory/scripts/gpu-firmware.list"
+    done < "$list"
     (( copied > 0 )) || return 0
     for licence in "${licences[@]}"; do
         for file in "$firmware_directory/LICENSES/$licence" "$firmware_directory/$licence"; do
@@ -159,17 +161,18 @@ copy_gpu_firmware() {
         done
     done
     {
-        echo "Graphics firmware, copied unmodified from linux-firmware"
+        echo "$kind firmware, copied unmodified from linux-firmware"
         echo "(https://git.kernel.org/pub/scm/linux/kernel/git/firmware/linux-firmware.git,"
         echo "commit $(git -C "$firmware_directory" log -1 --format='%H, %cs' 2> /dev/null || echo unknown))."
         echo "It is not part of FreePascalOS and not covered by its licence: it is"
         echo "distributed under its vendors' terms, in ${licences[*]} beside this file"
         echo "(linux-firmware's WHENCE has each file's entry)."
-    } > "$target/WHENCE.gpu"
-    echo "Graphics firmware: $copied files from $firmware_directory"
+    } > "$target/$whence"
+    echo "$kind firmware: $copied files from $firmware_directory"
 }
 if [[ -n "${LINUX_FIRMWARE_DIRECTORY:-}" && -d "${LINUX_FIRMWARE_DIRECTORY:-}" ]]; then
-    copy_gpu_firmware "$LINUX_FIRMWARE_DIRECTORY"
+    copy_listed_firmware "$LINUX_FIRMWARE_DIRECTORY" "$source_directory/scripts/gpu-firmware.list" Graphics WHENCE.gpu
+    copy_listed_firmware "$LINUX_FIRMWARE_DIRECTORY" "$source_directory/scripts/wifi-firmware.list" Wi-Fi WHENCE.wifi
 fi
 # The native Free Pascal compiler (/bin/fpc, /bin/ppcx64 or ppca64,
 # /etc/fpc.cfg, the units in /usr/lib/fpc), when it was built
