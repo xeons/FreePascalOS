@@ -234,9 +234,14 @@ begin
   Result := (Thread^.AffinityMask and OnlineProcessorMask) = 0;
 end;
 
+{ Idle, with nothing queued for it yet: a processor that was just given
+  a thread still runs its idle thread until its dispatch interrupt
+  comes, and is not idle for the next one (threads woken together, say
+  by a notification event, would otherwise all go to the processor
+  they last shared, the others halted, and wait there a time slice). }
 function IsIdle(Processor: PProcessor): Boolean;
 begin
-  Result := Processor^.RunningThread = Processor^.IdleThread;
+  Result := (Processor^.RunningThread = Processor^.IdleThread) and (QueueOf(Processor)^.Count = 0);
 end;
 
 function UsableProcessor(Thread: PThreadControlBlock; Processor: PProcessor): Boolean;

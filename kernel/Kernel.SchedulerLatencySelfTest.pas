@@ -61,6 +61,7 @@ uses
   Kernel.Arch.Cpu,
   Kernel.PriorityLevel,
   Kernel.ReadyQueues,
+  Debug.Output,
   Objects.Manager,
   Processes.Thread,
   Kernel.SelfTest;
@@ -396,6 +397,117 @@ begin
   ReportPassed('a lowered priority gives way at once');
 end;
 
+{ --- Threads woken together ------------------------------------------ }
+
+{ Threads that last ran on one processor, woken together (one signal of
+  a notification event, all under one hold of the dispatcher lock),
+  must spread over the idle processors: one given a thread still runs
+  its idle thread until its dispatch interrupt comes, and is no longer
+  idle for the next. With the time slice stretched, a thread wrongly
+  queued behind another never runs. }
+
+const
+  MaximumGroupThreads = 3;
+
+var
+  GroupGo: TEvent;
+  GroupParked: Int64;
+  GroupStarted: Int64;
+  GroupLatestStart: QWord;
+  StopGroup: PtrUInt;
+  GroupFinished: Int64;
+  AllGroupFinished: TEvent;
+  GroupSize: Int64;
+  { Microseconds after the signal times 100, plus the processor. }
+  GroupStarts: array[0..MaximumGroupThreads - 1] of QWord;
+  GroupStartCount: Int64;
+  GroupSignaledAt: QWord;
+
+procedure GroupMemberMain(Context: Pointer);
+var
+  StartedAt: QWord;
+begin
+  MoveToTestProcessor;
+  SetThreadAffinity(CurrentThread, AllProcessors);
+  AtomicIncrement(GroupParked);
+  WaitForEvent(GroupGo);
+  StartedAt := ClockNanoseconds;
+  GroupStarts[AtomicIncrement(GroupStartCount) - 1] := (StartedAt - GroupSignaledAt) div 1000 * 100 + CurrentProcessorIndex;
+  if StartedAt > GroupLatestStart then
+    GroupLatestStart := StartedAt;
+  AtomicIncrement(GroupStarted);
+  while AtomicLoad(StopGroup) = 0 do
+    CpuRelax;
+  if AtomicIncrement(GroupFinished) = GroupSize then
+    SignalEvent(AllGroupFinished);
+end;
+
+procedure TestGroupWakeSpreads;
+var
+  Threads: array[0..MaximumGroupThreads - 1] of PThread;
+  Index: Integer;
+  SignaledAt: QWord;
+  Deadline: QWord;
+  SavedPriority: LongWord;
+begin
+  GroupSize := OnlineProcessorCount - 1;
+  if GroupSize > MaximumGroupThreads then
+    GroupSize := MaximumGroupThreads;
+  GroupParked := 0;
+  GroupStarted := 0;
+  GroupFinished := 0;
+  GroupLatestStart := 0;
+  StopGroup := 0;
+  InitializeEvent(GroupGo, EventKindNotification, False);
+  InitializeEvent(AllGroupFinished, EventKindNotification, False);
+  SetTimeSliceTicksForTest(EndlessSliceTicks);
+  for Index := 0 to GroupSize - 1 do
+  begin
+    Threads[Index] := CreateSystemThread(@GroupMemberMain, nil, DefaultThreadPriority, 'GroupWake', True);
+    Check(Threads[Index] <> nil, 'could not create a thread to wake in a group');
+  end;
+  Deadline := DeadlineAfterMilliseconds(WaitLimitMilliseconds);
+  while (AtomicFetchAndAdd(GroupParked, 0) < GroupSize) and (ClockNanoseconds < Deadline) do
+    SleepMilliseconds(1);
+  { Parked in the wait, every processor but this one idle. This one
+    then spins above them rather than sleeping: going idle, it would
+    take a thread left queued behind another and hide the pile-up. }
+  SleepMilliseconds(10);
+  SavedPriority := CurrentThread^.BasePriority;
+  SetThreadPriority(CurrentThread, HighPriority);
+  SignaledAt := ClockNanoseconds;
+  GroupSignaledAt := SignaledAt;
+  GroupStartCount := 0;
+  SignalEvent(GroupGo);
+  Deadline := DeadlineAfterMilliseconds(WaitLimitMilliseconds);
+  while (AtomicFetchAndAdd(GroupStarted, 0) < GroupSize) and (ClockNanoseconds < Deadline) do
+    CpuRelax;
+  SetThreadPriority(CurrentThread, SavedPriority);
+  Check(AtomicFetchAndAdd(GroupStarted, 0) = GroupSize,
+    'threads woken together piled up on one processor while others idled');
+  { Late: when each one started (microseconds after the signal) and
+    where, for the log. }
+  if GroupLatestStart - SignaledAt > WakeLimitNanoseconds then
+  begin
+    DebugWrite('group wake: started after (us/processor)');
+    for Index := 0 to GroupSize - 1 do
+    begin
+      DebugWrite(' ');
+      DebugWriteDecimal(GroupStarts[Index] div 100);
+      DebugWrite('/');
+      DebugWriteDecimal(GroupStarts[Index] mod 100);
+    end;
+    DebugWriteLine('');
+  end;
+  Check(GroupLatestStart - SignaledAt <= WakeLimitNanoseconds, 'threads woken together started late');
+  AtomicStore(StopGroup, 1);
+  WaitForEvent(AllGroupFinished);
+  SetTimeSliceTicksForTest(0);
+  for Index := 0 to GroupSize - 1 do
+    DereferenceObject(Threads[Index]);
+  ReportPassed('threads woken together spread over the idle processors');
+end;
+
 procedure RunSchedulerLatencySelfTests;
 begin
   if OnlineProcessorCount < 2 then
@@ -408,6 +520,7 @@ begin
   TestIdleWakeupInWindow;
   TestRefusedStealInWindow;
   TestPriorityLoweringLatency;
+  TestGroupWakeSpreads;
   SetThreadAffinity(CurrentThread, AllProcessors);
 end;
 
