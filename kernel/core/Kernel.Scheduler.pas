@@ -197,13 +197,11 @@ procedure WakeWaitingThreadWithBoostLocked(Thread: PThreadControlBlock; Result: 
 
 function ContextSwitchCount: QWord;
 
-{ Priority inheritance (Kernel.Mutex), dispatcher lock held: Owner, which
-  holds what a thread of priority Priority waits for, runs at least at
-  that priority (and is marked PriorityInherited) until it releases it. }
-procedure InheritPriorityLocked(Owner: PThreadControlBlock; Priority: LongWord);
-{ The current thread released what it held: an inherited priority ends
-  (back to its base), and a more important ready thread may run. }
-procedure EndInheritedPriorityLocked;
+{ Moves Thread (dispatcher lock held) to current priority NewPriority
+  wherever it is: requeued if ready, the processor's running priority
+  if running (a dispatch asked for there if it was lowered). For
+  priority inheritance (Kernel.PriorityInheritance). }
+procedure ChangeCurrentPriorityLocked(Thread: PThreadControlBlock; NewPriority: LongWord);
 { How many starvation boosts were given since start. }
 function StarvationBoostTotal: QWord;
 
@@ -235,6 +233,7 @@ uses
   Kernel.ReadyQueues,
   Kernel.ProcessorTime,
   Kernel.PriorityBoosts,
+  Kernel.PriorityInheritance,
   Kernel.FairShare,
   Kernel.SchedulingGroups,
   Kernel.Arch.ProcessorBlock,
@@ -366,6 +365,11 @@ begin
   NextThread^.State := ThreadStateRunning;
   NextThread^.QuantumRemaining := SliceTicks;
   Processor^.RunningThread := NextThread;
+  NextThread^.LastProcessorIndex := Processor^.Index;
+  { A full barrier (a locked instruction): the stores above are seen
+    before NeedsClockTick is read below, as SetThreadNeedsClockTick
+    stores the flag before it reads them. }
+  AtomicIncrement(SwitchCount);
   SetRunningPriority(Processor, NextThread^.Priority);
   { Another thread runs: a deferred tick starts again (the next dispatch
     defers it anew if that one runs alone). }
@@ -388,8 +392,6 @@ begin
     blocked): its tick is deferred at once rather than at the next one. }
   if NextThread <> Processor^.IdleThread then
     DeferOrResumeClockTickLocked(Processor, NextThread);
-  NextThread^.LastProcessorIndex := Processor^.Index;
-  AtomicIncrement(SwitchCount);
 
   ArchSaveFpuState(FpuStateArea(PreviousThread));
   ArchRestoreFpuState(FpuStateArea(NextThread));
@@ -428,24 +430,24 @@ end;
 { The running thread used up its time slice: a boost loses a level, a
   starvation boost all of it (Kernel.PriorityBoosts); at its base, a
   thread of a process using more than its share of the processors goes
-  below it (Kernel.FairShare). A priority inherited from a mutex waiter
-  stays until the mutex is released. }
+  below it (Kernel.FairShare). Never below a priority inherited from the
+  waiters of the locks it owns (Kernel.PriorityInheritance). }
 procedure DecayRunningThreadPriority(Processor: PProcessor; Thread: PThreadControlBlock);
 var
   Now: QWord;
   Penalty: LongWord;
+  Floor: LongWord;
 begin
-  if Thread^.PriorityInherited then
-    Exit;
+  Floor := PriorityFloor(Thread^.BasePriority, Thread^.InheritedPriority);
   if Thread^.StarvationBoosted then
   begin
     Thread^.StarvationBoosted := False;
-    Thread^.Priority := Thread^.BasePriority;
+    Thread^.Priority := Floor;
   end
   else
   begin
-    Thread^.Priority := DecayedPriority(Thread^.BasePriority, Thread^.Priority);
-    if Thread^.SchedulingGroup <> nil then
+    Thread^.Priority := DecayedPriority(Floor, Thread^.Priority);
+    if (Thread^.SchedulingGroup <> nil) and (Floor = Thread^.BasePriority) then
     begin
       Now := ClockNanoseconds;
       ChargeRunningThreadLocked(Processor, Now);
@@ -770,6 +772,11 @@ begin
   Thread := CurrentProcessor^.RunningThread;
   if Thread = CurrentProcessor^.IdleThread then
     KernelPanic('the idle thread tried to terminate');
+  { Its waiters would wait for ever, and keep pointing at it once it is
+    freed (Kernel.PriorityInheritance). }
+  if not ListIsEmpty(Thread^.OwnedInheritanceLocks) or (Thread^.BlockingInheritanceLock <> nil) then
+    KernelPanicWithCode(PanicSchedulerFailure, 'a thread ended owning a lock others wait for',
+      QWord(Thread), QWord(Thread^.OwnedInheritanceLocks.Next), QWord(Thread^.BlockingInheritanceLock), 0);
 
   Thread^.State := ThreadStateTerminated;
   { Taken off the list (and its stack freed) only once the dispatcher
@@ -919,11 +926,11 @@ begin
     Priority := LowestThreadPriority;
   PreviousLevel := AcquireDispatcherLock;
   Processor := LockProcessorOfThreadLocked(Thread);
-  { A new base priority ends any boost (an inherited priority comes
-    back with the next waiter). }
+  { A new base priority ends any boost, but not what the waiters of
+    the locks it owns are owed (Kernel.PriorityInheritance). }
   Thread^.BasePriority := Priority;
   Thread^.StarvationBoosted := False;
-  Thread^.PriorityInherited := False;
+  Priority := PriorityFloor(Priority, Thread^.InheritedPriority);
   if Processor = nil then
     Thread^.Priority := Priority
   else if Thread^.State = ThreadStateReady then
@@ -945,11 +952,11 @@ begin
     if Lowered then
       RequestDispatchOn(Processor);
   end;
+  { A waiter for a lock: its owner inherits the new priority. }
+  PropagateWaiterPriorityLocked(Thread);
   ReleaseDispatcherLock(PreviousLevel);
 end;
 
-{ Moves Thread (dispatcher lock held) to NewPriority wherever it is:
-  requeued if ready, the processor's running priority if running. }
 procedure ChangeCurrentPriorityLocked(Thread: PThreadControlBlock; NewPriority: LongWord);
 var
   Processor: PProcessor;
@@ -974,28 +981,6 @@ begin
     if Lowered then
       RequestDispatchOn(Processor);
   end;
-end;
-
-procedure InheritPriorityLocked(Owner: PThreadControlBlock; Priority: LongWord);
-begin
-  if (Owner = nil) or (Owner^.Priority >= Priority) then
-    Exit;
-  if Priority > HighestThreadPriority then
-    Priority := HighestThreadPriority;
-  Owner^.PriorityInherited := True;
-  ChangeCurrentPriorityLocked(Owner, Priority);
-end;
-
-procedure EndInheritedPriorityLocked;
-var
-  Thread: PThreadControlBlock;
-begin
-  Thread := CurrentThread;
-  if not Thread^.PriorityInherited then
-    Exit;
-  Thread^.PriorityInherited := False;
-  if Thread^.Priority > Thread^.BasePriority then
-    ChangeCurrentPriorityLocked(Thread, Thread^.BasePriority);
 end;
 
 { Sets the mask with the dispatcher lock held. }
@@ -1098,22 +1083,34 @@ end;
 procedure SetThreadNeedsClockTick(Thread: PThreadControlBlock; Needs: Boolean);
 var
   Processor: PProcessor;
+  Index: LongWord;
   Deferred: Boolean;
   PreviousLevel: TPriorityLevel;
 begin
   Thread^.NeedsClockTick := Needs;
-  if not Needs or (Thread^.State <> ThreadStateRunning) then
+  if not Needs then
     Exit;
+  { Seen before the thread's state and processor are read below: a
+    switch to it that this misses reads the flag after it. }
+  FullMemoryBarrier;
   { Running with its tick deferred: the dispatch interrupt there looks
-    again (PreemptIfNeededLocked) and starts the tick. }
-  Processor := ProcessorByIndex(Thread^.LastProcessorIndex);
-  if Processor = nil then
-    Exit;
-  PreviousLevel := LockProcessorAtDispatchLevel(Processor);
-  Deferred := ClockTickIsDeferred(Processor);
-  UnlockProcessorAndLower(Processor, PreviousLevel);
-  if Deferred then
-    RequestDispatchOn(Processor);
+    again (PreemptIfNeededLocked) and starts the tick. Under the lock
+    of the processor it last ran on, which a switch to it holds; looked
+    at again if it moved meanwhile. }
+  repeat
+    Index := Thread^.LastProcessorIndex;
+    Processor := ProcessorByIndex(Index);
+    if Processor = nil then
+      Exit;
+    PreviousLevel := LockProcessorAtDispatchLevel(Processor);
+    Deferred := (Processor^.RunningThread = Thread) and ClockTickIsDeferred(Processor);
+    UnlockProcessorAndLower(Processor, PreviousLevel);
+    if Deferred then
+    begin
+      RequestDispatchOn(Processor);
+      Exit;
+    end;
+  until Thread^.LastProcessorIndex = Index;
 end;
 
 procedure ClearCurrentThreadAlert;
@@ -1128,6 +1125,8 @@ end;
 procedure WaitCurrentThreadLocked;
 var
   Thread: PThreadControlBlock;
+  Floor: LongWord;
+  Before: LongWord;
 begin
   Thread := CurrentProcessor^.RunningThread;
   if Thread = CurrentProcessor^.IdleThread then
@@ -1135,13 +1134,18 @@ begin
   { A starvation boost is for one time slice of running only, and a
     fair share penalty for running only (one that waits is not what
     crowds the others out). }
+  Before := Thread^.Priority;
+  Floor := PriorityFloor(Thread^.BasePriority, Thread^.InheritedPriority);
   if Thread^.StarvationBoosted then
   begin
     Thread^.StarvationBoosted := False;
-    Thread^.Priority := Thread^.BasePriority;
+    Thread^.Priority := Floor;
   end;
-  if Thread^.Priority < Thread^.BasePriority then
-    Thread^.Priority := Thread^.BasePriority;
+  if Thread^.Priority < Floor then
+    Thread^.Priority := Floor;
+  { Waiting for a lock: its owner inherits what it waits at. }
+  if Thread^.Priority <> Before then
+    PropagateWaiterPriorityLocked(Thread);
   Thread^.State := ThreadStateWaiting;
   SwitchAwayFromBlockedThreadLocked;
   { Readied and run again: the switch released the dispatcher lock,
@@ -1171,6 +1175,7 @@ begin
   IdleThread^.State := ThreadStateRunning;
   IdleThread^.Priority := IdlePriority;
   IdleThread^.BasePriority := IdlePriority;
+  InitializeThreadInheritance(IdleThread);
   IdleThread^.AddressSpaceRoot := KernelPageTableRoot;
   Processor^.QuantumHasExpired := 0;
   Processor^.IdleThread := IdleThread;
@@ -1213,7 +1218,7 @@ begin
   Thread^.Priority := Priority;
   Thread^.BasePriority := Priority;
   Thread^.StarvationBoosted := False;
-  Thread^.PriorityInherited := False;
+  InitializeThreadInheritance(Thread);
   Thread^.SchedulingGroup := nil;
   Thread^.ReadySince := 0;
   Thread^.QuantumRemaining := QuantumTicks;

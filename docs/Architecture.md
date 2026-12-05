@@ -1051,15 +1051,42 @@ ordinary program's thread at 8.
 
 ### Priority inheritance
 
-A thread that waits for a kernel mutex (`Kernel.Mutex`) owned by a less
-important thread raises the owner to its own priority
-(`InheritPriorityLocked`: requeued if ready, the processor's running
-priority if running; marked `PriorityInherited`, which no slice decays)
-until the owner releases a mutex (`EndInheritedPriorityLocked`, back to
-its base, a dispatch requested). So a renderer holding a file system
-lock cannot keep the display server waiting while busier programs run.
-(A thread holding several contended mutexes drops at the first release;
-user-mode locks have no owner the kernel knows, and are not covered.)
+A thread that waits for a lock whose owner the kernel knows - a kernel
+mutex (`Kernel.Mutex`), or a user-mode lock naming its owner (see
+"Priority-inheriting user locks" below) - lends the owner its priority
+if the owner's is lower (`Kernel.PriorityInheritance`). So a renderer
+holding a file system lock cannot keep the display server waiting while
+busier programs run.
+
+- Each such lock (`TInheritanceLock`) has an owner and its waiters;
+  while it has waiters it is on the owner's list of contended locks
+  (`OwnedInheritanceLocks`), and each waiter records the lock it waits
+  for (`BlockingInheritanceLock`).
+- A thread's `InheritedPriority` is the highest priority of the waiters
+  of every lock on its list, recomputed whenever a waiter comes or
+  goes, a lock changes hands or a waiter's priority changes. A thread
+  holding several contended locks keeps what the remaining waiters are
+  owed when it releases one; the next owner of a lock inherits at once
+  from the waiters still queued.
+- Its current priority never falls below the inherited one
+  (`PriorityFloor`): a used up slice's decay, a fair-share penalty
+  (not applied at all while it inherits) and the end of a starvation
+  boost all stop there. `SetThreadPriority` changes the base but not
+  what is owed, and passes a waiter's new priority on to the owner. A
+  wake boost above the inherited priority is kept and decays as usual
+  (`PriorityAfterInheritanceChange`).
+- **Chains.** When the owner itself waits for another lock, its new
+  priority passes to that lock's owner, and so on, at most
+  `MaximumInheritanceChainDepth` (8) steps - which also ends the walk
+  around threads deadlocked on each other.
+- A thread that ends still owning a contended lock, or waiting for one,
+  is a kernel panic (its waiters would wait for ever on freed memory);
+  user threads give up their user locks first.
+
+The rules are pure functions checked on the host
+(`tools/SchedulerPolicyTest`); `Kernel.PriorityInheritanceSelfTest`
+checks several mutexes, a chain, waiters' priority changes and the next
+owner's inheritance at every boot.
 The memory pressure thread runs at 17, in the real-time class, so no
 program, boosted or not, keeps it from relieving the pressure it
 causes; page faults, zeroing and copies for system calls run in the

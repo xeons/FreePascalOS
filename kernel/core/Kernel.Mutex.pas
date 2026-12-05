@@ -28,13 +28,15 @@
   When a mutex is released while threads are waiting, ownership passes
   directly to the first waiter, so waiters are served in arrival order.
 
-  Priority inheritance: a thread that has to wait raises the owner to its
-  own priority (Kernel.Scheduler.InheritPriorityLocked) if the owner's is
-  lower, so a busy thread of middling priority cannot keep a less
-  important owner - and through it the more important waiter - off the
-  processor (the display server's thread waiting for a lock a page's
-  renderer holds in the file system, say). The owner drops back to its
-  base priority when it releases a mutex.
+  Priority inheritance (Kernel.PriorityInheritance): a thread that has
+  to wait lends the owner its priority if the owner's is lower, and so
+  on along a chain of owners waiting themselves, so a busy thread of
+  middling priority cannot keep a less important owner - and through
+  it the more important waiter - off the processor (the display
+  server's thread waiting for a lock a page's renderer holds in the
+  file system, say). On release the owner keeps what the waiters of
+  the other mutexes it holds are owed, and the next owner inherits
+  from the waiters that remain.
 
   Mutexes may only be used at PassiveLevel.
 }
@@ -45,14 +47,14 @@ unit Kernel.Mutex;
 interface
 
 uses
-  Runtime.LinkedList,
-  Kernel.Threads;
+  Kernel.Threads,
+  Kernel.PriorityInheritance;
 
 type
   TMutex = record
-    Owner: PThreadControlBlock;
+    { The owner and the waiting threads. }
+    Inheritance: TInheritanceLock;
     RecursionCount: LongWord;
-    Waiters: TListEntry;
   end;
   PMutex = ^TMutex;
 
@@ -70,15 +72,15 @@ uses
 
 procedure InitializeMutex(out Mutex: TMutex);
 begin
-  Mutex.Owner := nil;
+  InitializeInheritanceLock(Mutex.Inheritance);
   Mutex.RecursionCount := 0;
-  InitializeListHead(Mutex.Waiters);
 end;
 
 procedure AcquireMutex(var Mutex: TMutex);
 var
   PreviousLevel: TPriorityLevel;
   Thread: PThreadControlBlock;
+  Waiter: TInheritanceWaiter;
 begin
   if CurrentPriorityLevel <> PassiveLevel then
     KernelPanicWithCode(PanicInvalidPriorityLevel, 'mutex acquired above passive level',
@@ -87,19 +89,22 @@ begin
   PreviousLevel := AcquireDispatcherLock;
   Thread := CurrentThread;
 
-  if Mutex.Owner = nil then
+  if Mutex.Inheritance.Owner = nil then
   begin
-    Mutex.Owner := Thread;
+    Mutex.Inheritance.Owner := Thread;
     Mutex.RecursionCount := 1;
   end
-  else if Mutex.Owner = Thread then
+  else if Mutex.Inheritance.Owner = Thread then
     Inc(Mutex.RecursionCount)
   else
   begin
-    InsertAtTail(Mutex.Waiters, @Thread^.SchedulerLink);
-    InheritPriorityLocked(Mutex.Owner, Thread^.Priority);
+    AddInheritanceWaiterLocked(Mutex.Inheritance, Waiter, Thread);
     WaitCurrentThreadLocked;
-    { ReleaseMutex made this thread the owner before waking it. }
+    { ReleaseMutex made this thread the owner (and took its waiter off)
+      before waking it. }
+    if Mutex.Inheritance.Owner <> Thread then
+      KernelPanicWithCode(PanicSchedulerFailure, 'a mutex waiter woke without the mutex',
+        QWord(@Mutex), QWord(Mutex.Inheritance.Owner), QWord(Thread), 0);
   end;
 
   ReleaseDispatcherLock(PreviousLevel);
@@ -108,32 +113,35 @@ end;
 procedure ReleaseMutex(var Mutex: TMutex);
 var
   PreviousLevel: TPriorityLevel;
-  Entry: PListEntry;
+  Waiter: PInheritanceWaiter;
   NextOwner: PThreadControlBlock;
 begin
   PreviousLevel := AcquireDispatcherLock;
 
-  if Mutex.Owner <> CurrentThread then
+  if Mutex.Inheritance.Owner <> CurrentThread then
   begin
     ReleaseDispatcherLock(PreviousLevel);
     KernelPanicWithCode(PanicSchedulerFailure, 'mutex released by a thread that does not own it',
-      QWord(@Mutex), QWord(Mutex.Owner), QWord(CurrentThread), 0);
+      QWord(@Mutex), QWord(Mutex.Inheritance.Owner), QWord(CurrentThread), 0);
   end;
 
   Dec(Mutex.RecursionCount);
   if Mutex.RecursionCount = 0 then
   begin
-    Entry := RemoveHeadEntry(Mutex.Waiters);
-    if Entry = nil then
-      Mutex.Owner := nil
+    { Handed to the first waiter; the priorities follow: this thread
+      keeps what other mutexes' waiters are owed, the next owner
+      inherits from the waiters left. }
+    Waiter := FirstInheritanceWaiterLocked(Mutex.Inheritance);
+    if Waiter = nil then
+      SetInheritanceLockOwnerLocked(Mutex.Inheritance, nil)
     else
     begin
-      NextOwner := ThreadFromSchedulerLink(Entry);
-      Mutex.Owner := NextOwner;
+      NextOwner := Waiter^.Thread;
+      RemoveInheritanceWaiterLocked(Mutex.Inheritance, Waiter^);
       Mutex.RecursionCount := 1;
+      SetInheritanceLockOwnerLocked(Mutex.Inheritance, NextOwner);
       ReadyThreadLocked(NextOwner);
     end;
-    EndInheritedPriorityLocked;
   end;
 
   ReleaseDispatcherLock(PreviousLevel);
@@ -141,7 +149,7 @@ end;
 
 function MutexIsOwnedByCurrentThread(var Mutex: TMutex): Boolean;
 begin
-  Result := Mutex.Owner = CurrentThread;
+  Result := Mutex.Inheritance.Owner = CurrentThread;
 end;
 
 end.

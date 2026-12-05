@@ -95,6 +95,41 @@ begin
   Check(not HasStarved(8, 8, 20 * Second, 10 * Second), 'a ready time in the future is not starving');
 end;
 
+{ Priority inheritance (Kernel.PriorityInheritance uses these). }
+procedure TestInheritance;
+var
+  Base, Current, OldInherited, NewInherited, Priority: LongWord;
+begin
+  Check(PriorityFloor(4, 0) = 4, 'no inheritance: the floor is the base');
+  Check(PriorityFloor(4, 12) = 12, 'the floor is what waiters are owed');
+  Check(PriorityFloor(20, 12) = 20, 'a higher base is the floor');
+  Check(PriorityAfterInheritanceChange(4, 4, 0, 12) = 12, 'a waiter at 12 raises the owner to 12');
+  Check(PriorityAfterInheritanceChange(4, 12, 12, 10) = 10,
+    'releasing one of two locks keeps what the other''s waiter is owed');
+  Check(PriorityAfterInheritanceChange(4, 10, 10, 0) = 4, 'the last release drops to the base');
+  Check(PriorityAfterInheritanceChange(4, 14, 12, 10) = 14, 'a boost above the inherited priority is kept');
+  Check(PriorityAfterInheritanceChange(4, 12, 12, 14) = 14, 'a raised waiter raises the owner');
+  Check(PriorityAfterInheritanceChange(12, 12, 10, 0) = 12, 'an owner above its waiters keeps its priority');
+  Check(PriorityAfterInheritanceChange(4, 20, 20, 6) = 6, 'a real-time waiter''s priority is given back');
+  Check(DecayedPriority(PriorityFloor(4, 12), 12) = 12, 'a slice does not decay below an inherited priority');
+  Check(DecayedPriority(PriorityFloor(4, 12), 14) = 13, 'a boost above an inherited priority still decays');
+  { Never below the base or what is owed; never raised past the higher
+    of the current priority and what is owed. }
+  for Base := 1 to 31 do
+    for Current := Base to 31 do
+      for OldInherited := 0 to 31 do
+        for NewInherited := 0 to 31 do
+        begin
+          if (OldInherited > Base) and (Current < OldInherited) then
+            Continue;
+          Priority := PriorityAfterInheritanceChange(Base, Current, OldInherited, NewInherited);
+          Check(Priority >= PriorityFloor(Base, NewInherited),
+            Format('inheritance %d/%d %d->%d fell below its floor', [Base, Current, OldInherited, NewInherited]));
+          Check((Priority <= Current) or (Priority = NewInherited),
+            Format('inheritance %d/%d %d->%d raised past the waiters', [Base, Current, OldInherited, NewInherited]));
+        end;
+end;
+
 procedure TestEveryCombination;
 var
   Base: LongWord;
@@ -123,6 +158,7 @@ begin
   TestDecay;
   TestStarvation;
   TestEveryCombination;
+  TestInheritance;
   if Failures > 0 then
   begin
     WriteLn('SCHEDULER POLICY TEST FAILED: ', Failures, ' checks');

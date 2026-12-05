@@ -358,7 +358,7 @@ begin
 
   WaitForEvent(AllMutexWorkersFinished);
   Check(ProtectedCounter = MutexWorkerCount * MutexIterations, 'mutex did not provide mutual exclusion');
-  Check(TestMutex.Owner = nil, 'mutex still has an owner after all releases');
+  Check(TestMutex.Inheritance.Owner = nil, 'mutex still has an owner after all releases');
   ReportPassed('mutex mutual exclusion');
 end;
 

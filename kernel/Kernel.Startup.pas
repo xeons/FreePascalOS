@@ -84,6 +84,7 @@ uses
   Kernel.EventDescriptorSelfTest,
   Kernel.SynchronizationSelfTest,
   Kernel.SchedulerLatencySelfTest,
+  Kernel.PriorityInheritanceSelfTest,
   Kernel.ClockSelfTest,
   Kernel.BoundedRequestSelfTest,
   Kernel.HeapCheckTest,
@@ -413,6 +414,7 @@ begin
   RunObjectNamespaceSelfTests;
   RunEventDescriptorSelfTests;
   RunSchedulerLatencySelfTests;
+  RunPriorityInheritanceSelfTests;
   RunClockSelfTests;
   RunStackTraceSelfTest;
   RunRandomSelfTest;

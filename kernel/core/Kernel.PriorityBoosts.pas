@@ -99,6 +99,16 @@ function DecayedPriority(Base, Current: LongWord): LongWord;
   Current, waiting since ReadySince, has starved by Now. }
 function HasStarved(Base, Current: LongWord; ReadySince, Now: QWord): Boolean;
 
+{ Priority inheritance (Kernel.PriorityInheritance). The priority a
+  thread never falls below: its base, or what the waiters for the locks
+  it owns are owed (InheritedLevel, 0 for none), whichever is higher. }
+function PriorityFloor(Base, InheritedLevel: LongWord): LongWord;
+{ The current priority of a thread at Current when what it inherits
+  changes from OldInherited to NewInherited: raised to a higher one;
+  when it ran at the inherited priority, lowered to what is still owed
+  (or its base); a boost above that is kept. }
+function PriorityAfterInheritanceChange(Base, Current, OldInherited, NewInherited: LongWord): LongWord;
+
 implementation
 
 function IsRealTimePriority(Base: LongWord): Boolean;
@@ -126,6 +136,23 @@ begin
     Result := Current - 1
   else
     Result := Base;
+end;
+
+function PriorityFloor(Base, InheritedLevel: LongWord): LongWord;
+begin
+  if InheritedLevel > Base then
+    Result := InheritedLevel
+  else
+    Result := Base;
+end;
+
+function PriorityAfterInheritanceChange(Base, Current, OldInherited, NewInherited: LongWord): LongWord;
+begin
+  if NewInherited > Current then
+    Exit(NewInherited);
+  Result := Current;
+  if (NewInherited < OldInherited) and (OldInherited > Base) and (Current <= OldInherited) then
+    Result := PriorityFloor(Base, NewInherited);
 end;
 
 function HasStarved(Base, Current: LongWord; ReadySince, Now: QWord): Boolean;

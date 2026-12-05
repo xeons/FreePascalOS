@@ -116,9 +116,14 @@ type
       which lasts one time slice. }
     ReadySince: QWord;
     StarvationBoosted: Boolean;
-    { Raised to the priority of a more important thread waiting for a
-      mutex it owns (Kernel.Mutex), until it releases it. }
-    PriorityInherited: Boolean;
+    { Priority inheritance (Kernel.PriorityInheritance), dispatcher
+      lock: the highest priority of the threads waiting for a lock it
+      owns (0 for none), below which its current priority never falls;
+      the contended locks it owns; and the lock it waits for, if any,
+      so an inherited priority passes along a chain of owners. }
+    InheritedPriority: LongWord;
+    OwnedInheritanceLocks: TListEntry;
+    BlockingInheritanceLock: Pointer;
     QuantumRemaining: LongInt;
     { The process's threads, for fair share (Kernel.SchedulingGroups);
       nil for kernel threads. }
