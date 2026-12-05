@@ -206,6 +206,12 @@ type
       kernel: how its run time divides between the two. }
     UserTicks: QWord;
     KernelTicks: QWord;
+    { Switches away from it: because it waited or ended (voluntary), or
+      because another thread took the processor while it could still
+      run (involuntary: its slice ended, a more important thread came,
+      it yielded). Its processor's lock. }
+    VoluntarySwitches: QWord;
+    InvoluntarySwitches: QWord;
     { Its tick is never deferred while it runs alone (dynamic tick): a
       processor-time timer of its process counts its time
       (Kernel.Scheduler.SetThreadNeedsClockTick). }

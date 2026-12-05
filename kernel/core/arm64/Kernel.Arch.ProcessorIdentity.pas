@@ -36,6 +36,10 @@ procedure DescribeProcessor(out Description: TAbiProcessorDescription);
 
 { The name of the processor architecture, as uname -m prints it. }
 function MachineArchitectureName: PChar;
+{ The base and highest clock rates the processor is rated for, in
+  megahertz: AArch64 processors do not say (0, 0); the platform's clock
+  report has the range where the firmware gives it. }
+procedure GetRatedFrequencies(out BaseMegahertz, MaximumMegahertz: LongWord);
 
 implementation
 
@@ -151,6 +155,12 @@ end;
 function MachineArchitectureName: PChar;
 begin
   Result := 'aarch64';
+end;
+
+procedure GetRatedFrequencies(out BaseMegahertz, MaximumMegahertz: LongWord);
+begin
+  BaseMegahertz := 0;
+  MaximumMegahertz := 0;
 end;
 
 end.

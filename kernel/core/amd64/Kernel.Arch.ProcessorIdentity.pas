@@ -34,6 +34,9 @@ procedure DescribeProcessor(out Description: TAbiProcessorDescription);
 
 { The name of the processor architecture, as uname -m prints it. }
 function MachineArchitectureName: PChar;
+{ The base and highest clock rates the processor is rated for (CPUID
+  leaf 16h), in megahertz; 0 where it does not say. }
+procedure GetRatedFrequencies(out BaseMegahertz, MaximumMegahertz: LongWord);
 
 implementation
 
@@ -76,6 +79,22 @@ end;
 function MachineArchitectureName: PChar;
 begin
   Result := 'x86_64';
+end;
+
+procedure GetRatedFrequencies(out BaseMegahertz, MaximumMegahertz: LongWord);
+const
+  FrequencyLeaf = $16;
+var
+  Registers: TCpuidResult;
+begin
+  BaseMegahertz := 0;
+  MaximumMegahertz := 0;
+  ExecuteCpuid(0, 0, Registers);
+  if Registers.Eax < FrequencyLeaf then
+    Exit;
+  ExecuteCpuid(FrequencyLeaf, 0, Registers);
+  BaseMegahertz := Registers.Eax and $FFFF;
+  MaximumMegahertz := Registers.Ebx and $FFFF;
 end;
 
 end.

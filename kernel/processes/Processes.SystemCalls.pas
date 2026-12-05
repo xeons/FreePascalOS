@@ -44,6 +44,8 @@ uses
   Processes.SystemUsage,
   Processes.ClockCalls,
   Processes.PowerCalls,
+  Processes.PerformanceCalls,
+  Processes.ThreadSchedulingCalls,
   Processes.ClockInformation,
   Processes.PowerDeviceCalls,
   Processes.KeyboardCalls,
@@ -886,6 +888,15 @@ begin
     CallMoveToSchedulingGroup: Result := PerformMoveToSchedulingGroup(Argument0, Argument1);
     CallListSchedulingGroups: Result := PerformListSchedulingGroups(Argument0, Argument1);
     CallSetProcessorOnline: Result := PerformSetProcessorOnline(Argument0, Argument1);
+    { Other processes' threads (Processes.ThreadSchedulingCalls). }
+    CallListThreadScheduling: Result := PerformListThreadScheduling(Argument0, Argument1, Argument2);
+    CallSetProcessThreadQos: Result := PerformSetProcessThreadQos(Argument0, Argument1, Argument2);
+    CallSetProcessThreadScheduling:
+      Result := PerformSetProcessThreadScheduling(Argument0, Argument1, Argument2, Argument3, Argument4);
+    { The processors' clocks (Processes.PerformanceCalls). }
+    CallGetPerformanceControl: Result := PerformGetPerformanceControl(Argument0);
+    CallListProcessorPerformance: Result := PerformListProcessorPerformance(Argument0, Argument1);
+    CallSetPerformanceLimits: Result := PerformSetPerformanceLimits(Argument0, Argument1);
     { --- Attributes of open files and volumes (Processes.FileAttributeCalls) --- }
     CallSetHandleAttributes: Result := PerformSetHandleAttributes(Int64(Argument0), Argument1);
     CallGetVolumeInformation: Result := PerformGetVolumeInformation(Argument0, Argument1);

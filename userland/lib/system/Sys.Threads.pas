@@ -125,6 +125,22 @@ function GetThreadScheduling(out Scheduling: TAbiThreadScheduling; Handle: Int64
 { The highest real-time priority ProcessId's threads may take (root). }
 function SetRealTimeAllowance(ProcessId: QWord; Highest: LongWord): Int64;
 
+type
+  TThreadSchedulingList = array of TAbiThreadSchedulingDetails;
+
+{ How each thread of ProcessId (0: this one) is scheduled: its policy,
+  quality of service, priorities, processor, affinity, times and
+  context switches. 0 or minus an Abi error (-ErrorNotFound: no such
+  process). }
+function ListThreadScheduling(ProcessId: QWord; out Threads: TThreadSchedulingList): Int64;
+{ SetThreadQos and SetThreadScheduling for thread ThreadId of another
+  process (AllThreadsOfProcess: every thread of it): root, or a process
+  of the caller's user, real-time policies within its allowance. 0 or
+  minus an Abi error. }
+function SetProcessThreadQos(ProcessId, ThreadId: QWord; Qos: LongWord): Int64;
+function SetProcessThreadScheduling(ProcessId, ThreadId: QWord; Policy, Priority: LongWord; Runtime: QWord = 0;
+  Deadline: QWord = 0; Period: QWord = 0): Int64;
+
 { The threads of process ProcessId (0: this one). Returns 0 or a
   negative error code (-ErrorNotFound if there is no such process). }
 function ListThreads(ProcessId: QWord; out Threads: TThreadDetailsList): Int64;
@@ -242,6 +258,44 @@ end;
 function SetRealTimeAllowance(ProcessId: QWord; Highest: LongWord): Int64;
 begin
   Result := SystemCall(CallSetRealTimeAllowance, ProcessId, Highest, 0, 0, 0, 0);
+end;
+
+function ListThreadScheduling(ProcessId: QWord; out Threads: TThreadSchedulingList): Int64;
+var
+  Capacity: Int64;
+  Count: Int64;
+begin
+  Capacity := 32;
+  repeat
+    SetLength(Threads, Capacity);
+    Count := SystemCall(CallListThreadScheduling, ProcessId, QWord(@Threads[0]), QWord(Capacity), 0, 0, 0);
+    if Count < 0 then
+    begin
+      SetLength(Threads, 0);
+      Exit(Count);
+    end;
+    if Count <= Capacity then
+      Break;
+    Capacity := Count + 8;
+  until False;
+  SetLength(Threads, Count);
+  Result := 0;
+end;
+
+function SetProcessThreadQos(ProcessId, ThreadId: QWord; Qos: LongWord): Int64;
+begin
+  Result := SystemCall(CallSetProcessThreadQos, ProcessId, ThreadId, Qos, 0, 0, 0);
+end;
+
+function SetProcessThreadScheduling(ProcessId, ThreadId: QWord; Policy, Priority: LongWord; Runtime: QWord;
+  Deadline: QWord; Period: QWord): Int64;
+var
+  Parameters: TAbiDeadlineParameters;
+begin
+  Parameters.RuntimeNanoseconds := Runtime;
+  Parameters.DeadlineNanoseconds := Deadline;
+  Parameters.PeriodNanoseconds := Period;
+  Result := SystemCall(CallSetProcessThreadScheduling, ProcessId, ThreadId, Policy, Priority, QWord(@Parameters), 0);
 end;
 
 function SetThreadName(const Name: string; ThreadId: Int64): Int64;

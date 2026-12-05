@@ -559,6 +559,15 @@ begin
   { The real-time safety net and a deadline budget. }
   AccountRunLocked(Processor, PreviousThread, Now);
   ChargeRunningThreadLocked(Processor, Now);
+  { Why it leaves: still ready (requeued or to be placed) is the others'
+    doing; waiting or ending is its own. }
+  if PreviousThread <> Processor^.IdleThread then
+  begin
+    if PreviousThread^.State = ThreadStateReady then
+      Inc(PreviousThread^.InvoluntarySwitches)
+    else
+      Inc(PreviousThread^.VoluntarySwitches);
+  end;
   NextThread^.State := ThreadStateRunning;
   { A slice of measured time (none for first in first out, a deadline
     thread's budget, never past the real-time share), ended by the clock

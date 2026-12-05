@@ -1404,8 +1404,57 @@ const
     back. Root only. ErrorInvalidArgument for the boot processor or the
     last one taking threads, ErrorBusy while another change runs. }
   CallSetProcessorOnline = 312;
+  { (ProcessId or 0, BufferAddress, Capacity): how the threads of a
+    process are scheduled, one TAbiThreadSchedulingDetails each, as many
+    as fit in Capacity records; returns how many threads there are.
+    Anyone may list any process's; ErrorNotFound if none has that id. }
+  CallListThreadScheduling = 313;
+  { (ProcessId, ThreadId or AllThreadsOfProcess, Qos): CallSetThreadQos
+    for a thread of another process (or every thread of it). Root, or a
+    caller of the process's user (as for its nice value); the raises of
+    Interactive and Responsive count as in CallSetThreadQos, by the
+    target's class. ErrorNotFound for a thread the process does not
+    have. }
+  CallSetProcessThreadQos = 314;
+  { (ProcessId, ThreadId or AllThreadsOfProcess, Policy, Priority,
+    ParametersAddress): CallSetThreadScheduling for a thread of another
+    process (or every thread of it). Root may set any; a caller of the
+    process's user up to the target's real-time allowance. ErrorBusy
+    when the deadline threads would not fit (admission). }
+  CallSetProcessThreadScheduling = 315;
+  { (InformationAddress): how the processors' clocks are driven, as a
+    TAbiPerformanceControl: the driver, the power profile, the thermal
+    ceiling, the limits CallSetPerformanceLimits set, the rated
+    frequencies. }
+  CallGetPerformanceControl = 316;
+  { (BufferAddress, Capacity): every processor's clock request, one
+    TAbiProcessorPerformance each; returns how many processors there
+    are. }
+  CallListProcessorPerformance = 317;
+  { (MinimumLevel, MaximumLevel): the range of levels (0 ..
+    PerformanceLevelScale) every processor's request is held within,
+    under any thermal ceiling (0 and PerformanceLevelScale: no limit).
+    Root only; ErrorInvalidArgument if Minimum is above Maximum. Kept
+    until the next boot. }
+  CallSetPerformanceLimits = 318;
 
-  CallCount = 313;
+  CallCount = 319;
+
+  { CallSetProcessThreadQos, CallSetProcessThreadScheduling: every
+    thread of the process. }
+  AllThreadsOfProcess = 0;
+  { Performance levels: 0 (the slowest) .. PerformanceLevelScale (the
+    fastest the processor offers). }
+  PerformanceLevelScale = 1024;
+  { TAbiPerformanceControl.Flags. }
+  PerformanceControlDriven = $01;
+  PerformanceControlLimited = $02;
+  PerformanceControlThermalCeiling = $04;
+  { TAbiThreadSchedulingDetails.Flags. }
+  ThreadSchedulingBoosted = $01;
+  ThreadSchedulingPriorityInherited = $02;
+  ThreadSchedulingDeadlineThrottled = $04;
+  ThreadSchedulingDefaultAffinity = $08;
 
   SchedulingPolicyNormal = 0;
   SchedulingPolicyFirstInFirstOut = 1;
@@ -2636,6 +2685,88 @@ type
     Distances: array[0..AbiMaximumNumaNodes - 1] of Byte;
   end;
   PAbiNumaNode = ^TAbiNumaNode;
+
+  { How a thread is scheduled (CallListThreadScheduling). Times in
+    nanoseconds. }
+  TAbiThreadSchedulingDetails = record
+    ThreadId: QWord;
+    { Its processor time, and how it divides between user mode and the
+      kernel (sampled by the clock: the two add up to the total). }
+    ProcessorNanoseconds: QWord;
+    UserNanoseconds: QWord;
+    KernelNanoseconds: QWord;
+    { Switches away from it because it waited (or ended), and because
+      another thread took the processor (its slice ended, a more
+      important one came, it yielded). }
+    VoluntarySwitches: QWord;
+    InvoluntarySwitches: QWord;
+    { The deadline policy's runtime, relative deadline and period (0 for
+      other policies). }
+    Deadline: TAbiDeadlineParameters;
+    { ThreadDetails*. }
+    State: LongWord;
+    { SchedulingPolicy*, ThreadQos*. }
+    Policy: LongWord;
+    Qos: LongWord;
+    { What it is queued and run at now (a boost or an inherited
+      priority above the base), and the base its class, nice value,
+      quality of service or real-time policy give. }
+    CurrentPriority: LongWord;
+    BasePriority: LongWord;
+    { The processor it runs on or last ran on. }
+    LastProcessor: LongWord;
+    { How many processors its affinity allows. }
+    AllowedProcessors: LongWord;
+    { How busy it keeps a processor lately (0 .. 1024). }
+    Utilisation: LongWord;
+    { ThreadScheduling* flags. }
+    Flags: LongWord;
+    Reserved: LongWord;
+  end;
+  PAbiThreadSchedulingDetails = ^TAbiThreadSchedulingDetails;
+
+  { How the processors' clocks are driven (CallGetPerformanceControl).
+    Levels are 0 .. PerformanceLevelScale. }
+  TAbiPerformanceControl = record
+    { "Intel hardware P-states", "AMD CPPC (MSR)", "ACPI performance
+      states (MSR)", "firmware mailbox", "none". }
+    Driver: array[0..AbiClockNameCapacity - 1] of Char;
+    { PowerProfile*. }
+    Profile: LongWord;
+    { PerformanceControl* flags. }
+    Flags: LongWord;
+    { The highest level a thermal limit lets any processor ask for. }
+    CeilingLevel: LongWord;
+    { The range CallSetPerformanceLimits holds requests within. }
+    MinimumLevel: LongWord;
+    MaximumLevel: LongWord;
+    ProcessorCount: LongWord;
+    { What the processor is rated for (CPUID 16h; 0 where it does not
+      say), and the clock's range where the platform reports it (the
+      Raspberry Pi's firmware). }
+    BaseMegahertz: LongWord;
+    MaximumMegahertz: LongWord;
+    ClockMinimumMegahertz: LongWord;
+    ClockMaximumMegahertz: LongWord;
+    Reserved: array[0..3] of LongWord;
+  end;
+  PAbiPerformanceControl = ^TAbiPerformanceControl;
+
+  { One processor's clock request (CallListProcessorPerformance). }
+  TAbiProcessorPerformance = record
+    { The level its work asks for now, the level last given to the
+      driver (the top of its step), and its utilisation (0 .. 1024). }
+    RequestedLevel: LongWord;
+    AppliedLevel: LongWord;
+    Utilisation: LongWord;
+    { 1 if it runs threads. }
+    Online: LongWord;
+    { The applied level as a clock rate, where the top is known (0:
+      not known, or no driver applies levels). }
+    EstimatedMegahertz: LongWord;
+    Reserved: LongWord;
+  end;
+  PAbiProcessorPerformance = ^TAbiProcessorPerformance;
 
   TAbiProcessInformation = record
     ProcessId: QWord;

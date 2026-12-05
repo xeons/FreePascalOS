@@ -42,6 +42,8 @@ unit Processes.ThreadControl;
 interface
 
 uses
+  Abi.SystemCalls,
+  Processes.Process,
   Processes.Thread;
 
 { The safe point for the current thread. Called at PassiveLevel with
@@ -64,6 +66,12 @@ function SetThreadPriorityOffset(Thread: PThread; Offset: LongInt): LongInt;
   ErrorInvalidArgument. The raises of Interactive and Responsive count
   only in processes of the Interactive class and above, or root's. }
 function SetThreadQos(Thread: PThread; Qos: LongWord): LongInt;
+{ Gives Thread a scheduling policy, as Caller asks: root may set any,
+  others up to the real-time allowance of Thread's process (the deadline
+  policy needs 31). ErrorNone, ErrorNotPermitted, ErrorInvalidArgument
+  or ErrorBusy (the deadline threads would not fit). }
+function SetThreadSchedulingAs(Caller: PProcess; Thread: PThread; Policy, Priority: LongWord;
+  const Parameters: TAbiDeadlineParameters): LongInt;
 
 function PerformSuspendThread(Handle: Int64): Int64;
 function PerformResumeThread(Handle: Int64): Int64;
@@ -79,7 +87,6 @@ function PerformSetRealTimeAllowance(ProcessId, Highest: QWord): Int64;
 implementation
 
 uses
-  Abi.SystemCalls,
   Kernel.Threads,
   Kernel.ThreadQos,
   Kernel.RealTimePolicy,
@@ -91,7 +98,6 @@ uses
   Kernel.SpinLock,
   Kernel.PriorityLevel,
   Objects.Manager,
-  Processes.Process,
   Processes.Handles,
   Processes.Security,
   Processes.UserProcess,
@@ -384,12 +390,32 @@ begin
   DereferenceObject(Thread);
 end;
 
+function SetThreadSchedulingAs(Caller: PProcess; Thread: PThread; Policy, Priority: LongWord;
+  const Parameters: TAbiDeadlineParameters): LongInt;
+var
+  Target: PProcess;
+  Needed: LongWord;
+begin
+  Target := Thread^.Process;
+  { What it takes: the priority asked for, 31 for a deadline. }
+  Needed := 0;
+  if (Policy = SchedulingPolicyFirstInFirstOut) or (Policy = SchedulingPolicyRoundRobin) then
+    Needed := Priority
+  else if Policy = SchedulingPolicyDeadline then
+    Needed := DeadlinePriority;
+  if (Needed > 0) and Caller^.IsUserProcess and (Caller^.Credentials.EffectiveUserId <> RootUserId) and
+     (Needed > Target^.Credentials.RealTimeAllowance) then
+    Exit(ErrorNotPermitted);
+  if Policy = SchedulingPolicyNormal then
+    Priority := OffsetPriority(ProcessThreadPriority(Target), Thread^.PriorityOffset + Thread^.QosOffset);
+  Result := SetThreadSchedulingPolicy(@Thread^.ControlBlock, Policy, Priority, Parameters.RuntimeNanoseconds,
+    Parameters.DeadlineNanoseconds, Parameters.PeriodNanoseconds);
+end;
+
 function PerformSetThreadScheduling(Handle: Int64; Policy, Priority, ParametersAddress: QWord): Int64;
 var
   Thread: PThread;
   Parameters: TAbiDeadlineParameters;
-  Process: PProcess;
-  Needed: LongWord;
 begin
   Parameters.RuntimeNanoseconds := 0;
   Parameters.DeadlineNanoseconds := 0;
@@ -397,23 +423,12 @@ begin
   if (Policy = SchedulingPolicyDeadline) and
      (CopyFromUser(@Parameters, ParametersAddress, SizeOf(Parameters)) <> ErrorNone) then
     Exit(Failure(ErrorBadAddress));
-  Process := CurrentProcess;
-  { What it takes: the priority asked for, 31 for a deadline. }
-  Needed := 0;
-  if (Policy = SchedulingPolicyFirstInFirstOut) or (Policy = SchedulingPolicyRoundRobin) then
-    Needed := LongWord(Priority)
-  else if Policy = SchedulingPolicyDeadline then
-    Needed := DeadlinePriority;
-  if (Needed > 0) and Process^.IsUserProcess and (Process^.Credentials.EffectiveUserId <> RootUserId) and
-     (Needed > Process^.Credentials.RealTimeAllowance) then
-    Exit(Failure(ErrorNotPermitted));
+  if (Policy > High(LongWord)) or (Priority > High(LongWord)) then
+    Exit(Failure(ErrorInvalidArgument));
   Thread := ReferenceThread(Handle);
   if Thread = nil then
     Exit(Failure(ErrorBadHandle));
-  if Policy = SchedulingPolicyNormal then
-    Priority := OffsetPriority(ProcessThreadPriority(Thread^.Process), Thread^.PriorityOffset + Thread^.QosOffset);
-  Result := Failure(SetThreadSchedulingPolicy(@Thread^.ControlBlock, LongWord(Policy), LongWord(Priority),
-    Parameters.RuntimeNanoseconds, Parameters.DeadlineNanoseconds, Parameters.PeriodNanoseconds));
+  Result := Failure(SetThreadSchedulingAs(CurrentProcess, Thread, LongWord(Policy), LongWord(Priority), Parameters));
   DereferenceObject(Thread);
 end;
 

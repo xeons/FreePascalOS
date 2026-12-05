@@ -37,6 +37,10 @@
       busy one, and hands the lock over at once - not after the
       starvation boost seconds later.
 
+  Then another process's threads described and changed from here (their
+  service level, a round robin policy), context switches counted, and
+  the processors' clock control described and its range held and let go.
+
   Then, on every processor (the stress run, alone with --stress-only):
   threads in a ring each wait for their semaphore and release the
   next's, many rounds over, together with pairs ping-ponging an event,
@@ -565,6 +569,91 @@ begin
   Check('an empty group is removed', DeleteSchedulingGroup(LongWord(Id)) = 0);
 end;
 
+{ --- Another process's threads, switches, the clocks' control --- }
+
+function FindThread(const Threads: TThreadSchedulingList; Id: QWord; out Thread: TAbiThreadSchedulingDetails):
+  Boolean;
+var
+  Index: Integer;
+begin
+  for Index := 0 to High(Threads) do
+    if Threads[Index].ThreadId = Id then
+    begin
+      Thread := Threads[Index];
+      Exit(True);
+    end;
+  Thread := Default(TAbiThreadSchedulingDetails);
+  Result := False;
+end;
+
+procedure TestSchedulingDetails;
+var
+  Arguments: array[0..2] of PChar;
+  Options: TProcessOptions;
+  Child: Int64;
+  ChildId: QWord;
+  Threads: TThreadSchedulingList;
+  Thread: TAbiThreadSchedulingDetails;
+  Mine: TThreadSchedulingList;
+  Control: TAbiPerformanceControl;
+  Performances: TProcessorPerformanceArray;
+  Round: Integer;
+begin
+  { This thread waits a few times: voluntary switches. }
+  for Round := 1 to 5 do
+    SleepMilliseconds(2);
+  Check('this process''s threads are listed', ListThreadScheduling(0, Mine) = 0);
+  Check('this thread waited: voluntary switches counted',
+    FindThread(Mine, GetCurrentThreadId, Thread) and (Thread.VoluntarySwitches >= 5));
+  Check('its user and kernel time add up', Thread.UserNanoseconds + Thread.KernelNanoseconds =
+    Thread.ProcessorNanoseconds);
+  Arguments[0] := '/bin/schedtest';
+  Arguments[1] := '--spin';
+  Arguments[2] := nil;
+  DefaultProcessOptions(Options);
+  Child := StartProgram(Arguments[0], @Arguments[0], Options);
+  Check('a spinning child started', Child >= 0);
+  if Child < 0 then
+    Exit;
+  ChildId := QWord(ProcessIdOf(Child));
+  SleepMilliseconds(50);
+  Check('another process''s threads are listed', (ListThreadScheduling(ChildId, Threads) = 0) and
+    (Length(Threads) >= 1));
+  if Length(Threads) > 0 then
+  begin
+    Thread := Threads[0];
+    Check('it runs the normal policy at the default level',
+      (Thread.Policy = SchedulingPolicyNormal) and (Thread.Qos = ThreadQosDefault));
+    Check('its quality of service is set from here',
+      SetProcessThreadQos(ChildId, AllThreadsOfProcess, ThreadQosUtility) = 0);
+    ListThreadScheduling(ChildId, Threads);
+    Check('the level reads back', FindThread(Threads, Thread.ThreadId, Thread) and (Thread.Qos = ThreadQosUtility));
+    Check('a thread it does not have is not found',
+      SetProcessThreadQos(ChildId, QWord($7FFFFFFF), ThreadQosDefault) = -ErrorNotFound);
+    Check('a thread of it gets round robin at 20',
+      SetProcessThreadScheduling(ChildId, Thread.ThreadId, SchedulingPolicyRoundRobin, 20) = 0);
+    ListThreadScheduling(ChildId, Threads);
+    Check('the policy and priority read back', FindThread(Threads, Thread.ThreadId, Thread) and
+      (Thread.Policy = SchedulingPolicyRoundRobin) and (Thread.BasePriority = 20));
+    Check('and back to normal',
+      SetProcessThreadScheduling(ChildId, Thread.ThreadId, SchedulingPolicyNormal, 0) = 0);
+    SleepMilliseconds(100);
+    ListThreadScheduling(ChildId, Threads);
+    Check('a busy thread is switched away from too', FindThread(Threads, Thread.ThreadId, Thread) and
+      (Thread.VoluntarySwitches + Thread.InvoluntarySwitches > 0));
+  end;
+  WaitForProgram(Child);
+  Check('a process gone is not found', ListThreadScheduling(ChildId, Threads) = -ErrorNotFound);
+  Check('the clocks'' control is described', GetPerformanceControl(Control) and (Control.Driver[0] <> #0));
+  Performances := GetProcessorPerformances;
+  Check('every processor has a clock request', Length(Performances) = Length(GetProcessorTopology));
+  Check('a range upside down is refused', SetPerformanceLimits(768, 256) = -ErrorInvalidArgument);
+  Check('the speed is held in a range', SetPerformanceLimits(0, 768) = 0);
+  Check('the range reads back', GetPerformanceControl(Control) and (Control.MaximumLevel = 768) and
+    ((Control.Flags and PerformanceControlLimited) <> 0));
+  Check('the whole range again', SetPerformanceLimits(0, PerformanceLevelScale) = 0);
+end;
+
 { --- Isolated processors (schedtest --isolation, booted with isolcpus=) --- }
 
 var
@@ -986,6 +1075,7 @@ begin
     TestRealTimePolicies;
     TestTimerSlack;
     TestGroupCap;
+    TestSchedulingDetails;
     TestIsolation;
     TestOffline;
   end;

@@ -77,6 +77,14 @@ procedure ApplyPendingPerformance(Processor: PProcessor);
 { The level processor Index asks for, and its utilisation. }
 function RequestedPerformance(Index: LongWord): LongWord;
 function ProcessorUtilisation(Index: LongWord): LongWord;
+{ The level last given to the driver for processor Index (the top of
+  its step; 0 while it idles or before any). }
+function AppliedPerformance(Index: LongWord): LongWord;
+{ The range every request is held within, below any ceiling (an
+  administrator's limits: CallSetPerformanceLimits); False if Minimum
+  is above Maximum. }
+function SetPerformanceLimits(Minimum, Maximum: LongWord): Boolean;
+procedure GetPerformanceLimits(out Minimum, Maximum: LongWord);
 
 implementation
 
@@ -101,6 +109,9 @@ var
   Driver: TApplyPerformance = nil;
   DriverName: PChar = 'none';
   Ceiling: LongWord = PerformanceScale;
+  { An administrator's range (SetPerformanceLimits). }
+  LimitMinimum: LongWord = 0;
+  LimitMaximum: LongWord = PerformanceScale;
   Profile: LongWord = ProfileBalanced;
   { Raised on every profile or ceiling change: a processor that applied
     an older one applies again. }
@@ -130,6 +141,37 @@ end;
 function PerformanceCeiling: LongWord;
 begin
   Result := Ceiling;
+end;
+
+function SetPerformanceLimits(Minimum, Maximum: LongWord): Boolean;
+begin
+  if Maximum > PerformanceScale then
+    Maximum := PerformanceScale;
+  if Minimum > Maximum then
+    Exit(False);
+  LimitMinimum := Minimum;
+  LimitMaximum := Maximum;
+  AtomicIncrement(Int64(Generation));
+  Result := True;
+end;
+
+procedure GetPerformanceLimits(out Minimum, Maximum: LongWord);
+begin
+  Minimum := LimitMinimum;
+  Maximum := LimitMaximum;
+end;
+
+{ Desired held within the administrator's range, the ceiling over all;
+  an idle processor (0) asks for the range's floor only. }
+function WithinLimits(Desired: LongWord): LongWord;
+begin
+  Result := Desired;
+  if Result < LimitMinimum then
+    Result := LimitMinimum;
+  if Result > LimitMaximum then
+    Result := LimitMaximum;
+  if Result > Ceiling then
+    Result := Ceiling;
 end;
 
 procedure SetPowerProfile(Profile: LongWord);
@@ -165,10 +207,10 @@ var
 begin
   Demand := @Demands[Processor^.Index];
   if Running = Processor^.IdleThread then
-    Demand^.Desired := 0
+    Demand^.Desired := WithinLimits(0)
   else
-    Demand^.Desired := DesiredPerformance(Demand^.Utilisation, Running^.Utilisation,
-      ThreadIsUrgent(Running^.BasePriority, Running^.Priority) or QosIsUrgent(Running^.Qos), Profile, Ceiling);
+    Demand^.Desired := WithinLimits(DesiredPerformance(Demand^.Utilisation, Running^.Utilisation,
+      ThreadIsUrgent(Running^.BasePriority, Running^.Priority) or QosIsUrgent(Running^.Qos), Profile, Ceiling));
 end;
 
 procedure NoteSwitchLocked(Processor: PProcessor; Previous, Next: PThreadControlBlock; Now: QWord);
@@ -249,6 +291,20 @@ begin
   if Index >= MaximumProcessors then
     Exit(0);
   Result := Demands[Index].Utilisation;
+end;
+
+function AppliedPerformance(Index: LongWord): LongWord;
+var
+  Step: LongWord;
+begin
+  if (Index >= MaximumProcessors) or (Driver = nil) then
+    Exit(0);
+  Step := Demands[Index].AppliedStep;
+  if (Step = High(LongWord)) or (Demands[Index].Desired = 0) then
+    Exit(0);
+  Result := (Step + 1) * PerformanceScale div PerformanceSteps;
+  if Result > PerformanceScale then
+    Result := PerformanceScale;
 end;
 
 end.
