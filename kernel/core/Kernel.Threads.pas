@@ -126,6 +126,9 @@ type
     InheritedPriority: LongWord;
     OwnedInheritanceLocks: TListEntry;
     BlockingInheritanceLock: Pointer;
+    { Its quality of service (Kernel.ThreadQos): the kind of core and
+      clock it wants, its timer slack. Set by its process. }
+    Qos: LongWord;
     { Nanoseconds run, for the order among threads of its priority
       (Kernel.VirtualTime); its queue's processor lock. }
     VirtualRuntime: QWord;

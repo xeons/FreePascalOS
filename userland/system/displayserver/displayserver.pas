@@ -73,6 +73,7 @@ uses
   Sys.Objects,
   Sys.MemoryStatus,
   Sys.PriorityClasses,
+  Sys.Threads,
   Sys.ServiceControl,
   Sys.Streams,
   Util.CommandLine,
@@ -265,6 +266,9 @@ var
 begin
   SetOomScoreAdjust(OomScoreAdjustNever, Previous);
   SetPriorityClass(0, PriorityClassSystem);
+  { Input and drawing the screen: interactive work, two levels up, the
+    fast cores and the whole clock range (Kernel.ThreadQos). }
+  SetThreadQos(ThreadQosInteractive, EveryThreadHandle);
 end;
 
 begin

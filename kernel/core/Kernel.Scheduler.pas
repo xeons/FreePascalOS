@@ -248,6 +248,7 @@ uses
   Kernel.ProcessorPerformance,
   Kernel.PlacementPolicy,
   Kernel.VirtualTime,
+  Kernel.ThreadQos,
   Kernel.FairShare,
   Kernel.SchedulingGroups,
   Kernel.Arch.ProcessorBlock,
@@ -1335,6 +1336,7 @@ begin
   Thread^.SchedulingGroup := nil;
   Thread^.ReadySince := 0;
   Thread^.VirtualRuntime := 0;
+  Thread^.Qos := QosDefault;
   Thread^.AffinityMask := FullProcessorSet;
   Thread^.LastProcessorIndex := CurrentProcessorIndexOrZero;
   Thread^.LastRanUntil := 0;

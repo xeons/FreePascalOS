@@ -60,18 +60,25 @@ function ResumeThread(Thread: PThread): LongInt;
 procedure RequestThreadExit(Thread: PThread; ExitCode: LongInt);
 { Returns ErrorNone, ErrorInvalidArgument or ErrorNotPermitted. }
 function SetThreadPriorityOffset(Thread: PThread; Offset: LongInt): LongInt;
+{ Sets Thread's quality of service (Kernel.ThreadQos); ErrorNone or
+  ErrorInvalidArgument. The raises of Interactive and Responsive count
+  only in processes of the Interactive class and above, or root's. }
+function SetThreadQos(Thread: PThread; Qos: LongWord): LongInt;
 
 function PerformSuspendThread(Handle: Int64): Int64;
 function PerformResumeThread(Handle: Int64): Int64;
 function PerformTerminateThread(Handle: Int64; ExitCode: QWord): Int64;
 function PerformSetThreadPriority(Handle: Int64; Offset: Int64): Int64;
 function PerformGetThreadPriority(Handle: Int64): Int64;
+function PerformSetThreadQos(Handle: Int64; Qos: QWord): Int64;
+function PerformGetThreadQos(Handle: Int64): Int64;
 
 implementation
 
 uses
   Abi.SystemCalls,
   Kernel.Threads,
+  Kernel.ThreadQos,
   Kernel.Events,
   Kernel.Mutex,
   Kernel.Scheduler,
@@ -194,7 +201,24 @@ begin
     Exit(ErrorNotPermitted);
   Thread^.PriorityOffset := Offset;
   SetThreadPriority(@Thread^.ControlBlock,
-    OffsetPriority(ProcessThreadPriority(Thread^.Process), Offset));
+    OffsetPriority(ProcessThreadPriority(Thread^.Process), Offset + Thread^.QosOffset));
+  Result := ErrorNone;
+end;
+
+function SetThreadQos(Thread: PThread; Qos: LongWord): LongInt;
+var
+  Process: PProcess;
+  MayRaise: Boolean;
+begin
+  if Qos > HighestQos then
+    Exit(ErrorInvalidArgument);
+  Process := Thread^.Process;
+  MayRaise := not Process^.IsUserProcess or (Process^.PriorityClass >= PriorityClassInteractive) or
+    (Process^.Credentials.EffectiveUserId = RootUserId);
+  Thread^.QosOffset := QosPriorityOffset(Qos, MayRaise);
+  Thread^.ControlBlock.Qos := Qos;
+  SetThreadPriority(@Thread^.ControlBlock,
+    OffsetPriority(ProcessThreadPriority(Process), Thread^.PriorityOffset + Thread^.QosOffset));
   Result := ErrorNone;
 end;
 
@@ -277,6 +301,80 @@ begin
   if Thread = nil then
     Exit(Failure(ErrorBadHandle));
   Result := Thread^.PriorityOffset + ThreadPriorityOffsetBias;
+  DereferenceObject(Thread);
+end;
+
+type
+  TQosBatch = record
+    Qos: LongWord;
+    Count: Integer;
+    Threads: array[0..63] of PThread;
+  end;
+  PQosBatch = ^TQosBatch;
+
+{ Under the thread list lock: a thread still without the level, held. }
+procedure CollectForQos(Thread: PThread; Context: Pointer);
+var
+  Batch: PQosBatch;
+begin
+  Batch := PQosBatch(Context);
+  if (Batch^.Count <= High(Batch^.Threads)) and Thread^.IsUserThread and
+     (Thread^.ControlBlock.Qos <> Batch^.Qos) then
+  begin
+    ReferenceObject(Thread);
+    Batch^.Threads[Batch^.Count] := Thread;
+    Inc(Batch^.Count);
+  end;
+end;
+
+{ Every thread of Process: priorities change outside the thread list
+  lock, a batch at a time. }
+function SetProcessQos(Process: PProcess; Qos: LongWord): LongInt;
+const
+  MaximumPasses = 1024;
+var
+  Batch: TQosBatch;
+  Index, Pass: Integer;
+begin
+  if Qos > HighestQos then
+    Exit(ErrorInvalidArgument);
+  Batch.Qos := Qos;
+  for Pass := 1 to MaximumPasses do
+  begin
+    Batch.Count := 0;
+    VisitProcessThreads(Process, @CollectForQos, @Batch);
+    if Batch.Count = 0 then
+      Break;
+    for Index := 0 to Batch.Count - 1 do
+    begin
+      SetThreadQos(Batch.Threads[Index], Qos);
+      DereferenceObject(Batch.Threads[Index]);
+    end;
+  end;
+  Result := ErrorNone;
+end;
+
+function PerformSetThreadQos(Handle: Int64; Qos: QWord): Int64;
+var
+  Thread: PThread;
+begin
+  if Handle = EveryThreadHandle then
+    Exit(Failure(SetProcessQos(CurrentProcess, LongWord(Qos))));
+  Thread := ReferenceThread(Handle);
+  if Thread = nil then
+    Exit(Failure(ErrorBadHandle));
+  Result := Failure(SetThreadQos(Thread, LongWord(Qos)));
+  DereferenceObject(Thread);
+end;
+
+function PerformGetThreadQos(Handle: Int64): Int64;
+var
+  Thread: PThread;
+begin
+  Thread := ReferenceThread(Handle);
+  if Thread = nil then
+    Exit(Failure(ErrorBadHandle));
+  Result := Thread^.ControlBlock.Qos;
   DereferenceObject(Thread);
 end;
 

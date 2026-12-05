@@ -1354,8 +1354,24 @@ const
   CallGetPowerProfile = 300;
   { (Profile): sets it; root only. }
   CallSetPowerProfile = 301;
+  { (ThreadHandle or CurrentThreadHandle, Qos): a thread of the calling
+    process does work of this kind (ThreadQos*): its priority within the
+    process's class (+2 .. -3; the raises only in the Interactive class
+    and above, or for root), the kind of core and clock it wants, how
+    long its timers may wait to expire with others. New threads take
+    their creator's. EveryThreadHandle: every thread of the process. }
+  CallSetThreadQos = 302;
+  { (ThreadHandle or CurrentThreadHandle): its ThreadQos*. }
+  CallGetThreadQos = 303;
 
-  CallCount = 302;
+  CallCount = 304;
+
+  ThreadQosInteractive = 0;
+  ThreadQosResponsive = 1;
+  ThreadQosDefault = 2;
+  ThreadQosUtility = 3;
+  ThreadQosBackground = 4;
+  ThreadQosMaintenance = 5;
 
   PowerProfilePerformance = 0;
   PowerProfileBalanced = 1;
@@ -1724,6 +1740,8 @@ const
 
   { Handle of the thread calls meaning "the calling thread". }
   CurrentThreadHandle = -1;
+  { Every thread of the calling process (CallSetThreadQos). }
+  EveryThreadHandle = -3;
   { Process handle of CallAssignProcessToJob meaning "the caller". }
   CurrentProcessHandle = -1;
 

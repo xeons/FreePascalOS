@@ -59,7 +59,8 @@ uses
   Abi.SystemCalls,
   Sys.Restrictions,
   Sys.MemoryStatus,
-  Sys.PriorityClasses;
+  Sys.PriorityClasses,
+  Sys.Threads;
 
 var
   LastShown: LongInt = -1;
@@ -98,11 +99,15 @@ begin
   begin
     SetOomScoreAdjust(ForegroundOomAdjust, Previous);
     SetPriorityClass(0, PriorityClassNormal);
+    SetThreadQos(ThreadQosDefault, EveryThreadHandle);
   end
   else
   begin
     SetOomScoreAdjust(BackgroundOomAdjust, Previous);
     SetPriorityClass(0, PriorityClassBackground);
+    { A hidden page's work waits for nobody: efficient cores, a slow
+      clock, timers batched with others. }
+    SetThreadQos(ThreadQosBackground, EveryThreadHandle);
   end;
 end;
 

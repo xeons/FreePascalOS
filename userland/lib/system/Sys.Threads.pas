@@ -104,6 +104,14 @@ type
   Returns 0 or a negative error code. TThread.NameThreadForDebugging
   does the same. }
 function SetThreadName(const Name: string; ThreadId: Int64 = -1): Int64;
+{ The kind of work a thread of this process does (ThreadQos*: Interactive,
+  Responsive, Default, Utility, Background, Maintenance): its priority
+  within the process's class, the core and clock it wants, its timer
+  slack. Handle: a thread handle, CurrentThreadHandle, or
+  EveryThreadHandle for every thread. New threads take their creator's.
+  0 or minus an Abi error. }
+function SetThreadQos(Qos: LongWord; Handle: Int64 = -1): Int64;
+function GetThreadQos(Handle: Int64 = -1): Int64;
 
 { The threads of process ProcessId (0: this one). Returns 0 or a
   negative error code (-ErrorNotFound if there is no such process). }
@@ -191,6 +199,16 @@ end;
 procedure YieldThread;
 begin
   SystemCall(CallSleep, 0, 0, 0, 0, 0, 0);
+end;
+
+function SetThreadQos(Qos: LongWord; Handle: Int64): Int64;
+begin
+  Result := SystemCall(CallSetThreadQos, QWord(Handle), Qos, 0, 0, 0, 0);
+end;
+
+function GetThreadQos(Handle: Int64): Int64;
+begin
+  Result := SystemCall(CallGetThreadQos, QWord(Handle), 0, 0, 0, 0, 0);
 end;
 
 function SetThreadName(const Name: string; ThreadId: Int64): Int64;

@@ -85,8 +85,10 @@ type
     ResumeEvent: TEvent;
     ExitRequested: Boolean;
     RequestedExitCode: LongInt;
-    { Added to the priority its process's nice value gives. }
+    { Added to the priority its process's nice value gives, and what its
+      quality of service adds (Kernel.ThreadQos, Processes.ThreadControl). }
     PriorityOffset: LongInt;
+    QosOffset: LongInt;
     { Sent to the exception dispatcher, which has not yet said it took
       over (Processes.UserExceptions). }
     IsDispatchingException: Boolean;
@@ -419,7 +421,8 @@ function ThreadHasChange(Thread: PThread; Change: TThreadChange; Value: QWord;
   const Mask: TProcessorSet): Boolean;
 begin
   if Change = ChangePriority then
-    Result := Thread^.ControlBlock.BasePriority = OffsetPriority(LongWord(Value), Thread^.PriorityOffset)
+    Result := Thread^.ControlBlock.BasePriority =
+      OffsetPriority(LongWord(Value), Thread^.PriorityOffset + Thread^.QosOffset)
   else
     Result := ProcessorSetsEqual(Thread^.ControlBlock.AffinityMask, Mask);
 end;
@@ -462,7 +465,7 @@ begin
     begin
       if Change = ChangePriority then
         SetThreadPriority(@Threads[Index]^.ControlBlock,
-          OffsetPriority(LongWord(Value), Threads[Index]^.PriorityOffset))
+          OffsetPriority(LongWord(Value), Threads[Index]^.PriorityOffset + Threads[Index]^.QosOffset))
       else
         SetThreadAffinitySet(@Threads[Index]^.ControlBlock, Mask);
       DereferenceObject(Threads[Index]);

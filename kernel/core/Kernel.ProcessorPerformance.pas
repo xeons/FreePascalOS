@@ -82,6 +82,7 @@ implementation
 
 uses
   Runtime.Atomic,
+  Kernel.ThreadQos,
   Kernel.PerformancePolicy;
 
 type
@@ -167,7 +168,7 @@ begin
     Demand^.Desired := 0
   else
     Demand^.Desired := DesiredPerformance(Demand^.Utilisation, Running^.Utilisation,
-      ThreadIsUrgent(Running^.BasePriority, Running^.Priority), Profile, Ceiling);
+      ThreadIsUrgent(Running^.BasePriority, Running^.Priority) or QosIsUrgent(Running^.Qos), Profile, Ceiling);
 end;
 
 procedure NoteSwitchLocked(Processor: PProcessor; Previous, Next: PThreadControlBlock; Now: QWord);

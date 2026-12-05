@@ -152,6 +152,7 @@ uses
   Kernel.PriorityBoosts,
   Kernel.PlacementPolicy,
   Kernel.ProcessorTopology,
+  Kernel.ThreadQos,
   Kernel.VirtualTime;
 
 var
@@ -171,7 +172,7 @@ function ThreadCorePreference(Thread: PThreadControlBlock): LongWord;
 begin
   if not HasHybridCores then
     Exit(CorePreferenceAny);
-  Result := CorePreferenceFor(Thread^.BasePriority, Thread^.Priority, CorePreferenceAny);
+  Result := CorePreferenceFor(Thread^.BasePriority, Thread^.Priority, QosCorePreference(Thread^.Qos));
 end;
 
 type

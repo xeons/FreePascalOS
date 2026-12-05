@@ -324,6 +324,45 @@ begin
   KernelSetAffinity(0, High(QWord));
 end;
 
+{ --- Quality of service (CallSetThreadQos) --- }
+
+var
+  ChildQos: Int64 = -1;
+  ChildQosAfter: Int64 = -1;
+  ChildMayGo: LongInt = 0;
+
+function QosChildMain(Argument: Pointer): LongInt;
+begin
+  ChildQos := GetThreadQos;
+  while InterlockedCompareExchange(ChildMayGo, 0, 0) = 0 do
+    SleepMilliseconds(1);
+  ChildQosAfter := GetThreadQos;
+  Result := 0;
+end;
+
+procedure TestQualityOfService;
+var
+  Child: Int64;
+  ExitCode: LongInt;
+begin
+  Check('a thread starts at the default service level', GetThreadQos = ThreadQosDefault);
+  Check('a thread sets its service level', SetThreadQos(ThreadQosBackground) = 0);
+  Check('the level reads back', GetThreadQos = ThreadQosBackground);
+  Child := CreateThread(@QosChildMain, nil);
+  SleepMilliseconds(20);
+  Check('a new thread takes its creator''s level', ChildQos = ThreadQosBackground);
+  Check('every thread of the process at once', SetThreadQos(ThreadQosUtility, EveryThreadHandle) = 0);
+  InterlockedExchange(ChildMayGo, 1);
+  if Child >= 0 then
+  begin
+    WaitForThread(Child, 10000, ExitCode);
+    CloseThreadHandle(Child);
+  end;
+  Check('the other thread got it too', ChildQosAfter = ThreadQosUtility);
+  Check('an unknown level is refused', SetThreadQos(17) = -ErrorInvalidArgument);
+  Check('back to the default', SetThreadQos(ThreadQosDefault) = 0);
+end;
+
 { --- Every processor: wake-ups crossing processors --- }
 
 var
@@ -545,6 +584,7 @@ begin
   begin
     TestOnOneProcessor;
     TestPriorityInheritance;
+    TestQualityOfService;
   end;
   TestCrossProcessorStress;
   TestContendedUserLock;

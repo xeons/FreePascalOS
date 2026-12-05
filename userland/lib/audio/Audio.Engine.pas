@@ -193,6 +193,7 @@ procedure RenderAudio(Engine: PAudioEngine; Frames: LongWord; Output: PSingle);
 implementation
 
 uses
+  Abi.SystemCalls,
   Sys.Memory,
   Sys.Processes,
   Sys.Threads,
@@ -973,6 +974,8 @@ var
   Bytes: QWord;
 begin
   Engine := PAudioEngine(Argument);
+  { Feeding the device in time: interactive work (Kernel.ThreadQos). }
+  SetThreadQos(ThreadQosInteractive);
   while Engine^.Quitting = 0 do
   begin
     if (Engine^.Running = 0) or (Engine^.Master = nil) then

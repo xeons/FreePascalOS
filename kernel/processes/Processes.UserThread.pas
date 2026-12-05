@@ -114,6 +114,7 @@ uses
   Kernel.PriorityClasses,
   Kernel.Events,
   Kernel.MutexEvents,
+  Kernel.ThreadQos,
   Processes.AddressSpace,
   Processes.ThreadStorage,
   Processes.UserProcess,
@@ -137,6 +138,9 @@ type
     OpenedStackReserve: QWord;
     SignalMask: QWord;
     AlternateStack: TAlternateSignalStack;
+    { The creating thread's quality of service, which it inherits. }
+    Qos: LongWord;
+    QosOffset: LongInt;
   end;
   PUserThreadStart = ^TUserThreadStart;
 
@@ -160,6 +164,8 @@ begin
 
   Thread := CurrentThreadObject;
   Thread^.IsUserThread := True;
+  Thread^.ControlBlock.Qos := Start.Qos;
+  Thread^.QosOffset := Start.QosOffset;
   Thread^.UserStackStart := Start.StackStart;
   Thread^.ThreadDataStart := Start.ThreadDataStart;
   Thread^.OpenedStackReserve := Start.OpenedStackReserve;
@@ -225,8 +231,15 @@ begin
   Start^.StackPointer := StackPointer;
   Start^.Argument := Argument;
   Start^.StackStart := StackStart;
+  Start^.Qos := QosDefault;
+  Start^.QosOffset := 0;
   if (CurrentProcess = Process) and (CurrentThreadObject <> nil) then
+  begin
     Start^.SignalMask := CurrentThreadObject^.Posix.SignalMask;
+    { A new thread does the kind of work its creator does. }
+    Start^.Qos := CurrentThreadObject^.ControlBlock.Qos;
+    Start^.QosOffset := CurrentThreadObject^.QosOffset;
+  end;
 
   { Counted before it starts: it may exit at once. The creator is itself
     an active thread (or the process has not started yet), so the count
@@ -235,7 +248,7 @@ begin
   { Every thread runs at the priority its process's class and nice value
     give. }
   Thread := CreateThreadInProcess(Process, @UserThreadStart, Start,
-    ProcessThreadPriority(Process), Name,
+    OffsetPriority(ProcessThreadPriority(Process), Start^.QosOffset), Name,
     ReturnReference);
   if Thread = nil then
   begin

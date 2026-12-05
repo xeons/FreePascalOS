@@ -874,6 +874,8 @@ begin
     CallTerminateThread: Result := PerformTerminateThread(Int64(Argument0), Argument1);
     CallSetThreadPriority: Result := PerformSetThreadPriority(Int64(Argument0), Int64(Argument1));
     CallGetThreadPriority: Result := PerformGetThreadPriority(Int64(Argument0));
+    CallSetThreadQos: Result := PerformSetThreadQos(Int64(Argument0), Argument1);
+    CallGetThreadQos: Result := PerformGetThreadQos(Int64(Argument0));
     { --- Attributes of open files and volumes (Processes.FileAttributeCalls) --- }
     CallSetHandleAttributes: Result := PerformSetHandleAttributes(Int64(Argument0), Argument1);
     CallGetVolumeInformation: Result := PerformGetVolumeInformation(Argument0, Argument1);

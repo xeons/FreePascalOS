@@ -1159,6 +1159,41 @@ The scheduler drives the processors' clocks, as Linux's schedutil does
   interactive thread; a coretest line sets, reads, keeps and restores
   the profile.
 
+### Thread quality of service
+
+Each thread says what kind of work it does (`Kernel.ThreadQos`,
+`TThreadControlBlock.Qos`), and the scheduler maps the level onto the
+rest:
+
+| Level | Priority | Core | Clock | Timer slack |
+|---|---|---|---|---|
+| Interactive (input, a frame, sound) | +2 | fast | whole range | 0 |
+| Responsive (asked for, waited on) | +1 | fast | by use | 20 us |
+| Default | 0 | any | by use | 50 us |
+| Utility (long, expected) | -1 | any | by use | 1 ms |
+| Background (nobody waits) | -2 | efficient | by use | 10 ms |
+| Maintenance (housekeeping) | -3 | efficient | by use | 50 ms |
+
+- The priority moves within the process's class, never out of the
+  variable class; the raises count only in the Interactive class and
+  above or for root (`QosOffset` in the thread object, added to its
+  nice offset wherever the class's base is applied). The core is the
+  hybrid placement preference (see "Hybrid processors"), the clock
+  Interactive's urgency (see "Processor performance"), the slack the
+  timer batching (see "Timer slack").
+- `CallSetThreadQos` (302: a thread handle, `CurrentThreadHandle`, or
+  `EveryThreadHandle` for every thread of the process, collected and
+  changed a batch at a time outside the thread list lock) and
+  `CallGetThreadQos` (303); libsystem's `SetThreadQos` / `GetThreadQos`.
+  A new thread takes its creator's level (its start record carries it).
+- Wired: the display server's threads are Interactive (with the System
+  class: 14), the audio engine's thread Interactive, a web content
+  process Background while none of its views is shown (Default again
+  when one is), the log service Utility, timesync Maintenance. There is
+  no I/O scheduler yet for the level to give a disk priority to.
+- Tests: the mapping on the host; `schedtest` sets, reads back,
+  inherits and spreads levels.
+
 ### Priority boosts
 
 Priorities 1-15 are the *variable class*, 16-31 the *real-time class*

@@ -41,6 +41,8 @@ implementation
 uses
   SysUtils,
   Kernel.PerformancePolicy,
+  Kernel.PlacementPolicy,
+  Kernel.ThreadQos,
   Kernel.VirtualTime;
 
 const
@@ -104,6 +106,21 @@ begin
     'a thread near the floor keeps its time');
   Check(ClampVirtualRuntime(0, 5 * Millisecond, 20 * Millisecond) = 0, 'no wrap below zero');
   Check(RunsBefore(10, 20) and not RunsBefore(20, 20), 'less run time first; ties keep arrival order');
+  { Quality of service (Kernel.ThreadQos). }
+  Check(QosPriorityOffset(QosInteractive, True) = 2, 'interactive: two levels up');
+  Check(QosPriorityOffset(QosInteractive, False) = 0, 'no raise for an ordinary program');
+  Check(QosPriorityOffset(QosMaintenance, False) = -3, 'maintenance: three levels down for anyone');
+  Check(QosPriorityOffset(99, True) = 0, 'an unknown level counts as the default');
+  Check(QosCorePreference(QosInteractive) = CorePreferencePerformance, 'interactive wants fast cores');
+  Check(QosCorePreference(QosBackground) = CorePreferenceEfficient, 'background wants efficient cores');
+  Check(QosCorePreference(QosDefault) = CorePreferenceAny, 'the default leaves it to the class');
+  Check(QosIsUrgent(QosInteractive) and not QosIsUrgent(QosResponsive), 'only interactive asks for the whole clock');
+  Check(QosTimerSlackNanoseconds(QosInteractive) = 0, 'no slack for interactive threads');
+  Check(QosTimerSlackNanoseconds(QosDefault) = 50000, '50 us for the default');
+  Check(QosTimerSlackNanoseconds(QosBackground) > QosTimerSlackNanoseconds(QosUtility), 'more slack lower down');
+  Check(CorePreferenceFor(8, 8, QosCorePreference(QosBackground)) = CorePreferenceEfficient,
+    'a background thread of an ordinary program goes to efficient cores');
+
   Check(SliceHasEnded(30 * Millisecond, 30 * Millisecond) and not SliceHasEnded(29 * Millisecond, 30 * Millisecond),
     'a slice ends at its end time');
 end;

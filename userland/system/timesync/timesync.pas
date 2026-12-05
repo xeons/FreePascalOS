@@ -50,6 +50,7 @@ uses
   Classes,
   Abi.SystemCalls,
   Sys.Kernel,
+  Sys.Threads,
   Configuration.Settings,
   Configuration.Locations,
   TimeSync.Packets,
@@ -252,6 +253,8 @@ var
   DryRun: Boolean;
   Once: Boolean;
 begin
+  { Housekeeping: may wait for an idle machine (Kernel.ThreadQos). }
+  SetThreadQos(ThreadQosMaintenance);
   Once := False;
   DryRun := False;
   Server := '';

@@ -50,10 +50,12 @@ program LogServiceProgram;
 
 uses
   SysUtils,
+  Abi.SystemCalls,
   Sys.LogRecords,
   Sys.LogProtocol,
   Sys.Logging,
   Sys.ServiceControl,
+  Sys.Threads,
   Sys.Streams,
   Util.CommandLine,
   Util.Messages,
@@ -126,6 +128,9 @@ var
   Problems: TStringArray;
   Problem: string;
 begin
+  { Taking records in and keeping them: nobody waits on it
+    (Kernel.ThreadQos). }
+  SetThreadQos(ThreadQosUtility);
   ReadOptions;
   Settings := TLogServiceSettings.Create(SettingsGroup);
   Store := TLogStore.Create(JournalDirectory, Settings);
