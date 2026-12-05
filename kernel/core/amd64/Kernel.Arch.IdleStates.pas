@@ -78,6 +78,7 @@ implementation
 
 uses
   Runtime.Text,
+  Kernel.ProcessorSets,
   Runtime.Memory,
   Kernel.Arch.Cpu,
   Kernel.Options,
@@ -111,7 +112,7 @@ type
   end;
 
 var
-  MonitorLines: array[0..63] of TMonitorLine;
+  MonitorLines: array[0..ProcessorSetWords * 64 - 1] of TMonitorLine;
   MonitorWaitUsable: Boolean = False;
   DeepestAllowed: LongWord = 7;
   TimerKeepsRunning: Boolean = False;

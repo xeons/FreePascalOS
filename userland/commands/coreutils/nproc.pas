@@ -33,6 +33,7 @@ uses
   SysUtils,
   Sys.Information,
   Sys.Kernel,
+  Sys.Processors,
   Util.CommandLine,
   Util.Messages,
   Util.Numbers,
@@ -55,7 +56,7 @@ var
   Information: TSystemInformation;
   Count: Int64;
   CountAll: Boolean;
-  Mask: Int64;
+  Mask: TProcessorMask;
 begin
   CountAll := False;
   Ignore := 0;
@@ -70,16 +71,9 @@ begin
         Fail(1, Format('invalid number: ''%s''', [Value]));
   GetSystemInformation(Information);
   Count := Information.ProcessorCount;
-  Mask := KernelGetAffinity(0);
-  if not CountAll and (Mask > 0) then
-  begin
-    Count := 0;
-    while Mask <> 0 do
-    begin
-      Count := Count + (Mask and 1);
-      Mask := Mask shr 1;
-    end;
-  end;
+  { Every processor the affinity names, however many the machine has. }
+  if not CountAll and (GetProcessAffinity(0, Mask) = 0) and not MaskIsEmpty(Mask) then
+    Count := MaskCount(Mask);
   Count := Count - Ignore;
   if Count < 1 then
     Count := 1;

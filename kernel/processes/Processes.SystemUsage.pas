@@ -55,8 +55,8 @@ var
   Processor: PProcessor;
 begin
   Usage.ProcessorCount := ProcessorTotal;
-  if Usage.ProcessorCount > AbiMaximumProcessors then
-    Usage.ProcessorCount := AbiMaximumProcessors;
+  if Usage.ProcessorCount > AbiRecordProcessorSlots then
+    Usage.ProcessorCount := AbiRecordProcessorSlots;
   Index := 0;
   while Index < Usage.ProcessorCount do
   begin

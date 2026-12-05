@@ -58,6 +58,7 @@ uses
   Sys.HardwareData,
   Sys.ProcessList,
   Sys.SystemUsage,
+  Sys.Processors,
   Sys.MemoryStatus,
   Sys.Restrictions,
   Sys.PriorityClasses,

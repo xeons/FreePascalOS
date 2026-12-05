@@ -23,7 +23,8 @@
   taskset -p [-c] [MASK] PID           show (and set) the affinity of PID
 
   MASK is hexadecimal, bit N for processor N ("5" or "0x5": processors 0
-  and 2); with -c it is a list instead ("0,2", "1-3"). The affinity is
+  and 2), as long as the machine has processors; with -c it is a list
+  instead ("0,2", "1-3"). The affinity is
   inherited: COMMAND and everything it starts keep to those processors.
 }
 program taskset;
@@ -33,7 +34,9 @@ program taskset;
 
 uses
   SysUtils,
+  Abi.SystemCalls,
   Sys.Kernel,
+  Sys.Processors,
   Sys.Errors,
   Sys.Processes,
   Sys.Text,
@@ -50,7 +53,7 @@ const
     '  -p, --pid        operate on the existing process PID'#10 +
     '  -c, --cpu-list   use a list of processors ("0,2-3") instead of a mask'#10;
 
-  MaximumProcessors = 64;
+  MaximumProcessors = AbiMaximumProcessors;
 
 var
   Arguments: TStringArray;
@@ -58,7 +61,7 @@ var
   UseList: Boolean;
   First: Integer;
 
-function HexDigitValue(Character: Char; out Value: QWord): Boolean;
+function HexDigitValue(Character: Char; out Value: LongWord): Boolean;
 begin
   Result := True;
   case Character of
@@ -70,23 +73,35 @@ begin
   end;
 end;
 
-function ParseMask(const Text: string; out Mask: QWord): Boolean;
+{ A hexadecimal mask of any length (commas between groups allowed, as
+  Linux prints wide masks): the last digit holds processors 0-3. }
+function ParseMask(const Text: string; out Mask: TProcessorMask): Boolean;
 var
   Digits: string;
-  Digit: QWord;
+  Digit: LongWord;
   Index: Integer;
+  Position: LongWord;
+  Bit: LongWord;
 begin
-  Mask := 0;
-  Digits := Text;
+  ClearProcessorMask(Mask);
+  Digits := StringReplace(Text, ',', '', [rfReplaceAll]);
   if (Length(Digits) >= 2) and (Digits[1] = '0') and (Digits[2] in ['x', 'X']) then
     Delete(Digits, 1, 2);
   if Digits = '' then
     Exit(False);
-  for Index := 1 to Length(Digits) do
+  Position := 0;
+  for Index := Length(Digits) downto 1 do
   begin
-    if not HexDigitValue(Digits[Index], Digit) or ((Mask shr 60) <> 0) then
+    if not HexDigitValue(Digits[Index], Digit) then
       Exit(False);
-    Mask := (Mask shl 4) or Digit;
+    for Bit := 0 to 3 do
+      if (Digit and (1 shl Bit)) <> 0 then
+      begin
+        if Position + Bit >= MaximumProcessors then
+          Exit(False);
+        IncludeInMask(Mask, Position + Bit);
+      end;
+    Inc(Position, 4);
   end;
   Result := True;
 end;
@@ -108,14 +123,14 @@ begin
 end;
 
 { "0,2-3" into a mask. }
-function ParseList(const Text: string; out Mask: QWord): Boolean;
+function ParseList(const Text: string; out Mask: TProcessorMask): Boolean;
 var
   Position: Integer;
   Low: QWord;
   High: QWord;
   Number: QWord;
 begin
-  Mask := 0;
+  ClearProcessorMask(Mask);
   Position := 1;
   repeat
     if not ParseProcessorNumber(Text, Position, Low) then
@@ -128,7 +143,7 @@ begin
         Exit(False);
     end;
     for Number := Low to High do
-      Mask := Mask or (QWord(1) shl Number);
+      IncludeInMask(Mask, LongWord(Number));
     if Position > Length(Text) then
       Break;
     if Text[Position] <> ',' then
@@ -138,7 +153,7 @@ begin
   Result := True;
 end;
 
-function ParseAffinity(const Text: string; out Mask: QWord): Boolean;
+function ParseAffinity(const Text: string; out Mask: TProcessorMask): Boolean;
 begin
   if UseList then
     Result := ParseList(Text, Mask)
@@ -147,7 +162,7 @@ begin
 end;
 
 { Mask as a list: "0,2-3". }
-function ListText(Mask: QWord): string;
+function ListText(const Mask: TProcessorMask): string;
 var
   Number: Integer;
   RunEnd: Integer;
@@ -156,13 +171,13 @@ begin
   Number := 0;
   while Number < MaximumProcessors do
   begin
-    if (Mask and (QWord(1) shl Number)) = 0 then
+    if not MaskHas(Mask, Number) then
     begin
       Inc(Number);
       Continue;
     end;
     RunEnd := Number;
-    while (RunEnd + 1 < MaximumProcessors) and ((Mask and (QWord(1) shl (RunEnd + 1))) <> 0) do
+    while (RunEnd + 1 < MaximumProcessors) and MaskHas(Mask, RunEnd + 1) do
       Inc(RunEnd);
     if Result <> '' then
       Result := Result + ',';
@@ -173,32 +188,43 @@ begin
   end;
 end;
 
-procedure WriteAffinity(ProcessId: Int64; const Which: string; Mask: QWord);
+{ Mask in hexadecimal, without leading zeros. }
+function MaskText(const Mask: TProcessorMask): string;
+var
+  Index: Integer;
+begin
+  Result := '';
+  for Index := High(Mask) downto 0 do
+    Result := Result + LowerCase(IntToHex(Mask[Index], 2));
+  while (Length(Result) > 1) and (Result[1] = '0') do
+    Delete(Result, 1, 1);
+end;
+
+procedure WriteAffinity(ProcessId: Int64; const Which: string; const Mask: TProcessorMask);
 var
   Line: string;
 begin
   if UseList then
     Line := Format('pid %d''s %s affinity list: %s', [ProcessId, Which, ListText(Mask)])
   else
-    Line := Format('pid %d''s %s affinity mask: %s', [ProcessId, Which, LowerCase(IntToHex(Mask, 1))]);
+    Line := Format('pid %d''s %s affinity mask: %s', [ProcessId, Which, MaskText(Mask)]);
   PrintStringLine(Line);
 end;
 
-function GetAffinityOrFail(ProcessId: Int64): QWord;
+function GetAffinityOrFail(ProcessId: Int64): TProcessorMask;
 var
   CallResult: Int64;
 begin
-  CallResult := KernelGetAffinity(QWord(ProcessId));
+  CallResult := GetProcessAffinity(QWord(ProcessId), Result);
   if CallResult < 0 then
     FailWithError(1, ErrorCodeOf(CallResult), Format('failed to get pid %d''s affinity', [ProcessId]));
-  Result := QWord(CallResult);
 end;
 
-procedure SetAffinityOrFail(ProcessId: Int64; Mask: QWord);
+procedure SetAffinityOrFail(ProcessId: Int64; const Mask: TProcessorMask);
 var
   CallResult: Int64;
 begin
-  CallResult := KernelSetAffinity(QWord(ProcessId), Mask);
+  CallResult := SetProcessAffinity(QWord(ProcessId), Mask);
   if CallResult < 0 then
     FailWithError(1, ErrorCodeOf(CallResult), Format('failed to set pid %d''s affinity', [ProcessId]));
 end;
@@ -248,7 +274,7 @@ end;
 procedure HandleProcess;
 var
   ProcessId: Int64;
-  Mask: QWord;
+  Mask: TProcessorMask;
   Remaining: Integer;
 begin
   Remaining := Length(Arguments) - First;
@@ -268,7 +294,7 @@ end;
 
 procedure HandleCommand;
 var
-  Mask: QWord;
+  Mask: TProcessorMask;
   Options: TProcessOptions;
 begin
   if Length(Arguments) - First < 2 then

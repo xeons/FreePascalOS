@@ -50,7 +50,7 @@ procedure InitializeSchedulingGroup(out Group: TSchedulingGroup);
 procedure ChargeSchedulingGroup(Group: PSchedulingGroup; Elapsed, Now: QWord);
 { How many levels the group's threads lose now (Kernel.FairShare), with
   ProcessorCount processors running. }
-function SchedulingGroupPenalty(Group: PSchedulingGroup; Now: QWord; ProcessorCount: LongWord): LongWord;
+function SchedulingGroupPenalty(Group: PSchedulingGroup; Now: QWord; CapacityThousandths: QWord): LongWord;
 { The processors the group used lately, in thousandths. }
 function SchedulingGroupProcessorsUsed(Group: PSchedulingGroup; Now: QWord): QWord;
 
@@ -88,11 +88,11 @@ begin
   ReleaseSpinLock(Group^.Lock, PreviousLevel);
 end;
 
-function SchedulingGroupPenalty(Group: PSchedulingGroup; Now: QWord; ProcessorCount: LongWord): LongWord;
+function SchedulingGroupPenalty(Group: PSchedulingGroup; Now: QWord; CapacityThousandths: QWord): LongWord;
 begin
   if Group = nil then
     Exit(0);
-  Result := FairSharePenalty(SchedulingGroupProcessorsUsed(Group, Now), ProcessorCount);
+  Result := FairSharePenaltyForCapacity(SchedulingGroupProcessorsUsed(Group, Now), CapacityThousandths);
 end;
 
 end.

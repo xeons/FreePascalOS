@@ -109,6 +109,7 @@ uses
   Kernel.PriorityLevel,
   Kernel.Processors,
   Kernel.ReadyQueues,
+  Kernel.ProcessorTopology,
   Kernel.Clock,
   Kernel.Arch.IdleStates,
   Kernel.BroadcastTimer,
@@ -202,6 +203,12 @@ begin
   until AtomicLoad(TableSequence) = Sequence;
 end;
 
+const
+  { The longest stay an idle state is chosen for while an SMT sibling
+    runs: enough for the light states (C1E and the like), short of the
+    deep ones. }
+  SiblingBusyStayNanoseconds = QWord(100) * 1000;
+
 procedure IdleProcessor;
 var
   Processor: PProcessor;
@@ -239,6 +246,15 @@ begin
     them, and the timer left at its longest (idlebroadcast=force) would
     take the interrupt back, again on each wake. }
   TimerMayStop := not BroadcastOff and (Due > Now) and BroadcastIsAvailable(Processor);
+  { An SMT sibling of this processor runs: the core cannot go deeper
+    than its busiest thread, so a deep state would only cost its exit
+    and the broadcast timer's help. The lightest state past the halt. }
+  if not CoreSiblingsIdle(Processor^.Index) then
+  begin
+    TimerMayStop := False;
+    if Expected > SiblingBusyStayNanoseconds then
+      Expected := SiblingBusyStayNanoseconds;
+  end;
   Chosen := TakeState(Expected, TimerMayStop, State);
   Inc(Processor^.IdleStateEntries[Chosen]);
   StopsTimer := TimerMayStop and (ForceBroadcast or ((State.Flags and IdleStateStopsTimer) <> 0));

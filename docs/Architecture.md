@@ -876,21 +876,36 @@ Rules that follow from this:
 - 32 priorities. Every processor has a run queue per priority
   (`Kernel.ReadyQueues`); the idle thread (priority 0) runs only when
   nothing else is ready and is never queued.
-- A thread that becomes ready goes to the processor it last ran on if that
-  one is idle (its data may still be cached there), else to an idle
-  processor, else to the one running the least important thread if that
-  is less important, else back to its last processor; that processor is
+- A thread that becomes ready goes to the idle processor it may use that
+  the processors' layout makes best (`Kernel.PlacementPolicy`, see
+  "Processor layout"): the kind of core it wants on a hybrid processor,
+  then a wholly idle core over an idle SMT sibling of a busy core, then
+  the processor it last ran on (more so while cache hot: it ran there
+  within `CacheHotNanoseconds`, 1 ms), then one sharing the level 2 or
+  level 3 cache or the memory node with that one. A processor just
+  given a thread is not idle for the next (its queue holds one) until
+  it runs it. With none idle, the thread goes to the processor running
+  the least important thread if that is less important (among equals
+  the best placed), else back to its last processor; that processor is
   sent its dispatch interrupt if the thread should run there now. A
   processor choosing its next thread takes from another processor's
-  queues a more important thread than its own best, or, with its own
-  queues empty, any thread - so no processor idles or runs something
-  less important while a thread it may run waits elsewhere.
-- **Affinity.** A thread's `AffinityMask` (bit N: processor N) limits
-  where it is queued and run; `SetThreadAffinity` moves a thread that is
-  queued or running where it may no longer be. A process has a mask in
-  its credentials, inherited by the processes it starts and applied to
-  all its threads (`CallGetAffinity`, `CallSetAffinity`; `taskset`, and
-  `nproc` counts only the processors it may use).
+  queues a more important thread than its own best (among equals from
+  the nearest processor), or, with its own queues empty, any thread -
+  so no processor idles or runs something less important while a
+  thread it may run waits elsewhere.
+- **Affinity.** A thread's `AffinityMask` (a `TProcessorSet`,
+  `Kernel.ProcessorSets`: one bit per processor, `MaximumProcessors`
+  256) limits where it is queued and run; `SetThreadAffinitySet` moves
+  a thread that is queued or running where it may no longer be
+  (`SetThreadAffinity` takes a QWord of the first 64 processors, every
+  bit meaning every processor). A process has a mask in its
+  credentials, inherited by the processes it starts and applied to all
+  its threads. Two tiers of system calls: `CallGetAffinity` and
+  `CallSetAffinity` pass a QWord (the first 63 processors; what older
+  programs use), `CallGetAffinitySet` (295) and `CallSetAffinitySet`
+  (296) a byte array as wide as the kernel's sets (`Sys.Processors`).
+  `taskset` takes masks and lists of any width, and `nproc` counts only
+  the processors the process may use.
 - Time slices of `QuantumTicks` clock ticks (100 Hz) rotate threads of
   equal priority. Timeouts and sleeps end when due, to well under a
   millisecond (see The clock and timers).
@@ -922,8 +937,8 @@ Rules that follow from this:
   affinity changed, or one it may run on is idle) - is in no queue
   until the next thread places it once the switch is over.
 - **Work stealing.** Taking a thread from another processor's queues
-  (more important than its own best, or any when its own are empty) is
-  done only if that queue's lock is free; when it was taken and might
+  (more important than its own best, or any when its own are empty; the
+  nearest first among equals) is done only if that queue's lock is free; when it was taken and might
   have held something, the processor remembers it, and its idle loop
   pulls the thread over (waiting for that lock, holding no other)
   instead of halting.
@@ -954,6 +969,75 @@ Rules that follow from this:
   old thread's (FXSAVE) and loads the new one's (FXRSTOR). The kernel
   itself uses no such registers (the build checks), so interrupts and
   system calls need not save them.
+
+### Processor layout
+
+`Kernel.ProcessorTopology` knows which processors share a package, a core
+(SMT siblings), a level 2 or level 3 cache and a memory node, and each
+one's kind of core and capacity on hybrid processors.
+
+- **Discovery.** Each processor describes itself as it starts
+  (`DescribeThisProcessor`, from `SecondaryProcessorEntry`; the boot
+  processor before the others start), with the hardware's own numbers
+  as keys (`Kernel.TopologyDefinitions`), which become small ids (0, 1,
+  ... in processor order) and per-processor sets of the processors
+  sharing each thing (`TProcessorPlace`: `CoreSiblings`,
+  `Level2Sharers`, `Level3Sharers`, `NodeMembers`). Written only as
+  processors arrive, read without locks.
+  - x86-64 (`Kernel.CpuidTopology`, pure, fed by CPUID on that
+    processor): the extended topology leaf 1Fh or 0Bh (the SMT level's
+    shift splits the x2APIC id into core and sibling, the last level's
+    gives the package); without it leaf 1 and leaf 4 (Intel) or
+    8000_0008h / 8000_001Eh (AMD). Caches from the deterministic cache
+    leaf (4 on Intel, 8000_001Dh on AMD with topology extensions): the
+    sharers of a level are the processors whose APIC ids agree above
+    the bits its sharing count needs. Hybrid core types from leaf 1Ah
+    (see "Hybrid processors").
+  - AArch64 (`Kernel.Arch.ProcessorTopology`): the MPIDR; with a device
+    tree, the `/cpus/cpu-map` (socket, cluster, core, thread nodes), the
+    caches the cpu node's `next-level-cache` chain leads to,
+    `capacity-dmips-mhz` and `numa-node-id`. ACPI's PPTT is not read
+    (machines booted through ACPI get the MPIDR's layout).
+  - Memory nodes (`Firmware.AcpiNuma`): the SRAT's processor (local
+    APIC and x2APIC) and memory affinity entries, proximity domains
+    numbered as they appear, and the SLIT's distances (10 within a
+    node, 20 assumed between nodes without one); one node without an
+    SRAT.
+- **Use.** Placement and stealing (see "Scheduling" and
+  `Kernel.PlacementPolicy`); fair share counts each core's first
+  hardware thread as a whole processor and each further sibling as half
+  (`EffectiveCapacityThousandths`, `FairSharePenaltyForCapacity`); an
+  idle processor whose SMT sibling runs takes only a light idle state
+  (no deep state the core cannot enter while its sibling runs, and no
+  broadcast timer for it).
+- **Seen from user mode.** `CallGetProcessorTopology` (297) gives a
+  `TAbiProcessorTopology` per processor (hardware id, package, core,
+  thread in core, node, level 2 and 3 groups and sizes, kind of core,
+  capacity, online), `CallGetNumaNodes` (298) a `TAbiNumaNode` per node
+  (processors, memory, distances), `CallListProcessorUsage` (299) every
+  processor's times (`TAbiSystemUsage` and `TAbiProcessorPower` keep
+  their 32 slots, `AbiRecordProcessorSlots`, so older programs read
+  them unchanged; `AbiMaximumProcessors` is now 256). `lscpu` prints
+  the summary, `lscpu -e` a line per processor, `lscpu -n` the nodes.
+- **Boot log.** `[topology] P packages, C cores, T threads, N memory
+  nodes (from ...)`, a hybrid line when there are core types, and a line
+  per processor (id, package, core, thread, node, caches, kind,
+  capacity).
+- **Tests.** `tools/SchedulerPolicyTest` decodes the CPUID tables of an
+  Alder Lake-P laptop processor (6 performance cores with SMT, 8
+  efficient cores in two clusters) and a Zen 3 desktop processor (two
+  core complexes with their own level 3) and checks the placement rules;
+  `scripts/test-topology.sh` (`make topology-test`, part of `make test`)
+  boots `-smp 16,sockets=2,cores=4,threads=2` with two `-numa` nodes 20
+  apart and checks the boot log's layout against the command line.
+- **Memory.** Page allocation does not yet prefer the running
+  processor's node: the physical page allocator (`Memory.PhysicalPages`)
+  has one free list for all memory. Node-local allocation needs a free
+  list per node (split by `NumaNodeOfAddress` as the frame database is
+  built), allocation from the running processor's node first with a
+  fallback in distance order, and the page cache and kernel heap taught
+  to pass a node; until then a NUMA machine works, with memory spread
+  as the firmware's map orders it.
 
 ### Priority boosts
 
@@ -1045,7 +1129,9 @@ processors, at most two, never below 1 (`DecayRunningThreadPriority`).
 Only threads of the variable class, only after a used up slice (a
 thread that waits goes back to its base, and wake boosts are kept),
 looked at again every slice: a busy process still gets every processor
-nobody else wants; it only stops crowding out the others. A program
+nobody else wants; it only stops crowding out the others. "The
+processors" here are their capacity: a core's first hardware thread
+counts whole, each further SMT sibling half (see "Processor layout"). A program
 spinning 16 threads on four processors then sits at 6 beside an
 ordinary program's thread at 8.
 

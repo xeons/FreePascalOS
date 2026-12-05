@@ -41,6 +41,7 @@ uses
   Runtime.LinkedList,
   Memory.KernelStacks,
   Kernel.Threads,
+  Kernel.ProcessorSets,
   Kernel.ProcessorTime,
   Kernel.Events,
   Objects.Manager,
@@ -155,7 +156,7 @@ type
 procedure VisitProcessThreads(Process: PProcess; Visit: TThreadVisitor; Context: Pointer);
 { Base moved by Offset, kept within the thread priorities. }
 function OffsetPriority(Base: LongWord; Offset: LongInt): LongWord;
-procedure SetProcessThreadAffinity(Process: PProcess; Mask: QWord);
+procedure SetProcessThreadAffinity(Process: PProcess; const Mask: TProcessorSet);
 { The processor time of Process: its threads', the ones that ended
   included. }
 procedure GetProcessTimes(Process: PProcess; out Times: TThreadTimes);
@@ -414,18 +415,20 @@ type
   TThreadChange = (ChangePriority, ChangeAffinity);
 
 { True if the thread has what the change would give it already. }
-function ThreadHasChange(Thread: PThread; Change: TThreadChange; Value: QWord): Boolean;
+function ThreadHasChange(Thread: PThread; Change: TThreadChange; Value: QWord;
+  const Mask: TProcessorSet): Boolean;
 begin
   if Change = ChangePriority then
     Result := Thread^.ControlBlock.BasePriority = OffsetPriority(LongWord(Value), Thread^.PriorityOffset)
   else
-    Result := Thread^.ControlBlock.AffinityMask = Value;
+    Result := ProcessorSetsEqual(Thread^.ControlBlock.AffinityMask, Mask);
 end;
 
 { Changes the priority or affinity of every thread of Process, a batch
   at a time: each pass collects threads that still need the change, so a
   process with more threads than a batch gets all of them changed. }
-procedure ChangeProcessThreads(Process: PProcess; Change: TThreadChange; Value: QWord);
+procedure ChangeProcessThreads(Process: PProcess; Change: TThreadChange; Value: QWord;
+  const Mask: TProcessorSet);
 const
   MaximumThreads = 64;
   MaximumPasses = 1024;
@@ -444,7 +447,7 @@ begin
     Entry := Process^.Threads.Next;
     while (Entry <> @Process^.Threads) and (Count < MaximumThreads) do
     begin
-      if not ThreadHasChange(ThreadFromProcessLink(Entry), Change, Value) then
+      if not ThreadHasChange(ThreadFromProcessLink(Entry), Change, Value, Mask) then
       begin
         Threads[Count] := ThreadFromProcessLink(Entry);
         ReferenceObject(Threads[Count]);
@@ -461,7 +464,7 @@ begin
         SetThreadPriority(@Threads[Index]^.ControlBlock,
           OffsetPriority(LongWord(Value), Threads[Index]^.PriorityOffset))
       else
-        SetThreadAffinity(@Threads[Index]^.ControlBlock, Value);
+        SetThreadAffinitySet(@Threads[Index]^.ControlBlock, Mask);
       DereferenceObject(Threads[Index]);
     end;
   end;
@@ -481,12 +484,12 @@ end;
 
 procedure SetProcessThreadPriorities(Process: PProcess; Priority: LongWord);
 begin
-  ChangeProcessThreads(Process, ChangePriority, Priority);
+  ChangeProcessThreads(Process, ChangePriority, Priority, EmptyProcessorSet);
 end;
 
-procedure SetProcessThreadAffinity(Process: PProcess; Mask: QWord);
+procedure SetProcessThreadAffinity(Process: PProcess; const Mask: TProcessorSet);
 begin
-  ChangeProcessThreads(Process, ChangeAffinity, Mask);
+  ChangeProcessThreads(Process, ChangeAffinity, 0, Mask);
 end;
 
 procedure ReapTerminatedThreads;

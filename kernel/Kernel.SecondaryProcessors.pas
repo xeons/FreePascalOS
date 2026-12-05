@@ -62,6 +62,7 @@ implementation
 
 uses
   Runtime.Text,
+  Kernel.ProcessorTopology,
   Runtime.Atomic,
   Memory.KernelHeap,
   Memory.KernelStacks,
@@ -99,6 +100,7 @@ begin
       HaltProcessor;
     end;
   InitializeThisSecondaryProcessor(Processor);
+  DescribeThisProcessor(Processor^.Index);
   InitializeProcessorTimers(Processor);
   StartSchedulingOnThisProcessor(Processor^.IdleThread);
   StartClockOnThisProcessor;

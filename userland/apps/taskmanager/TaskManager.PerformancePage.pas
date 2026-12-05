@@ -54,7 +54,7 @@ type
     FWindow: TControlWindow;
     FSampler: TUsageSampler;
     FAllProcessors: TUsageGraph;
-    FProcessors: array[0..AbiMaximumProcessors - 1] of TUsageGraph;
+    FProcessors: array[0..AbiRecordProcessorSlots - 1] of TUsageGraph;
     FProcessorCount: LongInt;
     FMemory: TUsageGraph;
     FNumbers: array of TNumberRow;

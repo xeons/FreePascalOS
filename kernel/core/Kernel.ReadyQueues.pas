@@ -32,12 +32,17 @@
 
   A thread that becomes ready is placed (ChooseProcessorFor) on
 
-    1. the processor it last ran on, if that one is idle (its data may
-       still be in that processor's cache),
-    2. else any idle processor it may run on, this one first,
-    3. else the processor running the least important thread, if that is
-       less important than this one,
-    4. else again the processor it last ran on.
+    1. the idle processor it may run on that the layout makes best
+       (Kernel.PlacementPolicy: the kind of core it wants, a wholly idle
+       core over an idle SMT sibling of a busy one, the processor it
+       last ran on - more so while cache hot - then one sharing a cache
+       or memory node with that one),
+    2. else the processor running the least important thread, if that is
+       less important than this one (among equals the best placed),
+    3. else again the processor it last ran on.
+
+  A steal looks at the most important queued thread first, and among
+  equals at the nearest processor.
 
   This reads the other processors' running priorities without their
   locks (RunningPriority, kept by the scheduler for this): a hint that
@@ -66,6 +71,7 @@ interface
 
 uses
   Kernel.PriorityLevel,
+  Kernel.ProcessorSets,
   Kernel.Threads,
   Kernel.Processors;
 
@@ -131,7 +137,16 @@ uses
   Runtime.Atomic,
   Kernel.SpinLock,
   Kernel.Clock,
-  Kernel.PriorityBoosts;
+  Kernel.PriorityBoosts,
+  Kernel.PlacementPolicy,
+  Kernel.ProcessorTopology;
+
+{ What kind of core Thread wants (Kernel.PlacementPolicy); refined by
+  its importance on hybrid processors. }
+function ThreadCorePreference(Thread: PThreadControlBlock): LongWord;
+begin
+  Result := CorePreferenceAny;
+end;
 
 type
   TReadyQueue = record
@@ -213,25 +228,14 @@ end;
 
 { --- Placement --------------------------------------------------------------- }
 
-function OnlineProcessorMask: QWord;
-var
-  Index: LongWord;
-  Processor: PProcessor;
-begin
-  Result := 0;
-  for Index := 0 to ProcessorTotal - 1 do
-  begin
-    Processor := ProcessorByIndex(Index);
-    if (Processor <> nil) and Processor^.IsOnline then
-      Result := Result or (QWord(1) shl Index);
-  end;
-end;
-
 function ThreadMayRunOn(Thread: PThreadControlBlock; Processor: PProcessor): Boolean;
+var
+  Online: TProcessorSet;
 begin
-  if (Thread^.AffinityMask and (QWord(1) shl Processor^.Index)) <> 0 then
+  if ProcessorSetHas(Thread^.AffinityMask, Processor^.Index) then
     Exit(True);
-  Result := (Thread^.AffinityMask and OnlineProcessorMask) = 0;
+  Online := OnlineProcessorSet;
+  Result := not ProcessorSetsIntersect(Thread^.AffinityMask, Online);
 end;
 
 { Idle, with nothing queued for it yet: a processor that was just given
@@ -262,40 +266,100 @@ begin
   Result := nil;
 end;
 
-{ The usable processor running the least important thread, if that is
-  less important than Thread; else nil. }
-function FindLessImportantProcessor(Thread: PThreadControlBlock): PProcessor;
+{ What placement knows of Candidate for a thread that last ran on Last
+  (Kernel.PlacementPolicy). }
+function CandidateFor(Candidate, Last: PProcessor; LastIsHot: Boolean): TPlacementCandidate;
+var
+  LastPlace: PProcessorPlace;
+begin
+  Result.WholeCoreIdle := CoreSiblingsIdle(Candidate^.Index);
+  Result.IsLastProcessor := Candidate = Last;
+  Result.LastIsHot := LastIsHot;
+  Result.SharesLevel2WithLast := False;
+  Result.SharesLevel3WithLast := False;
+  Result.SharesNodeWithLast := False;
+  if Last <> nil then
+  begin
+    LastPlace := PlaceOf(Last^.Index);
+    Result.SharesLevel2WithLast := ProcessorSetHas(LastPlace^.Level2Sharers, Candidate^.Index);
+    Result.SharesLevel3WithLast := ProcessorSetHas(LastPlace^.Level3Sharers, Candidate^.Index);
+    Result.SharesNodeWithLast := ProcessorSetHas(LastPlace^.NodeMembers, Candidate^.Index);
+  end;
+  Result.CoreType := PlaceOf(Candidate^.Index)^.CoreType;
+end;
+
+{ The idle processor Thread may run on that placement likes best, or nil. }
+function BestIdleProcessorFor(Thread: PThreadControlBlock; Last: PProcessor; LastIsHot: Boolean): PProcessor;
 var
   Index: LongWord;
   Candidate: PProcessor;
+  Score, BestScore: LongInt;
+  Preference: LongWord;
 begin
   Result := nil;
+  BestScore := Low(LongInt);
+  Preference := ThreadCorePreference(Thread);
+  for Index := 0 to ProcessorTotal - 1 do
+  begin
+    Candidate := ProcessorByIndex(Index);
+    if not UsableProcessor(Thread, Candidate) or not IsIdle(Candidate) then
+      Continue;
+    Score := PlacementScore(CandidateFor(Candidate, Last, LastIsHot), Preference);
+    if Score > BestScore then
+    begin
+      BestScore := Score;
+      Result := Candidate;
+    end;
+  end;
+end;
+
+{ The usable processor running the least important thread, if that is
+  less important than Thread; else nil. Among equals, the last processor
+  while the thread is cache hot there, else the one nearest it. }
+function FindLessImportantProcessor(Thread: PThreadControlBlock; Last: PProcessor; LastIsHot: Boolean): PProcessor;
+var
+  Index: LongWord;
+  Candidate: PProcessor;
+  Priority, BestPriority: LongWord;
+  Score, BestScore: LongInt;
+  Preference: LongWord;
+begin
+  Result := nil;
+  BestPriority := 0;
+  BestScore := Low(LongInt);
+  Preference := ThreadCorePreference(Thread);
   for Index := 0 to ProcessorTotal - 1 do
   begin
     Candidate := ProcessorByIndex(Index);
     if not UsableProcessor(Thread, Candidate) then
       Continue;
-    if RunningPriorityOf(Candidate) >= Thread^.Priority then
+    Priority := RunningPriorityOf(Candidate);
+    if Priority >= Thread^.Priority then
       Continue;
-    if (Result = nil) or (RunningPriorityOf(Candidate) < RunningPriorityOf(Result)) then
+    if (Result <> nil) and (Priority > BestPriority) then
+      Continue;
+    Score := PlacementScore(CandidateFor(Candidate, Last, LastIsHot), Preference);
+    if (Result = nil) or (Priority < BestPriority) or (Score > BestScore) then
+    begin
       Result := Candidate;
+      BestPriority := Priority;
+      BestScore := Score;
+    end;
   end;
 end;
 
 function ChooseProcessorFor(Thread: PThreadControlBlock): PProcessor;
 var
   Last: PProcessor;
+  LastIsHot: Boolean;
   Index: LongWord;
 begin
   Last := ProcessorByIndex(Thread^.LastProcessorIndex);
-  if UsableProcessor(Thread, Last) and IsIdle(Last) then
-    Exit(Last);
-  if UsableProcessor(Thread, CurrentProcessor) and IsIdle(CurrentProcessor) then
-    Exit(CurrentProcessor);
-  Result := FindIdleProcessorFor(Thread, nil);
+  LastIsHot := ThreadIsCacheHot(Thread^.LastRanUntil, ClockNanoseconds);
+  Result := BestIdleProcessorFor(Thread, Last, LastIsHot);
   if Result <> nil then
     Exit;
-  Result := FindLessImportantProcessor(Thread);
+  Result := FindLessImportantProcessor(Thread, Last, LastIsHot);
   if Result <> nil then
     Exit;
   if UsableProcessor(Thread, Last) then
@@ -382,29 +446,48 @@ begin
   Result := nil;
 end;
 
+{ How far processor Other is from From, by what they share. }
+function DistanceBetween(From, Other: LongWord): LongWord;
+var
+  Place: PProcessorPlace;
+begin
+  Place := PlaceOf(From);
+  Result := StealDistance(ProcessorSetHas(Place^.CoreSiblings, Other),
+    ProcessorSetHas(Place^.Level2Sharers, Other), ProcessorSetHas(Place^.Level3Sharers, Other),
+    ProcessorSetHas(Place^.NodeMembers, Other));
+end;
+
 { The other processor whose queues look (without their locks) to hold
   the most important thread of at least Floor, skipping those in
   Tried; nil if none. }
-function MostPromisingVictim(Processor: PProcessor; Floor: Integer; Tried: QWord): PProcessor;
+function MostPromisingVictim(Processor: PProcessor; Floor: Integer; const Tried: TProcessorSet): PProcessor;
 var
   Index: LongWord;
   Highest: Integer;
   BestPriority: Integer;
   Mask: LongWord;
+  Distance: LongWord;
+  BestDistance: LongWord;
 begin
   Result := nil;
   BestPriority := Floor - 1;
+  BestDistance := High(LongWord);
   for Index := 0 to ProcessorTotal - 1 do
   begin
-    if (Index = Processor^.Index) or ((Tried and (QWord(1) shl Index)) <> 0) then
+    if (Index = Processor^.Index) or ProcessorSetHas(Tried, Index) then
       Continue;
     Mask := ReadyQueues[Index].PriorityMask;
     if Mask = 0 then
       Continue;
     Highest := HighestPriorityIn(Mask);
-    if Highest > BestPriority then
+    if Highest < BestPriority then
+      Continue;
+    { Among equals, the nearest (Kernel.PlacementPolicy). }
+    Distance := DistanceBetween(Processor^.Index, Index);
+    if (Highest > BestPriority) or (Distance < BestDistance) then
     begin
       BestPriority := Highest;
+      BestDistance := Distance;
       Result := ProcessorByIndex(Index);
     end;
   end;
@@ -415,19 +498,19 @@ end;
   others only tried); nil if none could be had. }
 function StealThreadFor(Processor: PProcessor; Floor: Integer): PThreadControlBlock;
 var
-  Tried: QWord;
+  Tried: TProcessorSet;
   Victim: PProcessor;
   VictimQueue: PReadyQueue;
 begin
   Result := nil;
-  Tried := 0;
+  Tried := EmptyProcessorSet;
   if Floor < LowestThreadPriority then
     Floor := LowestThreadPriority;
   repeat
     Victim := MostPromisingVictim(Processor, Floor, Tried);
     if Victim = nil then
       Exit;
-    Tried := Tried or (QWord(1) shl Victim^.Index);
+    IncludeProcessor(Tried, Victim^.Index);
     if not TryLockProcessor(Victim) then
     begin
       AtomicStore(QueueOf(Processor)^.StealRefused, 1);
@@ -468,19 +551,19 @@ end;
 
 function PullThreadForIdleProcessor(Processor: PProcessor): Boolean;
 var
-  Tried: QWord;
+  Tried: TProcessorSet;
   Victim: PProcessor;
   Thread: PThreadControlBlock;
 begin
   Result := False;
   if AtomicExchange(QueueOf(Processor)^.StealRefused, 0) = 0 then
     Exit;
-  Tried := 0;
+  Tried := EmptyProcessorSet;
   repeat
     Victim := MostPromisingVictim(Processor, LowestThreadPriority, Tried);
     if Victim = nil then
       Exit;
-    Tried := Tried or (QWord(1) shl Victim^.Index);
+    IncludeProcessor(Tried, Victim^.Index);
     { No other scheduling lock is held here, so this one may be waited
       for. }
     LockProcessor(Victim);

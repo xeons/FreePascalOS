@@ -84,6 +84,7 @@ uses
   Kernel.EventDescriptorSelfTest,
   Kernel.SynchronizationSelfTest,
   Kernel.SchedulerLatencySelfTest,
+  Kernel.ProcessorTopology,
   Kernel.PriorityInheritanceSelfTest,
   Kernel.ClockSelfTest,
   Kernel.BoundedRequestSelfTest,
@@ -373,7 +374,12 @@ begin
   StartClockWatchdog;
   { With the firmware's processor list read, the processors start before
     the drivers, so device interrupts can go to all of them. }
+  { The memory nodes, and where the boot processor sits; each of the
+    others describes itself as it starts (Kernel.ProcessorTopology). }
+  InitializeProcessorTopology;
+  DescribeThisProcessor(0);
   StartSecondaryProcessors(@RunIdleLoop);
+  WriteProcessorTopology;
   RunEarlyKernelSelfTests;
   InitializeBuses;
   LoadAcpiNamespaceOnLargeStack;

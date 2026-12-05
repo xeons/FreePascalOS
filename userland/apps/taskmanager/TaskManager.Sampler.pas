@@ -53,7 +53,7 @@ type
     FNewest: LongInt;
     FLooks: LongInt;
     FAllProcessors: TUsageHistory;
-    FEachProcessor: array[0..AbiMaximumProcessors - 1] of TUsageHistory;
+    FEachProcessor: array[0..AbiRecordProcessorSlots - 1] of TUsageHistory;
     FMemory: TUsageHistory;
     function GetProcess(Index: LongInt): PProcessDetails;
     function GetProcessCount: LongInt;
@@ -96,7 +96,7 @@ begin
   FillChar(FUsages, SizeOf(FUsages), 0);
   ClearHistory(FAllProcessors);
   ClearHistory(FMemory);
-  for Index := 0 to AbiMaximumProcessors - 1 do
+  for Index := 0 to AbiRecordProcessorSlots - 1 do
     ClearHistory(FEachProcessor[Index]);
 end;
 
@@ -123,7 +123,7 @@ var
   Index: LongInt;
 begin
   AddSample(FAllProcessors, AllProcessorsBusy);
-  for Index := 0 to AbiMaximumProcessors - 1 do
+  for Index := 0 to AbiRecordProcessorSlots - 1 do
     AddSample(FEachProcessor[Index], ProcessorBusyTenths(FUsages[1 - FNewest], FUsages[FNewest], Index));
   AddSample(FMemory, MemoryInUseTenths);
 end;

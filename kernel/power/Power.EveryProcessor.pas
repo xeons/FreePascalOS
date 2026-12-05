@@ -41,6 +41,7 @@ procedure RunOnEveryProcessor(Routine: TProcessorRoutine; Context: Pointer);
 implementation
 
 uses
+  Kernel.ProcessorSets,
   Kernel.Threads,
   Kernel.Processors,
   Kernel.Scheduler;
@@ -49,17 +50,17 @@ uses
   get there (it is not online). LastSet is the mask this unit set last;
   a different one found in its place was set by someone else, and
   becomes Wanted, the mask to leave at the end. }
-function MoveToProcessor(Thread: PThreadControlBlock; Index: LongWord; var LastSet, Wanted: QWord): Boolean;
+function MoveToProcessor(Thread: PThreadControlBlock; Index: LongWord; var LastSet, Wanted: TProcessorSet): Boolean;
 const
   MaximumYields = 1000;
 var
   Yields: Integer;
-  Replaced: QWord;
+  Replaced: TProcessorSet;
 begin
-  Replaced := ExchangeThreadAffinity(Thread, QWord(1) shl Index);
-  if Replaced <> LastSet then
+  Replaced := ExchangeThreadAffinitySet(Thread, ProcessorSetOf(Index));
+  if not ProcessorSetsEqual(Replaced, LastSet) then
     Wanted := Replaced;
-  LastSet := QWord(1) shl Index;
+  LastSet := ProcessorSetOf(Index);
   Yields := 0;
   while (CurrentProcessor^.Index <> Index) and (Yields < MaximumYields) do
   begin
@@ -72,8 +73,8 @@ end;
 procedure RunOnEveryProcessor(Routine: TProcessorRoutine; Context: Pointer);
 var
   Thread: PThreadControlBlock;
-  LastSet: QWord;
-  Wanted: QWord;
+  LastSet: TProcessorSet;
+  Wanted: TProcessorSet;
   Index: LongWord;
   Processor: PProcessor;
 begin
@@ -89,7 +90,7 @@ begin
     Inc(Index);
   end;
   { Set by someone else during the last routine: theirs stays. }
-  ReplaceThreadAffinity(Thread, LastSet, Wanted);
+  ReplaceThreadAffinitySet(Thread, LastSet, Wanted);
 end;
 
 end.

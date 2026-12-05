@@ -36,6 +36,7 @@ interface
 uses
   Runtime.LinkedList,
   Kernel.Arch.ContextSwitch,
+  Kernel.ProcessorSets,
   Kernel.SchedulingGroups;
 
 const
@@ -47,7 +48,8 @@ const
 
   ThreadNameLength = 32;
 
-  { An affinity mask that allows every processor. }
+  { A mask of the first 64 processors (SetThreadAffinity) that allows
+    every processor. }
   AllProcessors = High(QWord);
 
   { The floating point and SIMD register image (x86-64: FXSAVE's, 512
@@ -129,13 +131,15 @@ type
       nil for kernel threads. }
     SchedulingGroup: PSchedulingGroup;
 
-    { The processors the thread may run on, one bit per processor index;
-      AllProcessors for any (Kernel.ReadyQueues). }
-    AffinityMask: QWord;
+    { The processors the thread may run on (Kernel.ReadyQueues). }
+    AffinityMask: TProcessorSet;
     { Where it last ran (it prefers to go back there, its data may still
       be in that cache), and whose run queue it is in while ready. }
     LastProcessorIndex: LongWord;
     QueuedProcessorIndex: LongWord;
+    { When it last stopped running there (clock nanoseconds), for its
+      cache warmth (Kernel.PlacementPolicy). }
+    LastRanUntil: QWord;
 
     { Links the thread into a run queue, a wait queue, or the list of
       terminated threads. A thread is on at most one of these at a time. }

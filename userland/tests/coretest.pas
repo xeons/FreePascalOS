@@ -150,7 +150,7 @@ const
 
   { Commands run in order in WorkDirectory; later ones may rely on files
     made by earlier ones. }
-  CommandTests: array[0..472] of TCommandTest = (
+  CommandTests: array[0..473] of TCommandTest = (
     { --- the shell -------------------------------------------------- }
     (Command: 'echo hello world'; ExpectedOutput: 'hello world'#10; ExpectedStatus: 0),
     (Command: 'echo -n no line end'; ExpectedOutput: 'no line end'; ExpectedStatus: 0),
@@ -512,6 +512,10 @@ const
     (Command: 'dd if=/dev/disk4 bs=2048 skip=37 count=1 2>/dev/null | head -c 26; echo; dd if=/dev/disk4 bs=2048 skip=10 count=3 2>/dev/null | tail -c 2048 | head -c 26; echo; echo x | dd of=/dev/disk4 2>&1 | head -n 1'; ExpectedOutput: 'FreePascalOS CD block 0037'#10'FreePascalOS CD block 0012'#10'dd: error writing ''/dev/disk4'': Read-only file system'#10; ExpectedStatus: 0),
     (Command: 'echo x > /dev/full; echo $?; echo x 2>&1 > /dev/full | cat; seq 1000 | head -n 1; echo ok > /dev/null; echo $?'; ExpectedOutput: '1'#10'echo: write error: No space left on device'#10'1'#10'0'#10; ExpectedStatus: 0),
     (Command: 'taskset 1 nproc; taskset -c 0 sh -c nproc; sh -c ''taskset -pc 0 $$ | tail -n 1 | cut -d: -f2''; taskset 0x10000000 true 2>/dev/null; echo $?'; ExpectedOutput: '1'#10'1'#10' 0'#10'1'#10; ExpectedStatus: 0),
+    { The processors' layout (lscpu, CallGetProcessorTopology) on the
+      four-processor test machine, and an affinity list naming processors
+      past 64 (CallSetAffinitySet: only those online count). }
+    (Command: 'lscpu | grep -E "^(Processors|Memory nodes):" | tr -s " "; lscpu -e | wc -l; taskset -c 1-3,255 nproc; echo $?'; ExpectedOutput: 'Processors: 4'#10'Memory nodes: 1'#10'5'#10'3'#10'0'#10; ExpectedStatus: 0),
     (Command: 'rtltest > rt.log; echo $?; grep FAIL rt.log; tail -n 1 rt.log | cut -d " " -f 3-'; ExpectedOutput: '0'#10'passed, 0 failed'#10; ExpectedStatus: 0),
     { What the runtime gives programs from other systems: exact string
       comparisons, dynlibs, dos, masks. }

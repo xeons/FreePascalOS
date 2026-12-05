@@ -45,6 +45,7 @@ procedure RunTimerSelfTest;
 implementation
 
 uses
+  Kernel.ProcessorSets,
   Kernel.Arch.Cpu,
   Kernel.Clock,
   Kernel.Threads,
@@ -184,7 +185,7 @@ end;
 procedure CheckBootProcessorBroadcast;
 var
   Thread: PThreadControlBlock;
-  OldMask: QWord;
+  OldMask: TProcessorSet;
   Yields: Integer;
   Before: QWord;
   Start: QWord;
@@ -194,7 +195,7 @@ var
   WasForced: Boolean;
 begin
   Thread := CurrentThread;
-  OldMask := ExchangeThreadAffinity(Thread, 1);
+  OldMask := ExchangeThreadAffinitySet(Thread, ProcessorSetOf(0));
   Yields := 0;
   while (CurrentProcessor^.Index <> 0) and (Yields < MaximumMoveYields) do
   begin
@@ -215,7 +216,7 @@ begin
       Longest := Elapsed;
   end;
   SetForcedBroadcast(WasForced);
-  ExchangeThreadAffinity(Thread, OldMask);
+  ExchangeThreadAffinitySet(Thread, OldMask);
   Check(Longest <= SleepLength * NanosecondsPerMillisecond + LatenessLimitNanoseconds,
     'HPET broadcast: a sleep on the boot processor ended late (the HPET did not wake it)');
   Check(BroadcastWakeCount > Before, 'HPET broadcast: the boot processor was never woken by it');

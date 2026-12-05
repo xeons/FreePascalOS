@@ -63,6 +63,7 @@ uses
   Runtime.Memory,
   Abi.SystemCalls,
   Kernel.Threads,
+  Kernel.ProcessorSets,
   FileSystem.Security,
   Processes.Thread;
 
@@ -73,7 +74,7 @@ procedure GetRootCredentials(out Credentials: TProcessCredentials);
 begin
   FillMemory(@Credentials, SizeOf(Credentials), 0);
   Credentials.Umask := DefaultUmask;
-  Credentials.AffinityMask := AllProcessors;
+  Credentials.AffinityMask := FullProcessorSet;
 end;
 
 procedure InheritCredentials(Process: PProcess; out Credentials: TProcessCredentials);

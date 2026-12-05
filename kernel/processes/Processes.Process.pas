@@ -39,6 +39,7 @@ uses
   Kernel.Mutex,
   Kernel.Events,
   Kernel.ProcessorTime,
+  Kernel.ProcessorSets,
   Kernel.SchedulingGroups,
   Objects.Manager,
   Processes.AddressSpace,
@@ -73,9 +74,9 @@ type
     Umask: LongWord;
     { -20 .. 19; lower runs at a higher thread priority. }
     Nice: LongInt;
-    { The processors the process's threads may run on (bit N: the
-      processor with index N), inherited like the rest. }
-    AffinityMask: QWord;
+    { The processors the process's threads may run on, inherited like
+      the rest. }
+    AffinityMask: TProcessorSet;
   end;
 
   PProcess = ^TProcess;
@@ -334,7 +335,7 @@ begin
   InitializeListHead(Process^.RunningLink);
   { Root until told otherwise; user processes get their creator's. }
   Process^.Credentials.Umask := DefaultUmask;
-  Process^.Credentials.AffinityMask := AllProcessors;
+  Process^.Credentials.AffinityMask := FullProcessorSet;
   Process^.PriorityClass := PriorityClassNormal;
   InitializeSchedulingGroup(Process^.SchedulingGroup);
   Process^.StartTime := CurrentWallClockTime;

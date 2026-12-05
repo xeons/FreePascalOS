@@ -76,6 +76,7 @@ interface
 
 uses
   Kernel.PriorityLevel,
+  Kernel.ProcessorSets,
   Kernel.Processors,
   Kernel.Threads;
 
@@ -87,15 +88,17 @@ const
   time and see whether something else reschedules. }
 procedure SetTimeSliceTicksForTest(Ticks: LongInt);
 
-{ Limits Thread to the processors in Mask (bit N: the processor with
-  index N; AllProcessors for any). A thread running or queued where it
-  may no longer run moves at once. }
+{ Limits Thread to the processors in Mask (an empty set: any). A thread
+  running or queued where it may no longer run moves at once. }
+procedure SetThreadAffinitySet(Thread: PThreadControlBlock; const Mask: TProcessorSet);
+{ The same with a mask of the first 64 processors (bit N: the processor
+  with index N; AllProcessors for every processor). }
 procedure SetThreadAffinity(Thread: PThreadControlBlock; Mask: QWord);
-{ SetThreadAffinity only if Thread's mask is still Expected (nobody else
-  changed it meanwhile); False, and nothing changed, if it is not. }
-function ReplaceThreadAffinity(Thread: PThreadControlBlock; Expected, Mask: QWord): Boolean;
-{ SetThreadAffinity, returning the mask it replaced (in one step). }
-function ExchangeThreadAffinity(Thread: PThreadControlBlock; Mask: QWord): QWord;
+{ SetThreadAffinitySet only if Thread's mask is still Expected (nobody
+  else changed it meanwhile); False, and nothing changed, if it is not. }
+function ReplaceThreadAffinitySet(Thread: PThreadControlBlock; const Expected, Mask: TProcessorSet): Boolean;
+{ SetThreadAffinitySet, returning the mask it replaced (in one step). }
+function ExchangeThreadAffinitySet(Thread: PThreadControlBlock; const Mask: TProcessorSet): TProcessorSet;
 
 { Turns the currently executing boot code into the idle thread, described
   by IdleThread, and enables scheduling. }
@@ -234,6 +237,7 @@ uses
   Kernel.ProcessorTime,
   Kernel.PriorityBoosts,
   Kernel.PriorityInheritance,
+  Kernel.ProcessorTopology,
   Kernel.FairShare,
   Kernel.SchedulingGroups,
   Kernel.Arch.ProcessorBlock,
@@ -366,6 +370,8 @@ begin
   NextThread^.QuantumRemaining := SliceTicks;
   Processor^.RunningThread := NextThread;
   NextThread^.LastProcessorIndex := Processor^.Index;
+  { Cache warmth (Kernel.PlacementPolicy): until when it last ran. }
+  PreviousThread^.LastRanUntil := Processor^.RunningSince;
   { A full barrier (a locked instruction): the stores above are seen
     before NeedsClockTick is read below, as SetThreadNeedsClockTick
     stores the flag before it reads them. }
@@ -451,7 +457,7 @@ begin
     begin
       Now := ClockNanoseconds;
       ChargeRunningThreadLocked(Processor, Now);
-      Penalty := SchedulingGroupPenalty(Thread^.SchedulingGroup, Now, OnlineProcessorCount);
+      Penalty := SchedulingGroupPenalty(Thread^.SchedulingGroup, Now, EffectiveCapacityThousandths);
       Thread^.Priority := FairSharePriority(Thread^.BasePriority, Thread^.Priority, Penalty);
     end;
   end;
@@ -984,7 +990,7 @@ begin
 end;
 
 { Sets the mask with the dispatcher lock held. }
-procedure ApplyThreadAffinityLocked(Thread: PThreadControlBlock; Mask: QWord);
+procedure ApplyThreadAffinityLocked(Thread: PThreadControlBlock; const Mask: TProcessorSet);
 var
   Processor: PProcessor;
 begin
@@ -1009,41 +1015,47 @@ begin
   end;
 end;
 
-procedure SetThreadAffinity(Thread: PThreadControlBlock; Mask: QWord);
+{ An empty mask means every processor. }
+function UsableMask(const Mask: TProcessorSet): TProcessorSet;
+begin
+  if ProcessorSetIsEmpty(Mask) then
+    Result := FullProcessorSet
+  else
+    Result := Mask;
+end;
+
+procedure SetThreadAffinitySet(Thread: PThreadControlBlock; const Mask: TProcessorSet);
 var
   PreviousLevel: TPriorityLevel;
 begin
-  if Mask = 0 then
-    Mask := AllProcessors;
   PreviousLevel := AcquireDispatcherLock;
-  ApplyThreadAffinityLocked(Thread, Mask);
+  ApplyThreadAffinityLocked(Thread, UsableMask(Mask));
   ReleaseDispatcherLock(PreviousLevel);
 end;
 
-function ExchangeThreadAffinity(Thread: PThreadControlBlock; Mask: QWord): QWord;
+procedure SetThreadAffinity(Thread: PThreadControlBlock; Mask: QWord);
+begin
+  SetThreadAffinitySet(Thread, ProcessorSetFromBits(Mask));
+end;
+
+function ExchangeThreadAffinitySet(Thread: PThreadControlBlock; const Mask: TProcessorSet): TProcessorSet;
 var
   PreviousLevel: TPriorityLevel;
 begin
-  if Mask = 0 then
-    Mask := AllProcessors;
   PreviousLevel := AcquireDispatcherLock;
   Result := Thread^.AffinityMask;
-  ApplyThreadAffinityLocked(Thread, Mask);
+  ApplyThreadAffinityLocked(Thread, UsableMask(Mask));
   ReleaseDispatcherLock(PreviousLevel);
 end;
 
-function ReplaceThreadAffinity(Thread: PThreadControlBlock; Expected, Mask: QWord): Boolean;
+function ReplaceThreadAffinitySet(Thread: PThreadControlBlock; const Expected, Mask: TProcessorSet): Boolean;
 var
   PreviousLevel: TPriorityLevel;
 begin
-  if Expected = 0 then
-    Expected := AllProcessors;
-  if Mask = 0 then
-    Mask := AllProcessors;
   PreviousLevel := AcquireDispatcherLock;
-  Result := Thread^.AffinityMask = Expected;
+  Result := ProcessorSetsEqual(Thread^.AffinityMask, UsableMask(Expected));
   if Result then
-    ApplyThreadAffinityLocked(Thread, Mask);
+    ApplyThreadAffinityLocked(Thread, UsableMask(Mask));
   ReleaseDispatcherLock(PreviousLevel);
 end;
 
@@ -1222,8 +1234,9 @@ begin
   Thread^.SchedulingGroup := nil;
   Thread^.ReadySince := 0;
   Thread^.QuantumRemaining := QuantumTicks;
-  Thread^.AffinityMask := AllProcessors;
+  Thread^.AffinityMask := FullProcessorSet;
   Thread^.LastProcessorIndex := CurrentProcessorIndexOrZero;
+  Thread^.LastRanUntil := 0;
   Thread^.QueuedProcessorIndex := NotQueued;
   InitializeListHead(Thread^.SchedulerLink);
   InitializeListHead(Thread^.TimerLink);

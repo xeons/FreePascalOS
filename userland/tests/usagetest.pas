@@ -122,7 +122,7 @@ var
   Index: LongInt;
 begin
   Result := 0;
-  for Index := 0 to AbiMaximumProcessors - 1 do
+  for Index := 0 to AbiRecordProcessorSlots - 1 do
     Result := Result + Usage.Processors[Index].BusyNanoseconds;
 end;
 

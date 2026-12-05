@@ -83,7 +83,7 @@ end;
 
 function ProcessorBusyTenths(const Earlier, Later: TSystemUsage; Index: LongInt): LongWord;
 begin
-  if (Index < 0) or (Index >= AbiMaximumProcessors) or (Later.Processors[Index].Online = 0) then
+  if (Index < 0) or (Index >= AbiRecordProcessorSlots) or (Later.Processors[Index].Online = 0) then
     Exit(0);
   Result := BusyShareTenths(Earlier.Processors[Index].BusyNanoseconds, Earlier.Processors[Index].IdleNanoseconds,
     Later.Processors[Index].BusyNanoseconds, Later.Processors[Index].IdleNanoseconds);
@@ -101,7 +101,7 @@ begin
   EarlierIdle := 0;
   LaterBusy := 0;
   LaterIdle := 0;
-  for Index := 0 to AbiMaximumProcessors - 1 do
+  for Index := 0 to AbiRecordProcessorSlots - 1 do
     if (Later.Processors[Index].Online <> 0) and (Earlier.Processors[Index].Online <> 0) then
     begin
       EarlierBusy := EarlierBusy + Earlier.Processors[Index].BusyNanoseconds;
@@ -117,7 +117,7 @@ var
   Index: LongInt;
 begin
   Result := 0;
-  for Index := 0 to AbiMaximumProcessors - 1 do
+  for Index := 0 to AbiRecordProcessorSlots - 1 do
     if Usage.Processors[Index].Online <> 0 then
       Inc(Result);
 end;

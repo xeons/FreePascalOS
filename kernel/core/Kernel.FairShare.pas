@@ -68,6 +68,9 @@ function ProcessorsUsedThousandths(var Usage: TFairShareUsage; Now: QWord): QWor
 { The levels a group using UsedThousandths of ProcessorCount
   processors loses (0 within its allowance). }
 function FairSharePenalty(UsedThousandths: QWord; ProcessorCount: LongWord): LongWord;
+{ The same with the processors' capacity in thousandths, SMT siblings
+  counted at half (Kernel.ProcessorTopology.EffectiveCapacityThousandths). }
+function FairSharePenaltyForCapacity(UsedThousandths: QWord; CapacityThousandths: QWord): LongWord;
 { The priority of a thread of base Base that used up its slice, after
   the boost decay left it at Decayed (Kernel.PriorityBoosts), with the
   group's Penalty: a boost is kept, at the base the penalty applies. }
@@ -122,19 +125,26 @@ begin
 end;
 
 function FairSharePenalty(UsedThousandths: QWord; ProcessorCount: LongWord): LongWord;
+begin
+  if ProcessorCount = 0 then
+    ProcessorCount := 1;
+  Result := FairSharePenaltyForCapacity(UsedThousandths, QWord(ProcessorCount) * OneProcessor);
+end;
+
+function FairSharePenaltyForCapacity(UsedThousandths: QWord; CapacityThousandths: QWord): LongWord;
 var
   Allowance: QWord;
   Step: QWord;
   Over: QWord;
 begin
-  if ProcessorCount = 0 then
-    ProcessorCount := 1;
-  Allowance := QWord(ProcessorCount) * OneProcessor div 2;
+  if CapacityThousandths < OneProcessor then
+    CapacityThousandths := OneProcessor;
+  Allowance := CapacityThousandths div 2;
   if Allowance < OneProcessor then
     Allowance := OneProcessor;
   if UsedThousandths <= Allowance then
     Exit(0);
-  Step := QWord(ProcessorCount) * OneProcessor div 4;
+  Step := CapacityThousandths div 4;
   if Step < OneProcessor then
     Step := OneProcessor;
   Over := UsedThousandths - Allowance;

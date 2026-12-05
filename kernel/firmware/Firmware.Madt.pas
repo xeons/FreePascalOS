@@ -39,7 +39,7 @@ uses
 
 const
   MaximumIoApics = 8;
-  MaximumListedProcessors = 64;
+  MaximumListedProcessors = 256;
   MaximumRedistributorRegions = 8;
 
 type

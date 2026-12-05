@@ -289,7 +289,7 @@ KERNEL_LINKER_SCRIPT := kernel/link/$(ARCH).ld
 LOADER_EFI := $(BUILD_DIRECTORY)/$(EFI_BOOT_FILE)
 KERNEL_ELF := $(BUILD_DIRECTORY)/kernel.elf
 
-.PHONY: unicode-test runtime-text-test call-frame-info-test all loader kernel esp run debug test test-disk image font clean check-kernel imaging-controls-test icon-test apps-test paint-test aml-test region-tree-test mapped-file-test frame-run-test clock-page-test hpet-test mount-test scheduler-policy-test responsiveness-policy-test acpi-power-test sntp-test aslr-test acpi-device-test device-tree-test gem-descriptor-test serial-port-test hdmi-audio-test usb-descriptor-test nvme-queue-test acpi-table-test virtio-used-ring-test graphics-logic-test intel-gpu-test tcp-test drawing-test font-test text-test chart-test settings-test logging-test files-test browser-test controls-test date-controls-test shell-test suspend-stress amdgpu-logic-test \
+.PHONY: unicode-test runtime-text-test call-frame-info-test all loader kernel esp run debug test test-disk image font clean check-kernel imaging-controls-test icon-test apps-test paint-test aml-test region-tree-test mapped-file-test frame-run-test clock-page-test hpet-test mount-test scheduler-policy-test responsiveness-policy-test topology-test acpi-power-test sntp-test aslr-test acpi-device-test device-tree-test gem-descriptor-test serial-port-test hdmi-audio-test usb-descriptor-test nvme-queue-test acpi-table-test virtio-used-ring-test graphics-logic-test intel-gpu-test tcp-test drawing-test font-test text-test chart-test settings-test logging-test files-test browser-test controls-test date-controls-test shell-test suspend-stress amdgpu-logic-test \
 	crypto-test tls-test wget-test http-test ipv6-test network-protocol-test image-test compression-test archive-test decompression-test media-test video-test ssh-test netstat-test av1-test \
 	ports-test pkg-test quic-test css-test json-test wasm-test wasm-spec-test wasm-spec-test-3 svg-test xml-test xml-test-expectations web-test javascript-test test262 test262-expectations web-layout-test webrender web-load-test web-script-test webbrowse wpt web-ipc-test navigation-controls-test update-fonts
 
@@ -667,6 +667,7 @@ test: unicode-test runtime-text-test c-abi-check c-abi-layout-test c-header-exam
 	scripts/test-panic-trace.sh $(ARCH) $(ESP_DIRECTORY)
 	scripts/test-memory-pressure.sh $(ARCH) $(ESP_DIRECTORY) $(SYSTEM_DISK)
 	scripts/test-responsiveness.sh $(ARCH) $(ESP_DIRECTORY) $(SYSTEM_DISK)
+	scripts/test-topology.sh $(ESP_DIRECTORY)
 	scripts/test-input.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
 	scripts/test-interrupt-remapping.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
 	scripts/test-clock-sources.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
@@ -720,6 +721,13 @@ memory-pressure-test: esp $(SYSTEM_DISK)
 .PHONY: responsiveness-test
 responsiveness-test: esp $(SYSTEM_DISK)
 	scripts/test-responsiveness.sh $(ARCH) $(ESP_DIRECTORY) $(SYSTEM_DISK)
+
+# Two packages of four cores with two threads each in two memory nodes:
+# the processor layout the kernel finds must match QEMU's command line;
+# also run by make test.
+.PHONY: topology-test
+topology-test: esp
+	scripts/test-topology.sh $(ESP_DIRECTORY)
 
 # Panics on purpose (the testpanic kernel option) and checks the back
 # trace; also run by make test. Works for ARCH=arm64 too.
@@ -817,13 +825,16 @@ $(CACHE_POLICY_TEST): tools/CachePolicyTest/CachePolicyTest.pas kernel/io/Io.Blo
 cache-policy-test: $(CACHE_POLICY_TEST)
 	$(CACHE_POLICY_TEST)
 
-# The priority boost rules of the scheduler (Kernel.PriorityBoosts) on
-# the host.
+# The scheduler's rules on the host: priority boosts and inheritance
+# (Kernel.PriorityBoosts), processor sets, CPUID layouts of real
+# processors, placement and fair share by capacity.
 SCHEDULER_POLICY_TEST := build/tools/SchedulerPolicyTest
 
-$(SCHEDULER_POLICY_TEST): tools/SchedulerPolicyTest/SchedulerPolicyTest.pas kernel/core/Kernel.PriorityBoosts.pas
+$(SCHEDULER_POLICY_TEST): tools/SchedulerPolicyTest/SchedulerPolicyTest.pas tools/SchedulerPolicyTest/TopologyChecks.pas \
+		kernel/core/Kernel.PriorityBoosts.pas kernel/core/Kernel.ProcessorSets.pas kernel/core/Kernel.CpuidTopology.pas \
+		kernel/core/Kernel.TopologyDefinitions.pas kernel/core/Kernel.PlacementPolicy.pas kernel/core/Kernel.FairShare.pas
 	@mkdir -p build/tools/scheduler-policy-units
-	$(FPC) -O2 -Cr -Co -Fukernel/core -FEbuild/tools -FUbuild/tools/scheduler-policy-units $<
+	$(FPC) -O2 -Cr -Co -Fukernel/core -Futools/SchedulerPolicyTest -FEbuild/tools -FUbuild/tools/scheduler-policy-units $<
 
 scheduler-policy-test: $(SCHEDULER_POLICY_TEST)
 	$(SCHEDULER_POLICY_TEST)

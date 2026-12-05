@@ -37,6 +37,7 @@ procedure RunBroadcastSelfTest;
 implementation
 
 uses
+  Kernel.ProcessorSets,
   Kernel.Clock,
   Kernel.Threads,
   Kernel.Scheduler,
@@ -56,7 +57,7 @@ const
 procedure RunBroadcastSelfTest;
 var
   Thread: PThreadControlBlock;
-  OldMask: QWord;
+  OldMask: TProcessorSet;
   Target: LongWord;
   Yields: Integer;
   Before: QWord;
@@ -73,7 +74,7 @@ begin
   end;
   Target := ProcessorTotal - 1;
   Thread := CurrentThread;
-  OldMask := ExchangeThreadAffinity(Thread, QWord(1) shl Target);
+  OldMask := ExchangeThreadAffinitySet(Thread, ProcessorSetOf(Target));
   Yields := 0;
   while (CurrentProcessor^.Index <> Target) and (Yields < MaximumMoveYields) do
   begin
@@ -95,7 +96,7 @@ begin
       Longest := Elapsed;
   end;
   SetForcedBroadcast(WasForced);
-  ExchangeThreadAffinity(Thread, OldMask);
+  ExchangeThreadAffinitySet(Thread, OldMask);
   Check(Longest <= SleepLength * NanosecondsPerMillisecond + LatenessLimitNanoseconds,
     'broadcast timer: a sleep ended late (the boot processor did not wake its processor)');
   Check(BroadcastWakeCount - Before >= SleepCount, 'broadcast timer: the boot processor woke the processor too rarely');

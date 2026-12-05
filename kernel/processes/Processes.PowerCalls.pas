@@ -76,7 +76,7 @@ var
 begin
   Information.ProcessorCount := 0;
   Index := 0;
-  while (Index < ProcessorTotal) and (Index < AbiMaximumProcessors) do
+  while (Index < ProcessorTotal) and (Index < AbiRecordProcessorSlots) do
   begin
     Processor := ProcessorByIndex(Index);
     Usage := @Information.Processors[Index];

@@ -1328,8 +1328,29 @@ const
     the caller owns: handed to its most important waiter, or freed (0).
     ErrorNotPermitted if another thread of the process owns it. }
   CallUnlockAddress = 294;
+  { (ProcessId or 0, BufferAddress, ByteCount): the processors the
+    process may run on, as a set of AbiMaximumProcessors bits (bit N of
+    byte N div 8: processor N), limited to those online; fewer bytes
+    get the first processors, more are zeroed. Returns the size of the
+    kernel's sets in bytes. CallGetAffinity gives only the first 63. }
+  CallGetAffinitySet = 295;
+  { (ProcessId or 0, BufferAddress, ByteCount): sets it from such a
+    set (missing bytes count as zero). ErrorInvalidArgument if it
+    names no online processor. }
+  CallSetAffinitySet = 296;
+  { (BufferAddress, Capacity): the processors' layout, one
+    TAbiProcessorTopology each, as many as fit in Capacity records;
+    returns how many processors there are. }
+  CallGetProcessorTopology = 297;
+  { (BufferAddress, Capacity): the memory nodes (NUMA), one TAbiNumaNode
+    each; returns how many there are (1 on a machine without nodes). }
+  CallGetNumaNodes = 298;
+  { (BufferAddress, Capacity): every processor's times, one
+    TAbiProcessorUsage each (TAbiSystemUsage holds only the first
+    AbiRecordProcessorSlots); returns how many processors there are. }
+  CallListProcessorUsage = 299;
 
-  CallCount = 295;
+  CallCount = 300;
 
   { The word of a priority-inheriting lock (CallLockAddress): 0 when
     free, else the owner's thread id in the low 30 bits, with
@@ -2324,7 +2345,19 @@ const
   AbiTextCapacity = 64;
   AbiTerminalNameCapacity = 16;
   AbiCommandLineCapacity = 256;
-  AbiMaximumProcessors = 32;
+  { How many processors the kernel may run, and how many the fixed
+    records (TAbiSystemUsage, TAbiProcessorPower) describe: programs
+    built when the system ran at most 32 still read those; the rest
+    come from CallListProcessorUsage and CallGetProcessorTopology. }
+  AbiMaximumProcessors = 256;
+  AbiRecordProcessorSlots = 32;
+  AbiMaximumNumaNodes = 64;
+  { TAbiProcessorTopology.CoreType. }
+  ProcessorCoreTypeUnknown = 0;
+  ProcessorCoreTypePerformance = 1;
+  ProcessorCoreTypeEfficient = 2;
+  { TAbiProcessorTopology: not known. }
+  TopologyUnknown = $FFFFFFFF;
   MaximumArguments = 256;
 
 type
@@ -2423,6 +2456,7 @@ type
     Online: LongWord;
     Reserved: LongWord;
   end;
+  PAbiProcessorUsage = ^TAbiProcessorUsage;
 
   { What CallGetSystemUsage gives. Memory in bytes. }
   TAbiSystemUsage = record
@@ -2452,9 +2486,47 @@ type
     PageTableMemory: QWord;
     KernelImageMemory: QWord;
     DriverMemory: QWord;
-    Processors: array[0..AbiMaximumProcessors - 1] of TAbiProcessorUsage;
+    Processors: array[0..AbiRecordProcessorSlots - 1] of TAbiProcessorUsage;
   end;
   PAbiSystemUsage = ^TAbiSystemUsage;
+
+  { Where a processor sits (CallGetProcessorTopology). Ids are small
+    numbers the kernel gives (0, 1, ...), the same for processors that
+    share the thing; TopologyUnknown where the machine does not say. }
+  TAbiProcessorTopology = record
+    ProcessorIndex: LongWord;
+    { The interrupt controller's id (APIC id; MPIDR affinity on arm64). }
+    HardwareId: LongWord;
+    PackageId: LongWord;
+    { Unique across packages. }
+    CoreId: LongWord;
+    { Which hardware thread of its core (SMT sibling) it is. }
+    ThreadInCore: LongWord;
+    NumaNode: LongWord;
+    { The processors sharing its level 2 and level 3 caches. }
+    Level2Group: LongWord;
+    Level3Group: LongWord;
+    Level2KiB: LongWord;
+    Level3KiB: LongWord;
+    { ProcessorCoreType*. }
+    CoreType: LongWord;
+    { Its speed against the fastest processor, which has 1024. }
+    Capacity: LongWord;
+    { 1 if it runs. }
+    Online: LongWord;
+    { How many hardware threads its core has. }
+    ThreadsInCore: LongWord;
+  end;
+  PAbiProcessorTopology = ^TAbiProcessorTopology;
+
+  TAbiNumaNode = record
+    NodeId: LongWord;
+    ProcessorCount: LongWord;
+    MemoryBytes: QWord;
+    { The firmware's relative distance to each node (10: itself). }
+    Distances: array[0..AbiMaximumNumaNodes - 1] of Byte;
+  end;
+  PAbiNumaNode = ^TAbiNumaNode;
 
   TAbiProcessInformation = record
     ProcessId: QWord;
@@ -2754,7 +2826,7 @@ type
       "generic timer". }
     ClockSource: array[0..AbiIdleStateNameCapacity * 2 - 1] of Char;
     IdleStates: array[0..AbiIdleStateCapacity - 1] of TAbiIdleState;
-    Processors: array[0..AbiMaximumProcessors - 1] of TAbiProcessorPowerUsage;
+    Processors: array[0..AbiRecordProcessorSlots - 1] of TAbiProcessorPowerUsage;
   end;
   PAbiProcessorPower = ^TAbiProcessorPower;
 

@@ -46,13 +46,14 @@ interface
 
 uses
   Runtime.LinkedList,
+  Kernel.ProcessorSets,
   Kernel.SpinLock,
   Kernel.Threads,
   Kernel.Arch.DescriptorTables,
   Kernel.Arch.Suspend;
 
 const
-  MaximumProcessors = 32;
+  MaximumProcessors = Kernel.ProcessorSets.MaximumProcessors;
   { TProcessor.StartClaim. }
   ProcessorStartPending = 0;
   ProcessorStartJoined = 1;
@@ -189,6 +190,8 @@ function ProcessorBlocksAreReady: Boolean;
 { Processors that have been started (online or about to be). }
 function ProcessorTotal: LongWord;
 function OnlineProcessorCount: LongWord;
+{ The processors online now (a moment's copy). }
+function OnlineProcessorSet: TProcessorSet;
 { nil past the end. }
 function ProcessorByIndex(Index: LongWord): PProcessor;
 
@@ -206,6 +209,9 @@ var
   { Raised (AtomicStore) only once the new block is in the table. }
   ProcessorsStarted: PtrUInt = 0;
   ProcessorsOnline: Int64 = 0;
+  { Changed only as a processor comes online (word by word: a reader
+    may miss one coming online at that moment). }
+  OnlineProcessors: TProcessorSet;
   BlocksAreReady: Boolean = False;
 
 function InitializeBootProcessorBlock(ApicId: LongWord): PProcessor;
@@ -242,6 +248,7 @@ begin
     seen online. }
   FullMemoryBarrier;
   Processor^.IsOnline := True;
+  IncludeProcessor(OnlineProcessors, Processor^.Index);
   AtomicIncrement(ProcessorsOnline);
 end;
 
@@ -281,6 +288,11 @@ end;
 function OnlineProcessorCount: LongWord;
 begin
   Result := LongWord(AtomicFetchAndAdd(ProcessorsOnline, 0));
+end;
+
+function OnlineProcessorSet: TProcessorSet;
+begin
+  Result := OnlineProcessors;
 end;
 
 function ProcessorByIndex(Index: LongWord): PProcessor;
