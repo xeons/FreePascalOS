@@ -43,13 +43,15 @@
 
 {
   Forcewake (docs/Graphics.md, "GT: memory, engines, submission"): the
-  GT's power domains (render, the GT's common part; the media boxes
-  later) sleep in RC6 and their registers read as zeros then; the driver
-  holds them awake while it uses them. A domain is woken by setting the
-  kernel's bit in its masked request register and waiting for the same
-  bit in its acknowledgement register (50 ms at most; the old ack is
-  waited away first), and let sleep by clearing the request. Holds are
-  counted; the first wakes, the last lets sleep. Passive level.
+  GT's power domains (render, the GT's common part, each media box) sleep
+  in RC6 and their registers read as zeros then; the driver holds them
+  awake while it uses them. A domain is woken by setting the kernel's bit
+  in its masked request register and waiting for the same bit in its
+  acknowledgement register (50 ms at most; the old ack is waited away
+  first), and let sleep by clearing the request. Holds are counted per
+  domain; the first wakes, the last lets sleep. The media boxes' domains
+  are only touched when their engines are present (Gpu^.EngineMask).
+  Passive level.
 }
 unit Drivers.IntelForcewake;
 
@@ -60,10 +62,17 @@ interface
 uses
   Drivers.IntelGpuState;
 
-{ Wakes the render and GT domains (counted); False (logged) if one did
-  not acknowledge in time (the hold is not taken then). }
+{ Wakes Domains (counted); False (logged) if one did not acknowledge in
+  time (no hold is taken then). }
+function AcquireIntelForcewakeDomains(Gpu: PIntelGpu; Domains: TIntelForcewakeDomains): Boolean;
+procedure ReleaseIntelForcewakeDomains(Gpu: PIntelGpu; Domains: TIntelForcewakeDomains);
+{ Every domain present (render, GT and the media boxes the GT has). }
 function AcquireIntelForcewake(Gpu: PIntelGpu): Boolean;
 procedure ReleaseIntelForcewake(Gpu: PIntelGpu);
+{ The domains present on this GT. }
+function PresentIntelForcewakeDomains(Gpu: PIntelGpu): TIntelForcewakeDomains;
+{ The domains held awake now (for the log). }
+function HeldIntelForcewakeDomains(Gpu: PIntelGpu): TIntelForcewakeDomains;
 
 implementation
 
@@ -71,82 +80,138 @@ uses
   Kernel.Mutex,
   Debug.Output,
   Drivers.IntelRegisters,
+  Drivers.IntelGtIdentity,
   Drivers.IntelMmio;
 
 const
   AcknowledgeTimeoutMicroseconds = 50000;
 
 type
-  TForcewakeDomain = record
+  TForcewakeRegisters = record
     Name: PChar;
     Request: LongWord;
     Acknowledge: LongWord;
   end;
 
 const
-  Domains: array[0..1] of TForcewakeDomain = (
+  Registers: array[TIntelForcewakeDomain] of TForcewakeRegisters = (
     (Name: 'render'; Request: ForcewakeRenderRequest; Acknowledge: ForcewakeRenderAcknowledge),
-    (Name: 'GT'; Request: ForcewakeGtRequest; Acknowledge: ForcewakeGtAcknowledge));
+    (Name: 'GT'; Request: ForcewakeGtRequest; Acknowledge: ForcewakeGtAcknowledge),
+    (Name: 'vdbox0'; Request: ForcewakeVideoRequestBase; Acknowledge: ForcewakeVideoAcknowledgeBase),
+    (Name: 'vdbox2'; Request: ForcewakeVideoRequestBase + 2 * 4; Acknowledge: ForcewakeVideoAcknowledgeBase + 2 * 4),
+    (Name: 'vebox0'; Request: ForcewakeVideoEnhancementRequestBase;
+      Acknowledge: ForcewakeVideoEnhancementAcknowledgeBase));
 
-procedure LogTimeout(const Domain: TForcewakeDomain; What: PChar);
+procedure LogTimeout(Domain: TIntelForcewakeDomain; What: PChar; Gpu: PIntelGpu);
 begin
   DebugBeginMessage;
   DebugWriteTag('intel');
   DebugWrite('forcewake ');
-  DebugWrite(Domain.Name);
+  DebugWrite(Registers[Domain].Name);
   DebugWrite(': ');
-  DebugWriteLine(What);
+  DebugWrite(What);
+  DebugWrite(' (ack 0x');
+  DebugWriteHex(IntelRead32(Gpu^.Mmio, Registers[Domain].Acknowledge), 8);
+  DebugWriteLine(')');
   DebugEndMessage;
 end;
 
-function WakeDomain(Gpu: PIntelGpu; const Domain: TForcewakeDomain): Boolean;
+function WakeDomain(Gpu: PIntelGpu; Domain: TIntelForcewakeDomain): Boolean;
 begin
-  if not IntelSpinFor(Gpu^.Mmio, Domain.Acknowledge, ForcewakeKernel, 0, AcknowledgeTimeoutMicroseconds) then
-    LogTimeout(Domain, 'the previous acknowledgement did not clear');
-  IntelWrite32(Gpu^.Mmio, Domain.Request, MaskedBitEnable(ForcewakeKernel));
-  Result := IntelSpinFor(Gpu^.Mmio, Domain.Acknowledge, ForcewakeKernel, ForcewakeKernel,
+  if not IntelSpinFor(Gpu^.Mmio, Registers[Domain].Acknowledge, ForcewakeKernel, 0,
+     AcknowledgeTimeoutMicroseconds) then
+    LogTimeout(Domain, 'the previous acknowledgement did not clear', Gpu);
+  IntelWrite32(Gpu^.Mmio, Registers[Domain].Request, MaskedBitEnable(ForcewakeKernel));
+  Result := IntelSpinFor(Gpu^.Mmio, Registers[Domain].Acknowledge, ForcewakeKernel, ForcewakeKernel,
     AcknowledgeTimeoutMicroseconds);
   if not Result then
   begin
-    LogTimeout(Domain, 'no acknowledgement in 50 ms');
-    IntelWrite32(Gpu^.Mmio, Domain.Request, MaskedBitDisable(ForcewakeKernel));
+    LogTimeout(Domain, 'no acknowledgement in 50 ms', Gpu);
+    IntelWrite32(Gpu^.Mmio, Registers[Domain].Request, MaskedBitDisable(ForcewakeKernel));
   end;
+end;
+
+procedure SleepDomain(Gpu: PIntelGpu; Domain: TIntelForcewakeDomain);
+begin
+  IntelWrite32(Gpu^.Mmio, Registers[Domain].Request, MaskedBitDisable(ForcewakeKernel));
+end;
+
+function PresentIntelForcewakeDomains(Gpu: PIntelGpu): TIntelForcewakeDomains;
+begin
+  Result := [ForcewakeRender, ForcewakeGt];
+  if (Gpu^.EngineMask and IntelEngineVideo0) <> 0 then
+    Include(Result, ForcewakeVideo0);
+  if (Gpu^.EngineMask and IntelEngineVideo2) <> 0 then
+    Include(Result, ForcewakeVideo2);
+  if (Gpu^.EngineMask and IntelEngineVideoEnhancement0) <> 0 then
+    Include(Result, ForcewakeVideoEnhancement0);
+end;
+
+function HeldIntelForcewakeDomains(Gpu: PIntelGpu): TIntelForcewakeDomains;
+var
+  Domain: TIntelForcewakeDomain;
+begin
+  Result := [];
+  for Domain := Low(TIntelForcewakeDomain) to High(TIntelForcewakeDomain) do
+    if Gpu^.ForcewakeHolds[Domain] > 0 then
+      Include(Result, Domain);
+end;
+
+function AcquireIntelForcewakeDomains(Gpu: PIntelGpu; Domains: TIntelForcewakeDomains): Boolean;
+var
+  Domain: TIntelForcewakeDomain;
+  Undo: TIntelForcewakeDomain;
+begin
+  Result := True;
+  AcquireMutex(Gpu^.ForcewakeLock);
+  for Domain := Low(TIntelForcewakeDomain) to High(TIntelForcewakeDomain) do
+  begin
+    if not (Domain in Domains) then
+      Continue;
+    if (Gpu^.ForcewakeHolds[Domain] = 0) and not WakeDomain(Gpu, Domain) then
+    begin
+      { Undo the holds taken so far. }
+      for Undo := Low(TIntelForcewakeDomain) to High(TIntelForcewakeDomain) do
+      begin
+        if Undo = Domain then
+          Break;
+        if not (Undo in Domains) then
+          Continue;
+        Dec(Gpu^.ForcewakeHolds[Undo]);
+        if Gpu^.ForcewakeHolds[Undo] = 0 then
+          SleepDomain(Gpu, Undo);
+      end;
+      Result := False;
+      Break;
+    end;
+    Inc(Gpu^.ForcewakeHolds[Domain]);
+  end;
+  ReleaseMutex(Gpu^.ForcewakeLock);
+end;
+
+procedure ReleaseIntelForcewakeDomains(Gpu: PIntelGpu; Domains: TIntelForcewakeDomains);
+var
+  Domain: TIntelForcewakeDomain;
+begin
+  AcquireMutex(Gpu^.ForcewakeLock);
+  for Domain := Low(TIntelForcewakeDomain) to High(TIntelForcewakeDomain) do
+    if (Domain in Domains) and (Gpu^.ForcewakeHolds[Domain] > 0) then
+    begin
+      Dec(Gpu^.ForcewakeHolds[Domain]);
+      if Gpu^.ForcewakeHolds[Domain] = 0 then
+        SleepDomain(Gpu, Domain);
+    end;
+  ReleaseMutex(Gpu^.ForcewakeLock);
 end;
 
 function AcquireIntelForcewake(Gpu: PIntelGpu): Boolean;
-var
-  Index: LongInt;
-  Undo: LongInt;
 begin
-  AcquireMutex(Gpu^.ForcewakeLock);
-  Result := True;
-  if Gpu^.ForcewakeHolds = 0 then
-    for Index := Low(Domains) to High(Domains) do
-      if not WakeDomain(Gpu, Domains[Index]) then
-      begin
-        for Undo := Low(Domains) to Index - 1 do
-          IntelWrite32(Gpu^.Mmio, Domains[Undo].Request, MaskedBitDisable(ForcewakeKernel));
-        Result := False;
-        Break;
-      end;
-  if Result then
-    Inc(Gpu^.ForcewakeHolds);
-  ReleaseMutex(Gpu^.ForcewakeLock);
+  Result := AcquireIntelForcewakeDomains(Gpu, PresentIntelForcewakeDomains(Gpu));
 end;
 
 procedure ReleaseIntelForcewake(Gpu: PIntelGpu);
-var
-  Index: LongInt;
 begin
-  AcquireMutex(Gpu^.ForcewakeLock);
-  if Gpu^.ForcewakeHolds > 0 then
-  begin
-    Dec(Gpu^.ForcewakeHolds);
-    if Gpu^.ForcewakeHolds = 0 then
-      for Index := Low(Domains) to High(Domains) do
-        IntelWrite32(Gpu^.Mmio, Domains[Index].Request, MaskedBitDisable(ForcewakeKernel));
-  end;
-  ReleaseMutex(Gpu^.ForcewakeLock);
+  ReleaseIntelForcewakeDomains(Gpu, PresentIntelForcewakeDomains(Gpu));
 end;
 
 end.

@@ -78,6 +78,7 @@ uses
   Memory.KernelHeap,
   Debug.Output,
   Drivers.IntelGttEntries,
+  Drivers.IntelRingCommands,
   Drivers.IntelEngineRegisters,
   Drivers.IntelContextImage,
   Drivers.IntelGgttObjects;
@@ -127,6 +128,8 @@ begin
   State := PRegisterState(ContextRegisterState(Result));
   LayOutRegisterState(State^, Engine^.EngineClass, Engine^.Base);
   InitializeRegisterState(State^, Result^.Ring.Address, IntelRingBytes, Ppgtt^.Pml4, True);
+  if Engine^.EngineClass = IntelRenderClass then
+    SetRenderPowerClockState(State^);
 end;
 
 procedure ReferenceHardwareContext(Context: PIntelHardwareContext);

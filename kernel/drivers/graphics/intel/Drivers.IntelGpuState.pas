@@ -57,6 +57,12 @@ const
   MaximumIntelEngineMap = 8;
 
 type
+  { The GT's power domains forcewake holds awake (intel_uncore.c's
+    FW_DOMAIN_ID_*): render, the GT's common part, the media boxes. }
+  TIntelForcewakeDomain = (ForcewakeRender, ForcewakeGt, ForcewakeVideo0, ForcewakeVideo2,
+    ForcewakeVideoEnhancement0);
+  TIntelForcewakeDomains = set of TIntelForcewakeDomain;
+
   TIntelGgtt = record
     { The entries (BAR 0 + 8 MiB), one per 4 KiB of GPU addresses. }
     Entries: PQWord;
@@ -153,6 +159,7 @@ type
     GtAllowed: Boolean;
     DumpRegisters: Boolean;
     EnginesAllowed: Boolean;
+    SelfTestsAllowed: Boolean;
     { Interrupts: what the handler saw (atomic bit sets), for the
       deferred call; the pipe interrupts unmasked. }
     InterruptsConnected: Boolean;
@@ -177,7 +184,7 @@ type
     DmcLoaded: Boolean;
     { Forcewake holds (Drivers.IntelForcewake). }
     ForcewakeLock: TMutex;
-    ForcewakeHolds: LongInt;
+    ForcewakeHolds: array[TIntelForcewakeDomain] of LongInt;
     { The GT as its fuses describe it (Drivers.IntelGtIdentity). }
     GtIdentified: Boolean;
     Topology: TIntelGtTopology;

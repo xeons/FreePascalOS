@@ -79,6 +79,7 @@ const
   RingErrorMask = $B4;
   RingErrorStatus = $B8;
   RingResetControl = $D0;
+  RingCommandCacheControl = $C4;
   RingBatchAddress = $140;
   RingExeclistStatusLow = $234;
   RingExeclistStatusHigh = $238;
@@ -140,9 +141,20 @@ const
   MiFlushDwUseGtt = $4;
   MiInvalidateTlb = $40000;
   MiInvalidateBsd = $80;
+  MiStoreDwordImmediatePpgtt = ($20 shl 23) or 2;
   MiBatchBufferStartGen8 = ($31 shl 23) or 1;
   { Bit 8 of the batch start: the batch is in the PPGTT (non-secure). }
   MiBatchBufferPpgtt = $100;
+
+  { The blitter (Gen8 to Gen12 forms, intel_gpu_commands.h): a rectangle
+    filled with a colour, a rectangle copied; BR13 carries the depth, the
+    raster operation and the pitch. }
+  XyColorBlit = (2 shl 29) or ($50 shl 22);
+  XySourceCopyBlit = (2 shl 29) or ($53 shl 22);
+  BlitWriteRgba = (1 shl 21) or (1 shl 20);
+  BlitDepth32 = 3 shl 24;
+  BlitRopColorCopy = $F0 shl 16;
+  BlitRopSourceCopy = $CC shl 16;
 
   PipeControlCommand = (3 shl 29) or (3 shl 27) or (2 shl 24);
   { The second dword's flags. }
@@ -180,9 +192,21 @@ const
   ContextTimestamp = $23;
   ContextPdp0High = $31;
   ContextPdp0Low = $33;
+  { R_PWR_CLK_STATE (RPCS) in the render context: slices kept powered. }
+  ContextRenderPowerClockState = $43;
   { Gen12: RING_MI_MODE's pair, and the batch offset's. }
   ContextMiMode = $60;
   ContextBatchOffset = $70;
+
+  { RPCS (intel_sseu_make_rpcs): enabled, the slice count given (Gen11+
+    at bit 12); Gen12's single slice. }
+  RpcsEnable = LongWord(1) shl 31;
+  RpcsSliceCountEnable = 1 shl 18;
+  Gen11RpcsSliceCountShift = 12;
+  Gen12RenderPowerClockState = RpcsEnable or RpcsSliceCountEnable or (1 shl Gen11RpcsSliceCountShift);
+  { The image's end when it is laid out by the driver (set_offsets'
+    close): MI_BATCH_BUFFER_END with bit 0 (Gen11+). }
+  ContextImageEnd = MiBatchBufferEnd or 1;
 
   ContextControlRestoreInhibit = $1;
   ContextControlInhibitSyncSwitch = $8;

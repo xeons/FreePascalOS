@@ -40,6 +40,8 @@
                         after the takeover
     intel.gt=off        no GT: no render node
     intel.engines=off   the GT identified, its engines not started
+    intel.selftest=off  no blit and render batch self tests at boot (the
+                        store-dword test still gates each engine)
     intel.dmc=on        the display microcontroller's main program
                         loaded (off by default: only the display C
                         states, still off, need it)
@@ -146,6 +148,7 @@ begin
   Gpu^.DmcAllowed := OptionIsOn('intel.dmc', False);
   Gpu^.GtAllowed := OptionIsOn('intel.gt', True);
   Gpu^.EnginesAllowed := OptionIsOn('intel.engines', True);
+  Gpu^.SelfTestsAllowed := OptionIsOn('intel.selftest', True);
   Gpu^.DumpRegisters := OptionIsOn('intel.dump', False);
 end;
 

@@ -19,9 +19,11 @@
   drivers/gpu/drm/i915/gt/gen8_engine_cs.c and gen8_engine_cs.h
   (gen12_emit_flush_rcs, gen12_emit_flush_xcs, gen12_emit_aux_table_inv,
   gen8_emit_bb_start, gen12_emit_fini_breadcrumb_rcs/_xcs,
-  gen8_emit_wa_tail):
+  gen8_emit_wa_tail), the self tests' blits and writes follow
+  gt/intel_migrate.c (emit_clear, emit_copy) and gt/intel_gpu_commands.h:
 
   Copyright 2014 Intel Corporation
+  Copyright 2020 Intel Corporation
 
   Permission is hereby granted, free of charge, to any person obtaining a
   copy of this software and associated documentation files (the "Software"),
@@ -49,7 +51,9 @@
   AUX table's translations), the batch started in the context's PPGTT,
   the caches flushed and the job's sequence number written to the
   engine's status page through the GGTT, a user interrupt, and two
-  padding dwords so the tail always moves. Every sequence has a fixed
+  padding dwords so the tail always moves; and the boot self tests'
+  commands (a store through the PPGTT, a PIPE_CONTROL post-sync write, a
+  blitter fill and copy). Every sequence has a fixed
   size, so the ring's room is known before writing. Pure: tested on the
   host.
 }
@@ -86,6 +90,20 @@ procedure EmitBatchStart(var Writer: TRingWriter; Address: QWord);
 procedure EmitBreadcrumb(var Writer: TRingWriter; EngineClass: TIntelEngineClass; SeqnoAddress, Seqno: LongWord);
 { A dword stored at a GGTT address (the self test). }
 procedure EmitStoreDword(var Writer: TRingWriter; Address, Value: LongWord);
+{ MI_STORE_DATA_IMM of a dword at an address in the context's PPGTT. }
+procedure EmitStoreDwordPpgtt(var Writer: TRingWriter; Address: QWord; Value: LongWord);
+{ PIPE_CONTROL with a command-streamer stall and a post-sync write of
+  Value (a qword write, high half 0) at Address (8-aligned) in the PPGTT. }
+procedure EmitPipeControlWrite(var Writer: TRingWriter; Address: QWord; Value: LongWord);
+{ XY_COLOR_BLT: Width x Height pixels of 32 bits at Address (rows Pitch
+  bytes apart) set to Color. }
+procedure EmitColorBlit(var Writer: TRingWriter; Address: QWord; Pitch, Width, Height, Color: LongWord);
+{ XY_SRC_COPY_BLT: Width x Height pixels of 32 bits copied from Source to
+  Destination, both with rows Pitch bytes apart. }
+procedure EmitSourceCopyBlit(var Writer: TRingWriter; Destination, Source: QWord; Pitch, Width, Height: LongWord);
+{ MI_FLUSH_DW without a write: the blitter's and video engines' writes
+  made visible before the next command reads them. }
+procedure EmitFlush(var Writer: TRingWriter);
 
 implementation
 
@@ -219,6 +237,57 @@ begin
   EmitDword(Writer, Address);
   EmitDword(Writer, 0);
   EmitDword(Writer, Value);
+end;
+
+procedure EmitStoreDwordPpgtt(var Writer: TRingWriter; Address: QWord; Value: LongWord);
+begin
+  EmitDword(Writer, MiStoreDwordImmediatePpgtt);
+  EmitDword(Writer, LongWord(Address));
+  EmitDword(Writer, LongWord(Address shr 32));
+  EmitDword(Writer, Value);
+end;
+
+procedure EmitPipeControlWrite(var Writer: TRingWriter; Address: QWord; Value: LongWord);
+begin
+  EmitDword(Writer, PipeControlCommand or (6 - 2));
+  EmitDword(Writer, PipeControlCsStall or PipeControlQwordWrite);
+  EmitDword(Writer, LongWord(Address) and not LongWord(7));
+  EmitDword(Writer, LongWord(Address shr 32));
+  EmitDword(Writer, Value);
+  EmitDword(Writer, 0);
+end;
+
+procedure EmitColorBlit(var Writer: TRingWriter; Address: QWord; Pitch, Width, Height, Color: LongWord);
+begin
+  EmitDword(Writer, XyColorBlit or BlitWriteRgba or (7 - 2));
+  EmitDword(Writer, BlitDepth32 or BlitRopColorCopy or (Pitch and $FFFF));
+  EmitDword(Writer, 0);
+  EmitDword(Writer, (Height shl 16) or (Width and $FFFF));
+  EmitDword(Writer, LongWord(Address));
+  EmitDword(Writer, LongWord(Address shr 32));
+  EmitDword(Writer, Color);
+end;
+
+procedure EmitSourceCopyBlit(var Writer: TRingWriter; Destination, Source: QWord; Pitch, Width, Height: LongWord);
+begin
+  EmitDword(Writer, XySourceCopyBlit or BlitWriteRgba or (10 - 2));
+  EmitDword(Writer, BlitDepth32 or BlitRopSourceCopy or (Pitch and $FFFF));
+  EmitDword(Writer, 0);
+  EmitDword(Writer, (Height shl 16) or (Width and $FFFF));
+  EmitDword(Writer, LongWord(Destination));
+  EmitDword(Writer, LongWord(Destination shr 32));
+  EmitDword(Writer, 0);
+  EmitDword(Writer, Pitch and $FFFF);
+  EmitDword(Writer, LongWord(Source));
+  EmitDword(Writer, LongWord(Source shr 32));
+end;
+
+procedure EmitFlush(var Writer: TRingWriter);
+begin
+  EmitDword(Writer, MiFlushDw);
+  EmitDword(Writer, 0);
+  EmitDword(Writer, 0);
+  EmitDword(Writer, 0);
 end;
 
 end.

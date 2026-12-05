@@ -61,11 +61,10 @@ uses
   Drivers.IntelGgttObjects,
   Drivers.IntelHardwareContexts,
   Drivers.IntelSubmission,
+  Drivers.IntelSelfTests,
   Drivers.IntelWorkarounds;
 
 const
-  SelfTestValue = LongWord($C0FFEE01);
-  SelfTestWaitMilliseconds = 1000;
   GtThreadPriority = 12;
   BootLogFlushMilliseconds = 3000;
 
@@ -82,53 +81,23 @@ begin
   DebugEndMessage;
 end;
 
-{ The engine's self test: True if the value and the breadcrumb arrived. }
-function TestEngine(Gpu: PIntelGpu; Engine: PIntelEngine; Ppgtt: PIntelPpgtt): Boolean;
+{ The blit and render batch tests of the engines that passed their
+  store-dword test (reported, not gating). }
+procedure RunFurtherSelfTests(Gpu: PIntelGpu; Ppgtt: PIntelPpgtt);
 var
-  Commands: array[0..15] of LongWord;
-  Writer: TRingWriter;
-  Fence: PGraphicsFence;
-  Status: LongInt;
-  Started: QWord;
+  Engine: PIntelEngine;
 begin
-  Result := False;
-  Engine^.KernelContext := CreateHardwareContext(Gpu, Engine, Ppgtt);
-  if Engine^.KernelContext = nil then
-    Exit;
-  BeginRingWriter(Writer, @Commands[0], Length(Commands));
-  EmitStoreDword(Writer, Engine^.StatusPage.Address + StatusPageSelfTestOffset, SelfTestValue);
-  Started := ClockNanoseconds;
-  Fence := SubmitToIntelEngine(Gpu, Engine^.KernelContext, @Commands[0], Writer.Count);
-  if Fence = nil then
+  if not Gpu^.SelfTestsAllowed then
   begin
-    LogIntelEngineState(Gpu, Engine, 'the self test could not be submitted');
+    Log(nil, 'intel.selftest=off: no blit and render batch self tests');
     Exit;
   end;
-  Status := WaitForFence(Fence, ClockNanoseconds + QWord(SelfTestWaitMilliseconds) * 1000000, False);
-  if (Status <> ErrorNone) and (CompletedSeqno(Engine) = Engine^.Seqno) then
-  begin
-    { The breadcrumb is there but no interrupt came: say so, and retire
-      the job by hand. }
-    Log(Engine, 'the self test finished but its user interrupt never came');
-    HandleIntelEngineEvents(Gpu, LongWord(1) shl Engine^.InterruptBit);
-    Status := WaitForFence(Fence, ClockNanoseconds, False);
-  end;
-  DereferenceFence(Fence);
-  Result := (Status = ErrorNone) and
-    (GgttObjectAddress(Engine^.StatusPage)[StatusPageSelfTestOffset div 4] = SelfTestValue);
-  if not Result then
-  begin
-    LogIntelEngineState(Gpu, Engine, 'the self test did not finish in a second');
-    ResetIntelEngine(Gpu, Engine);
-    Exit;
-  end;
-  DebugBeginMessage;
-  DebugWriteTag('intel');
-  DebugWrite(Engine^.Name);
-  DebugWrite(': started with execlists, self test passed in ');
-  DebugWriteDecimal((ClockNanoseconds - Started) div 1000);
-  DebugWriteLine(' us');
-  DebugEndMessage;
+  Engine := @Gpu^.Engines[IntelEngineCopyIndex];
+  if Engine^.Started then
+    TestIntelBlit(Gpu, Engine, Ppgtt);
+  Engine := @Gpu^.Engines[IntelEngineRenderIndex];
+  if Engine^.Started then
+    TestIntelRenderBatch(Gpu, Engine, Ppgtt);
 end;
 
 procedure RunGtStart(Context: Pointer);
@@ -144,7 +113,10 @@ begin
     Log(nil, 'the GT would not wake: no engines');
     Exit;
   end;
+  CheckIntelGtFaults(Gpu, 'left by the firmware');
+  DescribeIntelEngines(Gpu);
   ApplyGtWorkarounds(Gpu);
+  ProgramPrivatePat(Gpu);
   ProgramMocs(Gpu);
   Ppgtt := CreatePpgtt;
   if Ppgtt = nil then
@@ -152,7 +124,6 @@ begin
     Log(nil, 'no memory for the kernel''s address space: no engines');
     Exit;
   end;
-  DescribeIntelEngines(Gpu);
   FlushBootLogFile(BootLogFlushMilliseconds);
   for Index := 0 to MaximumIntelEngines - 1 do
   begin
@@ -167,7 +138,17 @@ begin
     Engine := @Gpu^.Engines[Index];
     if not Engine^.Started then
       Continue;
-    if TestEngine(Gpu, Engine, Ppgtt) and StartIntelScheduler(Gpu, Engine) then
+    if not TestIntelEngineStoreDword(Gpu, Engine, Ppgtt) then
+      Engine^.Started := False;
+  end;
+  RunFurtherSelfTests(Gpu, Ppgtt);
+  FlushBootLogFile(BootLogFlushMilliseconds);
+  for Index := 0 to MaximumIntelEngines - 1 do
+  begin
+    Engine := @Gpu^.Engines[Index];
+    if not Engine^.Started then
+      Continue;
+    if StartIntelScheduler(Gpu, Engine) then
       Gpu^.GtStarted := True
     else
       Engine^.Started := False;

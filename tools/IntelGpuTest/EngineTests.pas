@@ -58,6 +58,57 @@ begin
   CheckNumber(State[ContextPdp0Low - 1], Base + $270, Name + ': PDP0_LDW');
 end;
 
+{ The self tests' commands against i915's encodings (intel_migrate.c's
+  emit_clear and emit_copy for Gen8-12, gen8_engine_cs.c's PIPE_CONTROL,
+  intel_gpu_commands.h's MI_STORE_DATA_IMM). }
+procedure RunSelfTestCommandTests;
+var
+  Buffer: array[0..63] of LongWord;
+  Writer: TRingWriter;
+  State: TRegisterState;
+begin
+  BeginRingWriter(Writer, @Buffer[0], Length(Buffer));
+  EmitColorBlit(Writer, QWord($100001000), 4096, 1024, 1, $5A17C0DE);
+  CheckNumber(Writer.Count, 7, 'XY_COLOR_BLT is 7 dwords');
+  CheckNumber(Buffer[0], $54300005, 'XY_COLOR_BLT_CMD | BLT_WRITE_RGBA | (7 - 2)');
+  CheckNumber(Buffer[1], $03F01000, 'BLT_DEPTH_32 | BLT_ROP_COLOR_COPY | pitch');
+  CheckNumber(Buffer[3], $00010400, 'the fill''s bottom right (1 row of 1024)');
+  CheckNumber(Buffer[4], $00001000, 'the fill''s low address');
+  CheckNumber(Buffer[5], $1, 'the fill''s high address');
+  CheckNumber(Buffer[6], $5A17C0DE, 'the fill''s colour');
+  BeginRingWriter(Writer, @Buffer[0], Length(Buffer));
+  EmitSourceCopyBlit(Writer, QWord($100003000), QWord($100001000), 4096, 1024, 1);
+  CheckNumber(Writer.Count, 10, 'XY_SRC_COPY_BLT is 10 dwords');
+  CheckNumber(Buffer[0], $54F00008, 'XY_SRC_COPY_BLT_CMD | BLT_WRITE_RGBA | (10 - 2)');
+  CheckNumber(Buffer[1], $03CC1000, 'BLT_DEPTH_32 | BLT_ROP_SRC_COPY | pitch');
+  CheckNumber(Buffer[4], $00003000, 'the copy''s destination');
+  CheckNumber(Buffer[7], 4096, 'the source''s pitch');
+  CheckNumber(Buffer[8], $00001000, 'the copy''s source');
+  CheckNumber(Buffer[9], $1, 'the source''s high address');
+  BeginRingWriter(Writer, @Buffer[0], Length(Buffer));
+  EmitPipeControlWrite(Writer, QWord($100000004), $B0A710AD);
+  CheckNumber(Buffer[0], $7A000004, 'GFX_OP_PIPE_CONTROL(6)');
+  CheckNumber(Buffer[1], $00104000, 'PIPE_CONTROL_CS_STALL | PIPE_CONTROL_QW_WRITE, PPGTT');
+  CheckNumber(Buffer[2], $00000000, 'the post-sync address qword aligned');
+  CheckNumber(Buffer[3], $1, 'the post-sync address''s high half');
+  CheckNumber(Buffer[4], $B0A710AD, 'the post-sync value');
+  BeginRingWriter(Writer, @Buffer[0], Length(Buffer));
+  EmitStoreDwordPpgtt(Writer, QWord($100000040), 7);
+  CheckNumber(Buffer[0], $10000002, 'MI_STORE_DATA_IMM | MI_MEM_VIRTUAL off (PPGTT), 4 dwords');
+  CheckNumber(Buffer[1], $40, 'the store''s address');
+  BeginRingWriter(Writer, @Buffer[0], Length(Buffer));
+  EmitFlush(Writer);
+  CheckNumber(Buffer[0], $13000001, 'MI_FLUSH_DW');
+  LayOutRegisterState(State, IntelRenderClass, RenderEngineBase);
+  CheckNumber(State[ContextRenderPowerClockState - 1], RenderEngineBase + $C8, 'R_PWR_CLK_STATE in the render image');
+  SetRenderPowerClockState(State);
+  CheckNumber(State[ContextRenderPowerClockState], $80041000, 'RPCS: enabled, one slice (intel_sseu_make_rpcs)');
+  CheckNumber(State[$B9], ContextImageEnd, 'the render image closed after its last LRI (set_offsets)');
+  CheckNumber(ContextImageEnd, $05000001, 'MI_BATCH_BUFFER_END | BIT(0)');
+  LayOutRegisterState(State, IntelCopyClass, CopyEngineBase);
+  CheckNumber(State[$34], ContextImageEnd, 'the copy image closed after its last LRI');
+end;
+
 procedure RunEngineTests;
 var
   State: TRegisterState;
@@ -120,6 +171,7 @@ begin
   BeginRingWriter(Writer, @Buffer[0], Length(Buffer));
   EmitContextWorkarounds(Writer, IntelCopyClass);
   CheckNumber(Writer.Count, 0, 'no context workarounds for the copy engine');
+  RunSelfTestCommandTests;
 end;
 
 end.

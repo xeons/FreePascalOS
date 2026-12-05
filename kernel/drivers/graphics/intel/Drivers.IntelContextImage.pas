@@ -78,6 +78,9 @@ procedure LayOutRegisterState(var State: TRegisterState; EngineClass: TIntelEngi
   address space's PML4, the stop bit cleared. }
 procedure InitializeRegisterState(var State: TRegisterState; RingAddress, RingBytes: LongWord; Pml4: QWord;
   RestoreInhibit: Boolean);
+{ The render context's power clock state (RPCS): Gen12's one slice kept
+  powered, as intel_sseu_make_rpcs asks. }
+procedure SetRenderPowerClockState(var State: TRegisterState);
 { The ring's head and tail for a submission. }
 procedure SetRingPointers(var State: TRegisterState; Head, Tail: LongWord);
 { The descriptor of a context whose state is at GGTT address
@@ -153,6 +156,9 @@ begin
       Dec(Count);
     end;
   end;
+  { Closed as set_offsets closes an image it lays out itself. }
+  if Position <= High(State) then
+    State[Position] := ContextImageEnd;
 end;
 
 procedure LayOutRegisterState(var State: TRegisterState; EngineClass: TIntelEngineClass; EngineBase: LongWord);
@@ -185,6 +191,11 @@ begin
   State[ContextPdp0High] := LongWord(Pml4 shr 32);
   State[ContextPdp0Low] := LongWord(Pml4);
   State[ContextMiMode + 1] := (State[ContextMiMode + 1] and not LongWord(StopRing)) or (StopRing shl 16);
+end;
+
+procedure SetRenderPowerClockState(var State: TRegisterState);
+begin
+  State[ContextRenderPowerClockState] := Gen12RenderPowerClockState;
 end;
 
 procedure SetRingPointers(var State: TRegisterState; Head, Tail: LongWord);

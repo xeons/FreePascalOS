@@ -154,6 +154,23 @@ const
   Gen6StolenReserved = $1082C0;
   Gen6DataStolenBase = $1080C0;
 
+  { The private PAT (GEN12_PAT_INDEX): the caching each PAT index of a
+    GTT entry means (tgl_setup_private_ppat). }
+  Gen12PatIndexBase = $4800;
+  Gen12PatIndexCount = 8;
+  Gen8PatUncached = 0;
+  Gen8PatWriteCombining = 1;
+  Gen8PatWriteThrough = 2;
+  Gen8PatWriteBack = 3;
+
+  { The GT's page faults (gen8_check_faults with Gen12's registers): the
+    fault register (valid in bit 0, the engine and source above), the
+    address in the two TLB data registers. }
+  Gen12RingFault = $CEC4;
+  RingFaultValid = $1;
+  Gen12FaultTlbData0 = $CEB8;
+  Gen12FaultTlbData1 = $CEBC;
+
   { The GT's identity and fuses (gt/intel_gt_regs.h). }
   Gen12GtGeometryDssEnable = $913C;
   Gen11EuDisable = $9134;

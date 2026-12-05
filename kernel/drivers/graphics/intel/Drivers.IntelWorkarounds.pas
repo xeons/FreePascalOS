@@ -19,11 +19,14 @@
   for Tiger Lake and Alder Lake-P, from drivers/gpu/drm/i915/gt/
   intel_workarounds.c (gen12_gt_workarounds_init, the Tiger Lake and
   Alder Lake-P entries of general_render_compute_wa_init,
-  gen12_ctx_workarounds_init, tgl_whitelist_build) and intel_mocs.c
+  gen12_ctx_workarounds_init, tgl_whitelist_build, wa_14011060649,
+  engine_fake_wa_init, add_render_compute_tuning_settings), intel_mocs.c
   (tgl_mocs_table, gen12_mocs_table, as __init_mocs_table and
-  init_l3cc_table expand them):
+  init_l3cc_table expand them) and intel_ggtt.c (tgl_setup_private_ppat):
 
   Copyright 2014-2018 Intel Corporation
+  Copyright 2015 Intel Corporation
+  Copyright 2020 Intel Corporation
 
   Permission is hereby granted, free of charge, to any person obtaining a
   copy of this software and associated documentation files (the "Software"),
@@ -65,8 +68,14 @@ uses
   Drivers.IntelGpuState,
   Drivers.IntelEngineTypes;
 
+{ The GT-wide workarounds (the engines described: the video boxes'
+  clock gating is among them). }
 procedure ApplyGtWorkarounds(Gpu: PIntelGpu);
 procedure ProgramMocs(Gpu: PIntelGpu);
+{ The private PAT: index 0 write-back, 1 write-combining, 2 write-through,
+  3 uncached, 4-7 write-back (what Drivers.IntelGttEntries' indices
+  mean). }
+procedure ProgramPrivatePat(Gpu: PIntelGpu);
 { The engine's workarounds and whitelist (after it started). }
 procedure ApplyEngineWorkarounds(Gpu: PIntelGpu; Engine: PIntelEngine);
 
@@ -74,6 +83,7 @@ implementation
 
 uses
   Drivers.IntelPlatforms,
+  Drivers.IntelGtIdentity,
   Drivers.IntelRegisters,
   Drivers.IntelMmio,
   Drivers.IntelEngineRegisters,
@@ -96,6 +106,17 @@ const
   Gen12FfTessellationDopGateDisable = 1 shl 19;
   Gen10SamplerMode = $E18C;
   EnableSmallPl = 1 shl 15;
+  Gen11IndirectStateBaseAddressOverride = 1 shl 0;
+  Gen8GArbControl = $B004;
+  Gen12BusHashControlBitExclude = 1 shl 7;
+  { RING_CMD_CCTL: the MOCS index the command streamer uses for its own
+    reads and writes (the uncached entry, 3, as table indices << 1). }
+  CommandCacheControlMocsMask = $3FFF;
+  UncachedMocsIndex = 3;
+  CommandCacheControlUncached = ((UncachedMocsIndex shl 1) shl 7) or (UncachedMocsIndex shl 1);
+  { The video boxes' clock gating (VDBOX_CGCTL3F10). }
+  VideoBoxClockGateControl = $3F10;
+  IecpUnitClockGateDisable = 1 shl 22;
   Gen9RowChicken4 = $E48C;
   Gen12DisableTdlPush = 1 shl 9;
   RingPsmiControl = $50;
@@ -155,10 +176,27 @@ end;
 
 procedure ApplyGtWorkarounds(Gpu: PIntelGpu);
 begin
+  { Wa_14011060649: the even video boxes' IECP clock gating off. }
+  if (Gpu^.EngineMask and IntelEngineVideo0) <> 0 then
+    SetBits(Gpu, Video0EngineBase + VideoBoxClockGateControl, IecpUnitClockGateDisable);
+  if (Gpu^.EngineMask and IntelEngineVideo2) <> 0 then
+    SetBits(Gpu, Video2EngineBase + VideoBoxClockGateControl, IecpUnitClockGateDisable);
   { Wa_14011059788 }
   SetBits(Gpu, Gen10DfrRatioEnableAndChicken, DfrDisable);
-  { Wa_14010096844-related: the render DOP clock gating off. }
+  { Wa_14015795083: the render DOP clock gating off (the firmware may
+    have locked the register: then it stays). }
   ClearBits(Gpu, Gen7MiscControl, Gen12DopClockGateRenderEnable);
+end;
+
+procedure ProgramPrivatePat(Gpu: PIntelGpu);
+const
+  Pat: array[0..Gen12PatIndexCount - 1] of LongWord = (Gen8PatWriteBack, Gen8PatWriteCombining,
+    Gen8PatWriteThrough, Gen8PatUncached, Gen8PatWriteBack, Gen8PatWriteBack, Gen8PatWriteBack, Gen8PatWriteBack);
+var
+  Index: LongInt;
+begin
+  for Index := 0 to Gen12PatIndexCount - 1 do
+    IntelWrite32(Gpu^.Mmio, Gen12PatIndexBase + LongWord(Index) * 4, Pat[Index]);
 end;
 
 procedure ProgramMocs(Gpu: PIntelGpu);
@@ -191,6 +229,9 @@ end;
 
 procedure ApplyEngineWorkarounds(Gpu: PIntelGpu; Engine: PIntelEngine);
 begin
+  { engine_fake_wa_init: the command streamer's own accesses uncached. }
+  IntelWrite32(Gpu^.Mmio, Engine^.Base + RingCommandCacheControl,
+    (CommandCacheControlMocsMask shl 16) or CommandCacheControlUncached);
   if Engine^.EngineClass <> IntelRenderClass then
   begin
     Whitelist(Gpu, Engine, [(Engine^.Base + RingContextTimestamp) or NonPrivilegedReadAccess]);
@@ -200,7 +241,11 @@ begin
   IntelWrite32(Gpu^.Mmio, Gen8RowChicken2, MaskedBitEnable(Gen12DisableEarlyRead or
     Gen12PushConstantDereferenceHoldDisable));
   SetBits(Gpu, Gen7FfThreadMode, Gen12FfTessellationDopGateDisable);
-  IntelWrite32(Gpu^.Mmio, Gen10SamplerMode, MaskedBitEnable(EnableSmallPl));
+  { Wa_1406941453; and border colours of bindless samplers relative to the
+    dynamic state base (BSpec 46052, Mesa relies on it). }
+  IntelWrite32(Gpu^.Mmio, Gen10SamplerMode, MaskedBitEnable(EnableSmallPl or Gen11IndirectStateBaseAddressOverride));
+  { The bus hash tuning of Gen12 (before 12.55). }
+  ClearBits(Gpu, Gen8GArbControl, Gen12BusHashControlBitExclude);
   IntelWrite32(Gpu^.Mmio, Gen9RowChicken4, MaskedBitEnable(Gen12DisableTdlPush));
   IntelWrite32(Gpu^.Mmio, RenderEngineBase + RingPsmiControl,
     MaskedBitEnable(Gen12WaitForEventPowerDownDisable or Gen8RcSemaphoreIdleMessageDisable));
