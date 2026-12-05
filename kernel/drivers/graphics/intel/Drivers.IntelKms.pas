@@ -72,6 +72,7 @@ uses
   Drivers.IntelDisplayReadout,
   Drivers.IntelInterrupts,
   Drivers.IntelPlanes,
+  Drivers.IntelModeset,
   Drivers.IntelCacheFlush;
 
 const
@@ -238,7 +239,10 @@ begin
   DebugEndMessage;
 end;
 
-function CheckPrimary(Gpu: PIntelGpu; Pipe: LongInt; const Plane: TKmsPlaneState): PChar;
+{ The primary plane must cover the CRTC's mode (CrtcMode: the commit's,
+  which may be a new one). }
+function CheckPrimary(Gpu: PIntelGpu; Pipe: LongInt; const CrtcMode: TDrmModeModeinfo;
+  const Plane: TKmsPlaneState): PChar;
 var
   Framebuffer: PKmsFramebuffer;
   Mode: ^TDrmModeModeinfo;
@@ -247,7 +251,9 @@ begin
   Framebuffer := PKmsFramebuffer(Plane.Framebuffer.Framebuffer);
   if Framebuffer = nil then
     Exit;
-  Mode := @Gpu^.Pipes[Pipe].Readout.Mode;
+  Mode := @CrtcMode;
+  if Mode^.Hdisplay = 0 then
+    Mode := @Gpu^.Pipes[Pipe].Readout.Mode;
   if (Plane.CrtcX <> 0) or (Plane.CrtcY <> 0) or (Plane.CrtcWidth <> Mode^.Hdisplay) or
      (Plane.CrtcHeight <> Mode^.Vdisplay) then
     Exit('the primary plane must cover the whole screen');
@@ -295,9 +301,9 @@ begin
     Crtc := @Commit^.State.Crtcs[IntelPipe^.Crtc];
     Reason := nil;
     if Crtc^.Active and not SameTimings(Crtc^.Mode, IntelPipe^.Readout.Mode) then
-      Reason := 'only the mode the firmware set can be shown (no modesetting yet)'
-    else
-      Reason := CheckPrimary(Gpu, Pipe, Commit^.State.Planes[IntelPipe^.PrimaryPlane]);
+      Reason := CheckIntelModeChange(Gpu, Pipe, Crtc^.Mode);
+    if Reason = nil then
+      Reason := CheckPrimary(Gpu, Pipe, Crtc^.Mode, Commit^.State.Planes[IntelPipe^.PrimaryPlane]);
     if (Reason = nil) and (IntelPipe^.CursorPlane >= 0) then
       Reason := CheckCursor(Commit^.State.Planes[IntelPipe^.CursorPlane]);
     if Reason <> nil then
@@ -395,6 +401,11 @@ begin
     if (IntelPipe^.Crtc < 0) or ((Commit^.Crtcs and (LongWord(1) shl IntelPipe^.Crtc)) = 0) then
       Continue;
     Active := Commit^.State.Crtcs[IntelPipe^.Crtc].Active;
+    { A new mode (checked: intel.modeset=on, the trained link fits). }
+    if Active and Commit^.State.Crtcs[IntelPipe^.Crtc].Changed and
+       not SameTimings(Commit^.State.Crtcs[IntelPipe^.Crtc].Mode, IntelPipe^.Readout.Mode) and
+       not ApplyIntelModeChange(Gpu, Pipe, Commit^.State.Crtcs[IntelPipe^.Crtc].Mode) then
+      Shown := False;
     if Commit^.State.Planes[IntelPipe^.PrimaryPlane].Changed or
        Commit^.State.Crtcs[IntelPipe^.Crtc].Changed then
       Shown := CommitPrimary(Gpu, Pipe, Active, Commit^.State.Planes[IntelPipe^.PrimaryPlane]) and Shown;

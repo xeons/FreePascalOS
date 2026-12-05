@@ -117,6 +117,7 @@ uses
   Drivers.IntelExeclists,
   Drivers.IntelGtStart,
   Drivers.IntelVmBindings,
+  Drivers.IntelModeset,
   Drivers.IntelDmc;
 
 const
@@ -429,6 +430,7 @@ begin
   FlushBootLogFile(BootLogFlushMilliseconds);
   Result := StartDisplayEmulation(@Gpu^.Graphics) > 0;
   DumpIntelDisplayRegisters(Gpu, 'after the first commit');
+  ProbeIntelOutputs(Gpu);
   if Gpu^.GtIdentified and Gpu^.EnginesAllowed then
     StartIntelGt(Gpu)
   else if Gpu^.GtIdentified then

@@ -39,6 +39,7 @@ uses
   ExeclistTests,
   BindingTests,
   PowerTests,
+  ModesetTests,
   DmcTests;
 
 begin
@@ -51,6 +52,7 @@ begin
   RunExeclistTests;
   RunBindingTests;
   RunPowerTests;
+  RunModesetTests;
   RunDmcTests;
   RunVbtTests;
   if Failures > 0 then
