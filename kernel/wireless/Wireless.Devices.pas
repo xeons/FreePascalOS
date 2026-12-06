@@ -363,8 +363,19 @@ var
   EthernetType: Word;
   PreviousLevel: TPriorityLevel;
 begin
-  if not Device^.DataOpen or not AddressesEqual(FrameAddress(Frame, 2)^, Device^.DataBssid) then
+  if not AddressesEqual(FrameAddress(Frame, 2)^, Device^.DataBssid) then
     Exit;
+  { The access point may send message 1 of the 4-way handshake right
+    behind its association response, before the thread has opened the
+    data path: EAPOL from it is queued behind the response all the same
+    (only unprotected; the path opens before anything is decrypted). }
+  if not Device^.DataOpen then
+  begin
+    if ((FrameFlags(Frame) and FrameFlagProtected) = 0) and
+      (DataEthernetType(Frame, Length, 0) = EthernetTypeEapol) then
+      QueueFrame(Device, Frame, Length, Info);
+    Exit;
+  end;
   if (Info.Flags and ReceiveDecryptFailed) <> 0 then
   begin
     AtomicIncrement(Device^.DecryptFailures);

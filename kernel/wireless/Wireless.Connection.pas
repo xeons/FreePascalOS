@@ -385,6 +385,9 @@ begin
   DebugWriteSignedDecimal(Entry^.SignalDbm);
   DebugWrite(' dBm');
   SayEnd;
+  { Data from this access point is looked for from now on (EAPOL may
+    come right behind the association response); the path opens then. }
+  SetDataPath(Device, False, False, Entry^.Bssid);
   if not Device^.Routines.Join(Device^.Context, Join) then
   begin
     FailConnect(Device, 0, WirelessFailedAuthentication, 'the driver could not join');

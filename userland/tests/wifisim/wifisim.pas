@@ -356,6 +356,7 @@ begin
   Status := ReadWord(Frame + 28);
   if Transaction = 1 then
   begin
+    ForgetStation(Point);
     BeginSae(Point.Sae);
     if Status = SaeStatusHashToElement then
     begin
@@ -545,7 +546,9 @@ begin
         0:
           if Point.Security <> ApWpa3 then
           begin
-            Point.SaeDone := False;
+            { A new authentication starts the station afresh: its old
+              keys go (a station that roamed away and comes back). }
+            ForgetStation(Point);
             SendAuthentication(Point, 0, 2, 0, nil, 0);
           end
           else

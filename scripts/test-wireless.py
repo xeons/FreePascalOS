@@ -264,7 +264,9 @@ check('the failures are on the Security channel', 'could not join' in output, ou
 join('RoamNet', 'roaming password', 77)
 status = shell('wifi status')
 check('RoamNet is joined on the stronger access point (channel 1)', 'channel 1 ' in status, status)
-shell('echo "signal 6 -88" > /tmp/wifisim.control')
+# The control file appears whole (a rename), so wifisim never reads it
+# half written.
+shell('echo "signal 6 -88" > /tmp/wifisim.next; mv /tmp/wifisim.next /tmp/wifisim.control')
 roamed, log = until('tail -n 8 /tmp/wifisim.log', 'ap 7: reassociated', 60)
 check('weak signal: the station roams to the other access point', roamed, log)
 handshake, log = until('tail -n 8 /tmp/wifisim.log', 'ap 7: 4-way handshake done', 30)
@@ -273,8 +275,8 @@ connected, status = until('wifi status', 'connected "RoamNet"', 30)
 check('connected after roaming, on channel 149', connected and 'channel 149' in status, status)
 ping = shell('ping -c 2 192.168.77.1', 30)
 check('the address is kept and the router answers', '2 received' in ping or ' 0% packet loss' in ping, ping)
-shell('echo "signal 6 -50" > /tmp/wifisim.control; echo "remove 7" > /tmp/wifisim.control2; '
-      'sleep 2; mv /tmp/wifisim.control2 /tmp/wifisim.control')
+shell('echo "signal 6 -50" > /tmp/wifisim.next; mv /tmp/wifisim.next /tmp/wifisim.control; '
+      'sleep 2; echo "remove 7" > /tmp/wifisim.next; mv /tmp/wifisim.next /tmp/wifisim.control')
 back, log = until('tail -n 8 /tmp/wifisim.log', 'ap 6: associated', 60)
 check('beacons lost: the station joins the remaining access point', back, log)
 connected, status = until('wifi status', 'connected "RoamNet"', 40)

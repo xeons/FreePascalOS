@@ -106,8 +106,8 @@ type
     { Networks whose stored password was refused: not joined by
       themselves until it changes. }
     FRefused: array of string;
-    procedure Succeeded;
     FCache: array of TPmksaEntry;
+    procedure Succeeded;
     procedure Say(const Text: string);
     procedure Fail(const Why: string; Security: Boolean);
     function ChooseNetwork(const Ssid: string; out Network: TAbiWirelessNetwork): Boolean;
@@ -663,6 +663,7 @@ begin
   end;
   BeginStationHandshake(FHandshake, Configuration);
   FPhase := StationHandshake;
+  Say(Format('associated with %s, the 4-way handshake begins (%s)', [BssidText(FBssid), KeyManagementName(FAkm)]));
 end;
 
 procedure TStation.InstallKey(Kind, Index, Cipher: LongWord; Key: PByte; Length: Integer; Sequence: PByte);
@@ -694,7 +695,10 @@ var
   Actions: THandshakeActions;
 begin
   if not (FPhase in [StationHandshake, StationConnected]) then
+  begin
+    Say(Format('EAPOL frame of %d bytes ignored (not in a handshake)', [Event.DataLength]));
     Exit;
+  end;
   HandleStationFrame(FHandshake, @Event.Data[0], Event.DataLength, Actions);
   if Actions.Failure <> '' then
   begin
@@ -743,6 +747,11 @@ var
 begin
   WasHandshake := FPhase = StationHandshake;
   if FPhase = StationIdle then
+    Exit;
+  { Joining another network ends the one before: that is ours, not a
+    loss of the new one. }
+  if (FPhase in [StationWaitingForScan, StationJoining, StationSae]) and
+    ((Event.Flags and WirelessDisconnectLocal) <> 0) then
     Exit;
   if FUserDisconnected then
   begin
