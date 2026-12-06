@@ -11832,6 +11832,403 @@ macb_main.c; **it has not run**: QEMU has no Pi 5.
   firmware left them (no RP1 clock driver), the PHY reset line (RP1 GPIO
   32) being released, and the interrupt moderation units.
 
+## Wireless
+
+Wi-Fi in four parts: drivers of wireless adapters (the Intel AX210
+family, the simulated radio), the kernel's 802.11 layer
+(`kernel/wireless`, units `Wireless.*`), the wireless service in user
+mode that holds the secrets and runs WPA2/WPA3/OWE (`/bin/wireless`,
+with libwireless), and the programs people use (`wifi`, the Control
+Panel's Wi-Fi tab, the taskbar's Wi-Fi icon).
+
+```
+  wifi   Control Panel (Network > Wi-Fi)   taskbar (Desktop.WirelessIndicator/Popup)
+        \______________ port "wireless" (Sys.WirelessService) ______________/
+  wireless service: profiles, choice of security, SAE, OWE, 4-way handshake   (libwireless: Wpa.*)
+  network service: DHCP on wlan0 like any interface                        wifisim (simulated APs)
+=========== CallWirelessRequest 319, CallReadWirelessEvent 320 (Abi.Wireless.inc) ===========
+  Wireless.Connection   join, authenticate, associate, port, deauth, beacon loss, roaming
+  Wireless.Scanning     channels by NVM and regulatory rules, probe elements, 6 GHz neighbours
+  Wireless.BssTable     access points heard, choice      Wireless.Regulatory (wireless-regdb)
+  Wireless.Devices      adapters = network adapters wlanN; data path 802.11 <-> Ethernet
+  Wireless.Elements / .Frames / .Definitions   (pure; host tested)
+  Wireless.Thread       management frames, EAPOL, timers under the wireless lock
+=========== Wireless.Adapters (the driver interface) ===========
+  Drivers.IntelWireless (AX210, AX211)          Drivers.SimulatedRadio (simradio)
+```
+
+### The 802.11 layer
+
+**Adapters** (`Wireless.Adapters`, `Wireless.Devices`). A driver calls
+`RegisterWirelessAdapter` with its routines - start and stop a scan,
+join an access point (tune, set the firmware's contexts up), associated
+(what the association settled: HT/VHT/HE, width, AID, QoS, MFP), port
+authorized, transmit a management frame, transmit a data frame (dispatch
+level, never waits), set and remove keys, the radio, power save, the
+link's signal and rates - and with its capabilities: the bands and
+channels its NVM allows (with passive/DFS flags), legacy rates, the HT,
+VHT, HE and 6 GHz capability elements, the ciphers, whether it scans
+6 GHz neighbours itself, scans while associated, reports beacon loss.
+It calls back with received frames (`WirelessFrameReceived`, saying
+whether the hardware decrypted them and left the IV/MIC), the scan's
+end, the radio switch, a lost connection and a firmware failure.
+Every adapter is also a network adapter (`NetworkAdapterKindWireless`,
+named `wlan0`, `wlan1`...; `InterfaceFlagWireless` in its interface
+record), so the stack - DHCP, IPv6, sockets - sees Ethernet: an
+Ethernet frame becomes a QoS data frame to the access point with an
+RFC 1042 SNAP header, and data frames from it (each subframe of an
+A-MSDU) become Ethernet frames, in the driver's deferred routine.
+Before the port is authorized only EAPOL passes (802.1X port control);
+the link (`LinkUp`) is the authorized port.
+
+**Locking and threads.** One mutex, the wireless lock, covers the
+connection state, the BSS tables and the drivers' routines (which may
+wait for firmware); the data path never takes it. Management frames and
+EAPOL frames are queued by the driver callback (64 per adapter) and
+handled by the `Wireless` thread (priority 13), which also runs each
+adapter's timers at least once a second. Lock order: wireless lock,
+then the network lock, then spin locks.
+
+**The BSS table** (`Wireless.BssTable`, 64 entries per adapter, 90 s
+lifetime) is filled from beacons and probe responses
+(`Wireless.Elements` reads SSID, rates, DS/HT/VHT/HE operation and the
+channel width, RSN (ciphers, AKMs, MFP bits, PMKID count, group
+management cipher), the RSN extension (SAE hash to element), WPA (only
+to refuse it), WMM, country, BSS load, OWE transition, and reduced
+neighbour reports, whose 6 GHz access points are kept to be probed). A
+hidden network's beacon keeps the name its probe response gave.
+EAPOL frames from the access point being joined are queued even before
+the data path opens (message 1 may come right behind the association
+response). Choosing (`SelectBss`): same SSID, the AKM asked for offered, the
+pairwise cipher, MFP when required; the best score wins - the signal,
+plus 6 dB on 5 GHz and 9 on 6 GHz while the signal is above -70 dBm,
+minus 40 for 30 s after an access point refused us.
+
+**Joining** (`Wireless.Connection`). `WirelessConnect` names the SSID,
+the AKM and ciphers, the authentication algorithm, MFP and the elements
+for the association request (the service's RSN element, RSN extension,
+OWE's DH element). The kernel chooses an access point (scanning first,
+by name for a hidden network), joins it through the driver,
+authenticates - open system itself; SAE by raising
+`WirelessEventAuthenticationNeeded` and carrying the service's commit
+and confirm frames (`WirelessSendAuthentication`, events
+`WirelessEventAuthenticationFrame`) until `WirelessFinishAuthentication`
+- and associates with its rates, HT/VHT/HE capabilities (as the access
+point has them and the driver does) and WMM. Each step waits 400 ms
+and is tried three times (SAE 10 s, the handshake 15 s).
+`WirelessEventAssociated` carries the request's, the response's and the
+access point's elements; an open network is connected at once, others
+when the service authorizes the port. A deauthentication or
+disassociation from the access point ends it (an unprotected one is
+ignored while MFP is in use); SA queries are answered.
+
+**Roaming.** While connected the signal is looked at every 3 s (the
+driver's link information, else beacons); below -70 dBm a background
+scan (at most every 20 s) looks for another access point of the same
+network and security, and one 8 dB stronger is moved to by
+reassociation (`WirelessEventRoaming`, then Associated: the service
+runs the handshake again, SAE included). When the beacons stop (3 s,
+or ten beacon intervals; the Intel firmware reports it itself) the best
+other access point heard in the last 30 s is joined, else the
+connection is lost (`WirelessDisconnectBeaconLoss`) and the service
+joins again later. The address is kept: the network service sees the
+link go down and up on the same network.
+
+**Scans** (`Wireless.Scanning`): the channels the adapter's NVM allows
+that the country does not forbid - active where the rules let the
+station probe, passive on DFS and NO-IR channels; on 6 GHz the preferred
+scanning channels (every fourth from 5) and the neighbours reduced
+neighbour reports named. `wifi.6ghz=off` (or `iwl.6ghz=off`) leaves
+6 GHz out. A scan that does not end in 15 s is stopped.
+
+**Regulatory** (`Wireless.Regulatory`). wireless-regdb's db.txt (ISC)
+is compiled by `scripts/make-regulatory-table.py` (`make
+regulatory-table`; the download is in ~/Downloads/sources/wireless-regdb)
+into `Wireless.RegulatoryRules.inc` - 183 countries, their 2.4/5/6 GHz
+rules with power, bandwidth and DFS/NO-IR/indoor flags - kept in the
+repository with the database's licence. The country in force is the
+user's (`wifi country XX`, kept by the wireless service), else the
+access point's country element while associated, else the world's
+("00": 2.4 GHz 1-11 active, the rest listen only). `WirelessGetRegulatory`
+gives the rules in force.
+
+**System calls.** `CallWirelessRequest` (319: operation, adapter,
+address, length, argument) lists adapters, status and networks
+(anyone), and for root starts scans, connects, carries SAE frames, sends
+EAPOL, sets keys, authorizes the port, disconnects, turns the radio on
+or off, sets the country and options, gives an event handle
+(`WirelessWatchEvents`), and drives the simulator.
+`CallReadWirelessEvent` (320) takes an adapter's next event
+(`TAbiWirelessEvent`: scan done, authentication needed and frames,
+associated, connect failed, disconnected, EAPOL, roaming, radio, link)
+waiting up to a timeout. Each adapter's queue holds 48 events (the
+oldest is dropped). Status changes also signal the network change
+watchers (`CallWatchNetworkChanges`), which the taskbar and Control
+Panel follow.
+
+### Intel Wi-Fi (AX210, AX211)
+
+`Drivers.IntelWireless` and the `IntelWireless.*` units
+(`kernel/drivers/network/wireless`) drive Intel's AX210 family, translated
+from Linux's iwlwifi (dual GPL-2.0/BSD-3-Clause; translated under
+BSD-3-Clause with Intel's notice in each unit; mac80211 was read only).
+Untested on hardware so far.
+
+| PCI ID (8086:) | Part | MAC | Firmware (`/lib/firmware/intel/iwlwifi/`) |
+|---|---|---|---|
+| 2725 | AX210 (discrete, PCIe) | Ty | `iwlwifi-ty-a0-gf-a0-NN.ucode`, `iwlwifi-ty-a0-gf-a0.pnvm` |
+| 51F0, 51F1, 54F0, 7A70, 7AF0, 7F70 | AX211 (CNVi in Alder Lake, Raptor Lake) | So | `iwlwifi-so-a0-gf-a0-NN.ucode` + `.pnvm` (GF radio), `iwlwifi-so-a0-hr-b0-NN.ucode` (HR radio) |
+
+The radio type comes from CSR_HW_RF_ID; the driver asks for API 89 (as
+Linux 7.3's iwlwifi) down to 77, then the PNVM. `make wifi-firmware`
+fetches the files of `scripts/wifi-firmware.list` from linux-firmware
+into ~/Downloads/sources/linux-firmware, and `make system-disk` (and so
+the USB image) puts them in /lib/firmware with their licence.
+
+- `IntelWireless.Models` (PCI IDs, names, SOC latency and LTR settings,
+  firmware names), `IntelWireless.FirmwareFile` (the TLV file: sections
+  and separators, IML, API and capability flags, command versions,
+  version string; the PNVM's section for the SKU, MAC and radio),
+  `IntelWireless.Commands` (command IDs and byte-exact encoders for the
+  versions firmware 89 lists: UMAC scan v17, PHY context v4, MAC config
+  v2, link config, station config, SCD queue config v3, SEC_KEY, TLC v4
+  ...), `IntelWireless.Nvm` (NVM_GET_INFO to the channels with their
+  flags, antennas, HT/VHT/HE/6 GHz capability elements) - pure, checked
+  by the host test, which also parses linux-firmware's own ucode and
+  pnvm files.
+- `IntelWireless.Transport`: prepare and reset the card, APM, the MAC
+  address from the fuses, 512 receive buffers of 4 KiB (transfer and
+  completion descriptors), the command queue of 256-byte TFDs with its
+  byte count table, data queues, the context info v2 with PRPH scratch,
+  PRPH info and IML, the kick and UREG_CPU_INIT_RUN, host commands with
+  their answers and notifications, MSI-X (else MSI) plus a 20 ms poll.
+- `IntelWireless.Operation`: ALIVE, PNVM, NVM, antenna and PHY setup,
+  BT coexistence, SOC latency, power table, the firmware's regulatory
+  domain (MCC), scan config; joining (PHY context, MAC, link, the access
+  point's station, management and data queues, session protection),
+  association (station, MAC, link updated, firmware rate scaling, beacon
+  filtering, power save unless `iwl.powersave=off`), keys by SEC_KEY,
+  radio off and on (the firmware stopped and started).
+- `IntelWireless.Receive`: received MPDUs (signal, channel, decryption
+  status), transmit status, scan complete, missed beacons (the driver
+  reports beacon loss itself), CT kill, the radio switch.
+- `IntelWireless.Errors`: on a firmware error or a firmware that never
+  comes alive, the CSR registers and the LMAC/UMAC error tables (named
+  fields, program counters) are written to the boot log between "send
+  these lines back" markers.
+- Options: `iwl.disable=1`, `iwl.6ghz=off` (or `wifi.6ghz=off`),
+  `iwl.ht=off`, `iwl.vht=off`, `iwl.he=off`, `iwl.powersave=off`.
+
+The adapter is registered (wlan0) as soon as it is found; the firmware
+is loaded once the volumes are mounted, brought up on a thread of its
+own, and the channels arrive with the NVM a few seconds later (scans
+fail until then; the wireless service tries again). Suspend to RAM
+stops the firmware; waking starts it again.
+
+Not done yet: the ACPI power tables (SAR WRDS/EWRD, WGDS, PPAG, DSM,
+TAS) are not sent - the firmware uses its defaults; the firmware's
+regulatory answer is logged but not handed to the 802.11 layer; one
+receive queue; no block-ack aggregation (ADDBA is not answered, so
+throughput is not aggregated); protected management frames are sent
+without BIP; 6 GHz scans pass the neighbours and preferred channels
+but not all of iwlwifi's 6 GHz parameters; no Wake-on-WLAN; the older
+MAC_CONTEXT/ADD_STA path (for firmware older than the MLD interface)
+is not written.
+
+### Wi-Fi on real hardware
+
+The first boots of the laptop (Intel AX211, 8086:51F0) and of the AX210
+machine (8086:2725):
+
+1. On the build machine: `make wifi-firmware` (once), then `make && make
+   userland && make esp system-disk && make usb-image`, and write
+   `build/amd64/usb.img` to a USB stick. Secure Boot off.
+2. Boot the stick. The serial console is not needed: the boot log is
+   `/var/log/boot-latest.log` on the stick (readable on another machine,
+   or in the Log Viewer).
+3. Expected lines (laptop; the AX210 shows `8086:2725`, `ty-a0-gf-a0`,
+   MAC type 0x042):
+
+   ```
+   [iwlwifi] 00:14.3 8086:51f0: Intel Wi-Fi 6E AX211 160MHz, hardware revision 0x..., (MAC type 0x037), radio 0x... (type 0x10d), subsystem ...
+   [iwlwifi] ... MAC address .., interrupts by MSI-X
+   [wireless] wlan0: Intel Wi-Fi 6E AX211 160MHz, address ...
+   [firmware] loaded /lib/firmware/intel/iwlwifi/iwlwifi-so-a0-gf-a0-89.ucode, 1737112 bytes
+   [iwlwifi] ... firmware 89.a67023b2.0 (API 89): ... sections, IML ... bytes, MLD API
+   [iwlwifi] ... firmware sent to the device (context info), waiting for ALIVE
+   [iwlwifi] ... firmware alive, status 0xcafe, ...
+   [iwlwifi] ... PNVM loaded, 2 chunks, ...
+   [iwlwifi] ... NVM version ..., antennas tx 3 rx 3, channels ...
+   [iwlwifi] ... regulatory domain from the firmware: "ZZ" (or a country)
+   [iwlwifi] ... ready: Intel Wi-Fi 6E AX211 160MHz, firmware 89.a67023b2.0
+   ```
+4. Log in, then `wifi adapters` (the bands and firmware), `wifi scan`,
+   `wifi connect "NETWORK"` (it asks for the password), `wifi status`,
+   `ifconfig wlan0`, `ping -c 3 9.9.9.9`. Try the taskbar's Wi-Fi icon
+   too. `wifi country XX` sets the country (6 GHz needs one that allows
+   it).
+5. Send back: `/var/log/boot-latest.log` (all `[iwlwifi]`, `[wireless]` and
+   `[firmware]` lines), `/var/log/wireless.log`, the output of the `wifi`
+   commands, and above all any `---- firmware error dump ----` block,
+   "firmware did not come alive" with what follows it, "no answer to
+   command G.CC", "the firmware refused ..." or "the scan request was
+   refused, status N". "no firmware found" means `make wifi-firmware`
+   was not run before `make system-disk`.
+6. If the machine hangs at the driver, boot with `iwl.disable=1` (the
+   boot menu's options) and send the log up to the last `[iwlwifi]`
+   line; `iwl.6ghz=off`, `iwl.he=off` and `iwl.powersave=off` take
+   pieces out one at a time.
+
+### The wireless service and libwireless
+
+`/bin/wireless` (`userland/system/wireless`, started by the service
+manager: `/etc/services/wireless.service`) is the supplicant, written
+for this system after wpa_supplicant's behaviour.
+
+- **Choosing the security** of a network from its access point and the
+  adapter: OWE where the AKM is 18; SAE (WPA3-Personal, MFP) where it
+  is offered and a password is known, also on WPA2/WPA3 transition
+  networks; PSK-SHA256, else PSK (WPA2-Personal); none for open
+  networks. TKIP, WEP and WPA version 1 are refused with a message;
+  802.1X (Enterprise) is reported as not supported yet.
+- **SAE** (`Wpa.Sae`, group 19): hash to element when the access point's
+  RSN extension offers it (status 126), else hunting and pecking (at
+  least 40 rounds whatever finds the element); commit, confirm, KCK,
+  PMK and PMKID; checked against IEEE 802.11-2020 Annex J.10 (the host
+  test). Parts derived from hostapd's `sae.c` (BSD).
+  A network's password is stored only once the join worked; a network
+  whose password was refused is not joined by itself again until the
+  user asks. The big number
+  arithmetic is not constant-time (a known limit).
+- **OWE** (`Wpa.Owe`, RFC 8110, group 19): our DH element in the
+  association request, the access point's from the response, PMK by
+  HKDF-SHA256.
+- **The 4-way and group handshakes** (`Wpa.Handshake`, `Wpa.EapolKeys`,
+  `Wpa.Keys`): the PTK by PRF-SHA1 (PSK) or KDF-SHA256 (PSK-SHA256, SAE,
+  OWE), MICs by HMAC-SHA1-128, AES-128-CMAC or HMAC-SHA256-128, the key
+  data unwrapped with the KEK (AES key wrap); message 3 must repeat the
+  ANonce and the RSN element of the beacon; GTK and IGTK installed with
+  their sequence numbers; group rekeys answered.
+- **PMKSA caching**: an SAE PMK is kept 12 hours per access point and
+  offered (open system, its PMKID in the RSN element); refused (status
+  53), SAE runs again.
+- **Stored networks**: `/etc/wireless/networks` (mode 600 in a 700
+  folder: the passwords), one line each - SSID and password in
+  hexadecimal, security, priority, flags (automatic, hidden) - and the
+  country. Known networks are joined by themselves after a scan
+  (highest priority, then strongest signal; hidden ones probed by
+  name), joined again after losing them (pauses of 2, 4, 6... s, six
+  times); a wrong password (an SAE confirm that does not match, a bad
+  MIC in message 3, an access point that keeps sending message 1 or
+  ends the handshake with reason 15) stops the retries.
+- **The log**: joins on the System channel; authentication failures
+  ("could not join "X": wrong password ...") on the Security channel.
+- **Its port** "wireless" (`Sys.WirelessService`): connect, disconnect,
+  scan, radio, status (with why the last attempt failed) and the profile
+  list for anyone at the machine; forgetting a network, changing a
+  profile and the country for root or an administrator's password.
+  Passwords never come back out.
+
+libwireless (`userland/lib/wireless`, `libwireless.so`) holds the
+`Wpa.*` units for both sides, so the simulated access points use the
+same code from the other end. libcryptography gained PBKDF2, AES key
+wrap, AES-CMAC and `ReduceModulo`.
+
+The network service treats `wlan0` like any interface: its section in
+`/etc/settings/Network.settings` (DHCP by default) applies when the
+link (the authorized port) comes up.
+
+### The simulated radio and wifisim
+
+With the boot option `simradio`, `Drivers.SimulatedRadio` registers a
+station adapter ("Simulated radio", 02:00:00:00:01:00, 2.4/5/6 GHz,
+HT/VHT/HE, SAE and MFP capable) and a medium shared with up to eight
+access points played by a user-mode program through the simulator
+requests (add, remove, transmit, keys, signal) and the simulator's
+event queue. The station hears an access point's beacons and probe
+responses while it scans that channel or is joined to it, its other
+frames when joined; its probe requests go to every access point on the
+channels scanned. The radio stands in for hardware crypto: once keys
+are installed a data frame passes only if the receiver holds the same
+key (pairwise, or the group key), so each side's handshake is checked
+against the other's on every frame.
+
+`wifisim` (`userland/tests/wifisim`) plays the access points:
+`wifisim "ssid=Home,security=wpa3,password=...,channel=36,signal=-55"
+...` with security open, owe, wpa2, wpa3 or transition, `hidden=1`,
+`h2e=0`, `subnet=N`. It sends beacons, answers probes (hidden ones only
+by name), open system and SAE authentication, association (checking the
+RSN element, answering OWE), runs the access point's side of the 4-way
+handshake with libwireless, gives the keys to the radio, and is a
+router for 192.168.N.0/24 (ARP, ping, DHCP handing out .100) - one
+router per SSID, so roaming keeps the address. Lines in
+`/tmp/wifisim.control` change it while it runs: `signal N DBM`, `remove
+N`, `deauth N`.
+
+### The programs
+
+- `wifi` (`userland/commands/networking/wifi.pas`): `status`,
+  `adapters`, `scan`, `list` (SSID, BSSID, signal with bars, security,
+  band, channel, standard), `connect SSID [PASSWORD] [--hidden] [--once]
+  [--no-auto] [--security ...]` (asks for the password when the network
+  needs one and none is stored, then follows the join), `disconnect`,
+  `forget`, `networks`, `country [XX]`, `radio on|off` (rfkill),
+  `regulatory`; `-i wlanN` chooses the adapter.
+- The Control Panel's Network page has a Wi-Fi tab
+  (`ControlPanel.WirelessTab`): the radio, the networks (signal,
+  security, band and channel), joining with a password and "Connect
+  automatically", disconnecting, forgetting, and the connection's
+  properties (access point, band, channel and width, standard, security,
+  link rate, signal, address).
+- The taskbar shows a Wi-Fi icon while there is an adapter
+  (`Desktop.WirelessIndicator`, notification icon 3): bars of signal, a
+  grey fan with dots while joining, crossed out with the radio off; its
+  tooltip names the network and the signal; a failed join is told in a
+  balloon. A click opens `Desktop.WirelessPopup`: the radio switch, the
+  networks (bars, name, "Secured, WPA3-Personal - 5 GHz", the joined one
+  first and marked Connected), a password box and "Connect
+  automatically" for the chosen network, Connect or Disconnect, and the
+  Control Panel's network settings. The pictures are drawn by the shell
+  (`Desktop.SmallPictures`; theme icons `status-wireless-*` replace them
+  when a theme has them).
+
+### Tests
+
+- `make wireless-test` (host, part of `make test`): PBKDF2 (802.11 J.4,
+  RFC 6070), AES key wrap (RFC 3394), AES-CMAC (RFC 4493), PRF-SHA1
+  (802.11 J.3), the 4-way handshake between libwireless's station and
+  access point for PSK, PSK-SHA256, SAE and OWE AKMs (IGTK too) and a
+  wrong password, SAE against IEEE 802.11-2020 Annex J.10 (commit, KCK,
+  PMK, PMKID, the H2E password element) and both sides agreeing (both
+  derivations, a wrong password failing the confirm), OWE, the kernel's
+  channels, elements of a beacon (RSN, RSNXE, HT, country, WMM, a
+  reduced neighbour report), data frames to and from Ethernet (A-MSDU),
+  the BSS table's choice and expiry, the regulatory table, and the Intel
+  driver's firmware files (below).
+- `scripts/test-wireless.py` (`make wireless-qemu-test`, part of `make
+  test`): boots with `simradio`, starts wifisim with eight access points
+  and drives everything with `wifi` on the serial console: the adapter,
+  a scan with the security of each network and the hidden one unnamed,
+  joining open, WPA2, WPA3 (H2E), transition (hunting and pecking), OWE
+  and hidden networks with an address by DHCP and a ping to the router,
+  wrong WPA2 and WPA3 passwords (and the Security channel), roaming on
+  signal (reassociation and a new handshake, the address kept) and on
+  beacon loss, the stored networks root only, forgetting, the radio off
+  and on. `WIRELESS_TEST_ONLY=SSID,...` limits the joins.
+- Screenshots: `docs/screenshots/plans/wifi.json` (`wifi-popup.png`,
+  `wifi-control-panel.png`: the pop-up and the Control Panel's Wi-Fi
+  tab on wifisim's networks, boot options `autologin=user simradio`).
+
+### Limits
+
+Not done (see TODO.md): WPA2/WPA3-Enterprise (802.1X/EAP: PEAP,
+EAP-TTLS, EAP-TLS with libtls), fast transition (802.11r), SAE groups
+other than 19, SAE-PK, anti-clogging tokens, WEP/TKIP (refused), the
+replay counters of received frames checked in software (left to the
+hardware), BIP checked in software, constant-time big number
+arithmetic for SAE, several adapters at once in the taskbar and Control
+Panel (the first is shown), Wi-Fi Direct, access point mode.
+
 ## File systems
 
 The VFS (`kernel/filesystems`) has three parts:
