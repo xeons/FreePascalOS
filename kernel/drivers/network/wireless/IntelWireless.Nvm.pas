@@ -99,6 +99,8 @@ type
     NoHe: Boolean;
     { Not the NVM's: iwl.aggregation=off refuses block-ack sessions. }
     NoAggregation: Boolean;
+    { iwl.platform=off: the ACPI power tables are not sent. }
+    NoPlatformTables: Boolean;
   end;
 
 { Parses the response (Length bytes after the command header) into

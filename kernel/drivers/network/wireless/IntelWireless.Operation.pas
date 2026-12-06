@@ -87,6 +87,7 @@ uses
   Kernel.Events,
   Kernel.SpinLock,
   IntelWireless.Reorder,
+  IntelWireless.PowerTables,
   Wireless.Definitions,
   Wireless.Adapters,
   Wireless.Devices,
@@ -161,6 +162,11 @@ type
     NotifiedSource: Byte;
     { The platform's country (ACPI WRDD), #0 when it names none. }
     BiosCountry: array[0..1] of Char;
+    { The platform's power tables (IntelWireless.PlatformPower). }
+    PlatformRead: Boolean;
+    PpagApproved: Boolean;
+    TasApproved: Boolean;
+    PowerTables: TPowerTables;
     { Management frames the driver builds itself, and whether robust
       ones are protected (MFP negotiated). }
     ManagementSequence: Word;
@@ -217,6 +223,7 @@ uses
   IntelWireless.Regulatory,
   IntelWireless.BlockAck,
   IntelWireless.Worker,
+  IntelWireless.PlatformPower,
   Debug.Output;
 
 const
@@ -413,6 +420,8 @@ begin
       Device^.Model^.LowLatencyCrystal and (CommandVersion(Image^, GroupLong, CommandScanRequest, 0) >= 2),
       Device^.Model^.LtrDelay, Device^.Model^.CrystalLatency)) then
       Exit;
+  ReadPlatformPower(Device);
+  SendLariConfiguration(Device);
   if HasCapability(Image^, CapabilityDqaSupport) then
     Send(Device, GroupDataPath, $00, Buffer, EncodeZeroLong(@Buffer[0]));
   if not Send(Device, GroupLong, CommandPowerTable, Buffer, EncodeDevicePower(@Buffer[0], Device^.PowerSaveAllowed)) then
@@ -422,6 +431,7 @@ begin
     if not Send(Device, GroupLong, CommandScanConfig, Buffer,
       EncodeScanConfig(@Buffer[0], Device^.TxChains, Device^.RxChains)) then
       Exit;
+  SendPowerLimits(Device);
   Result := True;
 end;
 

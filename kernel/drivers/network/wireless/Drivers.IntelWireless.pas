@@ -199,7 +199,8 @@ end;
 
 procedure StartBringUp(Adapter: PIntelAdapter);
 begin
-  if CreateSystemThread(@BringUp, Adapter, 12, 'iwlwifi', False, 64 * 1024) = nil then
+  { 256 KiB: the bring-up runs the platform's AML (IntelWireless.PlatformAcpi). }
+  if CreateSystemThread(@BringUp, Adapter, 12, 'iwlwifi', False, 256 * 1024) = nil then
     BringUp(Adapter);
 end;
 
@@ -357,6 +358,7 @@ begin
   Device^.Options.NoVht := OptionOff('iwl.vht');
   Device^.Options.NoHe := OptionOff('iwl.he');
   Device^.Options.NoAggregation := OptionOff('iwl.aggregation');
+  Device^.Options.NoPlatformTables := OptionOff('iwl.platform');
   Device^.PowerSaveAllowed := not OptionOff('iwl.powersave');
   Device^.Transport.Handler := @HandleFirmwarePacket;
   Device^.Transport.HardwareHandler := @HandleHardwareCauses;

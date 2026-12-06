@@ -172,6 +172,8 @@ const
   MacTypeSo = $37;
   MacTypeTy = $42;
   MacTypeMa = $44;
+  RadioTypeJf2 = $105;
+  RadioTypeJf1 = $108;
   RadioTypeHr2 = $10A;
   RadioTypeHr1 = $10C;
   RadioTypeGf = $10D;

@@ -44,6 +44,7 @@ uses
   WirelessTest.Kernel,
   WirelessTest.Firmware,
   WirelessTest.IntelLayouts,
+  WirelessTest.IntelPlatform,
   Crypto.Pbkdf2,
   Crypto.Digests,
   Crypto.AesKeyWrap,
@@ -336,5 +337,6 @@ begin
     FirmwareFolder := GetEnvironmentVariable('HOME') + '/Downloads/sources/linux-firmware';
   TestFirmwareFiles(FirmwareFolder);
   TestIntelLayouts;
+  TestIntelPlatform;
   FinishChecks('WIRELESS TEST');
 end.
