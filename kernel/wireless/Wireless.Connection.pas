@@ -1,0 +1,1082 @@
+{
+  FreePascalOS
+  Copyright (C) 2026 Brandon Scott
+
+  This program is free software: you can redistribute it and/or modify
+  it under the terms of the GNU General Public License as published by
+  the Free Software Foundation, either version 3 of the License, or
+  (at your option) any later version.
+
+  This program is distributed in the hope that it will be useful,
+  but WITHOUT ANY WARRANTY; without even the implied warranty of
+  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+  GNU General Public License for more details.
+
+  You should have received a copy of the GNU General Public License
+  along with this program.  If not, see <https://www.gnu.org/licenses/>.
+}
+
+{
+  Joining a network and staying on it: the station's side of 802.11's
+  authentication and association (802.11-2020 11.3), as the wireless
+  service asks for it (WirelessConnect), all under the wireless lock.
+
+    connect -> choose an access point of the SSID that offers the key
+      management asked for (Wireless.BssTable; a scan first when none
+      is known, by name for a hidden network)
+    -> join (the driver tunes to it and sets its firmware up)
+    -> authenticate: open system here (two frames); SAE by the service,
+       whose commit and confirm frames this unit only carries
+       (WirelessEventAuthenticationNeeded, ...Frame)
+    -> associate (the RSN element and the rest from the service, the
+       rates and HT/VHT/HE capabilities from the driver), or reassociate
+       when roaming
+    -> associated: the service runs the 4-way handshake over EAPOL and
+       installs the keys; an open network is connected at once
+    -> connected: the port is authorized and the network interface's
+       link comes up.
+
+  Each step waits at most a few hundred milliseconds and is tried three
+  times. A deauthentication or disassociation from the access point ends
+  the connection (an unprotected one is ignored while management frames
+  are protected); so does losing its beacons. While connected the signal
+  is watched: below RoamSignalThreshold a scan looks for a better access
+  point of the same network, and one RoamMargin dB stronger is moved to
+  (the service sees a Roaming event and runs the handshake again); when
+  the beacons are lost the best other one is tried before giving up.
+}
+unit Wireless.Connection;
+
+{$mode objfpc}
+{$pointermath on}
+
+interface
+
+uses
+  Abi.SystemCalls,
+  Wireless.Devices;
+
+function StartConnect(Device: PWirelessDevice; const Request: TAbiWirelessConnect): LongInt;
+function SendExternalAuthentication(Device: PWirelessDevice; const Frame: TAbiWirelessAuthentication): LongInt;
+function FinishExternalAuthentication(Device: PWirelessDevice; Status: LongWord; Elements: PByte;
+  Length: Integer): LongInt;
+function AuthorizeDevicePort(Device: PWirelessDevice; Authorized: Boolean): LongInt;
+procedure DisconnectDevice(Device: PWirelessDevice; Reason: Word);
+function SetDeviceRadio(Device: PWirelessDevice; Enabled: Boolean): LongInt;
+
+{ For the thread. }
+procedure HandleQueuedFrame(Device: PWirelessDevice; Frame: PQueuedFrame);
+procedure HandlePendingNotifications(Device: PWirelessDevice);
+procedure RunConnectionTimers(Device: PWirelessDevice);
+{ The time the thread should next look (UptimeMilliseconds). }
+function NextConnectionDeadline(Device: PWirelessDevice): QWord;
+
+implementation
+
+uses
+  Runtime.Memory,
+  Runtime.Atomic,
+  Kernel.Clock,
+  Network.ChangeWatchers,
+  Wireless.Definitions,
+  Wireless.Adapters,
+  Wireless.Elements,
+  Wireless.Frames,
+  Wireless.BssTable,
+  Wireless.EventQueues,
+  Wireless.Regulatory,
+  Wireless.Scanning,
+  Debug.Output;
+
+const
+  StepTimeoutMilliseconds = 400;
+  StepAttempts = 3;
+  ExternalAuthenticationTimeoutMilliseconds = 10000;
+  { The service's handshake: an associated port not authorized by then
+    is left. }
+  HandshakeTimeoutMilliseconds = 15000;
+  BeaconLossMilliseconds = 3000;
+  RoamCheckMilliseconds = 3000;
+  RoamSignalThreshold = -70;
+  RoamMargin = 8;
+  RoamScanSpacingMilliseconds = 20000;
+  TickMilliseconds = 1000;
+  WmmInformation: array[0..8] of Byte = ($DD, $07, $00, $50, $F2, $02, $00, $01, $00);
+
+procedure Say(Device: PWirelessDevice; Text: PChar);
+begin
+  DebugBeginMessage;
+  DebugWriteTag('wireless');
+  if Device^.Adapter <> nil then
+    DebugWrite(@Device^.Adapter^.Name[0]);
+  DebugWrite(': ');
+  DebugWrite(Text);
+end;
+
+procedure SayBssid(const Bssid: TWirelessAddress);
+var
+  Index: Integer;
+begin
+  for Index := 0 to 5 do
+  begin
+    if Index > 0 then
+      DebugWriteCharacter(':');
+    DebugWriteHex(Bssid[Index], 2);
+  end;
+end;
+
+procedure SayEnd;
+begin
+  DebugWriteLine('');
+  DebugEndMessage;
+end;
+
+procedure SaySsid(const Entry: TBssEntry);
+var
+  Index: Integer;
+begin
+  DebugWriteCharacter('"');
+  for Index := 0 to Entry.SsidLength - 1 do
+    if (Entry.Ssid[Index] >= ' ') and (Entry.Ssid[Index] < #127) then
+      DebugWriteCharacter(Entry.Ssid[Index])
+    else
+      DebugWriteCharacter('?');
+  DebugWriteCharacter('"');
+end;
+
+function NewEvent(Device: PWirelessDevice; Kind: LongWord): TWirelessEventHeader;
+begin
+  FillMemory(@Result, WirelessEventHeaderBytes, 0);
+  Result.Kind := Kind;
+  Result.AdapterIndex := Device^.Index;
+  Result.Bssid := Device^.Current.Bssid;
+  Result.Frequency := Device^.Current.Frequency;
+  Result.SignalDbm := Device^.Current.SignalDbm;
+end;
+
+procedure Post(Device: PWirelessDevice; const Event: TWirelessEventHeader; Data: PByte; Length: LongWord);
+begin
+  PostEvent(Device^.Events, Event, Data, Length);
+end;
+
+function NextSequence(Device: PWirelessDevice): Word;
+begin
+  Result := Device^.ManagementSequence;
+  Device^.ManagementSequence := (Device^.ManagementSequence + 1) and $0FFF;
+end;
+
+function Transmit(Device: PWirelessDevice; Frame: PByte; Length: Integer): Boolean;
+begin
+  Result := Device^.Routines.TransmitManagement(Device^.Context, Frame, Length);
+end;
+
+{ --- Ending ------------------------------------------------------------- }
+
+procedure ResetConnection(Device: PWirelessDevice);
+var
+  NoAddress: TWirelessAddress;
+begin
+  FillMemory(@NoAddress[0], 6, 0);
+  if Device^.Phase in [PhaseAuthenticating, PhaseExternalAuthentication, PhaseAssociating, PhaseAssociated,
+    PhaseConnected] then
+  begin
+    SetDataPath(Device, False, False, NoAddress);
+    Device^.Routines.RemoveKeys(Device^.Context);
+    Device^.Routines.Leave(Device^.Context);
+  end;
+  Device^.Phase := PhaseIdle;
+  Device^.ManagementProtection := False;
+  Device^.AssociationId := 0;
+  ClearAccessPointCountry;
+end;
+
+procedure FailConnect(Device: PWirelessDevice; Status: LongWord; Step: LongWord; Text: PChar);
+var
+  Event: TWirelessEventHeader;
+  Entry: PBssEntry;
+begin
+  Say(Device, Text);
+  if Device^.Current.InUse then
+  begin
+    DebugWrite(' (');
+    SayBssid(Device^.Current.Bssid);
+    DebugWrite(')');
+  end;
+  if Status <> 0 then
+  begin
+    DebugWrite(', status ');
+    DebugWriteDecimal(Status);
+  end;
+  SayEnd;
+  Entry := FindBss(Device^.Table^, Device^.Current.Bssid);
+  if Entry <> nil then
+    Entry^.RefusedAt := UptimeMilliseconds;
+  Event := NewEvent(Device, WirelessEventConnectFailed);
+  Event.Status := Status;
+  Event.Flags := Step;
+  ResetConnection(Device);
+  Device^.HasTarget := False;
+  Post(Device, Event, nil, 0);
+  NoteNetworkChange;
+end;
+
+procedure LoseConnection(Device: PWirelessDevice; Reason: Word; Flags: LongWord); forward;
+
+procedure DisconnectDevice(Device: PWirelessDevice; Reason: Word);
+var
+  Frame: array[0..63] of Byte;
+  Length: Integer;
+  Event: TWirelessEventHeader;
+  WasJoined: Boolean;
+begin
+  if Reason = 0 then
+    Reason := ReasonLeaving;
+  WasJoined := Device^.Phase in [PhaseAssociated, PhaseConnected];
+  if WasJoined then
+  begin
+    Length := BuildLeaveFrame(@Frame[0], FrameDeauthentication, Device^.Current.Bssid, Device^.Address, Reason,
+      NextSequence(Device));
+    Transmit(Device, @Frame[0], Length);
+    Say(Device, 'left ');
+    SaySsid(Device^.Current);
+    SayEnd;
+  end;
+  Event := NewEvent(Device, WirelessEventDisconnected);
+  Event.Status := Reason;
+  Event.Flags := WirelessDisconnectLocal;
+  ResetConnection(Device);
+  Device^.HasTarget := False;
+  if WasJoined then
+    Post(Device, Event, nil, 0);
+  NoteNetworkChange;
+end;
+
+{ --- Joining -------------------------------------------------------------- }
+
+function RateBits(Device: PWirelessDevice; const Entry: TBssEntry; BasicOnly: Boolean): LongWord;
+var
+  Summary: TElementSummary;
+  Band: ^TWirelessBand;
+  Index, Other: Integer;
+begin
+  Result := 0;
+  if BandIndex(Entry.Band) < 0 then
+    Exit;
+  Band := @Device^.Capabilities.Bands[BandIndex(Entry.Band)];
+  ParseElements(@Entry.Elements[0], Entry.ElementsLength, Summary);
+  for Index := 0 to Band^.RateCount - 1 do
+    for Other := 0 to Summary.RateCount - 1 do
+      if (Summary.Rates[Other] and $7F) = (Band^.Rates[Index] and $7F) then
+        if not BasicOnly or ((Summary.Rates[Other] and $80) <> 0) then
+          Result := Result or (LongWord(1) shl Index);
+end;
+
+procedure SendAuthentication(Device: PWirelessDevice);
+var
+  Frame: array[0..63] of Byte;
+  Length: Integer;
+begin
+  Length := BuildAuthentication(@Frame[0], Device^.Current.Bssid, Device^.Address, WirelessAuthenticationOpen, 1, 0,
+    nil, 0, NextSequence(Device));
+  Transmit(Device, @Frame[0], Length);
+  Device^.Deadline := UptimeMilliseconds + StepTimeoutMilliseconds;
+end;
+
+procedure BuildContent(Device: PWirelessDevice; out Content: TAssociationContent);
+var
+  Band: ^TWirelessBand;
+  Summary: TElementSummary;
+  Index, Other: Integer;
+  Capabilities: ^TWirelessCapabilities;
+begin
+  FillMemory(@Content, SizeOf(Content), 0);
+  Capabilities := @Device^.Capabilities;
+  Content.Capability := CapabilityEss or CapabilityShortSlotTime;
+  if (Device^.Current.Capability and CapabilityPrivacy) <> 0 then
+    Content.Capability := Content.Capability or CapabilityPrivacy;
+  if (Device^.Current.Capability and CapabilityShortPreamble) <> 0 then
+    Content.Capability := Content.Capability or CapabilityShortPreamble;
+  Content.ListenInterval := 10;
+  Content.SsidLength := Device^.Current.SsidLength;
+  CopyMemory(@Content.Ssid[0], @Device^.Current.Ssid[0], Content.SsidLength);
+  ParseElements(@Device^.Current.Elements[0], Device^.Current.ElementsLength, Summary);
+  Index := BandIndex(Device^.Current.Band);
+  if Index >= 0 then
+  begin
+    Band := @Capabilities^.Bands[Index];
+    for Index := 0 to Band^.RateCount - 1 do
+    begin
+      Content.Rates[Content.RateCount] := Band^.Rates[Index] and $7F;
+      for Other := 0 to Summary.RateCount - 1 do
+        if ((Summary.Rates[Other] and $7F) = Content.Rates[Content.RateCount]) and
+          ((Summary.Rates[Other] and $80) <> 0) then
+          Content.Rates[Content.RateCount] := Content.Rates[Content.RateCount] or $80;
+      Inc(Content.RateCount);
+    end;
+  end;
+  if Device^.Current.HasHt and (Device^.Current.Band <> Band6Gigahertz) then
+  begin
+    Content.HtCapabilitiesLength := Capabilities^.HtCapabilitiesLength;
+    CopyMemory(@Content.HtCapabilities[0], @Capabilities^.HtCapabilities[0], Content.HtCapabilitiesLength);
+  end;
+  if Device^.Current.HasVht and (Device^.Current.Band = Band5Gigahertz) then
+  begin
+    Content.VhtCapabilitiesLength := Capabilities^.VhtCapabilitiesLength;
+    CopyMemory(@Content.VhtCapabilities[0], @Capabilities^.VhtCapabilities[0], Content.VhtCapabilitiesLength);
+  end;
+  if Device^.Current.HasHe then
+  begin
+    Content.HeCapabilitiesLength := Capabilities^.HeCapabilitiesLength;
+    CopyMemory(@Content.HeCapabilities[0], @Capabilities^.HeCapabilities[0], Content.HeCapabilitiesLength);
+    if Device^.Current.Band = Band6Gigahertz then
+    begin
+      Content.He6GhzCapabilitiesLength := Capabilities^.He6GhzCapabilitiesLength;
+      CopyMemory(@Content.He6GhzCapabilities[0], @Capabilities^.He6GhzCapabilities[0],
+        Content.He6GhzCapabilitiesLength);
+    end;
+  end;
+  if Device^.Current.HasWmm or Device^.Current.HasHt then
+  begin
+    Content.TrailingLength := SizeOf(WmmInformation);
+    CopyMemory(@Content.Trailing[0], @WmmInformation[0], SizeOf(WmmInformation));
+  end;
+end;
+
+procedure SendAssociation(Device: PWirelessDevice);
+var
+  Frame: array[0..MaximumWirelessFrameBytes - 1] of Byte;
+  Content: TAssociationContent;
+  Length: Integer;
+begin
+  BuildContent(Device, Content);
+  Length := BuildAssociationRequest(@Frame[0], Device^.Current.Bssid, Device^.Address, Device^.Reassociating,
+    Device^.PreviousBssid, Content, @Device^.AssociationElements[0], Device^.AssociationElementsLength,
+    NextSequence(Device));
+  Transmit(Device, @Frame[0], Length);
+  Device^.Phase := PhaseAssociating;
+  Device^.Deadline := UptimeMilliseconds + StepTimeoutMilliseconds;
+end;
+
+procedure JoinBss(Device: PWirelessDevice; Entry: PBssEntry; Reassociating: Boolean);
+var
+  Join: TWirelessJoin;
+  Event: TWirelessEventHeader;
+begin
+  Device^.Current := Entry^;
+  Device^.Reassociating := Reassociating;
+  FillMemory(@Join, SizeOf(Join), 0);
+  Join.Bssid := Entry^.Bssid;
+  Join.Frequency := Entry^.Frequency;
+  Join.Band := Entry^.Band;
+  Join.ChannelWidth := 20;
+  Join.CenterFrequency := Entry^.Frequency;
+  Join.BeaconInterval := Entry^.BeaconInterval;
+  Join.Capability := Entry^.Capability;
+  Join.DtimPeriod := Entry^.DtimPeriod;
+  Join.BasicRates := RateBits(Device, Entry^, True);
+  Join.SupportedRates := RateBits(Device, Entry^, False);
+  Say(Device, 'joining ');
+  SaySsid(Entry^);
+  DebugWrite(' at ');
+  SayBssid(Entry^.Bssid);
+  DebugWrite(', ');
+  DebugWriteDecimal(Entry^.Frequency);
+  DebugWrite(' MHz, ');
+  DebugWriteSignedDecimal(Entry^.SignalDbm);
+  DebugWrite(' dBm');
+  SayEnd;
+  if not Device^.Routines.Join(Device^.Context, Join) then
+  begin
+    FailConnect(Device, 0, WirelessFailedAuthentication, 'the driver could not join');
+    Exit;
+  end;
+  Device^.Attempts := 1;
+  Device^.LastBeacon := UptimeMilliseconds;
+  if Device^.Target.Algorithm = WirelessAuthenticationSae then
+  begin
+    Device^.Phase := PhaseExternalAuthentication;
+    Device^.Deadline := UptimeMilliseconds + ExternalAuthenticationTimeoutMilliseconds;
+    Event := NewEvent(Device, WirelessEventAuthenticationNeeded);
+    Post(Device, Event, @Entry^.Elements[0], Entry^.ElementsLength);
+  end
+  else
+  begin
+    Device^.Phase := PhaseAuthenticating;
+    SendAuthentication(Device);
+  end;
+  NoteNetworkChange;
+end;
+
+function CriteriaOfTarget(Device: PWirelessDevice): TBssCriteria;
+begin
+  FillMemory(@Result, SizeOf(Result), 0);
+  Result.SsidLength := Device^.Target.SsidLength;
+  CopyMemory(@Result.Ssid[0], @Device^.Target.Ssid[0], Device^.Target.SsidLength);
+  Result.Bssid := Device^.Target.Bssid;
+  Result.KeyManagement := Device^.Target.KeyManagement;
+  Result.PairwiseCipher := Device^.Target.PairwiseCipher;
+  Result.RequireManagementProtection := (Device^.Target.Flags and WirelessConnectRequireManagementProtection) <> 0;
+end;
+
+{ After a scan for the connection (or at once if the network is known). }
+procedure ContinueConnect(Device: PWirelessDevice; Scanned: Boolean);
+var
+  Criteria: TBssCriteria;
+  Entry: PBssEntry;
+  Hidden: PChar;
+  Error: LongInt;
+begin
+  Criteria := CriteriaOfTarget(Device);
+  Entry := SelectBss(Device^.Table^, Criteria, UptimeMilliseconds);
+  if (Entry = nil) and not Scanned then
+  begin
+    Hidden := nil;
+    if (Device^.Target.Flags and WirelessConnectHidden) <> 0 then
+      Hidden := @Device^.Target.Ssid[0];
+    Error := StartDeviceScan(Device, ScanForConnect, nil, Hidden, Device^.Target.SsidLength);
+    if Error = ErrorNone then
+      Exit;
+  end;
+  if Entry = nil then
+  begin
+    FillMemory(@Device^.Current, SizeOf(Device^.Current) - BssElementsCapacity, 0);
+    FailConnect(Device, 0, WirelessFailedNoNetwork, 'no access point of the network was found');
+    Exit;
+  end;
+  JoinBss(Device, Entry, False);
+end;
+
+function StartConnect(Device: PWirelessDevice; const Request: TAbiWirelessConnect): LongInt;
+begin
+  if not Device^.RadioEnabled or Device^.HardwareBlocked or Device^.Failed then
+    Exit(ErrorNoDevice);
+  if (Request.SsidLength = 0) or (Request.SsidLength > 32) or (Request.ElementsLength > WirelessConnectElementsCapacity) then
+    Exit(ErrorInvalidArgument);
+  if (Request.Algorithm <> WirelessAuthenticationOpen) and (Request.Algorithm <> WirelessAuthenticationSae) then
+    Exit(ErrorUnsupported);
+  if Device^.Phase in [PhaseAuthenticating, PhaseExternalAuthentication, PhaseAssociating, PhaseAssociated,
+    PhaseConnected] then
+    DisconnectDevice(Device, ReasonLeaving);
+  if Device^.ScanRunning then
+  begin
+    Device^.Routines.StopScan(Device^.Context);
+    Device^.ScanRunning := False;
+    if Device^.Phase = PhaseScanning then
+      Device^.Phase := PhaseIdle;
+  end;
+  Device^.Target := Request;
+  Device^.HasTarget := True;
+  Device^.AssociationElementsLength := Request.ElementsLength;
+  CopyMemory(@Device^.AssociationElements[0], @Request.Elements[0], Request.ElementsLength);
+  Device^.ManagementProtection := (Request.Flags and (WirelessConnectRequireManagementProtection or
+    WirelessConnectManagementProtection)) <> 0;
+  FillMemory(@Device^.PreviousBssid[0], 6, 0);
+  { Hidden networks are always probed for by name. }
+  ContinueConnect(Device, False);
+  Result := ErrorNone;
+end;
+
+function SendExternalAuthentication(Device: PWirelessDevice; const Frame: TAbiWirelessAuthentication): LongInt;
+var
+  Bytes: array[0..MaximumWirelessFrameBytes - 1] of Byte;
+  Length: Integer;
+begin
+  if Device^.Phase <> PhaseExternalAuthentication then
+    Exit(ErrorInvalidArgument);
+  if Frame.BodyLength > WirelessAuthenticationBodyCapacity then
+    Exit(ErrorInvalidArgument);
+  Length := BuildAuthentication(@Bytes[0], Device^.Current.Bssid, Device^.Address, Frame.Algorithm, Frame.Sequence,
+    Frame.Status, @Frame.Body[0], Frame.BodyLength, NextSequence(Device));
+  if not Transmit(Device, @Bytes[0], Length) then
+    Exit(ErrorIo);
+  Result := ErrorNone;
+end;
+
+function FinishExternalAuthentication(Device: PWirelessDevice; Status: LongWord; Elements: PByte;
+  Length: Integer): LongInt;
+begin
+  if Device^.Phase <> PhaseExternalAuthentication then
+    Exit(ErrorInvalidArgument);
+  if Status <> 0 then
+  begin
+    FailConnect(Device, Status, WirelessFailedAuthentication, 'SAE authentication failed');
+    Exit(ErrorNone);
+  end;
+  if (Elements <> nil) and (Length > 0) then
+  begin
+    if Length > WirelessConnectElementsCapacity then
+      Exit(ErrorInvalidArgument);
+    CopyMemory(@Device^.AssociationElements[0], Elements, Length);
+    Device^.AssociationElementsLength := Length;
+  end;
+  Say(Device, 'SAE authenticated with ');
+  SayBssid(Device^.Current.Bssid);
+  SayEnd;
+  Device^.Attempts := 1;
+  SendAssociation(Device);
+  Result := ErrorNone;
+end;
+
+function AuthorizeDevicePort(Device: PWirelessDevice; Authorized: Boolean): LongInt;
+var
+  Event: TWirelessEventHeader;
+begin
+  if not (Device^.Phase in [PhaseAssociated, PhaseConnected]) then
+    Exit(ErrorInvalidArgument);
+  if Authorized then
+  begin
+    Device^.Phase := PhaseConnected;
+    Device^.ConnectedAt := UptimeMilliseconds;
+    Device^.NextRoamCheck := UptimeMilliseconds + RoamCheckMilliseconds;
+    Say(Device, 'connected to ');
+    SaySsid(Device^.Current);
+    DebugWrite(' at ');
+    SayBssid(Device^.Current.Bssid);
+    DebugWrite(', the port is authorized');
+    SayEnd;
+  end
+  else
+    Device^.Phase := PhaseAssociated;
+  Device^.Routines.PortAuthorized(Device^.Context, Authorized);
+  SetDataPath(Device, True, Authorized, Device^.Current.Bssid);
+  Event := NewEvent(Device, WirelessEventLinkChanged);
+  if Authorized then
+    Event.Status := 1;
+  Post(Device, Event, nil, 0);
+  NoteNetworkChange;
+  Result := ErrorNone;
+end;
+
+function SetDeviceRadio(Device: PWirelessDevice; Enabled: Boolean): LongInt;
+var
+  Event: TWirelessEventHeader;
+begin
+  if not Enabled then
+  begin
+    if Device^.Phase in [PhaseAssociated, PhaseConnected, PhaseAuthenticating, PhaseExternalAuthentication,
+      PhaseAssociating] then
+      DisconnectDevice(Device, ReasonLeaving);
+    if Device^.ScanRunning then
+    begin
+      Device^.Routines.StopScan(Device^.Context);
+      Device^.ScanRunning := False;
+    end;
+  end;
+  if not Device^.Routines.SetRadio(Device^.Context, Enabled) then
+    Exit(ErrorIo);
+  Device^.RadioEnabled := Enabled;
+  if Enabled then
+    Say(Device, 'radio on')
+  else
+    Say(Device, 'radio off');
+  SayEnd;
+  Event := NewEvent(Device, WirelessEventRadioChanged);
+  Event.Flags := WirelessAdapterFlags(Device);
+  Post(Device, Event, nil, 0);
+  NoteNetworkChange;
+  Result := ErrorNone;
+end;
+
+{ --- Roaming ------------------------------------------------------------- }
+
+function FindRoamCandidate(Device: PWirelessDevice): PBssEntry;
+var
+  Criteria: TBssCriteria;
+begin
+  Criteria := CriteriaOfTarget(Device);
+  FillMemory(@Criteria.Bssid[0], 6, 0);
+  Criteria.ExcludeBssid := Device^.Current.Bssid;
+  Criteria.UseExclude := True;
+  Result := SelectBss(Device^.Table^, Criteria, UptimeMilliseconds);
+end;
+
+procedure RoamTo(Device: PWirelessDevice; Entry: PBssEntry; Why: LongWord);
+var
+  Event: TWirelessEventHeader;
+  Candidate: TBssEntry;
+  Previous: TWirelessAddress;
+  WasJoined: Boolean;
+begin
+  Candidate := Entry^;
+  Previous := Device^.Current.Bssid;
+  WasJoined := Device^.Phase in [PhaseAssociated, PhaseConnected];
+  Say(Device, 'roaming from ');
+  SayBssid(Previous);
+  DebugWrite(' to ');
+  SayBssid(Candidate.Bssid);
+  if Why = WirelessRoamOnBeaconLoss then
+    DebugWrite(' (beacons lost)')
+  else
+  begin
+    DebugWrite(' (signal ');
+    DebugWriteSignedDecimal(Device^.Current.SignalDbm);
+    DebugWrite(' -> ');
+    DebugWriteSignedDecimal(Candidate.SignalDbm);
+    DebugWrite(' dBm)');
+  end;
+  SayEnd;
+  Event := NewEvent(Device, WirelessEventRoaming);
+  Event.Bssid := Candidate.Bssid;
+  Event.Frequency := Candidate.Frequency;
+  Event.SignalDbm := Candidate.SignalDbm;
+  Event.Flags := Why;
+  ResetConnection(Device);
+  Inc(Device^.Roams);
+  Post(Device, Event, nil, 0);
+  Device^.PreviousBssid := Previous;
+  Entry := FindBss(Device^.Table^, Candidate.Bssid);
+  if Entry = nil then
+    Entry := @Candidate;
+  JoinBss(Device, Entry, WasJoined and (Why = WirelessRoamOnSignal));
+end;
+
+procedure LoseConnection(Device: PWirelessDevice; Reason: Word; Flags: LongWord);
+var
+  Event: TWirelessEventHeader;
+  Candidate: PBssEntry;
+begin
+  Say(Device, 'connection to ');
+  SayBssid(Device^.Current.Bssid);
+  if (Flags and WirelessDisconnectBeaconLoss) <> 0 then
+    DebugWrite(' lost (no beacons)')
+  else
+  begin
+    DebugWrite(' ended by the access point, reason ');
+    DebugWriteDecimal(Reason);
+  end;
+  SayEnd;
+  if ((Flags and WirelessDisconnectBeaconLoss) <> 0) and Device^.HasTarget and
+    ((Device^.Options and WirelessOptionRoaming) <> 0) and ((Device^.Target.Flags and WirelessConnectNoRoaming) = 0) then
+  begin
+    Candidate := FindRoamCandidate(Device);
+    if (Candidate <> nil) and (UptimeMilliseconds < Candidate^.LastSeen + 30000) then
+    begin
+      RoamTo(Device, Candidate, WirelessRoamOnBeaconLoss);
+      Exit;
+    end;
+  end;
+  Event := NewEvent(Device, WirelessEventDisconnected);
+  Event.Status := Reason;
+  Event.Flags := Flags;
+  ResetConnection(Device);
+  Device^.HasTarget := False;
+  Post(Device, Event, nil, 0);
+  NoteNetworkChange;
+end;
+
+procedure ConsiderRoaming(Device: PWirelessDevice);
+var
+  Candidate: PBssEntry;
+  Fresh: PBssEntry;
+begin
+  if Device^.Phase <> PhaseConnected then
+    Exit;
+  Fresh := FindBss(Device^.Table^, Device^.Current.Bssid);
+  if Fresh <> nil then
+    Device^.Current.SignalDbm := Fresh^.SignalDbm;
+  Candidate := FindRoamCandidate(Device);
+  if (Candidate = nil) or (Candidate^.SignalDbm < Device^.Current.SignalDbm + RoamMargin) then
+    Exit;
+  RoamTo(Device, Candidate, WirelessRoamOnSignal);
+end;
+
+{ --- Received management frames ---------------------------------------- }
+
+procedure HandleBeacon(Device: PWirelessDevice; Frame: PQueuedFrame; IsProbeResponse: Boolean);
+var
+  Entry: PBssEntry;
+  Bssid: TWirelessAddress;
+begin
+  Bssid := FrameAddress(@Frame^.Bytes[0], 3)^;
+  Entry := UpdateBss(Device^.Table^, Bssid, Frame^.Info.Frequency, Frame^.Info.SignalDbm, IsProbeResponse,
+    @Frame^.Bytes[ManagementHeaderBytes], Frame^.Length - ManagementHeaderBytes, UptimeMilliseconds);
+  if (Entry = nil) or not (Device^.Phase in [PhaseAssociated, PhaseConnected]) then
+    Exit;
+  if AddressesEqual(Bssid, Device^.Current.Bssid) then
+  begin
+    Device^.LastBeacon := UptimeMilliseconds;
+    Device^.Current.SignalDbm := Entry^.SignalDbm;
+  end;
+end;
+
+procedure HandleAuthentication(Device: PWirelessDevice; Frame: PQueuedFrame);
+var
+  Bytes: PByte;
+  Algorithm, Status: Word;
+  Event: TWirelessEventHeader;
+begin
+  Bytes := @Frame^.Bytes[0];
+  if (Frame^.Length < 30) or not AddressesEqual(FrameAddress(Bytes, 3)^, Device^.Current.Bssid) then
+    Exit;
+  Algorithm := Bytes[24] or (Word(Bytes[25]) shl 8);
+  Status := Bytes[28] or (Word(Bytes[29]) shl 8);
+  case Device^.Phase of
+    PhaseAuthenticating:
+      if Algorithm = WirelessAuthenticationOpen then
+      begin
+        if Status <> StatusSuccess then
+        begin
+          FailConnect(Device, Status, WirelessFailedAuthentication, 'authentication refused');
+          Exit;
+        end;
+        Device^.Attempts := 1;
+        SendAssociation(Device);
+      end;
+    PhaseExternalAuthentication:
+      if Algorithm = WirelessAuthenticationSae then
+      begin
+        Event := NewEvent(Device, WirelessEventAuthenticationFrame);
+        Event.Status := Status;
+        Post(Device, Event, Bytes + 24, Frame^.Length - 24);
+        { The service answers; give it the full time again. }
+        Device^.Deadline := UptimeMilliseconds + ExternalAuthenticationTimeoutMilliseconds;
+      end;
+  end;
+end;
+
+procedure PutLength(Bytes: PByte; Value: Integer);
+begin
+  Bytes[0] := Value and $FF;
+  Bytes[1] := (Value shr 8) and $FF;
+end;
+
+procedure HandleAssociationResponse(Device: PWirelessDevice; Frame: PQueuedFrame);
+var
+  Bytes: PByte;
+  Status: Word;
+  Association: TWirelessAssociation;
+  Summary: TElementSummary;
+  Event: TWirelessEventHeader;
+  Data: array[0..WirelessEventDataCapacity - 1] of Byte;
+  RequestLength, ResponseLength, BssLength: Integer;
+  Capabilities: ^TWirelessCapabilities;
+begin
+  Bytes := @Frame^.Bytes[0];
+  if (Device^.Phase <> PhaseAssociating) or (Frame^.Length < 30) or
+    not AddressesEqual(FrameAddress(Bytes, 3)^, Device^.Current.Bssid) then
+    Exit;
+  Status := Bytes[26] or (Word(Bytes[27]) shl 8);
+  if Status <> StatusSuccess then
+  begin
+    FailConnect(Device, Status, WirelessFailedAssociation, 'association refused');
+    Exit;
+  end;
+  Capabilities := @Device^.Capabilities;
+  ParseElements(Bytes + 30, Frame^.Length - 30, Summary);
+  FillMemory(@Association, SizeOf(Association), 0);
+  Association.Bssid := Device^.Current.Bssid;
+  Association.AssociationId := (Bytes[28] or (Word(Bytes[29]) shl 8)) and $3FFF;
+  Association.Capability := Bytes[24] or (Word(Bytes[25]) shl 8);
+  Association.Frequency := Device^.Current.Frequency;
+  Association.Band := Device^.Current.Band;
+  Association.BeaconInterval := Device^.Current.BeaconInterval;
+  Association.DtimPeriod := Device^.Current.DtimPeriod;
+  Association.UseQos := Device^.Current.HasWmm or Summary.HasWmm or Device^.Current.HasHt;
+  Association.UseHt := Device^.Current.HasHt and (Capabilities^.HtCapabilitiesLength > 0) and
+    (Device^.Current.Band <> Band6Gigahertz);
+  Association.UseVht := Device^.Current.HasVht and (Capabilities^.VhtCapabilitiesLength > 0) and
+    (Device^.Current.Band = Band5Gigahertz);
+  Association.UseHe := Device^.Current.HasHe and (Capabilities^.HeCapabilitiesLength > 0);
+  Association.ChannelWidth := Device^.Current.ChannelWidth;
+  Association.CenterFrequency := Device^.Current.CenterFrequency;
+  if not Association.UseHt and not Association.UseHe then
+  begin
+    Association.ChannelWidth := 20;
+    Association.CenterFrequency := Association.Frequency;
+  end
+  else if not Association.UseVht and not Association.UseHe and (Association.ChannelWidth > 40) then
+  begin
+    Association.ChannelWidth := 20;
+    Association.CenterFrequency := Association.Frequency;
+  end;
+  Association.UseManagementProtection := Device^.ManagementProtection;
+  Association.BssElements := @Device^.Current.Elements[0];
+  Association.BssElementsLength := Device^.Current.ElementsLength;
+  Association.ResponseElements := Bytes + 30;
+  Association.ResponseElementsLength := Frame^.Length - 30;
+  Association.BasicRates := RateBits(Device, Device^.Current, True);
+  Association.SupportedRates := RateBits(Device, Device^.Current, False);
+  Device^.AssociationId := Association.AssociationId;
+  if not Device^.Routines.Associated(Device^.Context, Association) then
+  begin
+    FailConnect(Device, 0, WirelessFailedAssociation, 'the driver could not take the association');
+    Exit;
+  end;
+  Device^.Phase := PhaseAssociated;
+  Device^.Deadline := UptimeMilliseconds + HandshakeTimeoutMilliseconds;
+  Device^.LastBeacon := UptimeMilliseconds;
+  Device^.Current.ChannelWidth := Association.ChannelWidth;
+  if Device^.Current.HasCountry then
+    SetAccessPointCountry(Device^.Current.Country[0], Device^.Current.Country[1]);
+  Say(Device, 'associated with ');
+  SaySsid(Device^.Current);
+  DebugWrite(' at ');
+  SayBssid(Device^.Current.Bssid);
+  DebugWrite(', id ');
+  DebugWriteDecimal(Association.AssociationId);
+  if Association.UseHe then
+    DebugWrite(', HE')
+  else if Association.UseVht then
+    DebugWrite(', VHT')
+  else if Association.UseHt then
+    DebugWrite(', HT');
+  DebugWrite(', ');
+  DebugWriteDecimal(Association.ChannelWidth);
+  DebugWrite(' MHz');
+  SayEnd;
+  { The data path opens for EAPOL; for an open network the port too. }
+  SetDataPath(Device, True, False, Device^.Current.Bssid);
+  RequestLength := Device^.AssociationElementsLength;
+  ResponseLength := Frame^.Length - 30;
+  BssLength := Device^.Current.ElementsLength;
+  if 6 + RequestLength + ResponseLength > WirelessEventDataCapacity then
+    ResponseLength := WirelessEventDataCapacity - 6 - RequestLength;
+  if 6 + RequestLength + ResponseLength + BssLength > WirelessEventDataCapacity then
+    BssLength := WirelessEventDataCapacity - 6 - RequestLength - ResponseLength;
+  PutLength(@Data[0], RequestLength);
+  PutLength(@Data[2], ResponseLength);
+  PutLength(@Data[4], BssLength);
+  CopyMemory(@Data[6], @Device^.AssociationElements[0], RequestLength);
+  CopyMemory(@Data[6 + RequestLength], Bytes + 30, ResponseLength);
+  CopyMemory(@Data[6 + RequestLength + ResponseLength], @Device^.Current.Elements[0], BssLength);
+  Event := NewEvent(Device, WirelessEventAssociated);
+  Post(Device, Event, @Data[0], 6 + RequestLength + ResponseLength + BssLength);
+  if Device^.Target.KeyManagement = 0 then
+    AuthorizeDevicePort(Device, True)
+  else
+    NoteNetworkChange;
+end;
+
+procedure HandleLeave(Device: PWirelessDevice; Frame: PQueuedFrame);
+var
+  Bytes: PByte;
+  Reason: Word;
+begin
+  Bytes := @Frame^.Bytes[0];
+  if (Frame^.Length < 26) or not AddressesEqual(FrameAddress(Bytes, 3)^, Device^.Current.Bssid) then
+    Exit;
+  if not (Device^.Phase in [PhaseAuthenticating, PhaseExternalAuthentication, PhaseAssociating, PhaseAssociated,
+    PhaseConnected]) then
+    Exit;
+  { With management frame protection an unprotected deauthentication
+    may be forged: ignored (802.11-2020 11.13). }
+  if Device^.ManagementProtection and (Device^.Phase = PhaseConnected) and
+    ((FrameFlags(Bytes) and FrameFlagProtected) = 0) then
+    Exit;
+  Reason := Bytes[24] or (Word(Bytes[25]) shl 8);
+  if Device^.Phase in [PhaseAssociated, PhaseConnected] then
+    LoseConnection(Device, Reason, 0)
+  else
+    FailConnect(Device, Reason, WirelessFailedAuthentication, 'the access point sent us away');
+end;
+
+procedure HandleAction(Device: PWirelessDevice; Frame: PQueuedFrame);
+var
+  Bytes: PByte;
+  Response: array[0..63] of Byte;
+  Length: Integer;
+  HeaderLength: Integer;
+begin
+  Bytes := @Frame^.Bytes[0];
+  if not (Device^.Phase in [PhaseAssociated, PhaseConnected]) or
+    not AddressesEqual(FrameAddress(Bytes, 3)^, Device^.Current.Bssid) then
+    Exit;
+  HeaderLength := ManagementHeaderBytes;
+  if ((FrameFlags(Bytes) and FrameFlagProtected) <> 0) and ((Frame^.Info.Flags and ReceiveSecurityHeaderPresent) <> 0) then
+    Inc(HeaderLength, CcmpHeaderBytes);
+  if Frame^.Length < HeaderLength + 4 then
+    Exit;
+  if (Bytes[HeaderLength] = ActionCategorySaQuery) and (Bytes[HeaderLength + 1] = SaQueryRequest) then
+  begin
+    Length := BuildSaQueryResponse(@Response[0], Device^.Current.Bssid, Device^.Address,
+      Bytes[HeaderLength + 2] or (Word(Bytes[HeaderLength + 3]) shl 8), NextSequence(Device));
+    Transmit(Device, @Response[0], Length);
+  end;
+end;
+
+procedure HandleEapol(Device: PWirelessDevice; Frame: PQueuedFrame);
+var
+  HeaderLength: Integer;
+  Offset: Integer;
+  Event: TWirelessEventHeader;
+begin
+  HeaderLength := FrameHeaderLength(@Frame^.Bytes[0], Frame^.Length);
+  if HeaderLength = 0 then
+    Exit;
+  Offset := HeaderLength;
+  if ((FrameFlags(@Frame^.Bytes[0]) and FrameFlagProtected) <> 0) and
+    ((Frame^.Info.Flags and ReceiveSecurityHeaderPresent) <> 0) then
+    Inc(Offset, CcmpHeaderBytes);
+  Inc(Offset, LlcSnapBytes);
+  if Frame^.Length - Offset < 4 then
+    Exit;
+  if (Frame^.Info.Flags and ReceiveMicPresent) <> 0 then
+    Frame^.Length := Frame^.Length - Integer(Frame^.Info.MicBytes);
+  Event := NewEvent(Device, WirelessEventEapol);
+  Post(Device, Event, @Frame^.Bytes[Offset], Frame^.Length - Offset);
+end;
+
+procedure HandleQueuedFrame(Device: PWirelessDevice; Frame: PQueuedFrame);
+var
+  Bytes: PByte;
+begin
+  Bytes := @Frame^.Bytes[0];
+  if (Bytes[0] and FrameTypeMask) = FrameTypeData then
+  begin
+    HandleEapol(Device, Frame);
+    Exit;
+  end;
+  case FrameKind(Bytes) of
+    FrameBeacon: HandleBeacon(Device, Frame, False);
+    FrameProbeResponse: HandleBeacon(Device, Frame, True);
+    FrameAuthentication: HandleAuthentication(Device, Frame);
+    FrameAssociationResponse, FrameReassociationResponse: HandleAssociationResponse(Device, Frame);
+    FrameDeauthentication, FrameDisassociation: HandleLeave(Device, Frame);
+    FrameAction: HandleAction(Device, Frame);
+  end;
+end;
+
+{ --- Notifications and time ---------------------------------------------- }
+
+procedure HandlePendingNotifications(Device: PWirelessDevice);
+var
+  Pending: PtrUInt;
+  Purpose: TScanPurpose;
+  Event: TWirelessEventHeader;
+begin
+  Pending := AtomicExchange(Device^.Pending, 0);
+  if Pending = 0 then
+    Exit;
+  if (Pending and PendingFirmwareFailed) <> 0 then
+  begin
+    Say(Device, 'the adapter failed; the connection ends');
+    SayEnd;
+    if Device^.Phase in [PhaseAssociated, PhaseConnected] then
+      LoseConnection(Device, ReasonUnspecified, 0)
+    else if Device^.Phase <> PhaseIdle then
+      FailConnect(Device, 0, WirelessFailedAuthentication, 'the adapter failed');
+    Device^.ScanRunning := False;
+    Device^.Phase := PhaseIdle;
+    NoteNetworkChange;
+  end;
+  if ((Pending and (PendingScanDone or PendingScanAborted)) <> 0) and Device^.ScanRunning then
+  begin
+    Purpose := Device^.ScanPurpose;
+    EndDeviceScan(Device, (Pending and PendingScanAborted) <> 0);
+    case Purpose of
+      ScanForConnect:
+        if Device^.HasTarget and (Device^.Phase = PhaseIdle) then
+          ContinueConnect(Device, True);
+      ScanForRoam:
+        ConsiderRoaming(Device);
+    end;
+  end;
+  if (Pending and PendingConnectionLost) <> 0 then
+    if Device^.Phase in [PhaseAssociated, PhaseConnected] then
+    begin
+      Inc(Device^.BeaconsLost);
+      LoseConnection(Device, ReasonInactivity, WirelessDisconnectBeaconLoss);
+    end;
+  if (Pending and PendingRadioChanged) <> 0 then
+  begin
+    if Device^.HardwareBlocked then
+    begin
+      Say(Device, 'the radio is switched off (hardware switch)');
+      if Device^.Phase <> PhaseIdle then
+        DisconnectDevice(Device, ReasonLeaving);
+    end
+    else
+      Say(Device, 'the radio switch is on');
+    SayEnd;
+    Event := NewEvent(Device, WirelessEventRadioChanged);
+    Event.Flags := WirelessAdapterFlags(Device);
+    Post(Device, Event, nil, 0);
+    NoteNetworkChange;
+  end;
+end;
+
+procedure RunConnectionTimers(Device: PWirelessDevice);
+var
+  Now: QWord;
+  Info: TWirelessLinkInfo;
+  Silence: QWord;
+begin
+  Now := UptimeMilliseconds;
+  if Device^.ScanRunning and (Now > Device^.ScanStarted + ScanTimeoutMilliseconds) then
+  begin
+    Say(Device, 'the scan did not end; stopped');
+    SayEnd;
+    Device^.Routines.StopScan(Device^.Context);
+    AtomicOr(Device^.Pending, PendingScanAborted);
+    HandlePendingNotifications(Device);
+  end;
+  case Device^.Phase of
+    PhaseAuthenticating, PhaseAssociating:
+      if Now >= Device^.Deadline then
+      begin
+        if Device^.Attempts >= StepAttempts then
+        begin
+          if Device^.Phase = PhaseAuthenticating then
+            FailConnect(Device, WirelessStatusTimedOut, WirelessFailedAuthentication, 'no answer to authentication')
+          else
+            FailConnect(Device, WirelessStatusTimedOut, WirelessFailedAssociation, 'no answer to association');
+          Exit;
+        end;
+        Inc(Device^.Attempts);
+        if Device^.Phase = PhaseAuthenticating then
+          SendAuthentication(Device)
+        else
+          SendAssociation(Device);
+      end;
+    PhaseExternalAuthentication:
+      if Now >= Device^.Deadline then
+        FailConnect(Device, WirelessStatusTimedOut, WirelessFailedAuthentication, 'SAE took too long');
+    PhaseAssociated, PhaseConnected:
+      begin
+        if (Device^.Phase = PhaseAssociated) and (Now >= Device^.Deadline) and (Device^.Target.KeyManagement <> 0) then
+        begin
+          Say(Device, 'the key handshake did not finish');
+          SayEnd;
+          DisconnectDevice(Device, ReasonFourWayHandshakeTimeout);
+          Exit;
+        end;
+        if (Device^.Capabilities.Flags and CapabilityReportsBeaconLoss) = 0 then
+        begin
+          Silence := BeaconLossMilliseconds;
+          if Device^.Current.BeaconInterval * 10 > Silence then
+            Silence := QWord(Device^.Current.BeaconInterval) * 10;
+          if Now > Device^.LastBeacon + Silence then
+          begin
+            Inc(Device^.BeaconsLost);
+            LoseConnection(Device, ReasonInactivity, WirelessDisconnectBeaconLoss);
+            Exit;
+          end;
+        end;
+        if (Device^.Phase = PhaseConnected) and (Now >= Device^.NextRoamCheck) then
+        begin
+          Device^.NextRoamCheck := Now + RoamCheckMilliseconds;
+          if Assigned(Device^.Routines.GetLinkInfo) then
+          begin
+            Device^.Routines.GetLinkInfo(Device^.Context, Info);
+            if Info.SignalDbm <> 0 then
+              Device^.Current.SignalDbm := Info.SignalDbm;
+          end;
+          if ((Device^.Options and WirelessOptionRoaming) <> 0) and
+            ((Device^.Target.Flags and WirelessConnectNoRoaming) = 0) and
+            (Device^.Current.SignalDbm < RoamSignalThreshold) and not Device^.ScanRunning and
+            (Now > Device^.LastScanEnded + RoamScanSpacingMilliseconds) then
+            StartDeviceScan(Device, ScanForRoam, nil, nil, 0);
+        end;
+      end;
+  end;
+end;
+
+function NextConnectionDeadline(Device: PWirelessDevice): QWord;
+begin
+  Result := UptimeMilliseconds + TickMilliseconds;
+  if (Device^.Phase in [PhaseAuthenticating, PhaseAssociating, PhaseExternalAuthentication]) and
+    (Device^.Deadline < Result) then
+    Result := Device^.Deadline;
+end;
+
+end.

@@ -338,6 +338,9 @@ begin
     CopyMemory(@Description.HardwareAddress[0], @NetworkInterface^.HardwareAddress[0], EthernetAddressLength);
     Description.HardwareAddressLength := EthernetAddressLength;
     Description.Flags := InterfaceFlagBroadcast;
+    if (NetworkInterface^.Adapter <> nil) and
+      (NetworkInterface^.Adapter^.Routines.Kind = NetworkAdapterKindWireless) then
+      Description.Flags := Description.Flags or InterfaceFlagWireless;
   end
   else
     Description.Flags := InterfaceFlagLoopback;

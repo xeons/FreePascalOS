@@ -40,6 +40,9 @@ const
 
   NetworkAdapterKindEthernet = 1;
   NetworkAdapterKindLoopback = 2;
+  { An 802.11 adapter (kernel/wireless): Ethernet frames to the network
+    layer, named wlan0, wlan1, ... }
+  NetworkAdapterKindWireless = 3;
 
 type
   TEthernetAddress = array[0..EthernetAddressLength - 1] of Byte;
@@ -70,7 +73,8 @@ type
     Routines: TNetworkDriverRoutines;
     Context: Pointer;
     Address: TEthernetAddress;
-    { "eth0", "eth1", ... given at registration. }
+    { "eth0", "eth1", ... ("wlan0" ... for wireless) given at
+      registration. }
     Name: array[0..15] of Char;
     { "Intel 82574L", "virtio network device", ... }
     Description: array[0..47] of Char;
@@ -79,7 +83,7 @@ type
   end;
 
 { Registers an adapter and names it (eth0, eth1, ... in the order they
-  register). nil if memory is short. Called while the system starts, at
+  register; wlan0, wlan1, ... for wireless ones). nil if memory is short. Called while the system starts, at
   passive level. }
 function RegisterNetworkAdapter(const Routines: TNetworkDriverRoutines; Context: Pointer;
   const Address: TEthernetAddress; Description: PChar): PNetworkAdapter;
@@ -116,11 +120,19 @@ uses
 var
   RegisteredAdapterCount: Integer;
   EthernetAdapterCount: Integer;
+  WirelessAdapterCount: Integer;
 
 procedure NameAdapter(Adapter: PNetworkAdapter);
 var
   Number: TNumberText;
 begin
+  if Adapter^.Routines.Kind = NetworkAdapterKindWireless then
+  begin
+    CopyText(@Adapter^.Name[0], 'wlan', SizeOf(Adapter^.Name));
+    CopyText(@Adapter^.Name[4], FormatDecimal(WirelessAdapterCount, Number), SizeOf(Adapter^.Name) - 4);
+    Inc(WirelessAdapterCount);
+    Exit;
+  end;
   CopyText(@Adapter^.Name[0], 'eth', SizeOf(Adapter^.Name));
   CopyText(@Adapter^.Name[3], FormatDecimal(EthernetAdapterCount, Number), SizeOf(Adapter^.Name) - 3);
   Inc(EthernetAdapterCount);
