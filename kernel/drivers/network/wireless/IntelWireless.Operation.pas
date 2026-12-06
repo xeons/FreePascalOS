@@ -84,6 +84,9 @@ unit IntelWireless.Operation;
 interface
 
 uses
+  Kernel.Events,
+  Kernel.SpinLock,
+  IntelWireless.Reorder,
   Wireless.Definitions,
   Wireless.Adapters,
   Wireless.Devices,
@@ -92,7 +95,16 @@ uses
   IntelWireless.Nvm,
   IntelWireless.Transport;
 
+const
+  MaximumBlockAckRequests = 8;
+  BlockAckRequestBytes = 32;
+
 type
+  TBlockAckRequest = record
+    Length: Integer;
+    Bytes: array[0..BlockAckRequestBytes - 1] of Byte;
+  end;
+
   PIntelDevice = ^TIntelDevice;
   TIntelDevice = record
     Transport: TIntelTransport;
@@ -131,6 +143,38 @@ type
     LostReported: Boolean;
     LastSignal: LongInt;
     HardwareBlocked: Boolean;
+    { Bring-up: signalled when it ends (well or not), so a scan asked for
+      before the NVM arrived waits for it. }
+    BringUpDone: TEvent;
+    BringingUp: Boolean;
+    SkuFlags: LongWord;
+    LarEnabled: Boolean;
+    { The firmware's regulatory domain (MCC). }
+    Country: array[0..1] of Char;
+    CountrySource: Byte;
+    { The worker thread: what the deferred routine found that needs
+      commands (IntelWireless.Worker). }
+    WorkEvent: TEvent;
+    WorkPending: PtrUInt;
+    WorkerStarted: Boolean;
+    NotifiedCountry: array[0..1] of Char;
+    NotifiedSource: Byte;
+    { The platform's country (ACPI WRDD), #0 when it names none. }
+    BiosCountry: array[0..1] of Char;
+    { Management frames the driver builds itself, and whether robust
+      ones are protected (MFP negotiated). }
+    ManagementSequence: Word;
+    ManagementProtection: Boolean;
+    { Block-ack sessions (IntelWireless.BlockAck): the requests queued for
+      the worker, the reorder buffer of each TID, the BAIDs. }
+    BlockAckLock: TSpinLock;
+    BlockAckRequests: array[0..MaximumBlockAckRequests - 1] of TBlockAckRequest;
+    BlockAckRequestFirst: Integer;
+    BlockAckRequestCount: Integer;
+    ReorderSessions: array[0..7] of TReorderSession;
+    ReorderPools: array[0..7] of PReorderPool;
+    TidBaid: array[0..7] of Integer;
+    BaidTid: array[0..31] of Integer;
     Scratch: array[0..MaximumWirelessFrameBytes + 64] of Byte;
     TransmitCommand: array[0..127] of Byte;
   end;
@@ -139,6 +183,12 @@ type
   logged reason. Passive level. }
 function BringUpFirmware(Device: PIntelDevice): Boolean;
 procedure ShutDownFirmware(Device: PIntelDevice);
+{ The device record's own setup (once, before anything else). }
+procedure InitializeIntelDevice(Device: PIntelDevice);
+{ A management frame through the management queue; a robust one
+  (deauthentication, disassociation, most action frames) to the access
+  point is protected with the pairwise key once MFP is in use. }
+function TransmitManagementFrame(Device: PIntelDevice; Frame: PByte; Length: Integer): Boolean;
 
 { The 802.11 layer's routines (Wireless.Adapters). }
 function IntelStartScan(Context: Pointer; const Request: TWirelessScanRequest): Boolean;
@@ -164,6 +214,9 @@ uses
   IntelWireless.Registers,
   IntelWireless.Commands,
   IntelWireless.Errors,
+  IntelWireless.Regulatory,
+  IntelWireless.BlockAck,
+  IntelWireless.Worker,
   Debug.Output;
 
 const
@@ -174,6 +227,7 @@ const
   ManagementTid = 15;
   DataTid = 0;
   MissedBeaconsLimit = 16;
+  ScanBringUpWaitMilliseconds = 12000;
   TxFlagEncryptionOff = $0002;
   TxFlagHighPriority = $0004;
 
@@ -313,6 +367,8 @@ begin
     Report(Device, 'NVM_GET_INFO gave no usable channel');
     Exit;
   end;
+  Device^.SkuFlags := Summary.SkuFlags;
+  Device^.LarEnabled := Summary.LarEnabled;
   Device^.TxChains := Summary.TxChains and $F;
   Device^.RxChains := Summary.RxChains and $F;
   if Device^.TxChains = 0 then
@@ -361,18 +417,7 @@ begin
     Send(Device, GroupDataPath, $00, Buffer, EncodeZeroLong(@Buffer[0]));
   if not Send(Device, GroupLong, CommandPowerTable, Buffer, EncodeDevicePower(@Buffer[0], Device^.PowerSaveAllowed)) then
     Exit;
-  if HasCapability(Image^, CapabilityLarSupport) then
-    if Send(Device, GroupLong, CommandMccUpdate, Buffer, EncodeMccUpdate(@Buffer[0], 'Z', 'Z')) then
-    begin
-      Say(Device, 'regulatory domain from the firmware: "');
-      if Device^.Transport.ResponseLength >= 6 then
-      begin
-        DebugWriteCharacter(Char(Device^.Transport.Response[1]));
-        DebugWriteCharacter(Char(Device^.Transport.Response[0]));
-      end;
-      DebugWrite('"');
-      SayEnd;
-    end;
+  InitializeRegulatoryDomain(Device, Device^.BiosCountry[0], Device^.BiosCountry[1]);
   if HasCapability(Image^, CapabilityUmacScan) then
     if not Send(Device, GroupLong, CommandScanConfig, Buffer,
       EncodeScanConfig(@Buffer[0], Device^.TxChains, Device^.RxChains)) then
@@ -380,7 +425,30 @@ begin
   Result := True;
 end;
 
+procedure InitializeIntelDevice(Device: PIntelDevice);
+var
+  Index: Integer;
+begin
+  InitializeEvent(Device^.BringUpDone, EventKindNotification, False);
+  InitializeSpinLock(Device^.BlockAckLock);
+  for Index := 0 to High(Device^.TidBaid) do
+    Device^.TidBaid[Index] := -1;
+  for Index := 0 to High(Device^.BaidTid) do
+    Device^.BaidTid[Index] := -1;
+end;
+
+function BringUpSteps(Device: PIntelDevice): Boolean; forward;
+
 function BringUpFirmware(Device: PIntelDevice): Boolean;
+begin
+  Device^.BringingUp := True;
+  ResetEvent(Device^.BringUpDone);
+  Result := BringUpSteps(Device);
+  Device^.BringingUp := False;
+  SignalEvent(Device^.BringUpDone);
+end;
+
+function BringUpSteps(Device: PIntelDevice): Boolean;
 var
   Buffer: TCommandBuffer;
   Transport: PIntelTransport;
@@ -448,14 +516,17 @@ begin
   Device^.DataQueue.Active := False;
   Device^.ManagementQueue.Active := False;
   Device^.ScanRunning := False;
+  Device^.ManagementProtection := False;
   Device^.Running := True;
   Device^.Failed := False;
+  StartIntelWorker(Device);
   Report(Device, 'firmware running, ready to scan');
   Result := True;
 end;
 
 procedure ShutDownFirmware(Device: PIntelDevice);
 begin
+  EndBlockAckSessions(Device, False);
   Device^.Running := False;
   StopDevice(@Device^.Transport);
   Device^.DataQueue.Active := False;
@@ -506,6 +577,38 @@ begin
   Scan.BandDataLength[Band] := 2 + Count;
 end;
 
+{ The NVM's (or the MCC answer's) flags of the channel at Frequency;
+  False if the adapter does not have it. }
+function FindChannel(Device: PIntelDevice; Frequency: LongWord; out Flags: Byte): Boolean;
+var
+  BandNumber, Index: Integer;
+begin
+  Result := False;
+  Flags := 0;
+  BandNumber := BandIndex(FrequencyBand(Frequency));
+  if BandNumber < 0 then
+    Exit;
+  for Index := 0 to Device^.Capabilities.Bands[BandNumber].ChannelCount - 1 do
+    if Device^.Capabilities.Bands[BandNumber].Frequencies[Index] = Frequency then
+    begin
+      Flags := Device^.Capabilities.Bands[BandNumber].ChannelFlags[Index];
+      Exit(True);
+    end;
+end;
+
+{ A scan asked for before the firmware is up (the adapter is registered
+  at once, the firmware comes after the volumes are mounted) waits for
+  the bring-up instead of failing. }
+function WaitForBringUp(Device: PIntelDevice): Boolean;
+begin
+  if not Device^.Running and not Device^.Failed and (Device^.BringingUp or (Device^.FirmwareData = nil)) then
+  begin
+    Report(Device, 'a scan waits for the firmware to come up');
+    WaitForEventWithOptions(Device^.BringUpDone, ScanBringUpWaitMilliseconds, False);
+  end;
+  Result := Device^.Running;
+end;
+
 function IntelStartScan(Context: Pointer; const Request: TWirelessScanRequest): Boolean;
 var
   Device: PIntelDevice;
@@ -514,10 +617,11 @@ var
   Index: Integer;
   Length: Integer;
   Scratch: PByte;
+  ChannelFlags: Byte;
 begin
   Device := PIntelDevice(Context);
   Result := False;
-  if not Device^.Running or Device^.ScanRunning then
+  if not WaitForBringUp(Device) or Device^.ScanRunning then
     Exit;
   Scratch := @Device^.Scratch[0];
   Scan := Pointer(Scratch);
@@ -532,10 +636,20 @@ begin
   begin
     if Scan^.ChannelCount >= 67 then
       Break;
+    { The request may have been built from the channels the adapter was
+      registered with, before the NVM: only the NVM's own are scanned. }
+    if not FindChannel(Device, Request.Frequencies[Index], ChannelFlags) then
+      Continue;
     Scan^.Channels[Scan^.ChannelCount].Channel := FrequencyToChannel(Request.Frequencies[Index]);
     Scan^.Channels[Scan^.ChannelCount].Band := PhyBandOf(Request.Frequencies[Index]);
-    Scan^.Channels[Scan^.ChannelCount].Passive := Request.Passive[Index];
+    Scan^.Channels[Scan^.ChannelCount].Passive := Request.Passive[Index] or
+      ((ChannelFlags and BandChannelPassive) <> 0);
     Inc(Scan^.ChannelCount);
+  end;
+  if Scan^.ChannelCount = 0 then
+  begin
+    Report(Device, 'none of the channels asked for is in the NVM; no scan');
+    Exit;
   end;
   { The broadcast (empty) SSID always, then the ones asked for. }
   Scan^.SsidCount := 1;
@@ -719,8 +833,10 @@ var
   Link: TLinkParameters;
 begin
   Device := PIntelDevice(Context);
+  Device^.ManagementProtection := False;
   if not Device^.Running then
     Exit;
+  EndBlockAckSessions(Device, Device^.StationAdded);
   Send(Device, GroupMacConfiguration, CommandSessionProtection, Buffer,
     EncodeSessionProtection(@Buffer[0], ActionRemove, 0));
   RemoveQueue(Device, @Device^.DataQueue, DataTid);
@@ -762,6 +878,7 @@ begin
   if not Send(Device, GroupMacConfiguration, CommandStaConfig, Buffer, EncodeStaConfig(@Buffer[0], Association.Bssid,
     Association.AssociationId, Association.UseManagementProtection, Device^.TxChains = 3)) then
     Exit;
+  Device^.ManagementProtection := Association.UseManagementProtection;
   if not Send(Device, GroupMacConfiguration, CommandMacConfig, Buffer, EncodeMacConfig(@Buffer[0], ActionModify,
     Device^.Address, True, Association.AssociationId, Association.UseHe, False)) then
     Exit;
@@ -869,12 +986,49 @@ begin
     Length - HeaderLength);
 end;
 
-function IntelTransmitManagement(Context: Pointer; Frame: PByte; Length: Integer): Boolean;
-var
-  Device: PIntelDevice;
+{ IEEE 802.11-2020 9.6.1 table 9-51: the action categories that are not
+  robust (sent unprotected even with MFP). }
+function IsRobustAction(Category: Byte): Boolean;
 begin
-  Device := PIntelDevice(Context);
-  Result := Transmit(Device, @Device^.ManagementQueue, Frame, Length, TxFlagHighPriority or TxFlagEncryptionOff);
+  case Category and $7F of
+    4, 7, 11, 15, 20, 21, 22, 127: Result := False;
+  else
+    Result := True;
+  end;
+end;
+
+function IsRobustManagement(Frame: PByte; Length: Integer): Boolean;
+begin
+  case Frame[0] of
+    $A0, $C0: Result := True;
+    $D0: Result := (Length > 24) and IsRobustAction(Frame[24]);
+  else
+    Result := False;
+  end;
+end;
+
+function TransmitManagementFrame(Device: PIntelDevice; Frame: PByte; Length: Integer): Boolean;
+var
+  Flags: Word;
+begin
+  Flags := TxFlagHighPriority or TxFlagEncryptionOff;
+  { A unicast robust frame to the access point once MFP is in force and
+    the pairwise key is in: the firmware protects it with that key (CCMP
+    or GCMP header and MIC), as for data, when the Protected bit is set.
+    Group-addressed robust frames would need BIP, which a station does
+    not send. }
+  if (Length >= 24) and Device^.ManagementProtection and Device^.PairwiseKey and ((Frame[4] and 1) = 0) and
+    IsRobustManagement(Frame, Length) then
+  begin
+    Frame[1] := Frame[1] or $40;
+    Flags := TxFlagHighPriority;
+  end;
+  Result := Transmit(Device, @Device^.ManagementQueue, Frame, Length, Flags);
+end;
+
+function IntelTransmitManagement(Context: Pointer; Frame: PByte; Length: Integer): Boolean;
+begin
+  Result := TransmitManagementFrame(PIntelDevice(Context), Frame, Length);
 end;
 
 function IntelTransmitData(Context: Pointer; Frame: PByte; Length: Integer; Flags: LongWord): Boolean;
@@ -887,7 +1041,11 @@ begin
   Device := PIntelDevice(Context);
   TxFlags := 0;
   if not Device^.PairwiseKey or ((Flags and TransmitNoEncryption) <> 0) then
-    TxFlags := TxFlags or TxFlagEncryptionOff;
+    TxFlags := TxFlags or TxFlagEncryptionOff
+  else
+    { As mac80211 hands frames to iwlwifi: the Protected bit set, no room
+      for the CCMP header (the firmware inserts it and the MIC). }
+    Frame[1] := Frame[1] or $40;
   if (Flags and TransmitEapol) <> 0 then
     TxFlags := TxFlags or TxFlagHighPriority;
   { Everything goes through the TID 0 queue: its QoS control says so. }

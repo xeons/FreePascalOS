@@ -209,7 +209,7 @@ begin
     'TLC_MNG_CONFIG v4 is 28 bytes');
   Check(EncodeSessionProtection(@Buffer[0], ActionAdd, 900) = 24, 'SESSION_PROTECTION is 24 bytes');
   Check(EncodeBeaconFiltering(@Buffer[0], True) = 60, 'BEACON_FILTERING is 60 bytes');
-  Check(EncodeMacPower(@Buffer[0], True, 30) = 40, 'MAC_PM_POWER_TABLE is 40 bytes');
+  Check(EncodeMacPower(@Buffer[0], True, 30) = 20, 'MAC_PM_POWER_TABLE is 20 bytes (iwl_mac_power_cmd)');
   Check(EncodeSocConfiguration(@Buffer[0], False, True, 2, 12000) = 8, 'SOC_CONFIGURATION is 8 bytes');
   Check(GetLong(@Buffer[0], 0) = (2 or (2 shl 2)), 'SOC_CONFIGURATION: low latency and the 2.5 ms LTR delay');
 end;

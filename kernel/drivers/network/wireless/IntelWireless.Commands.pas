@@ -109,6 +109,7 @@ const
   CommandScanStart = $B2;
   CommandScanIterationComplete = $B5;
   CommandRxMpdu = $C1;
+  CommandBarFrameRelease = $C2;
   CommandFrameRelease = $C3;
   CommandBaNotification = $C5;
   CommandMccUpdate = $C8;
@@ -130,6 +131,7 @@ const
   CommandSessionProtectionNotification = $FB;
   { Data path group. }
   CommandTlcConfig = $0F;
+  CommandRxBaidAllocation = $16;
   CommandScdQueueConfig = $17;
   CommandSecurityKey = $18;
   { Regulatory and NVM group. }
@@ -204,6 +206,26 @@ type
     BssColor: Byte;
   end;
 
+  TMccResponse = record
+    Status: LongWord;
+    Mcc: Word;
+    Country: array[0..1] of Char;
+    Capabilities: LongWord;
+    GeoInformation: Word;
+    Source: Byte;
+    ChannelCount: LongWord;
+    { The channels' flags (NVM channel order, 32 bits each), in Data. }
+    Channels: PByte;
+  end;
+
+const
+  MccSourceOldFirmware = 0;
+  MccSourceBios = 2;
+  MccSourceWifi = 5;
+  MccSourceGetCurrent = $10;
+  MccResponseNewProfile = 0;
+  MccResponseSameProfile = 1;
+
 procedure PutLong(Buffer: PByte; Offset: Integer; Value: LongWord);
 procedure PutWord(Buffer: PByte; Offset: Integer; Value: Word);
 procedure PutQuad(Buffer: PByte; Offset: Integer; Value: QWord);
@@ -216,7 +238,12 @@ function EncodeTxAntennaConfiguration(Buffer: PByte; Antennas: LongWord): Intege
 function EncodeSocConfiguration(Buffer: PByte; Discrete, LowLatency: Boolean; LtrDelay, Latency: LongWord): Integer;
 function EncodeBtConfig(Buffer: PByte): Integer;
 function EncodeDevicePower(Buffer: PByte; PowerSave: Boolean): Integer;
-function EncodeMccUpdate(Buffer: PByte; Country0, Country1: Char): Integer;
+function EncodeMccUpdate(Buffer: PByte; Country0, Country1: Char; Source: Byte): Integer;
+{ The answer to MCC_UPDATE, by the version the firmware lists for it
+  (WideCapabilities: IWL_UCODE_TLV_CAPA_MCC_UPDATE_11AX_SUPPORT); False if
+  its length does not match its channel count. }
+function ParseMccResponse(Data: PByte; Length: Integer; ResponseVersion: Integer; WideCapabilities: Boolean;
+  out Response: TMccResponse): Boolean;
 function EncodeScanConfig(Buffer: PByte; TxChains, RxChains: LongWord): Integer;
 function EncodeScanRequest(Buffer: PByte; const Scan: TScanParameters): Integer;
 function EncodeScanAbort(Buffer: PByte; Uid: LongWord): Integer;
@@ -239,6 +266,11 @@ function EncodeSecurityKey(Buffer: PByte; StationMask: LongWord; KeyId: LongWord
 function EncodeTlcConfig(Buffer: PByte; Mode: Byte; MaximumWidth: Byte; Chains: Byte; NonHtRates: Word;
   McsBitmap: Word; TwoStreams: Boolean; MaximumMpdu: Word): Integer;
 function EncodeBeaconFiltering(Buffer: PByte; Enable: Boolean): Integer;
+{ RX_BAID_ALLOCATION_CONFIG_CMD (iwl_rx_baid_cfg_cmd): allocating a BAID
+  for a station's TID, and removing it (version 1 by BAID, 2 by station
+  and TID). }
+function EncodeBaidAllocate(Buffer: PByte; StationMask: LongWord; Tid: Byte; Ssn, WindowSize: Word): Integer;
+function EncodeBaidRemove(Buffer: PByte; Version: Integer; StationMask: LongWord; Tid: Byte; Baid: Integer): Integer;
 function EncodeMacPower(Buffer: PByte; PowerSave: Boolean; KeepAliveSeconds: Word): Integer;
 
 const
@@ -344,14 +376,72 @@ begin
   Result := 4;
 end;
 
-function EncodeMccUpdate(Buffer: PByte; Country0, Country1: Char): Integer;
+function EncodeMccUpdate(Buffer: PByte; Country0, Country1: Char; Source: Byte): Integer;
 begin
-  { iwl_mcc_update_cmd: mcc (big letters in the high byte), the source
-    (MCC_SOURCE_OLD_FW 0 / GET_CURRENT 0x10), key, reserved. }
-  Clear(Buffer, 32);
+  { iwl_mcc_update_cmd: mcc (the first letter in the high byte), the
+    source (enum iwl_mcc_source), reserved, key, reserved2[20]. }
+  Clear(Buffer, 28);
   PutWord(Buffer, 0, (Word(Ord(Country0)) shl 8) or Ord(Country1));
-  Buffer[2] := 0;
-  Result := 32;
+  Buffer[2] := Source;
+  Result := 28;
+end;
+
+function ParseMccResponse(Data: PByte; Length: Integer; ResponseVersion: Integer; WideCapabilities: Boolean;
+  out Response: TMccResponse): Boolean;
+var
+  ChannelOffset: Integer;
+begin
+  FillChar(Response, SizeOf(Response), 0);
+  Result := False;
+  if Length < 4 then
+    Exit;
+  Response.Status := GetLong(Data, 0);
+  if ResponseVersion >= 8 then
+  begin
+    { iwl_mcc_update_resp_v8: status, mcc, padding[2], cap (32 bits),
+      time, geo_info, source_id, reserved[3], n_channels. }
+    if Length < 24 then
+      Exit;
+    Response.Mcc := GetWord(Data, 4);
+    Response.Capabilities := GetLong(Data, 8);
+    Response.GeoInformation := GetWord(Data, 14);
+    Response.Source := Data[16];
+    Response.ChannelCount := GetLong(Data, 20);
+    ChannelOffset := 24;
+  end
+  else if WideCapabilities then
+  begin
+    { iwl_mcc_update_resp_v4: status, mcc, cap (16 bits), time,
+      geo_info, source_id, reserved[3], n_channels. }
+    if Length < 20 then
+      Exit;
+    Response.Mcc := GetWord(Data, 4);
+    Response.Capabilities := GetWord(Data, 6);
+    Response.GeoInformation := GetWord(Data, 10);
+    Response.Source := Data[12];
+    Response.ChannelCount := GetLong(Data, 16);
+    ChannelOffset := 20;
+  end
+  else
+  begin
+    { iwl_mcc_update_resp_v3: status, mcc, cap (8 bits), source_id,
+      time, geo_info, n_channels. }
+    if Length < 16 then
+      Exit;
+    Response.Mcc := GetWord(Data, 4);
+    Response.Capabilities := Data[6];
+    Response.Source := Data[7];
+    Response.GeoInformation := GetWord(Data, 10);
+    Response.ChannelCount := GetLong(Data, 12);
+    ChannelOffset := 16;
+  end;
+  { Like iwlwifi: the answer is exactly as long as its channels say. }
+  if (Response.ChannelCount > 256) or (ChannelOffset + Integer(Response.ChannelCount) * 4 <> Length) then
+    Exit;
+  Response.Channels := Data + ChannelOffset;
+  Response.Country[0] := Char(Response.Mcc shr 8);
+  Response.Country[1] := Char(Response.Mcc and $FF);
+  Result := True;
 end;
 
 function EncodeScanConfig(Buffer: PByte; TxChains, RxChains: LongWord): Integer;
@@ -729,12 +819,45 @@ begin
   Result := 60;
 end;
 
+function EncodeBaidAllocate(Buffer: PByte; StationMask: LongWord; Tid: Byte; Ssn, WindowSize: Word): Integer;
+begin
+  { action IWL_RX_BAID_ACTION_ADD (0); alloc: sta_id_mask, tid,
+    reserved[3], ssn, win_size. }
+  Clear(Buffer, 16);
+  PutLong(Buffer, 0, 0);
+  PutLong(Buffer, 4, StationMask);
+  Buffer[8] := Tid;
+  PutWord(Buffer, 12, Ssn);
+  PutWord(Buffer, 14, WindowSize);
+  Result := 16;
+end;
+
+function EncodeBaidRemove(Buffer: PByte; Version: Integer; StationMask: LongWord; Tid: Byte; Baid: Integer): Integer;
+begin
+  { action IWL_RX_BAID_ACTION_REMOVE (2); remove_v1: baid; remove:
+    sta_id_mask, tid. The whole union is sent either way. }
+  Clear(Buffer, 16);
+  PutLong(Buffer, 0, 2);
+  if Version <= 1 then
+    PutLong(Buffer, 4, LongWord(Baid))
+  else
+  begin
+    PutLong(Buffer, 4, StationMask);
+    PutLong(Buffer, 8, Tid);
+  end;
+  Result := 16;
+end;
+
 function EncodeMacPower(Buffer: PByte; PowerSave: Boolean; KeepAliveSeconds: Word): Integer;
 var
   Flags: Word;
 begin
-  { iwl_mac_power_cmd (v2): power management with skip-over-DTIM off. }
-  Clear(Buffer, 40);
+  { iwl_mac_power_cmd (CLIENT_PM_POWER_TABLE_S_VER_1/2): id_and_color,
+    flags (POWER_SAVE_ENA BIT(0), POWER_MANAGEMENT_ENA BIT(1)),
+    keep_alive_seconds, rx_data_timeout, tx_data_timeout (in usec),
+    lprx_rssi_threshold, skip_dtim_periods, qndp_tid, uapsd_ac_flags;
+    skip-over-DTIM off. }
+  Clear(Buffer, 20);
   PutLong(Buffer, 0, OurMacId);
   Flags := 0;
   if PowerSave then
@@ -743,8 +866,7 @@ begin
   PutWord(Buffer, 6, KeepAliveSeconds);
   PutLong(Buffer, 8, 100000);
   PutLong(Buffer, 12, 100000);
-  Buffer[24] := 0;
-  Result := 40;
+  Result := 20;
 end;
 
 end.

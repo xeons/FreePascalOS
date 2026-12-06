@@ -320,6 +320,7 @@ begin
   if Adapter = nil then
     Exit;
   Device := @Adapter^.Device;
+  InitializeIntelDevice(Device);
   Device^.Model := Model;
   Device^.Image := PFirmwareImage(AllocateZeroedKernelMemory(SizeOf(TFirmwareImage)));
   if (Device^.Image = nil) or not OpenTransport(@Device^.Transport, Pci) then
@@ -355,6 +356,7 @@ begin
   Device^.Options.NoHt := OptionOff('iwl.ht');
   Device^.Options.NoVht := OptionOff('iwl.vht');
   Device^.Options.NoHe := OptionOff('iwl.he');
+  Device^.Options.NoAggregation := OptionOff('iwl.aggregation');
   Device^.PowerSaveAllowed := not OptionOff('iwl.powersave');
   Device^.Transport.Handler := @HandleFirmwarePacket;
   Device^.Transport.HardwareHandler := @HandleHardwareCauses;
@@ -391,6 +393,10 @@ begin
     CapabilityScanWhileAssociated or Capability6GhzDiscovery;
   Device^.Capabilities.Ciphers := (1 shl 4) or (1 shl 6) or (1 shl 8) or (1 shl 9) or (1 shl 10);
   Device^.Capabilities.MaximumScanSsids := 20;
+  { Until the NVM arrives: every channel the family can have, so a scan
+    asked for early is built at all (the driver waits for the firmware
+    and keeps the NVM's channels of it). }
+  FillProvisionalChannels(Device^.Options, Device^.Capabilities);
   Routines.StartScan := @IntelStartScan;
   Routines.StopScan := @IntelStopScan;
   Routines.Join := @IntelJoin;

@@ -97,12 +97,23 @@ type
     NoHt: Boolean;
     NoVht: Boolean;
     NoHe: Boolean;
+    { Not the NVM's: iwl.aggregation=off refuses block-ack sessions. }
+    NoAggregation: Boolean;
   end;
 
 { Parses the response (Length bytes after the command header) into
   Summary and the capabilities' bands and elements. }
 function ParseNvmInfo(Data: PByte; Length: Integer; const Options: TNvmOptions; out Summary: TNvmSummary;
   var Capabilities: TWirelessCapabilities): Boolean;
+{ The channels of the firmware's answer to MCC_UPDATE (its regulatory
+  domain under location-aware regulatory: Count flags in the NVM's
+  channel order) in place of the NVM's; the number of valid ones. }
+function ParseMccChannels(Data: PByte; Count: Integer; SkuFlags: LongWord; const Options: TNvmOptions;
+  var Capabilities: TWirelessCapabilities): Integer;
+{ Every channel the AX210 family can have, for the time before the NVM
+  is read (the driver narrows a scan to the NVM's own channels once it
+  has them). }
+procedure FillProvisionalChannels(const Options: TNvmOptions; var Capabilities: TWirelessCapabilities);
 
 implementation
 
@@ -174,11 +185,72 @@ begin
     Band.Rates[Index] := Rates[Index];
 end;
 
+{ The bands from a list of channel flags in the NVM's order (NVM_GET_INFO,
+  the MCC answer); the number of valid channels. }
+function BuildChannels(Data: PByte; Count: Integer; SkuFlags: LongWord; const Options: TNvmOptions;
+  var Capabilities: TWirelessCapabilities): Integer;
+var
+  Index: Integer;
+  Flags, Frequency, BandNumber: LongWord;
+begin
+  Result := 0;
+  if Count > Length(NvmChannels) then
+    Count := Length(NvmChannels);
+  for BandNumber := 0 to 2 do
+    Capabilities.Bands[BandNumber].ChannelCount := 0;
+  for Index := 0 to Count - 1 do
+  begin
+    Flags := ReadLong(Data + Index * 4);
+    if (Flags and ChannelValid) = 0 then
+      Continue;
+    if Index < 14 then
+    begin
+      if (NvmChannels[Index] = 14) or ((SkuFlags and SkuBand24) = 0) then
+        Continue;
+      Frequency := ChannelToFrequency(NvmChannels[Index], Band24Gigahertz);
+      AddChannel(Capabilities.Bands[0], Frequency, Flags);
+    end
+    else if Index < 51 then
+    begin
+      if (SkuFlags and SkuBand5) = 0 then
+        Continue;
+      Frequency := ChannelToFrequency(NvmChannels[Index], Band5Gigahertz);
+      AddChannel(Capabilities.Bands[1], Frequency, Flags);
+    end
+    else
+    begin
+      if Options.No6Ghz then
+        Continue;
+      Frequency := ChannelToFrequency(NvmChannels[Index], Band6Gigahertz);
+      AddChannel(Capabilities.Bands[2], Frequency, Flags);
+    end;
+    Inc(Result);
+  end;
+  SetRates(Capabilities.Bands[0], Rates24);
+  SetRates(Capabilities.Bands[1], Rates5);
+  SetRates(Capabilities.Bands[2], Rates5);
+end;
+
+function ParseMccChannels(Data: PByte; Count: Integer; SkuFlags: LongWord; const Options: TNvmOptions;
+  var Capabilities: TWirelessCapabilities): Integer;
+begin
+  Result := BuildChannels(Data, Count, SkuFlags, Options, Capabilities);
+end;
+
+procedure FillProvisionalChannels(const Options: TNvmOptions; var Capabilities: TWirelessCapabilities);
+var
+  Flags: array[0..High(NvmChannels)] of LongWord;
+  Index: Integer;
+begin
+  for Index := 0 to High(Flags) do
+    Flags[Index] := ChannelValid or ChannelActive or Channel40 or Channel80 or Channel160;
+  BuildChannels(@Flags[0], Length(Flags), SkuBand24 or SkuBand5, Options, Capabilities);
+end;
+
 function ParseNvmInfo(Data: PByte; Length: Integer; const Options: TNvmOptions; out Summary: TNvmSummary;
   var Capabilities: TWirelessCapabilities): Boolean;
 var
-  Index, Count: Integer;
-  Flags, Frequency, BandNumber: LongWord;
+  Count: Integer;
 begin
   FillChar(Summary, SizeOf(Summary), 0);
   Result := False;
@@ -195,39 +267,7 @@ begin
   if 28 + Count * 4 > Length then
     Count := (Length - 28) div 4;
   Summary.ChannelCount := Count;
-  for BandNumber := 0 to 2 do
-    Capabilities.Bands[BandNumber].ChannelCount := 0;
-  for Index := 0 to Count - 1 do
-  begin
-    Flags := ReadLong(Data + 28 + Index * 4);
-    if (Flags and ChannelValid) = 0 then
-      Continue;
-    if Index < 14 then
-    begin
-      if (NvmChannels[Index] = 14) or ((Summary.SkuFlags and SkuBand24) = 0) then
-        Continue;
-      Frequency := ChannelToFrequency(NvmChannels[Index], Band24Gigahertz);
-      AddChannel(Capabilities.Bands[0], Frequency, Flags);
-    end
-    else if Index < 51 then
-    begin
-      if (Summary.SkuFlags and SkuBand5) = 0 then
-        Continue;
-      Frequency := ChannelToFrequency(NvmChannels[Index], Band5Gigahertz);
-      AddChannel(Capabilities.Bands[1], Frequency, Flags);
-    end
-    else
-    begin
-      if Options.No6Ghz then
-        Continue;
-      Frequency := ChannelToFrequency(NvmChannels[Index], Band6Gigahertz);
-      AddChannel(Capabilities.Bands[2], Frequency, Flags);
-    end;
-    Inc(Summary.ValidChannels);
-  end;
-  SetRates(Capabilities.Bands[0], Rates24);
-  SetRates(Capabilities.Bands[1], Rates5);
-  SetRates(Capabilities.Bands[2], Rates5);
+  Summary.ValidChannels := BuildChannels(Data + 28, Count, Summary.SkuFlags, Options, Capabilities);
   Capabilities.Flags := Capabilities.Flags and not (CapabilityHighThroughput or CapabilityVeryHighThroughput or
     CapabilityHighEfficiency);
   Capabilities.HtCapabilitiesLength := 0;

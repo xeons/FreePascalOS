@@ -1,0 +1,181 @@
+#!/usr/bin/env python3
+# FreePascalOS
+# Copyright (C) 2026 Brandon Scott
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+"""
+Writes tools/WirelessTest/WirelessTest.IntelLayouts.inc: the sizes of
+iwlwifi's firmware command structures and the offsets of their fields,
+as the C compiler lays them out from Linux's own headers
+(drivers/net/wireless/intel/iwlwifi/fw/api/*.h). The host test
+(WirelessTest.IntelCommands) checks the driver's encoders against them,
+so a field put at the wrong place or a command of the wrong length is
+caught without the hardware.
+
+    make-iwlwifi-layouts.py [IWLWIFI_DIRECTORY]
+
+IWLWIFI_DIRECTORY defaults to the Linux source in ~/Downloads/sources
+(iwlwifi-linux/linux-7.3.7/drivers/net/wireless/intel/iwlwifi). The
+headers are only read and compiled here, with the stand-ins of
+iwlwifi-stubs/ for the kernel's types; the output holds numbers only.
+"""
+
+import os
+import re
+import subprocess
+import sys
+import tempfile
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+DEFAULT = os.path.expanduser(
+    '~/Downloads/sources/iwlwifi-linux/linux-7.3.7/drivers/net/wireless/intel/iwlwifi')
+
+HEADERS = ['commands.h', 'alive.h', 'mac.h', 'mac-cfg.h', 'phy-ctxt.h', 'binding.h', 'time-event.h',
+           'sta.h', 'scan.h', 'tx.h', 'txq.h', 'datapath.h', 'rx.h', 'power.h', 'phy.h', 'nvm-reg.h',
+           'd3.h', 'offload.h', 'config.h', 'coex.h', 'rs.h', 'system.h', 'context.h']
+
+# struct: the fields whose offsets the test wants (dotted paths and
+# array elements as C writes them).
+LAYOUTS = '''
+iwl_mac_config_cmd_v3: id_and_color action mac_type local_mld_addr filter_flags wifi_gen_v2.he_support wifi_gen_v2.he_ap_support wifi_gen_v2.eht_support nic_not_ack_enabled client.is_assoc client.esr_transition_timeout client.medium_sync_delay client.assoc_id client.data_policy client.ctwin
+iwl_link_config_cmd: action link_id mac_id phy_id local_link_addr modify_mask active listen_lmac cck_rates ofdm_rates cck_short_preamble short_slot protection_flags qos_flags ac htc_trig_based_pkt_ext bi dtim_interval puncture_mask frame_time_rts_th flags flags_mask spec_link_id ul_mu_data_disable ibss_bssid_addr ndp_fdbk_buff_th_exp trig_based_txf bss_color
+iwl_ac_qos: cw_min cw_max aifsn fifos_mask edca_txop
+iwl_sta_cfg_cmd_v1: sta_id link_id peer_mld_address peer_link_address station_type assoc_id beamform_flags mfp mimo mimo_protection ack_enabled trig_rnd_alloc tx_ampdu_spacing tx_ampdu_max_size sp_length uapsd_acs pkt_ext htc_flags
+iwl_remove_sta_cmd: sta_id
+iwl_session_prot_cmd: id_and_color action conf_id duration_tu repetition_count interval
+iwl_scd_queue_cfg_cmd: operation u.add.sta_mask u.add.tid u.add.flags u.add.cb_size u.add.bc_dram_addr u.add.tfdq_dram_addr u.remove.sta_mask u.remove.tid
+iwl_sec_key_cmd: action u.add.sta_mask u.add.key_id u.add.key_flags u.add.key u.add.tkip_mic_rx_key u.add.tkip_mic_tx_key u.add.rx_seq u.add.tx_seq u.remove.sta_mask u.remove.key_id u.remove.key_flags
+iwl_tlc_config_cmd_v4: sta_id max_ch_width mode chains sgi_ch_width_supp flags non_ht_rates ht_rates max_mpdu_len max_tx_op
+iwl_phy_context_cmd: id_and_color action lmac_id ci sbb_bandwidth sbb_ctrl_channel_loc dsp_cfg_flags reserved
+iwl_phy_context_cmd_v1: id_and_color action apply_time tx_param_color ci tail
+iwl_fw_channel_info: channel band width ctrl_pos
+iwl_mac_power_cmd: id_and_color flags keep_alive_seconds rx_data_timeout tx_data_timeout lprx_rssi_threshold skip_dtim_periods qndp_tid uapsd_ac_flags
+iwl_device_power_cmd: flags reserved
+iwl_beacon_filter_cmd: bf_energy_delta bf_roaming_energy_delta bf_roaming_state bf_temp_threshold bf_temp_fast_filter bf_temp_slow_filter bf_enable_beacon_filter bf_debug_flag bf_escape_timer ba_escape_timer ba_enable_beacon_abort bf_threshold_absolute_low bf_threshold_absolute_high
+iwl_mcc_update_cmd: mcc source_id reserved key reserved2
+iwl_mcc_update_resp_v8: status mcc cap time geo_info source_id reserved n_channels channels
+iwl_mcc_chub_notif: mcc source_id reserved1
+iwl_scan_config: enable_cam_mode enable_promiscouos_mode bcast_sta_id reserved tx_chains rx_chains
+iwl_soc_configuration_cmd: flags latency
+iwl_tx_ant_cfg_cmd: valid
+iwl_bt_coex_cmd: mode enabled_modules
+iwl_init_extended_cfg_cmd: init_flags
+iwl_tx_cmd: len flags offload_assist dram_info rate_n_flags hdr
+iwl_rx_mpdu_desc: mpdu_len mac_flags1 mac_flags2 amsdu_info phy_info mac_phy_band raw_csum status reorder_data v3.rss_hash v3.filter_match v3.rate_n_flags v3.energy_a v3.energy_b v3.channel v3.gp2_on_air_rise v3.tsf_on_air_rise
+iwl_frame_release: baid reserved nssn
+iwl_bar_frame_release: sta_tid ba_info
+iwl_rx_baid_cfg_cmd: action alloc.sta_id_mask alloc.tid alloc.ssn alloc.win_size modify.old_sta_id_mask modify.new_sta_id_mask modify.tid remove_v1.baid remove.sta_id_mask remove.tid
+iwl_rx_baid_cfg_resp: baid
+iwl_compressed_ba_notif: flags sta_id reduced_txp tlc_rate_info retry_cnt query_byte_cnt query_frame_cnt txed done wireless_time tx_rate tfd_cnt ra_tid_cnt
+iwl_scan_req_umac_v17: uid ooc_priority scan_params
+iwl_scan_req_params_v17: general_params channel_params periodic_params probe_params
+iwl_scan_general_params_v11: flags reserved scan_start_mac_or_link_id active_dwell passive_dwell num_of_fragments adwell_default_2g adwell_default_5g adwell_default_social_chn flags2 adwell_max_budget max_out_of_time suspend_time scan_priority passive_dwell[0] num_of_fragments[0] adwell_max_budget
+iwl_scan_channel_params_v7: flags count n_aps_override channel_config
+iwl_scan_channel_cfg_umac: flags channel_num v2.band v2.iter_count v2.iter_interval v5.psd_20 v5.iter_count v5.iter_interval
+iwl_scan_periodic_parms_v1: schedule delay reserved
+iwl_scan_probe_params_v4: preq short_ssid_num bssid_num reserved direct_scan short_ssid bssid_array
+iwl_scan_probe_req: mac_header band_data common_data buf
+iwl_scan_probe_segment: offset len
+iwl_umac_scan_complete: uid last_schedule last_iter status ebs_status time_from_last_iter
+
+iwl_umac_scan_iter_complete_notif: uid scanned_channels status bt_status last_channel start_tsf results
+iwl_scan_probe_params_v3: preq ssid_num short_ssid_num bssid_num reserved direct_scan short_ssid bssid_array
+iwl_scan_channel_params_v4: flags count num_of_aps_override reserved channel_config adwell_ch_override_bitmap
+iwl_scan_probe_params_v4: preq
+iwl_mac_ctx_cmd: id_and_color action mac_type tsf_id node_addr reserved_for_node_addr bssid_addr reserved_for_bssid_addr cck_rates ofdm_rates protection_flags cck_short_preamble short_slot filter_flags qos_flags ac sta ap go p2p_dev
+iwl_mac_data_sta: is_assoc dtim_time dtim_tsf bi reserved1 dtim_interval data_policy listen_interval assoc_id assoc_beacon_arrive_time
+iwl_binding_cmd: id_and_color action macs phy lmac_id
+iwl_mvm_add_sta_cmd: add_modify awake_acs tid_disable_tx mac_id_n_color addr reserved2 sta_id modify_mask reserved3 station_flags station_flags_msk add_immediate_ba_tid remove_immediate_ba_tid add_immediate_ba_ssn sleep_tx_count sleep_state_flags station_type assoc_id beamform_flags tfd_queue_msk rx_ba_window sp_length uapsd_acs
+iwl_mvm_add_sta_key_cmd: common.sta_id common.key_offset common.key_flags common.key common.rx_secur_seq_cnt transmit_seq_cnt
+iwl_mvm_add_sta_key_cmd_v1: common
+iwl_mvm_add_sta_key_common: sta_id key_offset key_flags key rx_secur_seq_cnt
+iwl_mvm_rm_sta_cmd: sta_id reserved
+iwl_session_prot_cmd: id_and_color action conf_id duration_tu repetition_count interval
+iwl_tx_queue_cfg_cmd: sta_id tid flags cb_size byte_cnt_addr tfdq_addr
+iwl_tx_queue_cfg_rsp: queue_number flags write_pointer reserved
+iwl_dev_tx_power_cmd_v3_v8: common per_band v3.per_chain v5.timer_period v8.per_chain v8.enable_ack_reduction v8.per_chain_restriction_changed v8.timer_period v8.flags v8.tpc_vlp_backoff_level
+iwl_dev_tx_power_common: set_mode link_id pwr_restriction
+iwl_dev_tx_power_cmd_v5: per_chain enable_ack_reduction per_chain_restriction_changed timer_period
+iwl_dev_tx_power_cmd_v8: per_chain enable_ack_reduction per_chain_restriction_changed timer_period flags tpc_vlp_backoff_level
+iwl_geo_tx_power_profiles_cmd_v5: ops table table_revision
+iwl_per_chain_offset: max_tx_power chain_a chain_b
+iwl_tas_config_cmd: block_list_size block_list_array reserved tas_config_info
+iwl_lari_config_change_cmd: config_bitmap oem_uhb_allow_bitmap oem_11ax_allow_bitmap oem_unii4_allow_bitmap chan_state_active_bitmap force_disable_channels_bitmap edt_bitmap oem_320mhz_allow_bitmap oem_11be_allow_bitmap oem_11bn_allow_bitmap
+iwl_sar_offset_mapping_cmd: offset_map reserved
+iwl_wowlan_config_cmd_v6: wakeup_filter wowlan_ba_teardown_tids is_11n_connection offloading_tid flags sta_id reserved
+iwl_wowlan_kek_kck_material_cmd_v4: kck kek kck_len kek_len replay_ctr akm gtk_cipher igtk_cipher bigtk_cipher
+iwl_wowlan_rsc_tsc_params_cmd: ucast_rsc mcast_rsc sta_id mcast_key_id_map
+
+iwl_d3_manager_config: min_sleep_time wakeup_flags wakeup_host_timer
+iwl_wowlan_info_notif_v3: gtk igtk bigtk replay_ctr pattern_number reserved1 qos_seq_ctr wakeup_reasons num_of_gtk_rekeys transmitted_ndps received_beacons tid_tear_down station_id reserved2
+iwl_wowlan_wake_pkt_notif: wake_packet_length station_id reserved wake_packet
+iwl_d3_end_notif: flags
+iwl_alive_ntf_v7: status flags lmac_data umac_data sku_id
+iwl_rfh_queue_config: num_queues reserved data
+iwl_rfh_queue_data: q_num enable reserved urbd_stts_wrptr fr_bd_cb ur_bd_cb
+iwl_rss_config_cmd: flags hash_mask reserved secret_key indirection_table
+iwl_rxq_sync_cmd: flags rxq_mask count payload
+'''
+
+
+def pascal_name(text):
+    return re.sub(r'[^A-Za-z0-9]', '_', text).replace('__', '_').strip('_')
+
+
+def main():
+    iwlwifi = sys.argv[1] if len(sys.argv) > 1 else DEFAULT
+    if not os.path.isdir(os.path.join(iwlwifi, 'fw', 'api')):
+        sys.exit('no iwlwifi source at ' + iwlwifi)
+    entries = []
+    for line in filter(str.strip, LAYOUTS.strip().splitlines()):
+        name, fields = line.split(':', 1)
+        entries.append((name.strip(), fields.split()))
+    program = ['#include <linux/types.h>', '#include <stdio.h>']
+    program += ['#include "fw/api/%s"' % header for header in HEADERS]
+    program.append('int main(void) {')
+    seen = set()
+    for name, fields in entries:
+        key = name
+        if key not in seen:
+            program.append('printf("  IwlSize_%s = %%zu;\\n", sizeof(struct %s));' % (pascal_name(name), name))
+        for field in fields:
+            constant = 'IwlAt_%s_%s' % (pascal_name(name), pascal_name(field))
+            if constant in seen:
+                continue
+            seen.add(constant)
+            program.append('printf("  %s = %%zu;\\n", offsetof(struct %s, %s));' % (constant, name, field))
+        seen.add(key)
+    program.append('return 0; }')
+    with tempfile.TemporaryDirectory() as scratch:
+        source = os.path.join(scratch, 'layouts.c')
+        binary = os.path.join(scratch, 'layouts')
+        with open(source, 'w') as output:
+            output.write('\n'.join(program) + '\n')
+        subprocess.run(['gcc', '-w', '-I', os.path.join(HERE, 'iwlwifi-stubs'), '-I', iwlwifi, '-I',
+                        os.path.join(iwlwifi, 'fw', 'api'), '-o', binary, source], check=True)
+        values = subprocess.run([binary], check=True, capture_output=True, text=True).stdout
+    target = os.path.join(HERE, 'WirelessTest.IntelLayouts.inc')
+    with open(target, 'w') as output:
+        output.write('{ Generated by tools/WirelessTest/make-iwlwifi-layouts.py from iwlwifi\'s\n'
+                     '  firmware API headers (Linux 7.3): the sizes of the command structures\n'
+                     '  and the offsets of their fields as the C compiler lays them out. Do not\n'
+                     '  edit; run the script again. }\n')
+        output.write('const\n')
+        output.write(values)
+    print('wrote', target)
+
+
+if __name__ == '__main__':
+    main()

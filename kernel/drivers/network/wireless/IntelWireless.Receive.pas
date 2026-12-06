@@ -85,6 +85,8 @@ uses
   IntelWireless.Transport,
   IntelWireless.Errors,
   IntelWireless.Operation,
+  IntelWireless.Regulatory,
+  IntelWireless.BlockAck,
   Debug.Output;
 
 const
@@ -165,6 +167,20 @@ begin
   if AddressesEqual(PWirelessAddress(Frame + 16)^, Device^.Bssid) or
     AddressesEqual(PWirelessAddress(Frame + 10)^, Device^.Bssid) then
     Device^.LastSignal := Info.SignalDbm;
+  { Block-ack requests from the access point are the driver's
+    (IntelWireless.BlockAck); a protected one is decrypted, its CCMP
+    header still there. }
+  if (Frame[0] = $D0) and Device^.StationAdded and AddressesEqual(PWirelessAddress(Frame + 10)^, Device^.Bssid) then
+  begin
+    HeaderLength := 24;
+    if (Info.Flags and ReceiveSecurityHeaderPresent) <> 0 then
+      Inc(HeaderLength, 8);
+    if (FrameLength > HeaderLength) and ((Info.Flags and ReceiveDecryptFailed) = 0) and
+      InterceptBlockAckAction(Device, Frame + HeaderLength, FrameLength - HeaderLength) then
+      Exit;
+  end;
+  if ((Frame[0] and $0C) = $08) and ReorderReceivedMpdu(Device, Payload, Frame, FrameLength, Info) then
+    Exit;
   WirelessFrameReceived(Device^.Wireless, Frame, FrameLength, Info);
 end;
 
@@ -225,6 +241,9 @@ begin
             WirelessScanFinished(Device^.Wireless, (Length >= 7) and (Payload[6] <> 1));
         end;
       CommandMissedBeacons: MissedBeacons(Device, Payload, Length);
+      CommandMccChubUpdate: NoteRegulatoryNotification(Device, Payload, Length);
+      CommandFrameRelease: HandleFrameRelease(Device, Payload, Length);
+      CommandBarFrameRelease: HandleBarFrameRelease(Device, Payload, Length);
       CommandError:
         begin
           Say(Device, 'the firmware refused a command: error 0x');

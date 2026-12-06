@@ -84,7 +84,10 @@ const
   CapabilityLarSupport = 1;
   CapabilityUmacScan = 2;
   CapabilityDqaSupport = 12;
+  CapabilityLarMultiMcc = 29;
   CapabilityFragmentedPnvm = 32;
+  CapabilityMultiQueueRx = 68;
+  CapabilityMccUpdate11ax = 89;
   CapabilitySocLatency = 37;
   CapabilityBindingCdb = 39;
   CapabilitySessionProtection = 54;

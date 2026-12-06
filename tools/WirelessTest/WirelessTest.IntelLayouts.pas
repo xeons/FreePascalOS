@@ -1,0 +1,356 @@
+{
+  FreePascalOS
+  Copyright (C) 2026 Brandon Scott
+
+  This program is free software: you can redistribute it and/or modify
+  it under the terms of the GNU General Public License as published by
+  the Free Software Foundation, either version 3 of the License, or
+  (at your option) any later version.
+
+  This program is distributed in the hope that it will be useful,
+  but WITHOUT ANY WARRANTY; without even the implied warranty of
+  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+  GNU General Public License for more details.
+
+  You should have received a copy of the GNU General Public License
+  along with this program.  If not, see <https://www.gnu.org/licenses/>.
+}
+
+{
+  The Intel driver's command encoders against iwlwifi's own structure
+  layouts (WirelessTest.IntelLayouts.inc, written by
+  make-iwlwifi-layouts.py from Linux's fw/api headers): each command's
+  length is the structure's size, and each field the encoder fills is
+  where the C compiler puts it. Also the MCC answer's parsing and the
+  block-ack reorder buffer.
+}
+unit WirelessTest.IntelLayouts;
+
+{$mode objfpc}{$H+}
+
+interface
+
+procedure TestIntelLayouts;
+
+implementation
+
+uses
+  SysUtils,
+  TestChecks,
+  Wireless.Definitions,
+  Wireless.Adapters,
+  IntelWireless.Commands,
+  IntelWireless.Nvm,
+  IntelWireless.Reorder;
+
+{$i WirelessTest.IntelLayouts.inc}
+
+var
+  Buffer: TCommandBuffer;
+
+procedure CheckLong(Offset: Integer; Expected: LongWord; const Name: string);
+begin
+  Check(GetLong(@Buffer[0], Offset) = Expected, Name + ' (at ' + IntToStr(Offset) + ')');
+end;
+
+procedure CheckWord(Offset: Integer; Expected: Word; const Name: string);
+begin
+  Check(GetWord(@Buffer[0], Offset) = Expected, Name + ' (at ' + IntToStr(Offset) + ')');
+end;
+
+procedure CheckByte(Offset: Integer; Expected: Byte; const Name: string);
+begin
+  Check(Buffer[Offset] = Expected, Name + ' (at ' + IntToStr(Offset) + ')');
+end;
+
+procedure CheckLength(Actual, Expected: Integer; const Name: string);
+begin
+  Check(Actual = Expected, Name + ' is ' + IntToStr(Expected) + ' bytes (got ' + IntToStr(Actual) + ')');
+end;
+
+procedure TestStationCommands;
+const
+  Address: array[0..5] of Byte = ($02, $11, $22, $33, $44, $55);
+var
+  Link: TLinkParameters;
+  Key: array[0..31] of Byte;
+begin
+  CheckLength(EncodeMacConfig(@Buffer[0], ActionAdd, Address, True, 3, True, False), IwlSize_iwl_mac_config_cmd_v3,
+    'MAC_CONFIG v2 (iwl_mac_config_cmd_v3)');
+  CheckLong(IwlAt_iwl_mac_config_cmd_v3_action, ActionAdd, 'MAC_CONFIG action');
+  CheckLong(IwlAt_iwl_mac_config_cmd_v3_mac_type, MacTypeBssStation, 'MAC_CONFIG mac_type');
+  CheckByte(IwlAt_iwl_mac_config_cmd_v3_local_mld_addr + 5, $55, 'MAC_CONFIG local_mld_addr');
+  CheckLong(IwlAt_iwl_mac_config_cmd_v3_filter_flags, $04, 'MAC_CONFIG filter_flags');
+  CheckWord(IwlAt_iwl_mac_config_cmd_v3_wifi_gen_v2_he_support, 1, 'MAC_CONFIG he_support');
+  CheckByte(IwlAt_iwl_mac_config_cmd_v3_client_is_assoc, 1, 'MAC_CONFIG client.is_assoc');
+  CheckWord(IwlAt_iwl_mac_config_cmd_v3_client_assoc_id, 3, 'MAC_CONFIG client.assoc_id');
+
+  FillChar(Link, SizeOf(Link), 0);
+  Link.Action := ActionModify;
+  Link.Active := True;
+  Link.PhyAttached := True;
+  Link.ModifyMask := $3F;
+  Link.OfdmRates := $15;
+  Link.Qos := True;
+  Link.BeaconInterval := 100;
+  Link.DtimInterval := 300;
+  Link.BssColor := 9;
+  CheckLength(EncodeLinkConfig(@Buffer[0], Link), IwlSize_iwl_link_config_cmd, 'LINK_CONFIG');
+  CheckLong(IwlAt_iwl_link_config_cmd_action, ActionModify, 'LINK_CONFIG action');
+  CheckLong(IwlAt_iwl_link_config_cmd_phy_id, OurPhyId, 'LINK_CONFIG phy_id');
+  CheckLong(IwlAt_iwl_link_config_cmd_modify_mask, $3F, 'LINK_CONFIG modify_mask');
+  CheckLong(IwlAt_iwl_link_config_cmd_active, 1, 'LINK_CONFIG active');
+  CheckLong(IwlAt_iwl_link_config_cmd_ofdm_rates, $15, 'LINK_CONFIG ofdm_rates');
+  CheckLong(IwlAt_iwl_link_config_cmd_qos_flags, 1, 'LINK_CONFIG qos_flags');
+  CheckByte(IwlAt_iwl_link_config_cmd_ac + IwlSize_iwl_ac_qos + IwlAt_iwl_ac_qos_aifsn, 3, 'LINK_CONFIG ac[BE].aifsn');
+  CheckLong(IwlAt_iwl_link_config_cmd_bi, 100, 'LINK_CONFIG bi');
+  CheckLong(IwlAt_iwl_link_config_cmd_dtim_interval, 300, 'LINK_CONFIG dtim_interval');
+  CheckByte(IwlAt_iwl_link_config_cmd_bss_color, 9, 'LINK_CONFIG bss_color');
+
+  CheckLength(EncodeStaConfig(@Buffer[0], Address, 9, True, True), IwlSize_iwl_sta_cfg_cmd_v1, 'STA_CONFIG v1');
+  CheckByte(IwlAt_iwl_sta_cfg_cmd_v1_peer_mld_address, $02, 'STA_CONFIG peer_mld_address');
+  CheckByte(IwlAt_iwl_sta_cfg_cmd_v1_peer_link_address + 5, $55, 'STA_CONFIG peer_link_address');
+  CheckLong(IwlAt_iwl_sta_cfg_cmd_v1_assoc_id, 9, 'STA_CONFIG assoc_id');
+  CheckLong(IwlAt_iwl_sta_cfg_cmd_v1_mfp, 1, 'STA_CONFIG mfp');
+  CheckLong(IwlAt_iwl_sta_cfg_cmd_v1_mimo, 1, 'STA_CONFIG mimo');
+  CheckLong(IwlAt_iwl_sta_cfg_cmd_v1_tx_ampdu_max_size, 3, 'STA_CONFIG tx_ampdu_max_size');
+
+  CheckLength(EncodeStaRemove(@Buffer[0], 0), IwlSize_iwl_remove_sta_cmd, 'STA_REMOVE');
+  CheckLength(EncodeSessionProtection(@Buffer[0], ActionAdd, 900), IwlSize_iwl_session_prot_cmd,
+    'SESSION_PROTECTION');
+  CheckLong(IwlAt_iwl_session_prot_cmd_duration_tu, 900, 'SESSION_PROTECTION duration_tu');
+  CheckLength(EncodeQueueAdd(@Buffer[0], 1, 15, 5, $1000, $2000), IwlSize_iwl_scd_queue_cfg_cmd, 'SCD_QUEUE_CONFIG');
+  CheckLong(IwlAt_iwl_scd_queue_cfg_cmd_u_add_sta_mask, 1, 'SCD_QUEUE_CONFIG add.sta_mask');
+  CheckByte(IwlAt_iwl_scd_queue_cfg_cmd_u_add_tid, 15, 'SCD_QUEUE_CONFIG add.tid');
+  CheckLong(IwlAt_iwl_scd_queue_cfg_cmd_u_add_cb_size, 5, 'SCD_QUEUE_CONFIG add.cb_size');
+  CheckLong(IwlAt_iwl_scd_queue_cfg_cmd_u_add_bc_dram_addr, $1000, 'SCD_QUEUE_CONFIG add.bc_dram_addr');
+  CheckLong(IwlAt_iwl_scd_queue_cfg_cmd_u_add_tfdq_dram_addr, $2000, 'SCD_QUEUE_CONFIG add.tfdq_dram_addr');
+  EncodeQueueRemove(@Buffer[0], 1, 15);
+  CheckLong(IwlAt_iwl_scd_queue_cfg_cmd_u_remove_tid, 15, 'SCD_QUEUE_CONFIG remove.tid');
+
+  FillChar(Key, SizeOf(Key), $AB);
+  CheckLength(EncodeSecurityKey(@Buffer[0], 1, 1, 4, True, @Key[0], 16, 5), IwlSize_iwl_sec_key_cmd, 'SEC_KEY');
+  CheckLong(IwlAt_iwl_sec_key_cmd_u_add_sta_mask, 1, 'SEC_KEY add.sta_mask');
+  CheckLong(IwlAt_iwl_sec_key_cmd_u_add_key_id, 1, 'SEC_KEY add.key_id');
+  CheckLong(IwlAt_iwl_sec_key_cmd_u_add_key_flags, $42, 'SEC_KEY add.key_flags (CCM, multicast)');
+  CheckByte(IwlAt_iwl_sec_key_cmd_u_add_key, $AB, 'SEC_KEY add.key');
+  CheckLong(IwlAt_iwl_sec_key_cmd_u_add_rx_seq, 5, 'SEC_KEY add.rx_seq');
+
+  CheckLength(EncodeTlcConfig(@Buffer[0], TlcModeHe, TlcWidth80, 3, $FF0, $FFF, True, 3895),
+    IwlSize_iwl_tlc_config_cmd_v4, 'TLC_MNG_CONFIG v4');
+  CheckByte(IwlAt_iwl_tlc_config_cmd_v4_max_ch_width, TlcWidth80, 'TLC max_ch_width');
+  CheckByte(IwlAt_iwl_tlc_config_cmd_v4_mode, TlcModeHe, 'TLC mode');
+  CheckByte(IwlAt_iwl_tlc_config_cmd_v4_chains, 3, 'TLC chains');
+  CheckWord(IwlAt_iwl_tlc_config_cmd_v4_non_ht_rates, $FF0, 'TLC non_ht_rates');
+  CheckWord(IwlAt_iwl_tlc_config_cmd_v4_ht_rates, $FFF, 'TLC ht_rates[0][0]');
+  CheckWord(IwlAt_iwl_tlc_config_cmd_v4_max_mpdu_len, 3895, 'TLC max_mpdu_len');
+
+  CheckLength(EncodePhyContext(@Buffer[0], ActionAdd, 36, PhyBand5, 0, 0), IwlSize_iwl_phy_context_cmd,
+    'PHY_CONTEXT v4');
+  CheckLong(IwlAt_iwl_phy_context_cmd_ci + IwlAt_iwl_fw_channel_info_channel, 36, 'PHY_CONTEXT ci.channel');
+  CheckByte(IwlAt_iwl_phy_context_cmd_ci + IwlAt_iwl_fw_channel_info_band, PhyBand5, 'PHY_CONTEXT ci.band');
+
+  CheckLength(EncodeMacPower(@Buffer[0], True, 30), IwlSize_iwl_mac_power_cmd, 'MAC_PM_POWER_TABLE');
+  CheckWord(IwlAt_iwl_mac_power_cmd_flags, 3, 'MAC_PM flags');
+  CheckWord(IwlAt_iwl_mac_power_cmd_keep_alive_seconds, 30, 'MAC_PM keep_alive_seconds');
+  CheckLong(IwlAt_iwl_mac_power_cmd_rx_data_timeout, 100000, 'MAC_PM rx_data_timeout');
+  CheckLength(EncodeDevicePower(@Buffer[0], True), IwlSize_iwl_device_power_cmd, 'POWER_TABLE (device)');
+  CheckLength(EncodeBeaconFiltering(@Buffer[0], True), IwlSize_iwl_beacon_filter_cmd, 'BEACON_FILTERING');
+  CheckLong(IwlAt_iwl_beacon_filter_cmd_bf_enable_beacon_filter, 1, 'BEACON_FILTERING bf_enable_beacon_filter');
+  CheckLong(IwlAt_iwl_beacon_filter_cmd_ba_enable_beacon_abort, 1, 'BEACON_FILTERING ba_enable_beacon_abort');
+  CheckLength(EncodeScanConfig(@Buffer[0], 3, 3), IwlSize_iwl_scan_config, 'SCAN_CFG');
+  CheckLong(IwlAt_iwl_scan_config_tx_chains, 3, 'SCAN_CFG tx_chains');
+  CheckLength(EncodeSocConfiguration(@Buffer[0], True, False, 0, 1000), IwlSize_iwl_soc_configuration_cmd,
+    'SOC_CONFIGURATION');
+  CheckLong(IwlAt_iwl_soc_configuration_cmd_latency, 1000, 'SOC_CONFIGURATION latency');
+  CheckLength(EncodeBtConfig(@Buffer[0]), IwlSize_iwl_bt_coex_cmd, 'BT_CONFIG');
+  CheckLength(EncodeTxAntennaConfiguration(@Buffer[0], 3), IwlSize_iwl_tx_ant_cfg_cmd, 'TX_ANT_CONFIGURATION');
+  CheckLength(EncodeInitExtendedConfig(@Buffer[0]), IwlSize_iwl_init_extended_cfg_cmd, 'INIT_EXTENDED_CFG');
+end;
+
+procedure TestScanLayout;
+var
+  Scan: TScanParameters;
+  Base: Integer;
+begin
+  FillChar(Scan, SizeOf(Scan), 0);
+  Scan.Uid := 7;
+  Scan.ChannelCount := 1;
+  Scan.Channels[0].Channel := 6;
+  Scan.Channels[0].Band := PhyBand24;
+  Scan.SsidCount := 2;
+  Scan.SsidLengths[1] := 4;
+  Move('Home', Scan.Ssids[1, 0], 4);
+  Scan.ShortSsidCount := 1;
+  Scan.ShortSsids[0] := $12345678;
+  Scan.BssidCount := 1;
+  Scan.Bssids[0, 0] := $0A;
+  CheckLength(EncodeScanRequest(@Buffer[0], Scan), IwlSize_iwl_scan_req_umac_v17, 'SCAN_REQ_UMAC v17');
+  CheckLong(IwlAt_iwl_scan_req_umac_v17_uid, 7, 'scan uid');
+  Base := IwlAt_iwl_scan_req_umac_v17_scan_params;
+  CheckLong(Base + IwlAt_iwl_scan_req_params_v17_channel_params + IwlAt_iwl_scan_channel_params_v7_channel_config +
+    IwlAt_iwl_scan_channel_cfg_umac_flags, 3, 'channel 0 flags: SSIDs 0 and 1, 2.4 GHz');
+  CheckByte(Base + IwlAt_iwl_scan_req_params_v17_channel_params + IwlAt_iwl_scan_channel_params_v7_count, 1,
+    'channel count');
+  CheckByte(Base + IwlAt_iwl_scan_req_params_v17_channel_params + IwlAt_iwl_scan_channel_params_v7_channel_config +
+    IwlAt_iwl_scan_channel_cfg_umac_channel_num, 6, 'channel 0 number');
+  CheckByte(Base + IwlAt_iwl_scan_req_params_v17_channel_params + IwlAt_iwl_scan_channel_params_v7_channel_config +
+    IwlAt_iwl_scan_channel_cfg_umac_v5_iter_count, 1, 'channel 0 iter_count');
+  CheckByte(Base + IwlAt_iwl_scan_req_params_v17_probe_params + IwlAt_iwl_scan_probe_params_v4_short_ssid_num, 1,
+    'short_ssid_num');
+  CheckByte(Base + IwlAt_iwl_scan_req_params_v17_probe_params + IwlAt_iwl_scan_probe_params_v4_bssid_num, 1,
+    'bssid_num');
+  CheckByte(Base + IwlAt_iwl_scan_req_params_v17_probe_params + IwlAt_iwl_scan_probe_params_v4_direct_scan + 34 + 1,
+    4, 'direct_scan[1].len');
+  CheckLong(Base + IwlAt_iwl_scan_req_params_v17_probe_params + IwlAt_iwl_scan_probe_params_v4_short_ssid,
+    $12345678, 'short_ssid[0]');
+  CheckByte(Base + IwlAt_iwl_scan_req_params_v17_probe_params + IwlAt_iwl_scan_probe_params_v4_bssid_array, $0A,
+    'bssid_array[0]');
+  CheckWord(Base + IwlAt_iwl_scan_req_params_v17_general_params + IwlAt_iwl_scan_general_params_v11_flags,
+    $0006 or $0400, 'general flags: pass all, notify iteration, multi-SSID');
+  CheckByte(Base + IwlAt_iwl_scan_req_params_v17_periodic_params + IwlAt_iwl_scan_periodic_parms_v1_schedule + 2,
+    1, 'one schedule iteration');
+  CheckWord(Base + IwlAt_iwl_scan_req_params_v17_probe_params + IwlAt_iwl_scan_probe_params_v4_preq +
+    IwlAt_iwl_scan_probe_req_mac_header + 2, 24, 'probe template: the header''s length');
+end;
+
+procedure TestRegulatory;
+var
+  Answer: array[0..20 + 3 * 4 - 1] of Byte;
+  Response: TMccResponse;
+  Capabilities: TWirelessCapabilities;
+  Options: TNvmOptions;
+begin
+  CheckLength(EncodeMccUpdate(@Buffer[0], 'D', 'E', MccSourceBios), IwlSize_iwl_mcc_update_cmd, 'MCC_UPDATE');
+  CheckWord(IwlAt_iwl_mcc_update_cmd_mcc, $4445, 'MCC_UPDATE mcc ("DE", first letter high)');
+  CheckByte(IwlAt_iwl_mcc_update_cmd_source_id, MccSourceBios, 'MCC_UPDATE source_id');
+  { A v4 answer (firmware 89 lists notification version 6): "US",
+    3 channels (1 valid and active, 2 not valid, 3 valid). }
+  FillChar(Answer, SizeOf(Answer), 0);
+  Answer[4] := Ord('S');
+  Answer[5] := Ord('U');
+  Answer[12] := 2;
+  Answer[16] := 3;
+  Answer[20] := $09;
+  Answer[28] := $01;
+  Check(ParseMccResponse(@Answer[0], SizeOf(Answer), 6, True, Response), 'an MCC v4 answer parses');
+  Check((Response.Country[0] = 'U') and (Response.Country[1] = 'S') and (Response.ChannelCount = 3) and
+    (Response.Source = 2), 'MCC answer: "US", from the BIOS, 3 channels');
+  Check(not ParseMccResponse(@Answer[0], SizeOf(Answer) - 4, 6, True, Response),
+    'an MCC answer shorter than its channels is refused');
+  ParseMccResponse(@Answer[0], SizeOf(Answer), 6, True, Response);
+  FillChar(Capabilities, SizeOf(Capabilities), 0);
+  FillChar(Options, SizeOf(Options), 0);
+  Check(ParseMccChannels(Response.Channels, Response.ChannelCount, SkuBand24 or SkuBand5, Options, Capabilities) = 2,
+    'the MCC channels: two valid');
+  Check((Capabilities.Bands[0].ChannelCount = 2) and (Capabilities.Bands[0].Frequencies[1] = 2422) and
+    ((Capabilities.Bands[0].ChannelFlags[1] and BandChannelPassive) <> 0),
+    'the MCC channels: 1 active, 3 passive');
+  FillChar(Capabilities, SizeOf(Capabilities), 0);
+  FillProvisionalChannels(Options, Capabilities);
+  Check((Capabilities.Bands[0].ChannelCount = 13) and (Capabilities.Bands[1].ChannelCount = 37) and
+    (Capabilities.Bands[2].ChannelCount = 59), 'the channels before the NVM: 13 + 37 + 59');
+end;
+
+{ --- Reorder buffer ------------------------------------------------------- }
+
+var
+  Delivered: array[0..63] of Word;
+  DeliveredCount: Integer;
+
+procedure Deliver(Context: Pointer; Frame: PByte; Length: Integer; const Info: TWirelessReceiveInfo);
+begin
+  if DeliveredCount <= High(Delivered) then
+    Delivered[DeliveredCount] := Frame[0] or (Word(Frame[1]) shl 8);
+  Inc(DeliveredCount);
+end;
+
+function Offer(var Session: TReorderSession; Sn, Nssn: Word): TReorderVerdict;
+var
+  Frame: array[0..31] of Byte;
+  Info: TWirelessReceiveInfo;
+begin
+  FillChar(Frame, SizeOf(Frame), 0);
+  FillChar(Info, SizeOf(Info), 0);
+  Frame[0] := Sn and $FF;
+  Frame[1] := Sn shr 8;
+  Result := ReorderFrame(Session, Sn, Nssn, False, False, False, False, @Frame[0], SizeOf(Frame), Info, @Deliver, nil);
+  if Result = ReorderPassOn then
+    Deliver(nil, @Frame[0], SizeOf(Frame), Info);
+end;
+
+procedure TestReorder;
+var
+  Session: TReorderSession;
+  Pool: PReorderPool;
+  Frame: array[0..31] of Byte;
+  Info: TWirelessReceiveInfo;
+begin
+  Check(SequenceLess(4095, 0) and not SequenceLess(0, 4095) and SequenceLess(10, 11), 'sequence numbers wrap');
+  New(Pool);
+  StartReorderSession(Session, Pool, 0, 64, 100);
+  DeliveredCount := 0;
+  Check(Offer(Session, 100, 101) = ReorderPassOn, 'the expected frame goes on at once');
+  { 102 arrives before 101: the firmware's NSSN stays at 101. }
+  Check(Offer(Session, 102, 101) = ReorderStored, 'a frame after a hole is held');
+  Check(DeliveredCount = 1, 'nothing more handed on while the hole is there');
+  Check(Offer(Session, 101, 103) = ReorderStored, 'the missing frame fills the hole');
+  Check((DeliveredCount = 3) and (Delivered[1] = 101) and (Delivered[2] = 102), 'then 101 and 102 go on, in order');
+  { A hole the firmware gives up on (FRAME_RELEASE). }
+  Check(Offer(Session, 105, 103) = ReorderStored, 'another frame after a hole');
+  ReleaseReorderFrames(Session, 106, @Deliver, nil);
+  Check((DeliveredCount = 4) and (Delivered[3] = 105) and (Session.StoredCount = 0),
+    'a frame release hands it on past the hole');
+  { Old and duplicate frames. }
+  FillChar(Frame, SizeOf(Frame), 0);
+  FillChar(Info, SizeOf(Info), 0);
+  Check(ReorderFrame(Session, 90, 106, True, False, False, False, @Frame[0], 32, Info, @Deliver, nil) = ReorderDropped,
+    'a frame the firmware calls old is dropped');
+  Check(ReorderFrame(Session, 106, 107, False, True, False, False, @Frame[0], 32, Info, @Deliver, nil) =
+    ReorderDropped, 'a duplicate is dropped');
+  { Across the wrap of the sequence numbers. }
+  StartReorderSession(Session, Pool, 0, 64, 4094);
+  DeliveredCount := 0;
+  Offer(Session, 4094, 4095);
+  Offer(Session, 0, 4095);
+  Offer(Session, 4095, 1);
+  Check((DeliveredCount = 3) and (Delivered[0] = 4094) and (Delivered[1] = 4095) and (Delivered[2] = 0),
+    'the window crosses 4095 to 0 in order');
+  Offer(Session, 3, 1);
+  FlushReorderSession(Session, @Deliver, nil);
+  Check((DeliveredCount = 4) and not Session.Active, 'ending the session hands on what it held');
+  Dispose(Pool);
+end;
+
+procedure TestBlockAckCommands;
+begin
+  CheckLength(EncodeBaidAllocate(@Buffer[0], 1, 5, 300, 64), IwlSize_iwl_rx_baid_cfg_cmd, 'RX_BAID_ALLOCATION');
+  CheckLong(IwlAt_iwl_rx_baid_cfg_cmd_action, 0, 'RX_BAID add');
+  CheckLong(IwlAt_iwl_rx_baid_cfg_cmd_alloc_sta_id_mask, 1, 'RX_BAID alloc.sta_id_mask');
+  CheckByte(IwlAt_iwl_rx_baid_cfg_cmd_alloc_tid, 5, 'RX_BAID alloc.tid');
+  CheckWord(IwlAt_iwl_rx_baid_cfg_cmd_alloc_ssn, 300, 'RX_BAID alloc.ssn');
+  CheckWord(IwlAt_iwl_rx_baid_cfg_cmd_alloc_win_size, 64, 'RX_BAID alloc.win_size');
+  EncodeBaidRemove(@Buffer[0], 2, 1, 5, 9);
+  CheckLong(IwlAt_iwl_rx_baid_cfg_cmd_action, 2, 'RX_BAID remove');
+  CheckLong(IwlAt_iwl_rx_baid_cfg_cmd_remove_sta_id_mask, 1, 'RX_BAID remove.sta_id_mask (v2)');
+  CheckLong(IwlAt_iwl_rx_baid_cfg_cmd_remove_tid, 5, 'RX_BAID remove.tid (v2)');
+  EncodeBaidRemove(@Buffer[0], 1, 1, 5, 9);
+  CheckLong(IwlAt_iwl_rx_baid_cfg_cmd_remove_v1_baid, 9, 'RX_BAID remove_v1.baid');
+  Check((IwlAt_iwl_rx_mpdu_desc_reorder_data = 16) and (IwlAt_iwl_rx_mpdu_desc_status = 12) and
+    (IwlAt_iwl_rx_mpdu_desc_mac_flags2 = 3) and (IwlAt_iwl_rx_mpdu_desc_amsdu_info = 4),
+    'the receive descriptor''s fields the driver reads');
+  Check((IwlAt_iwl_rx_mpdu_desc_v3_energy_a = 40) and (IwlAt_iwl_rx_mpdu_desc_v3_energy_b = 41) and
+    (IwlAt_iwl_rx_mpdu_desc_v3_channel = 42) and (IwlSize_iwl_rx_mpdu_desc = 64),
+    'the receive descriptor: energy at 40 and 41, the channel at 42, 64 bytes');
+end;
+
+procedure TestIntelLayouts;
+begin
+  TestStationCommands;
+  TestScanLayout;
+  TestRegulatory;
+  TestReorder;
+  TestBlockAckCommands;
+end;
+
+end.

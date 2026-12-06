@@ -43,6 +43,7 @@ uses
   TestChecks,
   WirelessTest.Kernel,
   WirelessTest.Firmware,
+  WirelessTest.IntelLayouts,
   Crypto.Pbkdf2,
   Crypto.Digests,
   Crypto.AesKeyWrap,
@@ -334,5 +335,6 @@ begin
   else
     FirmwareFolder := GetEnvironmentVariable('HOME') + '/Downloads/sources/linux-firmware';
   TestFirmwareFiles(FirmwareFolder);
+  TestIntelLayouts;
   FinishChecks('WIRELESS TEST');
 end.
