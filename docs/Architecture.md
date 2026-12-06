@@ -6232,16 +6232,19 @@ control (`Desktop.VolumePopup`): a pop-up next to it, like a menu, with
 the volume on a slider and Mute, which act on the output at once, and
 Mixer..., which opens the volume control's window (`volumecontrol`);
 when it closes, a change is kept by the system settings service. The
-second is the network (`Desktop.NetworkIndicator`): how the most
-connected interface is doing (`Configuration.NetworkStatus`) - two
-linked screens when connected, its tooltip "eth0: 10.0.2.15 —
-connected"; dots of waiting while connecting; a warning sign when linked
-without an address; a red cross without a cable (or when nothing is
-configured); grey screens without any network adapter
-(`NotificationPictureNetwork*`). The network service's state folder is
-watched, and the kernel's link looked at every second with the clock. A
-click on it opens the list of interfaces (`Desktop.NetworkPopup`): each
-with its picture, name and state, address and adapter, a third line
+second is the wired network (`Desktop.NetworkIndicator`): how the most
+connected wired interface is doing (`Configuration.NetworkStatus`) - an
+Ethernet socket, blue when connected, its tooltip "eth0: 10.0.2.15 —
+connected"; with dots of waiting while connecting; with a warning sign
+when linked without an address; grey with a red cross without a cable
+(or when nothing is configured); grey without any network adapter
+(`NotificationPictureNetwork*`, the icon theme's `status-network-*`).
+Wi-Fi adapters' interfaces are left to the Wi-Fi icon (its fan's bars
+are the signal), and a machine with only Wi-Fi shows no wired icon. The
+network service's state folder is watched, and the kernel's link looked
+at every second with the clock. A click on it opens the list of
+interfaces (`Desktop.NetworkPopup`): each with its picture (the socket,
+or the Wi-Fi fan with its signal for a Wi-Fi adapter's), name and state, address and adapter, a third line
 with its global IPv6 addresses when it has any (the row grows by a line,
 in logical units like the rest), and Network settings..., which opens
 the Control Panel's Network page.

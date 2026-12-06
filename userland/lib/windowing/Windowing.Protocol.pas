@@ -906,13 +906,14 @@ const
   NotificationPictureInformation = 1;
   NotificationPictureWarning = 2;
   NotificationPictureVolume = 3;
-  { The network, connected: two linked screens. }
+  { The wired network, connected: an Ethernet socket. }
   NotificationPictureNetwork = 4;
   { The volume, muted: the loudspeaker crossed out. }
   NotificationPictureVolumeMuted = 5;
-  { The network: obtaining an address (dots of waiting); the link up
-    but no address (a warning sign over it); no link (no cable: the
-    link crossed out); no network adapter at all (grey screens). }
+  { The wired network: obtaining an address (dots of waiting); the link
+    up but no address (a warning sign over it); no link (no cable: a
+    grey socket crossed out); no network adapter at all (a grey
+    socket). }
   NotificationPictureNetworkConnecting = 6;
   NotificationPictureNetworkLimited = 7;
   NotificationPictureNetworkNoLink = 8;

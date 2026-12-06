@@ -20,9 +20,10 @@
   The taskbar's small pictures: the Start button's mark (a sunrise over
   a hill), the window shown on a task button, and the notification
   icons' pictures (information, a warning, a loudspeaker for the volume,
-  crossed out when it is muted, two linked screens for the network -
-  dots of waiting while connecting, a warning sign without an address,
-  a red cross without a cable, grey screens without any adapter). The
+  crossed out when it is muted, an Ethernet socket for the wired
+  network - dots of waiting while connecting, a warning sign without an
+  address, grey with a red cross without a cable, grey without any
+  adapter - and the Wi-Fi fan, its bars the signal). The
   notification pictures are the icon theme's (status-sound-on,
   status-network-online...: Controls.IconTheme) when it has them, else
   drawn here with shapes on the design grid (Controls.PictureGrid),
@@ -75,6 +76,8 @@ const
   ActivityColor = $FFF5A623;
   AbsentScreenColor = $FFB4B8BE;
   AbsentOutlineColor = $FF7A7E84;
+  SocketColor = $FF1E232B;
+  ContactColor = $FFF2C230;
 
 procedure DrawStartMark(const Canvas: TCanvas; const Box: TRectangle);
 var
@@ -162,21 +165,28 @@ begin
   DrawGridLine(Canvas, Grid, 29, 11, 20, 21, 2.6, MutedColor);
 end;
 
-procedure DrawScreens(const Canvas: TCanvas; const Grid: TPictureGrid; Fill, Outline: TColor);
+{ An Ethernet socket seen from the front: a plate of Fill, the opening
+  with its tab's notch below, four gold contacts along its top. }
+procedure DrawSocket(const Canvas: TCanvas; const Grid: TPictureGrid; Fill, Outline: TColor);
+var
+  Contact: LongInt;
 begin
-  DrawRoundedBox(Canvas, Grid, 13, 2, 30, 13, 1.5, Fill, Outline, 1.6);
-  DrawRoundedBox(Canvas, Grid, 2, 17, 19, 28, 1.5, Fill, Outline, 1.6);
+  DrawRoundedBox(Canvas, Grid, 3, 3, 29, 29, 3, Fill, Outline, 1.6);
+  DrawGridPolygon(Canvas, Grid, [PrecisePoint(7.5, 8), PrecisePoint(24.5, 8), PrecisePoint(24.5, 20),
+    PrecisePoint(20, 20), PrecisePoint(20, 24.5), PrecisePoint(12, 24.5), PrecisePoint(12, 20),
+    PrecisePoint(7.5, 20)], SocketColor, ColorTransparent, 0);
+  for Contact := 0 to 3 do
+    DrawGridLine(Canvas, Grid, 10.5 + Contact * 3.7, 9.5, 10.5 + Contact * 3.7, 13, 1.8, ContactColor);
 end;
 
 procedure DrawNetwork(const Canvas: TCanvas; const Grid: TPictureGrid);
 begin
-  DrawGridLine(Canvas, Grid, 10, 20, 22, 11, 2, OutlineColor);
-  DrawScreens(Canvas, Grid, ScreenColor, OutlineColor);
+  DrawSocket(Canvas, Grid, ScreenColor, OutlineColor);
 end;
 
 procedure DrawNetworkConnecting(const Canvas: TCanvas; const Grid: TPictureGrid);
 begin
-  DrawScreens(Canvas, Grid, ScreenColor, OutlineColor);
+  DrawSocket(Canvas, Grid, ScreenColor, OutlineColor);
   { Not linked yet: three dots of waiting in the free corner. }
   DrawGridDisc(Canvas, Grid, 22.5, 24, 1.7, ActivityColor);
   DrawGridDisc(Canvas, Grid, 26.5, 24, 1.7, ActivityColor);
@@ -185,8 +195,7 @@ end;
 
 procedure DrawNetworkLimited(const Canvas: TCanvas; const Grid: TPictureGrid);
 begin
-  DrawGridLine(Canvas, Grid, 10, 20, 22, 11, 2, OutlineColor);
-  DrawScreens(Canvas, Grid, ScreenColor, OutlineColor);
+  DrawSocket(Canvas, Grid, ScreenColor, OutlineColor);
   { A small warning sign in the corner: linked, but no address. }
   DrawGridPolygon(Canvas, Grid, [PrecisePoint(25, 16), PrecisePoint(31, 29.5), PrecisePoint(19, 29.5)], WarningColor,
     OutlineColor, 1.2);
@@ -196,7 +205,7 @@ end;
 
 procedure DrawNetworkNoLink(const Canvas: TCanvas; const Grid: TPictureGrid);
 begin
-  DrawScreens(Canvas, Grid, ScreenColor, OutlineColor);
+  DrawSocket(Canvas, Grid, AbsentScreenColor, AbsentOutlineColor);
   { No cable: a red cross where nothing links them. }
   DrawGridLine(Canvas, Grid, 21, 18, 30, 28, 2.6, MutedColor);
   DrawGridLine(Canvas, Grid, 30, 18, 21, 28, 2.6, MutedColor);
@@ -204,7 +213,7 @@ end;
 
 procedure DrawNetworkNone(const Canvas: TCanvas; const Grid: TPictureGrid);
 begin
-  DrawScreens(Canvas, Grid, AbsentScreenColor, AbsentOutlineColor);
+  DrawSocket(Canvas, Grid, AbsentScreenColor, AbsentOutlineColor);
 end;
 
 { The Wi-Fi fan: a dot and three arcs above it, the first Bars of the

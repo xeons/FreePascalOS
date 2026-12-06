@@ -134,7 +134,7 @@ end;
 
 procedure TNetworkRow.ShowStatus(const Status: TInterfaceStatus);
 begin
-  FPicture := NetworkPictureFor(Status.Condition);
+  FPicture := InterfacePictureFor(Status);
   FHeading := Status.Name + ' ' + EmDash + ' ' + CapitalizedCondition(Status.Condition);
   if Status.Address <> '' then
     FDetail := Status.Address + ', ' + Status.Description

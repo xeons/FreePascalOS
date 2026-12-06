@@ -15,13 +15,16 @@
 # along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 """Status pictures, mostly for the taskbar's notification area: the
-network (online: green bars; connecting: bars filling in amber;
-limited: bars with a warning sign; no cable: grey bars with a red
-cross; no adapter: grey bars), the sound on and muted, the battery's
+wired network, an Ethernet socket (connected: blue; connecting: blue
+with amber dots of waiting; limited, linked without an address: blue
+with a warning sign; no cable: grey with a red cross; no adapter:
+grey), the sound on and muted, the battery's
 levels and charging, mains power, security fine and in danger, and a
 notification bell."""
 
 import math
+
+import cairo
 
 from .catalog import icon, group
 from .pen import lighter, darker, outline_of
@@ -33,59 +36,83 @@ from .objects import loudspeaker, sound_waves
 
 group('Status')
 
-GREY_BAR = '#b4bac4'
 AMBER = '#f5a623'
 
 
-def bars(pen, colours):
-    """Four bars rising to the right, each its colour, in 3D."""
-    count = len(colours)
-    left = 4.0
-    right = 44.0
-    gap = 2.0 if not pen.small else 3.0
-    width = (right - left - gap * (count - 1)) / count
-    bottom = 43.0
-    for index, colour in enumerate(colours):
-        height = 10.0 + index * (30.0 / (count - 1))
-        x = left + index * (width + gap)
-        top = bottom - height
-        depth = 2.4 if not pen.small else 0.0
-        if depth:
-            pen.shape(poly_path([(x + width, top), (x + width + depth, top - depth * 0.8),
-                                 (x + width + depth, bottom - depth * 0.8), (x + width, bottom)]), darker(colour, 0.4),
-                      outline_of(colour), pen.thin)
-            pen.shape(poly_path([(x, top), (x + depth, top - depth * 0.8), (x + width + depth, top - depth * 0.8),
-                                 (x + width, top)]), lighter(colour, 0.4), outline_of(colour), pen.thin)
-        pen.shape(rect_path(x, top, width, height), pen.linear(x, 0, x + width, 0, [(0, lighter(colour, 0.3)),
-                                                                                 (1, darker(colour, 0.1))]),
-                  outline_of(colour))
+def ethernet_socket(pen, colour):
+    """An Ethernet (RJ45) socket seen from the front: a rounded plate of
+    colour with the socket's opening, its tab's notch below and the gold
+    contacts along its top."""
+    ctx = pen.ctx
+    x, y, size = 5.0, 5.0, 38.0
+    if pen.small:
+        x, y, size = 3.0, 3.0, 42.0
+    plate = rect_path(x, y, size, size, 6.0 if not pen.small else 5.0)
+    pen.shape(plate, pen.linear(0, y, 0, y + size, [(0, lighter(colour, 0.35)), (0.55, colour),
+                                                    (1, darker(colour, 0.25))]), outline_of(colour))
+    if not pen.tiny:
+        pen.gloss(plate, y, y + size * 0.45, 0.35)
+    # The opening: wide above, the tab's notch narrower below.
+    left, right = x + size * 0.17, x + size * 0.83
+    top, shoulder, bottom = y + size * 0.2, y + size * 0.66, y + size * 0.84
+    notch_left, notch_right = x + size * 0.34, x + size * 0.66
+    opening = poly_path([(left, top), (right, top), (right, shoulder), (notch_right, shoulder),
+                         (notch_right, bottom), (notch_left, bottom), (notch_left, shoulder), (left, shoulder)])
+    ctx.save()
+    ctx.set_line_join(cairo.LINE_JOIN_MITER)
+    pen.shape(opening, pen.vertical('#14181f', '#3a414d', top, bottom), INK, pen.line)
+    ctx.restore()
+    # The contacts: eight at the large sizes, four at the small ones.
+    count = 8 if not pen.small else 4
+    inner_left = left + size * 0.07
+    inner_right = right - size * 0.07
+    pitch = (inner_right - inner_left) / count
+    width = pitch * (0.55 if not pen.small else 0.6)
+    depth = size * (0.16 if not pen.small else 0.2)
+    for index in range(count):
+        contact_x = inner_left + index * pitch + (pitch - width) / 2
+        pen.shape(rect_path(contact_x, top + pen.line, width, depth), pen.vertical(GOLD_LIGHT, GOLD_DEEP, top,
+                                                                                    top + depth), None)
 
 
-@icon('status-network-online', 'Network (online)')
+ETHERNET_ON = BLUE
+ETHERNET_OFF = '#9aa2ae'
+
+
+def waiting_dots(pen):
+    """Three amber dots of waiting along the bottom right."""
+    radius = 3.2 if not pen.small else 4.0
+    for index in range(3):
+        centre = 25.0 + index * (radius * 2.6) if not pen.small else 22.0 + index * (radius * 2.6)
+        pen.shape(circle_path(centre, 43.0 - radius, radius), AMBER, darker(AMBER, 0.5), pen.thin)
+
+
+@icon('status-network-online', 'Wired network (connected)')
 def draw_network_online(pen):
-    bars(pen, [GREEN] * 4)
+    ethernet_socket(pen, ETHERNET_ON)
 
 
-@icon('status-network-connecting', 'Network (connecting)')
+@icon('status-network-connecting', 'Wired network (connecting)')
 def draw_network_connecting(pen):
-    bars(pen, [AMBER, AMBER, GREY_BAR, GREY_BAR])
+    ethernet_socket(pen, ETHERNET_ON)
+    waiting_dots(pen)
 
 
-@icon('status-network-limited', 'Network (limited)')
+@icon('status-network-limited', 'Wired network (no address)')
 def draw_network_limited(pen):
-    bars(pen, [GREEN, GREEN, GREEN, GREY_BAR])
-    warning_triangle(pen, 14.0, 15.0, 24.0 if not pen.small else 28.0)
+    ethernet_socket(pen, ETHERNET_ON)
+    warning_triangle(pen, 34.0, 34.0, 24.0 if not pen.small else 28.0)
 
 
-@icon('status-network-no-link', 'Network (no cable)')
+@icon('status-network-no-link', 'Wired network (no cable)')
 def draw_network_no_link(pen):
-    bars(pen, [GREY_BAR] * 4)
-    badge(pen, 14.0, 14.0, 11.0 if not pen.small else 13.0, RED, glyph_cross)
+    ethernet_socket(pen, ETHERNET_OFF)
+    badge(pen, 34.0, 34.0, 11.0 if not pen.small else 13.0, RED, glyph_cross)
 
 
-@icon('status-network-offline', 'Network (offline)')
+@icon('status-network-offline', 'Wired network (no adapter)')
 def draw_network_offline(pen):
-    bars(pen, [GREY_BAR] * 4)
+    ethernet_socket(pen, ETHERNET_OFF)
 
 
 def speaker(pen):
