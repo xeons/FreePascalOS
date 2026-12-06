@@ -82,6 +82,9 @@ type
     FProfile: TWirelessProfile;
     FAkm: LongWord;
     FPairwise, FGroup: LongWord;
+    { The IGTK's (and BIGTK's) cipher: BIP-CMAC-128 unless the access
+      point names another. }
+    FGroupManagement: LongWord;
     FManagementProtection: Boolean;
     FRequireManagementProtection: Boolean;
     FHidden: Boolean;
@@ -90,9 +93,17 @@ type
     FHandshake: TStationHandshake;
     FSae: TSaeSession;
     FSaeHashToElement: Boolean;
+    { The SAE groups tried in turn (19, 20, 21): one the access point
+      refuses (status 77) is left for the next, and named in the
+      rejected groups of later commits (hash to element). }
+    FSaeGroupIndex: Integer;
+    FSaeRejected: TSaeGroupList;
+    FSaeTokenRetries: Integer;
     FOwe: TOweKeyPair;
     FBssid: TMacAddress;
-    FPmk: TPmk;
+    { 32 bytes, 48 or 64 with SAE-EXT-KEY on groups 20 and 21. }
+    FPmk: array[0..63] of Byte;
+    FPmkLength: Integer;
     FUsedCache: Boolean;
     FMessage1Count: Integer;
     FFailure: string;
@@ -116,6 +127,7 @@ type
     procedure StartJoining;
     procedure HandleAuthenticationNeeded(const Event: TAbiWirelessEvent);
     procedure SendSaeCommit;
+    function StartSae: Boolean;
     procedure HandleAuthenticationFrame(const Event: TAbiWirelessEvent);
     procedure HandleAssociated(const Event: TAbiWirelessEvent);
     procedure HandleEapol(const Event: TAbiWirelessEvent);
@@ -258,6 +270,7 @@ begin
   FRequireManagementProtection := False;
   FPairwise := WirelessCipherCcmp128;
   FGroup := WirelessCipherCcmp128;
+  FGroupManagement := CipherBipCmac128;
   FSaeHashToElement := False;
   Wanted := FProfile.Security;
   if not Known then
@@ -301,14 +314,21 @@ begin
     Exit(False);
   end;
   FGroup := Network.GroupCipher;
+  if Network.ManagementGroupCipher in [CipherBipCmac128, CipherBipGmac128, CipherBipGmac256, CipherBipCmac256] then
+    FGroupManagement := Network.ManagementGroupCipher;
   if FGroup = WirelessCipherTkip then
   begin
     FFailure := 'the network''s group cipher is TKIP, which is not supported';
     Exit(False);
   end;
   CanSae := ((FAdapterFlags and WirelessAdapterSae) <> 0) and (FProfile.Password <> '');
+  FSaeHashToElement := (Network.Flags and WirelessNetworkSaeHashToElement) <> 0;
   if Has(Network.KeyManagement, WirelessKeyManagementOwe) then
     FAkm := AkmOwe
+  { SAE-EXT-KEY (AKM 24) needs hash to element. }
+  else if CanSae and FSaeHashToElement and Has(Network.KeyManagement, WirelessKeyManagementSaeExt) and
+    (Wanted <> ProfileSecurityWpa2) then
+    FAkm := AkmSaeExt
   else if CanSae and Has(Network.KeyManagement, WirelessKeyManagementSae) and (Wanted <> ProfileSecurityWpa2) then
     FAkm := AkmSae
   else if Has(Network.KeyManagement, WirelessKeyManagementPskSha256) and (FProfile.Password <> '') then
@@ -334,7 +354,7 @@ begin
   FManagementProtection := ((Network.Flags and WirelessNetworkManagementCapable) <> 0) and
     ((FAdapterFlags and WirelessAdapterProtectedManagement) <> 0);
   FRequireManagementProtection := (Network.Flags and WirelessNetworkManagementRequired) <> 0;
-  if FAkm in [AkmSae, AkmOwe] then
+  if FAkm in [AkmSae, AkmSaeExt, AkmOwe] then
   begin
     FManagementProtection := True;
     FRequireManagementProtection := FRequireManagementProtection or
@@ -360,18 +380,27 @@ begin
     Request.Capabilities := RsnCapabilityMfpCapable;
     if FRequireManagementProtection then
       Request.Capabilities := Request.Capabilities or RsnCapabilityMfpRequired;
-    Request.GroupManagementCipher := CipherBipCmac128;
+    Request.GroupManagementCipher := FGroupManagement;
   end;
   Request.HasPmkid := WithPmkid;
   Request.Pmkid := Pmkid;
   Result := BuildRsnElement(Request, Output);
-  if (FAkm = AkmSae) and FSaeHashToElement then
+  if (FAkm in [AkmSae, AkmSaeExt]) and FSaeHashToElement then
     Inc(Result, BuildRsnExtension(True, Output + Result));
   { The RSN element and extension, as message 2 repeats them. }
   FRsnLength := Result;
   Move(Output^, FRsn[0], Result);
   if FAkm = AkmOwe then
     Inc(Result, BuildOweDhElement(FOwe, Output + Result));
+  { Extended capabilities: beacon protection (bit 84) with MFP. }
+  if FManagementProtection then
+  begin
+    FillChar(Output[Result], 13, 0);
+    Output[Result] := 127;
+    Output[Result + 1] := 11;
+    Output[Result + 2 + 10] := $10;
+    Inc(Result, 13);
+  end;
 end;
 
 { --- Joining ----------------------------------------------------------- }
@@ -470,16 +499,17 @@ begin
   Parameters.GroupCipher := FGroup;
   Parameters.Algorithm := WirelessAuthenticationOpen;
   FUsedCache := False;
-  if FAkm = AkmSae then
+  if FAkm in [AkmSae, AkmSaeExt] then
   begin
     Cached := -1;
-    if Known then
+    if Known and (FAkm = AkmSae) then
       Cached := FindCached(TMacAddress(Network.Bssid));
     if Cached >= 0 then
     begin
       { PMKSA caching: open system with the PMKID, on that access point. }
       FUsedCache := True;
-      FPmk := FCache[Cached].Pmk;
+      PPmk(@FPmk[0])^ := FCache[Cached].Pmk;
+      FPmkLength := PmkBytes;
       Move(Network.Bssid[0], Parameters.Bssid[0], 6);
       Parameters.ElementsLength := BuildElements(@Parameters.Elements[0], True, FCache[Cached].Pmkid);
     end
@@ -498,7 +528,10 @@ begin
   if FHidden then
     Parameters.Flags := Parameters.Flags or WirelessConnectHidden;
   if (FAkm = AkmPsk) or (FAkm = AkmPskSha256) then
-    PmkFromPassphrase(FProfile.Password, @Parameters.Ssid[0], Parameters.SsidLength, FPmk);
+  begin
+    PmkFromPassphrase(FProfile.Password, @Parameters.Ssid[0], Parameters.SsidLength, PPmk(@FPmk[0])^);
+    FPmkLength := PmkBytes;
+  end;
   FPhase := StationJoining;
   Say(Format('joining "%s" (%s)', [FProfile.Ssid, KeyManagementName(FAkm)]));
   Error := WirelessRequest(WirelessConnect, FAdapter, @Parameters, SizeOf(Parameters), 0);
@@ -506,24 +539,35 @@ begin
     Fail('the adapter refused to connect (' + IntToStr(-Error) + ')', False);
 end;
 
-procedure TStation.HandleAuthenticationNeeded(const Event: TAbiWirelessEvent);
+const
+  SaeGroupOrder: array[0..2] of Integer = (SaeGroup19, SaeGroup20, SaeGroup21);
+
+{ The PWE for the group of FSaeGroupIndex; False when it cannot be made. }
+function TStation.StartSae: Boolean;
 var
-  Pt: TCurvePoint;
+  Pt: TSaePt;
+  Group: Integer;
+begin
+  Group := SaeGroupOrder[FSaeGroupIndex];
+  Result := BeginSae(FSae, Group);
+  FSae.ExtendedKey := FAkm = AkmSaeExt;
+  FSae.OwnRejected := FSaeRejected;
+  if FSaeHashToElement then
+    Result := Result and DeriveSaePt(Group, PByte(PChar(FProfile.Ssid)), Length(FProfile.Ssid), FProfile.Password, '',
+      Pt) and DeriveSaePweFromPt(FSae, Pt, FAddress, FBssid)
+  else
+    Result := Result and DeriveSaePweHuntAndPeck(FSae, FAddress, FBssid, FProfile.Password);
+  Result := Result and MakeSaeCommit(FSae);
+end;
+
+procedure TStation.HandleAuthenticationNeeded(const Event: TAbiWirelessEvent);
 begin
   Move(Event.Bssid[0], FBssid[0], 6);
   FPhase := StationSae;
-  BeginSae(FSae);
-  if FSaeHashToElement then
-  begin
-    if not DeriveSaePt(FSae, PByte(PChar(FProfile.Ssid)), Length(FProfile.Ssid), FProfile.Password, '', Pt) or
-      not DeriveSaePweFromPt(FSae, Pt, FAddress, FBssid) then
-    begin
-      WirelessRequest(WirelessFinishAuthentication, FAdapter, nil, 0, 1);
-      Fail('SAE could not derive the password element', False);
-      Exit;
-    end;
-  end
-  else if not DeriveSaePweHuntAndPeck(FSae, FAddress, FBssid, FProfile.Password) then
+  FSaeGroupIndex := 0;
+  FSaeRejected.Count := 0;
+  FSaeTokenRetries := 0;
+  if not StartSae then
   begin
     WirelessRequest(WirelessFinishAuthentication, FAdapter, nil, 0, 1);
     Fail('SAE could not derive the password element', False);
@@ -536,7 +580,6 @@ procedure TStation.SendSaeCommit;
 var
   Frame: TAbiWirelessAuthentication;
 begin
-  MakeSaeCommit(FSae);
   FillChar(Frame, SizeOf(Frame), 0);
   Move(FBssid[0], Frame.Bssid[0], 6);
   Frame.Algorithm := WirelessAuthenticationSae;
@@ -557,6 +600,7 @@ var
   Frame: TAbiWirelessAuthentication;
   Elements: array[0..WirelessConnectElementsCapacity - 1] of Byte;
   Length: Integer;
+  Pmkid: TPmkid;
 begin
   if (FPhase <> StationSae) or (Event.DataLength < 6) then
     Exit;
@@ -566,13 +610,45 @@ begin
   BodyLength := Event.DataLength - 6;
   if Sequence = 1 then
   begin
+    if Status = SaeStatusAntiCloggingToken then
+    begin
+      { The access point is busy: the same commit again with its token
+        (a few times at most). }
+      Inc(FSaeTokenRetries);
+      if (FSaeTokenRetries > 3) or not TakeSaeTokenRequest(FSae, Body, BodyLength) then
+      begin
+        WirelessRequest(WirelessFinishAuthentication, FAdapter, nil, 0, Status);
+        Fail('the access point is busy (its anti-clogging token was not taken)', False);
+        Exit;
+      end;
+      Say('the access point asked for an anti-clogging token; the commit goes again with it');
+      SendSaeCommit;
+      Exit;
+    end;
+    if Status = SaeStatusUnsupportedGroup then
+    begin
+      { The next group, naming the refused one. }
+      if FSaeRejected.Count < System.Length(FSaeRejected.Groups) then
+      begin
+        FSaeRejected.Groups[FSaeRejected.Count] := SaeGroupOrder[FSaeGroupIndex];
+        Inc(FSaeRejected.Count);
+      end;
+      Inc(FSaeGroupIndex);
+      if (FSaeGroupIndex > High(SaeGroupOrder)) or not StartSae then
+      begin
+        WirelessRequest(WirelessFinishAuthentication, FAdapter, nil, 0, Status);
+        Fail('the access point takes none of the SAE groups 19, 20, 21', False);
+        Exit;
+      end;
+      Say(Format('the access point refused SAE group %d; trying group %d',
+        [SaeGroupOrder[FSaeGroupIndex - 1], SaeGroupOrder[FSaeGroupIndex]]));
+      SendSaeCommit;
+      Exit;
+    end;
     if (Status <> SaeStatusHuntAndPeck) and (Status <> SaeStatusHashToElement) then
     begin
       WirelessRequest(WirelessFinishAuthentication, FAdapter, nil, 0, Status);
-      if Status = StatusAntiCloggingTokenRequired then
-        Fail('the access point is busy (anti-clogging token asked for)', False)
-      else
-        Fail('SAE commit refused, status ' + IntToStr(Status), True);
+      Fail('SAE commit refused, status ' + IntToStr(Status), True);
       Exit;
     end;
     if ParseSaeCommit(FSae, Body, BodyLength) <> 0 then
@@ -602,11 +678,15 @@ begin
       Fail('wrong password (SAE confirm did not match)', True);
       Exit;
     end;
-    FPmk := FSae.Pmk;
-    Cache(FBssid, FSae.Pmk, FSae.Pmkid);
-    Length := BuildElements(@Elements[0], True, FSae.Pmkid);
+    FPmkLength := FSae.PmkLength;
+    Move(FSae.Pmk[0], FPmk[0], FSae.PmkLength);
+    Pmkid := FSae.Pmkid;
+    if FSae.PmkLength = PmkBytes then
+      Cache(FBssid, PPmk(@FSae.Pmk[0])^, Pmkid);
+    Length := BuildElements(@Elements[0], True, Pmkid);
     WirelessRequest(WirelessFinishAuthentication, FAdapter, @Elements[0], Length, 0);
-    Say('SAE done with ' + BssidText(FBssid));
+    Say(Format('SAE done with %s (group %d%s)', [BssidText(FBssid), FSae.Group,
+      BoolToStr(FSae.HashToElement, ', hash to element', '')]));
     WipeSae(FSae);
     FPhase := StationJoining;
   end;
@@ -640,17 +720,21 @@ begin
   Configuration.PairwiseCipher := FPairwise;
   Configuration.GroupCipher := FGroup;
   Configuration.PmkLength := 32;
+  Configuration.GroupManagementCipher := FGroupManagement;
   if FAkm = AkmOwe then
   begin
     OweElement := FindElement(Response, ResponseLength, 255, 32);
-    if not ParseOweDhElement(OweElement, PeerX) or not DeriveOwePmk(FOwe, @PeerX[0], True, FPmk, Pmkid) then
+    if not ParseOweDhElement(OweElement, PeerX) or not DeriveOwePmk(FOwe, @PeerX[0], True, PPmk(@FPmk[0])^, Pmkid) then
     begin
       WirelessRequest(WirelessDisconnect, FAdapter, nil, 0, 0);
       Fail('the access point''s OWE answer is missing or invalid', True);
       Exit;
     end;
   end;
-  Move(FPmk[0], Configuration.Pmk[0], 32);
+  if FAkm = AkmOwe then
+    FPmkLength := PmkBytes;
+  Configuration.PmkLength := FPmkLength;
+  Move(FPmk[0], Configuration.Pmk[0], FPmkLength);
   Configuration.AuthenticatorAddress := FBssid;
   Configuration.SupplicantAddress := FAddress;
   Configuration.StationRsnLength := FRsnLength;
@@ -725,8 +809,14 @@ begin
     InstallKey(WirelessKeyGroup, Actions.GroupIndex, FGroup, @Actions.Group[0], Actions.GroupLength,
       @Actions.GroupSequence[0]);
   if Actions.InstallManagementGroup then
-    InstallKey(WirelessKeyManagementGroup, Actions.ManagementGroupIndex, CipherBipCmac128,
+    InstallKey(WirelessKeyManagementGroup, Actions.ManagementGroupIndex, FGroupManagement,
       @Actions.ManagementGroup[0], Actions.ManagementGroupLength, @Actions.ManagementGroupSequence[0]);
+  if Actions.InstallBeaconGroup then
+  begin
+    InstallKey(WirelessKeyBeaconGroup, Actions.BeaconGroupIndex, FGroupManagement, @Actions.BeaconGroup[0],
+      Actions.BeaconGroupLength, @Actions.BeaconGroupSequence[0]);
+    Say('beacon protection is on');
+  end;
   if Actions.Completed then
   begin
     WirelessRequest(WirelessAuthorizePort, FAdapter, nil, 0, 1);

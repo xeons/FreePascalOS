@@ -201,11 +201,15 @@ access_points = [
     'ssid=HiddenNet,security=wpa2,password=hidden password,channel=44,hidden=1,signal=-60,subnet=76',
     'ssid=RoamNet,security=wpa2,password=roaming password,channel=1,signal=-55,subnet=77',
     'ssid=RoamNet,security=wpa2,password=roaming password,channel=149,signal=-78,subnet=77',
+    'ssid=GuardNet,security=wpa3,password=guarded frames,channel=48,signal=-57,subnet=78,beaconprot=1,bip=gmac256',
+    'ssid=GroupNet,security=wpa3,password=other groups,channel=157,signal=-56,subnet=79,groups=20;21',
+    'ssid=ClogNet,security=wpa3,password=busy access point,channel=161,signal=-56,subnet=80,anticlog=1,h2e=0',
+    'ssid=ExtNet,security=wpa3ext,password=extended key,channel=165,signal=-56,subnet=81,groups=20',
 ]
 arguments = ' '.join('"%s"' % point for point in access_points)
 shell('wifisim %s > /tmp/wifisim.log &' % arguments)
 ready, output = until('tail -n 8 /tmp/wifisim.log', 'wifisim: ready', 30)
-check('wifisim plays eight access points', ready, output)
+check('wifisim plays twelve access points', ready, output)
 
 found, output = until('wifi scan', 'RoamNet', 60)
 check('wifi scan lists the networks', found and 'OpenNet' in output and 'Wpa3Net' in output, output)
@@ -252,6 +256,64 @@ join('OweNet', '', 75)
 log = shell('cat /tmp/wifisim.log')
 check('Enhanced Open ran OWE and a 4-way handshake', '(OWE)' in log, log)
 join('HiddenNet', 'hidden password', 76, '--hidden')
+
+
+def control(line):
+    # The control file appears whole (a rename), so wifisim never reads
+    # it half written.
+    shell('echo "%s" > /tmp/wifisim.next; mv /tmp/wifisim.next /tmp/wifisim.control' % line)
+
+
+def guard_tests():
+    """Management frame protection done by the 802.11 layer itself (the
+    simulated radio, like hardware without it, leaves packet numbers and
+    BIP to software): replays, BIP-GMAC-256, beacon protection."""
+    if not join('GuardNet', 'guarded frames', 78):
+        return
+    log = shell('cat /tmp/wifisim.log')
+    check('GuardNet: the station asked for beacon protection and got the BIGTK',
+          'ap 8: beacon protection key sent' in log, log)
+    status = shell('wifi status')
+    check('GuardNet: management frames and beacons are protected, in software',
+          'protection: management frames, beacons' in status and 'BIP in software' in status, status)
+    shell('ping -c 1 192.168.78.1', 30)
+    control('replay 8')
+    dropped, status = until('wifi status', 'dropped: 1 replays', 20)
+    check('a replayed data frame is dropped (packet number check)', dropped, status)
+    control('forged-beacon 8')
+    forged, status = until('wifi status', 'beacons failing protection', 20)
+    check('a beacon with a forged MME is refused', forged and ', 0 beacons failing' not in status, status)
+    control('unprotected-deauth 8')
+    shell('sleep 2')
+    status = shell('wifi status')
+    check('an unprotected deauthentication is ignored', 'connected "GuardNet"' in status, status)
+    control('forged-broadcast-deauth 8')
+    forged, status = until('wifi status', '1 management frames failing BIP', 20)
+    check('a broadcast deauthentication failing BIP-GMAC-256 is ignored',
+          forged and 'connected "GuardNet"' in status, status)
+    control('broadcast-deauth 8')
+    left, log = until('tail -n 40 /var/log/wireless.log', 'lost "GuardNet"', 30)
+    check('a broadcast deauthentication with a valid MME is obeyed', left, log)
+
+
+if not only or 'GuardNet' in only:
+    guard_tests()
+
+# SAE beyond group 19 (constant-time arithmetic on P-384 and P-521).
+if join('GroupNet', 'other groups', 79):
+    log = shell('grep "ap 9:" /tmp/wifisim.log')
+    check('GroupNet: group 19 is refused and the station moves to group 20',
+          'SAE group 19 refused' in log and 'SAE group 20 taken' in log, log)
+if join('ClogNet', 'busy access point', 80):
+    log = shell('grep "ap 10:" /tmp/wifisim.log')
+    check('ClogNet: the access point asks for an anti-clogging token and the station brings it',
+          'anti-clogging token asked for' in log and 'anti-clogging token checked' in log, log)
+if join('ExtNet', 'extended key', 81):
+    log = shell('grep "ap 11:" /tmp/wifisim.log')
+    check('ExtNet: SAE-EXT-KEY (AKM 24) on group 20, a PMK of 48 bytes and a 24-byte EAPOL MIC',
+          'SAE-EXT-KEY, PMK of 48 bytes' in log and '4-way handshake done' in log, log)
+    status = shell('wifi status')
+    check('ExtNet: the status shows SAE-EXT', 'SAE-EXT' in status, status)
 
 output = shell("wifi connect Wpa2Net 'wrong password!'", 90)
 check('a wrong WPA2 password fails', 'wrong password' in output, output)

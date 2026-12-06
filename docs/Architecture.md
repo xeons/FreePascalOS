@@ -11942,6 +11942,52 @@ A-MSDU) become Ethernet frames, in the driver's deferred routine.
 Before the port is authorized only EAPOL passes (802.1X port control);
 the link (`LinkUp`) is the authorized port.
 
+**Optional routines and the firmware's country.** What only some
+hardware does comes in `TWirelessDriverExtensions`, set with
+`SetWirelessDriverExtensions` after registering (a record of its own,
+so drivers that fill `TWirelessDriverRoutines` field by field never
+leave a new routine undefined): the interface's mode (station, access
+point, P2P group owner or client, mesh), starting and stopping an access
+point with a beacon template, updating the beacon, adding, removing and
+authorizing stations, remaining on a channel, tuning to one. A driver
+whose firmware decides the country (Intel's location-aware regulatory,
+MCC) calls `WirelessRegulatoryHint`: that country then rules over the
+user's and the access point's (`CountrySourceFirmware`), the layer
+raises `WirelessEventRegulatoryChanged` and `wifi status` names the
+source.
+
+**Protection the hardware leaves to software.** The capability flags say
+what the hardware checks itself; the layer does the rest
+(`Wireless.Replay`, `Wireless.ManagementProtection`, `Wireless.Aes`, all
+pure and host tested):
+
+- *Replays* (no `CapabilityReplayCheckInHardware`): where the driver
+  leaves the CCMP/GCMP header in a decrypted frame
+  (`ReceiveSecurityHeaderPresent`), its 48-bit packet number must be
+  above the last on its counter - one per TID for individually addressed
+  QoS data, one for other data, one for protected management frames,
+  one per group key (set from the RSC the handshake gave). Replays are
+  dropped and counted.
+- *BIP* (no `CapabilityManagementProtectionInHardware`): with management
+  frame protection in force, a group-addressed deauthentication,
+  disassociation or robust action frame needs a valid MME made with the
+  IGTK (BIP-CMAC-128/256, BIP-GMAC-128/256; the IPN must grow), an
+  individually addressed one the Protected bit and a fresh packet
+  number; others are dropped. Robust frames we send go with the
+  Protected bit (the hardware adds CCMP), and `SignBip` signs
+  group-addressed ones (for access point mode).
+- *Beacon protection* (no `CapabilityBeaconProtectionInHardware`): once
+  the handshake gave a BIGTK (the station asks with extended capability
+  84), the access point's beacons must carry a valid MME made with it
+  (key IDs 6 and 7, the Timestamp left out of the MIC); a beacon that
+  fails is ignored - not taken as a sign of life, its elements not
+  stored.
+
+The AES underneath is constant time without a table (the S-box computed
+as x^254 in GF(2^8), eight bytes at once in a 64-bit word; GHASH bit by
+bit) and uses no vector registers. `wifi status` shows the protection in
+force and the frames dropped.
+
 **Locking and threads.** One mutex, the wireless lock, covers the
 connection state, the BSS tables and the drivers' routines (which may
 wait for firmware); the data path never takes it. Management frames and
@@ -12152,15 +12198,30 @@ for this system after wpa_supplicant's behaviour.
   networks; PSK-SHA256, else PSK (WPA2-Personal); none for open
   networks. TKIP, WEP and WPA version 1 are refused with a message;
   802.1X (Enterprise) is reported as not supported yet.
-- **SAE** (`Wpa.Sae`, group 19): hash to element when the access point's
-  RSN extension offers it (status 126), else hunting and pecking (at
-  least 40 rounds whatever finds the element); commit, confirm, KCK,
-  PMK and PMKID; checked against IEEE 802.11-2020 Annex J.10 (the host
-  test). Parts derived from hostapd's `sae.c` (BSD).
+- **SAE** (`Wpa.Sae`, groups 19, 20 and 21 - P-256, P-384, P-521):
+  hash to element when the access point's RSN extension offers it
+  (status 126), else hunting and pecking (at least 40 rounds whatever
+  finds the element); commit, confirm, KCK, PMK and PMKID; groups are
+  tried in turn (one refused with status 77 is named in the rejected
+  groups of the next commit, which salt the keyseed); a commit refused
+  with status 76 goes again with the access point's anti-clogging token
+  (raw, or in its container element with hash to element). SAE-EXT-KEY
+  (AKM 24, chosen where offered with hash to element): the commit names
+  the AKM, the PMK is as long as the group's hash (48 bytes on P-384, 64
+  on P-521) and the 4-way handshake's MIC with it (HMAC-SHA384-192,
+  HMAC-SHA512-256). Everything that touches the password or the secret
+  scalars is constant time (`Crypto.SecretCurves` in libcryptography:
+  fixed-width Montgomery arithmetic ending in masked subtractions,
+  Fermat inverses, square roots and Legendre symbols by public
+  exponents, masked selections, Renes-Costello-Batina complete addition,
+  a Montgomery ladder over every bit of the order). Checked against IEEE
+  802.11-2020 Annex J.10 and, for groups 20 and 21 and SAE-EXT-KEY,
+  against `tools/WirelessTest/make-sae-vectors.py`, an independent
+  Python model that checks itself against J.10 first. Parts derived
+  from hostapd's `sae.c` (BSD).
   A network's password is stored only once the join worked; a network
   whose password was refused is not joined by itself again until the
-  user asks. The big number
-  arithmetic is not constant-time (a known limit).
+  user asks.
 - **OWE** (`Wpa.Owe`, RFC 8110, group 19): our DH element in the
   association request, the access point's from the response, PMK by
   HKDF-SHA256.
@@ -12168,8 +12229,11 @@ for this system after wpa_supplicant's behaviour.
   `Wpa.Keys`): the PTK by PRF-SHA1 (PSK) or KDF-SHA256 (PSK-SHA256, SAE,
   OWE), MICs by HMAC-SHA1-128, AES-128-CMAC or HMAC-SHA256-128, the key
   data unwrapped with the KEK (AES key wrap); message 3 must repeat the
-  ANonce and the RSN element of the beacon; GTK and IGTK installed with
-  their sequence numbers; group rekeys answered.
+  ANonce and the RSN element of the beacon; GTK, IGTK (with the access
+  point's group management cipher: BIP-CMAC-128/256, BIP-GMAC-128/256)
+  and BIGTK installed with their sequence numbers; group rekeys answered.
+  The EAPOL-Key MIC is 16 bytes, or 24/32 for the HMAC-SHA384/512 AKMs
+  (SAE-EXT-KEY and OWE with long PMKs, 802.1X Suite B 192).
 - **PMKSA caching**: an SAE PMK is kept 12 hours per access point and
   offered (open system, its PMKID in the RSN element); refused (status
   53), SAE runs again.

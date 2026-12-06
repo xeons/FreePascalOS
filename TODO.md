@@ -643,10 +643,14 @@ how the existing pieces fit together.
       show (docs/Architecture.md, "Wi-Fi on real hardware")
 - [ ] WPA2/WPA3-Enterprise: EAP (PEAP-MSCHAPv2, EAP-TTLS, EAP-TLS over libtls), the
       802.1X state machine, certificates in the profile, AKM 1/5/12
-- [ ] Fast transition (802.11r), SAE groups 20/21 and SAE-EXT (AKM 24), SAE-PK,
-      anti-clogging tokens, beacon protection (BIGTK)
-- [ ] Constant-time big number arithmetic for SAE; software replay (PN) checks and
-      BIP verification where the hardware does not
+- [x] SAE groups 20/21 and SAE-EXT-KEY (AKM 24, longer PMKs and EAPOL MICs),
+      anti-clogging tokens (station and wifisim), rejected groups
+- [ ] SAE-PK
+- [ ] Fast transition (802.11r)
+- [x] Beacon protection (BIGTK, beacon MME checks)
+- [x] Constant-time big number arithmetic for SAE (Crypto.SecretCurves); software
+      replay (PN) checks, BIP verification (BIP-CMAC-128/256, BIP-GMAC-128/256) and
+      BIP signing where the hardware does not (capability flags)
 - [ ] Several Wi-Fi adapters in the taskbar and Control Panel; country from the
       firmware's location-aware regulatory (MCC) shown to the user
 - [ ] Access point mode, Wi-Fi Direct, mesh; more drivers (Realtek, MediaTek)

@@ -2049,7 +2049,7 @@ tls-test: $(TLS_TEST)
 # (linux-firmware's, when they are in ~/Downloads/sources/linux-firmware
 # or the folder LINUX_FIRMWARE names).
 WIRELESS_TEST := build/tools/WirelessTest
-WIRELESS_TEST_SOURCES := $(wildcard tools/WirelessTest/*.pas) tools/CryptoTest/TestChecks.pas \
+WIRELESS_TEST_SOURCES := $(wildcard tools/WirelessTest/*.pas) $(wildcard tools/WirelessTest/*.inc) tools/CryptoTest/TestChecks.pas \
 	tools/TlsTest/Crypto.Random.pas $(wildcard userland/lib/wireless/*.pas) $(wildcard kernel/wireless/*.pas) \
 	kernel/wireless/Wireless.RegulatoryRules.inc $(wildcard kernel/drivers/network/wireless/IntelWireless.*.pas) \
 	$(filter-out %/Crypto.Random.pas,$(wildcard userland/lib/cryptography/*.pas))

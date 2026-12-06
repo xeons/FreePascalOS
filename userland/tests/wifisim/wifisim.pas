@@ -57,6 +57,7 @@ uses
   Wpa.Handshake,
   Wpa.Sae,
   Wpa.Owe,
+  Wpa.Bip,
   WifiSim.Network;
 
 const
@@ -67,7 +68,7 @@ const
 
 type
   PMacAddress = ^TMacAddress;
-  TSecurity = (ApOpen, ApOwe, ApWpa2, ApWpa3, ApTransition);
+  TSecurity = (ApOpen, ApOwe, ApWpa2, ApWpa3, ApTransition, ApWpa3Ext);
 
   TAccessPoint = record
     Number: Integer;
@@ -84,20 +85,50 @@ type
     Rsn: array[0..63] of Byte;
     RsnLength: Integer;
     Gtk: array[0..15] of Byte;
-    Igtk: array[0..15] of Byte;
+    Igtk: array[0..31] of Byte;
+    { BIP's cipher (bip=cmac128|cmac256|gmac128|gmac256) and beacon
+      protection (beaconprot=1: beacons signed with the BIGTK, key 6). }
+    BipCipher: LongWord;
+    BeaconProtection: Boolean;
+    Bigtk: array[0..31] of Byte;
+    IgtkIpn: QWord;
+    BigtkIpn: QWord;
     Active: Boolean;
     { The station (one at a time). }
     Station: TMacAddress;
     Associated: Boolean;
     Akm: LongWord;
-    Pmk: TPmk;
+    Pmk: array[0..63] of Byte;
+    PmkLength: Integer;
+    { The SAE groups taken (groups=19,20,21) and whether a commit must
+      bring an anti-clogging token first (anticlog=1). }
+    SaeGroups: set of Byte;
+    AntiClogging: Boolean;
+    TokenSecret: array[0..31] of Byte;
     Sae: TSaeSession;
     SaeDone: Boolean;
+    { PMKSA caching: the last SAE's PMK and PMKID, taken again when the
+      station offers that PMKID after open system authentication. }
+    CachedPmk: array[0..63] of Byte;
+    CachedPmkLength: Integer;
+    CachedPmkid: TPmkid;
+    HasCachedPmk: Boolean;
     StationRsn: array[0..127] of Byte;
     StationRsnLength: Integer;
     Handshake: TAccessPointHandshake;
     HandshakeRunning: Boolean;
     Sequence: Word;
+    { The station said it does beacon protection (extended capability
+      84) and got the BIGTK. }
+    StationBeaconProtection: Boolean;
+    { Data goes with a CCMP header (the packet numbers the station's
+      802.11 layer checks) once the keys are in. }
+    KeysInstalled: Boolean;
+    PairwisePn: QWord;
+    GroupPn: QWord;
+    { The last protected data frame sent, for "replay N". }
+    LastProtected: array[0..1599] of Byte;
+    LastProtectedLength: Integer;
   end;
 
 var
@@ -182,11 +213,13 @@ begin
     Move(Point.Rsn[0], Output[Position], Point.RsnLength);
     Inc(Position, Point.RsnLength);
   end;
-  if (Point.Security in [ApWpa3, ApTransition]) and Point.HashToElement then
+  if (Point.Security in [ApWpa3, ApTransition, ApWpa3Ext]) and Point.HashToElement then
     Inc(Position, BuildRsnExtension(True, Output + Position));
   Inc(Position, PutElement(Output + Position, 45, Ht));
   Inc(Position, PutElement(Output + Position, 61, [Point.Channel, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0]));
+  if Point.BeaconProtection then
+    Inc(Position, PutElement(Output + Position, 127, [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, $10]));
   Inc(Position, PutElement(Output + Position, 221, Wmm));
   Result := Position;
 end;
@@ -204,6 +237,11 @@ begin
     PutWord(@Buffer[Length + 10], $0411);
   Inc(Length, 12);
   Inc(Length, BeaconElements(Point, @Buffer[Length], ShowSsid));
+  if (Subtype = $80) and Point.BeaconProtection then
+  begin
+    Inc(Point.BigtkIpn);
+    Length := SignManagementFrame(Point.BipCipher, @Point.Bigtk[0], 6, Point.BigtkIpn, @Buffer[0], Length);
+  end;
   Transmit(Point, @Buffer[0], Length);
 end;
 
@@ -225,7 +263,8 @@ begin
   Point.Router.Address := RouterMacBase;
   Point.Router.Address[5] := Point.Router.Subnet;
   RandomBytes(@Point.Gtk[0], 16);
-  RandomBytes(@Point.Igtk[0], 16);
+  RandomBytes(@Point.Igtk[0], 32);
+  RandomBytes(@Point.Bigtk[0], 32);
   Point.RsnLength := 0;
   Capabilities := 0;
   case Point.Security of
@@ -233,15 +272,19 @@ begin
     ApWpa2: Akms := [AkmPsk];
     ApWpa3: Akms := [AkmSae];
     ApTransition: Akms := [AkmPsk, AkmSae];
+    ApWpa3Ext: Akms := [AkmSaeExt];
   else
     Akms := nil;
   end;
-  if Point.Security in [ApOwe, ApWpa3] then
+  if Point.Security in [ApOwe, ApWpa3, ApWpa3Ext] then
     Capabilities := RsnCapabilityMfpCapable or RsnCapabilityMfpRequired
   else if Point.Security = ApTransition then
     Capabilities := RsnCapabilityMfpCapable;
   if Akms <> nil then
-    Point.RsnLength := BuildAccessPointRsnElement(CipherCcmp128, CipherCcmp128, Akms, Capabilities, @Point.Rsn[0]);
+    Point.RsnLength := BuildAccessPointRsnElement(CipherCcmp128, CipherCcmp128, Akms, Capabilities, @Point.Rsn[0],
+      Point.BipCipher);
+  { Beacon protection needs management frame protection. }
+  Point.BeaconProtection := Point.BeaconProtection and ((Capabilities and RsnCapabilityMfpCapable) <> 0);
   Point.Active := True;
 end;
 
@@ -278,6 +321,7 @@ end;
 
 procedure ForgetStation(var Point: TAccessPoint);
 begin
+  Point.KeysInstalled := False;
   Point.Associated := False;
   Point.HandshakeRunning := False;
   Point.SaeDone := False;
@@ -286,9 +330,24 @@ begin
 end;
 
 { Data frames from the access point: from DS, SNAP, plain data. }
+{ The 8-byte CCMP header: PN0 PN1, reserved, key ID with Extended IV,
+  PN2-PN5. }
+procedure PutCcmpHeader(Output: PByte; PacketNumber: QWord; KeyIndex: Integer);
+begin
+  Output[0] := Byte(PacketNumber);
+  Output[1] := Byte(PacketNumber shr 8);
+  Output[2] := 0;
+  Output[3] := $20 or (KeyIndex shl 6);
+  Output[4] := Byte(PacketNumber shr 16);
+  Output[5] := Byte(PacketNumber shr 24);
+  Output[6] := Byte(PacketNumber shr 32);
+  Output[7] := Byte(PacketNumber shr 40);
+end;
+
 procedure SendData(var Point: TAccessPoint; Ethernet: PByte; Length: Integer);
 var
   Frame: array[0..1599] of Byte;
+  Position: Integer;
 begin
   Frame[0] := $08;
   Frame[1] := $02;
@@ -298,14 +357,35 @@ begin
   Move(Ethernet[6], Frame[16], 6);
   PutWord(@Frame[22], (Point.Sequence and $FFF) shl 4);
   Inc(Point.Sequence);
-  Frame[24] := $AA;
-  Frame[25] := $AA;
-  Frame[26] := 3;
-  Frame[27] := 0;
-  Frame[28] := 0;
-  Frame[29] := 0;
-  Move(Ethernet[12], Frame[30], Length - 12);
-  Transmit(Point, @Frame[0], 30 + Length - 12);
+  Position := 24;
+  if Point.KeysInstalled then
+  begin
+    Frame[1] := Frame[1] or $40;
+    if (Ethernet[0] and 1) <> 0 then
+    begin
+      Inc(Point.GroupPn);
+      PutCcmpHeader(@Frame[24], Point.GroupPn, 1);
+    end
+    else
+    begin
+      Inc(Point.PairwisePn);
+      PutCcmpHeader(@Frame[24], Point.PairwisePn, 0);
+    end;
+    Inc(Position, 8);
+  end;
+  Frame[Position] := $AA;
+  Frame[Position + 1] := $AA;
+  Frame[Position + 2] := 3;
+  Frame[Position + 3] := 0;
+  Frame[Position + 4] := 0;
+  Frame[Position + 5] := 0;
+  Move(Ethernet[12], Frame[Position + 6], Length - 12);
+  Transmit(Point, @Frame[0], Position + 6 + Length - 12);
+  if Point.KeysInstalled then
+  begin
+    Point.LastProtectedLength := Position + 6 + Length - 12;
+    Move(Frame[0], Point.LastProtected[0], Point.LastProtectedLength);
+  end;
 end;
 
 procedure SendEapol(var Point: TAccessPoint; Eapol: PByte; Length: Integer);
@@ -329,18 +409,21 @@ begin
   Configuration.Akm := Point.Akm;
   Configuration.PairwiseCipher := CipherCcmp128;
   Configuration.GroupCipher := CipherCcmp128;
-  Configuration.PmkLength := 32;
-  Move(Point.Pmk[0], Configuration.Pmk[0], 32);
+  Configuration.PmkLength := Point.PmkLength;
+  Configuration.GroupManagementCipher := Point.BipCipher;
+  Move(Point.Pmk[0], Configuration.Pmk[0], Point.PmkLength);
   Configuration.AuthenticatorAddress := Point.Bssid;
   Configuration.SupplicantAddress := Point.Station;
   Configuration.StationRsnLength := Point.StationRsnLength;
   Move(Point.StationRsn[0], Configuration.StationRsn[0], Point.StationRsnLength);
   Configuration.AccessPointRsnLength := Point.RsnLength;
   Move(Point.Rsn[0], Configuration.AccessPointRsn[0], Point.RsnLength);
-  if Point.Akm in [AkmSae, AkmOwe] then
+  if Point.Akm in [AkmSae, AkmSaeExt, AkmOwe] then
     BeginAccessPointHandshake(Point.Handshake, Configuration, 1, @Point.Gtk[0], 16, @Point.Igtk[0])
   else
     BeginAccessPointHandshake(Point.Handshake, Configuration, 1, @Point.Gtk[0], 16, nil);
+  if Point.BeaconProtection and Point.StationBeaconProtection then
+    SetAccessPointBeaconKey(Point.Handshake, @Point.Bigtk[0]);
   StartAccessPointHandshake(Point.Handshake, Actions);
   Point.HandshakeRunning := True;
   SendEapol(Point, @Actions.Reply[0], Actions.ReplyLength);
@@ -348,25 +431,61 @@ end;
 
 procedure HandleSae(var Point: TAccessPoint; Frame: PByte; Length: Integer);
 var
-  Transaction, Status: Word;
-  Body: array[0..255] of Byte;
-  Pt: TCurvePoint;
+  Transaction, Status, Group: Word;
+  Body: array[0..SaeMaximumCommitBytes - 1] of Byte;
+  Pt: TSaePt;
+  Token: array[0..31] of Byte;
+  ExpectedToken: Integer;
 begin
   Transaction := ReadWord(Frame + 26);
   Status := ReadWord(Frame + 28);
   if Transaction = 1 then
   begin
+    if Length < 32 then
+      Exit;
     ForgetStation(Point);
-    BeginSae(Point.Sae);
+    Group := ReadWord(Frame + 30);
+    if not SaeGroupSupported(Group) or not (Byte(Group) in Point.SaeGroups) then
+    begin
+      PutWord(@Body[0], Group);
+      SendAuthentication(Point, 3, 1, SaeStatusUnsupportedGroup, @Body[0], 2);
+      Say(Format('ap %d: SAE group %d refused', [Point.Number, Group]));
+      Exit;
+    end;
+    BeginSae(Point.Sae, Group);
     if Status = SaeStatusHashToElement then
     begin
-      DeriveSaePt(Point.Sae, PByte(PChar(Point.Ssid)), System.Length(Point.Ssid), Point.Password, '', Pt);
+      DeriveSaePt(Group, PByte(PChar(Point.Ssid)), System.Length(Point.Ssid), Point.Password, '', Pt);
       DeriveSaePweFromPt(Point.Sae, Pt, Point.Bssid, Point.Station);
     end
     else
       DeriveSaePweHuntAndPeck(Point.Sae, Point.Bssid, Point.Station, Point.Password);
     MakeSaeCommit(Point.Sae);
-    if (ParseSaeCommit(Point.Sae, Frame + 30, Length - 30) <> 0) or not ProcessSaeCommit(Point.Sae) then
+    ExpectedToken := 0;
+    if Point.AntiClogging then
+    begin
+      ComputeAntiCloggingToken(@Point.TokenSecret[0], 32, Point.Station, @Token[0]);
+      ExpectedToken := 32;
+    end;
+    if ParseSaeCommit(Point.Sae, Frame + 30, Length - 30, ExpectedToken) <> 0 then
+    begin
+      SendAuthentication(Point, 3, 1, 1, nil, 0);
+      Say(Format('ap %d: SAE commit refused', [Point.Number]));
+      Exit;
+    end;
+    if Point.AntiClogging and ((Point.Sae.PeerTokenLength <> 32) or
+      (CompareByte(Point.Sae.PeerToken[0], Token[0], 32) <> 0)) then
+    begin
+      SendAuthentication(Point, 3, 1, SaeStatusAntiCloggingToken, @Body[0],
+        WriteSaeTokenRequest(Group, Status = SaeStatusHashToElement, @Token[0], 32, @Body[0]));
+      Say(Format('ap %d: SAE anti-clogging token asked for', [Point.Number]));
+      Exit;
+    end;
+    if Point.AntiClogging then
+      Say(Format('ap %d: SAE anti-clogging token checked', [Point.Number]));
+    { SAE-EXT-KEY when the station's commit names AKM 24. }
+    Point.Sae.ExtendedKey := Point.Sae.PeerAkmSuite = AkmSaeExt;
+    if not ProcessSaeCommit(Point.Sae) then
     begin
       SendAuthentication(Point, 3, 1, 1, nil, 0);
       Say(Format('ap %d: SAE commit refused', [Point.Number]));
@@ -375,6 +494,10 @@ begin
     SendAuthentication(Point, 3, 1, Status, @Body[0], WriteSaeCommit(Point.Sae, @Body[0]));
     Say(Format('ap %d: SAE commit (%s)', [Point.Number, BoolToStr(Status = SaeStatusHashToElement, 'hash to element',
       'hunting and pecking')]));
+    if Group <> SaeGroup19 then
+      Say(Format('ap %d: SAE group %d taken', [Point.Number, Group]));
+    if Point.Sae.ExtendedKey then
+      Say(Format('ap %d: SAE-EXT-KEY, PMK of %d bytes', [Point.Number, Point.Sae.PmkLength]));
   end
   else if Transaction = 2 then
   begin
@@ -385,8 +508,13 @@ begin
       Exit;
     end;
     SendAuthentication(Point, 3, 2, 0, @Body[0], WriteSaeConfirm(Point.Sae, @Body[0]));
-    Point.Pmk := Point.Sae.Pmk;
+    Move(Point.Sae.Pmk[0], Point.Pmk[0], Point.Sae.PmkLength);
+    Point.PmkLength := Point.Sae.PmkLength;
     Point.SaeDone := True;
+    Move(Point.Sae.Pmk[0], Point.CachedPmk[0], Point.Sae.PmkLength);
+    Point.CachedPmkLength := Point.Sae.PmkLength;
+    Point.CachedPmkid := Point.Sae.Pmkid;
+    Point.HasCachedPmk := True;
     Say(Format('ap %d: SAE done', [Point.Number]));
   end;
 end;
@@ -418,7 +546,9 @@ begin
     else
     begin
       Parsed := ParseRsnElement(Rsn, Rsn[1] + 2);
-      if (Parsed.KeyManagement and (1 shl AkmSae)) <> 0 then
+      if (Parsed.KeyManagement and (1 shl AkmSaeExt)) <> 0 then
+        Point.Akm := AkmSaeExt
+      else if (Parsed.KeyManagement and (1 shl AkmSae)) <> 0 then
         Point.Akm := AkmSae
       else if (Parsed.KeyManagement and (1 shl AkmOwe)) <> 0 then
         Point.Akm := AkmOwe
@@ -433,8 +563,19 @@ begin
         Move(Rsn^, Point.StationRsn[Point.StationRsnLength], Rsn[1] + 2);
         Inc(Point.StationRsnLength, Rsn[1] + 2);
       end;
-      if (Point.Akm = AkmSae) and not Point.SaeDone then
-        Status := 53;
+      if (Point.Akm in [AkmSae, AkmSaeExt]) and not Point.SaeDone then
+        if Point.HasCachedPmk and (Parsed.PmkidCount > 0) and
+          (CompareByte(Parsed.FirstPmkid[0], Point.CachedPmkid[0], 16) = 0) then
+        begin
+          Move(Point.CachedPmk[0], Point.Pmk[0], Point.CachedPmkLength);
+          Point.PmkLength := Point.CachedPmkLength;
+          Point.SaeDone := True;
+          Say(Format('ap %d: PMKSA cached, SAE skipped', [Point.Number]));
+        end
+        else
+          Status := 53;
+      Rsn := FindElement(Elements, ElementsLength, 127);
+      Point.StationBeaconProtection := (Rsn <> nil) and (Rsn[1] >= 11) and ((Rsn[2 + 10] and $10) <> 0);
     end;
   end;
   Position := Header(Point, @Buffer[0], $10 + Ord(Reassociation) * $20, Point.Station);
@@ -447,10 +588,13 @@ begin
   begin
     Owe := FindElement(Elements, ElementsLength, 255, 32);
     GenerateOweKeyPair(OweKeys);
-    if not ParseOweDhElement(Owe, PeerX) or not DeriveOwePmk(OweKeys, @PeerX[0], False, Point.Pmk, Pmkid) then
+    if not ParseOweDhElement(Owe, PeerX) or not DeriveOwePmk(OweKeys, @PeerX[0], False, PPmk(@Point.Pmk[0])^, Pmkid) then
       PutWord(@Buffer[26], 77)
     else
+    begin
       Inc(Position, BuildOweDhElement(OweKeys, @Buffer[Position]));
+      Point.PmkLength := 32;
+    end;
   end;
   Transmit(Point, @Buffer[0], Position);
   if ReadWord(@Buffer[26]) <> 0 then
@@ -462,7 +606,10 @@ begin
   Say(Format('ap %d: %s %s (%s)', [Point.Number, BoolToStr(Reassociation, 'reassociated', 'associated'),
     BssidText(Point.Station), KeyManagementName(Point.Akm)]));
   if Point.Akm = AkmPsk then
-    PmkFromPassphrase(Point.Password, PByte(PChar(Point.Ssid)), System.Length(Point.Ssid), Point.Pmk);
+  begin
+    PmkFromPassphrase(Point.Password, PByte(PChar(Point.Ssid)), System.Length(Point.Ssid), PPmk(@Point.Pmk[0])^);
+    Point.PmkLength := 32;
+  end;
   if Point.Akm <> 0 then
     StartHandshake(Point);
 end;
@@ -500,7 +647,11 @@ begin
       SetApKey(Point, WirelessKeyPairwise, @Point.Handshake.Ptk.Tk[0], 16);
       SetApKey(Point, WirelessKeyGroup, @Point.Gtk[0], 16);
       Point.HandshakeRunning := False;
+      Point.KeysInstalled := True;
+      Point.PairwisePn := 0;
       Say(Format('ap %d: 4-way handshake done with %s', [Point.Number, BssidText(Point.Station)]));
+      if Point.Handshake.HasBeaconGroup then
+        Say(Format('ap %d: beacon protection key sent', [Point.Number]));
     end;
     Exit;
   end;
@@ -544,17 +695,16 @@ begin
     $B0:
       case ReadWord(Frame + 24) of
         0:
-          if Point.Security <> ApWpa3 then
           begin
             { A new authentication starts the station afresh: its old
               keys go (a station that roamed away and comes back). }
+            { (WPA3 too: open system with a cached PMKSA, else the
+              association is refused with status 53.) }
             ForgetStation(Point);
             SendAuthentication(Point, 0, 2, 0, nil, 0);
-          end
-          else
-            SendAuthentication(Point, 0, 2, 13, nil, 0);
+          end;
         3:
-          if Point.Security in [ApWpa3, ApTransition] then
+          if Point.Security in [ApWpa3, ApTransition, ApWpa3Ext] then
             HandleSae(Point, Frame, Length)
           else
             SendAuthentication(Point, 3, 2, 13, nil, 0);
@@ -578,6 +728,36 @@ begin
   PutWord(@Buffer[24], 3);
   Transmit(Point, @Buffer[0], Length + 2);
   ForgetStation(Point);
+end;
+
+{ A broadcast deauthentication with an MME: signed with the IGTK (the
+  station leaves), or with a damaged MIC (it must stay). }
+procedure BroadcastDeauthentication(var Point: TAccessPoint; Forged: Boolean);
+var
+  Length: Integer;
+begin
+  Length := Header(Point, @Buffer[0], $C0, BroadcastMac);
+  PutWord(@Buffer[24], 3);
+  Inc(Point.IgtkIpn);
+  Length := SignManagementFrame(Point.BipCipher, @Point.Igtk[0], 4, Point.IgtkIpn, @Buffer[0], Length + 2);
+  if Forged then
+    Buffer[Length - 1] := Buffer[Length - 1] xor $5A;
+  Transmit(Point, @Buffer[0], Length);
+end;
+
+{ A beacon whose MME does not check (an attacker's). }
+procedure ForgedBeacon(var Point: TAccessPoint);
+var
+  Length: Integer;
+begin
+  Length := Header(Point, @Buffer[0], $80, BroadcastMac);
+  FillChar(Buffer[Length], 8, 0);
+  PutWord(@Buffer[Length + 8], 100);
+  PutWord(@Buffer[Length + 10], $0411);
+  Inc(Length, 12);
+  Inc(Length, BeaconElements(Point, @Buffer[Length], True));
+  Length := SignManagementFrame(Point.BipCipher, @Point.Igtk[0], 6, Point.BigtkIpn + 1000, @Buffer[0], Length);
+  Transmit(Point, @Buffer[0], Length);
 end;
 
 procedure ReadControl;
@@ -620,6 +800,36 @@ begin
       begin
         Deauthenticate(Points[Number]);
         Say(Format('ap %d: deauthenticated the station', [Number]));
+      end
+      else if Words[0] = 'unprotected-deauth' then
+      begin
+        { Sent without protection and without forgetting the station. }
+        Header(Points[Number], @Buffer[0], $C0, Points[Number].Station);
+        PutWord(@Buffer[24], 3);
+        Transmit(Points[Number], @Buffer[0], 26);
+        Say(Format('ap %d: sent an unprotected deauthentication', [Number]));
+      end
+      else if Words[0] = 'forged-broadcast-deauth' then
+      begin
+        BroadcastDeauthentication(Points[Number], True);
+        Say(Format('ap %d: sent a broadcast deauthentication with a bad MIC', [Number]));
+      end
+      else if Words[0] = 'broadcast-deauth' then
+      begin
+        BroadcastDeauthentication(Points[Number], False);
+        ForgetStation(Points[Number]);
+        Say(Format('ap %d: sent a protected broadcast deauthentication', [Number]));
+      end
+      else if Words[0] = 'forged-beacon' then
+      begin
+        ForgedBeacon(Points[Number]);
+        Say(Format('ap %d: sent a forged beacon', [Number]));
+      end
+      else if Words[0] = 'replay' then
+      begin
+        if Points[Number].LastProtectedLength > 0 then
+          Transmit(Points[Number], @Points[Number].LastProtected[0], Points[Number].LastProtectedLength);
+        Say(Format('ap %d: replayed its last protected data frame', [Number]));
       end;
     end;
   finally
@@ -629,6 +839,7 @@ end;
 
 procedure ParseAccessPoint(const Text: string; Number: Integer; out Point: TAccessPoint);
 var
+  Group: string;
   Pairs: TStringArray;
   Index, Equals: Integer;
   Name, Value: string;
@@ -642,6 +853,10 @@ begin
   Point.Signal := -50;
   Point.HashToElement := True;
   Point.Router.Subnet := 77;
+  Point.BipCipher := CipherBipCmac128;
+  Point.SaeGroups := [SaeGroup19, SaeGroup20, SaeGroup21];
+  Point.PmkLength := 32;
+  RandomBytes(@Point.TokenSecret[0], 32);
   Pairs := Text.Split([',']);
   for Index := 0 to High(Pairs) do
   begin
@@ -662,6 +877,27 @@ begin
       Point.Hidden := Value = '1'
     else if Name = 'h2e' then
       Point.HashToElement := Value <> '0'
+    else if Name = 'groups' then
+    begin
+      Point.SaeGroups := [];
+      for Group in Value.Split([';', ' ']) do
+        Include(Point.SaeGroups, Byte(StrToIntDef(Group, 19)));
+    end
+    else if Name = 'anticlog' then
+      Point.AntiClogging := Value = '1'
+    else if Name = 'beaconprot' then
+      Point.BeaconProtection := Value = '1'
+    else if Name = 'bip' then
+    begin
+      if Value = 'cmac256' then
+        Point.BipCipher := CipherBipCmac256
+      else if Value = 'gmac128' then
+        Point.BipCipher := CipherBipGmac128
+      else if Value = 'gmac256' then
+        Point.BipCipher := CipherBipGmac256
+      else
+        Point.BipCipher := CipherBipCmac128;
+    end
     else if Name = 'subnet' then
       Point.Router.Subnet := StrToIntDef(Value, 77)
     else if Name = 'security' then
@@ -673,6 +909,8 @@ begin
         Point.Security := ApWpa3
       else if Value = 'transition' then
         Point.Security := ApTransition
+      else if Value = 'wpa3ext' then
+        Point.Security := ApWpa3Ext
       else
         Point.Security := ApOpen;
   end;

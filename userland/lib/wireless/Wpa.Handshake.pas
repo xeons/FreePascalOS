@@ -68,6 +68,8 @@ type
       match (the station checks; the access point sends it). }
     AccessPointRsnLength: Integer;
     AccessPointRsn: array[0..127] of Byte;
+    { The IGTK's cipher (0: BIP-CMAC-128). }
+    GroupManagementCipher: LongWord;
   end;
 
   { What handling a frame asks the caller to do, in this order. }
@@ -85,6 +87,11 @@ type
     ManagementGroupLength: Integer;
     ManagementGroup: array[0..31] of Byte;
     ManagementGroupSequence: array[0..5] of Byte;
+    InstallBeaconGroup: Boolean;
+    BeaconGroupIndex: Integer;
+    BeaconGroupLength: Integer;
+    BeaconGroup: array[0..31] of Byte;
+    BeaconGroupSequence: array[0..5] of Byte;
     Completed: Boolean;
     { Not empty: the frame was refused (why, for the log). }
     Failure: string;
@@ -112,7 +119,11 @@ type
     GroupLength: Integer;
     Group: array[0..31] of Byte;
     HasManagementGroup: Boolean;
-    ManagementGroup: array[0..15] of Byte;
+    ManagementGroup: array[0..31] of Byte;
+    { Beacon protection: the BIGTK (key ID 6) sent in message 3 to a
+      station that said it does it. }
+    HasBeaconGroup: Boolean;
+    BeaconGroup: array[0..31] of Byte;
     Done: Boolean;
   end;
 
@@ -123,6 +134,8 @@ procedure HandleStationFrame(var Handshake: TStationHandshake; Frame: PByte; Len
 procedure BeginAccessPointHandshake(out Handshake: TAccessPointHandshake; const Configuration: THandshakeConfiguration;
   GroupIndex: Integer; Group: PByte; GroupLength: Integer; ManagementGroup: PByte);
 { Message 1 into Actions.Reply. }
+{ Sends the BIGTK too (after BeginAccessPointHandshake). }
+procedure SetAccessPointBeaconKey(var Handshake: TAccessPointHandshake; BeaconGroup: PByte);
 procedure StartAccessPointHandshake(var Handshake: TAccessPointHandshake; out Actions: THandshakeActions);
 procedure HandleAccessPointFrame(var Handshake: TAccessPointHandshake; Frame: PByte; Length: Integer;
   out Actions: THandshakeActions);
@@ -184,6 +197,7 @@ begin
   Key.Version := Received.Version;
   Key.KeyInfo := KeyInfo or (Received.KeyInfo and KeyInfoVersionMask);
   Key.ReplayCounter := Received.ReplayCounter;
+  Key.MicLength := Received.MicLength;
   if WithNonce then
     Key.Nonce := Handshake.SNonce;
   Key.KeyDataLength := KeyDataLength;
@@ -231,6 +245,14 @@ begin
     Actions.ManagementGroupLength := Contents.IgtkLength;
     Move(Contents.Igtk[0], Actions.ManagementGroup[0], Contents.IgtkLength);
     Move(Contents.Ipn[0], Actions.ManagementGroupSequence[0], 6);
+  end;
+  if Contents.HasBigtk then
+  begin
+    Actions.InstallBeaconGroup := True;
+    Actions.BeaconGroupIndex := Contents.BigtkIndex;
+    Actions.BeaconGroupLength := Contents.BigtkLength;
+    Move(Contents.Bigtk[0], Actions.BeaconGroup[0], Contents.BigtkLength);
+    Move(Contents.Bipn[0], Actions.BeaconGroupSequence[0], 6);
   end;
 end;
 
@@ -315,7 +337,8 @@ var
   Key: TEapolKey;
 begin
   ClearActions(Actions);
-  if not ParseEapolKey(Frame, Length, Key) then
+  if not ParseEapolKey(Frame, Length, Key, EapolMicLength(Handshake.Configuration.Akm,
+    Handshake.Configuration.PmkLength)) then
   begin
     Actions.Failure := 'not an EAPOL-Key frame';
     Exit;
@@ -354,6 +377,13 @@ end;
 
 { --- The access point ------------------------------------------------- }
 
+function ManagementKeyLength(const Configuration: THandshakeConfiguration): Integer;
+begin
+  Result := ManagementCipherKeyLength(Configuration.GroupManagementCipher);
+  if Result = 0 then
+    Result := 16;
+end;
+
 procedure BeginAccessPointHandshake(out Handshake: TAccessPointHandshake; const Configuration: THandshakeConfiguration;
   GroupIndex: Integer; Group: PByte; GroupLength: Integer; ManagementGroup: PByte);
 begin
@@ -365,8 +395,15 @@ begin
   if ManagementGroup <> nil then
   begin
     Handshake.HasManagementGroup := True;
-    Move(ManagementGroup^, Handshake.ManagementGroup[0], 16);
+    Move(ManagementGroup^, Handshake.ManagementGroup[0], ManagementKeyLength(Configuration));
   end;
+end;
+
+procedure SetAccessPointBeaconKey(var Handshake: TAccessPointHandshake; BeaconGroup: PByte);
+begin
+  Handshake.HasBeaconGroup := BeaconGroup <> nil;
+  if BeaconGroup <> nil then
+    Move(BeaconGroup^, Handshake.BeaconGroup[0], ManagementKeyLength(Handshake.Configuration));
 end;
 
 procedure StartAccessPointHandshake(var Handshake: TAccessPointHandshake; out Actions: THandshakeActions);
@@ -382,6 +419,7 @@ begin
   Key.KeyLength := CipherKeyLength(Handshake.Configuration.PairwiseCipher);
   Key.ReplayCounter := Handshake.Replay;
   Key.Nonce := Handshake.ANonce;
+  Key.MicLength := EapolMicLength(Handshake.Configuration.Akm, Handshake.Configuration.PmkLength);
   Actions.ReplyLength := BuildEapolKey(Key, @Actions.Reply[0]);
   Handshake.WaitingFor := 2;
 end;
@@ -398,7 +436,8 @@ var
 begin
   ClearActions(Actions);
   Configuration := @Handshake.Configuration;
-  if not ParseEapolKey(Frame, Length, Received) or (Received.ReplayCounter <> Handshake.Replay) then
+  if not ParseEapolKey(Frame, Length, Received, EapolMicLength(Configuration^.Akm, Configuration^.PmkLength)) or
+    (Received.ReplayCounter <> Handshake.Replay) then
   begin
     Actions.Failure := 'not the frame expected';
     Exit;
@@ -433,7 +472,14 @@ begin
         if Handshake.HasManagementGroup then
         begin
           FillChar(Ipn, SizeOf(Ipn), 0);
-          Inc(PlainLength, PutIgtkKde(@Plain[PlainLength], 4, @Ipn[0], @Handshake.ManagementGroup[0], 16));
+          Inc(PlainLength, PutIgtkKde(@Plain[PlainLength], 4, @Ipn[0], @Handshake.ManagementGroup[0],
+            ManagementKeyLength(Configuration^)));
+        end;
+        if Handshake.HasBeaconGroup then
+        begin
+          FillChar(Ipn, SizeOf(Ipn), 0);
+          Inc(PlainLength, PutBigtkKde(@Plain[PlainLength], 6, @Ipn[0], @Handshake.BeaconGroup[0],
+            ManagementKeyLength(Configuration^)));
         end;
         Inc(Handshake.Replay);
         FillChar(Key, SizeOf(Key), 0);
@@ -443,6 +489,7 @@ begin
         Key.KeyLength := CipherKeyLength(Configuration^.PairwiseCipher);
         Key.ReplayCounter := Handshake.Replay;
         Key.Nonce := Handshake.ANonce;
+        Key.MicLength := Received.MicLength;
         if not EncryptKeyData(Handshake.Ptk, @Plain[0], PlainLength, Key) then
         begin
           Actions.Failure := 'key data could not be wrapped';

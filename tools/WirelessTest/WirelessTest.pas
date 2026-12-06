@@ -43,6 +43,8 @@ uses
   TestChecks,
   WirelessTest.Kernel,
   WirelessTest.Firmware,
+  WirelessTest.Protection,
+  WirelessTest.Sae,
   Crypto.Pbkdf2,
   Crypto.Digests,
   Crypto.AesKeyWrap,
@@ -111,7 +113,8 @@ const
 
 { Station and access point talk over the 4-way handshake; True if both
   completed with the same keys. }
-function RunHandshake(Akm: LongWord; StationPmk, AccessPointPmk: PByte; out Failure: string): Boolean;
+function RunHandshake(Akm: LongWord; StationPmk, AccessPointPmk: PByte; out Failure: string;
+  PmkLength: Integer = 32): Boolean;
 var
   Configuration: THandshakeConfiguration;
   Station: TStationHandshake;
@@ -129,7 +132,7 @@ begin
   Configuration.Akm := Akm;
   Configuration.PairwiseCipher := CipherCcmp128;
   Configuration.GroupCipher := CipherCcmp128;
-  Configuration.PmkLength := 32;
+  Configuration.PmkLength := PmkLength;
   Configuration.AuthenticatorAddress := AccessPointAddress;
   Configuration.SupplicantAddress := StationAddress;
   FillChar(Request, SizeOf(Request), 0);
@@ -149,9 +152,9 @@ begin
     Gtk[Index] := Index * 7 + 1;
     Igtk[Index] := Index * 3 + 5;
   end;
-  Move(StationPmk^, Configuration.Pmk[0], 32);
+  Move(StationPmk^, Configuration.Pmk[0], PmkLength);
   BeginStationHandshake(Station, Configuration);
-  Move(AccessPointPmk^, Configuration.Pmk[0], 32);
+  Move(AccessPointPmk^, Configuration.Pmk[0], PmkLength);
   if Akm = AkmSae then
     BeginAccessPointHandshake(AccessPoint, Configuration, 1, @Gtk[0], 16, @Igtk[0])
   else
@@ -200,6 +203,7 @@ end;
 procedure TestHandshakes;
 var
   Pmk, OtherPmk: TPmk;
+  LongPmk: array[0..63] of Byte;
   Failure: string;
 begin
   PmkFromPassphrase('correct horse', PByte(PChar('home')), 4, Pmk);
@@ -207,6 +211,17 @@ begin
   Check(RunHandshake(AkmPskSha256, @Pmk[0], @Pmk[0], Failure), 'PSK-SHA256 4-way handshake ' + Failure);
   Check(RunHandshake(AkmSae, @Pmk[0], @Pmk[0], Failure), 'SAE (AES-CMAC MIC) 4-way handshake with IGTK ' + Failure);
   Check(RunHandshake(AkmOwe, @Pmk[0], @Pmk[0], Failure), 'OWE (HMAC-SHA256 MIC) 4-way handshake ' + Failure);
+  FillChar(LongPmk, SizeOf(LongPmk), $5A);
+  Check(RunHandshake(AkmSaeExt, @LongPmk[0], @LongPmk[0], Failure, 32), 'SAE-EXT-KEY, PMK of 32 bytes (HMAC-SHA256 MIC) ' +
+    Failure);
+  Check(RunHandshake(AkmSaeExt, @LongPmk[0], @LongPmk[0], Failure, 48), 'SAE-EXT-KEY, PMK of 48 bytes (24-byte MIC) ' +
+    Failure);
+  Check(RunHandshake(AkmSaeExt, @LongPmk[0], @LongPmk[0], Failure, 64), 'SAE-EXT-KEY, PMK of 64 bytes (32-byte MIC) ' +
+    Failure);
+  Check(RunHandshake(Akm8021X, @Pmk[0], @Pmk[0], Failure), 'WPA2-Enterprise (AKM 1) 4-way handshake ' + Failure);
+  Check(RunHandshake(Akm8021XSha256, @Pmk[0], @Pmk[0], Failure), '802.1X-SHA256 (AKM 5) 4-way handshake ' + Failure);
+  Check(RunHandshake(Akm8021XSuiteB192, @LongPmk[0], @LongPmk[0], Failure, 48),
+    'WPA3-Enterprise 192-bit (AKM 12, HMAC-SHA384 MIC) 4-way handshake ' + Failure);
   PmkFromPassphrase('wrong horse', PByte(PChar('home')), 4, OtherPmk);
   Check(not RunHandshake(AkmPsk, @OtherPmk[0], @Pmk[0], Failure) and (Pos('bad MIC', Failure) > 0),
     'a wrong password fails at message 2''s MIC (' + Failure + ')');
@@ -222,8 +237,8 @@ var
   Session: TSaeSession;
   Rand, Mask, PeerCommit: TByteArray;
   Commit: array[0..SaeCommitBytes - 1] of Byte;
-  Pt: TCurvePoint;
-  Pwe: TElementBytes;
+  Pt: TSaePt;
+  Pwe: array[0..63] of Byte;
 begin
   BeginSae(Session);
   Check(DeriveSaePweHuntAndPeck(Session, Address1, Address2, 'mekmitasdigoat'), 'SAE hunting and pecking finds PWE');
@@ -242,9 +257,9 @@ begin
   CheckBytes(@Session.Pmk[0], 32, '4e4dfab1a2dd8ac1a91790f953faaa452ae5c6873ab75b63605ba663f8a7fe59', 'SAE PMK');
   CheckBytes(@Session.Pmkid[0], 16, '8747a600eea3f9f22475df58ca1e5498', 'SAE PMKID');
   BeginSae(Session);
-  Check(DeriveSaePt(Session, PByte(PChar('byteme')), 6, 'mekmitasdigoat', 'psk4internet', Pt), 'SAE hash to element PT');
+  Check(DeriveSaePt(19, PByte(PChar('byteme')), 6, 'mekmitasdigoat', 'psk4internet', Pt), 'SAE hash to element PT');
   Check(DeriveSaePweFromPt(Session, Pt, Address1b, Address2b), 'SAE PWE from PT');
-  PointToBytes(Session.Curve, Session.Pwe, @Pwe[0]);
+  SaePweBytes(Session, @Pwe[0]);
   CheckBytes(@Pwe[0], 64, 'c93049b9e64000f848201649e999f2b5c22dea69b5632c9df4d633b8aa1f6c1e' +
     '73634e94b53d82e7383a8d258199d9dc1a5ee8269d060382ccbf33e614ff59a0', 'SAE H2E PWE, IEEE 802.11-2020 J.10');
 end;
@@ -252,7 +267,7 @@ end;
 procedure TestSaeExchange(HashToElement: Boolean);
 var
   Station, AccessPoint: TSaeSession;
-  Pt: TCurvePoint;
+  Pt: TSaePt;
   Commit: array[0..SaeCommitBytes - 1] of Byte;
   Confirm: array[0..SaeConfirmBytes - 1] of Byte;
   Name: string;
@@ -265,9 +280,9 @@ begin
   BeginSae(AccessPoint);
   if HashToElement then
   begin
-    DeriveSaePt(Station, PByte(PChar('home')), 4, 'correct horse', '', Pt);
+    DeriveSaePt(19, PByte(PChar('home')), 4, 'correct horse', '', Pt);
     DeriveSaePweFromPt(Station, Pt, StationAddress, AccessPointAddress);
-    DeriveSaePt(AccessPoint, PByte(PChar('home')), 4, 'correct horse', '', Pt);
+    DeriveSaePt(19, PByte(PChar('home')), 4, 'correct horse', '', Pt);
     DeriveSaePweFromPt(AccessPoint, Pt, AccessPointAddress, StationAddress);
   end
   else
@@ -327,8 +342,10 @@ begin
   TestSaeVectors;
   TestSaeExchange(False);
   TestSaeExchange(True);
+  TestSaeGroups;
   TestOwe;
   TestKernelUnits;
+  TestFrameProtection;
   if ParamCount >= 1 then
     FirmwareFolder := ParamStr(1)
   else
