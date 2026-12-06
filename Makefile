@@ -690,9 +690,18 @@ test: unicode-test runtime-text-test c-abi-check c-abi-layout-test c-header-exam
 	scripts/test-session.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
 	scripts/test-virtio-gpu.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
 	scripts/test-ssh.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
+	scripts/test-wireless.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
 	scripts/test-logging.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
 	scripts/test-lcl.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
 	@$(MAKE) --no-print-directory arm64-test-if-available
+
+# The wireless stack end to end on the simulated radio (simradio) with
+# wifisim's access points: scan, open, WPA2, WPA3, transition, OWE and
+# hidden networks with DHCP over wlan0, wrong passwords, roaming; also
+# run by make test.
+.PHONY: wireless-qemu-test
+wireless-qemu-test: esp $(SYSTEM_DISK)
+	scripts/test-wireless.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
 
 # The log service as the system starts it (text mode): the boot's kernel
 # lines, the services' output, Security, a record written kept across a
