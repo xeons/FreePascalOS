@@ -41,7 +41,8 @@ uses
   Wireless.Adapters,
   IntelWireless.Commands,
   IntelWireless.Nvm,
-  IntelWireless.Reorder;
+  IntelWireless.Reorder,
+  IntelWireless.ScanPlanning;
 
 {$i WirelessTest.IntelLayouts.inc}
 
@@ -207,7 +208,7 @@ begin
   CheckByte(Base + IwlAt_iwl_scan_req_params_v17_probe_params + IwlAt_iwl_scan_probe_params_v4_bssid_array, $0A,
     'bssid_array[0]');
   CheckWord(Base + IwlAt_iwl_scan_req_params_v17_general_params + IwlAt_iwl_scan_general_params_v11_flags,
-    $0006 or $0400, 'general flags: pass all, notify iteration, multi-SSID');
+    $0002, 'general flags: pass all (iwl_mvm_scan_umac_flags_v2 for a regular scan)');
   CheckByte(Base + IwlAt_iwl_scan_req_params_v17_periodic_params + IwlAt_iwl_scan_periodic_parms_v1_schedule + 2,
     1, 'one schedule iteration');
   CheckWord(Base + IwlAt_iwl_scan_req_params_v17_probe_params + IwlAt_iwl_scan_probe_params_v4_preq +
@@ -344,8 +345,59 @@ begin
     'the receive descriptor: energy at 40 and 41, the channel at 42, 64 bytes');
 end;
 
+procedure TestSixGhzPlanning;
+var
+  Scan: TScanParameters;
+  Request: TWirelessScanRequest;
+  Channels: array[0..2] of Byte;
+  Base, Length: Integer;
+begin
+  Check((ShortSsidOf('123456789', 9) = $CBF43926) and (ShortSsidOf('Home', 4) = $D1E4A3EE),
+    'short SSIDs are CRC-32 of the name');
+  FillChar(Scan, SizeOf(Scan), 0);
+  FillChar(Request, SizeOf(Request), 0);
+  Scan.SsidCount := 2;
+  Scan.SsidLengths[1] := 4;
+  Move('Home', Scan.Ssids[1, 0], 4);
+  { Channel 37 is a preferred scanning channel, 33 and 41 are not; a
+    reduced neighbour report named an access point on 33. }
+  Channels[0] := 33;
+  Channels[1] := 37;
+  Channels[2] := 41;
+  Request.NeighborCount := 1;
+  Request.Neighbors[0].Frequency := 5950 + 33 * 5;
+  Request.Neighbors[0].HasBssid := True;
+  Request.Neighbors[0].Bssid[0] := $02;
+  Request.Neighbors[0].Bssid[5] := $33;
+  Request.Neighbors[0].HasShortSsid := True;
+  Request.Neighbors[0].ShortSsid := $11223344;
+  Check(PlanSixGhzScan(Scan, Channels, 3, Request, True, False), 'a 6 GHz scan is planned');
+  Check((Scan.ShortSsidCount = 2) and (Scan.ShortSsids[0] = $D1E4A3EE) and (Scan.ShortSsids[1] = $11223344) and
+    (Scan.BssidCount = 1), '6 GHz: the asked-for SSID''s short SSID, then the neighbour''s; its BSSID');
+  Check((Scan.SsidLengths[0] = 4) and (Scan.SsidLengths[1] = 0), '6 GHz: the direct SSIDs line up with the short ones');
+  Check(Scan.ChannelCount = 3, '6 GHz: channels with a neighbour and the preferred one');
+  { 3 * 0 > 0 is false: the short SSID is taken first (bit 1 << 16). }
+  Check(Scan.Channels[0].SixGhzFlags = (LongWord(1) shl 17), '6 GHz: channel 33 probes the neighbour''s short SSID');
+  Check(Scan.Channels[1].SixGhzFlags = 0, '6 GHz: the preferred channel 37 probes by broadcast');
+  Check(Scan.Channels[2].SixGhzFlags = UhbFlagForcePassive, '6 GHz: channel 41, nothing known there, listened to');
+  Check(Scan.ChannelParameterFlags = 0, '6 GHz: SSIDs were asked for, so no PSC_NO_FILTER');
+  Length := EncodeScanRequest(@Buffer[0], Scan);
+  Base := IwlAt_iwl_scan_req_umac_v17_scan_params + IwlAt_iwl_scan_req_params_v17_channel_params +
+    IwlAt_iwl_scan_channel_params_v7_channel_config;
+  Check((Length = IwlSize_iwl_scan_req_umac_v17) and (GetLong(@Buffer[0], Base) = (LongWord(1) shl 17) or
+    (LongWord(PhyBand6) shl 30)) and (Buffer[Base + IwlAt_iwl_scan_channel_cfg_umac_v5_psd_20] = $80),
+    '6 GHz encoded: the bitmap, band 2 in bits 30-31, PSD reserved (-128)');
+  { Without SSIDs and without neighbours: only the preferred channel. }
+  FillChar(Scan, SizeOf(Scan), 0);
+  FillChar(Request, SizeOf(Request), 0);
+  Scan.SsidCount := 1;
+  Check(PlanSixGhzScan(Scan, Channels, 3, Request, True, False) and (Scan.ChannelCount = 3) and
+    (Scan.ChannelParameterFlags = ScanChannelFlagPscNoFilter), 'a broadcast 6 GHz scan: PSC_NO_FILTER');
+end;
+
 procedure TestIntelLayouts;
 begin
+  TestSixGhzPlanning;
   TestStationCommands;
   TestScanLayout;
   TestRegulatory;

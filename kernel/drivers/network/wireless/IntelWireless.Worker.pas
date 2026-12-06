@@ -72,6 +72,7 @@ uses
 const
   WorkRegulatory = $01;
   WorkBlockAck = $02;
+  WorkScan = $04;
 
 { Starts the worker (once; passive level). }
 procedure StartIntelWorker(Device: PIntelDevice);
@@ -111,7 +112,12 @@ begin
         HandleRegulatoryNotification(Device);
       if (Work and WorkBlockAck) <> 0 then
         HandleBlockAckRequests(Device);
-    end;
+      if (Work and WorkScan) <> 0 then
+        if not SendPendingSixGhzScan(Device) and (Device^.Wireless <> nil) then
+          WirelessScanFinished(Device^.Wireless, False);
+    end
+    else if ((Work and WorkScan) <> 0) and (Device^.Wireless <> nil) then
+      WirelessScanFinished(Device^.Wireless, True);
     ReleaseMutex(WirelessLock);
   until False;
 end;

@@ -88,6 +88,7 @@ uses
   Kernel.SpinLock,
   IntelWireless.Reorder,
   IntelWireless.PowerTables,
+  IntelWireless.Commands,
   Wireless.Definitions,
   Wireless.Adapters,
   Wireless.Devices,
@@ -167,6 +168,11 @@ type
     PpagApproved: Boolean;
     TasApproved: Boolean;
     PowerTables: TPowerTables;
+    { Scans: the regular part and the 6 GHz part sent after it. }
+    RegularScan: TScanParameters;
+    SixGhzScan: TScanParameters;
+    SixGhzPending: Boolean;
+    LastPassiveSixGhzScan: QWord;
     { Management frames the driver builds itself, and whether robust
       ones are protected (MFP negotiated). }
     ManagementSequence: Word;
@@ -195,6 +201,9 @@ procedure InitializeIntelDevice(Device: PIntelDevice);
   (deauthentication, disassociation, most action frames) to the access
   point is protected with the pairwise key once MFP is in use. }
 function TransmitManagementFrame(Device: PIntelDevice; Frame: PByte; Length: Integer): Boolean;
+{ The worker: the 6 GHz part of a scan once the first part ended; False
+  if there was none or it could not be sent. }
+function SendPendingSixGhzScan(Device: PIntelDevice): Boolean;
 
 { The 802.11 layer's routines (Wireless.Adapters). }
 function IntelStartScan(Context: Pointer; const Request: TWirelessScanRequest): Boolean;
@@ -218,7 +227,8 @@ uses
   Kernel.Scheduler,
   IntelWireless.Bytes,
   IntelWireless.Registers,
-  IntelWireless.Commands,
+  Kernel.Clock,
+  IntelWireless.ScanPlanning,
   IntelWireless.Errors,
   IntelWireless.Regulatory,
   IntelWireless.BlockAck,
@@ -235,6 +245,8 @@ const
   DataTid = 0;
   MissedBeaconsLimit = 16;
   ScanBringUpWaitMilliseconds = 12000;
+  { IWL_MVM_6GHZ_PASSIVE_SCAN_TIMEOUT: 3000 s. }
+  PassiveSixGhzScanInterval = 3000 * 1000;
   TxFlagEncryptionOff = $0002;
   TxFlagHighPriority = $0004;
 
@@ -619,83 +631,16 @@ begin
   Result := Device^.Running;
 end;
 
-function IntelStartScan(Context: Pointer; const Request: TWirelessScanRequest): Boolean;
+function SendScan(Device: PIntelDevice; var Scan: TScanParameters): Boolean;
 var
-  Device: PIntelDevice;
-  Scan: ^TScanParameters;
   Buffer: TCommandBuffer;
-  Index: Integer;
-  Length: Integer;
-  Scratch: PByte;
-  ChannelFlags: Byte;
 begin
-  Device := PIntelDevice(Context);
   Result := False;
-  if not WaitForBringUp(Device) or Device^.ScanRunning then
-    Exit;
-  Scratch := @Device^.Scratch[0];
-  Scan := Pointer(Scratch);
-  FillChar(Scan^, SizeOf(TScanParameters), 0);
   Inc(Device^.ScanUid);
   if Device^.ScanUid = 0 then
     Device^.ScanUid := 1;
-  Scan^.Uid := Device^.ScanUid;
-  Scan^.Associated := Request.Associated;
-  Scan^.AdaptiveDwell := HasApi(Device^.Image^, ApiAdaptiveDwell);
-  for Index := 0 to Request.ChannelCount - 1 do
-  begin
-    if Scan^.ChannelCount >= 67 then
-      Break;
-    { The request may have been built from the channels the adapter was
-      registered with, before the NVM: only the NVM's own are scanned. }
-    if not FindChannel(Device, Request.Frequencies[Index], ChannelFlags) then
-      Continue;
-    Scan^.Channels[Scan^.ChannelCount].Channel := FrequencyToChannel(Request.Frequencies[Index]);
-    Scan^.Channels[Scan^.ChannelCount].Band := PhyBandOf(Request.Frequencies[Index]);
-    Scan^.Channels[Scan^.ChannelCount].Passive := Request.Passive[Index] or
-      ((ChannelFlags and BandChannelPassive) <> 0);
-    Inc(Scan^.ChannelCount);
-  end;
-  if Scan^.ChannelCount = 0 then
-  begin
-    Report(Device, 'none of the channels asked for is in the NVM; no scan');
-    Exit;
-  end;
-  { The broadcast (empty) SSID always, then the ones asked for. }
-  Scan^.SsidCount := 1;
-  for Index := 0 to Request.SsidCount - 1 do
-    if Scan^.SsidCount < 20 then
-    begin
-      Scan^.SsidLengths[Scan^.SsidCount] := Request.SsidLengths[Index];
-      Move(Request.Ssids[Index, 0], Scan^.Ssids[Scan^.SsidCount, 0], Request.SsidLengths[Index]);
-      Inc(Scan^.SsidCount);
-    end;
-  Scan^.ProbeHeader[0] := $40;
-  FillChar(Scan^.ProbeHeader[4], 6, $FF);
-  Move(Device^.Address[0], Scan^.ProbeHeader[10], 6);
-  FillChar(Scan^.ProbeHeader[16], 6, $FF);
-  PutRates(Scan^, 0, [$82, $84, $8B, $96, $0C, $12, $18, $24, $30, $48, $60, $6C], True);
-  PutRates(Scan^, 1, [$8C, $12, $98, $24, $B0, $48, $60, $6C], False);
-  PutRates(Scan^, 2, [$8C, $12, $98, $24, $B0, $48, $60, $6C], False);
-  Scan^.CommonDataLength := Request.ProbeElementsLength;
-  if Scan^.CommonDataLength > 256 then
-    Scan^.CommonDataLength := 256;
-  Move(Request.ProbeElements[0], Scan^.CommonData[0], Scan^.CommonDataLength);
-  for Index := 0 to Request.NeighborCount - 1 do
-  begin
-    if Request.Neighbors[Index].HasBssid and (Scan^.BssidCount < 16) then
-    begin
-      Move(Request.Neighbors[Index].Bssid[0], Scan^.Bssids[Scan^.BssidCount, 0], 6);
-      Inc(Scan^.BssidCount);
-    end;
-    if Request.Neighbors[Index].HasShortSsid and (Scan^.ShortSsidCount < 8) then
-    begin
-      Scan^.ShortSsids[Scan^.ShortSsidCount] := Request.Neighbors[Index].ShortSsid;
-      Inc(Scan^.ShortSsidCount);
-    end;
-  end;
-  Length := EncodeScanRequest(@Buffer[0], Scan^);
-  if not Send(Device, GroupLong, CommandScanRequest, Buffer, Length) then
+  Scan.Uid := Device^.ScanUid;
+  if not Send(Device, GroupLong, CommandScanRequest, Buffer, EncodeScanRequest(@Buffer[0], Scan)) then
     Exit;
   if StatusOf(Device) <> 0 then
   begin
@@ -704,8 +649,154 @@ begin
     SayEnd;
     Exit;
   end;
-  Device^.ScanRunning := True;
   Result := True;
+end;
+
+function SendPendingSixGhzScan(Device: PIntelDevice): Boolean;
+begin
+  Result := False;
+  if not Device^.SixGhzPending then
+    Exit;
+  Device^.SixGhzPending := False;
+  if not Device^.Running then
+    Exit;
+  Result := SendScan(Device, Device^.SixGhzScan);
+  if Result then
+    Device^.ScanRunning := True;
+end;
+
+{ What every part of a scan shares: the probe request template and its
+  elements, the dwell. }
+procedure PrepareScan(Device: PIntelDevice; const Request: TWirelessScanRequest; out Scan: TScanParameters);
+var
+  Index: Integer;
+begin
+  FillChar(Scan, SizeOf(Scan), 0);
+  Scan.Associated := Request.Associated;
+  Scan.AdaptiveDwell := HasApi(Device^.Image^, ApiAdaptiveDwell);
+  Scan.ChannelParameterFlags := ScanChannelFlagEnableChannelOrder;
+  { The broadcast (empty) SSID always, then the ones asked for. }
+  Scan.SsidCount := 1;
+  for Index := 0 to Request.SsidCount - 1 do
+    if Scan.SsidCount < 20 then
+    begin
+      Scan.SsidLengths[Scan.SsidCount] := Request.SsidLengths[Index];
+      Move(Request.Ssids[Index, 0], Scan.Ssids[Scan.SsidCount, 0], Request.SsidLengths[Index]);
+      Inc(Scan.SsidCount);
+    end;
+  Scan.ProbeHeader[0] := $40;
+  FillChar(Scan.ProbeHeader[4], 6, $FF);
+  Move(Device^.Address[0], Scan.ProbeHeader[10], 6);
+  FillChar(Scan.ProbeHeader[16], 6, $FF);
+  PutRates(Scan, 0, [$82, $84, $8B, $96, $0C, $12, $18, $24, $30, $48, $60, $6C], True);
+  PutRates(Scan, 1, [$8C, $12, $98, $24, $B0, $48, $60, $6C], False);
+  PutRates(Scan, 2, [$8C, $12, $98, $24, $B0, $48, $60, $6C], False);
+  Scan.CommonDataLength := Request.ProbeElementsLength;
+  if Scan.CommonDataLength > 256 then
+    Scan.CommonDataLength := 256;
+  Move(Request.ProbeElements[0], Scan.CommonData[0], Scan.CommonDataLength);
+end;
+
+{ iwl_mvm_scan_6ghz_passive_scan: with no 6 GHz channel allowed (the
+  firmware's rules have not opened any yet), now and then a scan also
+  listens on the preferred 6 GHz channels so the firmware can learn
+  from what it hears that it may use them. }
+function WantPassiveSixGhzScan(Device: PIntelDevice; const Scan: TScanParameters): Boolean;
+begin
+  Result := False;
+  if Device^.Options.No6Ghz or not HasCapability(Device^.Image^, CapabilityPassive6GhzScan) or
+    (Device^.Capabilities.Bands[2].ChannelCount > 0) or Scan.Associated or (Scan.ChannelCount < 4) then
+    Exit;
+  if (Device^.LastPassiveSixGhzScan <> 0) and
+    (UptimeMilliseconds - Device^.LastPassiveSixGhzScan < PassiveSixGhzScanInterval) then
+    Exit;
+  Result := True;
+end;
+
+procedure AddPassiveSixGhzChannels(var Scan: TScanParameters);
+var
+  Channel: Integer;
+begin
+  Channel := 5;
+  while (Channel <= 233) and (Scan.ChannelCount < Length(Scan.Channels)) do
+  begin
+    Scan.Channels[Scan.ChannelCount].Channel := Channel;
+    Scan.Channels[Scan.ChannelCount].Band := PhyBand6;
+    { Not forced passive: the firmware decides from what it learns. }
+    Scan.Channels[Scan.ChannelCount].SixGhzFlags := 0;
+    Scan.Channels[Scan.ChannelCount].Psd := PsdReserved;
+    Inc(Scan.ChannelCount);
+    Inc(Channel, 16);
+  end;
+end;
+
+function IntelStartScan(Context: Pointer; const Request: TWirelessScanRequest): Boolean;
+var
+  Device: PIntelDevice;
+  Regular: ^TScanParameters;
+  SixGhzChannels: array[0..MaximumScanChannels - 1] of Byte;
+  SixGhzCount: Integer;
+  Index: Integer;
+  ChannelFlags: Byte;
+  HasSixGhz: Boolean;
+begin
+  Device := PIntelDevice(Context);
+  Result := False;
+  if not WaitForBringUp(Device) or Device^.ScanRunning then
+    Exit;
+  Device^.SixGhzPending := False;
+  Regular := @Device^.RegularScan;
+  PrepareScan(Device, Request, Regular^);
+  SixGhzCount := 0;
+  for Index := 0 to Request.ChannelCount - 1 do
+  begin
+    { The request may have been built from the channels the adapter was
+      registered with, before the NVM: only the NVM's own are scanned. }
+    if not FindChannel(Device, Request.Frequencies[Index], ChannelFlags) then
+      Continue;
+    if FrequencyBand(Request.Frequencies[Index]) = Band6Gigahertz then
+    begin
+      SixGhzChannels[SixGhzCount] := FrequencyToChannel(Request.Frequencies[Index]);
+      Inc(SixGhzCount);
+      Continue;
+    end;
+    if Regular^.ChannelCount >= Length(Regular^.Channels) then
+      Continue;
+    Regular^.Channels[Regular^.ChannelCount].Channel := FrequencyToChannel(Request.Frequencies[Index]);
+    Regular^.Channels[Regular^.ChannelCount].Band := PhyBandOf(Request.Frequencies[Index]);
+    Regular^.Channels[Regular^.ChannelCount].Passive := Request.Passive[Index] or
+      ((ChannelFlags and BandChannelPassive) <> 0);
+    Inc(Regular^.ChannelCount);
+  end;
+  if WantPassiveSixGhzScan(Device, Regular^) then
+  begin
+    Regular^.PassiveSixGhzScan := True;
+    AddPassiveSixGhzChannels(Regular^);
+    Device^.LastPassiveSixGhzScan := UptimeMilliseconds;
+    Report(Device, 'this scan also listens on 6 GHz (no 6 GHz channel is allowed yet)');
+  end;
+  { The 6 GHz part, after the rest (as cfg80211 splits it). }
+  HasSixGhz := False;
+  if SixGhzCount > 0 then
+  begin
+    PrepareScan(Device, Request, Device^.SixGhzScan);
+    Device^.SixGhzScan.DontToggleAntenna := HasCapability(Device^.Image^, CapabilityScanDontToggleAntenna);
+    HasSixGhz := PlanSixGhzScan(Device^.SixGhzScan, SixGhzChannels, SixGhzCount, Request,
+      HasCapability(Device^.Image^, CapabilityHidden6GhzScan), Request.Associated);
+  end;
+  if (Regular^.ChannelCount = 0) and not HasSixGhz then
+  begin
+    Report(Device, 'none of the channels asked for is in the NVM; no scan');
+    Exit;
+  end;
+  if Regular^.ChannelCount = 0 then
+    Result := SendScan(Device, Device^.SixGhzScan)
+  else
+  begin
+    Result := SendScan(Device, Regular^);
+    Device^.SixGhzPending := Result and HasSixGhz;
+  end;
+  Device^.ScanRunning := Result;
 end;
 
 procedure IntelStopScan(Context: Pointer);
@@ -714,6 +805,7 @@ var
   Buffer: TCommandBuffer;
 begin
   Device := PIntelDevice(Context);
+  Device^.SixGhzPending := False;
   if not Device^.Running or not Device^.ScanRunning then
     Exit;
   Send(Device, GroupLong, CommandScanAbort, Buffer, EncodeScanAbort(@Buffer[0], Device^.ScanUid));

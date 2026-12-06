@@ -165,12 +165,29 @@ type
     Channel: Byte;
     Band: Byte;
     Passive: Boolean;
+    { A 6 GHz scan (TScanParameters.SixGhz): the channel's flags as
+      iwl_mvm_umac_scan_cfg_channels_v7_6g makes them (BSSID bitmap,
+      short SSID bitmap << 16, IWL_UHB_CHAN_CFG_FLAG_*), and the
+      strongest PSD the reduced neighbour reports gave (-128: none). }
+    SixGhzFlags: LongWord;
+    Psd: ShortInt;
   end;
 
   TScanParameters = record
     Uid: LongWord;
     Associated: Boolean;
     AdaptiveDwell: Boolean;
+    { The 6 GHz part of a scan, made as cfg80211 and iwlwifi make it: the
+      preferred scanning channels and the channels where reduced
+      neighbour reports put access points, probed by BSSID and short
+      SSID (IntelWireless.ScanPlanning). }
+    SixGhz: Boolean;
+    { No 6 GHz channel is allowed yet: the firmware listens on 6 GHz to
+      learn whether it may (IWL_UMAC_SCAN_GEN_FLAGS_V2_6GHZ_PASSIVE_SCAN). }
+    PassiveSixGhzScan: Boolean;
+    DontToggleAntenna: Boolean;
+    { iwl_scan_channel_params_v7.flags. }
+    ChannelParameterFlags: Byte;
     ChannelCount: Integer;
     Channels: array[0..66] of TScanChannel;
     SsidCount: Integer;
@@ -470,13 +487,17 @@ const
   ScanBssids = ScanShortSsids + 8 * 4;
   ScanRequestBytes = ScanBssids + 16 * 6;
 
+  { IWL_UMAC_SCAN_GEN_FLAGS_V2_*. }
   GeneralFlagPassAll = $0002;
-  GeneralFlagNotifyIterationComplete = $0004;
+  GeneralFlagUseAllRxChains = $0040;
   GeneralFlagAdaptiveDwell = $0080;
-  GeneralFlagMultiSsid = $0400;
   GeneralFlagForcePassive = $0800;
-  GeneralFlagTriggerUhbScan = $1000;
-  ChannelForcePassive6Ghz = $00100000;
+  GeneralFlagSixGhzPassiveScan = $2000;
+  GeneralFlags2DontToggleAntenna = $04;
+  { IWL_UHB_CHAN_CFG_FLAG_FORCE_PASSIVE. }
+  ChannelForcePassive6Ghz = $04000000;
+  AdaptiveDwellGoFriendlyAps = 10;
+  AdaptiveDwellSocialChannelAps = 2;
 
 function EncodeScanRequest(Buffer: PByte; const Scan: TScanParameters): Integer;
 var
@@ -484,26 +505,30 @@ var
   Index, Position: Integer;
   ChannelFlags: LongWord;
   SsidBitmap: LongWord;
-  Has6Ghz: Boolean;
+  Named: Boolean;
 begin
   Clear(Buffer, ScanRequestBytes);
   PutLong(Buffer, 0, Scan.Uid);
   { ooc_priority: IWL_SCAN_PRIORITY_EXT_6 }
   PutLong(Buffer, 4, 6);
-  Has6Ghz := False;
-  for Index := 0 to Scan.ChannelCount - 1 do
-    if Scan.Channels[Index].Band = PhyBand6 then
-      Has6Ghz := True;
-  Flags := GeneralFlagPassAll or GeneralFlagNotifyIterationComplete;
+  { iwl_mvm_scan_umac_flags_v2 for a regular scan: all results passed
+    up, adaptive dwell, passive with no SSID, every receive chain for a
+    single named SSID; the passive 6 GHz scan when no 6 GHz channel is
+    allowed yet. }
+  Flags := GeneralFlagPassAll;
   if Scan.AdaptiveDwell then
     Flags := Flags or GeneralFlagAdaptiveDwell;
-  if Scan.SsidCount > 1 then
-    Flags := Flags or GeneralFlagMultiSsid;
+  Named := False;
+  for Index := 0 to Scan.SsidCount - 1 do
+    if Scan.SsidLengths[Index] > 0 then
+      Named := True;
   if Scan.SsidCount = 0 then
-    Flags := Flags or GeneralFlagForcePassive;
-  if Has6Ghz then
-    Flags := Flags or GeneralFlagTriggerUhbScan;
-  { iwl_scan_general_params_v11. }
+    Flags := Flags or GeneralFlagForcePassive
+  else if (Scan.SsidCount = 1) and Named then
+    Flags := Flags or GeneralFlagUseAllRxChains;
+  if Scan.PassiveSixGhzScan then
+    Flags := Flags or GeneralFlagSixGhzPassiveScan;
+  { iwl_scan_general_params_v11 (iwl_mvm_scan_umac_dwell_v11). }
   PutWord(Buffer, ScanGeneral + 0, Flags);
   Buffer[ScanGeneral + 3] := OurLinkId;
   Buffer[ScanGeneral + 4] := 10;
@@ -511,9 +536,12 @@ begin
   Buffer[ScanGeneral + 6] := 2;
   Buffer[ScanGeneral + 7] := 8;
   Buffer[ScanGeneral + 8] := 10;
-  { flags2: IWL_UMAC_SCAN_GEN_PARAMS_FLAGS2_DONT_TOGGLE_ANT off. }
-  Buffer[ScanGeneral + 9] := 0;
-  PutWord(Buffer, ScanGeneral + 10, 300);
+  if Scan.DontToggleAntenna then
+    Buffer[ScanGeneral + 9] := GeneralFlags2DontToggleAntenna;
+  if Named then
+    PutWord(Buffer, ScanGeneral + 10, 100)
+  else
+    PutWord(Buffer, ScanGeneral + 10, 300);
   if Scan.Associated then
   begin
     PutLong(Buffer, ScanGeneral + 12, 120);
@@ -524,9 +552,15 @@ begin
   PutLong(Buffer, ScanGeneral + 28, 6);
   Buffer[ScanGeneral + 32] := 110;
   Buffer[ScanGeneral + 33] := 110;
-  { iwl_scan_channel_params_v7: flags, count, n_aps_override, configs. }
-  Buffer[ScanChannelParameters + 0] := 0;
+  { iwl_scan_channel_params_v7: flags, count, n_aps_override[2],
+    configs (iwl_mvm_scan_umac_fill_ch_p_v7, ..._6g). }
+  Buffer[ScanChannelParameters + 0] := Scan.ChannelParameterFlags;
   Buffer[ScanChannelParameters + 1] := Scan.ChannelCount;
+  if not Scan.SixGhz then
+  begin
+    Buffer[ScanChannelParameters + 2] := AdaptiveDwellGoFriendlyAps;
+    Buffer[ScanChannelParameters + 3] := AdaptiveDwellSocialChannelAps;
+  end;
   SsidBitmap := 0;
   for Index := 0 to Scan.SsidCount - 1 do
     SsidBitmap := SsidBitmap or (LongWord(1) shl Index);
@@ -535,17 +569,21 @@ begin
     if Index >= ScanMaximumChannels then
       Break;
     Position := ScanChannelConfigs + Index * ScanChannelConfigBytes;
-    if Scan.Channels[Index].Passive then
+    if Scan.SixGhz then
+      ChannelFlags := Scan.Channels[Index].SixGhzFlags
+    else if Scan.Channels[Index].Band = PhyBand6 then
+      { 6 GHz in a regular scan: listen only. }
+      ChannelFlags := ChannelForcePassive6Ghz
+    else if Scan.Channels[Index].Passive then
       ChannelFlags := 0
     else
       ChannelFlags := SsidBitmap;
-    if Scan.Channels[Index].Band = PhyBand6 then
-      ChannelFlags := ChannelForcePassive6Ghz;
     { From v17 the band is in flags bits 30-31. }
     ChannelFlags := ChannelFlags or (LongWord(Scan.Channels[Index].Band) shl 30);
     PutLong(Buffer, Position, ChannelFlags);
     Buffer[Position + 4] := Scan.Channels[Index].Channel;
-    Buffer[Position + 5] := 0;
+    if Scan.SixGhz then
+      Buffer[Position + 5] := Byte(Scan.Channels[Index].Psd);
     Buffer[Position + 6] := 1;
     Buffer[Position + 7] := 0;
   end;

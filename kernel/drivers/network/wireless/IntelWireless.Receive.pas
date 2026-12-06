@@ -87,6 +87,7 @@ uses
   IntelWireless.Operation,
   IntelWireless.Regulatory,
   IntelWireless.BlockAck,
+  IntelWireless.Worker,
   Debug.Output;
 
 const
@@ -237,8 +238,16 @@ begin
         if Device^.ScanRunning then
         begin
           Device^.ScanRunning := False;
-          if Device^.Wireless <> nil then
-            WirelessScanFinished(Device^.Wireless, (Length >= 7) and (Payload[6] <> 1));
+          { The first part of a scan with a 6 GHz part to follow: the
+            worker sends that; the layer hears of the end after it. }
+          if Device^.SixGhzPending and (Length >= 7) and (Payload[6] = 1) then
+            QueueIntelWork(Device, WorkScan)
+          else
+          begin
+            Device^.SixGhzPending := False;
+            if Device^.Wireless <> nil then
+              WirelessScanFinished(Device^.Wireless, (Length >= 7) and (Payload[6] <> 1));
+          end;
         end;
       CommandMissedBeacons: MissedBeacons(Device, Payload, Length);
       CommandMccChubUpdate: NoteRegulatoryNotification(Device, Payload, Length);

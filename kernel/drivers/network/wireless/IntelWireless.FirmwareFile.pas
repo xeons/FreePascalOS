@@ -88,6 +88,9 @@ const
   CapabilityFragmentedPnvm = 32;
   CapabilityMultiQueueRx = 68;
   CapabilityMccUpdate11ax = 89;
+  CapabilityPassive6GhzScan = 58;
+  CapabilityHidden6GhzScan = 59;
+  CapabilityScanDontToggleAntenna = 111;
   CapabilitySocLatency = 37;
   CapabilityBindingCdb = 39;
   CapabilitySessionProtection = 54;
