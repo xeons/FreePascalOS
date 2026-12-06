@@ -543,7 +543,7 @@ begin
   if FResizing >= 0 then
   begin
     FResizeStartX := X;
-    FResizeStartWidth := FWidths[FResizing];
+    FResizeStartWidth := ShownColumnWidth(FResizing);
     Exit;
   end;
   Column := ColumnAt(X);

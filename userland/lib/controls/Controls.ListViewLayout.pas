@@ -32,6 +32,10 @@
   (ColumnMajor), and scrolling moves by lines: down for rows, across for
   columns. The arrow keys move along a line or to the next one, the same
   way in every view.
+
+  The details view's columns: a spring column takes the width left
+  over beside the others (SpringColumnWidths), so a list that grows
+  uses it and one that shrinks gives it back down to the column's own.
 }
 unit Controls.ListViewLayout;
 
@@ -72,7 +76,36 @@ function ItemAtPoint(const Grid: TListViewGrid; X, Y: LongInt): LongInt;
 { The item one step from Index in Direction (Index itself at an edge). }
 function ItemInDirection(const Grid: TListViewGrid; Index: LongInt; Direction: TGridDirection): LongInt;
 
+type
+  TColumnWidths = array of LongInt;
+
+{ The details view's column widths across Available: each column as
+  wide as Widths says, but the spring column (Spring; -1: none) takes
+  whatever is left over besides, so the columns fill the width, and
+  never gets narrower than its own width (the others then run past the
+  edge as they would without it). }
+function SpringColumnWidths(const Widths: array of LongInt; Spring, Available: LongInt): TColumnWidths;
+
 implementation
+
+function SpringColumnWidths(const Widths: array of LongInt; Spring, Available: LongInt): TColumnWidths;
+var
+  Index: LongInt;
+  Total: LongInt;
+begin
+  Result := nil;
+  SetLength(Result, Length(Widths));
+  Total := 0;
+  for Index := 0 to High(Widths) do
+  begin
+    Result[Index] := Widths[Index];
+    Total := Total + Widths[Index];
+  end;
+  if (Spring < 0) or (Spring > High(Widths)) then
+    Exit;
+  if Available > Total then
+    Result[Spring] := Widths[Spring] + Available - Total;
+end;
 
 function ItemsPerLine(const Grid: TListViewGrid): LongInt;
 begin

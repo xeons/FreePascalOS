@@ -27,8 +27,9 @@
   sized absolutely, automatically and by percent, with spans, and free
   cells found as the table grows (Controls.TableArrangement), and split
   containers' minimum sizes and fixed panels, scrolling panels' bars
-  and scroll boxes' content (Controls.SplitRules), and pages anchored
-  in a design size shown larger. Then what the controls give a toolkit laid
+  and scroll boxes' content (Controls.SplitRules), pages anchored in a
+  design size shown larger, and list views' spring columns
+  (Controls.ListViewLayout). Then what the controls give a toolkit laid
   over them: the Tab order (Controls.TabOrdering), scroll ranges and
   actions (Controls.ScrollInfo), what edit boxes let through
   (Controls.TextFilters), and from libwindowing frames, title buttons,
@@ -68,7 +69,8 @@ uses
   Controls.LayoutRules,
   Controls.FlowArrangement,
   Controls.TableArrangement,
-  Controls.SplitRules;
+  Controls.SplitRules,
+  Controls.ListViewLayout;
 
 var
   Checks: LongInt = 0;
@@ -364,6 +366,24 @@ begin
     (Rows = 3));
 end;
 
+{ A list view's spring column. }
+procedure TestSpringColumns;
+var
+  Widths: TColumnWidths;
+begin
+  Widths := SpringColumnWidths([50, 100, 40], 1, 300);
+  Check('spring column: takes the width left over', (Widths[0] = 50) and (Widths[1] = 210) and (Widths[2] = 40));
+  Widths := SpringColumnWidths([50, 100, 40], 1, 120);
+  Check('spring column: never narrower than its own width', (Widths[0] = 50) and (Widths[1] = 100) and
+    (Widths[2] = 40));
+  Widths := SpringColumnWidths([50, 100, 40], 2, 190);
+  Check('spring column: exactly filled, unchanged', Widths[2] = 40);
+  Widths := SpringColumnWidths([50, 100, 40], -1, 500);
+  Check('spring column: none, the widths as they are', (Widths[0] = 50) and (Widths[1] = 100) and (Widths[2] = 40));
+  Widths := SpringColumnWidths([50, 100], 5, 500);
+  Check('spring column: one past the columns is none', (Length(Widths) = 2) and (Widths[1] = 100));
+end;
+
 { A scroll box (only up and down) and a page made for a design size. }
 procedure TestVerticalScrolling;
 var
@@ -421,6 +441,7 @@ begin
   CheckNumber('scrolling: a control above the view scrolls into it', ScrollPositionToShow(50, 100, 10, 20), 10);
   CheckNumber('scrolling: a control in view stays', ScrollPositionToShow(50, 100, 60, 20), 50);
   TestVerticalScrolling;
+  TestSpringColumns;
 end;
 
 function SequenceText(const Sequence: TChildIndexes): string;

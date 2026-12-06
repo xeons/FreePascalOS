@@ -28,6 +28,12 @@
   A label's mnemonic ("&Name:") focuses the control made after it that
   takes the focus: the edit box it names. A label of other text (a
   message) is shown as it is, ampersands and all: ShowsMnemonic False.
+
+  With WordWrap the text breaks into rows at spaces where it would pass
+  the label's width (Controls.TextLayout), from the top, rather than
+  being cut off; WrappedHeight says how tall that is at a width, for a
+  layout that gives the label the room (shown as it is, without a
+  mnemonic's line).
 }
 unit Controls.Labels;
 
@@ -46,6 +52,9 @@ type
   private
     FAlignment: THorizontalAlignment;
     FShowsMnemonic: Boolean;
+    FWordWrap: Boolean;
+    procedure SetWordWrap(Value: Boolean);
+    procedure PaintWrapped(var Canvas: TCanvas);
     procedure SetAlignment(Value: THorizontalAlignment);
     procedure SetShowsMnemonic(Value: Boolean);
   protected
@@ -58,6 +67,11 @@ type
     property Alignment: THorizontalAlignment read FAlignment write SetAlignment;
     { True (the default): an ampersand in the text marks the mnemonic. }
     property ShowsMnemonic: Boolean read FShowsMnemonic write SetShowsMnemonic;
+    { Breaks the text into rows that fit the width (False: one line). }
+    property WordWrap: Boolean read FWordWrap write SetWordWrap;
+    { Logical units: how tall the text is wrapped at Width (logical
+      units), a row's height at least. }
+    function WrappedHeight(Width: LongInt): LongInt;
   end;
 
 implementation
@@ -66,7 +80,10 @@ uses
   Controls.ControlLooks,
   Drawing.Rectangles,
   Windowing.Theme,
-  Controls.LayoutRules;
+  Windowing.Connection,
+  Drawing.Colors,
+  Controls.LayoutRules,
+  Controls.TextLayout;
 
 constructor TLabel.Create(AParent: TControl);
 begin
@@ -78,6 +95,53 @@ procedure TLabel.SetShowsMnemonic(Value: Boolean);
 begin
   FShowsMnemonic := Value;
   Invalidate;
+end;
+
+procedure TLabel.SetWordWrap(Value: Boolean);
+begin
+  FWordWrap := Value;
+  Invalidate;
+end;
+
+function TLabel.WrappedHeight(Width: LongInt): LongInt;
+var
+  Rows: LongInt;
+begin
+  Rows := RowCountOfLayout(LayOutLine(ControlFace, ReadingText(Text), Scaled(Width)));
+  if Rows < 1 then
+    Rows := 1;
+  Result := PixelsToLogicalCeiling(Rows * TextHeight(ControlFace)) + 2;
+end;
+
+procedure TLabel.PaintWrapped(var Canvas: TCanvas);
+var
+  Shown: string;
+  Lines: TLineLayout;
+  Row: LongInt;
+  Color: TColor;
+  RowWidth: LongInt;
+  Left: LongInt;
+  Width: LongInt;
+begin
+  Shown := ReadingText(Text);
+  Width := RectangleWidth(PixelBounds);
+  Lines := LayOutLine(ControlFace, Shown, Width);
+  if Enabled then
+    Color := FaceTextColor
+  else
+    Color := Theme.DisabledText;
+  for Row := 0 to RowCountOfLayout(Lines) - 1 do
+  begin
+    RowWidth := XInRow(Lines, Row, RowEnd(Lines, Row));
+    case MirroredAlignment(FAlignment) of
+      AlignTextCenter: Left := (Width - RowWidth) div 2;
+      AlignTextRight: Left := Width - RowWidth;
+    else
+      Left := 0;
+    end;
+    DrawLayoutRange(Canvas, ControlFace, Shown, Lines, Row, Lines.Rows[Row], RowEnd(Lines, Row), Left,
+      Row * TextHeight(ControlFace), Color);
+  end;
 end;
 
 procedure TLabel.SetAlignment(Value: THorizontalAlignment);
@@ -114,7 +178,9 @@ var
   Box: TRectangle;
 begin
   Box := MakeRectangle(0, 0, RectangleWidth(PixelBounds), RectangleHeight(PixelBounds));
-  if not FShowsMnemonic and Enabled then
+  if FWordWrap then
+    PaintWrapped(Canvas)
+  else if not FShowsMnemonic and Enabled then
     DrawStyledTextInBox(Canvas, ControlFace, OwnFont.Styles, ReadingText(Text), Box, MirroredAlignment(FAlignment), FaceTextColor)
   else if not FShowsMnemonic then
     DrawDisabledText(Canvas, ControlFace, Text, 0, (RectangleHeight(Box) - TextHeight(ControlFace)) div 2)

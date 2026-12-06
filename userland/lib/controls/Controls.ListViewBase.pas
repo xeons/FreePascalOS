@@ -35,6 +35,10 @@
   the lines do not fit: down the side, or along the bottom in the list
   view, which grows across.
 
+  In details, columns wider together than the list scroll sideways: a
+  scroll bar along the bottom (and the sideways wheel) moves the header
+  and the rows together (ScrollLeft), so every column can be reached.
+
   The item under a drag that a drop would go to (DropTarget) is shown
   highlighted like a selected one; details rows show the items' small
   icons too if IconsInDetails.
@@ -60,7 +64,7 @@ uses
 
 type
   TListViewMode = (ViewDetails, ViewList, ViewSmallIcons, ViewLargeIcons);
-  TPixelWidths = array of LongInt;
+  TPixelWidths = Controls.ListViewLayout.TColumnWidths;
   TListViewBase = class;
 
   TListViewItemDrawState = (ListItemDrawSelected, ListItemDrawFocused, ListItemDrawDropTarget, ListItemDrawDisabled);
@@ -77,6 +81,8 @@ type
   protected
     FCaptions: TStringList;
     FWidths: array of LongInt;
+    { The column that takes the width left over (-1: none). }
+    FSpringColumn: LongInt;
     FNumericColumns: array of Boolean;
     FItems: TList;
     FViewMode: TListViewMode;
@@ -85,6 +91,10 @@ type
     FAnchor: LongInt;
     FFirstLine: LongInt;
     FScrollBar: TScrollBar;
+    { Details: the bar along the bottom when the columns are wider than
+      the list, and how far they are scrolled (logical units). }
+    FColumnsBar: TScrollBar;
+    FScrollLeft: LongInt;
     FSortColumn: LongInt;
     FSortAscending: Boolean;
     FDropTarget: LongInt;
@@ -129,6 +139,11 @@ type
     function ColumnEdgeAt(X: LongInt): LongInt;
     function ColumnAt(X: LongInt): LongInt;
     function PixelWidths: TPixelWidths;
+    procedure SetSpringColumn(Value: LongInt);
+    { Pixels: the columns' own widths together, and how far they are
+      scrolled sideways now. }
+    function ColumnsWidth: LongInt;
+    function ScrollLeftPixels: LongInt;
     function ItemArea(WithScrollBar: Boolean): TRectangle;
     function MakeGrid(WithScrollBar: Boolean): TListViewGrid;
     { The grid as shown now. }
@@ -150,6 +165,7 @@ type
     procedure Paint(var Canvas: TCanvas); override;
     procedure Wheel(Steps: LongInt); override;
     procedure Layout; override;
+    procedure HorizontalWheel(Steps: LongInt); override;
   public
     constructor Create(AParent: TControl); override;
     destructor Destroy; override;
@@ -226,6 +242,18 @@ type
     property GridLines: Boolean read FGridLines write SetGridLines;
     property ColumnAlignment[Column: LongInt]: THorizontalAlignment read GetColumnAlignment write SetColumnAlignment;
     property ColumnCaption[Column: LongInt]: string read GetColumnCaption write SetColumnCaption;
+    { In details, the column (a name, a message) that takes the width
+      the others leave over, so the columns fill the list however wide
+      it is; it is never narrower than its own width (ColumnWidth, which
+      dragging its edge changes). -1 (the default): none. }
+    property SpringColumn: LongInt read FSpringColumn write SetSpringColumn;
+    { Details: how far the columns are scrolled sideways (logical units;
+      kept within what is past the list's width). }
+    procedure SetScrollLeft(Value: LongInt);
+    property ScrollLeft: LongInt read FScrollLeft write SetScrollLeft;
+    { A column's width as shown now (logical units): the spring column's
+      with what it took. }
+    function ShownColumnWidth(Column: LongInt): LongInt;
     { The first row shown (details and list), and how many show. }
     function TopIndex: LongInt;
     function VisibleRowCount: LongInt;
@@ -247,6 +275,8 @@ uses
 
 const
   EdgeGrip = 3;
+  { Logical units the columns move for each sideways wheel step. }
+  ColumnsWheelStep = 40;
   { A list of the program's lets go of the rows it made once it keeps
     more than this, but for those this near the ones shown. }
   OwnerDataCacheLimit = 2048;
@@ -261,6 +291,7 @@ begin
   FItemIndex := -1;
   FAnchor := -1;
   FSortColumn := -1;
+  FSpringColumn := -1;
   FSortAscending := True;
   FDropTarget := -1;
   FEditIndex := -1;
@@ -268,6 +299,10 @@ begin
   FScrollBar := TScrollBar.Create(Self);
   FScrollBar.ReportsToParent := True;
   FScrollBar.Visible := False;
+  FColumnsBar := TScrollBar.Create(Self);
+  FColumnsBar.Kind := ScrollHorizontal;
+  FColumnsBar.ReportsToParent := True;
+  FColumnsBar.Visible := False;
 end;
 
 destructor TListViewBase.Destroy;
@@ -731,10 +766,33 @@ end;
 function TListViewBase.ColumnLeft(Column: LongInt): LongInt;
 var
   Index: LongInt;
+  Widths: TPixelWidths;
 begin
-  Result := BevelWidth;
+  Widths := PixelWidths;
+  Result := BevelWidth - ScrollLeftPixels;
   for Index := 0 to Column - 1 do
-    Result := Result + Scaled(FWidths[Index]);
+    if Index <= High(Widths) then
+      Result := Result + Widths[Index];
+end;
+
+procedure TListViewBase.SetSpringColumn(Value: LongInt);
+begin
+  if Value < -1 then
+    Value := -1;
+  if Value = FSpringColumn then
+    Exit;
+  FSpringColumn := Value;
+  Invalidate;
+end;
+
+function TListViewBase.ShownColumnWidth(Column: LongInt): LongInt;
+var
+  Widths: TPixelWidths;
+begin
+  Widths := PixelWidths;
+  if (Column < 0) or (Column > High(Widths)) then
+    Exit(0);
+  Result := Unscaled(Widths[Column]);
 end;
 
 { The column whose right edge is at X (within a grip), or -1. }
@@ -766,6 +824,9 @@ begin
   SetLength(Result, ColumnCount);
   for Column := 0 to ColumnCount - 1 do
     Result[Column] := Scaled(FWidths[Column]);
+  { The spring column takes what is left across the rows. }
+  if (FSpringColumn >= 0) and (FSpringColumn < ColumnCount) and (FScrollBar <> nil) then
+    Result := SpringColumnWidths(Result, FSpringColumn, RectangleWidth(ItemArea(FScrollBar.Visible)));
 end;
 
 { Inside the bevel, below the header, beside (or above) the scroll bar. }
@@ -779,6 +840,26 @@ begin
     Result.Bottom := Result.Bottom - Scaled(Theme.ScrollBarWidth)
   else if WithScrollBar then
     Result.Right := Result.Right - Scaled(Theme.ScrollBarWidth);
+  if (FViewMode = ViewDetails) and (FColumnsBar <> nil) and FColumnsBar.Visible then
+    Result.Bottom := Result.Bottom - Scaled(Theme.ScrollBarWidth);
+  if Result.Bottom < Result.Top then
+    Result.Bottom := Result.Top;
+end;
+
+function TListViewBase.ColumnsWidth: LongInt;
+var
+  Column: LongInt;
+begin
+  Result := 0;
+  for Column := 0 to ColumnCount - 1 do
+    Result := Result + Scaled(FWidths[Column]);
+end;
+
+function TListViewBase.ScrollLeftPixels: LongInt;
+begin
+  Result := 0;
+  if FViewMode = ViewDetails then
+    Result := Scaled(FScrollLeft);
 end;
 
 function TListViewBase.MakeGrid(WithScrollBar: Boolean): TListViewGrid;
@@ -912,38 +993,93 @@ var
   Area: TRectangle;
 begin
   Thickness := Scaled(Theme.ScrollBarWidth);
+  if FViewMode = ViewList then
+    FScrollBar.Kind := ScrollHorizontal
+  else
+    FScrollBar.Kind := ScrollVertical;
+  UpdateScrollBar;
+  { The bars where they are now needed: the lines' along the side (along
+    the bottom in the list view), the columns' along the bottom. }
   Area := ItemArea(False);
   if FViewMode = ViewList then
-  begin
-    FScrollBar.Kind := ScrollHorizontal;
     FScrollBar.AssignBounds(Unscaled(Area.Left), Unscaled(Area.Bottom - Thickness), Unscaled(RectangleWidth(Area)),
-      Unscaled(Thickness));
-  end
+      Unscaled(Thickness))
   else
-  begin
-    FScrollBar.Kind := ScrollVertical;
     FScrollBar.AssignBounds(Unscaled(Area.Right - Thickness), Unscaled(Area.Top), Unscaled(Thickness),
       Unscaled(RectangleHeight(Area)));
-  end;
-  UpdateScrollBar;
+  Area := ItemArea(FScrollBar.Visible);
+  FColumnsBar.AssignBounds(Unscaled(Area.Left), Unscaled(Area.Bottom), Unscaled(RectangleWidth(Area)),
+    Unscaled(Thickness));
   inherited Layout;
 end;
 
 procedure TListViewBase.UpdateScrollBar;
 var
   Needed: Boolean;
+  Columns: Boolean;
   Shown: TListViewGrid;
+  Room: LongInt;
 begin
   Needed := NeedsScrollBar;
   if FScrollBar.Visible <> Needed then
     FScrollBar.Visible := Needed;
+  { The columns' bar takes height, which may call for the lines' bar. }
+  Columns := (FViewMode = ViewDetails) and (ColumnsWidth > RectangleWidth(ItemArea(FScrollBar.Visible)));
+  if FColumnsBar.Visible <> Columns then
+  begin
+    FColumnsBar.Visible := Columns;
+    Needed := NeedsScrollBar;
+    if FScrollBar.Visible <> Needed then
+      FScrollBar.Visible := Needed;
+  end;
   Shown := Grid;
   FScrollBar.SetRange(0, LineCount(Shown), VisibleLineCount(Shown));
   FScrollBar.Position := FFirstLine;
+  Room := Unscaled(RectangleWidth(ItemArea(FScrollBar.Visible)));
+  if not Columns then
+    FScrollLeft := 0
+  else if FScrollLeft > Unscaled(ColumnsWidth) - Room then
+    FScrollLeft := Unscaled(ColumnsWidth) - Room;
+  if FScrollLeft < 0 then
+    FScrollLeft := 0;
+  FColumnsBar.SetRange(0, Unscaled(ColumnsWidth), Room);
+  FColumnsBar.Position := FScrollLeft;
+end;
+
+procedure TListViewBase.SetScrollLeft(Value: LongInt);
+begin
+  if not FColumnsBar.Visible then
+    Value := 0;
+  if Value > FColumnsBar.Maximum - FColumnsBar.PageSize then
+    Value := FColumnsBar.Maximum - FColumnsBar.PageSize;
+  if Value < 0 then
+    Value := 0;
+  if Value = FScrollLeft then
+    Exit;
+  FScrollLeft := Value;
+  FColumnsBar.Position := Value;
+  Invalidate;
+end;
+
+procedure TListViewBase.HorizontalWheel(Steps: LongInt);
+begin
+  if FColumnsBar.Visible then
+    SetScrollLeft(FScrollLeft + Steps * ColumnsWheelStep)
+  else
+    inherited HorizontalWheel(Steps);
 end;
 
 procedure TListViewBase.ReceiveMessage(var Message: TPostedMessage);
 begin
+  if (Message.Code = MessageNotify) and (TControl(Message.Parameter1) = FColumnsBar) then
+  begin
+    if (Message.Parameter2 = NotifyChanged) and (FColumnsBar.Position <> FScrollLeft) then
+    begin
+      FScrollLeft := FColumnsBar.Position;
+      Invalidate;
+    end;
+    Exit;
+  end;
   if (Message.Code = MessageNotify) and (TControl(Message.Parameter1) = FScrollBar) then
   begin
     if (Message.Parameter2 = NotifyChanged) and (FScrollBar.Position <> FFirstLine) then
@@ -1038,7 +1174,7 @@ begin
       Continue;
     DrawHorizontalLine(Canvas, Shown.Area.Left, Shown.Area.Right, Cell.Bottom - 1, Theme.Separator);
   end;
-  Left := Shown.Area.Left;
+  Left := Shown.Area.Left - ScrollLeftPixels;
   for Column := 0 to High(Widths) do
   begin
     Left := Left + Widths[Column];
@@ -1072,8 +1208,9 @@ begin
   NarrowCanvasClip(Inner, InflateRectangle(Box, -BevelWidth));
   Widths := PixelWidths;
   if ShowsHeader then
-    PaintListHeader(Inner, MakeRectangle(BevelWidth, BevelWidth, RectangleWidth(Box) - 2 * BevelWidth, HeaderHeight), FCaptions, Widths,
-      FSortColumn, FSortAscending);
+    PaintListHeader(Inner, MakeRectangle(BevelWidth - ScrollLeftPixels, BevelWidth,
+      RectangleWidth(Box) - 2 * BevelWidth + ScrollLeftPixels, HeaderHeight), FCaptions, Widths, FSortColumn,
+      FSortAscending);
   Shown := Grid;
   NarrowCanvasClip(Inner, Shown.Area);
   { Only the items on the lines shown: a list of the program's may hold
@@ -1110,6 +1247,10 @@ begin
     case FViewMode of
       ViewDetails:
         begin
+          { Scrolled sideways: the row from where its first column is. }
+          Cell.Left := Cell.Left - ScrollLeftPixels;
+          if Cell.Right < Cell.Left + ColumnsWidth then
+            Cell.Right := Cell.Left + ColumnsWidth;
           RowWidths := Copy(Widths);
           if (Room > 0) and (Length(RowWidths) > 0) then
             RowWidths[0] := RowWidths[0] - Room;
