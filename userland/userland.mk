@@ -45,6 +45,8 @@
 #                  changes as an administrator; Control Panel, task manager)
 #                  libsystem <- libcss (the style engine; cssdump, libweb)
 #                  libsystem <- libjson (JSON reading and writing; jsonformat)
+#                  libcryptography <- libwireless (Wi-Fi security: the 4-way
+#                  handshake, SAE, OWE; the wireless service, wifisim)
 #                  libcryptography, libjson <- liblogging (the log's journals,
 #                  filters, export and the log service's client; logservice,
 #                  log, the Log Viewer)
@@ -136,6 +138,7 @@ QUIC_LIBRARY_OBJECTS := $(USER_BUILD_DIRECTORY)/quic
 HTTP_LIBRARY_OBJECTS := $(USER_BUILD_DIRECTORY)/http
 CSS_LIBRARY_OBJECTS := $(USER_BUILD_DIRECTORY)/css
 JSON_LIBRARY_OBJECTS := $(USER_BUILD_DIRECTORY)/json
+WIRELESS_LIBRARY_OBJECTS := $(USER_BUILD_DIRECTORY)/wireless
 LOGGING_LIBRARY_OBJECTS := $(USER_BUILD_DIRECTORY)/logging
 SVG_LIBRARY_OBJECTS := $(USER_BUILD_DIRECTORY)/svg
 WEB_LIBRARY_OBJECTS := $(USER_BUILD_DIRECTORY)/web
@@ -167,6 +170,7 @@ QUIC_LIBRARY := $(USER_LIBRARY_OUTPUT)/libquic.so
 HTTP_LIBRARY := $(USER_LIBRARY_OUTPUT)/libhttp.so
 CSS_LIBRARY := $(USER_LIBRARY_OUTPUT)/libcss.so
 JSON_LIBRARY := $(USER_LIBRARY_OUTPUT)/libjson.so
+WIRELESS_LIBRARY := $(USER_LIBRARY_OUTPUT)/libwireless.so
 LOGGING_LIBRARY := $(USER_LIBRARY_OUTPUT)/liblogging.so
 SVG_LIBRARY := $(USER_LIBRARY_OUTPUT)/libsvg.so
 WEB_LIBRARY := $(USER_LIBRARY_OUTPUT)/libweb.so
@@ -268,7 +272,7 @@ ICONS_STAMP := $(ICON_OUTPUT)/.drawn
 .SECONDEXPANSION:
 
 userland: $(SYSTEM_LIBRARY) $(CRYPTO_LIBRARY) $(CORE_LIBRARY) $(AUDIO_LIBRARY) $(DRAWING_LIBRARY) $(FONT_LIBRARY) $(WINDOWING_LIBRARY) $(CONTROLS_LIBRARY) $(SYSTEM_PANELS_LIBRARY) $(AV1_LIBRARY) \
-	$(CONFIGURATION_LIBRARY) $(TLS_LIBRARY) $(SSH_LIBRARY) $(QUIC_LIBRARY) $(HTTP_LIBRARY) $(CSS_LIBRARY) $(JSON_LIBRARY) $(LOGGING_LIBRARY) $(SVG_LIBRARY) $(WEB_LIBRARY) $(WEBIPC_LIBRARY) $(WEBVIEW_LIBRARY) $(JAVASCRIPT_LIBRARY) $(IMAGE_LIBRARY) $(COMPRESSION_LIBRARY) $(ARCHIVE_LIBRARY) $(XML_LIBRARY) $(PLUGIN_LIBRARY) $(TLSTEST_LIBRARY) $(DYNTLS_LIBRARY) $(STATICTLS_LIBRARY) $(DYNPASCAL_LIBRARY) $(MEDIA_LIBRARY) $(VIDEO_LIBRARY) $(WASM_LIBRARY) $(USER_PROGRAMS) $(SYSTEM_FONTS_STAMP) \
+	$(CONFIGURATION_LIBRARY) $(TLS_LIBRARY) $(SSH_LIBRARY) $(QUIC_LIBRARY) $(HTTP_LIBRARY) $(CSS_LIBRARY) $(JSON_LIBRARY) $(WIRELESS_LIBRARY) $(LOGGING_LIBRARY) $(SVG_LIBRARY) $(WEB_LIBRARY) $(WEBIPC_LIBRARY) $(WEBVIEW_LIBRARY) $(JAVASCRIPT_LIBRARY) $(IMAGE_LIBRARY) $(COMPRESSION_LIBRARY) $(ARCHIVE_LIBRARY) $(XML_LIBRARY) $(PLUGIN_LIBRARY) $(TLSTEST_LIBRARY) $(DYNTLS_LIBRARY) $(STATICTLS_LIBRARY) $(DYNPASCAL_LIBRARY) $(MEDIA_LIBRARY) $(VIDEO_LIBRARY) $(WASM_LIBRARY) $(USER_PROGRAMS) $(SYSTEM_FONTS_STAMP) \
 	$(OUTLINE_FONTS_STAMP) $(ICONS_STAMP) $(APP_FOLDERS)
 
 # The compiler and the runtime library's flags: when they change (a new
@@ -475,6 +479,17 @@ $(LOGGING_LIBRARY): $(CRYPTO_LIBRARY) $(JSON_LIBRARY) $(wildcard userland/lib/lo
 		userland/lib/logging/Logging.Contents.pas
 	$(LD) -shared $(USER_LIBRARY_LINK_FLAGS) -soname liblogging.so -o $@ \
 		$(LOGGING_LIBRARY_OBJECTS)/*.o -L$(USER_LIBRARY_OUTPUT) -ljson -lcryptography -lsystem
+
+# libwireless: Wi-Fi security (userland/lib/wireless, units Wpa.*): RSN
+# keys and EAPOL-Key frames, the 4-way and group handshakes, SAE and OWE,
+# for the wireless service and the simulated access points.
+$(WIRELESS_LIBRARY): $(CRYPTO_LIBRARY) $(wildcard userland/lib/wireless/*.pas)
+	@rm -rf $(WIRELESS_LIBRARY_OBJECTS)
+	@mkdir -p $(WIRELESS_LIBRARY_OBJECTS)
+	$(TARGET_FPC) $(USER_FLAGS) -Fu$(RTL_USER_DIRECTORY) -Fu$(SYSTEM_LIBRARY_OBJECTS) -Fu$(CRYPTO_LIBRARY_OBJECTS) \
+		-Fuuserland/lib/wireless -FU$(WIRELESS_LIBRARY_OBJECTS) userland/lib/wireless/Wpa.Contents.pas
+	$(LD) -shared $(USER_LIBRARY_LINK_FLAGS) -soname libwireless.so -o $@ \
+		$(WIRELESS_LIBRARY_OBJECTS)/*.o -L$(USER_LIBRARY_OUTPUT) -lcryptography -lsystem
 
 # libjson: JSON read strictly or with the JSONC options, into a document
 # model, pulled token by token or pushed in pieces; the streaming writer;
