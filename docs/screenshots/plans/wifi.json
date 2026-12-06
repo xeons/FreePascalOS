@@ -13,6 +13,6 @@
  ["sleep", 1],
  ["sh", "controlpanel network > /tmp/controlpanel.out 2>&1 &"],
  ["sleep", 6],
- ["click", 737, 285],
+ ["click", 671, 237],
  ["sleep", 3],
  ["shot", "wifi-control-panel"]]
