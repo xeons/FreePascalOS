@@ -65,7 +65,10 @@ uses
   Crypto.MlKemPolynomials,
   Crypto.MlKem,
   Crypto.MlKemRandom,
-  Crypto.P256;
+  Crypto.P256,
+  Crypto.Pbkdf2,
+  Crypto.AesKeyWrap,
+  Crypto.AesCmac;
 
 implementation
 
