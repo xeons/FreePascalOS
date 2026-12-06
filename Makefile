@@ -257,11 +257,13 @@ KERNEL_UNIT_DIRECTORIES := \
 	kernel/io \
 	kernel/power \
 	kernel/network \
+	kernel/wireless \
 	kernel/drivers/storage \
 	kernel/drivers/virtio \
 	kernel/drivers/usb \
 	kernel/drivers/sound \
 	kernel/drivers/network \
+	kernel/drivers/network/wireless \
 	kernel/drivers/input \
 	kernel/drivers/serial \
 	kernel/drivers/devices \
@@ -674,7 +676,7 @@ $(TEST_DISK): scripts/make-test-disk.sh scripts/exfat-tool.py
 
 test-disk: $(TEST_DISK)
 
-test: unicode-test runtime-text-test c-abi-check c-abi-layout-test c-header-example-test call-frame-info-test native-fpc-test fpc-packages-test aml-test region-tree-test mapped-file-test frame-run-test mount-test file-system-image-test scheduler-policy-test responsiveness-policy-test clock-page-test aslr-test acpi-device-test acpi-power-test sntp-test device-tree-test gem-descriptor-test serial-port-test hdmi-audio-test usb-descriptor-test nvme-queue-test acpi-table-test virtio-used-ring-test graphics-logic-test intel-gpu-test tcp-test pi5-eeprom-test drawing-test font-test text-test chart-test settings-test logging-test files-test browser-test controls-test date-controls-test system-panels-test shell-test apps-test paint-test crypto-test tls-test wget-test http-test ipv6-test network-protocol-test image-test compression-test archive-test decompression-test media-test video-test ssh-test netstat-test av1-test amdgpu-logic-test \
+test: unicode-test runtime-text-test c-abi-check c-abi-layout-test c-header-example-test call-frame-info-test native-fpc-test fpc-packages-test aml-test region-tree-test mapped-file-test frame-run-test mount-test file-system-image-test scheduler-policy-test responsiveness-policy-test clock-page-test aslr-test acpi-device-test acpi-power-test sntp-test device-tree-test gem-descriptor-test serial-port-test hdmi-audio-test usb-descriptor-test nvme-queue-test acpi-table-test virtio-used-ring-test graphics-logic-test intel-gpu-test tcp-test pi5-eeprom-test drawing-test font-test text-test chart-test settings-test logging-test files-test browser-test controls-test date-controls-test system-panels-test shell-test apps-test paint-test crypto-test tls-test wget-test http-test ipv6-test network-protocol-test image-test compression-test archive-test decompression-test media-test video-test ssh-test netstat-test av1-test amdgpu-logic-test wireless-test \
 		quic-test css-test json-test wasm-test svg-test xml-test web-test javascript-test web-layout-test web-load-test web-script-test web-ipc-test navigation-controls-test imaging-controls-test icon-test cache-policy-test ports-test pkg-test hpet-test clang-driver-test esp $(TEST_DISK) \
 		$(SYSTEM_DISK)
 	scripts/test-qemu.sh $(ARCH) $(ESP_DIRECTORY) $(TEST_DISK) $(SYSTEM_DISK)
@@ -2029,6 +2031,37 @@ tls-test: $(TLS_TEST)
 	@tools/TlsTest/run-interop.sh $(TLS_TEST) $(TLS_FIXTURES) > build/tools/tls-interop.out 2>&1 || \
 		{ grep FAIL build/tools/tls-interop.out; echo "TLS INTEROP TEST FAILED (build/tools/tls-interop.out)"; exit 1; }
 	@tail -n 1 build/tools/tls-interop.out
+
+# The wireless stack's pure logic (docs/Architecture.md, "Wireless"):
+# libcryptography's PBKDF2, AES key wrap and AES-CMAC, libwireless's
+# keys, EAPOL-Key frames, 4-way handshakes, SAE (IEEE 802.11-2020 J.10)
+# and OWE, the kernel's 802.11 units (channels, elements, frames, the BSS
+# table, the regulatory table) and the Intel driver's firmware files
+# (linux-firmware's, when they are in ~/Downloads/sources/linux-firmware
+# or the folder LINUX_FIRMWARE names).
+WIRELESS_TEST := build/tools/WirelessTest
+WIRELESS_TEST_SOURCES := $(wildcard tools/WirelessTest/*.pas) tools/CryptoTest/TestChecks.pas \
+	tools/TlsTest/Crypto.Random.pas $(wildcard userland/lib/wireless/*.pas) $(wildcard kernel/wireless/*.pas) \
+	kernel/wireless/Wireless.RegulatoryRules.inc $(wildcard kernel/drivers/network/wireless/IntelWireless.*.pas) \
+	$(filter-out %/Crypto.Random.pas,$(wildcard userland/lib/cryptography/*.pas))
+
+$(WIRELESS_TEST): $(WIRELESS_TEST_SOURCES)
+	@mkdir -p build/tools/wireless-test-units
+	fpc -Mobjfpc -O2 -vew -Futools/WirelessTest -Futools/TlsTest -Futools/CryptoTest -Fuuserland/lib/cryptography \
+		-Fuuserland/lib/wireless -Fukernel/wireless -Fikernel/wireless -Fukernel/drivers/network/wireless -Fushared \
+		-Fishared -FUbuild/tools/wireless-test-units -o$@ tools/WirelessTest/WirelessTest.pas
+
+.PHONY: wireless-test
+wireless-test: $(WIRELESS_TEST)
+	@$(WIRELESS_TEST) "$(LINUX_FIRMWARE)" > build/tools/wireless-test.out || \
+		{ grep FAIL build/tools/wireless-test.out; echo "WIRELESS TEST FAILED (build/tools/wireless-test.out)"; exit 1; }
+	@tail -n 1 build/tools/wireless-test.out
+
+# Regenerates kernel/wireless/Wireless.RegulatoryRules.inc from
+# wireless-regdb's db.txt (~/Downloads/sources/wireless-regdb).
+.PHONY: regulatory-table
+regulatory-table:
+	scripts/make-regulatory-table.py
 
 # libssh builds for the host too (with TlsTest's Crypto.Random) and is
 # checked there against known answers that Python and OpenSSL work out
