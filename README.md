@@ -39,6 +39,8 @@ taken by `scripts/take-screenshots.py` from the plans in
 | The task manager's Performance tab: a graph per processor, grouped by package and core, and the processor's summary | The task manager's scheduling columns (priority class, QoS, policy, affinity, group, processor, switches) and a process's threads |
 | ![The Control Panel's Power page](docs/screenshots/control-panel-power.png) | ![The Lazarus IDE](docs/screenshots/lazarus.png) |
 | The Control Panel's Power page: the power profile, the battery, how the processors' clocks are driven | The Lazarus IDE (the port of Lazarus 4.8 on the system's own LCL widget set): the lclpaint sample's form in the designer, its source in SynEdit and the object inspector |
+| ![The Wi-Fi pop-up](docs/screenshots/wifi-popup.png) | ![The Control Panel's Wi-Fi tab](docs/screenshots/wifi-control-panel.png) |
+| The taskbar's Wi-Fi pop-up on the simulated radio (simradio, wifisim's access points): the networks with signal, security and band, the joined one first | The Control Panel's Network page, Wi-Fi tab: the networks found and the connection (WPA3 over SAE, an address by DHCP) |
 
 The gears, the cube, Doom and the C programs need the C toolchain (`make
 c-toolchain`); without it `make system-disk` leaves those ports out.

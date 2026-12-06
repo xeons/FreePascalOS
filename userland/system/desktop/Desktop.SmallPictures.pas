@@ -48,6 +48,9 @@ procedure DrawTaskWindowMark(const Canvas: TCanvas; const Box: TRectangle);
 { Picture: NotificationPicture* (Windowing.Protocol); an unknown one is
   drawn as information. }
 procedure DrawNotificationPicture(const Canvas: TCanvas; Picture: LongWord; const Box: TRectangle);
+{ The Wi-Fi fan with Bars (0-4) lit, in Lit and Unlit (on a selected
+  row: white and a pale tint). }
+procedure DrawWirelessSignal(const Canvas: TCanvas; Bars: Integer; const Box: TRectangle; Lit, Unlit: TColor);
 
 implementation
 
@@ -254,6 +257,11 @@ begin
   else
     DrawWirelessFan(Canvas, Grid, Picture - NotificationPictureWirelessSignal0, WaveColor, AbsentScreenColor);
   end;
+end;
+
+procedure DrawWirelessSignal(const Canvas: TCanvas; Bars: Integer; const Box: TRectangle; Lit, Unlit: TColor);
+begin
+  DrawWirelessFan(Canvas, GridFor(Box), Bars, Lit, Unlit);
 end;
 
 { The theme's icon of a notification picture. }

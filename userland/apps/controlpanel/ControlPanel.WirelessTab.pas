@@ -89,10 +89,8 @@ const
   TabMargin = 8;
 
 function Bars(SignalDbm: LongInt): string;
-const
-  Shapes: array[0..4] of string = ('____', '▂___', '▂▄__', '▂▄▆_', '▂▄▆█');
 begin
-  Result := Shapes[SignalBars(SignalDbm)] + Format(' %d%%', [SignalPercent(SignalDbm)]);
+  Result := Format('%d%%', [SignalPercent(SignalDbm)]);
 end;
 
 constructor TWirelessTab.Create(Tab: TControl; Window: TControlWindow; Width: LongInt);
@@ -108,47 +106,47 @@ begin
     FAdapter := Adapters[0].Index;
   FRadio := TCheckBox.Create(Tab);
   FRadio.Text := 'Wi-&Fi on';
-  FRadio.SetBounds(TabMargin, 6, 140, 20);
+  FRadio.SetBounds(TabMargin, 4, 140, 20);
   FRadio.Checked := (Length(Adapters) > 0) and ((Adapters[0].Flags and WirelessAdapterRadioOn) <> 0);
   FRadio.Enabled := FAdapter >= 0;
   FRadio.OnClick := @RadioClicked;
   FScan := TButton.Create(Tab);
   FScan.Text := 'S&can';
-  FScan.SetBounds(Width - TabMargin - 80, 4, 80, 24);
+  FScan.SetBounds(Width - TabMargin - 80, 2, 80, 22);
   FScan.OnClick := @ScanClicked;
   FScan.Enabled := FAdapter >= 0;
   FList := TListView.Create(Tab);
-  FList.SetBounds(TabMargin, 32, Width - 2 * TabMargin, 88);
+  FList.SetBounds(TabMargin, 28, Width - 2 * TabMargin, 78);
   FList.AddColumn('Network', 128);
-  FList.AddColumn('Signal', 76);
-  FList.AddColumn('Security', 120);
-  FList.AddColumn('Band', 80);
+  FList.AddColumn('Signal', 50);
+  FList.AddColumn('Security', 132);
+  FList.AddColumn('Band', 84);
   FList.OnChange := @NetworkChosen;
   Caption := TLabel.Create(Tab);
   Caption.Text := '&Password:';
-  Caption.SetBounds(TabMargin, 130, 66, 18);
+  Caption.SetBounds(TabMargin, 115, 66, 18);
   FPassword := TEditBox.Create(Tab);
   FPassword.HidesText := True;
   FPassword.MaximumLength := 63;
-  FPassword.SetBounds(TabMargin + 68, 127, 120, 22);
+  FPassword.SetBounds(TabMargin + 68, 112, 112, 22);
   FAutomatic := TCheckBox.Create(Tab);
-  FAutomatic.Text := '&Automatically';
+  FAutomatic.Text := 'A&uto';
   FAutomatic.Checked := True;
-  FAutomatic.SetBounds(TabMargin + 194, 128, 104, 20);
+  FAutomatic.SetBounds(TabMargin + 186, 113, 60, 20);
   FConnect := TButton.Create(Tab);
   FConnect.Text := 'C&onnect';
-  FConnect.SetBounds(Width - TabMargin - 2 * 74 - 4, 126, 74, 24);
+  FConnect.SetBounds(Width - TabMargin - 2 * 78 - 4, 111, 78, 24);
   FConnect.OnClick := @ConnectClicked;
   FForget := TButton.Create(Tab);
   FForget.Text := 'For&get';
-  FForget.SetBounds(Width - TabMargin - 74, 126, 74, 24);
+  FForget.SetBounds(Width - TabMargin - 78, 111, 78, 24);
   FForget.OnClick := @ForgetClicked;
   FStatusLine := TLabel.Create(Tab);
   FStatusLine.ShowsMnemonic := False;
-  FStatusLine.SetBounds(TabMargin, 156, Width - 2 * TabMargin, 18);
+  FStatusLine.SetBounds(TabMargin, 140, Width - 2 * TabMargin, 18);
   FDetailLine := TLabel.Create(Tab);
   FDetailLine.ShowsMnemonic := False;
-  FDetailLine.SetBounds(TabMargin, 174, Width - 2 * TabMargin, 18);
+  FDetailLine.SetBounds(TabMargin, 157, Width - 2 * TabMargin, 18);
   FShownState := $FFFF;
   if FAdapter < 0 then
     FStatusLine.Text := 'This machine has no Wi-Fi adapter.'
@@ -273,9 +271,9 @@ begin
         Address := AddressOf('wlan0');
         FStatusLine.Text := Format('Connected to %s (%s), %s', [StatusSsid(Status), BssidText(Status.Bssid),
           KeyManagementName(Status.KeyManagement) + '/' + CipherName(Status.PairwiseCipher)]);
-        FDetailLine.Text := Format('%s channel %d, %d MHz, %s, %s, signal %d dBm%s', [BandName(Status.Band),
-          Status.Channel, Status.ChannelWidth, StandardName(Status.Standard), RateText(Status.TransmitRate),
-          Status.SignalDbm, BoolToStr(Address <> '', ', ' + Address, '')]);
+        FDetailLine.Text := Format('%s ch. %d (%d MHz), %s, %d dBm%s', [BandName(Status.Band),
+          Status.Channel, Status.ChannelWidth, RateText(Status.TransmitRate), Status.SignalDbm,
+          BoolToStr(Address <> '', ', ' + Address, '')]);
       end;
     WirelessStateRadioOff:
       begin

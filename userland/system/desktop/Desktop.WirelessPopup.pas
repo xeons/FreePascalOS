@@ -148,14 +148,18 @@ begin
     FillRectangle(Canvas, MakeRectangle(0, 0, Width, RectangleHeight(PixelBounds)), Theme.Selection);
     TextColor := Theme.SelectionText;
   end;
-  DrawNotificationPicture(Canvas, NotificationPictureWirelessSignal0 + LongWord(SignalBars(FNetwork.SignalDbm)),
-    MakeRectangle(Scaled(4), Scaled(6), Scaled(PictureSize), Scaled(PictureSize)));
+  if FChosen then
+    DrawWirelessSignal(Canvas, SignalBars(FNetwork.SignalDbm), MakeRectangle(Scaled(4), Scaled(6), Scaled(PictureSize),
+      Scaled(PictureSize)), ColorWhite, $FF9DB9E0)
+  else
+    DrawNotificationPicture(Canvas, NotificationPictureWirelessSignal0 + LongWord(SignalBars(FNetwork.SignalDbm)),
+      MakeRectangle(Scaled(4), Scaled(6), Scaled(PictureSize), Scaled(PictureSize)));
   Heading := NetworkSsid(FNetwork);
   if Heading = '' then
     Heading := 'Hidden network';
   Detail := SecurityText(FNetwork);
   if FConnected then
-    Detail := 'Connected, ' + LowerCase(Copy(Detail, 1, 1)) + Copy(Detail, 2, MaxInt);
+    Detail := 'Connected, ' + StringReplace(Detail, 'Secured, ', '', []);
   DrawTextInBox(Canvas, ControlBoldFace, Heading, MakeRectangle(Scaled(TextLeft), Scaled(3), Width - Scaled(TextLeft),
     Scaled(LineHeight)), AlignTextLeft, TextColor);
   DrawTextInBox(Canvas, ControlFace, Detail, MakeRectangle(Scaled(TextLeft), Scaled(3 + LineHeight),
@@ -201,6 +205,7 @@ begin
   begin
     FConnect.Enabled := False;
     FPassword.Enabled := False;
+    FPassword.Visible := False;
     Exit;
   end;
   Connected := FRows[Index].FConnected;
@@ -210,10 +215,8 @@ begin
   else
     FConnect.Text := '&Connect';
   FPassword.Enabled := not Connected and NeedsPassword(FRows[Index].FNetwork);
-  if FPassword.Enabled then
-    FPassword.Placeholder := 'Password'
-  else
-    FPassword.Placeholder := '';
+  FPassword.Visible := FPassword.Enabled;
+  FPassword.Placeholder := 'Password';
   FMessage.Text := '';
   Say('wireless-chosen ' + NetworkSsid(FRows[Index].FNetwork));
 end;
