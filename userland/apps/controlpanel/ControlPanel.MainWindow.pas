@@ -509,12 +509,31 @@ var
   Left: LongInt;
   Top: LongInt;
   FrameTop: LongInt;
+  Width: LongInt;
+  Height: LongInt;
 begin
   if not DescribeWorkArea(0, AreaLeft, AreaTop, AreaWidth, AreaHeight) then
     Exit;
+  FrameTop := Theme.TitleHeight + Theme.BorderWidth;
+  { Larger than the work area now (a higher scale): as large as fits,
+    though never below the least the pages need. }
+  if WindowState = WindowStateNormal then
+  begin
+    Width := ClientWidth;
+    Height := ClientHeight;
+    if Width > AreaWidth - 2 * Theme.BorderWidth then
+      Width := AreaWidth - 2 * Theme.BorderWidth;
+    if Height > AreaHeight - FrameTop - Theme.BorderWidth then
+      Height := AreaHeight - FrameTop - Theme.BorderWidth;
+    if Width < LeastWidth then
+      Width := LeastWidth;
+    if Height < LeastHeight then
+      Height := LeastHeight;
+    if (Width <> ClientWidth) or (Height <> ClientHeight) then
+      SetClientSize(Width, Height);
+  end;
   Left := ScreenLeft;
   Top := ScreenTop;
-  FrameTop := Theme.TitleHeight + Theme.BorderWidth;
   if Left + ClientWidth + Theme.BorderWidth > AreaLeft + AreaWidth then
     Left := AreaLeft + AreaWidth - ClientWidth - Theme.BorderWidth;
   if Left - Theme.BorderWidth < AreaLeft then
