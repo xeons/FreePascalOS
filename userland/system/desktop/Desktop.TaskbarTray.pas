@@ -44,6 +44,7 @@ uses
   Desktop.NotificationArea,
   Desktop.VolumeIndicator,
   Desktop.NetworkIndicator,
+  Desktop.WirelessIndicator,
   Desktop.Balloons;
 
 type
@@ -55,6 +56,7 @@ type
     FArea: TNotificationArea;
     FVolumeIndicator: TVolumeIndicator;
     FNetworkIndicator: TNetworkIndicator;
+    FWirelessIndicator: TWirelessIndicator;
     FBalloons: TBalloons;
     FExtraClocks: TStringArray;
     FOnLayoutChanged: TTrayEvent;
@@ -101,6 +103,7 @@ uses
   Desktop.NotificationIconsDialog,
   Desktop.VolumePopup,
   Desktop.NetworkPopup,
+  Desktop.WirelessPopup,
   Desktop.Report;
 
 constructor TTaskbarTray.Create(Owner: TControlWindow; Parent: TControl);
@@ -116,6 +119,8 @@ begin
   FVolumeIndicator.Refresh;
   FNetworkIndicator := TNetworkIndicator.Create;
   FNetworkIndicator.Refresh;
+  FWirelessIndicator := TWirelessIndicator.Create;
+  FWirelessIndicator.Refresh;
 end;
 
 destructor TTaskbarTray.Destroy;
@@ -123,6 +128,7 @@ begin
   FBalloons.Free;
   FVolumeIndicator.Free;
   FNetworkIndicator.Free;
+  FWirelessIndicator.Free;
   inherited Destroy;
 end;
 
@@ -147,6 +153,7 @@ procedure TTaskbarTray.Tick;
 begin
   FVolumeIndicator.Refresh;
   FNetworkIndicator.Refresh;
+  FWirelessIndicator.Refresh;
 end;
 
 procedure TTaskbarTray.SetClock(const TimeText: string);
@@ -201,6 +208,8 @@ begin
     TVolumePopup.CreateVolumePopup(FOwner, X, Y).Open
   else if (Button = ButtonLeft) and IsNetworkPicture(Picture) then
     TNetworkPopup.CreateNetworkPopup(FOwner, X, Y).Open
+  else if (Button = ButtonLeft) and IsWirelessPicture(Picture) then
+    TWirelessPopup.CreateWirelessPopup(FOwner, X, Y).Open
   else
   begin
     { Another program's icon: the program hears of the click. }

@@ -1,0 +1,270 @@
+{
+  FreePascalOS
+  Copyright (C) 2026 Brandon Scott
+
+  This program is free software: you can redistribute it and/or modify
+  it under the terms of the GNU General Public License as published by
+  the Free Software Foundation, either version 3 of the License, or
+  (at your option) any later version.
+
+  This program is distributed in the hope that it will be useful,
+  but WITHOUT ANY WARRANTY; without even the implied warranty of
+  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+  GNU General Public License for more details.
+
+  You should have received a copy of the GNU General Public License
+  along with this program.  If not, see <https://www.gnu.org/licenses/>.
+}
+
+{
+  The interface between the 802.11 layer and the drivers of wireless
+  adapters (the Intel AX210 family, the simulated radio). A driver
+  describes what its hardware can do (TWirelessCapabilities), gives the
+  routines below to RegisterWirelessAdapter (Wireless.Devices), and calls
+  back when frames arrive, a scan ends, the radio switch moves or the
+  connection is lost.
+
+  Levels: every routine but TransmitData is called at passive level with
+  the wireless lock held, and may wait (a firmware command). TransmitData
+  is called from the network stack's transmit path, at dispatch level or
+  below, and must not wait. The driver's callbacks may be made at
+  dispatch level or below and never take the wireless lock.
+
+  What the layer leaves to the hardware: frames are handed over as plain
+  802.11 frames (header and body, no FCS); the driver protects them with
+  the keys SetKey installed (CCMP, GCMP, BIP) and gives received frames
+  back decrypted, saying so in TWirelessReceiveInfo.
+}
+unit Wireless.Adapters;
+
+{$mode objfpc}
+
+interface
+
+uses
+  Wireless.Definitions;
+
+const
+  MaximumBandChannels = 64;
+  MaximumScanChannels = 96;
+  MaximumScanSsids = 4;
+  MaximumScanNeighbors = 16;
+  MaximumProbeElementBytes = 256;
+
+  { TWirelessBand.ChannelFlags (from the NVM). }
+  BandChannelPassive = $01;
+  BandChannelDfs = $02;
+  BandChannelIndoorOnly = $04;
+  BandChannelNo40 = $08;
+  BandChannelNo80 = $10;
+  BandChannelNo160 = $20;
+
+  { TWirelessCapabilities.Flags: the WirelessAdapter* flags of the ABI
+    (Abi.Wireless.inc), repeated here so the drivers need not use it. }
+  CapabilityHighThroughput = $0100;
+  CapabilityVeryHighThroughput = $0200;
+  CapabilityHighEfficiency = $0400;
+  CapabilityProtectedManagement = $0800;
+  CapabilitySae = $1000;
+  CapabilitySimulated = $0004;
+  { The firmware scans 6 GHz itself from the neighbours given. }
+  Capability6GhzDiscovery = $10000;
+  { The hardware may scan while associated. }
+  CapabilityScanWhileAssociated = $20000;
+  { The driver watches the beacons (the firmware filters them) and calls
+    WirelessConnectionLost; the layer does not time them itself. }
+  CapabilityReportsBeaconLoss = $40000;
+
+  { TWirelessReceiveInfo.Flags. }
+  ReceiveDecrypted = $01;
+  { The 8-byte CCMP/GCMP header is still after the 802.11 header. }
+  ReceiveSecurityHeaderPresent = $02;
+  { The MIC is still at the end (8 or 16 bytes, MicBytes). }
+  ReceiveMicPresent = $04;
+  { The hardware found the frame could not be decrypted (no key, a bad
+    MIC, a replay). }
+  ReceiveDecryptFailed = $08;
+  { A frame we sent, looped back by the simulator: ignore. }
+  ReceiveFromScan = $10;
+
+  { TransmitData flags. }
+  TransmitEapol = $01;
+  { Send without protection even if a pairwise key is installed (the
+    first EAPOL frames). }
+  TransmitNoEncryption = $02;
+
+type
+  TWirelessBand = record
+    ChannelCount: Integer;
+    { MHz. }
+    Frequencies: array[0..MaximumBandChannels - 1] of Word;
+    ChannelFlags: array[0..MaximumBandChannels - 1] of Byte;
+    { Legacy rates in units of 500 kbit/s. }
+    RateCount: Integer;
+    Rates: array[0..11] of Byte;
+  end;
+
+  TWirelessCapabilities = record
+    Flags: LongWord;
+    { Indexed by band: 0 = 2.4 GHz, 1 = 5 GHz, 2 = 6 GHz. }
+    Bands: array[0..2] of TWirelessBand;
+    { The capability elements, whole (identifier and length first). }
+    HtCapabilitiesLength: Integer;
+    HtCapabilities: array[0..27] of Byte;
+    VhtCapabilitiesLength: Integer;
+    VhtCapabilities: array[0..13] of Byte;
+    HeCapabilitiesLength: Integer;
+    HeCapabilities: array[0..63] of Byte;
+    He6GhzCapabilitiesLength: Integer;
+    He6GhzCapabilities: array[0..4] of Byte;
+    { A bit per cipher suite number the hardware does. }
+    Ciphers: LongWord;
+    MaximumScanSsids: Integer;
+    FirmwareVersion: array[0..31] of Char;
+  end;
+  PWirelessCapabilities = ^TWirelessCapabilities;
+
+  TWirelessScanNeighbor = record
+    Frequency: Word;
+    HasBssid: Boolean;
+    Bssid: TWirelessAddress;
+    HasShortSsid: Boolean;
+    ShortSsid: LongWord;
+  end;
+
+  TWirelessScanRequest = record
+    ChannelCount: Integer;
+    Frequencies: array[0..MaximumScanChannels - 1] of Word;
+    { True: only listen on that channel. }
+    Passive: array[0..MaximumScanChannels - 1] of Boolean;
+    SsidCount: Integer;
+    SsidLengths: array[0..MaximumScanSsids - 1] of Integer;
+    Ssids: array[0..MaximumScanSsids - 1, 0..31] of Char;
+    { What probe requests carry after the SSID and rates (HT, VHT, HE
+      capabilities, extended capabilities). }
+    ProbeElementsLength: Integer;
+    ProbeElements: array[0..MaximumProbeElementBytes - 1] of Byte;
+    { 6 GHz access points learnt from reduced neighbour reports, for
+      firmware that probes them directly. }
+    NeighborCount: Integer;
+    Neighbors: array[0..MaximumScanNeighbors - 1] of TWirelessScanNeighbor;
+    { Milliseconds on each active and passive channel (0: the driver's
+      choice). }
+    ActiveDwell: Word;
+    PassiveDwell: Word;
+    Associated: Boolean;
+  end;
+  PWirelessScanRequest = ^TWirelessScanRequest;
+
+  { What the driver needs to talk to an access point before
+    authenticating: its channel and timing. }
+  TWirelessJoin = record
+    Bssid: TWirelessAddress;
+    Frequency: LongWord;
+    Band: LongWord;
+    { 20 until association widens it. }
+    ChannelWidth: LongWord;
+    CenterFrequency: LongWord;
+    BeaconInterval: Word;
+    Capability: Word;
+    DtimPeriod: Byte;
+    { A bit per legacy rate the access point marks basic, in the order
+      of the band's rates. }
+    BasicRates: LongWord;
+    SupportedRates: LongWord;
+  end;
+  PWirelessJoin = ^TWirelessJoin;
+
+  { What the association settled (after the response). }
+  TWirelessAssociation = record
+    Bssid: TWirelessAddress;
+    AssociationId: Word;
+    Capability: Word;
+    Frequency: LongWord;
+    Band: LongWord;
+    ChannelWidth: LongWord;
+    { The centre of the whole channel (MHz). }
+    CenterFrequency: LongWord;
+    BeaconInterval: Word;
+    DtimPeriod: Byte;
+    UseQos: Boolean;
+    UseHt: Boolean;
+    UseVht: Boolean;
+    UseHe: Boolean;
+    UseManagementProtection: Boolean;
+    { The access point's elements (from its beacon or probe response)
+      and the association response's, for what the driver programs
+      from them (HE parameters, MU EDCA, BSS colour). }
+    BssElements: PByte;
+    BssElementsLength: Integer;
+    ResponseElements: PByte;
+    ResponseElementsLength: Integer;
+    BasicRates: LongWord;
+    SupportedRates: LongWord;
+  end;
+  PWirelessAssociation = ^TWirelessAssociation;
+
+  TWirelessKey = record
+    { 1 pairwise, 2 group, 3 management group (the ABI's kinds). }
+    Kind: LongWord;
+    KeyIndex: LongWord;
+    Cipher: LongWord;
+    KeyLength: LongWord;
+    Flags: LongWord;
+    Address: TWirelessAddress;
+    ReceiveSequence: array[0..5] of Byte;
+    Key: array[0..31] of Byte;
+  end;
+  PWirelessKey = ^TWirelessKey;
+
+  TWirelessReceiveInfo = record
+    Frequency: LongWord;
+    SignalDbm: LongInt;
+    Flags: LongWord;
+    MicBytes: LongWord;
+    { The rate it came at, in units of 100 kbit/s (0: unknown). }
+    Rate: LongWord;
+  end;
+
+  TWirelessLinkInfo = record
+    SignalDbm: LongInt;
+    TransmitRate: LongWord;
+    ReceiveRate: LongWord;
+  end;
+
+  TWirelessDriverRoutines = record
+    StartScan: function(Context: Pointer; const Request: TWirelessScanRequest): Boolean;
+    StopScan: procedure(Context: Pointer);
+    Join: function(Context: Pointer; const Join: TWirelessJoin): Boolean;
+    Leave: procedure(Context: Pointer);
+    Associated: function(Context: Pointer; const Association: TWirelessAssociation): Boolean;
+    PortAuthorized: procedure(Context: Pointer; Authorized: Boolean);
+    TransmitManagement: function(Context: Pointer; Frame: PByte; Length: Integer): Boolean;
+    { Dispatch level or below; must not wait. False: no room (the driver
+      calls WirelessTransmitReady later). }
+    TransmitData: function(Context: Pointer; Frame: PByte; Length: Integer; Flags: LongWord): Boolean;
+    SetKey: function(Context: Pointer; const Key: TWirelessKey): Boolean;
+    RemoveKeys: procedure(Context: Pointer);
+    SetRadio: function(Context: Pointer; Enabled: Boolean): Boolean;
+    SetPowerSave: procedure(Context: Pointer; Enabled: Boolean);
+    { nil, or the link's signal and rates now. }
+    GetLinkInfo: procedure(Context: Pointer; out Info: TWirelessLinkInfo);
+  end;
+
+{ The index of a band (0, 1, 2) for Band24Gigahertz etc.; -1 for none. }
+function BandIndex(Band: LongWord): Integer;
+
+implementation
+
+function BandIndex(Band: LongWord): Integer;
+begin
+  case Band of
+    Band24Gigahertz: Result := 0;
+    Band5Gigahertz: Result := 1;
+    Band6Gigahertz: Result := 2;
+  else
+    Result := -1;
+  end;
+end;
+
+end.

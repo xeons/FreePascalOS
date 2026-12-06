@@ -1437,8 +1437,19 @@ const
     Root only; ErrorInvalidArgument if Minimum is above Maximum. Kept
     until the next boot. }
   CallSetPerformanceLimits = 318;
+  { (Operation, AdapterIndex, Address, Length, Argument): a request to
+    the wireless (802.11) layer, Wireless* in Abi.Wireless.inc: the
+    adapters, their status, the networks found and the regulatory rules
+    for anyone; joining, keys, the radio and the simulator for root. }
+  CallWirelessRequest = 319;
+  { (AdapterIndex, BufferAddress, Capacity, TimeoutMilliseconds): takes
+    the adapter's next event (a TAbiWirelessEvent, copied up to Capacity
+    bytes; AdapterIndex WirelessSimulatorQueue for the simulator's),
+    waiting at most TimeoutMilliseconds; returns the bytes copied.
+    ErrorTimedOut when none came. Root only. }
+  CallReadWirelessEvent = 320;
 
-  CallCount = 319;
+  CallCount = 321;
 
   { CallSetProcessThreadQos, CallSetProcessThreadScheduling: every
     thread of the process. }
@@ -3796,3 +3807,4 @@ const
 {$include Abi.EventDescriptors.inc}
 {$include Abi.SerialPorts.inc}
 {$include Abi.HardwareData.inc}
+{$include Abi.Wireless.inc}

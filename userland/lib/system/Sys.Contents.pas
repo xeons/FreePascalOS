@@ -115,7 +115,9 @@ uses
   Sys.NetworkInterfaces,
   Sys.AddressText,
   Sys.InterfaceText,
-  Sys.HostLookup;
+  Sys.HostLookup,
+  Sys.Wireless,
+  Sys.WirelessService;
 
 implementation
 

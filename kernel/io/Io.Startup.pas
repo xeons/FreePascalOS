@@ -104,6 +104,9 @@ uses
   Drivers.Rtl8139,
   Drivers.Rtl8168,
   Drivers.Rtl8125,
+  Wireless.Thread,
+  Drivers.IntelWireless,
+  Drivers.SimulatedRadio,
   Drivers.Genet,
   Drivers.CadenceGem,
   Io.Firmware,
@@ -275,6 +278,12 @@ begin
   { The Raspberry Pi 5's Ethernet, in RP1 (a device tree platform
     device once Drivers.Rp1 described it). }
   InitializeCadenceGemAdapters;
+  { Wireless adapters (wlan0, wlan1, ...): the 802.11 layer's thread
+    first, then the Intel AX210-family cards and, with the simradio
+    option, the simulated radio. }
+  StartWirelessLayer;
+  InitializeIntelWirelessAdapters;
+  InitializeSimulatedRadio;
   RegisterUsbStorageDriver;
   RegisterUsbHidDriver;
   RegisterUsbAudioDriver;

@@ -922,6 +922,13 @@ const
     MaximumNotificationPictureSide across; Handle: a section), and the
     shell asks for it (RequestDescribeNotificationIcon). }
   NotificationPictureCustom = 10;
+  { Wi-Fi (drawn by the shell; a click opens its list of networks): the
+    radio off (the fan crossed out), joining (a grey fan with dots of
+    waiting), and connected with 0 to 4 bars of signal (Signal0 + bars). }
+  NotificationPictureWirelessOff = 11;
+  NotificationPictureWirelessConnecting = 12;
+  NotificationPictureWirelessSignal0 = 13;
+  NotificationPictureWirelessSignal4 = 17;
   MaximumNotificationPictureSide = 64;
 
   { --- Pointer shapes ---------------------------------------------------- }

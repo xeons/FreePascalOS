@@ -89,6 +89,10 @@ procedure AddBigNumbers(out Result: TBigNumber; constref First, Second: TBigNumb
 { First must not be smaller than Second. }
 procedure SubtractBigNumbers(out Result: TBigNumber; constref First, Second: TBigNumber);
 
+{ Value mod Modulus (Modulus not zero), for any sizes: bit by bit, for
+  the occasional reduction (a hash output to a field element). }
+procedure ReduceModulo(constref Value, Modulus: TBigNumber; out Remainder: TBigNumber);
+
 { Needs an odd modulus greater than 1, at most 8192 bits. }
 function PrepareMontgomeryModulus(out Modulus: TMontgomeryModulus; constref Value: TBigNumber): Boolean;
 
@@ -220,6 +224,31 @@ begin
     Inc(ByteIndex);
   end;
   Result := True;
+end;
+
+procedure ReduceModulo(constref Value, Modulus: TBigNumber; out Remainder: TBigNumber);
+var
+  Bit: Integer;
+  Doubled: TBigNumber;
+  Reduced: TBigNumber;
+begin
+  SetBigNumberZero(Remainder);
+  for Bit := BigNumberBitLength(Value) - 1 downto 0 do
+  begin
+    AddBigNumbers(Doubled, Remainder, Remainder);
+    if BigNumberBit(Value, Bit) then
+    begin
+      SetBigNumberSmall(Reduced, 1);
+      AddBigNumbers(Remainder, Doubled, Reduced);
+    end
+    else
+      Remainder := Doubled;
+    if CompareBigNumbers(Remainder, Modulus) >= 0 then
+    begin
+      SubtractBigNumbers(Reduced, Remainder, Modulus);
+      Remainder := Reduced;
+    end;
+  end;
 end;
 
 function BigNumberIsZero(constref Number: TBigNumber): Boolean;

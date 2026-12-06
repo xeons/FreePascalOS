@@ -25,6 +25,8 @@
     DNS      the DNS servers from DHCP or these, and the search domain
              (the same for every interface)
     Status   how it is doing now (ControlPanel.NetworkDetails)
+  and a fourth, Wi-Fi (ControlPanel.WirelessTab), for the machine's
+  wireless adapter: its networks, joining them and the connection.
 
   The settings shown are /etc/settings/Network.settings
   (Configuration.NetworkSettings); the state and the counters come from
@@ -56,7 +58,8 @@ uses
   Configuration.NetworkStatus,
   ControlPanel.Pages,
   ControlPanel.NetworkDetails,
-  ControlPanel.Ipv6Tab;
+  ControlPanel.Ipv6Tab,
+  ControlPanel.WirelessTab;
 
 type
   { What is chosen for one interface: the boxes as typed. }
@@ -89,6 +92,7 @@ type
     FSearchDomain: TEditBox;
     FDetails: TNetworkDetails;
     FIpv6Tab: TIpv6Tab;
+    FWirelessTab: TWirelessTab;
     FStatus: TInterfaceStatusList;
     FChoices: array of TInterfaceChoice;
     { The interface whose choice the controls show, -1 for none. }
@@ -225,6 +229,7 @@ begin
   MakeDnsTab(FTabs.AddPage('&DNS'));
   Tab := FTabs.AddPage('&Status');
   FDetails := TNetworkDetails.Create(Tab, TabMargin, 4, PageWidth - 2 * PageMargin - 2 * TabMargin - 6);
+  FWirelessTab := TWirelessTab.Create(FTabs.AddPage('&Wi-Fi'), AWindow, PageWidth - 2 * PageMargin - 6);
 end;
 
 procedure TNetworkPage.MakeAddressTab(Tab: TControl);
@@ -264,6 +269,7 @@ begin
   StopWatching;
   FDetails.Free;
   FIpv6Tab.Free;
+  FWirelessTab.Free;
   inherited Destroy;
 end;
 
@@ -707,6 +713,7 @@ procedure TNetworkPage.Tick;
 begin
   StartWatching;
   RefreshStatus;
+  FWirelessTab.Refresh;
 end;
 
 procedure TNetworkPage.TellPlaces;
@@ -714,7 +721,7 @@ var
   Index: LongInt;
   Tab: TRectangle;
 const
-  TabNames: array[0..3] of string = ('address', 'ipv6', 'dns', 'status');
+  TabNames: array[0..4] of string = ('address', 'ipv6', 'dns', 'status', 'wireless');
 begin
   for Index := 0 to High(FStatus) do
     if Index < FList.RowCount then
@@ -737,6 +744,7 @@ begin
   SayPlace('network-dns-manual', Window, FDnsManual, Scaled(6), Scaled(ChoiceHeight div 2));
   SayControlPlace('network-dns-servers', Window, FDnsServers);
   SayControlPlace('network-search-domain', Window, FSearchDomain);
+  FWirelessTab.TellPlaces;
 end;
 
 end.

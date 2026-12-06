@@ -48,10 +48,14 @@ procedure DrawTaskWindowMark(const Canvas: TCanvas; const Box: TRectangle);
 { Picture: NotificationPicture* (Windowing.Protocol); an unknown one is
   drawn as information. }
 procedure DrawNotificationPicture(const Canvas: TCanvas; Picture: LongWord; const Box: TRectangle);
+{ The Wi-Fi fan with Bars (0-4) lit, in Lit and Unlit (on a selected
+  row: white and a pale tint). }
+procedure DrawWirelessSignal(const Canvas: TCanvas; Bars: Integer; const Box: TRectangle; Lit, Unlit: TColor);
 
 implementation
 
 uses
+  SysUtils,
   Drawing.Rasterizer,
   Windowing.Protocol,
   Controls.PictureGrid,
@@ -203,6 +207,63 @@ begin
   DrawScreens(Canvas, Grid, AbsentScreenColor, AbsentOutlineColor);
 end;
 
+{ The Wi-Fi fan: a dot and three arcs above it, the first Bars of the
+  four parts in Active, the rest in Idle. }
+procedure DrawWirelessFan(const Canvas: TCanvas; const Grid: TPictureGrid; Bars: Integer; Active, Idle: TColor);
+const
+  Segments = 6;
+var
+  Arc, Step: Integer;
+  Radius, Angle, NextAngle: Double;
+  Color: TColor;
+begin
+  if Bars >= 1 then
+    DrawGridDisc(Canvas, Grid, 16, 26, 2.6, Active)
+  else
+    DrawGridDisc(Canvas, Grid, 16, 26, 2.6, Idle);
+  for Arc := 1 to 3 do
+  begin
+    Radius := 6.5 * Arc;
+    if Bars > Arc then
+      Color := Active
+    else
+      Color := Idle;
+    for Step := 0 to Segments - 1 do
+    begin
+      Angle := Pi * (0.25 + 0.5 * Step / Segments);
+      NextAngle := Pi * (0.25 + 0.5 * (Step + 1) / Segments);
+      DrawGridLine(Canvas, Grid, 16 + Radius * Cos(Angle), 27 - Radius * Sin(Angle), 16 + Radius * Cos(NextAngle),
+        27 - Radius * Sin(NextAngle), 2.8, Color);
+    end;
+  end;
+end;
+
+procedure DrawWireless(const Canvas: TCanvas; const Grid: TPictureGrid; Picture: LongWord);
+begin
+  case Picture of
+    NotificationPictureWirelessOff:
+      begin
+        DrawWirelessFan(Canvas, Grid, 0, AbsentScreenColor, AbsentScreenColor);
+        DrawGridLine(Canvas, Grid, 20, 18, 29, 28, 2.6, MutedColor);
+        DrawGridLine(Canvas, Grid, 29, 18, 20, 28, 2.6, MutedColor);
+      end;
+    NotificationPictureWirelessConnecting:
+      begin
+        DrawWirelessFan(Canvas, Grid, 0, AbsentScreenColor, AbsentScreenColor);
+        DrawGridDisc(Canvas, Grid, 22.5, 28, 1.7, ActivityColor);
+        DrawGridDisc(Canvas, Grid, 26.5, 28, 1.7, ActivityColor);
+        DrawGridDisc(Canvas, Grid, 30.3, 28, 1.7, ActivityColor);
+      end;
+  else
+    DrawWirelessFan(Canvas, Grid, Picture - NotificationPictureWirelessSignal0, WaveColor, AbsentScreenColor);
+  end;
+end;
+
+procedure DrawWirelessSignal(const Canvas: TCanvas; Bars: Integer; const Box: TRectangle; Lit, Unlit: TColor);
+begin
+  DrawWirelessFan(Canvas, GridFor(Box), Bars, Lit, Unlit);
+end;
+
 { The theme's icon of a notification picture. }
 function NotificationIconName(Picture: LongWord): string;
 begin
@@ -215,6 +276,10 @@ begin
     NotificationPictureNetworkLimited: Result := 'status-network-limited';
     NotificationPictureNetworkNoLink: Result := 'status-network-no-link';
     NotificationPictureNetworkNone: Result := 'status-network-offline';
+    NotificationPictureWirelessOff: Result := 'status-wireless-off';
+    NotificationPictureWirelessConnecting: Result := 'status-wireless-connecting';
+    NotificationPictureWirelessSignal0 .. NotificationPictureWirelessSignal4:
+      Result := 'status-wireless-signal-' + IntToStr(Picture - NotificationPictureWirelessSignal0);
   else
     Result := 'action-info';
   end;
@@ -244,6 +309,8 @@ begin
       DrawNetworkNoLink(Canvas, Grid);
     NotificationPictureNetworkNone:
       DrawNetworkNone(Canvas, Grid);
+    NotificationPictureWirelessOff .. NotificationPictureWirelessSignal4:
+      DrawWireless(Canvas, Grid, Picture);
   else
     DrawInformation(Canvas, Grid);
   end;

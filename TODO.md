@@ -620,6 +620,37 @@ how the existing pieces fit together.
       segmentation offload, several queues, MSI-X on the 82574L, jumbo frames
 - [ ] Network cards plugged in while the system runs (USB, Thunderbolt)
 
+## Wireless
+
+- [x] The kernel's 802.11 layer (kernel/wireless): adapter interface, wlanN network
+      adapters, data framing (SNAP, A-MSDU), BSS table and choice, open system and
+      SAE carried for the service, (re)association, deauth/disassoc (PMF aware),
+      SA query answers, beacon loss, roaming on signal and beacon loss, scans by NVM
+      and regulatory rules with 6 GHz neighbours, events and system calls 319/320
+- [x] Regulatory rules from wireless-regdb compiled into a table (user's country,
+      access point's, world)
+- [x] libwireless: RSN keys, EAPOL-Key frames, 4-way and group handshakes (station
+      and access point), SAE group 19 (H2E and hunting and pecking), OWE; PBKDF2,
+      AES key wrap and AES-CMAC in libcryptography
+- [x] The wireless service: WPA2-Personal, WPA3-Personal, transition, OWE, open,
+      hidden networks, stored networks (root only) with priority and autoconnect,
+      PMKSA caching for SAE, retries, wrong password detection, Security channel
+- [x] The simulated radio (simradio) and wifisim; scripts/test-wireless.py
+- [x] wifi command; Control Panel Wi-Fi tab; taskbar Wi-Fi icon and popup
+- [x] Intel AX210/AX211 driver (see "Intel Wi-Fi" in docs/Architecture.md); untested
+      on hardware
+- [ ] First boots on the laptop (8086:51F0) and the AX210 machine: fix what the logs
+      show (docs/Architecture.md, "Wi-Fi on real hardware")
+- [ ] WPA2/WPA3-Enterprise: EAP (PEAP-MSCHAPv2, EAP-TTLS, EAP-TLS over libtls), the
+      802.1X state machine, certificates in the profile, AKM 1/5/12
+- [ ] Fast transition (802.11r), SAE groups 20/21 and SAE-EXT (AKM 24), SAE-PK,
+      anti-clogging tokens, beacon protection (BIGTK)
+- [ ] Constant-time big number arithmetic for SAE; software replay (PN) checks and
+      BIP verification where the hardware does not
+- [ ] Several Wi-Fi adapters in the taskbar and Control Panel; country from the
+      firmware's location-aware regulatory (MCC) shown to the user
+- [ ] Access point mode, Wi-Fi Direct, mesh; more drivers (Realtek, MediaTek)
+
 ## File systems
 
 - [x] VFS: volumes, path resolution, symbolic links, open files, directory listing

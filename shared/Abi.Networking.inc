@@ -314,6 +314,8 @@ const
   InterfaceFlagRunning = $02;
   InterfaceFlagLoopback = $04;
   InterfaceFlagBroadcast = $08;
+  { An 802.11 adapter (Abi.Wireless.inc). }
+  InterfaceFlagWireless = $10;
 
   { TAbiInterfaceConfiguration.Changes. }
   { IPv4: the interface's address becomes Address (family Unspecified:
