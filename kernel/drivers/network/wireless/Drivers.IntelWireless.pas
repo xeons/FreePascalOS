@@ -1,0 +1,456 @@
+{
+  FreePascalOS
+  Copyright (C) 2026 Brandon Scott
+
+  This program is free software: you can redistribute it and/or modify
+  it under the terms of the GNU General Public License as published by
+  the Free Software Foundation, either version 3 of the License, or
+  (at your option) any later version.
+
+  This program is distributed in the hope that it will be useful,
+  but WITHOUT ANY WARRANTY; without even the implied warranty of
+  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+  GNU General Public License for more details.
+
+  You should have received a copy of the GNU General Public License
+  along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+  Translated in part from Linux's iwlwifi driver
+  (drivers/net/wireless/intel/iwlwifi), dual licensed GPL-2.0 OR
+  BSD-3-Clause, used here under its BSD licence:
+
+  Copyright (C) 2005-2014, 2018-2025 Intel Corporation
+  Copyright (C) 2013-2015 Intel Mobile Communications GmbH
+  Copyright (C) 2016-2017 Intel Deutschland GmbH
+  All rights reserved.
+
+  Redistribution and use in source and binary forms, with or without
+  modification, are permitted provided that the following conditions
+  are met:
+
+   * Redistributions of source code must retain the above copyright
+     notice, this list of conditions and the following disclaimer.
+   * Redistributions in binary form must reproduce the above copyright
+     notice, this list of conditions and the following disclaimer in
+     the documentation and/or other materials provided with the
+     distribution.
+   * Neither the name Intel Corporation nor the names of its
+     contributors may be used to endorse or promote products derived
+     from this software without specific prior written permission.
+
+  THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+  "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+  LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+  A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+  OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+  SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+  LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+  DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+  THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+  (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+  OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+}
+
+{
+  Intel Wi-Fi 6/6E adapters of the AX210 family: the AX210 (8086:2725)
+  and the AX211 CNVi of Alder Lake and later platforms (8086:51F0,
+  51F1, 54F0, 7A70, 7AF0, 7F70).
+
+  Probing: each function found is opened (BAR 0), its MAC and radio read
+  (CSR_HW_REV, CSR_HW_RF_ID), prepared and reset for its MAC address, and
+  registered with the 802.11 layer at once as wlanN (its channels come
+  later, from the NVM). The firmware - intel/iwlwifi/<stem>-NN.ucode, the
+  highest API from 89 down to 77, and <stem>.pnvm - is asked for through
+  Io.Firmware; when it arrives a thread ("iwlwifi") brings it up
+  (IntelWireless.Operation), so the boot does not wait for it.
+
+  The radio switch is polled every second as well as signalled; suspend
+  to RAM stops the firmware and waking brings it up again (the layer
+  sees the connection lost and the service joins again).
+
+  Boot options: iwl.disable=1 (leave the adapters alone), iwl.6ghz=off,
+  iwl.ht=off, iwl.vht=off, iwl.he=off, iwl.powersave=off.
+}
+unit Drivers.IntelWireless;
+
+{$mode objfpc}
+{$pointermath on}
+
+interface
+
+{ Probes every supported adapter; returns how many were found. }
+function InitializeIntelWirelessAdapters: Integer;
+
+implementation
+
+uses
+  Runtime.Memory,
+  Memory.KernelHeap,
+  Kernel.Options,
+  Kernel.DeferredCalls,
+  Kernel.Timers,
+  Io.Pci,
+  Io.PciMessageInterrupts,
+  Io.Firmware,
+  Io.PowerManagement,
+  Processes.Thread,
+  Wireless.Definitions,
+  Wireless.Adapters,
+  Wireless.Devices,
+  IntelWireless.Bytes,
+  IntelWireless.Registers,
+  IntelWireless.Models,
+  IntelWireless.FirmwareFile,
+  IntelWireless.Nvm,
+  IntelWireless.Transport,
+  IntelWireless.Operation,
+  IntelWireless.Receive,
+  Debug.Output;
+
+const
+  RfKillPollMilliseconds = 1000;
+
+type
+  PIntelAdapter = ^TIntelAdapter;
+  TIntelAdapter = record
+    Device: TIntelDevice;
+    RfKillTimer: TTimer;
+    RfKillCall: TDeferredCall;
+  end;
+
+procedure Say(Pci: PPciDevice; Text: PChar);
+begin
+  DebugBeginMessage;
+  DebugWriteTag('iwlwifi');
+  DebugWriteHex(Pci^.Bus, 2);
+  DebugWrite(':');
+  DebugWriteHex(Pci^.Device, 2);
+  DebugWrite('.');
+  DebugWriteDecimal(Pci^.FunctionNumber);
+  DebugWrite(' 8086:');
+  DebugWriteHex(Pci^.DeviceId, 4);
+  DebugWrite(': ');
+  DebugWrite(Text);
+end;
+
+procedure SayEnd;
+begin
+  DebugWriteLine('');
+  DebugEndMessage;
+end;
+
+function OptionOff(Name: PChar): Boolean;
+var
+  Value: array[0..7] of Char;
+begin
+  Result := GetKernelOptionValue(Name, @Value[0], SizeOf(Value)) and ((Value[0] = 'o') and (Value[1] = 'f') or
+    (Value[0] = '0'));
+end;
+
+procedure CheckRadioSwitch(Context: Pointer);
+var
+  Adapter: PIntelAdapter;
+  Blocked: Boolean;
+begin
+  Adapter := PIntelAdapter(Context);
+  Blocked := (ReadRegister(@Adapter^.Device.Transport, CsrGeneralControl) and GeneralControlRfKillSwitch) = 0;
+  if Blocked <> Adapter^.Device.HardwareBlocked then
+  begin
+    Adapter^.Device.HardwareBlocked := Blocked;
+    Say(Adapter^.Device.Transport.Pci, 'radio switch ');
+    if Blocked then
+      DebugWrite('off (hardware rfkill)')
+    else
+      DebugWrite('on');
+    SayEnd;
+    if Adapter^.Device.Wireless <> nil then
+      WirelessRadioChanged(Adapter^.Device.Wireless, Blocked);
+  end;
+  SetTimer(Adapter^.RfKillTimer, RfKillPollMilliseconds, Adapter^.RfKillCall);
+end;
+
+{ --- Bring-up ----------------------------------------------------------- }
+
+procedure BringUp(Context: Pointer);
+var
+  Adapter: PIntelAdapter;
+  Device: PIntelDevice;
+begin
+  Adapter := PIntelAdapter(Context);
+  Device := @Adapter^.Device;
+  if BringUpFirmware(Device) then
+  begin
+    CopyMemory(@Device^.Capabilities.FirmwareVersion[0], @Device^.Image^.VersionText[0], 32);
+    if Device^.Wireless <> nil then
+      UpdateWirelessCapabilities(Device^.Wireless, Device^.Capabilities);
+    Say(Device^.Transport.Pci, 'ready: ');
+    DebugWrite(Device^.Name);
+    DebugWrite(', firmware ');
+    DebugWrite(@Device^.Image^.VersionText[0]);
+    SayEnd;
+  end
+  else
+  begin
+    Device^.Failed := True;
+    if Device^.Wireless <> nil then
+      WirelessFirmwareFailed(Device^.Wireless);
+  end;
+end;
+
+procedure StartBringUp(Adapter: PIntelAdapter);
+begin
+  if CreateSystemThread(@BringUp, Adapter, 12, 'iwlwifi', False, 64 * 1024) = nil then
+    BringUp(Adapter);
+end;
+
+procedure RequestNextFirmware(Adapter: PIntelAdapter); forward;
+
+procedure PnvmArrived(Context: Pointer; Data: PByte; Size: QWord);
+var
+  Adapter: PIntelAdapter;
+begin
+  Adapter := PIntelAdapter(Context);
+  Adapter^.Device.PnvmData := Data;
+  Adapter^.Device.PnvmSize := Size;
+  StartBringUp(Adapter);
+end;
+
+procedure FirmwareArrived(Context: Pointer; Data: PByte; Size: QWord);
+var
+  Adapter: PIntelAdapter;
+  Device: PIntelDevice;
+begin
+  Adapter := PIntelAdapter(Context);
+  Device := @Adapter^.Device;
+  if Data = nil then
+  begin
+    Dec(Device^.Api);
+    if Device^.Api >= LowestFirmwareApi then
+    begin
+      RequestNextFirmware(Adapter);
+      Exit;
+    end;
+    Say(Device^.Transport.Pci, 'no firmware found (intel/iwlwifi/');
+    DebugWrite(Device^.Stem);
+    DebugWrite('-77..89.ucode in /lib/firmware; make wifi-firmware, then make system-disk)');
+    SayEnd;
+    Device^.Failed := True;
+    if Device^.Wireless <> nil then
+      WirelessFirmwareFailed(Device^.Wireless);
+    Exit;
+  end;
+  ParseFirmwareFile(Data, Size, Device^.Image^);
+  if not Device^.Image^.Valid then
+  begin
+    Say(Device^.Transport.Pci, 'the firmware file is unusable: ');
+    DebugWrite(Device^.Image^.Problem);
+    SayEnd;
+    FreeKernelMemory(Data);
+    Device^.Failed := True;
+    if Device^.Wireless <> nil then
+      WirelessFirmwareFailed(Device^.Wireless);
+    Exit;
+  end;
+  Device^.FirmwareData := Data;
+  Device^.FirmwareSize := Size;
+  Say(Device^.Transport.Pci, 'firmware ');
+  DebugWrite(@Device^.Image^.VersionText[0]);
+  DebugWrite(' (API ');
+  DebugWriteDecimal(Device^.Api);
+  DebugWrite('): ');
+  DebugWriteDecimal(Device^.Image^.LmacCount);
+  DebugWrite(' LMAC, ');
+  DebugWriteDecimal(Device^.Image^.UmacCount);
+  DebugWrite(' UMAC, ');
+  DebugWriteDecimal(Device^.Image^.PagingCount);
+  DebugWrite(' paging sections, IML ');
+  DebugWriteDecimal(Device^.Image^.ImlLength);
+  DebugWrite(' bytes');
+  if HasCapability(Device^.Image^, CapabilityMldApi) then
+    DebugWrite(', MLD API');
+  SayEnd;
+  PnvmName(Device^.Stem, @Device^.PnvmFileName[0]);
+  RequestFirmware(@Device^.PnvmFileName[0], @PnvmArrived, Adapter);
+end;
+
+procedure RequestNextFirmware(Adapter: PIntelAdapter);
+begin
+  FirmwareName(Adapter^.Device.Stem, Adapter^.Device.Api, @Adapter^.Device.FirmwareName[0]);
+  RequestFirmware(@Adapter^.Device.FirmwareName[0], @FirmwareArrived, Adapter);
+end;
+
+{ --- Suspend to RAM ------------------------------------------------------- }
+
+procedure SuspendAdapter(Context: Pointer);
+var
+  Adapter: PIntelAdapter;
+begin
+  Adapter := PIntelAdapter(Context);
+  CancelTimer(Adapter^.RfKillTimer);
+  if Adapter^.Device.Running then
+  begin
+    if Adapter^.Device.Wireless <> nil then
+      WirelessConnectionLost(Adapter^.Device.Wireless);
+    ShutDownFirmware(@Adapter^.Device);
+    Adapter^.Device.Failed := False;
+  end;
+end;
+
+procedure ResumeAdapter(Context: Pointer);
+var
+  Adapter: PIntelAdapter;
+begin
+  Adapter := PIntelAdapter(Context);
+  SetTimer(Adapter^.RfKillTimer, RfKillPollMilliseconds, Adapter^.RfKillCall);
+  if (Adapter^.Device.FirmwareData <> nil) and not Adapter^.Device.Failed then
+    StartBringUp(Adapter);
+end;
+
+{ --- Probing ------------------------------------------------------------------ }
+
+function StartAdapter(Pci: PPciDevice; Model: PIntelWirelessModel): Boolean;
+var
+  Adapter: PIntelAdapter;
+  Device: PIntelDevice;
+  Routines: TWirelessDriverRoutines;
+  Stem: PChar;
+begin
+  Result := False;
+  Adapter := PIntelAdapter(AllocateZeroedKernelMemory(SizeOf(TIntelAdapter)));
+  if Adapter = nil then
+    Exit;
+  Device := @Adapter^.Device;
+  Device^.Model := Model;
+  Device^.Image := PFirmwareImage(AllocateZeroedKernelMemory(SizeOf(TFirmwareImage)));
+  if (Device^.Image = nil) or not OpenTransport(@Device^.Transport, Pci) then
+  begin
+    Say(Pci, 'the registers could not be mapped');
+    SayEnd;
+    Exit;
+  end;
+  Stem := FirmwareStem(Device^.Transport.MacType, Device^.Transport.RadioType);
+  Device^.Name := RadioName(Device^.Transport.MacType, Device^.Transport.RadioType, Model^.Name);
+  Say(Pci, Device^.Name);
+  DebugWrite(', hardware revision 0x');
+  DebugWriteHex(Device^.Transport.HardwareRevision, 8);
+  DebugWrite(' (MAC type 0x');
+  DebugWriteHex(Device^.Transport.MacType, 3);
+  DebugWrite('), radio 0x');
+  DebugWriteHex(Device^.Transport.RadioId, 8);
+  DebugWrite(' (type 0x');
+  DebugWriteHex(Device^.Transport.RadioType, 3);
+  DebugWrite('), subsystem ');
+  DebugWriteHex(PciRead16(Pci, $2C), 4);
+  DebugWrite(':');
+  DebugWriteHex(PciRead16(Pci, $2E), 4);
+  SayEnd;
+  if Stem = nil then
+  begin
+    Say(Pci, 'this MAC and radio combination is not supported (no firmware name known)');
+    SayEnd;
+    Exit;
+  end;
+  Device^.Stem := Stem;
+  Device^.Options.No6Ghz := OptionOff('iwl.6ghz') or OptionOff('wifi.6ghz');
+  Device^.Options.NoHt := OptionOff('iwl.ht');
+  Device^.Options.NoVht := OptionOff('iwl.vht');
+  Device^.Options.NoHe := OptionOff('iwl.he');
+  Device^.PowerSaveAllowed := not OptionOff('iwl.powersave');
+  Device^.Transport.Handler := @HandleFirmwarePacket;
+  Device^.Transport.HardwareHandler := @HandleHardwareCauses;
+  Device^.Transport.HandlerContext := Device;
+  Device^.Transport.WaitGroup := -1;
+  Device^.Transport.WaitingIndex := -1;
+  if not StartHardware(@Device^.Transport, Device^.Address) then
+  begin
+    Say(Pci, 'the card could not be started (see above)');
+    SayEnd;
+    Exit;
+  end;
+  ConnectTransportInterrupt(@Device^.Transport);
+  Say(Pci, 'MAC address ');
+  DebugWriteHex(Device^.Address[0], 2);
+  DebugWrite(':');
+  DebugWriteHex(Device^.Address[1], 2);
+  DebugWrite(':');
+  DebugWriteHex(Device^.Address[2], 2);
+  DebugWrite(':');
+  DebugWriteHex(Device^.Address[3], 2);
+  DebugWrite(':');
+  DebugWriteHex(Device^.Address[4], 2);
+  DebugWrite(':');
+  DebugWriteHex(Device^.Address[5], 2);
+  case Device^.Transport.InterruptKind of
+    PciInterruptExtendedMessage: DebugWrite(', interrupts by MSI-X');
+    PciInterruptMessage: DebugWrite(', interrupts by MSI');
+  else
+    DebugWrite(', no interrupt: polled');
+  end;
+  SayEnd;
+  Device^.Capabilities.Flags := CapabilityProtectedManagement or CapabilitySae or CapabilityReportsBeaconLoss or
+    CapabilityScanWhileAssociated or Capability6GhzDiscovery;
+  Device^.Capabilities.Ciphers := (1 shl 4) or (1 shl 6) or (1 shl 8) or (1 shl 9) or (1 shl 10);
+  Device^.Capabilities.MaximumScanSsids := 20;
+  Routines.StartScan := @IntelStartScan;
+  Routines.StopScan := @IntelStopScan;
+  Routines.Join := @IntelJoin;
+  Routines.Leave := @IntelLeave;
+  Routines.Associated := @IntelAssociated;
+  Routines.PortAuthorized := @IntelPortAuthorized;
+  Routines.TransmitManagement := @IntelTransmitManagement;
+  Routines.TransmitData := @IntelTransmitData;
+  Routines.SetKey := @IntelSetKey;
+  Routines.RemoveKeys := @IntelRemoveKeys;
+  Routines.SetRadio := @IntelSetRadio;
+  Routines.SetPowerSave := @IntelSetPowerSave;
+  Routines.GetLinkInfo := @IntelGetLinkInfo;
+  Device^.Wireless := RegisterWirelessAdapter(Routines, Device, Device^.Address, Device^.Name, Device^.Capabilities);
+  if Device^.Wireless = nil then
+  begin
+    Say(Pci, 'the wireless adapter could not be registered');
+    SayEnd;
+    Exit;
+  end;
+  InitializeTimer(Adapter^.RfKillTimer);
+  InitializeDeferredCall(Adapter^.RfKillCall, @CheckRadioSwitch, Adapter);
+  Device^.HardwareBlocked := (ReadRegister(@Device^.Transport, CsrGeneralControl) and GeneralControlRfKillSwitch) = 0;
+  if Device^.HardwareBlocked then
+  begin
+    Say(Pci, 'the radio switch is off (hardware rfkill)');
+    SayEnd;
+    WirelessRadioChanged(Device^.Wireless, True);
+  end;
+  SetTimer(Adapter^.RfKillTimer, RfKillPollMilliseconds, Adapter^.RfKillCall);
+  RegisterPowerHandler('iwlwifi', PowerStageDevices, @SuspendAdapter, @ResumeAdapter, Adapter);
+  Device^.Api := HighestFirmwareApi;
+  RequestNextFirmware(Adapter);
+  Result := True;
+end;
+
+function InitializeIntelWirelessAdapters: Integer;
+var
+  Index: Integer;
+  Pci: PPciDevice;
+  Model: PIntelWirelessModel;
+begin
+  Result := 0;
+  for Index := 0 to PciDeviceCount - 1 do
+  begin
+    Pci := PciDeviceAt(Index);
+    if Pci^.VendorId <> IntelVendorId then
+      Continue;
+    Model := FindIntelWirelessModel(Pci^.DeviceId);
+    if Model = nil then
+      Continue;
+    if KernelOptionIsSet('iwl.disable') then
+    begin
+      Say(Pci, 'left alone (iwl.disable)');
+      SayEnd;
+      Continue;
+    end;
+    if StartAdapter(Pci, Model) then
+      Inc(Result);
+  end;
+end;
+
+end.

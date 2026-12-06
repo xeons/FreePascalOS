@@ -1,0 +1,290 @@
+{
+  FreePascalOS
+  Copyright (C) 2026 Brandon Scott
+
+  This program is free software: you can redistribute it and/or modify
+  it under the terms of the GNU General Public License as published by
+  the Free Software Foundation, either version 3 of the License, or
+  (at your option) any later version.
+
+  This program is distributed in the hope that it will be useful,
+  but WITHOUT ANY WARRANTY; without even the implied warranty of
+  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+  GNU General Public License for more details.
+
+  You should have received a copy of the GNU General Public License
+  along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+  Translated in part from Linux's iwlwifi driver
+  (drivers/net/wireless/intel/iwlwifi), dual licensed GPL-2.0 OR
+  BSD-3-Clause, used here under its BSD licence:
+
+  Copyright (C) 2005-2014, 2018-2025 Intel Corporation
+  Copyright (C) 2013-2015 Intel Mobile Communications GmbH
+  Copyright (C) 2016-2017 Intel Deutschland GmbH
+  All rights reserved.
+
+  Redistribution and use in source and binary forms, with or without
+  modification, are permitted provided that the following conditions
+  are met:
+
+   * Redistributions of source code must retain the above copyright
+     notice, this list of conditions and the following disclaimer.
+   * Redistributions in binary form must reproduce the above copyright
+     notice, this list of conditions and the following disclaimer in
+     the documentation and/or other materials provided with the
+     distribution.
+   * Neither the name Intel Corporation nor the names of its
+     contributors may be used to endorse or promote products derived
+     from this software without specific prior written permission.
+
+  THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+  "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+  LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+  A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+  OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+  SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+  LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+  DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+  THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+  (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+  OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+}
+
+{
+  What the firmware sends on its own (mvm/rxmq.c, ops.c's handlers), from
+  the transport's deferred routine: received frames (REPLY_RX_MPDU_CMD
+  with the iwl_rx_mpdu_desc of 64 bytes: length, the header's padding,
+  the status - CRC, decryption -, the band, channel and energy), transmit
+  status (the queue and the sequence number to reclaim up to), the end of
+  a scan, missed beacons, command errors; and the hardware's causes
+  (software error, hardware error, the radio switch, critical
+  temperature).
+}
+unit IntelWireless.Receive;
+
+{$mode objfpc}
+{$pointermath on}
+
+interface
+
+{ The transport's handlers (Context: the PIntelDevice). }
+procedure HandleFirmwarePacket(Context: Pointer; Group, Command: Byte; Sequence: Word; Payload: PByte;
+  Length: Integer);
+procedure HandleHardwareCauses(Context: Pointer; Causes: LongWord);
+
+implementation
+
+uses
+  Wireless.Definitions,
+  Wireless.Adapters,
+  Wireless.Devices,
+  IntelWireless.Bytes,
+  IntelWireless.Registers,
+  IntelWireless.Commands,
+  IntelWireless.Transport,
+  IntelWireless.Errors,
+  IntelWireless.Operation,
+  Debug.Output;
+
+const
+  DescriptorBytes = 64;
+  StatusCrcOk = $00000001;
+  StatusOverrunOk = $00000002;
+  StatusMicOk = $00000040;
+  StatusSecurityMask = $00000700;
+  StatusSecurityCcm = $00000200;
+  StatusSecurityGcm = $00000500;
+  StatusDecrypted = $00000800;
+
+procedure Say(Device: PIntelDevice; Text: PChar);
+begin
+  DebugBeginMessage;
+  DebugWriteTag('iwlwifi');
+  DebugWrite(Text);
+end;
+
+function FrequencyOf(Band, Channel: Byte): LongWord;
+begin
+  case Band of
+    0: Result := ChannelToFrequency(Channel, Band24Gigahertz);
+    1: Result := ChannelToFrequency(Channel, Band5Gigahertz);
+  else
+    Result := ChannelToFrequency(Channel, Band6Gigahertz);
+  end;
+end;
+
+procedure ReceiveMpdu(Device: PIntelDevice; Payload: PByte; Length: Integer);
+var
+  FrameLength, HeaderLength: Integer;
+  Status: LongWord;
+  Frame: PByte;
+  Info: TWirelessReceiveInfo;
+  EnergyA, EnergyB: Byte;
+  Security: LongWord;
+begin
+  if (Length < DescriptorBytes + 24) or (Device^.Wireless = nil) then
+    Exit;
+  FrameLength := GetWord(Payload, 0);
+  Status := GetLong(Payload, 12);
+  if ((Status and StatusCrcOk) = 0) or ((Status and StatusOverrunOk) = 0) then
+    Exit;
+  if (FrameLength < 24) or (DescriptorBytes + FrameLength > Length) or (FrameLength > MaximumWirelessFrameBytes) then
+    Exit;
+  Frame := Payload + DescriptorBytes;
+  { The header may be followed by two bytes of padding (MFLG2_PAD). }
+  if (Payload[3] and $20) <> 0 then
+  begin
+    HeaderLength := 24;
+    if ((Frame[0] and $0C) = $08) and ((Frame[0] and $80) <> 0) then
+      HeaderLength := 26;
+    if (Frame[1] and $03) = $03 then
+      Inc(HeaderLength, 6);
+    Move(Frame^, Device^.Scratch[0], HeaderLength);
+    Move(Frame[HeaderLength + 2], Device^.Scratch[HeaderLength], FrameLength - HeaderLength);
+    Frame := @Device^.Scratch[0];
+  end;
+  FillChar(Info, SizeOf(Info), 0);
+  Info.Frequency := FrequencyOf(Payload[7] shr 6, Payload[42]);
+  EnergyA := Payload[40];
+  EnergyB := Payload[41];
+  if (EnergyA = 0) or ((EnergyB <> 0) and (EnergyB < EnergyA)) then
+    EnergyA := EnergyB;
+  if EnergyA = 0 then
+    Info.SignalDbm := -100
+  else
+    Info.SignalDbm := -LongInt(EnergyA);
+  Security := Status and StatusSecurityMask;
+  if (Security = StatusSecurityCcm) or (Security = StatusSecurityGcm) then
+  begin
+    if ((Status and StatusDecrypted) <> 0) and ((Status and StatusMicOk) <> 0) then
+      Info.Flags := ReceiveDecrypted or ReceiveSecurityHeaderPresent
+    else
+      Info.Flags := ReceiveDecryptFailed;
+  end;
+  if AddressesEqual(PWirelessAddress(Frame + 16)^, Device^.Bssid) or
+    AddressesEqual(PWirelessAddress(Frame + 10)^, Device^.Bssid) then
+    Device^.LastSignal := Info.SignalDbm;
+  WirelessFrameReceived(Device^.Wireless, Frame, FrameLength, Info);
+end;
+
+procedure TransmitStatus(Device: PIntelDevice; Payload: PByte; Length: Integer);
+var
+  Queue: Word;
+  FrameCount: Integer;
+  Ssn: Word;
+begin
+  if Length < 44 then
+    Exit;
+  FrameCount := Payload[0];
+  Queue := GetWord(Payload, 36);
+  if 40 + FrameCount * 4 + 4 > Length then
+    Exit;
+  Ssn := GetLong(Payload, 40 + FrameCount * 4) and $FFFF;
+  if Device^.DataQueue.Active and (Queue = Device^.DataQueue.Id) then
+    ReclaimQueue(@Device^.DataQueue, Ssn)
+  else if Device^.ManagementQueue.Active and (Queue = Device^.ManagementQueue.Id) then
+    ReclaimQueue(@Device^.ManagementQueue, Ssn);
+  if Device^.Wireless <> nil then
+    WirelessTransmitReady(Device^.Wireless);
+end;
+
+procedure MissedBeacons(Device: PIntelDevice; Payload: PByte; Length: Integer);
+var
+  SinceLastReceived: LongWord;
+begin
+  if Length < 12 then
+    Exit;
+  SinceLastReceived := GetLong(Payload, 4);
+  if (SinceLastReceived >= 16) and not Device^.LostReported and (Device^.Wireless <> nil) then
+  begin
+    Device^.LostReported := True;
+    Say(Device, 'missed ');
+    DebugWriteDecimal(SinceLastReceived);
+    DebugWriteLine(' beacons in a row: the connection is lost');
+    DebugEndMessage;
+    WirelessConnectionLost(Device^.Wireless);
+  end;
+end;
+
+procedure HandleFirmwarePacket(Context: Pointer; Group, Command: Byte; Sequence: Word; Payload: PByte;
+  Length: Integer);
+var
+  Device: PIntelDevice;
+begin
+  Device := PIntelDevice(Context);
+  if Group <= GroupLong then
+    case Command of
+      CommandRxMpdu: ReceiveMpdu(Device, Payload, Length);
+      CommandTransmit: TransmitStatus(Device, Payload, Length);
+      CommandScanComplete:
+        if Device^.ScanRunning then
+        begin
+          Device^.ScanRunning := False;
+          if Device^.Wireless <> nil then
+            WirelessScanFinished(Device^.Wireless, (Length >= 7) and (Payload[6] <> 1));
+        end;
+      CommandMissedBeacons: MissedBeacons(Device, Payload, Length);
+      CommandError:
+        begin
+          Say(Device, 'the firmware refused a command: error 0x');
+          if Length >= 8 then
+          begin
+            DebugWriteHex(GetLong(Payload, 0), 8);
+            DebugWrite(', command 0x');
+            DebugWriteHex(Payload[4], 2);
+          end;
+          DebugWriteLine('');
+          DebugEndMessage;
+        end;
+    end
+  else if (Group = GroupMacConfiguration) and (Command = CommandMissedBeaconsMld) then
+    MissedBeacons(Device, Payload, Length);
+end;
+
+procedure HandleHardwareCauses(Context: Pointer; Causes: LongWord);
+var
+  Device: PIntelDevice;
+  Blocked: Boolean;
+begin
+  Device := PIntelDevice(Context);
+  if (Causes and (InterruptSoftwareError or InterruptHardwareError)) <> 0 then
+  begin
+    if Device^.Running then
+    begin
+      Device^.Running := False;
+      Device^.Failed := True;
+      Say(Device, 'firmware error (');
+      if (Causes and InterruptSoftwareError) <> 0 then
+        DebugWrite('software error')
+      else
+        DebugWrite('hardware error');
+      DebugWriteLine('): the adapter stops');
+      DebugEndMessage;
+      DumpFirmwareError(@Device^.Transport, Device^.LmacErrorTable, Device^.UmacErrorTable);
+      if Device^.Wireless <> nil then
+        WirelessFirmwareFailed(Device^.Wireless);
+    end;
+  end;
+  if (Causes and InterruptCtKill) <> 0 then
+  begin
+    Say(Device, 'critical temperature (CT kill): the radio is turned off');
+    DebugWriteLine('');
+    DebugEndMessage;
+    if Device^.Running and (Device^.Wireless <> nil) then
+      WirelessFirmwareFailed(Device^.Wireless);
+    Device^.Running := False;
+  end;
+  if (Causes and InterruptRfKill) <> 0 then
+  begin
+    Blocked := (ReadRegister(@Device^.Transport, CsrGeneralControl) and GeneralControlRfKillSwitch) = 0;
+    if Blocked <> Device^.HardwareBlocked then
+    begin
+      Device^.HardwareBlocked := Blocked;
+      if Device^.Wireless <> nil then
+        WirelessRadioChanged(Device^.Wireless, Blocked);
+    end;
+  end;
+end;
+
+end.

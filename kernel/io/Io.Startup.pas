@@ -105,6 +105,7 @@ uses
   Drivers.Rtl8168,
   Drivers.Rtl8125,
   Wireless.Thread,
+  Drivers.IntelWireless,
   Drivers.SimulatedRadio,
   Drivers.Genet,
   Drivers.CadenceGem,
@@ -281,6 +282,7 @@ begin
     first, then the Intel AX210-family cards and, with the simradio
     option, the simulated radio. }
   StartWirelessLayer;
+  InitializeIntelWirelessAdapters;
   InitializeSimulatedRadio;
   RegisterUsbStorageDriver;
   RegisterUsbHidDriver;
