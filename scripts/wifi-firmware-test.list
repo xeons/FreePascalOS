@@ -1,0 +1,11 @@
+# Firmware the host tests (make wireless-test) read but the system disk
+# does not carry: older Intel ucode, to check the driver's path for
+# firmware without the MLD interface (MAC_CONTEXT, BINDING, ADD_STA)
+# against the command versions those files list. Fetched with
+# scripts/wifi-firmware.list by make wifi-firmware.
+intel/iwlwifi/iwlwifi-ty-a0-gf-a0-77.ucode        LICENCE.iwlwifi_firmware
+intel/iwlwifi/iwlwifi-so-a0-gf-a0-77.ucode        LICENCE.iwlwifi_firmware
+intel/iwlwifi/iwlwifi-ty-a0-gf-a0-59.ucode        LICENCE.iwlwifi_firmware
+intel/iwlwifi/iwlwifi-ty-a0-gf-a0-66.ucode        LICENCE.iwlwifi_firmware
+intel/iwlwifi/iwlwifi-ty-a0-gf-a0-72.ucode        LICENCE.iwlwifi_firmware
+intel/iwlwifi/iwlwifi-ty-a0-gf-a0-74.ucode        LICENCE.iwlwifi_firmware

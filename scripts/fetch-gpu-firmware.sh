@@ -32,7 +32,8 @@ set -euo pipefail
 
 repository=https://git.kernel.org/pub/scm/linux/kernel/git/firmware/linux-firmware.git
 directory="${1:-$HOME/Downloads/sources/linux-firmware}"
-lists=("$(dirname "$0")/gpu-firmware.list" "$(dirname "$0")/wifi-firmware.list")
+lists=("$(dirname "$0")/gpu-firmware.list" "$(dirname "$0")/wifi-firmware.list"
+       "$(dirname "$0")/wifi-firmware-test.list")
 
 patterns=(/WHENCE)
 for list in "${lists[@]}"; do
@@ -52,4 +53,4 @@ else
     git -C "$directory" reset --hard FETCH_HEAD
 fi
 echo "linux-firmware $(git -C "$directory" log -1 --format='%h (%cs)') in $directory:"
-(cd "$directory" && find amdgpu i915 intel -type f 2> /dev/null | wc -l | xargs echo "  files:")
+(cd "$directory" && find amdgpu i915 intel rtw89 mediatek -type f 2> /dev/null | wc -l | xargs echo "  files:")

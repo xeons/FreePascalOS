@@ -510,8 +510,10 @@ usb-image: esp $(SYSTEM_DISK)
 gpu-firmware:
 	scripts/fetch-gpu-firmware.sh
 
-# The same download, which takes scripts/wifi-firmware.list (the Intel
-# AX210-family firmware) along with the graphics list.
+# The same download, which takes scripts/wifi-firmware.list (the Intel,
+# Realtek and MediaTek Wi-Fi firmware) and scripts/wifi-firmware-test.list
+# (older Intel ucode only the host tests read) along with the graphics
+# list.
 wifi-firmware:
 	scripts/fetch-gpu-firmware.sh
 

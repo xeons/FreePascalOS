@@ -24,3 +24,22 @@ intel/iwlwifi/iwlwifi-ty-a0-gf-a0.pnvm            LICENCE.iwlwifi_firmware
 intel/iwlwifi/iwlwifi-so-a0-gf-a0-89.ucode        LICENCE.iwlwifi_firmware
 intel/iwlwifi/iwlwifi-so-a0-gf-a0.pnvm            LICENCE.iwlwifi_firmware
 intel/iwlwifi/iwlwifi-so-a0-hr-b0-89.ucode        LICENCE.iwlwifi_firmware
+
+# Realtek rtw89 (Drivers.RealtekWireless): RTL8852AE (10ec:8852, a852),
+# RTL8852BE (10ec:b852, b85b), RTL8852CE (10ec:c852), RTL8922AE
+# (10ec:8922). The driver asks for the highest firmware format it knows
+# (rtwNNNNx_fw-N.bin) first, then the lower ones down to rtwNNNNx_fw.bin.
+rtw89/rtw8852a_fw*.bin                            LICENCE.rtlwifi_firmware.txt
+rtw89/rtw8852b_fw*.bin                            LICENCE.rtlwifi_firmware.txt
+rtw89/rtw8852c_fw*.bin                            LICENCE.rtlwifi_firmware.txt
+rtw89/rtw8922a_fw*.bin                            LICENCE.rtlwifi_firmware.txt
+
+# MediaTek mt76 connac2 (Drivers.MediatekWireless): MT7921 (14c3:7961,
+# the RAM code of MT7961), MT7922 (14c3:7922, 0616), MT7925 (14c3:7925,
+# 0717). Each needs its ROM patch and its RAM code.
+mediatek/WIFI_MT7961_patch_mcu_1_2_hdr.bin        LICENCE.mediatek
+mediatek/WIFI_RAM_CODE_MT7961_1.bin               LICENCE.mediatek
+mediatek/WIFI_MT7922_patch_mcu_1_1_hdr.bin        LICENCE.mediatek
+mediatek/WIFI_RAM_CODE_MT7922_1.bin               LICENCE.mediatek
+mediatek/mt7925/WIFI_MT7925_PATCH_MCU_1_1_hdr.bin LICENCE.mediatek
+mediatek/mt7925/WIFI_RAM_CODE_MT7925_1_1.bin      LICENCE.mediatek
