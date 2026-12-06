@@ -920,6 +920,12 @@ SYSTEM_SETTINGS_PROGRAMS := $(addprefix $(USER_PROGRAM_OUTPUT)/,systemsettings)
 $(SYSTEM_SETTINGS_PROGRAMS): EXTRA_PROGRAM_LIBRARIES := -laudio -lconfiguration
 $(SYSTEM_SETTINGS_PROGRAMS): EXTRA_PROGRAM_UNITS := -Fu$(AUDIO_LIBRARY_OBJECTS) -Fu$(CONFIGURATION_LIBRARY_OBJECTS)
 $(SYSTEM_SETTINGS_PROGRAMS): $(AUDIO_LIBRARY) $(CONFIGURATION_LIBRARY)
+# The wireless service and the simulated access points use libwireless
+# (WPA2, SAE, OWE).
+WIRELESS_PROGRAMS := $(addprefix $(USER_PROGRAM_OUTPUT)/,wireless wifisim)
+$(WIRELESS_PROGRAMS): EXTRA_PROGRAM_LIBRARIES := -lwireless
+$(WIRELESS_PROGRAMS): EXTRA_PROGRAM_UNITS := -Fu$(WIRELESS_LIBRARY_OBJECTS)
+$(WIRELESS_PROGRAMS): $(WIRELESS_LIBRARY)
 # mediaplay plays and checks media files through libmedia, on the audio
 # device of libaudio, with libvideo's VP8 and VP9 decoders.
 MEDIA_PROGRAMS := $(addprefix $(USER_PROGRAM_OUTPUT)/,mediaplay)

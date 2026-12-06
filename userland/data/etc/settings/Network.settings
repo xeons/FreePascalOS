@@ -24,3 +24,9 @@ DhcpStartWait = false
 [Interfaces/eth0]
 Method = "dhcp"
 Up = true
+
+# The first Wi-Fi adapter: an address by DHCP once the wireless service
+# has joined a network (the link comes up when the port is authorized).
+[Interfaces/wlan0]
+Method = "dhcp"
+Up = true

@@ -1,0 +1,14 @@
+# Wi-Fi: the supplicant of the wireless adapters (/bin/wireless): joins
+# the stored networks (/etc/wireless/networks) by itself, runs WPA2,
+# WPA3 (SAE) and OWE, and serves the port "wireless" for the wifi
+# command, the Control Panel and the taskbar. Addresses come from the
+# network service, which treats wlan0 like any interface.
+description   = Wi-Fi networks (WPA2/WPA3 supplicant)
+program       = /bin/wireless
+modes         = text graphical
+ready         = notify
+ready-timeout = 15
+restart       = on-failure
+restart-limit = 3
+restart-delay = 2
+stop-timeout  = 3
