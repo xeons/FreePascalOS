@@ -53,6 +53,9 @@ type
     Gap: LongInt;
     { The package's caption row. }
     CaptionHeight: LongInt;
+    { Percent: how large the text is drawn (100: the theme's size); the
+      layout leaves it alone. }
+    TextPercent: LongInt;
   end;
 
   TDiagramPackageBox = record
@@ -83,6 +86,15 @@ type
   end;
 
 function LayOutDiagram(const Layout: TProcessorLayout; Width: LongInt; const Sizes: TDiagramSizes): TDiagramGeometry;
+{ Base grown to use Width x Height, so a diagram given room fills it:
+  first everything (cells, gaps, captions and their text) by the
+  largest share from 100% up to TextMaximumPercent, then the cells'
+  height alone up to MaximumPercent, in steps of 10%, while the whole
+  diagram still fits, its cores on no more rows than at Base and each
+  within the width; Base itself (its text at 100%) when even 110% does
+  not fit. }
+function GrownDiagramSizes(const Layout: TProcessorLayout; Width, Height: LongInt; const Base: TDiagramSizes;
+  TextMaximumPercent, MaximumPercent: LongInt): TDiagramSizes;
 { The cell of Processor (-1: none), and the cell at a point (-1: none). }
 function DiagramCellOf(const Geometry: TDiagramGeometry; Processor: LongWord): Integer;
 function DiagramCellAt(const Geometry: TDiagramGeometry; X, Y: LongInt): Integer;
@@ -157,6 +169,75 @@ begin
   if Top > 0 then
     Top := Top - Sizes.Gap;
   Result.Height := Top;
+end;
+
+{ How many rows of cores the geometry has, all packages together. }
+function CoreRowCount(const Geometry: TDiagramGeometry): LongInt;
+var
+  Index: Integer;
+begin
+  Result := 0;
+  for Index := 0 to High(Geometry.Cores) do
+    if (Index = 0) or (Geometry.Cores[Index].Bounds.Top <> Geometry.Cores[Index - 1].Bounds.Top) then
+      Inc(Result);
+end;
+
+{ Every core within Width. }
+function CoresFitAcross(const Geometry: TDiagramGeometry; Width: LongInt): Boolean;
+var
+  Index: Integer;
+begin
+  for Index := 0 to High(Geometry.Cores) do
+    if Geometry.Cores[Index].Bounds.Right > Width then
+      Exit(False);
+  Result := True;
+end;
+
+function GrownDiagramSizes(const Layout: TProcessorLayout; Width, Height: LongInt; const Base: TDiagramSizes;
+  TextMaximumPercent, MaximumPercent: LongInt): TDiagramSizes;
+var
+  Percent: LongInt;
+  Rows: LongInt;
+  Tried: TDiagramSizes;
+
+  function Fits(const Sizes: TDiagramSizes): Boolean;
+  var
+    Geometry: TDiagramGeometry;
+  begin
+    Geometry := LayOutDiagram(Layout, Width, Sizes);
+    Result := (Geometry.Height <= Height) and (CoreRowCount(Geometry) <= Rows) and CoresFitAcross(Geometry, Width);
+  end;
+
+begin
+  Result := Base;
+  Result.TextPercent := 100;
+  Rows := CoreRowCount(LayOutDiagram(Layout, Width, Base));
+  { Everything together. }
+  Percent := 110;
+  while Percent <= TextMaximumPercent do
+  begin
+    Tried := Base;
+    Tried.CellWidth := Base.CellWidth * Percent div 100;
+    Tried.CellHeight := Base.CellHeight * Percent div 100;
+    Tried.Gap := Base.Gap * Percent div 100;
+    Tried.CaptionHeight := Base.CaptionHeight * Percent div 100;
+    Tried.TextPercent := Percent;
+    if not Fits(Tried) then
+      Break;
+    Result := Tried;
+    Inc(Percent, 10);
+  end;
+  { Then the cells' height alone. }
+  Percent := Result.CellHeight * 100 div Base.CellHeight + 10;
+  while Percent <= MaximumPercent do
+  begin
+    Tried := Result;
+    Tried.CellHeight := Base.CellHeight * Percent div 100;
+    if not Fits(Tried) then
+      Break;
+    Result := Tried;
+    Inc(Percent, 10);
+  end;
 end;
 
 function DiagramCellOf(const Geometry: TDiagramGeometry; Processor: LongWord): Integer;

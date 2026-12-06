@@ -143,12 +143,15 @@ begin
   MakeLabel(Tab, 'Addresses:', TabMargin, StatusTop, CaptionWidth);
   FGlobalAddresses := MakeLabel(Tab, NoValue, TabMargin + CaptionWidth, StatusTop, StatusWidth);
   FGlobalAddresses.Anchors := StretchAcross;
-  MakeLabel(Tab, 'Link-local:', TabMargin, StatusTop + StatusRowHeight, CaptionWidth);
-  FLinkLocalAddresses := MakeLabel(Tab, NoValue, TabMargin + CaptionWidth, StatusTop + StatusRowHeight,
+  { Several addresses wrap onto further rows rather than being cut off. }
+  FGlobalAddresses.WordWrap := True;
+  FGlobalAddresses.SetBounds(TabMargin + CaptionWidth, StatusTop, StatusWidth, 3 * StatusRowHeight);
+  MakeLabel(Tab, 'Link-local:', TabMargin, StatusTop + 3 * StatusRowHeight, CaptionWidth);
+  FLinkLocalAddresses := MakeLabel(Tab, NoValue, TabMargin + CaptionWidth, StatusTop + 3 * StatusRowHeight,
     StatusWidth);
   FLinkLocalAddresses.Anchors := StretchAcross;
-  MakeLabel(Tab, 'Router:', TabMargin, StatusTop + 2 * StatusRowHeight, CaptionWidth);
-  FRouter := MakeLabel(Tab, NoValue, TabMargin + CaptionWidth, StatusTop + 2 * StatusRowHeight, StatusWidth);
+  MakeLabel(Tab, 'Router:', TabMargin, StatusTop + 4 * StatusRowHeight, CaptionWidth);
+  FRouter := MakeLabel(Tab, NoValue, TabMargin + CaptionWidth, StatusTop + 4 * StatusRowHeight, StatusWidth);
   FRouter.Anchors := StretchAcross;
 end;
 

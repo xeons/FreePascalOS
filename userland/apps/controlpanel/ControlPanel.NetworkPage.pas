@@ -226,6 +226,7 @@ begin
   FList.AddColumn('Ethernet address', 108);
   FList.AddColumn('Link', 40);
   FList.AddColumn('State', 88);
+  FList.SpringColumn := 1;
   FList.OnChange := @InterfaceChosen;
   FTabs := TTabControl.Create(Self);
   FTabs.SetBounds(PageMargin, TabsTop, PageWidth - 2 * PageMargin, TabsHeight);

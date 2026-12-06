@@ -82,12 +82,14 @@ const
 constructor TSchedulingGroupList.Create(AParent: TControl);
 begin
   inherited Create(AParent);
-  AddColumn('Group', 140);
-  AddColumn('CPU', 50);
+  AddColumn('Group', 70);
+  AddColumn('CPU', 40);
   AddColumn('Weight', 56);
-  AddColumn('Cap', 150);
-  AddColumn('Members', 70);
-  AddColumn('Throttled', 84);
+  AddColumn('Cap', 126);
+  AddColumn('Members', 64);
+  AddColumn('Throttled', 66);
+  { The group's name takes the width the list has over. }
+  SpringColumn := 0;
 end;
 
 function ThrottledText(const Group: TAbiSchedulingGroup): string;

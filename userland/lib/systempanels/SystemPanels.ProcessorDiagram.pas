@@ -52,6 +52,7 @@ uses
   Drawing.Rectangles,
   Drawing.Canvas,
   Drawing.Colors,
+  Font.Faces,
   Controls.Base,
   SystemPanels.ProcessorLayout,
   SystemPanels.DiagramGeometry;
@@ -74,6 +75,9 @@ type
     FOnSelected: TControlEvent;
     FCompact: Boolean;
     FCompactWhenCramped: Boolean;
+    FGrowToFit: Boolean;
+    { Percent the text is drawn at (the geometry's). }
+    FTextPercent: LongInt;
     { Pixels scrolled down (the wheel), when the layout is taller than
       the control. }
     FScrollTop: LongInt;
@@ -81,6 +85,9 @@ type
     procedure KeepScrollInRange;
     procedure SetCompact(Value: Boolean);
     procedure SetCompactWhenCramped(Value: Boolean);
+    procedure SetGrowToFit(Value: Boolean);
+    function GrownFace(Bold: Boolean): PFontFace;
+    function Grown(Value: LongInt): LongInt;
     function Sizes: TDiagramSizes;
     procedure EnsureGeometry;
     function TopologyOf(Processor: LongWord; out Place: TAbiProcessorTopology): Boolean;
@@ -129,6 +136,10 @@ type
     { Smaller cells only while the full ones would not fit in its height
       (a page that may be shown small or large). }
     property CompactWhenCramped: Boolean read FCompactWhenCramped write SetCompactWhenCramped;
+    { Larger cells, captions and text (up to twice as large, the cells
+      then up to four times as tall) while they fit, so a diagram given
+      room fills it. }
+    property GrowToFit: Boolean read FGrowToFit write SetGrowToFit;
   end;
 
 { The height (logical units) a diagram of Topology takes at Width, for
@@ -149,6 +160,8 @@ uses
   Windowing.Connection,
   Controls.Text,
   Controls.Keys,
+  Windowing.Fonts,
+  Controls.ControlLooks,
   Controls.CheckMarks;
 
 const
@@ -159,6 +172,10 @@ const
   CaptionHeight = 18;
   BarHeight = 4;
   CompactCellWidth = 60;
+  { Percent: the most GrowToFit makes of everything (the text too), and
+    then of the cells' height. }
+  MaximumTextGrowth = 200;
+  MaximumGrowth = 400;
 
 function LogicalSizes: TDiagramSizes;
 begin
@@ -166,6 +183,7 @@ begin
   Result.CellHeight := CellHeight;
   Result.Gap := CellGap;
   Result.CaptionHeight := CaptionHeight;
+  Result.TextPercent := 100;
 end;
 
 function ProcessorDiagramHeight(const Topology: array of TAbiProcessorTopology; Width: LongInt): LongInt;
@@ -179,6 +197,7 @@ begin
   CanFocus := False;
   FFocusCell := 0;
   FSelected := -1;
+  FTextPercent := 100;
 end;
 
 procedure TProcessorDiagram.SetCompact(Value: Boolean);
@@ -191,6 +210,36 @@ end;
 procedure TProcessorDiagram.SetCompactWhenCramped(Value: Boolean);
 begin
   FCompactWhenCramped := Value;
+  FGeometryWidth := -1;
+  Invalidate;
+end;
+
+{ The text's face as large as the cells were grown. }
+function TProcessorDiagram.GrownFace(Bold: Boolean): PFontFace;
+begin
+  EnsureGeometry;
+  if FTextPercent <= 100 then
+  begin
+    if Bold then
+      Exit(ControlBoldFace);
+    Exit(ControlFace);
+  end;
+  Result := ResolveFace(MakeControlFont(FontFamilyText, Theme.TextPoints * LongWord(FTextPercent) div 100, Bold));
+  if Result = nil then
+    if Bold then
+      Result := ControlBoldFace
+    else
+      Result := ControlFace;
+end;
+
+function TProcessorDiagram.Grown(Value: LongInt): LongInt;
+begin
+  Result := Scaled(Value) * FTextPercent div 100;
+end;
+
+procedure TProcessorDiagram.SetGrowToFit(Value: Boolean);
+begin
+  FGrowToFit := Value;
   FGeometryWidth := -1;
   Invalidate;
 end;
@@ -246,9 +295,13 @@ begin
   Result.CellHeight := Scaled(CellHeight);
   Result.Gap := Scaled(CellGap);
   Result.CaptionHeight := Scaled(CaptionHeight);
+  Result.TextPercent := 100;
   if FCompact or (FCompactWhenCramped and (LayOutDiagram(FLayout, RectangleWidth(PixelBounds), Result).Height >
     RectangleHeight(PixelBounds))) then
-    Result.CellWidth := Scaled(CompactCellWidth);
+    Result.CellWidth := Scaled(CompactCellWidth)
+  else if FGrowToFit then
+    Result := GrownDiagramSizes(FLayout, RectangleWidth(PixelBounds), RectangleHeight(PixelBounds), Result,
+      MaximumTextGrowth, MaximumGrowth);
 end;
 
 procedure TProcessorDiagram.SetTopology(const Topology: array of TAbiProcessorTopology);
@@ -349,11 +402,16 @@ end;
 procedure TProcessorDiagram.EnsureGeometry;
 var
   Width: LongInt;
+  Shown: TDiagramSizes;
 begin
   Width := RectangleWidth(PixelBounds);
   if Width = FGeometryWidth then
     Exit;
-  FGeometry := LayOutDiagram(FLayout, Width, Sizes);
+  Shown := Sizes;
+  FTextPercent := Shown.TextPercent;
+  if FTextPercent < 100 then
+    FTextPercent := 100;
+  FGeometry := LayOutDiagram(FLayout, Width, Shown);
   FGeometryWidth := Width;
 end;
 
@@ -429,7 +487,7 @@ begin
   if (FLayout.NodeCount > 1) and (Package.NumaNode <> TopologyUnknown) then
     Caption := Caption + '  -  memory node ' + IntToStr(Package.NumaNode);
   Caption := Caption + '  -  ' + IntToStr(Length(Package.Cores)) + ' cores';
-  DrawTextInBox(Canvas, ControlBoldFace, Caption, Box.Caption, AlignTextLeft, Theme.FaceText);
+  DrawTextInBox(Canvas, GrownFace(True), Caption, Box.Caption, AlignTextLeft, Theme.FaceText);
   for CoreIndex := 0 to High(FGeometry.Cores) do
   begin
     Core := FGeometry.Cores[CoreIndex];
@@ -473,7 +531,7 @@ begin
   end
   else
     DrawSmoothRoundedRectangleOutline(Canvas, CellBox, Scaled(3), 1, Edge);
-  Left := CellBox.Left + Scaled(4);
+  Left := CellBox.Left + Grown(4);
   if FCheckable then
   begin
     Mark := MakeRectangle(Left, CellBox.Top + Scaled(4), CheckMarkSize, CheckMarkSize);
@@ -486,8 +544,8 @@ begin
   Title := 'CPU ' + IntToStr(Cell.Processor);
   if CoreTypeLetter(Place.CoreType) <> '' then
     Title := Title + ' ' + CoreTypeLetter(Place.CoreType);
-  TextBox := MakeRectangle(Left, CellBox.Top + Scaled(3), CellBox.Right - Left - Scaled(2), Scaled(16));
-  DrawTextInBox(Canvas, ControlBoldFace, Title, TextBox, AlignTextLeft, TextColor);
+  TextBox := MakeRectangle(Left, CellBox.Top + Grown(3), CellBox.Right - Left - Scaled(2), Grown(16));
+  DrawTextInBox(Canvas, GrownFace(True), Title, TextBox, AlignTextLeft, TextColor);
   if Offline then
     Note := 'offline'
   else if Isolated then
@@ -501,9 +559,9 @@ begin
         Note := Note + ', ';
       Note := Note + FNotes[Cell.Processor];
     end;
-  TextBox := MakeRectangle(CellBox.Left + Scaled(4), CellBox.Top + Scaled(19), RectangleWidth(CellBox) - Scaled(6),
-    Scaled(15));
-  DrawTextInBox(Canvas, ControlFace, Note, TextBox, AlignTextLeft, TextColor);
+  TextBox := MakeRectangle(CellBox.Left + Grown(4), CellBox.Top + Grown(19), RectangleWidth(CellBox) - Grown(6),
+    Grown(15));
+  DrawTextInBox(Canvas, GrownFace(False), Note, TextBox, AlignTextLeft, TextColor);
   Share := -1;
   if Cell.Processor < LongWord(Length(FShares)) then
     Share := FShares[Cell.Processor];

@@ -130,6 +130,7 @@ begin
   FList.AddColumn('Signal', 50);
   FList.AddColumn('Security', 132);
   FList.AddColumn('Band', 84);
+  FList.SpringColumn := 0;
   FList.OnChange := @NetworkChosen;
   Caption := TLabel.Create(Tab);
   Caption.Text := '&Password:';

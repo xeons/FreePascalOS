@@ -223,6 +223,7 @@ var
   Index, Other: Integer;
   AllInside, NoOverlap, InTheirCores: Boolean;
   Core: TDiagramCoreBox;
+  Grown: TDiagramSizes;
 begin
   Sizes.CellWidth := 60;
   Sizes.CellHeight := 40;
@@ -279,6 +280,25 @@ begin
         NoOverlap := False;
   Check('diagram hybrid: no cores overlap', NoOverlap);
   Check('diagram hybrid: wraps onto several rows', Geometry.Cores[13].Bounds.Top > Geometry.Cores[0].Bounds.Top);
+  { Grown to fit: two packages of two 2-thread cores. }
+  Sizes.TextPercent := 100;
+  Layout := BuildProcessorLayout(TwoPackages);
+  Grown := GrownDiagramSizes(Layout, 900, 400, Sizes, 200, 400);
+  CheckNumber('diagram grown: everything twice as large at most', Grown.CellWidth, 120);
+  CheckNumber('diagram grown: the text with it', Grown.TextPercent, 200);
+  Check('diagram grown: then the cells taller', Grown.CellHeight > 80);
+  Geometry := LayOutDiagram(Layout, 900, Grown);
+  Check('diagram grown: still fits the height', Geometry.Height <= 400);
+  Check('diagram grown: fills most of it', Geometry.Height > 300);
+  Grown := GrownDiagramSizes(Layout, 900, 230, Sizes, 200, 400);
+  Check('diagram grown: held by the height', (Grown.CellWidth > Sizes.CellWidth) and (Grown.CellWidth < 120) and
+    (LayOutDiagram(Layout, 900, Grown).Height <= 230));
+  Grown := GrownDiagramSizes(Layout, 300, 1000, Sizes, 200, 400);
+  Check('diagram grown: no more rows than at its size', LayOutDiagram(Layout, 300, Grown).Cores[1].Bounds.Top =
+    LayOutDiagram(Layout, 300, Grown).Cores[0].Bounds.Top);
+  Grown := GrownDiagramSizes(Layout, 420, 50, Sizes, 200, 400);
+  Check('diagram grown: as it was when even that does not fit', (Grown.CellWidth = Sizes.CellWidth) and
+    (Grown.CellHeight = Sizes.CellHeight) and (Grown.TextPercent = 100));
 end;
 
 procedure TestSchedulingText;

@@ -71,11 +71,13 @@ begin
   FProcessors.AddColumn('L2', 74);
   FProcessors.AddColumn('L3', 74);
   FProcessors.AddColumn('State', 64);
+  FProcessors.SpringColumn := 9;
   FNodes := TListView.Create(Self);
   FNodes.AddColumn('Node', 44);
   FNodes.AddColumn('Processors', 74);
   FNodes.AddColumn('Memory', 80);
   FNodes.AddColumn('Distances', 200);
+  FNodes.SpringColumn := 3;
 end;
 
 procedure TProcessorDetailsTab.Layout;

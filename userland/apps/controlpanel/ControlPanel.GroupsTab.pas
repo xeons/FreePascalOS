@@ -74,6 +74,8 @@ uses
 const
   ButtonWidth = 74;
   ButtonHeight = 24;
+  { Logical units: the least the note is given beside the buttons. }
+  NarrowestNote = 120;
 
 constructor TGroupsTab.CreateTab(AParent: TControl; AWindow: TControlWindow);
 begin
@@ -94,20 +96,41 @@ begin
   FNote := TLabel.Create(Self);
   FNote.ShowsMnemonic := False;
   FNote.Text := 'Services: cpu-weight and cpu-max in their definitions.';
+  FNote.WordWrap := True;
 end;
 
 procedure TGroupsTab.Layout;
 var
-  Width, Height, BarTop: LongInt;
+  Width, Height, BarTop, NoteLeft, NoteWidth, NoteHeight, BarHeight: LongInt;
 begin
   Width := Unscaled(RectangleWidth(PixelBounds));
   Height := Unscaled(RectangleHeight(PixelBounds));
-  BarTop := Height - ButtonHeight - 4;
+  { The note beside the buttons, wrapped to the width there is (under
+    them, across, when that is too narrow); the list takes the rest. }
+  NoteLeft := 4 + 3 * (ButtonWidth + 6) + 4;
+  NoteWidth := Width - NoteLeft - 4;
+  if NoteWidth < NarrowestNote then
+  begin
+    NoteLeft := 4;
+    NoteWidth := Width - 8;
+    NoteHeight := FNote.WrappedHeight(NoteWidth);
+    BarHeight := ButtonHeight + 4 + NoteHeight;
+    BarTop := Height - BarHeight - 4;
+    FNote.AssignBounds(NoteLeft, BarTop + ButtonHeight + 4, NoteWidth, NoteHeight);
+  end
+  else
+  begin
+    NoteHeight := FNote.WrappedHeight(NoteWidth);
+    BarHeight := ButtonHeight;
+    if NoteHeight + 4 > BarHeight then
+      BarHeight := NoteHeight + 4;
+    BarTop := Height - BarHeight - 4;
+    FNote.AssignBounds(NoteLeft, BarTop + 4, NoteWidth, NoteHeight);
+  end;
   FList.AssignBounds(4, 4, Width - 8, BarTop - 8);
   FNewButton.AssignBounds(4, BarTop, ButtonWidth, ButtonHeight);
   FEditButton.AssignBounds(4 + ButtonWidth + 6, BarTop, ButtonWidth, ButtonHeight);
   FDeleteButton.AssignBounds(4 + 2 * (ButtonWidth + 6), BarTop, ButtonWidth, ButtonHeight);
-  FNote.AssignBounds(4 + 3 * (ButtonWidth + 6) + 4, BarTop + 4, Width - 3 * (ButtonWidth + 6) - 16, 18);
   inherited Layout;
 end;
 

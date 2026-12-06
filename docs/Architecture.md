@@ -5148,7 +5148,13 @@ a drop.
 The list view shows its items (`Controls.ListItems`: texts by column,
 an icon with a mark over it for a symbolic link, selected or not, a
 pointer for the program) in four views:
-details (columns under a header that can be clicked and resized), list
+details (columns under a header that can be clicked and resized; a
+`SpringColumn`, such as a name or a message, takes the width the
+others leave over, so the columns fill the list as it grows and give
+it back down to the column's own width as it shrinks:
+`SpringColumnWidths`, checked by `make controls-test`; columns wider
+together than the list scroll sideways, header and rows together, with
+a scroll bar along the bottom and the sideways wheel: `ScrollLeft`), list
 (names in columns flowing down, then across), small and large icons.
 Every view is a grid of equal cells (`Controls.ListViewLayout`): one
 per line in details; filled across, then down, for icons; down, then
@@ -5495,7 +5501,9 @@ shown (`TextWithoutMnemonic`) and its mnemonic in lower case
 (`MnemonicOf`); buttons, check boxes, radio buttons, labels, group
 boxes, tabs, tool buttons, menu headings and menu items draw with it
 (a label of plain text, such as a message box's, turns it off with
-`ShowsMnemonic`). Alt and a character (not with Ctrl or AltGr, which
+`ShowsMnemonic`; one with `WordWrap` breaks its text into rows at
+spaces rather than being cut off, and `WrappedHeight` says how tall
+that is at a width, for the layout that gives it the room). Alt and a character (not with Ctrl or AltGr, which
 type characters on some layouts), after the accelerators have had their
 chance, picks the first visible, enabled control in tree order whose
 `MatchesMnemonic` says yes; its `ActivateMnemonic` acts: a button
@@ -6704,8 +6712,16 @@ said rather than offered: the power button shuts down (the kernel's
 policy in `Kernel.Startup`), sleep is the Start menu's Suspend, the lid
 is not watched, and no display is turned off after a while (the display
 server has no blanking and the drivers no DPMS). The Processors page's
-diagram is libsystempanels' `TProcessorDiagram` (compact cells,
-scrolled by the wheel when the layout is taller than the tab); its
+diagram is libsystempanels' `TProcessorDiagram`, grown to fill the
+room the tab has (`GrowToFit`, `GrownDiagramSizes`, checked by `make
+system-panels-test`: cells, captions and their text up to twice as
+large, then the cells up to four times as tall) and compact only when
+full cells would not fit
+(`CompactWhenCramped`; scrolled by the wheel when even those are taller
+than the tab). Its lists fill their width (spring columns: the
+interfaces' adapter, the Wi-Fi network's name, the users' full name,
+the scheduling group's name), and the Groups tab's note and the IPv6
+tab's addresses wrap rather than being cut off; its
 groups list and dialogs are the task manager's too
 (`SystemPanels.GroupList`, `SystemPanels.GroupDialog`). The Startup
 tab writes kernel options with `Util.BootOptions` (libcoreutils): the

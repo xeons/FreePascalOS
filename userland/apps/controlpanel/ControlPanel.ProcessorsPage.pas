@@ -135,6 +135,7 @@ begin
   FSummary.Anchors := StretchAcross;
   FDiagram := TProcessorDiagram.Create(Tab);
   FDiagram.CompactWhenCramped := True;
+  FDiagram.GrowToFit := True;
   FDiagram.Selectable := True;
   FDiagram.OnSelected := @DiagramSelected;
   FDiagram.SetBounds(TabInset, DiagramTop, InnerWidth, InnerHeight - DiagramTop - ActionHeight - 6);

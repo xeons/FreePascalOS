@@ -108,6 +108,7 @@ begin
   FList.AddColumn('User', 90);
   FList.AddColumn('Full name', 160);
   FList.AddColumn('Groups', 160);
+  FList.SpringColumn := 1;
   Top := PageHeight - PageMargin - ButtonHeight;
   Left := PageMargin;
   FAddButton := MakeButton('&Add...', @AddClicked);
