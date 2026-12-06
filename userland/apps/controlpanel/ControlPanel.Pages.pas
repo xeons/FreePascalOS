@@ -122,6 +122,9 @@ begin
   FWindow := AWindow;
   Text := ATitle;
   SetDesignSize(PageWidth, PageHeight);
+  { Values that wrap (hardware's own names, long states) push down what
+    is below them. }
+  ReflowsWrappedChildren := True;
   { Under a navy section band, in themes that show bands. }
   HeaderStyle := GroupHeaderSectionBand;
 end;

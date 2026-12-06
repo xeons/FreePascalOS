@@ -278,6 +278,11 @@ type
       for (0 x 0: none given, the area at their first layout instead). }
     FDesignWidth: LongInt;
     FDesignHeight: LongInt;
+    { Its children that need more height than their Bounds give (text
+      wrapped) push down what is below them; FReflowExtra (logical) is
+      how much taller that made it. }
+    FReflowsWrappedChildren: Boolean;
+    FReflowExtra: LongInt;
     FLayoutPending: Boolean;
     FChildLayoutPending: Boolean;
     { Set once every constructor has run: until then Layout would see a
@@ -348,6 +353,8 @@ type
     procedure SetAlign(Value: TAlign);
     procedure SetDockOrder(Value: LongInt);
     procedure SetAnchors(Value: TAnchors);
+    procedure SetReflowsWrappedChildren(Value: Boolean);
+    procedure ReflowWrappedChildren;
     procedure SetMargin(const Value: TSpacing);
     procedure SetPadding(const Value: TSpacing);
     procedure SetAutoSize(Value: Boolean);
@@ -505,6 +512,18 @@ type
     property FocusingByPointer: Boolean read FFocusingByPointer;
     property DesignWidth: LongInt read FDesignWidth;
     property DesignHeight: LongInt read FDesignHeight;
+    { The height (logical units) it needs at Width to show all it has
+      (a label's wrapped text), or 0: what its Bounds give. }
+    function HeightForWidth(Width: LongInt): LongInt; virtual;
+    { Children placed by their Bounds that need more height than those
+      give (HeightForWidth: wrapped text) take it, and the children
+      below them move down as much (those stretched to the bottom lose
+      the height instead; one kept to the bottom grows upwards, moving
+      up what keeps to the bottom above it);
+      the control itself then counts as that much taller to its parent
+      (ReflowExtra), so a scrolling parent scrolls further. }
+    property ReflowsWrappedChildren: Boolean read FReflowsWrappedChildren write SetReflowsWrappedChildren;
+    property ReflowExtra: LongInt read FReflowExtra;
     { The same without asking the parent to lay out again: for a parent's
       own Layout, placing its children (which it then lays out). }
     procedure AssignBounds(Left, Top, Width, Height: LongInt);
@@ -974,6 +993,69 @@ begin
     FParent.RequestLayout;
 end;
 
+function TControl.HeightForWidth(Width: LongInt): LongInt;
+begin
+  Result := 0;
+end;
+
+procedure TControl.SetReflowsWrappedChildren(Value: Boolean);
+begin
+  if FReflowsWrappedChildren = Value then
+    Exit;
+  FReflowsWrappedChildren := Value;
+  RequestLayout;
+end;
+
+{ After the children are placed: each that needs more height than its
+  Bounds grows, making room (Controls.LayoutRules, ReflowMoves). }
+procedure TControl.ReflowWrappedChildren;
+var
+  Placed: array of TControl;
+  Items: array of TReflowItem;
+  Moves: TReflowMoves;
+  Count: LongInt;
+  Index: LongInt;
+  Child: TControl;
+  Needed: LongInt;
+  Extra: LongInt;
+begin
+  Count := 0;
+  SetLength(Placed, FChildren.Count);
+  SetLength(Items, FChildren.Count);
+  for Index := 0 to FChildren.Count - 1 do
+  begin
+    Child := TControl(FChildren[Index]);
+    if not Child.FVisible or (Child.FAlign <> AlignNone) or Child.FPixelPlaced then
+      Continue;
+    Placed[Count] := Child;
+    Items[Count].Top := Child.FBounds.Top;
+    Items[Count].Bottom := Child.FBounds.Bottom;
+    Items[Count].AnchoredTop := akTop in Child.FAnchors;
+    Items[Count].AnchoredBottom := akBottom in Child.FAnchors;
+    Needed := Child.HeightForWidth(Unscaled(RectangleWidth(Child.FPixelBounds)));
+    Items[Count].Grow := 0;
+    if Needed > RectangleHeight(Child.FBounds) then
+      Items[Count].Grow := Needed - RectangleHeight(Child.FBounds);
+    Inc(Count);
+  end;
+  SetLength(Items, Count);
+  Moves := ReflowMoves(Items, Extra);
+  for Index := 0 to Count - 1 do
+  begin
+    Child := Placed[Index];
+    Child.FPixelBounds.Top := Child.FPixelBounds.Top + Scaled(Moves[Index].Top);
+    Child.FPixelBounds.Bottom := Child.FPixelBounds.Bottom + Scaled(Moves[Index].Bottom);
+    if Child.FPixelBounds.Bottom < Child.FPixelBounds.Top then
+      Child.FPixelBounds.Bottom := Child.FPixelBounds.Top;
+  end;
+  if Extra <> FReflowExtra then
+  begin
+    FReflowExtra := Extra;
+    if FParent <> nil then
+      FParent.RequestLayout;
+  end;
+end;
+
 procedure TControl.SetDesignSize(Width, Height: LongInt);
 begin
   if Width < 0 then
@@ -1147,7 +1229,8 @@ end;
 function TControl.ChildSize(Child: TControl): TSize;
 begin
   Child.ApplyAutoSize;
-  Result := ConstrainSize(MakeSize(RectangleWidth(Child.FBounds), RectangleHeight(Child.FBounds)),
+  { Taller by what its wrapped children pushed down. }
+  Result := ConstrainSize(MakeSize(RectangleWidth(Child.FBounds), RectangleHeight(Child.FBounds) + Child.FReflowExtra),
     Child.FConstraints);
 end;
 
@@ -1324,6 +1407,8 @@ begin
     else if Child.FAlign = AlignNone then
       Child.FPixelBounds := AnchoredPlacement(Child, Area);
   end;
+  if FReflowsWrappedChildren then
+    ReflowWrappedChildren;
   { Right to left: every child (but those placed in pixels) at its
     mirror place, docks swapping sides. }
   if FRightToLeft then

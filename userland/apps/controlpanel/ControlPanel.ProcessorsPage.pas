@@ -127,12 +127,16 @@ begin
   { The Layout tab's controls are placed for its size in the page as
     made, and anchored in it. }
   FTabs.DesignPagesForBounds;
+  { The Startup tab fills its page: placed for the page's size as made. }
+  FStartup.SetDesignSize(FStartup.Parent.DesignWidth, FStartup.Parent.DesignHeight);
+  Tab.ReflowsWrappedChildren := True;
   InnerWidth := Tab.DesignWidth - 2 * TabInset;
   InnerHeight := Tab.DesignHeight - TabInset;
   FSummary := TLabel.Create(Tab);
   FSummary.ShowsMnemonic := False;
   FSummary.SetBounds(TabInset, 2, InnerWidth, 18);
   FSummary.Anchors := StretchAcross;
+  FSummary.WordWrap := True;
   FDiagram := TProcessorDiagram.Create(Tab);
   FDiagram.CompactWhenCramped := True;
   FDiagram.GrowToFit := True;

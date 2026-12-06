@@ -113,7 +113,12 @@ begin
   Result.SetBounds(ALeft, ATop, AWidth, 17);
   { One that reaches the right margin takes the width there is. }
   if ALeft + AWidth = PageWidth - PageMargin then
+  begin
     Result.Anchors := StretchAcross;
+    { Text from the hardware (a driver's name, a battery's state) may be
+      long: it wraps, moving the rows below down. }
+    Result.WordWrap := True;
+  end;
   if Bold then
   begin
     Font := Result.OwnFont;

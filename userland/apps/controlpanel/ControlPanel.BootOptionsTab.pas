@@ -130,8 +130,19 @@ begin
   AddLabel(Left + 12, 124, 400, 'The safety net that keeps real-time threads from taking a');
   AddLabel(Left + 12, 140, 400, 'processor wholly (realtimelimit=); off: no limit.');
   FLimitNow := AddLabel(Left + 12, 158, 400, '');
-  FWhere := AddLabel(Left, 190, 420, '');
-  FWhen := AddLabel(Left, 207, 420, '');
+  FWhere := AddLabel(Left, 190, 410, '');
+  FWhen := AddLabel(Left, 207, 410, '');
+  { What the system says (the lists, the boot volume's path) wraps to the
+    width, moving what is below down. }
+  ReflowsWrappedChildren := True;
+  FIsolatedNow.WordWrap := True;
+  FLimitNow.WordWrap := True;
+  FWhere.WordWrap := True;
+  FWhen.WordWrap := True;
+  FIsolatedNow.Anchors := [akLeft, akTop, akRight];
+  FLimitNow.Anchors := [akLeft, akTop, akRight];
+  FWhere.Anchors := [akLeft, akTop, akRight];
+  FWhen.Anchors := [akLeft, akTop, akRight];
 end;
 
 procedure TBootOptionsTab.Edited(Sender: TControl);

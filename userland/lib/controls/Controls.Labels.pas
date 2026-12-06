@@ -33,7 +33,8 @@
   the label's width (Controls.TextLayout), from the top, rather than
   being cut off; WrappedHeight says how tall that is at a width, for a
   layout that gives the label the room (shown as it is, without a
-  mnemonic's line).
+  mnemonic's line): a parent with ReflowsWrappedChildren gives it that
+  height and moves what is below it down.
 }
 unit Controls.Labels;
 
@@ -59,9 +60,13 @@ type
     procedure SetShowsMnemonic(Value: Boolean);
   protected
     procedure Paint(var Canvas: TCanvas); override;
+    procedure TextChanged; override;
   public
     constructor Create(AParent: TControl); override;
     function MatchesMnemonic(Character: LongWord): Boolean; override;
+    { With WordWrap: WrappedHeight (a parent that reflows its wrapped
+      children gives it that). }
+    function HeightForWidth(Width: LongInt): LongInt; override;
     procedure ActivateMnemonic(Character: LongWord); override;
     function PreferredSize: TSize; override;
     property Alignment: THorizontalAlignment read FAlignment write SetAlignment;
@@ -101,6 +106,25 @@ procedure TLabel.SetWordWrap(Value: Boolean);
 begin
   FWordWrap := Value;
   Invalidate;
+  if Parent <> nil then
+    Parent.RequestLayout;
+end;
+
+function TLabel.HeightForWidth(Width: LongInt): LongInt;
+begin
+  Result := 0;
+  { One row fits the height it was made with. }
+  if FWordWrap and (RowCountOfLayout(LayOutLine(ControlFace, ReadingText(Text), Scaled(Width))) > 1) then
+    Result := WrappedHeight(Width);
+end;
+
+{ Wrapped text of another length may take other rows: its parent places
+  it (and what is below it) again. }
+procedure TLabel.TextChanged;
+begin
+  inherited TextChanged;
+  if FWordWrap and (Parent <> nil) and Parent.ReflowsWrappedChildren then
+    Parent.RequestLayout;
 end;
 
 function TLabel.WrappedHeight(Width: LongInt): LongInt;

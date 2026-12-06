@@ -5503,7 +5503,14 @@ boxes, tabs, tool buttons, menu headings and menu items draw with it
 (a label of plain text, such as a message box's, turns it off with
 `ShowsMnemonic`; one with `WordWrap` breaks its text into rows at
 spaces rather than being cut off, and `WrappedHeight` says how tall
-that is at a width, for the layout that gives it the room). Alt and a character (not with Ctrl or AltGr, which
+that is at a width, for the layout that gives it the room). A container
+with `ReflowsWrappedChildren` gives such children the height they need
+(`HeightForWidth`) and makes room: what is below one that grows moves
+down (stretched controls give up the height), one kept to the bottom
+grows upwards, and the container counts as that much taller to its
+parent (`ReflowExtra`), so a scroll box scrolls further
+(`ReflowMoves` in `Controls.LayoutRules`, checked by `make
+controls-test`). Alt and a character (not with Ctrl or AltGr, which
 type characters on some layouts), after the accelerators have had their
 chance, picks the first visible, enabled control in tree order whose
 `MatchesMnemonic` says yes; its `ActivateMnemonic` acts: a button
@@ -6720,8 +6727,13 @@ full cells would not fit
 (`CompactWhenCramped`; scrolled by the wheel when even those are taller
 than the tab). Its lists fill their width (spring columns: the
 interfaces' adapter, the Wi-Fi network's name, the users' full name,
-the scheduling group's name), and the Groups tab's note and the IPv6
-tab's addresses wrap rather than being cut off; its
+the scheduling group's name), and text that comes from the hardware or
+the system wraps rather than being cut off, moving what is below it
+down (every page reflows: the Power page's values, the Display page's
+details, the Network Status tab's values, the Wi-Fi connection's lines,
+which grow upwards over a smaller list, the Processors summary and the
+Startup tab's values), as do the Groups tab's note and the IPv6 tab's
+addresses; its
 groups list and dialogs are the task manager's too
 (`SystemPanels.GroupList`, `SystemPanels.GroupDialog`). The Startup
 tab writes kernel options with `Util.BootOptions` (libcoreutils): the

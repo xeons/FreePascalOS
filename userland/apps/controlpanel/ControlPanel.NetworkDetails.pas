@@ -79,6 +79,7 @@ var
 begin
   inherited Create;
   RowTop := Top;
+  Parent.ReflowsWrappedChildren := True;
   for Row := Low(TNetworkDetailRow) to High(TNetworkDetailRow) do
   begin
     Caption := TLabel.Create(Parent);
@@ -89,6 +90,7 @@ begin
     FValues[Row].ShowsMnemonic := False;
     FValues[Row].SetBounds(Left + CaptionWidth, RowTop, Width - CaptionWidth, RowHeight);
     FValues[Row].Anchors := StretchAcross;
+    FValues[Row].WordWrap := True;
     RowTop := RowTop + RowSpacing;
   end;
 end;

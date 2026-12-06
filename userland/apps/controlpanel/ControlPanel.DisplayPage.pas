@@ -115,6 +115,7 @@ begin
   FDetails.ShowsMnemonic := False;
   FDetails.SetBounds(ControlLeft, 146, PageWidth - ControlLeft - PageMargin, 18);
   FDetails.Anchors := StretchAcross;
+  FDetails.WordWrap := True;
 end;
 
 function TDisplayPage.SettingsGroups: TStringArray;

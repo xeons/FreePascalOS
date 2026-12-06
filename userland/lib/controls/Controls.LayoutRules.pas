@@ -39,6 +39,10 @@
   Constraints: a minimum and maximum width and height (a maximum of 0
   is none) that every way of sizing a control respects.
 
+  Reflowing: children that need more height than they were made with
+  (wrapped text) push down the children made below them, or up those
+  above them when they keep to the bottom (ReflowMoves).
+
   Everything here is in pixels: the controls scale their logical units
   before asking.
 }
@@ -69,6 +73,24 @@ type
     Right: LongInt;
     Bottom: LongInt;
   end;
+
+  { A child of a container that reflows: where it was made (Top and
+    Bottom, logical units), how much taller it needs to be (Grow: its
+    text wrapped), and which of the top and bottom edges it keeps its
+    distance to. }
+  TReflowItem = record
+    Top: LongInt;
+    Bottom: LongInt;
+    Grow: LongInt;
+    AnchoredTop: Boolean;
+    AnchoredBottom: Boolean;
+  end;
+  { How far each child's top and bottom edges move (down positive). }
+  TReflowMove = record
+    Top: LongInt;
+    Bottom: LongInt;
+  end;
+  TReflowMoves = array of TReflowMove;
 
   { A maximum of 0 means no maximum. }
   TSizeConstraints = record
@@ -125,7 +147,62 @@ function DockRectangle(Align: TAlign; var Remaining: TRectangle; const Margin: T
 function PlaceInCell(const Cell: TRectangle; const Size: TSize; const Margin: TSpacing; Anchors: TAnchors;
   Fill: Boolean; const Constraints: TSizeConstraints): TRectangle;
 
+{ How each item's edges move when the ones that grow make room: one
+  anchored to the top grows downwards, moving down what was made at or
+  under its bottom (what is stretched to the bottom gives up that
+  height; what keeps to the bottom alone stays); one anchored to the
+  bottom alone grows upwards, moving up what keeps to the bottom above
+  it (what is stretched gives up that height at its foot). Extra: how
+  much taller the whole is (the downward growth). }
+function ReflowMoves(const Items: array of TReflowItem; out Extra: LongInt): TReflowMoves;
+
 implementation
+
+function ReflowMoves(const Items: array of TReflowItem; out Extra: LongInt): TReflowMoves;
+var
+  Index: LongInt;
+  Other: LongInt;
+  Grow: LongInt;
+  KeepsToBottom: Boolean;
+begin
+  Result := nil;
+  SetLength(Result, Length(Items));
+  Extra := 0;
+  for Index := 0 to High(Items) do
+  begin
+    Grow := Items[Index].Grow;
+    if Grow <= 0 then
+      Continue;
+    KeepsToBottom := Items[Index].AnchoredBottom and not Items[Index].AnchoredTop;
+    if not KeepsToBottom then
+    begin
+      Extra := Extra + Grow;
+      Inc(Result[Index].Bottom, Grow);
+      for Other := 0 to High(Items) do
+        if (Other <> Index) and (Items[Other].Top >= Items[Index].Bottom) then
+          if not Items[Other].AnchoredBottom then
+          begin
+            Inc(Result[Other].Top, Grow);
+            Inc(Result[Other].Bottom, Grow);
+          end
+          else if Items[Other].AnchoredTop then
+            Inc(Result[Other].Top, Grow);
+    end
+    else
+    begin
+      Dec(Result[Index].Top, Grow);
+      for Other := 0 to High(Items) do
+        if (Other <> Index) and (Items[Other].Bottom <= Items[Index].Top) then
+          if Items[Other].AnchoredBottom and not Items[Other].AnchoredTop then
+          begin
+            Dec(Result[Other].Top, Grow);
+            Dec(Result[Other].Bottom, Grow);
+          end
+          else if Items[Other].AnchoredBottom then
+            Dec(Result[Other].Bottom, Grow);
+    end;
+  end;
+end;
 
 function MakeSize(Width, Height: LongInt): TSize;
 begin

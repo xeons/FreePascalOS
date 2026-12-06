@@ -366,6 +366,56 @@ begin
     (Rows = 3));
 end;
 
+function ReflowItem(Top, Bottom, Grow: LongInt; AnchoredTop, AnchoredBottom: Boolean): TReflowItem;
+begin
+  Result.Top := Top;
+  Result.Bottom := Bottom;
+  Result.Grow := Grow;
+  Result.AnchoredTop := AnchoredTop;
+  Result.AnchoredBottom := AnchoredBottom;
+end;
+
+function MoveIs(const Move: TReflowMove; Top, Bottom: LongInt): Boolean;
+begin
+  Result := (Move.Top = Top) and (Move.Bottom = Bottom);
+end;
+
+{ Rows whose wrapped values make room. }
+procedure TestReflow;
+var
+  Moves: TReflowMoves;
+  Extra: LongInt;
+begin
+  { A caption and its value on one row (the value wraps onto one more
+    row), the next row, a list stretched to the bottom and a button kept
+    to the bottom. }
+  Moves := ReflowMoves([ReflowItem(10, 27, 0, True, False), ReflowItem(10, 27, 17, True, False),
+    ReflowItem(30, 47, 0, True, False), ReflowItem(50, 280, 0, True, True), ReflowItem(300, 324, 0, False, True)],
+    Extra);
+  Check('reflow: the caption beside a wrapped value stays', MoveIs(Moves[0], 0, 0));
+  Check('reflow: the wrapped value grows downwards', MoveIs(Moves[1], 0, 17));
+  Check('reflow: the row below moves down', MoveIs(Moves[2], 17, 17));
+  Check('reflow: a list stretched to the bottom gives up the height', MoveIs(Moves[3], 17, 0));
+  Check('reflow: what keeps to the bottom stays', MoveIs(Moves[4], 0, 0));
+  CheckNumber('reflow: the whole is taller by the growth', Extra, 17);
+  { Two that grow: what is below both moves by both. }
+  Moves := ReflowMoves([ReflowItem(10, 27, 17, True, False), ReflowItem(30, 47, 34, True, False),
+    ReflowItem(50, 67, 0, True, False)], Extra);
+  Check('reflow: one under a grown one moves, and grows itself', MoveIs(Moves[1], 17, 51));
+  Check('reflow: below both, moved by both', MoveIs(Moves[2], 51, 51));
+  CheckNumber('reflow: taller by both', Extra, 51);
+  { A status line kept to the bottom grows upwards: the row kept to the
+    bottom above it moves up, the list stretched above gives up height. }
+  Moves := ReflowMoves([ReflowItem(28, 200, 0, True, True), ReflowItem(206, 230, 0, False, True),
+    ReflowItem(240, 257, 17, False, True)], Extra);
+  Check('reflow: kept to the bottom, grown upwards', MoveIs(Moves[2], -17, 0));
+  Check('reflow: the row above it moves up', MoveIs(Moves[1], -17, -17));
+  Check('reflow: the stretched list above gives up height at its foot', MoveIs(Moves[0], 0, -17));
+  CheckNumber('reflow: upward growth leaves the whole as tall', Extra, 0);
+  Moves := ReflowMoves([ReflowItem(10, 27, 0, True, False), ReflowItem(30, 47, 0, True, False)], Extra);
+  Check('reflow: nothing grown, nothing moves', MoveIs(Moves[0], 0, 0) and MoveIs(Moves[1], 0, 0) and (Extra = 0));
+end;
+
 { A list view's spring column. }
 procedure TestSpringColumns;
 var
@@ -442,6 +492,7 @@ begin
   CheckNumber('scrolling: a control in view stays', ScrollPositionToShow(50, 100, 60, 20), 50);
   TestVerticalScrolling;
   TestSpringColumns;
+  TestReflow;
 end;
 
 function SequenceText(const Sequence: TChildIndexes): string;

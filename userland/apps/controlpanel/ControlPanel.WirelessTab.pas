@@ -160,10 +160,15 @@ begin
   FStatusLine.ShowsMnemonic := False;
   FStatusLine.SetBounds(TabMargin, RowTop + 29, Width - 2 * TabMargin, 18);
   FStatusLine.Anchors := StretchAcrossBottom;
+  FStatusLine.WordWrap := True;
   FDetailLine := TLabel.Create(Tab);
   FDetailLine.ShowsMnemonic := False;
   FDetailLine.SetBounds(TabMargin, RowTop + 46, Width - 2 * TabMargin, 18);
   FDetailLine.Anchors := StretchAcrossBottom;
+  FDetailLine.WordWrap := True;
+  { A long name or rate wraps upwards: the password's row moves up, the
+    list gives up the height. }
+  Tab.ReflowsWrappedChildren := True;
   FShownState := $FFFF;
   if FAdapter < 0 then
     FStatusLine.Text := 'This machine has no Wi-Fi adapter.'
