@@ -63,6 +63,7 @@ const
   PendingConnectionLost = $04;
   PendingRadioChanged = $08;
   PendingFirmwareFailed = $10;
+  PendingRegulatoryHint = $20;
 
 type
   TConnectionPhase = (PhaseIdle, PhaseScanning, PhaseAuthenticating, PhaseExternalAuthentication,
@@ -81,6 +82,7 @@ type
   TWirelessDevice = record
     Index: Integer;
     Routines: TWirelessDriverRoutines;
+    Extensions: TWirelessDriverExtensions;
     Context: Pointer;
     Capabilities: TWirelessCapabilities;
     Address: TWirelessAddress;
@@ -145,6 +147,9 @@ type
     QueueDrops: Int64;
     LastSignal: LongInt;
     LastReceiveRate: LongWord;
+
+    { The firmware's country (WirelessRegulatoryHint), for the thread. }
+    FirmwareCountry: array[0..1] of Char;
   end;
 
 var
@@ -169,6 +174,13 @@ procedure WirelessTransmitReady(Device: PWirelessDevice);
   registration: its NVM gives the channels). The wireless lock held or
   at passive level before any use. }
 procedure UpdateWirelessCapabilities(Device: PWirelessDevice; const Capabilities: TWirelessCapabilities);
+{ The driver's optional routines (access point, P2P, mesh...); at
+  passive level, after RegisterWirelessAdapter. }
+procedure SetWirelessDriverExtensions(Device: PWirelessDevice; const Extensions: TWirelessDriverExtensions);
+{ The country the firmware's location-aware regulatory (MCC) settled on
+  (two upper-case letters; "00" or "ZZ" for none known): it then rules
+  over the user's and the access point's. Dispatch level or below. }
+procedure WirelessRegulatoryHint(Device: PWirelessDevice; Code0, Code1: Char);
 
 function FindWirelessDevice(Index: LongWord): PWirelessDevice;
 { Takes the oldest queued frame; False when none. For the thread. }
@@ -463,6 +475,21 @@ end;
 procedure UpdateWirelessCapabilities(Device: PWirelessDevice; const Capabilities: TWirelessCapabilities);
 begin
   Device^.Capabilities := Capabilities;
+end;
+
+procedure SetWirelessDriverExtensions(Device: PWirelessDevice; const Extensions: TWirelessDriverExtensions);
+begin
+  Device^.Extensions := Extensions;
+end;
+
+procedure WirelessRegulatoryHint(Device: PWirelessDevice; Code0, Code1: Char);
+begin
+  if Device = nil then
+    Exit;
+  Device^.FirmwareCountry[0] := Code0;
+  Device^.FirmwareCountry[1] := Code1;
+  AtomicOr(Device^.Pending, PendingRegulatoryHint);
+  Wake;
 end;
 
 { --- Registration ----------------------------------------------------------------- }

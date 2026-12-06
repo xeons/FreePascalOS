@@ -32,8 +32,17 @@
 
   What the layer leaves to the hardware: frames are handed over as plain
   802.11 frames (header and body, no FCS); the driver protects them with
-  the keys SetKey installed (CCMP, GCMP, BIP) and gives received frames
-  back decrypted, saying so in TWirelessReceiveInfo.
+  the keys SetKey installed (CCMP, GCMP) and gives received frames
+  back decrypted, saying so in TWirelessReceiveInfo. What the capability
+  flags do not claim for the hardware the layer does in software: packet
+  number replay checks (when the CCMP/GCMP header is left in the frame),
+  BIP on group-addressed management frames, beacon protection.
+
+  Optional routines (access point, P2P and mesh modes, remaining on a
+  channel) come in TWirelessDriverExtensions, set after registering
+  (SetWirelessDriverExtensions); a driver whose firmware decides the
+  country (location-aware regulatory, MCC) reports it with
+  WirelessRegulatoryHint (Wireless.Devices).
 }
 unit Wireless.Adapters;
 
@@ -74,6 +83,24 @@ const
   { The driver watches the beacons (the firmware filters them) and calls
     WirelessConnectionLost; the layer does not time them itself. }
   CapabilityReportsBeaconLoss = $40000;
+  { What the hardware checks on received frames itself; without these
+    flags the 802.11 layer does it in software where it can: }
+  { the packet numbers of received protected frames (replays dropped);
+    without it the layer checks them when the CCMP/GCMP header is left
+    in the frame (ReceiveSecurityHeaderPresent). }
+  CapabilityReplayCheckInHardware = $80000;
+  { BIP: verifying the MME of received group-addressed management frames
+    and signing those sent with the IGTK; without it the layer does both
+    (SetKey still gets the IGTK). }
+  CapabilityManagementProtectionInHardware = $100000;
+  { Beacon protection: checking beacons' MME with the BIGTK (key kind
+    WirelessKeyBeaconGroup is passed to SetKey only with this flag); the
+    layer does it otherwise. }
+  CapabilityBeaconProtectionInHardware = $200000;
+  { Modes besides the station's, for TWirelessDriverExtensions.SetMode. }
+  CapabilityAccessPoint = $400000;
+  CapabilityPeerToPeer = $800000;
+  CapabilityMesh = $1000000;
 
   { TWirelessReceiveInfo.Flags. }
   ReceiveDecrypted = $01;
@@ -86,12 +113,24 @@ const
   ReceiveDecryptFailed = $08;
   { A frame we sent, looped back by the simulator: ignore. }
   ReceiveFromScan = $10;
+  { The hardware checked this frame's packet number already. }
+  ReceiveReplayChecked = $20;
 
   { TransmitData flags. }
   TransmitEapol = $01;
   { Send without protection even if a pairwise key is installed (the
     first EAPOL frames). }
   TransmitNoEncryption = $02;
+
+  { TWirelessKey.Kind besides the ABI's 1-3: the BIGTK (key IDs 6, 7). }
+  KeyKindBeaconGroup = 4;
+
+  { TWirelessDriverExtensions.SetMode. }
+  WirelessModeStation = 0;
+  WirelessModeAccessPoint = 1;
+  WirelessModePeerToPeerGroupOwner = 2;
+  WirelessModePeerToPeerClient = 3;
+  WirelessModeMesh = 4;
 
 type
   TWirelessBand = record
@@ -250,6 +289,70 @@ type
     { nil, or the link's signal and rates now. }
     GetLinkInfo: procedure(Context: Pointer; out Info: TWirelessLinkInfo);
   end;
+
+  { An access point (or a P2P group owner, or a mesh point) the driver
+    beacons for: the beacon frame is a template the driver sends every
+    BeaconInterval (it fills the timestamp, and the TIM if it buffers
+    for stations in power save). }
+  TWirelessAccessPointParameters = record
+    Frequency: LongWord;
+    Band: LongWord;
+    ChannelWidth: LongWord;
+    CenterFrequency: LongWord;
+    BeaconInterval: Word;
+    DtimPeriod: Byte;
+    Hidden: Boolean;
+    SsidLength: Integer;
+    Ssid: array[0..31] of Char;
+    Beacon: PByte;
+    BeaconLength: Integer;
+    { The offset of the TIM element in Beacon (0: none). }
+    TimOffset: Integer;
+  end;
+  PWirelessAccessPointParameters = ^TWirelessAccessPointParameters;
+
+  { A station associated with our access point (or a mesh peer). }
+  TWirelessStationParameters = record
+    Address: TWirelessAddress;
+    AssociationId: Word;
+    Capability: Word;
+    ListenInterval: Word;
+    UseQos: Boolean;
+    UseHt: Boolean;
+    UseVht: Boolean;
+    UseHe: Boolean;
+    UseManagementProtection: Boolean;
+    SupportedRates: LongWord;
+    { Its association request's elements (capabilities). }
+    Elements: PByte;
+    ElementsLength: Integer;
+  end;
+  PWirelessStationParameters = ^TWirelessStationParameters;
+
+  { Optional routines, given with SetWirelessDriverExtensions after
+    RegisterWirelessAdapter (a record kept apart from
+    TWirelessDriverRoutines so drivers that fill that record field by
+    field never leave one of these undefined). nil: not done. }
+  TWirelessDriverExtensions = record
+    { The interface's mode (WirelessMode*): the station's until asked;
+      False if the hardware cannot. }
+    SetMode: function(Context: Pointer; Mode: LongWord): Boolean;
+    StartAccessPoint: function(Context: Pointer; const Parameters: TWirelessAccessPointParameters): Boolean;
+    StopAccessPoint: procedure(Context: Pointer);
+    { A new beacon template (elements changed, a new BIGTK MME...). }
+    UpdateBeacon: function(Context: Pointer; Beacon: PByte; Length: Integer; TimOffset: Integer): Boolean;
+    AddStation: function(Context: Pointer; const Station: TWirelessStationParameters): Boolean;
+    RemoveStation: procedure(Context: Pointer; const Address: TWirelessAddress);
+    { The station's port (802.1X): data other than EAPOL may pass. }
+    SetStationAuthorized: procedure(Context: Pointer; const Address: TWirelessAddress; Authorized: Boolean);
+    { Stay on another channel for a while (P2P listen and negotiation,
+      mesh peering); 0 milliseconds goes back. }
+    RemainOnChannel: function(Context: Pointer; Frequency: LongWord; Milliseconds: LongWord): Boolean;
+    { Tune to a channel and stay (mesh, P2P group owner before the
+      beacons start). }
+    SetChannel: function(Context: Pointer; Frequency: LongWord; ChannelWidth: LongWord): Boolean;
+  end;
+  PWirelessDriverExtensions = ^TWirelessDriverExtensions;
 
 { The index of a band (0, 1, 2) for Band24Gigahertz etc.; -1 for none. }
 function BandIndex(Band: LongWord): Integer;

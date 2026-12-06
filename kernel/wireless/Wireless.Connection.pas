@@ -1002,6 +1002,20 @@ begin
       Inc(Device^.BeaconsLost);
       LoseConnection(Device, ReasonInactivity, WirelessDisconnectBeaconLoss);
     end;
+  if (Pending and PendingRegulatoryHint) <> 0 then
+  begin
+    SetFirmwareCountry(Device^.FirmwareCountry[0], Device^.FirmwareCountry[1]);
+    Say(Device, 'the firmware''s regulatory domain: ');
+    DebugWriteCharacter(Device^.FirmwareCountry[0]);
+    DebugWriteCharacter(Device^.FirmwareCountry[1]);
+    if CurrentCountrySource <> CountrySourceFirmware then
+      DebugWrite(' (not a country: the others rule)');
+    SayEnd;
+    Event := NewEvent(Device, WirelessEventRegulatoryChanged);
+    Event.Status := CurrentCountrySource;
+    Post(Device, Event, PByte(@Device^.FirmwareCountry[0]), 2);
+    NoteNetworkChange;
+  end;
   if (Pending and PendingRadioChanged) <> 0 then
   begin
     if Device^.HardwareBlocked then

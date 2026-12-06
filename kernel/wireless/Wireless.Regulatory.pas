@@ -22,7 +22,9 @@
   passive scanning, no probing) - from wireless-regdb, compiled into a
   table (Wireless.RegulatoryRules.inc, scripts/make-regulatory-table.py).
 
-  The country in force is the user's (WirelessSetCountry, kept by the
+  The country in force is the firmware's where its location-aware
+  regulatory reports one (WirelessRegulatoryHint), else the user's
+  (WirelessSetCountry, kept by the
   wireless service in the settings), else the one the access point we
   are associated with announces in its country element, else the world
   rules ("00": 2.4 GHz channels 1-11 active, the rest passive). Leaving
@@ -63,6 +65,9 @@ const
   CountrySourceWorld = 0;
   CountrySourceUser = 1;
   CountrySourceAccessPoint = 2;
+  { The firmware's location-aware regulatory (Intel's MCC): it rules over
+    the others, as Linux's self-managed drivers do. }
+  CountrySourceFirmware = 3;
 
   { What a channel may do in the country in force. }
   ChannelDisabled = 0;
@@ -85,6 +90,8 @@ function RegulatoryCountryAt(Index: Integer): TRegulatoryCountry;
 procedure SetUserCountry(Code0, Code1: Char);
 procedure SetAccessPointCountry(Code0, Code1: Char);
 procedure ClearAccessPointCountry;
+{ "00", "ZZ" or an unknown code clears it. }
+procedure SetFirmwareCountry(Code0, Code1: Char);
 function CurrentCountryIndex: Integer;
 function CurrentCountrySource: Integer;
 { What a channel may do now. }
@@ -97,6 +104,7 @@ implementation
 var
   UserCountry: Integer = -1;
   AccessPointCountry: Integer = -1;
+  FirmwareCountry: Integer = -1;
 
 function UpperCase(Character: Char): Char;
 begin
@@ -176,9 +184,16 @@ begin
   AccessPointCountry := -1;
 end;
 
+procedure SetFirmwareCountry(Code0, Code1: Char);
+begin
+  FirmwareCountry := FindRegulatoryCountry(Code0, Code1);
+end;
+
 function CurrentCountryIndex: Integer;
 begin
-  if UserCountry > 0 then
+  if FirmwareCountry > 0 then
+    Result := FirmwareCountry
+  else if UserCountry > 0 then
     Result := UserCountry
   else if AccessPointCountry > 0 then
     Result := AccessPointCountry
@@ -188,7 +203,9 @@ end;
 
 function CurrentCountrySource: Integer;
 begin
-  if UserCountry > 0 then
+  if FirmwareCountry > 0 then
+    Result := CountrySourceFirmware
+  else if UserCountry > 0 then
     Result := CountrySourceUser
   else if AccessPointCountry > 0 then
     Result := CountrySourceAccessPoint

@@ -202,8 +202,18 @@ const
   WirelessKeyPairwise = 1;
   WirelessKeyGroup = 2;
   WirelessKeyManagementGroup = 3;
+  { The BIGTK (beacon protection, key IDs 6 and 7). }
+  WirelessKeyBeaconGroup = 4;
   { TAbiWirelessKey.Flags. }
   WirelessKeyDefaultTransmit = $0001;
+
+  { TAbiWirelessStatus.Protection. }
+  WirelessProtectionManagementFrames = $0001;
+  WirelessProtectionBeacons = $0002;
+  { The 802.11 layer checks packet numbers / BIP itself (the hardware
+    does not). }
+  WirelessProtectionSoftwareReplayCheck = $0004;
+  WirelessProtectionSoftwareBip = $0008;
 
   { Options (WirelessSetOptions, TAbiWirelessStatus.Options). }
   WirelessOptionPowerSave = $0001;
@@ -245,6 +255,10 @@ const
     whole 802.11 frame it received; Flags: WirelessFrameProtected if
     the station's radio protected it (with keys that match). }
   WirelessEventSimulatorFrame = 11;
+  { The firmware's location-aware regulatory named a country: Status:
+    the source now in force (WirelessCountryFrom*); Data: the two
+    letters the firmware gave. }
+  WirelessEventRegulatoryChanged = 12;
 
   WirelessFailedAuthentication = 1;
   WirelessFailedAssociation = 2;
@@ -332,6 +346,17 @@ type
     FramesReceived: QWord;
     FramesSent: QWord;
     DecryptFailures: QWord;
+    { Protected frames dropped as replays (packet number not above the
+      last), group-addressed management frames whose MME was missing or
+      did not check, beacons whose MME did not check (beacon
+      protection). }
+    ReplaysDropped: QWord;
+    ManagementMicFailures: QWord;
+    BeaconMicFailures: QWord;
+    { WirelessProtection*. }
+    Protection: LongWord;
+    { WirelessCountryFrom*: where Country comes from. }
+    CountrySource: LongWord;
   end;
   PAbiWirelessStatus = ^TAbiWirelessStatus;
 
