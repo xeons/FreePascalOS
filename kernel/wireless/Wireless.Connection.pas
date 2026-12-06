@@ -668,15 +668,37 @@ procedure ConsiderRoaming(Device: PWirelessDevice);
 var
   Candidate: PBssEntry;
   Fresh: PBssEntry;
+  Info: TWirelessLinkInfo;
 begin
   if Device^.Phase <> PhaseConnected then
     Exit;
+  { The driver's own reading of the link wins over the beacons'. }
   Fresh := FindBss(Device^.Table^, Device^.Current.Bssid);
-  if Fresh <> nil then
+  if Assigned(Device^.Routines.GetLinkInfo) then
+  begin
+    Device^.Routines.GetLinkInfo(Device^.Context, Info);
+    if Info.SignalDbm <> 0 then
+      Device^.Current.SignalDbm := Info.SignalDbm
+    else if Fresh <> nil then
+      Device^.Current.SignalDbm := Fresh^.SignalDbm;
+  end
+  else if Fresh <> nil then
     Device^.Current.SignalDbm := Fresh^.SignalDbm;
   Candidate := FindRoamCandidate(Device);
   if (Candidate = nil) or (Candidate^.SignalDbm < Device^.Current.SignalDbm + RoamMargin) then
+  begin
+    Say(Device, 'no better access point');
+    if Candidate <> nil then
+    begin
+      DebugWrite(' (the best, ');
+      SayBssid(Candidate^.Bssid);
+      DebugWrite(', ');
+      DebugWriteSignedDecimal(Candidate^.SignalDbm);
+      DebugWrite(' dBm)');
+    end;
+    SayEnd;
     Exit;
+  end;
   RoamTo(Device, Candidate, WirelessRoamOnSignal);
 end;
 
@@ -1065,7 +1087,17 @@ begin
             ((Device^.Target.Flags and WirelessConnectNoRoaming) = 0) and
             (Device^.Current.SignalDbm < RoamSignalThreshold) and not Device^.ScanRunning and
             (Now > Device^.LastScanEnded + RoamScanSpacingMilliseconds) then
-            StartDeviceScan(Device, ScanForRoam, nil, nil, 0);
+          begin
+            Say(Device, 'signal ');
+            DebugWriteSignedDecimal(Device^.Current.SignalDbm);
+            DebugWrite(' dBm: looking for a better access point');
+            SayEnd;
+            if StartDeviceScan(Device, ScanForRoam, nil, nil, 0) <> ErrorNone then
+            begin
+              Say(Device, 'the roaming scan could not start');
+              SayEnd;
+            end;
+          end;
         end;
       end;
   end;

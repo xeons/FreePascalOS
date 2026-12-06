@@ -100,6 +100,13 @@ type
     FRetries: Integer;
     FUserDisconnected: Boolean;
     FNextScan: QWord;
+    { Store the profile once the join succeeds (a new or changed
+      password is kept only when it worked). }
+    FStoreOnSuccess: Boolean;
+    { Networks whose stored password was refused: not joined by
+      themselves until it changes. }
+    FRefused: array of string;
+    procedure Succeeded;
     FCache: array of TPmksaEntry;
     procedure Say(const Text: string);
     procedure Fail(const Why: string; Security: Boolean);
@@ -119,12 +126,13 @@ type
     procedure Cache(const Bssid: TMacAddress; const Pmk: TPmk; const Pmkid: TPmkid);
     procedure Forget(const Bssid: TMacAddress);
     procedure AutoConnect;
+    function IsRefused(const Ssid: string): Boolean;
   public
     constructor Create(AdapterIndex: LongWord; const Adapter: TAbiWirelessAdapter);
     { Joins the network (Profile: what is known of it). ErrorNone, or
       ErrorNotFound when no such network was seen (a scan runs, and the
       join follows if it appears). }
-    function Connect(const Profile: TWirelessProfile; Hidden: Boolean): LongInt;
+    function Connect(const Profile: TWirelessProfile; Hidden: Boolean; StoreOnSuccess: Boolean = False): LongInt;
     procedure Disconnect;
     procedure HandleEvent(const Event: TAbiWirelessEvent);
     { Timers: retries, automatic connection, periodic scans. }
@@ -173,10 +181,24 @@ end;
 procedure TStation.Say(const Text: string);
 begin
   WriteLn('wireless: ', Text);
+  Flush(Output);
+end;
+
+procedure TStation.Succeeded;
+begin
+  if FStoreOnSuccess then
+    StoreProfile(FProfile);
+  FStoreOnSuccess := False;
 end;
 
 procedure TStation.Fail(const Why: string; Security: Boolean);
 begin
+  if Pos('wrong password', Why) > 0 then
+  begin
+    SetLength(FRefused, Length(FRefused) + 1);
+    FRefused[High(FRefused)] := FProfile.Ssid;
+  end;
+  FStoreOnSuccess := False;
   FFailure := Why;
   FPhase := StationFailed;
   Say(FProfile.Ssid + ': ' + Why);
@@ -390,11 +412,17 @@ begin
     FCache[Index].Expires := 0;
 end;
 
-function TStation.Connect(const Profile: TWirelessProfile; Hidden: Boolean): LongInt;
+function TStation.Connect(const Profile: TWirelessProfile; Hidden: Boolean; StoreOnSuccess: Boolean): LongInt;
 var
   Network: TAbiWirelessNetwork;
+  Index: Integer;
 begin
   FProfile := Profile;
+  FStoreOnSuccess := StoreOnSuccess;
+  { Asked for by the user: the network may be joined by itself again. }
+  for Index := 0 to High(FRefused) do
+    if FRefused[Index] = Profile.Ssid then
+      FRefused[Index] := '';
   FHidden := Hidden or ((Profile.Flags and WirelessServiceHidden) <> 0);
   FFailure := '';
   FUserDisconnected := False;
@@ -599,6 +627,7 @@ begin
   if FAkm = 0 then
   begin
     FPhase := StationConnected;
+    Succeeded;
     Exit;
   end;
   RequestLength := Event.Data[0] or (Event.Data[1] shl 8);
@@ -700,6 +729,7 @@ begin
     FPhase := StationConnected;
     FRetries := 0;
     FFailure := '';
+    Succeeded;
     Say(Format('connected to "%s" at %s (%s, %s)', [FProfile.Ssid, BssidText(FBssid), KeyManagementName(FAkm),
       CipherName(FPairwise)]));
     LogInfo('wireless', Format('connected to "%s"', [FProfile.Ssid]), ['Network', FProfile.Ssid,
@@ -798,6 +828,16 @@ begin
   FPhase := StationIdle;
 end;
 
+function TStation.IsRefused(const Ssid: string): Boolean;
+var
+  Index: Integer;
+begin
+  for Index := 0 to High(FRefused) do
+    if FRefused[Index] = Ssid then
+      Exit(True);
+  Result := False;
+end;
+
 procedure TStation.AutoConnect;
 var
   Networks: TWirelessNetworkArray;
@@ -813,7 +853,7 @@ begin
   begin
     Ssid := NetworkSsid(Networks[Index]);
     Known := FindProfile(Ssid);
-    if (Known < 0) or ((Profiles[Known].Flags and WirelessServiceAutoConnect) = 0) then
+    if (Known < 0) or ((Profiles[Known].Flags and WirelessServiceAutoConnect) = 0) or IsRefused(Ssid) then
       Continue;
     if (Best < 0) or (Profiles[Known].Priority > Profiles[Best].Priority) or
       ((Profiles[Known].Priority = Profiles[Best].Priority) and (Networks[Index].SignalDbm > BestSignal)) then
@@ -825,8 +865,8 @@ begin
   { Hidden networks are probed for by name. }
   if Best < 0 then
     for Index := 0 to High(Profiles) do
-      if (Profiles[Index].Flags and (WirelessServiceHidden or WirelessServiceAutoConnect)) =
-        (WirelessServiceHidden or WirelessServiceAutoConnect) then
+      if ((Profiles[Index].Flags and (WirelessServiceHidden or WirelessServiceAutoConnect)) =
+        (WirelessServiceHidden or WirelessServiceAutoConnect)) and not IsRefused(Profiles[Index].Ssid) then
       begin
         Best := Index;
         Break;

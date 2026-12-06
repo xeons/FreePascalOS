@@ -66,6 +66,7 @@ var
 procedure Say(const Text: string);
 begin
   WriteLn('wireless: ', Text);
+  Flush(Output);
 end;
 
 function IsAdministrator(const Peer: TAbiChannelPeer; Password: PChar): Boolean;
@@ -160,11 +161,15 @@ begin
   Profile.Flags := Request.Flags and (WirelessServiceAutoConnect or WirelessServiceHidden);
   if Request.Priority <> 0 then
     Profile.Priority := Request.Priority;
-  if (Request.Flags and WirelessServiceDoNotStore) = 0 then
-    StoreProfile(Profile);
   if (Request.Flags and WirelessServiceStoreOnly) <> 0 then
+  begin
+    StoreProfile(Profile);
     Exit(ErrorNone);
-  Result := Station.Connect(Profile, (Request.Flags and WirelessServiceHidden) <> 0);
+  end;
+  { Stored once it worked: a mistyped password does not replace a good
+    one, nor is a network kept that was never joined. }
+  Result := Station.Connect(Profile, (Request.Flags and WirelessServiceHidden) <> 0,
+    (Request.Flags and WirelessServiceDoNotStore) = 0);
 end;
 
 function CarryOut(const Peer: TAbiChannelPeer; var Request: TWirelessServiceRequest;
