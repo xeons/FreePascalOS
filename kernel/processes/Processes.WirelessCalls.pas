@@ -135,6 +135,7 @@ begin
   Country := RegulatoryCountryAt(CurrentCountryIndex);
   Status.Country[0] := Country.Code[0];
   Status.Country[1] := Country.Code[1];
+  Status.CountrySource := CurrentCountrySource;
   if Device^.Phase in [PhaseAuthenticating, PhaseExternalAuthentication, PhaseAssociating, PhaseAssociated,
     PhaseConnected] then
   begin
