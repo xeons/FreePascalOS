@@ -86,6 +86,7 @@ uses
   Wireless.EventQueues,
   Wireless.Regulatory,
   Wireless.Scanning,
+  Wireless.ManagementProtection,
   Debug.Output;
 
 const
@@ -170,6 +171,16 @@ begin
   Result := Device^.Routines.TransmitManagement(Device^.Context, Frame, Length);
 end;
 
+{ A robust management frame to the access point: with management frame
+  protection in force (connected), it goes with the Protected bit set
+  and the hardware adds CCMP with the pairwise key. }
+function TransmitRobust(Device: PWirelessDevice; Frame: PByte; Length: Integer): Boolean;
+begin
+  if Device^.ManagementProtection and (Device^.Phase = PhaseConnected) then
+    Frame[1] := Frame[1] or FrameFlagProtected;
+  Result := Transmit(Device, Frame, Length);
+end;
+
 { --- Ending ------------------------------------------------------------- }
 
 procedure ResetConnection(Device: PWirelessDevice);
@@ -182,6 +193,7 @@ begin
   begin
     SetDataPath(Device, False, False, NoAddress);
     Device^.Routines.RemoveKeys(Device^.Context);
+    ClearDeviceKeys(Device);
     Device^.Routines.Leave(Device^.Context);
   end;
   Device^.Phase := PhaseIdle;
@@ -236,7 +248,7 @@ begin
   begin
     Length := BuildLeaveFrame(@Frame[0], FrameDeauthentication, Device^.Current.Bssid, Device^.Address, Reason,
       NextSequence(Device));
-    Transmit(Device, @Frame[0], Length);
+    TransmitRobust(Device, @Frame[0], Length);
     Say(Device, 'left ');
     SaySsid(Device^.Current);
     SayEnd;
@@ -876,6 +888,7 @@ procedure HandleLeave(Device: PWirelessDevice; Frame: PQueuedFrame);
 var
   Bytes: PByte;
   Reason: Word;
+  Offset: Integer;
 begin
   Bytes := @Frame^.Bytes[0];
   if (Frame^.Length < 26) or not AddressesEqual(FrameAddress(Bytes, 3)^, Device^.Current.Bssid) then
@@ -884,11 +897,18 @@ begin
     PhaseConnected]) then
     Exit;
   { With management frame protection an unprotected deauthentication
-    may be forged: ignored (802.11-2020 11.13). }
+    may be forged: ignored (802.11-2020 11.13); a group-addressed one
+    passed BIP already (ManagementFrameAccepted). }
   if Device^.ManagementProtection and (Device^.Phase = PhaseConnected) and
-    ((FrameFlags(Bytes) and FrameFlagProtected) = 0) then
+    ((FrameFlags(Bytes) and FrameFlagProtected) = 0) and not AddressIsGroup(FrameAddress(Bytes, 1)^) then
     Exit;
-  Reason := Bytes[24] or (Word(Bytes[25]) shl 8);
+  Offset := 24;
+  if ((FrameFlags(Bytes) and FrameFlagProtected) <> 0) and
+    ((Frame^.Info.Flags and ReceiveSecurityHeaderPresent) <> 0) then
+    Inc(Offset, CcmpHeaderBytes);
+  if Frame^.Length < Offset + 2 then
+    Exit;
+  Reason := Bytes[Offset] or (Word(Bytes[Offset + 1]) shl 8);
   if Device^.Phase in [PhaseAssociated, PhaseConnected] then
     LoseConnection(Device, Reason, 0)
   else
@@ -915,7 +935,7 @@ begin
   begin
     Length := BuildSaQueryResponse(@Response[0], Device^.Current.Bssid, Device^.Address,
       Bytes[HeaderLength + 2] or (Word(Bytes[HeaderLength + 3]) shl 8), NextSequence(Device));
-    Transmit(Device, @Response[0], Length);
+    TransmitRobust(Device, @Response[0], Length);
   end;
 end;
 
@@ -941,6 +961,90 @@ begin
   Post(Device, Event, @Frame^.Bytes[Offset], Frame^.Length - Offset);
 end;
 
+{ Action categories that are not robust (802.11-2020 table 9-51):
+  public, HT, unprotected WNM, self-protected, vendor specific. }
+function IsRobustAction(Category: Byte): Boolean;
+begin
+  Result := not (Category in [4, 7, 11, 15, 127]);
+end;
+
+{ The checks of management frame protection the hardware does not do:
+  a group-addressed robust frame needs a valid MME (BIP with the IGTK),
+  an individually addressed one the Protected bit and a fresh packet
+  number; a beacon of the access point, with beacon protection, a valid
+  MME made with the BIGTK. False: the frame is dropped (counted). }
+function ManagementFrameAccepted(Device: PWirelessDevice; Frame: PQueuedFrame): Boolean;
+var
+  Bytes: PByte;
+  Kind: Byte;
+  Offset: Integer;
+  Verdict: TBipResult;
+begin
+  Result := True;
+  Bytes := @Frame^.Bytes[0];
+  Kind := FrameKind(Bytes);
+  if not (Device^.Phase in [PhaseAssociated, PhaseConnected]) or
+    not AddressesEqual(FrameAddress(Bytes, 3)^, Device^.Current.Bssid) then
+    Exit;
+  if Kind = FrameBeacon then
+  begin
+    if not Device^.BeaconProtection or
+      ((Device^.Capabilities.Flags and CapabilityBeaconProtectionInHardware) <> 0) then
+      Exit;
+    Verdict := VerifyBip(Device^.ManagementKeys, 6, Bytes, Frame^.Length);
+    if Verdict <> BipValid then
+    begin
+      Inc(Device^.BeaconMicFailures);
+      if (Device^.BeaconMicFailures and 63) = 1 then
+      begin
+        Say(Device, 'a beacon of the access point failed beacon protection (');
+        case Verdict of
+          BipNoElement: DebugWrite('no MME');
+          BipUnknownKey: DebugWrite('unknown key');
+          BipReplay: DebugWrite('replayed');
+        else
+          DebugWrite('bad MIC');
+        end;
+        DebugWrite('); ignored');
+        SayEnd;
+      end;
+      Result := False;
+    end;
+    Exit;
+  end;
+  if not (Kind in [FrameDeauthentication, FrameDisassociation, FrameAction]) then
+    Exit;
+  if not Device^.ManagementProtection or (Device^.Phase <> PhaseConnected) then
+    Exit;
+  if Kind = FrameAction then
+  begin
+    Offset := ManagementHeaderBytes;
+    if ((FrameFlags(Bytes) and FrameFlagProtected) <> 0) and
+      ((Frame^.Info.Flags and ReceiveSecurityHeaderPresent) <> 0) then
+      Inc(Offset, CcmpHeaderBytes);
+    if (Frame^.Length <= Offset) or not IsRobustAction(Bytes[Offset]) then
+      Exit;
+  end;
+  if AddressIsGroup(FrameAddress(Bytes, 1)^) then
+  begin
+    if (Device^.Capabilities.Flags and CapabilityManagementProtectionInHardware) <> 0 then
+      Exit;
+    Verdict := VerifyBip(Device^.ManagementKeys, 4, Bytes, Frame^.Length);
+    if Verdict <> BipValid then
+    begin
+      Inc(Device^.ManagementMicFailures);
+      Say(Device, 'a group-addressed management frame failed BIP; ignored');
+      SayEnd;
+      Result := False;
+    end;
+    Exit;
+  end;
+  { Unprotected: ignored (802.11-2020 11.13), not counted as a failure. }
+  if (FrameFlags(Bytes) and FrameFlagProtected) = 0 then
+    Exit(False);
+  Result := PassesReplayCheck(Device, Bytes, Frame^.Length, Frame^.Info);
+end;
+
 procedure HandleQueuedFrame(Device: PWirelessDevice; Frame: PQueuedFrame);
 var
   Bytes: PByte;
@@ -951,6 +1055,8 @@ begin
     HandleEapol(Device, Frame);
     Exit;
   end;
+  if not ManagementFrameAccepted(Device, Frame) then
+    Exit;
   case FrameKind(Bytes) of
     FrameBeacon: HandleBeacon(Device, Frame, False);
     FrameProbeResponse: HandleBeacon(Device, Frame, True);

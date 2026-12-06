@@ -38,7 +38,10 @@
   access point on the channels scanned), its data frames to the one it
   is joined to.
 
-  Protection: the radio stands in for hardware crypto. Once both sides
+  Protection: the radio stands in for hardware crypto that decrypts but
+  checks neither packet numbers nor BIP (the 802.11 layer does both):
+  wifisim puts real CCMP headers (packet numbers) and MMEs in what it
+  sends. Once both sides
   installed keys, a data frame goes "protected" only if the receiver
   holds the same key (the pairwise key both derived, or the group key
   the access point sent): otherwise it is dropped and counted, as a
@@ -77,7 +80,7 @@ uses
   Debug.Output;
 
 const
-  MaximumAccessPoints = 8;
+  MaximumAccessPoints = 16;
   ScanMilliseconds = 250;
   StationAddress: TWirelessAddress = ($02, $00, $00, $00, $01, $00);
 
@@ -256,8 +259,17 @@ begin
   if not Result then
     Exit;
   Index := FindAccessPoint(FrameAddress(Frame, 1)^);
-  if Index >= 0 then
-    DeliverToAccessPoint(Index, Frame, Length, (FrameFlags(Frame) and FrameFlagProtected) <> 0);
+  if Index < 0 then
+    Exit;
+  { A protected management frame goes with the pairwise key: the access
+    point must hold the same one. }
+  if ((FrameFlags(Frame) and FrameFlagProtected) <> 0) and
+    not KeysMatch(Radio^.Pairwise, Radio^.AccessPoints[Index].Pairwise) then
+  begin
+    AtomicIncrement(Radio^.Dropped);
+    Exit;
+  end;
+  DeliverToAccessPoint(Index, Frame, Length, (FrameFlags(Frame) and FrameFlagProtected) <> 0);
 end;
 
 function TransmitData(Context: Pointer; Frame: PByte; Length: Integer; Flags: LongWord): Boolean;
@@ -342,6 +354,7 @@ var
   ForStation: Boolean;
   Group: Boolean;
   Copy: PByte;
+  Matching: Boolean;
 begin
   Point := @Radio^.AccessPoints[Index];
   if not Radio^.RadioOn or (Length < ManagementHeaderBytes) then
@@ -365,6 +378,24 @@ begin
   end;
   if not Radio^.Joined or not AddressesEqual(Radio^.JoinedBssid, Point^.Bssid) then
     Exit;
+  { The access point protected it itself (its CCMP header with the
+    packet number is in the frame): "decrypted" if the station holds the
+    same key, the header left for the layer's replay check. }
+  if (FrameFlags(Frame) and FrameFlagProtected) <> 0 then
+  begin
+    if Group and ((Frame[0] and FrameTypeMask) = FrameTypeData) then
+      Matching := KeysMatch(Point^.Group, Radio^.Group)
+    else
+      Matching := KeysMatch(Point^.Pairwise, Radio^.Pairwise);
+    if not Matching then
+    begin
+      AtomicIncrement(Radio^.Dropped);
+      Exit;
+    end;
+    Info.Flags := ReceiveDecrypted or ReceiveSecurityHeaderPresent;
+    WirelessFrameReceived(Radio^.Device, Frame, Length, Info);
+    Exit;
+  end;
   if (Frame[0] and FrameTypeMask) = FrameTypeData then
   begin
     if Group and Point^.Group.Installed then
@@ -507,7 +538,8 @@ begin
   Capabilities.HeCapabilitiesLength := SizeOf(HeCapabilities);
   CopyMemory(@Capabilities.HeCapabilities[0], @HeCapabilities[0], SizeOf(HeCapabilities));
   Capabilities.Ciphers := (1 shl WirelessCipherCcmp128) or (1 shl WirelessCipherCcmp256) or
-    (1 shl WirelessCipherGcmp128) or (1 shl WirelessCipherGcmp256) or (1 shl WirelessCipherBipCmac128);
+    (1 shl WirelessCipherGcmp128) or (1 shl WirelessCipherGcmp256) or (1 shl WirelessCipherBipCmac128) or
+    (1 shl WirelessCipherBipCmac256) or (1 shl WirelessCipherBipGmac128) or (1 shl WirelessCipherBipGmac256);
   Capabilities.MaximumScanSsids := 4;
 end;
 

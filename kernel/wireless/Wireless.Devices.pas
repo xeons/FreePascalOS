@@ -51,7 +51,9 @@ uses
   Wireless.Definitions,
   Wireless.Adapters,
   Wireless.EventQueues,
-  Wireless.BssTable;
+  Wireless.BssTable,
+  Wireless.Replay,
+  Wireless.ManagementProtection;
 
 const
   MaximumWirelessDevices = 4;
@@ -148,6 +150,19 @@ type
     LastSignal: LongInt;
     LastReceiveRate: LongWord;
 
+    { Protection the layer does where the hardware does not
+      (CapabilityReplayCheckInHardware and the others): the packet
+      number counters (ReplayLock), the IGTKs and BIGTKs for BIP and
+      beacon protection (the wireless lock). }
+    ReplayLock: TSpinLock;
+    PairwiseReplay: TReplayCounters;
+    GroupReplay: TGroupReplayCounters;
+    ManagementKeys: TManagementKeys;
+    BeaconProtection: Boolean;
+    ReplaysDropped: Int64;
+    ManagementMicFailures: Int64;
+    BeaconMicFailures: Int64;
+
     { The firmware's country (WirelessRegulatoryHint), for the thread. }
     FirmwareCountry: array[0..1] of Char;
   end;
@@ -191,6 +206,20 @@ procedure SetDataPath(Device: PWirelessDevice; Open, Authorized: Boolean; const 
 { An EAPOL frame from the wireless service: sent unprotected before the
   pairwise key, protected after. }
 function TransmitEapolFrame(Device: PWirelessDevice; Eapol: PByte; Length: Integer): Boolean;
+{ Installs a key (the wireless lock held): the driver's SetKey, and
+  what the layer keeps for its own checks - packet number counters
+  reset or set from the RSC, IGTK and BIGTK for BIP in software. }
+function InstallDeviceKey(Device: PWirelessDevice; const Key: TWirelessKey): Boolean;
+{ Forgets the layer's keys and counters (the connection ended). }
+procedure ClearDeviceKeys(Device: PWirelessDevice);
+{ The packet number check of a received protected frame (data or
+  management) where the hardware does not do it: False for a replay
+  (counted). True when there is nothing the layer can check. }
+function PassesReplayCheck(Device: PWirelessDevice; Frame: PByte; Length: Integer;
+  const Info: TWirelessReceiveInfo): Boolean;
+{ The protection the device runs (WirelessProtection*). }
+function DeviceProtectionFlags(Device: PWirelessDevice): LongWord;
+
 { The flags of TAbiWirelessAdapter for the device. }
 function WirelessAdapterFlags(Device: PWirelessDevice): LongWord;
 
@@ -315,6 +344,121 @@ begin
     NetworkLinkChanged(Device^.Adapter);
 end;
 
+{ --- Software protection ------------------------------------------------------- }
+
+function InstallDeviceKey(Device: PWirelessDevice; const Key: TWirelessKey): Boolean;
+var
+  PreviousLevel: TPriorityLevel;
+  Flags: LongWord;
+begin
+  Flags := Device^.Capabilities.Flags;
+  case Key.Kind of
+    WirelessKeyPairwise:
+      begin
+        PreviousLevel := AcquireSpinLock(Device^.ReplayLock);
+        ResetReplayCounters(Device^.PairwiseReplay);
+        ReleaseSpinLock(Device^.ReplayLock, PreviousLevel);
+        Result := Device^.Routines.SetKey(Device^.Context, Key);
+      end;
+    WirelessKeyGroup:
+      begin
+        PreviousLevel := AcquireSpinLock(Device^.ReplayLock);
+        SetGroupReplayCounter(Device^.GroupReplay, Key.KeyIndex, @Key.ReceiveSequence[0]);
+        ReleaseSpinLock(Device^.ReplayLock, PreviousLevel);
+        Result := Device^.Routines.SetKey(Device^.Context, Key);
+      end;
+    WirelessKeyManagementGroup:
+      begin
+        Result := True;
+        if (Flags and CapabilityManagementProtectionInHardware) = 0 then
+          Result := InstallManagementKey(Device^.ManagementKeys, Key.KeyIndex, Key.Cipher, @Key.Key[0],
+            Key.KeyLength, @Key.ReceiveSequence[0]);
+        { The driver gets it too (firmware that uses it for its own
+          frames); without the capability its refusal does not matter. }
+        if not Device^.Routines.SetKey(Device^.Context, Key) and
+          ((Flags and CapabilityManagementProtectionInHardware) <> 0) then
+          Result := False;
+      end;
+    KeyKindBeaconGroup:
+      begin
+        if (Flags and CapabilityBeaconProtectionInHardware) <> 0 then
+          Result := Device^.Routines.SetKey(Device^.Context, Key)
+        else
+          Result := InstallManagementKey(Device^.ManagementKeys, Key.KeyIndex, Key.Cipher, @Key.Key[0],
+            Key.KeyLength, @Key.ReceiveSequence[0]);
+        if Result then
+          Device^.BeaconProtection := True;
+      end;
+  else
+    Result := False;
+  end;
+end;
+
+procedure ClearDeviceKeys(Device: PWirelessDevice);
+var
+  PreviousLevel: TPriorityLevel;
+begin
+  PreviousLevel := AcquireSpinLock(Device^.ReplayLock);
+  ResetReplayCounters(Device^.PairwiseReplay);
+  ResetGroupReplayCounters(Device^.GroupReplay);
+  ReleaseSpinLock(Device^.ReplayLock, PreviousLevel);
+  ClearManagementKeys(Device^.ManagementKeys);
+  Device^.BeaconProtection := False;
+end;
+
+function PassesReplayCheck(Device: PWirelessDevice; Frame: PByte; Length: Integer;
+  const Info: TWirelessReceiveInfo): Boolean;
+var
+  HeaderLength, KeyIndex, Counter: Integer;
+  Number: QWord;
+  PreviousLevel: TPriorityLevel;
+begin
+  Result := True;
+  if ((Device^.Capabilities.Flags and CapabilityReplayCheckInHardware) <> 0) or
+    ((Info.Flags and (ReceiveSecurityHeaderPresent or ReceiveReplayChecked)) <> ReceiveSecurityHeaderPresent) or
+    ((FrameFlags(Frame) and FrameFlagProtected) = 0) then
+    Exit;
+  HeaderLength := FrameHeaderLength(Frame, Length);
+  if (HeaderLength = 0) or (Length < HeaderLength + CcmpHeaderBytes) then
+    Exit(False);
+  if not SecurityHeaderPacketNumber(Frame + HeaderLength, Number, KeyIndex) then
+  begin
+    AtomicIncrement(Device^.ReplaysDropped);
+    Exit(False);
+  end;
+  PreviousLevel := AcquireSpinLock(Device^.ReplayLock);
+  if AddressIsGroup(FrameAddress(Frame, 1)^) then
+    Result := AcceptGroupPacketNumber(Device^.GroupReplay, KeyIndex, Number)
+  else
+  begin
+    if (Frame[0] and FrameTypeMask) = FrameTypeManagement then
+      Counter := ReplayCounterManagement
+    else if (Frame[0] and $80) <> 0 then
+      Counter := Frame[HeaderLength - QosControlBytes] and $0F
+    else
+      Counter := ReplayCounterNonQos;
+    Result := AcceptPacketNumber(Device^.PairwiseReplay, Counter, Number);
+  end;
+  ReleaseSpinLock(Device^.ReplayLock, PreviousLevel);
+  if not Result then
+    AtomicIncrement(Device^.ReplaysDropped);
+end;
+
+function DeviceProtectionFlags(Device: PWirelessDevice): LongWord;
+begin
+  Result := 0;
+  if Device^.ManagementProtection then
+  begin
+    Result := Result or WirelessProtectionManagementFrames;
+    if (Device^.Capabilities.Flags and CapabilityManagementProtectionInHardware) = 0 then
+      Result := Result or WirelessProtectionSoftwareBip;
+  end;
+  if Device^.BeaconProtection then
+    Result := Result or WirelessProtectionBeacons;
+  if (Device^.Capabilities.Flags and CapabilityReplayCheckInHardware) = 0 then
+    Result := Result or WirelessProtectionSoftwareReplayCheck;
+end;
+
 { --- Received frames ---------------------------------------------------------- }
 
 procedure QueueFrame(Device: PWirelessDevice; Frame: PByte; Length: Integer; const Info: TWirelessReceiveInfo);
@@ -406,6 +550,8 @@ begin
       SecurityHeader := CcmpHeaderBytes;
     if (Info.Flags and ReceiveMicPresent) <> 0 then
       Trailer := Info.MicBytes;
+    if not PassesReplayCheck(Device, Frame, Length, Info) then
+      Exit;
   end;
   AtomicIncrement(Device^.FramesReceived);
   Device^.LastSignal := Info.SignalDbm;

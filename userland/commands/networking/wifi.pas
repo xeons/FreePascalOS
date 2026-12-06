@@ -110,6 +110,32 @@ begin
     end;
 end;
 
+function ProtectionText(Flags: LongWord): string;
+begin
+  Result := '';
+  if (Flags and WirelessProtectionManagementFrames) <> 0 then
+    Result := 'management frames';
+  if (Flags and WirelessProtectionBeacons) <> 0 then
+    Result := Result + ', beacons';
+  if (Flags and WirelessProtectionSoftwareReplayCheck) <> 0 then
+    Result := Result + ', replay checks in software';
+  if (Flags and WirelessProtectionSoftwareBip) <> 0 then
+    Result := Result + ', BIP in software';
+  if (Result <> '') and (Result[1] = ',') then
+    Delete(Result, 1, 2);
+end;
+
+function CountrySourceName(Source: LongWord): string;
+begin
+  case Source of
+    WirelessCountryFromUser: Result := 'set by the user';
+    WirelessCountryFromAccessPoint: Result := 'from the access point';
+    WirelessCountryFromFirmware: Result := 'from the adapter''s location-aware regulatory';
+  else
+    Result := 'world rules';
+  end;
+end;
+
 procedure ShowStatus;
 var
   Adapters: TWirelessAdapterArray;
@@ -140,10 +166,15 @@ begin
       if Status.ConnectedMilliseconds > 0 then
         WriteLn(Format('  connected %d s, %d roams, frames %d in / %d out', [Status.ConnectedMilliseconds div 1000,
           Status.Roams, Status.FramesReceived, Status.FramesSent]));
+      if Status.Protection <> 0 then
+        WriteLn('  protection: ', ProtectionText(Status.Protection));
+      if Status.ReplaysDropped + Status.ManagementMicFailures + Status.BeaconMicFailures > 0 then
+        WriteLn(Format('  dropped: %d replays, %d management frames failing BIP, %d beacons failing protection',
+          [Status.ReplaysDropped, Status.ManagementMicFailures, Status.BeaconMicFailures]));
     end
     else
       WriteLn;
-    WriteLn('  country ', Status.Country[0], Status.Country[1]);
+    WriteLn('  country ', Status.Country[0], Status.Country[1], ' (', CountrySourceName(Status.CountrySource), ')');
   end;
   Request := NewWirelessRequest(WirelessRequestStatus);
   if (AskWirelessService(Request, Reply) = ErrorNone) and (Reply.Message[0] <> #0) then

@@ -171,6 +171,11 @@ begin
   Status.FramesReceived := Device^.FramesReceived;
   Status.FramesSent := Device^.FramesSent;
   Status.DecryptFailures := Device^.DecryptFailures;
+  Status.ReplaysDropped := Device^.ReplaysDropped;
+  Status.ManagementMicFailures := Device^.ManagementMicFailures;
+  Status.BeaconMicFailures := Device^.BeaconMicFailures;
+  if Device^.Phase in [PhaseAssociated, PhaseConnected] then
+    Status.Protection := DeviceProtectionFlags(Device);
   ReleaseMutex(WirelessLock);
   Result := Failure(CopyToUser(Address, @Status, SizeOf(Status)));
 end;
@@ -368,7 +373,7 @@ begin
         AcquireMutex(WirelessLock);
         if not (Device^.Phase in [PhaseAssociated, PhaseConnected]) then
           Error := ErrorInvalidArgument
-        else if not Device^.Routines.SetKey(Device^.Context, DriverKey) then
+        else if not InstallDeviceKey(Device, DriverKey) then
           Error := ErrorIo;
         ReleaseMutex(WirelessLock);
         FillMemory(@DriverKey, SizeOf(DriverKey), 0);

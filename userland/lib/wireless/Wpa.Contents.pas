@@ -42,7 +42,8 @@ uses
   Wpa.Curve,
   Wpa.Sae,
   Wpa.Owe,
-  Wpa.Handshake;
+  Wpa.Handshake,
+  Wpa.Bip;
 
 implementation
 
