@@ -109,6 +109,7 @@ type
     procedure SetPageImageIndex(Index, Value: LongInt);
     function TabHasImage(Index: LongInt): Boolean;
     function TabHeight: LongInt;
+    function PageArea(Width, Height: LongInt): TRectangle;
     function TabLeft(Index: LongInt): LongInt;
     function TabWidth(Index: LongInt): LongInt;
     function GetPage(Index: LongInt): TControl;
@@ -138,6 +139,12 @@ type
     { Makes Page (any control, moved here from wherever it was) a page
       at Position; its Text is its tab's caption. }
     procedure AdoptPage(Page: TControl; Position: LongInt);
+    { The pages' children were placed for the tab control at its Bounds
+      now: each page gets the size it has there as its design size
+      (TControl.SetDesignSize), so what is anchored in them keeps the
+      distances it was made with, however large the tab control is when
+      first laid out. }
+    procedure DesignPagesForBounds;
     { Page Index is no longer a page (it stays a child, hidden, for the
       program to free or move), and freed. }
     procedure RemovePage(Index: LongInt);
@@ -598,26 +605,41 @@ begin
   Result := MakeSize(Tabs + 4, PixelsToLogicalCeiling(TabHeight) + Largest.cy + 6);
 end;
 
+{ Each page fills the space under the tabs, inside the frame (all of it
+  without tabs): where, in logical units, for the tab control Width x
+  Height pixels. }
+function TTabControl.PageArea(Width, Height: LongInt): TRectangle;
+var
+  Page: TRectangle;
+begin
+  if FShowTabs and (FTabSide <> TabSideTop) then
+  begin
+    Page := InflateRectangle(TabPageRectangle(MakeRectangle(0, 0, Width, Height), FTabSide, StripThickness), -3);
+    Result := MakeRectangle(Unscaled(Page.Left), Unscaled(Page.Top), Unscaled(RectangleWidth(Page)),
+      Unscaled(RectangleHeight(Page)));
+  end
+  else if FShowTabs then
+    Result := MakeRectangle(Unscaled(3), Unscaled(TabHeight + 3), Unscaled(Width - 6), Unscaled(Height - TabHeight - 6))
+  else
+    Result := MakeRectangle(0, 0, Unscaled(Width), Unscaled(Height));
+end;
+
+procedure TTabControl.DesignPagesForBounds;
+var
+  Index: LongInt;
+  Area: TRectangle;
+begin
+  Area := PageArea(Scaled(RectangleWidth(Bounds)), Scaled(RectangleHeight(Bounds)));
+  for Index := 0 to FPages.Count - 1 do
+    Pages[Index].SetDesignSize(RectangleWidth(Area), RectangleHeight(Area));
+end;
+
 procedure TTabControl.Layout;
 var
   Index: LongInt;
   Area: TRectangle;
-  Page: TRectangle;
 begin
-  { Each page fills the space under the tabs, inside the frame (all of
-    it without tabs). }
-  if FShowTabs and (FTabSide <> TabSideTop) then
-  begin
-    Page := InflateRectangle(TabPageRectangle(MakeRectangle(0, 0, RectangleWidth(PixelBounds),
-      RectangleHeight(PixelBounds)), FTabSide, StripThickness), -3);
-    Area := MakeRectangle(Unscaled(Page.Left), Unscaled(Page.Top), Unscaled(RectangleWidth(Page)),
-      Unscaled(RectangleHeight(Page)));
-  end
-  else if FShowTabs then
-    Area := MakeRectangle(Unscaled(3), Unscaled(TabHeight + 3), Unscaled(RectangleWidth(PixelBounds) - 6),
-      Unscaled(RectangleHeight(PixelBounds) - TabHeight - 6))
-  else
-    Area := MakeRectangle(0, 0, Unscaled(RectangleWidth(PixelBounds)), Unscaled(RectangleHeight(PixelBounds)));
+  Area := PageArea(RectangleWidth(PixelBounds), RectangleHeight(PixelBounds));
   for Index := 0 to FPages.Count - 1 do
     Pages[Index].AssignBounds(Area.Left, Area.Top, RectangleWidth(Area), RectangleHeight(Area));
   inherited Layout;

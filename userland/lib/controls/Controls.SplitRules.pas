@@ -24,8 +24,8 @@
 
 {
   Split and scroll rules: where a split container's splitter goes, and
-  whether a scrolling panel needs its scroll bars, apart from the
-  controls (checked on the host).
+  whether a scrolling panel needs its scroll bars and how large its
+  content is laid out, apart from the controls (checked on the host).
 
   A split container is Total long along its split: the first panel
   (SplitterDistance long), the splitter (SplitterExtent), the second
@@ -61,6 +61,14 @@ function ClampScrollPosition(Position, Content, Visible: LongInt): LongInt;
   it is in view, else just far enough (its start shown if it is longer
   than the view). }
 function ScrollPositionToShow(Position, Visible, Start, Extent: LongInt): LongInt;
+{ A panel that scrolls only up and down, its area AreaWidth x
+  AreaHeight, its content needing ContentHeight: the vertical bar
+  (BarThickness, taken from the width) shows when the content is taller
+  than the area; the content is laid out ViewWidth wide (the area's
+  width less the bar) and LaidOutHeight tall (what it needs, or the
+  view's height when that is more, so what stretches fills it). }
+procedure VerticalScrollLayout(ContentHeight, AreaWidth, AreaHeight, BarThickness: LongInt; out Vertical: Boolean;
+  out ViewWidth, LaidOutHeight: LongInt);
 
 implementation
 
@@ -123,6 +131,24 @@ begin
     Result := Start
   else
     Result := Start + Extent - Visible;
+end;
+
+procedure VerticalScrollLayout(ContentHeight, AreaWidth, AreaHeight, BarThickness: LongInt; out Vertical: Boolean;
+  out ViewWidth, LaidOutHeight: LongInt);
+begin
+  if AreaWidth < 0 then
+    AreaWidth := 0;
+  if AreaHeight < 0 then
+    AreaHeight := 0;
+  Vertical := ContentHeight > AreaHeight;
+  ViewWidth := AreaWidth;
+  if Vertical then
+    ViewWidth := AreaWidth - BarThickness;
+  if ViewWidth < 0 then
+    ViewWidth := 0;
+  LaidOutHeight := ContentHeight;
+  if LaidOutHeight < AreaHeight then
+    LaidOutHeight := AreaHeight;
 end;
 
 end.

@@ -26,8 +26,9 @@
   wrapping in every direction (Controls.FlowArrangement), table tracks
   sized absolutely, automatically and by percent, with spans, and free
   cells found as the table grows (Controls.TableArrangement), and split
-  containers' minimum sizes and fixed panels and scrolling panels' bars
-  (Controls.SplitRules). Then what the controls give a toolkit laid
+  containers' minimum sizes and fixed panels, scrolling panels' bars
+  and scroll boxes' content (Controls.SplitRules), and pages anchored
+  in a design size shown larger. Then what the controls give a toolkit laid
   over them: the Tab order (Controls.TabOrdering), scroll ranges and
   actions (Controls.ScrollInfo), what edit boxes let through
   (Controls.TextFilters), and from libwindowing frames, title buttons,
@@ -363,6 +364,38 @@ begin
     (Rows = 3));
 end;
 
+{ A scroll box (only up and down) and a page made for a design size. }
+procedure TestVerticalScrolling;
+var
+  Vertical: Boolean;
+  ViewWidth: LongInt;
+  LaidOutHeight: LongInt;
+  Page: TRectangle;
+begin
+  VerticalScrollLayout(300, 400, 500, 16, Vertical, ViewWidth, LaidOutHeight);
+  Check('scroll box: content that fits needs no bar', not Vertical);
+  CheckNumber('scroll box: content that fits takes the whole width', ViewWidth, 400);
+  CheckNumber('scroll box: content shorter than the box is laid out as tall as it', LaidOutHeight, 500);
+  VerticalScrollLayout(700, 400, 500, 16, Vertical, ViewWidth, LaidOutHeight);
+  Check('scroll box: taller content needs the bar', Vertical);
+  CheckNumber('scroll box: the bar takes the width', ViewWidth, 384);
+  CheckNumber('scroll box: taller content is laid out as tall as it needs', LaidOutHeight, 700);
+  VerticalScrollLayout(500, 400, 500, 16, Vertical, ViewWidth, LaidOutHeight);
+  Check('scroll box: content exactly as tall needs no bar', not Vertical and (ViewWidth = 400));
+  VerticalScrollLayout(100, 10, -5, 16, Vertical, ViewWidth, LaidOutHeight);
+  Check('scroll box: a box narrower than the bar leaves no width', Vertical and (ViewWidth = 0));
+  { A page made for 456 x 352, shown at 900 x 600: a list stretched to
+    the right and the bottom, a button under it at the right. }
+  Page := AnchoredRectangle([akLeft, akTop, akRight, akBottom], MakeRectangle(14, 40, 428, 200), 456, 352, 900, 600,
+    NoConstraints);
+  CheckRectangle('design size: a stretched list fills the larger page', Page, 14, 40, 872, 448);
+  Page := AnchoredRectangle([akRight, akBottom], MakeRectangle(362, 300, 80, 24), 456, 352, 900, 600, NoConstraints);
+  CheckRectangle('design size: a button anchored to the bottom right stays there', Page, 806, 548, 80, 24);
+  Page := AnchoredRectangle([akLeft, akTop, akRight], MakeRectangle(14, 10, 428, 22), 456, 352, 456, 352,
+    NoConstraints);
+  CheckRectangle('design size: at the design size it is where it was made', Page, 14, 10, 428, 22);
+end;
+
 procedure TestSplitAndScroll;
 var
   Horizontal: Boolean;
@@ -387,6 +420,7 @@ begin
   CheckNumber('scrolling: a control below the view scrolls into it', ScrollPositionToShow(0, 100, 120, 20), 40);
   CheckNumber('scrolling: a control above the view scrolls into it', ScrollPositionToShow(50, 100, 10, 20), 10);
   CheckNumber('scrolling: a control in view stays', ScrollPositionToShow(50, 100, 60, 20), 50);
+  TestVerticalScrolling;
 end;
 
 function SequenceText(const Sequence: TChildIndexes): string;

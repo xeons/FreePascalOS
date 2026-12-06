@@ -37,8 +37,15 @@
   both) whenever the content is wider or taller than what is left, the
   wheel over it and Page Up, Page Down, the arrows and Ctrl+Home and
   Ctrl+End (keys its children leave alone) scroll it, and a control in
-  it that gets the focus is scrolled into view. Scroll positions are
+  it that gets the focus from the keyboard (Tab, a mnemonic) is
+  scrolled into view. Scroll positions are
   logical units, so a change of scale keeps the same part in view.
+  Without HorizontalScrolling it scrolls only up and down: its content
+  is laid out as wide as the panel (less the vertical bar), so what is
+  anchored to both sides stretches or reflows to the width, and at
+  least as tall as the panel, so what is anchored to the top and the
+  bottom fills the height there is (Controls.ScrollBox is such a
+  panel).
 }
 unit Controls.Panels;
 
@@ -61,6 +68,7 @@ type
   private
     FEdge: TPanelEdge;
     FAutoScroll: Boolean;
+    FNoHorizontalScrolling: Boolean;
     FHorizontalBar: TScrollBar;
     FVerticalBar: TScrollBar;
     FCorner: TControl;
@@ -76,6 +84,8 @@ type
     FContentHeight: LongInt;
     procedure SetEdge(Value: TPanelEdge);
     procedure SetAutoScroll(Value: Boolean);
+    function GetHorizontalScrolling: Boolean;
+    procedure SetHorizontalScrolling(Value: Boolean);
     procedure MakeScrollBars;
     procedure ScrollBarMoved;
     function IsOwnScrollPart(Child: TControl): Boolean;
@@ -105,6 +115,9 @@ type
     function SetScrollInfo(Axis: TScrollAxis; const Info: TScrollInfo): Boolean; override;
     property Edge: TPanelEdge read FEdge write SetEdge;
     property AutoScroll: Boolean read FAutoScroll write SetAutoScroll;
+    { With AutoScroll: sideways too (the default), or only up and down,
+      the content as wide as the panel. }
+    property HorizontalScrolling: Boolean read GetHorizontalScrolling write SetHorizontalScrolling;
     property ScrollLeft: LongInt read FScrollLeft;
     property ScrollTop: LongInt read FScrollTop;
   end;
@@ -241,6 +254,21 @@ begin
   Invalidate;
 end;
 
+function TPanel.GetHorizontalScrolling: Boolean;
+begin
+  Result := not FNoHorizontalScrolling;
+end;
+
+procedure TPanel.SetHorizontalScrolling(Value: Boolean);
+begin
+  if FNoHorizontalScrolling = not Value then
+    Exit;
+  FNoHorizontalScrolling := not Value;
+  FScrollLeft := 0;
+  RequestLayout;
+  Invalidate;
+end;
+
 procedure TPanel.PlaceScrollBars(const Area: TRectangle; Horizontal, Vertical: Boolean);
 var
   Thickness: LongInt;
@@ -280,6 +308,7 @@ var
   Thickness: LongInt;
   View: TRectangle;
   Scrolled: TRectangle;
+  LaidOutHeight: LongInt;
 begin
   if not FAutoScroll then
   begin
@@ -290,8 +319,16 @@ begin
   FContentWidth := Scaled(Content.cx - SpacingWidth(ContentPadding));
   FContentHeight := Scaled(Content.cy - SpacingHeight(ContentPadding));
   Thickness := Scaled(Theme.ScrollBarWidth);
-  NeededScrollBars(FContentWidth, FContentHeight, RectangleWidth(Area), RectangleHeight(Area), Thickness,
-    Horizontal, Vertical);
+  if FNoHorizontalScrolling then
+  begin
+    { Only up and down: as wide as the view, never a sideways bar. }
+    Horizontal := False;
+    VerticalScrollLayout(FContentHeight, RectangleWidth(Area), RectangleHeight(Area), Thickness, Vertical,
+      FContentWidth, LaidOutHeight);
+  end
+  else
+    NeededScrollBars(FContentWidth, FContentHeight, RectangleWidth(Area), RectangleHeight(Area), Thickness,
+      Horizontal, Vertical);
   View := Area;
   if Vertical then
     View.Right := View.Right - Thickness;
@@ -402,7 +439,10 @@ end;
 
 procedure TPanel.DescendantFocused(Control: TControl);
 begin
-  ScrollControlIntoView(Control);
+  { One clicked is in view already: the content stays where it is under
+    the pointer. }
+  if not Control.FocusingByPointer then
+    ScrollControlIntoView(Control);
 end;
 
 procedure TPanel.Wheel(Steps: LongInt);
@@ -422,6 +462,9 @@ var
 begin
   Result := False;
   if not FAutoScroll or not (FVerticalBar.Visible or FHorizontalBar.Visible) then
+    Exit;
+  { Only up and down: the sideways arrows are the controls' own. }
+  if FNoHorizontalScrolling and ((Code = KeyArrowLeft) or (Code = KeyArrowRight)) then
     Exit;
   Page := Unscaled(RectangleHeight(FViewArea));
   WithControl := (Modifiers and ModifierControl) <> 0;

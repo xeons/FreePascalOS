@@ -130,6 +130,7 @@ uses
   Controls.FlowPanel,
   Controls.TablePanel,
   Controls.SplitContainer,
+  Controls.ScrollBox,
   Controls.FileLists,
   Controls.SystemDrag,
   Controls.CommonDialogs,

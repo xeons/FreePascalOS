@@ -43,7 +43,9 @@
   takes a strip along a side of what is left of the parent, in
   DockOrder, its Margins kept clear; otherwise it is where its Bounds put
   it within the parent's client area (inside the parent's ContentPadding), and
-  its Anchors keep its distances to those edges as the parent resizes.
+  its Anchors keep its distances to those edges as the parent resizes
+  (the distances of the parent's design size, SetDesignSize, when it
+  has one, so a page made for one size can first be shown at another).
   A control with AutoSize takes its PreferredSize; minimum and maximum
   sizes are kept by every way of placing it. Containers of their own
   (Controls.FlowPanel, Controls.TablePanel, Controls.SplitContainer)
@@ -272,6 +274,10 @@ type
     FAnchorReference: TSize;
     FAnchorReferencePixels: TSize;
     FAnchorReferenceScale: LongWord;
+    { Logical units: the client area its children's Bounds were chosen
+      for (0 x 0: none given, the area at their first layout instead). }
+    FDesignWidth: LongInt;
+    FDesignHeight: LongInt;
     FLayoutPending: Boolean;
     FChildLayoutPending: Boolean;
     { Set once every constructor has run: until then Layout would see a
@@ -385,10 +391,6 @@ type
     function KeyDown(Code, Character, Modifiers: LongWord): Boolean; virtual;
     procedure KeyUp(Code, Modifiers: LongWord); virtual;
     procedure FocusChanged; virtual;
-    { During FocusChanged: the focus comes from a press of the pointer on
-      it (not the keyboard or the program), for controls that show their
-      focus only to the keyboard. }
-    property FocusingByPointer: Boolean read FFocusingByPointer;
     procedure EnabledChanged; virtual;
     procedure TextChanged; virtual;
     { Visible changed; it has another parent now (Parent written); its
@@ -488,6 +490,21 @@ type
     { Logical units, within the parent's client area (inside its
       ContentPadding); where anchors keep the control as the parent resizes. }
     procedure SetBounds(Left, Top, Width, Height: LongInt);
+    { The client area (logical units) its children's Bounds and Anchors
+      were chosen for: an anchored child keeps the distances it has in
+      that area to the edges it is anchored to, however large the area
+      is when it is first laid out (a page made for 456 x 352 shown in a
+      maximized window). Without one (0 x 0, the default) the distances
+      are those of the area at the child's first layout. }
+    procedure SetDesignSize(Width, Height: LongInt);
+    { While the focus moves to it (FocusChanged, its ancestors'
+      DescendantFocused): it comes from a press of the pointer on it
+      (not the keyboard or the program), for controls that show their
+      focus only to the keyboard and scrolling panels that bring only
+      what the keyboard reaches into view. }
+    property FocusingByPointer: Boolean read FFocusingByPointer;
+    property DesignWidth: LongInt read FDesignWidth;
+    property DesignHeight: LongInt read FDesignHeight;
     { The same without asking the parent to lay out again: for a parent's
       own Layout, placing its children (which it then lays out). }
     procedure AssignBounds(Left, Top, Width, Height: LongInt);
@@ -957,6 +974,19 @@ begin
     FParent.RequestLayout;
 end;
 
+procedure TControl.SetDesignSize(Width, Height: LongInt);
+begin
+  if Width < 0 then
+    Width := 0;
+  if Height < 0 then
+    Height := 0;
+  if (FDesignWidth = Width) and (FDesignHeight = Height) then
+    Exit;
+  FDesignWidth := Width;
+  FDesignHeight := Height;
+  RequestLayout;
+end;
+
 procedure TControl.AssignBounds(Left, Top, Width, Height: LongInt);
 begin
   FPixelPlaced := False;
@@ -1215,6 +1245,11 @@ begin
   ClientWidth := RectangleWidth(Area);
   ClientHeight := RectangleHeight(Area);
   Size := ChildSize(Child);
+  Placed := MakeRectangle(Scaled(Child.FBounds.Left), Scaled(Child.FBounds.Top), Scaled(Size.cx), Scaled(Size.cy));
+  { Its Bounds were chosen for the design size: the distances are those. }
+  if (FDesignWidth > 0) and (FDesignHeight > 0) then
+    Exit(OffsetRectangle(AnchoredRectangle(Child.FAnchors, Placed, Scaled(FDesignWidth), Scaled(FDesignHeight),
+      ClientWidth, ClientHeight, Child.ScaledConstraints), Area.Left, Area.Top));
   if not Child.FHasAnchorReference and (ClientWidth > 0) and (ClientHeight > 0) then
   begin
     Child.FHasAnchorReference := True;
@@ -1222,7 +1257,6 @@ begin
     Child.FAnchorReferencePixels := MakeSize(ClientWidth, ClientHeight);
     Child.FAnchorReferenceScale := DisplayScale;
   end;
-  Placed := MakeRectangle(Scaled(Child.FBounds.Left), Scaled(Child.FBounds.Top), Scaled(Size.cx), Scaled(Size.cy));
   if not Child.FHasAnchorReference then
     Exit(OffsetRectangle(Placed, Area.Left, Area.Top));
   if Child.FAnchorReferenceScale = DisplayScale then
@@ -1342,6 +1376,9 @@ var
   Area: TRectangle;
 begin
   if not FHasAnchorReference or (FParent = nil) or (FAlign <> AlignNone) then
+    Exit;
+  { Bounds within a design size stay true to it, whatever the area now. }
+  if (FParent.FDesignWidth > 0) and (FParent.FDesignHeight > 0) then
     Exit;
   Area := FParent.ClientPixelArea;
   FBounds := MakeRectangle(Unscaled(FPixelBounds.Left - Area.Left), Unscaled(FPixelBounds.Top - Area.Top),
