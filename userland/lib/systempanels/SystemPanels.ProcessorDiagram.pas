@@ -73,12 +73,14 @@ type
     FSelected: LongInt;
     FOnSelected: TControlEvent;
     FCompact: Boolean;
+    FCompactWhenCramped: Boolean;
     { Pixels scrolled down (the wheel), when the layout is taller than
       the control. }
     FScrollTop: LongInt;
     function ShownGeometry: TDiagramGeometry;
     procedure KeepScrollInRange;
     procedure SetCompact(Value: Boolean);
+    procedure SetCompactWhenCramped(Value: Boolean);
     function Sizes: TDiagramSizes;
     procedure EnsureGeometry;
     function TopologyOf(Processor: LongWord; out Place: TAbiProcessorTopology): Boolean;
@@ -124,6 +126,9 @@ type
     property OnSelected: TControlEvent read FOnSelected write FOnSelected;
     { Smaller cells, for a page with little room. }
     property Compact: Boolean read FCompact write SetCompact;
+    { Smaller cells only while the full ones would not fit in its height
+      (a page that may be shown small or large). }
+    property CompactWhenCramped: Boolean read FCompactWhenCramped write SetCompactWhenCramped;
   end;
 
 { The height (logical units) a diagram of Topology takes at Width, for
@@ -183,6 +188,13 @@ begin
   Invalidate;
 end;
 
+procedure TProcessorDiagram.SetCompactWhenCramped(Value: Boolean);
+begin
+  FCompactWhenCramped := Value;
+  FGeometryWidth := -1;
+  Invalidate;
+end;
+
 procedure TProcessorDiagram.KeepScrollInRange;
 var
   Most: LongInt;
@@ -232,10 +244,11 @@ function TProcessorDiagram.Sizes: TDiagramSizes;
 begin
   Result.CellWidth := Scaled(CellWidth);
   Result.CellHeight := Scaled(CellHeight);
-  if FCompact then
-    Result.CellWidth := Scaled(CompactCellWidth);
   Result.Gap := Scaled(CellGap);
   Result.CaptionHeight := Scaled(CaptionHeight);
+  if FCompact or (FCompactWhenCramped and (LayOutDiagram(FLayout, RectangleWidth(PixelBounds), Result).Height >
+    RectangleHeight(PixelBounds))) then
+    Result.CellWidth := Scaled(CompactCellWidth);
 end;
 
 procedure TProcessorDiagram.SetTopology(const Topology: array of TAbiProcessorTopology);

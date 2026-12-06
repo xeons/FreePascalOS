@@ -100,6 +100,7 @@ begin
   Caption.SetBounds(PageMargin, 32, LabelWidth - 6, 18);
   FOutputs := TComboBox.Create(Self);
   FOutputs.SetBounds(ControlLeft, 30, PageWidth - ControlLeft - PageMargin, 22);
+  FOutputs.Anchors := StretchAcross;
   FOutputs.OnChange := @OutputChosen;
   Caption := TLabel.Create(Self);
   Caption.Text := '&Volume:';
@@ -121,6 +122,7 @@ begin
   Caption.SetBounds(PageMargin, 158, LabelWidth - 6, 18);
   FDefault := TComboBox.Create(Self);
   FDefault.SetBounds(ControlLeft, 156, PageWidth - ControlLeft - PageMargin, 22);
+  FDefault.Anchors := StretchAcross;
   FDefault.OnChange := @ControlChanged;
 end;
 

@@ -113,6 +113,7 @@ begin
   FLeftHanded := TCheckBox.Create(Self);
   FLeftHanded.Text := 'Switch the &left and right buttons (left-handed)';
   FLeftHanded.SetBounds(PageMargin, 128, PageWidth - 2 * PageMargin, 20);
+  FLeftHanded.Anchors := StretchAcross;
   FLeftHanded.OnChange := @ControlChanged;
 end;
 

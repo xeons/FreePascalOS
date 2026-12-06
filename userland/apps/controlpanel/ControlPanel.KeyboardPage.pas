@@ -83,7 +83,7 @@ uses
 
 const
   SliderLeft = PageMargin + LabelWidth;
-  SliderWidth = 180;
+  SliderWidth = 170;
   ValueLeft = SliderLeft + SliderWidth + 10;
   ValueWidth = 56;
   UnitLeft = ValueLeft + ValueWidth + 4;
@@ -97,11 +97,15 @@ var
   Description: TKeyboardLayoutDescription;
 begin
   inherited CreatePage(AParent, AWindow, ATitle);
+  { Made as tall as what is on it: the list of layouts takes what more
+    there is. }
+  SetDesignSize(PageWidth, 268);
   Caption := TLabel.Create(Self);
   Caption.Text := '&Layout:';
   Caption.SetBounds(PageMargin, 30, LabelWidth - 6, 18);
   FLayouts := TListBox.Create(Self);
   FLayouts.SetBounds(SliderLeft, 28, PageWidth - SliderLeft - PageMargin, 96);
+  FLayouts.Anchors := StretchBoth;
   Index := 0;
   while DescribeKeyboardLayout(Index, Description) do
   begin
@@ -114,14 +118,17 @@ begin
   Caption := TLabel.Create(Self);
   Caption.Text := 'Repeat &delay:';
   Caption.SetBounds(PageMargin, 142, LabelWidth - 6, 18);
+  Caption.Anchors := KeepBottomLeft;
   FDelay := TSlider.Create(Self);
   FDelay.SetBounds(SliderLeft, 140, SliderWidth, 30);
+  FDelay.Anchors := KeepBottomLeft;
   FDelay.SetRange(MinimumKeyRepeatDelay div DelayStep, MaximumKeyRepeatDelay div DelayStep);
   FDelay.TickStep := 1;
   FDelay.PageStep := 1;
   FDelay.OnChange := @SliderChanged;
   FDelayValue := TNumericUpDown.Create(Self);
   FDelayValue.SetBounds(ValueLeft, 144, ValueWidth, 22);
+  FDelayValue.Anchors := KeepBottomLeft;
   FDelayValue.SetRange(MinimumKeyRepeatDelay, MaximumKeyRepeatDelay);
   FDelayValue.Increment := DelayStep;
   FDelayValue.OnValueChanged := @ValueBoxChanged;
@@ -129,28 +136,35 @@ begin
   Caption.ShowsMnemonic := False;
   Caption.Text := 'ms';
   Caption.SetBounds(UnitLeft, 146, PageWidth - PageMargin - UnitLeft, 18);
+  Caption.Anchors := StretchAcrossBottom;
   Caption := TLabel.Create(Self);
   Caption.Text := 'Repeat &rate:';
   Caption.SetBounds(PageMargin, 186, LabelWidth - 6, 18);
+  Caption.Anchors := KeepBottomLeft;
   FRate := TSlider.Create(Self);
   FRate.SetBounds(SliderLeft, 184, SliderWidth, 30);
+  FRate.Anchors := KeepBottomLeft;
   FRate.SetRange(MinimumKeyRepeatRate, MaximumKeyRepeatRate);
   FRate.TickStep := 4;
   FRate.PageStep := 4;
   FRate.OnChange := @SliderChanged;
   FRateValue := TNumericUpDown.Create(Self);
   FRateValue.SetBounds(ValueLeft, 188, ValueWidth, 22);
+  FRateValue.Anchors := KeepBottomLeft;
   FRateValue.SetRange(MinimumKeyRepeatRate, MaximumKeyRepeatRate);
   FRateValue.OnValueChanged := @ValueBoxChanged;
   Caption := TLabel.Create(Self);
   Caption.ShowsMnemonic := False;
   Caption.Text := 'a second';
   Caption.SetBounds(UnitLeft, 190, PageWidth - PageMargin - UnitLeft, 18);
+  Caption.Anchors := StretchAcrossBottom;
   Caption := TLabel.Create(Self);
   Caption.Text := '&Try them here:';
   Caption.SetBounds(PageMargin, 234, LabelWidth - 6, 18);
+  Caption.Anchors := KeepBottomLeft;
   FTryBox := TEditBox.Create(Self);
   FTryBox.SetBounds(SliderLeft, 232, PageWidth - SliderLeft - PageMargin, 22);
+  FTryBox.Anchors := StretchAcrossBottom;
   FTryBox.OnChange := @TryBoxChanged;
 end;
 

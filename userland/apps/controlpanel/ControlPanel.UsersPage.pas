@@ -95,6 +95,7 @@ var
     Result := TButton.Create(Self);
     Result.Text := Caption;
     Result.SetBounds(Left, Top, ButtonWidth, ButtonHeight);
+    Result.Anchors := KeepBottomLeft;
     Result.OnClick := Handler;
     Left := Left + ButtonWidth + 6;
   end;
@@ -103,6 +104,7 @@ begin
   inherited CreatePage(AParent, AWindow, ATitle);
   FList := TListView.Create(Self);
   FList.SetBounds(PageMargin, 28, PageWidth - 2 * PageMargin, PageHeight - 28 - PageMargin - ButtonHeight - 10);
+  FList.Anchors := StretchBoth;
   FList.AddColumn('User', 90);
   FList.AddColumn('Full name', 160);
   FList.AddColumn('Groups', 160);

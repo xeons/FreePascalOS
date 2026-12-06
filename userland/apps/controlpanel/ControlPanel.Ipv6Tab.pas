@@ -82,7 +82,8 @@ uses
   SysUtils,
   Abi.SystemCalls,
   Windowing.Connection,
-  ControlPanel.Report;
+  ControlPanel.Report,
+  ControlPanel.Pages;
 
 const
   TabMargin = 8;
@@ -141,11 +142,14 @@ begin
   FOff := MakeChoice(Tab, 'Turn IPv6 off on this &interface', 122, Handler);
   MakeLabel(Tab, 'Addresses:', TabMargin, StatusTop, CaptionWidth);
   FGlobalAddresses := MakeLabel(Tab, NoValue, TabMargin + CaptionWidth, StatusTop, StatusWidth);
+  FGlobalAddresses.Anchors := StretchAcross;
   MakeLabel(Tab, 'Link-local:', TabMargin, StatusTop + StatusRowHeight, CaptionWidth);
   FLinkLocalAddresses := MakeLabel(Tab, NoValue, TabMargin + CaptionWidth, StatusTop + StatusRowHeight,
     StatusWidth);
+  FLinkLocalAddresses.Anchors := StretchAcross;
   MakeLabel(Tab, 'Router:', TabMargin, StatusTop + 2 * StatusRowHeight, CaptionWidth);
   FRouter := MakeLabel(Tab, NoValue, TabMargin + CaptionWidth, StatusTop + 2 * StatusRowHeight, StatusWidth);
+  FRouter.Anchors := StretchAcross;
 end;
 
 procedure TIpv6Tab.ShowChoice(const Choice: TIpv6Choice);

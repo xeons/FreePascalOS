@@ -101,37 +101,22 @@ uses
 const
   TabsTop = 22;
   TabsHeight = PageHeight - TabsTop - PageMargin + 4;
-  { Inside a tab (logical units). }
-  TabInnerWidth = PageWidth - 2 * PageMargin - 12;
-  TabInnerHeight = TabsHeight - 34;
+  { Inside the Layout tab (logical units). }
+  TabInset = 4;
   DiagramTop = 22;
   ActionHeight = 24;
 
 constructor TProcessorsPage.CreatePage(AParent: TControl; AWindow: TControlWindow; const ATitle: string);
 var
   Tab: TControl;
+  InnerWidth: LongInt;
+  InnerHeight: LongInt;
 begin
   inherited CreatePage(AParent, AWindow, ATitle);
   FTabs := TTabControl.Create(Self);
   FTabs.SetBounds(PageMargin - 4, TabsTop, PageWidth - 2 * PageMargin + 8, TabsHeight);
+  FTabs.Anchors := StretchBoth;
   Tab := FTabs.AddPage('&Layout');
-  FSummary := TLabel.Create(Tab);
-  FSummary.ShowsMnemonic := False;
-  FSummary.SetBounds(4, 2, TabInnerWidth, 18);
-  FDiagram := TProcessorDiagram.Create(Tab);
-  FDiagram.Compact := True;
-  FDiagram.Selectable := True;
-  FDiagram.OnSelected := @DiagramSelected;
-  FDiagram.SetBounds(4, DiagramTop, TabInnerWidth, TabInnerHeight - DiagramTop - ActionHeight - 8);
-  FChosen := TLabel.Create(Tab);
-  FChosen.ShowsMnemonic := False;
-  FChosen.SetBounds(4, TabInnerHeight - ActionHeight + 3, TabInnerWidth - 130, 18);
-  FChosen.Text := 'Choose a processor to take it offline or back.';
-  FOnlineButton := TButton.Create(Tab);
-  FOnlineButton.Text := 'Take &offline...';
-  FOnlineButton.SetBounds(TabInnerWidth - 120, TabInnerHeight - ActionHeight, 120, ActionHeight);
-  FOnlineButton.OnClick := @OnlineClicked;
-  FOnlineButton.Enabled := False;
   FDetails := TProcessorDetailsTab.Create(FTabs.AddPage('&Details'));
   FDetails.Align := AlignClient;
   FGroups := TGroupsTab.CreateTab(FTabs.AddPage('&Groups'), AWindow);
@@ -139,6 +124,32 @@ begin
   FStartup := TBootOptionsTab.CreateTab(FTabs.AddPage('&Startup'), AWindow);
   FStartup.Align := AlignClient;
   FStartup.OnEdited := @StartupEdited;
+  { The Layout tab's controls are placed for its size in the page as
+    made, and anchored in it. }
+  FTabs.DesignPagesForBounds;
+  InnerWidth := Tab.DesignWidth - 2 * TabInset;
+  InnerHeight := Tab.DesignHeight - TabInset;
+  FSummary := TLabel.Create(Tab);
+  FSummary.ShowsMnemonic := False;
+  FSummary.SetBounds(TabInset, 2, InnerWidth, 18);
+  FSummary.Anchors := StretchAcross;
+  FDiagram := TProcessorDiagram.Create(Tab);
+  FDiagram.CompactWhenCramped := True;
+  FDiagram.Selectable := True;
+  FDiagram.OnSelected := @DiagramSelected;
+  FDiagram.SetBounds(TabInset, DiagramTop, InnerWidth, InnerHeight - DiagramTop - ActionHeight - 6);
+  FDiagram.Anchors := StretchBoth;
+  FChosen := TLabel.Create(Tab);
+  FChosen.ShowsMnemonic := False;
+  FChosen.SetBounds(TabInset, InnerHeight - ActionHeight + 3, InnerWidth - 130, 18);
+  FChosen.Anchors := StretchAcrossBottom;
+  FChosen.Text := 'Choose a processor to take it offline or back.';
+  FOnlineButton := TButton.Create(Tab);
+  FOnlineButton.Text := 'Take &offline...';
+  FOnlineButton.SetBounds(TabInset + InnerWidth - 120, InnerHeight - ActionHeight, 120, ActionHeight);
+  FOnlineButton.Anchors := KeepBottomRight;
+  FOnlineButton.OnClick := @OnlineClicked;
+  FOnlineButton.Enabled := False;
 end;
 
 function TProcessorsPage.PageName: string;

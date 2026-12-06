@@ -95,6 +95,7 @@ begin
   Caption.SetBounds(PageMargin, 32, LabelWidth - 6, 18);
   FDisplays := TComboBox.Create(Self);
   FDisplays.SetBounds(ControlLeft, 30, PageWidth - ControlLeft - PageMargin, 22);
+  FDisplays.Anchors := StretchAcross;
   FDisplays.OnChange := @DisplayChosen;
   Caption := TLabel.Create(Self);
   Caption.Text := '&Resolution:';
@@ -113,6 +114,7 @@ begin
   FDetails := TLabel.Create(Self);
   FDetails.ShowsMnemonic := False;
   FDetails.SetBounds(ControlLeft, 146, PageWidth - ControlLeft - PageMargin, 18);
+  FDetails.Anchors := StretchAcross;
 end;
 
 function TDisplayPage.SettingsGroups: TStringArray;

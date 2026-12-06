@@ -149,10 +149,13 @@ uses
   ControlPanel.Report;
 
 const
+  { The page is made taller than most, for the Wi-Fi tab's list and the
+    status's rows: a small window scrolls it. }
+  NetworkPageHeight = PageHeight + 100;
   ListTop = 26;
   ListHeight = 92;
   TabsTop = ListTop + ListHeight + 8;
-  TabsHeight = PageHeight - TabsTop - 8;
+  TabsHeight = NetworkPageHeight - TabsTop - 8;
   ColumnName = 0;
   ColumnAdapter = 1;
   ColumnHardwareAddress = 2;
@@ -209,13 +212,15 @@ end;
 
 constructor TNetworkPage.CreatePage(AParent: TControl; AWindow: TControlWindow; const ATitle: string);
 var
-  Tab: TControl;
+  AddressTab, Ipv6Tab, DnsTab, StatusTab, WirelessTab: TControl;
 begin
   inherited CreatePage(AParent, AWindow, ATitle);
+  SetDesignSize(PageWidth, NetworkPageHeight);
   FShown := -1;
   FWatch := NoWatch;
   FList := TListView.Create(Self);
   FList.SetBounds(PageMargin, ListTop, PageWidth - 2 * PageMargin, ListHeight);
+  FList.Anchors := StretchAcross;
   FList.AddColumn('Interface', 54);
   FList.AddColumn('Adapter', 116);
   FList.AddColumn('Ethernet address', 108);
@@ -224,12 +229,20 @@ begin
   FList.OnChange := @InterfaceChosen;
   FTabs := TTabControl.Create(Self);
   FTabs.SetBounds(PageMargin, TabsTop, PageWidth - 2 * PageMargin, TabsHeight);
-  MakeAddressTab(FTabs.AddPage('Add&ress'));
-  FIpv6Tab := TIpv6Tab.Create(FTabs.AddPage('IPv&6'), @AddressChanged);
-  MakeDnsTab(FTabs.AddPage('&DNS'));
-  Tab := FTabs.AddPage('&Status');
-  FDetails := TNetworkDetails.Create(Tab, TabMargin, 4, PageWidth - 2 * PageMargin - 2 * TabMargin - 6);
-  FWirelessTab := TWirelessTab.Create(FTabs.AddPage('&Wi-Fi'), AWindow, PageWidth - 2 * PageMargin - 6);
+  FTabs.Anchors := StretchBoth;
+  AddressTab := FTabs.AddPage('Add&ress');
+  Ipv6Tab := FTabs.AddPage('IPv&6');
+  DnsTab := FTabs.AddPage('&DNS');
+  StatusTab := FTabs.AddPage('&Status');
+  WirelessTab := FTabs.AddPage('&Wi-Fi');
+  { Each tab's controls are placed for the size it has in the page as
+    made, and anchored in it. }
+  FTabs.DesignPagesForBounds;
+  MakeAddressTab(AddressTab);
+  FIpv6Tab := TIpv6Tab.Create(Ipv6Tab, @AddressChanged);
+  MakeDnsTab(DnsTab);
+  FDetails := TNetworkDetails.Create(StatusTab, TabMargin, 4, StatusTab.DesignWidth - 2 * TabMargin);
+  FWirelessTab := TWirelessTab.Create(WirelessTab, AWindow, WirelessTab.DesignWidth, WirelessTab.DesignHeight);
 end;
 
 procedure TNetworkPage.MakeAddressTab(Tab: TControl);
@@ -243,7 +256,7 @@ begin
   MakeCaption(Tab, 'Address:', IndentedLeft, 86, BoxLeft - IndentedLeft - 4);
   FAddress := MakeBox(Tab, BoxLeft, 86, BoxWidth, @AddressChanged);
   MakeCaption(Tab, 'Prefix or mask:', BoxLeft + BoxWidth + 10, 86, 92);
-  FPrefix := MakeBox(Tab, BoxLeft + BoxWidth + 104, 86, 100, @AddressChanged);
+  FPrefix := MakeBox(Tab, BoxLeft + BoxWidth + 104, 86, 80, @AddressChanged);
   MakeCaption(Tab, 'Gateway:', IndentedLeft, 114, BoxLeft - IndentedLeft - 4);
   FGateway := MakeBox(Tab, BoxLeft, 114, BoxWidth, @AddressChanged);
   FNone := MakeChoice(Tab, '&Leave this interface unconfigured', 146, @AddressChanged);
@@ -257,11 +270,13 @@ begin
   FDnsAutomatic := MakeChoice(Tab, 'Obtain DNS servers aut&omatically (DHCP)', 32, @DnsChanged);
   FDnsManual := MakeChoice(Tab, 'Use these DNS ser&vers:', 56, @DnsChanged);
   FDnsServers := MakeBox(Tab, IndentedLeft, 82, ChoiceWidth - IndentedLeft, @DnsChanged);
+  FDnsServers.Anchors := StretchAcross;
   MakeCaption(Tab, 'Separate them with commas, such as 10.0.2.3, 9.9.9.9.', IndentedLeft, 106, ChoiceWidth);
   Caption := TLabel.Create(Tab);
   Caption.Text := 'Search do&main:';
   Caption.SetBounds(TabMargin, 142, BoxLeft - TabMargin - 4, 18);
   FSearchDomain := MakeBox(Tab, BoxLeft, 140, ChoiceWidth - BoxLeft + TabMargin, @DnsChanged);
+  FSearchDomain.Anchors := StretchAcross;
 end;
 
 destructor TNetworkPage.Destroy;

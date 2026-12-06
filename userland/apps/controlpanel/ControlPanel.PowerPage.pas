@@ -111,6 +111,9 @@ begin
   Result.ShowsMnemonic := False;
   Result.Text := ACaption;
   Result.SetBounds(ALeft, ATop, AWidth, 17);
+  { One that reaches the right margin takes the width there is. }
+  if ALeft + AWidth = PageWidth - PageMargin then
+    Result.Anchors := StretchAcross;
   if Bold then
   begin
     Font := Result.OwnFont;
@@ -128,6 +131,7 @@ var
   Top: LongInt;
 begin
   inherited CreatePage(AParent, AWindow, ATitle);
+  SetDesignSize(PageWidth, ButtonsTop + 34 + 17 + PageMargin);
   for Profile := PowerProfilePerformance to PowerProfilePowerSaver do
   begin
     Top := ProfileTop + LongInt(Profile) * ProfileRowHeight;

@@ -117,6 +117,7 @@ begin
   AddCaption('&Background:', 30);
   FStyle := TComboBox.Create(Self);
   FStyle.SetBounds(FieldLeft, 30, FieldWidth, RowHeight);
+  FStyle.Anchors := StretchAcross;
   for Style := Low(TWallpaperStyle) to High(TWallpaperStyle) do
     FStyle.Items.Add(StyleCaptions[Style]);
   FStyle.OnChange := @StyleChanged;
@@ -124,10 +125,12 @@ begin
   AddCaption('&Picture:', 66);
   FPicture := TEditBox.Create(Self);
   FPicture.SetBounds(FieldLeft, 66, FieldWidth, RowHeight);
+  FPicture.Anchors := StretchAcross;
   FPicture.OnChange := @ControlChanged;
   FBrowsePicture := TButton.Create(Self);
   FBrowsePicture.Text := 'Br&owse...';
   FBrowsePicture.SetBounds(FieldLeft + FieldWidth + 6, 66, ButtonWidth, RowHeight + 2);
+  FBrowsePicture.Anchors := KeepTopRight;
   FBrowsePicture.OnClick := @BrowsePictureClicked;
 
   AddCaption('P&osition:', 100);
@@ -148,10 +151,12 @@ begin
   AddCaption('Slideshow &folder:', 178);
   FFolder := TEditBox.Create(Self);
   FFolder.SetBounds(FieldLeft, 178, FieldWidth, RowHeight);
+  FFolder.Anchors := StretchAcross;
   FFolder.OnChange := @ControlChanged;
   FBrowseFolder := TButton.Create(Self);
   FBrowseFolder.Text := 'Bro&wse...';
   FBrowseFolder.SetBounds(FieldLeft + FieldWidth + 6, 178, ButtonWidth, RowHeight + 2);
+  FBrowseFolder.Anchors := KeepTopRight;
   FBrowseFolder.OnClick := @BrowseFolderClicked;
 
   AddCaption('Change &every:', 212);

@@ -106,6 +106,7 @@ begin
   Caption.SetBounds(PageMargin, 26, ListWidth, 18);
   FThemes := TListBox.Create(Self);
   FThemes.SetBounds(PageMargin, 46, ListWidth, ListHeight);
+  FThemes.Anchors := StretchDownLeft;
   for Index := 0 to BuiltInThemeCount - 1 do
     FThemes.Items.Add(BuiltInTheme(Index).DisplayName);
   FThemes.OnChange := @ThemePicked;
@@ -114,19 +115,24 @@ begin
   Caption.SetBounds(PageMargin + ListWidth + 14, 26, 120, 18);
   FPreview := TThemePreview.Create(Self);
   FPreview.SetBounds(PageMargin + ListWidth + 14, 46, PageWidth - 2 * PageMargin - ListWidth - 14, PreviewHeight);
+  FPreview.Anchors := StretchBoth;
   Caption := TLabel.Create(Self);
   Caption.Text := '&Accent colour:';
   Caption.SetBounds(PageMargin, 46 + PreviewHeight + 10, 200, 18);
+  Caption.Anchors := KeepBottomLeft;
   FAccents := TAccentPicker.Create(Self);
   FAccents.SetBounds(PageMargin, 46 + PreviewHeight + 30, AccentPickerWidth, 30);
+  FAccents.Anchors := KeepBottomLeft;
   FAccents.OnChange := @AccentPicked;
   FCustomAccent := TButton.Create(Self);
   FCustomAccent.Text := '&Custom...';
   FCustomAccent.SetBounds(PageWidth - PageMargin - CustomButtonWidth, 46 + PreviewHeight + 33, CustomButtonWidth, 24);
+  FCustomAccent.Anchors := KeepBottomRight;
   FCustomAccent.OnClick := @CustomAccentClicked;
   Caption := TLabel.Create(Self);
   Caption.Text := 'The theme and accent are the same for everyone using this computer.';
   Caption.SetBounds(PageMargin, 46 + PreviewHeight + 66, PageWidth - 2 * PageMargin, 18);
+  Caption.Anchors := StretchAcrossBottom;
 end;
 
 function TAppearancePage.PageName: string;

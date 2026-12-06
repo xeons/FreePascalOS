@@ -72,7 +72,9 @@ type
     procedure NetworkChosen(Sender: TControl);
     function ChosenSsid: string;
   public
-    constructor Create(Tab: TControl; Window: TControlWindow; Width: LongInt);
+    { Its controls on Tab, which was made Width x Height (logical
+      units: its design size). }
+    constructor Create(Tab: TControl; Window: TControlWindow; Width, Height: LongInt);
     procedure Refresh;
     procedure TellPlaces;
   end;
@@ -83,7 +85,8 @@ uses
   SysUtils,
   Sys.WirelessService,
   Configuration.NetworkStatus,
-  ControlPanel.Report;
+  ControlPanel.Report,
+  ControlPanel.Pages;
 
 const
   TabMargin = 8;
@@ -93,11 +96,15 @@ begin
   Result := Format('%d%%', [SignalPercent(SignalDbm)]);
 end;
 
-constructor TWirelessTab.Create(Tab: TControl; Window: TControlWindow; Width: LongInt);
+constructor TWirelessTab.Create(Tab: TControl; Window: TControlWindow; Width, Height: LongInt);
 var
   Adapters: TWirelessAdapterArray;
   Caption: TLabel;
+  RowTop: LongInt;
 begin
+  { The password's row and the two lines of status along the bottom;
+    the list of networks takes the rest. }
+  RowTop := Height - 66;
   inherited Create;
   FWindow := Window;
   Adapters := ListWirelessAdapters;
@@ -113,10 +120,12 @@ begin
   FScan := TButton.Create(Tab);
   FScan.Text := 'S&can';
   FScan.SetBounds(Width - TabMargin - 80, 2, 80, 22);
+  FScan.Anchors := KeepTopRight;
   FScan.OnClick := @ScanClicked;
   FScan.Enabled := FAdapter >= 0;
   FList := TListView.Create(Tab);
-  FList.SetBounds(TabMargin, 28, Width - 2 * TabMargin, 78);
+  FList.SetBounds(TabMargin, 28, Width - 2 * TabMargin, RowTop - 6 - 28);
+  FList.Anchors := StretchBoth;
   FList.AddColumn('Network', 128);
   FList.AddColumn('Signal', 50);
   FList.AddColumn('Security', 132);
@@ -124,29 +133,36 @@ begin
   FList.OnChange := @NetworkChosen;
   Caption := TLabel.Create(Tab);
   Caption.Text := '&Password:';
-  Caption.SetBounds(TabMargin, 115, 66, 18);
+  Caption.SetBounds(TabMargin, RowTop + 4, 66, 18);
+  Caption.Anchors := KeepBottomLeft;
   FPassword := TEditBox.Create(Tab);
   FPassword.HidesText := True;
   FPassword.MaximumLength := 63;
-  FPassword.SetBounds(TabMargin + 68, 112, 112, 22);
+  FPassword.SetBounds(TabMargin + 68, RowTop + 1, 112, 22);
+  FPassword.Anchors := KeepBottomLeft;
   FAutomatic := TCheckBox.Create(Tab);
   FAutomatic.Text := 'A&uto';
   FAutomatic.Checked := True;
-  FAutomatic.SetBounds(TabMargin + 186, 113, 60, 20);
+  FAutomatic.SetBounds(TabMargin + 186, RowTop + 2, 60, 20);
+  FAutomatic.Anchors := KeepBottomLeft;
   FConnect := TButton.Create(Tab);
   FConnect.Text := 'C&onnect';
-  FConnect.SetBounds(Width - TabMargin - 2 * 78 - 4, 111, 78, 24);
+  FConnect.SetBounds(Width - TabMargin - 2 * 78 - 4, RowTop, 78, 24);
+  FConnect.Anchors := KeepBottomRight;
   FConnect.OnClick := @ConnectClicked;
   FForget := TButton.Create(Tab);
   FForget.Text := 'For&get';
-  FForget.SetBounds(Width - TabMargin - 78, 111, 78, 24);
+  FForget.SetBounds(Width - TabMargin - 78, RowTop, 78, 24);
+  FForget.Anchors := KeepBottomRight;
   FForget.OnClick := @ForgetClicked;
   FStatusLine := TLabel.Create(Tab);
   FStatusLine.ShowsMnemonic := False;
-  FStatusLine.SetBounds(TabMargin, 140, Width - 2 * TabMargin, 18);
+  FStatusLine.SetBounds(TabMargin, RowTop + 29, Width - 2 * TabMargin, 18);
+  FStatusLine.Anchors := StretchAcrossBottom;
   FDetailLine := TLabel.Create(Tab);
   FDetailLine.ShowsMnemonic := False;
-  FDetailLine.SetBounds(TabMargin, 157, Width - 2 * TabMargin, 18);
+  FDetailLine.SetBounds(TabMargin, RowTop + 46, Width - 2 * TabMargin, 18);
+  FDetailLine.Anchors := StretchAcrossBottom;
   FShownState := $FFFF;
   if FAdapter < 0 then
     FStatusLine.Text := 'This machine has no Wi-Fi adapter.'

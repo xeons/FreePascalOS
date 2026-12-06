@@ -26,7 +26,15 @@
   so Apply can be pressed; Apply and OK apply every page that was
   changed, Cancel forgets the changes. A page whose changes are made at
   once, in dialogs of their own (the users), never says it is modified.
-  Sizes are logical units: PageWidth x PageHeight.
+
+  Sizes are logical units. A page is made for PageWidth x PageHeight
+  (its design size, TControl.SetDesignSize; a page with more on it is
+  made taller) and shown at least that large: a larger window gives it
+  more room, where what is anchored to both sides (StretchAcross) or to
+  the top and the bottom too (StretchBoth) grows, and what is anchored
+  to the right or the bottom (KeepTopRight, KeepBottomLeft,
+  KeepBottomRight, StretchAcrossBottom) moves with that edge; a smaller
+  one scrolls it up and down.
 
   A page names the settings groups it shows (SettingsGroups); when one
   changes elsewhere - the settings tool, another program - the page
@@ -53,6 +61,16 @@ const
   PageMargin = 14;
   RowHeight = 22;
   LabelWidth = 130;
+
+  { Anchors for a page's controls. }
+  StretchAcross = [akLeft, akTop, akRight];
+  StretchBoth = [akLeft, akTop, akRight, akBottom];
+  StretchAcrossBottom = [akLeft, akRight, akBottom];
+  KeepTopRight = [akTop, akRight];
+  KeepBottomLeft = [akLeft, akBottom];
+  KeepBottomRight = [akRight, akBottom];
+  StretchDownRight = [akTop, akRight, akBottom];
+  StretchDownLeft = [akLeft, akTop, akBottom];
 
 type
   TSettingsPage = class(TGroupBox)
@@ -103,6 +121,7 @@ begin
   inherited Create(AParent);
   FWindow := AWindow;
   Text := ATitle;
+  SetDesignSize(PageWidth, PageHeight);
   { Under a navy section band, in themes that show bands. }
   HeaderStyle := GroupHeaderSectionBand;
 end;

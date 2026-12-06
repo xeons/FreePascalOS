@@ -46,7 +46,10 @@
                scheduling groups, isolated processors and the real-time
                limit of the next boots
 
-  PAGE opens that page first. The display, mouse and keyboard settings
+  PAGE opens that page first. The window can be resized and maximized
+  (down to the size the pages were made for; a page taller than the
+  room scrolls up and down), and opens where it was last, as large,
+  maximized if it was (the user's settings, group ControlPanel). The display, mouse and keyboard settings
   go to the display server; the mouse's and keyboard's are kept in the
   user's settings, the display's in the system's. The time zone, the
   clock, the volumes, the network's settings and the accounts are
@@ -87,6 +90,10 @@
     applied realtimelimit PERCENT
                            a Power or Processors change was made
     scale P                the window's scale is now P percent
+    size W H               the window was resized to W x H (logical
+                           units; its places follow)
+    maximized / minimized / restored
+                           the window's state, as the server says it
     closed / cancelled     the window was closed (OK or its close
                            button), or Cancel was pressed
 }
@@ -105,7 +112,7 @@ var
   Window: TControlPanelWindow;
 begin
   Window := TControlPanelWindow.Create;
-  Window.Show;
+  Window.ShowWhereItWas;
   if ParamCount >= 1 then
   begin
     if not Window.ShowPageNamed(LowerCase(ParamStr(1))) then

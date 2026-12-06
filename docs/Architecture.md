@@ -4976,9 +4976,14 @@ equal ones in the order they were made), each with its `Margins` kept
 clear, then the client-docked ones what is left. The rest are where
 their `Bounds` say, and their `Anchors` (default left and top) keep their
 distances to those edges of the client area as it resizes: the client
-area's size is captured the first time it has one after `SetBounds`;
-left and right together stretch, neither keeps the middle at its share
-(as the LCL and WinForms do). `AutoSize` makes a control take
+area's size is captured the first time it has one after `SetBounds`,
+unless the parent has a design size (`SetDesignSize`: the client area
+its children's `Bounds` were chosen for), whose distances they keep
+however large the parent is when first laid out (a page made for 456 x
+352 shown in a maximized window); left and right together stretch,
+neither keeps the middle at its share (as the LCL and WinForms do). A
+tab control gives its pages the design size they have at its `Bounds`
+(`DesignPagesForBounds`), for pages whose controls are anchored. `AutoSize` makes a control take
 `PreferredSize` (logical units, virtual: labels, buttons, check and
 radio boxes, edit boxes' and combo boxes' heights, group boxes and
 panels from their children, toolbar, status bar, progress bar, slider,
@@ -5028,8 +5033,19 @@ both scroll bars their new place before either may scroll it, so one
 bar's change cannot scroll back to where the other still was. A text
 toolbar button added with width 0 is as wide as its caption. A `TPanel` with `AutoScroll` shows scroll bars when its
 children need more room, scrolls with them, the wheel and the keys its
-children leave alone, and brings a focused descendant into view (the
-window calls `DescendantFocused` on each ancestor). The controls tour's
+children leave alone, and brings a descendant focused from the
+keyboard into view (the window calls `DescendantFocused` on each
+ancestor; one clicked stays where it is under the pointer). Without
+`HorizontalScrolling` it scrolls only up and down: its content is laid
+out as wide as the panel less its vertical bar (what is anchored to
+both sides stretches or reflows) and at least as tall as the panel
+(what is anchored to the top and the bottom, or docked to the client
+area, fills the height there is), the bar appearing once the content
+needs more height than there is (`VerticalScrollLayout` in
+`Controls.SplitRules`, checked by `make controls-test`). A
+`TScrollBox` (`Controls.ScrollBox`) is such a panel: a page made for
+one size goes in docked to the client area, with that design size, and
+scrolls when the window is smaller. The controls tour's
 Layout page shows them all; the Control Panel's password dialog is laid
 out by a table (pixel for pixel where it was), and the common dialogs'
 OK and Cancel are anchored to the bottom right.
@@ -6577,7 +6593,21 @@ system's settings in one window: a list of pages on the left, the page
 chosen on the right (`ControlPanel.Pages`: a group box that shows the
 settings as they are, `Load`, and makes the changes chosen on it,
 `Apply`; the page shown hears `Tick` every second), and OK, Cancel and
-Apply along the bottom. Apply can be
+Apply along the bottom right. The window can be resized and maximized,
+down to the size every page was made for (456 x 352 logical units, the
+Network page taller, with room for a scroll bar beside it): the list
+of pages keeps its width (a splitter widens it) and grows down, the
+page takes the rest, where its lists, list views, the processors'
+diagram and the theme's preview stretch (anchored, against the page's
+design size: `SetDesignSize`) and its buttons stay at their edges, and
+a page taller than the room there is scrolls up and down in a
+`TScrollBox` (the wheel, the bar, the keys, and a control reached by
+Tab brought into view; never sideways). Its place, size, whether it was
+maximized and the list's width are kept in the user's settings
+(`ControlPanel/Window/Left`, `Top`, `Width`, `Height`, `Maximized`,
+`ListWidth`: `ControlPanel.WindowPlacement`; the size is the one it has
+neither maximized nor snapped), and it opens centred at 760 x 560 the
+first time. Apply can be
 pressed once a page was changed, and applies every page that was; OK
 does the same and closes the window unless a change failed; Cancel and
 the close button forget what was not applied. PAGE (`display`, `mouse`,

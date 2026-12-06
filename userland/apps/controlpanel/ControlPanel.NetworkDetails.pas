@@ -60,7 +60,8 @@ uses
   Sys.InternetAddresses,
   Util.Sizes,
   Configuration.NetworkSettings,
-  Configuration.NetworkState;
+  Configuration.NetworkState,
+  ControlPanel.Pages;
 
 const
   RowSpacing = 16;
@@ -87,6 +88,7 @@ begin
     FValues[Row] := TLabel.Create(Parent);
     FValues[Row].ShowsMnemonic := False;
     FValues[Row].SetBounds(Left + CaptionWidth, RowTop, Width - CaptionWidth, RowHeight);
+    FValues[Row].Anchors := StretchAcross;
     RowTop := RowTop + RowSpacing;
   end;
 end;

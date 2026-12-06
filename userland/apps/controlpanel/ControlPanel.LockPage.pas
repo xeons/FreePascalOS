@@ -88,6 +88,7 @@ begin
   FAfterIdle := TCheckBox.Create(Self);
   FAfterIdle.Text := 'Lock the screen when it has not been used for:';
   FAfterIdle.SetBounds(PageMargin, 30, PageWidth - 2 * PageMargin, 20);
+  FAfterIdle.Anchors := StretchAcross;
   FAfterIdle.OnChange := @AfterIdleChanged;
   FMinutes := TComboBox.Create(Self);
   FMinutes.SetBounds(PageMargin + 24, 56, 150, RowHeight);
@@ -97,10 +98,12 @@ begin
   FOnResume := TCheckBox.Create(Self);
   FOnResume.Text := 'Lock the screen when the computer &wakes from suspend';
   FOnResume.SetBounds(PageMargin, 100, PageWidth - 2 * PageMargin, 20);
+  FOnResume.Anchors := StretchAcross;
   FOnResume.OnChange := @ControlChanged;
   Caption := TLabel.Create(Self);
   Caption.Text := 'Super+L or Ctrl+Alt+L locks the screen at any time.';
   Caption.SetBounds(PageMargin, 140, PageWidth - 2 * PageMargin, 18);
+  Caption.Anchors := StretchAcross;
 end;
 
 function TLockPage.PageName: string;

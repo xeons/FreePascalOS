@@ -105,14 +105,19 @@ var
   Zone: PTimeZone;
 begin
   inherited CreatePage(AParent, AWindow, ATitle);
+  { Made as tall as what is on it: the list of zones takes what more
+    there is. }
+  SetDesignSize(PageWidth, 304);
   FNow := TLabel.Create(Self);
   FNow.ShowsMnemonic := False;
   FNow.SetBounds(PageMargin, 28, PageWidth - 2 * PageMargin, 18);
+  FNow.Anchors := StretchAcross;
   Caption := TLabel.Create(Self);
   Caption.Text := 'Time &zone:';
   Caption.SetBounds(PageMargin, 62, LabelWidth - 6, 18);
   FZones := TListBox.Create(Self);
   FZones.SetBounds(ControlLeft, 60, PageWidth - ControlLeft - PageMargin, 170);
+  FZones.Anchors := StretchBoth;
   for Index := 0 to TimeZoneCount - 1 do
   begin
     Zone := TimeZoneAt(Index);
@@ -122,22 +127,27 @@ begin
   Caption := TLabel.Create(Self);
   Caption.Text := '&Date:';
   Caption.SetBounds(PageMargin, 246, LabelWidth - 6, 18);
+  Caption.Anchors := KeepBottomLeft;
   FDateBox := TDateTimePicker.Create(Self);
   FDateBox.Kind := DateTimeKindDate;
   FDateBox.SetBounds(ControlLeft, 244, 110, 22);
+  FDateBox.Anchors := KeepBottomLeft;
   FDateBox.OnChange := @ClockEdited;
   Caption := TLabel.Create(Self);
   Caption.Text := 'T&ime:';
   Caption.SetBounds(ControlLeft + 124, 246, 40, 18);
+  Caption.Anchors := KeepBottomLeft;
   FTimeBox := TDateTimePicker.Create(Self);
   FTimeBox.Kind := DateTimeKindTime;
   FTimeBox.Format := DateTimeFormatLong;
   FTimeBox.SetBounds(ControlLeft + 166, 244, 90, 22);
+  FTimeBox.Anchors := KeepBottomLeft;
   FTimeBox.OnChange := @ClockEdited;
   Caption := TLabel.Create(Self);
   Caption.ShowsMnemonic := False;
   Caption.Text := 'Local time in the zone chosen above.';
   Caption.SetBounds(ControlLeft, 272, PageWidth - ControlLeft - PageMargin, 18);
+  Caption.Anchors := StretchAcrossBottom;
 end;
 
 function TDateTimePage.SettingsGroups: TStringArray;
