@@ -11916,6 +11916,7 @@ Panel's Wi-Fi tab, the taskbar's Wi-Fi icon).
   Wireless.Thread       management frames, EAPOL, timers under the wireless lock
 =========== Wireless.Adapters (the driver interface) ===========
   Drivers.IntelWireless (AX210, AX211)          Drivers.SimulatedRadio (simradio)
+  Drivers.RealtekWireless, Drivers.MediatekWireless (first stage: recognized and checked, not registered)
 ```
 
 ### The 802.11 layer
@@ -12243,6 +12244,125 @@ machine (8086:2725):
    instead). An older ucode (rename the -89 file away) exercises the
    path before the MLD interface ("firmware before the MLD interface"
    on the join line).
+
+### Realtek Wi-Fi (rtw89: RTL8852AE, RTL8852BE, RTL8852CE)
+
+`Drivers.RealtekWireless` and the `RealtekWireless.*` units translate
+Linux's rtw89 (dual GPL-2.0/BSD-3-Clause; translated under BSD-3-Clause
+with Realtek's notice in each unit). **First stage only: no wlan adapter
+is registered yet.**
+
+| PCI ID (10ec:) | Part | Firmware (`/lib/firmware/rtw89/`) |
+|---|---|---|
+| 8852, a85a | RTL8852AE (802.11ax, 2x2) | `rtw8852a_fw-1.bin`, `rtw8852a_fw.bin` |
+| b852, b85b | RTL8852BE (802.11ax, 2x2) | `rtw8852b_fw-2.bin`, `-1`, `rtw8852b_fw.bin` |
+| c852 | RTL8852CE (802.11ax, 6 GHz, 160 MHz) | `rtw8852c_fw-2.bin`, `-1`, `rtw8852c_fw.bin` |
+| 8922, 892b | RTL8922AE (802.11be) | recognized only |
+
+- `RealtekWireless.Models`: the PCI IDs, firmware base names and highest
+  formats, the efuse sizes; the efuse's physical map decoded to the
+  logical one (rtw89_dump_logical_efuse_map); the PCIe MAC address at
+  0x400 and the RFE type at 0x2CA of the logical map.
+- `RealtekWireless.FirmwareFile`: the MFW container (the image of the
+  wanted type with the highest chip version not above the chip's - the
+  RTL8852B prefers the "CE" normal image), an image's version-0 header
+  and sections (download address, length, checksum, security parts:
+  signatures or a formatted MSS key pool), and the elements after the
+  images.
+- `RealtekWireless.PhyTables`: rtw89's PHY table walk (headlines by RFE
+  type and CV, IF/ELIF/ELSE/END/CHECK). Firmware formats 1 and 2 carry
+  the BB, BB gain, RF A/B and NCTL register tables as elements, so the
+  driver takes them from linux-firmware's file at run time instead of
+  translating rtw89's 50 000-line `rtw8852*_table.c` (only format-0
+  files would need those; the driver asks for the highest format
+  first).
+- `Drivers.RealtekWireless`: BAR 2, the chip version (R_AX_SYS_CFG1);
+  on the RTL8852BE the power-on (rtw8852b_pwr_on_func: switching
+  regulators, the power state machine, the crystal's serial interface,
+  isolation, the DMAC and CMAC functions), the efuse dump
+  (rtw89_dump_physical_efuse_map_ddv) for the MAC address and RFE type,
+  and the power-off; then the firmware file is loaded, its image
+  selected and parsed, and its register tables walked for the chip's
+  RFE type and CV (counted, not written). Options: `rtw89.disable=1`,
+  `rtw89.poweron=0`.
+
+Not done yet: the power-on of the RTL8852AE/CE (rtw89's power sequence
+tables) and everything after it on all chips - the DLE and HFC quotas
+(rtw89_mac_dle_init, hfc_init), the PCIe rings and interrupts, the
+firmware download over the H2C path (rtw89_fw_download), the DMAC/CMAC
+initialisation, BB/RF initialisation with those tables and the
+calibrations (RFK, ~4 000 lines per chip in Linux; the RTL8852C's are
+partly in the firmware), the H2C/C2H command channel, hardware scan
+offload, joining (role and join info, CAM keys), the data path,
+power save. The host test parses linux-firmware's rtw89 files (every
+format of the RTL8852A/B/C), checks the image selection and section
+walk, walks the register tables and decodes a sample efuse.
+
+### MediaTek Wi-Fi (mt76 connac2: MT7921, MT7922, MT7925)
+
+`Drivers.MediatekWireless` and `MediatekWireless.FirmwareFile`
+translate Linux's mt76 (BSD-3-Clause-Clear, MediaTek's notice kept).
+**First stage only: no wlan adapter is registered yet.**
+
+| PCI ID (14c3:) | Part | Firmware (`/lib/firmware/mediatek/`) |
+|---|---|---|
+| 7961, 0608 | MT7921 (802.11ax) | `WIFI_MT7961_patch_mcu_1_2_hdr.bin`, `WIFI_RAM_CODE_MT7961_1.bin` |
+| 7922, 0616 | MT7922 (802.11ax, 6 GHz) | `WIFI_MT7922_patch_mcu_1_1_hdr.bin`, `WIFI_RAM_CODE_MT7922_1.bin` |
+| 7925, 0717 | MT7925 (802.11be) | `mt7925/WIFI_MT7925_PATCH_MCU_1_1_hdr.bin`, `mt7925/WIFI_RAM_CODE_MT7925_1_1.bin` |
+
+- `MediatekWireless.FirmwareFile`: the models; the ROM patch (header,
+  regions of the info type, their download modes from the security
+  key index) and the RAM code (trailer: chip id, ECO, region count,
+  version, build date; regions with their feature set: encrypted, key
+  index, override address, not downloaded); the MT7921 family's address
+  map (low addresses as they are, the fixed BAR windows, else the L1
+  remap window).
+- `Drivers.MediatekWireless`: BAR 0; on the MT7921 family the LPCR
+  ownership handshake (to the firmware, then back to the driver) and
+  the chip id and revision through the L1 window; the patch and RAM
+  code loaded and parsed. The MT7925's address map is not translated:
+  only its files are checked. Option: `mt7921.disable=1`.
+
+Not done yet: the WFDMA rings and interrupts, the MCU message channel,
+the patch semaphore and the downloads (FW_SCATTER with the parsed
+regions and modes, start patch, start firmware), and after them the
+connac2 MCU commands - hardware scan, BSS and station records,
+association, keys, power save, the country (mt7921 regd). The host test
+parses linux-firmware's files for all three chips and checks the address
+map.
+
+### Realtek and MediaTek on real hardware
+
+Both drivers only report for now; what to look for:
+
+1. `make wifi-firmware` (the list has `rtw89/*` and `mediatek/*`), then
+   the usual image. Boot the machine with the card.
+2. Expected lines (RTL8852BE):
+
+   ```
+   [rtw89] 02:00.0 10ec:b852: Realtek RTL8852BE, chip version 1 (CV B), subsystem ....
+   [rtw89] ... MAC powered on
+   [rtw89] ... efuse: MAC address xx:xx:xx:xx:xx:xx, RFE type N
+   [firmware] loaded /lib/firmware/rtw89/rtw8852b_fw-2.bin, ... bytes
+   [rtw89] ... firmware rtw89/rtw8852b_fw-2.bin: image 5 for CV 1, version 0.29.29.19, 3 sections, N elements
+   [rtw89] ... register table 2: 1018 pairs, ... writes for RFE N   (and 3, 4 (RF path 0), 5 (RF path 1), 8)
+   [rtw89] ... stage one done; ...
+   ```
+
+   MT7922:
+
+   ```
+   [mt76] 03:00.0 14c3:0616: MediaTek MT7922, BAR 0 1024 KiB, subsystem ....
+   [mt76] ... driver owns the chip; ASIC revision 0x79220010 (or similar)
+   [mt76] ... ROM patch version 0x..., hardware/software 0x..., built ..., 1 regions
+   [mt76] ... RAM code ____000000, built ..., chip 0x10 ECO 0, 6 regions
+   ```
+3. Send back the `[rtw89]` / `[mt76]` lines - above all the MAC address
+   (compare it with the sticker or another OS: it checks the power-on
+   and efuse decode), the RFE type, the chip version and revision, and
+   any "did not complete", "did not answer" or "handshake failed" line.
+   If the machine hangs at the driver, boot with `rtw89.poweron=0` (or
+   `rtw89.disable=1`, `mt7921.disable=1`).
 
 ### The wireless service and libwireless
 

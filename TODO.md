@@ -656,7 +656,15 @@ how the existing pieces fit together.
       ARP/NS offload); UEFI platform tables
 - [ ] Several Wi-Fi adapters in the taskbar and Control Panel; country from the
       firmware's location-aware regulatory (MCC) shown to the user
-- [ ] Access point mode, Wi-Fi Direct, mesh; more drivers (Realtek, MediaTek)
+- [x] Realtek rtw89 and MediaTek mt76 first stage: recognition, RTL8852BE power-on and efuse,
+      MT7921-family ownership and chip id, firmware files and the rtw89 register tables
+      from the firmware elements, host tested
+- [ ] Realtek rtw89: DLE/HFC quotas, PCIe rings, H2C firmware download, MAC/BB/RF init,
+      RFK, scan offload, join, data path, CAM keys, power save; RTL8852AE/CE power-on
+- [ ] MediaTek mt76: WFDMA rings, MCU channel, patch and RAM download, connac2 MCU
+      commands (hw scan, BSS/STA records, keys, power save, regulatory); MT7925 address map
+- [ ] Access point mode, Wi-Fi Direct, mesh in the drivers (Intel MVM AP MAC context and
+      beacon template; the extensions are nil for now)
 
 ## File systems
 
