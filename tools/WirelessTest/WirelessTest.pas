@@ -45,6 +45,7 @@ uses
   WirelessTest.Firmware,
   WirelessTest.IntelLayouts,
   WirelessTest.IntelPlatform,
+  WirelessTest.Realtek,
   Crypto.Pbkdf2,
   Crypto.Digests,
   Crypto.AesKeyWrap,
@@ -338,5 +339,6 @@ begin
   TestFirmwareFiles(FirmwareFolder);
   TestIntelLayouts;
   TestIntelPlatform;
+  TestRealtek(FirmwareFolder);
   FinishChecks('WIRELESS TEST');
 end.

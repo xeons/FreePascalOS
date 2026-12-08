@@ -2054,6 +2054,7 @@ WIRELESS_TEST := build/tools/WirelessTest
 WIRELESS_TEST_SOURCES := $(wildcard tools/WirelessTest/*.pas tools/WirelessTest/*.inc) tools/CryptoTest/TestChecks.pas \
 	tools/TlsTest/Crypto.Random.pas $(wildcard userland/lib/wireless/*.pas) $(wildcard kernel/wireless/*.pas) \
 	kernel/wireless/Wireless.RegulatoryRules.inc $(wildcard kernel/drivers/network/wireless/IntelWireless.*.pas) \
+	$(wildcard kernel/drivers/network/wireless/RealtekWireless.*.pas kernel/drivers/network/wireless/MediatekWireless.*.pas) \
 	kernel/firmware/Firmware.SmbiosStrings.pas \
 	$(filter-out %/Crypto.Random.pas,$(wildcard userland/lib/cryptography/*.pas))
 
