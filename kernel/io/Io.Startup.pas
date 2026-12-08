@@ -107,6 +107,7 @@ uses
   Wireless.Thread,
   Drivers.IntelWireless,
   Drivers.RealtekWireless,
+  Drivers.MediatekWireless,
   Drivers.SimulatedRadio,
   Drivers.Genet,
   Drivers.CadenceGem,
@@ -281,11 +282,13 @@ begin
   InitializeCadenceGemAdapters;
   { Wireless adapters (wlan0, wlan1, ...): the 802.11 layer's thread
     first, then the Intel AX210-family cards, the Realtek rtw89 cards
-    (detection and checks so far) and, with the simradio
+    and the MediaTek mt7921-family cards (detection and checks so far)
+    and, with the simradio
     option, the simulated radio. }
   StartWirelessLayer;
   InitializeIntelWirelessAdapters;
   InitializeRealtekWirelessAdapters;
+  InitializeMediatekWirelessAdapters;
   InitializeSimulatedRadio;
   RegisterUsbStorageDriver;
   RegisterUsbHidDriver;

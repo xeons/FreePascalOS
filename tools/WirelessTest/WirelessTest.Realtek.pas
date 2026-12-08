@@ -112,6 +112,7 @@ var
   Firmware: TRealtekFirmware;
   Image: TRealtekImage;
   Index, Count, Path, Written, Tables: Integer;
+  Walked: Boolean;
   Pairs: PByte;
 begin
   if not LoadFile(IncludeTrailingPathDelimiter(Folder) + 'rtw89/' + Name, Data) then
@@ -131,7 +132,8 @@ begin
     begin
       Inc(Tables);
       WriteCount := 0;
-      Check(WalkPhyTable(Pairs, Count, 1, Cv, @CountWrite, nil, Written) and (Written = WriteCount) and
+      Walked := WalkPhyTable(Pairs, Count, 1, Cv, @CountWrite, nil, Written);
+      Check(Walked and (Written = WriteCount) and
         (Written > 0) and (Written <= Count), Name + ': register table ' + IntToStr(Firmware.Elements[Index].Identifier)
         + ' walks for RFE 1 (' + IntToStr(Written) + ' of ' + IntToStr(Count) + ')');
     end;
