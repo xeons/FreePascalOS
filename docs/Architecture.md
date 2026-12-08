@@ -12041,7 +12041,8 @@ Untested on hardware so far.
 | 51F0, 51F1, 54F0, 7A70, 7AF0, 7F70 | AX211 (CNVi in Alder Lake, Raptor Lake) | So | `iwlwifi-so-a0-gf-a0-NN.ucode` + `.pnvm` (GF radio), `iwlwifi-so-a0-hr-b0-NN.ucode` (HR radio) |
 
 The radio type comes from CSR_HW_RF_ID; the driver asks for API 89 (as
-Linux 7.3's iwlwifi) down to 77, then the PNVM. `make wifi-firmware`
+Linux 7.3's iwlwifi) down to 59 (below 77 without the MLD interface: the
+legacy path below), then the PNVM. `make wifi-firmware`
 fetches the files of `scripts/wifi-firmware.list` from linux-firmware
 into ~/Downloads/sources/linux-firmware, and `make system-disk` (and so
 the USB image) puts them in /lib/firmware with their licence.
@@ -12073,28 +12074,118 @@ the USB image) puts them in /lib/firmware with their licence.
 - `IntelWireless.Receive`: received MPDUs (signal, channel, decryption
   status), transmit status, scan complete, missed beacons (the driver
   reports beacon loss itself), CT kill, the radio switch.
+- `IntelWireless.Regulatory`: location-aware regulatory (LAR). At
+  bring-up MCC_UPDATE "ZZ" (MCC_SOURCE_GET_CURRENT, which also tells the
+  firmware we take its updates), then the platform's WRDD country; the
+  answer (v3/v4/v8 by the version the firmware lists) gives the country
+  and every channel's flags, which replace the NVM's channels. The
+  country goes to the 802.11 layer (`WirelessRegulatoryHint`), the
+  channels with `UpdateWirelessCapabilities`. MCC_CHUB_UPDATE (the
+  firmware changed country by itself) is followed by the worker
+  (`IntelWireless.Worker`, a thread per adapter for what the deferred
+  routine finds that needs commands); a country learnt over the air is
+  not taken while associated, as iwlwifi does.
+- `IntelWireless.PlatformAcpi`, `IntelWireless.PowerTables`,
+  `IntelWireless.PlatformPower`: the platform's tables, read with the
+  AML interpreter from the adapter's ACPI node (`Io.AcpiPciDevices`
+  finds a PCI function's node through its bridges) and sent in
+  iwl_mvm_up's order - LARI_CONFIG_CHANGE (the _DSM switches of
+  Intel's GUID: SRD channels, 6 GHz, 11ax, UNII-4, channel activation;
+  v1/v6/v8/v12) after the SOC configuration; then PPAG (antenna gain,
+  revisions 0-5, sent as v1/v5/v7 for the makers iwlwifi approves, read
+  from SMBIOS: `Firmware.SmbiosStrings`), SAR profile 1 on both chains
+  (WRDS/EWRD revisions 0-3, REDUCE_TX_POWER v3-v8), the GEO offsets
+  (WGDS revisions 0-4, PER_CHAIN_LIMIT_OFFSET v1-v5) and TAS (WTAS,
+  TAS_CONFIG v2-v5; the USA and Canada blocked for other makers). The
+  boot log has a line with what the platform has ("platform tables
+  (\_SB_.PC00.CNVW): WRDS yes (SAR on), EWRD yes, WGDS yes (revision
+  3, 8 profiles), PPAG no, WTAS yes (on, 0 countries blocked), WRDD no,
+  _DSM 0x...; maker ...") and one per table sent. A platform without
+  them leaves the firmware's defaults.
+- `IntelWireless.BlockAck`, `IntelWireless.Reorder`: block-ack. The
+  access point's ADDBA requests are taken out of the received frames by
+  the driver (mac80211 does it for iwlwifi), the worker allocates a
+  BAID (RX_BAID_ALLOCATION_CONFIG_CMD v1/v2) and answers (window up to
+  64, A-MSDU in A-MPDU allowed; status 37 if the firmware gives none);
+  received MPDUs carrying the BAID go through iwlwifi's reorder buffer
+  (SN, NSSN, old-SN and duplicate bits of the descriptor's reorder data;
+  FRAME_RELEASE and BAR_FRAME_RELEASE move the window); DELBA ends it.
+  The transmit side of block-ack is the firmware's own with TLC offload
+  (as in iwlwifi: its ADDBA requests and aggregation per TID).
+- `IntelWireless.ScanPlanning`: iwlwifi's 6 GHz scan. A scan covering
+  6 GHz is split as cfg80211 splits it: 2.4/5 GHz first, then the 6 GHz
+  part probing the asked-for networks' short SSIDs (CRC-32) and the
+  reduced neighbour reports' BSSIDs and short SSIDs with per-channel
+  bitmaps within iwl_mvm_umac_scan_cfg_channels_v7_6g's limits
+  (PSC_NO_FILTER for a broadcast scan, the PSD, don't-toggle-antenna);
+  while no 6 GHz channel is allowed yet, a scan now and then listens on
+  the preferred 6 GHz channels (the passive 6 GHz scan).
+- `IntelWireless.LegacyCommands`, `IntelWireless.LegacyStation`:
+  firmware before the MLD interface (API 59-74; the MLD interface came
+  with 77): MAC_CONTEXT_CMD, BINDING_CONTEXT_CMD, ADD_STA v12,
+  ADD_STA_KEY v2/v3, REMOVE_STA, SCD_QUEUE_CFG, PHY_CONTEXT v3, TLC v3,
+  scan versions 14-16 - so the adapter works with an older ucode when
+  the newest is missing. On that path associations use VHT at most
+  (HE needs STA_HE_CTXT_CMD) and the IGTK is not given to the firmware
+  (the 802.11 layer checks BIP).
+- `IntelWireless.WakeOnWireless`: with `iwl.wowlan=on` (or `magic`,
+  `disconnect`) and a connection, suspend leaves the firmware watching
+  for a magic packet or the connection's loss (WOWLAN_PATTERNS,
+  WOWLAN_CONFIGURATION v6, D3_CONFIG_CMD, the ISR6 doorbell's D3
+  handshake); the machine wakes through the card's PME when its ACPI
+  wake source is enabled (`CallSetWakeSource`, network wake sources are
+  off by default). Waking logs the firmware's reason ("woke the
+  machine: 0x00000001 magic packet") and restarts the firmware, so the
+  connection is joined again; iwlwifi resumes the connection in place
+  (keys' counters and GTK rekey offload carried across), which is not
+  done here.
+- Transmitting: data frames and robust management frames (once MFP is
+  in force and the pairwise key installed) carry the Protected bit as
+  mac80211 hands them to iwlwifi; the firmware adds the CCMP/GCMP
+  header and MIC. A station sends no group-addressed robust frames, so
+  no BIP signing is needed; received BIP and packet numbers are checked
+  by the 802.11 layer (the firmware does not claim
+  `CapabilityReplayCheckInHardware` or
+  `CapabilityManagementProtectionInHardware`).
 - `IntelWireless.Errors`: on a firmware error or a firmware that never
   comes alive, the CSR registers and the LMAC/UMAC error tables (named
   fields, program counters) are written to the boot log between "send
   these lines back" markers.
 - Options: `iwl.disable=1`, `iwl.6ghz=off` (or `wifi.6ghz=off`),
-  `iwl.ht=off`, `iwl.vht=off`, `iwl.he=off`, `iwl.powersave=off`.
+  `iwl.ht=off`, `iwl.vht=off`, `iwl.he=off`, `iwl.powersave=off`,
+  `iwl.aggregation=off` (block-ack requests refused), `iwl.platform=off`
+  (the ACPI power tables not sent), `iwl.wowlan=on|magic|disconnect`.
 
-The adapter is registered (wlan0) as soon as it is found; the firmware
-is loaded once the volumes are mounted, brought up on a thread of its
-own, and the channels arrive with the NVM a few seconds later (scans
-fail until then; the wireless service tries again). Suspend to RAM
-stops the firmware; waking starts it again.
+The adapter is registered (wlan0) as soon as it is found, with every
+channel the family can have; the firmware is loaded once the volumes are
+mounted and brought up on a thread of its own. A scan asked for before
+then waits for the bring-up (up to 12 s) and keeps only the NVM's (or
+the regulatory answer's) channels. Suspend to RAM stops the firmware
+(unless Wake-on-WLAN is armed); waking starts it again.
 
-Not done yet: the ACPI power tables (SAR WRDS/EWRD, WGDS, PPAG, DSM,
-TAS) are not sent - the firmware uses its defaults; the firmware's
-regulatory answer is logged but not handed to the 802.11 layer; one
-receive queue; no block-ack aggregation (ADDBA is not answered, so
-throughput is not aggregated); protected management frames are sent
-without BIP; 6 GHz scans pass the neighbours and preferred channels
-but not all of iwlwifi's 6 GHz parameters; no Wake-on-WLAN; the older
-MAC_CONTEXT/ADD_STA path (for firmware older than the MLD interface)
-is not written.
+The host test (`make wireless-test`) checks every command encoder
+against iwlwifi's own structure layouts:
+`tools/WirelessTest/make-iwlwifi-layouts.py` compiles Linux's
+`fw/api/*.h` with stand-ins for the kernel's types and writes the sizes
+and field offsets into `WirelessTest.IntelLayouts.inc` (committed; run
+the script again after a Linux update). It also parses sample ACPI
+tables, the MCC answer, the reorder buffer, the 6 GHz plan, and the
+command versions of the older ucode files the legacy path serves
+(`scripts/wifi-firmware-test.list`, fetched by `make wifi-firmware`).
+This found and fixed: MAC_PM_POWER_TABLE and MCC_UPDATE sent too long,
+the MCC answer's country read from the wrong bytes, 6 GHz channels in a
+regular scan marked with the GO-friendly bit instead of FORCE_PASSIVE,
+the PHY context never widened past 20 MHz after association, EDCA
+TXOPs in the wrong unit, data frames sent without the Protected bit.
+
+Not done yet: multiple receive queues (RSS: RFH_QUEUE_CONFIG,
+RSS_CONFIG_CMD) - the transport services every queue from one deferred
+routine with every MSI-X cause on vector 0, so a second queue would
+gain nothing until interrupts are spread over processors; HE on the
+pre-MLD path; keeping the connection across Wake-on-WLAN; ARP/NS
+offload in D3 (PROT_OFFLOAD_CONFIG); UEFI variants of the platform
+tables (iwlwifi reads the UEFI ones first where a BIOS has them; only
+ACPI here).
 
 ### Wi-Fi on real hardware
 
@@ -12120,7 +12211,10 @@ machine (8086:2725):
    [iwlwifi] ... firmware alive, status 0xcafe, ...
    [iwlwifi] ... PNVM loaded, 2 chunks, ...
    [iwlwifi] ... NVM version ..., antennas tx 3 rx 3, channels ...
-   [iwlwifi] ... regulatory domain from the firmware: "ZZ" (or a country)
+   [iwlwifi] ... platform tables (\_SB_....): WRDS yes (SAR on), EWRD ..., WGDS ..., PPAG ..., WTAS ..., WRDD no, _DSM 0x...; maker "..."
+   [iwlwifi] ... LARI_CONFIG_CHANGE (the platform's _DSM switches) sent (version 8, 28 bytes)
+   [iwlwifi] ... regulatory domain from the firmware: "ZZ" (or a country), source 16, status 0, channels 13 + 25 + 0
+   [iwlwifi] ... SAR profile 1 (REDUCE_TX_POWER) sent (version 8, 120 bytes)   (and PPAG, GEO, TAS where the platform has them)
    [iwlwifi] ... ready: Intel Wi-Fi 6E AX211 160MHz, firmware 89.a67023b2.0
    ```
 4. Log in, then `wifi adapters` (the bands and firmware), `wifi scan`,
@@ -12138,7 +12232,17 @@ machine (8086:2725):
 6. If the machine hangs at the driver, boot with `iwl.disable=1` (the
    boot menu's options) and send the log up to the last `[iwlwifi]`
    line; `iwl.6ghz=off`, `iwl.he=off` and `iwl.powersave=off` take
-   pieces out one at a time.
+   pieces out one at a time, and so do `iwl.platform=off` (the ACPI power
+   tables) and `iwl.aggregation=off` (block-ack).
+7. After joining, a fast download should show "block-ack session: TID 0,
+   BAID ..., window 64" in the log; "the firmware gave no BAID" or a
+   stall with it is worth sending. To try Wake-on-WLAN: boot with
+   `iwl.wowlan=on`, enable the Wi-Fi card's wake source, suspend while
+   connected and wake it with a magic packet from another machine; send
+   the "Wake-on-WLAN armed" and "woke the machine" lines (or what came
+   instead). An older ucode (rename the -89 file away) exercises the
+   path before the MLD interface ("firmware before the MLD interface"
+   on the join line).
 
 ### The wireless service and libwireless
 

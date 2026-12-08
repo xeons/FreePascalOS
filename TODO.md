@@ -647,6 +647,13 @@ how the existing pieces fit together.
       anti-clogging tokens, beacon protection (BIGTK)
 - [ ] Constant-time big number arithmetic for SAE; software replay (PN) checks and
       BIP verification where the hardware does not
+- [x] Intel: ACPI power tables (SAR, GEO, PPAG, TAS, _DSM/LARI), LAR regulatory to the
+      layer, block-ack (RX BA sessions, reorder buffer), iwlwifi's 6 GHz scan, the
+      pre-MLD firmware path (API 59-74), Wake-on-WLAN, scans waiting for the NVM,
+      encoders checked against iwlwifi's layouts on the host
+- [ ] Intel: multiple receive queues (RSS) once interrupts are spread over processors;
+      HE on the pre-MLD path; connection kept across Wake-on-WLAN (GTK rekey offload,
+      ARP/NS offload); UEFI platform tables
 - [ ] Several Wi-Fi adapters in the taskbar and Control Panel; country from the
       firmware's location-aware regulatory (MCC) shown to the user
 - [ ] Access point mode, Wi-Fi Direct, mesh; more drivers (Realtek, MediaTek)
