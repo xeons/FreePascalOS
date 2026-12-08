@@ -42,7 +42,10 @@ uses
   IntelWireless.Commands,
   IntelWireless.Nvm,
   IntelWireless.Reorder,
-  IntelWireless.ScanPlanning;
+  IntelWireless.ScanPlanning,
+  IntelWireless.LegacyCommands,
+  IntelWireless.FirmwareFile,
+  Classes;
 
 {$i WirelessTest.IntelLayouts.inc}
 
@@ -395,8 +398,131 @@ begin
     (Scan.ChannelParameterFlags = ScanChannelFlagPscNoFilter), 'a broadcast 6 GHz scan: PSC_NO_FILTER');
 end;
 
+procedure TestLegacyCommands;
+const
+  Address: array[0..5] of Byte = ($02, $11, $22, $33, $44, $55);
+  Pn: array[0..5] of Byte = (1, 2, 3, 4, 5, 6);
+var
+  Mac: TLegacyMacParameters;
+  Station: TLegacyStationParameters;
+  Key: array[0..15] of Byte;
+  Sta: Integer;
+begin
+  FillChar(Mac, SizeOf(Mac), 0);
+  Mac.Action := ActionModify;
+  Move(Address, Mac.Address, 6);
+  Move(Address, Mac.Bssid, 6);
+  Mac.HasBssid := True;
+  Mac.OfdmRates := $15;
+  Mac.Qos := True;
+  Mac.Associated := True;
+  Mac.AssociationId := 7;
+  Mac.BeaconInterval := 100;
+  Mac.DtimPeriod := 3;
+  CheckLength(EncodeMacContext(@Buffer[0], Mac), IwlSize_iwl_mac_ctx_cmd, 'MAC_CONTEXT_CMD');
+  CheckLong(IwlAt_iwl_mac_ctx_cmd_mac_type, 5, 'MAC_CONTEXT mac_type (BSS station)');
+  CheckByte(IwlAt_iwl_mac_ctx_cmd_bssid_addr + 5, $55, 'MAC_CONTEXT bssid_addr');
+  CheckLong(IwlAt_iwl_mac_ctx_cmd_ofdm_rates, $15, 'MAC_CONTEXT ofdm_rates');
+  CheckLong(IwlAt_iwl_mac_ctx_cmd_filter_flags, $04, 'MAC_CONTEXT filter_flags (associated: groups only)');
+  CheckLong(IwlAt_iwl_mac_ctx_cmd_qos_flags, 1, 'MAC_CONTEXT qos_flags');
+  CheckWord(IwlAt_iwl_mac_ctx_cmd_ac + 2 * IwlSize_iwl_ac_qos + IwlAt_iwl_ac_qos_edca_txop, 3008,
+    'MAC_CONTEXT ac[VI].edca_txop in microseconds');
+  Sta := IwlAt_iwl_mac_ctx_cmd_sta;
+  CheckLong(Sta + IwlAt_iwl_mac_data_sta_is_assoc, 1, 'MAC_CONTEXT sta.is_assoc');
+  CheckLong(Sta + IwlAt_iwl_mac_data_sta_bi, 100, 'MAC_CONTEXT sta.bi');
+  CheckLong(Sta + IwlAt_iwl_mac_data_sta_dtim_interval, 300, 'MAC_CONTEXT sta.dtim_interval');
+  CheckLong(Sta + IwlAt_iwl_mac_data_sta_assoc_id, 7, 'MAC_CONTEXT sta.assoc_id');
+  CheckLength(EncodeBinding(@Buffer[0], ActionAdd, 0, 0), IwlSize_iwl_binding_cmd, 'BINDING_CONTEXT_CMD');
+  CheckLong(IwlAt_iwl_binding_cmd_macs + 4, InvalidContext, 'BINDING macs[1] invalid');
+  CheckLong(IwlAt_iwl_binding_cmd_phy, 0, 'BINDING phy');
+  FillChar(Station, SizeOf(Station), 0);
+  Station.Modify := True;
+  Move(Address, Station.Address, 6);
+  Station.AssociationId := 7;
+  Station.ChannelWidth := 80;
+  Station.Streams := 2;
+  Station.AggregationSizeExponent := 3;
+  Station.MpduDensity := 5;
+  Station.Qos := True;
+  CheckLength(EncodeAddStation(@Buffer[0], Station), IwlSize_iwl_mvm_add_sta_cmd, 'ADD_STA');
+  CheckByte(IwlAt_iwl_mvm_add_sta_cmd_add_modify, 1, 'ADD_STA add_modify (modify)');
+  CheckByte(IwlAt_iwl_mvm_add_sta_cmd_addr + 5, $55, 'ADD_STA addr');
+  CheckLong(IwlAt_iwl_mvm_add_sta_cmd_station_flags, (2 shl 26) or (1 shl 28) or (3 shl 19) or (5 shl 23),
+    'ADD_STA station_flags: 80 MHz, MIMO2, 64K A-MPDU, 4 us density');
+  CheckWord(IwlAt_iwl_mvm_add_sta_cmd_assoc_id, 7, 'ADD_STA assoc_id');
+  CheckByte(IwlAt_iwl_mvm_add_sta_cmd_sp_length, 128, 'ADD_STA sp_length');
+  FillChar(Key, SizeOf(Key), $CD);
+  CheckLength(EncodeAddStationKey(@Buffer[0], 3, 0, 1, 2, 4, True, @Key[0], 16, Pn), IwlSize_iwl_mvm_add_sta_key_cmd,
+    'ADD_STA_KEY v3');
+  CheckByte(IwlAt_iwl_mvm_add_sta_key_common_key_offset, 1, 'ADD_STA_KEY key_offset');
+  CheckWord(IwlAt_iwl_mvm_add_sta_key_common_key_flags, 2 or (2 shl 8) or $4000,
+    'ADD_STA_KEY key_flags: CCM, key id 2, multicast');
+  CheckByte(IwlAt_iwl_mvm_add_sta_key_common_key, $CD, 'ADD_STA_KEY key');
+  CheckByte(IwlAt_iwl_mvm_add_sta_key_common_rx_secur_seq_cnt + 2, 3, 'ADD_STA_KEY v3: PN byte 2 in place');
+  EncodeAddStationKey(@Buffer[0], 2, 0, 1, 2, 4, True, @Key[0], 16, Pn);
+  CheckByte(IwlAt_iwl_mvm_add_sta_key_common_rx_secur_seq_cnt + 4, 3, 'ADD_STA_KEY v2: the hole at 2-3');
+  CheckLength(EncodeTxQueueConfig(@Buffer[0], 0, 15, 5, $1000, $2000), IwlSize_iwl_tx_queue_cfg_cmd, 'SCD_QUEUE_CFG');
+  CheckByte(IwlAt_iwl_tx_queue_cfg_cmd_tid, 15, 'SCD_QUEUE_CFG tid');
+  CheckLong(IwlAt_iwl_tx_queue_cfg_cmd_tfdq_addr, $2000, 'SCD_QUEUE_CFG tfdq_addr');
+  CheckLength(EncodePhyContextV1(@Buffer[0], ActionAdd, 36, PhyBand5, PhyChannelMode80, ControlPosition(5180, 5210),
+    3, 3), IwlSize_iwl_phy_context_cmd_v1, 'PHY_CONTEXT v3');
+  CheckLong(IwlAt_iwl_phy_context_cmd_v1_ci + IwlAt_iwl_fw_channel_info_channel, 36, 'PHY_CONTEXT v3 ci.channel');
+  CheckByte(IwlAt_iwl_phy_context_cmd_v1_ci + IwlAt_iwl_fw_channel_info_ctrl_pos, 1,
+    'PHY_CONTEXT: 36 is the second below the centre of 36-48');
+  CheckLong(IwlAt_iwl_phy_context_cmd_v1_tail + 4, (3 shl 1) or (2 shl 10) or (2 shl 12), 'PHY_CONTEXT v3 rxchain_info');
+  Check((ControlPosition(5200, 5210) = 0) and (ControlPosition(5220, 5210) = 4) and
+    (ControlPosition(5240, 5210) = 5), 'the control channel positions');
+  Check(EncodeTlcConfigV3(@Buffer[0], 0, TlcModeVht, TlcWidth80, 3, $FF0, $3FF, True, 3895) = 28,
+    'TLC_MNG_CONFIG v3 is 28 bytes');
+  CheckWord(20, 3895, 'TLC v3 max_mpdu_len');
+end;
+
+{ The firmware files without the MLD interface list the versions the
+  legacy path encodes. }
+procedure TestLegacyFirmwareVersions(const Folder: string);
+var
+  Data: TBytes;
+  Image: ^TFirmwareImage;
+  Stream: TFileStream;
+  Name: string;
+  Api: Integer;
+begin
+  New(Image);
+  for Api in [59, 66, 72, 74] do
+  begin
+    Name := IncludeTrailingPathDelimiter(Folder) + 'intel/iwlwifi/iwlwifi-ty-a0-gf-a0-' + IntToStr(Api) + '.ucode';
+    if not FileExists(Name) then
+    begin
+      WriteLn('skip ', Name, ' (make wifi-firmware)');
+      Continue;
+    end;
+    Stream := TFileStream.Create(Name, fmOpenRead);
+    SetLength(Data, Stream.Size);
+    Stream.ReadBuffer(Data[0], Stream.Size);
+    Stream.Free;
+    ParseFirmwareFile(@Data[0], Length(Data), Image^);
+    Check(Image^.Valid and not HasCapability(Image^, CapabilityMldApi), 'ucode ' + IntToStr(Api) +
+      ': no MLD interface');
+    Check((CommandVersion(Image^, GroupLong, CommandMacContext, 0) = 5) and
+      (CommandVersion(Image^, GroupLong, CommandBindingContext, 0) = 2) and
+      (CommandVersion(Image^, GroupLong, CommandAddStation, 0) = 12) and
+      (CommandVersion(Image^, GroupLong, CommandAddStationKey, 0) in [2, 3]) and
+      (CommandVersion(Image^, GroupLong, CommandRemoveStation, 0) = 2),
+      'ucode ' + IntToStr(Api) + ': MAC_CONTEXT 5, BINDING 2, ADD_STA 12, ADD_STA_KEY 2/3, REMOVE_STA 2');
+    Check(CommandVersion(Image^, GroupLong, CommandScanRequest, 0) in [14, 15],
+      'ucode ' + IntToStr(Api) + ': SCAN_REQ_UMAC 14 or 15 (the v17 layout)');
+    Check(CommandVersion(Image^, GroupLong, CommandPhyContext, 0) in [3, 4],
+      'ucode ' + IntToStr(Api) + ': PHY_CONTEXT 3 or 4');
+    Check(CommandVersion(Image^, GroupDataPath, CommandTlcConfig, 0) in [3, 4],
+      'ucode ' + IntToStr(Api) + ': TLC_MNG_CONFIG 3 or 4');
+  end;
+  Dispose(Image);
+end;
+
 procedure TestIntelLayouts;
 begin
+  TestLegacyCommands;
+  TestLegacyFirmwareVersions(GetEnvironmentVariable('HOME') + '/Downloads/sources/linux-firmware');
   TestSixGhzPlanning;
   TestStationCommands;
   TestScanLayout;

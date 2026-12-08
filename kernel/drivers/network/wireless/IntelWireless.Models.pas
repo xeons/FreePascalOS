@@ -71,7 +71,8 @@ const
   IntelVendorId = $8086;
   { The firmware API versions tried, highest first (Linux 7.3: 89). }
   HighestFirmwareApi = 89;
-  LowestFirmwareApi = 77;
+  { API 59-74 lack the MLD interface: IntelWireless.LegacyStation. }
+  LowestFirmwareApi = 59;
 
 type
   TIntelWirelessModel = record

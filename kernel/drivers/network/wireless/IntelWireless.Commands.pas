@@ -174,6 +174,8 @@ type
   end;
 
   TScanParameters = record
+    { SCAN_REQ_UMAC's version (14-17 share the layout; 0 means 17). }
+    Version: Integer;
     Uid: LongWord;
     Associated: Boolean;
     AdaptiveDwell: Boolean;
@@ -506,7 +508,11 @@ var
   ChannelFlags: LongWord;
   SsidBitmap: LongWord;
   Named: Boolean;
+  ScanVersion: Integer;
 begin
+  ScanVersion := Scan.Version;
+  if ScanVersion = 0 then
+    ScanVersion := 17;
   Clear(Buffer, ScanRequestBytes);
   PutLong(Buffer, 0, Scan.Uid);
   { ooc_priority: IWL_SCAN_PRIORITY_EXT_6 }
@@ -536,7 +542,7 @@ begin
   Buffer[ScanGeneral + 6] := 2;
   Buffer[ScanGeneral + 7] := 8;
   Buffer[ScanGeneral + 8] := 10;
-  if Scan.DontToggleAntenna then
+  if Scan.DontToggleAntenna and (ScanVersion >= 15) then
     Buffer[ScanGeneral + 9] := GeneralFlags2DontToggleAntenna;
   if Named then
     PutWord(Buffer, ScanGeneral + 10, 100)
@@ -578,11 +584,14 @@ begin
       ChannelFlags := 0
     else
       ChannelFlags := SsidBitmap;
-    { From v17 the band is in flags bits 30-31. }
-    ChannelFlags := ChannelFlags or (LongWord(Scan.Channels[Index].Band) shl 30);
+    { From v17 the band is in flags bits 30-31, before it in v2.band. }
+    if ScanVersion >= 17 then
+      ChannelFlags := ChannelFlags or (LongWord(Scan.Channels[Index].Band) shl 30);
     PutLong(Buffer, Position, ChannelFlags);
     Buffer[Position + 4] := Scan.Channels[Index].Channel;
-    if Scan.SixGhz then
+    if ScanVersion < 17 then
+      Buffer[Position + 5] := Scan.Channels[Index].Band
+    else if Scan.SixGhz then
       Buffer[Position + 5] := Byte(Scan.Channels[Index].Psd);
     Buffer[Position + 6] := 1;
     Buffer[Position + 7] := 0;
@@ -708,11 +717,12 @@ begin
   if Link.Ht then
     Qos := Qos or 2;
   PutLong(Buffer, 56, Qos);
-  { EDCA defaults (BK, BE, VI, VO), FIFOs 0-3 of gen2. }
+  { EDCA defaults (BK, BE, VI, VO), FIFOs 0-3 of gen2; the TXOP in
+    microseconds (iwlwifi: mac80211's 32 us units times 32). }
   PutAc(Buffer, 60, 15, 1023, 7, 0, 0);
   PutAc(Buffer, 68, 15, 1023, 3, 1, 0);
-  PutAc(Buffer, 76, 7, 15, 2, 2, 94);
-  PutAc(Buffer, 84, 3, 7, 2, 3, 47);
+  PutAc(Buffer, 76, 7, 15, 2, 2, 94 * 32);
+  PutAc(Buffer, 84, 3, 7, 2, 3, 47 * 32);
   PutLong(Buffer, 136, Link.BeaconInterval);
   PutLong(Buffer, 140, Link.DtimInterval);
   Buffer[165] := Link.BssColor;

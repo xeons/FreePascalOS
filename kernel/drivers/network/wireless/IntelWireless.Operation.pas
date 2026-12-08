@@ -173,6 +173,14 @@ type
     SixGhzScan: TScanParameters;
     SixGhzPending: Boolean;
     LastPassiveSixGhzScan: QWord;
+    { The firmware has the MLD interface (MAC, link and station
+      configuration, SEC_KEY); without it IntelWireless.LegacyStation's
+      commands. }
+    MldApi: Boolean;
+    BindingAdded: Boolean;
+    { ADD_STA_KEY's key slots in use (firmware before the MLD
+      interface). }
+    KeyOffsetsUsed: LongWord;
     { Management frames the driver builds itself, and whether robust
       ones are protected (MFP negotiated). }
     ManagementSequence: Word;
@@ -204,6 +212,13 @@ function TransmitManagementFrame(Device: PIntelDevice; Frame: PByte; Length: Int
 { The worker: the 6 GHz part of a scan once the first part ended; False
   if there was none or it could not be sent. }
 function SendPendingSixGhzScan(Device: PIntelDevice): Boolean;
+{ Shared with IntelWireless.LegacyStation (firmware before the MLD
+  interface). }
+function SendCommandBuffer(Device: PIntelDevice; Group, Command: Byte; const Buffer: TCommandBuffer;
+  Length: Integer): Boolean;
+function SendPhyContext(Device: PIntelDevice; Action: LongWord; Frequency, ChannelWidth,
+  CenterFrequency: LongWord): Boolean;
+function AddTransmitQueues(Device: PIntelDevice): Boolean;
 
 { The 802.11 layer's routines (Wireless.Adapters). }
 function IntelStartScan(Context: Pointer; const Request: TWirelessScanRequest): Boolean;
@@ -234,6 +249,8 @@ uses
   IntelWireless.BlockAck,
   IntelWireless.Worker,
   IntelWireless.PlatformPower,
+  IntelWireless.LegacyCommands,
+  IntelWireless.LegacyStation,
   Debug.Output;
 
 const
@@ -503,6 +520,8 @@ begin
     Exit;
   end;
   FirmwareAlive(Transport);
+  Device^.MldApi := HasCapability(Device^.Image^, CapabilityMldApi);
+  Device^.BindingAdded := False;
   if not LoadPnvmFile(Device) then
   begin
     StopDevice(Transport);
@@ -675,6 +694,7 @@ begin
   Scan.Associated := Request.Associated;
   Scan.AdaptiveDwell := HasApi(Device^.Image^, ApiAdaptiveDwell);
   Scan.ChannelParameterFlags := ScanChannelFlagEnableChannelOrder;
+  Scan.Version := CommandVersion(Device^.Image^, GroupLong, CommandScanRequest, 17);
   { The broadcast (empty) SSID always, then the ones asked for. }
   Scan.SsidCount := 1;
   for Index := 0 to Request.SsidCount - 1 do
@@ -817,6 +837,7 @@ function AddQueue(Device: PIntelDevice; Queue: PTransmitQueue; Tid: Byte): Boole
 var
   Buffer: TCommandBuffer;
   Code: LongWord;
+  Length: Integer;
 begin
   Result := False;
   if not AllocateTransmitQueue(@Device^.Transport, Queue, DataQueueSize) then
@@ -825,17 +846,34 @@ begin
   FillMemory(Queue^.ByteCounts.Address, ByteCountEntries * 2, 0);
   { log2(256) - 3 }
   Code := 5;
-  if not Send(Device, GroupDataPath, CommandScdQueueConfig, Buffer,
-    EncodeQueueAdd(@Buffer[0], 1 shl AccessPointStationId, Tid, Code, Queue^.ByteCounts.DeviceAddress,
-    Queue^.Ring.DeviceAddress)) then
-    Exit;
-  if Device^.Transport.ResponseLength < 8 then
-    Exit;
+  { SCD_QUEUE_CONFIG v3 with the MLD interface; before it, the gen2
+    transport's SCD_QUEUE_CFG (iwl_tx_queue_cfg_cmd). Both answer with
+    the queue's number and write pointer at the same places. }
+  if Device^.MldApi then
+    Result := Send(Device, GroupDataPath, CommandScdQueueConfig, Buffer,
+      EncodeQueueAdd(@Buffer[0], 1 shl AccessPointStationId, Tid, Code, Queue^.ByteCounts.DeviceAddress,
+      Queue^.Ring.DeviceAddress))
+  else
+  begin
+    Length := EncodeTxQueueConfig(@Buffer[0], AccessPointStationId, Tid, Code, Queue^.ByteCounts.DeviceAddress,
+      Queue^.Ring.DeviceAddress);
+    Result := Send(Device, GroupLong, CommandScdQueueConfigLegacy, Buffer, Length);
+  end;
+  if not Result or (Device^.Transport.ResponseLength < 8) then
+    Exit(False);
   Queue^.Id := GetWord(@Device^.Transport.Response[0], 0);
   Queue^.WritePointer := GetWord(@Device^.Transport.Response[0], 4);
   Queue^.ReadPointer := Queue^.WritePointer;
   Queue^.Active := True;
   Result := True;
+end;
+
+function AddTransmitQueues(Device: PIntelDevice): Boolean;
+begin
+  Result := AddQueue(Device, @Device^.ManagementQueue, ManagementTid) and
+    AddQueue(Device, @Device^.DataQueue, DataTid);
+  if not Result then
+    Report(Device, 'the firmware gave no transmit queue');
 end;
 
 procedure RemoveQueue(Device: PIntelDevice; Queue: PTransmitQueue; Tid: Byte);
@@ -845,8 +883,53 @@ begin
   if not Queue^.Active then
     Exit;
   Queue^.Active := False;
-  Send(Device, GroupDataPath, CommandScdQueueConfig, Buffer,
-    EncodeQueueRemove(@Buffer[0], 1 shl AccessPointStationId, Tid));
+  { Before the MLD interface the queues go with the station. }
+  if Device^.MldApi then
+    Send(Device, GroupDataPath, CommandScdQueueConfig, Buffer,
+      EncodeQueueRemove(@Buffer[0], 1 shl AccessPointStationId, Tid));
+end;
+
+procedure RemoveTransmitQueues(Device: PIntelDevice);
+begin
+  RemoveQueue(Device, @Device^.DataQueue, DataTid);
+  RemoveQueue(Device, @Device^.ManagementQueue, ManagementTid);
+end;
+
+function SendCommandBuffer(Device: PIntelDevice; Group, Command: Byte; const Buffer: TCommandBuffer;
+  Length: Integer): Boolean;
+begin
+  Result := Send(Device, Group, Command, Buffer, Length);
+end;
+
+function SendPhyContext(Device: PIntelDevice; Action: LongWord; Frequency, ChannelWidth,
+  CenterFrequency: LongWord): Boolean;
+var
+  Buffer: TCommandBuffer;
+  Width, Position: Byte;
+begin
+  if (ChannelWidth <= 20) or (CenterFrequency = 0) then
+  begin
+    Width := PhyChannelMode20;
+    Position := 0;
+  end
+  else
+  begin
+    Width := PhyChannelWidth(ChannelWidth);
+    Position := ControlPosition(Frequency, CenterFrequency);
+  end;
+  if CommandVersion(Device^.Image^, GroupLong, CommandPhyContext, 4) >= 4 then
+  begin
+    Result := Send(Device, GroupLong, CommandPhyContext, Buffer, EncodePhyContext(@Buffer[0], Action,
+      FrequencyToChannel(Frequency), PhyBandOf(Frequency), Width, Position));
+    { From RLC_CONFIG v2 the receive chains are set apart
+      (iwl_mvm_phy_send_rlc). }
+    if Result and (Action <> ActionRemove) and
+      (CommandVersion(Device^.Image^, GroupDataPath, CommandRlcConfig, 0) >= 2) then
+      Send(Device, GroupDataPath, CommandRlcConfig, Buffer, EncodeRlcConfig(@Buffer[0], OurPhyId, Device^.RxChains));
+  end
+  else
+    Result := Send(Device, GroupLong, CommandPhyContext, Buffer, EncodePhyContextV1(@Buffer[0], Action,
+      FrequencyToChannel(Frequency), PhyBandOf(Frequency), Width, Position, Device^.TxChains, Device^.RxChains));
 end;
 
 procedure FillLink(Device: PIntelDevice; out Link: TLinkParameters; Action: LongWord; Active: Boolean);
@@ -862,6 +945,33 @@ begin
   Link.ShortSlot := True;
 end;
 
+procedure StartJoin(Device: PIntelDevice; const Join: TWirelessJoin);
+begin
+  Device^.Bssid := Join.Bssid;
+  Device^.Band := Join.Band;
+  Device^.LostReported := False;
+  Device^.PairwiseKey := False;
+  Device^.KeyOffsetsUsed := 0;
+end;
+
+procedure FinishJoin(Device: PIntelDevice; const Join: TWirelessJoin);
+var
+  Buffer: TCommandBuffer;
+begin
+  { Stay on the channel while authenticating and associating. }
+  Send(Device, GroupMacConfiguration, CommandSessionProtection, Buffer,
+    EncodeSessionProtection(@Buffer[0], ActionAdd, 1000));
+  Say(Device, 'joined the channel of ');
+  DebugWriteDecimal(Join.Frequency);
+  DebugWrite(' MHz, queues ');
+  DebugWriteDecimal(Device^.ManagementQueue.Id);
+  DebugWrite('/');
+  DebugWriteDecimal(Device^.DataQueue.Id);
+  if not Device^.MldApi then
+    DebugWrite(' (firmware before the MLD interface)');
+  SayEnd;
+end;
+
 function IntelJoin(Context: Pointer; const Join: TWirelessJoin): Boolean;
 var
   Device: PIntelDevice;
@@ -873,16 +983,19 @@ begin
   Result := False;
   if not Device^.Running then
     Exit;
-  Device^.Bssid := Join.Bssid;
-  Device^.Band := Join.Band;
-  Device^.LostReported := False;
-  Device^.PairwiseKey := False;
+  StartJoin(Device, Join);
+  if not Device^.MldApi then
+  begin
+    Result := LegacyJoin(Device, Join);
+    if Result then
+      FinishJoin(Device, Join);
+    Exit;
+  end;
   if Device^.PhyAdded then
     Action := ActionModify
   else
     Action := ActionAdd;
-  if not Send(Device, GroupLong, CommandPhyContext, Buffer, EncodePhyContext(@Buffer[0], Action,
-    FrequencyToChannel(Join.Frequency), PhyBandOf(Join.Frequency), 0, 0)) then
+  if not SendPhyContext(Device, Action, Join.Frequency, 20, 0) then
     Exit;
   Device^.PhyAdded := True;
   if not Device^.MacAdded then
@@ -909,22 +1022,9 @@ begin
     False, Device^.TxChains = 3)) then
     Exit;
   Device^.StationAdded := True;
-  if not AddQueue(Device, @Device^.ManagementQueue, ManagementTid) or
-    not AddQueue(Device, @Device^.DataQueue, DataTid) then
-  begin
-    Report(Device, 'the firmware gave no transmit queue');
+  if not AddTransmitQueues(Device) then
     Exit;
-  end;
-  { Stay on the channel while authenticating and associating. }
-  Send(Device, GroupMacConfiguration, CommandSessionProtection, Buffer,
-    EncodeSessionProtection(@Buffer[0], ActionAdd, 1000));
-  Say(Device, 'joined the channel of ');
-  DebugWriteDecimal(Join.Frequency);
-  DebugWrite(' MHz, queues ');
-  DebugWriteDecimal(Device^.ManagementQueue.Id);
-  DebugWrite('/');
-  DebugWriteDecimal(Device^.DataQueue.Id);
-  SayEnd;
+  FinishJoin(Device, Join);
   Result := True;
 end;
 
@@ -941,8 +1041,13 @@ begin
   EndBlockAckSessions(Device, Device^.StationAdded);
   Send(Device, GroupMacConfiguration, CommandSessionProtection, Buffer,
     EncodeSessionProtection(@Buffer[0], ActionRemove, 0));
-  RemoveQueue(Device, @Device^.DataQueue, DataTid);
-  RemoveQueue(Device, @Device^.ManagementQueue, ManagementTid);
+  RemoveTransmitQueues(Device);
+  if not Device^.MldApi then
+  begin
+    LegacyLeave(Device);
+    Device^.PairwiseKey := False;
+    Exit;
+  end;
   if Device^.StationAdded then
     Send(Device, GroupMacConfiguration, CommandStaRemove, Buffer, EncodeStaRemove(@Buffer[0], AccessPointStationId));
   Device^.StationAdded := False;
@@ -960,9 +1065,72 @@ begin
       Device^.Address, False, 0, False, False));
   Device^.MacAdded := False;
   if Device^.PhyAdded then
-    Send(Device, GroupLong, CommandPhyContext, Buffer, EncodePhyContext(@Buffer[0], ActionRemove, 0, 0, 0, 0));
+    SendPhyContext(Device, ActionRemove, 2412, 20, 0);
   Device^.PhyAdded := False;
   Device^.PairwiseKey := False;
+end;
+
+{ The association's last steps, shared: the channel widened to what the
+  access point and we settled, firmware rate scaling (TLC v3 or v4),
+  beacon filtering, power save. }
+procedure FinishAssociation(Device: PIntelDevice; const Association: TWirelessAssociation);
+var
+  Buffer: TCommandBuffer;
+  Mode, Width: Byte;
+  Bitmap, NonHtRates: Word;
+begin
+  if Association.ChannelWidth > 20 then
+    if not SendPhyContext(Device, ActionModify, Association.Frequency, Association.ChannelWidth,
+      Association.CenterFrequency) then
+      Report(Device, 'the wide channel was refused; staying at 20 MHz');
+  Send(Device, GroupMacConfiguration, CommandSessionProtection, Buffer,
+    EncodeSessionProtection(@Buffer[0], ActionRemove, 0));
+  { Firmware rate scaling. Before the MLD interface HE also needs the HE
+    station context (STA_HE_CTXT), which is not sent: VHT at most. }
+  if Association.UseHe and Device^.MldApi then
+  begin
+    Mode := TlcModeHe;
+    Bitmap := $0FFF;
+  end
+  else if Association.UseVht then
+  begin
+    Mode := TlcModeVht;
+    Bitmap := $03FF;
+  end
+  else if Association.UseHt or Association.UseHe then
+  begin
+    Mode := TlcModeHt;
+    Bitmap := $00FF;
+  end
+  else
+  begin
+    Mode := TlcModeNonHt;
+    Bitmap := 0;
+  end;
+  case Association.ChannelWidth of
+    40: Width := TlcWidth40;
+    80: Width := TlcWidth80;
+    160: Width := TlcWidth160;
+  else
+    Width := TlcWidth20;
+  end;
+  NonHtRates := $0FF0 or (Ord(Association.Band = Band24Gigahertz) * $000F);
+  if CommandVersion(Device^.Image^, GroupDataPath, CommandTlcConfig, 4) >= 4 then
+    Send(Device, GroupDataPath, CommandTlcConfig, Buffer, EncodeTlcConfig(@Buffer[0], Mode, Width,
+      Byte(Device^.TxChains), NonHtRates, Bitmap, Device^.TxChains = 3, 3895))
+  else
+    Send(Device, GroupDataPath, CommandTlcConfig, Buffer, EncodeTlcConfigV3(@Buffer[0], AccessPointStationId, Mode,
+      Width, Byte(Device^.TxChains), NonHtRates, Bitmap, Device^.TxChains = 3, 3895));
+  Send(Device, GroupLong, CommandBeaconFiltering, Buffer, EncodeBeaconFiltering(@Buffer[0], True));
+  Device^.PowerSave := Device^.PowerSaveAllowed;
+  Send(Device, GroupLong, CommandMacPowerTable, Buffer, EncodeMacPower(@Buffer[0], Device^.PowerSave, 30));
+  Say(Device, 'associated, id ');
+  DebugWriteDecimal(Association.AssociationId);
+  DebugWrite(', ');
+  DebugWriteDecimal(Association.ChannelWidth);
+  DebugWrite(' MHz, rate scaling mode ');
+  DebugWriteDecimal(Mode);
+  SayEnd;
 end;
 
 function IntelAssociated(Context: Pointer; const Association: TWirelessAssociation): Boolean;
@@ -970,13 +1138,19 @@ var
   Device: PIntelDevice;
   Buffer: TCommandBuffer;
   Link: TLinkParameters;
-  Mode, Width: Byte;
-  Bitmap: Word;
 begin
   Device := PIntelDevice(Context);
   Result := False;
   if not Device^.Running or not Device^.StationAdded then
     Exit;
+  if not Device^.MldApi then
+  begin
+    if not LegacyAssociated(Device, Association) then
+      Exit;
+    Device^.ManagementProtection := Association.UseManagementProtection;
+    FinishAssociation(Device, Association);
+    Exit(True);
+  end;
   if not Send(Device, GroupMacConfiguration, CommandStaConfig, Buffer, EncodeStaConfig(@Buffer[0], Association.Bssid,
     Association.AssociationId, Association.UseManagementProtection, Device^.TxChains = 3)) then
     Exit;
@@ -994,49 +1168,7 @@ begin
   Link.DtimInterval := LongWord(Association.BeaconInterval) * Association.DtimPeriod;
   if not Send(Device, GroupMacConfiguration, CommandLinkConfig, Buffer, EncodeLinkConfig(@Buffer[0], Link)) then
     Exit;
-  Send(Device, GroupMacConfiguration, CommandSessionProtection, Buffer,
-    EncodeSessionProtection(@Buffer[0], ActionRemove, 0));
-  { Firmware rate scaling. }
-  if Association.UseHe then
-  begin
-    Mode := TlcModeHe;
-    Bitmap := $0FFF;
-  end
-  else if Association.UseVht then
-  begin
-    Mode := TlcModeVht;
-    Bitmap := $03FF;
-  end
-  else if Association.UseHt then
-  begin
-    Mode := TlcModeHt;
-    Bitmap := $00FF;
-  end
-  else
-  begin
-    Mode := TlcModeNonHt;
-    Bitmap := 0;
-  end;
-  case Association.ChannelWidth of
-    40: Width := TlcWidth40;
-    80: Width := TlcWidth80;
-    160: Width := TlcWidth160;
-  else
-    Width := TlcWidth20;
-  end;
-  Send(Device, GroupDataPath, CommandTlcConfig, Buffer, EncodeTlcConfig(@Buffer[0], Mode, Width,
-    Byte(Device^.TxChains), $0FF0 or (Ord(Association.Band = Band24Gigahertz) * $000F), Bitmap,
-    Device^.TxChains = 3, 3895));
-  Send(Device, GroupLong, CommandBeaconFiltering, Buffer, EncodeBeaconFiltering(@Buffer[0], True));
-  Device^.PowerSave := Device^.PowerSaveAllowed;
-  Send(Device, GroupLong, CommandMacPowerTable, Buffer, EncodeMacPower(@Buffer[0], Device^.PowerSave, 30));
-  Say(Device, 'associated, id ');
-  DebugWriteDecimal(Association.AssociationId);
-  DebugWrite(', ');
-  DebugWriteDecimal(Association.ChannelWidth);
-  DebugWrite(' MHz, rate scaling mode ');
-  DebugWriteDecimal(Mode);
-  SayEnd;
+  FinishAssociation(Device, Association);
   Result := True;
 end;
 
@@ -1175,7 +1307,12 @@ begin
   Sequence := 0;
   for Index := 5 downto 0 do
     Sequence := (Sequence shl 8) or Key.ReceiveSequence[Index];
-  if not Send(Device, GroupDataPath, CommandSecurityKey, Buffer, EncodeSecurityKey(@Buffer[0],
+  if not Device^.MldApi then
+  begin
+    if not LegacySetKey(Device, Key) then
+      Exit;
+  end
+  else if not Send(Device, GroupDataPath, CommandSecurityKey, Buffer, EncodeSecurityKey(@Buffer[0],
     1 shl AccessPointStationId, Key.KeyIndex, Key.Cipher, Key.Kind <> 1, @Key.Key[0], Key.KeyLength, Sequence)) then
     Exit;
   if Key.Kind = 1 then

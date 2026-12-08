@@ -60,7 +60,7 @@
   (CSR_HW_REV, CSR_HW_RF_ID), prepared and reset for its MAC address, and
   registered with the 802.11 layer at once as wlanN (its channels come
   later, from the NVM). The firmware - intel/iwlwifi/<stem>-NN.ucode, the
-  highest API from 89 down to 77, and <stem>.pnvm - is asked for through
+  highest API from 89 down to 59 (below 77 without the MLD interface), and <stem>.pnvm - is asked for through
   Io.Firmware; when it arrives a thread ("iwlwifi") brings it up
   (IntelWireless.Operation), so the boot does not wait for it.
 
@@ -233,7 +233,7 @@ begin
     end;
     Say(Device^.Transport.Pci, 'no firmware found (intel/iwlwifi/');
     DebugWrite(Device^.Stem);
-    DebugWrite('-77..89.ucode in /lib/firmware; make wifi-firmware, then make system-disk)');
+    DebugWrite('-59..89.ucode in /lib/firmware; make wifi-firmware, then make system-disk)');
     SayEnd;
     Device^.Failed := True;
     if Device^.Wireless <> nil then
