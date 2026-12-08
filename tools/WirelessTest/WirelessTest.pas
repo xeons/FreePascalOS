@@ -39,12 +39,14 @@ program WirelessTest;
 {$pointermath on}
 
 uses
+  {$ifdef unix}cthreads,{$endif}
   SysUtils,
   TestChecks,
   WirelessTest.Kernel,
   WirelessTest.Firmware,
   WirelessTest.Protection,
   WirelessTest.Sae,
+  WirelessTest.Eap,
   Crypto.Pbkdf2,
   Crypto.Digests,
   Crypto.AesKeyWrap,
@@ -343,6 +345,7 @@ begin
   TestSaeExchange(False);
   TestSaeExchange(True);
   TestSaeGroups;
+  TestEnterprise('tools/WirelessTest/certificates');
   TestOwe;
   TestKernelUnits;
   TestFrameProtection;

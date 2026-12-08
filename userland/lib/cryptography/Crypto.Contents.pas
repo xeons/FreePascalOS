@@ -69,7 +69,9 @@ uses
   Crypto.SecretCurves,
   Crypto.Pbkdf2,
   Crypto.AesKeyWrap,
-  Crypto.AesCmac;
+  Crypto.AesCmac,
+  Crypto.Md4,
+  Crypto.Des;
 
 implementation
 

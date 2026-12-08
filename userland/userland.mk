@@ -46,7 +46,8 @@
 #                  libsystem <- libcss (the style engine; cssdump, libweb)
 #                  libsystem <- libjson (JSON reading and writing; jsonformat)
 #                  libcryptography <- libwireless (Wi-Fi security: the 4-way
-#                  handshake, SAE, OWE; the wireless service, wifisim)
+#                  handshake, SAE, OWE, EAP over libtls; the wireless
+#                  service, wifisim)
 #                  libcryptography, libjson <- liblogging (the log's journals,
 #                  filters, export and the log service's client; logservice,
 #                  log, the Log Viewer)
@@ -417,7 +418,8 @@ $(CONFIGURATION_LIBRARY): $(SYSTEM_LIBRARY) $(wildcard userland/lib/configuratio
 	$(LD) -shared $(USER_LIBRARY_LINK_FLAGS) -soname libconfiguration.so -o $@ \
 		$(CONFIGURATION_LIBRARY_OBJECTS)/*.o -L$(USER_LIBRARY_OUTPUT) -lsystem
 
-# libtls: a TLS 1.3 and 1.2 client with X.509 certificate checking.
+# libtls: a TLS 1.3 and 1.2 client with X.509 certificate checking, and a
+# TLS 1.2 server (EAP servers).
 $(TLS_LIBRARY): $(CRYPTO_LIBRARY) $(wildcard userland/lib/tls/*.pas)
 	@rm -rf $(TLS_LIBRARY_OBJECTS)
 	@mkdir -p $(TLS_LIBRARY_OBJECTS)
@@ -483,13 +485,14 @@ $(LOGGING_LIBRARY): $(CRYPTO_LIBRARY) $(JSON_LIBRARY) $(wildcard userland/lib/lo
 # libwireless: Wi-Fi security (userland/lib/wireless, units Wpa.*): RSN
 # keys and EAPOL-Key frames, the 4-way and group handshakes, SAE and OWE,
 # for the wireless service and the simulated access points.
-$(WIRELESS_LIBRARY): $(CRYPTO_LIBRARY) $(wildcard userland/lib/wireless/*.pas)
+$(WIRELESS_LIBRARY): $(CRYPTO_LIBRARY) $(TLS_LIBRARY) $(wildcard userland/lib/wireless/*.pas)
 	@rm -rf $(WIRELESS_LIBRARY_OBJECTS)
 	@mkdir -p $(WIRELESS_LIBRARY_OBJECTS)
 	$(TARGET_FPC) $(USER_FLAGS) -Fu$(RTL_USER_DIRECTORY) -Fu$(SYSTEM_LIBRARY_OBJECTS) -Fu$(CRYPTO_LIBRARY_OBJECTS) \
-		-Fuuserland/lib/wireless -FU$(WIRELESS_LIBRARY_OBJECTS) userland/lib/wireless/Wpa.Contents.pas
+		-Fu$(TLS_LIBRARY_OBJECTS) -Fuuserland/lib/wireless -FU$(WIRELESS_LIBRARY_OBJECTS) \
+		userland/lib/wireless/Wpa.Contents.pas
 	$(LD) -shared $(USER_LIBRARY_LINK_FLAGS) -soname libwireless.so -o $@ \
-		$(WIRELESS_LIBRARY_OBJECTS)/*.o -L$(USER_LIBRARY_OUTPUT) -lcryptography -lsystem
+		$(WIRELESS_LIBRARY_OBJECTS)/*.o -L$(USER_LIBRARY_OUTPUT) -ltls -lcryptography -lsystem
 
 # libjson: JSON read strictly or with the JSONC options, into a document
 # model, pulled token by token or pushed in pieces; the streaming writer;
@@ -923,8 +926,8 @@ $(SYSTEM_SETTINGS_PROGRAMS): $(AUDIO_LIBRARY) $(CONFIGURATION_LIBRARY)
 # The wireless service and the simulated access points use libwireless
 # (WPA2, SAE, OWE).
 WIRELESS_PROGRAMS := $(addprefix $(USER_PROGRAM_OUTPUT)/,wireless wifisim)
-$(WIRELESS_PROGRAMS): EXTRA_PROGRAM_LIBRARIES := -lwireless
-$(WIRELESS_PROGRAMS): EXTRA_PROGRAM_UNITS := -Fu$(WIRELESS_LIBRARY_OBJECTS)
+$(WIRELESS_PROGRAMS): EXTRA_PROGRAM_LIBRARIES := -lwireless -ltls
+$(WIRELESS_PROGRAMS): EXTRA_PROGRAM_UNITS := -Fu$(WIRELESS_LIBRARY_OBJECTS) -Fu$(TLS_LIBRARY_OBJECTS)
 $(WIRELESS_PROGRAMS): $(WIRELESS_LIBRARY)
 # mediaplay plays and checks media files through libmedia, on the audio
 # device of libaudio, with libvideo's VP8 and VP9 decoders.
