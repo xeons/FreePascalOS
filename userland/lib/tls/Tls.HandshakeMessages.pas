@@ -36,7 +36,9 @@ unit Tls.HandshakeMessages;
 interface
 
 uses
-  Tls.Connections;
+  SysUtils,
+  Tls.Connections,
+  Tls.PrivateKeys;
 
 function SendHandshakeMessage(Connection: PTlsConnection; Message: PByte; Length: PtrUInt): LongInt;
 { The next message, which must be of type Expected (or, when
@@ -47,10 +49,16 @@ function ExpectMessage(Connection: PTlsConnection; Expected, Alternative: Byte; 
   TLS 1.3's has a context, TLS 1.2's only the empty list. }
 function SendEmptyCertificate(Connection: PTlsConnection; Context: PByte; ContextLength: PtrUInt;
   Tls13: Boolean): LongInt;
+{ A TLS 1.2 Certificate message with a chain (DER, own first). }
+function SendTls12Certificates(Connection: PTlsConnection; const Chain: TTlsCertificateChain): LongInt;
+{ A TLS 1.2 CertificateVerify (client) over the transcript so far, signed
+  with Key (the transcript's hash). }
+function SendTls12CertificateVerify(Connection: PTlsConnection; constref Key: TTlsPrivateKey): LongInt;
 
 implementation
 
 uses
+  Crypto.Digests,
   Tls.ByteBuffers,
   Tls.Constants,
   Tls.Errors,
@@ -90,6 +98,61 @@ begin
   end;
   List := BeginVector(Message, 3);
   EndVector(Message, List, 3);
+  EndVector(Message, Body, 3);
+  if Message.Failed then
+    Result := TlsErrorOutOfMemory
+  else
+    Result := SendHandshakeMessage(Connection, Message.Data, Message.Length);
+  FreeBuilder(Message);
+end;
+
+function SendTls12Certificates(Connection: PTlsConnection; const Chain: TTlsCertificateChain): LongInt;
+var
+  Message: TTlsBuilder;
+  Body, List, Entry: PtrUInt;
+  Index: Integer;
+begin
+  InitializeBuilder(Message);
+  AppendByte(Message, HandshakeCertificate);
+  Body := BeginVector(Message, 3);
+  List := BeginVector(Message, 3);
+  for Index := 0 to High(Chain) do
+  begin
+    Entry := BeginVector(Message, 3);
+    if Length(Chain[Index]) > 0 then
+      AppendBytes(Message, @Chain[Index][0], Length(Chain[Index]));
+    EndVector(Message, Entry, 3);
+  end;
+  EndVector(Message, List, 3);
+  EndVector(Message, Body, 3);
+  if Message.Failed then
+    Result := TlsErrorOutOfMemory
+  else
+    Result := SendHandshakeMessage(Connection, Message.Data, Message.Length);
+  FreeBuilder(Message);
+end;
+
+function SendTls12CertificateVerify(Connection: PTlsConnection; constref Key: TTlsPrivateKey): LongInt;
+var
+  Hash: TDigestOutput;
+  Signature: TBytes;
+  Message: TTlsBuilder;
+  Body, Vector: PtrUInt;
+  Scheme: Word;
+begin
+  TranscriptHash(Connection^.Transcript, Hash);
+  Scheme := SignatureSchemeFor(Key, Connection^.Transcript.Hash);
+  if not SignDigestWithPrivateKey(Key, Connection^.Transcript.Hash, @Hash[0], DigestSize(Connection^.Transcript.Hash),
+    Signature) then
+    Exit(TlsErrorInternal);
+  InitializeBuilder(Message);
+  AppendByte(Message, HandshakeCertificateVerify);
+  Body := BeginVector(Message, 3);
+  AppendByte(Message, Scheme shr 8);
+  AppendByte(Message, Scheme and $FF);
+  Vector := BeginVector(Message, 2);
+  AppendBytes(Message, @Signature[0], Length(Signature));
+  EndVector(Message, Vector, 2);
   EndVector(Message, Body, 3);
   if Message.Failed then
     Result := TlsErrorOutOfMemory
