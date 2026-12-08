@@ -181,6 +181,13 @@ type
     { ADD_STA_KEY's key slots in use (firmware before the MLD
       interface). }
     KeyOffsetsUsed: LongWord;
+    { The association in force (for Wake-on-WLAN). }
+    Associated: Boolean;
+    AssociatedHt: Boolean;
+    { Wake-on-WLAN: the wake reasons iwl.wowlan asks for, and whether the
+      firmware was left armed through a suspend. }
+    WakeFilter: LongWord;
+    WakeArmed: Boolean;
     { Management frames the driver builds itself, and whether robust
       ones are protected (MFP negotiated). }
     ManagementSequence: Word;
@@ -568,6 +575,7 @@ end;
 procedure ShutDownFirmware(Device: PIntelDevice);
 begin
   EndBlockAckSessions(Device, False);
+  Device^.Associated := False;
   Device^.Running := False;
   StopDevice(@Device^.Transport);
   Device^.DataQueue.Active := False;
@@ -1036,6 +1044,7 @@ var
 begin
   Device := PIntelDevice(Context);
   Device^.ManagementProtection := False;
+  Device^.Associated := False;
   if not Device^.Running then
     Exit;
   EndBlockAckSessions(Device, Device^.StationAdded);
@@ -1079,6 +1088,8 @@ var
   Mode, Width: Byte;
   Bitmap, NonHtRates: Word;
 begin
+  Device^.Associated := True;
+  Device^.AssociatedHt := Association.UseHt or Association.UseVht or Association.UseHe;
   if Association.ChannelWidth > 20 then
     if not SendPhyContext(Device, ActionModify, Association.Frequency, Association.ChannelWidth,
       Association.CenterFrequency) then

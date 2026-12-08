@@ -291,8 +291,22 @@ function EncodeBeaconFiltering(Buffer: PByte; Enable: Boolean): Integer;
 function EncodeBaidAllocate(Buffer: PByte; StationMask: LongWord; Tid: Byte; Ssn, WindowSize: Word): Integer;
 function EncodeBaidRemove(Buffer: PByte; Version: Integer; StationMask: LongWord; Tid: Byte; Baid: Integer): Integer;
 function EncodeMacPower(Buffer: PByte; PowerSave: Boolean; KeepAliveSeconds: Word): Integer;
+{ Wake-on-WLAN (unified image): WOWLAN_CONFIGURATION v6, WOWLAN_PATTERNS
+  with no pattern, D3_CONFIG_CMD. }
+function EncodeWowlanConfiguration(Buffer: PByte; WakeupFilter: LongWord; StationId: Byte;
+  HighThroughput: Boolean): Integer;
+function EncodeWowlanPatternsEmpty(Buffer: PByte; StationId: Byte): Integer;
+function EncodeD3Configuration(Buffer: PByte; MinimumSleepMicroseconds: LongWord): Integer;
 
 const
+  CommandD3Configuration = $D3;
+  CommandWowlanPatterns = $E0;
+  CommandWowlanConfiguration = $E1;
+  GroupProtocolOffload = $B;
+  CommandWowlanInfo = $FD;
+  WowlanWakeOnMagicPacket = $01;
+  WowlanWakeOnBeaconMiss = $04;
+  WowlanWakeOnLinkChange = $08;
   TlcModeNonHt = 0;
   TlcModeHt = 1;
   TlcModeVht = 2;
@@ -894,6 +908,38 @@ begin
     PutLong(Buffer, 8, Tid);
   end;
   Result := 16;
+end;
+
+function EncodeWowlanConfiguration(Buffer: PByte; WakeupFilter: LongWord; StationId: Byte;
+  HighThroughput: Boolean): Integer;
+begin
+  { iwl_wowlan_config_cmd_v6: wakeup_filter, non_qos_seq, qos_seq[8]
+    (the firmware keeps the sequence numbers with the new TX API),
+    wowlan_ba_teardown_tids, is_11n_connection, offloading_tid, flags,
+    sta_id, reserved. }
+  Clear(Buffer, 28);
+  PutLong(Buffer, 0, WakeupFilter);
+  Buffer[22] := 0;
+  Buffer[23] := Ord(HighThroughput);
+  Buffer[26] := StationId;
+  Result := 28;
+end;
+
+function EncodeWowlanPatternsEmpty(Buffer: PByte; StationId: Byte): Integer;
+begin
+  { iwl_wowlan_patterns_cmd (v3): n_patterns 0, sta_id, reserved. }
+  Clear(Buffer, 4);
+  Buffer[1] := StationId;
+  Result := 4;
+end;
+
+function EncodeD3Configuration(Buffer: PByte; MinimumSleepMicroseconds: LongWord): Integer;
+begin
+  { iwl_d3_manager_config: min_sleep_time, wakeup_flags,
+    wakeup_host_timer. }
+  Clear(Buffer, 12);
+  PutLong(Buffer, 0, MinimumSleepMicroseconds);
+  Result := 12;
 end;
 
 function EncodeMacPower(Buffer: PByte; PowerSave: Boolean; KeepAliveSeconds: Word): Integer;

@@ -217,6 +217,16 @@ procedure FirmwareAlive(Transport: PIntelTransport);
 function LoadPnvm(Transport: PIntelTransport; const Pnvm: TPnvmImage; Fragmented: Boolean): Boolean;
 { Stops the device (interrupts off, reset, rings emptied). }
 procedure StopDevice(Transport: PIntelTransport);
+{ D3 with the firmware kept running (Wake-on-WLAN; iwlwifi's
+  iwl_trans_pcie_d3_suspend for the AX210 family): persistence on, the
+  ISR6 doorbell's suspend, the firmware's sleep notification in the PRPH
+  info (0xD3), interrupts off, MAC access and INIT_DONE released. False
+  if the firmware did not confirm. }
+function SuspendDeviceToD3(Transport: PIntelTransport): Boolean;
+{ Back from D3 (iwl_trans_pcie_d3_resume): the NIC woken, interrupts on,
+  the resume doorbell and its notification (0xD0). False if the device
+  was reset meanwhile or the firmware did not answer. }
+function ResumeDeviceFromD3(Transport: PIntelTransport): Boolean;
 
 { Sends a host command and waits for its answer (which is left in
   Transport^.Response). Passive level. }
@@ -929,6 +939,74 @@ begin
   SetRegisterBits(Transport, CsrReset, ResetSoftware);
   Stall(Transport, 1000);
   ClearRegisterBits(Transport, CsrGeneralControl, GeneralControlInitDone);
+end;
+
+{ --- D3 (Wake-on-WLAN) ------------------------------------------------------- }
+
+const
+  HardwareConfigPersistence = $40000000;
+  Isr6Suspend = $00040000;
+  Isr6Resume = $00080000;
+  SleepStatusSuspend = $D3;
+  SleepStatusResume = $D0;
+  PrphInfoSleepNotification = 8;
+  SleepHandshakeMilliseconds = 2000;
+  ResetNevoReset = $00000010;
+
+function WaitForSleepNotification(Transport: PIntelTransport; Expected: LongWord): Boolean;
+var
+  Waited: LongWord;
+begin
+  Result := False;
+  if Transport^.PrphInfo.Address = nil then
+    Exit;
+  Waited := 0;
+  repeat
+    FullMemoryBarrier;
+    if PLongWord(Transport^.PrphInfo.Address + PrphInfoSleepNotification)^ = Expected then
+      Exit(True);
+    Stall(Transport, 1000);
+    Inc(Waited);
+  until Waited >= SleepHandshakeMilliseconds;
+end;
+
+function SuspendDeviceToD3(Transport: PIntelTransport): Boolean;
+begin
+  SetRegisterBits(Transport, CsrHardwareInterfaceConfig, HardwareConfigPersistence);
+  PLongWord(Transport^.PrphInfo.Address + PrphInfoSleepNotification)^ := 0;
+  WritePrph(Transport, PrphDoorbellToIsr6 + UmacPrphOffset, Isr6Suspend);
+  Result := WaitForSleepNotification(Transport, SleepStatusSuspend);
+  Transport^.Stopped := True;
+  CancelTimer(Transport^.PollTimer);
+  CancelDeferredCall(Transport^.ServiceCall);
+  CancelDeferredCall(Transport^.PollCall);
+  DisableInterrupts(Transport);
+  ClearRegisterBits(Transport, CsrGeneralControl, GeneralControlMacAccessRequest);
+  ClearRegisterBits(Transport, CsrGeneralControl, GeneralControlInitDone);
+end;
+
+function ResumeDeviceFromD3(Transport: PIntelTransport): Boolean;
+begin
+  Result := False;
+  SetRegisterBits(Transport, CsrGeneralControl, GeneralControlMacAccessRequest);
+  { iwl_trans_activate_nic: INIT_DONE, then the MAC clock. }
+  SetRegisterBits(Transport, CsrGeneralControl, GeneralControlInitDone);
+  if not PollRegister(Transport, CsrGeneralControl, GeneralControlMacClockReady, GeneralControlMacClockReady,
+    25000) then
+    Exit;
+  Transport^.Stopped := False;
+  EnableInterrupts(Transport);
+  SetTimer(Transport^.PollTimer, PollMilliseconds, Transport^.PollCall);
+  ClearRegisterBits(Transport, CsrGeneralControl, GeneralControlMacAccessRequest);
+  if (ReadRegister(Transport, CsrReset) and ResetNevoReset) <> 0 then
+  begin
+    Say(Transport, 'the device was reset during the suspend');
+    SayEnd;
+    Exit;
+  end;
+  PLongWord(Transport^.PrphInfo.Address + PrphInfoSleepNotification)^ := 0;
+  WritePrph(Transport, PrphDoorbellToIsr6 + UmacPrphOffset, Isr6Resume);
+  Result := WaitForSleepNotification(Transport, SleepStatusResume);
 end;
 
 { --- Commands ------------------------------------------------------------------ }

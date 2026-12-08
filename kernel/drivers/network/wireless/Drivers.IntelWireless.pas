@@ -105,6 +105,8 @@ uses
   IntelWireless.Transport,
   IntelWireless.Operation,
   IntelWireless.Receive,
+  IntelWireless.Commands,
+  IntelWireless.WakeOnWireless,
   Debug.Output;
 
 const
@@ -145,6 +147,24 @@ var
 begin
   Result := GetKernelOptionValue(Name, @Value[0], SizeOf(Value)) and ((Value[0] = 'o') and (Value[1] = 'f') or
     (Value[0] = '0'));
+end;
+
+{ iwl.wowlan: on (a magic packet or the connection lost), magic,
+  disconnect; off (the default) stops the firmware at suspend. }
+function WakeOptionFilter: LongWord;
+var
+  Value: array[0..15] of Char;
+begin
+  Result := 0;
+  if not GetKernelOptionValue('iwl.wowlan', @Value[0], SizeOf(Value)) then
+    Exit;
+  case Value[0] of
+    'o', '1':
+      if Value[1] <> 'f' then
+        Result := WowlanWakeOnMagicPacket or WowlanWakeOnBeaconMiss or WowlanWakeOnLinkChange;
+    'm': Result := WowlanWakeOnMagicPacket;
+    'd': Result := WowlanWakeOnBeaconMiss or WowlanWakeOnLinkChange;
+  end;
 end;
 
 procedure CheckRadioSwitch(Context: Pointer);
@@ -288,13 +308,19 @@ var
 begin
   Adapter := PIntelAdapter(Context);
   CancelTimer(Adapter^.RfKillTimer);
-  if Adapter^.Device.Running then
+  if not Adapter^.Device.Running then
+    Exit;
+  { Wake-on-WLAN: the firmware stays up watching the connection; the
+    layer hears of the connection's end after waking. }
+  if ArmWakeOnWireless(@Adapter^.Device) then
   begin
-    if Adapter^.Device.Wireless <> nil then
-      WirelessConnectionLost(Adapter^.Device.Wireless);
-    ShutDownFirmware(@Adapter^.Device);
-    Adapter^.Device.Failed := False;
+    Adapter^.Device.Running := False;
+    Exit;
   end;
+  if Adapter^.Device.Wireless <> nil then
+    WirelessConnectionLost(Adapter^.Device.Wireless);
+  ShutDownFirmware(@Adapter^.Device);
+  Adapter^.Device.Failed := False;
 end;
 
 procedure ResumeAdapter(Context: Pointer);
@@ -303,6 +329,15 @@ var
 begin
   Adapter := PIntelAdapter(Context);
   SetTimer(Adapter^.RfKillTimer, RfKillPollMilliseconds, Adapter^.RfKillCall);
+  if Adapter^.Device.WakeArmed then
+  begin
+    ReadWakeReason(@Adapter^.Device);
+    { The connection is joined again on a fresh firmware. }
+    Adapter^.Device.Running := True;
+    ShutDownFirmware(@Adapter^.Device);
+    if Adapter^.Device.Wireless <> nil then
+      WirelessConnectionLost(Adapter^.Device.Wireless);
+  end;
   if (Adapter^.Device.FirmwareData <> nil) and not Adapter^.Device.Failed then
     StartBringUp(Adapter);
 end;
@@ -359,6 +394,7 @@ begin
   Device^.Options.NoHe := OptionOff('iwl.he');
   Device^.Options.NoAggregation := OptionOff('iwl.aggregation');
   Device^.Options.NoPlatformTables := OptionOff('iwl.platform');
+  Device^.WakeFilter := WakeOptionFilter;
   Device^.PowerSaveAllowed := not OptionOff('iwl.powersave');
   Device^.Transport.Handler := @HandleFirmwarePacket;
   Device^.Transport.HardwareHandler := @HandleHardwareCauses;

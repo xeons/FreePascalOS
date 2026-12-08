@@ -172,6 +172,18 @@ begin
   CheckLength(EncodeInitExtendedConfig(@Buffer[0]), IwlSize_iwl_init_extended_cfg_cmd, 'INIT_EXTENDED_CFG');
 end;
 
+procedure TestWakeCommands;
+begin
+  CheckLength(EncodeWowlanConfiguration(@Buffer[0], WowlanWakeOnMagicPacket or WowlanWakeOnBeaconMiss, 0, True),
+    IwlSize_iwl_wowlan_config_cmd_v6, 'WOWLAN_CONFIGURATION v6');
+  CheckLong(IwlAt_iwl_wowlan_config_cmd_v6_wakeup_filter, 5, 'WOWLAN wakeup_filter: magic packet, beacons missed');
+  CheckByte(IwlAt_iwl_wowlan_config_cmd_v6_is_11n_connection, 1, 'WOWLAN is_11n_connection');
+  CheckLength(EncodeD3Configuration(@Buffer[0], 10000000), IwlSize_iwl_d3_manager_config, 'D3_CONFIG_CMD');
+  CheckLong(IwlAt_iwl_d3_manager_config_min_sleep_time, 10000000, 'D3_CONFIG min_sleep_time');
+  CheckLength(EncodeWowlanPatternsEmpty(@Buffer[0], 0), 4, 'WOWLAN_PATTERNS v3 with no pattern');
+  Check(IwlAt_iwl_wowlan_info_notif_v3_wakeup_reasons = 676, 'WOWLAN_INFO v3: wakeup_reasons at 676');
+end;
+
 procedure TestScanLayout;
 var
   Scan: TScanParameters;
@@ -522,6 +534,7 @@ end;
 procedure TestIntelLayouts;
 begin
   TestLegacyCommands;
+  TestWakeCommands;
   TestLegacyFirmwareVersions(GetEnvironmentVariable('HOME') + '/Downloads/sources/linux-firmware');
   TestSixGhzPlanning;
   TestStationCommands;
