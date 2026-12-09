@@ -69,7 +69,8 @@
   sees the connection lost and the service joins again).
 
   Boot options: iwl.disable=1 (leave the adapters alone), iwl.6ghz=off,
-  iwl.ht=off, iwl.vht=off, iwl.he=off, iwl.powersave=off.
+  iwl.ht=off, iwl.vht=off, iwl.he=off, iwl.powersave=off, iwl.ap=off (no
+  access point or P2P routines).
 }
 unit Drivers.IntelWireless;
 
@@ -107,6 +108,7 @@ uses
   IntelWireless.Receive,
   IntelWireless.Commands,
   IntelWireless.WakeOnWireless,
+  IntelWireless.AccessPoint,
   Debug.Output;
 
 const
@@ -191,6 +193,23 @@ end;
 
 { --- Bring-up ----------------------------------------------------------- }
 
+{ The access point and P2P routines, on firmware with the MLD interface
+  unless iwl.ap=off (IntelWireless.AccessPoint). }
+procedure OfferAccessPoint(Adapter: PIntelAdapter);
+var
+  Device: PIntelDevice;
+  Extensions: TWirelessDriverExtensions;
+begin
+  Device := @Adapter^.Device;
+  Device^.Capabilities.Flags := Device^.Capabilities.Flags and not (CapabilityAccessPoint or CapabilityPeerToPeer);
+  if OptionOff('iwl.ap') or (Device^.Wireless = nil) or not IntelDriverExtensions(Device, Extensions) then
+    Exit;
+  Device^.Capabilities.Flags := Device^.Capabilities.Flags or CapabilityAccessPoint;
+  if Assigned(Extensions.RemainOnChannel) then
+    Device^.Capabilities.Flags := Device^.Capabilities.Flags or CapabilityPeerToPeer;
+  SetWirelessDriverExtensions(Device^.Wireless, Extensions);
+end;
+
 procedure BringUp(Context: Pointer);
 var
   Adapter: PIntelAdapter;
@@ -201,6 +220,7 @@ begin
   if BringUpFirmware(Device) then
   begin
     CopyMemory(@Device^.Capabilities.FirmwareVersion[0], @Device^.Image^.VersionText[0], 32);
+    OfferAccessPoint(Adapter);
     if Device^.Wireless <> nil then
       UpdateWirelessCapabilities(Device^.Wireless, Device^.Capabilities);
     Say(Device^.Transport.Pci, 'ready: ');
@@ -441,9 +461,9 @@ begin
   Routines.Leave := @IntelLeave;
   Routines.Associated := @IntelAssociated;
   Routines.PortAuthorized := @IntelPortAuthorized;
-  Routines.TransmitManagement := @IntelTransmitManagement;
-  Routines.TransmitData := @IntelTransmitData;
-  Routines.SetKey := @IntelSetKey;
+  Routines.TransmitManagement := @IntelRoutedTransmitManagement;
+  Routines.TransmitData := @IntelRoutedTransmitData;
+  Routines.SetKey := @IntelRoutedSetKey;
   Routines.RemoveKeys := @IntelRemoveKeys;
   Routines.SetRadio := @IntelSetRadio;
   Routines.SetPowerSave := @IntelSetPowerSave;

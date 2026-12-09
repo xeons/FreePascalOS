@@ -44,6 +44,7 @@ uses
   WirelessTest.Kernel,
   WirelessTest.Firmware,
   WirelessTest.IntelLayouts,
+  WirelessTest.IntelAccessPoint,
   WirelessTest.IntelPlatform,
   WirelessTest.Realtek,
   WirelessTest.Mediatek,
@@ -340,6 +341,7 @@ begin
     FirmwareFolder := GetEnvironmentVariable('HOME') + '/Downloads/sources/linux-firmware';
   TestFirmwareFiles(FirmwareFolder);
   TestIntelLayouts;
+  TestIntelAccessPoint;
   TestIntelPlatform;
   TestRealtek(FirmwareFolder);
   TestMediatek(FirmwareFolder);

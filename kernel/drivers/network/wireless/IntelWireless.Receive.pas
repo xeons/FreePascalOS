@@ -88,6 +88,8 @@ uses
   IntelWireless.Regulatory,
   IntelWireless.BlockAck,
   IntelWireless.Worker,
+  IntelWireless.AccessPoint,
+  IntelWireless.AccessPointCommands,
   Debug.Output;
 
 const
@@ -201,7 +203,9 @@ begin
   if Device^.DataQueue.Active and (Queue = Device^.DataQueue.Id) then
     ReclaimQueue(@Device^.DataQueue, Ssn)
   else if Device^.ManagementQueue.Active and (Queue = Device^.ManagementQueue.Id) then
-    ReclaimQueue(@Device^.ManagementQueue, Ssn);
+    ReclaimQueue(@Device^.ManagementQueue, Ssn)
+  else
+    ReclaimAccessPointQueue(Device, Queue, Ssn);
   if Device^.Wireless <> nil then
     WirelessTransmitReady(Device^.Wireless);
 end;
@@ -267,7 +271,9 @@ begin
         end;
     end
   else if (Group = GroupMacConfiguration) and (Command = CommandMissedBeaconsMld) then
-    MissedBeacons(Device, Payload, Length);
+    MissedBeacons(Device, Payload, Length)
+  else if (Group = GroupMacConfiguration) and (Command = CommandRemainOnChannelNotification) then
+    NoteRemainOnChannel(Device, Payload, Length);
 end;
 
 procedure HandleHardwareCauses(Context: Pointer; Causes: LongWord);

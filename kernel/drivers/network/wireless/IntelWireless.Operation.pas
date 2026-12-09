@@ -99,12 +99,26 @@ uses
 
 const
   MaximumBlockAckRequests = 8;
+  { Clients of our access point (station ids 4 and up). }
+  MaximumAccessPointStations = 8;
   BlockAckRequestBytes = 32;
 
 type
   TBlockAckRequest = record
     Length: Integer;
     Bytes: array[0..BlockAckRequestBytes - 1] of Byte;
+  end;
+
+  { A client of our access point (IntelWireless.AccessPoint). }
+  TAccessPointStation = record
+    Used: Boolean;
+    Address: TWirelessAddress;
+    StationId: Byte;
+    AssociationId: Word;
+    ManagementProtection: Boolean;
+    Authorized: Boolean;
+    PairwiseKey: Boolean;
+    Queue: TTransmitQueue;
   end;
 
   PIntelDevice = ^TIntelDevice;
@@ -204,6 +218,28 @@ type
     BaidTid: array[0..31] of Integer;
     Scratch: array[0..MaximumWirelessFrameBytes + 64] of Byte;
     TransmitCommand: array[0..127] of Byte;
+    { Access point, P2P group owner and client (IntelWireless.AccessPoint):
+      the interface's mode, the MAC type a station join uses (BSS station
+      or P2P client; 0: BSS station), the AP's channel and beacon, its
+      broadcast and multicast stations and their queues, the clients,
+      remain-on-channel through the auxiliary station. }
+    Mode: LongWord;
+    StationMacType: LongWord;
+    AccessPointRunning: Boolean;
+    AccessPointFrequency: LongWord;
+    AccessPointBand: LongWord;
+    BroadcastAdded: Boolean;
+    MulticastAdded: Boolean;
+    GroupKey: Boolean;
+    BroadcastQueue: TTransmitQueue;
+    MulticastQueue: TTransmitQueue;
+    AccessPointStations: array[0..MaximumAccessPointStations - 1] of TAccessPointStation;
+    AuxiliaryAdded: Boolean;
+    AuxiliaryQueue: TTransmitQueue;
+    RemainOnChannelActive: Boolean;
+    RemainOnChannelActivity: LongWord;
+    RemainOnChannelStarted: Boolean;
+    ChannelTuned: Boolean;
   end;
 
 { The whole bring-up after the firmware file arrived; False with a
@@ -258,6 +294,7 @@ uses
   IntelWireless.PlatformPower,
   IntelWireless.LegacyCommands,
   IntelWireless.LegacyStation,
+  IntelWireless.AccessPointCommands,
   Debug.Output;
 
 const
@@ -980,6 +1017,19 @@ begin
   SayEnd;
 end;
 
+{ MAC_CONFIG for the station: the BSS station's type, or the P2P
+  client's (IntelWireless.AccessPoint's SetMode). }
+function StationMacConfig(Device: PIntelDevice; Buffer: PByte; Action: LongWord; Associated: Boolean;
+  AssociationId: Word; HighEfficiency: Boolean): Integer;
+begin
+  if Device^.StationMacType = 0 then
+    Result := EncodeMacConfig(Buffer, Action, Device^.Address, Associated, AssociationId, HighEfficiency,
+      not Associated)
+  else
+    Result := EncodeMacConfigTyped(Buffer, OurMacId, Action, Device^.StationMacType, Device^.Address,
+      StationFilterFlags(Associated), HighEfficiency, False, Associated, AssociationId, False);
+end;
+
 function IntelJoin(Context: Pointer; const Join: TWirelessJoin): Boolean;
 var
   Device: PIntelDevice;
@@ -1008,8 +1058,8 @@ begin
   Device^.PhyAdded := True;
   if not Device^.MacAdded then
   begin
-    if not Send(Device, GroupMacConfiguration, CommandMacConfig, Buffer, EncodeMacConfig(@Buffer[0], ActionAdd,
-      Device^.Address, False, 0, (Device^.Capabilities.Flags and CapabilityHighEfficiency) <> 0, True)) then
+    if not Send(Device, GroupMacConfiguration, CommandMacConfig, Buffer, StationMacConfig(Device, @Buffer[0],
+      ActionAdd, False, 0, (Device^.Capabilities.Flags and CapabilityHighEfficiency) <> 0)) then
       Exit;
     Device^.MacAdded := True;
   end;
@@ -1166,8 +1216,8 @@ begin
     Association.AssociationId, Association.UseManagementProtection, Device^.TxChains = 3)) then
     Exit;
   Device^.ManagementProtection := Association.UseManagementProtection;
-  if not Send(Device, GroupMacConfiguration, CommandMacConfig, Buffer, EncodeMacConfig(@Buffer[0], ActionModify,
-    Device^.Address, True, Association.AssociationId, Association.UseHe, False)) then
+  if not Send(Device, GroupMacConfiguration, CommandMacConfig, Buffer, StationMacConfig(Device, @Buffer[0],
+    ActionModify, True, Association.AssociationId, Association.UseHe)) then
     Exit;
   FillLink(Device, Link, ActionModify, True);
   Link.ModifyMask := $3F;

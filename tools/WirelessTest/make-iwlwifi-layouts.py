@@ -138,6 +138,12 @@ iwl_rfh_queue_config: num_queues reserved data
 iwl_rfh_queue_data: q_num enable reserved urbd_stts_wrptr fr_bd_cb ur_bd_cb
 iwl_rss_config_cmd: flags hash_mask reserved secret_key indirection_table
 iwl_rxq_sync_cmd: flags rxq_mask count payload
+iwl_mac_beacon_cmd: byte_cnt flags short_ssid reserved link_id tim_idx tim_size btwt_offset ecsa_offset csa_offset frame
+iwl_roc_req: action activity sta_id channel_info node_addr max_delay duration interval repetitions
+iwl_roc_req_v5: action activity sta_id channel_info node_addr max_delay duration
+iwl_roc_notif: success started activity
+iwl_aux_sta_cmd: sta_id lmac_id mac_addr
+iwl_mac_config_cmd_v3: p2p_dev.is_disc_extended
 '''
 
 
