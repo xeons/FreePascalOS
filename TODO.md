@@ -2874,10 +2874,28 @@ in the order they would be built:
       blocks checked against streams that use them (no host encoder writes
       them); Theora timing in Ogg; mfra-based MP4 seeking; zlib-compressed
       Matroska frames
-- [ ] A player application (video window, seeking bar, playlists) and the
-      browser's HTMLMediaElement / MSE on libmedia (next batch)
-- [ ] Decoding audio ahead in a thread of its own while playing (mediaplay
-      decodes and writes on one thread)
+- [x] The Media Player (`mediaplayer`, laid out and behaving as the
+      classic single-window players: menu bar, video, seek bar, controls,
+      status bar, docked playlist and information panels, full screen with
+      controls that hide, the classic keys, zoom and frame modes, aspect
+      override, on top, recent files, favourites, folders, drag and drop,
+      M3U playlists with shuffle and repeat, remembered window place and
+      positions, Options (Player, Playback, Keys, Audio), Properties, audio
+      and text subtitle tracks, rate); file associations and the Start menu
+      (Multimedia);
+      `make apps-test` and scripts/test-media-player.py
+- [x] libmedia's player pipeline: demuxing and decode-ahead threads over
+      packet queues, the audio-mastered playback clock, frame scheduling
+      with drops and key frame skipping, a scaling YUV converter, playlists
+      and M3U; the kernel's audio streams pause, discard and report their
+      latency; the display server's full screen
+- [x] Decoding audio ahead in a thread of its own while playing (mediaplay
+      and the Media Player share Media.AudioDecodeAhead)
+- [ ] The browser's HTMLMediaElement / MSE on libmedia's pipeline
+- [ ] Media Player: picture subtitles (PGS, VobSub) and ASS styling,
+      pitch-kept rate changes (a time stretcher), chapters and the Navigate
+      menu's chapter list, a seek preview, A-B repeat, saving a frame as a
+      picture, dragging panels to other sides, capture devices
 
 ## Planned: 3D graphics (OpenGL and Vulkan)
 

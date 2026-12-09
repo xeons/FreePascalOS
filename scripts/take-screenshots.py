@@ -46,7 +46,10 @@ The plans for the README's screenshots are in docs/screenshots/plans.
 A sample picture (a drawn landscape, sample.png) is put on the EFI
 partition, which the system mounts at /volumes/disk0p1, for plans that
 open a picture; so are the pages of docs/screenshots/pages, under
-/volumes/disk0p1/pages, for plans that open one in Tuxcat. The machine
+/volumes/disk0p1/pages, for plans that open one in Tuxcat, and the
+clips scripts/make-media-clips.py makes with the host's ffmpeg, under
+/volumes/disk0p1/clips, for plans that play one in the Media Player
+(the machine has an HD Audio output, its sound dropped). The machine
 has 4 GiB, enough for the browser on real sites, and four processors;
 SCREENSHOT_SMP gives QEMU's -smp another value
 ("8,sockets=2,cores=2,threads=2") and SCREENSHOT_NUMA=N splits the
@@ -138,6 +141,11 @@ class Machine:
         pages = os.path.join(root, 'docs/screenshots/pages')
         if os.path.isdir(pages):
             shutil.copytree(pages, os.path.join(esp, 'pages'))
+        clips = os.path.join(root, 'build/media-clips')
+        if subprocess.run(['python3', '-I', os.path.join(root, 'scripts/make-media-clips.py'), clips]).returncode == 0:
+            os.makedirs(os.path.join(esp, 'clips'))
+            for name in ('clip.webm', 'second.mkv', 'scene.webm'):
+                shutil.copy(os.path.join(clips, name), os.path.join(esp, 'clips', name))
         shutil.copy(os.path.join(root, 'build/amd64/system-disk.img'), os.path.join(work, 'system.img'))
         shutil.copy(FIRMWARE_VARIABLES, os.path.join(work, 'vars.fd'))
         for suffix in ('.in', '.out'):
@@ -151,6 +159,7 @@ class Machine:
              '-drive', 'format=raw,file=system.img',
              '-netdev', 'user,id=net0', '-device', 'virtio-net-pci,netdev=net0',
              '-device', 'qemu-xhci,id=xhci', '-device', 'usb-tablet,bus=xhci.0',
+             '-audiodev', 'none,id=sound0', '-device', 'intel-hda', '-device', 'hda-output,audiodev=sound0',
              '-serial', 'pipe:serial', '-display', 'none', '-no-reboot',
              '-monitor', 'unix:monitor.sock,server,nowait', '-qmp', 'unix:control.sock,server,nowait'],
             cwd=work, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,

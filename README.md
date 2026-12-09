@@ -41,6 +41,8 @@ taken by `scripts/take-screenshots.py` from the plans in
 | The Control Panel's Power page: the power profile, the battery, how the processors' clocks are driven | The Lazarus IDE (the port of Lazarus 4.8 on the system's own LCL widget set): the lclpaint sample's form in the designer, its source in SynEdit and the object inspector |
 | ![The Wi-Fi pop-up](docs/screenshots/wifi-popup.png) | ![The Control Panel's Wi-Fi tab](docs/screenshots/wifi-control-panel.png) |
 | The taskbar's Wi-Fi pop-up on the simulated radio (simradio, wifisim's access points): the networks with signal, security and band, the joined one first | The Control Panel's Network page, Wi-Fi tab: the networks found and the connection (WPA3 over SAE, an address by DHCP) |
+| ![The Media Player](docs/screenshots/media-player.png) | ![The Media Player in the dark theme, full screen](docs/screenshots/media-player-full-screen-dark.png) |
+| The Media Player: VP9 video and Opus sound from a WebM file, the playlist docked beside the video, the information panel under it (frames decoded, shown, dropped, the decoder's speed), the seek bar and the controls | The Media Player full screen in Contour's dark theme, the controls shown while the pointer moves |
 
 The gears, the cube, Doom and the C programs need the C toolchain (`make
 c-toolchain`); without it `make system-disk` leaves those ports out.
