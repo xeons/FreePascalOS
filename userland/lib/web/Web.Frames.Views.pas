@@ -54,6 +54,7 @@ uses
   Drawing.Rectangles,
   Image.Model,
   Web.Dom,
+  Web.EventLoop,
   Web.Layout.EmbeddedContent,
   Web.Layout.Document,
   Web.Paint.Painter,
@@ -98,6 +99,9 @@ type
     function PaintVersion: LongWord; override;
     procedure PaintInto(const Surface: TSurface; OriginX, OriginY: LongInt; const Clip: TRectangle); override;
     function ContentDocument: TDocument; override;
+    function AnimationsRunning: Boolean; override;
+    procedure AdvanceAnimations; override;
+    procedure QueueAnimationEvents(Loop: TEventLoop); override;
     { Whether the element lets its document scroll (scrolling="no"
       does not). }
     function Scrollable: Boolean;
@@ -159,6 +163,7 @@ uses
   Web.Atoms,
   Web.Layout.Boxes,
   Web.Layout.Resources,
+  Web.Layout.AnimationEvents,
   Web.Loading.LayoutSink;
 
 type
@@ -350,6 +355,25 @@ end;
 function TFrameView.ContentDocument: TDocument;
 begin
   Result := FDocument;
+end;
+
+function TFrameView.AnimationsRunning: Boolean;
+begin
+  Result := (FLayout <> nil) and FLayout.AnimationsRunning;
+end;
+
+procedure TFrameView.AdvanceAnimations;
+begin
+  if FLayout <> nil then
+    FLayout.AdvanceAnimations;
+end;
+
+procedure TFrameView.QueueAnimationEvents(Loop: TEventLoop);
+begin
+  if FLayout = nil then
+    Exit;
+  Web.Layout.AnimationEvents.QueueAnimationEvents(Loop, FLayout.Document, FLayout.TakeAnimationEvents);
+  FLayout.FramesQueueAnimationEvents(Loop);
 end;
 
 function TFrameView.Scrollable: Boolean;

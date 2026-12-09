@@ -232,10 +232,16 @@ begin
   Saved := Cursor.Position;
   Cursor.SkipWhitespace;
   Token := Cursor.Peek;
-  if (Token^.Kind = tkNumber) and (tfInteger in Token^.Flags) and (Token^.Number >= Minimum) and
-    (Token^.Number <= High(Integer)) then
+  if (Token^.Kind = tkNumber) and (tfInteger in Token^.Flags) and
+    ((Token^.Number >= Minimum) or (Minimum = Low(Integer))) then
   begin
     Inc(Cursor.Position);
+    { Integers past what can be held are clamped, not invalid (CSS
+      Values 4, 4.1): z-index: 9999999999999 is the highest there is. }
+    if Token^.Number > High(Integer) then
+      Exit(NewInteger(High(Integer)));
+    if Token^.Number < Low(Integer) then
+      Exit(NewInteger(Low(Integer)));
     Exit(NewInteger(Trunc(Token^.Number)));
   end;
   if Token^.Kind = tkFunction then

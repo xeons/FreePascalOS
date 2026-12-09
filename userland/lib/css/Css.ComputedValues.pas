@@ -80,6 +80,9 @@ function ComputedPercentage(Percent: Double): TCssComputedValue;
 function ComputedLengthPercentage(Pixels, Percent: Double): TCssComputedValue;
 function ComputedNumber(Number: Double): TCssComputedValue;
 function ComputedInteger(Number: Integer): TCssComputedValue;
+{ An integer value as an Integer: kept in a Single, the highest ones
+  round past High(Integer), so they are clamped. }
+function IntegerOfComputed(const Value: TCssComputedValue): Integer;
 function ComputedColor(const Color: TCssColor): TCssComputedValue;
 function ComputedCurrentColor: TCssComputedValue;
 { Takes Value's reference. }
@@ -156,6 +159,16 @@ function ComputedInteger(Number: Integer): TCssComputedValue;
 begin
   Result := Blank(cvInteger);
   Result.Number := Number;
+end;
+
+function IntegerOfComputed(const Value: TCssComputedValue): Integer;
+begin
+  if Value.Number >= High(Integer) then
+    Result := High(Integer)
+  else if Value.Number <= Low(Integer) then
+    Result := Low(Integer)
+  else
+    Result := Round(Value.Number);
 end;
 
 function Channel16(Value: Double): Word;
@@ -329,7 +342,7 @@ begin
       else
         Result := 'calc(' + SerializeSingle(Value.Percent) + '% + ' + SerializeSingle(Value.Number) + 'px)';
     cvNumber: Result := SerializeSingle(Value.Number);
-    cvInteger: Result := IntToStr(Round(Value.Number));
+    cvInteger: Result := IntToStr(IntegerOfComputed(Value));
     cvColor:
       if Value.Alpha = 65535 then
         Result := Format('rgb(%d, %d, %d)', [Channel8(Value.Red), Channel8(Value.Green), Channel8(Value.Blue)])

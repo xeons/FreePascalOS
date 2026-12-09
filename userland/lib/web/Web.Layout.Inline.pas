@@ -65,7 +65,7 @@ function InlineItemsOf(Container: TLayoutBox): TInlineItems;
 implementation
 
 uses
-  Math, Css.ComputedStyle, Css.ComputedValues, Css.PropertyIds, Css.Keywords, Web.Text.FontInstances,
+  Math, Web.Dom, Css.ComputedStyle, Css.ComputedValues, Css.PropertyIds, Css.Keywords, Web.Text.FontInstances,
   Web.Text.Breaking, Web.Layout.Values, Web.Layout.Floats, Web.Layout.Dispatch;
 
 const
@@ -78,6 +78,9 @@ type
     Fragment: Integer;
     StartX: Single;
     HasStart: Boolean;
+    { Its ascent, descent and leading are in the line's height (in
+      quirks mode only once it holds text, see LineHeightQuirk). }
+    Counted: Boolean;
   end;
 
   TLineState = record
@@ -92,6 +95,12 @@ type
     OpenBoxes: array of TLayoutBox;
     OpenCount: Integer;
     FirstLine: Boolean;
+    { The line height calculation quirk (quirks and limited-quirks
+      mode): an inline box, the root inline box too, with no vertical
+      border or padding counts toward a line's height only when it
+      holds text (or a forced break) on that line, so an image alone
+      on a line gets no room below its baseline. }
+    LineHeightQuirk: Boolean;
     Y: Single;
     SplitHappened: Boolean;
     DeferredFloats: array of TLayoutBox;
@@ -168,6 +177,17 @@ begin
   Frame.Fragment := -1;
   Frame.StartX := 0;
   Frame.HasStart := False;
+  Frame.Counted := True;
+end;
+
+{ Whether the document Box is in renders in quirks or limited-quirks
+  mode (the nearest box with a node tells). }
+function InQuirksMode(Box: TLayoutBox): Boolean;
+begin
+  while (Box <> nil) and (Box.Node = nil) do
+    Box := Box.Parent;
+  Result := (Box <> nil) and (Box.Node.NodeDocument <> nil) and
+    (Box.Node.NodeDocument.Mode in [DocumentModeQuirks, DocumentModeLimitedQuirks]);
 end;
 
 { The baseline shift of a box (inline box or atomic) inside Parent. }
@@ -405,6 +425,23 @@ var
       BottomRel := Bottom;
   end;
 
+  { The innermost open box's metrics into the line's height, once. }
+  procedure CountInnermostFrame;
+  begin
+    if Frames[FrameCount - 1].Counted then
+      Exit;
+    Frames[FrameCount - 1].Counted := True;
+    with Frames[FrameCount - 1] do
+      Extend(Shift - Ascent - HalfLeading, Shift + Descent + HalfLeading);
+  end;
+
+  { An inline box's own metrics count at once unless the quirk holds
+    them back until text shows up in it. }
+  function CountsAtOnce(Box: TLayoutBox): Boolean;
+  begin
+    Result := not State.LineHeightQuirk or (VerticalBorderPaddingOfStyle(Box) > 0);
+  end;
+
 begin
   Result := 0;
   Items := State.Items;
@@ -534,8 +571,17 @@ begin
     end;
   { Vertical metrics. }
   FrameMetrics(State.Container, Root);
-  TopRel := -(Root.Ascent + Root.HalfLeading);
-  BottomRel := Root.Descent + Root.HalfLeading;
+  if State.LineHeightQuirk then
+  begin
+    Root.Counted := False;
+    TopRel := 0;
+    BottomRel := 0;
+  end
+  else
+  begin
+    TopRel := -(Root.Ascent + Root.HalfLeading);
+    BottomRel := Root.Descent + Root.HalfLeading;
+  end;
   FrameCount := 0;
   PushFrame(Root);
   { The boxes open from earlier lines. }
@@ -547,8 +593,10 @@ begin
     Frame.HasStart := False;
     Frame.StartX := 0;
     Frame.Fragment := -1;
+    Frame.Counted := False;
     PushFrame(Frame);
-    Extend(Frame.Shift - Frame.Ascent - Frame.HalfLeading, Frame.Shift + Frame.Descent + Frame.HalfLeading);
+    if CountsAtOnce(Frame.Box) then
+      CountInnermostFrame;
   end;
   for Index := First to Last - 1 do
   begin
@@ -559,8 +607,10 @@ begin
           FrameMetrics(Item^.Box, Frame);
           Frame.Shift := VerticalShift(Item^.Box, Frames[FrameCount - 1], Frame.Ascent, Frame.Descent,
             UsedLineHeight(Item^.Box.Style));
+          Frame.Counted := False;
           PushFrame(Frame);
-          Extend(Frame.Shift - Frame.Ascent - Frame.HalfLeading, Frame.Shift + Frame.Descent + Frame.HalfLeading);
+          if CountsAtOnce(Item^.Box) then
+            CountInnermostFrame;
           Shifts[Index - First] := Frame.Shift;
         end;
       ikClose:
@@ -570,7 +620,14 @@ begin
             Dec(FrameCount);
         end;
       ikText:
-        Shifts[Index - First] := Frames[FrameCount - 1].Shift;
+        begin
+          Shifts[Index - First] := Frames[FrameCount - 1].Shift;
+          if (Lengths[Index - First] > 0) and (not Item^.CollapsibleSpaces or
+            (SpacesIn(Item^.Box, StartsAt[Index - First], Lengths[Index - First]) < Lengths[Index - First])) then
+            CountInnermostFrame;
+        end;
+      ikForcedBreak:
+        CountInnermostFrame;
       ikAtomic:
         begin
           Box := Item^.Box;
@@ -818,6 +875,7 @@ begin
   State.OpenBoxes := nil;
   State.OpenCount := 0;
   State.FirstLine := True;
+  State.LineHeightQuirk := InQuirksMode(Container);
   State.Y := 0;
   State.SplitHappened := False;
   State.DeferredCount := 0;

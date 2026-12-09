@@ -1,0 +1,29 @@
+<!doctype html>
+<html><head><style>
+body { margin: 0; font: 16px sans-serif; }
+/* hCaptcha's checkbox: two inline-blocks of the line's full height,
+   one holding only a table (no baseline for the line: it sits on its
+   bottom edge), so the label's cell centers it vertically. */
+.anchor { width: 300px; height: 74px; border: 1px solid #ccc; }
+.part { display: inline-block; height: 100%; }
+.table { display: table; height: 100%; }
+.cell { display: table-cell; vertical-align: middle; }
+/* Content-based widths: a fit-content box centered by its auto margins
+   (Imperva's form container), and min-content and max-content. */
+.room { width: 400px; }
+.fit { width: -moz-fit-content; width: fit-content; margin: 0 auto 10px; background: #eee; }
+.min { width: min-content; background: #ddd; }
+.max { width: max-content; background: #ccc; }
+.prefixed { width: -webkit-fit-content; margin: 0 auto; }
+.dialog { position: absolute; left: 0; right: 0; top: 200px; width: fit-content; margin: auto; }
+</style></head>
+<body>
+<div class=anchor><div class=part style="width: 60px"><div class=table><div class=cell><div style="width: 30px; height: 30px"></div></div></div></div><div class=part style="width: 170px"><div class=table><div class=cell><div id=label>I am human</div></div></div></div></div>
+<div class=room>
+<div class=fit><div style="width: 302px; height: 20px"></div></div>
+<div class=min>two words</div>
+<div class=max>one line of text that does not wrap</div>
+<div class=prefixed>prefixed</div>
+</div>
+<div class=dialog>centered</div>
+</body></html>

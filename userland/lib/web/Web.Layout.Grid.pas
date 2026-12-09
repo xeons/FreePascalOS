@@ -518,7 +518,7 @@ begin
     begin
       SetLength(State.Items, Count + 1);
       State.Items[Count].Box := Child;
-      State.Items[Count].Order := Round(Child.Style.Value(cpOrder)^.Number);
+      State.Items[Count].Order := IntegerOfComputed(Child.Style.Value(cpOrder)^);
       Inc(Count);
     end;
     Child := Child.NextSibling;

@@ -56,7 +56,7 @@ procedure LayoutOne(Container, Box: TLayoutBox; const Input: TLayoutInput);
 var
   ContainingWidth, ContainingHeight, OriginX, OriginY: Single;
   LeftValue, RightValue, TopValue, BottomValue: Single;
-  Width, Available: Double;
+  Width, Available, SpecifiedWidth: Double;
   HasLeft, HasRight, HasTop, HasBottom, AutoWidth, AutoHeight: Boolean;
   LayoutParent: TLayoutBox;
   ParentX, ParentY, StaticX, StaticY, Remaining: Single;
@@ -101,7 +101,19 @@ begin
   HasRight := TryLength(Box.Style, cpRight, ContainingWidth, RightValue);
   HasTop := TryLength(Box.Style, cpTop, ContainingHeight, TopValue);
   HasBottom := TryLength(Box.Style, cpBottom, ContainingHeight, BottomValue);
-  AutoWidth := SpecifiedBorderBoxWidth(Box, ContainingWidth) < 0;
+  SpecifiedWidth := SpecifiedBorderBoxWidth(Box, ContainingWidth);
+  if SpecifiedWidth < 0 then
+  begin
+    { min-content, max-content or fit-content: in the room the insets
+      leave (all of the containing block's when neither is set). }
+    Available := ContainingWidth;
+    if HasLeft then
+      Available := Available - LeftValue;
+    if HasRight then
+      Available := Available - RightValue;
+    SpecifiedWidth := ContentKeywordWidth(Box, Available - Box.Margin[sideLeft] - Box.Margin[sideRight]);
+  end;
+  AutoWidth := SpecifiedWidth < 0;
   AutoHeight := SpecifiedBorderBoxHeight(Box, ContainingHeight) < 0;
   HasRatio := PreferredAspectRatio(Box.Style, Ratio);
   { The width. }
@@ -125,7 +137,7 @@ begin
     Width := ClampWidth(Box, Width, ContainingWidth);
   end
   else
-    Width := ClampWidth(Box, SpecifiedBorderBoxWidth(Box, ContainingWidth), ContainingWidth);
+    Width := ClampWidth(Box, SpecifiedWidth, ContainingWidth);
   if not HasLeft and not HasRight then
   begin
     LeftValue := StaticX;

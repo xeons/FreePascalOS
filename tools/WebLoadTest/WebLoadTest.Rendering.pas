@@ -52,11 +52,18 @@ uses
   Web.Layout.Document,
   Web.Layout.Dump,
   Web.Paint.Painter,
+  Web.Frames.Views,
   Web.Text.Fonts,
   Web.Text.Woff,
   WebLoadTest.Server;
 
 type
+  TTestClock = class
+  public
+    Time: Double;
+    function Now: Double;
+  end;
+
   TRenderConditions = class
   public
     Navigable: TNavigable;
@@ -66,11 +73,23 @@ type
     function Complete: Boolean;
     function BackgroundArrived: Boolean;
     function ImportApplied: Boolean;
+    function FrameLoaded: Boolean;
   end;
 
 var
   Environment: TTestEnvironment;
   Conditions: TRenderConditions;
+
+function TTestClock.Now: Double;
+begin
+  Result := Time;
+end;
+
+function TRenderConditions.FrameLoaded: Boolean;
+begin
+  Result := Complete and (Navigable.ChildCount > 0) and (Navigable.Child(0).State = LoadingComplete) and
+    (Navigable.Child(0).ActiveDocument <> nil) and (Navigable.Child(0).ActiveDocument.GetElementById('b') <> nil);
+end;
 
 function TRenderConditions.Complete: Boolean;
 begin
@@ -279,6 +298,96 @@ begin
   end;
 end;
 
+{ A transition in a frame's document moves on with the top-level
+  document's frames (the web view and webbrowse advance only the
+  top-level layout), and its transitionend is queued at the frame's
+  document. hCaptcha's challenge shows a tile's selection (a badge
+  fading in, the image shrinking) and fades itself in that way. }
+procedure CheckFrameTransition;
+var
+  Navigable: TNavigable;
+  Sink: TLayoutResourceSink;
+  Document, ChildDocument: TDocument;
+  Layout: TDocumentLayout;
+  Painter: TDocumentPainter;
+  View: TFrameView;
+  Surface: TSurface;
+  Clock: TTestClock;
+  Pixel: LongWord;
+
+  procedure Frame(Time: Double);
+  begin
+    Clock.Time := Time;
+    Layout.AdvanceAnimations;
+    if Layout.NeedsUpdate then
+      Layout.Update;
+    Painter.Paint(Surface, MakeRectangle(0, 0, 100, 100));
+  end;
+
+begin
+  Environment.Site.AddRoute('f.test/top.html', 200, 'Content-Type: text/html',
+    '<!DOCTYPE html><body style="margin:0"><iframe src="kid.html" style="border:0;width:80px;height:80px">' +
+    '</iframe></body>');
+  Environment.Site.AddRoute('f.test/kid.html', 200, 'Content-Type: text/html',
+    '<!DOCTYPE html><style>#b { width: 50px; height: 50px; background: black;' +
+    ' transition: background-color 1s linear } #b.on { background: white }</style>' +
+    '<body style="margin:0"><div id=b></div></body>');
+  Clock := TTestClock.Create;
+  Sink := TLayoutResourceSink.Create;
+  Navigable := TNavigable.Create(Environment.Fetcher, Sink, DefaultLoadingSettings);
+  Sink.AttachNavigable(Navigable);
+  Conditions.Navigable := Navigable;
+  Layout := nil;
+  Painter := nil;
+  CreateSurface(Surface, 100, 100, $FF808080);
+  try
+    Navigable.NavigateTo('https://f.test/top.html');
+    Check(Environment.RunUntil(@Conditions.FrameLoaded), 'frame transition: the page and its frame load');
+    Document := Navigable.ActiveDocument;
+    ChildDocument := Navigable.Child(0).ActiveDocument;
+    Sink.PrepareDocument(Document);
+    Layout := TDocumentLayout.Create(Document);
+    Layout.SetViewport(100, 100, 1);
+    Layout.Update;
+    Painter := TDocumentPainter.Create(Layout);
+    View := FrameViewOfDocument(ChildDocument);
+    Check((View <> nil) and (View.Layout <> nil), 'frame transition: the frame has a view');
+    if (View = nil) or (View.Layout = nil) then
+      Exit;
+    View.Layout.SetAnimationClock(@Clock.Now);
+    Frame(1000);
+    ChildDocument.GetElementById('b').SetAttribute('class', 'on');
+    Frame(1000);
+    Pixel := GetSurfacePixel(Surface, 25, 25);
+    Check(Pixel and $FFFFFF = 0, 'frame transition: starts from the old value (' + IntToHex(Pixel, 8) + ')');
+    Check(Layout.AnimationsRunning, 'frame transition: the top-level layout knows a frame animates');
+    Frame(1500);
+    Pixel := GetSurfacePixel(Surface, 25, 25);
+    Check(Abs(Integer(Pixel and $FF) - 128) <= 4, 'frame transition: half way with the top-level frames (' +
+      IntToHex(Pixel, 8) + ')');
+    Frame(2100);
+    Pixel := GetSurfacePixel(Surface, 25, 25);
+    Check(Pixel and $FFFFFF = $FFFFFF, 'frame transition: at the new value after it (' + IntToHex(Pixel, 8) + ')');
+    Check(not Layout.AnimationsRunning, 'frame transition: nothing runs after it');
+    Check(not Environment.Loop.HasReadyTask, 'frame transition: no task before the events are queued');
+    Layout.FramesQueueAnimationEvents(Environment.Loop);
+    Check(Environment.Loop.HasReadyTask, 'frame transition: transitionend queued for the frame''s document');
+    Environment.Loop.RunPendingTasks;
+  finally
+    FreeSurface(Surface);
+    Painter.Free;
+    Layout.Free;
+    if Navigable.ActiveDocument <> nil then
+    begin
+      Sink.DocumentGoing(Navigable.ActiveDocument);
+      FreeDocumentResources(Navigable.ActiveDocument);
+    end;
+    Navigable.Free;
+    Sink.Free;
+    Clock.Free;
+  end;
+end;
+
 procedure RunRenderingTests;
 begin
   WebFontDirectory := TestFontDirectory;
@@ -287,6 +396,7 @@ begin
   Conditions := TRenderConditions.Create;
   try
     CheckRenderedPage;
+    CheckFrameTransition;
   finally
     Conditions.Free;
     Environment.Free;

@@ -204,6 +204,22 @@ begin
     Cursor.NextNonWhitespace;
     Exit(NewKeyword(kwStretch));
   end;
+  { The prefixed spellings of the content sizes. }
+  if Cursor.IsIdent('-webkit-fit-content') or Cursor.IsIdent('-moz-fit-content') then
+  begin
+    Cursor.NextNonWhitespace;
+    Exit(NewKeyword(kwFitContent));
+  end;
+  if Cursor.IsIdent('-webkit-min-content') or Cursor.IsIdent('-moz-min-content') then
+  begin
+    Cursor.NextNonWhitespace;
+    Exit(NewKeyword(kwMinContent));
+  end;
+  if Cursor.IsIdent('-webkit-max-content') or Cursor.IsIdent('-moz-max-content') then
+  begin
+    Cursor.NextNonWhitespace;
+    Exit(NewKeyword(kwMaxContent));
+  end;
   Result := ParseLengthPercentage(Cursor, True);
   if Result = nil then
     Result := ParseFitContentFunction(Cursor);

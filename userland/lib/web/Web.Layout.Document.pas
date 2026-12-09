@@ -49,7 +49,7 @@ interface
 uses
   Web.Dom, Css.ElementAdapter, Css.ComputedStyle, Web.Style.Resolver, Web.Layout.Resources, Web.Layout.Boxes,
   Web.Layout.EmbeddedContent,
-  Web.Layout.TreeBuilder, Web.Layout.Context, Web.Style.Animations;
+  Web.Layout.TreeBuilder, Web.Layout.Context, Web.Style.Animations, Web.EventLoop;
 
 type
   TScrollContainerInfo = record
@@ -140,9 +140,14 @@ type
     { CSS animations and transitions: whether any runs (the owner wants
       a frame), time moved on (each frame, before Update), the events
       to fire since the last call (the owner queues them as tasks). }
+    { The document's own animations and those of its frames (which the
+      top-level document's frames move on). }
     function AnimationsRunning: Boolean;
     procedure AdvanceAnimations;
+    { The document's own animation events; FramesQueueAnimationEvents
+      queues those of its frames' documents. }
     function TakeAnimationEvents: TPendingAnimationEventArray;
+    procedure FramesQueueAnimationEvents(Loop: TEventLoop);
     procedure SetAnimationClock(Clock: TAnimationClock);
     property Document: TDocument read FDocument;
     property Styler: TDocumentStyler read FStyler;
@@ -682,14 +687,33 @@ begin
 end;
 
 function TDocumentLayout.AnimationsRunning: Boolean;
+var
+  Index: Integer;
 begin
-  Result := FStyler.Animations.Running;
+  if FStyler.Animations.Running then
+    Exit(True);
+  for Index := 0 to FResources.FrameCount - 1 do
+    if FResources.FrameContentAt(Index).AnimationsRunning then
+      Exit(True);
+  Result := False;
 end;
 
 procedure TDocumentLayout.AdvanceAnimations;
+var
+  Index: Integer;
 begin
   if FStyler.Animations.Running then
     FStyler.Animations.MarkDue;
+  for Index := 0 to FResources.FrameCount - 1 do
+    FResources.FrameContentAt(Index).AdvanceAnimations;
+end;
+
+procedure TDocumentLayout.FramesQueueAnimationEvents(Loop: TEventLoop);
+var
+  Index: Integer;
+begin
+  for Index := 0 to FResources.FrameCount - 1 do
+    FResources.FrameContentAt(Index).QueueAnimationEvents(Loop);
 end;
 
 function TDocumentLayout.TakeAnimationEvents: TPendingAnimationEventArray;

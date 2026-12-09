@@ -419,6 +419,11 @@ const
     '<div style="position:absolute;left:150px;top:200px;width:40px;height:40px;background:#ff00ff;' +
     'transform:translate(-50%, -50%)"></div>' +
     '<div style="position:absolute;left:0;top:250px;width:20px;height:20px;background:#00ffff;translate:30px 5px"></div>' +
+    { hCaptcha's challenge: a z-index past 32 bits is the highest there
+      is (clamped), over a later box with z-index 5. }
+    '<div style="position:absolute;left:200px;top:250px;width:40px;height:40px;background:#ffff00;' +
+    'z-index:9999999999999"></div>' +
+    '<div style="position:absolute;left:220px;top:260px;width:40px;height:40px;background:#000080;z-index:5"></div>' +
     '</body>';
 var
   Document: TDocument;
@@ -438,6 +443,8 @@ begin
     CheckPixel(Surface, 135, 185, RgbColor(255, 0, 255), 'translate: centred with translate(-50%, -50%)');
     CheckPixel(Surface, 180, 230, RgbColor(255, 255, 255), 'translate: nothing where it was');
     CheckPixel(Surface, 40, 260, RgbColor(0, 255, 255), 'translate: the translate property');
+    CheckPixel(Surface, 230, 270, RgbColor(255, 255, 0), 'layers: a z-index past 32 bits over a later z-index 5');
+    CheckPixel(Surface, 250, 295, RgbColor(0, 0, 128), 'layers: the z-index 5 box beside it');
     CheckPixel(Surface, 5, 252, RgbColor(255, 255, 255), 'translate: the translate property moved it');
   finally
     FreeSurface(Surface);

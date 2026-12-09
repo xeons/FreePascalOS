@@ -179,6 +179,9 @@ class ReferenceBrowser:
             except MarionetteError:
                 pass  # the load timed out: take what is there
             time.sleep(settle_seconds)
+            # A bar the page brought up (a notification) takes height
+            # from the viewport: size it again.
+            self.size_viewport(width, height)
             self.client.command('WebDriver:ExecuteScript', {'script': 'window.scrollTo(0, 0); return 0;', 'args': []})
             time.sleep(0.3)
             data = self.client.command('WebDriver:TakeScreenshot', {'full': False, 'hash': False})

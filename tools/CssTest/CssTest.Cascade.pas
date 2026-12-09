@@ -224,7 +224,7 @@ begin
       '  height: 10vh; min-width: 2in; line-height: 2em; outline: 3px dashed }'#10 +
       '.inner { font-size: larger; margin-right: 1rem; padding-left: calc(10px + 5%); text-indent: 2ch;'#10 +
       '  border-top-style: solid; border-top-width: 0.3px; font-weight: bolder; opacity: 150%;'#10 +
-      '  grid-area: a / b / a / b }'#10 +
+      '  grid-area: a / b / a / b; z-index: 9999999999999 }'#10 +
       '.leaf { font-weight: lighter; font-size: calc(1em + 2px); width: min(10px, 5%); color: currentcolor;'#10 +
       '  border-left-color: currentcolor; margin: var(--gap); grid-row: calc(2 * sign(1em) - 1) }'#10 +
       '.floated { float: left; display: inline-flex; position: relative }'#10 +
@@ -258,6 +258,7 @@ begin
     CheckComputed(Inner, 'border-bottom-width', '0px', 'no border style, no border width');
     CheckComputed(Inner, 'font-weight', '700', 'bolder');
     CheckComputed(Inner, 'opacity', '1', 'opacity is clamped');
+    CheckComputed(Inner, 'z-index', '2147483647', 'an integer past 32 bits is clamped to the highest');
     CheckComputed(Leaf, 'font-weight', '400', 'lighter');
     CheckComputed(Leaf, 'font-size', '30.8px', 'calc with em against the parent');
     CheckComputed(Leaf, 'width', 'min(10px, 5%)', 'min() with a percentage stays a calculation');

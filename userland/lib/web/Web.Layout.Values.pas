@@ -424,7 +424,7 @@ var
 begin
   Value := Style.Value(cpZIndex);
   if Value^.Kind in [cvInteger, cvNumber] then
-    Result := Round(Value^.Number)
+    Result := IntegerOfComputed(Value^)
   else
     Result := 0;
 end;

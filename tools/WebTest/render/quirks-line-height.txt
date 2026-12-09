@@ -1,0 +1,22 @@
+viewport (anonymous) at (0,0) size 800x600
+  block <html> at (0,0) size 800x152
+    block <body> at (0,0) size 800x152
+      block <div> at (0,0) size 800x26
+        line 0 at y 0 height 26 baseline 19.92
+          inline-box <span> at (0,1.36) size 572.7x23.28
+          text "www.example.com - Additional security check is required" at (0,1.36) size 572.7x23.28
+      block <div> at (0,26) size 800x26
+        line 0 at y 26 height 26 baseline 45.92
+          inline-box <span> at (0,23.36) size 130.06x31.28
+          text "with padding" at (0,27.36) size 130.06x23.28
+      block <div> at (0,52) size 800x20
+        line 0 at y 52 height 20 baseline 72
+          atomic <span> at (0,52) size 20x20
+        inline-block <span> at (0,52) size 20x20
+      block <div> at (0,72) size 800x80
+        line 0 at y 72 height 40 baseline 97.54
+          text "text" at (0,82.69) size 31.58x18.62
+          br at (31.58,72) size 0x40
+        line 1 at y 112 height 40 baseline 137.54
+          text "more" at (0,122.69) size 41.45x18.62
+        br <br> at (0,72) size 0x0

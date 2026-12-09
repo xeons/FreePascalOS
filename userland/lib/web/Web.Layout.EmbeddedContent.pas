@@ -42,7 +42,8 @@ interface
 uses
   Drawing.Surfaces,
   Drawing.Rectangles,
-  Web.Dom;
+  Web.Dom,
+  Web.EventLoop;
 
 type
   TEmbeddedContent = class
@@ -63,8 +64,28 @@ type
       abstract;
     { The document shown (nil between documents). }
     function ContentDocument: TDocument; virtual; abstract;
+    { CSS animations and transitions of the content's documents (its
+      own frames' too) run on the top-level document's frames: whether
+      any is running, moving them on to the frame's time, and the
+      events they fired queued on Loop at their own documents. }
+    function AnimationsRunning: Boolean; virtual;
+    procedure AdvanceAnimations; virtual;
+    procedure QueueAnimationEvents(Loop: TEventLoop); virtual;
   end;
 
 implementation
+
+function TEmbeddedContent.AnimationsRunning: Boolean;
+begin
+  Result := False;
+end;
+
+procedure TEmbeddedContent.AdvanceAnimations;
+begin
+end;
+
+procedure TEmbeddedContent.QueueAnimationEvents(Loop: TEventLoop);
+begin
+end;
 
 end.

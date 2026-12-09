@@ -366,6 +366,7 @@ begin
     FLayout.AdvanceAnimations;
   UpdateLayout;
   QueueAnimationEvents(FPage.Loop, FDocument, FLayout.TakeAnimationEvents);
+  FLayout.FramesQueueAnimationEvents(FPage.Loop);
   ApplyPendingScroll;
   { A selection dragged past the viewport's edge scrolls on by itself. }
   if AutoscrollSelection then

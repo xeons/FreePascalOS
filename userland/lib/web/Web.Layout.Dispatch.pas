@@ -117,12 +117,16 @@ begin
       begin
         Specified := SpecifiedBorderBoxWidth(Box, Input.AvailableWidth);
         if Specified < 0 then
+          Specified := ContentKeywordWidth(Box, Available - Box.Margin[sideLeft] - Box.Margin[sideRight]);
+        if Specified < 0 then
           Specified := ShrinkToFitWidth(Box, Available - Box.Margin[sideLeft] - Box.Margin[sideRight]);
         Box.Width := ClampWidth(Box, Specified, Input.AvailableWidth);
         Exit;
       end;
   end;
   Specified := SpecifiedBorderBoxWidth(Box, Input.AvailableWidth);
+  if Specified < 0 then
+    Specified := ContentKeywordWidth(Box, Available - Box.Margin[sideLeft] - Box.Margin[sideRight]);
   { An auto width with a definite height and an aspect ratio. }
   if (Specified < 0) and PreferredAspectRatio(Box.Style, Ratio) and
     (SpecifiedBorderBoxHeight(Box, Input.ContainingHeight) >= 0) then

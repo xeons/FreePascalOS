@@ -197,7 +197,7 @@ begin
         SetLength(State.Items, Count * 2 + 4);
       FillChar(State.Items[Count], SizeOf(TFlexItem), 0);
       State.Items[Count].Box := Child;
-      State.Items[Count].Order := Round(Child.Style.Value(cpOrder)^.Number);
+      State.Items[Count].Order := IntegerOfComputed(Child.Style.Value(cpOrder)^);
       Inc(Count);
     end;
     Child := Child.NextSibling;

@@ -51,6 +51,11 @@ procedure IntrinsicWidths(Box: TLayoutBox; out MinWidth, MaxWidth: Single);
 procedure ContentIntrinsicWidths(Box: TLayoutBox; out MinWidth, MaxWidth: Single);
 { The shrink-to-fit border box width in Available (CSS 2.2 10.3.5). }
 function ShrinkToFitWidth(Box: TLayoutBox; Available: Single): Single;
+{ The border box width a content-based width asks for (CSS Sizing 3:
+  min-content, max-content, fit-content in Available, the containing
+  block's width less the margins), or -1 when the width is none of
+  these. }
+function ContentKeywordWidth(Box: TLayoutBox; Available: Single): Single;
 { Fixed (non-percentage) margins left + right. }
 function FixedHorizontalMargins(Box: TLayoutBox): Single;
 
@@ -323,7 +328,16 @@ begin
     MaxWidth := Specified;
   end
   else
+  begin
     ContentIntrinsicWidths(Box, MinWidth, MaxWidth);
+    { width: min-content and max-content are one width whatever room
+      the box gets. }
+    if Box.Kind <> bkInline then
+      case KeywordOfComputed(Value^) of
+        kwMinContent: MaxWidth := MinWidth;
+        kwMaxContent: MinWidth := MaxWidth;
+      end;
+  end;
   { min-width and max-width with fixed lengths. }
   Value := Box.Style.Value(cpMaxWidth);
   if Value^.Kind = cvLength then
@@ -363,6 +377,32 @@ begin
     Result := MaxWidth;
   if Result < MinWidth then
     Result := MinWidth;
+end;
+
+function ContentKeywordWidth(Box: TLayoutBox; Available: Single): Single;
+var
+  Keyword: TCssKeyword;
+  MinWidth, MaxWidth: Single;
+begin
+  Result := -1;
+  if Box.Kind in [bkInline, bkText, bkLineBreak, bkReplaced, bkTable] then
+    Exit;
+  Keyword := KeywordOfComputed(Box.Style.Value(cpWidth)^);
+  if not (Keyword in [kwMinContent, kwMaxContent, kwFitContent]) then
+    Exit;
+  ContentIntrinsicWidths(Box, MinWidth, MaxWidth);
+  case Keyword of
+    kwMinContent: Result := MinWidth;
+    kwMaxContent: Result := MaxWidth;
+  else
+    begin
+      Result := Available;
+      if Result > MaxWidth then
+        Result := MaxWidth;
+      if Result < MinWidth then
+        Result := MinWidth;
+    end;
+  end;
 end;
 
 end.

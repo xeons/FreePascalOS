@@ -429,7 +429,10 @@ begin
     end;
     if (Box.FirstBaseline < 0) and (Child.FirstBaseline >= 0) then
       Box.FirstBaseline := Child.Y + Child.FirstBaseline;
-    if Child.LastBaseline >= 0 then
+    { The last baseline is what an inline-block gives its line; a
+      block-level table gives none there (other browsers skip it), so
+      an inline-block holding only a table sits on its bottom edge. }
+    if (Child.LastBaseline >= 0) and (Child.Kind <> bkTable) then
       Box.LastBaseline := Child.Y + Child.LastBaseline;
     Child := Child.NextSibling;
   end;

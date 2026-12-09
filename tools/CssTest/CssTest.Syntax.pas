@@ -138,6 +138,18 @@ begin
   CheckValue('width', '10px', '10px');
   CheckValue('width', '0', '0px');
   CheckValue('width', '-1px', '(invalid)');
+  { The prefixed content sizes are the standard ones. }
+  CheckValue('width', 'fit-content', 'fit-content');
+  CheckValue('width', '-moz-fit-content', 'fit-content');
+  CheckValue('width', '-webkit-fit-content', 'fit-content');
+  CheckValue('min-width', '-webkit-min-content', 'min-content');
+  CheckValue('max-width', '-moz-max-content', 'max-content');
+  { Integers past the 32-bit range are clamped (hCaptcha's z-index:
+    9999999999999), still invalid below a property's minimum. }
+  CheckValue('z-index', '9999999999999', '2147483647');
+  CheckValue('z-index', '-9999999999999', '-2147483648');
+  CheckValue('column-count', '0', '(invalid)');
+  CheckValue('column-count', '99999999999', '2147483647');
   CheckValue('margin-top', '-1px', '-1px');
   CheckValue('width', 'calc(100% - 2em + 3px)', 'calc(100% - 2em + 3px)');
   CheckValue('width', 'calc(2px * 3 + 1in)', 'calc(102px)');

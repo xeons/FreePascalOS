@@ -1,0 +1,17 @@
+<html><head><style>
+body { margin: 0; font: 16px sans-serif; }
+/* Quirks mode (no doctype): the line height calculation quirk. An
+   inline box, the root inline box too, counts toward the line's height
+   only with text of its own on the line or vertical borders or
+   padding. */
+.headline { font-size: 24px; line-height: 30px; }
+.headline span { font-size: 20px; line-height: 26px; }
+.padded { padding: 4px 0; }
+.image { width: 20px; height: 20px; display: inline-block; vertical-align: baseline; background: blue; }
+</style></head>
+<body>
+<div class=headline><span>www.example.com - Additional security check is required</span></div>
+<div class=headline><span class=padded>with padding</span></div>
+<div><span class=image></span></div>
+<div style="line-height: 40px">text<br>more</div>
+</body></html>

@@ -423,7 +423,10 @@ begin
       FFirstLayoutAt := Clock;
   end;
   if FLayout <> nil then
+  begin
     QueueAnimationEvents(FPage.Loop, FLayout.Document, FLayout.TakeAnimationEvents);
+    FLayout.FramesQueueAnimationEvents(FPage.Loop);
+  end;
   if (FLayout <> nil) and (FLayout.PaintVersion <> FPaintedVersion) then
   begin
     if FFrameSurface.Pixels = nil then
