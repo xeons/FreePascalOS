@@ -54,6 +54,7 @@ uses
   WirelessTest.MediatekBlockAck,
   WirelessTest.MediatekSuspend,
   WirelessTest.MediatekAccessPoint,
+  WirelessTest.MediatekConnac3,
   Crypto.Pbkdf2,
   Crypto.Digests,
   Crypto.AesKeyWrap,
@@ -356,5 +357,6 @@ begin
   TestMediatekBlockAck;
   TestMediatekSuspend;
   TestMediatekAccessPoint;
+  TestMediatekConnac3;
   FinishChecks('WIRELESS TEST');
 end.

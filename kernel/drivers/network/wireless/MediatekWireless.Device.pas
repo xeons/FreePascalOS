@@ -96,6 +96,7 @@ uses
   Io.Dma,
   Io.PciMessageInterrupts,
   MediatekWireless.FirmwareFile,
+  MediatekWireless.Connac3Map,
   MediatekWireless.Messages,
   MediatekWireless.Rings;
 
@@ -287,6 +288,7 @@ function TakeOwnership(Device: PMediatekDevice): Boolean;
 function DriverOwn(Device: PMediatekDevice): Boolean;
 { The chip id and revision (mdev->rev). }
 procedure ReadChipRevision(Device: PMediatekDevice);
+{ mt792x_wfsys_reset_default (the register by the chip's generation). }
 function ResetWfsys(Device: PMediatekDevice): Boolean;
 { mt7921_dma_init: the rings allocated (once), the WFDMA disabled,
   reset and enabled, interrupts connected. }
@@ -387,6 +389,46 @@ begin
   PLongWord(Device^.Registers + Offset)^ := Value;
 end;
 
+{ A chip register of the MT7925 (MediatekWireless.Connac3Map): the
+  remap window set, the access, the window put back as it was
+  (mt7925_reg_remap_restore). }
+function AccessConnac3(Device: PMediatekDevice; Address: LongWord; Write: Boolean; Value: LongWord): LongWord;
+var
+  Offset, L1Value, Saved: LongWord;
+  Access: TConnac3Access;
+  PreviousLevel: TPriorityLevel;
+  SavedL2: LongWord;
+begin
+  Result := 0;
+  Access := Mt7925BarOffset(Address, Offset, L1Value);
+  if Access = Connac3Direct then
+  begin
+    if Write then
+      WriteBar(Device, Offset, Value)
+    else
+      Result := ReadBar(Device, Offset);
+    Exit;
+  end;
+  PreviousLevel := AcquireSpinLock(Device^.RemapLock);
+  Saved := ReadBar(Device, Mt7925RemapL1);
+  SavedL2 := 0;
+  WriteBar(Device, Mt7925RemapL1, (Saved and $0000FFFF) or L1Value);
+  if Access = Connac3RemapL2 then
+  begin
+    SavedL2 := ReadBar(Device, Mt7925RemapL2);
+    WriteBar(Device, Mt7925RemapL2, Address);
+  end;
+  ReadBar(Device, Mt7925RemapL1);
+  if Write then
+    WriteBar(Device, Offset, Value)
+  else
+    Result := ReadBar(Device, Offset);
+  if Access = Connac3RemapL2 then
+    WriteBar(Device, Mt7925RemapL2, SavedL2);
+  WriteBar(Device, Mt7925RemapL1, Saved);
+  ReleaseSpinLock(Device^.RemapLock, PreviousLevel);
+end;
+
 function ReadChip(Device: PMediatekDevice; Address: LongWord): LongWord;
 var
   Offset: LongWord;
@@ -395,6 +437,8 @@ var
   PreviousLevel: TPriorityLevel;
 begin
   Result := $FFFFFFFF;
+  if not Device^.Model^.Mt7921Map then
+    Exit(AccessConnac3(Device, Address, False, 0));
   if not Mt7921BarOffset(Address, Offset, UsesRemap, Remap) then
     Exit;
   if not UsesRemap then
@@ -413,6 +457,11 @@ var
   Remap: Word;
   PreviousLevel: TPriorityLevel;
 begin
+  if not Device^.Model^.Mt7921Map then
+  begin
+    AccessConnac3(Device, Address, True, Value);
+    Exit;
+  end;
   if not Mt7921BarOffset(Address, Offset, UsesRemap, Remap) then
     Exit;
   if not UsesRemap then
@@ -509,11 +558,17 @@ begin
 end;
 
 function ResetWfsys(Device: PMediatekDevice): Boolean;
+var
+  Register: LongWord;
 begin
-  ClearChipBits(Device, WfsysSoftwareReset, WfsysResetReleased);
+  if Device^.Model^.Mt7921Map then
+    Register := WfsysSoftwareReset
+  else
+    Register := Mt7925WfsysSoftwareReset;
+  ClearChipBits(Device, Register, WfsysResetReleased);
   SleepMilliseconds(50);
-  SetChipBits(Device, WfsysSoftwareReset, WfsysResetReleased);
-  Result := PollChip(Device, WfsysSoftwareReset, WfsysInitDone, WfsysInitDone, 500);
+  SetChipBits(Device, Register, WfsysResetReleased);
+  Result := PollChip(Device, Register, WfsysInitDone, WfsysInitDone, 500);
 end;
 
 { --- WFDMA -------------------------------------------------------------------- }
