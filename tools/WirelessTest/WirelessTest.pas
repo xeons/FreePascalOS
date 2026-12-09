@@ -47,6 +47,7 @@ uses
   WirelessTest.IntelPlatform,
   WirelessTest.Realtek,
   WirelessTest.RealtekDescriptors,
+  WirelessTest.RealtekPhy,
   WirelessTest.Mediatek,
   Crypto.Pbkdf2,
   Crypto.Digests,
@@ -343,6 +344,7 @@ begin
   TestIntelPlatform;
   TestRealtek(FirmwareFolder);
   TestRealtekDescriptors(FirmwareFolder);
+  TestRealtekPhy(FirmwareFolder);
   TestMediatek(FirmwareFolder);
   FinishChecks('WIRELESS TEST');
 end.

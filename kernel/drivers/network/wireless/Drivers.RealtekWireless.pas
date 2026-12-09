@@ -110,6 +110,12 @@ uses
   RealtekWireless.MacInit,
   RealtekWireless.Commands,
   RealtekWireless.Phy,
+  RealtekWireless.ChannelPlan,
+  RealtekWireless.PowerTables,
+  RealtekWireless.Channel,
+  RealtekWireless.TransmitPower,
+  RealtekWireless.Coexistence,
+  RealtekWireless.ReceivePaths,
   Debug.Output;
 
 type
@@ -253,7 +259,58 @@ begin
     Device^.FirmwareMinor := Adapter^.Image.Minor;
     Device^.FirmwareSubVersion := Adapter^.Image.SubVersion;
     Device^.FirmwareSubIndex := Adapter^.Image.SubIndex;
+    ChooseRealtekPowerTables(Adapter^.Firmware, Device^.RfeType, Device^.PowerTables);
+    Say(Device, 'TX power tables for RFE ');
+    DebugWriteDecimal(Device^.RfeType);
+    DebugWrite(': by rate ');
+    DebugWriteDecimal(Ord(Device^.PowerTables.ByRate.Present));
+    DebugWrite(', limits 2.4/5 GHz ');
+    DebugWriteDecimal(Ord(Device^.PowerTables.Limit[0].Present));
+    DebugWrite('/');
+    DebugWriteDecimal(Ord(Device^.PowerTables.Limit[1].Present));
+    DebugWrite(', RU limits ');
+    DebugWriteDecimal(Ord(Device^.PowerTables.LimitRu[0].Present));
+    DebugWrite('/');
+    DebugWriteDecimal(Ord(Device^.PowerTables.LimitRu[1].Present));
+    SayEnd;
   end;
+end;
+
+{ What rtw89_core_start does after the tables (rtw89_btc_ntfy_init,
+  rtw89_phy_dm_init's parts, the PPDU status reports) and the first
+  channel. }
+function PrepareRadio(Adapter: PRealtekAdapter): Boolean;
+var
+  Device: PRealtekDevice;
+  Channel: TRealtekChannel;
+begin
+  Device := @Adapter^.Device;
+  Result := False;
+  if Device^.Model^.Chip <> ChipRtl8852b then
+  begin
+    SayLine(Device, 'the channel set-up of this chip is not translated yet (only the RTL8852B''s)');
+    Exit;
+  end;
+  InitializeCoexistence(Device);
+  SetBbHardware(Device);
+  InitializePhyStatus(Device);
+  SetTransmitPowerControl(Device);
+  TrimPower(Device);
+  MakeRealtekChannel(2412, 0, 20, Channel);
+  SetRealtekChannel(Device, Channel);
+  ConfigureReceivePaths(Device);
+  EnablePpduStatus(Device, True);
+  Say(Device, 'tuned to channel ');
+  DebugWriteDecimal(Device^.Channel.PrimaryChannel);
+  DebugWrite(' (RF 0x18 path A 0x');
+  DebugWriteHex(RfRead(Device, 0, $18, $FFFFF), 5);
+  DebugWrite(', synthesizer ');
+  if RfRead(Device, 0, $C5, $8000) <> 0 then
+    DebugWrite('locked)')
+  else
+    DebugWrite('not locked)');
+  SayEnd;
+  Result := True;
 end;
 
 { rtw89_mac_partial_init and rtw89_mac_init's first part: stages 2-4. }
@@ -288,6 +345,8 @@ begin
   if StageDone(Adapter, StageMac) then
     Exit;
   if not InitializePhy(Device, Adapter^.Firmware) then
+    Exit;
+  if not PrepareRadio(Adapter) then
     Exit;
   if StageDone(Adapter, StagePhy) then
     Exit;

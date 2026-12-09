@@ -80,6 +80,17 @@ const
   C2hFunctionDoneAck = 2;
   C2hFunctionBcnCount = 3;
 
+type
+  { The four words of an H2CREG/C2HREG message (the first word's low
+    16 bits are the header: function 6:0, length 11:8). }
+  TRegisterMessage = array[0..3] of LongWord;
+
+{ rtw89_fw_msg_reg: Request (ContentBytes after the 2-byte header) sent
+  through the H2CREG registers, the firmware's C2HREG reply read into
+  Reply. False on a timeout. Passive level. }
+function ExchangeRegisterMessage(Device: PRealtekDevice; FunctionId: Byte; var Request: TRegisterMessage;
+  ContentBytes: Integer; out Reply: TRegisterMessage): Boolean;
+
 { Sends Payload as an H2C of Category/ClassId/FunctionId; WaitDone
   waits up to a second for the firmware's done acknowledgement. Passive
   level. }
@@ -172,6 +183,58 @@ begin
     SayEnd;
     Result := False;
   end;
+end;
+
+const
+  RegH2cregCtrl = $8160;
+  RegC2hregCtrl = $8164;
+  RegH2cregData0 = $8140;
+  RegC2hregData0 = $8150;
+  RegUdm1 = $1F4;
+  BitH2cregTrigger = $1;
+
+function ExchangeRegisterMessage(Device: PRealtekDevice; FunctionId: Byte; var Request: TRegisterMessage;
+  ContentBytes: Integer; out Reply: TRegisterMessage): Boolean;
+var
+  Index, Waited: Integer;
+begin
+  Result := False;
+  FillChar(Reply, SizeOf(Reply), 0);
+  Waited := 0;
+  while Read8(Device, RegH2cregCtrl) <> 0 do
+  begin
+    if Waited >= 5 then
+    begin
+      SayLine(Device, 'the firmware does not take register messages');
+      Exit;
+    end;
+    SleepMilliseconds(1);
+    Inc(Waited);
+  end;
+  Request[0] := (Request[0] and $FFFFF080) or (FunctionId and $7F) or
+    ((LongWord((ContentBytes + 2 + 3) div 4) and $F) shl 8);
+  for Index := 0 to 3 do
+    Write32(Device, RegH2cregData0 + LongWord(Index) * 4, Request[Index]);
+  Inc(Device^.RegisterMessagesSent);
+  WriteMask8(Device, RegUdm1 + 1, $F, Device^.RegisterMessagesSent);
+  Write8(Device, RegH2cregCtrl, BitH2cregTrigger);
+  Waited := 0;
+  while Read8(Device, RegC2hregCtrl) = 0 do
+  begin
+    if Waited >= 1000 then
+    begin
+      SayLine(Device, 'no reply to a register message in a second');
+      Exit;
+    end;
+    SleepMilliseconds(1);
+    Inc(Waited);
+  end;
+  for Index := 0 to 3 do
+    Reply[Index] := Read32(Device, RegC2hregData0 + LongWord(Index) * 4);
+  Write8(Device, RegC2hregCtrl, 0);
+  Inc(Device^.RegisterMessagesReceived);
+  WriteMask8(Device, RegUdm1 + 1, $F0, Device^.RegisterMessagesReceived);
+  Result := True;
 end;
 
 procedure HandleC2h(Device: PRealtekDevice; Category, ClassId, FunctionId: Byte; Payload: PByte; Length: Integer);

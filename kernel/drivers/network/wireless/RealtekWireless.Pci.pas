@@ -734,7 +734,7 @@ begin
           Device^.C2hHandler(Device, Category, ClassId, FunctionId, Buffer + Description.Offset + C2hHeaderBytes,
             Length - C2hHeaderBytes);
       end;
-    ReceiveTypeWifi:
+    ReceiveTypeWifi, ReceiveTypePpduStatus:
       if Assigned(Device^.FrameHandler) then
         Device^.FrameHandler(Device, @Description, Buffer + Description.Offset, Description.PacketSize);
   end;

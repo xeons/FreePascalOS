@@ -69,7 +69,10 @@ uses
   Io.Dma,
   Io.PciMessageInterrupts,
   RealtekWireless.Models,
-  RealtekWireless.Quotas;
+  RealtekWireless.Quotas,
+  RealtekWireless.ChannelPlan,
+  RealtekWireless.EfuseData,
+  RealtekWireless.PowerTables;
 
 const
   { The DMA channels (rtw89_tx_channel): ACH0-7, B0MG 8, B0HI 9,
@@ -178,6 +181,18 @@ type
     FirmwareMajor, FirmwareMinor, FirmwareSubVersion, FirmwareSubIndex: Byte;
     C2hHandler: TC2hHandler;
     FrameHandler: TFrameHandler;
+    { The firmware's register messages (H2CREG/C2HREG counters). }
+    RegisterMessagesSent, RegisterMessagesReceived: Byte;
+
+    { The PHY: what the efuse and the BB gain table said, the transmit
+      power tables, the channel tuned to, the regulatory domain
+      (RTW89_WW = 0). }
+    Efuse: TRealtekEfuseData;
+    Gain: TBbGainInfo;
+    PowerTables: TRealtekPowerTables;
+    Channel: TRealtekChannel;
+    Regulatory: Byte;
+
     { The driver's state above the hardware (Drivers.RealtekWireless). }
     Owner: Pointer;
   end;
