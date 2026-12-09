@@ -60,6 +60,12 @@ procedure AcquireSpinLockAtCurrentLevel(var Lock: TSpinLock);
 procedure ReleaseSpinLockAtCurrentLevel(var Lock: TSpinLock);
 
 function TryAcquireSpinLockAtCurrentLevel(var Lock: TSpinLock): Boolean;
+
+{ Called by the panic once it has stopped the other processors: a lock
+  one of them held is never released, so from then on a waiter that has
+  spun for a while takes the lock anyway (the panic's output, its log
+  flush and the emulator exit are best effort and must not hang). }
+procedure BreakSpinLocksForPanic;
 function SpinLockIsHeld(var Lock: TSpinLock): Boolean;
 
 implementation
@@ -71,6 +77,17 @@ uses
 const
   LockIsFree = 0;
   LockIsHeld = 1;
+  { Waiting rounds before a lock is taken anyway during a panic (a few
+    milliseconds at most on any processor). }
+  PanicSpinLimit = 4 * 1000 * 1000;
+
+var
+  SpinLocksBreakable: Boolean = False;
+
+procedure BreakSpinLocksForPanic;
+begin
+  SpinLocksBreakable := True;
+end;
 
 procedure InitializeSpinLock(out Lock: TSpinLock);
 begin
@@ -83,13 +100,27 @@ begin
 end;
 
 procedure AcquireSpinLockAtCurrentLevel(var Lock: TSpinLock);
+var
+  Rounds: LongWord;
 begin
+  Rounds := 0;
   while not TryAcquireSpinLockAtCurrentLevel(Lock) do
   begin
     { Wait with plain reads so the cache line is not bounced between
       processors while another one holds the lock. }
     while AtomicLoad(Lock.State) <> LockIsFree do
+    begin
       CpuRelax;
+      if SpinLocksBreakable then
+      begin
+        Inc(Rounds);
+        if Rounds >= PanicSpinLimit then
+        begin
+          AtomicStore(Lock.State, LockIsHeld);
+          Exit;
+        end;
+      end;
+    end;
   end;
 end;
 

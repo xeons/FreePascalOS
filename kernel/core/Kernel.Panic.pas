@@ -100,6 +100,7 @@ uses
   Kernel.Arch.Cpu,
   Kernel.Arch.PriorityLevel,
   Kernel.PriorityLevel,
+  Kernel.SpinLock,
   Debug.Output,
   Debug.FramebufferConsole,
   Hal.Platform,
@@ -210,7 +211,10 @@ begin
   { The others may hold the output lock or keep changing what the
     message is about to describe. }
   if OnlineProcessorCount > 1 then
+  begin
     HalHaltOtherProcessors;
+    BreakSpinLocksForPanic;
+  end;
 
   DebugForceUnlockForPanic;
 
