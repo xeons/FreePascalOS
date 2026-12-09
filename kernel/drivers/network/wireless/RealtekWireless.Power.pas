@@ -85,6 +85,109 @@ uses
   RealtekWireless.Models,
   Debug.Output;
 
+type
+  { rtw89_pwr_cfg: a step of a power sequence (PCIe steps only). }
+  TPowerStep = record
+    Address: Word;
+    CvMask: Byte;
+    Command: Byte;
+    Mask: Byte;
+    Value: Byte;
+  end;
+
+const
+  PowerWrite = 0;
+  PowerPoll = 1;
+  PowerDelay = 2;
+  PowerEnd = 3;
+
+  { rtw8852a_pwron and rtw8852a_pwroff (rtw8852a.c). }
+  Rtl8852aPowerOn: array[0..21] of TPowerStep = (
+    (Address: $00C6; CvMask: $02; Command: 0; Mask: $40; Value: $40),
+    (Address: $0005; CvMask: $FF; Command: 0; Mask: $18; Value: $00),
+    (Address: $0005; CvMask: $FF; Command: 0; Mask: $80; Value: $00),
+    (Address: $0005; CvMask: $FF; Command: 0; Mask: $04; Value: $00),
+    (Address: $0006; CvMask: $FF; Command: 1; Mask: $02; Value: $02),
+    (Address: $0006; CvMask: $FF; Command: 0; Mask: $01; Value: $01),
+    (Address: $0005; CvMask: $FF; Command: 0; Mask: $01; Value: $01),
+    (Address: $0005; CvMask: $FF; Command: 1; Mask: $01; Value: $00),
+    (Address: $0088; CvMask: $FF; Command: 0; Mask: $01; Value: $01),
+    (Address: $0088; CvMask: $FF; Command: 0; Mask: $01; Value: $00),
+    (Address: $0088; CvMask: $FF; Command: 0; Mask: $01; Value: $01),
+    (Address: $0088; CvMask: $FF; Command: 0; Mask: $01; Value: $00),
+    (Address: $0088; CvMask: $FF; Command: 0; Mask: $01; Value: $01),
+    (Address: $0083; CvMask: $FF; Command: 0; Mask: $40; Value: $00),
+    (Address: $0080; CvMask: $FF; Command: 0; Mask: $20; Value: $20),
+    (Address: $0024; CvMask: $FF; Command: 0; Mask: $1F; Value: $00),
+    (Address: $02A0; CvMask: $FF; Command: 0; Mask: $02; Value: $02),
+    (Address: $02A2; CvMask: $FF; Command: 0; Mask: $E0; Value: $00),
+    (Address: $0071; CvMask: $FF; Command: 0; Mask: $10; Value: $00),
+    (Address: $0010; CvMask: $01; Command: 0; Mask: $04; Value: $04),
+    (Address: $02A0; CvMask: $01; Command: 0; Mask: $C0; Value: $00),
+    (Address: $FFFF; CvMask: $FF; Command: 3; Mask: $00; Value: $00));
+  Rtl8852aPowerOff: array[0..10] of TPowerStep = (
+    (Address: $02F0; CvMask: $FF; Command: 0; Mask: $FF; Value: $00),
+    (Address: $02F1; CvMask: $FF; Command: 0; Mask: $FF; Value: $00),
+    (Address: $0006; CvMask: $FF; Command: 0; Mask: $01; Value: $01),
+    (Address: $0002; CvMask: $FF; Command: 0; Mask: $03; Value: $00),
+    (Address: $0082; CvMask: $FF; Command: 0; Mask: $03; Value: $00),
+    (Address: $0005; CvMask: $FF; Command: 0; Mask: $02; Value: $02),
+    (Address: $0005; CvMask: $FF; Command: 1; Mask: $02; Value: $00),
+    (Address: $0091; CvMask: $FF; Command: 0; Mask: $01; Value: $00),
+    (Address: $0092; CvMask: $FF; Command: 0; Mask: $10; Value: $10),
+    (Address: $0005; CvMask: $FF; Command: 0; Mask: $04; Value: $04),
+    (Address: $FFFF; CvMask: $FF; Command: 3; Mask: $00; Value: $00));
+
+
+{ rtw89_mac_sub_pwr_seq for PCIe: writes under a mask, polls (2 s),
+  delays; steps for other chip versions skipped. }
+function RunPowerSequence(Device: PRealtekDevice; const Steps: array of TPowerStep): Boolean;
+var
+  Index, Waited: Integer;
+  CvMask: Byte;
+begin
+  Result := False;
+  CvMask := 1 shl Device^.Cv;
+  for Index := 0 to High(Steps) do
+    with Steps[Index] do
+    begin
+      if Command = PowerEnd then
+        Break;
+      if (CvMask and Steps[Index].CvMask) = 0 then
+        Continue;
+      case Command of
+        PowerWrite:
+          Write8(Device, Address, (Read8(Device, Address) and not Mask) or (Value and Mask));
+        PowerPoll:
+          begin
+            Waited := 0;
+            while ((Read8(Device, Address) xor Value) and Mask) <> 0 do
+            begin
+              if Waited >= 2000 then
+              begin
+                Say(Device, 'power sequence: register 0x');
+                DebugWriteHex(Address, 4);
+                DebugWrite(' did not become 0x');
+                DebugWriteHex(Value, 2);
+                DebugWrite(' under 0x');
+                DebugWriteHex(Mask, 2);
+                SayEnd;
+                Exit;
+              end;
+              SleepMilliseconds(1);
+              Inc(Waited);
+            end;
+          end;
+        PowerDelay:
+          if Value = 0 then
+            WaitMicroseconds(Address)
+          else
+            SleepMilliseconds(Address);
+      end;
+    end;
+  Result := True;
+end;
+
 { rtw89_mac_write_xtal_si_ax: a write through the crystal's serial
   interface. }
 function WriteXtal(Device: PRealtekDevice; Offset, Value, Mask: Byte): Boolean;
@@ -340,6 +443,7 @@ begin
     PowerOffChip(Device);
   end;
   case Device^.Model^.Chip of
+    ChipRtl8852a: Result := RunPowerSequence(Device, Rtl8852aPowerOn);
     ChipRtl8852b: Result := PowerOn8852b(Device);
   else
     Result := False;
@@ -353,6 +457,7 @@ end;
 procedure PowerOffChip(Device: PRealtekDevice);
 begin
   case Device^.Model^.Chip of
+    ChipRtl8852a: RunPowerSequence(Device, Rtl8852aPowerOff);
     ChipRtl8852b: PowerOff8852b(Device);
   end;
   Device^.PoweredOn := False;

@@ -197,7 +197,8 @@ begin
   if (Path < 0) or (Path > 1) then
     Exit;
   Mask := Mask and RfRegisterMask;
-  if (Address and RfAddressDirect) <> 0 then
+  { The RTL8852A has only the direct access (rtw89_phy_write_rf). }
+  if ((Address and RfAddressDirect) <> 0) or (Device^.Model^.Chip = ChipRtl8852a) then
   begin
     BbWriteMask32(Device, RfBase[Path] + ((Address and $FF) shl 2), Mask, Value);
     WaitMicroseconds(1);
@@ -230,7 +231,7 @@ begin
   if (Path < 0) or (Path > 1) then
     Exit;
   Mask := Mask and RfRegisterMask;
-  if (Address and RfAddressDirect) <> 0 then
+  if ((Address and RfAddressDirect) <> 0) or (Device^.Model^.Chip = ChipRtl8852a) then
     Exit(BbReadMask32(Device, RfBase[Path] + ((Address and $FF) shl 2), Mask));
   if not SwsiIdle(Device) then
     Exit;
@@ -276,8 +277,16 @@ begin
     SleepMilliseconds(50);
     Exit;
   end;
+  { The delays of rtw89_phy_config_rf_reg (the RTL8852A; the v1 routine
+    only knows 0xFE). }
+  if (Address in [$F9..$FD]) and (Walk^.Device^.Model^.Chip = ChipRtl8852a) then
+  begin
+    WriteBbPair(Walk^.Device, Address, Data);
+    Exit;
+  end;
   RfWrite(Walk^.Device, Walk^.Path, Address, RfRegisterMask, Data);
-  if Address < $100 then
+  { rtw89_phy_config_rf_reg (the RTL8852A) stores every register. }
+  if (Address < $100) and (Walk^.Device^.Model^.Chip <> ChipRtl8852a) then
     Exit;
   if Walk^.Count < RfPages * RfPageEntries then
   begin
