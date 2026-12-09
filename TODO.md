@@ -659,8 +659,14 @@ how the existing pieces fit together.
 - [x] Realtek rtw89 and MediaTek mt76 first stage: recognition, RTL8852BE power-on and efuse,
       MT7921-family ownership and chip id, firmware files and the rtw89 register tables
       from the firmware elements, host tested
-- [ ] Realtek rtw89: DLE/HFC quotas, PCIe rings, H2C firmware download, MAC/BB/RF init,
-      RFK, scan offload, join, data path, CAM keys, power save; RTL8852AE/CE power-on
+- [x] Realtek rtw89 to the PHY tables on the RTL8852BE/AE (untested on hardware): DLE/HFC
+      quotas, PCIe rings and interrupts, H2C firmware download, MAC/TRX init, H2C/C2H
+      channel, BB/RF/NCTL tables from the firmware file, RTL8852AE power sequence; stages
+      logged, rtw89.stage=N; descriptors host tested against rtw89's headers
+- [ ] Realtek rtw89: channel set-up (set_channel mac/bb/rf), TX power, BT coexistence grant,
+      RFK (rtw8852b_rfk.c), role/address CAM, hw scan offload and registering wlan, join
+      (CMAC table, RA), data path, CAM keys, power save, secure-boot (MSS) key choice;
+      RTL8852CE (power-on functions, AXI DMA), RTL8922AE
 - [x] MediaTek mt76 (MT7921/MT7922): WFDMA rings, MCU channel, patch and RAM download,
       NIC capabilities, MAC init, hw scan, join with ROC, BSS/STA records (HT/VHT), keys,
       power save, data path (TXD/TXP tokens, RXD with the CCMP header rebuilt),

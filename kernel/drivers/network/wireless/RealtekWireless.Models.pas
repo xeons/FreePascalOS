@@ -99,10 +99,10 @@ const
   RealtekModels: array[0..RealtekModelCount - 1] of TRealtekModel = (
     (DeviceId: $8852; Chip: ChipRtl8852a; Name: 'Realtek RTL8852AE'; FirmwareBase: 'rtw89/rtw8852a_fw';
       FirmwareFormatMaximum: 1; PreferCeImage: False; PhysicalEfuseBytes: 1216; LogicalEfuseBytes: 1536;
-      SecureControlEfuseBytes: 4; PowerOnTranslated: False),
+      SecureControlEfuseBytes: 4; PowerOnTranslated: True),
     (DeviceId: $A85A; Chip: ChipRtl8852a; Name: 'Realtek RTL8852AE'; FirmwareBase: 'rtw89/rtw8852a_fw';
       FirmwareFormatMaximum: 1; PreferCeImage: False; PhysicalEfuseBytes: 1216; LogicalEfuseBytes: 1536;
-      SecureControlEfuseBytes: 4; PowerOnTranslated: False),
+      SecureControlEfuseBytes: 4; PowerOnTranslated: True),
     (DeviceId: $B852; Chip: ChipRtl8852b; Name: 'Realtek RTL8852BE'; FirmwareBase: 'rtw89/rtw8852b_fw';
       FirmwareFormatMaximum: 2; PreferCeImage: True; PhysicalEfuseBytes: 1216; LogicalEfuseBytes: 2048;
       SecureControlEfuseBytes: 4; PowerOnTranslated: True),
