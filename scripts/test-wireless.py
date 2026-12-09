@@ -204,11 +204,15 @@ def one_radio_tests():
     if not wait_for('fpos:/$ ', 240):
         give_up('the shell did not start')
 
-    found = shell('ls -d /disk*/wifitest /disk*/WIFITEST /volumes/*/wifitest')
+    # Only a folder the guest says exists counts: boot messages can split
+    # the echoed command line, leaving bits of it that look like paths.
+    found = shell('for d in /volumes/*/wifitest /disk*/wifitest /disk*/WIFITEST; do '
+                  'if test -d $d; then echo CERTS-AT=$d; fi; done', 60)
     certificates = '/volumes/disk0p1/wifitest'
-    for word in found.split():
-        if word.startswith('/') and word.lower().endswith('/wifitest') and '*' not in word:
-            certificates = word
+    for match in re.finditer(r'CERTS-AT=(/\S+)', found):
+        if '$' not in match.group(1):
+            certificates = match.group(1)
+            break
     output = shell('wifi adapters')
     check('wlan0 is the simulated radio', 'wlan0: Simulated radio' in output, output)
     check('it does 2.4, 5 and 6 GHz', 'bands 2.4 5 6 GHz' in output, output)
