@@ -71,13 +71,23 @@
 
   Boot options:
     mt7921.disable=1     leave the adapters alone;
+    mt7925.stage=N       the MT7925: 1 the probe (ownership through the
+                         connac3 map, chip id), 2 the WFSYS reset (all
+                         that is translated);
     mt7921.stage=N       stop after stage N, to find where a machine
                          hangs: 1 the probe (ownership, chip id), 2 the
                          WFDMA, 3 the ROM patch, 4 the RAM code, 5 the
                          initialisation (not registered);
-    mt7921.powersave=off no power save, the firmware's deep sleep off;
-    mt7921.ht=off, mt7921.vht=off;
-    mt7921.fwlog=1       the firmware's log events.
+    mt7921.powersave=off no power save, the firmware's deep sleep off,
+                         no runtime power management;
+    mt7921.runtimepm=off the chip is not handed to the firmware while
+                         idle;
+    mt7921.ht=off, mt7921.vht=off, mt7921.he=off;
+    mt7921.fwlog=1       the firmware's log events;
+    mt7921.ap=off        no access point or P2P modes;
+    mt7921.wowlan=on|magic|disconnect
+                         Wake-on-WLAN through suspend to RAM (off by
+                         default: the connection ends at suspend).
 }
 unit Drivers.MediatekWireless;
 
@@ -107,6 +117,12 @@ uses
   MediatekWireless.Adapter,
   MediatekWireless.BringUp,
   MediatekWireless.Station,
+  MediatekWireless.BlockAck,
+  MediatekWireless.Worker,
+  MediatekWireless.PowerManagement,
+  MediatekWireless.Suspend,
+  MediatekWireless.AccessPoint,
+  Io.PowerManagement,
   Debug.Output;
 
 function OptionOff(Name: PChar): Boolean;
@@ -117,12 +133,12 @@ begin
     (Value[0] = '0'));
 end;
 
-function StageOption: Integer;
+function StageOption(Name: PChar): Integer;
 var
   Value: array[0..7] of Char;
 begin
   Result := StageFull;
-  if GetKernelOptionValue('mt7921.stage', @Value[0], SizeOf(Value)) and (Value[0] in ['1'..'9']) then
+  if GetKernelOptionValue(Name, @Value[0], SizeOf(Value)) and (Value[0] in ['1'..'9']) then
     Result := Ord(Value[0]) - Ord('0');
 end;
 
@@ -135,16 +151,22 @@ end;
 procedure RegisterAdapter(Adapter: PMediatekAdapter);
 var
   Routines: TWirelessDriverRoutines;
+  Extensions: TWirelessDriverExtensions;
+  OfferModes: Boolean;
 begin
+  { Access point and P2P (mt7921's AP and P2P GO/client interfaces). }
+  OfferModes := not OptionOff('mt7921.ap');
+  if OfferModes then
+    Adapter^.Capabilities.Flags := Adapter^.Capabilities.Flags or CapabilityAccessPoint or CapabilityPeerToPeer;
   Routines.StartScan := @MediatekStartScan;
   Routines.StopScan := @MediatekStopScan;
   Routines.Join := @MediatekJoin;
   Routines.Leave := @MediatekLeave;
   Routines.Associated := @MediatekAssociated;
   Routines.PortAuthorized := @MediatekPortAuthorized;
-  Routines.TransmitManagement := @MediatekTransmitManagement;
-  Routines.TransmitData := @MediatekTransmitData;
-  Routines.SetKey := @MediatekSetKey;
+  Routines.TransmitManagement := @MediatekRoutedTransmitManagement;
+  Routines.TransmitData := @MediatekRoutedTransmitData;
+  Routines.SetKey := @MediatekRoutedSetKey;
   Routines.RemoveKeys := @MediatekRemoveKeys;
   Routines.SetRadio := @MediatekSetRadio;
   Routines.SetPowerSave := @MediatekSetPowerSave;
@@ -152,7 +174,15 @@ begin
   Adapter^.Wireless := RegisterWirelessAdapter(Routines, Adapter, Adapter^.Address, Adapter^.Name,
     Adapter^.Capabilities);
   if Adapter^.Wireless = nil then
+  begin
     Report(Adapter, 'the wireless adapter could not be registered');
+    Exit;
+  end;
+  if OfferModes then
+  begin
+    MediatekDriverExtensions(Extensions);
+    SetWirelessDriverExtensions(Adapter^.Wireless, Extensions);
+  end;
 end;
 
 procedure BringUp(Context: Pointer);
@@ -172,7 +202,9 @@ begin
     Report(Adapter, 'stopped before registering (mt7921.stage)');
     Exit;
   end;
+  StartMediatekWorker(Adapter);
   RegisterAdapter(Adapter);
+  RegisterPowerHandler('mt76', PowerStageDevices, @SuspendMediatekAdapter, @ResumeMediatekAdapter, Adapter);
 end;
 
 procedure RamArrived(Context: Pointer; Data: PByte; Size: QWord);
@@ -263,6 +295,39 @@ begin
   RequestFirmware(Adapter^.Device.Model^.RamFile, @RamArrived, Adapter);
 end;
 
+{ The MT7925 (connac3) as far as it is translated: its address map
+  (MediatekWireless.Connac3Map), the LPCR ownership handshake, the chip
+  id and revision, the WFSYS reset (mt7925.stage=2). Its WFDMA layout
+  (data ring 0, commands 15, download 16; events on receive ring 0,
+  data on 2), the connac3 MCU commands (mt7925/mcu.c) and TXD/RXD are
+  not yet: False stops here, the firmware files are still checked. }
+function ProbeConnac3(Adapter: PMediatekAdapter): Boolean;
+var
+  Device: PMediatekDevice;
+begin
+  Device := @Adapter^.Device;
+  Result := False;
+  if not TakeOwnership(Device) then
+  begin
+    Report(Adapter, 'the driver/firmware ownership handshake failed (LPCR); send this log');
+    Exit;
+  end;
+  ReadChipRevision(Device);
+  SayDevice(Device, 'driver owns the chip (connac3 map); ASIC revision 0x');
+  DebugWriteHex(Device^.Revision, 8);
+  SayEnd;
+  if Adapter^.Stage <= StageProbe then
+  begin
+    Report(Adapter, 'stopped after the probe (mt7925.stage)');
+    Exit(True);
+  end;
+  if not ResetWfsys(Device) then
+    Report(Adapter, 'the WFSYS reset did not complete (connac3, 0x7c000140)')
+  else
+    Report(Adapter, 'WFSYS reset done (connac3); the WFDMA and commands are not translated yet');
+  Result := True;
+end;
+
 function StartAdapter(Pci: PPciDevice; Model: PMediatekModel): Boolean;
 var
   Adapter: PMediatekAdapter;
@@ -282,16 +347,23 @@ begin
     Exit;
   end;
   Adapter^.Name := Model^.Name;
-  Adapter^.Stage := StageOption;
+  if Model^.Mt7921Map then
+    Adapter^.Stage := StageOption('mt7921.stage')
+  else
+    Adapter^.Stage := StageOption('mt7925.stage');
   Adapter^.NoHt := OptionOff('mt7921.ht');
   Adapter^.NoVht := OptionOff('mt7921.vht');
+  Adapter^.NoHe := OptionOff('mt7921.he');
   Adapter^.PowerSaveAllowed := not OptionOff('mt7921.powersave');
+  Adapter^.RuntimePowerManagement := Adapter^.PowerSaveAllowed and not OptionOff('mt7921.runtimepm');
   Adapter^.FirmwareLog := KernelOptionIsSet('mt7921.fwlog');
   Adapter^.LastSignal := -90;
   Adapter^.Scratch := AllocateKernelMemory(ScratchBytes);
   InitializeEvent(Adapter^.RocDone, EventKindSynchronization, False);
+  InitializeMediatekBlockAck(Adapter);
   Device^.EventHandler := @HandleMediatekEvent;
   Device^.PacketHandler := @HandleMediatekPacket;
+  Device^.WakeRequest := @RequestMediatekWake;
   Device^.HandlerContext := Adapter;
   SayDevice(Device, Model^.Name);
   DebugWrite(', subsystem ');
@@ -337,7 +409,9 @@ begin
     DebugWriteDecimal(FirmwareRingEntries);
     DebugWrite(' download descriptors');
     SayEnd;
-  end;
+  end
+  else if not ProbeConnac3(Adapter) then
+    Exit(True);
   RequestFirmware(Model^.PatchFile, @PatchArrived, Adapter);
   Result := True;
 end;

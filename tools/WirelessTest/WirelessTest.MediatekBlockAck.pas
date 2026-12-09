@@ -1,0 +1,193 @@
+{
+  FreePascalOS
+  Copyright (C) 2026 Brandon Scott
+
+  This program is free software: you can redistribute it and/or modify
+  it under the terms of the GNU General Public License as published by
+  the Free Software Foundation, either version 3 of the License, or
+  (at your option) any later version.
+
+  This program is distributed in the hope that it will be useful,
+  but WITHOUT ANY WARRANTY; without even the implied warranty of
+  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+  GNU General Public License for more details.
+
+  You should have received a copy of the GNU General Public License
+  along with this program.  If not, see <https://www.gnu.org/licenses/>.
+}
+
+{
+  The MediaTek driver's block-ack sessions: the WTBL and STA_REC_BA
+  commands against mt76's layouts, the ADDBA request read and its
+  response, the DELBA, and the reorder buffer (mt76's agg-rx.c) driven
+  through its cases - in order, a hole filled, old frames, a session not
+  started yet, a frame beyond the window, a duplicate slot, a block-ack
+  request and the timeouts.
+}
+unit WirelessTest.MediatekBlockAck;
+
+{$mode objfpc}{$H+}
+{$pointermath on}
+
+interface
+
+procedure TestMediatekBlockAck;
+
+implementation
+
+uses
+  SysUtils,
+  TestChecks,
+  Wireless.Adapters,
+  MediatekWireless.Messages,
+  MediatekWireless.BlockAckCommands,
+  MediatekWireless.Reorder;
+
+{$i WirelessTest.MediatekLayouts.inc}
+
+var
+  Buffer: array[0..255] of Byte;
+  Delivered: string;
+  Pool: TMediatekReorderPool;
+
+procedure TestCommands;
+const
+  Peer: array[0..5] of Byte = ($02, $11, $22, $33, $44, $55);
+var
+  Length, At: Integer;
+begin
+  FillChar(Buffer, SizeOf(Buffer), 0);
+  Length := BuildWtblBlockAck(@Buffer[0], 0, 0, 1, 5, False, True, 300, 64, Peer);
+  Check(Length = MtkSize_sta_req_hdr + 4 + MtkSize_wtbl_req_hdr + MtkSize_wtbl_ba,
+    'the WTBL block-ack command''s length (' + IntToStr(Length) + ')');
+  Check((GetWord(@Buffer[0], MtkAt_sta_req_hdr_tlv_num) = 1) and (Buffer[MtkAt_sta_req_hdr_wlan_idx_lo] = 1),
+    'its station header');
+  Check((GetWord(@Buffer[0], 8) = $0D) and (GetWord(@Buffer[0], 10) = 4 + MtkSize_wtbl_req_hdr + MtkSize_wtbl_ba),
+    'STA_REC_WTBL holding the WTBL request');
+  Check((Buffer[12 + MtkAt_wtbl_req_hdr_operation] = 2) and (GetWord(@Buffer[0], 12 + MtkAt_wtbl_req_hdr_tlv_num) = 1),
+    'WTBL_SET with one record');
+  At := 12 + MtkSize_wtbl_req_hdr;
+  Check((GetWord(@Buffer[0], At) = 8) and (GetWord(@Buffer[0], At + 2) = MtkSize_wtbl_ba), 'WTBL_BA');
+  Check((Buffer[At + MtkAt_wtbl_ba_tid] = 5) and (Buffer[At + MtkAt_wtbl_ba_ba_type] = BlockAckRecipient) and
+    (GetWord(@Buffer[0], At + MtkAt_wtbl_ba_ba_winsize) = 64) and (Buffer[At + MtkAt_wtbl_ba_peer_addr + 5] = $55) and
+    (Buffer[At + MtkAt_wtbl_ba_rst_ba_tid] = 5) and (Buffer[At + MtkAt_wtbl_ba_rst_ba_sel] = 0) and
+    (Buffer[At + MtkAt_wtbl_ba_rst_ba_sb] = 1), 'a recipient''s WTBL entry (mt76_connac_mcu_wtbl_ba_tlv)');
+  FillChar(Buffer, SizeOf(Buffer), 0);
+  BuildWtblBlockAck(@Buffer[0], 0, 0, 1, 2, True, True, 77, 32, Peer);
+  At := 12 + MtkSize_wtbl_req_hdr;
+  Check((Buffer[At + MtkAt_wtbl_ba_ba_type] = BlockAckOriginator) and (GetWord(@Buffer[0], At + MtkAt_wtbl_ba_sn) = 77)
+    and (Buffer[At + MtkAt_wtbl_ba_ba_en] = 1) and (GetWord(@Buffer[0], At + MtkAt_wtbl_ba_ba_winsize) = 32),
+    'an originator''s WTBL entry');
+  FillChar(Buffer, SizeOf(Buffer), 0);
+  Length := BuildStationBlockAck(@Buffer[0], 0, 0, 1, 5, False, True, True, 300, 64);
+  Check(Length = MtkSize_sta_req_hdr + MtkSize_sta_rec_ba, 'STA_REC_BA''s command length');
+  At := MtkSize_sta_req_hdr;
+  Check((GetWord(@Buffer[0], At) = $06) and (GetWord(@Buffer[0], At + 2) = MtkSize_sta_rec_ba) and
+    (Buffer[At + MtkAt_sta_rec_ba_tid] = 5) and (Buffer[At + MtkAt_sta_rec_ba_ba_type] = BlockAckRecipient) and
+    (Buffer[At + MtkAt_sta_rec_ba_amsdu] = 1) and (Buffer[At + MtkAt_sta_rec_ba_ba_en] = 1 shl 5) and
+    (GetWord(@Buffer[0], At + MtkAt_sta_rec_ba_ssn) = 300) and (GetWord(@Buffer[0], At + MtkAt_sta_rec_ba_winsize) = 64),
+    'STA_REC_BA (mt76_connac_mcu_sta_ba_tlv: ba_en is the TID''s bit)');
+  FillChar(Buffer, SizeOf(Buffer), 0);
+  BuildStationBlockAck(@Buffer[0], 0, 0, 1, 5, False, False, False, 0, 0);
+  Check(Buffer[MtkSize_sta_req_hdr + MtkAt_sta_rec_ba_ba_en] = 0, 'ending a session clears ba_en');
+end;
+
+procedure TestActionFrames;
+const
+  { ADDBA request: token 9, A-MSDU, immediate, TID 6, 64 buffers;
+    timeout 0; SSN 1234. }
+  Body: array[0..8] of Byte = (3, 0, 9, $1B, $10, 0, 0, $20, $4D);
+  Delba: array[0..5] of Byte = (3, 2, $00, $68, 37, 0);
+  Address: array[0..5] of Byte = (1, 2, 3, 4, 5, 6);
+var
+  Request: TAddBlockAckRequest;
+  Tid: Byte;
+  Initiator: Boolean;
+  Length: Integer;
+begin
+  Check(ParseAddBlockAckRequest(@Body[0], SizeOf(Body), Request) and (Request.Token = 9) and Request.Amsdu and
+    (Request.Policy = 1) and (Request.Tid = 6) and (Request.BufferSize = 64) and (Request.Ssn = 1234),
+    'an ADDBA request is read');
+  FillChar(Buffer, SizeOf(Buffer), 0);
+  Length := BuildAddBlockAckResponse(@Buffer[0], Address, Address, Address, Request, StatusSuccess, 32, True);
+  Check((Length = 33) and (Buffer[0] = $D0) and (Buffer[24] = 3) and (Buffer[25] = 1) and (Buffer[26] = 9) and
+    (GetWord(@Buffer[0], 27) = 0) and (GetWord(@Buffer[0], 29) = (1 or 2 or (6 shl 2) or (32 shl 6))),
+    'the ADDBA response: token, success, A-MSDU, immediate, TID, the window granted');
+  Check(ParseDeleteBlockAck(@Delba[0], SizeOf(Delba), Tid, Initiator) and (Tid = 6) and Initiator,
+    'a DELBA from the session''s originator');
+  Length := BuildDeleteBlockAck(@Buffer[0], Address, Address, Address, 3, False, 37);
+  Check((Length = 30) and (Buffer[25] = 2) and (GetWord(@Buffer[0], 26) = 3 shl 12) and (GetWord(@Buffer[0], 28) = 37),
+    'our DELBA');
+end;
+
+procedure Record_(Context: Pointer; Frame: PByte; Length: Integer; const Info: TWirelessReceiveInfo);
+begin
+  Delivered := Delivered + IntToStr(GetWord(Frame, 0)) + ' ';
+end;
+
+function Offer(var Tid: TMediatekReorderTid; Sn: Word; Now: QWord): TMediatekReorderVerdict;
+var
+  Frame: array[0..15] of Byte;
+  Info: TWirelessReceiveInfo;
+begin
+  FillChar(Frame, SizeOf(Frame), 0);
+  FillChar(Info, SizeOf(Info), 0);
+  PutWord(@Frame[0], 0, Sn);
+  Result := ReorderMediatekFrame(Tid, Pool, Sn, @Frame[0], SizeOf(Frame), Info, Now, @Record_, nil);
+end;
+
+procedure TestReorder;
+var
+  Tid: TMediatekReorderTid;
+begin
+  FillChar(Pool, SizeOf(Pool), 0);
+  StartMediatekReorder(Tid, 0, 100, 8);
+  Delivered := '';
+  Check(Offer(Tid, 100, 0) = MediatekReorderPassed, 'the frame at the head passes');
+  Check((Offer(Tid, 102, 0) = MediatekReorderHeld) and (Offer(Tid, 103, 0) = MediatekReorderHeld),
+    'frames behind a hole are held');
+  Check(Offer(Tid, 101, 0) = MediatekReorderPassed, 'the hole filled');
+  Check(Delivered = '100 101 102 103 ', 'handed on in order (' + Delivered + ')');
+  Check((Tid.Head = 104) and (Tid.FrameCount = 0), 'the window moved past them');
+  Check(Offer(Tid, 99, 0) = MediatekReorderDropped, 'an old frame is dropped');
+  Check((Offer(Tid, 106, 0) = MediatekReorderHeld) and (Offer(Tid, 106, 0) = MediatekReorderDropped),
+    'a second frame for a held slot is dropped');
+  { Beyond the window: the head moves to 115 - 8 + 1 = 108. }
+  Delivered := '';
+  Check(Offer(Tid, 115, 0) = MediatekReorderHeld, 'a frame beyond the window is held');
+  Check((Delivered = '106 ') and (Tid.Head = 108), 'what is before the new window is handed on (' + Delivered + ')');
+  { A block-ack request to 116. }
+  Delivered := '';
+  ReleaseMediatekReorderTo(Tid, Pool, 116, @Record_, nil);
+  Check((Delivered = '115 ') and (Tid.Head = 116) and (Tid.FrameCount = 0), 'a block-ack request moves the window');
+  { Timeouts: TID 0 waits 100 ms. }
+  Delivered := '';
+  Offer(Tid, 118, 1000);
+  CheckMediatekReorderTimeouts(Tid, Pool, 1050, @Record_, nil);
+  Check(Delivered = '', 'a held frame waits for its timeout');
+  CheckMediatekReorderTimeouts(Tid, Pool, 1100, @Record_, nil);
+  Check((Delivered = '118 ') and (Tid.Head = 119), 'after 100 ms it is handed on and the window moves past it');
+  Check(MediatekReorderTimeout(5) = 40, 'TIDs 4-7 wait 40 ms');
+  { Sequence numbers wrap. }
+  StartMediatekReorder(Tid, 1, 4094, 8);
+  Delivered := '';
+  Offer(Tid, 4094, 0);
+  Offer(Tid, 0, 0);
+  Offer(Tid, 4095, 0);
+  Check(Delivered = '4094 4095 0 ', 'across the wrap (' + Delivered + ')');
+  { A session not started: an older frame passes and starts nothing. }
+  StartMediatekReorder(Tid, 2, 10, 8);
+  Delivered := '';
+  Check((Offer(Tid, 5, 0) = MediatekReorderPassed) and not Tid.Started, 'before the first frame old ones pass');
+  StopMediatekReorder(Tid, Pool);
+  Check(Offer(Tid, 3, 0) = MediatekReorderPassed, 'without a session frames pass');
+end;
+
+procedure TestMediatekBlockAck;
+begin
+  TestCommands;
+  TestActionFrames;
+  TestReorder;
+end;
+
+end.

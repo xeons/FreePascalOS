@@ -59,7 +59,7 @@
   BSS index 0, the BSS's own WTBL entry 19, the access point's 1, the
   global one 0), the connection, scans, remain-on-channel, the keys; and
   the capabilities given to the 802.11 layer (the channels of mt76's
-  bands, the legacy rates in mt76_rates' order, the HT and VHT
+  bands, the legacy rates in mt76_rates' order, the HT, VHT and HE
   elements as mt7921 sets them up).
 }
 unit MediatekWireless.Adapter;
@@ -71,10 +71,15 @@ interface
 
 uses
   Kernel.Events,
+  Kernel.SpinLock,
   Wireless.Definitions,
   Wireless.Adapters,
   Wireless.Devices,
   MediatekWireless.Commands,
+  MediatekWireless.HighEfficiency,
+  MediatekWireless.PowerTables,
+  MediatekWireless.BlockAckCommands,
+  MediatekWireless.Reorder,
   MediatekWireless.Device;
 
 const
@@ -94,7 +99,25 @@ const
   StageInitialized = 5;
   StageFull = 99;
 
+  BlockAckQueueSize = 8;
+  { An access point's clients: WTBL entries 2-17. }
+  MaximumClients = 16;
+  FirstClientWlanIndex = 2;
+
 type
+  { A block-ack action frame from the access point, for the worker. }
+  TBlockAckEvent = record
+    Delete: Boolean;
+    Request: TAddBlockAckRequest;
+  end;
+
+  TMediatekClient = record
+    Used: Boolean;
+    HasKey: Boolean;
+    WlanIndex: Word;
+    Address: TWirelessAddress;
+  end;
+
   PMediatekAdapter = ^TMediatekAdapter;
   TMediatekAdapter = record
     Device: TMediatekDevice;
@@ -107,7 +130,15 @@ type
     Stage: Integer;
     NoHt: Boolean;
     NoVht: Boolean;
+    NoHe: Boolean;
+    { Our HE capabilities (when offered). }
+    OwnHe: THeCapabilities;
     PowerSaveAllowed: Boolean;
+    { mt792x's runtime power management (MediatekWireless.PowerManagement). }
+    RuntimePowerManagement: Boolean;
+    { Suspend to RAM (MediatekWireless.Suspend). }
+    Suspended: Boolean;
+    WakeArmed: Boolean;
     FirmwareLog: Boolean;
 
     PatchData: PByte;
@@ -117,6 +148,15 @@ type
     Running: Boolean;
     Failed: Boolean;
     FirmwareVersion: array[0..31] of Char;
+
+    { The country (MediatekWireless.Country): the CLC tables (pointing
+      into the RAM code, which is kept), the UNII bands the firmware
+      allowed, what was sent. }
+    Clc: TClcTables;
+    ClcChannelConfig: Byte;
+    CountrySent: Boolean;
+    Country: array[0..1] of Char;
+    PowerType: Byte;
 
     { The connection. }
     Joined: Boolean;
@@ -135,6 +175,16 @@ type
     LastSignal: LongInt;
     TokensExhausted: Boolean;
 
+    { The mode (WirelessMode*) and, as an access point or group owner,
+      the BSS and its clients (MediatekWireless.AccessPoint). }
+    Mode: LongWord;
+    ApActive: Boolean;
+    ApStarting: Boolean;
+    ApGroupKey: Boolean;
+    ApBeaconInterval: Word;
+    ApDtimPeriod: Byte;
+    Clients: array[0..MaximumClients - 1] of TMediatekClient;
+
     { Scans. }
     ScanRunning: Boolean;
     ScanSequence: Byte;
@@ -144,7 +194,25 @@ type
     RocActive: Boolean;
     RocGranted: Boolean;
     RocUntil: QWord;
+    RocRequested: QWord;
+    RocKind: Byte;
     RocDone: TEvent;
+
+    { The worker thread (MediatekWireless.Worker). }
+    WorkerStarted: Boolean;
+    WorkEvent: TEvent;
+    WorkPending: PtrUInt;
+
+    { Block-ack sessions (MediatekWireless.BlockAck): the reorder state
+      per TID, its frames, and the action frames waiting for the worker,
+      under ReorderLock. }
+    ReorderLock: TSpinLock;
+    Reorder: array[0..7] of TMediatekReorderTid;
+    ReorderPool: PMediatekReorderPool;
+    BlockAckQueue: array[0..BlockAckQueueSize - 1] of TBlockAckEvent;
+    BlockAckCount: Integer;
+    { Frames are built here by the worker. }
+    WorkerFrame: array[0..63] of Byte;
 
     { The receive path's buffer for frames given back with their
       security header (under the device's service lock). }
@@ -274,8 +342,10 @@ begin
   if not Adapter^.NoVht and not Adapter^.NoHt then
   begin
     { 11454-byte MPDUs, RX LDPC, SGI 80, TX STBC, RX STBC 1, SU and MU
-      beamformee with 4 STS, A-MPDU exponent 7; the MT7922 adds 160 MHz. }
-    VhtInfo := $00000002 or $10 or $20 or $100 or $1000 or $80000 or (3 shl 13) or (7 shl 23);
+      beamformee with 4 STS, A-MPDU exponent 7, the antenna patterns
+      constant (mt76_init_stream_cap); the MT7922 adds 160 MHz. }
+    VhtInfo := $00000002 or $10 or $20 or $100 or $1000 or $80000 or (3 shl 13) or (7 shl 23) or $10000000 or
+      $20000000;
     if Streams > 1 then
       VhtInfo := VhtInfo or $80;
     if Adapter^.Device.Model^.Chip = 2 then
@@ -291,6 +361,20 @@ begin
     PutLong(@Caps^.VhtCapabilities[0], 2, VhtInfo);
     PutWord(@Caps^.VhtCapabilities[0], 6, McsMap);
     PutWord(@Caps^.VhtCapabilities[0], 10, McsMap);
+  end;
+  FillChar(Adapter^.OwnHe, SizeOf(Adapter^.OwnHe), 0);
+  if Adapter^.Nic.HasHe and not Adapter^.NoHe and not Adapter^.NoHt then
+  begin
+    { mt7921_set_stream_he_caps. }
+    Adapter^.OwnHe := OwnHeCapabilities(Adapter^.Device.Model^.Chip, Streams);
+    Caps^.Flags := Caps^.Flags or CapabilityHighEfficiency;
+    Caps^.HeCapabilitiesLength := BuildOwnHeCapabilities(@Caps^.HeCapabilities[0], Adapter^.Device.Model^.Chip,
+      Streams);
+    { From the 5 GHz band's HT and VHT capabilities: density 0, the
+      A-MPDU exponent 7, 11454-byte MPDUs, the antenna patterns. }
+    if Adapter^.Nic.Has6Ghz then
+      Caps^.He6GhzCapabilitiesLength := BuildOwnHe6GhzCapabilities(@Caps^.He6GhzCapabilities[0], 0,
+        $00000002 or (7 shl 23) or $10000000 or $20000000);
   end;
   Move(Adapter^.FirmwareVersion[0], Caps^.FirmwareVersion[0], SizeOf(Caps^.FirmwareVersion));
 end;

@@ -96,6 +96,7 @@ uses
   Io.Dma,
   Io.PciMessageInterrupts,
   MediatekWireless.FirmwareFile,
+  MediatekWireless.Connac3Map,
   MediatekWireless.Messages,
   MediatekWireless.Rings;
 
@@ -208,6 +209,10 @@ type
   { A packet from a receive ring that is not an MCU event: a received
     frame, a transmit-free report, a transmit status (PacketType). }
   TMediatekPacketHandler = procedure(Context: Pointer; PacketType: Byte; Data: PByte; Length: Integer);
+  { The chip is the firmware's (runtime power management) and something
+    needs it: the driver wakes it at passive level (WakeDevice). Any
+    level. }
+  TMediatekWakeRequest = procedure(Context: Pointer);
 
   PMediatekDevice = ^TMediatekDevice;
   TMediatekDevice = record
@@ -254,7 +259,15 @@ type
 
     EventHandler: TMediatekEventHandler;
     PacketHandler: TMediatekPacketHandler;
+    WakeRequest: TMediatekWakeRequest;
     HandlerContext: Pointer;
+
+    { Runtime power management (mt792x's pm): the chip handed to the
+      firmware while idle; rings and registers are not touched then. }
+    Asleep: Boolean;
+    LastActivity: QWord;
+    Sleeps: LongWord;
+    Wakes: LongWord;
   end;
 
 procedure SayDevice(Device: PMediatekDevice; Text: PChar);
@@ -275,6 +288,7 @@ function TakeOwnership(Device: PMediatekDevice): Boolean;
 function DriverOwn(Device: PMediatekDevice): Boolean;
 { The chip id and revision (mdev->rev). }
 procedure ReadChipRevision(Device: PMediatekDevice);
+{ mt792x_wfsys_reset_default (the register by the chip's generation). }
 function ResetWfsys(Device: PMediatekDevice): Boolean;
 { mt7921_dma_init: the rings allocated (once), the WFDMA disabled,
   reset and enabled, interrupts connected. }
@@ -307,6 +321,22 @@ function QueueDataToken(Device: PMediatekDevice; Token: Integer): Boolean;
 
 { Runs the deferred routine now (a caller waiting without interrupts). }
 procedure ServiceDeviceNow(Device: PMediatekDevice);
+{ Logs how many packets each receive ring has brought (Text first): the
+  event rings before (0) and after (WA, 0x540) the download, data. }
+procedure ReportEventRings(Device: PMediatekDevice; Text: PChar);
+
+{ mt792x_pm_power_save_work: hands the chip to the firmware (LPCR set
+  own) when nothing happened for IdleMilliseconds, no frame is in
+  flight and no command runs. True when it is asleep now. Passive level. }
+function SleepDevice(Device: PMediatekDevice; IdleMilliseconds: LongWord): Boolean;
+{ mt792x_pm_wake_work: takes the chip back (LPCR clear own, the WFDMA
+  set up again if the firmware asks), unmasks and services it. Passive
+  level. }
+function WakeDevice(Device: PMediatekDevice): Boolean;
+{ The LPCR handshakes alone, for suspend and resume (set own, clear
+  own; up to 10 tries of 50 ms). }
+function ReleaseToFirmware(Device: PMediatekDevice): Boolean;
+function TakeBackFromFirmware(Device: PMediatekDevice): Boolean;
 
 implementation
 
@@ -359,6 +389,46 @@ begin
   PLongWord(Device^.Registers + Offset)^ := Value;
 end;
 
+{ A chip register of the MT7925 (MediatekWireless.Connac3Map): the
+  remap window set, the access, the window put back as it was
+  (mt7925_reg_remap_restore). }
+function AccessConnac3(Device: PMediatekDevice; Address: LongWord; Write: Boolean; Value: LongWord): LongWord;
+var
+  Offset, L1Value, Saved: LongWord;
+  Access: TConnac3Access;
+  PreviousLevel: TPriorityLevel;
+  SavedL2: LongWord;
+begin
+  Result := 0;
+  Access := Mt7925BarOffset(Address, Offset, L1Value);
+  if Access = Connac3Direct then
+  begin
+    if Write then
+      WriteBar(Device, Offset, Value)
+    else
+      Result := ReadBar(Device, Offset);
+    Exit;
+  end;
+  PreviousLevel := AcquireSpinLock(Device^.RemapLock);
+  Saved := ReadBar(Device, Mt7925RemapL1);
+  SavedL2 := 0;
+  WriteBar(Device, Mt7925RemapL1, (Saved and $0000FFFF) or L1Value);
+  if Access = Connac3RemapL2 then
+  begin
+    SavedL2 := ReadBar(Device, Mt7925RemapL2);
+    WriteBar(Device, Mt7925RemapL2, Address);
+  end;
+  ReadBar(Device, Mt7925RemapL1);
+  if Write then
+    WriteBar(Device, Offset, Value)
+  else
+    Result := ReadBar(Device, Offset);
+  if Access = Connac3RemapL2 then
+    WriteBar(Device, Mt7925RemapL2, SavedL2);
+  WriteBar(Device, Mt7925RemapL1, Saved);
+  ReleaseSpinLock(Device^.RemapLock, PreviousLevel);
+end;
+
 function ReadChip(Device: PMediatekDevice; Address: LongWord): LongWord;
 var
   Offset: LongWord;
@@ -367,6 +437,8 @@ var
   PreviousLevel: TPriorityLevel;
 begin
   Result := $FFFFFFFF;
+  if not Device^.Model^.Mt7921Map then
+    Exit(AccessConnac3(Device, Address, False, 0));
   if not Mt7921BarOffset(Address, Offset, UsesRemap, Remap) then
     Exit;
   if not UsesRemap then
@@ -385,6 +457,11 @@ var
   Remap: Word;
   PreviousLevel: TPriorityLevel;
 begin
+  if not Device^.Model^.Mt7921Map then
+  begin
+    AccessConnac3(Device, Address, True, Value);
+    Exit;
+  end;
   if not Mt7921BarOffset(Address, Offset, UsesRemap, Remap) then
     Exit;
   if not UsesRemap then
@@ -481,11 +558,17 @@ begin
 end;
 
 function ResetWfsys(Device: PMediatekDevice): Boolean;
+var
+  Register: LongWord;
 begin
-  ClearChipBits(Device, WfsysSoftwareReset, WfsysResetReleased);
+  if Device^.Model^.Mt7921Map then
+    Register := WfsysSoftwareReset
+  else
+    Register := Mt7925WfsysSoftwareReset;
+  ClearChipBits(Device, Register, WfsysResetReleased);
   SleepMilliseconds(50);
-  SetChipBits(Device, WfsysSoftwareReset, WfsysResetReleased);
-  Result := PollChip(Device, WfsysSoftwareReset, WfsysInitDone, WfsysInitDone, 500);
+  SetChipBits(Device, Register, WfsysResetReleased);
+  Result := PollChip(Device, Register, WfsysInitDone, WfsysInitDone, 500);
 end;
 
 { --- WFDMA -------------------------------------------------------------------- }
@@ -638,6 +721,7 @@ begin
   while (Budget > 0) and TakeReceived(Ring, Data, Length, More) do
   begin
     Dec(Budget);
+    Inc(Ring.Packets);
     if More or (Device^.ReassemblyLength > 0) then
     begin
       { mt76_add_fragment: a packet spread over several buffers. }
@@ -667,13 +751,29 @@ procedure ServiceDevice(Context: Pointer);
 var
   Device: PMediatekDevice;
   Status, Software: LongWord;
-  PreviousLevel: TPriorityLevel;
+  PreviousLevel, RingLevel: TPriorityLevel;
 begin
   Device := PMediatekDevice(Context);
   if Device^.Stopped or not Device^.Started then
     Exit;
+  if Device^.Asleep then
+  begin
+    { An interrupt while the firmware owns the chip: leave it masked,
+      wake the chip at passive level (mt792x_poll_rx's pm_ref). }
+    if Assigned(Device^.WakeRequest) then
+      Device^.WakeRequest(Device^.HandlerContext);
+    Exit;
+  end;
   PreviousLevel := AcquireSpinLock(Device^.ServiceLock);
+  if Device^.Asleep then
+  begin
+    { Put to sleep between the check above and the lock. }
+    ReleaseSpinLock(Device^.ServiceLock, PreviousLevel);
+    Exit;
+  end;
   Status := ReadBar(Device, HostInterruptStatus) and Device^.InterruptMask;
+  if Status <> 0 then
+    Device^.LastActivity := UptimeMilliseconds;
   if Status <> 0 then
     WriteBar(Device, HostInterruptStatus, Status);
   if (Status and InterruptMcuCommand) <> 0 then
@@ -684,15 +784,31 @@ begin
   ServiceReceiveRing(Device, Device^.ReceiveEvents);
   ServiceReceiveRing(Device, Device^.ReceiveEventsWa);
   ServiceReceiveRing(Device, Device^.ReceiveData);
-  ReleaseSpinLock(Device^.ServiceLock, PreviousLevel);
-  PreviousLevel := AcquireSpinLock(Device^.TransmitMcu.Lock);
+  { The service lock stays held to the end so the chip is not handed to
+    the firmware (SleepDevice) while its rings are looked at. }
+  RingLevel := AcquireSpinLock(Device^.TransmitMcu.Lock);
   CleanTransmitRing(Device^.TransmitMcu);
-  ReleaseSpinLock(Device^.TransmitMcu.Lock, PreviousLevel);
-  PreviousLevel := AcquireSpinLock(Device^.TransmitData.Lock);
+  ReleaseSpinLock(Device^.TransmitMcu.Lock, RingLevel);
+  RingLevel := AcquireSpinLock(Device^.TransmitData.Lock);
   CleanTransmitRing(Device^.TransmitData);
-  ReleaseSpinLock(Device^.TransmitData.Lock, PreviousLevel);
+  ReleaseSpinLock(Device^.TransmitData.Lock, RingLevel);
   if not Device^.Stopped then
     WriteBar(Device, HostInterruptEnable, Device^.InterruptMask);
+  ReleaseSpinLock(Device^.ServiceLock, PreviousLevel);
+end;
+
+procedure ReportEventRings(Device: PMediatekDevice; Text: PChar);
+begin
+  SayDevice(Device, Text);
+  DebugWrite(': packets on event ring 0 ');
+  DebugWriteDecimal(Device^.ReceiveEvents.Packets);
+  DebugWrite(', event ring WA ');
+  DebugWriteDecimal(Device^.ReceiveEventsWa.Packets);
+  DebugWrite(', data ring ');
+  DebugWriteDecimal(Device^.ReceiveData.Packets);
+  DebugWrite('; interrupt status 0x');
+  DebugWriteHex(ReadBar(Device, HostInterruptStatus), 8);
+  SayEnd;
 end;
 
 procedure ServiceDeviceNow(Device: PMediatekDevice);
@@ -716,7 +832,8 @@ begin
   Device := PMediatekDevice(Context);
   if Device^.Stopped then
     Exit;
-  ServiceDevice(Context);
+  if not Device^.Asleep then
+    ServiceDevice(Context);
   SetTimer(Device^.PollTimer, PollMilliseconds, Device^.PollCall);
 end;
 
@@ -816,6 +933,131 @@ begin
   end;
 end;
 
+const
+  OwnRetries = 10;
+
+{ __mt792xe_mcu_drv_pmctrl and mt792x_wpdma_reinit_cond, the command
+  mutex held. }
+function WakeLocked(Device: PMediatekDevice): Boolean;
+var
+  Attempt: Integer;
+begin
+  Result := not Device^.Asleep;
+  if Result then
+    Exit;
+  for Attempt := 1 to OwnRetries do
+  begin
+    WriteChip(Device, ConnOnLpctl, LpcrHostClearOwn);
+    if PollChip(Device, ConnOnLpctl, LpcrHostOwnSync, 0, 50) then
+    begin
+      Result := True;
+      Break;
+    end;
+  end;
+  if not Result then
+  begin
+    SayDevice(Device, 'driver own failed after runtime power save (LPCR); the chip stays the firmware''s');
+    SayEnd;
+    Exit;
+  end;
+  if (ReadChip(Device, WfdmaDummyRegister) and WfdmaNeedReinit) <> 0 then
+  begin
+    { The firmware lost the WFDMA's state while it owned the chip. }
+    WriteChip(Device, HostInterruptEnable, 0);
+    Device^.Asleep := False;
+    Result := StartDma(Device);
+    if not Result then
+      Exit;
+  end;
+  Device^.Asleep := False;
+  Device^.LastActivity := UptimeMilliseconds;
+  Inc(Device^.Wakes);
+  WriteBar(Device, HostInterruptEnable, Device^.InterruptMask);
+  QueueDeferredCall(Device^.ServiceCall);
+end;
+
+function ReleaseToFirmware(Device: PMediatekDevice): Boolean;
+var
+  Attempt: Integer;
+begin
+  for Attempt := 1 to OwnRetries do
+  begin
+    WriteChip(Device, ConnOnLpctl, LpcrHostSetOwn);
+    if PollChip(Device, ConnOnLpctl, LpcrHostOwnSync, LpcrHostOwnSync, 50) then
+      Exit(True);
+  end;
+  Result := False;
+end;
+
+function TakeBackFromFirmware(Device: PMediatekDevice): Boolean;
+var
+  Attempt: Integer;
+begin
+  Device^.Asleep := False;
+  for Attempt := 1 to OwnRetries do
+  begin
+    WriteChip(Device, ConnOnLpctl, LpcrHostClearOwn);
+    if PollChip(Device, ConnOnLpctl, LpcrHostOwnSync, 0, 50) then
+      Exit(True);
+  end;
+  Result := False;
+end;
+
+function WakeDevice(Device: PMediatekDevice): Boolean;
+begin
+  if not Device^.Asleep then
+    Exit(True);
+  AcquireMutex(Device^.McuMutex);
+  Result := WakeLocked(Device);
+  ReleaseMutex(Device^.McuMutex);
+end;
+
+function SleepDevice(Device: PMediatekDevice; IdleMilliseconds: LongWord): Boolean;
+var
+  PreviousLevel, ServiceLevel: TPriorityLevel;
+  Attempt: Integer;
+  Owned: Boolean;
+begin
+  Result := Device^.Asleep;
+  if Result or not Device^.Started or Device^.Stopped then
+    Exit;
+  if UptimeMilliseconds < Device^.LastActivity + IdleMilliseconds then
+    Exit;
+  AcquireMutex(Device^.McuMutex);
+  { mt76_connac_skip_fw_pmctrl: no frame in flight; then nothing is
+    serviced or queued once Asleep is set. }
+  ServiceLevel := AcquireSpinLock(Device^.ServiceLock);
+  PreviousLevel := AcquireSpinLock(Device^.TokenLock);
+  if (Device^.TokensFree = TokenCount) and (UptimeMilliseconds >= Device^.LastActivity + IdleMilliseconds) then
+    Device^.Asleep := True;
+  ReleaseSpinLock(Device^.TokenLock, PreviousLevel);
+  ReleaseSpinLock(Device^.ServiceLock, ServiceLevel);
+  if Device^.Asleep then
+  begin
+    { mt792xe_mcu_fw_pmctrl. }
+    Owned := False;
+    for Attempt := 1 to OwnRetries do
+    begin
+      WriteChip(Device, ConnOnLpctl, LpcrHostSetOwn);
+      if PollChip(Device, ConnOnLpctl, LpcrHostOwnSync, LpcrHostOwnSync, 50) then
+      begin
+        Owned := True;
+        Break;
+      end;
+    end;
+    if Owned then
+      Inc(Device^.Sleeps)
+    else
+    begin
+      Device^.Asleep := False;
+      SayDevice(Device, 'firmware own failed (runtime power save); staying awake');
+      SayEnd;
+    end;
+  end;
+  Result := Device^.Asleep;
+  ReleaseMutex(Device^.McuMutex);
+end;
+
 function SendMcuCommand(Device: PMediatekDevice; Command: LongWord; Payload: Pointer; Length: Integer;
   Wait: Boolean; out Status: LongInt; Answer: PByte; AnswerCapacity: Integer; out AnswerLength: Integer): Boolean;
 var
@@ -830,6 +1072,13 @@ begin
   if not Device^.Started then
     Exit;
   AcquireMutex(Device^.McuMutex);
+  { mt76_connac_pm_wake before every command. }
+  if Device^.Asleep and not WakeLocked(Device) then
+  begin
+    ReleaseMutex(Device^.McuMutex);
+    Exit;
+  end;
+  Device^.LastActivity := UptimeMilliseconds;
   Sequence := NextMcuSequence(Device^.Sequence);
   if Wait then
   begin
@@ -890,6 +1139,9 @@ begin
     DebugWriteDecimal(Sequence);
     DebugWrite(')');
     SayEnd;
+    { Where answers have been arriving (the event ring routing). }
+    if Device^.McuTimeouts <= 3 then
+      ReportEventRings(Device, 'after the timeout');
   end;
 end;
 
@@ -937,6 +1189,14 @@ var
 begin
   Result := -1;
   PreviousLevel := AcquireSpinLock(Device^.TokenLock);
+  if Device^.Asleep then
+  begin
+    ReleaseSpinLock(Device^.TokenLock, PreviousLevel);
+    if Assigned(Device^.WakeRequest) then
+      Device^.WakeRequest(Device^.HandlerContext);
+    Exit;
+  end;
+  Device^.LastActivity := UptimeMilliseconds;
   for Index := 0 to TokenCount - 1 do
     if not Device^.TokenBusy[Index] then
     begin

@@ -121,6 +121,8 @@ type
     Mode: LongWord;
     Skip: Boolean;
     Override: Boolean;
+    { The RAM code's region type (FW_TYPE_*: 2 the CLC tables). }
+    RegionType: Byte;
   end;
 
   TMediatekFirmware = record
@@ -348,6 +350,7 @@ begin
     Firmware.Regions[Index].Offset := Offset;
     Firmware.Regions[Index].Skip := (Feature and FeatureNotDownloaded) <> 0;
     Firmware.Regions[Index].Override := (Feature and FeatureOverrideAddress) <> 0;
+    Firmware.Regions[Index].RegionType := Data[Region + 25];
     { mt76_connac_mcu_gen_dl_mode (the WM image). }
     Firmware.Regions[Index].Mode := DownloadModeNeedResponse or LongWord((Feature and FeatureKeyIndexMask));
     if (Feature and FeatureEncrypt) <> 0 then

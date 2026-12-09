@@ -235,6 +235,8 @@ type
     MulticastQueue: TTransmitQueue;
     AccessPointStations: array[0..MaximumAccessPointStations - 1] of TAccessPointStation;
     AuxiliaryAdded: Boolean;
+    { The P2P device MAC (FW_MAC_TYPE_P2P_DEVICE) for discovery. }
+    P2pDeviceAdded: Boolean;
     AuxiliaryQueue: TTransmitQueue;
     RemainOnChannelActive: Boolean;
     RemainOnChannelActivity: LongWord;
@@ -602,6 +604,11 @@ begin
   Device^.ManagementQueue.Active := False;
   Device^.ScanRunning := False;
   Device^.ManagementProtection := False;
+  { A fresh firmware has none of the AP/P2P stations or MACs. }
+  Device^.AuxiliaryAdded := False;
+  Device^.AuxiliaryQueue.Active := False;
+  Device^.P2pDeviceAdded := False;
+  Device^.RemainOnChannelActive := False;
   Device^.Running := True;
   Device^.Failed := False;
   StartIntelWorker(Device);
@@ -622,6 +629,10 @@ begin
   Device^.LinkAdded := False;
   Device^.StationAdded := False;
   Device^.ScanRunning := False;
+  Device^.AuxiliaryAdded := False;
+  Device^.AuxiliaryQueue.Active := False;
+  Device^.P2pDeviceAdded := False;
+  Device^.RemainOnChannelActive := False;
 end;
 
 { --- Scans --------------------------------------------------------------------- }

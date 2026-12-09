@@ -52,6 +52,12 @@ uses
   WirelessTest.RealtekCommands,
   WirelessTest.Mediatek,
   WirelessTest.MediatekCommands,
+  WirelessTest.MediatekHighEfficiency,
+  WirelessTest.MediatekPower,
+  WirelessTest.MediatekBlockAck,
+  WirelessTest.MediatekSuspend,
+  WirelessTest.MediatekAccessPoint,
+  WirelessTest.MediatekConnac3,
   Crypto.Pbkdf2,
   Crypto.Digests,
   Crypto.AesKeyWrap,
@@ -352,5 +358,11 @@ begin
   TestRealtekCommands;
   TestMediatek(FirmwareFolder);
   TestMediatekCommands(FirmwareFolder);
+  TestMediatekHighEfficiency;
+  TestMediatekPower(FirmwareFolder);
+  TestMediatekBlockAck;
+  TestMediatekSuspend;
+  TestMediatekAccessPoint;
+  TestMediatekConnac3;
   FinishChecks('WIRELESS TEST');
 end.

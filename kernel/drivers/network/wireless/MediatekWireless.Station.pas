@@ -88,6 +88,8 @@ interface
 uses
   Wireless.Adapters,
   MediatekWireless.Messages,
+  MediatekWireless.Commands,
+  MediatekWireless.MacDescriptors,
   MediatekWireless.Adapter;
 
 function MediatekStartScan(Context: Pointer; const Request: TWirelessScanRequest): Boolean;
@@ -104,6 +106,18 @@ function MediatekSetRadio(Context: Pointer; Enabled: Boolean): Boolean;
 procedure MediatekSetPowerSave(Context: Pointer; Enabled: Boolean);
 procedure MediatekGetLinkInfo(Context: Pointer; out Info: TWirelessLinkInfo);
 
+{ Sends a management frame the driver built (protected when it is a
+  robust one and management frame protection is on); any level. }
+function SendMediatekManagement(Adapter: PMediatekAdapter; Frame: PByte; Length: Integer): Boolean;
+{ A frame with its descriptor's fields given (the access point's
+  routing); dispatch level or below. }
+function TransmitDescribedFrame(Adapter: PMediatekAdapter; Frame: PByte; Length: Integer;
+  const Description: TTransmitDescription): Boolean;
+{ Remain-on-channel of the ROC kind (P2P), and its end. }
+function RequestRemainOnChannel(Adapter: PMediatekAdapter; const Channel: TMediatekChannel;
+  Milliseconds: LongWord): Boolean;
+procedure ReleaseRemainOnChannel(Adapter: PMediatekAdapter);
+
 { The device's handlers (dispatch level). }
 procedure HandleMediatekEvent(Context: Pointer; const Event: TMcuEvent);
 procedure HandleMediatekPacket(Context: Pointer; PacketType: Byte; Data: PByte; Length: Integer);
@@ -117,10 +131,11 @@ uses
   IntelWireless.Bytes,
   Wireless.Definitions,
   Wireless.Devices,
-  MediatekWireless.Commands,
-  MediatekWireless.MacDescriptors,
+  MediatekWireless.HighEfficiency,
   MediatekWireless.Device,
   MediatekWireless.BringUp,
+  MediatekWireless.Country,
+  MediatekWireless.BlockAck,
   Debug.Output;
 
 const
@@ -162,6 +177,7 @@ begin
   Result := False;
   if not Adapter^.Running or Adapter^.ScanRunning then
     Exit;
+  ApplyCountry(Adapter, False);
   Count := 0;
   Has24 := False;
   Active := False;
@@ -273,8 +289,29 @@ begin
   if not Result then
     Exit;
   Adapter^.RocActive := True;
+  Adapter^.RocRequested := UptimeMilliseconds;
+  Adapter^.RocKind := RequestType;
   WaitForEventWithOptions(Adapter^.RocDone, RocWaitMilliseconds, False);
   Result := Adapter^.RocGranted;
+  if Result then
+  begin
+    { Diagnostics for the join's timing (SAE needs the channel through
+      commit and confirm). }
+    SayDevice(@Adapter^.Device, 'remain-on-channel (');
+    if RequestType = RocRequestJoin then
+      DebugWrite('join')
+    else
+      DebugWrite('listen');
+    DebugWrite(') granted after ');
+    DebugWriteDecimal(UptimeMilliseconds - Adapter^.RocRequested);
+    DebugWrite(' ms, until ');
+    if Adapter^.RocUntil > UptimeMilliseconds then
+      DebugWriteDecimal(Adapter^.RocUntil - UptimeMilliseconds)
+    else
+      DebugWriteDecimal(0);
+    DebugWrite(' ms from now');
+    SayEnd;
+  end;
   if not Result then
   begin
     Report(Adapter, 'remain-on-channel was not granted in time');
@@ -294,6 +331,19 @@ begin
   Clear(Adapter);
   Send(Adapter, McuUniCommand(McuUniRoc), BuildAbortRoc(@Adapter^.CommandBuffer[0], BssIndex, Adapter^.RocToken),
     False);
+end;
+
+function RequestRemainOnChannel(Adapter: PMediatekAdapter; const Channel: TMediatekChannel;
+  Milliseconds: LongWord): Boolean;
+begin
+  AbortRoc(Adapter);
+  Adapter^.Channel := Channel;
+  Result := AcquireRoc(Adapter, Channel, Milliseconds, RocRequestRemainOnChannel);
+end;
+
+procedure ReleaseRemainOnChannel(Adapter: PMediatekAdapter);
+begin
+  AbortRoc(Adapter);
 end;
 
 { --- Station records ------------------------------------------------------------- }
@@ -328,7 +378,7 @@ begin
     Result := (Rates and $FF) shl 6;
 end;
 
-function PhyTypeOf(Adapter: PMediatekAdapter; Ht, Vht: Boolean): Byte;
+function PhyTypeOf(Adapter: PMediatekAdapter; Ht, Vht: Boolean; He: Boolean = False): Byte;
 begin
   if Adapter^.Channel.Band = 1 then
     Result := PhyTypeHrDsss or PhyTypeErp
@@ -338,6 +388,8 @@ begin
     Result := Result or PhyTypeHt;
   if Vht and (Adapter^.Channel.Band <> 1) then
     Result := Result or PhyTypeVht;
+  if He then
+    Result := Result or PhyTypeHe;
 end;
 
 procedure PrepareStation(Adapter: PMediatekAdapter; out Station: TStationRecordParameters; Enable: Boolean;
@@ -350,7 +402,11 @@ begin
   Station.Enable := Enable;
   Station.Newly := State <> StationStateAssociated;
   Station.HasPeer := True;
-  Station.ConnectionType := ConnectionInfraAccessPoint;
+  { The peer is the access point, or a P2P group owner. }
+  if Adapter^.Mode = WirelessModePeerToPeerClient then
+    Station.ConnectionType := ConnectionP2pGroupOwner
+  else
+    Station.ConnectionType := ConnectionInfraAccessPoint;
   Station.State := State;
   Move(Adapter^.Bssid[0], Station.Address[0], 6);
   Station.BasicRates := Adapter^.BasicRates and $FFFF;
@@ -385,15 +441,20 @@ begin
 end;
 
 function SendBss(Adapter: PMediatekAdapter; Enable: Boolean; BeaconInterval: Word; DtimPeriod: Byte;
-  Qos: Boolean): Boolean;
+  Qos: Boolean; He: Boolean = False; ColorEnabled: Boolean = False; Color: Byte = 0): Boolean;
 var
   Bss: TBssParameters;
+  OwnHe: Boolean;
 begin
+  OwnHe := Adapter^.OwnHe.Present;
   FillChar(Bss, SizeOf(Bss), 0);
   Bss.BssIndex := BssIndex;
   Bss.OwnMacIndex := OwnMacIndex;
   Bss.Active := True;
-  Bss.ConnectionType := ConnectionInfraStation;
+  if Adapter^.Mode = WirelessModePeerToPeerClient then
+    Bss.ConnectionType := ConnectionP2pClient
+  else
+    Bss.ConnectionType := ConnectionInfraStation;
   Bss.ConnectionState := Ord(not Enable);
   Move(Adapter^.Bssid[0], Bss.Bssid[0], 6);
   Bss.BroadcastWlanIndex := BssWlanIndex;
@@ -407,6 +468,8 @@ begin
         Bss.PhyMode := PhyModeB or PhyModeG;
         if not Adapter^.NoHt then
           Bss.PhyMode := Bss.PhyMode or PhyModeGn;
+        if OwnHe then
+          Bss.PhyMode := Bss.PhyMode or PhyModeAx24;
       end;
     3:
       begin
@@ -419,10 +482,19 @@ begin
       Bss.PhyMode := Bss.PhyMode or PhyModeAn;
     if not Adapter^.NoVht then
       Bss.PhyMode := Bss.PhyMode or PhyModeAc;
+    if OwnHe then
+      Bss.PhyMode := Bss.PhyMode or PhyModeAx5;
   end;
-  Bss.NonHtBasicPhy := PhyTypeOf(Adapter, not Adapter^.NoHt, not Adapter^.NoVht);
+  Bss.NonHtBasicPhy := PhyTypeOf(Adapter, not Adapter^.NoHt, not Adapter^.NoVht, OwnHe);
   Clear(Adapter);
   Result := Send(Adapter, McuUniCommand(McuUniBssInfo), BuildBssBasic(@Adapter^.CommandBuffer[0], Bss, True), True);
+  if Result and He and OwnHe then
+  begin
+    { The access point does HE: its HE basic record and BSS colour. }
+    Clear(Adapter);
+    Result := Send(Adapter, McuUniCommand(McuUniBssInfo), BuildBssHe(@Adapter^.CommandBuffer[0], BssIndex, Enable,
+      ColorEnabled, Color, Adapter^.OwnHe), True);
+  end;
   if Result and Enable then
   begin
     Clear(Adapter);
@@ -463,6 +535,7 @@ begin
     Exit;
   if Adapter^.Joined then
     MediatekLeave(Context);
+  ApplyCountry(Adapter, False);
   Adapter^.Bssid := Join.Bssid;
   Adapter^.Channel := MediatekChannelOf(Join.Frequency, 20, 0);
   Adapter^.BasicRates := Join.BasicRates;
@@ -499,6 +572,7 @@ begin
   if not Adapter^.Joined then
     Exit;
   AbortRoc(Adapter);
+  EndMediatekBlockAckSessions(Adapter);
   if Adapter^.Associated then
   begin
     { mt7921_mcu_set_beacon_filter(false): SET_BSS_ABORT, other BSS's
@@ -528,15 +602,28 @@ var
   BodyLength, Index: Integer;
   Width: LongWord;
   OwnHt: Word;
+  PeerHe: THeCapabilities;
+  UseHe, ColorEnabled: Boolean;
+  Color: Byte;
 begin
   Adapter := PMediatekAdapter(Context);
   Result := False;
   if not Adapter^.Joined then
     Exit;
+  { HE when the layer chose it and the access point's element reads. }
+  UseHe := Association.UseHe and Adapter^.OwnHe.Present and FindExtensionElement(Association.BssElements,
+    Association.BssElementsLength, ExtensionHeCapabilities, Body, BodyLength) and
+    ParseHeCapabilities(Body, BodyLength, PeerHe);
+  ColorEnabled := False;
+  Color := 0;
+  if UseHe and FindExtensionElement(Association.BssElements, Association.BssElementsLength, ExtensionHeOperation,
+    Body, BodyLength) then
+    ColorEnabled := ParseHeOperationColor(Body, BodyLength, Color);
   Width := Association.ChannelWidth;
-  if (Width > 40) and (Adapter^.NoVht or not Association.UseVht) then
+  if (Width > 40) and (Adapter^.NoVht or not Association.UseVht) and not (UseHe and
+    (FrequencyBand(Association.Frequency) = Band6Gigahertz)) then
     Width := 40;
-  if (Width > 20) and (Adapter^.NoHt or not Association.UseHt) then
+  if (Width > 20) and (Adapter^.NoHt or not Association.UseHt) and not UseHe then
     Width := 20;
   if (Width = 160) and (Adapter^.Device.Model^.Chip <> 2) then
     Width := 80;
@@ -545,7 +632,8 @@ begin
   if Width > 20 then
     SwitchChannel(Adapter, Adapter^.Channel);
   { mt7921_mac_sta_event(ASSOC): the BSS, then the access point's entry. }
-  if not SendBss(Adapter, True, Association.BeaconInterval, Association.DtimPeriod, Association.UseQos) then
+  if not SendBss(Adapter, True, Association.BeaconInterval, Association.DtimPeriod, Association.UseQos, UseHe,
+    ColorEnabled, Color) then
   begin
     Report(Adapter, 'the BSS record was refused');
     Exit;
@@ -578,7 +666,18 @@ begin
     if (Station.VhtRxMcsMap and $000C) <> $000C then
       Station.ReceiveStreams := 2;
   end;
-  Station.PhyType := PhyTypeOf(Adapter, Station.UseHt, Station.UseVht);
+  if UseHe then
+  begin
+    Station.UseHe := True;
+    IntersectHeCapabilities(PeerHe, Adapter^.OwnHe, Station.He);
+    if (Station.He.ReceiveMcs80 and $000C) <> $000C then
+      Station.ReceiveStreams := 2;
+    Station.SixGigahertz := Adapter^.Channel.Band = 3;
+    if Station.SixGigahertz and FindExtensionElement(Association.BssElements, Association.BssElementsLength,
+      ExtensionHe6GhzCapabilities, Body, BodyLength) and (BodyLength >= 2) then
+      Station.He6GhzCapability := GetWord(Body, 0);
+  end;
+  Station.PhyType := PhyTypeOf(Adapter, Station.UseHt, Station.UseVht, Station.UseHe);
   Station.ChannelWidth := Adapter^.Channel.Width;
   if not SendStation(Adapter, Station) then
   begin
@@ -605,7 +704,9 @@ begin
   DebugWriteDecimal(Adapter^.Channel.Channel);
   DebugWrite(', width ');
   DebugWriteDecimal(Width);
-  if Station.UseVht then
+  if Station.UseHe then
+    DebugWrite(' MHz, HE')
+  else if Station.UseVht then
     DebugWrite(' MHz, VHT')
   else if Station.UseHt then
     DebugWrite(' MHz, HT')
@@ -633,12 +734,12 @@ begin
   end;
 end;
 
-function TransmitFrame(Adapter: PMediatekAdapter; Frame: PByte; Length: Integer; Protect: Boolean): Boolean;
+function TransmitDescribedFrame(Adapter: PMediatekAdapter; Frame: PByte; Length: Integer;
+  const Description: TTransmitDescription): Boolean;
 var
   Device: PMediatekDevice;
   Token: Integer;
   Buffer: PByte;
-  Description: TTransmitDescription;
 begin
   Result := False;
   Device := @Adapter^.Device;
@@ -652,16 +753,6 @@ begin
   end;
   Buffer := Device^.Tokens[Token].Address;
   Move(Frame^, Buffer[TokenHeaderBytes], Length);
-  FillChar(Description, SizeOf(Description), 0);
-  if Adapter^.Joined then
-    Description.WlanIndex := AccessPointWlanIndex
-  else
-    Description.WlanIndex := GlobalWlanIndex;
-  Description.OwnMacIndex := OwnMacIndex;
-  Description.Protect := Protect;
-  Description.BasicRateIndex := Adapter^.BasicRateIndex;
-  Description.FiveGigahertz := Adapter^.Joined and (Adapter^.Channel.Band <> 1);
-  Description.AntennaMask := Adapter^.AntennaMask;
   WriteTransmitDescriptor(Buffer, Buffer + TokenHeaderBytes, Length, Description, Token,
     Device^.Tokens[Token].DeviceAddress + TokenHeaderBytes);
   Result := QueueDataToken(Device, Token);
@@ -670,6 +761,23 @@ begin
     FreeToken(Device, Token);
     Adapter^.TokensExhausted := True;
   end;
+end;
+
+function TransmitFrame(Adapter: PMediatekAdapter; Frame: PByte; Length: Integer; Protect: Boolean): Boolean;
+var
+  Description: TTransmitDescription;
+begin
+  FillChar(Description, SizeOf(Description), 0);
+  if Adapter^.Joined then
+    Description.WlanIndex := AccessPointWlanIndex
+  else
+    Description.WlanIndex := GlobalWlanIndex;
+  Description.OwnMacIndex := OwnMacIndex;
+  Description.Protect := Protect;
+  Description.BasicRateIndex := Adapter^.BasicRateIndex;
+  Description.FiveGigahertz := (Adapter^.Joined or Adapter^.RocActive) and (Adapter^.Channel.Band <> 1);
+  Description.AntennaMask := Adapter^.AntennaMask;
+  Result := TransmitDescribedFrame(Adapter, Frame, Length, Description);
 end;
 
 function MediatekTransmitManagement(Context: Pointer; Frame: PByte; Length: Integer): Boolean;
@@ -684,7 +792,39 @@ begin
   { mt7921_mgd_prepare_tx: stay on the channel for authentication and
     association (and their SAE exchanges). }
   if Adapter^.Joined and not Adapter^.Associated and (Frame[0] in [$00, $20, $B0]) then
+  begin
     AcquireRoc(Adapter, Adapter^.Channel, RocJoinMilliseconds, RocRequestJoin);
+    { SAE (authentication algorithm 3): how much of the join's channel
+      time is left for this commit or confirm. }
+    if (Frame[0] = $B0) and (Length >= 30) and (GetWord(Frame, 24) = 3) then
+    begin
+      SayDevice(@Adapter^.Device, 'SAE ');
+      if GetWord(Frame, 26) = 1 then
+        DebugWrite('commit')
+      else
+        DebugWrite('confirm');
+      DebugWrite(' sent; remain-on-channel ');
+      if Adapter^.RocGranted and (Adapter^.RocUntil > UptimeMilliseconds) then
+      begin
+        DebugWriteDecimal(Adapter^.RocUntil - UptimeMilliseconds);
+        DebugWrite(' ms left');
+      end
+      else
+        DebugWrite('not held (the frame may go out off channel)');
+      SayEnd;
+    end;
+  end;
+  Protect := Adapter^.ManagementProtection and Adapter^.PairwiseKey and ((Frame[4] and 1) = 0) and
+    IsRobustManagement(Frame, Length);
+  if Protect then
+    Frame[1] := Frame[1] or $40;
+  Result := TransmitFrame(Adapter, Frame, Length, Protect);
+end;
+
+function SendMediatekManagement(Adapter: PMediatekAdapter; Frame: PByte; Length: Integer): Boolean;
+var
+  Protect: Boolean;
+begin
   Protect := Adapter^.ManagementProtection and Adapter^.PairwiseKey and ((Frame[4] and 1) = 0) and
     IsRobustManagement(Frame, Length);
   if Protect then
@@ -872,6 +1012,12 @@ begin
   Result := True;
 end;
 
+procedure Deliver(Adapter: PMediatekAdapter; Frame: PByte; Length: Integer; const Info: TWirelessReceiveInfo);
+begin
+  if not ReorderMediatekReceived(Adapter, Frame, Length, Info) then
+    WirelessFrameReceived(Adapter^.Wireless, Frame, Length, Info);
+end;
+
 procedure ReceiveFrame(Adapter: PMediatekAdapter; Data: PByte; Length: Integer);
 var
   Frame: TReceivedFrame;
@@ -894,6 +1040,10 @@ begin
   if Frame.HasSignal and Adapter^.Associated and (Frame.Length >= 16) and
     SameAddress(@Body[10], @Adapter^.Bssid[0]) then
     Adapter^.LastSignal := Frame.SignalDbm;
+  { Block-ack requests and DELBAs are the driver's (mac80211's for mt76). }
+  if (Body[0] = $D0) and not Frame.DecryptFailed and (((Body[1] and $40) = 0) or Frame.Decrypted) and
+    InterceptMediatekBlockAck(Adapter, Body, Frame.Length) then
+    Exit;
   if Frame.Decrypted then
   begin
     Info.Flags := Info.Flags or ReceiveDecrypted;
@@ -914,11 +1064,11 @@ begin
       Target[HeaderLength + 7] := Frame.PacketNumber[5];
       Move(Body[HeaderLength], Target[HeaderLength + 8], Frame.Length - HeaderLength);
       Info.Flags := Info.Flags or ReceiveSecurityHeaderPresent;
-      WirelessFrameReceived(Adapter^.Wireless, Target, Frame.Length + 8, Info);
+      Deliver(Adapter, Target, Frame.Length + 8, Info);
       Exit;
     end;
   end;
-  WirelessFrameReceived(Adapter^.Wireless, Body, Frame.Length, Info);
+  Deliver(Adapter, Body, Frame.Length, Info);
 end;
 
 procedure HandleMediatekPacket(Context: Pointer; PacketType: Byte; Data: PByte; Length: Integer);

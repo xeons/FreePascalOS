@@ -127,6 +127,12 @@ procedure NoteRemainOnChannel(Device: PIntelDevice; Payload: PByte; Length: Inte
 { A transmit status for one of the AP's or the auxiliary station's
   queues: the slots up to Ssn are free again. }
 procedure ReclaimAccessPointQueue(Device: PIntelDevice; QueueId: Word; Ssn: Word);
+{ Diagnostics for the fixed legacy rate (rate_n_flags with
+  IWL_TX_FLAGS_CMD_RATE) of the broadcast and auxiliary queues: the
+  first status of each and its failures are logged with the rate the
+  firmware reports (Status: the TX response's status word, InitialRate:
+  its initial_rate). }
+procedure NoteFixedRateStatus(Device: PIntelDevice; QueueId: Word; Status: Word; InitialRate: LongWord);
 
 implementation
 
@@ -142,6 +148,8 @@ const
   BroadcastStationId = 1;
   MulticastStationId = 2;
   AuxiliaryStationId = 3;
+  { The P2P device's MAC beside the station's or AP's (OurMacId 0). }
+  P2pDeviceMacId = 1;
   FirstClientStationId = 4;
   ManagementTid = 8;
   AccessPointQueueSize = 64;
@@ -433,6 +441,33 @@ begin
   end;
 end;
 
+{ --- The P2P device ----------------------------------------------------------------- }
+
+{ iwl_mld_fill_mac_cmd_p2p_dev: all management frames passed (device
+  and service discovery), extended discoverability while a GO runs. }
+procedure AddP2pDevice(Device: PIntelDevice);
+begin
+  if Device^.P2pDeviceAdded then
+    Exit;
+  Device^.P2pDeviceAdded := Send(Device, GroupMacConfiguration, CommandMacConfig, EncodeMacConfigTyped(@Buffer[0],
+    P2pDeviceMacId, ActionAdd, MacTypeP2pDevice, Device^.Address, MacFilterControlAndManagement, False, False,
+    False, 0, Device^.AccessPointRunning));
+  if Device^.P2pDeviceAdded then
+    Say(Device, 'P2P device MAC added')
+  else
+    Say(Device, 'the P2P device MAC was refused; discovery goes over the auxiliary station alone');
+  SayEnd;
+end;
+
+procedure RemoveP2pDevice(Device: PIntelDevice);
+begin
+  if not Device^.P2pDeviceAdded then
+    Exit;
+  Send(Device, GroupMacConfiguration, CommandMacConfig, EncodeMacConfigTyped(@Buffer[0], P2pDeviceMacId,
+    ActionRemove, MacTypeP2pDevice, Device^.Address, 0, False, False, False, 0, False));
+  Device^.P2pDeviceAdded := False;
+end;
+
 { --- Modes ------------------------------------------------------------------------ }
 
 function IntelSetMode(Context: Pointer; Mode: LongWord): Boolean;
@@ -451,6 +486,8 @@ begin
     IntelStopAccessPoint(Context);
   if Device^.StationAdded or Device^.MacAdded then
     IntelLeave(Context);
+  if Mode = WirelessModeStation then
+    RemoveP2pDevice(Device);
   Device^.Mode := Mode;
   if Mode = WirelessModePeerToPeerClient then
     Device^.StationMacType := MacTypeP2pClient
@@ -774,7 +811,13 @@ begin
   if Device^.Mode = WirelessModeStation then
     Activity := RocActivityHotspot
   else
+  begin
+    { P2P: discovery on the P2P device's MAC (iwl_mld_start_roc for a
+      P2P_DEVICE interface: ROC_ACTIVITY_P2P_DISC over the auxiliary
+      station). }
     Activity := RocActivityP2pDiscovery;
+    AddP2pDevice(Device);
+  end;
   Device^.AccessPointBand := FrequencyBand(Frequency);
   Result := Send(Device, GroupMacConfiguration, CommandRemainOnChannel, EncodeRemainOnChannel(@Buffer[0], Version,
     ActionAdd, Activity, AuxiliaryStationId, FrequencyToChannel(Frequency), PhyBand(Frequency), Device^.Address,
@@ -815,6 +858,52 @@ begin
   for Index := 0 to MaximumAccessPointStations - 1 do
     if Device^.AccessPointStations[Index].Used then
       Reclaim(@Device^.AccessPointStations[Index].Queue);
+end;
+
+var
+  FixedRateReports: array[0..1] of Integer;
+
+procedure NoteFixedRateStatus(Device: PIntelDevice; QueueId: Word; Status: Word; InitialRate: LongWord);
+const
+  TransmitSuccess = $01;
+  TransmitDirectDone = $02;
+  MaximumReports = 8;
+var
+  Kind: Integer;
+  Fine: Boolean;
+begin
+  if Device^.BroadcastQueue.Active and (Device^.BroadcastQueue.Id = QueueId) then
+    Kind := 0
+  else if Device^.AuxiliaryQueue.Active and (Device^.AuxiliaryQueue.Id = QueueId) then
+    Kind := 1
+  else
+    Exit;
+  Fine := (Status and $FF) in [TransmitSuccess, TransmitDirectDone];
+  if (FixedRateReports[Kind] >= MaximumReports) or (Fine and (FixedRateReports[Kind] > 0)) then
+    Exit;
+  Inc(FixedRateReports[Kind]);
+  if Kind = 0 then
+    Say(Device, 'broadcast queue: ')
+  else
+    Say(Device, 'auxiliary queue: ');
+  if Fine then
+    DebugWrite('first frame at the fixed legacy rate sent')
+  else
+  begin
+    DebugWrite('a frame at the fixed legacy rate failed, status 0x');
+    DebugWriteHex(Status, 4);
+  end;
+  DebugWrite(' (rate_n_flags asked 0x');
+  if Device^.AccessPointBand <> Band24Gigahertz then
+    DebugWriteHex((LongWord(1) shl 14) or (LongWord(1) shl 8), 8)
+  else
+    DebugWriteHex(LongWord(1) shl 14, 8);
+  DebugWrite(', the firmware''s initial rate 0x');
+  DebugWriteHex(InitialRate, 8);
+  DebugWrite(', TX_CMD version ');
+  DebugWriteDecimal(CommandVersion(Device^.Image^, 0, $1C, 0));
+  DebugWrite(')');
+  SayEnd;
 end;
 
 function IntelSetChannel(Context: Pointer; Frequency: LongWord; ChannelWidth: LongWord): Boolean;

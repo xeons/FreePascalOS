@@ -47,7 +47,9 @@ CONSTANTS = [('mt76_connac.h', 'MT76_CONNAC_SCAN_IE_LEN'),
              ('mt76_connac_mcu.h', 'MT76_CONNAC_SCAN_DONE_EVENT_MAX_CHANNEL_NUM'),
              ('mt76_connac_mcu.h', 'HT_MCS_MASK_NUM'),
              ('mt76_connac.h', 'MT_HW_TXP_MAX_MSDU_NUM'),
-             ('mt76_connac.h', 'MT_HW_TXP_MAX_BUF_NUM')]
+             ('mt76_connac.h', 'MT_HW_TXP_MAX_BUF_NUM'),
+             ('mt76_connac_mcu.h', 'MT_SKU_POWER_LIMIT'),
+             ('mt7921/mt7921.h', 'MT7921_EEPROM_BLOCK_SIZE')]
 
 # Named structures: (file, struct, fields). Dependencies first.
 NAMED = '''
@@ -62,6 +64,13 @@ mt76_connac_mcu.h sta_rec_vht: vht_cap vht_rx_mcs_map vht_tx_mcs_map rts_bw_sig
 mt76_connac_mcu.h sta_rec_phy: basic_rate phy_type ampdu rts_policy rcpi
 mt76_connac_mcu.h sta_rec_ra_info: legacy rx_mcs_bitmask
 mt76_connac_mcu.h sta_rec_state: flags state vht_opmode action
+mt76_connac_mcu.h sta_rec_he: he_cap t_frame_dur max_ampdu_exp bw_set device_class dcm_tx_mode dcm_tx_max_nss dcm_rx_mode dcm_rx_max_nss dcm_max_ru punc_pream_rx pkt_ext max_nss_mcs max_nss_mcs[1] max_nss_mcs[2]
+mt76_connac_mcu.h sta_rec_he_v2: he_mac_cap he_phy_cap pkt_ext max_nss_mcs max_nss_mcs[1] max_nss_mcs[2]
+mt76_connac_mcu.h sta_rec_he_6g_capa: capa
+mt76_connac_mcu.h bss_info_uni_bss_color: enable bss_color
+mt76_connac_mcu.h bss_info_uni_he: he_rts_thres he_pe_duration su_disable max_nss_mcs max_nss_mcs[1] max_nss_mcs[2]
+mt76_connac_mcu.h sta_rec_ba: tid ba_type amsdu ba_en ssn winsize
+mt76_connac_mcu.h wtbl_ba: tid ba_type sn ba_en ba_winsize peer_addr rst_ba_tid rst_ba_sel rst_ba_sb
 mt76_connac_mcu.h wtbl_generic: peer_addr muar_idx skip_tx cf_ack qos mesh adm partial_aid baf_en aad_om
 mt76_connac_mcu.h wtbl_rx: rcid rca1 rca2 rv
 mt76_connac_mcu.h wtbl_hdr_trans: to_ds from_ds no_rx_trans
@@ -80,6 +89,17 @@ mt76_connac_mcu.h mt76_connac_config: id type resp_type data_size data
 mt76_connac.h mt76_connac_txp_ptr: buf0 len0 len1 buf1
 mt76_connac.h mt76_connac_hw_txp: msdu_id ptr ptr[0].buf0 ptr[0].len0
 mt76_connac.h mt76_connac_tx_free: rx_byte_cnt ctrl txd
+mt76_connac_mcu.h mt76_connac2_fw_trailer: chip_id eco_code n_region fw_ver build_date crc
+mt76_connac_mcu.h mt76_connac2_fw_region: addr len feature_set type
+mt76_connac_mcu.h mt76_connac_sku_tlv: channel pwr_limit
+mt76_connac_mcu.h mt76_connac_tx_power_limit_tlv: ver len n_chan band last_msg alpha2 pad2
+mt7921/mt7921.h mt7921_clc_rule: alpha2 type len data
+mt7921/mt7921.h mt7921_clc: len idx ver nr_country type data
+mt7921/mcu.h mt7921_clc_info_tlv: tag len chan_conf
+mt7921/mcu.h mt7921_mcu_eeprom_info: addr valid data
+mt76_connac_mcu.h mt76_connac_suspend_tlv: enable mdtim wow_suspend
+mt76_connac_mcu.h mt76_connac_wow_ctrl_tlv: cmd trigger wakeup_hif
+mt76_connac_mcu.h mt76_connac_wow_gpio_param_tlv: gpio_pin trigger_lvl gpio_interval
 mt7921/mt7921.h mt7921_roc_grant_tlv: tag bss_idx tokenid status reqtype max_interval
 '''
 
@@ -95,10 +115,16 @@ mt76_connac_mcu.c mt76_connac_mcu_set_rts_thresh req: prot_idx band len_thresh p
 mt76_connac_mcu.c mt76_connac_mcu_uni_add_dev dev_req: hdr.omac_idx hdr.band_idx tlv.tag tlv.len tlv.active tlv.link_idx tlv.omac_addr
 mt76_connac_mcu.c mt76_connac_mcu_uni_add_dev basic_req: hdr.bss_idx basic
 mt76_connac_mcu.c mt76_connac_mcu_uni_add_bss basic_req: hdr.bss_idx basic qos
+mt76_connac_mcu.c mt76_connac_mcu_uni_add_bss he_req: hdr.bss_idx he he.he_pe_duration bss_color bss_color.enable bss_color.bss_color
 mt76_connac_mcu.c mt76_connac_mcu_uni_set_chctx rlm_req: rlm rlm.control_channel rlm.center_chan rlm.bw rlm.tx_streams rlm.rx_streams rlm.short_st rlm.ht_op_info rlm.sco rlm.band
 mt76_connac_mcu.c mt76_connac_mcu_cancel_hw_scan req: seq_num
 mt76_connac_mcu.c mt76_connac_mcu_restart req: power_mode
 mt7921/mcu.c mt7921_mcu_set_chan_info req: control_ch center_ch bw tx_streams_num rx_streams switch_reason band_idx center_ch2 cac_case channel_band outband_freq txpower_drop
+mt7921/mcu.c __mt7921_mcu_set_clc req: ver len idx env acpi_conf cap alpha2 type env_6g mtcl_conf
+mt76_connac_mcu.c mt76_connac_mcu_set_suspend_mode req: hdr.bss_idx suspend_tlv suspend_tlv.enable suspend_tlv.mdtim suspend_tlv.wow_suspend
+mt76_connac_mcu.c mt76_connac_mcu_set_wow_ctrl req: hdr.bss_idx wow_ctrl_tlv wow_ctrl_tlv.cmd wow_ctrl_tlv.trigger wow_ctrl_tlv.wakeup_hif gpio_tlv gpio_tlv.gpio_pin
+mt76_connac_mcu.c mt76_connac_mcu_set_hif_suspend req: hdr.hif_type hif_suspend hif_suspend.suspend
+mt7921/mcu.c mt7921_mcu_uni_add_beacon_offload req: hdr.bss_idx beacon_tlv beacon_tlv.tim_ie_pos beacon_tlv.csa_ie_pos beacon_tlv.enable beacon_tlv.type beacon_tlv.pkt_len beacon_tlv.pkt
 mt7921/mcu.c mt7921_mcu_set_roc req: roc roc.bss_idx roc.tokenid roc.control_channel roc.sco roc.band roc.bw roc.center_chan roc.bw_from_ap roc.center_chan_from_ap roc.reqtype roc.maxinterval roc.dbdcband
 mt7921/mcu.c mt7921_mcu_abort_roc req: abort abort.bss_idx abort.tokenid abort.dbdcband
 mt7921/mcu.c mt7921_mcu_uni_bss_ps ps_req: ps ps.ps_state
