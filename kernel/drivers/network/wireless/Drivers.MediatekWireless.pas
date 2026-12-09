@@ -56,22 +56,28 @@
   MediaTek connac2 PCIe Wi-Fi adapters of mt76: MT7921 (14c3:7961,
   0608), MT7922 (14c3:7922, 0616) and MT7925 (14c3:7925, 0717).
 
-  What this first stage does, as mt76's mt7921 probe does (mt7921/pci.c,
-  mt792x_core.c): maps BAR 0; hands the chip to the firmware's power
-  control and takes it back for the driver (the LPCR "own" handshake:
-  mt792xe_mcu_fw_pmctrl, __mt792xe_mcu_drv_pmctrl); reads the chip id
-  and revision through the L1 remap window; loads the ROM patch and the
-  RAM code from linux-firmware and parses them (the patch's regions and
-  their download modes, the RAM code's trailer and regions). Logged.
+  The probe, as mt7921_pci_probe does: BAR 0; the chip handed to the
+  firmware's power control and back (LPCR); the chip id and revision;
+  the WFSYS reset; the WFDMA rings and interrupts
+  (MediatekWireless.Device). Then the ROM patch and the RAM code are
+  asked for through Io.Firmware and, once both are in, a thread ("mt76")
+  downloads them and brings the chip up (MediatekWireless.BringUp);
+  the adapter is registered with the 802.11 layer as wlanN when it is
+  ready, with the MAC address the firmware gives
+  (MediatekWireless.Station for the routines).
 
-  Not done yet (TODO.md): the WFDMA rings, the MCU message channel, the
-  patch semaphore and the patch and RAM download (FW_SCATTER), and
-  everything after - the connac2 MCU commands, hardware scan, station
-  association, keys, power save, regulatory - so no wlan adapter is
-  registered for these chips yet. The MT7925 has another address map:
-  for it only the firmware files are checked.
+  The MT7925 (connac3: another address map, mt7925/pci.c, and the
+  mt7925/mcu.c commands) is recognized and its files checked only.
 
-  Boot option: mt7921.disable=1 (all of them left alone).
+  Boot options:
+    mt7921.disable=1     leave the adapters alone;
+    mt7921.stage=N       stop after stage N, to find where a machine
+                         hangs: 1 the probe (ownership, chip id), 2 the
+                         WFDMA, 3 the ROM patch, 4 the RAM code, 5 the
+                         initialisation (not registered);
+    mt7921.powersave=off no power save, the firmware's deep sleep off;
+    mt7921.ht=off, mt7921.vht=off;
+    mt7921.fwlog=1       the firmware's log events.
 }
 unit Drivers.MediatekWireless;
 
@@ -86,137 +92,87 @@ implementation
 
 uses
   Runtime.Memory,
-  Runtime.Atomic,
   Memory.KernelHeap,
-  Memory.DeviceMapping,
   Kernel.Options,
-  Kernel.Scheduler,
+  Kernel.Events,
   Io.Pci,
   Io.Firmware,
+  Io.PciMessageInterrupts,
+  Processes.Thread,
+  Wireless.Definitions,
+  Wireless.Adapters,
+  Wireless.Devices,
   MediatekWireless.FirmwareFile,
+  MediatekWireless.Device,
+  MediatekWireless.Adapter,
+  MediatekWireless.BringUp,
+  MediatekWireless.Station,
   Debug.Output;
 
-const
-  ConnOnLpctl = $7C060010;
-  LpcrHostSetOwn = $01;
-  LpcrHostClearOwn = $02;
-  LpcrHostOwnSync = $04;
-  HardwareChipId = $70010200;
-  HardwareRevision = $70010204;
-  HardwareBound = $70010020;
-  OwnRetries = 10;
-
-type
-  PMediatekAdapter = ^TMediatekAdapter;
-  TMediatekAdapter = record
-    Pci: PPciDevice;
-    Model: PMediatekModel;
-    Registers: PByte;
-    ChipId: LongWord;
-    Revision: LongWord;
-    PatchSeen: Boolean;
-  end;
-
-procedure Say(Adapter: PMediatekAdapter; Text: PChar);
-begin
-  DebugBeginMessage;
-  DebugWriteTag('mt76');
-  DebugWriteHex(Adapter^.Pci^.Bus, 2);
-  DebugWrite(':');
-  DebugWriteHex(Adapter^.Pci^.Device, 2);
-  DebugWrite('.');
-  DebugWriteDecimal(Adapter^.Pci^.FunctionNumber);
-  DebugWrite(' 14c3:');
-  DebugWriteHex(Adapter^.Pci^.DeviceId, 4);
-  DebugWrite(': ');
-  DebugWrite(Text);
-end;
-
-procedure SayEnd;
-begin
-  DebugWriteLine('');
-  DebugEndMessage;
-end;
-
-function ReadBar(Adapter: PMediatekAdapter; Offset: LongWord): LongWord;
-begin
-  Result := PLongWord(Adapter^.Registers + Offset)^;
-  FullMemoryBarrier;
-end;
-
-procedure WriteBar(Adapter: PMediatekAdapter; Offset, Value: LongWord);
-begin
-  FullMemoryBarrier;
-  PLongWord(Adapter^.Registers + Offset)^ := Value;
-end;
-
-{ mt7921_rr / mt7921_wr: chip addresses through the map. }
-function ReadChip(Adapter: PMediatekAdapter; Address: LongWord): LongWord;
+function OptionOff(Name: PChar): Boolean;
 var
-  Offset: LongWord;
-  UsesRemap: Boolean;
-  Remap: Word;
+  Value: array[0..7] of Char;
 begin
-  Result := $FFFFFFFF;
-  if not Mt7921BarOffset(Address, Offset, UsesRemap, Remap) then
+  Result := GetKernelOptionValue(Name, @Value[0], SizeOf(Value)) and ((Value[0] = 'o') and (Value[1] = 'f') or
+    (Value[0] = '0'));
+end;
+
+function StageOption: Integer;
+var
+  Value: array[0..7] of Char;
+begin
+  Result := StageFull;
+  if GetKernelOptionValue('mt7921.stage', @Value[0], SizeOf(Value)) and (Value[0] in ['1'..'9']) then
+    Result := Ord(Value[0]) - Ord('0');
+end;
+
+procedure Report(Adapter: PMediatekAdapter; Text: PChar);
+begin
+  SayDevice(@Adapter^.Device, Text);
+  SayEnd;
+end;
+
+procedure RegisterAdapter(Adapter: PMediatekAdapter);
+var
+  Routines: TWirelessDriverRoutines;
+begin
+  Routines.StartScan := @MediatekStartScan;
+  Routines.StopScan := @MediatekStopScan;
+  Routines.Join := @MediatekJoin;
+  Routines.Leave := @MediatekLeave;
+  Routines.Associated := @MediatekAssociated;
+  Routines.PortAuthorized := @MediatekPortAuthorized;
+  Routines.TransmitManagement := @MediatekTransmitManagement;
+  Routines.TransmitData := @MediatekTransmitData;
+  Routines.SetKey := @MediatekSetKey;
+  Routines.RemoveKeys := @MediatekRemoveKeys;
+  Routines.SetRadio := @MediatekSetRadio;
+  Routines.SetPowerSave := @MediatekSetPowerSave;
+  Routines.GetLinkInfo := @MediatekGetLinkInfo;
+  Adapter^.Wireless := RegisterWirelessAdapter(Routines, Adapter, Adapter^.Address, Adapter^.Name,
+    Adapter^.Capabilities);
+  if Adapter^.Wireless = nil then
+    Report(Adapter, 'the wireless adapter could not be registered');
+end;
+
+procedure BringUp(Context: Pointer);
+var
+  Adapter: PMediatekAdapter;
+begin
+  Adapter := PMediatekAdapter(Context);
+  if not BringUpAdapter(Adapter) then
+  begin
+    Adapter^.Failed := True;
     Exit;
-  if UsesRemap then
-  begin
-    WriteBar(Adapter, Mt7921RemapL1, (ReadBar(Adapter, Mt7921RemapL1) and $FFFF0000) or Remap);
-    ReadBar(Adapter, Mt7921RemapL1);
   end;
-  Result := ReadBar(Adapter, Offset);
-end;
-
-procedure WriteChip(Adapter: PMediatekAdapter; Address, Value: LongWord);
-var
-  Offset: LongWord;
-  UsesRemap: Boolean;
-  Remap: Word;
-begin
-  if not Mt7921BarOffset(Address, Offset, UsesRemap, Remap) then
+  if not Adapter^.Running then
     Exit;
-  if UsesRemap then
+  if Adapter^.Stage <= StageInitialized then
   begin
-    WriteBar(Adapter, Mt7921RemapL1, (ReadBar(Adapter, Mt7921RemapL1) and $FFFF0000) or Remap);
-    ReadBar(Adapter, Mt7921RemapL1);
+    Report(Adapter, 'stopped before registering (mt7921.stage)');
+    Exit;
   end;
-  WriteBar(Adapter, Offset, Value);
-end;
-
-{ mt76_poll_msec_tick: the bits under Mask equal to Value within 50 ms. }
-function PollChip(Adapter: PMediatekAdapter; Address, Mask, Value: LongWord): Boolean;
-var
-  Waited: Integer;
-begin
-  for Waited := 0 to 50 do
-  begin
-    if (ReadChip(Adapter, Address) and Mask) = Value then
-      Exit(True);
-    SleepMilliseconds(1);
-  end;
-  Result := False;
-end;
-
-function TakeOwnership(Adapter: PMediatekAdapter): Boolean;
-var
-  Attempt: Integer;
-begin
-  { To the firmware first (mt792xe_mcu_fw_pmctrl), then back to the
-    driver (__mt792xe_mcu_drv_pmctrl), as the probe does. }
-  Result := False;
-  for Attempt := 1 to OwnRetries do
-  begin
-    WriteChip(Adapter, ConnOnLpctl, LpcrHostSetOwn);
-    if PollChip(Adapter, ConnOnLpctl, LpcrHostOwnSync, LpcrHostOwnSync) then
-      Break;
-  end;
-  for Attempt := 1 to OwnRetries do
-  begin
-    WriteChip(Adapter, ConnOnLpctl, LpcrHostClearOwn);
-    if PollChip(Adapter, ConnOnLpctl, LpcrHostOwnSync, 0) then
-      Exit(True);
-  end;
+  RegisterAdapter(Adapter);
 end;
 
 procedure RamArrived(Context: Pointer; Data: PByte; Size: QWord);
@@ -227,32 +183,44 @@ begin
   Adapter := PMediatekAdapter(Context);
   if Data = nil then
   begin
-    Say(Adapter, 'no RAM code found (');
-    DebugWrite(Adapter^.Model^.RamFile);
+    SayDevice(@Adapter^.Device, 'no RAM code found (');
+    DebugWrite(Adapter^.Device.Model^.RamFile);
     DebugWrite('; make wifi-firmware, then make system-disk)');
     SayEnd;
     Exit;
   end;
-  Say(Adapter, 'RAM code ');
-  if ParseMediatekRam(Data, Size, Firmware) then
+  SayDevice(@Adapter^.Device, 'RAM code ');
+  if not ParseMediatekRam(Data, Size, Firmware) then
   begin
-    DebugWrite(@Firmware.Version[0]);
-    DebugWrite(', built ');
-    DebugWrite(@Firmware.BuildDate[0]);
-    DebugWrite(', chip 0x');
-    DebugWriteHex(Firmware.ChipId, 2);
-    DebugWrite(' ECO ');
-    DebugWriteDecimal(Firmware.EcoCode);
-    DebugWrite(', ');
-    DebugWriteDecimal(Firmware.RegionCount);
-    DebugWrite(' regions');
-  end
-  else
     DebugWrite(Firmware.Problem);
+    SayEnd;
+    FreeKernelMemory(Data);
+    Exit;
+  end;
+  DebugWrite(@Firmware.Version[0]);
+  DebugWrite(', built ');
+  DebugWrite(@Firmware.BuildDate[0]);
+  DebugWrite(', chip 0x');
+  DebugWriteHex(Firmware.ChipId, 2);
+  DebugWrite(' ECO ');
+  DebugWriteDecimal(Firmware.EcoCode);
+  DebugWrite(', ');
+  DebugWriteDecimal(Firmware.RegionCount);
+  DebugWrite(' regions');
   SayEnd;
-  FreeKernelMemory(Data);
-  Say(Adapter, 'stage one done; this driver does not run the chip yet (see docs/Architecture.md, "MediaTek Wi-Fi")');
-  SayEnd;
+  MoveMemory(@Adapter^.FirmwareVersion[0], @Firmware.Version[0], SizeOf(Firmware.Version));
+  Adapter^.RamData := Data;
+  Adapter^.RamSize := Size;
+  if (Adapter^.PatchData = nil) or not Adapter^.Device.Model^.Mt7921Map or (Adapter^.Stage <= StageDma) then
+  begin
+    if not Adapter^.Device.Model^.Mt7921Map then
+      Report(Adapter, 'stage one only for the MT7925 (connac3 is not translated yet)')
+    else if Adapter^.Stage <= StageDma then
+      Report(Adapter, 'stopped after the WFDMA (mt7921.stage)');
+    Exit;
+  end;
+  if CreateSystemThread(@BringUp, Adapter, 12, 'mt76', False) = nil then
+    BringUp(Adapter);
 end;
 
 procedure PatchArrived(Context: Pointer; Data: PByte; Size: QWord);
@@ -263,14 +231,14 @@ begin
   Adapter := PMediatekAdapter(Context);
   if Data = nil then
   begin
-    Say(Adapter, 'no ROM patch found (');
-    DebugWrite(Adapter^.Model^.PatchFile);
+    SayDevice(@Adapter^.Device, 'no ROM patch found (');
+    DebugWrite(Adapter^.Device.Model^.PatchFile);
     DebugWrite(')');
     SayEnd;
   end
   else
   begin
-    Say(Adapter, 'ROM patch ');
+    SayDevice(@Adapter^.Device, 'ROM patch ');
     if ParseMediatekPatch(Data, Size, Firmware) then
     begin
       DebugWrite('version 0x');
@@ -282,65 +250,92 @@ begin
       DebugWrite(', ');
       DebugWriteDecimal(Firmware.RegionCount);
       DebugWrite(' regions');
+      Adapter^.PatchData := Data;
+      Adapter^.PatchSize := Size;
     end
     else
+    begin
       DebugWrite(Firmware.Problem);
+      FreeKernelMemory(Data);
+    end;
     SayEnd;
-    FreeKernelMemory(Data);
   end;
-  RequestFirmware(Adapter^.Model^.RamFile, @RamArrived, Adapter);
+  RequestFirmware(Adapter^.Device.Model^.RamFile, @RamArrived, Adapter);
 end;
 
 function StartAdapter(Pci: PPciDevice; Model: PMediatekModel): Boolean;
 var
   Adapter: PMediatekAdapter;
-  Bar: TPciBar;
+  Device: PMediatekDevice;
 begin
   Result := False;
   Adapter := AllocateZeroedKernelMemory(SizeOf(TMediatekAdapter));
   if Adapter = nil then
     Exit;
-  Adapter^.Pci := Pci;
-  Adapter^.Model := Model;
-  if not PciReadBar(Pci, 0, Bar) or Bar.IsIoPort then
+  Device := @Adapter^.Device;
+  if not OpenDevice(Device, Pci, Model) then
   begin
-    Say(Adapter, 'no memory BAR 0');
-    SayEnd;
+    DebugBeginMessage;
+    DebugWriteTag('mt76');
+    DebugWriteLine('BAR 0 could not be mapped');
+    DebugEndMessage;
     Exit;
   end;
-  PciEnableDevice(Pci, True);
-  Adapter^.Registers := MapDeviceMemory(Bar.PhysicalAddress, Bar.SizeInBytes);
-  if Adapter^.Registers = nil then
-    Exit;
-  Say(Adapter, Model^.Name);
-  DebugWrite(', BAR 0 ');
-  DebugWriteDecimal(Bar.SizeInBytes div 1024);
-  DebugWrite(' KiB, subsystem ');
+  Adapter^.Name := Model^.Name;
+  Adapter^.Stage := StageOption;
+  Adapter^.NoHt := OptionOff('mt7921.ht');
+  Adapter^.NoVht := OptionOff('mt7921.vht');
+  Adapter^.PowerSaveAllowed := not OptionOff('mt7921.powersave');
+  Adapter^.FirmwareLog := KernelOptionIsSet('mt7921.fwlog');
+  Adapter^.LastSignal := -90;
+  Adapter^.Scratch := AllocateKernelMemory(ScratchBytes);
+  InitializeEvent(Adapter^.RocDone, EventKindSynchronization, False);
+  Device^.EventHandler := @HandleMediatekEvent;
+  Device^.PacketHandler := @HandleMediatekPacket;
+  Device^.HandlerContext := Adapter;
+  SayDevice(Device, Model^.Name);
+  DebugWrite(', subsystem ');
   DebugWriteHex(PciRead16(Pci, $2C), 4);
   DebugWrite(':');
   DebugWriteHex(PciRead16(Pci, $2E), 4);
   SayEnd;
   if Model^.Mt7921Map then
   begin
-    if not TakeOwnership(Adapter) then
+    if not TakeOwnership(Device) then
     begin
-      Say(Adapter, 'the driver/firmware ownership handshake failed (LPCR); send this log');
-      SayEnd;
-    end
-    else
-    begin
-      Adapter^.ChipId := ReadChip(Adapter, HardwareChipId);
-      if (Adapter^.ChipId = $7961) and ((ReadChip(Adapter, HardwareBound) and $80) <> 0) then
-        Adapter^.ChipId := $7920;
-      Adapter^.Revision := (Adapter^.ChipId shl 16) or (ReadChip(Adapter, HardwareRevision) and $FF);
-      Say(Adapter, 'driver owns the chip; ASIC revision 0x');
-      DebugWriteHex(Adapter^.Revision, 8);
-      SayEnd;
+      Report(Adapter, 'the driver/firmware ownership handshake failed (LPCR); send this log');
+      Exit;
     end;
-  end
-  else
-  begin
-    Say(Adapter, 'the MT7925''s address map is not translated yet; only the firmware files are checked');
+    ReadChipRevision(Device);
+    SayDevice(Device, 'driver owns the chip; ASIC revision 0x');
+    DebugWriteHex(Device^.Revision, 8);
+    SayEnd;
+    if Adapter^.Stage <= StageProbe then
+    begin
+      Report(Adapter, 'stopped after the probe (mt7921.stage)');
+      Exit(True);
+    end;
+    if not ResetWfsys(Device) then
+    begin
+      Report(Adapter, 'the WFSYS reset did not complete');
+      Exit;
+    end;
+    if not StartDma(Device) then
+      Exit;
+    SayDevice(Device, 'WFDMA up: ');
+    case Device^.InterruptKind of
+      PciInterruptExtendedMessage: DebugWrite('MSI-X');
+      PciInterruptMessage: DebugWrite('MSI');
+    else
+      DebugWrite('no interrupt, polled');
+    end;
+    DebugWrite(', ');
+    DebugWriteDecimal(DataRingEntries);
+    DebugWrite(' data, ');
+    DebugWriteDecimal(McuRingEntries);
+    DebugWrite(' command, ');
+    DebugWriteDecimal(FirmwareRingEntries);
+    DebugWrite(' download descriptors');
     SayEnd;
   end;
   RequestFirmware(Model^.PatchFile, @PatchArrived, Adapter);
