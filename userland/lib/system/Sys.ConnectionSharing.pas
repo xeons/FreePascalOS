@@ -47,8 +47,11 @@ type
   TTranslationEntryArray = array of TAbiTranslationEntry;
 
 { Shares Uplink's connection with Downstream (ShareFlag*); replaces
-  Downstream's share if it had one. }
+  Downstream's share if it had one. Uplink '': the interface of the
+  IPv4 default route (ErrorNetworkUnreachable without one). }
 function ShareConnection(const Uplink, Downstream: string; Flags: LongWord): LongInt;
+{ The interface the IPv4 default route leaves by ('' if there is none). }
+function DefaultRouteInterface: string;
 function StopSharing(const Downstream: string): LongInt;
 function ListConnectionShares(out Shares: TConnectionShareArray): LongInt;
 { Downstream's share; False if it shares nothing. }
@@ -63,7 +66,8 @@ function ShareFlagsText(Flags: LongWord): string;
 implementation
 
 uses
-  SysUtils;
+  SysUtils,
+  Sys.NetworkInterfaces;
 
 function Request(Operation: LongWord; Address: Pointer; Length: QWord): Int64;
 begin
@@ -88,12 +92,37 @@ begin
       Field[Index - 1] := Name[Index];
 end;
 
+function DefaultRouteInterface: string;
+var
+  Routes: TRouteList;
+  Index: Integer;
+  BestMetric: LongWord;
+begin
+  Result := '';
+  BestMetric := High(LongWord);
+  if ListRoutes(Routes) <> ErrorNone then
+    Exit;
+  for Index := 0 to High(Routes) do
+    if (Routes[Index].Destination.Family = AddressFamilyIPv4) and (Routes[Index].Destination.PrefixLength = 0) and
+       ((Routes[Index].Flags and RouteFlagUp) <> 0) and (Routes[Index].Metric < BestMetric) then
+    begin
+      Result := string(PChar(@Routes[Index].InterfaceName[0]));
+      BestMetric := Routes[Index].Metric;
+    end;
+end;
+
 function ShareConnection(const Uplink, Downstream: string; Flags: LongWord): LongInt;
 var
   Share: TAbiConnectionShare;
+  UplinkName: string;
 begin
+  UplinkName := Uplink;
+  if UplinkName = '' then
+    UplinkName := DefaultRouteInterface;
+  if UplinkName = '' then
+    Exit(ErrorNetworkUnreachable);
   FillChar(Share, SizeOf(Share), 0);
-  PutName(Share.UplinkName, Uplink);
+  PutName(Share.UplinkName, UplinkName);
   PutName(Share.DownstreamName, Downstream);
   Share.Flags := Flags;
   Result := Status(Request(SharingOperationShare, @Share, SizeOf(Share)));

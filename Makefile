@@ -691,9 +691,17 @@ test: unicode-test runtime-text-test c-abi-check c-abi-layout-test c-header-exam
 	scripts/test-virtio-gpu.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
 	scripts/test-ssh.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
 	scripts/test-wireless.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
+	scripts/test-sharing.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
 	scripts/test-logging.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
 	scripts/test-lcl.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
 	@$(MAKE) --no-print-directory arm64-test-if-available
+
+# Connection sharing end to end: a router system shares QEMU's user
+# network with a client system on a second network (DHCP, DNS forwarding,
+# translation, ping, HTTP); also run by make test.
+.PHONY: sharing-qemu-test
+sharing-qemu-test: esp $(SYSTEM_DISK)
+	scripts/test-sharing.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
 
 # The wireless stack end to end on the simulated radio (simradio) with
 # wifisim's access points: scan, open, WPA2, WPA3, transition, OWE and

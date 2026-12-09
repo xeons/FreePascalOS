@@ -158,7 +158,10 @@ var
   SourceIsOwn: Boolean;
 begin
   Arrival := ArrivalOf(NetworkInterface);
-  SourceIsOwn := not Arrival.IsLoopback and (FindInterfaceWithAddress(Datagram.Source) <> nil);
+  { 0.0.0.0 is never ours, though an interface without an address yet
+    has it (a DHCP client's datagram must not pass for our own). }
+  SourceIsOwn := not Arrival.IsLoopback and (Datagram.Source <> 0) and
+    (FindInterfaceWithAddress(Datagram.Source) <> nil);
   Result := not Ipv4SourceIsMartian(Datagram.Source, Datagram.Protocol, Arrival, SourceIsOwn) and
     not Ipv4DestinationIsMartian(Datagram.Destination, Arrival);
 end;
