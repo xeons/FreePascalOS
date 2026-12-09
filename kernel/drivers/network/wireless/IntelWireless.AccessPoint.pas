@@ -127,6 +127,12 @@ procedure NoteRemainOnChannel(Device: PIntelDevice; Payload: PByte; Length: Inte
 { A transmit status for one of the AP's or the auxiliary station's
   queues: the slots up to Ssn are free again. }
 procedure ReclaimAccessPointQueue(Device: PIntelDevice; QueueId: Word; Ssn: Word);
+{ Diagnostics for the fixed legacy rate (rate_n_flags with
+  IWL_TX_FLAGS_CMD_RATE) of the broadcast and auxiliary queues: the
+  first status of each and its failures are logged with the rate the
+  firmware reports (Status: the TX response's status word, InitialRate:
+  its initial_rate). }
+procedure NoteFixedRateStatus(Device: PIntelDevice; QueueId: Word; Status: Word; InitialRate: LongWord);
 
 implementation
 
@@ -815,6 +821,52 @@ begin
   for Index := 0 to MaximumAccessPointStations - 1 do
     if Device^.AccessPointStations[Index].Used then
       Reclaim(@Device^.AccessPointStations[Index].Queue);
+end;
+
+var
+  FixedRateReports: array[0..1] of Integer;
+
+procedure NoteFixedRateStatus(Device: PIntelDevice; QueueId: Word; Status: Word; InitialRate: LongWord);
+const
+  TransmitSuccess = $01;
+  TransmitDirectDone = $02;
+  MaximumReports = 8;
+var
+  Kind: Integer;
+  Fine: Boolean;
+begin
+  if Device^.BroadcastQueue.Active and (Device^.BroadcastQueue.Id = QueueId) then
+    Kind := 0
+  else if Device^.AuxiliaryQueue.Active and (Device^.AuxiliaryQueue.Id = QueueId) then
+    Kind := 1
+  else
+    Exit;
+  Fine := (Status and $FF) in [TransmitSuccess, TransmitDirectDone];
+  if (FixedRateReports[Kind] >= MaximumReports) or (Fine and (FixedRateReports[Kind] > 0)) then
+    Exit;
+  Inc(FixedRateReports[Kind]);
+  if Kind = 0 then
+    Say(Device, 'broadcast queue: ')
+  else
+    Say(Device, 'auxiliary queue: ');
+  if Fine then
+    DebugWrite('first frame at the fixed legacy rate sent')
+  else
+  begin
+    DebugWrite('a frame at the fixed legacy rate failed, status 0x');
+    DebugWriteHex(Status, 4);
+  end;
+  DebugWrite(' (rate_n_flags asked 0x');
+  if Device^.AccessPointBand <> Band24Gigahertz then
+    DebugWriteHex((LongWord(1) shl 14) or (LongWord(1) shl 8), 8)
+  else
+    DebugWriteHex(LongWord(1) shl 14, 8);
+  DebugWrite(', the firmware''s initial rate 0x');
+  DebugWriteHex(InitialRate, 8);
+  DebugWrite(', TX_CMD version ');
+  DebugWriteDecimal(CommandVersion(Device^.Image^, 0, $1C, 0));
+  DebugWrite(')');
+  SayEnd;
 end;
 
 function IntelSetChannel(Context: Pointer; Frequency: LongWord; ChannelWidth: LongWord): Boolean;

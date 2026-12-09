@@ -205,7 +205,11 @@ begin
   else if Device^.ManagementQueue.Active and (Queue = Device^.ManagementQueue.Id) then
     ReclaimQueue(@Device^.ManagementQueue, Ssn)
   else
+  begin
+    { iwl_tx_resp: the status word at 40, initial_rate at 4. }
+    NoteFixedRateStatus(Device, Queue, GetWord(Payload, 40), GetLong(Payload, 4));
     ReclaimAccessPointQueue(Device, Queue, Ssn);
+  end;
   if Device^.Wireless <> nil then
     WirelessTransmitReady(Device^.Wireless);
 end;
