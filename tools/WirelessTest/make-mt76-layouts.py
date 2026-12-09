@@ -97,6 +97,9 @@ mt7921/mt7921.h mt7921_clc_rule: alpha2 type len data
 mt7921/mt7921.h mt7921_clc: len idx ver nr_country type data
 mt7921/mcu.h mt7921_clc_info_tlv: tag len chan_conf
 mt7921/mcu.h mt7921_mcu_eeprom_info: addr valid data
+mt76_connac_mcu.h mt76_connac_suspend_tlv: enable mdtim wow_suspend
+mt76_connac_mcu.h mt76_connac_wow_ctrl_tlv: cmd trigger wakeup_hif
+mt76_connac_mcu.h mt76_connac_wow_gpio_param_tlv: gpio_pin trigger_lvl gpio_interval
 mt7921/mt7921.h mt7921_roc_grant_tlv: tag bss_idx tokenid status reqtype max_interval
 '''
 
@@ -118,6 +121,9 @@ mt76_connac_mcu.c mt76_connac_mcu_cancel_hw_scan req: seq_num
 mt76_connac_mcu.c mt76_connac_mcu_restart req: power_mode
 mt7921/mcu.c mt7921_mcu_set_chan_info req: control_ch center_ch bw tx_streams_num rx_streams switch_reason band_idx center_ch2 cac_case channel_band outband_freq txpower_drop
 mt7921/mcu.c __mt7921_mcu_set_clc req: ver len idx env acpi_conf cap alpha2 type env_6g mtcl_conf
+mt76_connac_mcu.c mt76_connac_mcu_set_suspend_mode req: hdr.bss_idx suspend_tlv suspend_tlv.enable suspend_tlv.mdtim suspend_tlv.wow_suspend
+mt76_connac_mcu.c mt76_connac_mcu_set_wow_ctrl req: hdr.bss_idx wow_ctrl_tlv wow_ctrl_tlv.cmd wow_ctrl_tlv.trigger wow_ctrl_tlv.wakeup_hif gpio_tlv gpio_tlv.gpio_pin
+mt76_connac_mcu.c mt76_connac_mcu_set_hif_suspend req: hdr.hif_type hif_suspend hif_suspend.suspend
 mt7921/mcu.c mt7921_mcu_set_roc req: roc roc.bss_idx roc.tokenid roc.control_channel roc.sco roc.band roc.bw roc.center_chan roc.bw_from_ap roc.center_chan_from_ap roc.reqtype roc.maxinterval roc.dbdcband
 mt7921/mcu.c mt7921_mcu_abort_roc req: abort abort.bss_idx abort.tokenid abort.dbdcband
 mt7921/mcu.c mt7921_mcu_uni_bss_ps ps_req: ps ps.ps_state

@@ -328,6 +328,10 @@ function SleepDevice(Device: PMediatekDevice; IdleMilliseconds: LongWord): Boole
   set up again if the firmware asks), unmasks and services it. Passive
   level. }
 function WakeDevice(Device: PMediatekDevice): Boolean;
+{ The LPCR handshakes alone, for suspend and resume (set own, clear
+  own; up to 10 tries of 50 ms). }
+function ReleaseToFirmware(Device: PMediatekDevice): Boolean;
+function TakeBackFromFirmware(Device: PMediatekDevice): Boolean;
 
 implementation
 
@@ -897,6 +901,33 @@ begin
   Inc(Device^.Wakes);
   WriteBar(Device, HostInterruptEnable, Device^.InterruptMask);
   QueueDeferredCall(Device^.ServiceCall);
+end;
+
+function ReleaseToFirmware(Device: PMediatekDevice): Boolean;
+var
+  Attempt: Integer;
+begin
+  for Attempt := 1 to OwnRetries do
+  begin
+    WriteChip(Device, ConnOnLpctl, LpcrHostSetOwn);
+    if PollChip(Device, ConnOnLpctl, LpcrHostOwnSync, LpcrHostOwnSync, 50) then
+      Exit(True);
+  end;
+  Result := False;
+end;
+
+function TakeBackFromFirmware(Device: PMediatekDevice): Boolean;
+var
+  Attempt: Integer;
+begin
+  Device^.Asleep := False;
+  for Attempt := 1 to OwnRetries do
+  begin
+    WriteChip(Device, ConnOnLpctl, LpcrHostClearOwn);
+    if PollChip(Device, ConnOnLpctl, LpcrHostOwnSync, 0, 50) then
+      Exit(True);
+  end;
+  Result := False;
 end;
 
 function WakeDevice(Device: PMediatekDevice): Boolean;

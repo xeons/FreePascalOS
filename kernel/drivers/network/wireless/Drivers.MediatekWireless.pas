@@ -80,7 +80,10 @@
     mt7921.runtimepm=off the chip is not handed to the firmware while
                          idle;
     mt7921.ht=off, mt7921.vht=off, mt7921.he=off;
-    mt7921.fwlog=1       the firmware's log events.
+    mt7921.fwlog=1       the firmware's log events;
+    mt7921.wowlan=on|magic|disconnect
+                         Wake-on-WLAN through suspend to RAM (off by
+                         default: the connection ends at suspend).
 }
 unit Drivers.MediatekWireless;
 
@@ -113,6 +116,8 @@ uses
   MediatekWireless.BlockAck,
   MediatekWireless.Worker,
   MediatekWireless.PowerManagement,
+  MediatekWireless.Suspend,
+  Io.PowerManagement,
   Debug.Output;
 
 function OptionOff(Name: PChar): Boolean;
@@ -180,6 +185,7 @@ begin
   end;
   StartMediatekWorker(Adapter);
   RegisterAdapter(Adapter);
+  RegisterPowerHandler('mt76', PowerStageDevices, @SuspendMediatekAdapter, @ResumeMediatekAdapter, Adapter);
 end;
 
 procedure RamArrived(Context: Pointer; Data: PByte; Size: QWord);

@@ -126,6 +126,9 @@ type
     PowerSaveAllowed: Boolean;
     { mt792x's runtime power management (MediatekWireless.PowerManagement). }
     RuntimePowerManagement: Boolean;
+    { Suspend to RAM (MediatekWireless.Suspend). }
+    Suspended: Boolean;
+    WakeArmed: Boolean;
     FirmwareLog: Boolean;
 
     PatchData: PByte;
