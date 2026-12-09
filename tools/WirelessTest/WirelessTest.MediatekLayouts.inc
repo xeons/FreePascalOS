@@ -417,6 +417,15 @@ const
   MtkAt_mt76_connac_mcu_set_hif_suspend_req_hdr_hif_type = 0;
   MtkAt_mt76_connac_mcu_set_hif_suspend_req_hif_suspend = 4;
   MtkAt_mt76_connac_mcu_set_hif_suspend_req_hif_suspend_suspend = 8;
+  MtkSize_mt7921_mcu_uni_add_beacon_offload_req = 530;
+  MtkAt_mt7921_mcu_uni_add_beacon_offload_req_hdr_bss_idx = 0;
+  MtkAt_mt7921_mcu_uni_add_beacon_offload_req_beacon_tlv = 4;
+  MtkAt_mt7921_mcu_uni_add_beacon_offload_req_beacon_tlv_tim_ie_pos = 8;
+  MtkAt_mt7921_mcu_uni_add_beacon_offload_req_beacon_tlv_csa_ie_pos = 10;
+  MtkAt_mt7921_mcu_uni_add_beacon_offload_req_beacon_tlv_enable = 14;
+  MtkAt_mt7921_mcu_uni_add_beacon_offload_req_beacon_tlv_type = 15;
+  MtkAt_mt7921_mcu_uni_add_beacon_offload_req_beacon_tlv_pkt_len = 16;
+  MtkAt_mt7921_mcu_uni_add_beacon_offload_req_beacon_tlv_pkt = 18;
   MtkSize_mt7921_mcu_set_roc_req = 28;
   MtkAt_mt7921_mcu_set_roc_req_roc = 4;
   MtkAt_mt7921_mcu_set_roc_req_roc_bss_idx = 8;

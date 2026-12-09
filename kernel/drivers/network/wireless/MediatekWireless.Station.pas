@@ -88,6 +88,8 @@ interface
 uses
   Wireless.Adapters,
   MediatekWireless.Messages,
+  MediatekWireless.Commands,
+  MediatekWireless.MacDescriptors,
   MediatekWireless.Adapter;
 
 function MediatekStartScan(Context: Pointer; const Request: TWirelessScanRequest): Boolean;
@@ -107,6 +109,14 @@ procedure MediatekGetLinkInfo(Context: Pointer; out Info: TWirelessLinkInfo);
 { Sends a management frame the driver built (protected when it is a
   robust one and management frame protection is on); any level. }
 function SendMediatekManagement(Adapter: PMediatekAdapter; Frame: PByte; Length: Integer): Boolean;
+{ A frame with its descriptor's fields given (the access point's
+  routing); dispatch level or below. }
+function TransmitDescribedFrame(Adapter: PMediatekAdapter; Frame: PByte; Length: Integer;
+  const Description: TTransmitDescription): Boolean;
+{ Remain-on-channel of the ROC kind (P2P), and its end. }
+function RequestRemainOnChannel(Adapter: PMediatekAdapter; const Channel: TMediatekChannel;
+  Milliseconds: LongWord): Boolean;
+procedure ReleaseRemainOnChannel(Adapter: PMediatekAdapter);
 
 { The device's handlers (dispatch level). }
 procedure HandleMediatekEvent(Context: Pointer; const Event: TMcuEvent);
@@ -121,9 +131,7 @@ uses
   IntelWireless.Bytes,
   Wireless.Definitions,
   Wireless.Devices,
-  MediatekWireless.Commands,
   MediatekWireless.HighEfficiency,
-  MediatekWireless.MacDescriptors,
   MediatekWireless.Device,
   MediatekWireless.BringUp,
   MediatekWireless.Country,
@@ -304,6 +312,19 @@ begin
     False);
 end;
 
+function RequestRemainOnChannel(Adapter: PMediatekAdapter; const Channel: TMediatekChannel;
+  Milliseconds: LongWord): Boolean;
+begin
+  AbortRoc(Adapter);
+  Adapter^.Channel := Channel;
+  Result := AcquireRoc(Adapter, Channel, Milliseconds, RocRequestRemainOnChannel);
+end;
+
+procedure ReleaseRemainOnChannel(Adapter: PMediatekAdapter);
+begin
+  AbortRoc(Adapter);
+end;
+
 { --- Station records ------------------------------------------------------------- }
 
 function FindElement(Elements: PByte; Length: Integer; Id: Byte; out Body: PByte; out BodyLength: Integer): Boolean;
@@ -360,7 +381,11 @@ begin
   Station.Enable := Enable;
   Station.Newly := State <> StationStateAssociated;
   Station.HasPeer := True;
-  Station.ConnectionType := ConnectionInfraAccessPoint;
+  { The peer is the access point, or a P2P group owner. }
+  if Adapter^.Mode = WirelessModePeerToPeerClient then
+    Station.ConnectionType := ConnectionP2pGroupOwner
+  else
+    Station.ConnectionType := ConnectionInfraAccessPoint;
   Station.State := State;
   Move(Adapter^.Bssid[0], Station.Address[0], 6);
   Station.BasicRates := Adapter^.BasicRates and $FFFF;
@@ -405,7 +430,10 @@ begin
   Bss.BssIndex := BssIndex;
   Bss.OwnMacIndex := OwnMacIndex;
   Bss.Active := True;
-  Bss.ConnectionType := ConnectionInfraStation;
+  if Adapter^.Mode = WirelessModePeerToPeerClient then
+    Bss.ConnectionType := ConnectionP2pClient
+  else
+    Bss.ConnectionType := ConnectionInfraStation;
   Bss.ConnectionState := Ord(not Enable);
   Move(Adapter^.Bssid[0], Bss.Bssid[0], 6);
   Bss.BroadcastWlanIndex := BssWlanIndex;
@@ -685,12 +713,12 @@ begin
   end;
 end;
 
-function TransmitFrame(Adapter: PMediatekAdapter; Frame: PByte; Length: Integer; Protect: Boolean): Boolean;
+function TransmitDescribedFrame(Adapter: PMediatekAdapter; Frame: PByte; Length: Integer;
+  const Description: TTransmitDescription): Boolean;
 var
   Device: PMediatekDevice;
   Token: Integer;
   Buffer: PByte;
-  Description: TTransmitDescription;
 begin
   Result := False;
   Device := @Adapter^.Device;
@@ -704,16 +732,6 @@ begin
   end;
   Buffer := Device^.Tokens[Token].Address;
   Move(Frame^, Buffer[TokenHeaderBytes], Length);
-  FillChar(Description, SizeOf(Description), 0);
-  if Adapter^.Joined then
-    Description.WlanIndex := AccessPointWlanIndex
-  else
-    Description.WlanIndex := GlobalWlanIndex;
-  Description.OwnMacIndex := OwnMacIndex;
-  Description.Protect := Protect;
-  Description.BasicRateIndex := Adapter^.BasicRateIndex;
-  Description.FiveGigahertz := Adapter^.Joined and (Adapter^.Channel.Band <> 1);
-  Description.AntennaMask := Adapter^.AntennaMask;
   WriteTransmitDescriptor(Buffer, Buffer + TokenHeaderBytes, Length, Description, Token,
     Device^.Tokens[Token].DeviceAddress + TokenHeaderBytes);
   Result := QueueDataToken(Device, Token);
@@ -722,6 +740,23 @@ begin
     FreeToken(Device, Token);
     Adapter^.TokensExhausted := True;
   end;
+end;
+
+function TransmitFrame(Adapter: PMediatekAdapter; Frame: PByte; Length: Integer; Protect: Boolean): Boolean;
+var
+  Description: TTransmitDescription;
+begin
+  FillChar(Description, SizeOf(Description), 0);
+  if Adapter^.Joined then
+    Description.WlanIndex := AccessPointWlanIndex
+  else
+    Description.WlanIndex := GlobalWlanIndex;
+  Description.OwnMacIndex := OwnMacIndex;
+  Description.Protect := Protect;
+  Description.BasicRateIndex := Adapter^.BasicRateIndex;
+  Description.FiveGigahertz := (Adapter^.Joined or Adapter^.RocActive) and (Adapter^.Channel.Band <> 1);
+  Description.AntennaMask := Adapter^.AntennaMask;
+  Result := TransmitDescribedFrame(Adapter, Frame, Length, Description);
 end;
 
 function MediatekTransmitManagement(Context: Pointer; Frame: PByte; Length: Integer): Boolean;

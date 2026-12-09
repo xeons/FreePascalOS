@@ -81,6 +81,7 @@
                          idle;
     mt7921.ht=off, mt7921.vht=off, mt7921.he=off;
     mt7921.fwlog=1       the firmware's log events;
+    mt7921.ap=off        no access point or P2P modes;
     mt7921.wowlan=on|magic|disconnect
                          Wake-on-WLAN through suspend to RAM (off by
                          default: the connection ends at suspend).
@@ -117,6 +118,7 @@ uses
   MediatekWireless.Worker,
   MediatekWireless.PowerManagement,
   MediatekWireless.Suspend,
+  MediatekWireless.AccessPoint,
   Io.PowerManagement,
   Debug.Output;
 
@@ -146,16 +148,22 @@ end;
 procedure RegisterAdapter(Adapter: PMediatekAdapter);
 var
   Routines: TWirelessDriverRoutines;
+  Extensions: TWirelessDriverExtensions;
+  OfferModes: Boolean;
 begin
+  { Access point and P2P (mt7921's AP and P2P GO/client interfaces). }
+  OfferModes := not OptionOff('mt7921.ap');
+  if OfferModes then
+    Adapter^.Capabilities.Flags := Adapter^.Capabilities.Flags or CapabilityAccessPoint or CapabilityPeerToPeer;
   Routines.StartScan := @MediatekStartScan;
   Routines.StopScan := @MediatekStopScan;
   Routines.Join := @MediatekJoin;
   Routines.Leave := @MediatekLeave;
   Routines.Associated := @MediatekAssociated;
   Routines.PortAuthorized := @MediatekPortAuthorized;
-  Routines.TransmitManagement := @MediatekTransmitManagement;
-  Routines.TransmitData := @MediatekTransmitData;
-  Routines.SetKey := @MediatekSetKey;
+  Routines.TransmitManagement := @MediatekRoutedTransmitManagement;
+  Routines.TransmitData := @MediatekRoutedTransmitData;
+  Routines.SetKey := @MediatekRoutedSetKey;
   Routines.RemoveKeys := @MediatekRemoveKeys;
   Routines.SetRadio := @MediatekSetRadio;
   Routines.SetPowerSave := @MediatekSetPowerSave;
@@ -163,7 +171,15 @@ begin
   Adapter^.Wireless := RegisterWirelessAdapter(Routines, Adapter, Adapter^.Address, Adapter^.Name,
     Adapter^.Capabilities);
   if Adapter^.Wireless = nil then
+  begin
     Report(Adapter, 'the wireless adapter could not be registered');
+    Exit;
+  end;
+  if OfferModes then
+  begin
+    MediatekDriverExtensions(Extensions);
+    SetWirelessDriverExtensions(Adapter^.Wireless, Extensions);
+  end;
 end;
 
 procedure BringUp(Context: Pointer);

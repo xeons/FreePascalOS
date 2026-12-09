@@ -85,6 +85,7 @@ const
   { LMAC queues: the access categories (mt76_connac_lmac_mapping) and
     the one for management frames (MT_LMAC_ALTX0). }
   LmacQueueAltx0 = $10;
+  LmacQueueBeacon0 = $12;
   { MT_PHY_TYPE_CCK / OFDM in a rate value. }
   RateModeCck = 0;
   RateModeOfdm = 1;
@@ -101,6 +102,9 @@ type
     BasicRateIndex: Integer;
     FiveGigahertz: Boolean;
     AntennaMask: Byte;
+    { A beacon for the firmware's beacon offload (MT_LMAC_BCN0, the
+      firmware packet format). }
+    Beacon: Boolean;
   end;
 
   TReceivedFrame = record
@@ -228,8 +232,13 @@ begin
     end;
     QueueIndex := Description.WmmIndex * 4 + QueueIndex;
   end;
-  { TXD0: TX_BYTES (frame and TXD), PKT_FMT cut-through (0), Q_IDX. }
+  if Description.Beacon then
+    QueueIndex := LmacQueueBeacon0;
+  { TXD0: TX_BYTES (frame and TXD), PKT_FMT cut-through (0; a beacon
+    MT_TX_TYPE_FW, 3), Q_IDX. }
   Words[0] := LongWord((Length + TxdBytes) and $FFFF) or (LongWord(QueueIndex) shl 25);
+  if Description.Beacon then
+    Words[0] := Words[0] or (LongWord(3) shl 23);
   { TXD1: long format, WLAN index, own MAC, 802.11 header, its length
     in words, TID. }
   Words[1] := $80000000 or (Description.WlanIndex and $3FF) or (LongWord(Description.OwnMacIndex and $3F) shl 24) or

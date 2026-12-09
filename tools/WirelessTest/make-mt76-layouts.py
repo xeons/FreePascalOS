@@ -124,6 +124,7 @@ mt7921/mcu.c __mt7921_mcu_set_clc req: ver len idx env acpi_conf cap alpha2 type
 mt76_connac_mcu.c mt76_connac_mcu_set_suspend_mode req: hdr.bss_idx suspend_tlv suspend_tlv.enable suspend_tlv.mdtim suspend_tlv.wow_suspend
 mt76_connac_mcu.c mt76_connac_mcu_set_wow_ctrl req: hdr.bss_idx wow_ctrl_tlv wow_ctrl_tlv.cmd wow_ctrl_tlv.trigger wow_ctrl_tlv.wakeup_hif gpio_tlv gpio_tlv.gpio_pin
 mt76_connac_mcu.c mt76_connac_mcu_set_hif_suspend req: hdr.hif_type hif_suspend hif_suspend.suspend
+mt7921/mcu.c mt7921_mcu_uni_add_beacon_offload req: hdr.bss_idx beacon_tlv beacon_tlv.tim_ie_pos beacon_tlv.csa_ie_pos beacon_tlv.enable beacon_tlv.type beacon_tlv.pkt_len beacon_tlv.pkt
 mt7921/mcu.c mt7921_mcu_set_roc req: roc roc.bss_idx roc.tokenid roc.control_channel roc.sco roc.band roc.bw roc.center_chan roc.bw_from_ap roc.center_chan_from_ap roc.reqtype roc.maxinterval roc.dbdcband
 mt7921/mcu.c mt7921_mcu_abort_roc req: abort abort.bss_idx abort.tokenid abort.dbdcband
 mt7921/mcu.c mt7921_mcu_uni_bss_ps ps_req: ps ps.ps_state

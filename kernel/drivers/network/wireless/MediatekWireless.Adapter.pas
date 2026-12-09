@@ -100,12 +100,22 @@ const
   StageFull = 99;
 
   BlockAckQueueSize = 8;
+  { An access point's clients: WTBL entries 2-17. }
+  MaximumClients = 16;
+  FirstClientWlanIndex = 2;
 
 type
   { A block-ack action frame from the access point, for the worker. }
   TBlockAckEvent = record
     Delete: Boolean;
     Request: TAddBlockAckRequest;
+  end;
+
+  TMediatekClient = record
+    Used: Boolean;
+    HasKey: Boolean;
+    WlanIndex: Word;
+    Address: TWirelessAddress;
   end;
 
   PMediatekAdapter = ^TMediatekAdapter;
@@ -164,6 +174,16 @@ type
     PowerSave: Boolean;
     LastSignal: LongInt;
     TokensExhausted: Boolean;
+
+    { The mode (WirelessMode*) and, as an access point or group owner,
+      the BSS and its clients (MediatekWireless.AccessPoint). }
+    Mode: LongWord;
+    ApActive: Boolean;
+    ApStarting: Boolean;
+    ApGroupKey: Boolean;
+    ApBeaconInterval: Word;
+    ApDtimPeriod: Byte;
+    Clients: array[0..MaximumClients - 1] of TMediatekClient;
 
     { Scans. }
     ScanRunning: Boolean;
