@@ -211,6 +211,8 @@ type
     SecurityEntries: array[0..6] of Byte;
     Scanning: Boolean;
     ScanState: Pointer;
+    { The calibrations' state (RealtekWireless.Calibration). }
+    CalibrationState: Pointer;
 
     { The driver's state above the hardware (Drivers.RealtekWireless). }
     Owner: Pointer;
