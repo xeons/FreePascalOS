@@ -107,6 +107,8 @@ uses
   MediatekWireless.Adapter,
   MediatekWireless.BringUp,
   MediatekWireless.Station,
+  MediatekWireless.BlockAck,
+  MediatekWireless.Worker,
   Debug.Output;
 
 function OptionOff(Name: PChar): Boolean;
@@ -172,6 +174,7 @@ begin
     Report(Adapter, 'stopped before registering (mt7921.stage)');
     Exit;
   end;
+  StartMediatekWorker(Adapter);
   RegisterAdapter(Adapter);
 end;
 
@@ -291,6 +294,7 @@ begin
   Adapter^.LastSignal := -90;
   Adapter^.Scratch := AllocateKernelMemory(ScratchBytes);
   InitializeEvent(Adapter^.RocDone, EventKindSynchronization, False);
+  InitializeMediatekBlockAck(Adapter);
   Device^.EventHandler := @HandleMediatekEvent;
   Device^.PacketHandler := @HandleMediatekPacket;
   Device^.HandlerContext := Adapter;

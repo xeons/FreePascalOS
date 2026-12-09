@@ -71,12 +71,15 @@ interface
 
 uses
   Kernel.Events,
+  Kernel.SpinLock,
   Wireless.Definitions,
   Wireless.Adapters,
   Wireless.Devices,
   MediatekWireless.Commands,
   MediatekWireless.HighEfficiency,
   MediatekWireless.PowerTables,
+  MediatekWireless.BlockAckCommands,
+  MediatekWireless.Reorder,
   MediatekWireless.Device;
 
 const
@@ -96,7 +99,15 @@ const
   StageInitialized = 5;
   StageFull = 99;
 
+  BlockAckQueueSize = 8;
+
 type
+  { A block-ack action frame from the access point, for the worker. }
+  TBlockAckEvent = record
+    Delete: Boolean;
+    Request: TAddBlockAckRequest;
+  end;
+
   PMediatekAdapter = ^TMediatekAdapter;
   TMediatekAdapter = record
     Device: TMediatekDevice;
@@ -159,6 +170,22 @@ type
     RocGranted: Boolean;
     RocUntil: QWord;
     RocDone: TEvent;
+
+    { The worker thread (MediatekWireless.Worker). }
+    WorkerStarted: Boolean;
+    WorkEvent: TEvent;
+    WorkPending: PtrUInt;
+
+    { Block-ack sessions (MediatekWireless.BlockAck): the reorder state
+      per TID, its frames, and the action frames waiting for the worker,
+      under ReorderLock. }
+    ReorderLock: TSpinLock;
+    Reorder: array[0..7] of TMediatekReorderTid;
+    ReorderPool: PMediatekReorderPool;
+    BlockAckQueue: array[0..BlockAckQueueSize - 1] of TBlockAckEvent;
+    BlockAckCount: Integer;
+    { Frames are built here by the worker. }
+    WorkerFrame: array[0..63] of Byte;
 
     { The receive path's buffer for frames given back with their
       security header (under the device's service lock). }

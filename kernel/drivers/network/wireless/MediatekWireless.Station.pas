@@ -104,6 +104,10 @@ function MediatekSetRadio(Context: Pointer; Enabled: Boolean): Boolean;
 procedure MediatekSetPowerSave(Context: Pointer; Enabled: Boolean);
 procedure MediatekGetLinkInfo(Context: Pointer; out Info: TWirelessLinkInfo);
 
+{ Sends a management frame the driver built (protected when it is a
+  robust one and management frame protection is on); any level. }
+function SendMediatekManagement(Adapter: PMediatekAdapter; Frame: PByte; Length: Integer): Boolean;
+
 { The device's handlers (dispatch level). }
 procedure HandleMediatekEvent(Context: Pointer; const Event: TMcuEvent);
 procedure HandleMediatekPacket(Context: Pointer; PacketType: Byte; Data: PByte; Length: Integer);
@@ -123,6 +127,7 @@ uses
   MediatekWireless.Device,
   MediatekWireless.BringUp,
   MediatekWireless.Country,
+  MediatekWireless.BlockAck,
   Debug.Output;
 
 const
@@ -518,6 +523,7 @@ begin
   if not Adapter^.Joined then
     Exit;
   AbortRoc(Adapter);
+  EndMediatekBlockAckSessions(Adapter);
   if Adapter^.Associated then
   begin
     { mt7921_mcu_set_beacon_filter(false): SET_BSS_ABORT, other BSS's
@@ -738,6 +744,17 @@ begin
   Result := TransmitFrame(Adapter, Frame, Length, Protect);
 end;
 
+function SendMediatekManagement(Adapter: PMediatekAdapter; Frame: PByte; Length: Integer): Boolean;
+var
+  Protect: Boolean;
+begin
+  Protect := Adapter^.ManagementProtection and Adapter^.PairwiseKey and ((Frame[4] and 1) = 0) and
+    IsRobustManagement(Frame, Length);
+  if Protect then
+    Frame[1] := Frame[1] or $40;
+  Result := TransmitFrame(Adapter, Frame, Length, Protect);
+end;
+
 function MediatekTransmitData(Context: Pointer; Frame: PByte; Length: Integer; Flags: LongWord): Boolean;
 var
   Adapter: PMediatekAdapter;
@@ -918,6 +935,12 @@ begin
   Result := True;
 end;
 
+procedure Deliver(Adapter: PMediatekAdapter; Frame: PByte; Length: Integer; const Info: TWirelessReceiveInfo);
+begin
+  if not ReorderMediatekReceived(Adapter, Frame, Length, Info) then
+    WirelessFrameReceived(Adapter^.Wireless, Frame, Length, Info);
+end;
+
 procedure ReceiveFrame(Adapter: PMediatekAdapter; Data: PByte; Length: Integer);
 var
   Frame: TReceivedFrame;
@@ -940,6 +963,10 @@ begin
   if Frame.HasSignal and Adapter^.Associated and (Frame.Length >= 16) and
     SameAddress(@Body[10], @Adapter^.Bssid[0]) then
     Adapter^.LastSignal := Frame.SignalDbm;
+  { Block-ack requests and DELBAs are the driver's (mac80211's for mt76). }
+  if (Body[0] = $D0) and not Frame.DecryptFailed and (((Body[1] and $40) = 0) or Frame.Decrypted) and
+    InterceptMediatekBlockAck(Adapter, Body, Frame.Length) then
+    Exit;
   if Frame.Decrypted then
   begin
     Info.Flags := Info.Flags or ReceiveDecrypted;
@@ -960,11 +987,11 @@ begin
       Target[HeaderLength + 7] := Frame.PacketNumber[5];
       Move(Body[HeaderLength], Target[HeaderLength + 8], Frame.Length - HeaderLength);
       Info.Flags := Info.Flags or ReceiveSecurityHeaderPresent;
-      WirelessFrameReceived(Adapter^.Wireless, Target, Frame.Length + 8, Info);
+      Deliver(Adapter, Target, Frame.Length + 8, Info);
       Exit;
     end;
   end;
-  WirelessFrameReceived(Adapter^.Wireless, Body, Frame.Length, Info);
+  Deliver(Adapter, Body, Frame.Length, Info);
 end;
 
 procedure HandleMediatekPacket(Context: Pointer; PacketType: Byte; Data: PByte; Length: Integer);

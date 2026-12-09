@@ -69,6 +69,8 @@ mt76_connac_mcu.h sta_rec_he_v2: he_mac_cap he_phy_cap pkt_ext max_nss_mcs max_n
 mt76_connac_mcu.h sta_rec_he_6g_capa: capa
 mt76_connac_mcu.h bss_info_uni_bss_color: enable bss_color
 mt76_connac_mcu.h bss_info_uni_he: he_rts_thres he_pe_duration su_disable max_nss_mcs max_nss_mcs[1] max_nss_mcs[2]
+mt76_connac_mcu.h sta_rec_ba: tid ba_type amsdu ba_en ssn winsize
+mt76_connac_mcu.h wtbl_ba: tid ba_type sn ba_en ba_winsize peer_addr rst_ba_tid rst_ba_sel rst_ba_sb
 mt76_connac_mcu.h wtbl_generic: peer_addr muar_idx skip_tx cf_ack qos mesh adm partial_aid baf_en aad_om
 mt76_connac_mcu.h wtbl_rx: rcid rca1 rca2 rv
 mt76_connac_mcu.h wtbl_hdr_trans: to_ds from_ds no_rx_trans
