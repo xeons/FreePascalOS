@@ -104,10 +104,13 @@ uses
   RealtekWireless.Channel,
   RealtekWireless.Station,
   RealtekWireless.Scan,
+  RealtekWireless.Calibration,
   Debug.Output;
 
 const
   WorkScanBatchEnded = $01;
+  WorkTrack = $02;
+  TrackNanoseconds = 2000 * 1000000;
   WorkerPriority = 12;
   WorkerStackBytes = 64 * 1024;
   PendingFrames = 4;
@@ -503,7 +506,10 @@ end;
 
 function StartScan(Context: Pointer; const Request: TWirelessScanRequest): Boolean;
 begin
+  CalibrationScanNotify(PRealtekLink(Context)^.Device, True);
   Result := StartFirmwareScan(PRealtekLink(Context)^.Device, Request);
+  if not Result then
+    CalibrationScanNotify(PRealtekLink(Context)^.Device, False);
 end;
 
 procedure StopScan(Context: Pointer);
@@ -514,7 +520,21 @@ begin
   if not Link^.Device^.Scanning then
     Exit;
   StopFirmwareScan(Link^.Device);
+  CalibrationScanNotify(Link^.Device, False);
   WirelessScanFinished(Link^.Wireless, True);
+end;
+
+{ __rtw89_set_channel, then the band's TSSI set-up and the channel's
+  calibrations (rtw8852b_rfk_band_changed, rtw8852b_rfk_channel). }
+procedure TuneAndCalibrate(Device: PRealtekDevice; const Channel: TRealtekChannel);
+var
+  BandChanged: Boolean;
+begin
+  BandChanged := (not Device^.Channel.Valid) or (Device^.Channel.Band <> Channel.Band);
+  SetRealtekChannel(Device, Channel);
+  if BandChanged then
+    CalibrationBandChanged(Device);
+  CalibrateChannel(Device);
 end;
 
 function JoinNetwork(Context: Pointer; const Join: TWirelessJoin): Boolean;
@@ -530,7 +550,7 @@ begin
     Exit;
   if Device^.Scanning then
     StopScan(Context);
-  SetRealtekChannel(Device, Channel);
+  TuneAndCalibrate(Device, Channel);
   Device^.BeaconInterval := Join.BeaconInterval;
   Device^.DtimPeriod := Join.DtimPeriod;
   Result := SetStationBssid(Device, Join.Bssid);
@@ -561,7 +581,7 @@ begin
   Device := Link^.Device;
   if (Association.ChannelWidth > 20) and
     MakeRealtekChannel(Association.Frequency, Association.CenterFrequency, Association.ChannelWidth, Channel) then
-    SetRealtekChannel(Device, Channel);
+    TuneAndCalibrate(Device, Channel);
   SelectRates(Association.ResponseElements, Association.ResponseElementsLength,
     Device^.Channel.Band = RealtekBand2Ghz, Association.SupportedRates, Device^.Channel.Width, Device^.MacId,
     Link^.LastRawRssi, Association.UseHt, Association.UseVht, Association.UseHe, Rate);
@@ -612,18 +632,31 @@ procedure RunWorker(Context: Pointer);
 var
   Link: PRealtekLink;
   Work: PtrUInt;
+  LastTrack: QWord;
 begin
   Link := PRealtekLink(Context);
+  LastTrack := ClockNanoseconds;
   repeat
     WaitForEventWithOptions(Link^.WorkEvent, 20, False);
     FlushStalePending(Link);
+    if ClockNanoseconds - LastTrack >= TrackNanoseconds then
+    begin
+      LastTrack := ClockNanoseconds;
+      AtomicOr(Link^.WorkPending, WorkTrack);
+    end;
     Work := AtomicExchange(Link^.WorkPending, 0);
     if Work = 0 then
       Continue;
     AcquireMutex(WirelessLock);
     if (Work and WorkScanBatchEnded) <> 0 then
       if not ContinueFirmwareScan(Link^.Device) then
+      begin
+        CalibrationScanNotify(Link^.Device, False);
         WirelessScanFinished(Link^.Wireless, False);
+      end;
+    if (Work and WorkTrack) <> 0 then
+      if Link^.Associated and not Link^.Device^.Scanning then
+        TrackCalibration(Link^.Device);
     ReleaseMutex(WirelessLock);
   until False;
 end;

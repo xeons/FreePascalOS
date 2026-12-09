@@ -116,6 +116,7 @@ uses
   RealtekWireless.TransmitPower,
   RealtekWireless.Coexistence,
   RealtekWireless.ReceivePaths,
+  RealtekWireless.Calibration,
   RealtekWireless.WlanAdapter,
   Debug.Output;
 
@@ -410,6 +411,7 @@ begin
   DebugWriteDecimal(Device^.ReceivedPackets);
   DebugWrite(' packets received so far');
   SayEnd;
+  InitializeCalibration(Device);
   if StageDone(Adapter, StageCalibration) then
   begin
     StopAdapter(Adapter);
