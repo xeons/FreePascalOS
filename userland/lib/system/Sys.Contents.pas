@@ -113,6 +113,7 @@ uses
   Sys.Sockets,
   Sys.LocalSockets,
   Sys.NetworkInterfaces,
+  Sys.ConnectionSharing,
   Sys.AddressText,
   Sys.InterfaceText,
   Sys.HostLookup,

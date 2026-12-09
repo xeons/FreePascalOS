@@ -298,7 +298,7 @@ LOADER_EFI := $(BUILD_DIRECTORY)/$(EFI_BOOT_FILE)
 KERNEL_ELF := $(BUILD_DIRECTORY)/kernel.elf
 
 .PHONY: unicode-test runtime-text-test call-frame-info-test all loader kernel esp run debug test test-disk image font clean check-kernel imaging-controls-test icon-test apps-test paint-test aml-test region-tree-test mapped-file-test frame-run-test clock-page-test hpet-test mount-test scheduler-policy-test responsiveness-policy-test topology-test acpi-power-test sntp-test aslr-test acpi-device-test device-tree-test gem-descriptor-test serial-port-test hdmi-audio-test usb-descriptor-test nvme-queue-test acpi-table-test virtio-used-ring-test graphics-logic-test intel-gpu-test tcp-test drawing-test font-test text-test chart-test settings-test logging-test files-test browser-test controls-test date-controls-test shell-test suspend-stress amdgpu-logic-test \
-	crypto-test tls-test wget-test http-test ipv6-test network-protocol-test image-test compression-test archive-test decompression-test media-test video-test ssh-test netstat-test av1-test \
+	crypto-test tls-test wget-test http-test ipv6-test sharing-test network-protocol-test image-test compression-test archive-test decompression-test media-test video-test ssh-test netstat-test av1-test \
 	ports-test pkg-test quic-test css-test json-test wasm-test wasm-spec-test wasm-spec-test-3 svg-test xml-test xml-test-expectations web-test javascript-test test262 test262-expectations web-layout-test webrender web-load-test web-script-test webbrowse wpt web-ipc-test navigation-controls-test update-fonts system-panels-test processors-test
 
 all: esp
@@ -678,7 +678,7 @@ $(TEST_DISK): scripts/make-test-disk.sh scripts/exfat-tool.py
 
 test-disk: $(TEST_DISK)
 
-test: unicode-test runtime-text-test c-abi-check c-abi-layout-test c-header-example-test call-frame-info-test native-fpc-test fpc-packages-test aml-test region-tree-test mapped-file-test frame-run-test mount-test file-system-image-test scheduler-policy-test responsiveness-policy-test clock-page-test aslr-test acpi-device-test acpi-power-test sntp-test device-tree-test gem-descriptor-test serial-port-test hdmi-audio-test usb-descriptor-test nvme-queue-test acpi-table-test virtio-used-ring-test graphics-logic-test intel-gpu-test tcp-test pi5-eeprom-test drawing-test font-test text-test chart-test settings-test logging-test files-test browser-test controls-test date-controls-test system-panels-test shell-test apps-test paint-test crypto-test tls-test wget-test http-test ipv6-test network-protocol-test image-test compression-test archive-test decompression-test media-test video-test ssh-test netstat-test av1-test amdgpu-logic-test wireless-test \
+test: unicode-test runtime-text-test c-abi-check c-abi-layout-test c-header-example-test call-frame-info-test native-fpc-test fpc-packages-test aml-test region-tree-test mapped-file-test frame-run-test mount-test file-system-image-test scheduler-policy-test responsiveness-policy-test clock-page-test aslr-test acpi-device-test acpi-power-test sntp-test device-tree-test gem-descriptor-test serial-port-test hdmi-audio-test usb-descriptor-test nvme-queue-test acpi-table-test virtio-used-ring-test graphics-logic-test intel-gpu-test tcp-test pi5-eeprom-test drawing-test font-test text-test chart-test settings-test logging-test files-test browser-test controls-test date-controls-test system-panels-test shell-test apps-test paint-test crypto-test tls-test wget-test http-test ipv6-test sharing-test network-protocol-test image-test compression-test archive-test decompression-test media-test video-test ssh-test netstat-test av1-test amdgpu-logic-test wireless-test \
 		quic-test css-test json-test wasm-test svg-test xml-test web-test javascript-test web-layout-test web-load-test web-script-test web-ipc-test navigation-controls-test imaging-controls-test icon-test cache-policy-test ports-test pkg-test hpet-test clang-driver-test esp $(TEST_DISK) \
 		$(SYSTEM_DISK)
 	scripts/test-qemu.sh $(ARCH) $(ESP_DIRECTORY) $(TEST_DISK) $(SYSTEM_DISK)
@@ -693,9 +693,17 @@ test: unicode-test runtime-text-test c-abi-check c-abi-layout-test c-header-exam
 	scripts/test-virtio-gpu.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
 	scripts/test-ssh.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
 	scripts/test-wireless.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
+	scripts/test-sharing.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
 	scripts/test-logging.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
 	scripts/test-lcl.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
 	@$(MAKE) --no-print-directory arm64-test-if-available
+
+# Connection sharing end to end: a router system shares QEMU's user
+# network with a client system on a second network (DHCP, DNS forwarding,
+# translation, ping, HTTP); also run by make test.
+.PHONY: sharing-qemu-test
+sharing-qemu-test: esp $(SYSTEM_DISK)
+	scripts/test-sharing.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
 
 # The wireless stack end to end on the simulated radio (simradio) with
 # wifisim's access points: scan, open, WPA2, WPA3, transition, OWE and
@@ -2356,6 +2364,27 @@ ipv6-test: $(IPV6_TEST)
 		{ grep FAIL build/tools/ipv6-test.out; echo "IPV6 TEST FAILED (build/tools/ipv6-test.out)"; exit 1; }
 	@echo "IPV6 TEST PASSED: $$(tail -n 1 build/tools/ipv6-test.out | cut -d ' ' -f 3-)"
 
+# Connection sharing's pure parts on the host: incremental checksums,
+# TCP following, the connection tracking table, outside ports, address
+# translation (ICMP errors included), IPv4 fragments, forwarding rules.
+SHARING_TEST := build/tools/SharingTest
+SHARING_TEST_SOURCES := tools/SharingTest/SharingTest.pas tools/CryptoTest/TestChecks.pas \
+	kernel/network/Network.ByteOrder.pas kernel/network/Network.Checksums.pas \
+	kernel/network/Network.ChecksumAdjustment.pas kernel/network/Network.TcpTracking.pas \
+	kernel/network/Network.ConnectionTracking.pas kernel/network/Network.TranslationPorts.pas \
+	kernel/network/Network.AddressTranslation.pas kernel/network/Network.Ipv4FragmentBuilder.pas \
+	kernel/network/Network.ForwardingRules.pas
+
+$(SHARING_TEST): $(SHARING_TEST_SOURCES)
+	@mkdir -p build/tools/sharing-test-units
+	fpc -Mobjfpc -O2 -Cr -vew -Futools/SharingTest -Futools/CryptoTest -Fukernel/network \
+		-FUbuild/tools/sharing-test-units -o$@ tools/SharingTest/SharingTest.pas
+
+sharing-test: $(SHARING_TEST)
+	@$(SHARING_TEST) > build/tools/sharing-test.out || \
+		{ grep FAIL build/tools/sharing-test.out; echo "SHARING TEST FAILED (build/tools/sharing-test.out)"; exit 1; }
+	@echo "SHARING TEST PASSED: $$(tail -n 1 build/tools/sharing-test.out | cut -d ' ' -f 3-)"
+
 # wget's URLs, response heads, chunked decoding, cookies, authentication
 # and recursion's pieces build for the host too (the HTTP ones from
 # libhttp).
@@ -2496,7 +2525,8 @@ NETWORK_PROTOCOL_TEST := build/tools/NetworkProtocolTest
 NETWORK_PROTOCOL_TEST_SOURCES := $(wildcard tools/NetworkProtocolTest/*.pas) tools/CryptoTest/TestChecks.pas \
 	userland/lib/system/Sys.DnsMessages.pas userland/lib/system/Sys.DnsNames.pas \
 	userland/lib/system/Sys.DnsCache.pas userland/lib/system/Sys.InternetAddresses.pas \
-	$(wildcard userland/system/network/NetworkService.Dhcp*Messages.pas) userland/system/network/NetworkService.DhcpOffers.pas
+	$(wildcard userland/system/network/NetworkService.Dhcp*Messages.pas) userland/system/network/NetworkService.DhcpOffers.pas \
+	userland/system/network/NetworkService.DhcpAddressPool.pas
 
 $(NETWORK_PROTOCOL_TEST): $(NETWORK_PROTOCOL_TEST_SOURCES)
 	@mkdir -p build/tools/network-protocol-test-units

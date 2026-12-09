@@ -30,7 +30,9 @@
   (Network.MulticastGroups; lo takes every group) or 224.0.0.1, or (UDP
   to port 68 only) anything on an interface without an address yet,
   which a DHCP client needs.
-  Nothing is forwarded. Fragments are put together first
+  Others are forwarded if the arrival interface forwards
+  (Network.Ipv4Forwarding), else dropped; an answer to a flow a shared
+  network began goes on to its host before local delivery. Fragments are put together first
   (Network.Fragments); then the datagram goes to ICMP, IGMP, UDP or
   TCP, and a protocol nobody speaks is answered with protocol
   unreachable.
@@ -40,8 +42,9 @@
   multicast group the interface asked for or the routes', sent to its
   01:00:5e Ethernet address), the source address if the sender has
   none, and puts the header in front.
-  Datagrams are never fragmented: one that does not fit the interface's
-  MTU fails with ErrorMessageTooLong. TCP sets "don't fragment". A
+  Datagrams this machine sends are never fragmented: one that does not
+  fit the interface's MTU fails with ErrorMessageTooLong (forwarded ones
+  are, Network.Ipv4Forwarding). TCP sets "don't fragment". A
   loopback source never leaves by another interface than lo
   (ErrorNetworkUnreachable). Identifications are a keyed hash of the
   addresses and protocol plus a counter (Network.UnpredictableNumbers,
@@ -110,6 +113,7 @@ uses
   Network.Statistics,
   Network.UnpredictableNumbers,
   Network.InputFilter,
+  Network.Ipv4Forwarding,
   Runtime.Memory,
   Memory.KernelHeap;
 
@@ -146,10 +150,9 @@ begin
   Result.PrefixLength := NetworkInterface^.PrefixLength;
 end;
 
-{ Drops a datagram whose addresses must not come in on the interface
-  (Network.InputFilter), or that is not for this machine. }
-function AddressesAreAcceptable(NetworkInterface: PNetworkInterface; constref Datagram: TIpDatagram;
-  DestinationPort: Word): Boolean;
+{ False for a datagram whose addresses must not come in on the
+  interface (Network.InputFilter). }
+function AddressesAreAcceptable(NetworkInterface: PNetworkInterface; constref Datagram: TIpDatagram): Boolean;
 var
   Arrival: TArrivalInterface;
   SourceIsOwn: Boolean;
@@ -160,8 +163,7 @@ begin
   SourceIsOwn := not Arrival.IsLoopback and (Datagram.Source <> 0) and
     (FindInterfaceWithAddress(Datagram.Source) <> nil);
   Result := not Ipv4SourceIsMartian(Datagram.Source, Datagram.Protocol, Arrival, SourceIsOwn) and
-    not Ipv4DestinationIsMartian(Datagram.Destination, Arrival) and
-    AcceptsDestination(NetworkInterface, Datagram.Destination, Datagram.Protocol, DestinationPort);
+    not Ipv4DestinationIsMartian(Datagram.Destination, Arrival);
 end;
 
 { The UDP destination port of an unfragmented datagram (0 if it is not
@@ -182,6 +184,9 @@ var
 begin
   Payload := Datagram.Header + Datagram.HeaderLength;
   PayloadLength := Datagram.TotalLength - Datagram.HeaderLength;
+  { An answer to a flow a shared network began goes on to its host. }
+  if not Datagram.IsBroadcast and ForwardTranslatedAnswer(Datagram) then
+    Exit;
   if Datagram.Protocol in [IpProtocolIcmp, IpProtocolIgmp, IpProtocolUdp, IpProtocolTcp] then
     Inc(NetworkStatistics.Ip.Delivered);
   case Datagram.Protocol of
@@ -229,11 +234,21 @@ begin
   Datagram.TimeToLive := Data[8];
   Datagram.ArrivalInterface := NetworkInterface;
   Datagram.Header := Data;
-  if not AddressesAreAcceptable(NetworkInterface, Datagram,
-     UdpDestinationPort(Data, Datagram.HeaderLength, Datagram.TotalLength)) then
+  if not AddressesAreAcceptable(NetworkInterface, Datagram) then
   begin
     Inc(NetworkStatistics.Ip.AddressErrors);
     CountReceiveDrop(NetworkInterface);
+    Exit;
+  end;
+  if not AcceptsDestination(NetworkInterface, Datagram.Destination, Datagram.Protocol,
+     UdpDestinationPort(Data, Datagram.HeaderLength, Datagram.TotalLength)) then
+  begin
+    { Not for this machine: forwarded if the interface forwards. }
+    if not ForwardIpv4Datagram(Datagram) then
+    begin
+      Inc(NetworkStatistics.Ip.AddressErrors);
+      CountReceiveDrop(NetworkInterface);
+    end;
     Exit;
   end;
   Datagram.IsBroadcast := IsBroadcastFor(NetworkInterface, Datagram.Destination) or
