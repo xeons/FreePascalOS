@@ -881,6 +881,11 @@ const
   ManageSnapLeft = 9;
   ManageSnapRight = 10;
   ManageMaximizeVertically = 11;
+  { Full screen: the client area covers its whole display, without the
+    frame and above the shell's taskbar (a video player); Restore or
+    LeaveFullScreen gives it its place back. }
+  ManageFullScreen = 12;
+  ManageLeaveFullScreen = 13;
 
   { EventShellWindowChanged's Flags. Visible: on the screen; Minimized:
     hidden by minimizing (it comes back from the taskbar); Active: it or

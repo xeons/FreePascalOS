@@ -72,6 +72,9 @@ procedure ToggleMaximized(Window: TServerWindow);
 { Fills the work area again, keeping the size to go back to (the screen,
   its scale or its work area changed). }
 procedure MaximizeAgain(Window: TServerWindow);
+{ Covers the window's whole display (frameless, above the taskbar) or
+  gives it the place it had back. }
+procedure SetFullScreen(Window: TServerWindow; Value: Boolean);
 { Unmaps and closes the window's surface section. }
 procedure ReleaseSurface(Window: TServerWindow);
 procedure DestroyWindow(Window: TServerWindow);
@@ -373,6 +376,29 @@ begin
   Restore := Window.RestoreBounds;
   ToggleMaximized(Window);
   Window.RestoreBounds := Restore;
+end;
+
+procedure SetFullScreen(Window: TServerWindow; Value: Boolean);
+begin
+  if Window.FullScreen = Value then
+    Exit;
+  { The frame, shadow and corners go or come back. }
+  if Window.Visible then
+    DamageWindow(Window);
+  if Value then
+  begin
+    Window.FullScreenRestore := ClientRectangle(Window);
+    Window.FullScreen := True;
+    RaiseWindow(Window);
+    RequestResize(Window, WindowScreen(Window)^.Bounds);
+    Exit;
+  end;
+  Window.FullScreen := False;
+  RaiseWindow(Window);
+  if Window.Maximized then
+    MaximizeAgain(Window)
+  else
+    RequestResize(Window, Window.FullScreenRestore);
 end;
 
 procedure ReleaseSurface(Window: TServerWindow);
