@@ -78,7 +78,7 @@ type
     { Track indices of Demuxer, -1 for none; the queues may be nil when
       their track is. The thread starts at once. }
     constructor Create(Demuxer: TMediaDemuxer; AudioQueue, VideoQueue: TMediaPacketQueue;
-      AudioTrack, VideoTrack: LongInt);
+      AudioTrack, VideoTrack: LongInt; SubtitleTrack: LongInt = -1; SubtitleQueue: TMediaPacketQueue = nil);
     destructor Destroy; override;
     { Asks for a move to Microseconds; done before the next packet. }
     procedure Seek(Microseconds: Int64);
@@ -108,14 +108,17 @@ const
   StarvingCount = 3;
 
 constructor TMediaDemuxThread.Create(Demuxer: TMediaDemuxer; AudioQueue, VideoQueue: TMediaPacketQueue;
-  AudioTrack, VideoTrack: LongInt);
+  AudioTrack, VideoTrack: LongInt; SubtitleTrack: LongInt; SubtitleQueue: TMediaPacketQueue);
 begin
   FDemuxer := Demuxer;
   FAudioQueue := AudioQueue;
   FVideoQueue := VideoQueue;
   FAudioTrack := AudioTrack;
   FVideoTrack := VideoTrack;
-  FSubtitleTrack := -1;
+  FSubtitleTrack := SubtitleTrack;
+  FSubtitleQueue := SubtitleQueue;
+  if FSubtitleQueue = nil then
+    FSubtitleTrack := -1;
   if FAudioQueue = nil then
     FAudioTrack := -1;
   if FVideoQueue = nil then
