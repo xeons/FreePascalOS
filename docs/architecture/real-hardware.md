@@ -25,8 +25,8 @@ sparse (about 360 MiB of its 1.7 GiB hold data). Firmware finds the
 loader by the removable media path, so no boot entry is needed; Secure
 Boot must be off, as the loader is not signed. The kernel finds the
 system volume by its label on the USB disk (`/disk1p2` behind QEMU's
-xHCI) and mounts the ESP like any volume (`/volumes/disk1p1`). README's
-"Trying it on a real PC" has the steps (dd or an image writer, the
+xHCI) and mounts the ESP like any volume (`/volumes/disk1p1`). docs/Building.md's
+"Real hardware" has the steps (dd or an image writer, the
 firmware's boot menu).
 
 The stick's menu: start as usual; safe graphics (`gpu=safe`); text mode

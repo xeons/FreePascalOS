@@ -165,8 +165,8 @@ how the existing pieces fit together.
       by the thread's crossings, not charged whole to the last sample
 - [ ] An I/O scheduler, so a thread's quality of service also gives its
       disk requests a priority
-- [ ] responsivetest (scripts/test-responsiveness.sh) not yet run in the suite:
-      tune its lateness allowances once seen under TCG and KVM
+- [x] responsivetest (scripts/test-responsiveness.sh) runs in the suite and
+      passes under TCG and KVM (37 checks)
 - [x] Stack back trace in the panic screen (frame pointer walk, kernel
       symbol table made at build time, also over netlog; testpanic option)
 - [x] Kernel stack traces of any thread (kshell `trace`, the hang watch)
@@ -811,7 +811,8 @@ how the existing pieces fit together.
       process starts or ends for that long
 - [ ] TThread.Suspend from another thread (the kernel supports it; Classes
       still uses the Unix TThread, which refuses)
-- [ ] Time zones (the real-time clock is taken as UTC, and so is everything else)
+- [x] Time zones: a database of zones with their daylight saving rules, the
+      system's zone, local times everywhere, TZ= per program
 - [x] Processor exceptions passed to the program (exception record on the
       user stack, runtime dispatcher); catchable EAccessViolation,
       EDivByZero, EZeroDivide, ...; x87 and SIMD exceptions enabled
@@ -1450,7 +1451,7 @@ normalized (0-65535), not pixels.
       Network.settings, IPv4 fragments sent and IPv4 path MTU for UDP,
       delayed (random) answers to MLD and IGMP queries, ping -s over
       fragments
-- [ ] Wi-Fi (later, a project of its own): the Intel CNVi driver
+- [x] Wi-Fi (now its own section, "Wireless"): the Intel CNVi driver
       (Alder Lake-P, 8086:51f0) with its firmware from linux-firmware
       (iwlwifi licence, in firmware/ beside the Realtek files), scanning,
       WPA2/WPA3 (802.11 frames, the 4-way handshake, CCMP), and choosing
@@ -1531,8 +1532,9 @@ normalized (0-65535), not pixels.
       interfaces, `netshare`; host tests (`make sharing-test`, the DHCP
       server in `make network-protocol-test`) and a two-system QEMU test
       (`make sharing-qemu-test`)
-- [ ] The hotspot (wireless service) shares through
-      `Sys.ConnectionSharing.ShareConnection` (`WirelessService.Sharing`)
+- [x] The hotspot (wireless service) shares through
+      `Sys.ConnectionSharing.ShareConnection` (`WirelessService.Sharing`),
+      and its DHCP offers the hotspot as DNS server
 - [ ] IPv6 for shared networks: router advertisements with a prefix
       from DHCPv6 prefix delegation (IA_PD) or a ULA prefix with NPTv6
       (RFC 6296); now IPv4 only
@@ -2075,8 +2077,8 @@ cortex-a72` (see "The AArch64 port" in docs/Architecture.md).
       verifies and removes a package
 - [x] Pascal ports: hello, pkg-selftest, ptop (from the Free Pascal source
       release, with a patch for standard input and output)
-- [ ] Build and test the C ports once `make c-toolchain` exists: zlib, lua,
-      sqlite3, then bash (committed, status "untested")
+- [x] Build and test the C ports once `make c-toolchain` exists: zlib, lua,
+      sqlite3 and bash (all status "tested")
 - [x] The program loader finds shared libraries in /usr/local/lib after /lib
       (needed libraries and LoadLibrary by a bare name; coretest checks it)
 - [x] Ported graphical programs: a package installs a program folder
@@ -2136,7 +2138,7 @@ Part 1 (encodings, HTML parsing, DOM):
 - [x] Events: EventTarget, capture/bubble dispatch, once/passive, stop flags
 - [x] Ranges and StaticRange (live ranges adjusted by the mutation
       algorithms), the document's selection
-- [ ] NodeIterator/TreeWalker
+- [x] NodeIterator/TreeWalker (platform/71-traversal.js)
 - [x] MutationObserver on the observer hook (the script bindings)
 - [x] HTML fragment serialization, innerHTML/outerHTML/insertAdjacentHTML
 - [x] `htmldump`; host test (`make web-test`) with html5lib-format cases
@@ -2357,7 +2359,7 @@ Script bindings (`Web.Bindings*`, `Web.Script*`):
       [HTMLConstructor], reactions, upgrades, customized built-ins,
       ElementInternals with form-associated custom elements,
       CustomStateSet), the Fullscreen API and the Pointer Lock API
-- [ ] TreeWalker, synchronous XHR, XML parsing (DOMParser's XML types,
+- [ ] Synchronous XHR, XML parsing (DOMParser's XML types,
       responseXML), the unhandledrejection event, Selection.modify,
       delegatesFocus in the focusing steps
 - [x] DOMParser (text/html), SVGElement/SVGGraphicsElement/SVGSVGElement,
@@ -2558,8 +2560,8 @@ Script bindings (`Web.Bindings*`, `Web.Script*`):
       mousemove while pressed, dblclick, autoscroll, the wheel during a
       drag; sticky and transformed text selected where it is shown; a
       pointer fuzz test (WebLoadTest.Pointer) and webbrowse pointer steps
-- [ ] DOM: TreeWalker, NodeIterator and NodeFilter (document.createTreeWalker
-      is missing)
+- [x] DOM: TreeWalker, NodeIterator and NodeFilter (document.createTreeWalker,
+      platform/71-traversal.js)
 - [ ] Web view: selecting text inside frames (a press in a frame clears the
       selection)
 - [ ] Web view: drawing a field's selection, dragging the bars of inner
@@ -2858,8 +2860,8 @@ in the order they would be built:
       mediaplay (`-k` checksums WebM/MP4 VP8/VP9 video); `make video-test`
       (vpxenc streams, WebM/MP4 through libmedia, damaged streams, the
       libvpx test vectors when present) and a coretest line
-- [ ] Register libav1's decoder with `Media.VideoDecoders.RegisterVideoDecoder`
-      and link it into mediaplay
+- [x] Register libav1's decoder with `Media.VideoDecoders.RegisterVideoDecoder`
+      and link it into mediaplay (and the Media Player)
 - [ ] libvideo: frame-parallel VP9 decoding (the next frame's rows as
       their references' rows finish) and row-parallel decoding of
       single-tile VP9 streams (parsing and reconstruction apart);

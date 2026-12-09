@@ -495,7 +495,7 @@ image: esp
 TEST_DISK := $(BUILD_DIRECTORY)/test-disk.img
 SYSTEM_DISK := $(BUILD_DIRECTORY)/system-disk.img
 
-# A USB stick for real PCs (README, "Trying it on a real PC"): one GPT
+# A USB stick for real PCs (docs/Building.md, "Real hardware"): one GPT
 # disk with the EFI system partition (the loader, the kernel, the boot
 # menu of boot/usb) and the system volume with room to spare for the
 # boot logs and hardware reports. Written with dd or any image writer.

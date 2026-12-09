@@ -1,0 +1,135 @@
+# Using FreePascalOS
+
+How the running system starts, logs in, is configured and reached from
+another machine. [Building.md](Building.md) covers building and booting
+it; the architecture notes ([Architecture.md](Architecture.md)) cover how
+it works.
+
+## Accounts
+
+A fresh system volume has two accounts: `root` (password `root`) and
+`user` (uid 1000, home `/home/user`, password `user`). `su user` becomes
+the ordinary user, `passwd` changes a password, `useradd NAME` adds a
+user (`userdel`, `usermod` too). The Control Panel's Users page does the
+same; as `user` it asks for root's password where it must.
+
+## Boot modes and services
+
+After startup the kernel runs the service manager (`/bin/servicemanager`)
+from the system volume (the volume labelled `FPOSROOT`, or the one named
+by the `root=` option). It starts the services of the boot mode, defined
+in `/etc/services` (`service list` shows them, `service
+status|start|stop|restart NAME` manages one; their output is in
+`/var/log/NAME.log`):
+
+- **Graphical** (the default): the display server, then the login
+  window; logging in starts the desktop as that user. The Start menu has
+  the programs, Log off and Shut down; Ctrl+Shift+Escape opens the Task
+  Manager. The serial port (the terminal `make run` starts in) keeps a
+  text login for debugging.
+- **Text** (`mode=text`): a login on the console, the screen and the
+  serial port.
+- **Report** (`mode=report`): writes the hardware report (`hwreport`)
+  onto the boot volume and powers off.
+
+`autologin=USER` logs USER in without asking: the first session on the
+screen in graphical mode, every console login in text mode. So
+`autologin=user` boots straight to the desktop, and `mode=text
+autologin=root` to a root shell. `init=/bin/program` runs another first
+program instead of the service manager (the tests use
+`init=/bin/coretest`); `init=/bin/sh` gives a root shell on the console
+with no services.
+
+Programs see the system volume as `/`; every mounted volume is also
+reachable as `/volumes/disk1p1`, `/volumes/disk1p2`, ... (a USB disk
+plugged in later appears there too; `volumes -w` shows them come and go).
+
+## Kernel options
+
+Kernel options go in `\FreePascalOS\options.txt` on the boot volume (one
+line, words separated by spaces, e.g. `mode=text autologin=root`); a
+USB stick's boot menu adds more per choice. The full list is in
+`kernel/core/Kernel.Options.pas`; the common ones:
+
+| Option | Effect |
+|--------|--------|
+| `mode=text`, `mode=report` | the boot mode (above) |
+| `autologin=USER` | log USER in without asking |
+| `init=/bin/program` | another first program |
+| `root=VOLUME` | the system volume |
+| `processors=N` | use at most N processors |
+| `keymap=us\|uk\|de\|fr` | the console's keyboard layout |
+| `gpu=safe`, `gpu.only=amdgpu\|intel`, `gpu.disable=amdgpu,intel` | which graphics drivers start |
+| `heapchecks`, `heapchecks=fill` | heap checking (below) |
+| `netlog=ADDRESS` | send the kernel log to `scripts/netlog.py` on that machine |
+| `netshell=PORT` | the kernel debug shell over TCP |
+| `kshell` | the kernel debug shell on the console |
+| `bootlog=off` | do not write `/var/log/boot-N.log` |
+
+The Control Panel's kernel options page edits options.txt in place.
+
+## Settings
+
+The Control Panel (Start menu, or `controlpanel [display|mouse|keyboard|
+sound|datetime|network|users|power|...]`) changes the machine's
+settings.
+
+Underneath, settings live in `/etc/settings` (the system's) and in
+`.settings` in each user's home (`/home/user/.settings`; root's home is
+`/`, so `/.settings`), one text file per group (`Notepad.settings`,
+`Display.settings`, ...), which may be edited by hand. A user's value
+wins over the system's, which wins over the program's default. `settings
+list` shows the groups, `settings list Notepad` a group's keys,
+`settings get -s Display/0/Scale` one value of the system's, `settings
+set Terminal/FontSize 140` changes one; `settings delete -s Display`
+forgets the remembered display modes and scales.
+
+## The system's log
+
+The log service keeps the System, Security, Application and Setup
+channels in `/var/log/journal`. `log` shows, follows, filters and
+exports them (JSON, CSV); the Log Viewer shows them in a window.
+Programs write with `LogInfo('source', 'message')` (libsystem). See
+[architecture/diagnostics.md](architecture/diagnostics.md#logging).
+
+## Remote access
+
+The SSH server (`sshd`, on by default) listens on port 22, so another
+machine logs in with OpenSSH's own tools:
+
+```
+ssh user@fpos-machine                 # a shell in a pseudo-terminal
+ssh user@fpos-machine 'ls -l /bin'    # one command
+scp notes.txt user@fpos-machine:      # copy files (SFTP underneath)
+sftp user@fpos-machine
+ssh -L 8080:localhost:80 -A user@fpos-machine   # forward a port and your agent
+```
+
+The key exchange is post-quantum (mlkem768x25519-sha256, OpenSSH 9.9's
+default). Passwords work (`user`/`user`, `root`/`root` on a fresh
+system); for key logins put your public key in `~/.ssh/authorized_keys`
+on the system (`/home/user/.ssh`; root's is `/.ssh`). The server makes
+its host keys in `/etc/ssh` on its first start; `/etc/ssh/sshd_config`
+sets the port, whether passwords and root logins are allowed, and takes
+OpenSSH's authorized_keys options, user and host certificates, `Match`
+blocks, forwarding and keep-alive settings (`service restart sshd`
+applies a change). Under QEMU, `make run` does not forward a port; add
+`hostfwd=tcp::2222-:22` to QEMU's network options to reach it.
+
+The system has a client too: `ssh` (an interactive shell with `~.` to
+disconnect, `-L`, `-R`, `-A`, keys from the agent or `~/.ssh/id_ed25519`,
+`~/.ssh/known_hosts`), `ssh-keygen` (ed25519 and ecdsa keys) and `ssh-add
+-l` for a forwarded agent.
+
+## Heap checking
+
+Heap checking catches use after free, writes after free, writes past the
+end of a block, double frees and reads of memory that was never set, in
+the kernel heap and in every program. The kernel option `heapchecks`
+turns it on for both (`make test` always does), `heapchecks=fill`
+without the quarantine. For one program, an environment variable
+overrides the option: `HEAP_CHECKS=all program`, `HEAP_CHECKS=fill
+program` or `HEAP_CHECKS=off program`. A failed check ends the program
+with a report on standard error and the console (exit status 204); in
+the kernel it is a panic. See
+[architecture/diagnostics.md](architecture/diagnostics.md#heap-checking).
