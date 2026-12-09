@@ -11916,7 +11916,7 @@ Panel's Wi-Fi tab, the taskbar's Wi-Fi icon).
   Wireless.Thread       management frames, EAPOL, timers under the wireless lock
 =========== Wireless.Adapters (the driver interface) ===========
   Drivers.IntelWireless (AX210, AX211)          Drivers.SimulatedRadio (simradio)
-  Drivers.RealtekWireless, Drivers.MediatekWireless (first stage: recognized and checked, not registered)
+  Drivers.RealtekWireless (to the PHY tables), Drivers.MediatekWireless (first stage): not registered yet
 ```
 
 ### The 802.11 layer
@@ -12249,54 +12249,138 @@ machine (8086:2725):
 
 `Drivers.RealtekWireless` and the `RealtekWireless.*` units translate
 Linux's rtw89 (dual GPL-2.0/BSD-3-Clause; translated under BSD-3-Clause
-with Realtek's notice in each unit). **First stage only: no wlan adapter
-is registered yet.**
+with Realtek's notice in each unit). **The RTL8852BE and RTL8852AE are
+brought up to the PHY tables (stage 6 of 8); no wlan adapter is
+registered yet** (no channel set-up, calibration, scans, joins or data).
 
-| PCI ID (10ec:) | Part | Firmware (`/lib/firmware/rtw89/`) |
-|---|---|---|
-| 8852, a85a | RTL8852AE (802.11ax, 2x2) | `rtw8852a_fw-1.bin`, `rtw8852a_fw.bin` |
-| b852, b85b | RTL8852BE (802.11ax, 2x2) | `rtw8852b_fw-2.bin`, `-1`, `rtw8852b_fw.bin` |
-| c852 | RTL8852CE (802.11ax, 6 GHz, 160 MHz) | `rtw8852c_fw-2.bin`, `-1`, `rtw8852c_fw.bin` |
-| 8922, 892b | RTL8922AE (802.11be) | recognized only |
+| PCI ID (10ec:) | Part | Firmware (`/lib/firmware/rtw89/`) | Goes to |
+|---|---|---|---|
+| 8852, a85a | RTL8852AE (802.11ax, 2x2) | `rtw8852a_fw-1.bin`, `rtw8852a_fw.bin` | stage 6 |
+| b852, b85b | RTL8852BE (802.11ax, 2x2) | `rtw8852b_fw-2.bin`, `-1`, `rtw8852b_fw.bin` | stage 6 |
+| c852 | RTL8852CE (802.11ax, 6 GHz, 160 MHz) | `rtw8852c_fw-2.bin`, `-1`, `rtw8852c_fw.bin` | file checked only |
+| 8922, 892b | RTL8922AE (802.11be) | recognized only | - |
 
-- `RealtekWireless.Models`: the PCI IDs, firmware base names and highest
-  formats, the efuse sizes; the efuse's physical map decoded to the
-  logical one (rtw89_dump_logical_efuse_map); the PCIe MAC address at
-  0x400 and the RFE type at 0x2CA of the logical map.
-- `RealtekWireless.FirmwareFile`: the MFW container (the image of the
-  wanted type with the highest chip version not above the chip's - the
-  RTL8852B prefers the "CE" normal image), an image's version-0 header
-  and sections (download address, length, checksum, security parts:
-  signatures or a formatted MSS key pool), and the elements after the
-  images.
-- `RealtekWireless.PhyTables`: rtw89's PHY table walk (headlines by RFE
-  type and CV, IF/ELIF/ELSE/END/CHECK). Firmware formats 1 and 2 carry
-  the BB, BB gain, RF A/B and NCTL register tables as elements, so the
-  driver takes them from linux-firmware's file at run time instead of
-  translating rtw89's 50 000-line `rtw8852*_table.c` (only format-0
-  files would need those; the driver asks for the highest format
-  first).
-- `Drivers.RealtekWireless`: BAR 2, the chip version (R_AX_SYS_CFG1);
-  on the RTL8852BE the power-on (rtw8852b_pwr_on_func: switching
-  regulators, the power state machine, the crystal's serial interface,
-  isolation, the DMAC and CMAC functions), the efuse dump
-  (rtw89_dump_physical_efuse_map_ddv) for the MAC address and RFE type,
-  and the power-off; then the firmware file is loaded, its image
-  selected and parsed, and its register tables walked for the chip's
-  RFE type and CV (counted, not written). Options: `rtw89.disable=1`,
-  `rtw89.poweron=0`.
+The bring-up runs in a thread (`rtw89`) once the firmware file is
+read, in the stages rtw89's probe and `rtw89_core_start` go through;
+each logs `stage N (...) done`, and `rtw89.stage=N` stops after stage N
+and powers the chip off again (for bisecting on hardware):
 
-Not done yet: the power-on of the RTL8852AE/CE (rtw89's power sequence
-tables) and everything after it on all chips - the DLE and HFC quotas
-(rtw89_mac_dle_init, hfc_init), the PCIe rings and interrupts, the
-firmware download over the H2C path (rtw89_fw_download), the DMAC/CMAC
-initialisation, BB/RF initialisation with those tables and the
-calibrations (RFK, ~4 000 lines per chip in Linux; the RTL8852C's are
-partly in the firmware), the H2C/C2H command channel, hardware scan
-offload, joining (role and join info, CAM keys), the data path,
-power save. The host test parses linux-firmware's rtw89 files (every
-format of the RTL8852A/B/C), checks the image selection and section
-walk, walks the register tables and decodes a sample efuse.
+1. **power-on** (`RealtekWireless.Power`): BAR 2, the chip version
+   (R_AX_SYS_CFG1); the RTL8852B's `rtw8852b_pwr_on_func` (switching
+   regulators, power state machine, the crystal's serial interface,
+   isolation, DMAC/CMAC functions), the RTL8852A's power sequence table
+   (`rtw8852a_pwron` run as `rtw89_mac_pwr_seq` runs it); a MAC left on
+   is switched off first. The efuse is read once at probe
+   (`rtw89_dump_physical_efuse_map_ddv`, the logical map's MAC address
+   at 0x400 and RFE type at 0x2CA) and the secure-boot bytes at
+   physical 0x5EC (`rtw89_efuse_read_fw_secure_ax`).
+2. **DLE/HFC** (`RealtekWireless.Mac`, `RealtekWireless.Quotas`): the
+   host interface and DMAC functions, the DLE's download layout and
+   quotas (`rtw89_mac_dle_init` with rtw885x_dle_mem_pcie's DLFW mode),
+   the H2C channel's flow control (`rtw89_mac_hfc_init` pre-init).
+   `RealtekWireless.Quotas` holds the RTL8852A/B/C's layouts
+   (rtw89_mac_size's wde/ple sizes and quotas) and HFC tables, and
+   computes the register values; the host test checks that every layout
+   fills its FIFO and the values.
+3. **PCIe** (`RealtekWireless.Pci`): the rings - commands (channel 12,
+   64 entries of 2176 bytes), best effort (ACH0) and management (B0MG),
+   64 entries of 2560 bytes (a WD page and the frame in one buffer),
+   small idle rings for the other channels; the RX queue (128 buffers of
+   11.5 KB) and the release-report queue (64) - and
+   `rtw89_pci_ops_mac_pre_init_ax` (the PHY's tunings over MDIO, the
+   885xB's reference clock calibration bit, the DMA stopped and idle,
+   indexes cleared, `rtw89_pci_mode_op`, the rings and BD RAM written as
+   `rtw89_pci_reset_trx_rings` does, the BD RAM reset, only channel 12
+   open). MSI or MSI-X: the handler masks the interrupts, a deferred
+   call serves the release reports and the RX queue and unmasks them; a
+   20 ms timer also polls. The RTL8852C's AXI DMA set-up is not
+   translated (it stops here).
+4. **firmware** (`RealtekWireless.FirmwareDownload`,
+   `RealtekWireless.FirmwareFile`): the image (the RTL8852B prefers the
+   "CE" normal image), the WLAN CPU stopped and started in download
+   mode, the header (without its dynamic part, part size 2020) as an
+   H2C once the H2C path is ready, the sections not ignored in pieces of
+   2020 bytes once the download path is ready, the CPU's status polled
+   until "ready" (checksum, security and CV failures named); five
+   attempts; on failure the status registers and the CPU's program
+   counter are logged. Secure-boot chips (MSS) are recognized but the
+   key choice is not translated: their download may be refused.
+5. **MAC** (`RealtekWireless.MacInit`, `RealtekWireless.MacRegisters`):
+   `sys_init_ax`, the BB/RF enables (the 885xB's through the crystal
+   interface), `trx_init_ax` (the running DLE layout, HFC on all
+   channels, STA scheduler, MPDU processing with the FCS appended,
+   security engine; CMAC 0: scheduler, address CAM, RX filters, CCA,
+   NAV, spatial reuse, TMAC, TRX protocol, RMAC, protocol, CMAC DMA;
+   release reports to the host), the PCIe post-initialisation (all
+   channels open), interrupts on. The error interrupt masks
+   (enable_imr_ax) are left out: there is no system error recovery.
+6. **PHY** (`RealtekWireless.Phy`, `RealtekWireless.PhyTables`): BB
+   registers at 0x10000, RF registers directly (address bit 16) or
+   through the serial interface; the BB reset around the BB table, the
+   RF tables per path with the list of registers told to the firmware
+   (`rtw89_fw_h2c_rf_reg`, H2C category 2 classes 8/9), the NCTL block
+   and its table. The tables come from the firmware file's elements
+   (formats 1 and 2), walked for the chip's RFE type and CV.
+7. **calibration**: not done (see below).
+8. **registered**: not done.
+
+The command channel (`RealtekWireless.Commands`): H2C packets with the
+sequence number and a receive acknowledgement every fourth (as rtw89 on
+the AX chips), optionally waiting a second for the done
+acknowledgement (its status checked); C2H packets from the RX queue
+dispatched, the acknowledgements counted, others logged.
+
+`RealtekWireless.Descriptors` (pure) builds and reads the TX WD body
+and info (v0, and the RTL8852C's v1 layout), the TX/RX buffer
+descriptors, WP and address info, H2C/C2H headers, the RX descriptor
+(short and long) and the release reports; `make-rtw89-layouts.py`
+reads rtw89's headers and writes `WirelessTest.RealtekLayouts.inc`
+(structure sizes, and for sample values the words rtw89's masks make),
+which the host test checks the encoders and parsers against (it found
+the RX descriptor's security-type field at the wrong bits).
+`RealtekWireless.Device` holds the adapter's state and the register
+accessors and log lines.
+
+Options: `rtw89.disable=1` (leave the chips alone), `rtw89.poweron=0`
+(only the firmware file is checked), `rtw89.stage=N`.
+
+**Not done yet**, in the order they are needed (rtw89's files named):
+
+- channel set-up: `rtw8852bx_set_channel_mac/bb` (rtw8852b_common.c),
+  `rtw8852b_set_channel_rf`, `bb_sethw`'s gain bases and the BB gain
+  table's parse (RSSI), PHY status parsing (physts), DIG, CFO, EDCCA;
+- TX power: `rtw8852bx_set_txpwr` with the firmware file's TX power
+  elements (by rate, limits), power trim from the efuse/phycap;
+- coexistence with Bluetooth: at least `rtw89_mac_coex_init` and the
+  grant to WLAN (`rtw89_mac_cfg_gnt`, `cfg_ctrl_path`) so the antenna
+  is the WLAN's;
+- calibrations: `rtw8852b_rfk.c` (DPK init, RCK, DACK, RX DCK at init;
+  IQK, TSSI, DPK per channel; ~4 200 lines; the RTL8852C offloads part);
+- the role: `rtw89_fw_h2c_role_maintain`, `join_info`, the port's MAC
+  address and the address CAM (`rtw89_fw_h2c_cam`, cam.c), the default
+  CMAC table (`rtw89_fw_h2c_default_cmac_tbl`);
+- scans: `rtw89_hw_scan_*` with the probe request template
+  (packet offload), the channel list and scan offload H2Cs (versions
+  by the firmware's features), the scan C2Hs; then
+  `RegisterWirelessAdapter` with the bands/rates/HT/VHT/HE capabilities;
+- joins: association CMAC table, rate adaptation (`rtw89_fw_h2c_ra`),
+  BA CAM, beacon-loss and RSSI C2Hs;
+- the data path: TX WDs for data (qsel per TID, the WD info with the
+  rate for management frames), release reports freeing slots (already
+  wired), RX frames to `WirelessFrameReceived` (FCS stripped; the
+  hardware decrypts but leaves the CCMP header and MIC: flags
+  Decrypted/SecurityHeaderPresent/MicPresent, no hardware replay check -
+  the 802.11 layer checks packet numbers);
+- keys: security CAM entries (`rtw89_cam_sec_key_add`); BIP and beacon
+  protection stay with the 802.11 layer (no hardware flags);
+- power save (ps.c, LPS H2C); system error recovery;
+- the RTL8852C (its power-on functions, AXI DMA, v1 ring registers),
+  the RTL8922AE (BE generation, header v1 firmware), AP mode.
+
+The host test parses linux-firmware's rtw89 files (every format of the
+RTL8852A/B/C), checks the image selection and section walk, walks the
+register tables, decodes a sample efuse, checks the descriptors against
+rtw89's layouts, the DLE/HFC values and the download pieces.
 
 ### MediaTek Wi-Fi (mt76 connac2: MT7921, MT7922, MT7925)
 
@@ -12333,21 +12417,49 @@ map.
 
 ### Realtek and MediaTek on real hardware
 
-Both drivers only report for now; what to look for:
+Neither driver registers a wlan adapter yet; what to look for:
 
 1. `make wifi-firmware` (the list has `rtw89/*` and `mediatek/*`), then
    the usual image. Boot the machine with the card.
-2. Expected lines (RTL8852BE):
+2. Expected lines (RTL8852BE; the RTL8852AE alike with its own firmware
+   name, image 1 and no secure-boot line variation). Each stage ends in
+   `stage N (...) done`; boot with `rtw89.stage=N` to stop after one:
 
    ```
    [rtw89] 02:00.0 10ec:b852: Realtek RTL8852BE, chip version 1 (CV B), subsystem ....
-   [rtw89] ... MAC powered on
+   [rtw89] ... efuse 0x5EC: ff ff - no secure boot
    [rtw89] ... efuse: MAC address xx:xx:xx:xx:xx:xx, RFE type N
    [firmware] loaded /lib/firmware/rtw89/rtw8852b_fw-2.bin, ... bytes
-   [rtw89] ... firmware rtw89/rtw8852b_fw-2.bin: image 5 for CV 1, version 0.29.29.19, 3 sections, N elements
+   [rtw89] ... firmware rtw89/rtw8852b_fw-2.bin: image 5 for CV 1, version 0.29.29.x, 3 sections, N elements
    [rtw89] ... register table 2: 1018 pairs, ... writes for RFE N   (and 3, 4 (RF path 0), 5 (RF path 1), 8)
-   [rtw89] ... stage one done; ...
+   [rtw89] ... MAC powered on
+   [rtw89] ... stage 1 (power-on) done
+   [rtw89] ... stage 2 (DLE/HFC) done
+   [rtw89] ... stage 3 (PCIe) done
+   [rtw89] ... downloading the firmware: NNN pieces of up to 2020 bytes
+   [rtw89] ... firmware running (attempt 1)
+   [rtw89] ... stage 4 (firmware) done
+   [rtw89] ... stage 5 (MAC) done
+   [rtw89] ... PHY: BB table written, NNNN registers
+   [rtw89] ... PHY: RF table written, NNN registers        (twice: paths A and B)
+   [rtw89] ... PHY: NCTL table written, NNN registers
+   [rtw89] ... stage 6 (PHY) done
+   [rtw89] ... up to the PHY tables: N interrupts, N C2H packets, N packets received so far
+   [rtw89] ... two seconds later: N interrupts, N packets (...)
+   [rtw89] ... the calibration, channel set-up and the wlan adapter are not done yet; the chip is powered off again
    ```
+
+   What the lines tell: a failure names its step - "DLE: the WDE did
+   not become ready", "PCIe: the DMA did not go idle", "firmware
+   download: the H2C path did not become ready" / "the header was not
+   taken" (the PCIe rings or the command channel), "download failed:
+   WCPU_FW_CTRL ... (checksum failed / security check failed / image
+   not for this chip version)" with the CPU's program counter, "MAC:
+   the STA scheduler did not initialise", "PHY: the NCTL block did not
+   answer", "H2C ... no done acknowledgement" (the firmware is not
+   taking commands). The interrupt and C2H counts after stage 6 show
+   whether interrupts arrive (0 interrupts but packets counted: the 20
+   ms poll is doing the work) and whether the firmware talks back.
 
    MT7922:
 
@@ -12359,8 +12471,9 @@ Both drivers only report for now; what to look for:
    ```
 3. Send back the `[rtw89]` / `[mt76]` lines - above all the MAC address
    (compare it with the sticker or another OS: it checks the power-on
-   and efuse decode), the RFE type, the chip version and revision, and
-   any "did not complete", "did not answer" or "handshake failed" line.
+   and efuse decode), the RFE type, the chip version and revision, the
+   last `stage N ... done` line and the line after it, and any "did not
+   complete", "did not answer", "failed" or "handshake failed" line.
    If the machine hangs at the driver, boot with `rtw89.poweron=0` (or
    `rtw89.disable=1`, `mt7921.disable=1`).
 
