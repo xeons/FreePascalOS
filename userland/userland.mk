@@ -314,7 +314,7 @@ endif
 $(SYSTEM_LIBRARY): $(RTL_USER_DIRECTORY)/si_prc.ppu $(wildcard userland/lib/system/*.pas) \
 		shared/Runtime.Memory.pas shared/Runtime.Text.pas shared/Runtime.Time.pas shared/Abi.SystemCalls.pas \
 		shared/AddressSelection.pas shared/SerialLineSettings.pas shared/Abi.Graphics.pas \
-		$(wildcard shared/Abi.Graphics*.inc)
+		$(wildcard shared/Abi.*.inc)
 	@rm -rf $(SYSTEM_LIBRARY_OBJECTS)
 	@mkdir -p $(SYSTEM_LIBRARY_OBJECTS) $(USER_LIBRARY_OUTPUT)
 	$(TARGET_FPC) $(USER_FLAGS) -Fu$(RTL_USER_DIRECTORY) -Fushared -Fuuserland/lib/system \
@@ -926,9 +926,10 @@ $(SYSTEM_SETTINGS_PROGRAMS): $(AUDIO_LIBRARY) $(CONFIGURATION_LIBRARY)
 # The wireless service and the simulated access points use libwireless
 # (WPA2, SAE, OWE).
 WIRELESS_PROGRAMS := $(addprefix $(USER_PROGRAM_OUTPUT)/,wireless wifisim)
-$(WIRELESS_PROGRAMS): EXTRA_PROGRAM_LIBRARIES := -lwireless -ltls
-$(WIRELESS_PROGRAMS): EXTRA_PROGRAM_UNITS := -Fu$(WIRELESS_LIBRARY_OBJECTS) -Fu$(TLS_LIBRARY_OBJECTS)
-$(WIRELESS_PROGRAMS): $(WIRELESS_LIBRARY)
+$(WIRELESS_PROGRAMS): EXTRA_PROGRAM_LIBRARIES := -lwireless -ltls -lconfiguration
+$(WIRELESS_PROGRAMS): EXTRA_PROGRAM_UNITS := -Fu$(WIRELESS_LIBRARY_OBJECTS) -Fu$(TLS_LIBRARY_OBJECTS) \
+	-Fu$(CONFIGURATION_LIBRARY_OBJECTS)
+$(WIRELESS_PROGRAMS): $(WIRELESS_LIBRARY) $(CONFIGURATION_LIBRARY)
 # mediaplay plays and checks media files through libmedia, on the audio
 # device of libaudio, with libvideo's VP8 and VP9 decoders.
 MEDIA_PROGRAMS := $(addprefix $(USER_PROGRAM_OUTPUT)/,mediaplay)

@@ -641,19 +641,36 @@ how the existing pieces fit together.
       on hardware
 - [ ] First boots on the laptop (8086:51F0) and the AX210 machine: fix what the logs
       show (docs/Architecture.md, "Wi-Fi on real hardware")
-- [ ] WPA2/WPA3-Enterprise: EAP (PEAP-MSCHAPv2, EAP-TTLS, EAP-TLS over libtls), the
-      802.1X state machine, certificates in the profile, AKM 1/5/12
+- [x] WPA2/WPA3-Enterprise: EAP (PEAP-MSCHAPv2, EAP-TTLS/PAP and /MSCHAPv2, EAP-TLS
+      over libtls, which gained a TLS 1.2 server, client certificates and the exporter),
+      the 802.1X exchange, certificates in the profile, AKM 1/5/12; wifisim's integrated
+      EAP server; Control Panel and taskbar ask for identity and password
+- [ ] EAP over TLS 1.3 (RFC 9190, 9427), PEAP crypto binding, EAP-FAST/TEAP
 - [x] SAE groups 20/21 and SAE-EXT-KEY (AKM 24, longer PMKs and EAPOL MICs),
       anti-clogging tokens (station and wifisim), rejected groups
 - [ ] SAE-PK
-- [ ] Fast transition (802.11r)
+- [x] Fast transition (802.11r) over the air: FT key hierarchy, FT-PSK, FT-SAE,
+      FT-802.1X, roaming with FT authentication and reassociation (wifisim mobility domain)
+- [ ] FT over the DS (action frames), FT with SAE-EXT-KEY and the SHA-384 FT AKMs
 - [x] Beacon protection (BIGTK, beacon MME checks)
 - [x] Constant-time big number arithmetic for SAE (Crypto.SecretCurves); software
       replay (PN) checks, BIP verification (BIP-CMAC-128/256, BIP-GMAC-128/256) and
       BIP signing where the hardware does not (capability flags)
-- [ ] Several Wi-Fi adapters in the taskbar and Control Panel; country from the
-      firmware's location-aware regulatory (MCC) shown to the user
-- [ ] Access point mode, Wi-Fi Direct, mesh; more drivers (Realtek, MediaTek)
+- [x] Several Wi-Fi adapters in the taskbar and Control Panel; country from the
+      firmware's location-aware regulatory (MCC, WirelessRegulatoryHint) shown with its
+      source; simradio=N radios on one medium
+- [x] Access point mode (hotspot): kernel AP (beacons, probes, auth, association,
+      stations, data path), the service's WPA2/WPA3 AP side and DHCP server, wifi
+      hotspot, Control Panel switch
+- [ ] Hotspot: power-save buffering, HT/VHT/HE operation, WPA2/WPA3 transition and 802.1X hotspots
+- [x] Mesh (802.11s): mesh beacons, open Mesh Peering Management, mesh data frames to
+      peers, group frames forwarded with TTL and duplicate detection, wifi mesh
+- [ ] Mesh: AMPE/SAE (secure mesh), HWMP path selection (multi-hop unicast), power save
+- [ ] Wi-Fi Direct (P2P): device discovery (P2P IE, listen/search), GO negotiation,
+      invitation, WPS provisioning (M1-M8, PBC/PIN), GO on access point mode
+- [ ] Hotspot: connect ShareUplink (WirelessService.Sharing) to the network stack's
+      sharing API (forwarding, NAT, DNS forwarding) once it lands
+- [ ] More drivers (Realtek, MediaTek)
 
 ## File systems
 

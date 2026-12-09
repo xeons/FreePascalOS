@@ -43,6 +43,8 @@ uses
   Controls.Toggles,
   Controls.Buttons,
   Controls.ListView,
+  Controls.ComboBox,
+  Drawing.Rectangles,
   Abi.SystemCalls,
   Sys.Wireless;
 
@@ -60,6 +62,26 @@ type
     FForget: TButton;
     FStatusLine: TLabel;
     FDetailLine: TLabel;
+    { WPA2/WPA3-Enterprise: two rows shown above the password's for an
+      enterprise network - the EAP method, identity, the server's name;
+      the CA certificate, and for EAP-TLS the client certificate and
+      key (files). }
+    FEnterprise: array of TControl;
+    FEapMethod: TComboBox;
+    FIdentity: TEditBox;
+    FServerName: TEditBox;
+    FCaFile: TEditBox;
+    FCertificateFile: TEditBox;
+    FKeyFile: TEditBox;
+    FListHeight: LongInt;
+    FShowingEnterprise: Boolean;
+    { Several adapters: which one the tab shows. }
+    FAdapterChooser: TComboBox;
+    FAdapterIndexes: array of LongInt;
+    { The mobile hotspot (access point mode) on the adapter shown. }
+    FHotspot: TCheckBox;
+    FHotspotText: string;
+
     FNetworks: TWirelessNetworkArray;
     FShownState: LongWord;
     FTicks: Integer;
@@ -71,6 +93,11 @@ type
     procedure ForgetClicked(Sender: TControl);
     procedure NetworkChosen(Sender: TControl);
     function ChosenSsid: string;
+    procedure ShowEnterprise(Show: Boolean);
+    procedure AdapterChosen(Sender: TControl);
+    procedure HotspotClicked(Sender: TControl);
+    function AddEnterpriseLabel(Tab: TControl; const Text: string; Left, Top, Width: LongInt): TLabel;
+    function AddEnterpriseEdit(Tab: TControl; Left, Top, Width: LongInt): TEditBox;
   public
     { Its controls on Tab, which was made Width x Height (logical
       units: its design size). }
@@ -101,6 +128,7 @@ var
   Adapters: TWirelessAdapterArray;
   Caption: TLabel;
   RowTop: LongInt;
+  Index: Integer;
 begin
   { The password's row and the two lines of status along the bottom;
     the list of networks takes the rest. }
@@ -117,6 +145,24 @@ begin
   FRadio.Checked := (Length(Adapters) > 0) and ((Adapters[0].Flags and WirelessAdapterRadioOn) <> 0);
   FRadio.Enabled := FAdapter >= 0;
   FRadio.OnClick := @RadioClicked;
+  if Length(Adapters) > 1 then
+  begin
+    FAdapterChooser := TComboBox.Create(Tab);
+    SetLength(FAdapterIndexes, Length(Adapters));
+    for Index := 0 to High(Adapters) do
+    begin
+      FAdapterChooser.Items.Add(StrPas(@Adapters[Index].InterfaceName[0]));
+      FAdapterIndexes[Index] := Adapters[Index].Index;
+    end;
+    FAdapterChooser.ItemIndex := 0;
+    FAdapterChooser.SetBounds(TabMargin + 146, 2, 90, 22);
+    FAdapterChooser.OnChange := @AdapterChosen;
+  end;
+  FHotspot := TCheckBox.Create(Tab);
+  FHotspot.Text := '&Hotspot';
+  FHotspot.SetBounds(TabMargin + 242, 4, 90, 20);
+  FHotspot.Enabled := (Length(Adapters) > 0) and ((Adapters[0].Flags and WirelessAdapterAccessPoint) <> 0);
+  FHotspot.OnClick := @HotspotClicked;
   FScan := TButton.Create(Tab);
   FScan.Text := 'S&can';
   FScan.SetBounds(Width - TabMargin - 80, 2, 80, 22);
@@ -156,6 +202,30 @@ begin
   FForget.SetBounds(Width - TabMargin - 78, RowTop, 78, 24);
   FForget.Anchors := KeepBottomRight;
   FForget.OnClick := @ForgetClicked;
+  FListHeight := RowTop - 6 - 28;
+  FEapMethod := TComboBox.Create(Tab);
+  FEapMethod.Items.Add('PEAP');
+  FEapMethod.Items.Add('TTLS');
+  FEapMethod.Items.Add('TLS');
+  FEapMethod.ItemIndex := 0;
+  AddEnterpriseLabel(Tab, '&EAP:', TabMargin, RowTop - 54 + 4, 34);
+  FEapMethod.SetBounds(TabMargin + 36, RowTop - 54 + 1, 68, 22);
+  FEapMethod.Anchors := KeepBottomLeft;
+  SetLength(FEnterprise, Length(FEnterprise) + 1);
+  FEnterprise[High(FEnterprise)] := FEapMethod;
+  AddEnterpriseLabel(Tab, '&Identity:', TabMargin + 110, RowTop - 54 + 4, 52);
+  FIdentity := AddEnterpriseEdit(Tab, TabMargin + 164, RowTop - 54 + 1, 120);
+  AddEnterpriseLabel(Tab, 'Ser&ver:', TabMargin + 290, RowTop - 54 + 4, 44);
+  FServerName := AddEnterpriseEdit(Tab, TabMargin + 336, RowTop - 54 + 1, Width - 2 * TabMargin - 336);
+  FServerName.Anchors := StretchAcrossBottom;
+  AddEnterpriseLabel(Tab, 'C&A file:', TabMargin, RowTop - 27 + 4, 50);
+  FCaFile := AddEnterpriseEdit(Tab, TabMargin + 52, RowTop - 27 + 1, 120);
+  AddEnterpriseLabel(Tab, 'Cer&t:', TabMargin + 178, RowTop - 27 + 4, 32);
+  FCertificateFile := AddEnterpriseEdit(Tab, TabMargin + 212, RowTop - 27 + 1, 110);
+  AddEnterpriseLabel(Tab, '&Key:', TabMargin + 328, RowTop - 27 + 4, 28);
+  FKeyFile := AddEnterpriseEdit(Tab, TabMargin + 358, RowTop - 27 + 1, Width - 2 * TabMargin - 358);
+  FKeyFile.Anchors := StretchAcrossBottom;
+  ShowEnterprise(False);
   FStatusLine := TLabel.Create(Tab);
   FStatusLine.ShowsMnemonic := False;
   FStatusLine.SetBounds(TabMargin, RowTop + 29, Width - 2 * TabMargin, 18);
@@ -177,6 +247,104 @@ begin
     FillList;
     Refresh;
   end;
+end;
+
+function TWirelessTab.AddEnterpriseLabel(Tab: TControl; const Text: string; Left, Top, Width: LongInt): TLabel;
+begin
+  Result := TLabel.Create(Tab);
+  Result.Text := Text;
+  Result.SetBounds(Left, Top, Width, 18);
+  Result.Anchors := KeepBottomLeft;
+  SetLength(FEnterprise, Length(FEnterprise) + 1);
+  FEnterprise[High(FEnterprise)] := Result;
+end;
+
+function TWirelessTab.AddEnterpriseEdit(Tab: TControl; Left, Top, Width: LongInt): TEditBox;
+begin
+  Result := TEditBox.Create(Tab);
+  Result.MaximumLength := 120;
+  Result.SetBounds(Left, Top, Width, 22);
+  Result.Anchors := KeepBottomLeft;
+  SetLength(FEnterprise, Length(FEnterprise) + 1);
+  FEnterprise[High(FEnterprise)] := Result;
+end;
+
+function InterfaceNameOf(Adapter: LongInt): string; forward;
+
+procedure TWirelessTab.HotspotClicked(Sender: TControl);
+const
+  Letters = 'abcdefghjkmnpqrstuvwxyz23456789';
+var
+  Request: TWirelessServiceRequest;
+  Reply: TWirelessServiceReply;
+  Password, Name: string;
+  Index: Integer;
+  Error: LongInt;
+begin
+  Request := NewWirelessRequest(WirelessRequestHotspot);
+  Request.AdapterIndex := FAdapter;
+  if FHotspot.Checked then
+  begin
+    { A name from the adapter and a fresh password, shown below. }
+    Name := 'FreePascalOS ' + InterfaceNameOf(FAdapter);
+    Password := '';
+    Randomize;
+    for Index := 1 to 10 do
+      Password := Password + Letters[1 + Random(Length(Letters))];
+    Request.Flags := WirelessServiceHotspotOn;
+    Request.Security := ProfileSecurityWpa3;
+    SetWirelessRequestSsid(Request, Name);
+    SetWirelessRequestText(Request.Password, Password);
+    Error := AskWirelessService(Request, Reply);
+    if Error <> 0 then
+    begin
+      FHotspot.Checked := False;
+      FStatusLine.Text := 'The hotspot could not start (error ' + IntToStr(Error) + ').';
+      Exit;
+    end;
+    FHotspotText := Format('Hotspot "%s" (WPA3), password %s', [Name, Password]);
+    FStatusLine.Text := FHotspotText;
+  end
+  else
+  begin
+    AskWirelessService(Request, Reply);
+    FHotspotText := '';
+    FStatusLine.Text := 'The hotspot is off.';
+  end;
+  Say('wireless-tab-hotspot ' + BoolToStr(FHotspot.Checked, 'on', 'off'));
+end;
+
+procedure TWirelessTab.AdapterChosen(Sender: TControl);
+var
+  Status: TAbiWirelessStatus;
+begin
+  if (FAdapterChooser = nil) or (FAdapterChooser.ItemIndex < 0) then
+    Exit;
+  FAdapter := FAdapterIndexes[FAdapterChooser.ItemIndex];
+  GetWirelessStatus(FAdapter, Status);
+  FRadio.Checked := Status.State <> WirelessStateRadioOff;
+  FShownState := $FFFF;
+  FillList;
+  Refresh;
+  Say('wireless-tab-adapter ' + FAdapterChooser.Items[FAdapterChooser.ItemIndex]);
+end;
+
+procedure TWirelessTab.ShowEnterprise(Show: Boolean);
+var
+  Index: Integer;
+  Box: TRectangle;
+begin
+  for Index := 0 to High(FEnterprise) do
+    FEnterprise[Index].Visible := Show;
+  if Show = FShowingEnterprise then
+    Exit;
+  FShowingEnterprise := Show;
+  { The list gives the two rows' height. }
+  Box := FList.Bounds;
+  if Show then
+    FList.SetBounds(Box.Left, Box.Top, Box.Right - Box.Left, Box.Bottom - Box.Top - 54)
+  else
+    FList.SetBounds(Box.Left, Box.Top, Box.Right - Box.Left, Box.Bottom - Box.Top + 54);
 end;
 
 function TWirelessTab.ChosenSsid: string;
@@ -249,11 +417,25 @@ begin
   if FFilling or (FList.ItemIndex < 0) or (FList.ItemIndex > High(FNetworks)) then
     Exit;
   Security := NetworkSecurity(FNetworks[FList.ItemIndex]);
-  FPassword.Enabled := Security in [SecurityWpa2Personal, SecurityWpa2Wpa3Personal, SecurityWpa3Personal];
+  FPassword.Enabled := Security in [SecurityWpa2Personal, SecurityWpa2Wpa3Personal, SecurityWpa3Personal,
+    SecurityWpa2Enterprise, SecurityWpa3Enterprise];
+  ShowEnterprise(Security in [SecurityWpa2Enterprise, SecurityWpa3Enterprise]);
   if (FNetworks[FList.ItemIndex].Flags and WirelessNetworkCurrent) <> 0 then
     FConnect.Text := '&Disconnect'
   else
     FConnect.Text := 'C&onnect';
+end;
+
+function InterfaceNameOf(Adapter: LongInt): string;
+var
+  Adapters: TWirelessAdapterArray;
+  Index: Integer;
+begin
+  Result := 'wlan0';
+  Adapters := ListWirelessAdapters;
+  for Index := 0 to High(Adapters) do
+    if LongInt(Adapters[Index].Index) = Adapter then
+      Exit(StrPas(@Adapters[Index].InterfaceName[0]));
 end;
 
 function AddressOf(const Name: string): string;
@@ -287,15 +469,28 @@ begin
     FShownState := Status.State;
   end;
   FRadio.Checked := Status.State <> WirelessStateRadioOff;
+  if (Status.State <> WirelessStateAccessPoint) and FHotspot.Checked and (FHotspotText = '') then
+    FHotspot.Checked := False;
   case Status.State of
     WirelessStateConnected:
       begin
-        Address := AddressOf('wlan0');
+        Address := AddressOf(InterfaceNameOf(FAdapter));
         FStatusLine.Text := Format('Connected to %s (%s), %s', [StatusSsid(Status), BssidText(Status.Bssid),
           KeyManagementName(Status.KeyManagement) + '/' + CipherName(Status.PairwiseCipher)]);
-        FDetailLine.Text := Format('%s ch. %d (%d MHz), %s, %d dBm%s', [BandName(Status.Band),
+        FDetailLine.Text := Format('%s ch. %d (%d MHz), %s, %d dBm%s; country %s (%s)', [BandName(Status.Band),
           Status.Channel, Status.ChannelWidth, RateText(Status.TransmitRate), Status.SignalDbm,
-          BoolToStr(Address <> '', ', ' + Address, '')]);
+          BoolToStr(Address <> '', ', ' + Address, ''), Status.Country[0] + Status.Country[1],
+          CountrySourceText(Status.CountrySource)]);
+      end;
+    WirelessStateAccessPoint:
+      begin
+        FHotspot.Checked := True;
+        if FHotspotText <> '' then
+          FStatusLine.Text := FHotspotText
+        else
+          FStatusLine.Text := 'Hotspot "' + StatusSsid(Status) + '" is on.';
+        FDetailLine.Text := Format('%s ch. %d, %s', [BandName(Status.Band), Status.Channel,
+          KeyManagementName(Status.KeyManagement)]);
       end;
     WirelessStateRadioOff:
       begin
@@ -309,7 +504,8 @@ begin
           FStatusLine.Text := 'Not connected: ' + StrPas(@Reply.Message[0])
         else
           FStatusLine.Text := 'Not connected.';
-        FDetailLine.Text := '';
+        FDetailLine.Text := Format('Country %s (%s)', [Status.Country[0] + Status.Country[1],
+          CountrySourceText(Status.CountrySource)]);
       end;
   else
     begin
@@ -353,7 +549,8 @@ begin
     AskWirelessService(Request, Reply);
     Exit;
   end;
-  if FPassword.Enabled and (FPassword.Text <> '') and ((Length(FPassword.Text) < 8) or (Length(FPassword.Text) > 63)) then
+  if FPassword.Enabled and not FShowingEnterprise and (FPassword.Text <> '') and ((Length(FPassword.Text) < 8) or
+    (Length(FPassword.Text) > 63)) then
   begin
     FStatusLine.Text := 'The password has 8 to 63 characters.';
     Exit;
@@ -365,6 +562,20 @@ begin
     SetWirelessRequestText(Request.Password, FPassword.Text);
   if FAutomatic.Checked then
     Request.Flags := WirelessServiceAutoConnect;
+  if FShowingEnterprise then
+  begin
+    if FIdentity.Text = '' then
+    begin
+      FStatusLine.Text := 'An enterprise network needs an identity (and a password, or a certificate for TLS).';
+      Exit;
+    end;
+    Request.Eap.Method := WirelessEapPeap + LongWord(FEapMethod.ItemIndex);
+    SetWirelessRequestText(Request.Eap.Identity, FIdentity.Text);
+    SetWirelessRequestText(Request.Eap.ServerName, FServerName.Text);
+    SetWirelessRequestText(Request.Eap.CaCertificate, FCaFile.Text);
+    SetWirelessRequestText(Request.Eap.ClientCertificate, FCertificateFile.Text);
+    SetWirelessRequestText(Request.Eap.PrivateKey, FKeyFile.Text);
+  end;
   Error := AskWirelessService(Request, Reply);
   FPassword.Text := '';
   if Error <> 0 then
@@ -399,6 +610,7 @@ begin
   SayControlPlace('wireless-tab-list', FWindow, FList);
   SayControlPlace('wireless-tab-password', FWindow, FPassword);
   SayControlPlace('wireless-tab-connect', FWindow, FConnect);
+  SayControlPlace('wireless-tab-identity', FWindow, FIdentity);
 end;
 
 end.

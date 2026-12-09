@@ -11988,6 +11988,90 @@ as x^254 in GF(2^8), eight bytes at once in a 64-bit word; GHASH bit by
 bit) and uses no vector registers. `wifi status` shows the protection in
 force and the frames dropped.
 
+**Access point mode (hotspot)** (`Wireless.AccessPoint`), for drivers
+with `StartAccessPoint`: `WirelessStartAccessPoint` (an SSID, a
+frequency, the service's RSNE) builds the beacon template the driver
+sends, answers probe requests, open system authentication (SAE's frames
+go to the service, `WirelessSendAuthentication` answering a station),
+associations (an association ID per station, 16 at most) and leaving;
+`WirelessEventStationAssociated`, `WirelessEventEapol` (Bssid: the
+station) and `WirelessEventStationLeft` tell the service, which runs the
+access point's side of SAE and the 4-way handshake with libwireless,
+installs the station's pairwise key (`WirelessSetKey` with its address)
+and the group keys, and authorizes its port (`WirelessAuthorizeStation`).
+The data path carries an authorized station's data (to the DS) to the
+stack and the stack's frames to the stations (from the DS; group frames
+to all). The wireless service's hotspot (`WirelessService.Hotspot`,
+WPA2-Personal or WPA3-Personal) sets the interface to 192.168.137.1/24 in
+the system settings (the network service applies it) and serves DHCP
+(192.168.137.100-199) on it. `wifi hotspot start SSID PASSWORD [--wpa3]
+[--channel N]`, `wifi hotspot` (the stations), `wifi hotspot stop`; the
+Control Panel's Wi-Fi tab has a Hotspot switch (a WPA3 hotspot with a
+fresh password). Sharing another connection to the stations goes
+through one call point, `ShareUplink` in `WirelessService.Sharing`,
+which for now logs "sharing not available": IP forwarding, NAT and DNS
+forwarding are to come from the network stack's sharing API, and the
+hotspot's stations reach this machine only until then. Not done:
+power-save buffering; HT/VHT/HE operation; WPA2/WPA3 transition and
+802.1X hotspots.
+
+**Mesh (802.11s)** (`Wireless.Mesh`, `Wireless.MeshFrames`), for drivers
+with `CapabilityMesh` and the access point routines:
+`WirelessStartAccessPoint` with `WirelessAccessPointMesh` makes a mesh
+point (driver mode `WirelessModeMesh`). Its beacons carry the wildcard
+SSID, the Mesh ID and a Mesh Configuration element (HWMP, airtime,
+neighbor offset synchronization, open, accepting peerings). Peering
+follows the Mesh Peering Management protocol, open, with no
+authentication. A beacon of the same Mesh ID from an unknown mesh
+point makes the layer send a Mesh Peering Open (resent each second
+while the peering is not up). An Open is answered with a Confirm (and
+our Open if not yet sent). The peering is established once both have
+arrived, the Confirm naming our link ID; a Close ends it. Established
+peers are the access point's stations (`WirelessListStations`,
+`WirelessEventStationAssociated`/`Left`).
+
+Data goes as QoS data frames with a Mesh Control field. Frames to a
+peer have four addresses. Group frames have three, carry the mesh
+source and sequence number, and go to all peers. A group frame
+received is passed up and queued to the wireless thread, which sends
+it on with one hop less to live. The seen (source, sequence) pairs keep
+a frame from being taken or forwarded twice. Forwarding runs from the
+thread, not the receive path, so radios delivering to each other
+synchronously cannot deadlock.
+
+The wireless service's `WirelessService.MeshPoint` handles joining and
+leaving, and gives the interface a static address (`--address`, or
+10.42.0.N/24 from its Ethernet address), shared with the hotspot
+through `WirelessService.InterfaceAddress`. The command forms are
+`wifi mesh join MESHID [--channel N] [--address A/P]`, `wifi mesh` (the
+peers), and `wifi mesh leave`.
+
+Not done:
+- AMPE/SAE: no authenticated, encrypted mesh.
+- HWMP path selection: an individually addressed frame reaches only a
+  peer one hop away.
+- Mesh power save, gates and proxies.
+
+**Wi-Fi Direct (P2P): not done.** The driver interface has the modes
+(`WirelessModePeerToPeerGroupOwner`/`Client`), `CapabilityPeerToPeer`,
+and `RemainOnChannel` for the listen state. The group owner side would
+reuse the access point mode. What is missing is P2P itself:
+- device discovery: the P2P IE in probes on the social channels, and
+  the listen/search cycle;
+- GO negotiation and invitation action frames;
+- WPS provisioning (M1-M8 with Diffie-Hellman group 5, PBC and PIN),
+  through which P2P devices hand each other the group's credentials.
+
+Without WPS no other P2P device could join, so a partial version would
+not have been useful. It is left for a later batch.
+
+**Several adapters.** Each adapter has its station in the service (`wifi
+-i wlanN ...`); the taskbar's Wi-Fi icon shows the active connection (the
+first connected adapter, else the first joining) with the adapter named
+in its tooltip, and its popup has a button per adapter; the Control
+Panel's Wi-Fi tab chooses the adapter it shows. Both show the country in
+force and where it comes from.
+
 **Locking and threads.** One mutex, the wireless lock, covers the
 connection state, the BSS tables and the drivers' routines (which may
 wait for firmware); the data path never takes it. Management frames and
@@ -12196,8 +12280,46 @@ for this system after wpa_supplicant's behaviour.
   adapter: OWE where the AKM is 18; SAE (WPA3-Personal, MFP) where it
   is offered and a password is known, also on WPA2/WPA3 transition
   networks; PSK-SHA256, else PSK (WPA2-Personal); none for open
-  networks. TKIP, WEP and WPA version 1 are refused with a message;
-  802.1X (Enterprise) is reported as not supported yet.
+  networks; WPA2/WPA3-Enterprise (802.1X: AKM 1, 802.1X-SHA256 AKM 5,
+  Suite B 192 AKM 12 with GCMP-256) where the profile has an EAP
+  method; the FT form of the AKM (FT-PSK 4, FT-SAE 9, FT-802.1X 3) where
+  the access point has a mobility domain. TKIP, WEP and WPA version 1
+  are refused with a message.
+- **WPA2/WPA3-Enterprise.** After association the service sends
+  EAPOL-Start and answers the authenticator's EAP (`Wpa.EapPeer`):
+  EAP-PEAP version 0 with EAP-MSCHAPv2 inside and the result TLV,
+  EAP-TTLS with PAP or MS-CHAPv2 (the challenge from the tunnel's keys),
+  EAP-TLS with a client certificate; the outer identity is the anonymous
+  one when given. The TLS is libtls's, TLS 1.2 (its exporter gives the
+  MSK: "client EAP encryption", "ttls keying material"), run on a thread
+  of its own over EAP messages (`Wpa.TlsTunnel`): the server's
+  certificate checked against the profile's CA certificate and its name
+  against the profile's server name. PMK = the MSK's first 256 bits
+  (384 for Suite B 192); the 4-way handshake follows. The profile keeps
+  the method, identities, server name and the CA certificate, client
+  certificate and key themselves (read from the files given when the
+  network is joined), in the root-only networks file. `wifi connect SSID
+  --eap peap|ttls|tls --identity NAME [--anonymous NAME] [--phase2
+  mschapv2|pap] [--ca FILE] [--server-name NAME] [--cert FILE --key
+  FILE]`; the Control Panel's Wi-Fi tab shows the method, identity,
+  server and files for an enterprise network, the taskbar's popup the
+  identity beside the password (PEAP). Written after wpa_supplicant's
+  eap_peer (BSD). Not done: EAP over TLS 1.3 (RFC 9190/9427), PEAP's
+  crypto binding, EAP-FAST/TEAP, smart cards.
+- **Fast transition (802.11r).** The initial association to a network
+  with a mobility domain carries the MDE; the access point's FTE names
+  its R0KH-ID and R1KH-ID; PMK-R0 comes from the XXKey (the PSK, SAE's
+  PMK or the MSK's second half), PMK-R1 from it, and the 4-way
+  handshake's PTK from PMK-R1 (`Wpa.FastTransition`, after hostapd's
+  wpa_common.c, BSD). Moving to another access point of the domain
+  (`WirelessConnectFastTransition`): the kernel asks for FT
+  authentication (algorithm 2, carried like SAE), the service sends
+  RSNE (PMKR0Name), MDE and FTE (SNonce, R0KH-ID), derives PMK-R1 and
+  the PTK from the answer, reassociates with an FTE whose MIC proves
+  the PTK, checks the access point's MIC and takes the GTK and IGTK
+  wrapped in its FTE: the keys go in with no 4-way handshake. Over the
+  air only (over-the-DS FT action frames are not sent); FT with
+  SAE-EXT-KEY and the SHA-384 FT AKMs are not done.
 - **SAE** (`Wpa.Sae`, groups 19, 20 and 21 - P-256, P-384, P-521):
   hash to element when the access point's RSN extension offers it
   (status 126), else hunting and pecking (at least 40 rounds whatever

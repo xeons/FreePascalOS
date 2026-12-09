@@ -22,8 +22,11 @@
   passwords. One network a line, tab separated: the SSID in hexadecimal
   (any bytes may be in an SSID), the password in hexadecimal, the
   security (ProfileSecurity*), the priority (higher first) and the flags
-  (autoconnect, hidden). A line "country<TAB>XX" keeps the user's
-  country. Written whole to a new file that replaces the old one.
+  (autoconnect, hidden); for WPA2/WPA3-Enterprise then the EAP method,
+  the inner method, the identity, the anonymous identity, the server's
+  name, and the CA certificate, client certificate and private key
+  themselves (PEM, hexadecimal). A line "country<TAB>XX" keeps the
+  user's country. Written whole to a new file that replaces the old one.
 }
 unit WirelessService.Profiles;
 
@@ -46,6 +49,14 @@ type
     Security: LongWord;
     Priority: LongInt;
     Flags: LongWord;
+    EapMethod: LongWord;
+    EapPhase2: LongWord;
+    Identity: string;
+    AnonymousIdentity: string;
+    ServerName: string;
+    CaCertificate: string;
+    ClientCertificate: string;
+    PrivateKey: string;
   end;
   TWirelessProfileArray = array of TWirelessProfile;
 
@@ -123,6 +134,25 @@ begin
       Profile.Security := StrToIntDef(Fields[2], 0);
       Profile.Priority := StrToIntDef(Fields[3], 0);
       Profile.Flags := StrToIntDef(Fields[4], WirelessServiceAutoConnect);
+      Profile.EapMethod := WirelessEapNone;
+      Profile.EapPhase2 := 0;
+      Profile.Identity := '';
+      Profile.AnonymousIdentity := '';
+      Profile.ServerName := '';
+      Profile.CaCertificate := '';
+      Profile.ClientCertificate := '';
+      Profile.PrivateKey := '';
+      if Fields.Count >= 13 then
+      begin
+        Profile.EapMethod := StrToIntDef(Fields[5], 0);
+        Profile.EapPhase2 := StrToIntDef(Fields[6], 0);
+        Profile.Identity := FromHex(Fields[7]);
+        Profile.AnonymousIdentity := FromHex(Fields[8]);
+        Profile.ServerName := FromHex(Fields[9]);
+        Profile.CaCertificate := FromHex(Fields[10]);
+        Profile.ClientCertificate := FromHex(Fields[11]);
+        Profile.PrivateKey := FromHex(Fields[12]);
+      end;
       if Profile.Ssid <> '' then
       begin
         SetLength(Profiles, Length(Profiles) + 1);
@@ -148,9 +178,15 @@ begin
     if StoredCountry <> '' then
       Lines.Add('country'#9 + StoredCountry);
     for Index := 0 to High(Profiles) do
-      Lines.Add(ToHex(Profiles[Index].Ssid) + #9 + ToHex(Profiles[Index].Password) + #9 +
-        IntToStr(Profiles[Index].Security) + #9 + IntToStr(Profiles[Index].Priority) + #9 +
-        IntToStr(Profiles[Index].Flags));
+      with Profiles[Index] do
+        if EapMethod = WirelessEapNone then
+          Lines.Add(ToHex(Ssid) + #9 + ToHex(Password) + #9 + IntToStr(Security) + #9 + IntToStr(Priority) + #9 +
+            IntToStr(Flags))
+        else
+          Lines.Add(ToHex(Ssid) + #9 + ToHex(Password) + #9 + IntToStr(Security) + #9 + IntToStr(Priority) + #9 +
+            IntToStr(Flags) + #9 + IntToStr(EapMethod) + #9 + IntToStr(EapPhase2) + #9 + ToHex(Identity) + #9 +
+            ToHex(AnonymousIdentity) + #9 + ToHex(ServerName) + #9 + ToHex(CaCertificate) + #9 +
+            ToHex(ClientCertificate) + #9 + ToHex(PrivateKey));
     Temporary := ProfilesPath + '.new';
     try
       Lines.SaveToFile(Temporary);

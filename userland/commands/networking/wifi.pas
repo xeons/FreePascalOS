@@ -24,6 +24,8 @@
     wifi scan                     scan, then list the networks
     wifi list                     the networks last found
     wifi connect SSID [PASSWORD] [--hidden] [--once] [--no-auto]
+    wifi connect SSID [PASSWORD] --eap peap|ttls|tls --identity NAME [--anonymous NAME]
+         [--phase2 mschapv2|pap] [--ca FILE] [--server-name NAME] [--cert FILE --key FILE]
                                   [--security open|owe|wpa2|wpa3]
                                   join (asks for the password if needed)
     wifi disconnect
@@ -76,6 +78,139 @@ begin
   Result := AskWirelessService(Request, Reply);
   if Result = ErrorNotFound then
     Fail('the wireless service is not running (service start wireless)');
+end;
+
+{ wifi hotspot start SSID PASSWORD [--wpa3] [--channel N]; stop; or the
+  hotspot's state and stations. }
+procedure Hotspot;
+var
+  Request: TWirelessServiceRequest;
+  Reply: TWirelessServiceReply;
+  Status: TAbiWirelessStatus;
+  Stations: array[0..15] of TAbiWirelessStation;
+  Count, Index, Channel: Integer;
+  Error: LongInt;
+begin
+  if (Length(Arguments) >= 2) and (Arguments[1] = 'start') then
+  begin
+    if Length(Arguments) < 4 then
+      Fail('hotspot start needs an SSID and a password (8 to 63 characters)');
+    Request := NewWirelessRequest(WirelessRequestHotspot);
+    Request.Flags := WirelessServiceHotspotOn;
+    SetWirelessRequestSsid(Request, Arguments[2]);
+    SetWirelessRequestText(Request.Password, Arguments[3]);
+    Request.Security := ProfileSecurityWpa2;
+    Index := 4;
+    while Index <= High(Arguments) do
+    begin
+      if Arguments[Index] = '--wpa3' then
+        Request.Security := ProfileSecurityWpa3
+      else if (Arguments[Index] = '--channel') and (Index < High(Arguments)) then
+      begin
+        Inc(Index);
+        Channel := StrToIntDef(Arguments[Index], 6);
+        if Channel <= 14 then
+          Request.Priority := 2407 + 5 * Channel
+        else
+          Request.Priority := 5000 + 5 * Channel;
+      end;
+      Inc(Index);
+    end;
+    Error := Ask(Request, Reply);
+    if Error <> ErrorNone then
+      Fail('the hotspot could not start: ' + ErrorMessage(Error));
+    WriteLn('hotspot "', Arguments[2], '" started');
+    Exit;
+  end;
+  if (Length(Arguments) >= 2) and (Arguments[1] = 'stop') then
+  begin
+    Request := NewWirelessRequest(WirelessRequestHotspot);
+    Ask(Request, Reply);
+    WriteLn('hotspot stopped');
+    Exit;
+  end;
+  GetWirelessStatus(AdapterIndex, Status);
+  if Status.State <> WirelessStateAccessPoint then
+  begin
+    WriteLn('no hotspot');
+    Exit;
+  end;
+  WriteLn(Format('hotspot "%s" on %s channel %d (%d MHz), %s', [StatusSsid(Status), BandName(Status.Band),
+    Status.Channel, Status.Frequency, KeyManagementName(Status.KeyManagement)]));
+  Count := WirelessRequest(WirelessListStations, AdapterIndex, @Stations[0], Length(Stations), 0);
+  if Count > Length(Stations) then
+    Count := Length(Stations);
+  for Index := 0 to Count - 1 do
+    WriteLn(Format('  station %s%s, %d s', [BssidText(Stations[Index].Address),
+      BoolToStr((Stations[Index].Flags and WirelessStationAuthorized) <> 0, ', connected', ', authenticating'),
+      Stations[Index].ConnectedMilliseconds div 1000]));
+end;
+
+function ChannelFrequency(const Text: string): LongInt;
+var
+  Channel: Integer;
+begin
+  Channel := StrToIntDef(Text, 6);
+  if Channel <= 14 then
+    Result := 2407 + 5 * Channel
+  else
+    Result := 5000 + 5 * Channel;
+end;
+
+{ wifi mesh join MESHID [--channel N] [--address A/P]; leave; or the
+  mesh and its peers. }
+procedure Mesh;
+var
+  Request: TWirelessServiceRequest;
+  Reply: TWirelessServiceReply;
+  Status: TAbiWirelessStatus;
+  Peers: array[0..15] of TAbiWirelessStation;
+  Count, Index: Integer;
+  Error: LongInt;
+begin
+  if (Length(Arguments) >= 2) and (Arguments[1] = 'join') then
+  begin
+    if Length(Arguments) < 3 then
+      Fail('mesh join needs a Mesh ID');
+    Request := NewWirelessRequest(WirelessRequestMesh);
+    Request.Flags := WirelessServiceMeshOn;
+    SetWirelessRequestSsid(Request, Arguments[2]);
+    Index := 3;
+    while Index < High(Arguments) do
+    begin
+      if Arguments[Index] = '--channel' then
+        Request.Priority := ChannelFrequency(Arguments[Index + 1])
+      else if Arguments[Index] = '--address' then
+        SetWirelessRequestText(Request.Password, Arguments[Index + 1]);
+      Inc(Index, 2);
+    end;
+    Error := Ask(Request, Reply);
+    if Error <> ErrorNone then
+      Fail('could not join the mesh: ' + ErrorMessage(Error));
+    WriteLn('joined the mesh "', Arguments[2], '"');
+    Exit;
+  end;
+  if (Length(Arguments) >= 2) and (Arguments[1] = 'leave') then
+  begin
+    Request := NewWirelessRequest(WirelessRequestMesh);
+    Ask(Request, Reply);
+    WriteLn('left the mesh');
+    Exit;
+  end;
+  GetWirelessStatus(AdapterIndex, Status);
+  if Status.State <> WirelessStateMesh then
+  begin
+    WriteLn('no mesh');
+    Exit;
+  end;
+  WriteLn(Format('mesh "%s" on %s channel %d (%d MHz), open peering', [StatusSsid(Status), BandName(Status.Band),
+    Status.Channel, Status.Frequency]));
+  Count := WirelessRequest(WirelessListStations, AdapterIndex, @Peers[0], Length(Peers), 0);
+  if Count > Length(Peers) then
+    Count := Length(Peers);
+  for Index := 0 to Count - 1 do
+    WriteLn(Format('  peer %s, %d dBm, %d s', [BssidText(Peers[Index].Address), Peers[Index].SignalDbm,
+      Peers[Index].ConnectedMilliseconds div 1000]));
 end;
 
 procedure ShowAdapters;
@@ -288,6 +423,57 @@ begin
       Request.Flags := Request.Flags or WirelessServiceDoNotStore
     else if Arguments[Index] = '--no-auto' then
       Request.Flags := Request.Flags and not WirelessServiceAutoConnect
+    else if (Arguments[Index] = '--eap') and (Index < High(Arguments)) then
+    begin
+      Inc(Index);
+      case Arguments[Index] of
+        'peap': Request.Eap.Method := WirelessEapPeap;
+        'ttls': Request.Eap.Method := WirelessEapTtls;
+        'tls': Request.Eap.Method := WirelessEapTls;
+      else
+        Fail('unknown EAP method ' + Arguments[Index] + ' (peap, ttls or tls)');
+      end;
+    end
+    else if (Arguments[Index] = '--phase2') and (Index < High(Arguments)) then
+    begin
+      Inc(Index);
+      if Arguments[Index] = 'pap' then
+        Request.Eap.Phase2 := WirelessPhase2Pap
+      else if Arguments[Index] = 'mschapv2' then
+        Request.Eap.Phase2 := WirelessPhase2MsChapV2
+      else
+        Fail('unknown inner method ' + Arguments[Index] + ' (mschapv2 or pap)');
+    end
+    else if (Arguments[Index] = '--identity') and (Index < High(Arguments)) then
+    begin
+      Inc(Index);
+      SetWirelessRequestText(Request.Eap.Identity, Arguments[Index]);
+    end
+    else if (Arguments[Index] = '--anonymous') and (Index < High(Arguments)) then
+    begin
+      Inc(Index);
+      SetWirelessRequestText(Request.Eap.AnonymousIdentity, Arguments[Index]);
+    end
+    else if (Arguments[Index] = '--server-name') and (Index < High(Arguments)) then
+    begin
+      Inc(Index);
+      SetWirelessRequestText(Request.Eap.ServerName, Arguments[Index]);
+    end
+    else if (Arguments[Index] = '--ca') and (Index < High(Arguments)) then
+    begin
+      Inc(Index);
+      SetWirelessRequestText(Request.Eap.CaCertificate, ExpandFileName(Arguments[Index]));
+    end
+    else if (Arguments[Index] = '--cert') and (Index < High(Arguments)) then
+    begin
+      Inc(Index);
+      SetWirelessRequestText(Request.Eap.ClientCertificate, ExpandFileName(Arguments[Index]));
+    end
+    else if (Arguments[Index] = '--key') and (Index < High(Arguments)) then
+    begin
+      Inc(Index);
+      SetWirelessRequestText(Request.Eap.PrivateKey, ExpandFileName(Arguments[Index]));
+    end
     else if (Arguments[Index] = '--security') and (Index < High(Arguments)) then
     begin
       Inc(Index);
@@ -304,7 +490,10 @@ begin
       Password := Arguments[Index];
     Inc(Index);
   end;
-  if (Password = '') and NetworkNeedsPassword(Ssid) and not IsStored(Ssid) then
+  if (Request.Eap.Method <> WirelessEapNone) and (Request.Eap.Identity[0] = #0) then
+    Fail('--eap needs --identity');
+  if (Password = '') and (NetworkNeedsPassword(Ssid) or (Request.Eap.Method in [WirelessEapPeap, WirelessEapTtls])) and
+    not IsStored(Ssid) and (Request.Eap.Method <> WirelessEapTls) then
   begin
     Typed := ReadPassword('Password for "' + Ssid + '": ');
     if Typed <> nil then
@@ -465,10 +654,14 @@ begin
           Fail('could not change the radio');
       end;
     'regulatory': ShowRegulatory;
+    'hotspot': Hotspot;
+    'mesh': Mesh;
   else
     begin
       WriteLn('usage: wifi [-i wlanN] status|adapters|scan|list|connect SSID [PASSWORD]|disconnect|forget SSID|');
-      WriteLn('            networks|country [XX]|radio on|off|regulatory');
+      WriteLn('            networks|country [XX]|radio on|off|regulatory|');
+      WriteLn('            hotspot [start SSID PASSWORD [--wpa3] [--channel N]|stop]|');
+      WriteLn('            mesh [join MESHID [--channel N] [--address A/P]|leave]');
       Halt(2);
     end;
   end;

@@ -37,6 +37,7 @@ implementation
 
 uses
   SysUtils,
+  Classes,
   Abi.SystemCalls,
   Sys.Errors,
   Sys.Objects,
@@ -45,6 +46,9 @@ uses
   Sys.ServiceControl,
   Sys.Wireless,
   Sys.WirelessService,
+  WirelessService.Hotspot,
+  WirelessService.MeshPoint,
+  Wpa.Keys,
   Sys.LogRecords,
   Sys.Logging,
   Util.Accounts,
@@ -58,6 +62,8 @@ const
 
 var
   Stations: array of TStation;
+  Hotspots: array of THotspot;
+  MeshPoints: array of TMeshPoint;
   EventHandles: array of Int64;
   Port: Int64 = -1;
   Connections: array of Int64;
@@ -131,6 +137,58 @@ begin
   end;
 end;
 
+function ReadPemFile(const Path: string; out Text: string): Boolean;
+var
+  Lines: TStringList;
+begin
+  Text := '';
+  if Path = '' then
+    Exit(True);
+  Lines := TStringList.Create;
+  try
+    try
+      Lines.LoadFromFile(Path);
+      Text := Lines.Text;
+      Result := Pos('-----BEGIN', Text) > 0;
+    except
+      Result := False;
+    end;
+  finally
+    Lines.Free;
+  end;
+end;
+
+{ The enterprise settings of a request into the profile: the files are
+  read now and kept with the network. }
+function TakeEapSettings(const Settings: TWirelessEapSettings; var Profile: TWirelessProfile): LongInt;
+var
+  Text: string;
+begin
+  Result := ErrorNone;
+  if Settings.Method > WirelessEapTls then
+    Exit(ErrorInvalidArgument);
+  Profile.Security := ProfileSecurityEnterprise;
+  Profile.EapMethod := Settings.Method;
+  Profile.EapPhase2 := Settings.Phase2;
+  Profile.Identity := string(PChar(@Settings.Identity[0]));
+  Profile.AnonymousIdentity := string(PChar(@Settings.AnonymousIdentity[0]));
+  Profile.ServerName := string(PChar(@Settings.ServerName[0]));
+  { A file that does not read: an invalid argument (not found would read
+    as the service missing). }
+  if not ReadPemFile(string(PChar(@Settings.CaCertificate[0])), Text) then
+    Exit(ErrorInvalidArgument);
+  if Text <> '' then
+    Profile.CaCertificate := Text;
+  if not ReadPemFile(string(PChar(@Settings.ClientCertificate[0])), Text) then
+    Exit(ErrorInvalidArgument);
+  if Text <> '' then
+    Profile.ClientCertificate := Text;
+  if not ReadPemFile(string(PChar(@Settings.PrivateKey[0])), Text) then
+    Exit(ErrorInvalidArgument);
+  if Text <> '' then
+    Profile.PrivateKey := Text;
+end;
+
 function DoConnect(Station: TStation; const Request: TWirelessServiceRequest): LongInt;
 var
   Profile: TWirelessProfile;
@@ -141,13 +199,15 @@ begin
     Exit(ErrorInvalidArgument);
   SetString(Ssid, PChar(@Request.Ssid[0]), Request.SsidLength);
   Password := string(PChar(@Request.Password[0]));
-  if (Password <> '') and ((Length(Password) < 8) or (Length(Password) > 63)) then
+  if (Request.Eap.Method = WirelessEapNone) and (Password <> '') and ((Length(Password) < 8) or
+    (Length(Password) > 63)) then
     Exit(ErrorInvalidArgument);
   Known := FindProfile(Ssid);
   if Known >= 0 then
     Profile := Profiles[Known]
   else
   begin
+    Profile := Default(TWirelessProfile);
     Profile.Ssid := Ssid;
     Profile.Password := '';
     Profile.Security := ProfileSecurityAutomatic;
@@ -161,6 +221,12 @@ begin
   Profile.Flags := Request.Flags and (WirelessServiceAutoConnect or WirelessServiceHidden);
   if Request.Priority <> 0 then
     Profile.Priority := Request.Priority;
+  if Request.Eap.Method <> WirelessEapNone then
+  begin
+    Result := TakeEapSettings(Request.Eap, Profile);
+    if Result <> ErrorNone then
+      Exit;
+  end;
   if (Request.Flags and WirelessServiceStoreOnly) <> 0 then
   begin
     StoreProfile(Profile);
@@ -172,9 +238,41 @@ begin
     (Request.Flags and WirelessServiceDoNotStore) = 0);
 end;
 
+function HotspotFor(AdapterIndex: LongWord): THotspot;
+var
+  Index: Integer;
+begin
+  for Index := 0 to High(Stations) do
+    if Stations[Index].Adapter = AdapterIndex then
+      Exit(Hotspots[Index]);
+  Result := nil;
+end;
+
+function MeshPointFor(AdapterIndex: LongWord): TMeshPoint;
+var
+  Index: Integer;
+begin
+  for Index := 0 to High(Stations) do
+    if Stations[Index].Adapter = AdapterIndex then
+      Exit(MeshPoints[Index]);
+  Result := nil;
+end;
+
+function AnyHotspot: Boolean;
+var
+  Index: Integer;
+begin
+  for Index := 0 to High(Hotspots) do
+    if Hotspots[Index].Active then
+      Exit(True);
+  Result := False;
+end;
+
 function CarryOut(const Peer: TAbiChannelPeer; var Request: TWirelessServiceRequest;
   var Reply: TWirelessServiceReply): LongInt;
 var
+  Hotspot: THotspot;
+  MeshPoint: TMeshPoint;
   Station: TStation;
   Ssid, Country: string;
   Index, Known: Integer;
@@ -191,6 +289,43 @@ begin
     WirelessRequestDisconnect:
       if Station <> nil then
         Station.Disconnect;
+    WirelessRequestHotspot:
+      begin
+        Hotspot := HotspotFor(Request.AdapterIndex);
+        if Hotspot = nil then
+          Result := ErrorNotFound
+        else if (Request.Flags and WirelessServiceHotspotOn) <> 0 then
+        begin
+          if Request.SsidLength > 32 then
+            Exit(ErrorInvalidArgument);
+          SetString(Ssid, PChar(@Request.Ssid[0]), Request.SsidLength);
+          if Station <> nil then
+            Station.Disconnect;
+          MeshPointFor(Request.AdapterIndex).Leave;
+          Result := Hotspot.Start(Ssid, string(PChar(@Request.Password[0])), Request.Security = ProfileSecurityWpa3,
+            LongWord(Request.Priority));
+        end
+        else
+          Hotspot.Stop;
+      end;
+    WirelessRequestMesh:
+      begin
+        MeshPoint := MeshPointFor(Request.AdapterIndex);
+        if MeshPoint = nil then
+          Result := ErrorNotFound
+        else if (Request.Flags and WirelessServiceMeshOn) <> 0 then
+        begin
+          if Request.SsidLength > 32 then
+            Exit(ErrorInvalidArgument);
+          SetString(Ssid, PChar(@Request.Ssid[0]), Request.SsidLength);
+          if Station <> nil then
+            Station.Disconnect;
+          HotspotFor(Request.AdapterIndex).Stop;
+          Result := MeshPoint.Join(Ssid, LongWord(Request.Priority), string(PChar(@Request.Password[0])));
+        end
+        else
+          MeshPoint.Leave;
+      end;
     WirelessRequestScan:
       if Station = nil then
         Result := ErrorNotFound
@@ -308,7 +443,12 @@ var
 begin
   for Index := 0 to High(Stations) do
     while ReadWirelessEvent(Stations[Index].Adapter, Event, 0) > 0 do
-      Stations[Index].HandleEvent(Event);
+      if Hotspots[Index].Active then
+        Hotspots[Index].HandleEvent(Event)
+      else if MeshPoints[Index].Active then
+        MeshPoints[Index].HandleEvent(Event)
+      else
+        Stations[Index].HandleEvent(Event);
 end;
 
 procedure HandleNotifications;
@@ -337,10 +477,16 @@ begin
     SetWirelessCountry(StoredCountry);
   Adapters := ListWirelessAdapters;
   SetLength(Stations, Length(Adapters));
+  SetLength(Hotspots, Length(Adapters));
+  SetLength(MeshPoints, Length(Adapters));
   SetLength(EventHandles, Length(Adapters));
   for Index := 0 to High(Adapters) do
   begin
     Stations[Index] := TStation.Create(Adapters[Index].Index, Adapters[Index]);
+    Hotspots[Index] := THotspot.Create(Adapters[Index].Index, TMacAddress(Adapters[Index].Address),
+      StrPas(@Adapters[Index].InterfaceName[0]));
+    MeshPoints[Index] := TMeshPoint.Create(Adapters[Index].Index, Adapters[Index].Address,
+      StrPas(@Adapters[Index].InterfaceName[0]));
     EventHandles[Index] := WatchWirelessEvents(Adapters[Index].Index);
     Say(Format('%s: %s, %d stored networks', [StrPas(@Adapters[Index].InterfaceName[0]),
       StrPas(@Adapters[Index].Description[0]), Length(Profiles)]));
@@ -364,7 +510,11 @@ begin
     FirstEvent := FirstConnection + Length(Connections);
     for Index := 0 to High(EventHandles) do
       Handles[FirstEvent + Index] := EventHandles[Index];
-    Ready := WaitForHandles(Handles, 1000);
+    { A hotspot's DHCP server is looked at often. }
+    if AnyHotspot then
+      Ready := WaitForHandles(Handles, 200)
+    else
+      Ready := WaitForHandles(Handles, 1000);
     if Ready = 0 then
       HandleNotifications
     else if Ready = 1 then
@@ -376,8 +526,16 @@ begin
     end;
     DrainEvents;
     for Index := 0 to High(Stations) do
-      Stations[Index].Tick;
+      if Hotspots[Index].Active then
+        Hotspots[Index].Tick
+      else if not MeshPoints[Index].Active then
+        Stations[Index].Tick;
   until Ending;
+  for Index := 0 to High(Hotspots) do
+  begin
+    Hotspots[Index].Stop;
+    MeshPoints[Index].Leave;
+  end;
   for Index := 0 to High(Stations) do
     if Stations[Index].Phase in [StationConnected, StationHandshake] then
       Stations[Index].Disconnect;

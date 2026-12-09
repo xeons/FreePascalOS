@@ -71,6 +71,12 @@ function BssidText(const Bssid: array of Byte): string;
 function NetworkSecurity(const Network: TAbiWirelessNetwork): TWirelessSecurity;
 function SecurityName(Security: TWirelessSecurity): string;
 function KeyManagementName(KeyManagement: LongWord): string;
+{ The adapter whose connection the taskbar shows (an index into
+  Adapters): the first connected, else the first joining, else the
+  first; -1 when there is none. }
+function ActiveWirelessAdapter(const Adapters: TWirelessAdapterArray): Integer;
+{ Where the regulatory country comes from, in words. }
+function CountrySourceText(Source: LongWord): string;
 function CipherName(Cipher: LongWord): string;
 { 0 to 4 bars for a signal in dBm. }
 function SignalBars(SignalDbm: LongInt): Integer;
@@ -260,6 +266,32 @@ begin
   end;
 end;
 
+function ActiveWirelessAdapter(const Adapters: TWirelessAdapterArray): Integer;
+var
+  Index: Integer;
+begin
+  Result := -1;
+  for Index := 0 to High(Adapters) do
+    if Adapters[Index].State = WirelessStateConnected then
+      Exit(Index);
+  for Index := 0 to High(Adapters) do
+    if Adapters[Index].State in [WirelessStateAuthenticating .. WirelessStateAssociated] then
+      Exit(Index);
+  if Length(Adapters) > 0 then
+    Result := 0;
+end;
+
+function CountrySourceText(Source: LongWord): string;
+begin
+  case Source of
+    WirelessCountryFromUser: Result := 'set by the user';
+    WirelessCountryFromAccessPoint: Result := 'from the access point';
+    WirelessCountryFromFirmware: Result := 'from the adapter''s location';
+  else
+    Result := 'world rules';
+  end;
+end;
+
 function KeyManagementName(KeyManagement: LongWord): string;
 begin
   case KeyManagement of
@@ -271,6 +303,10 @@ begin
     WirelessKeyManagementSae: Result := 'SAE';
     WirelessKeyManagementOwe: Result := 'OWE';
     WirelessKeyManagementSaeExt: Result := 'SAE-EXT';
+    3: Result := 'FT-802.1X';
+    4: Result := 'FT-PSK';
+    9: Result := 'FT-SAE';
+    WirelessKeyManagement8021XSuiteB192: Result := '802.1X-Suite-B-192';
   else
     Result := 'AKM ' + IntToStr(KeyManagement);
   end;
@@ -346,6 +382,8 @@ begin
     WirelessStateAssociated: Result := 'associated (securing)';
     WirelessStateConnected: Result := 'connected';
     WirelessStateRadioOff: Result := 'radio off';
+    WirelessStateAccessPoint: Result := 'access point';
+    WirelessStateMesh: Result := 'mesh point';
   else
     Result := 'unknown';
   end;
