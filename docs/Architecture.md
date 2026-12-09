@@ -12365,7 +12365,8 @@ type's, else the default) and looked up where rtw89 copies them into
 tables (the last matching entry wins); the by-rate words, rate offsets,
 limits and RU limits of the channel are written as
 `rtw89_phy_set_txpwr_byrate/offset/limit/limit_ru_ax` write them, for
-the worldwide regulatory domain (no SAR, no antenna gain, no 6 GHz
+the regulatory domains the REGD element (20) gives the efuse's
+country, else worldwide (no SAR, no antenna gain, no 6 GHz
 constraint), with the CCK transmit shape and the BB's references.
 
 **Receiving the signal** (`RealtekWireless.PhyStatus`, pure): the PPDU
@@ -12433,8 +12434,9 @@ Options: `rtw89.disable=1` (leave the chips alone), `rtw89.poweron=0`
 
 **Not done yet**, in the order they are needed (rtw89's files named):
 
-- dynamic mechanisms: DIG, CFO tracking, EDCCA, the regulatory domain
-  from the country (element 20, REGD; only worldwide limits now);
+- dynamic mechanisms: DIG, CFO tracking, EDCCA; the TX power domain
+  from the user's or the access point's country (the efuse's is used:
+  the 802.11 layer does not tell drivers the country);
 - protected management frames sent by the station (deauthentication,
   SA query, action frames under MFP): the RTL8852B cannot encrypt
   management frames (rtw89's `hw_mgmt_tx_encrypt = false`, mac80211

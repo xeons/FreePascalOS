@@ -669,7 +669,7 @@ how the existing pieces fit together.
       firmware scans, join (CMAC table, RA), data path with security CAM keys; host tested
       (TX power words, H2C encoders, rate masks)
 - [ ] Realtek rtw89: protected management frames under MFP (no hardware mgmt encryption: needs
-      software CCMP), DIG/CFO/EDCCA, regulatory domain from the country (REGD element), A-MPDU
+      software CCMP), DIG/CFO/EDCCA, TX power domain from the user's country (efuse's used), A-MPDU
       TX, LPS power save, secure-boot (MSS) key choice; RTL8852AE channel set-up/TX power/RFK;
       RTL8852CE (power-on functions, AXI DMA, v1 rings/WD), RTL8922AE; AP mode
 - [ ] MediaTek mt76: WFDMA rings, MCU channel, patch and RAM download, connac2 MCU
