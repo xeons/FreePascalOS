@@ -154,6 +154,13 @@ function SelectRealtekImage(Data: PByte; Size: LongWord; ImageType, Cv: Byte; ou
   of a RADIO element. }
 function RegisterTableOf(const Element: TRealtekElement; out Pairs: PByte; out Count: Integer;
   out RadioPath: Integer): Boolean;
+{ What the firmware-header H2C carries (__rtw89_fw_download_hdr for a
+  version-0 header): the header without its dynamic part, the part size
+  in word 7 set to the 2020 bytes each section piece has. The bytes
+  written to Buffer, 0 if Capacity is too small. }
+function DownloadHeader(const Image: TRealtekImage; Buffer: PByte; Capacity: Integer): Integer;
+{ How many pieces of SectionPartBytes the sections not ignored make. }
+function DownloadPieceCount(const Image: TRealtekImage): Integer;
 
 implementation
 
@@ -449,6 +456,34 @@ begin
   Pairs := Element.Body + 8;
   Count := Element.Size div 8;
   Result := True;
+end;
+
+function DownloadHeader(const Image: TRealtekImage; Buffer: PByte; Capacity: Integer): Integer;
+var
+  Length: LongWord;
+  Word7: LongWord;
+begin
+  Result := 0;
+  Length := HeaderBytes + LongWord(Image.SectionCount) * SectionHeaderBytes;
+  if (not Image.Valid) or (Length > LongWord(Capacity)) or (Length > Image.Size) then
+    Exit;
+  Move(Image.Data^, Buffer^, Length);
+  Word7 := (ReadLong(Buffer, 28) and not LongWord($FFFF)) or SectionPartBytes;
+  Buffer[28] := Word7 and $FF;
+  Buffer[29] := (Word7 shr 8) and $FF;
+  Buffer[30] := (Word7 shr 16) and $FF;
+  Buffer[31] := Word7 shr 24;
+  Result := Length;
+end;
+
+function DownloadPieceCount(const Image: TRealtekImage): Integer;
+var
+  Index: Integer;
+begin
+  Result := 0;
+  for Index := 0 to Image.SectionCount - 1 do
+    if not Image.Sections[Index].Ignore then
+      Inc(Result, (Image.Sections[Index].Length + SectionPartBytes - 1) div SectionPartBytes);
 end;
 
 end.
