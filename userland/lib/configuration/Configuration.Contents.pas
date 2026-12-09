@@ -58,6 +58,7 @@ uses
   Configuration.Locations,
   Configuration.Ipv6Checks,
   Configuration.NetworkSettings,
+  Configuration.SharingSettings,
   Configuration.NetworkState,
   Configuration.NetworkStatus,
   Configuration.ProgramInfo,

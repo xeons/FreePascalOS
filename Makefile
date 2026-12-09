@@ -2513,7 +2513,8 @@ NETWORK_PROTOCOL_TEST := build/tools/NetworkProtocolTest
 NETWORK_PROTOCOL_TEST_SOURCES := $(wildcard tools/NetworkProtocolTest/*.pas) tools/CryptoTest/TestChecks.pas \
 	userland/lib/system/Sys.DnsMessages.pas userland/lib/system/Sys.DnsNames.pas \
 	userland/lib/system/Sys.DnsCache.pas userland/lib/system/Sys.InternetAddresses.pas \
-	$(wildcard userland/system/network/NetworkService.Dhcp*Messages.pas) userland/system/network/NetworkService.DhcpOffers.pas
+	$(wildcard userland/system/network/NetworkService.Dhcp*Messages.pas) userland/system/network/NetworkService.DhcpOffers.pas \
+	userland/system/network/NetworkService.DhcpAddressPool.pas
 
 $(NETWORK_PROTOCOL_TEST): $(NETWORK_PROTOCOL_TEST_SOURCES)
 	@mkdir -p build/tools/network-protocol-test-units

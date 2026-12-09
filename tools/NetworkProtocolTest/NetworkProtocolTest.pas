@@ -19,8 +19,8 @@
 {
   NetworkProtocolTest - checks the network's message code on the host
   (make network-protocol-test): the resolver's EDNS(0) and cache of
-  answers, the DHCP client's option overload and choice of offers, and
-  the DHCPv6 client's messages.
+  answers, the DHCP client's option overload and choice of offers, the
+  DHCPv6 client's messages, and the shared interfaces' DHCP server.
 }
 program NetworkProtocolTest;
 
@@ -31,11 +31,13 @@ uses
   TestChecks,
   NetworkProtocolTest.Dns,
   NetworkProtocolTest.Dhcp,
-  NetworkProtocolTest.Dhcpv6;
+  NetworkProtocolTest.Dhcpv6,
+  NetworkProtocolTest.DhcpServer;
 
 begin
   RunDnsChecks;
   RunDhcpChecks;
   RunDhcpv6Checks;
+  RunDhcpServerChecks;
   FinishChecks('network protocol test');
 end.
