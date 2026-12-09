@@ -104,6 +104,26 @@ const
   WirelessSimulatorSetSignal = 20;
   { Address: a TAbiWirelessRegulatory: the rules in force. }
   WirelessGetRegulatory = 21;
+  { The simulated radios: Argument: the radio (0, 1...); Address: two
+    letters, reported as the firmware's location-aware regulatory
+    would (WirelessRegulatoryHint). }
+  WirelessSimulatorRegulatoryHint = 22;
+  { Access point mode (a hotspot; the adapter needs
+    WirelessAdapterAccessPoint). Address: a TAbiWirelessAccessPoint.
+    Ends any connection of the adapter as a station. }
+  WirelessStartAccessPoint = 23;
+  WirelessStopAccessPoint = 24;
+  { Address: an array of TAbiWirelessStation, Length of them; returns
+    how many stations are associated. }
+  WirelessListStations = 25;
+  { Address: the station's address (6 bytes); Argument: 1 to authorize
+    its port (its handshake is done), 0 not. }
+  WirelessAuthorizeStation = 26;
+  { Address: the station's address; Argument: the reason code. }
+  WirelessDisconnectStation = 27;
+  { Address, Length: the station's address (6 bytes) then an EAPOL frame
+    for it. }
+  WirelessSendStationEapol = 28;
 
   { AdapterIndex of CallReadWirelessEvent and WirelessWatchEvents: the
     frames the simulated access points receive. }
@@ -122,6 +142,10 @@ const
   WirelessAdapterHighEfficiency = $0400;
   WirelessAdapterProtectedManagement = $0800;
   WirelessAdapterSae = $1000;
+  { The adapter can be an access point (a hotspot). }
+  WirelessAdapterAccessPoint = $400000;
+  { The adapter can be a mesh point (802.11s; WirelessAccessPointMesh). }
+  WirelessAdapterMesh = $1000000;
   { The firmware failed; the driver gave up (see the boot log). }
   WirelessAdapterFailed = $8000;
 
@@ -134,6 +158,10 @@ const
   WirelessStateAssociated = 4;
   WirelessStateConnected = 5;
   WirelessStateRadioOff = 6;
+  { An access point (hotspot): Ssid, Frequency... are its own. }
+  WirelessStateAccessPoint = 7;
+  { A mesh point: Ssid is the Mesh ID, the peers are the stations. }
+  WirelessStateMesh = 8;
 
   { Standards (TAbiWirelessStatus.Standard, TAbiWirelessNetwork.Standard):
     802.11a/b/g, n (Wi-Fi 4), ac (Wi-Fi 5), ax (Wi-Fi 6). }
@@ -197,6 +225,12 @@ const
   WirelessConnectHidden = $0004;
   { Stay on the access point chosen (no roaming). }
   WirelessConnectNoRoaming = $0008;
+  { The network does fast BSS transition (802.11r): moving to another
+    access point of the mobility domain authenticates with FT (algorithm
+    2, carried for the service like SAE: WirelessEventAuthenticationNeeded
+    with Status 2) and reassociates with the service's elements; no 4-way
+    handshake follows. }
+  WirelessConnectFastTransition = $0010;
 
   { TAbiWirelessKey.Kind. }
   WirelessKeyPairwise = 1;
@@ -223,9 +257,10 @@ const
   { Events (TAbiWirelessEvent.Kind). }
   { Status: 0, or 1 if the scan was stopped. }
   WirelessEventScanDone = 1;
-  { Bssid, Frequency: the access point chosen; Data: its elements. The
-    service runs SAE (WirelessSendAuthentication) and ends with
-    WirelessFinishAuthentication. }
+  { Bssid, Frequency: the access point chosen; Data: its elements;
+    Status: the algorithm (3 SAE, 2 FT when roaming in a mobility
+    domain). The service runs it (WirelessSendAuthentication) and ends
+    with WirelessFinishAuthentication. }
   WirelessEventAuthenticationNeeded = 2;
   { Data: an authentication frame's body from the access point
     (algorithm, sequence, status, then the rest). }
@@ -259,6 +294,13 @@ const
     the source now in force (WirelessCountryFrom*); Data: the two
     letters the firmware gave. }
   WirelessEventRegulatoryChanged = 12;
+  { Access point mode: Bssid: the station; Data: its (re)association
+    request's elements. The service runs the 4-way handshake (and gets
+    the station's EAPOL frames as WirelessEventEapol with Bssid the
+    station; SAE frames as WirelessEventAuthenticationFrame). }
+  WirelessEventStationAssociated = 13;
+  { Bssid: the station; Status: the reason. }
+  WirelessEventStationLeft = 14;
 
   WirelessFailedAuthentication = 1;
   WirelessFailedAssociation = 2;
@@ -293,6 +335,19 @@ const
   WirelessCountryFromUser = 1;
   WirelessCountryFromAccessPoint = 2;
   WirelessCountryFromFirmware = 3;
+
+  { TAbiWirelessAccessPoint.Flags. }
+  WirelessAccessPointHidden = $0001;
+  { SAE: authentication frames go to the service. }
+  WirelessAccessPointSae = $0002;
+  WirelessAccessPointManagementProtection = $0004;
+  { WirelessStartAccessPoint makes a mesh point (802.11s) instead: Ssid
+    is the Mesh ID; open peering with the mesh points of that ID heard
+    (no AMPE), data to the peers one hop away and group frames
+    forwarded through the mesh. }
+  WirelessAccessPointMesh = $0008;
+  { TAbiWirelessStation.Flags. }
+  WirelessStationAuthorized = $0001;
 
   { The bytes of TAbiWirelessEvent before Data. }
   WirelessEventHeaderBytes = 36;
@@ -460,6 +515,35 @@ type
     Flags: LongWord;
   end;
   PAbiSimulatedAccessPoint = ^TAbiSimulatedAccessPoint;
+
+  TAbiWirelessAccessPoint = record
+    Size: LongWord;
+    { WirelessAccessPoint* flags. }
+    Flags: LongWord;
+    SsidLength: LongWord;
+    Ssid: array[0..WirelessSsidCapacity - 1] of Char;
+    { MHz. }
+    Frequency: LongWord;
+    { TU; 0: 100. }
+    BeaconInterval: LongWord;
+    { The key management offered (0: open) for the stations' RSNE. }
+    KeyManagement: LongWord;
+    { Elements for beacons and probe responses after the kernel's: the
+      RSNE, the RSN extension... }
+    ElementsLength: LongWord;
+    Elements: array[0..WirelessConnectElementsCapacity - 1] of Byte;
+  end;
+  PAbiWirelessAccessPoint = ^TAbiWirelessAccessPoint;
+
+  TAbiWirelessStation = record
+    Address: array[0..5] of Byte;
+    AssociationId: Word;
+    { WirelessStation* flags. }
+    Flags: LongWord;
+    SignalDbm: LongInt;
+    ConnectedMilliseconds: QWord;
+  end;
+  PAbiWirelessStation = ^TAbiWirelessStation;
 
   TAbiWirelessRegulatoryRule = record
     { kHz. }

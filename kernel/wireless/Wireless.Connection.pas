@@ -87,6 +87,7 @@ uses
   Wireless.Regulatory,
   Wireless.Scanning,
   Wireless.ManagementProtection,
+  Wireless.AccessPoint,
   Debug.Output;
 
 const
@@ -407,11 +408,18 @@ begin
   end;
   Device^.Attempts := 1;
   Device^.LastBeacon := UptimeMilliseconds;
-  if Device^.Target.Algorithm = WirelessAuthenticationSae then
+  { Fast transition: the move to another access point of the mobility
+    domain authenticates with FT, run by the service. }
+  Device^.FastTransition := Reassociating and ((Device^.Target.Flags and WirelessConnectFastTransition) <> 0);
+  if (Device^.Target.Algorithm = WirelessAuthenticationSae) or Device^.FastTransition then
   begin
     Device^.Phase := PhaseExternalAuthentication;
     Device^.Deadline := UptimeMilliseconds + ExternalAuthenticationTimeoutMilliseconds;
     Event := NewEvent(Device, WirelessEventAuthenticationNeeded);
+    if Device^.FastTransition then
+      Event.Status := WirelessAuthenticationFastTransition
+    else
+      Event.Status := WirelessAuthenticationSae;
     Post(Device, Event, @Entry^.Elements[0], Entry^.ElementsLength);
   end
   else
@@ -524,7 +532,10 @@ begin
     CopyMemory(@Device^.AssociationElements[0], Elements, Length);
     Device^.AssociationElementsLength := Length;
   end;
-  Say(Device, 'SAE authenticated with ');
+  if Device^.FastTransition then
+    Say(Device, 'FT authenticated with ')
+  else
+    Say(Device, 'SAE authenticated with ');
   SayBssid(Device^.Current.Bssid);
   SayEnd;
   Device^.Attempts := 1;
@@ -760,7 +771,8 @@ begin
         SendAssociation(Device);
       end;
     PhaseExternalAuthentication:
-      if Algorithm = WirelessAuthenticationSae then
+      if (Algorithm = WirelessAuthenticationSae) or
+        (Device^.FastTransition and (Algorithm = WirelessAuthenticationFastTransition)) then
       begin
         Event := NewEvent(Device, WirelessEventAuthenticationFrame);
         Event.Status := Status;
@@ -880,6 +892,13 @@ begin
   Post(Device, Event, @Data[0], 6 + RequestLength + ResponseLength + BssLength);
   if Device^.Target.KeyManagement = 0 then
     AuthorizeDevicePort(Device, True)
+  else if Device^.FastTransition then
+  begin
+    { FT: the keys come with the reassociation; the service installs them
+      and authorizes the port. }
+    Device^.Deadline := UptimeMilliseconds + ExternalAuthenticationTimeoutMilliseconds;
+    NoteNetworkChange;
+  end
   else
     NoteNetworkChange;
 end;
@@ -1050,6 +1069,11 @@ var
   Bytes: PByte;
 begin
   Bytes := @Frame^.Bytes[0];
+  if Device^.ApActive then
+  begin
+    HandleAccessPointFrame(Device, Frame);
+    Exit;
+  end;
   if (Bytes[0] and FrameTypeMask) = FrameTypeData then
   begin
     HandleEapol(Device, Frame);

@@ -136,8 +136,6 @@ uses
 
 const
   RefusalPenaltyMilliseconds = 30000;
-  { Akm suites the station can never do (FT, Suite B over 802.1X). }
-  UnsupportedOnly = (LongWord(1) shl 3) or (LongWord(1) shl 4) or (LongWord(1) shl 9);
 
 procedure ClearBssTable(var Table: TBssTable);
 var

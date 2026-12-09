@@ -57,6 +57,7 @@ uses
 
 const
   MaximumWirelessDevices = 4;
+  MaximumApStations = 16;
   ReceiveQueueCapacity = 64;
 
   { TWirelessDevice.Pending (driver notifications for the thread). }
@@ -68,6 +69,31 @@ const
   PendingRegulatoryHint = $20;
 
 type
+  { A station of our access point (Wireless.AccessPoint). }
+  TApStation = record
+    InUse: Boolean;
+    Address: TWirelessAddress;
+    AssociationId: Word;
+    Associated: Boolean;
+    Authorized: Boolean;
+    Since: QWord;
+    SignalDbm: LongInt;
+    { A mesh peer (Wireless.Mesh): the peering's state. }
+    MeshLocalLinkId: Word;
+    MeshPeerLinkId: Word;
+    MeshOpenSent: Boolean;
+    MeshOpenReceived: Boolean;
+    MeshConfirmReceived: Boolean;
+    MeshOpenSentAt: QWord;
+  end;
+
+  { A group frame seen in the mesh (its mesh source and sequence number),
+    so a frame forwarded back is not taken or forwarded again. }
+  TMeshSeen = record
+    Source: TWirelessAddress;
+    Sequence: LongWord;
+  end;
+
   TConnectionPhase = (PhaseIdle, PhaseScanning, PhaseAuthenticating, PhaseExternalAuthentication,
     PhaseAssociating, PhaseAssociated, PhaseConnected);
 
@@ -107,6 +133,8 @@ type
     Deadline: QWord;
     Attempts: Integer;
     Reassociating: Boolean;
+    { This join is a fast BSS transition (802.11r). }
+    FastTransition: Boolean;
     PreviousBssid: TWirelessAddress;
     AssociationElementsLength: Integer;
     AssociationElements: array[0..WirelessConnectElementsCapacity - 1] of Byte;
@@ -163,6 +191,22 @@ type
     ManagementMicFailures: Int64;
     BeaconMicFailures: Int64;
 
+    { Access point mode (Wireless.AccessPoint): the settings, the
+      stations (the data path reads Associated and Authorized as they
+      are), the beacon template. }
+    ApActive: Boolean;
+    ApSettings: TAbiWirelessAccessPoint;
+    ApStations: array[0..MaximumApStations - 1] of TApStation;
+    ApBeaconLength: Integer;
+    ApBeacon: array[0..MaximumWirelessFrameBytes - 1] of Byte;
+    { A mesh point (ApSettings.Flags has WirelessAccessPointMesh): the
+      mesh sequence number and the group frames seen (under the
+      transmit lock). }
+    MeshSequence: LongWord;
+    MeshSeen: array[0..31] of TMeshSeen;
+    MeshSeenNext: Integer;
+    MeshForwarded: Int64;
+
     { The firmware's country (WirelessRegulatoryHint), for the thread. }
     FirmwareCountry: array[0..1] of Char;
   end;
@@ -217,6 +261,17 @@ procedure ClearDeviceKeys(Device: PWirelessDevice);
   (counted). True when there is nothing the layer can check. }
 function PassesReplayCheck(Device: PWirelessDevice; Frame: PByte; Length: Integer;
   const Info: TWirelessReceiveInfo): Boolean;
+{ The station of our access point with Address (-1: none). }
+function FindApStation(Device: PWirelessDevice; const Address: TWirelessAddress): Integer;
+{ An EAPOL frame for a station of our access point. }
+function TransmitStationEapol(Device: PWirelessDevice; const Station: TWirelessAddress; Eapol: PByte;
+  Length: Integer): Boolean;
+
+{ A mesh point's group data frame the data path queued for forwarding:
+  sent on with us as the transmitter and one hop less to live. For the
+  thread (Wireless.Mesh). }
+function ForwardMeshGroupFrame(Device: PWirelessDevice; Frame: PByte; Length: Integer): Boolean;
+
 { The protection the device runs (WirelessProtection*). }
 function DeviceProtectionFlags(Device: PWirelessDevice): LongWord;
 
@@ -240,12 +295,17 @@ uses
   Memory.KernelHeap,
   Kernel.PriorityLevel,
   Wireless.Frames,
+  Wireless.MeshFrames,
   Debug.Output;
 
 function WirelessAdapterFlags(Device: PWirelessDevice): LongWord;
 begin
   Result := Device^.Capabilities.Flags and (CapabilityHighThroughput or CapabilityVeryHighThroughput or
     CapabilityHighEfficiency or CapabilityProtectedManagement or CapabilitySae or CapabilitySimulated);
+  if Assigned(Device^.Extensions.StartAccessPoint) and ((Device^.Capabilities.Flags and CapabilityAccessPoint) <> 0) then
+    Result := Result or WirelessAdapterAccessPoint;
+  if Assigned(Device^.Extensions.StartAccessPoint) and ((Device^.Capabilities.Flags and CapabilityMesh) <> 0) then
+    Result := Result or WirelessAdapterMesh;
   if Device^.RadioEnabled and not Device^.HardwareBlocked then
     Result := Result or WirelessAdapterRadioOn;
   if Device^.HardwareBlocked then
@@ -271,6 +331,145 @@ end;
 
 { --- The network adapter --------------------------------------------------- }
 
+function FindApStation(Device: PWirelessDevice; const Address: TWirelessAddress): Integer;
+var
+  Index: Integer;
+begin
+  for Index := 0 to MaximumApStations - 1 do
+    if Device^.ApStations[Index].InUse and AddressesEqual(Device^.ApStations[Index].Address, Address) then
+      Exit(Index);
+  Result := -1;
+end;
+
+{ Our access point's data: to an authorized station (unicast) or to all
+  (group frames); other frames are dropped. }
+function IsMeshPoint(Device: PWirelessDevice): Boolean; inline;
+begin
+  Result := (Device^.ApSettings.Flags and WirelessAccessPointMesh) <> 0;
+end;
+
+{ The stack's frame from a mesh point: to the peer it is for, or to every
+  peer for a group. Destinations further away need path selection,
+  which is not done: dropped. }
+function TransmitAsMesh(Device: PWirelessDevice; Frame: PByte; Length: LongWord): Boolean;
+var
+  PreviousLevel: TPriorityLevel;
+  DataLength, Station: Integer;
+begin
+  Result := True;
+  if not AddressIsGroup(PWirelessAddress(Frame)^) then
+  begin
+    Station := FindApStation(Device, PWirelessAddress(Frame)^);
+    if (Station < 0) or not Device^.ApStations[Station].Authorized then
+      Exit;
+  end;
+  PreviousLevel := AcquireSpinLock(Device^.TransmitLock);
+  DataLength := EthernetToMeshData(Frame, Length, PWirelessAddress(Frame)^, Device^.Address, MeshDefaultTimeToLive,
+    Device^.MeshSequence, Device^.TransmitBuffer, Device^.TransmitSequence);
+  if DataLength > 0 then
+  begin
+    Result := Device^.Routines.TransmitData(Device^.Context, Device^.TransmitBuffer, DataLength, 0);
+    if Result then
+    begin
+      Device^.MeshSequence := Device^.MeshSequence + 1;
+      Device^.TransmitSequence := (Device^.TransmitSequence + 1) and $0FFF;
+      AtomicIncrement(Device^.FramesSent);
+    end;
+  end;
+  ReleaseSpinLock(Device^.TransmitLock, PreviousLevel);
+end;
+
+function ForwardMeshGroupFrame(Device: PWirelessDevice; Frame: PByte; Length: Integer): Boolean;
+var
+  Info: TMeshDataInfo;
+  PreviousLevel: TPriorityLevel;
+  TtlOffset: Integer;
+begin
+  Result := False;
+  if not Device^.ApActive or not IsMeshPoint(Device) or (Length > MaximumWirelessFrameBytes) or
+    not ParseMeshData(Frame, Length, Info) or not Info.Group or (Info.TimeToLive <= 1) then
+    Exit;
+  { The Mesh Control field's TTL: after the 24-byte header, QoS control
+    (and HT control) and the flags byte. }
+  TtlOffset := 24 + 2 + 1;
+  if (Frame[1] and $80) <> 0 then
+    Inc(TtlOffset, 4);
+  PreviousLevel := AcquireSpinLock(Device^.TransmitLock);
+  CopyMemory(Device^.TransmitBuffer, Frame, Length);
+  CopyMemory(Device^.TransmitBuffer + 10, @Device^.Address[0], 6);
+  Device^.TransmitBuffer[TtlOffset] := Info.TimeToLive - 1;
+  Device^.TransmitBuffer[22] := (Device^.TransmitSequence shl 4) and $F0;
+  Device^.TransmitBuffer[23] := (Device^.TransmitSequence shr 4) and $FF;
+  Result := Device^.Routines.TransmitData(Device^.Context, Device^.TransmitBuffer, Length, 0);
+  if Result then
+  begin
+    Device^.TransmitSequence := (Device^.TransmitSequence + 1) and $0FFF;
+    Inc(Device^.MeshForwarded);
+  end;
+  ReleaseSpinLock(Device^.TransmitLock, PreviousLevel);
+end;
+
+function TransmitAsAccessPoint(Device: PWirelessDevice; Frame: PByte; Length: LongWord): Boolean;
+var
+  PreviousLevel: TPriorityLevel;
+  DataLength, Station: Integer;
+begin
+  if IsMeshPoint(Device) then
+    Exit(TransmitAsMesh(Device, Frame, Length));
+  Result := True;
+  if not AddressIsGroup(PWirelessAddress(Frame)^) then
+  begin
+    Station := FindApStation(Device, PWirelessAddress(Frame)^);
+    if (Station < 0) or not Device^.ApStations[Station].Authorized then
+      Exit;
+  end;
+  PreviousLevel := AcquireSpinLock(Device^.TransmitLock);
+  DataLength := EthernetToApData(Frame, Length, Device^.Address, Device^.TransmitBuffer, Device^.TransmitSequence);
+  if DataLength > 0 then
+  begin
+    Result := Device^.Routines.TransmitData(Device^.Context, Device^.TransmitBuffer, DataLength, 0);
+    if Result then
+    begin
+      Device^.TransmitSequence := (Device^.TransmitSequence + 1) and $0FFF;
+      AtomicIncrement(Device^.FramesSent);
+    end;
+  end;
+  ReleaseSpinLock(Device^.TransmitLock, PreviousLevel);
+end;
+
+function TransmitStationEapol(Device: PWirelessDevice; const Station: TWirelessAddress; Eapol: PByte;
+  Length: Integer): Boolean;
+var
+  Ethernet: array[0..1513] of Byte;
+  PreviousLevel: TPriorityLevel;
+  DataLength, Index: Integer;
+  Flags: LongWord;
+begin
+  Result := False;
+  Index := FindApStation(Device, Station);
+  if not Device^.ApActive or (Index < 0) or (Length <= 0) or (Length > 1500) then
+    Exit;
+  CopyMemory(@Ethernet[0], @Station[0], 6);
+  CopyMemory(@Ethernet[6], @Device^.Address[0], 6);
+  Ethernet[12] := EthernetTypeEapol shr 8;
+  Ethernet[13] := EthernetTypeEapol and $FF;
+  CopyMemory(@Ethernet[14], Eapol, Length);
+  Flags := TransmitEapol;
+  { Before the station's port opens its frames go unprotected. }
+  if not Device^.ApStations[Index].Authorized then
+    Flags := Flags or TransmitNoEncryption;
+  PreviousLevel := AcquireSpinLock(Device^.TransmitLock);
+  DataLength := EthernetToApData(@Ethernet[0], Length + 14, Device^.Address, Device^.TransmitBuffer,
+    Device^.TransmitSequence);
+  if DataLength > 0 then
+  begin
+    Result := Device^.Routines.TransmitData(Device^.Context, Device^.TransmitBuffer, DataLength, Flags);
+    if Result then
+      Device^.TransmitSequence := (Device^.TransmitSequence + 1) and $0FFF;
+  end;
+  ReleaseSpinLock(Device^.TransmitLock, PreviousLevel);
+end;
+
 function TransmitEthernet(Context: Pointer; Frame: PByte; Length: LongWord): Boolean;
 var
   Device: PWirelessDevice;
@@ -280,6 +479,11 @@ var
 begin
   Device := PWirelessDevice(Context);
   Result := True;
+  if Device^.ApActive then
+  begin
+    Result := TransmitAsAccessPoint(Device, Frame, Length);
+    Exit;
+  end;
   { Before the port is authorized frames are dropped, not refused: the
     stack must not wait for a link that has not come. }
   if not Device^.PortAuthorized or not Device^.DataOpen then
@@ -302,7 +506,7 @@ end;
 
 function LinkIsUp(Context: Pointer): Boolean;
 begin
-  Result := PWirelessDevice(Context)^.PortAuthorized;
+  Result := PWirelessDevice(Context)^.PortAuthorized or PWirelessDevice(Context)^.ApActive;
 end;
 
 function TransmitEapolFrame(Device: PWirelessDevice; Eapol: PByte; Length: Integer): Boolean;
@@ -512,6 +716,94 @@ begin
   NetworkFrameReceived(Device^.Adapter, Ethernet, Length);
 end;
 
+{ Whether a group frame of the mesh was seen already (and notes it). }
+function MeshFrameSeen(Device: PWirelessDevice; const Source: TWirelessAddress; Sequence: LongWord): Boolean;
+var
+  Index: Integer;
+begin
+  for Index := 0 to High(Device^.MeshSeen) do
+    if (Device^.MeshSeen[Index].Sequence = Sequence) and AddressesEqual(Device^.MeshSeen[Index].Source, Source) then
+      Exit(True);
+  Device^.MeshSeen[Device^.MeshSeenNext].Source := Source;
+  Device^.MeshSeen[Device^.MeshSeenNext].Sequence := Sequence;
+  Device^.MeshSeenNext := (Device^.MeshSeenNext + 1) mod Length(Device^.MeshSeen);
+  Result := False;
+end;
+
+{ A mesh data frame from a peer: ours to the stack; a group frame to the
+  stack too and queued for the thread to forward. }
+procedure ReceiveAsMesh(Device: PWirelessDevice; Frame: PByte; FrameLength: Integer; const Info: TWirelessReceiveInfo);
+var
+  Mesh: TMeshDataInfo;
+  Station, EthernetLength: Integer;
+  PreviousLevel: TPriorityLevel;
+  Seen: Boolean;
+begin
+  if not ParseMeshData(Frame, FrameLength, Mesh) then
+    Exit;
+  Station := FindApStation(Device, Mesh.Transmitter);
+  if (Station < 0) or not Device^.ApStations[Station].Authorized then
+    Exit;
+  Device^.ApStations[Station].SignalDbm := Info.SignalDbm;
+  if Mesh.Group then
+  begin
+    if AddressesEqual(Mesh.Source, Device^.Address) then
+      Exit;
+    PreviousLevel := AcquireSpinLock(Device^.ReceiveLock);
+    Seen := MeshFrameSeen(Device, Mesh.Source, Mesh.Sequence);
+    ReleaseSpinLock(Device^.ReceiveLock, PreviousLevel);
+    if Seen then
+      Exit;
+    if Mesh.TimeToLive > 1 then
+      QueueFrame(Device, Frame, FrameLength, Info);
+  end
+  else if not AddressesEqual(FrameAddress(Frame, 1)^, Device^.Address) or
+    not AddressesEqual(Mesh.Destination, Device^.Address) then
+    Exit;
+  AtomicIncrement(Device^.FramesReceived);
+  PreviousLevel := AcquireSpinLock(Device^.ReceiveLock);
+  EthernetLength := MeshDataToEthernet(Frame, FrameLength, Mesh, Device^.ReceiveScratch);
+  if EthernetLength > 0 then
+    HandOnEthernet(Device, Device^.ReceiveScratch, EthernetLength);
+  ReleaseSpinLock(Device^.ReceiveLock, PreviousLevel);
+end;
+
+{ Our access point's data from a station (to the DS): EAPOL to the
+  thread, the rest to the stack once its port is authorized. }
+procedure ReceiveAsAccessPoint(Device: PWirelessDevice; Frame: PByte; Length: Integer; const Info: TWirelessReceiveInfo);
+var
+  Station: Integer;
+  PreviousLevel: TPriorityLevel;
+begin
+  if IsMeshPoint(Device) then
+  begin
+    ReceiveAsMesh(Device, Frame, Length, Info);
+    Exit;
+  end;
+  if not AddressesEqual(FrameAddress(Frame, 1)^, Device^.Address) then
+    Exit;
+  Station := FindApStation(Device, FrameAddress(Frame, 2)^);
+  if (Station < 0) or not Device^.ApStations[Station].Associated then
+    Exit;
+  if (Info.Flags and ReceiveDecryptFailed) <> 0 then
+  begin
+    AtomicIncrement(Device^.DecryptFailures);
+    Exit;
+  end;
+  Device^.ApStations[Station].SignalDbm := Info.SignalDbm;
+  if DataEthernetType(Frame, Length, 0) = EthernetTypeEapol then
+  begin
+    QueueFrame(Device, Frame, Length, Info);
+    Exit;
+  end;
+  if not Device^.ApStations[Station].Authorized then
+    Exit;
+  AtomicIncrement(Device^.FramesReceived);
+  PreviousLevel := AcquireSpinLock(Device^.ReceiveLock);
+  DataToEthernet(Frame, Length, 0, 0, Device^.ReceiveScratch, @HandOnEthernet, Device);
+  ReleaseSpinLock(Device^.ReceiveLock, PreviousLevel);
+end;
+
 procedure ReceiveData(Device: PWirelessDevice; Frame: PByte; Length: Integer; const Info: TWirelessReceiveInfo);
 var
   SecurityHeader: Integer;
@@ -519,6 +811,11 @@ var
   EthernetType: Word;
   PreviousLevel: TPriorityLevel;
 begin
+  if Device^.ApActive then
+  begin
+    ReceiveAsAccessPoint(Device, Frame, Length, Info);
+    Exit;
+  end;
   if not AddressesEqual(FrameAddress(Frame, 2)^, Device^.DataBssid) then
     Exit;
   { The access point may send message 1 of the 4-way handshake right
