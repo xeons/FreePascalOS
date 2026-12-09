@@ -48,7 +48,8 @@ interface
 
 uses
   Wpa.Keys,
-  Wpa.EapolKeys;
+  Wpa.EapolKeys,
+  Wpa.FastTransition;
 
 type
   THandshakeConfiguration = record
@@ -63,13 +64,22 @@ type
       association request: message 2 carries it; the access point
       compares. }
     StationRsnLength: Integer;
-    StationRsn: array[0..127] of Byte;
+    StationRsn: array[0..255] of Byte;
     { The access point's RSN element from its beacon: message 3 must
       match (the station checks; the access point sends it). }
     AccessPointRsnLength: Integer;
     AccessPointRsn: array[0..127] of Byte;
     { The IGTK's cipher (0: BIP-CMAC-128). }
     GroupManagementCipher: LongWord;
+    { FT initial mobility domain association (802.11-2020 13.4): the PTK
+      comes from PMK-R1 (FtKeys); StationRsn carries RSNE (with
+      PMKR1Name), MDE and FTE for message 2, and the access point sends
+      AccessPointFtData (MDE, FTE, timeout interval) after its RSNE in
+      message 3; the RSNEs are compared without their PMKID lists. }
+    Ft: Boolean;
+    FtKeys: TFtKeys;
+    AccessPointFtDataLength: Integer;
+    AccessPointFtData: array[0..255] of Byte;
   end;
 
   { What handling a frame asks the caller to do, in this order. }
@@ -143,7 +153,8 @@ procedure HandleAccessPointFrame(var Handshake: TAccessPointHandshake; Frame: PB
 implementation
 
 uses
-  Crypto.Random;
+  Crypto.Random,
+  Wpa.RsnElements;
 
 procedure ClearActions(out Actions: THandshakeActions);
 begin
@@ -178,6 +189,19 @@ begin
     Inc(Position, 2 + Elements[Position + 1]);
   end;
   Result := False;
+end;
+
+{ Two RSN elements the same; with FT, the PMKID lists (PMKR1Name) aside. }
+function RsnMatches(First: PByte; FirstLength: Integer; Second: PByte; SecondLength: Integer; Ft: Boolean): Boolean;
+var
+  A, B: TRsnElement;
+begin
+  if not Ft then
+    Exit((FirstLength = SecondLength) and SameBytes(First, Second, FirstLength));
+  A := ParseRsnElement(First, FirstLength);
+  B := ParseRsnElement(Second, SecondLength);
+  Result := A.Valid and B.Valid and (A.GroupCipher = B.GroupCipher) and (A.PairwiseCiphers = B.PairwiseCiphers) and
+    (A.KeyManagement = B.KeyManagement) and (A.Capabilities = B.Capabilities);
 end;
 
 { --- The station ------------------------------------------------------- }
@@ -220,9 +244,13 @@ begin
     Handshake.HaveSNonce := True;
   end;
   Handshake.ANonce := Key.Nonce;
-  DerivePtk(Configuration^.Akm, Configuration^.PairwiseCipher, @Configuration^.Pmk[0], Configuration^.PmkLength,
-    Configuration^.AuthenticatorAddress, Configuration^.SupplicantAddress, Handshake.ANonce, Handshake.SNonce,
-    Handshake.Ptk);
+  if Configuration^.Ft then
+    DeriveFtPtk(Configuration^.FtKeys, Configuration^.PairwiseCipher, Handshake.SNonce, Handshake.ANonce,
+      Configuration^.AuthenticatorAddress, Configuration^.SupplicantAddress, Handshake.Ptk)
+  else
+    DerivePtk(Configuration^.Akm, Configuration^.PairwiseCipher, @Configuration^.Pmk[0], Configuration^.PmkLength,
+      Configuration^.AuthenticatorAddress, Configuration^.SupplicantAddress, Handshake.ANonce, Handshake.SNonce,
+      Handshake.Ptk);
   Handshake.PtkReady := True;
   SendStationReply(Handshake, Key, KeyInfoPairwise or KeyInfoMic, @Configuration^.StationRsn[0],
     Configuration^.StationRsnLength, True, Actions);
@@ -292,8 +320,8 @@ begin
   ParseKeyData(@Key.KeyData[0], Key.KeyDataLength, Contents);
   if (Configuration^.AccessPointRsnLength > 0) and FindRsn(@Configuration^.AccessPointRsn[0],
     Configuration^.AccessPointRsnLength, Offset, ElementLength) then
-    if (Contents.RsnLength <> ElementLength) or not SameBytes(@Contents.Rsn[0],
-      @Configuration^.AccessPointRsn[Offset], ElementLength) then
+    if not RsnMatches(@Contents.Rsn[0], Contents.RsnLength, @Configuration^.AccessPointRsn[Offset], ElementLength,
+      Configuration^.Ft) then
     begin
       Actions.Failure := 'message 3 RSN element differs from the beacon''s';
       Exit;
@@ -429,7 +457,7 @@ procedure HandleAccessPointFrame(var Handshake: TAccessPointHandshake; Frame: PB
 var
   Received, Key: TEapolKey;
   Configuration: ^THandshakeConfiguration;
-  Plain: array[0..255] of Byte;
+  Plain: array[0..511] of Byte;
   PlainLength: Integer;
   Ipn: array[0..5] of Byte;
   Offset, ElementLength, StationOffset, StationLength: Integer;
@@ -445,9 +473,13 @@ begin
   case Handshake.WaitingFor of
     2:
       begin
-        DerivePtk(Configuration^.Akm, Configuration^.PairwiseCipher, @Configuration^.Pmk[0], Configuration^.PmkLength,
-          Configuration^.AuthenticatorAddress, Configuration^.SupplicantAddress, Handshake.ANonce, Received.Nonce,
-          Handshake.Ptk);
+        if Configuration^.Ft then
+          DeriveFtPtk(Configuration^.FtKeys, Configuration^.PairwiseCipher, Received.Nonce, Handshake.ANonce,
+            Configuration^.AuthenticatorAddress, Configuration^.SupplicantAddress, Handshake.Ptk)
+        else
+          DerivePtk(Configuration^.Akm, Configuration^.PairwiseCipher, @Configuration^.Pmk[0],
+            Configuration^.PmkLength, Configuration^.AuthenticatorAddress, Configuration^.SupplicantAddress,
+            Handshake.ANonce, Received.Nonce, Handshake.Ptk);
         if not EapolMicIsValid(Configuration^.Akm, Handshake.Ptk, Frame, Length) then
         begin
           Actions.Failure := 'message 2 has a bad MIC (the station has another password)';
@@ -455,8 +487,8 @@ begin
         end;
         if FindRsn(@Configuration^.StationRsn[0], Configuration^.StationRsnLength, StationOffset, StationLength) then
           if not FindRsn(@Received.KeyData[0], Received.KeyDataLength, Offset, ElementLength) or
-            (ElementLength <> StationLength) or
-            not SameBytes(@Received.KeyData[Offset], @Configuration^.StationRsn[StationOffset], StationLength) then
+            not RsnMatches(@Received.KeyData[Offset], ElementLength, @Configuration^.StationRsn[StationOffset],
+            StationLength, Configuration^.Ft) then
           begin
             Actions.Failure := 'message 2 RSN element differs from the association request''s';
             Exit;
@@ -466,6 +498,11 @@ begin
         begin
           Move(Configuration^.AccessPointRsn[Offset], Plain[0], ElementLength);
           PlainLength := ElementLength;
+        end;
+        if Configuration^.Ft and (Configuration^.AccessPointFtDataLength > 0) then
+        begin
+          Move(Configuration^.AccessPointFtData[0], Plain[PlainLength], Configuration^.AccessPointFtDataLength);
+          Inc(PlainLength, Configuration^.AccessPointFtDataLength);
         end;
         Inc(PlainLength, PutGtkKde(@Plain[PlainLength], Handshake.GroupIndex, @Handshake.Group[0],
           Handshake.GroupLength));

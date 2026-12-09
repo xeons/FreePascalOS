@@ -49,7 +49,8 @@ uses
   Wpa.Eap,
   Wpa.TlsTunnel,
   Wpa.EapPeer,
-  Wpa.EapServer;
+  Wpa.EapServer,
+  Wpa.FastTransition;
 
 implementation
 

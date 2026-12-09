@@ -94,6 +94,9 @@ type
       Certificate answers a CertificateRequest. }
     CertificateChain: TTlsCertificateChain;
     PrivateKey: TTlsPrivateKey;
+    { The chain is checked but not the name (EAP without a server name
+      configured; ServerName then only fills the field). }
+    SkipHostNameCheck: Boolean;
   end;
 
   { The server's side (Tls.Server12): TLS 1.2 with ECDHE and an ECDSA

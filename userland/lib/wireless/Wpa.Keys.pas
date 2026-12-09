@@ -332,7 +332,8 @@ function KeyDescriptorVersion(Akm: LongWord): Integer;
 begin
   case Akm of
     AkmPsk, Akm8021X: Result := 2;
-    AkmPskSha256, Akm8021XSha256: Result := 3;
+    { FT over 802.1X and FT-PSK (3, 4): AES-128-CMAC, AES key wrap. }
+    AkmPskSha256, Akm8021XSha256, 3, 4: Result := 3;
   else
     Result := 0;
   end;
@@ -349,7 +350,7 @@ begin
         ComputeHmac(DigestSha1, Kck, KckLength, Frame, FrameLength, Digest);
         Move(Digest[0], Mic^, 16);
       end;
-    AkmPskSha256, AkmSae, Akm8021XSha256:
+    AkmPskSha256, AkmSae, Akm8021XSha256, 3, 4, 9:
       ComputeAesCmac(Kck, 16, Frame, FrameLength, Mic);
   else
     { OWE, SAE-EXT-KEY, Suite B 192: HMAC of the KCK's size, truncated
