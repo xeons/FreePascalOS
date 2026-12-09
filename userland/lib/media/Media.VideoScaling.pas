@@ -34,7 +34,9 @@
   their weights. ConvertRows then makes each target pixel from its luma
   (bilinear: four samples, or the nearest one) and the nearest chroma,
   with table lookups and no division. Rows can be given out to several
-  threads (each its own range; the tables are only read).
+  threads (each its own range; the tables are only read). Only part of
+  the target may be made (Visible: a picture larger than the window,
+  zoomed in), its columns and rows those of the whole target.
 
   Samples above 8 bits are brought down to 8 a row at a time; the
   identity matrix (RGB in YUV planes) goes through ConvertFrameToBgra
@@ -59,6 +61,7 @@ type
   private
     { What the tables were made for. }
     FSourceWidth, FSourceHeight, FTargetWidth, FTargetHeight: LongInt;
+    FVisibleLeft, FVisibleTop, FVisibleWidth, FVisibleHeight: LongInt;
     FLayout: TPixelLayout;
     FBitDepth, FMatrix: Integer;
     FFullRange: Boolean;
@@ -81,14 +84,22 @@ type
     { Makes the tables for Frame shown at TargetWidth x TargetHeight
       (kept while these stay the same). }
     procedure Prepare(const Frame: TVideoFrame; TargetWidth, TargetHeight: LongInt; Filter: TVideoScaleFilter);
-    { Target rows FirstRow..FirstRow + RowCount - 1 of the prepared size,
-      TargetStride bytes apart (Target is the first row's start). }
+      overload;
+    { The same, making only VisibleWidth x VisibleHeight pixels of the
+      target from (VisibleLeft, VisibleTop) on. }
+    procedure Prepare(const Frame: TVideoFrame; TargetWidth, TargetHeight: LongInt; Filter: TVideoScaleFilter;
+      VisibleLeft, VisibleTop, VisibleWidth, VisibleHeight: LongInt); overload;
+    { Rows FirstRow..FirstRow + RowCount - 1 of the part prepared (0 is
+      its top), TargetStride bytes apart (Target is the first row's
+      start). }
     procedure ConvertRows(const Frame: TVideoFrame; Target: PByte; TargetStride, FirstRow, RowCount: LongInt);
     { Prepare and every row. }
     procedure Convert(const Frame: TVideoFrame; Target: PByte; TargetStride, TargetWidth, TargetHeight: LongInt;
       Filter: TVideoScaleFilter);
     property TargetWidth: LongInt read FTargetWidth;
     property TargetHeight: LongInt read FTargetHeight;
+    property VisibleWidth: LongInt read FVisibleWidth;
+    property VisibleHeight: LongInt read FVisibleHeight;
     { ConvertRows must not be given to several threads: the identity
       matrix, converted whole by the call for row 0. }
     property ConvertsWhole: Boolean read FIdentity;
@@ -162,13 +173,13 @@ var
   ChromaWidth, ChromaHeight: Integer;
 begin
   ChromaSize(FLayout, FSourceWidth, FSourceHeight, ChromaWidth, ChromaHeight);
-  SetLength(FColumn0, FTargetWidth);
-  SetLength(FColumn1, FTargetWidth);
-  SetLength(FColumnWeight, FTargetWidth);
-  SetLength(FChromaColumn, FTargetWidth);
-  for Index := 0 to FTargetWidth - 1 do
+  SetLength(FColumn0, FVisibleWidth);
+  SetLength(FColumn1, FVisibleWidth);
+  SetLength(FColumnWeight, FVisibleWidth);
+  SetLength(FChromaColumn, FVisibleWidth);
+  for Index := 0 to FVisibleWidth - 1 do
   begin
-    Position := SourcePosition(Index, FSourceWidth, FTargetWidth);
+    Position := SourcePosition(Index + FVisibleLeft, FSourceWidth, FTargetWidth);
     Center := (Position + 128) div 256;
     if Center >= FSourceWidth then
       Center := FSourceWidth - 1;
@@ -202,13 +213,13 @@ begin
     if FChromaColumn[Index] < 0 then
       FChromaColumn[Index] := 0;
   end;
-  SetLength(FRow0, FTargetHeight);
-  SetLength(FRow1, FTargetHeight);
-  SetLength(FRowWeight, FTargetHeight);
-  SetLength(FChromaRow, FTargetHeight);
-  for Index := 0 to FTargetHeight - 1 do
+  SetLength(FRow0, FVisibleHeight);
+  SetLength(FRow1, FVisibleHeight);
+  SetLength(FRowWeight, FVisibleHeight);
+  SetLength(FChromaRow, FVisibleHeight);
+  for Index := 0 to FVisibleHeight - 1 do
   begin
-    Position := SourcePosition(Index, FSourceHeight, FTargetHeight);
+    Position := SourcePosition(Index + FVisibleTop, FSourceHeight, FTargetHeight);
     Center := (Position + 128) div 256;
     if Center >= FSourceHeight then
       Center := FSourceHeight - 1;
@@ -246,6 +257,12 @@ end;
 
 procedure TVideoScaler.Prepare(const Frame: TVideoFrame; TargetWidth, TargetHeight: LongInt;
   Filter: TVideoScaleFilter);
+begin
+  Prepare(Frame, TargetWidth, TargetHeight, Filter, 0, 0, TargetWidth, TargetHeight);
+end;
+
+procedure TVideoScaler.Prepare(const Frame: TVideoFrame; TargetWidth, TargetHeight: LongInt;
+  Filter: TVideoScaleFilter; VisibleLeft, VisibleTop, VisibleWidth, VisibleHeight: LongInt);
 var
   SourceWidth, SourceHeight: LongInt;
 begin
@@ -258,8 +275,21 @@ begin
   if FPrepared and (SourceWidth = FSourceWidth) and (SourceHeight = FSourceHeight) and
      (TargetWidth = FTargetWidth) and (TargetHeight = FTargetHeight) and (Frame.Layout = FLayout) and
      (Frame.BitDepth = FBitDepth) and (Frame.MatrixCoefficients = FMatrix) and (Frame.FullRange = FFullRange) and
-     (Filter = FFilter) then
+     (Filter = FFilter) and (VisibleLeft = FVisibleLeft) and (VisibleTop = FVisibleTop) and
+     (VisibleWidth = FVisibleWidth) and (VisibleHeight = FVisibleHeight) then
     Exit;
+  if VisibleLeft < 0 then
+    VisibleLeft := 0;
+  if VisibleTop < 0 then
+    VisibleTop := 0;
+  if VisibleLeft + VisibleWidth > TargetWidth then
+    VisibleWidth := TargetWidth - VisibleLeft;
+  if VisibleTop + VisibleHeight > TargetHeight then
+    VisibleHeight := TargetHeight - VisibleTop;
+  FVisibleLeft := VisibleLeft;
+  FVisibleTop := VisibleTop;
+  FVisibleWidth := VisibleWidth;
+  FVisibleHeight := VisibleHeight;
   FSourceWidth := SourceWidth;
   FSourceHeight := SourceHeight;
   FTargetWidth := TargetWidth;
@@ -280,7 +310,7 @@ begin
     pl422:
       FChromaShiftX := 1;
   end;
-  FPrepared := (FSourceWidth > 0) and (FSourceHeight > 0) and (FTargetWidth > 0) and (FTargetHeight > 0);
+  FPrepared := (FSourceWidth > 0) and (FSourceHeight > 0) and (FVisibleWidth > 0) and (FVisibleHeight > 0);
   if not FPrepared then
     Exit;
   BuildTables(Frame);
@@ -320,7 +350,7 @@ begin
   begin
     Line := PLongWord(Target + PtrInt(Row - FirstRow) * TargetStride);
     Source := @FIdentityPixels[FRow0[Row] * FSourceWidth];
-    for Column := 0 to FTargetWidth - 1 do
+    for Column := 0 to FVisibleWidth - 1 do
       Line[Column] := Source[FColumn0[Column]];
   end;
 end;
@@ -340,8 +370,8 @@ begin
   if not FPrepared or (RowCount <= 0) or (Length(Frame.Planes[0].Data) = 0) then
     Exit;
   LastRow := FirstRow + RowCount;
-  if LastRow > FTargetHeight then
-    LastRow := FTargetHeight;
+  if LastRow > FVisibleHeight then
+    LastRow := FVisibleHeight;
   if FIdentity then
   begin
     ConvertIdentityRows(Frame, Target, TargetStride, FirstRow, LastRow - FirstRow);
@@ -376,7 +406,7 @@ begin
       Cb := EightBitRow(Frame.Planes[1], FChromaRow[Row], FBitDepth, ChromaCount, ScratchCb);
       Cr := EightBitRow(Frame.Planes[2], FChromaRow[Row], FBitDepth, ChromaCount, ScratchCr);
     end;
-    for Column := 0 to FTargetWidth - 1 do
+    for Column := 0 to FVisibleWidth - 1 do
     begin
       if Bilinear then
       begin

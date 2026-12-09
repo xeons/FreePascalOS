@@ -385,6 +385,18 @@ begin
       Scaler.Convert(Frame, @Scaled[0], 37 * 4, 37, 21, ScaleBilinear);
       Check(LargestDifference(Reference, Scaled) <= 1, 'bilinear at its own size, layout ' + IntToStr(Ord(Layout)));
     end;
+    { Part of a zoomed picture equals that part of the whole. }
+    MakeFrame(Frame, 37, 21, 8, pl420);
+    SetLength(Reference, 90 * 50);
+    SetLength(Scaled, 30 * 20);
+    Scaler.Convert(Frame, @Reference[0], 90 * 4, 90, 50, ScaleBilinear);
+    Scaler.Prepare(Frame, 90, 50, ScaleBilinear, 40, 17, 30, 20);
+    Scaler.ConvertRows(Frame, @Scaled[0], 30 * 4, 0, 20);
+    Uniform := True;
+    for Y := 0 to 19 do
+      for X := 0 to 29 do
+        Uniform := Uniform and (Scaled[Y * 30 + X] = Reference[(Y + 17) * 90 + X + 40]);
+    Check(Uniform, 'visible part of a zoomed picture');
     MakeFrame(Frame, 32, 16, 10, pl420);
     SetLength(Reference, 32 * 16);
     SetLength(Scaled, 32 * 16);
