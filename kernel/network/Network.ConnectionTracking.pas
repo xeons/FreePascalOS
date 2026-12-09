@@ -45,6 +45,7 @@
 unit Network.ConnectionTracking;
 
 {$mode objfpc}
+{$pointermath on}
 
 interface
 
@@ -128,6 +129,20 @@ function HashEndpoint(Seed: LongWord; Protocol: Byte; Address: LongWord; Port: W
 
 implementation
 
+{ Clears Count bytes (the kernel's run time cannot zero a record by
+  itself). }
+procedure ClearBytes(Target: Pointer; Count: SizeUInt);
+var
+  Position: SizeUInt;
+begin
+  Position := 0;
+  while Position < Count do
+  begin
+    PByte(Target)[Position] := 0;
+    Inc(Position);
+  end;
+end;
+
 function HashEndpoint(Seed: LongWord; Protocol: Byte; Address: LongWord; Port: Word): LongWord;
 var
   Value: QWord;
@@ -153,7 +168,7 @@ begin
   Table.Count := 0;
   for Index := 0 to MaximumTrackedConnections - 1 do
   begin
-    Table.Connections[Index] := Default(TTrackedConnection);
+    ClearBytes(@Table.Connections[Index], SizeOf(TTrackedConnection));
     Table.Connections[Index].NextByInside := NoConnection;
     Table.Connections[Index].NextByOutside := NoConnection;
   end;
@@ -272,7 +287,7 @@ begin
     Index, True);
   Unlink(Table, Table.ByOutside[Bucket(Table.Seed, Entry^.Protocol, Entry^.OutsideAddress, Entry^.OutsidePort)],
     Index, False);
-  Entry^ := Default(TTrackedConnection);
+  ClearBytes(Entry, SizeOf(TTrackedConnection));
   Entry^.NextByInside := NoConnection;
   Entry^.NextByOutside := NoConnection;
   Dec(Table.Count);
@@ -367,7 +382,7 @@ begin
   if Result = NoConnection then
     Exit;
   Entry := @Table.Connections[Result];
-  Entry^ := Default(TTrackedConnection);
+  ClearBytes(Entry, SizeOf(TTrackedConnection));
   Entry^.InUse := True;
   Entry^.Protocol := Protocol;
   Entry^.InsideAddress := InsideAddress;

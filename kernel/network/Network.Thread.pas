@@ -54,7 +54,8 @@ uses
   Network.NeighborCache,
   Network.Ipv6Fragments,
   Network.Ipv6Interfaces,
-  Network.TcpTimers;
+  Network.TcpTimers,
+  Network.ConnectionSharing;
 
 const
   FramesPerBatch = 64;
@@ -116,6 +117,7 @@ begin
   RunIpv6ReassemblyTimers(Now);
   RunIpv6InterfaceTimers(Now);
   RunTcpTimers(Now);
+  RunSharingTimers(Now);
 end;
 
 function MillisecondsUntilWake: QWord;

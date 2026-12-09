@@ -81,6 +81,20 @@ const
   FlagMoreFragments = $2000;
   FragmentOffsetMask = $1FFF;
 
+{ Clears Count bytes (the kernel's run time cannot zero a record by
+  itself). }
+procedure ClearBytes(Target: Pointer; Count: SizeUInt);
+var
+  Position: SizeUInt;
+begin
+  Position := 0;
+  while Position < Count do
+  begin
+    PByte(Target)[Position] := 0;
+    Inc(Position);
+  end;
+end;
+
 procedure CopyBytes(Source, Destination: PByte; Count: LongWord);
 var
   Position: LongWord;
@@ -141,7 +155,7 @@ var
   Flags: Word;
   Rest: LongWord;
 begin
-  Plan := Default(TIpv4FragmentPlan);
+  ClearBytes(@Plan, SizeOf(Plan));
   if Length < Ipv4FragmentBaseHeaderBytes then
     Exit(False);
   HeaderLength := LongWord(Datagram[0] and $0F) * 4;

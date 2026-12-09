@@ -79,6 +79,10 @@ type
     PrefixLength: LongWord;
     { Addresses, router information and timers of IPv6. }
     Ipv6: TIpv6InterfaceState;
+    { Forwarding* (Abi.ConnectionSharing.inc): datagrams that arrive on
+      it and are not for this machine may be forwarded
+      (Network.ConnectionSharing). }
+    Forwarding: LongWord;
     Counters: TAbiInterfaceCounters;
     TransmitQueue: TPacketQueue;
     { InterfaceEvent*, set by drivers at dispatch level. }

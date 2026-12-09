@@ -55,6 +55,7 @@ uses
   Processes.MappingCalls,
   Processes.SocketCalls,
   Processes.NetworkCalls,
+  Processes.SharingCalls,
   Processes.NodeName,
   Processes.ThreadNames,
   Processes.ModuleCalls,
@@ -949,6 +950,8 @@ begin
     CallGetProcessModules: Result := PerformGetProcessModules(Argument0, Argument1);
     CallWatchNetworkChanges: Result := PerformWatchNetworkChanges;
     CallGetNetworkStatistics: Result := PerformGetNetworkStatistics(Argument0);
+    { Forwarding and connection sharing (Processes.SharingCalls). }
+    CallConnectionSharingRequest: Result := PerformConnectionSharingRequest(Argument0, Argument1, Argument2);
     CallSetThreadName: Result := PerformSetThreadName(Int64(Argument0), Argument1);
     CallListThreads: Result := PerformListThreads(Argument0, Argument1, Argument2);
     CallGetModuleTls: Result := PerformGetModuleTls(Int64(Argument0), Argument1);

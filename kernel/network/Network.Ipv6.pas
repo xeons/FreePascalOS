@@ -29,8 +29,9 @@
   options are looked through, a routing header with segments left is
   refused, a fragment goes to reassembly (Network.Ipv6Fragments) and the
   whole datagram is walked again. What is left goes to ICMPv6, UDP or
-  TCP; another protocol gets a parameter problem back. Nothing is
-  forwarded.
+  TCP; another protocol gets a parameter problem back. A unicast
+  datagram for another machine is forwarded if the arrival interface
+  forwards (Network.Ipv6Forwarding).
 
   Sending, a datagram to one of this machine's addresses goes through
   lo; one to a link-local address or a multicast group leaves by the
@@ -130,6 +131,7 @@ uses
   Network.Udp,
   Network.TcpInput,
   Network.InputFilter,
+  Network.Ipv6Forwarding,
   Network.Statistics;
 
 function Ipv6LinkMtu(NetworkInterface: PNetworkInterface): LongWord;
@@ -261,6 +263,9 @@ begin
   end;
   if not AcceptsDestination(NetworkInterface, Datagram.Destination6) then
   begin
+    { Not for this machine: forwarded if the interface forwards. }
+    if not Datagram.IsBroadcast and ForwardIpv6Datagram(NetworkInterface, Data, Datagram.TotalLength) then
+      Exit;
     { Multicast for groups nobody here joined is no error. }
     if not Datagram.IsBroadcast then
       Inc(NetworkStatistics.Ipv6.AddressErrors);

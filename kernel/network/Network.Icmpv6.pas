@@ -78,8 +78,12 @@ const
   { Destination unreachable. }
   Icmpv6CodeNoRoute = 0;
   Icmpv6CodeProhibited = 1;
+  { Beyond the scope of the source address (a link-local source). }
+  Icmpv6CodeBeyondScope = 2;
   Icmpv6CodeAddressUnreachable = 3;
   Icmpv6CodePortUnreachable = 4;
+  { Time exceeded: the hop limit in transit. }
+  Icmpv6CodeHopLimitExceeded = 0;
   { Parameter problem. }
   Icmpv6CodeErroneousField = 0;
   Icmpv6CodeUnknownNextHeader = 1;
@@ -92,6 +96,11 @@ procedure Icmpv6Input(constref Datagram: TIpDatagram; Message: PByte; Length: Lo
   first, OriginalLength bytes) to its source. Parameter: the pointer of
   a parameter problem, the MTU of a packet too big, else 0. }
 procedure SendIcmpv6Error(Original: PByte; OriginalLength: LongWord; IcmpType, Code: Byte; Parameter: LongWord);
+{ The same about a datagram being forwarded (not to one of our
+  addresses): sent from the address the routes choose towards its
+  source (on ArrivalInterface for a link-local source). }
+procedure SendForwardingIcmpv6Error(Original: PByte; OriginalLength: LongWord; IcmpType, Code: Byte;
+  Parameter: LongWord; ArrivalInterface: PNetworkInterface);
 { A datagram sent from this machine could not be delivered (no
   neighbour answered): its sender is told (address unreachable). }
 procedure ReportUndeliverableIpv6Datagram(Original: PByte; OriginalLength: LongWord);
@@ -357,7 +366,11 @@ begin
   Result := Original[FixedHeaderBytes] < Icmpv6TypeEchoRequest;
 end;
 
-procedure SendIcmpv6Error(Original: PByte; OriginalLength: LongWord; IcmpType, Code: Byte; Parameter: LongWord);
+{ Builds the error and sends it from Source (unspecified: the address
+  the routes choose), on ScopeInterface for a link-local destination;
+  ForwardedDatagram: the datagram was not for this machine. }
+procedure SendErrorAbout(Original: PByte; OriginalLength: LongWord; IcmpType, Code: Byte; Parameter: LongWord;
+  ForwardedDatagram: Boolean; ArrivalInterface: PNetworkInterface);
 var
   OriginalSource: TIpv6Address;
   OriginalDestination: TIpv6Address;
@@ -365,6 +378,7 @@ var
   Packet: PPacket;
   Message: PByte;
   ScopeInterface: PNetworkInterface;
+  Source: TIpv6Address;
 begin
   if OriginalLength < FixedHeaderBytes then
     Exit;
@@ -390,9 +404,28 @@ begin
   CopyMemory(Message + Icmpv6HeaderBytes, Original, QuotedLength);
   { A link-local sender is answered on the link the datagram belongs to. }
   ScopeInterface := nil;
-  if IsLinkLocalIpv6Address(OriginalSource) then
+  Source := OriginalDestination;
+  if ForwardedDatagram then
+  begin
+    { Not ours to speak for: from our own address towards the sender. }
+    Source := UnspecifiedIpv6Address;
+    if IsLinkLocalIpv6Address(OriginalSource) then
+      ScopeInterface := ArrivalInterface;
+  end
+  else if IsLinkLocalIpv6Address(OriginalSource) then
     ScopeInterface := FindInterfaceWithIpv6Address(OriginalDestination, True);
-  SendRoutedIcmpv6(Packet, OriginalDestination, OriginalSource, ScopeInterface);
+  SendRoutedIcmpv6(Packet, Source, OriginalSource, ScopeInterface);
+end;
+
+procedure SendIcmpv6Error(Original: PByte; OriginalLength: LongWord; IcmpType, Code: Byte; Parameter: LongWord);
+begin
+  SendErrorAbout(Original, OriginalLength, IcmpType, Code, Parameter, False, nil);
+end;
+
+procedure SendForwardingIcmpv6Error(Original: PByte; OriginalLength: LongWord; IcmpType, Code: Byte;
+  Parameter: LongWord; ArrivalInterface: PNetworkInterface);
+begin
+  SendErrorAbout(Original, OriginalLength, IcmpType, Code, Parameter, True, ArrivalInterface);
 end;
 
 procedure ReportUndeliverableIpv6Datagram(Original: PByte; OriginalLength: LongWord);

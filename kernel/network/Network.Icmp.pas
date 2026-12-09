@@ -63,11 +63,20 @@ const
   { Fragmentation needed and "don't fragment" set (RFC 1191: the
     next hop's MTU in bytes 6-7). }
   IcmpCodeFragmentationNeeded = 4;
+  { Administratively prohibited (RFC 1812 5.2.7.1). }
+  IcmpCodeAdministrativelyProhibited = 13;
+  { Time exceeded: in transit. }
+  IcmpCodeTimeToLiveExceeded = 0;
 
 procedure IcmpInput(constref Datagram: TIpDatagram; Message: PByte; Length: LongWord);
 { Sends an ICMP error about the datagram at Original (its header first,
   OriginalLength bytes) to its source. }
 procedure SendIcmpError(Original: PByte; OriginalLength: LongWord; IcmpType, Code: Byte);
+{ The same with Parameter in the header's second word: the next hop's
+  MTU of "fragmentation needed" (RFC 1191), the pointer of a parameter
+  problem (in its first byte). }
+procedure SendIcmpErrorWithParameter(Original: PByte; OriginalLength: LongWord; IcmpType, Code: Byte;
+  Parameter: LongWord);
 { A datagram sent from this machine could not be delivered (ARP got no
   answer): its sender is told by an ICMP destination unreachable with
   Code, sent to itself. }
@@ -239,6 +248,12 @@ begin
 end;
 
 procedure SendIcmpError(Original: PByte; OriginalLength: LongWord; IcmpType, Code: Byte);
+begin
+  SendIcmpErrorWithParameter(Original, OriginalLength, IcmpType, Code, 0);
+end;
+
+procedure SendIcmpErrorWithParameter(Original: PByte; OriginalLength: LongWord; IcmpType, Code: Byte;
+  Parameter: LongWord);
 var
   HeaderLength: LongWord;
   QuotedLength: LongWord;
@@ -265,6 +280,7 @@ begin
   FillMemory(Message, IcmpHeaderBytes, 0);
   Message[0] := IcmpType;
   Message[1] := Code;
+  WriteBigEndian32(Message + 4, Parameter);
   CopyMemory(Message + IcmpHeaderBytes, Original, QuotedLength);
   WriteBigEndian16(Message + 2, InternetChecksum(Message, IcmpHeaderBytes + QuotedLength));
   SendIpv4(Packet, AnyAddress, OriginalSource, IpProtocolIcmp, DefaultTimeToLive, False, nil);

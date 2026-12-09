@@ -3808,3 +3808,4 @@ const
 {$include Abi.SerialPorts.inc}
 {$include Abi.HardwareData.inc}
 {$include Abi.Wireless.inc}
+{$include Abi.ConnectionSharing.inc}
