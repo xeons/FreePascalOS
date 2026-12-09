@@ -345,11 +345,19 @@ begin
     end;
     SetChipBits(Device, PcieMacPowerManagement, PcieMacL0sDisable);
     if not DownloadPatch(Device, Adapter^.PatchData, Adapter^.PatchSize) then
+    begin
+      ReportEventRings(Device, 'the ROM patch failed');
       Continue;
+    end;
+    ReportEventRings(Device, 'after the ROM patch');
     if Adapter^.Stage <= StagePatch then
       Exit(True);
     if not DownloadRam(Device, Adapter^.RamData, Adapter^.RamSize) then
+    begin
+      ReportEventRings(Device, 'the RAM code failed');
       Continue;
+    end;
+    ReportEventRings(Device, 'after the RAM code');
     Exit(True);
   end;
 end;
@@ -389,6 +397,7 @@ begin
   if Result then
   begin
     Adapter^.Running := True;
+    ReportEventRings(@Adapter^.Device, 'at bring-up''s end');
     SayDevice(@Adapter^.Device, 'ready: ');
     DebugWrite(Adapter^.Name);
     DebugWrite(', firmware ');

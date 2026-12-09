@@ -194,6 +194,8 @@ type
     RocActive: Boolean;
     RocGranted: Boolean;
     RocUntil: QWord;
+    RocRequested: QWord;
+    RocKind: Byte;
     RocDone: TEvent;
 
     { The worker thread (MediatekWireless.Worker). }

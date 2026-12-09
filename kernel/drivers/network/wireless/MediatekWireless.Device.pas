@@ -319,6 +319,9 @@ function QueueDataToken(Device: PMediatekDevice; Token: Integer): Boolean;
 
 { Runs the deferred routine now (a caller waiting without interrupts). }
 procedure ServiceDeviceNow(Device: PMediatekDevice);
+{ Logs how many packets each receive ring has brought (Text first): the
+  event rings before (0) and after (WA, 0x540) the download, data. }
+procedure ReportEventRings(Device: PMediatekDevice; Text: PChar);
 
 { mt792x_pm_power_save_work: hands the chip to the firmware (LPCR set
   own) when nothing happened for IdleMilliseconds, no frame is in
@@ -663,6 +666,7 @@ begin
   while (Budget > 0) and TakeReceived(Ring, Data, Length, More) do
   begin
     Dec(Budget);
+    Inc(Ring.Packets);
     if More or (Device^.ReassemblyLength > 0) then
     begin
       { mt76_add_fragment: a packet spread over several buffers. }
@@ -736,6 +740,20 @@ begin
   if not Device^.Stopped then
     WriteBar(Device, HostInterruptEnable, Device^.InterruptMask);
   ReleaseSpinLock(Device^.ServiceLock, PreviousLevel);
+end;
+
+procedure ReportEventRings(Device: PMediatekDevice; Text: PChar);
+begin
+  SayDevice(Device, Text);
+  DebugWrite(': packets on event ring 0 ');
+  DebugWriteDecimal(Device^.ReceiveEvents.Packets);
+  DebugWrite(', event ring WA ');
+  DebugWriteDecimal(Device^.ReceiveEventsWa.Packets);
+  DebugWrite(', data ring ');
+  DebugWriteDecimal(Device^.ReceiveData.Packets);
+  DebugWrite('; interrupt status 0x');
+  DebugWriteHex(ReadBar(Device, HostInterruptStatus), 8);
+  SayEnd;
 end;
 
 procedure ServiceDeviceNow(Device: PMediatekDevice);
@@ -1066,6 +1084,9 @@ begin
     DebugWriteDecimal(Sequence);
     DebugWrite(')');
     SayEnd;
+    { Where answers have been arriving (the event ring routing). }
+    if Device^.McuTimeouts <= 3 then
+      ReportEventRings(Device, 'after the timeout');
   end;
 end;
 

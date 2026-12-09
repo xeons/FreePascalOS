@@ -106,6 +106,9 @@ type
     Queued: Integer;
     BufferBytes: Integer;
     Receive: Boolean;
+    { Packets taken from a receive ring (diagnostics: which event ring
+      the firmware uses before and after the download). }
+    Packets: LongWord;
     Buffers: array[0..MaximumRingEntries - 1] of TDmaBuffer;
     Lock: TSpinLock;
   end;

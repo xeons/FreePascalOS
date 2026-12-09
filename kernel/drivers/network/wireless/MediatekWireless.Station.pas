@@ -289,8 +289,29 @@ begin
   if not Result then
     Exit;
   Adapter^.RocActive := True;
+  Adapter^.RocRequested := UptimeMilliseconds;
+  Adapter^.RocKind := RequestType;
   WaitForEventWithOptions(Adapter^.RocDone, RocWaitMilliseconds, False);
   Result := Adapter^.RocGranted;
+  if Result then
+  begin
+    { Diagnostics for the join's timing (SAE needs the channel through
+      commit and confirm). }
+    SayDevice(@Adapter^.Device, 'remain-on-channel (');
+    if RequestType = RocRequestJoin then
+      DebugWrite('join')
+    else
+      DebugWrite('listen');
+    DebugWrite(') granted after ');
+    DebugWriteDecimal(UptimeMilliseconds - Adapter^.RocRequested);
+    DebugWrite(' ms, until ');
+    if Adapter^.RocUntil > UptimeMilliseconds then
+      DebugWriteDecimal(Adapter^.RocUntil - UptimeMilliseconds)
+    else
+      DebugWriteDecimal(0);
+    DebugWrite(' ms from now');
+    SayEnd;
+  end;
   if not Result then
   begin
     Report(Adapter, 'remain-on-channel was not granted in time');
@@ -771,7 +792,28 @@ begin
   { mt7921_mgd_prepare_tx: stay on the channel for authentication and
     association (and their SAE exchanges). }
   if Adapter^.Joined and not Adapter^.Associated and (Frame[0] in [$00, $20, $B0]) then
+  begin
     AcquireRoc(Adapter, Adapter^.Channel, RocJoinMilliseconds, RocRequestJoin);
+    { SAE (authentication algorithm 3): how much of the join's channel
+      time is left for this commit or confirm. }
+    if (Frame[0] = $B0) and (Length >= 30) and (GetWord(Frame, 24) = 3) then
+    begin
+      SayDevice(@Adapter^.Device, 'SAE ');
+      if GetWord(Frame, 26) = 1 then
+        DebugWrite('commit')
+      else
+        DebugWrite('confirm');
+      DebugWrite(' sent; remain-on-channel ');
+      if Adapter^.RocGranted and (Adapter^.RocUntil > UptimeMilliseconds) then
+      begin
+        DebugWriteDecimal(Adapter^.RocUntil - UptimeMilliseconds);
+        DebugWrite(' ms left');
+      end
+      else
+        DebugWrite('not held (the frame may go out off channel)');
+      SayEnd;
+    end;
+  end;
   Protect := Adapter^.ManagementProtection and Adapter^.PairwiseKey and ((Frame[4] and 1) = 0) and
     IsRobustManagement(Frame, Length);
   if Protect then
