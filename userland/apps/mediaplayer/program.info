@@ -1,0 +1,13 @@
+# Media Player: how the Start menu, the desktop and Files show it
+# (Configuration.ProgramInfo). Installed as /app/mediaplayer/program.info.
+
+[Program]
+Name = Media Player
+Description = Play videos and music, with a playlist
+Category = Multimedia
+Icon = app-media-player
+Executable = mediaplayer
+Keywords = ["video", "movie", "music", "audio", "player", "playlist"]
+Version = 1.0
+Extensions = ["webm", "mkv", "mka", "mp4", "m4a", "m4v", "mov", "ogg", "oga", "ogv", "opus", "flac", "mp3", "wav", "ivf", "obu", "m3u", "m3u8"]
+MimeTypes = ["video/*", "audio/*"]

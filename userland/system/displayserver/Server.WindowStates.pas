@@ -99,7 +99,7 @@ procedure ManageWindow(Window: TServerWindow; const Message: TWindowMessage);
 begin
   { A window brought forward shows its virtual desktop. }
   if Message.Code in [ManageActivate, ManageRestore, ManageMaximize, ManageSnapLeft, ManageSnapRight,
-    ManageMaximizeVertically] then
+    ManageMaximizeVertically, ManageFullScreen] then
     ShowDesktopOfWindow(Window);
   case Message.Code of
     ManageActivate:
@@ -112,6 +112,8 @@ begin
     ManageRestore:
       if Window.Minimized then
         RestoreFromMinimized(Window)
+      else if Window.FullScreen then
+        SetFullScreen(Window, False)
       else if Window.Maximized then
         ToggleMaximized(Window)
       else if Window.Snapped then
@@ -122,6 +124,14 @@ begin
         SnapWindow(Window, SnapMaximize);
         ActivateWindow(Window);
       end;
+    ManageFullScreen:
+      begin
+        RestoreFromMinimized(Window);
+        SetFullScreen(Window, True);
+        ActivateWindow(Window);
+      end;
+    ManageLeaveFullScreen:
+      SetFullScreen(Window, False);
     ManageClose:
       AskToClose(Window);
     ManageMoveToDesktop:

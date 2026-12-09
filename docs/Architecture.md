@@ -6601,6 +6601,124 @@ made through the clipboard, the calculator evaluating keys given with
 12*(3+4) and Enter into the calculator on the keyboard and copies the
 84.
 
+### The Media Player
+
+`mediaplayer [FILE|PLAYLIST]...` (`userland/apps/mediaplayer`, Start
+menu: Multimedia) plays what libmedia reads (WebM, Matroska, MP4, Ogg,
+FLAC, MP3, WAV, IVF, OBU; VP8, VP9 and AV1 video, Opus, Vorbis, FLAC,
+MP3 and PCM sound) in a window laid out as the classic single-window
+players are: the menu bar (File, View, Play, Navigate, Favorites,
+Help); the video area, with the playlist docked beside it and the
+information panel under it (split containers, each shown from the View
+menu); the seek bar across the window; the row of controls (play,
+pause, stop, previous, next, frame step, then at the right edge mute,
+the volume slider and "elapsed / total"); the status bar (state,
+streams, time). Its icons are the icon theme's (`action-play`,
+`action-pause`, `action-stop`, `action-previous-file`,
+`action-next-file`, `action-frame-step`, `action-shuffle`,
+`action-repeat`, `status-sound-on`/`-muted`, `app-media-player`), the
+look Contour's (the seek bar is drawn as its sliders are), everything
+libcontrols.
+
+Behaviour follows the classic players: a double click on the video, or
+Enter, is full screen (the display server's: frameless over the whole
+display, above the taskbar; Escape leaves), where the seek bar and the
+controls hide once the pointer has been still for two seconds (moving
+it brings them back, with the pointer); the wheel over the video sets
+the volume; clicking the seek bar seeks there and dragging follows the
+pointer (seeking at most every 150 ms), with the time under the pointer
+in a tooltip. Keys (MediaPlayer.KeyMap, changeable on the options' Keys
+page and kept as NAME=KEY lines): Space play/pause, Left/Right jump 5 s
+(Shift 1 s, Ctrl 20 s; Options > Playback sets them), Up/Down volume,
+Ctrl+M mute, Alt+1/2/3 size the window so the video shows at 50, 100 or
+200%, Ctrl+G go to a time (or a frame number), Enter full screen, the
+full stop a frame step, Page Up/Down the previous and next file,
+Ctrl+Up/Down/R the rate, Ctrl+T on top, Ctrl+7 the playlist, Ctrl+6
+the information, O the options, Shift+F10 the properties. View > Video
+Frame chooses half, normal or double size, fit (the default), fill
+(cropping) or stretch; View > Aspect Ratio overrides the video's
+(4:3, 16:9, 2.35:1, 1:1). File opens a file or a folder (its media files
+in natural order become the playlist), saves the playlist as M3U, lists
+the recent files; files dropped on the window replace the playlist.
+The playlist panel adds, removes (Delete), moves up and down, shuffles,
+repeats (off, the list, one file) and saves; a double click or Enter
+plays an entry, and playback goes on to the next when one ends.
+File > Properties lists the container, size, length and bit rate and
+each stream: codec, resolution, display size and frame rate, or sample
+rate, channels and sample size, language and name, and whether this
+system decodes it. Play > Audio Track switches to another audio track
+where playback is; Play > Subtitle Track chooses a text subtitle track
+(SubRip/UTF-8, ASS/SSA, WebVTT; the first one flagged default, else the
+first one, shows by itself) or none: the demuxing thread hands its packets to a queue of
+their own, the window collects them as cues (`MediaPlayer.Subtitles`:
+tags and ASS overrides left out, lines joined) and the view draws the
+cue showing over the bottom of the picture. Play > Rate plays faster or slower (the device's rate
+follows, the pitch with it). The Options dialog (a preferences window)
+has the pages Player (remember the window's place, on top, how long full
+screen waits), Playback (start playing on open, go on from where a file
+was left, the jump lengths, repeat), Keys and Audio (the output, mixing
+down to stereo). The settings (group MediaPlayer: the window's place and
+size, volume, mute, frame mode, aspect, panels, repeat and shuffle, the
+options, the keys, the recent files, the favourites, and where each of
+the last fifty files was left, as MICROSECONDS|PATH lines) are read at
+start and written on closing and when the options are saved. The
+taskbar thumbnail has Previous, Play and Next buttons.
+
+Playback runs on threads (`MediaPlayer.Engine`), from libmedia's
+pipeline: the demuxing thread fills a packet queue per track; audio is
+decoded a second ahead; `MediaPlayer.AudioOutput` writes it to the
+device as floats at the track's rate (the kernel resamples), mixing down
+more than eight channels (or more than two with Downmix), and after
+each write sets the shared clock (`MediaPlayer.SharedClock`, the
+monotonic clock between) to what is heard: the end of what was written
+less what the device holds and its mixing latency (the audio streams'
+ControlAudioGetQueued and ControlAudioGetLatency). Pausing pauses the
+device's stream (ControlAudioSetPaused: what it holds is kept), a seek
+empties it (ControlAudioDiscard) and drops chunks up to the flush, the
+clock held until the first write after it says where the seek landed
+(the key frame before the target). Video is decoded four frames ahead;
+`MediaPlayer.Presenter` takes each frame, asks the frame scheduler
+whether to wait, show or drop it against the clock, and converts the
+ones shown with `TVideoScaler` (bilinear, only the part inside the
+video area, in bands of rows on one thread per processor up to eight
+for pictures over 640x360) into the back of two pictures; they change
+places under a lock and the view is told by a posted message (one at a
+time), and paints the front one with the bars around it. The first
+frame after a seek is shown at once (also while paused, and it sets the
+clock when there is no audio); a frame step shows the next one; a new
+window size or zoom converts the last frame again. Late frames are
+counted (dropped) in the information panel with what was decoded, shown
+and skipped (the decoder behind: key frame skipping), the decoder's and
+the converter's speed, what waits decoded and what the device plays.
+
+What it keeps up with, measured in QEMU (KVM, four processors of the
+host, the window at 880x600; 30 frames a second test pictures of 10 s
+with Opus sound, `scripts/make-media-clips.py --performance`): the
+decoder's own rate is about 280 frames a second for VP9 at 640x360, 220
+at 854x480, 125 at 1280x720 and 66 at 1920x1080, 175 for VP8 at 720p and
+37 for AV1 at 720p, and none of them dropped a frame; converting and
+scaling a picture to the window takes 2.5 to 6 ms. 1080p VP9 and 720p AV1
+are the edge: on a slower machine the frame scheduler drops late frames
+and the decoder skips to key frames while the sound plays on.
+
+The plain logic builds for the host (`make apps-test`): the key map
+(defaults, names both ways, rebinding, what is kept), the picture's
+place for each frame mode and aspect, the recent files and remembered
+positions, the Properties rows of a demuxer's tracks, and subtitle text
+and cues.
+`scripts/test-media-player.py` (part of `make test`) plays clips made by
+`scripts/make-media-clips.py` with the host's ffmpeg (VP9 and Opus in
+WebM, then VP8 and Vorbis with a SubRip track in Matroska from the
+playlist) in the
+graphical session with an HD Audio output recorded to a WAV file, and
+checks from the player's lines: pictures presented and sound written,
+pausing, the arrow and Ctrl+arrow jumps, a click on the seek bar,
+resuming, frame steps, full screen by double click with the controls
+hiding and coming back and Escape leaving it, the wheel and the arrows
+on the volume, Alt+2, the next file with its two subtitle cues playing
+to its end, a clean end with
+the heap checks on, and sound in the recording.
+
 ### The Control Panel
 
 `controlpanel [PAGE]` (units in `userland/apps/controlpanel`) is the
@@ -7294,10 +7412,73 @@ stereo in the front pair. `TAudioConverter` (`Media.AudioConversion`)
 chains both and writes 16 or 32-bit integers (rounded and clipped) or
 floats, the audio devices' sample kinds 2, 4 and 5.
 
+### Players: the pipeline libmedia shares
+
+What a player needs besides the codecs is in libmedia too, for the
+Media Player and mediaplay (and later the browser's media elements):
+- `Media.PacketQueues`: a bounded queue of packets between threads
+  (bytes and a count), whose items can also be a flush (a seek
+  happened) or the end; `Put` waits while full, `Take` up to a time,
+  `Abort` wakes both sides for good.
+- `Media.DemuxThread`: reads the file and puts the chosen audio and
+  video tracks' packets in their queues, reading ahead while neither is
+  full (a full one waits unless the other runs dry); `Seek` from any
+  thread is done between packets (the demuxer moves, both queues are
+  emptied and get a flush), the end gives end markers.
+- `Media.AudioDecodeAhead`: a thread decoding a track's packets into
+  float chunks about a second ahead of playback, each with its start in
+  microseconds (the packet's time, or where the last chunk ended when
+  within 50 ms, so times run on sample by sample); a flush resets the
+  decoder and empties what was decoded; `DiscardDecoded` makes room at
+  once when a seek is asked for. mediaplay plays through it (its main
+  thread only writes to the device).
+- `Media.VideoDecodeAhead`: a thread decoding into a small queue of
+  frames (four), with flush and end items; given the playback clock, it
+  skips packets more than half a second behind up to the next key frame
+  no longer behind (not in the first dozen packets after a seek), so a
+  decoder slower than the video jumps from key frame to key frame while
+  the sound plays on.
+- `Media.PlaybackClock`: the media time from an anchor (a media time
+  and the system time it was true at) running at the playback speed;
+  the audio output sets the anchor from what the device has played,
+  pausing freezes it.
+- `Media.FrameScheduling`: whether a decoded frame waits (more than 4 ms
+  early: at most 20 ms at a time), is shown, or is dropped (late, and the
+  next frame is due already), never more than seven drops in a row; it
+  counts what it showed and dropped.
+- `Media.VideoScaling`: YUV to BGRA and scaling in one pass. Per source
+  size, layout, matrix, range and target size it makes lookup tables (a
+  16.16 contribution of each 8-bit Y, Cb and Cr value to red, green and
+  blue, a clamp table) and per target column and row the source columns
+  and rows with their weights; each pixel is then a bilinear luma (four
+  samples, or the nearest) and the nearest chroma with lookups and no
+  division. Deeper samples are brought down a row at a time; the
+  identity matrix goes through ConvertFrameToBgra. Only part of the
+  target may be made (a zoomed picture larger than the window), and
+  bands of rows can go to several threads.
+- `Media.Playlists` (order, the current entry, shuffle drawn with a
+  seeded xorshift, repeat of the list or of one entry, moves that keep
+  the current entry) and `Media.M3u` (M3U and extended M3U both ways,
+  relative names against the list's folder, URLs kept, a byte order
+  mark passed over).
+- `Media.TimeText` ("01:23", "1:02:03", "00:01:23.456", the time display
+  "01:23 / 04:56", and typed times: seconds, m:ss, h:mm:ss, with a
+  fraction) and `Media.SeekPositions` (the time under a point of a seek
+  bar and back, jumps kept within the media, a frame's length, where a
+  remembered position resumes).
+`make media-test` checks the pure ones: time text, seek arithmetic, the
+clock, frame scheduling against a simulated clock (a decoder keeping up
+drops nothing; slow key frames and a slow converter drop some, decide
+every frame and never leave a long gap), the playlist and M3U, and the
+converter against ConvertFrameToBgra at the frame's size (every layout,
+10-bit samples; within one step), known colours, uniform frames scaled
+up and down, nearest doubling, and a visible part of a zoomed picture.
+
 ### mediaplay
 
 `mediaplay FILE...` plays the first audio track of each file on the
-audio device (libaudio's `Audio.Device`), as floats at the decoder's own
+audio device (libaudio's `Audio.Device`), read by a demuxing thread and
+decoded a second ahead on another (above), as floats at the decoder's own
 rate and channels when the device takes them (the kernel converts to
 what the hardware plays), through `TAudioConverter` otherwise or when
 `-r RATE` / `-c CHANNELS` ask; `-s SECONDS` seeks first, `-d PATH`

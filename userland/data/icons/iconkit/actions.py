@@ -368,6 +368,43 @@ def draw_pause(pen):
         solid_mark(pen, [(x, 8.0), (x + 10.0, 8.0), (x + 10.0, 38.0), (x, 38.0)], BLUE)
 
 
+# The media player's transport: a bar and a triangle for the files before
+# and after, a triangle and a bar for a single frame, crossing and looping
+# arrows for shuffle and repeat.
+
+@icon('action-previous-file', 'Previous file')
+def draw_previous_file(pen):
+    solid_mark(pen, [(8.0, 8.0), (14.0, 8.0), (14.0, 38.0), (8.0, 38.0)], BLUE)
+    solid_mark(pen, [(40.0, 7.0), (40.0, 39.0), (15.0, 23.0)], BLUE)
+
+
+@icon('action-next-file', 'Next file')
+def draw_next_file(pen):
+    solid_mark(pen, [(6.0, 7.0), (31.0, 23.0), (6.0, 39.0)], BLUE)
+    solid_mark(pen, [(32.0, 8.0), (38.0, 8.0), (38.0, 38.0), (32.0, 38.0)], BLUE)
+
+
+@icon('action-frame-step', 'Frame step')
+def draw_frame_step(pen):
+    solid_mark(pen, [(8.0, 11.0), (26.0, 23.0), (8.0, 35.0)], GREEN)
+    solid_mark(pen, [(30.0, 11.0), (37.0, 11.0), (37.0, 35.0), (30.0, 35.0)], GREEN)
+
+
+@icon('action-shuffle', 'Shuffle')
+def draw_shuffle(pen):
+    size = arrow_size(pen)
+    block_arrow(pen, 24.0, 16.0, 25, BLUE, **size)
+    block_arrow(pen, 24.0, 31.0, -25, GREEN, **size)
+
+
+@icon('action-repeat', 'Repeat')
+def draw_repeat(pen):
+    width = 8.0 if not pen.small else 10.0
+    radius = 14.0 if not pen.small else 13.5
+    curved_arrow(pen, 24.0, 24.0, radius, 200, 340, BLUE, width)
+    curved_arrow(pen, 24.0, 24.0, radius, 20, 160, BLUE, width)
+
+
 @icon('action-zoom', 'Zoom')
 def draw_zoom(pen):
     magnifier(pen, 19.0, 19.0, 12.0 if not pen.small else 13.0, 1.0)

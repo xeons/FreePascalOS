@@ -2029,6 +2029,15 @@ const
   ControlAudioSetDefaultOutput = 113;
   { What the output is: AudioOutputKind*. }
   ControlAudioGetKind = 114;
+  { Drops what was written to the stream and not yet mixed (a player
+    seeking or stopping); Information: the bytes dropped. }
+  ControlAudioDiscard = 115;
+  { The stream is paused (1: the mixer passes it by, keeping what it
+    holds, and writing waits while its queue is full) or plays (0). }
+  ControlAudioSetPaused = 116;
+  { Microseconds from a frame being mixed (ControlAudioGetPosition) to
+    its being heard: the periods mixed ahead of the hardware. }
+  ControlAudioGetLatency = 117;
 
   AudioOutputKindHdAudio = 1;
   AudioOutputKindAc97 = 2;

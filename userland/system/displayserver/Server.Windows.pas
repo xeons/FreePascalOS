@@ -109,6 +109,10 @@ type
     IconVersion: LongWord;
     { The client area before it was maximized. }
     RestoreBounds: TRectangle;
+    { Covering its whole display, frameless and above the taskbar
+      (ManageFullScreen); FullScreenRestore: its client area before. }
+    FullScreen: Boolean;
+    FullScreenRestore: TRectangle;
     { The pointer's shape over the client area, and over the areas the
       program set (Server.PointerAreas). }
     PointerShape: LongWord;
@@ -248,7 +252,7 @@ begin
   Result := False;
   while Window <> nil do
   begin
-    if (Window.Flags and WindowTopmost) <> 0 then
+    if ((Window.Flags and WindowTopmost) <> 0) or Window.FullScreen then
       Exit(True);
     Window := Window.OwnerWindow;
   end;
@@ -350,7 +354,7 @@ end;
 
 function IsFramed(Window: TServerWindow): Boolean;
 begin
-  Result := (Window.Flags and WindowFramed) <> 0;
+  Result := ((Window.Flags and WindowFramed) <> 0) and not Window.FullScreen;
 end;
 
 function WindowScreen(Window: TServerWindow): PScreen;

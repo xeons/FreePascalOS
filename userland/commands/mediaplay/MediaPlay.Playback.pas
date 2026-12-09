@@ -24,6 +24,10 @@
   otherwise, or when a rate or channel count is asked for, libmedia's
   converter mixes and resamples them first. Writing waits while the
   device's queue is full, so the file plays at its own pace.
+
+  The file is read on a thread of its own (Media.DemuxThread) and the
+  audio decoded ahead on another (Media.AudioDecodeAhead, about a second
+  of it), so writing to the device never waits for the decoder.
 }
 unit MediaPlay.Playback;
 
@@ -62,6 +66,9 @@ uses
   Media.AudioDecoders,
   Media.AudioCodecs,
   Media.AudioConversion,
+  Media.PacketQueues,
+  Media.DemuxThread,
+  Media.AudioDecodeAhead,
   MediaPlay.Info;
 
 const
@@ -177,12 +184,12 @@ end;
 function PlayAudio(const Path: string; Demuxer: TMediaDemuxer; const Options: TPlaybackOptions): Boolean;
 var
   Track: TMediaTrack;
-  Decoder: TAudioDecoder;
   Device: Int64;
   Player: TPlayer;
-  Packet: TMediaPacket;
-  Buffer: TAudioBuffer;
-  Errors: Integer;
+  Queue: TMediaPacketQueue;
+  Reader: TMediaDemuxThread;
+  Decoding: TAudioDecodeAhead;
+  Chunk: TDecodedAudio;
 begin
   Result := False;
   Track := Demuxer.FirstTrackOf(mkAudio);
@@ -191,43 +198,39 @@ begin
     Report(Path + ': no audio track');
     Exit;
   end;
-  Decoder := nil;
   Player := nil;
   Device := -1;
+  Queue := nil;
+  Reader := nil;
+  Decoding := nil;
   try
     try
-      Decoder := CreateAudioDecoder(Track);
       if (Options.StartMicroseconds > 0) and not Demuxer.SeekTo(Options.StartMicroseconds) then
         Report(Path + ': cannot seek; playing from the start');
+      Queue := TMediaPacketQueue.Create(4 * 1024 * 1024, 512);
+      Decoding := TAudioDecodeAhead.Create(Queue, Track);
       Device := OpenAudioOutput(Options.DevicePath);
       if Device < 0 then
       begin
         ReportError(LongInt(-Device), 'opening the audio device');
         Exit;
       end;
-      Player := TPlayer.Create(Device, Decoder, Options);
+      Reader := TMediaDemuxThread.Create(Demuxer, Queue, nil, Track.Index, -1);
+      Player := TPlayer.Create(Device, nil, Options);
       if not Options.Quiet then
         WriteLn(Format('%s: %s %s, %d Hz, %d channel(s), %s', [Path, Demuxer.FormatName, CodecIdName(Track.Codec),
           Track.SampleRate, Track.Channels, DurationText(Demuxer.Duration)]));
-      Errors := 0;
-      Buffer := Default(TAudioBuffer);
-      while Demuxer.ReadPacket(Packet) do
-      begin
-        if Packet.TrackIndex <> Track.Index then
+      repeat
+        if not Decoding.Take(Chunk, 1000) then
           Continue;
-        try
-          if Decoder.Decode(Packet, Buffer) then
-            Player.Play(Buffer);
-        except
-          on Error: EMediaError do
-          begin
-            { A damaged packet is skipped; too many and the file is given up. }
-            Inc(Errors);
-            if Errors > 100 then
-              raise;
-          end;
-        end;
-      end;
+        if Chunk.Kind = QueuedEnd then
+          Break;
+        if Chunk.Kind = QueuedPacket then
+          Player.Play(Chunk.Buffer);
+        { A damaged file is given up after too many bad packets. }
+        if Decoding.Errors > 100 then
+          MediaFail('too many damaged packets');
+      until False;
       Player.Finish;
       Result := True;
     except
@@ -236,7 +239,11 @@ begin
     end;
   finally
     Player.Free;
-    Decoder.Free;
+    if Queue <> nil then
+      Queue.Abort;
+    Reader.Free;
+    Decoding.Free;
+    Queue.Free;
     if Device >= 0 then
       CloseAudioOutput(Device);
   end;

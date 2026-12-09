@@ -696,6 +696,7 @@ test: unicode-test runtime-text-test c-abi-check c-abi-layout-test c-header-exam
 	scripts/test-sharing.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
 	scripts/test-logging.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
 	scripts/test-lcl.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
+	scripts/test-media-player.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
 	@$(MAKE) --no-print-directory arm64-test-if-available
 
 # Connection sharing end to end: a router system shares QEMU's user
@@ -726,6 +727,14 @@ logging-reboot-test: esp $(SYSTEM_DISK)
 .PHONY: lcl-test
 lcl-test: esp $(SYSTEM_DISK)
 	scripts/test-lcl.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
+
+# The Media Player in the graphical session on clips the host's ffmpeg
+# makes (scripts/make-media-clips.py into build/media-clips): pictures,
+# sound, seeking, pausing, frame steps, full screen, the playlist,
+# subtitles, a clean end; also run by make test.
+.PHONY: media-player-test
+media-player-test: esp $(SYSTEM_DISK)
+	scripts/test-media-player.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
 
 # Interrupt remapping behind QEMU's Intel and AMD IOMMUs (intremap=on):
 # the console, a level triggered line, messages, and after suspend to RAM;
@@ -1508,18 +1517,21 @@ controls-test: $(CONTROLS_TEST)
 	@echo "CONTROLS TEST PASSED: $$(tail -n 1 build/tools/controls-test.out | cut -d ' ' -f 2-)"
 
 # The plain logic of the calculator (numbers, arithmetic, expressions,
-# keys), the image viewer (zoom and pan, turning, the folder's images)
-# and the volume control (peak levels) builds for the host too, and is
-# checked there.
+# keys), the image viewer (zoom and pan, turning, the folder's images),
+# the volume control (peak levels) and the Media Player (the key map,
+# where the picture goes, the history, the streams' description) builds
+# for the host too, and is checked there.
 APPS_TEST := build/tools/AppsTest
 APPS_TEST_SOURCES := $(wildcard tools/AppsTest/*.pas) $(wildcard userland/apps/calculator/Calculator.*.pas) \
 	$(wildcard userland/apps/imageviewer/ImageViewer.*.pas) $(wildcard userland/apps/volumecontrol/VolumeControl.*.pas) \
-	userland/lib/image/Image.FolderPictures.pas
+	userland/lib/image/Image.FolderPictures.pas $(wildcard userland/apps/mediaplayer/MediaPlayer.*.pas)
 
 $(APPS_TEST): $(APPS_TEST_SOURCES)
 	@mkdir -p build/tools/apps-test-units
 	fpc -Mobjfpc -O2 -Cr -vew -Futools/AppsTest -Fuuserland/apps/calculator -Fuuserland/apps/imageviewer \
-		-Fuuserland/apps/volumecontrol -Fuuserland/lib/image -FUbuild/tools/apps-test-units -o$@ tools/AppsTest/AppsTest.pas
+		-Fuuserland/apps/volumecontrol -Fuuserland/lib/image -Fuuserland/apps/mediaplayer -Fuuserland/lib/media \
+		-Fiuserland/lib/media -Fuuserland/lib/controls -Fushared -Fishared -FUbuild/tools/apps-test-units -o$@ \
+		tools/AppsTest/AppsTest.pas
 
 apps-test: $(APPS_TEST)
 	@$(APPS_TEST) > build/tools/apps-test.out || \

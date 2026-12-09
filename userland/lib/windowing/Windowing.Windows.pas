@@ -264,6 +264,10 @@ type
     procedure Minimize;
     procedure Maximize;
     procedure Restore;
+    { Covers the whole display, without the frame and above the
+      taskbar (the server's full screen), or comes back from it. }
+    procedure EnterFullScreen;
+    procedure LeaveFullScreen;
     { Its flags from now on, of ChangeableWindowFlags (the rest stay as
       it was made). }
     procedure SetFlags(Value: LongWord);
@@ -834,6 +838,16 @@ end;
 procedure TWindow.Restore;
 begin
   ManageWindow(FId, ManageRestore);
+end;
+
+procedure TWindow.EnterFullScreen;
+begin
+  ManageWindow(FId, ManageFullScreen);
+end;
+
+procedure TWindow.LeaveFullScreen;
+begin
+  ManageWindow(FId, ManageLeaveFullScreen);
 end;
 
 procedure TWindow.SetFlags(Value: LongWord);

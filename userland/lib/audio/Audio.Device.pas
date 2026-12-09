@@ -79,6 +79,17 @@ function QueuedAudioBytes(Handle: Int64): Int64;
 { Writes all of Buffer (whole samples); 0 or an error code. }
 function WriteAudio(Handle: Int64; Buffer: Pointer; ByteCount: QWord): LongInt;
 function DrainAudio(Handle: Int64): LongInt;
+{ Drops what was written and not yet mixed; the bytes dropped, or a
+  negative error. }
+function DiscardAudio(Handle: Int64): Int64;
+{ Pauses the stream (the mixer passes it by, keeping what it holds) or
+  lets it play again. }
+function PauseAudio(Handle: Int64; Paused: Boolean): LongInt;
+{ Microseconds from mixing a frame to its being heard (0 while the
+  output is stopped). }
+function AudioLatencyMicroseconds(Handle: Int64): Int64;
+{ Frames of the stream mixed so far. }
+function MixedAudioFrames(Handle: Int64): Int64;
 
 { Opens the input Path (DefaultAudioInput if ''); returns the handle,
   or a negative error. The format, volumes and queue calls above work on
@@ -188,6 +199,30 @@ var
   Answer: Int64;
 begin
   Result := Control(Handle, ControlAudioDrain, 0, Answer);
+end;
+
+function DiscardAudio(Handle: Int64): Int64;
+begin
+  Result := KernelControlHandle(Handle, ControlAudioDiscard, 0);
+end;
+
+function PauseAudio(Handle: Int64; Paused: Boolean): LongInt;
+var
+  Answer: Int64;
+begin
+  Result := Control(Handle, ControlAudioSetPaused, Ord(Paused), Answer);
+end;
+
+function AudioLatencyMicroseconds(Handle: Int64): Int64;
+begin
+  Result := KernelControlHandle(Handle, ControlAudioGetLatency, 0);
+  if Result < 0 then
+    Result := 0;
+end;
+
+function MixedAudioFrames(Handle: Int64): Int64;
+begin
+  Result := KernelControlHandle(Handle, ControlAudioGetPosition, 0);
 end;
 
 function OpenAudioInput(const Path: string): Int64;
