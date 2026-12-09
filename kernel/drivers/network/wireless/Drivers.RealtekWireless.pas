@@ -107,6 +107,9 @@ uses
   RealtekWireless.Mac,
   RealtekWireless.Pci,
   RealtekWireless.FirmwareDownload,
+  RealtekWireless.MacInit,
+  RealtekWireless.Commands,
+  RealtekWireless.Phy,
   Debug.Output;
 
 type
@@ -278,6 +281,16 @@ begin
     Exit;
   if StageDone(Adapter, StageFirmware) then
     Exit;
+  if not InitializeMacAfterFirmware(Device) then
+    Exit;
+  Device^.C2hHandler := @HandleC2h;
+  StartInterrupts(Device);
+  if StageDone(Adapter, StageMac) then
+    Exit;
+  if not InitializePhy(Device, Adapter^.Firmware) then
+    Exit;
+  if StageDone(Adapter, StagePhy) then
+    Exit;
   Result := True;
 end;
 
@@ -329,7 +342,22 @@ begin
     StopAdapter(Adapter);
     Exit;
   end;
-  SayLine(Device, 'the steps after the firmware download are not done yet; the chip is powered off again');
+  Say(Device, 'up to the PHY tables: ');
+  DebugWriteDecimal(Device^.InterruptCount);
+  DebugWrite(' interrupts, ');
+  DebugWriteDecimal(Device^.C2hPackets);
+  DebugWrite(' C2H packets, ');
+  DebugWriteDecimal(Device^.ReceivedPackets);
+  DebugWrite(' packets received so far');
+  SayEnd;
+  SleepMilliseconds(2000);
+  Say(Device, 'two seconds later: ');
+  DebugWriteDecimal(Device^.InterruptCount);
+  DebugWrite(' interrupts, ');
+  DebugWriteDecimal(Device^.ReceivedPackets);
+  DebugWrite(' packets (frames heard on the default channel count here)');
+  SayEnd;
+  SayLine(Device, 'the calibration, channel set-up and the wlan adapter are not done yet; the chip is powered off again');
   StopAdapter(Adapter);
 end;
 
