@@ -41,7 +41,10 @@ unit Wpa.Keys;
 interface
 
 const
+  Akm8021X = 1;
   AkmPsk = 2;
+  Akm8021XSha256 = 5;
+  Akm8021XSuiteB192 = 12;
   AkmPskSha256 = 6;
   AkmSae = 8;
   AkmOwe = 18;
@@ -52,6 +55,9 @@ const
   CipherGcmp256 = 9;
   CipherCcmp256 = 10;
   CipherBipCmac128 = 6;
+  CipherBipGmac128 = 11;
+  CipherBipGmac256 = 12;
+  CipherBipCmac256 = 13;
 
   PmkBytes = 32;
   NonceBytes = 32;
@@ -59,6 +65,7 @@ const
 
 type
   TPmk = array[0..PmkBytes - 1] of Byte;
+  PPmk = ^TPmk;
   TNonce = array[0..NonceBytes - 1] of Byte;
   TPmkid = array[0..15] of Byte;
   TMacAddress = array[0..5] of Byte;
@@ -70,6 +77,8 @@ type
     KekLength: Integer;
     Tk: array[0..31] of Byte;
     TkLength: Integer;
+    { The EAPOL-Key MIC's length (16, 24 or 32). }
+    MicLength: Integer;
   end;
 
 { The PMK of a WPA2-Personal passphrase (8-63 characters) and SSID. }
@@ -81,8 +90,19 @@ procedure PrfSha1(Key: PByte; KeyLength: Integer; const LabelText: string; Data:
   OutputBits of output (whole bytes are written). }
 procedure KdfSha(Sha384: Boolean; Key: PByte; KeyLength: Integer; const LabelText: string; Data: PByte;
   DataLength: Integer; Output: PByte; OutputBits: Integer);
+{ KDF-Hash-Bits with the hash of HashLength bytes (32 SHA-256, 48
+  SHA-384, 64 SHA-512). }
+procedure KdfHash(HashLength: Integer; Key: PByte; KeyLength: Integer; const LabelText: string; Data: PByte;
+  DataLength: Integer; Output: PByte; OutputBits: Integer);
+{ The IGTK/BIGTK length of a group management cipher (16 or 32; 0
+  unknown). }
+function ManagementCipherKeyLength(Cipher: LongWord): Integer;
 { The temporal key's length for a cipher suite (16 or 32; 0 unknown). }
 function CipherKeyLength(Cipher: LongWord): Integer;
+{ The EAPOL-Key MIC's length for an AKM and its PMK's length: 24 for
+  802.1X Suite B 192, 24 or 32 for SAE-EXT-KEY and OWE with a 48 or
+  64-byte PMK, else 16. }
+function EapolMicLength(Akm: LongWord; PmkLength: Integer): Integer;
 { The PTK of the AKM and pairwise cipher. Aa: the authenticator's address. }
 procedure DerivePtk(Akm, Cipher: LongWord; Pmk: PByte; PmkLength: Integer; const Aa, Spa: TMacAddress;
   const ANonce, SNonce: TNonce; out Ptk: TPtk);
@@ -92,7 +112,8 @@ procedure ComputePmkid(Akm: LongWord; Pmk: PByte; PmkLength: Integer; const Aa, 
   AES key wrap) for PSK, 3 for PSK-SHA256, 0 (AKM-defined) for SAE and
   OWE. }
 function KeyDescriptorVersion(Akm: LongWord): Integer;
-{ The 16-byte MIC of an EAPOL frame (with its MIC field zeroed). }
+{ The MIC of an EAPOL frame (with its MIC field zeroed): 16 bytes, or the
+  KCK's length for the HMAC-SHA384/512 AKMs. }
 procedure ComputeEapolMic(Akm: LongWord; Kck: PByte; KckLength: Integer; Frame: PByte; FrameLength: Integer;
   Mic: PByte);
 
@@ -141,6 +162,15 @@ end;
 
 procedure KdfSha(Sha384: Boolean; Key: PByte; KeyLength: Integer; const LabelText: string; Data: PByte;
   DataLength: Integer; Output: PByte; OutputBits: Integer);
+begin
+  if Sha384 then
+    KdfHash(48, Key, KeyLength, LabelText, Data, DataLength, Output, OutputBits)
+  else
+    KdfHash(32, Key, KeyLength, LabelText, Data, DataLength, Output, OutputBits);
+end;
+
+procedure KdfHash(HashLength: Integer; Key: PByte; KeyLength: Integer; const LabelText: string; Data: PByte;
+  DataLength: Integer; Output: PByte; OutputBits: Integer);
 var
   Context: THmacContext;
   Digest: TDigestOutput;
@@ -150,10 +180,12 @@ var
   CounterBytes, LengthBytes: array[0..1] of Byte;
   Done, Count, OutputLength: Integer;
 begin
-  if Sha384 then
-    Algorithm := DigestSha384
+  case HashLength of
+    48: Algorithm := DigestSha384;
+    64: Algorithm := DigestSha512;
   else
     Algorithm := DigestSha256;
+  end;
   Size := DigestSize(Algorithm);
   OutputLength := (OutputBits + 7) div 8;
   LengthBytes[0] := OutputBits and $FF;
@@ -193,6 +225,16 @@ begin
   end;
 end;
 
+function ManagementCipherKeyLength(Cipher: LongWord): Integer;
+begin
+  case Cipher of
+    CipherBipCmac128, CipherBipGmac128: Result := 16;
+    CipherBipCmac256, CipherBipGmac256: Result := 32;
+  else
+    Result := 0;
+  end;
+end;
+
 function Compare(First, Second: PByte; Count: Integer): Integer;
 var
   Index: Integer;
@@ -203,12 +245,24 @@ begin
   Result := 0;
 end;
 
+function EapolMicLength(Akm: LongWord; PmkLength: Integer): Integer;
+begin
+  Result := 16;
+  if Akm = Akm8021XSuiteB192 then
+    Result := 24
+  else if Akm in [AkmSaeExt, AkmOwe] then
+    case PmkLength of
+      48: Result := 24;
+      64: Result := 32;
+    end;
+end;
+
 procedure DerivePtk(Akm, Cipher: LongWord; Pmk: PByte; PmkLength: Integer; const Aa, Spa: TMacAddress;
   const ANonce, SNonce: TNonce; out Ptk: TPtk);
 var
   Data: array[0..75] of Byte;
   Output: array[0..MaximumPtkBytes - 1] of Byte;
-  Total: Integer;
+  Total, HashLength: Integer;
 begin
   FillChar(Ptk, SizeOf(Ptk), 0);
   if Compare(@Aa[0], @Spa[0], 6) < 0 then
@@ -233,19 +287,22 @@ begin
   end;
   Ptk.KckLength := 16;
   Ptk.KekLength := 16;
-  if Akm = AkmSaeExt then
+  HashLength := 32;
+  Ptk.MicLength := EapolMicLength(Akm, PmkLength);
+  if Ptk.MicLength > 16 then
   begin
-    Ptk.KckLength := 24;
+    Ptk.KckLength := Ptk.MicLength;
     Ptk.KekLength := 32;
+    HashLength := 2 * Ptk.MicLength;
   end;
   Ptk.TkLength := CipherKeyLength(Cipher);
   if Ptk.TkLength = 0 then
     Ptk.TkLength := 16;
   Total := Ptk.KckLength + Ptk.KekLength + Ptk.TkLength;
-  if Akm = AkmPsk then
+  if Akm in [AkmPsk, Akm8021X] then
     PrfSha1(Pmk, PmkLength, 'Pairwise key expansion', @Data[0], 76, @Output[0], Total)
   else
-    KdfSha(Akm = AkmSaeExt, Pmk, PmkLength, 'Pairwise key expansion', @Data[0], 76, @Output[0], Total * 8);
+    KdfHash(HashLength, Pmk, PmkLength, 'Pairwise key expansion', @Data[0], 76, @Output[0], Total * 8);
   Move(Output[0], Ptk.Kck[0], Ptk.KckLength);
   Move(Output[Ptk.KckLength], Ptk.Kek[0], Ptk.KekLength);
   Move(Output[Ptk.KckLength + Ptk.KekLength], Ptk.Tk[0], Ptk.TkLength);
@@ -262,8 +319,10 @@ begin
   Move(NameText[1], Data[0], 8);
   Move(Aa[0], Data[8], 6);
   Move(Spa[0], Data[14], 6);
-  if Akm = AkmPsk then
+  if Akm in [AkmPsk, Akm8021X] then
     ComputeHmac(DigestSha1, Pmk, PmkLength, @Data[0], 20, Digest)
+  else if Akm = Akm8021XSuiteB192 then
+    ComputeHmac(DigestSha384, Pmk, PmkLength, @Data[0], 20, Digest)
   else
     ComputeHmac(DigestSha256, Pmk, PmkLength, @Data[0], 20, Digest);
   Move(Digest[0], Pmkid[0], 16);
@@ -272,8 +331,9 @@ end;
 function KeyDescriptorVersion(Akm: LongWord): Integer;
 begin
   case Akm of
-    AkmPsk: Result := 2;
-    AkmPskSha256: Result := 3;
+    AkmPsk, Akm8021X: Result := 2;
+    { FT over 802.1X and FT-PSK (3, 4): AES-128-CMAC, AES key wrap. }
+    AkmPskSha256, Akm8021XSha256, 3, 4: Result := 3;
   else
     Result := 0;
   end;
@@ -285,18 +345,32 @@ var
   Digest: TDigestOutput;
 begin
   case Akm of
-    AkmPsk:
+    AkmPsk, Akm8021X:
       begin
         ComputeHmac(DigestSha1, Kck, KckLength, Frame, FrameLength, Digest);
         Move(Digest[0], Mic^, 16);
       end;
-    AkmPskSha256, AkmSae:
+    AkmPskSha256, AkmSae, Akm8021XSha256, 3, 4, 9:
       ComputeAesCmac(Kck, 16, Frame, FrameLength, Mic);
   else
-    begin
-      { OWE (group 19) and others of SHA-256: HMAC-SHA256-128. }
-      ComputeHmac(DigestSha256, Kck, KckLength, Frame, FrameLength, Digest);
-      Move(Digest[0], Mic^, 16);
+    { OWE, SAE-EXT-KEY, Suite B 192: HMAC of the KCK's size, truncated
+      to it (SHA-256-128, SHA-384-192, SHA-512-256). }
+    case KckLength of
+      24:
+        begin
+          ComputeHmac(DigestSha384, Kck, KckLength, Frame, FrameLength, Digest);
+          Move(Digest[0], Mic^, 24);
+        end;
+      32:
+        begin
+          ComputeHmac(DigestSha512, Kck, KckLength, Frame, FrameLength, Digest);
+          Move(Digest[0], Mic^, 32);
+        end;
+    else
+      begin
+        ComputeHmac(DigestSha256, Kck, KckLength, Frame, FrameLength, Digest);
+        Move(Digest[0], Mic^, 16);
+      end;
     end;
   end;
 end;

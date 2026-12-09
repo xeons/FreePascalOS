@@ -73,7 +73,7 @@ type
 function BuildRsnElement(const Request: TRsnRequest; Output: PByte): Integer;
 { An RSN element for an access point offering several AKMs. }
 function BuildAccessPointRsnElement(GroupCipher, PairwiseCipher: LongWord; const Akms: array of LongWord;
-  Capabilities: Word; Output: PByte): Integer;
+  Capabilities: Word; Output: PByte; GroupManagementCipher: LongWord = CipherBipCmac128): Integer;
 { The RSN extension with hash-to-element (SAE H2E). }
 function BuildRsnExtension(HashToElement: Boolean; Output: PByte): Integer;
 { Element points at the identifier (48). }
@@ -136,7 +136,7 @@ begin
 end;
 
 function BuildAccessPointRsnElement(GroupCipher, PairwiseCipher: LongWord; const Akms: array of LongWord;
-  Capabilities: Word; Output: PByte): Integer;
+  Capabilities: Word; Output: PByte; GroupManagementCipher: LongWord): Integer;
 var
   Position, Index: Integer;
 begin
@@ -162,7 +162,7 @@ begin
     Output[Position] := 0;
     Output[Position + 1] := 0;
     Inc(Position, 2);
-    Inc(Position, PutSuite(Output + Position, CipherBipCmac128));
+    Inc(Position, PutSuite(Output + Position, GroupManagementCipher));
   end;
   Output[1] := Position - 2;
   Result := Position;

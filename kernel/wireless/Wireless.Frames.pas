@@ -92,6 +92,10 @@ function BuildLeaveFrame(Frame: PByte; Subtype: Byte; const Bssid, Source: TWire
 function BuildSaQueryResponse(Frame: PByte; const Bssid, Source: TWirelessAddress; Transaction: Word;
   Sequence: Word): Integer;
 
+{ An access point's data frame (from the DS) for an Ethernet frame. }
+function EthernetToApData(Ethernet: PByte; EthernetLength: Integer; const Bssid: TWirelessAddress; Frame: PByte;
+  Sequence: Word): Integer;
+
 { An Ethernet frame (destination, source, type, payload) as a QoS data
   frame to the access point (to DS) with an LLC/SNAP header: returns the
   frame's length, 0 if it does not fit. Tid: the traffic identifier. }
@@ -343,6 +347,34 @@ begin
   CopyMemory(Frame + 16, Ethernet, 6);
   PutWord(Frame + 22, (Sequence and $0FFF) shl 4);
   PutWord(Frame + 24, Tid and $0F);
+  CopyMemory(Frame + 26, @RfcSnapHeader[0], 6);
+  Frame[32] := Ethernet[12];
+  Frame[33] := Ethernet[13];
+  if PayloadLength > 0 then
+    CopyMemory(Frame + 34, Ethernet + 14, PayloadLength);
+  Result := 34 + PayloadLength;
+end;
+
+function EthernetToApData(Ethernet: PByte; EthernetLength: Integer; const Bssid: TWirelessAddress; Frame: PByte;
+  Sequence: Word): Integer;
+var
+  PayloadLength: Integer;
+begin
+  Result := 0;
+  if EthernetLength < 14 then
+    Exit;
+  PayloadLength := EthernetLength - 14;
+  if 26 + LlcSnapBytes + PayloadLength > MaximumWirelessFrameBytes then
+    Exit;
+  Frame[0] := FrameQosData;
+  Frame[1] := FrameFlagFromDs;
+  PutWord(Frame + 2, 0);
+  { Address 1: the destination; 2: the access point; 3: the source. }
+  CopyMemory(Frame + 4, Ethernet, 6);
+  CopyMemory(Frame + 10, @Bssid[0], 6);
+  CopyMemory(Frame + 16, Ethernet + 6, 6);
+  PutWord(Frame + 22, (Sequence and $0FFF) shl 4);
+  PutWord(Frame + 24, 0);
   CopyMemory(Frame + 26, @RfcSnapHeader[0], 6);
   Frame[32] := Ethernet[12];
   Frame[33] := Ethernet[13];

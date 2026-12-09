@@ -80,6 +80,12 @@ function TlsErrorDescription(Connection: PTlsConnection; Error: LongInt): string
 { With VerifyCertificates off: what the check would have refused. }
 function TlsIgnoredCertificateError(Connection: PTlsConnection): LongInt;
 function TlsCipherSuiteName(Connection: PTlsConnection): string;
+{ Keying material from a TLS 1.2 connection (RFC 5705): PRF(master
+  secret, Label, client random || server random [|| length || Context]);
+  UseContext False leaves the context out (EAP-TLS, PEAP, TTLS). False
+  before the handshake or on TLS 1.3. }
+function TlsExportKeyingMaterial(Connection: PTlsConnection; const Label_: string; Context: PByte;
+  ContextLength: Integer; UseContext: Boolean; Output: PByte; OutputLength: Integer): Boolean;
 { The ALPN protocol the server chose, or ''. }
 function TlsSelectedProtocol(Connection: PTlsConnection): string;
 { True when the stream ended with the server's close_notify. }
@@ -111,7 +117,8 @@ uses
   Tls.SessionCache,
   Tls.RecordLayer,
   Tls.RecordProtection,
-  Tls.ServerMessages;
+  Tls.ServerMessages,
+  Tls.KeySchedule12;
 
 function CreateTlsClient(constref Transport: TTlsTransport; constref Options: TTlsClientOptions;
   out Connection: PTlsConnection): LongInt;
@@ -366,6 +373,32 @@ begin
   if Connection = nil then
     Exit(TlsErrorNone);
   Result := Connection^.IgnoredCertificateError;
+end;
+
+function TlsExportKeyingMaterial(Connection: PTlsConnection; const Label_: string; Context: PByte;
+  ContextLength: Integer; UseContext: Boolean; Output: PByte; OutputLength: Integer): Boolean;
+var
+  Seed: array of Byte;
+  SeedLength: Integer;
+begin
+  Result := (Connection <> nil) and Connection^.HasMasterSecret and (Connection^.Version = VersionTls12);
+  if not Result then
+    Exit;
+  SeedLength := 64;
+  if UseContext then
+    Inc(SeedLength, 2 + ContextLength);
+  SetLength(Seed, SeedLength);
+  Move(Connection^.ClientRandom[0], Seed[0], 32);
+  Move(Connection^.ServerRandom[0], Seed[32], 32);
+  if UseContext then
+  begin
+    Seed[64] := ContextLength shr 8;
+    Seed[65] := ContextLength and $FF;
+    if ContextLength > 0 then
+      Move(Context^, Seed[66], ContextLength);
+  end;
+  Tls12Prf(Connection^.Suite.Hash, @Connection^.MasterSecret[0], 48, Label_, @Seed[0], SeedLength, Output,
+    OutputLength);
 end;
 
 function TlsCipherSuiteName(Connection: PTlsConnection): string;

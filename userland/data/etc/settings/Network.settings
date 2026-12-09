@@ -25,8 +25,21 @@ DhcpStartWait = false
 Method = "dhcp"
 Up = true
 
-# The first Wi-Fi adapter: an address by DHCP once the wireless service
-# has joined a network (the link comes up when the port is authorized).
+# The Wi-Fi adapters: an address by DHCP once the wireless service has
+# joined a network (the link comes up when the port is authorized); a
+# hotspot sets its adapter static while it runs.
 [Interfaces/wlan0]
+Method = "dhcp"
+Up = true
+
+[Interfaces/wlan1]
+Method = "dhcp"
+Up = true
+
+[Interfaces/wlan2]
+Method = "dhcp"
+Up = true
+
+[Interfaces/wlan3]
 Method = "dhcp"
 Up = true

@@ -37,6 +37,8 @@ function PerformReadWirelessEvent(AdapterIndex, BufferAddress, Capacity, Timeout
 implementation
 
 uses
+  Wireless.AccessPoint,
+  Wireless.Frames,
   Abi.SystemCalls,
   Runtime.Memory,
   Runtime.Text,
@@ -131,6 +133,20 @@ begin
   AcquireMutex(WirelessLock);
   Status.State := StateOf(Device);
   Status.Flags := WirelessAdapterFlags(Device);
+  if Device^.ApActive then
+  begin
+    Status.State := WirelessStateAccessPoint;
+    if (Device^.ApSettings.Flags and WirelessAccessPointMesh) <> 0 then
+      Status.State := WirelessStateMesh;
+    Status.SsidLength := Device^.ApSettings.SsidLength;
+    CopyMemory(@Status.Ssid[0], @Device^.ApSettings.Ssid[0], Status.SsidLength);
+    CopyMemory(@Status.Bssid[0], @Device^.Address[0], 6);
+    Status.Frequency := Device^.ApSettings.Frequency;
+    Status.Channel := FrequencyToChannel(Status.Frequency);
+    Status.Band := FrequencyBand(Status.Frequency);
+    Status.ChannelWidth := 20;
+    Status.KeyManagement := Device^.ApSettings.KeyManagement;
+  end;
   Status.Options := Device^.Options;
   Country := RegulatoryCountryAt(CurrentCountryIndex);
   Status.Country[0] := Country.Code[0];
@@ -171,6 +187,11 @@ begin
   Status.FramesReceived := Device^.FramesReceived;
   Status.FramesSent := Device^.FramesSent;
   Status.DecryptFailures := Device^.DecryptFailures;
+  Status.ReplaysDropped := Device^.ReplaysDropped;
+  Status.ManagementMicFailures := Device^.ManagementMicFailures;
+  Status.BeaconMicFailures := Device^.BeaconMicFailures;
+  if Device^.Phase in [PhaseAssociated, PhaseConnected] then
+    Status.Protection := DeviceProtectionFlags(Device);
   ReleaseMutex(WirelessLock);
   Result := Failure(CopyToUser(Address, @Status, SizeOf(Status)));
 end;
@@ -282,6 +303,50 @@ begin
     Result := Failure(ErrorTooManyHandles);
 end;
 
+{ An SAE frame of our access point's (the service's) to a station. }
+function SendApAuthentication(Device: PWirelessDevice; const Frame: TAbiWirelessAuthentication): LongInt;
+var
+  Bytes: array[0..MaximumWirelessFrameBytes - 1] of Byte;
+  Length: Integer;
+begin
+  if Frame.BodyLength > WirelessAuthenticationBodyCapacity then
+    Exit(ErrorInvalidArgument);
+  Length := BuildAuthentication(@Bytes[0], Device^.Address, Device^.Address, Frame.Algorithm, Frame.Sequence,
+    Frame.Status, @Frame.Body[0], Frame.BodyLength, 0);
+  CopyMemory(@Bytes[4], @Frame.Bssid[0], 6);
+  if not Device^.Routines.TransmitManagement(Device^.Context, @Bytes[0], Length) then
+    Exit(ErrorIo);
+  Result := ErrorNone;
+end;
+
+function ListStations(Device: PWirelessDevice; Address, Capacity: QWord): Int64;
+var
+  Records: array[0..MaximumApStations - 1] of TAbiWirelessStation;
+  Count, Index: Integer;
+begin
+  FillMemory(@Records[0], SizeOf(Records), 0);
+  Count := 0;
+  AcquireMutex(WirelessLock);
+  if Device^.ApActive then
+    for Index := 0 to MaximumApStations - 1 do
+      if Device^.ApStations[Index].InUse and Device^.ApStations[Index].Associated then
+      begin
+        CopyMemory(@Records[Count].Address[0], @Device^.ApStations[Index].Address[0], 6);
+        Records[Count].AssociationId := Device^.ApStations[Index].AssociationId;
+        if Device^.ApStations[Index].Authorized then
+          Records[Count].Flags := WirelessStationAuthorized;
+        Records[Count].SignalDbm := Device^.ApStations[Index].SignalDbm;
+        Records[Count].ConnectedMilliseconds := UptimeMilliseconds - Device^.ApStations[Index].Since;
+        Inc(Count);
+      end;
+  ReleaseMutex(WirelessLock);
+  if Capacity > QWord(Count) then
+    Capacity := Count;
+  if (Capacity > 0) and (CopyToUser(Address, @Records[0], Capacity * SizeOf(TAbiWirelessStation)) <> ErrorNone) then
+    Exit(Failure(ErrorBadAddress));
+  Result := Count;
+end;
+
 function RootRequest(Device: PWirelessDevice; Operation, Address, Length, Argument: QWord): Int64;
 var
   Connect: TAbiWirelessConnect;
@@ -292,6 +357,8 @@ var
   Elements: array[0..WirelessConnectElementsCapacity - 1] of Byte;
   Eapol: array[0..1499] of Byte;
   Country: array[0..1] of Char;
+  AccessPoint: TAbiWirelessAccessPoint;
+  Station: TWirelessAddress;
   Error: LongInt;
 begin
   Error := ErrorNone;
@@ -325,8 +392,52 @@ begin
         if CopyFromUser(@Authentication, Address, SizeOf(Authentication)) <> ErrorNone then
           Exit(Failure(ErrorBadAddress));
         AcquireMutex(WirelessLock);
-        Error := SendExternalAuthentication(Device, Authentication);
+        if Device^.ApActive then
+          Error := SendApAuthentication(Device, Authentication)
+        else
+          Error := SendExternalAuthentication(Device, Authentication);
         ReleaseMutex(WirelessLock);
+      end;
+    WirelessStartAccessPoint:
+      begin
+        if CopyFromUser(@AccessPoint, Address, SizeOf(AccessPoint)) <> ErrorNone then
+          Exit(Failure(ErrorBadAddress));
+        AcquireMutex(WirelessLock);
+        DisconnectDevice(Device, ReasonLeaving);
+        if Device^.ScanRunning then
+        begin
+          Device^.Routines.StopScan(Device^.Context);
+          Device^.ScanRunning := False;
+          Device^.Phase := PhaseIdle;
+        end;
+        Error := StartDeviceAccessPoint(Device, AccessPoint);
+        ReleaseMutex(WirelessLock);
+      end;
+    WirelessStopAccessPoint:
+      begin
+        AcquireMutex(WirelessLock);
+        StopDeviceAccessPoint(Device);
+        ReleaseMutex(WirelessLock);
+      end;
+    WirelessAuthorizeStation, WirelessDisconnectStation:
+      begin
+        if CopyFromUser(@Station[0], Address, 6) <> ErrorNone then
+          Exit(Failure(ErrorBadAddress));
+        AcquireMutex(WirelessLock);
+        if Operation = WirelessAuthorizeStation then
+          Error := AuthorizeApStation(Device, Station, Argument <> 0)
+        else
+          Error := DisconnectApStation(Device, Station, Word(Argument));
+        ReleaseMutex(WirelessLock);
+      end;
+    WirelessSendStationEapol:
+      begin
+        if (Length <= 6) or (Length > SizeOf(Eapol)) then
+          Exit(Failure(ErrorInvalidArgument));
+        if CopyFromUser(@Eapol[0], Address, Length) <> ErrorNone then
+          Exit(Failure(ErrorBadAddress));
+        if not TransmitStationEapol(Device, PWirelessAddress(@Eapol[0])^, @Eapol[6], Length - 6) then
+          Error := ErrorIo;
       end;
     WirelessFinishAuthentication:
       begin
@@ -366,9 +477,9 @@ begin
         CopyMemory(@DriverKey.ReceiveSequence[0], @Key.ReceiveSequence[0], 6);
         CopyMemory(@DriverKey.Key[0], @Key.Key[0], Key.KeyLength);
         AcquireMutex(WirelessLock);
-        if not (Device^.Phase in [PhaseAssociated, PhaseConnected]) then
+        if not (Device^.Phase in [PhaseAssociated, PhaseConnected]) and not Device^.ApActive then
           Error := ErrorInvalidArgument
-        else if not Device^.Routines.SetKey(Device^.Context, DriverKey) then
+        else if not InstallDeviceKey(Device, DriverKey) then
           Error := ErrorIo;
         ReleaseMutex(WirelessLock);
         FillMemory(@DriverKey, SizeOf(DriverKey), 0);
@@ -447,8 +558,15 @@ var
 begin
   case Operation of
     WirelessListAdapters: Exit(ListAdapters(Address, Length));
+    WirelessListStations:
+      begin
+        Device := FindWirelessDevice(AdapterIndex);
+        if Device = nil then
+          Exit(Failure(ErrorNoDevice));
+        Exit(ListStations(Device, Address, Length));
+      end;
     WirelessGetRegulatory: Exit(GetRegulatory(Address));
-    WirelessSimulatorAddAccessPoint .. WirelessSimulatorSetSignal:
+    WirelessSimulatorAddAccessPoint .. WirelessSimulatorSetSignal, WirelessSimulatorRegulatoryHint:
       begin
         if not CallerIsRoot then
           Exit(Failure(ErrorNotPermitted));

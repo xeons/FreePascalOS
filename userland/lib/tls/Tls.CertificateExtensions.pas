@@ -152,6 +152,8 @@ begin
       Exit;
     if OidIs(Purpose, OidServerAuthentication) or OidIs(Purpose, OidAnyExtendedKeyUsage) then
       Certificate.AllowsServerAuthentication := True;
+    if OidIs(Purpose, OidClientAuthentication) or OidIs(Purpose, OidAnyExtendedKeyUsage) then
+      Certificate.AllowsClientAuthentication := True;
     if OidIs(Purpose, OidOcspSigning) then
       Certificate.AllowsOcspSigning := True;
   end;

@@ -66,9 +66,12 @@ uses
   Crypto.MlKem,
   Crypto.MlKemRandom,
   Crypto.P256,
+  Crypto.SecretCurves,
   Crypto.Pbkdf2,
   Crypto.AesKeyWrap,
-  Crypto.AesCmac;
+  Crypto.AesCmac,
+  Crypto.Md4,
+  Crypto.Des;
 
 implementation
 

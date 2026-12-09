@@ -77,6 +77,7 @@ const
   OidAnyExtendedKeyUsage: array[0..3] of Byte = ($55, $1D, $25, $00);
   { id-kp-serverAuth: 1.3.6.1.5.5.7.3.1 }
   OidServerAuthentication: array[0..7] of Byte = ($2B, $06, $01, $05, $05, $07, $03, $01);
+  OidClientAuthentication: array[0..7] of Byte = ($2B, $06, $01, $05, $05, $07, $03, $02);
   { id-kp-OCSPSigning: 1.3.6.1.5.5.7.3.9 }
   OidOcspSigning: array[0..7] of Byte = ($2B, $06, $01, $05, $05, $07, $03, $09);
   { id-pe-tlsfeature (RFC 7633): 1.3.6.1.5.5.7.1.24 }

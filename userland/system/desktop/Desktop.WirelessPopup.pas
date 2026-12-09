@@ -74,11 +74,23 @@ type
     FConnectedSsid: string;
     FRadio: TCheckBox;
     FPassword: TEditBox;
+    { An enterprise network: the identity beside the password (EAP-PEAP
+      with MS-CHAPv2; certificates are set in the Control Panel). }
+    FIdentity: TEditBox;
+    FEnterprise: Boolean;
+    FActionTop: LongInt;
+    { Several adapters: a button for each in the heading's row; choosing
+      one opens the popup again on it. }
+    FAdapterButtons: array of TButton;
+    FAdapterIndexes: array of LongInt;
+    FOwnerWindow: TControlWindow;
+    FLeft, FBottom: LongInt;
     FAutomatic: TCheckBox;
     FConnect: TButton;
     FSettings: TButton;
     FMessage: TLabel;
     procedure Choose(Index: Integer);
+    procedure AdapterClicked(Sender: TControl);
     procedure ConnectClicked(Sender: TControl);
     procedure RadioClicked(Sender: TControl);
     procedure SettingsClicked(Sender: TControl);
@@ -106,6 +118,10 @@ uses
   Desktop.Programs,
   Desktop.TaskbarPlace,
   Desktop.Report;
+
+var
+  { The adapter last chosen in the popup (-1: the active one). }
+  ChosenWirelessAdapter: LongInt = -1;
 
 const
   PopupWidth = 300;
@@ -179,7 +195,8 @@ var
   Reply: TWirelessServiceReply;
   Index: Integer;
 begin
-  Result := NetworkSecurity(Network) in [SecurityWpa2Personal, SecurityWpa2Wpa3Personal, SecurityWpa3Personal];
+  Result := NetworkSecurity(Network) in [SecurityWpa2Personal, SecurityWpa2Wpa3Personal, SecurityWpa3Personal,
+    SecurityWpa2Enterprise, SecurityWpa3Enterprise];
   if not Result then
     Exit;
   Request := NewWirelessRequest(WirelessRequestListProfiles);
@@ -206,6 +223,7 @@ begin
     FConnect.Enabled := False;
     FPassword.Enabled := False;
     FPassword.Visible := False;
+    FIdentity.Visible := False;
     Exit;
   end;
   Connected := FRows[Index].FConnected;
@@ -217,7 +235,15 @@ begin
   FPassword.Enabled := not Connected and NeedsPassword(FRows[Index].FNetwork);
   FPassword.Visible := FPassword.Enabled;
   FPassword.Placeholder := 'Password';
+  FEnterprise := NetworkSecurity(FRows[Index].FNetwork) in [SecurityWpa2Enterprise, SecurityWpa3Enterprise];
+  FIdentity.Visible := FPassword.Enabled and FEnterprise;
+  if FIdentity.Visible then
+    FPassword.SetBounds(Margin + (PopupWidth - 2 * Margin) div 2 + 3, FActionTop, (PopupWidth - 2 * Margin) div 2 - 3, 22)
+  else
+    FPassword.SetBounds(Margin, FActionTop, PopupWidth - 2 * Margin, 22);
   FMessage.Text := '';
+  if FIdentity.Visible then
+    FMessage.Text := 'PEAP; certificates: Network settings';
   Say('wireless-chosen ' + NetworkSsid(FRows[Index].FNetwork));
 end;
 
@@ -240,7 +266,12 @@ begin
     Dismiss;
     Exit;
   end;
-  if FPassword.Enabled and ((Length(FPassword.Text) < 8) or (Length(FPassword.Text) > 63)) then
+  if FPassword.Enabled and FEnterprise and (FIdentity.Text = '') then
+  begin
+    FMessage.Text := 'An enterprise network needs your identity.';
+    Exit;
+  end;
+  if FPassword.Enabled and not FEnterprise and ((Length(FPassword.Text) < 8) or (Length(FPassword.Text) > 63)) then
   begin
     FMessage.Text := 'The password has 8 to 63 characters.';
     Exit;
@@ -250,6 +281,11 @@ begin
   SetWirelessRequestSsid(Request, NetworkSsid(Network));
   if FPassword.Enabled then
     SetWirelessRequestText(Request.Password, FPassword.Text);
+  if FPassword.Enabled and FEnterprise then
+  begin
+    Request.Eap.Method := WirelessEapPeap;
+    SetWirelessRequestText(Request.Eap.Identity, FIdentity.Text);
+  end;
   if FAutomatic.Checked then
     Request.Flags := WirelessServiceAutoConnect;
   Error := AskWirelessService(Request, Reply);
@@ -334,15 +370,24 @@ var
   Frame: TPanel;
   Empty: TLabel;
   RadioOn: Boolean;
+  Chosen: Integer;
+  ButtonLeft: LongInt;
 begin
   Adapters := ListWirelessAdapters;
   FAdapter := 0;
   RadioOn := False;
   FConnectedSsid := '';
+  FOwnerWindow := AOwner;
+  FLeft := Left;
+  FBottom := Bottom;
+  Chosen := ActiveWirelessAdapter(Adapters);
+  for Index := 0 to High(Adapters) do
+    if LongInt(Adapters[Index].Index) = ChosenWirelessAdapter then
+      Chosen := Index;
   if Length(Adapters) > 0 then
   begin
-    FAdapter := Adapters[0].Index;
-    RadioOn := (Adapters[0].Flags and WirelessAdapterRadioOn) <> 0;
+    FAdapter := Adapters[Chosen].Index;
+    RadioOn := (Adapters[Chosen].Flags and WirelessAdapterRadioOn) <> 0;
     GetWirelessStatus(FAdapter, Status);
     if Status.State = WirelessStateConnected then
       FConnectedSsid := StatusSsid(Status);
@@ -361,6 +406,21 @@ begin
   Frame.Edge := PanelRaised;
   Frame.Align := AlignClient;
   CreatePopupHeading(Root, 'Wi-Fi', PopupWidth, Margin, 18);
+  if Length(Adapters) > 1 then
+  begin
+    ButtonLeft := PopupWidth - Margin - Length(Adapters) * 56;
+    SetLength(FAdapterButtons, Length(Adapters));
+    SetLength(FAdapterIndexes, Length(Adapters));
+    for Index := 0 to High(Adapters) do
+    begin
+      FAdapterButtons[Index] := TButton.Create(Root);
+      FAdapterButtons[Index].Text := StrPas(@Adapters[Index].InterfaceName[0]);
+      FAdapterButtons[Index].SetBounds(ButtonLeft + Index * 56, Margin - 2, 54, 20);
+      FAdapterButtons[Index].Enabled := Index <> Chosen;
+      FAdapterButtons[Index].OnClick := @AdapterClicked;
+      FAdapterIndexes[Index] := Adapters[Index].Index;
+    end;
+  end;
   FRadio := TCheckBox.Create(Root);
   FRadio.Text := '&Wi-Fi on';
   FRadio.Checked := RadioOn;
@@ -395,6 +455,12 @@ begin
   FPassword.HidesText := True;
   FPassword.MaximumLength := 63;
   FPassword.SetBounds(Margin, ActionTop, PopupWidth - 2 * Margin, 22);
+  FActionTop := ActionTop;
+  FIdentity := TEditBox.Create(Root);
+  FIdentity.MaximumLength := 120;
+  FIdentity.Placeholder := 'Identity';
+  FIdentity.SetBounds(Margin, ActionTop, (PopupWidth - 2 * Margin) div 2 - 3, 22);
+  FIdentity.Visible := False;
   FAutomatic := TCheckBox.Create(Root);
   FAutomatic.Text := 'Connect &automatically';
   FAutomatic.Checked := True;
@@ -416,6 +482,26 @@ begin
     Choose(0)
   else
     Choose(-1);
+end;
+
+procedure TWirelessPopup.AdapterClicked(Sender: TControl);
+var
+  Index: Integer;
+  ReopenOwner: TControlWindow;
+  AtLeft, AtBottom: LongInt;
+begin
+  for Index := 0 to High(FAdapterButtons) do
+    if Sender = FAdapterButtons[Index] then
+    begin
+      ChosenWirelessAdapter := FAdapterIndexes[Index];
+      Say('wireless-adapter-chosen ' + FAdapterButtons[Index].Text);
+      ReopenOwner := FOwnerWindow;
+      AtLeft := FLeft;
+      AtBottom := FBottom;
+      Dismiss;
+      TWirelessPopup.CreateWirelessPopup(ReopenOwner, AtLeft, AtBottom).Open;
+      Exit;
+    end;
 end;
 
 procedure TWirelessPopup.Open;

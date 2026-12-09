@@ -26,7 +26,8 @@
   The contents of libwireless.so: Wi-Fi security as both a station and
   an access point play it - RSN keys and EAPOL-Key frames, the 4-way and
   group handshakes, SAE (WPA3-Personal) and OWE (Enhanced Open), RSN
-  elements. The wireless service and the simulated access points use
+  elements, BIP, and EAP (PEAP, TTLS, TLS) for WPA2/WPA3-Enterprise,
+  both the peer and an integrated server. The wireless service and the simulated access points use
   it. Compiling this unit compiles all of them.
 }
 unit Wpa.Contents;
@@ -42,7 +43,14 @@ uses
   Wpa.Curve,
   Wpa.Sae,
   Wpa.Owe,
-  Wpa.Handshake;
+  Wpa.Handshake,
+  Wpa.Bip,
+  Wpa.MsChapV2,
+  Wpa.Eap,
+  Wpa.TlsTunnel,
+  Wpa.EapPeer,
+  Wpa.EapServer,
+  Wpa.FastTransition;
 
 implementation
 

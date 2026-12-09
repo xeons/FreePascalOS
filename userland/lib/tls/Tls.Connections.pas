@@ -52,13 +52,17 @@ uses
   Tls.RecordProtection,
   Tls.Transcript,
   Tls.Transport,
-  Tls.TrustStore;
+  Tls.TrustStore,
+  Tls.PrivateKeys;
 
 const
   { A whole protected record, and room to spare. }
   InputBufferSize = RecordHeaderLength + MaximumCiphertextLength + 64;
 
 type
+  { Certificates as DER, the holder's own first. }
+  TTlsCertificateChain = array of TBytes;
+
   TTlsClientOptions = record
     { The host: sent as server_name (unless it is an IP address) and
       checked against the certificate. }
@@ -85,6 +89,27 @@ type
     { Set: the handshake of a QUIC connection, without records (Tls.Quic);
       Transport is not used. nil: TLS over Transport. }
     Quic: PTlsQuicCallbacks;
+    { A certificate for the server to ask for (TLS 1.2; EAP-TLS): the
+      chain as DER, ours first, and its private key. Empty: an empty
+      Certificate answers a CertificateRequest. }
+    CertificateChain: TTlsCertificateChain;
+    PrivateKey: TTlsPrivateKey;
+    { The chain is checked but not the name (EAP without a server name
+      configured; ServerName then only fills the field). }
+    SkipHostNameCheck: Boolean;
+  end;
+
+  { The server's side (Tls.Server12): TLS 1.2 with ECDHE and an ECDSA
+    certificate. }
+  TTlsServerOptions = record
+    CertificateChain: TTlsCertificateChain;
+    PrivateKey: TTlsPrivateKey;
+    { Ask the client for a certificate, checked against ClientTrustStore;
+      with RequireClientCertificate one must come. }
+    RequestClientCertificate: Boolean;
+    RequireClientCertificate: Boolean;
+    ClientTrustStore: PTlsTrustStore;
+    VerificationTime: Int64;
   end;
 
   { What the server's stapled OCSP response said. }
@@ -160,6 +185,19 @@ type
     QuicWriteLevel: TTlsQuicLevel;
     QuicPeerParameters: TBytes;
     QuicAlert: LongInt;
+
+    { The server's side of a connection (CreateTlsServer). }
+    IsServer: Boolean;
+    ServerOptions: TTlsServerOptions;
+    { The client's certificates (on the server's side), its own first;
+      empty when it sent none. }
+    ClientCertificates: array of PTlsCertificate;
+
+    { TLS 1.2 keying material for exporters (RFC 5705; EAP's keys). }
+    HasMasterSecret: Boolean;
+    MasterSecret: array[0..47] of Byte;
+    ClientRandom: array[0..31] of Byte;
+    ServerRandom: array[0..31] of Byte;
   end;
   PTlsConnection = ^TTlsConnection;
 
@@ -222,6 +260,11 @@ begin
     Exit;
   for Index := 0 to High(Connection^.ServerCertificates) do
     FreeCertificate(Connection^.ServerCertificates[Index]);
+  for Index := 0 to High(Connection^.ClientCertificates) do
+    FreeCertificate(Connection^.ClientCertificates[Index]);
+  WipeMemory(@Connection^.MasterSecret[0], SizeOf(Connection^.MasterSecret));
+  WipePrivateKey(Connection^.Options.PrivateKey);
+  WipePrivateKey(Connection^.ServerOptions.PrivateKey);
   FreeBuilder(Connection^.HandshakeBuffer);
   FreeTranscript(Connection^.Transcript);
   WipeKeySchedule(Connection^.Schedule);

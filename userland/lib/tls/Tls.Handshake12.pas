@@ -288,6 +288,19 @@ begin
   TranscriptHash(Connection^.Transcript, SessionHash);
   DeriveExtendedMasterSecret(Connection^.Suite.Hash, @PreMaster[0], PreMasterLength, @SessionHash[0],
     @State.MasterSecret[0]);
+  Move(State.MasterSecret[0], Connection^.MasterSecret[0], Tls12MasterSecretLength);
+  Move(State.ClientRandom[0], Connection^.ClientRandom[0], 32);
+  Move(State.ServerRandom[0], Connection^.ServerRandom[0], 32);
+  Connection^.HasMasterSecret := True;
+  { Our certificate's proof, over everything through ClientKeyExchange
+    (after the session hash, which stops there). }
+  if State.CertificateRequested and (Length(Connection^.Options.CertificateChain) > 0) and
+    Connection^.Options.PrivateKey.Present then
+  begin
+    Result := SendTls12CertificateVerify(Connection, Connection^.Options.PrivateKey);
+    if Result <> TlsErrorNone then
+      Exit;
+  end;
   WipeMemory(@PreMaster[0], SizeOf(PreMaster));
   DeriveTls12Keys(Connection^.Suite, @State.MasterSecret[0], @State.ClientRandom[0], @State.ServerRandom[0], Keys);
   SetTls12RecordProtection(Connection^.PendingReadProtection, Connection^.Suite, @Keys.ServerKey[0],
@@ -354,7 +367,10 @@ begin
       Exit;
     if State.CertificateRequested then
     begin
-      Result := SendEmptyCertificate(Connection, nil, 0, False);
+      if (Length(Connection^.Options.CertificateChain) > 0) and Connection^.Options.PrivateKey.Present then
+        Result := SendTls12Certificates(Connection, Connection^.Options.CertificateChain)
+      else
+        Result := SendEmptyCertificate(Connection, nil, 0, False);
       if Result <> TlsErrorNone then
         Exit;
     end;

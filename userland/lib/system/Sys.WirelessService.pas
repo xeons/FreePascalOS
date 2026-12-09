@@ -63,6 +63,17 @@ const
   WirelessRequestStatus = 8;
   { SSID, Priority, Flags (autoconnect): change a stored network. }
   WirelessRequestSetProfile = 9;
+  { A hotspot on the adapter: Flags WirelessServiceHotspotOn to start
+    one (SSID, Password, Security ProfileSecurityWpa3 for SAE, Priority:
+    the frequency in MHz or 0), without it to stop. Reply: State
+    ServiceStateHotspot while one runs. }
+  WirelessRequestHotspot = 10;
+  { A mesh point (802.11s) on the adapter: Flags WirelessServiceMeshOn to
+    join (SSID: the Mesh ID, Priority: the frequency in MHz or 0,
+    Password: the interface's address as "10.42.0.1/24" or empty for
+    10.42.0.N/24), without it to leave. Reply: State ServiceStateMesh
+    while it runs. }
+  WirelessRequestMesh = 11;
 
   { Flags. }
   WirelessServiceAutoConnect = $0001;
@@ -72,6 +83,8 @@ const
   WirelessServiceRadioOn = $0008;
   { Do not remember the password (connect this once). }
   WirelessServiceDoNotStore = $0010;
+  WirelessServiceHotspotOn = $0020;
+  WirelessServiceMeshOn = $0040;
 
   { TWirelessProfileSummary.Security / the security asked for. }
   ProfileSecurityAutomatic = 0;
@@ -80,6 +93,17 @@ const
   ProfileSecurityWpa2 = 3;
   ProfileSecurityWpa3 = 4;
   ProfileSecurityWpa2Wpa3 = 5;
+  { WPA2/WPA3-Enterprise (802.1X with EAP). }
+  ProfileSecurityEnterprise = 6;
+
+  { TWirelessServiceRequest.Eap.Method. }
+  WirelessEapNone = 0;
+  WirelessEapPeap = 1;
+  WirelessEapTtls = 2;
+  WirelessEapTls = 3;
+  { TWirelessServiceRequest.Eap.Phase2 (PEAP, TTLS). }
+  WirelessPhase2MsChapV2 = 0;
+  WirelessPhase2Pap = 1;
 
   { TWirelessServiceReply.State. }
   ServiceStateIdle = 0;
@@ -89,6 +113,7 @@ const
   ServiceStateFailed = 4;
   ServiceStateRadioOff = 5;
   ServiceStateNoAdapter = 6;
+  ServiceStateHotspot = 7;
 
   WirelessServiceMaximumProfiles = 32;
 
@@ -99,6 +124,23 @@ type
     Security: LongWord;
     Priority: LongInt;
     Flags: LongWord;
+  end;
+
+  { WPA2/WPA3-Enterprise: the EAP method and credentials. The
+    certificate and key files are read by the service when the network
+    is joined or stored, and kept with the network (root only). }
+  TWirelessEapSettings = record
+    Method: LongWord;
+    Phase2: LongWord;
+    Identity: array[0..127] of Char;
+    AnonymousIdentity: array[0..127] of Char;
+    { The authentication server's name its certificate must carry. }
+    ServerName: array[0..127] of Char;
+    { Files (PEM): the CA that issued the server's certificate, and for
+      EAP-TLS our certificate and its private key. }
+    CaCertificate: array[0..255] of Char;
+    ClientCertificate: array[0..255] of Char;
+    PrivateKey: array[0..255] of Char;
   end;
 
   TWirelessServiceRequest = record
@@ -113,6 +155,7 @@ type
     Authorization: array[0..127] of Char;
     Country: array[0..1] of Char;
     Reserved: array[0..5] of Byte;
+    Eap: TWirelessEapSettings;
   end;
 
   TWirelessServiceReply = record
@@ -222,6 +265,7 @@ begin
     ProfileSecurityWpa2: Result := 'WPA2-Personal';
     ProfileSecurityWpa3: Result := 'WPA3-Personal';
     ProfileSecurityWpa2Wpa3: Result := 'WPA2/WPA3-Personal';
+    ProfileSecurityEnterprise: Result := 'Enterprise (802.1X)';
   else
     Result := 'Automatic';
   end;

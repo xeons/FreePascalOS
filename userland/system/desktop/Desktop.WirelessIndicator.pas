@@ -87,6 +87,7 @@ var
   Joining: Boolean;
   Request: TWirelessServiceRequest;
   Reply: TWirelessServiceReply;
+  Active: Integer;
 begin
   Adapters := ListWirelessAdapters;
   if Length(Adapters) = 0 then
@@ -96,7 +97,8 @@ begin
     FShown := False;
     Exit;
   end;
-  GetWirelessStatus(Adapters[0].Index, Status);
+  Active := ActiveWirelessAdapter(Adapters);
+  GetWirelessStatus(Adapters[Active].Index, Status);
   Picture := WirelessPictureFor(Status.State, Status.SignalDbm);
   case Status.State of
     WirelessStateRadioOff: Tooltip := 'Wi-Fi is off';
@@ -106,6 +108,9 @@ begin
   else
     Tooltip := 'Connecting to ' + StatusSsid(Status) + '...';
   end;
+  { Several adapters: which one this is. }
+  if Length(Adapters) > 1 then
+    Tooltip := Tooltip + ' (' + StrPas(@Adapters[Active].InterfaceName[0]) + ')';
   { A join that ended without connecting: say why, once. }
   Joining := Status.State in [WirelessStateAuthenticating, WirelessStateAssociating, WirelessStateAssociated];
   if Joining then

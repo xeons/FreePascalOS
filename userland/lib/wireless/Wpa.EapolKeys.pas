@@ -64,7 +64,7 @@ const
   OffsetIv = 49;
   OffsetRsc = 65;
   OffsetMic = 81;
-  { With a 16-byte MIC. }
+  { With a 16-byte MIC (MicLength more or less otherwise). }
   OffsetKeyDataLength = 97;
   OffsetKeyData = 99;
   MaximumEapolBytes = 1500;
@@ -77,7 +77,9 @@ type
     ReplayCounter: QWord;
     Nonce: TNonce;
     Rsc: array[0..7] of Byte;
-    Mic: array[0..15] of Byte;
+    { The MIC field's length (0: 16). }
+    MicLength: Integer;
+    Mic: array[0..31] of Byte;
     KeyDataLength: Integer;
     KeyData: array[0..1023] of Byte;
   end;
@@ -93,6 +95,12 @@ type
     Ipn: array[0..5] of Byte;
     IgtkLength: Integer;
     Igtk: array[0..31] of Byte;
+    { Beacon protection's key (key ID 6 or 7) and its BIPN. }
+    HasBigtk: Boolean;
+    BigtkIndex: Integer;
+    Bipn: array[0..5] of Byte;
+    BigtkLength: Integer;
+    Bigtk: array[0..31] of Byte;
     HasPmkid: Boolean;
     Pmkid: TPmkid;
     { The RSN element (whole) and RSN extension the key data holds. }
@@ -102,9 +110,11 @@ type
     RsnExtension: array[0..15] of Byte;
   end;
 
-{ Parses an EAPOL-Key frame; False if it is not one (or is short). }
-function ParseEapolKey(Frame: PByte; Length: Integer; out Key: TEapolKey): Boolean;
-{ Writes Key as a frame (MIC zero) into Frame; returns the length. }
+{ Parses an EAPOL-Key frame whose MIC field has MicLength bytes; False
+  if it is not one (or is short). }
+function ParseEapolKey(Frame: PByte; Length: Integer; out Key: TEapolKey; MicLength: Integer = 16): Boolean;
+{ Writes Key as a frame (MIC zero, Key.MicLength long) into Frame;
+  returns the length. }
 function BuildEapolKey(const Key: TEapolKey; Frame: PByte): Integer;
 { Computes and puts the MIC into a built frame. }
 procedure SignEapolKey(Akm: LongWord; const Ptk: TPtk; Frame: PByte; Length: Integer);
@@ -121,6 +131,7 @@ procedure ParseKeyData(Data: PByte; Length: Integer; out Contents: TKeyDataConte
 { KDEs and elements for key data; each returns the bytes written. }
 function PutGtkKde(Output: PByte; KeyIndex: Integer; Gtk: PByte; GtkLength: Integer): Integer;
 function PutIgtkKde(Output: PByte; KeyIndex: Integer; Ipn: PByte; Igtk: PByte; IgtkLength: Integer): Integer;
+function PutBigtkKde(Output: PByte; KeyIndex: Integer; Bipn: PByte; Bigtk: PByte; BigtkLength: Integer): Integer;
 function PutPmkidKde(Output: PByte; const Pmkid: TPmkid): Integer;
 
 implementation
@@ -133,6 +144,7 @@ const
   KdeGtk = 1;
   KdePmkid = 4;
   KdeIgtk = 9;
+  KdeBigtk = 14;
 
 function ReadBigWord(Bytes: PByte): Word;
 begin
@@ -145,14 +157,18 @@ begin
   Bytes[1] := Value and $FF;
 end;
 
-function ParseEapolKey(Frame: PByte; Length: Integer; out Key: TEapolKey): Boolean;
+function ParseEapolKey(Frame: PByte; Length: Integer; out Key: TEapolKey; MicLength: Integer): Boolean;
 var
-  BodyLength: Integer;
+  BodyLength, Extra: Integer;
   Index: Integer;
 begin
   Result := False;
   FillChar(Key, SizeOf(Key) - SizeOf(Key.KeyData), 0);
-  if (Length < OffsetKeyData) or (Frame[1] <> EapolTypeKey) or (Frame[4] <> DescriptorTypeRsn) then
+  if MicLength = 0 then
+    MicLength := 16;
+  Extra := MicLength - 16;
+  Key.MicLength := MicLength;
+  if (Length < OffsetKeyData + Extra) or (Frame[1] <> EapolTypeKey) or (Frame[4] <> DescriptorTypeRsn) then
     Exit;
   BodyLength := ReadBigWord(Frame + 2);
   if BodyLength + 4 > Length then
@@ -165,20 +181,23 @@ begin
     Key.ReplayCounter := (Key.ReplayCounter shl 8) or Frame[OffsetReplay + Index];
   Move(Frame[OffsetNonce], Key.Nonce[0], NonceBytes);
   Move(Frame[OffsetRsc], Key.Rsc[0], 8);
-  Move(Frame[OffsetMic], Key.Mic[0], 16);
-  Key.KeyDataLength := ReadBigWord(Frame + OffsetKeyDataLength);
-  if (Key.KeyDataLength > SizeOf(Key.KeyData)) or (OffsetKeyData + Key.KeyDataLength > BodyLength + 4) then
+  Move(Frame[OffsetMic], Key.Mic[0], MicLength);
+  Key.KeyDataLength := ReadBigWord(Frame + OffsetKeyDataLength + Extra);
+  if (Key.KeyDataLength > SizeOf(Key.KeyData)) or (OffsetKeyData + Extra + Key.KeyDataLength > BodyLength + 4) then
     Exit;
-  Move(Frame[OffsetKeyData], Key.KeyData[0], Key.KeyDataLength);
+  Move(Frame[OffsetKeyData + Extra], Key.KeyData[0], Key.KeyDataLength);
   Result := True;
 end;
 
 function BuildEapolKey(const Key: TEapolKey; Frame: PByte): Integer;
 var
-  Index: Integer;
+  Index, Extra: Integer;
 begin
-  Result := OffsetKeyData + Key.KeyDataLength;
-  FillChar(Frame^, OffsetKeyData, 0);
+  Extra := 0;
+  if Key.MicLength > 16 then
+    Extra := Key.MicLength - 16;
+  Result := OffsetKeyData + Extra + Key.KeyDataLength;
+  FillChar(Frame^, OffsetKeyData + Extra, 0);
   Frame[0] := Key.Version;
   if Frame[0] = 0 then
     Frame[0] := EapolVersion2004;
@@ -191,35 +210,42 @@ begin
     Frame[OffsetReplay + Index] := (Key.ReplayCounter shr (8 * (7 - Index))) and $FF;
   Move(Key.Nonce[0], Frame[OffsetNonce], NonceBytes);
   Move(Key.Rsc[0], Frame[OffsetRsc], 8);
-  PutBigWord(Frame + OffsetKeyDataLength, Key.KeyDataLength);
+  PutBigWord(Frame + OffsetKeyDataLength + Extra, Key.KeyDataLength);
   if Key.KeyDataLength > 0 then
-    Move(Key.KeyData[0], Frame[OffsetKeyData], Key.KeyDataLength);
+    Move(Key.KeyData[0], Frame[OffsetKeyData + Extra], Key.KeyDataLength);
+end;
+
+function MicLengthOf(const Ptk: TPtk): Integer;
+begin
+  Result := Ptk.MicLength;
+  if Result = 0 then
+    Result := 16;
 end;
 
 procedure SignEapolKey(Akm: LongWord; const Ptk: TPtk; Frame: PByte; Length: Integer);
 var
-  Mic: array[0..15] of Byte;
+  Mic: array[0..31] of Byte;
 begin
-  FillChar(Frame[OffsetMic], 16, 0);
+  FillChar(Frame[OffsetMic], MicLengthOf(Ptk), 0);
   ComputeEapolMic(Akm, @Ptk.Kck[0], Ptk.KckLength, Frame, Length, @Mic[0]);
-  Move(Mic[0], Frame[OffsetMic], 16);
+  Move(Mic[0], Frame[OffsetMic], MicLengthOf(Ptk));
 end;
 
 function EapolMicIsValid(Akm: LongWord; const Ptk: TPtk; Frame: PByte; Length: Integer): Boolean;
 var
   Copy: array[0..MaximumEapolBytes - 1] of Byte;
-  Mic: array[0..15] of Byte;
+  Mic: array[0..31] of Byte;
   Index: Integer;
   Difference: Byte;
 begin
   Result := False;
-  if (Length > MaximumEapolBytes) or (Length < OffsetKeyData) then
+  if (Length > MaximumEapolBytes) or (Length < OffsetKeyData + MicLengthOf(Ptk) - 16) then
     Exit;
   Move(Frame^, Copy[0], Length);
-  FillChar(Copy[OffsetMic], 16, 0);
+  FillChar(Copy[OffsetMic], MicLengthOf(Ptk), 0);
   ComputeEapolMic(Akm, @Ptk.Kck[0], Ptk.KckLength, @Copy[0], Length, @Mic[0]);
   Difference := 0;
-  for Index := 0 to 15 do
+  for Index := 0 to MicLengthOf(Ptk) - 1 do
     Difference := Difference or (Mic[Index] xor Frame[OffsetMic + Index]);
   Result := Difference = 0;
 end;
@@ -322,6 +348,15 @@ begin
             Contents.IgtkLength := ElementLength - 12;
             Move(Body[12], Contents.Igtk[0], Contents.IgtkLength);
           end;
+        KdeBigtk:
+          if (ElementLength >= 12 + 16) and (ElementLength - 12 <= 32) then
+          begin
+            Contents.HasBigtk := True;
+            Contents.BigtkIndex := Body[4] or (Body[5] shl 8);
+            Move(Body[6], Contents.Bipn[0], 6);
+            Contents.BigtkLength := ElementLength - 12;
+            Move(Body[12], Contents.Bigtk[0], Contents.BigtkLength);
+          end;
         KdePmkid:
           if ElementLength >= 20 then
           begin
@@ -359,6 +394,16 @@ begin
   Move(Ipn^, Output[8], 6);
   Move(Igtk^, Output[14], IgtkLength);
   Inc(Result, 8 + IgtkLength);
+end;
+
+function PutBigtkKde(Output: PByte; KeyIndex: Integer; Bipn: PByte; Bigtk: PByte; BigtkLength: Integer): Integer;
+begin
+  Result := PutKdeHeader(Output, KdeBigtk, 8 + BigtkLength);
+  Output[6] := KeyIndex and $FF;
+  Output[7] := KeyIndex shr 8;
+  Move(Bipn^, Output[8], 6);
+  Move(Bigtk^, Output[14], BigtkLength);
+  Inc(Result, 8 + BigtkLength);
 end;
 
 function PutPmkidKde(Output: PByte; const Pmkid: TPmkid): Integer;

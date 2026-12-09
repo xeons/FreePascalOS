@@ -113,6 +113,8 @@ type
     KeyUsage: LongWord;
     HasExtendedKeyUsage: Boolean;
     AllowsServerAuthentication: Boolean;
+    { id-kp-clientAuth (a TLS client's certificate, EAP-TLS). }
+    AllowsClientAuthentication: Boolean;
     { id-kp-OCSPSigning: a delegated OCSP responder. }
     AllowsOcspSigning: Boolean;
     HasSubjectAlternativeNames: Boolean;

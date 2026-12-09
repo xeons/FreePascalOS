@@ -110,6 +110,8 @@ begin
   Check.Anchors := Connection^.Options.TrustStore;
   Check.Time := Connection^.Options.VerificationTime;
   Check.HostName := Connection^.Options.ServerName;
+  if Connection^.Options.SkipHostNameCheck then
+    Check.HostName := '';
   Outcome := VerifyCertificateChain(Check);
   Connection^.ServerIssuer := nil;
   if Outcome.Error = TlsErrorNone then

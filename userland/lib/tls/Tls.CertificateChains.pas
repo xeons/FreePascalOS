@@ -78,6 +78,9 @@ type
     Time: Int64;
     { Empty: the name is not checked. }
     HostName: string;
+    { A client's certificate (a TLS server checks it): extended key
+      usage must allow clientAuth instead of serverAuth. }
+    ForClient: Boolean;
   end;
 
   TChainResult = record
@@ -145,7 +148,15 @@ end;
 
 { What an intermediate must be to issue Below, Depth intermediates
   above the server's certificate. }
-function IssuerError(constref Issuer: TTlsCertificate; Depth: Integer; Time: Int64): LongInt;
+function AllowsPurpose(constref Certificate: TTlsCertificate; ForClient: Boolean): Boolean;
+begin
+  if ForClient then
+    Result := Certificate.AllowsClientAuthentication
+  else
+    Result := Certificate.AllowsServerAuthentication;
+end;
+
+function IssuerError(constref Issuer: TTlsCertificate; Depth: Integer; Time: Int64; ForClient: Boolean): LongInt;
 begin
   if Issuer.HasUnsupportedCriticalExtension then
     Exit(TlsErrorCertificateUnsupported);
@@ -155,7 +166,7 @@ begin
     Exit(TlsErrorCertificateNotAuthority);
   if (Issuer.PathLengthLimit >= 0) and (Depth > Issuer.PathLengthLimit) then
     Exit(TlsErrorCertificateChainTooLong);
-  if Issuer.HasExtendedKeyUsage and not Issuer.AllowsServerAuthentication then
+  if Issuer.HasExtendedKeyUsage and not AllowsPurpose(Issuer, ForClient) then
     Exit(TlsErrorCertificateUsage);
   Result := ValidityError(Issuer, Time);
 end;
@@ -254,7 +265,7 @@ begin
     Candidate := Search.Check.Presented[Index];
     if not ByteRangesEqual(Candidate^.Subject, Current^.Issuer) then
       Continue;
-    Error := IssuerError(Candidate^, Depth, Search.Check.Time);
+    Error := IssuerError(Candidate^, Depth, Search.Check.Time, Search.Check.ForClient);
     if Error = TlsErrorNone then
       Error := SignatureError(CheckCertificateSignature(Candidate^, Current^));
     if Error <> TlsErrorNone then
@@ -273,7 +284,7 @@ begin
   Result := False;
 end;
 
-function LeafError(constref Leaf: TTlsCertificate; Time: Int64): LongInt;
+function LeafError(constref Leaf: TTlsCertificate; Time: Int64; ForClient: Boolean): LongInt;
 begin
   Result := ValidityError(Leaf, Time);
   if Result <> TlsErrorNone then
@@ -282,7 +293,7 @@ begin
     Exit(TlsErrorCertificateUnsupported);
   if Leaf.HasKeyUsage and ((Leaf.KeyUsage and KeyUsageDigitalSignature) = 0) then
     Exit(TlsErrorCertificateUsage);
-  if Leaf.HasExtendedKeyUsage and not Leaf.AllowsServerAuthentication then
+  if Leaf.HasExtendedKeyUsage and not AllowsPurpose(Leaf, ForClient) then
     Exit(TlsErrorCertificateUsage);
 end;
 
@@ -307,7 +318,7 @@ begin
   end;
   Leaf := Check.Presented[0];
   Result.Culprit := Leaf;
-  Result.Error := LeafError(Leaf^, Check.Time);
+  Result.Error := LeafError(Leaf^, Check.Time, Check.ForClient);
   if Result.Error <> TlsErrorNone then
     Exit;
 

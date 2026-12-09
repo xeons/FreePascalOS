@@ -17,33 +17,40 @@
 }
 
 {
-  A simulated 802.11 radio (the "simradio" boot option), for testing the
-  whole wireless stack where there is no Wi-Fi hardware (QEMU). Written
-  for this system; like Linux's mac80211_hwsim in purpose only.
+  Simulated 802.11 radios (the "simradio" boot option; "simradio=N" for
+  N of them, up to four), for testing the whole wireless stack where
+  there is no Wi-Fi hardware (QEMU). Written for this system; like
+  Linux's mac80211_hwsim in purpose only.
 
-  It registers one station adapter (wlanN, "Simulated radio") and a
-  medium shared with up to MaximumAccessPoints simulated access points,
-  which a user-mode program plays (wifisim: it answers probes,
-  authentication and association, runs the access point's side of the
-  4-way handshake and SAE, and serves DHCP). The program adds access
-  points (WirelessSimulatorAddAccessPoint: a BSSID, a frequency and the
-  signal the station hears), sends their frames (WirelessSimulatorTransmit)
-  and reads what they receive from the simulator's event queue.
+  Each radio is an adapter (wlan0, wlan1..., "Simulated radio", address
+  02:00:00:00:0N:00) on one shared medium, with up to
+  MaximumAccessPoints simulated access points that a user-mode program
+  plays (wifisim: probes, authentication, association, the access
+  point's side of the 4-way handshake, SAE, EAP, FT, DHCP). The program
+  adds access points (WirelessSimulatorAddAccessPoint: a BSSID, a
+  frequency and the signal the stations hear), sends their frames
+  (WirelessSimulatorTransmit) and reads what they receive from the
+  simulator's event queue. A radio may also be an access point itself
+  (TWirelessDriverExtensions: access point mode, its beacons sent every
+  beacon interval), which the other radios hear like wifisim's.
 
-  The medium: the station hears an access point's beacons and probe
-  responses while it scans that channel or is joined to it, and its
-  other frames when they are addressed to the station (or are group
-  frames) and it is joined to it. The station's management frames go to
-  the access point they are addressed to (probe requests to every
-  access point on the channels scanned), its data frames to the one it
-  is joined to.
+  The medium: a radio hears what is sent on a channel it scans, is
+  joined to, or runs its access point on, when addressed to it or to a
+  group; beacons and probe responses only while scanning that channel
+  or from the access point it is joined to. A station's frames go to
+  the access point (wifisim's or a radio's) they are addressed to;
+  probe requests to every access point on the channels scanned.
 
-  Protection: the radio stands in for hardware crypto. Once both sides
-  installed keys, a data frame goes "protected" only if the receiver
-  holds the same key (the pairwise key both derived, or the group key
-  the access point sent): otherwise it is dropped and counted, as a
-  frame that does not decrypt. So the keys the 4-way handshake derives
-  on each side are compared on every frame, without ciphering them.
+  Protection: the radio stands in for hardware crypto that decrypts but
+  checks neither packet numbers nor BIP (the 802.11 layer does both):
+  wifisim puts real CCMP headers (packet numbers) and MMEs in what it
+  sends. Once both sides installed keys, a data frame goes "protected"
+  only if the receiver holds the same key for the sender (the pairwise
+  key both derived, or the group key the access point sent): otherwise
+  it is dropped and counted, as a frame that does not decrypt. So the
+  keys each side derived are compared on every frame, without ciphering.
+  WirelessSimulatorRegulatoryHint plays a firmware's location-aware
+  regulatory report.
 }
 unit Drivers.SimulatedRadio;
 
@@ -52,8 +59,8 @@ unit Drivers.SimulatedRadio;
 
 interface
 
-{ Starts the simulated radio if the simradio option is set; returns 1
-  if it did. }
+{ Starts the simulated radios if the simradio option is set; returns how
+  many. }
 function InitializeSimulatedRadio: Integer;
 
 implementation
@@ -77,9 +84,12 @@ uses
   Debug.Output;
 
 const
-  MaximumAccessPoints = 8;
+  MaximumRadios = 4;
+  MaximumAccessPoints = 24;
+  MaximumPeers = 8;
   ScanMilliseconds = 250;
-  StationAddress: TWirelessAddress = ($02, $00, $00, $00, $01, $00);
+  { What one radio hears of another. }
+  RadioSignalDbm = -45;
 
 type
   TSimulatedKey = record
@@ -89,42 +99,114 @@ type
     Bytes: array[0..31] of Byte;
   end;
 
+  PSimulatedKey = ^TSimulatedKey;
+
+  { The pairwise keys a node holds, by peer. }
+  TPeerKey = record
+    InUse: Boolean;
+    Address: TWirelessAddress;
+    Key: TSimulatedKey;
+  end;
+
+  TKeyTable = record
+    Peers: array[0..MaximumPeers - 1] of TPeerKey;
+    { An access point's group key (what it sends), or a station's (what
+      its access point sends). }
+    Group: TSimulatedKey;
+  end;
+
+  PKeyTable = ^TKeyTable;
+
   TAccessPoint = record
     InUse: Boolean;
     Bssid: TWirelessAddress;
     Frequency: LongWord;
     SignalDbm: LongInt;
-    { The keys the access point installed for the station. }
-    Pairwise: TSimulatedKey;
-    Group: TSimulatedKey;
+    Keys: TKeyTable;
   end;
 
+  PSimulatedRadio = ^TSimulatedRadio;
   TSimulatedRadio = record
+    Number: Integer;
+    Address: TWirelessAddress;
     Device: PWirelessDevice;
-    Lock: TSpinLock;
-    AccessPoints: array[0..MaximumAccessPoints - 1] of TAccessPoint;
-    Events: TWirelessEventQueue;
     RadioOn: Boolean;
+    Mode: LongWord;
     Scanning: Boolean;
     ScanCount: Integer;
     ScanFrequencies: array[0..MaximumScanChannels - 1] of Word;
     Joined: Boolean;
     JoinedBssid: TWirelessAddress;
     JoinedFrequency: LongWord;
-    Pairwise: TSimulatedKey;
-    Group: TSimulatedKey;
+    Keys: TKeyTable;
+    { Access point mode. }
+    Beaconing: Boolean;
+    ApFrequency: LongWord;
+    BeaconInterval: Word;
+    BeaconLength: Integer;
+    Beacon: array[0..MaximumWirelessFrameBytes - 1] of Byte;
+    BeaconTimer: TTimer;
+    BeaconCall: TDeferredCall;
     ScanTimer: TTimer;
     ScanCall: TDeferredCall;
-    Dropped: Int64;
     Buffer: array[0..MaximumWirelessFrameBytes - 1] of Byte;
   end;
 
+  TMedium = record
+    Lock: TSpinLock;
+    RadioCount: Integer;
+    Radios: array[0..MaximumRadios - 1] of PSimulatedRadio;
+    AccessPoints: array[0..MaximumAccessPoints - 1] of TAccessPoint;
+    Events: TWirelessEventQueue;
+    Dropped: Int64;
+  end;
+
 var
-  Radio: ^TSimulatedRadio;
+  Medium: ^TMedium;
+
+{ --- Keys -------------------------------------------------------------- }
+
+function PeerKey(var Table: TKeyTable; const Address: TWirelessAddress; Create: Boolean): PSimulatedKey;
+var
+  Index, Free: Integer;
+begin
+  Free := -1;
+  for Index := 0 to MaximumPeers - 1 do
+    if Table.Peers[Index].InUse and AddressesEqual(Table.Peers[Index].Address, Address) then
+      Exit(@Table.Peers[Index].Key)
+    else if not Table.Peers[Index].InUse and (Free < 0) then
+      Free := Index;
+  Result := nil;
+  if Create and (Free >= 0) then
+  begin
+    FillMemory(@Table.Peers[Free], SizeOf(TPeerKey), 0);
+    Table.Peers[Free].InUse := True;
+    Table.Peers[Free].Address := Address;
+    Result := @Table.Peers[Free].Key;
+  end;
+end;
+
+function KeysMatch(First, Second: PSimulatedKey): Boolean;
+begin
+  Result := (First <> nil) and (Second <> nil) and First^.Installed and Second^.Installed and
+    (First^.Cipher = Second^.Cipher) and (First^.Length = Second^.Length) and
+    MemoryIsEqual(@First^.Bytes[0], @Second^.Bytes[0], First^.Length);
+end;
+
+procedure StoreKey(Target: PSimulatedKey; Cipher, Length: LongWord; Bytes: PByte);
+begin
+  if Target = nil then
+    Exit;
+  Target^.Installed := Length > 0;
+  Target^.Cipher := Cipher;
+  Target^.Length := Length;
+  if Length > 0 then
+    CopyMemory(@Target^.Bytes[0], Bytes, Length);
+end;
 
 { --- The medium ------------------------------------------------------ }
 
-function Scanned(Frequency: LongWord): Boolean;
+function Scanned(Radio: PSimulatedRadio; Frequency: LongWord): Boolean;
 var
   Index: Integer;
 begin
@@ -136,10 +218,30 @@ begin
   Result := False;
 end;
 
-function KeysMatch(const First, Second: TSimulatedKey): Boolean;
+function Listens(Radio: PSimulatedRadio; Frequency: LongWord): Boolean;
 begin
-  Result := First.Installed and Second.Installed and (First.Cipher = Second.Cipher) and
-    (First.Length = Second.Length) and MemoryIsEqual(@First.Bytes[0], @Second.Bytes[0], First.Length);
+  Result := Radio^.RadioOn and (Scanned(Radio, Frequency) or (Radio^.Joined and (Radio^.JoinedFrequency = Frequency)) or
+    (Radio^.Beaconing and (Radio^.ApFrequency = Frequency)));
+end;
+
+function FindAccessPoint(const Bssid: TWirelessAddress): Integer;
+var
+  Index: Integer;
+begin
+  for Index := 0 to MaximumAccessPoints - 1 do
+    if Medium^.AccessPoints[Index].InUse and AddressesEqual(Medium^.AccessPoints[Index].Bssid, Bssid) then
+      Exit(Index);
+  Result := -1;
+end;
+
+function FindRadio(const Address: TWirelessAddress): PSimulatedRadio;
+var
+  Index: Integer;
+begin
+  for Index := 0 to Medium^.RadioCount - 1 do
+    if AddressesEqual(Medium^.Radios[Index]^.Address, Address) then
+      Exit(Medium^.Radios[Index]);
+  Result := nil;
 end;
 
 procedure DeliverToAccessPoint(Index: Integer; Frame: PByte; Length: Integer; Protected: Boolean);
@@ -149,64 +251,213 @@ begin
   FillMemory(@Header, SizeOf(Header), 0);
   Header.Kind := WirelessEventSimulatorFrame;
   Header.Status := Index;
-  Header.Frequency := Radio^.AccessPoints[Index].Frequency;
-  Header.SignalDbm := Radio^.AccessPoints[Index].SignalDbm;
-  CopyMemory(@Header.Bssid[0], @Radio^.AccessPoints[Index].Bssid[0], 6);
+  Header.Frequency := Medium^.AccessPoints[Index].Frequency;
+  Header.SignalDbm := Medium^.AccessPoints[Index].SignalDbm;
+  CopyMemory(@Header.Bssid[0], @Medium^.AccessPoints[Index].Bssid[0], 6);
   if Protected then
     Header.Flags := WirelessFrameProtected;
-  PostEvent(Radio^.Events, Header, Frame, Length);
+  PostEvent(Medium^.Events, Header, Frame, Length);
 end;
 
-function FindAccessPoint(const Bssid: TWirelessAddress): Integer;
+{ A frame Sender's keys protect (or not) reaching Receiver: dropped when
+  the receiver does not hold the same key. Decrypted: what the receiver
+  is told. }
+function KeysAllow(var SenderKeys, ReceiverKeys: TKeyTable; const SenderAddress, ReceiverAddress: TWirelessAddress;
+  Group: Boolean; out Decrypted: Boolean): Boolean;
+var
+  Sending, Receiving: PSimulatedKey;
+begin
+  Decrypted := False;
+  if Group then
+  begin
+    Sending := @SenderKeys.Group;
+    Receiving := @ReceiverKeys.Group;
+  end
+  else
+  begin
+    Sending := PeerKey(SenderKeys, ReceiverAddress, False);
+    Receiving := PeerKey(ReceiverKeys, SenderAddress, False);
+  end;
+  if (Sending = nil) or not Sending^.Installed then
+    Exit(True);
+  Result := KeysMatch(Sending, Receiving);
+  Decrypted := Result;
+end;
+
+{ What Radio receives of a frame sent on Frequency by a node with its
+  key table (nil: unprotected) and the signal it is heard at. }
+procedure DeliverToRadio(Radio: PSimulatedRadio; Frame: PByte; Length: Integer; Frequency: LongWord;
+  SignalDbm: LongInt; SenderKeys: PKeyTable; const SenderAddress: TWirelessAddress);
+var
+  Info: TWirelessReceiveInfo;
+  Kind: Byte;
+  Group, Allowed, Decrypted: Boolean;
+  Copy: array[0..MaximumWirelessFrameBytes - 1] of Byte;
+  PreviousLevel: TPriorityLevel;
+begin
+  if not Listens(Radio, Frequency) or (Length < ManagementHeaderBytes) or (Length > MaximumWirelessFrameBytes) then
+    Exit;
+  Group := AddressIsGroup(FrameAddress(Frame, 1)^);
+  if not Group and not AddressesEqual(FrameAddress(Frame, 1)^, Radio^.Address) then
+    Exit;
+  FillMemory(@Info, SizeOf(Info), 0);
+  Info.Frequency := Frequency;
+  Info.SignalDbm := SignalDbm;
+  Info.Rate := 12010;
+  Kind := FrameKind(Frame);
+  if (Kind = FrameBeacon) or (Kind = FrameProbeResponse) then
+  begin
+    { A mesh point hears the beacons of its channel (its peers'). }
+    if not Scanned(Radio, Frequency) and
+      not (Radio^.Joined and AddressesEqual(Radio^.JoinedBssid, FrameAddress(Frame, 3)^)) and
+      not (Radio^.Beaconing and (Radio^.Mode = WirelessModeMesh) and (Radio^.ApFrequency = Frequency)) then
+      Exit;
+    WirelessFrameReceived(Radio^.Device, Frame, Length, Info);
+    Exit;
+  end;
+  { A station takes the rest only from the access point it joined. }
+  if not Radio^.Beaconing and (not Radio^.Joined or not AddressesEqual(Radio^.JoinedBssid, FrameAddress(Frame, 2)^))
+    and (Kind <> FrameProbeRequest) then
+    Exit;
+  if Radio^.Beaconing and (Kind = FrameProbeRequest) and not Scanned(Radio, Frequency) and
+    (Radio^.ApFrequency <> Frequency) then
+    Exit;
+  { Protected data and management frames: the receiver must hold the
+    sender's key. }
+  Allowed := True;
+  Decrypted := False;
+  if SenderKeys <> nil then
+  begin
+    PreviousLevel := AcquireSpinLock(Medium^.Lock);
+    if ((Frame[0] and FrameTypeMask) = FrameTypeData) or ((FrameFlags(Frame) and FrameFlagProtected) <> 0) then
+      Allowed := KeysAllow(SenderKeys^, Radio^.Keys, SenderAddress, Radio^.Address, Group and
+        ((Frame[0] and FrameTypeMask) = FrameTypeData), Decrypted);
+    ReleaseSpinLock(Medium^.Lock, PreviousLevel);
+  end;
+  if not Allowed then
+  begin
+    AtomicIncrement(Medium^.Dropped);
+    Exit;
+  end;
+  if Decrypted then
+  begin
+    { Frames that carry their CCMP header already (wifisim's) leave it
+      for the replay check; the radios' own do not have one. }
+    if (FrameFlags(Frame) and FrameFlagProtected) <> 0 then
+      Info.Flags := ReceiveDecrypted or ReceiveSecurityHeaderPresent
+    else
+    begin
+      CopyMemory(@Copy[0], Frame, Length);
+      Copy[1] := Copy[1] or FrameFlagProtected;
+      Info.Flags := ReceiveDecrypted;
+      WirelessFrameReceived(Radio^.Device, @Copy[0], Length, Info);
+      Exit;
+    end;
+  end;
+  WirelessFrameReceived(Radio^.Device, Frame, Length, Info);
+end;
+
+{ A frame a radio sends: to wifisim's access point it is addressed to
+  (probe requests to all on the channels scanned), and to the other
+  radios. }
+procedure SendFromRadio(Radio: PSimulatedRadio; Frame: PByte; Length: Integer; Protected: Boolean;
+  Plain: Boolean = False);
 var
   Index: Integer;
+  Frequency: LongWord;
+  Other: PSimulatedRadio;
+  Allowed, Decrypted: Boolean;
+  PreviousLevel: TPriorityLevel;
 begin
-  for Index := 0 to MaximumAccessPoints - 1 do
-    if Radio^.AccessPoints[Index].InUse and AddressesEqual(Radio^.AccessPoints[Index].Bssid, Bssid) then
-      Exit(Index);
-  Result := -1;
+  if Radio^.Beaconing then
+    Frequency := Radio^.ApFrequency
+  else
+    Frequency := Radio^.JoinedFrequency;
+  if FrameKind(Frame) = FrameProbeRequest then
+  begin
+    for Index := 0 to MaximumAccessPoints - 1 do
+      if Medium^.AccessPoints[Index].InUse and Scanned(Radio, Medium^.AccessPoints[Index].Frequency) then
+        DeliverToAccessPoint(Index, Frame, Length, False);
+    for Index := 0 to Medium^.RadioCount - 1 do
+    begin
+      Other := Medium^.Radios[Index];
+      if (Other <> Radio) and Other^.Beaconing and Scanned(Radio, Other^.ApFrequency) then
+        DeliverToRadio(Other, Frame, Length, Other^.ApFrequency, RadioSignalDbm, nil, Radio^.Address);
+    end;
+    Exit;
+  end;
+  Index := FindAccessPoint(FrameAddress(Frame, 1)^);
+  if Index >= 0 then
+  begin
+    if Medium^.AccessPoints[Index].Frequency <> Frequency then
+      Exit;
+    Allowed := True;
+    Decrypted := False;
+    if not Plain and (Protected or ((Frame[0] and FrameTypeMask) = FrameTypeData)) then
+    begin
+      PreviousLevel := AcquireSpinLock(Medium^.Lock);
+      Allowed := KeysAllow(Radio^.Keys, Medium^.AccessPoints[Index].Keys, Radio^.Address,
+        Medium^.AccessPoints[Index].Bssid, False, Decrypted);
+      ReleaseSpinLock(Medium^.Lock, PreviousLevel);
+    end;
+    if Allowed then
+      DeliverToAccessPoint(Index, Frame, Length, Decrypted)
+    else
+      AtomicIncrement(Medium^.Dropped);
+    Exit;
+  end;
+  for Index := 0 to Medium^.RadioCount - 1 do
+  begin
+    Other := Medium^.Radios[Index];
+    if Other = Radio then
+      Continue;
+    if Plain then
+      DeliverToRadio(Other, Frame, Length, Frequency, RadioSignalDbm, nil, Radio^.Address)
+    else
+      DeliverToRadio(Other, Frame, Length, Frequency, RadioSignalDbm, @Radio^.Keys, Radio^.Address);
+  end;
 end;
 
-{ --- The station's routines (the wireless lock held) ---------------- }
+{ --- The radios' routines (the wireless lock held) ------------------ }
 
-procedure SendProbes(const Request: TWirelessScanRequest);
+procedure SendProbes(Radio: PSimulatedRadio; const Request: TWirelessScanRequest);
 var
-  Index, SsidIndex: Integer;
+  SsidIndex: Integer;
   Length: Integer;
   Rates: array[0..3] of Byte = ($82, $84, $8B, $96);
 begin
-  for Index := 0 to MaximumAccessPoints - 1 do
+  Length := BuildProbeRequest(@Radio^.Buffer[0], Radio^.Address, nil, 0, @Rates[0], 4, nil, 0, 0);
+  SendFromRadio(Radio, @Radio^.Buffer[0], Length, False);
+  for SsidIndex := 0 to Request.SsidCount - 1 do
   begin
-    if not Radio^.AccessPoints[Index].InUse or not Scanned(Radio^.AccessPoints[Index].Frequency) then
-      Continue;
-    Length := BuildProbeRequest(@Radio^.Buffer[0], StationAddress, nil, 0, @Rates[0], 4, nil, 0, 0);
-    DeliverToAccessPoint(Index, @Radio^.Buffer[0], Length, False);
-    for SsidIndex := 0 to Request.SsidCount - 1 do
-    begin
-      Length := BuildProbeRequest(@Radio^.Buffer[0], StationAddress, @Request.Ssids[SsidIndex, 0],
-        Request.SsidLengths[SsidIndex], @Rates[0], 4, nil, 0, 0);
-      DeliverToAccessPoint(Index, @Radio^.Buffer[0], Length, False);
-    end;
+    Length := BuildProbeRequest(@Radio^.Buffer[0], Radio^.Address, @Request.Ssids[SsidIndex, 0],
+      Request.SsidLengths[SsidIndex], @Rates[0], 4, nil, 0, 0);
+    SendFromRadio(Radio, @Radio^.Buffer[0], Length, False);
   end;
 end;
 
 function StartScan(Context: Pointer; const Request: TWirelessScanRequest): Boolean;
 var
+  Radio: PSimulatedRadio;
   Index: Integer;
 begin
+  Radio := PSimulatedRadio(Context);
   if not Radio^.RadioOn then
     Exit(False);
   Radio^.ScanCount := Request.ChannelCount;
   for Index := 0 to Request.ChannelCount - 1 do
     Radio^.ScanFrequencies[Index] := Request.Frequencies[Index];
   Radio^.Scanning := True;
-  SendProbes(Request);
+  SendProbes(Radio, Request);
   SetTimer(Radio^.ScanTimer, ScanMilliseconds, Radio^.ScanCall);
   Result := True;
 end;
 
 procedure ScanEnded(Context: Pointer);
+var
+  Radio: PSimulatedRadio;
 begin
+  Radio := PSimulatedRadio(Context);
   if not Radio^.Scanning then
     Exit;
   Radio^.Scanning := False;
@@ -215,12 +466,15 @@ end;
 
 procedure StopScan(Context: Pointer);
 begin
-  CancelTimer(Radio^.ScanTimer);
-  Radio^.Scanning := False;
+  CancelTimer(PSimulatedRadio(Context)^.ScanTimer);
+  PSimulatedRadio(Context)^.Scanning := False;
 end;
 
 function JoinNetwork(Context: Pointer; const Join: TWirelessJoin): Boolean;
+var
+  Radio: PSimulatedRadio;
 begin
+  Radio := PSimulatedRadio(Context);
   Radio^.Joined := True;
   Radio^.JoinedBssid := Join.Bssid;
   Radio^.JoinedFrequency := Join.Frequency;
@@ -228,19 +482,25 @@ begin
 end;
 
 procedure RemoveKeys(Context: Pointer);
+var
+  PreviousLevel: TPriorityLevel;
 begin
-  FillMemory(@Radio^.Pairwise, SizeOf(TSimulatedKey), 0);
-  FillMemory(@Radio^.Group, SizeOf(TSimulatedKey), 0);
+  PreviousLevel := AcquireSpinLock(Medium^.Lock);
+  FillMemory(@PSimulatedRadio(Context)^.Keys, SizeOf(TKeyTable), 0);
+  ReleaseSpinLock(Medium^.Lock, PreviousLevel);
 end;
 
 procedure Leave(Context: Pointer);
 begin
-  Radio^.Joined := False;
+  PSimulatedRadio(Context)^.Joined := False;
   RemoveKeys(Context);
 end;
 
 function Associated(Context: Pointer; const Association: TWirelessAssociation): Boolean;
+var
+  Radio: PSimulatedRadio;
 begin
+  Radio := PSimulatedRadio(Context);
   Result := Radio^.Joined and AddressesEqual(Association.Bssid, Radio^.JoinedBssid);
 end;
 
@@ -250,60 +510,46 @@ end;
 
 function TransmitManagement(Context: Pointer; Frame: PByte; Length: Integer): Boolean;
 var
-  Index: Integer;
+  Radio: PSimulatedRadio;
 begin
+  Radio := PSimulatedRadio(Context);
   Result := Radio^.RadioOn;
-  if not Result then
-    Exit;
-  Index := FindAccessPoint(FrameAddress(Frame, 1)^);
-  if Index >= 0 then
-    DeliverToAccessPoint(Index, Frame, Length, (FrameFlags(Frame) and FrameFlagProtected) <> 0);
+  if Result then
+    SendFromRadio(Radio, Frame, Length, (FrameFlags(Frame) and FrameFlagProtected) <> 0);
 end;
 
 function TransmitData(Context: Pointer; Frame: PByte; Length: Integer; Flags: LongWord): Boolean;
 var
-  Index: Integer;
-  Protected: Boolean;
-  PreviousLevel: TPriorityLevel;
+  Radio: PSimulatedRadio;
 begin
+  Radio := PSimulatedRadio(Context);
   Result := True;
-  if not Radio^.RadioOn or not Radio^.Joined then
+  if not Radio^.RadioOn or not (Radio^.Joined or Radio^.Beaconing) then
     Exit;
-  PreviousLevel := AcquireSpinLock(Radio^.Lock);
-  Index := FindAccessPoint(FrameAddress(Frame, 1)^);
-  if Index >= 0 then
-  begin
-    Protected := Radio^.Pairwise.Installed and ((Flags and TransmitNoEncryption) = 0);
-    if Protected and not KeysMatch(Radio^.Pairwise, Radio^.AccessPoints[Index].Pairwise) then
-      AtomicIncrement(Radio^.Dropped)
-    else
-      DeliverToAccessPoint(Index, Frame, Length, Protected);
-  end;
-  ReleaseSpinLock(Radio^.Lock, PreviousLevel);
+  { Unprotected EAPOL (the first handshake frames) goes before the keys. }
+  SendFromRadio(Radio, Frame, Length, False, (Flags and TransmitNoEncryption) <> 0);
 end;
 
 function SetKey(Context: Pointer; const Key: TWirelessKey): Boolean;
 var
-  Target: ^TSimulatedKey;
+  Radio: PSimulatedRadio;
   PreviousLevel: TPriorityLevel;
 begin
+  Radio := PSimulatedRadio(Context);
+  PreviousLevel := AcquireSpinLock(Medium^.Lock);
   case Key.Kind of
-    WirelessKeyPairwise: Target := @Radio^.Pairwise;
-    WirelessKeyGroup: Target := @Radio^.Group;
-  else
-    Exit(True);
+    WirelessKeyPairwise: StoreKey(PeerKey(Radio^.Keys, Key.Address, True), Key.Cipher, Key.KeyLength, @Key.Key[0]);
+    WirelessKeyGroup: StoreKey(@Radio^.Keys.Group, Key.Cipher, Key.KeyLength, @Key.Key[0]);
   end;
-  PreviousLevel := AcquireSpinLock(Radio^.Lock);
-  Target^.Installed := True;
-  Target^.Cipher := Key.Cipher;
-  Target^.Length := Key.KeyLength;
-  CopyMemory(@Target^.Bytes[0], @Key.Key[0], Key.KeyLength);
-  ReleaseSpinLock(Radio^.Lock, PreviousLevel);
+  ReleaseSpinLock(Medium^.Lock, PreviousLevel);
   Result := True;
 end;
 
 function SetRadio(Context: Pointer; Enabled: Boolean): Boolean;
+var
+  Radio: PSimulatedRadio;
 begin
+  Radio := PSimulatedRadio(Context);
   Radio^.RadioOn := Enabled;
   if not Enabled then
   begin
@@ -319,93 +565,128 @@ end;
 
 procedure GetLinkInfo(Context: Pointer; out Info: TWirelessLinkInfo);
 var
+  Radio: PSimulatedRadio;
   Index: Integer;
 begin
+  Radio := PSimulatedRadio(Context);
   FillMemory(@Info, SizeOf(Info), 0);
   if not Radio^.Joined then
     Exit;
   Index := FindAccessPoint(Radio^.JoinedBssid);
-  if Index < 0 then
+  if Index >= 0 then
+    Info.SignalDbm := Medium^.AccessPoints[Index].SignalDbm
+  else if FindRadio(Radio^.JoinedBssid) <> nil then
+    Info.SignalDbm := RadioSignalDbm
+  else
     Exit;
-  Info.SignalDbm := Radio^.AccessPoints[Index].SignalDbm;
   Info.TransmitRate := 12010;
   Info.ReceiveRate := 12010;
 end;
 
-{ --- The access points' side (system calls, passive level) ---------- }
+{ --- Access point mode ------------------------------------------------ }
 
-procedure DeliverToStation(Index: Integer; Frame: PByte; Length: Integer);
-var
-  Info: TWirelessReceiveInfo;
-  Point: ^TAccessPoint;
-  Kind: Byte;
-  ForStation: Boolean;
-  Group: Boolean;
-  Copy: PByte;
+function SetMode(Context: Pointer; Mode: LongWord): Boolean;
 begin
-  Point := @Radio^.AccessPoints[Index];
-  if not Radio^.RadioOn or (Length < ManagementHeaderBytes) then
-    Exit;
-  FillMemory(@Info, SizeOf(Info), 0);
-  Info.Frequency := Point^.Frequency;
-  Info.SignalDbm := Point^.SignalDbm;
-  Info.Rate := 12010;
-  Kind := FrameKind(Frame);
-  Group := AddressIsGroup(FrameAddress(Frame, 1)^);
-  ForStation := Group or AddressesEqual(FrameAddress(Frame, 1)^, StationAddress);
-  if not ForStation then
-    Exit;
-  if (Kind = FrameBeacon) or (Kind = FrameProbeResponse) then
-  begin
-    if not Scanned(Point^.Frequency) and
-      not (Radio^.Joined and AddressesEqual(Radio^.JoinedBssid, Point^.Bssid)) then
-      Exit;
-    WirelessFrameReceived(Radio^.Device, Frame, Length, Info);
-    Exit;
-  end;
-  if not Radio^.Joined or not AddressesEqual(Radio^.JoinedBssid, Point^.Bssid) then
-    Exit;
-  if (Frame[0] and FrameTypeMask) = FrameTypeData then
-  begin
-    if Group and Point^.Group.Installed then
-    begin
-      if not KeysMatch(Point^.Group, Radio^.Group) then
-      begin
-        AtomicIncrement(Radio^.Dropped);
-        Exit;
-      end;
-      Info.Flags := ReceiveDecrypted;
-    end
-    else if not Group and Point^.Pairwise.Installed then
-    begin
-      if not KeysMatch(Point^.Pairwise, Radio^.Pairwise) then
-      begin
-        AtomicIncrement(Radio^.Dropped);
-        Exit;
-      end;
-      Info.Flags := ReceiveDecrypted;
-    end;
-    if (Info.Flags and ReceiveDecrypted) <> 0 then
-    begin
-      Copy := PByte(AllocateKernelMemory(Length));
-      if Copy = nil then
-        Exit;
-      CopyMemory(Copy, Frame, Length);
-      Copy[1] := Copy[1] or FrameFlagProtected;
-      WirelessFrameReceived(Radio^.Device, Copy, Length, Info);
-      FreeKernelMemory(Copy);
-      Exit;
-    end;
-  end;
-  WirelessFrameReceived(Radio^.Device, Frame, Length, Info);
+  PSimulatedRadio(Context)^.Mode := Mode;
+  Result := True;
 end;
+
+procedure SendBeacon(Context: Pointer);
+var
+  Radio: PSimulatedRadio;
+  Index: Integer;
+begin
+  Radio := PSimulatedRadio(Context);
+  if not Radio^.Beaconing or not Radio^.RadioOn then
+    Exit;
+  for Index := 0 to Medium^.RadioCount - 1 do
+    if Medium^.Radios[Index] <> Radio then
+      DeliverToRadio(Medium^.Radios[Index], @Radio^.Beacon[0], Radio^.BeaconLength, Radio^.ApFrequency,
+        RadioSignalDbm, nil, Radio^.Address);
+  SetTimer(Radio^.BeaconTimer, Radio^.BeaconInterval, Radio^.BeaconCall);
+end;
+
+function StartAccessPoint(Context: Pointer; const Parameters: TWirelessAccessPointParameters): Boolean;
+var
+  Radio: PSimulatedRadio;
+begin
+  Radio := PSimulatedRadio(Context);
+  Result := (Parameters.BeaconLength > 0) and (Parameters.BeaconLength <= MaximumWirelessFrameBytes);
+  if not Result then
+    Exit;
+  CopyMemory(@Radio^.Beacon[0], Parameters.Beacon, Parameters.BeaconLength);
+  Radio^.BeaconLength := Parameters.BeaconLength;
+  Radio^.ApFrequency := Parameters.Frequency;
+  Radio^.BeaconInterval := Parameters.BeaconInterval;
+  if Radio^.BeaconInterval < 20 then
+    Radio^.BeaconInterval := 100;
+  Radio^.Beaconing := True;
+  SetTimer(Radio^.BeaconTimer, Radio^.BeaconInterval, Radio^.BeaconCall);
+end;
+
+procedure StopAccessPoint(Context: Pointer);
+var
+  Radio: PSimulatedRadio;
+begin
+  Radio := PSimulatedRadio(Context);
+  Radio^.Beaconing := False;
+  CancelTimer(Radio^.BeaconTimer);
+  RemoveKeys(Context);
+end;
+
+function UpdateBeacon(Context: Pointer; Beacon: PByte; Length: Integer; TimOffset: Integer): Boolean;
+var
+  Radio: PSimulatedRadio;
+begin
+  Radio := PSimulatedRadio(Context);
+  Result := (Length > 0) and (Length <= MaximumWirelessFrameBytes);
+  if Result then
+  begin
+    CopyMemory(@Radio^.Beacon[0], Beacon, Length);
+    Radio^.BeaconLength := Length;
+  end;
+end;
+
+function AddStation(Context: Pointer; const Station: TWirelessStationParameters): Boolean;
+begin
+  Result := True;
+end;
+
+procedure RemoveStation(Context: Pointer; const Address: TWirelessAddress);
+var
+  Key: PSimulatedKey;
+  PreviousLevel: TPriorityLevel;
+begin
+  PreviousLevel := AcquireSpinLock(Medium^.Lock);
+  Key := PeerKey(PSimulatedRadio(Context)^.Keys, Address, False);
+  if Key <> nil then
+    FillMemory(Key, SizeOf(TSimulatedKey), 0);
+  ReleaseSpinLock(Medium^.Lock, PreviousLevel);
+end;
+
+procedure SetStationAuthorized(Context: Pointer; const Address: TWirelessAddress; Authorized: Boolean);
+begin
+end;
+
+function SetChannel(Context: Pointer; Frequency: LongWord; ChannelWidth: LongWord): Boolean;
+var
+  Radio: PSimulatedRadio;
+begin
+  Radio := PSimulatedRadio(Context);
+  Radio^.ApFrequency := Frequency;
+  Result := True;
+end;
+
+{ --- The access points' side (system calls, passive level) ---------- }
 
 function SimulatorCall(Operation: LongWord; Argument: QWord; Data: Pointer; Length: QWord): Int64;
 var
-  Index: Integer;
+  Index, RadioIndex: Integer;
   Point: PAbiSimulatedAccessPoint;
   Key: PAbiWirelessKey;
-  Target: ^TSimulatedKey;
+  PreviousLevel: TPriorityLevel;
+  Code: PChar;
+  Target: PSimulatedKey;
 begin
   Result := 0;
   if Operation = WirelessSimulatorAddAccessPoint then
@@ -414,13 +695,13 @@ begin
       Exit(-ErrorInvalidArgument);
     Point := PAbiSimulatedAccessPoint(Data);
     for Index := 0 to MaximumAccessPoints - 1 do
-      if not Radio^.AccessPoints[Index].InUse then
+      if not Medium^.AccessPoints[Index].InUse then
       begin
-        FillMemory(@Radio^.AccessPoints[Index], SizeOf(TAccessPoint), 0);
-        CopyMemory(@Radio^.AccessPoints[Index].Bssid[0], @Point^.Bssid[0], 6);
-        Radio^.AccessPoints[Index].Frequency := Point^.Frequency;
-        Radio^.AccessPoints[Index].SignalDbm := Point^.SignalDbm;
-        Radio^.AccessPoints[Index].InUse := True;
+        FillMemory(@Medium^.AccessPoints[Index], SizeOf(TAccessPoint), 0);
+        CopyMemory(@Medium^.AccessPoints[Index].Bssid[0], @Point^.Bssid[0], 6);
+        Medium^.AccessPoints[Index].Frequency := Point^.Frequency;
+        Medium^.AccessPoints[Index].SignalDbm := Point^.SignalDbm;
+        Medium^.AccessPoints[Index].InUse := True;
         DebugBeginMessage;
         DebugWriteTag('simradio');
         DebugWrite('access point ');
@@ -433,16 +714,29 @@ begin
       end;
     Exit(-ErrorNoSpace);
   end;
+  if Operation = WirelessSimulatorRegulatoryHint then
+  begin
+    { Argument: the radio; Data: two letters. }
+    RadioIndex := Argument;
+    if (RadioIndex >= Medium^.RadioCount) or (Length < 2) then
+      Exit(-ErrorInvalidArgument);
+    Code := PChar(Data);
+    WirelessRegulatoryHint(Medium^.Radios[RadioIndex]^.Device, Code[0], Code[1]);
+    Exit(0);
+  end;
   if Argument >= MaximumAccessPoints then
     Exit(-ErrorNotFound);
   Index := Argument;
-  if not Radio^.AccessPoints[Index].InUse then
+  if not Medium^.AccessPoints[Index].InUse then
     Exit(-ErrorNotFound);
   case Operation of
     WirelessSimulatorRemoveAccessPoint:
-      Radio^.AccessPoints[Index].InUse := False;
+      Medium^.AccessPoints[Index].InUse := False;
     WirelessSimulatorTransmit:
-      DeliverToStation(Index, PByte(Data), Length);
+      for RadioIndex := 0 to Medium^.RadioCount - 1 do
+        DeliverToRadio(Medium^.Radios[RadioIndex], PByte(Data), Length, Medium^.AccessPoints[Index].Frequency,
+          Medium^.AccessPoints[Index].SignalDbm, @Medium^.AccessPoints[Index].Keys,
+          Medium^.AccessPoints[Index].Bssid);
     WirelessSimulatorSetKey:
       begin
         if Length < SizeOf(TAbiWirelessKey) then
@@ -450,19 +744,20 @@ begin
         Key := PAbiWirelessKey(Data);
         if Key^.KeyLength > 32 then
           Exit(-ErrorInvalidArgument);
+        PreviousLevel := AcquireSpinLock(Medium^.Lock);
         case Key^.Kind of
-          WirelessKeyPairwise: Target := @Radio^.AccessPoints[Index].Pairwise;
-          WirelessKeyGroup: Target := @Radio^.AccessPoints[Index].Group;
-        else
-          Exit(0);
+          WirelessKeyPairwise:
+            begin
+              Target := PeerKey(Medium^.AccessPoints[Index].Keys, TWirelessAddress(Key^.Address), Key^.KeyLength > 0);
+              StoreKey(Target, Key^.Cipher, Key^.KeyLength, @Key^.Key[0]);
+            end;
+          WirelessKeyGroup:
+            StoreKey(@Medium^.AccessPoints[Index].Keys.Group, Key^.Cipher, Key^.KeyLength, @Key^.Key[0]);
         end;
-        Target^.Installed := Key^.KeyLength > 0;
-        Target^.Cipher := Key^.Cipher;
-        Target^.Length := Key^.KeyLength;
-        CopyMemory(@Target^.Bytes[0], @Key^.Key[0], Key^.KeyLength);
+        ReleaseSpinLock(Medium^.Lock, PreviousLevel);
       end;
     WirelessSimulatorSetSignal:
-      Radio^.AccessPoints[Index].SignalDbm := LongInt(Length) - 256;
+      Medium^.AccessPoints[Index].SignalDbm := LongInt(Length) - 256;
   else
     Result := -ErrorInvalidArgument;
   end;
@@ -475,10 +770,10 @@ procedure AddBand(var Band: TWirelessBand; BandNumber: LongWord; const Channels:
 var
   Index: Integer;
 begin
-  Band.ChannelCount := Length(Channels);
+  Band.ChannelCount := System.Length(Channels);
   for Index := 0 to High(Channels) do
     Band.Frequencies[Index] := ChannelToFrequency(Channels[Index], BandNumber);
-  Band.RateCount := Length(Rates);
+  Band.RateCount := System.Length(Rates);
   for Index := 0 to High(Rates) do
     Band.Rates[Index] := Rates[Index];
 end;
@@ -493,7 +788,8 @@ const
 begin
   FillMemory(@Capabilities, SizeOf(Capabilities), 0);
   Capabilities.Flags := CapabilityHighThroughput or CapabilityVeryHighThroughput or CapabilityHighEfficiency or
-    CapabilityProtectedManagement or CapabilitySae or CapabilitySimulated or CapabilityScanWhileAssociated;
+    CapabilityProtectedManagement or CapabilitySae or CapabilitySimulated or CapabilityScanWhileAssociated or
+    CapabilityAccessPoint or CapabilityPeerToPeer or CapabilityMesh;
   AddBand(Capabilities.Bands[0], Band24Gigahertz, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13],
     [2, 4, 11, 22, 12, 18, 24, 36, 48, 72, 96, 108]);
   AddBand(Capabilities.Bands[1], Band5Gigahertz, [36, 40, 44, 48, 52, 56, 60, 64, 100, 104, 108, 112, 116,
@@ -507,26 +803,31 @@ begin
   Capabilities.HeCapabilitiesLength := SizeOf(HeCapabilities);
   CopyMemory(@Capabilities.HeCapabilities[0], @HeCapabilities[0], SizeOf(HeCapabilities));
   Capabilities.Ciphers := (1 shl WirelessCipherCcmp128) or (1 shl WirelessCipherCcmp256) or
-    (1 shl WirelessCipherGcmp128) or (1 shl WirelessCipherGcmp256) or (1 shl WirelessCipherBipCmac128);
+    (1 shl WirelessCipherGcmp128) or (1 shl WirelessCipherGcmp256) or (1 shl WirelessCipherBipCmac128) or
+    (1 shl WirelessCipherBipCmac256) or (1 shl WirelessCipherBipGmac128) or (1 shl WirelessCipherBipGmac256);
   Capabilities.MaximumScanSsids := 4;
 end;
 
-function InitializeSimulatedRadio: Integer;
+function CreateRadio(Number: Integer): PSimulatedRadio;
 var
+  Radio: PSimulatedRadio;
   Routines: TWirelessDriverRoutines;
+  Extensions: TWirelessDriverExtensions;
   Capabilities: TWirelessCapabilities;
 begin
-  Result := 0;
-  if not KernelOptionIsSet('simradio') then
-    Exit;
+  Result := nil;
   Radio := AllocateZeroedKernelMemory(SizeOf(TSimulatedRadio));
   if Radio = nil then
     Exit;
-  if not InitializeEventQueue(Radio^.Events) then
-    Exit;
+  Radio^.Number := Number;
+  Radio^.Address[0] := $02;
+  Radio^.Address[4] := Number + 1;
   Radio^.RadioOn := True;
   InitializeTimer(Radio^.ScanTimer);
-  InitializeDeferredCall(Radio^.ScanCall, @ScanEnded, nil);
+  InitializeDeferredCall(Radio^.ScanCall, @ScanEnded, Radio);
+  InitializeTimer(Radio^.BeaconTimer);
+  InitializeDeferredCall(Radio^.BeaconCall, @SendBeacon, Radio);
+  FillMemory(@Routines, SizeOf(Routines), 0);
   Routines.StartScan := @StartScan;
   Routines.StopScan := @StopScan;
   Routines.Join := @JoinNetwork;
@@ -541,13 +842,56 @@ begin
   Routines.SetPowerSave := @SetPowerSave;
   Routines.GetLinkInfo := @GetLinkInfo;
   DescribeCapabilities(Capabilities);
-  CopyMemory(@Capabilities.FirmwareVersion[0], PChar('simulated 1'), 12);
-  Radio^.Device := RegisterWirelessAdapter(Routines, Radio, StationAddress, 'Simulated radio', Capabilities);
+  CopyMemory(@Capabilities.FirmwareVersion[0], PChar('simulated 2'), 12);
+  Radio^.Device := RegisterWirelessAdapter(Routines, Radio, Radio^.Address, 'Simulated radio', Capabilities);
   if Radio^.Device = nil then
     Exit;
-  SimulatorEvents := @Radio^.Events;
+  FillMemory(@Extensions, SizeOf(Extensions), 0);
+  Extensions.SetMode := @SetMode;
+  Extensions.StartAccessPoint := @StartAccessPoint;
+  Extensions.StopAccessPoint := @StopAccessPoint;
+  Extensions.UpdateBeacon := @UpdateBeacon;
+  Extensions.AddStation := @AddStation;
+  Extensions.RemoveStation := @RemoveStation;
+  Extensions.SetStationAuthorized := @SetStationAuthorized;
+  Extensions.SetChannel := @SetChannel;
+  SetWirelessDriverExtensions(Radio^.Device, Extensions);
+  Result := Radio;
+end;
+
+function InitializeSimulatedRadio: Integer;
+var
+  Count: QWord;
+  Index: Integer;
+  Radio: PSimulatedRadio;
+begin
+  Result := 0;
+  if not GetKernelOptionNumber('simradio', Count) then
+  begin
+    if not KernelOptionIsSet('simradio') then
+      Exit;
+    Count := 1;
+  end;
+  if Count < 1 then
+    Count := 1;
+  if Count > MaximumRadios then
+    Count := MaximumRadios;
+  Medium := AllocateZeroedKernelMemory(SizeOf(TMedium));
+  if (Medium = nil) or not InitializeEventQueue(Medium^.Events) then
+    Exit;
+  for Index := 0 to Count - 1 do
+  begin
+    Radio := CreateRadio(Index);
+    if Radio = nil then
+      Break;
+    Medium^.Radios[Medium^.RadioCount] := Radio;
+    Inc(Medium^.RadioCount);
+  end;
+  if Medium^.RadioCount = 0 then
+    Exit;
+  SimulatorEvents := @Medium^.Events;
   SimulatorRequest := @SimulatorCall;
-  Result := 1;
+  Result := Medium^.RadioCount;
 end;
 
 end.

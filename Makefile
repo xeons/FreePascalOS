@@ -2056,12 +2056,12 @@ WIRELESS_TEST_SOURCES := $(wildcard tools/WirelessTest/*.pas tools/WirelessTest/
 	kernel/wireless/Wireless.RegulatoryRules.inc $(wildcard kernel/drivers/network/wireless/IntelWireless.*.pas) \
 	$(wildcard kernel/drivers/network/wireless/RealtekWireless.*.pas kernel/drivers/network/wireless/MediatekWireless.*.pas) \
 	kernel/firmware/Firmware.SmbiosStrings.pas \
-	$(filter-out %/Crypto.Random.pas,$(wildcard userland/lib/cryptography/*.pas))
+	$(filter-out %/Crypto.Random.pas,$(wildcard userland/lib/cryptography/*.pas)) $(wildcard userland/lib/tls/*.pas)
 
 $(WIRELESS_TEST): $(WIRELESS_TEST_SOURCES)
 	@mkdir -p build/tools/wireless-test-units
 	fpc -Mobjfpc -O2 -vew -Futools/WirelessTest -Futools/TlsTest -Futools/CryptoTest -Fuuserland/lib/cryptography \
-		-Fuuserland/lib/wireless -Fukernel/wireless -Fikernel/wireless -Fukernel/drivers/network/wireless -Fukernel/firmware -Fushared \
+		-Fuuserland/lib/wireless -Fuuserland/lib/tls -Fukernel/wireless -Fikernel/wireless -Fukernel/drivers/network/wireless -Fukernel/firmware -Fushared \
 		-Fishared -FUbuild/tools/wireless-test-units -o$@ tools/WirelessTest/WirelessTest.pas
 
 .PHONY: wireless-test
