@@ -34,7 +34,8 @@
   get a flush marker, and reading goes on from there. At the end each
   queue gets an end marker and the thread waits for a seek or to stop.
   A damaged part of the file (an EMediaError from the demuxer) ends it
-  the same way.
+  the same way. A subtitle track's packets (text, a few) go to a third
+  queue when one is given (SelectSubtitleTrack), never waiting for it.
 }
 unit Media.DemuxThread;
 
@@ -58,6 +59,8 @@ type
     FLock: TRTLCriticalSection;
     FWake: PRTLEvent;
     FAudioTrack, FVideoTrack: LongInt;
+    FSubtitleQueue: TMediaPacketQueue;
+    FSubtitleTrack: LongInt;
     FSeekWanted: Boolean;
     FSeekTarget: Int64;
     FSeekCount: LongInt;
@@ -82,6 +85,9 @@ type
     { Another audio track (its packets from now on; a seek follows to
       start it where playback is). }
     procedure SelectAudioTrack(Index: LongInt);
+    { Subtitle packets of track Index go to Target from now on (-1 or a
+      nil queue: none). }
+    procedure SelectSubtitleTrack(Index: LongInt; Target: TMediaPacketQueue);
     { Ends the thread (the queues are aborted by their owner). }
     procedure Stop;
     property Ended: Boolean read FEnded;
@@ -109,6 +115,7 @@ begin
   FVideoQueue := VideoQueue;
   FAudioTrack := AudioTrack;
   FVideoTrack := VideoTrack;
+  FSubtitleTrack := -1;
   if FAudioQueue = nil then
     FAudioTrack := -1;
   if FVideoQueue = nil then
@@ -149,6 +156,16 @@ begin
   EnterCriticalSection(FLock);
   if FAudioQueue <> nil then
     FAudioTrack := Index;
+  LeaveCriticalSection(FLock);
+end;
+
+procedure TMediaDemuxThread.SelectSubtitleTrack(Index: LongInt; Target: TMediaPacketQueue);
+begin
+  EnterCriticalSection(FLock);
+  if Target = nil then
+    Index := -1;
+  FSubtitleQueue := Target;
+  FSubtitleTrack := Index;
   LeaveCriticalSection(FLock);
 end;
 
@@ -195,6 +212,10 @@ begin
     FVideoQueue.Clear;
     FVideoQueue.PutMarker(QueuedFlush);
   end;
+  EnterCriticalSection(FLock);
+  if FSubtitleQueue <> nil then
+    FSubtitleQueue.PutMarker(QueuedFlush);
+  LeaveCriticalSection(FLock);
   FEnded := False;
 end;
 
@@ -203,7 +224,14 @@ begin
   if (Packet.TrackIndex = FAudioTrack) and (FAudioTrack >= 0) then
     FAudioQueue.Put(Packet, False)
   else if (Packet.TrackIndex = FVideoTrack) and (FVideoTrack >= 0) then
-    FVideoQueue.Put(Packet, False);
+    FVideoQueue.Put(Packet, False)
+  else if Packet.TrackIndex = FSubtitleTrack then
+  begin
+    EnterCriticalSection(FLock);
+    if (FSubtitleQueue <> nil) and (Packet.TrackIndex = FSubtitleTrack) then
+      FSubtitleQueue.Put(Packet, False);
+    LeaveCriticalSection(FLock);
+  end;
 end;
 
 procedure TMediaDemuxThread.Execute;
