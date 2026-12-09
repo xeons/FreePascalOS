@@ -259,7 +259,7 @@ begin
   Stream := State^.Streams;
   while Stream <> nil do
   begin
-    if MixStream(Stream, State^.Mix, AudioPeriodFrames) then
+    if not Stream^.Paused and MixStream(Stream, State^.Mix, AudioPeriodFrames) then
     begin
       HadSound := True;
       Stream^.LastSoundPeriod := Index;
@@ -303,7 +303,7 @@ begin
   Stream := State^.Streams;
   while Stream <> nil do
   begin
-    if StreamQueuedBytes(Stream) > 0 then
+    if not Stream^.Paused and (StreamQueuedBytes(Stream) > 0) then
       Exit(True);
     Stream := Stream^.Next;
   end;
@@ -445,6 +445,9 @@ begin
   StalledWaits := 0;
   repeat
     ResetEvent(State^.PeriodDone);
+    { A paused stream would never empty. }
+    if Stream^.Paused then
+      Exit;
     if (StreamQueuedBytes(Stream) = 0) and
        (not State^.IsPlaying or (State^.Played > Stream^.LastSoundPeriod)) then
       Exit;
@@ -599,6 +602,21 @@ begin
       Request.Information := StreamQueuedBytes(Stream);
     ControlAudioGetPosition:
       Request.Information := Int64(Stream^.FramesTaken);
+    ControlAudioDiscard:
+      Request.Information := DiscardStreamData(Stream);
+    ControlAudioSetPaused:
+      if Argument > 1 then
+        Result := ErrorInvalidArgument
+      else
+      begin
+        Stream^.Paused := Argument = 1;
+        SignalEvent(MixerWake);
+      end;
+    ControlAudioGetLatency:
+      if State^.IsPlaying and (State^.Mixed > State^.Played) then
+        Request.Information := Int64(State^.Mixed - State^.Played) * AudioPeriodFrames * 1000000 div AudioOutputRate
+      else
+        Request.Information := 0;
   else
     Result := ErrorInvalidArgument;
   end;

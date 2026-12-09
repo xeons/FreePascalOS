@@ -77,6 +77,8 @@ type
       output's count) holding the last real sample mixed. }
     FramesTaken: QWord;
     LastSoundPeriod: QWord;
+    { Passed by the mixer (ControlAudioSetPaused), its queue kept. }
+    Paused: Boolean;
     { Link in the output's list of streams. }
     Next: PAudioStream;
   end;
@@ -98,6 +100,8 @@ function QueueStreamData(Stream: PAudioStream; Source: PByte; ByteCount: QWord):
   dry). }
 function MixStream(Stream: PAudioStream; Mix: PInt64; Frames: LongWord): Boolean;
 function StreamQueuedBytes(Stream: PAudioStream): LongWord;
+{ Empties Stream's queue; the bytes it held. }
+function DiscardStreamData(Stream: PAudioStream): LongWord;
 
 implementation
 
@@ -193,6 +197,20 @@ end;
 function StreamQueuedBytes(Stream: PAudioStream): LongWord;
 begin
   Result := Stream^.Count;
+end;
+
+function DiscardStreamData(Stream: PAudioStream): LongWord;
+var
+  PreviousLevel: TPriorityLevel;
+begin
+  PreviousLevel := AcquireSpinLock(Stream^.Lock);
+  Result := Stream^.Count;
+  Stream^.Head := 0;
+  Stream^.Count := 0;
+  Stream^.HasCurrent := False;
+  Stream^.Fraction := 0;
+  ReleaseSpinLock(Stream^.Lock, PreviousLevel);
+  SignalEvent(Stream^.SpaceFreed);
 end;
 
 function QueueStreamData(Stream: PAudioStream; Source: PByte; ByteCount: QWord): QWord;
