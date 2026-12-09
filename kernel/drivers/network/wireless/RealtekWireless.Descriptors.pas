@@ -409,7 +409,7 @@ begin
       AddressCamId := (Word5 shr 8) and $FF;
       MacId := (Word5 shr 16) and $FF;
       AddressCamValid := (Word5 and $10000000) <> 0;
-      SecurityType := Word7 and $F;
+      SecurityType := (Word7 shr 17) and $F;
     end;
   end;
 end;
