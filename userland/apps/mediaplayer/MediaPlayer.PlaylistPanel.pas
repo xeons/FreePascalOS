@@ -118,7 +118,7 @@ begin
     @SaveClicked).ShowHint := True;
   FList := TListView.Create(Self);
   FList.Align := AlignClient;
-  FList.AddColumn('Name', 170);
+  FList.AddColumn('Name', 150);
   FList.AddColumn('Length', 64);
   FList.SpringColumn := 0;
   FList.ColumnAlignment[1] := AlignTextRight;

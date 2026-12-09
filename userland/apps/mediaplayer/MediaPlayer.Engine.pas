@@ -323,14 +323,13 @@ begin
     VideoIndex := FVideoTrack.Index;
   FSubtitleQueue := TMediaPacketQueue.Create(1024 * 1024, 100000);
   FSubtitleCues.Clear;
-  { The first text subtitle track flagged default is shown. }
-  for Index := 0 to FDemuxer.TrackCount - 1 do
-    if (FDemuxer.Tracks[Index].Kind = mkSubtitle) and FDemuxer.Tracks[Index].DefaultTrack and
-       IsTextSubtitle(FDemuxer.Tracks[Index].CodecName) then
-    begin
+  { Subtitles show by themselves: the first text track flagged default,
+    else the first text track. }
+  for Index := FDemuxer.TrackCount - 1 downto 0 do
+    if (FDemuxer.Tracks[Index].Kind = mkSubtitle) and IsTextSubtitle(FDemuxer.Tracks[Index].CodecName) and
+       ((FSubtitleTrack < 0) or FDemuxer.Tracks[Index].DefaultTrack or
+       not FDemuxer.Tracks[FSubtitleTrack].DefaultTrack) then
       FSubtitleTrack := Index;
-      Break;
-    end;
   FReader := TMediaDemuxThread.Create(FDemuxer, FAudioQueue, FVideoQueue, AudioIndex, VideoIndex, FSubtitleTrack,
     FSubtitleQueue);
   FState := StatePaused;

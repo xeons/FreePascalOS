@@ -252,6 +252,7 @@ begin
   OnThumbnailButton := @ThumbnailButtonPressed;
   FReportedState := StateClosed;
   FPendingSeek := -1;
+  PlaceStatusPanels;
   UpdateTitle;
   UpdateStatus;
   FocusControl(FView);

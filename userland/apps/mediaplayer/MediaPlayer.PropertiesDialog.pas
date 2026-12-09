@@ -91,12 +91,12 @@ begin
       DialogHeight - 3 * DialogMargin - DialogButtonHeight);
     List.Anchors := [akLeft, akTop, akRight, akBottom];
     List.AddColumn('Property', 150);
-    List.AddColumn('Value', 280);
+    List.AddColumn('Value', 250);
     List.SpringColumn := 1;
     for Index := 0 to High(Rows) do
       List.AddRow([Rows[Index].Name, Rows[Index].Value]);
     Dialog.AddButton('Close', CloseResult, DialogWidth - DialogMargin - 80, DialogHeight - DialogMargin -
-      DialogButtonHeight, 80, DialogButtonHeight);
+      DialogButtonHeight, 80, DialogButtonHeight, True, True);
     Say('properties ' + IntToStr(Length(Rows)) + ' rows, ' + IntToStr(Engine.Demuxer.TrackCount) + ' streams');
     Dialog.ShowModal;
   finally

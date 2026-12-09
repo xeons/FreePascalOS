@@ -135,7 +135,8 @@ begin
         begin
           Add('  Sample rate', IntToStr(Track.SampleRate) + ' Hz');
           Add('  Channels', IntToStr(Track.Channels) + ' (' + ChannelLayoutName(Track.Channels) + ')');
-          if Track.BitsPerSample > 0 then
+          { Lossless streams keep a sample size; lossy ones decode to floats. }
+          if (Track.BitsPerSample > 0) and (Track.Codec in [codecPcm, codecFlac]) then
             Add('  Sample size', IntToStr(Track.BitsPerSample) + ' bits');
         end;
     end;
@@ -145,7 +146,7 @@ begin
       if Duration >= 0 then
         Add('  Duration', FormatPreciseTime(Duration));
     end;
-    if Track.Language <> '' then
+    if (Track.Language <> '') and (Track.Language <> 'und') then
       Add('  Language', Track.Language);
     if Track.Name <> '' then
       Add('  Name', Track.Name);

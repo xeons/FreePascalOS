@@ -72,8 +72,8 @@ type
   end;
 
 const
-  DefaultWindowWidth = 720;
-  DefaultWindowHeight = 520;
+  DefaultWindowWidth = 880;
+  DefaultWindowHeight = 600;
 
 function LoadPlayerSettings: TPlayerSettings;
 procedure SavePlayerSettings(const Settings: TPlayerSettings);
