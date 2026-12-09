@@ -663,10 +663,15 @@ how the existing pieces fit together.
       quotas, PCIe rings and interrupts, H2C firmware download, MAC/TRX init, H2C/C2H
       channel, BB/RF/NCTL tables from the firmware file, RTL8852AE power sequence; stages
       logged, rtw89.stage=N; descriptors host tested against rtw89's headers
-- [ ] Realtek rtw89: channel set-up (set_channel mac/bb/rf), TX power, BT coexistence grant,
-      RFK (rtw8852b_rfk.c), role/address CAM, hw scan offload and registering wlan, join
-      (CMAC table, RA), data path, CAM keys, power save, secure-boot (MSS) key choice;
-      RTL8852CE (power-on functions, AXI DMA), RTL8922AE
+- [x] Realtek rtw89 RTL8852BE registers wlan (untested on hardware): channel set-up
+      (set_channel mac/bb/rf, gain tables, RSSI from PPDU status), TX power from the firmware
+      file's elements, BT grant to WLAN, RFK (rtw8852b_rfk.c), station role and address CAM,
+      firmware scans, join (CMAC table, RA), data path with security CAM keys; host tested
+      (TX power words, H2C encoders, rate masks)
+- [ ] Realtek rtw89: protected management frames under MFP (no hardware mgmt encryption: needs
+      software CCMP), DIG/CFO/EDCCA, regulatory domain from the country (REGD element), A-MPDU
+      TX, LPS power save, secure-boot (MSS) key choice; RTL8852AE channel set-up/TX power/RFK;
+      RTL8852CE (power-on functions, AXI DMA, v1 rings/WD), RTL8922AE; AP mode
 - [ ] MediaTek mt76: WFDMA rings, MCU channel, patch and RAM download, connac2 MCU
       commands (hw scan, BSS/STA records, keys, power save, regulatory); MT7925 address map
 - [ ] Access point mode, Wi-Fi Direct, mesh in the drivers (Intel MVM AP MAC context and
