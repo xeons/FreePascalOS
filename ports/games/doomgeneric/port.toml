@@ -45,7 +45,7 @@ license = "GPL-2.0-or-later AND GPL-3.0-or-later"
 license_files = ["LICENSE", "port:files/chocolate-doom/COPYING.md", "port:files/COPYING"]
 maintainer = "FreePascalOS ports"
 categories = ["games"]
-status = "untested"
+status = "tested"
 architectures = ["x86_64", "aarch64"]
 notes = """
 doomgeneric is GPL-2.0-or-later. The music files compiled from

@@ -25,7 +25,7 @@ license = "BSD-3-Clause"
 license_files = ["COPYING.txt"]
 maintainer = "FreePascalOS ports"
 categories = ["games"]
-status = "untested"
+status = "tested"
 architectures = ["x86_64", "aarch64"]
 notes = """
 The release archive is signed by Freedoom's release key (Steven

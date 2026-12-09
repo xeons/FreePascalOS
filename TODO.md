@@ -2092,7 +2092,7 @@ cortex-a72` (see "The AArch64 port" in docs/Architecture.md).
 - [x] Doom: games/doomgeneric (window, scaling, keys, sound effects through
       /dev/audio) and games/freedoom (Phase 1 and 2 IWADs in
       /usr/local/share/games/doom); built for x86-64 and AArch64
-- [ ] Doom: try it on the system and set both ports' status to "tested"
+- [x] Doom: tried on the system (docs/screenshots/doom.png); both ports' status is "tested"
 - [x] Doom: music (Chocolate Doom 3.1.1's OPL player and Nuked OPL3,
       GPL-2.0-or-later there, on a driver of our own that mixes the chip into
       the effects' /dev/audio stream, timed by its frames; OPL3 by default,
