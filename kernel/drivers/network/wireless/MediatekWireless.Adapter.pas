@@ -124,6 +124,8 @@ type
     { Our HE capabilities (when offered). }
     OwnHe: THeCapabilities;
     PowerSaveAllowed: Boolean;
+    { mt792x's runtime power management (MediatekWireless.PowerManagement). }
+    RuntimePowerManagement: Boolean;
     FirmwareLog: Boolean;
 
     PatchData: PByte;

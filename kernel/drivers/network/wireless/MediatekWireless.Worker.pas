@@ -59,7 +59,9 @@
   under the wireless lock like the 802.11 layer's own calls into the
   driver - block-ack requests from the access point - and, every 20 ms
   while frames are held, the reorder buffer's timeouts (mt76's
-  reorder_work).
+  reorder_work) - and the runtime power management: waking the chip
+  when asked, handing it to the firmware when idle
+  (MediatekWireless.PowerManagement).
 }
 unit MediatekWireless.Worker;
 
@@ -73,6 +75,7 @@ uses
 const
   WorkBlockAck = $01;
   WorkReorder = $02;
+  WorkWake = $04;
 
 { Starts the worker (once; passive level). }
 procedure StartMediatekWorker(Adapter: PMediatekAdapter);
@@ -87,7 +90,8 @@ uses
   Kernel.Mutex,
   Processes.Thread,
   Wireless.Devices,
-  MediatekWireless.BlockAck;
+  MediatekWireless.BlockAck,
+  MediatekWireless.PowerManagement;
 
 const
   WorkerPriority = 12;
@@ -106,6 +110,8 @@ begin
   repeat
     WaitForEventWithOptions(Adapter^.WorkEvent, Wait, False);
     Work := AtomicExchange(Adapter^.WorkPending, 0);
+    if (Work and WorkWake) <> 0 then
+      CheckMediatekIdle(Adapter, True);
     if (Work and WorkBlockAck) <> 0 then
     begin
       AcquireMutex(WirelessLock);
@@ -118,6 +124,8 @@ begin
       Wait := ReorderTickMilliseconds
     else
       Wait := IdleTickMilliseconds;
+    if (Work and WorkWake) = 0 then
+      CheckMediatekIdle(Adapter, False);
   until False;
 end;
 

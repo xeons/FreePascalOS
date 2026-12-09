@@ -75,7 +75,10 @@
                          hangs: 1 the probe (ownership, chip id), 2 the
                          WFDMA, 3 the ROM patch, 4 the RAM code, 5 the
                          initialisation (not registered);
-    mt7921.powersave=off no power save, the firmware's deep sleep off;
+    mt7921.powersave=off no power save, the firmware's deep sleep off,
+                         no runtime power management;
+    mt7921.runtimepm=off the chip is not handed to the firmware while
+                         idle;
     mt7921.ht=off, mt7921.vht=off, mt7921.he=off;
     mt7921.fwlog=1       the firmware's log events.
 }
@@ -109,6 +112,7 @@ uses
   MediatekWireless.Station,
   MediatekWireless.BlockAck,
   MediatekWireless.Worker,
+  MediatekWireless.PowerManagement,
   Debug.Output;
 
 function OptionOff(Name: PChar): Boolean;
@@ -290,6 +294,7 @@ begin
   Adapter^.NoVht := OptionOff('mt7921.vht');
   Adapter^.NoHe := OptionOff('mt7921.he');
   Adapter^.PowerSaveAllowed := not OptionOff('mt7921.powersave');
+  Adapter^.RuntimePowerManagement := Adapter^.PowerSaveAllowed and not OptionOff('mt7921.runtimepm');
   Adapter^.FirmwareLog := KernelOptionIsSet('mt7921.fwlog');
   Adapter^.LastSignal := -90;
   Adapter^.Scratch := AllocateKernelMemory(ScratchBytes);
@@ -297,6 +302,7 @@ begin
   InitializeMediatekBlockAck(Adapter);
   Device^.EventHandler := @HandleMediatekEvent;
   Device^.PacketHandler := @HandleMediatekPacket;
+  Device^.WakeRequest := @RequestMediatekWake;
   Device^.HandlerContext := Adapter;
   SayDevice(Device, Model^.Name);
   DebugWrite(', subsystem ');
