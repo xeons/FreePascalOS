@@ -193,6 +193,25 @@ type
     Channel: TRealtekChannel;
     Regulatory: Byte;
 
+    { The station role (RealtekWireless.Station): MAC ID, port, the
+      network type, the access point, the security CAM entries the
+      address CAM points at; a scan running (RealtekWireless.Scan). }
+    RoleCreated: Boolean;
+    MacId: Byte;
+    Port: Byte;
+    NetType: Byte;
+    Trigger: Boolean;
+    AssociationId: Word;
+    BeaconInterval: Word;
+    DtimPeriod: Byte;
+    BssColor: Byte;
+    Bssid: array[0..5] of Byte;
+    SecurityCamValid: Byte;
+    SecurityKeyIds: array[0..6] of Byte;
+    SecurityEntries: array[0..6] of Byte;
+    Scanning: Boolean;
+    ScanState: Pointer;
+
     { The driver's state above the hardware (Drivers.RealtekWireless). }
     Owner: Pointer;
   end;

@@ -44,7 +44,7 @@ DEFAULT = os.path.expanduser(
 
 def load(directory):
     text = ''
-    for name in ['txrx.h', 'pci.h', 'core.h', 'fw.h']:
+    for name in ['txrx.h', 'pci.h', 'core.h', 'fw.h', 'cam.h']:
         with open(os.path.join(directory, name)) as handle:
             text += handle.read() + '\n'
     return text
@@ -75,6 +75,109 @@ def struct_size(text, name):
 def prep(mask, value):
     shift = (mask & -mask).bit_length() - 1
     return (value << shift) & mask
+
+
+def cmac_field(text, name):
+    match = re.search(r'static inline void SET_CMC_TBL_%s\(void \*table, u32 val\)\s*\{\s*'
+                      r'le32p_replace_bits\(\(__le32 \*\)\(table\) \+ (\d+), val, (GENMASK\((\d+),\s*(\d+)\)|BIT\((\d+)\))'
+                      % name, text)
+    if match.group(3) is not None:
+        high, low = int(match.group(3)), int(match.group(4))
+        mask = ((1 << (high + 1)) - 1) & ~((1 << low) - 1)
+    else:
+        mask = 1 << int(match.group(5))
+    return int(match.group(1)), mask
+
+
+def commands(text, m, out):
+    """Sample H2C words as fw.c/cam.c build them, and the CMAC table's
+    fields, for RealtekWireless.CommandLayouts."""
+    p = prep
+    role = (p(m['RTW89_H2C_ROLE_MAINTAIN_W0_MACID'], 5) | p(m['RTW89_H2C_ROLE_MAINTAIN_W0_SELF_ROLE'], 0) |
+            p(m['RTW89_H2C_ROLE_MAINTAIN_W0_UPD_MODE'], 3) | p(m['RTW89_H2C_ROLE_MAINTAIN_W0_WIFI_ROLE'], 1) |
+            p(m['RTW89_H2C_ROLE_MAINTAIN_W0_BAND'], 0) | p(m['RTW89_H2C_ROLE_MAINTAIN_W0_PORT'], 2))
+    out.append('  LinuxSampleRole = $%08X;' % role)
+    join = (p(m['RTW89_H2C_JOININFO_W0_MACID'], 5) | p(m['RTW89_H2C_JOININFO_W0_OP'], 1) |
+            p(m['RTW89_H2C_JOININFO_W0_BAND'], 0) | p(m['RTW89_H2C_JOININFO_W0_WMM'], 1) |
+            p(m['RTW89_H2C_JOININFO_W0_TGR'], 1) | p(m['RTW89_H2C_JOININFO_W0_PORT_ID'], 2) |
+            p(m['RTW89_H2C_JOININFO_W0_NET_TYPE'], 2) | p(m['RTW89_H2C_JOININFO_W0_WIFI_ROLE'], 1) |
+            p(m['RTW89_H2C_JOININFO_W0_SELF_ROLE'], 0))
+    out.append('  LinuxSampleJoin = $%08X;' % join)
+    # The address CAM: index 3, valid, infrastructure, MAC ID 5, port 1,
+    # BSSID CAM 2, AID 0x123, trigger, colour 9; own 00:11:22:33:44:55,
+    # peer 66:77:88:99:aa:bb; security slot 0 (key 1, entry 4) and
+    # slot 2 (key 2, entry 6).
+    own = [0x00, 0x11, 0x22, 0x33, 0x44, 0x55]
+    peer = [0x66, 0x77, 0x88, 0x99, 0xAA, 0xBB]
+    sma_hash = tma_hash = 0
+    for i in range(6):
+        sma_hash ^= own[i]
+        tma_hash ^= peer[i]
+    w = [0] * 15
+    w[1] = p(m['ADDR_CAM_W1_IDX'], 3) | p(m['ADDR_CAM_W1_OFFSET'], 0) | p(m['ADDR_CAM_W1_LEN'], 0x40)
+    w[2] = (p(m['ADDR_CAM_W2_VALID'], 1) | p(m['ADDR_CAM_W2_NET_TYPE'], 2) | p(m['ADDR_CAM_W2_SMA_HASH'], sma_hash) |
+            p(m['ADDR_CAM_W2_TMA_HASH'], tma_hash))
+    w[3] = p(m['ADDR_CAM_W3_BSSID_CAM_IDX'], 2)
+    w[4] = own[0] | own[1] << 8 | own[2] << 16 | own[3] << 24
+    w[5] = own[4] | own[5] << 8 | peer[0] << 16 | peer[1] << 24
+    w[6] = peer[2] | peer[3] << 8 | peer[4] << 16 | peer[5] << 24
+    w[8] = (p(m['ADDR_CAM_W8_PORT_INT'], 1) | p(m['ADDR_CAM_W8_TSF_SYNC'], 1) | p(m['ADDR_CAM_W8_TF_TRS'], 1) |
+            p(m['ADDR_CAM_W8_MACID'], 5))
+    w[9] = (p(m['ADDR_CAM_W9_AID12'], 0x123) | p(m['ADDR_CAM_W9_SEC_ENT0_KEYID'], 1) |
+            p(m['ADDR_CAM_W9_SEC_ENT2_KEYID'], 2))
+    w[10] = p(m['ADDR_CAM_W10_SEC_ENT_VALID'], 0x05) | p(m['ADDR_CAM_W10_SEC_ENT0'], 4) | p(m['ADDR_CAM_W10_SEC_ENT2'], 6)
+    w[12] = p(m['ADDR_CAM_W12_BSSID_IDX'], 2) | p(m['ADDR_CAM_W12_BSSID_LEN'], 8)
+    w[13] = (p(m['ADDR_CAM_W13_BSSID_VALID'], 1) | p(m['ADDR_CAM_W13_BSSID_MASK'], m['RTW89_BSSID_MATCH_ALL']) |
+             p(m['ADDR_CAM_W13_BSSID_BSS_COLOR'], 9) | p(m['ADDR_CAM_W13_BSSID_BSSID0'], peer[0]) |
+             p(m['ADDR_CAM_W13_BSSID_BSSID1'], peer[1]))
+    w[14] = peer[2] | peer[3] << 8 | peer[4] << 16 | peer[5] << 24
+    out.append('  LinuxSampleAddressCam: array[0..14] of LongWord = (%s);' % ', '.join('$%08X' % x for x in w))
+    # The CMAC table's fields (word index, mask).
+    names = ['TXPWR_MODE', 'NTX_PATH_EN', 'PATH_MAP_A', 'PATH_MAP_B', 'PATH_MAP_C', 'PATH_MAP_D', 'ANTSEL_A',
+             'ANTSEL_B', 'ANTSEL_C', 'ANTSEL_D', 'MGQ_RPT_EN', 'DOPPLER_CTRL', 'TXPWR_TOLERENCE', 'DISRTSFB',
+             'DISDATAFB', 'RTS_RTY_LOWEST_RATE', 'RTS_TXCNT_LMT_SEL', 'DATA_TXCNT_LMT_SEL', 'ULDL', 'MULTI_PORT_ID',
+             'NOMINAL_PKT_PADDING', 'NOMINAL_PKT_PADDING40', 'NOMINAL_PKT_PADDING80', 'NOMINAL_PKT_PADDING160',
+             'BSR_QUEUE_SIZE_FORMAT', 'DATA_DCM']
+    fields = [cmac_field(text, n) for n in names]
+    out.append('  LinuxCmacFieldCount = %d;' % len(fields))
+    out.append('  LinuxCmacFields: array[0..%d, 0..1] of LongWord = (%s);' % (
+        len(fields) - 1, ', '.join('(%d, $%X)' % f for f in fields)))
+    # A scan channel: period 105, dwell 20, channel 52, band 1, 20 MHz,
+    # notify 0x1F, 2 probes (3, 4), TX, pause data, DFS.
+    w0 = (p(m['RTW89_H2C_CHINFO_W0_PERIOD'], 105) | p(m['RTW89_H2C_CHINFO_W0_DWELL'], 20) |
+          p(m['RTW89_H2C_CHINFO_W0_CENTER_CH'], 52) | p(m['RTW89_H2C_CHINFO_W0_PRI_CH'], 52))
+    w1 = (p(m['RTW89_H2C_CHINFO_W1_BW'], 0) | p(m['RTW89_H2C_CHINFO_W1_ACTION'], 0x1F) |
+          p(m['RTW89_H2C_CHINFO_W1_NUM_PKT'], 2) | p(m['RTW89_H2C_CHINFO_W1_TX'], 1) |
+          p(m['RTW89_H2C_CHINFO_W1_PAUSE_DATA'], 1) | p(m['RTW89_H2C_CHINFO_W1_BAND'], 1) |
+          p(m['RTW89_H2C_CHINFO_W1_PKT_ID'], 0xFF) | p(m['RTW89_H2C_CHINFO_W1_DFS'], 1))
+    w2 = p(m['RTW89_H2C_CHINFO_W2_PKT0'], 3) | p(m['RTW89_H2C_CHINFO_W2_PKT1'], 4) | 0xFFFF0000
+    out.append('  LinuxSampleScanChannel: array[0..3] of LongWord = ($%08X, $%08X, $%08X, $FFFFFFFF);' % (w0, w1, w2))
+    out.append('  LinuxScanChannelBytes = %d;' % struct_size(text, 'rtw89_h2c_chinfo_elem'))
+    out.append('  LinuxScanOffloadBytes = %d;' % struct_size(text, 'rtw89_h2c_scanofld'))
+    out.append('  LinuxAddressCamBytes = %d;' % struct_size(text, 'rtw89_h2c_addr_cam_v0'))
+    # The scan offload: MAC ID 0, port 0, enabled, back to channel 36/20 on 5 GHz.
+    s0 = (p(m['RTW89_H2C_SCANOFLD_W0_MACID'], 0) | p(m['RTW89_H2C_SCANOFLD_W0_PORT_ID'], 0) |
+          p(m['RTW89_H2C_SCANOFLD_W0_OPERATION'], 1) | p(m['RTW89_H2C_SCANOFLD_W0_TARGET_CH_BAND'], 1))
+    s1 = (p(m['RTW89_H2C_SCANOFLD_W1_NOTIFY_END'], 1) | p(m['RTW89_H2C_SCANOFLD_W1_TARGET_CH_MODE'], 1) |
+          p(m['RTW89_H2C_SCANOFLD_W1_TARGET_CH_BW'], 0) | p(m['RTW89_H2C_SCANOFLD_W1_TARGET_PRI_CH'], 36) |
+          p(m['RTW89_H2C_SCANOFLD_W1_TARGET_CENTRAL_CH'], 36))
+    out.append('  LinuxSampleScanOffload0 = $%08X;' % s0)
+    out.append('  LinuxSampleScanOffload1 = $%08X;' % s1)
+    # Rate adaptation: HE|OFDM, 80 MHz, MAC ID 0, update all, SGI, LDPC,
+    # STBC, 2 streams, mask 0xFFF000FFF0.
+    ra = (p(m['RTW89_H2C_RA_W0_MODE'], 0x12) | p(m['RTW89_H2C_RA_W0_BW_CAP'], 2) | p(m['RTW89_H2C_RA_W0_MACID'], 0) |
+          p(m['RTW89_H2C_RA_W0_UPD_ALL'], 1) | p(m['RTW89_H2C_RA_W0_SGI'], 1) | p(m['RTW89_H2C_RA_W0_LDPC'], 1) |
+          p(m['RTW89_H2C_RA_W0_STBC'], 1) | p(m['RTW89_H2C_RA_W0_SS_NUM'], 1))
+    out.append('  LinuxSampleRate = $%08X;' % ra)
+    ba = (p(m['RTW89_H2C_BA_CAM_W0_VALID'], 1) | p(m['RTW89_H2C_BA_CAM_W0_INIT_REQ'], 1) |
+          p(m['RTW89_H2C_BA_CAM_W0_ENTRY_IDX'], 1) | p(m['RTW89_H2C_BA_CAM_W0_TID'], 6) |
+          p(m['RTW89_H2C_BA_CAM_W0_MACID'], 5) | p(m['RTW89_H2C_BA_CAM_W0_BMAP_SIZE'], 4) |
+          p(m['RTW89_H2C_BA_CAM_W0_SSN'], 0x234))
+    out.append('  LinuxSampleBaCam = $%08X;' % ba)
+    # The scan report C2H's fields.
+    out.append('  LinuxScanReportChannelMask = $%X;' % m['RTW89_C2H_SCANOFLD_W2_PRI_CH'])
+    out.append('  LinuxScanReportReasonMask = $%X;' % m['RTW89_C2H_SCANOFLD_W2_RSN'])
+    out.append('  LinuxScanReportBandMask = $%X;' % m['RTW89_C2H_SCANOFLD_W5_BAND'])
 
 
 def main():
@@ -146,6 +249,8 @@ def main():
     rpp = (prep(m['RTW89_PCI_RPP_SEQ'], 33) | prep(m['RTW89_PCI_RPP_TX_STATUS'], 1) |
            prep(m['RTW89_PCI_RPP_QSEL'], 0x12) | prep(m['RTW89_PCI_RPP_MACID'], 5))
     out.append('  LinuxSampleRpp = $%08X;' % rpp)
+
+    commands(text, m, out)
 
     path = os.path.join(HERE, 'WirelessTest.RealtekLayouts.inc')
     with open(path, 'w') as handle:

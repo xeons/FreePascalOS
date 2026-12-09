@@ -116,6 +116,7 @@ uses
   RealtekWireless.TransmitPower,
   RealtekWireless.Coexistence,
   RealtekWireless.ReceivePaths,
+  RealtekWireless.WlanAdapter,
   Debug.Output;
 
 type
@@ -409,15 +410,18 @@ begin
   DebugWriteDecimal(Device^.ReceivedPackets);
   DebugWrite(' packets received so far');
   SayEnd;
-  SleepMilliseconds(2000);
-  Say(Device, 'two seconds later: ');
-  DebugWriteDecimal(Device^.InterruptCount);
-  DebugWrite(' interrupts, ');
-  DebugWriteDecimal(Device^.ReceivedPackets);
-  DebugWrite(' packets (frames heard on the default channel count here)');
-  SayEnd;
-  SayLine(Device, 'the calibration, channel set-up and the wlan adapter are not done yet; the chip is powered off again');
-  StopAdapter(Adapter);
+  if StageDone(Adapter, StageCalibration) then
+  begin
+    StopAdapter(Adapter);
+    Exit;
+  end;
+  if not RegisterRealtekAdapter(Device, Device^.Model^.Name) then
+  begin
+    SayLine(Device, 'the wlan adapter could not be registered; the chip is powered off again');
+    StopAdapter(Adapter);
+    Exit;
+  end;
+  StageDone(Adapter, StageRegistered);
 end;
 
 procedure RequestNextFirmware(Adapter: PRealtekAdapter); forward;

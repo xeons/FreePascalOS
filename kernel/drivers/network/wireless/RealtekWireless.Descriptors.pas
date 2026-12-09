@@ -131,6 +131,8 @@ type
     DisableDataFallback: Boolean;
     Port: Byte;
     MaximumAggregation: Byte;
+    { The lowest rate retries fall back to (RTW89_HW_RATE_*). }
+    DataRetryLowestRate: Word;
     SecurityEnable: Boolean;
     SecurityType: Byte;
     SecurityCamIndex: Byte;
@@ -311,7 +313,7 @@ begin
       Word0 := Word0 or Flag(UseRate, $40000000) or ((LongWord(DataBandwidth) and 3) shl 28) or
         ((LongWord(GiLtf) and 7) shl 25) or ((LongWord(DataRate) and $1FF) shl 16);
     PutLong(Info, 0, Word0);
-    PutLong(Info, 4, MaximumAggregation);
+    PutLong(Info, 4, MaximumAggregation or ((LongWord(DataRetryLowestRate) and $1FF) shl 16));
     Word2 := Flag(SecurityEnable, $100) or SecurityCamIndex;
     if not V1 then
       Word2 := Word2 or ((LongWord(SecurityType) and $F) shl 9);

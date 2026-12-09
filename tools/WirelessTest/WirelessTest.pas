@@ -48,6 +48,7 @@ uses
   WirelessTest.Realtek,
   WirelessTest.RealtekDescriptors,
   WirelessTest.RealtekPhy,
+  WirelessTest.RealtekCommands,
   WirelessTest.Mediatek,
   Crypto.Pbkdf2,
   Crypto.Digests,
@@ -345,6 +346,7 @@ begin
   TestRealtek(FirmwareFolder);
   TestRealtekDescriptors(FirmwareFolder);
   TestRealtekPhy(FirmwareFolder);
+  TestRealtekCommands;
   TestMediatek(FirmwareFolder);
   FinishChecks('WIRELESS TEST');
 end.
