@@ -136,8 +136,8 @@ var
   CckShape, OfdmShape: Byte;
   Index: Integer;
 begin
-  CckShape := TxShapeIndex(Device^.PowerTables, Channel.Band, RateSectionCck, Device^.Regulatory);
-  OfdmShape := TxShapeIndex(Device^.PowerTables, Channel.Band, RateSectionOfdm, Device^.Regulatory);
+  CckShape := TxShapeIndex(Device^.PowerTables, Channel.Band, RateSectionCck, Device^.Regulatory[Channel.Band]);
+  OfdmShape := TxShapeIndex(Device^.PowerTables, Channel.Band, RateSectionOfdm, Device^.Regulatory[Channel.Band]);
   if Channel.Band = RealtekBand2Ghz then
     for Index := 0 to 7 do
       if Channel.Channel = 14 then
@@ -165,7 +165,7 @@ begin
   Address := RegPwrLmt;
   for TxCount := 0 to 1 do
   begin
-    LimitWordsOf(Device^.PowerTables, Channel, TxCount, Device^.Regulatory, Words);
+    LimitWordsOf(Device^.PowerTables, Channel, TxCount, Device^.Regulatory[Channel.Band], Words);
     for Index := 0 to LimitWords - 1 do
     begin
       Write32(Device, Address, Words[Index]);
@@ -175,7 +175,7 @@ begin
   Address := RegPwrRuLmt;
   for TxCount := 0 to 1 do
   begin
-    LimitRuWordsOf(Device^.PowerTables, Channel, TxCount, Device^.Regulatory, Words);
+    LimitRuWordsOf(Device^.PowerTables, Channel, TxCount, Device^.Regulatory[Channel.Band], Words);
     for Index := 0 to LimitRuWords - 1 do
     begin
       Write32(Device, Address, Words[Index]);

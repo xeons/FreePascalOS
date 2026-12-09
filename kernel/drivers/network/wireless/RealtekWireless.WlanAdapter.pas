@@ -396,6 +396,8 @@ begin
     (Length + SecurityHeaderBytes > DataSlotBytes - DataFrameOffset) then
   begin
     Result := SendFrame(Device, ChannelBestEffort, Description, Frame, Length);
+    if not Result then
+      Device^.TransmitBlocked := True;
     Exit;
   end;
   { The key's header is the driver's to build (no hardware security
@@ -422,8 +424,20 @@ begin
   Description.SecurityKeyId := Key^.KeyId;
   Result := SendFrame(Device, ChannelBestEffort, Description, Buffer, Length + SecurityHeaderBytes);
   if not Result then
+  begin
     Dec(Key^.TransmitPn);
+    Device^.TransmitBlocked := True;
+  end;
   ReleaseSpinLock(Link^.TransmitLock, Previous);
+end;
+
+procedure TransmitSpaceFreed(Device: PRealtekDevice);
+var
+  Link: PRealtekLink;
+begin
+  Link := LinkOf(Device);
+  if (Link <> nil) and (Link^.Wireless <> nil) then
+    WirelessTransmitReady(Link^.Wireless);
 end;
 
 { --- Keys ------------------------------------------------------------------- }
@@ -775,6 +789,7 @@ begin
   Inc(LinkCount);
   SetC2hForward(@ForwardC2h);
   Device^.FrameHandler := @ReceiveFrame;
+  Device^.TransmitReadyHandler := @TransmitSpaceFreed;
   FillChar(Routines, SizeOf(Routines), 0);
   Routines.StartScan := @StartScan;
   Routines.StopScan := @StopScan;

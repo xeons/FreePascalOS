@@ -249,6 +249,7 @@ var
   Firmware: TRealtekFirmware;
   Stream: TFileStream;
   Path: string;
+  Domains: array[0..2] of Byte;
 begin
   Check((TxPowerReference(0, 0) = TxReference0) and (TxPowerReference(0, 12) = TxReference12),
     'rtw8852bx_bb_cal_txpwr_ref');
@@ -266,6 +267,10 @@ begin
     Stream.Free;
   end;
   ParseRealtekContainer(@Data[0], Length(Data), Firmware);
+  Check(RegulatoryForCountry(Firmware, 'U', 'S', Domains) and (Domains[0] = 2) and (Domains[1] = 2) and
+    (Domains[2] = 4) and RegulatoryForCountry(Firmware, 'G', 'B', Domains) and (Domains[1] = 14) and
+    not RegulatoryForCountry(Firmware, #$FF, #$FF, Domains) and (Domains[0] = RegulatoryWorldwide),
+    'rtw8852b REGD element: US is FCC (6 GHz NA), GB is UK, an unprogrammed efuse is worldwide');
   TestPowerFor(Firmware, 1, Rfe1ByRate2Ghz, Rfe1ByRate5Ghz, Rfe1Offset2Ghz, Rfe1Offset5Ghz, Rfe1LimitCh6Tx0,
     Rfe1LimitCh6Tx1, Rfe1LimitRuCh6Tx0, Rfe1LimitRuCh6Tx1, Rfe1LimitCh38Tx0, Rfe1LimitCh38Tx1, Rfe1LimitRuCh38Tx0,
     Rfe1LimitRuCh38Tx1, Rfe1LimitCh42Tx0, Rfe1LimitCh42Tx1, Rfe1LimitRuCh42Tx0, Rfe1LimitRuCh42Tx1,

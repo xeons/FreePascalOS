@@ -140,6 +140,9 @@ type
     Length: Integer);
   { Called for each received WLAN frame. }
   TFrameHandler = procedure(Device: PRealtekDevice; Descriptor: Pointer; Frame: PByte; Length: Integer);
+  { Called when release reports free data ring slots after a refused
+    transmission. }
+  TTransmitReadyHandler = procedure(Device: PRealtekDevice);
 
   TRealtekDevice = record
     Pci: PPciDevice;
@@ -181,6 +184,8 @@ type
     FirmwareMajor, FirmwareMinor, FirmwareSubVersion, FirmwareSubIndex: Byte;
     C2hHandler: TC2hHandler;
     FrameHandler: TFrameHandler;
+    TransmitReadyHandler: TTransmitReadyHandler;
+    TransmitBlocked: Boolean;
     { The firmware's register messages (H2CREG/C2HREG counters). }
     RegisterMessagesSent, RegisterMessagesReceived: Byte;
 
@@ -191,7 +196,8 @@ type
     Gain: TBbGainInfo;
     PowerTables: TRealtekPowerTables;
     Channel: TRealtekChannel;
-    Regulatory: Byte;
+    { By band (2.4, 5, 6 GHz). }
+    Regulatory: array[0..2] of Byte;
 
     { The station role (RealtekWireless.Station): MAC ID, port, the
       network type, the access point, the security CAM entries the

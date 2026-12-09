@@ -247,7 +247,13 @@ begin
         begin
           { rtw89_c2h_done_ack: w2 class, function, status, sequence. }
           if Length >= 4 then
+          begin
             LastDone := GetLong(Payload, 0) and $FFFFFF or (LongWord(Payload[2]) shl 24);
+            { H2C_FUNC_ADD_SCANOFLD_CH: only the return's low 6 bits are
+              a status (RTW89_C2H_SCAN_DONE_ACK_RETURN). }
+            if (((Payload[0] shr 2) and $3F) = $9) and (Payload[1] = $16) then
+              LastDone := LastDone and $3FFFFFFF;
+          end;
           Inc(DoneCount);
           Exit;
         end;

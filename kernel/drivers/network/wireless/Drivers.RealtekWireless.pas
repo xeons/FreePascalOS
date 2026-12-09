@@ -262,6 +262,20 @@ begin
     Device^.FirmwareSubVersion := Adapter^.Image.SubVersion;
     Device^.FirmwareSubIndex := Adapter^.Image.SubIndex;
     ChooseRealtekPowerTables(Adapter^.Firmware, Device^.RfeType, Device^.PowerTables);
+    { The efuse's country (when programmed) chooses the limits' domain. }
+    if RegulatoryForCountry(Adapter^.Firmware, Device^.Efuse.CountryCode[0], Device^.Efuse.CountryCode[1],
+      Device^.Regulatory) then
+    begin
+      Say(Device, 'TX power limits of the efuse''s country ');
+      DebugWriteCharacter(Device^.Efuse.CountryCode[0]);
+      DebugWriteCharacter(Device^.Efuse.CountryCode[1]);
+      DebugWrite(' (domains ');
+      DebugWriteDecimal(Device^.Regulatory[0]);
+      DebugWrite('/');
+      DebugWriteDecimal(Device^.Regulatory[1]);
+      DebugWrite(')');
+      SayEnd;
+    end;
     Say(Device, 'TX power tables for RFE ');
     DebugWriteDecimal(Device^.RfeType);
     DebugWrite(': by rate ');

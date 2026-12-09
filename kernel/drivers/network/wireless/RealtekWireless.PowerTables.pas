@@ -78,6 +78,7 @@ const
   ElementTxPowerLimitRu5Ghz = 14;
   ElementTxPowerLimitRu6Ghz = 15;
   ElementTxShapeLimit = 16;
+  ElementRegulatory = 20;
 
   { enum rtw89_rate_section. }
   RateSectionCck = 0;
@@ -117,6 +118,11 @@ type
 { rtw89_fw_recognize_txpwr_from_elm for every element: for each table
   the element of the RFE type, else the default (RFE 0). }
 procedure ChooseRealtekPowerTables(const Firmware: TRealtekFirmware; RfeType: Byte; out Tables: TRealtekPowerTables);
+{ The regulatory domains (2.4, 5, 6 GHz) of a country in the REGD
+  element (rtw89_fw_regd_entry: alpha2, rule per band); False (and
+  worldwide) when the file or the element does not name it. }
+function RegulatoryForCountry(const Firmware: TRealtekFirmware; First, Second: Char; out Regulatory: array of Byte):
+  Boolean;
 { rtw89_phy_read_txpwr_byrate (rf units, 1/4 dB) for band and the
   20 MHz width: Section, Nss, Index (non-OFDMA). }
 function ByRatePower(const Tables: TRealtekPowerTables; Band, Section, Nss, Index: Byte): ShortInt;
@@ -184,6 +190,39 @@ end;
 
 { An entry longer than the structure is taken only when the extra bytes
   are zero (__fw_txpwr_entry_acceptable). }
+function RegulatoryForCountry(const Firmware: TRealtekFirmware; First, Second: Char; out Regulatory: array of Byte):
+  Boolean;
+var
+  Index, Band: Integer;
+  Number, Count: LongWord;
+  Body, Entry: PByte;
+  EntryBytes: Byte;
+begin
+  Result := False;
+  for Band := 0 to High(Regulatory) do
+    Regulatory[Band] := RegulatoryWorldwide;
+  for Index := 0 to Firmware.ElementCount - 1 do
+  begin
+    if Firmware.Elements[Index].Identifier <> ElementRegulatory then
+      Continue;
+    Body := Firmware.Elements[Index].Body;
+    EntryBytes := Body[3];
+    Count := GetLong(Body, 4);
+    if (EntryBytes < 5) or (QWord(Count) * EntryBytes > Firmware.Elements[Index].Size) then
+      Continue;
+    for Number := 0 to Count - 1 do
+    begin
+      Entry := Body + 8 + Number * EntryBytes;
+      if (Char(Entry[0]) <> First) or (Char(Entry[1]) <> Second) then
+        Continue;
+      for Band := 0 to High(Regulatory) do
+        if Band <= 2 then
+          Regulatory[Band] := Entry[2 + Band];
+      Exit(True);
+    end;
+  end;
+end;
+
 function EntryAcceptable(Entry: PByte; EntryBytes, StructureBytes: Integer): Boolean;
 var
   Index: Integer;
