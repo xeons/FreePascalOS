@@ -83,6 +83,7 @@ uses
   Kernel.Scheduler,
   RealtekWireless.Registers,
   RealtekWireless.Models,
+  RealtekWireless.EfuseData,
   Debug.Output;
 
 type
@@ -393,6 +394,8 @@ begin
       Device^.Address[Index] := Logical[EfuseMacAddressOffset + Index];
     Device^.RfeType := Logical[EfuseRfeTypeOffset];
     Device^.EfuseValid := True;
+    if Device^.Model^.Chip = ChipRtl8852b then
+      ParseEfuse8852b(Logical, Device^.Efuse);
     Say(Device, 'efuse: MAC address ');
     for Index := 0 to 5 do
     begin
@@ -407,6 +410,32 @@ begin
   else
   begin
     Say(Device, 'the efuse could not be read');
+    SayEnd;
+  end;
+  { rtw89_read_phycap: the calibration bytes at physical 0x580. }
+  if Device^.EfuseValid and (Device^.Model^.Chip = ChipRtl8852b) and
+    DumpEfuse(Device, Physical, PhycapAddress, PhycapBytes) then
+  begin
+    ParsePhycap8852b(Physical, Device^.Efuse);
+    Say(Device, 'efuse: thermal ');
+    DebugWriteHex(Device^.Efuse.Thermal[0], 2);
+    DebugWrite('/');
+    DebugWriteHex(Device^.Efuse.Thermal[1], 2);
+    DebugWrite(', RX gain offsets ');
+    if Device^.Efuse.OffsetValid then
+      DebugWrite('programmed')
+    else
+      DebugWrite('none');
+    DebugWrite(', power calibration ');
+    if Device^.Efuse.PowerCalibrated then
+      DebugWrite('done')
+    else
+      DebugWrite('not done');
+    DebugWrite(', thermal trim ');
+    if Device^.Efuse.ThermalTrimValid then
+      DebugWrite('yes')
+    else
+      DebugWrite('no');
     SayEnd;
   end;
   FreeKernelMemory(Physical);

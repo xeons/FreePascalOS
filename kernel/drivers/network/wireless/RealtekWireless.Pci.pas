@@ -689,7 +689,9 @@ var
   Report: TReleaseReport;
   Offset, Channel: Integer;
   Ring: PTransmitRing;
+  Freed: Boolean;
 begin
+  Freed := False;
   ReadReceiveDescriptor(Buffer, ReceiveInfoBytes, False, Description);
   Offset := Description.Offset;
   while Offset + 4 <= WrittenBytes do
@@ -706,8 +708,14 @@ begin
     begin
       Ring^.Busy[Report.Sequence] := False;
       Dec(Ring^.BusyCount);
+      Freed := Freed or (Channel = ChannelBestEffort);
     end;
     ReleaseSpinLockAtCurrentLevel(Device^.RingLock);
+  end;
+  if Freed and Device^.TransmitBlocked and Assigned(Device^.TransmitReadyHandler) then
+  begin
+    Device^.TransmitBlocked := False;
+    Device^.TransmitReadyHandler(Device);
   end;
 end;
 
@@ -734,7 +742,7 @@ begin
           Device^.C2hHandler(Device, Category, ClassId, FunctionId, Buffer + Description.Offset + C2hHeaderBytes,
             Length - C2hHeaderBytes);
       end;
-    ReceiveTypeWifi:
+    ReceiveTypeWifi, ReceiveTypePpduStatus:
       if Assigned(Device^.FrameHandler) then
         Device^.FrameHandler(Device, @Description, Buffer + Description.Offset, Description.PacketSize);
   end;

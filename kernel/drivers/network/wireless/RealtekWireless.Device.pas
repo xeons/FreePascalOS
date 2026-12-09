@@ -69,7 +69,10 @@ uses
   Io.Dma,
   Io.PciMessageInterrupts,
   RealtekWireless.Models,
-  RealtekWireless.Quotas;
+  RealtekWireless.Quotas,
+  RealtekWireless.ChannelPlan,
+  RealtekWireless.EfuseData,
+  RealtekWireless.PowerTables;
 
 const
   { The DMA channels (rtw89_tx_channel): ACH0-7, B0MG 8, B0HI 9,
@@ -137,6 +140,9 @@ type
     Length: Integer);
   { Called for each received WLAN frame. }
   TFrameHandler = procedure(Device: PRealtekDevice; Descriptor: Pointer; Frame: PByte; Length: Integer);
+  { Called when release reports free data ring slots after a refused
+    transmission. }
+  TTransmitReadyHandler = procedure(Device: PRealtekDevice);
 
   TRealtekDevice = record
     Pci: PPciDevice;
@@ -178,6 +184,42 @@ type
     FirmwareMajor, FirmwareMinor, FirmwareSubVersion, FirmwareSubIndex: Byte;
     C2hHandler: TC2hHandler;
     FrameHandler: TFrameHandler;
+    TransmitReadyHandler: TTransmitReadyHandler;
+    TransmitBlocked: Boolean;
+    { The firmware's register messages (H2CREG/C2HREG counters). }
+    RegisterMessagesSent, RegisterMessagesReceived: Byte;
+
+    { The PHY: what the efuse and the BB gain table said, the transmit
+      power tables, the channel tuned to, the regulatory domain
+      (RTW89_WW = 0). }
+    Efuse: TRealtekEfuseData;
+    Gain: TBbGainInfo;
+    PowerTables: TRealtekPowerTables;
+    Channel: TRealtekChannel;
+    { By band (2.4, 5, 6 GHz). }
+    Regulatory: array[0..2] of Byte;
+
+    { The station role (RealtekWireless.Station): MAC ID, port, the
+      network type, the access point, the security CAM entries the
+      address CAM points at; a scan running (RealtekWireless.Scan). }
+    RoleCreated: Boolean;
+    MacId: Byte;
+    Port: Byte;
+    NetType: Byte;
+    Trigger: Boolean;
+    AssociationId: Word;
+    BeaconInterval: Word;
+    DtimPeriod: Byte;
+    BssColor: Byte;
+    Bssid: array[0..5] of Byte;
+    SecurityCamValid: Byte;
+    SecurityKeyIds: array[0..6] of Byte;
+    SecurityEntries: array[0..6] of Byte;
+    Scanning: Boolean;
+    ScanState: Pointer;
+    { The calibrations' state (RealtekWireless.Calibration). }
+    CalibrationState: Pointer;
+
     { The driver's state above the hardware (Drivers.RealtekWireless). }
     Owner: Pointer;
   end;

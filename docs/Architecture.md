@@ -11916,7 +11916,7 @@ Panel's Wi-Fi tab, the taskbar's Wi-Fi icon).
   Wireless.Thread       management frames, EAPOL, timers under the wireless lock
 =========== Wireless.Adapters (the driver interface) ===========
   Drivers.IntelWireless (AX210, AX211; station, AP, P2P)   Drivers.SimulatedRadio (simradio)
-  Drivers.MediatekWireless (MT7921, MT7922; station)       Drivers.RealtekWireless (to the PHY tables, not registered)
+  Drivers.MediatekWireless (MT7921, MT7922; station)       Drivers.RealtekWireless (RTL8852BE; station)
 ```
 
 ### The 802.11 layer
@@ -12291,14 +12291,16 @@ machine (8086:2725):
 
 `Drivers.RealtekWireless` and the `RealtekWireless.*` units translate
 Linux's rtw89 (dual GPL-2.0/BSD-3-Clause; translated under BSD-3-Clause
-with Realtek's notice in each unit). **The RTL8852BE and RTL8852AE are
-brought up to the PHY tables (stage 6 of 8); no wlan adapter is
-registered yet** (no channel set-up, calibration, scans, joins or data).
+with Realtek's notice in each unit). **The RTL8852BE registers a wlan
+adapter** (stage 8: scans by the firmware, joins WPA2/WPA3 networks
+through the wireless service, passes data with the hardware's
+CCMP/GCMP); the RTL8852AE goes to the PHY tables (stage 6: its channel
+set-up is not translated). Untested on hardware.
 
 | PCI ID (10ec:) | Part | Firmware (`/lib/firmware/rtw89/`) | Goes to |
 |---|---|---|---|
-| 8852, a85a | RTL8852AE (802.11ax, 2x2) | `rtw8852a_fw-1.bin`, `rtw8852a_fw.bin` | stage 6 |
-| b852, b85b | RTL8852BE (802.11ax, 2x2) | `rtw8852b_fw-2.bin`, `-1`, `rtw8852b_fw.bin` | stage 6 |
+| 8852, a85a | RTL8852AE (802.11ax, 2x2) | `rtw8852a_fw-1.bin`, `rtw8852a_fw.bin` | stage 6 (tables) |
+| b852, b85b | RTL8852BE (802.11ax, 2x2) | `rtw8852b_fw-2.bin`, `-1`, `rtw8852b_fw.bin` | stage 8 (wlan) |
 | c852 | RTL8852CE (802.11ax, 6 GHz, 160 MHz) | `rtw8852c_fw-2.bin`, `-1`, `rtw8852c_fw.bin` | file checked only |
 | 8922, 892b | RTL8922AE (802.11be) | recognized only | - |
 
@@ -12362,9 +12364,95 @@ and powers the chip off again (for bisecting on hardware):
    RF tables per path with the list of registers told to the firmware
    (`rtw89_fw_h2c_rf_reg`, H2C category 2 classes 8/9), the NCTL block
    and its table. The tables come from the firmware file's elements
-   (formats 1 and 2), walked for the chip's RFE type and CV.
-7. **calibration**: not done (see below).
-8. **registered**: not done.
+   (formats 1 and 2), walked for the chip's RFE type and CV. The BB
+   gain table (element 3) is kept, not written: LNA/TIA gains and RPL
+   offsets per gain band and path (`rtw89_phy_config_bb_gain_ax`,
+   `RealtekWireless.EfuseData`). Then, the RTL8852B only, what
+   `rtw89_core_start` does after the tables: Bluetooth coexistence
+   (`RealtekWireless.Coexistence`: the arbiter in Realtek mode, the WLAN's
+   responses and beacons at high priority, the TRX masks, the antenna's
+   control path and the grant forced to the WLAN - there is no time
+   sharing with Bluetooth), `bb_sethw` (the RPL bases), the PHY status
+   IEs and both RX paths (`RealtekWireless.ReceivePaths`), the TX power
+   unit and references, the power trim from phycap (thermal and PA
+   bias), the first channel (2.4 GHz channel 1) and PPDU status reports
+   to the host.
+7. **calibration** (`RealtekWireless.Calibration*`, rtw8852b_rfk.c):
+   DPK init, RCK, DACK and RX DCK once; RX DCK, IQK, TSSI and DPK on
+   every channel the station joins, TSSI's scan mode while the firmware
+   scans; DPK tracking with the temperature.
+8. **registered** (`RealtekWireless.Station`, `RealtekWireless.Scan`,
+   `RealtekWireless.WlanAdapter`): the station role created
+   (`rtw89_mac_vif_init`), the adapter registered with the 802.11 layer.
+
+**Channels** (`RealtekWireless.Channel`, `RealtekWireless.ChannelPlan`):
+`rtw8852bx_set_channel_mac/bb` and `rtw8852b_set_channel_rf` between
+`set_channel_help`'s enter and leave (the scheduler paused through the
+firmware's register messages, H2CREG `SCH_TX_EN`; PPDU status off; the
+BB held in reset): the MAC's RF mode and subcarrier, the BB's band, SCO
+compensation, CCK thresholds and filter, the LNA/TIA gain errors of the
+band, the efuse's RX gain offsets and the RPL compensation, the
+bandwidth and primary channel, the 5 MHz masks, the channel index; the
+synthesizer (RF 0x18 with the LCK check and its three recoveries) and
+the RX baseband filter of both paths. `RealtekWireless.ChannelPlan`
+(pure) describes the channel as `rtw89_chan_create` does (primary
+index, subband) and computes `rtw89_phy_get_txsc`,
+`rtw89_encode_chan_idx` and the SCO compensation.
+
+**Transmit power** (`RealtekWireless.TransmitPower`,
+`RealtekWireless.PowerTables`): the firmware file's TX power elements
+(9 by rate, 10/11 limits, 13/14 RU limits, 16 transmit shapes) are
+chosen as `rtw89_fw_recognize_txpwr_from_elm` chooses them (the RFE
+type's, else the default) and looked up where rtw89 copies them into
+tables (the last matching entry wins); the by-rate words, rate offsets,
+limits and RU limits of the channel are written as
+`rtw89_phy_set_txpwr_byrate/offset/limit/limit_ru_ax` write them, for
+the regulatory domains the REGD element (20) gives the efuse's
+country, else worldwide (no SAR, no antenna gain, no 6 GHz
+constraint), with the CCK transmit shape and the BB's references.
+
+**Receiving the signal** (`RealtekWireless.PhyStatus`, pure): the PPDU
+status reports after each PPDU (MAC info, users, RX counters, PLCP, the
+PHY status header and its IEs) give the RSSI - IE00/IE01's RPL as the
+885xB converts it - and IE01 the channel a frame came on.
+
+**The station** (`RealtekWireless.Station`,
+`RealtekWireless.CommandLayouts`): port 0's registers by network type
+(`rtw89_mac_port_update`: TSF reset, beacon timing, BSSID fit and TSF
+sync once linked), the MAC ID's DMAC/CMAC tables, role maintain, join
+information, the address and BSSID CAM entry (version 0: our address,
+the BSSID, the AID, hashes, the security CAM slots), the default CMAC
+table; the association sends the association CMAC table (lowest RTS
+rate of the band, HE padding), join information and the CAM with the
+AID, and rate adaptation (`RealtekWireless.RateSelection`, pure: modes
+and rate mask from the access point's HT/VHT/HE capabilities and the
+agreed legacy rates, as `rtw89_phy_ra_sta_update`).
+
+**Scans** (`RealtekWireless.Scan`) are the firmware's
+(`rtw89_hw_scan_*` for AX): a probe request per band and SSID given as
+an offloaded packet, the channel list in batches of 69 (45 ms a
+channel, 105 ms passive/DFS with a 20 ms dwell; the operating channel
+visited every 100 ms while associated), `H2C_FUNC_SCANOFLD`; the RX
+filter takes every beacon and probe response meanwhile. The scan
+reports (C2H class 1 function 9) give the channel entered, which is
+the frequency frames are reported at, and the end of a batch: a worker
+thread sends the next or ends the scan, tuning the operating channel
+again.
+
+**Frames** (`RealtekWireless.WlanAdapter`): management frames go on
+B0MG (qsel 0x12) at the band's lowest rate with the hardware's
+sequence numbers; data on ACH0 (qsel 0) with the 802.11 layer's
+sequence number, the retry floor at the lowest rate. With a pairwise
+key the driver writes the CCMP/GCMP header (packet number, key ID, as
+rtw89's `IEEE80211_KEY_FLAG_GENERATE_IV`: this chip has no hardware
+security header) and the hardware encrypts with the security CAM entry
+and appends the MIC. Keys: pairwise in the address CAM's slot 0, group
+keys 1-3 in slots 2-4, each with its security CAM entry (two for
+256-bit keys); the IGTK/BIGTK stay with the layer. Received WLAN frames
+lose their FCS (APPEND_FCS); decrypted ones are flagged Decrypted,
+SecurityHeaderPresent and MicPresent (8 or 16 bytes) - no replay or BIP
+flags: the 802.11 layer checks packet numbers. Frames wait (up to four,
+20 ms) for their PPDU's status report to carry its signal.
 
 The command channel (`RealtekWireless.Commands`): H2C packets with the
 sequence number and a receive acknowledgement every fourth (as rtw89 on
@@ -12388,41 +12476,40 @@ Options: `rtw89.disable=1` (leave the chips alone), `rtw89.poweron=0`
 
 **Not done yet**, in the order they are needed (rtw89's files named):
 
-- channel set-up: `rtw8852bx_set_channel_mac/bb` (rtw8852b_common.c),
-  `rtw8852b_set_channel_rf`, `bb_sethw`'s gain bases and the BB gain
-  table's parse (RSSI), PHY status parsing (physts), DIG, CFO, EDCCA;
-- TX power: `rtw8852bx_set_txpwr` with the firmware file's TX power
-  elements (by rate, limits), power trim from the efuse/phycap;
-- coexistence with Bluetooth: at least `rtw89_mac_coex_init` and the
-  grant to WLAN (`rtw89_mac_cfg_gnt`, `cfg_ctrl_path`) so the antenna
-  is the WLAN's;
-- calibrations: `rtw8852b_rfk.c` (DPK init, RCK, DACK, RX DCK at init;
-  IQK, TSSI, DPK per channel; ~4 200 lines; the RTL8852C offloads part);
-- the role: `rtw89_fw_h2c_role_maintain`, `join_info`, the port's MAC
-  address and the address CAM (`rtw89_fw_h2c_cam`, cam.c), the default
-  CMAC table (`rtw89_fw_h2c_default_cmac_tbl`);
-- scans: `rtw89_hw_scan_*` with the probe request template
-  (packet offload), the channel list and scan offload H2Cs (versions
-  by the firmware's features), the scan C2Hs; then
-  `RegisterWirelessAdapter` with the bands/rates/HT/VHT/HE capabilities;
-- joins: association CMAC table, rate adaptation (`rtw89_fw_h2c_ra`),
-  BA CAM, beacon-loss and RSSI C2Hs;
-- the data path: TX WDs for data (qsel per TID, the WD info with the
-  rate for management frames), release reports freeing slots (already
-  wired), RX frames to `WirelessFrameReceived` (FCS stripped; the
-  hardware decrypts but leaves the CCMP header and MIC: flags
-  Decrypted/SecurityHeaderPresent/MicPresent, no hardware replay check -
-  the 802.11 layer checks packet numbers);
-- keys: security CAM entries (`rtw89_cam_sec_key_add`); BIP and beacon
-  protection stay with the 802.11 layer (no hardware flags);
-- power save (ps.c, LPS H2C); system error recovery;
-- the RTL8852C (its power-on functions, AXI DMA, v1 ring registers),
-  the RTL8922AE (BE generation, header v1 firmware), AP mode.
+- dynamic mechanisms: DIG, CFO tracking, EDCCA; the TX power domain
+  from the user's or the access point's country (the efuse's is used:
+  the 802.11 layer does not tell drivers the country);
+- protected management frames sent by the station (deauthentication,
+  SA query, action frames under MFP): the RTL8852B cannot encrypt
+  management frames (rtw89's `hw_mgmt_tx_encrypt = false`, mac80211
+  does it in software); the 802.11 layer has no software CCMP, so they
+  go out unprotected;
+- TX aggregation (A-MPDU sessions, `rtw89_core_tx_update_ampdu_info`),
+  the RX BA CAM (the hardware makes dynamic entries), beacon filter and
+  beacon-loss C2Hs (the layer times beacons), the general packets
+  (null data, PS-Poll templates);
+- the RTL8852A's channel set-up, TX power and calibrations
+  (rtw8852a.c, rtw8852a_rfk.c: its own registers), then it registers
+  like the RTL8852B;
+- power save (ps.c, LPS H2C); system error recovery; the secure-boot
+  (MSS) key choice (`__get_mssc_key_idx`);
+- the RTL8852C (its power-on functions, AXI DMA, v1 ring registers,
+  `fill_txdesc_v1`), the RTL8922AE (BE generation, header v1 firmware),
+  AP mode through `TWirelessDriverExtensions`.
 
 The host test parses linux-firmware's rtw89 files (every format of the
 RTL8852A/B/C), checks the image selection and section walk, walks the
 register tables, decodes a sample efuse, checks the descriptors against
-rtw89's layouts, the DLE/HFC values and the download pieces.
+rtw89's layouts, the DLE/HFC values and the download pieces; and the
+station's parts: the channel description and indexes, the efuse's RX
+gain/TSSI/thermal values and phycap trims, BB gain pairs and the file's
+gain table, the PPDU status parse, the TX power words of
+rtw8852b_fw-2.bin for RFE types 1 and 11 on channels 6, 36/40, 44/80
+and 149 (against `make-rtw89-power.py`, which computes them as rtw89
+does: elements copied into arrays, then read), the H2C encoders (role,
+join, address CAM, CMAC fields, scan channel and offload, rate
+adaptation, BA CAM) against the words rtw89's masks make
+(`make-rtw89-layouts.py`), the security CAM entry and the rate masks.
 
 ### MediaTek Wi-Fi (mt76 connac2: MT7921, MT7922, MT7925)
 
@@ -12521,7 +12608,9 @@ Wake-on-WLAN, AP/P2P, the MT7925.
 
 ### Realtek and MediaTek on real hardware
 
-The Realtek driver runs to the PHY tables and does not register a wlan adapter yet; the MediaTek driver runs the MT7921/MT7922 as a station. What to look for:
+The Realtek driver registers the RTL8852BE as wlan0 (the RTL8852AE
+stops after its PHY tables); the MediaTek driver runs the MT7921/MT7922
+as a station. What to look for:
 
 1. `make wifi-firmware` (the list has `rtw89/*` and `mediatek/*`), then
    the usual image. Boot the machine with the card.
@@ -12533,9 +12622,11 @@ The Realtek driver runs to the PHY tables and does not register a wlan adapter y
    [rtw89] 02:00.0 10ec:b852: Realtek RTL8852BE, chip version 1 (CV B), subsystem ....
    [rtw89] ... efuse 0x5EC: ff ff - no secure boot
    [rtw89] ... efuse: MAC address xx:xx:xx:xx:xx:xx, RFE type N
+   [rtw89] ... efuse: thermal xx/xx, RX gain offsets programmed, power calibration done, thermal trim yes
    [firmware] loaded /lib/firmware/rtw89/rtw8852b_fw-2.bin, ... bytes
    [rtw89] ... firmware rtw89/rtw8852b_fw-2.bin: image 5 for CV 1, version 0.29.29.x, 3 sections, N elements
    [rtw89] ... register table 2: 1018 pairs, ... writes for RFE N   (and 3, 4 (RF path 0), 5 (RF path 1), 8)
+   [rtw89] ... TX power tables for RFE N: by rate 1, limits 2.4/5 GHz 1/1, RU limits 1/1
    [rtw89] ... MAC powered on
    [rtw89] ... stage 1 (power-on) done
    [rtw89] ... stage 2 (DLE/HFC) done
@@ -12545,13 +12636,28 @@ The Realtek driver runs to the PHY tables and does not register a wlan adapter y
    [rtw89] ... stage 4 (firmware) done
    [rtw89] ... stage 5 (MAC) done
    [rtw89] ... PHY: BB table written, NNNN registers
+   [rtw89] ... PHY: BB gain table written, NNN registers   (kept for the channels)
    [rtw89] ... PHY: RF table written, NNN registers        (twice: paths A and B)
    [rtw89] ... PHY: NCTL table written, NNN registers
+   [rtw89] ... tuned to channel 1 (RF 0x18 path A 0x....., synthesizer locked)
    [rtw89] ... stage 6 (PHY) done
    [rtw89] ... up to the PHY tables: N interrupts, N C2H packets, N packets received so far
-   [rtw89] ... two seconds later: N interrupts, N packets (...)
-   [rtw89] ... the calibration, channel set-up and the wlan adapter are not done yet; the chip is powered off again
+   [rtw89] ... calibration: ...                            (one line per calibration: RCK, DACK, RX DCK)
+   [rtw89] ... stage 7 (calibration) done
+   [rtw89] ... station role created (MAC ID 0, port 0, address CAM 0)
+   [rtw89] ... stage 8 (registered) done
    ```
+
+   Then `wifi scan` lists the networks around (the firmware scans: no
+   per-channel lines), and joining one logs the channel's calibrations
+   (IQK, TSSI, DPK per path) and
+
+   ```
+   [rtw89] ... associated, AID N, channel C at 20/40/80 MHz, rate mask 0x..., modes 0x12
+   ```
+
+   after which the wireless service's handshake and DHCP follow as on
+   any adapter (`wifi status` shows the signal from the PPDU reports).
 
    What the lines tell: a failure names its step - "DLE: the WDE did
    not become ready", "PCIe: the DMA did not go idle", "firmware
@@ -12561,9 +12667,18 @@ The Realtek driver runs to the PHY tables and does not register a wlan adapter y
    not for this chip version)" with the CPU's program counter, "MAC:
    the STA scheduler did not initialise", "PHY: the NCTL block did not
    answer", "H2C ... no done acknowledgement" (the firmware is not
-   taking commands). The interrupt and C2H counts after stage 6 show
-   whether interrupts arrive (0 interrupts but packets counted: the 20
-   ms poll is doing the work) and whether the firmware talks back.
+   taking commands), "the firmware does not take register messages" /
+   "did not pause the scheduler for the channel switch" (H2CREG),
+   "RF: the synthesizer did not lock" (channel), "the firmware refused
+   the station role", "scan: the firmware did not take the channel
+   list" / "did not start the scan" / "did not take a probe request".
+   The interrupt and C2H counts after stage 6 show whether interrupts
+   arrive (0 interrupts but packets counted: the 20 ms poll is doing
+   the work) and whether the firmware talks back. A scan that finds
+   nothing while the C2H count grows points at the RX side (filters,
+   PPDU status); found networks but no association points at the TX
+   side (rates, TX power, calibration): send the `[rtw89]` lines of the
+   attempt. `rtw89.stage=6` or `=7` leaves the adapter unregistered.
 
    MT7922:
 
@@ -12588,7 +12703,8 @@ The Realtek driver runs to the PHY tables and does not register a wlan adapter y
    the efuse decode and, for MediaTek, the firmware's NIC capabilities),
    the RFE type, the chip version and revision, for Realtek the last
    `stage N ... done` line and the line after it (`rtw89.stage=N` stops
-   after stage N), and any "did not
+   after stage N), the calibration lines, the `associated` line, whether
+   `wifi scan` lists networks with plausible signal, and any "did not
    complete", "did not answer", "handshake failed", "no answer to MCU
    command 0x...", "the WFDMA stayed busy", "refused" or "not granted"
    line. If the machine hangs at the driver, boot with

@@ -101,6 +101,8 @@ uses
   RealtekWireless.PhyTables,
   RealtekWireless.Mac,
   RealtekWireless.Commands,
+  RealtekWireless.EfuseData,
+  RealtekWireless.TransmitPower,
   Debug.Output;
 
 const
@@ -136,9 +138,6 @@ const
   RegPath0TssiTrack = $5818;
   RegPath1TssiTrack = $7818;
   BitTssiTrackEnable = $40000000;
-  RegPath0SoundWithoutNdp = $D7C;
-  RegPath1SoundWithoutNdp = $2D7C;
-  BitSoundWithoutNdp = $2;
 
   { H2C classes of the RF register lists (H2C_CAT_OUTSRC). }
   ClassRfRegistersA = 8;
@@ -295,6 +294,14 @@ begin
   end;
 end;
 
+procedure KeepBbGainPair(Context: Pointer; Address, Data: LongWord);
+var
+  Device: PRealtekDevice;
+begin
+  Device := PRealtekDevice(Context);
+  AddBbGainPair(Device^.Gain, Address, Data, Device^.RfeType);
+end;
+
 function FindTable(const Firmware: TRealtekFirmware; Identifier: LongWord; Path: Integer; out Pairs: PByte;
   out Count: Integer): Boolean;
 var
@@ -421,6 +428,12 @@ begin
   EnableBbRf(Device);
   if not WriteTable(Device, Firmware, ElementBbRegisters, 'BB', @WriteBbPair, Device, -1) then
     Exit;
+  { rtw89_phy_init_bb_reg: the power unit, the BB gain table kept (not
+    written: the set-channel routines write the gains of the band). }
+  InitializeTransmitPowerUnit(Device);
+  FillChar(Device^.Gain, SizeOf(Device^.Gain), 0);
+  if not WriteTable(Device, Firmware, ElementBbGain, 'BB gain', @KeepBbGainPair, Device, -1) then
+    SayLine(Device, 'PHY: no BB gain table; the RSSI and gain errors stay uncompensated');
   ResetBb(Device);
   Walk.Device := Device;
   Walk.Entries := AllocateKernelMemory(RfPages * RfPageEntries * 4);
@@ -439,9 +452,6 @@ begin
       SayLine(Device, 'PHY: the RF register list could not be sent to the firmware');
   end;
   FreeKernelMemory(Walk.Entries);
-  { bb_sethw without the gain bases (no RSSI compensation yet). }
-  BbWriteMask32(Device, RegPath0SoundWithoutNdp, BitSoundWithoutNdp, 0);
-  BbWriteMask32(Device, RegPath1SoundWithoutNdp, BitSoundWithoutNdp, 0);
   Result := InitializeNctl(Device, Firmware);
 end;
 
