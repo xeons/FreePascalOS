@@ -1453,6 +1453,36 @@ normalized (0-65535), not pixels.
       matching IPv6 literals against the certificate
       (h3get to [::1] needs a name)
 
+### Forwarding and connection sharing
+- [x] IPv4 and IPv6 forwarding, off at first, switched per interface or
+      for every one: TTL and hop limit, ICMP time exceeded, unreachable,
+      fragmentation needed and packet too big, IPv4 fragmented for the
+      next link, nothing link-local, broadcast or multicast forwarded
+- [x] Source NAT of a shared network to an uplink: connection tracking
+      (TCP states with RFC 5382's times, UDP, ICMP echo by identifier),
+      endpoint-independent outside ports, incremental checksums, ICMP
+      errors translated with what they quote, expiry; inbound only for
+      answers (`ShareFlagAllowInbound` to route instead)
+- [x] `CallConnectionSharingRequest` (340), `Sys.ConnectionSharing`,
+      Network.settings `[Sharing]` and the forwarding switches, the
+      network service's DHCP server and DNS forwarder on shared
+      interfaces, `netshare`; host tests (`make sharing-test`, the DHCP
+      server in `make network-protocol-test`) and a two-system QEMU test
+      (`make sharing-qemu-test`)
+- [ ] The hotspot (wireless service) shares through
+      `Sys.ConnectionSharing.ShareConnection` (`WirelessService.Sharing`)
+- [ ] IPv6 for shared networks: router advertisements with a prefix
+      from DHCPv6 prefix delegation (IA_PD) or a ULA prefix with NPTv6
+      (RFC 6296); now IPv4 only
+- [ ] NAT of other protocols (GRE, ESP: address only), hairpinning,
+      port forwarding (static inbound mappings), application helpers
+      (FTP, SIP: none planned), UPnP-IGD/PCP for programs inside
+- [ ] ICMP host unreachable for a forwarded datagram whose next hop
+      never answers ARP or Neighbor Discovery; ICMP redirects sent
+- [ ] The DNS forwarder over TCP; DHCP leases kept across restarts;
+      static DHCP leases; a firewall with rules beyond the share's
+      implicit one
+
 ## ARM64 port
 
 Target: Raspberry Pi 4 / 400 / CM4 with the EDK2 RPi4 UEFI firmware (ACPI

@@ -591,7 +591,8 @@ type
   end;
   PAbiSocketInformation = ^TAbiSocketInformation;
 
-  { Counters of IP. Nothing is forwarded yet, so Forwarded stays 0. }
+  { Counters of IP. Forwarded: datagrams passed on to another
+    interface (Abi.ConnectionSharing.inc). }
   TAbiIpStatistics = record
     { Every datagram that arrived, the damaged ones included. }
     Received: QWord;

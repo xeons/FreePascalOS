@@ -7532,6 +7532,8 @@ beneath BSD-style sockets that are handles like any other.
   Network.Ipv6Identifiers  Network.TemporaryAddresses  Network.Ipv6Redirects
   Network.Ipv6DestinationCache  Network.MulticastGroups  Network.Igmp
   Network.SocketMemberships   (privacy addresses, PMTU, redirects, multicast)
+  Network.Ipv4Forwarding  Network.Ipv6Forwarding  Network.ConnectionSharing
+  Network.AddressTranslation  Network.ConnectionTracking  (routing, NAT)
   Network.Arp   Network.NeighborCache   Network.Ethernet   Network.Loopback
   Network.Interfaces          (one per adapter; lo is number 1)
   Network.Statistics          the protocols' counters (netstat -s)
@@ -7630,9 +7632,12 @@ model), to 255.255.255.255, to the arrival interface's subnet
 broadcast, or - UDP to port 68 only - to anything on an interface with
 no address yet (what a DHCP client needs). Identifications are a keyed
 hash of the addresses and protocol plus a counter from a table picked
-by a second hash (RFC 7739 5.3, `Network.UnpredictableNumbers`). Nothing is forwarded. Fragments are put
+by a second hash (RFC 7739 5.3, `Network.UnpredictableNumbers`). Others
+are forwarded if the arrival interface forwards (below, "Forwarding and
+connection sharing"), else dropped. Fragments are put
 together (RFC 815: one buffer, a bitmap of 8-byte blocks, at most 8
-datagrams at once for 30 s each). Nothing is sent in fragments: a
+datagrams at once for 30 s each). Nothing this machine sends is sent in
+fragments (forwarded datagrams may be): a
 datagram larger than the interface's MTU (1500) fails with
 `ErrorMessageTooLong`, and TCP sets "don't fragment". The routing table
 (`Network.Routing`) has an interface route for each interface's network
@@ -8051,6 +8056,7 @@ binding a socket to an interface (`SocketOptionInterface`) are root's.
 | SetNodeName | 124 | name (root) |
 | WatchNetworkChanges | 125 | returns an event handle signaled after each change |
 | GetNetworkStatistics | 126 | `TAbiNetworkStatistics` |
+| ConnectionSharingRequest | 340 | operation, address, length (`Abi.ConnectionSharing.inc`: shares, flows, forwarding switches) |
 | ListNeighbors | 127 | buffer, capacity (`TAbiNeighborEntry`: IPv6's neighbour cache) |
 
 A listing returns how many records there are, at most
@@ -8082,7 +8088,7 @@ gained `TimeUptimeNanoseconds`, for timing ping replies.
 **Statistics** (`Network.Statistics`, `CallGetNetworkStatistics`): the
 counters of RFC 1213's groups, kept under the network lock where the
 protocols do their work. IP: datagrams received, with header or address
-errors, of unknown protocols, delivered, forwarded (always 0), sent,
+errors, of unknown protocols, delivered, forwarded, sent,
 dropped on the way out (too large, no memory), without a route, and
 fragments, reassemblies and failed reassemblies (timed out or pushed
 out). ICMP: messages in and out, errors, and each type 0-18 counted
@@ -8114,6 +8120,99 @@ route through a link-local gateway names its interface) or the DNS
 servers (IPv4 or IPv6 addresses). The kernel keeps the DNS
 servers and search domain only for the resolver to read, as it keeps
 the time zone's name. Changes are written to the kernel log.
+
+**Forwarding and connection sharing** (`Network.ConnectionSharing`,
+`Network.Ipv4Forwarding`, `Network.Ipv6Forwarding`; the pure
+`Network.ForwardingRules`, `Network.Ipv4FragmentBuilder`,
+`Network.ChecksumAdjustment`, `Network.TcpTracking`,
+`Network.ConnectionTracking`, `Network.TranslationPorts` and
+`Network.AddressTranslation`, checked on the host by `make
+sharing-test`). Forwarding is off at first. Each interface has switches
+(`TNetworkInterface.Forwarding`: `ForwardingIpv4`, `ForwardingIpv6`) and
+there is one for every interface; a datagram that is not for this
+machine is forwarded if its arrival interface allows it, else dropped as
+before (an address error). Never forwarded (RFC 1812 5.3.7, RFC 3927,
+RFC 4291): 0/8, 127/8, 169.254/16, multicast and reserved addresses on
+either side, subnet broadcasts (RFC 2644), and in IPv6 anything to or
+from a link-local, multicast, loopback or unspecified address (a
+link-local source to a wider destination gets "beyond scope of source
+address"). IPv4, in order: a time to live of 1 or less gets ICMP time
+exceeded; no route (or one through lo) network unreachable; a datagram
+larger than the next link's MTU with "don't fragment" gets fragmentation
+needed with that MTU (RFC 1191), without it is cut into fragments (the
+first keeps the options, the others the copied ones); the time to live
+goes down by one with the checksum adjusted (RFC 1624) and the datagram
+goes to the next hop through ARP. IPv6 likewise with the hop limit, "no
+route" and packet too big (never fragmented); extension headers pass
+untouched. ICMP errors about forwarded datagrams quote them as they came
+and go from the address the routes choose towards the source
+(`SendIcmpErrorWithParameter`, `SendForwardingIcmpv6Error`), rate
+limited as the others. No redirects are sent and no multicast is routed.
+
+A **connection share** (an uplink and a downstream interface, at most
+`MaximumConnectionShares`) makes this machine the router of the
+downstream network, as a home router is: IPv4 arriving on the downstream
+interface is forwarded whatever the switches say (IPv6 too with
+`ShareFlagIpv6Forwarding`), and what leaves by the uplink from there is
+translated to the uplink's address (source NAT, RFC 3022's NAPT). The
+translation keeps a **connection tracking table** (2048 flows, hash
+chains by inside and by outside endpoint, allocated with the first
+share): a flow is begun by a TCP SYN, any UDP datagram or an ICMP echo
+request from inside and gets an outside port (or echo identifier) in
+32768-49151 - below this machine's own dynamic ports - keeping the one
+its inside endpoint already has (endpoint-independent mapping, RFC 4787
+REQ-1), else the inside port if free, else a hashed search (RFC 6056
+algorithm 3). Only the remote endpoint a flow went to may answer it
+(address and port dependent filtering): everything else to the uplink's
+address is this machine's own, so nothing outside opens a way in. TCP is
+followed through SYN_SENT, SYN_RECEIVED, ESTABLISHED, one side and both
+sides closed, TIME_WAIT and CLOSED (a reset), kept 120 s, 120 s, 7440 s
+(RFC 5382 REQ-5), 240 s, 240 s, 120 s and 10 s; UDP 30 s until answered,
+then 120 s (DNS 30 s); ICMP echo 60 s. The network thread expires flows
+(`RunSharingTimers`), and a full table gives up the flow closest to
+expiring. Checksums are adjusted incrementally (the IPv4 header, TCP and
+UDP with their pseudo-header, an ICMP identifier; a UDP checksum of 0
+stays 0). ICMP errors are translated both ways with the datagram they
+quote (RFC 5508 REQ-3): one coming in about a translated datagram goes
+to the inside host with the quote's source turned back, one a host
+inside sends about a datagram that came in through the translator goes
+out with its quote's destination turned to the outside endpoint. A
+fragment leaving through the translator waits for the rest of its
+datagram (`Network.Fragments`, its time to live restored after) and the
+whole is translated and cut again for the uplink; answers to the
+uplink's address are put together by the usual reassembly before the
+translator looks at them (`ForwardTranslatedAnswer`, before local
+delivery). Datagrams from the uplink to the downstream network that are
+not answers are dropped even with forwarding on everywhere
+(`ShareFlagAllowInbound` lets them through: a routed network rather than
+a hidden one). Not done: protocols other than TCP, UDP and ICMP (dropped
+going out), hairpinning (a host inside reaching another through the
+uplink's address), ICMP host unreachable for a forwarded datagram whose
+next hop never answers ARP. A changed uplink address is followed: a flow
+made with the old one is made again.
+
+**IPv6 sharing** is IPv4-only at this first stage: without prefix
+delegation there is no prefix to give the downstream network, so no
+router advertisements are sent there and there is no NAT66;
+`ShareFlagIpv6Forwarding` forwards IPv6 by the routes for whoever routes
+a prefix to this machine.
+
+`CallConnectionSharingRequest` (340, `shared/Abi.ConnectionSharing.inc`,
+`Processes.SharingCalls`) takes an operation: `SharingOperationShare` and
+`SharingOperationStopSharing` (a `TAbiConnectionShare`: uplink,
+downstream, `ShareFlag*`; root), `SharingOperationListShares` (with each
+share's flow count, datagrams each way and outside address),
+`SharingOperationListTranslations` (`TAbiTranslationEntry`: protocol,
+TCP state, the inside, outside and remote endpoints, answered, expiry,
+datagrams), `SharingOperationSetForwarding` and
+`SharingOperationGetForwarding` (`TAbiForwardingSettings`: one interface
+or every one). A change signals the network's watchers. The flags
+`ShareFlagDhcpServer` and `ShareFlagDnsForwarder` are for the network
+service (below); the kernel does not look at them. `Sys.ConnectionSharing`
+is the library's side: `ShareConnection(Uplink, Downstream, Flags)` (an
+empty uplink: the default route's interface), `StopSharing`,
+`ListConnectionShares`, `FindConnectionShare`, `ListTranslations`,
+`SetForwarding`, `GetForwarding`, `DefaultRouteInterface`.
 
 **Startup.** `Io.Startup` starts the virtio-net cards (the other
 drivers register theirs alike); `Kernel.Startup` then starts the
@@ -8270,6 +8369,58 @@ only when they change. Asked to end, the service
 gives every lease back (the addresses go), writes the state files and
 ends with status 0; static addresses stay. Its log is
 `/var/log/network.log`.
+
+**Connection sharing** (`NetworkService.Sharing`,
+`Configuration.SharingSettings`). Network.settings may say:
+
+    Ipv4Forwarding = false          forward IPv4 between every interface
+    Ipv6Forwarding = false          the same for IPv6
+
+    [Sharing]
+    Uplink = "eth0"                 the connection shared
+    Interfaces = ["eth1"]           with these interfaces' networks
+    DhcpServer = true               serve DHCP on them
+    DnsForwarder = true             answer DNS on their addresses
+    AllowInbound = false            forward from the uplink to them too
+    ForwardIpv6 = false             forward IPv6 arriving on them
+    DnsServers = []                 the servers the forwarder asks
+                                    ("10.0.2.2:5353"); empty: the system's
+    LeaseSeconds = 3600             the DHCP leases' length
+
+The service sets the forwarding switch for every interface and makes a
+share of the uplink with each interface named (each needs a static
+address, its hosts' gateway; `netshare start` gives it 10.42.0.1/24
+unless it has one); shares it made that the settings no longer name are
+stopped, and those others made (the wireless service's hotspot) are left
+alone. Asked to end, it stops the shares it made. For every share the
+kernel has, whoever made it, it runs what the share's flags ask on the
+downstream interface once that has an IPv4 address, and looks again at
+each change of the network: a **DHCP server** (`NetworkService.DhcpServer`,
+`NetworkService.DhcpServerMessages`, `NetworkService.DhcpAddressPool`:
+port 67 bound to the interface, answers broadcast; hosts 100-199 of the
+interface's network, or every host of a smaller one; a client keeps its
+address, else gets the one it asks for, else the first free one; offers
+held 60 s, a declined address kept back 10 min, leases kept in memory
+only; the interface's address as router and DNS server), and the **DNS
+forwarder** (`NetworkService.DnsForwarder`: UDP port 53 on the
+interface's address; each query goes on with an identifier of its own
+from a random port, one socket per family, to the settings' `DnsServers`
+or else the system's, never to one of the forwarder's own addresses; an
+answer counts only from that server with that identifier; the next
+server after 2 s, given up after 6 s; at most 256 waiting; no TCP).
+
+`netshare` (`userland/commands/networking`) shows the forwarding
+switches and the shares (`netshare`) and the flows (`netshare
+connections`), and writes the settings: `netshare start UPLINK INTERFACE
+[--address A/P] [--no-dhcp] [--no-dns] [--allow-inbound] [--ipv6]
+[--dns-server S[:PORT]]`, `netshare stop [INTERFACE]`, `netshare
+forwarding on|off [--ipv6]`; it waits for the service to apply them. The
+QEMU test (`scripts/test-sharing.py`, `make sharing-qemu-test`, part of
+`make test`) runs a router and a client system joined by a UDP socket
+network: the client gets 10.42.0.100 by DHCP, pings through the
+translator, hears "time to live exceeded" from the router, resolves a
+name through the forwarder (asking a DNS server the script runs on the
+host) and fetches a page over HTTP from the host by that name.
 
 **The DHCP client** (`NetworkService.DhcpClient`, RFC 2131 4.4; messages
 in `NetworkService.DhcpMessages`, leases in `NetworkService.DhcpLeases`)
