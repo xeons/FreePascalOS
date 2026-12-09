@@ -5,8 +5,8 @@
 # Keys 1-9 take a choice, Enter the first; any other key stops the
 # countdown. "timeout = SECONDS" is how long the first choice waits.
 #
-# Options for trying graphics drivers (docs/Architecture.md, "Trying it on
-# a real PC"):
+# Options for trying graphics drivers (docs/Architecture.md, "Trying drivers
+# on a real PC"):
 #   gpu=safe                  no native graphics driver: the firmware's
 #                             framebuffer only
 #   gpu.disable=amdgpu,intel  these drivers do not start

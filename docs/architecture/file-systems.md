@@ -1,0 +1,550 @@
+# File systems
+
+<!-- summary: Block cache, discard, ext4 journal, change notification, mounts, tmpfs, FAT/exFAT owners, file times -->
+
+Part of the architecture notes; the index of every section is in
+[docs/Architecture.md](../Architecture.md).
+
+## File systems
+
+The VFS (`kernel/filesystems`) has three parts:
+
+- `FileSystem.Types` defines the driver contract: a `TFileSystemDriver`
+  record of routines (probe, mount, lookup, read directory, read file, read
+  symbolic link, release node) and the node, volume and status types.
+- `FileSystem.Volumes` keeps the driver list and the mounted volumes.
+- `FileSystem.Files` resolves paths and implements open files (objects of
+  type `File`).
+
+Nodes are shared: every node a driver hands out goes through a node cache
+(keyed by a per-volume node number), so all opens of one file see the same
+size and each other's writes, and a file that is open cannot be removed.
+Every driver call holds the volume's lock.
+
+The namespace is a single tree. The root lists the mounted volumes, each a
+directory named after its block device: `/disk1p7/docs/readme.txt`. Paths
+are absolute; `.` and `..` are resolved textually first. Symbolic links are
+followed up to 8 deep, and an absolute link target is resolved from the
+root of the link's own volume (for a volume mounted at a directory: of
+the volume at the top of its chain of mounts, normally the system
+volume, so `/bin/sh` in a link on `/tmp` means the system's). The system
+volume is also found by the name `system` (`/system/...` in the kernel,
+`/volumes/system/...` for programs), an alias that is not listed.
+
+Drivers (each split into Structures / Volume / Write units plus a main
+unit; ext also has Blocks and Directories):
+
+| Driver           | Formats               | Notes                                                  |
+|------------------|-----------------------|--------------------------------------------------------|
+| `FileSystem.Fat`   | FAT12, FAT16, FAT32 | VFAT long names with generated `~N` short names, NT lower-case flags, all FAT copies kept in sync, FSInfo free count |
+| `FileSystem.ExFat` | exFAT               | contiguous ("no FAT chain") and chained files, allocation bitmap, entry set checksums and name hashes, up-case table lookup, volume dirty flag |
+| `FileSystem.Ext`   | ext2, ext3, ext4    | block maps and extent trees (writing up to depth 1), 64-bit, flex_bg, META_BG, all metadata checksums, fast and slow symlinks, holes |
+
+FAT long names and exFAT names are UTF-16 on disk; `Runtime.Unicode`
+converts. Malformed UTF-8 in a name (overlong forms, surrogates, code
+points past U+10FFFF, stray or missing continuation bytes) becomes
+U+FFFD, so no lone surrogate reaches the disk (`make unicode-test`, on
+the host).
+
+Removing a file that is still open removes only its name: the open file
+goes on reading and writing, and its storage is freed when it is closed
+for the last time (the driver routines `RemoveOpenNode` and
+`FinishRemoval`; the node leaves the node cache at once, so a new file
+with the same node number is not confused with it). On ext3/ext4 such a
+file goes on the orphan list in the superblock in the same transaction,
+and mounting frees orphans a crash left behind (`FileSystem.Ext.Orphans`).
+The orphan list is linked through the inodes' deletion-time field, so
+e2fsck reads a deletion time smaller than the inode count as a link of a
+damaged list: a freed inode's deletion time is the wall clock but never
+earlier than the inode count or the volume's creation or last write time
+(`EarliestDeletionTime`), as the clock starts at zero on machines without
+a real-time clock (an AArch64 machine whose firmware does not tell the
+time: see `TBootInformation.FirmwareTime`).
+Renaming onto an existing name replaces it as on Unix (a file replaces a
+file, a directory an empty directory); on ext3/ext4 the removal and the
+rename are one transaction (`BeginAtomicChange` / `EndAtomicChange`). In a
+directory with the sticky bit (`/tmp`), only the owner of a name, of the
+directory or root may remove or replace it.
+
+**Advisory locks** (`FileSystem.Locks`), as flock gives them: a shared
+or an exclusive lock on a whole file or directory, asked for with
+`CallControlHandle` (`ControlLockFile` with `FileLockShared` or
+`FileLockExclusive`, and `FileLockNoWait` not to wait;
+`ControlUnlockFile`; `LockFile` and `UnlockFile` in `Sys.Files`). A
+lock belongs to the open file - every handle duplicated from it - and
+lasts until it is given up or the open file's last handle is closed, so
+a program that ends gives its locks up. Any number of shared locks or
+one exclusive lock; asking for the other kind first gives up the one
+held. Locks only hold back other lock requests, not reads or writes. A
+shared lock needs read permission on the node, an exclusive one write
+permission, so programs that may only read cannot hold writers up. The
+state lives with the node (shared by every open of it through the node
+cache), made with the first lock and freed when nobody holds or waits
+for one; one mutex covers every lock state. Waiting is alertable (an
+ended program stops waiting, `ErrorInterrupted`); each release signals
+a synchronization event that wakes one waiter, which looks again; one
+let in to a shared lock passes the signal on. The request references
+the open file while it runs, since another thread may close the handle
+during a long wait. The settings library takes its writers' lock this
+way (see "Settings").
+
+### The block cache
+
+**Syncing one file.** Every dirty line carries a tag: whose change
+dirtied it (`CachedWriteTagged`). The VFS names the node a driver call
+changes (`BeginNodeChange`/`EndNodeChange` in `FileSystem.Types`, the
+volume's `ChangeTag`, read by `VolumeWrite`): a file for writes, size
+changes and attribute changes, the directory for creating and removing
+names, and "shared" for renames and hard links (two directories, or a
+directory and an inode). A line dirtied by a second change becomes
+shared too. `FlushCachedTag` writes back only the dirty lines of one
+tag and the shared ones (those dirty when it began), then flushes the
+device; `SyncFile` (CallSyncHandle, fsync and fdatasync) first writes
+the file's pages kept by shared writable mappings back to it (the file
+sync hook of `Processes.MappedFileChanges`), so one program's fsync
+leaves other files' dirty blocks to the background writer. The ext3/4
+journal flushes the disk at every commit anyway; ext2, FAT and exFAT
+gain the most. Memory volumes have nothing to write.
+
+**Size.** The block cache (`Io.BlockCache`, 4 KiB lines) starts at its
+minimum and takes a new line for a miss, instead of reusing the least
+recently used one, while it is below its maximum and twice the low
+watermark of memory is free (see "Memory pressure and running out"). By
+default the maximum is half the memory free when the cache starts and
+the minimum 4 MiB (a sixteenth of the free memory on a machine with very
+little, at least 256 KiB); the kernel options `blockcache=MIB`
+(maximum), `blockcachemin=MIB` and `blockcacheshare=PERCENT` change
+that, and the maximum stays below 90% of the free memory
+(`Io.BlockCacheSizing`, checked on the host by `CachePolicyTest`). Under
+memory pressure its shrinker gives clean lines back, least recently used
+first, down to the minimum; asked hard it writes the dirty ones back
+first. Line records come in chunks of 256 (`Io.BlockCacheLines`), a
+chunk freed once none of its records holds a page; the hash table is
+sized for the maximum. No kernel heap memory is allocated with the cache
+lock held, so an allocation that must reclaim never finds the cache
+locked by itself. None of the file systems relies on the cache's size:
+they hold lines only for the length of a call, and the ext journal keeps
+its own copies.
+
+**Pages for mappings.** `PinCachedPage` hands out a line's page itself,
+pinned and locked (for file mappings that page in through the cache): a
+mapping takes a reference to the physical page, and the cache never
+reuses a page someone else holds - such a line gets a fresh page and the
+cache drops its own reference.
+
+**Reports.** The kernel shell's `cache` shows the size, its bounds, the
+dirty lines, hits and misses with the hit rate, lines grown, given back
+and discarded; `CallGetBlockCacheStatistics` (169) gives the same as a
+`TAbiBlockCacheStatistics` (with the bytes the file systems queued for
+discarding and the disks were told to discard), which `free` and
+`sysinfo` ("Disk cache") show.
+
+The block cache writes back:
+
+- **Writes** only dirty a line. Dirty lines reach the disk when
+  `FlushCachedDevice` is called (which then also sends the disk a flush),
+  when the background writer (the `CacheWriter` thread) finds them dirty
+  for more than a second, before their line is reused, or when the
+  shrinker needs their memory. Dirty lines are kept on a list in the
+  order they became dirty, so the writer looks at no clean line, and a
+  flush writes only the lines dirty when it began (never waiting on
+  lines dirtied while it runs). A batch is one device's lines in
+  ascending order, which is also the order their locks are taken in.
+  Everything
+  that needs data durable or ordered flushes: the ext journal around its
+  commit blocks, exFAT after marking the volume dirty, syncing (including
+  before `test-exit`), and raw disk access.
+- **Locking.** The cache lock only covers the hash table, the recency list
+  and which part of a device each line holds, and is never held across
+  I/O. Each line has its own mutex for its data and I/O, so different
+  disks (and different lines) are read and written in parallel. A line's
+  mutex is only taken while the line is pinned, so choosing a line to
+  reuse never waits.
+- **Reading ahead.** Read misses on consecutive lines of a device read up
+  to 16 more lines in the same request.
+
+### Discarding freed space
+
+When the ext, FAT or exFAT driver frees blocks or clusters it queues their
+byte range (`FileSystem.Discards`); ranges are batched per volume, merged
+when they touch (`FileSystem.DiscardRanges`, 128 a batch), and sent by
+the cache writer each round (about twice a second), when volumes are
+synced, and when a batch fills. A block must never be discarded while
+the disk could still name it in use after a crash, so a batch goes out
+only after the cache was flushed (the metadata that freed it is durable),
+and on a journaled ext volume a range waits until the transaction that
+freed it has committed (a failed transaction drops it). A block freed
+and allocated again before its discard went out must not be discarded:
+every allocation cancels its range first, under the volume's discard
+lock, which is held while a batch goes out (sending never takes a volume
+lock). Before the disk gets a range, the cache forgets the lines lying
+wholly inside it, dirty or not. Volumes discard if their disk can and
+the kernel option `discard=off` is not given (`TVolume.Discards` is nil
+otherwise).
+
+`fstrim [-v] MOUNTPOINT...` (`CallTrimVolume`, 168, root only;
+`FileSystem.Trim`) discards all of a volume's free space: with the
+volume locked, synced and the cache flushed, the driver walks its free
+space (`TFileSystemDriver.TrimFreeSpace`: the ext block bitmaps, groups
+whose bitmap is still uninitialized left alone; the FAT; the exFAT
+allocation bitmap) and every free run goes to the disk.
+`scripts/test-memory-pressure.sh` checks that the sparse image files of
+an NVMe disk (ext4, batched discards) and a virtio disk (FAT16, fstrim)
+attached with `discard=unmap` shrink back after a 24 MiB file was
+written and removed.
+
+ext volumes are mounted read-only if they use features the
+driver cannot keep consistent (bigalloc, quota, encryption, case folding,
+multiple-mount protection). htree indexed directories are read but not
+modified.
+
+**Damaged disks.** USB sticks are mounted as soon as they arrive, so the
+drivers take whatever is on a disk as untrusted: a damaged or hostile
+volume may be refused, mounted read-only or answer `StatusCorrupted`,
+never more. In particular:
+
+- ext: the superblock's geometry is checked at every mount (also the one
+  after a journal replay): blocks of 1 to 64 KiB, block and inode
+  bitmaps of one block (blocks and inodes per group at most 8 x the
+  block size), the first ordinary inode at least 11, inode and block
+  counts that fit the groups and the device. Directory names are at most
+  255 bytes (also on volumes without the file type feature, whose name
+  length has 16 bits); extent headers hold no more entries than their
+  node and no deeper trees; bitmap blocks and inode numbers are range
+  checked; sizes past the last 32-bit block are refused rather than
+  truncated. The orphan list is measured first (tortoise and hare, at
+  most 65536 entries) and never names a reserved inode such as the
+  journal. Journal recovery looks revoked blocks up in a hash table and
+  log blocks by binary search, and refuses journals past 16M blocks.
+- FAT: tables too small for the clusters, a FAT32 active table that does
+  not exist and cluster counts reaching the FAT32 end-of-chain values are
+  refused; a long name part numbered 0 starts no name. exFAT: the boot
+  sector's sector and cluster sizes, cluster count, FAT length and the
+  cluster heap's end on the device are checked at mount, and so is the
+  allocation bitmap's size; contiguous runs are summed in 64 bits and
+  files are no larger than the cluster heap.
+- Both: a cluster chain longer than the volume is `StatusCorrupted`, as
+  is a FAT folder past 65536 records or an exFAT folder past 256 MiB, so
+  a chain that loops without an end marker no longer holds the volume
+  lock for ever. exFAT clears its dirty mark only between two cache
+  flushes.
+
+`make file-system-image-test` (`tools/FileSystemImageTest`) builds the
+three drivers for the host on stand-ins for the block cache, heap, clock
+and mutexes, and runs them on disk images `make-images.py` makes with
+`mke2fs`, `mkfs.fat`, `mtools` and `mkfs.exfat`: valid ones, copies with
+one specific kind of damage each (expected to be refused, read-only or
+`StatusCorrupted`), and copies damaged at random (`--fuzz`, aimed at
+the bytes that are not zero, the images' metadata). Each image is
+mounted, walked, written to, unmounted and mounted again; the heap
+stand-in's guard areas catch writes outside a block, and its count of
+blocks leaks; the cache stand-in reports a loop as a hang. Two images
+(`ext4-fill.img` with groups of 1024 blocks, `ext2-fill.img`) are also
+filled with one file until a write is refused: the free space the
+driver reported must all be written (but for the file's block map), and
+none be left.
+
+The ext driver takes blocks from groups mke2fs left with
+`BLOCK_UNINIT` (the empty groups at the end of a volume, whose block
+bitmaps were never written) by making the bitmap first, as ext4 does:
+the bitmaps and inode tables of any group that lie in the group (flex_bg
+keeps them in the first groups), and at its start the superblock backup
+with the descriptor and reserved descriptor blocks; these must come to
+what the descriptor counts as used, or the group is left alone. Before,
+such groups counted as free space that could not be written: the system
+disk refused writes with 40 MiB still free (five groups of 8192 blocks).
+
+### The ext3/ext4 journal
+
+ext3 and ext4 volumes are written through their journal (JBD2, the file of
+inode 8), in "ordered" mode:
+
+- **Transactions.** Every driver call that changes the volume is one
+  transaction (`FileSystem.Ext` wraps the write entry points). All of the
+  driver's disk accesses go through `ExtRead`, `ExtWriteMetadata` and
+  `ExtWriteData`. While a call runs, metadata blocks (inodes, bitmaps,
+  group descriptors, the superblock and its free counters, directory,
+  extent and block pointer blocks, symbolic link targets) are not written
+  in place: each changed block is copied into the transaction, and reads
+  see the copy. File data is written in place right away.
+- **Commit.** When the call ends (`FileSystem.Ext.Transactions`) the
+  blocks go to the log after a descriptor block, followed by a revoke
+  block if needed. Then the disk is flushed, the commit block written and
+  flushed again; from then on the change survives a crash. Then the blocks
+  are written in place. Because data was written before the flush, a
+  committed file never points at stale data.
+- **The log** holds transactions one after another and is reset to its
+  start when the next one does not fit. Recovery replays everything since
+  the reset, so freeing a block that is in the log adds a revoke record:
+  the old metadata copy must not overwrite whatever the block holds now.
+  While the log holds anything, the superblock carries the needs-recovery
+  feature and the journal superblock names the log's start. Syncing or
+  unmounting empties the journal and clears the mark; the kernel syncs
+  every volume before `test-exit` leaves the emulator.
+- **Recovery** (`FileSystem.Ext.JournalRecovery`) runs when a writable
+  volume that needs it is mounted. It makes three passes: scan for the
+  last valid commit, collect revoke records, replay the logged blocks.
+  The volume is then mounted afresh. A volume mounted read-only is not
+  replayed.
+- **Formats** (`FileSystem.Ext.JournalFormat`): plain journals and
+  journals with v3 checksums (CRC32C on every descriptor, revoke and
+  commit block and on every logged block), 32 or 64-bit block numbers, and
+  escaped blocks that start with the journal's magic number.
+  `FileSystem.Ext.Journal` switches on the revoke feature, and 64-bit
+  block numbers on 64-bit volumes, as Linux does. Version 1 superblocks,
+  v1 and v2 checksums, fast commits and external journals are replayed
+  where possible, but the volume stays read-only.
+- **Limits.** A call that changes more blocks than a transaction holds (a
+  quarter of the log, at most 2048 blocks) commits part way, so a crash in
+  between can leave it half done (as Linux does for long truncates).
+
+The flush is a new I/O request, `IoFunctionFlush`. AHCI sends it as FLUSH
+CACHE EXT, and `FlushBlockDevice` sends it to the disk holding a
+partition. The disk statistics filter counts flushes.
+
+`make test` builds a GPT test disk (`scripts/make-test-disk.sh`) with one
+partition per format and the same files on each. The kernel reads every one
+of them (`Kernel.FileSystemTest`), then writes to each one
+(`Kernel.FileSystemWriteTest`). The writing only happens with the kernel
+option `fstest`, which the main test passes; other boots leave test
+volumes alone, since the write test changes them and leaves journaled
+ones read-only until the next boot (the simulated crash below).
+Afterwards `scripts/verify-test-disk.sh`
+checks every partition on the host with the format's own consistency
+checker and reads the written files back through independent
+implementations.
+
+### Watching for changes
+
+Programs watch folders and files for changes (`FileSystem.Watches`,
+`FileSystem.NodeTrails`; `CallCreateWatch`, `CallReadWatch`). A watch is
+an object behind a handle of its own kind, ready for
+`CallWaitForHandles` while change records wait in it, so a window
+program's message loop waits on it like on any handle
+(`Windowing.HandleWatches`).
+
+- **What is reported.** The VFS reports every change once it worked,
+  whoever made it and whichever driver carried it out, so every file
+  system reports the same way: names created (files, folders, links,
+  hard links, named pipes), removed and renamed (with both names), file
+  contents written or resized (`WatchContents`), and permissions,
+  owners and times changed (`WatchAttributes`). Moving a name into a
+  watched folder is reported as created, out of it as removed. A watch
+  asks for any of the three groups; with `WatchSubtree` a folder's watch
+  also reports every folder below it, the names being paths from the
+  watched folder (`sub/file`). Records about the watched item itself
+  have an empty name: written, attributes, moved (renamed, and the
+  watch follows it), removed (the watch ends), and its volume gone (the
+  watch ends).
+- **Finding the watch.** A watch knows its folder or file by node
+  number, not by path: a path may go through a symbolic link, use
+  another letter case on FAT and exFAT, or one of several hard links,
+  and a folder above may be renamed while it is watched. Every name
+  change is reported with the trail of its folder: the node numbers and
+  names the path resolution passed through from the volume's root
+  (`ResolveInVolume` fills it). A watch finds its node anywhere on the
+  trail and takes the names below it for the record. FAT and exFAT
+  number nodes by their directory entry, which a rename changes, so a
+  rename reports the number before and after, and the watch follows.
+  Trails are only built while some watch exists; an open file on a
+  writable volume always keeps the trail of its node (a compact copy),
+  since its writes are reported in the folder it was opened in, under
+  the name it was opened by.
+- **The queue.** Up to `MaximumQueuedWatchRecords` (64) records wait;
+  when it is full the last place goes to an overflow record, and
+  nothing else is queued until the program has read it: it must look
+  at the folder again. A write or attribute change repeating the newest
+  record waiting (a file written in many pieces) is not queued again.
+  `CallReadWatch` moves whole records (`TAbiWatchRecord`: size, kind,
+  flags, the name and for renames the old name) into the program's
+  buffer and never waits.
+- **Permission.** A watch needs read permission on what it watches
+  (and search permission on the folders of its path, as any path does).
+  A subtree watch reports names in folders below that the watcher could
+  not list itself.
+- **Volumes.** `/volumes` (the namespace root) is the list of volumes: a
+  watch on it reports a volume arriving (created) and going away
+  (removed), named after it; with `WatchSubtree`, everything on every
+  volume. Devices under `/dev` are not files of any volume and are not
+  watched (`ErrorUnsupported`).
+- **Locking.** One mutex guards every watch; changes are reported with
+  the volume's lock held, and watches are made with it held too, so a
+  change cannot slip by between resolving the path and watching it.
+
+A watch may belong to a watch group (inotify, `FileSystem.WatchGroups`):
+its records then go to the group's queue as Linux's inotify events (see
+"Event descriptors (260-269)"); a rename reported to several watches
+gives them one cookie, and a name created or removed by a rename carries
+`WatchRecordMoved`.
+
+`watchtest` (run by coretest) checks it with a shell making the changes
+in another process, on the system volume (ext4) and on the FAT16,
+exFAT and ext2 test volumes; `watch` prints the changes of any path and
+`volumes -w` the volumes coming and going.
+
+### Mount points
+
+A volume may also be mounted on a directory of another one
+(`FileSystem.Mounts`, the table in `FileSystem.MountTable`): a memory
+volume on `/tmp`, a USB disk on `/mnt/usb`. It stays in `/volumes` as
+well.
+
+- **Resolution.** The table names the volume holding the mount point,
+  the mount point's node number (the record keeps a reference to the
+  node, so its volume is busy and the folder can be neither removed nor
+  renamed: `StatusInUse`, and neither can a folder above it, as the
+  record keeps the path as text), the volume mounted there, and the mount
+  point's path from the root of the volume at the top of the chain
+  ("/tmp"). `ResolveInVolume` looks each directory it passes up in the
+  table (only on volumes with `MountsOnVolume` > 0) and goes on at the
+  mounted volume's root, moving the operation's lock from one volume
+  to the other: two volume locks are never held at once, and the
+  operation goes on with the volume it ended on (`var Volume`). Being
+  by node number, letter case, symbolic and hard links lead in as
+  well. `..` of a path is textual, so `/tmp/x/../..` leaves the mounted
+  volume; a symbolic link is resolved afresh from the top volume's root
+  with the mount point's path in front of a relative target, so `..` in
+  a link leads out just the same.
+- **Two names at once.** Rename and hard links locate both parents first
+  (`LocatePath`, `LocateParent`: the volume and the path there) and
+  refuse with `StatusCrossesVolumes` (`ErrorCrossVolume`, 18; `mv`
+  copies then) when the volumes differ; then they resolve on that one
+  volume without crossing. A folder moved below itself is recognized by
+  the nodes the target's parent was found through (its trail, under the
+  volume's lock), so a symbolic link in the target's path does not hide
+  it.
+- **Mounting** (`MountAtDirectory`) needs a folder that is not a
+  volume's root, nothing mounted on it already, and the volume not
+  mounted elsewhere nor above the folder (no cycles); mounting a volume
+  where it is mounted already only changes its options. 32 mounts at
+  most.
+- **Unmounting** (`UnmountVolume`) is refused while a node of the volume
+  besides its root is in use (an open file or folder, a mount point of
+  another volume on it) or its root is open, and (`CallUnmountVolume`)
+  while a program's current directory is in it, unless forced. The idle
+  check, writing the volume back (driver `Sync`) and marking it gone
+  happen in one hold of its lock (`RetireVolume`), then the disk is
+  flushed; it
+  takes it off the list and from its folder, and marks it gone as an
+  unplugged disk's volumes are (below): a forced unmount's open files
+  fail with `ErrorNoDevice` from then on, and the driver data goes
+  when the last is closed (an open root included: the volume's root
+  node stays until no handle names it). Its device cannot be mounted again until
+  then (`DeviceHasLingeringVolume`). The system volume is never
+  unmounted. A disk unplugged takes its volumes' mounts, and the mounts
+  on them, with it (`ForgetMountsOfVolume`).
+- **Options** (`FileSystem.MountOptions`, kept in `TVolume.Options`):
+  `ro`/`rw`, `noexec` (programs on it do not start: `OpenProgramFile`
+  sees `TNodeInformation.VolumeFlags`), `nosuid` (set-id bits ignored
+  when they start), `discard` (kept for drivers that tell the disk
+  which blocks were freed), `uid=`, `gid=`, `umask=`, `fmask=`,
+  `dmask=` (below), `size=` and `mode=` (memory volumes), and
+  `defaults`, `atime`, `noatime`, `relatime` (ignored). New options on a
+  mounted volume apply at once; `ro` writes it back first; a read-only
+  volume stays read-only until it is unmounted (ext replays its journal
+  only when mounted writable).
+
+The calls (172-175): `CallMountVolume` (a `TAbiMountRequest`: a device
+`/dev/disk1p2`, a volume `/volumes/NAME` or `tmpfs`, the folder, the
+type, the options; root only), `CallUnmountVolume` (a mount point or
+`/volumes/NAME`; `UnmountForce`), `CallListMounts` (a
+`TAbiMountInformation`: name, device, type, where programs see it, the
+options as `mount` lists them) and `CallGetFileTimes` (below);
+`Sys.Mounts` wraps them. `mount` lists the mounts, mounts (`-t`, `-o`,
+`LABEL=NAME`, `-a` for `/etc/fstab`) and `umount [-f]` unmounts; `df`
+shows each volume where it is mounted.
+
+**/etc/fstab** (`Sys.MountTable`: `SOURCE DIRECTORY TYPE OPTIONS [DUMP
+PASS]`, `#` comments, `LABEL=`, the table's own `noauto` and `nofail`)
+is mounted by the first service manager before any service starts
+(`Services.Mounts`), by coretest, which runs as the first program in
+the tests, and by `mount -a` (`Sys.MountAll`: an entry whose folder has
+a volume mounted on it already is left alone). The system's table
+mounts a memory volume on `/tmp` (`mode=1777,size=50%`); before that,
+and on a system without the table, `/tmp` is the system volume's own
+sticky folder.
+
+### Memory volumes (tmpfs)
+
+`FileSystem.Memory` keeps a volume in RAM: files, folders, symbolic and
+hard links, named pipes, owners, permissions and the four times to the
+nanosecond (reading does not move the access time). A file's contents
+are whole pages from the physical page allocator
+(`FileSystem.Memory.Storage`: a page map per file, holes read as zeros),
+counted against `size=` (bytes, k, m, g, or a share of the RAM; half by
+default; `StatusNoSpace` past it; no file reaches past it either,
+holes included, since a page map is as long as its file), and counted
+by the kernel as
+drivers' memory. Folders are lists of entries with a serial number each,
+which a listing's cursor keeps (`FileSystem.Memory.Nodes`). A file's
+pages go back when it is shortened, when its last name goes (or, if it
+is open, when it is closed for the last time) and when the volume is
+unmounted. Memory volumes are made by `MountMemoryVolume`
+(`CallMountVolume` with type `tmpfs`), named `tmpfs1`, `tmpfs2`, ...;
+the root gets `mode=` (rwxrwxrwt by default).
+
+### Owners on FAT and exFAT
+
+FAT and exFAT have no owners or permission bits
+(`TFileSystemDriver.HasNoOwners`). Every node gets the owner and group of
+the mount options (`uid=`, `gid=`; root without them) and rwxrwxrwx less
+`fmask=` (files; 0133 by default, so rw-r--r--) or `dmask=` (folders;
+0022, rwxr-xr-x); `umask=` sets both (as on Linux, files then get the
+execute bits too). The read-only attribute takes a file's write bits
+away (not a folder's: Windows marks customized folders read-only), and
+chmod without write bits sets it (`FileSystem.OwnerMapping`,
+`FileSystem.Security.MapOwnerlessNode`, applied as nodes enter the node
+cache and after every attribute change; options changed on a mounted
+volume remap the cached nodes). chown and chgrp succeed only to the
+owner and group the node shows already. So with `uid=1000`, user 1000
+may write there, and without it others may only read.
+
+### File times
+
+`TNodeInformation` has the access, modification and change times and
+the time a node was made (birth, 0 where the format does not keep it),
+each with nanoseconds. ext reads the extra fields of large inodes
+(nanoseconds and two more bits of seconds after each time, `i_crtime`);
+FAT has the creation time to 10 ms and the access date; exFAT the
+creation and access times and 10 ms steps; memory volumes keep all
+four exactly. `TAbiFileInformation` is unchanged (whole seconds);
+`CallGetFileTimes` (175) gives a `TAbiFileTimes` for a path or a handle.
+`TAbiAttributeChanges` takes nanoseconds with `ChangeFieldNanoseconds`
+(two more fields; programs built before pass the shorter record, which
+the kernel copies alone without the flag): ext writes them to a large
+inode's extra fields (with the two bits of seconds past 2038), memory
+volumes keep them, FAT and exFAT round down. "Now" times are filled in
+to the nanosecond. C programs: `stat` gives `st_atim`/`st_mtim`/
+`st_ctim` from CallGetFileTimes, `utimensat` and `futimens` set them
+(`UTIME_NOW`, `UTIME_OMIT`).
+`stat` shows the times to the nanosecond and the birth (`%w`, `%W`),
+`ls -l --time=atime|ctime|birth` (`-u`, `-c`) shows and sorts by
+another time, `touch -a` and `-m` set one of them.
+
+### Volumes going away
+
+When a disk is unplugged, `FileSystem.Volumes.RemoveVolumesOfDisk` takes
+its volumes off the list (they leave `/volumes`), marks each gone
+(`MarkVolumeGone`: under the volume's lock, so it waits for the
+operation running), and tells the watchers: watches on the volume get
+"volume gone" and end, watches on the list of volumes "removed". From
+then on every operation on the volume fails with `StatusVolumeGone`
+(`ErrorNoDevice`, "No such device"), except closing: open files go on
+existing until their programs close them. The driver's data is given
+back (its `Unmount`) once no node of the volume besides the root is in
+use (`TVolume.NodesInUse`), which may be right away or when the last
+open file is closed. The volume record itself is never freed: open
+files, named pipes and image sections name volumes by address, and none
+of them must take a later volume for it.
+
+The ext3 and ext4 partitions are built needing journal recovery: debugfs
+leaves committed transactions in their journals (plain on ext3; v3
+checksums and 64-bit block numbers on ext4). These hold a replayed block,
+a block logged and then revoked, and an escaped block, which the kernel's
+read test checks after the replay at mount. Each write test ends with a
+simulated crash (`SimulateCrashAfterNextCommit`): its last rename is
+committed but never written in place. The host checks that the rename is
+only in the journal, replays it with `e2fsck`, and requires the result to
+be clean. That checks the kernel's journal format, revoke records
+included, against e2fsprogs. The system disk, written by the user mode
+tests, must pass `e2fsck` too.

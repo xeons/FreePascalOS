@@ -1,0 +1,345 @@
+# Sound
+
+<!-- summary: Audio drivers, HDMI audio, voice engine, effects, sound programs -->
+
+Part of the architecture notes; the index of every section is in
+[docs/Architecture.md](../Architecture.md).
+
+## Sound
+
+The audio framework (`Io.AudioOutput`, `Io.AudioStreams`) is the part of
+sound that does not depend on the hardware:
+- **Outputs.** A sound driver registers each output with routines to
+  start and stop playing, report where the hardware is in the ring, and
+  set the volume. The output gets a ring of 16 page-sized periods, played
+  as 16-bit stereo at 48 kHz, and a device file: the first output is
+  `/dev/audio`. Hardware without a volume control (HDMI) gives no volume
+  routine and the mixer scales the samples by the master volume (by the
+  square of the fraction). A driver that plays its own copy of the ring
+  or must clean it out of the caches gives `PeriodWritten`, called after
+  each period is mixed with its number since the start.
+- **Streams.** Every open of the device is a stream of its own, so any
+  number of programs play at once. A stream's format is 8, 16, 24 or
+  32-bit integer or 32-bit float samples, 1 to 8 channels (WAVE order)
+  and 8 to 192 kHz (`ControlAudioSetFormat`). Its samples wait in a 64 KiB
+  queue; a write waits while the queue is full.
+- **Mixing.** The mixer thread (`RunAudioMixer`) keeps four periods ahead
+  of the hardware. For each it takes every stream's next frames: it
+  folds other channel counts into stereo (centre and surround at 1/√2,
+  LFE left out), converts the rate by linear interpolation, applies the
+  stream's volume, sums the streams and clips to 16 bits. All of it is
+  integer arithmetic; float samples are decoded from their bits. The
+  hardware starts when a stream has data and stops after half a second of
+  silence; each period it finishes (the driver calls
+  `AudioPeriodsElapsed`) wakes the mixer.
+- **Draining and controls.** Draining (on request, and on close) waits
+  until the stream's last sound has been played. A stream has its own
+  volume; the master volume (the hardware's) applies to all. The queue's
+  fill and the frames mixed so far can be asked for.
+
+Recording (`Io.AudioInput`, `Io.CaptureStreams`) mirrors playing:
+- **Inputs.** A driver registers each input with routines to start and
+  stop capturing, report where the hardware is in its ring and set the
+  gain. The input gets a ring like an output's and a device file: the
+  first input is `/dev/audioin`.
+- **Capture streams.** Every open is a capture stream with its own
+  format, any of those streams take, and its own volume. The hardware
+  captures while any stream is open. As periods fill, the capture thread
+  (`RunAudioCapture`) hands each one to every stream. The stream converts
+  the rate, spreads stereo over its channels (mono gets the average) and
+  queues the result. Its samples wait in a 64 KiB queue until read; what
+  doesn't fit is dropped and counted (`ControlAudioGetDropped`). A read
+  waits for at least one frame.
+- **Monitors.** Each output also has a monitor input
+  (`/dev/audiomonitor` for `/dev/audio`). It has no hardware: the mixer
+  feeds it every period it mixes, so what plays can be recorded. Like
+  loopback capture elsewhere, it only delivers while the output plays.
+
+The Intel HD Audio driver resets the controller and talks to its codecs
+through the immediate command interface (`Drivers.HdAudio.Codecs`). In
+each codec's audio function group it looks for an output path (an output
+converter feeding an output pin) and an input path (an input pin feeding
+an input converter). Either may run directly or through one mixer or
+selector, and each may be on a different codec. The driver powers the
+path up, enables the pin and unmutes it.
+`Drivers.HdAudio.Streams` programs the first output stream and the first
+input stream: a buffer descriptor list with an entry per period, each
+interrupting when done (by MSI; otherwise a timer polls the positions).
+The output's volume and the input's gain are their converters'
+amplifiers (`Drivers.HdAudio`).
+
+The AC'97 driver (`Drivers.Ac97`) drives Intel ICH-style controllers:
+the codec's mixer and the bus master are I/O ports, and the PCM out box
+plays a list of 32 buffer descriptors that describes the ring twice
+over. The box stops at its last valid entry, so the driver keeps moving
+that entry to just before the current one. Descriptors take 32-bit
+addresses, so the ring comes from `AllocateZeroedPhysicalPageBelow`.
+It signals on its PCI interrupt line as each buffer completes; the
+handler clears the box's status (the line is level triggered and may be
+shared). Without routing tables, a 10 ms timer follows the box instead.
+
+The USB audio driver (`Drivers.UsbAudio`, audio class 1.0) looks
+through a device's configuration for an audio streaming setting that
+takes 16-bit stereo at 48 kHz over an isochronous OUT endpoint. It also
+looks for the control interface's feature unit, whose mute and volume
+controls give the output volume. It selects the setting, sets the
+endpoint's rate and registers an output. Isochronous transfers are a
+stream in the xHCI driver (`Drivers.XhciIsochronous`): the class driver
+supplies packets and hears when each has gone. The stream keeps 24 on the
+endpoint's ring, each a transfer descriptor of an isochronous TRB
+started as soon as possible, plus a chained normal TRB when the packet
+crosses a page. Packets come straight from the output's ring, 48 frames
+a millisecond, and the bytes completed are the output's position.
+Built-in sound starts before the USB controllers, so it keeps the first
+device names.
+
+### HDMI audio (Raspberry Pi 5)
+
+The Pi 5 has no analogue output: HDMI is its only built-in sound.
+`Drivers.HdmiAudio` binds the tree's `brcm,bcm2712-hdmi0` and `-hdmi1`
+(enabled by `dtoverlay=vc4-kms-v3d-pi5`). Written from Linux's
+`vc4_hdmi.c`, untested on the board.
+
+**The link stays the firmware's.** The firmware brought HDMI up for its
+framebuffer; audio rides on that link, so no mode, PHY or clock is
+changed. Per port, in steps that each log (see "What the Pi 5 drivers
+log" for the lines):
+1. *resources*: the node's register blocks by `reg-names` (`hdmi`, the
+   core; `packet`, the packet RAM; `hd`, shared by both ports, with each
+   port's MAI and frame counter), and its `dmas` (empty with the
+   overlay's `noaudio`: no audio);
+2. *clocks*: the HDMI state machine clock (`hdmi`, firmware clock 13)
+   from the firmware over the VideoCore mailbox. Linux found that
+   reading the controller with it off stalls the processor, so at 0 (no
+   display at boot) nothing of the controller is read. The audio clock
+   (`audio`: a gate of the DVP over the 108 MHz fixed clock) from the
+   tree;
+3. *the DVP* (`brcm,brcm2711-dvp`, behind `resets`): the port's reset
+   line (held: the firmware did not use the port) and its audio clock
+   gate (turned on if off);
+4. *hot plug*: HDMI_HOTPLUG bit 0;
+5. *the link*: HDMI, not DVI (SCHEDULER_CONTROL bit 0: the firmware read
+   the EDID and chose; a DVI sink takes no audio), and the packet RAM on;
+6. *the mode*: the TMDS character clock is not a clock the firmware
+   names (the PHY's PLL makes it), so `Drivers.HdmiAudio.Link` measures
+   it: the whole frame from the timing registers (HORZA/B, VERTA0/B0)
+   times the frame rate from the port's frame counter (counter changes
+   about 400 ms apart, timed by the generic timer, whose crystal also
+   drives the PLL), times 10/8 or 12/8 for deep colour (the general
+   control packet). That lands within a few ppm, enough to tell 148.5
+   MHz from 148.35 (148.5 / 1.001). A counter that does not move means
+   60 Hz is assumed, and logged;
+7. *N and CTS* (`Drivers.HdmiAudio.Format`): the HDMI specification's
+   table for 25.2, 27, 54, 74.25, 148.5, 297 and 594 MHz and each / 1.001
+   (a clock within 300 ppm takes the table's values), otherwise N = 128
+   x fs / 1000 and CTS = f x N / (128 x fs); 88.2/96 and 176.4/192 kHz
+   take twice and four times N;
+8. *DMA*: a 40-bit channel of the controller the `dmas` phandle names
+   (`Drivers.Bcm2712Dma`, below), the buffer, and the MAI data register's
+   bus address (its physical address: the controller sees the 40-bit
+   space as it is);
+9. *the MAI and the packets*, as Linux's startup and prepare: MAI reset
+   and flush; the sample clock N/M of the audio clock (108 MHz / 48 kHz
+   = 2250/1, / 44.1 kHz = 120000/49); MAI_CTL two channels, whole
+   samples, aligned, enabled; MAI_FMT PCM at the rate's code; the FIFO
+   thresholds (fields moved on the D0 stepping, told from the tree's
+   `brcm,bcm2712d0-*` nodes); MAI_CONFIG bit and format reversed with the
+   channel mask; the channel map; AUDIO_PACKET_CONFIG (B frame
+   identifier 8, zero data on flat and inactive channels, channels 0-1);
+   CRP_CFG external CTS with N, CTS_0 and CTS_1; the audio InfoFrame
+   (type 84h: two channels, the rest "refer to the stream", speakers
+   front left and right) in packet 4 of the packet RAM;
+10. *the DMA started* and checked: about 4800 frames must go in 100 ms,
+    or the step fails with the channel's and the MAI's registers and no
+    output is registered.
+
+Then the port registers an output (kind HDMI, no volume routine). The
+EDID is not read (DDC needs an I2C driver the kernel lacks): the
+firmware's choice of HDMI over DVI stands for it, and the sink is assumed
+to take two-channel PCM, as every HDMI sink with audio does.
+
+**IEC 60958 subframes.** The MAI takes one 32-bit word a sample, ALSA's
+`IEC958_SUBFRAME_LE`: bits 0-3 the preamble (8 = Z, a block's first
+left sample; 2 = X, left; 4 = Y, right), 4-27 the sample (16-bit samples
+in 12-27), 28 validity, 29 user data, 30 the channel status bit, 31 even
+parity over 4-30. Frame n of a 192-frame block carries bit n of the
+channel status: consumer, linear PCM, copying permitted, original, the
+rate, 16-bit words.
+
+**The ring.** So the driver plays its own copy of the mixer's ring: 48
+slots of 1024 frames (8 KiB of subframes, one mixer period each), 256
+whole blocks, so a slot's place says which frame of a block it starts
+with and the DMA going round keeps the blocks' rhythm. The DMA runs round
+the slots from start-up, playing silence when nothing plays, so the sink
+keeps its audio locked and sounds start at once. When the mixer starts,
+its period 0 goes into the slot two ahead of the DMA and period N into
+the Nth after it; each period is converted as it is mixed
+(`PeriodWritten`) and the slot cleaned out of the caches. A 10 ms timer
+follows the DMA's source address: it tells the mixer where it is
+(`AudioPeriodsElapsed`) and silences the slots that played, so a mixer
+that falls behind leaves silence rather than old sound. The position the
+mixer sees stays 0 until the DMA reaches the first slot. The output runs
+at the mixer's 48 kHz; 44.1 kHz streams are converted by the mixer, and
+the N/CTS, MAI and channel status code take 44.1 kHz (and the others) for
+the day the mixer's rate can change.
+
+Kernel options: `hdmiaudio=off` leaves HDMI audio alone; `hdmiaudio=force`
+goes on without the firmware's word that the clocks run (no mailbox, or
+it says 0), at the risk of a stall the watchdog ends.
+
+**The BCM2712 DMA** (`Drivers.Bcm2712Dma`, written from Linux's
+`bcm2835-dma.c`). One controller at `10_0001_0000` appears as two nodes:
+`dma@10000`, channels 0-5 (the older kind, not driven), and `dma@10600`,
+channels 6-11, the 40-bit "DMA4" kind; each node's
+`brcm,dma-channel-mask` says which the operating system may use (6-10).
+Channel N's registers are 100h * N from the controller's base. A cyclic
+transfer is a ring of 32-byte control blocks (`Drivers.Bcm2712Dma.Blocks`:
+TI with the DREQ in bits 9-13, writes paced by it, waiting for write
+responses; SRC/SRCI with address bits 32-39, increment, width and burst;
+DEST/DESTI the same for the fixed FIFO register; LEN; the next block's
+address / 32, so blocks lie below 128 GiB), the last pointing back at the
+first. The client's `dmas` cell (41FA000Ah for hdmi0 on C1) gives the
+DREQ (bits 0-4), the QoS and panic QoS (16-19, 20-23, straight into CS),
+128-bit source reads (bit 24) and bursts of 3 (bit 30). Started with the
+first block's address / 32 in CB and CS = active, protection, QoS; stopped
+by clearing active, waiting for outstanding transactions and resetting the
+channel through DEBUG. No interrupts: the client follows the source
+address. Control blocks are shared (uncached); the data is the client's
+streaming buffer.
+
+`make hdmi-audio-test` (in `make test`) checks on the host what needs no
+hardware: N and CTS against the HDMI table for every clock it lists at
+32 to 192 kHz, measured clocks a few ppm off, clocks it does not list;
+the MAI's sample rate codes and sample clock fractions; subframe
+preambles, parity, channel status bits and blocks across slots; the
+InfoFrame, its checksum and packet RAM words; the DMA control blocks and
+the Pi 5's HDMI `dmas` cells. The driver itself can only be tried on the
+board (QEMU has no BCM2712): see "What the Pi 5 drivers log".
+
+**Volumes, mute and the default output.** Each output's volume (its
+hardware's, `ControlAudioSetMasterVolume`) can be muted
+(`ControlAudioSetMute`): the mixer then writes silence, whatever the
+amplifier can do, and the volume is kept for when it is unmuted (the
+monitor input records the silence too: it is what plays). One output is
+the default (`ControlAudioGetDefaultOutput`, `...Set`, asked of or set
+on any output; the first until another is chosen): where programs play
+that name no output, since libaudio's `OpenAudioOutput(nil)` opens it.
+The kernel keeps only the number, and says what each output is
+(`ControlAudioGetKind`: HD Audio, AC'97, USB audio). Anyone may change
+these, as anyone at the machine could turn its knobs (the devices are
+open to everyone); the system settings service keeps them in the
+system's settings (`Sound/N/Volume`, `Sound/N/Muted`,
+`Sound/DefaultOutput`) and gives them to the kernel at every boot.
+
+In user space, `libaudio` holds `Audio.Device` (format, volume, writing,
+draining), `Audio.Outputs` (the outputs there are, their volumes, mutes
+and kinds, the default one), `Audio.Wave` (PCM WAV files) and
+`Audio.Synthesis` (sine tones from a quarter-sine table and a fixed
+point phase).
+
+### The voice engine
+
+`Audio.Engine` mixes voices in a graph, in 32-bit float, the way XAudio2
+does:
+- **Voices.** A source voice plays the buffers queued on it, in any
+  sample kind and rate. Submix voices take what others send them and pass
+  it on, in the order of their processing stage. The one mastering voice
+  ends the graph. Sound only flows down: to the mastering voice or to a
+  submix voice of a later stage.
+- **Buffers** (`Audio.Voices`). A buffer plays from its play start to
+  its play end, jumping back round its loop region as often as it says
+  (or until `ExitLoop`). Callbacks tell when buffers start and end, loops
+  come round, the stream ends (the buffer flagged as its end) and passes
+  start and end. The rate, times the voice's frequency ratio (its pitch),
+  is converted by cubic Hermite interpolation.
+- **Shaping.** Every voice has a volume, a volume per channel, a filter
+  (`Audio.Filters`: state variable low, band and high-pass and notch, and
+  one-pole low and high-pass) and a chain of effects. Each send to a
+  destination has an output matrix (how the channels go into the
+  destination's) and a filter of its own.
+- **Effects** (`Audio.EffectChain`). An effect is a record of routines
+  (process in place, parameters, reset, release, the length of its tail)
+  and a state, so programs can write their own. A voice stopped with
+  `StopPlayTails` keeps processing until its effects' tails have played.
+- **Operation sets.** A change made with an operation set waits for
+  `CommitChanges` with that set, so several changes land in the same
+  pass; set 0 changes at once.
+- **Running.** Passes of 10 ms run on the engine's own thread, which
+  writes the mastering voice's float samples to `/dev/audio`; the kernel
+  mixes them with other programs. Writing waits while the device's queue
+  is full, and that paces the engine. Callbacks run on the engine's
+  thread and may call back into the engine. An offline engine has no
+  device or thread: `RenderAudio` processes passes for its caller, as the
+  tests do. `GetPerformanceData` counts voices, passes and frames, and
+  the frames queued in the device.
+
+### Effects and 3D audio
+
+The built-in effects implement the effect interface, so they go in any
+voice's chain like a program's own:
+- **Reverb** (`Audio.Effects.Reverb`): Freeverb's eight comb filters
+  (damped feedback: the room's echoes) and four all-pass filters (the
+  wash) for each channel, the right a little longer than the left. Room
+  size, damping, wet and dry levels and width; its tail lasts until the
+  longest comb falls to -60 dB.
+- **Echo** (`Audio.Effects.Echo`): a delay line of up to two seconds with
+  feedback and a wet/dry mix.
+- **Equalizer** (`Audio.Effects.Equalizer`): four peaking bands
+  (Bristow-Johnson biquads), each a centre, a gain and a width in
+  octaves.
+- **Volume meter and limiter** (`Audio.Effects.Dynamics`): the meter
+  reports each pass's peak and RMS level per channel; the limiter holds
+  the peak under a threshold, its gain dropping at once and recovering
+  over the release time, shared by the channels.
+
+`Audio.Spatial` works out what X3DAudio does for an emitter and a
+listener (left-handed space: X right, Y up, Z forward):
+- **Panning.** Each emitter channel is panned by its direction from the
+  listener, with equal power between the two speakers on either side of
+  it, over mono, stereo, quad, 5.1 or 7.1 (the LFE gets nothing). The
+  channels of a multi-channel emitter sit at their azimuths round it;
+  inside its inner radius the sound spreads over every speaker.
+- **Distance and cones.** The volume follows a curve of distance (by
+  default 1 / distance past the curve's scale), and a cone fades from
+  its inner to its outer volume between its angles. Curves also give a
+  low-pass coefficient and a reverb send level by distance.
+- **Doppler.** The factor comes from the speeds of emitter and listener
+  along the line between them, against the speed of sound.
+- `ApplySpatial` puts the result on a voice: the output matrix, the
+  frequency ratio and the filter.
+
+### Programs and tests
+
+The programs are `tone` (plays a tone, or writes it as a WAV file, in
+any format), `play` (WAV files: integer, float and extensible, any of the
+formats streams take), `record` (records an input into a WAV file),
+`soundinfo` (a WAV file's format, length, peak and frequency), `mixer`
+(an output's volume and mute, `-l` the outputs, `-D N` the default
+output, `-r` keeping the change through the system settings service),
+`voicetest` (the engine's tests) and `effecttest`
+(the effects' and 3D audio's). The tests record what QEMU's HD Audio device plays (its
+`wav` audio backend). coretest plays a 1000 Hz tone, a 440 Hz WAV file,
+600 and 1500 Hz from two programs at once, then 800, 2000 and 300 Hz at
+22.05, 96 and 11.025 kHz as u8, float mono and s24 six-channel samples,
+then `voicetest play`: one cycle of 600 Hz at 24 kHz looped 600 times at
+twice its pitch, 1200 Hz for half a second. Then two programs record the monitor
+(16 kHz mono s16 and 96 kHz six-channel float) while 900 Hz plays, and
+`soundinfo` checks both recordings in the guest. Last, 700 Hz on the
+AC'97 output (`/dev/audio1`) and 500 Hz on a USB audio device
+(`/dev/audio2`), each recorded into a file of its own. Another test
+records half a second from `/dev/audioin`: QEMU's microphone codec
+(`hda-micro` on the `none` backend) gives silence, at the right rate and
+length. `scripts/check-audio.py`
+measures each 50 ms of the recording at the expected frequencies
+(Goertzel's algorithm) and checks the order, the tones together and the
+lengths. `voicetest` on its own renders graphs offline and checks them:
+resampling, pitch, volumes, matrices, every filter, the callbacks' order
+and the frames played, loops, flushing, 8-bit samples, submix stages and
+several sends, send filters, operation sets, a custom effect with its
+parameters and tail, and the performance data. `effecttest` measures
+each built-in effect (the meter's readings, the limiter's ceiling, the
+echo's delays and levels from an impulse, the equalizer's gain in and
+out of its band, the reverb's answer, decay and width), tails after
+stopping, and the 3D calculations: panning in stereo, 5.1 and 7.1,
+distance, curves, cones, emitter channels, the inner radius, Doppler,
+and a voice placed and moving to one side.

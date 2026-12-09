@@ -1,0 +1,683 @@
+# I/O, storage and the I/O manager
+
+<!-- summary: Block I/O, drivers/devices/requests, SD cards, platform devices, serial ports, DMA -->
+
+Part of the architecture notes; the index of every section is in
+[docs/Architecture.md](../Architecture.md).
+
+## I/O and storage
+
+Started from phase 1 by `Io.Startup`, in dependency order:
+
+1. **ACPI** (`Firmware.Acpi`) finds the system description tables through
+   the RSDP the loader passed on. A table (the RSDT and XSDT too) is used
+   only if its length covers its 36-byte header and is not absurd and its
+   checksum adds up (`Firmware.AcpiTableChecks`, `make acpi-table-test`),
+   so a root table of length 0 cannot count garbage entries; empty root
+   entries are skipped.
+2. **PCI** (`Io.Pci`) scans every bus in the MCFG table's ECAM windows.
+   Buses with devices stay mapped (uncached, via `Memory.DeviceMapping`).
+   Then the **ACPI namespace** is loaded (see below), which needs PCI
+   configuration space and gives the routing of PCI interrupt lines and
+   the **platform devices**: the devices only the namespace describes
+   (see "Platform devices" below).
+3. **Storage drivers** (`Drivers.Ahci`) register whole-disk block devices
+   named `disk0`, `disk1`, ... Each disk has a device object of the `ahci`
+   driver, without a name; the block device sends it read and write
+   requests. The AHCI driver uses every command slot of a port: on disks
+   with native command queuing, reads and writes are queued commands
+   (READ/WRITE FPDMA QUEUED, up to the disk's queue depth at once);
+   flushes, and everything on disks without NCQ, run alone. Data moves
+   straight to and from the request's pages (one PRDT entry per page,
+   translated with `TranslateVirtualAddress`); only buffers that cannot
+   be translated use the port's 64 KiB bounce buffer. Requests complete
+   from its MSI interrupt (polling while disks are identified, or without
+   MSI). Commands have a 5 second deadline (`Kernel.Timers`); a command
+   that fails or times out fails every request running on the port with
+   `ErrorIo`, and the port is reset as the AHCI specification describes
+   (stop, clear errors, COMRESET if the device is still busy, start).
+   The reset runs in the port's `AhciRecovery` thread, not the deferred
+   call: it waits for the controller (up to seconds), and the requests
+   only fail once the port stopped, since the controller writes their
+   pages until then. Nothing starts meanwhile; a port that does not come
+   back fails later requests at once. The port's memory (command list,
+   tables, bounce buffer) is DMA memory of the controller (`Io.Dma`), and
+   request pages are given at their bus addresses (a page the controller
+   cannot reach is bounced) with the cache maintenance a non-coherent
+   controller needs; a controller without 64-bit addressing stays below
+   4 GiB.
+   ATAPI devices (optical drives, signature EB140101h) are read-only disks
+   of their medium's block size: IDENTIFY PACKET DEVICE gives the model,
+   SCSI READ CAPACITY(10) the size, and reads are READ(10) commands in
+   ATAPI packets, never queued. A drive without a readable medium is left
+   alone. The tests put a 64-block medium in a drive on the fifth port.
+   The block cache writes dirty lines back in batches
+   (`WriteBlocksTogether` sends all requests before waiting), which is
+   what keeps several commands in flight; the disk statistics filter
+   reports the most requests in flight at once. The tests attach a disk through QEMU's
+   blkdebug that fails reads of one sector.
+
+   Virtio block devices (`Drivers.VirtioBlock`, on the virtio 1.0 PCI
+   transport in `Drivers.VirtioPci`) are disks too, of the `virtio-blk`
+   driver. A request is a descriptor chain on a split virtqueue: header,
+   data pages from the driver's bounce pages (128 KiB a command) and a
+   status byte. Requests complete by MSI-X interrupt (or are polled).
+   Flushes are sent when the device has a volatile write cache. The tests
+   attach a virtio disk holding a copy of the ext4 test partition.
+
+   NVMe controllers (`Drivers.Nvme`, queue pairs in `Drivers.NvmeQueues`)
+   are disabled, given an admin queue pair, enabled and identified; one
+   I/O queue pair is created, and every active namespace becomes a disk
+   of the `nvme` driver with its logical block size. Admin commands are
+   polled. I/O commands complete by MSI-X or MSI. Data goes through the
+   controller's bounce pages, up to 128 KiB (or the controller's largest
+   transfer) a command, described by PRP entries or a PRP list. Only the
+   completion carrying the identifier of the command waited for counts:
+   a late one of a command given up is dropped (`TakeCompletionFor`). A
+   command that times out resets the controller (disabled, which ends
+   what it had, queues emptied and created again) before its bounce
+   pages are used again: in place when polled, from the `NvmeRecovery`
+   thread when a timer notices it on an interrupt driven controller
+   (requests wait meanwhile, the timed out one fails). Queues, bounce
+   pages, PRP list and identify data are its DMA memory (`Io.Dma`, at
+   bus addresses). `make nvme-queue-test` plays the controller in memory.
+   The tests attach an NVMe disk holding a copy of the FAT32 test
+   partition.
+
+   USB: xHCI controllers (`Drivers.Xhci`, TRBs and ring bookkeeping in
+   `Drivers.XhciTrbs`, ring memory in `Drivers.XhciRings`, the transfer
+   waited for in `Drivers.XhciTransfers`)
+   are taken over from the firmware, reset and given a device context
+   array (with scratchpad pages), a command ring and an event ring. Events
+   come by MSI-X or MSI (or are polled); a deferred call takes them off
+   the ring and wakes whoever waits for the command or transfer. At start
+   every connected port is reset and its device enumerated: a slot is
+   enabled, the device addressed, its descriptors read and its first
+   configuration set. Class drivers bind to interfaces, not devices
+   (`Drivers.UsbInterfaces`): the configuration descriptor is walked
+   into its interfaces (`Drivers.UsbDescriptors`: one entry per
+   interface number with setting 0's class, subclass, protocol and
+   endpoints, its HID report descriptor length, how many alternate
+   settings it has and where its descriptors are), and each interface
+   is offered to the class drivers (`RegisterUsbClassDriver(Name,
+   Probe)`, in registration order: storage, HID, audio) until one takes
+   it. A composite device thus gets a driver per interface: a wireless
+   keyboard and mouse receiver's boot keyboard and mouse interfaces are
+   two HID interfaces. A driver may claim more interfaces of the
+   function it drives from its probe (`UsbClaimInterface`: the audio
+   driver, offered the audio control interface, claims the streaming
+   interface with it). Each driver of an interface adds its own resume
+   and removal handlers (`UsbAddResumeHandler`, `UsbAddRemovalHandler`),
+   and a device has up to eight interrupt IN endpoints read over and
+   over (one per interface that wants one, each with its own buffer and
+   handler). After the offers, each interface is logged on one line:
+
+   ```
+   [usb] Port 2: device 3554:FC03, speed 1
+   [usb] Port 2: interface 0: HID boot protocol keyboard
+   [input] USB keyboard usbkeyboard0
+   [usb] Port 2: interface 1: HID report protocol, report ids 1 2 3: keyboard none, pointer report 1
+   [input] USB mouse, with a wheel
+   [usb] Port 2: interface 0 class 03/01/01 (HID boot keyboard), endpoint 81 interrupt IN 8 bytes, report descriptor 63 bytes, driver hid
+   [usb] Port 2: interface 1 class 03/01/02 (HID boot mouse), endpoint 82 interrupt IN 8 bytes, report descriptor 118 bytes, driver hid
+   ```
+
+   (class/subclass/protocol in hex; "no driver" for an interface nobody
+   took, with the HID driver's reason on a line before it when it was a
+   HID interface: its report descriptor not read or not understood, or
+   describing neither a keyboard nor a pointer.) Devices come and go
+   while the system
+   runs: a port whose connection changes raises a port status change
+   event, which wakes the `UsbPorts` thread (`RunUsbPortWatcher`; it also
+   looks at every port once a second, for polled controllers). A port
+   that lost its connection has its device taken away: marked gone (its
+   transfers fail, the one being waited for at once), its slot disabled
+   and its class drivers told. A port that gained
+   one is enumerated as at startup once the connection has settled
+   (100 ms). The record of a device taken away is kept, since its class
+   drivers may still hold it. Transfers
+   move through each device's DMA pages (64 KiB), and only events for the
+   TRBs being waited for count. A control request the device STALLs (a
+   request it does not support, like SET_IDLE on many mice), or that
+   ends in a babble or transaction error, halts endpoint 0: it is reset
+   (Reset Endpoint, then Set TR Dequeue Pointer past the failed
+   request's TRBs) so the next request goes through.
+
+   A broken or hostile device (or a misbehaving controller) may only fail
+   that device, never corrupt kernel memory, hold a processor at dispatch
+   level or wedge the controller. Configuration descriptors leave out
+   endpoints naming endpoint 0 (00h, 80h), with reserved address bits, of
+   the control type, without a packet size or repeating an address; the
+   xHCI driver itself refuses endpoint 0 (whose contexts are the slot's
+   and the control endpoint's) and an endpoint already open. HID report
+   offsets are worked out in 64 bits, a report described as longer than
+   1 KiB is not used, key arrays are read up to 256 entries and every bit
+   is checked against the report's length. A transfer that times out is
+   taken off its endpoint before its DMA pages are reused (Stop Endpoint,
+   or Reset Endpoint if it halted meanwhile, then Set TR Dequeue Pointer
+   past it); if the controller refuses, the device is failed: marked
+   gone, its slot disabled, and taken away by the port watcher (its
+   drivers told) until it is unplugged. A halted bulk endpoint is reset
+   at once and the transfer reports a stall (`UsbTransferStalled`); the
+   class driver clears the device's side (`UsbClearEndpointHalt`). A
+   command that times out is aborted (Command Abort; a controller whose
+   ring does not stop is given up). A device that fails to enumerate
+   gives its slot back (Disable Slot) and its memory, once the controller
+   let go of the slot; one that cannot be set up again after waking is
+   taken away (and enumerated afresh). Event TRBs are read after their
+   cycle bit, residues and interval exponents are clamped. `make
+   usb-descriptor-test` runs crafted and randomly mutated descriptors
+   from buffers that end at a protected page (a read past them crashes
+   the test) and the ring and transfer bookkeeping in memory. USB mass storage (`Drivers.UsbStorage`,
+   Bulk-Only Transport) sends SCSI commands in command block wrappers:
+   INQUIRY, TEST UNIT READY with REQUEST SENSE, READ CAPACITY(10),
+   READ/WRITE(10) and SYNCHRONIZE CACHE(10). Each device becomes a disk of
+   the `usb-storage` driver, whose requests run in the caller's thread,
+   marked removable. Unplugged, its requests fail and its removal is
+   announced (below). Errors are recovered from as Bulk-Only Transport
+   says: a stalled data stage is cleared and the status still read, a
+   stalled status read cleared and tried once more, anything else (a
+   failed or timed out command or status, a status that is not this
+   command's, a phase error) gets reset recovery (Bulk-Only Mass Storage
+   Reset, both halts cleared). A probe stops at the first timeout. The
+   capacity must give a power of two block size from 512 to 4096 bytes;
+   a last block of FFFFFFFFh (READ(10)'s limit) uses that much. The tests attach a USB stick holding a copy of the
+   exFAT test partition, and the input test plugs a second one in and
+   out while the system runs.
+
+   SD cards (`Drivers.Sdhci`, see "SD cards" below) come last, so the
+   other disks keep their names.
+4. **Partitions** (`Io.Partitions`) are read from GPT (with CRC checks) or
+   MBR (including logical partitions) and registered as `disk1p2` etc. A
+   partition device forwards requests to its disk with an offset.
+5. **Device objects** for every disk and partition (`Drivers.DiskDevices`,
+   see below).
+6. **File systems** are mounted on every partition (and on disks without a
+   partition table) by the first driver whose probe accepts it.
+
+From then on a disk that arrives (a USB disk plugged in) goes through
+steps 4 to 6 on its own (`Io.DiskArrival.AnnounceDiskArrival`): its
+partitions are read, it and they appear in `/dev`, and their volumes are
+mounted, as `/volumes/<name>` for programs. A disk that goes
+(`AnnounceDiskRemoval`) is marked removed, so every read, write and
+flush of it and its partitions fails at once; its volumes are taken away
+(see "Volumes going away"), the block cache forgets it (dirty lines of
+a removed disk are dropped, not written), and it and its partitions
+leave `/dev` (`UnlistDevice`) and the list of block devices. The
+objects stay, since the cache and the file systems may still hold their
+addresses.
+
+Block devices are objects of type `BlockDevice`. All file system metadata
+and data reads go through `Io.BlockCache`, which caches 4 KiB lines per
+device, evicts least recently used first, and lets callers read any byte
+range regardless of the device's block size. Its size follows the memory
+there is (see "The block cache" under File systems).
+
+**Discarding.** A disk that can be told its blocks hold nothing says so
+(`TBlockDevice.SupportsDiscard`, `MaximumDiscardBlocks`), and
+`DiscardBlocks` sends it `IoFunctionDiscard` requests (whole blocks, at
+most 1 GiB each; a partition's are shifted onto its disk);
+`Io.BlockCache.DiscardDeviceRange` first forgets the cache lines lying
+wholly inside the range. NVMe controllers that report Dataset Management
+(ONCS bit 2) get a Dataset Management command with the deallocate
+attribute, one range each; AHCI disks reporting TRIM (IDENTIFY word 169)
+a DATA SET MANAGEMENT command with the TRIM feature, its ranges (up to
+64 of 65535 sectors) in a 512-byte block of the bounce buffer, run alone
+like a flush; virtio disks offering VIRTIO_BLK_F_DISCARD a discard
+request (header, one segment, status) of at most max_discard_sectors;
+and the RAM disk gives every page of the image wholly inside the range
+back to the page allocator (it keeps a table of its pages: a discarded
+one reads as zeros until a write gives it a fresh page). The disk
+statistics count discards and their bytes.
+
+## The I/O manager: drivers, devices, requests
+
+`Io.Manager` keeps driver objects and device objects:
+
+- A **driver** has a name and a dispatch table, one routine per request
+  kind: open, close, read, write, control. A missing open or close means
+  nothing to do; any other missing routine makes that request
+  unsupported.
+- A **device** belongs to a driver and has a name, a kind (character or
+  block), an owner, a group and permission bits like a file, a size (block
+  devices), and an extension: memory for the driver's state of that device.
+  It also says what programs are told a handle to it is (`HandleKindConsole`
+  for the console, `HandleKindNullDevice` for `null`, otherwise
+  `HandleKindDevice`).
+- Opening a device makes a **device file** object: the device, the position
+  (block devices) and a context pointer for the driver's state of that
+  open. Closing its last handle sends the driver a close request.
+- A device created without a name is not listed under `/dev`; only the
+  kernel reaches it (the AHCI disks below the block devices). A device
+  can be **exclusive**: one open at a time (the input devices, which the
+  console holds open).
+- Every operation is a **request** (`TIoRequest`: the kind, the device and
+  device file, a kernel buffer, length and offset, or a control code and
+  argument), handed to the driver by `CallDriver`. The driver either
+  finishes it and returns its status (an Abi error code, with the bytes
+  moved or the control result in `Information`), or returns
+  `StatusPending`, keeps it, and calls `CompleteRequest` later - usually
+  from a deferred call after its device interrupted. Every request
+  completes exactly once: completing runs the request's completion
+  routine, if it has one, or signals its completion event.
+  `CallDriverAndWait` sends a request and waits for it.
+- Devices can be **layered**: `AttachDevice` puts a filter device on top
+  of a device's stack, and requests sent to any device of the stack start
+  at its top. A filter passes a request down with `ForwardRequest`,
+  optionally with a completion routine of its own (at most four layers);
+  a filter without a routine for some request kind passes it on
+  unchanged. On completion the layers' routines run innermost first, then
+  the sender's completion - also for requests completed later from an
+  interrupt.
+- A driver holding requests until something happens keeps them in a
+  **request queue** (`QueueRequest`, `TakeQueuedRequest`). Programs wait
+  for their requests alertably (`Io.DeviceFiles`); when the thread is
+  alerted (ended, or stopped by job control), `CancelRequest` takes its
+  request out of the queue and completes it with `ErrorInterrupted`,
+  and the call is restarted after a stop. Device files and block
+  devices send their requests as bounded requests
+  (`CallDriverAndWaitBounded`, see "Ending other programs"), so a
+  driver that never completes one cannot keep a process from ending. Drivers that wait themselves
+  (the console) wait alertably too. Buffers are always kernel memory
+  (system calls copy through their transfer buffer). A device whose
+  hardware went away (an unplugged disk) leaves `/dev` with
+  `UnlistDevice`; the object stays, as handles and stacks may name it.
+
+`Kernel.IoSelfTest` checks the asynchronous paths on every boot with a
+test driver that holds its reads: completion from a deferred call,
+completion routines, cancelling the request of an alerted thread, and a
+filter on top of the test device.
+
+The drivers so far:
+
+| Driver | Devices |
+|---|---|
+| `memory` (`Drivers.MemoryDevices`) | `null`, `zero`, `full`, `random`, `urandom` (RDRAND, or a TSC-seeded xorshift without it), all `rw-rw-rw-` |
+| `console` (`Drivers.ConsoleDevice`) | `console` and `tty` (which opens the program's controlling terminal, see "Pseudo-terminals"): reads and control requests go through the console's line discipline, writes to `Io.Console`; control requests get and set the modes, the size and the foreground group and take a pending Ctrl-C |
+| `pts` and `ptmaster` (`Drivers.PseudoTerminalDevices`) | `ptsN`, `rw-rw-rw-`, made as pseudo-terminals are first needed: a terminal like the console; and an unnamed master device for each, opened only by `CallCreatePseudoTerminal` |
+| `disk` (`Drivers.DiskDevices`) | one block device per disk and partition, `rw-------` for root; any offset and length (through a one-block buffer, around the block cache: reads write the cache back first, writes drop what it holds of the disk); writing to a device that holds a mounted volume, or to a disk with a mounted partition, is refused |
+| `ps2keyboard` (`Drivers.Ps2Keyboard`) | `keyboard`, exclusive, `rw-------`: the characters typed (`Io.InputDevice`) |
+| `serial` (`Drivers.SerialDevice`) | `serial0`, exclusive, `rw-------`: the characters received on the console's UART (COM1, or the SPCR's or stdout-path's), which the console holds open |
+| `serialport` (`Drivers.SerialPorts`) | `serial1`, `serial2`..., `rw-rw-rw-`: every other UART, for programs (see "Serial ports") |
+| `events` (`Io.InputEvents`) | `events`, one opener at a time, `rw-------`: every keyboard's and pointing device's input events (`TAbiInputEvent`); while open, the keyboards stop typing into the console |
+| `ahci` (`Drivers.AhciRequests`) | one unnamed device per SATA disk, asynchronous |
+| `sdhci` (`Drivers.Sdhci`) | one unnamed device per SD card, requests in the caller's thread |
+| `diskstats` (`Drivers.DiskStatistics`) | a filter on each disk's storage device counting completed reads and writes, their bytes, and failures; written to the kernel log after the self tests and at the end |
+
+Programs reach every device as `/dev/<name>`, whatever their root
+directory: `Processes.FileCalls` recognizes those paths (and `/dev`
+itself, which lists the devices), checks the permission bits on open and
+sends reads, writes, seeks (block devices) and control requests to the
+device. The first program's standard handles are opened on `console`.
+`/dev/dri/NAME` is the device `NAME` (the graphics nodes `card0`,
+`renderD128`, as Linux programs open them; docs/Graphics.md).
+
+A control request either carries a number (`CallControlHandle`) or a
+record (`CallControlHandleWithData`, 277: the kernel copies the record
+in, the driver works on its copy as the request's buffer, and the
+kernel copies it back; what an ioctl with an argument structure is). A
+driver whose records name further memory or handles (the graphics
+devices' arrays, strings, shared buffers) reaches its caller's through
+`Io.Requester` while its dispatch routine runs in the caller's thread:
+the checked copies of `Processes.UserAccess` and the caller's handle
+table, never user pointers directly. A device may give a mapping as a
+list of ordinary pages (`TIoRequest.MapPages`, mapped and referenced
+like a section's) instead of a contiguous physical range, `mmap` of a
+device handle is the device's mapping (`MAP_SHARED`, no `MAP_FIXED`),
+and a device file may keep a ready event of its own
+(`TDeviceFile.ReadyEvent`, preferred to the device's by the waits and
+polls) for devices whose opens each have their own input.
+
+### SD cards
+
+`Drivers.Sdhci` drives SD host controllers (the SD Host Controller
+Simplified Specification, versions 2.00 and 3.00) and makes the SD
+memory card in a slot a disk of 512-byte blocks.
+
+- **Finding them.** On PCI, class 08h subclass 05h (QEMU's
+  `sdhci-pci`): the first slot, whose BAR the slot information register
+  names, interrupts by MSI or the PCI line. As ACPI platform devices: the
+  Raspberry Pi 4's EMMC2 (`BRCME88C`, its SD card slot) and its Arasan
+  controller (`BCM2847`; usually wired to the Wi-Fi chip, but the
+  firmware can route the SD card to it), interrupts from `_CRS`.
+- **The host** (`Drivers.Sdhci.Host`): reset, 3.3 V bus power (the card
+  is powered off a moment first, so a card left at 1.8 V by whoever ran
+  before comes back to 3.3 V signalling; 1.8 V UHS-I modes are not
+  used), the card clock from the base clock (the 10-bit divider of
+  version 3, powers of two before), commands that wait for "command
+  complete" (and "transfer complete" for busy signalling and data) by
+  interrupt - the handler takes and clears the status bits, a deferred
+  call wakes the waiter - or by polling. An error resets the command
+  line, and the data line for data errors (a failed multiple-block
+  transfer is ended with CMD12).
+- **Data** moves by ADMA2 (32-bit descriptors, up to 32 KiB each)
+  through the slot's bounce buffer: 128 KiB, physically contiguous, a
+  streaming DMA buffer (`Io.Dma`) below the controller's limits, cleaned
+  before the controller reads it and invalidated after it wrote it. A
+  controller without ADMA2 (or with `QuirkNoDma`, or the kernel option
+  `sdhcipio`) moves data through the buffer data port, a block at a time
+  as "buffer read/write ready" says.
+- **The card** (`Drivers.Sdhci.Card`): CMD0, CMD8 (a version 2 card
+  answers), ACMD41 until ready (offering high capacity; CCS says SDHC/SDXC
+  addressed by block, or SDSC by byte), CMD2 (CID: the product name for
+  the model), CMD3 (relative address), CMD9 (CSD: the capacity, version
+  1 or 2), CMD7, CMD16, ACMD51 (SCR: bus widths, specification version),
+  ACMD6 to a 4-bit bus, CMD6 to high speed and 50 MHz where card and host
+  can (else 25 MHz). Blocks move by CMD17/18 and CMD24/25 (multiple
+  blocks with auto CMD12), at most 128 KiB a command; a failed piece is
+  tried once more. Flushes have nothing to do.
+- **Card detect.** Where the slot has it, insertion and removal
+  interrupts (or a look every second) wake the slot's `SdCards` thread:
+  a removed card's disk fails its requests and goes away, an inserted
+  one is brought up and arrives (`Io.DiskArrival`). The Pi's slots have
+  no usable card detect: a card is assumed present.
+- **Quirks** (`TSdhciQuirks`): `QuirkRegisters32Bit` (narrow writes
+  become read-modify-writes of the 32-bit word; block size with count,
+  transfer mode with command and the status word are always written
+  whole), `QuirkWriteDelay` (a pause after each write: the Arasan loses
+  writes closer than two SD clocks), `QuirkBrokenCardDetect`,
+  `QuirkNoHighSpeedBit`, `QuirkNoDma`, `QuirkVoltage33Only`,
+  `QuirkDmaBelow1GiB` (EMMC2 without a `_DMA` saying more) and
+  `QuirkClockFromFirmware` (the base clock from the VideoCore mailbox:
+  clock 12 for EMMC2, 1 for the Arasan; EMMC2 falls back to 100 MHz).
+
+Its start-up line (the tests look for it):
+
+    [sdhci] disk6: SDHC card "QEMU!", 4096 MiB, on 1B36:0007 (SDHCI 3.00), ADMA2, 4-bit high speed at 26 MHz, interrupts
+
+`make test` attaches a 4 GiB SDHC card (a sparse file) holding a copy of
+the FAT16 test partition on an `sdhci-pci` controller (SDHCI 3.00); its
+volume goes through the file system tests and is checked on the host.
+`make arm64-test` does the same with a 64 MiB SDSC card holding the
+ext4 partition (dirty journal and orphan included), once with
+`noncoherentdma`.
+
+### Platform devices
+
+Devices that are not found by enumerating a bus - on a Raspberry Pi 4
+the SD controllers, the Ethernet controller, the VideoCore mailbox and
+the xHCI controller its firmware set up behind the PCIe bridge - are
+described only by the ACPI namespace.
+
+- **The walk** (`Firmware.AcpiDeviceWalk`, plain Pascal over the
+  interpreter) goes down from the root through scopes and devices,
+  skipping a device (and everything below it) whose `_STA` says it is
+  neither present nor working, and describes each device with a `_HID`:
+  `_CID` (an id or a package), `_UID`, `_STA`, `_CRS`, `_CCA` and `_DMA`
+  (each from the device or the nearest device above that has one, as
+  ACPI has children inherit them), `_DSD` and `_SEG`. Objects are
+  looked for among the device's own children only.
+- **Resources** (`Firmware.AcpiResourceList`): memory from the 24-bit,
+  32-bit and fixed 32-bit memory descriptors and the word, double word,
+  quad word and extended address space descriptors (with their
+  translation offset: the processor's address and the bus address);
+  I/O ports; every interrupt of the IRQ and extended interrupt
+  descriptors with trigger mode and polarity.
+- **Properties** (`Firmware.AcpiProperties`): the device properties
+  UUID's name/value pairs of `_DSD`, read as an integer, text, or bytes
+  (a buffer, or a package of integers: `local-mac-address`).
+- **The list** (`Io.PlatformDevices`, filled by `Io.AcpiDevices` while
+  the namespace loads) keeps each device with its DMA attributes (below)
+  and its `_DSD`. Drivers bind by id: a `TPlatformDriver` names its ids
+  and a probe routine, and `BindPlatformDriver` offers it every free,
+  present and working device whose `_HID` or a `_CID` is one of them;
+  each driver binds from its own start routine, so start order and
+  device names stay as `Io.Startup` has them. Helpers map a memory
+  range, connect an interrupt (a GSI is a GIC INTID on AArch64) and give
+  a PCI device the DMA attributes of its segment's root bridge. The
+  kernel debug shell's `devices` lists them all.
+
+After a native boot the device tree's nodes are the platform devices
+instead (`Io.DeviceTreeDevices`, see "Native boot (device tree)"), with
+the same driver-facing shape: ids (the compatible strings), memory
+ranges, interrupts as GSIs, DMA attributes; `Io.PlatformProperties`
+reads a property from either `_DSD` or the node.
+
+The drivers that bind: `xhci` (`PNP0D10`, `PNP0D15`), `sdhci`
+(`BRCME88C`, `BCM2847`), `videocore-mailbox` (`BCM2849`) and `genet`
+(`BCM6E4E`). `make acpi-device-test` (run by `make test`) walks, on the
+host, a DSDT that `tools/AcpiDeviceTest/make-table.py` assembles in the
+Raspberry Pi 4 firmware's layout and checks what it finds.
+
+### Serial ports
+
+Every UART but the console's is a device programs open:
+`/dev/serial1`, `/dev/serial2`... (`Drivers.SerialPorts`, in
+`kernel/drivers/serial`). Its control requests (`ControlSerial*`) and
+their values are in `shared/Abi.SerialPorts.inc`; the line settings
+travel packed in a QWord (`shared/SerialLineSettings`).
+
+- **Finding them** (`Drivers.SerialPortDiscovery`). Platform devices:
+  the ACPI namespace's 16550s (`PNP0500`, `PNP0501`: a PC's COM ports,
+  I/O ports and IRQ from `_CRS`) and PL011s (`ARMH0011`; `ARMHB000`, the
+  SBSA generic UART, a subset without speed, format or modem lines),
+  and a device tree's `arm,pl011`, `arm,pl011-axi` (the Pi 5's RP1
+  UARTs), `arm,sbsa-uart`, `ns16550a`, `ns16550`, `ns8250` and
+  `snps,dw-apb-uart` nodes (`reg-shift`, `reg-io-width`, and the clock
+  from `clock-frequency` or the fixed clock `clocks` names). Where I/O
+  ports are real (x86-64), the standard COM ports (3F8h, 2F8h, 3E8h,
+  2E8h on IRQ 4, 3, 4, 3) nothing described, if their scratch register
+  holds a value. A COM port at its standard address is `serialN` with
+  N its COM number less one (COM2 is `serial1`); the others take the
+  lowest numbers left.
+- **The console's UART stays the kernel's.** The port `Hal.SerialPort`
+  writes the log to (COM1, or the SPCR's or stdout-path's UART:
+  `SerialConsoleLocation`) is left out: its input is `/dev/serial0`
+  (`Drivers.SerialDevice`), exclusive and held open by the console, so
+  a program opening it is told `ErrorBusy`, and nothing else ever
+  programs it. Sharing it would let a program change the speed under
+  the log or take bytes typed at the console; a kernel option to hand
+  it over is not there yet.
+- **The UARTs** (`Drivers.SerialHardware` picks `Drivers.Uart16550` or
+  `Drivers.UartPl011`). 16550s at I/O ports or memory mapped with any
+  register spacing and width: 16-byte FIFOs on a 16550A (one byte on an
+  8250/16450), receive interrupt at 8 bytes, OUT2 set only when the
+  interrupt is connected (on a PC it gates the ISA line), the
+  DesignWare UART's busy detect cleared through its status register.
+  PL011s: FIFOs at half, speed and format changed with the UART off,
+  the transmitter primed by the driver (its interrupt comes only on
+  draining past the level), CTS flow control in the UART (CTSEn).
+  Divisors and line control values (`Drivers.UartFormats`): a speed is
+  made only within 3 %; a 16550's clock is 1.8432 MHz on a PC, else what
+  the description says; with no clock known the speed stays as the
+  firmware set it (`SerialCapabilitySetSpeed` clear).
+- **Receiving and sending** (`Drivers.SerialPortState`). The interrupt
+  handler moves every received byte into an 8 KiB ring (0.7 s at
+  115200 baud before a reader that does not keep up loses anything,
+  counted as `SerialErrorBufferFull`), records overrun, parity, framing
+  and break, reads the modem inputs and refills the transmitter from a
+  4 KiB ring, looping until the UART asks for nothing more (an edge
+  triggered ISA line must go quiet to fire again; after 32 rounds the
+  UART's interrupts are turned off and on, so it raises the line
+  afresh). The transmitter gets one FIFO's worth at a time, after the
+  receiver was emptied: a UART that sends at once (QEMU's, or any
+  virtual one) receives in loopback every byte as it is written, and
+  writing more while it still said it had room overran its receive
+  FIFO. RTS/CTS: the
+  transmitter runs only while CTS is on (the 16550 has no flow control
+  of its own: the driver checks CTS before each refill and a modem
+  status interrupt restarts it), and RTS goes off when the receive ring
+  has 1 KiB left and on once a reader brought it down to a quarter.
+  The events a waiting program sees (readable: the device's
+  `ReadyEvent`; room to write: `WritableEvent`; everything sent) are
+  set under the event lock from the rings' state read under the port's
+  lock, from a deferred call the handler queues and after every read
+  and write.
+- **Interrupts.** Connected unless they would collide: the console
+  UART's line, or an edge triggered (ISA) line another port took
+  (two 16550s cannot share an ISA line, so COM3 and COM4 next to COM1
+  and COM2 are polled), or no interrupt routing. A polled port is
+  serviced every millisecond while open (a 16-byte FIFO lasts 1.4 ms at
+  115200 baud, so fast lines may lose bytes there); so is a port in
+  loopback, where a PC's 16550 cannot raise its line.
+- **Requests** (`Drivers.SerialPortRequests`, `Drivers.SerialPortControl`)
+  run in the caller's thread and wait alertably (a program blocked on
+  a port can be ended or stopped). One open for data at a time (with
+  `OpenRead` or `OpenWrite`, `ErrorBusy` otherwise); opening takes the
+  UART: reset, the port's settings (kept from one open to the next;
+  115200 8N1 at first), DTR and RTS on, interrupts on. An open with
+  neither flag only asks (what the port is, where, its settings and
+  lines); `serial list` uses it. A read takes what waits, at least one
+  byte, waiting for the first at most the read timeout
+  (`ErrorTimedOut`); a write queues everything, waiting for room at most
+  the write timeout (then what was queued, or `ErrorTimedOut`); both
+  timeouts belong to the open and start infinite;
+  `ControlSetNonBlocking` makes both fail with `ErrorWouldBlock`
+  instead. Settings, modem lines (DTR and RTS set, CTS, DSR, RI and DCD
+  read), break, purge, drain, the buffered counts, the errors since
+  last asked and the UART's own loopback (for tests without wiring) are
+  control requests. Closing lets what was written go out (as long as
+  the ring takes at the port's speed, at most 2 s), then quiets the UART
+  (interrupts, DTR, RTS, break and loopback off, rings emptied). After
+  suspend to RAM each port is set up again as it was.
+
+Programs use `Sys.SerialPorts` (libsystem): `ListSerialPorts`, and a
+`TSerialPort` object to open a port by name, configure it (a record, or
+text like `9600 8N1 rtscts`: `Sys.SerialSettingsText`), read and write
+with timeouts or without waiting, wait on its handle with others,
+drive and read the modem lines, send a break, purge and drain. The
+`serial` command (`userland/commands/serial`) lists the ports (`serial`
+or `serial list`), shows one (`serial show serial1`), changes settings
+(`serial set serial1 9600 7E1`), sends text (`serial send`), is a
+terminal (`serial terminal serial1`, Ctrl-] ends) and echoes
+(`serial echo [-c COUNT]`) or sends a break (`serial break`).
+
+Its start-up lines (the tests look for the second):
+
+    [serial] serial0: the console's UART at I/O 3F8h, kept by the kernel (its log and the console's input)
+    [serial] serial1: 16550 at I/O 2F8h, IRQ 3 (GSI 3), 1843200 Hz clock, interrupts
+
+`make serial-port-test` checks the rings, the settings' QWord, both
+UARTs' divisors and line control values and the settings as text on the
+host. `serialtest` (run by coretest) checks the console's port is busy,
+the one-opener rule and asking opens, settings, timeouts and waiting,
+then through the UART's loopback a few thousand bytes, DTR/RTS coming
+back as DSR/CTS, flow control, purge, drain and break, and through an
+external loopback the same bytes as a cable carries them: `make test`
+gives QEMU a second serial port (COM2) on a pipe whose two ends are one
+FIFO, so it loops back, and the kernel option `serialloop=serial1`
+makes that part required. By hand: `SERIAL2=pipe:NAME scripts/run-qemu.sh
+...` (NAME.in and NAME.out one FIFO), or
+`SERIAL2=tcp:127.0.0.1:5555,server=on,wait=off` and a program on the
+host at the other end (`serial echo serial1` in the guest answers it).
+QEMU's virt machine has a second PL011 when `-serial` is given twice
+(`SERIAL2` of `scripts/run-qemu-arm64.sh`). Not done yet: XON/XOFF flow
+control, the Pi 5's RP1 UARTs' pins (their GPIO functions are not
+selected, so they work only if the firmware did it) and the mini UART
+(`brcm,bcm2835-aux-uart`).
+
+### DMA and cache coherency
+
+x86 devices snoop the processors' caches; the Raspberry Pi 4's do not
+(`_CCA` = 0), and some of them reach only part of memory, at addresses
+of their own. `Io.Dma` gives drivers what they need for that:
+
+- **DMA attributes** (`TDmaAttributes`): coherent or not (from `_CCA`;
+  without one the architecture's default, `Hal.DmaCoherency`: coherent
+  on x86-64, not on AArch64 as ACPI wants), the windows of `_DMA` (a
+  range of physical memory seen at a bus address of its own: the Pi's
+  VideoCore side sees the low 1 GiB at C0000000h) and the device's own
+  address limit (32-bit DMA engines).
+- **Shared buffers** (descriptor rings, contexts, anything both sides
+  read and write while the device runs) are zeroed, cleaned out of the
+  caches and, for a device that does not snoop, mapped uncached (normal
+  non-cacheable memory) in the dynamic region, so neither side ever sees
+  stale data.
+- **Streaming buffers** (data) stay cached; the driver brackets each
+  transfer: `PrepareDmaToDevice` (clean) before the device reads,
+  `PrepareDmaFromDevice` (clean and invalidate) before it writes,
+  `FinishDmaFromDevice` (invalidate; partial lines at the edges are
+  cleaned and invalidated, never thrown away) after it wrote. For a
+  coherent device these do nothing.
+- Allocations are physically contiguous runs from the page allocator's
+  run search (`AllocatePhysicalRun`, see "Contiguous physical runs"),
+  from the device's lowest DMA window (or below its address limit),
+  page aligned or aligned further (`AllocateAlignedDmaBuffer`) and
+  inside the device's boundary (`LimitDmaBoundary`: xHCI sets 64 KiB,
+  which none of its structures may cross), and are given to it at their
+  bus address (`TranslateDmaAddress`).
+
+**Contiguous physical runs** (`Memory.PhysicalPages`,
+`Memory.FrameRuns`). Next to the page frame database's free list -
+linked both ways, so any free frame can be taken off it in constant
+time - a bitmap with one bit per frame says which frames are free.
+`AllocatePhysicalRun` takes a `TPhysicalRunConstraints` (pages, an
+alignment and a boundary, both powers of two, and an address range) and
+scans the bitmap a 64-frame word at a time: words with no free frame
+are skipped whole, a used frame inside a candidate moves the candidate
+past it to the next aligned frame, and a candidate that would cross a
+boundary moves to the boundary; the lowest run that fits is taken frame
+by frame off the free list. When none fits, the freed pages the heap
+checks hold back are let go and the search is tried once more.
+`FreePhysicalRun` gives a run back; `LongestFreePhysicalRun` measures
+fragmentation. Single pages below an address (32-bit devices) and the
+old `AllocateZeroedContiguousPhysicalPages` use the same search.
+`tools/FrameRunTest` (`make frame-run-test`) compares the search with
+a frame-by-frame one on thousands of random bitmaps and requests; the
+kernel self tests ("contiguous physical runs", "DMA buffers with
+alignment, boundary and windows") allocate runs with 64 KiB and 2 MiB
+alignments, a boundary, a 4 GiB limit and a window at boot.
+- The kernel option `noncoherentdma` treats every device as not
+  coherent, which exercises the uncached mappings and the cache
+  maintenance under QEMU, whose devices all snoop
+  (`TEST_KERNEL_OPTIONS=noncoherentdma scripts/test-qemu.sh ...` runs
+  the amd64 test that way).
+
+Converted so far: xHCI (all its memory is shared, uncached for a
+controller that does not snoop; isochronous packets from the audio
+buffers are cleaned and translated before they are queued), SDHCI, the
+VideoCore mailbox, GENET, the Cadence GEM and the BCM2712 DMA (its
+control blocks shared, the HDMI audio slots streaming, cleaned after each
+is written), and every PCI driver: each gets its attributes once at
+probe with `GetPciDmaAttributes`, so a PCIe card behind a bridge with
+inbound windows is given bus addresses. On the Raspberry Pi 5 that bridge
+is the BCM2712's PCIe root complex (`Drivers.BrcmPcie`): a device tree
+bus node's own `dma-ranges` (its inbound windows) and coherency are kept
+as what the devices below it see (`ChildDma` of the platform device),
+and `GetPciDmaAttributes` takes them for `brcm,bcm2712-pcie` (and
+`bcm2711`) hosts as for ECAM and ACPI ones. Untested on the board.
+
+- **AHCI**: command list, received FIS, command tables and bounce buffer
+  are shared buffers; request pages are translated to bus addresses
+  (else bounced) with the cache maintenance a non-coherent controller
+  needs; 32-bit controllers (CAP.S64A clear) stay below 4 GiB.
+- **NVMe**: queues, bounce pages, PRP list and identify data are shared
+  buffers.
+
+- **Network cards** (`Drivers.NetworkBuffers`, shared by e1000/e1000e,
+  RTL8139, RTL8168 and RTL8125 and by virtio-net): descriptor rings
+  and the Realtek tally counters are shared buffers, the 2 KiB frame
+  buffers streaming (`PrepareReceiveBuffer` before a buffer is handed
+  to the card, `FinishReceiveBuffer` before a frame is read,
+  `PrepareTransmitBuffer` after one is copied in). 32-bit DMA
+  (`LimitNetworkCardDma`) for the RTL8139, the conventional PCI e1000
+  parts (as Linux) and the RTL8168B (XID 300h/380h under mask 7C8h);
+  the PCI Express e1000e parts, later RTL8168s and the RTL8125/8126 take
+  64-bit addresses (they must, on the Pi 5, whose PCIe sees RAM at
+  10_0000_0000h).
+- **Virtio** (`Drivers.VirtioPci`): the three parts of every queue are
+  shared buffers; `VIRTIO_F_ACCESS_PLATFORM` is accepted when offered.
+  virtio-blk's header page is shared and its bounce pages streaming;
+  virtio-gpu's command slots and cursor page are shared, its
+  framebuffers and cursor images streaming, cleaned (by the kernel's
+  address, which reaches every mapping of the same memory) for the rows
+  of each flush before the transfer to the host.
+- **Sound**: HD Audio's buffer descriptor lists and AC'97's descriptor
+  list are shared buffers, and `RegisterAudioOutput` /
+  `RegisterAudioInput` take the device's attributes: the ring's periods
+  are then shared buffers (uncached for a device that does not snoop,
+  so the mixer and the capture thread need no maintenance) with their
+  bus addresses in `PeriodsDeviceAddress`. Without attributes (USB
+  audio, which cleans and translates each packet in
+  `Drivers.XhciIsochronous`, and HDMI audio, which copies the ring) the
+  periods are ordinary cached pages as before. HD Audio keeps to 4 GiB
+  without GCAP's 64-bit bit, AC'97 always.
+
+What a virtio device writes into a used ring is checked
+(`Drivers.VirtioUsedRing`, host test `make virtio-used-ring-test`): an
+id that is not a descriptor of the queue is skipped, never indexed;
+virtio-net clamps the reported length to its buffer (and drops one
+shorter than its header); virtio-gpu counts a batch done only when each
+of its own heads came back once; queue sizes are rounded down to a
+power of two. A polled virtio-blk request that times out resets the
+device before the bounce pages are used again.

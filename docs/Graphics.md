@@ -1,5 +1,7 @@
 # The graphics framework
 
+<!-- summary: GPU framework: GEM, VM binding, command submission, KMS, the Intel and AMD drivers, Mesa -->
+
 This is the design of FreePascalOS's kernel graphics framework: the
 part of the kernel that GPU drivers plug into, the interface programs
 reach it through, and how the display server and Mesa use it. It is a

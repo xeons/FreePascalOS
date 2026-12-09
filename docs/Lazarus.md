@@ -1,5 +1,7 @@
 # Lazarus: the FreePascalOS widget set
 
+<!-- summary: The LCL widget set over libcontrols, the Lazarus IDE port and its debugger -->
+
 The LCL's FreePascalOS widget set exists: "The widget set as built"
 below says what it implements and what not, "LCL programs for the
 system" how to build them, and "What the IDE stage needs" what comes

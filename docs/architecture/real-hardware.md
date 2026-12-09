@@ -1,0 +1,277 @@
+# Trying drivers on a real PC
+
+<!-- summary: The USB image, boot options and logs for real machines -->
+
+Part of the architecture notes; the index of every section is in
+[docs/Architecture.md](../Architecture.md).
+
+## Trying drivers on a real PC
+
+Graphics drivers for real cards (AMD's Navi 22 and Navi 48, Intel's Alder
+Lake-P) cannot be tried in QEMU: they are tried by booting the machines
+themselves from a USB stick. What helps there: a stick that boots
+anywhere and keeps what happened, a boot menu with a way back to the
+firmware's framebuffer, options naming which drivers may start, and a
+report of the hardware to bring back.
+
+**The USB stick.** `make usb-image` (`scripts/make-usb-image.sh`) writes
+`build/amd64/usb.img`: a GPT disk with an EFI system partition (FAT32,
+256 MiB, label FPOSBOOT: the loader as `\EFI\BOOT\BOOTX64.EFI`, the
+kernel, `boot/usb/menu.txt` as the boot menu, an empty
+`\FreePascalOS\reports`) and the system volume of `make system-disk`,
+taken out of its image, checked and grown by 1 GiB (`USB_SPARE_MIB`) with
+resize2fs, for the boot logs and whatever is tried there. The image is
+sparse (about 360 MiB of its 1.7 GiB hold data). Firmware finds the
+loader by the removable media path, so no boot entry is needed; Secure
+Boot must be off, as the loader is not signed. The kernel finds the
+system volume by its label on the USB disk (`/disk1p2` behind QEMU's
+xHCI) and mounts the ESP like any volume (`/volumes/disk1p1`). README's
+"Trying it on a real PC" has the steps (dd or an image writer, the
+firmware's boot menu).
+
+The stick's menu: start as usual; safe graphics (`gpu=safe`); text mode
+with safe graphics; write a hardware report and power off (`mode=report
+gpu=safe`); AMD or Intel native graphics only (`gpu.only=`); the kernel
+debug shell. Every choice but the report adds `panicreset=0`, so a
+panic's message stays on the screen.
+
+**The boot log** (`Io.BootLogFile`). Every boot writes its kernel log to
+`/var/log/boot-N.log` on the system volume, N one more than the newest
+there; logs older than the last 10 are removed (`bootlog=N` keeps N,
+`bootlog=off` none) and `boot-latest.log` is a symbolic link to the new
+one (relative, so it works with the volume mounted elsewhere). A system
+thread started right after the drivers (`StartBootLogFile`, before the
+displays, the network and the self tests) looks for the system volume
+every 250 ms for up to two minutes, without choosing it
+(`Processes.Paths.LocateSystemVolume`: USB storage comes a moment after
+its controller), opens the file, writes everything `Debug.LogRing` kept
+from line 1 (`[  UPTIME] TEXT`, a line too long for a ring slot joined
+again; a full slot that may still be continued waits for the next round;
+lines the ring lost are said), and from then on, every second, what is
+new, each time with a `SyncFile` (on ext4 a journal commit).
+`FlushBootLogFile` asks for it at once and waits until it is on the
+disk: for a driver about to do something that may hang the machine, and
+for the shutdown (`Processes.Shutdown` calls `FinishBootLogFile` before
+`SyncAllVolumes`). A file is not written past 64 MiB. Nothing is written
+after a panic - the disk drivers need interrupts and locks a panic
+cannot count on - so the file ends at most a second before it; the
+screen (`panicreset=0`) and the network log keep the panic itself. A
+system volume on the RAM disk (a network boot) gets no file: it is gone
+at the next reset. Under `test-exit` there is no boot log unless
+`bootlog=` asks for one.
+
+**The network log** for a machine on the desk: `netlog=ADDRESS` in the
+menu or options.txt and `scripts/netlog.py --output FILE` on the other
+machine (see "Diagnostics over the network"); it needs an Ethernet card
+with a driver (Intel e1000/e1000e, Realtek RTL8168/8125).
+
+**Which graphics drivers start** (`Drivers.GraphicsOptions`). `gpu=safe`:
+no native graphics driver, the screen is the framebuffer the firmware's
+graphics output left (Drivers.Displays registers it as it is);
+`gpu.disable=NAME[,NAME]`: these drivers do not start;
+`gpu.only=NAME[,NAME]`: only these. The names are the drivers': `bochs`,
+`virtio-gpu`, and those being written, `amdgpu` and `intel`
+(`GraphicsDriver*`). `gpu=safe` wins over the others, `gpu.disable` over
+`gpu.only`. A driver calls `GraphicsDriverMayStart(Name, Device)` once it
+has found a device it would drive and before it touches it; False means
+it leaves the device as it was, and the log says why, once per device
+(`[graphics] virtio-gpu on 00:03.0 not started: gpu.disable names it`).
+The Bochs and virtio GPU drivers do so already, so the options can be
+tried in QEMU. `InitializeDisplays` first writes a line with the options
+in effect. Each display's driver is in its log line (`..., 16 modes,
+driver bochs`) and in the hardware report (`TDisplayAdapter.DriverName`).
+
+**Intel graphics on real hardware** (`Drivers.IntelGpu`, docs/Graphics.md
+"The Intel driver"). On Alder Lake-P (and Raptor Lake-P/U, Alder Lake-N,
+Tiger Lake) the driver takes the firmware's display over before the
+firmware's framebuffer would be registered: it keeps the mode, the link
+and the clocks the firmware set and owns the planes, so the console, the
+display server and `kmstest` run on `/dev/dri/card0` (driver name i915)
+at the panel's resolution and refresh, with page flips on vblank
+interrupts. Its options, besides `gpu.disable=intel`, `gpu.only=intel`
+and `gpu=safe`: `intel.display=off` (the driver leaves the GPU alone),
+`intel.cursor=off` (no cursor plane: the display server draws the pointer
+itself; the cursor plane exists only where the firmware gave the cursor
+a DDB share), `intel.gt=off` (no GT identity, no render node), `intel.engines=off`
+(the GT identified, its engines not started: execbuffer refused),
+`intel.dmc=on` (the display microcontroller's main program loaded; off by
+default), `intel.dump=on` (the display registers in the log before
+and after the takeover). Each new GT feature can be switched off on its
+own to isolate a failure: `intel.selftest=off` (no blit and render batch
+self tests), `intel.execlists=single` (one context at a time, no
+preemption: the first version's submission), `intel.preempt=off`,
+`intel.timeslice=off`, `intel.defaultimage=off` (new contexts start with
+restore inhibited), `intel.video=off` (no video engines), `intel.rc6=off`,
+`intel.rps=off` (the GT stays at the firmware's frequency),
+`intel.forcewake=hold` (the GT never sleeps). `intel.modeset=on` tries
+mode changes (off by default: only DP/eDP pipes the firmware lit, within
+its link and CDCLK; everything else is refused with its reason logged)
+and logs the outputs' DPCD and EDID at boot. The checklist for a laptop:
+
+1. `make gpu-firmware usb-image`, write `build/amd64/usb.img` to a stick,
+   boot it (Secure Boot off).
+2. Menu choice "Native graphics: Intel only" (`gpu.only=intel
+   intel.dump=on`): the boot screen should go on without a flicker or a
+   mode change; the console's text then comes through the driver. If
+   the screen goes black or stays frozen, wait 30 seconds (the boot log
+   is flushed before the first commit), power off and boot "Safe
+   graphics".
+3. In the log (`/var/log/boot-latest.log` on the stick's system volume,
+   or `netlog=`): `[intel] Alder Lake-P (device 0x46a6, ...)`, the stolen
+   memory and GGTT sizes, `[intel] VBT version ...` with its outputs,
+   `[intel] power wells (...)`, `[intel] pipe A: port A, DP SST x4, 8 bpc,
+   1920x1080 ... kHz (the EDID), 144 Hz` and the plane's line, then
+   `[graphics] i915: connector 0 shown as a display device` and `[intel]
+   1 pipe(s) taken over, vblanks by MSI`. A `[intel] pipe A left to the
+   firmware: ...` or `not taking the display over` line says why the
+   firmware's framebuffer stayed; `FIFO underrun` and `PLANE_SURFLIVE
+   never showed` lines are problems to report.
+   The GT, in this order: `[intel] GT: 6 dual subslices ..., 96 EUs,
+   timestamps at 19200000 Hz, engines rcs0 bcs0 vcs0 vcs2 vecs0`;
+   `[intel] execlists: two ports, preemption, 1 ms timeslices`; a
+   `GT page fault left by the firmware` line if the firmware left one;
+   per engine `[intel] rcs0: started with execlists, store-dword self
+   test passed in N us` and `[intel] rcs0: default context image recorded
+   (LRI ..., RING_HEAD ..., CONTEXT_CONTROL ...)` (likewise bcs0, vcs0,
+   vcs1, vecs0); `[intel] bcs0: blit (XY_COLOR_BLT, XY_SRC_COPY_BLT in the
+   PPGTT) self test passed`; `[intel] rcs0: render batch (PIPE_CONTROL
+   post-sync, MI_STORE_DATA_IMM in the PPGTT) self test passed`; `[intel]
+   GT power: RC6 on, RPS host-driven: RP0 ... MHz, RP1 ... MHz, RPn ...
+   MHz, profile range ...; now ... MHz`; `[intel] GT running: execbuffer
+   takes jobs`. A failing step says FAILED with the values it read, the
+   engine's registers (HEAD, TAIL, ACTHD, EXECLIST_STATUS, ESR, IPEHR,
+   INSTDONE, CSB_PTR...) and any GT page fault (address, engine, type):
+   send those lines, then boot again with the option of that step off
+   (a store-dword failure: `intel.engines=off`; a default image refusal:
+   `intel.defaultimage=off`; hangs after a while: `intel.execlists=single`,
+   then `intel.rc6=off intel.forcewake=hold`).
+4. `intel-gpu-check` in a terminal (as any user): it checks the node, a
+   buffer, store-dword through execbuffer on every engine, a blit, an
+   OpenGL ES clear through EGL with iris and a Vulkan clear through ANV,
+   one PASS/FAIL line each, and ends with a summary line: send all its
+   lines. `gltest` (GL_RENDERER should name Mesa Intel graphics, not
+   llvmpipe), `glgears` and `vkcube` (it says it uses ANV) in the desktop
+   show the 3D path on screen; `LIBGL_ALWAYS_SOFTWARE=1` and
+   `VKCUBE_DRIVER=libvulkan_lvp.so` compare with the software path.
+5. Start the desktop (or `kmstest`, `kmstest -s 1:1920x1080`): the
+   desktop at the panel's resolution, moving windows without tearing.
+   Optionally, with `intel.modeset=on`: the log's `modeset probe` lines
+   (reference clock, CDCLK, DPLL clocks, panel power, each output's DPCD
+   and EDID), then a lower mode on the panel (`kmstest -s 1:1280x720` or
+   the Display settings): it works or logs why it was refused.
+6. Optionally suspend (`suspend -t 20`): the log's `[intel] suspend:` and
+   `[intel] resume:` lines say whether the GT came back and whether each
+   pipe's transcoder ran again (the display's resume is a register replay
+   until full modesetting exists: a dark panel after waking is expected
+   and worth reporting with those lines).
+7. Send back `hwreport`'s folder (with `vbt-*.bin`, `opregion-*.bin`, the
+   PCI dump and `kernel.log`), the boot logs and `intel-gpu-check`'s
+   output; `tools/IntelGpuTest/data/vbt.bin` is where the VBT goes for
+   `make intel-gpu-test`.
+
+**The hardware report** (`hwreport`, `userland/commands/hwreport`).
+`hwreport` (as root: `su -c hwreport`) writes a folder on the boot volume
+- the FAT volume with `FreePascalOS/kernel.elf`, on the system volume's
+disk if there are several - `FreePascalOS/reports/report-DATE-TIME/`
+(`-o DIRECTORY` elsewhere; `/var/log/hwreport` without a boot volume)
+with `report.txt` and the binary files it names:
+
+- the system, the kernel options, the machine from SMBIOS (firmware
+  vendor, version and date; system and board maker, product, version;
+  `smbios-entry.bin`, `smbios.bin`), the processor (CPUID signature or
+  MIDR_EL1), the firmware's memory map;
+- the display path: the graphics options, the firmware's framebuffer (GOP
+  mode, pitch, pixel format, address and the PCI BAR holding it), each
+  display with its driver, mode, framebuffer and size, and every EDID
+  (the firmware's, the displays') decoded (maker, product, timings,
+  name, range) and saved (`edid-*.bin`);
+- each graphics device's video BIOS: its expansion ROM where the firmware
+  gave it an address (`vbios-rom-BUS-DEV.FN.rom`, its images listed:
+  IDs, x86 or EFI code, length; ATOMBIOS or VBT signatures) and an Intel
+  device's OpRegion (`opregion-*.bin`: version, mailboxes) with its VBT
+  (`vbt-*.bin`, from mailbox 4 or OpRegion 2.0's separate block);
+- each AMD GPU (`HardwareReport.AmdGpu`): its IP discovery binary
+  (`amdgpu-discovery-BUS-DEV.FN.bin`, the chip's blocks, versions and
+  register bases, which the kernel reads out of VRAM through the
+  register window `MM_INDEX`/`MM_DATA`) and the registers the AMD
+  driver's first stage reads (`amdgpu-registers-BUS-DEV.FN.txt`, also in
+  report.txt: memory size, the PSP's mailboxes, VRAM's place, the display
+  pipes the GOP lit; docs/Graphics.md, "The AMD driver");
+- every ACPI table saved as `acpi/SIGNATURE[N].dat` (acpidump's names,
+  for `iasl -d`), listed with its revision and makers' IDs; the VFCT's
+  AMD video BIOS images saved as `vbios-vfct-*.rom`; the names graphics
+  drivers look for in the DSDT and SSDTs (ATRM, `_ROM`, ATIF, ATPX,
+  ATCS, OPRG, IGDS, GFX0, PEG0);
+- every PCI function: address, vendor and device (named for common
+  vendors), revision, class, subsystem, command, status and interrupt,
+  BARs (address, measured size, 32 or 64 bits, prefetchable), the
+  expansion ROM, a bridge's buses and windows, the capabilities (power
+  management states, MSI and MSI-X vectors, PCI Express version, port
+  type, payload sizes, link speed and width supported and in use, ASPM,
+  the extended capabilities with each resizable BAR's sizes) and the
+  configuration space as a hex dump; a graphics device also gets its
+  chip family by device ID and whether the firmware files of
+  `scripts/gpu-firmware.list` for it are in `/lib/firmware`;
+- the boot logs of the 5 boots before (`boot-logs/`: after a boot that
+  hung, the next one's report brings its log) and this boot's kernel
+  log (also `kernel.log`).
+
+With `--power-off` it turns the machine off 20 seconds after writing; the
+boot mode `report` (the `hwreport` service, `modes = report`) runs it so,
+and nothing else starts. `--no-rom` leaves the expansion ROMs alone,
+`--no-amdgpu` the AMD GPUs' registers.
+
+It reads everything through one system call, `CallReadHardwareData`
+(277; `Abi.HardwareData.inc`; `Sys.HardwareData` in libsystem): (Kind,
+Index, Buffer, Capacity, Offset) copies part of one item and returns its
+whole size, `ErrorNotFound` past the end of a list
+(`Processes.HardwareDataCalls`). The kinds and where they come from: the
+kernel log lines (`Debug.LogRing`), the PCI functions with their 256 or
+4096 bytes of configuration space and their BAR and ROM sizes, the
+expansion ROMs, Intel's OpRegion, the ACPI tables (the root table's,
+then the DSDT and FACS the FADT points at: `Firmware.ReportTables`), the
+SMBIOS entry point and table, the memory map regions and the firmware's
+framebuffer (`Firmware.BootFacts` keeps them, and the SMBIOS address the
+loader now passes - boot information version 7 - before the boot data
+pages go back), and the displays
+(`Drivers.DisplayDevice.DescribeDisplay`), and an AMD GPU's discovery
+binary and register text (`AmdGpu.Report`: the register BAR mapped for
+the reading, the binary read once per function and kept, so reading it in
+pieces is consistent). The kernel log, the memory
+map, the firmware's framebuffer and the displays anyone may read; the
+rest root only.
+
+Nothing is changed by reading. A BAR's size is found by writing ones to
+it with the device's decoding off, which would make a framebuffer in use
+vanish for a moment, so `Io.PciSizes` measures every function's BARs and
+ROM once, right after the buses are scanned and before any driver starts
+(as Linux does at boot). An expansion ROM (`Io.PciExpansionRom`) is read
+only when the firmware gave it an address and the function decodes
+memory: its enable bit is set for the copy (32-bit reads through an
+uncached mapping) and the BAR written back. An address that is the BAR's
+own size mask (what firmware that sized but did not assign it leaves:
+FFFC0000h, the system firmware's flash) or that touches anything in the
+memory map counts as none. On UEFI machines an AMD card's ROM usually
+has no address; its video BIOS is the VFCT's. The OpRegion
+(`Io.GraphicsOpRegion`, Intel display devices only) is read at the
+address in ASLS (configuration offset FCh) only if the memory map calls
+it reserved or ACPI memory and it starts with "IntelGraphicsMem"; a VBT
+that RVDA and RVDS place outside it follows its 8 KiB.
+
+**Graphics firmware.** The AMD and Intel drivers being written load
+firmware into the cards: `scripts/gpu-firmware.list` names
+linux-firmware's files for them, as the Linux drivers request them -
+Navi 22's `amdgpu/navy_flounder_*` (CP, RLC, SDMA 5.2, PSP 11, SMU 11,
+DMCUB, VCN 3.0), Navi 48's `gc_12_0_1_*`, `psp_14_0_3_*`, `sdma_7_0_1*`,
+`smu_14_0_3*`, `dcn_4_0_1_dmcub*`, `vcn_5_0_0*`, and Alder Lake-P's (and
+Tiger Lake's) `i915/adlp_dmc*`, `adlp_guc_*`, `tgl_huc*`, `tgl_dmc*`,
+`tgl_guc_*`. They are never in this repository: `make gpu-firmware`
+(`scripts/fetch-gpu-firmware.sh`) makes a shallow, sparse clone of
+linux-firmware's official repository in
+`~/Downloads/sources/linux-firmware` with only those files, their
+licences and WHENCE, and `make system-disk` (amd64 only;
+`LINUX_FIRMWARE=` names another download or, empty, none) copies them
+unmodified into `/lib/firmware` with `LICENSE.amdgpu`, `LICENSE.i915`
+and a `WHENCE.gpu` naming the commit they came from, skipping all of it
+without a word when the download is not there. Drivers load them with
+`Io.Firmware`'s `ReadFirmwareFile`.

@@ -10,7 +10,8 @@ The first target is x86-64. A 64-bit ARM (AArch64) port for the Raspberry
 Pi 4 with UEFI firmware has begun: it supplies its own versions of the
 architecture specific units, and the kernel boots to the end of its self
 tests in QEMU's virt machine; see "The AArch64 port" in
-[docs/Architecture.md](docs/Architecture.md).
+[docs/Architecture.md](docs/Architecture.md) (an overview and an index of
+the topic files in [docs/architecture/](docs/architecture/)).
 
 ## Screenshots
 
