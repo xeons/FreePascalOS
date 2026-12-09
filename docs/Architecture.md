@@ -11896,7 +11896,7 @@ macb_main.c; **it has not run**: QEMU has no Pi 5.
 ## Wireless
 
 Wi-Fi in four parts: drivers of wireless adapters (the Intel AX210
-family, the simulated radio), the kernel's 802.11 layer
+family, the MediaTek MT7921/MT7922, the simulated radio), the kernel's 802.11 layer
 (`kernel/wireless`, units `Wireless.*`), the wireless service in user
 mode that holds the secrets and runs WPA2/WPA3/OWE (`/bin/wireless`,
 with libwireless), and the programs people use (`wifi`, the Control
@@ -11915,8 +11915,8 @@ Panel's Wi-Fi tab, the taskbar's Wi-Fi icon).
   Wireless.Elements / .Frames / .Definitions   (pure; host tested)
   Wireless.Thread       management frames, EAPOL, timers under the wireless lock
 =========== Wireless.Adapters (the driver interface) ===========
-  Drivers.IntelWireless (AX210, AX211)          Drivers.SimulatedRadio (simradio)
-  Drivers.RealtekWireless, Drivers.MediatekWireless (first stage: recognized and checked, not registered)
+  Drivers.IntelWireless (AX210, AX211; station, AP, P2P)   Drivers.SimulatedRadio (simradio)
+  Drivers.MediatekWireless (MT7921, MT7922; station)       Drivers.RealtekWireless (first stage, not registered)
 ```
 
 ### The 802.11 layer
@@ -12179,6 +12179,40 @@ regular scan marked with the GO-friendly bit instead of FORCE_PASSIVE,
 the PHY context never widened past 20 MHz after association, EDCA
 TXOPs in the wrong unit, data frames sent without the Protected bit.
 
+**Access point and P2P** (`IntelWireless.AccessPoint`,
+`IntelWireless.AccessPointCommands`; firmware with the MLD interface;
+`iwl.ap=off` leaves them out): the driver fills
+`TWirelessDriverExtensions` and claims `CapabilityAccessPoint` (and
+`CapabilityPeerToPeer` when the firmware has ROC_CMD v3 or later).
+SetMode chooses the station's MAC type (BSS station, or P2P client for
+`WirelessModePeerToPeerClient`) or the access point's (AP and P2P GO
+both use the firmware's GO type, as iwlwifi does). StartAccessPoint
+follows iwl_mvm_mld_start_ap_ibss: the PHY context at the channel and
+width, MAC_CONFIG (GO; probe requests and beacons passed), the link
+active with the beacon interval and DTIM, BEACON_TEMPLATE_CMD v10-v14
+(the TIM's offset and size, the CSA, ECSA and broadcast TWT elements'
+offsets, the lowest basic rate's flags), the multicast station
+(STATION_TYPE_MCAST, queue TID 0: group data after the DTIM beacon) and
+the broadcast station (STATION_TYPE_BCAST_MGMT, queue TID 8: probe
+responses, authentication, frames to stations not associated).
+AddStation gives each client a peer station (ids 4 and up, eight at
+most), a queue and TLC rate scaling. Frames are routed as
+iwl_mvm_get_ctrl_vif_queue does, at the band's lowest basic rate for
+the stations without rate scaling; pairwise keys go to the client's
+station, group keys to the multicast station; the IGTK is not given to
+the firmware - the 802.11 layer signs group-addressed robust frames
+with BIP. RemainOnChannel adds the auxiliary station (AUX_STA_CMD) and
+its queue and sends ROC_CMD (P2P discovery, or the hotspot activity for
+a plain station; the v5 and v6 lengths); frames sent while it runs go
+through the auxiliary queue (P2P over AUX); ROC_NOTIF says when it
+starts and ends. SetChannel tunes the PHY context alone. Not done: the
+P2P device MAC, a GO's notice of absence and CTWindow, HE for the AP,
+client power-save buffering beyond the firmware's multicast queue and
+the TIM the layer writes, and AP/P2P on the pre-MLD path (station only
+there). Host test: the commands against iwlwifi's layouts
+(`make-iwlwifi-layouts.py` gained the beacon template, ROC v5/v6, the
+AUX station and the P2P device data).
+
 Not done yet: multiple receive queues (RSS: RFH_QUEUE_CONFIG,
 RSS_CONFIG_CMD) - the transport services every queue from one deferred
 routine with every MSI-X cause on vector 0, so a second queue would
@@ -12244,6 +12278,14 @@ machine (8086:2725):
    instead). An older ucode (rename the -89 file away) exercises the
    path before the MLD interface ("firmware before the MLD interface"
    on the join line).
+8. Access point (once the wireless service offers it): start an AP on
+   a 2.4 GHz channel and join it from a phone. Expected: "interface
+   mode 1", "access point started on 2412 MHz, 20 MHz wide, beacon
+   every 100 TU, queues a/b", then "access point: station added, id 4,
+   AID 1, queue c" per client. Send "the beacon template was refused",
+   "the multicast/broadcast station was refused" and any firmware
+   error dump; `iwl.ap=off` takes the AP and P2P routines out. For P2P,
+   "remain-on-channel was refused" is the line to send.
 
 ### Realtek Wi-Fi (rtw89: RTL8852AE, RTL8852BE, RTL8852CE)
 
@@ -12300,9 +12342,11 @@ walk, walks the register tables and decodes a sample efuse.
 
 ### MediaTek Wi-Fi (mt76 connac2: MT7921, MT7922, MT7925)
 
-`Drivers.MediatekWireless` and `MediatekWireless.FirmwareFile`
-translate Linux's mt76 (BSD-3-Clause-Clear, MediaTek's notice kept).
-**First stage only: no wlan adapter is registered yet.**
+`Drivers.MediatekWireless` and the `MediatekWireless.*` units
+translate Linux's mt76 (BSD-3-Clause-Clear, MediaTek's notice kept in
+each unit). The MT7921 and MT7922 are driven as stations; the MT7925
+(connac3) is recognized and its files checked only. **Untested on
+hardware.**
 
 | PCI ID (14c3:) | Part | Firmware (`/lib/firmware/mediatek/`) |
 |---|---|---|
@@ -12310,30 +12354,90 @@ translate Linux's mt76 (BSD-3-Clause-Clear, MediaTek's notice kept).
 | 7922, 0616 | MT7922 (802.11ax, 6 GHz) | `WIFI_MT7922_patch_mcu_1_1_hdr.bin`, `WIFI_RAM_CODE_MT7922_1.bin` |
 | 7925, 0717 | MT7925 (802.11be) | `mt7925/WIFI_MT7925_PATCH_MCU_1_1_hdr.bin`, `mt7925/WIFI_RAM_CODE_MT7925_1_1.bin` |
 
-- `MediatekWireless.FirmwareFile`: the models; the ROM patch (header,
-  regions of the info type, their download modes from the security
-  key index) and the RAM code (trailer: chip id, ECO, region count,
-  version, build date; regions with their feature set: encrypted, key
-  index, override address, not downloaded); the MT7921 family's address
-  map (low addresses as they are, the fixed BAR windows, else the L1
-  remap window).
-- `Drivers.MediatekWireless`: BAR 0; on the MT7921 family the LPCR
-  ownership handshake (to the firmware, then back to the driver) and
-  the chip id and revision through the L1 window; the patch and RAM
-  code loaded and parsed. The MT7925's address map is not translated:
-  only its files are checked. Option: `mt7921.disable=1`.
+- `MediatekWireless.FirmwareFile`: the models; the ROM patch and the RAM
+  code parsed (regions, download modes, versions); the MT7921 family's
+  address map (fixed BAR windows, else the L1 remap window).
+- `MediatekWireless.Device`: BAR 0 and chip addresses (the shared L1
+  remap register under a spin lock), the LPCR ownership handshakes, the
+  WFSYS reset, the WFDMA (mt7921_dma_init, mt792x_dma_enable: transmit
+  rings 0 data, 16 firmware download, 17 commands; receive rings 0 and 4
+  for events - before and after the download - and 2 for data; the
+  prefetch windows; GLO_CFG; the host interrupt mask), interrupts (MSI-X
+  or MSI, masked by the handler, acknowledged and unmasked by the
+  deferred routine as mt792x_irq_tasklet does) and a 20 ms poll; the MCU
+  channel - one command at a time, the answer matched by its sequence
+  number (mt7921_mcu_parse_response), 3 s each; the data path's tokens
+  (a page per frame: TXD and TXP, then the frame).
+  `MediatekWireless.Rings`: the WFDMA rings (mt76's dma.c).
+- `MediatekWireless.Messages`: the connac2 TXD, the classic and unified
+  MCU headers, the RXD of events and answers, each answer's status.
+- `MediatekWireless.Download`: NIC_POWER_CTRL, the patch semaphore,
+  PATCH_START_REQ / TARGET_ADDRESS_LEN_REQ per region with its mode,
+  4 KiB FW_SCATTER chunks on the download ring, PATCH_FINISH_REQ,
+  FW_START_REQ with the override address, MT_CONN_ON_MISC's N9 ready.
+- `MediatekWireless.BringUp`: normal mode, driver own, L0s off, the
+  downloads (three tries with a WFSYS/WFDMA reset between), NIC
+  capabilities (MAC address, streams, bands, 6 GHz), EFUSE_BUFFER_MODE,
+  the MAC registers (receive lengths, WTBL counters, TMAC/RMAC/MIB/DMA,
+  RCPI; hardware de-aggregation and receive header translation left off
+  - the 802.11 layer takes 802.11 frames and does A-MSDUs), PROTECT_CTRL,
+  MAC_INIT_CTRL, the channel domain ("00"), SET_RX_PATH, the radio LED,
+  the station interface (DEV_INFO_UPDATE and the BSS's basic record),
+  deep sleep ("KeepFullPwr").
+- `MediatekWireless.Commands`: the MCU commands byte for byte
+  (mt76_connac_mcu.c, mt7921/mcu.c): the channel domain and channel
+  information, DEV_INFO and BSS records (basic, QoS, RLM, power save,
+  beacon filter), station records with the WTBL request nested (basic,
+  HT, VHT, PHY, RA, state; generic, RX, header translation, HT, VHT,
+  SMPS), STA_REC_KEY_V2, the hardware scan request and its done event,
+  ROC and its grant, SET_BSS_CONNECTED/ABORT, the receive filter, EDCA.
+- `MediatekWireless.MacDescriptors`: the data path's TXD
+  (mt76_connac2_mac_write_txwi for 802.11 frames: queue, WTBL index,
+  header length, TID, a fixed basic rate for management and group
+  frames, protect) and TXP; the RXD (groups, padding, channel,
+  decryption, IV, the RCPI signal); the transmit-free report.
+- `MediatekWireless.Station` (the 802.11 layer's routines): hardware
+  scans (one set of probe elements: the 2.4 GHz rates when 2.4 GHz is
+  scanned, else the OFDM rates, then the layer's elements), the
+  scan-done event's country as `WirelessRegulatoryHint`; joining
+  (CHANNEL_SWITCH, the access point's station record, remain-on-channel
+  "join" before each authentication or association frame as
+  mt7921_mgd_prepare_tx does, held until the port is authorized);
+  association (CHANNEL_SWITCH to the width, the BSS with its RLM record,
+  the access point's record with the HT/VHT capabilities both sides
+  have, the BSS's own entry, the beacon filter, default EDCA
+  parameters); keys on the access point's entry (the IGTK only as mt76
+  gives it, BIP-CMAC-128 with the CCMP key kept for it; the layer checks
+  BIP and beacon protection); received frames with their CCMP/GCMP
+  header rebuilt from the RXD's IV so the layer checks packet numbers;
+  beacon loss from the firmware (`CapabilityReportsBeaconLoss`).
+- Options: `mt7921.disable=1`, `mt7921.stage=1..5` (stop after the
+  probe, the WFDMA, the ROM patch, the RAM code, the initialisation;
+  nothing is registered before stage 5 completes), `mt7921.powersave=off`,
+  `mt7921.ht=off`, `mt7921.vht=off`, `mt7921.fwlog=1`.
 
-Not done yet: the WFDMA rings and interrupts, the MCU message channel,
-the patch semaphore and the downloads (FW_SCATTER with the parsed
-regions and modes, start patch, start firmware), and after them the
-connac2 MCU commands - hardware scan, BSS and station records,
-association, keys, power save, the country (mt7921 regd). The host test
-parses linux-firmware's files for all three chips and checks the address
-map.
+The host test checks every message against mt76's own structure
+layouts: `tools/WirelessTest/make-mt76-layouts.py` copies the
+structures out of Linux's mt76 sources (the named ones from the
+headers, the anonymous requests from the functions that build them),
+compiles them and writes `WirelessTest.MediatekLayouts.inc`
+(committed; run it again after a Linux update). The test also walks the
+station record's TLV nesting, builds and parses TXD/TXP, RXDs and
+transmit-free reports, and plans the downloads of linux-firmware's
+files (each region's start command and chunks). This found and fixed a
+scan request of the wrong size and the channel domain's and channel
+information's layouts.
+
+Not done yet: HE (station records and capabilities: the chips do
+802.11ax, the driver offers HT/VHT), the CLC and rate power tables
+(SET_CLC, SET_RATE_TX_POWER) and the user's country sent to the
+firmware, runtime power management (handing the chip to the firmware
+while idle), block-ack sessions (the firmware's own on transmit),
+Wake-on-WLAN, AP/P2P, the MT7925.
 
 ### Realtek and MediaTek on real hardware
 
-Both drivers only report for now; what to look for:
+The Realtek driver only reports for now; the MediaTek driver runs the MT7921/MT7922 as a station. What to look for:
 
 1. `make wifi-firmware` (the list has `rtw89/*` and `mediatek/*`), then
    the usual image. Boot the machine with the card.
@@ -12352,17 +12456,33 @@ Both drivers only report for now; what to look for:
    MT7922:
 
    ```
-   [mt76] 03:00.0 14c3:0616: MediaTek MT7922, BAR 0 1024 KiB, subsystem ....
+   [mt76] 03:00.0 14c3:0616: MediaTek MT7922, subsystem ....
    [mt76] ... driver owns the chip; ASIC revision 0x79220010 (or similar)
+   [mt76] ... WFDMA up: MSI, 256 data, 32 command, 16 download descriptors
    [mt76] ... ROM patch version 0x..., hardware/software 0x..., built ..., 1 regions
    [mt76] ... RAM code ____000000, built ..., chip 0x10 ECO 0, 6 regions
+   [mt76] ... ROM patch downloaded: 1 regions, version 0x...
+   [mt76] ... RAM code running: ____000000, built ...
+   [mt76] ... MAC address xx:xx:xx:xx:xx:xx, 2 streams, bands 2.4 5 6 GHz, HE (not used yet)
+   [mt76] ... ready: MediaTek MT7922, firmware ____000000
+   [wireless] wlan0: MediaTek MT7922, address ...
    ```
+
+   Then `wifi scan`, `wifi connect "NETWORK"` and `ping`, as for the
+   Intel card. A join logs "joining on channel N", "associated, AID ...,
+   channel ..., width ... MHz, VHT" and "key installed: pairwise/group".
 3. Send back the `[rtw89]` / `[mt76]` lines - above all the MAC address
-   (compare it with the sticker or another OS: it checks the power-on
-   and efuse decode), the RFE type, the chip version and revision, and
-   any "did not complete", "did not answer" or "handshake failed" line.
-   If the machine hangs at the driver, boot with `rtw89.poweron=0` (or
-   `rtw89.disable=1`, `mt7921.disable=1`).
+   (compare it with the sticker or another OS: it checks the power-on,
+   the efuse decode and, for MediaTek, the firmware's NIC capabilities),
+   the RFE type, the chip version and revision, and any "did not
+   complete", "did not answer", "handshake failed", "no answer to MCU
+   command 0x...", "the WFDMA stayed busy", "refused" or "not granted"
+   line. If the machine hangs at the driver, boot with
+   `rtw89.poweron=0` (or `rtw89.disable=1`, `mt7921.disable=1`). For
+   MediaTek, `mt7921.stage=1` stops after the probe, `2` after the
+   WFDMA, `3` after the ROM patch, `4` after the RAM code and `5` before
+   registering: the highest stage that still boots says where to look.
+   `mt7921.powersave=off` and `mt7921.vht=off` take pieces out.
 
 ### The wireless service and libwireless
 

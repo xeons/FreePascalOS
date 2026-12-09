@@ -661,10 +661,20 @@ how the existing pieces fit together.
       from the firmware elements, host tested
 - [ ] Realtek rtw89: DLE/HFC quotas, PCIe rings, H2C firmware download, MAC/BB/RF init,
       RFK, scan offload, join, data path, CAM keys, power save; RTL8852AE/CE power-on
-- [ ] MediaTek mt76: WFDMA rings, MCU channel, patch and RAM download, connac2 MCU
-      commands (hw scan, BSS/STA records, keys, power save, regulatory); MT7925 address map
-- [ ] Access point mode, Wi-Fi Direct, mesh in the drivers (Intel MVM AP MAC context and
-      beacon template; the extensions are nil for now)
+- [x] MediaTek mt76 (MT7921/MT7922): WFDMA rings, MCU channel, patch and RAM download,
+      NIC capabilities, MAC init, hw scan, join with ROC, BSS/STA records (HT/VHT), keys,
+      power save, data path (TXD/TXP tokens, RXD with the CCMP header rebuilt),
+      mt7921.stage bisecting; host tested against mt76's layouts (untested on hardware)
+- [ ] MediaTek mt76: HE station records and capabilities, the CLC/rate power tables
+      (mt7921_mcu_set_clc, SET_RATE_TX_POWER), the country sent to the firmware, runtime
+      power management (firmware own while idle), hardware A-MSDU de-aggregation and
+      header translation, block-ack sessions, WoWLAN, AP/P2P (mt7921 offers GO), MT7925
+      (connac3 address map and mt7925/mcu.c commands)
+- [x] Intel AX210: access point and P2P (GO, client, remain-on-channel) on the MLD
+      interface through TWirelessDriverExtensions; host tested against iwlwifi's layouts
+- [ ] Intel AP/P2P: P2P device MAC, GO notice of absence and CTWindow, HE AP, AP on the
+      pre-MLD firmware path, client power-save buffering beyond the firmware's own; mesh
+- [ ] Mesh in the drivers (no driver offers CapabilityMesh yet)
 
 ## File systems
 
