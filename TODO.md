@@ -668,8 +668,9 @@ how the existing pieces fit together.
 - [ ] Mesh: AMPE/SAE (secure mesh), HWMP path selection (multi-hop unicast), power save
 - [ ] Wi-Fi Direct (P2P): device discovery (P2P IE, listen/search), GO negotiation,
       invitation, WPS provisioning (M1-M8, PBC/PIN), GO on access point mode
-- [ ] Hotspot: connect ShareUplink (WirelessService.Sharing) to the network stack's
-      sharing API (forwarding, NAT, DNS forwarding) once it lands
+- [x] Hotspot shares the default route's connection (WirelessService.Sharing through
+      Sys.ConnectionSharing: forwarding, NAT, the network service's DNS forwarder; the
+      hotspot's DHCP offers name its address as router and DNS server)
 - [x] Intel: ACPI power tables (SAR, GEO, PPAG, TAS, _DSM/LARI), LAR regulatory to the
       layer, block-ack (RX BA sessions, reorder buffer), iwlwifi's 6 GHz scan, the
       pre-MLD firmware path (API 59-74), Wake-on-WLAN, scans waiting for the NVM,

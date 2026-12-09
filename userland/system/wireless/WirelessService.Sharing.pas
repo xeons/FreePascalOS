@@ -19,9 +19,12 @@
 {
   Connection sharing for the hotspot: the one place where it asks for
   another connection (the uplink) to be shared to the hotspot's
-  interface - forwarding, NAT and DNS forwarding, which the kernel's
-  network stack is to provide. Until that sharing API exists this only
-  says so; the hotspot then serves its own network alone.
+  interface. The kernel's network stack forwards and translates
+  (Sys.ConnectionSharing); the network service answers DNS on the
+  hotspot's address for the share (ShareFlagDnsForwarder), so the
+  hotspot's own DHCP server names that address as router and DNS
+  server. Without an uplink (no default route) the hotspot serves its
+  own network alone.
 }
 unit WirelessService.Sharing;
 
@@ -37,6 +40,11 @@ procedure StopSharing(const Downstream: string);
 
 implementation
 
+uses
+  SysUtils,
+  Abi.SystemCalls,
+  Sys.ConnectionSharing;
+
 procedure Say(const Text: string);
 begin
   WriteLn('wireless: ', Text);
@@ -46,17 +54,28 @@ end;
 function ShareUplink(const Uplink, Downstream: string): Boolean;
 var
   Name: string;
+  Error: LongInt;
 begin
   Name := Uplink;
   if Name = '' then
-    Name := 'the default route''s interface';
-  Say('sharing ' + Name + ' to ' + Downstream + ': sharing not available (no forwarding or NAT in the network ' +
-    'stack yet); the hotspot serves its own network only');
-  Result := False;
+    Name := DefaultRouteInterface;
+  if Name = '' then
+  begin
+    Say('no connection to share to ' + Downstream + ' (no default route); the hotspot serves its own network only');
+    Exit(False);
+  end;
+  Error := ShareConnection(Name, Downstream, ShareFlagDnsForwarder);
+  Result := Error = ErrorNone;
+  if Result then
+    Say('sharing ' + Name + ' to ' + Downstream)
+  else
+    Say(Format('sharing %s to %s failed (error %d); the hotspot serves its own network only',
+      [Name, Downstream, Error]));
 end;
 
 procedure StopSharing(const Downstream: string);
 begin
+  Sys.ConnectionSharing.StopSharing(Downstream);
 end;
 
 end.

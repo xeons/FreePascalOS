@@ -25,9 +25,10 @@
   (192.168.137.1/24) the network service sets from the system settings
   written while the hotspot runs.
 
-  Sharing another connection goes through WirelessService.Sharing
-  (ShareUplink), a stub until the network stack's sharing API exists:
-  for now the stations reach this machine only.
+  Another connection is shared to the stations through
+  WirelessService.Sharing (ShareUplink: forwarding, NAT and the network
+  service's DNS forwarder on the hotspot's address, which the DHCP
+  server names as router and DNS server).
 }
 unit WirelessService.Hotspot;
 
@@ -552,6 +553,7 @@ begin
     PutOption(51, [0, 0, LeaseSeconds shr 8, LeaseSeconds and $FF]);
     PutOption(1, [255, 255, 255, 0]);
     PutOption(3, HotspotAddress);
+    PutOption(6, HotspotAddress);
     Reply[Position] := 255;
     Inc(Position);
     Broadcast := BroadcastIpv4Address;
