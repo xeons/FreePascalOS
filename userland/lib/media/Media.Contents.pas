@@ -26,7 +26,10 @@
   The contents of libmedia.so: the frame and packet records, the
   containers (WAV, FLAC, Ogg, Matroska/WebM, MP4, MP3), the audio
   decoders (PCM, FLAC, Vorbis, Opus, MP3), the video decoder registry,
-  colour conversion, resampling and channel mixing. Compiling this unit
+  colour conversion and scaling, resampling and channel mixing, and
+  what players share: the demuxing and decode-ahead threads, the
+  playback clock, frame scheduling, playlists and M3U, time text and
+  seek arithmetic. Compiling this unit
   compiles all of them.
 }
 unit Media.Contents;
@@ -61,7 +64,18 @@ uses
   Media.AudioCodecs,
   Media.Resampler,
   Media.ChannelMixer,
-  Media.AudioConversion;
+  Media.AudioConversion,
+  Media.VideoScaling,
+  Media.TimeText,
+  Media.SeekPositions,
+  Media.FrameScheduling,
+  Media.PlaybackClock,
+  Media.Playlists,
+  Media.M3u,
+  Media.PacketQueues,
+  Media.DemuxThread,
+  Media.AudioDecodeAhead,
+  Media.VideoDecodeAhead;
 
 implementation
 

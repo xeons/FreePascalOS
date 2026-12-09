@@ -39,7 +39,8 @@ uses
   MediaTest.Vorbis,
   MediaTest.Opus,
   MediaTest.Mp3,
-  MediaTest.EndToEnd;
+  MediaTest.EndToEnd,
+  MediaTest.Player;
 
 var
   FixtureRoot, OpusVectors: string;
@@ -61,5 +62,6 @@ begin
   RunOpusTests(FixtureRoot, OpusVectors);
   RunMp3Tests(FixtureRoot);
   RunEndToEndTests(FixtureRoot);
+  RunPlayerTests;
   FinishChecks('MEDIA TEST');
 end.
