@@ -45,12 +45,14 @@ uses
   AppsTest.Checks,
   AppsTest.Calculator,
   AppsTest.ImageViewer,
-  AppsTest.VolumeControl;
+  AppsTest.VolumeControl,
+  AppsTest.MediaPlayer;
 
 begin
   TestCalculator;
   TestImageViewer;
   TestVolumeControl;
+  TestMediaPlayer;
   WriteLn('[apps] ', Passed, ' passed, ', Failed, ' failed');
   if Failed > 0 then
     Halt(1);
