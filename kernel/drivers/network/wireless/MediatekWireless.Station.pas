@@ -122,6 +122,7 @@ uses
   MediatekWireless.MacDescriptors,
   MediatekWireless.Device,
   MediatekWireless.BringUp,
+  MediatekWireless.Country,
   Debug.Output;
 
 const
@@ -163,6 +164,7 @@ begin
   Result := False;
   if not Adapter^.Running or Adapter^.ScanRunning then
     Exit;
+  ApplyCountry(Adapter, False);
   Count := 0;
   Has24 := False;
   Active := False;
@@ -479,6 +481,7 @@ begin
     Exit;
   if Adapter^.Joined then
     MediatekLeave(Context);
+  ApplyCountry(Adapter, False);
   Adapter^.Bssid := Join.Bssid;
   Adapter^.Channel := MediatekChannelOf(Join.Frequency, 20, 0);
   Adapter^.BasicRates := Join.BasicRates;

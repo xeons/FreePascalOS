@@ -47,7 +47,9 @@ CONSTANTS = [('mt76_connac.h', 'MT76_CONNAC_SCAN_IE_LEN'),
              ('mt76_connac_mcu.h', 'MT76_CONNAC_SCAN_DONE_EVENT_MAX_CHANNEL_NUM'),
              ('mt76_connac_mcu.h', 'HT_MCS_MASK_NUM'),
              ('mt76_connac.h', 'MT_HW_TXP_MAX_MSDU_NUM'),
-             ('mt76_connac.h', 'MT_HW_TXP_MAX_BUF_NUM')]
+             ('mt76_connac.h', 'MT_HW_TXP_MAX_BUF_NUM'),
+             ('mt76_connac_mcu.h', 'MT_SKU_POWER_LIMIT'),
+             ('mt7921/mt7921.h', 'MT7921_EEPROM_BLOCK_SIZE')]
 
 # Named structures: (file, struct, fields). Dependencies first.
 NAMED = '''
@@ -85,6 +87,14 @@ mt76_connac_mcu.h mt76_connac_config: id type resp_type data_size data
 mt76_connac.h mt76_connac_txp_ptr: buf0 len0 len1 buf1
 mt76_connac.h mt76_connac_hw_txp: msdu_id ptr ptr[0].buf0 ptr[0].len0
 mt76_connac.h mt76_connac_tx_free: rx_byte_cnt ctrl txd
+mt76_connac_mcu.h mt76_connac2_fw_trailer: chip_id eco_code n_region fw_ver build_date crc
+mt76_connac_mcu.h mt76_connac2_fw_region: addr len feature_set type
+mt76_connac_mcu.h mt76_connac_sku_tlv: channel pwr_limit
+mt76_connac_mcu.h mt76_connac_tx_power_limit_tlv: ver len n_chan band last_msg alpha2 pad2
+mt7921/mt7921.h mt7921_clc_rule: alpha2 type len data
+mt7921/mt7921.h mt7921_clc: len idx ver nr_country type data
+mt7921/mcu.h mt7921_clc_info_tlv: tag len chan_conf
+mt7921/mcu.h mt7921_mcu_eeprom_info: addr valid data
 mt7921/mt7921.h mt7921_roc_grant_tlv: tag bss_idx tokenid status reqtype max_interval
 '''
 
@@ -105,6 +115,7 @@ mt76_connac_mcu.c mt76_connac_mcu_uni_set_chctx rlm_req: rlm rlm.control_channel
 mt76_connac_mcu.c mt76_connac_mcu_cancel_hw_scan req: seq_num
 mt76_connac_mcu.c mt76_connac_mcu_restart req: power_mode
 mt7921/mcu.c mt7921_mcu_set_chan_info req: control_ch center_ch bw tx_streams_num rx_streams switch_reason band_idx center_ch2 cac_case channel_band outband_freq txpower_drop
+mt7921/mcu.c __mt7921_mcu_set_clc req: ver len idx env acpi_conf cap alpha2 type env_6g mtcl_conf
 mt7921/mcu.c mt7921_mcu_set_roc req: roc roc.bss_idx roc.tokenid roc.control_channel roc.sco roc.band roc.bw roc.center_chan roc.bw_from_ap roc.center_chan_from_ap roc.reqtype roc.maxinterval roc.dbdcband
 mt7921/mcu.c mt7921_mcu_abort_roc req: abort abort.bss_idx abort.tokenid abort.dbdcband
 mt7921/mcu.c mt7921_mcu_uni_bss_ps ps_req: ps ps.ps_state

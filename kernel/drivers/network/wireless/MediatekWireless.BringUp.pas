@@ -68,7 +68,9 @@
       threshold - without hardware de-aggregation and receive header
       translation (mt76 turns both on; the 802.11 layer takes 802.11
       frames and does A-MSDUs itself);
-    - MAC_INIT_CTRL, the channel domain (world), SET_RX_PATH on channel
+    - the CLC tables from the RAM code (MediatekWireless.Country);
+    - MAC_INIT_CTRL, the country (CLC, channel domain, rate power
+      limits: the world until another is known), SET_RX_PATH on channel
       1, the radio LED;
     - the station interface (DEV_INFO_UPDATE, the BSS's basic record)
       and deep sleep ("KeepFullPwr", off with mt7921.powersave=off).
@@ -86,9 +88,6 @@ uses
 { Runs the bring-up; False with the reason logged. Stops early (True)
   at the stage mt7921.stage names. }
 function BringUpAdapter(Adapter: PMediatekAdapter): Boolean;
-{ The channel domain for the channels the adapter has (the world's
-  "00" or the country given). }
-procedure SendChannelDomain(Adapter: PMediatekAdapter; Code0, Code1: Char);
 { MAC_INIT_CTRL (the radio on or off for the 802.11 layer). }
 function SetMacEnabled(Adapter: PMediatekAdapter; Enabled: Boolean): Boolean;
 
@@ -103,6 +102,7 @@ uses
   MediatekWireless.Commands,
   MediatekWireless.Device,
   MediatekWireless.Download,
+  MediatekWireless.Country,
   Debug.Output;
 
 const
@@ -216,31 +216,6 @@ begin
   Result := Send(Adapter, McuExtCommand($46), BuildMacEnable(@Adapter^.CommandBuffer[0], 0, Enabled), True);
 end;
 
-procedure SendChannelDomain(Adapter: PMediatekAdapter; Code0, Code1: Char);
-var
-  Channels: array[0..MaximumBandChannels * 3 - 1] of TDomainChannel;
-  Count, BandIndex, Index: Integer;
-  Band: ^TWirelessBand;
-begin
-  Count := 0;
-  for BandIndex := 0 to 2 do
-  begin
-    Band := @Adapter^.Capabilities.Bands[BandIndex];
-    for Index := 0 to Band^.ChannelCount - 1 do
-    begin
-      Channels[Count].Channel := FrequencyToChannel(Band^.Frequencies[Index]);
-      Channels[Count].Band := BandIndex + 1;
-      Channels[Count].Flags := 0;
-      if (Band^.ChannelFlags[Index] and BandChannelDfs) <> 0 then
-        Channels[Count].Flags := $08 or $02;
-      Inc(Count);
-    end;
-  end;
-  Clear(Adapter);
-  Send(Adapter, McuCeCommand(McuCeSetChannelDomain), BuildChannelDomain(@Adapter^.CommandBuffer[0],
-    SizeOf(Adapter^.CommandBuffer), Code0, Code1, Channels, Count), False);
-end;
-
 function ReadCapabilities(Adapter: PMediatekAdapter): Boolean;
 var
   Answer: array[0..1023] of Byte;
@@ -317,7 +292,9 @@ begin
     SayEnd;
     Exit;
   end;
-  SendChannelDomain(Adapter, '0', '0');
+  { The country in force (the world at first): CLC, the channel domain,
+    the rate power limits. }
+  ApplyCountry(Adapter, True);
   Channel := MediatekChannelOf(2412, 20, 0);
   Clear(Adapter);
   if not Send(Adapter, McuExtCommand($4E), BuildChannelInfo(@Adapter^.CommandBuffer[0], Channel, Adapter^.AntennaMask,
@@ -396,6 +373,7 @@ begin
   if not Result then
     Exit;
   FillAdapterCapabilities(Adapter);
+  LoadClcTables(Adapter);
   Clear(Adapter);
   Send(Adapter, McuCeCommand(McuCeFirmwareLog), BuildFirmwareLog(@Adapter^.CommandBuffer[0],
     Ord(Adapter^.FirmwareLog)), False);

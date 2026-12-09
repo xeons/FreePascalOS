@@ -50,6 +50,7 @@ uses
   WirelessTest.Mediatek,
   WirelessTest.MediatekCommands,
   WirelessTest.MediatekHighEfficiency,
+  WirelessTest.MediatekPower,
   Crypto.Pbkdf2,
   Crypto.Digests,
   Crypto.AesKeyWrap,
@@ -348,5 +349,6 @@ begin
   TestMediatek(FirmwareFolder);
   TestMediatekCommands(FirmwareFolder);
   TestMediatekHighEfficiency;
+  TestMediatekPower(FirmwareFolder);
   FinishChecks('WIRELESS TEST');
 end.

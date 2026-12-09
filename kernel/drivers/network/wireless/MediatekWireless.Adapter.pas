@@ -76,6 +76,7 @@ uses
   Wireless.Devices,
   MediatekWireless.Commands,
   MediatekWireless.HighEfficiency,
+  MediatekWireless.PowerTables,
   MediatekWireless.Device;
 
 const
@@ -121,6 +122,15 @@ type
     Running: Boolean;
     Failed: Boolean;
     FirmwareVersion: array[0..31] of Char;
+
+    { The country (MediatekWireless.Country): the CLC tables (pointing
+      into the RAM code, which is kept), the UNII bands the firmware
+      allowed, what was sent. }
+    Clc: TClcTables;
+    ClcChannelConfig: Byte;
+    CountrySent: Boolean;
+    Country: array[0..1] of Char;
+    PowerType: Byte;
 
     { The connection. }
     Joined: Boolean;
