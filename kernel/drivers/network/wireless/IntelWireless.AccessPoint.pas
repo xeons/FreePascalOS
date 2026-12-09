@@ -148,6 +148,8 @@ const
   BroadcastStationId = 1;
   MulticastStationId = 2;
   AuxiliaryStationId = 3;
+  { The P2P device's MAC beside the station's or AP's (OurMacId 0). }
+  P2pDeviceMacId = 1;
   FirstClientStationId = 4;
   ManagementTid = 8;
   AccessPointQueueSize = 64;
@@ -439,6 +441,33 @@ begin
   end;
 end;
 
+{ --- The P2P device ----------------------------------------------------------------- }
+
+{ iwl_mld_fill_mac_cmd_p2p_dev: all management frames passed (device
+  and service discovery), extended discoverability while a GO runs. }
+procedure AddP2pDevice(Device: PIntelDevice);
+begin
+  if Device^.P2pDeviceAdded then
+    Exit;
+  Device^.P2pDeviceAdded := Send(Device, GroupMacConfiguration, CommandMacConfig, EncodeMacConfigTyped(@Buffer[0],
+    P2pDeviceMacId, ActionAdd, MacTypeP2pDevice, Device^.Address, MacFilterControlAndManagement, False, False,
+    False, 0, Device^.AccessPointRunning));
+  if Device^.P2pDeviceAdded then
+    Say(Device, 'P2P device MAC added')
+  else
+    Say(Device, 'the P2P device MAC was refused; discovery goes over the auxiliary station alone');
+  SayEnd;
+end;
+
+procedure RemoveP2pDevice(Device: PIntelDevice);
+begin
+  if not Device^.P2pDeviceAdded then
+    Exit;
+  Send(Device, GroupMacConfiguration, CommandMacConfig, EncodeMacConfigTyped(@Buffer[0], P2pDeviceMacId,
+    ActionRemove, MacTypeP2pDevice, Device^.Address, 0, False, False, False, 0, False));
+  Device^.P2pDeviceAdded := False;
+end;
+
 { --- Modes ------------------------------------------------------------------------ }
 
 function IntelSetMode(Context: Pointer; Mode: LongWord): Boolean;
@@ -457,6 +486,8 @@ begin
     IntelStopAccessPoint(Context);
   if Device^.StationAdded or Device^.MacAdded then
     IntelLeave(Context);
+  if Mode = WirelessModeStation then
+    RemoveP2pDevice(Device);
   Device^.Mode := Mode;
   if Mode = WirelessModePeerToPeerClient then
     Device^.StationMacType := MacTypeP2pClient
@@ -780,7 +811,13 @@ begin
   if Device^.Mode = WirelessModeStation then
     Activity := RocActivityHotspot
   else
+  begin
+    { P2P: discovery on the P2P device's MAC (iwl_mld_start_roc for a
+      P2P_DEVICE interface: ROC_ACTIVITY_P2P_DISC over the auxiliary
+      station). }
     Activity := RocActivityP2pDiscovery;
+    AddP2pDevice(Device);
+  end;
   Device^.AccessPointBand := FrequencyBand(Frequency);
   Result := Send(Device, GroupMacConfiguration, CommandRemainOnChannel, EncodeRemainOnChannel(@Buffer[0], Version,
     ActionAdd, Activity, AuxiliaryStationId, FrequencyToChannel(Frequency), PhyBand(Frequency), Device^.Address,
