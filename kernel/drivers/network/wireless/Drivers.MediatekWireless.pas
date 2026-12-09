@@ -76,7 +76,7 @@
                          WFDMA, 3 the ROM patch, 4 the RAM code, 5 the
                          initialisation (not registered);
     mt7921.powersave=off no power save, the firmware's deep sleep off;
-    mt7921.ht=off, mt7921.vht=off;
+    mt7921.ht=off, mt7921.vht=off, mt7921.he=off;
     mt7921.fwlog=1       the firmware's log events.
 }
 unit Drivers.MediatekWireless;
@@ -285,6 +285,7 @@ begin
   Adapter^.Stage := StageOption;
   Adapter^.NoHt := OptionOff('mt7921.ht');
   Adapter^.NoVht := OptionOff('mt7921.vht');
+  Adapter^.NoHe := OptionOff('mt7921.he');
   Adapter^.PowerSaveAllowed := not OptionOff('mt7921.powersave');
   Adapter^.FirmwareLog := KernelOptionIsSet('mt7921.fwlog');
   Adapter^.LastSignal := -90;

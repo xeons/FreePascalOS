@@ -62,6 +62,11 @@ mt76_connac_mcu.h sta_rec_vht: vht_cap vht_rx_mcs_map vht_tx_mcs_map rts_bw_sig
 mt76_connac_mcu.h sta_rec_phy: basic_rate phy_type ampdu rts_policy rcpi
 mt76_connac_mcu.h sta_rec_ra_info: legacy rx_mcs_bitmask
 mt76_connac_mcu.h sta_rec_state: flags state vht_opmode action
+mt76_connac_mcu.h sta_rec_he: he_cap t_frame_dur max_ampdu_exp bw_set device_class dcm_tx_mode dcm_tx_max_nss dcm_rx_mode dcm_rx_max_nss dcm_max_ru punc_pream_rx pkt_ext max_nss_mcs max_nss_mcs[1] max_nss_mcs[2]
+mt76_connac_mcu.h sta_rec_he_v2: he_mac_cap he_phy_cap pkt_ext max_nss_mcs max_nss_mcs[1] max_nss_mcs[2]
+mt76_connac_mcu.h sta_rec_he_6g_capa: capa
+mt76_connac_mcu.h bss_info_uni_bss_color: enable bss_color
+mt76_connac_mcu.h bss_info_uni_he: he_rts_thres he_pe_duration su_disable max_nss_mcs max_nss_mcs[1] max_nss_mcs[2]
 mt76_connac_mcu.h wtbl_generic: peer_addr muar_idx skip_tx cf_ack qos mesh adm partial_aid baf_en aad_om
 mt76_connac_mcu.h wtbl_rx: rcid rca1 rca2 rv
 mt76_connac_mcu.h wtbl_hdr_trans: to_ds from_ds no_rx_trans
@@ -95,6 +100,7 @@ mt76_connac_mcu.c mt76_connac_mcu_set_rts_thresh req: prot_idx band len_thresh p
 mt76_connac_mcu.c mt76_connac_mcu_uni_add_dev dev_req: hdr.omac_idx hdr.band_idx tlv.tag tlv.len tlv.active tlv.link_idx tlv.omac_addr
 mt76_connac_mcu.c mt76_connac_mcu_uni_add_dev basic_req: hdr.bss_idx basic
 mt76_connac_mcu.c mt76_connac_mcu_uni_add_bss basic_req: hdr.bss_idx basic qos
+mt76_connac_mcu.c mt76_connac_mcu_uni_add_bss he_req: hdr.bss_idx he he.he_pe_duration bss_color bss_color.enable bss_color.bss_color
 mt76_connac_mcu.c mt76_connac_mcu_uni_set_chctx rlm_req: rlm rlm.control_channel rlm.center_chan rlm.bw rlm.tx_streams rlm.rx_streams rlm.short_st rlm.ht_op_info rlm.sco rlm.band
 mt76_connac_mcu.c mt76_connac_mcu_cancel_hw_scan req: seq_num
 mt76_connac_mcu.c mt76_connac_mcu_restart req: power_mode

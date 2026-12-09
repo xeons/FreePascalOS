@@ -49,6 +49,7 @@ uses
   WirelessTest.Realtek,
   WirelessTest.Mediatek,
   WirelessTest.MediatekCommands,
+  WirelessTest.MediatekHighEfficiency,
   Crypto.Pbkdf2,
   Crypto.Digests,
   Crypto.AesKeyWrap,
@@ -346,5 +347,6 @@ begin
   TestRealtek(FirmwareFolder);
   TestMediatek(FirmwareFolder);
   TestMediatekCommands(FirmwareFolder);
+  TestMediatekHighEfficiency;
   FinishChecks('WIRELESS TEST');
 end.

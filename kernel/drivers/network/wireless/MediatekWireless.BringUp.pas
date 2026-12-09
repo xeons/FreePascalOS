@@ -280,7 +280,7 @@ begin
     DebugWrite(' 6');
   DebugWrite(' GHz');
   if Adapter^.Nic.HasHe then
-    DebugWrite(', HE (not used yet)');
+    DebugWrite(', HE');
   SayEnd;
 end;
 

@@ -59,7 +59,7 @@
   BSS index 0, the BSS's own WTBL entry 19, the access point's 1, the
   global one 0), the connection, scans, remain-on-channel, the keys; and
   the capabilities given to the 802.11 layer (the channels of mt76's
-  bands, the legacy rates in mt76_rates' order, the HT and VHT
+  bands, the legacy rates in mt76_rates' order, the HT, VHT and HE
   elements as mt7921 sets them up).
 }
 unit MediatekWireless.Adapter;
@@ -75,6 +75,7 @@ uses
   Wireless.Adapters,
   Wireless.Devices,
   MediatekWireless.Commands,
+  MediatekWireless.HighEfficiency,
   MediatekWireless.Device;
 
 const
@@ -107,6 +108,9 @@ type
     Stage: Integer;
     NoHt: Boolean;
     NoVht: Boolean;
+    NoHe: Boolean;
+    { Our HE capabilities (when offered). }
+    OwnHe: THeCapabilities;
     PowerSaveAllowed: Boolean;
     FirmwareLog: Boolean;
 
@@ -274,8 +278,10 @@ begin
   if not Adapter^.NoVht and not Adapter^.NoHt then
   begin
     { 11454-byte MPDUs, RX LDPC, SGI 80, TX STBC, RX STBC 1, SU and MU
-      beamformee with 4 STS, A-MPDU exponent 7; the MT7922 adds 160 MHz. }
-    VhtInfo := $00000002 or $10 or $20 or $100 or $1000 or $80000 or (3 shl 13) or (7 shl 23);
+      beamformee with 4 STS, A-MPDU exponent 7, the antenna patterns
+      constant (mt76_init_stream_cap); the MT7922 adds 160 MHz. }
+    VhtInfo := $00000002 or $10 or $20 or $100 or $1000 or $80000 or (3 shl 13) or (7 shl 23) or $10000000 or
+      $20000000;
     if Streams > 1 then
       VhtInfo := VhtInfo or $80;
     if Adapter^.Device.Model^.Chip = 2 then
@@ -291,6 +297,20 @@ begin
     PutLong(@Caps^.VhtCapabilities[0], 2, VhtInfo);
     PutWord(@Caps^.VhtCapabilities[0], 6, McsMap);
     PutWord(@Caps^.VhtCapabilities[0], 10, McsMap);
+  end;
+  FillChar(Adapter^.OwnHe, SizeOf(Adapter^.OwnHe), 0);
+  if Adapter^.Nic.HasHe and not Adapter^.NoHe and not Adapter^.NoHt then
+  begin
+    { mt7921_set_stream_he_caps. }
+    Adapter^.OwnHe := OwnHeCapabilities(Adapter^.Device.Model^.Chip, Streams);
+    Caps^.Flags := Caps^.Flags or CapabilityHighEfficiency;
+    Caps^.HeCapabilitiesLength := BuildOwnHeCapabilities(@Caps^.HeCapabilities[0], Adapter^.Device.Model^.Chip,
+      Streams);
+    { From the 5 GHz band's HT and VHT capabilities: density 0, the
+      A-MPDU exponent 7, 11454-byte MPDUs, the antenna patterns. }
+    if Adapter^.Nic.Has6Ghz then
+      Caps^.He6GhzCapabilitiesLength := BuildOwnHe6GhzCapabilities(@Caps^.He6GhzCapabilities[0], 0,
+        $00000002 or (7 shl 23) or $10000000 or $20000000);
   end;
   Move(Adapter^.FirmwareVersion[0], Caps^.FirmwareVersion[0], SizeOf(Caps^.FirmwareVersion));
 end;

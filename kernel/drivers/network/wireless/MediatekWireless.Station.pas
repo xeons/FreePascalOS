@@ -118,6 +118,7 @@ uses
   Wireless.Definitions,
   Wireless.Devices,
   MediatekWireless.Commands,
+  MediatekWireless.HighEfficiency,
   MediatekWireless.MacDescriptors,
   MediatekWireless.Device,
   MediatekWireless.BringUp,
@@ -328,7 +329,7 @@ begin
     Result := (Rates and $FF) shl 6;
 end;
 
-function PhyTypeOf(Adapter: PMediatekAdapter; Ht, Vht: Boolean): Byte;
+function PhyTypeOf(Adapter: PMediatekAdapter; Ht, Vht: Boolean; He: Boolean = False): Byte;
 begin
   if Adapter^.Channel.Band = 1 then
     Result := PhyTypeHrDsss or PhyTypeErp
@@ -338,6 +339,8 @@ begin
     Result := Result or PhyTypeHt;
   if Vht and (Adapter^.Channel.Band <> 1) then
     Result := Result or PhyTypeVht;
+  if He then
+    Result := Result or PhyTypeHe;
 end;
 
 procedure PrepareStation(Adapter: PMediatekAdapter; out Station: TStationRecordParameters; Enable: Boolean;
@@ -385,10 +388,12 @@ begin
 end;
 
 function SendBss(Adapter: PMediatekAdapter; Enable: Boolean; BeaconInterval: Word; DtimPeriod: Byte;
-  Qos: Boolean): Boolean;
+  Qos: Boolean; He: Boolean = False; ColorEnabled: Boolean = False; Color: Byte = 0): Boolean;
 var
   Bss: TBssParameters;
+  OwnHe: Boolean;
 begin
+  OwnHe := Adapter^.OwnHe.Present;
   FillChar(Bss, SizeOf(Bss), 0);
   Bss.BssIndex := BssIndex;
   Bss.OwnMacIndex := OwnMacIndex;
@@ -407,6 +412,8 @@ begin
         Bss.PhyMode := PhyModeB or PhyModeG;
         if not Adapter^.NoHt then
           Bss.PhyMode := Bss.PhyMode or PhyModeGn;
+        if OwnHe then
+          Bss.PhyMode := Bss.PhyMode or PhyModeAx24;
       end;
     3:
       begin
@@ -419,10 +426,19 @@ begin
       Bss.PhyMode := Bss.PhyMode or PhyModeAn;
     if not Adapter^.NoVht then
       Bss.PhyMode := Bss.PhyMode or PhyModeAc;
+    if OwnHe then
+      Bss.PhyMode := Bss.PhyMode or PhyModeAx5;
   end;
-  Bss.NonHtBasicPhy := PhyTypeOf(Adapter, not Adapter^.NoHt, not Adapter^.NoVht);
+  Bss.NonHtBasicPhy := PhyTypeOf(Adapter, not Adapter^.NoHt, not Adapter^.NoVht, OwnHe);
   Clear(Adapter);
   Result := Send(Adapter, McuUniCommand(McuUniBssInfo), BuildBssBasic(@Adapter^.CommandBuffer[0], Bss, True), True);
+  if Result and He and OwnHe then
+  begin
+    { The access point does HE: its HE basic record and BSS colour. }
+    Clear(Adapter);
+    Result := Send(Adapter, McuUniCommand(McuUniBssInfo), BuildBssHe(@Adapter^.CommandBuffer[0], BssIndex, Enable,
+      ColorEnabled, Color, Adapter^.OwnHe), True);
+  end;
   if Result and Enable then
   begin
     Clear(Adapter);
@@ -528,15 +544,28 @@ var
   BodyLength, Index: Integer;
   Width: LongWord;
   OwnHt: Word;
+  PeerHe: THeCapabilities;
+  UseHe, ColorEnabled: Boolean;
+  Color: Byte;
 begin
   Adapter := PMediatekAdapter(Context);
   Result := False;
   if not Adapter^.Joined then
     Exit;
+  { HE when the layer chose it and the access point's element reads. }
+  UseHe := Association.UseHe and Adapter^.OwnHe.Present and FindExtensionElement(Association.BssElements,
+    Association.BssElementsLength, ExtensionHeCapabilities, Body, BodyLength) and
+    ParseHeCapabilities(Body, BodyLength, PeerHe);
+  ColorEnabled := False;
+  Color := 0;
+  if UseHe and FindExtensionElement(Association.BssElements, Association.BssElementsLength, ExtensionHeOperation,
+    Body, BodyLength) then
+    ColorEnabled := ParseHeOperationColor(Body, BodyLength, Color);
   Width := Association.ChannelWidth;
-  if (Width > 40) and (Adapter^.NoVht or not Association.UseVht) then
+  if (Width > 40) and (Adapter^.NoVht or not Association.UseVht) and not (UseHe and
+    (FrequencyBand(Association.Frequency) = Band6Gigahertz)) then
     Width := 40;
-  if (Width > 20) and (Adapter^.NoHt or not Association.UseHt) then
+  if (Width > 20) and (Adapter^.NoHt or not Association.UseHt) and not UseHe then
     Width := 20;
   if (Width = 160) and (Adapter^.Device.Model^.Chip <> 2) then
     Width := 80;
@@ -545,7 +574,8 @@ begin
   if Width > 20 then
     SwitchChannel(Adapter, Adapter^.Channel);
   { mt7921_mac_sta_event(ASSOC): the BSS, then the access point's entry. }
-  if not SendBss(Adapter, True, Association.BeaconInterval, Association.DtimPeriod, Association.UseQos) then
+  if not SendBss(Adapter, True, Association.BeaconInterval, Association.DtimPeriod, Association.UseQos, UseHe,
+    ColorEnabled, Color) then
   begin
     Report(Adapter, 'the BSS record was refused');
     Exit;
@@ -578,7 +608,18 @@ begin
     if (Station.VhtRxMcsMap and $000C) <> $000C then
       Station.ReceiveStreams := 2;
   end;
-  Station.PhyType := PhyTypeOf(Adapter, Station.UseHt, Station.UseVht);
+  if UseHe then
+  begin
+    Station.UseHe := True;
+    IntersectHeCapabilities(PeerHe, Adapter^.OwnHe, Station.He);
+    if (Station.He.ReceiveMcs80 and $000C) <> $000C then
+      Station.ReceiveStreams := 2;
+    Station.SixGigahertz := Adapter^.Channel.Band = 3;
+    if Station.SixGigahertz and FindExtensionElement(Association.BssElements, Association.BssElementsLength,
+      ExtensionHe6GhzCapabilities, Body, BodyLength) and (BodyLength >= 2) then
+      Station.He6GhzCapability := GetWord(Body, 0);
+  end;
+  Station.PhyType := PhyTypeOf(Adapter, Station.UseHt, Station.UseVht, Station.UseHe);
   Station.ChannelWidth := Adapter^.Channel.Width;
   if not SendStation(Adapter, Station) then
   begin
@@ -605,7 +646,9 @@ begin
   DebugWriteDecimal(Adapter^.Channel.Channel);
   DebugWrite(', width ');
   DebugWriteDecimal(Width);
-  if Station.UseVht then
+  if Station.UseHe then
+    DebugWrite(' MHz, HE')
+  else if Station.UseVht then
     DebugWrite(' MHz, VHT')
   else if Station.UseHt then
     DebugWrite(' MHz, HT')

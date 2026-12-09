@@ -83,6 +83,9 @@ unit MediatekWireless.Commands;
 
 interface
 
+uses
+  MediatekWireless.HighEfficiency;
+
 const
   { NIC capability TLV types (MT_NIC_CAP_*). }
   NicCapabilityMacAddress = 7;
@@ -104,6 +107,7 @@ const
   StationRecordBasic = $00;
   StationRecordRa = $01;
   StationRecordState = $07;
+  StationRecordBlockAck = $06;
   StationRecordHt = $09;
   StationRecordVht = $0A;
   StationRecordWtbl = $0D;
@@ -111,6 +115,8 @@ const
   StationRecordHardwareAmsdu = $0F;
   StationRecordKeyV2 = $11;
   StationRecordPhy = $15;
+  StationRecordHe6Ghz = $17;
+  StationRecordHeV2 = $19;
   WtblGeneric = 0;
   WtblRx = 1;
   WtblHt = 2;
@@ -243,6 +249,12 @@ type
     VhtRxMcsMap: Word;
     VhtTxMcsMap: Word;
     UseVht: Boolean;
+    { HE: the station's capabilities (IntersectHeCapabilities), and on
+      6 GHz its 6 GHz band capabilities. }
+    UseHe: Boolean;
+    He: THeCapabilities;
+    SixGigahertz: Boolean;
+    He6GhzCapability: Word;
     PhyType: Byte;
     BasicRates: Word;
     { RA legacy rates: CCK (bits 3-0), OFDM (bits 13-6). }
@@ -752,6 +764,18 @@ begin
       PutLong(Tlv, 4, Station.VhtCapability);
       PutWord(Tlv, 8, Station.VhtRxMcsMap);
       PutWord(Tlv, 10, Station.VhtTxMcsMap);
+    end;
+    if Station.UseHe then
+    begin
+      Tlv := AddTlv(Writer, StationRecordHe, StationHeBytes, 0, -1);
+      FillStationHe(Tlv, Station.He, Station.ChannelWidth = CommandWidth160);
+      Tlv := AddTlv(Writer, StationRecordHeV2, StationHeV2Bytes, 0, -1);
+      FillStationHeV2(Tlv, Station.He, Station.ChannelWidth = CommandWidth160);
+      if Station.SixGigahertz and (Station.State = StationStateAssociated) then
+      begin
+        Tlv := AddTlv(Writer, StationRecordHe6Ghz, StationHe6GhzBytes, 0, -1);
+        FillStationHe6Ghz(Tlv, Station.He6GhzCapability);
+      end;
     end;
     Tlv := AddTlv(Writer, StationRecordPhy, 12, 0, -1);
     PutWord(Tlv, 4, Station.BasicRates);
