@@ -665,11 +665,15 @@ how the existing pieces fit together.
       NIC capabilities, MAC init, hw scan, join with ROC, BSS/STA records (HT/VHT), keys,
       power save, data path (TXD/TXP tokens, RXD with the CCMP header rebuilt),
       mt7921.stage bisecting; host tested against mt76's layouts (untested on hardware)
-- [ ] MediaTek mt76: HE station records and capabilities, the CLC/rate power tables
-      (mt7921_mcu_set_clc, SET_RATE_TX_POWER), the country sent to the firmware, runtime
-      power management (firmware own while idle), hardware A-MSDU de-aggregation and
-      header translation, block-ack sessions, WoWLAN, AP/P2P (mt7921 offers GO), MT7925
-      (connac3 address map and mt7925/mcu.c commands)
+- [x] MediaTek mt76 (MT7921/MT7922): HE records and capabilities, CLC and rate power tables
+      with the country in force, receive block-ack with mt76's reorder buffer, runtime
+      power management, suspend and Wake-on-WLAN, AP/P2P through the driver extensions
+      (beacon offload); diagnostics for the event rings and the join's ROC around SAE;
+      MT7925 address map and probe; host tested (untested on hardware)
+- [ ] MediaTek mt76: transmit block-ack sessions, hardware A-MSDU de-aggregation and header
+      translation, ACPI SAR and SET_REGD_CH, GTK rekey/ARP offload for WoWLAN, HE and
+      U-APSD for the AP, GO notice of absence; MT7925 WFDMA layout, connac3 commands
+      (mt7925/mcu.c) and TXD/RXD
 - [x] Intel AX210: access point and P2P (GO, client, remain-on-channel) on the MLD
       interface through TWirelessDriverExtensions; host tested against iwlwifi's layouts
 - [ ] Intel AP/P2P: P2P device MAC, GO notice of absence and CTWindow, HE AP, AP on the

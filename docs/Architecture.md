@@ -11916,7 +11916,7 @@ Panel's Wi-Fi tab, the taskbar's Wi-Fi icon).
   Wireless.Thread       management frames, EAPOL, timers under the wireless lock
 =========== Wireless.Adapters (the driver interface) ===========
   Drivers.IntelWireless (AX210, AX211; station, AP, P2P)   Drivers.SimulatedRadio (simradio)
-  Drivers.MediatekWireless (MT7921, MT7922; station)       Drivers.RealtekWireless (first stage, not registered)
+  Drivers.MediatekWireless (MT7921, MT7922; station, AP, P2P) Drivers.RealtekWireless (first stage, not registered)
 ```
 
 ### The 802.11 layer
@@ -12211,7 +12211,11 @@ client power-save buffering beyond the firmware's multicast queue and
 the TIM the layer writes, and AP/P2P on the pre-MLD path (station only
 there). Host test: the commands against iwlwifi's layouts
 (`make-iwlwifi-layouts.py` gained the beacon template, ROC v5/v6, the
-AUX station and the P2P device data).
+AUX station and the P2P device data). On hardware the first
+transmit status of the broadcast and auxiliary queues (and up to eight
+failures) is logged with the rate_n_flags asked, the firmware's initial
+rate and the TX_CMD version, to settle the legacy-rate format those
+queues need.
 
 Not done yet: multiple receive queues (RSS: RFH_QUEUE_CONFIG,
 RSS_CONFIG_CMD) - the transport services every queue from one deferred
@@ -12344,8 +12348,9 @@ walk, walks the register tables and decodes a sample efuse.
 
 `Drivers.MediatekWireless` and the `MediatekWireless.*` units
 translate Linux's mt76 (BSD-3-Clause-Clear, MediaTek's notice kept in
-each unit). The MT7921 and MT7922 are driven as stations; the MT7925
-(connac3) is recognized and its files checked only. **Untested on
+each unit). The MT7921 and MT7922 are driven as stations, access
+points and P2P devices; the MT7925 (connac3) gets its address map, the
+ownership handshake, chip id and WFSYS reset only. **Untested on
 hardware.**
 
 | PCI ID (14c3:) | Part | Firmware (`/lib/firmware/mediatek/`) |
@@ -12411,10 +12416,77 @@ hardware.**
   BIP and beacon protection); received frames with their CCMP/GCMP
   header rebuilt from the RXD's IV so the layer checks packet numbers;
   beacon loss from the firmware (`CapabilityReportsBeaconLoss`).
+- `MediatekWireless.HighEfficiency`: HE - the capabilities offered
+  (mt7921_init_he_caps for a station: MAC/PHY bits, MCS maps for the
+  chip's streams, the MT7922's 160 MHz, mt76_connac_gen_ppe_thresh's PPE
+  thresholds; one element for every band, carrying both bands' width
+  bits) and the 6 GHz band capabilities; the access point's element read
+  and intersected (mac80211's he_cap for the station); STA_REC_HE,
+  STA_REC_HE_V2 and STA_REC_HE_6G; the BSS's HE basic record and colour
+  (from the access point's HE operation).
+- `MediatekWireless.PowerTables`, `MediatekWireless.Country`: the CLC
+  tables of the RAM code (a region of FW_TYPE_CLC not downloaded; the
+  power table matching MT_EE_HW_TYPE's encapsulation, read with
+  EFUSE_ACCESS), SET_CLC with the country's rules ("00" indoor when it
+  has none; with CLC_CAP_EVT_EN the answer's UNII-4..8 bands, whose
+  channels are then left out), the channel domain with the country's
+  flags (NO_IR, RADAR), SET_RATE_TX_POWER in mt76's batches of 8
+  channels with 161 rate limits each from the regulatory maximum (twice
+  the dBm, at most 127: mt76_connac_mcu_build_sku without device tree
+  tables) and the PSE read after each batch. The world at bring-up;
+  before each scan and join the country in force (`Wireless.Regulatory`:
+  the firmware's hint, the user's, the access point's) when it changed.
+  No ACPI SAR tables, no SET_REGD_CH, the 6 GHz power type unset.
+- `MediatekWireless.BlockAck`, `.BlockAckCommands`, `.Reorder`: receive
+  block-ack - ADDBA requests and DELBAs from the access point are taken
+  out of the received frames; the worker starts the TID's reorder buffer
+  (mt76's agg-rx.c: holes, old frames, the window moved by frames beyond
+  it and by block-ack requests, 100/40 ms timeouts checked every 20 ms
+  while frames are held), tells the firmware (the WTBL's block-ack
+  entry, then STA_REC_BA) and answers (window up to 64, A-MSDU in
+  A-MPDU) or refuses (delayed block ack). Transmit sessions are not
+  started yet: frames to the access point go unaggregated.
+- `MediatekWireless.Worker`: a thread per adapter ("mt76-work"):
+  block-ack requests, the reorder timeouts, runtime power management.
+- `MediatekWireless.PowerManagement`: runtime power management (mt792x's
+  pm) - after 83 ms without a command, a frame or an interrupt, with no
+  frame in flight, scan or remain-on-channel, the chip is handed to the
+  firmware (LPCR set own); a command wakes it first, a frame to send is
+  refused until the worker has woken it (the layer is told to try
+  again), an interrupt while asleep stays masked and wakes it; waking is
+  LPCR clear own, the WFDMA set up again when the firmware flags it, the
+  rings serviced. The deferred routine holds the service lock to its end
+  so the chip is never handed over mid-service.
+- `MediatekWireless.Suspend`, `.SuspendCommands`: suspend to RAM
+  (mt7921_pci_suspend/resume) and Wake-on-WLAN - with a connection and
+  `mt7921.wowlan=on|magic|disconnect` the firmware keeps it (suspend
+  mode with the WoW DTIM; the WoW control waking PCIe on a magic packet,
+  disconnection, beacon loss) and it goes on after waking; else it ends.
+  Then the radio LED off, HIF_CTRL suspend, deep sleep, the WFDMA
+  stopped, the chip the firmware's; resuming reverses it and sends the
+  country again. No GTK rekey, ARP/NS offload or WoW patterns.
+- `MediatekWireless.AccessPoint`, `.AccessPointCommands`:
+  `TWirelessDriverExtensions` - SetMode (station, P2P client, AP, P2P GO:
+  the BSS and peer records take mt76's connection types),
+  StartAccessPoint (CHANNEL_SWITCH, the BSS active as AP/GO with its RLM
+  record, SET_BSS_ABORT/CONNECTED, the BSS's own broadcast entry, the
+  beacon offloaded behind its TXD on MT_LMAC_BCN0 with the TIM's
+  position, EDCA), UpdateBeacon, AddStation (WTBL entries 2-17, the
+  client's record with its HT/VHT), RemoveStation, RemainOnChannel (ROC
+  of the remain-on-channel kind), SetChannel; frames and keys routed as
+  an AP. Not done: HE for the AP's BSS, U-APSD (STA_REC_APPS), a GO's
+  notice of absence (SET_P2P_OPPPS), the probe response offload.
+- `MediatekWireless.Connac3Map`: the MT7925's address map
+  (__mt7925_reg_addr: the fixed windows, the L1 window at 0x155024 /
+  0x130000 for the 0x18, 0x70 and 0x7c ranges, the L2 window through
+  0x120); chip registers go through it on the MT7925.
 - Options: `mt7921.disable=1`, `mt7921.stage=1..5` (stop after the
   probe, the WFDMA, the ROM patch, the RAM code, the initialisation;
-  nothing is registered before stage 5 completes), `mt7921.powersave=off`,
-  `mt7921.ht=off`, `mt7921.vht=off`, `mt7921.fwlog=1`.
+  nothing is registered before stage 5 completes), `mt7925.stage=1..2`
+  (the probe, the WFSYS reset), `mt7921.powersave=off` (also no runtime
+  power management), `mt7921.runtimepm=off`, `mt7921.ht=off`,
+  `mt7921.vht=off`, `mt7921.he=off`, `mt7921.ap=off`,
+  `mt7921.wowlan=on|magic|disconnect`, `mt7921.fwlog=1`.
 
 The host test checks every message against mt76's own structure
 layouts: `tools/WirelessTest/make-mt76-layouts.py` copies the
@@ -12428,12 +12500,30 @@ files (each region's start command and chunks). This found and fixed a
 scan request of the wrong size and the channel domain's and channel
 information's layouts.
 
-Not done yet: HE (station records and capabilities: the chips do
-802.11ax, the driver offers HT/VHT), the CLC and rate power tables
-(SET_CLC, SET_RATE_TX_POWER) and the user's country sent to the
-firmware, runtime power management (handing the chip to the firmware
-while idle), block-ack sessions (the firmware's own on transmit),
-Wake-on-WLAN, AP/P2P, the MT7925.
+Later checks: the HE records and the BSS's HE request,
+linux-firmware's CLC tables (both MT7922 power tables, the US and world
+rules), SET_CLC, the CLC answer, the rate power batches, the block-ack
+commands, the ADDBA/DELBA frames and the reorder buffer's cases, the
+suspend commands, the beacon offload, a client's capabilities and the
+MT7925's address map (878 checks with the other drivers').
+
+Diagnostics for the risks seen in the code: the packets of each receive
+ring are counted and logged after the ROM patch, after the RAM code, at
+the bring-up's end and after an MCU timeout (which event ring the
+firmware answers on before and after the download); the join's
+remain-on-channel is logged when granted (after how long, for how long)
+with the time left as each SAE commit and confirm goes out.
+
+Not done yet: transmit block-ack sessions (ADDBA from the driver with
+the hardware's sequence numbers), hardware A-MSDU de-aggregation and
+receive header translation, ACPI SAR and SET_REGD_CH, GTK rekey/ARP
+offload for Wake-on-WLAN, HE and U-APSD for the AP, a GO's NoA; the
+MT7925 beyond its probe: its WFDMA layout (data ring 0, commands 15,
+download 16, events on receive ring 0, data on 2, their interrupt bits,
+mt792x_dma_prefetch's connac3 branch), the connac3 commands of
+mt7925/mcu.c (NIC capabilities through UNI CHIP_CONFIG, the BSS/STA
+records, keys, scans) and the connac3 TXD/RXD (mt76_connac3_mac.h). Its
+downloads use the connac2 patch and RAM formats already done.
 
 ### Realtek and MediaTek on real hardware
 
@@ -12463,14 +12553,25 @@ The Realtek driver only reports for now; the MediaTek driver runs the MT7921/MT7
    [mt76] ... RAM code ____000000, built ..., chip 0x10 ECO 0, 6 regions
    [mt76] ... ROM patch downloaded: 1 regions, version 0x...
    [mt76] ... RAM code running: ____000000, built ...
-   [mt76] ... MAC address xx:xx:xx:xx:xx:xx, 2 streams, bands 2.4 5 6 GHz, HE (not used yet)
+   [mt76] ... after the ROM patch: packets on event ring 0 N, event ring WA 0, data ring 0; ...
+   [mt76] ... after the RAM code: packets on event ring 0 N, event ring WA M, ...
+   [mt76] ... MAC address xx:xx:xx:xx:xx:xx, 2 streams, bands 2.4 5 6 GHz, HE
+   [mt76] ... CLC tables: 2 (power table for encapsulation N)
+   [mt76] ... country 00 given to the firmware (CLC, channels, power limits)
    [mt76] ... ready: MediaTek MT7922, firmware ____000000
    [wireless] wlan0: MediaTek MT7922, address ...
    ```
 
    Then `wifi scan`, `wifi connect "NETWORK"` and `ping`, as for the
-   Intel card. A join logs "joining on channel N", "associated, AID ...,
-   channel ..., width ... MHz, VHT" and "key installed: pairwise/group".
+   Intel card. A join logs "joining on channel N", "remain-on-channel
+   (join) granted after N ms ...", for WPA3 "SAE commit/confirm sent;
+   remain-on-channel N ms left", "associated, AID ..., channel ..., width
+   ... MHz, HE" and "key installed: pairwise/group"; then usually
+   "block-ack session: TID 0, window 64" and, idle, "runtime power save: the
+   chip was handed to the firmware while idle". With `mt7921.wowlan=on`,
+   suspend and wake the machine: "Wake-on-WLAN armed", then "awake again".
+   The MT7925 logs "driver owns the chip (connac3 map); ASIC revision
+   0x7925...." (and with `mt7925.stage=2` "WFSYS reset done").
 3. Send back the `[rtw89]` / `[mt76]` lines - above all the MAC address
    (compare it with the sticker or another OS: it checks the power-on,
    the efuse decode and, for MediaTek, the firmware's NIC capabilities),
@@ -12482,7 +12583,10 @@ The Realtek driver only reports for now; the MediaTek driver runs the MT7921/MT7
    MediaTek, `mt7921.stage=1` stops after the probe, `2` after the
    WFDMA, `3` after the ROM patch, `4` after the RAM code and `5` before
    registering: the highest stage that still boots says where to look.
-   `mt7921.powersave=off` and `mt7921.vht=off` take pieces out.
+   `mt7921.powersave=off`, `mt7921.runtimepm=off`, `mt7921.he=off`,
+   `mt7921.vht=off` and `mt7921.ap=off` take pieces out. Send the
+   event-ring lines (which ring the answers came on) and the
+   remain-on-channel/SAE lines above all.
 
 ### The wireless service and libwireless
 
