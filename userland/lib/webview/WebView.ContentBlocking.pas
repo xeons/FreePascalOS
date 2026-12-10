@@ -110,6 +110,10 @@ type
       off, not http(s), a "$document" exception). NoSpecific: a
       "$specifichide" exception. }
     function PageFiltersFor(const DocumentUrl: string; out Filters: TPageFilters; out NoSpecific: Boolean): Boolean;
+    { Whether a new window or tab for Url, opened by the page at
+      OpenerUrl (window.open, a target=_blank link), is blocked:
+      "$popup" filters on Url, "$popunder" filters on the opener. }
+    function JudgePopup(const Url, OpenerUrl: string): Boolean;
     { The script running the page's scriptlets ('' for none). }
     function ScriptletCodeFor(constref Filters: TPageFilters): string;
     property Image: TFilterImage read FImage;
@@ -272,6 +276,30 @@ begin
   finally
     LeaveCriticalSection(FLock);
   end;
+end;
+
+function TContentBlocker.JudgePopup(const Url, OpenerUrl: string): Boolean;
+var
+  FilterText: string;
+begin
+  Result := False;
+  FilterText := '';
+  if not FEnabled or (FMatcher = nil) then
+    Exit;
+  if (Copy(Url, 1, 7) <> 'http://') and (Copy(Url, 1, 8) <> 'https://') then
+    Exit;
+  EnterCriticalSection(FLock);
+  try
+    if (FMatcher = nil) or ((OpenerUrl <> '') and DocumentExceptedLocked(OpenerUrl)) then
+      Exit;
+    Result := JudgeUrlLocked(Url, OpenerUrl, RequestPopup, 'GET', FilterText);
+    if not Result and (OpenerUrl <> '') then
+      Result := JudgeUrlLocked(OpenerUrl, Url, RequestPopunder, 'GET', FilterText);
+  finally
+    LeaveCriticalSection(FLock);
+  end;
+  if Assigned(FOnNotice) then
+    FOnNotice(Url, OpenerUrl, RequestPopup, Result, FilterText);
 end;
 
 function TContentBlocker.ScriptletCodeFor(constref Filters: TPageFilters): string;

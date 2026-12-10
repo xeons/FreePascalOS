@@ -120,6 +120,12 @@ begin
   Result := (FLastUserGesture <> 0) and (GetTickCount64 - FLastUserGesture <= UserGestureMilliseconds);
 end;
 
+{ The content blocker's "$popup" and "$popunder" filters. }
+function TWebEngineView.PopupBlockedByFilters(const Url: string): Boolean;
+begin
+  Result := (ContentBlocker <> nil) and ContentBlocker.JudgePopup(Url, FUrl);
+end;
+
 { window.open for anything but _self: a frame of the page or an open
   name navigates there; anything else is a new tab (or a new window
   when features were given), which the host opens (OnLinkClicked) -
@@ -148,7 +154,7 @@ begin
     PostWake;
     Exit(True);
   end;
-  if FPopupsBlocked and not HasUserGesture then
+  if (FPopupsBlocked and not HasUserGesture) or PopupBlockedByFilters(Url) then
   begin
     if Assigned(FOnPopupBlocked) then
       FOnPopupBlocked(Self, Url);

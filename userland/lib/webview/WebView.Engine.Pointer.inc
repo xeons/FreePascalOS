@@ -390,6 +390,12 @@ begin
     PostWake;
     Exit;
   end;
+  if (Disposition <> LinkInView) and PopupBlockedByFilters(UrlText) then
+  begin
+    if Assigned(FOnPopupBlocked) then
+      FOnPopupBlocked(Self, UrlText);
+    Exit;
+  end;
   Handled := False;
   if Assigned(FOnLinkClicked) then
     FOnLinkClicked(Self, UrlText, Disposition, Handled);
