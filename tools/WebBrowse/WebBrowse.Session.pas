@@ -97,6 +97,7 @@ function RunBrowse(const Options: TBrowseOptions): Integer;
 implementation
 
 uses
+  Web.MemoryPressure,
   SysUtils,
   Classes,
   Math,
@@ -1026,6 +1027,8 @@ begin
   if FOptions.ShowMemory then
   begin
     WriteLn('memory:', PeakMemoryText);
+    WriteLn(Format('heap in use: %d kB, %d kB peak; frames started without scripts: %d',
+      [ProcessMemoryInUse div 1024, GetFPCHeapStatus.MaxHeapUsed div 1024, FrameScriptsRefusedCount]));
     PrintScriptHeap;
   end;
   if FOptions.ShowNetwork then

@@ -84,6 +84,7 @@ uses
   cthreads,
   SysUtils,
   Web.Bindings.Context,
+  Web.MemoryPressure,
   Web.Script.Watchdog,
   WebBrowse.HostNetwork,
   WebBrowse.Preload,
@@ -97,7 +98,7 @@ var
 procedure Usage;
 begin
   WriteLn(StdErr, 'usage: webbrowse [-o OUT.png] [-w W] [-h H] [-s SCALE] [-y Y] [--full] [-l FILE] [--dom FILE] [-c] [-n]');
-  WriteLn(StdErr, '         [--live] [-p] [-m] [-t SECONDS] [-q MS] [--stall S] [--no-script] [-e JS] [--do STEP]... [-f FONTDIR] [--user-fonts DIR] [-v] URL');
+  WriteLn(StdErr, '         [--live] [-p] [-m] [-t SECONDS] [-q MS] [--stall S] [--memory-limit MIB] [--no-script] [-e JS] [--do STEP]... [-f FONTDIR] [--user-fonts DIR] [-v] URL');
   Halt(2);
 end;
 
@@ -153,6 +154,13 @@ begin
       Options.QuietMilliseconds := StrToFloatDef(NextArgument, 500)
     else if Argument = '--stall' then
       Options.StallSeconds := StrToIntDef(NextArgument, 5)
+    else if Argument = '--memory-limit' then
+    begin
+      { As a content process with this limit (MiB): the script heap's
+        share and new frames without scripts near it. }
+      ProcessMemoryLimit := StrToInt64Def(NextArgument, 0) * 1024 * 1024;
+      ContextHeapLimit := ProcessMemoryLimit div 8 * 5;
+    end
     else if Argument = '--script-limit' then
       ScriptRunLimitMilliseconds := StrToQWordDef(NextArgument, DefaultScriptRunLimitMilliseconds)
     else if Argument = '--no-script' then

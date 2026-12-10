@@ -161,6 +161,9 @@ type
     FHistory: TSessionHistory;
     FWindow: TWebWindow;
     FLoader: TDocumentLoader;
+    { The URL of the document being made: the loader starts its scripts'
+      window (TScriptExecutor.DocumentStarted) before it is FLoader. }
+    FStartingUrl: TUrlRecord;
     FConsumer: TNavigationConsumer;
     FNavigationJob: TFetchJob;
     FNavigationHandling: THistoryHandling;
@@ -340,6 +343,7 @@ uses
   Web.Loading.Srcset,
   Web.Navigation.Events,
   Web.Navigation.ErrorPages,
+  Web.MemoryPressure,
   Web.Origins;
 
 function DefaultNavigateOptions: TNavigateOptions;
@@ -516,7 +520,10 @@ begin
     SetDocumentOrigin(Document, DocumentOrigin(FContainer.NodeDocument));
   DocumentExecutor := FExecutor;
   if FSandboxed and not (AllowScripts in FAllowances) then
+    DocumentExecutor := nil
+  else if (FParent <> nil) and (DocumentExecutor <> nil) and RefuseFrameScripts then
     DocumentExecutor := nil;
+  FStartingUrl := Url;
   FLoader := TDocumentLoader.Create(Document, FWindow, FFetcher, FSink, Url, FSettings, DocumentExecutor);
   if FParent <> nil then
   begin
@@ -575,12 +582,15 @@ end;
 
 function TNavigable.CurrentUrl: TUrlRecord;
 begin
-  Result := FLoader.DocumentUrl;
+  if FLoader = nil then
+    Result := FStartingUrl
+  else
+    Result := FLoader.DocumentUrl;
 end;
 
 function TNavigable.CurrentUrlText: string;
 begin
-  Result := SerializeUrl(FLoader.DocumentUrl);
+  Result := SerializeUrl(CurrentUrl);
 end;
 
 function TNavigable.Title: string;
@@ -810,7 +820,10 @@ begin
     SetDocumentOrigin(Document, Origin);
   DocumentExecutor := FExecutor;
   if FSandboxed and not (AllowScripts in FAllowances) then
+    DocumentExecutor := nil
+  else if (FParent <> nil) and (DocumentExecutor <> nil) and RefuseFrameScripts then
     DocumentExecutor := nil;
+  FStartingUrl := Url;
   FLoader := TDocumentLoader.Create(Document, FWindow, FFetcher, FSink, Url, FSettings, DocumentExecutor, @TopOrigin);
   if HasOrigin then
     FLoader.SetOrigin(Origin);

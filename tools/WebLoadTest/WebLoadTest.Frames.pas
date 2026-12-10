@@ -43,6 +43,7 @@ uses
   Classes,
   SysUtils,
   TestChecks,
+  Js.Values,
   Url.Records,
   Url.Parser,
   Url.Origins,
@@ -52,6 +53,7 @@ uses
   Web.Navigation.Navigables,
   Web.Navigation.FramePolicy,
   Web.Script.PageScripting,
+  Web.MemoryPressure,
   WebLoadTest.Server;
 
 type
@@ -208,6 +210,77 @@ begin
   end;
 end;
 
+{ A process near its memory limit starts new frames without scripts
+  (Web.MemoryPressure); the top-level document's scripts still run. A
+  frame inside a frame whose document goes keeps a window of its own,
+  so freeing the page later does not reach the freed one. }
+procedure CheckFramesUnderMemoryPressure;
+var
+  Environment: TTestEnvironment;
+  Conditions: TFrameConditions;
+  Sink: TNullResourceSink;
+  Navigable: TNavigable;
+  Executor: TPageScriptExecutor;
+  Text: string;
+begin
+  Environment := TTestEnvironment.Create;
+  Conditions := TFrameConditions.Create;
+  Sink := TNullResourceSink.Create;
+  Navigable := TNavigable.Create(Environment.Fetcher, Sink, DefaultLoadingSettings);
+  Executor := TPageScriptExecutor.Create(Navigable);
+  Executor.OnConsoleMessage := @Conditions.ConsoleMessage;
+  Navigable.Executor := Executor;
+  Conditions.Navigable := Navigable;
+  try
+    Environment.Site.AddRoute('m.test/outer.html', 200, 'Content-Type: text/html',
+      '<!DOCTYPE html><p>outer</p><iframe src="inner.html"></iframe>' +
+      '<script>parent.outerRan = true;</script>');
+    Environment.Site.AddRoute('m.test/inner.html', 200, 'Content-Type: text/html',
+      '<!DOCTYPE html><p>inner</p><script>top.innerRan = true; addEventListener("x", function () {});</script>');
+    Environment.Site.AddRoute('m.test/late.html', 200, 'Content-Type: text/html',
+      '<!DOCTYPE html><p>late</p><script>parent.lateRan = true;</script>');
+    Environment.Site.AddRoute('m.test/pressure.html', 200, 'Content-Type: text/html',
+      '<!DOCTYPE html><p id="out">x</p><iframe id="o" src="outer.html"></iframe><script>' +
+      'var o = document.getElementById("o");' +
+      'o.onload = function () { setTimeout(function () {' +
+      '  o.src = "late.html"; o.onload = function () {' +
+      '  document.getElementById("out").textContent = "outer " + (window.outerRan === true) +' +
+      '  " inner " + (window.innerRan === true) + " late " + (window.lateRan === true) + " done"; }; }, 0); };' +
+      '</script>');
+    Navigable.NavigateTo('https://m.test/pressure.html');
+    { The outer and inner frames run; the limit is set (as if most of it
+      were in use) before the outer frame navigates. }
+    Check(Environment.RunUntil(@Conditions.OutputDone), 'memory pressure: the page finished');
+    Text := OutputText(Navigable);
+    Check(Text = 'outer true inner true late true done',
+      'memory pressure: frames run scripts without a limit (' + Text + ' ' + Trim(Conditions.Console) + ')');
+    ProcessMemoryLimit := 1;
+    FrameScriptsRefusedCount := 0;
+    try
+      Executor.ContextOf(Navigable.ActiveDocument).Engine.Evaluate('window.lateRan = false;' +
+        'document.getElementById("out").textContent = "x";' +
+        'var o = document.getElementById("o"); o.onload = function () {' +
+        '  document.getElementById("out").textContent = "late " + window.lateRan + " done"; };' +
+        'o.src = "late.html?again";', 'test');
+      Check(Environment.RunUntil(@Conditions.OutputDone), 'memory pressure: the frame loads');
+      Text := OutputText(Navigable);
+      Check(Text = 'late false done', 'memory pressure: a new frame document runs no scripts (' + Text + ')');
+      Check(FrameScriptsRefusedCount >= 1, 'memory pressure: counted');
+      Check(Executor.ContextOf(Navigable.ActiveDocument).Engine.Evaluate('1 + 1', 'test') = JsNumber(2),
+        'memory pressure: the top-level document''s scripts still run');
+    finally
+      ProcessMemoryLimit := 0;
+    end;
+  finally
+    Navigable.Free;
+    Executor.Free;
+    Sink.Free;
+    Conditions.Free;
+    Environment.Free;
+  end;
+  Check(True, 'memory pressure: a page whose frame''s frames outlived their document is freed');
+end;
+
 function Origin(const Text: string): TUrlOrigin;
 var
   Url: TUrlRecord;
@@ -247,6 +320,7 @@ procedure RunFrameTests;
 begin
   CheckFramePolicy;
   CheckFramedPage;
+  CheckFramesUnderMemoryPressure;
 end;
 
 end.
