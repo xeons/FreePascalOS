@@ -2668,9 +2668,8 @@ Script bindings (`Web.Bindings*`, `Web.Script*`):
         "Details" summary
   - [ ] Legacy presentational sizes: `<font size>` steps and `<hr>`
         (reference page legacy-overflow: 2 to 18 px off)
-  - [ ] Generic monospace at the medium size is 13 px, as in Firefox
-        and Chrome, not 16 (a style matter: paint.html's `<code>` is
-        38.4 px wide against 28.8)
+  - [x] Generic monospace at the medium size is 13 px, as in Firefox
+        and Chrome, not 16 (done in libcss: `FamilyIsMonospace`)
   - [ ] Media: a player whose video cannot play keeps the poster's
         ratio (YouTube's watch page is 16:9 here, 4:3 in Firefox)
 - [ ] Layout gaps the reftests show, by failing tests: css-grid (1300
