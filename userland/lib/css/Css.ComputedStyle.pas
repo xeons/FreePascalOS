@@ -52,6 +52,11 @@ type
     PseudoElement: TCssPseudoElement;
     { A number unique to this style (hash keys). }
     Serial: LongWord;
+    { When the font size comes from a font-size keyword (medium, small...),
+      maybe scaled by em or percentages: the size as a multiple of the
+      family's medium size (16px, 13px for monospace), so that a change of
+      family changes the size as in browsers; 0 otherwise. }
+    FontSizeKeywordFactor: Double;
     constructor Create;
     destructor Destroy; override;
     function AddRef: TCssComputedStyle;

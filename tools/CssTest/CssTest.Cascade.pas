@@ -494,6 +494,38 @@ begin
   end;
 end;
 
+{ The monospace family's medium size is 13px: keyword sizes and em of
+  them follow the family; explicit lengths do not. }
+procedure TestMonospaceFontSize;
+var
+  S: TStyler;
+  Html, Pre, Code, Big, Fixed, Inner, Sans: TTestElement;
+begin
+  StartStyler(S, False);
+  try
+    Html := AddElement(nil, 'html', []);
+    S.Root := Html;
+    Pre := AddElement(Html, 'pre', []);
+    Code := AddElement(Pre, 'code', []);
+    Big := AddElement(Html, 'tt', ['class', 'big']);
+    Fixed := AddElement(Html, 'kbd', []);
+    Inner := AddElement(Fixed, 'span', []);
+    Sans := AddElement(Pre, 'span', ['class', 'sans']);
+    AddSheet(S, 'pre, tt, code { font-family: monospace } .big { font-size: 2em }'#10 +
+      'kbd { font-family: Courier, monospace; font-size: 20px } kbd span { font-family: monospace }'#10 +
+      '.sans { font-family: sans-serif }', coAuthor);
+    StyleAll(S);
+    CheckComputed(Pre, 'font-size', '13px', 'monospace at medium');
+    CheckComputed(Code, 'font-size', '13px', 'monospace inside monospace');
+    CheckComputed(Big, 'font-size', '26px', '2em of the monospace medium size');
+    CheckComputed(Fixed, 'font-size', '20px', 'an explicit size stays');
+    CheckComputed(Inner, 'font-size', '20px', 'a size inherited from a length stays');
+    CheckComputed(Sans, 'font-size', '16px', 'back to 16px in another family');
+  finally
+    StopStyler(S);
+  end;
+end;
+
 { @scope: rules reach elements under a scoping root and not at or under
   its limit; :scope and '&' are the root; @starting-style rules only
   give the starting style. }
@@ -933,6 +965,7 @@ begin
   TestAttrFunction;
   TestContainerQueries;
   TestResolvedValues;
+  TestMonospaceFontSize;
   TestColors;
   TestCustomPropertySets;
   TestCustomPropertySharing;

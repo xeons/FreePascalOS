@@ -12,8 +12,8 @@ viewport (anonymous) at (0,0) size 500x600
           inline-box <font> at (4,76) size 140.72x29
           text "Big red font" at (4,76) size 140.72x29
           text " " at (144.72,84) size 5.09x19
-          inline-box <font> at (149.8,84) size 144.49x19
-          text "monospaced face" at (149.8,84) size 144.49x19
+          inline-box <font> at (149.8,86) size 117.4x17
+          text "monospaced face" at (149.8,86) size 117.4x17
       block <hr> at (126,113) size 248x6 scroll 246x4
       block <div> at (4,127) size 202x52 scroll 200x76
         line 0 at y 128 height 19 baseline 143

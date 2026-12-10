@@ -126,6 +126,8 @@ type
 
 const
   FontSizeKeywords: array[0..7] of Double = (9, 10, 13, 16, 18, 24, 32, 48);
+  { The medium font size of the monospace family, as in browsers. }
+  MonospaceMediumSize = 13;
   InitialFontSize = 16;
 
 function ResolveLengthLeaf(Value: Double; UnitValue: TCssUnit; Data: Pointer): Double;
@@ -479,6 +481,42 @@ begin
   end;
   if IsNan(Result) or (Result < 0) then
     Result := 0;
+end;
+
+{ Whether a font-family value's first generic family is monospace (the
+  family whose medium size is 13px). }
+function FamilyIsMonospace(Value: TCssValue): Boolean;
+var
+  Index: Integer;
+begin
+  Result := False;
+  if Value = nil then
+    Exit;
+  case Value.Kind of
+    vkKeyword: Result := Value.Keyword = kwMonospace;
+    vkList:
+      for Index := 0 to Value.Count - 1 do
+        if Value.Items[Index].Kind = vkKeyword then
+          case Value.Items[Index].Keyword of
+            kwMonospace: Exit(True);
+            kwSerif, kwSansSerif, kwCursive, kwFantasy, kwSystemUi, kwUiSerif, kwUiSansSerif, kwUiMonospace,
+            kwUiRounded, kwMath, kwEmoji, kwFangsong: Exit(False);
+          end;
+  end;
+end;
+
+{ Whether a font size is only relative to the parent's (em, percentages,
+  larger, smaller), so a keyword-derived parent size keeps being one. }
+function RelativeToParentOnly(Value: TCssValue; var Context: TCssComputeContext): Boolean;
+var
+  Probe: TCssComputeContext;
+  Size, Doubled: Double;
+begin
+  Probe := Context;
+  Size := ComputeFontSize(Value, Probe);
+  Probe.ParentFontSize := Context.ParentFontSize * 2;
+  Doubled := ComputeFontSize(Value, Probe);
+  Result := (Context.ParentFontSize > 0) and (Size > 0) and (Abs(Doubled - 2 * Size) < 1e-6 * Size);
 end;
 
 { The font size Value gives under text zoom: its absolute part (lengths,
@@ -1012,6 +1050,9 @@ var
   Struct, InheritedStruct: PCssStyleStruct;
   AnySet, IsInherited: Boolean;
   FontSizeValue, ColorValue: TCssComputedValue;
+  FamilyValue: TCssValue;
+  Monospace: Boolean;
+  MediumSize, ParentFactor, KeywordFactor: Double;
   ColorScheme: TCssValue;
   LineHeightValue: TCssComputedValue;
   TextZoom: Double;
@@ -1075,14 +1116,57 @@ begin
     end;
     Context.DarkScheme := Context.EnvironmentDark and SchemeIsDark(ColorScheme);
 
-    { Font size: em and percentages against the parent's. }
+    { Font size: em and percentages against the parent's. A size from a
+      keyword follows the family's medium size (13px for monospace). }
+    MediumSize := InitialFontSize * TextZoom;
+    FamilyValue := Cascaded.Values[cpFontFamily];
+    if (FamilyValue = nil) or IsCssWide(FamilyValue, kwInherit) or IsCssWide(FamilyValue, kwUnset) then
+    begin
+      FamilyValue := nil;
+      Monospace := False;
+      if Parent <> nil then
+        case Parent.Value(cpFontFamily)^.Kind of
+          cvValue: Monospace := FamilyIsMonospace(Parent.Value(cpFontFamily)^.Data);
+          cvKeyword: Monospace := Parent.Keyword(cpFontFamily) = kwMonospace;
+        end;
+    end
+    else
+      Monospace := not IsCssWide(FamilyValue, kwInitial) and FamilyIsMonospace(FamilyValue);
+    if Monospace then
+      MediumSize := MediumSize * MonospaceMediumSize / InitialFontSize;
+    if Parent <> nil then
+      ParentFactor := Parent.FontSizeKeywordFactor
+    else
+      ParentFactor := 1;
+    KeywordFactor := 0;
     Value := Cascaded.Values[cpFontSize];
     if (Value = nil) or IsCssWide(Value, kwInherit) or IsCssWide(Value, kwUnset) then
-      Context.FontSize := Context.ParentFontSize
+    begin
+      Context.FontSize := Context.ParentFontSize;
+      KeywordFactor := ParentFactor;
+    end
     else if IsCssWide(Value, kwInitial) then
-      Context.FontSize := InitialFontSize * TextZoom
+      KeywordFactor := 1
+    else if (Value.Kind = vkKeyword) and KeywordIn(Value.Keyword, [kwXxSmall, kwXSmall, kwSmall, kwMedium,
+      kwLarge, kwXLarge, kwXxLarge, kwXxxLarge]) then
+      KeywordFactor := FontSizeKeywords[Ord(Value.Keyword) - Ord(kwXxSmall)] / InitialFontSize
+    else if (ParentFactor > 0) and RelativeToParentOnly(Value, Context) then
+    begin
+      { em and percentages of a keyword-derived size: against the parent's
+        keyword size in this family. }
+      Context.ParentFontSize := ParentFactor * MediumSize;
+      Context.FontSize := ComputeFontSize(Value, Context);
+      KeywordFactor := Context.FontSize / MediumSize;
+      if Parent <> nil then
+        Context.ParentFontSize := Parent.FontSize
+      else
+        Context.ParentFontSize := InitialFontSize * TextZoom;
+    end
     else
       Context.FontSize := ZoomedFontSize(Value, Context, TextZoom);
+    if KeywordFactor > 0 then
+      Context.FontSize := KeywordFactor * MediumSize;
+    Result.FontSizeKeywordFactor := KeywordFactor;
     if IsRoot then
       Context.RootFontSize := Context.FontSize;
     FontSizeValue := ComputedLength(Context.FontSize);
