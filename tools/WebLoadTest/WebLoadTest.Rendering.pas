@@ -344,6 +344,7 @@ var
   Surface: TSurface;
   Clock: TTestClock;
   Pixel: LongWord;
+  Settings: TLoadingSettings;
 
   procedure Frame(Time: Double);
   begin
@@ -364,7 +365,11 @@ begin
     '<body style="margin:0"><div id=b></div></body>');
   Clock := TTestClock.Create;
   Sink := TLayoutResourceSink.Create;
-  Navigable := TNavigable.Create(Environment.Fetcher, Sink, DefaultLoadingSettings);
+  { No favicon: its answer, whenever it came, was a ready task where the
+    check below wants none. }
+  Settings := DefaultLoadingSettings;
+  Settings.LoadIcons := False;
+  Navigable := TNavigable.Create(Environment.Fetcher, Sink, Settings);
   Sink.AttachNavigable(Navigable);
   Conditions.Navigable := Navigable;
   Layout := nil;
