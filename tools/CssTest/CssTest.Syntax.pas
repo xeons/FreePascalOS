@@ -422,7 +422,8 @@ begin
   CheckValue('d', 'path("M0 0")', 'path("M0 0")');
   CheckValue('anchor-name', '--a, --b', '--a, --b');
   CheckValue('position-anchor', '--a', '--a');
-  CheckValue('animation-timeline', 'scroll-tl, auto', 'scroll-tl, auto');
+  CheckValue('animation-timeline', '--scroll-tl, auto', '--scroll-tl, auto');
+  CheckValue('anchor-name', 'red', '(invalid)');
   CheckValue('view-transition-name', 'hero', 'hero');
   CheckValue('scroll-snap-type', 'x mandatory', 'x mandatory');
   CheckValue('scroll-snap-type', 'y proximity', 'y');

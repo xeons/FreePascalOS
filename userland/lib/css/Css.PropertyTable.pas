@@ -421,7 +421,7 @@ const
     { cpFontLanguageOverride }
     (Group: pgFont; Initial: 'normal'; Grammar: 'normal | <string>'; Compute: cmpValue; Animation: atDiscrete),
     { cpFontPalette }
-    (Group: pgFont; Initial: 'normal'; Grammar: 'normal | light | dark | <custom-ident>';
+    (Group: pgFont; Initial: 'normal'; Grammar: 'normal | light | dark | <dashed-ident>';
       Compute: cmpValue; Animation: atDiscrete),
     { cpMathDepth }
     (Group: pgFont; Initial: '0'; Grammar: 'auto-add | <integer>'; Compute: cmpValue; Animation: atInteger),
@@ -557,12 +557,12 @@ const
     { cpViewTransitionClass }
     (Group: pgBox; Initial: 'none'; Grammar: 'none | <custom-ident>'; Compute: cmpValue; Animation: atDiscrete),
     { cpAnchorName }
-    (Group: pgPosition; Initial: 'none'; Grammar: '#none | <custom-ident>'; Compute: cmpValue; Animation: atDiscrete),
+    (Group: pgPosition; Initial: 'none'; Grammar: '#none | <dashed-ident>'; Compute: cmpValue; Animation: atDiscrete),
     { cpAnchorScope }
-    (Group: pgPosition; Initial: 'none'; Grammar: '#none | all | <custom-ident>';
+    (Group: pgPosition; Initial: 'none'; Grammar: '#none | all | <dashed-ident>';
       Compute: cmpValue; Animation: atDiscrete),
     { cpPositionAnchor }
-    (Group: pgPosition; Initial: 'auto'; Grammar: 'auto | <custom-ident>'; Compute: cmpValue; Animation: atDiscrete),
+    (Group: pgPosition; Initial: 'auto'; Grammar: 'auto | <dashed-ident>'; Compute: cmpValue; Animation: atDiscrete),
     { cpPositionVisibility }
     (Group: pgPosition; Initial: 'anchors-visible'; Grammar: 'always | anchors-visible | no-overflow';
       Compute: cmpKeyword; Animation: atDiscrete),
@@ -572,18 +572,18 @@ const
     { cpPage }
     (Group: pgBox; Initial: 'auto'; Grammar: 'auto | <custom-ident>'; Compute: cmpValue; Animation: atDiscrete),
     { cpTimelineScope }
-    (Group: pgAnimation; Initial: 'none'; Grammar: '#none | all | <custom-ident>';
+    (Group: pgAnimation; Initial: 'none'; Grammar: '#none | all | <dashed-ident>';
       Compute: cmpValue; Animation: atDiscrete),
     { cpScrollTimelineName }
-    (Group: pgAnimation; Initial: 'none'; Grammar: '#none | <custom-ident>'; Compute: cmpValue; Animation: atNone),
+    (Group: pgAnimation; Initial: 'none'; Grammar: '#none | <dashed-ident>'; Compute: cmpValue; Animation: atNone),
     { cpScrollTimelineAxis }
     (Group: pgAnimation; Initial: 'block'; Grammar: '#block | inline | x | y'; Compute: cmpValue; Animation: atNone),
     { cpViewTimelineName }
-    (Group: pgAnimation; Initial: 'none'; Grammar: '#none | <custom-ident>'; Compute: cmpValue; Animation: atNone),
+    (Group: pgAnimation; Initial: 'none'; Grammar: '#none | <dashed-ident>'; Compute: cmpValue; Animation: atNone),
     { cpViewTimelineAxis }
     (Group: pgAnimation; Initial: 'block'; Grammar: '#block | inline | x | y'; Compute: cmpValue; Animation: atNone),
     { cpAnimationTimeline }
-    (Group: pgAnimation; Initial: 'auto'; Grammar: '#auto | none | <custom-ident>';
+    (Group: pgAnimation; Initial: 'auto'; Grammar: '#auto | none | <dashed-ident>';
       Compute: cmpValue; Animation: atNone),
 
     { logical longhands: the grammar of what they map to }

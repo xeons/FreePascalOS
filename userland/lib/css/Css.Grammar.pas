@@ -64,7 +64,7 @@ type
   TGrammarType = (gtNone, gtLength, gtLengthNonNegative, gtPercentage, gtPercentageNonNegative,
     gtLengthPercentage, gtLengthPercentageNonNegative, gtNumber, gtNumberNonNegative, gtInteger,
     gtIntegerNonNegative, gtIntegerPositive, gtColor, gtAngle, gtTime, gtTimeNonNegative, gtString,
-    gtUrl, gtImage, gtCustomIdent, gtLineWidth, gtFontWeight, gtAlpha, gtFlex);
+    gtUrl, gtImage, gtCustomIdent, gtDashedIdent, gtLineWidth, gtFontWeight, gtAlpha, gtFlex);
 
   TTermKind = (tmKeyword, tmType, tmKeywordSet);
 
@@ -128,6 +128,7 @@ begin
   else if Name = 'url' then Result := gtUrl
   else if Name = 'image' then Result := gtImage
   else if Name = 'custom-ident' then Result := gtCustomIdent
+  else if Name = 'dashed-ident' then Result := gtDashedIdent
   else if Name = 'line-width' then Result := gtLineWidth
   else if Name = 'font-weight' then Result := gtFontWeight
   else if Name = 'alpha' then Result := gtAlpha
@@ -272,6 +273,13 @@ begin
     gtUrl: Result := ParseUrlValue(Cursor);
     gtImage: Result := ParseImage(Cursor);
     gtCustomIdent: Result := ParseCustomIdent(Cursor, []);
+    gtDashedIdent:
+      begin
+        Result := nil;
+        Cursor.SkipWhitespace;
+        if (Cursor.PeekKind = tkIdent) and (Copy(Cursor.Peek^.Text, 1, 2) = '--') then
+          Result := ParseCustomIdent(Cursor, []);
+      end;
     gtLineWidth:
       begin
         Result := ParseKeyword(Cursor, [kwThin, kwMedium, kwThick]);

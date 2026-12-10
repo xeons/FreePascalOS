@@ -565,6 +565,9 @@ begin
     cpObjectPosition, cpTransformOrigin, cpPerspectiveOrigin:
       if Data <> nil then
         Result := PositionText(Data);
+    cpOffsetPosition, cpOffsetAnchor:
+      if (Data <> nil) and (Data.Kind <> vkKeyword) then
+        Result := PositionText(Data);
     cpBackgroundSize, cpMaskSize:
       if Data <> nil then
         Result := SizeLayersText(Data)
