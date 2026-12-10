@@ -443,25 +443,11 @@
   !harness FAIL
 /css/CSS2/floats-clear/float-applies-to-012.xht
   !harness FAIL
-/css/CSS2/floats-clear/float-replaced-width-008.xht
-  !harness FAIL
-/css/CSS2/floats-clear/floats-001.xht
-  !harness FAIL
-/css/CSS2/floats-clear/floats-006.xht
-  !harness FAIL
 /css/CSS2/floats-clear/floats-009.xht
-  !harness FAIL
-/css/CSS2/floats-clear/floats-029.xht
-  !harness FAIL
-/css/CSS2/floats-clear/floats-030.xht
-  !harness FAIL
-/css/CSS2/floats-clear/floats-031.xht
   !harness FAIL
 /css/CSS2/floats-clear/floats-036.xht
   !harness FAIL
 /css/CSS2/floats-clear/floats-041.xht
-  !harness FAIL
-/css/CSS2/floats-clear/floats-114.xht
   !harness FAIL
 /css/CSS2/floats-clear/floats-124.xht
   !harness FAIL
@@ -537,22 +523,16 @@
 /css/CSS2/floats/float-nowrap-hyphen-rewind-1.html
   !harness FAIL
 /css/CSS2/floats/floats-in-inline-content-intrinsic-size-001.html
-  !passing
+  A container with text-indent and nothing but floats (floatsOnlyWithTextIndent, max-content)
+  A float that clears the float before it goes below it (clearingFloatsOnly, max-content)
+  Text sits next to the floats that come before the clearing float (textNextToFirstFloat, max-content)
 /css/CSS2/floats/floats-line-wrap-shifted-001.html
   !harness FAIL
 /css/CSS2/floats/floats-placement-003.html
   !harness FAIL
-/css/CSS2/floats/floats-placement-006.html
-  !harness FAIL
 /css/CSS2/floats/floats-placement-007.html
   !harness FAIL
 /css/CSS2/floats/floats-placement-008.html
-  !harness FAIL
-/css/CSS2/floats/floats-placement-vertical-001a.xht
-  !harness FAIL
-/css/CSS2/floats/floats-placement-vertical-001b.xht
-  !harness FAIL
-/css/CSS2/floats/floats-placement-vertical-001c.xht
   !harness FAIL
 /css/CSS2/floats/floats-placement-vertical-004.xht
   !harness FAIL
@@ -597,8 +577,6 @@
 /css/CSS2/floats/new-fc-beside-float-with-margin.html
   !harness FAIL
 /css/CSS2/floats/new-fc-relayout.html
-  !harness FAIL
-/css/CSS2/floats/remove-block-between-inline-and-float.html
   !harness FAIL
 /css/CSS2/floats/table-sizing-with-adjacent-floats.html
   !harness FAIL
@@ -647,7 +625,6 @@
   CSS Transitions with transition: all: property <line-height> from [4] to [normal] at (0) should be [normal]
   CSS Transitions with transition: all: property <line-height> from [4] to [normal] at (0.3) should be [normal]
   CSS Transitions with transition: all: property <line-height> from [4px] to [14px] at (-1) should be [0px]
-  CSS Transitions with transition: all: property <line-height> from [4q] to [14q] at (-0.3) should be [1q]
   CSS Transitions with transition: all: property <line-height> from [4q] to [14q] at (-1) should be [0q]
   CSS Transitions with transition: all: property <line-height> from [initial] to [20px] at (-0.3) should be [20px]
   CSS Transitions with transition: all: property <line-height> from [initial] to [20px] at (0) should be [20px]
@@ -685,7 +662,6 @@
   CSS Transitions: property <line-height> from [4] to [normal] at (0) should be [normal]
   CSS Transitions: property <line-height> from [4] to [normal] at (0.3) should be [normal]
   CSS Transitions: property <line-height> from [4px] to [14px] at (-1) should be [0px]
-  CSS Transitions: property <line-height> from [4q] to [14q] at (-0.3) should be [1q]
   CSS Transitions: property <line-height> from [4q] to [14q] at (-1) should be [0q]
   CSS Transitions: property <line-height> from [initial] to [20px] at (-0.3) should be [20px]
   CSS Transitions: property <line-height> from [initial] to [20px] at (0) should be [20px]
@@ -723,18 +699,6 @@
 /css/CSS2/linebox/inline-box-002.xht
   !harness FAIL
 /css/CSS2/linebox/inline-formatting-context-001.xht
-  !harness FAIL
-/css/CSS2/linebox/inline-formatting-context-002.xht
-  !harness FAIL
-/css/CSS2/linebox/inline-formatting-context-003.xht
-  !harness FAIL
-/css/CSS2/linebox/inline-formatting-context-004.xht
-  !harness FAIL
-/css/CSS2/linebox/inline-formatting-context-005.xht
-  !harness FAIL
-/css/CSS2/linebox/inline-formatting-context-006.xht
-  !harness FAIL
-/css/CSS2/linebox/inline-formatting-context-007.xht
   !harness FAIL
 /css/CSS2/linebox/inline-formatting-context-022.xht
   !harness FAIL
@@ -823,6 +787,8 @@
   !harness FAIL
 /css/CSS2/margin-padding-clear/margin-collapse-131.xht
   !harness FAIL
+/css/CSS2/margin-padding-clear/margin-em-inherit-001.xht
+  !harness FAIL
 /css/CSS2/margin-padding-clear/margin-left-091.xht
   !harness FAIL
 /css/CSS2/margin-padding-clear/margin-left-092.xht
@@ -884,6 +850,8 @@
 /css/CSS2/margin-padding-clear/padding-bottom-083.xht
   !harness FAIL
 /css/CSS2/margin-padding-clear/padding-bottom-084.xht
+  !harness FAIL
+/css/CSS2/margin-padding-clear/padding-em-inherit-001.xht
   !harness FAIL
 /css/CSS2/margin-padding-clear/padding-left-080.xht
   !harness FAIL
@@ -1071,15 +1039,11 @@
   !harness FAIL
 /css/CSS2/normal-flow/inline-block-replaced-height-007.xht
   !harness FAIL
-/css/CSS2/normal-flow/inline-block-replaced-width-003.xht
-  !harness FAIL
 /css/CSS2/normal-flow/inline-replaced-height-004.xht
   !harness FAIL
 /css/CSS2/normal-flow/inline-replaced-height-005.xht
   !harness FAIL
 /css/CSS2/normal-flow/inline-replaced-height-007.xht
-  !harness FAIL
-/css/CSS2/normal-flow/inline-replaced-width-003.xht
   !harness FAIL
 /css/CSS2/normal-flow/intrinsic-size-with-anonymous-block.html
   !harness FAIL
@@ -15333,8 +15297,12 @@
   !harness FAIL
 /css/css-sizing/aspect-ratio/abspos-021.html
   !harness FAIL
+/css/css-sizing/aspect-ratio/abspos-intrinsic-block-size.html
+  width: fit-content; height: 90px; aspect-ratio: 16 / 9 ? vertical writing mode
+  width: max-content; height: 90px; aspect-ratio: 16 / 9 ? vertical writing mode
+  width: min-content; height: 90px; aspect-ratio: 16 / 9 ? vertical writing mode
 /css/css-sizing/aspect-ratio/aspect-ratio-automatic-minimum.html
-  min-width:auto enables automatic minimum
+  min-width:0 disables automatic minimum
 /css/css-sizing/aspect-ratio/aspect-ratio-minimum-size-single-axis-scroll-container.html
   .target 1
   .target 4
@@ -15375,12 +15343,6 @@
 /css/css-sizing/aspect-ratio/block-aspect-ratio-054.html
   !harness FAIL
 /css/css-sizing/aspect-ratio/block-aspect-ratio-055.html
-  !harness FAIL
-/css/css-sizing/aspect-ratio/block-aspect-ratio-056.html
-  !harness FAIL
-/css/css-sizing/aspect-ratio/block-aspect-ratio-057.tentative.html
-  !harness FAIL
-/css/css-sizing/aspect-ratio/block-aspect-ratio-058.html
   !harness FAIL
 /css/css-sizing/aspect-ratio/box-sizing-dimensions.html
   .item 1
@@ -15495,8 +15457,6 @@
   !harness FAIL
 /css/css-sizing/aspect-ratio/grid-aspect-ratio-025.html
   !harness FAIL
-/css/css-sizing/aspect-ratio/grid-aspect-ratio-027.html
-  !harness FAIL
 /css/css-sizing/aspect-ratio/grid-aspect-ratio-028.html
   !harness FAIL
 /css/css-sizing/aspect-ratio/grid-aspect-ratio-029.html
@@ -15522,15 +15482,17 @@
   !harness FAIL
 /css/css-sizing/aspect-ratio/intrinsic-size-003.html
   !harness FAIL
+/css/css-sizing/aspect-ratio/intrinsic-size-004.html
+  !harness FAIL
 /css/css-sizing/aspect-ratio/intrinsic-size-005.html
   !harness FAIL
 /css/css-sizing/aspect-ratio/intrinsic-size-006.html
   !harness FAIL
-/css/css-sizing/aspect-ratio/intrinsic-size-007.html
-  !harness FAIL
 /css/css-sizing/aspect-ratio/intrinsic-size-008.html
   !harness FAIL
 /css/css-sizing/aspect-ratio/intrinsic-size-010.html
+  !harness FAIL
+/css/css-sizing/aspect-ratio/intrinsic-size-011.html
   !harness FAIL
 /css/css-sizing/aspect-ratio/intrinsic-size-012.html
   !harness FAIL
@@ -15539,18 +15501,6 @@
 /css/css-sizing/aspect-ratio/intrinsic-size-014.html
   !harness FAIL
 /css/css-sizing/aspect-ratio/intrinsic-size-015.html
-  !harness FAIL
-/css/css-sizing/aspect-ratio/intrinsic-size-020.html
-  !harness FAIL
-/css/css-sizing/aspect-ratio/intrinsic-size-021.html
-  !harness FAIL
-/css/css-sizing/aspect-ratio/intrinsic-size-022.html
-  !harness FAIL
-/css/css-sizing/aspect-ratio/intrinsic-size-023.html
-  !harness FAIL
-/css/css-sizing/aspect-ratio/intrinsic-size-024.html
-  !harness FAIL
-/css/css-sizing/aspect-ratio/intrinsic-size-025.html
   !harness FAIL
 /css/css-sizing/aspect-ratio/parsing/aspect-ratio-invalid.html
   e.style['aspect-ratio'] = "auto 16 /" should not set the property value
@@ -16942,6 +16892,7 @@
 /css/css-tables/column-track-merging.html
   !passing
   main table 10
+  main table 2
   main table 4
   main table 5
   main table 9
@@ -17041,10 +16992,6 @@
   !harness FAIL
 /css/css-tables/table-intrinsic-size-002.html
   !harness FAIL
-/css/css-tables/table-intrinsic-size-003.html
-  !harness FAIL
-/css/css-tables/table-intrinsic-size-004.html
-  !harness FAIL
 /css/css-tables/table-min-max-width-intrinsic-contribution.html
   .container 2
   .container 3
@@ -17067,6 +17014,7 @@
 /css/css-tables/tentative/baseline-table.html
   !passing
   .container 1
+  .container 14
   .container 15
   .container 2
   .container 5
@@ -17194,6 +17142,7 @@
   table 3
 /css/css-tables/tentative/table-width-redistribution.html
   !passing
+  table 16
   table 2
   table 21
   table 7
@@ -17283,9 +17232,9 @@
 /css/css-tables/width-distribution/distribution-algo-min-content-specified-guess.html
   !passing
 /css/css-tables/width-distribution/td-max-width-auto-layout.html
-  !passing
+  Cell with max-width smaller than width is clamped
 /css/css-tables/width-distribution/td-min-width-auto-layout.html
-  !passing
+  Cell with min-width larger than max-width uses min-width
 /css/css-tables/width-distribution/td-with-subpixel-padding-vertical-rl.html
   !passing
 /css/css-tables/zero-rowspan-001.html

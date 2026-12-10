@@ -2525,6 +2525,29 @@ Script bindings (`Web.Bindings*`, `Web.Script*`):
       border-collapse, formatting contexts beside floats, aspect-ratio
       (docs/Architecture.md "Validating layout against the test suite
       and Gecko")
+- [ ] Rendering against Firefox, ranked by what the December 2026 audit
+      found on common sites (docs/architecture/web-layout.md, "Rendering
+      audit against Firefox"); done there: whole-pixel normal line
+      heights, url() relative to its sheet, floats beside a line's
+      content, boxes of a passing style replaced, viewBox-only SVG sizes,
+      extra table width to auto columns. Left, largest first:
+  - [ ] Table widths between the columns' minimum and maximum in
+        stages (percentage, fixed, then auto columns) as Gecko's
+        guesses do, not every column interpolated at once (Wikipedia's
+        tables wrap at other points)
+  - [ ] Form control intrinsic sizes as Firefox's: text inputs (20
+        characters of the font), selects, textareas (cols and rows),
+        meter and progress, checkboxes 13 against 14 px
+        (reference page replaced-forms)
+  - [ ] A details element with no summary gets HTML's default
+        "Details" summary
+  - [ ] Legacy presentational sizes: `<font size>` steps and `<hr>`
+        (reference page legacy-overflow: 2 to 18 px off)
+  - [ ] Generic monospace at the medium size is 13 px, as in Firefox
+        and Chrome, not 16 (a style matter: paint.html's `<code>` is
+        38.4 px wide against 28.8)
+  - [ ] Media: a player whose video cannot play keeps the poster's
+        ratio (YouTube's watch page is 16:9 here, 4:3 in Firefox)
 - [ ] Layout gaps the reftests show, by failing tests: css-grid (1300
       reftests: subgrid, baseline alignment, abspos in grid, intrinsic
       track sizing, alignment); css-text (1190: text-transform,

@@ -995,6 +995,7 @@ Web.Style, Web.Text, layout, painting, canvas, webrender, webbrowse
 - [Tests and webrender](architecture/web-layout.md#tests-and-webrender)
 - [webbrowse: real sites on the host](architecture/web-layout.md#webbrowse-real-sites-on-the-host)
   - [Comparing common sites with a reference browser](architecture/web-layout.md#comparing-common-sites-with-a-reference-browser)
+  - [Rendering audit against Firefox](architecture/web-layout.md#rendering-audit-against-firefox)
 - [Not done yet (layout and painting)](architecture/web-layout.md#not-done-yet-layout-and-painting)
 
 ### [Web view and browser](architecture/browser.md)
