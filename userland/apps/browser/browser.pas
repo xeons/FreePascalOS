@@ -74,6 +74,7 @@ uses
   WebView.Network,
   WebView.Control,
   WebView.ContentProcesses,
+  WebView.ContentBlocking,
   Configuration.ProgramMenuLists,
   Configuration.ProgramMenus,
   Browser.Settings,
@@ -102,6 +103,11 @@ begin
   if not Settings.SeparateProcesses then
     DefaultWebViewProcessModel := ProcessModelInProcess;
   ContentProcesses.Sandboxed := Settings.Sandbox;
+  { Pages loaded in this process (no separate processes) are filtered
+    here; content processes start their own blocker. }
+  ContentProcesses.BlockContent := Settings.BlockContent;
+  if Settings.BlockContent then
+    StartContentBlocking;
   ContentProcesses.HangTimeoutMilliseconds := QWord(Settings.HangTimeoutSeconds) * 1000;
   ContentProcesses.ScriptRunLimitMilliseconds := QWord(Settings.ScriptRunLimitSeconds) * 1000;
   BrowserApp := TBrowserApplication.Create;

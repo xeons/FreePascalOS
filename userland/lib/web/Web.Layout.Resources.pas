@@ -121,6 +121,8 @@ type
     FDocument: TDocument;
     FElementSheets: array of TElementSheet;
     FUserSheets: array of TCssStyleSheet;
+    { FUserSheets[i] belongs to someone else (a sheet shared by documents). }
+    FUserSheetShared: array of Boolean;
     FElementImages: array of TElementImage;
     FUrlImages: array of TUrlImage;
     FFrames: array of TElementFrame;
@@ -138,8 +140,9 @@ type
     { The sheet of a <link> (or other owner); nil removes it. Takes Sheet. }
     procedure SetElementStyleSheet(Owner: TElement; Sheet: TCssStyleSheet);
     function ElementStyleSheet(Owner: TElement): TCssStyleSheet;
-    { A user origin sheet (taken). }
-    procedure AddUserStyleSheet(Sheet: TCssStyleSheet);
+    { A user origin sheet (taken, unless Shared: then its owner keeps it
+      for as long as any document uses it). }
+    procedure AddUserStyleSheet(Sheet: TCssStyleSheet; Shared: Boolean = False);
     function UserStyleSheetCount: Integer;
     function UserStyleSheet(Index: Integer): TCssStyleSheet;
     { Imported sheets were filled in. }
@@ -187,6 +190,18 @@ type
   end;
 
 { The document's resources, made when first asked for. }
+type
+  { Gives a document its content blocker's sheets (element hiding) when
+    its resources are made: WebView.ContentBlocking. }
+  TCosmeticSheetProvider = class
+  public
+    procedure AddSheetsFor(Resources: TDocumentResources; const DocumentUrl: string); virtual; abstract;
+  end;
+
+var
+  { nil: no sheets. }
+  CosmeticSheetProvider: TCosmeticSheetProvider;
+
 function DocumentResourcesOf(Document: TDocument): TDocumentResources;
 { Frees the document's resources (when the document goes). }
 procedure FreeDocumentResources(Document: TDocument);
@@ -214,6 +229,8 @@ begin
   Result := TDocumentResources.Create(Document);
   SetLength(AllResources, Length(AllResources) + 1);
   AllResources[High(AllResources)] := Result;
+  if CosmeticSheetProvider <> nil then
+    CosmeticSheetProvider.AddSheetsFor(Result, Document.Url);
 end;
 
 procedure FreeDocumentResources(Document: TDocument);
@@ -268,7 +285,8 @@ begin
   for Index := 0 to High(FElementSheets) do
     FElementSheets[Index].Sheet.Free;
   for Index := 0 to High(FUserSheets) do
-    FUserSheets[Index].Free;
+    if not FUserSheetShared[Index] then
+      FUserSheets[Index].Free;
   for Index := 0 to High(FElementImages) do
     FElementImages[Index].Image.Free;
   for Index := 0 to High(FUrlImages) do
@@ -322,10 +340,12 @@ begin
   Result := nil;
 end;
 
-procedure TDocumentResources.AddUserStyleSheet(Sheet: TCssStyleSheet);
+procedure TDocumentResources.AddUserStyleSheet(Sheet: TCssStyleSheet; Shared: Boolean);
 begin
   SetLength(FUserSheets, Length(FUserSheets) + 1);
   FUserSheets[High(FUserSheets)] := Sheet;
+  SetLength(FUserSheetShared, Length(FUserSheets));
+  FUserSheetShared[High(FUserSheetShared)] := Shared;
   Notify(rcStyleSheets);
 end;
 

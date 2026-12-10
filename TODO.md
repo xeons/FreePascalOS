@@ -2918,6 +2918,48 @@ Script bindings (`Web.Bindings*`, `Web.Script*`):
 - [ ] Web view: date and time pickers, a colour picker, a file chooser for
       input type=file
 
+## Content blocker
+
+See docs/architecture/content-blocking.md.
+
+- [x] libcontentblocking: uBO's static network filter engine (full
+      EasyList/ABP syntax and uBO's extensions, every network option,
+      `$badfilter` per unit, `!#if`, line continuations), filter images
+      matched in place and mapped shared; uBO's request data test (4 of
+      249134 requests differ, ~7 us a request)
+- [x] Requests filtered in main fetch (every destination, redirects) and
+      WebSocket handshakes; `$document` exceptions; default lists
+      compiled at build time onto the system disk with licence notes
+- [x] Element hiding: generic sheet shared per process, specific sheet per
+      page, `$generichide` / `$specifichide` / `$elemhide`
+- [ ] Procedural cosmetic filters (`:has-text()`, `:upward()`,
+      `:matches-css()`, `:xpath()`, `:remove()`, `:watch-attr()`...)
+      applied natively and kept up to date on DOM changes
+- [ ] HTML filters (`##^`) on the response before parsing;
+      `##^responseheader()`
+- [ ] Scriptlets: translate uBO's scriptlet library (with credit) and
+      inject at realm creation before page scripts in every frame
+- [ ] Redirect resources (uBO's `web_accessible_resources` as data: URLs
+      in the image) and the `$redirect-rule` lookup in the matcher
+- [ ] Response modifiers: `$csp`, `$permissions`, `$header`,
+      `$removeparam`, `$urlskip`
+- [ ] `$popup` at window.open; collapse blocked images and frames
+- [ ] Shrink the image (27 MB with the default lists: string pool and
+      filter records)
+- [ ] Dynamic filtering: per-site switches (no popups, no large media, no
+      cosmetic filtering, no remote fonts, no scripts), dynamic rules,
+      trusted sites
+- [ ] Browser UI: toolbar button with the blocked count and a uBO-like
+      popup; element picker and zapper; logger window; settings page
+      (lists, My filters, My rules, Trusted sites, import/export,
+      updates) in the OS's design
+- [ ] Runtime list fetching and updates through libhttp following
+      `! Expires:` (non-redistributable lists such as Peter Lowe's only
+      this way); a user image recompiled from the chosen lists and given
+      to content processes
+- [ ] A QEMU run of the browser with blocking on (only host webbrowse
+      runs so far)
+
 ## Media: AV1 video (libav1)
 
 - [x] libav1 (`userland/lib/av1`): the AV1 decoding process written out

@@ -90,6 +90,9 @@
 #                   the DOM, events, selectors, reflection, parsing with scripts,
 #                   MutationObserver, encodings, URLs, the window, and wrapper
 #                   lifetime with both collectors (bytes per wrapper)
+#   make content-blocking-test  Check the content blocker on the host: filter parsing
+#                   and matching (uBO's own cases), and uBO's 249134-request data
+#                   test with timings when its data has been downloaded
 #   make javascript-test  Run libjavascript on the host: scripts with their expected
 #                   output, the embedding API, and a benchmark (time and peak bytes)
 #   make test262    Run test262 (ECMAScript conformance) against libjavascript on the
@@ -301,7 +304,7 @@ KERNEL_ELF := $(BUILD_DIRECTORY)/kernel.elf
 
 .PHONY: unicode-test runtime-text-test call-frame-info-test all loader kernel esp run debug test test-disk image font clean check-kernel imaging-controls-test icon-test apps-test paint-test aml-test region-tree-test mapped-file-test frame-run-test clock-page-test hpet-test mount-test scheduler-policy-test responsiveness-policy-test topology-test acpi-power-test sntp-test aslr-test acpi-device-test device-tree-test gem-descriptor-test serial-port-test hdmi-audio-test usb-descriptor-test nvme-queue-test acpi-table-test virtio-used-ring-test graphics-logic-test intel-gpu-test tcp-test drawing-test font-test text-test chart-test settings-test logging-test files-test browser-test controls-test date-controls-test shell-test suspend-stress amdgpu-logic-test \
 	crypto-test tls-test wget-test http-test ipv6-test sharing-test network-protocol-test image-test compression-test archive-test decompression-test media-test video-test ssh-test netstat-test av1-test \
-	ports-test pkg-test quic-test css-test json-test wasm-test wasm-spec-test wasm-spec-test-3 svg-test xml-test xml-test-expectations web-test javascript-test test262 test262-expectations web-layout-test webrender web-load-test web-script-test webbrowse wpt web-ipc-test navigation-controls-test update-fonts system-panels-test processors-test
+	ports-test pkg-test quic-test css-test json-test wasm-test wasm-spec-test wasm-spec-test-3 svg-test xml-test xml-test-expectations web-test javascript-test test262 test262-expectations web-layout-test webrender web-load-test web-script-test webbrowse wpt web-ipc-test content-blocking-test navigation-controls-test update-fonts system-panels-test processors-test
 
 all: esp
 
@@ -501,6 +504,15 @@ SYSTEM_DISK := $(BUILD_DIRECTORY)/system-disk.img
 # boot logs and hardware reports. Written with dd or any image writer.
 # USB_SPARE_MIB sets the free space (1024), USB_ESP_MIB the ESP's size.
 USB_IMAGE := $(BUILD_DIRECTORY)/usb.img
+
+.PHONY: filter-lists
+# The content blocker's default filter lists (those whose licences allow
+# redistribution) and the Public Suffix List, downloaded from their
+# official addresses into ~/Downloads/sources/filter-lists (not into the
+# repository); the userland build compiles them into the system disk's
+# /lib/contentblocking/default-filters.image when they are there.
+filter-lists:
+	python3 -I -B scripts/fetch-filter-lists.py
 
 .PHONY: usb-image gpu-firmware wifi-firmware
 usb-image: esp $(SYSTEM_DISK)
@@ -2266,6 +2278,30 @@ web-script-test: $(WEB_SCRIPT_TEST)
 	@grep '^perf' build/tools/web-script-test.out || true
 	@echo "WEB SCRIPT TEST PASSED: $$(tail -n 1 build/tools/web-script-test.out | cut -d ' ' -f 4-)"
 
+# libcontentblocking on the host: the filter parser and matcher (with
+# uBO's own cases), and uBO's request data test (249134 requests against
+# its 2021 lists, compared with uBO's results, with timings) when that
+# data is in ~/Downloads/sources/ublock-origin; see
+# tools/ContentBlockingTest/ContentBlockingTest.RequestData.pas.
+CONTENT_BLOCKING_TEST := build/tools/ContentBlockingTest
+CONTENT_BLOCKING_TEST_UNITS := build/tools/content-blocking-test-units
+CONTENT_BLOCKING_TEST_SOURCES := $(wildcard tools/ContentBlockingTest/*.pas) tools/CryptoTest/TestChecks.pas \
+	$(wildcard userland/lib/contentblocking/*.pas) $(wildcard userland/lib/javascript/*.pas) \
+	userland/lib/http/Http.PublicSuffixes.pas
+
+$(CONTENT_BLOCKING_TEST): $(CONTENT_BLOCKING_TEST_SOURCES)
+	@mkdir -p $(CONTENT_BLOCKING_TEST_UNITS)
+	fpc -B -Mobjfpc -O2 -vew -Futools/ContentBlockingTest -Futools/CryptoTest -Fuuserland/lib/contentblocking \
+		-Fuuserland/lib/javascript -Fuuserland/lib/http -FU$(CONTENT_BLOCKING_TEST_UNITS) -o$@ \
+		tools/ContentBlockingTest/ContentBlockingTest.pas
+
+content-blocking-test: $(CONTENT_BLOCKING_TEST)
+	@$(CONTENT_BLOCKING_TEST) > build/tools/content-blocking-test.out || \
+		{ grep -A2 FAIL build/tools/content-blocking-test.out; \
+		echo "CONTENT BLOCKING TEST FAILED (build/tools/content-blocking-test.out)"; exit 1; }
+	@grep -E '^  (compiled|of which|[0-9]+ requests)' build/tools/content-blocking-test.out || true
+	@echo "CONTENT BLOCKING TEST PASSED: $$(tail -n 1 build/tools/content-blocking-test.out | cut -d ' ' -f 4-)"
+
 # libjavascript builds for the host too (but for its FreePascalOS clock)
 # and runs every tools/JavaScriptTest/scripts/*.js against the output
 # written at its end, checks the embedding API, then times the
@@ -2500,7 +2536,7 @@ web-load-test: $(WEB_LOAD_TEST) $(BASE_FONTS_STAMP)
 WEB_BROWSE := build/tools/webbrowse
 WEB_BROWSE_UNITS := build/tools/webbrowse-units
 WEB_BROWSE_SOURCES := $(wildcard tools/WebBrowse/*.pas) tools/TlsTest/Crypto.Random.pas $(WEB_LOAD_TEST_SOURCES) \
-	$(wildcard userland/lib/webview/WebView.*.pas)
+	$(wildcard userland/lib/webview/WebView.*.pas) $(wildcard userland/lib/contentblocking/*.pas)
 
 $(WEB_BROWSE_UNITS)/.generated: userland/lib/web/make-tables.py $(wildcard userland/lib/web/data/*.txt) \
 		$(WEB_BINDING_SOURCES)
@@ -2514,7 +2550,7 @@ $(WEB_BROWSE): $(WEB_BROWSE_SOURCES) $(WEB_BROWSE_UNITS)/.generated
 		-Fuuserland/lib/web -Fuuserland/lib/http -Fuuserland/lib/css -Fuuserland/lib/image -Fuuserland/lib/drawing \
 		-Fuuserland/lib/compression -Fuuserland/lib/cryptography -Fuuserland/lib/tls -Fuuserland/lib/font \
 		-Fuuserland/lib/javascript -Fuuserland/lib/wasm -Fiuserland/lib/wasm -Fuuserland/lib/svg -Fuuserland/lib/webview \
-		-Fuuserland/lib/windowing -Fushared -Fishared \
+		-Fuuserland/lib/windowing -Fuuserland/lib/contentblocking -Fushared -Fishared \
 		-Fi$(WEB_BROWSE_UNITS) -FU$(WEB_BROWSE_UNITS) -o$@ tools/WebBrowse/WebBrowse.pas
 
 webbrowse: $(WEB_BROWSE)

@@ -85,7 +85,8 @@ uses
   Web.Fetch.Fetcher,
   Web.Fetch.MixedContent,
   Web.Fetch.ReferrerPolicy,
-  Web.Fetch.CspChecks;
+  Web.Fetch.CspChecks,
+  Web.Fetch.BlockingHook;
 
 type
   TPageSocket = class(TWebSocketChannelEvents)
@@ -173,6 +174,7 @@ var
   Parsed, HttpForm: TUrlRecord;
   Probe: TFetchRequest;
   Blocked: Boolean;
+  RedirectUrl: string;
   Request: TWebSocketOpenRequest;
   Access: TDocumentCookieAccess;
 begin
@@ -203,7 +205,8 @@ begin
       Probe.UrlList[High(Probe.UrlList)] := Parsed;
     end;
     Blocked := ShouldBlockMixedContent(Probe) or
-      CspBlocksRequest(Loader.Client, Parsed, DestinationEmpty, '', '', False, 0);
+      CspBlocksRequest(Loader.Client, Parsed, DestinationEmpty, '', '', False, 0) or
+      (JudgeRequestForBlocking(Probe, True, RedirectUrl) <> VerdictAllow);
   finally
     Probe.Free;
   end;

@@ -146,6 +146,7 @@ WEB_LIBRARY_OBJECTS := $(USER_BUILD_DIRECTORY)/web
 JAVASCRIPT_LIBRARY_OBJECTS := $(USER_BUILD_DIRECTORY)/javascript
 WEBVIEW_LIBRARY_OBJECTS := $(USER_BUILD_DIRECTORY)/webview
 WEBIPC_LIBRARY_OBJECTS := $(USER_BUILD_DIRECTORY)/webipc
+CONTENTBLOCKING_LIBRARY_OBJECTS := $(USER_BUILD_DIRECTORY)/contentblocking
 MEDIA_LIBRARY_OBJECTS := $(USER_BUILD_DIRECTORY)/media
 VIDEO_LIBRARY_OBJECTS := $(USER_BUILD_DIRECTORY)/video
 WASM_LIBRARY_OBJECTS := $(USER_BUILD_DIRECTORY)/wasm
@@ -178,6 +179,13 @@ WEB_LIBRARY := $(USER_LIBRARY_OUTPUT)/libweb.so
 JAVASCRIPT_LIBRARY := $(USER_LIBRARY_OUTPUT)/libjavascript.so
 WEBVIEW_LIBRARY := $(USER_LIBRARY_OUTPUT)/libwebview.so
 WEBIPC_LIBRARY := $(USER_LIBRARY_OUTPUT)/libwebipc.so
+CONTENTBLOCKING_LIBRARY := $(USER_LIBRARY_OUTPUT)/libcontentblocking.so
+# The content blocker's filters for /lib/contentblocking (see their rule).
+FILTER_LIST_DIRECTORY ?= $(HOME)/Downloads/sources/filter-lists
+CONTENT_BLOCKING_OUTPUT := $(USER_BUILD_DIRECTORY)/filters
+CONTENT_BLOCKING_STAMP := $(CONTENT_BLOCKING_OUTPUT)/.compiled
+CONTENT_BLOCKING_COMPILER := build/tools/ContentBlockingCompile
+CONTENT_BLOCKING_CATALOGUE := userland/data/contentblocking/filter-lists.list
 MEDIA_LIBRARY := $(USER_LIBRARY_OUTPUT)/libmedia.so
 VIDEO_LIBRARY := $(USER_LIBRARY_OUTPUT)/libvideo.so
 WASM_LIBRARY := $(USER_LIBRARY_OUTPUT)/libwasm.so
@@ -273,8 +281,8 @@ ICONS_STAMP := $(ICON_OUTPUT)/.drawn
 .SECONDEXPANSION:
 
 userland: $(SYSTEM_LIBRARY) $(CRYPTO_LIBRARY) $(CORE_LIBRARY) $(AUDIO_LIBRARY) $(DRAWING_LIBRARY) $(FONT_LIBRARY) $(WINDOWING_LIBRARY) $(CONTROLS_LIBRARY) $(SYSTEM_PANELS_LIBRARY) $(AV1_LIBRARY) \
-	$(CONFIGURATION_LIBRARY) $(TLS_LIBRARY) $(SSH_LIBRARY) $(QUIC_LIBRARY) $(HTTP_LIBRARY) $(CSS_LIBRARY) $(JSON_LIBRARY) $(WIRELESS_LIBRARY) $(LOGGING_LIBRARY) $(SVG_LIBRARY) $(WEB_LIBRARY) $(WEBIPC_LIBRARY) $(WEBVIEW_LIBRARY) $(JAVASCRIPT_LIBRARY) $(IMAGE_LIBRARY) $(COMPRESSION_LIBRARY) $(ARCHIVE_LIBRARY) $(XML_LIBRARY) $(PLUGIN_LIBRARY) $(TLSTEST_LIBRARY) $(DYNTLS_LIBRARY) $(STATICTLS_LIBRARY) $(DYNPASCAL_LIBRARY) $(MEDIA_LIBRARY) $(VIDEO_LIBRARY) $(WASM_LIBRARY) $(USER_PROGRAMS) $(SYSTEM_FONTS_STAMP) \
-	$(OUTLINE_FONTS_STAMP) $(ICONS_STAMP) $(APP_FOLDERS)
+	$(CONFIGURATION_LIBRARY) $(TLS_LIBRARY) $(SSH_LIBRARY) $(QUIC_LIBRARY) $(HTTP_LIBRARY) $(CSS_LIBRARY) $(JSON_LIBRARY) $(WIRELESS_LIBRARY) $(LOGGING_LIBRARY) $(SVG_LIBRARY) $(WEB_LIBRARY) $(WEBIPC_LIBRARY) $(CONTENTBLOCKING_LIBRARY) $(WEBVIEW_LIBRARY) $(JAVASCRIPT_LIBRARY) $(IMAGE_LIBRARY) $(COMPRESSION_LIBRARY) $(ARCHIVE_LIBRARY) $(XML_LIBRARY) $(PLUGIN_LIBRARY) $(TLSTEST_LIBRARY) $(DYNTLS_LIBRARY) $(STATICTLS_LIBRARY) $(DYNPASCAL_LIBRARY) $(MEDIA_LIBRARY) $(VIDEO_LIBRARY) $(WASM_LIBRARY) $(USER_PROGRAMS) $(SYSTEM_FONTS_STAMP) \
+	$(OUTLINE_FONTS_STAMP) $(ICONS_STAMP) $(APP_FOLDERS) $(CONTENT_BLOCKING_STAMP)
 
 # The compiler and the runtime library's flags: when they change (a new
 # target, a different compiler), the whole runtime library and with it
@@ -577,9 +585,41 @@ $(WEBIPC_LIBRARY): $(SYSTEM_LIBRARY) $(DRAWING_LIBRARY) $(wildcard userland/lib/
 	$(LD) -shared $(USER_LIBRARY_LINK_FLAGS) -soname libwebipc.so -o $@ \
 		$(WEBIPC_LIBRARY_OBJECTS)/*.o -L$(USER_LIBRARY_OUTPUT) -ldrawing -lsystem
 
+# libcontentblocking: the browser's content blocker (uBlock Origin's
+# filter syntax): list compiler, filter images and their matchers.
+$(CONTENTBLOCKING_LIBRARY): $(JAVASCRIPT_LIBRARY) $(HTTP_LIBRARY) $(wildcard userland/lib/contentblocking/*.pas)
+	@rm -rf $(CONTENTBLOCKING_LIBRARY_OBJECTS)
+	@mkdir -p $(CONTENTBLOCKING_LIBRARY_OBJECTS)
+	$(TARGET_FPC) $(USER_FLAGS) -Fu$(RTL_USER_DIRECTORY) -Fu$(SYSTEM_LIBRARY_OBJECTS) -Fu$(JAVASCRIPT_LIBRARY_OBJECTS) \
+		-Fu$(HTTP_LIBRARY_OBJECTS) -Fu$(TLS_LIBRARY_OBJECTS) -Fu$(CRYPTO_LIBRARY_OBJECTS) -Fu$(COMPRESSION_LIBRARY_OBJECTS) \
+		-Fuuserland/lib/contentblocking -FU$(CONTENTBLOCKING_LIBRARY_OBJECTS) \
+		userland/lib/contentblocking/ContentBlocking.Contents.pas
+	$(LD) -shared $(USER_LIBRARY_LINK_FLAGS) -soname libcontentblocking.so -o $@ \
+		$(CONTENTBLOCKING_LIBRARY_OBJECTS)/*.o -L$(USER_LIBRARY_OUTPUT) -ljavascript -lhttp -lsystem
+
+# The content blocker's filters (/lib/contentblocking): the catalogue of
+# lists, and the default lists whose licences allow it, downloaded by make
+# filter-lists into FILTER_LIST_DIRECTORY (never into this repository),
+# compiled on the build machine into default-filters.image with their
+# licence notes and the Public Suffix List. Without a download only the
+# catalogue goes (the browser then fetches the lists itself).
+# (The variables are set with the libraries' names above.)
+
+$(CONTENT_BLOCKING_COMPILER): tools/ContentBlockingCompile/ContentBlockingCompile.pas \
+		$(wildcard userland/lib/contentblocking/*.pas) userland/lib/http/Http.PublicSuffixes.pas
+	@mkdir -p build/tools/content-blocking-compile-units
+	fpc -B -Mobjfpc -O2 -vew -Fuuserland/lib/contentblocking -Fuuserland/lib/javascript -Fuuserland/lib/http \
+		-FUbuild/tools/content-blocking-compile-units -o$@ tools/ContentBlockingCompile/ContentBlockingCompile.pas
+
+$(CONTENT_BLOCKING_STAMP): $(CONTENT_BLOCKING_COMPILER) $(CONTENT_BLOCKING_CATALOGUE) \
+		$(wildcard $(FILTER_LIST_DIRECTORY)/*.txt)
+	@mkdir -p $(CONTENT_BLOCKING_OUTPUT)
+	$(CONTENT_BLOCKING_COMPILER) $(CONTENT_BLOCKING_CATALOGUE) $(FILTER_LIST_DIRECTORY) $(CONTENT_BLOCKING_OUTPUT) LICENSE
+	@touch $@
+
 # libwebview: TWebView, the control that shows web pages (libweb in a
 # libcontrols control), for the browser and any program.
-$(WEBVIEW_LIBRARY): $(WEB_LIBRARY) $(CONTROLS_LIBRARY) $(WEBIPC_LIBRARY) $(wildcard userland/lib/webview/*.pas) \
+$(WEBVIEW_LIBRARY): $(WEB_LIBRARY) $(CONTROLS_LIBRARY) $(WEBIPC_LIBRARY) $(CONTENTBLOCKING_LIBRARY) $(wildcard userland/lib/webview/*.pas) \
 		$(wildcard userland/lib/webview/*.inc)
 	@rm -rf $(WEBVIEW_LIBRARY_OBJECTS)
 	@mkdir -p $(WEBVIEW_LIBRARY_OBJECTS)
@@ -588,10 +628,10 @@ $(WEBVIEW_LIBRARY): $(WEB_LIBRARY) $(CONTROLS_LIBRARY) $(WEBIPC_LIBRARY) $(wildc
 		-Fu$(CSS_LIBRARY_OBJECTS) -Fu$(FONT_LIBRARY_OBJECTS) -Fu$(IMAGE_LIBRARY_OBJECTS) -Fu$(DRAWING_LIBRARY_OBJECTS) \
 		-Fu$(SVG_LIBRARY_OBJECTS) -Fu$(WASM_LIBRARY_OBJECTS) \
 		-Fu$(WEB_LIBRARY_OBJECTS) -Fu$(CONFIGURATION_LIBRARY_OBJECTS) -Fu$(WINDOWING_LIBRARY_OBJECTS) \
-		-Fu$(CONTROLS_LIBRARY_OBJECTS) -Fu$(WEBIPC_LIBRARY_OBJECTS) -Fi$(WEB_GENERATED) -Fuuserland/lib/webview \
-		-FU$(WEBVIEW_LIBRARY_OBJECTS) userland/lib/webview/WebView.Contents.pas
+		-Fu$(CONTROLS_LIBRARY_OBJECTS) -Fu$(WEBIPC_LIBRARY_OBJECTS) -Fu$(CONTENTBLOCKING_LIBRARY_OBJECTS) -Fi$(WEB_GENERATED) \
+		-Fuuserland/lib/webview -FU$(WEBVIEW_LIBRARY_OBJECTS) userland/lib/webview/WebView.Contents.pas
 	$(LD) -shared $(USER_LIBRARY_LINK_FLAGS) -soname libwebview.so -o $@ \
-		$(WEBVIEW_LIBRARY_OBJECTS)/*.o -L$(USER_LIBRARY_OUTPUT) -lweb -lwebipc -lsvg -ljavascript -lwasm -lcontrols -lwindowing -lconfiguration -lhttp \
+		$(WEBVIEW_LIBRARY_OBJECTS)/*.o -L$(USER_LIBRARY_OUTPUT) -lweb -lwebipc -lcontentblocking -lsvg -ljavascript -lwasm -lcontrols -lwindowing -lconfiguration -lhttp \
 		-lcss -lfont -limage -ldrawing -ltls -lcompression -lcryptography -lsystem
 
 # libjavascript: the ECMAScript engine (Js.*) and its embedding API.
@@ -827,9 +867,9 @@ $(WEB_PROGRAMS): $(WEB_LIBRARY)
 # The browser: web views (libwebview over libweb and libjavascript), with
 # HTTP/3 from libquic.
 BROWSER_PROGRAMS := $(addprefix $(APP_PROGRAM_OUTPUT)/,browser)
-$(BROWSER_PROGRAMS): EXTRA_PROGRAM_LIBRARIES := -lwebview -lwebipc -lweb -lsvg -ljavascript -lwasm -lquic -lhttp -lcss -lcontrols -lwindowing \
+$(BROWSER_PROGRAMS): EXTRA_PROGRAM_LIBRARIES := -lwebview -lwebipc -lcontentblocking -lweb -lsvg -ljavascript -lwasm -lquic -lhttp -lcss -lcontrols -lwindowing \
 	-lconfiguration -lfont -limage -lcompression -ldrawing -ltls
-$(BROWSER_PROGRAMS): EXTRA_PROGRAM_UNITS := -Fu$(WEBVIEW_LIBRARY_OBJECTS) -Fu$(WEBIPC_LIBRARY_OBJECTS) -Fu$(WEB_LIBRARY_OBJECTS) -Fu$(SVG_LIBRARY_OBJECTS) -Fu$(WASM_LIBRARY_OBJECTS) \
+$(BROWSER_PROGRAMS): EXTRA_PROGRAM_UNITS := -Fu$(WEBVIEW_LIBRARY_OBJECTS) -Fu$(WEBIPC_LIBRARY_OBJECTS) -Fu$(CONTENTBLOCKING_LIBRARY_OBJECTS) -Fu$(WEB_LIBRARY_OBJECTS) -Fu$(SVG_LIBRARY_OBJECTS) -Fu$(WASM_LIBRARY_OBJECTS) \
 	-Fu$(JAVASCRIPT_LIBRARY_OBJECTS) -Fu$(QUIC_LIBRARY_OBJECTS) -Fu$(HTTP_LIBRARY_OBJECTS) -Fu$(TLS_LIBRARY_OBJECTS) \
 	-Fu$(CSS_LIBRARY_OBJECTS) -Fu$(DRAWING_LIBRARY_OBJECTS) -Fu$(FONT_LIBRARY_OBJECTS) -Fu$(CONFIGURATION_LIBRARY_OBJECTS) \
 	-Fu$(WINDOWING_LIBRARY_OBJECTS) -Fu$(CONTROLS_LIBRARY_OBJECTS) -Fu$(COMPRESSION_LIBRARY_OBJECTS) \
@@ -838,9 +878,9 @@ $(BROWSER_PROGRAMS): $(WEBVIEW_LIBRARY) $(QUIC_LIBRARY)
 # The browser's content process: the page engine (libwebview) in a
 # sandboxed process of its own, talking to the browser over libwebipc.
 WEBCONTENT_PROGRAMS := $(addprefix $(USER_PROGRAM_OUTPUT)/,webcontent)
-$(WEBCONTENT_PROGRAMS): EXTRA_PROGRAM_LIBRARIES := -lwebview -lwebipc -lweb -lsvg -ljavascript -lwasm -lhttp -lcss -lcontrols \
+$(WEBCONTENT_PROGRAMS): EXTRA_PROGRAM_LIBRARIES := -lwebview -lwebipc -lcontentblocking -lweb -lsvg -ljavascript -lwasm -lhttp -lcss -lcontrols \
 	-lwindowing -lconfiguration -lfont -limage -lcompression -ldrawing -ltls
-$(WEBCONTENT_PROGRAMS): EXTRA_PROGRAM_UNITS := -Fu$(WEBVIEW_LIBRARY_OBJECTS) -Fu$(WEBIPC_LIBRARY_OBJECTS) \
+$(WEBCONTENT_PROGRAMS): EXTRA_PROGRAM_UNITS := -Fu$(WEBVIEW_LIBRARY_OBJECTS) -Fu$(WEBIPC_LIBRARY_OBJECTS) -Fu$(CONTENTBLOCKING_LIBRARY_OBJECTS) \
 	-Fu$(WEB_LIBRARY_OBJECTS) -Fu$(SVG_LIBRARY_OBJECTS) -Fu$(WASM_LIBRARY_OBJECTS) -Fu$(JAVASCRIPT_LIBRARY_OBJECTS) \
 	-Fu$(HTTP_LIBRARY_OBJECTS) -Fu$(TLS_LIBRARY_OBJECTS) -Fu$(CSS_LIBRARY_OBJECTS) -Fu$(DRAWING_LIBRARY_OBJECTS) -Fu$(FONT_LIBRARY_OBJECTS) \
 	-Fu$(CONFIGURATION_LIBRARY_OBJECTS) -Fu$(WINDOWING_LIBRARY_OBJECTS) -Fu$(CONTROLS_LIBRARY_OBJECTS) \
@@ -850,9 +890,9 @@ $(WEBCONTENT_PROGRAMS): $(WEBVIEW_LIBRARY) $(WEBIPC_LIBRARY)
 # The file manager: previews web pages in a web view (libwebview) and
 # browses, makes and extracts archives (libarchive).
 FILES_PROGRAMS := $(addprefix $(APP_PROGRAM_OUTPUT)/,files)
-$(FILES_PROGRAMS): EXTRA_PROGRAM_LIBRARIES := -lwebview -lwebipc -lweb -lsvg -ljavascript -lwasm -lquic -lhttp -lcss -lcontrols -lwindowing \
+$(FILES_PROGRAMS): EXTRA_PROGRAM_LIBRARIES := -lwebview -lwebipc -lcontentblocking -lweb -lsvg -ljavascript -lwasm -lquic -lhttp -lcss -lcontrols -lwindowing \
 	-lconfiguration -lfont -larchive -limage -lcompression -ldrawing -ltls
-$(FILES_PROGRAMS): EXTRA_PROGRAM_UNITS := -Fu$(WEBVIEW_LIBRARY_OBJECTS) -Fu$(WEBIPC_LIBRARY_OBJECTS) -Fu$(WEB_LIBRARY_OBJECTS) -Fu$(SVG_LIBRARY_OBJECTS) -Fu$(WASM_LIBRARY_OBJECTS) \
+$(FILES_PROGRAMS): EXTRA_PROGRAM_UNITS := -Fu$(WEBVIEW_LIBRARY_OBJECTS) -Fu$(WEBIPC_LIBRARY_OBJECTS) -Fu$(CONTENTBLOCKING_LIBRARY_OBJECTS) -Fu$(WEB_LIBRARY_OBJECTS) -Fu$(SVG_LIBRARY_OBJECTS) -Fu$(WASM_LIBRARY_OBJECTS) \
 	-Fu$(JAVASCRIPT_LIBRARY_OBJECTS) -Fu$(QUIC_LIBRARY_OBJECTS) -Fu$(HTTP_LIBRARY_OBJECTS) -Fu$(TLS_LIBRARY_OBJECTS) \
 	-Fu$(CSS_LIBRARY_OBJECTS) -Fu$(DRAWING_LIBRARY_OBJECTS) -Fu$(FONT_LIBRARY_OBJECTS) -Fu$(CONFIGURATION_LIBRARY_OBJECTS) \
 	-Fu$(WINDOWING_LIBRARY_OBJECTS) -Fu$(CONTROLS_LIBRARY_OBJECTS) -Fu$(ARCHIVE_LIBRARY_OBJECTS) \

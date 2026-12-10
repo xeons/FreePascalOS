@@ -1128,4 +1128,22 @@ The USB image, boot options and logs for real machines
   - The hardware report ([in Trying drivers on a real PC](architecture/real-hardware.md#trying-drivers-on-a-real-pc-1))
   - Graphics firmware ([in Trying drivers on a real PC](architecture/real-hardware.md#trying-drivers-on-a-real-pc-1))
 
+### [Content blocking](architecture/content-blocking.md)
+
+the browser's content blocker (uBlock Origin's filters): libcontentblocking, filter images, fetch and style hooks, bundled lists
+
+- [Content blocker (libcontentblocking)](architecture/content-blocking.md#content-blocker-libcontentblocking)
+  - Compiling ([in Content blocker (libcontentblocking)](architecture/content-blocking.md#content-blocker-libcontentblocking))
+  - Network filters ([in Content blocker (libcontentblocking)](architecture/content-blocking.md#content-blocker-libcontentblocking))
+  - The image ([in Content blocker (libcontentblocking)](architecture/content-blocking.md#content-blocker-libcontentblocking))
+  - Matching ([in Content blocker (libcontentblocking)](architecture/content-blocking.md#content-blocker-libcontentblocking))
+  - Extended filters ([in Content blocker (libcontentblocking)](architecture/content-blocking.md#content-blocker-libcontentblocking))
+- [Content blocking in the engine](architecture/content-blocking.md#content-blocking-in-the-engine)
+  - Requests ([in Content blocking in the engine](architecture/content-blocking.md#content-blocking-in-the-engine))
+  - Element hiding ([in Content blocking in the engine](architecture/content-blocking.md#content-blocking-in-the-engine))
+  - Processes ([in Content blocking in the engine](architecture/content-blocking.md#content-blocking-in-the-engine))
+- [Filter lists](architecture/content-blocking.md#filter-lists)
+  - Measurements ([in Filter lists](architecture/content-blocking.md#filter-lists))
+- [Still to do](architecture/content-blocking.md#still-to-do)
+
 <!-- index:end -->
