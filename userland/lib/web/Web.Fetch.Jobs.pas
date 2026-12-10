@@ -103,6 +103,10 @@ type
     Referrer: string;
     { The service workers had their chance at the request. }
     ServiceWorkerDone: Boolean;
+    { The content blocker's body filter (Web.Fetch.BlockingHook's
+      TResponseBodyFilter, owned): the body goes to it, and what it
+      makes of it to the consumer at the end. }
+    BodyFilter: TObject;
     { OnCancel: how the job is stopped when its consumer goes first. }
     constructor Create(Id: QWord; Request: TFetchRequest; Consumer: TFetchConsumer; Group: Pointer;
       OnCancel: TFetchJobCancelEvent);
@@ -189,6 +193,7 @@ begin
   if FConsumer <> nil then
     FConsumer.ForgetJob(Self);
   FConsumer := nil;
+  BodyFilter.Free;
   FResponse.Free;
   FRequest.Free;
   inherited Destroy;

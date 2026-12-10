@@ -49,6 +49,7 @@ interface
 uses
   SysUtils,
   Css.Stylesheets,
+  Http.HeaderFields,
   Web.Fetch.Requests,
   Web.Fetch.BlockingHook,
   Web.Layout.Resources,
@@ -58,7 +59,9 @@ uses
   ContentBlocking.NetworkMatcher,
   ContentBlocking.SiteSwitches,
   ContentBlocking.Firewall,
-  ContentBlocking.Events;
+  ContentBlocking.Events,
+  ContentBlocking.CosmeticMatcher,
+  ContentBlocking.Resources;
 
 const
   { Under /lib, which sandboxed content processes may still read. }
@@ -75,6 +78,7 @@ type
     FLock: TRTLCriticalSection;
     FImage: TFilterImage;
     FMatcher: TNetworkMatcher;
+    FCatalog: TResourceCatalog;
     FDetails: TRequestDetails;
     FEnabled: Boolean;
     FBlockedCount: Int64;
@@ -97,6 +101,21 @@ type
     { The same as PageHasException, with the lock held. }
     function HasExceptionLocked(const DocumentUrl: string; Kind: TRequestType): Boolean;
     function DocumentExceptedLocked(const DocumentUrl: string): Boolean;
+    function JudgeUrlLocked(const Url, DocumentUrl: string; Kind: TRequestType; const Method: string;
+      out FilterText: string): Boolean;
+    { Where a request goes instead: a redirect resource for a blocked
+      one, or the URL "$urlskip", "$uritransform" or "$removeparam"
+      make of an allowed one; '' when it stays as it is. }
+    function RedirectionLocked(const Url: string; Kind: TRequestType; Blocked: Boolean): string;
+    { Whether redirect and URL modifier filters apply after the verdict
+      in Event: not on trusted or "$document" excepted pages, nor to what
+      the policy blocked (uBO redirects only static blocks). Prepares
+      FDetails for them. }
+    function RedirectsApplyLocked(const Url, DocumentUrl: string; Kind: TRequestType; const Method: string;
+      Blocked: Boolean; constref Event: TBlockingEvent): Boolean;
+    { The page a request belongs to: itself for a document. }
+    function RequestParts(Request: TFetchRequest; IsWebSocket: Boolean; out Url, DocumentUrl: string;
+      out Kind: TRequestType): Boolean;
   public
     constructor Create;
     destructor Destroy; override;
@@ -104,12 +123,26 @@ type
     procedure UseImage(Image: TFilterImage);
     function JudgeRequest(Request: TFetchRequest; IsWebSocket: Boolean; out RedirectUrl: string): TRequestVerdict;
       override;
+    { "$header=", "$csp=", "$permissions=", "##^responseheader()", and
+      the body filter for "$replace=" and HTML filters. }
+    function JudgeResponse(Request: TFetchRequest; Headers: THttpHeaders; out BodyFilter: TResponseBodyFilter):
+      TRequestVerdict; override;
     { Judges a request given by its parts (tests, popups). }
     function JudgeUrl(const Url, DocumentUrl: string; Kind: TRequestType; const Method: string;
       out FilterText: string): Boolean;
     { Whether an exception of Kind (RequestMainFrame for "$document",
       RequestGenericHide, RequestSpecificHide) applies to the page. }
     function PageHasException(const DocumentUrl: string; Kind: TRequestType): Boolean;
+    { The extended filters of a page; False when none apply (blocking
+      off, not http(s), a "$document" exception). NoSpecific: a
+      "$specifichide" exception. }
+    function PageFiltersFor(const DocumentUrl: string; out Filters: TPageFilters; out NoSpecific: Boolean): Boolean;
+    { Whether a new window or tab for Url, opened by the page at
+      OpenerUrl (window.open, a target=_blank link), is blocked:
+      "$popup" filters on Url, "$popunder" filters on the opener. }
+    function JudgePopup(const Url, OpenerUrl: string): Boolean;
+    { The script running the page's scriptlets ('' for none). }
+    function ScriptletCodeFor(constref Filters: TPageFilters): string;
     property Image: TFilterImage read FImage;
     property Enabled: Boolean read FEnabled write FEnabled;
     property BlockedCount: Int64 read FBlockedCount;
@@ -122,9 +155,6 @@ type
     function PageTrusted(const PageUrl: string): Boolean;
     { A per-site switch is on for the page (and it is not trusted). }
     function PageSwitchOn(const PageUrl: string; Switch: TSiteSwitch): Boolean;
-    { window.open of TargetUrl from OpenerUrl is refused: "no-popups" or
-      a "$popup" filter (reported as an event). }
-    function PopupBlocked(const OpenerUrl, TargetUrl: string): Boolean;
     { A media or image response of ContentLength bytes (-1 unknown) on
       the page is refused by "no-large-media" (uBO's
       filterLargeMediaElement), for whoever sees response headers. }
@@ -180,7 +210,10 @@ uses
   Http.PublicSuffixes,
   Css.Parser,
   ContentBlocking.Hostnames,
-  ContentBlocking.CosmeticMatcher;
+  ContentBlocking.Modifiers,
+  ContentBlocking.Scriptlets,
+  WebView.ProceduralHiding,
+  WebView.ContentBlocking.Responses;
 
 function RequestTypeOfFetch(Request: TFetchRequest; IsWebSocket: Boolean): TRequestType;
 begin
@@ -218,6 +251,7 @@ end;
 
 destructor TContentBlocker.Destroy;
 begin
+  FCatalog.Free;
   FMatcher.Free;
   FImage.Free;
   FPolicy.Free;
@@ -229,11 +263,15 @@ procedure TContentBlocker.UseImage(Image: TFilterImage);
 begin
   EnterCriticalSection(FLock);
   try
+    FreeAndNil(FCatalog);
     FreeAndNil(FMatcher);
     FreeAndNil(FImage);
     FImage := Image;
     if FImage <> nil then
+    begin
       FMatcher := TNetworkMatcher.Create(FImage);
+      FCatalog := TResourceCatalog.Create(FImage);
+    end;
     FDetails := Default(TRequestDetails);
     FLastDocument := '';
   finally
@@ -357,48 +395,6 @@ begin
   Result.Time := DateTimeToUnix(Now, False) * 1000;
 end;
 
-function TContentBlocker.PopupBlocked(const OpenerUrl, TargetUrl: string): Boolean;
-var
-  Event: TBlockingEvent;
-  Hostname: string;
-begin
-  Result := False;
-  if not FEnabled then
-    Exit;
-  Hostname := HostnameFromUrl(OpenerUrl);
-  Event := NewEvent(TargetUrl, OpenerUrl, Hostname, RequestPopup);
-  EnterCriticalSection(FLock);
-  try
-    if FPolicy.IsTrusted(OpenerUrl) then
-      Exit;
-    if FPolicy.SwitchOn(SwitchNoPopups, Hostname) then
-    begin
-      Event.Source := SourceSiteSwitch;
-      Event.Filter := FPolicy.RuleSet.Switches.LastRuleText;
-      Result := True;
-    end
-    else if (FMatcher <> nil) and not DocumentExceptedLocked(OpenerUrl) then
-    begin
-      FDetails.Prepare(TargetUrl, OpenerUrl, RequestPopup, 'GET');
-      Result := FMatcher.MatchRequest(FDetails) = MatchBlock;
-      if Result then
-      begin
-        Event.Source := SourceStaticFilter;
-        Event.Filter := FImage.Text(FImage.Filter(FMatcher.LastFilter)^.Raw);
-      end;
-    end;
-    if Result then
-      Inc(FBlockedCount);
-  finally
-    LeaveCriticalSection(FLock);
-  end;
-  if Result then
-  begin
-    Event.Outcome := OutcomeBlocked;
-    ReportEvent(Event);
-  end;
-end;
-
 function TContentBlocker.LargeMediaBlocked(const PageUrl, Url: string; Kind: TRequestType;
   ContentLength: Int64): Boolean;
 var
@@ -482,6 +478,118 @@ begin
     Event.Outcome := OutcomeBlocked;
 end;
 
+function TContentBlocker.PageFiltersFor(const DocumentUrl: string; out Filters: TPageFilters;
+  out NoSpecific: Boolean): Boolean;
+begin
+  Filters := Default(TPageFilters);
+  NoSpecific := False;
+  Result := False;
+  if not FEnabled or (FImage = nil) then
+    Exit;
+  if (Copy(DocumentUrl, 1, 7) <> 'http://') and (Copy(DocumentUrl, 1, 8) <> 'https://') then
+    Exit;
+  EnterCriticalSection(FLock);
+  try
+    if (FImage = nil) or DocumentExceptedLocked(DocumentUrl) or FPolicy.IsTrusted(DocumentUrl) then
+      Exit;
+    NoSpecific := HasExceptionLocked(DocumentUrl, RequestSpecificHide);
+    FiltersForPage(FImage, HostnameFromUrl(DocumentUrl), Filters);
+    { "no-cosmetic-filtering" (uBO's getCosmeticFiltering) leaves the
+      scriptlets and HTML filters. }
+    if FPolicy.SwitchOn(SwitchNoCosmeticFiltering, HostnameFromUrl(DocumentUrl)) then
+    begin
+      Filters.Hide := nil;
+      Filters.Styles := nil;
+      Filters.Procedural := nil;
+    end;
+    Result := True;
+  finally
+    LeaveCriticalSection(FLock);
+  end;
+end;
+
+function TContentBlocker.JudgePopup(const Url, OpenerUrl: string): Boolean;
+var
+  Event: TBlockingEvent;
+  Hostname, FilterText: string;
+begin
+  Result := False;
+  if not FEnabled then
+    Exit;
+  if (Copy(Url, 1, 7) <> 'http://') and (Copy(Url, 1, 8) <> 'https://') then
+    Exit;
+  Hostname := HostnameFromUrl(OpenerUrl);
+  Event := NewEvent(Url, OpenerUrl, Hostname, RequestPopup);
+  EnterCriticalSection(FLock);
+  try
+    if (OpenerUrl <> '') and FPolicy.IsTrusted(OpenerUrl) then
+      Exit;
+    if FPolicy.SwitchOn(SwitchNoPopups, Hostname) then
+    begin
+      Event.Source := SourceSiteSwitch;
+      Event.Filter := FPolicy.RuleSet.Switches.LastRuleText;
+      Result := True;
+    end
+    else if (FMatcher <> nil) and ((OpenerUrl = '') or not DocumentExceptedLocked(OpenerUrl)) then
+    begin
+      Result := JudgeUrlLocked(Url, OpenerUrl, RequestPopup, 'GET', FilterText);
+      if not Result and (OpenerUrl <> '') then
+        Result := JudgeUrlLocked(OpenerUrl, Url, RequestPopunder, 'GET', FilterText);
+      if FilterText <> '' then
+      begin
+        Event.Source := SourceStaticFilter;
+        Event.Filter := FilterText;
+      end;
+    end;
+    if Result then
+      Inc(FBlockedCount);
+  finally
+    LeaveCriticalSection(FLock);
+  end;
+  if Result then
+  begin
+    Event.Outcome := OutcomeBlocked;
+    ReportEvent(Event);
+  end;
+  if Assigned(FOnNotice) then
+    FOnNotice(Url, OpenerUrl, RequestPopup, Result, Event.Filter);
+end;
+
+function TContentBlocker.ScriptletCodeFor(constref Filters: TPageFilters): string;
+var
+  Calls: TScriptletCalls;
+  Index: Integer;
+begin
+  Result := '';
+  if Length(Filters.Scriptlets) = 0 then
+    Exit;
+  SetLength(Calls, Length(Filters.Scriptlets));
+  for Index := 0 to High(Calls) do
+  begin
+    Calls[Index].Body := Filters.Scriptlets[Index];
+    Calls[Index].Trusted := (Index <= High(Filters.ScriptletsTrusted)) and Filters.ScriptletsTrusted[Index];
+  end;
+  EnterCriticalSection(FLock);
+  try
+    Result := AssembleScriptlets(FCatalog, Calls);
+  finally
+    LeaveCriticalSection(FLock);
+  end;
+end;
+
+function TContentBlocker.JudgeUrlLocked(const Url, DocumentUrl: string; Kind: TRequestType; const Method: string;
+  out FilterText: string): Boolean;
+begin
+  Result := False;
+  FilterText := '';
+  if FMatcher = nil then
+    Exit;
+  FDetails.Prepare(Url, DocumentUrl, Kind, Method);
+  Result := FMatcher.MatchRequest(FDetails) = MatchBlock;
+  if FMatcher.LastFound then
+    FilterText := FMatcher.LastFilterText;
+end;
+
 function TContentBlocker.JudgeUrl(const Url, DocumentUrl: string; Kind: TRequestType; const Method: string;
   out FilterText: string): Boolean;
 var
@@ -502,11 +610,75 @@ begin
   end;
 end;
 
+function TContentBlocker.RedirectsApplyLocked(const Url, DocumentUrl: string; Kind: TRequestType;
+  const Method: string; Blocked: Boolean; constref Event: TBlockingEvent): Boolean;
+begin
+  if (FMatcher = nil) or (Event.Source = SourceTrustedSite) then
+    Exit(False);
+  if Blocked then
+    Exit(Event.Source = SourceStaticFilter);
+  if (Kind <> RequestMainFrame) and (DocumentUrl <> '') and DocumentExceptedLocked(DocumentUrl) then
+    Exit(False);
+  { An allow rule skipped the static filters: FDetails is another's. }
+  if Event.Source <> SourceStaticFilter then
+    FDetails.Prepare(Url, DocumentUrl, Kind, Method);
+  Result := True;
+end;
+
+function TContentBlocker.RedirectionLocked(const Url: string; Kind: TRequestType; Blocked: Boolean): string;
+var
+  Directive: TModifierDirective;
+  Resource: Integer;
+  Current, Changed: string;
+begin
+  Result := '';
+  if Blocked then
+  begin
+    Resource := ChooseRedirect(FMatcher, FCatalog, FDetails, Directive);
+    if Resource >= 0 then
+      Result := FCatalog.DataUrl(Resource);
+    { "$urlskip=...-blocked" leads a blocked document on all the same. }
+    if (Result = '') and (Kind in [RequestMainFrame, RequestSubFrame]) and
+      SkipUrl(FMatcher, FDetails, Url, True, Changed) then
+      Result := Changed;
+    Exit;
+  end;
+  Current := Url;
+  if (Kind in [RequestMainFrame, RequestSubFrame]) and SkipUrl(FMatcher, FDetails, Current, False, Changed) then
+    Exit(Changed);
+  if TransformUrl(FMatcher, FDetails, Current, Changed) then
+    Current := Changed;
+  if (Pos('?', Current) > 0) and FilterQuery(FMatcher, FDetails, Current, Changed) then
+    Current := Changed;
+  if Current <> Url then
+    Result := Current;
+end;
+
+function TContentBlocker.RequestParts(Request: TFetchRequest; IsWebSocket: Boolean; out Url, DocumentUrl: string;
+  out Kind: TRequestType): Boolean;
+var
+  Scheme: string;
+begin
+  Url := '';
+  DocumentUrl := '';
+  Kind := RequestOther;
+  Scheme := Request.CurrentUrl.Scheme;
+  { Only what goes over the network is filtered. }
+  if (Scheme <> 'http') and (Scheme <> 'https') and (Scheme <> 'ws') and (Scheme <> 'wss') then
+    Exit(False);
+  Kind := RequestTypeOfFetch(Request, IsWebSocket);
+  Url := SerializeUrl(Request.CurrentUrl, True);
+  if Kind = RequestMainFrame then
+    DocumentUrl := Url
+  else if (Request.Client <> nil) and Request.Client.HasCreationUrl then
+    DocumentUrl := SerializeUrl(Request.Client.CreationUrl, True);
+  Result := True;
+end;
+
 function TContentBlocker.JudgeRequest(Request: TFetchRequest; IsWebSocket: Boolean; out RedirectUrl: string): TRequestVerdict;
 var
   Kind: TRequestType;
   Url, DocumentUrl, TabUrl, TabHostname: string;
-  Scheme: string;
   Event: TBlockingEvent;
   Blocked: Boolean;
 begin
@@ -514,18 +686,8 @@ begin
   Result := VerdictAllow;
   if not FEnabled then
     Exit;
-  Scheme := Request.CurrentUrl.Scheme;
-  { Only what goes over the network is filtered. }
-  if (Scheme <> 'http') and (Scheme <> 'https') and (Scheme <> 'ws') and (Scheme <> 'wss') then
+  if not RequestParts(Request, IsWebSocket, Url, DocumentUrl, Kind) then
     Exit;
-  Kind := RequestTypeOfFetch(Request, IsWebSocket);
-  Url := SerializeUrl(Request.CurrentUrl, True);
-  if Kind = RequestMainFrame then
-    DocumentUrl := Url
-  else if (Request.Client <> nil) and Request.Client.HasCreationUrl then
-    DocumentUrl := SerializeUrl(Request.Client.CreationUrl, True)
-  else
-    DocumentUrl := '';
   TabUrl := DocumentUrl;
   EnterCriticalSection(FLock);
   try
@@ -536,15 +698,102 @@ begin
     TabHostname := HostnameFromUrl(TabUrl);
     Blocked := JudgeLocked(Url, DocumentUrl, TabUrl, TabHostname, Kind, Request.Method, Event);
     if Blocked then
+    begin
       Inc(FBlockedCount);
+      Result := VerdictBlock;
+    end;
+    if not IsWebSocket and RedirectsApplyLocked(Url, DocumentUrl, Kind, Request.Method, Blocked, Event) then
+      RedirectUrl := RedirectionLocked(Url, Kind, Blocked);
+    if RedirectUrl <> '' then
+    begin
+      Result := VerdictRedirect;
+      Event.Outcome := OutcomeRedirected;
+    end;
   finally
     LeaveCriticalSection(FLock);
   end;
-  if Blocked then
-    Result := VerdictBlock;
   ReportEvent(Event);
   if Assigned(FOnNotice) then
-    FOnNotice(Url, DocumentUrl, Kind, Blocked, Event.Filter);
+    FOnNotice(Url, DocumentUrl, Kind, Result <> VerdictAllow, Event.Filter);
+end;
+
+function TContentBlocker.JudgeResponse(Request: TFetchRequest; Headers: THttpHeaders;
+  out BodyFilter: TResponseBodyFilter): TRequestVerdict;
+var
+  Kind: TRequestType;
+  Url, DocumentUrl, MimeType, Charset: string;
+  Names, Values: array of string;
+  Index: Integer;
+  Filter: TBlockingBodyFilter;
+  Replacements: TCosmeticStringList;
+  Replacement: TRegexReplacement;
+  Page: TPageFilters;
+  IsDocument: Boolean;
+begin
+  BodyFilter := nil;
+  Result := VerdictAllow;
+  if not FEnabled or (FMatcher = nil) then
+    Exit;
+  if not RequestParts(Request, False, Url, DocumentUrl, Kind) then
+    Exit;
+  IsDocument := Kind in [RequestMainFrame, RequestSubFrame];
+  SplitContentType(Headers.Value('content-type'), MimeType, Charset);
+  Filter := nil;
+  EnterCriticalSection(FLock);
+  try
+    if FMatcher = nil then
+      Exit;
+    if (DocumentUrl <> '') and (DocumentExceptedLocked(DocumentUrl) or FPolicy.IsTrusted(DocumentUrl)) then
+      Exit;
+    FDetails.Prepare(Url, DocumentUrl, Kind, Request.Method);
+    { "$header=": not for the page itself (uBO: filterOnHeaders). }
+    if Kind <> RequestMainFrame then
+    begin
+      SetLength(Names, Headers.Count);
+      SetLength(Values, Headers.Count);
+      for Index := 0 to Headers.Count - 1 do
+      begin
+        Names[Index] := Headers[Index].Name;
+        Values[Index] := Headers[Index].Value;
+      end;
+      if FMatcher.MatchHeaders(FDetails, Names, Values) = MatchBlock then
+      begin
+        Inc(FBlockedCount);
+        Exit(VerdictBlock);
+      end;
+    end;
+    Filter := TBlockingBodyFilter.Create;
+    if IsFilterableText(MimeType) then
+    begin
+      Replacements := ReplaceValues(FMatcher, FDetails);
+      for Index := 0 to High(Replacements) do
+        if ParseRegexReplacement(Replacements[Index], Replacement) then
+          Filter.AddReplacement(Replacement);
+    end;
+    if IsDocument then
+    begin
+      AddPolicyHeader(Headers, 'Content-Security-Policy', PolicyValues(FMatcher, FDetails, ModifierCsp));
+      AddPolicyHeader(Headers, 'Permissions-Policy', PolicyValues(FMatcher, FDetails, ModifierPermissions));
+      FiltersForPage(FImage, HostnameFromUrl(Url), Page);
+      RemoveFilteredHeaders(Headers, Page.ResponseHeaders);
+      if (MimeType = 'text/html') or (MimeType = 'application/xhtml+xml') then
+        for Index := 0 to High(Page.HtmlFilters) do
+          Filter.AddHtmlSelector(Page.HtmlFilters[Index]);
+    end;
+  finally
+    LeaveCriticalSection(FLock);
+  end;
+  if (Filter <> nil) and Filter.HasWork then
+  begin
+    Filter.Charset := Charset;
+    BodyFilter := Filter;
+    { The body changes: its length, and (HTML filters) its encoding. }
+    Headers.Remove('content-length');
+    if Filter.HasHtmlSelectors then
+      Headers.SetValue('content-type', MimeType + '; charset=utf-8');
+  end
+  else
+    Filter.Free;
 end;
 
 destructor TCosmeticSheets.Destroy;
@@ -612,7 +861,7 @@ begin
   end;
   if not NoSpecific then
   begin
-    Css := SpecificCss(Filters.Hide, Filters.Styles);
+    Css := SpecificCss(Filters.Hide, Filters.Styles) + ProceduralHidingCss(Filters.Procedural);
     if Css <> '' then
       Resources.AddUserStyleSheet(ParseStyleSheet(Css, coUser));
   end;

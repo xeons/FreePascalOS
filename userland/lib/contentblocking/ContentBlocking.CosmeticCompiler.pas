@@ -164,8 +164,8 @@ end;
 function CompileExtendedFilter(Builder: TImageBuilder; var State: TCosmeticCompileState; const Line: string;
   AnchorStart, AnchorLength: Integer; ListNumber: Integer; Trusted: Boolean): Boolean;
 var
-  Anchor, DomainText, Body, Converted, Name: string;
-  Exception, Generic, HasPositive, Everywhere: Boolean;
+  Anchor, DomainText, Body, Converted, Name, Prefix, Shown: string;
+  Exception, Generic, HasPositive, HasNegated, Everywhere: Boolean;
   Entries: TDomainEntries;
   Rec: TImageCosmetic;
   Kind: Byte;
@@ -244,7 +244,23 @@ begin
   if Trusted then
     Rec.Flags := Rec.Flags or CosmeticFlagTrusted;
   Rec.Body := Builder.AddString(Body);
-  Rec.Raw := Builder.AddLongString(Line);
+  { The raw line: the sites and anchor (shared by many filters) when the
+    body rebuilt after them gives the line back. }
+  Prefix := Copy(Line, 1, AnchorStart + AnchorLength - 1);
+  case Kind of
+    CosmeticScriptlet: Shown := '+js(' + Body + ')';
+    CosmeticHtml: Shown := '^' + Body;
+    CosmeticResponseHeader: Shown := '^responseheader(' + Body + ')';
+  else
+    Shown := Body;
+  end;
+  if Prefix + Shown = Line then
+  begin
+    Rec.Raw := Builder.AddString(Prefix);
+    Rec.Flags := Rec.Flags or CosmeticFlagRawPrefix;
+  end
+  else
+    Rec.Raw := Builder.AddLongString(Line);
   if Exception then
   begin
     Rec.Flags := Rec.Flags or CosmeticFlagException;
@@ -280,7 +296,11 @@ begin
         Builder.AddCosmeticAtom(CosmeticKey(Entries[Index]), Number);
   end;
   { "~site": the filter does not apply there. }
-  if Length(Entries) > 0 then
+  HasNegated := False;
+  for Index := 0 to High(Entries) do
+    if Entries[Index][1] = '~' then
+      HasNegated := True;
+  if HasNegated then
   begin
     Rec.Flags := Rec.Flags or CosmeticFlagException;
     Number := Builder.AddCosmetic(Rec);

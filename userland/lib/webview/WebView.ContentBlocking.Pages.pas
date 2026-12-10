@@ -1,0 +1,449 @@
+{
+  FreePascalOS
+  Copyright (C) 2026 Brandon Scott
+
+  This program is free software: you can redistribute it and/or modify
+  it under the terms of the GNU General Public License as published by
+  the Free Software Foundation, either version 3 of the License, or
+  (at your option) any later version.
+
+  This program is distributed in the hope that it will be useful,
+  but WITHOUT ANY WARRANTY; without even the implied warranty of
+  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+  GNU General Public License for more details.
+
+  You should have received a copy of the GNU General Public License
+  along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+  Translated from uBlock Origin (https://github.com/gorhill/uBlock),
+  Copyright (C) 2014-present Raymond Hill, under the GNU General Public
+  License version 3 (contentscript-extra.js: ProceduralFilterer;
+  contentscript.js: domWatcher).
+}
+
+{
+  The content blocker in a page, from the moment its script context is
+  ready (before the parser makes anything, so before any page script):
+
+  - Scriptlets: the page's "##+js()" calls run in its realm first. A
+    frame without a URL of its own (about:blank) takes its parent's.
+  - Procedural filters: run once the page has nodes, and again after
+    the DOM changes (nodes added or removed; attributes too when a
+    filter has ":watch-attr()"), at most once a frame: the changes are
+    gathered and the filters run in a task 16 ms on (uBO batches the
+    same way), so a change costs no layout, and nothing asks for a
+    frame (an animation frame callback would have every frame painted
+    on a page that keeps changing). Picked elements
+    are hidden through attributes (WebView.ProceduralHiding); ones no
+    longer picked are shown again. A filter that has cost more than its
+    budget (uBO: 200 ms, regained at 50 ms per 2 s; disabled under
+    -500 ms) stops.
+}
+unit WebView.ContentBlocking.Pages;
+
+{$mode objfpc}
+{$H+}
+
+interface
+
+uses
+  SysUtils,
+  Web.Dom,
+  Web.Atoms,
+  Web.Namespaces,
+  Web.Bindings.Context,
+  Web.EventLoop.Tasks,
+  Web.Navigation.Windows,
+  WebView.ProceduralCompiler,
+  WebView.ProceduralSelectors;
+
+type
+  TPageFilterer = class;
+
+  TPageEnvironment = class(TProceduralEnvironment)
+  private
+    FContext: TBindingContext;
+  public
+    constructor Create(Context: TBindingContext);
+    function ComputedValue(Element: TElement; const Prop, Pseudo: string): string; override;
+    function MediaMatches(const Query: string): Boolean; override;
+    function PathAndQuery: string; override;
+  end;
+
+  TFilterRunTask = class(TWebTask)
+  private
+    FFilterer: TPageFilterer;
+  public
+    procedure Run; override;
+  end;
+
+  TFilterBudget = record
+    Budget: Int64;
+    LastAllowance: QWord;
+  end;
+
+  { The procedural filters of one document. }
+  TPageFilterer = class(TDocumentObserver)
+  private
+    FContext: TBindingContext;
+    FDocument: TDocument;
+    FWindow: TWebWindow;
+    FEnvironment: TPageEnvironment;
+    FSelectors: array of TProceduralSelector;
+    FBudgets: array of TFilterBudget;
+    FStyled: TNodeArray;
+    FWatchAttributes: Boolean;
+    FTaskHandle: QWord;
+    FApplying: Boolean;
+    procedure Schedule;
+    procedure Unstyle(const Previous: TNodeArray);
+    procedure Style(const Nodes: TNodeArray; const Token: string; var Styled: TNodeArray; var Count: Integer);
+  public
+    constructor Create(Context: TBindingContext; Window: TWebWindow; const Procedural: array of string);
+    destructor Destroy; override;
+    { Runs every filter now. }
+    procedure Run;
+    procedure TreeMutated(Target: TNode; const Added, Removed: TNodeArray; PreviousSibling, NextSibling: TNode);
+      override;
+    procedure AttributeChanged(Element: TElement; LocalName: TAtom; NamespaceId: TNamespaceId;
+      const OldValue: string; HadValue: Boolean); override;
+    property Context: TBindingContext read FContext;
+  end;
+
+{ Chains the page hook (Web.Script.PageScripting.PageContextStartedHook);
+  done when the unit starts (it does nothing while ContentBlocker is
+  nil). }
+procedure InstallPageFilters;
+
+var
+  { Totals for the costs report: runs of a page's procedural filters,
+    and the milliseconds they took; scriptlet code put in pages. }
+  ProceduralRunCount: Int64;
+  ProceduralRunMilliseconds: Int64;
+  ScriptletInjectionCount: Int64;
+
+implementation
+
+uses
+  Classes,
+  Js.Values,
+  Css.MediaQueries,
+  Web.ScriptEnvironment,
+  Web.Script.PageScripting,
+  ContentBlocking.CosmeticMatcher,
+  WebView.ProceduralHiding,
+  WebView.ContentBlocking;
+
+const
+  BudgetMilliseconds = 200;
+  BatchMilliseconds = 16;
+
+var
+  PreviousContextStarted: TPageContextStartedHook;
+  Installed: Boolean;
+  Filterers: TList;
+
+constructor TPageEnvironment.Create(Context: TBindingContext);
+begin
+  inherited Create;
+  FContext := Context;
+end;
+
+function TPageEnvironment.ComputedValue(Element: TElement; const Prop, Pseudo: string): string;
+begin
+  Result := '';
+  if (FContext.Environment <> nil) and (FContext.Environment.Layout <> nil) then
+    Result := FContext.Environment.Layout.ComputedValue(Element, Prop, Pseudo);
+end;
+
+function TPageEnvironment.MediaMatches(const Query: string): Boolean;
+var
+  List: TCssMediaQueryList;
+begin
+  Result := False;
+  if FContext.Environment = nil then
+    Exit;
+  List := ParseMediaQueryText(Query);
+  if List = nil then
+    Exit;
+  try
+    Result := List.Matches(FContext.Environment.MediaEnvironment);
+  finally
+    List.Free;
+  end;
+end;
+
+function TPageEnvironment.PathAndQuery: string;
+begin
+  Result := PathAndQueryOfUrl(FContext.Document.Url);
+end;
+
+procedure TFilterRunTask.Run;
+begin
+  if (Filterers <> nil) and (Filterers.IndexOf(FFilterer) >= 0) then
+  begin
+    FFilterer.FTaskHandle := 0;
+    FFilterer.Run;
+  end;
+end;
+
+constructor TPageFilterer.Create(Context: TBindingContext; Window: TWebWindow; const Procedural: array of string);
+var
+  Index, Count: Integer;
+  Selector: TProceduralSelector;
+begin
+  inherited Create;
+  FContext := Context;
+  FDocument := Context.Document;
+  FWindow := Window;
+  FEnvironment := TPageEnvironment.Create(Context);
+  Count := 0;
+  SetLength(FSelectors, Length(Procedural));
+  for Index := 0 to High(Procedural) do
+  begin
+    Selector := CompileProceduralSelector(Procedural[Index]);
+    if Selector = nil then
+      Continue;
+    FSelectors[Count] := Selector;
+    if Selector.WatchesAttributes then
+      FWatchAttributes := True;
+    Inc(Count);
+  end;
+  SetLength(FSelectors, Count);
+  SetLength(FBudgets, Count);
+  for Index := 0 to Count - 1 do
+  begin
+    FBudgets[Index].Budget := BudgetMilliseconds;
+    FBudgets[Index].LastAllowance := GetTickCount64;
+  end;
+  FDocument.AddObserver(Self);
+  Filterers.Add(Self);
+  Schedule;
+end;
+
+destructor TPageFilterer.Destroy;
+var
+  Index: Integer;
+begin
+  Filterers.Remove(Self);
+  if (FTaskHandle <> 0) and (FWindow <> nil) and (FWindow.Loop <> nil) then
+    FWindow.Loop.CancelScheduledTask(FTaskHandle);
+  if FDocument <> nil then
+    FDocument.RemoveObserver(Self);
+  for Index := 0 to High(FSelectors) do
+    FSelectors[Index].Free;
+  FEnvironment.Free;
+  inherited Destroy;
+end;
+
+procedure TPageFilterer.Schedule;
+var
+  Task: TFilterRunTask;
+begin
+  if (FTaskHandle <> 0) or (FWindow = nil) or (FWindow.Loop = nil) or (Length(FSelectors) = 0) then
+    Exit;
+  Task := TFilterRunTask.Create;
+  Task.FFilterer := Self;
+  Task.Source := TaskSourceDomManipulation;
+  Task.Group := FDocument;
+  FTaskHandle := FWindow.Loop.ScheduleTask(Task, BatchMilliseconds);
+end;
+
+procedure TPageFilterer.TreeMutated(Target: TNode; const Added, Removed: TNodeArray; PreviousSibling,
+  NextSibling: TNode);
+begin
+  if not FApplying and ((Length(Added) > 0) or (Length(Removed) > 0)) then
+    Schedule;
+end;
+
+procedure TPageFilterer.AttributeChanged(Element: TElement; LocalName: TAtom; NamespaceId: TNamespaceId;
+  const OldValue: string; HadValue: Boolean);
+begin
+  if FWatchAttributes and not FApplying then
+    Schedule;
+end;
+
+function Contains(const Nodes: TNodeArray; Count: Integer; Node: TNode): Boolean;
+var
+  Index: Integer;
+begin
+  for Index := 0 to Count - 1 do
+    if Nodes[Index] = Node then
+      Exit(True);
+  Result := False;
+end;
+
+procedure TPageFilterer.Style(const Nodes: TNodeArray; const Token: string; var Styled: TNodeArray;
+  var Count: Integer);
+var
+  Index: Integer;
+  Element: TElement;
+begin
+  for Index := 0 to High(Nodes) do
+  begin
+    if not (Nodes[Index] is TElement) then
+      Continue;
+    Element := TElement(Nodes[Index]);
+    if not Element.HasAttribute(MasterToken) then
+      Element.SetAttribute(MasterToken, '');
+    if not Element.HasAttribute(Token) then
+      Element.SetAttribute(Token, '');
+    if not Contains(Styled, Count, Element) then
+    begin
+      if Count = Length(Styled) then
+        SetLength(Styled, Count * 2 + 8);
+      Styled[Count] := Element;
+      Inc(Count);
+    end;
+  end;
+end;
+
+procedure TPageFilterer.Unstyle(const Previous: TNodeArray);
+var
+  Index: Integer;
+begin
+  for Index := 0 to High(Previous) do
+    if not Contains(FStyled, Length(FStyled), Previous[Index]) and (Previous[Index] is TElement) then
+      TElement(Previous[Index]).RemoveAttribute(MasterToken);
+end;
+
+procedure TPageFilterer.Run;
+var
+  Index, Count: Integer;
+  Previous, Nodes, Styled: TNodeArray;
+  Started, Now, Spent: QWord;
+  Allowance: Int64;
+  Selector: TProceduralSelector;
+begin
+  if FDocument = nil then
+    Exit;
+  Started := GetTickCount64;
+  FApplying := True;
+  try
+    Previous := FStyled;
+    Styled := nil;
+    Count := 0;
+    for Index := 0 to High(FSelectors) do
+    begin
+      Now := GetTickCount64;
+      Allowance := Int64(Now - FBudgets[Index].LastAllowance) div 2000;
+      if Allowance >= 1 then
+      begin
+        Inc(FBudgets[Index].Budget, Allowance * 50);
+        if FBudgets[Index].Budget > BudgetMilliseconds then
+          FBudgets[Index].Budget := BudgetMilliseconds;
+        FBudgets[Index].LastAllowance := Now;
+      end;
+      if FBudgets[Index].Budget <= 0 then
+        Continue;
+      Selector := FSelectors[Index];
+      try
+        Nodes := ExecProceduralSelector(Selector, FDocument, FEnvironment);
+      except
+        Nodes := nil;
+      end;
+      Spent := GetTickCount64 - Now;
+      Dec(FBudgets[Index].Budget, Int64(Spent));
+      if FBudgets[Index].Budget < -500 then
+        FBudgets[Index].Budget := -$7FFFFFFF;
+      if Length(Nodes) = 0 then
+        Continue;
+      case Selector.Action of
+        ActionHide:
+          Style(Nodes, StyleToken(HideStyle), Styled, Count);
+        ActionStyle:
+          Style(Nodes, StyleToken(Selector.ActionText), Styled, Count);
+      else
+        ApplyRemovalAction(Selector, Nodes);
+      end;
+    end;
+    FStyled := Copy(Styled, 0, Count);
+    Unstyle(Previous);
+  finally
+    FApplying := False;
+  end;
+  Inc(ProceduralRunCount);
+  Inc(ProceduralRunMilliseconds, Int64(GetTickCount64 - Started));
+end;
+
+{ The URL whose filters a document takes: its own, or (about:blank,
+  srcdoc) its parent's. }
+function FilterUrlOf(Context: TBindingContext): string;
+begin
+  Result := '';
+  while Context <> nil do
+  begin
+    if Context.Document <> nil then
+    begin
+      Result := Context.Document.Url;
+      if (Copy(Result, 1, 7) = 'http://') or (Copy(Result, 1, 8) = 'https://') then
+        Exit;
+    end;
+    Context := Context.ParentContext;
+  end;
+end;
+
+procedure RunScriptlets(Context: TBindingContext; const Code: string);
+var
+  Value: TJsValue;
+  ErrorText: string;
+begin
+  Context.EnterScript;
+  try
+    Context.Engine.TryEvaluate(Code, '<content blocker>', Value, ErrorText);
+  finally
+    Context.LeaveScript;
+  end;
+  Inc(ScriptletInjectionCount);
+end;
+
+procedure PageContextStarted(Context: TBindingContext);
+var
+  Blocker: TContentBlocker;
+  Filters: TPageFilters;
+  NoSpecific: Boolean;
+  Code: string;
+begin
+  if Assigned(PreviousContextStarted) then
+    PreviousContextStarted(Context);
+  Blocker := ContentBlocker;
+  if (Blocker = nil) or (Context.Document = nil) then
+    Exit;
+  if not Blocker.PageFiltersFor(FilterUrlOf(Context), Filters, NoSpecific) then
+    Exit;
+  Code := Blocker.ScriptletCodeFor(Filters);
+  if Code <> '' then
+    RunScriptlets(Context, Code);
+  if not NoSpecific and (Length(Filters.Procedural) > 0) and (Context.Window is TWebWindow) then
+    TPageFilterer.Create(Context, TWebWindow(Context.Window), Filters.Procedural);
+end;
+
+procedure ContextGoing(Context: TBindingContext);
+var
+  Index: Integer;
+begin
+  if Filterers = nil then
+    Exit;
+  for Index := Filterers.Count - 1 downto 0 do
+    if TPageFilterer(Filterers[Index]).Context = Context then
+      TPageFilterer(Filterers[Index]).Free;
+end;
+
+procedure InstallPageFilters;
+begin
+  if Installed then
+    Exit;
+  Installed := True;
+  PreviousContextStarted := PageContextStartedHook;
+  PageContextStartedHook := @PageContextStarted;
+  AddContextGoingHook(@ContextGoing);
+end;
+
+initialization
+  Filterers := TList.Create;
+  InstallPageFilters;
+finalization
+  while Filterers.Count > 0 do
+    TPageFilterer(Filterers[Filterers.Count - 1]).Free;
+  FreeAndNil(Filterers);
+end.

@@ -219,7 +219,7 @@ begin
       if Mismatches <= 40 then
         WriteLn(Format('  #%d %s %s from %s: got %d expected %d (%s)', [Index, Requests[Index].Kind,
           Requests[Index].Url, Requests[Index].FrameUrl, Actual, Results[Index],
-          Image.Text(Image.Filter(Matcher.LastFilter)^.Raw)]));
+          Matcher.LastFilterText]));
     end;
   end;
   MatchMilliseconds := MilliSecondsBetween(Now, Started);

@@ -377,6 +377,7 @@ type
     procedure NoteUserGesture;
     function HasUserGesture: Boolean;
     function ScriptOpenWindow(const Url, Target, Features: string): Boolean;
+    function PopupBlockedByFilters(const Url: string): Boolean;
     function ScriptScreenMode(Kind: TScreenModeKind; Enter: Boolean): TScriptPermission;
     { Escape leaves the pointer lock, else fullscreen: True when it did. }
     function LeaveScreenModeByKey: Boolean;

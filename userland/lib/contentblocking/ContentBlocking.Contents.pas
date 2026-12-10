@@ -62,7 +62,10 @@ uses
   ContentBlocking.FilterOrigins,
   ContentBlocking.Backups,
   ContentBlocking.PickerFilters,
-  ContentBlocking.Events;
+  ContentBlocking.Events,
+  ContentBlocking.Resources,
+  ContentBlocking.Modifiers,
+  ContentBlocking.Scriptlets;
 
 implementation
 

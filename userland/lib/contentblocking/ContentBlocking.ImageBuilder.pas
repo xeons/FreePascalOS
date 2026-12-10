@@ -51,6 +51,9 @@ type
     FStrings: TStringPool;
     FFilters: TByteBuffer;
     FFilterCount: LongWord;
+    FExtras: TByteBuffer;
+    FHostRecords: TByteBuffer;
+    FHostRecordCount: LongWord;
     FDomainLists: TByteBuffer;
     FCosmetics: TByteBuffer;
     FCosmeticCount: LongWord;
@@ -64,9 +67,15 @@ type
   public
     constructor Create;
     destructor Destroy; override;
+    { Equal strings are stored once. }
     function AddString(const Text: string): TImageString;
     function AddLongString(const Text: string): TImageString;
+    { Text, inside Within (whose text is WithinText) when it is there. }
+    function AddStringWithin(const Text: string; constref Within: TImageString; const WithinText: string): TImageString;
     function AddFilter(constref Filter: TImageFilter): LongWord;
+    function AddHostRecord(Flags, ListNumber: Word): LongWord;
+    { An extra record (0 when Extra is all zeros). }
+    function AddFilterExtra(constref Extra: TImageFilterExtra): LongWord;
     { Entries as the options give them ("~x", "x.*", "/re/"); 0 for none. }
     function AddDomainList(const Entries: array of string): LongWord;
     { A token or site hash that lookups may find. }
@@ -78,8 +87,9 @@ type
     procedure AddCosmeticAtom(Key: QWord; Cosmetic: LongWord);
     procedure AddGenericSelector(Cosmetic: LongWord);
     procedure AddListName(const Name: string);
-    { A redirect or scriptlet resource: name, MIME type, body. }
-    procedure AddResource(const Name, MimeType, Body: string);
+    { A redirect or scriptlet resource (ContentBlocking.ImageFormat's
+      TImageResource; Aliases and Dependencies comma-separated). }
+    procedure AddResource(const Name, Aliases, MimeType, Body, Dependencies, FunctionName: string; Flags: LongWord);
     function Finish: TBytes;
     property FilterCount: LongWord read FFilterCount;
     property CosmeticCount: LongWord read FCosmeticCount;
@@ -146,6 +156,7 @@ begin
   { Offset 0 of the domain lists means "none". }
   FDomainLists.AppendZeros(8);
   FIndexLists.AppendZeros(8);
+  FExtras.AppendZeros(SizeOf(TImageFilterExtra));
   FPresence.AppendZeros(PresenceBitCount div 8);
 end;
 
@@ -162,7 +173,40 @@ end;
 
 function TImageBuilder.AddLongString(const Text: string): TImageString;
 begin
-  Result := FStrings.AddUnique(Text);
+  Result := FStrings.Add(Text);
+end;
+
+function TImageBuilder.AddStringWithin(const Text: string; constref Within: TImageString;
+  const WithinText: string): TImageString;
+var
+  Place: Integer;
+begin
+  Place := Pos(Text, WithinText);
+  if (Text = '') or (Place = 0) then
+    Exit(FStrings.Add(Text));
+  Result.Offset := Within.Offset + LongWord(Place - 1);
+  Result.Length := Length(Text);
+end;
+
+function TImageBuilder.AddHostRecord(Flags, ListNumber: Word): LongWord;
+var
+  Rec: TImageHostRecord;
+begin
+  Rec.Flags := Flags;
+  Rec.ListNumber := ListNumber;
+  FHostRecords.Append(Rec, SizeOf(Rec));
+  Result := FHostRecordCount;
+  Inc(FHostRecordCount);
+end;
+
+function TImageBuilder.AddFilterExtra(constref Extra: TImageFilterExtra): LongWord;
+var
+  Empty: TImageFilterExtra;
+begin
+  Empty := Default(TImageFilterExtra);
+  if CompareByte(Extra, Empty, SizeOf(Extra)) = 0 then
+    Exit(0);
+  Result := FExtras.Append(Extra, SizeOf(Extra));
 end;
 
 function TImageBuilder.AddFilter(constref Filter: TImageFilter): LongWord;
@@ -257,23 +301,28 @@ begin
   FLists.Append(Ref, SizeOf(Ref));
 end;
 
-procedure TImageBuilder.AddResource(const Name, MimeType, Body: string);
+procedure TImageBuilder.AddResource(const Name, Aliases, MimeType, Body, Dependencies, FunctionName: string;
+  Flags: LongWord);
 var
-  Refs: array[0..2] of TImageString;
+  Resource: TImageResource;
 begin
-  Refs[0] := FStrings.Add(Name);
-  Refs[1] := FStrings.Add(MimeType);
-  Refs[2] := FStrings.AddUnique(Body);
-  FResources.Append(Refs, SizeOf(Refs));
+  Resource := Default(TImageResource);
+  Resource.Name := FStrings.Add(Name);
+  Resource.Aliases := FStrings.Add(Aliases);
+  Resource.MimeType := FStrings.Add(MimeType);
+  Resource.Body := FStrings.Add(Body);
+  Resource.Dependencies := FStrings.Add(Dependencies);
+  Resource.FunctionName := FStrings.Add(FunctionName);
+  Resource.Flags := Flags;
+  FResources.Append(Resource, SizeOf(Resource));
 end;
 
 procedure TImageBuilder.WriteTable(var Atoms: TImageAtomList; var Output: TByteBuffer; out SlotCount: LongWord);
 var
-  Index, First, GroupCount: Integer;
+  Index, First, GroupCount, ItemCount: Integer;
   Slots: array of TImageSlot;
-  Mask, Place: PtrUInt;
-  ListOffset: LongWord;
-  Item: LongWord;
+  Place: LongWord;
+  CountOffset, Item: LongWord;
 begin
   if Atoms.Count > 1 then
     SortAtoms(Atoms.Items, 0, Atoms.Count - 1);
@@ -281,35 +330,47 @@ begin
   for Index := 0 to Atoms.Count - 1 do
     if (Index = 0) or (Atoms.Items[Index].Key <> Atoms.Items[Index - 1].Key) then
       Inc(GroupCount);
-  SlotCount := 16;
-  while SlotCount < LongWord(GroupCount) * 2 do
-    SlotCount := SlotCount * 2;
+  SlotCount := TableSlotCount(GroupCount);
   Slots := nil;
   SetLength(Slots, SlotCount);
-  FillChar(Slots[0], SlotCount * SizeOf(TImageSlot), 0);
-  Mask := SlotCount - 1;
+  if SlotCount > 0 then
+    FillChar(Slots[0], SlotCount * SizeOf(TImageSlot), 0);
   Index := 0;
   while Index < Atoms.Count do
   begin
     First := Index;
-    ListOffset := FIndexLists.Count;
+    ItemCount := 0;
     while (Index < Atoms.Count) and (Atoms.Items[Index].Key = Atoms.Items[First].Key) do
     begin
       if (Index = First) or (Atoms.Items[Index].Item <> Atoms.Items[Index - 1].Item) then
-      begin
-        Item := Atoms.Items[Index].Item;
-        FIndexLists.Append(Item, SizeOf(Item));
-      end;
+        Inc(ItemCount);
       Inc(Index);
     end;
-    Place := PtrUInt(Atoms.Items[First].Key) and Mask;
+    Place := SlotPlace(Atoms.Items[First].Key, SlotCount);
     while Slots[Place].Key <> 0 do
-      Place := (Place + 1) and Mask;
+    begin
+      Inc(Place);
+      if Place = SlotCount then
+        Place := 0;
+    end;
     Slots[Place].Key := Atoms.Items[First].Key;
-    Slots[Place].ListOffset := ListOffset;
-    Slots[Place].Count := (FIndexLists.Count - ListOffset) div SizeOf(LongWord);
+    if ItemCount = 1 then
+      Slots[Place].Ref := SlotSingleItem or Atoms.Items[First].Item
+    else
+    begin
+      Item := ItemCount;
+      CountOffset := FIndexLists.Append(Item, SizeOf(Item));
+      Slots[Place].Ref := CountOffset;
+      for ItemCount := First to Index - 1 do
+        if (ItemCount = First) or (Atoms.Items[ItemCount].Item <> Atoms.Items[ItemCount - 1].Item) then
+        begin
+          Item := Atoms.Items[ItemCount].Item;
+          FIndexLists.Append(Item, SizeOf(Item));
+        end;
+    end;
   end;
-  Output.Append(Slots[0], SlotCount * SizeOf(TImageSlot));
+  if SlotCount > 0 then
+    Output.Append(Slots[0], SlotCount * SizeOf(TImageSlot));
   Atoms.Items := nil;
   Atoms.Count := 0;
 end;
@@ -357,6 +418,8 @@ begin
   PutSection(SectionLists, FLists);
   PutSection(SectionResources, FResources);
   PutSection(SectionPresence, FPresence);
+  PutSection(SectionFilterExtras, FExtras);
+  PutSection(SectionHostRecords, FHostRecords);
   Output.Align;
   Header.ByteCount := Output.Count;
   Move(Header, Output.Bytes[0], SizeOf(Header));

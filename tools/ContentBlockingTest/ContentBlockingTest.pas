@@ -39,6 +39,9 @@ uses
   ContentBlockingTest.Cosmetic,
   ContentBlockingTest.Dynamic,
   ContentBlockingTest.Lists,
+  ContentBlockingTest.Modifiers,
+  ContentBlockingTest.Procedural,
+  ContentBlockingTest.Scriptlets,
   ContentBlockingTest.RequestData;
 
 var
@@ -53,6 +56,9 @@ begin
   RunCosmeticTests;
   RunDynamicTests;
   RunListTests;
+  RunProceduralTests;
+  RunScriptletTests(IncludeTrailingPathDelimiter(DataDirectory) + 'uBlock');
+  RunModifierTests(IncludeTrailingPathDelimiter(DataDirectory) + 'uBlock');
   RunRequestDataTest(DataDirectory);
   FinishChecks('CONTENT BLOCKING TEST');
 end.

@@ -182,6 +182,9 @@ WEBIPC_LIBRARY := $(USER_LIBRARY_OUTPUT)/libwebipc.so
 CONTENTBLOCKING_LIBRARY := $(USER_LIBRARY_OUTPUT)/libcontentblocking.so
 # The content blocker's filters for /lib/contentblocking (see their rule).
 FILTER_LIST_DIRECTORY ?= $(HOME)/Downloads/sources/filter-lists
+# A clone of uBO's sources (https://github.com/gorhill/uBlock): its
+# redirect resources and scriptlets go into the image when it is there.
+UBLOCK_SOURCES ?= $(HOME)/Downloads/sources/ublock-origin/uBlock
 CONTENT_BLOCKING_OUTPUT := $(USER_BUILD_DIRECTORY)/filters
 CONTENT_BLOCKING_STAMP := $(CONTENT_BLOCKING_OUTPUT)/.compiled
 CONTENT_BLOCKING_COMPILER := build/tools/ContentBlockingCompile
@@ -606,15 +609,17 @@ $(CONTENTBLOCKING_LIBRARY): $(JAVASCRIPT_LIBRARY) $(HTTP_LIBRARY) $(wildcard use
 # (The variables are set with the libraries' names above.)
 
 $(CONTENT_BLOCKING_COMPILER): tools/ContentBlockingCompile/ContentBlockingCompile.pas \
-		$(wildcard userland/lib/contentblocking/*.pas) userland/lib/http/Http.PublicSuffixes.pas
+		$(wildcard userland/lib/contentblocking/*.pas) userland/lib/http/Http.PublicSuffixes.pas \
+		$(wildcard userland/lib/javascript/*.pas)
 	@mkdir -p build/tools/content-blocking-compile-units
 	fpc -B -Mobjfpc -O2 -vew -Fuuserland/lib/contentblocking -Fuuserland/lib/javascript -Fuuserland/lib/http \
 		-FUbuild/tools/content-blocking-compile-units -o$@ tools/ContentBlockingCompile/ContentBlockingCompile.pas
 
 $(CONTENT_BLOCKING_STAMP): $(CONTENT_BLOCKING_COMPILER) $(CONTENT_BLOCKING_CATALOGUE) \
-		$(wildcard $(FILTER_LIST_DIRECTORY)/*.txt)
+		$(wildcard $(FILTER_LIST_DIRECTORY)/*.txt) $(wildcard $(UBLOCK_SOURCES)/src/js/resources/*.js)
 	@mkdir -p $(CONTENT_BLOCKING_OUTPUT)
-	$(CONTENT_BLOCKING_COMPILER) $(CONTENT_BLOCKING_CATALOGUE) $(FILTER_LIST_DIRECTORY) $(CONTENT_BLOCKING_OUTPUT) LICENSE
+	$(CONTENT_BLOCKING_COMPILER) $(CONTENT_BLOCKING_CATALOGUE) $(FILTER_LIST_DIRECTORY) $(CONTENT_BLOCKING_OUTPUT) LICENSE \
+		$(UBLOCK_SOURCES)
 	@touch $@
 
 # libwebview: TWebView, the control that shows web pages (libweb in a

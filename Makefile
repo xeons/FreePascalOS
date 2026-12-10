@@ -2287,12 +2287,19 @@ CONTENT_BLOCKING_TEST := build/tools/ContentBlockingTest
 CONTENT_BLOCKING_TEST_UNITS := build/tools/content-blocking-test-units
 CONTENT_BLOCKING_TEST_SOURCES := $(wildcard tools/ContentBlockingTest/*.pas) tools/CryptoTest/TestChecks.pas \
 	$(wildcard userland/lib/contentblocking/*.pas) $(wildcard userland/lib/javascript/*.pas) \
-	userland/lib/http/Http.PublicSuffixes.pas
+	userland/lib/http/Http.PublicSuffixes.pas $(wildcard userland/lib/webview/WebView.Procedural*.pas) \
+	userland/lib/webview/WebView.HtmlFilters.pas
 
-$(CONTENT_BLOCKING_TEST): $(CONTENT_BLOCKING_TEST_SOURCES)
+$(CONTENT_BLOCKING_TEST_UNITS)/.generated: userland/lib/web/make-tables.py $(wildcard userland/lib/web/data/*.txt)
 	@mkdir -p $(CONTENT_BLOCKING_TEST_UNITS)
-	fpc -B -Mobjfpc -O2 -vew -Futools/ContentBlockingTest -Futools/CryptoTest -Fuuserland/lib/contentblocking \
-		-Fuuserland/lib/javascript -Fuuserland/lib/http -FU$(CONTENT_BLOCKING_TEST_UNITS) -o$@ \
+	python3 -B userland/lib/web/make-tables.py $(CONTENT_BLOCKING_TEST_UNITS)
+	@touch $@
+
+$(CONTENT_BLOCKING_TEST): $(CONTENT_BLOCKING_TEST_SOURCES) $(CONTENT_BLOCKING_TEST_UNITS)/.generated
+	@mkdir -p $(CONTENT_BLOCKING_TEST_UNITS)
+	fpc -Mobjfpc -O2 -vew -Futools/ContentBlockingTest -Futools/CryptoTest -Fuuserland/lib/contentblocking \
+		-Fuuserland/lib/javascript -Fuuserland/lib/http -Fuuserland/lib/web -Fuuserland/lib/css \
+		-Fuuserland/lib/webview -Fi$(CONTENT_BLOCKING_TEST_UNITS) -FU$(CONTENT_BLOCKING_TEST_UNITS) -o$@ \
 		tools/ContentBlockingTest/ContentBlockingTest.pas
 
 content-blocking-test: $(CONTENT_BLOCKING_TEST)

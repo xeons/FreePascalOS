@@ -40,6 +40,8 @@ uses
   Js.RegExpMatcher;
 
 type
+  TStringArrayOfRegex = array of string;
+
   { One compiled regex and a matcher for it (one thread at a time). }
   TCompiledRegex = class
   private
@@ -51,6 +53,15 @@ type
     destructor Destroy; override;
     function Test(const Text: string): Boolean;
     function TestRange(Text: PAnsiChar; Count: Integer): Boolean;
+    { The first match from StartAt (1-based) on: its groups (0 the whole
+      match; '' for one that did not take part), where it starts and how
+      long it is. The text is taken byte by byte (URLs are ASCII). }
+    function Exec(const Text: string; StartAt: Integer; out Groups: TStringArrayOfRegex; out MatchStart,
+      MatchLength: Integer): Boolean;
+    { Text with the first match (every match when Global) replaced by
+      Replacement, where $1..$9 and $& are the groups and the match, and
+      $$ a dollar (String.prototype.replace's patterns). }
+    function Replace(const Text, Replacement: string; Global: Boolean): string;
   end;
 
 function IsUsableRegex(const Source: string; IgnoreCase: Boolean): Boolean;
@@ -103,6 +114,86 @@ end;
 function TCompiledRegex.TestRange(Text: PAnsiChar; Count: Integer): Boolean;
 begin
   Result := FMatcher.SearchLatin1(Text, Count, 0) = roMatch;
+end;
+
+function TCompiledRegex.Exec(const Text: string; StartAt: Integer; out Groups: TStringArrayOfRegex; out MatchStart,
+  MatchLength: Integer): Boolean;
+var
+  Index, Count: Integer;
+begin
+  Groups := nil;
+  MatchStart := 0;
+  MatchLength := 0;
+  Result := (StartAt >= 1) and (StartAt <= Length(Text) + 1) and
+    (FMatcher.SearchLatin1(PAnsiChar(Text), Length(Text), StartAt - 1) = roMatch);
+  if not Result then
+    Exit;
+  Count := Length(FMatcher.Captures) div 2;
+  SetLength(Groups, Count);
+  for Index := 0 to Count - 1 do
+    if (FMatcher.Captures[Index * 2] >= 0) and (FMatcher.Captures[Index * 2 + 1] >= 0) then
+      Groups[Index] := Copy(Text, FMatcher.Captures[Index * 2] + 1,
+        FMatcher.Captures[Index * 2 + 1] - FMatcher.Captures[Index * 2]);
+  MatchStart := FMatcher.Captures[0] + 1;
+  MatchLength := FMatcher.Captures[1] - FMatcher.Captures[0];
+end;
+
+function TCompiledRegex.Replace(const Text, Replacement: string; Global: Boolean): string;
+var
+  Position, MatchStart, MatchLength, Index, Group: Integer;
+  Groups: TStringArrayOfRegex;
+  Piece: string;
+begin
+  Result := '';
+  Position := 1;
+  while Exec(Text, Position, Groups, MatchStart, MatchLength) do
+  begin
+    Result := Result + Copy(Text, Position, MatchStart - Position);
+    Piece := '';
+    Index := 1;
+    while Index <= Length(Replacement) do
+    begin
+      if (Replacement[Index] = '$') and (Index < Length(Replacement)) then
+      begin
+        if Replacement[Index + 1] = '$' then
+        begin
+          Piece := Piece + '$';
+          Inc(Index, 2);
+          Continue;
+        end;
+        if Replacement[Index + 1] = '&' then
+        begin
+          Piece := Piece + Groups[0];
+          Inc(Index, 2);
+          Continue;
+        end;
+        if Replacement[Index + 1] in ['1'..'9'] then
+        begin
+          Group := Ord(Replacement[Index + 1]) - Ord('0');
+          if Group < Length(Groups) then
+          begin
+            Piece := Piece + Groups[Group];
+            Inc(Index, 2);
+            Continue;
+          end;
+        end;
+      end;
+      Piece := Piece + Replacement[Index];
+      Inc(Index);
+    end;
+    Result := Result + Piece;
+    Position := MatchStart + MatchLength;
+    if MatchLength = 0 then
+    begin
+      if Position <= Length(Text) then
+        Result := Result + Text[Position];
+      Inc(Position);
+    end;
+    if not Global or (Position > Length(Text) + 1) then
+      Break;
+  end;
+  if Position <= Length(Text) then
+    Result := Result + Copy(Text, Position, MaxInt);
 end;
 
 function TCompiledRegex.Test(const Text: string): Boolean;

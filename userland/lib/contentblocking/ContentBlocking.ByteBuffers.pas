@@ -171,8 +171,6 @@ begin
     Result.Length := 0;
     Exit;
   end;
-  if Length(Text) > 96 then
-    Exit(Store(Text));
   Hash := HashString64(Text);
   if Hash = 0 then
     Hash := 1;

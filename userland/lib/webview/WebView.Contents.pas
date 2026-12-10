@@ -42,6 +42,7 @@ uses
   WebView.PageInfo,
   WebView.DirtyAreas,
   WebView.ContentBlocking,
+  WebView.ContentBlocking.Pages,
   WebView.Engine,
   WebView.ContentProcess,
   WebView.NetworkService,

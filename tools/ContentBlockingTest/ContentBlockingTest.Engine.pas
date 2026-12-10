@@ -31,6 +31,8 @@ uses
   SysUtils,
   ContentBlocking.RequestTypes,
   ContentBlocking.Images,
+  ContentBlocking.Resources,
+  ContentBlocking.RequestDetails,
   ContentBlocking.NetworkMatcher;
 
 type
@@ -39,6 +41,10 @@ type
     Image: TFilterImage;
     Matcher: TNetworkMatcher;
     constructor Create(const ListText: string);
+    { From an untrusted list (Trusted False), with Resources. }
+    constructor CreateWith(const ListText: string; Trusted: Boolean; const Resources: TFilterResourceArray);
+    { A prepared request. }
+    procedure Prepare(out Details: TRequestDetails; const Url, DocumentUrl, TypeName: string);
     destructor Destroy; override;
     { 0 none, 1 block, 2 allow, as uBO's matchRequest. }
     function Match(const Url, DocumentUrl, TypeName: string; const Method: string = 'GET'): Integer;
@@ -46,13 +52,22 @@ type
   end;
 
 function ReadTextFile(const FileName: string): string;
+{ Checks that Actual is Expected, showing both when not. }
+procedure CheckEquals(const Expected, Actual, Name: string);
 
 implementation
 
 uses
   Classes,
-  ContentBlocking.RequestDetails,
+  TestChecks,
   ContentBlocking.ListCompiler;
+
+procedure CheckEquals(const Expected, Actual, Name: string);
+begin
+  if Expected <> Actual then
+    WriteLn('  ', Name, ': got [', Actual, '] expected [', Expected, ']');
+  Check(Expected = Actual, Name);
+end;
 
 function ReadTextFile(const FileName: string): string;
 var
@@ -74,6 +89,34 @@ begin
   inherited Create;
   Image := TFilterImage.FromBytes(CompileFilterLists(['test'], [ListText], [True]));
   Matcher := TNetworkMatcher.Create(Image);
+end;
+
+constructor TTestEngine.CreateWith(const ListText: string; Trusted: Boolean; const Resources: TFilterResourceArray);
+var
+  Compiler: TFilterListCompiler;
+begin
+  inherited Create;
+  Compiler := TFilterListCompiler.Create;
+  try
+    Compiler.AddList('test', ListText, Trusted);
+    Compiler.AddResources(Resources);
+    Image := TFilterImage.FromBytes(Compiler.Compile);
+  finally
+    Compiler.Free;
+  end;
+  Matcher := TNetworkMatcher.Create(Image);
+end;
+
+procedure TTestEngine.Prepare(out Details: TRequestDetails; const Url, DocumentUrl, TypeName: string);
+var
+  Kind: TRequestType;
+begin
+  RequestTypeFromName(TypeName, Kind);
+  Details := Default(TRequestDetails);
+  if (DocumentUrl = '') and (Kind = RequestMainFrame) then
+    Details.Prepare(Url, Url, Kind, 'GET')
+  else
+    Details.Prepare(Url, DocumentUrl, Kind, 'GET');
 end;
 
 destructor TTestEngine.Destroy;
@@ -101,7 +144,7 @@ function TTestEngine.LastFilterText: string;
 begin
   if not Matcher.LastFound then
     Exit('');
-  Result := Image.Text(Image.Filter(Matcher.LastFilter)^.Raw);
+  Result := Matcher.LastFilterText;
 end;
 
 end.

@@ -52,6 +52,8 @@ type
     Procedural: TCosmeticStrings;
     { Scriptlet calls: "name, argument, ...". }
     Scriptlets: TCosmeticStrings;
+    { Whether each scriptlet call came from a trusted list. }
+    ScriptletsTrusted: array of Boolean;
     { HTML filter selectors ("##^"), applied before the parser builds. }
     HtmlFilters: TCosmeticStrings;
     { Response headers to remove ("##^responseheader(name)"). }
@@ -124,7 +126,7 @@ var
   Exceptions, Seen: TStringSet;
   Pass, KeyIndex: Integer;
   Item: Int64;
-  Slot: PImageSlot;
+  Items: TSlotItems;
   Rec: PImageCosmetic;
   Body, Tag: string;
 begin
@@ -139,12 +141,11 @@ begin
     for Pass := 0 to 1 do
       for KeyIndex := 0 to High(Keys) do
       begin
-        Slot := Image.FindSlot(SectionCosmeticTable, CosmeticKey(Keys[KeyIndex]));
-        if Slot = nil then
+        if not Image.FindItems(SectionCosmeticTable, CosmeticKey(Keys[KeyIndex]), Items) then
           Continue;
-        for Item := 0 to Int64(Slot^.Count) - 1 do
+        for Item := 0 to Int64(Items.Count) - 1 do
         begin
-          Rec := Image.Cosmetic(Image.ListItem(Slot^, Item));
+          Rec := Image.Cosmetic(Items.Get(Item));
           Body := Image.Text(Rec^.Body);
           Tag := IntToStr(Rec^.Kind) + ':' + Body;
           if (Rec^.Flags and CosmeticFlagException) <> 0 then
@@ -164,7 +165,12 @@ begin
             CosmeticHide: AddString(Filters.Hide, Body);
             CosmeticStyle: AddString(Filters.Styles, Body);
             CosmeticProcedural: AddString(Filters.Procedural, Body);
-            CosmeticScriptlet: AddString(Filters.Scriptlets, Body);
+            CosmeticScriptlet:
+              begin
+                AddString(Filters.Scriptlets, Body);
+                SetLength(Filters.ScriptletsTrusted, Length(Filters.Scriptlets));
+                Filters.ScriptletsTrusted[High(Filters.ScriptletsTrusted)] := (Rec^.Flags and CosmeticFlagTrusted) <> 0;
+              end;
             CosmeticHtml: AddString(Filters.HtmlFilters, Body);
             CosmeticResponseHeader: AddString(Filters.ResponseHeaders, Body);
           end;
@@ -172,7 +178,10 @@ begin
       end;
     { "#@#+js()" with no arguments cancels every scriptlet of the page. }
     if Exceptions.Contains(IntToStr(CosmeticScriptlet) + ':') then
+    begin
       Filters.Scriptlets := nil;
+      Filters.ScriptletsTrusted := nil;
+    end;
   finally
     Seen.Free;
     Exceptions.Free;

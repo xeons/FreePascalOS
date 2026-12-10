@@ -89,6 +89,7 @@ uses
   Web.MemoryPressure,
   Web.Script.Watchdog,
   WebView.ContentBlocking,
+  WebView.ContentBlocking.Pages,
   WebBrowse.HostNetwork,
   WebBrowse.Preload,
   WebBrowse.Session;
