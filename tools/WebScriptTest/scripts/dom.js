@@ -71,9 +71,9 @@ check("dataset delete", !data.hasAttribute("data-foo-bar"));
 
 data.style.color = "red";
 data.style.marginTop = "4px";
-// libcss serializes a named color as rgb() (CSSOM keeps the keyword).
+// CSSOM keeps a named color's keyword.
 var red = data.style.color;
-check("style camel case", (red === "red" || red === "rgb(255, 0, 0)") && data.style.marginTop === "4px");
+check("style camel case", red === "red" && data.style.marginTop === "4px");
 check("style serializes into the attribute", data.getAttribute("style") === "color: " + red + "; margin-top: 4px;");
 data.style.setProperty("background-color", "blue", "important");
 check("setProperty with priority", data.style.getPropertyPriority("background-color") === "important");

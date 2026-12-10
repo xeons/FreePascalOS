@@ -80,6 +80,7 @@ implementation
 uses
   Web.Style.Animations,
   Css.ComputedStyle,
+  Css.ComputedValues,
   Css.PropertyIds,
   Css.Properties,
   Css.Keywords,
@@ -411,6 +412,68 @@ begin
   Result := SerializeNumber(Size) + 'px';
 end;
 
+{ The box side of a physical margin or padding longhand. }
+function EdgeSide(Id: TCssPropertyId; out IsMargin: Boolean; out Side: TBoxSide): Boolean;
+begin
+  Result := True;
+  IsMargin := Id in [cpMarginTop, cpMarginRight, cpMarginBottom, cpMarginLeft];
+  case Id of
+    cpMarginTop, cpPaddingTop: Side := sideTop;
+    cpMarginRight, cpPaddingRight: Side := sideRight;
+    cpMarginBottom, cpPaddingBottom: Side := sideBottom;
+    cpMarginLeft, cpPaddingLeft: Side := sideLeft;
+  else
+    Result := False;
+  end;
+end;
+
+{ A margin or padding that is not a plain length (a percentage, auto,
+  calc()) reads back as the laid-out one. }
+function NeedsUsedEdge(Style: TCssComputedStyle; Id: TCssPropertyId): Boolean;
+var
+  IsMargin: Boolean;
+  Side: TBoxSide;
+begin
+  Result := EdgeSide(Id, IsMargin, Side) and (Style.Value(Id)^.Kind <> cvLength);
+end;
+
+function UsedEdge(Box: TLayoutBox; Id: TCssPropertyId): string;
+var
+  IsMargin: Boolean;
+  Side: TBoxSide;
+begin
+  Result := '';
+  if (Box = nil) or (Box.Kind in [bkInline, bkText, bkLineBreak]) or not EdgeSide(Id, IsMargin, Side) then
+    Exit;
+  if IsMargin then
+    Result := SerializeNumber(Box.Margin[Side]) + 'px'
+  else
+    Result := SerializeNumber(Box.Padding[Side]) + 'px';
+end;
+
+{ min-width and min-height auto are 0px outside flex and grid
+  containers. }
+function ResolvedMinimumSize(Element: TElement; Style: TCssComputedStyle; Id: TCssPropertyId;
+  Layout: TDocumentLayout): string;
+var
+  ParentBox: TLayoutBox;
+  Display: TCssKeyword;
+begin
+  Result := '';
+  if not (Id in [cpMinWidth, cpMinHeight]) or not IsComputedKeyword(Style.Value(Id)^, kwAuto) then
+    Exit;
+  if Element.ParentNode = nil then
+    Exit('0px');
+  ParentBox := Layout.BoxOf(Element.ParentNode);
+  if (ParentBox <> nil) and (ParentBox.Style <> nil) then
+  begin
+    Display := ParentBox.Style.Keyword(cpDisplay);
+    if KeywordIn(Display, [kwFlex, kwInlineFlex, kwGrid, kwInlineGrid]) then
+      Exit;
+  end;
+  Result := '0px';
+end;
+
 function TDocumentScriptLayout.CssAnimations(Element: TElement): TScriptCssAnimationArray;
 var
   Infos: TCssAnimationInfoArray;
@@ -507,6 +570,18 @@ begin
     if NeedsLayout then
     begin
       Result := UsedSize(Layout.BoxOf(Element), Id);
+      if Result <> '' then
+        Exit;
+    end;
+    if (Pseudo = peNone) and NeedsUsedEdge(Style, Id) and Ready then
+    begin
+      Result := UsedEdge(Layout.BoxOf(Element), Id);
+      if Result <> '' then
+        Exit;
+    end;
+    if Pseudo = peNone then
+    begin
+      Result := ResolvedMinimumSize(Element, Style, Id, Layout);
       if Result <> '' then
         Exit;
     end;

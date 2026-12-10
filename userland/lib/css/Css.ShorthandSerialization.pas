@@ -125,6 +125,16 @@ begin
   SetLength(Result, Count);
 end;
 
+{ Whether a part is its longhand's initial value (transparent computes
+  to rgba(0, 0, 0, 0)). }
+function IsInitial(const Part: string; Id: TCssPropertyId): Boolean;
+var
+  Initial: string;
+begin
+  Initial := InitialText(Id);
+  Result := (Part = Initial) or ((Initial = 'transparent') and (Part = 'rgba(0, 0, 0, 0)'));
+end;
+
 { ---- writing helpers ---- }
 
 procedure AddItem(var Text: string; const Item: string);
@@ -162,11 +172,11 @@ end;
 function BorderSideText(const Width, Style, Color: string; WidthId, StyleId, ColorId: TCssPropertyId): string;
 begin
   Result := '';
-  if Width <> InitialText(WidthId) then
+  if not IsInitial(Width, WidthId) then
     AddItem(Result, Width);
-  if Style <> InitialText(StyleId) then
+  if not IsInitial(Style, StyleId) then
     AddItem(Result, Style);
-  if Color <> InitialText(ColorId) then
+  if not IsInitial(Color, ColorId) then
     AddItem(Result, Color);
   if Result = '' then
     Result := Width;
@@ -258,11 +268,11 @@ function BorderImageText(const Parts: array of string): string;
 var
   HasSource, HasSlice, HasWidth, HasOutset, HasRepeat: Boolean;
 begin
-  HasSource := Parts[0] <> InitialText(cpBorderImageSource);
-  HasSlice := Parts[1] <> InitialText(cpBorderImageSlice);
-  HasWidth := Parts[2] <> InitialText(cpBorderImageWidth);
-  HasOutset := Parts[3] <> InitialText(cpBorderImageOutset);
-  HasRepeat := Parts[4] <> InitialText(cpBorderImageRepeat);
+  HasSource := not IsInitial(Parts[0], cpBorderImageSource);
+  HasSlice := not IsInitial(Parts[1], cpBorderImageSlice);
+  HasWidth := not IsInitial(Parts[2], cpBorderImageWidth);
+  HasOutset := not IsInitial(Parts[3], cpBorderImageOutset);
+  HasRepeat := not IsInitial(Parts[4], cpBorderImageRepeat);
   if not (HasSource or HasSlice or HasWidth or HasOutset or HasRepeat) then
     Exit(Parts[0]);
   Result := '';
@@ -291,7 +301,7 @@ begin
   Result := '';
   { border resets border-image: set otherwise, border cannot say so. }
   for Index := 12 to 16 do
-    if Parts[Index] <> InitialText(ShorthandLonghands(cpBorder)[Index]) then
+    if not IsInitial(Parts[Index], ShorthandLonghands(cpBorder)[Index]) then
       Exit;
   for Index := 1 to 3 do
     if (Parts[Index] <> Parts[0]) or (Parts[4 + Index] <> Parts[4]) or (Parts[8 + Index] <> Parts[8]) then
@@ -329,30 +339,30 @@ begin
   for Index := 0 to Count - 1 do
   begin
     Layer := '';
-    if Layers[0][Index] <> InitialText(cpBackgroundImage) then
+    if not IsInitial(Layers[0][Index], cpBackgroundImage) then
       AddItem(Layer, Layers[0][Index]);
-    if (Layers[1][Index] <> InitialText(cpBackgroundPositionX)) or
-      (Layers[2][Index] <> InitialText(cpBackgroundPositionY)) or
-      (Layers[3][Index] <> InitialText(cpBackgroundSize)) then
+    if (not IsInitial(Layers[1][Index], cpBackgroundPositionX)) or
+      (not IsInitial(Layers[2][Index], cpBackgroundPositionY)) or
+      (not IsInitial(Layers[3][Index], cpBackgroundSize)) then
     begin
       Position := Layers[1][Index] + ' ' + Layers[2][Index];
-      if Layers[3][Index] <> InitialText(cpBackgroundSize) then
+      if not IsInitial(Layers[3][Index], cpBackgroundSize) then
         Position := Position + ' / ' + Layers[3][Index];
       AddItem(Layer, Position);
     end;
-    if Layers[4][Index] <> InitialText(cpBackgroundRepeat) then
+    if not IsInitial(Layers[4][Index], cpBackgroundRepeat) then
       AddItem(Layer, Layers[4][Index]);
-    if Layers[5][Index] <> InitialText(cpBackgroundAttachment) then
+    if not IsInitial(Layers[5][Index], cpBackgroundAttachment) then
       AddItem(Layer, Layers[5][Index]);
     Origin := Layers[6][Index];
     Clip := Layers[7][Index];
-    if (Origin <> InitialText(cpBackgroundOrigin)) or (Clip <> InitialText(cpBackgroundClip)) then
+    if (not IsInitial(Origin, cpBackgroundOrigin)) or (not IsInitial(Clip, cpBackgroundClip)) then
     begin
       AddItem(Layer, Origin);
       if Clip <> Origin then
         AddItem(Layer, Clip);
     end;
-    if (Index = Count - 1) and (Parts[0] <> InitialText(cpBackgroundColor)) then
+    if (Index = Count - 1) and (not IsInitial(Parts[0], cpBackgroundColor)) then
       AddItem(Layer, Parts[0]);
     if Layer = '' then
       Layer := Layers[0][Index];
@@ -375,17 +385,17 @@ begin
     Exit;
   for Index := 0 to Count - 1 do
   begin
-    HasImage := Layers[0][Index] <> InitialText(cpMaskImage);
-    HasPosition := (Layers[1][Index] <> InitialText(cpMaskPositionX)) or
-      (Layers[2][Index] <> InitialText(cpMaskPositionY));
-    HasSize := Layers[3][Index] <> InitialText(cpMaskSize);
-    HasRepeat := Layers[4][Index] <> InitialText(cpMaskRepeat);
+    HasImage := not IsInitial(Layers[0][Index], cpMaskImage);
+    HasPosition := (not IsInitial(Layers[1][Index], cpMaskPositionX)) or
+      (not IsInitial(Layers[2][Index], cpMaskPositionY));
+    HasSize := not IsInitial(Layers[3][Index], cpMaskSize);
+    HasRepeat := not IsInitial(Layers[4][Index], cpMaskRepeat);
     Origin := Layers[5][Index];
     Clip := Layers[6][Index];
-    HasOrigin := Origin <> InitialText(cpMaskOrigin);
-    HasClip := Clip <> InitialText(cpMaskClip);
-    HasMode := Layers[7][Index] <> InitialText(cpMaskMode);
-    HasComposite := Layers[8][Index] <> InitialText(cpMaskComposite);
+    HasOrigin := not IsInitial(Origin, cpMaskOrigin);
+    HasClip := not IsInitial(Clip, cpMaskClip);
+    HasMode := not IsInitial(Layers[7][Index], cpMaskMode);
+    HasComposite := not IsInitial(Layers[8][Index], cpMaskComposite);
     Layer := '';
     if HasImage then
       AddItem(Layer, Layers[0][Index]);
@@ -433,10 +443,10 @@ begin
     Exit;
   for Index := 0 to Count - 1 do
   begin
-    HasDuration := Layers[1][Index] <> InitialText(cpTransitionDuration);
-    HasTiming := Layers[2][Index] <> InitialText(cpTransitionTimingFunction);
-    HasDelay := Layers[3][Index] <> InitialText(cpTransitionDelay);
-    HasBehavior := Layers[4][Index] <> InitialText(cpTransitionBehavior);
+    HasDuration := not IsInitial(Layers[1][Index], cpTransitionDuration);
+    HasTiming := not IsInitial(Layers[2][Index], cpTransitionTimingFunction);
+    HasDelay := not IsInitial(Layers[3][Index], cpTransitionDelay);
+    HasBehavior := not IsInitial(Layers[4][Index], cpTransitionBehavior);
     Layer := '';
     if (Layers[0][Index] <> 'all') or not (HasDuration or HasTiming or HasDelay or HasBehavior) then
       AddItem(Layer, Layers[0][Index]);
@@ -470,7 +480,7 @@ begin
   { animation resets animation-composition but cannot set it. }
   Composition := SplitTopLevel(Parts[8], ',');
   for Index := 0 to High(Composition) do
-    if Composition[Index] <> InitialText(cpAnimationComposition) then
+    if not IsInitial(Composition[Index], cpAnimationComposition) then
       Exit;
   if not SplitLayers(Parts[0..7], Layers, Count) then
     Exit;
@@ -479,23 +489,23 @@ begin
     Name := Layers[0][Index];
     Duration := Layers[1][Index];
     HasDuration := (Duration <> 'auto') and (Duration <> '0s');
-    HasDelay := Layers[3][Index] <> InitialText(cpAnimationDelay);
+    HasDelay := not IsInitial(Layers[3][Index], cpAnimationDelay);
     Layer := '';
     if HasDuration or HasDelay then
       AddItem(Layer, Duration);
-    if (Layers[2][Index] <> InitialText(cpAnimationTimingFunction)) or IsTimingKeyword(Name) then
+    if (not IsInitial(Layers[2][Index], cpAnimationTimingFunction)) or IsTimingKeyword(Name) then
       AddItem(Layer, Layers[2][Index]);
     if HasDelay then
       AddItem(Layer, Layers[3][Index]);
-    if Layers[4][Index] <> InitialText(cpAnimationIterationCount) then
+    if not IsInitial(Layers[4][Index], cpAnimationIterationCount) then
       AddItem(Layer, Layers[4][Index]);
-    if (Layers[5][Index] <> InitialText(cpAnimationDirection)) or (Name = 'normal') or (Name = 'reverse') or
+    if (not IsInitial(Layers[5][Index], cpAnimationDirection)) or (Name = 'normal') or (Name = 'reverse') or
       (Name = 'alternate') or (Name = 'alternate-reverse') then
       AddItem(Layer, Layers[5][Index]);
-    if (Layers[6][Index] <> InitialText(cpAnimationFillMode)) or (Name = 'forwards') or (Name = 'backwards') or
+    if (not IsInitial(Layers[6][Index], cpAnimationFillMode)) or (Name = 'forwards') or (Name = 'backwards') or
       (Name = 'both') then
       AddItem(Layer, Layers[6][Index]);
-    if (Layers[7][Index] <> InitialText(cpAnimationPlayState)) or (Name = 'running') or (Name = 'paused') then
+    if (not IsInitial(Layers[7][Index], cpAnimationPlayState)) or (Name = 'running') or (Name = 'paused') then
       AddItem(Layer, Layers[7][Index]);
     if (Name <> 'none') or (Layer = '') then
       AddItem(Layer, Name);
@@ -531,7 +541,7 @@ begin
   Result := '';
   Longhands := ShorthandLonghands(cpFont);
   for Index := 7 to High(Parts) do
-    if Parts[Index] <> InitialText(Longhands[Index]) then
+    if not IsInitial(Parts[Index], Longhands[Index]) then
       Exit;
   if (Parts[1] <> 'normal') and (Parts[1] <> 'small-caps') then
     Exit;
@@ -585,9 +595,9 @@ function TextDecorationText(const Parts: array of string): string;
 var
   SolidStyle, CurrentColor, AutoThickness: Boolean;
 begin
-  SolidStyle := Parts[1] = InitialText(cpTextDecorationStyle);
-  CurrentColor := Parts[2] = InitialText(cpTextDecorationColor);
-  AutoThickness := Parts[3] = InitialText(cpTextDecorationThickness);
+  SolidStyle := IsInitial(Parts[1], cpTextDecorationStyle);
+  CurrentColor := IsInitial(Parts[2], cpTextDecorationColor);
+  AutoThickness := IsInitial(Parts[3], cpTextDecorationThickness);
   Result := '';
   if (SolidStyle and CurrentColor and AutoThickness) or (Parts[0] <> 'none') then
     AddItem(Result, Parts[0]);
@@ -603,11 +613,11 @@ end;
 function ListStyleText(const Parts: array of string): string;
 begin
   Result := '';
-  if (Parts[0] <> InitialText(cpListStylePosition)) or (Parts[2] = 'outside') then
+  if (not IsInitial(Parts[0], cpListStylePosition)) or (Parts[2] = 'outside') then
     AddItem(Result, Parts[0]);
-  if Parts[1] <> InitialText(cpListStyleImage) then
+  if not IsInitial(Parts[1], cpListStyleImage) then
     AddItem(Result, Parts[1]);
-  if Parts[2] <> InitialText(cpListStyleType) then
+  if not IsInitial(Parts[2], cpListStyleType) then
     AddItem(Result, Parts[2]);
   if Result = '' then
     Result := Parts[0];
@@ -701,11 +711,11 @@ begin
       begin
         { Written color, style, width; the style alone when all are initial. }
         { auto and currentcolor both draw in the text color. }
-        if (Parts[2] <> InitialText(cpOutlineColor)) and (Parts[2] <> 'currentcolor') then
+        if (not IsInitial(Parts[2], cpOutlineColor)) and (Parts[2] <> 'currentcolor') then
           AddItem(Result, Parts[2]);
-        if Parts[1] <> InitialText(cpOutlineStyle) then
+        if not IsInitial(Parts[1], cpOutlineStyle) then
           AddItem(Result, Parts[1]);
-        if Parts[0] <> InitialText(cpOutlineWidth) then
+        if not IsInitial(Parts[0], cpOutlineWidth) then
           AddItem(Result, Parts[0]);
         if Result = '' then
           Result := Parts[1];
@@ -716,9 +726,9 @@ begin
     cpFont: Result := FontText(Parts);
     cpFontVariant: Result := FontVariantText(Parts);
     cpFlexFlow:
-      if Parts[1] = InitialText(cpFlexWrap) then
+      if IsInitial(Parts[1], cpFlexWrap) then
         Result := Parts[0]
-      else if Parts[0] = InitialText(cpFlexDirection) then
+      else if IsInitial(Parts[0], cpFlexDirection) then
         Result := Parts[1]
       else
         Result := Parts[0] + ' ' + Parts[1];

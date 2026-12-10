@@ -87,7 +87,7 @@ var
 implementation
 
 uses
-  Css.Tokens, Css.Properties, Css.Serialization, Css.Shorthands, Css.ShorthandSerialization;
+  Css.Tokens, Css.Properties, Css.Serialization, Css.Shorthands, Css.ShorthandSerialization, Css.ResolvedValues;
 
 constructor TCssComputedStyle.Create;
 begin
@@ -192,7 +192,11 @@ begin
     Exit;
   SetLength(Parts, System.Length(Longhands));
   for Index := 0 to High(Longhands) do
-    Parts[Index] := Style.SerializeProperty(Longhands[Index]);
+    { text-decoration leaves its color out when it is currentcolor. }
+    if (Longhands[Index] = cpTextDecorationColor) and (Style.Value(cpTextDecorationColor)^.Kind = cvCurrentColor) then
+      Parts[Index] := 'currentcolor'
+    else
+      Parts[Index] := Style.SerializeProperty(Longhands[Index]);
   Result := SerializeShorthandParts(Id, Parts);
 end;
 
@@ -204,7 +208,10 @@ begin
     Exit(SerializeShorthand(Self, Id));
   if IsLogical(Id) then
     Id := PhysicalOf(Self, Id);
-  Result := SerializeComputed(Value(Id)^);
+  { getComputedStyle's resolved value where it is not the computed one. }
+  Result := ResolvedText(Id, Value(Id)^, Color, FontSize);
+  if Result = '' then
+    Result := SerializeComputed(Value(Id)^);
 end;
 
 function TCssComputedStyle.IsDisplayNone: Boolean;

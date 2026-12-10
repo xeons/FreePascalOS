@@ -1098,9 +1098,10 @@ begin
   Second := ParseLonghandPart(Expansion.Longhands[1], Cursor);
   if Second = nil then
   begin
-    { One value sets both; a baseline value is start for justification. }
-    if First.IsKeyword(kwBaseline) or ((First.Kind = vkList) and (First.Count = 2) and
-      First.Items[1].IsKeyword(kwBaseline)) then
+    { One value sets both; a baseline value is start for justify-content
+      (which has no baseline). }
+    if (Expansion.Longhands[0] = cpAlignContent) and (First.IsKeyword(kwBaseline) or
+      ((First.Kind = vkList) and (First.Count = 2) and First.Items[1].IsKeyword(kwBaseline))) then
       Second := NewKeyword(kwStart)
     else
       Second := First.AddRef;

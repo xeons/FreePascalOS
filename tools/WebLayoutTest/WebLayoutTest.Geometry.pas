@@ -49,7 +49,7 @@ const
     '<div id=scroller style="height:50px;overflow:auto"><div style="height:30px"></div>' +
     '<div id=inside style="height:200px"></div></div>' +
     '<span id=empty></span>' +
-    '<div id=sized style="width:50%;padding:5px;border:2px solid;height:auto"><p style="margin:0;height:30px"></p></div>' +
+    '<div id=sized style="width:50%;padding:5px;border:2px solid;height:auto;margin:0 auto;padding-left:1%"><p style="margin:0;height:30px"></p></div>' +
     '<div id=bordered style="box-sizing:border-box;width:100px;padding:10px;height:40px"></div>' +
     { An image grid's tile (reCAPTCHA): a relative inline-block three
       times its 100px box, moved by percentages of the box. }
@@ -352,6 +352,15 @@ begin
     Check((ScriptLayout.ComputedValue(Document.GetElementById('bordered'), 'width') = '100px') and
       (ScriptLayout.ComputedValue(Document.GetElementById('bordered'), 'height') = '40px'),
       'geometry: with box-sizing: border-box the border box size');
+    { Margins and paddings that are not lengths read back laid out;
+      min-width auto is 0px outside flex and grid containers. }
+    Check((ScriptLayout.ComputedValue(Document.GetElementById('sized'), 'margin-left') = '191.5px') and
+      (ScriptLayout.ComputedValue(Document.GetElementById('sized'), 'padding-left') = '8px') and
+      (ScriptLayout.ComputedValue(Document.GetElementById('sized'), 'min-width') = '0px'),
+      'geometry: resolved margin, padding and min-width (' +
+      ScriptLayout.ComputedValue(Document.GetElementById('sized'), 'margin-left') + ', ' +
+      ScriptLayout.ComputedValue(Document.GetElementById('sized'), 'padding-left') + ', ' +
+      ScriptLayout.ComputedValue(Document.GetElementById('sized'), 'min-width') + ')');
     Check(ScriptLayout.ComputedValue(Document.GetElementById('short'), 'width') = 'auto',
       'geometry: an inline box''s width stays auto');
     Check((ScriptLayout.ComputedValue(Document.GetElementById('hidden'), 'color') = 'rgb(1, 2, 3)') and

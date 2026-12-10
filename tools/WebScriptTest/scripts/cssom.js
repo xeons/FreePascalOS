@@ -15,8 +15,8 @@ var rules = sheet.cssRules;
 check("cssRules", rules.length === 3 && rules === sheet.cssRules && rules[0] === rules.item(0) &&
   rules[0] instanceof CSSStyleRule && rules[1] instanceof CSSMediaRule && rules[2] instanceof CSSKeyframesRule);
 var first = rules[0];
-check("CSSStyleRule", first.selectorText === "p" && first.style.color === "rgb(255, 0, 0)" && first.type === 1 &&
-  first.parentStyleSheet === sheet && first.parentRule === null && first.cssText === "p { color: rgb(255, 0, 0); }");
+check("CSSStyleRule", first.selectorText === "p" && first.style.color === "red" && first.type === 1 &&
+  first.parentStyleSheet === sheet && first.parentRule === null && first.cssText === "p { color: red; }");
 check("CSSMediaRule", rules[1].conditionText === "(min-width: 1px)" && rules[1].media.mediaText === "(min-width: 1px)" &&
   rules[1].cssRules.length === 1 && rules[1].cssRules[0].parentRule === rules[1] && rules[1].type === 4);
 check("CSSKeyframesRule", rules[2].name === "spin" && rules[2].length === 2 && rules[2][0].keyText === "0%" &&
@@ -37,9 +37,9 @@ sheet.deleteRule(0);
 check("deleteRule", rules.length === 4 && rules[0] === first);
 check("a removed rule keeps answering", typeof removed.cssText === "string");
 first.style.setProperty("background-color", "green");
-check("rule.style changes the rule", first.cssText === "p { color: rgb(255, 0, 0); background-color: rgb(0, 128, 0); }");
+check("rule.style changes the rule", first.cssText === "p { color: red; background-color: green; }");
 first.style.color = "";
-check("removing through rule.style", first.style.color === "" && first.style.backgroundColor === "rgb(0, 128, 0)");
+check("removing through rule.style", first.style.color === "" && first.style.backgroundColor === "green");
 first.selectorText = "p.b, em";
 check("selectorText", first.selectorText === "p.b, em");
 first.selectorText = "!!";

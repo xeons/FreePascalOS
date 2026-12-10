@@ -769,23 +769,12 @@ begin
         else
           SnapBorderWidth(Width^, Context.Resolution);
       end;
+    { An outline's and a column rule's width stay with no style (the
+      painters skip them), as browsers report them. }
     pgOutline:
-      begin
-        Width := StructValue(Struct, PropertySlot(cpOutlineWidth));
-        if KeywordOfComputed(StructValue(Struct, PropertySlot(cpOutlineStyle))^) = kwNone then
-          Width^ := ComputedLength(0)
-        else
-          SnapBorderWidth(Width^, Context.Resolution);
-      end;
+      SnapBorderWidth(StructValue(Struct, PropertySlot(cpOutlineWidth))^, Context.Resolution);
     pgColumn:
-      begin
-        Width := StructValue(Struct, PropertySlot(cpColumnRuleWidth));
-        Style := KeywordOfComputed(StructValue(Struct, PropertySlot(cpColumnRuleStyle))^);
-        if (Style = kwNone) or (Style = kwHidden) then
-          Width^ := ComputedLength(0)
-        else
-          SnapBorderWidth(Width^, Context.Resolution);
-      end;
+      SnapBorderWidth(StructValue(Struct, PropertySlot(cpColumnRuleWidth))^, Context.Resolution);
     pgBox:
       begin
         Display := StructValue(Struct, PropertySlot(cpDisplay));

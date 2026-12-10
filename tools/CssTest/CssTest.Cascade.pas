@@ -246,7 +246,8 @@ begin
     CheckComputed(Outer, 'height', '80px', 'vh against the viewport');
     CheckComputed(Outer, 'min-width', '192px', 'inches');
     CheckComputed(Outer, 'line-height', '48px', 'line-height in em is a length');
-    CheckComputed(Body, 'line-height', '1.5', 'a line-height number stays a number');
+    Check(Body.Style.Value(cpLineHeight)^.Kind = cvNumber, 'a line-height number stays a number');
+    CheckComputed(Body, 'line-height', '24px', 'a line-height number reads back in px (resolved value)');
     CheckComputed(Outer, 'outline-width', '3px', 'outline width');
     CheckComputed(Outer, 'border-bottom-width', '3px', 'border widths of every side');
     CheckComputed(Inner, 'font-size', '28.8px', 'larger');
@@ -262,7 +263,8 @@ begin
     CheckComputed(Leaf, 'font-weight', '400', 'lighter');
     CheckComputed(Leaf, 'font-size', '30.8px', 'calc with em against the parent');
     CheckComputed(Leaf, 'width', 'min(10px, 5%)', 'min() with a percentage stays a calculation');
-    CheckComputed(Leaf, 'border-left-color', 'currentcolor', 'currentcolor stays');
+    Check(Leaf.Style.Value(cpBorderLeftColor)^.Kind = cvCurrentColor, 'currentcolor stays');
+    CheckComputed(Leaf, 'border-left-color', 'rgb(0, 0, 0)', 'currentcolor reads back as the color');
     CheckComputed(Leaf, 'margin-top', '20px', 'an inherited custom property');
     CheckComputed(Leaf, 'line-height', '48px', 'line-height inherits its computed length');
     CheckComputed(Floated, 'display', 'flex', 'a float is blockified');
@@ -444,6 +446,44 @@ end;
   shadow or a gradient it computes to a color too. scrollbar-color and
   text-underline-offset inherit. }
 { white-space is a shorthand: text-wrap changes its wrapping part only. }
+{ getComputedStyle's resolved values (answers from Firefox): the color
+  for currentcolor, px line heights, matrices for transforms, seconds,
+  percentages for position keywords, computed shorthands. }
+procedure TestResolvedValues;
+var
+  S: TStyler;
+  Html, Box: TTestElement;
+begin
+  StartStyler(S, False);
+  try
+    Html := AddElement(nil, 'html', []);
+    S.Root := Html;
+    Box := AddElement(Html, 'div', []);
+    AddSheet(S, 'div { color: rgb(1, 2, 3); font-size: 20px; line-height: 1.5; caret-color: auto;'#10 +
+      ' transform: translateX(10px) scale(2); transition: opacity 200ms; font-stretch: condensed;'#10 +
+      ' background: url(a.png) right 10px bottom no-repeat; object-position: left; transform-origin: top;'#10 +
+      ' rotate: 0.5turn; background-size: 10px; border-top: 2px solid; outline: dashed }', coAuthor);
+    StyleAll(S);
+    CheckComputed(Box, 'caret-color', 'rgb(1, 2, 3)', 'caret-color: auto is the color');
+    CheckComputed(Box, 'border-top-color', 'rgb(1, 2, 3)', 'currentcolor is the color');
+    CheckComputed(Box, 'line-height', '30px', 'line-height 1.5 at 20px');
+    CheckComputed(Box, 'transform', 'matrix(2, 0, 0, 2, 10, 0)', 'transform functions as one matrix');
+    CheckComputed(Box, 'transition-duration', '0.2s', 'times in seconds');
+    CheckComputed(Box, 'font-stretch', '75%', 'font-stretch keywords as percentages');
+    CheckComputed(Box, 'background-position-x', 'calc(100% - 10px)', 'right 10px');
+    CheckComputed(Box, 'background-position-y', '100%', 'bottom');
+    CheckComputed(Box, 'object-position', '0% 50%', 'object-position: left');
+    CheckComputed(Box, 'transform-origin', '50% 0%', 'transform-origin: top');
+    CheckComputed(Box, 'rotate', '180deg', 'rotate in degrees');
+    CheckComputed(Box, 'background-size', '10px auto', 'one background-size value');
+    CheckComputed(Box, 'border-top', '2px solid rgb(1, 2, 3)', 'a computed border side');
+    CheckComputed(Box, 'outline', 'rgb(1, 2, 3) dashed 3px', 'a computed outline');
+    CheckComputed(Box, 'transition', 'opacity 0.2s', 'a computed transition');
+  finally
+    StopStyler(S);
+  end;
+end;
+
 procedure TestWhiteSpace;
 var
   S: TStyler;
@@ -764,6 +804,7 @@ begin
   TestColorSchemes;
   TestWhiteSpace;
   TestContainerQueries;
+  TestResolvedValues;
   TestColors;
   TestCustomPropertySets;
   TestCustomPropertySharing;
