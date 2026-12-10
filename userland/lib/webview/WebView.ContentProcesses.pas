@@ -75,6 +75,7 @@ type
     FMaximumViewsPerProcess: Integer;
     FMemoryLimitMegabytes: LongWord;
     FSandboxed: Boolean;
+    FBlockContent: Boolean;
     FProgramPath: string;
     procedure Deliver(Item: TContentDelivery);
     procedure DrainQueue;
@@ -108,6 +109,8 @@ type
     property MaximumViewsPerProcess: Integer read FMaximumViewsPerProcess write FMaximumViewsPerProcess;
     property MemoryLimitMegabytes: LongWord read FMemoryLimitMegabytes write FMemoryLimitMegabytes;
     property Sandboxed: Boolean read FSandboxed write FSandboxed;
+    { Content processes run the content blocker (WebView.ContentBlocking). }
+    property BlockContent: Boolean read FBlockContent write FBlockContent;
     property ProgramPath: string read FProgramPath write FProgramPath;
   end;
 
@@ -174,6 +177,7 @@ begin
   else
     FMemoryLimitMegabytes := DefaultMemoryLimitMegabytes;
   FSandboxed := True;
+  FBlockContent := True;
   FProgramPath := DefaultContentProgram;
   FPingTimer := TTimer.Create(Self);
   FPingTimer.Interval := PingIntervalMilliseconds;
@@ -327,7 +331,7 @@ begin
   if CreateChannel(First, Second) <> ErrorNone then
     Exit;
   Arguments := nil;
-  SetLength(Arguments, 9);
+  SetLength(Arguments, 10);
   Arguments[0] := FProgramPath;
   Arguments[1] := '--channel=' + IntToStr(Second);
   Arguments[2] := '--site=' + Site;
@@ -341,6 +345,10 @@ begin
     Arguments[7] := '--no-sandbox';
   { The accent too: the content process does not read the settings. }
   Arguments[8] := '--accent=' + AccentToText(Theme.Accent);
+  if FBlockContent then
+    Arguments[9] := '--block-content'
+  else
+    Arguments[9] := '--no-block-content';
   ArgumentPointers := nil;
   SetLength(ArgumentPointers, Length(Arguments) + 1);
   for Index := 0 to High(Arguments) do

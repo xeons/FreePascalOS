@@ -88,6 +88,7 @@ uses
   Web.Bindings.Context,
   Web.MemoryPressure,
   Web.Script.Watchdog,
+  WebView.ContentBlocking,
   WebBrowse.HostNetwork,
   WebBrowse.Preload,
   WebBrowse.Session;
@@ -99,7 +100,7 @@ var
 
 procedure Usage;
 begin
-  WriteLn(StdErr, 'usage: webbrowse [-o OUT.png] [-w W] [-h H] [-s SCALE] [-y Y] [--full] [-l FILE] [--dom FILE] [-c] [-n]');
+  WriteLn(StdErr, 'usage: webbrowse [-o OUT.png] [-w W] [-h H] [-s SCALE] [-y Y] [--full] [-l FILE] [--dom FILE] [-c] [-n] [-b FILTER-IMAGE]');
   WriteLn(StdErr, '         [--live] [-p] [-m] [-t SECONDS] [-q MS] [--stall S] [--memory-limit MIB] [--no-script] [--every-frame] [-e JS] [--do STEP]... [-f FONTDIR] [--user-fonts DIR] [-v] URL');
   Halt(2);
 end;
@@ -144,6 +145,10 @@ begin
       Options.ShowConsole := True
     else if Argument = '-n' then
       Options.ShowNetwork := True
+    else if Argument = '-b' then
+      { The content blocker, with a filter image (a system disk's
+        build/ARCH/user/filters/default-filters.image). }
+      StartContentBlocking(NextArgument)
     else if Argument = '--live' then
       Options.LiveNetwork := True
     else if Argument = '-p' then

@@ -211,6 +211,7 @@ uses
   Web.Fetch.MixedContent,
   Web.Fetch.CspChecks,
   Web.Fetch.ReferrerPolicy,
+  Web.Fetch.BlockingHook,
   Web.Fetch.ServiceWorkerHook;
 
 constructor TJobIdData.Create(Id: QWord);
@@ -565,8 +566,8 @@ end;
 procedure TFetcher.MainFetch(Job: TFetchJob);
 var
   Request: TFetchRequest;
-  Current: TUrlRecord;
-  Referrer: string;
+  Current, Neutered: TUrlRecord;
+  Referrer, RedirectUrl: string;
 begin
   Request := Job.Request;
   Job.Referrer := '';
@@ -585,6 +586,21 @@ begin
   begin
     FailJob(Job, 'blocked by the Content Security Policy (' + SerializeUrl(Current) + ')');
     Exit;
+  end;
+  { The content blocker: a blocked request is a network error, a
+    redirected one is answered by a neutered resource. }
+  case JudgeRequestForBlocking(Request, False, RedirectUrl) of
+    VerdictBlock:
+      begin
+        FailJob(Job, 'blocked by the content blocker (' + SerializeUrl(Current) + ')');
+        Exit;
+      end;
+    VerdictRedirect:
+      if ParseUrl(RedirectUrl, Neutered) then
+      begin
+        Request.UrlList[High(Request.UrlList)] := Neutered;
+        Current := Neutered;
+      end;
   end;
   if (Request.Mode = FetchModeSameOrigin) and (Current.Scheme <> 'data') and
      not SameOrigin(Request.Origin, OriginOfUrl(Current)) then

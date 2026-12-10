@@ -45,6 +45,7 @@ type
     { The accent of a theme that follows one ("#rrggbb"), or ''. }
     Accent: string;
     Sandbox: Boolean;
+    BlockContent: Boolean;
   end;
 
 { Reads the command line; False (with a message) when it is not usable. }
@@ -80,6 +81,7 @@ uses
   Web.Storage.OriginData,
   WebContent.IndexedDb,
   Web.Workers.ServiceWorkers,
+  WebView.ContentBlocking,
   WebContent.Views,
   WebContent.Sandbox,
   Web.Bindings.Context,
@@ -118,6 +120,7 @@ begin
   Options.Dpi := 96;
   Options.ScriptRunLimitMilliseconds := DefaultScriptRunLimitMilliseconds;
   Options.Sandbox := True;
+  Options.BlockContent := True;
   Problem := '';
   for Index := 1 to ParamCount do
   begin
@@ -146,6 +149,10 @@ begin
       Options.Sandbox := False
     else if ParamStr(Index) = '--sandbox' then
       Options.Sandbox := True
+    else if ParamStr(Index) = '--block-content' then
+      Options.BlockContent := True
+    else if ParamStr(Index) = '--no-block-content' then
+      Options.BlockContent := False
     else
     begin
       Problem := 'unknown option ' + ParamStr(Index);
@@ -392,6 +399,10 @@ begin
     ProcessMemoryLimit := Int64(Options.MemoryLimitMegabytes) * 1024 * 1024;
     ProcessMemoryQuery := @CommittedBytes;
   end;
+  { The content blocker's filter image is mapped (and the public
+    suffixes it needs read) before the sandbox closes the files. }
+  if Options.BlockContent then
+    StartContentBlocking;
   Hello := EnterSandbox(Options.Sandbox, Options.MemoryLimitMegabytes);
   WriteLn(StdErr, 'webcontent: ', CurrentProcessId, ' for ', Options.Site, ': ', Hello);
   Runner := TContentProcessRunner.Create(Options);
