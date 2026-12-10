@@ -56,6 +56,11 @@ function HasAttrFunction(const Tokens: TCssTokenArray): Boolean;
   no fallback, a typed attr()). }
 function SubstituteAttributes(const Tokens: TCssTokenArray; Attributes: TCssAttributeLookup;
   out Output: TCssTokenArray): Boolean;
+{ Whether Text is one value of Syntax, a single type name such as <length>
+  or '*'. }
+function MatchesSyntax(const Syntax, Text: string; out Tokens: TCssTokenArray): Boolean;
+{ Whether Syntax is '*' or a single type name MatchesSyntax knows. }
+function IsSimpleSyntax(const Syntax: string): Boolean;
 
 implementation
 
@@ -93,6 +98,22 @@ begin
   Result.Text := Text;
   Result.Number := Number;
   Result.Match := -1;
+end;
+
+const
+  SimpleSyntaxes: array[0..11] of string = ('*', '<length>', '<percentage>', '<length-percentage>', '<number>',
+    '<integer>', '<angle>', '<time>', '<color>', '<custom-ident>', '<string>', '<url>');
+
+function IsSimpleSyntax(const Syntax: string): Boolean;
+var
+  Name: string;
+  Index: Integer;
+begin
+  Name := AsciiLowercase(Trim(Syntax));
+  for Index := 0 to High(SimpleSyntaxes) do
+    if SimpleSyntaxes[Index] = Name then
+      Exit(True);
+  Result := False;
 end;
 
 { Whether Text, parsed as CSS, is one value of Syntax (a type name such as

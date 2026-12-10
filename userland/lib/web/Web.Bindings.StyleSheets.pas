@@ -1051,6 +1051,7 @@ begin
     if (Parsed = nil) or (Length(TCssKeyframesRule(Parsed).Rules) <> 1) then
       RaiseDomError(SyntaxError, 'the key text cannot be parsed');
     Rule.Offsets := Copy(TCssKeyframeRule(TCssKeyframesRule(Parsed).Rules[0]).Offsets);
+    Rule.RangeNames := Copy(TCssKeyframeRule(TCssKeyframesRule(Parsed).Rules[0]).RangeNames);
   finally
     Parsed.Free;
   end;

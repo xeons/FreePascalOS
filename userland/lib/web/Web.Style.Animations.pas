@@ -570,8 +570,11 @@ begin
     Rule := TCssKeyframeRule(Running.Keyframes.Rules[Index]);
     if not DeclaresProperty(Rule.Declarations, Id) then
       Continue;
+    { Offsets inside a view timeline range only apply to scroll-driven
+      animations, which are not run. }
     for Offset := 0 to High(Rule.Offsets) do
-      AddPoint(Rule.Offsets[Offset], Running.KeyframeStyles[Index]);
+      if (Offset > High(Rule.RangeNames)) or (Rule.RangeNames[Offset] = '') then
+        AddPoint(Rule.Offsets[Offset], Running.KeyframeStyles[Index]);
   end;
   if Length(Points) = 0 then
     Exit;

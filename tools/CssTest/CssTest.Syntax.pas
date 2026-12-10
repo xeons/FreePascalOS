@@ -501,6 +501,19 @@ begin
     ':focus-visible, :fullscreen, :user-invalid { }');
   CheckSheet('::-moz-range-thumb { }', '::-moz-range-thumb { }');
   CheckSheet(':has(:has(p)) { }', '');
+  CheckSheet('@keyframes x { entry 0% { opacity: 0 } exit 100%, to { opacity: 1 } }',
+    '@keyframes x {'#10'  entry 0% { opacity: 0; }'#10'  exit 100%, 100% { opacity: 1; }'#10'}');
+  CheckSheet('@keyframes x { entry { opacity: 0 } }', '@keyframes x {'#10'}');
+  CheckSheet('@page wide { size: A4 landscape; margin: 1cm; @top-center { content: "x" } }',
+    '@page wide { size: a4 landscape; margin: 1cm; }');
+  CheckSheet('@page { size: 8.5in 11in }', '@page { size: 8.5in 11in; }');
+  CheckSheet('@page { size: landscape a4 a5 }', '@page { }');
+  CheckSheet('@property --bad { syntax: "<length>"; inherits: false; }', '');
+  CheckSheet('@property --rel { syntax: "<length>"; inherits: false; initial-value: 2em }', '');
+  CheckSheet('@property --wrong { syntax: "<length>"; inherits: false; initial-value: red }', '');
+  CheckSheet('@property --any { syntax: "*"; inherits: false }', '@property --any { syntax: "*"; inherits: false; }');
+  CheckSheet('@property --ok { syntax: "<length>"; inherits: false; initial-value: 2px }',
+    '@property --ok { syntax: "<length>"; inherits: false; initial-value: 2px; }');
   CheckSheet(':has(:is(:has(p))) { }', ':has(:is()) { }');
   CheckSheet('a, b:foo { color: red } c { color: red }', 'c { color: red; }');
   CheckSheet('@import "a.css" layer(x) supports(display: grid) print; a { }',

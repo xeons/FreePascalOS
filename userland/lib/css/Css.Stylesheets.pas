@@ -213,6 +213,10 @@ type
   public
     { Offsets from 0 to 1. }
     Offsets: array of Double;
+    { For each offset, the view timeline range it is in (entry, exit,
+      cover, contain, entry-crossing, exit-crossing), or '' for the whole
+      animation. }
+    RangeNames: array of string;
     Declarations: TCssDeclarationBlock;
     destructor Destroy; override;
     function KeyText: string;
@@ -225,10 +229,19 @@ type
     function Serialize(const Indent: string = ''): string; override;
   end;
 
+  { A margin box of a page (@top-center and the other fifteen). }
+  TCssPageMarginBox = record
+    Name: string;
+    Declarations: TCssDeclarationBlock;
+  end;
+
   TCssPageRule = class(TCssRule)
   public
     SelectorText: string;
     Declarations: TCssDeclarationBlock;
+    { The size descriptor as written (lowercase), or ''. }
+    Size: string;
+    MarginBoxes: array of TCssPageMarginBox;
     destructor Destroy; override;
     function Serialize(const Indent: string = ''): string; override;
   end;
@@ -733,6 +746,8 @@ begin
   begin
     if Index > 0 then
       Result := Result + ', ';
+    if (Index <= High(RangeNames)) and (RangeNames[Index] <> '') then
+      Result := Result + RangeNames[Index] + ' ';
     Result := Result + SerializeNumber(Offsets[Index] * 100) + '%';
   end;
 end;
@@ -754,7 +769,11 @@ begin
 end;
 
 destructor TCssPageRule.Destroy;
+var
+  Index: Integer;
 begin
+  for Index := 0 to High(MarginBoxes) do
+    MarginBoxes[Index].Declarations.Free;
   Declarations.Free;
   inherited Destroy;
 end;
@@ -767,6 +786,10 @@ begin
   if SelectorText <> '' then
     Result := Result + SelectorText + ' ';
   Text := Declarations.Serialize;
+  { Margin boxes are rules of their own, not part of the text (as in other
+    engines). }
+  if Size <> '' then
+    Text := Trim('size: ' + Size + '; ' + Text);
   Result := Result + '{';
   if Text <> '' then
     Result := Result + ' ' + Text;
