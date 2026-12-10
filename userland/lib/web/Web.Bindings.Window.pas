@@ -456,11 +456,16 @@ end;
 
 function Window_structuredClone(var Call: TBindingCall): TJsValue;
 var
-  Helper, Value: TJsValue;
+  Helper: TJsValue;
+  Values: array[0..1] of TJsValue;
 begin
   Helper := Context(Call).Singleton(SingletonStructuredClone);
-  Value := Call.Script(0);
-  Result := Call.Realm.Call(Helper, JsUndefined, @Value, 1);
+  Values[0] := Call.Script(0);
+  if Call.PassedCount >= 2 then
+    Values[1] := Call.RawArguments^[1]
+  else
+    Values[1] := JsUndefined;
+  Result := Call.Realm.Call(Helper, JsUndefined, @Values[0], 2);
   if Result = JsException then
     raise EBindingPendingException.Create('');
 end;

@@ -55,10 +55,30 @@ try {
   twice = error.name === "DataCloneError";
 }
 
+// A port the message refers to as well as transfers: the receiver's data
+// refers to the port it receives (postMessage({ port }, "*", [port])).
+var referred = null;
+window.addEventListener("message", function (event) {
+  if (event.data !== null && typeof event.data === "object" && event.data.kind === "referred") referred = event;
+});
+child.eval("var carrier = new MessageChannel();" +
+  "parent.postMessage({ kind: 'referred', port: carrier.port2 }, '*', [carrier.port2]);");
+var sameRealm = null;
+var inRealm = new MessageChannel();
+var carriedPort = new MessageChannel();
+inRealm.port2.onmessage = function (event) { sameRealm = event; };
+inRealm.port1.postMessage({ port: carriedPort.port1 }, [carriedPort.port1]);
+var untransferred = null;
+try {
+  inRealm.port1.postMessage({ port: carriedPort.port2 });
+} catch (error) {
+  untransferred = error.name;
+}
+
 var rounds = 0;
 function after() {
   // The exchange takes several tasks: run them until it settles.
-  while (replies.length < 2 && rounds < 20) {
+  while ((replies.length < 2 || referred === null || sameRealm === null) && rounds < 20) {
     rounds++;
     runTimers();
   }
@@ -79,4 +99,10 @@ function after() {
   check("a port in a channel message", carried !== null && carried.ports.length === 1 &&
     carried.ports[0] !== third.port1 && carried.data === "with a port" && throughMoved === "to the moved port");
   check("a transferred port cannot be sent again", twice);
+  check("a port the message refers to is the port received (from another realm)", referred !== null &&
+    referred.ports.length === 1 && referred.data.port === referred.ports[0] && referred.data.port instanceof MessagePort);
+  check("a port the message refers to is the port received (through a channel)", sameRealm !== null &&
+    sameRealm.ports.length === 1 && sameRealm.data.port === sameRealm.ports[0] &&
+    sameRealm.data.port !== carriedPort.port1);
+  check("a port the message refers to without transferring it cannot be cloned", untransferred === "DataCloneError");
 }

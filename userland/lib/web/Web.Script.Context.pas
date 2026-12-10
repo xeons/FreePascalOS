@@ -163,7 +163,6 @@ uses
   Web.Bindings.MutationObservers,
   Web.Bindings.UrlResolution,
   Web.Script.Timers,
-  Web.Script.Prelude,
   Web.Script.Natives,
   Web.Script.Frames,
   Js.Operations,
@@ -303,7 +302,7 @@ end;
 procedure TScriptContext.Setup;
 var
   Global: TJsObject;
-  Clone, Hooks: TJsValue;
+  Clone: TJsValue;
 begin
   FPreparesScripts := True;
   FReadyState := 'complete';
@@ -319,12 +318,9 @@ begin
     Global.DeleteProperty(Engine.Realm, Engine.Realm.Intern('clearTimeout'));
     Global.DeleteProperty(Engine.Realm, Engine.Realm.Intern('clearInterval'));
   end;
-  Clone := Engine.Evaluate(StructuredCloneSource, 'prelude');
+  { structuredClone is the platform's (platform/54-structured-clone.js). }
+  Clone := GetProperty(Engine.Realm, Singleton(SingletonPlatformInternal), Engine.Realm.Intern('structuredClone'));
   SetSingleton(SingletonStructuredClone, Clone);
-  { The platform scripts' clone hooks (serializable platform objects). }
-  Hooks := GetProperty(Engine.Realm, Singleton(SingletonPlatformInternal), Engine.Realm.Intern('cloneHooks'));
-  if JsIsObject(Clone) and JsIsObject(Hooks) then
-    JsAsObject(Clone).CreateDataProperty(Engine.Realm, Engine.Realm.Intern('hooks'), Hooks);
   { The document's wrapper is a root: every wrapper of its tree lives
     with it. }
   WrapNode(Document);

@@ -46,6 +46,14 @@
   function clone(message) {
     return structuredCloneOf(message);
   }
+  // Data from another realm whose ports (SentPorts, in order) arrive as
+  // endpoints: the clone refers to the ports made here for them where
+  // the data does (54-structured-clone.js).
+  function cloneArriving(data, sentPorts, endpoints) {
+    if (sentPorts === undefined || sentPorts.length === 0)
+      return { data: clone(data), ports: importEndpoints(endpoints) };
+    return internal.cloneTransferring(data, sentPorts, function () { return importEndpoints(endpoints); });
+  }
 
   // The MessagePorts of a transfer argument: a sequence, or an options
   // dictionary with transfer (StructuredSerializeOptions). Other
@@ -102,7 +110,7 @@
       return;
     }
     if (state.relay !== null) {
-      state.relay.post(data, ports.map(exportPort));
+      state.relay.post(data, ports.map(exportPort), ports);
       return;
     }
     state.queue.push({ data: data, ports: ports });
@@ -115,12 +123,13 @@
     const state = portState(port);
     state.transferred = true;
     const endpoint = createObject(null);
-    endpoint.post = function (data, endpoints) {
+    endpoint.post = function (data, endpoints, sentPorts) {
       // From the other realm's port: as if this port had sent it.
-      const cloned = clone(data);
-      const ports = importEndpoints(endpoints);
+      const arrived = cloneArriving(data, sentPorts, endpoints);
+      const cloned = arrived.data;
+      const ports = arrived.ports;
       if (state.closed) return;
-      if (state.remote !== null) state.remote.post(cloned, ports.map(exportPort));
+      if (state.remote !== null) state.remote.post(cloned, ports.map(exportPort), ports);
       else if (state.other !== null) deliverToPort(state.other, cloned, ports);
       else if (state.link !== null)
         natives.linkPost(state.link, internal.serializeMessage(cloned, ports), ports.map(portToLink));
@@ -130,7 +139,7 @@
       const queued = state.queue;
       state.queue = [];
       for (let index = 0; index < queued.length; index++)
-        sink.post(queued[index].data, queued[index].ports.map(exportPort));
+        sink.post(queued[index].data, queued[index].ports.map(exportPort), queued[index].ports);
     };
     endpoint.close = function () {
       closePort(port);
@@ -232,7 +241,8 @@
       message: function (text, ids) {
         const received = receiveThroughLink(text, ids);
         if (relayState.closed) return;
-        if (relayState.remote !== null) relayState.remote.post(received.data, received.ports.map(exportPort));
+        if (relayState.remote !== null)
+          relayState.remote.post(received.data, received.ports.map(exportPort), received.ports);
         else if (relayState.other !== null) deliverToPort(relayState.other, received.data, received.ports);
       },
       closed: function () {
@@ -251,9 +261,9 @@
   function sinkFor(port) {
     const state = portState(port);
     const sink = createObject(null);
-    sink.post = function (data, endpoints) {
-      const cloned = clone(data);
-      deliverToPort(port, cloned, importEndpoints(endpoints));
+    sink.post = function (data, endpoints, sentPorts) {
+      const arrived = cloneArriving(data, sentPorts, endpoints);
+      deliverToPort(port, arrived.data, arrived.ports);
     };
     sink.close = function () {
       state.remote = null;
@@ -343,8 +353,12 @@
       }
       targetOrigin = parsed.origin;
     }
-    const data = clone(message);
-    const messagePorts = transferList === undefined || transferList === null ? [] : receivedPorts(transferList);
+    // Ports the message refers to become the ports made for the target.
+    const transferred = internal.cloneTransferring(message, transferList, function () {
+      return receivedPorts(transferList);
+    });
+    const data = transferred.data;
+    const messagePorts = transferred.ports;
     internal.queueTask(function () {
       if (targetOrigin !== "*" && targetOrigin !== global.origin) {
         for (const port of messagePorts) closePort(port);
@@ -370,7 +384,7 @@
           "contains the source port.", "DataCloneError");
       if (state.closed || state.transferred) return;
       if (state.remote !== null) {
-        state.remote.post(message, ports.map(exportPort));
+        state.remote.post(message, ports.map(exportPort), ports);
         return;
       }
       if (state.link !== null) {
@@ -379,8 +393,10 @@
         return;
       }
       if (state.other === null) return;
-      const data = clone(message);
-      deliverToPort(state.other, data, ports.map(movePort));
+      const transferred = internal.cloneTransferring(message, transferOrOptions, function (sent) {
+        return sent.map(movePort);
+      });
+      deliverToPort(state.other, transferred.data, transferred.ports);
     }
     start() {
       const state = portState(this);
