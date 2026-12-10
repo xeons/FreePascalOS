@@ -143,6 +143,14 @@ begin
     cpScrollPaddingBlock: Result := Ids([cpScrollPaddingBlockStart, cpScrollPaddingBlockEnd]);
     cpScrollPaddingInline: Result := Ids([cpScrollPaddingInlineStart, cpScrollPaddingInlineEnd]);
     cpOverscrollBehavior: Result := Ids([cpOverscrollBehaviorX, cpOverscrollBehaviorY]);
+    cpContainIntrinsicSize: Result := Ids([cpContainIntrinsicWidth, cpContainIntrinsicHeight]);
+    cpTextEmphasis: Result := Ids([cpTextEmphasisStyle, cpTextEmphasisColor]);
+    cpMarker: Result := Ids([cpMarkerStart, cpMarkerMid, cpMarkerEnd]);
+    cpFontSynthesis: Result := Ids([cpFontSynthesisWeight, cpFontSynthesisStyle, cpFontSynthesisSmallCaps,
+      cpFontSynthesisPosition]);
+    cpPageBreakBefore: Result := Ids([cpBreakBefore]);
+    cpPageBreakAfter: Result := Ids([cpBreakAfter]);
+    cpPageBreakInside: Result := Ids([cpBreakInside]);
     cpListStyle: Result := Ids([cpListStylePosition, cpListStyleImage, cpListStyleType]);
     cpTextDecoration: Result := Ids([cpTextDecorationLine, cpTextDecorationStyle, cpTextDecorationColor,
       cpTextDecorationThickness]);
@@ -1494,6 +1502,80 @@ begin
   Result := True;
 end;
 
+{ marker: one value for marker-start, -mid and -end. }
+function ExpandMarker(var Expansion: TExpansion; var Cursor: TCssTokenCursor): Boolean;
+var
+  Value: TCssValue;
+begin
+  Value := ParseLonghandPart(cpMarkerStart, Cursor);
+  Result := Value <> nil;
+  if Result then
+    PutShared(Expansion, [cpMarkerStart, cpMarkerMid, cpMarkerEnd], Value);
+end;
+
+{ font-synthesis: none | [weight || style || small-caps || position]; the
+  parts named are auto, the others none. }
+function ExpandFontSynthesis(var Expansion: TExpansion; var Cursor: TCssTokenCursor): Boolean;
+const
+  Parts: array[0..3] of string = ('weight', 'style', 'small-caps', 'position');
+var
+  Named: array[0..3] of Boolean;
+  Token: PCssToken;
+  Index, Found: Integer;
+begin
+  Result := False;
+  for Index := 0 to 3 do
+    Named[Index] := False;
+  Token := Cursor.NextNonWhitespace;
+  if (Token^.Kind = tkIdent) and AsciiSameText(Token^.Text, 'none') then
+  else
+  begin
+    repeat
+      if Token^.Kind <> tkIdent then
+        Exit;
+      Found := -1;
+      for Index := 0 to 3 do
+        if AsciiSameText(Token^.Text, Parts[Index]) then
+          Found := Index;
+      if (Found < 0) or Named[Found] then
+        Exit;
+      Named[Found] := True;
+      Cursor.SkipWhitespace;
+      if Cursor.AtEnd then
+        Break;
+      Token := Cursor.Next;
+    until False;
+  end;
+  for Index := 0 to 3 do
+    if Named[Index] then
+      Put(Expansion, Expansion.Longhands[Index], NewKeyword(kwAuto))
+    else
+      Put(Expansion, Expansion.Longhands[Index], NewKeyword(kwNone));
+  Result := True;
+end;
+
+{ page-break-before, -after and -inside: the legacy names of break-*,
+  with always meaning page. }
+function ExpandPageBreak(var Expansion: TExpansion; var Cursor: TCssTokenCursor): Boolean;
+var
+  Keyword: TCssKeyword;
+begin
+  Result := False;
+  Keyword := PeekKeyword(Cursor);
+  if Expansion.Longhands[0] = cpBreakInside then
+  begin
+    if not KeywordIn(Keyword, [kwAuto, kwAvoid]) then
+      Exit;
+  end
+  else if Keyword = kwAlways then
+    Keyword := kwPage
+  else if not KeywordIn(Keyword, [kwAuto, kwAvoid, kwLeft, kwRight]) then
+    Exit;
+  Cursor.NextNonWhitespace;
+  Put(Expansion, Expansion.Longhands[0], NewKeyword(Keyword));
+  Result := True;
+end;
+
 function ExpandShorthand(Id: TCssPropertyId; Cursor: TCssTokenCursor; out Values: TCssValueArray): Boolean;
 var
   Expansion: TExpansion;
@@ -1512,8 +1594,11 @@ begin
     cpMarginBlock, cpMarginInline, cpPaddingBlock, cpPaddingInline, cpInsetBlock, cpInsetInline,
     cpBorderBlockWidth, cpBorderBlockStyle, cpBorderBlockColor, cpBorderInlineWidth, cpBorderInlineStyle,
     cpBorderInlineColor, cpGap, cpOverflow, cpScrollMarginBlock, cpScrollMarginInline, cpScrollPaddingBlock,
-    cpScrollPaddingInline, cpOverscrollBehavior:
+    cpScrollPaddingInline, cpOverscrollBehavior, cpContainIntrinsicSize:
       Result := ExpandPair(Expansion, Cursor);
+    cpMarker: Result := ExpandMarker(Expansion, Cursor);
+    cpFontSynthesis: Result := ExpandFontSynthesis(Expansion, Cursor);
+    cpPageBreakBefore, cpPageBreakAfter, cpPageBreakInside: Result := ExpandPageBreak(Expansion, Cursor);
     cpBorderTop, cpBorderRight, cpBorderBottom, cpBorderLeft, cpBorderBlockStart, cpBorderBlockEnd,
     cpBorderInlineStart, cpBorderInlineEnd:
       Result := ExpandBorderSides(Expansion, Cursor, [Expansion.Longhands[0]], [Expansion.Longhands[1]],
@@ -1532,7 +1617,7 @@ begin
     cpBorderRadius: Result := ExpandBorderRadius(Expansion, Cursor);
     cpBorderImage: Result := ExpandBorderImage(Expansion, Cursor);
     cpOutline, cpFlexFlow, cpTextDecoration, cpColumns, cpColumnRule, cpTextWrap,
-    cpWebkitTextStroke:
+    cpWebkitTextStroke, cpTextEmphasis:
       Result := ExpandAnyOrder(Expansion, Cursor);
     cpWhiteSpace: Result := ExpandWhiteSpace(Expansion, Cursor);
     cpBackground: Result := ExpandBackground(Expansion, Cursor);

@@ -159,6 +159,21 @@ type
     cpTransitionBehavior, cpAnimationName, cpAnimationDuration, cpAnimationTimingFunction,
     cpAnimationDelay, cpAnimationIterationCount, cpAnimationDirection, cpAnimationFillMode,
     cpAnimationPlayState, cpAnimationComposition,
+    { parsed and computed, not used by layout or painting yet }
+    cpFontVariantEmoji, cpFontSynthesisWeight, cpFontSynthesisStyle, cpFontSynthesisSmallCaps,
+    cpFontSynthesisPosition, cpFontLanguageOverride, cpFontPalette, cpMathDepth, cpMathStyle, cpMathShift,
+    cpHyphenateCharacter, cpHyphenateLimitChars, cpTextEmphasisStyle, cpTextEmphasisColor,
+    cpTextEmphasisPosition, cpRubyPosition, cpRubyAlign, cpTextCombineUpright, cpImageOrientation,
+    cpPrintColorAdjust, cpForcedColorAdjust, cpColorInterpolation, cpColorInterpolationFilters,
+    cpShapeRendering, cpDominantBaseline, cpMarkerStart, cpMarkerMid, cpMarkerEnd, cpFloodColor,
+    cpFloodOpacity, cpLightingColor, cpMaskType, cpAlignmentBaseline, cpBaselineShift, cpBaselineSource, cpCx,
+    cpCy, cpR, cpRx, cpRy, cpX, cpY, cpD, cpBoxDecorationBreak, cpBreakBefore, cpBreakAfter, cpBreakInside,
+    cpZoom, cpFieldSizing, cpContainIntrinsicWidth, cpContainIntrinsicHeight, cpOverflowAnchor,
+    cpOverflowClipMargin, cpShapeOutside, cpShapeMargin, cpShapeImageThreshold, cpOffsetPath,
+    cpOffsetDistance, cpOffsetPosition, cpOffsetAnchor, cpOffsetRotate, cpViewTransitionName,
+    cpViewTransitionClass, cpAnchorName, cpAnchorScope, cpPositionAnchor, cpPositionVisibility,
+    cpPositionTryOrder, cpPage, cpTimelineScope, cpScrollTimelineName, cpScrollTimelineAxis,
+    cpViewTimelineName, cpViewTimelineAxis, cpAnimationTimeline,
 
     { logical longhands }
     cpMarginBlockStart, cpMarginBlockEnd, cpMarginInlineStart, cpMarginInlineEnd,
@@ -186,22 +201,23 @@ type
     cpOverflow, cpListStyle, cpTextDecoration, cpTransition, cpAnimation, cpColumns,
     cpColumnRule, cpContainer, cpWhiteSpace, cpTextWrap, cpWebkitTextStroke,
     cpScrollMargin, cpScrollPadding, cpScrollMarginBlock, cpScrollMarginInline, cpScrollPaddingBlock,
-    cpScrollPaddingInline, cpOverscrollBehavior,
+    cpScrollPaddingInline, cpOverscrollBehavior, cpContainIntrinsicSize, cpTextEmphasis, cpMarker,
+    cpFontSynthesis, cpPageBreakBefore, cpPageBreakAfter, cpPageBreakInside,
 
     { a custom property (--name); its name is kept with the declaration }
     cpCustom);
 
   TCssPropertyIdArray = array of TCssPropertyId;
   TCssLonghandId = Succ(cpInvalid)..Pred(cpMargin);
-  TCssPhysicalId = Succ(cpInvalid)..cpAnimationComposition;
+  TCssPhysicalId = Succ(cpInvalid)..cpAnimationTimeline;
 
 const
   FirstLogical = cpMarginBlockStart;
   LastLogical = cpOverscrollBehaviorInline;
   FirstShorthand = cpMargin;
-  LastShorthand = cpOverscrollBehavior;
+  LastShorthand = cpPageBreakInside;
   LonghandCount = Ord(Pred(cpMargin));
-  PhysicalCount = Ord(cpAnimationComposition);
+  PhysicalCount = Ord(cpAnimationTimeline);
 
   InheritedGroups = [pgFont, pgInheritedText, pgInheritedBox, pgInheritedUi, pgList, pgInheritedTable,
     pgInheritedSvg];

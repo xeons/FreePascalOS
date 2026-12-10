@@ -405,6 +405,186 @@ const
     (Group: pgAnimation; Initial: 'running'; Grammar: '#running | paused'; Compute: cmpValue; Animation: atNone),
     (Group: pgAnimation; Initial: 'replace'; Grammar: '#replace | add | accumulate'; Compute: cmpValue;
       Animation: atNone),
+    { parsed and computed, not used by layout or painting yet }
+    { cpFontVariantEmoji }
+    (Group: pgFont; Initial: 'normal'; Grammar: 'normal | text | emoji | unicode';
+      Compute: cmpKeyword; Animation: atDiscrete),
+    { cpFontSynthesisWeight }
+    (Group: pgFont; Initial: 'auto'; Grammar: 'auto | none'; Compute: cmpKeyword; Animation: atDiscrete),
+    { cpFontSynthesisStyle }
+    (Group: pgFont; Initial: 'auto'; Grammar: 'auto | none | oblique-only';
+      Compute: cmpKeyword; Animation: atDiscrete),
+    { cpFontSynthesisSmallCaps }
+    (Group: pgFont; Initial: 'auto'; Grammar: 'auto | none'; Compute: cmpKeyword; Animation: atDiscrete),
+    { cpFontSynthesisPosition }
+    (Group: pgFont; Initial: 'auto'; Grammar: 'auto | none'; Compute: cmpKeyword; Animation: atDiscrete),
+    { cpFontLanguageOverride }
+    (Group: pgFont; Initial: 'normal'; Grammar: 'normal | <string>'; Compute: cmpValue; Animation: atDiscrete),
+    { cpFontPalette }
+    (Group: pgFont; Initial: 'normal'; Grammar: 'normal | light | dark | <custom-ident>';
+      Compute: cmpValue; Animation: atDiscrete),
+    { cpMathDepth }
+    (Group: pgFont; Initial: '0'; Grammar: 'auto-add | <integer>'; Compute: cmpValue; Animation: atInteger),
+    { cpMathStyle }
+    (Group: pgFont; Initial: 'normal'; Grammar: 'normal | compact'; Compute: cmpKeyword; Animation: atDiscrete),
+    { cpMathShift }
+    (Group: pgFont; Initial: 'normal'; Grammar: 'normal | compact'; Compute: cmpKeyword; Animation: atDiscrete),
+    { cpHyphenateCharacter }
+    (Group: pgInheritedText; Initial: 'auto'; Grammar: 'auto | <string>'; Compute: cmpValue; Animation: atDiscrete),
+    { cpHyphenateLimitChars }
+    (Group: pgInheritedText; Initial: 'auto'; Grammar: 'auto | <integer1>'; Compute: cmpValue; Animation: atDiscrete),
+    { cpTextEmphasisStyle }
+    (Group: pgInheritedText; Initial: 'none'; Grammar: '@text-emphasis-style';
+      Compute: cmpValue; Animation: atDiscrete),
+    { cpTextEmphasisColor }
+    (Group: pgInheritedText; Initial: 'currentcolor'; Grammar: '<color>'; Compute: cmpColor; Animation: atColor),
+    { cpTextEmphasisPosition }
+    (Group: pgInheritedText; Initial: 'auto'; Grammar: '@text-emphasis-position';
+      Compute: cmpValue; Animation: atDiscrete),
+    { cpRubyPosition }
+    (Group: pgInheritedText; Initial: 'alternate'; Grammar: 'alternate | over | under | inter-character';
+      Compute: cmpKeyword; Animation: atDiscrete),
+    { cpRubyAlign }
+    (Group: pgInheritedText; Initial: 'space-around'; Grammar: 'start | center | space-between | space-around';
+      Compute: cmpKeyword; Animation: atDiscrete),
+    { cpTextCombineUpright }
+    (Group: pgInheritedText; Initial: 'none'; Grammar: 'none | all'; Compute: cmpKeyword; Animation: atDiscrete),
+    { cpImageOrientation }
+    (Group: pgInheritedBox; Initial: 'from-image'; Grammar: 'from-image | none';
+      Compute: cmpKeyword; Animation: atDiscrete),
+    { cpPrintColorAdjust }
+    (Group: pgInheritedUi; Initial: 'economy'; Grammar: 'economy | exact';
+      Compute: cmpKeyword; Animation: atDiscrete),
+    { cpForcedColorAdjust }
+    (Group: pgInheritedUi; Initial: 'auto'; Grammar: 'auto | none | preserve-parent-color';
+      Compute: cmpKeyword; Animation: atDiscrete),
+    { cpColorInterpolation }
+    (Group: pgInheritedSvg; Initial: 'srgb'; Grammar: 'auto | srgb | linearrgb';
+      Compute: cmpKeyword; Animation: atDiscrete),
+    { cpColorInterpolationFilters }
+    (Group: pgInheritedSvg; Initial: 'linearrgb'; Grammar: 'auto | srgb | linearrgb';
+      Compute: cmpKeyword; Animation: atDiscrete),
+    { cpShapeRendering }
+    (Group: pgInheritedSvg; Initial: 'auto'; Grammar: 'auto | optimizespeed | crisp-edges | geometricprecision';
+      Compute: cmpKeyword; Animation: atDiscrete),
+    { cpDominantBaseline }
+    (Group: pgInheritedSvg; Initial: 'auto'; Grammar: 'auto | text-bottom | alphabetic | ideographic | middle | central | ' +
+      'mathematical | hanging | text-top';
+      Compute: cmpKeyword; Animation: atDiscrete),
+    { cpMarkerStart }
+    (Group: pgInheritedSvg; Initial: 'none'; Grammar: 'none | <url>'; Compute: cmpValue; Animation: atDiscrete),
+    { cpMarkerMid }
+    (Group: pgInheritedSvg; Initial: 'none'; Grammar: 'none | <url>'; Compute: cmpValue; Animation: atDiscrete),
+    { cpMarkerEnd }
+    (Group: pgInheritedSvg; Initial: 'none'; Grammar: 'none | <url>'; Compute: cmpValue; Animation: atDiscrete),
+    { cpFloodColor }
+    (Group: pgSvg; Initial: 'black'; Grammar: '<color>'; Compute: cmpColor; Animation: atColor),
+    { cpFloodOpacity }
+    (Group: pgSvg; Initial: '1'; Grammar: '<alpha>'; Compute: cmpOpacity; Animation: atNumber),
+    { cpLightingColor }
+    (Group: pgSvg; Initial: 'white'; Grammar: '<color>'; Compute: cmpColor; Animation: atColor),
+    { cpMaskType }
+    (Group: pgSvg; Initial: 'luminance'; Grammar: 'luminance | alpha'; Compute: cmpKeyword; Animation: atDiscrete),
+    { cpAlignmentBaseline }
+    (Group: pgSvg; Initial: 'baseline'; Grammar: 'baseline | text-bottom | alphabetic | ideographic | middle | ' +
+      'central | mathematical | text-top';
+      Compute: cmpKeyword; Animation: atDiscrete),
+    { cpBaselineShift }
+    (Group: pgSvg; Initial: '0'; Grammar: 'sub | super | top | center | bottom | <length-percentage>';
+      Compute: cmpLength; Animation: atLength),
+    { cpBaselineSource }
+    (Group: pgSvg; Initial: 'auto'; Grammar: 'auto | first | last'; Compute: cmpKeyword; Animation: atDiscrete),
+    { cpCx }
+    (Group: pgSvg; Initial: '0'; Grammar: '<length-percentage>'; Compute: cmpLength; Animation: atLength),
+    { cpCy }
+    (Group: pgSvg; Initial: '0'; Grammar: '<length-percentage>'; Compute: cmpLength; Animation: atLength),
+    { cpR }
+    (Group: pgSvg; Initial: '0'; Grammar: '<length-percentage+>'; Compute: cmpLength; Animation: atLength),
+    { cpRx }
+    (Group: pgSvg; Initial: 'auto'; Grammar: 'auto | <length-percentage+>'; Compute: cmpLength; Animation: atLength),
+    { cpRy }
+    (Group: pgSvg; Initial: 'auto'; Grammar: 'auto | <length-percentage+>'; Compute: cmpLength; Animation: atLength),
+    { cpX }
+    (Group: pgSvg; Initial: '0'; Grammar: '<length-percentage>'; Compute: cmpLength; Animation: atLength),
+    { cpY }
+    (Group: pgSvg; Initial: '0'; Grammar: '<length-percentage>'; Compute: cmpLength; Animation: atLength),
+    { cpD }
+    (Group: pgSvg; Initial: 'none'; Grammar: '@svg-path-data'; Compute: cmpValue; Animation: atDiscrete),
+    { cpBoxDecorationBreak }
+    (Group: pgBox; Initial: 'slice'; Grammar: 'slice | clone'; Compute: cmpKeyword; Animation: atDiscrete),
+    { cpBreakBefore }
+    (Group: pgBox; Initial: 'auto'; Grammar: 'auto | avoid | always | all | avoid-page | page | left | right | ' +
+      'recto | verso | avoid-column | column | avoid-region | region';
+      Compute: cmpKeyword; Animation: atDiscrete),
+    { cpBreakAfter }
+    (Group: pgBox; Initial: 'auto'; Grammar: 'auto | avoid | always | all | avoid-page | page | left | right | ' +
+      'recto | verso | avoid-column | column | avoid-region | region';
+      Compute: cmpKeyword; Animation: atDiscrete),
+    { cpBreakInside }
+    (Group: pgBox; Initial: 'auto'; Grammar: 'auto | avoid | avoid-page | avoid-column | avoid-region';
+      Compute: cmpKeyword; Animation: atDiscrete),
+    { cpZoom }
+    (Group: pgBox; Initial: '1'; Grammar: 'normal | <number+> | <percentage+>';
+      Compute: cmpValue; Animation: atNumber),
+    { cpFieldSizing }
+    (Group: pgBox; Initial: 'fixed'; Grammar: 'fixed | content'; Compute: cmpKeyword; Animation: atDiscrete),
+    { cpContainIntrinsicWidth }
+    (Group: pgBox; Initial: 'none'; Grammar: '@contain-intrinsic-size'; Compute: cmpValue; Animation: atDiscrete),
+    { cpContainIntrinsicHeight }
+    (Group: pgBox; Initial: 'none'; Grammar: '@contain-intrinsic-size'; Compute: cmpValue; Animation: atDiscrete),
+    { cpOverflowAnchor }
+    (Group: pgBox; Initial: 'auto'; Grammar: 'auto | none'; Compute: cmpKeyword; Animation: atDiscrete),
+    { cpOverflowClipMargin }
+    (Group: pgBox; Initial: '0px'; Grammar: '<length+>'; Compute: cmpLength; Animation: atLength),
+    { cpShapeOutside }
+    (Group: pgBox; Initial: 'none'; Grammar: '@clip-path'; Compute: cmpValue; Animation: atDiscrete),
+    { cpShapeMargin }
+    (Group: pgBox; Initial: '0'; Grammar: '<length-percentage+>'; Compute: cmpLength; Animation: atLength),
+    { cpShapeImageThreshold }
+    (Group: pgBox; Initial: '0'; Grammar: '<alpha>'; Compute: cmpOpacity; Animation: atNumber),
+    { cpOffsetPath }
+    (Group: pgBox; Initial: 'none'; Grammar: '@offset-path'; Compute: cmpValue; Animation: atDiscrete),
+    { cpOffsetDistance }
+    (Group: pgBox; Initial: '0'; Grammar: '<length-percentage>'; Compute: cmpLength; Animation: atLength),
+    { cpOffsetPosition }
+    (Group: pgBox; Initial: 'normal'; Grammar: '@offset-position'; Compute: cmpValue; Animation: atDiscrete),
+    { cpOffsetAnchor }
+    (Group: pgBox; Initial: 'auto'; Grammar: '@offset-anchor'; Compute: cmpValue; Animation: atDiscrete),
+    { cpOffsetRotate }
+    (Group: pgBox; Initial: 'auto'; Grammar: '@offset-rotate'; Compute: cmpValue; Animation: atDiscrete),
+    { cpViewTransitionName }
+    (Group: pgBox; Initial: 'none'; Grammar: 'none | <custom-ident>'; Compute: cmpValue; Animation: atDiscrete),
+    { cpViewTransitionClass }
+    (Group: pgBox; Initial: 'none'; Grammar: 'none | <custom-ident>'; Compute: cmpValue; Animation: atDiscrete),
+    { cpAnchorName }
+    (Group: pgPosition; Initial: 'none'; Grammar: '#none | <custom-ident>'; Compute: cmpValue; Animation: atDiscrete),
+    { cpAnchorScope }
+    (Group: pgPosition; Initial: 'none'; Grammar: '#none | all | <custom-ident>';
+      Compute: cmpValue; Animation: atDiscrete),
+    { cpPositionAnchor }
+    (Group: pgPosition; Initial: 'auto'; Grammar: 'auto | <custom-ident>'; Compute: cmpValue; Animation: atDiscrete),
+    { cpPositionVisibility }
+    (Group: pgPosition; Initial: 'anchors-visible'; Grammar: 'always | anchors-visible | no-overflow';
+      Compute: cmpKeyword; Animation: atDiscrete),
+    { cpPositionTryOrder }
+    (Group: pgPosition; Initial: 'normal'; Grammar: 'normal | most-width | most-height | most-block-size | most-inline-size';
+      Compute: cmpKeyword; Animation: atDiscrete),
+    { cpPage }
+    (Group: pgBox; Initial: 'auto'; Grammar: 'auto | <custom-ident>'; Compute: cmpValue; Animation: atDiscrete),
+    { cpTimelineScope }
+    (Group: pgAnimation; Initial: 'none'; Grammar: '#none | all | <custom-ident>';
+      Compute: cmpValue; Animation: atDiscrete),
+    { cpScrollTimelineName }
+    (Group: pgAnimation; Initial: 'none'; Grammar: '#none | <custom-ident>'; Compute: cmpValue; Animation: atNone),
+    { cpScrollTimelineAxis }
+    (Group: pgAnimation; Initial: 'block'; Grammar: '#block | inline | x | y'; Compute: cmpValue; Animation: atNone),
+    { cpViewTimelineName }
+    (Group: pgAnimation; Initial: 'none'; Grammar: '#none | <custom-ident>'; Compute: cmpValue; Animation: atNone),
+    { cpViewTimelineAxis }
+    (Group: pgAnimation; Initial: 'block'; Grammar: '#block | inline | x | y'; Compute: cmpValue; Animation: atNone),
+    { cpAnimationTimeline }
+    (Group: pgAnimation; Initial: 'auto'; Grammar: '#auto | none | <custom-ident>';
+      Compute: cmpValue; Animation: atNone),
 
     { logical longhands: the grammar of what they map to }
     (Group: pgNone; Initial: '0'; Grammar: LengthPercentageAuto; Compute: cmpLength; Animation: atLength),
@@ -453,6 +633,13 @@ const
     (Group: pgNone; Initial: 'auto'; Grammar: 'auto | contain | none'; Compute: cmpKeyword; Animation: atDiscrete),
 
     { shorthands (Css.Shorthands expands them) }
+    (Group: pgNone; Initial: ''; Grammar: ''; Compute: cmpKeyword; Animation: atNone),
+    (Group: pgNone; Initial: ''; Grammar: ''; Compute: cmpKeyword; Animation: atNone),
+    (Group: pgNone; Initial: ''; Grammar: ''; Compute: cmpKeyword; Animation: atNone),
+    (Group: pgNone; Initial: ''; Grammar: ''; Compute: cmpKeyword; Animation: atNone),
+    (Group: pgNone; Initial: ''; Grammar: ''; Compute: cmpKeyword; Animation: atNone),
+    (Group: pgNone; Initial: ''; Grammar: ''; Compute: cmpKeyword; Animation: atNone),
+    (Group: pgNone; Initial: ''; Grammar: ''; Compute: cmpKeyword; Animation: atNone),
     (Group: pgNone; Initial: ''; Grammar: ''; Compute: cmpKeyword; Animation: atNone),
     (Group: pgNone; Initial: ''; Grammar: ''; Compute: cmpKeyword; Animation: atNone),
     (Group: pgNone; Initial: ''; Grammar: ''; Compute: cmpKeyword; Animation: atNone),

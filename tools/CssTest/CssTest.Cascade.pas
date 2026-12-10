@@ -465,7 +465,7 @@ begin
       ' rotate: 0.5turn; background-size: 10px; border-top: 2px solid; outline: dashed;'#10 +
       ' scroll-margin-inline-start: 4px; scroll-padding-block: 2em; overscroll-behavior-inline: none;'#10 +
       ' column-rule-color: rgb(from currentcolor r g b / 50%);'#10 +
-      ' text-decoration-color: hsl(from rgb(from currentcolor r g b) h s l) }', coAuthor);
+      ' text-decoration-color: hsl(from rgb(from currentcolor r g b) h s l); page-break-after: always }', coAuthor);
     StyleAll(S);
     CheckComputed(Box, 'caret-color', 'rgb(1, 2, 3)', 'caret-color: auto is the color');
     CheckComputed(Box, 'border-top-color', 'rgb(1, 2, 3)', 'currentcolor is the color');
@@ -489,6 +489,10 @@ begin
     CheckComputed(Box, 'scroll-margin-left', '4px', 'scroll-margin-inline-start is the left side');
     CheckComputed(Box, 'scroll-padding-top', '40px', 'scroll-padding in px');
     CheckComputed(Box, 'overscroll-behavior-x', 'none', 'overscroll-behavior-inline is x');
+    CheckComputed(Box, 'text-emphasis-color', 'rgb(1, 2, 3)', 'text-emphasis-color starts as the color');
+    CheckComputed(Box, 'zoom', '1', 'zoom starts at 1');
+    CheckComputed(Box, 'shape-margin', '0px', 'shape-margin starts at 0px');
+    CheckComputed(Box, 'break-after', 'page', 'page-break-after: always is break-after: page');
   finally
     StopStyler(S);
   end;

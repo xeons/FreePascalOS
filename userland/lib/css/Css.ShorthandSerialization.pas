@@ -681,6 +681,23 @@ begin
     AddItem(Result, Parts[Index]);
 end;
 
+{ font-synthesis: the parts that are auto, or none. }
+function FontSynthesisText(const Parts: array of string): string;
+const
+  Names: array[0..3] of string = ('weight', 'style', 'small-caps', 'position');
+var
+  Index: Integer;
+begin
+  Result := '';
+  for Index := 0 to 3 do
+    if Parts[Index] = 'auto' then
+      AddItem(Result, Names[Index])
+    else if Parts[Index] <> 'none' then
+      Exit('');
+  if Result = '' then
+    Result := 'none';
+end;
+
 function SerializeShorthandParts(Id: TCssPropertyId; const Parts: array of string): string;
 var
   Index: Integer;
@@ -695,8 +712,28 @@ begin
     cpMarginBlock, cpMarginInline, cpPaddingBlock, cpPaddingInline, cpInsetBlock, cpInsetInline,
     cpBorderBlockWidth, cpBorderBlockStyle, cpBorderBlockColor, cpBorderInlineWidth, cpBorderInlineStyle,
     cpBorderInlineColor, cpGap, cpOverflow, cpPlaceContent, cpPlaceItems, cpPlaceSelf, cpScrollMarginBlock,
-    cpScrollMarginInline, cpScrollPaddingBlock, cpScrollPaddingInline, cpOverscrollBehavior:
+    cpScrollMarginInline, cpScrollPaddingBlock, cpScrollPaddingInline, cpOverscrollBehavior,
+    cpContainIntrinsicSize:
       Result := PairText(Parts[0], Parts[1]);
+    cpMarker:
+      if (Parts[0] = Parts[1]) and (Parts[1] = Parts[2]) then
+        Result := Parts[0];
+    cpTextEmphasis:
+      if Parts[1] = 'currentcolor' then
+        Result := Parts[0]
+      else if Parts[0] = 'none' then
+        Result := Parts[1]
+      else
+        Result := Parts[0] + ' ' + Parts[1];
+    cpFontSynthesis: Result := FontSynthesisText(Parts);
+    cpPageBreakBefore, cpPageBreakAfter:
+      if Parts[0] = 'page' then
+        Result := 'always'
+      else if (Parts[0] = 'auto') or (Parts[0] = 'avoid') or (Parts[0] = 'left') or (Parts[0] = 'right') then
+        Result := Parts[0];
+    cpPageBreakInside:
+      if (Parts[0] = 'auto') or (Parts[0] = 'avoid') then
+        Result := Parts[0];
     cpBorderTop, cpBorderRight, cpBorderBottom, cpBorderLeft, cpBorderBlockStart, cpBorderBlockEnd,
     cpBorderInlineStart, cpBorderInlineEnd:
       Result := BorderSideText(Parts[0], Parts[1], Parts[2], cpBorderTopWidth, cpBorderTopStyle,

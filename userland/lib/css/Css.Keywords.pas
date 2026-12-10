@@ -146,6 +146,12 @@ type
     kwMandatory, kwProximity, kwAlways,
     { -webkit-gradient() }
     kwRadial,
+    { longhands parsed for completeness }
+    kwAlphabetic, kwAnchorsVisible, kwAutoAdd, kwAvoid, kwAvoidColumn, kwAvoidPage, kwAvoidRegion, kwCentral,
+    kwCompact, kwDot, kwDoubleCircle, kwEconomy, kwExact, kwFilled, kwFromImage, kwHanging,
+    kwIdeographic, kwLinearrgb, kwMathematical, kwMostBlockSize, kwMostHeight, kwMostInlineSize, kwMostWidth,
+    kwNoOverflow, kwObliqueOnly, kwOpen, kwOver, kwPage, kwPreserveParentColor, kwRecto, kwRegion, kwSesame,
+    kwTriangle, kwUnicode, kwVerso,
     { media queries }
     kwPrint, kwPortrait, kwLandscape, kwReduce, kwNoPreference, kwFine, kwCoarse,
     kwHover, kwInterlace, kwProgressive, kwFast, kwSlow, kwStandard, kwHigh, kwMore, kwLess,

@@ -74,6 +74,8 @@ uses
   Css.Stylesheets,
   Css.AttrSubstitution,
   Css.LegacyGradients,
+  Css.MotionPathParsers,
+  Css.EmphasisParsers,
   Css.CounterStyles,
   Css.FontFeatureRules,
   Css.Parser,
