@@ -36,15 +36,15 @@ viewport (anonymous) at (0,0) size 500x600
       table <table> at (8,157) size 484x35
         row-group <tbody> at (9,162) size 482x25
           row <tr> at (9,162) size 482x25
-            cell <td> at (13,162) size 169.39x25
+            cell <td> at (13,162) size 134x25
               line 0 at y 166 height 17 baseline 179
                 text "fixed 120" at (20,166) size 65.34x17
-            cell <td> at (186.39,162) size 57.53x25
+            cell <td> at (151,162) size 64.39x25
               line 0 at y 166 height 17 baseline 179
-                text "auto" at (193.39,166) size 31.51x17
-            cell <td> at (247.92,162) size 239.08x25
+                text "auto" at (158,166) size 31.51x17
+            cell <td> at (219.39,162) size 267.61x25
               line 0 at y 166 height 17 baseline 179
-                text "auto, longer text content" at (254.92,166) size 175.12x17
+                text "auto, longer text content" at (226.39,166) size 175.12x17
       table <table> at (8,202) size 202.32x64
         row-group <tbody> at (9,207) size 200.32x54
           row <tr> at (9,207) size 200.32x25
