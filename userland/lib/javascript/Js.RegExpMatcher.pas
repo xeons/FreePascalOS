@@ -127,6 +127,10 @@ type
     function MatchAt(Text: TJsString; Position: Integer): TRxOutcome;
     { Searches from Position on: the first match (Captures filled). }
     function Search(Text: TJsString; Position: Integer; Sticky: Boolean): TRxOutcome;
+    { The same over Count Latin-1 characters that are not a script's
+      string (a content blocker's URLs); Chars must stay valid while it
+      runs. }
+    function SearchLatin1(Chars: PAnsiChar; Count, Position: Integer): TRxOutcome;
   end;
 
 implementation
@@ -796,6 +800,37 @@ begin
   end;
   { A matcher outlives its regexps in the program cache: a stack grown
     by one pathological search is given back. }
+  if Length(FStack) > LargestKeptStack then
+    FStack := nil;
+  if Length(FSavedCaptures) > LargestKeptStack then
+    FSavedCaptures := nil;
+end;
+
+function TRxMatcher.SearchLatin1(Chars: PAnsiChar; Count, Position: Integer): TRxOutcome;
+var
+  Index: Integer;
+begin
+  FText := nil;
+  FLength := Count;
+  FChars8 := PByte(Chars);
+  FChars16 := nil;
+  FStackCount := 0;
+  FSavedCaptureCount := 0;
+  FInterrupted := False;
+  for Index := 0 to High(Captures) do
+    Captures[Index] := -1;
+  try
+    Result := SearchFrom(Position, False);
+  except
+    on EOutOfMemory do
+    begin
+      FStack := nil;
+      FStackCount := 0;
+      FSavedCaptures := nil;
+      FSavedCaptureCount := 0;
+      Result := roOutOfMemory;
+    end;
+  end;
   if Length(FStack) > LargestKeptStack then
     FStack := nil;
   if Length(FSavedCaptures) > LargestKeptStack then
