@@ -624,7 +624,10 @@ begin
     on Error: Exception do
       Fail('a bad element name ' + QualifiedName);
   end;
-  { A script the parser inserts waits for its end tag. }
+  { A script the parser inserts waits for its end tag; the parser's
+    scripts are not force async. }
+  if Element.IsHtmlElement(AtomScript) then
+    Element.ElementState := Element.ElementState and not ElementStateForceAsync;
   if Assigned(FOnScriptEnd) and Element.IsHtmlElement(AtomScript) then
     Element.ElementState := Element.ElementState or ElementStateParserInserted;
   for Index := 0 to High(Raw) do

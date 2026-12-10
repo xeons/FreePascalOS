@@ -78,6 +78,10 @@ type
     FObservedDocuments: array of TDocument;
     FPreparesScripts: Boolean;
     FReadyStateFromDocument: Boolean;
+    { HTML's ignore-destructive-writes counter: above zero while an
+      external or module script runs, so its document.write cannot
+      reopen (and so wipe) a parsed document. }
+    FIgnoreDestructiveWrites: Integer;
     procedure ObserveDocument(Target: TDocument);
     procedure WriteToOpenedParser(const Text: string; Finish: Boolean);
     procedure DropOpenedParser;
@@ -127,6 +131,10 @@ type
       parser's script host itself). }
     procedure AttachParser(Parser: THtmlParser);
     property ActiveParser: THtmlParser read FActiveParser;
+    { Around a module script's run (external classic scripts count
+      themselves in ExecuteClassicScript). }
+    procedure BeginIgnoringDestructiveWrites;
+    procedure EndIgnoringDestructiveWrites;
     { False under a loader that prepares and runs script elements
       itself (Web.Loading.Scripts): the context then only runs what it
       is given. }
@@ -395,6 +403,7 @@ procedure TScriptContext.ExecuteClassicScript(const Source, Url: string; Element
 var
   SavedScript: TElement;
   Name: string;
+  FromExternalFile: Boolean;
 begin
   { A closed window runs no more scripts. }
   if not Engine.Realm.CanEnter then
@@ -407,6 +416,9 @@ begin
     Name := DocumentUrlText(Document);
   if (Element <> nil) and not Element.HasAttributeAtom(AtomSrc) then
     Name := Name + ' (inline script ' + IntToStr(FScriptCount) + ')';
+  FromExternalFile := (Element <> nil) and Element.HasAttributeAtom(AtomSrc);
+  if FromExternalFile then
+    BeginIgnoringDestructiveWrites;
   EnterScript;
   SetPhaseDetail(Name);
   try
@@ -419,6 +431,8 @@ begin
   finally
     CurrentScript := SavedScript;
     LeaveScript;
+    if FromExternalFile then
+      EndIgnoringDestructiveWrites;
   end;
   if FireLoad and (Element <> nil) and Element.HasAttributeAtom(AtomSrc) then
     FireSimpleEvent(Element, 'load', False);
@@ -427,6 +441,17 @@ end;
 procedure TScriptContext.AttachParser(Parser: THtmlParser);
 begin
   FActiveParser := Parser;
+end;
+
+procedure TScriptContext.BeginIgnoringDestructiveWrites;
+begin
+  Inc(FIgnoreDestructiveWrites);
+end;
+
+procedure TScriptContext.EndIgnoringDestructiveWrites;
+begin
+  if FIgnoreDestructiveWrites > 0 then
+    Dec(FIgnoreDestructiveWrites);
 end;
 
 procedure TScriptContext.ScriptFetchFailed(Element: TElement);
@@ -680,6 +705,14 @@ begin
   if (Target = Document) and (FActiveParser <> nil) then
   begin
     Console('warn', 'document.write from an asynchronous script was ignored');
+    Exit;
+  end;
+  { No insertion point: an external or module script's write would
+    reopen the document, which the ignore-destructive-writes counter
+    stops (HTML: document.write steps, 4.1). }
+  if (Target = Document) and (FIgnoreDestructiveWrites > 0) then
+  begin
+    Console('warn', 'document.write from an external script after the document was parsed was ignored');
     Exit;
   end;
   { After the document was parsed: an implicit document.open. }

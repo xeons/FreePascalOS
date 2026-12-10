@@ -1086,7 +1086,12 @@ begin
     Url := '';
   if Script.Kind = ScriptModule then
   begin
-    Modules.Run(Script.Source, Url);
+    Context.BeginIgnoringDestructiveWrites;
+    try
+      Modules.Run(Script.Source, Url);
+    finally
+      Context.EndIgnoringDestructiveWrites;
+    end;
     Exit;
   end;
   if Script.Kind = ScriptImportMap then

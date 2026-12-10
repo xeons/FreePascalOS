@@ -246,6 +246,60 @@ begin
   end;
 end;
 
+{ Script-made scripts: "force async" makes them async until async is
+  set or the async attribute added (the parser's are not); an external
+  script that writes after parsing (here one inserted with async false,
+  as ad loaders do) is ignored by the ignore-destructive-writes counter
+  instead of reopening and wiping the document. }
+procedure CheckScriptInsertedAsync;
+var
+  Environment: TTestEnvironment;
+  Conditions: TFetchConditions;
+  Sink: TNullResourceSink;
+  Navigable: TNavigable;
+  Executor: TPageScriptExecutor;
+  Text: string;
+begin
+  Environment := TTestEnvironment.Create;
+  Conditions := TFetchConditions.Create;
+  Sink := TNullResourceSink.Create;
+  Navigable := TNavigable.Create(Environment.Fetcher, Sink, DefaultLoadingSettings);
+  Executor := TPageScriptExecutor.Create(Navigable);
+  Executor.OnConsoleMessage := @Conditions.ConsoleMessage;
+  Navigable.Executor := Executor;
+  Conditions.Navigable := Navigable;
+  try
+    Environment.Site.AddRoute('a.test/page.html', 200, 'Content-Type: text/html',
+      '<!DOCTYPE html><title>kept</title><p id="out">x</p><script id="parsed">var parts = [];' +
+      'var made = document.createElement("script"); parts.push(made.async);' +
+      'parts.push(document.getElementById("parsed").async); var clone = made.cloneNode(); parts.push(clone.async);' +
+      'var cleared = document.createElement("script"); cleared.async = false; parts.push(cleared.async);' +
+      'var attributed = document.createElement("script"); attributed.setAttribute("async", "");' +
+      'attributed.removeAttribute("async"); parts.push(attributed.async);' +
+      'document.addEventListener("DOMContentLoaded", function () { var s = document.createElement("script");' +
+      ' s.src = "writer.js"; s.async = false; document.head.appendChild(s); });</script>');
+    Environment.Site.AddRoute('a.test/writer.js', 200, 'Content-Type: text/javascript',
+      'parts.push(document.currentScript.async); document.write("<p id=wiped>wiped</p>");' +
+      'parts.push(document.title); document.getElementById("out").textContent = parts.join(",") + ",done";');
+    Navigable.NavigateTo('https://a.test/page.html');
+    Check(Environment.RunUntil(@Conditions.Done), 'script async: the writer ran (' + Trim(Conditions.Console) + ')');
+    if (Navigable.ActiveDocument <> nil) and (Navigable.ActiveDocument.GetElementById('out') <> nil) then
+      Text := Navigable.ActiveDocument.GetElementById('out').TextContent
+    else
+      Text := '';
+    Check(Text = 'true,false,true,false,false,false,kept,done',
+      'script async: force async, and a late external write leaves the document (' + Text + ')');
+    Check((Navigable.ActiveDocument <> nil) and (Navigable.ActiveDocument.GetElementById('wiped') = nil),
+      'script async: the ignored write inserted nothing');
+  finally
+    Navigable.Free;
+    Executor.Free;
+    Sink.Free;
+    Conditions.Free;
+    Environment.Free;
+  end;
+end;
+
 { Import maps: a bare specifier, a prefix ("pkg/"), a scope that maps
   the same specifier differently for the modules under it, and a
   specifier mapped to null (blocked). }
@@ -694,6 +748,7 @@ begin
   CheckDetachedImages;
   CheckScriptedPage;
   CheckScriptFetches;
+  CheckScriptInsertedAsync;
   CheckImportMaps;
 end;
 

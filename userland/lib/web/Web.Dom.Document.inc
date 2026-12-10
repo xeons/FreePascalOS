@@ -308,6 +308,11 @@ begin
     Result.FFlags := Result.FFlags or NodeFlagCustomCandidate;
     Result.RareData.CustomState := CustomElementUndefined;
   end;
+  { A script element starts with its "force async" flag set (HTML:
+    the script element); the HTML and XML parsers clear it for the
+    scripts they create, so only script-made scripts keep it. }
+  if (LocalAtom = AtomScript) and (Namespace = NamespaceHtml) then
+    Result.ElementState := ElementStateForceAsync;
 end;
 
 function TDocument.NewText(const Text: string): TText;
@@ -568,6 +573,11 @@ begin
     else if (Element.ElementState and ElementStateStyleFromCssom) <> 0 then
       Element.ElementState := Element.ElementState and not ElementStateStyleFromCssom;
   end;
+  { Adding an async attribute to a script clears its force async flag. }
+  if (LocalAtom = AtomAsync) and (Namespace = NamespaceNone) and Element.IsHtmlElement(AtomScript) and
+    Element.HasAttributeAtom(AtomAsync) and
+    ((Element.ElementState and ElementStateForceAsync) <> 0) then
+    Element.ElementState := Element.ElementState and not ElementStateForceAsync;
   for Index := 1 to System.Length(FObservers) do
     FObservers[Index - 1].AttributeChanged(Element, LocalAtom, Namespace, OldValue, HadValue);
 end;
