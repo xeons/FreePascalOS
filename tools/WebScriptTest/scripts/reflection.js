@@ -132,7 +132,8 @@ check("template content", template.content instanceof DocumentFragment && templa
   template.childNodes.length === 0);
 var script = document.createElement("script");
 script.text = "1 + 1";
-check("script text and async", script.text === "1 + 1" && script.async === false && (script.async = true,
+check("script text and async (force async)", script.text === "1 + 1" && script.async === true &&
+  !script.hasAttribute("async") && (script.async = false, script.async === false) && (script.async = true,
   script.hasAttribute("async")));
 check("HTMLScriptElement.supports", HTMLScriptElement.supports("classic") && !HTMLScriptElement.supports("module"));
 var editable = document.createElement("div");

@@ -56,7 +56,11 @@ uses
 const
   MaximumGroups = 8;
   MaximumKeySharePublicLength = MlKem768EncapsulationKeyLength + 32;
-  MaximumSharedSecretLength = MlKemSharedSecretLength + 32;
+  { The longest shared secret: P-521's x coordinate (66 bytes), longer
+    than the hybrid's ML-KEM secret and X25519 secret (64). }
+  P521SharedSecretLength = 66;
+  HybridSharedSecretLength = MlKemSharedSecretLength + 32;
+  MaximumSharedSecretLength = P521SharedSecretLength;
 
 type
   TTlsGroupList = record
@@ -245,10 +249,10 @@ begin
         if not X25519SharedSecret(@Share.PrivateKey[0], Peer + MlKem768CiphertextLength,
           Secret + MlKemSharedSecretLength) or AllZero(Secret + MlKemSharedSecretLength, 32) then
         begin
-          WipeMemory(Secret, MaximumSharedSecretLength);
+          WipeMemory(Secret, HybridSharedSecretLength);
           Exit;
         end;
-        SecretLength := MlKemSharedSecretLength + 32;
+        SecretLength := HybridSharedSecretLength;
       end;
   else
     Exit(TlsErrorInternal);

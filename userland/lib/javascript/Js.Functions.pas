@@ -130,6 +130,9 @@ type
     { Built-ins an embedder wrote in JavaScript: their functions show as
       native code (Function.prototype.toString). }
     Builtin: Boolean;
+    { Text is a string that lives for the process and is shared by every
+      realm compiling it (an embedder's built-ins): no heap counts it. }
+    SharedText: Boolean;
     function MemorySize: SizeInt; override;
   end;
 
@@ -286,7 +289,9 @@ implementation
 
 function TJsSource.MemorySize: SizeInt;
 begin
-  Result := InstanceSize + System.Length(Text) * 2 + System.Length(FileName);
+  Result := InstanceSize + System.Length(FileName);
+  if not SharedText then
+    Inc(Result, System.Length(Text) * 2);
 end;
 
 function CacheEntryFor(Cache: PJsPropertyCache; Shape: TJsShape): PJsPropertyCache;

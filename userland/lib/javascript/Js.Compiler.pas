@@ -101,7 +101,7 @@ type
 
 { Compiles a script (or the code of an indirect eval: global). }
 function CompileScript(Realm: TJsRealm; const Source: UnicodeString; const FileName: string;
-  Strict: Boolean = False): TJsCode;
+  Strict: Boolean = False; SharedText: Boolean = False): TJsCode;
 { Compiles a module's source into Module (its codes, requests, imports,
   exports and environment); raises EJsSyntaxError. }
 procedure CompileModule(Realm: TJsRealm; const Source: UnicodeString; const FileName: string; Module: TJsModule);
@@ -899,7 +899,7 @@ begin
 end;
 
 function CompileProgramNode(Realm: TJsRealm; Program_: TJsNode; const Source: UnicodeString;
-  const FileName: string): TJsCode;
+  const FileName: string; SharedText: Boolean = False): TJsCode;
 var
   Context: TJsCompileContext;
   Compiler: TJsFunctionCompiler;
@@ -914,7 +914,9 @@ begin
     Realm.Heap.Register(Context.Source, ckOther);
     Context.Source.FileName := FileName;
     Context.Source.Text := Source;
-    Realm.Heap.Account(Length(Source) * 2);
+    Context.Source.SharedText := SharedText;
+    if not SharedText then
+      Realm.Heap.Account(Length(Source) * 2);
     Compiler := TJsFunctionCompiler.Create(Context, Program_.Func, nil);
     try
       Result := Compiler.CompileScriptBody(Program_);
@@ -927,7 +929,7 @@ begin
 end;
 
 function CompileScript(Realm: TJsRealm; const Source: UnicodeString; const FileName: string;
-  Strict: Boolean): TJsCode;
+  Strict: Boolean; SharedText: Boolean): TJsCode;
 var
   Arena: TJsAstArena;
   Parser: TJsParser;
@@ -937,7 +939,7 @@ begin
   Parser := TJsParser.Create(Source, Arena);
   try
     Program_ := Parser.ParseProgram(Strict);
-    Result := CompileProgramNode(Realm, Program_, Source, FileName);
+    Result := CompileProgramNode(Realm, Program_, Source, FileName, SharedText);
   finally
     Parser.Free;
     Arena.Free;

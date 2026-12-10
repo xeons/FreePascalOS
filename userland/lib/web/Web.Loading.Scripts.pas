@@ -85,6 +85,9 @@ type
     Ready: Boolean;
     Failed: Boolean;
     ParserInserted: Boolean;
+    { It is (or was) the pending parsing-blocking script: the parser
+      waits for it, and it runs with the parser's insertion point. }
+    ParsingBlocking: Boolean;
     Fetch: TBufferedFetch;
     Delaying: Boolean;
     destructor Destroy; override;
@@ -478,6 +481,7 @@ begin
     else if ParserInserted and not IsAsync then
     begin
       FParsingBlocking := Script;
+      Script.ParsingBlocking := True;
       Result := True;
     end
     else if not IsAsync then
@@ -498,6 +502,7 @@ begin
     (FXmlParserPreparing or ((FParser <> nil) and (FParser.ScriptNestingLevel <= 1))) then
   begin
     FParsingBlocking := Script;
+    Script.ParsingBlocking := True;
     Result := True;
   end
   else

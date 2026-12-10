@@ -740,7 +740,7 @@ that settle later in `platform/76-canvas.js`:
   standard says (RangeError for an empty crop, InvalidStateError for an
   undecodable Blob). ImageData and ImageBitmap are serializable and
   ImageBitmap and OffscreenCanvas transferable: the structured clone
-  asks the platform's clone hooks (`Web.Script.Prelude`), and the
+  asks the platform's clone hooks (`platform/54-structured-clone.js`), and the
   workers' postMessage moves the canvas objects of its transfer list
   (`internal.cloneWithTransfer`). Workers get every canvas interface and
   createImageBitmap (they are realms on the window's thread, so an

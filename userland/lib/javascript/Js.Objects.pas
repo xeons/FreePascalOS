@@ -311,6 +311,10 @@ type
     { The realm's engine goes but its runtime stays (other realms use it):
       functions of this realm may still be reachable from them. }
     procedure Detach; virtual;
+    { What a detached realm's reachable objects may still need (its
+      intrinsics and global): marked by the host while objects of the
+      realm are reachable (a removed frame's nodes). }
+    procedure TraceDetached(Tracer: TJsTracer);
     { Whether code runs in this realm now (frames or a native call on
       its stack): a realm detached by what it runs, an iframe's script
       removing its own iframe, keeps its roots until it returns. }
@@ -1695,6 +1699,11 @@ end;
 function TJsRealm.RefuseEntry: TJsValue;
 begin
   Result := Throw(NewString('The realm was detached: its window is closed'));
+end;
+
+procedure TJsRealm.TraceDetached(Tracer: TJsTracer);
+begin
+  TraceRealm(Tracer);
 end;
 
 procedure TJsRealm.Detach;

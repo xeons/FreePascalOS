@@ -2366,6 +2366,42 @@ Script bindings (`Web.Bindings*`, `Web.Script*`):
       EventSource, XHR, IndexedDB) are trusted (`internal.fire`, the
       dispatchTrusted native); Turnstile drops untrusted messages, so its
       init/extraParams handshake never finished. The demo now completes
+- [x] britannica.com painted nothing: script-made scripts were not force
+      async, so an ad loader's gpt.js saw `currentScript.async` false and
+      document.write wiped the parsed article; external scripts may no
+      longer reopen a parsed document (ignore-destructive-writes);
+      parsing-blocking external scripts write at their insertion point;
+      script-made parsers fetch the scripts written into them;
+      document.open takes the opener's URL; a removed iframe's nodes stay
+      usable (clarity.js "Illegal invocation"); structuredClone and
+      postMessage clone ArrayBuffers, views, Blob and DOMException and
+      transfer ports the message refers to (the DataCloneError); TLS
+      P-521 shared secrets overran their buffer (c.bing.com); every realm
+      shares the platform scripts' text; a frame freed before its parent
+      left a dangling pointer behind. compare-sites: 25.6/32.5 -> 17.7/14.7
+- [ ] britannica.com under the OS: the content process runs out of its
+      memory limit (1534 MiB with 6 GB of RAM) and ends with status 217;
+      on the host the page reaches 2.1 GB RSS and a 1 GB script heap with
+      about 300 frame realms (ad and user-sync frames, 120 of them closed
+      but still referenced). Each realm costs about 2.5 MB of script heap,
+      mostly the platform scripts' compiled code (TJsCode, natives,
+      closures), compiled again for every realm: share compiled built-in
+      code between realms of a runtime, or install platform interfaces
+      lazily
+- [ ] britannica.com: the load event often never fires (hundreds of ad
+      fetches still open after 40 s); the document is 1568 px wide at a
+      1280 px viewport (`.global-nav-top-bar`'s scrollable overflow; the
+      nav categories inside overflow: hidden sliders reach the header's
+      scrollWidth); an Amazon ad frame shows its markup's script text
+- [ ] Cloudflare challenge loop reported on britannica.com in Tuxcat: not
+      reproduced (from this network Cloudflare serves the article, with
+      its precursor script, to webbrowse and Tuxcat alike; the Turnstile
+      test sitekey passes on the host). Candidates for when a challenge
+      can be observed: cross-site frames in a site-locked content process
+      get no document.cookie (the network service refuses them; browsers
+      give such frames partitioned cookies); the Partitioned attribute is
+      ignored (cookies are unpartitioned); Alt-Svc moves a connection to
+      HTTP/3, which may leave from another address than HTTP/2 did
 - [ ] Turnstile: the widget's success mark (inside its nested frame) is
       not painted (retest: CSS transitions and animations in frames did
       not move on before, which may have been the cause)

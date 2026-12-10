@@ -179,6 +179,9 @@ type
     FOrphans: array of TObject;
     procedure AdoptOrphan(Child: TJsEngine);
     function EvaluateCode(const Source, FileName: string; Builtin: Boolean): TJsValue;
+    function RunCompiled(Code: TJsCode): TJsValue;
+    function CompileReporting(const Source: UnicodeString; const FileName: string;
+      SharedText: Boolean): TJsCode;
     procedure MarkRoots(Tracer: TJsTracer);
     procedure RaiseException;
     { Raises EJsError when the realm cannot be entered (detached, with
@@ -209,6 +212,9 @@ type
       realms, and calls, scripts and modules can no longer start in it
       (they throw; jobs queued for it are dropped). }
     procedure Detach;
+    { A detached engine's host classes (prototypes, constructors) and
+      realm, for the host to mark while objects of it are reachable. }
+    procedure MarkDetached(Tracer: TJsTracer);
     property Detached: Boolean read FDetached;
     class function DefaultOptions: TJsEngineOptions;
 
@@ -217,6 +223,10 @@ type
     { The same for an embedder's built-ins written in JavaScript: their
       functions read as native code. }
     function EvaluateBuiltin(const Source: string; const FileName: string): TJsValue;
+    { The same for built-ins whose Source lives for the process and is
+      shared by every engine evaluating it (each realm keeps a reference,
+      not a copy, and no heap counts the text). }
+    function EvaluateSharedBuiltin(const Source: UnicodeString; const FileName: string): TJsValue;
     { False and the error's text when it throws or does not parse. }
     function TryEvaluate(const Source, FileName: string; out Value: TJsValue; out ErrorText: string): Boolean;
     function Call(F, This: TJsValue; const Args: array of TJsValue): TJsValue;
@@ -426,6 +436,18 @@ begin
   FRealm.Detach;
 end;
 
+procedure TJsEngine.MarkDetached(Tracer: TJsTracer);
+var
+  Index: Integer;
+begin
+  for Index := 0 to High(FHostClasses) do
+  begin
+    Tracer.MarkCell(FHostClasses[Index].Prototype);
+    Tracer.MarkCell(FHostClasses[Index].Constructor_);
+  end;
+  FRealm.TraceDetached(Tracer);
+end;
+
 destructor TJsEngine.Destroy;
 var
   Index: Integer;
@@ -577,16 +599,36 @@ begin
   Result := EvaluateCode(Source, FileName, True);
 end;
 
+function TJsEngine.EvaluateSharedBuiltin(const Source: UnicodeString; const FileName: string): TJsValue;
+var
+  Code: TJsCode;
+begin
+  CheckEnterable;
+  Code := CompileReporting(Source, FileName, True);
+  if Code.Source <> nil then
+    Code.Source.Builtin := True;
+  Result := RunCompiled(Code);
+end;
+
 function TJsEngine.EvaluateCode(const Source, FileName: string; Builtin: Boolean): TJsValue;
 var
   Code: TJsCode;
-  Error: EJsError;
 begin
   CheckEnterable;
+  Code := CompileReporting(UTF8Decode(Source), FileName, False);
+  if Builtin and (Code.Source <> nil) then
+    Code.Source.Builtin := True;
+  Result := RunCompiled(Code);
+end;
+
+{ Compiles a script; a syntax error raises EJsError naming where. }
+function TJsEngine.CompileReporting(const Source: UnicodeString; const FileName: string;
+  SharedText: Boolean): TJsCode;
+var
+  Error: EJsError;
+begin
   try
-    Code := CompileScript(FRealm, UTF8Decode(Source), FileName);
-    if Builtin and (Code.Source <> nil) then
-      Code.Source.Builtin := True;
+    Result := CompileScript(FRealm, Source, FileName, False, SharedText);
   except
     on Syntax: EJsSyntaxError do
     begin
@@ -597,6 +639,10 @@ begin
       raise Error;
     end;
   end;
+end;
+
+function TJsEngine.RunCompiled(Code: TJsCode): TJsValue;
+begin
   Result := FRealm.RunScript(Code);
   if Result = JsException then
     RaiseException;

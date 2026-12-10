@@ -717,7 +717,25 @@ that document.write feeds and document.close finishes (readyState,
 DOMContentLoaded and load follow; its scripts run in that document's
 window even under a loader): an iframe's about:blank document written
 by its parent, as DuckDuckGo does to follow some links; a write after
-loading opens the document anew, as in other engines. Event handler IDL
+loading opens the document anew, as in other engines. Script elements
+made by script are "force async" (`ElementStateForceAsync`, set when
+the element is made; the parsers clear it, and so do the async
+attribute and setter), so `script.async` is true for them, as ad
+loaders check before choosing document.write. While an external
+classic script or a module runs, the context's
+ignore-destructive-writes counter is up and a document.write that
+would reopen a finished document is ignored with a warning (an ad
+script used to wipe britannica.com's article this way). A pending
+parsing-blocking script, once fetched, runs with the parser's
+insertion point at its place and the script nesting level raised
+(`THtmlParser.BeginPendingScript`, `EndPendingScript`), so what it
+writes lands right after it, as for inline scripts. In a document that
+document.open gave a script-made parser, external scripts it writes are
+fetched through the page's loader (`FetchClassicScript` of the page
+and frame environments) and block that parser until they ran
+(`ClassicScriptFetched`); document.open also gives the document the
+URL of the document whose script called it (relative URLs written into
+an about:blank frame resolve against its opener). Event handler IDL
 attributes and content attributes (`Web.Bindings.EventHandlers`) keep
 their functions in the target wrapper's handler slot; a content
 attribute is compiled as the body of `function on<type>(event)` when
@@ -808,8 +826,17 @@ realm). A closed context is never entered again: its listeners on any
 target are disabled (it is no longer a live listener owner; the
 window's lose their callbacks), its timers are freed, and CallFunction,
 event handlers, timers and scripts check `CanEnter` first (WebScriptTest
-frames-closing.js). Frames are freed with their top-level context, after its engine
-(their cells live in its runtime). `TFrameEnvironment` forwards timers,
+frames-closing.js). The document and nodes of a removed frame stay
+usable while the page holds them: a closed window's interface functions
+run in the caller's realm, so the dispatcher lets the closed frame's
+own context unwrap its wrappers and global (`ClosedContextOf` in
+`Web.Bindings.Dispatch`), and a collection marks a closed window's
+realm (its host classes and intrinsics, `TJsEngine.MarkDetached`)
+while its global or one of its node or event wrappers is reachable
+(`ClosedRealmKept`); its `window.closed` is true and its document's
+defaultView null. Frames are freed with their top-level context, after its engine
+(their cells live in its runtime); one freed early (its constructor
+failed, out of memory) takes itself out of its parent's list first. `TFrameEnvironment` forwards timers,
 prompts, cookies, storage, fetches and the user agent to the parent's
 environment. That is the script-only path (an environment that does not
 manage frames: tests, `ParseDocument`); a page's frames are child
@@ -930,8 +957,12 @@ webworker.js is one importScripts line).
 Interfaces that are mostly object juggling and promises over a few engine
 services are written in JavaScript: `make-bindings.py` turns the files
 into `Web.Script.PlatformSources.inc`, and every window runs them in file
-name order, as built-ins (`TJsEngine.EvaluateBuiltin`: their functions
-read as `function f() { [native code] }`). Each is a function of the
+name order, as built-ins (`TJsEngine.EvaluateSharedBuiltin`: their
+functions read as `function f() { [native code] }`). Their text is
+decoded once for the process and shared: each realm's source cell keeps
+a reference (`TJsSource.SharedText`) that neither the cell's size nor the
+heap's accounting counts (a page with 300 ad frames had spent a third of
+its script heap on copies). Each is a function of the
 natives object, the global object and a shared `internal` object;
 classes come out WebIDL-like (`internal.finishInterface`: accessors and
 methods on the prototype, a toStringTag, "Illegal constructor" for
@@ -948,6 +979,7 @@ error) over `TScriptEnvironment`:
 | 35-fonts | FontFace, FontFaceSet, document.fonts (settled at once: style sheets' fonts are the loader's) |
 | 40-streams-blobs | ReadableStream (default readers, tee, pipes, async iteration), WritableStream, TransformStream, TextDecoderStream and TextEncoderStream; Blob, File, FileReader, blob: URLs; FormData |
 | 50-fetch | AbortController and AbortSignal (abort, timeout, any), Headers (guards, forbidden names), Request, Response (the body mixin, clone with tee), fetch(), XMLHttpRequest (asynchronous; all response types) |
+| 54-structured-clone | structuredClone and the clone postMessage makes within a heap (HTML StructuredSerializeWithTransfer): primitives, arrays, objects, wrapper objects, Date, RegExp, Map, Set, errors by name, DOMException, ArrayBuffer (resizable too; transferred ones copied, then detached), typed arrays and DataView over the cloned buffers, Blob, File, the hooks of other files (`internal.cloneHooks`); a MessagePort is transferred only when it is in the transfer list, and one the message refers to that is not is a DataCloneError (`internal.cloneTransferring`) |
 | 55-serialization | StructuredSerialize to text and back, for values going to another heap (worker agents, BroadcastChannel, message links): primitives, arrays, objects, the wrapper objects, Date, RegExp, Map, Set, errors, ArrayBuffer, typed arrays and DataView, Blob, File, transferred ports |
 | 57-webassembly | the WebAssembly namespace (see "The JavaScript WebAssembly object") |
 | 58-webassembly-exceptions | WebAssembly.Tag, WebAssembly.Exception and WebAssembly.JSTag (the same section) |

@@ -433,7 +433,7 @@ begin
   { HTML's cloning steps: a script that already started does not run
     again as a copy; form controls keep what was typed. }
   if IsHtmlElement(AtomScript) then
-    Copy.ElementState := ElementState and ElementStateAlreadyStarted;
+    Copy.ElementState := Copy.ElementState or (ElementState and ElementStateAlreadyStarted);
   if (FormStateObject <> nil) and Assigned(FormStateCloning) then
     FormStateCloning(Self, Copy);
   Result := Copy;

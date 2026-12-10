@@ -202,7 +202,6 @@ uses
   Web.Bindings.Exotic,
   Web.Bindings.Install,
   Web.Script.Timers,
-  Web.Script.Prelude,
   Web.Script.Context,
   Web.Canvas.Shared,
   Web.Canvas.Paths,
