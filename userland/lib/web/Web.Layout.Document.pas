@@ -49,7 +49,7 @@ interface
 uses
   Web.Dom, Css.ElementAdapter, Css.ComputedStyle, Web.Style.Resolver, Web.Layout.Resources, Web.Layout.Boxes,
   Web.Layout.EmbeddedContent,
-  Web.Layout.TreeBuilder, Web.Layout.Context, Web.Style.Animations, Web.EventLoop;
+  Web.Layout.TreeBuilder, Web.Layout.Context, Web.Layout.Damage, Web.Style.Animations, Web.EventLoop;
 
 type
   TScrollContainerInfo = record
@@ -82,6 +82,17 @@ type
     { How many of the paint version's steps were the viewport scrolling
       (which leaves the display list as it was). }
     FViewportScrolls: LongWord;
+    { What changed since the owner last painted (AcknowledgePaint): the
+      rectangles paint-only style changes touched, or everything. }
+    FDamage: TDamageRectangleArray;
+    FDamageCount: Integer;
+    FDamageWhole: Boolean;
+    { The paint version (with the frames', and the document's own) when
+      the owner last painted. }
+    FAcknowledgedVersion, FAcknowledgedOwnVersion: LongWord;
+    { Each frame's content and paint version then. }
+    FAcknowledgedFrames: array of TObject;
+    FAcknowledgedFrameVersions: array of LongWord;
     FFixedBoxes: TPositionedList;
     FDarkScheme: Boolean;
     FTextZoom: Double;
@@ -103,6 +114,9 @@ type
     procedure TakeFrames;
     function FramesNeedUpdate: Boolean;
     function GetPaintVersion: LongWord;
+    { A change: anything may look different, or only Rectangle. }
+    procedure DamageAll;
+    procedure AddDamage(const Rectangle: TDamageRectangle);
   public
     constructor Create(Document: TDocument; Resources: TDocumentResources = nil);
     destructor Destroy; override;
@@ -162,16 +176,22 @@ type
     { Changes whenever the display list would change: the paint version
       without the viewport's own scrolling (painted at an offset). }
     function DisplayListVersion: LongWord;
+    { What may look different since AcknowledgePaint: False when it may
+      be anything; else the rectangles (document CSS px; none when
+      nothing changed). For an owner repainting only those parts. }
+    function PaintDamage(out Rectangles: TDamageRectangleArray): Boolean;
+    { The owner painted what the layout shows now. }
+    procedure AcknowledgePaint;
   end;
 
 implementation
 
 uses
   Web.Profiling,
-  Math, Web.Atoms, Css.MediaQueries, Css.Keywords, Css.PropertyIds, Css.ComputedValues, Web.Style.NodeData,
+  Math, Web.Atoms, Web.Namespaces, Css.MediaQueries, Css.Keywords, Css.PropertyIds, Css.ComputedValues, Web.Style.NodeData,
   Web.Layout.Counters, Web.Layout.Dispatch,
   Web.Layout.Positioned, Web.Layout.BoxGeometry, Web.Text.FontInstances, Web.Svg.InlineImages,
-  Web.Layout.ViewportOverflow, Web.Layout.Overflow;
+  Web.Layout.ViewportOverflow, Web.Layout.Overflow, Web.Layout.Transforms;
 
 constructor TDocumentLayout.Create(Document: TDocument; Resources: TDocumentResources);
 begin
@@ -195,6 +215,7 @@ begin
   FTextZoom := 1;
   FFullRebuild := True;
   FLayoutDirty := True;
+  FDamageWhole := True;
   ApplyEnvironment;
 end;
 
@@ -352,25 +373,80 @@ begin
   Result := False;
 end;
 
+{ Whether Node is an element with display: none or inside one, below
+  its nearest box: what changes in there is not rendered (building the
+  box's children again would build nothing for it). Not below a
+  replaced box, which may draw its subtree its own way (a select shows
+  its selected option). }
+function InHiddenSubtree(Node: TNode): Boolean;
+var
+  Current: TNode;
+  Data: PNodeData;
+  Hidden: Boolean;
+begin
+  Hidden := False;
+  Current := Node;
+  while Current <> nil do
+  begin
+    Data := ExistingNodeData(Current);
+    if Data = nil then
+      Exit(False);
+    if Data^.Box <> nil then
+      Exit(Hidden and (TLayoutBox(Data^.Box).Kind <> bkReplaced));
+    if (Data^.Style <> nil) and Data^.Style.IsDisplayNone then
+      Hidden := True;
+    Current := StyleParentOf(Current);
+  end;
+  Result := False;
+end;
+
+{ Whether layout keeps the same offset for Box under both styles (the
+  translation of a transform that only translates, Web.Layout.Dispatch). }
+function SameLayoutTranslation(Box: TLayoutBox; Old, New: TCssComputedStyle): Boolean;
+var
+  OldX, OldY, NewX, NewY: Single;
+begin
+  TransformTranslation(Old, Box.Width, Box.Height, OldX, OldY);
+  TransformTranslation(New, Box.Width, Box.Height, NewX, NewY);
+  Result := (OldX = NewX) and (OldY = NewY);
+end;
+
 procedure TDocumentLayout.StyleChanged(Element: TElement; Change: TStyleChangeKind);
 var
   Box: TLayoutBox;
   Data: PNodeData;
-  SameBoxes: Boolean;
+  SameBoxes, HadInk: Boolean;
+  OldInk, NewInk: TDamageRectangle;
 begin
   if FFullRebuild or (FRoot = nil) then
     Exit;
-  Inc(FPaintVersion);
   Box := BoxOf(Element);
   Data := ExistingNodeData(Element);
+  { An element that is not displayed draws nothing either way (a change
+    of display itself is a change of boxes), nor does one inside a
+    subtree that is not. }
+  if (Box = nil) and (Change <> scBoxes) and (Data <> nil) and (Data^.Style <> nil) and
+    Data^.Style.IsDisplayNone then
+    Exit;
+  if (Box = nil) and (StyleParentOf(Element) <> nil) and InHiddenSubtree(StyleParentOf(Element)) then
+    Exit;
+  { A new transform that gives the box the offset layout keeps for it
+    (none for one drawn rather than laid out: a turning spinner) changes
+    only the painting. }
+  if (Change = scMove) and (Box <> nil) and (Data <> nil) and SameLayoutTranslation(Box, Box.Style, Data^.Style) then
+    Change := scPaint;
   if (Change = scBoxes) or (Box = nil) or ((Data <> nil) and ChangesOwnBox(Box.Style, Data^.Style)) then
   begin
+    DamageAll;
     if StyleParentOf(Element) <> nil then
       MarkBoxesOf(StyleParentOf(Element));
     Exit;
   end;
   SameBoxes := (Data <> nil) and ((Change in [scPaint, scMove]) or
     ((Change = scLayout) and (Box.Kind <> bkReplaced) and ChangesOnlyGeometry(Box.Style, Data^.Style)));
+  { Where it drew before (a paint-only change repaints there and where
+    it draws now). }
+  HadInk := SameBoxes and (Change = scPaint) and BoxInkBounds(Box, OldInk);
   { Same boxes, new style. }
   if (Data <> nil) and (Box.Style <> Data^.Style) then
   begin
@@ -385,11 +461,17 @@ begin
     TakePaintStyles(Box, Element, Data^.Style);
     if Change <> scPaint then
     begin
+      DamageAll;
       Box.MarkNeedsLayout;
       FLayoutDirty := True;
-    end;
+    end
+    else if HadInk and BoxInkBounds(Box, NewInk) then
+      AddDamage(UniteDamage(OldInk, NewInk))
+    else
+      DamageAll;
     Exit;
   end;
+  DamageAll;
   if Box.Kind = bkReplaced then
     Box.MarkNeedsLayout
   else
@@ -424,46 +506,23 @@ begin
   end;
 end;
 
-{ Whether Node is an element with display: none or inside one, below
-  its nearest box: what changes in there is not rendered (building the
-  box's children again would build nothing for it). Not below a
-  replaced box, which may draw its subtree its own way (a select shows
-  its selected option). }
-function InHiddenSubtree(Node: TNode): Boolean;
-var
-  Current: TNode;
-  Data: PNodeData;
-  Hidden: Boolean;
-begin
-  Hidden := False;
-  Current := Node;
-  while Current <> nil do
-  begin
-    Data := ExistingNodeData(Current);
-    if Data = nil then
-      Exit(False);
-    if Data^.Box <> nil then
-      Exit(Hidden and (TLayoutBox(Data^.Box).Kind <> bkReplaced));
-    if (Data^.Style <> nil) and Data^.Style.IsDisplayNone then
-      Hidden := True;
-    Current := StyleParentOf(Current);
-  end;
-  Result := False;
-end;
-
 procedure TDocumentLayout.TextChanged(Node: TNode);
 var
   Box: TLayoutBox;
 begin
-  Inc(FPaintVersion);
   Box := BoxOf(Node);
   if Box <> nil then
   begin
+    DamageAll;
     Box.MarkNeedsLayout;
     FLayoutDirty := True;
   end
   else if (StyleParentOf(Node) <> nil) and not InHiddenSubtree(StyleParentOf(Node)) then
+  begin
+    DamageAll;
     MarkBoxesOf(StyleParentOf(Node));
+  end;
+  { Text in a subtree that is not displayed changes nothing drawn. }
 end;
 
 procedure TDocumentLayout.NodeRemoved(Node: TNode);
@@ -476,6 +535,9 @@ begin
     which go with it: a display list built from them meanwhile (a layout
     put off) draws nothing there. }
   Box := BoxOf(Node);
+  { A node without boxes took nothing drawn with it. }
+  if Box <> nil then
+    DamageAll;
   while Box <> nil do
   begin
     Next := Box.NextForNode;
@@ -488,14 +550,40 @@ begin
     end;
     Box := Next;
   end;
-  Inc(FPaintVersion);
 end;
 
 procedure TDocumentLayout.ChildrenChanged(Node: TNode);
 begin
-  Inc(FPaintVersion);
-  if not InHiddenSubtree(Node) then
-    MarkBoxesOf(Node);
+  { Children of a subtree that is not displayed change nothing drawn. }
+  if InHiddenSubtree(Node) then
+    Exit;
+  DamageAll;
+  MarkBoxesOf(Node);
+end;
+
+{ Elements whose attributes painting reads itself (a text area's
+  placeholder, a meter's value, a media element's controls). }
+var
+  DrawnAttributeElements: array[0..7] of TAtom;
+
+function AttributesDrawn(Element: TElement): Boolean;
+var
+  Index: Integer;
+begin
+  for Index := 0 to High(DrawnAttributeElements) do
+    if Element.LocalNameAtom = DrawnAttributeElements[Index] then
+      Exit(True);
+  Result := False;
+end;
+
+procedure AtomizeDrawnAttributeElements;
+const
+  Names: array[0..7] of string = ('textarea', 'button', 'meter', 'progress', 'audio', 'video', 'canvas', 'option');
+var
+  Index: Integer;
+begin
+  for Index := 0 to High(Names) do
+    DrawnAttributeElements[Index] := Atomize(Names[Index]);
 end;
 
 procedure TDocumentLayout.AttributeChanged(Node: TNode);
@@ -517,8 +605,14 @@ begin
   else if TElement(Node).IsHtmlElement(AtomInput) or TElement(Node).IsHtmlElement(AtomSelect) or
     TElement(Node).IsHtmlElement(AtomDetails) then
     { A control's content, or a details element opened or closed. }
-    MarkBoxesOf(Node);
-  Inc(FPaintVersion);
+    MarkBoxesOf(Node)
+  else if (TElement(Node).NamespaceId = NamespaceHtml) and not AttributesDrawn(TElement(Node)) then
+    { An attribute of an HTML element is drawn only through the style
+      it gives (told apart as a style change), the elements above, and
+      the controls painting reads (AttributesDrawn). Inline SVG draws
+      its elements' attributes. }
+    Exit;
+  DamageAll;
 end;
 
 procedure TDocumentLayout.ResourcesChanged(Change: TResourceChange);
@@ -526,7 +620,7 @@ var
   Element: TElement;
   Box: TLayoutBox;
 begin
-  Inc(FPaintVersion);
+  DamageAll;
   if Change = rcFonts then
   begin
     { Faces changed under the fonts: everything is measured again. }
@@ -768,7 +862,7 @@ begin
       ClearMarksAboveFixedBoxes;
       ComputeScrollExtents;
       FLayoutDirty := False;
-      Inc(FPaintVersion);
+      DamageAll;
     finally
       LeavePhase;
     end;
@@ -821,7 +915,7 @@ begin
   begin
     ResolveGeneratedContent(FRoot);
     FBoxesChanged := False;
-    Inc(FPaintVersion);
+    DamageAll;
   end;
 end;
 
@@ -952,10 +1046,91 @@ begin
   begin
     Box.ScrollX := X;
     Box.ScrollY := Y;
-    Inc(FPaintVersion);
+    DamageAll;
     if Node = nil then
       Inc(FViewportScrolls);
   end;
+end;
+
+procedure TDocumentLayout.DamageAll;
+begin
+  Inc(FPaintVersion);
+  FDamageWhole := True;
+end;
+
+const
+  { More rectangles than this are joined into one. }
+  MaximumDamageRectangles = 16;
+
+procedure TDocumentLayout.AddDamage(const Rectangle: TDamageRectangle);
+var
+  Index: Integer;
+begin
+  Inc(FPaintVersion);
+  if FDamageWhole then
+    Exit;
+  if FDamageCount >= MaximumDamageRectangles then
+  begin
+    for Index := 1 to FDamageCount - 1 do
+      FDamage[0] := UniteDamage(FDamage[0], FDamage[Index]);
+    FDamageCount := 1;
+  end;
+  if FDamageCount >= Length(FDamage) then
+    SetLength(FDamage, MaximumDamageRectangles + 1);
+  FDamage[FDamageCount] := Rectangle;
+  Inc(FDamageCount);
+end;
+
+function TDocumentLayout.PaintDamage(out Rectangles: TDamageRectangleArray): Boolean;
+var
+  Index, Count: Integer;
+  Content: TEmbeddedContent;
+  Box: TLayoutBox;
+  Bounds: TDamageRectangle;
+begin
+  Rectangles := nil;
+  if PaintVersion = FAcknowledgedVersion then
+    Exit(True);
+  if FDamageWhole or (FResources.FrameCount <> Length(FAcknowledgedFrames)) then
+    Exit(False);
+  Rectangles := Copy(FDamage, 0, FDamageCount);
+  Count := FDamageCount;
+  { A frame whose document changed repaints its box (an advertisement
+    turning in its corner). }
+  for Index := 0 to FResources.FrameCount - 1 do
+  begin
+    Content := FResources.FrameContentAt(Index);
+    if Content <> FAcknowledgedFrames[Index] then
+      Exit(False);
+    if Content.PaintVersion = FAcknowledgedFrameVersions[Index] then
+      Continue;
+    Box := BoxOf(FResources.FrameElementAt(Index));
+    if Box = nil then
+      Continue;
+    if not BoxInkBounds(Box, Bounds) then
+      Exit(False);
+    SetLength(Rectangles, Count + 1);
+    Rectangles[Count] := Bounds;
+    Inc(Count);
+  end;
+  Result := True;
+end;
+
+procedure TDocumentLayout.AcknowledgePaint;
+var
+  Index: Integer;
+begin
+  FAcknowledgedVersion := PaintVersion;
+  FAcknowledgedOwnVersion := FPaintVersion;
+  SetLength(FAcknowledgedFrames, FResources.FrameCount);
+  SetLength(FAcknowledgedFrameVersions, FResources.FrameCount);
+  for Index := 0 to FResources.FrameCount - 1 do
+  begin
+    FAcknowledgedFrames[Index] := FResources.FrameContentAt(Index);
+    FAcknowledgedFrameVersions[Index] := FResources.FrameContentAt(Index).PaintVersion;
+  end;
+  FDamageWhole := False;
+  FDamageCount := 0;
 end;
 
 function TDocumentLayout.DisplayListVersion: LongWord;
@@ -991,4 +1166,6 @@ begin
   Result := (Box <> nil) and BoxBounds(Box, X, Y, Width, Height);
 end;
 
+initialization
+  AtomizeDrawnAttributeElements;
 end.

@@ -38,7 +38,7 @@ program WebLayoutTest;
 {$H+}
 
 uses
-  SysUtils, Classes, DateUtils, TestChecks, WebLayoutTest.Pages, WebLayoutTest.Dynamic, WebLayoutTest.Directionality, WebLayoutTest.Painting,
+  SysUtils, Classes, DateUtils, TestChecks, WebLayoutTest.Pages, WebLayoutTest.Dynamic, WebLayoutTest.Damage, WebLayoutTest.Directionality, WebLayoutTest.Painting,
   WebLayoutTest.StyleSheets, WebLayoutTest.Transforms, WebLayoutTest.Geometry, WebLayoutTest.Fonts, WebLayoutTest.SystemFonts, WebLayoutTest.ShadowTrees, WebLayoutTest.ScriptAnimations,
   WebLayoutTest.ViewportOverflow;
 
@@ -58,6 +58,9 @@ begin
   CheckStateInvalidation;
   CheckOverflowChanges;
   CheckHitTesting;
+  CheckPaintDamage;
+  CheckScrollDamage;
+  CheckNestedFlexCost;
   CheckViewportOverflow;
   CheckPainting;
   CheckStickyPainting;

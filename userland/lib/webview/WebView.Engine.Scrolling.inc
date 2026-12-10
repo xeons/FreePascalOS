@@ -107,24 +107,45 @@ var
   OldX, OldY, NewX, NewY: Single;
   Pixels: Double;
   CanShift: Boolean;
+  Whole, Exposed: TRectangle;
+  Areas: TScrollDamageAreas;
 begin
   if FLayout = nil then
     Exit;
   FLayout.GetScrollOffset(nil, OldX, OldY);
+  { What changed meanwhile goes into the dirty areas at the old offset
+    (a spinner turning elsewhere), so the backing can still be moved
+    rather than painted again. }
+  TakeLayoutDamage;
   CanShift := FBackingValid and (FBacking.Pixels <> nil) and (FBackingVersion = FLayout.PaintVersion) and
-    RectangleIsEmpty(FBackingDirty) and not PageHasFixedBoxes;
+    (FPainter <> nil);
+  if CanShift then
+    FPainter.Refresh;
   FLayout.SetScrollOffset(nil, X, Y);
   FLayout.GetScrollOffset(nil, NewX, NewY);
   if (NewX = OldX) and (NewY = OldY) then
     Exit;
-  if CanShift and (NewX = OldX) then
+  Whole := MakeRectangle(0, 0, FBacking.Width, FBacking.Height);
+  Pixels := (NewY - OldY) * DeviceScale;
+  { The pixels move with the page; the dirty areas with them; the strip
+    scrolled in, and the fixed and sticky boxes that do not move with
+    the page, are painted (Web.Paint.ScrollDamage). }
+  if CanShift and (NewX = OldX) and (Abs(Pixels - Round(Pixels)) < 0.001) and
+    (Abs(Round(Pixels)) < FBacking.Height) and
+    ScrollDamageAreas(FPainter.DisplayList, OldX, OldY, NewX, NewY, FLayout.ViewportWidth,
+      FLayout.ViewportHeight, Areas) then
   begin
-    Pixels := (NewY - OldY) * DeviceScale;
-    if (Abs(Pixels - Round(Pixels)) < 0.001) and (Abs(Round(Pixels)) < FBacking.Height) then
-    begin
-      ShiftSurfaceRows(FBacking, Round(Pixels), FBackingDirty);
-      FBackingVersion := FLayout.PaintVersion;
-    end;
+    ShiftDirtyAreas(FBackingDirty, Round(Pixels), Whole);
+    ShiftSurfaceRows(FBacking, Round(Pixels), Exposed);
+    AddDirtyArea(FBackingDirty, Exposed, Whole);
+    AddScrollDamageAreas(FBackingDirty, Areas, DeviceScale, Whole);
+    FBackingVersion := FLayout.PaintVersion;
+    FLayout.AcknowledgePaint;
+  end
+  else
+  begin
+    ClearDirtyAreas(FBackingDirty);
+    AddDirtyArea(FBackingDirty, Whole, Whole);
   end;
   if FPage <> nil then
     FPage.Navigable.SaveScrollPosition(NewX, NewY);

@@ -371,8 +371,8 @@ begin
   { A selection dragged past the viewport's edge scrolls on by itself. }
   if AutoscrollSelection then
     RequestFrame;
-  if not FBackingValid or (FLayout.PaintVersion <> FBackingVersion) then
-    InvalidateViewport;
+  EnsureBacking;
+  TakeLayoutDamage;
   { Tasks the frame queued (animation frame callbacks, events). }
   if FPage.Loop.HasReadyTask then
     PostWake;

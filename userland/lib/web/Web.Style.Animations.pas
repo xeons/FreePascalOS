@@ -102,6 +102,8 @@ type
     procedure AddActive(Element: TElement);
     procedure RemoveActive(Element: TElement);
     procedure QueueEvent(Element: TElement; Kind: TAnimationEventKind; const Name: string; Elapsed: Double);
+    { Its CSS animations and transitions cancelled (it is not displayed). }
+    procedure CancelCssEffects(Effects: TObject; Element: TElement);
   public
     constructor Create(Engine: TCssStyleEngine);
     { The style Element shows (a new reference): NewBase, its cascaded
@@ -798,6 +800,25 @@ begin
   end;
 end;
 
+procedure TStyleAnimations.CancelCssEffects(Effects: TObject; Element: TElement);
+var
+  State: TElementAnimations;
+  Index: Integer;
+begin
+  State := TElementAnimations(Effects);
+  for Index := High(State.Animations) downto 0 do
+  begin
+    if State.Animations[Index].Started and not State.Animations[Index].Ended then
+      QueueEvent(Element, aeAnimationCancel, State.Animations[Index].Name, 0);
+    State.RemoveAnimation(Index);
+  end;
+  for Index := High(State.Transitions) downto 0 do
+  begin
+    QueueEvent(Element, aeTransitionCancel, PropertyName(State.Transitions[Index].Id), 0);
+    State.RemoveTransition(Index);
+  end;
+end;
+
 function TStyleAnimations.Animate(Element: TElement; OldBase, OldShown, NewBase,
   ParentStyle: TCssComputedStyle): TCssComputedStyle;
 var
@@ -849,10 +870,19 @@ begin
     State := TElementAnimations.Create;
     Data^.Animations := State;
   end;
-  if (OldBase <> NewBase) or (Length(State.Animations) > 0) then
-    UpdateAnimations(State, NewBase, Now, Self, Element);
-  if (OldBase <> nil) and (OldShown <> nil) and (OldBase <> NewBase) then
-    UpdateTransitions(State, OldBase, OldShown, NewBase, Now, Self, Element);
+  { An element that is not displayed runs no CSS animations or
+    transitions (CSS Animations 1 3, CSS Transitions 1 3): they are
+    cancelled, and start again when it is shown. A spinner hidden with
+    display: none would otherwise repaint the page every frame. }
+  if NewBase.IsDisplayNone then
+    CancelCssEffects(State, Element)
+  else
+  begin
+    if (OldBase <> NewBase) or (Length(State.Animations) > 0) then
+      UpdateAnimations(State, NewBase, Now, Self, Element);
+    if (OldBase <> nil) and (OldShown <> nil) and (OldBase <> NewBase) then
+      UpdateTransitions(State, OldBase, OldShown, NewBase, Now, Self, Element);
+  end;
   Overrides := nil;
   OverrideCount := 0;
   { Animations first: transitions win over them. }

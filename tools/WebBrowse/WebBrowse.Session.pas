@@ -124,6 +124,10 @@ uses
   Web.Layout.Document,
   Web.Layout.Dump,
   Web.Layout.Dispatch,
+  Web.Paint.DisplayList,
+  Web.Paint.ScrollDamage,
+  Web.Layout.Damage,
+  WebView.DirtyAreas,
   Web.Paint.Painter,
   Web.Navigation.Navigables,
   Web.Navigation.Windows,
@@ -172,6 +176,10 @@ type
     FFramePainter: TDocumentPainter;
     FFrameSurface: TSurface;
     FPaintedVersion: LongWord;
+    { What frames painted: how often, how many device pixels, how long. }
+    FFramePaints: Integer;
+    FFramePixels: Int64;
+    FFramePaintTime: Double;
     FConsole: TStringList;
     FLastFrame: Double;
     FQuietSince: Double;
@@ -197,6 +205,9 @@ type
     procedure AdoptDocument(Document: TDocument);
     procedure ReleaseDocument;
     procedure Frame;
+    procedure EnsureFrameSurface;
+    procedure TakeFrameDamage(var Dirty: TDirtyAreas);
+    procedure PaintFrameAreas(const Dirty: TDirtyAreas);
     function Loaded: Boolean;
     function Quiet: Boolean;
     function ReftestHolding: Boolean;
@@ -409,9 +420,60 @@ begin
 end;
 
 { What the web view does on its frame timer. }
+procedure TBrowseSession.EnsureFrameSurface;
+begin
+  if FFrameSurface.Pixels = nil then
+  begin
+    CreateSurface(FFrameSurface, Max(1, Round(FOptions.Width * FOptions.Scale)),
+      Max(1, Round(FOptions.Height * FOptions.Scale)), ColorWhite);
+    FPaintedVersion := High(LongWord);
+  end;
+end;
+
+{ What changed since the frame was painted, in frame pixels, the way
+  the web view finds it (TWebEngineView.TakeLayoutDamage): the layout's
+  damage rectangles, or the whole frame. }
+procedure TBrowseSession.TakeFrameDamage(var Dirty: TDirtyAreas);
+var
+  Whole: TRectangle;
+  Rectangles: TDamageRectangleArray;
+  ScrollX, ScrollY: Single;
+begin
+  Whole := MakeRectangle(0, 0, FFrameSurface.Width, FFrameSurface.Height);
+  if FLayout.PaintVersion = FPaintedVersion then
+    Exit;
+  if (FPaintedVersion = High(LongWord)) or not FLayout.PaintDamage(Rectangles) then
+  begin
+    ClearDirtyAreas(Dirty);
+    AddDirtyArea(Dirty, Whole, Whole);
+    Exit;
+  end;
+  FLayout.GetScrollOffset(nil, ScrollX, ScrollY);
+  AddDamageAreas(Dirty, Rectangles, ScrollX, ScrollY, FOptions.Scale, Whole);
+end;
+
+procedure TBrowseSession.PaintFrameAreas(const Dirty: TDirtyAreas);
+var
+  Began: Double;
+  Index: Integer;
+begin
+  if not DirtyAreasEmpty(Dirty) then
+  begin
+    Began := Clock;
+    for Index := 0 to Dirty.Count - 1 do
+      FFramePainter.Paint(FFrameSurface, Dirty.Areas[Index]);
+    FFramePaintTime := FFramePaintTime + (Clock - Began);
+    Inc(FFramePaints);
+    Inc(FFramePixels, DirtyPixelCount(Dirty));
+  end;
+  FPaintedVersion := FLayout.PaintVersion;
+  FLayout.AcknowledgePaint;
+end;
+
 procedure TBrowseSession.Frame;
 var
   Began, Took: Double;
+  Dirty: TDirtyAreas;
 begin
   Began := Clock;
   FPage.RenderingOpportunity;
@@ -430,12 +492,13 @@ begin
   end;
   if (FLayout <> nil) and (FLayout.PaintVersion <> FPaintedVersion) then
   begin
-    if FFrameSurface.Pixels = nil then
-      CreateSurface(FFrameSurface, Max(1, Round(FOptions.Width * FOptions.Scale)),
-        Max(1, Round(FOptions.Height * FOptions.Scale)), ColorWhite);
+    EnsureFrameSurface;
     if FFrameSurface.Pixels <> nil then
-      FFramePainter.Paint(FFrameSurface, MakeRectangle(0, 0, FFrameSurface.Width, FFrameSurface.Height));
-    FPaintedVersion := FLayout.PaintVersion;
+    begin
+      ClearDirtyAreas(Dirty);
+      TakeFrameDamage(Dirty);
+      PaintFrameAreas(Dirty);
+    end;
   end;
   Took := Clock - Began;
   Inc(FFrames);
@@ -700,10 +763,44 @@ begin
 end;
 
 { The viewport scrolled to the top or the bottom, or by Argument CSS px. }
+{ Surface's rows moved up by Delta (down when negative); Exposed: the
+  strip left to paint. }
+procedure ShiftFrameRows(var Surface: TSurface; Delta: LongInt; out Exposed: TRectangle);
+var
+  Row: LongInt;
+  RowBytes: PtrUInt;
+begin
+  Exposed := MakeRectangle(0, 0, 0, 0);
+  if Delta = 0 then
+    Exit;
+  RowBytes := Surface.Width * SizeOf(LongWord);
+  if Delta > 0 then
+  begin
+    for Row := 0 to Surface.Height - Delta - 1 do
+      Move(SurfaceLine(Surface, Row + Delta)^, SurfaceLine(Surface, Row)^, RowBytes);
+    Exposed := MakeRectangle(0, Surface.Height - Delta, Surface.Width, Delta);
+  end
+  else
+  begin
+    Row := Surface.Height - 1;
+    while Row >= -Delta do
+    begin
+      Move(SurfaceLine(Surface, Row + Delta)^, SurfaceLine(Surface, Row)^, RowBytes);
+      Dec(Row);
+    end;
+    Exposed := MakeRectangle(0, 0, Surface.Width, -Delta);
+  end;
+end;
+
 procedure TBrowseSession.ScrollViewport(const Argument: string; Relative: Boolean);
 var
-  ScrollX, ScrollY: Single;
-  Target: Double;
+  ScrollX, ScrollY, OldY: Single;
+  Target, Began: Double;
+  Whole, Exposed: TRectangle;
+  Dirty: TDirtyAreas;
+  Areas: TScrollDamageAreas;
+  Pixels: LongInt;
+  CanShift: Boolean;
 begin
   if FLayout = nil then
     Exit;
@@ -716,9 +813,42 @@ begin
     Target := Max(0, FLayout.DocumentHeight - FLayout.ViewportHeight)
   else
     Target := ScrollY + StrToFloatDef(Argument, 0);
+  { As the web view scrolls (TWebEngineView.ScrollViewportTo): what
+    changed meanwhile is dirty at the old offset; the frame's pixels move
+    and the dirty areas with them; the strip scrolled in and the fixed
+    and sticky boxes are painted. }
+  Began := Clock;
+  EnsureFrameSurface;
+  Whole := MakeRectangle(0, 0, FFrameSurface.Width, FFrameSurface.Height);
+  Dirty := Default(TDirtyAreas);
+  TakeFrameDamage(Dirty);
+  CanShift := FPaintedVersion <> High(LongWord);
+  if CanShift then
+    FFramePainter.Refresh;
+  OldY := ScrollY;
   FLayout.SetScrollOffset(nil, ScrollX, Target);
   FLayout.GetScrollOffset(nil, ScrollX, ScrollY);
-  WriteLn(Format('scrolled to %.0f of %.0f', [ScrollY, FLayout.DocumentHeight]));
+  Pixels := Round((ScrollY - OldY) * FOptions.Scale);
+  CanShift := CanShift and (Abs(Pixels) < FFrameSurface.Height) and
+    (Abs((ScrollY - OldY) * FOptions.Scale - Pixels) < 0.001) and
+    ScrollDamageAreas(FFramePainter.DisplayList, ScrollX, OldY, ScrollX, ScrollY, FLayout.ViewportWidth,
+      FLayout.ViewportHeight, Areas);
+  if CanShift then
+  begin
+    ShiftDirtyAreas(Dirty, Pixels, Whole);
+    ShiftFrameRows(FFrameSurface, Pixels, Exposed);
+    AddDirtyArea(Dirty, Exposed, Whole);
+    AddScrollDamageAreas(Dirty, Areas, FOptions.Scale, Whole);
+  end
+  else if ScrollY <> OldY then
+  begin
+    ClearDirtyAreas(Dirty);
+    AddDirtyArea(Dirty, Whole, Whole);
+  end;
+  PaintFrameAreas(Dirty);
+  WriteLn(Format('scrolled to %.0f of %.0f: painted %d areas, %.2f viewports of pixels, %.1f ms%s', [ScrollY,
+    FLayout.DocumentHeight, Dirty.Count, DirtyPixelCount(Dirty) / (Int64(FFrameSurface.Width) * FFrameSurface.Height),
+    Clock - Began, BoolToStr(CanShift, '', ' (painted whole)')]));
 end;
 
 { The pointer moved to the middle of the first element matching Selector,
@@ -1024,6 +1154,8 @@ begin
         WriteLn(Format('%-12s %10.1f %7d %11.1f', [PhaseName(Phase), PhaseMilliseconds(Phase), PhaseCount(Phase),
           PhaseLongestMilliseconds(Phase)]));
     WriteLn(Format('boxes laid out: %d, skipped as unchanged: %d', [BoxesLaidOut, BoxesSkipped]));
+    WriteLn(Format('frames painted: %d, %.1f viewports of pixels, %.1f ms', [FFramePaints,
+      FFramePixels / Max(1, Int64(FFrameSurface.Width) * FFrameSurface.Height), FFramePaintTime]));
   end;
   if FOptions.ShowMemory then
   begin

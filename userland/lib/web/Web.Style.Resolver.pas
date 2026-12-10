@@ -176,7 +176,7 @@ function CompareStyles(Old, New: TCssComputedStyle): TStyleChangeKind;
 implementation
 
 uses
-  Css.PropertyIds, Css.StateInvalidation, Css.NameInvalidation, Css.StyleStructs, Css.ComputedValues, Css.Keywords,
+  Css.PropertyIds, Css.Properties, Css.StateInvalidation, Css.NameInvalidation, Css.StyleStructs, Css.ComputedValues, Css.Keywords,
   Css.Parser, Web.Style.Hints, Web.Style.UserAgent, Web.Style.AttributeChanges, Web.Dom.Directionality,
   Web.Fetch.Requests, Web.Fetch.CspChecks;
 
@@ -196,12 +196,56 @@ begin
   Result := SameComputed(Old.Value(Id)^, New.Value(Id)^);
 end;
 
+{ Whether a group's values differ: a group made again with the same
+  values (an animated style copies the groups it changes, uninterned)
+  is no change. }
+function GroupChanged(Old, New: TCssComputedStyle; Group: TCssStructGroup): Boolean;
+begin
+  Result := (Old.Structs[Group] <> New.Structs[Group]) and ((Old.Structs[Group] = nil) or
+    (New.Structs[Group] = nil) or not SameStruct(Old.Structs[Group], New.Structs[Group]));
+end;
+
+{ How the box group changed when display, position and float stayed:
+  its transforms are drawn, not laid out (scMove: layout keeps a
+  translation as the box's offset), nor are their origin, the
+  perspective or scroll-behavior (scPaint); a transform appearing or
+  going makes the box a containing block or not (scLayout), as does any
+  other property of the group. }
+function BoxGroupChange(Old, New: TCssComputedStyle): TStyleChangeKind;
+const
+  MovingProperties = [cpTransform, cpTranslate, cpRotate, cpScale];
+  PaintProperties = [cpTransformOrigin, cpTransformBox, cpTransformStyle, cpPerspective, cpPerspectiveOrigin,
+    cpBackfaceVisibility, cpScrollBehavior];
+var
+  Slot: Integer;
+  Id: TCssPropertyId;
+begin
+  Result := scNone;
+  if (Old.Value(cpTransform)^.Kind = cvKeyword) <> (New.Value(cpTransform)^.Kind = cvKeyword) then
+    Exit(scLayout);
+  for Slot := 0 to Old.Structs[pgBox]^.Count - 1 do
+    if not SameComputed(Old.Structs[pgBox]^.Values[Slot], New.Structs[pgBox]^.Values[Slot]) then
+    begin
+      Id := PropertyAtSlot(pgBox, Slot);
+      if Id in MovingProperties then
+        Result := scMove
+      else if Id in PaintProperties then
+      begin
+        if Result = scNone then
+          Result := scPaint;
+      end
+      else
+        Exit(scLayout);
+    end;
+end;
+
 function CompareStyles(Old, New: TCssComputedStyle): TStyleChangeKind;
 const
-  LayoutGroups = [pgFont, pgInheritedText, pgInheritedTable, pgList, pgBox, pgPosition, pgMargin, pgPadding,
+  LayoutGroups = [pgFont, pgInheritedText, pgInheritedTable, pgList, pgPosition, pgMargin, pgPadding,
     pgBorder, pgTable, pgColumn];
 var
   Group: TCssStructGroup;
+  BoxChange: TStyleChangeKind;
 begin
   if Old = New then
     Exit(scNone);
@@ -211,18 +255,22 @@ begin
     if not SameValue(Old, New, cpDisplay) or not SameValue(Old, New, cpPosition) or
        not SameValue(Old, New, cpFloat) then
       Exit(scBoxes);
-  if (Old.Structs[pgContent] <> New.Structs[pgContent]) or (Old.Structs[pgList] <> New.Structs[pgList]) then
+  if GroupChanged(Old, New, pgContent) or GroupChanged(Old, New, pgList) then
     Exit(scBoxes);
   Result := scNone;
   for Group := Low(TCssStructGroup) to High(TCssStructGroup) do
-    if Old.Structs[Group] <> New.Structs[Group] then
+    if (Group <> pgBox) and GroupChanged(Old, New, Group) then
     begin
       if Group in LayoutGroups then
         Exit(scLayout);
       Result := scPaint;
     end;
-  if (Result = scPaint) and (not SameValue(Old, New, cpTransform) or not SameValue(Old, New, cpTranslate)) then
-    Result := scMove;
+  if GroupChanged(Old, New, pgBox) then
+  begin
+    BoxChange := BoxGroupChange(Old, New);
+    if BoxChange > Result then
+      Result := BoxChange;
+  end;
 end;
 
 { display: list-item in its two value forms (inline list-item). }

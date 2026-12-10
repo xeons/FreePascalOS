@@ -33,6 +33,41 @@ begin
   Invalidate;
 end;
 
+{ What changed in the layout since the backing was painted goes into
+  its dirty rectangle, and only that part of the view is shown again:
+  a spinner or a shimmer of a loading placeholder (paint-only changes)
+  repaints its own corner, nothing when it is out of view. When the
+  layout cannot tell what changed, all of it. }
+procedure TWebEngineView.TakeLayoutDamage;
+var
+  Rectangles: TDamageRectangleArray;
+  Whole: TRectangle;
+  ScrollX, ScrollY: Single;
+  Index: Integer;
+begin
+  if (FLayout = nil) or (FBacking.Pixels = nil) then
+    Exit;
+  if FBackingValid and (FBackingVersion = FLayout.PaintVersion) then
+    Exit;
+  Whole := MakeRectangle(0, 0, FBacking.Width, FBacking.Height);
+  if FBackingValid and FLayout.PaintDamage(Rectangles) then
+  begin
+    FLayout.GetScrollOffset(nil, ScrollX, ScrollY);
+    AddDamageAreas(FBackingDirty, Rectangles, ScrollX, ScrollY, DeviceScale, Whole);
+    for Index := 0 to FBackingDirty.Count - 1 do
+      InvalidatePart(FBackingDirty.Areas[Index]);
+  end
+  else
+  begin
+    ClearDirtyAreas(FBackingDirty);
+    AddDirtyArea(FBackingDirty, Whole, Whole);
+    InvalidateViewport;
+  end;
+  FBackingVersion := FLayout.PaintVersion;
+  FBackingValid := True;
+  FLayout.AcknowledgePaint;
+end;
+
 { The backing surface has the viewport's size; a new one is painted
   whole. }
 procedure TWebEngineView.EnsureBacking;
@@ -75,6 +110,7 @@ end;
 { Paints what is out of date into the backing surface. }
 procedure TWebEngineView.PaintBacking;
 var
+  Index: Integer;
   Whole: TRectangle;
   BackingCanvas: TCanvas;
 begin
@@ -90,16 +126,12 @@ begin
   end;
   if FLayout.NeedsUpdate then
     UpdateLayout;
-  if not FBackingValid or (FBackingVersion <> FLayout.PaintVersion) then
-  begin
-    FBackingDirty := Whole;
-    FBackingVersion := FLayout.PaintVersion;
-    FBackingValid := True;
-  end;
-  if RectangleIsEmpty(FBackingDirty) then
+  TakeLayoutDamage;
+  if DirtyAreasEmpty(FBackingDirty) then
     Exit;
-  FPainter.Paint(FBacking, FBackingDirty);
-  FBackingDirty := MakeRectangle(0, 0, 0, 0);
+  for Index := 0 to FBackingDirty.Count - 1 do
+    FPainter.Paint(FBacking, FBackingDirty.Areas[Index]);
+  ClearDirtyAreas(FBackingDirty);
 end;
 
 procedure TWebEngineView.Paint(var Canvas: TCanvas);

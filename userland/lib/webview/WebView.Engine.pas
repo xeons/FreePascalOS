@@ -87,6 +87,7 @@ uses
   Drawing.Regions,
   Image.Model,
   Css.ElementAdapter,
+  WebView.DirtyAreas,
   Windowing.Messages,
   Controls.Base,
   Controls.ScrollBar,
@@ -187,7 +188,7 @@ type
       whose frames are costly leaves the GUI half its time. }
     FFrameCost: QWord;
     FPaintCost: QWord;
-    FBackingDirty: TRectangle;
+    FBackingDirty: TDirtyAreas;
     FListHasFixed: Boolean;
     FFixedCheckedVersion: LongWord;
     FFixedChecked: Boolean;
@@ -338,6 +339,7 @@ type
     procedure EnsureBacking;
     procedure PaintBacking;
     procedure InvalidateViewport;
+    procedure TakeLayoutDamage;
     function PageHasFixedBoxes: Boolean;
     procedure PaintSelection(var Canvas: TCanvas);
     { Find (WebView.Engine.Find.inc). }
@@ -629,6 +631,8 @@ implementation
 
 uses
   Math,
+  Web.Layout.Damage,
+  Web.Paint.ScrollDamage,
   Web.Dom.Exceptions,
   Abi.SystemCalls,
   Url.Parser,

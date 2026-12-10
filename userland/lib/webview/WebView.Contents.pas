@@ -40,6 +40,7 @@ uses
   WebView.Elements,
   WebView.Forms,
   WebView.PageInfo,
+  WebView.DirtyAreas,
   WebView.Engine,
   WebView.ContentProcess,
   WebView.NetworkService,
