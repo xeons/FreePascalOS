@@ -164,9 +164,31 @@ of a reference into a cell (object slots and elements, environments,
 the built-ins' direct element writes), which is the next step. Weak structures: the atom table, shape transitions,
 WeakMap/WeakSet (ephemerons: values marked to a fixpoint for live keys),
 WeakRef, FinalizationRegistry (cleanup queued as jobs). The next
-collection is due at twice what survived (at least 4 MiB by default);
+collection is due at twice what survived (at least 4 MiB by default),
+but with a memory limit no later than a quarter of the way from what
+survived to the limit (the garbage between collections is memory the
+rest of the process may not have: on britannica.com this took a content
+process's script heap peak from 231 to 187 MB);
 the memory limit and interrupts are checked at safe points and stop the
 script with an uncatchable InternalError.
+
+**Realms of one runtime** share what does not depend on the realm. The
+built-ins written in JavaScript (`TJsEngine.EvaluateSharedBuiltin`,
+source text marked `SharedText`) are compiled once per runtime
+(`Js.SharedScripts`, keyed by the text's identity and file name) and
+every realm runs the same `TJsCode`: such code is marked `CodeShared`,
+its inline caches are checked against the realm they run in (a global
+cache only for this realm's global object or lexicals, an add-property
+cache only for a target whose prototype is the cached one), the
+collector does not mark a shared cache's holder or prototype (they are
+some realm's objects) and clears the entries whose holder died after
+marking. Tagged templates are refused in shared built-ins (their
+template objects are per realm). The interpreter's register stack and
+frame array (2 MB and 5000 frames by default) belong to the runtime
+(`TJsStackPool`): a realm takes one when it is entered and gives it back
+when it leaves its last frame, so a page of 300 frame realms commits a
+few stacks rather than one each. 100 about:blank frames went from
+1.36 MB of script heap each (349 MB RSS) to 0.79 MB (212 MB).
 
 **Binary data** (`Js.ArrayBuffers`, `Js.Builtins.ArrayBuffer`,
 `Js.Builtins.TypedArrays`, `Js.Builtins.Atomics`, `Js.Builtins.Base64`):

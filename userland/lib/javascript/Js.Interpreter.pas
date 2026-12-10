@@ -127,6 +127,26 @@ type
     procedure Trace(Tracer: TJsTracer); override;
   end;
 
+  { The register stacks and frame arrays of a runtime's realms: a realm
+    holds one only while it runs (a frame's realm entered from its
+    parent's script takes another), so a page of many frames commits a
+    few stacks rather than one per realm. A few idle ones are kept. }
+  TJsStackPool = class
+  private
+    type
+      TIdleStack = record
+        Stack: PJsValue;
+        Frames: PJsFrameArray;
+        Capacity, MaximumFrames: Integer;
+      end;
+    var
+      FIdle: array of TIdleStack;
+  public
+    destructor Destroy; override;
+    procedure Take(Capacity, MaximumFrames: Integer; out Stack: PJsValue; out Frames: PJsFrameArray);
+    procedure Give(Capacity, MaximumFrames: Integer; Stack: PJsValue; Frames: PJsFrameArray);
+  end;
+
   TJsInterpreterRealm = class(TJsRealm)
   private
     FStack: PJsValue;
@@ -142,8 +162,17 @@ type
       Flags, ReturnRegister: Integer): Boolean;
     function CallClosure(Closure: TJsClosure; This: TJsValue; Args: PJsValue; Count: Integer;
       NewTarget: TJsValue; IsConstruct: Boolean): TJsValue;
+    function CallClosureOnStack(Closure: TJsClosure; This: TJsValue; Args: PJsValue; Count: Integer;
+      NewTarget: TJsValue; IsConstruct: Boolean): TJsValue;
     function StartGenerator(Closure: TJsClosure; This: TJsValue; Args: PJsValue; Count: Integer): TJsValue;
+    function StartGeneratorOnStack(Closure: TJsClosure; This: TJsValue; Args: PJsValue; Count: Integer): TJsValue;
     function StartAsync(Closure: TJsClosure; This: TJsValue; Args: PJsValue; Count: Integer): TJsValue;
+    function StartAsyncOnStack(Closure: TJsClosure; This: TJsValue; Args: PJsValue; Count: Integer): TJsValue;
+    { The register stack and frames are the runtime's while this realm
+      runs (TJsStackPool): taken at the first entry, given back when it
+      left the last frame. }
+    procedure TakeStack;
+    procedure ReleaseIdleStack;
     procedure SaveFrame(Suspension: TJsSuspension; Frame: PJsFrame; NextPC, SuspendPC, ResumeRegister: Integer);
     function CreateArguments(Closure: TJsClosure; Args: PJsValue; Count: Integer): TJsObject;
     function Safepoint: Boolean;
@@ -242,6 +271,7 @@ type
     { Resumes a generator or async function: the value it yields or
       returns, JsException; LastExitSuspended says which. }
     function ResumeSuspension(Suspension: TJsSuspension; Kind: Integer; Value: TJsValue): TJsValue;
+    function ResumeSuspensionOnStack(Suspension: TJsSuspension; Kind: Integer; Value: TJsValue): TJsValue;
     function LastExitSuspended: Boolean; inline;
     property FrameCount: Integer read FFrameCount;
   end;
@@ -306,6 +336,66 @@ begin
   Realm.UnhandledRejections[Count] := JsObjectValue(Promise);
 end;
 
+{ TJsStackPool }
+
+const
+  { Idle stacks kept for the next realm that runs. }
+  IdleStacksKept = 4;
+
+destructor TJsStackPool.Destroy;
+var
+  Index: Integer;
+begin
+  for Index := 0 to High(FIdle) do
+  begin
+    FreeMem(FIdle[Index].Stack);
+    FreeMem(FIdle[Index].Frames);
+  end;
+  inherited Destroy;
+end;
+
+procedure TJsStackPool.Take(Capacity, MaximumFrames: Integer; out Stack: PJsValue; out Frames: PJsFrameArray);
+var
+  Index: Integer;
+begin
+  Index := High(FIdle);
+  while Index >= 0 do
+  begin
+    if (FIdle[Index].Capacity = Capacity) and (FIdle[Index].MaximumFrames = MaximumFrames) then
+    begin
+      Stack := FIdle[Index].Stack;
+      Frames := FIdle[Index].Frames;
+      Delete(FIdle, Index, 1);
+      Exit;
+    end;
+    Dec(Index);
+  end;
+  Stack := GetMem(Capacity * SizeOf(TJsValue));
+  Frames := GetMem(MaximumFrames * SizeOf(TJsFrame));
+end;
+
+procedure TJsStackPool.Give(Capacity, MaximumFrames: Integer; Stack: PJsValue; Frames: PJsFrameArray);
+begin
+  if Length(FIdle) >= IdleStacksKept then
+  begin
+    FreeMem(Stack);
+    FreeMem(Frames);
+    Exit;
+  end;
+  SetLength(FIdle, Length(FIdle) + 1);
+  FIdle[High(FIdle)].Stack := Stack;
+  FIdle[High(FIdle)].Frames := Frames;
+  FIdle[High(FIdle)].Capacity := Capacity;
+  FIdle[High(FIdle)].MaximumFrames := MaximumFrames;
+end;
+
+function StackPoolOf(Runtime: TJsRuntime): TJsStackPool;
+begin
+  if Runtime.StackPool = nil then
+    Runtime.StackPool := TJsStackPool.Create;
+  Result := TJsStackPool(Runtime.StackPool);
+end;
+
 { TJsInterpreterRealm }
 
 constructor TJsInterpreterRealm.Create(ARuntime: TJsRuntime; StackCapacity: Integer; MaximumFrames: Integer);
@@ -314,9 +404,7 @@ begin
   TypedArrayLengthGetter := JsUndefined;
   TypedArrayValues := JsUndefined;
   FStackCapacity := StackCapacity;
-  FStack := GetMem(StackCapacity * SizeOf(TJsValue));
   FMaximumFrames := MaximumFrames;
-  FFrames := GetMem(MaximumFrames * SizeOf(TJsFrame));
   MaximumRunDepth := DefaultMaximumRunDepth;
   FunctionShape := ShapeWithProperty(Heap, ARuntime.RootShape, LengthKey, PropertyConfigurable);
   FunctionShape := ShapeWithProperty(Heap, FunctionShape, ARuntime.AtomValue(anName), PropertyConfigurable);
@@ -328,8 +416,10 @@ destructor TJsInterpreterRealm.Destroy;
 begin
   WeakState.Free;
   ModuleLoader.Free;
-  FreeMem(FStack);
-  FreeMem(FFrames);
+  if FStack <> nil then
+    FreeMem(FStack);
+  if FFrames <> nil then
+    FreeMem(FFrames);
   inherited Destroy;
 end;
 
@@ -340,7 +430,8 @@ var
   Frame: PJsFrame;
 begin
   inherited TraceRealm(Tracer);
-  Tracer.MarkValues(FStack, FStackTop);
+  if FStack <> nil then
+    Tracer.MarkValues(FStack, FStackTop);
   for Index := 0 to FFrameCount - 1 do
   begin
     Frame := @FFrames^[Index];
@@ -789,6 +880,61 @@ end;
 
 function TJsInterpreterRealm.CallClosure(Closure: TJsClosure; This: TJsValue; Args: PJsValue; Count: Integer;
   NewTarget: TJsValue; IsConstruct: Boolean): TJsValue;
+begin
+  if FStack = nil then
+    TakeStack;
+  Result := CallClosureOnStack(Closure, This, Args, Count, NewTarget, IsConstruct);
+  ReleaseIdleStack;
+end;
+
+function TJsInterpreterRealm.StartGenerator(Closure: TJsClosure; This: TJsValue; Args: PJsValue;
+  Count: Integer): TJsValue;
+begin
+  if FStack = nil then
+    TakeStack;
+  Result := StartGeneratorOnStack(Closure, This, Args, Count);
+  ReleaseIdleStack;
+end;
+
+function TJsInterpreterRealm.StartAsync(Closure: TJsClosure; This: TJsValue; Args: PJsValue;
+  Count: Integer): TJsValue;
+begin
+  if FStack = nil then
+    TakeStack;
+  Result := StartAsyncOnStack(Closure, This, Args, Count);
+  ReleaseIdleStack;
+end;
+
+function TJsInterpreterRealm.ResumeSuspension(Suspension: TJsSuspension; Kind: Integer; Value: TJsValue): TJsValue;
+begin
+  if FStack = nil then
+    TakeStack;
+  Result := ResumeSuspensionOnStack(Suspension, Kind, Value);
+  ReleaseIdleStack;
+end;
+
+procedure TJsInterpreterRealm.TakeStack;
+begin
+  StackPoolOf(Runtime).Take(FStackCapacity, FMaximumFrames, FStack, FFrames);
+end;
+
+procedure TJsInterpreterRealm.ReleaseIdleStack;
+begin
+  if (FStack = nil) or (FFrameCount > 0) or (FStackTop > 0) then
+    Exit;
+  if Runtime.StackPool <> nil then
+    TJsStackPool(Runtime.StackPool).Give(FStackCapacity, FMaximumFrames, FStack, FFrames)
+  else
+  begin
+    FreeMem(FStack);
+    FreeMem(FFrames);
+  end;
+  FStack := nil;
+  FFrames := nil;
+end;
+
+function TJsInterpreterRealm.CallClosureOnStack(Closure: TJsClosure; This: TJsValue; Args: PJsValue; Count: Integer;
+  NewTarget: TJsValue; IsConstruct: Boolean): TJsValue;
 var
   Code: TJsCode;
   Base, Index, Flags: Integer;
@@ -833,7 +979,7 @@ begin
   Result := Run(False);
 end;
 
-function TJsInterpreterRealm.StartGenerator(Closure: TJsClosure; This: TJsValue; Args: PJsValue;
+function TJsInterpreterRealm.StartGeneratorOnStack(Closure: TJsClosure; This: TJsValue; Args: PJsValue;
   Count: Integer): TJsValue;
 var
   Suspension: TJsSuspension;
@@ -887,7 +1033,7 @@ begin
   end;
 end;
 
-function TJsInterpreterRealm.StartAsync(Closure: TJsClosure; This: TJsValue; Args: PJsValue;
+function TJsInterpreterRealm.StartAsyncOnStack(Closure: TJsClosure; This: TJsValue; Args: PJsValue;
   Count: Integer): TJsValue;
 var
   Suspension: TJsSuspension;
@@ -966,7 +1112,8 @@ begin
   Suspension.ArgumentCount := Frame^.ArgumentCount;
 end;
 
-function TJsInterpreterRealm.ResumeSuspension(Suspension: TJsSuspension; Kind: Integer; Value: TJsValue): TJsValue;
+function TJsInterpreterRealm.ResumeSuspensionOnStack(Suspension: TJsSuspension; Kind: Integer;
+  Value: TJsValue): TJsValue;
 var
   Base, Count: Integer;
   Frame: PJsFrame;
