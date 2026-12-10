@@ -923,6 +923,7 @@ var
   Cursor: TCssTokenCursor;
   Token: PCssToken;
   Rule: TCssStyleRule;
+  OuterUrlBase: string;
 begin
   Parser.Source := PreprocessCss(Source);
   Parser.Sheet := TCssStyleSheet.Create(Origin);
@@ -930,24 +931,31 @@ begin
   Parser.Phase := phImports;
   Tokens := TokenizeCss(Parser.Source);
   Cursor := TCssTokenCursor.Create(Tokens);
-  while not Cursor.AtEnd do
-  begin
-    Token := Cursor.Peek;
-    case Token^.Kind of
-      tkWhitespace, tkCdo, tkCdc:
-        Inc(Cursor.Position);
-      tkAtKeyword:
-        ParseAtRule(Parser, Cursor, nil, nil, bmRules);
-    else
-      begin
-        Rule := ParseStyleRule(Parser, Cursor, nil, nil);
-        if Rule <> nil then
+  { Relative url() values resolve against the sheet's address. }
+  OuterUrlBase := UrlValueBase;
+  UrlValueBase := Href;
+  try
+    while not Cursor.AtEnd do
+    begin
+      Token := Cursor.Peek;
+      case Token^.Kind of
+        tkWhitespace, tkCdo, tkCdc:
+          Inc(Cursor.Position);
+        tkAtKeyword:
+          ParseAtRule(Parser, Cursor, nil, nil, bmRules);
+      else
         begin
-          Parser.Phase := phRules;
-          Parser.Sheet.AddRule(Rule);
+          Rule := ParseStyleRule(Parser, Cursor, nil, nil);
+          if Rule <> nil then
+          begin
+            Parser.Phase := phRules;
+            Parser.Sheet.AddRule(Rule);
+          end;
         end;
       end;
     end;
+  finally
+    UrlValueBase := OuterUrlBase;
   end;
   Result := Parser.Sheet;
 end;

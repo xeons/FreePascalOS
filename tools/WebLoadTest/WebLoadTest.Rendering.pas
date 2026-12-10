@@ -72,6 +72,7 @@ type
     Layout: TDocumentLayout;
     function Complete: Boolean;
     function BackgroundArrived: Boolean;
+    function RelativeBackgroundsArrived: Boolean;
     function ImportApplied: Boolean;
     function FrameLoaded: Boolean;
   end;
@@ -99,6 +100,17 @@ end;
 function TRenderConditions.BackgroundArrived: Boolean;
 begin
   Result := (Sink.PendingStyleImageCount = 0) and (DocumentResourcesOf(Document).UrlImage('bg.png', '') <> nil);
+end;
+
+{ The same relative url() text in a sheet of another folder and in the
+  page's <style>: two images, each relative to its own sheet. }
+function TRenderConditions.RelativeBackgroundsArrived: Boolean;
+var
+  Resources: TDocumentResources;
+begin
+  Resources := DocumentResourcesOf(Document);
+  Result := (Sink.PendingStyleImageCount = 0) and (Resources.UrlImage('img/dot.png', '') <> nil) and
+    (Resources.UrlImage('img/dot.png', 'https://r.test/css/deep.css') <> nil);
 end;
 
 { The <style> sheet's import is asked for when the styler parses it
@@ -219,9 +231,11 @@ begin
   FontBytes := ReadFileBytes('userland/data/fonts/dejavu-sans-mono/DejaVuSansMono.ttf');
   CheckWoff(FontBytes);
   Environment.Site.AddRoute('r.test/page.html', 200, 'Content-Type: text/html; charset=utf-8',
-    '<!DOCTYPE html><html><head><link rel=stylesheet href=r.css>' +
-    '<style>@import "imp.css"; #bg { width: 10px; height: 10px; background-image: url(bg.png) }</style>' +
+    '<!DOCTYPE html><html><head><link rel=stylesheet href=r.css><link rel=stylesheet href=css/deep.css>' +
+    '<style>@import "imp.css"; #bg { width: 10px; height: 10px; background-image: url(bg.png) } ' +
+    '#near { width: 10px; height: 10px; background-image: url(img/dot.png) }</style>' +
     '</head><body style="margin:0"><div id=box>x</div><img id=pic src=pic.png><div id=bg></div>' +
+    '<div id=near></div><div id=deep></div>' +
     '<p id=imported>i</p><span id=sans>iiii</span> <span id=mono>iiii</span> <span id=wmono>iiii</span>' +
     '</body></html>');
   Environment.Site.AddRoute('r.test/r.css', 200, 'Content-Type: text/css',
@@ -229,6 +243,12 @@ begin
     '@font-face { font-family: Testface; src: url(nothing.woff2) format("woff2"), url(face.ttf) format("truetype") } ' +
     '@font-face { font-family: Woffface; src: url(face.woff) format("woff") } ' +
     '#mono { font-family: Testface, sans-serif } #wmono { font-family: Woffface, sans-serif }');
+  { url() in a sheet resolves against the sheet's address, not the
+    page's (weather.gov's backgrounds: url(images/bg.png) in /css/). }
+  Environment.Site.AddRoute('r.test/css/deep.css', 200, 'Content-Type: text/css',
+    '#deep { width: 10px; height: 10px; background-image: url(img/dot.png) }');
+  Environment.Site.AddRoute('r.test/css/img/dot.png', 200, 'Content-Type: image/png', PngText(4, 4, $FF0000FF));
+  Environment.Site.AddRoute('r.test/img/dot.png', 200, 'Content-Type: image/png', PngText(4, 4, $FFFFFF00));
   Environment.Site.AddRoute('r.test/imp.css', 200, 'Content-Type: text/css', '#imported { width: 77px }');
   Environment.Site.AddRoute('r.test/pic.png', 200, 'Content-Type: image/png', PngText(40, 30, $FF00FF00));
   Environment.Site.AddRoute('r.test/bg.png', 200, 'Content-Type: image/png', PngText(4, 4, $FFFF0000));
@@ -263,6 +283,8 @@ begin
     Check(Pos('block <div> at (0,0) size 123x45', Dump) > 0, 'render: the layout dump has the styled box');
     { The background was asked for by the layout; it comes later. }
     Check(Environment.RunUntil(@Conditions.BackgroundArrived), 'render: the url() image is fetched');
+    Check(Environment.RunUntil(@Conditions.RelativeBackgroundsArrived),
+      'render: the relative url() images of two sheets are fetched');
     Layout.Update;
     Painter := TDocumentPainter.Create(Layout);
     CreateSurface(Surface, 200, 200, $FFFFFFFF);
@@ -274,6 +296,14 @@ begin
       Layout.NodeBounds(Document.GetElementById('pic'), BoxX, BoxY, Width, Height);
       Pixel := GetSurfacePixel(Surface, Round(BoxX + 20), Round(BoxY + 15));
       Check(Pixel and $FFFFFF = $00FF00, 'render: the image painted (' + IntToHex(Pixel, 8) + ')');
+      Layout.NodeBounds(Document.GetElementById('deep'), BoxX, BoxY, Width, Height);
+      Pixel := GetSurfacePixel(Surface, Round(BoxX + 5), Round(BoxY + 5));
+      Check(Pixel and $FFFFFF = $0000FF, 'render: a sheet''s url() is relative to the sheet (' +
+        IntToHex(Pixel, 8) + ')');
+      Layout.NodeBounds(Document.GetElementById('near'), BoxX, BoxY, Width, Height);
+      Pixel := GetSurfacePixel(Surface, Round(BoxX + 5), Round(BoxY + 5));
+      Check(Pixel and $FFFFFF = $FFFF00, 'render: the same url() in the page''s <style> is relative to the page (' +
+        IntToHex(Pixel, 8) + ')');
     finally
       FreeSurface(Surface);
     end;
