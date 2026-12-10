@@ -92,10 +92,19 @@ type
     CanvasBox: TLayoutBox;
     Order: Integer;
     ViewportWidth, ViewportHeight: Single;
+    { Drawing the glyphs of a background-clip: text mask: text only, in
+      opaque black, no backgrounds, borders or replaced content. }
+    TextMask: Boolean;
+    { The block container of the inline box fragments being painted, and
+      its origin (an inline box's text for its text mask). }
+    InlineContainer: TLayoutBox;
+    InlineX, InlineY: Single;
   end;
 
 procedure PaintLayer(var Builder: TBuilder; Box: TLayoutBox; X, Y: Single;
   WithDescendantLayers: Boolean = True); forward;
+procedure WalkFlow(var Builder: TBuilder; Box: TLayoutBox; X, Y: Single; Phase: TPhase); forward;
+procedure PaintText(var Builder: TBuilder; const Fragment: TLineFragment; X, Y: Single); forward;
 
 function ToColor(const Color: TCssColor): TColor;
 var
@@ -436,7 +445,7 @@ begin
   end;
 end;
 
-procedure PaintBackgroundLayers(var Builder: TBuilder; Box: TLayoutBox; Style: TCssComputedStyle;
+procedure PaintBackgroundFill(var Builder: TBuilder; Box: TLayoutBox; Style: TCssComputedStyle;
   X, Y, Width, Height: Single; const Outer: TCornerRadii; HasRadii: Boolean);
 var
   Images: PCssComputedValue;
@@ -501,6 +510,69 @@ begin
   end;
   if HasRadii then
     Builder.List.Add(diPopClip, 0, 0, 0, 0, Box);
+end;
+
+function IsInside(Box, Ancestor: TLayoutBox): Boolean;
+begin
+  while Box <> nil do
+  begin
+    if Box = Ancestor then
+      Exit(True);
+    Box := Box.Parent;
+  end;
+  Result := False;
+end;
+
+{ The glyphs of Box's text, for its background-clip: text mask: an
+  inline box's from its container's fragments, a block's from its flow. }
+procedure PaintTextMask(var Builder: TBuilder; Box: TLayoutBox; X, Y: Single);
+var
+  Index: Integer;
+  Container: TLayoutBox;
+  Fragment: PLineFragment;
+begin
+  if Box.Kind = bkInline then
+  begin
+    Container := Builder.InlineContainer;
+    if (Container = nil) or (Container.Inline = nil) then
+      Exit;
+    for Index := 0 to Container.Inline.FragmentCount - 1 do
+    begin
+      Fragment := @Container.Inline.Fragments[Index];
+      if (Fragment^.Kind = fkText) and not Fragment^.Clipped and IsInside(TLayoutBox(Fragment^.Box), Box) then
+        PaintText(Builder, Fragment^, Builder.InlineX, Builder.InlineY);
+    end;
+  end
+  else
+    WalkFlow(Builder, Box, X, Y, phInline);
+end;
+
+{ The background; with background-clip: text, drawn through a mask of
+  the box's glyphs (the text itself then usually transparent with
+  -webkit-text-fill-color). }
+procedure PaintBackgroundLayers(var Builder: TBuilder; Box: TLayoutBox; Style: TCssComputedStyle;
+  X, Y, Width, Height: Single; const Outer: TCornerRadii; HasRadii: Boolean);
+var
+  Entry: PDisplayItem;
+begin
+  if Builder.TextMask then
+    Exit;
+  if LayerKeyword(Style, cpBackgroundClip, 0, kwBorderBox) <> kwText then
+  begin
+    PaintBackgroundFill(Builder, Box, Style, X, Y, Width, Height, Outer, HasRadii);
+    Exit;
+  end;
+  Entry := Builder.List.Add(diPushMask, X, Y, Width, Height, Box);
+  Entry^.Value := 1;
+  Builder.TextMask := True;
+  try
+    PaintTextMask(Builder, Box, X, Y);
+  finally
+    Builder.TextMask := False;
+  end;
+  Builder.List.Add(diMaskContent, X, Y, 0, 0, nil);
+  PaintBackgroundFill(Builder, Box, Style, X, Y, Width, Height, Outer, HasRadii);
+  Builder.List.Add(diPopMask, 0, 0, 0, 0, Box);
 end;
 
 procedure PaintShadows(var Builder: TBuilder; Box: TLayoutBox; X, Y: Single; Inset: Boolean; const Radii: TCornerRadii;
@@ -839,10 +911,73 @@ begin
   end;
 end;
 
+{ -webkit-text-stroke: the glyphs grown by half the width (copies moved
+  around a circle) in the stroke color; with a transparent fill only the
+  ring outside the glyphs (the copies less the glyphs, as a mask). }
+procedure PaintTextStroke(var Builder: TBuilder; Text: TTextBox; const Run: TTextRun; const Fragment: TLineFragment;
+  X, Y, Width: Single; Hollow: Boolean);
+const
+  Directions = 8;
+var
+  Entry: PDisplayItem;
+  Index: Integer;
+  Radius, Angle, DeltaX, DeltaY, Left, Top, BoxWidth, BoxHeight: Single;
+  Copy: TTextRun;
+  Stroke: TColor;
+begin
+  Stroke := StyleColor(Text, cpWebkitTextStrokeColor);
+  if AlphaOf(Stroke) = 0 then
+    Exit;
+  Radius := Width / 2;
+  if Radius < 0.5 then
+    Radius := 0.5;
+  Left := X + Fragment.X - Radius;
+  Top := Y + Fragment.Y - Radius;
+  BoxWidth := Fragment.Width + 2 * Radius;
+  BoxHeight := Fragment.Height + 2 * Radius;
+  if Hollow then
+  begin
+    Entry := Builder.List.Add(diPushMask, Left, Top, BoxWidth, BoxHeight, Text);
+    Entry^.Value := 1;
+  end;
+  for Index := 0 to Directions - 1 do
+  begin
+    Angle := 2 * Pi * Index / Directions;
+    DeltaX := Radius * Cos(Angle);
+    DeltaY := Radius * Sin(Angle);
+    Copy := Run;
+    Copy.Baseline := Run.Baseline + DeltaY;
+    Entry := Builder.List.Add(diText, X + Fragment.X + DeltaX, Y + Fragment.Y + DeltaY, Fragment.Width,
+      Fragment.Height, Text);
+    if Hollow then
+      Entry^.Color := ColorBlack
+    else
+      Entry^.Color := Stroke;
+    Entry^.Index := Builder.List.AddText(Copy);
+  end;
+  if not Hollow then
+    Exit;
+  { Less the glyphs themselves. }
+  Entry := Builder.List.Add(diPushMaskLayer, Left, Top, BoxWidth, BoxHeight, Text);
+  Entry^.Value := 1;
+  Entry^.Index := Ord(mcSubtract);
+  Entry := Builder.List.Add(diText, X + Fragment.X, Y + Fragment.Y, Fragment.Width, Fragment.Height, Text);
+  Entry^.Color := ColorBlack;
+  Entry^.Index := Builder.List.AddText(Run);
+  Builder.List.Add(diPopMaskLayer, 0, 0, 0, 0, Text);
+  Builder.List.Add(diMaskContent, Left, Top, 0, 0, nil);
+  Entry := Builder.List.Add(diRectangle, Left, Top, BoxWidth, BoxHeight, Text);
+  Entry^.Color := Stroke;
+  Entry^.Index := -1;
+  Builder.List.Add(diPopMask, 0, 0, 0, 0, Text);
+end;
+
 procedure PaintText(var Builder: TBuilder; const Fragment: TLineFragment; X, Y: Single);
 var
   Text: TTextBox;
   Run: TTextRun;
+  Fill: TColor;
+  StrokeWidth: Single;
   Entry: PDisplayItem;
   Shadow: PCssComputedValue;
   Item: TCssValue;
@@ -862,6 +997,13 @@ begin
   Run.Baseline := Y + Fragment.Baseline;
   Run.SpaceExtra := Fragment.SpaceExtra;
   Run.LetterExtra := Fragment.LetterExtra;
+  if Builder.TextMask then
+  begin
+    Entry := Builder.List.Add(diText, X + Fragment.X, Y + Fragment.Y, Fragment.Width, Fragment.Height, Text);
+    Entry^.Color := ColorBlack;
+    Entry^.Index := Builder.List.AddText(Run);
+    Exit;
+  end;
   { text-shadow: one offset copy each, without blur. }
   Shadow := Text.Style.Value(cpTextShadow);
   if (Shadow^.Kind = cvValue) and (Shadow^.Data <> nil) then
@@ -891,9 +1033,16 @@ begin
     Entry^.Index := Builder.List.AddText(Run);
     Run.Baseline := Y + Fragment.Baseline;
   end;
-  Entry := Builder.List.Add(diText, X + Fragment.X, Y + Fragment.Y, Fragment.Width, Fragment.Height, Text);
-  Entry^.Color := ToColor(Text.Style.Color);
-  Entry^.Index := Builder.List.AddText(Run);
+  Fill := StyleColor(Text, cpWebkitTextFillColor);
+  StrokeWidth := Text.Style.Value(cpWebkitTextStrokeWidth)^.Number;
+  if StrokeWidth > 0 then
+    PaintTextStroke(Builder, Text, Run, Fragment, X, Y, StrokeWidth, AlphaOf(Fill) = 0);
+  if AlphaOf(Fill) > 0 then
+  begin
+    Entry := Builder.List.Add(diText, X + Fragment.X, Y + Fragment.Y, Fragment.Width, Fragment.Height, Text);
+    Entry^.Color := Fill;
+    Entry^.Index := Builder.List.AddText(Run);
+  end;
   AddDecorationLines(Builder, Text, Fragment, X, Y, Run.Font);
 end;
 
@@ -911,7 +1060,7 @@ var
   HasRadii: Boolean;
 begin
   Box := TLayoutBox(Fragment.Box);
-  if not IsVisible(Box) then
+  if not IsVisible(Box) or Builder.TextMask then
     Exit;
   { Paint as a box of the fragment's size, without the edges that are on
     other lines. }
@@ -965,10 +1114,17 @@ procedure PaintFragments(var Builder: TBuilder; Box: TLayoutBox; X, Y: Single);
 var
   Index: Integer;
   Fragment: PLineFragment;
-  Child: TLayoutBox;
+  Child, SavedContainer: TLayoutBox;
+  SavedX, SavedY: Single;
 begin
   if Box.Inline = nil then
     Exit;
+  SavedContainer := Builder.InlineContainer;
+  SavedX := Builder.InlineX;
+  SavedY := Builder.InlineY;
+  Builder.InlineContainer := Box;
+  Builder.InlineX := X;
+  Builder.InlineY := Y;
   if Box.Inline.EllipsisCount > 0 then
     PaintEllipses(Builder, Box, X, Y);
   for Index := 0 to Box.Inline.FragmentCount - 1 do
@@ -985,11 +1141,14 @@ begin
       fkAtomic:
         begin
           Child := TLayoutBox(Fragment^.Box);
-          if not IsLayer(Child) then
+          if not IsLayer(Child) and not Builder.TextMask then
             PaintLayer(Builder, Child, X + Child.X + Child.RelativeX, Y + Child.Y + Child.RelativeY);
         end;
     end;
   end;
+  Builder.InlineContainer := SavedContainer;
+  Builder.InlineX := SavedX;
+  Builder.InlineY := SavedY;
 end;
 
 { ---- normal flow ---- }
@@ -1739,6 +1898,7 @@ begin
   List.Clear;
   if Root = nil then
     Exit;
+  Builder := Default(TBuilder);
   Builder.List := List;
   Builder.Resources := Resources;
   Builder.Order := 0;

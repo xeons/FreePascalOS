@@ -87,7 +87,7 @@ type
     cpColor, cpTextAlign, cpTextAlignLast, cpTextIndent, cpTextTransform, cpLetterSpacing,
     cpWordSpacing, cpWhiteSpaceCollapse, cpTextWrapMode, cpTextWrapStyle, cpWordBreak, cpOverflowWrap, cpHyphens, cpTabSize, cpLineBreak,
     cpTextJustify, cpTextShadow, cpTextUnderlinePosition, cpTextUnderlineOffset, cpTextDecorationSkipInk,
-    cpTextRendering,
+    cpTextRendering, cpWebkitTextFillColor, cpWebkitTextStrokeWidth, cpWebkitTextStrokeColor,
     { inherited box }
     cpDirection, cpWritingMode, cpTextOrientation, cpVisibility, cpImageRendering, cpOrphans,
     cpWidows,
@@ -180,7 +180,7 @@ type
     cpBackgroundPosition, cpMask, cpMaskPosition, cpFont, cpFontVariant, cpFlex, cpFlexFlow, cpGrid, cpGridTemplate,
     cpGridRow, cpGridColumn, cpGridArea, cpGap, cpPlaceContent, cpPlaceItems, cpPlaceSelf,
     cpOverflow, cpListStyle, cpTextDecoration, cpTransition, cpAnimation, cpColumns,
-    cpColumnRule, cpContainer, cpWhiteSpace, cpTextWrap,
+    cpColumnRule, cpContainer, cpWhiteSpace, cpTextWrap, cpWebkitTextStroke,
 
     { a custom property (--name); its name is kept with the declaration }
     cpCustom);
@@ -193,7 +193,7 @@ const
   FirstLogical = cpMarginBlockStart;
   LastLogical = cpBorderEndEndRadius;
   FirstShorthand = cpMargin;
-  LastShorthand = cpTextWrap;
+  LastShorthand = cpWebkitTextStroke;
   LonghandCount = Ord(Pred(cpMargin));
   PhysicalCount = Ord(cpAnimationComposition);
 

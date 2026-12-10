@@ -148,6 +148,7 @@ begin
     cpContainer: Result := Ids([cpContainerName, cpContainerType]);
     cpWhiteSpace: Result := Ids([cpWhiteSpaceCollapse, cpTextWrapMode]);
     cpTextWrap: Result := Ids([cpTextWrapMode, cpTextWrapStyle]);
+    cpWebkitTextStroke: Result := Ids([cpWebkitTextStrokeWidth, cpWebkitTextStrokeColor]);
   else
     Result := nil;
   end;
@@ -1521,7 +1522,8 @@ begin
         [cpBorderInlineStartStyle, cpBorderInlineEndStyle], [cpBorderInlineStartColor, cpBorderInlineEndColor]);
     cpBorderRadius: Result := ExpandBorderRadius(Expansion, Cursor);
     cpBorderImage: Result := ExpandBorderImage(Expansion, Cursor);
-    cpOutline, cpFlexFlow, cpTextDecoration, cpColumns, cpColumnRule, cpTextWrap:
+    cpOutline, cpFlexFlow, cpTextDecoration, cpColumns, cpColumnRule, cpTextWrap,
+    cpWebkitTextStroke:
       Result := ExpandAnyOrder(Expansion, Cursor);
     cpWhiteSpace: Result := ExpandWhiteSpace(Expansion, Cursor);
     cpBackground: Result := ExpandBackground(Expansion, Cursor);

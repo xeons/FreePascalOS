@@ -62,6 +62,7 @@ begin
   CheckPainting;
   CheckStickyPainting;
   CheckMaskPainting;
+  CheckTextClipPainting;
   CheckShadowPainting;
   CheckFilterPainting;
   CheckLayerPainting;

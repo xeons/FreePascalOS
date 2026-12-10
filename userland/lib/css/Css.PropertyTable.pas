@@ -115,6 +115,10 @@ const
       Animation: atLength),
     (Group: pgInheritedText; Initial: 'auto'; Grammar: 'auto | none | all'; Compute: cmpKeyword; Animation: atDiscrete),
     (Group: pgInheritedText; Initial: 'auto'; Grammar: 'auto | optimizespeed | optimizelegibility | geometricprecision'; Compute: cmpKeyword; Animation: atDiscrete),
+    { -webkit-text-fill-color, -webkit-text-stroke-width and -color. }
+    (Group: pgInheritedText; Initial: 'currentcolor'; Grammar: '<color>'; Compute: cmpColor; Animation: atColor),
+    (Group: pgInheritedText; Initial: '0'; Grammar: '<line-width>'; Compute: cmpLineWidth; Animation: atLength),
+    (Group: pgInheritedText; Initial: 'currentcolor'; Grammar: '<color>'; Compute: cmpColor; Animation: atColor),
     { inherited box }
     (Group: pgInheritedBox; Initial: 'ltr'; Grammar: 'ltr | rtl'; Compute: cmpKeyword; Animation: atNone),
     (Group: pgInheritedBox; Initial: 'horizontal-tb'; Grammar: 'horizontal-tb | vertical-rl | vertical-lr | ' +
@@ -426,6 +430,7 @@ const
     (Group: pgNone; Initial: '0'; Grammar: '@radius-corner'; Compute: cmpValue; Animation: atLength),
 
     { shorthands (Css.Shorthands expands them) }
+    (Group: pgNone; Initial: ''; Grammar: ''; Compute: cmpKeyword; Animation: atNone),
     (Group: pgNone; Initial: ''; Grammar: ''; Compute: cmpKeyword; Animation: atNone),
     (Group: pgNone; Initial: ''; Grammar: ''; Compute: cmpKeyword; Animation: atNone),
     (Group: pgNone; Initial: ''; Grammar: ''; Compute: cmpKeyword; Animation: atNone),

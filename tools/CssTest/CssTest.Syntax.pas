@@ -355,6 +355,10 @@ begin
   CheckShorthand('grid-area', 'a', 'grid-area: a;');
   CheckShorthand('grid-template', 'none', 'grid-template: none;');
   CheckShorthand('flex-flow', 'row wrap', 'flex-flow: wrap;');
+  CheckLonghand('-webkit-text-stroke', 'red 2px', '-webkit-text-stroke-width', '2px');
+  CheckLonghand('-webkit-text-stroke', 'red 2px', '-webkit-text-stroke-color', 'red');
+  CheckValue('-webkit-text-fill-color', 'transparent', 'transparent');
+  CheckLonghand('-webkit-background-clip', 'text', 'background-clip', 'text');
   CheckShorthand('white-space', 'pre', 'white-space: pre;');
   CheckShorthand('white-space', 'preserve nowrap', 'white-space: pre;');
   CheckShorthand('white-space', 'nowrap', 'white-space: nowrap;');

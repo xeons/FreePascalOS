@@ -33,6 +33,7 @@ procedure CheckPainting;
 procedure CheckStickyPainting;
 procedure CheckMaskPainting;
 procedure CheckShadowPainting;
+procedure CheckTextClipPainting;
 procedure CheckFilterPainting;
 procedure CheckLayerPainting;
 procedure CheckGaugePainting;
@@ -342,6 +343,62 @@ begin
     CheckPixel(Surface, 50, 30, RgbColor(255, 255, 255), 'mask: an image that is not there hides the box');
     CheckPixel(Surface, 180, 80, RgbColor(255, 128, 128), 'opacity group away from the corner');
     CheckPixel(Surface, 140, 80, RgbColor(255, 255, 255), 'opacity group: nothing outside it');
+  finally
+    FreeSurface(Surface);
+    Painter.Free;
+    FreeLayout(Layout, Document);
+  end;
+end;
+
+{ background-clip: text paints the background only through the glyphs;
+  -webkit-text-stroke outlines them (hollow with a transparent fill). }
+procedure CheckTextClipPainting;
+const
+  Page = '<!doctype html><body style="margin:0;background:#ffffff">' +
+    '<div style="font:100px/120px sans-serif;width:300px;background:#ff0000;-webkit-background-clip:text;' +
+    'background-clip:text;-webkit-text-fill-color:transparent">I</div>' +
+    '<div style="font:100px/120px sans-serif;width:300px;-webkit-text-fill-color:transparent;' +
+    '-webkit-text-stroke:6px #0000ff">I</div></body>';
+var
+  Document: TDocument;
+  Layout: TDocumentLayout;
+  Painter: TDocumentPainter;
+  Surface: TSurface;
+  X, Red, Blue, InnerWhite, FirstBlue, LastBlue: Integer;
+  Pixel: TColor;
+begin
+  Layout := LayoutText(Page, 300, Document);
+  Painter := TDocumentPainter.Create(Layout);
+  CreateSurface(Surface, 300, 240, ColorBlack);
+  try
+    Painter.Paint(Surface, MakeRectangle(0, 0, 300, 240));
+    Red := 0;
+    for X := 0 to 299 do
+      if Near(PixelAt(Surface, X, 60), RgbColor(255, 0, 0)) then
+        Inc(Red);
+    Check((Red > 3) and (Red < 40), 'paint: background-clip: text shows the background in the glyph only (' +
+      IntToStr(Red) + ' red pixels)');
+    CheckPixel(Surface, 250, 60, RgbColor(255, 255, 255), 'background-clip: text: no background beside the glyph');
+    Blue := 0;
+    FirstBlue := -1;
+    LastBlue := -1;
+    for X := 0 to 299 do
+    begin
+      Pixel := PixelAt(Surface, X, 180);
+      if (BlueOf(Pixel) > 200) and (RedOf(Pixel) < 60) then
+      begin
+        Inc(Blue);
+        if FirstBlue < 0 then
+          FirstBlue := X;
+        LastBlue := X;
+      end;
+    end;
+    InnerWhite := 0;
+    for X := FirstBlue + 1 to LastBlue - 1 do
+      if Near(PixelAt(Surface, X, 180), RgbColor(255, 255, 255)) then
+        Inc(InnerWhite);
+    Check(Blue > 2, 'paint: -webkit-text-stroke draws the outline (' + IntToStr(Blue) + ' blue pixels)');
+    Check(InnerWhite > 0, 'paint: a transparent fill leaves the stroked glyph hollow (' + IntToStr(InnerWhite) + ')');
   finally
     FreeSurface(Surface);
     Painter.Free;
