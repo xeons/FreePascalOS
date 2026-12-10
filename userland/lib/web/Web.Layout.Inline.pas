@@ -342,6 +342,21 @@ begin
 end;
 
 { A line holding only a forced break: the strut's height. }
+{ Whether items [First, Stop) are a forced break with nothing drawn
+  beside it: only inline boxes ending and absolutely positioned boxes
+  after it. }
+function OnlyForcedBreak(Items: TInlineItems; First, Stop: Integer): Boolean;
+var
+  Index: Integer;
+begin
+  if (Stop <= First) or (Items.Items[First].Kind <> ikForcedBreak) then
+    Exit(False);
+  for Index := First + 1 to Stop - 1 do
+    if not (Items.Items[Index].Kind in [ikClose, ikAbsolute]) then
+      Exit(False);
+  Result := True;
+end;
+
 function FinishEmptyBreakLine(var State: TLineState; Index: Integer; StrutHeight: Single): Single;
 var
   Line: TLineBoxRecord;
@@ -846,6 +861,7 @@ begin
   ChildInput.BfcY := State.Input.BfcY + State.Container.ContentTop + State.Y +
     LengthOf(Box.Style, cpMarginTop, State.ContentWidth);
   LayoutBox(Box, ChildInput);
+  PlaceSizedBlock(Box, State.Container, State.ContentWidth);
   Box.X := State.Container.ContentLeft + Box.Margin[sideLeft];
   Box.Y := State.Container.ContentTop + State.Y + Box.Margin[sideTop];
   State.Y := State.Y + Box.MarginBoxHeight;
@@ -1032,9 +1048,11 @@ begin
     end;
     Count := Index;
     Height := FinishLine(State, LineStart, Count, LineLeft, LineRight, Forced, Index >= Items.Count);
-    { An empty line after a forced break still takes the strut's height. }
-    if (Height = 0) and Forced and (Index - LineStart = 1) and
-       (Items.Items[LineStart].Kind = ikForcedBreak) then
+    { An empty line after a forced break still takes the strut's height,
+      also when inline boxes end after its break (the second of two
+      breaks at the end of a span, before the next span: a shop's book
+      description lost its blank lines). }
+    if (Height = 0) and Forced and OnlyForcedBreak(Items, LineStart, Index) then
       Height := FinishEmptyBreakLine(State, LineStart, StrutHeight);
     State.Y := State.Y + Height;
     for Deferred := 0 to State.DeferredCount - 1 do

@@ -376,21 +376,9 @@ begin
       Estimate := ChildY;
       Child.MarkNeedsLayout;
     until False;
-    { A table centred with auto margins: its width came from shrink-to-fit. }
-    if (Child.Kind = bkTable) and IsAutoValue(Child.Style, cpMarginLeft) and IsAutoValue(Child.Style, cpMarginRight) then
-    begin
-      Child.Margin[sideLeft] := (ChildInput.AvailableWidth - Child.Width) / 2;
-      if Child.Margin[sideLeft] < 0 then
-        Child.Margin[sideLeft] := 0;
-    end
-    else if (Child.Kind = bkTable) and IsAutoValue(Child.Style, cpMarginLeft) then
-      Child.Margin[sideLeft] := ChildInput.AvailableWidth - Child.Width - Child.Margin[sideRight]
-    else if (Child.Kind = bkTable) and not IsAutoValue(Child.Style, cpMarginRight) and
-      (Box.Style.Keyword(cpTextAlign) = kwWebkitCenter) and
-      (ChildInput.AvailableWidth - Child.Width - Child.Margin[sideLeft] - Child.Margin[sideRight] > 0) then
-      { In <center> (text-align: -webkit-center) a table is centred too. }
-      Child.Margin[sideLeft] := Child.Margin[sideLeft] +
-        (ChildInput.AvailableWidth - Child.Width - Child.Margin[sideLeft] - Child.Margin[sideRight]) / 2;
+    { A table's width came from shrink-to-fit, a replaced box's from its
+      content: their auto margins are set now (a centred banner image). }
+    PlaceSizedBlock(Child, Box, ChildInput.AvailableWidth);
     Child.X := Box.ContentLeft + Shift + Child.Margin[sideLeft];
     if FirstInFlow and CollapseTop and not Cleared then
     begin

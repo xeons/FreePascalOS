@@ -262,6 +262,50 @@ begin
   end;
 end;
 
+{ Two breaks at the end of an inline box before the next one leave an
+  empty line (a shop's book description lost its blank lines); a
+  block-level replaced box with auto margins is centred, in block flow
+  and inside an inline box (a shop's banner image sat at the left; canvases here). }
+procedure CheckBreaksAndCentredImages;
+const
+  Page: PChar = '<!doctype html><body style="margin:0;font:14px/20px sans-serif">' +
+    '<p id=spans style="margin:0"><span>one<br>two<br><br></span><span>three</span></p>' +
+    '<p id=plain style="margin:0">one<br>two<br><br>three</p>' +
+    '<p id=ending style="margin:0"><span>one<br></span></p>' +
+    '<div style="width:400px"><canvas id=block width=100 height=10 style="display:block;margin:0 auto"></canvas></div>' +
+    '<div style="width:400px"><a href=#><canvas id=inside width=100 height=10 style="display:block;margin:0 auto"></canvas></a></div>' +
+    '<div style="width:400px"><canvas id=right width=100 height=10 style="display:block;margin-left:auto"></canvas></div>' +
+    '</body>';
+  Paragraphs: array[0..2] of string = ('spans', 'plain', 'ending');
+  Canvases: array[0..2] of string = ('block', 'inside', 'right');
+var
+  Document: TDocument;
+  Layout: TDocumentLayout;
+  ScriptLayout: TDocumentScriptLayout;
+  X, Y, Width, Height: Double;
+  Sizes: string;
+  Name: string;
+begin
+  Layout := LayoutText(string(Page), 800, Document);
+  ScriptLayout := TDocumentScriptLayout.Create;
+  try
+    ScriptLayout.Layout := Layout;
+    Sizes := '';
+    for Name in Paragraphs do
+      if ScriptLayout.BorderBox(Document.GetElementById(Name), X, Y, Width, Height) then
+        Sizes := Sizes + FloatToStr(Round(Height)) + ' ';
+    Check(Sizes = '80 80 20 ', 'geometry: an empty line after two breaks ending a span (' + Sizes + ')');
+    Sizes := '';
+    for Name in Canvases do
+      if ScriptLayout.BorderBox(Document.GetElementById(Name), X, Y, Width, Height) then
+        Sizes := Sizes + FloatToStr(Round(X)) + ' ';
+    Check(Sizes = '150 150 300 ', 'geometry: block images placed by auto margins (' + Sizes + ')');
+  finally
+    ScriptLayout.Free;
+    FreeLayout(Layout, Document);
+  end;
+end;
+
 procedure CheckElementGeometry;
 var
   Document: TDocument;
@@ -335,6 +379,7 @@ begin
     CheckCollapsedBorders;
     CheckFormattingContextBesideFloats;
     CheckAspectRatio;
+    CheckBreaksAndCentredImages;
     { A prefixed svg:svg (as XHTML writes it) is an SVG element: its
       height attribute sizes it. }
     Prefixed := Document.CreateElementNS('http://www.w3.org/2000/svg', 'svg:svg');

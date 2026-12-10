@@ -76,6 +76,11 @@ function MakeChildInput(const Parent: TLayoutInput; ContentWidth, ContentHeight:
   Mode: TWidthMode): TLayoutInput;
 { Sets Box.Width (and auto margins) for the input. }
 procedure ComputeUsedWidth(Box: TLayoutBox; const Input: TLayoutInput);
+{ The auto margins of a block-level table or replaced box, whose width
+  came from its content, in Available (its containing block's width)
+  under Parent: they share what is left (CSS 2.2 10.3.4); in <center>
+  (text-align: -webkit-center) the box is centred too. }
+procedure PlaceSizedBlock(Child, Parent: TLayoutBox; Available: Single);
 { Box.Height from the content height (content box) and the style. }
 procedure ComputeUsedHeight(Box: TLayoutBox; const Input: TLayoutInput; ContentHeight: Single);
 { The definite content height of a laid out box for its children's
@@ -179,6 +184,31 @@ begin
   begin
     Box.Margin[sideLeft] := Box.Margin[sideLeft] + Remaining / 2;
     Box.Margin[sideRight] := Box.Margin[sideRight] - Remaining / 2;
+  end;
+end;
+
+procedure PlaceSizedBlock(Child, Parent: TLayoutBox; Available: Single);
+var
+  LeftAuto, RightAuto: Boolean;
+  Remaining: Single;
+begin
+  if not (Child.Kind in [bkTable, bkReplaced]) then
+    Exit;
+  LeftAuto := IsAutoValue(Child.Style, cpMarginLeft);
+  RightAuto := IsAutoValue(Child.Style, cpMarginRight);
+  if LeftAuto and RightAuto then
+  begin
+    Child.Margin[sideLeft] := (Available - Child.Width) / 2;
+    if Child.Margin[sideLeft] < 0 then
+      Child.Margin[sideLeft] := 0;
+  end
+  else if LeftAuto then
+    Child.Margin[sideLeft] := Available - Child.Width - Child.Margin[sideRight]
+  else if not RightAuto and (Parent.Style <> nil) and (Parent.Style.Keyword(cpTextAlign) = kwWebkitCenter) then
+  begin
+    Remaining := Available - Child.Width - Child.Margin[sideLeft] - Child.Margin[sideRight];
+    if Remaining > 0 then
+      Child.Margin[sideLeft] := Child.Margin[sideLeft] + Remaining / 2;
   end;
 end;
 

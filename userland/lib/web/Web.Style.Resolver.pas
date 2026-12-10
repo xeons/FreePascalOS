@@ -987,7 +987,16 @@ var
   Data: PNodeData;
 begin
   if not Element.IsConnected then
+  begin
+    { Styled while out of the document (getComputedStyle on an element
+      not inserted yet): what was read from its attributes is read
+      again when it is styled next (a countdown's numbers kept the
+      style they had before script set theirs). }
+    Data := ExistingNodeData(Element);
+    if Data <> nil then
+      Data^.Flags := Data^.Flags - [ndIdKnown, ndClassesKnown] + [ndHintsDirty, ndStyleAttributeDirty, ndStyleDirty];
     Exit;
+  end;
   Data := NodeDataOf(Element);
   if (LocalName = AtomStyleAttribute) and (NamespaceId = NamespaceNone) then
   begin

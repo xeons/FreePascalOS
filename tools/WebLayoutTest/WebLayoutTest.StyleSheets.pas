@@ -57,6 +57,38 @@ begin
     WriteLn('  pixel is ', IntToHex(Actual, 8), ', expected ', IntToHex(Expected, 8));
 end;
 
+{ An element styled while out of the document (getComputedStyle before
+  it is inserted) takes the style attribute and classes it got since
+  once it is inserted (a countdown's numbers kept their first style). }
+procedure CheckDetachedStyle;
+var
+  Document: TDocument;
+  Layout: TDocumentLayout;
+  Element: TElement;
+  Style: TCssComputedStyle;
+begin
+  Layout := LayoutText('<!doctype html><style>.big { font-size: 20px }</style><body></body>', 400, Document);
+  try
+    Element := Document.CreateElement('div');
+    Style := Layout.Styler.StyleForScript(Element, peNone);
+    if Style <> nil then
+      Style.Release;
+    Element.SetAttribute('style', 'color: #00ff00');
+    Element.SetAttribute('class', 'big');
+    Document.Body.AppendChild(Element);
+    Layout.UpdateStyles;
+    Style := Layout.Styler.StyleForScript(Element, peNone);
+    Check((Style <> nil) and (Style.SerializeProperty(cpColor) = 'rgb(0, 255, 0)'),
+      'cssom: a style attribute set out of the document applies once inserted');
+    Check((Style <> nil) and (Style.SerializeProperty(cpFontSize) = '20px'),
+      'cssom: a class set out of the document applies once inserted');
+    if Style <> nil then
+      Style.Release;
+  finally
+    FreeLayout(Layout, Document);
+  end;
+end;
+
 procedure CheckStyleSheetChanges;
 var
   Document: TDocument;
@@ -77,6 +109,7 @@ var
   end;
 
 begin
+  CheckDetachedStyle;
   Layout := LayoutText(SheetPage, 100, Document);
   Painter := TDocumentPainter.Create(Layout);
   CreateSurface(Surface, 100, 100, ColorBlack);
