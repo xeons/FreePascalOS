@@ -742,8 +742,13 @@ var
   Total: SizeInt;
   Position: SizeInt;
 begin
-  Total := 0;
+  { One text child (a <style>'s or <script>'s usual content): its data
+    itself, shared rather than copied, so callers comparing it with what
+    they kept last time compare one pointer. }
   Current := Node.GetFirstChild;
+  if (Current <> nil) and Current.IsText and (Current.NextSibling = nil) then
+    Exit(TCharacterData(Current).FData);
+  Total := 0;
   while Current <> nil do
   begin
     if Current.IsText then

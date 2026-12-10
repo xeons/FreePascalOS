@@ -76,14 +76,27 @@ type
     ViewportWidth, ViewportHeight: Single;
   end;
 
+{ A box laid out for the same input before is laid out the same: the
+  same width (and how it is found) and given height; the containing
+  block's height counts only when the box's own sizes are percentages
+  of it (its children's percentages resolve against its own content
+  height, not that). }
 function SameLayoutInput(Box: TLayoutBox; const Input: TLayoutInput): Boolean;
 procedure RememberLayoutInput(Box: TLayoutBox; const Input: TLayoutInput);
 { The same for the box's last measuring layout (Web.Layout.Dispatch's
   MeasureBox). }
 function SameMeasureInput(Box: TLayoutBox; const Input: TLayoutInput): Boolean;
 procedure RememberMeasureInput(Box: TLayoutBox; const Input: TLayoutInput);
+{ The width part of the key an input is remembered by. }
+function InputKey(const Input: TLayoutInput): Single;
+{ The box's own height, min or max height, vertical offsets or flex
+  basis are percentages of its containing block's height. }
+function OwnSizeUsesContainingHeight(Box: TLayoutBox): Boolean;
 
 implementation
+
+uses
+  Css.ComputedStyle, Css.PropertyIds, Web.Layout.Values;
 
 procedure TPositionedList.Add(Box: TLayoutBox);
 begin
@@ -108,31 +121,47 @@ begin
   end;
 end;
 
-function HeightKey(const Input: TLayoutInput): Single;
+function OwnSizeUsesContainingHeight(Box: TLayoutBox): Boolean;
+var
+  Style: TCssComputedStyle;
 begin
-  Result := Input.ContainingHeight + Input.FixedHeight * 3;
+  Style := Box.Style;
+  if Style = nil then
+    Exit(False);
+  Result := HasPercentage(Style, cpHeight) or HasPercentage(Style, cpMinHeight) or
+    HasPercentage(Style, cpMaxHeight) or HasPercentage(Style, cpTop) or HasPercentage(Style, cpBottom) or
+    HasPercentage(Style, cpFlexBasis);
+end;
+
+function SameContainingHeight(Box: TLayoutBox; Kept, Given: Single): Boolean;
+begin
+  Result := (Kept = Given) or not OwnSizeUsesContainingHeight(Box);
 end;
 
 function SameLayoutInput(Box: TLayoutBox; const Input: TLayoutInput): Boolean;
 begin
-  Result := (Box.LastAvailableWidth = InputKey(Input)) and (Box.LastAvailableHeight = HeightKey(Input));
+  Result := (Box.LastAvailableWidth = InputKey(Input)) and (Box.LastFixedHeight = Input.FixedHeight) and
+    SameContainingHeight(Box, Box.LastContainingHeight, Input.ContainingHeight);
 end;
 
 procedure RememberLayoutInput(Box: TLayoutBox; const Input: TLayoutInput);
 begin
   Box.LastAvailableWidth := InputKey(Input);
-  Box.LastAvailableHeight := HeightKey(Input);
+  Box.LastFixedHeight := Input.FixedHeight;
+  Box.LastContainingHeight := Input.ContainingHeight;
 end;
 
 function SameMeasureInput(Box: TLayoutBox; const Input: TLayoutInput): Boolean;
 begin
-  Result := (Box.MeasuredInputWidth = InputKey(Input)) and (Box.MeasuredInputHeight = HeightKey(Input));
+  Result := (Box.MeasuredInputWidth = InputKey(Input)) and (Box.MeasuredFixedHeight = Input.FixedHeight) and
+    SameContainingHeight(Box, Box.MeasuredContainingHeight, Input.ContainingHeight);
 end;
 
 procedure RememberMeasureInput(Box: TLayoutBox; const Input: TLayoutInput);
 begin
   Box.MeasuredInputWidth := InputKey(Input);
-  Box.MeasuredInputHeight := HeightKey(Input);
+  Box.MeasuredFixedHeight := Input.FixedHeight;
+  Box.MeasuredContainingHeight := Input.ContainingHeight;
 end;
 
 end.

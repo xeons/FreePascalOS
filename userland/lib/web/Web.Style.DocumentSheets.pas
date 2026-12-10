@@ -36,6 +36,10 @@
     resources own: they tell this object (SetLinkSheet).
   - Sheets script made (new CSSStyleSheet()), owned here, and the
     document's adoptedStyleSheets, which come after the others.
+  - document.styleSheets in tree order (TreeOrderSheets): the <style>
+    and <link> elements are found by walking the document once and kept
+    until the tree changes, so a script reading styleSheets.length and
+    styleSheets[i] in a loop does not walk the document each time.
 
   Changes script makes are told to the listeners: a rule appended at
   the end of a sheet (which the style engine may index at once), or the
@@ -79,7 +83,12 @@ type
       longer refers to them (FreeRetired, after it indexed again). }
     FRetired: array of TObject;
     FOnSheetParsed: TSheetParsedEvent;
+    { The document's <style> and <link> elements in tree order (outside
+      templates), found again after the tree changed. }
+    FTreeOwners: array of TElement;
+    FTreeOwnersValid: Boolean;
     function FindOwner(Element: TElement): Integer;
+    procedure FindTreeOwners;
     procedure RemoveAt(Index: Integer);
     procedure RetireSheet(Sheet: TCssStyleSheet);
   public
@@ -114,8 +123,14 @@ type
     procedure FreeRetired;
     procedure AddListener(Listener: TSheetChangeListener);
     procedure RemoveListener(Listener: TSheetChangeListener);
+    { The sheets of the document's <style> and <link> elements in tree
+      order (document.styleSheets, without the adopted ones). }
+    function TreeOrderSheets: TCssStyleSheetList;
     { A <style> leaving the document takes its sheet with it. }
     procedure NodeDisconnected(Node: TNode); override;
+    procedure NodeConnected(Node: TNode); override;
+    procedure TreeMutated(Target: TNode; const Added, Removed: TNodeArray;
+      PreviousSibling, NextSibling: TNode); override;
     property Document: TDocument read FDocument;
     property OnSheetParsed: TSheetParsedEvent read FOnSheetParsed write FOnSheetParsed;
   end;
@@ -406,8 +421,79 @@ begin
   Notify(scContentsChanged, Sheet, nil);
 end;
 
+procedure TDocumentSheets.FindTreeOwners;
+var
+  Node: TNode;
+  Element: TElement;
+  Count: Integer;
+begin
+  Count := 0;
+  Node := FDocument.FirstChild;
+  while Node <> nil do
+  begin
+    if Node.IsElement then
+    begin
+      Element := TElement(Node);
+      if Element.IsHtmlElement(AtomTemplate) then
+      begin
+        Node := Node.NextInTreeSkippingChildren(FDocument);
+        Continue;
+      end;
+      if Element.IsHtmlElement(AtomStyle) or Element.IsHtmlElement(AtomLink) then
+      begin
+        if Count >= Length(FTreeOwners) then
+          SetLength(FTreeOwners, Count * 2 + 8);
+        FTreeOwners[Count] := Element;
+        Inc(Count);
+      end;
+    end;
+    Node := Node.NextInTree(FDocument);
+  end;
+  SetLength(FTreeOwners, Count);
+  FTreeOwnersValid := True;
+end;
+
+function TDocumentSheets.TreeOrderSheets: TCssStyleSheetList;
+var
+  Index, Count: Integer;
+  Element: TElement;
+  Sheet: TCssStyleSheet;
+begin
+  if not FTreeOwnersValid then
+    FindTreeOwners;
+  Result := nil;
+  SetLength(Result, Length(FTreeOwners));
+  Count := 0;
+  for Index := 0 to High(FTreeOwners) do
+  begin
+    Element := FTreeOwners[Index];
+    if Element.IsHtmlElement(AtomStyle) then
+      Sheet := StyleElementSheet(Element)
+    else
+      Sheet := LinkSheet(Element);
+    if Sheet <> nil then
+    begin
+      Result[Count] := Sheet;
+      Inc(Count);
+    end;
+  end;
+  SetLength(Result, Count);
+end;
+
+procedure TDocumentSheets.TreeMutated(Target: TNode; const Added, Removed: TNodeArray;
+  PreviousSibling, NextSibling: TNode);
+begin
+  FTreeOwnersValid := False;
+end;
+
+procedure TDocumentSheets.NodeConnected(Node: TNode);
+begin
+  FTreeOwnersValid := False;
+end;
+
 procedure TDocumentSheets.NodeDisconnected(Node: TNode);
 begin
+  FTreeOwnersValid := False;
   if Node.IsElement and TElement(Node).IsHtmlElement(AtomStyle) then
     ElementRemoved(TElement(Node));
 end;

@@ -117,7 +117,8 @@ type
     { Its layout used floats from outside it. }
     bfSawOutsideFloats,
     { Absolutely positioned boxes below it have a containing block
-      above it (so its layout cannot be skipped). }
+      above it (EscapingPositioned, EscapingFixed: a skipped layout
+      hands them to that containing block again). }
     bfHasEscapingAbsolute,
     { Its layout placed floats in a formatting context outside it: a
       skipped layout would leave them out of that context, and the boxes
@@ -129,6 +130,17 @@ type
     { Its Measured* fields hold a measuring layout's result that is still
       good (nothing in it changed since). }
     bfMeasured,
+    { Its layout now is the one MeasureBox made with no height given
+      from outside (FixedHeight -1): a flex or grid container that then
+      gives it the height that layout came to may keep it
+      (Web.Layout.Dispatch). }
+    bfLaidOutToMeasure,
+    { A box below it resolves a height, a min or max height, a vertical
+      offset or a flex basis against its content height (or one of those
+      boxes' own heights depend on it in turn): whether its height is
+      definite matters to its children, so a measuring layout without a
+      height does not stand for one with it. }
+    bfChildrenUseHeight,
     { It was laid out (its DescendantRight and DescendantBottom are to be
       found again), or a box below it was. }
     bfOverflowDirty,
@@ -138,6 +150,9 @@ type
       or something below it changes. }
     bfCounterFree);
   TBoxFlags = set of TBoxFlag;
+
+  TLayoutBox = class;
+  TLayoutBoxList = array of TLayoutBox;
 
   TBoxSide = (sideTop, sideRight, sideBottom, sideLeft);
   TBoxEdges = array[TBoxSide] of Single;
@@ -216,15 +231,20 @@ type
     StaticX, StaticY: Single;
     { The available width it was last laid out for (incremental layout). }
     LastAvailableWidth: Single;
-    LastAvailableHeight: Single;
+    { The height given from outside (-1 none) and the containing block
+      height it was laid out with. }
+    LastFixedHeight, LastContainingHeight: Single;
     { The edges that layout left (a skipped layout gives them back: its
       parent may have resolved them for another width meanwhile). }
     LaidOutMargin, LaidOutBorder, LaidOutPadding: TBoxEdges;
+    { The absolutely positioned (and fixed) boxes below it whose
+      containing block is above it, as its last layout met them. }
+    EscapingPositioned, EscapingFixed: TLayoutBoxList;
     { The last layout made only to measure the box (flex lines and grid
-      tracks are sized from it): its input, kept like LastAvailableWidth
-      and LastAvailableHeight, and the border box size and baseline it
+      tracks are sized from it): its input, kept like LastAvailableWidth,
+      LastFixedHeight and LastContainingHeight, and the border box size and baseline it
       gave, with the edges it resolved. Valid while bfMeasured. }
-    MeasuredInputWidth, MeasuredInputHeight: Single;
+    MeasuredInputWidth, MeasuredFixedHeight, MeasuredContainingHeight: Single;
     MeasuredWidth, MeasuredHeight, MeasuredBaseline: Single;
     MeasuredMargin, MeasuredBorder, MeasuredPadding: TBoxEdges;
     { The scrollable overflow its descendants make: the furthest right

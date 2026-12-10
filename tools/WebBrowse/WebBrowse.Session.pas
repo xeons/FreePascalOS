@@ -123,6 +123,7 @@ uses
   Web.Layout.Resources,
   Web.Layout.Document,
   Web.Layout.Dump,
+  Web.Layout.Dispatch,
   Web.Paint.Painter,
   Web.Navigation.Navigables,
   Web.Navigation.Windows,
@@ -1022,6 +1023,7 @@ begin
       if Phase <> PhaseIdle then
         WriteLn(Format('%-12s %10.1f %7d %11.1f', [PhaseName(Phase), PhaseMilliseconds(Phase), PhaseCount(Phase),
           PhaseLongestMilliseconds(Phase)]));
+    WriteLn(Format('boxes laid out: %d, skipped as unchanged: %d', [BoxesLaidOut, BoxesSkipped]));
   end;
   if FOptions.ShowMemory then
   begin

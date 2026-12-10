@@ -40,6 +40,16 @@
   for the layouts flex and grid containers make only to measure their
   items. A box laid out is marked for its scrollable overflow to be
   found again (Web.Layout.Overflow).
+
+  The final layout of a measured item: a flex or grid container
+  measures an item without a height, then lays it out with the height
+  it settled on. When that height is the one the measuring layout came
+  to, the width and containing block are the same, and nothing below
+  the item depends on its height being definite (bfChildrenUseHeight),
+  the measuring layout is the final one and is kept (as Gecko's flex
+  items skip their final reflow). Without this, every level of nested
+  flex containers lays its subtree out twice, and a chain of twenty
+  costs a million layouts.
 }
 unit Web.Layout.Dispatch;
 
@@ -81,7 +91,7 @@ var
 implementation
 
 uses
-  Math, Css.ComputedValues, Css.PropertyIds, Css.Keywords, Web.Layout.Values, Web.Layout.Sizing, Web.Layout.Block,
+  Math, Css.ComputedStyle, Css.ComputedValues, Css.PropertyIds, Css.Keywords, Web.Layout.Values, Web.Layout.Sizing, Web.Layout.Block,
   Web.Layout.Replaced, Web.Layout.Flex, Web.Layout.Grid, Web.Layout.Table, Web.Layout.Positioned,
   Web.Layout.Transforms;
 
@@ -268,12 +278,102 @@ end;
 
 const
   { A box with one of these is laid out whatever its input. }
-  AlwaysLaidOutFlags = [bfNeedsLayout, bfChildNeedsLayout, bfSawOutsideFloats, bfHasEscapingAbsolute,
-    bfHasEscapingFloats];
+  AlwaysLaidOutFlags = [bfNeedsLayout, bfChildNeedsLayout, bfSawOutsideFloats, bfHasEscapingFloats];
 
 function CanSkip(Box: TLayoutBox; const Input: TLayoutInput): Boolean;
 begin
   Result := (AlwaysLaidOutFlags * Box.Flags = []) and SameLayoutInput(Box, Input) and (Box.Kind <> bkViewport);
+end;
+
+{ A child whose height is a length lets nothing below it see its
+  parent's height; a flex or grid item's may still be changed by its
+  container. }
+function HasFixedHeightBasis(Child, Parent: TLayoutBox): Boolean;
+begin
+  Result := (Child.Style <> nil) and (Child.Style.Value(cpHeight)^.Kind = cvLength) and
+    not (Parent.Kind in [bkFlex, bkGrid]);
+end;
+
+{ Whether something below Box depends on Box's content height: a child
+  (or an inline box's child) that uses its containing block's height,
+  or contains boxes that do and does not shield them with a fixed
+  height. }
+function ChildrenUseHeight(Box: TLayoutBox): Boolean;
+var
+  Child: TLayoutBox;
+begin
+  Child := Box.FirstChild;
+  while Child <> nil do
+  begin
+    if OwnSizeUsesContainingHeight(Child) then
+      Exit(True);
+    if (bfChildrenUseHeight in Child.Flags) and not HasFixedHeightBasis(Child, Box) then
+      Exit(True);
+    if (Child.Kind = bkInline) and ChildrenUseHeight(Child) then
+      Exit(True);
+    Child := Child.NextSibling;
+  end;
+  Result := False;
+end;
+
+{ A flex or grid container with a min or max height distributes its
+  items differently once its height is given; a grid's rows may be
+  percentages of it. }
+function OwnLayoutUsesGivenHeight(Box: TLayoutBox): Boolean;
+begin
+  if Box.Kind = bkGrid then
+    Exit(True);
+  if Box.Kind <> bkFlex then
+    Exit(False);
+  Result := not IsAutoValue(Box.Style, cpMinHeight) or (Box.Style.Value(cpMaxHeight)^.Kind <> cvKeyword);
+end;
+
+{ The final layout of a flex or grid item may be the measuring one (see
+  the unit comment): it was measured without a height, is now given the
+  height it came to, with the same width and containing block. }
+function MeasuringLayoutStands(Box: TLayoutBox; const Input: TLayoutInput): Boolean;
+begin
+  Result := (bfLaidOutToMeasure in Box.Flags) and (AlwaysLaidOutFlags * Box.Flags = []) and
+    (Input.FixedHeight >= 0) and (Abs(Input.FixedHeight - Box.Height) < 0.001) and
+    (Box.LastAvailableWidth = InputKey(Input)) and
+    ((Box.MeasuredContainingHeight = Input.ContainingHeight) or not OwnSizeUsesContainingHeight(Box)) and
+    not (bfChildrenUseHeight in Box.Flags) and not OwnLayoutUsesGivenHeight(Box) and (Box.Kind <> bkViewport);
+end;
+
+function ListSince(List: TPositionedList; First: Integer): TLayoutBoxList;
+var
+  Index: Integer;
+begin
+  Result := nil;
+  if (List = nil) or (List.Count <= First) then
+    Exit;
+  SetLength(Result, List.Count - First);
+  for Index := First to List.Count - 1 do
+    Result[Index - First] := List.Boxes[Index];
+end;
+
+{ The positioned boxes the layout just made added to lists above the
+  box: kept for a skipped layout to add again. }
+procedure KeepEscapingBoxes(Box: TLayoutBox; const Input: TLayoutInput; PositionedBefore, FixedBefore: Integer);
+begin
+  Box.EscapingPositioned := ListSince(Input.Positioned, PositionedBefore);
+  Box.EscapingFixed := ListSince(Input.FixedBoxes, FixedBefore);
+  if (Box.EscapingPositioned <> nil) or (Box.EscapingFixed <> nil) then
+    Include(Box.Flags, bfHasEscapingAbsolute);
+end;
+
+{ A skipped layout gives the containing blocks above the box the
+  positioned boxes its last layout gave them. }
+procedure HandOnEscapingBoxes(Box: TLayoutBox; const Input: TLayoutInput);
+var
+  Index: Integer;
+begin
+  if Input.Positioned <> nil then
+    for Index := 0 to High(Box.EscapingPositioned) do
+      Input.Positioned.Add(Box.EscapingPositioned[Index]);
+  if Input.FixedBoxes <> nil then
+    for Index := 0 to High(Box.EscapingFixed) do
+      Input.FixedBoxes.Add(Box.EscapingFixed[Index]);
 end;
 
 procedure LayoutBox(Box: TLayoutBox; const Input: TLayoutInput);
@@ -289,9 +389,22 @@ begin
     Box.Margin := Box.LaidOutMargin;
     Box.Border := Box.LaidOutBorder;
     Box.Padding := Box.LaidOutPadding;
+    if bfHasEscapingAbsolute in Box.Flags then
+      HandOnEscapingBoxes(Box, Input);
+    Exit;
+  end;
+  if MeasuringLayoutStands(Box, Input) then
+  begin
+    Inc(BoxesSkipped);
+    Box.Margin := Box.LaidOutMargin;
+    Box.Border := Box.LaidOutBorder;
+    Box.Padding := Box.LaidOutPadding;
+    Box.Height := Input.FixedHeight;
+    RememberLayoutInput(Box, Input);
     Exit;
   end;
   Inc(BoxesLaidOut);
+  Exclude(Box.Flags, bfLaidOutToMeasure);
   Box.MarkOverflowDirty;
   Box.ContentShift := 0;
   Box.Flags := Box.Flags - [bfSawOutsideFloats, bfHasEscapingAbsolute, bfHasEscapingFloats];
@@ -343,12 +456,14 @@ begin
   finally
     OwnList.Free;
   end;
-  if ((Input.Positioned <> nil) and (Input.Positioned.Count > PositionedBefore)) or
-     ((Input.FixedBoxes <> nil) and (Input.FixedBoxes.Count > FixedBefore)) then
-    Include(Box.Flags, bfHasEscapingAbsolute);
+  KeepEscapingBoxes(Box, Input, PositionedBefore, FixedBefore);
   if (Input.Floats <> nil) and (Input.Floats.Count > FloatsBefore) then
     Include(Box.Flags, bfHasEscapingFloats);
   Box.Flags := Box.Flags - [bfNeedsLayout, bfChildNeedsLayout];
+  if ChildrenUseHeight(Box) then
+    Include(Box.Flags, bfChildrenUseHeight)
+  else
+    Exclude(Box.Flags, bfChildrenUseHeight);
   RememberLayoutInput(Box, Input);
   Box.LaidOutMargin := Box.Margin;
   Box.LaidOutBorder := Box.Border;
@@ -377,6 +492,10 @@ begin
   else
     Baseline := Box.Height;
   RememberMeasureInput(Box, Input);
+  if Input.FixedHeight < 0 then
+    Include(Box.Flags, bfLaidOutToMeasure)
+  else
+    Exclude(Box.Flags, bfLaidOutToMeasure);
   Box.MeasuredWidth := Width;
   Box.MeasuredHeight := Height;
   Box.MeasuredBaseline := Baseline;

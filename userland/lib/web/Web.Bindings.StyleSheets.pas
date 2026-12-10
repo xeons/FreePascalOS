@@ -669,38 +669,8 @@ end;
 { ---- StyleSheetList and document ---- }
 
 function TStyleSheetListData.Sheets: TCssStyleSheetList;
-var
-  Node: TNode;
-  Element: TElement;
-  Sheet: TCssStyleSheet;
-  DocumentSheets: TDocumentSheets;
 begin
-  Result := nil;
-  DocumentSheets := DocumentSheetsOf(Document);
-  Node := Document.FirstChild;
-  while Node <> nil do
-  begin
-    if Node.IsElement then
-    begin
-      Element := TElement(Node);
-      Sheet := nil;
-      if Element.IsHtmlElement(AtomStyle) then
-        Sheet := DocumentSheets.StyleElementSheet(Element)
-      else if Element.IsHtmlElement(AtomLink) then
-        Sheet := DocumentSheets.LinkSheet(Element)
-      else if Element.IsHtmlElement(AtomTemplate) then
-      begin
-        Node := Node.NextInTreeSkippingChildren(Document);
-        Continue;
-      end;
-      if Sheet <> nil then
-      begin
-        SetLength(Result, Length(Result) + 1);
-        Result[High(Result)] := Sheet;
-      end;
-    end;
-    Node := Node.NextInTree(Document);
-  end;
+  Result := DocumentSheetsOf(Document).TreeOrderSheets;
 end;
 
 function Document_get_styleSheets(var Call: TBindingCall): TJsValue;
