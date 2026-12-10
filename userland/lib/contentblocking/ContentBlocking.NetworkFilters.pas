@@ -95,6 +95,8 @@ type
     DenyAllow: array of string;
     Modifier: TModifierKind;
     ModifierValue: string;
+    { From a trusted list (its trusted-only options apply). }
+    TrustedSource: Boolean;
     { $header=: the header's name and what its value must be. }
     HeaderSpec: string;
     OptionUnits: LongWord;

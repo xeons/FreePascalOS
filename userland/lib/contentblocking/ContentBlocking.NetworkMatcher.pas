@@ -72,6 +72,10 @@ type
     FLastHostname: string;
     FLastHostList: Word;
     FLastHostAllow: Boolean;
+    { The response headers while MatchHeaders runs. }
+    FHeadersKnown: Boolean;
+    FHeaderNames, FHeaderValues: array of string;
+    function HeaderSpecPasses(const Spec: string): Boolean;
     function RegexOf(Number: LongWord; Filter: PImageFilter): TCompiledRegex;
     function DomainRegexOf(EntryOffset: LongWord; Entry: PImageDomainEntry): TCompiledRegex;
     function EntryMatches(EntryOffset: LongWord; Entry: PImageDomainEntry; const Hostname: string;
@@ -100,6 +104,9 @@ type
     { Every filter of a realm (a modifier's) that applies to the request,
       for the modifier lookups. }
     function CollectRealm(Realm: LongWord; var Details: TRequestDetails; out Numbers: TLongWordArray): Boolean;
+    { uBO's matchHeaders: the "$header=" filters against a response's
+      headers (block, then exceptions, then important ones). }
+    function MatchHeaders(var Details: TRequestDetails; const Names, Values: array of string): TMatchOutcome;
     { The filter that decided the last match, and whether it was
       important. }
     property LastFilter: LongWord read FLastFilter;
@@ -126,6 +133,32 @@ uses
   ContentBlocking.Hostnames,
   ContentBlocking.NetworkFilters,
   ContentBlocking.PatternMatching;
+
+{ A "$header=" value as uBO compiles it: /regex/ with its flags, or a
+  pattern where * and ? are wildcards, case-insensitive. }
+function HeaderValueRegex(const Wanted: string): TCompiledRegex;
+var
+  Index: Integer;
+  Source: string;
+begin
+  if (Length(Wanted) > 2) and (Wanted[1] = '/') then
+  begin
+    if Wanted[Length(Wanted)] = '/' then
+      Exit(TCompiledRegex.Compile(Copy(Wanted, 2, Length(Wanted) - 2), False));
+    if (Wanted[Length(Wanted)] = 'i') and (Wanted[Length(Wanted) - 1] = '/') then
+      Exit(TCompiledRegex.Compile(Copy(Wanted, 2, Length(Wanted) - 3), True));
+  end;
+  Source := '';
+  for Index := 1 to Length(Wanted) do
+    case Wanted[Index] of
+      '*': Source := Source + '.*';
+      '?': Source := Source + '.?';
+      '.', '+', '^', '$', '{', '}', '(', ')', '|', '[', ']', #92, '/': Source := Source + #92 + Wanted[Index];
+    else
+      Source := Source + Wanted[Index];
+    end;
+  Result := TCompiledRegex.Compile(Source, True);
+end;
 
 function TokenKey(Category, Hash: LongWord): QWord;
 begin
@@ -362,6 +395,14 @@ begin
       Exit(False);
     if (Extra^.DenyAllowList <> 0) and not DenyAllowPasses(Extra^.DenyAllowList, Details) then
       Exit(False);
+    { "$header=": only against a response's headers. }
+    if Extra^.Header.Length > 0 then
+    begin
+      if not FHeadersKnown then
+        Exit(False);
+      if not HeaderSpecPasses(FImage.Text(Extra^.Header)) then
+        Exit(False);
+    end;
   end;
   Result := True;
 end;
@@ -644,7 +685,7 @@ function TNetworkMatcher.CollectRealm(Realm: LongWord; var Details: TRequestDeta
   out Numbers: TLongWordArray): Boolean;
 var
   Categories: array[0..3] of LongWord;
-  CategoryCount, CategoryIndex, TokenIndex: Integer;
+  CategoryCount, CategoryIndex, TokenIndex, SuffixIndex: Integer;
   TypeBits, PartyBits: LongWord;
   Items: TSlotItems;
   Found: Boolean;
@@ -705,7 +746,100 @@ begin
     if Found then
       Collect(Items, -1);
   end;
+  { Token-less filters for some sites, by the document's sites. }
+  if FImage.Header^.OriginSlotCount > 0 then
+    for CategoryIndex := 0 to CategoryCount - 1 do
+    begin
+      for SuffixIndex := 0 to Details.DocumentSuffixes.Count - 1 do
+        if FImage.MayHave(Details.DocumentSuffixes.Hashes[SuffixIndex]) and
+           FImage.FindItems(SectionOriginTable, OriginKey(Categories[CategoryIndex], SiteIndexedTokenHash,
+           Details.DocumentSuffixes.Hashes[SuffixIndex]), Items) then
+          Collect(Items, -1);
+      for SuffixIndex := 0 to Details.DocumentEntitySuffixes.Count - 1 do
+        if FImage.MayHave(Details.DocumentEntitySuffixes.Hashes[SuffixIndex]) and
+           FImage.FindItems(SectionOriginTable, OriginKey(Categories[CategoryIndex], SiteIndexedTokenHash,
+           Details.DocumentEntitySuffixes.Hashes[SuffixIndex]), Items) then
+          Collect(Items, -1);
+    end;
   Result := Length(Numbers) > 0;
+end;
+
+function TNetworkMatcher.MatchHeaders(var Details: TRequestDetails; const Names, Values: array of string):
+  TMatchOutcome;
+var
+  Index: Integer;
+begin
+  SetLength(FHeaderNames, Length(Names));
+  SetLength(FHeaderValues, Length(Names));
+  for Index := 0 to High(Names) do
+  begin
+    FHeaderNames[Index] := LowerCase(Names[Index]);
+    FHeaderValues[Index] := Values[Index];
+  end;
+  FHeadersKnown := True;
+  try
+    FLastFound := False;
+    FLastImportant := False;
+    FLastIsHost := False;
+    Result := MatchNone;
+    if not RealmMatches(HeadersRealm or BlockRealm, Details) then
+      Exit;
+    FLastFound := True;
+    Result := MatchBlock;
+    if FLastImportant then
+      Exit;
+    if RealmMatches(HeadersRealm or AllowRealm, Details) or RealmMatches(AllowRealm, Details) then
+    begin
+      Result := MatchAllow;
+      if RealmMatches(HeadersRealm or BlockImportantRealm, Details) then
+        Result := MatchBlock;
+    end;
+  finally
+    FHeadersKnown := False;
+    FHeaderNames := nil;
+    FHeaderValues := nil;
+  end;
+end;
+
+function TNetworkMatcher.HeaderSpecPasses(const Spec: string): Boolean;
+var
+  Colon, Index: Integer;
+  Name, Wanted: string;
+  Negated, Found: Boolean;
+  Regex: TCompiledRegex;
+  Value: string;
+begin
+  { uBO's parseHeaderValue: "name", "name:value", "name:~value",
+    "name:/regex/i"; a value with * and ? is a wildcard pattern. }
+  Colon := Pos(':', Spec);
+  if Colon = 0 then
+    Colon := Length(Spec) + 1;
+  Name := LowerCase(Trim(Copy(Spec, 1, Colon - 1)));
+  Wanted := Copy(Spec, Colon + 1, MaxInt);
+  Negated := (Wanted <> '') and (Wanted[1] = '~');
+  if Negated then
+    Delete(Wanted, 1, 1);
+  Found := False;
+  Value := '';
+  for Index := 0 to High(FHeaderNames) do
+    if FHeaderNames[Index] = Name then
+    begin
+      Found := True;
+      Value := FHeaderValues[Index];
+      Break;
+    end;
+  if not Found then
+    Exit(False);
+  if Wanted = '' then
+    Exit(True);
+  Regex := HeaderValueRegex(Wanted);
+  try
+    Result := (Regex <> nil) and Regex.Test(Value);
+  finally
+    Regex.Free;
+  end;
+  if Negated then
+    Result := not Result;
 end;
 
 end.

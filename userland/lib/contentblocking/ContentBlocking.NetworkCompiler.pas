@@ -174,6 +174,8 @@ begin
     Result := Result or FilterMatchCase;
   if Filter.NotTypeBits <> 0 then
     Result := Result or FilterHasNotTypes;
+  if Filter.TrustedSource then
+    Result := Result or FilterTrustedSource;
 end;
 
 procedure FillRecordOptions(Builder: TImageBuilder; constref Filter: TNetworkFilter; var Rec: TImageFilter;
@@ -473,6 +475,12 @@ var
   BlockPart: TNetworkFilter;
 begin
   Result := False;
+  { uBO's trusted-only options: "$replace=", "$urlskip=", "$uritransform="
+    from a list that is not trusted are dropped (their exceptions stay). }
+  if not Trusted and not Filter.IsException and
+     (Filter.Modifier in [ModifierReplace, ModifierUrlSkip, ModifierUrlTransform]) then
+    Exit;
+  Filter.TrustedSource := Trusted;
   if SplitRedirect(Filter, BlockPart) then
     Result := EmitFilter(Builder, BlockPart, ListNumber, BadUnits);
   if EmitFilter(Builder, Filter, ListNumber, BadUnits) then
