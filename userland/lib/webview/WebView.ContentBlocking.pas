@@ -41,8 +41,10 @@ interface
 
 uses
   SysUtils,
+  Css.Stylesheets,
   Web.Fetch.Requests,
   Web.Fetch.BlockingHook,
+  Web.Layout.Resources,
   ContentBlocking.RequestTypes,
   ContentBlocking.RequestDetails,
   ContentBlocking.Images,
@@ -67,6 +69,13 @@ type
     FEnabled: Boolean;
     FBlockedCount: Int64;
     FOnNotice: TBlockingNotice;
+    { The last document asked about, and whether a "$document" exception
+      lets everything on it through. }
+    FLastDocument: string;
+    FLastDocumentExcepted: Boolean;
+    { The same as PageHasException, with the lock held. }
+    function HasExceptionLocked(const DocumentUrl: string; Kind: TRequestType): Boolean;
+    function DocumentExceptedLocked(const DocumentUrl: string): Boolean;
   public
     constructor Create;
     destructor Destroy; override;
@@ -77,13 +86,34 @@ type
     { Judges a request given by its parts (tests, popups). }
     function JudgeUrl(const Url, DocumentUrl: string; Kind: TRequestType; const Method: string;
       out FilterText: string): Boolean;
+    { Whether an exception of Kind (RequestMainFrame for "$document",
+      RequestGenericHide, RequestSpecificHide) applies to the page. }
+    function PageHasException(const DocumentUrl: string; Kind: TRequestType): Boolean;
+    property Image: TFilterImage read FImage;
     property Enabled: Boolean read FEnabled write FEnabled;
     property BlockedCount: Int64 read FBlockedCount;
     property OnNotice: TBlockingNotice read FOnNotice write FOnNotice;
   end;
 
+  { Element hiding: a document gets the generic hiding sheet (parsed
+    once, shared by every document, unless the page excepts some of its
+    selectors) and a sheet of its site's own hiding and ":style()"
+    filters, both at user origin. A page with a "$generichide" exception
+    gets no generic sheet, one with "$document" or "$elemhide" neither. }
+  TCosmeticSheets = class(TCosmeticSheetProvider)
+  private
+    FGeneric: TCssStyleSheet;
+  public
+    destructor Destroy; override;
+    procedure AddSheetsFor(Resources: TDocumentResources; const DocumentUrl: string); override;
+    { Forgets the generic sheet (the image changed); documents that use
+      it must be gone. }
+    procedure Reset;
+  end;
+
 var
   ContentBlocker: TContentBlocker;
+  CosmeticSheets: TCosmeticSheets;
 
 { Starts content blocking in this process with the image at FileName
   ('' : the user's when UserImageFile names one that is there, else the
@@ -98,7 +128,10 @@ implementation
 
 uses
   Url.Records,
-  Http.PublicSuffixes;
+  Http.PublicSuffixes,
+  Css.Parser,
+  ContentBlocking.Hostnames,
+  ContentBlocking.CosmeticMatcher;
 
 function RequestTypeOfFetch(Request: TFetchRequest; IsWebSocket: Boolean): TRequestType;
 begin
@@ -151,6 +184,38 @@ begin
     if FImage <> nil then
       FMatcher := TNetworkMatcher.Create(FImage);
     FDetails := Default(TRequestDetails);
+    FLastDocument := '';
+  finally
+    LeaveCriticalSection(FLock);
+  end;
+end;
+
+function TContentBlocker.HasExceptionLocked(const DocumentUrl: string; Kind: TRequestType): Boolean;
+var
+  Details: TRequestDetails;
+begin
+  if FMatcher = nil then
+    Exit(False);
+  Details := Default(TRequestDetails);
+  Details.Prepare(DocumentUrl, DocumentUrl, Kind, 'GET');
+  Result := FMatcher.MatchesException(Details);
+end;
+
+function TContentBlocker.DocumentExceptedLocked(const DocumentUrl: string): Boolean;
+begin
+  if DocumentUrl <> FLastDocument then
+  begin
+    FLastDocumentExcepted := HasExceptionLocked(DocumentUrl, RequestMainFrame);
+    FLastDocument := DocumentUrl;
+  end;
+  Result := FLastDocumentExcepted;
+end;
+
+function TContentBlocker.PageHasException(const DocumentUrl: string; Kind: TRequestType): Boolean;
+begin
+  EnterCriticalSection(FLock);
+  try
+    Result := HasExceptionLocked(DocumentUrl, Kind);
   finally
     LeaveCriticalSection(FLock);
   end;
@@ -166,6 +231,9 @@ begin
   EnterCriticalSection(FLock);
   try
     if FMatcher = nil then
+      Exit;
+    { A "$document" exception lets everything on its page through. }
+    if (Kind <> RequestMainFrame) and (DocumentUrl <> '') and DocumentExceptedLocked(DocumentUrl) then
       Exit;
     FDetails.Prepare(Url, DocumentUrl, Kind, Method);
     Result := FMatcher.MatchRequest(FDetails) = MatchBlock;
@@ -206,6 +274,60 @@ begin
     FOnNotice(Url, DocumentUrl, Kind, Result = VerdictBlock, FilterText);
 end;
 
+destructor TCosmeticSheets.Destroy;
+begin
+  FGeneric.Free;
+  inherited Destroy;
+end;
+
+procedure TCosmeticSheets.Reset;
+begin
+  FreeAndNil(FGeneric);
+end;
+
+procedure TCosmeticSheets.AddSheetsFor(Resources: TDocumentResources; const DocumentUrl: string);
+var
+  Blocker: TContentBlocker;
+  Filters: TPageFilters;
+  Hostname, Css: string;
+  NoGeneric, NoSpecific: Boolean;
+begin
+  Blocker := ContentBlocker;
+  if (Blocker = nil) or not Blocker.Enabled or (Blocker.Image = nil) then
+    Exit;
+  if (Copy(DocumentUrl, 1, 7) <> 'http://') and (Copy(DocumentUrl, 1, 8) <> 'https://') then
+    Exit;
+  if Blocker.PageHasException(DocumentUrl, RequestMainFrame) then
+    Exit;
+  NoGeneric := Blocker.PageHasException(DocumentUrl, RequestGenericHide);
+  NoSpecific := Blocker.PageHasException(DocumentUrl, RequestSpecificHide);
+  Hostname := HostnameFromUrl(DocumentUrl);
+  EnterCriticalSection(Blocker.FLock);
+  try
+    FiltersForPage(Blocker.Image, Hostname, Filters);
+    if not NoGeneric then
+    begin
+      if Length(Filters.GenericExceptions) > 0 then
+        Resources.AddUserStyleSheet(ParseStyleSheet(GenericHidingCss(Blocker.Image, Filters.GenericExceptions),
+          coUser))
+      else
+      begin
+        if FGeneric = nil then
+          FGeneric := ParseStyleSheet(GenericHidingCss(Blocker.Image, nil), coUser);
+        Resources.AddUserStyleSheet(FGeneric, True);
+      end;
+    end;
+  finally
+    LeaveCriticalSection(Blocker.FLock);
+  end;
+  if not NoSpecific then
+  begin
+    Css := SpecificCss(Filters.Hide, Filters.Styles);
+    if Css <> '' then
+      Resources.AddUserStyleSheet(ParseStyleSheet(Css, coUser));
+  end;
+end;
+
 procedure StartContentBlocking(const UserImageFile: string);
 var
   Image: TFilterImage;
@@ -223,12 +345,18 @@ begin
     ContentBlocker := TContentBlocker.Create;
   ContentBlocker.UseImage(Image);
   ContentBlockingHook := ContentBlocker;
+  if CosmeticSheets = nil then
+    CosmeticSheets := TCosmeticSheets.Create;
+  CosmeticSheetProvider := CosmeticSheets;
 end;
 
 procedure StopContentBlocking;
 begin
+  if CosmeticSheetProvider = CosmeticSheets then
+    CosmeticSheetProvider := nil;
   if ContentBlockingHook = ContentBlocker then
     ContentBlockingHook := nil;
+  FreeAndNil(CosmeticSheets);
   FreeAndNil(ContentBlocker);
 end;
 

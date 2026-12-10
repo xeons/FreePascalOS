@@ -227,7 +227,8 @@ begin
     else
       Kind := CosmeticHide;
   end;
-  if Body = '' then
+  { "#@#+js()" (no arguments) excepts every scriptlet. }
+  if (Body = '') and not ((Kind = CosmeticScriptlet) and Exception) then
     Exit;
   HasPositive := False;
   for Index := 0 to High(Entries) do

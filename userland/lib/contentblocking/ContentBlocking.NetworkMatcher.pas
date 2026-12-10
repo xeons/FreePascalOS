@@ -86,6 +86,11 @@ type
     destructor Destroy; override;
     { 0/1/2 as uBO: no filter, blocked, excepted. }
     function MatchRequest(var Details: TRequestDetails): TMatchOutcome;
+    { An exception filter applies to the request (whatever blocks it):
+      with RequestMainFrame, RequestGenericHide or RequestSpecificHide
+      for a document's URL, uBO's "$document", "$generichide" and
+      "$specifichide" (or "$elemhide": both) exceptions. }
+    function MatchesException(var Details: TRequestDetails): Boolean;
     { Every filter of a realm (a modifier's) that applies to the request,
       for the modifier lookups. }
     function CollectRealm(Realm: LongWord; var Details: TRequestDetails; out Numbers: TLongWordArray): Boolean;
@@ -534,6 +539,13 @@ begin
       Exit(True);
   end;
   Result := False;
+end;
+
+function TNetworkMatcher.MatchesException(var Details: TRequestDetails): Boolean;
+begin
+  FLastFound := False;
+  Result := RealmMatches(AllowRealm, Details);
+  FLastFound := Result;
 end;
 
 function TNetworkMatcher.MatchRequest(var Details: TRequestDetails): TMatchOutcome;

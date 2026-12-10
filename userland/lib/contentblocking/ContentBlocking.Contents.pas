@@ -49,6 +49,7 @@ uses
   ContentBlocking.NetworkMatcher,
   ContentBlocking.NetworkCompiler,
   ContentBlocking.CosmeticCompiler,
+  ContentBlocking.CosmeticMatcher,
   ContentBlocking.ListCompiler;
 
 implementation
