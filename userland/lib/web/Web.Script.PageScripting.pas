@@ -163,6 +163,11 @@ type
     function StartFetch(Context: TObject; const Request: TScriptFetchRequest; Sink: TScriptFetchSink): TObject;
       override;
     procedure CancelFetch(Context: TObject; Handle: TObject); override;
+    { The external scripts of a script-created parser (document.open
+      in a loaded page or a script-made frame): the loader's scheduler
+      runs only its own parser's. }
+    procedure FetchClassicScript(Context: TObject; Element: TElement; const Url, Charset: string;
+      Mode: TScriptFetchMode); override;
     function LoadingContextOf(Context: TObject): TObject; override;
     function IsWorkerAgent: Boolean; override;
     function SharedStorageBackend: TObject; override;
@@ -304,6 +309,7 @@ uses
   Http.Cookies,
   Web.EventLoop.Tasks,
   Web.Origins,
+  Web.Html.Parser,
   Web.Loading.Documents;
 
 type
@@ -1066,6 +1072,7 @@ var
   Index: Integer;
   Context: TScriptContext;
   DocumentLoader: TDocumentLoader;
+  Parser: THtmlParser;
   Url: string;
 begin
   Context := nil;
@@ -1101,11 +1108,20 @@ begin
   end;
   if Script.Kind <> ScriptClassic then
     Exit;
+  Parser := nil;
   if not DocumentLoader.ParsingDone then
+  begin
     Context.AttachParser(DocumentLoader.Parser);
+    if Script.ParsingBlocking and (DocumentLoader.Parser <> nil) and DocumentLoader.Parser.Paused then
+      Parser := DocumentLoader.Parser;
+  end;
+  if Parser <> nil then
+    Parser.BeginPendingScript;
   try
     Context.ExecuteClassicScript(Script.Source, Url, Script.Element, False);
   finally
+    if Parser <> nil then
+      Parser.EndPendingScript;
     Context.AttachParser(nil);
   end;
 end;

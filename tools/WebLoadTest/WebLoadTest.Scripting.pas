@@ -300,6 +300,65 @@ begin
   end;
 end;
 
+{ document.write from external scripts the parser waits for: one of the
+  page writes right after its script element (it runs with the
+  parser's insertion point), and a script-made frame the page opens and
+  writes gets its external script fetched (its relative URL resolved
+  against the page's, the URL document.open gives the frame), the
+  frame's parser waiting for it and its own write landing before what
+  was written after it. }
+procedure CheckWrittenScripts;
+var
+  Environment: TTestEnvironment;
+  Conditions: TFetchConditions;
+  Sink: TNullResourceSink;
+  Navigable: TNavigable;
+  Executor: TPageScriptExecutor;
+  Text: string;
+begin
+  Environment := TTestEnvironment.Create;
+  Conditions := TFetchConditions.Create;
+  Sink := TNullResourceSink.Create;
+  Navigable := TNavigable.Create(Environment.Fetcher, Sink, DefaultLoadingSettings);
+  Executor := TPageScriptExecutor.Create(Navigable);
+  Executor.OnConsoleMessage := @Conditions.ConsoleMessage;
+  Navigable.Executor := Executor;
+  Conditions.Navigable := Navigable;
+  try
+    Environment.Site.AddRoute('w.test/page.html', 200, 'Content-Type: text/html',
+      '<!DOCTYPE html><p id="out">x</p><script src="blocking.js"></script><p id="next">n</p>' +
+      '<iframe id="f"></iframe><script>var parts = [];' +
+      'var w = document.getElementById("w"); parts.push(w !== null && w.nextElementSibling === document.getElementById("next"));' +
+      'var doc = document.getElementById("f").contentDocument; doc.open();' +
+      'doc.write("<!DOCTYPE html><body><script src=framed.js><\/script><p id=after>after</p>");' +
+      'doc.write("<p id=later>later</p>"); doc.close(); parts.push(doc.getElementById("after") === null);' +
+      'window.framedDone = function () { var b = doc.getElementById("fromFrame");' +
+      ' parts.push(b !== null && b.nextElementSibling === doc.getElementById("after"));' +
+      ' parts.push(doc.getElementById("later") !== null);' +
+      ' document.getElementById("out").textContent = parts.join(",") + ",done"; };</script>');
+    Environment.Site.AddRoute('w.test/blocking.js', 200, 'Content-Type: text/javascript',
+      'document.write("<b id=w>w</b>");');
+    Environment.Site.AddRoute('w.test/framed.js', 200, 'Content-Type: text/javascript',
+      'document.write("<b id=fromFrame>f</b>"); setTimeout(function () { parent.framedDone(); }, 0);');
+    Navigable.NavigateTo('https://w.test/page.html');
+    Check(Environment.RunUntil(@Conditions.Done), 'written scripts: the frame''s script ran (' +
+      Trim(Conditions.Console) + ')');
+    if (Navigable.ActiveDocument <> nil) and (Navigable.ActiveDocument.GetElementById('out') <> nil) then
+      Text := Navigable.ActiveDocument.GetElementById('out').TextContent
+    else
+      Text := '';
+    Check(Text = 'true,true,true,true,done',
+      'written scripts: writes at the insertion point of a waiting parser, the page''s and a frame''s (' + Text + ')');
+    Check(Pos('error', Conditions.Console) = 0, 'written scripts: no errors (' + Trim(Conditions.Console) + ')');
+  finally
+    Navigable.Free;
+    Executor.Free;
+    Sink.Free;
+    Conditions.Free;
+    Environment.Free;
+  end;
+end;
+
 { Import maps: a bare specifier, a prefix ("pkg/"), a scope that maps
   the same specifier differently for the modules under it, and a
   specifier mapped to null (blocked). }
@@ -749,6 +808,7 @@ begin
   CheckScriptedPage;
   CheckScriptFetches;
   CheckScriptInsertedAsync;
+  CheckWrittenScripts;
   CheckImportMaps;
 end;
 

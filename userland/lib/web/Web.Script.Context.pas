@@ -82,6 +82,13 @@ type
       external or module script runs, so its document.write cannot
       reopen (and so wipe) a parsed document. }
     FIgnoreDestructiveWrites: Integer;
+    { The script-created parser's pending parsing-blocking script (an
+      external script it met, still being fetched; retained) and whether
+      document.close came meanwhile: the parser waits for the script. }
+    FOpenedParserBlockedBy: TElement;
+    FOpenedCloseRequested: Boolean;
+    procedure ClearOpenedParserBlock(Element: TElement);
+    procedure ContinueOpenedParser;
     procedure ObserveDocument(Target: TDocument);
     procedure WriteToOpenedParser(const Text: string; Finish: Boolean);
     procedure DropOpenedParser;
@@ -105,6 +112,11 @@ type
     procedure ExecuteClassicScript(const Source, Url: string; Element: TElement; FireLoad: Boolean = True);
     { An external script that could not be fetched: its error event. }
     procedure ScriptFetchFailed(Element: TElement);
+    { An environment that fetches in the background: the external
+      classic script FetchClassicScript asked for is there (Success) or
+      failed; it runs (or gets its error event), and a script-created
+      parser that waited for it goes on. }
+    procedure ClassicScriptFetched(Element: TElement; const Source, Url: string; Success: Boolean);
     { The standard's "prepare the script element". True when the parser
       must wait for it (a parser-blocking external script). }
     function PrepareScript(Script: TElement; Parser: THtmlParser): Boolean;
@@ -429,6 +441,7 @@ begin
     LeaveScript;
     if FromExternalFile then
       EndIgnoringDestructiveWrites;
+    ClearOpenedParserBlock(Element);
   end;
   if FireLoad and (Element <> nil) and Element.HasAttributeAtom(AtomSrc) then
     FireSimpleEvent(Element, 'load', False);
@@ -452,7 +465,56 @@ end;
 
 procedure TScriptContext.ScriptFetchFailed(Element: TElement);
 begin
+  ClearOpenedParserBlock(Element);
   FireSimpleEvent(Element, 'error', False);
+end;
+
+procedure TScriptContext.ClearOpenedParserBlock(Element: TElement);
+begin
+  if (Element = nil) or (Element <> FOpenedParserBlockedBy) then
+    Exit;
+  FOpenedParserBlockedBy := nil;
+  Element.Release;
+end;
+
+procedure TScriptContext.ClassicScriptFetched(Element: TElement; const Source, Url: string; Success: Boolean);
+var
+  Parser: THtmlParser;
+begin
+  Parser := nil;
+  if (Element <> nil) and (Element = FOpenedParserBlockedBy) and (FOpenedParser <> nil) and FOpenedParser.Paused then
+    Parser := FOpenedParser;
+  if not Success then
+    ScriptFetchFailed(Element)
+  else if Parser = nil then
+    ExecuteClassicScript(Source, Url, Element)
+  else
+  begin
+    Parser.BeginPendingScript;
+    try
+      ExecuteClassicScript(Source, Url, Element);
+    finally
+      Parser.EndPendingScript;
+    end;
+  end;
+  if (FOpenedParser <> nil) and (FOpenedParserBlockedBy = nil) then
+    ContinueOpenedParser;
+end;
+
+{ The script-created parser after its blocking script ran (or after
+  document.close): it parses what was written meanwhile and, once
+  closed and not waiting again, the document is finished. }
+procedure TScriptContext.ContinueOpenedParser;
+begin
+  if (FOpenedParser = nil) or (FActiveParser <> FOpenedParser) then
+    Exit;
+  WriteToOpenedParser('', FOpenedCloseRequested);
+  if (FOpenedParserBlockedBy <> nil) or not FOpenedCloseRequested then
+    Exit;
+  FOpenedCloseRequested := False;
+  FinishParsing;
+  DropOpenedParser;
+  DocumentLoaded;
 end;
 
 function TScriptContext.ScriptSource(Script: TElement): string;
@@ -541,9 +603,17 @@ begin
     else if ParserInserted and not Script.HasAttributeAtom(AtomAsync) then
       Mode := ScriptFetchParserBlocking
     else
-      { Script-inserted scripts are async (their "force async" flag is
-        not tracked yet, so async=false does not make them in order). }
+      { Script-inserted scripts this context prepares run when they
+        are there (a loader keeps the in-order list itself). }
       Mode := ScriptFetchAsync;
+    { The script-created parser waits for its parser-blocking script,
+      which may come in a later task. }
+    if (Mode = ScriptFetchParserBlocking) and (Parser <> nil) and (Parser = FOpenedParser) and
+      (FOpenedParserBlockedBy = nil) then
+    begin
+      FOpenedParserBlockedBy := Script;
+      Script.Retain;
+    end;
     try
       Environment.FetchClassicScript(Self, Script, Resolved, Script.AttributeValueOf(AtomCharset), Mode);
     except
@@ -629,6 +699,8 @@ var
 begin
   if FOpenedParser = nil then
     Exit;
+  ClearOpenedParserBlock(FOpenedParserBlockedBy);
+  FOpenedCloseRequested := False;
   if FActiveParser = FOpenedParser then
     FActiveParser := nil;
   Host := FOpenedParser.ScriptHost;
@@ -651,12 +723,12 @@ begin
   try
     if Text <> '' then
       Parser.WriteText(Text);
-    while Parser.Paused do
+    while Parser.Paused and (FOpenedParserBlockedBy = nil) do
       Parser.Resume;
     if Finish then
     begin
       Parser.Finish;
-      while Parser.Paused do
+      while Parser.Paused and (FOpenedParserBlockedBy = nil) do
         Parser.Resume;
     end;
   finally
@@ -671,6 +743,7 @@ end;
 procedure TScriptContext.DocumentOpen(Target: TDocument);
 var
   Parser: THtmlParser;
+  Entry: TBindingContext;
 begin
   if (Target = Document) and (FActiveParser <> nil) and (FActiveParser.ScriptNestingLevel > 0) then
     Exit;
@@ -681,6 +754,14 @@ begin
   DropOpenedParser;
   while Document.FirstChild <> nil do
     Document.RemoveChild(Document.FirstChild);
+  { The document takes the URL of the document whose script opened it
+    (step 11; a frame its parent writes resolves the written URLs
+    against the parent's). }
+  Entry := nil;
+  if Engine.Realm.CallerRealm <> nil then
+    Entry := ContextOfRealm(Engine.Realm.CallerRealm);
+  if (Entry <> nil) and (Entry <> Self) and (Entry.Document <> nil) and (Entry.Document.Url <> '') then
+    Document.Url := Entry.Document.Url;
   Parser := THtmlParser.Create(Document);
   FOpenedParser := Parser;
   BeginParsing(Parser);
@@ -720,10 +801,8 @@ procedure TScriptContext.DocumentClose(Target: TDocument);
 begin
   if (Target <> Document) or (FOpenedParser = nil) or (FActiveParser <> FOpenedParser) then
     Exit;
-  WriteToOpenedParser('', True);
-  FinishParsing;
-  DropOpenedParser;
-  DocumentLoaded;
+  FOpenedCloseRequested := True;
+  ContinueOpenedParser;
 end;
 
 function TScriptContext.ReadyState(Target: TDocument): string;

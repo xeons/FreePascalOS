@@ -93,6 +93,10 @@ type
     function StartFetch(Context: TObject; const Request: TScriptFetchRequest; Sink: TScriptFetchSink): TObject;
       override;
     procedure CancelFetch(Context: TObject; Handle: TObject); override;
+    { The scripts document.write puts in the frame (an ad's script-made
+      frame): fetched as the parent's environment fetches them. }
+    procedure FetchClassicScript(Context: TObject; Element: TElement; const Url, Charset: string;
+      Mode: TScriptFetchMode); override;
     function LoadingContextOf(Context: TObject): TObject; override;
     function IsWorkerAgent: Boolean; override;
     function SharedStorageBackend: TObject; override;
@@ -311,6 +315,12 @@ function TFrameEnvironment.StartFetch(Context: TObject; const Request: TScriptFe
   Sink: TScriptFetchSink): TObject;
 begin
   Result := FParent.StartFetch(Context, Request, Sink);
+end;
+
+procedure TFrameEnvironment.FetchClassicScript(Context: TObject; Element: TElement; const Url, Charset: string;
+  Mode: TScriptFetchMode);
+begin
+  FParent.FetchClassicScript(Context, Element, Url, Charset, Mode);
 end;
 
 procedure TFrameEnvironment.CancelFetch(Context: TObject; Handle: TObject);
