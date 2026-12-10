@@ -351,6 +351,10 @@ begin
     FSweeping := False;
     FBytesAllocated := FSweepLiveBytes + FBytesSinceSweep;
     FCollectThreshold := FSweepLiveBytes * 2;
+    { Near a memory limit the next collection comes halfway to it: the
+      garbage between collections is memory the process may not have. }
+    if (FMemoryLimit > 0) and (FCollectThreshold > FSweepLiveBytes + (FMemoryLimit - FSweepLiveBytes) div 2) then
+      FCollectThreshold := FSweepLiveBytes + (FMemoryLimit - FSweepLiveBytes) div 2;
     if FCollectThreshold < FMinimumThreshold then
       FCollectThreshold := FMinimumThreshold;
     if FCollectThreshold < FBytesAllocated then
