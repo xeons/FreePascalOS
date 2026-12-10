@@ -226,6 +226,7 @@ type
     FClosedRealmKept: Boolean;
     FClosedRealmMarked: Boolean;
     procedure FreeChildFrames;
+    procedure RemoveChildFrame(Child: TBindingContext);
     procedure MarkRoots(Tracer: TJsTracer);
     function ClosedRealmReachable: Boolean;
     function MarkLiveGroups(Tracer: TJsTracer; Phase: Integer): Boolean;
@@ -786,10 +787,14 @@ var
   Index: Integer;
 begin
   FDestroying := True;
+  { A frame freed before its parent (its constructor failed, out of
+    memory): the parent no longer lists it. }
+  if (FParentContext <> nil) and not FParentContext.FDestroying then
+    FParentContext.RemoveChildFrame(Self);
   for Index := 0 to High(ContextGoingHooks) do
     ContextGoingHooks[Index](Self);
   UnregisterListenerOwner(Self);
-  if FWindow.ListenerList(False) <> nil then
+  if (FWindow <> nil) and (FWindow.ListenerList(False) <> nil) then
     DisableListeners(FWindow.ListenerList(False), Self);
   { The engine's cells go first: the wrappers release their nodes (a
     frame's cells go with the top-level engine, before the frames). }
@@ -814,17 +819,30 @@ begin
   for Index := 0 to High(InterfaceClasses) do
     InterfaceClasses[Index].Free;
   EventHandlerAccessors.Free;
-  if FOwnsWindow and (FDocument.DefaultView = FWindow) then
+  if FOwnsWindow and (FDocument <> nil) and (FDocument.DefaultView = FWindow) then
     FDocument.DefaultView := nil;
   if FDocumentObserver <> nil then
     FDocument.RemoveObserver(FDocumentObserver);
   FreeAndNil(FDocumentObserver);
   if FOwnsWindow then
     FWindow.Free;
-  FDocument.Release;
+  if FDocument <> nil then
+    FDocument.Release;
   if FOwnsEnvironment then
     FEnvironment.Free;
   inherited Destroy;
+end;
+
+procedure TBindingContext.RemoveChildFrame(Child: TBindingContext);
+var
+  Index: Integer;
+begin
+  for Index := 0 to High(FChildFrames) do
+    if FChildFrames[Index] = Child then
+    begin
+      Delete(FChildFrames, Index, 1);
+      Exit;
+    end;
 end;
 
 procedure TBindingContext.FreeChildFrames;
