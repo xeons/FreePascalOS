@@ -81,72 +81,21 @@ begin
     ScrollViewportTo(Bar.Position, ScrollY);
 end;
 
-{ Moves the backing surface's rows by Delta (positive: the content goes
-  up) and marks the rows that came into view. }
-procedure ShiftSurfaceRows(var Surface: TSurface; Delta: LongInt; var Dirty: TRectangle);
-var
-  Row, RowBytes: LongInt;
-begin
-  RowBytes := Surface.Width * SizeOf(LongWord);
-  if Delta > 0 then
-  begin
-    for Row := 0 to Surface.Height - Delta - 1 do
-      Move(SurfaceLine(Surface, Row + Delta)^, SurfaceLine(Surface, Row)^, RowBytes);
-    Dirty := MakeRectangle(0, Surface.Height - Delta, Surface.Width, Delta);
-  end
-  else
-  begin
-    for Row := Surface.Height - 1 downto -Delta do
-      Move(SurfaceLine(Surface, Row + Delta)^, SurfaceLine(Surface, Row)^, RowBytes);
-    Dirty := MakeRectangle(0, 0, Surface.Width, -Delta);
-  end;
-end;
-
+{ The backing follows at its next paint (WebView.ViewportBacking):
+  its pixels move with the page, and only the strip that came into view
+  and the fixed and sticky boxes are painted, however many steps came
+  meanwhile. }
 procedure TWebEngineView.ScrollViewportTo(X, Y: Double);
 var
   OldX, OldY, NewX, NewY: Single;
-  Pixels: Double;
-  CanShift: Boolean;
-  Whole, Exposed: TRectangle;
-  Areas: TScrollDamageAreas;
 begin
   if FLayout = nil then
     Exit;
   FLayout.GetScrollOffset(nil, OldX, OldY);
-  { What changed meanwhile goes into the dirty areas at the old offset
-    (a spinner turning elsewhere), so the backing can still be moved
-    rather than painted again. }
-  TakeLayoutDamage;
-  CanShift := FBackingValid and (FBacking.Pixels <> nil) and (FBackingVersion = FLayout.PaintVersion) and
-    (FPainter <> nil);
-  if CanShift then
-    FPainter.Refresh;
   FLayout.SetScrollOffset(nil, X, Y);
   FLayout.GetScrollOffset(nil, NewX, NewY);
   if (NewX = OldX) and (NewY = OldY) then
     Exit;
-  Whole := MakeRectangle(0, 0, FBacking.Width, FBacking.Height);
-  Pixels := (NewY - OldY) * DeviceScale;
-  { The pixels move with the page; the dirty areas with them; the strip
-    scrolled in, and the fixed and sticky boxes that do not move with
-    the page, are painted (Web.Paint.ScrollDamage). }
-  if CanShift and (NewX = OldX) and (Abs(Pixels - Round(Pixels)) < 0.001) and
-    (Abs(Round(Pixels)) < FBacking.Height) and
-    ScrollDamageAreas(FPainter.DisplayList, OldX, OldY, NewX, NewY, FLayout.ViewportWidth,
-      FLayout.ViewportHeight, Areas) then
-  begin
-    ShiftDirtyAreas(FBackingDirty, Round(Pixels), Whole);
-    ShiftSurfaceRows(FBacking, Round(Pixels), Exposed);
-    AddDirtyArea(FBackingDirty, Exposed, Whole);
-    AddScrollDamageAreas(FBackingDirty, Areas, DeviceScale, Whole);
-    FBackingVersion := FLayout.PaintVersion;
-    FLayout.AcknowledgePaint;
-  end
-  else
-  begin
-    ClearDirtyAreas(FBackingDirty);
-    AddDirtyArea(FBackingDirty, Whole, Whole);
-  end;
   if FPage <> nil then
     FPage.Navigable.SaveScrollPosition(NewX, NewY);
   UpdateScrollBars;
@@ -249,6 +198,13 @@ begin
   DocumentHeight := FLayout.DocumentHeight * Scale;
   HasFixedBoxes := PageHasFixedBoxes;
   Result := True;
+end;
+
+function TWebEngineView.CanvasColor: TColor;
+begin
+  if (FPainter = nil) or not FPainter.Built then
+    Exit(ColorWhite);
+  Result := FPainter.DisplayList.CanvasColor;
 end;
 
 procedure TWebEngineView.Wheel(Steps: LongInt);

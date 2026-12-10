@@ -33,65 +33,45 @@ begin
   Invalidate;
 end;
 
-{ What changed in the layout since the backing was painted goes into
-  its dirty rectangle, and only that part of the view is shown again:
-  a spinner or a shimmer of a loading placeholder (paint-only changes)
-  repaints its own corner, nothing when it is out of view. When the
-  layout cannot tell what changed, all of it. }
+{ What changed since the backing was painted goes into its dirty areas
+  (WebView.ViewportBacking), and only that part of the view is shown
+  again: a spinner or a shimmer of a loading placeholder repaints its
+  own corner, a layout what looks different after it (nothing when that
+  is out of view), a scroll the strip that came into view. While a
+  layout waits for a later frame (LayoutDue) the display list stays as
+  it is. }
 procedure TWebEngineView.TakeLayoutDamage;
 var
-  Rectangles: TDamageRectangleArray;
-  Whole: TRectangle;
-  ScrollX, ScrollY: Single;
   Index: Integer;
+  Whole: TRectangle;
 begin
-  if (FLayout = nil) or (FBacking.Pixels = nil) then
+  if (FLayout = nil) or (FPainter = nil) or (FBacking.Surface.Pixels = nil) then
     Exit;
-  if FBackingValid and (FBackingVersion = FLayout.PaintVersion) then
-    Exit;
-  Whole := MakeRectangle(0, 0, FBacking.Width, FBacking.Height);
-  if FBackingValid and FLayout.PaintDamage(Rectangles) then
-  begin
-    FLayout.GetScrollOffset(nil, ScrollX, ScrollY);
-    AddDamageAreas(FBackingDirty, Rectangles, ScrollX, ScrollY, DeviceScale, Whole);
-    for Index := 0 to FBackingDirty.Count - 1 do
-      InvalidatePart(FBackingDirty.Areas[Index]);
-  end
+  FBacking.Sync(FLayout, FPainter, DeviceScale, not FLayout.NeedsUpdate);
+  Whole := MakeRectangle(0, 0, FBacking.Surface.Width, FBacking.Surface.Height);
+  if FBacking.Shifted or ((FBacking.Dirty.Count = 1) and RectanglesAreEqual(FBacking.Dirty.Areas[0], Whole)) then
+    InvalidateViewport
   else
-  begin
-    ClearDirtyAreas(FBackingDirty);
-    AddDirtyArea(FBackingDirty, Whole, Whole);
-    InvalidateViewport;
-  end;
-  FBackingVersion := FLayout.PaintVersion;
-  FBackingValid := True;
-  FLayout.AcknowledgePaint;
+    for Index := 0 to FBacking.Dirty.Count - 1 do
+      InvalidatePart(FBacking.Dirty.Areas[Index]);
 end;
 
 { The backing surface has the viewport's size; a new one is painted
   whole. }
 procedure TWebEngineView.EnsureBacking;
-var
-  Width, Height: LongInt;
 begin
-  Width := ViewportPixelWidth;
-  Height := ViewportPixelHeight;
-  if (FBacking.Pixels <> nil) and (FBacking.Width = Width) and (FBacking.Height = Height) then
-    Exit;
-  FreeSurface(FBacking);
-  if not CreateSurface(FBacking, Width, Height, ColorWhite) then
-    FBacking := Default(TSurface);
-  FBackingValid := False;
+  FBacking.EnsureSize(ViewportPixelWidth, ViewportPixelHeight);
 end;
 
+{ Whether the list painted has fixed or sticky boxes (the list as built:
+  what the picture shows). }
 function TWebEngineView.PageHasFixedBoxes: Boolean;
 var
   Index: Integer;
   List: TDisplayList;
 begin
-  if FPainter = nil then
+  if (FPainter = nil) or not FPainter.Built then
     Exit(False);
-  FPainter.Refresh;
   if FFixedChecked and (FFixedCheckedVersion = FPainter.BuiltVersion) then
     Exit(FListHasFixed);
   List := FPainter.DisplayList;
@@ -107,31 +87,32 @@ begin
   Result := FListHasFixed;
 end;
 
-{ Paints what is out of date into the backing surface. }
+{ Paints what is out of date into the backing surface. Painting never
+  lays out: the layout is the frame's (as a refresh driver ticks); a
+  paint meanwhile (a scroll) shows the last layout, and the frame that
+  lays out paints what changed. }
 procedure TWebEngineView.PaintBacking;
 var
-  Index: Integer;
-  Whole: TRectangle;
   BackingCanvas: TCanvas;
+  Surface: TSurface;
 begin
   EnsureBacking;
-  if FBacking.Pixels = nil then
+  Surface := FBacking.Surface;
+  if Surface.Pixels = nil then
     Exit;
-  Whole := MakeRectangle(0, 0, FBacking.Width, FBacking.Height);
   if (FLayout = nil) or (FPainter = nil) then
   begin
-    BeginCanvas(BackingCanvas, FBacking);
-    FillRectangle(BackingCanvas, Whole, ColorWhite);
+    BeginCanvas(BackingCanvas, Surface);
+    FillRectangle(BackingCanvas, MakeRectangle(0, 0, Surface.Width, Surface.Height), ColorWhite);
+    FBacking.Invalidate;
     Exit;
   end;
   if FLayout.NeedsUpdate then
-    UpdateLayout;
+    RequestFrame;
+  { What it finds out of date now is painted now, and shown again (the
+    parts outside what is being shown come with the next frame). }
   TakeLayoutDamage;
-  if DirtyAreasEmpty(FBackingDirty) then
-    Exit;
-  for Index := 0 to FBackingDirty.Count - 1 do
-    FPainter.Paint(FBacking, FBackingDirty.Areas[Index]);
-  ClearDirtyAreas(FBackingDirty);
+  FBacking.PaintDirty(FPainter);
 end;
 
 procedure TWebEngineView.Paint(var Canvas: TCanvas);
@@ -152,8 +133,9 @@ begin
     FillRectangle(Canvas, Corner, Theme.Face);
   end;
   PaintBacking;
-  if FBacking.Pixels <> nil then
-    DrawSurface(Canvas, FBacking, MakeRectangle(0, 0, FBacking.Width, FBacking.Height), 0, 0, False, AlphaOpaque);
+  if FBacking.Surface.Pixels <> nil then
+    DrawSurface(Canvas, FBacking.Surface, MakeRectangle(0, 0, FBacking.Surface.Width, FBacking.Surface.Height), 0,
+      0, False, AlphaOpaque);
   { The overlays stay within the viewport, on a canvas of their own
     (the one given goes on to the scroll bars). }
   Overlay := Canvas;

@@ -81,6 +81,7 @@ interface
 uses
   Classes,
   SysUtils,
+  Drawing.Colors,
   Drawing.Canvas,
   Drawing.Surfaces,
   Drawing.Rectangles,
@@ -88,6 +89,7 @@ uses
   Image.Model,
   Css.ElementAdapter,
   WebView.DirtyAreas,
+  WebView.ViewportBacking,
   Windowing.Messages,
   Controls.Base,
   Controls.ScrollBar,
@@ -173,10 +175,8 @@ type
     FDocument: TDocument;
     FLayout: TDocumentLayout;
     FPainter: TDocumentPainter;
-    { Painting. }
-    FBacking: TSurface;
-    FBackingVersion: LongWord;
-    FBackingValid: Boolean;
+    { Painting: the viewport's picture and what in it is out of date. }
+    FBacking: TViewportBacking;
     { How long the last layout took and when it ended (milliseconds):
       a slow page is laid out again only after the GUI had twice that
       to itself (UpdateLayout). }
@@ -188,7 +188,6 @@ type
       whose frames are costly leaves the GUI half its time. }
     FFrameCost: QWord;
     FPaintCost: QWord;
-    FBackingDirty: TDirtyAreas;
     FListHasFixed: Boolean;
     FFixedCheckedVersion: LongWord;
     FFixedChecked: Boolean;
@@ -539,6 +538,9 @@ type
       busy. False before there is a layout. }
     function GetScrollState(out ScrollX, ScrollY, DocumentWidth, DocumentHeight: Double;
       out ViewportWidth, ViewportHeight: LongInt; out HasFixedBoxes: Boolean): Boolean;
+    { The page's background as painted on the canvas (the root's or the
+      body's; white before there is a layout). }
+    function CanvasColor: TColor;
     property Page: TWebPage read FPage;
     property Navigable: TNavigable read GetNavigable;
     property Document: TDocument read FDocument;
@@ -639,7 +641,6 @@ uses
   Css.PropertyIds,
   Abi.SystemCalls,
   Url.Parser,
-  Drawing.Colors,
   Windowing.Theme,
   Windowing.Connection,
   Windowing.Windows,

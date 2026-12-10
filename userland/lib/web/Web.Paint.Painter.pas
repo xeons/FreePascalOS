@@ -41,7 +41,8 @@ unit Web.Paint.Painter;
 interface
 
 uses
-  Drawing.Surfaces, Drawing.Rectangles, Web.Dom, Web.Layout.Boxes, Web.Layout.Document, Web.Paint.DisplayList;
+  Drawing.Surfaces, Drawing.Rectangles, Web.Dom, Web.Layout.Boxes, Web.Layout.Document, Web.Paint.DisplayList,
+  Web.Paint.ListSignatures;
 
 type
   THitTestResult = record
@@ -59,7 +60,10 @@ type
     FLayout: TDocumentLayout;
     FList: TDisplayList;
     FBuiltVersion: LongWord;
+    FBuiltGeneration: LongWord;
     FBuilt: Boolean;
+    FSignature: TListSignature;
+    procedure RasterizeShifted(const Surface: TSurface; const Damage: TRectangle; ShiftX, ShiftY: LongInt);
   public
     constructor Create(Layout: TDocumentLayout);
     destructor Destroy; override;
@@ -71,11 +75,26 @@ type
       viewport's device pixel (ShiftX, ShiftY): a frame's document
       painted into the part of its box that is visible. }
     procedure PaintShifted(const Surface: TSurface; const Damage: TRectangle; ShiftX, ShiftY: LongInt);
+    { Draws Damage from the list as it was last built, whatever the
+      document did since: an owner painting between layouts (a scroll
+      while a layout waits for the next frame) keeps to the list its
+      other pixels show. Only while Paintable (else the list is built
+      again first). }
+    procedure PaintAsBuilt(const Surface: TSurface; const Damage: TRectangle);
     { The node at a viewport point (CSS px). }
     function HitTest(X, Y: Single): THitTestResult;
     property DisplayList: TDisplayList read FList;
     { The layout's display list version the list was built at. }
     property BuiltVersion: LongWord read FBuiltVersion;
+    { Whether the list was built at all. }
+    property Built: Boolean read FBuilt;
+    { Whether the list as built may be painted: no update built or laid
+      out the boxes since (it reads them). }
+    function Paintable: Boolean;
+    { The list's signature (Web.Paint.ListSignatures), made with it: an
+      owner keeps the one of the list its pixels show, and after the
+      next layout paints only where the new list differs. }
+    property Signature: TListSignature read FSignature;
   end;
 
 implementation
@@ -104,11 +123,18 @@ begin
   EnterPhase(PhasePaint);
   try
     BuildDisplayList(FLayout.Root, FLayout.Resources, FList);
+    FSignature := SignDisplayList(FList);
+    FBuiltGeneration := FLayout.TreeGeneration;
   finally
     LeavePhase;
   end;
   FBuiltVersion := FLayout.DisplayListVersion;
   FBuilt := True;
+end;
+
+function TDocumentPainter.Paintable: Boolean;
+begin
+  Result := FBuilt and (FBuiltGeneration = FLayout.TreeGeneration);
 end;
 
 procedure TDocumentPainter.Paint(const Surface: TSurface; const Damage: TRectangle);
@@ -117,11 +143,24 @@ begin
 end;
 
 procedure TDocumentPainter.PaintShifted(const Surface: TSurface; const Damage: TRectangle; ShiftX, ShiftY: LongInt);
+begin
+  Refresh;
+  RasterizeShifted(Surface, Damage, ShiftX, ShiftY);
+end;
+
+procedure TDocumentPainter.PaintAsBuilt(const Surface: TSurface; const Damage: TRectangle);
+begin
+  if not Paintable then
+    Refresh;
+  RasterizeShifted(Surface, Damage, 0, 0);
+end;
+
+procedure TDocumentPainter.RasterizeShifted(const Surface: TSurface; const Damage: TRectangle; ShiftX,
+  ShiftY: LongInt);
 var
   View: TRasterView;
   ScrollX, ScrollY: Single;
 begin
-  Refresh;
   FLayout.GetScrollOffset(nil, ScrollX, ScrollY);
   View.ScrollX := ScrollX;
   View.ScrollY := ScrollY;

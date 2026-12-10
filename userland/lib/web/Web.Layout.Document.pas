@@ -83,10 +83,19 @@ type
       (which leaves the display list as it was). }
     FViewportScrolls: LongWord;
     { What changed since the owner last painted (AcknowledgePaint): the
-      rectangles paint-only style changes touched, or everything. }
+      rectangles paint-only style changes touched, boxes built or laid
+      out again (the owner compares the display lists), or anything. }
     FDamage: TDamageRectangleArray;
     FDamageCount: Integer;
     FDamageWhole: Boolean;
+    FDamageLayout: Boolean;
+    { The viewport scrolled (an owner that keeps the offset it painted
+      at moves its pixels itself). }
+    FViewportScrolled: Boolean;
+    { Moves whenever an update built boxes again (freeing old ones) or
+      laid them out: a display list built before reads boxes that may
+      be gone. }
+    FTreeGeneration: LongWord;
     { The paint version (with the frames', and the document's own) when
       the owner last painted. }
     FAcknowledgedVersion, FAcknowledgedOwnVersion: LongWord;
@@ -117,8 +126,13 @@ type
     function RestyleChangedContainers: Boolean;
     procedure LayOut;
     function GetPaintVersion: LongWord;
-    { A change: anything may look different, or only Rectangle. }
+    { A change: anything may look different; what the boxes draw (the
+      display list tells); or only Rectangle. }
     procedure DamageAll;
+    procedure DamageLayout;
+    { DamageLayout, or DamageAll for a node in inline SVG (which draws
+      its subtree into an image the display list does not see into). }
+    procedure DamageNode(Node: TNode);
     procedure AddDamage(const Rectangle: TDamageRectangle);
   public
     constructor Create(Document: TDocument; Resources: TDocumentResources = nil);
@@ -179,10 +193,22 @@ type
     { Changes whenever the display list would change: the paint version
       without the viewport's own scrolling (painted at an offset). }
     function DisplayListVersion: LongWord;
-    { What may look different since AcknowledgePaint: False when it may
-      be anything; else the rectangles (document CSS px; none when
-      nothing changed). For an owner repainting only those parts. }
-    function PaintDamage(out Rectangles: TDamageRectangleArray): Boolean;
+    { Moves with every update that built or laid out boxes: a display
+      list built at another generation must not be painted (its boxes
+      may be freed); one built at this one may, though the document
+      changed since. }
+    property TreeGeneration: LongWord read FTreeGeneration;
+    { What may look different since AcknowledgePaint, the viewport's
+      scrolling aside (the owner knows the offset it painted at): False
+      when it may be anything; else the rectangles (document CSS px;
+      none when nothing changed) and, with ListChanged, whatever differs
+      between the display list the owner painted and the one now
+      (Web.Paint.ListSignatures). For an owner repainting only those
+      parts. }
+    function PaintDamage(out Rectangles: TDamageRectangleArray; out ListChanged: Boolean): Boolean; overload;
+    { The same for an owner that neither compares lists nor follows the
+      viewport's scrolling: False also when either changed. }
+    function PaintDamage(out Rectangles: TDamageRectangleArray): Boolean; overload;
     { The owner painted what the layout shows now. }
     procedure AcknowledgePaint;
   end;
@@ -450,7 +476,7 @@ begin
     Change := scPaint;
   if (Change = scBoxes) or (Box = nil) or ((Data <> nil) and ChangesOwnBox(Box.Style, Data^.Style)) then
   begin
-    DamageAll;
+    DamageNode(Element);
     if StyleParentOf(Element) <> nil then
       MarkBoxesOf(StyleParentOf(Element));
     Exit;
@@ -474,17 +500,17 @@ begin
     TakePaintStyles(Box, Element, Data^.Style);
     if Change <> scPaint then
     begin
-      DamageAll;
+      DamageNode(Element);
       Box.MarkNeedsLayout;
       FLayoutDirty := True;
     end
     else if HadInk and BoxInkBounds(Box, NewInk) then
       AddDamage(UniteDamage(OldInk, NewInk))
     else
-      DamageAll;
+      DamageNode(Element);
     Exit;
   end;
-  DamageAll;
+  DamageNode(Element);
   if Box.Kind = bkReplaced then
     Box.MarkNeedsLayout
   else
@@ -526,13 +552,13 @@ begin
   Box := BoxOf(Node);
   if Box <> nil then
   begin
-    DamageAll;
+    DamageNode(Node);
     Box.MarkNeedsLayout;
     FLayoutDirty := True;
   end
   else if (StyleParentOf(Node) <> nil) and not InHiddenSubtree(StyleParentOf(Node)) then
   begin
-    DamageAll;
+    DamageNode(Node);
     MarkBoxesOf(StyleParentOf(Node));
   end;
   { Text in a subtree that is not displayed changes nothing drawn. }
@@ -550,7 +576,7 @@ begin
   Box := BoxOf(Node);
   { A node without boxes took nothing drawn with it. }
   if Box <> nil then
-    DamageAll;
+    DamageNode(Node);
   while Box <> nil do
   begin
     Next := Box.NextForNode;
@@ -570,7 +596,7 @@ begin
   { Children of a subtree that is not displayed change nothing drawn. }
   if InHiddenSubtree(Node) then
     Exit;
-  DamageAll;
+  DamageNode(Node);
   MarkBoxesOf(Node);
 end;
 
@@ -625,42 +651,79 @@ begin
       the controls painting reads (AttributesDrawn). Inline SVG draws
       its elements' attributes. }
     Exit;
-  DamageAll;
+  { What painting reads changes the display list (a control's item
+    never compares equal; an image's pointer is in its item), so the
+    lists compared find it; inline SVG draws attributes into an image
+    the list cannot see. }
+  DamageNode(Node);
 end;
 
 procedure TDocumentLayout.ResourcesChanged(Change: TResourceChange);
 var
   Element: TElement;
   Box: TLayoutBox;
+  OldWidth, OldHeight: Single;
+  Ink: TDamageRectangle;
 begin
-  DamageAll;
-  if Change = rcFonts then
-  begin
-    { Faces changed under the fonts: everything is measured again. }
-    FFullRebuild := True;
-    FLayoutDirty := True;
-    Exit;
+  case Change of
+    rcFonts:
+      begin
+        { Faces changed under the fonts: everything is measured again. }
+        DamageAll;
+        FFullRebuild := True;
+        FLayoutDirty := True;
+        Exit;
+      end;
+    rcFrames:
+      begin
+        DamageLayout;
+        TakeFrames;
+        Exit;
+      end;
+    rcImagePixels:
+      begin
+        { Pixels changed in images the list draws (a canvas, a video's
+          frame): the list looks the same. }
+        DamageAll;
+        Exit;
+      end;
+    rcStyleSheets:
+      begin
+        DamageLayout;
+        Exit;
+      end;
   end;
-  if Change = rcFrames then
-  begin
-    TakeFrames;
-    Exit;
-  end;
-  if Change <> rcImages then
-    Exit;
   { An element's image arrived: its replaced box takes it and is laid
-    out again (a url() image changes no replaced box). }
+    out again only when the image's natural size is another (as Gecko
+    reflows an image frame only then); else its ink is painted again.
+    A url() image changes no replaced box: the display lists tell what
+    it changed. }
   Element := FResources.ChangedImageElement;
   if (FRoot = nil) or (Element = nil) then
+  begin
+    DamageLayout;
     Exit;
+  end;
   Box := BoxOf(Element);
   if (Box is TReplacedBox) and (TReplacedBox(Box).Image <> FResources.ElementImage(Element)) and
      not IsOutermostSvgElement(Element) then
   begin
+    OldWidth := TReplacedBox(Box).NaturalWidth;
+    OldHeight := TReplacedBox(Box).NaturalHeight;
+    if BoxInkBounds(Box, Ink) then
+      AddDamage(Ink)
+    else
+      DamageAll;
     TakeElementImage(TReplacedBox(Box), Element);
-    Box.MarkNeedsLayout;
-    FLayoutDirty := True;
-  end;
+    if (TReplacedBox(Box).NaturalWidth <> OldWidth) or (TReplacedBox(Box).NaturalHeight <> OldHeight) then
+    begin
+      DamageLayout;
+      Box.MarkNeedsLayout;
+      FLayoutDirty := True;
+    end;
+  end
+  else
+    DamageLayout;
 end;
 
 { Frames came or went: their boxes show the new content. }
@@ -891,6 +954,7 @@ begin
     end;
     if FFullRebuild or FBoxesChanged or (FRoot = nil) then
     begin
+      Inc(FTreeGeneration);
       EnterPhase(PhaseBoxes);
       try
         UpdateBoxes;
@@ -900,6 +964,7 @@ begin
     end;
     if not (FLayoutDirty or ([bfNeedsLayout, bfChildNeedsLayout] * FRoot.Flags <> [])) then
       Break;
+    Inc(FTreeGeneration);
     LayOut;
     Inc(Round);
   until (Round >= ContainerRounds) or not FStyler.Adapter.ContainersQueried or not RestyleChangedContainers;
@@ -931,7 +996,7 @@ begin
     ClearMarksAboveFixedBoxes;
     ComputeScrollExtents;
     FLayoutDirty := False;
-    DamageAll;
+    DamageLayout;
   finally
     LeavePhase;
   end;
@@ -981,7 +1046,7 @@ begin
   begin
     ResolveGeneratedContent(FRoot, @FStyler.Engine.Rules.FindCounterStyle);
     FBoxesChanged := False;
-    DamageAll;
+    DamageLayout;
   end;
 end;
 
@@ -1112,9 +1177,14 @@ begin
   begin
     Box.ScrollX := X;
     Box.ScrollY := Y;
-    DamageAll;
     if Node = nil then
+    begin
+      Inc(FPaintVersion);
+      FViewportScrolled := True;
       Inc(FViewportScrolls);
+    end
+    else
+      DamageLayout;
   end;
 end;
 
@@ -1122,6 +1192,31 @@ procedure TDocumentLayout.DamageAll;
 begin
   Inc(FPaintVersion);
   FDamageWhole := True;
+end;
+
+procedure TDocumentLayout.DamageLayout;
+begin
+  Inc(FPaintVersion);
+  FDamageLayout := True;
+end;
+
+function InForeignContent(Node: TNode): Boolean;
+begin
+  while Node <> nil do
+  begin
+    if Node.IsElement and (TElement(Node).NamespaceId <> NamespaceHtml) then
+      Exit(True);
+    Node := Node.ParentNode;
+  end;
+  Result := False;
+end;
+
+procedure TDocumentLayout.DamageNode(Node: TNode);
+begin
+  if InForeignContent(Node) then
+    DamageAll
+  else
+    DamageLayout;
 end;
 
 const
@@ -1149,14 +1244,23 @@ end;
 
 function TDocumentLayout.PaintDamage(out Rectangles: TDamageRectangleArray): Boolean;
 var
+  ListChanged: Boolean;
+begin
+  Result := PaintDamage(Rectangles, ListChanged) and not ListChanged and not FViewportScrolled;
+end;
+
+function TDocumentLayout.PaintDamage(out Rectangles: TDamageRectangleArray; out ListChanged: Boolean): Boolean;
+var
   Index, Count: Integer;
   Content: TEmbeddedContent;
   Box: TLayoutBox;
   Bounds: TDamageRectangle;
 begin
   Rectangles := nil;
+  ListChanged := False;
   if PaintVersion = FAcknowledgedVersion then
     Exit(True);
+  ListChanged := FDamageLayout;
   if FDamageWhole or (FResources.FrameCount <> Length(FAcknowledgedFrames)) then
     Exit(False);
   Rectangles := Copy(FDamage, 0, FDamageCount);
@@ -1196,6 +1300,8 @@ begin
     FAcknowledgedFrameVersions[Index] := FResources.FrameContentAt(Index).PaintVersion;
   end;
   FDamageWhole := False;
+  FDamageLayout := False;
+  FViewportScrolled := False;
   FDamageCount := 0;
 end;
 

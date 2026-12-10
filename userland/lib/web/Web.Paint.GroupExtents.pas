@@ -52,6 +52,14 @@ uses
 
 { The list's GroupExtents, worked out if the list changed since. }
 procedure EnsureGroupExtents(List: TDisplayList);
+{ An item's ink: its bounds, widened where drawing reaches beyond them
+  (nothing for a hit area). }
+function ItemInkExtent(List: TDisplayList; const Item: TDisplayItem): TGroupExtent;
+{ What a group shows in the coordinates around it, from Push and the
+  extent of its content (a clip's content within the clip, a transform's
+  bounds through its matrix, a filter's content spread by its blurs;
+  unknown for a fixed or sticky group). }
+function GroupContribution(List: TDisplayList; const Push: TDisplayItem; const Content: TGroupExtent): TGroupExtent;
 
 implementation
 
@@ -111,7 +119,7 @@ begin
   end;
 end;
 
-function ItemExtent(List: TDisplayList; const Item: TDisplayItem): TGroupExtent;
+function ItemInkExtent(List: TDisplayList; const Item: TDisplayItem): TGroupExtent;
 var
   Margin: Single;
 begin
@@ -250,7 +258,7 @@ begin
       end;
     end
     else if (OpenCount > 0) and (Item^.Kind <> diMaskContent) then
-      IncludeExtent(List.GroupExtents[Open[OpenCount - 1]], ItemExtent(List, Item^));
+      IncludeExtent(List.GroupExtents[Open[OpenCount - 1]], ItemInkExtent(List, Item^));
   end;
 end;
 

@@ -613,9 +613,16 @@ of the box and its descendants before and after the change
 and text shadows, outlines, glyph overhang, through the box's transform;
 up to a clipping box; not known under a fixed or sticky ancestor, a
 filter or a transform below, or past 2000 boxes, which damages
-everything); a frame whose document changed adds its box. Everything
-else damages everything: boxes built again, a layout, a viewport
-scroll. Changes that draw nothing damage nothing and leave the paint
+everything); a frame whose document changed adds its box; an image that arrived
+for an `<img>` adds where its box drew (and lays out again only when
+its natural size changed). Boxes built again and layouts damage
+nothing themselves (`DamageLayout`): the owner finds what they changed
+by comparing display lists (below); inside inline SVG, which draws its
+subtree into an image the list cannot see, they damage everything, as
+do new font faces and new pixels in an image the list draws (a canvas,
+a video). A viewport scroll is told apart (`PaintDamage(Rectangles,
+ListChanged)` leaves it to the owner, which moves its pixels). Changes
+that draw nothing damage nothing and leave the paint
 version alone: text, children, attributes and style changes inside a
 subtree that is not displayed, an attribute of an HTML element that
 painting does not read (`AttributesDrawn`: text areas, buttons, meters,
@@ -624,6 +631,47 @@ attributes). An online shop's product page with loading spinners and
 shimmering placeholders repainted the whole viewport 25 times a second
 (14 s of 60 in painting), now only when something in view changes (1.4
 s).
+
+**Display list comparison** (`Web.Paint.ListSignatures`). What a layout
+changed is found as Gecko's display-list-based invalidation finds it:
+the painter signs each list as it builds it (one unit per item, a hash
+of everything drawing reads from it, a key of what it draws without
+where and the DOM node it is for, and its ink rectangle; a fixed,
+sticky, transformed, filtered or masked group is one unit, anchored to
+the viewport or its sticky offset), and the owner compares the
+signature its pixels show with the new one: units pair in order by key
+(near the last pair, or confirmed by the next three); a pair that
+draws the same is left alone, one that changed damages where it was
+and where it is (a plain rectangle of one colour or a clip without
+corners only the strips between the two, a border only along its
+edges, a clip only over what it holds), units without a pair damage
+where they draw, all culled to the viewport (more than 64 rectangles
+are joined; a moved group nested in another fixed or sticky one makes
+the answer unknown: everything). Controls never compare equal (their
+look is read at painting). Content appended below the fold paints
+nothing; on Amazon's product page the paints before the load event
+went from 113 whole viewports to 32 viewports of pixels (25 whole).
+A list is painted only at the box tree generation it was built at
+(`TreeGeneration`: an update that built or laid out boxes moves it,
+since the list reads the boxes); otherwise it is built again first.
+
+**Viewport backing** (`WebView.ViewportBacking`). The engine view's
+pixels and what is wrong with them, shared by the web view and
+webbrowse: `Sync` takes the layout's damage at the offset the pixels
+show, compares the painter's list with the one they show, then follows
+the viewport's scrolling (moves the pixels and dirty areas, adds the
+strip scrolled in and the fixed and sticky boxes; a fractional,
+sideways or longer step paints everything); `PaintDirty` paints from
+the list as built (`PaintAsBuilt`), so a paint between layouts (a wheel
+step while a layout waits for the next frame) never lays out: layout
+happens only at the frame tick (`RenderFrameSteps`), once per frame, as
+at Firefox's refresh driver. Scrolling only sets the offset; the
+backing catches up at the next paint, however many steps came between.
+`tools/WebLayoutTest` (`WebLayoutTest.BackingScroll`) scrolls fast
+among appended, inserted, removed and restyled boxes, deferred layouts,
+lists built by hit tests, an inner scroller, fixed and sticky boxes,
+borders and clips resized, and checks every paint against the page
+painted whole.
 
 **Scroll damage** (`Web.Paint.ScrollDamage`). When the viewport scrolls
 and its painted pixels are moved along, what is wrong afterwards are
@@ -635,7 +683,7 @@ One nested in another or inside a transform, filter or mask makes the
 answer unknown and the owner paints everything.
 
 `TDocumentPainter` (`Web.Paint.Painter`) keeps a layout's display list,
-rebuilt when the layout's `PaintVersion` moved, and hit tests on the
+rebuilt when the layout's `DisplayListVersion` moved, with its signature, and hit tests on the
 same list (every box adds a hit area; clips, fixed and sticky boxes respected):
 the topmost node at a viewport point, its element and box.
 
@@ -918,7 +966,13 @@ starts, responds, fails, ends or is cancelled); `-p` the time in each
 phase (`Web.Profiling`: the engine marks HTML parsing, style sheet
 parsing, style, box building, layout, painting, script and other tasks;
 nested phases are charged their own time only; off unless a program
-starts profiling with a fine clock); `-c` console messages; `-m` peak
+starts profiling with a fine clock), and what made each frame work
+(`WebBrowse.RenderCauses`: nodes from the parser or from scripts,
+attributes and text set by scripts, style sheets, images, image
+pixels, fonts, frames, animations; per cause the frames that laid out
+and painted; before and after the load event, the layouts at frames
+and those scripts forced, the paints, how many were whole viewports
+and how many viewports of pixels they covered); `-c` console messages; `-m` peak
 memory and the page's script heap (now and at the most; with `-v` also
 after a collection, by cell class: `TJsHeap.Census`); `--script-limit`
 sets the slow script limit (to see what a script would do past 10 s);

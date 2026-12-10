@@ -32,6 +32,7 @@ const
 constructor TWebEngineView.Create(AParent: TControl);
 begin
   inherited Create(AParent);
+  FBacking := TViewportBacking.Create;
   CanFocus := True;
   FScriptingEnabled := True;
   FImagesEnabled := True;
@@ -86,7 +87,7 @@ begin
   FFavicon.Free;
   FSelectMenu.Free;
   FOwnMenu.Free;
-  FreeSurface(FBacking);
+  FBacking.Free;
   inherited Destroy;
 end;
 
@@ -203,7 +204,7 @@ begin
     FreeDocumentResources(FDocument);
   end;
   FDocument := nil;
-  FBackingValid := False;
+  FBacking.Invalidate;
   FFixedChecked := False;
   { The find highlight goes with its document. }
   FHighlightNeedle := '';
