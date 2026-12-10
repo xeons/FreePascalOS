@@ -747,7 +747,7 @@ begin
   for Index := 0 to PlatformScriptCount - 1 do
   begin
     try
-      Factory := Engine.EvaluateBuiltin(PlatformScriptSource(Index), 'platform/' + PlatformScriptNames[Index]);
+      Factory := Engine.EvaluateSharedBuiltin(PlatformScriptSource(Index), 'platform/' + PlatformScriptNames[Index]);
       NoteLongWorkStep;
       { A script that threw was reported; the next one runs anyway. }
       Context.CallFunction(Factory, JsUndefined, [Natives, JsObjectValue(Engine.GlobalObject), Internal],
