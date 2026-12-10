@@ -105,7 +105,10 @@ alone without; TLS 1.2 suites after them (below); a program may choose
   group that was shared; only offered extensions may come back, each
   once (in every server message). The shared secret (`Tls.KeyShares`:
   X25519, the x coordinate of ECDH, or ML-KEM-768's secret then
-  X25519's for the hybrid) feeds the key schedule (`Tls.KeySchedule`:
+  X25519's for the hybrid; the buffer holds the longest,
+  `MaximumSharedSecretLength`, P-521's 66 bytes, which used to overrun
+  the hybrid's 64 when a server such as c.bing.com chose secp521r1)
+  feeds the key schedule (`Tls.KeySchedule`:
   Derive-Secret, HKDF-Expand-Label with "tls13 "); the transcript hash
   (`Tls.Transcript`) keeps the ClientHello until the suite says which
   hash to use.
