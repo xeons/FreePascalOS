@@ -1789,36 +1789,38 @@ cortex-a72` (see "The AArch64 port" in docs/Architecture.md).
 - [x] Container queries: @container evaluated against the query container's
       laid-out size and custom properties, cq units; libweb styles again
       after layout when container sizes change
-- [x] Relative color syntax (absolute origins), light-dark(), vendor property
+- [x] Relative color syntax (any origin), light-dark(), vendor property
       aliases, white-space/text-wrap as shorthands of their longhands
 - [ ] :visited privacy (two styles per link, only color differences shown)
 - [ ] Firefox comparison gaps, ranked by real-site impact (counts and method in
       docs/architecture/document-formats.md, "libcss compared with Firefox"):
-  - [ ] 1. Shorthand serialization: PropertyValue of background, border,
-        border-radius, font, animation, transition, mask, outline, list-style,
-        text-decoration, grid-area, columns gives '' (CSSOM style.background
-        reads, frameworks copy styles through it)
-  - [ ] 2. Specified colors keep their spelling (named colors, #hex) instead of
-        rgb(); numbers to 6 significant digits like browsers
-  - [ ] 3. -webkit-text-fill-color and -webkit-text-stroke with
-        background-clip: text painted (gradient headings; needs paint)
-  - [ ] 4. scroll-margin*, scroll-padding*, scroll-snap-*, overscroll-behavior*
-        (common on modern sites; parsed only would already stop them
-        dropping whole declarations in @supports checks)
-  - [ ] 5. @starting-style (entry transitions), @scope, @counter-style,
+  - [x] 1. Shorthand serialization
+  - [x] 2. Specified colors keep their spelling; numbers to 6 significant digits
+  - [x] 3. -webkit-text-fill-color, -webkit-text-stroke, background-clip: text (painted)
+  - [x] 4. scroll-margin*, scroll-padding*, scroll-snap-* (snapping in the web
+        view), overscroll-behavior* (stops scroll chaining)
+  - [x] 5. @starting-style, @scope, @counter-style (list markers use it),
         @font-palette-values, @font-feature-values
-  - [ ] 6. attr() in any property (CSS Values 5), anchor positioning
-        (anchor-name, position-anchor, anchor(), anchor-size(), position-try)
-  - [ ] 7. -webkit-gradient()/-webkit-linear-gradient() legacy gradients
-  - [ ] 8. Relative colors from currentcolor or a relative color (resolved at
-        computed time)
-  - [ ] 9. Missing pseudo-elements and classes: ::target-text, ::highlight(),
-        ::details-content, ::view-transition*, ::cue, :-moz-focusring and the
-        media state classes (:playing is there; :muted, :buffering...)
-  - [ ] 10. Keyframe timeline offsets (entry 0%), @page margin boxes and size,
-        @property without initial-value rejected like Firefox
-  - [ ] 11. zoom, box-decoration-break, break-*, contain-intrinsic-*,
-        offset-*, shape-*, text-emphasis*, ruby-*, math-*, field-sizing
+  - [x] 6. attr() in any property
+  - [ ] 6b. Anchor positioning: anchor(), anchor-size(), position-area,
+        position-try-fallbacks and @position-try (the names are parsed)
+  - [x] 7. Legacy -webkit- gradients
+  - [x] 8. Relative colors from currentcolor or a relative color
+  - [x] 9. Missing pseudo-elements and classes (parsed; ::highlight(),
+        ::target-text, ::details-content, ::cue, ::view-transition* never
+        match until they are drawn; the media states never match until media
+        elements report them)
+  - [x] 10. Keyframe timeline offsets, @page size and margin boxes, @property
+        initial-value rule
+  - [x] 11. The remaining longhands, parsed and computed
+  - [ ] 12. Use what is only parsed: emphasis marks, ruby, zoom, break-*
+        in printing and columns, shape-outside around floats, offset-* motion
+        paths, SVG geometry properties (cx, r, d...) and markers from CSS
+  - [ ] 13. Remaining Firefox gaps (docs/architecture/document-formats.md):
+        gradient serialization details, steps() spellings, -moz-box-*,
+        animation-range, text-box, font-variant-alternates, overflow-block/
+        inline, contain-intrinsic-block/inline-size, shape-rendering's
+        crispEdges spelling (only crisp-edges is accepted)
 - [x] SVG painting properties (fill, stroke and its parts, stop-color,
       stop-opacity, text-anchor, paint-order, vector-effect, clip-rule)
 - [ ] SVG's other properties (marker-*, mask as a property, filters'

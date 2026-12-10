@@ -449,17 +449,32 @@ the primaries and white points (not from the matrices libcss uses), and
 memory and sharing on the synthetic page, which it reports. coretest
 runs cssdump on three inputs in the system.
 
+**At-rules and newer features.** @scope (with :scope and an implicit
+scoping root, limits, nesting), @starting-style (the style a transition
+starts from when an element first gets a style), @counter-style (every
+system, ranges, pads, negatives, fallbacks; list markers and counter()
+use it), @font-palette-values and @font-feature-values (kept in the
+object model) are parsed and applied. attr() works in any property,
+typed (type(<length>), units) or as a string. Relative colors whose
+origin needs the element (currentcolor, a system color, light-dark(),
+another such relative color) are kept as written and resolved when
+computed. The legacy WebKit gradients (-webkit-linear-gradient and its
+radial and repeating forms, -webkit-gradient()) are read as the standard
+gradients. The monospace family's medium size is 13px: sizes from
+font-size keywords, and em and percentages of them, follow the family.
+Many longhands are parsed and computed for scripts and @supports but
+not used by layout or painting yet: break-*, zoom, offset-*, shape-*,
+text-emphasis*, ruby-*, math-*, the SVG geometry and filter properties,
+the anchor positioning and timeline names.
+
 **Not done yet.** :visited is matched from the adapter's flag, with no
-privacy split of styles; @scope, @counter-style, @font-feature-values,
-@font-palette-values, @starting-style and @position-try are not
-supported, nor attr() outside content (of SVG's properties only the
-painting ones are: fill, stroke and their parts, stop-color and
-stop-opacity, text-anchor, paint-order, vector-effect, clip-rule, in two
-groups of their own, one inherited); relative colors take absolute
-origins only (not currentcolor or another relative color); gamut mapping
-is clipping; computed colors are 16 bit sRGB; the cascade's sort is an
-insertion sort (fine for the dozens of rules that match one element).
-The Firefox comparison below lists the gaps by category.
+privacy split of styles; @position-try and anchor positioning's
+functions (anchor(), anchor-size(), position-area) are not supported;
+emphasis marks, ruby, zoom, motion paths and fragmentation breaks are
+not laid out or drawn; gamut mapping is clipping; computed colors are
+16 bit sRGB; the cascade's sort is an insertion sort (fine for the
+dozens of rules that match one element). The Firefox comparison below
+lists the gaps by category.
 
 ### libcss compared with Firefox
 
@@ -473,23 +488,24 @@ probes through the css-test adapter, and the answers were diffed. The
 property list was cross-checked with Firefox's property tables in its
 style system sources (read for behaviour only, nothing translated).
 
-Gaps after the fixes of this audit (before them in brackets), by category:
+Gaps now, after the second round of fixes (after the first round, then
+before any, in brackets), by category:
 
 | Category | Count | What dominates |
 |---|---|---|
-| missing-longhand | 127 [130] | anchor-*/position-*, scroll-margin/padding/snap, overscroll-behavior, offset-*, shape-*, SVG geometry (cx, r, d...), marker-*, text-emphasis, ruby, math, -webkit-text-stroke/fill-color, zoom, break-*, box-decoration-break, contain-intrinsic-* |
-| missing-shorthand | 23 [25] | scroll-margin/padding, overscroll-behavior, offset, text-emphasis, -webkit-text-stroke, marker, position-try |
-| missing-alias | 8 [82] | rare -webkit-/-moz- spellings |
-| inherited-differs | 0 [2] | (scrollbar-color, text-underline-offset fixed) |
-| initial-differs | 22 [22] | resolved-value spellings (currentcolor kept, min-width auto, 3px medium widths) |
-| value-rejected | 773 [853] | attr() in properties (about 650), anchor()/anchor-size(), -webkit-gradient/-webkit-linear-gradient, symbols(), progress(), font-size math, -moz-* keywords |
-| value-overaccepted | 36 [35] | grammars looser than the spec |
-| specified-serialization | 1527 [1451] | named colors serialized as rgb(); shorthands that serialize empty (background, border, font, animation, transition, mask, grid-area...); 6 decimals vs 6 significant digits |
-| computed-differs | 2148 [2089] | resolved values (getComputedStyle gives px and matrix(), libcss keeps keywords and lists), ch/lh metrics, lab/lch kept |
-| selector-validity | 25 [25] | :-moz-* and media-state pseudo-classes, ::cue, ::highlight(), ::target-text, ::view-transition*, ::details-content |
-| sheet-rule-count / -serialization | 14 / 54 [14 / 54] | @scope, @counter-style, @font-feature-values, @font-palette-values, @starting-style, @position-try, @-moz-document; keyframe timeline offsets; @page margin rules; @font-face text |
-| media-matching / -serialization | 4 / 5 [8 / 5] | environment differences only |
-| supports-differs | 24 [31] | the values and selectors above |
+| missing-longhand | 26 [127, 130] | -moz-box-* and other -moz- longhands, animation-range-*, contain-intrinsic-block/inline-size, overflow-block/inline, position-area, position-try-fallbacks, text-box-*, font-variant-alternates |
+| missing-shorthand | 8 [23, 25] | all, animation-range, offset, position-try, scroll-timeline, view-timeline, text-box, -moz-appearance |
+| missing-alias | 8 [8, 82] | rare -webkit-/-moz- spellings |
+| inherited-differs | 0 [0, 2] | |
+| initial-differs | 7 [22, 22] | min-width/min-height auto (Firefox reports 0px without a box), justify-items legacy, word-spacing normal, position-anchor |
+| value-rejected | 138 [773, 853] | font-variant and vertical-align edge values, cursor, anchor(), symbols(), progress(), -moz-* keywords |
+| value-overaccepted | 39 [36, 35] | grammars looser than the spec (new longhands with simplified grammars) |
+| specified-serialization | 210 [1527, 1451] | gradient spellings (stops doubled, defaults left out), step-start/step-end as steps(), quoted animation names, background-size auto |
+| computed-differs | 1030 [2148, 2089] | sizes without a box (getComputedStyle outside layout), ch/lh/ex metrics, lab/lch/color() kept as written by Firefox, shorthands of the new longhands; more properties are compared than before |
+| selector-validity | 5 [25, 25] | :target-within (dropped by Firefox), :host-context, p::before:hover, ::after::marker |
+| sheet-rule-count / -serialization | 5 / 5 [14 / 54] | @position-try, @-moz-document, @import of a missing sheet (Firefox's side); @font-face descriptor order |
+| media-matching / -serialization | 4 / 5 [4 / 5, 8 / 5] | environment differences only |
+| supports-differs | 16 [24, 31] | the values and selectors above |
 
 Fixed by the audit: container queries and cq units; light-dark();
 relative colors; color-mix()/light-dark() inside shadows and gradients;
@@ -498,8 +514,23 @@ the -webkit-/-moz- property aliases sites use (82 to 8); legacy keywords
 spellings); white-space and text-wrap as shorthands of
 white-space-collapse, text-wrap-mode and text-wrap-style; percentages
 in rgb() rounding like Firefox; prefixed pixel-ratio queries;
-@supports font-format() and at-rule(). The ranked remainder is in
-TODO.md.
+@supports font-format() and at-rule().
+
+Fixed by the second round: shorthand serialization (background, border,
+font, animation, transition, mask, grid-area and the rest); specified
+colors keeping their spelling and numbers at 6 significant digits;
+getComputedStyle's resolved values (px from layout, matrix(), positions
+as percentages); background-clip: text, -webkit-text-fill-color and
+-webkit-text-stroke, painted; scroll-margin, scroll-padding,
+scroll-snap-* (the web view snaps its scrolling) and
+overscroll-behavior (which stops scroll chaining); the at-rules, attr(),
+legacy gradients and relative colors above; ::highlight(),
+::target-text, ::details-content, ::cue, ::view-transition* and the
+media state pseudo-classes (valid, never matching), the old -moz-
+spellings, :has() inside :has() invalid; keyframe selectors with
+timeline ranges (entry 0%), @page size and margin boxes, @property
+needing an initial-value; and the longhands above. The ranked remainder
+is in TODO.md.
 
 ## SVG (libsvg)
 
