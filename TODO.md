@@ -2932,20 +2932,27 @@ See docs/architecture/content-blocking.md.
       compiled at build time onto the system disk with licence notes
 - [x] Element hiding: generic sheet shared per process, specific sheet per
       page, `$generichide` / `$specifichide` / `$elemhide`
-- [ ] Procedural cosmetic filters (`:has-text()`, `:upward()`,
-      `:matches-css()`, `:xpath()`, `:remove()`, `:watch-attr()`...)
-      applied natively and kept up to date on DOM changes
-- [ ] HTML filters (`##^`) on the response before parsing;
+- [x] Procedural cosmetic filters (`:has-text()`, `:upward()`,
+      `:matches-css()`, `:remove()`, `:watch-attr()`, `:others()`...)
+      applied natively, re-run in a batched task after DOM changes
+- [ ] `:xpath()` (needs an XPath 1.0 evaluator, Web.Dom.XPath) and
+      `:matches-prop()` (script properties): both match nothing yet
+- [x] HTML filters (`##^`) on the response before parsing;
       `##^responseheader()`
-- [ ] Scriptlets: translate uBO's scriptlet library (with credit) and
-      inject at realm creation before page scripts in every frame
-- [ ] Redirect resources (uBO's `web_accessible_resources` as data: URLs
-      in the image) and the `$redirect-rule` lookup in the matcher
-- [ ] Response modifiers: `$csp`, `$permissions`, `$header`,
-      `$removeparam`, `$urlskip`
-- [ ] `$popup` at window.open; collapse blocked images and frames
-- [ ] Shrink the image (27 MB with the default lists: string pool and
-      filter records)
+- [x] Scriptlets: uBO's scriptlet library read from its sources at build
+      time, injected at realm creation before page scripts in every
+      frame; trust rule and `#@#+js()` exceptions
+- [ ] Scriptlets with `>>` (ancestor frames); isolated-world scriptlets
+      (they run in the page's realm now)
+- [x] Redirect resources (uBO's `web_accessible_resources` in the image,
+      served as data: URLs) and `$redirect` / `$redirect-rule` priorities
+- [x] Response modifiers: `$csp`, `$permissions`, `$header`,
+      `$removeparam`, `$urlskip`, `$uritransform`, `$replace`
+- [x] `$popup` / `$popunder` at window.open and links opening a new tab
+      (uBO's opener-tab popunder logic is not translated)
+- [ ] Collapse blocked images and frames (display:none)
+- [x] Shrink the image (27 MB to 9.4 MB with the default lists, resources
+      included; matching 5.4 us a request)
 - [ ] Dynamic filtering: per-site switches (no popups, no large media, no
       cosmetic filtering, no remote fonts, no scripts), dynamic rules,
       trusted sites
