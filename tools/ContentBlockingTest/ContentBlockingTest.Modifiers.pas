@@ -109,6 +109,8 @@ begin
     'https://ads.example/a.js', 'https://site.example/', 'script'), 'redirect: an exception cancels it');
   CheckEquals('', Redirected('||ads.example^$script,redirect=noop.js'#10'@@||ads.example^$redirect',
     'https://ads.example/a.js', 'https://site.example/', 'script'), 'redirect: @@$redirect cancels every redirect');
+  CheckEquals('noop.js', Redirected('||127.0.0.1^*/ads.js$script,redirect=noop.js', 'http://127.0.0.1:8765/ads.js',
+    'http://127.0.0.1:8765/page.html', 'script'), 'redirect: an address with a port');
   CheckEquals('', Redirected('||ads.example^$script,redirect=none', 'https://ads.example/a.js',
     'https://site.example/', 'script'), 'redirect: "none" serves nothing');
   CheckEquals('google-ima-dai.js', Redirected('||ads.example^$script,redirect=google-ima-dai.js',
@@ -149,6 +151,8 @@ begin
     'https://a.example/p?utm_a=1&b=2&utm_c=3#h'), 'removeparam: by regex, the hash kept');
   CheckEquals('https://a.example/p?keep=1', Filtered('||a.example^$removeparam=~keep',
     'https://a.example/p?keep=1&x=2&y=3'), 'removeparam: ~name keeps only it');
+  CheckEquals('http://127.0.0.1:8765/page.html?k=1', Filtered('||127.0.0.1^$removeparam=utm_source',
+    'http://127.0.0.1:8765/page.html?utm_source=x&k=1'), 'removeparam: an address with a port');
   CheckEquals('https://a.example/p', Filtered('||a.example^$removeparam', 'https://a.example/p?x=1&y=2'),
     'removeparam: no value drops them all');
   CheckEquals('https://a.example/p?utm_source=x', Filtered('$removeparam=utm_source'#10 +

@@ -2230,6 +2230,7 @@ var
   InstanceInit, StaticInit: TJsFunctionInfo;
   Inner: TJsVariable;
   Initializer: TJsNode;
+  Index: Integer;
 begin
   Expect(tkClass);
   Result := NewNodeAt(nkClass, StartToken);
@@ -2286,6 +2287,15 @@ begin
     Result.Add(Member);
   end;
   Next;
+  { The constructor's source text is the whole class's
+    (Function.prototype.toString of a class). }
+  for Index := 0 to Result.Count - 1 do
+    if ((Result.List[Index].Flags and PropertyFlagProto) <> 0) and (Result.List[Index].B <> nil) and
+      (Result.List[Index].B.Func <> nil) then
+    begin
+      Result.List[Index].B.Func.SourceStart := StartToken.Start;
+      Result.List[Index].B.Func.SourceFinish := FPreviousFinish;
+    end;
   { The initializers are functions of the class scope. }
   if InstanceInit <> nil then
   begin

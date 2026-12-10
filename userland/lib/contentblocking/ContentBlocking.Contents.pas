@@ -52,7 +52,8 @@ uses
   ContentBlocking.CosmeticMatcher,
   ContentBlocking.ListCompiler,
   ContentBlocking.Resources,
-  ContentBlocking.Modifiers;
+  ContentBlocking.Modifiers,
+  ContentBlocking.Scriptlets;
 
 implementation
 

@@ -52,6 +52,8 @@ type
     Procedural: TCosmeticStrings;
     { Scriptlet calls: "name, argument, ...". }
     Scriptlets: TCosmeticStrings;
+    { Whether each scriptlet call came from a trusted list. }
+    ScriptletsTrusted: array of Boolean;
     { HTML filter selectors ("##^"), applied before the parser builds. }
     HtmlFilters: TCosmeticStrings;
     { Response headers to remove ("##^responseheader(name)"). }
@@ -163,7 +165,12 @@ begin
             CosmeticHide: AddString(Filters.Hide, Body);
             CosmeticStyle: AddString(Filters.Styles, Body);
             CosmeticProcedural: AddString(Filters.Procedural, Body);
-            CosmeticScriptlet: AddString(Filters.Scriptlets, Body);
+            CosmeticScriptlet:
+              begin
+                AddString(Filters.Scriptlets, Body);
+                SetLength(Filters.ScriptletsTrusted, Length(Filters.Scriptlets));
+                Filters.ScriptletsTrusted[High(Filters.ScriptletsTrusted)] := (Rec^.Flags and CosmeticFlagTrusted) <> 0;
+              end;
             CosmeticHtml: AddString(Filters.HtmlFilters, Body);
             CosmeticResponseHeader: AddString(Filters.ResponseHeaders, Body);
           end;
@@ -171,7 +178,10 @@ begin
       end;
     { "#@#+js()" with no arguments cancels every scriptlet of the page. }
     if Exceptions.Contains(IntToStr(CosmeticScriptlet) + ':') then
+    begin
       Filters.Scriptlets := nil;
+      Filters.ScriptletsTrusted := nil;
+    end;
   finally
     Seen.Free;
     Exceptions.Free;

@@ -50,6 +50,7 @@ uses
   ContentBlocking.RequestDetails,
   ContentBlocking.Images,
   ContentBlocking.NetworkMatcher,
+  ContentBlocking.CosmeticMatcher,
   ContentBlocking.Resources;
 
 const
@@ -105,6 +106,12 @@ type
     { Whether an exception of Kind (RequestMainFrame for "$document",
       RequestGenericHide, RequestSpecificHide) applies to the page. }
     function PageHasException(const DocumentUrl: string; Kind: TRequestType): Boolean;
+    { The extended filters of a page; False when none apply (blocking
+      off, not http(s), a "$document" exception). NoSpecific: a
+      "$specifichide" exception. }
+    function PageFiltersFor(const DocumentUrl: string; out Filters: TPageFilters; out NoSpecific: Boolean): Boolean;
+    { The script running the page's scriptlets ('' for none). }
+    function ScriptletCodeFor(constref Filters: TPageFilters): string;
     property Image: TFilterImage read FImage;
     property Enabled: Boolean read FEnabled write FEnabled;
     property BlockedCount: Int64 read FBlockedCount;
@@ -147,8 +154,9 @@ uses
   Http.PublicSuffixes,
   Css.Parser,
   ContentBlocking.Hostnames,
-  ContentBlocking.CosmeticMatcher,
   ContentBlocking.Modifiers,
+  ContentBlocking.Scriptlets,
+  WebView.ProceduralHiding,
   WebView.ContentBlocking.Responses;
 
 function RequestTypeOfFetch(Request: TFetchRequest; IsWebSocket: Boolean): TRequestType;
@@ -239,6 +247,50 @@ begin
   EnterCriticalSection(FLock);
   try
     Result := HasExceptionLocked(DocumentUrl, Kind);
+  finally
+    LeaveCriticalSection(FLock);
+  end;
+end;
+
+function TContentBlocker.PageFiltersFor(const DocumentUrl: string; out Filters: TPageFilters;
+  out NoSpecific: Boolean): Boolean;
+begin
+  Filters := Default(TPageFilters);
+  NoSpecific := False;
+  Result := False;
+  if not FEnabled or (FImage = nil) then
+    Exit;
+  if (Copy(DocumentUrl, 1, 7) <> 'http://') and (Copy(DocumentUrl, 1, 8) <> 'https://') then
+    Exit;
+  EnterCriticalSection(FLock);
+  try
+    if (FImage = nil) or DocumentExceptedLocked(DocumentUrl) then
+      Exit;
+    NoSpecific := HasExceptionLocked(DocumentUrl, RequestSpecificHide);
+    FiltersForPage(FImage, HostnameFromUrl(DocumentUrl), Filters);
+    Result := True;
+  finally
+    LeaveCriticalSection(FLock);
+  end;
+end;
+
+function TContentBlocker.ScriptletCodeFor(constref Filters: TPageFilters): string;
+var
+  Calls: TScriptletCalls;
+  Index: Integer;
+begin
+  Result := '';
+  if Length(Filters.Scriptlets) = 0 then
+    Exit;
+  SetLength(Calls, Length(Filters.Scriptlets));
+  for Index := 0 to High(Calls) do
+  begin
+    Calls[Index].Body := Filters.Scriptlets[Index];
+    Calls[Index].Trusted := (Index <= High(Filters.ScriptletsTrusted)) and Filters.ScriptletsTrusted[Index];
+  end;
+  EnterCriticalSection(FLock);
+  try
+    Result := AssembleScriptlets(FCatalog, Calls);
   finally
     LeaveCriticalSection(FLock);
   end;
@@ -488,7 +540,7 @@ begin
   end;
   if not NoSpecific then
   begin
-    Css := SpecificCss(Filters.Hide, Filters.Styles);
+    Css := SpecificCss(Filters.Hide, Filters.Styles) + ProceduralHidingCss(Filters.Procedural);
     if Css <> '' then
       Resources.AddUserStyleSheet(ParseStyleSheet(Css, coUser));
   end;
