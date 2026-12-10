@@ -1,30 +1,30 @@
 viewport (anonymous) at (0,0) size 400x600
-  block <html> at (0,0) size 400x204.5
-    block <body> at (8,8) size 384x188.5
+  block <html> at (0,0) size 400x206
+    block <body> at (8,8) size 384x190
       block <div> at (8,8) size 371x30
-        line 0 at y 8 height 30 baseline 22.85
+        line 0 at y 8 height 30 baseline 23
           atomic <div> at (8,8) size 145x30
         inline-block <div> at (8,8) size 145x30
-          line 0 at y 8 height 18.62 baseline 22.85
-            text "a" at (8,8) size 9.8x18.62
+          line 0 at y 8 height 19 baseline 23
+            text "a" at (8,8) size 9.8x19
         block <div> at (234,8) size 145x30 float
-          line 0 at y 8 height 18.62 baseline 22.85
-            text "b" at (234,8) size 10.16x18.62
-      block <div> at (8,46) size 371x37.25
-        line 0 at y 46 height 18.62 baseline 60.85
-          text "Hello " at (108,46) size 45.64x18.62
-          text "world and more words that" at (153.64,46) size 216.1x18.62
-        line 1 at y 64.62 height 18.62 baseline 79.48
-          text "wrap around the float" at (108,64.62) size 173.34x18.62
+          line 0 at y 8 height 19 baseline 23
+            text "b" at (234,8) size 10.16x19
+      block <div> at (8,46) size 371x38
+        line 0 at y 46 height 19 baseline 61
+          text "Hello " at (108,46) size 45.64x19
+          text "world and more words that" at (153.64,46) size 216.1x19
+        line 1 at y 65 height 19 baseline 80
+          text "wrap around the float" at (108,65) size 173.34x19
         block <span> at (8,46) size 100x30 float
-      block <div> at (8,91.25) size 371x48.62
-        line 0 at y 91.25 height 18.62 baseline 106.1
-          text "Some words on this line here " at (8,91.25) size 237.61x18.62
-          text "after" at (245.61,91.25) size 37.85x18.62
-        block <span> at (234,109.88) size 145x30 float
-      block <div> at (8,147.88) size 371x48.62
-        line 0 at y 147.88 height 18.62 baseline 162.73
-          text "Some words on this line here " at (8,147.88) size 237.61x18.62
-          text "after" at (245.61,147.88) size 37.85x18.62
-        block <span> at (234,166.5) size 145x30 float
-        block <span> at (8,166.5) size 20x30 float
+      block <div> at (8,92) size 371x49
+        line 0 at y 92 height 19 baseline 107
+          text "Some words on this line here " at (8,92) size 237.61x19
+          text "after" at (245.61,92) size 37.85x19
+        block <span> at (234,111) size 145x30 float
+      block <div> at (8,149) size 371x49
+        line 0 at y 149 height 19 baseline 164
+          text "Some words on this line here " at (8,149) size 237.61x19
+          text "after" at (245.61,149) size 37.85x19
+        block <span> at (234,168) size 145x30 float
+        block <span> at (8,168) size 20x30 float

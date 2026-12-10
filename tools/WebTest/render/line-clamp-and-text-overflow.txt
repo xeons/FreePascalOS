@@ -2,34 +2,34 @@ viewport (anonymous) at (0,0) size 800x600
   block <html> at (0,0) size 800x140
     block <body> at (0,0) size 800x140
       block <a> at (0,0) size 150x40 scroll 150x40
-        line 0 at y 0 height 20 baseline 15.54
-          inline-box <span> at (0,0.69) size 124.51x18.62
-          text "A long title that" at (0,0.69) size 124.51x18.62
-        line 1 at y 20 height 20 baseline 35.54
-          inline-box <span> at (0,20.69) size 136.76x18.62
-          text "goes on for mor" at (0,20.69) size 127.27x18.62
-        ellipsis at x 127.27 baseline 35.54
+        line 0 at y 0 height 20 baseline 15.5
+          inline-box <span> at (0,0.5) size 124.51x19
+          text "A long title that" at (0,0.5) size 124.51x19
+        line 1 at y 20 height 20 baseline 35.5
+          inline-box <span> at (0,20.5) size 136.76x19
+          text "goes on for mor" at (0,20.5) size 127.27x19
+        ellipsis at x 127.27 baseline 35.5
       block <div> at (0,40) size 800x20 scroll 800x20
-        line 0 at y 40 height 20 baseline 55.54
-          inline-box <span> at (0,40.69) size 55.98x18.62
-          text "10,642" at (0,40.69) size 55.98x18.62
-          inline-box <span> at (55.98,40.69) size 91.81x18.62
-          text " Comments" at (55.98,40.69) size 91.81x18.62
+        line 0 at y 40 height 20 baseline 55.5
+          inline-box <span> at (0,40.5) size 55.98x19
+          text "10,642" at (0,40.5) size 55.98x19
+          inline-box <span> at (55.98,40.5) size 91.81x19
+          text " Comments" at (55.98,40.5) size 91.81x19
       block <div> at (0,60) size 120x20 scroll 120x20
-        line 0 at y 60 height 20 baseline 75.54
-          text "Channel na" at (0,60.69) size 90.72x18.62
-        ellipsis at x 90.72 baseline 75.54
+        line 0 at y 60 height 20 baseline 75.5
+          text "Channel na" at (0,60.5) size 90.72x19
+        ellipsis at x 90.72 baseline 75.5
       flex <div> at (0,80) size 100x40
         block <span> at (0,80) size 100x20
-          line 0 at y 80 height 20 baseline 95.54
-            text "a" at (0,80.69) size 9.8x18.62
+          line 0 at y 80 height 20 baseline 95.5
+            text "a" at (0,80.5) size 9.8x19
         block <span> at (0,100) size 100x20
-          line 0 at y 100 height 20 baseline 115.54
-            text "b" at (0,100.69) size 10.16x18.62
+          line 0 at y 100 height 20 baseline 115.5
+            text "b" at (0,100.5) size 10.16x19
       flex <div> at (0,120) size 100x20
         block <span> at (0,120) size 9.8x20
-          line 0 at y 120 height 20 baseline 135.54
-            text "a" at (0,120.69) size 9.8x18.62
+          line 0 at y 120 height 20 baseline 135.5
+            text "a" at (0,120.5) size 9.8x19
         block <span> at (9.8,120) size 10.16x20
-          line 0 at y 120 height 20 baseline 135.54
-            text "b" at (9.8,120.69) size 10.16x18.62
+          line 0 at y 120 height 20 baseline 135.5
+            text "b" at (9.8,120.5) size 10.16x19
