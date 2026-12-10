@@ -147,6 +147,7 @@ type
     procedure AdoptResponse(Job: TFetchJob; Response: TFetchResponse);
     procedure DeliverResponse(Job: TFetchJob; Response: TFetchResponse);
     procedure DeliverBody(Job: TFetchJob; Data: Pointer; Count: PtrUInt);
+    procedure PassBody(Job: TFetchJob; Data: Pointer; Count: PtrUInt);
     procedure FinishJob(Job: TFetchJob; Success: Boolean);
     procedure FlushSniffing(Job: TFetchJob);
     procedure CompleteWithBody(Job: TFetchJob; Response: TFetchResponse; const Body: string);
@@ -495,7 +496,16 @@ begin
       FlushSniffing(Job);
     Exit;
   end;
-  if Job.Consumer <> nil then
+  PassBody(Job, Data, Count);
+end;
+
+{ To the consumer, or to the content blocker's body filter, which gets
+  the whole body first. }
+procedure TFetcher.PassBody(Job: TFetchJob; Data: Pointer; Count: PtrUInt);
+begin
+  if Job.BodyFilter <> nil then
+    TResponseBodyFilter(Job.BodyFilter).Append(Data, Count)
+  else if Job.Consumer <> nil then
     Job.Consumer.ProcessBody(Job, Data, Count);
 end;
 
@@ -522,11 +532,13 @@ begin
   Job.State := JobReceiving;
   if Job.Consumer <> nil then
     Job.Consumer.ProcessResponse(Job, Response);
-  if Job.Active and (Held <> '') and (Job.Consumer <> nil) then
-    Job.Consumer.ProcessBody(Job, PChar(Held), Length(Held));
+  if Job.Active and (Held <> '') then
+    PassBody(Job, PChar(Held), Length(Held));
 end;
 
 procedure TFetcher.FinishJob(Job: TFetchJob; Success: Boolean);
+var
+  Filtered: string;
 begin
   if not Job.Active then
     Exit;
@@ -534,6 +546,18 @@ begin
     FlushSniffing(Job);
   if not Job.Active then
     Exit;
+  { The body the content blocker's filter made. }
+  if Job.BodyFilter <> nil then
+  begin
+    Filtered := '';
+    if Success then
+      Filtered := TResponseBodyFilter(Job.BodyFilter).Finish;
+    FreeAndNil(Job.BodyFilter);
+    if (Filtered <> '') and (Job.Consumer <> nil) then
+      Job.Consumer.ProcessBody(Job, PChar(Filtered), Length(Filtered));
+    if not Job.Active then
+      Exit;
+  end;
   Job.State := JobFinished;
   Job.CurrentHop := 0;
   if FMonitor <> nil then
@@ -1267,6 +1291,7 @@ procedure TFetcher.HandleFinalHead(Job: TFetchJob; Message: THopHeadMessage);
 var
   Request: TFetchRequest;
   Response: TFetchResponse;
+  BodyFilter: TResponseBodyFilter;
   Reason, Essence: string;
   Included, NoSniff: Boolean;
   Index: Integer;
@@ -1280,6 +1305,16 @@ begin
   Response.UrlList := Copy(Request.UrlList);
   for Index := 0 to High(Message.Fields) do
     Response.Headers.Add(Message.Fields[Index].Name, Message.Fields[Index].Value);
+  { The content blocker: headers changed or the response blocked; a body
+    filter gets the body. }
+  if JudgeResponseForBlocking(Request, Response.Headers, BodyFilter) = VerdictBlock then
+  begin
+    Response.Free;
+    FailJob(Job, 'blocked by the content blocker (' + SerializeUrl(Request.CurrentUrl) + ')');
+    Exit;
+  end;
+  FreeAndNil(Job.BodyFilter);
+  Job.BodyFilter := BodyFilter;
   Included := CredentialsIncludedFor(Job);
   case Request.ResponseTainting of
     TaintingCors:
