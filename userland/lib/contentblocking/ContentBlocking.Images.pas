@@ -40,6 +40,8 @@ type
   TFilterImage = class
   private
     FOwned: TBytes;
+    { FData is a mapping of a file (released with the image). }
+    FMapped: Boolean;
     FData: PByte;
     FPresence: PByte;
     FSize: PtrUInt;
@@ -55,7 +57,10 @@ type
     class function FromBytes(const Bytes: TBytes): TFilterImage;
     { Memory that stays valid as long as the image (not owned). }
     class function FromMemory(Data: Pointer; Size: PtrUInt): TFilterImage;
+    { Mapped on FreePascalOS, read on the host. nil when the file is no
+      image (or another version's). }
     class function FromFile(const FileName: string): TFilterImage;
+    destructor Destroy; override;
     function Text(constref Ref: TImageString): string;
     function TextPointer(constref Ref: TImageString): PChar; inline;
     { False when no filter is filed under the token or site hash. }
@@ -81,6 +86,11 @@ type
 implementation
 
 uses
+  {$ifdef FREEPASCALOS}
+  Abi.SystemCalls,
+  Sys.Files,
+  Sys.Memory,
+  {$endif}
   Classes;
 
 class function TFilterImage.FromBytes(const Bytes: TBytes): TFilterImage;
@@ -108,12 +118,40 @@ begin
     FreeAndNil(Result);
 end;
 
+{$ifdef FREEPASCALOS}
+{ The file mapped read-only and shared: every process using the same
+  image shares its pages. }
+class function TFilterImage.FromFile(const FileName: string): TFilterImage;
+var
+  Handle: Int64;
+  Information: TFileInformation;
+  Address: Pointer;
+begin
+  Result := nil;
+  Handle := OpenFile(PChar(FileName), OpenRead);
+  if Handle < 0 then
+    Exit;
+  try
+    if (GetHandleInformation(Handle, Information) <> 0) or (Information.SizeInBytes < SizeOf(TImageHeader)) or
+       (MapFile(Handle, 0, Information.SizeInBytes, 0, Address) <> 0) then
+      Exit;
+  finally
+    CloseFile(Handle);
+  end;
+  Result := FromMemory(Address, Information.SizeInBytes);
+  if Result = nil then
+    ReleaseMemory(Address)
+  else
+    Result.FMapped := True;
+end;
+{$else}
 class function TFilterImage.FromFile(const FileName: string): TFilterImage;
 var
   Stream: TFileStream;
   Bytes: TBytes;
 begin
   Result := nil;
+  Bytes := nil;
   try
     Stream := TFileStream.Create(FileName, fmOpenRead or fmShareDenyNone);
     try
@@ -128,6 +166,16 @@ begin
       Exit;
   end;
   Result := FromBytes(Bytes);
+end;
+{$endif}
+
+destructor TFilterImage.Destroy;
+begin
+  {$ifdef FREEPASCALOS}
+  if FMapped then
+    ReleaseMemory(FData);
+  {$endif}
+  inherited Destroy;
 end;
 
 function TFilterImage.MayHave(Hash: QWord): Boolean;

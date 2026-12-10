@@ -61,6 +61,9 @@
   (seconds without an answer before a page is "not responding"; 8, 0
   never) and ScriptRunLimit (seconds a script may run before the slow
   script watchdog ends it; 10, 0 never).
+
+  BlockContent: the content blocker (uBlock Origin's filters, the lists
+  the system comes with) judges every request; on.
 }
 unit Browser.Settings;
 
@@ -161,6 +164,7 @@ type
     { How pages run. }
     SeparateProcesses: Boolean;
     Sandbox: Boolean;
+    BlockContent: Boolean;
     HangTimeoutSeconds: LongInt;
     ScriptRunLimitSeconds: LongInt;
   end;
@@ -243,6 +247,7 @@ begin
   Result.SmallIcons := False;
   Result.SeparateProcesses := True;
   Result.Sandbox := True;
+  Result.BlockContent := True;
   Result.HangTimeoutSeconds := 8;
   Result.ScriptRunLimitSeconds := 10;
 end;
@@ -347,6 +352,7 @@ begin
     Result.SearchUrl := S('SearchUrl', '');
     Result.SeparateProcesses := B('SeparateProcesses', D.SeparateProcesses);
     Result.Sandbox := B('Sandbox', D.Sandbox);
+    Result.BlockContent := B('BlockContent', D.BlockContent);
     Result.HangTimeoutSeconds := Store.ReadIntegerWithin(Group + 'HangTimeout', D.HangTimeoutSeconds, 0, 3600);
     Result.ScriptRunLimitSeconds := Store.ReadIntegerWithin(Group + 'ScriptRunLimit', D.ScriptRunLimitSeconds, 0,
       3600);

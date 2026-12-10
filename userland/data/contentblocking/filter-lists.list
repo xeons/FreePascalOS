@@ -1,0 +1,58 @@
+# The content blocker's filter lists: uBlock Origin's catalogue
+# (assets/assets.json in https://github.com/gorhill/uBlock), with each
+# list's licence checked.
+#
+# One list a line, fields separated by " | ":
+#   id | group | default | bundled | licence | title | URL | update days
+#
+#   default   on in a new profile (uBO's default set)
+#   bundled   its licence lets it be redistributed: make filter-lists
+#             downloads it at build time into ~/Downloads/sources/
+#             filter-lists (never into this repository) and the system
+#             disk carries it compiled, with licences/<id>.txt. The
+#             others are only ever downloaded by the browser itself,
+#             when the user turns them on.
+#   update    days between the browser's updates when the list says no
+#             "! Expires:" of its own.
+#
+# The browser reads this file from /lib/contentblocking/filter-lists.list.
+
+ublock-filters | uBlock filters | yes | yes | GPL-3.0-or-later | uBlock filters - Ads | https://ublockorigin.github.io/uAssets/filters/filters.txt | 4
+ublock-badware | uBlock filters | yes | yes | GPL-3.0-or-later | uBlock filters - Badware risks | https://ublockorigin.github.io/uAssets/filters/badware.txt | 4
+ublock-privacy | uBlock filters | yes | yes | GPL-3.0-or-later | uBlock filters - Privacy | https://ublockorigin.github.io/uAssets/filters/privacy.txt | 4
+ublock-unbreak | uBlock filters | yes | yes | GPL-3.0-or-later | uBlock filters - Unbreak | https://ublockorigin.github.io/uAssets/filters/unbreak.txt | 4
+ublock-quick-fixes | uBlock filters | yes | yes | GPL-3.0-or-later | uBlock filters - Quick fixes | https://ublockorigin.github.io/uAssets/filters/quick-fixes.txt | 1
+easylist | Ads | yes | yes | GPL-3.0-or-later OR CC-BY-SA-3.0 | EasyList | https://easylist.to/easylist/easylist.txt | 4
+easyprivacy | Privacy | yes | yes | GPL-3.0-or-later OR CC-BY-SA-3.0 | EasyPrivacy | https://easylist.to/easylist/easyprivacy.txt | 4
+urlhaus-1 | Malware protection, security | yes | yes | CC0-1.0 | Online Malicious URL Blocklist | https://malware-filter.gitlab.io/urlhaus-filter/urlhaus-filter-agh-online.txt | 1
+plowe-0 | Multipurpose | yes | no | Peter Lowe's terms (no redistribution granted) | Peter Lowe's Ad and tracking server list | https://pgl.yoyo.org/adservers/serverlist.php?hostformat=hosts&showintro=1&mimetype=plaintext | 4
+ublock-annoyances | Annoyances | no | yes | GPL-3.0-or-later | uBlock filters - Annoyances | https://ublockorigin.github.io/uAssets/filters/annoyances.txt | 4
+ublock-cookies-easylist | Cookie notices | no | yes | GPL-3.0-or-later | uBlock filters - Cookie notices | https://ublockorigin.github.io/uAssets/filters/annoyances-cookies.txt | 4
+easylist-annoyances | Annoyances | no | yes | GPL-3.0-or-later OR CC-BY-SA-3.0 | EasyList Annoyances | https://ublockorigin.github.io/uAssets/thirdparties/easylist-annoyances.txt | 4
+easylist-cookies | Cookie notices | no | yes | GPL-3.0-or-later OR CC-BY-SA-3.0 | EasyList Cookie Notices | https://ublockorigin.github.io/uAssets/thirdparties/easylist-cookies.txt | 4
+easylist-newsletters | Annoyances | no | yes | GPL-3.0-or-later OR CC-BY-SA-3.0 | EasyList Newsletter Notices | https://ublockorigin.github.io/uAssets/thirdparties/easylist-newsletters.txt | 4
+easylist-social | Annoyances | no | yes | GPL-3.0-or-later OR CC-BY-SA-3.0 | EasyList Social Widgets | https://ublockorigin.github.io/uAssets/thirdparties/easylist-social.txt | 4
+easylist-chat | Annoyances | no | yes | GPL-3.0-or-later OR CC-BY-SA-3.0 | EasyList Chat Widgets | https://ublockorigin.github.io/uAssets/thirdparties/easylist-chat.txt | 4
+adguard-generic | Ads | no | yes | GPL-3.0-only | AdGuard Base | https://filters.adtidy.org/extension/ublock/filters/2_without_easylist.txt | 4
+adguard-mobile | Ads | no | yes | GPL-3.0-only | AdGuard Mobile Ads | https://filters.adtidy.org/extension/ublock/filters/11.txt | 4
+adguard-spyware | Privacy | no | yes | GPL-3.0-only | AdGuard Tracking Protection | https://filters.adtidy.org/extension/ublock/filters/3.txt | 4
+adguard-spyware-url | Privacy | no | yes | GPL-3.0-only | AdGuard URL Tracking Protection | https://filters.adtidy.org/extension/ublock/filters/17.txt | 4
+block-lan | Privacy | no | yes | GPL-3.0-or-later | Block Outsider Intrusion into LAN | https://ublockorigin.github.io/uAssets/filters/lan-block.txt | 7
+curben-phishing | Malware protection, security | no | yes | CC0-1.0 | Phishing URL Blocklist | https://malware-filter.gitlab.io/phishing-filter/phishing-filter-ag.txt | 1
+dpollock-0 | Multipurpose | no | no | Dan Pollock's terms (no redistribution granted) | Dan Pollock's hosts file | https://someonewhocares.org/hosts/hosts | 4
+adguard-social | Annoyances | no | yes | GPL-3.0-only | AdGuard Social Media | https://filters.adtidy.org/extension/ublock/filters/4.txt | 4
+adguard-cookies | Cookie notices | no | yes | GPL-3.0-only | AdGuard Cookie Notices | https://filters.adtidy.org/extension/ublock/filters/18.txt | 4
+adguard-popup-overlays | Annoyances | no | yes | GPL-3.0-only | AdGuard Popup Overlays | https://filters.adtidy.org/extension/ublock/filters/19.txt | 4
+adguard-other-annoyances | Annoyances | no | yes | GPL-3.0-only | AdGuard Other Annoyances | https://filters.adtidy.org/extension/ublock/filters/21.txt | 4
+fanboy-thirdparty_social | Annoyances | no | yes | GPL-3.0-or-later OR CC-BY-SA-3.0 | Fanboy's Anti-Thirdparty Social | https://secure.fanboy.co.nz/fanboy-antifacebook.txt | 4
+DEU-0 | Regions, languages | no | yes | GPL-3.0-or-later OR CC-BY-SA-3.0 | EasyList Germany | https://easylist.to/easylistgermany/easylistgermany.txt | 4
+FRA-0 | Regions, languages | no | yes | GPL-3.0-only | AdGuard French | https://filters.adtidy.org/extension/ublock/filters/16.txt | 4
+NLD-0 | Regions, languages | no | yes | GPL-3.0-or-later OR CC-BY-SA-3.0 | EasyList Dutch | https://easylist-downloads.adblockplus.org/easylistdutch.txt | 4
+ITA-0 | Regions, languages | no | yes | GPL-3.0-or-later OR CC-BY-SA-3.0 | EasyList Italy | https://easylist-downloads.adblockplus.org/easylistitaly.txt | 4
+ESP-0 | Regions, languages | no | yes | GPL-3.0-or-later OR CC-BY-SA-3.0 | EasyList Spanish | https://easylist-downloads.adblockplus.org/easylistspanish.txt | 4
+POL-0 | Regions, languages | no | yes | GPL-3.0-or-later OR CC-BY-SA-3.0 | EasyList Polish | https://easylist-downloads.adblockplus.org/easylistpolish.txt | 4
+RUS-0 | Regions, languages | no | yes | GPL-3.0-only | AdGuard Russian | https://filters.adtidy.org/extension/ublock/filters/1.txt | 4
+CHN-0 | Regions, languages | no | yes | GPL-3.0-only | AdGuard Chinese | https://filters.adtidy.org/extension/ublock/filters/224.txt | 4
+JPN-1 | Regions, languages | no | yes | GPL-3.0-only | AdGuard Japanese | https://filters.adtidy.org/extension/ublock/filters/7.txt | 4
+TUR-0 | Regions, languages | no | yes | GPL-3.0-only | AdGuard Turkish | https://filters.adtidy.org/extension/ublock/filters/13.txt | 4
+UKR-0 | Regions, languages | no | yes | GPL-3.0-only | AdGuard Ukrainian | https://filters.adtidy.org/extension/ublock/filters/23.txt | 4

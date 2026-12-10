@@ -505,6 +505,15 @@ SYSTEM_DISK := $(BUILD_DIRECTORY)/system-disk.img
 # USB_SPARE_MIB sets the free space (1024), USB_ESP_MIB the ESP's size.
 USB_IMAGE := $(BUILD_DIRECTORY)/usb.img
 
+.PHONY: filter-lists
+# The content blocker's default filter lists (those whose licences allow
+# redistribution) and the Public Suffix List, downloaded from their
+# official addresses into ~/Downloads/sources/filter-lists (not into the
+# repository); the userland build compiles them into the system disk's
+# /lib/contentblocking/default-filters.image when they are there.
+filter-lists:
+	python3 -I -B scripts/fetch-filter-lists.py
+
 .PHONY: usb-image gpu-firmware wifi-firmware
 usb-image: esp $(SYSTEM_DISK)
 	scripts/make-usb-image.sh $(ESP_DIRECTORY) $(SYSTEM_DISK) boot/usb $(USB_IMAGE)
