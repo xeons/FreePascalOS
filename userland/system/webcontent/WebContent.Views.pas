@@ -84,6 +84,8 @@ type
     FAwaitingAck: Boolean;
     FWidth, FHeight: LongInt;
     FInputHandled: LongWord;
+    { The input handled when the last frame was presented. }
+    FInputPresented: LongWord;
     FLastCursor: LongWord;
     FSelectionDirty: Boolean;
     FVisible: Boolean;
@@ -606,13 +608,22 @@ begin
   if (FSurface = nil) or FAwaitingAck or not FVisible then
     Exit;
   FHost.PerformPendingLayout;
-  if not FHost.TakeDamage(Damage) then
-    Exit;
-  if not IntersectRectangles(Damage, MakeRectangle(0, 0, FWidth, FHeight), Area) then
-    Exit;
-  BeginCanvas(Canvas, FSurface.Surface);
-  NarrowCanvasClip(Canvas, Area);
-  FRoot.PaintAll(Canvas);
+  { A frame also when input was handled that changed nothing drawn (a
+    wheel step at the end of the page): the browser, moving the last
+    frame meanwhile, learns where the renderer's scrolling stands. }
+  if not FHost.TakeDamage(Damage) or
+     not IntersectRectangles(Damage, MakeRectangle(0, 0, FWidth, FHeight), Area) then
+  begin
+    if FInputHandled = FInputPresented then
+      Exit;
+    Area := MakeRectangle(0, 0, 0, 0);
+  end
+  else
+  begin
+    BeginCanvas(Canvas, FSurface.Surface);
+    NarrowCanvasClip(Canvas, Area);
+    FRoot.PaintAll(Canvas);
+  end;
   Inc(FFrameNumber);
   Info := Default(TIpcFrameInfo);
   Info.FrameNumber := FFrameNumber;
@@ -625,7 +636,9 @@ begin
   Info.DamageBottom := Area.Bottom;
   FEngine.GetScrollState(Info.ScrollX, Info.ScrollY, Info.DocumentWidth, Info.DocumentHeight, Info.ViewportWidth,
     Info.ViewportHeight, Info.HasFixedBoxes);
+  Info.BackgroundColor := FEngine.CanvasColor;
   Info.InputHandled := FInputHandled;
+  FInputPresented := FInputHandled;
   Send(IpcFramePresented, EncodeFrameInfo(Info));
   FAwaitingAck := True;
 end;

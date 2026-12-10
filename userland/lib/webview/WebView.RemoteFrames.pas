@@ -42,6 +42,7 @@ unit WebView.RemoteFrames;
 interface
 
 uses
+  Drawing.Colors,
   Drawing.Surfaces,
   Drawing.Rectangles,
   Drawing.Canvas,
@@ -56,9 +57,15 @@ type
     FFrame: TSurface;
     FHasFrame: Boolean;
     FInfo: TIpcFrameInfo;
-    FScrollShift: Double;
+    { While the renderer is busy: where the wheel has taken the
+      viewport (device pixels, absolute), shown by moving the last
+      frame by its distance from that frame's own scroll position. }
+    FScrolling: Boolean;
+    FScrollTarget: Double;
     FShiftUntilInput: LongWord;
+    function GetScrollShift: Double;
     function ShiftPixels: LongInt;
+    function FillColor: TColor;
   public
     destructor Destroy; override;
     { A new surface from the renderer (Owner, which keeps Surface's
@@ -71,27 +78,33 @@ type
     function TakeFrame(constref Info: TIpcFrameInfo; out Damage: TRectangle): Boolean;
     { The renderer handled input up to Sequence. }
     procedure InputHandled(Sequence: LongWord);
-    { The last frame moved by Pixels (down the page for positive) while
-      the renderer is busy, within the document as the last frame
-      measured it; until the renderer handled InputSequence. True when
-      it moved. }
+    { The viewport taken Pixels further (down the page for positive)
+      than the last frame shows, by the input InputSequence, while the
+      renderer is busy; within the document as the last frame measured
+      it. Shown by moving the last frame until a frame of the renderer
+      that handled that input comes; a frame that handled only some of
+      the steps is moved by what it still lacks. True when the picture
+      moved. }
     function Shift(Pixels: Double; InputSequence: LongWord): Boolean;
     { A new renderer: the old one's frame stays shown until it paints. }
     procedure Restart;
     { The last frame on Canvas, Width x Height view pixels, moved by the
-      shift (the scroll bars stay), white where nothing is known. }
+      shift (the scroll bars stay); where nothing is known yet, the
+      page's background colour (the renderer's canvas colour), as other
+      browsers show what their async scrolling has not painted. }
     procedure Paint(var Canvas: TCanvas; Width, Height: LongInt);
     property HasFrame: Boolean read FHasFrame;
     property Info: TIpcFrameInfo read FInfo;
-    property ScrollShift: Double read FScrollShift;
+    { How far the shown picture is moved from the last frame (device
+      pixels, down the page for positive). }
+    property ScrollShift: Double read GetScrollShift;
     property SourceId: LongWord read FSourceId;
   end;
 
 implementation
 
 uses
-  Math,
-  Drawing.Colors;
+  Math;
 
 const
   { Farther than any document goes (device pixels): a renderer's sizes
@@ -166,13 +179,18 @@ begin
   FInfo.ViewportWidth := EnsureRange(Info.ViewportWidth, 0, Info.Width);
   FInfo.ViewportHeight := EnsureRange(Info.ViewportHeight, 0, Info.Height);
   FHasFrame := True;
-  { The renderer caught up with the scrolling shown meanwhile. }
-  if (FShiftUntilInput = 0) or (Info.InputHandled >= FShiftUntilInput) then
+  if FScrolling then
   begin
-    if FScrollShift <> 0 then
-      Damage := MakeRectangle(0, 0, Info.Width, Info.Height);
-    FScrollShift := 0;
-    FShiftUntilInput := 0;
+    { The renderer caught up with the scrolling shown meanwhile, or not
+      yet: then the new frame is moved by what it still lacks (it may
+      have handled some of the steps). Either way all of it is shown
+      again. }
+    Damage := MakeRectangle(0, 0, Info.Width, Info.Height);
+    if (FShiftUntilInput = 0) or (Info.InputHandled >= FShiftUntilInput) then
+    begin
+      FScrolling := False;
+      FShiftUntilInput := 0;
+    end;
   end;
   Result := True;
 end;
@@ -180,41 +198,56 @@ end;
 procedure TRemoteFrames.InputHandled(Sequence: LongWord);
 begin
   FInfo.InputHandled := Sequence;
-  if Sequence >= FShiftUntilInput then
-    FShiftUntilInput := 0;
 end;
 
 function TRemoteFrames.Shift(Pixels: Double; InputSequence: LongWord): Boolean;
 var
-  Lowest, Highest, Moved: Double;
+  Before, Lowest, Highest: Double;
 begin
   Result := False;
   if not FHasFrame then
     Exit;
-  Lowest := -FInfo.ScrollY;
-  Highest := Max(0, FInfo.DocumentHeight - FInfo.ViewportHeight - FInfo.ScrollY);
-  if Lowest > 0 then
-    Lowest := 0;
-  Moved := EnsureRange(FScrollShift + Bounded(Pixels), Lowest, Highest);
-  if Moved = FScrollShift then
-    Exit;
-  FScrollShift := Moved;
+  Before := GetScrollShift;
+  if not FScrolling then
+    FScrollTarget := FInfo.ScrollY;
+  Lowest := Min(0, FInfo.ScrollY);
+  Highest := Max(FInfo.ScrollY, FInfo.DocumentHeight - FInfo.ViewportHeight);
+  FScrollTarget := EnsureRange(FScrollTarget + Bounded(Pixels), Lowest, Highest);
+  FScrolling := True;
   FShiftUntilInput := InputSequence;
-  Result := True;
+  Result := GetScrollShift <> Before;
 end;
 
 procedure TRemoteFrames.Restart;
 begin
   FInfo := Default(TIpcFrameInfo);
-  FScrollShift := 0;
+  FScrolling := False;
+  FScrollTarget := 0;
   FShiftUntilInput := 0;
+end;
+
+function TRemoteFrames.GetScrollShift: Double;
+begin
+  if FScrolling then
+    Result := FScrollTarget - FInfo.ScrollY
+  else
+    Result := 0;
 end;
 
 { The shift in whole pixels, no more than the viewport (past that the
   whole viewport is unknown anyway). }
 function TRemoteFrames.ShiftPixels: LongInt;
 begin
-  Result := Round(EnsureRange(FScrollShift, -FInfo.ViewportHeight, FInfo.ViewportHeight));
+  Result := Round(EnsureRange(GetScrollShift, -FInfo.ViewportHeight, FInfo.ViewportHeight));
+end;
+
+{ Opaque: a page's translucent canvas is shown over white. }
+function TRemoteFrames.FillColor: TColor;
+begin
+  if not FHasFrame or (AlphaOf(FInfo.BackgroundColor) <> 255) then
+    Result := ColorWhite
+  else
+    Result := FInfo.BackgroundColor;
 end;
 
 procedure TRemoteFrames.Paint(var Canvas: TCanvas; Width, Height: LongInt);
@@ -238,13 +271,13 @@ begin
     begin
       Source := MakeRectangle(0, Moved, Shown, Max(0, FInfo.ViewportHeight - Moved));
       DrawSurface(Canvas, FFrame, Source, 0, 0, False, 255);
-      FillRectangle(Canvas, MakeRectangle(0, RectangleHeight(Source), Shown, Moved), ColorWhite);
+      FillRectangle(Canvas, MakeRectangle(0, RectangleHeight(Source), Shown, Moved), FillColor);
     end
     else
     begin
       Source := MakeRectangle(0, 0, Shown, Max(0, FInfo.ViewportHeight + Moved));
       DrawSurface(Canvas, FFrame, Source, 0, -Moved, False, 255);
-      FillRectangle(Canvas, MakeRectangle(0, 0, Shown, -Moved), ColorWhite);
+      FillRectangle(Canvas, MakeRectangle(0, 0, Shown, -Moved), FillColor);
     end;
     if FFrame.Width > Shown then
       DrawSurface(Canvas, FFrame, MakeRectangle(Shown, 0, FFrame.Width - Shown, FFrame.Height), Shown, 0,

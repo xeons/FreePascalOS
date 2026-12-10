@@ -112,6 +112,9 @@ type
     { Fixed or sticky boxes: the picture cannot simply be moved. }
     HasFixedBoxes: Boolean;
     InputHandled: LongWord;
+    { The page's background (its canvas colour): what the browser shows
+      where it moved the last frame past what was painted. }
+    BackgroundColor: LongWord;
   end;
 
   TIpcContextInfo = record
@@ -465,6 +468,7 @@ begin
     Writer.WriteLongInt(Value.ViewportHeight);
     Writer.WriteBoolean(Value.HasFixedBoxes);
     Writer.WriteLongWord(Value.InputHandled);
+    Writer.WriteLongWord(Value.BackgroundColor);
     Result := Writer.Data;
   finally
     Writer.Free;
@@ -493,6 +497,7 @@ begin
     Result.ViewportHeight := Reader.ReadLongInt;
     Result.HasFixedBoxes := Reader.ReadBoolean;
     Result.InputHandled := Reader.ReadLongWord;
+    Result.BackgroundColor := Reader.ReadLongWord;
   finally
     Reader.Free;
   end;

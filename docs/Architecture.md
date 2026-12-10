@@ -995,6 +995,8 @@ Web.Style, Web.Text, layout, painting, canvas, webrender, webbrowse
   - Inline SVG ([in Boxes and layout (Web.Layout)](architecture/web-layout.md#boxes-and-layout-weblayout))
 - [Painting and hit testing (Web.Paint)](architecture/web-layout.md#painting-and-hit-testing-webpaint)
   - Paint damage ([in Painting and hit testing (Web.Paint)](architecture/web-layout.md#painting-and-hit-testing-webpaint))
+  - Display list comparison ([in Painting and hit testing (Web.Paint)](architecture/web-layout.md#painting-and-hit-testing-webpaint))
+  - Viewport backing ([in Painting and hit testing (Web.Paint)](architecture/web-layout.md#painting-and-hit-testing-webpaint))
   - Scroll damage ([in Painting and hit testing (Web.Paint)](architecture/web-layout.md#painting-and-hit-testing-webpaint))
 - [Resources: what the loader supplies](architecture/web-layout.md#resources-what-the-loader-supplies)
 - [Canvas (Web.Canvas)](architecture/web-layout.md#canvas-webcanvas)

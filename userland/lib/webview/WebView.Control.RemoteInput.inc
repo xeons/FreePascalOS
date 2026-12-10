@@ -65,10 +65,11 @@ begin
 end;
 
 { Moves the last frame by Pixels (down the page for positive), kept
-  within the document as the last frame measured it. }
+  within the document as the last frame measured it, until the renderer
+  handled the input about to be sent (the next sequence number). }
 procedure TWebView.ShiftLastFrame(Pixels: Double);
 begin
-  if FFrames.Shift(Pixels, FInputSequence) then
+  if FFrames.Shift(Pixels, FInputSequence + 1) then
     Invalidate;
 end;
 

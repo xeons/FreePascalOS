@@ -57,7 +57,7 @@ uses
 const
   { Changed whenever a message's payload changes: the content process
     refuses a browser of another version (they come from one build). }
-  WebIpcProtocolVersion = 3;
+  WebIpcProtocolVersion = 4;
 
   { ---- either side ---- }
   { Content process to browser, first: protocol version, process id. }

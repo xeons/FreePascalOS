@@ -221,6 +221,118 @@ begin
   end;
 end;
 
+{ A renderer busy while the wheel turns five times: the browser moves
+  the last frame; the renderer then handles three of the steps and
+  presents a frame, later the other two. Every picture shown must be
+  the document where the wheel took it, or the page's background where
+  nothing is known yet, never a frame moved by steps it already made. }
+procedure CheckPartlyHandledScrolling;
+const
+  Background = TColor($FF336699);
+  ViewRows = 100;
+  StepPixels = 30;
+var
+  Frames: TRemoteFrames;
+  Section: TFakeSection;
+  Info: TIpcFrameInfo;
+  Damage: TRectangle;
+  View: TSurface;
+  Canvas: TCanvas;
+  Step: Integer;
+  Scrolled: Double;
+
+  { The renderer paints the document at Scroll (row R is document row
+    Scroll + R, told apart by its colour) or, with Painted False, sends
+    a frame with no damage. }
+  procedure Present(Scroll: Double; Handled: LongWord; Painted: Boolean);
+  var
+    SectionCanvas: TCanvas;
+    Row: LongInt;
+  begin
+    if Painted then
+    begin
+      BeginCanvas(SectionCanvas, Section.Surface);
+      for Row := 0 to ViewRows - 1 do
+        FillRectangle(SectionCanvas, MakeRectangle(0, Row, 100, 1),
+          TColor($FF000000 or LongWord(Round(Scroll) + Row)));
+    end;
+    Info := FrameOf(1, 100, ViewRows);
+    Info.ViewportWidth := 100;
+    Info.DocumentHeight := 1000;
+    Info.ScrollY := Scroll;
+    Info.InputHandled := Handled;
+    Info.BackgroundColor := Background;
+    if not Painted then
+    begin
+      Info.DamageRight := 0;
+      Info.DamageBottom := 0;
+    end;
+    Frames.TakeFrame(Info, Damage);
+  end;
+
+  { The view shows the document from row Target down where it is known
+    (painted at Known), the background below. }
+  function Shows(Target, Known: Double): Boolean;
+  var
+    Row: LongInt;
+    Expected: TColor;
+  begin
+    BeginCanvas(Canvas, View);
+    Frames.Paint(Canvas, 100, ViewRows);
+    for Row := 0 to ViewRows - 1 do
+    begin
+      if Target + Row < Known + ViewRows then
+        Expected := TColor($FF000000 or LongWord(Round(Target) + Row))
+      else
+        Expected := Background;
+      if SurfaceLine(View, Row)[10] <> Expected then
+      begin
+        WriteLn('row ', Row, ' shows ', HexStr(SurfaceLine(View, Row)[10], 8), ', not ', HexStr(Expected, 8));
+        Exit(False);
+      end;
+    end;
+    Result := True;
+  end;
+
+begin
+  Frames := TRemoteFrames.Create;
+  try
+    Check(NewSection(100, ViewRows, ColorWhite, Section), 'partly handled: a section');
+    Check(CreateSurface(View, 100, ViewRows, ColorBlack), 'partly handled: a view');
+    Frames.TakeSurface(1, Section, Section.Surface);
+    Present(0, 10, True);
+    { Busy: five steps, inputs 11 to 15. }
+    for Step := 1 to 5 do
+      Frames.Shift(StepPixels, LongWord(10 + Step));
+    Check(Shows(150, 0), 'partly handled: the last frame moved by the five steps, the background below it');
+    { Three steps handled. }
+    Scrolled := 3 * StepPixels;
+    Present(Scrolled, 13, True);
+    Check(RectangleHeight(Damage) = ViewRows, 'partly handled: a frame while scrolling is shown whole');
+    Check(Frames.ScrollShift = 2 * StepPixels, 'partly handled: moved by the two steps it lacks (' +
+      FloatToStr(Frames.ScrollShift) + ')');
+    Check(Shows(150, Scrolled), 'partly handled: the document where the wheel took it');
+    { The rest handled. }
+    Present(5 * StepPixels, 15, True);
+    Check(Frames.ScrollShift = 0, 'partly handled: the frame that handled every step takes over');
+    Check(Shows(150, 150), 'partly handled: and shows the document there');
+    { Busy again at the end of the document: a step down moves nothing;
+      one up does, and the renderer handles it and says so with a frame
+      that has no damage. }
+    Present(900, 15, True);
+    Frames.Shift(StepPixels, 16);
+    Check(Frames.ScrollShift = 0, 'partly handled: nothing to move at the end of the document');
+    Frames.Shift(-StepPixels, 17);
+    Check(Frames.ScrollShift = -StepPixels, 'partly handled: up again');
+    Present(900, 17, False);
+    Check(Frames.ScrollShift = 0, 'partly handled: an empty frame that handled the input ends the moving');
+    Check(Shows(900, 900), 'partly handled: the frame as it was');
+    FreeSurface(View);
+  finally
+    Frames.Free;
+  end;
+end;
+
 { The renderer replaces and resizes its surface at random while the
   browser side scrolls, takes frames and paints. }
 procedure FuzzFrames;
@@ -345,6 +457,7 @@ procedure RunFrameChecks;
 begin
   CheckReplacedSurfaces;
   CheckAsyncScrolling;
+  CheckPartlyHandledScrolling;
   FuzzFrames;
   FreeSections;
 end;

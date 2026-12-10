@@ -2246,10 +2246,29 @@ Part 2 (style, layout, painting):
       boxes (`Web.Layout.Damage`, `Web.Paint.ScrollDamage`); nested flex
       boxes laid out once per level; document.styleSheets kept between
       reads; animations of elements that are not displayed cancelled
-- [ ] Paint damage after a layout: any layout still repaints the whole
-      viewport (an online shop's countdown digit changing once a second,
-      script appending and removing a measuring element); damage the
-      boxes laid out again (old and new bounds) instead
+- [x] Paint damage after a layout: display lists compared
+      (`Web.Paint.ListSignatures`, as Gecko's display-list-based
+      invalidation); the backing shared by the web view and webbrowse
+      (`WebView.ViewportBacking`); painting never lays out (layout once
+      per frame); images that arrive repaint their box
+- [x] White gaps scrolling fast while a page loads: the browser's async
+      scroll moved a partly caught-up frame by every queued step again;
+      it now keeps the target offset and fills with the page background
+- [ ] Render-blocking style sheets / first paint suppression: the first
+      layout runs at about 25 ms, before Amazon's sheets arrive (Firefox
+      holds the first paint until pending sheets load, or a timer)
+- [ ] Parser insertions batched by time (Firefox's content sink notifies
+      layout about every 120 ms); we lay out at the next frame after any
+- [ ] Display list built and signed in full on every change (most of
+      the paint phase on Amazon after load: 51 paints of 2 viewports took
+      280 ms); build only the boxes that changed (with "Incremental
+      display list updates")
+- [ ] The renderer paints only the viewport: async scrolling while the
+      page thread is busy shows the background past the last frame
+      (Firefox prepaints a display port around it); fixed boxes move
+      with the frame meanwhile
+- [ ] Dirty areas merge borders' edge strips into their bounding box;
+      a border resized repaints all it encloses
 - [ ] The paint image cache checksums every source image on every
       display list rebuild (`SourceFingerprint`, 9% of the shop page's
       time): mark images changed instead (canvas, video frames)

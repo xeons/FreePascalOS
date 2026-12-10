@@ -105,10 +105,12 @@ begin
   Frame.ViewportWidth := 624;
   Frame.HasFixedBoxes := True;
   Frame.InputHandled := 77;
+  Frame.BackgroundColor := $FF102030;
   FrameBack := DecodeFrameInfo(EncodeFrameInfo(Frame));
   Check((FrameBack.FrameNumber = 12) and (FrameBack.DamageLeft = 10) and (FrameBack.DamageBottom = 480) and
     (FrameBack.ScrollY = 1234.5) and (FrameBack.DocumentHeight = 9000) and (FrameBack.ViewportWidth = 624) and
-    FrameBack.HasFixedBoxes and (FrameBack.InputHandled = 77), 'payloads: a frame');
+    FrameBack.HasFixedBoxes and (FrameBack.InputHandled = 77) and (FrameBack.BackgroundColor = $FF102030),
+    'payloads: a frame');
 
   Context := Default(TIpcContextInfo);
   Context.X := 3;

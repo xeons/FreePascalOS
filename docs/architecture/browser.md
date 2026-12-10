@@ -630,7 +630,7 @@ format (`WebIpc.Wire`: little-endian fixed-width integers, doubles,
 length-prefixed UTF-8 strings and byte arrays; a reader never reads
 past its data, and a payload that does not parse raises `EIpcMalformed`,
 which breaks the channel: a renderer sending garbage is not trusted).
-Kinds (`WebIpc.Messages`, protocol version 2): 1-99 either way (hello,
+Kinds (`WebIpc.Messages`, protocol version 4): 1-99 either way (hello,
 ping, pong, reply, shutdown), 100-199 browser to renderer (create and
 destroy a view, navigate, load HTML, back, forward, reload, stop,
 resize with the scale and DPI, visible, focus, zoom, input, find,
@@ -718,8 +718,18 @@ checks that a replaced section is never read. Input carries a sequence number; f
 `IpcInputHandled` say how far the renderer got. When input has gone
 unanswered for 120 ms (a long layout, a busy script, a hung page), the
 wheel moves the last frame in the browser itself, within the document's
-size the last frame gave, and paints white where nothing is known yet;
-the renderer's next frame that handled that input takes over. The
+size the last frame gave, and paints the page's background (the canvas
+colour each frame carries, white when it is not opaque) where nothing
+is known yet, as Firefox's APZ shows the background where it
+checkerboards. The browser keeps where the wheel took the page (an
+offset in device pixels, not a running shift): a frame that handled
+only some of the steps queued meanwhile is shown moved by the steps it
+still lacks, never by all of them again (the page over-scrolled and
+white strips opened, the gaps seen scrolling Amazon fast while it
+loaded), and the shift ends with the frame that handled the last wheel
+input (the shift is tied to the input about to be sent, not the one
+before). A renderer that handled input but drew nothing still sends a
+frame with no damage, so the browser learns where the page is. The
 scroll bars stay where they were meanwhile.
 
 **Input and the rest of the UI.** The facade sends pointer events (with
