@@ -497,7 +497,7 @@ begin
     while (Skip < Lengths[LastText - First]) and
           (TTextBox(Item^.Box).Text[StartsAt[LastText - First] + Lengths[LastText - First] - 1 - Skip] = ' ') do
       Inc(Skip);
-    if (Skip > 0) and (Item^.CollapsibleSpaces or (Item^.Box.Style.Keyword(cpWhiteSpace) = kwPreWrap)) then
+    if (Skip > 0) and (Item^.CollapsibleSpaces or (Item^.Box.Style.WhiteSpace = kwPreWrap)) then
     begin
       Lengths[LastText - First] := Lengths[LastText - First] - Skip;
       Widths[LastText - First] := MeasureTextRange(Item^, StartsAt[LastText - First], Lengths[LastText - First]);

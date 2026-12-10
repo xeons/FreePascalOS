@@ -71,6 +71,12 @@ type
     function SerializeProperty(Id: TCssPropertyId): string;
     { Whether display is none. }
     function IsDisplayNone: Boolean;
+    { white-space as one of its legacy keywords (normal, pre, nowrap,
+      pre-wrap, pre-line, break-spaces) from white-space-collapse and
+      text-wrap-mode; the pairs no keyword says are given as the nearest
+      (preserved breaks without wrapping as nowrap, preserved spaces as
+      pre-wrap or pre). }
+    function WhiteSpace: TCssKeyword;
     property References: LongInt read FReferences;
   end;
 
@@ -265,6 +271,8 @@ begin
       Result := Parts[0] + ' ' + Parts[1];
     cpGridRow, cpGridColumn, cpGridArea:
       Result := SerializeGridLines(Parts);
+    cpWhiteSpace: Result := SerializeWhiteSpace(Parts[0], Parts[1]);
+    cpTextWrap: Result := SerializeTextWrap(Parts[0], Parts[1]);
   else
     if AllSame then
       Result := Parts[0];
@@ -285,6 +293,23 @@ end;
 function TCssComputedStyle.IsDisplayNone: Boolean;
 begin
   Result := Keyword(cpDisplay) = kwNone;
+end;
+
+function TCssComputedStyle.WhiteSpace: TCssKeyword;
+var
+  Collapse, Mode: TCssKeyword;
+begin
+  Collapse := Keyword(cpWhiteSpaceCollapse);
+  Mode := Keyword(cpTextWrapMode);
+  Result := LegacyWhiteSpace(Collapse, Mode);
+  if Result <> kwInvalid then
+    Exit;
+  if Collapse = kwPreserveBreaks then
+    Result := kwNowrap
+  else if Mode = kwNowrap then
+    Result := kwPre
+  else
+    Result := kwPreWrap;
 end;
 
 end.

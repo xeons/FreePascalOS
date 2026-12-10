@@ -404,6 +404,8 @@ begin
       Result := Values[0].Serialize + ' ' + Values[1].Serialize + ' ' + Values[2].Serialize;
     cpFlexFlow:
       Result := Values[0].Serialize + ' ' + Values[1].Serialize;
+    cpWhiteSpace: Result := SerializeWhiteSpace(Values[0].Serialize, Values[1].Serialize);
+    cpTextWrap: Result := SerializeTextWrap(Values[0].Serialize, Values[1].Serialize);
     cpGridRow, cpGridColumn:
       if Values[0].Equals(Values[1]) and (Values[0].Kind = vkCustomIdent) then
         Result := Values[0].Serialize

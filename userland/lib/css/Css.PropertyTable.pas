@@ -92,8 +92,11 @@ const
       Animation: atLength),
     (Group: pgInheritedText; Initial: 'normal'; Grammar: 'normal | <length-percentage>'; Compute: cmpLength;
       Animation: atLength),
-    (Group: pgInheritedText; Initial: 'normal'; Grammar: 'normal | pre | nowrap | pre-wrap | pre-line | break-spaces';
-      Compute: cmpKeyword; Animation: atDiscrete),
+    (Group: pgInheritedText; Initial: 'collapse'; Grammar: 'collapse | preserve | preserve-breaks | ' +
+      'preserve-spaces | break-spaces'; Compute: cmpKeyword; Animation: atDiscrete),
+    (Group: pgInheritedText; Initial: 'wrap'; Grammar: 'wrap | nowrap'; Compute: cmpKeyword; Animation: atDiscrete),
+    (Group: pgInheritedText; Initial: 'auto'; Grammar: 'auto | balance | stable | pretty'; Compute: cmpKeyword;
+      Animation: atDiscrete),
     (Group: pgInheritedText; Initial: 'normal'; Grammar: 'normal | break-all | keep-all | break-word';
       Compute: cmpKeyword; Animation: atDiscrete),
     (Group: pgInheritedText; Initial: 'normal'; Grammar: 'normal | break-word | anywhere'; Compute: cmpKeyword;
@@ -423,6 +426,8 @@ const
     (Group: pgNone; Initial: '0'; Grammar: '@radius-corner'; Compute: cmpValue; Animation: atLength),
 
     { shorthands (Css.Shorthands expands them) }
+    (Group: pgNone; Initial: ''; Grammar: ''; Compute: cmpKeyword; Animation: atNone),
+    (Group: pgNone; Initial: ''; Grammar: ''; Compute: cmpKeyword; Animation: atNone),
     (Group: pgNone; Initial: ''; Grammar: ''; Compute: cmpKeyword; Animation: atNone),
     (Group: pgNone; Initial: ''; Grammar: ''; Compute: cmpKeyword; Animation: atNone),
     (Group: pgNone; Initial: ''; Grammar: ''; Compute: cmpKeyword; Animation: atNone),

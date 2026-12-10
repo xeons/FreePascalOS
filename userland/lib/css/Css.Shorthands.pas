@@ -35,18 +35,26 @@ unit Css.Shorthands;
 interface
 
 uses
-  Css.Tokens, Css.Values, Css.PropertyIds;
+  Css.Tokens, Css.Keywords, Css.Values, Css.PropertyIds;
 
 { The longhands Id sets, in the canonical order. }
 function ShorthandLonghands(Id: TCssPropertyId): TCssPropertyIdArray;
 { Parses a shorthand's value (Cursor's whole range); Values gets one
   new value per longhand of ShorthandLonghands(Id). False when invalid. }
 function ExpandShorthand(Id: TCssPropertyId; Cursor: TCssTokenCursor; out Values: TCssValueArray): Boolean;
+{ The white-space keyword a white-space-collapse and text-wrap-mode pair
+  is (normal, pre, nowrap, pre-wrap, pre-line, break-spaces), kwInvalid
+  when no single keyword says it. }
+function LegacyWhiteSpace(Collapse, Mode: TCssKeyword): TCssKeyword;
+{ The shorthand text of white-space and text-wrap from their longhands'
+  texts: the legacy keyword, else the parts not at their initial values. }
+function SerializeWhiteSpace(const Collapse, Mode: string): string;
+function SerializeTextWrap(const Mode, Style: string): string;
 
 implementation
 
 uses
-  Css.Atoms, Css.Keywords, Css.Units, Css.Colors, Css.Grammar, Css.ValueParser, Css.ColorParser, Css.Images,
+  Css.Atoms, Css.Units, Css.Colors, Css.Grammar, Css.ValueParser, Css.ColorParser, Css.Images,
   Css.InitialValues, Css.BoxParsers, Css.GridParsers, Css.TextParsers;
 
 function Ids(const List: array of TCssPropertyId): TCssPropertyIdArray;
@@ -138,6 +146,8 @@ begin
     cpColumns: Result := Ids([cpColumnWidth, cpColumnCount]);
     cpColumnRule: Result := Ids([cpColumnRuleWidth, cpColumnRuleStyle, cpColumnRuleColor]);
     cpContainer: Result := Ids([cpContainerName, cpContainerType]);
+    cpWhiteSpace: Result := Ids([cpWhiteSpaceCollapse, cpTextWrapMode]);
+    cpTextWrap: Result := Ids([cpTextWrapMode, cpTextWrapStyle]);
   else
     Result := nil;
   end;
@@ -1167,6 +1177,95 @@ begin
       Put(Expansion, Expansion.Longhands[Index], Values[Index]);
 end;
 
+{ ---- white space ---- }
+
+function LegacyWhiteSpace(Collapse, Mode: TCssKeyword): TCssKeyword;
+begin
+  Result := kwInvalid;
+  case Collapse of
+    kwCollapse:
+      if Mode = kwNowrap then
+        Result := kwNowrap
+      else
+        Result := kwNormal;
+    kwPreserve:
+      if Mode = kwNowrap then
+        Result := kwPre
+      else
+        Result := kwPreWrap;
+    kwPreserveBreaks:
+      if Mode = kwWrap then
+        Result := kwPreLine;
+    kwBreakSpaces:
+      if Mode = kwWrap then
+        Result := kwBreakSpaces;
+  end;
+end;
+
+function SerializeWhiteSpace(const Collapse, Mode: string): string;
+var
+  Legacy: TCssKeyword;
+begin
+  Legacy := LegacyWhiteSpace(KeywordOfAtom(FindAtom(Collapse)), KeywordOfAtom(FindAtom(Mode)));
+  if Legacy <> kwInvalid then
+    Result := KeywordName(Legacy)
+  else if Mode = 'wrap' then
+    Result := Collapse
+  else if Collapse = 'collapse' then
+    Result := Mode
+  else
+    Result := Collapse + ' ' + Mode;
+end;
+
+function SerializeTextWrap(const Mode, Style: string): string;
+begin
+  if Style = 'auto' then
+    Result := Mode
+  else if Mode = 'wrap' then
+    Result := Style
+  else
+    Result := Mode + ' ' + Style;
+end;
+
+{ white-space (CSS Text 4): one of the legacy keywords, each a pair of
+  white-space-collapse and text-wrap-mode, or those two in any order. }
+function ExpandWhiteSpace(var Expansion: TExpansion; var Cursor: TCssTokenCursor): Boolean;
+var
+  Collapse, Mode: TCssKeyword;
+begin
+  Collapse := kwInvalid;
+  Mode := kwWrap;
+  case PeekKeyword(Cursor) of
+    kwNormal: Collapse := kwCollapse;
+    kwPre:
+      begin
+        Collapse := kwPreserve;
+        Mode := kwNowrap;
+      end;
+    kwNowrap:
+      begin
+        { nowrap alone is the legacy keyword; as a text-wrap-mode it
+          comes out the same. }
+        Collapse := kwCollapse;
+        Mode := kwNowrap;
+      end;
+    kwPreWrap: Collapse := kwPreserve;
+    kwPreLine: Collapse := kwPreserveBreaks;
+  end;
+  if Collapse <> kwInvalid then
+  begin
+    Cursor.NextNonWhitespace;
+    if Cursor.AtEndIgnoringWhitespace then
+    begin
+      Put(Expansion, cpWhiteSpaceCollapse, NewKeyword(Collapse));
+      Put(Expansion, cpTextWrapMode, NewKeyword(Mode));
+      Exit(True);
+    end;
+    Exit(False);
+  end;
+  Result := ExpandAnyOrder(Expansion, Cursor);
+end;
+
 { ---- transitions and animations ---- }
 
 function ExpandTransition(var Expansion: TExpansion; var Cursor: TCssTokenCursor): Boolean;
@@ -1412,8 +1511,9 @@ begin
         [cpBorderInlineStartStyle, cpBorderInlineEndStyle], [cpBorderInlineStartColor, cpBorderInlineEndColor]);
     cpBorderRadius: Result := ExpandBorderRadius(Expansion, Cursor);
     cpBorderImage: Result := ExpandBorderImage(Expansion, Cursor);
-    cpOutline, cpFlexFlow, cpTextDecoration, cpColumns, cpColumnRule:
+    cpOutline, cpFlexFlow, cpTextDecoration, cpColumns, cpColumnRule, cpTextWrap:
       Result := ExpandAnyOrder(Expansion, Cursor);
+    cpWhiteSpace: Result := ExpandWhiteSpace(Expansion, Cursor);
     cpBackground: Result := ExpandBackground(Expansion, Cursor);
     cpBackgroundPosition: Result := ExpandPositionPair(Expansion, Cursor, cpBackgroundPositionX,
       cpBackgroundPositionY);

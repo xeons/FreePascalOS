@@ -281,6 +281,20 @@ end;
 
 procedure TestShorthands;
 begin
+  { white-space and text-wrap are shorthands of white-space-collapse,
+    text-wrap-mode and text-wrap-style (CSS Text 4). }
+  CheckShorthand('white-space', 'pre', 'white-space: pre;');
+  CheckShorthand('white-space', 'preserve nowrap', 'white-space: pre;');
+  CheckShorthand('white-space', 'nowrap', 'white-space: nowrap;');
+  CheckShorthand('white-space', 'pre-line', 'white-space: pre-line;');
+  CheckShorthand('white-space', 'break-spaces', 'white-space: break-spaces;');
+  CheckShorthand('white-space', 'preserve-breaks nowrap', 'white-space: preserve-breaks nowrap;');
+  CheckShorthand('white-space', 'pre nowrap', '(invalid)');
+  CheckShorthand('text-wrap', 'balance', 'text-wrap: balance;');
+  CheckShorthand('text-wrap', 'nowrap', 'text-wrap: nowrap;');
+  CheckShorthand('text-wrap', 'pretty nowrap', 'text-wrap: nowrap pretty;');
+  CheckLonghand('white-space', 'pre-wrap', 'white-space-collapse', 'preserve');
+  CheckLonghand('text-wrap', 'nowrap', 'text-wrap-mode', 'nowrap');
   { Vendor prefixed aliases are the same properties. }
   CheckLonghand('-webkit-transition-duration', '2s', 'transition-duration', '2s');
   CheckLonghand('-webkit-flex-direction', 'column', 'flex-direction', 'column');

@@ -85,7 +85,7 @@ type
     cpFontSizeAdjust, cpLineHeight,
     { inherited text }
     cpColor, cpTextAlign, cpTextAlignLast, cpTextIndent, cpTextTransform, cpLetterSpacing,
-    cpWordSpacing, cpWhiteSpace, cpWordBreak, cpOverflowWrap, cpHyphens, cpTabSize, cpLineBreak,
+    cpWordSpacing, cpWhiteSpaceCollapse, cpTextWrapMode, cpTextWrapStyle, cpWordBreak, cpOverflowWrap, cpHyphens, cpTabSize, cpLineBreak,
     cpTextJustify, cpTextShadow, cpTextUnderlinePosition, cpTextUnderlineOffset, cpTextDecorationSkipInk,
     cpTextRendering,
     { inherited box }
@@ -180,7 +180,7 @@ type
     cpBackgroundPosition, cpMask, cpMaskPosition, cpFont, cpFontVariant, cpFlex, cpFlexFlow, cpGrid, cpGridTemplate,
     cpGridRow, cpGridColumn, cpGridArea, cpGap, cpPlaceContent, cpPlaceItems, cpPlaceSelf,
     cpOverflow, cpListStyle, cpTextDecoration, cpTransition, cpAnimation, cpColumns,
-    cpColumnRule, cpContainer,
+    cpColumnRule, cpContainer, cpWhiteSpace, cpTextWrap,
 
     { a custom property (--name); its name is kept with the declaration }
     cpCustom);
@@ -193,7 +193,7 @@ const
   FirstLogical = cpMarginBlockStart;
   LastLogical = cpBorderEndEndRadius;
   FirstShorthand = cpMargin;
-  LastShorthand = cpContainer;
+  LastShorthand = cpTextWrap;
   LonghandCount = Ord(Pred(cpMargin));
   PhysicalCount = Ord(cpAnimationComposition);
 

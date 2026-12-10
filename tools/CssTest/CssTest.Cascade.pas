@@ -442,6 +442,30 @@ end;
   preference where color-scheme allows dark, light otherwise; inside a
   shadow or a gradient it computes to a color too. scrollbar-color and
   text-underline-offset inherit. }
+{ white-space is a shorthand: text-wrap changes its wrapping part only. }
+procedure TestWhiteSpace;
+var
+  S: TStyler;
+  Html, Pre, Inner: TTestElement;
+begin
+  StartStyler(S, False);
+  try
+    Html := AddElement(nil, 'html', []);
+    S.Root := Html;
+    Pre := AddElement(Html, 'pre', []);
+    Inner := AddElement(Pre, 'span', ['style', 'text-wrap: wrap']);
+    AddSheet(S, 'pre { white-space: pre }', coAuthor);
+    StyleAll(S);
+    CheckComputed(Pre, 'white-space', 'pre', 'white-space: pre');
+    Check(Pre.Style.WhiteSpace = kwPre, 'white-space: pre as a keyword');
+    CheckComputed(Inner, 'white-space', 'pre-wrap', 'text-wrap: wrap inside white-space: pre');
+    Check(Inner.Style.WhiteSpace = kwPreWrap, 'text-wrap: wrap inside white-space: pre as a keyword');
+    CheckComputed(Inner, 'text-wrap', 'wrap', 'text-wrap computed');
+  finally
+    StopStyler(S);
+  end;
+end;
+
 procedure TestColorSchemes;
 var
   S: TStyler;
@@ -670,6 +694,7 @@ begin
   TestUserAgentSheet;
   TestMediaQueries;
   TestColorSchemes;
+  TestWhiteSpace;
   TestColors;
   TestCustomPropertySets;
   TestCustomPropertySharing;
