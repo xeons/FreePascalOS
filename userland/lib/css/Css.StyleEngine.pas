@@ -109,12 +109,18 @@ type
       style of FPseudoOwner (entry indexes and their pseudo-elements), for
       its pseudo-elements' styles right after. }
     FPseudoOwner: TCssElement;
+    { The element (and whether a pseudo-element of it) being computed,
+      for the container query units, and whether they were used. }
+    FComputing: TCssElement;
+    FComputingPseudo: Boolean;
+    FContainerUnitsUsed: Boolean;
     FPseudoEntries: TCssIntegerArray;
     FPseudoKinds: array of TCssPseudoElement;
     FPseudoCount: Integer;
     procedure EnsureIndex;
     procedure RecordPseudoCandidate(EntryIndex: Integer; PseudoElement: TCssPseudoElement);
     procedure RecordedPseudoCandidates(PseudoElement: TCssPseudoElement; out Count: Integer);
+    procedure ContainerSizes(out InlineSize, BlockSize: Double);
     procedure ClearSharing;
     function FindShared(Hash: LongWord; Parent: TCssComputedStyle; Flags: LongWord; Count: Integer): TCssComputedStyle;
     procedure AddShared(Hash: LongWord; Parent: TCssComputedStyle; Flags: LongWord; Count: Integer;
@@ -187,7 +193,7 @@ type
 implementation
 
 uses
-  SysUtils, Css.Properties, Css.Keywords, Css.ComputedValues, Css.UserAgentStyleSheet;
+  SysUtils, Css.Properties, Css.Keywords, Css.ComputedValues, Css.UserAgentStyleSheet, Css.ContainerQueries;
 
 const
   SharingCacheLimit = 4096;
@@ -296,6 +302,7 @@ begin
   ClearSharing;
   FreeAndNil(FComputer);
   FComputer := TCssStyleComputer.Create(FStructCache, FIndex, FEnvironment);
+  FComputer.ContainerSizes := @ContainerSizes;
   FMatcher.Refresh;
   FDirty := False;
 end;
@@ -496,9 +503,13 @@ procedure TCssStyleEngine.MatchScopeRules(Index: TCssRuleIndex; Element: TCssEle
 var
   CandidateCount, Position: Integer;
   Entry: PCssRuleEntry;
-  SavedHost: TCssElement;
+  SavedHost, Styled: TCssElement;
 begin
   Index.Candidates(FAdapter, Element, FCandidates, CandidateCount);
+  { The element whose containers a container query asks about. }
+  Styled := Element;
+  if Target <> nil then
+    Styled := Target;
   SavedHost := FMatcher.ShadowHost;
   FMatcher.ShadowHost := ShadowHost;
   try
@@ -511,6 +522,9 @@ begin
       if AuthorOnly and (Entry^.Origin <> coAuthor) then
         Continue;
       if not FMatcher.Matches(Entry^.Selector, Element, PseudoElement) then
+        Continue;
+      if (Entry^.Container <> nil) and not ContainerRulesHold(Entry^.Container, FAdapter, Styled,
+        not (PseudoElement in [peNone, peSlotted, pePart]), FEnvironment) then
         Continue;
       if (PseudoElement = peSlotted) and not FMatcher.SlottedArgumentMatches(Entry^.Selector, Target) then
         Continue;
@@ -632,6 +646,14 @@ begin
     end;
     if not FMatcher.Matches(Entry^.Selector, Element, PseudoElement) then
       Continue;
+    if Entry^.Container <> nil then
+    begin
+      { Whether it holds depends on the containers, which elements
+        sharing a parent style need not share. }
+      Shareable := False;
+      if not ContainerRulesHold(Entry^.Container, FAdapter, Element, PseudoElement <> peNone, FEnvironment) then
+        Continue;
+    end;
     Inc(FStatistics.SelectorsMatched);
     AddCascadeBlock(FItems, ItemCount, Entry^.Block, Entry^.Origin, False, Entry^.LayerRank,
       Entry^.Specificity, Entry^.Order);
@@ -688,10 +710,17 @@ begin
   end;
   RunCascade(FItems, ItemCount, WritingModeOfStyle(Parent),
     (Parent <> nil) and (Parent.Keyword(cpDirection) = kwRtl), Cascaded);
+  FComputing := Element;
+  FComputingPseudo := PseudoElement <> peNone;
+  FContainerUnitsUsed := False;
   if IsRoot then
     Result := FComputer.Compute(Cascaded, Parent, nil, True)
   else
     Result := FComputer.Compute(Cascaded, Parent, FRootStyle, False);
+  FComputing := nil;
+  { Container query units make the style depend on the containers. }
+  if FContainerUnitsUsed then
+    Shareable := False;
   Result.PseudoElement := PseudoElement;
   Inc(FStatistics.StylesComputed);
   if IsRoot then
@@ -701,6 +730,21 @@ begin
   end;
   if Shareable then
     AddShared(Hash, Parent, Flags, SignatureCount, Result);
+end;
+
+procedure TCssStyleEngine.ContainerSizes(out InlineSize, BlockSize: Double);
+var
+  Width, Height: Double;
+begin
+  InlineSize := -1;
+  BlockSize := -1;
+  if FComputing = nil then
+    Exit;
+  FContainerUnitsUsed := True;
+  if FindSizeContainer(FAdapter, FComputing, FComputingPseudo, False, Width, Height) then
+    InlineSize := Width;
+  if FindSizeContainer(FAdapter, FComputing, FComputingPseudo, True, Width, Height) then
+    BlockSize := Height;
 end;
 
 function TCssStyleEngine.ResolveStyle(Element: TCssElement; ParentStyle: TCssComputedStyle): TCssComputedStyle;

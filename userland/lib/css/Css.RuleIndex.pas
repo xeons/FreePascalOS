@@ -58,6 +58,10 @@ type
     LayerRank: Word;
     { Index of the layer node until ranks are known. }
     LayerNode: LongInt;
+    { The innermost @container around the rule, nil for none: it and
+      the ones around it must hold for the element
+      (Css.ContainerQueries). }
+    Container: TCssContainerRule;
   end;
   PCssRuleEntry = ^TCssRuleEntry;
 
@@ -90,6 +94,9 @@ type
     FFontFaces: array of TCssFontFaceRule;
     FRegistered: array of TCssRegisteredProperty;
     FEnvironment: TCssMediaEnvironment;
+    { The @container being indexed, and how many entries have one. }
+    FContainer: TCssContainerRule;
+    FContainerEntries: Integer;
     procedure AddToBucket(Kind: Integer; Key: TCssAtom; Entry: LongInt);
     procedure AddEntry(Selector: TCssComplexSelector; Block: TCssDeclarationBlock; Specificity: LongWord;
       Origin: TCssOrigin; Layer: LongInt);
@@ -125,6 +132,8 @@ type
     function RegisteredCount: Integer;
     function RegisteredAt(Index: Integer): TCssRegisteredProperty;
     property Count: Integer read FCount;
+    { Entries inside @container rules: styles depend on container sizes. }
+    property ContainerEntryCount: Integer read FContainerEntries;
     function Bytes: PtrUInt;
   end;
 
@@ -164,6 +173,8 @@ var
 begin
   FEntries := nil;
   FCount := 0;
+  FContainerEntries := 0;
+  FContainer := nil;
   for Kind := 0 to 2 do
     FBucketMaps[Kind].Clear;
   FBuckets := nil;
@@ -228,6 +239,9 @@ begin
   FEntries[Index].Origin := Origin;
   FEntries[Index].LayerNode := Layer;
   FEntries[Index].LayerRank := 0;
+  FEntries[Index].Container := FContainer;
+  if FContainer <> nil then
+    Inc(FContainerEntries);
   { The most selective key of the subject compound. }
   KeyKind := -1;
   Key := NoAtom;
@@ -351,6 +365,7 @@ var
   Import: TCssImportRule;
   Target: LongInt;
   Registered: TCssRegisteredProperty;
+  Saved: TCssContainerRule;
 begin
   case Rule.Kind of
     rkStyle:
@@ -378,7 +393,15 @@ begin
       if TCssSupportsRule(Rule).Matches then
         AddRules(TCssGroupingRule(Rule).Rules, Origin, Layer);
     rkContainer:
-      { Container queries are not evaluated yet: no container matches. };
+      begin
+        Saved := FContainer;
+        FContainer := TCssContainerRule(Rule);
+        try
+          AddRules(TCssGroupingRule(Rule).Rules, Origin, Layer);
+        finally
+          FContainer := Saved;
+        end;
+      end;
     rkLayerBlock:
       AddRules(TCssGroupingRule(Rule).Rules, Origin, DeclareLayer(Layer, TCssLayerBlockRule(Rule).Name));
     rkLayerStatement:

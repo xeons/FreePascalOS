@@ -54,6 +54,11 @@ uses
 type
   TCssInitialStructs = array[TCssStructGroup] of PCssStyleStruct;
 
+  { The inline size of the nearest container answering the inline axis
+    and the block size of the nearest one answering both, in px; a
+    negative size when there is no such container. }
+  TCssContainerSizesQuery = procedure(out InlineSize, BlockSize: Double) of object;
+
   TCssComputeContext = record
     Parent: TCssComputedStyle;
     IsRoot: Boolean;
@@ -67,6 +72,12 @@ type
     EnvironmentDark: Boolean;
     { em and percentages relative to the parent's font size. }
     ForFontSize: Boolean;
+    { The container query units' bases: asked of ContainerSizes when one
+      is first met (the query containers' inline and block sizes, the
+      small viewport's where there is none). }
+    ContainerSizes: TCssContainerSizesQuery;
+    ContainerSizesKnown: Boolean;
+    ContainerInline, ContainerBlock: Double;
   end;
 
   TCssStyleComputer = class
@@ -76,6 +87,7 @@ type
     FIndex: TCssRuleIndex;
     FEnvironment: TCssMediaEnvironment;
     FSubstitutions: TCssSubstitutionCache;
+    FContainerSizes: TCssContainerSizesQuery;
     procedure BuildInitialStructs;
   public
     constructor Create(Cache: TCssStructCache; Index: TCssRuleIndex; const Environment: TCssMediaEnvironment);
@@ -91,6 +103,9 @@ type
       initial values of the rest. }
     function AnonymousStyle(Parent: TCssComputedStyle): TCssComputedStyle;
     property InitialStructs: TCssInitialStructs read FInitial;
+    { Where the next Compute finds the container query units' bases
+      (nil: the small viewport's). }
+    property ContainerSizes: TCssContainerSizesQuery read FContainerSizes write FContainerSizes;
   end;
 
 { px of a length leaf in a context (the calc() resolver). }
@@ -122,6 +137,28 @@ begin
     Em := Context^.FontSize;
   Inline := Context^.ViewportWidth;
   Block := Context^.ViewportHeight;
+  if UnitValue in [cuCqw, cuCqh, cuCqi, cuCqb, cuCqmin, cuCqmax] then
+  begin
+    if not Context^.ContainerSizesKnown then
+    begin
+      Context^.ContainerSizesKnown := True;
+      Context^.ContainerInline := -1;
+      Context^.ContainerBlock := -1;
+      if Assigned(Context^.ContainerSizes) then
+        Context^.ContainerSizes(Context^.ContainerInline, Context^.ContainerBlock);
+    end;
+    if Context^.ContainerInline >= 0 then
+      Inline := Context^.ContainerInline;
+    if Context^.ContainerBlock >= 0 then
+      Block := Context^.ContainerBlock;
+    case UnitValue of
+      cuCqw, cuCqi: Exit(Value * Inline / 100);
+      cuCqh, cuCqb: Exit(Value * Block / 100);
+      cuCqmin: Exit(Value * Min(Inline, Block) / 100);
+    else
+      Exit(Value * Max(Inline, Block) / 100);
+    end;
+  end;
   case UnitValue of
     cuEm: Result := Value * Em;
     cuRem: Result := Value * Context^.RootFontSize;
@@ -133,13 +170,13 @@ begin
     cuRic: Result := Value * Context^.RootFontSize;
     cuLh: Result := Value * Context^.LineHeight;
     cuRlh: Result := Value * Context^.RootLineHeight;
-    cuVw, cuSvw, cuLvw, cuDvw, cuCqw: Result := Value * Context^.ViewportWidth / 100;
-    cuVh, cuSvh, cuLvh, cuDvh, cuCqh: Result := Value * Context^.ViewportHeight / 100;
-    cuVi, cuSvi, cuLvi, cuDvi, cuCqi: Result := Value * Inline / 100;
-    cuVb, cuSvb, cuLvb, cuDvb, cuCqb: Result := Value * Block / 100;
-    cuVmin, cuSvmin, cuLvmin, cuDvmin, cuCqmin:
+    cuVw, cuSvw, cuLvw, cuDvw: Result := Value * Context^.ViewportWidth / 100;
+    cuVh, cuSvh, cuLvh, cuDvh: Result := Value * Context^.ViewportHeight / 100;
+    cuVi, cuSvi, cuLvi, cuDvi: Result := Value * Inline / 100;
+    cuVb, cuSvb, cuLvb, cuDvb: Result := Value * Block / 100;
+    cuVmin, cuSvmin, cuLvmin, cuDvmin:
       Result := Value * Min(Context^.ViewportWidth, Context^.ViewportHeight) / 100;
-    cuVmax, cuSvmax, cuLvmax, cuDvmax, cuCqmax:
+    cuVmax, cuSvmax, cuLvmax, cuDvmax:
       Result := Value * Max(Context^.ViewportWidth, Context^.ViewportHeight) / 100;
     cuPercent:
       if Context^.ForFontSize then
@@ -995,6 +1032,7 @@ begin
     Context := Default(TCssComputeContext);
     Context.Parent := Parent;
     Context.IsRoot := IsRoot;
+    Context.ContainerSizes := FContainerSizes;
     Context.ViewportWidth := FEnvironment.Width;
     Context.ViewportHeight := FEnvironment.Height;
     Context.Resolution := FEnvironment.Resolution;

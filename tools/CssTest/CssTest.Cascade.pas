@@ -466,6 +466,73 @@ begin
   end;
 end;
 
+{ @container rules apply where their query container (the nearest
+  ancestor with a fitting container-type and name) has the size; before
+  layout no size query holds. style() asks a container's custom
+  properties. Siblings under different containers do not share styles. }
+procedure TestContainerQueries;
+var
+  S: TStyler;
+  Html, Wide, Narrow, WideCard, NarrowCard, WideText, NarrowText, Unnamed, Plain, Twin, TwinCard: TTestElement;
+begin
+  StartStyler(S, False);
+  try
+    Html := AddElement(nil, 'html', []);
+    S.Root := Html;
+    Wide := AddElement(Html, 'div', ['class', 'box', 'style', '--theme: dark']);
+    Narrow := AddElement(Html, 'div', ['class', 'box']);
+    WideCard := AddElement(Wide, 'p', []);
+    NarrowCard := AddElement(Narrow, 'p', []);
+    WideText := AddElement(WideCard, 'span', []);
+    NarrowText := AddElement(NarrowCard, 'span', []);
+    Twin := AddElement(Html, 'div', ['class', 'box']);
+    TwinCard := AddElement(Twin, 'p', []);
+    Unnamed := AddElement(Html, 'section', []);
+    Plain := AddElement(Unnamed, 'p', []);
+    Wide.ContentWidth := 800;
+    Wide.ContentHeight := 100;
+    Narrow.ContentWidth := 300;
+    Narrow.ContentHeight := 100;
+    Unnamed.ContentWidth := 800;
+    Unnamed.ContentHeight := 100;
+    AddSheet(S, '.box { container: card / inline-size } section { container-type: size }'#10 +
+      'p { margin-top: 1px }'#10 +
+      '@container card (min-width: 500px) { p { margin-top: 2px } span { margin-left: 5px } }'#10 +
+      '@container (inline-size < 400px) { p { margin-bottom: 3px } }'#10 +
+      '@container card (width > 60em) { p { padding-top: 4px } }'#10 +
+      '@container (height > 50px) { p { padding-left: 6px } }'#10 +
+      '@container style(--theme: dark) { span { color: rgb(1, 2, 3) } }'#10 +
+      '@container card (min-width: 500px) { @container (min-width: 900px) { p { padding-right: 7px } } }'#10 +
+      'span { width: 50cqw; height: 10cqh }', coAuthor);
+    StyleAll(S);
+    CheckComputed(WideCard, 'margin-top', '1px', 'no size query holds before layout');
+    Wide.LaidOut := True;
+    Narrow.LaidOut := True;
+    Unnamed.LaidOut := True;
+    Twin.LaidOut := True;
+    Twin.ContentWidth := 900;
+    S.Engine.TreeChanged;
+    StyleAll(S);
+    CheckComputed(WideCard, 'margin-top', '2px', '@container card (min-width: 500px) in a wide container');
+    CheckComputed(NarrowCard, 'margin-top', '1px', '@container card (min-width: 500px) in a narrow container');
+    CheckComputed(TwinCard, 'margin-top', '2px', 'containers sharing a style have children styled apart');
+    CheckComputed(WideText, 'margin-left', '5px', 'the query container is the nearest one, not the parent');
+    CheckComputed(NarrowText, 'margin-left', '0px', 'a sibling subtree in a narrow container shares nothing');
+    CheckComputed(NarrowCard, 'margin-bottom', '3px', 'inline-size in an unnamed query');
+    CheckComputed(WideCard, 'padding-top', '0px', 'em in a container query is the container''s');
+    CheckComputed(WideCard, 'padding-left', '0px', 'an inline-size container cannot answer height');
+    CheckComputed(Plain, 'padding-left', '6px', 'a size container answers height');
+    CheckComputed(WideText, 'color', 'rgb(1, 2, 3)', 'style() of a custom property');
+    CheckComputed(NarrowText, 'color', 'rgb(0, 0, 0)', 'style() not matching');
+    CheckComputed(WideCard, 'padding-right', '0px', 'nested @container rules must all hold');
+    CheckComputed(WideText, 'width', '400px', 'cqw against the nearest inline-size container');
+    CheckComputed(NarrowText, 'width', '150px', 'cqw against another container (no shared style)');
+    CheckComputed(WideText, 'height', '80px', 'cqh without a size container is the small viewport''s');
+  finally
+    StopStyler(S);
+  end;
+end;
+
 procedure TestColorSchemes;
 var
   S: TStyler;
@@ -695,6 +762,7 @@ begin
   TestMediaQueries;
   TestColorSchemes;
   TestWhiteSpace;
+  TestContainerQueries;
   TestColors;
   TestCustomPropertySets;
   TestCustomPropertySharing;

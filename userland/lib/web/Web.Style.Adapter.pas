@@ -40,11 +40,17 @@ unit Web.Style.Adapter;
 interface
 
 uses
-  Web.Atoms, Web.Namespaces, Web.Dom, Css.Atoms, Css.Declarations, Css.ElementAdapter;
+  Web.Atoms, Web.Namespaces, Web.Dom, Css.Atoms, Css.Declarations, Css.ElementAdapter, Css.ComputedStyle;
 
 type
+  { The content box size of a principal box (a TLayoutBox) from the last
+    layout; False when it has none. }
+  TContainerSizeEvent = function(Box: TObject; out Width, Height: Double): Boolean of object;
+
   TDomElementAdapter = class(TCssElementAdapter)
   private
+    FOnContainerSize: TContainerSizeEvent;
+    FContainersQueried: Boolean;
     FDocument: TDocument;
     { The classes of the detached element asked about last. }
     FDetachedClasses: TCssAtomArray;
@@ -83,6 +89,13 @@ type
     function HasShadowTrees: Boolean; override;
     function HasPart(Element: TCssElement; const Name: string): Boolean; override;
     function HasCustomState(Element: TCssElement; const Name: string): Boolean; override;
+    function ComputedStyleOf(Element: TCssElement): TCssComputedStyle; override;
+    { The size from OnContainerSize, noted in the element's node data. }
+    function ContainerSize(Element: TCssElement; out Width, Height: Double): Boolean; override;
+    property OnContainerSize: TContainerSizeEvent read FOnContainerSize write FOnContainerSize;
+    { Some element's size was asked (the layout then checks the sizes it
+      lays out against what was told). }
+    property ContainersQueried: Boolean read FContainersQueried;
     property Document: TDocument read FDocument;
     { Some selector asked for an element's directionality (:dir()): text
       changes may then change styles (Web.Dom.Directionality). }
@@ -465,6 +478,30 @@ begin
     Result := nil
   else
     Result := Data^.StyleAttribute;
+end;
+
+function TDomElementAdapter.ComputedStyleOf(Element: TCssElement): TCssComputedStyle;
+begin
+  Result := StyleOf(TElement(Element));
+end;
+
+function TDomElementAdapter.ContainerSize(Element: TCssElement; out Width, Height: Double): Boolean;
+var
+  Data: PNodeData;
+begin
+  Width := 0;
+  Height := 0;
+  Result := False;
+  Data := ExistingNodeData(TElement(Element));
+  if Data = nil then
+    Exit;
+  if (Data^.Box <> nil) and Assigned(FOnContainerSize) then
+    Result := FOnContainerSize(Data^.Box, Width, Height);
+  Data^.ContainerQueried := True;
+  Data^.QueriedKnown := Result;
+  Data^.QueriedWidth := Width;
+  Data^.QueriedHeight := Height;
+  FContainersQueried := True;
 end;
 
 function TDomElementAdapter.PresentationalHints(Element: TCssElement): TCssDeclarationBlock;

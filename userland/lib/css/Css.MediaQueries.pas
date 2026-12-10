@@ -82,6 +82,11 @@ type
       are multiplied by, lengths and media features staying; 0 or 1
       for none. }
     TextZoom: Double;
+    { A container query (Css.ContainerQueries): Width and Height are the
+      query container's content box, these its sizes along the inline
+      and block axes, and the inline-size and block-size features exist. }
+    ForContainer: Boolean;
+    InlineSize, BlockSize: Double;
   end;
 
   TCssMediaConditionKind = (mcAnd, mcOr, mcNot, mcFeature, mcUnknown);
@@ -819,6 +824,10 @@ begin
   else if Name = 'device-width' then Result := EvaluateRange(Condition, Environment.DeviceWidth, ucLength, Environment)
   else if Name = 'device-height' then
     Result := EvaluateRange(Condition, Environment.DeviceHeight, ucLength, Environment)
+  else if Environment.ForContainer and (Name = 'inline-size') then
+    Result := EvaluateRange(Condition, Environment.InlineSize, ucLength, Environment)
+  else if Environment.ForContainer and (Name = 'block-size') then
+    Result := EvaluateRange(Condition, Environment.BlockSize, ucLength, Environment)
   else if Name = 'aspect-ratio' then
     Result := EvaluateRange(Condition, Environment.Width / Max(1, Environment.Height), ucNumber, Environment)
   else if Name = 'device-aspect-ratio' then

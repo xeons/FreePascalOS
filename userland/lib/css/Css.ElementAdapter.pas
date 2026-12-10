@@ -49,7 +49,7 @@ unit Css.ElementAdapter;
 interface
 
 uses
-  Css.Atoms, Css.Declarations;
+  Css.Atoms, Css.Declarations, Css.ComputedStyle;
 
 type
   TCssElement = Pointer;
@@ -142,6 +142,13 @@ type
       bgcolor, align): author origin declarations with specificity 0,
       before every author rule. nil when there are none. }
     function PresentationalHints(Element: TCssElement): TCssDeclarationBlock; virtual;
+    { Container queries (Css.ContainerQueries). The element's computed
+      style when it has one (ancestors are styled before their
+      descendants), nil otherwise; and its content box size from the
+      last layout, False when it has not been laid out (a size query
+      on it is false until it is: the host styles again after layout). }
+    function ComputedStyleOf(Element: TCssElement): TCssComputedStyle; virtual;
+    function ContainerSize(Element: TCssElement; out Width, Height: Double): Boolean; virtual;
   end;
 
 implementation
@@ -218,6 +225,18 @@ end;
 function TCssElementAdapter.PresentationalHints(Element: TCssElement): TCssDeclarationBlock;
 begin
   Result := nil;
+end;
+
+function TCssElementAdapter.ComputedStyleOf(Element: TCssElement): TCssComputedStyle;
+begin
+  Result := nil;
+end;
+
+function TCssElementAdapter.ContainerSize(Element: TCssElement; out Width, Height: Double): Boolean;
+begin
+  Width := 0;
+  Height := 0;
+  Result := False;
 end;
 
 end.

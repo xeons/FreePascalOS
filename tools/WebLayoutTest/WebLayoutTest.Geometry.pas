@@ -262,6 +262,46 @@ begin
   end;
 end;
 
+{ @container rules take effect once the containers are laid out: the
+  page is styled again in the same update, and again when a container's
+  size changes (a narrower viewport). cqw sizes against the container. }
+procedure CheckContainerQueries;
+const
+  Page = '<!doctype html><body style="margin:0"><style>' +
+    '.card { container-type: inline-size; width: 50%; padding: 0 10px }' +
+    '.item { height: 10px }' +
+    '@container (min-width: 300px) { .item { height: 40px } }' +
+    '.unit { width: 50cqw; height: 5px }' +
+    '</style><div class=card><div id=item class=item></div><div id=unit class=unit></div></div></body>';
+var
+  Document: TDocument;
+  Layout: TDocumentLayout;
+  ScriptLayout: TDocumentScriptLayout;
+  X, Y, Width, Height: Double;
+  Found: Boolean;
+begin
+  Layout := LayoutText(Page, 800, Document);
+  ScriptLayout := TDocumentScriptLayout.Create;
+  try
+    ScriptLayout.Layout := Layout;
+    Found := ScriptLayout.BorderBox(Document.GetElementById('item'), X, Y, Width, Height);
+    Check(Found and (Abs(Height - 40) < 0.5), 'geometry: an @container rule holds in a 400px container (' +
+      FloatToStr(Height) + ')');
+    Found := ScriptLayout.BorderBox(Document.GetElementById('unit'), X, Y, Width, Height);
+    Check(Found and (Abs(Width - 200) < 0.5), 'geometry: 50cqw of a 400px container (' + FloatToStr(Width) + ')');
+    Layout.SetViewport(500, 600, 1);
+    Layout.Update;
+    Found := ScriptLayout.BorderBox(Document.GetElementById('item'), X, Y, Width, Height);
+    Check(Found and (Abs(Height - 10) < 0.5), 'geometry: the @container rule stops holding in a 250px container (' +
+      FloatToStr(Height) + ')');
+    Found := ScriptLayout.BorderBox(Document.GetElementById('unit'), X, Y, Width, Height);
+    Check(Found and (Abs(Width - 125) < 0.5), 'geometry: 50cqw follows the container (' + FloatToStr(Width) + ')');
+  finally
+    ScriptLayout.Free;
+    FreeLayout(Layout, Document);
+  end;
+end;
+
 procedure CheckElementGeometry;
 var
   Document: TDocument;
@@ -335,6 +375,7 @@ begin
     CheckCollapsedBorders;
     CheckFormattingContextBesideFloats;
     CheckAspectRatio;
+    CheckContainerQueries;
     { A prefixed svg:svg (as XHTML writes it) is an SVG element: its
       height attribute sizes it. }
     Prefixed := Document.CreateElementNS('http://www.w3.org/2000/svg', 'svg:svg');

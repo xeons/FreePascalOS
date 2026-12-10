@@ -50,6 +50,9 @@ type
     HasText: Boolean;
     StyleAttribute: TCssDeclarationBlock;
     Style: TCssComputedStyle;
+    { The content box a layout would have given (container queries). }
+    LaidOut: Boolean;
+    ContentWidth, ContentHeight: Double;
     destructor Destroy; override;
     function Child(Position: Integer): TTestElement;
     function Attribute(const Name: string): string;
@@ -79,6 +82,8 @@ type
     function Direction(Element: TCssElement): TCssDirection; override;
     function QuirksMode: TCssQuirksMode; override;
     function StyleAttribute(Element: TCssElement): TCssDeclarationBlock; override;
+    function ComputedStyleOf(Element: TCssElement): TCssComputedStyle; override;
+    function ContainerSize(Element: TCssElement; out Width, Height: Double): Boolean; override;
   end;
 
 { A new element under Parent (nil for the root); Attributes are name,
@@ -347,6 +352,18 @@ end;
 function TTestAdapter.StyleAttribute(Element: TCssElement): TCssDeclarationBlock;
 begin
   Result := AsElement(Element).StyleAttribute;
+end;
+
+function TTestAdapter.ComputedStyleOf(Element: TCssElement): TCssComputedStyle;
+begin
+  Result := AsElement(Element).Style;
+end;
+
+function TTestAdapter.ContainerSize(Element: TCssElement; out Width, Height: Double): Boolean;
+begin
+  Width := AsElement(Element).ContentWidth;
+  Height := AsElement(Element).ContentHeight;
+  Result := AsElement(Element).LaidOut;
 end;
 
 end.
