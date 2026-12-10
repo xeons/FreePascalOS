@@ -64,6 +64,9 @@ type
     ViewportWidth, ViewportHeight: Single;
     { The part of the surface to draw (device pixels). }
     Damage: TRectangle;
+    { Or several parts drawn in one pass (Damage their bounding box):
+      the edges of a border resized stay strips, not all they enclose. }
+    Areas: array of TRectangle;
     { The surface's pixel (0, 0) shows the viewport's device pixel
       (ShiftX, ShiftY) (a frame painted into the visible part of its
       box); 0 for a whole viewport. }
@@ -578,7 +581,7 @@ begin
     DrawSurface(Raster.Canvas, Source, SourceRectangle, Destination.Left, Destination.Top, True, Raster.ItemOpacity)
   else if Run.Pixelated then
     DrawSurfaceStretched(Raster.Canvas, Source, SourceRectangle, Destination, True)
-  else if ScaledImage(Run.Image, Source, SourceRectangle, Width, Height, Raster.List.Revision, Scaled) then
+  else if ScaledImage(Run.Image, Source, SourceRectangle, Width, Height, Scaled) then
     DrawSurface(Raster.Canvas, Scaled, MakeRectangle(0, 0, Width, Height), Destination.Left, Destination.Top, True,
       Raster.ItemOpacity)
   else
@@ -1558,7 +1561,14 @@ begin
   Raster.Glyphs := nil;
   Raster.ItemOpacity := 255;
   BeginCanvas(Raster.Canvas, Surface);
-  SetRegionToRectangle(Region, View.Damage);
+  if Length(View.Areas) = 0 then
+    SetRegionToRectangle(Region, View.Damage)
+  else
+  begin
+    ClearRegion(Region);
+    for Index := 0 to High(View.Areas) do
+      AddRectangleToRegion(Region, View.Areas[Index]);
+  end;
   SetCanvasClip(Raster.Canvas, Region);
   FillRectangle(Raster.Canvas, View.Damage, List.CanvasColor);
   Index := 0;

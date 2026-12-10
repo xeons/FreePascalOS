@@ -41,6 +41,17 @@
 
   The root element's background (or the body's, when the root has
   none) paints the whole canvas, as CSS Backgrounds says.
+
+  Built again, a list copies the items of the boxes that did not change
+  from the last one (as Gecko's retained display lists keep the items
+  of frames not marked modified): each box remembers where its items
+  for each flow phase and as a layer went (TLayoutBox.PaintRanges), and
+  while neither it nor anything below it was marked changed since
+  (PaintStamp; SubtreePaintStamp of the boxes above: a text decoration)
+  and it is at the same place and size, the items are copied, with the
+  ranges of the boxes inside them, instead of being made again. A
+  change deep in the page rebuilds the boxes on its way up and copies
+  their siblings.
 }
 unit Web.Paint.Builder;
 
@@ -52,8 +63,38 @@ interface
 uses
   Web.Layout.Boxes, Web.Layout.Resources, Web.Paint.DisplayList;
 
-{ Fills List from the laid out tree under Root (the viewport box). }
-procedure BuildDisplayList(Root: TLayoutBox; Resources: TDocumentResources; List: TDisplayList);
+type
+  TRangeLogEntry = record
+    Box: TLayoutBox;
+    RangeIndex: Integer;
+    First: Integer;
+  end;
+
+  { What a build leaves for the next: its list (Previous once the next
+    build has a list of its own), the epoch it ran at and the record of
+    the ranges it made, in the order they ended. }
+  TBuildHistory = class
+  public
+    Previous: TDisplayList;
+    PreviousEpoch: LongWord;
+    PreviousLog: array of TRangeLogEntry;
+    PreviousLogCount: Integer;
+    Log: array of TRangeLogEntry;
+    LogCount: Integer;
+    { What the items depend on beyond the boxes. }
+    ViewportWidth, ViewportHeight: Single;
+    CanvasBox: TLayoutBox;
+    { Whether Previous may be copied from (the owner clears it when
+      kept items can no longer be trusted). }
+    Valid: Boolean;
+    { Items copied and made by the last build. }
+    CopiedItems, MadeItems: Integer;
+  end;
+
+{ Fills List from the laid out tree under Root (the viewport box);
+  with History, copying what did not change from its previous list. }
+procedure BuildDisplayList(Root: TLayoutBox; Resources: TDocumentResources; List: TDisplayList;
+  History: TBuildHistory = nil);
 
 implementation
 
@@ -99,7 +140,15 @@ type
       its origin (an inline box's text for its text mask). }
     InlineContainer: TLayoutBox;
     InlineX, InlineY: Single;
+    { Copying from the last build (nil: everything made anew). }
+    History: TBuildHistory;
+    Epoch: LongWord;
   end;
+
+const
+  { TBoxPaintRange.Kind: a flow phase (Ord(TPhase)), or a layer. }
+  RangeLayer = 3;
+  RangeLayerAlone = 4;
 
 procedure PaintLayer(var Builder: TBuilder; Box: TLayoutBox; X, Y: Single;
   WithDescendantLayers: Boolean = True); forward;
@@ -1270,11 +1319,162 @@ begin
     end;
 end;
 
+{ ---- copying what did not change ---- }
+
+{ The box's range of Kind, or -1. }
+function FindRange(Box: TLayoutBox; Kind: Byte): Integer;
+var
+  Index: Integer;
+begin
+  for Index := 0 to High(Box.PaintRanges) do
+    if Box.PaintRanges[Index].Kind = Kind then
+      Exit(Index);
+  Result := -1;
+end;
+
+{ Neither the box nor anything below it changed since Epoch, nor did a
+  box above it change what its whole subtree draws. }
+function UnchangedSince(Box: TLayoutBox; Epoch: LongWord): Boolean;
+var
+  Above: TLayoutBox;
+begin
+  if Box.PaintStamp >= Epoch then
+    Exit(False);
+  Above := Box;
+  while Above <> nil do
+  begin
+    if Above.SubtreePaintStamp >= Epoch then
+      Exit(False);
+    Above := Above.Parent;
+  end;
+  Result := True;
+end;
+
+procedure LogRange(var Builder: TBuilder; Box: TLayoutBox; RangeIndex: Integer);
+var
+  History: TBuildHistory;
+begin
+  History := Builder.History;
+  if History.LogCount >= Length(History.Log) then
+    SetLength(History.Log, History.LogCount * 2 + 256);
+  History.Log[History.LogCount].Box := Box;
+  History.Log[History.LogCount].RangeIndex := RangeIndex;
+  History.Log[History.LogCount].First := Box.PaintRanges[RangeIndex].First;
+  Box.PaintRanges[RangeIndex].LogIndex := History.LogCount;
+  Inc(History.LogCount);
+end;
+
+{ The items Box made for Kind at X, Y in the last build, copied when
+  nothing changed since; True then. }
+function CopyRange(var Builder: TBuilder; Box: TLayoutBox; Kind: Byte; X, Y: Single): Boolean;
+var
+  History: TBuildHistory;
+  RangeIndex, Delta, OldFirst, OldCount, LogIndex, Inner: Integer;
+  Range: ^TBoxPaintRange;
+  Entry: ^TRangeLogEntry;
+  InnerRange: ^TBoxPaintRange;
+begin
+  Result := False;
+  History := Builder.History;
+  if (History = nil) or not History.Valid or Builder.TextMask then
+    Exit;
+  RangeIndex := FindRange(Box, Kind);
+  if RangeIndex < 0 then
+    Exit;
+  Range := @Box.PaintRanges[RangeIndex];
+  if (Range^.Epoch <> History.PreviousEpoch) or (Range^.X <> X) or (Range^.Y <> Y) or
+     (Range^.Width <> Box.Width) or (Range^.Height <> Box.Height) or
+     not UnchangedSince(Box, History.PreviousEpoch) then
+    Exit;
+  OldFirst := Range^.First;
+  OldCount := Range^.Count;
+  LogIndex := Range^.LogIndex;
+  Delta := Builder.List.Count - OldFirst;
+  Builder.List.AppendRange(History.Previous, OldFirst, OldCount);
+  Inc(History.CopiedItems, OldCount);
+  { The ranges inside it ended just before it, after it began. }
+  if LogIndex >= 0 then
+  begin
+    Inner := LogIndex;
+    while (Inner > 0) and (History.PreviousLog[Inner - 1].First >= OldFirst) do
+      Dec(Inner);
+    while Inner < LogIndex do
+    begin
+      Entry := @History.PreviousLog[Inner];
+      InnerRange := @Entry^.Box.PaintRanges[Entry^.RangeIndex];
+      InnerRange^.First := InnerRange^.First + Delta;
+      InnerRange^.Epoch := Builder.Epoch;
+      LogRange(Builder, Entry^.Box, Entry^.RangeIndex);
+      Inc(Inner);
+    end;
+  end;
+  Range := @Box.PaintRanges[RangeIndex];
+  Range^.First := OldFirst + Delta;
+  Range^.Epoch := Builder.Epoch;
+  if OldCount > 0 then
+    LogRange(Builder, Box, RangeIndex)
+  else
+    Range^.LogIndex := -1;
+  Result := True;
+end;
+
+{ Box made the items from First for Kind at X, Y: kept for the next
+  build. }
+procedure KeepRange(var Builder: TBuilder; Box: TLayoutBox; Kind: Byte; X, Y: Single; First: Integer);
+var
+  RangeIndex: Integer;
+  Range: ^TBoxPaintRange;
+begin
+  if (Builder.History = nil) or Builder.TextMask then
+    Exit;
+  RangeIndex := FindRange(Box, Kind);
+  if RangeIndex < 0 then
+  begin
+    RangeIndex := Length(Box.PaintRanges);
+    SetLength(Box.PaintRanges, RangeIndex + 1);
+  end;
+  Range := @Box.PaintRanges[RangeIndex];
+  Range^.Kind := Kind;
+  Range^.Epoch := Builder.Epoch;
+  Range^.First := First;
+  Range^.Count := Builder.List.Count - First;
+  Range^.X := X;
+  Range^.Y := Y;
+  Range^.Width := Box.Width;
+  Range^.Height := Box.Height;
+  if Range^.Count > 0 then
+    LogRange(Builder, Box, RangeIndex)
+  else
+    Range^.LogIndex := -1;
+end;
+
+{ One in-flow child's items for a phase: its decorations (blocks), its
+  clip and what is inside. }
+procedure PaintFlowChild(var Builder: TBuilder; Child: TLayoutBox; ChildX, ChildY: Single; Phase: TPhase);
+var
+  Clips: Boolean;
+  First: Integer;
+begin
+  if CopyRange(Builder, Child, Ord(Phase), ChildX, ChildY) then
+    Exit;
+  First := Builder.List.Count;
+  if Phase = phBlocks then
+    PaintDecorations(Builder, Child, ChildX, ChildY);
+  Clips := bfClipsOverflow in Child.Flags;
+  if Clips then
+    PushOverflowClip(Builder, Child, ChildX, ChildY);
+  WalkFlow(Builder, Child, ChildX, ChildY, Phase);
+  if (Phase = phBlocks) and (Child.Kind = bkTable) and (bfCollapsedBorders in Child.Flags) then
+    PaintCollapsedBorders(Builder, Child, ChildX, ChildY);
+  if Clips then
+    Builder.List.Add(diPopClip, 0, 0, 0, 0, Child);
+  KeepRange(Builder, Child, Ord(Phase), ChildX, ChildY, First);
+end;
+
 procedure WalkFlow(var Builder: TBuilder; Box: TLayoutBox; X, Y: Single; Phase: TPhase);
 var
   Child: TLayoutBox;
   ChildX, ChildY, InnerX, InnerY: Single;
-  Clips: Boolean;
 begin
   InnerX := X + ScrollShiftX(Box);
   InnerY := Y + ScrollShiftY(Box);
@@ -1304,16 +1504,7 @@ begin
       Child := Child.NextSibling;
       Continue;
     end;
-    if Phase = phBlocks then
-      PaintDecorations(Builder, Child, ChildX, ChildY);
-    Clips := bfClipsOverflow in Child.Flags;
-    if Clips then
-      PushOverflowClip(Builder, Child, ChildX, ChildY);
-    WalkFlow(Builder, Child, ChildX, ChildY, Phase);
-    if (Phase = phBlocks) and (Child.Kind = bkTable) and (bfCollapsedBorders in Child.Flags) then
-      PaintCollapsedBorders(Builder, Child, ChildX, ChildY);
-    if Clips then
-      Builder.List.Add(diPopClip, 0, 0, 0, 0, Child);
+    PaintFlowChild(Builder, Child, ChildX, ChildY, Phase);
     Child := Child.NextSibling;
   end;
 end;
@@ -1756,7 +1947,7 @@ begin
   Item^.Height := Bottom - Top;
 end;
 
-procedure PaintLayer(var Builder: TBuilder; Box: TLayoutBox; X, Y: Single; WithDescendantLayers: Boolean);
+procedure PaintLayerItems(var Builder: TBuilder; Box: TLayoutBox; X, Y: Single; WithDescendantLayers: Boolean);
 var
   TransformIndex: Integer;
   Transformed: Boolean;
@@ -1852,6 +2043,22 @@ begin
   end;
 end;
 
+procedure PaintLayer(var Builder: TBuilder; Box: TLayoutBox; X, Y: Single; WithDescendantLayers: Boolean);
+var
+  Kind: Byte;
+  First: Integer;
+begin
+  if WithDescendantLayers then
+    Kind := RangeLayer
+  else
+    Kind := RangeLayerAlone;
+  if CopyRange(Builder, Box, Kind, X, Y) then
+    Exit;
+  First := Builder.List.Count;
+  PaintLayerItems(Builder, Box, X, Y, WithDescendantLayers);
+  KeepRange(Builder, Box, Kind, X, Y, First);
+end;
+
 { The box whose background paints the canvas: the root element's, or the
   body's when the root has neither color nor image. }
 function FindCanvasBox(Root: TLayoutBox): TLayoutBox;
@@ -1888,24 +2095,53 @@ begin
   end;
 end;
 
-procedure BuildDisplayList(Root: TLayoutBox; Resources: TDocumentResources; List: TDisplayList);
+procedure BuildDisplayList(Root: TLayoutBox; Resources: TDocumentResources; List: TDisplayList;
+  History: TBuildHistory);
 var
   Builder: TBuilder;
   Canvas: TLayoutBox;
   Width, Height, CanvasX, CanvasY: Single;
   NoRadii: TCornerRadii;
+  SwapLog: array of TRangeLogEntry;
 begin
   List.Clear;
+  Inc(PaintEpoch);
   if Root = nil then
+  begin
+    if History <> nil then
+      History.Valid := False;
     Exit;
+  end;
   Builder := Default(TBuilder);
   Builder.List := List;
   Builder.Resources := Resources;
   Builder.Order := 0;
   Builder.ViewportWidth := Root.Width;
   Builder.ViewportHeight := Root.Height;
+  Builder.Epoch := PaintEpoch;
   Canvas := FindCanvasBox(Root);
   Builder.CanvasBox := Canvas;
+  if History <> nil then
+  begin
+    { The last build's record becomes the one copied from. }
+    SwapLog := History.PreviousLog;
+    History.PreviousLog := History.Log;
+    History.PreviousLogCount := History.LogCount;
+    History.Log := SwapLog;
+    History.LogCount := 0;
+    History.CopiedItems := 0;
+    History.MadeItems := 0;
+    { Items that read the viewport's size (sticky boxes) or the canvas
+      box (its background is the canvas's) cannot be copied when those
+      changed. }
+    if (History.ViewportWidth <> Root.Width) or (History.ViewportHeight <> Root.Height) or
+       (History.CanvasBox <> Canvas) or (History.Previous = nil) then
+      History.Valid := False;
+    History.ViewportWidth := Root.Width;
+    History.ViewportHeight := Root.Height;
+    History.CanvasBox := Canvas;
+    Builder.History := History;
+  end;
   Width := Max(Root.Width, Root.ScrollWidth);
   Height := Max(Root.Height, Root.ScrollHeight);
   if Canvas <> nil then
@@ -1924,6 +2160,12 @@ begin
       List.Items[0].Kind := diRectangle;
   end;
   PaintLayer(Builder, Root, Root.X, Root.Y);
+  if History <> nil then
+  begin
+    History.MadeItems := List.Count - History.CopiedItems;
+    History.PreviousEpoch := Builder.Epoch;
+    History.Valid := True;
+  end;
 end;
 
 end.

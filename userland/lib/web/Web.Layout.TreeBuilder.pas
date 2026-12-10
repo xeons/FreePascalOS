@@ -711,6 +711,7 @@ begin
   end;
   Box.FirstChild := nil;
   Box.LastChild := nil;
+  MarkPaintChanged(Box);
   if Box.Inline <> nil then
     Box.Inline.Clear;
   Box.NextForNode := nil;

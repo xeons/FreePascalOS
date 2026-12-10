@@ -38,7 +38,8 @@ implementation
 
 uses
   SysUtils, Math, TestChecks, Drawing.Colors, Drawing.Surfaces, Drawing.Rectangles, Web.Dom, Web.Layout.Document,
-  Web.Paint.Painter, WebView.ViewportBacking, WebLayoutTest.Pages;
+  Web.Paint.Painter, Web.Paint.DisplayList, Web.Paint.Builder, Web.Paint.ListSignatures, WebView.ViewportBacking,
+  WebLayoutTest.Pages;
 
 const
   ViewWidth = 300;
@@ -46,8 +47,9 @@ const
   Blocks = 40;
   Colors: array[0..5] of string = ('#ffe0c0', '#c0e0ff', '#e0ffc0', '#ffc0e0', '#d0d0d0', '#fff0a0');
   { Borders square and rounded, and clips (overflow), resized. }
-  Decorations: array[0..3] of string = ('border-top:1px solid #808080', 'border:3px solid #404040;border-radius:8px',
-    'overflow:hidden;border:1px dashed #000000', 'overflow:hidden;border-radius:12px;box-shadow:0 0 4px #000000');
+  Decorations: array[0..5] of string = ('border-top:1px solid #808080', 'border:3px solid #404040;border-radius:8px',
+    'overflow:hidden;border:1px dashed #000000', 'overflow:hidden;border-radius:12px;box-shadow:0 0 4px #000000',
+    'text-decoration:underline', 'text-decoration:line-through;color:#a00000');
 
 function LoadingPage: string;
 var
@@ -94,15 +96,53 @@ var
   Painter: TDocumentPainter;
   Backing: TViewportBacking;
   Fresh: TSurface;
-  Step, Wheel, Wheels, Column, Row, Serial, Mismatches, Paints: Integer;
+  Step, Wheel, Wheels, Column, Row, Serial, Mismatches, Paints, ListMismatches: Integer;
+  CopiedTotal: Int64;
   ScrollX, ScrollY: Single;
   Element, Block: TElement;
   Painted, AppendedPixels: Int64;
   Hit: THitTestResult;
 
+  { The list built from the last one (copying what did not change) is
+    the list built anew. }
+  procedure CheckListAsBuiltAnew;
+  var
+    Fresh: TDisplayList;
+    FreshSignature: TListSignature;
+    Index: Integer;
+    Same: Boolean;
+  begin
+    { Only a list built after the last layout is the boxes' now. }
+    if not Painter.Built or Layout.NeedsUpdate or (Painter.BuiltVersion <> Layout.DisplayListVersion) then
+      Exit;
+    Inc(CopiedTotal, Painter.History.CopiedItems);
+    Fresh := TDisplayList.Create;
+    try
+      BuildDisplayList(Layout.Root, Layout.Resources, Fresh);
+      FreshSignature := SignDisplayList(Fresh);
+      Same := (FreshSignature.Count = Painter.Signature.Count) and (Fresh.Count = Painter.DisplayList.Count);
+      if Same then
+        for Index := 0 to FreshSignature.Count - 1 do
+          if FreshSignature.Units[Index].Hash <> Painter.Signature.Units[Index].Hash then
+          begin
+            Same := False;
+            Break;
+          end;
+    finally
+      Fresh.Free;
+    end;
+    if not Same then
+    begin
+      Inc(ListMismatches);
+      if ListMismatches <= 3 then
+        Check(False, Format('backing: step %d: the list built from the last differs from one built anew', [Step]));
+    end;
+  end;
+
   procedure Paint;
   begin
     Backing.Sync(Layout, Painter, 1, not Layout.NeedsUpdate);
+    CheckListAsBuiltAnew;
     Backing.PaintDirty(Painter);
     Inc(Paints);
     { The reference: the list the backing paints from, painted whole. }
@@ -129,6 +169,8 @@ begin
   Backing := TViewportBacking.Create;
   CreateSurface(Fresh, ViewWidth, ViewHeight, ColorBlack);
   Mismatches := 0;
+  ListMismatches := 0;
+  CopiedTotal := 0;
   Paints := 0;
   Serial := 0;
   try
@@ -199,6 +241,9 @@ begin
     Paint;
     Check(Mismatches = 0, Format('backing: every one of %d paints is the page painted whole (%d differ)',
       [Paints, Mismatches]));
+    Check(ListMismatches = 0, Format('backing: every list built from the last is one built anew (%d differ)',
+      [ListMismatches]));
+    Check(CopiedTotal > 0, Format('backing: lists built again copy what did not change (%d items)', [CopiedTotal]));
     { A block appended far below the viewport draws nothing in view: the
       layout that places it paints nothing. }
     Layout.SetScrollOffset(nil, 0, 0);
@@ -225,6 +270,20 @@ begin
       Paint;
     end;
     Check(Mismatches = 0, Format('backing: borders and clips resized paint as whole (%d differ)', [Mismatches]));
+    { A large border grown a little paints its edges, not what it holds. }
+    Document.GetElementById('box').SetAttribute('style', 'position:absolute;left:40px;top:40px;width:200px;' +
+      'height:120px;border:3px solid #803030');
+    Layout.Update;
+    Paint;
+    Document.GetElementById('box').SetAttribute('style', 'position:absolute;left:40px;top:40px;width:204px;' +
+      'height:124px;border:3px solid #803030');
+    Layout.Update;
+    Backing.Sync(Layout, Painter, 1, True);
+    Painted := Backing.PaintDirty(Painter);
+    Check((Painted > 0) and (Painted < 206 * 126 div 3), 'backing: a border grown paints its edges (' +
+      IntToStr(Painted) + ' pixels)');
+    Painter.PaintAsBuilt(Fresh, MakeRectangle(0, 0, ViewWidth, ViewHeight));
+    Check(SameSurfaces(Backing.Surface, Fresh, Column, Row), 'backing: and is the page painted whole after it');
     { A colour changed in view paints about that box, not everything. }
     Block := Document.GetElementById('box');
     Block.SetAttribute('style', Block.GetAttribute('style') + ';border-color:#000000');

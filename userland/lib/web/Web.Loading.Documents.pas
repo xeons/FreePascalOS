@@ -501,6 +501,7 @@ end;
 procedure TDocumentLoader.RunXmlParser;
 begin
   Inc(FInParser);
+  FDocument.ParserMutating := FDocument.ParserMutating + 1;
   EnterPhase(PhaseHtmlParse);
   try
     if FXmlParser.Paused then
@@ -509,6 +510,7 @@ begin
       FXmlParser.Run;
   finally
     LeavePhase;
+    FDocument.ParserMutating := FDocument.ParserMutating - 1;
     Dec(FInParser);
   end;
   if FAborted or not FXmlParser.Ended then
@@ -605,6 +607,7 @@ end;
 procedure TDocumentLoader.ParserCall(Bytes: PByte; Count: SizeInt; Finish, Resume: Boolean);
 begin
   Inc(FInParser);
+  FDocument.ParserMutating := FDocument.ParserMutating + 1;
   EnterPhase(PhaseHtmlParse);
   try
     if Resume then
@@ -615,6 +618,7 @@ begin
       FParser.WriteBytes(Bytes, Count);
   finally
     LeavePhase;
+    FDocument.ParserMutating := FDocument.ParserMutating - 1;
     Dec(FInParser);
   end;
 end;

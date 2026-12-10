@@ -106,6 +106,8 @@ type
     FSourceFormatName: string;
     FSourceBitsPerPixel: LongInt;
     FSourceHasAlpha: Boolean;
+    FSerial: Int64;
+    FPixelGeneration: LongWord;
   public
     { Width x Height transparent pixels. }
     constructor Create(ImageWidth, ImageHeight: LongInt);
@@ -124,6 +126,14 @@ type
     procedure Fill(Color: TColor);
     { True when every pixel is opaque. }
     function IsOpaque: Boolean;
+    { Who changes the pixels of an image already shown (a canvas copied
+      into its element's image) says so: copies made from it (scaled
+      ones a painter keeps) are made again. }
+    procedure PixelsChanged;
+    { Unique to this image in the process (an address can be reused). }
+    property Serial: Int64 read FSerial;
+    { Moves with PixelsChanged. }
+    property PixelGeneration: LongWord read FPixelGeneration;
 
     { A copy: pixels and everything known about them. }
     function Clone: TImage;
@@ -208,11 +218,20 @@ begin
   Result.VerticalDpi := VerticalDpi;
 end;
 
+var
+  ImageSerials: Int64 = 0;
+
+procedure TImage.PixelsChanged;
+begin
+  Inc(FPixelGeneration);
+end;
+
 constructor TImage.Create(ImageWidth, ImageHeight: LongInt);
 var
   Count: PtrUInt;
 begin
   inherited Create;
+  FSerial := InterLockedIncrement64(ImageSerials);
   FMetadata := TImageMetadata.Create;
   CheckImageSize(ImageWidth, ImageHeight);
   Count := PtrUInt(ImageWidth) * PtrUInt(ImageHeight);
@@ -227,6 +246,7 @@ end;
 constructor TImage.CreateAdopting(NewPixels: PLongWord; NewWidth, NewHeight: LongInt);
 begin
   inherited Create;
+  FSerial := InterLockedIncrement64(ImageSerials);
   FMetadata := TImageMetadata.Create;
   CheckImageSize(NewWidth, NewHeight);
   FPixels := NewPixels;

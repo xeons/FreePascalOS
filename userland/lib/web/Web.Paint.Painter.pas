@@ -42,7 +42,7 @@ interface
 
 uses
   Drawing.Surfaces, Drawing.Rectangles, Web.Dom, Web.Layout.Boxes, Web.Layout.Document, Web.Paint.DisplayList,
-  Web.Paint.ListSignatures;
+  Web.Paint.ListSignatures, Web.Paint.Builder;
 
 type
   THitTestResult = record
@@ -59,11 +59,17 @@ type
   private
     FLayout: TDocumentLayout;
     FList: TDisplayList;
+    { The list before (what a build copies unchanged items from) and
+      what the builds leave for the next. }
+    FSpare: TDisplayList;
+    FHistory: TBuildHistory;
+    FReuseGeneration: LongWord;
     FBuiltVersion: LongWord;
     FBuiltGeneration: LongWord;
     FBuilt: Boolean;
     FSignature: TListSignature;
-    procedure RasterizeShifted(const Surface: TSurface; const Damage: TRectangle; ShiftX, ShiftY: LongInt);
+    procedure RasterizeShifted(const Surface: TSurface; const Damage: TRectangle; ShiftX, ShiftY: LongInt;
+      const Areas: array of TRectangle);
   public
     constructor Create(Layout: TDocumentLayout);
     destructor Destroy; override;
@@ -81,6 +87,8 @@ type
       other pixels show. Only while Paintable (else the list is built
       again first). }
     procedure PaintAsBuilt(const Surface: TSurface; const Damage: TRectangle);
+    { The same for several areas in one pass over the list. }
+    procedure PaintAreasAsBuilt(const Surface: TSurface; const Areas: array of TRectangle);
     { The node at a viewport point (CSS px). }
     function HitTest(X, Y: Single): THitTestResult;
     property DisplayList: TDisplayList read FList;
@@ -95,34 +103,50 @@ type
       owner keeps the one of the list its pixels show, and after the
       next layout paints only where the new list differs. }
     property Signature: TListSignature read FSignature;
+    { What the last build copied and made (Web.Paint.Builder). }
+    property History: TBuildHistory read FHistory;
   end;
 
 implementation
 
 uses
   Web.Profiling,
-  Math, Css.TransformMatrices, Web.Paint.Builder, Web.Paint.Raster, Web.Paint.Sticky;
+  Math, Css.TransformMatrices, Web.Paint.Raster, Web.Paint.Sticky;
 
 constructor TDocumentPainter.Create(Layout: TDocumentLayout);
 begin
   inherited Create;
   FLayout := Layout;
   FList := TDisplayList.Create;
+  FSpare := TDisplayList.Create;
+  FHistory := TBuildHistory.Create;
 end;
 
 destructor TDocumentPainter.Destroy;
 begin
   FList.Free;
+  FSpare.Free;
+  FHistory.Free;
   inherited Destroy;
 end;
 
 procedure TDocumentPainter.Refresh;
+var
+  Swap: TDisplayList;
 begin
   if FBuilt and (FBuiltVersion = FLayout.DisplayListVersion) then
     Exit;
   EnterPhase(PhasePaint);
   try
-    BuildDisplayList(FLayout.Root, FLayout.Resources, FList);
+    { Built into the spare list, copying from the one built before. }
+    Swap := FSpare;
+    FSpare := FList;
+    FList := Swap;
+    FHistory.Previous := FSpare;
+    if not FBuilt or (FReuseGeneration <> FLayout.PaintReuseGeneration) then
+      FHistory.Valid := False;
+    FReuseGeneration := FLayout.PaintReuseGeneration;
+    BuildDisplayList(FLayout.Root, FLayout.Resources, FList, FHistory);
     FSignature := SignDisplayList(FList);
     FBuiltGeneration := FLayout.TreeGeneration;
   finally
@@ -145,21 +169,40 @@ end;
 procedure TDocumentPainter.PaintShifted(const Surface: TSurface; const Damage: TRectangle; ShiftX, ShiftY: LongInt);
 begin
   Refresh;
-  RasterizeShifted(Surface, Damage, ShiftX, ShiftY);
+  RasterizeShifted(Surface, Damage, ShiftX, ShiftY, []);
 end;
 
 procedure TDocumentPainter.PaintAsBuilt(const Surface: TSurface; const Damage: TRectangle);
 begin
   if not Paintable then
     Refresh;
-  RasterizeShifted(Surface, Damage, 0, 0);
+  RasterizeShifted(Surface, Damage, 0, 0, []);
+end;
+
+procedure TDocumentPainter.PaintAreasAsBuilt(const Surface: TSurface; const Areas: array of TRectangle);
+var
+  Bounds: TRectangle;
+  Index: Integer;
+begin
+  if Length(Areas) = 0 then
+    Exit;
+  if not Paintable then
+    Refresh;
+  Bounds := Areas[0];
+  for Index := 1 to High(Areas) do
+    Bounds := BoundingRectangle(Bounds, Areas[Index]);
+  if Length(Areas) = 1 then
+    RasterizeShifted(Surface, Bounds, 0, 0, [])
+  else
+    RasterizeShifted(Surface, Bounds, 0, 0, Areas);
 end;
 
 procedure TDocumentPainter.RasterizeShifted(const Surface: TSurface; const Damage: TRectangle; ShiftX,
-  ShiftY: LongInt);
+  ShiftY: LongInt; const Areas: array of TRectangle);
 var
   View: TRasterView;
   ScrollX, ScrollY: Single;
+  Index: Integer;
 begin
   FLayout.GetScrollOffset(nil, ScrollX, ScrollY);
   View.ScrollX := ScrollX;
@@ -170,6 +213,9 @@ begin
   View.ViewportWidth := FLayout.ViewportWidth;
   View.ViewportHeight := FLayout.ViewportHeight;
   View.Damage := Damage;
+  SetLength(View.Areas, Length(Areas));
+  for Index := 0 to High(Areas) do
+    View.Areas[Index] := Areas[Index];
   EnterPhase(PhasePaint);
   try
     RasterizeDisplayList(FList, Surface, View);

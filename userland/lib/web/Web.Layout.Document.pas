@@ -96,6 +96,13 @@ type
       laid them out: a display list built before reads boxes that may
       be gone. }
     FTreeGeneration: LongWord;
+    { What made the layout due since the last update: the parser's
+      insertions, anything else (NoteChange). }
+    FParserChanges, FOtherChanges: Boolean;
+    { Moves when display list items kept from an earlier build may no
+      longer be copied (Web.Paint.Builder): everything damaged, the
+      viewport resized, fonts or url() images changed. }
+    FPaintReuseGeneration: LongWord;
     { The paint version (with the frames', and the document's own) when
       the owner last painted. }
     FAcknowledgedVersion, FAcknowledgedOwnVersion: LongWord;
@@ -105,6 +112,11 @@ type
     FFixedBoxes: TPositionedList;
     FDarkScheme: Boolean;
     FTextZoom: Double;
+    procedure NoteChange;
+    { Marks what the node draws (the nearest box at or above it) for its
+      display list items to be made again. }
+    procedure MarkNodePaintChanged(Node: TNode);
+    procedure ForgetPaintedItems;
     procedure StyleChanged(Element: TElement; Change: TStyleChangeKind);
     procedure TextChanged(Node: TNode);
     procedure NodeRemoved(Node: TNode);
@@ -198,6 +210,11 @@ type
       may be freed); one built at this one may, though the document
       changed since. }
     property TreeGeneration: LongWord read FTreeGeneration;
+    { Whether what is due comes only from nodes the parser inserted (a
+      renderer may lay them out with the next batch: Firefox's content
+      sink notifies layout about every 120 ms while it parses). }
+    function DueOnlyToParser: Boolean;
+    property PaintReuseGeneration: LongWord read FPaintReuseGeneration;
     { What may look different since AcknowledgePaint, the viewport's
       scrolling aside (the owner knows the offset it painted at): False
       when it may be anything; else the rectangles (document CSS px;
@@ -282,6 +299,7 @@ begin
   FViewportWidth := Width;
   FViewportHeight := Height;
   FScale := Scale;
+  ForgetPaintedItems;
   ApplyEnvironment;
   FLayoutDirty := True;
   if FRoot <> nil then
@@ -441,6 +459,18 @@ begin
   Result := (OldX = NewX) and (OldY = NewY);
 end;
 
+{ Whether the text decoration a box gives its subtree's text differs. }
+function DecorationsDiffer(Old, New: TCssComputedStyle): Boolean;
+begin
+  Result := not SameComputed(Old.Value(cpTextDecorationLine)^, New.Value(cpTextDecorationLine)^) or
+    not SameComputed(Old.Value(cpTextDecorationColor)^, New.Value(cpTextDecorationColor)^) or
+    not SameComputed(Old.Value(cpTextDecorationThickness)^, New.Value(cpTextDecorationThickness)^) or
+    { currentcolor: the box's own colour. }
+    ((not ((Old.Value(cpTextDecorationLine)^.Kind = cvKeyword) and
+      (TCssKeyword(Old.Value(cpTextDecorationLine)^.Keyword) = kwNone))) and
+     not SameComputed(Old.Value(cpColor)^, New.Value(cpColor)^));
+end;
+
 procedure TDocumentLayout.StyleChanged(Element: TElement; Change: TStyleChangeKind);
 var
   Box: TLayoutBox;
@@ -452,6 +482,12 @@ begin
     Exit;
   Box := BoxOf(Element);
   Data := ExistingNodeData(Element);
+  MarkNodePaintChanged(Element);
+  { Text decorations reach the text of the whole subtree without being
+    inherited: its kept items go too. }
+  if (Box <> nil) and (Data <> nil) and (Box.Style <> nil) and (Data^.Style <> nil) and
+     DecorationsDiffer(Box.Style, Data^.Style) then
+    MarkSubtreePaintChanged(Box);
   { The box may have been made from an older style than the one this
     change starts from (styles brought up to date by getComputedStyle
     with no layout between): what counts is how the box's own style
@@ -549,6 +585,8 @@ procedure TDocumentLayout.TextChanged(Node: TNode);
 var
   Box: TLayoutBox;
 begin
+  NoteChange;
+  MarkNodePaintChanged(Node);
   Box := BoxOf(Node);
   if Box <> nil then
   begin
@@ -568,6 +606,8 @@ procedure TDocumentLayout.NodeRemoved(Node: TNode);
 var
   Box, Next: TLayoutBox;
 begin
+  NoteChange;
+  MarkNodePaintChanged(Node);
   { The boxes stay until their parent's children are built again; they
     must not reach the node, which may be freed before that, nor what
     the document's resources kept for it (a frame's document, an image),
@@ -593,6 +633,8 @@ end;
 
 procedure TDocumentLayout.ChildrenChanged(Node: TNode);
 begin
+  NoteChange;
+  MarkNodePaintChanged(Node);
   { Children of a subtree that is not displayed change nothing drawn. }
   if InHiddenSubtree(Node) then
     Exit;
@@ -629,6 +671,8 @@ procedure TDocumentLayout.AttributeChanged(Node: TNode);
 var
   Box: TLayoutBox;
 begin
+  NoteChange;
+  MarkNodePaintChanged(Node);
   Box := BoxOf(Node);
   if (Box <> nil) and (Box.Kind = bkReplaced) then
   begin
@@ -665,6 +709,7 @@ var
   OldWidth, OldHeight: Single;
   Ink: TDamageRectangle;
 begin
+  NoteChange;
   case Change of
     rcFonts:
       begin
@@ -677,14 +722,16 @@ begin
     rcFrames:
       begin
         DamageLayout;
+        ForgetPaintedItems;
         TakeFrames;
         Exit;
       end;
     rcImagePixels:
       begin
-        { Pixels changed in images the list draws (a canvas, a video's
-          frame): the list looks the same. }
-        DamageAll;
+        { Pixels changed in place in images the list draws (a canvas):
+          their pixel generation moved, which the lists compared see
+          (where those images are drawn is what is painted). }
+        DamageLayout;
         Exit;
       end;
     rcStyleSheets:
@@ -701,6 +748,8 @@ begin
   Element := FResources.ChangedImageElement;
   if (FRoot = nil) or (Element = nil) then
   begin
+    { Which boxes draw a url() image is not known here. }
+    ForgetPaintedItems;
     DamageLayout;
     Exit;
   end;
@@ -789,6 +838,7 @@ end;
 
 procedure TDocumentLayout.TakeElementImage(Box: TReplacedBox; Element: TElement);
 begin
+  MarkPaintChanged(Box);
   Box.Image := FResources.ElementImage(Element);
   { Inline SVG has no loaded image: it draws its own subtree. }
   if Box.Image = nil then
@@ -954,6 +1004,9 @@ begin
     end;
     if FFullRebuild or FBoxesChanged or (FRoot = nil) then
     begin
+      { A tree made again keeps none of the items painted from it. }
+      if FFullRebuild or (FRoot = nil) then
+        ForgetPaintedItems;
       Inc(FTreeGeneration);
       EnterPhase(PhaseBoxes);
       try
@@ -970,6 +1023,44 @@ begin
   until (Round >= ContainerRounds) or not FStyler.Adapter.ContainersQueried or not RestyleChangedContainers;
   if FResources.FrameCount > 0 then
     UpdateFrames;
+  FParserChanges := False;
+  FOtherChanges := False;
+end;
+
+procedure TDocumentLayout.NoteChange;
+begin
+  if (FDocument <> nil) and (FDocument.ParserMutating > 0) then
+    FParserChanges := True
+  else
+    FOtherChanges := True;
+end;
+
+procedure TDocumentLayout.MarkNodePaintChanged(Node: TNode);
+var
+  Box: TLayoutBox;
+begin
+  while Node <> nil do
+  begin
+    Box := BoxOf(Node);
+    if Box <> nil then
+    begin
+      MarkPaintChanged(Box);
+      Exit;
+    end;
+    Node := Node.ParentNode;
+  end;
+  { Nothing drawn above it has a box: the root's items go. }
+  MarkPaintChanged(FRoot);
+end;
+
+procedure TDocumentLayout.ForgetPaintedItems;
+begin
+  Inc(FPaintReuseGeneration);
+end;
+
+function TDocumentLayout.DueOnlyToParser: Boolean;
+begin
+  Result := FParserChanges and not FOtherChanges and (FRoot <> nil) and not FFullRebuild;
 end;
 
 { Lays out the box tree in the viewport. }
@@ -1184,7 +1275,11 @@ begin
       Inc(FViewportScrolls);
     end
     else
+    begin
+      { Its content moves within it. }
+      MarkPaintChanged(Box);
       DamageLayout;
+    end;
   end;
 end;
 
@@ -1192,6 +1287,7 @@ procedure TDocumentLayout.DamageAll;
 begin
   Inc(FPaintVersion);
   FDamageWhole := True;
+  ForgetPaintedItems;
 end;
 
 procedure TDocumentLayout.DamageLayout;

@@ -90,6 +90,7 @@ uses
   Css.ElementAdapter,
   WebView.DirtyAreas,
   WebView.ViewportBacking,
+  Web.Layout.FrameSchedule,
   Windowing.Messages,
   Controls.Base,
   Controls.ScrollBar,
@@ -177,6 +178,8 @@ type
     FPainter: TDocumentPainter;
     { Painting: the viewport's picture and what in it is out of date. }
     FBacking: TViewportBacking;
+    { Whether a frame lays out: render-blocking sheets, parser batches. }
+    FSchedule: TFrameSchedule;
     { How long the last layout took and when it ended (milliseconds):
       a slow page is laid out again only after the GUI had twice that
       to itself (UpdateLayout). }

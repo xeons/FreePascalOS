@@ -607,7 +607,11 @@ begin
     if FProviders[Index].Provider.ProvideImage(Current, NewImage) then
       SetElementImage(FProviders[Index].Element, NewImage)
     else
+    begin
       PixelsChanged := True;
+      if Current <> nil then
+        Current.PixelsChanged;
+    end;
   end;
   if PixelsChanged then
     Notify(rcImagePixels);

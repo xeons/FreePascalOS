@@ -44,6 +44,8 @@
     --stall SECONDS  the watchdog reports a page thread stuck this long (5)
     --script-limit MS  the slow script limit (10000)
     --no-script    scripting off
+    --every-frame  lay out at every frame as soon as anything is due (no
+                   render-blocking style sheets, no parser batches)
     -e JS          evaluate JS once the page is quiet; print the result
     --preload FILE run this script in every document (frames too) before
                    the page's own scripts (watching a site from inside)
@@ -98,7 +100,7 @@ var
 procedure Usage;
 begin
   WriteLn(StdErr, 'usage: webbrowse [-o OUT.png] [-w W] [-h H] [-s SCALE] [-y Y] [--full] [-l FILE] [--dom FILE] [-c] [-n]');
-  WriteLn(StdErr, '         [--live] [-p] [-m] [-t SECONDS] [-q MS] [--stall S] [--memory-limit MIB] [--no-script] [-e JS] [--do STEP]... [-f FONTDIR] [--user-fonts DIR] [-v] URL');
+  WriteLn(StdErr, '         [--live] [-p] [-m] [-t SECONDS] [-q MS] [--stall S] [--memory-limit MIB] [--no-script] [--every-frame] [-e JS] [--do STEP]... [-f FONTDIR] [--user-fonts DIR] [-v] URL');
   Halt(2);
 end;
 
@@ -165,6 +167,8 @@ begin
       ScriptRunLimitMilliseconds := StrToQWordDef(NextArgument, DefaultScriptRunLimitMilliseconds)
     else if Argument = '--no-script' then
       Options.Scripting := False
+    else if Argument = '--every-frame' then
+      Options.EveryFrame := True
     else if Argument = '-e' then
       Options.EvalSource := NextArgument
     else if Argument = '--echo-console' then

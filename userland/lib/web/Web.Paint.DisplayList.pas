@@ -219,6 +219,10 @@ type
     function AddFrame(Content: TObject): Integer;
     function AddTransform(const Value: TCssMatrix2D): Integer;
     function AddFilter(const Value: TFilterOperations): Integer;
+    { Copies ItemCount items of Source from First (with what they index:
+      radii, borders, texts, images...) to the end of this list, as a
+      build that keeps the items of boxes that did not change does. }
+    procedure AppendRange(Source: TDisplayList; First, ItemCount: Integer);
     { Bytes the list holds. }
     function MemoryBytes: PtrUInt;
   end;
@@ -248,6 +252,7 @@ begin
   StickyCount := 0;
   FrameCount := 0;
   TransformCount := 0;
+  FilterCount := 0;
   CanvasColor := ColorWhite;
 end;
 
@@ -366,6 +371,65 @@ begin
   Filters[FilterCount] := Value;
   Result := FilterCount;
   Inc(FilterCount);
+end;
+
+procedure TDisplayList.AppendRange(Source: TDisplayList; First, ItemCount: Integer);
+var
+  Index: Integer;
+  Item: PDisplayItem;
+  Border: TBorderSides;
+  Text: TTextRun;
+  Shadow: TShadowRun;
+
+  function CopyRadii(RadiiIndex: Integer): Integer;
+  begin
+    if (RadiiIndex >= 0) and (RadiiIndex < Source.RadiusCount) then
+      Result := AddRadii(Source.Radii[RadiiIndex])
+    else
+      Result := -1;
+  end;
+
+begin
+  if ItemCount <= 0 then
+    Exit;
+  NextRevision(Self);
+  if Count + ItemCount > Length(Items) then
+    SetLength(Items, (Count + ItemCount) * 2 + 64);
+  for Index := First to First + ItemCount - 1 do
+  begin
+    Item := @Items[Count];
+    Item^ := Source.Items[Index];
+    Inc(Count);
+    case Item^.Kind of
+      diRectangle, diPushClip: Item^.Index := CopyRadii(Item^.Index);
+      diBorder:
+        begin
+          Border := Source.Borders[Item^.Index];
+          Border.Radii := CopyRadii(Border.Radii);
+          Item^.Index := AddBorder(Border);
+        end;
+      diText:
+        begin
+          Text := Source.Texts[Item^.Index];
+          if Text.Literal >= 0 then
+            Text.Literal := AddString(Source.Strings[Text.Literal]);
+          Item^.Index := AddText(Text);
+        end;
+      diImage: Item^.Index := AddImage(Source.Images[Item^.Index]);
+      diGradient: Item^.Index := AddGradient(Source.Gradients[Item^.Index]);
+      diShadow:
+        begin
+          Shadow := Source.Shadows[Item^.Index];
+          Shadow.Radii := CopyRadii(Shadow.Radii);
+          Item^.Index := AddShadow(Shadow);
+        end;
+      diControlText: Item^.Index := AddString(Source.Strings[Item^.Index]);
+      diFrame: Item^.Index := AddFrame(Source.Frames[Item^.Index]);
+      diPushSticky: Item^.Index := AddSticky(Source.Stickies[Item^.Index]);
+      diPushTransform: Item^.Index := AddTransform(Source.Transforms[Item^.Index]);
+      diPushFilter: Item^.Index := AddFilter(Source.Filters[Item^.Index]);
+    end;
+  end;
 end;
 
 function TDisplayList.MemoryBytes: PtrUInt;

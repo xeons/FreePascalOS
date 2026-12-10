@@ -671,7 +671,62 @@ backing catches up at the next paint, however many steps came between.
 among appended, inserted, removed and restyled boxes, deferred layouts,
 lists built by hit tests, an inner scroller, fixed and sticky boxes,
 borders and clips resized, and checks every paint against the page
-painted whole.
+painted whole, and every list built from the last one against a list
+built anew.
+
+**Dirty areas** (`WebView.DirtyAreas`). Up to 24 rectangles, which may
+overlap; a new one joins another only when their bounding box is at
+most 1.25 times their two areas or wastes at most 64x64 pixels, so a
+resized border keeps its edge strips apart instead of repainting all it
+encloses (on overflow the pair wasting least joins). The painter paints
+them all in one pass over the list (`PaintAreasAsBuilt`, the raster's
+clip a region of the rectangles); painting twice is harmless since
+every area is filled with the canvas colour first.
+
+**Incremental display lists** (`Web.Paint.Builder`). A build copies
+what did not change from the list before (the painter keeps two lists
+and swaps them), as Gecko's retained display lists keep the items of
+frames not marked modified. Each box remembers where its items went in
+the last build for each flow phase and as a layer (`PaintRanges`:
+first item, count, its place and size). The layout stamps boxes with
+the global `PaintEpoch` when anything about them changes (`PaintStamp`,
+carried up to the root; `MarkPaintChanged` from DOM and style changes,
+layouts that ran, scrolling of their scroller, images taken), and a box
+whose text decoration changed stamps its subtree (`SubtreePaintStamp`,
+since decorations reach descendants' text without being inherited). A
+box's items are copied (with their radii, borders, texts, images...
+added to the new list) when its range is from the last build, at the
+same place and size, and neither it nor anything below or a decorating
+box above was stamped since; the ranges of the boxes inside it are
+moved along through a log of ranges ordered by when they ended. A new
+tree, a changed viewport, fonts, url() images, frames and `DamageAll`
+start again (`PaintReuseGeneration`). On Amazon's product page 77% of
+the items of a build are copied, and the paint time per frame painted
+went from 5.9 to 4.6 ms. The signature is still made over the whole
+list.
+
+**First paint and parser batches** (`Web.Layout.FrameSchedule`). A
+frame lays out and paints unless the document is render-blocked (as
+HTML's "render-blocked" and Firefox's first-paint suppression): while
+an HTML document is loading without a body, or style sheets requested
+by the parser before the body (or with `blocking=render`) and matching
+their media are pending (`TDocument.RenderBlockingCount`), at most 3
+s from the document's adoption; the engine keeps the old page's pixels
+meanwhile. Afterwards, a layout that only parser insertions made due
+(`TDocument.ParserMutating` around parser calls; `DueOnlyToParser`)
+waits until 120 ms passed since the last layout while the document is
+loading, as Firefox's content sink notifies layout every
+`content.notify.interval`; scripts see the DOM at once, and anything
+else (a script, a resize, an image) lays out at the next frame. Amazon
+first paints at about 2.1 s, after its head sheets (0.4 s before, from
+a page without styles); `webbrowse -p` counts the frames held, and
+`--every-frame` turns the schedule off.
+
+**Image identity** (`Image.Model`). Every image has a serial and a
+pixel generation, which a canvas or video frame bumps when it writes
+pixels in place (`PixelsChanged`); the scaled image cache and the list
+signature key on them instead of checksumming every source image on
+every build.
 
 **Scroll damage** (`Web.Paint.ScrollDamage`). When the viewport scrolls
 and its painted pixels are moved along, what is wrong afterwards are
@@ -1235,9 +1290,7 @@ split around blocks (blocks inside inline boxes take lines of their own
 instead), relative positioning of inline boxes,
 perspective and preserve-3d, filters, blend modes, clip-path, border-image, conic
 gradients, text-shadow blur, outlines following border radii, the
-`visibility: collapse` of table parts, incremental display list updates
-(it is rebuilt whole when anything changes; scrolling the viewport does
-not rebuild it).
+`visibility: collapse` of table parts.
 
 `make web-load-test` (in `make test`) builds `tools/WebLoadTest` with
 libhttp, libcss, libimage and what they need, with range checks. It

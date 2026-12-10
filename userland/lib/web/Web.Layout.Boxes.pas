@@ -212,6 +212,19 @@ type
     procedure AddLine(const Line: TLineBoxRecord);
   end;
 
+  { Items a display list build made for a box (Web.Paint.Builder), kept
+    for the next build to copy instead of making them again while the
+    box and what is below it did not change (PaintStamp). Kind: what
+    was painted (a flow phase, a layer); Epoch: the build whose list
+    holds the items, First and Count where; the box's place and size
+    then; LogIndex: its entry in that build's record of ranges. }
+  TBoxPaintRange = record
+    Kind: Byte;
+    Epoch: LongWord;
+    LogIndex, First, Count: Integer;
+    X, Y, Width, Height: Single;
+  end;
+
   TLayoutBox = class
   public
     Node: TNode;
@@ -283,6 +296,12 @@ type
     { How far ShiftLayoutContents moved its contents since its layout (a
       skipped layout keeps them where they were moved). }
     ContentShift: Single;
+    { The PaintEpoch when something drawn of it or below it last changed
+      (MarkPaintChanged), and when something changed that its whole
+      subtree draws (MarkSubtreePaintChanged: a text decoration its text
+      takes from it). }
+    PaintStamp, SubtreePaintStamp: LongWord;
+    PaintRanges: array of TBoxPaintRange;
     constructor Create(AKind: TBoxKind; ANode: TNode; AStyle: TCssComputedStyle);
     destructor Destroy; override;
     procedure AppendChild(Child: TLayoutBox);
@@ -370,9 +389,18 @@ procedure FreeBoxTree(Root: TLayoutBox);
   baselines) down by Delta (a table cell's vertical-align, a button's
   centred content). }
 procedure ShiftLayoutContents(Box: TLayoutBox; Delta: Single);
+{ Something drawn of Box changed: its display list items (and its
+  ancestors', which hold them) are made again at the next build. }
+procedure MarkPaintChanged(Box: TLayoutBox);
+{ Something its whole subtree draws changed (not inherited through
+  styles): every box below is painted anew. }
+procedure MarkSubtreePaintChanged(Box: TLayoutBox);
 
 var
   LiveBoxCount: Int64 = 0;
+  { Moves at each display list build (Web.Paint.Builder): changes since
+    a build carry its epoch. }
+  PaintEpoch: LongWord = 1;
 
 implementation
 
@@ -511,12 +539,32 @@ begin
   end;
 end;
 
+procedure MarkPaintChanged(Box: TLayoutBox);
+begin
+  { The way up stops at a box already marked in this epoch: its
+    ancestors were then too. }
+  while (Box <> nil) and (Box.PaintStamp <> PaintEpoch) do
+  begin
+    Box.PaintStamp := PaintEpoch;
+    Box := Box.Parent;
+  end;
+end;
+
+procedure MarkSubtreePaintChanged(Box: TLayoutBox);
+begin
+  if Box = nil then
+    Exit;
+  Box.SubtreePaintStamp := PaintEpoch;
+  MarkPaintChanged(Box);
+end;
+
 procedure ShiftLayoutContents(Box: TLayoutBox; Delta: Single);
 var
   Index: Integer;
 begin
   if Delta = 0 then
     Exit;
+  MarkPaintChanged(Box);
   Box.MarkOverflowDirty;
   Box.ContentShift := Box.ContentShift + Delta;
   ShiftChildren(Box, Delta);
@@ -673,6 +721,7 @@ var
   Ancestor: TLayoutBox;
 begin
   Flags := Flags + [bfNeedsLayout] - [bfMeasured, bfCounterFree];
+  MarkPaintChanged(Self);
   MinContentWidth := -1;
   MaxContentWidth := -1;
   Ancestor := Parent;

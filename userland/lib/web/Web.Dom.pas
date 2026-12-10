@@ -735,6 +735,8 @@ type
     FBrowsingContext: TObject;
     FOriginText: string;
     FOnReadyStateChange: TDocumentNotifyEvent;
+    FRenderBlockingCount: Integer;
+    FParserMutating: Integer;
     { The live ranges whose boundary points are in this document's
       trees (Web.Dom.Ranges.inc). }
     FLiveRanges: array of TLiveRange;
@@ -862,6 +864,15 @@ type
     { Set by the loader (Web.Loading); fires readystatechange itself. }
     property ReadyState: TDocumentReadyState read FReadyState write SetReadyState;
     property ReadyStateText: string read GetReadyStateText;
+    { HTML "render-blocking element set": style sheets the parser met
+      before the body that are still loading (the loader counts them).
+      The renderer does not lay out or paint the document meanwhile (up
+      to a limit of time: Web.Rendering.Schedule). }
+    property RenderBlockingCount: Integer read FRenderBlockingCount write FRenderBlockingCount;
+    { Non-zero while the parser inserts nodes (the loader counts): what
+      changes then may wait for the next batch to be laid out, as
+      Firefox's content sink notifies layout at intervals. }
+    property ParserMutating: Integer read FParserMutating write FParserMutating;
     { The window (an event target the loader makes): events other than
       load bubble from the document to it. Not owned. }
     property DefaultView: TEventTarget read FDefaultView write FDefaultView;

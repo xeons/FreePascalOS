@@ -45,6 +45,11 @@
     parsed itself (a <style> element).
   - Priorities: render-blocking (matching media) sheets come first,
     others at a low urgency.
+  - Render-blocking (HTML "block rendering"): a sheet the parser (or a
+    blocking=render attribute) asked for before the body existed, its
+    media matching, holds the first layout and paint until it is in
+    (Document.RenderBlockingCount; the renderer gives up waiting after a
+    while), as Firefox starts layout only once such sheets are loaded.
 }
 unit Web.Loading.StyleSheets;
 
@@ -85,6 +90,8 @@ type
     External: Boolean;
     Failed: Boolean;
     Blocking: Boolean;
+    { Counted in the document's RenderBlockingCount. }
+    RenderBlocking: Boolean;
     Imports: TList;
     destructor Destroy; override;
   end;
@@ -311,10 +318,37 @@ begin
   StartLoad(State, Url, ParserInserted);
 end;
 
+{ The load no longer holds rendering. }
+procedure EndRenderBlocking(Load: TSheetLoad);
+var
+  Document: TDocument;
+begin
+  if not Load.RenderBlocking then
+    Exit;
+  Load.RenderBlocking := False;
+  Document := Load.Owner.NodeDocument;
+  if (Document <> nil) and (Document.RenderBlockingCount > 0) then
+    Document.RenderBlockingCount := Document.RenderBlockingCount - 1;
+end;
+
+{ HTML: a link is explicitly render-blocking with blocking=render. }
+function BlockingTokenRender(Element: TElement): Boolean;
+var
+  Tokens: TStringArray;
+  Index: Integer;
+begin
+  Tokens := LowerCase(Element.AttributeValueOf(Atomize('blocking'))).Split([' ', #9, #10, #12, #13]);
+  for Index := 0 to High(Tokens) do
+    if Tokens[Index] = 'render' then
+      Exit(True);
+  Result := False;
+end;
+
 procedure TStyleSheetLoader.DropLoad(State: TLinkState);
 begin
   if State.Load <> nil then
   begin
+    EndRenderBlocking(State.Load);
     if State.Load.Blocking then
     begin
       Dec(FBlockingCount);
@@ -375,6 +409,10 @@ begin
   Load.Blocking := ParserInserted and Matches;
   if Load.Blocking then
     Inc(FBlockingCount);
+  Load.RenderBlocking := (ParserInserted or BlockingTokenRender(State.Element)) and Matches and
+    (State.Element.NodeDocument <> nil) and (State.Element.NodeDocument.Body = nil);
+  if Load.RenderBlocking then
+    State.Element.NodeDocument.RenderBlockingCount := State.Element.NodeDocument.RenderBlockingCount + 1;
   if FPreloads.Claim(Url, DestinationStyle, @RootComplete, Claimed) then
   begin
     Load.Root := Claimed;
@@ -538,8 +576,12 @@ begin
   end;
   State := StateOf(Load.Owner);
   if (State = nil) or (State.Load <> Load) then
+  begin
+    EndRenderBlocking(Load);
     Exit;
+  end;
   State.Load := nil;
+  EndRenderBlocking(Load);
   WasBlocking := Load.Blocking;
   if WasBlocking then
     Dec(FBlockingCount);

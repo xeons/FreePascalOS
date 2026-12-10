@@ -258,14 +258,11 @@ begin
 end;
 
 function TViewportBacking.PaintDirty(Painter: TDocumentPainter): Int64;
-var
-  Index: Integer;
 begin
   Result := 0;
   if (FSurface.Pixels = nil) or DirtyAreasEmpty(FDirty) then
     Exit;
-  for Index := 0 to FDirty.Count - 1 do
-    Painter.PaintAsBuilt(FSurface, FDirty.Areas[Index]);
+  Painter.PaintAreasAsBuilt(FSurface, Copy(FDirty.Areas, 0, FDirty.Count));
   Result := DirtyPixelCount(FDirty);
   ClearDirtyAreas(FDirty);
 end;

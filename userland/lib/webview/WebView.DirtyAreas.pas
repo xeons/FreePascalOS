@@ -26,7 +26,11 @@
   The parts of a backing surface still to paint: a few rectangles
   (device pixels), so that a fixed header at the top and the strip
   scrolled in at the bottom stay two small areas rather than becoming
-  the whole view. Overlapping ones are joined; past a handful all are.
+  the whole view. Two are joined when the rectangle around both covers
+  little more than they do (so the four edges of a resized border stay
+  four strips, not all they enclose); past MaximumAreas the two that
+  waste least are joined. Areas may overlap: painting is the same done
+  twice, and the painter paints them all in one pass.
 
   Also how the web view (and webbrowse, which paints as it does) turns
   the layout's damage, in document CSS pixels, into such areas.
@@ -72,7 +76,12 @@ uses
   Math;
 
 const
-  MaximumAreas = 6;
+  MaximumAreas = 24;
+  { Joined when the rectangle around two covers at most this much more
+    than the two do, or little anyway (a few small areas cost more in
+    passes than in pixels). }
+  JoinSlack = 1.25;
+  SmallWaste = 64 * 64;
 
 procedure ClearDirtyAreas(var Dirty: TDirtyAreas);
 begin
@@ -84,27 +93,53 @@ begin
   Result := Dirty.Count = 0;
 end;
 
-function Touch(const First, Second: TRectangle): Boolean;
+function AreaOf(const Rectangle: TRectangle): Int64;
 begin
-  Result := (First.Left <= Second.Right) and (Second.Left <= First.Right) and (First.Top <= Second.Bottom) and
-    (Second.Top <= First.Bottom);
+  Result := Int64(RectangleWidth(Rectangle)) * RectangleHeight(Rectangle);
+end;
+
+{ How many pixels the rectangle around both covers that neither does
+  (counting their overlap as covered once is not needed: an upper bound
+  on what joining adds). }
+function JoinWaste(const First, Second: TRectangle): Int64;
+begin
+  Result := AreaOf(BoundingRectangle(First, Second)) - AreaOf(First) - AreaOf(Second);
+end;
+
+function WorthJoining(const First, Second: TRectangle): Boolean;
+var
+  Around: Int64;
+begin
+  Around := AreaOf(BoundingRectangle(First, Second));
+  Result := (Around <= (AreaOf(First) + AreaOf(Second)) * JoinSlack) or
+    (Around - AreaOf(First) - AreaOf(Second) <= SmallWaste);
+end;
+
+function Contains(const Outer, Inner: TRectangle): Boolean;
+begin
+  Result := (Outer.Left <= Inner.Left) and (Outer.Top <= Inner.Top) and (Outer.Right >= Inner.Right) and
+    (Outer.Bottom >= Inner.Bottom);
 end;
 
 procedure AddDirtyArea(var Dirty: TDirtyAreas; const Area, Bounds: TRectangle);
 var
   Clipped: TRectangle;
-  Index: Integer;
+  Index, Best: Integer;
   Joined: Boolean;
+  Waste, BestWaste: Int64;
 begin
   if not IntersectRectangles(Area, Bounds, Clipped) then
     Exit;
-  { Joined with one it touches, and that one with any it now touches. }
+  for Index := 0 to Dirty.Count - 1 do
+    if Contains(Dirty.Areas[Index], Clipped) then
+      Exit;
+  { Joined with one worth joining, and that one with any it now is. }
   repeat
     Joined := False;
     Index := 0;
     while Index < Dirty.Count do
     begin
-      if Touch(Dirty.Areas[Index], Clipped) then
+      if WorthJoining(Dirty.Areas[Index], Clipped) then
       begin
         Clipped := BoundingRectangle(Clipped, Dirty.Areas[Index]);
         Dirty.Areas[Index] := Dirty.Areas[Dirty.Count - 1];
@@ -115,11 +150,23 @@ begin
         Inc(Index);
     end;
   until not Joined;
-  if Dirty.Count >= MaximumAreas then
+  { Too many: joined with the one that wastes least. }
+  while Dirty.Count >= MaximumAreas do
   begin
+    Best := 0;
+    BestWaste := High(Int64);
     for Index := 0 to Dirty.Count - 1 do
-      Clipped := BoundingRectangle(Clipped, Dirty.Areas[Index]);
-    Dirty.Count := 0;
+    begin
+      Waste := JoinWaste(Dirty.Areas[Index], Clipped);
+      if Waste < BestWaste then
+      begin
+        BestWaste := Waste;
+        Best := Index;
+      end;
+    end;
+    Clipped := BoundingRectangle(Clipped, Dirty.Areas[Best]);
+    Dirty.Areas[Best] := Dirty.Areas[Dirty.Count - 1];
+    Dec(Dirty.Count);
   end;
   if Dirty.Count >= Length(Dirty.Areas) then
     SetLength(Dirty.Areas, MaximumAreas);

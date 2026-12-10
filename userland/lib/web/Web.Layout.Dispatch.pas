@@ -431,9 +431,13 @@ begin
     Box.Padding := Box.LaidOutPadding;
     Box.Height := Input.FixedHeight;
     RememberLayoutInput(Box, Input);
+    MarkPaintChanged(Box);
     Exit;
   end;
   Inc(BoxesLaidOut);
+  { What it draws may move or change: its display list items (and its
+    ancestors') are made again. }
+  MarkPaintChanged(Box);
   Exclude(Box.Flags, bfLaidOutToMeasure);
   Box.MarkOverflowDirty;
   Box.ContentShift := 0;

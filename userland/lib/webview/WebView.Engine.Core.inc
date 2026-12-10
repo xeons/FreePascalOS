@@ -33,6 +33,7 @@ constructor TWebEngineView.Create(AParent: TControl);
 begin
   inherited Create(AParent);
   FBacking := TViewportBacking.Create;
+  FSchedule := TFrameSchedule.Create;
   CanFocus := True;
   FScriptingEnabled := True;
   FImagesEnabled := True;
@@ -88,6 +89,7 @@ begin
   FSelectMenu.Free;
   FOwnMenu.Free;
   FBacking.Free;
+  FSchedule.Free;
   inherited Destroy;
 end;
 
@@ -228,6 +230,7 @@ begin
   Document.AddObserver(FDocumentObserver);
   FLayout := TDocumentLayout.Create(Document);
   FPainter := TDocumentPainter.Create(FLayout);
+  FSchedule.Start(GetTickCount64);
   FSelection.Attach(Document, FLayout, FPainter);
   TDocumentScriptLayout(FScriptLayout).Layout := FLayout;
   TDocumentScriptLayout(FScriptLayout).Painter := FPainter;
@@ -362,9 +365,22 @@ begin
     and has its size: Layout asks for a frame then. }
   if not HasRoom then
     Exit;
+  { Style sheets that block rendering still loading, or only the
+    parser's insertions due and its batch not yet: not this frame (the
+    last picture stays; the previous page's, before the first). }
+  if FLayout.NeedsUpdate and not FSchedule.MayLayOut(FLayout, GetTickCount64) then
+  begin
+    FFrameTimer.Interval := Round(FSchedule.WaitMilliseconds(FLayout, GetTickCount64));
+    FFrameTimer.Enabled := True;
+    if FPage.Loop.HasReadyTask then
+      PostWake;
+    Exit;
+  end;
   { CSS animations and transitions move on with each frame. }
   if FLayout.AnimationsRunning then
     FLayout.AdvanceAnimations;
+  if FLayout.NeedsUpdate then
+    FSchedule.LaidOut(GetTickCount64);
   UpdateLayout;
   QueueAnimationEvents(FPage.Loop, FDocument, FLayout.TakeAnimationEvents);
   FLayout.FramesQueueAnimationEvents(FPage.Loop);

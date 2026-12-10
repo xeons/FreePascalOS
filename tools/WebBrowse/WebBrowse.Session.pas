@@ -47,6 +47,8 @@ type
     ShowPhases: Boolean;
     ShowMemory: Boolean;
     Scripting: Boolean;
+    { No render-blocking or parser batches (Web.Layout.FrameSchedule). }
+    EveryFrame: Boolean;
     TimeoutSeconds: Double;
     QuietMilliseconds: Double;
     StallSeconds: Integer;
@@ -130,6 +132,8 @@ uses
   Web.Layout.Damage,
   WebView.DirtyAreas,
   WebView.ViewportBacking,
+  Web.Layout.FrameSchedule,
+  Web.Paint.Builder,
   Web.Paint.Painter,
   Web.Navigation.Navigables,
   Web.Navigation.Windows,
@@ -178,6 +182,11 @@ type
       are asked for when the display list is built). }
     FFramePainter: TDocumentPainter;
     FBacking: TViewportBacking;
+    FSchedule: TFrameSchedule;
+    FDeferredFrames, FBlockedFrames: Int64;
+    { Display list builds: items copied from the last list and made. }
+    FListBuilds, FCopiedItems, FMadeItems: Int64;
+    FLastBuildEpoch: LongWord;
     { What frames painted: how often, how many device pixels, how long. }
     FFramePaints: Integer;
     FFramePixels: Int64;
@@ -194,7 +203,7 @@ type
     FLongestSlice, FLongestFrame: Double;
     FLongestSliceWhen, FLongestFrameWhen: Double;
     FFrames: Integer;
-    FLoadedAt, FFirstLayoutAt: Double;
+    FLoadedAt, FFirstLayoutAt, FFirstPaintAt: Double;
     FFailure: string;
     FInput: TPageInput;
     { The user's selection and pointer, as the web view has them. }
@@ -302,6 +311,7 @@ begin
   FConsole := TStringList.Create;
   FCauses := TRenderCauseLog.Create;
   FBacking := TViewportBacking.Create;
+  FSchedule := TFrameSchedule.Create;
   Settings := DefaultClientSettings;
   Settings.UserAgent := UserAgentText;
   Settings.AllowHttp3 := False;
@@ -331,6 +341,7 @@ begin
   AdoptDocument(FPage.Navigable.ActiveDocument);
   FLoadedAt := -1;
   FFirstLayoutAt := -1;
+  FFirstPaintAt := -1;
   FQuietSince := -1;
 end;
 
@@ -357,6 +368,7 @@ begin
   FLog.Free;
   FConsole.Free;
   FBacking.Free;
+  FSchedule.Free;
   inherited Destroy;
 end;
 
@@ -419,6 +431,10 @@ begin
   FLayout := TDocumentLayout.Create(Document);
   FFramePainter := TDocumentPainter.Create(FLayout);
   FBacking.Invalidate;
+  FSchedule.Start(Clock);
+  { The first layout and paint reported are the last document's. }
+  FFirstLayoutAt := -1;
+  FFirstPaintAt := -1;
   FLayout.SetViewport(FOptions.Width, FOptions.Height, FOptions.Scale);
   if FScriptLayout <> nil then
   begin
@@ -459,10 +475,19 @@ begin
     Exit;
   Began := Clock;
   FBacking.Sync(FLayout, FFramePainter, FOptions.Scale, not FLayout.NeedsUpdate);
+  if FFramePainter.History.PreviousEpoch <> FLastBuildEpoch then
+  begin
+    FLastBuildEpoch := FFramePainter.History.PreviousEpoch;
+    Inc(FListBuilds);
+    Inc(FCopiedItems, FFramePainter.History.CopiedItems);
+    Inc(FMadeItems, FFramePainter.History.MadeItems);
+  end;
   Pixels := FBacking.PaintDirty(FFramePainter);
   if Pixels = 0 then
     Exit;
   FLastPaintTime := Clock - Began;
+  if FFirstPaintAt < 0 then
+    FFirstPaintAt := Clock;
   FFramePaintTime := FFramePaintTime + FLastPaintTime;
   Inc(FFramePaints);
   Inc(FFramePixels, Pixels);
@@ -485,8 +510,18 @@ begin
   LayoutsBefore := PhaseCount(PhaseLayout);
   LayoutTime := 0;
   FLastPaintViewports := 0;
-  if (FLayout <> nil) and FLayout.NeedsUpdate then
+  if (FLayout <> nil) and FLayout.NeedsUpdate and not FOptions.EveryFrame and
+    not FSchedule.MayLayOut(FLayout, Clock) then
   begin
+    { As the web view: render-blocked, or the parser's batch not due. }
+    if FSchedule.RenderBlocked(FLayout.Document, Clock) then
+      Inc(FBlockedFrames)
+    else
+      Inc(FDeferredFrames);
+  end
+  else if (FLayout <> nil) and FLayout.NeedsUpdate then
+  begin
+    FSchedule.LaidOut(Clock);
     LayoutBegan := Clock;
     FLayout.Update;
     LayoutTime := Clock - LayoutBegan;
@@ -498,7 +533,9 @@ begin
     QueueAnimationEvents(FPage.Loop, FLayout.Document, FLayout.TakeAnimationEvents);
     FLayout.FramesQueueAnimationEvents(FPage.Loop);
   end;
-  PaintFrame;
+  if (FLayout <> nil) and (FSchedule.HasLaidOut or FOptions.EveryFrame or
+    not FSchedule.RenderBlocked(FLayout.Document, Clock)) then
+    PaintFrame;
   if FOptions.ShowPhases then
     FCauses.FrameDone(Loaded, Animating, PhaseCount(PhaseLayout) - LayoutsBefore, LayoutTime, FLastPaintViewports,
       FLastPaintTime, FLastPaintWhole);
@@ -1078,7 +1115,11 @@ var
 begin
   WriteLn(Format('url: %s', [FPage.Navigable.CurrentUrlText]));
   WriteLn(Format('title: %s', [FPage.Navigable.Title]));
-  WriteLn(Format('load event: %.0f ms, first layout: %.0f ms, done: %.0f ms', [FLoadedAt, FFirstLayoutAt, Clock]));
+  WriteLn(Format('load event: %.0f ms, first layout: %.0f ms, first paint: %.0f ms, done: %.0f ms', [FLoadedAt,
+    FFirstLayoutAt, FFirstPaintAt, Clock]));
+  if FOptions.ShowPhases then
+    WriteLn(Format('frames held: %d render-blocked, %d waiting for the parser''s batch', [FBlockedFrames,
+      FDeferredFrames]));
   WriteLn(Format('requests: %d (%d unfinished), %d bytes', [FLog.Count, FLog.UnfinishedCount, FLog.TotalBytes]));
   WriteLn(Format('longest task slice: %.1f ms at %.0f ms; longest frame: %.1f ms at %.0f ms; frames: %d',
     [FLongestSlice, FLongestSliceWhen, FLongestFrame, FLongestFrameWhen, FFrames]));
@@ -1094,6 +1135,8 @@ begin
     WriteLn(Format('boxes laid out: %d, skipped as unchanged: %d', [BoxesLaidOut, BoxesSkipped]));
     WriteLn(Format('frames painted: %d, %.1f viewports of pixels, %.1f ms', [FFramePaints,
       FFramePixels / ViewportPixels, FFramePaintTime]));
+    WriteLn(Format('display lists built: %d, items copied from the last: %d, made: %d', [FListBuilds,
+      FCopiedItems, FMadeItems]));
     FCauses.Report;
   end;
   if FOptions.ShowMemory then

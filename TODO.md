@@ -2240,7 +2240,9 @@ Part 2 (style, layout, painting):
       border-image, conic gradients, blurred text shadows
 - [x] Scrollbars (the web view's: theme bars for the viewport, thin bars in
       scroll containers)
-- [ ] Incremental display list updates
+- [x] Incremental display list updates: a build copies the items of
+      boxes not marked changed from the last list (`TLayoutBox.PaintRanges`,
+      paint stamps), as Gecko's retained display lists
 - [x] Paint damage: paint-only style changes and frames repaint their
       boxes' ink bounds, scrolling moves pixels past fixed and sticky
       boxes (`Web.Layout.Damage`, `Web.Paint.ScrollDamage`); nested flex
@@ -2254,24 +2256,25 @@ Part 2 (style, layout, painting):
 - [x] White gaps scrolling fast while a page loads: the browser's async
       scroll moved a partly caught-up frame by every queued step again;
       it now keeps the target offset and fills with the page background
-- [ ] Render-blocking style sheets / first paint suppression: the first
-      layout runs at about 25 ms, before Amazon's sheets arrive (Firefox
-      holds the first paint until pending sheets load, or a timer)
-- [ ] Parser insertions batched by time (Firefox's content sink notifies
-      layout about every 120 ms); we lay out at the next frame after any
-- [ ] Display list built and signed in full on every change (most of
-      the paint phase on Amazon after load: 51 paints of 2 viewports took
-      280 ms); build only the boxes that changed (with "Incremental
-      display list updates")
+- [x] Render-blocking style sheets / first paint suppression: head
+      sheets (and `blocking=render`) and a body not yet parsed hold the
+      first paint, at most 3 s (`Web.Layout.FrameSchedule`)
+- [x] Parser insertions batched by time: a layout only the parser made
+      due waits up to 120 ms after the last while the document loads
+      (Firefox's content.notify.interval); scripts see the DOM at once
+- [x] Display list built in full on every change: unchanged boxes'
+      items are copied (77% of Amazon's items); the signature is still
+      made over the whole list
 - [ ] The renderer paints only the viewport: async scrolling while the
       page thread is busy shows the background past the last frame
       (Firefox prepaints a display port around it); fixed boxes move
       with the frame meanwhile
-- [ ] Dirty areas merge borders' edge strips into their bounding box;
-      a border resized repaints all it encloses
-- [ ] The paint image cache checksums every source image on every
-      display list rebuild (`SourceFingerprint`, 9% of the shop page's
-      time): mark images changed instead (canvas, video frames)
+- [x] Dirty areas merge borders' edge strips into their bounding box:
+      areas join only when little is wasted (up to 24, painted in one
+      pass over the list)
+- [x] The paint image cache checksums every source image on every
+      display list rebuild: images carry a serial and a pixel generation
+      that canvases and video frames bump
 - [ ] CSSRule.cssText serialized afresh on every read (10% of the shop
       page's time under its obfuscated script reading every rule): keep
       it until the rule or its declarations change

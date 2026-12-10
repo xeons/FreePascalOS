@@ -108,7 +108,7 @@ function SignatureDamage(constref Old, New: TListSignature; ScrollX, ScrollY, Vi
 implementation
 
 uses
-  Math, Web.Layout.Boxes, Css.Values, Web.Paint.Filters, Web.Paint.GroupExtents, Web.Paint.Sticky;
+  Math, Image.Model, Web.Layout.Boxes, Css.Values, Web.Paint.Filters, Web.Paint.GroupExtents, Web.Paint.Sticky;
 
 const
   HashSeed = QWord($CBF29CE484222325);
@@ -183,6 +183,8 @@ end;
 { Everything drawing reads from the item. }
 function ItemHash(List: TDisplayList; const Item: TDisplayItem): QWord;
 var
+  Border: TBorderSides;
+  Shadow: TShadowRun;
   Run: ^TTextRun;
   Image: ^TImageRun;
   Gradient: ^TGradientRun;
@@ -201,8 +203,16 @@ begin
     diRectangle, diPushClip: MixRadii(Result, List, Item.Index);
     diBorder:
       begin
-        MixBytes(Result, List.Borders[Item.Index], SizeOf(TBorderSides));
-        MixRadii(Result, List, List.Borders[Item.Index].Radii);
+        { The sides field by field (not padding, nor where in the list
+          their corners are). }
+        Border := List.Borders[Item.Index];
+        for Index := 0 to 3 do
+        begin
+          MixSingle(Result, Border.Widths[Index]);
+          Mix(Result, Border.Colors[Index]);
+          Mix(Result, Ord(Border.Styles[Index]));
+        end;
+        MixRadii(Result, List, Border.Radii);
       end;
     diText:
       begin
@@ -229,6 +239,8 @@ begin
         begin
           Mix(Result, QWord(Image^.Image.Width));
           Mix(Result, QWord(Image^.Image.Height));
+          { New pixels in the same image (a canvas). }
+          Mix(Result, QWord(Image^.Image.PixelGeneration));
         end;
         MixSingle(Result, Image^.TileX);
         MixSingle(Result, Image^.TileY);
@@ -248,8 +260,17 @@ begin
       end;
     diShadow:
       begin
-        MixBytes(Result, List.Shadows[Item.Index], SizeOf(TShadowRun));
-        MixRadii(Result, List, List.Shadows[Item.Index].Radii);
+        Shadow := List.Shadows[Item.Index];
+        MixSingle(Result, Shadow.OffsetX);
+        MixSingle(Result, Shadow.OffsetY);
+        MixSingle(Result, Shadow.Blur);
+        MixSingle(Result, Shadow.Spread);
+        Mix(Result, Ord(Shadow.Inset));
+        MixSingle(Result, Shadow.BoxX);
+        MixSingle(Result, Shadow.BoxY);
+        MixSingle(Result, Shadow.BoxWidth);
+        MixSingle(Result, Shadow.BoxHeight);
+        MixRadii(Result, List, Shadow.Radii);
       end;
     diControl, diControlText:
       begin
@@ -257,11 +278,26 @@ begin
         Mix(Result, UniqueCounter);
       end;
     diFrame: Mix(Result, QWord(PtrUInt(List.Frames[Item.Index])));
-    diPushSticky: MixBytes(Result, List.Stickies[Item.Index], SizeOf(TStickyRun));
+    diPushSticky:
+      with List.Stickies[Item.Index] do
+      begin
+        MixSingle(Result, LimitLeft);
+        MixSingle(Result, LimitTop);
+        MixSingle(Result, LimitRight);
+        MixSingle(Result, LimitBottom);
+        MixSingle(Result, InsetLeft);
+        MixSingle(Result, InsetTop);
+        MixSingle(Result, InsetRight);
+        MixSingle(Result, InsetBottom);
+        Mix(Result, Ord(HasLeft) or (Ord(HasTop) shl 1) or (Ord(HasRight) shl 2) or (Ord(HasBottom) shl 3));
+      end;
     diPushTransform: MixBytes(Result, List.Transforms[Item.Index], SizeOf(List.Transforms[Item.Index]));
     diPushFilter:
       for Index := 0 to High(List.Filters[Item.Index]) do
-        MixBytes(Result, List.Filters[Item.Index][Index], SizeOf(TFilterOperation));
+      begin
+        Mix(Result, Ord(List.Filters[Item.Index][Index].Kind));
+        MixSingle(Result, List.Filters[Item.Index][Index].Amount);
+      end;
     diPushMask, diPushMaskLayer: Mix(Result, QWord(Item.Index));
   end;
 end;

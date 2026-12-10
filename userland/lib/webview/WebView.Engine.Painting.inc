@@ -107,6 +107,12 @@ begin
     FBacking.Invalidate;
     Exit;
   end;
+  { Nothing of a render-blocked document shows yet: the pixels stay. }
+  if not FSchedule.HasLaidOut and FSchedule.RenderBlocked(FDocument, GetTickCount64) then
+  begin
+    RequestFrame;
+    Exit;
+  end;
   if FLayout.NeedsUpdate then
     RequestFrame;
   { What it finds out of date now is painted now, and shown again (the
