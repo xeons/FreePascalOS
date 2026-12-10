@@ -83,6 +83,8 @@ type
     Context: TCssSelectorContext;
     { Inside :is/:where/:not/:has, where pseudo-elements are not allowed. }
     Depth: Integer;
+    { Inside :has(), where another :has() is not allowed. }
+    InHas: Boolean;
   end;
 
 function ParseList(var Parser: TSelectorParser; Cursor: TCssTokenCursor; Mode: TListMode): TCssSelectorList; forward;
@@ -366,8 +368,12 @@ begin
       end;
     pcHas:
       begin
+        if Parser.InHas then
+          Exit;
         Inc(Parser.Depth);
+        Parser.InHas := True;
         Simple.Arguments := ParseList(Parser, Arguments, lmRelative);
+        Parser.InHas := False;
         Dec(Parser.Depth);
         Result := Simple.Arguments <> nil;
       end;
@@ -459,6 +465,17 @@ begin
           Simple.Languages[High(Simple.Languages)] := Item^.Text;
         until False;
         Result := Length(Simple.Languages) > 0;
+      end;
+    { ::highlight(name); ::view-transition-*(name or *) }
+    peHighlight, peViewTransitionGroup, peViewTransitionImagePair, peViewTransitionOld, peViewTransitionNew:
+      begin
+        Item := Arguments.NextNonWhitespace;
+        if (Item^.Kind = tkIdent) or ((Simple.PseudoElement <> peHighlight) and IsDelim(Item, '*')) then
+        begin
+          SetLength(Simple.Languages, 1);
+          Simple.Languages[0] := Item^.Text;
+          Result := Arguments.NextNonWhitespace^.Kind = tkEof;
+        end;
       end;
   end;
 end;
@@ -652,7 +669,8 @@ begin
         end;
         Simple.Kind := skPseudoElement;
         Simple.PseudoElement := PseudoElementByName(AsciiLowercase(NameToken^.Text));
-        if Simple.PseudoElement in [peNone, peSlotted, pePart] then
+        if Simple.PseudoElement in [peNone, peSlotted, pePart, peHighlight, peViewTransitionGroup,
+          peViewTransitionImagePair, peViewTransitionOld, peViewTransitionNew] then
         begin
           Invalid := True;
           Break;
@@ -979,6 +997,7 @@ var
 begin
   Parser.Context := Context;
   Parser.Depth := 0;
+  Parser.InHas := False;
   if Cursor.AtEndIgnoringWhitespace then
     Exit(nil);
   Result := ParseList(Parser, Cursor, lmUnforgiving);

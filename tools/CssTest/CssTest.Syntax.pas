@@ -488,6 +488,20 @@ begin
   CheckSheet('a { color: red !important; color: blue }', 'a { color: red !important; }');
   CheckSheet('a { color: red; color: blue }', 'a { color: blue; }');
   CheckSheet('a::before:hover, :is(p, ..bad) { }', 'a::before:hover, :is(p) { }');
+  CheckSheet('::highlight(found), ::target-text, ::details-content, ::cue { }',
+    '::highlight(found), ::target-text, ::details-content, ::cue { }');
+  CheckSheet('::view-transition, ::view-transition-old(*), ::view-transition-group(hero) { }',
+    '::view-transition, ::view-transition-old(*), ::view-transition-group(hero) { }');
+  CheckSheet('::highlight(*) { }', '');
+  CheckSheet('::-moz-placeholder, ::-webkit-input-placeholder, ::-moz-selection { }',
+    '::placeholder, ::placeholder, ::selection { }');
+  CheckSheet(':muted, :seeking, :buffering, :stalled, :volume-locked, :picture-in-picture { }',
+    ':muted, :seeking, :buffering, :stalled, :volume-locked, :picture-in-picture { }');
+  CheckSheet(':-moz-focusring, :-moz-full-screen, :-moz-ui-invalid { }',
+    ':focus-visible, :fullscreen, :user-invalid { }');
+  CheckSheet('::-moz-range-thumb { }', '::-moz-range-thumb { }');
+  CheckSheet(':has(:has(p)) { }', '');
+  CheckSheet(':has(:is(:has(p))) { }', ':has(:is()) { }');
   CheckSheet('a, b:foo { color: red } c { color: red }', 'c { color: red; }');
   CheckSheet('@import "a.css" layer(x) supports(display: grid) print; a { }',
     '@import url("a.css") layer(x) supports(display: grid) print;'#10'a { }');
