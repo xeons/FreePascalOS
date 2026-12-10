@@ -133,6 +133,11 @@ const
   CommandViewSelectionSource = 153;
   CommandSpellNoSuggestions = 154;
   CommandOpenLink = 155;
+  { The content blocker. }
+  CommandContentBlocker = 160;
+  CommandBlockerDashboard = 161;
+  CommandBlockerLogger = 162;
+  CommandBlockerPicker = 163;
 
 implementation
 

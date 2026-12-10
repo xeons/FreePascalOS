@@ -39,6 +39,8 @@ begin
   View.OnFindDetails := @ViewFindDetails;
   View.OnProcessEvent := @ViewProcessEvent;
   View.OnPopupBlocked := @ViewPopupBlocked;
+  View.OnBlockingEvents := @ViewBlockingEvents;
+  View.OnElementPicked := @ViewElementPicked;
   View.OnFullscreenRequest := @ViewFullscreenRequest;
   View.OnPageInfo := @ViewPageInfo;
 end;
@@ -91,6 +93,9 @@ var
 begin
   Index := TabOfView(Sender);
   Say('state ' + StateNames[State]);
+  { A new page: the blocker counts again. }
+  if State = LoadingRequesting then
+    BlockerService.PageStarted(Sender);
   if State = LoadingComplete then
   begin
     Say('loaded ' + Sender.Url);
@@ -492,4 +497,62 @@ procedure TBrowserWindow.ViewConsole(Sender: TWebView; const Level, Text: string
 begin
   Say('console ' + Level + ' ' + Text);
   BrowserApp.Console.Add(Level, Text, Sender.Url, BrowserApp.NowUnix);
+end;
+
+{ ---- the content blocker ---- }
+
+procedure TBrowserWindow.ViewBlockingEvents(Sender: TWebView; const Text: string);
+begin
+  BlockerService.TakeEvents(Sender, Text);
+end;
+
+procedure TBrowserWindow.ViewElementPicked(Sender: TWebView; const PathText, ResourceUrl, Selector, PageUrl: string);
+begin
+  BlockerElementPicked(Sender, PathText, ResourceUrl, Selector, PageUrl);
+end;
+
+procedure TBrowserWindow.BlockerChanged(Change: TBlockerChange);
+begin
+  if Change in [ChangeCounts, ChangeSettings, ChangeRules] then
+    RefreshBlockerButton;
+end;
+
+procedure TBrowserWindow.BlockerTool(Tool: TBlockerTool; View: TWebView);
+begin
+  case Tool of
+    ToolZapper: StartElementPicker(View, True);
+    ToolPicker: StartElementPicker(View, False);
+    ToolLogger: ShowBlockerLogger;
+    ToolDashboard: ShowBlockerDashboard;
+  end;
+end;
+
+{ The toolbar button: the page's blocked count on it (uBO's badge), its
+  shield grey where the blocker is off for the site. }
+procedure TBrowserWindow.RefreshBlockerButton;
+var
+  Button: TToolButton;
+  View: TWebView;
+  Blocked: Integer;
+  SiteBlocking: Boolean;
+begin
+  if FToolbars = nil then
+    Exit;
+  Button := FToolbars.Button('blocker');
+  View := ActiveView;
+  if (Button = nil) or (View = nil) then
+    Exit;
+  SiteBlocking := BlockerService.Enabled and not BlockerService.SiteTrusted(View.Url);
+  Blocked := BlockerService.PageStats(View).Blocked;
+  if SiteBlocking and BlockerService.Settings.ShowBadge and (Blocked > 0) then
+  begin
+    if Blocked > 999 then
+      Button.BadgeText := IntToStr(Blocked div 1000) + 'k'
+    else
+      Button.BadgeText := IntToStr(Blocked);
+  end
+  else
+    Button.BadgeText := '';
+  Button.Hint := 'Content blocker: ' + IntToStr(Blocked) + ' blocked on this page';
+  FToolbars.SetButtonIcon('blocker', BoolToStr(SiteBlocking, 'content-blocker', 'content-blocker-off'));
 end;

@@ -150,6 +150,9 @@ implementation
 
 uses
   DateUtils,
+  WebView.ContentProcesses,
+  WebView.ContentBlocking,
+  Browser.BlockerService,
   Windowing.Windows,
   Controls.MessageBoxes,
   Controls.Dialogs,
@@ -517,6 +520,17 @@ begin
   else
     SetCookiePolicy(CookiesRefuse, FSettings.CookiesAllowed.Split([',', ' '], TStringSplitOptions.ExcludeEmpty),
       FSettings.CookiesBlocked.Split([',', ' '], TStringSplitOptions.ExcludeEmpty));
+  { The content blocker turned on or off: pages from now on (one turned
+    on while the browser runs without it filters new content processes). }
+  if FSettings.BlockContent and not BlockerService.Started then
+  begin
+    ContentProcesses.BlockContent := True;
+    if ContentBlocker = nil then
+      StartContentBlocking;
+    BlockerService.Start(True);
+  end
+  else if BlockerService.Started then
+    BlockerService.SetEnabled(FSettings.BlockContent);
   for Index := 0 to FWindows.Count - 1 do
     TBrowserWindow(FWindows[Index]).ApplySettings;
 end;

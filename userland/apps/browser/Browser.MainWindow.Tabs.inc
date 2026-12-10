@@ -181,6 +181,8 @@ begin
     Dec(FActive)
   else if FActive = Index then
     FActive := Min(Index, FTabs.Count - 1);
+  BlockerService.ViewGone(Tab.View);
+  BlockerViewGone(Tab.View);
   Tab.View.Free;
   Tab.Free;
   FActive := EnsureRange(FActive, 0, FTabs.Count - 1);

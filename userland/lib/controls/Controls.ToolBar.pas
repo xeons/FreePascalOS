@@ -49,6 +49,7 @@ unit Controls.ToolBar;
 interface
 
 uses
+  Drawing.Rectangles,
   Drawing.Canvas,
   Controls.Base,
   Controls.ImageList,
@@ -73,7 +74,10 @@ type
     FDropDownMenu: TMenuItem;
     FOnDropDown: TControlEvent;
     FHoldTimer: TTimer;
+    FBadgeText: string;
     procedure SetDown(Value: Boolean);
+    procedure SetBadgeText(const Value: string);
+    procedure PaintBadge(var Canvas: TCanvas; const ImageBox: TRectangle);
     procedure SetImageIndex(Value: LongInt);
     procedure SetImages(Value: TImageList);
     procedure SetIconSize(Value: LongInt);
@@ -116,6 +120,8 @@ type
     property DropDownMenu: TMenuItem read FDropDownMenu write FDropDownMenu;
     { The menu is about to drop down: fill it. }
     property OnDropDown: TControlEvent read FOnDropDown write FOnDropDown;
+    { A short text on the picture's lower corner (a count); '' none. }
+    property BadgeText: string read FBadgeText write SetBadgeText;
   end;
 
   TToolBar = class(TControl)
@@ -144,7 +150,6 @@ implementation
 uses
   Math,
   Abi.SystemCalls,
-  Drawing.Rectangles,
   Drawing.Bevels,
   Windowing.Theme,
   Windowing.Connection,
@@ -187,6 +192,29 @@ begin
   FDown := Value;
   Invalidate;
   Changed;
+end;
+
+procedure TToolButton.SetBadgeText(const Value: string);
+begin
+  if FBadgeText = Value then
+    Exit;
+  FBadgeText := Value;
+  Invalidate;
+end;
+
+procedure TToolButton.PaintBadge(var Canvas: TCanvas; const ImageBox: TRectangle);
+var
+  Box: TRectangle;
+  Width, Height: LongInt;
+begin
+  Height := TextHeight(ControlBoldFace);
+  Width := Max(Height, TextWidth(ControlBoldFace, FBadgeText) + Scaled(6));
+  Box := MakeRectangle(ImageBox.Right - Width + Scaled(4), ImageBox.Bottom - Height + Scaled(3), Width, Height);
+  if Box.Right > RectangleWidth(PixelBounds) then
+    Box := OffsetRectangle(Box, RectangleWidth(PixelBounds) - Box.Right, 0);
+  FillRoundedBox(Canvas, Box, Height div 2, Theme.DarkShadow);
+  FillRoundedBox(Canvas, InflateRectangle(Box, -Scaled(1)), Height div 2, $FF5A5F6B);
+  DrawTextInBox(Canvas, ControlBoldFace, FBadgeText, Box, AlignTextCenter, $FFFFFFFF);
 end;
 
 procedure TToolButton.SetImageIndex(Value: LongInt);
@@ -367,6 +395,8 @@ begin
       TextBox.Left := ImageBox.Right;
     end;
   end;
+  if (FBadgeText <> '') and (Pictures <> nil) then
+    PaintBadge(Canvas, OffsetRectangle(ImageBox, Shift, Shift));
   if Text = '' then
     Exit;
   if Enabled then

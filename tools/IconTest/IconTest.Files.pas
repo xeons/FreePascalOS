@@ -76,8 +76,9 @@ const
     'status-network-online', 'status-network-offline', 'status-network-connecting', 'status-network-limited',
     'status-network-no-link', 'status-sound-on', 'status-sound-muted', 'status-battery-full',
     'status-battery-medium', 'status-battery-low');
-  RequiredStatusAndDevices: array[0..13] of string = (
+  RequiredStatusAndDevices: array[0..15] of string = (
     'status-ac-power', 'status-security-ok', 'status-security-warning', 'status-notification',
+    'content-blocker', 'content-blocker-off',
     'device-printer', 'device-scanner', 'device-camera', 'device-webcam', 'device-audio', 'device-keyboard',
     'device-mouse', 'device-display', 'status-battery-empty', 'status-battery-charging');
   { The file manager's commands and places (iconkit/browsing.py). }
