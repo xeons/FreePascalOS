@@ -127,6 +127,18 @@ const
   { Flag: the pointer is locked to the view's window now, or not (any
     more, or refused). }
   IpcPointerLockChanged = 131;
+  { The content blocker's image changes (the user's, recompiled): an
+    open read-only file comes with it, mapped for pages made from now
+    on. Not for a view (view id 0). }
+  IpcSetBlockingImage = 132;
+  { The content blocker's policy (ContentBlocking.Firewall's text: trusted
+    sites, switches, dynamic rules, settings). Not for a view. }
+  IpcSetBlockingPolicy = 133;
+  { The element picker (Text and a number): 1 start picking, 0 stop,
+    2 preview the selector given (hide what it matches; '' shows them
+    again), 3 hide the elements of the selector for good (the zapper and
+    a saved filter take effect at once). }
+  IpcPickElement = 134;
 
   { ---- content process to browser ---- }
   { A new surface (a section handle comes with it): TIpcSurfaceInfo. }
@@ -186,6 +198,12 @@ const
   IpcFullscreenRequest = 230;
   { Flag: the page asks for the pointer to be locked (True) or let go. }
   IpcPointerLockRequest = 231;
+  { What the content blocker did on the view's page: events as text
+    (ContentBlocking.Events). }
+  IpcBlockingEvents = 232;
+  { The element picker's choice: the picked element and its ancestors
+    (ContentBlocking.PickerFilters' text) and its resource's address. }
+  IpcElementPicked = 233;
 
   { ---- the network service ---- }
   { Content to browser: TIpcHopRequest (HopId is the content process's). }
@@ -296,6 +314,11 @@ begin
     IpcHistoryState: Result := 'history-state';
     IpcContextMenu: Result := 'context-menu';
     IpcPopupBlocked: Result := 'popup-blocked';
+    IpcSetBlockingImage: Result := 'set-blocking-image';
+    IpcSetBlockingPolicy: Result := 'set-blocking-policy';
+    IpcPickElement: Result := 'pick-element';
+    IpcBlockingEvents: Result := 'blocking-events';
+    IpcElementPicked: Result := 'element-picked';
     IpcOriginDataLoad: Result := 'origin-data-load';
     IpcOriginDataSave: Result := 'origin-data-save';
     IpcHopStart: Result := 'hop-start';

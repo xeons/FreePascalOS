@@ -76,6 +76,8 @@ type
     FMemoryLimitMegabytes: LongWord;
     FSandboxed: Boolean;
     FBlockContent: Boolean;
+    FFilterImageFile: string;
+    FBlockingPolicy: string;
     FProgramPath: string;
     procedure Deliver(Item: TContentDelivery);
     procedure DrainQueue;
@@ -111,6 +113,15 @@ type
     property Sandboxed: Boolean read FSandboxed write FSandboxed;
     { Content processes run the content blocker (WebView.ContentBlocking). }
     property BlockContent: Boolean read FBlockContent write FBlockContent;
+    { The user's filter image, mapped by processes started from now on
+      ('' the system's). }
+    property FilterImageFile: string read FFilterImageFile write FFilterImageFile;
+    { Gives every running process the image at FileName (and those
+      started later): pages made from now on use it. }
+    procedure BroadcastFilterImage(const FileName: string);
+    { The content blocker's policy (ContentBlocking.Firewall's text) for
+      every process, now and when started. }
+    procedure BroadcastBlockingPolicy(const Text: string);
     property ProgramPath: string read FProgramPath write FProgramPath;
   end;
 
@@ -136,6 +147,7 @@ implementation
 uses
   Abi.SystemCalls,
   Sys.Objects,
+  Sys.Files,
   Sys.Processes,
   Windowing.Connection,
   Windowing.Theme,
@@ -332,6 +344,11 @@ begin
     Exit;
   Arguments := nil;
   SetLength(Arguments, 10);
+  if FBlockContent and (FFilterImageFile <> '') then
+  begin
+    SetLength(Arguments, 11);
+    Arguments[10] := '--filter-image=' + FFilterImageFile;
+  end;
   Arguments[0] := FProgramPath;
   Arguments[1] := '--channel=' + IntToStr(Second);
   Arguments[2] := '--site=' + Site;
@@ -378,6 +395,41 @@ begin
   EnsureIo;
   FIo.AddProcess(Result);
   FPingTimer.Enabled := True;
+  if FBlockContent and (FBlockingPolicy <> '') then
+    Send(Result, IpcSetBlockingPolicy, 0, 0, EncodeText(FBlockingPolicy));
+end;
+
+procedure TContentProcessManager.BroadcastFilterImage(const FileName: string);
+var
+  Index: Integer;
+  Handle: Int64;
+  Process: TContentProcess;
+begin
+  FFilterImageFile := FileName;
+  if not FBlockContent then
+    Exit;
+  for Index := 0 to FProcesses.Count - 1 do
+  begin
+    Process := TContentProcess(FProcesses[Index]);
+    if Process.Ended or Process.ShutdownSent then
+      Continue;
+    { Each process gets its own handle (the endpoint takes it). }
+    Handle := OpenFile(PChar(FileName), OpenRead);
+    if Handle < 0 then
+      Exit;
+    SendWithHandles(Process, IpcSetBlockingImage, 0, 0, nil, [Handle]);
+  end;
+end;
+
+procedure TContentProcessManager.BroadcastBlockingPolicy(const Text: string);
+var
+  Index: Integer;
+begin
+  FBlockingPolicy := Text;
+  if not FBlockContent then
+    Exit;
+  for Index := 0 to FProcesses.Count - 1 do
+    Send(TContentProcess(FProcesses[Index]), IpcSetBlockingPolicy, 0, 0, EncodeText(Text));
 end;
 
 procedure TContentProcessManager.Attach(Process: TContentProcess; Client: TContentClient);

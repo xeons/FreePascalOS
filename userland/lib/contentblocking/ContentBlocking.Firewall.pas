@@ -92,7 +92,7 @@ type
     FRuleSet: TRuleSet;
     FTrusted: TTrustedSites;
     FLargeMediaKilobytes: LongInt;
-    FLastRule: string;
+    FEnabled: Boolean;
   public
     constructor Create;
     destructor Destroy; override;
@@ -109,6 +109,8 @@ type
     property RuleSet: TRuleSet read FRuleSet;
     property Trusted: TTrustedSites read FTrusted;
     property LargeMediaKilobytes: LongInt read FLargeMediaKilobytes write FLargeMediaKilobytes;
+    { Off: the blocker is switched off, every page is as if trusted. }
+    property Enabled: Boolean read FEnabled write FEnabled;
   end;
 
 { uBO's name of a request type, as dynamic rules see it ("script",
@@ -236,6 +238,7 @@ begin
   FRuleSet := TRuleSet.Create;
   FTrusted := TTrustedSites.Create;
   FLargeMediaKilobytes := DefaultLargeMediaKilobytes;
+  FEnabled := True;
 end;
 
 destructor TFirewallPolicy.Destroy;
@@ -250,11 +253,12 @@ begin
   FRuleSet.Assign(Other.FRuleSet);
   FTrusted.Assign(Other.FTrusted);
   FLargeMediaKilobytes := Other.FLargeMediaKilobytes;
+  FEnabled := Other.FEnabled;
 end;
 
 function TFirewallPolicy.IsTrusted(const TabUrl: string): Boolean;
 begin
-  Result := (TabUrl <> '') and FTrusted.IsTrusted(TabUrl);
+  Result := not FEnabled or ((TabUrl <> '') and FTrusted.IsTrusted(TabUrl));
 end;
 
 function TFirewallPolicy.SwitchOn(Switch: TSiteSwitch; const TabHostname: string): Boolean;
@@ -299,6 +303,7 @@ end;
 function TFirewallPolicy.Encode: string;
 begin
   Result := '[settings]'#10'large-media-size: ' + IntToStr(FLargeMediaKilobytes) + #10 +
+    'blocking: ' + BoolToStr(FEnabled, 'on', 'off') + #10 +
     '[trusted]'#10 + FTrusted.ToText + #10 + '[rules]'#10 + FRuleSet.ToText;
 end;
 
@@ -311,6 +316,7 @@ begin
   FRuleSet.Clear;
   FTrusted.Clear;
   FLargeMediaKilobytes := DefaultLargeMediaKilobytes;
+  FEnabled := True;
   Section := '';
   Lines := TStringList.Create;
   try
@@ -326,7 +332,9 @@ begin
       if Section = '[settings]' then
       begin
         if Copy(Line, 1, 17) = 'large-media-size:' then
-          FLargeMediaKilobytes := StrToIntDef(Trim(Copy(Line, 18, Length(Line))), DefaultLargeMediaKilobytes);
+          FLargeMediaKilobytes := StrToIntDef(Trim(Copy(Line, 18, Length(Line))), DefaultLargeMediaKilobytes)
+        else if Line = 'blocking: off' then
+          FEnabled := False;
       end
       else if Section = '[trusted]' then
         FTrusted.AddLine(Line)

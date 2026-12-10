@@ -125,6 +125,11 @@ type
 
   TWebViewEvent = procedure(Sender: TWebView) of object;
   TWebViewTextEvent = procedure(Sender: TWebView; const Value: string) of object;
+  { The content blocker's element picker picked an element: it and its
+    ancestors (ContentBlocking.PickerFilters' text), its resource's
+    address, its own selector and the page's address. }
+  TWebViewPickedEvent = procedure(Sender: TWebView; const PathText, ResourceUrl, Selector, PageUrl: string)
+    of object;
   { The page asks to show an element fullscreen (Enter) or to leave it:
     True when the host does (fills the screen with the view). }
   TWebViewFullscreenEvent = function(Sender: TWebView; Enter: Boolean): Boolean of object;
@@ -235,6 +240,8 @@ type
     FOnFindDetails: TWebViewFindDetailsEvent;
     FOnPageInfo: TWebViewPageInfoEvent;
     FOnPopupBlocked: TWebViewTextEvent;
+    FOnBlockingEvents: TWebViewTextEvent;
+    FOnElementPicked: TWebViewPickedEvent;
     FOnFullscreenRequest: TWebViewFullscreenEvent;
     FOnScriptDialog: TWebViewDialogEvent;
     FOnProcessEvent: TWebViewProcessEvent;
@@ -351,6 +358,8 @@ type
     { Hides Child and frees it once the event now running is over (it may
       be a button of Child's that is being clicked). }
     procedure ReleaseChildLater(Child: TControl);
+    procedure EngineElementPicked(Sender: TWebEngineView; const PathText, ResourceUrl, Selector: string);
+    procedure SendPickerCommand(Command: LongInt; const Selector: string);
   protected
     procedure Paint(var Canvas: TCanvas); override;
     procedure Layout; override;
@@ -481,6 +490,18 @@ type
       second) is refused while True, and its URL told to OnPopupBlocked. }
     property PopupsBlocked: Boolean read FPopupsBlocked write SetPopupsBlocked;
     property OnPopupBlocked: TWebViewTextEvent read FOnPopupBlocked write FOnPopupBlocked;
+    { What the content blocker did on the page (ContentBlocking.Events'
+      text, a batch at a time). }
+    property OnBlockingEvents: TWebViewTextEvent read FOnBlockingEvents write FOnBlockingEvents;
+    { The element picker: StartPicking hands the pointer to it until
+      StopPicking; a press picks (OnElementPicked). }
+    procedure StartPicking;
+    procedure StopPicking;
+    { Hides what Selector matches for a preview ('' shows it again). }
+    procedure PreviewSelector(const Selector: string);
+    { Hides what Selector matches until the page is left. }
+    procedure HideSelector(const Selector: string);
+    property OnElementPicked: TWebViewPickedEvent read FOnElementPicked write FOnElementPicked;
     { Element.requestFullscreen (nil: the page cannot go fullscreen). }
     property OnFullscreenRequest: TWebViewFullscreenEvent read FOnFullscreenRequest write FOnFullscreenRequest;
     { The host left fullscreen by itself (F11, Escape): the page hears
@@ -655,6 +676,49 @@ begin
   FAboutPageProvider := Value;
   if FEngine <> nil then
     FEngine.Navigable.Fetcher.AboutPageProvider := Value;
+end;
+
+procedure TWebView.SendPickerCommand(Command: LongInt; const Selector: string);
+begin
+  if FEngine <> nil then
+    case Command of
+      0:
+        begin
+          FEngine.Picking := False;
+          FEngine.PreviewSelector('');
+        end;
+      1: FEngine.Picking := True;
+      2: FEngine.PreviewSelector(Selector);
+      3: FEngine.HideSelector(Selector);
+    end
+  else if FProcess <> nil then
+    SendToProcess(IpcPickElement, EncodeTexts(IntToStr(Command), Selector));
+end;
+
+procedure TWebView.StartPicking;
+begin
+  SendPickerCommand(1, '');
+end;
+
+procedure TWebView.StopPicking;
+begin
+  SendPickerCommand(0, '');
+end;
+
+procedure TWebView.PreviewSelector(const Selector: string);
+begin
+  SendPickerCommand(2, Selector);
+end;
+
+procedure TWebView.HideSelector(const Selector: string);
+begin
+  SendPickerCommand(3, Selector);
+end;
+
+procedure TWebView.EngineElementPicked(Sender: TWebEngineView; const PathText, ResourceUrl, Selector: string);
+begin
+  if Assigned(FOnElementPicked) then
+    FOnElementPicked(Self, PathText, ResourceUrl, Selector, Url);
 end;
 
 procedure TWebView.SetScriptingEnabled(Value: Boolean);

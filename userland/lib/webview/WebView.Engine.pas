@@ -116,7 +116,8 @@ uses
   WebView.PageSelection,
   WebView.FieldEditing,
   WebView.Elements,
-  WebView.MouseEvents;
+  WebView.MouseEvents,
+  Css.Stylesheets;
 
 const
   { The web view's own messages (below MessageUser: a library's). }
@@ -136,6 +137,14 @@ type
 
   TWebEngineViewEvent = procedure(Sender: TWebEngineView) of object;
   TWebEngineViewTextEvent = procedure(Sender: TWebEngineView; const Text: string) of object;
+  { The element picker picked an element: it and its ancestors
+    (ContentBlocking.PickerFilters' text), its resource's address and
+    its place in the document as a selector. }
+  TWebEngineViewPickedEvent = procedure(Sender: TWebEngineView; const PathText, ResourceUrl, Selector: string)
+    of object;
+  { The content blocker's sheets over a page: the picker's outline, a
+    filter's preview, what was hidden. }
+  TOverlaySlot = (OverlayHighlight, OverlayPreview, OverlayHidden);
   { The page asks to show an element fullscreen (Enter) or to leave: True
     when the host does (the browser window fills the screen). }
   TWebEngineViewFullscreenEvent = function(Sender: TWebEngineView; Enter: Boolean): Boolean of object;
@@ -260,6 +269,13 @@ type
     FTextOnlyZoom: Boolean;
     FAuthorStylesEnabled: Boolean;
     FPopupsBlocked: Boolean;
+    { The element picker (WebView.Engine.Picker.inc). }
+    FPicking: Boolean;
+    FPickerHovered: string;
+    FOverlaySheets: array[TOverlaySlot] of TCssStyleSheet;
+    FOverlayDocument: TDocument;
+    FHiddenCss: string;
+    FOnElementPicked: TWebEngineViewPickedEvent;
     FEncodingOverride: string;
     { When the user last clicked or typed (GetTickCount64): window.open
       within a second of it is not a pop-up nobody asked for. }
@@ -469,6 +485,10 @@ type
       AtResponse: Boolean): Boolean;
     procedure NavigableDownloadRequested(constref Download: TDownloadInfo);
     procedure NavigableFailed(const Url, Reason: string);
+    { The element picker (WebView.Engine.Picker.inc). }
+    function PickerPointer(X, Y: LongInt; Pressed: Boolean): Boolean;
+    function ElementResourceUrl(Element: TElement): string;
+    procedure SetPicking(Value: Boolean);
   protected
     procedure Paint(var Canvas: TCanvas); override;
     procedure Layout; override;
@@ -613,6 +633,17 @@ type
       second) is refused, and told to OnPopupBlocked with its URL. }
     property PopupsBlocked: Boolean read FPopupsBlocked write FPopupsBlocked;
     property OnPopupBlocked: TWebEngineViewTextEvent read FOnPopupBlocked write FOnPopupBlocked;
+    { The content blocker's element picker: while True the pointer picks
+      elements (OnElementPicked) instead of reaching the page. }
+    property Picking: Boolean read FPicking write SetPicking;
+    property OnElementPicked: TWebEngineViewPickedEvent read FOnElementPicked write FOnElementPicked;
+    { One of the content blocker's sheets over the page ('' none). }
+    procedure SetOverlayCss(Slot: TOverlaySlot; const Css: string);
+    { Hides what Selector matches until the page is left (a filter just
+      saved, the zapper). }
+    procedure HideSelector(const Selector: string);
+    { Hides what Selector matches for a preview ('' shows it again). }
+    procedure PreviewSelector(const Selector: string);
     { Element.requestFullscreen and exitFullscreen (nil: no fullscreen). }
     property OnFullscreenRequest: TWebEngineViewFullscreenEvent read FOnFullscreenRequest write FOnFullscreenRequest;
     { The host left fullscreen by itself (F11, Escape in its window): the
@@ -633,6 +664,9 @@ implementation
 
 uses
   Math,
+  Css.Parser,
+  ContentBlocking.PickerFilters,
+  WebView.ContentBlocking,
   Web.Layout.Damage,
   Web.Paint.ScrollDamage,
   Web.Dom.Exceptions,
@@ -704,5 +738,6 @@ end;
 {$I WebView.Engine.History.inc}
 {$I WebView.Engine.Options.inc}
 {$I WebView.Engine.ScreenModes.inc}
+{$I WebView.Engine.Picker.inc}
 
 end.

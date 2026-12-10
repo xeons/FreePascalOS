@@ -179,7 +179,8 @@ procedure TWebView.RemoteReceived(Message: TIpcMessage);
 var
   Number: LongInt;
   Amount: Double;
-  Value, Second: string;
+  Value, Second, First: string;
+  Parts: TStringArray;
 begin
   case Message.Kind of
     IpcSurfaceCreated: TakeSurface(Message);
@@ -200,6 +201,16 @@ begin
     IpcStatusText: TellStatus(DecodeText(Message.Payload));
     IpcHistoryState: TakeHistoryState(Message);
     IpcPopupBlocked: TellPopupBlocked(DecodeText(Message.Payload));
+    IpcBlockingEvents:
+      if Assigned(FOnBlockingEvents) then
+        FOnBlockingEvents(Self, DecodeText(Message.Payload));
+    IpcElementPicked:
+      begin
+        DecodeTexts(Message.Payload, First, Second);
+        Parts := Second.Split([#10]);
+        if Assigned(FOnElementPicked) and (Length(Parts) >= 3) then
+          FOnElementPicked(Self, First, Parts[0], Parts[1], Parts[2]);
+      end;
     IpcFullscreenRequest:
       { A refusal is told back (the page then leaves fullscreen). }
       if not AskFullscreen(DecodeFlag(Message.Payload)) and DecodeFlag(Message.Payload) then
