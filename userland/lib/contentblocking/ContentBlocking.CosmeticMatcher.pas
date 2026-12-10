@@ -124,7 +124,7 @@ var
   Exceptions, Seen: TStringSet;
   Pass, KeyIndex: Integer;
   Item: Int64;
-  Slot: PImageSlot;
+  Items: TSlotItems;
   Rec: PImageCosmetic;
   Body, Tag: string;
 begin
@@ -139,12 +139,11 @@ begin
     for Pass := 0 to 1 do
       for KeyIndex := 0 to High(Keys) do
       begin
-        Slot := Image.FindSlot(SectionCosmeticTable, CosmeticKey(Keys[KeyIndex]));
-        if Slot = nil then
+        if not Image.FindItems(SectionCosmeticTable, CosmeticKey(Keys[KeyIndex]), Items) then
           Continue;
-        for Item := 0 to Int64(Slot^.Count) - 1 do
+        for Item := 0 to Int64(Items.Count) - 1 do
         begin
-          Rec := Image.Cosmetic(Image.ListItem(Slot^, Item));
+          Rec := Image.Cosmetic(Items.Get(Item));
           Body := Image.Text(Rec^.Body);
           Tag := IntToStr(Rec^.Kind) + ':' + Body;
           if (Rec^.Flags and CosmeticFlagException) <> 0 then

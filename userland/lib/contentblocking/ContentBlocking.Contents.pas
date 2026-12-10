@@ -50,7 +50,8 @@ uses
   ContentBlocking.NetworkCompiler,
   ContentBlocking.CosmeticCompiler,
   ContentBlocking.CosmeticMatcher,
-  ContentBlocking.ListCompiler;
+  ContentBlocking.ListCompiler,
+  ContentBlocking.Resources;
 
 implementation
 

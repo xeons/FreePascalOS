@@ -39,6 +39,7 @@ uses
   SysUtils,
   ContentBlocking.ImageBuilder,
   ContentBlocking.StringSets,
+  ContentBlocking.Resources,
   ContentBlocking.CosmeticCompiler;
 
 type
@@ -65,9 +66,7 @@ type
     FSeen: TStringSet;
     FBuilder: TImageBuilder;
     FCosmetic: TCosmeticCompileState;
-    FResources: array of record
-      Name, MimeType, Body: string;
-    end;
+    FResources: TFilterResourceArray;
     procedure CollectBadFilters(const Text: string);
     procedure CompileList(Number: Integer);
   public
@@ -80,7 +79,8 @@ type
     destructor Destroy; override;
     procedure AddList(const Name, Text: string; Trusted: Boolean);
     { A redirect resource or scriptlet the image carries. }
-    procedure AddResource(const Name, MimeType, Body: string);
+    procedure AddResource(constref Resource: TFilterResource);
+    procedure AddResources(const Resources: TFilterResourceArray);
     function Compile: TBytes;
   end;
 
@@ -126,15 +126,18 @@ begin
   FLists[Count].Trusted := Trusted;
 end;
 
-procedure TFilterListCompiler.AddResource(const Name, MimeType, Body: string);
-var
-  Count: Integer;
+procedure TFilterListCompiler.AddResource(constref Resource: TFilterResource);
 begin
-  Count := Length(FResources);
-  SetLength(FResources, Count + 1);
-  FResources[Count].Name := Name;
-  FResources[Count].MimeType := MimeType;
-  FResources[Count].Body := Body;
+  SetLength(FResources, Length(FResources) + 1);
+  FResources[High(FResources)] := Resource;
+end;
+
+procedure TFilterListCompiler.AddResources(const Resources: TFilterResourceArray);
+var
+  Index: Integer;
+begin
+  for Index := 0 to High(Resources) do
+    AddResource(Resources[Index]);
 end;
 
 procedure TFilterListCompiler.CollectBadFilters(const Text: string);
@@ -249,7 +252,9 @@ begin
   FSeen.Clear;
   FinishCosmeticFilters(FCosmetic);
   for Index := 0 to High(FResources) do
-    FBuilder.AddResource(FResources[Index].Name, FResources[Index].MimeType, FResources[Index].Body);
+    FBuilder.AddResource(FResources[Index].Name, FResources[Index].Aliases, FResources[Index].MimeType,
+      FResources[Index].Body, FResources[Index].Dependencies, FResources[Index].FunctionName,
+      FResources[Index].Flags);
   Result := FBuilder.Finish;
   FreeAndNil(FBuilder);
 end;

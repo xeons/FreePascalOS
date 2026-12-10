@@ -66,6 +66,12 @@ type
     FLastFilter: LongWord;
     FLastImportant: Boolean;
     FLastFound: Boolean;
+    { The last match was a pure hostname filter: its hostname and list
+      (it has no filter record). }
+    FLastIsHost: Boolean;
+    FLastHostname: string;
+    FLastHostList: Word;
+    FLastHostAllow: Boolean;
     function RegexOf(Number: LongWord; Filter: PImageFilter): TCompiledRegex;
     function DomainRegexOf(EntryOffset: LongWord; Entry: PImageDomainEntry): TCompiledRegex;
     function EntryMatches(EntryOffset: LongWord; Entry: PImageDomainEntry; const Hostname: string;
@@ -76,9 +82,9 @@ type
     function PatternMatches(Number: LongWord; Filter: PImageFilter; var Details: TRequestDetails;
       TokenPosition: Integer): Boolean;
     function OptionsPass(Filter: PImageFilter; var Details: TRequestDetails): Boolean;
-    function TryList(Slot: PImageSlot; var Details: TRequestDetails; TokenPosition: Integer): Boolean;
-    function TryHostList(Slot: PImageSlot; var Details: TRequestDetails; SuffixIndex: Integer): Boolean;
-    function TryOriginList(Slot: PImageSlot; var Details: TRequestDetails; const Hostname: string;
+    function TryList(constref Items: TSlotItems; var Details: TRequestDetails; TokenPosition: Integer): Boolean;
+    function TryHostList(constref Items: TSlotItems; var Details: TRequestDetails; SuffixIndex: Integer): Boolean;
+    function TryOriginList(constref Items: TSlotItems; var Details: TRequestDetails; const Hostname: string;
       Start: Integer): Boolean;
     function RealmMatches(Realm: LongWord; var Details: TRequestDetails): Boolean;
   public
@@ -97,6 +103,13 @@ type
     { The filter that decided the last match, and whether it was
       important. }
     property LastFilter: LongWord read FLastFilter;
+    { The text of the filter that decided the last match ('' for none). }
+    function LastFilterText: string;
+    { The list that filter came from. }
+    function LastListNumber: Integer;
+    { A pure hostname filter decided it (LastFilter is not a filter's
+      number then). }
+    property LastIsHost: Boolean read FLastIsHost;
     property LastImportant: Boolean read FLastImportant;
     property LastFound: Boolean read FLastFound;
     property Image: TFilterImage read FImage;
@@ -317,42 +330,52 @@ begin
 end;
 
 function TNetworkMatcher.OptionsPass(Filter: PImageFilter; var Details: TRequestDetails): Boolean;
+var
+  Extra: PImageFilterExtra;
+  Strict: LongWord;
 begin
-  if (Filter^.MethodBits <> 0) and ((Filter^.MethodBits and Details.MethodBit) = 0) then
-    Exit(False);
-  if (Filter^.NotMethodBits and Details.MethodBit) <> 0 then
-    Exit(False);
-  if (Filter^.NotTypeBits and TypeBit(Details.RequestType)) <> 0 then
-    Exit(False);
-  if Filter^.StrictParty > 0 then
-  begin
-    if Details.Hostname <> Details.DocumentHostname then
-      Exit(False);
-  end
-  else if Filter^.StrictParty < 0 then
-    if Details.Hostname = Details.DocumentHostname then
+  Strict := Filter^.Flags and FilterStrictMask;
+  if Strict <> 0 then
+    if (Strict shr FilterStrictShift) = 1 then
+    begin
+      if Details.Hostname <> Details.DocumentHostname then
+        Exit(False);
+    end
+    else if Details.Hostname = Details.DocumentHostname then
       Exit(False);
   if (Filter^.FromList <> 0) and not DomainListPasses(Filter^.FromList, Details.DocumentHostname,
      Details.DocumentEntity, Details.DocumentSuffixes, Details.DocumentEntitySuffixes) then
     Exit(False);
-  if (Filter^.ToList <> 0) and not DomainListPasses(Filter^.ToList, Details.Hostname, Details.Entity,
-     Details.HostSuffixes, Details.EntitySuffixes) then
-    Exit(False);
-  if (Filter^.DenyAllowList <> 0) and not DenyAllowPasses(Filter^.DenyAllowList, Details) then
-    Exit(False);
+  if Filter^.Extra <> 0 then
+  begin
+    Extra := FImage.Extra(Filter);
+    if Extra = nil then
+      Exit(False);
+    if (Extra^.MethodBits <> 0) and ((Extra^.MethodBits and Details.MethodBit) = 0) then
+      Exit(False);
+    if (Extra^.NotMethodBits and Details.MethodBit) <> 0 then
+      Exit(False);
+    if (Extra^.NotTypeBits and TypeBit(Details.RequestType)) <> 0 then
+      Exit(False);
+    if (Extra^.ToList <> 0) and not DomainListPasses(Extra^.ToList, Details.Hostname, Details.Entity,
+       Details.HostSuffixes, Details.EntitySuffixes) then
+      Exit(False);
+    if (Extra^.DenyAllowList <> 0) and not DenyAllowPasses(Extra^.DenyAllowList, Details) then
+      Exit(False);
+  end;
   Result := True;
 end;
 
-function TNetworkMatcher.TryList(Slot: PImageSlot; var Details: TRequestDetails; TokenPosition: Integer): Boolean;
+function TNetworkMatcher.TryList(constref Items: TSlotItems; var Details: TRequestDetails; TokenPosition: Integer): Boolean;
 var
   Matched: Boolean;
   Index: Int64;
   Number: LongWord;
   Filter: PImageFilter;
 begin
-  for Index := 0 to Int64(Slot^.Count) - 1 do
+  for Index := 0 to Int64(Items.Count) - 1 do
   begin
-    Number := FImage.ListItem(Slot^, Index);
+    Number := Items.Get(Index);
     Filter := FImage.Filter(Number);
     { Wildcard and regex patterns cost more than the options (uBO checks
       the sites first for them too). }
@@ -362,6 +385,7 @@ begin
       Matched := PatternMatches(Number, Filter, Details, TokenPosition) and OptionsPass(Filter, Details);
     if Matched then
     begin
+      FLastIsHost := False;
       FLastFilter := Number;
       FLastImportant := (Filter^.Flags and FilterImportant) <> 0;
       Exit(True);
@@ -370,40 +394,47 @@ begin
   Result := False;
 end;
 
-function TNetworkMatcher.TryHostList(Slot: PImageSlot; var Details: TRequestDetails; SuffixIndex: Integer): Boolean;
+function TNetworkMatcher.TryHostList(constref Items: TSlotItems; var Details: TRequestDetails; SuffixIndex: Integer): Boolean;
 var
   Index: Int64;
-  Number: LongWord;
-  Filter: PImageFilter;
+  Rec: PImageHostRecord;
 begin
-  for Index := 0 to Int64(Slot^.Count) - 1 do
+  { The hostname's 64-bit hash found it: any of its records is a match;
+    an important one wins. }
+  Result := False;
+  for Index := 0 to Int64(Items.Count) - 1 do
   begin
-    Number := FImage.ListItem(Slot^, Index);
-    Filter := FImage.Filter(Number);
-    if SuffixEquals(FImage, Filter^.Pattern, Details.Hostname, Details.HostSuffixes.Starts[SuffixIndex]) then
+    Rec := FImage.HostRecord(Items.Get(Index));
+    if Rec = nil then
+      Continue;
+    if not Result or ((Rec^.Flags and FilterImportant) <> 0) then
     begin
-      FLastFilter := Number;
-      FLastImportant := (Filter^.Flags and FilterImportant) <> 0;
-      Exit(True);
+      FLastIsHost := True;
+      FLastFilter := Items.Get(Index);
+      FLastImportant := (Rec^.Flags and FilterImportant) <> 0;
+      FLastHostList := Rec^.ListNumber;
+      FLastHostAllow := (Rec^.Flags and FilterAllow) <> 0;
+      FLastHostname := Copy(Details.Hostname, Details.HostSuffixes.Starts[SuffixIndex], MaxInt);
+      Result := True;
     end;
   end;
-  Result := False;
 end;
 
-function TNetworkMatcher.TryOriginList(Slot: PImageSlot; var Details: TRequestDetails; const Hostname: string;
+function TNetworkMatcher.TryOriginList(constref Items: TSlotItems; var Details: TRequestDetails; const Hostname: string;
   Start: Integer): Boolean;
 var
   Index: Int64;
   Number: LongWord;
   Filter: PImageFilter;
 begin
-  for Index := 0 to Int64(Slot^.Count) - 1 do
+  for Index := 0 to Int64(Items.Count) - 1 do
   begin
-    Number := FImage.ListItem(Slot^, Index);
+    Number := Items.Get(Index);
     Filter := FImage.Filter(Number);
     { An origin filter's pattern is the document hostname it names. }
     if SuffixEquals(FImage, Filter^.Pattern, Hostname, Start) then
     begin
+      FLastIsHost := False;
       FLastFilter := Number;
       FLastImportant := (Filter^.Flags and FilterImportant) <> 0;
       Exit(True);
@@ -418,7 +449,8 @@ var
   CategoryCount, CategoryIndex, SuffixIndex, TokenIndex, Index: Integer;
   TypeBits, PartyBits, Category, SpecialHash: LongWord;
   Exact: Boolean;
-  Slot: PImageSlot;
+  Items: TSlotItems;
+  Found: Boolean;
 begin
   TypeBits := TypeRealm(Details.RequestType);
   Exact := IsBehaviourType(Details.RequestType);
@@ -456,8 +488,8 @@ begin
       begin
         if not FImage.MayHave(Details.HostSuffixes.Hashes[SuffixIndex]) then
           Continue;
-        Slot := FImage.FindSlot(SectionHostTable, CategoryKey(Category, Details.HostSuffixes.Hashes[SuffixIndex]));
-        if (Slot <> nil) and TryHostList(Slot, Details, SuffixIndex) then
+        Found := FImage.FindItems(SectionHostTable, CategoryKey(Category, Details.HostSuffixes.Hashes[SuffixIndex]), Items);
+        if Found and TryHostList(Items, Details, SuffixIndex) then
           Exit(True);
       end;
     end;
@@ -466,8 +498,8 @@ begin
     if FImage.MayHave(Details.Tokens[TokenIndex].Hash) then
     for CategoryIndex := 0 to CategoryCount - 1 do
     begin
-      Slot := FImage.FindSlot(SectionTokenTable, TokenKey(Categories[CategoryIndex], Details.Tokens[TokenIndex].Hash));
-      if (Slot <> nil) and TryList(Slot, Details, Details.Tokens[TokenIndex].Position) then
+      Found := FImage.FindItems(SectionTokenTable, TokenKey(Categories[CategoryIndex], Details.Tokens[TokenIndex].Hash), Items);
+      if Found and TryList(Items, Details, Details.Tokens[TokenIndex].Position) then
         Exit(True);
     end;
   { "*$domain=" filters, by the document's hostname and entity. }
@@ -489,9 +521,9 @@ begin
         begin
           if not FImage.MayHave(Details.DocumentSuffixes.Hashes[SuffixIndex]) then
             Continue;
-          Slot := FImage.FindSlot(SectionOriginTable,
-            OriginKey(Category, SpecialHash, Details.DocumentSuffixes.Hashes[SuffixIndex]));
-          if (Slot <> nil) and TryOriginList(Slot, Details, Details.DocumentHostname,
+          Found := FImage.FindItems(SectionOriginTable,
+            OriginKey(Category, SpecialHash, Details.DocumentSuffixes.Hashes[SuffixIndex]), Items);
+          if Found and TryOriginList(Items, Details, Details.DocumentHostname,
              Details.DocumentSuffixes.Starts[SuffixIndex]) then
             Exit(True);
         end;
@@ -499,9 +531,9 @@ begin
         begin
           if not FImage.MayHave(Details.DocumentEntitySuffixes.Hashes[SuffixIndex]) then
             Continue;
-          Slot := FImage.FindSlot(SectionOriginTable,
-            OriginKey(Category, SpecialHash, Details.DocumentEntitySuffixes.Hashes[SuffixIndex]));
-          if (Slot <> nil) and TryOriginList(Slot, Details, Details.DocumentEntity,
+          Found := FImage.FindItems(SectionOriginTable,
+            OriginKey(Category, SpecialHash, Details.DocumentEntitySuffixes.Hashes[SuffixIndex]), Items);
+          if Found and TryOriginList(Items, Details, Details.DocumentEntity,
              Details.DocumentEntitySuffixes.Starts[SuffixIndex]) then
             Exit(True);
         end;
@@ -516,26 +548,26 @@ begin
       begin
         if not FImage.MayHave(Details.DocumentSuffixes.Hashes[SuffixIndex]) then
           Continue;
-        Slot := FImage.FindSlot(SectionOriginTable,
-          OriginKey(Category, SiteIndexedTokenHash, Details.DocumentSuffixes.Hashes[SuffixIndex]));
-        if (Slot <> nil) and TryList(Slot, Details, -1) then
+        Found := FImage.FindItems(SectionOriginTable,
+          OriginKey(Category, SiteIndexedTokenHash, Details.DocumentSuffixes.Hashes[SuffixIndex]), Items);
+        if Found and TryList(Items, Details, -1) then
           Exit(True);
       end;
       for SuffixIndex := 0 to Details.DocumentEntitySuffixes.Count - 1 do
       begin
         if not FImage.MayHave(Details.DocumentEntitySuffixes.Hashes[SuffixIndex]) then
           Continue;
-        Slot := FImage.FindSlot(SectionOriginTable,
-          OriginKey(Category, SiteIndexedTokenHash, Details.DocumentEntitySuffixes.Hashes[SuffixIndex]));
-        if (Slot <> nil) and TryList(Slot, Details, -1) then
+        Found := FImage.FindItems(SectionOriginTable,
+          OriginKey(Category, SiteIndexedTokenHash, Details.DocumentEntitySuffixes.Hashes[SuffixIndex]), Items);
+        if Found and TryList(Items, Details, -1) then
           Exit(True);
       end;
     end;
   { Filters without a token. }
   for CategoryIndex := 0 to CategoryCount - 1 do
   begin
-    Slot := FImage.FindSlot(SectionTokenTable, TokenKey(Categories[CategoryIndex], NoTokenHash));
-    if (Slot <> nil) and TryList(Slot, Details, -1) then
+    Found := FImage.FindItems(SectionTokenTable, TokenKey(Categories[CategoryIndex], NoTokenHash), Items);
+    if Found and TryList(Items, Details, -1) then
       Exit(True);
   end;
   Result := False;
@@ -544,17 +576,21 @@ end;
 function TNetworkMatcher.MatchesException(var Details: TRequestDetails): Boolean;
 begin
   FLastFound := False;
+  FLastIsHost := False;
   Result := RealmMatches(AllowRealm, Details);
   FLastFound := Result;
 end;
 
 function TNetworkMatcher.MatchRequest(var Details: TRequestDetails): TMatchOutcome;
 var
-  Blocked: Boolean;
+  Blocked, BlockIsHost: Boolean;
   BlockFilter: LongWord;
+  BlockHostname: string;
+  BlockHostList: Word;
 begin
   FLastFound := False;
   FLastImportant := False;
+  FLastIsHost := False;
   Blocked := RealmMatches(BlockRealm, Details);
   if not Blocked then
     Exit(MatchNone);
@@ -562,6 +598,9 @@ begin
   if FLastImportant then
     Exit(MatchBlock);
   BlockFilter := FLastFilter;
+  BlockIsHost := FLastIsHost;
+  BlockHostname := FLastHostname;
+  BlockHostList := FLastHostList;
   if RealmMatches(AllowRealm, Details) then
   begin
     if RealmMatches(BlockImportantRealm, Details) then
@@ -572,7 +611,33 @@ begin
     Exit(MatchAllow);
   end;
   FLastFilter := BlockFilter;
+  FLastIsHost := BlockIsHost;
+  FLastHostname := BlockHostname;
+  FLastHostList := BlockHostList;
+  FLastHostAllow := False;
   Result := MatchBlock;
+end;
+
+function TNetworkMatcher.LastFilterText: string;
+begin
+  if not FLastFound then
+    Exit('');
+  if not FLastIsHost then
+    Exit(FImage.FilterText(FLastFilter));
+  Result := '||' + FLastHostname + '^';
+  if FLastHostAllow then
+    Result := '@@' + Result;
+  if FLastImportant then
+    Result := Result + '$important';
+end;
+
+function TNetworkMatcher.LastListNumber: Integer;
+begin
+  if not FLastFound then
+    Exit(-1);
+  if FLastIsHost then
+    Exit(FLastHostList);
+  Result := FImage.Filter(FLastFilter)^.ListNumber;
 end;
 
 function TNetworkMatcher.CollectRealm(Realm: LongWord; var Details: TRequestDetails;
@@ -581,18 +646,19 @@ var
   Categories: array[0..3] of LongWord;
   CategoryCount, CategoryIndex, TokenIndex: Integer;
   TypeBits, PartyBits: LongWord;
-  Slot: PImageSlot;
+  Items: TSlotItems;
+  Found: Boolean;
 
-  procedure Collect(Slot: PImageSlot; TokenPosition: Integer);
+  procedure Collect(constref Items: TSlotItems; TokenPosition: Integer);
   var
     Index, Existing: Int64;
     Number: LongWord;
     Filter: PImageFilter;
     Known: Boolean;
   begin
-    for Index := 0 to Int64(Slot^.Count) - 1 do
+    for Index := 0 to Int64(Items.Count) - 1 do
     begin
-      Number := FImage.ListItem(Slot^, Index);
+      Number := Items.Get(Index);
       Known := False;
       for Existing := 0 to High(Numbers) do
         if Numbers[Existing] = Number then
@@ -629,15 +695,15 @@ begin
     if FImage.MayHave(Details.Tokens[TokenIndex].Hash) then
     for CategoryIndex := 0 to CategoryCount - 1 do
     begin
-      Slot := FImage.FindSlot(SectionTokenTable, TokenKey(Categories[CategoryIndex], Details.Tokens[TokenIndex].Hash));
-      if Slot <> nil then
-        Collect(Slot, Details.Tokens[TokenIndex].Position);
+      Found := FImage.FindItems(SectionTokenTable, TokenKey(Categories[CategoryIndex], Details.Tokens[TokenIndex].Hash), Items);
+      if Found then
+        Collect(Items, Details.Tokens[TokenIndex].Position);
     end;
   for CategoryIndex := 0 to CategoryCount - 1 do
   begin
-    Slot := FImage.FindSlot(SectionTokenTable, TokenKey(Categories[CategoryIndex], NoTokenHash));
-    if Slot <> nil then
-      Collect(Slot, -1);
+    Found := FImage.FindItems(SectionTokenTable, TokenKey(Categories[CategoryIndex], NoTokenHash), Items);
+    if Found then
+      Collect(Items, -1);
   end;
   Result := Length(Numbers) > 0;
 end;

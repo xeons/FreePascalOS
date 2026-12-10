@@ -29,6 +29,7 @@ unit ContentBlocking.Images;
 {$mode objfpc}
 {$H+}
 {$R-}{$Q-}
+{$modeswitch advancedrecords}
 
 interface
 
@@ -37,6 +38,14 @@ uses
   ContentBlocking.ImageFormat;
 
 type
+  { The items filed under a key: one held here, or a bucket's. }
+  TSlotItems = record
+    Count: LongWord;
+    Items: PLongWord;
+    Single: LongWord;
+    function Get(Index: LongWord): LongWord; inline;
+  end;
+
   TFilterImage = class
   private
     FOwned: TBytes;
@@ -50,6 +59,8 @@ type
     FCosmetics: PImageCosmetic;
     FStrings: PByte;
     FStringsSize: LongWord;
+    FExtras: PByte;
+    FExtrasSize: LongWord;
     function CheckLayout: Boolean;
     function TablePointer(Section: TImageSection): PImageSlot; inline;
   public
@@ -67,9 +78,16 @@ type
     function MayHave(Hash: QWord): Boolean; inline;
     function Filter(Number: LongWord): PImageFilter; inline;
     function Cosmetic(Number: LongWord): PImageCosmetic; inline;
-    { The slot of Key in a table section, nil when absent. }
-    function FindSlot(Section: TImageSection; Key: QWord): PImageSlot;
-    function ListItem(constref Slot: TImageSlot; Index: LongWord): LongWord; inline;
+    { The items filed under Key in a table section; False when none. }
+    function FindItems(Section: TImageSection; Key: QWord; out Items: TSlotItems): Boolean;
+    { The filter's extra record, nil when it has none. }
+    function Extra(Rec: PImageFilter): PImageFilterExtra; inline;
+    { A pure hostname filter's record, nil when Number is outside. }
+    function HostRecord(Number: LongWord): PImageHostRecord; inline;
+    { The filter's line (rebuilt for a pure hostname filter). }
+    function FilterText(Number: LongWord): string;
+    { The cosmetic filter's line. }
+    function CosmeticText(Number: LongWord): string;
     function DomainListHead(Offset: LongWord): PImageDomainListHead;
     function DomainEntry(Offset: LongWord; Index: LongWord): PImageDomainEntry; inline;
     function GenericSelectorCount: LongWord;
@@ -77,7 +95,7 @@ type
     function ListCount: LongWord;
     function ListName(Number: LongWord): string;
     function ResourceCount: LongWord;
-    procedure GetResource(Index: LongWord; out Name, MimeType, Body: string);
+    function Resource(Index: LongWord): PImageResource;
     property Header: PImageHeader read FHeader;
     property Data: PByte read FData;
     property Size: PtrUInt read FSize;
@@ -193,8 +211,7 @@ var
 
   function TableFits(Section: TImageSection; SlotCount: LongWord): Boolean;
   begin
-    Result := (QWord(SlotCount) * SizeOf(TImageSlot) = FHeader^.Sections[Section].Size) and
-      ((SlotCount = 0) or (SlotCount and (SlotCount - 1) = 0));
+    Result := QWord(SlotCount) * SizeOf(TImageSlot) = FHeader^.Sections[Section].Size;
   end;
 
 begin
@@ -221,6 +238,8 @@ begin
   FCosmetics := PImageCosmetic(FData + FHeader^.Sections[SectionCosmeticRecords].Offset);
   FStrings := FData + FHeader^.Sections[SectionStrings].Offset;
   FStringsSize := FHeader^.Sections[SectionStrings].Size;
+  FExtras := FData + FHeader^.Sections[SectionFilterExtras].Offset;
+  FExtrasSize := FHeader^.Sections[SectionFilterExtras].Size;
   Result := True;
 end;
 
@@ -252,11 +271,19 @@ begin
   Result := PImageSlot(FData + FHeader^.Sections[Section].Offset);
 end;
 
-function TFilterImage.FindSlot(Section: TImageSection; Key: QWord): PImageSlot;
+function TSlotItems.Get(Index: LongWord): LongWord;
+begin
+  if Items = nil then
+    Result := Single
+  else
+    Result := Items[Index];
+end;
+
+function TFilterImage.FindItems(Section: TImageSection; Key: QWord; out Items: TSlotItems): Boolean;
 var
-  SlotCount: LongWord;
+  SlotCount, Place, Ref: LongWord;
   Slots: PImageSlot;
-  Mask, Place: PtrUInt;
+  Bucket: PLongWord;
 begin
   case Section of
     SectionTokenTable: SlotCount := FHeader^.TokenSlotCount;
@@ -266,23 +293,86 @@ begin
   else
     SlotCount := 0;
   end;
+  Items.Count := 0;
+  Items.Items := nil;
+  Items.Single := 0;
   if SlotCount = 0 then
-    Exit(nil);
+    Exit(False);
   Slots := TablePointer(Section);
-  Mask := SlotCount - 1;
-  Place := PtrUInt(Key) and Mask;
+  Place := SlotPlace(Key, SlotCount);
   while Slots[Place].Key <> 0 do
   begin
     if Slots[Place].Key = Key then
-      Exit(@Slots[Place]);
-    Place := (Place + 1) and Mask;
+    begin
+      Ref := Slots[Place].Ref;
+      if (Ref and SlotSingleItem) <> 0 then
+      begin
+        Items.Count := 1;
+        Items.Single := Ref and not SlotSingleItem;
+        Exit(True);
+      end;
+      if QWord(Ref) + SizeOf(LongWord) > FHeader^.Sections[SectionIndexLists].Size then
+        Exit(False);
+      Bucket := PLongWord(FData + FHeader^.Sections[SectionIndexLists].Offset + Ref);
+      if QWord(Ref) + SizeOf(LongWord) * (QWord(Bucket^) + 1) > FHeader^.Sections[SectionIndexLists].Size then
+        Exit(False);
+      Items.Count := Bucket^;
+      Items.Items := Bucket + 1;
+      Exit(True);
+    end;
+    Inc(Place);
+    if Place = SlotCount then
+      Place := 0;
   end;
-  Result := nil;
+  Result := False;
 end;
 
-function TFilterImage.ListItem(constref Slot: TImageSlot; Index: LongWord): LongWord;
+function TFilterImage.Extra(Rec: PImageFilter): PImageFilterExtra;
 begin
-  Result := PLongWord(FData + FHeader^.Sections[SectionIndexLists].Offset + Slot.ListOffset)[Index];
+  if (Rec^.Extra = 0) or (QWord(Rec^.Extra) + SizeOf(TImageFilterExtra) > FExtrasSize) then
+    Exit(nil);
+  Result := PImageFilterExtra(FExtras + Rec^.Extra);
+end;
+
+function TFilterImage.HostRecord(Number: LongWord): PImageHostRecord;
+begin
+  if QWord(Number + 1) * SizeOf(TImageHostRecord) > FHeader^.Sections[SectionHostRecords].Size then
+    Exit(nil);
+  Result := PImageHostRecord(FData + FHeader^.Sections[SectionHostRecords].Offset) + Number;
+end;
+
+function TFilterImage.FilterText(Number: LongWord): string;
+var
+  Rec: PImageFilter;
+begin
+  if Number >= FHeader^.FilterCount then
+    Exit('');
+  Rec := Filter(Number);
+  if Rec^.Raw.Length > 0 then
+    Exit(Text(Rec^.Raw));
+  { A pure hostname filter (hosts lines and bare hostnames too). }
+  Result := '||' + Text(Rec^.Pattern) + '^';
+  if (Rec^.Flags and FilterAllow) <> 0 then
+    Result := '@@' + Result;
+  if (Rec^.Flags and FilterImportant) <> 0 then
+    Result := Result + '$important';
+end;
+
+function TFilterImage.CosmeticText(Number: LongWord): string;
+var
+  Rec: PImageCosmetic;
+  Body: string;
+begin
+  Rec := Cosmetic(Number);
+  if (Rec^.Flags and CosmeticFlagRawPrefix) = 0 then
+    Exit(Text(Rec^.Raw));
+  Body := Text(Rec^.Body);
+  case Rec^.Kind of
+    CosmeticScriptlet: Body := '+js(' + Body + ')';
+    CosmeticHtml: Body := '^' + Body;
+    CosmeticResponseHeader: Body := '^responseheader(' + Body + ')';
+  end;
+  Result := Text(Rec^.Raw) + Body;
 end;
 
 function TFilterImage.DomainListHead(Offset: LongWord): PImageDomainListHead;
@@ -322,17 +412,12 @@ end;
 
 function TFilterImage.ResourceCount: LongWord;
 begin
-  Result := FHeader^.Sections[SectionResources].Size div (3 * SizeOf(TImageString));
+  Result := FHeader^.Sections[SectionResources].Size div SizeOf(TImageResource);
 end;
 
-procedure TFilterImage.GetResource(Index: LongWord; out Name, MimeType, Body: string);
-var
-  Refs: PImageString;
+function TFilterImage.Resource(Index: LongWord): PImageResource;
 begin
-  Refs := PImageString(FData + FHeader^.Sections[SectionResources].Offset) + Index * 3;
-  Name := Text(Refs[0]);
-  MimeType := Text(Refs[1]);
-  Body := Text(Refs[2]);
+  Result := PImageResource(FData + FHeader^.Sections[SectionResources].Offset) + Index;
 end;
 
 end.

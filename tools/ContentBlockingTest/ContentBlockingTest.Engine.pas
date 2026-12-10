@@ -101,7 +101,7 @@ function TTestEngine.LastFilterText: string;
 begin
   if not Matcher.LastFound then
     Exit('');
-  Result := Image.Text(Image.Filter(Matcher.LastFilter)^.Raw);
+  Result := Matcher.LastFilterText;
 end;
 
 end.

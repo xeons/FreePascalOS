@@ -19,7 +19,7 @@
 {
   Compiles the content blocker's bundled default lists at build time:
 
-    ContentBlockingCompile CATALOGUE LIST-DIRECTORY OUTPUT-DIRECTORY GPL-TEXT
+    ContentBlockingCompile CATALOGUE LIST-DIRECTORY OUTPUT-DIRECTORY GPL-TEXT [UBO-SOURCES]
 
   CATALOGUE is userland/data/contentblocking/filter-lists.list; the
   lists it marks default and bundled are read from LIST-DIRECTORY
@@ -29,6 +29,9 @@
   notes (licences/, with GPL-TEXT as GPL-3.0.txt), the MANIFEST of the
   download and the Public Suffix List. uBO's own lists are trusted (their
   "trusted-" scriptlets apply). Lists that are not there are left out.
+  UBO-SOURCES is a checkout of uBO's sources (never in this repository):
+  its redirect resources and scriptlet library go into the image
+  (ContentBlocking.ResourceLoader); without it the image has none.
 }
 program ContentBlockingCompile;
 
@@ -40,6 +43,8 @@ uses
   Classes,
   DateUtils,
   ContentBlocking.Images,
+  ContentBlocking.Resources,
+  ContentBlocking.ResourceLoader,
   ContentBlocking.ListCompiler;
 
 function ReadFile(const FileName: string): string;
@@ -105,10 +110,12 @@ var
   Bytes: TBytes;
   Started: TDateTime;
   Image: TFilterImage;
+  Resources: TFilterResourceArray;
+  ResourceError: string;
 begin
-  if ParamCount <> 4 then
+  if (ParamCount < 4) or (ParamCount > 5) then
   begin
-    WriteLn(StdErr, 'usage: ContentBlockingCompile CATALOGUE LIST-DIRECTORY OUTPUT-DIRECTORY GPL-TEXT');
+    WriteLn(StdErr, 'usage: ContentBlockingCompile CATALOGUE LIST-DIRECTORY OUTPUT-DIRECTORY GPL-TEXT [UBO-SOURCES]');
     Halt(2);
   end;
   ListDirectory := IncludeTrailingPathDelimiter(ParamStr(2));
@@ -145,6 +152,16 @@ begin
       Exit;
     end;
     Started := Now;
+    if (ParamCount = 5) and DirectoryExists(ParamStr(5)) then
+    begin
+      if LoadUboResources(ParamStr(5), Resources, ResourceError) then
+      begin
+        Compiler.AddResources(Resources);
+        WriteLn('ContentBlockingCompile: ', Length(Resources), ' resources from ', ParamStr(5));
+      end
+      else
+        WriteLn('ContentBlockingCompile: no resources: ', ResourceError);
+    end;
     Bytes := Compiler.Compile;
     WriteBytes(OutputDirectory + 'default-filters.image', Bytes);
     Image := TFilterImage.FromBytes(Bytes);

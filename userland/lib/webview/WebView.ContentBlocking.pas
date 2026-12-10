@@ -238,7 +238,7 @@ begin
     FDetails.Prepare(Url, DocumentUrl, Kind, Method);
     Result := FMatcher.MatchRequest(FDetails) = MatchBlock;
     if FMatcher.LastFound then
-      FilterText := FImage.Text(FImage.Filter(FMatcher.LastFilter)^.Raw);
+      FilterText := FMatcher.LastFilterText;
     if Result then
       Inc(FBlockedCount);
   finally

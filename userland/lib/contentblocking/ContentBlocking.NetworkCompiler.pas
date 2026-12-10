@@ -178,18 +178,25 @@ end;
 
 procedure FillRecordOptions(Builder: TImageBuilder; constref Filter: TNetworkFilter; var Rec: TImageFilter;
   ListNumber: Word);
+var
+  Extra: TImageFilterExtra;
 begin
-  Rec.NotTypeBits := Filter.NotTypeBits;
-  Rec.MethodBits := Filter.MethodBits;
-  Rec.NotMethodBits := Filter.NotMethodBits;
-  Rec.StrictParty := Filter.StrictParty;
-  Rec.ModifierKind := Ord(Filter.Modifier);
+  Extra := Default(TImageFilterExtra);
+  Extra.NotTypeBits := Filter.NotTypeBits;
+  Extra.MethodBits := Filter.MethodBits;
+  Extra.NotMethodBits := Filter.NotMethodBits;
+  Extra.ToList := Builder.AddDomainList(Filter.ToDomains);
+  Extra.DenyAllowList := Builder.AddDomainList(Filter.DenyAllow);
+  Extra.Modifier := Builder.AddString(Filter.ModifierValue);
+  Extra.Header := Builder.AddString(Filter.HeaderSpec);
+  Rec.Extra := Builder.AddFilterExtra(Extra);
+  if Filter.StrictParty > 0 then
+    Rec.Flags := Rec.Flags or (1 shl FilterStrictShift)
+  else if Filter.StrictParty < 0 then
+    Rec.Flags := Rec.Flags or (2 shl FilterStrictShift);
+  Rec.Flags := Rec.Flags or (LongWord(Ord(Filter.Modifier)) shl FilterModifierShift);
   Rec.ListNumber := ListNumber;
   Rec.FromList := Builder.AddDomainList(Filter.FromDomains);
-  Rec.ToList := Builder.AddDomainList(Filter.ToDomains);
-  Rec.DenyAllowList := Builder.AddDomainList(Filter.DenyAllow);
-  Rec.Modifier := Builder.AddString(Filter.ModifierValue);
-  Rec.Header := Builder.AddString(Filter.HeaderSpec);
   Rec.Raw := Builder.AddLongString(Filter.Raw);
 end;
 
@@ -256,15 +263,12 @@ begin
   Result := True;
   Rec := Default(TImageFilter);
   Rec.Flags := ModifierFlags(Filter);
-  { Pure hostnames: the host table. }
+  { Pure hostnames: the host table, whose key (the hostname's hash) is
+    the whole test; a small record says what the filter does. }
   if (Filter.Flavor = PatternHostname) and (Filter.OptionUnits = 0) then
   begin
-    Rec.Flags := Rec.Flags or (KindHostname shl FilterKindShift);
-    FillRecordOptions(Builder, Filter, Rec, ListNumber);
-    Rec.Pattern := Builder.AddString(Filter.Pattern);
-    Number := Builder.AddFilter(Rec);
+    Number := Builder.AddHostRecord(Rec.Flags and (FilterAllow or FilterImportant), ListNumber);
     Builder.MarkPresent(HashString64(Filter.Pattern));
-    Hash := 0;
     for Index := 0 to Categories.Count - 1 do
     begin
       if not Live[Index] then
@@ -303,8 +307,8 @@ begin
       Rec := Default(TImageFilter);
       Rec.Flags := ModifierFlags(Filter) or (KindAny shl FilterKindShift);
       Rec.ListNumber := ListNumber;
-      Rec.Pattern := Builder.AddString(Hostname);
       Rec.Raw := Builder.AddLongString(Filter.Raw);
+      Rec.Pattern := Builder.AddStringWithin(Hostname, Rec.Raw, Filter.Raw);
       Number := Builder.AddFilter(Rec);
       Builder.MarkPresent(HashString64(Hostname));
       for Index := 0 to Categories.Count - 1 do
@@ -380,7 +384,7 @@ begin
       Rec.Flags := Rec.Flags or FilterAnchorRight;
   end;
   FillRecordOptions(Builder, Filter, Rec, ListNumber);
-  Rec.Pattern := Builder.AddString(Pattern);
+  Rec.Pattern := Builder.AddStringWithin(Pattern, Rec.Raw, Filter.Raw);
   if HasToken and (Kind = KindPlain) then
     Rec.TokenStart := TokenStart - 1
   else
