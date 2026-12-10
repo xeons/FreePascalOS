@@ -992,9 +992,12 @@ begin
               { A float met after content goes beside the line when its
                 margin box fits in what the line leaves (the trailing
                 spaces would go if the line ended here) and no float
-                before it went below the line; else below the line. }
+                before it went below the line; else below the line. In
+                a box that does not wrap (nowrap, pre) it waits for the
+                line's end, as Gecko holds such floats until the next
+                break opportunity: below the line. }
               FitsBeside := not HasContent;
-              if HasContent and (State.DeferredCount = 0) then
+              if HasContent and (State.DeferredCount = 0) and Item^.CanBreakAfter then
               begin
                 LayOutFloat(State, Box, State.Y);
                 FitsBeside := Box.MarginBoxWidth <= LineRight - LineLeft - (X - TrailingSpace) + Epsilon;

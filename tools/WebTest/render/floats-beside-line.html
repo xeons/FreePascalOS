@@ -24,4 +24,8 @@ body { margin: 8px; font: 16px sans-serif; }
 <!-- A float after one that went below the line goes below it too,
      keeping their order. -->
 <div class=box>Some words on this line here <span class="pick r"></span><span class=l style="width:20px"></span>after</div>
+<!-- In a box that does not wrap the float waits for the line's end
+     (WPT float-nowrap-7): below the overflowing line, though the room
+     after the first word would have held it. -->
+<div class=box style="white-space: nowrap">Some <span class=l></span>text that runs on past the end of this box's width</div>
 </body></html>

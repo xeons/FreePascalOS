@@ -1,6 +1,6 @@
 viewport (anonymous) at (0,0) size 400x600
-  block <html> at (0,0) size 400x206
-    block <body> at (8,8) size 384x190
+  block <html> at (0,0) size 400x263
+    block <body> at (8,8) size 384x247
       block <div> at (8,8) size 371x30
         line 0 at y 8 height 30 baseline 23
           atomic <div> at (8,8) size 145x30
@@ -28,3 +28,8 @@ viewport (anonymous) at (0,0) size 400x600
           text "after" at (245.61,149) size 37.85x19
         block <span> at (234,168) size 145x30 float
         block <span> at (8,168) size 20x30 float
+      block <div> at (8,206) size 371x49
+        line 0 at y 206 height 19 baseline 221
+          text "Some " at (8,206) size 50.46x19
+          text "text that runs on past the end of this box's width" at (58.46,206) size 391.4x19
+        block <span> at (8,225) size 100x30 float
