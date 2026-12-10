@@ -1079,7 +1079,8 @@ gives Nimbus Sans Narrow, whose Windows metrics now make taller lines
 WPT over the areas these touch (CSS2 floats, floats-clear, linebox,
 margin-padding-clear, normal-flow, css-tables, css-sizing/aspect-ratio:
 2634 tests) went to 58 more passing: floats placement, the inline
-formatting context tests, line heights in tables. Two tests now fail by
+formatting context tests, table intrinsic sizes, aspect-ratio intrinsic
+sizes. Two tests now fail by
 a pixel (CSS2 margin-em-inherit-001 and padding-em-inherit-001): their
 reference assumes a serif font's line height; with Liberation Serif
 Firefox gives the same 205 px as the engine, which was half a pixel off
