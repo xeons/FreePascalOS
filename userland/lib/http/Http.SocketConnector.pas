@@ -176,7 +176,7 @@ function THttpSocketConnector.Connect(constref Url: TUrlRecord; constref Setting
   Observer: THttpClientObserver; out Transport: THttpTransport): THttpResult;
 var
   Addresses: TInternetAddressArray;
-  Address: TInternetAddress;
+  Address, Reached: TInternetAddress;
   Host: string;
   Port: Word;
   Socket: Int64;
@@ -189,15 +189,23 @@ begin
   if not HttpSucceeded(Result) then
     Exit;
   Socket := -1;
+  Reached := Default(TInternetAddress);
   for Address in Addresses do
   begin
     Result := ConnectToAddress(Host, Address, Port, Settings, Observer, Socket);
     if HttpSucceeded(Result) then
+    begin
+      Reached := Address;
       Break;
+    end;
   end;
   if Socket < 0 then
     Exit;
   Secure := THttpSocketTransport.Create(Socket, Settings.TimeoutMilliseconds);
+  if Reached.Family = AddressFamilyIPv6 then
+    Secure.PeerAddressFamily := HostFamilyIpv6
+  else
+    Secure.PeerAddressFamily := HostFamilyIpv4;
   if Url.Scheme = 'https' then
   begin
     Result := Secure.StartTls(Host, Port, Settings, Observer);

@@ -529,6 +529,8 @@ begin
   Result := OpenRoute(FConnector, Route, Url, FSettings, Observer, Transport);
   if not HttpSucceeded(Result) then
     Exit;
+  if (Route.Kind = RouteDirect) and (Url.Scheme = 'https') then
+    FAltServices.NoteAddressFamily(OriginKeyOf(Url), Transport.PeerAddressFamily);
   { A forward proxy speaks HTTP/1.1 for every origin. }
   if FSettings.AllowHttp2 and (Route.Kind <> RouteForward) and (Transport.NegotiatedProtocol = 'h2') then
   begin

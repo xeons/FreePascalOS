@@ -67,6 +67,10 @@ type
     property Failure: THttpTransportFailure read FFailure;
     property ErrorCode: LongInt read FErrorCode;
     property ErrorText: string read FErrorText;
+  public
+    { The address family of the peer it reached (1: IPv4, 2: IPv6, as
+      Sys.HostNames' HostFamily values; 0: unknown, not a socket). }
+    PeerAddressFamily: Integer;
   end;
 
 implementation

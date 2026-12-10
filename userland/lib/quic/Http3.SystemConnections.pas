@@ -31,7 +31,8 @@
 
   or CreateHttp3Client(Settings), which does both. From then on an https
   origin that advertised h3 by Alt-Svc is reached over QUIC
-  (TQuicSession: the alternative's host, or the origin's, and port;
+  (TQuicSession: the alternative's host, or the origin's, and port,
+  over the address family the origin's own connection used;
   the certificate checked for the origin's host with the client's
   trust settings; the handshake within the settings'
   AltServiceTimeoutMilliseconds), unless the settings say AllowHttp3 =
@@ -108,6 +109,7 @@ begin
     if Settings.HasTrustFile then
       Session.TrustFile := Settings.TrustFile;
     Session.CipherSuites := Settings.CipherSuites;
+    Session.AddressFamily := Service.AddressFamily;
     if Settings.AltServiceTimeoutMilliseconds > 0 then
       Session.TimeoutMilliseconds := Settings.AltServiceTimeoutMilliseconds;
     Error := Session.Open(Host, Service.Port);
