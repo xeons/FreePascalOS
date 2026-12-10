@@ -462,7 +462,8 @@ begin
     AddSheet(S, 'div { color: rgb(1, 2, 3); font-size: 20px; line-height: 1.5; caret-color: auto;'#10 +
       ' transform: translateX(10px) scale(2); transition: opacity 200ms; font-stretch: condensed;'#10 +
       ' background: url(a.png) right 10px bottom no-repeat; object-position: left; transform-origin: top;'#10 +
-      ' rotate: 0.5turn; background-size: 10px; border-top: 2px solid; outline: dashed }', coAuthor);
+      ' rotate: 0.5turn; background-size: 10px; border-top: 2px solid; outline: dashed;'#10 +
+      ' scroll-margin-inline-start: 4px; scroll-padding-block: 2em; overscroll-behavior-inline: none }', coAuthor);
     StyleAll(S);
     CheckComputed(Box, 'caret-color', 'rgb(1, 2, 3)', 'caret-color: auto is the color');
     CheckComputed(Box, 'border-top-color', 'rgb(1, 2, 3)', 'currentcolor is the color');
@@ -479,6 +480,9 @@ begin
     CheckComputed(Box, 'border-top', '2px solid rgb(1, 2, 3)', 'a computed border side');
     CheckComputed(Box, 'outline', 'rgb(1, 2, 3) dashed 3px', 'a computed outline');
     CheckComputed(Box, 'transition', 'opacity 0.2s', 'a computed transition');
+    CheckComputed(Box, 'scroll-margin-left', '4px', 'scroll-margin-inline-start is the left side');
+    CheckComputed(Box, 'scroll-padding-top', '40px', 'scroll-padding in px');
+    CheckComputed(Box, 'overscroll-behavior-x', 'none', 'overscroll-behavior-inline is x');
   finally
     StopStyler(S);
   end;

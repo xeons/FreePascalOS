@@ -102,7 +102,9 @@ type
     cpVerticalAlign, cpTransform, cpTransformOrigin, cpTransformBox, cpTransformStyle,
     cpPerspective, cpPerspectiveOrigin, cpBackfaceVisibility, cpTranslate, cpRotate, cpScale,
     cpWillChange, cpContain, cpContentVisibility, cpContainerType, cpContainerName, cpAppearance,
-    cpScrollBehavior,
+    cpScrollBehavior, cpScrollMarginTop, cpScrollMarginRight, cpScrollMarginBottom, cpScrollMarginLeft,
+    cpScrollPaddingTop, cpScrollPaddingRight, cpScrollPaddingBottom, cpScrollPaddingLeft, cpScrollSnapType,
+    cpScrollSnapAlign, cpScrollSnapStop, cpOverscrollBehaviorX, cpOverscrollBehaviorY,
     { position, sizing, flex and grid }
     cpTop, cpRight, cpBottom, cpLeft, cpWidth, cpHeight, cpMinWidth, cpMinHeight, cpMaxWidth,
     cpMaxHeight, cpZIndex, cpFlexDirection, cpFlexWrap, cpFlexGrow, cpFlexShrink, cpFlexBasis,
@@ -168,7 +170,9 @@ type
     cpBorderBlockEndColor, cpBorderInlineStartColor, cpBorderInlineEndColor,
     cpInlineSize, cpBlockSize, cpMinInlineSize, cpMinBlockSize, cpMaxInlineSize, cpMaxBlockSize,
     cpBorderStartStartRadius, cpBorderStartEndRadius, cpBorderEndStartRadius,
-    cpBorderEndEndRadius,
+    cpBorderEndEndRadius, cpScrollMarginBlockStart, cpScrollMarginBlockEnd, cpScrollMarginInlineStart,
+    cpScrollMarginInlineEnd, cpScrollPaddingBlockStart, cpScrollPaddingBlockEnd, cpScrollPaddingInlineStart,
+    cpScrollPaddingInlineEnd, cpOverscrollBehaviorBlock, cpOverscrollBehaviorInline,
 
     { shorthands }
     cpMargin, cpPadding, cpInset, cpBorder, cpBorderTop, cpBorderRight, cpBorderBottom,
@@ -181,6 +185,8 @@ type
     cpGridRow, cpGridColumn, cpGridArea, cpGap, cpPlaceContent, cpPlaceItems, cpPlaceSelf,
     cpOverflow, cpListStyle, cpTextDecoration, cpTransition, cpAnimation, cpColumns,
     cpColumnRule, cpContainer, cpWhiteSpace, cpTextWrap, cpWebkitTextStroke,
+    cpScrollMargin, cpScrollPadding, cpScrollMarginBlock, cpScrollMarginInline, cpScrollPaddingBlock,
+    cpScrollPaddingInline, cpOverscrollBehavior,
 
     { a custom property (--name); its name is kept with the declaration }
     cpCustom);
@@ -191,9 +197,9 @@ type
 
 const
   FirstLogical = cpMarginBlockStart;
-  LastLogical = cpBorderEndEndRadius;
+  LastLogical = cpOverscrollBehaviorInline;
   FirstShorthand = cpMargin;
-  LastShorthand = cpWebkitTextStroke;
+  LastShorthand = cpOverscrollBehavior;
   LonghandCount = Ord(Pred(cpMargin));
   PhysicalCount = Ord(cpAnimationComposition);
 

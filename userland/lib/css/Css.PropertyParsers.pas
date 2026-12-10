@@ -71,6 +71,8 @@ begin
   RegisterValueRoutine('clip-path', @ParseClipPath);
   RegisterValueRoutine('filter', @ParseFilter);
   RegisterValueRoutine('scrollbar-color', @ParseScrollbarColor);
+  RegisterValueRoutine('scroll-snap-type', @ParseScrollSnapType);
+  RegisterValueRoutine('scroll-snap-align', @ParseScrollSnapAlign);
   RegisterValueRoutine('paint', @ParsePaint);
   RegisterValueRoutine('stroke-dasharray', @ParseStrokeDasharray);
   RegisterValueRoutine('track-list', @ParseTrackListValue);

@@ -630,6 +630,9 @@ implementation
 uses
   Math,
   Web.Dom.Exceptions,
+  Web.Layout.ScrollSnap,
+  Css.Keywords,
+  Css.PropertyIds,
   Abi.SystemCalls,
   Url.Parser,
   Drawing.Colors,

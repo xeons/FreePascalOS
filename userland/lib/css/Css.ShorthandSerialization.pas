@@ -690,11 +690,12 @@ begin
     if Parts[Index] = '' then
       Exit;
   case Id of
-    cpMargin, cpPadding, cpInset, cpBorderWidth, cpBorderStyle, cpBorderColor:
+    cpMargin, cpPadding, cpInset, cpBorderWidth, cpBorderStyle, cpBorderColor, cpScrollMargin, cpScrollPadding:
       Result := SidesText(Parts[0], Parts[1], Parts[2], Parts[3]);
     cpMarginBlock, cpMarginInline, cpPaddingBlock, cpPaddingInline, cpInsetBlock, cpInsetInline,
     cpBorderBlockWidth, cpBorderBlockStyle, cpBorderBlockColor, cpBorderInlineWidth, cpBorderInlineStyle,
-    cpBorderInlineColor, cpGap, cpOverflow, cpPlaceContent, cpPlaceItems, cpPlaceSelf:
+    cpBorderInlineColor, cpGap, cpOverflow, cpPlaceContent, cpPlaceItems, cpPlaceSelf, cpScrollMarginBlock,
+    cpScrollMarginInline, cpScrollPaddingBlock, cpScrollPaddingInline, cpOverscrollBehavior:
       Result := PairText(Parts[0], Parts[1]);
     cpBorderTop, cpBorderRight, cpBorderBottom, cpBorderLeft, cpBorderBlockStart, cpBorderBlockEnd,
     cpBorderInlineStart, cpBorderInlineEnd:

@@ -359,6 +359,14 @@ begin
           Result := SideProperty(cpBorderTopColor, PhysicalSide(Side, WritingMode, RightToLeft));
         end;
       end;
+    cpScrollMarginBlockStart..cpScrollMarginInlineEnd:
+      Result := SideProperty(cpScrollMarginTop, PhysicalSide(TCssLogicalSide(Ord(Id) - Ord(cpScrollMarginBlockStart)),
+        WritingMode, RightToLeft));
+    cpScrollPaddingBlockStart..cpScrollPaddingInlineEnd:
+      Result := SideProperty(cpScrollPaddingTop, PhysicalSide(TCssLogicalSide(Ord(Id) -
+        Ord(cpScrollPaddingBlockStart)), WritingMode, RightToLeft));
+    cpOverscrollBehaviorBlock: if Vertical then Result := cpOverscrollBehaviorX else Result := cpOverscrollBehaviorY;
+    cpOverscrollBehaviorInline: if Vertical then Result := cpOverscrollBehaviorY else Result := cpOverscrollBehaviorX;
     cpInlineSize: if Vertical then Result := cpHeight else Result := cpWidth;
     cpBlockSize: if Vertical then Result := cpWidth else Result := cpHeight;
     cpMinInlineSize: if Vertical then Result := cpMinHeight else Result := cpMinWidth;

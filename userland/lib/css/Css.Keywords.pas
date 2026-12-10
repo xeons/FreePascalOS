@@ -142,6 +142,8 @@ type
     kwFlat, kwPreserve3d, kwMultiply, kwScreen, kwDarken, kwLighten, kwColorDodge,
     kwColorBurn, kwHardLight, kwSoftLight, kwDifference, kwExclusion, kwSaturation, kwColor,
     kwLuminosity, kwPlusLighter, kwPlusDarker, kwLuminance, kwMatchSource, kwNoClip,
+    { scroll snapping }
+    kwMandatory, kwProximity, kwAlways,
     { media queries }
     kwPrint, kwPortrait, kwLandscape, kwReduce, kwNoPreference, kwFine, kwCoarse,
     kwHover, kwInterlace, kwProgressive, kwFast, kwSlow, kwStandard, kwHigh, kwMore, kwLess,

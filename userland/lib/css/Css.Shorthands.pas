@@ -135,6 +135,14 @@ begin
     cpPlaceItems: Result := Ids([cpAlignItems, cpJustifyItems]);
     cpPlaceSelf: Result := Ids([cpAlignSelf, cpJustifySelf]);
     cpOverflow: Result := Ids([cpOverflowX, cpOverflowY]);
+    cpScrollMargin: Result := Ids([cpScrollMarginTop, cpScrollMarginRight, cpScrollMarginBottom, cpScrollMarginLeft]);
+    cpScrollPadding: Result := Ids([cpScrollPaddingTop, cpScrollPaddingRight, cpScrollPaddingBottom,
+      cpScrollPaddingLeft]);
+    cpScrollMarginBlock: Result := Ids([cpScrollMarginBlockStart, cpScrollMarginBlockEnd]);
+    cpScrollMarginInline: Result := Ids([cpScrollMarginInlineStart, cpScrollMarginInlineEnd]);
+    cpScrollPaddingBlock: Result := Ids([cpScrollPaddingBlockStart, cpScrollPaddingBlockEnd]);
+    cpScrollPaddingInline: Result := Ids([cpScrollPaddingInlineStart, cpScrollPaddingInlineEnd]);
+    cpOverscrollBehavior: Result := Ids([cpOverscrollBehaviorX, cpOverscrollBehaviorY]);
     cpListStyle: Result := Ids([cpListStylePosition, cpListStyleImage, cpListStyleType]);
     cpTextDecoration: Result := Ids([cpTextDecorationLine, cpTextDecorationStyle, cpTextDecorationColor,
       cpTextDecorationThickness]);
@@ -1499,11 +1507,12 @@ begin
   for Index := 0 to High(Expansion.Values) do
     Expansion.Values[Index] := nil;
   case Id of
-    cpMargin, cpPadding, cpInset, cpBorderWidth, cpBorderStyle, cpBorderColor:
+    cpMargin, cpPadding, cpInset, cpBorderWidth, cpBorderStyle, cpBorderColor, cpScrollMargin, cpScrollPadding:
       Result := ExpandSides(Expansion, Cursor);
     cpMarginBlock, cpMarginInline, cpPaddingBlock, cpPaddingInline, cpInsetBlock, cpInsetInline,
     cpBorderBlockWidth, cpBorderBlockStyle, cpBorderBlockColor, cpBorderInlineWidth, cpBorderInlineStyle,
-    cpBorderInlineColor, cpGap, cpOverflow:
+    cpBorderInlineColor, cpGap, cpOverflow, cpScrollMarginBlock, cpScrollMarginInline, cpScrollPaddingBlock,
+    cpScrollPaddingInline, cpOverscrollBehavior:
       Result := ExpandPair(Expansion, Cursor);
     cpBorderTop, cpBorderRight, cpBorderBottom, cpBorderLeft, cpBorderBlockStart, cpBorderBlockEnd,
     cpBorderInlineStart, cpBorderInlineEnd:

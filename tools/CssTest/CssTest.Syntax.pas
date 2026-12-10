@@ -359,6 +359,17 @@ begin
   CheckLonghand('-webkit-text-stroke', 'red 2px', '-webkit-text-stroke-color', 'red');
   CheckValue('-webkit-text-fill-color', 'transparent', 'transparent');
   CheckLonghand('-webkit-background-clip', 'text', 'background-clip', 'text');
+  CheckValue('scroll-snap-type', 'x mandatory', 'x mandatory');
+  CheckValue('scroll-snap-type', 'y proximity', 'y');
+  CheckValue('scroll-snap-type', 'mandatory', '(invalid)');
+  CheckValue('scroll-snap-align', 'center center', 'center');
+  CheckValue('scroll-snap-align', 'start end', 'start end');
+  CheckValue('scroll-margin-top', '10%', '(invalid)');
+  CheckShorthand('scroll-margin', '1px 2px 1px 2px', 'scroll-margin: 1px 2px;');
+  CheckShorthand('scroll-padding', 'auto 10%', 'scroll-padding: auto 10%;');
+  CheckShorthand('scroll-padding-inline', '5px 5px', 'scroll-padding-inline: 5px;');
+  CheckShorthand('overscroll-behavior', 'contain none', 'overscroll-behavior: contain none;');
+  CheckLonghand('overscroll-behavior', 'contain', 'overscroll-behavior-y', 'contain');
   CheckShorthand('white-space', 'pre', 'white-space: pre;');
   CheckShorthand('white-space', 'preserve nowrap', 'white-space: pre;');
   CheckShorthand('white-space', 'nowrap', 'white-space: nowrap;');

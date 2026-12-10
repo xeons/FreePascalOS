@@ -71,6 +71,11 @@ function ParseClip(var Cursor: TCssTokenCursor): TCssValue;
 function ParseClipPath(var Cursor: TCssTokenCursor): TCssValue;
 function ParseFilter(var Cursor: TCssTokenCursor): TCssValue;
 function ParseScrollbarColor(var Cursor: TCssTokenCursor): TCssValue;
+{ none | [x | y | block | inline | both] [mandatory | proximity]? (proximity,
+  the default strictness, left out) }
+function ParseScrollSnapType(var Cursor: TCssTokenCursor): TCssValue;
+{ [none | start | end | center]{1,2} (a repeated second value left out) }
+function ParseScrollSnapAlign(var Cursor: TCssTokenCursor): TCssValue;
 
 implementation
 
@@ -823,6 +828,46 @@ begin
     Exit;
   end;
   Result := NewListOf(lsSpace, [Thumb, Track]);
+end;
+
+function ParseScrollSnapType(var Cursor: TCssTokenCursor): TCssValue;
+var
+  Axis, Strictness: TCssValue;
+begin
+  Result := ParseKeyword(Cursor, [kwNone]);
+  if Result <> nil then
+    Exit;
+  Axis := ParseKeyword(Cursor, [kwX, kwY, kwBlock, kwInline, kwBoth]);
+  if Axis = nil then
+    Exit;
+  Strictness := ParseKeyword(Cursor, [kwMandatory, kwProximity]);
+  if Strictness = nil then
+    Exit(Axis);
+  if Strictness.Keyword = kwProximity then
+  begin
+    Strictness.Release;
+    Exit(Axis);
+  end;
+  Result := NewListOf(lsSpace, [Axis, Strictness]);
+end;
+
+function ParseScrollSnapAlign(var Cursor: TCssTokenCursor): TCssValue;
+var
+  Block, Inline: TCssValue;
+begin
+  Result := nil;
+  Block := ParseKeyword(Cursor, [kwNone, kwStart, kwEnd, kwCenter]);
+  if Block = nil then
+    Exit;
+  Inline := ParseKeyword(Cursor, [kwNone, kwStart, kwEnd, kwCenter]);
+  if Inline = nil then
+    Exit(Block);
+  if Inline.Keyword = Block.Keyword then
+  begin
+    Inline.Release;
+    Exit(Block);
+  end;
+  Result := NewListOf(lsSpace, [Block, Inline]);
 end;
 
 end.

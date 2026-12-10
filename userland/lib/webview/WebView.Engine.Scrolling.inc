@@ -132,14 +132,22 @@ begin
   InvalidateViewport;
 end;
 
+{ A relative scroll comes to rest at a snap position when the root
+  element makes the viewport a snap container. }
 procedure TWebEngineView.ScrollBy(DeltaX, DeltaY: Double);
 var
-  ScrollX, ScrollY: Single;
+  ScrollX, ScrollY, TargetX, TargetY, ViewWidth, ViewHeight: Single;
 begin
   if FLayout = nil then
     Exit;
   FLayout.GetScrollOffset(nil, ScrollX, ScrollY);
-  ScrollViewportTo(ScrollX + DeltaX, ScrollY + DeltaY);
+  TargetX := ScrollX + DeltaX;
+  TargetY := ScrollY + DeltaY;
+  ViewWidth := ViewportCssWidth;
+  ViewHeight := ViewportCssHeight;
+  SnapScrollTarget(FLayout.Root, ViewportSnapStyle(FLayout.Root), ViewWidth, ViewHeight,
+    FLayout.DocumentWidth - ViewWidth, FLayout.DocumentHeight - ViewHeight, ScrollX, ScrollY, TargetX, TargetY);
+  ScrollViewportTo(TargetX, TargetY);
 end;
 
 procedure TWebEngineView.ScrollTo(X, Y: Double);
@@ -179,12 +187,19 @@ begin
       ClientHeight := Box.Height - Box.Border[sideTop] - Box.Border[sideBottom];
       TargetX := EnsureRange(Box.ScrollX + DeltaX, 0, Max(0, Box.ScrollWidth - ClientWidth));
       TargetY := EnsureRange(Box.ScrollY + DeltaY, 0, Max(0, Box.ScrollHeight - ClientHeight));
+      SnapScrollTarget(Box, Box.Style, ClientWidth, ClientHeight, Box.ScrollWidth - ClientWidth,
+        Box.ScrollHeight - ClientHeight, Box.ScrollX, Box.ScrollY, TargetX, TargetY);
       if (TargetX <> Box.ScrollX) or (TargetY <> Box.ScrollY) then
       begin
         DocumentLayout.SetScrollOffset(Box.Node, TargetX, TargetY);
         InvalidateViewport;
         Exit(True);
       end;
+      { overscroll-behavior contain or none: the scroll does not chain on to
+        the containers outside. }
+      if ((DeltaX <> 0) and (Box.Style.Keyword(cpOverscrollBehaviorX) <> kwAuto)) or
+         ((DeltaY <> 0) and (Box.Style.Keyword(cpOverscrollBehaviorY) <> kwAuto)) then
+        Exit(True);
     end;
     Box := Box.Parent;
   end;

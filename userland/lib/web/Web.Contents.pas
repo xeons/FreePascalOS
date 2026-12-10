@@ -116,6 +116,7 @@ uses
   Web.Paint.DisplayList,
   Web.Paint.Gradients,
   Web.Paint.Sticky,
+  Web.Layout.ScrollSnap,
   Web.Paint.Builder,
   Web.Paint.Raster,
   Web.Paint.Painter,
