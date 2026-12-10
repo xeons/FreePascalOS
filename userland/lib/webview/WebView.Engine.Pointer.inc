@@ -448,6 +448,8 @@ var
   Path: TFramePath;
 begin
   inherited PointerDown(X, Y, Button);
+  if PickerPointer(X, Y, Button = ButtonLeft) then
+    Exit;
   NoteUserGesture;
   SetFocus;
   FLastPointerX := X;
@@ -572,6 +574,8 @@ var
   Scale: Double;
 begin
   inherited PointerMove(X, Y, Buttons);
+  if PickerPointer(X, Y, False) then
+    Exit;
   Scale := DeviceScale;
   { movementX and movementY: the motion since the last move. }
   FMovementX := (X - FLastPointerX) / Scale;
@@ -633,6 +637,11 @@ var
   Scale: Double;
   Path: TFramePath;
 begin
+  if FPicking then
+  begin
+    inherited PointerUp(X, Y, Button);
+    Exit;
+  end;
   NoteUserGesture;
   inherited PointerUp(X, Y, Button);
   FLastPointerX := X;

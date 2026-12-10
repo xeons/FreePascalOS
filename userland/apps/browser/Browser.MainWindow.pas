@@ -57,6 +57,8 @@ uses
   Web.Navigation.Navigables,
   WebView.Control,
   WebView.Types,
+  Browser.BlockerService,
+  Browser.BlockerPopup,
   Browser.Settings,
   Browser.SessionStore,
   Browser.Downloads,
@@ -212,6 +214,11 @@ type
     procedure ViewFindDetails(Sender: TWebView; const Needle: string; Found, Wrapped: Boolean; MatchCount: Integer);
     procedure ViewProcessEvent(Sender: TWebView; const What: string; Value: Int64);
     procedure ViewPopupBlocked(Sender: TWebView; const Url: string);
+    procedure ViewBlockingEvents(Sender: TWebView; const Text: string);
+    procedure ViewElementPicked(Sender: TWebView; const PathText, ResourceUrl, Selector, PageUrl: string);
+    procedure BlockerChanged(Change: TBlockerChange);
+    procedure BlockerTool(Tool: TBlockerTool; View: TWebView);
+    procedure RefreshBlockerButton;
     function ViewFullscreenRequest(Sender: TWebView; Enter: Boolean): Boolean;
     procedure LeavePageFullscreen(TellPage: Boolean);
     procedure ViewPageInfo(Sender: TWebView; constref Info: TWebPageInfo);
@@ -295,6 +302,9 @@ uses
   Browser.BookmarkPanel,
   Browser.BookmarkDialogs,
   Browser.IdentityPopup,
+  Browser.BlockerPicker,
+  Browser.BlockerLogger,
+  Browser.BlockerDashboard,
   Browser.AboutDialog,
   Browser.SearchEngineDialog,
   Windowing.Protocol,
@@ -314,12 +324,19 @@ begin
   BuildLayout;
   AddKeys;
   ApplySettings;
+  BlockerService.AddListener(@BlockerChanged);
 end;
 
 destructor TBrowserWindow.Destroy;
 var
   Index: Integer;
 begin
+  BlockerService.RemoveListener(@BlockerChanged);
+  for Index := 0 to FTabs.Count - 1 do
+  begin
+    BlockerService.ViewGone(TBrowserTab(FTabs[Index]).View);
+    BlockerViewGone(TBrowserTab(FTabs[Index]).View);
+  end;
   for Index := 0 to FTabs.Count - 1 do
     TBrowserTab(FTabs[Index]).Free;
   FTabs.Free;
@@ -697,6 +714,7 @@ begin
   else
     ShowStatus('Done');
   RefreshLocation;
+  RefreshBlockerButton;
 end;
 
 { ---- the location bar and the search bar ---- }

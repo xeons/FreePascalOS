@@ -42,12 +42,14 @@ type
     FBlockPopups: TCheckBox;
     FLoadImages: TCheckBox;
     FJavaScript: TCheckBox;
+    FBlockContent: TCheckBox;
     FFont: TComboBox;
     FSize: TComboBox;
     FScriptsMove, FScriptsRaise, FScriptsMenus, FScriptsStatus: Boolean;
     FLanguages: string;
     procedure AdvancedClicked(Sender: TControl);
     procedure LanguagesClicked(Sender: TControl);
+    procedure DashboardClicked(Sender: TControl);
   public
     procedure Build; override;
     procedure Load(constref Settings: TBrowserSettings); override;
@@ -58,6 +60,7 @@ implementation
 
 uses
   SysUtils,
+  Browser.BlockerDashboard,
   Browser.Options.Dialogs;
 
 const
@@ -72,12 +75,14 @@ begin
   FLoadImages := AddCheck(Page, 'Load &images automatically', PaneMargin, 12 + RowHeight);
   FJavaScript := AddCheck(Page, 'Enable &JavaScript', PaneMargin, 12 + 2 * RowHeight);
   AddButton(Page, 'Ad&vanced...', 440, 12 + 2 * RowHeight, 100, @AdvancedClicked);
-  Group := AddGroup('Fonts', 100, 64);
+  FBlockContent := AddCheck(Page, 'Block ads and &trackers (content blocker)', PaneMargin, 12 + 3 * RowHeight);
+  AddButton(Page, '&Dashboard...', 440, 12 + 3 * RowHeight, 100, @DashboardClicked);
+  Group := AddGroup('Fonts', 100 + RowHeight, 64);
   AddLabel(Group, 'Default &font:', 10, GroupTop, 100);
   FFont := AddCombo(Group, FontNames, 110, GroupTop, 180);
   AddLabel(Group, '&Size:', 310, GroupTop, 50);
   FSize := AddCombo(Group, FontSizes, 360, GroupTop, 70);
-  Group := AddGroup('Languages', 172, 64);
+  Group := AddGroup('Languages', 172 + RowHeight, 64);
   AddLabel(Group, 'Choose your preferred language for displaying pages', 10, GroupTop, 380);
   AddButton(Group, 'Ch&oose...', 420, GroupTop, 100, @LanguagesClicked);
 end;
@@ -89,6 +94,7 @@ begin
   FBlockPopups.Checked := Settings.BlockPopups;
   FLoadImages.Checked := Settings.LoadImages;
   FJavaScript.Checked := Settings.JavaScript;
+  FBlockContent.Checked := Settings.BlockContent;
   FFont.ItemIndex := 0;
   for Index := 0 to High(FontNames) do
     if SameText(FontNames[Index], Settings.DefaultFont) then
@@ -109,6 +115,7 @@ begin
   Settings.BlockPopups := FBlockPopups.Checked;
   Settings.LoadImages := FLoadImages.Checked;
   Settings.JavaScript := FJavaScript.Checked;
+  Settings.BlockContent := FBlockContent.Checked;
   Settings.DefaultFont := FontNames[FFont.ItemIndex];
   Settings.DefaultFontSize := StrToIntDef(FontSizes[FSize.ItemIndex], 16);
   Settings.ScriptsMoveWindows := FScriptsMove;
@@ -121,6 +128,11 @@ end;
 procedure TContentPane.AdvancedClicked(Sender: TControl);
 begin
   EditScriptOptions(Owner, FScriptsMove, FScriptsRaise, FScriptsMenus, FScriptsStatus);
+end;
+
+procedure TContentPane.DashboardClicked(Sender: TControl);
+begin
+  ShowBlockerDashboard;
 end;
 
 procedure TContentPane.LanguagesClicked(Sender: TControl);

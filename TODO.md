@@ -2951,19 +2951,26 @@ See docs/architecture/content-blocking.md.
 - [ ] `$popup` at window.open; collapse blocked images and frames
 - [ ] Shrink the image (27 MB with the default lists: string pool and
       filter records)
-- [ ] Dynamic filtering: per-site switches (no popups, no large media, no
-      cosmetic filtering, no remote fonts, no scripts), dynamic rules,
-      trusted sites
-- [ ] Browser UI: toolbar button with the blocked count and a uBO-like
-      popup; element picker and zapper; logger window; settings page
-      (lists, My filters, My rules, Trusted sites, import/export,
-      updates) in the OS's design
-- [ ] Runtime list fetching and updates through libhttp following
-      `! Expires:` (non-redistributable lists such as Peter Lowe's only
-      this way); a user image recompiled from the chosen lists and given
-      to content processes
-- [ ] A QEMU run of the browser with blocking on (only host webbrowse
-      runs so far)
+- [x] Dynamic filtering: uBO's dynamic rules and precedence, per-site
+      switches (no popups, no cosmetic filtering, no remote fonts, no
+      scripting), trusted sites, temporary rules with commit and revert,
+      kept in the profile; the policy sent to content processes
+- [ ] `no-large-media` at the response (Content-Length; the check is
+      there) and `no-csp-reports`
+- [x] Browser UI: toolbar button with the blocked count and a uBO-like
+      pop-up (power switch, counts, domains, switches, dynamic filtering
+      grid with save and undo); element picker and zapper with a live
+      preview; logger window; dashboard (settings, filter lists, My
+      filters, My rules, trusted sites, backup, restore, reset); the
+      switch in Options > Content
+- [ ] The grid scrolls when the page used more domains than fit; a zapper
+      history (undo)
+- [x] Runtime list fetching and updates through libhttp following
+      `! Expires:` (non-redistributable lists only this way), lists added
+      by address; a user image recompiled on a thread and given to
+      content processes for new pages
+- [x] A QEMU run of the browser with blocking on (BBC News: the badge,
+      pop-up, grid, logger, picker and dashboard)
 
 ## Media: AV1 video (libav1)
 

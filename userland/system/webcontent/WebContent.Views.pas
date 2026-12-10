@@ -52,6 +52,9 @@ uses
   WebIpc.SharedSurfaces,
   WebView.Types,
   WebView.Engine,
+  WebView.ContentBlocking,
+  ContentBlocking.Hostnames,
+  ContentBlocking.SiteSwitches,
   WebContent.Connection,
   WebContent.Host;
 
@@ -95,7 +98,13 @@ type
     FMenu: TMenuItem;
     FMenuId: LongWord;
     FMenuChosen: TMenuItemEvent;
+    { Scripting as the browser asked; the content blocker's
+      "no-scripting" may turn it off for a page. }
+    FScriptingWanted: Boolean;
     procedure Send(Kind: Word; const Payload: TBytes);
+    procedure ApplyScripting(const PageUrl: string);
+    procedure HandlePicker(const Payload: TBytes);
+    procedure EngineElementPicked(Sender: TWebEngineView; const PathText, ResourceUrl, Selector: string);
     function Call(Kind: Word; const Payload: TBytes; Timeout: Int64): TIpcMessage;
     procedure ApplyGeometry(constref Geometry: TIpcViewGeometry);
     procedure SetVisible(Value: Boolean);
@@ -154,6 +163,10 @@ type
     procedure ScriptInterrupted;
     property ViewId: LongWord read FViewId;
     property Visible: Boolean read FVisible;
+    { The hostname of the page shown ('' none), which the content
+      blocker's events name. }
+    function PageHostname: string;
+    procedure SendBlockingEvents(const Text: string);
   end;
 
 implementation
@@ -192,7 +205,9 @@ begin
   FEngine.NetworkContext := Context.Network;
   FEngine.LocalStorage := Context.Storage;
   FEngine.IndexedDb := Context.IndexedDb;
+  FScriptingWanted := Setup.ScriptingEnabled;
   FEngine.ScriptingEnabled := Setup.ScriptingEnabled;
+  FEngine.OnElementPicked := @EngineElementPicked;
   FEngine.OnTitleChanged := @EngineTitleChanged;
   FEngine.OnLocationChanged := @EngineLocationChanged;
   FEngine.OnLoadingStateChanged := @EngineLoadingStateChanged;
@@ -357,7 +372,12 @@ begin
         DecodeNumbers(Message.Payload, Number, Other);
         ChooseMenuItem(LongWord(Number), Other);
       end;
-    IpcSetScripting: FEngine.ScriptingEnabled := DecodeFlag(Message.Payload);
+    IpcSetScripting:
+      begin
+        FScriptingWanted := DecodeFlag(Message.Payload);
+        ApplyScripting(FEngine.Url);
+      end;
+    IpcPickElement: HandlePicker(Message.Payload);
     IpcViewCommand: HandleCommand(DecodeNumber(Message.Payload));
     IpcGoToHistoryOffset: FEngine.GoToHistoryOffset(DecodeNumber(Message.Payload));
     IpcRestoreHistory: RestoreHistory(Message.Payload);
@@ -1003,7 +1023,12 @@ var
 begin
   Site := SiteOfUrl(Url);
   if (Site = '') or (Site = FContext.Site) then
+  begin
+    { The page's address is known at the response: "no-scripting". }
+    if AtResponse then
+      ApplyScripting(SerializeUrl(Url));
     Exit(True);
+  end;
   Open := Default(TIpcOpenUrl);
   Open.Url := SerializeUrl(Url);
   Open.Disposition := Ord(LinkInView);
@@ -1014,6 +1039,51 @@ begin
   Open.UserInitiated := Options.UserInitiated;
   Send(IpcOpenUrl, EncodeOpenUrl(Open));
   Result := False;
+end;
+
+procedure TContentView.ApplyScripting(const PageUrl: string);
+var
+  Allowed: Boolean;
+begin
+  Allowed := FScriptingWanted;
+  if Allowed and (ContentBlocker <> nil) and (PageUrl <> '') then
+    Allowed := not ContentBlocker.PageSwitchOn(PageUrl, SwitchNoScripting);
+  if FEngine.ScriptingEnabled <> Allowed then
+    FEngine.ScriptingEnabled := Allowed;
+end;
+
+function TContentView.PageHostname: string;
+begin
+  Result := HostnameFromUrl(FEngine.Url);
+end;
+
+procedure TContentView.SendBlockingEvents(const Text: string);
+begin
+  Send(IpcBlockingEvents, EncodeText(Text));
+end;
+
+{ The element picker: a number (1 pick, 0 stop, 2 preview, 3 hide) and
+  a selector. }
+procedure TContentView.HandlePicker(const Payload: TBytes);
+var
+  Command, Selector: string;
+begin
+  DecodeTexts(Payload, Command, Selector);
+  case StrToIntDef(Command, -1) of
+    0:
+      begin
+        FEngine.Picking := False;
+        FEngine.PreviewSelector('');
+      end;
+    1: FEngine.Picking := True;
+    2: FEngine.PreviewSelector(Selector);
+    3: FEngine.HideSelector(Selector);
+  end;
+end;
+
+procedure TContentView.EngineElementPicked(Sender: TWebEngineView; const PathText, ResourceUrl, Selector: string);
+begin
+  Send(IpcElementPicked, EncodeTexts(PathText, ResourceUrl + #10 + Selector + #10 + FEngine.Url));
 end;
 
 function TContentView.ProvideAboutPage(const Path: string; out Html: string): Boolean;

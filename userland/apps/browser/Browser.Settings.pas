@@ -77,7 +77,7 @@ uses
 
 const
   DefaultHomePage = 'about:home';
-  DefaultNavigationItems = 'back,forward,reload,stop,home,location,search';
+  DefaultNavigationItems = 'back,forward,reload,stop,home,location,search,blocker';
   DefaultBookmarksItems = 'bookmarks';
   DefaultLanguages = 'en-us, en';
 
@@ -397,6 +397,7 @@ begin
     B('AlwaysShowTabBar', Settings.AlwaysShowTabBar);
     B('SwitchToNewTabs', Settings.SwitchToNewTabs);
     B('BlockPopups', Settings.BlockPopups);
+    B('BlockContent', Settings.BlockContent);
     B('LoadImages', Settings.LoadImages);
     B('JavaScript', Settings.JavaScript);
     B('ScriptsMoveWindows', Settings.ScriptsMoveWindows);

@@ -260,6 +260,24 @@ def draw_security_warning(pen):
     shield(pen, RED, glyph_exclamation)
 
 
+def glyph_bar(pen, x, y, r, colour=(1, 1, 1)):
+    ctx = pen.ctx
+    ctx.new_path()
+    ctx.move_to(x - r * 0.55, y)
+    ctx.line_to(x + r * 0.55, y)
+    pen.stroke(colour, r * 0.34)
+
+
+@icon('content-blocker', 'Content blocker')
+def draw_content_blocker(pen):
+    shield(pen, RED, glyph_bar)
+
+
+@icon('content-blocker-off', 'Content blocker (off for the site)')
+def draw_content_blocker_off(pen):
+    shield(pen, SILVER_SIDE, glyph_bar)
+
+
 @icon('status-notification', 'Notification')
 def draw_notification(pen):
     ctx = pen.ctx

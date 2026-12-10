@@ -42,6 +42,7 @@ interface
 
 uses
   SysUtils,
+  Classes,
   Controls.Base,
   Controls.ImageList,
   Controls.ToolBar,
@@ -77,6 +78,8 @@ type
     FOnForwardMenu: TControlEvent;
     FOnChanged: TControlEvent;
     FOnCustomizeDone: TControlEvent;
+    { Pictures added after the buttons' own (by name: their index). }
+    FExtraIcons: TStringList;
     function CreateItem(Toolbar: TCustomToolBar; const Id: string): TControl;
     function MakeButton(Toolbar: TCustomToolBar; const Id: string): TToolButton;
     procedure ButtonClicked(Sender: TControl);
@@ -96,6 +99,8 @@ type
     procedure Store(var Settings: TBrowserSettings);
     function ItemControl(const Id: string): TControl;
     function Button(const Id: string): TToolButton;
+    { Shows another theme icon on the button Id (a state it is in). }
+    procedure SetButtonIcon(const Id, IconName: string);
     function LocationBar: TLocationBar;
     function SearchBar: TSearchBar;
     function BookmarksItems: TBookmarksToolbar;
@@ -136,7 +141,7 @@ type
   end;
 
 const
-  ButtonDefinitions: array[0..16] of TButtonDefinition = (
+  ButtonDefinitions: array[0..17] of TButtonDefinition = (
     (Id: 'back'; Caption: 'Back'; Hint: 'Go back one page (Alt+Left); hold for history'; Icon: 'action-back';
       Command: CommandBack),
     (Id: 'forward'; Caption: 'Forward'; Hint: 'Go forward one page (Alt+Right); hold for history';
@@ -160,7 +165,9 @@ const
     (Id: 'zoomin'; Caption: 'Zoom In'; Hint: 'Zoom in (Ctrl++)'; Icon: 'action-zoom'; Command: CommandZoomIn),
     (Id: 'zoomout'; Caption: 'Zoom Out'; Hint: 'Zoom out (Ctrl+-)'; Icon: 'action-remove'; Command: CommandZoomOut),
     (Id: 'fullscreen'; Caption: 'Full Screen'; Hint: 'Full screen (F11)'; Icon: 'device-display';
-      Command: CommandFullScreen));
+      Command: CommandFullScreen),
+    (Id: 'blocker'; Caption: 'Blocker'; Hint: 'Content blocker: what was blocked on this page';
+      Icon: 'content-blocker'; Command: CommandContentBlocker));
 
   LargeIconSize = 24;
   SmallIconSize = 16;
@@ -198,6 +205,7 @@ begin
   FForwardMenu.Free;
   FLargeImages.Free;
   FSmallImages.Free;
+  FExtraIcons.Free;
   inherited Destroy;
 end;
 
@@ -287,6 +295,36 @@ begin
   end;
   if (Result <> nil) and Assigned(FOnItemMade) then
     FOnItemMade(Id, Result);
+end;
+
+procedure TBrowserToolbars.SetButtonIcon(const Id, IconName: string);
+var
+  Made: TToolButton;
+  Position, Index: LongInt;
+begin
+  Made := Button(Id);
+  if (Made = nil) or (FMode = ToolbarText) then
+    Exit;
+  Index := -1;
+  for Position := Low(ButtonDefinitions) to High(ButtonDefinitions) do
+    if ButtonDefinitions[Position].Icon = IconName then
+      Index := Position;
+  if Index < 0 then
+  begin
+    if FExtraIcons = nil then
+      FExtraIcons := TStringList.Create;
+    Position := FExtraIcons.IndexOf(IconName);
+    if Position >= 0 then
+      Index := PtrInt(FExtraIcons.Objects[Position])
+    else
+    begin
+      Index := AddThemeIcon(FLargeImages, IconName);
+      AddThemeIcon(FSmallImages, IconName);
+      FExtraIcons.AddObject(IconName, TObject(PtrInt(Index)));
+    end;
+  end;
+  if (Index >= 0) and (Made.ImageIndex <> Index) then
+    Made.ImageIndex := Index;
 end;
 
 procedure TBrowserToolbars.ButtonClicked(Sender: TControl);

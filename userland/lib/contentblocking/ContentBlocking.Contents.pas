@@ -50,7 +50,19 @@ uses
   ContentBlocking.NetworkCompiler,
   ContentBlocking.CosmeticCompiler,
   ContentBlocking.CosmeticMatcher,
-  ContentBlocking.ListCompiler;
+  ContentBlocking.ListCompiler,
+  ContentBlocking.HostnameParts,
+  ContentBlocking.DynamicRules,
+  ContentBlocking.SiteSwitches,
+  ContentBlocking.TrustedSites,
+  ContentBlocking.Firewall,
+  ContentBlocking.ListCatalogue,
+  ContentBlocking.ListSchedule,
+  ContentBlocking.UserImages,
+  ContentBlocking.FilterOrigins,
+  ContentBlocking.Backups,
+  ContentBlocking.PickerFilters,
+  ContentBlocking.Events;
 
 implementation
 

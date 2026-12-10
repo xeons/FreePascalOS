@@ -154,6 +154,9 @@ begin
       FOnPopupBlocked(Self, Url);
     Exit;
   end;
+  { The content blocker's "no-popups" switch and "$popup" filters. }
+  if (ContentBlocker <> nil) and ContentBlocker.PopupBlocked(FUrl, SerializeUrl(Parsed)) then
+    Exit;
   { One window per gesture. }
   FLastUserGesture := 0;
   if Trim(Features) <> '' then

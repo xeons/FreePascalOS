@@ -60,6 +60,10 @@ type
     { Mapped on FreePascalOS, read on the host. nil when the file is no
       image (or another version's). }
     class function FromFile(const FileName: string): TFilterImage;
+    { The file open as Handle, mapped (FreePascalOS: a content process
+      is given the user's image this way); nil on the host. The handle
+      stays the caller's. }
+    class function FromHandle(Handle: Int64): TFilterImage;
     destructor Destroy; override;
     function Text(constref Ref: TImageString): string;
     function TextPointer(constref Ref: TImageString): PChar; inline;
@@ -121,30 +125,41 @@ end;
 {$ifdef FREEPASCALOS}
 { The file mapped read-only and shared: every process using the same
   image shares its pages. }
-class function TFilterImage.FromFile(const FileName: string): TFilterImage;
+class function TFilterImage.FromHandle(Handle: Int64): TFilterImage;
 var
-  Handle: Int64;
   Information: TFileInformation;
   Address: Pointer;
 begin
   Result := nil;
-  Handle := OpenFile(PChar(FileName), OpenRead);
-  if Handle < 0 then
+  if (GetHandleInformation(Handle, Information) <> 0) or (Information.SizeInBytes < SizeOf(TImageHeader)) or
+     (MapFile(Handle, 0, Information.SizeInBytes, 0, Address) <> 0) then
     Exit;
-  try
-    if (GetHandleInformation(Handle, Information) <> 0) or (Information.SizeInBytes < SizeOf(TImageHeader)) or
-       (MapFile(Handle, 0, Information.SizeInBytes, 0, Address) <> 0) then
-      Exit;
-  finally
-    CloseFile(Handle);
-  end;
   Result := FromMemory(Address, Information.SizeInBytes);
   if Result = nil then
     ReleaseMemory(Address)
   else
     Result.FMapped := True;
 end;
+
+class function TFilterImage.FromFile(const FileName: string): TFilterImage;
+var
+  Handle: Int64;
+begin
+  Handle := OpenFile(PChar(FileName), OpenRead);
+  if Handle < 0 then
+    Exit(nil);
+  try
+    Result := FromHandle(Handle);
+  finally
+    CloseFile(Handle);
+  end;
+end;
 {$else}
+class function TFilterImage.FromHandle(Handle: Int64): TFilterImage;
+begin
+  Result := nil;
+end;
+
 class function TFilterImage.FromFile(const FileName: string): TFilterImage;
 var
   Stream: TFileStream;

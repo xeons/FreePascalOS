@@ -241,6 +241,10 @@ begin
   AddCommand(B, Menu, 'Error &Console', CommandErrorConsole, 'Ctrl+Shift+J', KeyJ, ModifierControl or ModifierShift);
   AddCommand(B, Menu, 'Page &Info', CommandPageInfo, 'Ctrl+I', KeyI, ModifierControl);
   Menu.AddSeparator;
+  AddCommand(B, Menu, 'Content &Blocker Dashboard', CommandBlockerDashboard, '', 0, 0);
+  AddCommand(B, Menu, 'Content Blocker &Logger', CommandBlockerLogger, '', 0, 0);
+  AddCommand(B, Menu, '&Hide an Element...', CommandBlockerPicker, '', 0, 0);
+  Menu.AddSeparator;
   AddCommand(B, Menu, 'Start &Private Browsing', CommandPrivateBrowsing, 'Ctrl+Shift+P', KeyP,
     ModifierControl or ModifierShift);
   AddCommand(B, Menu, 'Clear Recent &History...', CommandClearRecentHistory, 'Ctrl+Shift+Del', KeyDelete,

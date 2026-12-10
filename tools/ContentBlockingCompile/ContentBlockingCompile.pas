@@ -114,6 +114,7 @@ begin
   ListDirectory := IncludeTrailingPathDelimiter(ParamStr(2));
   OutputDirectory := IncludeTrailingPathDelimiter(ParamStr(3));
   ForceDirectories(OutputDirectory + 'licences');
+  ForceDirectories(OutputDirectory + 'lists');
   Catalogue := TStringList.Create;
   Fields := TStringList.Create;
   Compiler := TFilterListCompiler.Create;
@@ -136,6 +137,9 @@ begin
       if (Fields[2] <> 'yes') or (Fields[3] <> 'yes') or not FileExists(FileName) then
         Continue;
       Compiler.AddList(Id, ReadFile(FileName), Copy(Id, 1, 7) = 'ublock-');
+      { The text too: the browser compiles the user's own image from the
+        lists chosen, these until it has downloaded newer ones. }
+      WriteFile(OutputDirectory + 'lists/' + Id + '.txt', ReadFile(FileName));
       WriteFile(OutputDirectory + 'licences/' + Id + '.txt', LicenceNote(Fields[5], Fields[4], Fields[6]));
       Inc(Count);
     end;

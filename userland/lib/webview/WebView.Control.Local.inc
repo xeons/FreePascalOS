@@ -64,6 +64,7 @@ begin
   FEngine.OnScriptPrompt := @EngineScriptPrompt;
   FEngine.OnConsoleMessage := @EngineConsole;
   FEngine.OnPopupBlocked := @EnginePopupBlocked;
+  FEngine.OnElementPicked := @EngineElementPicked;
   FEngine.OnFullscreenRequest := @EngineFullscreenRequest;
   ApplyEngineOptions;
   if FZoom <> 1 then

@@ -706,6 +706,18 @@ begin
       OpenTab('about:addons', True);
     CommandErrorConsole:
       ShowErrorConsole;
+    CommandContentBlocker:
+      if (View <> nil) and (FToolbars.Button('blocker') <> nil) then
+        ShowBlockerPopup(Self, FToolbars.Button('blocker'), View, @BlockerTool)
+      else
+        ShowBlockerDashboard;
+    CommandBlockerDashboard:
+      ShowBlockerDashboard;
+    CommandBlockerLogger:
+      ShowBlockerLogger;
+    CommandBlockerPicker:
+      if View <> nil then
+        StartElementPicker(View, False);
     CommandPageInfo:
       if View <> nil then
         ShowPageInfo(View, Self, PageInfoGeneral);

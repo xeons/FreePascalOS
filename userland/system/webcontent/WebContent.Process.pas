@@ -46,6 +46,9 @@ type
     Accent: string;
     Sandbox: Boolean;
     BlockContent: Boolean;
+    { The user's filter image ('' the system's), mapped before the
+      sandbox closes the files. }
+    FilterImage: string;
   end;
 
 { Reads the command line; False (with a message) when it is not usable. }
@@ -82,6 +85,7 @@ uses
   WebContent.IndexedDb,
   Web.Workers.ServiceWorkers,
   WebView.ContentBlocking,
+  WebContent.Blocking,
   WebContent.Views,
   WebContent.Sandbox,
   Web.Bindings.Context,
@@ -153,6 +157,8 @@ begin
       Options.BlockContent := True
     else if ParamStr(Index) = '--no-block-content' then
       Options.BlockContent := False
+    else if OptionValue(ParamStr(Index), '--filter-image', Value) then
+      Options.FilterImage := Value
     else
     begin
       Problem := 'unknown option ' + ParamStr(Index);
@@ -252,6 +258,8 @@ var
 begin
   if FTransport.Deliver(Message) then
     Exit;
+  if HandleBlockingMessage(Message) then
+    Exit;
   case Message.Kind of
     IpcShutdown: FShutdown := True;
     IpcIndexedDbNotice: FIndexedDbBackend.DeliverNotice(Message);
@@ -307,7 +315,20 @@ procedure TContentProcessRunner.FinishTurn;
 var
   Index, Count: Integer;
   AnyShown: Boolean;
+  Hostnames, Reports: TStringArray;
 begin
+  { What the content blocker did, to the views of each page. }
+  if FViews.Count > 0 then
+  begin
+    Hostnames := nil;
+    SetLength(Hostnames, FViews.Count);
+    for Index := 0 to FViews.Count - 1 do
+      Hostnames[Index] := TContentView(FViews[Index]).PageHostname;
+    Reports := DistributeBlockingReports(Hostnames);
+    for Index := 0 to High(Reports) do
+      if Reports[Index] <> '' then
+        TContentView(FViews[Index]).SendBlockingEvents(Reports[Index]);
+  end;
   AnyShown := False;
   Count := ScriptWatchdogInterruptions;
   for Index := 0 to FViews.Count - 1 do
@@ -402,7 +423,10 @@ begin
   { The content blocker's filter image is mapped (and the public
     suffixes it needs read) before the sandbox closes the files. }
   if Options.BlockContent then
-    StartContentBlocking;
+  begin
+    StartContentBlocking(Options.FilterImage);
+    StartBlockingReports;
+  end;
   Hello := EnterSandbox(Options.Sandbox, Options.MemoryLimitMegabytes);
   WriteLn(StdErr, 'webcontent: ', CurrentProcessId, ' for ', Options.Site, ': ', Hello);
   Runner := TContentProcessRunner.Create(Options);

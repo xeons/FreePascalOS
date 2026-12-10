@@ -143,6 +143,9 @@ type
     { A user origin sheet (taken, unless Shared: then its owner keeps it
       for as long as any document uses it). }
     procedure AddUserStyleSheet(Sheet: TCssStyleSheet; Shared: Boolean = False);
+    { Takes Sheet out of the user sheets again (it stays the caller's to
+      free: one added as shared). }
+    procedure RemoveUserStyleSheet(Sheet: TCssStyleSheet);
     function UserStyleSheetCount: Integer;
     function UserStyleSheet(Index: Integer): TCssStyleSheet;
     { Imported sheets were filled in. }
@@ -347,6 +350,28 @@ begin
   SetLength(FUserSheetShared, Length(FUserSheets));
   FUserSheetShared[High(FUserSheetShared)] := Shared;
   Notify(rcStyleSheets);
+end;
+
+procedure TDocumentResources.RemoveUserStyleSheet(Sheet: TCssStyleSheet);
+var
+  Index, Position, Last: Integer;
+begin
+  for Index := 0 to High(FUserSheets) do
+    if FUserSheets[Index] = Sheet then
+    begin
+      Last := High(FUserSheets);
+      Position := Index;
+      while Position < Last do
+      begin
+        FUserSheets[Position] := FUserSheets[Position + 1];
+        FUserSheetShared[Position] := FUserSheetShared[Position + 1];
+        Inc(Position);
+      end;
+      SetLength(FUserSheets, Last);
+      SetLength(FUserSheetShared, Last);
+      Notify(rcStyleSheets);
+      Exit;
+    end;
 end;
 
 function TDocumentResources.UserStyleSheetCount: Integer;

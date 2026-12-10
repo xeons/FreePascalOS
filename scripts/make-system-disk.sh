@@ -39,8 +39,10 @@
 #   /var/lib/network  the network service's state of each interface
 #   /lib/contentblocking   the content blocker's catalogue of filter lists
 #                   and, when make filter-lists downloaded them, the
-#                   default lists compiled, with their licences (and the
-#                   Public Suffix List, also in /usr/share/publicsuffix)
+#                   default lists compiled, with their licences, and
+#                   their texts in lists/ (the browser compiles the
+#                   user's choice from them offline) (and the Public
+#                   Suffix List, also in /usr/share/publicsuffix)
 #   /lib/fonts, /lib/pointers   the fonts and the pointer's shapes (its
 #                   pictures too, from <user-build-directory>/pointers)
 #   /usr/share/icons   the icon theme (from <user-build-directory>/icons)
@@ -115,8 +117,8 @@ if [[ -d "$user_build_directory/fonts" ]]; then
 fi
 # The content blocker's filters: the catalogue of lists and, when the
 # default lists were downloaded (make filter-lists), their compiled image
-# with licence notes; the Public Suffix List with them, also where
-# programs look for it.
+# with licence notes and their texts (lists/); the Public Suffix List with
+# them, also where programs look for it.
 if [[ -d "$user_build_directory/filters" ]]; then
     mkdir -p "$staging_directory/lib/contentblocking"
     cp -r "$user_build_directory"/filters/* "$staging_directory/lib/contentblocking/"

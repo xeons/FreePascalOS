@@ -78,6 +78,7 @@ uses
   Configuration.ProgramMenuLists,
   Configuration.ProgramMenus,
   Browser.Settings,
+  Browser.BlockerService,
   Browser.Application;
 
 var
@@ -115,8 +116,12 @@ begin
   SetLength(Addresses, ParamCount);
   for Index := 1 to ParamCount do
     Addresses[Index - 1] := ParamStr(Index);
+  { The user's lists, rules and filters, for every page from the first. }
+  if Settings.BlockContent then
+    BlockerService.Start(True);
   BrowserApp.Start(Addresses);
   BrowserApp.ApplySettings;
   RunMessageLoop;
+  FreeBlockerService;
   FreeContentProcesses;
 end.
