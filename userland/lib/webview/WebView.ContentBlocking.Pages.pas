@@ -30,8 +30,10 @@
   - Procedural filters: run once the page has nodes, and again after
     the DOM changes (nodes added or removed; attributes too when a
     filter has ":watch-attr()"), at most once a frame: the changes are
-    gathered and the filters run at the next animation frame, as uBO's
-    mutation observer does, so a change costs no layout. Picked elements
+    gathered and the filters run in a task 16 ms on (uBO batches the
+    same way), so a change costs no layout, and nothing asks for a
+    frame (an animation frame callback would have every frame painted
+    on a page that keeps changing). Picked elements
     are hidden through attributes (WebView.ProceduralHiding); ones no
     longer picked are shown again. A filter that has cost more than its
     budget (uBO: 200 ms, regained at 50 ms per 2 s; disabled under
@@ -50,7 +52,7 @@ uses
   Web.Atoms,
   Web.Namespaces,
   Web.Bindings.Context,
-  Web.EventLoop.AnimationFrames,
+  Web.EventLoop.Tasks,
   Web.Navigation.Windows,
   WebView.ProceduralCompiler,
   WebView.ProceduralSelectors;
@@ -68,11 +70,11 @@ type
     function PathAndQuery: string; override;
   end;
 
-  TFilterRunCallback = class(TAnimationFrameCallback)
+  TFilterRunTask = class(TWebTask)
   private
     FFilterer: TPageFilterer;
   public
-    procedure Invoke(Timestamp: Double); override;
+    procedure Run; override;
   end;
 
   TFilterBudget = record
@@ -91,7 +93,7 @@ type
     FBudgets: array of TFilterBudget;
     FStyled: TNodeArray;
     FWatchAttributes: Boolean;
-    FFrameId: LongInt;
+    FTaskHandle: QWord;
     FApplying: Boolean;
     procedure Schedule;
     procedure Unstyle(const Previous: TNodeArray);
@@ -134,6 +136,7 @@ uses
 
 const
   BudgetMilliseconds = 200;
+  BatchMilliseconds = 16;
 
 var
   PreviousContextStarted: TPageContextStartedHook;
@@ -175,11 +178,11 @@ begin
   Result := PathAndQueryOfUrl(FContext.Document.Url);
 end;
 
-procedure TFilterRunCallback.Invoke(Timestamp: Double);
+procedure TFilterRunTask.Run;
 begin
   if (Filterers <> nil) and (Filterers.IndexOf(FFilterer) >= 0) then
   begin
-    FFilterer.FFrameId := 0;
+    FFilterer.FTaskHandle := 0;
     FFilterer.Run;
   end;
 end;
@@ -223,8 +226,8 @@ var
   Index: Integer;
 begin
   Filterers.Remove(Self);
-  if (FFrameId <> 0) and (FWindow <> nil) then
-    FWindow.CancelAnimationFrame(FFrameId);
+  if (FTaskHandle <> 0) and (FWindow <> nil) and (FWindow.Loop <> nil) then
+    FWindow.Loop.CancelScheduledTask(FTaskHandle);
   if FDocument <> nil then
     FDocument.RemoveObserver(Self);
   for Index := 0 to High(FSelectors) do
@@ -235,13 +238,15 @@ end;
 
 procedure TPageFilterer.Schedule;
 var
-  Callback: TFilterRunCallback;
+  Task: TFilterRunTask;
 begin
-  if (FFrameId <> 0) or (FWindow = nil) or (Length(FSelectors) = 0) then
+  if (FTaskHandle <> 0) or (FWindow = nil) or (FWindow.Loop = nil) or (Length(FSelectors) = 0) then
     Exit;
-  Callback := TFilterRunCallback.Create;
-  Callback.FFilterer := Self;
-  FFrameId := FWindow.RequestAnimationFrame(Callback);
+  Task := TFilterRunTask.Create;
+  Task.FFilterer := Self;
+  Task.Source := TaskSourceDomManipulation;
+  Task.Group := FDocument;
+  FTaskHandle := FWindow.Loop.ScheduleTask(Task, BatchMilliseconds);
 end;
 
 procedure TPageFilterer.TreeMutated(Target: TNode; const Added, Removed: TNodeArray; PreviousSibling,

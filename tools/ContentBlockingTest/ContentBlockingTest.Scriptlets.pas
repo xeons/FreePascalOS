@@ -180,11 +180,75 @@ begin
   end;
 end;
 
+{ What a page costs the content blocker before its first byte is
+  parsed, with the default lists: its extended filters looked up and its
+  scriptlets put together. }
+procedure MeasurePageCosts;
+const
+  ImageFile = 'build/amd64/user/filters/default-filters.image';
+  Hostnames: array[0..4] of string = ('www.youtube.com', 'www.cnn.com', 'www.reddit.com', 'www.bbc.com',
+    'example.com');
+  Rounds = 200;
+var
+  Image: TFilterImage;
+  Catalog: TResourceCatalog;
+  Filters: TPageFilters;
+  Calls: TScriptletCalls;
+  Index, Round, Call: Integer;
+  Started: TDateTime;
+  Code, ErrorText: string;
+  Lookup, Running: Double;
+  Engine: TJsEngine;
+  Value: TJsValue;
+begin
+  if not FileExists(ImageFile) then
+    Exit;
+  Image := TFilterImage.FromFile(ImageFile);
+  if Image = nil then
+    Exit;
+  Catalog := TResourceCatalog.Create(Image);
+  try
+    for Index := 0 to High(Hostnames) do
+    begin
+      Started := Now;
+      for Round := 1 to Rounds do
+      begin
+        FiltersForPage(Image, Hostnames[Index], Filters);
+        SetLength(Calls, Length(Filters.Scriptlets));
+        for Call := 0 to High(Calls) do
+        begin
+          Calls[Call].Body := Filters.Scriptlets[Call];
+          Calls[Call].Trusted := Filters.ScriptletsTrusted[Call];
+        end;
+        Code := AssembleScriptlets(Catalog, Calls);
+      end;
+      Lookup := (Now - Started) * 86400000 / Rounds;
+      Engine := TJsEngine.Create(TJsEngine.DefaultOptions);
+      try
+        Engine.TryEvaluate(PageGlobals, '<globals>', Value, ErrorText);
+        Started := Now;
+        if Code <> '' then
+          Engine.TryEvaluate(Code, '<scriptlets>', Value, ErrorText);
+        Running := (Now - Started) * 86400000;
+      finally
+        Engine.Free;
+      end;
+      WriteLn(Format('  page costs: %s: %d hiding, %d procedural, %d scriptlets (%d bytes of script): ' +
+        'lookup %.3f ms, scriptlets run %.2f ms', [Hostnames[Index], Length(Filters.Hide), Length(Filters.Procedural),
+        Length(Filters.Scriptlets), Length(Code), Lookup, Running]));
+    end;
+  finally
+    Catalog.Free;
+    Image.Free;
+  end;
+end;
+
 procedure RunScriptletTests(const UboDirectory: string);
 begin
   TestArguments;
   TestPageFilters;
   TestUboScriptlets(UboDirectory);
+  MeasurePageCosts;
 end;
 
 end.

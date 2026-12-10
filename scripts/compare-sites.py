@@ -36,6 +36,7 @@ page, results.json and report.html / report.txt sorted by score.
     scripts/compare-sites.py [--out DIR] [--only NAME,...] [--jobs N]
         [--sizes 1280x800,400x800] [--no-smoke] [--no-render]
         [--refresh-reference] [--baseline OLD/results.json] [--webbrowse BINARY]
+        [--blocking FILTER-IMAGE]
 
 The reference pictures are kept between runs (--refresh-reference makes
 them again) so runs before and after a change compare against the same
@@ -61,6 +62,8 @@ from firefox_reference import ReferenceBrowser  # noqa: E402 (next to this scrip
 
 REPOSITORY = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WEBBROWSE = os.path.join(REPOSITORY, 'build', 'tools', 'webbrowse')
+# Options given to every webbrowse run (--blocking IMAGE: -b IMAGE).
+WEBBROWSE_OPTIONS = []
 FONTS = os.path.join(REPOSITORY, 'userland', 'data', 'fonts')
 DEFAULT_LIST = os.path.join(REPOSITORY, 'scripts', 'compare-sites.list')
 DEFAULT_OUT = os.path.join(os.environ.get('TMPDIR', '/tmp'), 'compare-sites')
@@ -189,13 +192,13 @@ def run_engine(arguments, timeout, log_path):
 
 
 def render_engine(url, width, height, png):
-    arguments = [WEBBROWSE, '-f', FONTS, '-w', str(width), '-h', str(height), '-o', png, '-c', '-n',
+    arguments = [WEBBROWSE] + WEBBROWSE_OPTIONS + ['-f', FONTS, '-w', str(width), '-h', str(height), '-o', png, '-c', '-n',
                  '-t', str(RENDER_TIMEOUT), url]
     return run_engine(arguments, RENDER_TIMEOUT + WATCHDOG_GRACE, png[:-4] + '.log')
 
 
 def smoke_engine(url, width, height, log):
-    arguments = [WEBBROWSE, '-f', FONTS, '-w', str(width), '-h', str(height), '-c', '-n', '-q', '300',
+    arguments = [WEBBROWSE] + WEBBROWSE_OPTIONS + ['-f', FONTS, '-w', str(width), '-h', str(height), '-c', '-n', '-q', '300',
                  '--patience', '3000', '-t', str(SMOKE_TIMEOUT)]
     for step in smoke_steps(width, height):
         arguments += ['--do', step]
@@ -410,6 +413,7 @@ def main():
     parser.add_argument('--refresh-reference', action='store_true')
     parser.add_argument('--baseline', default='')
     parser.add_argument('--webbrowse', default=WEBBROWSE, help='the webbrowse binary (a copy keeps runs apart from builds)')
+    parser.add_argument('--blocking', default='', help='a filter image: webbrowse runs the content blocker (-b)')
     options = parser.parse_args()
     options.out = os.path.abspath(options.out)
     # build/ is ignored, so pictures of sites kept there are never committed
@@ -418,6 +422,8 @@ def main():
         sys.exit('compare-sites: put the output outside the repository or under build/ (--out)')
     options.sizes = [parse_size(text) for text in options.sizes.split(',')]
     WEBBROWSE = os.path.abspath(options.webbrowse)
+    if options.blocking:
+        WEBBROWSE_OPTIONS.extend(['-b', os.path.abspath(options.blocking)])
     if not os.path.exists(WEBBROWSE):
         sys.exit('compare-sites: build webbrowse first (make webbrowse)')
     if shutil.which('firefox') is None and not options.no_render:

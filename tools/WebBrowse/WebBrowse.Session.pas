@@ -98,6 +98,8 @@ implementation
 
 uses
   Web.MemoryPressure,
+  WebView.ContentBlocking,
+  WebView.ContentBlocking.Pages,
   SysUtils,
   Classes,
   Math,
@@ -1095,6 +1097,10 @@ begin
     WriteLn(Format('frames painted: %d, %.1f viewports of pixels, %.1f ms', [FFramePaints,
       FFramePixels / ViewportPixels, FFramePaintTime]));
     FCauses.Report;
+    if ContentBlocker <> nil then
+      WriteLn(Format('content blocker: %d requests blocked, %d scriptlet injections, ' +
+        '%d procedural filter runs taking %d ms', [ContentBlocker.BlockedCount, ScriptletInjectionCount,
+        ProceduralRunCount, ProceduralRunMilliseconds]));
   end;
   if FOptions.ShowMemory then
   begin
