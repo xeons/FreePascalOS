@@ -708,7 +708,26 @@ window, frames and workers share one) is limited too:
 memory limit) is the engine's `MemoryLimit`, and a script still needing
 more after a collection ends with an uncatchable "Out of memory" error
 on the console instead of the process growing until the system runs
-out; the page's later scripts run once the memory is let go. document.write goes to
+out; the page's later scripts run once the memory is let go.
+
+**Memory pressure** (`Web.MemoryPressure`). A content process knows its
+limit (`ProcessMemoryLimit`) and how much it has committed
+(`ProcessMemoryQuery`: the kernel's commit charge in the OS, else what
+the heap holds from the system). A page full of ad frames can need more
+realms than fit, so past three eighths of the limit new frame documents
+start without scripts (as a frame sandboxed without allow-scripts:
+their markup shows) and past half frames navigate no more (they keep
+their empty initial document); the top-level document always loads and
+runs its scripts. The first of each is logged (`[memory] new frames
+start without scripts: N of M MiB in use`); webbrowse has
+`--memory-limit MIB` and prints the counts with `-m`. Like a browser's
+heavy ad intervention it is a resource limit, not a judgment of the
+frames. A removed frame's realm is freed with it (the WebAssembly agent
+keeps a closed realm's data only while its global object is reachable,
+`TWasmRealmData.Closed`). document.cookie of a frame reads and writes
+under its top-level site's partition and is same-site only without a
+cross-site ancestor (`DocumentCookieAccessFor`; `TFetchClient.
+CrossSiteAncestry`, set as frames commit). document.write goes to
 the active parser at its insertion point (the parser now saves the old
 insertion point and limit of nested scripts and writes, so scripts
 written by scripts write in the right place). Outside the parser

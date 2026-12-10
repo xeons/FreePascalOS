@@ -33,9 +33,16 @@
   with it), a process that has used most of its memory starts new frame
   documents without scripts, as a frame sandboxed without allow-scripts
   is: the page and the frames already running go on, and the frames
-  made later show their markup. The top-level document always runs its
-  scripts. Like a browser's heavy ad intervention this is a resource
-  limit, not a judgment of the frame's content.
+  made later show their markup. Closer still, frames navigate no more
+  and stay empty (their documents, styles and images cost too). The
+  top-level document always loads and runs its scripts. Like a
+  browser's heavy ad intervention this is a resource limit, not a
+  judgment of the frame's content.
+
+  What is in use is what the process has committed, as its system counts
+  it against the limit (ProcessMemoryQuery: thread stacks, buffers, the
+  heap's free blocks too); without that, what the heap holds from the
+  system.
 }
 unit Web.MemoryPressure;
 
@@ -44,45 +51,82 @@ unit Web.MemoryPressure;
 
 interface
 
-const
-  { New frames run no scripts once this share (in eighths) of the limit
-    is in use: the rest is for the documents and scripts already there. }
-  FrameScriptShareEighths = 4;
+type
+  TProcessMemoryQuery = function: Int64;
 
 var
+  { The bytes the process has committed (nil, or under 0: not known). }
+  ProcessMemoryQuery: TProcessMemoryQuery = nil;
+  { New frames run no scripts once this share (in eighths) of the limit
+    is in use: the rest is for the documents and scripts already there. }
+  FrameScriptShareEighths: Integer = 3;
+  { Frames navigate no more (they keep their initial empty document) past
+    this share. }
+  FrameLoadShareEighths: Integer = 4;
   { The process's memory limit in bytes (0: none known, nothing refused). }
   ProcessMemoryLimit: Int64 = 0;
   { Frame documents started without scripts so far. }
   FrameScriptsRefusedCount: Integer = 0;
+  { Frame navigations not made so far. }
+  FrameLoadsRefusedCount: Integer = 0;
 
-{ The bytes the process's heap has in use. }
+{ The bytes the process has in use against its limit: ProcessMemoryQuery,
+  or what the heap holds from the system (in use and free). }
 function ProcessMemoryInUse: Int64;
 { Whether a new frame document starts without scripts (counted, and the
   first one logged). }
 function RefuseFrameScripts: Boolean;
+{ Whether a frame's navigation is not made (counted, the first logged). }
+function RefuseFrameLoad: Boolean;
 
 implementation
 
+function OverShare(Eighths: Integer; out InUse: Int64): Boolean;
+begin
+  InUse := 0;
+  if ProcessMemoryLimit <= 0 then
+    Exit(False);
+  InUse := ProcessMemoryInUse;
+  Result := InUse > ProcessMemoryLimit * Eighths div 8;
+end;
+
+procedure LogFirst(Count: Integer; const What: string; InUse: Int64);
+begin
+  if Count = 1 then
+    WriteLn(ErrOutput, '[memory] ', What, ': ', InUse div (1024 * 1024), ' of ',
+      ProcessMemoryLimit div (1024 * 1024), ' MiB in use (heap ', GetFPCHeapStatus.CurrHeapSize div (1024 * 1024),
+      ' MiB)');
+end;
+
+function RefuseFrameLoad: Boolean;
+var
+  InUse: Int64;
+begin
+  Result := OverShare(FrameLoadShareEighths, InUse);
+  if not Result then
+    Exit;
+  Inc(FrameLoadsRefusedCount);
+  LogFirst(FrameLoadsRefusedCount, 'frames navigate no more', InUse);
+end;
+
 function ProcessMemoryInUse: Int64;
 begin
-  Result := GetFPCHeapStatus.CurrHeapUsed;
+  Result := -1;
+  if Assigned(ProcessMemoryQuery) then
+    Result := ProcessMemoryQuery();
+  if Result < 0 then
+    Result := GetFPCHeapStatus.CurrHeapSize;
 end;
 
 function RefuseFrameScripts: Boolean;
 var
   InUse: Int64;
 begin
-  Result := False;
-  if ProcessMemoryLimit <= 0 then
+  Result := OverShare(FrameScriptShareEighths, InUse);
+  if not Result then
     Exit;
-  InUse := ProcessMemoryInUse;
-  if InUse <= ProcessMemoryLimit div 8 * FrameScriptShareEighths then
-    Exit;
-  Result := True;
   Inc(FrameScriptsRefusedCount);
-  if FrameScriptsRefusedCount = 1 then
-    WriteLn(ErrOutput, '[memory] new frames start without scripts: ', InUse div (1024 * 1024), ' of ',
-      ProcessMemoryLimit div (1024 * 1024), ' MiB in use');
+  LogFirst(FrameScriptsRefusedCount, 'new frames start without scripts', InUse);
 end;
 
 end.

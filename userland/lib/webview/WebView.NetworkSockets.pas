@@ -85,6 +85,7 @@ implementation
 uses
   Url.Records,
   Url.Parser,
+  Http.Cookies,
   Http.WebSocketHandshake,
   Http.WebSockets,
   Web.Fetch.ReferrerPolicy,
@@ -247,10 +248,9 @@ begin
   Options.Origin := Wire.Origin;
   Options.OfferDeflate := True;
   Options.SendCookies := True;
-  Options.CookieContext.IsSecure := UrlIsPotentiallyTrustworthy(Options.Url);
-  Options.CookieContext.SameSite := (FProcess.Site <> '') and (SiteOfUrl(Options.Url) = FProcess.Site);
-  Options.CookieContext.SafeMethod := True;
-  Options.CookieContext.HttpApi := True;
+  { The process's site and partition (Http.Cookies). }
+  Options.CookieContext := SiteLockedCookieContext(FProcess.Site, Options.Url,
+    UrlIsPotentiallyTrustworthy(Options.Url), True, False, True, True);
   Options.MaximumMessageBytes := MaximumServiceMessageBytes;
   if SharedNetworkContext.AcceptLanguage <> '' then
   begin

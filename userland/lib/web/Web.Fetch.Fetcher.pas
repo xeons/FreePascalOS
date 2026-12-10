@@ -80,7 +80,8 @@ uses
   Web.Fetch.Jobs,
   Web.Fetch.Monitors,
   Web.Fetch.HttpHops,
-  Web.Fetch.NetworkContexts;
+  Web.Fetch.NetworkContexts,
+  Web.Fetch.Transports;
 
 const
   MaximumRedirectCount = 20;
@@ -188,6 +189,10 @@ type
 
 { The Accept value a destination sends. }
 function AcceptForDestination(Destination: TFetchDestination): string;
+{ How document.cookie of the document Client is, at Url, reaches the
+  cookies: same-site when its site for cookies is Url's (no cross-site
+  ancestor), in the partition of its top-level site. }
+function DocumentCookieAccessFor(Client: TFetchClient; constref Url: TUrlRecord): TDocumentCookieAccess;
 
 implementation
 
@@ -960,12 +965,64 @@ begin
   end;
 end;
 
+{ RFC 6265bis 5.2: a request is same-site when its client's site for
+  cookies (the top-level site, unless the client or an ancestor is
+  cross-site) is the site of its URL and of every URL it was redirected
+  from. }
+function RequestIsSameSiteForCookies(Request: TFetchRequest): Boolean;
+var
+  TopHost: string;
+  Index: Integer;
+begin
+  if Request.UserInitiated or (Request.Client = nil) then
+    Exit(True);
+  if not Request.Client.HasTopLevelOrigin or Request.Client.TopLevelOrigin.Opaque or
+     Request.Client.CrossSiteAncestry then
+    Exit(False);
+  TopHost := SerializeHost(Request.Client.TopLevelOrigin.Host);
+  for Index := 0 to High(Request.UrlList) do
+    if (Request.UrlList[Index].Host.Kind <> UrlHostDomain) or
+       not HostsAreSameSite(TopHost, Request.UrlList[Index].Host.Name) or
+       (Request.Client.TopLevelOrigin.Scheme <> Request.UrlList[Index].Scheme) then
+      Exit(False);
+  Result := True;
+end;
+
+{ The top-level site the request's cookies are partitioned under ('':
+  the request's own, a top-level request with no client). }
+function TopLevelSiteForCookies(Request: TFetchRequest): string;
+begin
+  if (Request.Client = nil) or not Request.Client.HasTopLevelOrigin then
+    Exit('');
+  if Request.Client.TopLevelOrigin.Opaque then
+    Exit('null');
+  Result := CookieSiteOf(Request.Client.TopLevelOrigin.Scheme, SerializeHost(Request.Client.TopLevelOrigin.Host));
+end;
+
+function DocumentCookieAccessFor(Client: TFetchClient; constref Url: TUrlRecord): TDocumentCookieAccess;
+begin
+  Result := Default(TDocumentCookieAccess);
+  Result.Secure := (Url.Scheme = 'https') or (Url.Scheme = 'wss');
+  if (Client = nil) or not Client.HasTopLevelOrigin then
+  begin
+    { A document with no known top-level origin is its own top level. }
+    Result.SameSite := True;
+    Exit;
+  end;
+  if Client.TopLevelOrigin.Opaque then
+  begin
+    Result.TopLevelSite := 'null';
+    Exit;
+  end;
+  Result.TopLevelSite := CookieSiteOf(Client.TopLevelOrigin.Scheme, SerializeHost(Client.TopLevelOrigin.Host));
+  Result.SameSite := not Client.CrossSiteAncestry and (Result.TopLevelSite = CookieSiteOfUrl(Url));
+end;
+
 function TFetcher.BuildHttpRequest(Job: TFetchJob; Kind: THopKind): THttpRequest;
 var
   Request: TFetchRequest;
   Current: TUrlRecord;
   Included: Boolean;
-  TopHost: string;
 begin
   Request := Job.Request;
   Current := Request.CurrentUrl;
@@ -1004,17 +1061,14 @@ begin
   Result.CookieContext.HttpApi := True;
   Result.CookieContext.TopLevelNavigation := (Request.Mode = FetchModeNavigate) and
     (Request.Destination = DestinationDocument);
-  if Request.UserInitiated or (Request.Client = nil) then
-    Result.CookieContext.SameSite := True
-  else if Request.Client.HasTopLevelOrigin and not Request.Client.TopLevelOrigin.Opaque and
-     (Current.Host.Kind = UrlHostDomain) then
-  begin
-    TopHost := SerializeHost(Request.Client.TopLevelOrigin.Host);
-    Result.CookieContext.SameSite := HostsAreSameSite(TopHost, Current.Host.Name) and
-      (Request.Client.TopLevelOrigin.Scheme = Current.Scheme);
-  end
+  Result.CookieContext.SameSite := RequestIsSameSiteForCookies(Request);
+  { State partitioning: a top-level navigation is under the site it
+    goes to; anything else under its client's top-level site. }
+  if Result.CookieContext.TopLevelNavigation then
+    Result.CookieContext.TopLevelSite := ''
   else
-    Result.CookieContext.SameSite := False;
+    Result.CookieContext.TopLevelSite := TopLevelSiteForCookies(Request);
+  Result.CookieContext.PartitionThirdParty := True;
 end;
 
 procedure TFetcher.StartHop(Job: TFetchJob; Kind: THopKind);

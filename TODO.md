@@ -2379,15 +2379,20 @@ Script bindings (`Web.Bindings*`, `Web.Script*`):
       P-521 shared secrets overran their buffer (c.bing.com); every realm
       shares the platform scripts' text; a frame freed before its parent
       left a dangling pointer behind. compare-sites: 25.6/32.5 -> 17.7/14.7
-- [ ] britannica.com under the OS: the content process runs out of its
-      memory limit (1534 MiB with 6 GB of RAM) and ends with status 217;
-      on the host the page reaches 2.1 GB RSS and a 1 GB script heap with
-      about 300 frame realms (ad and user-sync frames, 120 of them closed
-      but still referenced). Each realm costs about 2.5 MB of script heap,
-      mostly the platform scripts' compiled code (TJsCode, natives,
-      closures), compiled again for every realm: share compiled built-in
-      code between realms of a runtime, or install platform interfaces
-      lazily
+- [x] britannica.com under the OS ran out of the content process's
+      memory limit (status 217): built-ins compiled once per runtime and
+      shared by its realms; register stacks pooled per runtime; a removed
+      frame's realm freed; past three eighths of the process's committed
+      limit new frames start without scripts, past half they navigate no
+      more; the script heap collects a quarter of the way to its limit.
+      Works in the 2 GB and 6 GB guests (120 s, no crash)
+- [ ] Platform interfaces are still installed in every frame realm (0.79
+      MB of script heap per about:blank frame; 0.33 MB without them):
+      install them lazily, on first use of the global name
+- [ ] Compiled code and sources dominate a big page's script heap
+      (britannica.com's main page: TJsCode 37 MB, sources 20 MB): compile
+      function bodies lazily more often, keep Latin-1 sources in one byte
+      per character
 - [ ] britannica.com: the load event often never fires (hundreds of ad
       fetches still open after 40 s); the document is 1568 px wide at a
       1280 px viewport (`.global-nav-top-bar`'s scrollable overflow; the
@@ -2397,11 +2402,15 @@ Script bindings (`Web.Bindings*`, `Web.Script*`):
       reproduced (from this network Cloudflare serves the article, with
       its precursor script, to webbrowse and Tuxcat alike; the Turnstile
       test sitekey passes on the host). Candidates for when a challenge
-      can be observed: cross-site frames in a site-locked content process
-      get no document.cookie (the network service refuses them; browsers
-      give such frames partitioned cookies); the Partitioned attribute is
-      ignored (cookies are unpartitioned); Alt-Svc moves a connection to
-      HTTP/3, which may leave from another address than HTTP/2 did
+      can be observed. Done meanwhile: cross-site frames get partitioned
+      cookies through the network service, Partitioned (CHIPS) and state
+      partitioning, frames with a cross-site ancestor are cross-site for
+      SameSite, and an Alt-Svc switch keeps the address family
+- [ ] Cookies: a compromised renderer can still claim a cross-site
+      request is a top-level navigation (Lax cookies sent, not shown);
+      the network service should check navigations against the frame
+      tree it is told about. WebSockets from the network service count a
+      cross-site frame's socket to the top site as same-site
 - [ ] Turnstile: the widget's success mark (inside its nested frame) is
       not painted (retest: CSS transitions and animations in frames did
       not move on before, which may have been the cause)

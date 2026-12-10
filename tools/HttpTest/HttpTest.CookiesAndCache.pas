@@ -267,6 +267,12 @@ begin
       'Alt-Svc cache: read back (bad and expired lines skipped)');
     Check(Copy_.Choose(Origin, Now, False, Service, Factory) and (Service.ProtocolId = 'x-test'),
       'Alt-Svc cache: h3 passed over when HTTP/3 is not allowed');
+    Check(Copy_.Choose(Origin, Now, False, Service, Factory) and (Service.AddressFamily = 0),
+      'Alt-Svc cache: any address family before a connection');
+    Copy_.NoteAddressFamily(Origin, 2);
+    Copy_.NoteAddressFamily('https://other.test:443', 1);
+    Check(Copy_.Choose(Origin, Now, False, Service, Factory) and (Service.AddressFamily = 2),
+      'Alt-Svc cache: the alternative keeps the family the origin was reached by (its source address)');
     Cache.Update(Origin, 'clear', Now);
     Check(Length(Cache.ServicesOf(Origin, Now)) = 0, 'Alt-Svc cache: clear forgets the origin');
     for Index := 1 to MaximumAltServiceOrigins + 10 do
@@ -285,6 +291,119 @@ begin
   end;
 end;
 
+
+{ A request of a frame of FrameSite... under the top-level site Top
+  (state partitioning, CHIPS). }
+function UnderTop(const Top: string; SameSite: Boolean): TCookieRequestContext;
+begin
+  Result := DirectRequestContext(True);
+  Result.SameSite := SameSite;
+  Result.TopLevelNavigation := False;
+  Result.TopLevelSite := Top;
+  Result.PartitionThirdParty := True;
+end;
+
+procedure TestCookiePartitions;
+const
+  Embed = 'https://embed.example/';
+var
+  Jar: TCookieJar;
+  UnderA, UnderB, Own, Lock: TCookieRequestContext;
+  Index, Count: Integer;
+begin
+  Jar := TCookieJar.Create;
+  UnderA := UnderTop('https://a.example', False);
+  UnderB := UnderTop('https://b.example', False);
+  Own := UnderTop('https://embed.example', True);
+  try
+    Check(not Jar.SetCookieFromResponse(UrlOf(Embed), 'p=1; Partitioned; SameSite=None', UnderA, Now),
+      'partitions: Partitioned needs Secure');
+    Check(Jar.SetCookieFromResponse(UrlOf(Embed), 'p=a; Partitioned; Secure; SameSite=None; Path=/', UnderA, Now) and
+      Jar.SetCookieFromResponse(UrlOf(Embed), 'p=b; Partitioned; Secure; SameSite=None; Path=/', UnderB, Now),
+      'partitions: one Partitioned cookie name in two partitions');
+    Check((Jar.CookieFieldFor(UrlOf(Embed), UnderA, Now) = 'p=a') and
+      (Jar.CookieFieldFor(UrlOf(Embed), UnderB, Now) = 'p=b'), 'partitions: each top level sees its own');
+    Check(Pos('p=', Jar.CookieFieldFor(UrlOf(Embed), Own, Now)) = 0,
+      'partitions: the site itself at the top level sees none of them');
+    Check(Jar.SetCookieFromResponse(UrlOf(Embed), 'q=own; Partitioned; Secure; Path=/', Own, Now) and
+      (Pos('q=own', Jar.CookieFieldFor(UrlOf(Embed), Own, Now)) > 0) and
+      (Pos('q=own', Jar.CookieFieldFor(UrlOf(Embed), UnderA, Now)) = 0),
+      'partitions: a Partitioned cookie of a top-level site stays under it');
+    Check(Jar.SetCookieFromResponse(UrlOf(Embed), 'u=1; Secure; SameSite=None; Path=/', Own, Now) and
+      (Pos('u=1', Jar.CookieFieldFor(UrlOf(Embed), UnderA, Now)) = 0),
+      'partitions: an unpartitioned cookie is not sent to a frame under another top level');
+    Check(Jar.SetCookieFromResponse(UrlOf(Embed), 'v=1; Secure; SameSite=None; Path=/', UnderA, Now) and
+      (Pos('v=1', Jar.CookieFieldFor(UrlOf(Embed), UnderA, Now)) > 0) and
+      (Pos('v=1', Jar.CookieFieldFor(UrlOf(Embed), UnderB, Now)) = 0) and
+      (Pos('v=1', Jar.CookieFieldFor(UrlOf(Embed), Own, Now)) = 0),
+      'partitions: a third-party cookie without Partitioned is kept in the partition too');
+    Check(Jar.SetCookieFromResponse(UrlOf(Embed), 'lax=1; Secure; SameSite=Lax; Path=/', UnderA, Now) = False,
+      'partitions: a Lax cookie not set from a cross-site frame');
+    Check(Jar.SetCookieFromResponse(UrlOf(Embed), 'strict=1; Secure; SameSite=Strict; Path=/', Own, Now) and
+      (Pos('strict=1', Jar.CookieFieldFor(UrlOf(Embed), UnderTop('https://embed.example', False), Now)) = 0),
+      'partitions: Strict not sent to its own site''s frame with a cross-site ancestor');
+    Lock := SiteLockedCookieContext('https://a.example', UrlOf(Embed), True, True, False, True, True);
+    Check(not Lock.SameSite and (Lock.TopLevelSite = 'https://a.example') and Lock.PartitionThirdParty,
+      'partitions: a site-locked process may not claim another site is same-site');
+    Lock := SiteLockedCookieContext('https://a.example', UrlOf('https://www.a.example/x'), True, True, False, True,
+      True);
+    Check(Lock.SameSite, 'partitions: its own site is same-site when it says so');
+    Lock := SiteLockedCookieContext('https://a.example', UrlOf('https://www.a.example/x'), True, False, False, True,
+      True);
+    Check(not Lock.SameSite, 'partitions: and cross-site when it says so (a cross-site frame''s request)');
+    Lock := SiteLockedCookieContext('https://a.example', UrlOf(Embed), True, False, False, True, False);
+    Check(Jar.DocumentCookie(UrlOf(Embed), Lock, Now) = 'p=a; v=1',
+      'partitions: a frame''s document.cookie through the network service is its partition''s');
+    Lock := SiteLockedCookieContext('https://a.example', UrlOf(Embed), True, True, True, True, True);
+    Check((Lock.TopLevelSite = '') and (Pos('u=1', Jar.CookieFieldFor(UrlOf(Embed), Lock, Now)) > 0) and
+      (Pos('p=a', Jar.CookieFieldFor(UrlOf(Embed), Lock, Now)) = 0),
+      'partitions: a top-level navigation away is under its own site');
+    Lock := SiteLockedCookieContext('https://a.example', UrlOf(Embed), True, True, True, True, False);
+    Check(Lock.TopLevelSite = 'https://a.example', 'partitions: document.cookie can not claim a navigation');
+    Count := 0;
+    for Index := 1 to MaximumCookiesPerPartition + 20 do
+      Jar.SetCookieFromResponse(UrlOf('https://s' + IntToStr(Index div 10) + '.test/'),
+        'c' + IntToStr(Index) + '=1; Partitioned; Secure; SameSite=None', UnderTop('https://big.example', False),
+        Now + Index);
+    for Index := 0 to Jar.Count - 1 do
+      if Jar.Snapshot[Index].PartitionKey = 'https://big.example' then
+        Inc(Count);
+    Check(Count = MaximumCookiesPerPartition, 'partitions: at most 180 cookies in one partition');
+    Check(CookieSiteOf('https', 'www.example.co.uk') = 'https://example.co.uk', 'partitions: a site by registrable domain');
+  finally
+    Jar.Free;
+  end;
+end;
+
+procedure TestCookieSites;
+var
+  Jar: TCookieJar;
+  Secure: TCookieRequestContext;
+begin
+  Jar := TCookieJar.Create;
+  Secure := DirectRequestContext(True);
+  try
+    Check(Jar.SetCookieFromResponse(UrlOf('https://www.example.com/'), 'dom=1; Domain=example.com', Secure, Now) and
+      (Pos('dom=1', Jar.CookieFieldFor(UrlOf('https://a.b.example.com/'), Secure, Now)) > 0) and
+      (Pos('dom=1', Jar.CookieFieldFor(UrlOf('https://example.com/'), Secure, Now)) > 0) and
+      (Pos('dom=1', Jar.CookieFieldFor(UrlOf('https://notexample.com/'), Secure, Now)) = 0),
+      'cookie domains: a Domain cookie for subdomains, not a lookalike');
+    Check(not Jar.SetCookieFromResponse(UrlOf('https://www.example.com/'), 'x=1; Domain=other.com', Secure, Now),
+      'cookie domains: a Domain not of the host refused');
+    Check(Jar.SetCookieFromResponse(UrlOf('https://www.example.com/'), 'host=1', Secure, Now) and
+      (Pos('host=1', Jar.CookieFieldFor(UrlOf('https://a.example.com/'), Secure, Now)) = 0),
+      'cookie domains: a host-only cookie only for its host');
+    Check(Jar.SetCookieFromResponse(UrlOf('https://www.example.com/'), 'lead=1; Domain=.example.com', Secure, Now) and
+      (Pos('lead=1', Jar.CookieFieldFor(UrlOf('https://m.example.com/'), Secure, Now)) > 0),
+      'cookie domains: a leading dot ignored');
+    Check(not Jar.SetCookieFromResponse(UrlOf('https://example.com/'), '__Host-c=1; Secure; Path=/; Domain=example.com',
+      Secure, Now), 'cookie domains: __Host- refuses a Domain');
+    Check(Jar.SetCookieFromResponse(UrlOf('https://emb.test/'), '__Host-p=1; Secure; Path=/; Partitioned; SameSite=None',
+      UnderTop('https://example.com', False), Now), 'cookie domains: a __Host- Partitioned cookie in a frame');
+  finally
+    Jar.Free;
+  end;
+end;
 
 procedure TestCookieExceptions;
 var
@@ -443,6 +562,8 @@ begin
   TestOffline;
   TestPublicSuffixes;
   TestCookieRules;
+  TestCookiePartitions;
+  TestCookieSites;
   TestFreshness;
   TestDiskCache(WorkDirectory);
   TestAltSvc;

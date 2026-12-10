@@ -1027,8 +1027,10 @@ begin
   if FOptions.ShowMemory then
   begin
     WriteLn('memory:', PeakMemoryText);
-    WriteLn(Format('heap in use: %d kB, %d kB peak; frames started without scripts: %d',
-      [ProcessMemoryInUse div 1024, GetFPCHeapStatus.MaxHeapUsed div 1024, FrameScriptsRefusedCount]));
+    WriteLn(Format('heap in use: %d kB, %d kB peak; from the system: %d kB, %d kB peak; ' +
+      'frames started without scripts: %d, not navigated: %d', [GetFPCHeapStatus.CurrHeapUsed div 1024,
+      GetFPCHeapStatus.MaxHeapUsed div 1024, GetFPCHeapStatus.CurrHeapSize div 1024,
+      GetFPCHeapStatus.MaxHeapSize div 1024, FrameScriptsRefusedCount, FrameLoadsRefusedCount]));
     PrintScriptHeap;
   end;
   if FOptions.ShowNetwork then

@@ -78,11 +78,11 @@ uses
   Url.Records,
   Url.Parser,
   Url.Origins,
-  Http.PublicSuffixes,
   Http.WebSocketFrames,
   Web.EventLoop.Tasks,
   Web.Fetch.Requests,
   Web.Fetch.Transports,
+  Web.Fetch.Fetcher,
   Web.Fetch.MixedContent,
   Web.Fetch.ReferrerPolicy,
   Web.Fetch.CspChecks;
@@ -166,25 +166,6 @@ begin
   Result := FSockets.Count;
 end;
 
-{ Whether the page's top-level site is the URL's, as the fetcher decides
-  it for cookies. }
-function SameSiteFor(Client: TFetchClient; constref Url: TUrlRecord): Boolean;
-var
-  TopHost, Scheme: string;
-begin
-  Result := False;
-  if (Client = nil) or not Client.HasTopLevelOrigin or Client.TopLevelOrigin.Opaque or
-     (Url.Host.Kind <> UrlHostDomain) then
-    Exit;
-  TopHost := SerializeHost(Client.TopLevelOrigin.Host);
-  Scheme := Url.Scheme;
-  if Scheme = 'wss' then
-    Scheme := 'https'
-  else if Scheme = 'ws' then
-    Scheme := 'http';
-  Result := HostsAreSameSite(TopHost, Url.Host.Name) and (Client.TopLevelOrigin.Scheme = Scheme);
-end;
-
 function TScriptWebSockets.Open(Loader: TLoadingContext; const Url: string; const Protocols: TStringArray;
   Sink: TScriptWebSocketSink): TObject;
 var
@@ -193,6 +174,7 @@ var
   Probe: TFetchRequest;
   Blocked: Boolean;
   Request: TWebSocketOpenRequest;
+  Access: TDocumentCookieAccess;
 begin
   Result := nil;
   if (Loader = nil) or not ParseUrl(Url, Parsed) then
@@ -236,7 +218,9 @@ begin
   Request.Url := SerializeUrl(Parsed);
   Request.Protocols := Protocols;
   Request.Origin := SerializeOrigin(Loader.Client.Origin);
-  Request.SameSite := SameSiteFor(Loader.Client, Parsed);
+  Access := DocumentCookieAccessFor(Loader.Client, Parsed);
+  Request.SameSite := Access.SameSite;
+  Request.TopLevelSite := Access.TopLevelSite;
   Socket.ChannelId := FChannels.Open(Request, Socket);
   Socket.HasChannel := True;
 end;

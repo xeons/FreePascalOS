@@ -239,6 +239,8 @@ type
     FScreenModeContexts: array[TScreenModeKind] of TObject;
     function RequestScreenMode(Context: TObject; Kind: TScreenModeKind; Enter: Boolean): TScriptPermission;
     function IndexOfLoader(Loader: TObject): Integer;
+    { Whether Context is one of the page's documents' and not stopped. }
+    function LiveContext(Context: TObject): Boolean;
     { Drops the records of the frames' windows inside Context (they go
       with it). }
     procedure ForgetFramesOf(Context: TBindingContext);
@@ -307,6 +309,10 @@ uses
   Url.Parser,
   Url.Origins,
   Http.Cookies,
+  Web.Fetch.Requests,
+  Web.Fetch.Transports,
+  Web.Fetch.Fetcher,
+  Web.Loading.Contexts,
   Web.EventLoop.Tasks,
   Web.Origins,
   Web.Html.Parser,
@@ -613,13 +619,18 @@ begin
     Result := 1;
 end;
 
-function ScriptCookieContext(constref Url: TUrlRecord): TCookieRequestContext;
+{ The document of Context's site and partition for its cookies. }
+function CookieAccessOf(Environment: TPageScriptEnvironment; Context: TObject;
+  constref Url: TUrlRecord): TDocumentCookieAccess;
+var
+  Loader: TObject;
+  Client: TFetchClient;
 begin
-  Result := Default(TCookieRequestContext);
-  Result.IsSecure := (Url.Scheme = 'https') or (Url.Scheme = 'wss');
-  Result.SameSite := True;
-  Result.SafeMethod := True;
-  Result.HttpApi := False;
+  Loader := Environment.LoaderOf(Context);
+  Client := nil;
+  if Loader is TLoadingContext then
+    Client := TLoadingContext(Loader).Client;
+  Result := DocumentCookieAccessFor(Client, Url);
 end;
 
 function TPageScriptEnvironment.GetCookies(Context: TObject; const Url: string): string;
@@ -631,7 +642,7 @@ begin
     Exit;
   if (Target.Scheme <> 'http') and (Target.Scheme <> 'https') then
     Exit;
-  Result := FExecutor.FNavigable.Fetcher.Network.DocumentCookie(Target, ScriptCookieContext(Target).IsSecure);
+  Result := FExecutor.FNavigable.Fetcher.Network.DocumentCookie(Target, CookieAccessOf(Self, Context, Target));
 end;
 
 procedure TPageScriptEnvironment.SetCookie(Context: TObject; const Url, Cookie: string);
@@ -642,7 +653,7 @@ begin
     Exit;
   if (Target.Scheme <> 'http') and (Target.Scheme <> 'https') then
     Exit;
-  FExecutor.FNavigable.Fetcher.Network.SetDocumentCookie(Target, Cookie, ScriptCookieContext(Target).IsSecure);
+  FExecutor.FNavigable.Fetcher.Network.SetDocumentCookie(Target, Cookie, CookieAccessOf(Self, Context, Target));
 end;
 
 function TPageScriptEnvironment.UserAgent: string;
@@ -1001,8 +1012,21 @@ begin
   if FContexts[Index].Context.ParentContext <> nil then
   begin
     FContexts[Index].Context.Close;
-    UpdateFrameIndices(FContexts[Index].Context.ParentContext);
+    { The parent's frame indices, if it is still one of the page's
+      running documents (in a page's teardown it may have gone first). }
+    if LiveContext(FContexts[Index].Context.ParentContext) then
+      UpdateFrameIndices(FContexts[Index].Context.ParentContext);
   end;
+end;
+
+function TPageScriptExecutor.LiveContext(Context: TObject): Boolean;
+var
+  Index: Integer;
+begin
+  for Index := 0 to High(FContexts) do
+    if FContexts[Index].Context = Context then
+      Exit(not FContexts[Index].Stopped);
+  Result := False;
 end;
 
 procedure TPageScriptExecutor.ForgetFramesOf(Context: TBindingContext);

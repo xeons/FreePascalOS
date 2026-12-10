@@ -111,6 +111,7 @@ uses
   Http.RequestBodies,
   Http.FetchTasks,
   Http.PublicSuffixes,
+  Http.Cookies,
   Web.Fetch.LocalFiles,
   Web.Fetch.HttpHops,
   Web.Fetch.NetworkContexts,
@@ -307,13 +308,6 @@ begin
   Message.Free;
 end;
 
-{ Same-site for cookies: the request goes to the site the process is
-  locked to (what the renderer says of it is not taken). }
-function RequestIsSameSite(const Site: string; constref Url: TUrlRecord): Boolean;
-begin
-  Result := (Site <> '') and (SiteOfUrl(Url) = Site);
-end;
-
 function BuildRequest(constref Wire: TIpcHopRequest; constref Url: TUrlRecord; const Site: string): THttpRequest;
 var
   Index: Integer;
@@ -336,12 +330,11 @@ begin
   else
     Result.CredentialsMode := CredentialsOmit;
   Result.DecodeContent := Wire.DecodeContent;
-  Result.CookieContext.IsSecure := Wire.CookieSecure;
-  Result.CookieContext.SameSite := RequestIsSameSite(Site, Url);
-  Result.CookieContext.TopLevelNavigation := Wire.CookieTopLevelNavigation;
-  Result.CookieContext.SafeMethod := (Wire.Method = 'GET') or (Wire.Method = 'HEAD') or (Wire.Method = 'OPTIONS') or
-    (Wire.Method = 'TRACE');
-  Result.CookieContext.HttpApi := True;
+  { The process's site and partition (Http.Cookies): what it says of the
+    request only takes away. }
+  Result.CookieContext := SiteLockedCookieContext(Site, Url, Wire.CookieSecure, Wire.CookieSameSite,
+    Wire.CookieTopLevelNavigation, (Wire.Method = 'GET') or (Wire.Method = 'HEAD') or (Wire.Method = 'OPTIONS') or
+    (Wire.Method = 'TRACE'), True);
 end;
 
 { An http:// request to a host HSTS knows: a 307 to https://. }
@@ -532,32 +525,39 @@ begin
   Reply(Message, EncodeLocalFile(Answer));
 end;
 
+{ document.cookie of a page of the process: its own site's cookies, or
+  for a frame of another site that site's cookies in the process's
+  partition (SiteLockedCookieContext). }
+function DocumentCookieContext(const Site: string; constref Url: TUrlRecord; Secure,
+  SameSite: Boolean): TCookieRequestContext;
+begin
+  Result := SiteLockedCookieContext(Site, Url, Secure, SameSite, False, True, False);
+end;
+
 procedure TContentNetwork.GetCookie(Message: TIpcMessage);
 var
   UrlText, Cookie: string;
-  Secure: Boolean;
+  Secure, SameSite: Boolean;
   Url: TUrlRecord;
 begin
-  DecodeCookieAccess(Message.Payload, UrlText, Cookie, Secure);
+  DecodeCookieAccess(Message.Payload, UrlText, Cookie, Secure, SameSite);
   Cookie := '';
-  if UrlOfOwnSite(UrlText) and ParseUrl(UrlText, Url) then
-    Cookie := SharedNetworkContext.DocumentCookie(Url, Secure)
-  else
-    WriteLn(StdErr, '[network] refused the cookies of ', UrlText, ' to a page of ', FProcess.Site);
+  if ParseUrl(UrlText, Url) then
+    Cookie := SharedNetworkContext.DocumentCookieUnder(Url, DocumentCookieContext(FProcess.Site, Url, Secure,
+      SameSite));
   Reply(Message, EncodeText(Cookie));
 end;
 
 procedure TContentNetwork.SetCookie(Message: TIpcMessage);
 var
   UrlText, Cookie: string;
-  Secure: Boolean;
+  Secure, SameSite: Boolean;
   Url: TUrlRecord;
 begin
-  DecodeCookieAccess(Message.Payload, UrlText, Cookie, Secure);
-  if UrlOfOwnSite(UrlText) and ParseUrl(UrlText, Url) then
-    SharedNetworkContext.SetDocumentCookie(Url, Cookie, Secure)
-  else
-    WriteLn(StdErr, '[network] refused to set a cookie of ', UrlText, ' for a page of ', FProcess.Site);
+  DecodeCookieAccess(Message.Payload, UrlText, Cookie, Secure, SameSite);
+  if ParseUrl(UrlText, Url) then
+    SharedNetworkContext.SetDocumentCookieUnder(Url, Cookie, DocumentCookieContext(FProcess.Site, Url, Secure,
+      SameSite));
 end;
 
 procedure TContentNetwork.LoadStorage(Message: TIpcMessage);

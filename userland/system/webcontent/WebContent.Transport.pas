@@ -59,8 +59,9 @@ type
     procedure StartHop(Request: THttpRequest; HopId: QWord; Urgent: Boolean; Sink: THopResultSink); override;
     procedure CancelHop(Sink: THopResultSink; HopId: QWord); override;
     procedure ForgetSink(Sink: THopResultSink); override;
-    function DocumentCookie(constref Url: TUrlRecord; Secure: Boolean): string; override;
-    procedure SetDocumentCookie(constref Url: TUrlRecord; const Cookie: string; Secure: Boolean); override;
+    function DocumentCookie(constref Url: TUrlRecord; constref Access: TDocumentCookieAccess): string; override;
+    procedure SetDocumentCookie(constref Url: TUrlRecord; const Cookie: string;
+      constref Access: TDocumentCookieAccess); override;
     function ReadLocalFile(constref Url: TUrlRecord; out Contents: TBytes; out IsFolder: Boolean;
       out Error: string): Boolean; override;
     procedure OpenWebSocket(constref Request: TWebSocketOpenRequest; SocketId: QWord; Sink: TWebSocketEventSink);
@@ -437,12 +438,13 @@ begin
   end;
 end;
 
-function TContentTransport.DocumentCookie(constref Url: TUrlRecord; Secure: Boolean): string;
+function TContentTransport.DocumentCookie(constref Url: TUrlRecord; constref Access: TDocumentCookieAccess): string;
 var
   Answer: TIpcMessage;
 begin
   Result := '';
-  Answer := FConnection.Call(IpcCookieGet, 0, EncodeCookieAccess(SerializeUrl(Url), '', Secure), CookieTimeout);
+  Answer := FConnection.Call(IpcCookieGet, 0, EncodeCookieAccess(SerializeUrl(Url), '', Access.Secure,
+    Access.SameSite), CookieTimeout);
   if Answer = nil then
     Exit;
   try
@@ -452,9 +454,10 @@ begin
   end;
 end;
 
-procedure TContentTransport.SetDocumentCookie(constref Url: TUrlRecord; const Cookie: string; Secure: Boolean);
+procedure TContentTransport.SetDocumentCookie(constref Url: TUrlRecord; const Cookie: string;
+  constref Access: TDocumentCookieAccess);
 begin
-  FConnection.Send(IpcCookieSet, 0, EncodeCookieAccess(SerializeUrl(Url), Cookie, Secure));
+  FConnection.Send(IpcCookieSet, 0, EncodeCookieAccess(SerializeUrl(Url), Cookie, Access.Secure, Access.SameSite));
 end;
 
 function TContentTransport.ReadLocalFile(constref Url: TUrlRecord; out Contents: TBytes; out IsFolder: Boolean;

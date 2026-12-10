@@ -206,7 +206,7 @@ var
   HopId: QWord;
   Data: TBytes;
   Url, Cookie, Origin, Key, Value: string;
-  Secure: Boolean;
+  Secure, SameSite: Boolean;
   ClientId: LongWord;
   Length_: Integer;
   Bytes, Cut, Truncated: TBytes;
@@ -290,8 +290,10 @@ begin
   Check((Length(PairsBack.Keys) = 2) and (PairsBack.Keys[1] = 'b') and (PairsBack.Values[0] = '1') and
     (PairsBack.Values[1] = ''), 'payloads: storage pairs');
 
-  DecodeCookieAccess(EncodeCookieAccess('https://a.example/', 'k=v', True), Url, Cookie, Secure);
-  Check((Url = 'https://a.example/') and (Cookie = 'k=v') and Secure, 'payloads: a cookie access');
+  DecodeCookieAccess(EncodeCookieAccess('https://a.example/', 'k=v', True, False), Url, Cookie, Secure, SameSite);
+  Check((Url = 'https://a.example/') and (Cookie = 'k=v') and Secure and not SameSite, 'payloads: a cookie access');
+  DecodeCookieAccess(EncodeCookieAccess('https://a.example/', '', False, True), Url, Cookie, Secure, SameSite);
+  Check(not Secure and SameSite, 'payloads: a same-site cookie access');
   DecodeStorageChange(EncodeStorageChange('https://a.example', 'key', 'value'), Origin, Key, Value);
   Check((Origin = 'https://a.example') and (Key = 'key') and (Value = 'value'), 'payloads: a storage change');
   DecodeOriginData(EncodeOriginData('service-workers', 'https://a.example', BytesOf('rec')), Key, Origin, Data);
