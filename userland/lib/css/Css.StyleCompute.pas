@@ -49,7 +49,8 @@ interface
 
 uses
   Css.Atoms, Css.Units, Css.Colors, Css.Values, Css.PropertyIds, Css.ComputedValues, Css.StyleStructs,
-  Css.ComputedStyle, Css.Cascade, Css.CustomProperties, Css.RuleIndex, Css.MediaQueries, Css.SubstitutionCache;
+  Css.ComputedStyle, Css.Cascade, Css.CustomProperties, Css.RuleIndex, Css.MediaQueries, Css.SubstitutionCache,
+  Css.AttrSubstitution;
 
 type
   TCssInitialStructs = array[TCssStructGroup] of PCssStyleStruct;
@@ -88,6 +89,7 @@ type
     FEnvironment: TCssMediaEnvironment;
     FSubstitutions: TCssSubstitutionCache;
     FContainerSizes: TCssContainerSizesQuery;
+    FAttributes: TCssAttributeLookup;
     procedure BuildInitialStructs;
   public
     constructor Create(Cache: TCssStructCache; Index: TCssRuleIndex; const Environment: TCssMediaEnvironment);
@@ -106,6 +108,8 @@ type
     { Where the next Compute finds the container query units' bases
       (nil: the small viewport's). }
     property ContainerSizes: TCssContainerSizesQuery read FContainerSizes write FContainerSizes;
+    { The attributes of the element being computed, for attr(). }
+    property Attributes: TCssAttributeLookup read FAttributes write FAttributes;
   end;
 
 { px of a length leaf in a context (the calc() resolver). }
@@ -914,9 +918,9 @@ end;
   time. A shorthand's other longhands go into the cache, since their own
   declarations are this same value. }
 function SubstituteUnparsed(Id: TCssPropertyId; Value: TCssValue; Properties: TCssCustomProperties;
-  const Cascaded: TCssCascadedValues; Cache: TCssSubstitutionCache): TCssValue;
+  const Cascaded: TCssCascadedValues; Cache: TCssSubstitutionCache; Attributes: TCssAttributeLookup): TCssValue;
 var
-  Tokens: TCssTokenArray;
+  Tokens, WithAttributes: TCssTokenArray;
   Cursor: TCssTokenCursor;
   Keyword: TCssKeyword;
   Shorthand, Physical: TCssPropertyId;
@@ -927,6 +931,12 @@ begin
   Result := nil;
   if not SubstituteVariables(Value.Tokens, @PropertiesLookup, Properties, Tokens) then
     Exit;
+  if HasAttrFunction(Tokens) then
+  begin
+    if not SubstituteAttributes(Tokens, Attributes, WithAttributes) then
+      Exit;
+    Tokens := WithAttributes;
+  end;
   Cursor := TrimRange(TCssTokenCursor.Create(Tokens));
   if Cursor.AtEnd then
     Exit;
@@ -953,8 +963,9 @@ begin
       Physical := Longhands[Index];
       if IsLogical(Physical) then
         Physical := PhysicalProperty(Physical, Cascaded.WritingMode, Cascaded.RightToLeft);
-      Cache.Store(SubstitutionKey(Value, Properties, Physical, Cascaded.WritingMode, Cascaded.RightToLeft),
-        Values[Index]);
+      if Cache <> nil then
+        Cache.Store(SubstitutionKey(Value, Properties, Physical, Cascaded.WritingMode, Cascaded.RightToLeft),
+          Values[Index]);
       Values[Index].Release;
     end;
   end;
@@ -964,16 +975,25 @@ end;
   when it is invalid at computed-value time; remembered for the next
   element with the same declaration and custom properties. }
 function ResolveUnparsed(Id: TCssPropertyId; Value: TCssValue; Properties: TCssCustomProperties;
-  const Cascaded: TCssCascadedValues; Cache: TCssSubstitutionCache; var Resolved: TResolvedValues): TCssValue;
+  const Cascaded: TCssCascadedValues; Cache: TCssSubstitutionCache; var Resolved: TResolvedValues;
+  Attributes: TCssAttributeLookup): TCssValue;
 var
   Key: TCssSubstitutionKey;
 begin
+  { attr() differs between elements with the same declaration. }
+  if HasAttrFunction(Value.Tokens) then
+  begin
+    Result := SubstituteUnparsed(Id, Value, Properties, Cascaded, nil, Attributes);
+    if Result <> nil then
+      Keep(Resolved, Result);
+    Exit;
+  end;
   Key := SubstitutionKey(Value, Properties, Id, Cascaded.WritingMode, Cascaded.RightToLeft);
   if Cache.Find(Key, Result) then
     Result := Result.AddRef
   else
   begin
-    Result := SubstituteUnparsed(Id, Value, Properties, Cascaded, Cache);
+    Result := SubstituteUnparsed(Id, Value, Properties, Cascaded, Cache, Attributes);
     Cache.Store(Key, Result);
   end;
   if Result <> nil then
@@ -1010,7 +1030,7 @@ begin
       Value := Cascaded.Values[Id];
       if (Value <> nil) and (Value.Kind = vkUnparsed) then
       begin
-        Value := ResolveUnparsed(Id, Value, Result.Custom, Cascaded, FSubstitutions, Resolved);
+        Value := ResolveUnparsed(Id, Value, Result.Custom, Cascaded, FSubstitutions, Resolved, FAttributes);
         { Invalid at computed-value time: as unset. }
         if Value = nil then
         begin

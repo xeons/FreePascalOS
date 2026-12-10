@@ -127,6 +127,7 @@ type
     procedure RecordPseudoCandidate(EntryIndex: Integer; PseudoElement: TCssPseudoElement);
     procedure RecordedPseudoCandidates(PseudoElement: TCssPseudoElement; out Count: Integer);
     procedure ContainerSizes(out InlineSize, BlockSize: Double);
+    function ComputingAttribute(const Name: string; out Value: string): Boolean;
     procedure ClearSharing;
     function FindShared(Hash: LongWord; Parent: TCssComputedStyle; Flags: LongWord; Count: Integer): TCssComputedStyle;
     procedure AddShared(Hash: LongWord; Parent: TCssComputedStyle; Flags: LongWord; Count: Integer;
@@ -313,6 +314,7 @@ begin
   FreeAndNil(FComputer);
   FComputer := TCssStyleComputer.Create(FStructCache, FIndex, FEnvironment);
   FComputer.ContainerSizes := @ContainerSizes;
+  FComputer.Attributes := @ComputingAttribute;
   FMatcher.Refresh;
   FDirty := False;
 end;
@@ -751,6 +753,14 @@ begin
   end;
   if Shareable and not FIncludeStarting then
     AddShared(Hash, Parent, Flags, SignatureCount, Result);
+end;
+
+{ attr(): an attribute of the element being computed (the originating
+  element of a pseudo-element). }
+function TCssStyleEngine.ComputingAttribute(const Name: string; out Value: string): Boolean;
+begin
+  Value := '';
+  Result := (FComputing <> nil) and FAdapter.FindAttribute(FComputing, NoAtom, InternAtom(Name), Value);
 end;
 
 procedure TCssStyleEngine.ContainerSizes(out InlineSize, BlockSize: Double);

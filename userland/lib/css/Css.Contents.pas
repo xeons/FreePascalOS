@@ -72,6 +72,7 @@ uses
   Css.MediaQueries,
   Css.Supports,
   Css.Stylesheets,
+  Css.AttrSubstitution,
   Css.CounterStyles,
   Css.FontFeatureRules,
   Css.Parser,

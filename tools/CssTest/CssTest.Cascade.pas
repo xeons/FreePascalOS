@@ -528,6 +528,34 @@ begin
   end;
 end;
 
+{ attr() in any property, typed by type(), a unit, or a string. }
+procedure TestAttrFunction;
+var
+  S: TStyler;
+  Html, First, Second: TTestElement;
+begin
+  StartStyler(S, False);
+  try
+    Html := AddElement(nil, 'html', []);
+    S.Root := Html;
+    First := AddElement(Html, 'div', ['data-w', '12', 'data-c', 'red']);
+    Second := AddElement(Html, 'div', ['data-w', '30', 'title', 'x']);
+    AddSheet(S, 'div { width: attr(data-w px); color: attr(data-c type(<color>), blue);'#10 +
+      ' margin-left: attr(data-missing px, 3px); padding-left: attr(data-c px); content: "a" attr(title) }', coAuthor);
+    StyleAll(S);
+    CheckComputed(First, 'width', '12px', 'attr(): a number with a unit');
+    CheckComputed(Second, 'width', '30px', 'attr(): each element its own attribute');
+    CheckComputed(First, 'color', 'rgb(255, 0, 0)', 'attr(): type(<color>)');
+    CheckComputed(Second, 'color', 'rgb(0, 0, 255)', 'attr(): the fallback without the attribute');
+    CheckComputed(First, 'margin-left', '3px', 'attr(): a fallback');
+    CheckComputed(First, 'padding-left', '0px', 'attr(): not a number: invalid at computed-value time');
+    CheckComputed(First, 'content', '"a" ""', 'attr(): no attribute: the empty string');
+    CheckComputed(Second, 'content', '"a" "x"', 'attr(): the attribute as a string');
+  finally
+    StopStyler(S);
+  end;
+end;
+
 { @counter-style systems, ranges, padding, negatives and fallbacks. }
 procedure TestCounterStyles;
 var
@@ -896,6 +924,7 @@ begin
   TestWhiteSpace;
   TestScopesAndStartingStyle;
   TestCounterStyles;
+  TestAttrFunction;
   TestContainerQueries;
   TestResolvedValues;
   TestColors;

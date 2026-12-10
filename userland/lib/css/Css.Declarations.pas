@@ -108,7 +108,8 @@ begin
   for Index := Cursor.Position to Cursor.Stop - 1 do
   begin
     Token := @Cursor.Tokens[Index];
-    if (Token^.Kind = tkFunction) and (AsciiSameText(Token^.Text, 'var') or AsciiSameText(Token^.Text, 'env')) then
+    if (Token^.Kind = tkFunction) and (AsciiSameText(Token^.Text, 'var') or AsciiSameText(Token^.Text, 'env') or
+      AsciiSameText(Token^.Text, 'attr')) then
       Exit(True);
   end;
   Result := False;
