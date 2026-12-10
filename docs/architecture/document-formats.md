@@ -198,8 +198,8 @@ and @namespace ordering rules, and CSS Nesting: in a style rule's block
 when its value holds a {} block among other things; declarations after
 a nested rule become a nested declarations rule (they behave like "&").
 The object model (`Css.Stylesheets`) has style rules with child rules,
-@media, @supports (decided when parsed), @container (parsed and kept,
-not evaluated yet), @layer blocks and statements, @import (the host
+@media, @supports (decided when parsed), @container (evaluated in the
+cascade, below), @layer blocks and statements, @import (the host
 loads the sheet and hangs it on the rule), @namespace, @font-face (its
 descriptors parsed, unicode-range from the source text), @keyframes,
 @page and @property. Each serializes as CSSOM says; `Css.Serialization`
@@ -408,6 +408,26 @@ forced-colors, inverted-colors, hover, any-hover, pointer, any-pointer,
 scripting, display-mode, color-gamut, dynamic-range, update, scan and
 overflow-*; evaluation is three-valued and an unknown feature is false
 at the top. em in a query is the environment's initial font size.
+Prefixed spellings sites still use work: -webkit-min/max-device-pixel-ratio,
+min--moz-device-pixel-ratio, -webkit-transform-3d, video-dynamic-range.
+
+**Container queries** (`Css.ContainerQueries`). Rules inside @container
+are indexed with their innermost @container (the outer ones through the
+parent chain), and the cascade checks them after the selector matches:
+the query container is the nearest ancestor (for a pseudo-element, its
+originating element first) whose container-name has the rule's name and
+whose container-type answers the condition (size for both axes,
+inline-size for the inline one; any element for style()). Size features
+are those of media queries plus inline-size and block-size, from the
+container's content box through the adapter's `ContainerSize`, em
+against the container's font size; `style(--x: v)` compares the
+container's custom property, `style(--x)` asks it is set; scroll-state()
+is false. Styles that depend on a container are kept out of the sharing
+cache. cq* units resolve against the nearest size containers (the small
+viewport without one). Before the first layout no size query holds:
+libweb notes each size it tells (in the node data), and after a layout
+styles again the subtrees of containers whose size changed, up to three
+rounds per update (`TDocumentLayout.RestyleChangedContainers`).
 
 **Memory.** On the test's synthetic page (1767 elements, the user agent
 sheet and a typical author sheet) the engine makes 44 distinct computed
@@ -429,17 +449,57 @@ the primaries and white points (not from the matrices libcss uses), and
 memory and sharing on the synthetic page, which it reports. coretest
 runs cssdump on three inputs in the system.
 
-**Not done yet.** Container queries are parsed but not evaluated (no
-container matches, so their rules do not apply); :visited is matched
-from the adapter's flag, with no privacy split of styles; relative color
-syntax (`rgb(from ...)`), light-dark(), @scope, @counter-style,
-@font-feature-values are not supported (of SVG's properties only the
+**Not done yet.** :visited is matched from the adapter's flag, with no
+privacy split of styles; @scope, @counter-style, @font-feature-values,
+@font-palette-values, @starting-style and @position-try are not
+supported, nor attr() outside content (of SVG's properties only the
 painting ones are: fill, stroke and their parts, stop-color and
 stop-opacity, text-anchor, paint-order, vector-effect, clip-rule, in two
-groups of their own, one inherited); transitions
-and animations are parsed and stored but not run; gamut mapping is
-clipping; computed colors are 16 bit sRGB; the cascade's sort is an
+groups of their own, one inherited); relative colors take absolute
+origins only (not currentcolor or another relative color); gamut mapping
+is clipping; computed colors are 16 bit sRGB; the cascade's sort is an
 insertion sort (fine for the dozens of rules that match one element).
+The Firefox comparison below lists the gaps by category.
+
+### libcss compared with Firefox
+
+Measured, not guessed: Firefox 160 headless over Marionette
+(`scripts/firefox_reference.py`) answered 34611 probes (each property's
+initial value and inheritance from InspectorUtils; representative and
+edge values per property, specified and computed serializations;
+selectors parsed and matched against a fixed tree; style sheets with
+every at-rule; media and @supports conditions), libcss answered the same
+probes through the css-test adapter, and the answers were diffed. The
+property list was cross-checked with Firefox's property tables in its
+style system sources (read for behaviour only, nothing translated).
+
+Gaps after the fixes of this audit (before them in brackets), by category:
+
+| Category | Count | What dominates |
+|---|---|---|
+| missing-longhand | 127 [130] | anchor-*/position-*, scroll-margin/padding/snap, overscroll-behavior, offset-*, shape-*, SVG geometry (cx, r, d...), marker-*, text-emphasis, ruby, math, -webkit-text-stroke/fill-color, zoom, break-*, box-decoration-break, contain-intrinsic-* |
+| missing-shorthand | 23 [25] | scroll-margin/padding, overscroll-behavior, offset, text-emphasis, -webkit-text-stroke, marker, position-try |
+| missing-alias | 8 [82] | rare -webkit-/-moz- spellings |
+| inherited-differs | 0 [2] | (scrollbar-color, text-underline-offset fixed) |
+| initial-differs | 22 [22] | resolved-value spellings (currentcolor kept, min-width auto, 3px medium widths) |
+| value-rejected | 773 [853] | attr() in properties (about 650), anchor()/anchor-size(), -webkit-gradient/-webkit-linear-gradient, symbols(), progress(), font-size math, -moz-* keywords |
+| value-overaccepted | 36 [35] | grammars looser than the spec |
+| specified-serialization | 1527 [1451] | named colors serialized as rgb(); shorthands that serialize empty (background, border, font, animation, transition, mask, grid-area...); 6 decimals vs 6 significant digits |
+| computed-differs | 2148 [2089] | resolved values (getComputedStyle gives px and matrix(), libcss keeps keywords and lists), ch/lh metrics, lab/lch kept |
+| selector-validity | 25 [25] | :-moz-* and media-state pseudo-classes, ::cue, ::highlight(), ::target-text, ::view-transition*, ::details-content |
+| sheet-rule-count / -serialization | 14 / 54 [14 / 54] | @scope, @counter-style, @font-feature-values, @font-palette-values, @starting-style, @position-try, @-moz-document; keyframe timeline offsets; @page margin rules; @font-face text |
+| media-matching / -serialization | 4 / 5 [8 / 5] | environment differences only |
+| supports-differs | 24 [31] | the values and selectors above |
+
+Fixed by the audit: container queries and cq units; light-dark();
+relative colors; color-mix()/light-dark() inside shadows and gradients;
+the -webkit-/-moz- property aliases sites use (82 to 8); legacy keywords
+(overflow: overlay, writing-mode lr/tb/tb-rl, SVG pointer-events
+spellings); white-space and text-wrap as shorthands of
+white-space-collapse, text-wrap-mode and text-wrap-style; percentages
+in rgb() rounding like Firefox; prefixed pixel-ratio queries;
+@supports font-format() and at-rule(). The ranked remainder is in
+TODO.md.
 
 ## SVG (libsvg)
 

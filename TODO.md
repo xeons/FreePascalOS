@@ -1786,15 +1786,44 @@ cortex-a72` (see "The AArch64 port" in docs/Architecture.md).
       style sharing cache
 - [x] HTML user agent style sheet and quirks mode additions
 - [x] Host test (make css-test) and coretest lines for cssdump
-- [ ] Container queries: evaluate @container once layout knows container sizes
+- [x] Container queries: @container evaluated against the query container's
+      laid-out size and custom properties, cq units; libweb styles again
+      after layout when container sizes change
+- [x] Relative color syntax (absolute origins), light-dark(), vendor property
+      aliases, white-space/text-wrap as shorthands of their longhands
 - [ ] :visited privacy (two styles per link, only color differences shown)
-- [ ] Relative color syntax, light-dark(), @scope, @counter-style,
-      @font-feature-values
+- [ ] Firefox comparison gaps, ranked by real-site impact (counts and method in
+      docs/architecture/document-formats.md, "libcss compared with Firefox"):
+  - [ ] 1. Shorthand serialization: PropertyValue of background, border,
+        border-radius, font, animation, transition, mask, outline, list-style,
+        text-decoration, grid-area, columns gives '' (CSSOM style.background
+        reads, frameworks copy styles through it)
+  - [ ] 2. Specified colors keep their spelling (named colors, #hex) instead of
+        rgb(); numbers to 6 significant digits like browsers
+  - [ ] 3. -webkit-text-fill-color and -webkit-text-stroke with
+        background-clip: text painted (gradient headings; needs paint)
+  - [ ] 4. scroll-margin*, scroll-padding*, scroll-snap-*, overscroll-behavior*
+        (common on modern sites; parsed only would already stop them
+        dropping whole declarations in @supports checks)
+  - [ ] 5. @starting-style (entry transitions), @scope, @counter-style,
+        @font-palette-values, @font-feature-values
+  - [ ] 6. attr() in any property (CSS Values 5), anchor positioning
+        (anchor-name, position-anchor, anchor(), anchor-size(), position-try)
+  - [ ] 7. -webkit-gradient()/-webkit-linear-gradient() legacy gradients
+  - [ ] 8. Relative colors from currentcolor or a relative color (resolved at
+        computed time)
+  - [ ] 9. Missing pseudo-elements and classes: ::target-text, ::highlight(),
+        ::details-content, ::view-transition*, ::cue, :-moz-focusring and the
+        media state classes (:playing is there; :muted, :buffering...)
+  - [ ] 10. Keyframe timeline offsets (entry 0%), @page margin boxes and size,
+        @property without initial-value rejected like Firefox
+  - [ ] 11. zoom, box-decoration-break, break-*, contain-intrinsic-*,
+        offset-*, shape-*, text-emphasis*, ruby-*, math-*, field-sizing
 - [x] SVG painting properties (fill, stroke and its parts, stop-color,
       stop-opacity, text-anchor, paint-order, vector-effect, clip-rule)
 - [ ] SVG's other properties (marker-*, mask as a property, filters'
       flood/lighting colours, dominant-baseline, geometry properties)
-- [ ] Run transitions and animations (interpolation per animation type)
+- [x] Run transitions and animations (libweb's Web.Style.Animations)
 - [ ] Gamut mapping in OKLCh instead of clipping
 - [ ] Incremental restyle (invalidation by changed class, id, attribute or state
       instead of restyling the subtree)
