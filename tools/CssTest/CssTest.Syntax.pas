@@ -375,6 +375,10 @@ begin
   CheckValue('background-image', '-webkit-gradient(radial, 50% 50%, 0, 50% 50%, 40, from(red), to(blue))',
     'radial-gradient(circle 40px at 50% 50%, red 0%, blue 100%)');
   CheckValue('background-image', '-webkit-gradient(wavy, 0 0, 1 1, from(red))', '(invalid)');
+  CheckValue('color', 'rgb(from currentcolor r g b / 50%)', 'rgb(from currentcolor r g b / 50%)');
+  CheckValue('color', 'hsl(from rgb(from currentcolor r g b) h s l)', 'hsl(from rgb(from currentcolor r g b) h s l)');
+  CheckValue('color', 'rgb(from currentcolor r g)', '(invalid)');
+  CheckValue('color', 'rgb(from currentcolor r g q)', '(invalid)');
   CheckValue('scroll-snap-type', 'x mandatory', 'x mandatory');
   CheckValue('scroll-snap-type', 'y proximity', 'y');
   CheckValue('scroll-snap-type', 'mandatory', '(invalid)');

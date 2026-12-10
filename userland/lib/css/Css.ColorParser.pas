@@ -654,18 +654,48 @@ begin
   Result.Add(Dark);
 end;
 
+type
+  { While a relative color with an origin known only for an element
+    (currentcolor, a system color, light-dark()) is resolved: that
+    element's current color and scheme. }
+  TRelativeContext = record
+    Active: Boolean;
+    CurrentColor: TCssColor;
+    Dark: Boolean;
+  end;
+
+threadvar
+  RelativeContext: TRelativeContext;
+
+function IsColorFunctionName(const LowerName: string): Boolean;
+begin
+  Result := (LowerName = 'rgb') or (LowerName = 'rgba') or (LowerName = 'hsl') or (LowerName = 'hsla') or
+    (LowerName = 'hwb') or (LowerName = 'lab') or (LowerName = 'lch') or (LowerName = 'oklab') or
+    (LowerName = 'oklch') or (LowerName = 'color');
+end;
+
+{ A relative color kept as written until the element is known: the
+  function with its arguments as one identifier. }
+function IsDeferredRelativeColor(Value: TCssValue): Boolean;
+begin
+  Result := (Value <> nil) and (Value.Kind = vkFunction) and (Value.Count = 1) and
+    (Value.Items[0].Kind = vkUnparsed) and IsColorFunctionName(Value.Text);
+end;
+
 function IsComputedColorFunction(Value: TCssValue): Boolean;
 begin
   Result := (Value <> nil) and (Value.Kind = vkFunction) and
-    (((Value.Text = 'color-mix') and (Value.Count = 3)) or ((Value.Text = 'light-dark') and (Value.Count = 2)));
+    (((Value.Text = 'color-mix') and (Value.Count = 3)) or ((Value.Text = 'light-dark') and (Value.Count = 2)) or
+    IsDeferredRelativeColor(Value));
 end;
 
 { Relative color syntax (CSS Color 5): a color function whose arguments
   start with "from <color>". The origin, converted to the function's
   space, gives the channel keywords (r g b, h s l, h w b, l a b, l c h,
   x y z, and alpha) their values, and Contents is left after it. False
-  when the origin is not an absolute color (currentcolor, a system color
-  or light-dark() would need the element: not supported yet). }
+  when the origin is not an absolute color (currentcolor, a system color,
+  light-dark(), a relative color from one of them), unless such a color
+  is being resolved for an element (RelativeContext). }
 function ParseRelativeOrigin(const FunctionName: string; var Contents: TCssTokenCursor;
   out Keywords: TCssCalcKeywords): Boolean;
 const
@@ -680,6 +710,7 @@ var
   Index: Integer;
   Token: PCssToken;
   Saved: Integer;
+  OriginColor: TCssColor;
 begin
   Result := False;
   Keywords := Default(TCssCalcKeywords);
@@ -688,7 +719,10 @@ begin
   if Origin = nil then
     Exit;
   try
-    if Origin.Kind <> vkColor then
+    if Origin.Kind = vkColor then
+      OriginColor := Origin.Color
+    else if not RelativeContext.Active or
+      not ResolveColor(Origin, RelativeContext.CurrentColor, RelativeContext.Dark, OriginColor) then
       Exit;
     Names := RgbNames;
     Scale := 1;
@@ -735,20 +769,40 @@ begin
       if Space in [csXyzD50, csXyzD65] then
         Names := XyzNames;
     end;
-    Converted := ConvertColor(Origin.Color, Space);
+    Converted := ConvertColor(OriginColor, Space);
     for Index := 0 to 2 do
     begin
       Keywords.Names[Index] := Names[Index];
       Keywords.Values[Index] := Converted.Components[Index] * Scale;
     end;
     Keywords.Names[3] := 'alpha';
-    Keywords.Values[3] := Origin.Color.Alpha;
-    if (Origin.Color.MissingMask and 8) <> 0 then
+    Keywords.Values[3] := OriginColor.Alpha;
+    if (OriginColor.MissingMask and 8) <> 0 then
       Keywords.Values[3] := 0;
     Keywords.Count := 4;
     Result := True;
   finally
     Origin.Release;
+  end;
+end;
+
+
+{ Whether a relative color's syntax holds with any origin. }
+function ValidWithBlackOrigin(const Text: string): Boolean;
+var
+  Saved: TRelativeContext;
+  Value: TCssValue;
+begin
+  Saved := RelativeContext;
+  RelativeContext.Active := True;
+  RelativeContext.CurrentColor := MakeRgbColor(0, 0, 0, 1);
+  RelativeContext.Dark := False;
+  try
+    Value := ParseColorText(Text);
+    Result := (Value <> nil) and (Value.Kind = vkColor);
+    ReleaseValue(Value);
+  finally
+    RelativeContext := Saved;
   end;
 end;
 
@@ -819,7 +873,17 @@ begin
         Relative := (Lower <> 'color-mix') and (Lower <> 'light-dark') and StartsWithFrom(Contents);
         Written := Lower + '(' + Trim(SerializeTokens(Contents)) + ')';
         if Relative and not ParseRelativeOrigin(Lower, Contents, Keywords) then
+        begin
+          { An origin known only for an element: kept as written when the
+            rest is valid (checked with black as the origin). }
+          if not RelativeContext.Active and ValidWithBlackOrigin(Written) then
+          begin
+            Result := NewFunction(Lower);
+            Result.Add(NewUnparsed(TokenizeCss(Copy(Written, Length(Lower) + 2, Length(Written) - Length(Lower) - 2))));
+            Exit;
+          end;
           Lower := '';
+        end;
         if (Lower = 'rgb') or (Lower = 'rgba') then
           Parsed := ParseRgb(Contents, Keywords, Color)
         else if (Lower = 'hsl') or (Lower = 'hsla') then
@@ -878,6 +942,30 @@ begin
     ReleaseValue(Result);
 end;
 
+{ A deferred relative color, parsed again with the element's current color
+  and scheme for its origin. }
+function ResolveDeferredRelative(Value: TCssValue; const CurrentColor: TCssColor; Dark: Boolean;
+  out Color: TCssColor): Boolean;
+var
+  Saved: TRelativeContext;
+  Parsed: TCssValue;
+begin
+  Color := TransparentColor;
+  Saved := RelativeContext;
+  RelativeContext.Active := True;
+  RelativeContext.CurrentColor := CurrentColor;
+  RelativeContext.Dark := Dark;
+  try
+    Parsed := ParseColorText(Value.Serialize);
+    Result := (Parsed <> nil) and (Parsed.Kind = vkColor);
+    if Result then
+      Color := Parsed.Color;
+    ReleaseValue(Parsed);
+  finally
+    RelativeContext := Saved;
+  end;
+end;
+
 function ResolveColor(Value: TCssValue; const CurrentColor: TCssColor; Dark: Boolean; out Color: TCssColor): Boolean;
 var
   Mix: TMixArguments;
@@ -908,7 +996,9 @@ begin
         Exit(True);
       end;
     vkFunction:
-      if (Value.Text = 'light-dark') and (Value.Count = 2) then
+      if IsDeferredRelativeColor(Value) then
+        Result := ResolveDeferredRelative(Value, CurrentColor, Dark, Color)
+      else if (Value.Text = 'light-dark') and (Value.Count = 2) then
         Result := ResolveColor(Value.Items[Ord(Dark)], CurrentColor, Dark, Color)
       else if (Value.Text = 'color-mix') and (Value.Count = 3) then
       begin
