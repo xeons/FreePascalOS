@@ -406,7 +406,7 @@ begin
   begin
     Image := nil;
     if Builder.Resources <> nil then
-      Image := Builder.Resources.UrlImage(Item.Text, '');
+      Image := Builder.Resources.UrlImage(Item.Text, Item.BaseUrl);
     if Image = nil then
       Exit;
     TileSize(Style, Ids.Size, Layer, AreaWidth, AreaHeight, Image.Width, Image.Height, TileWidth, TileHeight);

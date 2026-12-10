@@ -1,0 +1,23 @@
+<!-- width=400 -->
+<!DOCTYPE html>
+<html><head><style>
+body { margin: 8px; font: 16px sans-serif; }
+div { width: 200px; }
+</style></head>
+<body>
+<!-- An outer svg's width and height attributes default to 100%: with a
+     viewBox alone it has a ratio but no natural size, and fills the
+     width it is given (CSS 2.2 10.3.2, as Gecko's outer SVG frame and
+     Blink do). Google's apps button: a 9-dot icon in a 40px link (4px
+     padding) was drawn 150px wide. -->
+<a style="display:inline-block;float:right;width:40px;height:40px;padding:4px;box-sizing:border-box"><svg viewBox="0 0 24 24"><path d="M0 0h24v24H0z"/></svg></a>
+<div><svg viewBox="0 0 20 10"><path d="M0 0h20v10H0z"/></svg></div>
+<!-- A natural height alone: the width from the ratio. -->
+<div><svg viewBox="0 0 20 10" height="30"><path d="M0 0h20v10H0z"/></svg></div>
+<!-- A natural width alone: the height from the ratio. -->
+<div><svg viewBox="0 0 20 10" width="50"><path d="M0 0h20v10H0z"/></svg></div>
+<!-- Neither a size nor a ratio: 300 by 150. -->
+<div><svg><path d="M0 0h20v10H0z"/></svg></div>
+<!-- A ratio alone adds nothing to a shrink-to-fit container's width. -->
+<span style="display:inline-block"><svg viewBox="0 0 20 10"><path d="M0 0h20v10H0z"/></svg></span>
+</body></html>

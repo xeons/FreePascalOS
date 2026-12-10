@@ -86,6 +86,22 @@ for start in range(0, len(samples) - window + 1, window):
     else:
         stretches.append([tones, 1])
 found = [(sorted(tones), count * window / rate) for tones, count in stretches if tones and count >= 3]
+# Tones played together by separate programs ("tone 600 1 & tone 1500 1")
+# start a moment apart, more so under emulation on a busy host: a short
+# stretch of some of a neighbouring stretch's tones is that offset, not a
+# stretch of its own.
+STARTING_OFFSET_SECONDS = 0.25
+
+
+def is_starting_offset(index):
+    tones, seconds = found[index]
+    if seconds > STARTING_OFFSET_SECONDS:
+        return False
+    neighbours = [found[other][0] for other in (index - 1, index + 1) if 0 <= other < len(found)]
+    return any(set(tones) < set(neighbour) for neighbour in neighbours)
+
+
+found = [stretch for index, stretch in enumerate(found) if not is_starting_offset(index)]
 print('sound recorded: ' + ', '.join('+'.join('%d' % hertz for hertz in tones) + ' Hz for %.2f s' % seconds
                                      for tones, seconds in found))
 if len(found) != len(expected):

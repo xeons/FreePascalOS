@@ -110,6 +110,44 @@ begin
     'fonts: ☺ with U+FE0F is the colour emoji, the selector placed nowhere');
 end;
 
+{ Normal line heights and ascents in whole pixels, as Firefox on Linux
+  has them for these fonts (measured there: a line's height and the
+  baseline of an empty inline-block in it). }
+procedure CheckLineMetrics;
+type
+  TExpectedLine = record
+    Family: string;
+    Size, Height, Baseline: Double;
+  end;
+const
+  Expected: array[0..10] of TExpectedLine = (
+    (Family: 'Nimbus Sans'; Size: 16; Height: 22; Baseline: 17),
+    (Family: 'Nimbus Sans'; Size: 15; Height: 20; Baseline: 16),
+    (Family: 'Nimbus Sans'; Size: 20; Height: 27; Baseline: 21),
+    (Family: 'Liberation Sans'; Size: 16; Height: 19; Baseline: 15),
+    (Family: 'Liberation Sans'; Size: 32; Height: 36; Baseline: 29),
+    (Family: 'DejaVu Sans'; Size: 13; Height: 17; Baseline: 13),
+    (Family: 'Noto Sans'; Size: 16; Height: 22; Baseline: 17),
+    (Family: 'Noto Sans'; Size: 18; Height: 25; Baseline: 19.5),
+    (Family: 'Liberation Mono'; Size: 10; Height: 12; Baseline: 9),
+    (Family: 'Source Sans 3'; Size: 16; Height: 22; Baseline: 16),
+    (Family: 'Cantarell'; Size: 16; Height: 20; Baseline: 16));
+var
+  Index: Integer;
+  Font: TTextFont;
+  Height, Baseline: Double;
+begin
+  for Index := Low(Expected) to High(Expected) do
+  begin
+    Font := MakeTextFont([Expected[Index].Family], Expected[Index].Size, 400, False);
+    Height := Font.Ascent + Font.Descent + Font.LineGap;
+    Baseline := Font.Ascent + Font.LineGap / 2;
+    Check((Abs(Height - Expected[Index].Height) < 0.01) and (Abs(Baseline - Expected[Index].Baseline) < 0.01),
+      Format('fonts: %s at %g px is %g tall, its baseline at %g (%g, %g)', [Expected[Index].Family,
+      Expected[Index].Size, Expected[Index].Height, Expected[Index].Baseline, Height, Baseline]));
+  end;
+end;
+
 procedure CheckSystemFonts;
 var
   Directory: string;
@@ -128,6 +166,7 @@ begin
   SetFontDirectory(Directory);
   try
     CheckMatching;
+    CheckLineMetrics;
   finally
     ClearTextFonts;
     ClearGlyphCache;

@@ -2823,9 +2823,17 @@ checks.append(('desktop: a notification icon\'s tooltip; the icon goes with its 
 # the first again; Shift+Ctrl+Super+Right takes the active window along
 # to the next desktop; Alt+Tab switches windows and Super+Tab opens the
 # overview, which Escape closes.
-def job_pid(marker):
-    found = re.findall((marker + r' (\d+)').encode(), bytes(received))
-    return int(found[-1]) if found else 0
+def job_pid(marker, seconds=10):
+    # The process id echoed after the marker ("echo MARKER $!"). The typed
+    # command's own echo holds the marker too, so waiting for the marker
+    # alone can return before the number has come; wait for the number.
+    pattern = (marker + r' (\d+)').encode()
+    deadline = time.time() + seconds
+    while True:
+        found = re.findall(pattern, bytes(received))
+        if found or time.time() >= deadline:
+            return int(found[-1]) if found else 0
+        collect(0.2)
 
 
 def taskbar_buttons():

@@ -124,7 +124,7 @@ var
 begin
   Image := TryLoadImageFile(LocalPath(FDirectory, Url));
   if Image <> nil then
-    FResources.SetUrlImage(Url, Image);
+    FResources.SetUrlImage(Url, BaseUrl, Image);
 end;
 
 procedure TFileResourceLoader.LoadElementResources(Document: TDocument);

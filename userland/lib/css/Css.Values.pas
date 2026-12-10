@@ -66,6 +66,10 @@ type
     Color: TCssColor;
     { String, URL, custom identifier, function name (lowercase). }
     Text: string;
+    { A URL's base: the address of the style sheet it was written in,
+      against which a relative one resolves ('' for the document's
+      base: inline sheets and style attributes). }
+    BaseUrl: string;
     Items: TCssValueArray;
     Separator: TCssListSeparator;
     Calc: TCssCalcNode;
@@ -114,6 +118,11 @@ function CssWideKeyword(Keyword: TCssKeyword): Boolean; inline;
 { Live value nodes (for the memory report). }
 var
   LiveValueCount: Integer = 0;
+
+threadvar
+  { The base URL values made by NewUrl get: ParseStyleSheet sets it to
+    the sheet's address while it parses. }
+  UrlValueBase: string;
 
 implementation
 
@@ -257,7 +266,8 @@ begin
     vkNumber, vkInteger, vkPercentage: Result := Number = Other.Number;
     vkDimension: Result := (Number = Other.Number) and (UnitValue = Other.UnitValue);
     vkColor: Result := SameColor(Color, Other.Color);
-    vkString, vkUrl, vkCustomIdent: Result := Text = Other.Text;
+    vkString, vkCustomIdent: Result := Text = Other.Text;
+    vkUrl: Result := (Text = Other.Text) and (BaseUrl = Other.BaseUrl);
     vkList, vkFunction:
       begin
         Result := (Text = Other.Text) and (Separator = Other.Separator) and (Length(Items) = Length(Other.Items));
@@ -319,6 +329,7 @@ function NewUrl(const Url: string): TCssValue;
 begin
   Result := TCssValue.Create(vkUrl);
   Result.Text := Url;
+  Result.BaseUrl := UrlValueBase;
 end;
 
 function NewCustomIdent(const Name: string): TCssValue;

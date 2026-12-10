@@ -213,18 +213,26 @@ begin
   end;
 end;
 
-procedure PlaceFloat(var State: TLineState; Box: TLayoutBox; MinimumTop: Single);
+{ Lays out a float as if placed at MinimumTop (its size does not depend
+  on where it goes in the band). }
+procedure LayOutFloat(var State: TLineState; Box: TLayoutBox; MinimumTop: Single);
 var
   ChildInput: TLayoutInput;
+begin
+  ChildInput := MakeChildInput(State.Input, State.ContentWidth, State.Input.ContainingHeight, wmShrinkToFit);
+  ChildInput.BfcX := State.Input.BfcX + State.Container.ContentLeft;
+  ChildInput.BfcY := State.Input.BfcY + State.Container.ContentTop + MinimumTop;
+  LayoutBox(Box, ChildInput);
+end;
+
+procedure PlaceFloat(var State: TLineState; Box: TLayoutBox; MinimumTop: Single);
+var
   PlacedX, PlacedY: Single;
   ContentX, ContentY: Single;
 begin
   ContentX := State.Container.ContentLeft;
   ContentY := State.Container.ContentTop;
-  ChildInput := MakeChildInput(State.Input, State.ContentWidth, State.Input.ContainingHeight, wmShrinkToFit);
-  ChildInput.BfcX := State.Input.BfcX + ContentX;
-  ChildInput.BfcY := State.Input.BfcY + ContentY + MinimumTop;
-  LayoutBox(Box, ChildInput);
+  LayOutFloat(State, Box, MinimumTop);
   if State.Input.Floats = nil then
     Exit;
   State.Input.Floats.Place(bfFloatLeft in Box.Flags, Box.MarginBoxWidth, Box.MarginBoxHeight,
@@ -859,8 +867,9 @@ var
   Index, LineStart, LastBreak, Count, Deferred: Integer;
   Item: PInlineItem;
   X, LineLeft, LineRight, StrutHeight, Height, Room, Width: Single;
-  HasContent, Forced, LineDone: Boolean;
+  HasContent, Forced, LineDone, FitsBeside: Boolean;
   Box: TLayoutBox;
+  TrailingSpace: Single;
 begin
   Items := InlineItemsOf(Container);
   State.Container := Container;
@@ -895,6 +904,7 @@ begin
     HasContent := False;
     Forced := False;
     LineDone := False;
+    TrailingSpace := 0;
     while (Index < Items.Count) and not LineDone do
     begin
       Item := @Items.Items[Index];
@@ -956,6 +966,9 @@ begin
               end;
             end;
             X := X + Width;
+            TrailingSpace := 0;
+            if Item^.Kind = ikText then
+              TrailingSpace := Item^.TrailingSpace;
             if (Item^.Kind = ikAtomic) or (Item^.Length > Item^.SpaceCount) or not Item^.CollapsibleSpaces then
               HasContent := True;
             Inc(Index);
@@ -976,7 +989,20 @@ begin
             if Index > State.FloatsPlacedBefore then
             begin
               State.FloatsPlacedBefore := Index;
-              if HasContent then
+              { A float met after content goes beside the line when its
+                margin box fits in what the line leaves (the trailing
+                spaces would go if the line ended here) and no float
+                before it went below the line; else below the line. In
+                a box that does not wrap (nowrap, pre) it waits for the
+                line's end, as Gecko holds such floats until the next
+                break opportunity: below the line. }
+              FitsBeside := not HasContent;
+              if HasContent and (State.DeferredCount = 0) and Item^.CanBreakAfter then
+              begin
+                LayOutFloat(State, Box, State.Y);
+                FitsBeside := Box.MarginBoxWidth <= LineRight - LineLeft - (X - TrailingSpace) + Epsilon;
+              end;
+              if not FitsBeside then
               begin
                 if State.DeferredCount >= Length(State.DeferredFloats) then
                   SetLength(State.DeferredFloats, State.DeferredCount * 2 + 4);

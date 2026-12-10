@@ -387,7 +387,13 @@ begin
     if bfOutsideMarker in Box.Flags then
       Exit;
     if Box.IsFloating then
-      State.Items.Add(ikFloat, Box)
+    begin
+      { CanBreakAfter on a float: whether the box it is in wraps (in a
+        nowrap or pre box the line's end is not known yet where the
+        float is met). }
+      Item := State.Items.Add(ikFloat, Box);
+      Item^.CanBreakAfter := (Box.Parent = nil) or (Box.Parent.Style = nil) or BreakRulesOf(Box.Parent.Style).Wrap;
+    end
     else if Box.IsAbsolutelyPositioned then
       State.Items.Add(ikAbsolute, Box)
     else if Box.IsInlineLevel then
