@@ -363,6 +363,15 @@ begin
   Inc(FPaintVersion);
   Box := BoxOf(Element);
   Data := ExistingNodeData(Element);
+  { The box may have been made from an older style than the one this
+    change starts from (styles brought up to date by getComputedStyle
+    with no layout between): what counts is how the box's own style
+    differs from the new one. jQuery measures a hidden slide shown
+    absolutely, hides it, floats it and fades it in; the fade alone
+    looked like a paint change, and the slide kept its absolute box
+    (python.org's slideshow over the page). }
+  if (Box <> nil) and (Data <> nil) and (Box.Style <> Data^.Style) then
+    Change := TStyleChangeKind(Max(Ord(Change), Ord(CompareStyles(Box.Style, Data^.Style))));
   if (Change = scBoxes) or (Box = nil) or ((Data <> nil) and ChangesOwnBox(Box.Style, Data^.Style)) then
   begin
     if StyleParentOf(Element) <> nil then

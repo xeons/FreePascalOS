@@ -132,7 +132,7 @@ function MeasureCacheMisses: Int64;
 implementation
 
 uses
-  SysUtils, Font.Outlines, Font.Utf8, Css.Values, Css.Keywords, Css.PropertyIds, Css.ComputedValues,
+  SysUtils, Math, Font.Outlines, Font.Utf8, Css.Values, Css.Keywords, Css.PropertyIds, Css.ComputedValues,
   Css.StyleStructs;
 
 const
@@ -161,6 +161,62 @@ var
   Hits: Int64 = 0;
   Misses: Int64 = 0;
   OwnedFonts: array of TTextFont;
+
+{ A font distance at Size in the 26.6 fixed point font rasterizers
+  scale to. }
+function ScaledUnits(Units, UnitsPerEm: LongInt; Size: Double): Double;
+begin
+  Result := Round(Units * Size * 64 / UnitsPerEm) / 64;
+end;
+
+{ Rounded to the nearest pixel, halves down. }
+function NearestPixel(Value: Double): Double;
+begin
+  Result := Ceil(Value - 0.5);
+end;
+
+{ The line's ascent, descent and the gap below them at Size, in whole
+  pixels as Gecko has them on Linux (its FreeType font metrics, checked
+  against Firefox for these fonts at 9 to 48 px): normal line heights
+  and baselines on whole pixels, the same as Firefox's. A font asking
+  for its typographic metrics gets those, rounded; one whose Windows
+  ascent or descent reaches past hhea's gets the larger, rounded (Nimbus
+  Sans, Helvetica's stand-in, is 22 px tall at 16 px, not hhea's 19.2);
+  others hhea's, rounded up as hinted rasterizers do (DejaVu Sans 19 at
+  16 px, Liberation Sans 19, not 18.4 with its gap). The gap is what the
+  font's own line height, rounded, leaves beyond the rounded ascent and
+  descent. }
+procedure LineMetrics(Outline: TOutlineFont; Size: Double; out Ascent, Descent, Gap: Double);
+var
+  Units: LongInt;
+  ExactAscent, ExactDescent, Line: Double;
+begin
+  Units := Outline.UnitsPerEm;
+  if Outline.UseTypoMetrics and (Outline.TypoAscender + Outline.TypoDescender > 0) then
+  begin
+    ExactAscent := ScaledUnits(Outline.TypoAscender, Units, Size);
+    ExactDescent := ScaledUnits(Outline.TypoDescender, Units, Size);
+    Line := ExactAscent + ExactDescent + ScaledUnits(Outline.TypoLineGap, Units, Size);
+    Ascent := NearestPixel(ExactAscent);
+    Descent := NearestPixel(ExactDescent);
+  end
+  else if (Outline.WinAscent > Outline.Ascender) or (Outline.WinDescent > Outline.Descender) then
+  begin
+    ExactAscent := ScaledUnits(Max(Outline.Ascender, Outline.WinAscent), Units, Size);
+    ExactDescent := ScaledUnits(Max(Outline.Descender, Outline.WinDescent), Units, Size);
+    Line := ScaledUnits(Outline.Ascender, Units, Size) + ScaledUnits(Outline.Descender, Units, Size) +
+      ScaledUnits(Outline.LineGap, Units, Size);
+    Ascent := NearestPixel(ExactAscent);
+    Descent := NearestPixel(ExactDescent);
+  end
+  else
+  begin
+    Ascent := Ceil(ScaledUnits(Outline.Ascender, Units, Size));
+    Descent := Ceil(ScaledUnits(Outline.Descender, Units, Size));
+    Line := 0;
+  end;
+  Gap := Max(0, NearestPixel(Line) - Ascent - Descent);
+end;
 
 constructor TTextFont.Create(Primary: TFontFaceEntry; Size: Double; Weight: Integer; Italic: Boolean);
 begin
@@ -196,9 +252,7 @@ begin
   end;
   Outline := Primary.Font;
   FUnitScale := Size / Outline.UnitsPerEm;
-  FAscent := Outline.Ascender * FUnitScale;
-  FDescent := Outline.Descender * FUnitScale;
-  FLineGap := Outline.LineGap * FUnitScale;
+  LineMetrics(Outline, Size, FAscent, FDescent, FLineGap);
   FMonospace := Pos('mono', Primary.Family) > 0;
 end;
 

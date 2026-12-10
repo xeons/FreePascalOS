@@ -79,7 +79,7 @@ type
   public
     Sink: TLayoutResourceSink;
     Document: TDocument;
-    UrlText: string;
+    UrlText, BaseText: string;
     Fetch: TBufferedFetch;
   end;
 
@@ -395,6 +395,7 @@ begin
   Pending.Sink := Self;
   Pending.Document := FAttached;
   Pending.UrlText := Url;
+  Pending.BaseText := BaseUrl;
   Pending.Fetch := TBufferedFetch.Create(@StyleImageComplete);
   Pending.Fetch.Data := Pending;
   FStyleImages.Add(Pending);
@@ -420,7 +421,7 @@ begin
     SetLength(Bytes, Length(Body));
     Move(Body[1], Bytes[0], Length(Body));
     if TryLoadImage(Bytes, Image, Reason, [ImageLoadApplyOrientation, ImageLoadConvertToSrgb]) then
-      DocumentResourcesOf(Pending.Document).SetUrlImage(Pending.UrlText, Image);
+      DocumentResourcesOf(Pending.Document).SetUrlImage(Pending.UrlText, Pending.BaseText, Image);
   finally
     Pending.Free;
   end;

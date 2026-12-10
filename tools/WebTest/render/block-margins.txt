@@ -5,7 +5,7 @@ viewport (anonymous) at (0,0) size 600x600
       block <div> at (0,80) size 600x30
       block <div> at (0,135) size 600x20
         block <div> at (0,135) size 600x20
-      block <div> at (0,173) size 600x0
+      block <div> at (0,167) size 600x0
       block <div> at (0,163) size 600x20
       block <div> at (0,193) size 600x46
         block <div> at (0,219) size 600x20
@@ -17,5 +17,5 @@ viewport (anonymous) at (0,0) size 600x600
       block <div> at (0,399) size 210x10
       block <div> at (0,419) size 600x60 scroll 600x60
         block <p> at (0,439) size 600x20
-          line 0 at y 439 height 20 baseline 454.54
-            text "Inside a formatting context root." at (0,439.69) size 259.66x18.62
+          line 0 at y 439 height 20 baseline 454.5
+            text "Inside a formatting context root." at (0,439.5) size 259.66x19

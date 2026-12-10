@@ -54,7 +54,7 @@ procedure LayoutReplaced(Box: TReplacedBox; const Input: TLayoutInput);
 implementation
 
 uses
-  SysUtils, Web.Atoms, Web.Dom, Css.PropertyIds, Css.ComputedValues, Css.Keywords, Web.Layout.Values, Web.Layout.TreeBuilder,
+  SysUtils, Math, Image.Scalable, Web.Atoms, Web.Dom, Css.PropertyIds, Css.ComputedValues, Css.Keywords, Web.Layout.Values, Web.Layout.TreeBuilder,
   Web.Text.FontInstances;
 
 function AttributeNumber(Box: TLayoutBox; const Name: string; Default: Integer): Integer;
@@ -82,6 +82,7 @@ end;
 
 procedure UpdateIntrinsicSize(Box: TReplacedBox);
 var
+  Scalable: TScalableImage;
   Font: TTextFont;
   CharacterWidth, LineHeight: Single;
 begin
@@ -99,6 +100,20 @@ begin
         begin
           Box.IntrinsicWidth := Box.NaturalWidth;
           Box.IntrinsicHeight := Box.NaturalHeight;
+        end
+        else if Box.Image is TScalableImage then
+        begin
+          { An SVG without a width or height (or with a percentage) has
+            no natural size on that side, only perhaps a ratio (its
+            viewBox): an inline svg of a viewBox alone fills the width
+            it is given, as in Gecko's outer SVG frame. }
+          Scalable := TScalableImage(Box.Image);
+          Box.HasIntrinsicWidth := Scalable.HasNaturalWidth;
+          Box.HasIntrinsicHeight := Scalable.HasNaturalHeight;
+          Box.IntrinsicWidth := Scalable.NaturalWidth;
+          Box.IntrinsicHeight := Scalable.NaturalHeight;
+          Box.IntrinsicRatio := Scalable.NaturalRatio;
+          Exit;
         end
         else
         begin
@@ -201,14 +216,28 @@ begin
     UsedHeight := UsedHeight - VerticalExtra;
   if not HasWidth and not HasHeight then
   begin
+    { CSS 2.2 10.3.2 and 10.6.2; with a ratio but neither natural side
+      the width is what the containing block leaves (none when it is
+      not known: the box adds nothing to its container's content
+      sizes), as Gecko and Blink do. }
     if Box.HasIntrinsicWidth then
       UsedWidth := Box.IntrinsicWidth
+    else if Box.HasIntrinsicHeight and (Box.IntrinsicRatio > 0) then
+      UsedWidth := Box.IntrinsicHeight * Box.IntrinsicRatio
+    else if Box.IntrinsicRatio > 0 then
+    begin
+      if ContainingWidth >= 0 then
+        UsedWidth := Max(0, ContainingWidth - HorizontalBorderPadding(Box) - Box.Margin[sideLeft] -
+          Box.Margin[sideRight])
+      else
+        UsedWidth := 0;
+    end
     else
       UsedWidth := 300;
-    if Box.HasIntrinsicHeight then
-      UsedHeight := Box.IntrinsicHeight
-    else if Box.IntrinsicRatio > 0 then
+    if (Box.IntrinsicRatio > 0) and (Box.HasIntrinsicWidth or not Box.HasIntrinsicHeight) then
       UsedHeight := UsedWidth / Box.IntrinsicRatio
+    else if Box.HasIntrinsicHeight then
+      UsedHeight := Box.IntrinsicHeight
     else
       UsedHeight := 150;
   end
