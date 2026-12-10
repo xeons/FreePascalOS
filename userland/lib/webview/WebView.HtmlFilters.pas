@@ -41,15 +41,19 @@ uses
   WebView.ProceduralCompiler,
   WebView.ProceduralSelectors;
 
+type
+  { Told of each selector that removed something (for the logger). }
+  THtmlFilterApplied = procedure(const Selector: string) of object;
+
 { The document Bytes with the nodes Selectors pick removed, in UTF-8;
   '' when nothing was removed, unless Always. }
 function FilterHtmlDocument(const Bytes: string; const Selectors: array of string; const TransportCharset: string;
-  Always: Boolean = False): string;
+  Always: Boolean = False; OnApplied: THtmlFilterApplied = nil): string;
 
 implementation
 
 function FilterHtmlDocument(const Bytes: string; const Selectors: array of string; const TransportCharset: string;
-  Always: Boolean): string;
+  Always: Boolean; OnApplied: THtmlFilterApplied): string;
 var
   Document: TDocument;
   Environment: TProceduralEnvironment;
@@ -70,6 +74,8 @@ begin
         Continue;
       try
         Nodes := ExecProceduralSelector(Selector, Document, Environment);
+        if (Length(Nodes) > 0) and Assigned(OnApplied) then
+          OnApplied(Selectors[Index]);
         for NodeIndex := 0 to High(Nodes) do
           if (Nodes[NodeIndex].ParentNode <> nil) and (Nodes[NodeIndex] <> Document.DocumentElement) then
           begin

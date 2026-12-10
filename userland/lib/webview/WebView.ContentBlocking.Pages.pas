@@ -38,6 +38,10 @@
     longer picked are shown again. A filter that has cost more than its
     budget (uBO: 200 ms, regained at 50 ms per 2 s; disabled under
     -500 ms) stops.
+  - The logger: while events have a sink, each scriptlet run, each
+    procedural filter the first time it picks something, and each of
+    the site's own hiding filters the first time it matches (checked at
+    most once a second, in the same task) are reported as applied.
 }
 unit WebView.ContentBlocking.Pages;
 
@@ -95,11 +99,21 @@ type
     FWatchAttributes: Boolean;
     FTaskHandle: QWord;
     FApplying: Boolean;
+    { For the logger: the page's address, the filters as written, what
+      was reported, and the site's hiding selectors still unseen. }
+    FPageUrl: string;
+    FRawFilters: array of string;
+    FReported: array of Boolean;
+    FUnseenHiding: array of TProceduralSelector;
+    FUnseenHidingText: array of string;
+    FLastHidingCheck: QWord;
+    procedure ReportHidingSeen;
     procedure Schedule;
     procedure Unstyle(const Previous: TNodeArray);
     procedure Style(const Nodes: TNodeArray; const Token: string; var Styled: TNodeArray; var Count: Integer);
   public
-    constructor Create(Context: TBindingContext; Window: TWebWindow; const Procedural: array of string);
+    constructor Create(Context: TBindingContext; Window: TWebWindow; const PageUrl: string;
+      const Procedural, Hide: array of string);
     destructor Destroy; override;
     { Runs every filter now. }
     procedure Run;
@@ -126,17 +140,22 @@ implementation
 
 uses
   Classes,
+  Math,
   Js.Values,
   Css.MediaQueries,
   Web.ScriptEnvironment,
   Web.Script.PageScripting,
   ContentBlocking.CosmeticMatcher,
+  ContentBlocking.Events,
   WebView.ProceduralHiding,
   WebView.ContentBlocking;
 
 const
   BudgetMilliseconds = 200;
   BatchMilliseconds = 16;
+  { The logger's look at the site's hiding filters. }
+  HidingCheckMilliseconds = 1000;
+  MaximumWatchedHiding = 256;
 
 var
   PreviousContextStarted: TPageContextStartedHook;
@@ -187,7 +206,8 @@ begin
   end;
 end;
 
-constructor TPageFilterer.Create(Context: TBindingContext; Window: TWebWindow; const Procedural: array of string);
+constructor TPageFilterer.Create(Context: TBindingContext; Window: TWebWindow; const PageUrl: string;
+  const Procedural, Hide: array of string);
 var
   Index, Count: Integer;
   Selector: TProceduralSelector;
@@ -196,20 +216,35 @@ begin
   FContext := Context;
   FDocument := Context.Document;
   FWindow := Window;
+  FPageUrl := PageUrl;
   FEnvironment := TPageEnvironment.Create(Context);
   Count := 0;
   SetLength(FSelectors, Length(Procedural));
+  SetLength(FRawFilters, Length(Procedural));
   for Index := 0 to High(Procedural) do
   begin
     Selector := CompileProceduralSelector(Procedural[Index]);
     if Selector = nil then
       Continue;
     FSelectors[Count] := Selector;
+    FRawFilters[Count] := Procedural[Index];
     if Selector.WatchesAttributes then
       FWatchAttributes := True;
     Inc(Count);
   end;
   SetLength(FSelectors, Count);
+  SetLength(FRawFilters, Count);
+  SetLength(FReported, Count);
+  { The site's hiding selectors, for the logger (a bounded number). }
+  if (ContentBlocker <> nil) and (ContentBlocker.EventSink <> nil) then
+    for Index := 0 to Min(High(Hide), MaximumWatchedHiding - 1) do
+    begin
+      Selector := CompileProceduralSelector(Hide[Index]);
+      if Selector = nil then
+        Continue;
+      Insert(Selector, FUnseenHiding, Length(FUnseenHiding));
+      Insert(Hide[Index], FUnseenHidingText, Length(FUnseenHidingText));
+    end;
   SetLength(FBudgets, Count);
   for Index := 0 to Count - 1 do
   begin
@@ -232,6 +267,8 @@ begin
     FDocument.RemoveObserver(Self);
   for Index := 0 to High(FSelectors) do
     FSelectors[Index].Free;
+  for Index := 0 to High(FUnseenHiding) do
+    FUnseenHiding[Index].Free;
   FEnvironment.Free;
   inherited Destroy;
 end;
@@ -240,7 +277,8 @@ procedure TPageFilterer.Schedule;
 var
   Task: TFilterRunTask;
 begin
-  if (FTaskHandle <> 0) or (FWindow = nil) or (FWindow.Loop = nil) or (Length(FSelectors) = 0) then
+  if (FTaskHandle <> 0) or (FWindow = nil) or (FWindow.Loop = nil) or
+     ((Length(FSelectors) = 0) and (Length(FUnseenHiding) = 0)) then
     Exit;
   Task := TFilterRunTask.Create;
   Task.FFilterer := Self;
@@ -348,6 +386,11 @@ begin
         FBudgets[Index].Budget := -$7FFFFFFF;
       if Length(Nodes) = 0 then
         Continue;
+      if not FReported[Index] and (ContentBlocker <> nil) then
+      begin
+        FReported[Index] := True;
+        ContentBlocker.ReportApplied(EventProcedural, FPageUrl, '##' + FRawFilters[Index]);
+      end;
       case Selector.Action of
         ActionHide:
           Style(Nodes, StyleToken(HideStyle), Styled, Count);
@@ -359,11 +402,42 @@ begin
     end;
     FStyled := Copy(Styled, 0, Count);
     Unstyle(Previous);
+    if (Length(FUnseenHiding) > 0) and (GetTickCount64 - FLastHidingCheck >= HidingCheckMilliseconds) then
+      ReportHidingSeen;
   finally
     FApplying := False;
   end;
   Inc(ProceduralRunCount);
   Inc(ProceduralRunMilliseconds, Int64(GetTickCount64 - Started));
+end;
+
+procedure TPageFilterer.ReportHidingSeen;
+var
+  Index, Kept: Integer;
+  Nodes: TNodeArray;
+begin
+  FLastHidingCheck := GetTickCount64;
+  Kept := 0;
+  for Index := 0 to High(FUnseenHiding) do
+  begin
+    try
+      Nodes := ExecProceduralSelector(FUnseenHiding[Index], FDocument, FEnvironment);
+    except
+      Nodes := nil;
+    end;
+    if Length(Nodes) > 0 then
+    begin
+      if ContentBlocker <> nil then
+        ContentBlocker.ReportApplied(EventCosmetic, FPageUrl, '##' + FUnseenHidingText[Index]);
+      FUnseenHiding[Index].Free;
+      Continue;
+    end;
+    FUnseenHiding[Kept] := FUnseenHiding[Index];
+    FUnseenHidingText[Kept] := FUnseenHidingText[Index];
+    Inc(Kept);
+  end;
+  SetLength(FUnseenHiding, Kept);
+  SetLength(FUnseenHidingText, Kept);
 end;
 
 { The URL whose filters a document takes: its own, or (about:blank,
@@ -402,20 +476,29 @@ var
   Blocker: TContentBlocker;
   Filters: TPageFilters;
   NoSpecific: Boolean;
-  Code: string;
+  Code, PageUrl: string;
+  Index: Integer;
+  Watched: Boolean;
 begin
   if Assigned(PreviousContextStarted) then
     PreviousContextStarted(Context);
   Blocker := ContentBlocker;
   if (Blocker = nil) or (Context.Document = nil) then
     Exit;
-  if not Blocker.PageFiltersFor(FilterUrlOf(Context), Filters, NoSpecific) then
+  PageUrl := FilterUrlOf(Context);
+  if not Blocker.PageFiltersFor(PageUrl, Filters, NoSpecific) then
     Exit;
   Code := Blocker.ScriptletCodeFor(Filters);
   if Code <> '' then
+  begin
     RunScriptlets(Context, Code);
-  if not NoSpecific and (Length(Filters.Procedural) > 0) and (Context.Window is TWebWindow) then
-    TPageFilterer.Create(Context, TWebWindow(Context.Window), Filters.Procedural);
+    for Index := 0 to High(Filters.Scriptlets) do
+      Blocker.ReportApplied(EventScriptlet, PageUrl, '##+js(' + Filters.Scriptlets[Index] + ')');
+  end;
+  { The site's hiding filters are watched only for the logger. }
+  Watched := (Length(Filters.Hide) > 0) and (Blocker.EventSink <> nil);
+  if not NoSpecific and ((Length(Filters.Procedural) > 0) or Watched) and (Context.Window is TWebWindow) then
+    TPageFilterer.Create(Context, TWebWindow(Context.Window), PageUrl, Filters.Procedural, Filters.Hide);
 end;
 
 procedure ContextGoing(Context: TBindingContext);

@@ -46,6 +46,7 @@ uses
   ContentBlocking.Resources,
   ContentBlocking.CosmeticMatcher,
   ContentBlocking.Modifiers,
+  ContentBlocking.Events,
   WebView.HtmlFilters;
 
 type
@@ -54,10 +55,18 @@ type
     FReplacements: array of TRegexReplacement;
     FHtmlSelectors: array of string;
     FCharset: string;
+    FPageUrl: string;
+    FSink: TBlockingEventSink;
+    procedure HtmlFilterApplied(const Selector: string);
   public
     procedure AddReplacement(constref Replacement: TRegexReplacement);
     procedure AddHtmlSelector(const Selector: string);
     property Charset: string read FCharset write FCharset;
+    { The document's address, for the events of HTML filters. }
+    property PageUrl: string read FPageUrl write FPageUrl;
+    { Told of each HTML filter that removed something (on the page
+      thread, in Finish; not owned). }
+    property Sink: TBlockingEventSink read FSink write FSink;
     function Finish: string; override;
     function HasWork: Boolean;
     function HasHtmlSelectors: Boolean;
@@ -86,6 +95,12 @@ begin
   FHtmlSelectors[High(FHtmlSelectors)] := Selector;
 end;
 
+procedure TBlockingBodyFilter.HtmlFilterApplied(const Selector: string);
+begin
+  if FSink <> nil then
+    FSink.Report(AppliedFilterEvent(EventHtmlFilter, FPageUrl, '##^' + Selector));
+end;
+
 function TBlockingBodyFilter.HasWork: Boolean;
 begin
   Result := (Length(FReplacements) > 0) or (Length(FHtmlSelectors) > 0);
@@ -106,7 +121,7 @@ begin
   { The header said UTF-8 when HTML filters were to run: always the
     serialization then. }
   if Length(FHtmlSelectors) > 0 then
-    Result := FilterHtmlDocument(Result, FHtmlSelectors, FCharset, True);
+    Result := FilterHtmlDocument(Result, FHtmlSelectors, FCharset, True, @HtmlFilterApplied);
 end;
 
 procedure AddPolicyHeader(Headers: THttpHeaders; const Name: string; const Values: TCosmeticStringList);

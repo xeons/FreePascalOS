@@ -78,12 +78,35 @@ const
     'applied', 'excepted');
   BlockingSourceNames: array[TBlockingSource] of string = ('', 'filter', 'rule', 'switch', 'trusted');
 
+{ An event for a filter applied to the page at PageUrl (a cosmetic,
+  procedural, scriptlet, HTML or response filter), stamped now. }
+function AppliedFilterEvent(Kind: TBlockingEventKind; const PageUrl, Filter: string;
+  Outcome: TBlockingOutcome = OutcomeApplied): TBlockingEvent;
 function EncodeEvent(constref Event: TBlockingEvent): string;
 function DecodeEvent(const Line: string; out Event: TBlockingEvent): Boolean;
 function EncodeEvents(const Events: TBlockingEvents): string;
 function DecodeEvents(const Text: string): TBlockingEvents;
 
 implementation
+
+uses
+  DateUtils,
+  ContentBlocking.Hostnames;
+
+function AppliedFilterEvent(Kind: TBlockingEventKind; const PageUrl, Filter: string;
+  Outcome: TBlockingOutcome): TBlockingEvent;
+begin
+  Result := Default(TBlockingEvent);
+  Result.Kind := Kind;
+  Result.Outcome := Outcome;
+  Result.Source := SourceStaticFilter;
+  Result.RequestType := RequestMainFrame;
+  Result.Url := PageUrl;
+  Result.DocumentUrl := PageUrl;
+  Result.TabHostname := HostnameFromUrl(PageUrl);
+  Result.Filter := Filter;
+  Result.Time := DateTimeToUnix(Now, False) * 1000;
+end;
 
 function Escape(const Text: string): string;
 var

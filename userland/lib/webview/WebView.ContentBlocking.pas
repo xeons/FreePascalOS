@@ -114,7 +114,8 @@ type
     { Where a request goes instead: a redirect resource for a blocked
       one, or the URL "$urlskip", "$uritransform" or "$removeparam"
       make of an allowed one; '' when it stays as it is. }
-    function RedirectionLocked(const Url: string; Kind: TRequestType; Blocked: Boolean): string;
+    function RedirectionLocked(const Url: string; Kind: TRequestType; Blocked: Boolean;
+      out FilterText: string): string;
     { Whether redirect and URL modifier filters apply after the verdict
       in Event: not on trusted or "$document" excepted pages, nor to what
       the policy blocked (uBO redirects only static blocks). Prepares
@@ -159,6 +160,9 @@ type
     procedure UsePolicyText(const Text: string);
     { Reports an event to the sink (any thread). }
     procedure ReportEvent(constref Event: TBlockingEvent);
+    { Reports a filter applied to the page (cosmetic, procedural,
+      scriptlet). }
+    procedure ReportApplied(Kind: TBlockingEventKind; const PageUrl, Filter: string);
     { The page is trusted (nothing is blocked on it). }
     function PageTrusted(const PageUrl: string): Boolean;
     { A per-site switch is on for the page (and it is not trusted). }
@@ -374,6 +378,12 @@ procedure TContentBlocker.ReportEvent(constref Event: TBlockingEvent);
 begin
   if FEventSink <> nil then
     FEventSink.Report(Event);
+end;
+
+procedure TContentBlocker.ReportApplied(Kind: TBlockingEventKind; const PageUrl, Filter: string);
+begin
+  if FEventSink <> nil then
+    FEventSink.Report(AppliedFilterEvent(Kind, PageUrl, Filter));
 end;
 
 function TContentBlocker.PageTrusted(const PageUrl: string): Boolean;
@@ -688,31 +698,50 @@ begin
   Result := True;
 end;
 
-function TContentBlocker.RedirectionLocked(const Url: string; Kind: TRequestType; Blocked: Boolean): string;
+function TContentBlocker.RedirectionLocked(const Url: string; Kind: TRequestType; Blocked: Boolean;
+  out FilterText: string): string;
 var
   Directive: TModifierDirective;
   Resource: Integer;
   Current, Changed: string;
 begin
   Result := '';
+  FilterText := '';
   if Blocked then
   begin
     Resource := ChooseRedirect(FMatcher, FCatalog, FDetails, Directive);
     if Resource >= 0 then
+    begin
       Result := FCatalog.DataUrl(Resource);
+      FilterText := FImage.FilterText(Directive.Number);
+    end;
     { "$urlskip=...-blocked" leads a blocked document on all the same. }
     if (Result = '') and (Kind in [RequestMainFrame, RequestSubFrame]) and
       SkipUrl(FMatcher, FDetails, Url, True, Changed) then
+    begin
       Result := Changed;
+      FilterText := '$urlskip';
+    end;
     Exit;
   end;
   Current := Url;
   if (Kind in [RequestMainFrame, RequestSubFrame]) and SkipUrl(FMatcher, FDetails, Current, False, Changed) then
+  begin
+    FilterText := '$urlskip';
     Exit(Changed);
+  end;
   if TransformUrl(FMatcher, FDetails, Current, Changed) then
+  begin
     Current := Changed;
+    FilterText := '$uritransform';
+  end;
   if (Pos('?', Current) > 0) and FilterQuery(FMatcher, FDetails, Current, Changed) then
+  begin
     Current := Changed;
+    if FilterText <> '' then
+      FilterText := FilterText + ' ';
+    FilterText := FilterText + '$removeparam';
+  end;
   if Current <> Url then
     Result := Current;
 end;
@@ -741,7 +770,7 @@ end;
 function TContentBlocker.JudgeRequest(Request: TFetchRequest; IsWebSocket: Boolean; out RedirectUrl: string): TRequestVerdict;
 var
   Kind: TRequestType;
-  Url, DocumentUrl, TabUrl, TabHostname: string;
+  Url, DocumentUrl, TabUrl, TabHostname, RedirectFilter: string;
   Event: TBlockingEvent;
   Blocked: Boolean;
 begin
@@ -766,11 +795,18 @@ begin
       Result := VerdictBlock;
     end;
     if not IsWebSocket and RedirectsApplyLocked(Url, DocumentUrl, Kind, Request.Method, Blocked, Event) then
-      RedirectUrl := RedirectionLocked(Url, Kind, Blocked);
+      RedirectUrl := RedirectionLocked(Url, Kind, Blocked, RedirectFilter);
     if RedirectUrl <> '' then
     begin
       Result := VerdictRedirect;
-      Event.Outcome := OutcomeRedirected;
+      { A blocked request answered by a resource is redirected; an
+        allowed one whose URL changed is modified. }
+      if Blocked then
+        Event.Outcome := OutcomeRedirected
+      else
+        Event.Outcome := OutcomeModified;
+      if RedirectFilter <> '' then
+        Event.Filter := RedirectFilter;
     end;
   finally
     LeaveCriticalSection(FLock);
@@ -792,8 +828,13 @@ var
   Replacement: TRegexReplacement;
   Page: TPageFilters;
   IsDocument: Boolean;
+  Policies: TCosmeticStringList;
+  Applied: array of string;
+  Event: TBlockingEvent;
 begin
   BodyFilter := nil;
+  Applied := nil;
+  Event := Default(TBlockingEvent);
   Result := VerdictAllow;
   if not FEnabled then
     Exit;
@@ -836,7 +877,12 @@ begin
       if FMatcher.MatchHeaders(FDetails, Names, Values) = MatchBlock then
       begin
         Inc(FBlockedCount);
-        Exit(VerdictBlock);
+        Event := AppliedFilterEvent(EventRequest, DocumentUrl, FMatcher.LastFilterText, OutcomeBlocked);
+        Event.Url := Url;
+        Event.RequestType := Kind;
+        Event.ThirdParty := FDetails.ThirdParty;
+        Result := VerdictBlock;
+        Exit;
       end;
     end;
     Filter := TBlockingBodyFilter.Create;
@@ -845,24 +891,46 @@ begin
       Replacements := ReplaceValues(FMatcher, FDetails);
       for Index := 0 to High(Replacements) do
         if ParseRegexReplacement(Replacements[Index], Replacement) then
+        begin
           Filter.AddReplacement(Replacement);
+          Insert('$replace=' + Replacements[Index], Applied, Length(Applied));
+        end;
     end;
     if IsDocument then
     begin
-      AddPolicyHeader(Headers, 'Content-Security-Policy', PolicyValues(FMatcher, FDetails, ModifierCsp));
-      AddPolicyHeader(Headers, 'Permissions-Policy', PolicyValues(FMatcher, FDetails, ModifierPermissions));
+      Policies := PolicyValues(FMatcher, FDetails, ModifierCsp);
+      AddPolicyHeader(Headers, 'Content-Security-Policy', Policies);
+      for Index := 0 to High(Policies) do
+        Insert('$csp=' + Policies[Index], Applied, Length(Applied));
+      Policies := PolicyValues(FMatcher, FDetails, ModifierPermissions);
+      AddPolicyHeader(Headers, 'Permissions-Policy', Policies);
+      for Index := 0 to High(Policies) do
+        Insert('$permissions=' + Policies[Index], Applied, Length(Applied));
       FiltersForPage(FImage, HostnameFromUrl(Url), Page);
-      RemoveFilteredHeaders(Headers, Page.ResponseHeaders);
+      if RemoveFilteredHeaders(Headers, Page.ResponseHeaders) then
+        for Index := 0 to High(Page.ResponseHeaders) do
+          Insert('##^responseheader(' + Page.ResponseHeaders[Index] + ')', Applied, Length(Applied));
       if (MimeType = 'text/html') or (MimeType = 'application/xhtml+xml') then
         for Index := 0 to High(Page.HtmlFilters) do
           Filter.AddHtmlSelector(Page.HtmlFilters[Index]);
     end;
   finally
     LeaveCriticalSection(FLock);
+    if Event.Outcome = OutcomeBlocked then
+      ReportEvent(Event);
+  end;
+  for Index := 0 to High(Applied) do
+  begin
+    Event := AppliedFilterEvent(EventResponseModifier, Url, Applied[Index], OutcomeModified);
+    Event.RequestType := Kind;
+    Event.DocumentUrl := DocumentUrl;
+    ReportEvent(Event);
   end;
   if (Filter <> nil) and Filter.HasWork then
   begin
     Filter.Charset := Charset;
+    Filter.PageUrl := Url;
+    Filter.Sink := FEventSink;
     BodyFilter := Filter;
     { The body changes: its length, and (HTML filters) its encoding. }
     Headers.Remove('content-length');
