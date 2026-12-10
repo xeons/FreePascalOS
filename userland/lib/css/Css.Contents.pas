@@ -73,6 +73,7 @@ uses
   Css.Supports,
   Css.Stylesheets,
   Css.AttrSubstitution,
+  Css.LegacyGradients,
   Css.CounterStyles,
   Css.FontFeatureRules,
   Css.Parser,

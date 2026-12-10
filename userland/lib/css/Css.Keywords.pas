@@ -144,6 +144,8 @@ type
     kwLuminosity, kwPlusLighter, kwPlusDarker, kwLuminance, kwMatchSource, kwNoClip,
     { scroll snapping }
     kwMandatory, kwProximity, kwAlways,
+    { -webkit-gradient() }
+    kwRadial,
     { media queries }
     kwPrint, kwPortrait, kwLandscape, kwReduce, kwNoPreference, kwFine, kwCoarse,
     kwHover, kwInterlace, kwProgressive, kwFast, kwSlow, kwStandard, kwHigh, kwMore, kwLess,

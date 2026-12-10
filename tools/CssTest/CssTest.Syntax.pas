@@ -359,6 +359,22 @@ begin
   CheckLonghand('-webkit-text-stroke', 'red 2px', '-webkit-text-stroke-color', 'red');
   CheckValue('-webkit-text-fill-color', 'transparent', 'transparent');
   CheckLonghand('-webkit-background-clip', 'text', 'background-clip', 'text');
+  CheckValue('background-image', '-webkit-linear-gradient(top, red, blue)', 'linear-gradient(to bottom, red, blue)');
+  CheckValue('background-image', '-webkit-linear-gradient(left top, red, blue)',
+    'linear-gradient(to right bottom, red, blue)');
+  CheckValue('background-image', '-webkit-linear-gradient(0deg, red, blue)', 'linear-gradient(90deg, red, blue)');
+  CheckValue('background-image', '-webkit-linear-gradient(red, blue)', 'linear-gradient(red, blue)');
+  CheckValue('background-image', '-webkit-repeating-linear-gradient(45deg, red 0, blue 10px)',
+    'repeating-linear-gradient(45deg, red 0px, blue 10px)');
+  CheckValue('background-image', '-webkit-radial-gradient(center, circle cover, red, blue)',
+    'radial-gradient(circle farthest-corner at center center, red, blue)');
+  CheckValue('background-image', '-webkit-gradient(linear, left top, left bottom, from(red), to(blue))',
+    'linear-gradient(180deg, red 0%, blue 100%)');
+  CheckValue('background-image', '-webkit-gradient(linear, 0% 0%, 100% 0%, from(red), color-stop(0.5, lime), to(blue))',
+    'linear-gradient(90deg, red 0%, lime 50%, blue 100%)');
+  CheckValue('background-image', '-webkit-gradient(radial, 50% 50%, 0, 50% 50%, 40, from(red), to(blue))',
+    'radial-gradient(circle 40px at 50% 50%, red 0%, blue 100%)');
+  CheckValue('background-image', '-webkit-gradient(wavy, 0 0, 1 1, from(red))', '(invalid)');
   CheckValue('scroll-snap-type', 'x mandatory', 'x mandatory');
   CheckValue('scroll-snap-type', 'y proximity', 'y');
   CheckValue('scroll-snap-type', 'mandatory', '(invalid)');
