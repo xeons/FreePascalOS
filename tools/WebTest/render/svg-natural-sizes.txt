@@ -1,0 +1,30 @@
+viewport (anonymous) at (0,0) size 400x600
+  block <html> at (0,0) size 400x354.72
+    block <body> at (8,8) size 384x338.72
+      block <a> at (352,8) size 40x40 float
+        line 0 at y 12 height 35.77 baseline 44
+          atomic <svg> at (356,12) size 32x32
+        replaced <svg> at (356,12) size 32x32
+      block <div> at (8,8) size 200x103.77
+        line 0 at y 8 height 103.77 baseline 108
+          atomic <svg> at (8,8) size 200x100
+        replaced <svg> at (8,8) size 200x100
+      block <div> at (8,111.77) size 200x33.77
+        line 0 at y 111.77 height 33.77 baseline 141.77
+          atomic <svg> at (8,111.77) size 60x30
+        replaced <svg> at (8,111.77) size 60x30
+      block <div> at (8,145.55) size 200x28.77
+        line 0 at y 145.55 height 28.77 baseline 170.55
+          atomic <svg> at (8,145.55) size 50x25
+        replaced <svg> at (8,145.55) size 50x25
+      block <div> at (8,174.32) size 200x153.77
+        line 0 at y 174.32 height 153.77 baseline 324.32
+          atomic <svg> at (8,174.32) size 300x150
+        replaced <svg> at (8,174.32) size 300x150
+      block (anonymous) at (8,328.09) size 384x18.62
+        line 0 at y 328.09 height 18.62 baseline 342.95
+          atomic <span> at (8,328.09) size 0x18.62
+        inline-block <span> at (8,328.09) size 0x18.62
+          line 0 at y 328.09 height 18.62 baseline 342.95
+            atomic <svg> at (8,342.95) size 0x0
+          replaced <svg> at (8,342.95) size 0x0
