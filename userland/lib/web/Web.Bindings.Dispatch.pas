@@ -98,9 +98,41 @@ begin
   Call.NewTarget := JsUndefined;
 end;
 
-function CheckThis(Context: TBindingContext; var Call: TBindingCall): Boolean;
+{ The closed frame window This belongs to (its global or one of its
+  wrappers), else nil. }
+function ClosedContextOf(const This: TJsValue; Wrapper: TObject): TBindingContext;
+begin
+  if Wrapper = nil then
+    Result := ClosedContextOfGlobal(This)
+  else if TBindingWrapper(Wrapper).Binding.Context.Closed then
+    Result := TBindingWrapper(Wrapper).Binding.Context
+  else
+    Result := nil;
+  { Only while its realm is whole (kept in the last collection). }
+  if (Result <> nil) and not Result.ClosedRealmKept then
+    Result := nil;
+end;
+
+{ This's native object. A closed frame's realm is detached and never
+  entered again, so its interfaces' functions run in the caller's realm;
+  for This of a closed frame (the nodes of a removed iframe's document,
+  its window) the frame's own context answers, as the objects stay
+  usable after their frame went. }
+function CheckThis(var Context: TBindingContext; var Call: TBindingCall): Boolean;
+var
+  Closed: TBindingContext;
 begin
   Call.Target := Context.Unwrap(Call.This, Call.InterfaceId);
+  if Call.Target = nil then
+  begin
+    Closed := ClosedContextOf(Call.This, Call.Wrapper);
+    if (Closed <> nil) and (Closed <> Context) then
+    begin
+      Context := Closed;
+      Call.Context := Closed;
+      Call.Target := Closed.Unwrap(Call.This, Call.InterfaceId);
+    end;
+  end;
   Result := Call.Target <> nil;
 end;
 

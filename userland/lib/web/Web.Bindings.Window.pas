@@ -159,9 +159,11 @@ begin
   Result := Part(Call, SingletonNavigator, InterfaceNavigator);
 end;
 
+{ A frame's window whose iframe went is closed (its browsing context
+  was discarded). }
 function Window_get_closed(var Call: TBindingCall): TJsValue;
 begin
-  Result := JsFalse;
+  Result := JsBoolean(Context(Call).Closed);
 end;
 
 function Window_close(var Call: TBindingCall): TJsValue;

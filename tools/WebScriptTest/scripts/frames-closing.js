@@ -52,6 +52,29 @@ var result = second.contentWindow.eval("var collect = parent.gc; let kept = { a:
 check("a frame's script that removed its own iframe finishes", result === "800722");
 gc();
 
+// The document and nodes of a removed iframe stay usable while the page
+// holds them (an analytics script walking nodes it recorded): its window
+// is closed, the document has no window any more, and collections keep
+// what the nodes need of the frame's realm.
+var third = document.createElement("iframe");
+document.body.appendChild(third);
+var thirdWindow = third.contentWindow;
+var thirdDocument = third.contentDocument;
+var thirdBody = thirdDocument.body;
+third.remove();
+gc();
+check("a removed frame's nodes keep working", thirdBody.nodeType === 1 && thirdBody.tagName === "BODY" &&
+  thirdDocument.nodeType === 9 && thirdDocument.createElement("p").tagName === "P" &&
+  thirdDocument.adoptedStyleSheets.length === 0);
+check("a removed frame's window is closed and its document has none", thirdWindow.closed === true &&
+  thirdDocument.defaultView === null);
+thirdWindow = null;
+gc();
+gc();
+check("a removed frame's nodes keep working after collections", thirdDocument.body === thirdBody &&
+  thirdBody.appendChild(thirdDocument.createElement("i")).tagName === "I" &&
+  thirdDocument.querySelectorAll("i").length === 1);
+
 function after() {
   gc();
   check("timers, ports and queued messages of a closed frame do not reach it", parentHits === 0 ||

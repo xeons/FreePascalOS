@@ -220,8 +220,14 @@ type
     FFrameElement: TElement;
     FChildFrames: array of TBindingContext;
     FClosed: Boolean;
+    { A closed window's realm is kept (marked) in a collection while
+      its global or a wrapper of it is reachable; Kept: it was in the
+      last one (or none ran since it closed), so its objects still work. }
+    FClosedRealmKept: Boolean;
+    FClosedRealmMarked: Boolean;
     procedure FreeChildFrames;
     procedure MarkRoots(Tracer: TJsTracer);
+    function ClosedRealmReachable: Boolean;
     function MarkLiveGroups(Tracer: TJsTracer; Phase: Integer): Boolean;
     function GroupIsLive(Root: TNode): Boolean;
     procedure AddLiveGroup(Root: TNode);
@@ -301,6 +307,9 @@ type
     property ParentContext: TBindingContext read FParentContext;
     property FrameElement: TElement read FFrameElement;
     property Closed: Boolean read FClosed;
+    { A closed window whose realm is still whole: its wrappers' members
+      may run (Web.Bindings.Dispatch). }
+    property ClosedRealmKept: Boolean read FClosedRealmKept;
 
     { Interfaces }
     function IsInterface(InterfaceId, Ancestor: Integer): Boolean;
@@ -453,6 +462,8 @@ procedure AddContextGoingHook(Hook: TContextGoingHook);
 
 { The context of a realm (natives get the realm). }
 function ContextOfRealm(R: TJsRealm): TBindingContext;
+{ The closed frame window whose global object Value is, else nil. }
+function ClosedContextOfGlobal(const Value: TJsValue): TBindingContext;
 { The script context of a call. }
 function CallContext(const Call: TBindingCall): TBindingContext; inline;
 { The DOM text of a JavaScript string value (WTF-8). }
@@ -494,6 +505,18 @@ begin
       Exit(LastContext);
     end;
   Result := nil;
+end;
+
+function ClosedContextOfGlobal(const Value: TJsValue): TBindingContext;
+var
+  Index: Integer;
+begin
+  Result := nil;
+  if not JsIsObject(Value) then
+    Exit;
+  for Index := 0 to High(Contexts) do
+    if Contexts[Index].FClosed and (JsObjectValue(Contexts[Index].FEngine.GlobalObject) = Value) then
+      Exit(Contexts[Index]);
 end;
 
 function CallContext(const Call: TBindingCall): TBindingContext;
@@ -885,6 +908,7 @@ begin
   if FClosed or (FParentContext = nil) then
     Exit;
   FClosed := True;
+  FClosedRealmKept := True;
   CrossOriginTargets := nil;
   CrossOriginViews := nil;
   for Index := 0 to High(FChildFrames) do
@@ -1043,6 +1067,21 @@ begin
   Inc(FLiveGroupCount);
 end;
 
+function TBindingContext.ClosedRealmReachable: Boolean;
+var
+  Index: Integer;
+begin
+  if (FEngine.GlobalObject <> nil) and FEngine.GlobalObject.Marked then
+    Exit(True);
+  for Index := 0 to FNodeWrapperCount - 1 do
+    if FNodeWrappers[Index].Marked then
+      Exit(True);
+  for Index := 0 to FEventWrapperCount - 1 do
+    if FEventWrappers[Index].Marked then
+      Exit(True);
+  Result := False;
+end;
+
 function TBindingContext.MarkLiveGroups(Tracer: TJsTracer; Phase: Integer): Boolean;
 var
   Index, Capacity: Integer;
@@ -1052,7 +1091,18 @@ begin
   if Phase <> 0 then
   begin
     FGroupRootsValid := False;
+    if FClosed then
+    begin
+      FClosedRealmKept := FClosedRealmMarked;
+      FClosedRealmMarked := False;
+    end;
     Exit;
+  end;
+  if FClosed and not FClosedRealmMarked and ClosedRealmReachable then
+  begin
+    FEngine.MarkDetached(Tracer);
+    FClosedRealmMarked := True;
+    Result := True;
   end;
   if not FGroupRootsValid then
   begin

@@ -209,6 +209,9 @@ type
       realms, and calls, scripts and modules can no longer start in it
       (they throw; jobs queued for it are dropped). }
     procedure Detach;
+    { A detached engine's host classes (prototypes, constructors) and
+      realm, for the host to mark while objects of it are reachable. }
+    procedure MarkDetached(Tracer: TJsTracer);
     property Detached: Boolean read FDetached;
     class function DefaultOptions: TJsEngineOptions;
 
@@ -424,6 +427,18 @@ begin
     Exit;
   FDetached := True;
   FRealm.Detach;
+end;
+
+procedure TJsEngine.MarkDetached(Tracer: TJsTracer);
+var
+  Index: Integer;
+begin
+  for Index := 0 to High(FHostClasses) do
+  begin
+    Tracer.MarkCell(FHostClasses[Index].Prototype);
+    Tracer.MarkCell(FHostClasses[Index].Constructor_);
+  end;
+  FRealm.TraceDetached(Tracer);
 end;
 
 destructor TJsEngine.Destroy;
