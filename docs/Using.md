@@ -92,7 +92,25 @@ Online Malicious URL Blocklist), compiled into
 `/lib/contentblocking/default-filters.image` when the system is built
 (`make filter-lists` downloads the lists first; without them the browser
 blocks nothing). The browser setting `BlockContent` (on) turns it off:
-`settings set Browser/BlockContent false`. On the host, `webbrowse -b
+`settings set Browser/BlockContent false` (or Options > Content).
+
+The shield on the toolbar shows how many requests the blocker stopped on
+the page. Pressing it opens its pop-up: the big power button turns the
+blocker off for the site (trusts it); the row of icons blocks pop-ups,
+large media (once the engine checks sizes) or remote fonts, or turns off cosmetic filtering or
+JavaScript on the site; the next row has the element zapper (press
+elements to remove them until the page is loaded again), the element
+picker (press an element, choose or edit a filter, Preview, Create: it
+goes to My filters), the logger and the dashboard. More opens the
+dynamic filtering grid: for every type and every domain the page used, a
+cell for all sites and one for this site; press a cell's left third to
+allow, middle for noop, right third to block, the same again to remove
+the rule. Rules made there are temporary until Save (Undo drops them).
+Tools > Content Blocker Dashboard chooses the filter lists (the browser
+keeps them up to date; Update now fetches every list in use, and a list
+can be added by its address), edits My filters, My rules and the trusted
+sites, sets the per-site defaults and backs everything up to a file or
+restores it. On the host, `webbrowse -b
 build/amd64/user/filters/default-filters.image URL` loads a page with
 blocking, and `make content-blocking-test` checks the engine against
 uBlock Origin's own cases.
