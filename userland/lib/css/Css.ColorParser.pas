@@ -26,11 +26,14 @@
   Parsing <color> (CSS Color Level 4 and 5): hex colors, named colors,
   transparent, currentcolor, system colors, rgb()/rgba(), hsl()/hsla()
   (legacy comma and modern space syntax), hwb(), lab(), lch(), oklab(),
-  oklch(), color() in every predefined space, and color-mix().
+  oklch(), color() in every predefined space, color-mix() and
+  light-dark().
 
   Absolute colors become color values; currentcolor and system colors
   stay keywords (resolved when styles are computed); a color-mix() of
-  something that is not absolute stays a color-mix function until then.
+  something that is not absolute stays a color-mix function until then,
+  and light-dark() always does (it depends on the element's color
+  scheme).
 }
 unit Css.ColorParser;
 
@@ -47,6 +50,9 @@ function ParseColorText(const Text: string): TCssValue;
 { The absolute color of a parsed color value, given the current color
   and the color scheme. False when Value is not a color. }
 function ResolveColor(Value: TCssValue; const CurrentColor: TCssColor; Dark: Boolean; out Color: TCssColor): Boolean;
+{ Whether Value is a color function kept until styles are computed
+  (color-mix() of something not absolute, light-dark()). }
+function IsComputedColorFunction(Value: TCssValue): Boolean;
 
 implementation
 
@@ -97,13 +103,15 @@ begin
   Result := True;
 end;
 
-{ One channel: a number, percentage, angle, 'none' or a math function. }
-function ParseChannel(var Cursor: TCssTokenCursor; out Channel: TChannel): Boolean;
+{ One channel: a number, percentage, angle, 'none', a math function, or
+  (in a relative color) one of the origin color's channel keywords. }
+function ParseChannel(var Cursor: TCssTokenCursor; const Keywords: TCssCalcKeywords; out Channel: TChannel): Boolean;
 var
   Token: PCssToken;
   UnitValue: TCssUnit;
   Node: TCssCalcNode;
   Category: TCssUnitCategory;
+  Index: Integer;
 begin
   Channel := Default(TChannel);
   Result := False;
@@ -128,12 +136,19 @@ begin
       if AsciiSameText(Token^.Text, 'none') then
         Channel.Missing := True
       else
-        Exit;
+      begin
+        Index := Keywords.Count - 1;
+        while (Index >= 0) and not AsciiSameText(Token^.Text, Keywords.Names[Index]) do
+          Dec(Index);
+        if Index < 0 then
+          Exit;
+        Channel.Value := Keywords.Values[Index];
+      end;
     tkFunction:
       begin
         for Category in [ucNumber, ucPercent, ucAngle] do
         begin
-          Node := ParseMathFunction(Cursor, Category, ucPercent);
+          Node := ParseMathFunctionWithKeywords(Cursor, Category, ucPercent, Keywords);
           if Node <> nil then
           begin
             try
@@ -158,8 +173,8 @@ end;
 { The channels of a color function: three (or four in legacy syntax)
   separated by commas, or three separated by spaces and an optional
   "/ alpha". Count is 3 or 4; Legacy says commas were used. }
-function ParseChannels(Contents: TCssTokenCursor; AllowLegacy: Boolean; out Channels: TChannels;
-  out Count: Integer; out Legacy: Boolean): Boolean;
+function ParseChannels(Contents: TCssTokenCursor; AllowLegacy: Boolean; const Keywords: TCssCalcKeywords;
+  out Channels: TChannels; out Count: Integer; out Legacy: Boolean): Boolean;
 var
   Index: Integer;
 begin
@@ -168,19 +183,19 @@ begin
   Legacy := False;
   for Index := 0 to 3 do
     Channels[Index] := Default(TChannel);
-  if not ParseChannel(Contents, Channels[0]) then
+  if not ParseChannel(Contents, Keywords, Channels[0]) then
     Exit;
   Count := 1;
   Contents.SkipWhitespace;
   if Contents.PeekKind = tkComma then
   begin
-    if not AllowLegacy or Channels[0].Missing then
+    if not AllowLegacy or (Keywords.Count > 0) or Channels[0].Missing then
       Exit;
     Legacy := True;
     while Contents.PeekKind = tkComma do
     begin
       Inc(Contents.Position);
-      if (Count = 4) or not ParseChannel(Contents, Channels[Count]) or Channels[Count].Missing then
+      if (Count = 4) or not ParseChannel(Contents, Keywords, Channels[Count]) or Channels[Count].Missing then
         Exit;
       Inc(Count);
       Contents.SkipWhitespace;
@@ -190,7 +205,7 @@ begin
   end;
   while Count < 3 do
   begin
-    if not ParseChannel(Contents, Channels[Count]) then
+    if not ParseChannel(Contents, Keywords, Channels[Count]) then
       Exit;
     Inc(Count);
   end;
@@ -198,7 +213,7 @@ begin
   if IsDelimToken(Contents.Peek, '/') then
   begin
     Inc(Contents.Position);
-    if not ParseChannel(Contents, Channels[3]) then
+    if not ParseChannel(Contents, Keywords, Channels[3]) then
       Exit;
     Count := 4;
   end;
@@ -210,9 +225,12 @@ begin
   Result := Max(Low, Min(High, Value));
 end;
 
-{ The alpha channel (0..1). }
-function AlphaOf(const Channels: TChannels; Count: Integer; var Mask: Byte): Double;
+{ The alpha channel (0..1); left out, it is opaque, or in a relative
+  color the origin's (the fourth keyword, alpha). }
+function AlphaOf(const Channels: TChannels; Count: Integer; const Keywords: TCssCalcKeywords; var Mask: Byte): Double;
 begin
+  if (Count < 4) and (Keywords.Count = 4) then
+    Exit(Keywords.Values[3]);
   if Count < 4 then
     Exit(1);
   if Channels[3].Missing then
@@ -250,7 +268,7 @@ begin
   Result := Result - 360 * Floor(Result / 360);
 end;
 
-function ParseRgb(Contents: TCssTokenCursor; out Color: TCssColor): Boolean;
+function ParseRgb(Contents: TCssTokenCursor; const Keywords: TCssCalcKeywords; out Color: TCssColor): Boolean;
 var
   Channels: TChannels;
   Count, Index: Integer;
@@ -259,7 +277,7 @@ var
   Values: array[0..2] of Double;
 begin
   Result := False;
-  if not ParseChannels(Contents, True, Channels, Count, Legacy) then
+  if not ParseChannels(Contents, True, Keywords, Channels, Count, Legacy) then
     Exit;
   if Legacy then
     for Index := 1 to 2 do
@@ -272,12 +290,13 @@ begin
       Exit;
     Values[Index] := Clamp(ChannelValue(Channels[Index], 255, Index, Mask), 0, 255) / 255;
   end;
-  Color := MakeRgbColor(Values[0], Values[1], Values[2], AlphaOf(Channels, Count, Mask));
+  Color := MakeRgbColor(Values[0], Values[1], Values[2], AlphaOf(Channels, Count, Keywords, Mask));
   Color.MissingMask := Mask;
   Result := True;
 end;
 
-function ParseHslOrHwb(Contents: TCssTokenCursor; IsHwb: Boolean; out Color: TCssColor): Boolean;
+function ParseHslOrHwb(Contents: TCssTokenCursor; IsHwb: Boolean; const Keywords: TCssCalcKeywords;
+  out Color: TCssColor): Boolean;
 var
   Channels: TChannels;
   Count: Integer;
@@ -286,7 +305,7 @@ var
   Second, Third: Double;
 begin
   Result := False;
-  if not ParseChannels(Contents, not IsHwb, Channels, Count, Legacy) then
+  if not ParseChannels(Contents, not IsHwb, Keywords, Channels, Count, Legacy) then
     Exit;
   if Channels[0].Percent or Channels[1].IsAngle or Channels[2].IsAngle then
     Exit;
@@ -300,9 +319,9 @@ begin
   else
     Third := Clamp(Third, 0, 100);
   if IsHwb then
-    Color := MakeColor(csHwb, HueValue(Channels[0], 0, Mask), Second, Third, AlphaOf(Channels, Count, Mask))
+    Color := MakeColor(csHwb, HueValue(Channels[0], 0, Mask), Second, Third, AlphaOf(Channels, Count, Keywords, Mask))
   else
-    Color := MakeColor(csHsl, HueValue(Channels[0], 0, Mask), Second, Third, AlphaOf(Channels, Count, Mask));
+    Color := MakeColor(csHsl, HueValue(Channels[0], 0, Mask), Second, Third, AlphaOf(Channels, Count, Keywords, Mask));
   Color.MissingMask := Mask;
   Color.Legacy := True;
   { The legacy forms are sRGB colors (serialized as rgb()). }
@@ -314,7 +333,8 @@ begin
   Result := True;
 end;
 
-function ParseLabLike(Contents: TCssTokenCursor; Space: TCssColorSpace; out Color: TCssColor): Boolean;
+function ParseLabLike(Contents: TCssTokenCursor; Space: TCssColorSpace; const Keywords: TCssCalcKeywords;
+  out Color: TCssColor): Boolean;
 var
   Channels: TChannels;
   Count: Integer;
@@ -324,7 +344,7 @@ var
   Lightness, Second, Third: Double;
 begin
   Result := False;
-  if not ParseChannels(Contents, False, Channels, Count, Legacy) then
+  if not ParseChannels(Contents, False, Keywords, Channels, Count, Legacy) then
     Exit;
   if Channels[0].IsAngle or Channels[1].IsAngle then
     Exit;
@@ -354,12 +374,13 @@ begin
       Exit;
     Third := ChannelValue(Channels[2], ChromaReference, 2, Mask);
   end;
-  Color := MakeColor(Space, Lightness, Second, Third, AlphaOf(Channels, Count, Mask));
+  Color := MakeColor(Space, Lightness, Second, Third, AlphaOf(Channels, Count, Keywords, Mask));
   Color.MissingMask := Mask;
   Result := True;
 end;
 
-function ParseColorFunctionSpace(Contents: TCssTokenCursor; out Color: TCssColor): Boolean;
+function ParseColorFunctionSpace(Contents: TCssTokenCursor; const Keywords: TCssCalcKeywords;
+  out Color: TCssColor): Boolean;
 var
   Token: PCssToken;
   Space: TCssColorSpace;
@@ -375,7 +396,7 @@ begin
     not ColorSpaceByKeyword(KeywordOfAtom(FindAtom(AsciiLowercase(Token^.Text))), Space) or
     (Space in [csHsl, csHwb, csLab, csLch, csOklab, csOklch]) then
     Exit;
-  if not ParseChannels(Contents, False, Channels, Count, Legacy) then
+  if not ParseChannels(Contents, False, Keywords, Channels, Count, Legacy) then
     Exit;
   Mask := 0;
   for Index := 0 to 2 do
@@ -384,7 +405,7 @@ begin
       Exit;
     Values[Index] := ChannelValue(Channels[Index], 1, Index, Mask);
   end;
-  Color := MakeColor(Space, Values[0], Values[1], Values[2], AlphaOf(Channels, Count, Mask));
+  Color := MakeColor(Space, Values[0], Values[1], Values[2], AlphaOf(Channels, Count, Keywords, Mask));
   Color.MissingMask := Mask;
   Result := True;
 end;
@@ -593,6 +614,136 @@ begin
   end;
 end;
 
+{ light-dark(<color>, <color>): kept as a function of the two colors. }
+function ParseLightDark(Contents: TCssTokenCursor): TCssValue;
+var
+  Light, Dark: TCssValue;
+begin
+  Result := nil;
+  Light := ParseColor(Contents);
+  if Light = nil then
+    Exit;
+  Dark := nil;
+  if SkipComma(Contents) then
+    Dark := ParseColor(Contents);
+  if (Dark = nil) or not Contents.AtEndIgnoringWhitespace then
+  begin
+    Light.Release;
+    ReleaseValue(Dark);
+    Exit;
+  end;
+  Result := NewFunction('light-dark');
+  Result.Add(Light);
+  Result.Add(Dark);
+end;
+
+function IsComputedColorFunction(Value: TCssValue): Boolean;
+begin
+  Result := (Value <> nil) and (Value.Kind = vkFunction) and
+    (((Value.Text = 'color-mix') and (Value.Count = 3)) or ((Value.Text = 'light-dark') and (Value.Count = 2)));
+end;
+
+{ Relative color syntax (CSS Color 5): a color function whose arguments
+  start with "from <color>". The origin, converted to the function's
+  space, gives the channel keywords (r g b, h s l, h w b, l a b, l c h,
+  x y z, and alpha) their values, and Contents is left after it. False
+  when the origin is not an absolute color (currentcolor, a system color
+  or light-dark() would need the element: not supported yet). }
+function ParseRelativeOrigin(const FunctionName: string; var Contents: TCssTokenCursor;
+  out Keywords: TCssCalcKeywords): Boolean;
+const
+  RgbNames: array[0..2] of string = ('r', 'g', 'b');
+  XyzNames: array[0..2] of string = ('x', 'y', 'z');
+var
+  Origin: TCssValue;
+  Converted: TCssColor;
+  Space: TCssColorSpace;
+  Names: array[0..2] of string;
+  Scale: Double;
+  Index: Integer;
+  Token: PCssToken;
+  Saved: Integer;
+begin
+  Result := False;
+  Keywords := Default(TCssCalcKeywords);
+  Contents.NextNonWhitespace;
+  Origin := ParseColor(Contents);
+  if Origin = nil then
+    Exit;
+  try
+    if Origin.Kind <> vkColor then
+      Exit;
+    Names := RgbNames;
+    Scale := 1;
+    if (FunctionName = 'rgb') or (FunctionName = 'rgba') then
+    begin
+      Space := csSrgb;
+      Scale := 255;
+    end
+    else if (FunctionName = 'hsl') or (FunctionName = 'hsla') then
+    begin
+      Space := csHsl;
+      Names[0] := 'h'; Names[1] := 's'; Names[2] := 'l';
+    end
+    else if FunctionName = 'hwb' then
+    begin
+      Space := csHwb;
+      Names[0] := 'h'; Names[1] := 'w'; Names[2] := 'b';
+    end
+    else if (FunctionName = 'lab') or (FunctionName = 'oklab') then
+    begin
+      if FunctionName = 'lab' then
+        Space := csLab
+      else
+        Space := csOklab;
+      Names[0] := 'l'; Names[1] := 'a'; Names[2] := 'b';
+    end
+    else if (FunctionName = 'lch') or (FunctionName = 'oklch') then
+    begin
+      if FunctionName = 'lch' then
+        Space := csLch
+      else
+        Space := csOklch;
+      Names[0] := 'l'; Names[1] := 'c'; Names[2] := 'h';
+    end
+    else
+    begin
+      { color(from <color> <space> ...): the space comes next. }
+      Saved := Contents.Position;
+      Token := Contents.NextNonWhitespace;
+      Contents.Position := Saved;
+      if (Token^.Kind <> tkIdent) or
+        not ColorSpaceByKeyword(KeywordOfAtom(FindAtom(AsciiLowercase(Token^.Text))), Space) then
+        Exit;
+      if Space in [csXyzD50, csXyzD65] then
+        Names := XyzNames;
+    end;
+    Converted := ConvertColor(Origin.Color, Space);
+    for Index := 0 to 2 do
+    begin
+      Keywords.Names[Index] := Names[Index];
+      Keywords.Values[Index] := Converted.Components[Index] * Scale;
+    end;
+    Keywords.Names[3] := 'alpha';
+    Keywords.Values[3] := Origin.Color.Alpha;
+    if (Origin.Color.MissingMask and 8) <> 0 then
+      Keywords.Values[3] := 0;
+    Keywords.Count := 4;
+    Result := True;
+  finally
+    Origin.Release;
+  end;
+end;
+
+{ Whether a color function's arguments start with "from". }
+function StartsWithFrom(Contents: TCssTokenCursor): Boolean;
+var
+  Token: PCssToken;
+begin
+  Token := Contents.NextNonWhitespace;
+  Result := (Token^.Kind = tkIdent) and AsciiSameText(Token^.Text, 'from');
+end;
+
 function ParseColor(var Cursor: TCssTokenCursor): TCssValue;
 var
   Saved: Integer;
@@ -601,7 +752,8 @@ var
   Color: TCssColor;
   Keyword: TCssKeyword;
   Contents: TCssTokenCursor;
-  Parsed: Boolean;
+  Parsed, Relative: Boolean;
+  Keywords: TCssCalcKeywords;
 begin
   Result := nil;
   Saved := Cursor.Position;
@@ -640,30 +792,49 @@ begin
         Cursor.Next;
         Contents := Cursor.Contents(Token);
         Parsed := False;
+        Keywords := Default(TCssCalcKeywords);
+        Relative := (Lower <> 'color-mix') and (Lower <> 'light-dark') and StartsWithFrom(Contents);
+        if Relative and not ParseRelativeOrigin(Lower, Contents, Keywords) then
+          Lower := '';
         if (Lower = 'rgb') or (Lower = 'rgba') then
-          Parsed := ParseRgb(Contents, Color)
+          Parsed := ParseRgb(Contents, Keywords, Color)
         else if (Lower = 'hsl') or (Lower = 'hsla') then
-          Parsed := ParseHslOrHwb(Contents, False, Color)
+          Parsed := ParseHslOrHwb(Contents, False, Keywords, Color)
         else if Lower = 'hwb' then
-          Parsed := ParseHslOrHwb(Contents, True, Color)
+          Parsed := ParseHslOrHwb(Contents, True, Keywords, Color)
         else if Lower = 'lab' then
-          Parsed := ParseLabLike(Contents, csLab, Color)
+          Parsed := ParseLabLike(Contents, csLab, Keywords, Color)
         else if Lower = 'lch' then
-          Parsed := ParseLabLike(Contents, csLch, Color)
+          Parsed := ParseLabLike(Contents, csLch, Keywords, Color)
         else if Lower = 'oklab' then
-          Parsed := ParseLabLike(Contents, csOklab, Color)
+          Parsed := ParseLabLike(Contents, csOklab, Keywords, Color)
         else if Lower = 'oklch' then
-          Parsed := ParseLabLike(Contents, csOklch, Color)
+          Parsed := ParseLabLike(Contents, csOklch, Keywords, Color)
         else if Lower = 'color' then
-          Parsed := ParseColorFunctionSpace(Contents, Color)
+          Parsed := ParseColorFunctionSpace(Contents, Keywords, Color)
         else if Lower = 'color-mix' then
         begin
           Result := ParseColorMix(Contents);
           if Result <> nil then
             Exit;
+        end
+        else if Lower = 'light-dark' then
+        begin
+          Result := ParseLightDark(Contents);
+          if Result <> nil then
+            Exit;
         end;
         if Parsed then
+        begin
+          { A relative color is a modern one: rgb(from ...) serializes as color(srgb ...). }
+          if Relative and Color.Legacy then
+          begin
+            if Color.Space <> csSrgb then
+              Color := ConvertColor(Color, csSrgb);
+            Color.Legacy := False;
+          end;
           Exit(NewColor(Color));
+        end;
       end;
   end;
   Cursor.Position := Saved;
@@ -709,7 +880,9 @@ begin
         Exit(True);
       end;
     vkFunction:
-      if (Value.Text = 'color-mix') and (Value.Count = 3) then
+      if (Value.Text = 'light-dark') and (Value.Count = 2) then
+        Result := ResolveColor(Value.Items[Ord(Dark)], CurrentColor, Dark, Color)
+      else if (Value.Text = 'color-mix') and (Value.Count = 3) then
       begin
         Mix := Default(TMixArguments);
         Interpolation := Value.Items[0];

@@ -573,14 +573,17 @@ begin
     Alpha := Clip01(Color.Alpha);
 end;
 
-{ A component in [0, 1] to 0..255, rounded (no Floor of an Extended). }
+{ A component in [0, 1] to 0..255, rounded half up (no Floor of an
+  Extended). The small allowance keeps a half that the binary fraction
+  fell just short of (30% is 0.3 * 255 = 76.49999...) rounding up, as it
+  does in exact arithmetic. }
 function ToByte(Value: Double): Byte; inline;
 begin
   if not (Value > 0) then
     Exit(0);
   if Value >= 1 then
     Exit(255);
-  Result := Trunc(Value * 255 + 0.5);
+  Result := Trunc(Value * 255 + 0.5 + 1E-7);
 end;
 
 function ColorToRgba8(const Color: TCssColor): TCssRgba8;

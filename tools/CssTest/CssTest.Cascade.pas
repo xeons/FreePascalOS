@@ -416,12 +416,64 @@ begin
   Environment.DarkColorScheme := True;
   Environment.ReducedMotion := True;
   CheckMedia('(prefers-color-scheme: dark) and (prefers-reduced-motion: reduce)', Environment, True);
+  { WebKit's prefixed pixel ratio puts its prefix before min- and max-. }
+  CheckMedia('(-webkit-min-device-pixel-ratio: 2)', Environment, True);
+  CheckMedia('(-webkit-max-device-pixel-ratio: 1.5)', Environment, False);
+  CheckMedia('(min--moz-device-pixel-ratio: 1.5)', Environment, True);
+  CheckMedia('(-webkit-transform-3d)', Environment, True);
+  CheckMedia('(video-dynamic-range: standard)', Environment, True);
+  Check(ParseMediaQueryText('(-webkit-min-device-pixel-ratio: 2)').Serialize = '(-webkit-min-device-pixel-ratio: 2)',
+    '-webkit-min-device-pixel-ratio serializes as written');
   Check(SupportsConditionText('(display: grid)'), '@supports (display: grid)');
   Check(not SupportsConditionText('(display: nonsense)'), '@supports (display: nonsense) is false');
   Check(SupportsConditionText('(not (color: nonsense)) and selector(a > b:has(c))'), '@supports with not, and, selector()');
   Check(not SupportsConditionText('not (color: nonsense) and (color: red)'), '@supports: not cannot be followed by and');
   Check(SupportsConditionText('(--x: anything)'), '@supports a custom property');
   Check(not SupportsConditionText('(display: grid) and (foo)'), '@supports with an unknown part is false');
+  Check(SupportsConditionText('font-format(woff2)'), '@supports font-format(woff2)');
+  Check(not SupportsConditionText('font-format(embedded-opentype)'), '@supports font-format(embedded-opentype) is false');
+  Check(SupportsConditionText('at-rule(@layer) and at-rule(@CONTAINER)'), '@supports at-rule() of known rules');
+  Check(not SupportsConditionText('at-rule(@nonsense)'), '@supports at-rule() of an unknown rule is false');
+  Check(SupportsConditionText('(color: light-dark(red, blue)) and (color: rgb(from red r g b))'),
+    '@supports light-dark() and relative colors');
+end;
+
+{ light-dark() follows the used color scheme: the environment's
+  preference where color-scheme allows dark, light otherwise; inside a
+  shadow or a gradient it computes to a color too. scrollbar-color and
+  text-underline-offset inherit. }
+procedure TestColorSchemes;
+var
+  S: TStyler;
+  Html, Light, Dark, Child: TTestElement;
+  Environment: TCssMediaEnvironment;
+begin
+  StartStyler(S, False);
+  try
+    Environment := DefaultMediaEnvironment;
+    Environment.DarkColorScheme := True;
+    S.Engine.SetEnvironment(Environment);
+    Html := AddElement(nil, 'html', []);
+    S.Root := Html;
+    Light := AddElement(Html, 'p', ['class', 'light']);
+    Dark := AddElement(Html, 'p', ['class', 'dark']);
+    Child := AddElement(Dark, 'span', []);
+    AddSheet(S, 'p { color: light-dark(rgb(1, 2, 3), rgb(4, 5, 6)); box-shadow: 1px 1px light-dark(red, lime); ' +
+      'background-color: color-mix(in srgb, light-dark(white, black) 50%, red); scrollbar-color: red blue; ' +
+      'text-underline-offset: 3px }'#10 +
+      '.dark { color-scheme: light dark }', coAuthor);
+    StyleAll(S);
+    CheckComputed(Light, 'color', 'rgb(1, 2, 3)', 'light-dark() without a dark color scheme');
+    CheckComputed(Dark, 'color', 'rgb(4, 5, 6)', 'light-dark() with color-scheme: light dark in a dark environment');
+    CheckComputed(Light, 'box-shadow', 'rgb(255, 0, 0) 1px 1px', 'light-dark() in a shadow (light)');
+    CheckComputed(Dark, 'box-shadow', 'rgb(0, 255, 0) 1px 1px', 'light-dark() in a shadow (dark)');
+    CheckComputed(Dark, 'background-color', 'rgb(128, 0, 0)', 'light-dark() inside color-mix()');
+    CheckComputed(Child, 'color', 'rgb(4, 5, 6)', 'the color inherits');
+    CheckComputed(Child, 'scrollbar-color', 'rgb(255, 0, 0) rgb(0, 0, 255)', 'scrollbar-color inherits');
+    CheckComputed(Child, 'text-underline-offset', '3px', 'text-underline-offset inherits');
+  finally
+    StopStyler(S);
+  end;
 end;
 
 procedure CheckColorVector(const Text: string; Red, Green, Blue: Double);
@@ -617,6 +669,7 @@ begin
   TestCalcCensoring;
   TestUserAgentSheet;
   TestMediaQueries;
+  TestColorSchemes;
   TestColors;
   TestCustomPropertySets;
   TestCustomPropertySharing;

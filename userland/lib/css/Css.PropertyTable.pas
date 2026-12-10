@@ -108,12 +108,15 @@ const
     (Group: pgInheritedText; Initial: 'none'; Grammar: '@text-shadow'; Compute: cmpValue; Animation: atShadowList),
     (Group: pgInheritedText; Initial: 'auto'; Grammar: 'auto | {from-font under left right}'; Compute: cmpKeyword;
       Animation: atDiscrete),
+    (Group: pgInheritedText; Initial: 'auto'; Grammar: 'auto | <length-percentage>'; Compute: cmpLength;
+      Animation: atLength),
     (Group: pgInheritedText; Initial: 'auto'; Grammar: 'auto | none | all'; Compute: cmpKeyword; Animation: atDiscrete),
     (Group: pgInheritedText; Initial: 'auto'; Grammar: 'auto | optimizespeed | optimizelegibility | geometricprecision'; Compute: cmpKeyword; Animation: atDiscrete),
     { inherited box }
     (Group: pgInheritedBox; Initial: 'ltr'; Grammar: 'ltr | rtl'; Compute: cmpKeyword; Animation: atNone),
     (Group: pgInheritedBox; Initial: 'horizontal-tb'; Grammar: 'horizontal-tb | vertical-rl | vertical-lr | ' +
-      'sideways-rl | sideways-lr'; Compute: cmpKeyword; Animation: atNone),
+      'sideways-rl | sideways-lr | lr=horizontal-tb | lr-tb=horizontal-tb | rl=horizontal-tb | rl-tb=horizontal-tb | ' +
+      'tb=vertical-rl | tb-rl=vertical-rl'; Compute: cmpKeyword; Animation: atNone),
     (Group: pgInheritedBox; Initial: 'mixed'; Grammar: 'mixed | upright | sideways'; Compute: cmpKeyword;
       Animation: atNone),
     (Group: pgInheritedBox; Initial: 'visible'; Grammar: 'visible | hidden | collapse'; Compute: cmpKeyword;
@@ -124,11 +127,12 @@ const
     (Group: pgInheritedBox; Initial: '2'; Grammar: '<integer1>'; Compute: cmpInteger; Animation: atInteger),
     { inherited user interface }
     (Group: pgInheritedUi; Initial: 'auto'; Grammar: '@cursor'; Compute: cmpValue; Animation: atDiscrete),
-    (Group: pgInheritedUi; Initial: 'auto'; Grammar: 'auto | none | visible-painted | visible-fill | ' +
-      'visible-stroke | visible | painted | fill | stroke | all'; Compute: cmpKeyword; Animation: atDiscrete),
+    (Group: pgInheritedUi; Initial: 'auto'; Grammar: 'auto | none | visiblepainted | visiblefill | ' +
+      'visiblestroke | visible | painted | fill | stroke | all'; Compute: cmpKeyword; Animation: atDiscrete),
     (Group: pgInheritedUi; Initial: 'auto'; Grammar: 'auto | <color>'; Compute: cmpColor; Animation: atColor),
     (Group: pgInheritedUi; Initial: 'auto'; Grammar: 'auto | <color>'; Compute: cmpColor; Animation: atColor),
     (Group: pgInheritedUi; Initial: 'normal'; Grammar: '@color-scheme'; Compute: cmpValue; Animation: atDiscrete),
+    (Group: pgInheritedUi; Initial: 'auto'; Grammar: '@scrollbar-color'; Compute: cmpValue; Animation: atColor),
     { lists }
     (Group: pgList; Initial: 'disc'; Grammar: '@list-style-type'; Compute: cmpValue; Animation: atDiscrete),
     (Group: pgList; Initial: 'outside'; Grammar: 'inside | outside'; Compute: cmpKeyword; Animation: atDiscrete),
@@ -148,9 +152,9 @@ const
       Animation: atDiscrete),
     (Group: pgBox; Initial: 'none'; Grammar: 'none | left | right | both | inline-start | inline-end';
       Compute: cmpKeyword; Animation: atDiscrete),
-    (Group: pgBox; Initial: 'visible'; Grammar: 'visible | hidden | clip | scroll | auto'; Compute: cmpKeyword;
+    (Group: pgBox; Initial: 'visible'; Grammar: 'visible | hidden | clip | scroll | auto | overlay=auto'; Compute: cmpKeyword;
       Animation: atDiscrete),
-    (Group: pgBox; Initial: 'visible'; Grammar: 'visible | hidden | clip | scroll | auto'; Compute: cmpKeyword;
+    (Group: pgBox; Initial: 'visible'; Grammar: 'visible | hidden | clip | scroll | auto | overlay=auto'; Compute: cmpKeyword;
       Animation: atDiscrete),
     (Group: pgBox; Initial: 'content-box'; Grammar: 'content-box | border-box'; Compute: cmpKeyword;
       Animation: atDiscrete),
@@ -305,7 +309,6 @@ const
     (Group: pgText; Initial: 'currentcolor'; Grammar: '<color>'; Compute: cmpColor; Animation: atColor),
     (Group: pgText; Initial: 'auto'; Grammar: 'auto | from-font | <length-percentage>'; Compute: cmpLength;
       Animation: atLength),
-    (Group: pgText; Initial: 'auto'; Grammar: 'auto | <length-percentage>'; Compute: cmpLength; Animation: atLength),
     (Group: pgText; Initial: 'clip'; Grammar: '@text-overflow'; Compute: cmpValue; Animation: atDiscrete),
     (Group: pgText; Initial: 'normal'; Grammar: 'normal | embed | isolate | bidi-override | isolate-override | ' +
       'plaintext'; Compute: cmpKeyword; Animation: atNone),
@@ -337,7 +340,6 @@ const
       Compute: cmpKeyword; Animation: atDiscrete),
     (Group: pgUi; Initial: 'auto'; Grammar: 'auto | thin | none'; Compute: cmpKeyword; Animation: atDiscrete),
     (Group: pgUi; Initial: 'auto'; Grammar: 'auto | {stable both-edges}'; Compute: cmpKeyword; Animation: atDiscrete),
-    (Group: pgUi; Initial: 'auto'; Grammar: '@scrollbar-color'; Compute: cmpValue; Animation: atColor),
     { SVG painting, inherited }
     (Group: pgInheritedSvg; Initial: 'black'; Grammar: '@paint'; Compute: cmpValue; Animation: atDiscrete),
     (Group: pgInheritedSvg; Initial: 'nonzero'; Grammar: 'nonzero | evenodd'; Compute: cmpKeyword;

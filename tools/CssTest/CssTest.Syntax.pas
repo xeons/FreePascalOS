@@ -184,6 +184,30 @@ begin
   CheckValue('color', 'currentColor', 'currentcolor');
   CheckValue('color', 'Canvas', 'canvas');
   CheckValue('color', 'color-mix(in oklch, currentcolor 30%, blue)', 'color-mix(in oklch, currentcolor 30%, rgb(0, 0, 255))');
+  { light-dark() waits for the element's color scheme. }
+  CheckValue('color', 'light-dark(white, #000)', 'light-dark(rgb(255, 255, 255), rgb(0, 0, 0))');
+  CheckValue('color', 'light-dark(white)', '(invalid)');
+  CheckValue('color', 'light-dark(white, black, red)', '(invalid)');
+  { Relative colors (CSS Color 5) of an absolute origin are resolved when parsed. }
+  CheckValue('color', 'rgb(from #0f0 calc(g / 2) g b)', 'color(srgb 0.5 1 0)');
+  CheckValue('color', 'rgb(from red r g b / 50%)', 'color(srgb 1 0 0 / 0.5)');
+  CheckValue('color', 'rgb(from rgb(255 0 0 / 0.25) r g b)', 'color(srgb 1 0 0 / 0.25)');
+  CheckValue('color', 'rgb(from red r g b / calc(alpha / 2))', 'color(srgb 1 0 0 / 0.5)');
+  CheckValue('color', 'hsl(from rgb(255 0 0) calc(h + 120) s l)', 'color(srgb 0 1 0)');
+  CheckValue('color', 'oklch(from oklch(0.5 0.1 30) l c calc(h + 90))', 'oklch(0.5 0.1 120)');
+  CheckValue('color', 'lab(from lab(50 10 20) l b a)', 'lab(50 20 10)');
+  CheckValue('color', 'color(from color(display-p3 1 0 0) display-p3 g r b)', 'color(display-p3 0 1 0)');
+  CheckValue('color', 'color(from color(xyz 0.1 0.2 0.3) xyz z y x)', 'color(xyz-d65 0.3 0.2 0.1)');
+  CheckValue('color', 'rgb(from red r, g, b)', '(invalid)');
+  CheckValue('color', 'rgb(from red r g x)', '(invalid)');
+  CheckValue('color', 'rgb(from nonsense r g b)', '(invalid)');
+  { 30% of 255 is 76.5, which rounds up. }
+  CheckValue('color', 'rgb(10% 20% 30%)', 'rgb(26, 51, 77)');
+  { Legacy keywords that stand for others. }
+  CheckValue('overflow-x', 'overlay', 'auto');
+  CheckValue('writing-mode', 'tb-rl', 'vertical-rl');
+  CheckValue('writing-mode', 'lr', 'horizontal-tb');
+  CheckValue('pointer-events', 'visiblePainted', 'visiblepainted');
   CheckValue('background-image', 'linear-gradient(to right, red 10%, blue)',
     'linear-gradient(to right, rgb(255, 0, 0) 10%, rgb(0, 0, 255))');
   CheckValue('background-image', 'radial-gradient(circle at top left, red, 30%, blue 50px), url(a.png)',
@@ -257,6 +281,15 @@ end;
 
 procedure TestShorthands;
 begin
+  { Vendor prefixed aliases are the same properties. }
+  CheckLonghand('-webkit-transition-duration', '2s', 'transition-duration', '2s');
+  CheckLonghand('-webkit-flex-direction', 'column', 'flex-direction', 'column');
+  CheckLonghand('-webkit-justify-content', 'center', 'justify-content', 'center');
+  CheckLonghand('-webkit-border-top-left-radius', '3px', 'border-top-left-radius', '3px');
+  CheckLonghand('-moz-transform', 'scale(2)', 'transform', 'scale(2)');
+  CheckLonghand('-moz-margin-start', '4px', 'margin-inline-start', '4px');
+  CheckLonghand('-webkit-flex-flow', 'row wrap', 'flex-wrap', 'wrap');
+  Check(PropertyByName('-webkit-nonsense') = cpInvalid, 'an unknown prefixed name is no property');
   CheckShorthand('margin', '1px 2px 1px 2px', 'margin: 1px 2px;');
   CheckShorthand('padding', '1px 2px 3px', 'padding: 1px 2px 3px;');
   CheckShorthand('margin', 'inherit', 'margin: inherit;');

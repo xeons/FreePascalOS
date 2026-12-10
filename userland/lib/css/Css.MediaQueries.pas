@@ -174,6 +174,8 @@ begin
       begin
         if (Op1 = roNone) and (Op2 = roNone) then
           Result := '(' + Name + ')'
+        else if Copy(WrittenPrefix, 1, 8) = '-webkit-' then
+          Result := '(' + WrittenPrefix + Copy(Name, 9, Length(Name)) + ': ' + Value2.Serialize + ')'
         else if WrittenPrefix <> '' then
           Result := '(' + WrittenPrefix + Name + ': ' + Value2.Serialize + ')'
         else if (Op1 = roNone) and (Op2 = roEqual) then
@@ -406,6 +408,17 @@ begin
         else
           Result.Op2 := roLessEqual;
         Result.Name := Copy(Name, 5, Length(Name));
+      end
+      else if (Name = '-webkit-min-device-pixel-ratio') or (Name = '-webkit-max-device-pixel-ratio') then
+      begin
+        { WebKit's prefix goes before min- and max-: the written prefix
+          is the whole "-webkit-min-", the name the plain prefixed one. }
+        Result.WrittenPrefix := Copy(Name, 1, 12);
+        if Copy(Name, 9, 4) = 'min-' then
+          Result.Op2 := roGreaterEqual
+        else
+          Result.Op2 := roLessEqual;
+        Result.Name := '-webkit-device-pixel-ratio';
       end
       else
       begin
@@ -818,7 +831,7 @@ begin
     else
       Result := EvaluateRange(Condition, Environment.Resolution, ucResolution, Environment);
   end
-  else if Name = '-webkit-device-pixel-ratio' then
+  else if (Name = '-webkit-device-pixel-ratio') or (Name = '-moz-device-pixel-ratio') then
     Result := EvaluateRange(Condition, Environment.Resolution, ucNumber, Environment)
   else if Name = 'orientation' then
     Result := EvaluateKeyword(Condition, BooleanKeyword(Environment.Height >= Environment.Width, kwPortrait,
@@ -858,13 +871,16 @@ begin
         (Environment.ColorGamut = kwRec2020)) then
         Result := tsTrue;
   end
-  else if Name = 'dynamic-range' then
+  else if (Name = 'dynamic-range') or (Name = 'video-dynamic-range') then
   begin
     Result := EvaluateKeyword(Condition, Environment.DynamicRange, kwInvalid);
     if (Result = tsFalse) and (Condition.Value2 <> nil) and (Condition.Value2.Text = 'standard') then
       Result := tsTrue;
   end
   else if Name = 'update' then Result := EvaluateKeyword(Condition, Environment.Update, kwNone)
+  else if Name = '-webkit-transform-3d' then
+    { WebKit's old test for 3D transforms, which every engine keeps: true. }
+    Result := EvaluateRange(Condition, 1, ucNumber, Environment)
   else if Name = 'scan' then Result := EvaluateKeyword(Condition, kwProgressive, kwInvalid)
   else if (Name = 'overflow-block') or (Name = 'overflow-inline') then
     Result := EvaluateKeyword(Condition, BooleanKeyword(Environment.MediaType = kwPrint, kwPaged, kwScroll), kwNone)

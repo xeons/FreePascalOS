@@ -121,7 +121,9 @@ type
     kwEResize, kwNResize, kwNeResize, kwNwResize, kwSResize, kwSeResize, kwSwResize,
     kwWResize, kwEwResize, kwNsResize, kwNeswResize, kwNwseResize, kwColResize, kwRowResize,
     kwAllScroll, kwZoomIn, kwZoomOut,
-    kwVisiblePainted, kwVisibleFill, kwVisibleStroke, kwPainted, kwStroke,
+    kwVisiblepainted, kwVisiblefill, kwVisiblestroke, kwPainted, kwStroke,
+    { SVG 1.1's writing modes }
+    kwLr, kwLrTb, kwRl, kwRlTb, kwTb, kwTbRl,
     kwHorizontal, kwVertical, kwInlineAxis, kwBlockAxis, kwCrispEdges, kwPixelated, kwSmooth, kwHighQuality,
     kwLight, kwDark, kwPanX, kwPanY, kwPinchZoom, kwManipulation, kwScrollPosition,
     kwButton, kwTextfield, kwMenulistButton, kwSearchfield, kwTextarea, kwCheckbox, kwRadio,

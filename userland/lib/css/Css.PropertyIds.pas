@@ -86,13 +86,13 @@ type
     { inherited text }
     cpColor, cpTextAlign, cpTextAlignLast, cpTextIndent, cpTextTransform, cpLetterSpacing,
     cpWordSpacing, cpWhiteSpace, cpWordBreak, cpOverflowWrap, cpHyphens, cpTabSize, cpLineBreak,
-    cpTextJustify, cpTextShadow, cpTextUnderlinePosition, cpTextDecorationSkipInk,
+    cpTextJustify, cpTextShadow, cpTextUnderlinePosition, cpTextUnderlineOffset, cpTextDecorationSkipInk,
     cpTextRendering,
     { inherited box }
     cpDirection, cpWritingMode, cpTextOrientation, cpVisibility, cpImageRendering, cpOrphans,
     cpWidows,
     { inherited user interface }
-    cpCursor, cpPointerEvents, cpCaretColor, cpAccentColor, cpColorScheme,
+    cpCursor, cpPointerEvents, cpCaretColor, cpAccentColor, cpColorScheme, cpScrollbarColor,
     { lists }
     cpListStyleType, cpListStylePosition, cpListStyleImage, cpQuotes,
     { inherited table }
@@ -135,7 +135,7 @@ type
     cpMaskMode, cpMaskComposite,
     { text decoration }
     cpTextDecorationLine, cpTextDecorationStyle, cpTextDecorationColor,
-    cpTextDecorationThickness, cpTextUnderlineOffset, cpTextOverflow, cpUnicodeBidi,
+    cpTextDecorationThickness, cpTextOverflow, cpUnicodeBidi,
     cpWebkitLineClamp, cpWebkitBoxOrient,
     { generated content }
     cpContent, cpCounterReset, cpCounterIncrement, cpCounterSet,
@@ -145,7 +145,7 @@ type
     cpColumnCount, cpColumnWidth, cpColumnRuleWidth, cpColumnRuleStyle, cpColumnRuleColor,
     cpColumnSpan, cpColumnFill,
     { user interface }
-    cpUserSelect, cpResize, cpTouchAction, cpScrollbarWidth, cpScrollbarGutter, cpScrollbarColor,
+    cpUserSelect, cpResize, cpTouchAction, cpScrollbarWidth, cpScrollbarGutter,
     { SVG painting, inherited }
     cpFill, cpFillRule, cpFillOpacity, cpStroke, cpStrokeWidth, cpStrokeLinecap, cpStrokeLinejoin,
     cpStrokeMiterlimit, cpStrokeDasharray, cpStrokeDashoffset, cpStrokeOpacity, cpClipRule, cpTextAnchor,

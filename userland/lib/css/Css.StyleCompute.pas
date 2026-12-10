@@ -162,6 +162,8 @@ begin
     vkCalc: Result := True;
     vkList, vkFunction:
       begin
+        if IsComputedColorFunction(Value) then
+          Exit(True);
         for Index := 0 to Value.Count - 1 do
           if NeedsAbsolutizing(Value.Items[Index]) then
             Exit(True);
@@ -177,9 +179,14 @@ function AbsolutizeValue(Value: TCssValue; var Context: TCssComputeContext): TCs
 var
   Index: Integer;
   Node: TCssCalcNode;
+  Color: TCssColor;
 begin
   if not NeedsAbsolutizing(Value) then
     Exit(Value.AddRef);
+  { A color-mix() or light-dark() inside a value (a shadow's or a
+    gradient stop's color) computes to the color it gives here. }
+  if IsComputedColorFunction(Value) and ResolveColor(Value, Context.Color, Context.DarkScheme, Color) then
+    Exit(NewColor(Color));
   case Value.Kind of
     vkDimension:
       Result := NewDimension(ResolveLengthLeaf(Value.Number, Value.UnitValue, @Context), cuPx);

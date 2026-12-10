@@ -71,6 +71,8 @@ type
   TTerm = record
     Kind: TTermKind;
     Keyword: TCssKeyword;
+    { The keyword a legacy keyword stands for, kwInvalid for none. }
+    Replacement: TCssKeyword;
     TypeOf: TGrammarType;
     KeywordSet: array of TCssKeyword;
   end;
@@ -214,7 +216,13 @@ begin
     else
     begin
       Term.Kind := tmKeyword;
-      Term.Keyword := KeywordByName(Word);
+      if Pos('=', Word) > 0 then
+      begin
+        Term.Keyword := KeywordByName(Copy(Word, 1, Pos('=', Word) - 1));
+        Term.Replacement := KeywordByName(Copy(Word, Pos('=', Word) + 1, Length(Word)));
+      end
+      else
+        Term.Keyword := KeywordByName(Word);
     end;
     SetLength(Result^.Terms, Length(Result^.Terms) + 1);
     Result^.Terms[High(Result^.Terms)] := Term;
@@ -335,7 +343,14 @@ begin
     case Term^.Kind of
       tmKeyword:
         if (Keyword <> kwInvalid) and (Term^.Keyword = Keyword) then
+        begin
           Result := ParseKeyword(Cursor, []);
+          if Term^.Replacement <> kwInvalid then
+          begin
+            Result.Release;
+            Result := NewKeyword(Term^.Replacement);
+          end;
+        end;
       tmType: Result := ParseType(Cursor, Term^.TypeOf);
       tmKeywordSet: Result := ParseKeywordSet(Cursor, Term^);
     end;
