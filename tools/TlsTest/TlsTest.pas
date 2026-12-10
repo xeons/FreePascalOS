@@ -46,6 +46,7 @@ uses
   TlsTest.Interop,
   TlsTest.Fixtures,
   TlsTest.KeySchedule,
+  TlsTest.KeyShares,
   TlsTest.Resumption,
   TlsTest.Retry,
   TlsTest.Summaries;
@@ -87,6 +88,7 @@ begin
   TestAsn1;
   TestHostNameRules;
   TestRfc8448Handshake;
+  TestKeyShareSecrets;
   TestRetryTranscript;
   TestRetryExchange;
   TestRfc8448Resumption;
