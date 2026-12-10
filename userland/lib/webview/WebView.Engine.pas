@@ -682,6 +682,7 @@ uses
   Css.Parser,
   ContentBlocking.PickerFilters,
   WebView.ContentBlocking,
+  WebView.BlockedElements,
   Web.Layout.Damage,
   Web.Paint.ScrollDamage,
   Web.Dom.Exceptions,

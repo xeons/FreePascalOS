@@ -342,6 +342,7 @@ uses
   Web.Fetch.ServiceWorkerHook,
   Web.Loading.Priorities,
   Web.Loading.Srcset,
+  Web.Loading.BlockedElements,
   Web.Navigation.Events,
   Web.Navigation.ErrorPages,
   Web.MemoryPressure,
@@ -976,6 +977,8 @@ begin
     FFetcher.Cancel(Job);
     if FObserver <> nil then
       FObserver.NavigationFailed(Self, SerializeUrl(Job.Request.Url), Response.ErrorText);
+    { A frame whose document the content blocker refused collapses. }
+    HandleRefusedResource(FContainer, Response.ErrorText);
     ShowErrorPage(Job.Request.Url, NetworkErrorPage(SerializeUrl(Job.Request.Url), Response.ErrorText));
     Exit;
   end;

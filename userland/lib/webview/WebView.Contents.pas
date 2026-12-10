@@ -43,6 +43,7 @@ uses
   WebView.DirtyAreas,
   WebView.ContentBlocking,
   WebView.ContentBlocking.Pages,
+  WebView.BlockedElements,
   WebView.Engine,
   WebView.ContentProcess,
   WebView.NetworkService,

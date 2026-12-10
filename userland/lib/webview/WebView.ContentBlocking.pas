@@ -94,7 +94,15 @@ type
     FTopPages: array of record
       Origin, Url: string;
     end;
+    { Until when (GetTickCount64) large media are let through, and the
+      media let through then. }
+    FLargeMediaAllowedUntil: QWord;
+    FLargeMediaAllowed: array of string;
     procedure NoteTopPage(const Url: string);
+    { The top-level page a request is made for (the dynamic rules'
+      source). }
+    function TabUrlLocked(Request: TFetchRequest; Kind: TRequestType; const DocumentUrl: string): string;
+    function CspReportBlockedLocked(const Url, TabUrl, TabHostname: string; out Event: TBlockingEvent): Boolean;
     function TopPageOf(const Origin: string): string;
     function JudgeLocked(const Url, DocumentUrl, TabUrl, TabHostname: string; Kind: TRequestType;
       const Method: string; out Event: TBlockingEvent): Boolean;
@@ -159,6 +167,9 @@ type
       the page is refused by "no-large-media" (uBO's
       filterLargeMediaElement), for whoever sees response headers. }
     function LargeMediaBlocked(const PageUrl, Url: string; Kind: TRequestType; ContentLength: Int64): Boolean;
+    { A placeholder was clicked: large media come through for a few
+      seconds (and media then let through stay allowed). }
+    procedure AllowLargeMediaBriefly;
     { Told of every decision and applied filter (thread safe; not
       owned). }
     property EventSink: TBlockingEventSink read FEventSink write FEventSink;
@@ -213,6 +224,7 @@ uses
   ContentBlocking.Modifiers,
   ContentBlocking.Scriptlets,
   WebView.ProceduralHiding,
+  WebView.BlockedElements,
   WebView.ContentBlocking.Responses;
 
 function RequestTypeOfFetch(Request: TFetchRequest; IsWebSocket: Boolean): TRequestType;
@@ -228,6 +240,8 @@ begin
     DestinationFont: Result := RequestFont;
     DestinationAudio, DestinationVideo: Result := RequestMedia;
     DestinationObject: Result := RequestObject;
+    { uBO's csp_report, which its "ping" covers. }
+    DestinationReport: Result := RequestPing;
     DestinationEmpty:
       if Request.InitiatorType = 'beacon' then
         Result := RequestPing
@@ -400,6 +414,7 @@ function TContentBlocker.LargeMediaBlocked(const PageUrl, Url: string; Kind: TRe
 var
   Event: TBlockingEvent;
   Limit: LongInt;
+  Index: Integer;
 begin
   Result := False;
   if not FEnabled or not ((Kind = RequestMedia) or (Kind = RequestImage)) then
@@ -409,6 +424,21 @@ begin
   try
     if FPolicy.IsTrusted(PageUrl) or not FPolicy.SwitchOn(SwitchNoLargeMedia, Event.TabHostname) then
       Exit;
+    { A placeholder was clicked just now: what comes lets through, and
+      media stay allowed (seeking asks again). }
+    if GetTickCount64 < FLargeMediaAllowedUntil then
+    begin
+      if Kind = RequestMedia then
+      begin
+        if Length(FLargeMediaAllowed) >= 64 then
+          Delete(FLargeMediaAllowed, 0, 1);
+        Insert(Url, FLargeMediaAllowed, Length(FLargeMediaAllowed));
+      end;
+      Exit;
+    end;
+    for Index := 0 to High(FLargeMediaAllowed) do
+      if FLargeMediaAllowed[Index] = Url then
+        Exit;
     Event.Filter := FPolicy.RuleSet.Switches.LastRuleText;
     Limit := FPolicy.LargeMediaKilobytes;
     if ContentLength < 0 then
@@ -426,6 +456,39 @@ begin
     Event.Source := SourceSiteSwitch;
     ReportEvent(Event);
   end;
+end;
+
+{ uBO's filterCSPReport: "no-csp-reports" for the report's own host. }
+function TContentBlocker.CspReportBlockedLocked(const Url, TabUrl, TabHostname: string;
+  out Event: TBlockingEvent): Boolean;
+begin
+  Event := NewEvent(Url, TabUrl, TabHostname, RequestPing);
+  Result := not FPolicy.IsTrusted(TabUrl) and FPolicy.SwitchOn(SwitchNoCspReports, HostnameFromUrl(Url));
+  if Result then
+  begin
+    Event.Source := SourceSiteSwitch;
+    Event.Filter := FPolicy.RuleSet.Switches.LastRuleText;
+    Event.Outcome := OutcomeBlocked;
+  end;
+end;
+
+procedure TContentBlocker.AllowLargeMediaBriefly;
+begin
+  EnterCriticalSection(FLock);
+  try
+    { uBO's temporarilyAllowLargeMediaElement: five seconds. }
+    FLargeMediaAllowedUntil := GetTickCount64 + 5000;
+  finally
+    LeaveCriticalSection(FLock);
+  end;
+end;
+
+function TContentBlocker.TabUrlLocked(Request: TFetchRequest; Kind: TRequestType; const DocumentUrl: string): string;
+begin
+  Result := DocumentUrl;
+  if (Kind <> RequestMainFrame) and (Request.Client <> nil) and Request.Client.HasTopLevelOrigin and
+     not Request.Client.TopLevelOrigin.Opaque then
+    Result := TopPageOf(LowerCase(SerializeOrigin(Request.Client.TopLevelOrigin)));
 end;
 
 { uBO's filterRequest: the policy first, then the static filters. }
@@ -688,15 +751,15 @@ begin
     Exit;
   if not RequestParts(Request, IsWebSocket, Url, DocumentUrl, Kind) then
     Exit;
-  TabUrl := DocumentUrl;
   EnterCriticalSection(FLock);
   try
     { The rules' source is the top-level page, not a frame's document. }
-    if (Kind <> RequestMainFrame) and (Request.Client <> nil) and Request.Client.HasTopLevelOrigin and
-       not Request.Client.TopLevelOrigin.Opaque then
-      TabUrl := TopPageOf(LowerCase(SerializeOrigin(Request.Client.TopLevelOrigin)));
+    TabUrl := TabUrlLocked(Request, Kind, DocumentUrl);
     TabHostname := HostnameFromUrl(TabUrl);
-    Blocked := JudgeLocked(Url, DocumentUrl, TabUrl, TabHostname, Kind, Request.Method, Event);
+    if (Request.Destination = DestinationReport) and CspReportBlockedLocked(Url, TabUrl, TabHostname, Event) then
+      Blocked := True
+    else
+      Blocked := JudgeLocked(Url, DocumentUrl, TabUrl, TabHostname, Kind, Request.Method, Event);
     if Blocked then
     begin
       Inc(FBlockedCount);
@@ -721,7 +784,7 @@ function TContentBlocker.JudgeResponse(Request: TFetchRequest; Headers: THttpHea
   out BodyFilter: TResponseBodyFilter): TRequestVerdict;
 var
   Kind: TRequestType;
-  Url, DocumentUrl, MimeType, Charset: string;
+  Url, DocumentUrl, TabUrl, MimeType, Charset: string;
   Names, Values: array of string;
   Index: Integer;
   Filter: TBlockingBodyFilter;
@@ -732,9 +795,23 @@ var
 begin
   BodyFilter := nil;
   Result := VerdictAllow;
-  if not FEnabled or (FMatcher = nil) then
+  if not FEnabled then
     Exit;
   if not RequestParts(Request, False, Url, DocumentUrl, Kind) then
+    Exit;
+  { "no-large-media" (uBO's foilLargeMediaElement). }
+  if Kind in [RequestImage, RequestMedia] then
+  begin
+    EnterCriticalSection(FLock);
+    try
+      TabUrl := TabUrlLocked(Request, Kind, DocumentUrl);
+    finally
+      LeaveCriticalSection(FLock);
+    end;
+    if LargeMediaBlocked(TabUrl, Url, Kind, StrToInt64Def(Trim(Headers.Value('content-length')), -1)) then
+      Exit(VerdictLargeMedia);
+  end;
+  if FMatcher = nil then
     Exit;
   IsDocument := Kind in [RequestMainFrame, RequestSubFrame];
   SplitContentType(Headers.Value('content-type'), MimeType, Charset);
@@ -859,12 +936,12 @@ begin
   finally
     LeaveCriticalSection(Blocker.FLock);
   end;
+  { Blocked images and frames collapse, held back media show a
+    placeholder, on every page with sheets. }
+  Css := BlockedElementsCss;
   if not NoSpecific then
-  begin
-    Css := SpecificCss(Filters.Hide, Filters.Styles) + ProceduralHidingCss(Filters.Procedural);
-    if Css <> '' then
-      Resources.AddUserStyleSheet(ParseStyleSheet(Css, coUser));
-  end;
+    Css := Css + SpecificCss(Filters.Hide, Filters.Styles) + ProceduralHidingCss(Filters.Procedural);
+  Resources.AddUserStyleSheet(ParseStyleSheet(Css, coUser));
 end;
 
 { The image changes for pages made from now on: the shared generic sheet
@@ -877,6 +954,7 @@ begin
     ContentBlockingHook := ContentBlocker;
   end;
   ContentBlocker.UseImage(Image);
+  StartBlockedElements;
   if CosmeticSheets = nil then
   begin
     CosmeticSheets := TCosmeticSheets.Create;
@@ -926,6 +1004,7 @@ begin
     ContentBlocker := TContentBlocker.Create;
   ContentBlocker.UseImage(Image);
   ContentBlockingHook := ContentBlocker;
+  StartBlockedElements;
   if CosmeticSheets = nil then
     CosmeticSheets := TCosmeticSheets.Create;
   CosmeticSheetProvider := CosmeticSheets;
@@ -937,6 +1016,7 @@ begin
     CosmeticSheetProvider := nil;
   if ContentBlockingHook = ContentBlocker then
     ContentBlockingHook := nil;
+  StopBlockedElements;
   FreeAndNil(CosmeticSheets);
   FreeAndNil(ContentBlocker);
 end;

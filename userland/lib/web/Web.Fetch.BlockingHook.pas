@@ -32,6 +32,10 @@
     VerdictAllow     the request goes on;
     VerdictBlock     it fails as a network error (a blocked image or
                      frame is then collapsed by its loader);
+    VerdictLargeMedia  (responses) an image or media over the
+                     "no-large-media" limit: a network error whose
+                     element shows a placeholder that loads it on a
+                     click;
     VerdictRedirect  it goes to RedirectUrl instead: a data: URL of a
                      neutered resource (uBO's "$redirect="), or the URL
                      without tracking parameters ("$removeparam"...).
@@ -56,8 +60,13 @@ uses
   Http.HeaderFields,
   Web.Fetch.Requests;
 
+const
+  { How a network error the content blocker made begins. }
+  ContentBlockerErrorText = 'blocked by the content blocker';
+  LargeMediaErrorText = 'large media held back by the content blocker';
+
 type
-  TRequestVerdict = (VerdictAllow, VerdictBlock, VerdictRedirect);
+  TRequestVerdict = (VerdictAllow, VerdictBlock, VerdictRedirect, VerdictLargeMedia);
 
   { Gets a response's whole body, then gives the body to deliver. }
   TResponseBodyFilter = class
@@ -93,8 +102,22 @@ var
 function JudgeRequestForBlocking(Request: TFetchRequest; IsWebSocket: Boolean; out RedirectUrl: string): TRequestVerdict;
 function JudgeResponseForBlocking(Request: TFetchRequest; Headers: THttpHeaders;
   out BodyFilter: TResponseBodyFilter): TRequestVerdict;
+{ A network error's text says the content blocker made it. }
+function IsContentBlockerError(const ErrorText: string): Boolean;
+{ ... that it held back a large image or media. }
+function IsLargeMediaError(const ErrorText: string): Boolean;
 
 implementation
+
+function IsContentBlockerError(const ErrorText: string): Boolean;
+begin
+  Result := Copy(ErrorText, 1, Length(ContentBlockerErrorText)) = ContentBlockerErrorText;
+end;
+
+function IsLargeMediaError(const ErrorText: string): Boolean;
+begin
+  Result := Copy(ErrorText, 1, Length(LargeMediaErrorText)) = LargeMediaErrorText;
+end;
 
 procedure TResponseBodyFilter.Append(Data: Pointer; Count: PtrUInt);
 begin

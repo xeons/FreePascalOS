@@ -147,7 +147,8 @@ uses
   Web.Fetch.Requests,
   Web.Navigation.Events,
   Web.Loading.Priorities,
-  Web.Loading.Srcset;
+  Web.Loading.Srcset,
+  Web.Loading.BlockedElements;
 
 const
   VisibleImageCount = 6;
@@ -490,7 +491,7 @@ procedure TImageLoader.FetchComplete(Fetch: TBufferedFetch; Success: Boolean);
 var
   State: TImageState;
   Bytes: TBytes;
-  Body: string;
+  Body, ErrorText: string;
   Ratio: Double;
   MaximumWidth, MaximumHeight: Integer;
   Decoded: TDecodedImage;
@@ -503,9 +504,12 @@ begin
     Exit;
   end;
   Body := Fetch.Body;
+  ErrorText := Fetch.ErrorText;
   Fetch.Free;
   if not Success or (Body = '') then
   begin
+    { A blocked image collapses, a large one shows a placeholder. }
+    HandleRefusedResource(State.Element, ErrorText);
     Fail(State);
     Exit;
   end;

@@ -616,7 +616,7 @@ begin
   case JudgeRequestForBlocking(Request, False, RedirectUrl) of
     VerdictBlock:
       begin
-        FailJob(Job, 'blocked by the content blocker (' + SerializeUrl(Current) + ')');
+        FailJob(Job, ContentBlockerErrorText + ' (' + SerializeUrl(Current) + ')');
         Exit;
       end;
     VerdictRedirect:
@@ -1307,11 +1307,19 @@ begin
     Response.Headers.Add(Message.Fields[Index].Name, Message.Fields[Index].Value);
   { The content blocker: headers changed or the response blocked; a body
     filter gets the body. }
-  if JudgeResponseForBlocking(Request, Response.Headers, BodyFilter) = VerdictBlock then
-  begin
-    Response.Free;
-    FailJob(Job, 'blocked by the content blocker (' + SerializeUrl(Request.CurrentUrl) + ')');
-    Exit;
+  case JudgeResponseForBlocking(Request, Response.Headers, BodyFilter) of
+    VerdictBlock:
+      begin
+        Response.Free;
+        FailJob(Job, ContentBlockerErrorText + ' (' + SerializeUrl(Request.CurrentUrl) + ')');
+        Exit;
+      end;
+    VerdictLargeMedia:
+      begin
+        Response.Free;
+        FailJob(Job, LargeMediaErrorText + ' (' + SerializeUrl(Request.CurrentUrl) + ')');
+        Exit;
+      end;
   end;
   FreeAndNil(Job.BodyFilter);
   Job.BodyFilter := BodyFilter;

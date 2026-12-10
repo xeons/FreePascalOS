@@ -206,6 +206,8 @@ uses
 const
   LogLimit = 5000;
   RulesFileName = 'my-rules.txt';
+  { uBO's hostnameSwitchesDefault in its Firefox build: no CSP reports. }
+  DefaultRules = 'no-csp-reports: * true' + LineEnding;
   FiltersFileName = 'my-filters.txt';
   TrustedFileName = 'trusted-sites.txt';
   StatesFileName = 'lists.state';
@@ -316,7 +318,10 @@ begin
   end;
   FStates.LoadText(ReadBlockerFile(StatesFileName));
   FStates.AddDefaults(FCatalogue);
-  FPermanent.SetText(ReadBlockerFile(RulesFileName));
+  if FileExists(BlockerFolder + RulesFileName) then
+    FPermanent.SetText(ReadBlockerFile(RulesFileName))
+  else
+    FPermanent.SetText(DefaultRules);
   FSession.Assign(FPermanent);
   FTrusted.SetText(ReadBlockerFile(TrustedFileName));
   FMyFilters := ReadBlockerFile(FiltersFileName);
@@ -1064,8 +1069,8 @@ begin
   for Index := 0 to FCatalogue.Count - 1 do
     FStates.SetEnabled(FCatalogue.Entry(Index).Id, FCatalogue.Entry(Index).OnByDefault);
   SaveLists;
-  FPermanent.Clear;
-  FSession.Clear;
+  FPermanent.SetText(DefaultRules);
+  FSession.Assign(FPermanent);
   SavePermanentRules;
   FTrusted.SetText(DefaultTrustedSites);
   WriteBlockerFile(TrustedFileName, FTrusted.ToText);

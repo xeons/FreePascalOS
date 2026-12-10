@@ -159,6 +159,7 @@ uses
   Web.Loading.StyleSheets,
   Web.Loading.Fonts,
   Web.Loading.Srcset,
+  Web.Loading.BlockedElements,
   Web.Loading.Images,
   Web.Loading.Icons,
   Web.Loading.Scripts,

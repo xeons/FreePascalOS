@@ -694,7 +694,7 @@ end;
 
 procedure TWebEngineView.ReleaseAt(constref Hit: THitTestResult; Button: LongWord);
 var
-  Control, Target, Clicked, ClickedLink: TElement;
+  Control, Target, Clicked, ClickedLink, HeldMedia: TElement;
 begin
   FireMouse(Hit.Element, 'mouseup', DomButtonOf(Button), FClickCount);
   if Button <> FPressButton then
@@ -725,7 +725,17 @@ begin
     EndRangeDrag;
     if not FDragged then
     begin
-      if (Control <> nil) and (FormControlOf(Hit.Node) = Control) then
+      { The content blocker's placeholder of a large image takes the
+        click (and the page never sees it), as in uBO. }
+      HeldMedia := HeldMediaOf(Clicked);
+      if HeldMedia <> nil then
+      begin
+        if ContentBlocker <> nil then
+          ContentBlocker.AllowLargeMediaBriefly;
+        ReloadHeldMedia(HeldMedia);
+        PostWake;
+      end
+      else if (Control <> nil) and (FormControlOf(Hit.Node) = Control) then
         ActivateControl(Control)
       else if ClickedLink <> nil then
         ActivateClickedLink(ClickedLink, DispositionFor(ButtonLeft, HeldModifiers, ClickedLink), Clicked, ButtonLeft)
