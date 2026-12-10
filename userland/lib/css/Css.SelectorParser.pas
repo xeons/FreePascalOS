@@ -60,6 +60,9 @@ type
     NestingParent: TCssSelectorList;
     { Whether the selectors belong to a nested rule (relative to '&'). }
     Nested: Boolean;
+    { Whether the selectors are a @scope rule's: relative to the scoping
+      root unless they name it (:scope) or '&'. }
+    InScope: Boolean;
   end;
 
 { The selectors of Cursor's whole range, or nil when they are invalid. }
@@ -783,6 +786,25 @@ begin
         Exit(True);
 end;
 
+function SelectorContainsScope(Selector: TCssComplexSelector): Boolean;
+var
+  CompoundIndex, SimpleIndex, Index: Integer;
+  Simple: ^TCssSimpleSelector;
+begin
+  for CompoundIndex := 0 to High(Selector.Compounds) do
+    for SimpleIndex := 0 to High(Selector.Compounds[CompoundIndex].Simples) do
+    begin
+      Simple := @Selector.Compounds[CompoundIndex].Simples[SimpleIndex];
+      if (Simple^.Kind = skPseudoClass) and (Simple^.PseudoClass = pcScope) then
+        Exit(True);
+      if Simple^.Arguments <> nil then
+        for Index := 0 to High(Simple^.Arguments.Items) do
+          if SelectorContainsScope(Simple^.Arguments.Items[Index]) then
+            Exit(True);
+    end;
+  Result := False;
+end;
+
 function SelectorContainsNesting(Selector: TCssComplexSelector): Boolean;
 var
   CompoundIndex, SimpleIndex: Integer;
@@ -894,13 +916,15 @@ begin
     SetLength(Result.Compounds, Count + 1);
     Result.Compounds[Count] := MakeSingleSimpleCompound(skHasAnchor, nil, cmNone);
   end
-  else if NestedRule and ((Leading <> cmNone) or not SelectorContainsNesting(Result)) then
+  else if NestedRule and ((Leading <> cmNone) or not (SelectorContainsNesting(Result) or
+    (Parser.Context.InScope and SelectorContainsScope(Result)))) then
   begin
     if Leading = cmNone then
       Leading := cmDescendant;
     Result.Compounds[Count - 1].Combinator := Leading;
     SetLength(Result.Compounds, Count + 1);
     Result.Compounds[Count] := MakeSingleSimpleCompound(skNesting, Parser.Context.NestingParent, cmNone);
+    Result.ImplicitScope := Parser.Context.InScope;
   end
   else if Leading <> cmNone then
   begin
@@ -967,6 +991,7 @@ begin
   Context.Namespaces := Namespaces;
   Context.NestingParent := nil;
   Context.Nested := False;
+  Context.InScope := False;
   Result := ParseSelectorList(TCssTokenCursor.Create(TokenizeCss(Text)), Context);
 end;
 

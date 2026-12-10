@@ -109,6 +109,9 @@ type
       style of FPseudoOwner (entry indexes and their pseudo-elements), for
       its pseudo-elements' styles right after. }
     FPseudoOwner: TCssElement;
+    { Resolving a starting style (@starting-style rules count), and
+      whether one of those rules matched. }
+    FIncludeStarting, FStartingMatched: Boolean;
     { The element (and whether a pseudo-element of it) being computed,
       for the container query units, and whether they were used. }
     FComputing: TCssElement;
@@ -118,6 +121,9 @@ type
     FPseudoKinds: array of TCssPseudoElement;
     FPseudoCount: Integer;
     procedure EnsureIndex;
+    function InScope(Scope: TCssScopeRule; Element: TCssElement; Depth: Integer; out Root: TCssElement;
+      Selector: TCssComplexSelector; PseudoElement: TCssPseudoElement): Boolean;
+    function EntryMatches(Entry: PCssRuleEntry; Element: TCssElement; PseudoElement: TCssPseudoElement): Boolean;
     procedure RecordPseudoCandidate(EntryIndex: Integer; PseudoElement: TCssPseudoElement);
     procedure RecordedPseudoCandidates(PseudoElement: TCssPseudoElement; out Count: Integer);
     procedure ContainerSizes(out InlineSize, BlockSize: Double);
@@ -176,6 +182,10 @@ type
     procedure ResetAncestors;
     function MemoryReport(Elements: Int64; const Styles: array of TCssComputedStyle): TCssMemoryReport;
     function FindKeyframes(const Name: string): TCssKeyframesRule;
+    { Element's starting style (CSS Transitions 2: its style with the
+      @starting-style rules, where transitions start from when it has no
+      style before), nil when no such rule matches it. A new reference. }
+    function ResolveStartingStyle(Element: TCssElement; ParentStyle: TCssComputedStyle): TCssComputedStyle;
     property Statistics: TCssStyleStatistics read FStatistics;
     property Environment: TCssMediaEnvironment read FEnvironment;
     property Rules: TCssRuleIndex read FIndex;
@@ -521,8 +531,12 @@ begin
         Continue;
       if AuthorOnly and (Entry^.Origin <> coAuthor) then
         Continue;
-      if not FMatcher.Matches(Entry^.Selector, Element, PseudoElement) then
+      if Entry^.Starting and not FIncludeStarting then
         Continue;
+      if not EntryMatches(Entry, Element, PseudoElement) then
+        Continue;
+      if Entry^.Starting then
+        FStartingMatched := True;
       if (Entry^.Container <> nil) and not ContainerRulesHold(Entry^.Container, FAdapter, Styled,
         not (PseudoElement in [peNone, peSlotted, pePart]), FEnvironment) then
         Continue;
@@ -644,8 +658,15 @@ begin
       Inc(FStatistics.FilterRejections);
       Continue;
     end;
-    if not FMatcher.Matches(Entry^.Selector, Element, PseudoElement) then
+    if Entry^.Starting and not FIncludeStarting then
       Continue;
+    if not EntryMatches(Entry, Element, PseudoElement) then
+      Continue;
+    if Entry^.Starting then
+    begin
+      FStartingMatched := True;
+      Shareable := False;
+    end;
     if Entry^.Container <> nil then
     begin
       { Whether it holds depends on the containers, which elements
@@ -699,7 +720,7 @@ begin
     Hash := Flags;
   for Index := 0 to SignatureCount - 1 do
     Hash := LongWord((QWord(Hash xor LongWord(FSignature[Index])) * 16777619) and $FFFFFFFF);
-  if Shareable then
+  if Shareable and not FIncludeStarting then
   begin
     Result := FindShared(Hash, Parent, Flags, SignatureCount);
     if Result <> nil then
@@ -723,12 +744,12 @@ begin
     Shareable := False;
   Result.PseudoElement := PseudoElement;
   Inc(FStatistics.StylesComputed);
-  if IsRoot then
+  if IsRoot and not FIncludeStarting then
   begin
     FRootStyle.Release;
     FRootStyle := Result.AddRef;
   end;
-  if Shareable then
+  if Shareable and not FIncludeStarting then
     AddShared(Hash, Parent, Flags, SignatureCount, Result);
 end;
 
@@ -745,6 +766,93 @@ begin
     InlineSize := Width;
   if FindSizeContainer(FAdapter, FComputing, FComputingPseudo, True, Width, Height) then
     BlockSize := Height;
+end;
+
+{ Whether Element is in a scope of Scope (an element matching its start,
+  the element or an ancestor, with no limit element from there down to
+  the element; the outer @scope's root around that root) where Selector
+  matches it with that root as :scope. Root: the scoping root. }
+function TCssStyleEngine.InScope(Scope: TCssScopeRule; Element: TCssElement; Depth: Integer; out Root: TCssElement;
+  Selector: TCssComplexSelector; PseudoElement: TCssPseudoElement): Boolean;
+var
+  Candidate, Between, OuterRoot: TCssElement;
+  Limited: Boolean;
+  Outer: TCssScopeRule;
+begin
+  Result := False;
+  Root := nil;
+  Outer := Scope.OuterScope;
+  Candidate := Element;
+  while Candidate <> nil do
+  begin
+    if ((Scope.Start = nil) and FAdapter.IsRoot(Candidate)) or
+      ((Scope.Start <> nil) and FMatcher.MatchesList(Scope.Start, Candidate)) then
+    begin
+      Limited := False;
+      if Scope.Limit <> nil then
+      begin
+        FMatcher.Scope := Candidate;
+        Between := Element;
+        while (Between <> nil) and (Between <> Candidate) do
+        begin
+          if FMatcher.MatchesList(Scope.Limit, Between) then
+          begin
+            Limited := True;
+            Break;
+          end;
+          Between := FAdapter.Parent(Between);
+        end;
+      end;
+      if not Limited and ((Outer = nil) or (Depth > 8) or
+        InScope(Outer, Candidate, Depth + 1, OuterRoot, nil, peNone)) then
+      begin
+        Root := Candidate;
+        if Selector = nil then
+          Exit(True);
+        FMatcher.Scope := Candidate;
+        if FMatcher.Matches(Selector, Element, PseudoElement) then
+          Exit(True);
+      end;
+    end;
+    Candidate := FAdapter.Parent(Candidate);
+  end;
+end;
+
+function TCssStyleEngine.EntryMatches(Entry: PCssRuleEntry; Element: TCssElement;
+  PseudoElement: TCssPseudoElement): Boolean;
+var
+  SavedScope, Root: TCssElement;
+begin
+  if Entry^.Scope = nil then
+    Exit(FMatcher.Matches(Entry^.Selector, Element, PseudoElement));
+  SavedScope := FMatcher.Scope;
+  try
+    Result := InScope(Entry^.Scope, Element, 0, Root, Entry^.Selector, PseudoElement);
+  finally
+    FMatcher.Scope := SavedScope;
+  end;
+end;
+
+function TCssStyleEngine.ResolveStartingStyle(Element: TCssElement; ParentStyle: TCssComputedStyle): TCssComputedStyle;
+begin
+  EnsureIndex;
+  Result := nil;
+  if FIndex.StartingEntryCount = 0 then
+    Exit;
+  FIncludeStarting := True;
+  FStartingMatched := False;
+  try
+    Result := Resolve(Element, ParentStyle, peNone, False, False);
+  finally
+    FIncludeStarting := False;
+    { The pseudo-element candidates noted are not the element's own pass's. }
+    FPseudoOwner := nil;
+  end;
+  if not FStartingMatched then
+  begin
+    Result.Release;
+    Result := nil;
+  end;
 end;
 
 function TCssStyleEngine.ResolveStyle(Element: TCssElement; ParentStyle: TCssComputedStyle): TCssComputedStyle;

@@ -43,10 +43,11 @@ unit Web.Layout.Counters;
 interface
 
 uses
-  Web.Layout.Boxes, Css.Keywords;
+  Web.Layout.Boxes, Css.Keywords, Css.CounterStyles;
 
-{ Applies the counters and fills in the generated text of Root's tree. }
-procedure ResolveGeneratedContent(Root: TLayoutBox);
+{ Applies the counters and fills in the generated text of Root's tree;
+  Lookup finds the document's @counter-style rules. }
+procedure ResolveGeneratedContent(Root: TLayoutBox; Lookup: TCssCounterStyleLookup = nil);
 { A counter value in a counter style (decimal, lower-roman, disc ...). }
 function FormatCounter(Value: Integer; Style: TCssKeyword): string;
 { The text of a list marker for a value and list-style-type. }
@@ -68,85 +69,17 @@ type
     Counters: array of TCounterInstance;
     Count: Integer;
     QuoteDepth: Integer;
+    Lookup: TCssCounterStyleLookup;
   end;
-
-function ToRoman(Value: Integer; Upper: Boolean): string;
-const
-  Numbers: array[0..12] of Integer = (1000, 900, 500, 400, 100, 90, 50, 40, 10, 9, 5, 4, 1);
-  Letters: array[0..12] of string = ('m', 'cm', 'd', 'cd', 'c', 'xc', 'l', 'xl', 'x', 'ix', 'v', 'iv', 'i');
-var
-  Index: Integer;
-begin
-  Result := '';
-  if (Value <= 0) or (Value >= 4000) then
-    Exit(IntToStr(Value));
-  for Index := 0 to 12 do
-    while Value >= Numbers[Index] do
-    begin
-      Result := Result + Letters[Index];
-      Dec(Value, Numbers[Index]);
-    end;
-  if Upper then
-    Result := UpperCase(Result);
-end;
-
-function ToAlphabetic(Value: Integer; const Alphabet: array of string): string;
-var
-  Base: Integer;
-begin
-  Result := '';
-  if Value <= 0 then
-    Exit(IntToStr(Value));
-  Base := Length(Alphabet);
-  while Value > 0 do
-  begin
-    Dec(Value);
-    Result := Alphabet[Value mod Base] + Result;
-    Value := Value div Base;
-  end;
-end;
 
 function FormatCounter(Value: Integer; Style: TCssKeyword): string;
-const
-  Latin: array[0..25] of string = ('a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j', 'k', 'l', 'm', 'n', 'o',
-    'p', 'q', 'r', 's', 't', 'u', 'v', 'w', 'x', 'y', 'z');
-  UpperLatin: array[0..25] of string = ('A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L', 'M', 'N',
-    'O', 'P', 'Q', 'R', 'S', 'T', 'U', 'V', 'W', 'X', 'Y', 'Z');
-  Greek: array[0..23] of string = (#$CE#$B1, #$CE#$B2, #$CE#$B3, #$CE#$B4, #$CE#$B5, #$CE#$B6, #$CE#$B7,
-    #$CE#$B8, #$CE#$B9, #$CE#$BA, #$CE#$BB, #$CE#$BC, #$CE#$BD, #$CE#$BE, #$CE#$BF, #$CF#$80, #$CF#$81,
-    #$CF#$83, #$CF#$84, #$CF#$85, #$CF#$86, #$CF#$87, #$CF#$88, #$CF#$89);
 begin
-  case Style of
-    kwNone: Result := '';
-    kwDisc: Result := #$E2#$80#$A2;
-    kwCircle: Result := #$E2#$97#$A6;
-    kwSquare: Result := #$E2#$96#$AA;
-    kwDisclosureOpen: Result := #$E2#$96#$BE;
-    kwDisclosureClosed: Result := #$E2#$96#$B8;
-    kwDecimalLeadingZero:
-      if (Value >= 0) and (Value < 10) then
-        Result := '0' + IntToStr(Value)
-      else
-        Result := IntToStr(Value);
-    kwLowerRoman: Result := ToRoman(Value, False);
-    kwUpperRoman: Result := ToRoman(Value, True);
-    kwLowerAlpha, kwLowerLatin: Result := ToAlphabetic(Value, Latin);
-    kwUpperAlpha, kwUpperLatin: Result := ToAlphabetic(Value, UpperLatin);
-    kwLowerGreek: Result := ToAlphabetic(Value, Greek);
-  else
-    Result := IntToStr(Value);
-  end;
+  Result := PredefinedCounterText(Value, Style);
 end;
 
 function MarkerText(Value: Integer; Style: TCssKeyword): string;
 begin
-  case Style of
-    kwNone: Result := '';
-    kwDisc, kwCircle, kwSquare, kwDisclosureOpen, kwDisclosureClosed:
-      Result := FormatCounter(Value, Style) + ' ';
-  else
-    Result := FormatCounter(Value, Style) + '. ';
-  end;
+  Result := CounterMarkerText(Value, KeywordName(Style), nil);
 end;
 
 function FindCounter(var State: TCounterState; const Name: string): Integer;
@@ -293,13 +226,15 @@ begin
   Result := State.Counters[Found].Value;
 end;
 
-function StyleKeywordOf(Value: TCssValue): TCssKeyword;
+{ The counter style a value names (a predefined keyword or an author
+  style's name). }
+function StyleNameOf(Value: TCssValue): string;
 begin
-  Result := kwDecimal;
+  Result := 'decimal';
   if (Value <> nil) and (Value.Kind = vkKeyword) then
-    Result := Value.Keyword
+    Result := KeywordName(Value.Keyword)
   else if (Value <> nil) and (Value.Kind = vkCustomIdent) then
-    Result := kwDecimal;
+    Result := Value.Text;
 end;
 
 function QuoteText(Style: TCssComputedStyle; Depth: Integer; Open: Boolean): string;
@@ -343,7 +278,7 @@ var
   Index, Instance: Integer;
   Item: TCssValue;
   Name, Separator, Piece: string;
-  CounterStyle: TCssKeyword;
+  CounterStyle: string;
 begin
   Result := '';
   Content := Style.Value(cpContent);
@@ -384,28 +319,28 @@ begin
       vkFunction:
         if (Item.Text = 'counter') and (Item.Count >= 1) then
         begin
-          CounterStyle := kwDecimal;
+          CounterStyle := 'decimal';
           if Item.Count >= 2 then
-            CounterStyle := StyleKeywordOf(Item.Items[1]);
-          Result := Result + FormatCounter(CounterValue(State, Item.Items[0].Text, Owner), CounterStyle);
+            CounterStyle := StyleNameOf(Item.Items[1]);
+          Result := Result + CounterText(CounterValue(State, Item.Items[0].Text, Owner), CounterStyle, State.Lookup);
         end
         else if (Item.Text = 'counters') and (Item.Count >= 2) then
         begin
           Name := Item.Items[0].Text;
           Separator := Item.Items[1].Text;
-          CounterStyle := kwDecimal;
+          CounterStyle := 'decimal';
           if Item.Count >= 3 then
-            CounterStyle := StyleKeywordOf(Item.Items[2]);
+            CounterStyle := StyleNameOf(Item.Items[2]);
           Piece := '';
           for Instance := 0 to State.Count - 1 do
             if State.Counters[Instance].Name = Name then
             begin
               if Piece <> '' then
                 Piece := Piece + Separator;
-              Piece := Piece + FormatCounter(State.Counters[Instance].Value, CounterStyle);
+              Piece := Piece + CounterText(State.Counters[Instance].Value, CounterStyle, State.Lookup);
             end;
           if Piece = '' then
-            Piece := FormatCounter(CounterValue(State, Name, Owner), CounterStyle);
+            Piece := CounterText(CounterValue(State, Name, Owner), CounterStyle, State.Lookup);
           Result := Result + Piece;
         end
         else if (Item.Text = 'attr') and (Item.Count >= 1) and (Element <> nil) and Element.IsElement then
@@ -421,6 +356,7 @@ var
   ListItem: TLayoutBox;
   TypeValue: PCssComputedValue;
   Content: PCssComputedValue;
+  Name: string;
 begin
   Content := Box.Style.Value(cpContent);
   if Content^.Kind = cvValue then
@@ -429,7 +365,13 @@ begin
   TypeValue := ListItem.Style.Value(cpListStyleType);
   if (TypeValue^.Kind = cvValue) and (TypeValue^.Data <> nil) and (TypeValue^.Data.Kind = vkString) then
     Exit(TypeValue^.Data.Text);
-  Result := MarkerText(CounterValue(State, 'list-item', ListItem.Parent), ListItem.Style.Keyword(cpListStyleType));
+  if TypeValue^.Kind = cvKeyword then
+    Name := KeywordName(ListItem.Style.Keyword(cpListStyleType))
+  else if (TypeValue^.Kind = cvValue) and (TypeValue^.Data <> nil) then
+    Name := StyleNameOf(TypeValue^.Data)
+  else
+    Name := 'decimal';
+  Result := CounterMarkerText(CounterValue(State, 'list-item', ListItem.Parent), Name, State.Lookup);
 end;
 
 procedure SetGeneratedText(Box: TLayoutBox; const Text: string);
@@ -502,10 +444,11 @@ begin
     Include(Box.Flags, bfCounterFree);
 end;
 
-procedure ResolveGeneratedContent(Root: TLayoutBox);
+procedure ResolveGeneratedContent(Root: TLayoutBox; Lookup: TCssCounterStyleLookup);
 var
   State: TCounterState;
 begin
+  State.Lookup := Lookup;
   State.Counters := nil;
   State.Count := 0;
   State.QuoteDepth := 0;

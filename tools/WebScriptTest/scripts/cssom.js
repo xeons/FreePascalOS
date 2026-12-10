@@ -93,6 +93,13 @@ for (var index = 0; index < 50; index++)
   emotion.sheet.insertRule(".css-" + index + " { margin: " + index + "px }", emotion.sheet.cssRules.length);
 check("fifty appended rules", emotion.sheet.cssRules.length === 50 && emotion.sheet.cssRules[49].style.margin === "49px");
 
+var newer = new CSSStyleSheet();
+newer.replaceSync("@scope (.card) { img { margin: 0 } } @starting-style { p { opacity: 0 } }" +
+  " @counter-style thumbs { system: cyclic; symbols: a b }");
+check("@scope, @starting-style and @counter-style rules", newer.cssRules.length === 3 &&
+  newer.cssRules[0] instanceof CSSGroupingRule && newer.cssRules[0].cssRules.length === 1 &&
+  newer.cssRules[1].cssRules[0].selectorText === "p" && newer.cssRules[2].type === 11);
+
 function after() {
   check("replace() settles with the sheet", replaced === made && made.cssRules.length === 1);
 }

@@ -494,6 +494,17 @@ begin
   CheckSheet('@property --x { syntax: "<length>"; inherits: false; initial-value: 0px }',
     '@property --x { syntax: "<length>"; inherits: false; initial-value: 0px; }');
   CheckSheet('@container card (min-width: 400px) { a { } }', '@container card (min-width: 400px) {'#10'  a { }'#10'}');
+  CheckSheet('@scope (.card) to (.content) { img { color: red } }',
+    '@scope (.card) to (.content) {'#10'  img { color: red; }'#10'}');
+  CheckSheet('@scope { :scope > p { color: red } }', '@scope {'#10'  :scope > p { color: red; }'#10'}');
+  CheckSheet('@starting-style { p { opacity: 0 } }', '@starting-style {'#10'  p { opacity: 0; }'#10'}');
+  CheckSheet('@counter-style thumbs { system: cyclic; symbols: "a" B; suffix: " "; bogus: 1 }',
+    '@counter-style thumbs { system: cyclic; suffix: " "; symbols: "a" B; }');
+  CheckSheet('@counter-style decimal { system: cyclic }', '');
+  CheckSheet('@font-palette-values --x { font-family: Bixa; base-palette: 1; }',
+    '@font-palette-values --x { font-family: Bixa; base-palette: 1; }');
+  CheckSheet('@font-feature-values Font One { @styleset { nice-style: 12; bad: x; } }',
+    '@font-feature-values Font One { @styleset { nice-style: 12; } }');
   CheckSheet('a { --x: { a: b }; --y:; --z:  1px  2px }', 'a { --x: { a: b }; --y: ; --z: 1px 2px; }');
   CheckSheet('<!-- a { } -->', 'a { }');
   CheckSheet('a[href^="http" i]:nth-child(2n+1 of .x):not(.y) ~ b { }',

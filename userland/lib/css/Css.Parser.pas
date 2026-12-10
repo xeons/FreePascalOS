@@ -56,7 +56,8 @@ implementation
 
 uses
   SysUtils, Css.Atoms, Css.Keywords, Css.Tokenizer, Css.Values, Css.ValueParser, Css.Selectors, Css.Properties,
-  Css.SelectorParser, Css.MediaQueries, Css.Supports, Css.Serialization, Css.TextParsers, Css.Images;
+  Css.SelectorParser, Css.MediaQueries, Css.Supports, Css.Serialization, Css.TextParsers, Css.Images,
+  Css.CounterStyles, Css.FontFeatureRules;
 
 type
   TPhase = (phImports, phNamespaces, phRules);
@@ -65,6 +66,8 @@ type
     Source: string;
     Sheet: TCssStyleSheet;
     Phase: TPhase;
+    { How many @scope rules are around the rules being parsed. }
+    ScopeDepth: Integer;
   end;
 
   TBlockMode = (
@@ -212,6 +215,11 @@ function SelectorContext(const Parser: TSheetParser; StyleParent: TCssStyleRule)
 begin
   Result.Namespaces := Parser.Sheet.Namespaces;
   Result.Nested := StyleParent <> nil;
+  { A @scope rule's selectors are relative to its root, as nested ones to
+    '&'. }
+  Result.InScope := (StyleParent = nil) and (Parser.ScopeDepth > 0);
+  if Result.InScope then
+    Result.Nested := True;
   if StyleParent <> nil then
     Result.NestingParent := StyleParent.Selectors
   else
@@ -658,6 +666,42 @@ begin
   ParseDeclarationsInto(Block, Result.Declarations);
 end;
 
+{ @scope's prelude: [(<scope-start>)]? [to (<scope-end>)]? }
+function ParseScopePrelude(var Parser: TSheetParser; Prelude: TCssTokenCursor; Rule: TCssScopeRule): Boolean;
+var
+  Token: PCssToken;
+  Context: TCssSelectorContext;
+
+  function ParenthesizedList(out List: TCssSelectorList): Boolean;
+  begin
+    List := nil;
+    Prelude.SkipWhitespace;
+    if Prelude.PeekKind <> tkOpenParen then
+      Exit(False);
+    Token := Prelude.Next;
+    List := ParseSelectorList(Prelude.Contents(Token), Context);
+    Result := List <> nil;
+  end;
+
+begin
+  Result := False;
+  Context := Default(TCssSelectorContext);
+  Context.Namespaces := Parser.Sheet.Namespaces;
+  Prelude.SkipWhitespace;
+  if Prelude.PeekKind = tkOpenParen then
+    if not ParenthesizedList(Rule.Start) then
+      Exit;
+  Prelude.SkipWhitespace;
+  if (Prelude.PeekKind = tkIdent) and AsciiSameText(Prelude.Peek^.Text, 'to') then
+  begin
+    Prelude.Next;
+    { The limit is matched with the root as :scope. }
+    if not ParenthesizedList(Rule.Limit) then
+      Exit;
+  end;
+  Result := Prelude.AtEndIgnoringWhitespace;
+end;
+
 function ParseContainer(var Parser: TSheetParser; Prelude: TCssTokenCursor; Rule: TCssContainerRule): Boolean;
 var
   Token: PCssToken;
@@ -818,6 +862,39 @@ begin
       ParseBlock(Parser, Block, bmRules, Group, nil, nil);
     Rule := Group;
   end
+  else if HasBlock and not Nested and (Name = 'scope') then
+  begin
+    Group := TCssScopeRule.Create(rkScope);
+    if not ParseScopePrelude(Parser, Prelude, TCssScopeRule(Group)) then
+    begin
+      Group.Free;
+      Exit;
+    end;
+    Group.Sheet := Parser.Sheet;
+    Inc(Parser.ScopeDepth);
+    try
+      ParseBlock(Parser, Block, bmRules, Group, nil, nil);
+    finally
+      Dec(Parser.ScopeDepth);
+    end;
+    Rule := Group;
+  end
+  else if HasBlock and (Name = 'starting-style') and Prelude.AtEndIgnoringWhitespace then
+  begin
+    Group := TCssStartingStyleRule.Create(rkStartingStyle);
+    Group.Sheet := Parser.Sheet;
+    if Nested then
+      ParseBlock(Parser, Block, bmNestedGroup, Group, nil, StyleParent)
+    else
+      ParseBlock(Parser, Block, bmRules, Group, nil, nil);
+    Rule := Group;
+  end
+  else if HasBlock and not Nested and (Name = 'counter-style') then
+    Rule := ParseCounterStyleRule(Prelude, Block)
+  else if HasBlock and not Nested and (Name = 'font-palette-values') then
+    Rule := ParseFontPaletteValuesRule(Prelude, Block)
+  else if HasBlock and not Nested and (Name = 'font-feature-values') then
+    Rule := ParseFontFeatureValuesRule(Prelude, Block)
   else if HasBlock and not Nested and (Name = 'font-face') then
     Rule := ParseFontFace(Parser, Block)
   else if HasBlock and not Nested and ((Name = 'keyframes') or (Name = '-webkit-keyframes')) then
@@ -928,6 +1005,7 @@ begin
   Parser.Sheet := TCssStyleSheet.Create(Origin);
   Parser.Sheet.Href := Href;
   Parser.Phase := phImports;
+  Parser.ScopeDepth := 0;
   Tokens := TokenizeCss(Parser.Source);
   Cursor := TCssTokenCursor.Create(Tokens);
   while not Cursor.AtEnd do

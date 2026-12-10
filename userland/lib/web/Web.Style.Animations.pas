@@ -110,6 +110,9 @@ type
       keyframes inherit from. Keeps or drops the node's BaseStyle and
       animation state. }
     function Animate(Element: TElement; OldBase, OldShown, NewBase, ParentStyle: TCssComputedStyle): TCssComputedStyle;
+    { Animate from OldBase (nil for an element's first style). }
+    function AnimateFrom(Element: TElement; OldBase, OldShown, NewBase,
+      ParentStyle: TCssComputedStyle): TCssComputedStyle;
     { Something runs (a frame is wanted). }
     function Running: Boolean;
     { Time moved: elements with running effects are marked for their
@@ -798,7 +801,24 @@ begin
   end;
 end;
 
+{ An element's first style transitions from its starting style (the
+  @starting-style rules), when it has one. }
 function TStyleAnimations.Animate(Element: TElement; OldBase, OldShown, NewBase,
+  ParentStyle: TCssComputedStyle): TCssComputedStyle;
+var
+  Starting: TCssComputedStyle;
+begin
+  if (OldBase <> nil) or not HasTransitions(NewBase) then
+    Exit(AnimateFrom(Element, OldBase, OldShown, NewBase, ParentStyle));
+  Starting := FEngine.ResolveStartingStyle(Element, ParentStyle);
+  try
+    Result := AnimateFrom(Element, Starting, Starting, NewBase, ParentStyle);
+  finally
+    Starting.Release;
+  end;
+end;
+
+function TStyleAnimations.AnimateFrom(Element: TElement; OldBase, OldShown, NewBase,
   ParentStyle: TCssComputedStyle): TCssComputedStyle;
 var
   Data: PNodeData;

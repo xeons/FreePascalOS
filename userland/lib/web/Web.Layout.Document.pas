@@ -876,7 +876,7 @@ begin
     RebuildDirtyBoxes(FDocument);
   if FBoxesChanged then
   begin
-    ResolveGeneratedContent(FRoot);
+    ResolveGeneratedContent(FRoot, @FStyler.Engine.Rules.FindCounterStyle);
     FBoxesChanged := False;
     Inc(FPaintVersion);
   end;

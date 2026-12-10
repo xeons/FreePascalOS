@@ -45,7 +45,8 @@ type
   TCssOrigin = (coUserAgent, coUser, coAuthor);
 
   TCssRuleKind = (rkStyle, rkNestedDeclarations, rkMedia, rkSupports, rkContainer, rkLayerBlock,
-    rkLayerStatement, rkImport, rkNamespace, rkFontFace, rkKeyframes, rkKeyframe, rkPage, rkProperty);
+    rkLayerStatement, rkImport, rkNamespace, rkFontFace, rkKeyframes, rkKeyframe, rkPage, rkProperty, rkScope,
+    rkStartingStyle, rkCounterStyle, rkFontPaletteValues, rkFontFeatureValues);
 
   TCssStyleSheet = class;
   TCssRule = class;
@@ -119,6 +120,28 @@ type
     function Serialize(const Indent: string = ''): string; override;
   end;
 
+  { @scope (start) to (limit): its style rules apply only to elements
+    under a scoping root (an element matching Start) and not at or under
+    a scoping limit (an element under the root matching Limit). }
+  TCssScopeRule = class(TCssGroupingRule)
+  public
+    { nil: the root is the parent of the style sheet's owner node (taken
+      as the root element). }
+    Start: TCssSelectorList;
+    Limit: TCssSelectorList;
+    destructor Destroy; override;
+    { The @scope around this one, nil for none. }
+    function OuterScope: TCssScopeRule;
+    function Serialize(const Indent: string = ''): string; override;
+  end;
+
+  { @starting-style: rules for an element's style before its first style
+    (where transitions start from), not part of the normal cascade. }
+  TCssStartingStyleRule = class(TCssGroupingRule)
+  public
+    function Serialize(const Indent: string = ''): string; override;
+  end;
+
   TCssLayerStatementRule = class(TCssRule)
   public
     Names: array of string;
@@ -153,6 +176,22 @@ type
     Text: string;
     { A generic parse of the value, nil when it has none. }
     Value: TCssValue;
+  end;
+
+  TCssDescriptorArray = array of TCssDescriptor;
+
+  { An at-rule of descriptors after an optional name (@counter-style,
+    @font-palette-values). }
+  TCssDescriptorRule = class(TCssRule)
+  public
+    Name: string;
+    Descriptors: TCssDescriptorArray;
+    destructor Destroy; override;
+    { The descriptor's value, nil when absent; Index of the last one. }
+    function Descriptor(const DescriptorName: string): TCssValue;
+    function HasDescriptor(const DescriptorName: string): Boolean;
+    { Name: the descriptors in Order (others left out). }
+    function SerializeDescriptors(const Order: array of string): string;
   end;
 
   TCssUnicodeRange = record
@@ -230,13 +269,19 @@ var
   { Called with a rule's or sheet's HostData as it is freed. }
   CssHostDataFreed: procedure(HostData: Pointer) = nil;
 
+{ The descriptors of a block (name: value; ...), each with its text and a
+  generic parse; later ones of a name replace earlier ones. Accepted
+  (when given) filters the names. }
+function ParseDescriptors(Block: TCssTokenCursor; const Accepted: array of string): TCssDescriptorArray;
+procedure ReleaseDescriptors(var Descriptors: TCssDescriptorArray);
+
 { Sets the sheet of Rule and of every rule inside it. }
 procedure SetRuleSheet(Rule: TCssRule; Sheet: TCssStyleSheet);
 
 implementation
 
 uses
-  SysUtils, Css.Serialization, Css.Keywords;
+  SysUtils, Css.Serialization, Css.Keywords, Css.ValueParser;
 
 { ---- rules ---- }
 
@@ -372,6 +417,155 @@ destructor TCssMediaRule.Destroy;
 begin
   inherited Destroy;
   Media.Free;
+end;
+
+destructor TCssScopeRule.Destroy;
+begin
+  inherited Destroy;
+  Start.Free;
+  Limit.Free;
+end;
+
+function TCssScopeRule.OuterScope: TCssScopeRule;
+var
+  Rule: TCssRule;
+begin
+  Rule := Parent;
+  while (Rule <> nil) and not (Rule is TCssScopeRule) do
+    Rule := Rule.Parent;
+  Result := TCssScopeRule(Rule);
+end;
+
+function TCssScopeRule.Serialize(const Indent: string): string;
+begin
+  Result := '@scope ';
+  if Start <> nil then
+    Result := Result + '(' + Start.Serialize + ') ';
+  if Limit <> nil then
+    Result := Result + 'to (' + Limit.Serialize + ') ';
+  Result := Result + '{' + #10 + SerializeChildren(Indent) + Indent + '}';
+end;
+
+function TCssStartingStyleRule.Serialize(const Indent: string): string;
+begin
+  Result := '@starting-style {' + #10 + SerializeChildren(Indent) + Indent + '}';
+end;
+
+destructor TCssDescriptorRule.Destroy;
+begin
+  ReleaseDescriptors(Descriptors);
+  inherited Destroy;
+end;
+
+function TCssDescriptorRule.Descriptor(const DescriptorName: string): TCssValue;
+var
+  Index: Integer;
+begin
+  for Index := 0 to High(Descriptors) do
+    if Descriptors[Index].Name = DescriptorName then
+      Exit(Descriptors[Index].Value);
+  Result := nil;
+end;
+
+function TCssDescriptorRule.HasDescriptor(const DescriptorName: string): Boolean;
+var
+  Index: Integer;
+begin
+  for Index := 0 to High(Descriptors) do
+    if Descriptors[Index].Name = DescriptorName then
+      Exit(True);
+  Result := False;
+end;
+
+function TCssDescriptorRule.SerializeDescriptors(const Order: array of string): string;
+var
+  OrderIndex, Index: Integer;
+  Text: string;
+begin
+  Result := '';
+  for OrderIndex := 0 to High(Order) do
+    for Index := 0 to High(Descriptors) do
+      if Descriptors[Index].Name = Order[OrderIndex] then
+      begin
+        if Descriptors[Index].Value <> nil then
+          Text := Descriptors[Index].Value.Serialize
+        else
+          Text := Descriptors[Index].Text;
+        Result := Result + ' ' + Descriptors[Index].Name + ': ' + Text + ';';
+      end;
+end;
+
+function ParseDescriptors(Block: TCssTokenCursor; const Accepted: array of string): TCssDescriptorArray;
+var
+  Token: PCssToken;
+  Name: string;
+  ValueStart, Index, Found: Integer;
+  Value: TCssTokenCursor;
+  Parsed: TCssValue;
+  Known: Boolean;
+begin
+  Result := nil;
+  while not Block.AtEnd do
+  begin
+    Block.SkipWhitespace;
+    if Block.AtEnd then
+      Break;
+    Token := Block.Next;
+    if Token^.Kind <> tkIdent then
+    begin
+      while not Block.AtEnd and (Block.Next^.Kind <> tkSemicolon) do
+        ;
+      Continue;
+    end;
+    Name := AsciiLowercase(Token^.Text);
+    Block.SkipWhitespace;
+    if Block.PeekKind <> tkColon then
+    begin
+      while not Block.AtEnd and (Block.Next^.Kind <> tkSemicolon) do
+        ;
+      Continue;
+    end;
+    Inc(Block.Position);
+    ValueStart := Block.Position;
+    while not Block.AtEnd and (Block.PeekKind <> tkSemicolon) do
+      Block.Next;
+    Value := TrimRange(TCssTokenCursor.CreateRange(Block.Tokens, ValueStart, Block.Position));
+    if Block.PeekKind = tkSemicolon then
+      Inc(Block.Position);
+    Known := Length(Accepted) = 0;
+    for Index := 0 to High(Accepted) do
+      if Accepted[Index] = Name then
+        Known := True;
+    if not Known or Value.AtEndIgnoringWhitespace then
+      Continue;
+    Parsed := ParseGenericValue(Value);
+    if (Parsed <> nil) and not Value.AtEndIgnoringWhitespace then
+      ReleaseValue(Parsed);
+    Found := -1;
+    for Index := 0 to High(Result) do
+      if Result[Index].Name = Name then
+        Found := Index;
+    if Found < 0 then
+    begin
+      Found := Length(Result);
+      SetLength(Result, Found + 1);
+    end
+    else
+      ReleaseValue(Result[Found].Value);
+    Result[Found].Name := Name;
+    Value.Position := ValueStart;
+    Result[Found].Text := Trim(SerializeTokens(TrimRange(Value)));
+    Result[Found].Value := Parsed;
+  end;
+end;
+
+procedure ReleaseDescriptors(var Descriptors: TCssDescriptorArray);
+var
+  Index: Integer;
+begin
+  for Index := 0 to High(Descriptors) do
+    ReleaseValue(Descriptors[Index].Value);
+  Descriptors := nil;
 end;
 
 function TCssMediaRule.Serialize(const Indent: string): string;

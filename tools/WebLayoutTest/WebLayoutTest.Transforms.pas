@@ -67,8 +67,11 @@ const
     '#spin { animation: turn 4s linear infinite; position:absolute; left:0; top:100px; width:100px; height:10px;' +
     ' background:#0000ff }' +
     '@keyframes turn { to { transform: rotate(360deg) } }' +
+    '#enter { position:absolute; left:150px; top:150px; width:50px; height:50px; background:#ffffff;' +
+    ' transition: background-color 1s linear }' +
+    '@starting-style { #enter { background:#000000 } }' +
     '</style></head><body style="margin:0;background:#ffffff">' +
-    '<div id=fade></div><div id=move></div><div id=spin></div></body>';
+    '<div id=fade></div><div id=move></div><div id=spin></div><div id=enter></div></body>';
 
 type
   TTestClock = class
@@ -179,6 +182,8 @@ begin
     Check(Layout.AnimationsRunning, 'animation: running');
     Frame(1500);
     CheckPixelNear(Surface, 25, 25, RgbColor(128, 128, 128), 4, 'animation: half way at 0.5 s');
+    CheckPixelNear(Surface, 175, 175, RgbColor(128, 128, 128), 4,
+      'transition: a first style starts from the @starting-style one');
     Frame(1750);
     CheckPixelNear(Surface, 25, 25, RgbColor(64, 64, 64), 4, 'animation: three quarters at 0.75 s');
     Frame(2500);

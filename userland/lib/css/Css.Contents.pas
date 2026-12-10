@@ -72,6 +72,8 @@ uses
   Css.MediaQueries,
   Css.Supports,
   Css.Stylesheets,
+  Css.CounterStyles,
+  Css.FontFeatureRules,
   Css.Parser,
   Css.UserAgentStyleSheet,
   Css.RuleIndex,

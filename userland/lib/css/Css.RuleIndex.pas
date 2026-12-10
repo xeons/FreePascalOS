@@ -45,7 +45,7 @@ interface
 
 uses
   Css.Atoms, Css.Selectors, Css.Declarations, Css.Stylesheets, Css.MediaQueries, Css.ElementAdapter,
-  Css.PointerMaps;
+  Css.PointerMaps, Css.CounterStyles;
 
 type
   TCssRuleEntry = record
@@ -62,6 +62,11 @@ type
       the ones around it must hold for the element
       (Css.ContainerQueries). }
     Container: TCssContainerRule;
+    { The innermost @scope around the rule, nil for none: the element
+      must be in one of its scopes (Css.StyleEngine). }
+    Scope: TCssScopeRule;
+    { Inside @starting-style: only for an element's starting style. }
+    Starting: Boolean;
   end;
   PCssRuleEntry = ^TCssRuleEntry;
 
@@ -97,6 +102,12 @@ type
     { The @container being indexed, and how many entries have one. }
     FContainer: TCssContainerRule;
     FContainerEntries: Integer;
+    { The @scope and @starting-style being indexed, and how many entries
+      have them. }
+    FScope: TCssScopeRule;
+    FStarting: Boolean;
+    FScopeEntries, FStartingEntries: Integer;
+    FCounterStyles: array of TCssCounterStyleRule;
     procedure AddToBucket(Kind: Integer; Key: TCssAtom; Entry: LongInt);
     procedure AddEntry(Selector: TCssComplexSelector; Block: TCssDeclarationBlock; Specificity: LongWord;
       Origin: TCssOrigin; Layer: LongInt);
@@ -125,6 +136,8 @@ type
       out Count: Integer);
     function Entry(Index: Integer): PCssRuleEntry; inline;
     function FindKeyframes(const Name: string): TCssKeyframesRule;
+    { The last @counter-style of a name, nil for none. }
+    function FindCounterStyle(const Name: string): TCssCounterStyleRule;
     function FontFaceCount: Integer;
     function FontFace(Index: Integer): TCssFontFaceRule;
     function FindRegisteredProperty(Name: TCssAtom; out Registered: TCssRegisteredProperty): Boolean;
@@ -134,6 +147,8 @@ type
     property Count: Integer read FCount;
     { Entries inside @container rules: styles depend on container sizes. }
     property ContainerEntryCount: Integer read FContainerEntries;
+    property ScopeEntryCount: Integer read FScopeEntries;
+    property StartingEntryCount: Integer read FStartingEntries;
     function Bytes: PtrUInt;
   end;
 
@@ -175,6 +190,11 @@ begin
   FCount := 0;
   FContainerEntries := 0;
   FContainer := nil;
+  FScope := nil;
+  FStarting := False;
+  FScopeEntries := 0;
+  FStartingEntries := 0;
+  FCounterStyles := nil;
   for Kind := 0 to 2 do
     FBucketMaps[Kind].Clear;
   FBuckets := nil;
@@ -242,6 +262,12 @@ begin
   FEntries[Index].Container := FContainer;
   if FContainer <> nil then
     Inc(FContainerEntries);
+  FEntries[Index].Scope := FScope;
+  if FScope <> nil then
+    Inc(FScopeEntries);
+  FEntries[Index].Starting := FStarting;
+  if FStarting then
+    Inc(FStartingEntries);
   { The most selective key of the subject compound. }
   KeyKind := -1;
   Key := NoAtom;
@@ -366,6 +392,8 @@ var
   Target: LongInt;
   Registered: TCssRegisteredProperty;
   Saved: TCssContainerRule;
+  SavedScope: TCssScopeRule;
+  SavedStarting: Boolean;
 begin
   case Rule.Kind of
     rkStyle:
@@ -404,6 +432,31 @@ begin
       end;
     rkLayerBlock:
       AddRules(TCssGroupingRule(Rule).Rules, Origin, DeclareLayer(Layer, TCssLayerBlockRule(Rule).Name));
+    rkScope:
+      begin
+        SavedScope := FScope;
+        FScope := TCssScopeRule(Rule);
+        try
+          AddRules(TCssGroupingRule(Rule).Rules, Origin, Layer);
+        finally
+          FScope := SavedScope;
+        end;
+      end;
+    rkStartingStyle:
+      begin
+        SavedStarting := FStarting;
+        FStarting := True;
+        try
+          AddRules(TCssGroupingRule(Rule).Rules, Origin, Layer);
+        finally
+          FStarting := SavedStarting;
+        end;
+      end;
+    rkCounterStyle:
+      begin
+        SetLength(FCounterStyles, Length(FCounterStyles) + 1);
+        FCounterStyles[High(FCounterStyles)] := TCssCounterStyleRule(Rule);
+      end;
     rkLayerStatement:
       begin
         Statement := TCssLayerStatementRule(Rule);
@@ -564,6 +617,16 @@ begin
   for Index := High(FKeyframes) downto 0 do
     if FKeyframes[Index].Name = Name then
       Exit(FKeyframes[Index]);
+  Result := nil;
+end;
+
+function TCssRuleIndex.FindCounterStyle(const Name: string): TCssCounterStyleRule;
+var
+  Index: Integer;
+begin
+  for Index := High(FCounterStyles) downto 0 do
+    if FCounterStyles[Index].Name = Name then
+      Exit(FCounterStyles[Index]);
   Result := nil;
 end;
 

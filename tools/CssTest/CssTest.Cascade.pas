@@ -36,7 +36,7 @@ uses
   SysUtils, Math, TestChecks, Css.Atoms, Css.Keywords, Css.Tokens, Css.Tokenizer, Css.Colors, Css.ColorParser,
   Css.Values, Css.PropertyIds, Css.Properties, Css.Stylesheets, Css.Parser, Css.MediaQueries,
   Css.ElementAdapter, Css.ComputedValues, Css.ComputedStyle, Css.StyleEngine, Css.Supports, Css.Selectors,
-  Css.CustomProperties, Css.Serialization, Css.NameInvalidation, CssTest.Tree;
+  Css.CustomProperties, Css.Serialization, Css.NameInvalidation, Css.RuleIndex, Css.CounterStyles, CssTest.Tree;
 
 type
   TStyler = record
@@ -488,6 +488,93 @@ begin
   end;
 end;
 
+{ @scope: rules reach elements under a scoping root and not at or under
+  its limit; :scope and '&' are the root; @starting-style rules only
+  give the starting style. }
+procedure TestScopesAndStartingStyle;
+var
+  S: TStyler;
+  Html, Card, Inside, Content, Below, Outside: TTestElement;
+  Starting: TCssComputedStyle;
+begin
+  StartStyler(S, False);
+  try
+    Html := AddElement(nil, 'html', []);
+    S.Root := Html;
+    Card := AddElement(Html, 'div', ['class', 'card']);
+    Inside := AddElement(Card, 'p', []);
+    Content := AddElement(Card, 'div', ['class', 'content']);
+    Below := AddElement(Content, 'p', []);
+    Outside := AddElement(Html, 'p', []);
+    AddSheet(S, '@scope (.card) to (.content) { p { margin-top: 5px } :scope { margin-left: 3px }'#10 +
+      ' & > p { margin-right: 2px } .content { margin-bottom: 4px } }'#10 +
+      '@starting-style { p { opacity: 0 } }', coAuthor);
+    StyleAll(S);
+    CheckComputed(Inside, 'margin-top', '5px', 'scope: an element in the scope');
+    CheckComputed(Below, 'margin-top', '0px', 'scope: under the limit');
+    CheckComputed(Outside, 'margin-top', '0px', 'scope: outside the root');
+    CheckComputed(Card, 'margin-left', '3px', 'scope: :scope is the root');
+    CheckComputed(Card, 'margin-top', '0px', 'scope: the root is not under itself');
+    CheckComputed(Inside, 'margin-right', '2px', 'scope: & is the root');
+    CheckComputed(Content, 'margin-bottom', '0px', 'scope: the limit element is out of scope');
+    CheckComputed(Inside, 'opacity', '1', 'starting style: not in the normal cascade');
+    Starting := S.Engine.ResolveStartingStyle(Inside, Card.Style);
+    Check((Starting <> nil) and (Starting.SerializeProperty(cpOpacity) = '0'), 'starting style: the @starting-style rule');
+    Starting.Release;
+    Starting := S.Engine.ResolveStartingStyle(Card, Html.Style);
+    Check(Starting = nil, 'starting style: none without a matching rule');
+  finally
+    StopStyler(S);
+  end;
+end;
+
+{ @counter-style systems, ranges, padding, negatives and fallbacks. }
+procedure TestCounterStyles;
+var
+  Sheet: TCssStyleSheet;
+  Index: TCssRuleIndex;
+
+  procedure CheckMarker(Value: Integer; const Name, Expected: string);
+  var
+    Actual: string;
+  begin
+    Actual := CounterMarkerText(Value, Name, @Index.FindCounterStyle);
+    Check(Actual = Expected, 'counter style: ' + Name + ' ' + IntToStr(Value) + ' is "' + Expected + '"');
+    if Actual <> Expected then
+      WriteLn('     got: "', Actual, '"');
+  end;
+
+begin
+  Sheet := ParseStyleSheet('@counter-style thumbs { system: cyclic; symbols: "a" "b"; suffix: " "; }'#10 +
+    '@counter-style paren { system: extends decimal; prefix: "("; suffix: ") "; }'#10 +
+    '@counter-style two { system: fixed 1; symbols: x y; }'#10 +
+    '@counter-style letters { system: alphabetic; symbols: a b c; }'#10 +
+    '@counter-style binary { system: numeric; symbols: "0" "1"; pad: 4 "0"; negative: "(" ")"; }'#10 +
+    '@counter-style stars { system: symbolic; symbols: "*"; range: 1 3; }'#10 +
+    '@counter-style coins { system: additive; additive-symbols: 10 X, 5 V, 1 I; }', coAuthor);
+  Index := TCssRuleIndex.Create;
+  try
+    Index.Build([Sheet], DefaultMediaEnvironment);
+    CheckMarker(3, 'thumbs', 'a ');
+    CheckMarker(4, 'thumbs', 'b ');
+    CheckMarker(7, 'paren', '(7) ');
+    CheckMarker(2, 'two', 'y. ');
+    CheckMarker(3, 'two', '3. ');
+    CheckMarker(4, 'letters', 'aa. ');
+    CheckMarker(5, 'binary', '0101. ');
+    CheckMarker(-2, 'binary', '(0010). ');
+    CheckMarker(2, 'stars', '**. ');
+    CheckMarker(4, 'stars', '4. ');
+    CheckMarker(17, 'coins', 'XVII. ');
+    CheckMarker(3, 'disc', #$E2#$80#$A2' ');
+    CheckMarker(3, 'unknown', '3. ');
+    Check(CounterText(4, 'lower-roman', @Index.FindCounterStyle) = 'iv', 'counter style: lower-roman 4 is iv');
+  finally
+    Index.Free;
+    Sheet.Free;
+  end;
+end;
+
 procedure TestWhiteSpace;
 var
   S: TStyler;
@@ -807,6 +894,8 @@ begin
   TestMediaQueries;
   TestColorSchemes;
   TestWhiteSpace;
+  TestScopesAndStartingStyle;
+  TestCounterStyles;
   TestContainerQueries;
   TestResolvedValues;
   TestColors;

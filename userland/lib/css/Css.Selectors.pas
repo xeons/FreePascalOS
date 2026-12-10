@@ -135,6 +135,9 @@ type
       bloom filter's quick rejection); 0 ends the list. }
     AncestorHashes: array[0..3] of LongWord;
     IsRelative: Boolean;
+    { A @scope rule's selector given its leading '&' (the scoping root)
+      by the parser: written without it. }
+    ImplicitScope: Boolean;
     destructor Destroy; override;
     { Specificity and ancestor hashes, once the compounds are in place. }
     procedure Finish;
@@ -487,7 +490,7 @@ var
 begin
   Result := '';
   Last := High(Compounds);
-  if IsRelative then
+  if IsRelative or ImplicitScope then
   begin
     { The anchor compound is left out; its combinator leads. }
     Dec(Last);
