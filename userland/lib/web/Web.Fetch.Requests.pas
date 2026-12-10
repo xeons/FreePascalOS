@@ -98,6 +98,10 @@ type
     { The top-level document's origin (its site, for cookies). }
     TopLevelOrigin: TUrlOrigin;
     HasTopLevelOrigin: Boolean;
+    { The document or one of its ancestors is not same-site with the
+      top-level document: its site for cookies is none (RFC 6265bis
+      5.2.1), every request it makes is cross-site. }
+    CrossSiteAncestry: Boolean;
     { The environment's id for service workers (Client.id; '' until the
       service worker registry gives it one) and the service worker that
       controls it (0: none). }
@@ -108,6 +112,9 @@ type
     { A client for a document at Url (its own origin unless Origin given). }
     class function ForDocument(constref Url: TUrlRecord): TFetchClient;
     procedure SetDocumentUrl(constref Url: TUrlRecord);
+    { A frame's document: CrossSiteAncestry from its parent document's
+      client and whether its origin is same-site with the top level. }
+    procedure NoteFrameAncestry(Parent: TFetchClient);
   end;
 
   TFetchRequest = class
@@ -172,6 +179,9 @@ function HttpCacheModeOf(Mode: TFetchCacheMode): THttpCacheMode;
 
 implementation
 
+uses
+  Http.PublicSuffixes;
+
 constructor TFetchClient.Create;
 begin
   inherited Create;
@@ -203,6 +213,14 @@ begin
     TopLevelOrigin := Origin;
     HasTopLevelOrigin := True;
   end;
+end;
+
+procedure TFetchClient.NoteFrameAncestry(Parent: TFetchClient);
+begin
+  CrossSiteAncestry := ((Parent <> nil) and Parent.CrossSiteAncestry) or not HasTopLevelOrigin or
+    Origin.Opaque or TopLevelOrigin.Opaque or (Origin.Scheme <> TopLevelOrigin.Scheme) or
+    (Origin.Host.Kind <> UrlHostDomain) or (TopLevelOrigin.Host.Kind <> UrlHostDomain) or
+    not HostsAreSameSite(SerializeHost(Origin.Host), SerializeHost(TopLevelOrigin.Host));
 end;
 
 constructor TFetchRequest.Create(const AMethod: string; constref AUrl: TUrlRecord);

@@ -268,7 +268,7 @@ function BreakRulesOf(Style: TCssComputedStyle): TBreakRules;
 var
   WhiteSpace, WordBreak: TCssKeyword;
 begin
-  WhiteSpace := Style.Keyword(cpWhiteSpace);
+  WhiteSpace := Style.WhiteSpace;
   WordBreak := Style.Keyword(cpWordBreak);
   Result.Wrap := not KeywordIn(WhiteSpace, [kwNowrap, kwPre]);
   Result.BreakAll := WordBreak = kwBreakAll;
@@ -305,7 +305,7 @@ var
 
 begin
   Style := Box.Style;
-  WhiteSpace := Style.Keyword(cpWhiteSpace);
+  WhiteSpace := Style.WhiteSpace;
   Collapsible := not KeywordIn(WhiteSpace, [kwPre, kwPreWrap, kwBreakSpaces]);
   Processed := ProcessWhiteSpace(State, SourceTextOf(Box), WhiteSpace);
   Processed := TransformText(Processed, Style.Keyword(cpTextTransform), State.AtWordStart);
@@ -387,7 +387,13 @@ begin
     if bfOutsideMarker in Box.Flags then
       Exit;
     if Box.IsFloating then
-      State.Items.Add(ikFloat, Box)
+    begin
+      { CanBreakAfter on a float: whether the box it is in wraps (in a
+        nowrap or pre box the line's end is not known yet where the
+        float is met). }
+      Item := State.Items.Add(ikFloat, Box);
+      Item^.CanBreakAfter := (Box.Parent = nil) or (Box.Parent.Style = nil) or BreakRulesOf(Box.Parent.Style).Wrap;
+    end
     else if Box.IsAbsolutelyPositioned then
       State.Items.Add(ikAbsolute, Box)
     else if Box.IsInlineLevel then

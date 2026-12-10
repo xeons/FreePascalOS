@@ -73,6 +73,8 @@ type
     { Unix time; 0: a session cookie. }
     Expires: Int64;
     Secure, HttpOnly: Boolean;
+    { The top-level site whose partition it is in ('': the site's own). }
+    Partition: string;
   end;
   TCookieInfoList = array of TCookieInfo;
 
@@ -151,7 +153,7 @@ procedure ClearHttpCache;
 function HttpCacheBytes: Int64;
 procedure SetHttpCacheLimit(Bytes: Int64);
 function ListCookies: TCookieInfoList;
-procedure RemoveCookie(const Host, Name, Path: string);
+procedure RemoveCookie(const Host, Name, Path: string; const Partition: string = '');
 procedure ClearCookies;
 { Which cookies are kept and sent; an exception names a host or a parent
   domain (example.com covers www.example.com), the longest matching one
@@ -518,17 +520,18 @@ begin
       Result[Index].Expires := 0;
     Result[Index].Secure := Cookies[Index].Secure;
     Result[Index].HttpOnly := Cookies[Index].HttpOnly;
+    Result[Index].Partition := Cookies[Index].PartitionKey;
   end;
 end;
 
-procedure RemoveCookie(const Host, Name, Path: string);
+procedure RemoveCookie(const Host, Name, Path, Partition: string);
 var
   Domain: string;
 begin
   Domain := LowerCase(Host);
   if (Domain <> '') and (Domain[1] = '.') then
     Delete(Domain, 1, 1);
-  ActiveCookies.RemoveCookie(Domain, Name, Path);
+  ActiveCookies.RemoveCookie(Domain, Name, Path, Partition);
 end;
 
 procedure ClearCookies;

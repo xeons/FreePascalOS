@@ -327,6 +327,8 @@ begin
   Options.CookieContext.SameSite := Request.SameSite;
   Options.CookieContext.SafeMethod := True;
   Options.CookieContext.HttpApi := True;
+  Options.CookieContext.TopLevelSite := Request.TopLevelSite;
+  Options.CookieContext.PartitionThirdParty := True;
   if FNetwork.AcceptLanguage <> '' then
   begin
     SetLength(Options.ExtraFields, 1);

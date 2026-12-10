@@ -575,9 +575,11 @@ begin
   Result := JsUndefined;
 end;
 
+{ The window of the document's browsing context: null for a document
+  without one, and for one whose frame was removed. }
 function Document_get_defaultView(var Call: TBindingCall): TJsValue;
 begin
-  if ThisDocument(Call) = Context(Call).Document then
+  if (ThisDocument(Call) = Context(Call).Document) and not Context(Call).Closed then
     Result := JsObjectValue(Context(Call).Engine.GlobalObject)
   else
     Result := JsNull;

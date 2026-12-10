@@ -60,6 +60,9 @@ type
     NestingParent: TCssSelectorList;
     { Whether the selectors belong to a nested rule (relative to '&'). }
     Nested: Boolean;
+    { Whether the selectors are a @scope rule's: relative to the scoping
+      root unless they name it (:scope) or '&'. }
+    InScope: Boolean;
   end;
 
 { The selectors of Cursor's whole range, or nil when they are invalid. }
@@ -80,6 +83,8 @@ type
     Context: TCssSelectorContext;
     { Inside :is/:where/:not/:has, where pseudo-elements are not allowed. }
     Depth: Integer;
+    { Inside :has(), where another :has() is not allowed. }
+    InHas: Boolean;
   end;
 
 function ParseList(var Parser: TSelectorParser; Cursor: TCssTokenCursor; Mode: TListMode): TCssSelectorList; forward;
@@ -363,8 +368,12 @@ begin
       end;
     pcHas:
       begin
+        if Parser.InHas then
+          Exit;
         Inc(Parser.Depth);
+        Parser.InHas := True;
         Simple.Arguments := ParseList(Parser, Arguments, lmRelative);
+        Parser.InHas := False;
         Dec(Parser.Depth);
         Result := Simple.Arguments <> nil;
       end;
@@ -456,6 +465,17 @@ begin
           Simple.Languages[High(Simple.Languages)] := Item^.Text;
         until False;
         Result := Length(Simple.Languages) > 0;
+      end;
+    { ::highlight(name); ::view-transition-*(name or *) }
+    peHighlight, peViewTransitionGroup, peViewTransitionImagePair, peViewTransitionOld, peViewTransitionNew:
+      begin
+        Item := Arguments.NextNonWhitespace;
+        if (Item^.Kind = tkIdent) or ((Simple.PseudoElement <> peHighlight) and IsDelim(Item, '*')) then
+        begin
+          SetLength(Simple.Languages, 1);
+          Simple.Languages[0] := Item^.Text;
+          Result := Arguments.NextNonWhitespace^.Kind = tkEof;
+        end;
       end;
   end;
 end;
@@ -649,7 +669,8 @@ begin
         end;
         Simple.Kind := skPseudoElement;
         Simple.PseudoElement := PseudoElementByName(AsciiLowercase(NameToken^.Text));
-        if Simple.PseudoElement in [peNone, peSlotted, pePart] then
+        if Simple.PseudoElement in [peNone, peSlotted, pePart, peHighlight, peViewTransitionGroup,
+          peViewTransitionImagePair, peViewTransitionOld, peViewTransitionNew] then
         begin
           Invalid := True;
           Break;
@@ -783,6 +804,25 @@ begin
         Exit(True);
 end;
 
+function SelectorContainsScope(Selector: TCssComplexSelector): Boolean;
+var
+  CompoundIndex, SimpleIndex, Index: Integer;
+  Simple: ^TCssSimpleSelector;
+begin
+  for CompoundIndex := 0 to High(Selector.Compounds) do
+    for SimpleIndex := 0 to High(Selector.Compounds[CompoundIndex].Simples) do
+    begin
+      Simple := @Selector.Compounds[CompoundIndex].Simples[SimpleIndex];
+      if (Simple^.Kind = skPseudoClass) and (Simple^.PseudoClass = pcScope) then
+        Exit(True);
+      if Simple^.Arguments <> nil then
+        for Index := 0 to High(Simple^.Arguments.Items) do
+          if SelectorContainsScope(Simple^.Arguments.Items[Index]) then
+            Exit(True);
+    end;
+  Result := False;
+end;
+
 function SelectorContainsNesting(Selector: TCssComplexSelector): Boolean;
 var
   CompoundIndex, SimpleIndex: Integer;
@@ -894,13 +934,15 @@ begin
     SetLength(Result.Compounds, Count + 1);
     Result.Compounds[Count] := MakeSingleSimpleCompound(skHasAnchor, nil, cmNone);
   end
-  else if NestedRule and ((Leading <> cmNone) or not SelectorContainsNesting(Result)) then
+  else if NestedRule and ((Leading <> cmNone) or not (SelectorContainsNesting(Result) or
+    (Parser.Context.InScope and SelectorContainsScope(Result)))) then
   begin
     if Leading = cmNone then
       Leading := cmDescendant;
     Result.Compounds[Count - 1].Combinator := Leading;
     SetLength(Result.Compounds, Count + 1);
     Result.Compounds[Count] := MakeSingleSimpleCompound(skNesting, Parser.Context.NestingParent, cmNone);
+    Result.ImplicitScope := Parser.Context.InScope;
   end
   else if Leading <> cmNone then
   begin
@@ -955,6 +997,7 @@ var
 begin
   Parser.Context := Context;
   Parser.Depth := 0;
+  Parser.InHas := False;
   if Cursor.AtEndIgnoringWhitespace then
     Exit(nil);
   Result := ParseList(Parser, Cursor, lmUnforgiving);
@@ -967,6 +1010,7 @@ begin
   Context.Namespaces := Namespaces;
   Context.NestingParent := nil;
   Context.Nested := False;
+  Context.InScope := False;
   Result := ParseSelectorList(TCssTokenCursor.Create(TokenizeCss(Text)), Context);
 end;
 

@@ -85,14 +85,14 @@ type
     cpFontSizeAdjust, cpLineHeight,
     { inherited text }
     cpColor, cpTextAlign, cpTextAlignLast, cpTextIndent, cpTextTransform, cpLetterSpacing,
-    cpWordSpacing, cpWhiteSpace, cpWordBreak, cpOverflowWrap, cpHyphens, cpTabSize, cpLineBreak,
-    cpTextJustify, cpTextShadow, cpTextUnderlinePosition, cpTextDecorationSkipInk,
-    cpTextRendering,
+    cpWordSpacing, cpWhiteSpaceCollapse, cpTextWrapMode, cpTextWrapStyle, cpWordBreak, cpOverflowWrap, cpHyphens, cpTabSize, cpLineBreak,
+    cpTextJustify, cpTextShadow, cpTextUnderlinePosition, cpTextUnderlineOffset, cpTextDecorationSkipInk,
+    cpTextRendering, cpWebkitTextFillColor, cpWebkitTextStrokeWidth, cpWebkitTextStrokeColor,
     { inherited box }
     cpDirection, cpWritingMode, cpTextOrientation, cpVisibility, cpImageRendering, cpOrphans,
     cpWidows,
     { inherited user interface }
-    cpCursor, cpPointerEvents, cpCaretColor, cpAccentColor, cpColorScheme,
+    cpCursor, cpPointerEvents, cpCaretColor, cpAccentColor, cpColorScheme, cpScrollbarColor,
     { lists }
     cpListStyleType, cpListStylePosition, cpListStyleImage, cpQuotes,
     { inherited table }
@@ -102,7 +102,9 @@ type
     cpVerticalAlign, cpTransform, cpTransformOrigin, cpTransformBox, cpTransformStyle,
     cpPerspective, cpPerspectiveOrigin, cpBackfaceVisibility, cpTranslate, cpRotate, cpScale,
     cpWillChange, cpContain, cpContentVisibility, cpContainerType, cpContainerName, cpAppearance,
-    cpScrollBehavior,
+    cpScrollBehavior, cpScrollMarginTop, cpScrollMarginRight, cpScrollMarginBottom, cpScrollMarginLeft,
+    cpScrollPaddingTop, cpScrollPaddingRight, cpScrollPaddingBottom, cpScrollPaddingLeft, cpScrollSnapType,
+    cpScrollSnapAlign, cpScrollSnapStop, cpOverscrollBehaviorX, cpOverscrollBehaviorY,
     { position, sizing, flex and grid }
     cpTop, cpRight, cpBottom, cpLeft, cpWidth, cpHeight, cpMinWidth, cpMinHeight, cpMaxWidth,
     cpMaxHeight, cpZIndex, cpFlexDirection, cpFlexWrap, cpFlexGrow, cpFlexShrink, cpFlexBasis,
@@ -135,7 +137,7 @@ type
     cpMaskMode, cpMaskComposite,
     { text decoration }
     cpTextDecorationLine, cpTextDecorationStyle, cpTextDecorationColor,
-    cpTextDecorationThickness, cpTextUnderlineOffset, cpTextOverflow, cpUnicodeBidi,
+    cpTextDecorationThickness, cpTextOverflow, cpUnicodeBidi,
     cpWebkitLineClamp, cpWebkitBoxOrient,
     { generated content }
     cpContent, cpCounterReset, cpCounterIncrement, cpCounterSet,
@@ -145,7 +147,7 @@ type
     cpColumnCount, cpColumnWidth, cpColumnRuleWidth, cpColumnRuleStyle, cpColumnRuleColor,
     cpColumnSpan, cpColumnFill,
     { user interface }
-    cpUserSelect, cpResize, cpTouchAction, cpScrollbarWidth, cpScrollbarGutter, cpScrollbarColor,
+    cpUserSelect, cpResize, cpTouchAction, cpScrollbarWidth, cpScrollbarGutter,
     { SVG painting, inherited }
     cpFill, cpFillRule, cpFillOpacity, cpStroke, cpStrokeWidth, cpStrokeLinecap, cpStrokeLinejoin,
     cpStrokeMiterlimit, cpStrokeDasharray, cpStrokeDashoffset, cpStrokeOpacity, cpClipRule, cpTextAnchor,
@@ -157,6 +159,21 @@ type
     cpTransitionBehavior, cpAnimationName, cpAnimationDuration, cpAnimationTimingFunction,
     cpAnimationDelay, cpAnimationIterationCount, cpAnimationDirection, cpAnimationFillMode,
     cpAnimationPlayState, cpAnimationComposition,
+    { parsed and computed, not used by layout or painting yet }
+    cpFontVariantEmoji, cpFontSynthesisWeight, cpFontSynthesisStyle, cpFontSynthesisSmallCaps,
+    cpFontSynthesisPosition, cpFontLanguageOverride, cpFontPalette, cpMathDepth, cpMathStyle, cpMathShift,
+    cpHyphenateCharacter, cpHyphenateLimitChars, cpTextEmphasisStyle, cpTextEmphasisColor,
+    cpTextEmphasisPosition, cpRubyPosition, cpRubyAlign, cpTextCombineUpright, cpImageOrientation,
+    cpPrintColorAdjust, cpForcedColorAdjust, cpColorInterpolation, cpColorInterpolationFilters,
+    cpShapeRendering, cpDominantBaseline, cpMarkerStart, cpMarkerMid, cpMarkerEnd, cpFloodColor,
+    cpFloodOpacity, cpLightingColor, cpMaskType, cpAlignmentBaseline, cpBaselineShift, cpBaselineSource, cpCx,
+    cpCy, cpR, cpRx, cpRy, cpX, cpY, cpD, cpBoxDecorationBreak, cpBreakBefore, cpBreakAfter, cpBreakInside,
+    cpZoom, cpFieldSizing, cpContainIntrinsicWidth, cpContainIntrinsicHeight, cpOverflowAnchor,
+    cpOverflowClipMargin, cpShapeOutside, cpShapeMargin, cpShapeImageThreshold, cpOffsetPath,
+    cpOffsetDistance, cpOffsetPosition, cpOffsetAnchor, cpOffsetRotate, cpViewTransitionName,
+    cpViewTransitionClass, cpAnchorName, cpAnchorScope, cpPositionAnchor, cpPositionVisibility,
+    cpPositionTryOrder, cpPage, cpTimelineScope, cpScrollTimelineName, cpScrollTimelineAxis,
+    cpViewTimelineName, cpViewTimelineAxis, cpAnimationTimeline,
 
     { logical longhands }
     cpMarginBlockStart, cpMarginBlockEnd, cpMarginInlineStart, cpMarginInlineEnd,
@@ -168,7 +185,9 @@ type
     cpBorderBlockEndColor, cpBorderInlineStartColor, cpBorderInlineEndColor,
     cpInlineSize, cpBlockSize, cpMinInlineSize, cpMinBlockSize, cpMaxInlineSize, cpMaxBlockSize,
     cpBorderStartStartRadius, cpBorderStartEndRadius, cpBorderEndStartRadius,
-    cpBorderEndEndRadius,
+    cpBorderEndEndRadius, cpScrollMarginBlockStart, cpScrollMarginBlockEnd, cpScrollMarginInlineStart,
+    cpScrollMarginInlineEnd, cpScrollPaddingBlockStart, cpScrollPaddingBlockEnd, cpScrollPaddingInlineStart,
+    cpScrollPaddingInlineEnd, cpOverscrollBehaviorBlock, cpOverscrollBehaviorInline,
 
     { shorthands }
     cpMargin, cpPadding, cpInset, cpBorder, cpBorderTop, cpBorderRight, cpBorderBottom,
@@ -180,22 +199,25 @@ type
     cpBackgroundPosition, cpMask, cpMaskPosition, cpFont, cpFontVariant, cpFlex, cpFlexFlow, cpGrid, cpGridTemplate,
     cpGridRow, cpGridColumn, cpGridArea, cpGap, cpPlaceContent, cpPlaceItems, cpPlaceSelf,
     cpOverflow, cpListStyle, cpTextDecoration, cpTransition, cpAnimation, cpColumns,
-    cpColumnRule, cpContainer,
+    cpColumnRule, cpContainer, cpWhiteSpace, cpTextWrap, cpWebkitTextStroke,
+    cpScrollMargin, cpScrollPadding, cpScrollMarginBlock, cpScrollMarginInline, cpScrollPaddingBlock,
+    cpScrollPaddingInline, cpOverscrollBehavior, cpContainIntrinsicSize, cpTextEmphasis, cpMarker,
+    cpFontSynthesis, cpPageBreakBefore, cpPageBreakAfter, cpPageBreakInside,
 
     { a custom property (--name); its name is kept with the declaration }
     cpCustom);
 
   TCssPropertyIdArray = array of TCssPropertyId;
   TCssLonghandId = Succ(cpInvalid)..Pred(cpMargin);
-  TCssPhysicalId = Succ(cpInvalid)..cpAnimationComposition;
+  TCssPhysicalId = Succ(cpInvalid)..cpAnimationTimeline;
 
 const
   FirstLogical = cpMarginBlockStart;
-  LastLogical = cpBorderEndEndRadius;
+  LastLogical = cpOverscrollBehaviorInline;
   FirstShorthand = cpMargin;
-  LastShorthand = cpContainer;
+  LastShorthand = cpPageBreakInside;
   LonghandCount = Ord(Pred(cpMargin));
-  PhysicalCount = Ord(cpAnimationComposition);
+  PhysicalCount = Ord(cpAnimationTimeline);
 
   InheritedGroups = [pgFont, pgInheritedText, pgInheritedBox, pgInheritedUi, pgList, pgInheritedTable,
     pgInheritedSvg];

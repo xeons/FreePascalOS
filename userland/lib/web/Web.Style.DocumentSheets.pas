@@ -308,7 +308,10 @@ begin
   end;
   EnterPhase(PhaseStyleSheetParse);
   try
-    Result := ParseStyleSheet(Source, coAuthor, FDocument.Url);
+    { No address of its own: its url() values and imports are relative
+      to the document's base URL (which <base> may change), found when
+      they are fetched. }
+    Result := ParseStyleSheet(Source, coAuthor, '');
   finally
     LeavePhase;
   end;

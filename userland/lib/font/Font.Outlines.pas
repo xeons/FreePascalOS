@@ -114,6 +114,9 @@ type
     FBold: Boolean;
     FUnderlinePosition: LongInt;
     FUnderlineThickness: LongInt;
+    FWinAscent, FWinDescent: LongInt;
+    FTypoAscender, FTypoDescender, FTypoLineGap: LongInt;
+    FUseTypoMetrics: Boolean;
     FMappings: TCharacterMappings;
   public
     { Filled by Font.Hinting the first time the font is hinted. }
@@ -160,6 +163,16 @@ type
       its thickness; 0 if the font does not say. }
     property UnderlinePosition: LongInt read FUnderlinePosition;
     property UnderlineThickness: LongInt read FUnderlineThickness;
+    { The OS/2 table's line metrics (font units, positive downwards for
+      the descents; 0 when the font has no OS/2 table): the Windows
+      clipping ascent and descent, the typographic ones and their gap,
+      and whether the font asks for the typographic ones to be used. }
+    property WinAscent: LongInt read FWinAscent;
+    property WinDescent: LongInt read FWinDescent;
+    property TypoAscender: LongInt read FTypoAscender;
+    property TypoDescender: LongInt read FTypoDescender;
+    property TypoLineGap: LongInt read FTypoLineGap;
+    property UseTypoMetrics: Boolean read FUseTypoMetrics;
     { Every character the font has, by increasing code point. }
     property Mappings: TCharacterMappings read FMappings;
   end;

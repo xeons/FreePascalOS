@@ -72,6 +72,7 @@ type
     FTrustFile: string;
     FHasTrustFile: Boolean;
     FCipherSuites: TCipherSuiteList;
+    FAddressFamily: Integer;
     FTimeoutMilliseconds: Int64;
     FMaximumDatagramSize: Integer;
     FAddressText: string;
@@ -94,6 +95,9 @@ type
     property VerifyCertificates: Boolean read FVerifyCertificates write FVerifyCertificates;
     property TrustFile: string read FTrustFile write SetTrustFile;
     property CipherSuites: TCipherSuiteList read FCipherSuites write FCipherSuites;
+    { Only addresses of this family (Sys.HostNames' HostFamilyIpv4 or
+      HostFamilyIpv6; none of it: Open fails); 0: any. }
+    property AddressFamily: Integer read FAddressFamily write FAddressFamily;
     { For the handshake and every wait; 30 s unless set. }
     property TimeoutMilliseconds: Int64 read FTimeoutMilliseconds write FTimeoutMilliseconds;
     { 0: 1200 bytes, with path MTU probing up to 1452. }
@@ -225,7 +229,12 @@ begin
   FStore := Store;
   if (Result <> 0) and FVerifyCertificates then
     Exit(QuicErrorHandshakeFailed);
-  FSystemError := ResolveHost(Host, HostFamilyAny, Addresses);
+  { None of the family: no connection (the caller keeps the one it has
+    rather than reach the server from another address). }
+  if FAddressFamily <> 0 then
+    FSystemError := ResolveHost(Host, FAddressFamily, Addresses)
+  else
+    FSystemError := ResolveHost(Host, HostFamilyAny, Addresses);
   if (FSystemError <> ErrorNone) or (Length(Addresses) = 0) then
     Exit(QuicErrorHostNotFound);
   FCacheKey := LowerCase(Host) + ':' + IntToStr(Port);

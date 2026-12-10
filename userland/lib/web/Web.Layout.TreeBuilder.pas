@@ -788,7 +788,7 @@ begin
   Result := False;
   if (Box.Kind <> bkText) or (Box.Node = nil) then
     Exit;
-  WhiteSpace := Box.Style.Keyword(cpWhiteSpace);
+  WhiteSpace := Box.Style.WhiteSpace;
   if KeywordIn(WhiteSpace, [kwPre, kwPreWrap, kwBreakSpaces, kwPreLine]) then
     Exit;
   Result := IsWhiteSpaceOnly(TCharacterData(Box.Node).Data);

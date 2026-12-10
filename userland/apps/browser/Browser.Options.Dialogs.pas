@@ -362,7 +362,8 @@ begin
   else
     Expires := FormatDateTime('yyyy-mm-dd hh:nn', UnixToDateTime(Cookies[Index].Expires));
   Details.Text := 'Name: ' + Cookies[Index].Name + '   Content: ' + Copy(Cookies[Index].Value, 1, 40) + '   Path: ' +
-    Cookies[Index].Path + '   Expires: ' + Expires + BoolToStr(Cookies[Index].Secure, '   (secure only)', '');
+    Cookies[Index].Path + '   Expires: ' + Expires + BoolToStr(Cookies[Index].Secure, '   (secure only)', '') +
+    BoolToStr(Cookies[Index].Partition <> '', '   (under ' + Cookies[Index].Partition + ' only)', '');
 end;
 
 procedure TCookiesDialog.RemoveClicked(Sender: TControl);
@@ -373,7 +374,7 @@ begin
     Exit;
   Index := PtrInt(List.Items[List.ItemIndex].Data) - 1;
   if (Index >= 0) and (Index <= High(Cookies)) then
-    RemoveCookie(Cookies[Index].Host, Cookies[Index].Name, Cookies[Index].Path);
+    RemoveCookie(Cookies[Index].Host, Cookies[Index].Name, Cookies[Index].Path, Cookies[Index].Partition);
   Fill;
 end;
 

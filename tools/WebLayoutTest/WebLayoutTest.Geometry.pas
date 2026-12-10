@@ -49,7 +49,7 @@ const
     '<div id=scroller style="height:50px;overflow:auto"><div style="height:30px"></div>' +
     '<div id=inside style="height:200px"></div></div>' +
     '<span id=empty></span>' +
-    '<div id=sized style="width:50%;padding:5px;border:2px solid;height:auto"><p style="margin:0;height:30px"></p></div>' +
+    '<div id=sized style="width:50%;padding:5px;border:2px solid;height:auto;margin:0 auto;padding-left:1%"><p style="margin:0;height:30px"></p></div>' +
     '<div id=bordered style="box-sizing:border-box;width:100px;padding:10px;height:40px"></div>' +
     { An image grid's tile (reCAPTCHA): a relative inline-block three
       times its 100px box, moved by percentages of the box. }
@@ -223,6 +223,48 @@ begin
   end;
 end;
 
+{ Styles brought up to date without a layout between (getComputedStyle
+  after each change) must not leave a box made from an older style: a
+  slide measured while shown absolutely, then floated and given only a
+  new opacity, is floated (jQuery's measuring of hidden elements and
+  fading in, python.org's slideshow). }
+procedure CheckBoxOfAnOlderStyle;
+const
+  Page = '<!doctype html><head><style>#slides::after{content:"";display:block;clear:both}</style></head>' +
+    '<body style="margin:0"><div id=slides><div id=slide style="display:none"><div style="height:100px"></div>' +
+    '</div></div><div id=after style="height:10px"></div></body>';
+  Floated = 'float:left;width:100%;margin-right:-100%;position:relative;display:block';
+var
+  Document: TDocument;
+  Layout: TDocumentLayout;
+  ScriptLayout: TDocumentScriptLayout;
+  Slide: TElement;
+  X, Y, Width, Height: Double;
+  Found: Boolean;
+begin
+  Layout := LayoutText(Page, 800, Document);
+  ScriptLayout := TDocumentScriptLayout.Create;
+  try
+    ScriptLayout.Layout := Layout;
+    Slide := Document.GetElementById('slide');
+    Slide.SetAttribute('style', 'position:absolute;visibility:hidden;display:block');
+    Layout.Update;
+    Slide.SetAttribute('style', '');
+    Layout.UpdateStyles;
+    Slide.SetAttribute('style', Floated);
+    Layout.UpdateStyles;
+    Slide.SetAttribute('style', Floated + ';opacity:0.5');
+    Layout.UpdateStyles;
+    Found := ScriptLayout.BorderBox(Document.GetElementById('after'), X, Y, Width, Height);
+    Check(Found and (Abs(Y - 100) < 0.5),
+      'geometry: a box made from an older style is made again when only paint seems to change (' +
+      FloatToStr(Y) + ')');
+  finally
+    ScriptLayout.Free;
+    FreeLayout(Layout, Document);
+  end;
+end;
+
 { aspect-ratio on boxes that are not replaced (CSS Sizing 4): a height
   from the width, a width from a definite height, an absolutely
   positioned box's height, and content taller than the ratio's height
@@ -256,6 +298,46 @@ begin
     Found := ScriptLayout.BorderBox(Document.GetElementById('r4'), X, Y, Width, Height);
     Check(Found and (Height > 20), 'geometry: content taller than an aspect ratio keeps the box tall enough (' +
       FloatToStr(Height) + ')');
+  finally
+    ScriptLayout.Free;
+    FreeLayout(Layout, Document);
+  end;
+end;
+
+{ @container rules take effect once the containers are laid out: the
+  page is styled again in the same update, and again when a container's
+  size changes (a narrower viewport). cqw sizes against the container. }
+procedure CheckContainerQueries;
+const
+  Page = '<!doctype html><body style="margin:0"><style>' +
+    '.card { container-type: inline-size; width: 50%; padding: 0 10px }' +
+    '.item { height: 10px }' +
+    '@container (min-width: 300px) { .item { height: 40px } }' +
+    '.unit { width: 50cqw; height: 5px }' +
+    '</style><div class=card><div id=item class=item></div><div id=unit class=unit></div></div></body>';
+var
+  Document: TDocument;
+  Layout: TDocumentLayout;
+  ScriptLayout: TDocumentScriptLayout;
+  X, Y, Width, Height: Double;
+  Found: Boolean;
+begin
+  Layout := LayoutText(Page, 800, Document);
+  ScriptLayout := TDocumentScriptLayout.Create;
+  try
+    ScriptLayout.Layout := Layout;
+    Found := ScriptLayout.BorderBox(Document.GetElementById('item'), X, Y, Width, Height);
+    Check(Found and (Abs(Height - 40) < 0.5), 'geometry: an @container rule holds in a 400px container (' +
+      FloatToStr(Height) + ')');
+    Found := ScriptLayout.BorderBox(Document.GetElementById('unit'), X, Y, Width, Height);
+    Check(Found and (Abs(Width - 200) < 0.5), 'geometry: 50cqw of a 400px container (' + FloatToStr(Width) + ')');
+    Layout.SetViewport(500, 600, 1);
+    Layout.Update;
+    Found := ScriptLayout.BorderBox(Document.GetElementById('item'), X, Y, Width, Height);
+    Check(Found and (Abs(Height - 10) < 0.5), 'geometry: the @container rule stops holding in a 250px container (' +
+      FloatToStr(Height) + ')');
+    Found := ScriptLayout.BorderBox(Document.GetElementById('unit'), X, Y, Width, Height);
+    Check(Found and (Abs(Width - 125) < 0.5), 'geometry: 50cqw follows the container (' + FloatToStr(Width) + ')');
   finally
     ScriptLayout.Free;
     FreeLayout(Layout, Document);
@@ -356,6 +438,15 @@ begin
     Check((ScriptLayout.ComputedValue(Document.GetElementById('bordered'), 'width') = '100px') and
       (ScriptLayout.ComputedValue(Document.GetElementById('bordered'), 'height') = '40px'),
       'geometry: with box-sizing: border-box the border box size');
+    { Margins and paddings that are not lengths read back laid out;
+      min-width auto is 0px outside flex and grid containers. }
+    Check((ScriptLayout.ComputedValue(Document.GetElementById('sized'), 'margin-left') = '191.5px') and
+      (ScriptLayout.ComputedValue(Document.GetElementById('sized'), 'padding-left') = '8px') and
+      (ScriptLayout.ComputedValue(Document.GetElementById('sized'), 'min-width') = '0px'),
+      'geometry: resolved margin, padding and min-width (' +
+      ScriptLayout.ComputedValue(Document.GetElementById('sized'), 'margin-left') + ', ' +
+      ScriptLayout.ComputedValue(Document.GetElementById('sized'), 'padding-left') + ', ' +
+      ScriptLayout.ComputedValue(Document.GetElementById('sized'), 'min-width') + ')');
     Check(ScriptLayout.ComputedValue(Document.GetElementById('short'), 'width') = 'auto',
       'geometry: an inline box''s width stays auto');
     Check((ScriptLayout.ComputedValue(Document.GetElementById('hidden'), 'color') = 'rgb(1, 2, 3)') and
@@ -379,6 +470,8 @@ begin
     CheckCollapsedBorders;
     CheckFormattingContextBesideFloats;
     CheckAspectRatio;
+    CheckContainerQueries;
+    CheckBoxOfAnOlderStyle;
     CheckBreaksAndCentredImages;
     { A prefixed svg:svg (as XHTML writes it) is an SVG element: its
       height attribute sizes it. }

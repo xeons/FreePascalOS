@@ -207,7 +207,7 @@ begin
     for Index := 0 to PlatformScriptCount - 1 do
       if Pos('-webassembly', PlatformScriptNames[Index]) > 0 then
       begin
-        Factory := Engine.EvaluateBuiltin(PlatformScriptSource(Index), 'platform/' + PlatformScriptNames[Index]);
+        Factory := Engine.EvaluateSharedBuiltin(PlatformScriptSource(Index), 'platform/' + PlatformScriptNames[Index]);
         Engine.Call(Factory, JsUndefined, [JsObjectValue(Natives), Scope, JsObjectValue(Internal)]);
       end;
   finally

@@ -121,7 +121,9 @@ type
     kwEResize, kwNResize, kwNeResize, kwNwResize, kwSResize, kwSeResize, kwSwResize,
     kwWResize, kwEwResize, kwNsResize, kwNeswResize, kwNwseResize, kwColResize, kwRowResize,
     kwAllScroll, kwZoomIn, kwZoomOut,
-    kwVisiblePainted, kwVisibleFill, kwVisibleStroke, kwPainted, kwStroke,
+    kwVisiblepainted, kwVisiblefill, kwVisiblestroke, kwPainted, kwStroke,
+    { SVG 1.1's writing modes }
+    kwLr, kwLrTb, kwRl, kwRlTb, kwTb, kwTbRl,
     kwHorizontal, kwVertical, kwInlineAxis, kwBlockAxis, kwCrispEdges, kwPixelated, kwSmooth, kwHighQuality,
     kwLight, kwDark, kwPanX, kwPanY, kwPinchZoom, kwManipulation, kwScrollPosition,
     kwButton, kwTextfield, kwMenulistButton, kwSearchfield, kwTextarea, kwCheckbox, kwRadio,
@@ -140,6 +142,16 @@ type
     kwFlat, kwPreserve3d, kwMultiply, kwScreen, kwDarken, kwLighten, kwColorDodge,
     kwColorBurn, kwHardLight, kwSoftLight, kwDifference, kwExclusion, kwSaturation, kwColor,
     kwLuminosity, kwPlusLighter, kwPlusDarker, kwLuminance, kwMatchSource, kwNoClip,
+    { scroll snapping }
+    kwMandatory, kwProximity, kwAlways,
+    { -webkit-gradient() }
+    kwRadial,
+    { longhands parsed for completeness }
+    kwAlphabetic, kwAnchorsVisible, kwAutoAdd, kwAvoid, kwAvoidColumn, kwAvoidPage, kwAvoidRegion, kwCentral,
+    kwCompact, kwDot, kwDoubleCircle, kwEconomy, kwExact, kwFilled, kwFromImage, kwHanging,
+    kwIdeographic, kwLinearrgb, kwMathematical, kwMostBlockSize, kwMostHeight, kwMostInlineSize, kwMostWidth,
+    kwNoOverflow, kwObliqueOnly, kwOpen, kwOver, kwPage, kwPreserveParentColor, kwRecto, kwRegion, kwSesame,
+    kwTriangle, kwUnicode, kwVerso,
     { media queries }
     kwPrint, kwPortrait, kwLandscape, kwReduce, kwNoPreference, kwFine, kwCoarse,
     kwHover, kwInterlace, kwProgressive, kwFast, kwSlow, kwStandard, kwHigh, kwMore, kwLess,

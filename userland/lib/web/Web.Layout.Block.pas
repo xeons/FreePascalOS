@@ -226,7 +226,7 @@ var
   Child, Marker: TLayoutBox;
   ChildInput: TLayoutInput;
   Y, Estimate, ChildY, ClearY, BandLeft, BandRight, Origin, Shift: Single;
-  Pending, ParentTop, Combined: TMarginStrut;
+  Pending, ParentTop, Combined, OwnTop: TMarginStrut;
   CollapseTop, CollapseBottom, FirstInFlow, Cleared, NewContext: Boolean;
   Clear: TCssKeyword;
   Attempt, FloatsBefore, Moves: Integer;
@@ -401,7 +401,12 @@ begin
     end
     else if Child.CollapsesThrough and not Cleared then
     begin
-      Child.Y := Box.ContentTop + ChildY;
+      { Its top border edge is where it would be with a bottom border
+        (CSS 2.2 8.3.1): below the margins before it joined with its own
+        top margin, its bottom margin not counted. }
+      OwnTop := Pending;
+      AddMargin(OwnTop, Child.Margin[sideTop]);
+      Child.Y := Box.ContentTop + Y + Resolve(OwnTop) + Child.LeadingOffset;
       Pending := Combined;
       JoinStrut(Pending, Child.BottomPositive, Child.BottomNegative);
       FirstInFlow := False;

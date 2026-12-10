@@ -49,10 +49,16 @@ interface
 
 uses
   Css.Atoms, Css.Units, Css.Colors, Css.Values, Css.PropertyIds, Css.ComputedValues, Css.StyleStructs,
-  Css.ComputedStyle, Css.Cascade, Css.CustomProperties, Css.RuleIndex, Css.MediaQueries, Css.SubstitutionCache;
+  Css.ComputedStyle, Css.Cascade, Css.CustomProperties, Css.RuleIndex, Css.MediaQueries, Css.SubstitutionCache,
+  Css.AttrSubstitution;
 
 type
   TCssInitialStructs = array[TCssStructGroup] of PCssStyleStruct;
+
+  { The inline size of the nearest container answering the inline axis
+    and the block size of the nearest one answering both, in px; a
+    negative size when there is no such container. }
+  TCssContainerSizesQuery = procedure(out InlineSize, BlockSize: Double) of object;
 
   TCssComputeContext = record
     Parent: TCssComputedStyle;
@@ -67,6 +73,12 @@ type
     EnvironmentDark: Boolean;
     { em and percentages relative to the parent's font size. }
     ForFontSize: Boolean;
+    { The container query units' bases: asked of ContainerSizes when one
+      is first met (the query containers' inline and block sizes, the
+      small viewport's where there is none). }
+    ContainerSizes: TCssContainerSizesQuery;
+    ContainerSizesKnown: Boolean;
+    ContainerInline, ContainerBlock: Double;
   end;
 
   TCssStyleComputer = class
@@ -76,6 +88,8 @@ type
     FIndex: TCssRuleIndex;
     FEnvironment: TCssMediaEnvironment;
     FSubstitutions: TCssSubstitutionCache;
+    FContainerSizes: TCssContainerSizesQuery;
+    FAttributes: TCssAttributeLookup;
     procedure BuildInitialStructs;
   public
     constructor Create(Cache: TCssStructCache; Index: TCssRuleIndex; const Environment: TCssMediaEnvironment);
@@ -91,6 +105,11 @@ type
       initial values of the rest. }
     function AnonymousStyle(Parent: TCssComputedStyle): TCssComputedStyle;
     property InitialStructs: TCssInitialStructs read FInitial;
+    { Where the next Compute finds the container query units' bases
+      (nil: the small viewport's). }
+    property ContainerSizes: TCssContainerSizesQuery read FContainerSizes write FContainerSizes;
+    { The attributes of the element being computed, for attr(). }
+    property Attributes: TCssAttributeLookup read FAttributes write FAttributes;
   end;
 
 { px of a length leaf in a context (the calc() resolver). }
@@ -107,6 +126,8 @@ type
 
 const
   FontSizeKeywords: array[0..7] of Double = (9, 10, 13, 16, 18, 24, 32, 48);
+  { The medium font size of the monospace family, as in browsers. }
+  MonospaceMediumSize = 13;
   InitialFontSize = 16;
 
 function ResolveLengthLeaf(Value: Double; UnitValue: TCssUnit; Data: Pointer): Double;
@@ -122,6 +143,28 @@ begin
     Em := Context^.FontSize;
   Inline := Context^.ViewportWidth;
   Block := Context^.ViewportHeight;
+  if UnitValue in [cuCqw, cuCqh, cuCqi, cuCqb, cuCqmin, cuCqmax] then
+  begin
+    if not Context^.ContainerSizesKnown then
+    begin
+      Context^.ContainerSizesKnown := True;
+      Context^.ContainerInline := -1;
+      Context^.ContainerBlock := -1;
+      if Assigned(Context^.ContainerSizes) then
+        Context^.ContainerSizes(Context^.ContainerInline, Context^.ContainerBlock);
+    end;
+    if Context^.ContainerInline >= 0 then
+      Inline := Context^.ContainerInline;
+    if Context^.ContainerBlock >= 0 then
+      Block := Context^.ContainerBlock;
+    case UnitValue of
+      cuCqw, cuCqi: Exit(Value * Inline / 100);
+      cuCqh, cuCqb: Exit(Value * Block / 100);
+      cuCqmin: Exit(Value * Min(Inline, Block) / 100);
+    else
+      Exit(Value * Max(Inline, Block) / 100);
+    end;
+  end;
   case UnitValue of
     cuEm: Result := Value * Em;
     cuRem: Result := Value * Context^.RootFontSize;
@@ -133,13 +176,13 @@ begin
     cuRic: Result := Value * Context^.RootFontSize;
     cuLh: Result := Value * Context^.LineHeight;
     cuRlh: Result := Value * Context^.RootLineHeight;
-    cuVw, cuSvw, cuLvw, cuDvw, cuCqw: Result := Value * Context^.ViewportWidth / 100;
-    cuVh, cuSvh, cuLvh, cuDvh, cuCqh: Result := Value * Context^.ViewportHeight / 100;
-    cuVi, cuSvi, cuLvi, cuDvi, cuCqi: Result := Value * Inline / 100;
-    cuVb, cuSvb, cuLvb, cuDvb, cuCqb: Result := Value * Block / 100;
-    cuVmin, cuSvmin, cuLvmin, cuDvmin, cuCqmin:
+    cuVw, cuSvw, cuLvw, cuDvw: Result := Value * Context^.ViewportWidth / 100;
+    cuVh, cuSvh, cuLvh, cuDvh: Result := Value * Context^.ViewportHeight / 100;
+    cuVi, cuSvi, cuLvi, cuDvi: Result := Value * Inline / 100;
+    cuVb, cuSvb, cuLvb, cuDvb: Result := Value * Block / 100;
+    cuVmin, cuSvmin, cuLvmin, cuDvmin:
       Result := Value * Min(Context^.ViewportWidth, Context^.ViewportHeight) / 100;
-    cuVmax, cuSvmax, cuLvmax, cuDvmax, cuCqmax:
+    cuVmax, cuSvmax, cuLvmax, cuDvmax:
       Result := Value * Max(Context^.ViewportWidth, Context^.ViewportHeight) / 100;
     cuPercent:
       if Context^.ForFontSize then
@@ -160,8 +203,12 @@ begin
   case Value.Kind of
     vkDimension: Result := (UnitCategory(Value.UnitValue) = ucLength) and (Value.UnitValue <> cuPx);
     vkCalc: Result := True;
+    { A color's declared spelling computes to the color. }
+    vkColor: Result := Value.Text <> '';
     vkList, vkFunction:
       begin
+        if IsComputedColorFunction(Value) then
+          Exit(True);
         for Index := 0 to Value.Count - 1 do
           if NeedsAbsolutizing(Value.Items[Index]) then
             Exit(True);
@@ -177,10 +224,16 @@ function AbsolutizeValue(Value: TCssValue; var Context: TCssComputeContext): TCs
 var
   Index: Integer;
   Node: TCssCalcNode;
+  Color: TCssColor;
 begin
   if not NeedsAbsolutizing(Value) then
     Exit(Value.AddRef);
+  { A color-mix() or light-dark() inside a value (a shadow's or a
+    gradient stop's color) computes to the color it gives here. }
+  if IsComputedColorFunction(Value) and ResolveColor(Value, Context.Color, Context.DarkScheme, Color) then
+    Exit(NewColor(Color));
   case Value.Kind of
+    vkColor: Result := NewColor(Value.Color);
     vkDimension:
       Result := NewDimension(ResolveLengthLeaf(Value.Number, Value.UnitValue, @Context), cuPx);
     vkCalc:
@@ -428,6 +481,42 @@ begin
   end;
   if IsNan(Result) or (Result < 0) then
     Result := 0;
+end;
+
+{ Whether a font-family value's first generic family is monospace (the
+  family whose medium size is 13px). }
+function FamilyIsMonospace(Value: TCssValue): Boolean;
+var
+  Index: Integer;
+begin
+  Result := False;
+  if Value = nil then
+    Exit;
+  case Value.Kind of
+    vkKeyword: Result := Value.Keyword = kwMonospace;
+    vkList:
+      for Index := 0 to Value.Count - 1 do
+        if Value.Items[Index].Kind = vkKeyword then
+          case Value.Items[Index].Keyword of
+            kwMonospace: Exit(True);
+            kwSerif, kwSansSerif, kwCursive, kwFantasy, kwSystemUi, kwUiSerif, kwUiSansSerif, kwUiMonospace,
+            kwUiRounded, kwMath, kwEmoji, kwFangsong: Exit(False);
+          end;
+  end;
+end;
+
+{ Whether a font size is only relative to the parent's (em, percentages,
+  larger, smaller), so a keyword-derived parent size keeps being one. }
+function RelativeToParentOnly(Value: TCssValue; var Context: TCssComputeContext): Boolean;
+var
+  Probe: TCssComputeContext;
+  Size, Doubled: Double;
+begin
+  Probe := Context;
+  Size := ComputeFontSize(Value, Probe);
+  Probe.ParentFontSize := Context.ParentFontSize * 2;
+  Doubled := ComputeFontSize(Value, Probe);
+  Result := (Context.ParentFontSize > 0) and (Size > 0) and (Abs(Doubled - 2 * Size) < 1e-6 * Size);
 end;
 
 { The font size Value gives under text zoom: its absolute part (lengths,
@@ -722,23 +811,12 @@ begin
         else
           SnapBorderWidth(Width^, Context.Resolution);
       end;
+    { An outline's and a column rule's width stay with no style (the
+      painters skip them), as browsers report them. }
     pgOutline:
-      begin
-        Width := StructValue(Struct, PropertySlot(cpOutlineWidth));
-        if KeywordOfComputed(StructValue(Struct, PropertySlot(cpOutlineStyle))^) = kwNone then
-          Width^ := ComputedLength(0)
-        else
-          SnapBorderWidth(Width^, Context.Resolution);
-      end;
+      SnapBorderWidth(StructValue(Struct, PropertySlot(cpOutlineWidth))^, Context.Resolution);
     pgColumn:
-      begin
-        Width := StructValue(Struct, PropertySlot(cpColumnRuleWidth));
-        Style := KeywordOfComputed(StructValue(Struct, PropertySlot(cpColumnRuleStyle))^);
-        if (Style = kwNone) or (Style = kwHidden) then
-          Width^ := ComputedLength(0)
-        else
-          SnapBorderWidth(Width^, Context.Resolution);
-      end;
+      SnapBorderWidth(StructValue(Struct, PropertySlot(cpColumnRuleWidth))^, Context.Resolution);
     pgBox:
       begin
         Display := StructValue(Struct, PropertySlot(cpDisplay));
@@ -878,9 +956,9 @@ end;
   time. A shorthand's other longhands go into the cache, since their own
   declarations are this same value. }
 function SubstituteUnparsed(Id: TCssPropertyId; Value: TCssValue; Properties: TCssCustomProperties;
-  const Cascaded: TCssCascadedValues; Cache: TCssSubstitutionCache): TCssValue;
+  const Cascaded: TCssCascadedValues; Cache: TCssSubstitutionCache; Attributes: TCssAttributeLookup): TCssValue;
 var
-  Tokens: TCssTokenArray;
+  Tokens, WithAttributes: TCssTokenArray;
   Cursor: TCssTokenCursor;
   Keyword: TCssKeyword;
   Shorthand, Physical: TCssPropertyId;
@@ -891,6 +969,12 @@ begin
   Result := nil;
   if not SubstituteVariables(Value.Tokens, @PropertiesLookup, Properties, Tokens) then
     Exit;
+  if HasAttrFunction(Tokens) then
+  begin
+    if not SubstituteAttributes(Tokens, Attributes, WithAttributes) then
+      Exit;
+    Tokens := WithAttributes;
+  end;
   Cursor := TrimRange(TCssTokenCursor.Create(Tokens));
   if Cursor.AtEnd then
     Exit;
@@ -917,8 +1001,9 @@ begin
       Physical := Longhands[Index];
       if IsLogical(Physical) then
         Physical := PhysicalProperty(Physical, Cascaded.WritingMode, Cascaded.RightToLeft);
-      Cache.Store(SubstitutionKey(Value, Properties, Physical, Cascaded.WritingMode, Cascaded.RightToLeft),
-        Values[Index]);
+      if Cache <> nil then
+        Cache.Store(SubstitutionKey(Value, Properties, Physical, Cascaded.WritingMode, Cascaded.RightToLeft),
+          Values[Index]);
       Values[Index].Release;
     end;
   end;
@@ -928,16 +1013,25 @@ end;
   when it is invalid at computed-value time; remembered for the next
   element with the same declaration and custom properties. }
 function ResolveUnparsed(Id: TCssPropertyId; Value: TCssValue; Properties: TCssCustomProperties;
-  const Cascaded: TCssCascadedValues; Cache: TCssSubstitutionCache; var Resolved: TResolvedValues): TCssValue;
+  const Cascaded: TCssCascadedValues; Cache: TCssSubstitutionCache; var Resolved: TResolvedValues;
+  Attributes: TCssAttributeLookup): TCssValue;
 var
   Key: TCssSubstitutionKey;
 begin
+  { attr() differs between elements with the same declaration. }
+  if HasAttrFunction(Value.Tokens) then
+  begin
+    Result := SubstituteUnparsed(Id, Value, Properties, Cascaded, nil, Attributes);
+    if Result <> nil then
+      Keep(Resolved, Result);
+    Exit;
+  end;
   Key := SubstitutionKey(Value, Properties, Id, Cascaded.WritingMode, Cascaded.RightToLeft);
   if Cache.Find(Key, Result) then
     Result := Result.AddRef
   else
   begin
-    Result := SubstituteUnparsed(Id, Value, Properties, Cascaded, Cache);
+    Result := SubstituteUnparsed(Id, Value, Properties, Cascaded, Cache, Attributes);
     Cache.Store(Key, Result);
   end;
   if Result <> nil then
@@ -956,6 +1050,9 @@ var
   Struct, InheritedStruct: PCssStyleStruct;
   AnySet, IsInherited: Boolean;
   FontSizeValue, ColorValue: TCssComputedValue;
+  FamilyValue: TCssValue;
+  Monospace: Boolean;
+  MediumSize, ParentFactor, KeywordFactor: Double;
   ColorScheme: TCssValue;
   LineHeightValue: TCssComputedValue;
   TextZoom: Double;
@@ -974,7 +1071,7 @@ begin
       Value := Cascaded.Values[Id];
       if (Value <> nil) and (Value.Kind = vkUnparsed) then
       begin
-        Value := ResolveUnparsed(Id, Value, Result.Custom, Cascaded, FSubstitutions, Resolved);
+        Value := ResolveUnparsed(Id, Value, Result.Custom, Cascaded, FSubstitutions, Resolved, FAttributes);
         { Invalid at computed-value time: as unset. }
         if Value = nil then
         begin
@@ -988,6 +1085,7 @@ begin
     Context := Default(TCssComputeContext);
     Context.Parent := Parent;
     Context.IsRoot := IsRoot;
+    Context.ContainerSizes := FContainerSizes;
     Context.ViewportWidth := FEnvironment.Width;
     Context.ViewportHeight := FEnvironment.Height;
     Context.Resolution := FEnvironment.Resolution;
@@ -1018,14 +1116,57 @@ begin
     end;
     Context.DarkScheme := Context.EnvironmentDark and SchemeIsDark(ColorScheme);
 
-    { Font size: em and percentages against the parent's. }
+    { Font size: em and percentages against the parent's. A size from a
+      keyword follows the family's medium size (13px for monospace). }
+    MediumSize := InitialFontSize * TextZoom;
+    FamilyValue := Cascaded.Values[cpFontFamily];
+    if (FamilyValue = nil) or IsCssWide(FamilyValue, kwInherit) or IsCssWide(FamilyValue, kwUnset) then
+    begin
+      FamilyValue := nil;
+      Monospace := False;
+      if Parent <> nil then
+        case Parent.Value(cpFontFamily)^.Kind of
+          cvValue: Monospace := FamilyIsMonospace(Parent.Value(cpFontFamily)^.Data);
+          cvKeyword: Monospace := Parent.Keyword(cpFontFamily) = kwMonospace;
+        end;
+    end
+    else
+      Monospace := not IsCssWide(FamilyValue, kwInitial) and FamilyIsMonospace(FamilyValue);
+    if Monospace then
+      MediumSize := MediumSize * MonospaceMediumSize / InitialFontSize;
+    if Parent <> nil then
+      ParentFactor := Parent.FontSizeKeywordFactor
+    else
+      ParentFactor := 1;
+    KeywordFactor := 0;
     Value := Cascaded.Values[cpFontSize];
     if (Value = nil) or IsCssWide(Value, kwInherit) or IsCssWide(Value, kwUnset) then
-      Context.FontSize := Context.ParentFontSize
+    begin
+      Context.FontSize := Context.ParentFontSize;
+      KeywordFactor := ParentFactor;
+    end
     else if IsCssWide(Value, kwInitial) then
-      Context.FontSize := InitialFontSize * TextZoom
+      KeywordFactor := 1
+    else if (Value.Kind = vkKeyword) and KeywordIn(Value.Keyword, [kwXxSmall, kwXSmall, kwSmall, kwMedium,
+      kwLarge, kwXLarge, kwXxLarge, kwXxxLarge]) then
+      KeywordFactor := FontSizeKeywords[Ord(Value.Keyword) - Ord(kwXxSmall)] / InitialFontSize
+    else if (ParentFactor > 0) and RelativeToParentOnly(Value, Context) then
+    begin
+      { em and percentages of a keyword-derived size: against the parent's
+        keyword size in this family. }
+      Context.ParentFontSize := ParentFactor * MediumSize;
+      Context.FontSize := ComputeFontSize(Value, Context);
+      KeywordFactor := Context.FontSize / MediumSize;
+      if Parent <> nil then
+        Context.ParentFontSize := Parent.FontSize
+      else
+        Context.ParentFontSize := InitialFontSize * TextZoom;
+    end
     else
       Context.FontSize := ZoomedFontSize(Value, Context, TextZoom);
+    if KeywordFactor > 0 then
+      Context.FontSize := KeywordFactor * MediumSize;
+    Result.FontSizeKeywordFactor := KeywordFactor;
     if IsRoot then
       Context.RootFontSize := Context.FontSize;
     FontSizeValue := ComputedLength(Context.FontSize);

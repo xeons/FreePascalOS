@@ -211,7 +211,20 @@ advances and kerning scaled exactly, in CSS pixels, so a text has the
 same width at every device scale; painting renders glyphs at the device
 pixel size from libfont's glyph cache and places them where layout
 measured them. Measurements are cached per (font, string) in one hash
-table (cleared when full). Bold without a bold face is drawn twice, one
+table (cleared when full). A font's ascent, descent and line gap (what
+`line-height: normal` and each inline box's half leading come from) are
+in whole pixels, as Gecko's FreeType metrics have them on Linux (checked
+against Firefox for nine fonts at 9 to 48 px, 184 of 186 sizes alike):
+a font with OS/2's USE_TYPO_METRICS gets its typographic ascent and
+descent, rounded; one whose Windows ascent or descent reaches past hhea's
+(Nimbus Sans, the URW fonts, Source Sans 3) the larger, rounded; others
+hhea's rounded up, as hinted rasterizers do. The gap is what the font's
+own line height (typographic or hhea, with its gap), rounded, leaves
+beyond them, half of it above the baseline, so a baseline can fall on a
+half pixel as in Firefox (Noto Sans at 18 px: 25 px lines, baseline at
+19.5). Unrounded hhea metrics made 16 px Helvetica lines 19.2 px tall
+where Firefox has 22, and every line of DejaVu Sans 18.62 instead of 19.
+Bold without a bold face is drawn twice, one
 device pixel apart; italic or oblique without such a face is drawn
 sheared (a synthetic oblique). `Web.Text.Breaking` has UTF-8 stepping,
 text-transform (ASCII, Latin-1, Latin Extended-A, Greek, Cyrillic) and
@@ -315,6 +328,12 @@ read, so each must cost what the change touched, not the page:
   grid box building its children again takes back its items' boxes
   (boxes are otherwise not moved to or from those parents: their
   children are blockified and wrapped for them).
+  The change is measured against the style the box was made from, not
+  only the element's previous style: a box built from a passing style
+  (jQuery measures a hidden element as `position: absolute; display:
+  block`, then puts its style back) is replaced when the style it ends
+  with differs in more than painting, so python.org's slideshow no
+  longer kept an absolutely positioned box that covered the page.
 - Text and children changed inside a `display: none` subtree change no
   boxes.
 - Scrollable overflow (`Web.Layout.Overflow`): each box keeps the right
@@ -361,7 +380,11 @@ read, so each must cost what the change touched, not the page:
   the line, so an image alone on a line gets no room below its
   baseline) with vertical-align (baseline, sub, super, text-top, text-bottom,
   middle, lengths, percentages; top and bottom for atomic inlines),
-  floats beside or below lines, lines moved below floats too narrow for
+  floats beside or below lines (a float met after content on the line
+  goes beside it when its margin box fits in what the line leaves,
+  trailing spaces not counted, and no float before it went below: CSS
+  2.2 9.5.1 and Gecko's line layout; it used to go below the line
+  always), lines moved below floats too narrow for
   them, static positions, empty lines after forced breaks (also when inline
   boxes end right after the break: `a<br><br></span><span>b`). A line scanned
   again (moved down past the floats, or broken before a float it had
@@ -433,7 +456,8 @@ read, so each must cost what the change touched, not the page:
 - Tables (`Web.Layout.Table`): automatic layout in brief (grid with
   colspan/rowspan, header groups first and footers last, column
   min/max from cells, spanning cells spread, distribution by what each
-  column can still use, row heights, cells stretched to their rows with
+  column can still use, width beyond the maximums to the columns
+  without a fixed width first, as Firefox does, row heights, cells stretched to their rows with
   vertical-align, border-spacing, captions above or below the grid).
 - Overflow: boxes whose overflow is not visible clip their contents and
   (except overflow: clip) are scroll containers; their scrollable
@@ -460,8 +484,12 @@ page's sprite of symbols). The box tree builder keeps one image per
 element and makes it again when a signature of the subtree (nodes,
 attributes, text, style objects) changes, keeping the replaced one
 until the next replacement; images are drawn when painted, at the size
-shown. Without width and height the box takes the SVG's natural size
-(300 x 150, or the viewBox's ratio within it).
+shown. Without width and height the box takes the SVG's natural size:
+an outer `<svg>` has one only from width and height attributes in
+absolute units (their default is 100%), so one with a viewBox alone has
+a ratio and no size, fills its containing block's width and takes its
+height from the ratio (as Firefox's SVGOuterSVGFrame; Google's apps
+button was 150 x 150 instead of 24 x 24), with no size or ratio 300 x 150.
 
 ## Painting and hit testing (Web.Paint)
 
@@ -628,7 +656,12 @@ results to styling and layout without either knowing the other:
 - `SetUrlImage(Url, Image)` for url() in style (backgrounds, ...): the
   layout asks through `OnImageNeeded(Url, BaseUrl)` once per URL text (as
   written; BaseUrl is what it is relative to), the loader answers with
-  SetUrlImage under the same URL text, now or later.
+  SetUrlImage under the same URL text and base, now or later. A url() in
+  an external or imported sheet is relative to that sheet (libcss keeps
+  the sheet's URL on the value, `TCssValue.BaseUrl`), one in a `<style>`
+  element or a style attribute to the document (base ''): images under a
+  site's CSS folder were fetched from the page's folder and 404'd
+  (weather.gov, lazarus-ide.org).
 - `SetElementImage(Element, Image, NaturalWidth, NaturalHeight)`: with
   the natural size the loader computed (a downscaled image, a srcset
   density), which replaced boxes take as their intrinsic size.
@@ -774,7 +807,7 @@ that settle later in `platform/76-canvas.js`:
   standard says (RangeError for an empty crop, InvalidStateError for an
   undecodable Blob). ImageData and ImageBitmap are serializable and
   ImageBitmap and OffscreenCanvas transferable: the structured clone
-  asks the platform's clone hooks (`Web.Script.Prelude`), and the
+  asks the platform's clone hooks (`platform/54-structured-clone.js`), and the
   workers' postMessage moves the canvas objects of its transfer list
   (`internal.cloneWithTransfer`). Workers get every canvas interface and
   createImageBitmap (they are realms on the window's thread, so an
@@ -1028,6 +1061,109 @@ wheel, moves the tablet over a grid of points, drags a selection,
 clicks three points and goes back with Alt+Left, then checks the
 browser still runs and nothing panicked; it keeps a screen dump of each
 page after loading and after the steps.
+
+### Rendering audit against Firefox
+
+An audit of layout, text and painting (December 2026) ran compare-sites
+over the whole list at both sizes, studied the worst pages, measured
+Firefox where a difference pointed at an algorithm (element rectangles
+and line boxes read over Marionette, for the reference pages too: the
+pages of tools/WebTest/render, with the generic families named, give
+each element's `getBoundingClientRect` in both browsers), and read how
+Gecko's layout does it (its source read for behaviour only; the CSS
+specifications decide). The categories, largest first:
+
+1. **Text metrics** (affects every page). Normal line heights were
+   hhea's metrics unrounded where Firefox rounds them to whole pixels
+   and takes the Windows metrics when they reach further: 16 px
+   Helvetica (Nimbus Sans) lines were 19.2 px against 22, DejaVu Sans
+   18.62 against 19, so long pages drifted by a line every few screens
+   (cnn-lite's list, Hacker News, Wikipedia). Fixed (see "Text"). On
+   the reference pages, elements matching Firefox within a pixel went
+   from 36% to 83% (443 of 533). The rest of the text differences
+   are fonts: Firefox here has Noto Sans for sans-serif and Cantarell
+   for system-ui where the engine has Liberation Sans and DejaVu Sans
+   (not engine bugs: different widths wrap lines differently).
+2. **Pages that are not the same page** (score without meaning):
+   Stack Overflow (Cloudflare's challenge), eBay (an error page served
+   to the engine), pokemon.com (Imperva's challenge), Reddit (a random
+   feed), banners shown to one browser only (Wikipedia's fundraising,
+   archive.org's donation), BBC News (an advertisement).
+3. **Resources not found**: url() in a style sheet resolved against
+   the document, not the sheet, so every image under a site's CSS
+   folder was missing (weather.gov's icons, lazarus-ide.org's header).
+   Fixed.
+4. **Floats**: a float met after content on a line always went below
+   the line; Gecko's line layout (and CSS 2.2 9.5.1) puts it beside the
+   line when it fits. DuckDuckGo's result filters stacked instead of
+   standing in a row. Fixed. WPT: CSS2/floats and floats-clear.
+   Margins: an empty block whose margins collapse through it was placed
+   below its bottom margin too, not as if it had a bottom border (CSS
+   2.2 8.3.1). Fixed.
+5. **Dynamic restyling**: a box built from a style that was then put
+   back (jQuery's measuring of hidden elements) was kept when the final
+   style differed only in painting from the one before, leaving an
+   absolutely positioned slideshow over python.org. Fixed.
+6. **Replaced sizing**: an `<svg>` with a viewBox alone was 150 px
+   square instead of filling its box at its ratio (Google's apps
+   button; Gecko's SVGOuterSVGFrame has no natural size there). Fixed.
+   WPT css-sizing/aspect-ratio has 138 failing tests left.
+7. **Tables**: extra width went to fixed-width columns as well as
+   auto ones (Gecko's BasicTableLayoutStrategy gives it to auto columns
+   first). Fixed. Left: Gecko shrinks a table between its columns'
+   minimum and maximum in three stages (percentage columns to their
+   minimum guess, then fixed, then auto), where ours interpolates every
+   column at once; Wikipedia's infobox and data tables wrap at slightly
+   different points. WPT css-tables: 60 failing.
+8. **Form controls**: intrinsic sizes of text inputs, selects,
+   textareas, meters and progress bars differ from Firefox's by up to
+   40 px (reference page replaced-forms), and a details element without
+   a summary shows nothing where HTML gives it a "Details" summary.
+9. **Missing features**, by WPT failures (tools/WptRun/expectations):
+   css-grid 1297 (grid-lanes 809, abspos 122, alignment 118, subgrid
+   75), css-text 1186 (white-space 359, i18n 147, text-transform 90),
+   css-overflow 533 (line-clamp 309), css-flexbox 413, css-sizing 393,
+   css-inline 299 (text-box-trim 164), css-backgrounds 278,
+   css-position 137, CSS2 positioning 129, text 123, normal-flow 119,
+   borders 113, css-writing-modes 106, css-display 105. The sites in the
+   list touch few of these: none of their large differences came from
+   grid or writing modes.
+10. **Media**: YouTube's player cannot play (the picture is the player's
+    error), and its box takes 16:9 where Firefox's poster leaves 4:3.
+
+Scores before and after the fixes (1280 / 400 wide, the same Firefox
+pictures): python.org 19.5 / 3.2 to 7.2 / 3.1, cnn-lite 10.1 / 10.7 to
+2.3 / 6.2, weather.gov 5.2 / 7.4 to 0.8 / 1.2, DuckDuckGo results 400
+wide 11.0 to 2.6, lazarus-ide.org 10.0 / 11.5 to 7.7 / 8.9, Google 400
+wide 10.2 to 9.0. Pages that got worse changed themselves since the
+reference pictures (Wikipedia now shows the engine its fundraising
+banner, Apple another set of hero pictures, MDN another advertisement),
+except freepascal.org: Firefox here skips "Arial Narrow" in its headings'
+families and takes Arial (Liberation Sans) where our font configuration
+gives Nimbus Sans Narrow, whose Windows metrics now make taller lines
+(a font matching difference, not the metrics).
+
+WPT over the areas these touch (CSS2 floats, floats-clear, linebox,
+margin-padding-clear, normal-flow, css-tables, css-sizing/aspect-ratio:
+2634 tests) went to 58 more passing: floats placement, the inline
+formatting context tests, table intrinsic sizes, aspect-ratio intrinsic
+sizes. Two tests now fail by
+a pixel (CSS2 margin-em-inherit-001 and padding-em-inherit-001): their
+reference assumes a serif font's line height; with Liberation Serif
+Firefox gives the same 205 px as the engine, which was half a pixel off
+before.
+
+Structural differences from Gecko found on the way: Gecko places a float
+while it lays out the line (nsLineLayout tries it against the line's
+remaining width and pushes it below otherwise), which ours now does
+too, but ours still rescans a line after floats move it; Gecko's font
+metrics come rounded from the font backend and its line heights are
+whole pixels, ours were exact (now rounded the same way); Gecko keeps
+style changes as hints per frame from the old and new style contexts,
+ours compares styles per element and, since this audit, against the
+style the box was built from; Gecko's table strategy works in guesses
+(minimum, minimum with percentages, with fixed widths, preferred) and
+distributes between whichever two the width falls between.
 
 ## Not done yet (layout and painting)
 

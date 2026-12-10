@@ -36,7 +36,7 @@ uses
   SysUtils, Math, TestChecks, Css.Atoms, Css.Keywords, Css.Tokens, Css.Tokenizer, Css.Colors, Css.ColorParser,
   Css.Values, Css.PropertyIds, Css.Properties, Css.Stylesheets, Css.Parser, Css.MediaQueries,
   Css.ElementAdapter, Css.ComputedValues, Css.ComputedStyle, Css.StyleEngine, Css.Supports, Css.Selectors,
-  Css.CustomProperties, Css.Serialization, Css.NameInvalidation, CssTest.Tree;
+  Css.CustomProperties, Css.Serialization, Css.NameInvalidation, Css.RuleIndex, Css.CounterStyles, CssTest.Tree;
 
 type
   TStyler = record
@@ -246,7 +246,8 @@ begin
     CheckComputed(Outer, 'height', '80px', 'vh against the viewport');
     CheckComputed(Outer, 'min-width', '192px', 'inches');
     CheckComputed(Outer, 'line-height', '48px', 'line-height in em is a length');
-    CheckComputed(Body, 'line-height', '1.5', 'a line-height number stays a number');
+    Check(Body.Style.Value(cpLineHeight)^.Kind = cvNumber, 'a line-height number stays a number');
+    CheckComputed(Body, 'line-height', '24px', 'a line-height number reads back in px (resolved value)');
     CheckComputed(Outer, 'outline-width', '3px', 'outline width');
     CheckComputed(Outer, 'border-bottom-width', '3px', 'border widths of every side');
     CheckComputed(Inner, 'font-size', '28.8px', 'larger');
@@ -262,7 +263,8 @@ begin
     CheckComputed(Leaf, 'font-weight', '400', 'lighter');
     CheckComputed(Leaf, 'font-size', '30.8px', 'calc with em against the parent');
     CheckComputed(Leaf, 'width', 'min(10px, 5%)', 'min() with a percentage stays a calculation');
-    CheckComputed(Leaf, 'border-left-color', 'currentcolor', 'currentcolor stays');
+    Check(Leaf.Style.Value(cpBorderLeftColor)^.Kind = cvCurrentColor, 'currentcolor stays');
+    CheckComputed(Leaf, 'border-left-color', 'rgb(0, 0, 0)', 'currentcolor reads back as the color');
     CheckComputed(Leaf, 'margin-top', '20px', 'an inherited custom property');
     CheckComputed(Leaf, 'line-height', '48px', 'line-height inherits its computed length');
     CheckComputed(Floated, 'display', 'flex', 'a float is blockified');
@@ -274,7 +276,8 @@ begin
     { Shorthands and logical properties (getComputedStyle asks for any). }
     CheckComputed(Outer, 'padding', '20px 40px', 'a shorthand from its longhands');
     CheckComputed(Outer, 'border-top', '3px solid rgb(10, 20, 30)', 'a border side');
-    CheckComputed(Outer, 'border', '', 'a shorthand that cannot be written is empty');
+    CheckComputed(Outer, 'border', '3px solid rgb(10, 20, 30)', 'border with four equal sides');
+    CheckComputed(Inner, 'border', '', 'a shorthand that cannot be written is empty');
     CheckComputed(Leaf, 'margin', '20px', 'four equal sides');
     CheckComputed(Outer, 'overflow', 'visible', 'a pair of equal values');
     CheckComputed(Inner, 'margin-inline-end', '20px', 'a logical longhand is its physical one');
@@ -416,12 +419,356 @@ begin
   Environment.DarkColorScheme := True;
   Environment.ReducedMotion := True;
   CheckMedia('(prefers-color-scheme: dark) and (prefers-reduced-motion: reduce)', Environment, True);
+  { WebKit's prefixed pixel ratio puts its prefix before min- and max-. }
+  CheckMedia('(-webkit-min-device-pixel-ratio: 2)', Environment, True);
+  CheckMedia('(-webkit-max-device-pixel-ratio: 1.5)', Environment, False);
+  CheckMedia('(min--moz-device-pixel-ratio: 1.5)', Environment, True);
+  CheckMedia('(-webkit-transform-3d)', Environment, True);
+  CheckMedia('(video-dynamic-range: standard)', Environment, True);
+  Check(ParseMediaQueryText('(-webkit-min-device-pixel-ratio: 2)').Serialize = '(-webkit-min-device-pixel-ratio: 2)',
+    '-webkit-min-device-pixel-ratio serializes as written');
   Check(SupportsConditionText('(display: grid)'), '@supports (display: grid)');
   Check(not SupportsConditionText('(display: nonsense)'), '@supports (display: nonsense) is false');
   Check(SupportsConditionText('(not (color: nonsense)) and selector(a > b:has(c))'), '@supports with not, and, selector()');
   Check(not SupportsConditionText('not (color: nonsense) and (color: red)'), '@supports: not cannot be followed by and');
   Check(SupportsConditionText('(--x: anything)'), '@supports a custom property');
   Check(not SupportsConditionText('(display: grid) and (foo)'), '@supports with an unknown part is false');
+  Check(SupportsConditionText('font-format(woff2)'), '@supports font-format(woff2)');
+  Check(not SupportsConditionText('font-format(embedded-opentype)'), '@supports font-format(embedded-opentype) is false');
+  Check(SupportsConditionText('at-rule(@layer) and at-rule(@CONTAINER)'), '@supports at-rule() of known rules');
+  Check(not SupportsConditionText('at-rule(@nonsense)'), '@supports at-rule() of an unknown rule is false');
+  Check(SupportsConditionText('(color: light-dark(red, blue)) and (color: rgb(from red r g b))'),
+    '@supports light-dark() and relative colors');
+end;
+
+{ light-dark() follows the used color scheme: the environment's
+  preference where color-scheme allows dark, light otherwise; inside a
+  shadow or a gradient it computes to a color too. scrollbar-color and
+  text-underline-offset inherit. }
+{ white-space is a shorthand: text-wrap changes its wrapping part only. }
+{ getComputedStyle's resolved values (answers from Firefox): the color
+  for currentcolor, px line heights, matrices for transforms, seconds,
+  percentages for position keywords, computed shorthands. }
+procedure TestResolvedValues;
+var
+  S: TStyler;
+  Html, Box: TTestElement;
+begin
+  StartStyler(S, False);
+  try
+    Html := AddElement(nil, 'html', []);
+    S.Root := Html;
+    Box := AddElement(Html, 'div', []);
+    AddSheet(S, 'div { color: rgb(1, 2, 3); font-size: 20px; line-height: 1.5; caret-color: auto;'#10 +
+      ' transform: translateX(10px) scale(2); transition: opacity 200ms; font-stretch: condensed;'#10 +
+      ' background: url(a.png) right 10px bottom no-repeat; object-position: left; transform-origin: top;'#10 +
+      ' rotate: 0.5turn; background-size: 10px; border-top: 2px solid; outline: dashed;'#10 +
+      ' scroll-margin-inline-start: 4px; scroll-padding-block: 2em; overscroll-behavior-inline: none;'#10 +
+      ' column-rule-color: rgb(from currentcolor r g b / 50%);'#10 +
+      ' text-decoration-color: hsl(from rgb(from currentcolor r g b) h s l); page-break-after: always;'#10 +
+      ' offset-position: left }', coAuthor);
+    StyleAll(S);
+    CheckComputed(Box, 'caret-color', 'rgb(1, 2, 3)', 'caret-color: auto is the color');
+    CheckComputed(Box, 'border-top-color', 'rgb(1, 2, 3)', 'currentcolor is the color');
+    CheckComputed(Box, 'line-height', '30px', 'line-height 1.5 at 20px');
+    CheckComputed(Box, 'transform', 'matrix(2, 0, 0, 2, 10, 0)', 'transform functions as one matrix');
+    CheckComputed(Box, 'transition-duration', '0.2s', 'times in seconds');
+    CheckComputed(Box, 'font-stretch', '75%', 'font-stretch keywords as percentages');
+    CheckComputed(Box, 'background-position-x', 'calc(100% - 10px)', 'right 10px');
+    CheckComputed(Box, 'background-position-y', '100%', 'bottom');
+    CheckComputed(Box, 'object-position', '0% 50%', 'object-position: left');
+    CheckComputed(Box, 'transform-origin', '50% 0%', 'transform-origin: top');
+    CheckComputed(Box, 'rotate', '180deg', 'rotate in degrees');
+    CheckComputed(Box, 'background-size', '10px auto', 'one background-size value');
+    CheckComputed(Box, 'border-top', '2px solid rgb(1, 2, 3)', 'a computed border side');
+    CheckComputed(Box, 'outline', 'rgb(1, 2, 3) dashed 3px', 'a computed outline');
+    CheckComputed(Box, 'transition', 'opacity 0.2s', 'a computed transition');
+    CheckComputed(Box, 'column-rule-color', 'rgba(1, 2, 3, 0.5)',
+      'a relative color from currentcolor');
+    CheckComputed(Box, 'text-decoration-color', 'rgb(1, 2, 3)',
+      'a relative color from a relative color from currentcolor');
+    CheckComputed(Box, 'scroll-margin-left', '4px', 'scroll-margin-inline-start is the left side');
+    CheckComputed(Box, 'scroll-padding-top', '40px', 'scroll-padding in px');
+    CheckComputed(Box, 'overscroll-behavior-x', 'none', 'overscroll-behavior-inline is x');
+    CheckComputed(Box, 'text-emphasis-color', 'rgb(1, 2, 3)', 'text-emphasis-color starts as the color');
+    CheckComputed(Box, 'zoom', '1', 'zoom starts at 1');
+    CheckComputed(Box, 'offset-position', '0% 50%', 'offset-position as percentages');
+    CheckComputed(Box, 'shape-margin', '0px', 'shape-margin starts at 0px');
+    CheckComputed(Box, 'break-after', 'page', 'page-break-after: always is break-after: page');
+  finally
+    StopStyler(S);
+  end;
+end;
+
+{ The monospace family's medium size is 13px: keyword sizes and em of
+  them follow the family; explicit lengths do not. }
+procedure TestMonospaceFontSize;
+var
+  S: TStyler;
+  Html, Pre, Code, Big, Fixed, Inner, Sans: TTestElement;
+begin
+  StartStyler(S, False);
+  try
+    Html := AddElement(nil, 'html', []);
+    S.Root := Html;
+    Pre := AddElement(Html, 'pre', []);
+    Code := AddElement(Pre, 'code', []);
+    Big := AddElement(Html, 'tt', ['class', 'big']);
+    Fixed := AddElement(Html, 'kbd', []);
+    Inner := AddElement(Fixed, 'span', []);
+    Sans := AddElement(Pre, 'span', ['class', 'sans']);
+    AddSheet(S, 'pre, tt, code { font-family: monospace } .big { font-size: 2em }'#10 +
+      'kbd { font-family: Courier, monospace; font-size: 20px } kbd span { font-family: monospace }'#10 +
+      '.sans { font-family: sans-serif }', coAuthor);
+    StyleAll(S);
+    CheckComputed(Pre, 'font-size', '13px', 'monospace at medium');
+    CheckComputed(Code, 'font-size', '13px', 'monospace inside monospace');
+    CheckComputed(Big, 'font-size', '26px', '2em of the monospace medium size');
+    CheckComputed(Fixed, 'font-size', '20px', 'an explicit size stays');
+    CheckComputed(Inner, 'font-size', '20px', 'a size inherited from a length stays');
+    CheckComputed(Sans, 'font-size', '16px', 'back to 16px in another family');
+  finally
+    StopStyler(S);
+  end;
+end;
+
+{ @scope: rules reach elements under a scoping root and not at or under
+  its limit; :scope and '&' are the root; @starting-style rules only
+  give the starting style. }
+procedure TestScopesAndStartingStyle;
+var
+  S: TStyler;
+  Html, Card, Inside, Content, Below, Outside: TTestElement;
+  Starting: TCssComputedStyle;
+begin
+  StartStyler(S, False);
+  try
+    Html := AddElement(nil, 'html', []);
+    S.Root := Html;
+    Card := AddElement(Html, 'div', ['class', 'card']);
+    Inside := AddElement(Card, 'p', []);
+    Content := AddElement(Card, 'div', ['class', 'content']);
+    Below := AddElement(Content, 'p', []);
+    Outside := AddElement(Html, 'p', []);
+    AddSheet(S, '@scope (.card) to (.content) { p { margin-top: 5px } :scope { margin-left: 3px }'#10 +
+      ' & > p { margin-right: 2px } .content { margin-bottom: 4px } }'#10 +
+      '@starting-style { p { opacity: 0 } }', coAuthor);
+    StyleAll(S);
+    CheckComputed(Inside, 'margin-top', '5px', 'scope: an element in the scope');
+    CheckComputed(Below, 'margin-top', '0px', 'scope: under the limit');
+    CheckComputed(Outside, 'margin-top', '0px', 'scope: outside the root');
+    CheckComputed(Card, 'margin-left', '3px', 'scope: :scope is the root');
+    CheckComputed(Card, 'margin-top', '0px', 'scope: the root is not under itself');
+    CheckComputed(Inside, 'margin-right', '2px', 'scope: & is the root');
+    CheckComputed(Content, 'margin-bottom', '0px', 'scope: the limit element is out of scope');
+    CheckComputed(Inside, 'opacity', '1', 'starting style: not in the normal cascade');
+    Starting := S.Engine.ResolveStartingStyle(Inside, Card.Style);
+    Check((Starting <> nil) and (Starting.SerializeProperty(cpOpacity) = '0'), 'starting style: the @starting-style rule');
+    Starting.Release;
+    Starting := S.Engine.ResolveStartingStyle(Card, Html.Style);
+    Check(Starting = nil, 'starting style: none without a matching rule');
+  finally
+    StopStyler(S);
+  end;
+end;
+
+{ attr() in any property, typed by type(), a unit, or a string. }
+procedure TestAttrFunction;
+var
+  S: TStyler;
+  Html, First, Second: TTestElement;
+begin
+  StartStyler(S, False);
+  try
+    Html := AddElement(nil, 'html', []);
+    S.Root := Html;
+    First := AddElement(Html, 'div', ['data-w', '12', 'data-c', 'red']);
+    Second := AddElement(Html, 'div', ['data-w', '30', 'title', 'x']);
+    AddSheet(S, 'div { width: attr(data-w px); color: attr(data-c type(<color>), blue);'#10 +
+      ' margin-left: attr(data-missing px, 3px); padding-left: attr(data-c px); content: "a" attr(title) }', coAuthor);
+    StyleAll(S);
+    CheckComputed(First, 'width', '12px', 'attr(): a number with a unit');
+    CheckComputed(Second, 'width', '30px', 'attr(): each element its own attribute');
+    CheckComputed(First, 'color', 'rgb(255, 0, 0)', 'attr(): type(<color>)');
+    CheckComputed(Second, 'color', 'rgb(0, 0, 255)', 'attr(): the fallback without the attribute');
+    CheckComputed(First, 'margin-left', '3px', 'attr(): a fallback');
+    CheckComputed(First, 'padding-left', '0px', 'attr(): not a number: invalid at computed-value time');
+    CheckComputed(First, 'content', '"a" ""', 'attr(): no attribute: the empty string');
+    CheckComputed(Second, 'content', '"a" "x"', 'attr(): the attribute as a string');
+  finally
+    StopStyler(S);
+  end;
+end;
+
+{ @counter-style systems, ranges, padding, negatives and fallbacks. }
+procedure TestCounterStyles;
+var
+  Sheet: TCssStyleSheet;
+  Index: TCssRuleIndex;
+
+  procedure CheckMarker(Value: Integer; const Name, Expected: string);
+  var
+    Actual: string;
+  begin
+    Actual := CounterMarkerText(Value, Name, @Index.FindCounterStyle);
+    Check(Actual = Expected, 'counter style: ' + Name + ' ' + IntToStr(Value) + ' is "' + Expected + '"');
+    if Actual <> Expected then
+      WriteLn('     got: "', Actual, '"');
+  end;
+
+begin
+  Sheet := ParseStyleSheet('@counter-style thumbs { system: cyclic; symbols: "a" "b"; suffix: " "; }'#10 +
+    '@counter-style paren { system: extends decimal; prefix: "("; suffix: ") "; }'#10 +
+    '@counter-style two { system: fixed 1; symbols: x y; }'#10 +
+    '@counter-style letters { system: alphabetic; symbols: a b c; }'#10 +
+    '@counter-style binary { system: numeric; symbols: "0" "1"; pad: 4 "0"; negative: "(" ")"; }'#10 +
+    '@counter-style stars { system: symbolic; symbols: "*"; range: 1 3; }'#10 +
+    '@counter-style coins { system: additive; additive-symbols: 10 X, 5 V, 1 I; }', coAuthor);
+  Index := TCssRuleIndex.Create;
+  try
+    Index.Build([Sheet], DefaultMediaEnvironment);
+    CheckMarker(3, 'thumbs', 'a ');
+    CheckMarker(4, 'thumbs', 'b ');
+    CheckMarker(7, 'paren', '(7) ');
+    CheckMarker(2, 'two', 'y. ');
+    CheckMarker(3, 'two', '3. ');
+    CheckMarker(4, 'letters', 'aa. ');
+    CheckMarker(5, 'binary', '0101. ');
+    CheckMarker(-2, 'binary', '(0010). ');
+    CheckMarker(2, 'stars', '**. ');
+    CheckMarker(4, 'stars', '4. ');
+    CheckMarker(17, 'coins', 'XVII. ');
+    CheckMarker(3, 'disc', #$E2#$80#$A2' ');
+    CheckMarker(3, 'unknown', '3. ');
+    Check(CounterText(4, 'lower-roman', @Index.FindCounterStyle) = 'iv', 'counter style: lower-roman 4 is iv');
+  finally
+    Index.Free;
+    Sheet.Free;
+  end;
+end;
+
+procedure TestWhiteSpace;
+var
+  S: TStyler;
+  Html, Pre, Inner: TTestElement;
+begin
+  StartStyler(S, False);
+  try
+    Html := AddElement(nil, 'html', []);
+    S.Root := Html;
+    Pre := AddElement(Html, 'pre', []);
+    Inner := AddElement(Pre, 'span', ['style', 'text-wrap: wrap']);
+    AddSheet(S, 'pre { white-space: pre }', coAuthor);
+    StyleAll(S);
+    CheckComputed(Pre, 'white-space', 'pre', 'white-space: pre');
+    Check(Pre.Style.WhiteSpace = kwPre, 'white-space: pre as a keyword');
+    CheckComputed(Inner, 'white-space', 'pre-wrap', 'text-wrap: wrap inside white-space: pre');
+    Check(Inner.Style.WhiteSpace = kwPreWrap, 'text-wrap: wrap inside white-space: pre as a keyword');
+    CheckComputed(Inner, 'text-wrap', 'wrap', 'text-wrap computed');
+  finally
+    StopStyler(S);
+  end;
+end;
+
+{ @container rules apply where their query container (the nearest
+  ancestor with a fitting container-type and name) has the size; before
+  layout no size query holds. style() asks a container's custom
+  properties. Siblings under different containers do not share styles. }
+procedure TestContainerQueries;
+var
+  S: TStyler;
+  Html, Wide, Narrow, WideCard, NarrowCard, WideText, NarrowText, Unnamed, Plain, Twin, TwinCard: TTestElement;
+begin
+  StartStyler(S, False);
+  try
+    Html := AddElement(nil, 'html', []);
+    S.Root := Html;
+    Wide := AddElement(Html, 'div', ['class', 'box', 'style', '--theme: dark']);
+    Narrow := AddElement(Html, 'div', ['class', 'box']);
+    WideCard := AddElement(Wide, 'p', []);
+    NarrowCard := AddElement(Narrow, 'p', []);
+    WideText := AddElement(WideCard, 'span', []);
+    NarrowText := AddElement(NarrowCard, 'span', []);
+    Twin := AddElement(Html, 'div', ['class', 'box']);
+    TwinCard := AddElement(Twin, 'p', []);
+    Unnamed := AddElement(Html, 'section', []);
+    Plain := AddElement(Unnamed, 'p', []);
+    Wide.ContentWidth := 800;
+    Wide.ContentHeight := 100;
+    Narrow.ContentWidth := 300;
+    Narrow.ContentHeight := 100;
+    Unnamed.ContentWidth := 800;
+    Unnamed.ContentHeight := 100;
+    AddSheet(S, '.box { container: card / inline-size } section { container-type: size }'#10 +
+      'p { margin-top: 1px }'#10 +
+      '@container card (min-width: 500px) { p { margin-top: 2px } span { margin-left: 5px } }'#10 +
+      '@container (inline-size < 400px) { p { margin-bottom: 3px } }'#10 +
+      '@container card (width > 60em) { p { padding-top: 4px } }'#10 +
+      '@container (height > 50px) { p { padding-left: 6px } }'#10 +
+      '@container style(--theme: dark) { span { color: rgb(1, 2, 3) } }'#10 +
+      '@container card (min-width: 500px) { @container (min-width: 900px) { p { padding-right: 7px } } }'#10 +
+      'span { width: 50cqw; height: 10cqh }', coAuthor);
+    StyleAll(S);
+    CheckComputed(WideCard, 'margin-top', '1px', 'no size query holds before layout');
+    Wide.LaidOut := True;
+    Narrow.LaidOut := True;
+    Unnamed.LaidOut := True;
+    Twin.LaidOut := True;
+    Twin.ContentWidth := 900;
+    S.Engine.TreeChanged;
+    StyleAll(S);
+    CheckComputed(WideCard, 'margin-top', '2px', '@container card (min-width: 500px) in a wide container');
+    CheckComputed(NarrowCard, 'margin-top', '1px', '@container card (min-width: 500px) in a narrow container');
+    CheckComputed(TwinCard, 'margin-top', '2px', 'containers sharing a style have children styled apart');
+    CheckComputed(WideText, 'margin-left', '5px', 'the query container is the nearest one, not the parent');
+    CheckComputed(NarrowText, 'margin-left', '0px', 'a sibling subtree in a narrow container shares nothing');
+    CheckComputed(NarrowCard, 'margin-bottom', '3px', 'inline-size in an unnamed query');
+    CheckComputed(WideCard, 'padding-top', '0px', 'em in a container query is the container''s');
+    CheckComputed(WideCard, 'padding-left', '0px', 'an inline-size container cannot answer height');
+    CheckComputed(Plain, 'padding-left', '6px', 'a size container answers height');
+    CheckComputed(WideText, 'color', 'rgb(1, 2, 3)', 'style() of a custom property');
+    CheckComputed(NarrowText, 'color', 'rgb(0, 0, 0)', 'style() not matching');
+    CheckComputed(WideCard, 'padding-right', '0px', 'nested @container rules must all hold');
+    CheckComputed(WideText, 'width', '400px', 'cqw against the nearest inline-size container');
+    CheckComputed(NarrowText, 'width', '150px', 'cqw against another container (no shared style)');
+    CheckComputed(WideText, 'height', '80px', 'cqh without a size container is the small viewport''s');
+  finally
+    StopStyler(S);
+  end;
+end;
+
+procedure TestColorSchemes;
+var
+  S: TStyler;
+  Html, Light, Dark, Child: TTestElement;
+  Environment: TCssMediaEnvironment;
+begin
+  StartStyler(S, False);
+  try
+    Environment := DefaultMediaEnvironment;
+    Environment.DarkColorScheme := True;
+    S.Engine.SetEnvironment(Environment);
+    Html := AddElement(nil, 'html', []);
+    S.Root := Html;
+    Light := AddElement(Html, 'p', ['class', 'light']);
+    Dark := AddElement(Html, 'p', ['class', 'dark']);
+    Child := AddElement(Dark, 'span', []);
+    AddSheet(S, 'p { color: light-dark(rgb(1, 2, 3), rgb(4, 5, 6)); box-shadow: 1px 1px light-dark(red, lime); ' +
+      'background-color: color-mix(in srgb, light-dark(white, black) 50%, red); scrollbar-color: red blue; ' +
+      'text-underline-offset: 3px }'#10 +
+      '.dark { color-scheme: light dark }', coAuthor);
+    StyleAll(S);
+    CheckComputed(Light, 'color', 'rgb(1, 2, 3)', 'light-dark() without a dark color scheme');
+    CheckComputed(Dark, 'color', 'rgb(4, 5, 6)', 'light-dark() with color-scheme: light dark in a dark environment');
+    CheckComputed(Light, 'box-shadow', 'rgb(255, 0, 0) 1px 1px', 'light-dark() in a shadow (light)');
+    CheckComputed(Dark, 'box-shadow', 'rgb(0, 255, 0) 1px 1px', 'light-dark() in a shadow (dark)');
+    CheckComputed(Dark, 'background-color', 'rgb(128, 0, 0)', 'light-dark() inside color-mix()');
+    CheckComputed(Child, 'color', 'rgb(4, 5, 6)', 'the color inherits');
+    CheckComputed(Child, 'scrollbar-color', 'rgb(255, 0, 0) rgb(0, 0, 255)', 'scrollbar-color inherits');
+    CheckComputed(Child, 'text-underline-offset', '3px', 'text-underline-offset inherits');
+  finally
+    StopStyler(S);
+  end;
 end;
 
 procedure CheckColorVector(const Text: string; Red, Green, Blue: Double);
@@ -617,6 +964,14 @@ begin
   TestCalcCensoring;
   TestUserAgentSheet;
   TestMediaQueries;
+  TestColorSchemes;
+  TestWhiteSpace;
+  TestScopesAndStartingStyle;
+  TestCounterStyles;
+  TestAttrFunction;
+  TestContainerQueries;
+  TestResolvedValues;
+  TestMonospaceFontSize;
   TestColors;
   TestCustomPropertySets;
   TestCustomPropertySharing;

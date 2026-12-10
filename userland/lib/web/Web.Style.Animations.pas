@@ -112,6 +112,9 @@ type
       keyframes inherit from. Keeps or drops the node's BaseStyle and
       animation state. }
     function Animate(Element: TElement; OldBase, OldShown, NewBase, ParentStyle: TCssComputedStyle): TCssComputedStyle;
+    { Animate from OldBase (nil for an element's first style). }
+    function AnimateFrom(Element: TElement; OldBase, OldShown, NewBase,
+      ParentStyle: TCssComputedStyle): TCssComputedStyle;
     { Something runs (a frame is wanted). }
     function Running: Boolean;
     { Time moved: elements with running effects are marked for their
@@ -569,8 +572,11 @@ begin
     Rule := TCssKeyframeRule(Running.Keyframes.Rules[Index]);
     if not DeclaresProperty(Rule.Declarations, Id) then
       Continue;
+    { Offsets inside a view timeline range only apply to scroll-driven
+      animations, which are not run. }
     for Offset := 0 to High(Rule.Offsets) do
-      AddPoint(Rule.Offsets[Offset], Running.KeyframeStyles[Index]);
+      if (Offset > High(Rule.RangeNames)) or (Rule.RangeNames[Offset] = '') then
+        AddPoint(Rule.Offsets[Offset], Running.KeyframeStyles[Index]);
   end;
   if Length(Points) = 0 then
     Exit;
@@ -819,7 +825,24 @@ begin
   end;
 end;
 
+{ An element's first style transitions from its starting style (the
+  @starting-style rules), when it has one. }
 function TStyleAnimations.Animate(Element: TElement; OldBase, OldShown, NewBase,
+  ParentStyle: TCssComputedStyle): TCssComputedStyle;
+var
+  Starting: TCssComputedStyle;
+begin
+  if (OldBase <> nil) or not HasTransitions(NewBase) then
+    Exit(AnimateFrom(Element, OldBase, OldShown, NewBase, ParentStyle));
+  Starting := FEngine.ResolveStartingStyle(Element, ParentStyle);
+  try
+    Result := AnimateFrom(Element, Starting, Starting, NewBase, ParentStyle);
+  finally
+    Starting.Release;
+  end;
+end;
+
+function TStyleAnimations.AnimateFrom(Element: TElement; OldBase, OldShown, NewBase,
   ParentStyle: TCssComputedStyle): TCssComputedStyle;
 var
   Data: PNodeData;

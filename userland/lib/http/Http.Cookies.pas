@@ -45,7 +45,19 @@
   - retrieval (section 5.8): domain, path, Secure (secure requests
     only), HttpOnly (HTTP only), SameSite (Strict: same-site requests;
     Lax and unspecified: same-site or top-level navigations with a
-    safe method; None: any), longer paths first, then older ones.
+    safe method; None: any), longer paths first, then older ones;
+  - partitions (CHIPS, draft-cutler-httpbis-partitioned-cookies, and
+    the state partitioning browsers do): a cookie may belong to the
+    partition of a top-level site. Set-Cookie with Partitioned (which
+    needs Secure) makes one in the partition of the request's top-level
+    site; under state partitioning (TCookieRequestContext.
+    PartitionThirdParty) every cookie a cross-site request (its site is
+    not the top-level site) sets goes to that partition, and such a
+    request gets only that partition's cookies, never the site's own.
+    A partitioned cookie is sent only under the same top-level site. A
+    cookie is known by its name, domain, path and partition, so a site
+    may have one of each partition; a partition holds at most 180
+    cookies.
 
   The request's circumstances are a TCookieRequestContext; a program
   that fetches what it was told (wget) uses DirectRequestContext.
@@ -74,6 +86,7 @@ const
   MaximumNameValueLength = 4096;
   MaximumAttributeLength = 1024;
   MaximumLifetime = 400 * 86400;
+  MaximumCookiesPerPartition = 180;
 
 type
   TCookieSameSite = (SameSiteDefault, SameSiteNone, SameSiteLax, SameSiteStrict);
@@ -94,6 +107,11 @@ type
     { The order cookies were first made in. }
     CreationOrder: Int64;
     LastAccess: Int64;
+    { Set with the Partitioned attribute. }
+    Partitioned: Boolean;
+    { The top-level site whose partition the cookie is in ('' for the
+      site's own cookies; see TCookieRequestContext.TopLevelSite). }
+    PartitionKey: string;
   end;
 
   TCookieArray = array of TCookie;
@@ -108,6 +126,13 @@ type
     SafeMethod: Boolean;
     { False for a script's document.cookie. }
     HttpApi: Boolean;
+    { The top-level site the request is made under ("https://example.com",
+      CookieSiteOf; '' for none: the request's own site, a top-level
+      request). Partitioned cookies belong to its partition. }
+    TopLevelSite: string;
+    { State partitioning: a request whose site is not TopLevelSite sets
+      and gets only cookies of TopLevelSite's partition. }
+    PartitionThirdParty: Boolean;
   end;
 
   TCookieJar = class
@@ -117,14 +142,15 @@ type
     FLock: TRTLCriticalSection;
     FPolicy: TCookieUsePolicy;
     function UseAllowed(const Host: string; constref Context: TCookieRequestContext): Boolean;
-    function FindCookie(const Name, Domain, Path: string): Integer;
+    function FindCookie(const Name, Domain, Path, PartitionKey: string): Integer;
     procedure RemoveAt(Index: Integer);
-    procedure EnforceLimits(const Domain: string);
+    procedure EnforceLimits(const Domain, PartitionKey: string);
     function GetCount: Integer;
     function GetCookie(Index: Integer): TCookie;
-    function Store(const Header, Host, RequestPath: string; constref Context: TCookieRequestContext;
+    function Store(const Header, Scheme, Host, RequestPath: string; constref Context: TCookieRequestContext;
       Now: Int64): Boolean;
-    function Retrieve(const Host, RequestPath: string; constref Context: TCookieRequestContext; Now: Int64): string;
+    function Retrieve(const Scheme, Host, RequestPath: string; constref Context: TCookieRequestContext;
+      Now: Int64): string;
   public
     constructor Create;
     destructor Destroy; override;
@@ -150,8 +176,9 @@ type
     procedure RemoveSessionCookies;
     procedure Clear;
     { Drops the cookie stored with exactly this domain (lower case, no
-      leading dot), name and path; True if there was one. }
-    function RemoveCookie(const Domain, Name, Path: string): Boolean;
+      leading dot), name, path and partition ('': the site's own); True
+      if there was one. }
+    function RemoveCookie(const Domain, Name, Path: string; const PartitionKey: string = ''): Boolean;
     { Which hosts may store and get cookies (Http.CookiePolicies;
       DefaultCookieUsePolicy until set). A request that is not same-site
       is a third party's. }
@@ -177,6 +204,21 @@ function DefaultCookiePath(const RequestPath: string): string;
 function ParseSetCookie(const Header: string; Now: Int64; out Cookie: TCookie; out HasDomain: Boolean): Boolean;
 { A direct, top-level request (what wget makes): same-site, safe, HTTP. }
 function DirectRequestContext(IsSecure: Boolean): TCookieRequestContext;
+{ The site of a scheme and host for cookies: "scheme://" and the host's
+  registrable domain (the host itself when it has none, an IP address,
+  a public suffix). }
+function CookieSiteOf(const Scheme, Host: string): string;
+function CookieSiteOfUrl(constref Url: TUrlRecord): string;
+{ The context a network service gives a request (or a document.cookie
+  access, HttpApi False) of a content process locked to LockedSite (a
+  CookieSiteOf value; '' for none) for Url. What the process says can
+  only take away: the request is same-site when the process says so and
+  Url's site is LockedSite; everything is partitioned under LockedSite
+  (state partitioning), but a top-level navigation is under its own
+  site. So a process gets the cookies of its own site and those its
+  frames' sites keep in its partition, never another site's own. }
+function SiteLockedCookieContext(const LockedSite: string; constref Url: TUrlRecord; IsSecure, ClaimedSameSite,
+  TopLevelNavigation, SafeMethod, HttpApi: Boolean): TCookieRequestContext;
 
 implementation
 
@@ -198,6 +240,22 @@ begin
   Result.TopLevelNavigation := True;
   Result.SafeMethod := True;
   Result.HttpApi := True;
+  Result.TopLevelSite := '';
+  Result.PartitionThirdParty := False;
+end;
+
+function IsIpAddressText(const Host: string): Boolean;
+var
+  Character: Char;
+  AllDigitsAndDots: Boolean;
+begin
+  if Pos(':', Host) > 0 then
+    Exit(True);
+  AllDigitsAndDots := Host <> '';
+  for Character in Host do
+    if not (Character in ['0'..'9', '.']) then
+      AllDigitsAndDots := False;
+  Result := AllDigitsAndDots;
 end;
 
 function TrimBlanks(const Text: string): string;
@@ -224,17 +282,20 @@ begin
 end;
 
 function IsIpAddress(const Host: string): Boolean;
-var
-  Character: Char;
-  AllDigitsAndDots: Boolean;
 begin
-  if Pos(':', Host) > 0 then
-    Exit(True);
-  AllDigitsAndDots := Host <> '';
-  for Character in Host do
-    if not (Character in ['0'..'9', '.']) then
-      AllDigitsAndDots := False;
-  Result := AllDigitsAndDots;
+  Result := IsIpAddressText(Host);
+end;
+
+function CookieSiteOf(const Scheme, Host: string): string;
+var
+  Domain: string;
+begin
+  Domain := '';
+  if not IsIpAddressText(Host) then
+    Domain := RegistrableDomainOf(LowerCase(Host));
+  if Domain = '' then
+    Domain := LowerCase(Host);
+  Result := LowerCase(Scheme) + '://' + Domain;
 end;
 
 function DomainMatches(const Host, Domain: string): Boolean;
@@ -363,6 +424,8 @@ begin
     Cookie.Secure := True
   else if SameText(Name, 'httponly') then
     Cookie.HttpOnly := True
+  else if SameText(Name, 'partitioned') then
+    Cookie.Partitioned := True
   else if SameText(Name, 'samesite') then
   begin
     if SameText(Value, 'none') then
@@ -472,13 +535,13 @@ begin
   end;
 end;
 
-function TCookieJar.RemoveCookie(const Domain, Name, Path: string): Boolean;
+function TCookieJar.RemoveCookie(const Domain, Name, Path: string; const PartitionKey: string): Boolean;
 var
   Index: Integer;
 begin
   EnterCriticalSection(FLock);
   try
-    Index := FindCookie(Name, Domain, Path);
+    Index := FindCookie(Name, Domain, Path, PartitionKey);
     Result := Index >= 0;
     if Result then
       RemoveAt(Index);
@@ -514,12 +577,13 @@ begin
   LeaveCriticalSection(FLock);
 end;
 
-function TCookieJar.FindCookie(const Name, Domain, Path: string): Integer;
+function TCookieJar.FindCookie(const Name, Domain, Path, PartitionKey: string): Integer;
 var
   Index: Integer;
 begin
   for Index := 0 to High(FCookies) do
-    if (FCookies[Index].Name = Name) and (FCookies[Index].Domain = Domain) and (FCookies[Index].Path = Path) then
+    if (FCookies[Index].Name = Name) and (FCookies[Index].Domain = Domain) and (FCookies[Index].Path = Path) and
+       (FCookies[Index].PartitionKey = PartitionKey) then
       Exit(Index);
   Result := -1;
 end;
@@ -529,24 +593,37 @@ begin
   Delete(FCookies, Index, 1);
 end;
 
-{ The least recently used cookie of the domain (or of all) goes first. }
-procedure TCookieJar.EnforceLimits(const Domain: string);
+{ The least recently used cookie of the domain in the partition (or of
+  the partition, or of all) goes first. }
+procedure TCookieJar.EnforceLimits(const Domain, PartitionKey: string);
 var
-  Index, Oldest, InDomain: Integer;
+  Index, Oldest, InDomain, InPartition, OldestInPartition: Integer;
 begin
   repeat
     InDomain := 0;
     Oldest := -1;
+    InPartition := 0;
+    OldestInPartition := -1;
     for Index := 0 to High(FCookies) do
+    begin
+      if FCookies[Index].PartitionKey <> PartitionKey then
+        Continue;
+      Inc(InPartition);
+      if (OldestInPartition < 0) or (FCookies[Index].LastAccess < FCookies[OldestInPartition].LastAccess) then
+        OldestInPartition := Index;
       if FCookies[Index].Domain = Domain then
       begin
         Inc(InDomain);
         if (Oldest < 0) or (FCookies[Index].LastAccess < FCookies[Oldest].LastAccess) then
           Oldest := Index;
       end;
-    if InDomain <= MaximumCookiesPerDomain then
+    end;
+    if InDomain > MaximumCookiesPerDomain then
+      RemoveAt(Oldest)
+    else if (PartitionKey <> '') and (InPartition > MaximumCookiesPerPartition) then
+      RemoveAt(OldestInPartition)
+    else
       Break;
-    RemoveAt(Oldest);
   until False;
   while Length(FCookies) > MaximumCookies do
   begin
@@ -564,7 +641,7 @@ var
 begin
   EnterCriticalSection(FLock);
   try
-    Existing := FindCookie(Cookie.Name, Cookie.Domain, Cookie.Path);
+    Existing := FindCookie(Cookie.Name, Cookie.Domain, Cookie.Path, Cookie.PartitionKey);
     if Existing >= 0 then
     begin
       Cookie.CreationOrder := FCookies[Existing].CreationOrder;
@@ -575,32 +652,42 @@ begin
     Inc(FNextOrder);
     SetLength(FCookies, Length(FCookies) + 1);
     FCookies[High(FCookies)] := Cookie;
-    EnforceLimits(Cookie.Domain);
+    EnforceLimits(Cookie.Domain, Cookie.PartitionKey);
   finally
     LeaveCriticalSection(FLock);
   end;
 end;
 
 { An insecure request may not set a cookie over a Secure one of the
-  same name whose domain and path cover it (6265bis 5.7 step 16). }
+  same name whose domain and path cover it (6265bis 5.7 step 16), in
+  the same partition. }
 function ShadowsSecureCookie(constref Cookies: TCookieArray; constref Cookie: TCookie): Boolean;
 var
   Existing: TCookie;
 begin
   for Existing in Cookies do
-    if Existing.Secure and (Existing.Name = Cookie.Name) and
+    if Existing.Secure and (Existing.Name = Cookie.Name) and (Existing.PartitionKey = Cookie.PartitionKey) and
        (DomainMatches(Existing.Domain, Cookie.Domain) or DomainMatches(Cookie.Domain, Existing.Domain)) and
        PathMatches(Existing.Path, Cookie.Path) then
       Exit(True);
   Result := False;
 end;
 
-function TCookieJar.Store(const Header, Host, RequestPath: string; constref Context: TCookieRequestContext;
+{ The top-level site a request to a site is made under. }
+function TopSiteOf(constref Context: TCookieRequestContext; const RequestSite: string): string;
+begin
+  if Context.TopLevelSite = '' then
+    Result := RequestSite
+  else
+    Result := Context.TopLevelSite;
+end;
+
+function TCookieJar.Store(const Header, Scheme, Host, RequestPath: string; constref Context: TCookieRequestContext;
   Now: Int64): Boolean;
 var
   Cookie: TCookie;
   HasDomain: Boolean;
-  LowerHost: string;
+  LowerHost, RequestSite, TopSite: string;
   Existing: Integer;
 begin
   Result := False;
@@ -644,12 +731,23 @@ begin
   if HasNamePrefix(Cookie.Name, '__Host-') and not (Cookie.Secure and Context.IsSecure and Cookie.HostOnly and
      (Cookie.Path = '/')) then
     Exit;
+  { CHIPS: a partitioned cookie is a secure one, in the partition of the
+    top-level site; state partitioning puts a cross-site request's
+    cookies there too. }
+  if Cookie.Partitioned and not Cookie.Secure then
+    Exit;
+  RequestSite := CookieSiteOf(Scheme, LowerHost);
+  TopSite := TopSiteOf(Context, RequestSite);
+  if Cookie.Partitioned or (Context.PartitionThirdParty and (TopSite <> RequestSite)) then
+    Cookie.PartitionKey := TopSite
+  else
+    Cookie.PartitionKey := '';
   Cookie.LastAccess := Now;
   EnterCriticalSection(FLock);
   try
     if not Context.IsSecure and not Cookie.Secure and ShadowsSecureCookie(FCookies, Cookie) then
       Exit;
-    Existing := FindCookie(Cookie.Name, Cookie.Domain, Cookie.Path);
+    Existing := FindCookie(Cookie.Name, Cookie.Domain, Cookie.Path, Cookie.PartitionKey);
     if (Existing >= 0) and FCookies[Existing].HttpOnly and not Context.HttpApi then
       Exit;
     if Cookie.Persistent and (Cookie.ExpiryTime <= Now) then
@@ -726,14 +824,14 @@ begin
   end;
 end;
 
-function TCookieJar.Retrieve(const Host, RequestPath: string; constref Context: TCookieRequestContext;
+function TCookieJar.Retrieve(const Scheme, Host, RequestPath: string; constref Context: TCookieRequestContext;
   Now: Int64): string;
 var
   Chosen: TCookieArray;
   Swap: TCookie;
-  LowerHost, Path: string;
+  LowerHost, Path, RequestSite, TopSite: string;
   Index, Inner: Integer;
-  DomainOk: Boolean;
+  DomainOk, OwnCookies: Boolean;
 begin
   Result := '';
   Chosen := nil;
@@ -743,10 +841,22 @@ begin
   Path := PathOnly(RequestPath);
   if Path = '' then
     Path := '/';
+  RequestSite := CookieSiteOf(Scheme, LowerHost);
+  TopSite := TopSiteOf(Context, RequestSite);
+  { The site's own cookies, unless state partitioning keeps a cross-site
+    request to its partition. }
+  OwnCookies := not Context.PartitionThirdParty or (TopSite = RequestSite);
   EnterCriticalSection(FLock);
   try
     for Index := 0 to High(FCookies) do
     begin
+      if FCookies[Index].PartitionKey = '' then
+      begin
+        if not OwnCookies then
+          Continue;
+      end
+      else if FCookies[Index].PartitionKey <> TopSite then
+        Continue;
       if FCookies[Index].HostOnly then
         DomainOk := LowerHost = FCookies[Index].Domain
       else
@@ -798,6 +908,18 @@ begin
     Result := SerializeHost(Url.Host);
 end;
 
+{ The scheme a site for cookies is of: ws and wss are http's and https's
+  (WebSockets share the cookies). }
+function UrlCookieScheme(constref Url: TUrlRecord): string;
+begin
+  if Url.Scheme = 'wss' then
+    Result := 'https'
+  else if Url.Scheme = 'ws' then
+    Result := 'http'
+  else
+    Result := Url.Scheme;
+end;
+
 function UrlCookiePath(constref Url: TUrlRecord): string;
 begin
   Result := Url.Path;
@@ -805,16 +927,39 @@ begin
     Result := '/';
 end;
 
+function CookieSiteOfUrl(constref Url: TUrlRecord): string;
+begin
+  Result := CookieSiteOf(UrlCookieScheme(Url), UrlCookieHost(Url));
+end;
+
+function SiteLockedCookieContext(const LockedSite: string; constref Url: TUrlRecord; IsSecure, ClaimedSameSite,
+  TopLevelNavigation, SafeMethod, HttpApi: Boolean): TCookieRequestContext;
+begin
+  Result := Default(TCookieRequestContext);
+  Result.IsSecure := IsSecure;
+  Result.SameSite := ClaimedSameSite and (LockedSite <> '') and (CookieSiteOfUrl(Url) = LockedSite);
+  Result.TopLevelNavigation := TopLevelNavigation and HttpApi;
+  Result.SafeMethod := SafeMethod;
+  Result.HttpApi := HttpApi;
+  Result.PartitionThirdParty := True;
+  if Result.TopLevelNavigation then
+    Result.TopLevelSite := ''
+  else if LockedSite = '' then
+    Result.TopLevelSite := 'null'
+  else
+    Result.TopLevelSite := LockedSite;
+end;
+
 function TCookieJar.SetCookieFromResponse(constref Url: TUrlRecord; const Header: string;
   constref Context: TCookieRequestContext; Now: Int64): Boolean;
 begin
-  Result := Store(Header, UrlCookieHost(Url), UrlCookiePath(Url), Context, Now);
+  Result := Store(Header, UrlCookieScheme(Url), UrlCookieHost(Url), UrlCookiePath(Url), Context, Now);
 end;
 
 function TCookieJar.CookieFieldFor(constref Url: TUrlRecord; constref Context: TCookieRequestContext;
   Now: Int64): string;
 begin
-  Result := Retrieve(UrlCookieHost(Url), UrlCookiePath(Url), Context, Now);
+  Result := Retrieve(UrlCookieScheme(Url), UrlCookieHost(Url), UrlCookiePath(Url), Context, Now);
 end;
 
 function TCookieJar.DocumentCookie(constref Url: TUrlRecord; constref Context: TCookieRequestContext;
@@ -824,7 +969,7 @@ var
 begin
   ScriptContext := Context;
   ScriptContext.HttpApi := False;
-  Result := Retrieve(UrlCookieHost(Url), UrlCookiePath(Url), ScriptContext, Now);
+  Result := Retrieve(UrlCookieScheme(Url), UrlCookieHost(Url), UrlCookiePath(Url), ScriptContext, Now);
 end;
 
 function TCookieJar.SetDocumentCookie(constref Url: TUrlRecord; const Text: string;
@@ -834,17 +979,20 @@ var
 begin
   ScriptContext := Context;
   ScriptContext.HttpApi := False;
-  Result := Store(Text, UrlCookieHost(Url), UrlCookiePath(Url), ScriptContext, Now);
+  Result := Store(Text, UrlCookieScheme(Url), UrlCookieHost(Url), UrlCookiePath(Url), ScriptContext, Now);
 end;
 
 function TCookieJar.ReceiveSetCookie(const Header, Host, RequestPath: string; Now: Int64): Boolean;
 begin
-  Result := Store(Header, Host, RequestPath, DirectRequestContext(True), Now);
+  Result := Store(Header, 'https', Host, RequestPath, DirectRequestContext(True), Now);
 end;
 
 function TCookieJar.CookieHeaderFor(const Host, RequestPath: string; IsSecure: Boolean; Now: Int64): string;
 begin
-  Result := Retrieve(Host, RequestPath, DirectRequestContext(IsSecure), Now);
+  if IsSecure then
+    Result := Retrieve('https', Host, RequestPath, DirectRequestContext(IsSecure), Now)
+  else
+    Result := Retrieve('http', Host, RequestPath, DirectRequestContext(IsSecure), Now);
 end;
 
 end.

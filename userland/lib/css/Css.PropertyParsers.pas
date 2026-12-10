@@ -36,7 +36,8 @@ interface
 implementation
 
 uses
-  Css.Grammar, Css.BoxParsers, Css.GridParsers, Css.TextParsers, Css.SvgParsers;
+  Css.Grammar, Css.BoxParsers, Css.GridParsers, Css.TextParsers, Css.SvgParsers, Css.MotionPathParsers,
+  Css.EmphasisParsers;
 
 procedure RegisterRoutines;
 begin
@@ -71,6 +72,8 @@ begin
   RegisterValueRoutine('clip-path', @ParseClipPath);
   RegisterValueRoutine('filter', @ParseFilter);
   RegisterValueRoutine('scrollbar-color', @ParseScrollbarColor);
+  RegisterValueRoutine('scroll-snap-type', @ParseScrollSnapType);
+  RegisterValueRoutine('scroll-snap-align', @ParseScrollSnapAlign);
   RegisterValueRoutine('paint', @ParsePaint);
   RegisterValueRoutine('stroke-dasharray', @ParseStrokeDasharray);
   RegisterValueRoutine('track-list', @ParseTrackListValue);
@@ -96,6 +99,14 @@ begin
   RegisterValueRoutine('transition-property', @ParseTransitionProperty);
   RegisterValueRoutine('easing-list', @ParseEasingList);
   RegisterValueRoutine('animation-name', @ParseAnimationName);
+  RegisterValueRoutine('text-emphasis-style', @ParseTextEmphasisStyle);
+  RegisterValueRoutine('text-emphasis-position', @ParseTextEmphasisPosition);
+  RegisterValueRoutine('contain-intrinsic-size', @ParseContainIntrinsicSize);
+  RegisterValueRoutine('offset-path', @ParseOffsetPath);
+  RegisterValueRoutine('offset-position', @ParseOffsetPosition);
+  RegisterValueRoutine('offset-anchor', @ParseOffsetAnchor);
+  RegisterValueRoutine('offset-rotate', @ParseOffsetRotate);
+  RegisterValueRoutine('svg-path-data', @ParseSvgPathData);
 end;
 
 initialization

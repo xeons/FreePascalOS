@@ -40,7 +40,9 @@ program WebLayoutTest;
 uses
   SysUtils, Classes, DateUtils, TestChecks, WebLayoutTest.Pages, WebLayoutTest.Dynamic, WebLayoutTest.Damage, WebLayoutTest.Directionality, WebLayoutTest.Painting,
   WebLayoutTest.StyleSheets, WebLayoutTest.Transforms, WebLayoutTest.Geometry, WebLayoutTest.Fonts, WebLayoutTest.SystemFonts, WebLayoutTest.ShadowTrees, WebLayoutTest.ScriptAnimations,
-  WebLayoutTest.ViewportOverflow;
+  WebLayoutTest.ViewportOverflow,
+  WebLayoutTest.ScrollSnap,
+  WebLayoutTest.CounterStyles;
 
 var
   Update: Boolean;
@@ -62,9 +64,12 @@ begin
   CheckScrollDamage;
   CheckNestedFlexCost;
   CheckViewportOverflow;
+  CheckScrollSnap;
+  CheckCounterStyles;
   CheckPainting;
   CheckStickyPainting;
   CheckMaskPainting;
+  CheckTextClipPainting;
   CheckShadowPainting;
   CheckFilterPainting;
   CheckLayerPainting;

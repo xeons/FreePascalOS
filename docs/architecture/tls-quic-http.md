@@ -105,7 +105,10 @@ alone without; TLS 1.2 suites after them (below); a program may choose
   group that was shared; only offered extensions may come back, each
   once (in every server message). The shared secret (`Tls.KeyShares`:
   X25519, the x coordinate of ECDH, or ML-KEM-768's secret then
-  X25519's for the hybrid) feeds the key schedule (`Tls.KeySchedule`:
+  X25519's for the hybrid; the buffer holds the longest,
+  `MaximumSharedSecretLength`, P-521's 66 bytes, which used to overrun
+  the hybrid's 64 when a server such as c.bing.com chose secp521r1)
+  feeds the key schedule (`Tls.KeySchedule`:
   Derive-Secret, HKDF-Expand-Label with "tls13 "); the transcript hash
   (`Tls.Transcript`) keeps the ClientHello until the suite says which
   hash to use.
@@ -363,7 +366,15 @@ pool, the cookie jar and the authenticator.
   algorithm), Max-Age (which wins), Domain (domain-matching, no
   top-level domains, never inside an IP address), Path (the default
   path is the request's folder), Secure and HttpOnly; a request gets the
-  matching cookies, longer paths first. `--load-cookies` and
+  matching cookies, longer paths first. Partitioned (CHIPS): a request's
+  context names its top-level site (`TopLevelSite`, `CookieSiteOf`:
+  scheme and registrable domain); a Partitioned cookie needs Secure and
+  is kept under that site, and with `PartitionThirdParty` (browsers) a
+  request whose site is not the top-level one sets and gets only cookies
+  of the top-level site's partition (state partitioning); at most 180
+  cookies per partition, partitioned cookies are not written to cookie
+  files. A browser's network service builds the context with
+  `SiteLockedCookieContext` (browser.md). `--load-cookies` and
   `--save-cookies` read and write Netscape's cookie file format (tabs,
   TRUE/FALSE, `#HttpOnly_`, expiry 0 for session cookies, which are
   written only with `--keep-session-cookies`); `--no-cookies` turns the
@@ -980,7 +991,16 @@ thread safe.
   yet); `SaveText` and `LoadText` keep the cache between runs (lines
   "ORIGIN PROTOCOL HOST PORT EXPIRES PERSIST"; wget's --alt-svc-file).
   HTTPS DNS records (RFC 9460) are not looked up: libsystem's resolver
-  keeps no data of unknown record types.
+  keeps no data of unknown record types. The address family a direct
+  connection reached the origin by is noted (`NoteAddressFamily`), and
+  an alternative is reached only over the same family
+  (`THttpAltService.AddressFamily`, libquic's `AddressFamily`): a switch
+  to HTTP/3 must not change the client's source address (an IPv4
+  connection followed by IPv6 QUIC would; a server tying a session or a
+  clearance to the address would see a new client). With no address of
+  that family QUIC fails and the request stays on TCP. Cookies go with
+  every protocol alike (they are added while the request's head is
+  built, and every Set-Cookie of an HTTP/3 response is taken).
 
 **Proxies** (`Http.Proxies`, `Http.ProxyBypass`, `Http.ProxyTunnels`,
 `Http.Routes`). A client's `Proxy` settings (in `THttpClientSettings`)

@@ -125,6 +125,13 @@ type
     procedure DocumentWrite(const Text: string);
     { Carries on after a parsing-blocking script. }
     procedure Resume;
+    { Around running the pending parsing-blocking script the parser
+      paused for (HTML 13.2.6.4.8, the "text" insertion mode's script
+      end tag): the insertion point just before the next input
+      character and the script nesting level raised, so its
+      document.write goes in right after the script element. }
+    procedure BeginPendingScript;
+    procedure EndPendingScript;
     property Document: TDocument read FDocument;
     property TreeBuilder: THtmlTreeBuilder read FTreeBuilder;
     property Tokenizer: THtmlTokenizer read FTokenizer;
@@ -378,6 +385,20 @@ begin
     Exit;
   FPaused := False;
   Pump;
+end;
+
+procedure THtmlParser.BeginPendingScript;
+begin
+  FInput.SaveInsertionState;
+  FInput.SetInsertionPointHere;
+  Inc(FScriptNestingLevel);
+end;
+
+procedure THtmlParser.EndPendingScript;
+begin
+  if FScriptNestingLevel > 0 then
+    Dec(FScriptNestingLevel);
+  FInput.RestoreInsertionState;
 end;
 
 procedure THtmlParser.DocumentWrite(const Text: string);

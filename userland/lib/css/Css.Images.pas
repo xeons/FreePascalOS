@@ -54,7 +54,8 @@ function IsGradientFunction(const LowerName: string): Boolean;
 implementation
 
 uses
-  Math, Css.Atoms, Css.Keywords, Css.Units, Css.ValueParser, Css.ColorParser, Css.Colors;
+  Math, Css.Atoms, Css.Keywords, Css.Units, Css.ValueParser, Css.ColorParser, Css.Colors, Css.Tokenizer,
+  Css.LegacyGradients;
 
 function IsGradientFunction(const LowerName: string): Boolean;
 begin
@@ -473,6 +474,16 @@ begin
     ReleaseValue(Result);
 end;
 
+{ A legacy WebKit gradient, as the standard gradient it stands for. }
+function ParseLegacyGradient(const LowerName: string; Contents: TCssTokenCursor): TCssValue;
+var
+  StandardName, StandardContents: string;
+begin
+  Result := nil;
+  if TranslateLegacyGradient(LowerName, Contents, StandardName, StandardContents) then
+    Result := ParseGradient(StandardName, TCssTokenCursor.Create(TokenizeCss(StandardContents)));
+end;
+
 function ParseImageSet(Contents: TCssTokenCursor): TCssValue;
 var
   Pieces: TCssTokenCursorArray;
@@ -525,6 +536,8 @@ begin
     Cursor.Next;
     if IsGradientFunction(Lower) then
       Result := ParseGradient(Lower, Cursor.Contents(Token))
+    else if IsLegacyGradientFunction(Lower) then
+      Result := ParseLegacyGradient(Lower, Cursor.Contents(Token))
     else if (Lower = 'image-set') or (Lower = '-webkit-image-set') then
       Result := ParseImageSet(Cursor.Contents(Token));
     if Result <> nil then

@@ -83,6 +83,15 @@ type
     resolved percentage). Data is the caller's. }
   TCssCalcLeafResolver = function(Value: Double; UnitValue: TCssUnit; Data: Pointer): Double;
 
+  { Names that stand for numbers inside a calculation, besides e, pi and
+    the infinities: the channel keywords of a relative color (r, g, b,
+    alpha in rgb(from ...)). }
+  TCssCalcKeywords = record
+    Count: Integer;
+    Names: array[0..3] of string;
+    Values: array[0..3] of Double;
+  end;
+
 { Whether a function token starts a math function. }
 function IsMathFunction(const Name: string): Boolean;
 { Parses the math function at Cursor (a function token), consuming it.
@@ -90,6 +99,9 @@ function IsMathFunction(const Name: string): Boolean;
   resolve against there (ucPercent when they stay percentages, ucNumber
   when they are not allowed). Returns nil when invalid. }
 function ParseMathFunction(var Cursor: TCssTokenCursor; Expected, PercentAs: TCssUnitCategory): TCssCalcNode;
+{ The same, with Keywords' names standing for their numbers. }
+function ParseMathFunctionWithKeywords(var Cursor: TCssTokenCursor; Expected, PercentAs: TCssUnitCategory;
+  const Keywords: TCssCalcKeywords): TCssCalcNode;
 procedure SimplifyCalc(var Node: TCssCalcNode);
 { Evaluates a whole (top-level) calculation; the result is censored. }
 function EvaluateCalc(Node: TCssCalcNode; Resolver: TCssCalcLeafResolver; Data: Pointer): Double;
@@ -120,6 +132,7 @@ type
   TCalcParser = record
     PercentAs: TCssUnitCategory;
     Failed: Boolean;
+    Keywords: TCssCalcKeywords;
   end;
 
 constructor TCssCalcNode.CreateLeaf(AValue: Double; AUnit: TCssUnit);
@@ -358,6 +371,7 @@ var
   Token: PCssToken;
   UnitValue: TCssUnit;
   Lower: string;
+  Index: Integer;
 begin
   Result := nil;
   Cursor.SkipWhitespace;
@@ -376,6 +390,9 @@ begin
     tkIdent:
       begin
         Lower := AsciiLowercase(Token^.Text);
+        for Index := 0 to Parser.Keywords.Count - 1 do
+          if Parser.Keywords.Names[Index] = Lower then
+            Exit(TCssCalcNode.CreateLeaf(Parser.Keywords.Values[Index], cuNone));
         if Lower = 'e' then Result := TCssCalcNode.CreateLeaf(Exp(1), cuNone)
         else if Lower = 'pi' then Result := TCssCalcNode.CreateLeaf(Pi, cuNone)
         else if Lower = 'infinity' then Result := TCssCalcNode.CreateLeaf(Infinity, cuNone)
@@ -1157,6 +1174,12 @@ begin
 end;
 
 function ParseMathFunction(var Cursor: TCssTokenCursor; Expected, PercentAs: TCssUnitCategory): TCssCalcNode;
+begin
+  Result := ParseMathFunctionWithKeywords(Cursor, Expected, PercentAs, Default(TCssCalcKeywords));
+end;
+
+function ParseMathFunctionWithKeywords(var Cursor: TCssTokenCursor; Expected, PercentAs: TCssUnitCategory;
+  const Keywords: TCssCalcKeywords): TCssCalcNode;
 var
   Parser: TCalcParser;
   Token: PCssToken;
@@ -1174,6 +1197,7 @@ begin
   end;
   Parser.PercentAs := PercentAs;
   Parser.Failed := False;
+  Parser.Keywords := Keywords;
   Result := ParseFunctionBody(Parser, Token, Cursor.Contents(Token));
   if Result = nil then
   begin

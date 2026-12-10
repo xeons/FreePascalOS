@@ -32,7 +32,7 @@ procedure RunSyntaxTests;
 implementation
 
 uses
-  SysUtils, TestChecks, Css.Tokens, Css.Tokenizer, Css.Serialization, Css.Values, Css.PropertyIds,
+  SysUtils, TestChecks, Css.Tokens, Css.Tokenizer, Css.Serialization, Css.Values, Css.Colors, Css.PropertyIds,
   Css.Properties, Css.Grammar, Css.Declarations, Css.Stylesheets, Css.Parser, Css.Shorthands,
   Css.PropertyParsers;
 
@@ -133,6 +133,25 @@ begin
     WriteLn('     got: ', Actual, ' expected: ', Expected);
 end;
 
+{ A color's value once resolved (its declared spelling aside). }
+procedure CheckResolvedColor(const Text, Expected: string);
+var
+  Value: TCssValue;
+  Actual: string;
+begin
+  Value := ParseLonghandValue(cpColor, TCssTokenCursor.Create(TokenizeCss(Text)));
+  if Value = nil then
+    Actual := '(invalid)'
+  else if Value.Kind = vkColor then
+    Actual := SerializeColor(Value.Color)
+  else
+    Actual := '(not resolved)';
+  Value.Release;
+  Check(Actual = Expected, 'resolved color: ' + Text);
+  if Actual <> Expected then
+    WriteLn('     got: ', Actual, ' expected: ', Expected);
+end;
+
 procedure TestValues;
 begin
   CheckValue('width', '10px', '10px');
@@ -173,7 +192,7 @@ begin
   { A color with two positions is two stops: one is enough. }
   CheckValue('background-image', 'linear-gradient(#fff 0 0)', 'linear-gradient(rgb(255, 255, 255) 0px 0px)');
   CheckValue('background-image', 'linear-gradient(#fff 0)', '(invalid)');
-  CheckValue('color', 'RED', 'rgb(255, 0, 0)');
+  CheckValue('color', 'RED', 'red');
   CheckValue('color', '#0f08', 'rgba(0, 255, 0, 0.533)');
   CheckValue('color', 'rgb(255 0 0 / 50%)', 'rgba(255, 0, 0, 0.5)');
   CheckValue('color', 'rgb(255, 0%, 0)', '(invalid)');
@@ -183,13 +202,46 @@ begin
   CheckValue('color', 'color(display-p3 1 0 0 / 0.25)', 'color(display-p3 1 0 0 / 0.25)');
   CheckValue('color', 'currentColor', 'currentcolor');
   CheckValue('color', 'Canvas', 'canvas');
-  CheckValue('color', 'color-mix(in oklch, currentcolor 30%, blue)', 'color-mix(in oklch, currentcolor 30%, rgb(0, 0, 255))');
+  CheckValue('color', 'color-mix(in oklch, currentcolor 30%, blue)', 'color-mix(in oklch, currentcolor 30%, blue)');
+  { light-dark() waits for the element's color scheme. }
+  CheckValue('color', 'light-dark(white, #000)', 'light-dark(white, rgb(0, 0, 0))');
+  CheckValue('color', 'light-dark(white)', '(invalid)');
+  CheckValue('color', 'light-dark(white, black, red)', '(invalid)');
+  { Relative colors (CSS Color 5) of an absolute origin are resolved when parsed. }
+  CheckResolvedColor('rgb(from #0f0 calc(g / 2) g b)', 'color(srgb 0.5 1 0)');
+  { Declared, a relative color reads back as written; color-mix() of
+    absolute colors as the function (its percentages completed); named
+    colors keep their names, hex ones become rgb(). }
+  CheckValue('color', 'rgb(from red r g b / 50%)', 'rgb(from red r g b / 50%)');
+  CheckValue('color', 'color-mix(in srgb, red 30%, blue)', 'color-mix(in srgb, red 30%, blue 70%)');
+  CheckValue('color', 'color-mix(in srgb, red, blue)', 'color-mix(in srgb, red, blue)');
+  CheckResolvedColor('color-mix(in srgb, red, blue)', 'color(srgb 0.5 0 0.5)');
+  CheckValue('color', 'Transparent', 'transparent');
+  CheckValue('color', '#f00', 'rgb(255, 0, 0)');
+  CheckResolvedColor('rgb(from red r g b / 50%)', 'color(srgb 1 0 0 / 0.5)');
+  CheckResolvedColor('rgb(from rgb(255 0 0 / 0.25) r g b)', 'color(srgb 1 0 0 / 0.25)');
+  CheckResolvedColor('rgb(from red r g b / calc(alpha / 2))', 'color(srgb 1 0 0 / 0.5)');
+  CheckResolvedColor('hsl(from rgb(255 0 0) calc(h + 120) s l)', 'color(srgb 0 1 0)');
+  CheckResolvedColor('oklch(from oklch(0.5 0.1 30) l c calc(h + 90))', 'oklch(0.5 0.1 120)');
+  CheckResolvedColor('lab(from lab(50 10 20) l b a)', 'lab(50 20 10)');
+  CheckResolvedColor('color(from color(display-p3 1 0 0) display-p3 g r b)', 'color(display-p3 0 1 0)');
+  CheckResolvedColor('color(from color(xyz 0.1 0.2 0.3) xyz z y x)', 'color(xyz-d65 0.3 0.2 0.1)');
+  CheckValue('color', 'rgb(from red r, g, b)', '(invalid)');
+  CheckValue('color', 'rgb(from red r g x)', '(invalid)');
+  CheckValue('color', 'rgb(from nonsense r g b)', '(invalid)');
+  { 30% of 255 is 76.5, which rounds up. }
+  CheckValue('color', 'rgb(10% 20% 30%)', 'rgb(26, 51, 77)');
+  { Legacy keywords that stand for others. }
+  CheckValue('overflow-x', 'overlay', 'auto');
+  CheckValue('writing-mode', 'tb-rl', 'vertical-rl');
+  CheckValue('writing-mode', 'lr', 'horizontal-tb');
+  CheckValue('pointer-events', 'visiblePainted', 'visiblepainted');
   CheckValue('background-image', 'linear-gradient(to right, red 10%, blue)',
-    'linear-gradient(to right, rgb(255, 0, 0) 10%, rgb(0, 0, 255))');
+    'linear-gradient(to right, red 10%, blue)');
   CheckValue('background-image', 'radial-gradient(circle at top left, red, 30%, blue 50px), url(a.png)',
-    'radial-gradient(circle at left top, rgb(255, 0, 0), 30%, rgb(0, 0, 255) 50px), url("a.png")');
+    'radial-gradient(circle at left top, red, 30%, blue 50px), url("a.png")');
   CheckValue('background-image', 'conic-gradient(from 45deg in oklch, red, blue 90deg)',
-    'conic-gradient(from 45deg in oklch, rgb(255, 0, 0), rgb(0, 0, 255) 90deg)');
+    'conic-gradient(from 45deg in oklch, red, blue 90deg)');
   CheckValue('background-image', 'linear-gradient(red)', '(invalid)');
   CheckValue('transform', 'translate(10px, 20%) rotate(45deg) scale(1.5)', 'translate(10px, 20%) rotate(45deg) scale(1.5)');
   CheckValue('transform', 'rotate(10px)', '(invalid)');
@@ -205,7 +257,7 @@ begin
   CheckValue('grid-template-areas', '"a b a"', '(invalid)');
   CheckValue('grid-row-start', 'span 2 foo', 'span 2 foo');
   CheckValue('grid-row-start', '0', '(invalid)');
-  CheckValue('box-shadow', '1px 2px 3px red inset, 0 0 black', 'rgb(255, 0, 0) 1px 2px 3px inset, rgb(0, 0, 0) 0px 0px');
+  CheckValue('box-shadow', '1px 2px 3px red inset, 0 0 black', 'red 1px 2px 3px inset, black 0px 0px');
   CheckValue('font-family', 'Helvetica Neue, "Arial", sans-serif', 'Helvetica Neue, "Arial", sans-serif');
   CheckValue('font-weight', '1001', '(invalid)');
   CheckValue('text-decoration-line', 'underline overline', 'underline overline');
@@ -257,6 +309,154 @@ end;
 
 procedure TestShorthands;
 begin
+  { white-space and text-wrap are shorthands of white-space-collapse,
+    text-wrap-mode and text-wrap-style (CSS Text 4). }
+  { Shorthands written back as browsers write them: initial parts left
+    out, in the shorthand's own order (answers from Firefox). }
+  CheckShorthand('border', 'solid 1px red', 'border: 1px solid red;');
+  CheckShorthand('border', 'dashed', 'border: dashed;');
+  CheckShorthand('border', 'currentcolor', 'border: medium;');
+  CheckShorthand('outline', '2px solid blue', 'outline: blue solid 2px;');
+  CheckShorthand('outline', 'currentcolor', 'outline: none;');
+  CheckShorthand('column-rule', '1px solid red', 'column-rule: 1px solid red;');
+  CheckShorthand('border-radius', '1px 2px 3px 4px / 5px 6px', 'border-radius: 1px 2px 3px 4px / 5px 6px;');
+  CheckShorthand('border-radius', '10px / 20px', 'border-radius: 10px / 20px;');
+  CheckShorthand('border-radius', '50%', 'border-radius: 50%;');
+  CheckShorthand('border-image', 'linear-gradient(red, blue) 1', 'border-image: linear-gradient(red, blue) 1;');
+  CheckShorthand('background', 'bottom', 'background: center bottom;');
+  CheckShorthand('background', 'url(a.png) no-repeat center / cover, blue',
+    'background: url("a.png") center center / cover no-repeat, blue;');
+  CheckShorthand('background', 'content-box', 'background: content-box;');
+  CheckShorthand('background', 'padding-box border-box red', 'background: red;');
+  CheckShorthand('background-position', 'left', 'background-position: left center;');
+  CheckShorthand('list-style', 'square url(a.png)', 'list-style: url("a.png") square;');
+  CheckShorthand('list-style', 'disc inside', 'list-style: inside;');
+  CheckShorthand('list-style', 'outside', 'list-style: outside;');
+  CheckShorthand('text-decoration', 'underline dotted red', 'text-decoration: underline dotted red;');
+  CheckShorthand('text-decoration', 'underline wavy from-font', 'text-decoration: underline from-font wavy;');
+  CheckShorthand('text-decoration', 'currentcolor', 'text-decoration: none;');
+  CheckShorthand('transition', 'opacity 0.3s ease-in-out', 'transition: opacity 0.3s ease-in-out;');
+  CheckShorthand('transition', 'all 1s', 'transition: 1s;');
+  CheckShorthand('transition', 'ease', 'transition: all;');
+  CheckShorthand('transition', 'color 1s 2s, opacity', 'transition: color 1s 2s, opacity;');
+  CheckShorthand('animation', 'spin 1s linear infinite', 'animation: 1s linear infinite spin;');
+  CheckShorthand('animation', 'a 1s, b 2s', 'animation: 1s a, 2s b;');
+  CheckShorthand('animation', 'alternate', 'animation: alternate;');
+  CheckShorthand('animation', 'ease 1s', 'animation: 1s;');
+  CheckShorthand('columns', '2 100px', 'columns: 100px 2;');
+  CheckShorthand('columns', 'auto', 'columns: auto;');
+  CheckShorthand('text-emphasis', 'open circle red', 'text-emphasis: open circle red;');
+  CheckShorthand('text-emphasis', 'filled dot', 'text-emphasis: dot;');
+  CheckShorthand('marker', 'url(#m)', 'marker: url("#m");');
+  CheckShorthand('font-synthesis', 'style weight', 'font-synthesis: weight style;');
+  CheckShorthand('font-synthesis', 'none', 'font-synthesis: none;');
+  CheckShorthand('font-synthesis', 'weight weight', '(invalid)');
+  CheckShorthand('page-break-before', 'always', 'page-break-before: always;');
+  CheckShorthand('page-break-inside', 'left', '(invalid)');
+  CheckShorthand('contain-intrinsic-size', 'auto 10px', 'contain-intrinsic-size: auto 10px;');
+  CheckShorthand('contain-intrinsic-size', '10px auto none', 'contain-intrinsic-size: 10px auto none;');
+  CheckLonghand('page-break-after', 'always', 'break-after', 'page');
+  CheckLonghand('font-synthesis', 'small-caps', 'font-synthesis-weight', 'none');
+  CheckLonghand('marker', 'none', 'marker-mid', 'none');
+  CheckShorthand('font', 'bold 1.2em/1.5 Arial, sans-serif', 'font: bold 1.2em / 1.5 Arial, sans-serif;');
+  CheckShorthand('font', 'italic small-caps condensed 12px serif', 'font: italic small-caps condensed 12px serif;');
+  CheckShorthand('font-variant', 'small-caps', 'font-variant: small-caps;');
+  CheckShorthand('font-variant', 'none', 'font-variant: none;');
+  CheckShorthand('mask', 'url(m.svg) no-repeat', 'mask: url("m.svg") no-repeat;');
+  CheckShorthand('container', 'card / inline-size', 'container: card / inline-size;');
+  CheckShorthand('grid-area', '2 / 1', 'grid-area: 2 / 1;');
+  CheckShorthand('grid-area', 'a', 'grid-area: a;');
+  CheckShorthand('grid-template', 'none', 'grid-template: none;');
+  CheckShorthand('flex-flow', 'row wrap', 'flex-flow: wrap;');
+  CheckLonghand('-webkit-text-stroke', 'red 2px', '-webkit-text-stroke-width', '2px');
+  CheckLonghand('-webkit-text-stroke', 'red 2px', '-webkit-text-stroke-color', 'red');
+  CheckValue('-webkit-text-fill-color', 'transparent', 'transparent');
+  CheckLonghand('-webkit-background-clip', 'text', 'background-clip', 'text');
+  CheckValue('background-image', '-webkit-linear-gradient(top, red, blue)', 'linear-gradient(to bottom, red, blue)');
+  CheckValue('background-image', '-webkit-linear-gradient(left top, red, blue)',
+    'linear-gradient(to right bottom, red, blue)');
+  CheckValue('background-image', '-webkit-linear-gradient(0deg, red, blue)', 'linear-gradient(90deg, red, blue)');
+  CheckValue('background-image', '-webkit-linear-gradient(red, blue)', 'linear-gradient(red, blue)');
+  CheckValue('background-image', '-webkit-repeating-linear-gradient(45deg, red 0, blue 10px)',
+    'repeating-linear-gradient(45deg, red 0px, blue 10px)');
+  CheckValue('background-image', '-webkit-radial-gradient(center, circle cover, red, blue)',
+    'radial-gradient(circle farthest-corner at center center, red, blue)');
+  CheckValue('background-image', '-webkit-gradient(linear, left top, left bottom, from(red), to(blue))',
+    'linear-gradient(180deg, red 0%, blue 100%)');
+  CheckValue('background-image', '-webkit-gradient(linear, 0% 0%, 100% 0%, from(red), color-stop(0.5, lime), to(blue))',
+    'linear-gradient(90deg, red 0%, lime 50%, blue 100%)');
+  CheckValue('background-image', '-webkit-gradient(radial, 50% 50%, 0, 50% 50%, 40, from(red), to(blue))',
+    'radial-gradient(circle 40px at 50% 50%, red 0%, blue 100%)');
+  CheckValue('background-image', '-webkit-gradient(wavy, 0 0, 1 1, from(red))', '(invalid)');
+  CheckValue('color', 'rgb(from currentcolor r g b / 50%)', 'rgb(from currentcolor r g b / 50%)');
+  CheckValue('color', 'hsl(from rgb(from currentcolor r g b) h s l)', 'hsl(from rgb(from currentcolor r g b) h s l)');
+  CheckValue('color', 'rgb(from currentcolor r g)', '(invalid)');
+  CheckValue('color', 'rgb(from currentcolor r g q)', '(invalid)');
+  CheckValue('break-before', 'avoid-page', 'avoid-page');
+  CheckValue('break-inside', 'column', '(invalid)');
+  CheckValue('box-decoration-break', 'clone', 'clone');
+  CheckValue('zoom', '150%', '150%');
+  CheckValue('zoom', '-1', '(invalid)');
+  CheckValue('field-sizing', 'content', 'content');
+  CheckValue('contain-intrinsic-width', 'auto 300px', 'auto 300px');
+  CheckValue('contain-intrinsic-height', 'auto', '(invalid)');
+  CheckValue('offset-path', 'path("M 0 0 L 10 10")', 'path("M 0 0 L 10 10")');
+  CheckValue('offset-path', 'circle(10px)', 'circle(10px)');
+  CheckValue('offset-rotate', 'reverse 30deg', 'reverse 30deg');
+  CheckValue('offset-position', 'left top', 'left top');
+  CheckValue('offset-distance', '50%', '50%');
+  CheckValue('shape-outside', 'circle(50%) margin-box', 'circle(50%) margin-box');
+  CheckValue('shape-margin', '-1px', '(invalid)');
+  CheckValue('text-emphasis-style', 'sesame open', 'open sesame');
+  CheckValue('text-emphasis-style', '"*"', '"*"');
+  CheckValue('text-emphasis-position', 'right under', 'under');
+  CheckValue('text-emphasis-position', 'left', '(invalid)');
+  CheckValue('ruby-position', 'under', 'under');
+  CheckValue('math-depth', 'auto-add', 'auto-add');
+  CheckValue('font-variant-emoji', 'emoji', 'emoji');
+  CheckValue('hyphenate-character', '"-"', '"-"');
+  CheckValue('dominant-baseline', 'central', 'central');
+  CheckValue('flood-opacity', '50%', '50%');
+  CheckValue('marker-start', 'url(#a)', 'url("#a")');
+  CheckValue('r', '-2px', '(invalid)');
+  CheckValue('d', 'path("M0 0")', 'path("M0 0")');
+  CheckValue('anchor-name', '--a, --b', '--a, --b');
+  CheckValue('position-anchor', '--a', '--a');
+  CheckValue('animation-timeline', '--scroll-tl, auto', '--scroll-tl, auto');
+  CheckValue('anchor-name', 'red', '(invalid)');
+  CheckValue('view-transition-name', 'hero', 'hero');
+  CheckValue('scroll-snap-type', 'x mandatory', 'x mandatory');
+  CheckValue('scroll-snap-type', 'y proximity', 'y');
+  CheckValue('scroll-snap-type', 'mandatory', '(invalid)');
+  CheckValue('scroll-snap-align', 'center center', 'center');
+  CheckValue('scroll-snap-align', 'start end', 'start end');
+  CheckValue('scroll-margin-top', '10%', '(invalid)');
+  CheckShorthand('scroll-margin', '1px 2px 1px 2px', 'scroll-margin: 1px 2px;');
+  CheckShorthand('scroll-padding', 'auto 10%', 'scroll-padding: auto 10%;');
+  CheckShorthand('scroll-padding-inline', '5px 5px', 'scroll-padding-inline: 5px;');
+  CheckShorthand('overscroll-behavior', 'contain none', 'overscroll-behavior: contain none;');
+  CheckLonghand('overscroll-behavior', 'contain', 'overscroll-behavior-y', 'contain');
+  CheckShorthand('white-space', 'pre', 'white-space: pre;');
+  CheckShorthand('white-space', 'preserve nowrap', 'white-space: pre;');
+  CheckShorthand('white-space', 'nowrap', 'white-space: nowrap;');
+  CheckShorthand('white-space', 'pre-line', 'white-space: pre-line;');
+  CheckShorthand('white-space', 'break-spaces', 'white-space: break-spaces;');
+  CheckShorthand('white-space', 'preserve-breaks nowrap', 'white-space: preserve-breaks nowrap;');
+  CheckShorthand('white-space', 'pre nowrap', '(invalid)');
+  CheckShorthand('text-wrap', 'balance', 'text-wrap: balance;');
+  CheckShorthand('text-wrap', 'nowrap', 'text-wrap: nowrap;');
+  CheckShorthand('text-wrap', 'pretty nowrap', 'text-wrap: nowrap pretty;');
+  CheckLonghand('white-space', 'pre-wrap', 'white-space-collapse', 'preserve');
+  CheckLonghand('text-wrap', 'nowrap', 'text-wrap-mode', 'nowrap');
+  { Vendor prefixed aliases are the same properties. }
+  CheckLonghand('-webkit-transition-duration', '2s', 'transition-duration', '2s');
+  CheckLonghand('-webkit-flex-direction', 'column', 'flex-direction', 'column');
+  CheckLonghand('-webkit-justify-content', 'center', 'justify-content', 'center');
+  CheckLonghand('-webkit-border-top-left-radius', '3px', 'border-top-left-radius', '3px');
+  CheckLonghand('-moz-transform', 'scale(2)', 'transform', 'scale(2)');
+  CheckLonghand('-moz-margin-start', '4px', 'margin-inline-start', '4px');
+  CheckLonghand('-webkit-flex-flow', 'row wrap', 'flex-wrap', 'wrap');
+  Check(PropertyByName('-webkit-nonsense') = cpInvalid, 'an unknown prefixed name is no property');
   CheckShorthand('margin', '1px 2px 1px 2px', 'margin: 1px 2px;');
   CheckShorthand('padding', '1px 2px 3px', 'padding: 1px 2px 3px;');
   CheckShorthand('margin', 'inherit', 'margin: inherit;');
@@ -264,7 +464,7 @@ begin
   CheckShorthand('inset', '0 auto', 'inset: 0px auto;');
   CheckShorthand('gap', '1em', 'gap: 1em;');
   CheckShorthand('overflow', 'hidden auto', 'overflow: hidden auto;');
-  CheckShorthand('border-top', 'solid 2px red', 'border-top: 2px solid rgb(255, 0, 0);');
+  CheckShorthand('border-top', 'solid 2px red', 'border-top: 2px solid red;');
   CheckShorthand('flex', '1', 'flex: 1 1 0%;');
   CheckShorthand('flex', 'none', 'flex: 0 0 auto;');
   CheckShorthand('flex', 'auto', 'flex: 1 1 auto;');
@@ -281,7 +481,7 @@ begin
   CheckLonghand('font', 'small-caps 1em serif', 'font-variant-caps', 'small-caps');
   CheckLonghand('font', '12px', 'font-size', '');
   CheckLonghand('background', 'url(x.png) no-repeat center / cover, blue', 'background-size', 'cover, auto');
-  CheckLonghand('background', 'url(x.png) no-repeat center / cover, blue', 'background-color', 'rgb(0, 0, 255)');
+  CheckLonghand('background', 'url(x.png) no-repeat center / cover, blue', 'background-color', 'blue');
   CheckLonghand('background', 'url(x.png) no-repeat center / cover, blue', 'background-position-x', 'center, 0%');
   CheckLonghand('background', 'red, blue', 'background-color', '');
   CheckLonghand('mask', 'url(i.svg) no-repeat center / 20px, linear-gradient(red, blue)', 'mask-size', '20px, auto');
@@ -328,13 +528,40 @@ end;
 
 procedure TestSheets;
 begin
-  CheckSheet('a { color : red ; ; }', 'a { color: rgb(255, 0, 0); }');
-  CheckSheet('a{}b{color:blue', 'a { }'#10'b { color: rgb(0, 0, 255); }');
+  CheckSheet('a { color : red ; ; }', 'a { color: red; }');
+  CheckSheet('a{}b{color:blue', 'a { }'#10'b { color: blue; }');
   CheckSheet('bad { color: ; width: 10px; foo: bar }', 'bad { width: 10px; }');
-  CheckSheet('a { color: red !important; color: blue }', 'a { color: rgb(255, 0, 0) !important; }');
-  CheckSheet('a { color: red; color: blue }', 'a { color: rgb(0, 0, 255); }');
+  CheckSheet('a { color: red !important; color: blue }', 'a { color: red !important; }');
+  CheckSheet('a { color: red; color: blue }', 'a { color: blue; }');
   CheckSheet('a::before:hover, :is(p, ..bad) { }', 'a::before:hover, :is(p) { }');
-  CheckSheet('a, b:foo { color: red } c { color: red }', 'c { color: rgb(255, 0, 0); }');
+  CheckSheet('::highlight(found), ::target-text, ::details-content, ::cue { }',
+    '::highlight(found), ::target-text, ::details-content, ::cue { }');
+  CheckSheet('::view-transition, ::view-transition-old(*), ::view-transition-group(hero) { }',
+    '::view-transition, ::view-transition-old(*), ::view-transition-group(hero) { }');
+  CheckSheet('::highlight(*) { }', '');
+  CheckSheet('::-moz-placeholder, ::-webkit-input-placeholder, ::-moz-selection { }',
+    '::placeholder, ::placeholder, ::selection { }');
+  CheckSheet(':muted, :seeking, :buffering, :stalled, :volume-locked, :picture-in-picture { }',
+    ':muted, :seeking, :buffering, :stalled, :volume-locked, :picture-in-picture { }');
+  CheckSheet(':-moz-focusring, :-moz-full-screen, :-moz-ui-invalid { }',
+    ':focus-visible, :fullscreen, :user-invalid { }');
+  CheckSheet('::-moz-range-thumb { }', '::-moz-range-thumb { }');
+  CheckSheet(':has(:has(p)) { }', '');
+  CheckSheet('@keyframes x { entry 0% { opacity: 0 } exit 100%, to { opacity: 1 } }',
+    '@keyframes x {'#10'  entry 0% { opacity: 0; }'#10'  exit 100%, 100% { opacity: 1; }'#10'}');
+  CheckSheet('@keyframes x { entry { opacity: 0 } }', '@keyframes x {'#10'}');
+  CheckSheet('@page wide { size: A4 landscape; margin: 1cm; @top-center { content: "x" } }',
+    '@page wide { size: a4 landscape; margin: 1cm; }');
+  CheckSheet('@page { size: 8.5in 11in }', '@page { size: 8.5in 11in; }');
+  CheckSheet('@page { size: landscape a4 a5 }', '@page { }');
+  CheckSheet('@property --bad { syntax: "<length>"; inherits: false; }', '');
+  CheckSheet('@property --rel { syntax: "<length>"; inherits: false; initial-value: 2em }', '');
+  CheckSheet('@property --wrong { syntax: "<length>"; inherits: false; initial-value: red }', '');
+  CheckSheet('@property --any { syntax: "*"; inherits: false }', '@property --any { syntax: "*"; inherits: false; }');
+  CheckSheet('@property --ok { syntax: "<length>"; inherits: false; initial-value: 2px }',
+    '@property --ok { syntax: "<length>"; inherits: false; initial-value: 2px; }');
+  CheckSheet(':has(:is(:has(p))) { }', ':has(:is()) { }');
+  CheckSheet('a, b:foo { color: red } c { color: red }', 'c { color: red; }');
   CheckSheet('@import "a.css" layer(x) supports(display: grid) print; a { }',
     '@import url("a.css") layer(x) supports(display: grid) print;'#10'a { }');
   CheckSheet('a { } @import "late.css";', 'a { }');
@@ -346,11 +573,11 @@ begin
     '@supports (display: grid) and (not (display: foo)) {'#10'  a { }'#10'}');
   CheckSheet('@layer a, b.c; @layer { x { } }', '@layer a, b.c;'#10'@layer {'#10'  x { }'#10'}');
   CheckSheet('.card { padding: 4px; & .t { color: red } > p { margin: 0 } color: blue }',
-    '.card { padding: 4px;'#10'  & .t { color: rgb(255, 0, 0); }'#10'  & > p { margin: 0px; }'#10 +
-    '  color: rgb(0, 0, 255);'#10'}');
-  CheckSheet('a { b:hover { color: red } }', 'a {'#10'  & b:hover { color: rgb(255, 0, 0); }'#10'}');
+    '.card { padding: 4px;'#10'  & .t { color: red; }'#10'  & > p { margin: 0px; }'#10 +
+    '  color: blue;'#10'}');
+  CheckSheet('a { b:hover { color: red } }', 'a {'#10'  & b:hover { color: red; }'#10'}');
   CheckSheet('@keyframes spin { from { opacity: 0 } 50% { opacity: .5 !important; color: red } to { opacity: 1 } }',
-    '@keyframes spin {'#10'  0% { opacity: 0; }'#10'  50% { color: rgb(255, 0, 0); }'#10'  100% { opacity: 1; }'#10'}');
+    '@keyframes spin {'#10'  0% { opacity: 0; }'#10'  50% { color: red; }'#10'  100% { opacity: 1; }'#10'}');
   CheckSheet('@font-face { font-family: "My Font"; src: url(a.woff2) format("woff2"), local(Arial) }',
     '@font-face { font-family: "My Font"; src: url("a.woff2") format("woff2"), local(Arial); }');
   CheckSheet('@namespace svg url(http://www.w3.org/2000/svg); svg|rect, *|*, |p { }',
@@ -360,6 +587,17 @@ begin
   CheckSheet('@property --x { syntax: "<length>"; inherits: false; initial-value: 0px }',
     '@property --x { syntax: "<length>"; inherits: false; initial-value: 0px; }');
   CheckSheet('@container card (min-width: 400px) { a { } }', '@container card (min-width: 400px) {'#10'  a { }'#10'}');
+  CheckSheet('@scope (.card) to (.content) { img { color: red } }',
+    '@scope (.card) to (.content) {'#10'  img { color: red; }'#10'}');
+  CheckSheet('@scope { :scope > p { color: red } }', '@scope {'#10'  :scope > p { color: red; }'#10'}');
+  CheckSheet('@starting-style { p { opacity: 0 } }', '@starting-style {'#10'  p { opacity: 0; }'#10'}');
+  CheckSheet('@counter-style thumbs { system: cyclic; symbols: "a" B; suffix: " "; bogus: 1 }',
+    '@counter-style thumbs { system: cyclic; suffix: " "; symbols: "a" B; }');
+  CheckSheet('@counter-style decimal { system: cyclic }', '');
+  CheckSheet('@font-palette-values --x { font-family: Bixa; base-palette: 1; }',
+    '@font-palette-values --x { font-family: Bixa; base-palette: 1; }');
+  CheckSheet('@font-feature-values Font One { @styleset { nice-style: 12; bad: x; } }',
+    '@font-feature-values Font One { @styleset { nice-style: 12; } }');
   CheckSheet('a { --x: { a: b }; --y:; --z:  1px  2px }', 'a { --x: { a: b }; --y: ; --z: 1px 2px; }');
   CheckSheet('<!-- a { } -->', 'a { }');
   CheckSheet('a[href^="http" i]:nth-child(2n+1 of .x):not(.y) ~ b { }',

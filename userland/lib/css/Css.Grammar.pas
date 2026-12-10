@@ -64,13 +64,15 @@ type
   TGrammarType = (gtNone, gtLength, gtLengthNonNegative, gtPercentage, gtPercentageNonNegative,
     gtLengthPercentage, gtLengthPercentageNonNegative, gtNumber, gtNumberNonNegative, gtInteger,
     gtIntegerNonNegative, gtIntegerPositive, gtColor, gtAngle, gtTime, gtTimeNonNegative, gtString,
-    gtUrl, gtImage, gtCustomIdent, gtLineWidth, gtFontWeight, gtAlpha, gtFlex);
+    gtUrl, gtImage, gtCustomIdent, gtDashedIdent, gtLineWidth, gtFontWeight, gtAlpha, gtFlex);
 
   TTermKind = (tmKeyword, tmType, tmKeywordSet);
 
   TTerm = record
     Kind: TTermKind;
     Keyword: TCssKeyword;
+    { The keyword a legacy keyword stands for, kwInvalid for none. }
+    Replacement: TCssKeyword;
     TypeOf: TGrammarType;
     KeywordSet: array of TCssKeyword;
   end;
@@ -126,6 +128,7 @@ begin
   else if Name = 'url' then Result := gtUrl
   else if Name = 'image' then Result := gtImage
   else if Name = 'custom-ident' then Result := gtCustomIdent
+  else if Name = 'dashed-ident' then Result := gtDashedIdent
   else if Name = 'line-width' then Result := gtLineWidth
   else if Name = 'font-weight' then Result := gtFontWeight
   else if Name = 'alpha' then Result := gtAlpha
@@ -214,7 +217,13 @@ begin
     else
     begin
       Term.Kind := tmKeyword;
-      Term.Keyword := KeywordByName(Word);
+      if Pos('=', Word) > 0 then
+      begin
+        Term.Keyword := KeywordByName(Copy(Word, 1, Pos('=', Word) - 1));
+        Term.Replacement := KeywordByName(Copy(Word, Pos('=', Word) + 1, Length(Word)));
+      end
+      else
+        Term.Keyword := KeywordByName(Word);
     end;
     SetLength(Result^.Terms, Length(Result^.Terms) + 1);
     Result^.Terms[High(Result^.Terms)] := Term;
@@ -264,6 +273,13 @@ begin
     gtUrl: Result := ParseUrlValue(Cursor);
     gtImage: Result := ParseImage(Cursor);
     gtCustomIdent: Result := ParseCustomIdent(Cursor, []);
+    gtDashedIdent:
+      begin
+        Result := nil;
+        Cursor.SkipWhitespace;
+        if (Cursor.PeekKind = tkIdent) and (Copy(Cursor.Peek^.Text, 1, 2) = '--') then
+          Result := ParseCustomIdent(Cursor, []);
+      end;
     gtLineWidth:
       begin
         Result := ParseKeyword(Cursor, [kwThin, kwMedium, kwThick]);
@@ -335,7 +351,14 @@ begin
     case Term^.Kind of
       tmKeyword:
         if (Keyword <> kwInvalid) and (Term^.Keyword = Keyword) then
+        begin
           Result := ParseKeyword(Cursor, []);
+          if Term^.Replacement <> kwInvalid then
+          begin
+            Result.Release;
+            Result := NewKeyword(Term^.Replacement);
+          end;
+        end;
       tmType: Result := ParseType(Cursor, Term^.TypeOf);
       tmKeywordSet: Result := ParseKeywordSet(Cursor, Term^);
     end;

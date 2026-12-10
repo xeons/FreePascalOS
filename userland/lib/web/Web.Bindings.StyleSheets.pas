@@ -144,6 +144,7 @@ begin
     rkKeyframes: Result := InterfaceCSSKeyframesRule;
     rkKeyframe: Result := InterfaceCSSKeyframeRule;
     rkContainer: Result := InterfaceCSSConditionRule;
+    rkScope, rkStartingStyle: Result := InterfaceCSSGroupingRule;
   else
     Result := InterfaceCSSRule;
   end;
@@ -224,7 +225,8 @@ begin
     Rule.Free;
     RaiseDomError(SyntaxError, 'a constructed style sheet cannot have @import rules');
   end;
-  if (Owner is TCssStyleRule) and not (Rule.Kind in [rkStyle, rkMedia, rkSupports, rkContainer, rkLayerBlock]) then
+  if (Owner is TCssStyleRule) and not (Rule.Kind in [rkStyle, rkMedia, rkSupports, rkContainer, rkLayerBlock,
+    rkStartingStyle]) then
   begin
     Rule.Free;
     RaiseDomError(HierarchyRequestError, 'that rule cannot be nested in a style rule');
@@ -849,7 +851,9 @@ begin
     rkKeyframes: Result := JsInteger(7);
     rkKeyframe: Result := JsInteger(8);
     rkNamespace: Result := JsInteger(10);
+    rkCounterStyle: Result := JsInteger(11);
     rkSupports: Result := JsInteger(12);
+    rkFontFeatureValues: Result := JsInteger(14);
   else
     Result := JsInteger(0);
   end;
@@ -1017,6 +1021,7 @@ begin
     if (Parsed = nil) or (Length(TCssKeyframesRule(Parsed).Rules) <> 1) then
       RaiseDomError(SyntaxError, 'the key text cannot be parsed');
     Rule.Offsets := Copy(TCssKeyframeRule(TCssKeyframesRule(Parsed).Rules[0]).Offsets);
+    Rule.RangeNames := Copy(TCssKeyframeRule(TCssKeyframesRule(Parsed).Rules[0]).RangeNames);
   finally
     Parsed.Free;
   end;

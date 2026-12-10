@@ -81,13 +81,19 @@ type
     { logical and linguistic }
     pcIs, pcWhere, pcNot, pcHas, pcLang, pcDir,
     { shadow trees (CSS Scoping) and custom states }
-    pcHost, pcHostContext, pcState);
+    pcHost, pcHostContext, pcState,
+    { media and picture-in-picture states nothing reports yet: valid, never
+      match }
+    pcSeeking, pcBuffering, pcStalled, pcMuted, pcVolumeLocked, pcPictureInPicture);
 
   TCssPseudoElement = (peNone, peBefore, peAfter, peMarker, pePlaceholder, peSelection,
     peFirstLine, peFirstLetter, peBackdrop, peFileSelectorButton,
     { CSS Scoping: elements assigned to a slot, parts of a shadow tree }
     peSlotted, pePart,
-    { a ::-webkit- pseudo-element nobody knows: valid, never matches }
+    { recognised, not drawn yet: valid, never match }
+    peCue, peHighlight, peTargetText, peDetailsContent, peViewTransition, peViewTransitionGroup,
+    peViewTransitionImagePair, peViewTransitionOld, peViewTransitionNew,
+    { a ::-webkit- or ::-moz- pseudo-element nobody knows: valid, never matches }
     peUnknownPrefixed);
 
   TCssSelectorList = class;
@@ -135,6 +141,9 @@ type
       bloom filter's quick rejection); 0 ends the list. }
     AncestorHashes: array[0..3] of LongWord;
     IsRelative: Boolean;
+    { A @scope rule's selector given its leading '&' (the scoping root)
+      by the parser: written without it. }
+    ImplicitScope: Boolean;
     destructor Destroy; override;
     { Specificity and ancestor hashes, once the compounds are in place. }
     procedure Finish;
@@ -278,6 +287,16 @@ begin
     Exit(pcAnyLink);
   if LowerName = '-webkit-autofill' then
     Exit(pcAutofill);
+  if LowerName = '-moz-full-screen' then
+    Exit(pcFullscreen);
+  if LowerName = '-moz-focusring' then
+    Exit(pcFocusVisible);
+  if LowerName = '-moz-ui-invalid' then
+    Exit(pcUserInvalid);
+  if LowerName = '-moz-ui-valid' then
+    Exit(pcUserValid);
+  if LowerName = '-moz-any' then
+    Exit(pcIs);
   Result := pcNone;
 end;
 
@@ -293,7 +312,12 @@ begin
   for Candidate := Succ(peNone) to Pred(peUnknownPrefixed) do
     if PseudoElementName(Candidate) = LowerName then
       Exit(Candidate);
-  if Copy(LowerName, 1, 8) = '-webkit-' then
+  { Older spellings. }
+  if (LowerName = '-moz-placeholder') or (LowerName = '-webkit-input-placeholder') then
+    Exit(pePlaceholder);
+  if LowerName = '-moz-selection' then
+    Exit(peSelection);
+  if (Copy(LowerName, 1, 8) = '-webkit-') or (Copy(LowerName, 1, 5) = '-moz-') then
     Exit(peUnknownPrefixed);
   Result := peNone;
 end;
@@ -359,14 +383,18 @@ begin
         Result := '::' + PseudoElementName(Simple.PseudoElement);
         if Simple.PseudoElement = peSlotted then
           Result := Result + '(' + Simple.Arguments.Serialize + ')'
-        else if Simple.PseudoElement = pePart then
+        else if Simple.PseudoElement in [pePart, peHighlight, peViewTransitionGroup, peViewTransitionImagePair,
+          peViewTransitionOld, peViewTransitionNew] then
         begin
           Result := Result + '(';
           for Index := 0 to High(Simple.Languages) do
           begin
             if Index > 0 then
               Result := Result + ' ';
-            Result := Result + SerializeIdentifier(Simple.Languages[Index]);
+            if Simple.Languages[Index] = '*' then
+              Result := Result + '*'
+            else
+              Result := Result + SerializeIdentifier(Simple.Languages[Index]);
           end;
           Result := Result + ')';
         end;
@@ -487,7 +515,7 @@ var
 begin
   Result := '';
   Last := High(Compounds);
-  if IsRelative then
+  if IsRelative or ImplicitScope then
   begin
     { The anchor compound is left out; its combinator leads. }
     Dec(Last);

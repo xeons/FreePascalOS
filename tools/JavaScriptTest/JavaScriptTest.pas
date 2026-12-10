@@ -563,6 +563,73 @@ begin
   end;
 end;
 
+{ Built-ins compiled once for the runtime and run in every realm of it
+  (Js.SharedScripts): each realm gets its own functions and globals, the
+  caches one realm fills are not used for another realm's objects, a
+  freed realm's objects are not kept by the shared code, and tagged
+  templates (whose objects would be the first realm's) are refused. }
+const
+  SharedBuiltinText: UnicodeString =
+    '(function () { var count = 0;' +
+    '  return { add: function (object) { object.probe = 1; return object; },' +
+    '    fresh: function () { return { a: 1 }; }, error: function () { return new TypeError("x"); },' +
+    '    global: function () { return marker; }, setGlobal: function (value) { marker = value; },' +
+    '    count: function () { return ++count; } }; })()';
+  TaggedBuiltinText: UnicodeString = 'String.raw`a`';
+
+procedure TestSharedBuiltins;
+var
+  Parent, Child: TJsEngine;
+  ParentApi, ChildApi: TJsValue;
+  Refused: Boolean;
+begin
+  Parent := TJsEngine.Create;
+  Child := TJsEngine.CreateSharing(Parent, TJsEngine.DefaultOptions);
+  try
+    Parent.Evaluate('var marker = "parent"');
+    Child.Evaluate('var marker = "child"; var seen = 0;' +
+      'Object.defineProperty(Object.prototype, "probe", { set: function () { seen++; }, configurable: true })');
+    ParentApi := Parent.EvaluateSharedBuiltin(SharedBuiltinText, 'shared/test.js');
+    Parent.SetProperty(JsObjectValue(Parent.GlobalObject), 'api', ParentApi);
+    ChildApi := Child.EvaluateSharedBuiltin(SharedBuiltinText, 'shared/test.js');
+    Child.SetProperty(JsObjectValue(Child.GlobalObject), 'api', ChildApi);
+    Check(Parent.ToText(Parent.Evaluate('var o = api.add({}); api.add({}); o.probe')) = '1',
+      'shared: a property added in the first realm');
+    Check(Child.ToText(Child.Evaluate('var o = api.add({}); api.add({}); String(seen) + Object.keys(o).length')) = '20',
+      'shared: another realm''s setter runs after the first realm filled the add cache');
+    Check(Child.ToText(Child.Evaluate('api.fresh() instanceof Object && api.error() instanceof TypeError')) = 'true',
+      'shared: objects made by shared code are the running realm''s');
+    Check(Parent.ToText(Parent.Evaluate('api.global(); api.global()')) = 'parent',
+      'shared: globals of the first realm');
+    Check(Child.ToText(Child.Evaluate('api.global(); api.global()')) = 'child',
+      'shared: a global cache filled by one realm is not used for another');
+    Child.Evaluate('api.setGlobal("changed"); api.setGlobal("changed")');
+    Check(Parent.ToText(Parent.Evaluate('marker')) = 'parent', 'shared: a global write stays in its realm');
+    Check(Child.ToText(Child.Evaluate('api.count() + api.count()')) = '3', 'shared: each realm has its own closures');
+    Check(Parent.ToText(Parent.Evaluate('api.count()')) = '1', 'shared: closures are per realm');
+    Check(Child.GetProperty(ChildApi, 'add') <> Parent.GetProperty(ParentApi, 'add'),
+      'shared: each realm has its own functions');
+    { The child goes: the shared code's caches name its objects only weakly. }
+    Child.Free;
+    Child := nil;
+    Parent.CollectGarbage;
+    Parent.CollectGarbage;
+    Check(Parent.ToText(Parent.Evaluate('api.add({}).probe + api.global()')) = '1parent',
+      'shared: the code runs on once a realm that used it is freed');
+    Refused := False;
+    try
+      Parent.EvaluateSharedBuiltin(TaggedBuiltinText, 'shared/tagged.js');
+    except
+      on E: Exception do
+        Refused := True;
+    end;
+    Check(Refused, 'shared: tagged templates are refused');
+  finally
+    Child.Free;
+    Parent.Free;
+  end;
+end;
+
 { ArrayBuffers made and read from Pascal without copies. }
 procedure TestBinaryData;
 var
@@ -801,6 +868,7 @@ begin
     TestModuleLoading;
     TestSharedEngineModules;
     TestDetachedRealm;
+    TestSharedBuiltins;
     Files.Clear;
     if FindFirst(BenchmarkDirectory + '*.js', faAnyFile, Search) = 0 then
     begin

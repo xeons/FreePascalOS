@@ -56,7 +56,8 @@ implementation
 
 uses
   SysUtils, Css.Atoms, Css.Keywords, Css.Tokenizer, Css.Values, Css.ValueParser, Css.Selectors, Css.Properties,
-  Css.SelectorParser, Css.MediaQueries, Css.Supports, Css.Serialization, Css.TextParsers, Css.Images;
+  Css.SelectorParser, Css.MediaQueries, Css.Supports, Css.Serialization, Css.TextParsers, Css.Images,
+  Css.CounterStyles, Css.FontFeatureRules, Css.AttrSubstitution, Css.Units;
 
 type
   TPhase = (phImports, phNamespaces, phRules);
@@ -65,6 +66,8 @@ type
     Source: string;
     Sheet: TCssStyleSheet;
     Phase: TPhase;
+    { How many @scope rules are around the rules being parsed. }
+    ScopeDepth: Integer;
   end;
 
   TBlockMode = (
@@ -212,6 +215,11 @@ function SelectorContext(const Parser: TSheetParser; StyleParent: TCssStyleRule)
 begin
   Result.Namespaces := Parser.Sheet.Namespaces;
   Result.Nested := StyleParent <> nil;
+  { A @scope rule's selectors are relative to its root, as nested ones to
+    '&'. }
+  Result.InScope := (StyleParent = nil) and (Parser.ScopeDepth > 0);
+  if Result.InScope then
+    Result.Nested := True;
   if StyleParent <> nil then
     Result.NestingParent := StyleParent.Selectors
   else
@@ -530,14 +538,30 @@ begin
   end;
 end;
 
+function IsTimelineRangeName(const LowerName: string): Boolean;
+begin
+  Result := (LowerName = 'cover') or (LowerName = 'contain') or (LowerName = 'entry') or (LowerName = 'exit') or
+    (LowerName = 'entry-crossing') or (LowerName = 'exit-crossing');
+end;
+
+{ from, to, <percentage> or <timeline-range-name> <percentage>, comma-separated. }
 function ParseKeyframeSelectors(Prelude: TCssTokenCursor; Rule: TCssKeyframeRule): Boolean;
 var
   Token: PCssToken;
   Offset: Double;
+  RangeName: string;
 begin
   Result := False;
   repeat
     Token := Prelude.NextNonWhitespace;
+    RangeName := '';
+    if (Token^.Kind = tkIdent) and IsTimelineRangeName(AsciiLowercase(Token^.Text)) then
+    begin
+      RangeName := AsciiLowercase(Token^.Text);
+      Token := Prelude.NextNonWhitespace;
+      if Token^.Kind <> tkPercentage then
+        Exit;
+    end;
     if (Token^.Kind = tkIdent) and AsciiSameText(Token^.Text, 'from') then
       Offset := 0
     else if (Token^.Kind = tkIdent) and AsciiSameText(Token^.Text, 'to') then
@@ -548,6 +572,8 @@ begin
       Exit;
     SetLength(Rule.Offsets, Length(Rule.Offsets) + 1);
     Rule.Offsets[High(Rule.Offsets)] := Offset;
+    SetLength(Rule.RangeNames, Length(Rule.RangeNames) + 1);
+    Rule.RangeNames[High(Rule.RangeNames)] := RangeName;
   until not SkipComma(Prelude);
   Result := Prelude.AtEndIgnoringWhitespace;
 end;
@@ -593,12 +619,36 @@ begin
   end;
 end;
 
+{ Whether a value uses a length that depends on the element: font- or
+  viewport-relative units, var() or attr(). }
+function DependsOnElement(const Tokens: TCssTokenArray): Boolean;
+var
+  Index: Integer;
+  UnitValue: TCssUnit;
+begin
+  for Index := 0 to High(Tokens) do
+    case Tokens[Index].Kind of
+      tkDimension:
+        begin
+          UnitValue := UnitByName(AsciiLowercase(Tokens[Index].Text));
+          if (UnitCategory(UnitValue) = ucLength) and not (UnitValue in [cuPx, cuCm, cuMm, cuQ, cuIn, cuPt, cuPc]) then
+            Exit(True);
+        end;
+      tkFunction:
+        if AsciiSameText(Tokens[Index].Text, 'var') or AsciiSameText(Tokens[Index].Text, 'attr') or
+          AsciiSameText(Tokens[Index].Text, 'env') then
+          Exit(True);
+    end;
+  Result := False;
+end;
+
 function ParsePropertyRule(var Parser: TSheetParser; Prelude, Block: TCssTokenCursor): TCssPropertyRule;
 var
   Token: PCssToken;
   Name: string;
   ValueStart: Integer;
   Value: TCssTokenCursor;
+  Checked: TCssTokenArray;
 begin
   Result := nil;
   Token := Prelude.NextNonWhitespace;
@@ -645,17 +695,211 @@ begin
       Result.InitialValue := CopyTokens(Value.Tokens, Value.Position, Value.Stop);
     end;
   end;
-  { syntax and inherits are required. }
+  { syntax and inherits are required, and so is initial-value unless the
+    syntax is '*'. A simple syntax's initial value must be one of its
+    values and must not depend on the element (no font-relative or
+    viewport lengths). }
   if (Result.Syntax = '') or not Result.HasInherits then
-    FreeAndNil(Result);
+    FreeAndNil(Result)
+  else if Trim(Result.Syntax) <> '*' then
+  begin
+    if not Result.HasInitialValue or (Length(Result.InitialValue) = 0) then
+      FreeAndNil(Result)
+    else if IsSimpleSyntax(Result.Syntax) and
+      (not MatchesSyntax(Result.Syntax, SerializeTokenArray(Result.InitialValue), Checked) or
+      DependsOnElement(Result.InitialValue)) then
+      FreeAndNil(Result);
+  end;
+end;
+
+function IsPageMarginBoxName(const LowerName: string): Boolean;
+const
+  Names: array[0..15] of string = ('top-left-corner', 'top-left', 'top-center', 'top-right', 'top-right-corner',
+    'bottom-left-corner', 'bottom-left', 'bottom-center', 'bottom-right', 'bottom-right-corner', 'left-top',
+    'left-middle', 'left-bottom', 'right-top', 'right-middle', 'right-bottom');
+var
+  Index: Integer;
+begin
+  for Index := 0 to High(Names) do
+    if Names[Index] = LowerName then
+      Exit(True);
+  Result := False;
+end;
+
+{ @page's size: <length>{1,2} | auto | [<page-size> || portrait | landscape];
+  its lowercase text, or '' when invalid. }
+function ParsePageSize(Value: TCssTokenCursor): string;
+const
+  PageSizes: array[0..9] of string = ('a5', 'a4', 'a3', 'b5', 'b4', 'jis-b5', 'jis-b4', 'letter', 'legal',
+    'ledger');
+var
+  Length1: TCssValue;
+  Words: array of string;
+  Token: PCssToken;
+  Lower: string;
+  Index, Lengths: Integer;
+  HasSize, HasOrientation, Known: Boolean;
+begin
+  Result := '';
+  Lengths := 0;
+  Words := nil;
+  repeat
+    Value.SkipWhitespace;
+    if Value.AtEnd then
+      Break;
+    Length1 := ParseLength(Value, False);
+    if Length1 <> nil then
+    begin
+      if Length1.Number < 0 then
+      begin
+        Length1.Release;
+        Exit('');
+      end;
+      Inc(Lengths);
+      SetLength(Words, System.Length(Words) + 1);
+      Words[High(Words)] := Length1.Serialize;
+      Length1.Release;
+      Continue;
+    end;
+    Token := Value.Next;
+    if Token^.Kind <> tkIdent then
+      Exit('');
+    SetLength(Words, System.Length(Words) + 1);
+    Words[High(Words)] := AsciiLowercase(Token^.Text);
+  until False;
+  if System.Length(Words) = 0 then
+    Exit('');
+  if Lengths > 0 then
+  begin
+    if (Lengths <> System.Length(Words)) or (Lengths > 2) then
+      Exit('');
+  end
+  else if (System.Length(Words) = 1) and (Words[0] = 'auto') then
+  else
+  begin
+    if System.Length(Words) > 2 then
+      Exit('');
+    HasSize := False;
+    HasOrientation := False;
+    for Index := 0 to High(Words) do
+    begin
+      Lower := Words[Index];
+      if (Lower = 'portrait') or (Lower = 'landscape') then
+      begin
+        if HasOrientation then
+          Exit('');
+        HasOrientation := True;
+        Continue;
+      end;
+      Known := False;
+      for Lengths := 0 to High(PageSizes) do
+        if PageSizes[Lengths] = Lower then
+          Known := True;
+      if not Known or HasSize then
+        Exit('');
+      HasSize := True;
+    end;
+  end;
+  for Index := 0 to High(Words) do
+  begin
+    if Index > 0 then
+      Result := Result + ' ';
+    Result := Result + Words[Index];
+  end;
 end;
 
 function ParsePage(var Parser: TSheetParser; Prelude, Block: TCssTokenCursor): TCssPageRule;
+var
+  Scan: TCssTokenCursor;
+  Token: PCssToken;
+  ValueStart: Integer;
+  Lower: string;
+  Box: TCssPageMarginBox;
 begin
   Result := TCssPageRule.Create(rkPage);
   Result.SelectorText := SerializeTokens(Prelude);
   Result.Declarations := TCssDeclarationBlock.Create;
   ParseDeclarationsInto(Block, Result.Declarations);
+  { The size descriptor and the margin boxes, which are not properties. }
+  Scan := Block;
+  while not Scan.AtEnd do
+  begin
+    Token := Scan.NextNonWhitespace;
+    if Token^.Kind = tkEof then
+      Break;
+    if Token^.Kind = tkAtKeyword then
+    begin
+      Lower := AsciiLowercase(Token^.Text);
+      while not Scan.AtEnd and not (Scan.PeekKind in [tkOpenCurly, tkSemicolon]) do
+        Scan.Next;
+      if Scan.PeekKind <> tkOpenCurly then
+      begin
+        SkipToSemicolon(Scan);
+        Continue;
+      end;
+      Token := Scan.Next;
+      if IsPageMarginBoxName(Lower) then
+      begin
+        Box.Name := Lower;
+        Box.Declarations := TCssDeclarationBlock.Create;
+        ParseDeclarationsInto(Scan.Contents(Token), Box.Declarations);
+        SetLength(Result.MarginBoxes, Length(Result.MarginBoxes) + 1);
+        Result.MarginBoxes[High(Result.MarginBoxes)] := Box;
+      end;
+      Continue;
+    end;
+    if (Token^.Kind = tkIdent) and AsciiSameText(Token^.Text, 'size') then
+    begin
+      Scan.SkipWhitespace;
+      if Scan.PeekKind = tkColon then
+      begin
+        Scan.Next;
+        ValueStart := Scan.Position;
+        while not Scan.AtEnd and (Scan.PeekKind <> tkSemicolon) do
+          Scan.Next;
+        Lower := ParsePageSize(TrimRange(TCssTokenCursor.CreateRange(Scan.Tokens, ValueStart, Scan.Position)));
+        if Lower <> '' then
+          Result.Size := Lower;
+      end;
+    end;
+    SkipToSemicolon(Scan);
+  end;
+end;
+
+{ @scope's prelude: [(<scope-start>)]? [to (<scope-end>)]? }
+function ParseScopePrelude(var Parser: TSheetParser; Prelude: TCssTokenCursor; Rule: TCssScopeRule): Boolean;
+var
+  Token: PCssToken;
+  Context: TCssSelectorContext;
+
+  function ParenthesizedList(out List: TCssSelectorList): Boolean;
+  begin
+    List := nil;
+    Prelude.SkipWhitespace;
+    if Prelude.PeekKind <> tkOpenParen then
+      Exit(False);
+    Token := Prelude.Next;
+    List := ParseSelectorList(Prelude.Contents(Token), Context);
+    Result := List <> nil;
+  end;
+
+begin
+  Result := False;
+  Context := Default(TCssSelectorContext);
+  Context.Namespaces := Parser.Sheet.Namespaces;
+  Prelude.SkipWhitespace;
+  if Prelude.PeekKind = tkOpenParen then
+    if not ParenthesizedList(Rule.Start) then
+      Exit;
+  Prelude.SkipWhitespace;
+  if (Prelude.PeekKind = tkIdent) and AsciiSameText(Prelude.Peek^.Text, 'to') then
+  begin
+    Prelude.Next;
+    { The limit is matched with the root as :scope. }
+    if not ParenthesizedList(Rule.Limit) then
+      Exit;
+  end;
+  Result := Prelude.AtEndIgnoringWhitespace;
 end;
 
 function ParseContainer(var Parser: TSheetParser; Prelude: TCssTokenCursor; Rule: TCssContainerRule): Boolean;
@@ -818,6 +1062,39 @@ begin
       ParseBlock(Parser, Block, bmRules, Group, nil, nil);
     Rule := Group;
   end
+  else if HasBlock and not Nested and (Name = 'scope') then
+  begin
+    Group := TCssScopeRule.Create(rkScope);
+    if not ParseScopePrelude(Parser, Prelude, TCssScopeRule(Group)) then
+    begin
+      Group.Free;
+      Exit;
+    end;
+    Group.Sheet := Parser.Sheet;
+    Inc(Parser.ScopeDepth);
+    try
+      ParseBlock(Parser, Block, bmRules, Group, nil, nil);
+    finally
+      Dec(Parser.ScopeDepth);
+    end;
+    Rule := Group;
+  end
+  else if HasBlock and (Name = 'starting-style') and Prelude.AtEndIgnoringWhitespace then
+  begin
+    Group := TCssStartingStyleRule.Create(rkStartingStyle);
+    Group.Sheet := Parser.Sheet;
+    if Nested then
+      ParseBlock(Parser, Block, bmNestedGroup, Group, nil, StyleParent)
+    else
+      ParseBlock(Parser, Block, bmRules, Group, nil, nil);
+    Rule := Group;
+  end
+  else if HasBlock and not Nested and (Name = 'counter-style') then
+    Rule := ParseCounterStyleRule(Prelude, Block)
+  else if HasBlock and not Nested and (Name = 'font-palette-values') then
+    Rule := ParseFontPaletteValuesRule(Prelude, Block)
+  else if HasBlock and not Nested and (Name = 'font-feature-values') then
+    Rule := ParseFontFeatureValuesRule(Prelude, Block)
   else if HasBlock and not Nested and (Name = 'font-face') then
     Rule := ParseFontFace(Parser, Block)
   else if HasBlock and not Nested and ((Name = 'keyframes') or (Name = '-webkit-keyframes')) then
@@ -923,31 +1200,40 @@ var
   Cursor: TCssTokenCursor;
   Token: PCssToken;
   Rule: TCssStyleRule;
+  OuterUrlBase: string;
 begin
   Parser.Source := PreprocessCss(Source);
   Parser.Sheet := TCssStyleSheet.Create(Origin);
   Parser.Sheet.Href := Href;
   Parser.Phase := phImports;
+  Parser.ScopeDepth := 0;
   Tokens := TokenizeCss(Parser.Source);
   Cursor := TCssTokenCursor.Create(Tokens);
-  while not Cursor.AtEnd do
-  begin
-    Token := Cursor.Peek;
-    case Token^.Kind of
-      tkWhitespace, tkCdo, tkCdc:
-        Inc(Cursor.Position);
-      tkAtKeyword:
-        ParseAtRule(Parser, Cursor, nil, nil, bmRules);
-    else
-      begin
-        Rule := ParseStyleRule(Parser, Cursor, nil, nil);
-        if Rule <> nil then
+  { Relative url() values resolve against the sheet's address. }
+  OuterUrlBase := UrlValueBase;
+  UrlValueBase := Href;
+  try
+    while not Cursor.AtEnd do
+    begin
+      Token := Cursor.Peek;
+      case Token^.Kind of
+        tkWhitespace, tkCdo, tkCdc:
+          Inc(Cursor.Position);
+        tkAtKeyword:
+          ParseAtRule(Parser, Cursor, nil, nil, bmRules);
+      else
         begin
-          Parser.Phase := phRules;
-          Parser.Sheet.AddRule(Rule);
+          Rule := ParseStyleRule(Parser, Cursor, nil, nil);
+          if Rule <> nil then
+          begin
+            Parser.Phase := phRules;
+            Parser.Sheet.AddRule(Rule);
+          end;
         end;
       end;
     end;
+  finally
+    UrlValueBase := OuterUrlBase;
   end;
   Result := Parser.Sheet;
 end;

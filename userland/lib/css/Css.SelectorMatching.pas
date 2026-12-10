@@ -776,7 +776,10 @@ begin
     skPseudoClass: Result := MatchPseudoClass(Simple, Element);
     skPseudoElement: Result := True;
     skNesting:
-      if Simple.NestingParent = nil then
+      { '&' outside a style rule is :scope (a @scope rule's root). }
+      if (Simple.NestingParent = nil) and (FScope <> nil) then
+        Result := Element = FScope
+      else if Simple.NestingParent = nil then
         Result := FAdapter.IsRoot(Element)
       else
         Result := MatchesList(Simple.NestingParent, Element);

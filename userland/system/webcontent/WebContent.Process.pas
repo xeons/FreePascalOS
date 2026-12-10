@@ -58,6 +58,7 @@ uses
   SysUtils,
   Classes,
   Abi.SystemCalls,
+  Sys.Kernel,
   Sys.Objects,
   Sys.Processes,
   Windowing.Messages,
@@ -81,11 +82,23 @@ uses
   Web.Workers.ServiceWorkers,
   WebContent.Views,
   WebContent.Sandbox,
-  Web.Bindings.Context;
+  Web.Bindings.Context,
+  Web.MemoryPressure;
 
 const
   { Eighths of the process's memory limit its pages' script heaps may hold. }
   ScriptHeapShareEighths = 5;
+  CommitPageBytes = 4096;
+
+{ What the process has committed, as its memory limit counts it. }
+function CommittedBytes: Int64;
+var
+  Resources: TAbiProcessResources;
+begin
+  if KernelGetProcessResources(0, Resources) < 0 then
+    Exit(-1);
+  Result := Int64(Resources.CommitChargePages) * CommitPageBytes;
+end;
 
 function OptionValue(const Argument, Name: string; out Value: string): Boolean;
 begin
@@ -374,7 +387,11 @@ begin
   { The script heap gets most of the memory the process may commit; the
     rest is for documents, layout, images and the program itself. }
   if Options.MemoryLimitMegabytes > 0 then
+  begin
     ContextHeapLimit := Int64(Options.MemoryLimitMegabytes) * 1024 * 1024 * ScriptHeapShareEighths div 8;
+    ProcessMemoryLimit := Int64(Options.MemoryLimitMegabytes) * 1024 * 1024;
+    ProcessMemoryQuery := @CommittedBytes;
+  end;
   Hello := EnterSandbox(Options.Sandbox, Options.MemoryLimitMegabytes);
   WriteLn(StdErr, 'webcontent: ', CurrentProcessId, ' for ', Options.Site, ': ', Hello);
   Runner := TContentProcessRunner.Create(Options);

@@ -39,8 +39,8 @@
     loader computed when the pixels were scaled down or have a density)
     and images named by url() in
     style (background-image, list-style-image, content: SetUrlImage, by
-    the URL text as written, with the base it is relative to given in
-    OnImageNeeded). Images are owned here.
+    the URL text as written and the base it is relative to: the style
+    sheet's address, or empty for the document's). Images are owned here.
   - element image providers: an element that draws its own image (a
     canvas) registers a provider; when the layout updates it takes the
     newest pixels from the providers whose pixels changed, into the
@@ -111,7 +111,7 @@ type
   end;
 
   TUrlImage = record
-    Url: string;
+    Url, BaseUrl: string;
     Image: TImage;
     Requested: Boolean;
   end;
@@ -131,7 +131,7 @@ type
     FOnImportsNeeded: TImportsNeededEvent;
     procedure Notify(Change: TResourceChange);
     function FindElementImage(Element: TElement): Integer;
-    function FindUrlImage(const Url: string): Integer;
+    function FindUrlImage(const Url, BaseUrl: string): Integer;
   public
     constructor Create(Document: TDocument);
     destructor Destroy; override;
@@ -162,7 +162,7 @@ type
     { The font library changed (web fonts): layouts measure text again. }
     procedure FontsChanged;
     { A url() image by its URL text; takes Image. }
-    procedure SetUrlImage(const Url: string; Image: TImage);
+    procedure SetUrlImage(const Url, BaseUrl: string; Image: TImage);
     { The image for Url, nil (and asked for once) while it is missing. }
     function UrlImage(const Url, BaseUrl: string): TImage;
     { Styling and layout listen. }
@@ -354,12 +354,12 @@ begin
   Result := -1;
 end;
 
-function TDocumentResources.FindUrlImage(const Url: string): Integer;
+function TDocumentResources.FindUrlImage(const Url, BaseUrl: string): Integer;
 var
   Index: Integer;
 begin
   for Index := 0 to High(FUrlImages) do
-    if FUrlImages[Index].Url = Url then
+    if (FUrlImages[Index].Url = Url) and (FUrlImages[Index].BaseUrl = BaseUrl) then
       Exit(Index);
   Result := -1;
 end;
@@ -488,16 +488,17 @@ begin
     Result := FElementImages[Index].Image;
 end;
 
-procedure TDocumentResources.SetUrlImage(const Url: string; Image: TImage);
+procedure TDocumentResources.SetUrlImage(const Url, BaseUrl: string; Image: TImage);
 var
   Index: Integer;
 begin
-  Index := FindUrlImage(Url);
+  Index := FindUrlImage(Url, BaseUrl);
   if Index < 0 then
   begin
     SetLength(FUrlImages, Length(FUrlImages) + 1);
     Index := High(FUrlImages);
     FUrlImages[Index].Url := Url;
+    FUrlImages[Index].BaseUrl := BaseUrl;
     FUrlImages[Index].Requested := True;
   end
   else if FUrlImages[Index].Image <> Image then
@@ -510,19 +511,20 @@ function TDocumentResources.UrlImage(const Url, BaseUrl: string): TImage;
 var
   Index: Integer;
 begin
-  Index := FindUrlImage(Url);
+  Index := FindUrlImage(Url, BaseUrl);
   if Index >= 0 then
     Exit(FUrlImages[Index].Image);
   Result := nil;
   SetLength(FUrlImages, Length(FUrlImages) + 1);
   Index := High(FUrlImages);
   FUrlImages[Index].Url := Url;
+  FUrlImages[Index].BaseUrl := BaseUrl;
   FUrlImages[Index].Requested := True;
   if Assigned(FOnImageNeeded) then
   begin
     FOnImageNeeded(Url, BaseUrl);
     { A loader that has it at hand gives it at once. }
-    Index := FindUrlImage(Url);
+    Index := FindUrlImage(Url, BaseUrl);
     if Index >= 0 then
       Result := FUrlImages[Index].Image;
   end;

@@ -1786,15 +1786,46 @@ cortex-a72` (see "The AArch64 port" in docs/Architecture.md).
       style sharing cache
 - [x] HTML user agent style sheet and quirks mode additions
 - [x] Host test (make css-test) and coretest lines for cssdump
-- [ ] Container queries: evaluate @container once layout knows container sizes
+- [x] Container queries: @container evaluated against the query container's
+      laid-out size and custom properties, cq units; libweb styles again
+      after layout when container sizes change
+- [x] Relative color syntax (any origin), light-dark(), vendor property
+      aliases, white-space/text-wrap as shorthands of their longhands
 - [ ] :visited privacy (two styles per link, only color differences shown)
-- [ ] Relative color syntax, light-dark(), @scope, @counter-style,
-      @font-feature-values
+- [ ] Firefox comparison gaps, ranked by real-site impact (counts and method in
+      docs/architecture/document-formats.md, "libcss compared with Firefox"):
+  - [x] 1. Shorthand serialization
+  - [x] 2. Specified colors keep their spelling; numbers to 6 significant digits
+  - [x] 3. -webkit-text-fill-color, -webkit-text-stroke, background-clip: text (painted)
+  - [x] 4. scroll-margin*, scroll-padding*, scroll-snap-* (snapping in the web
+        view), overscroll-behavior* (stops scroll chaining)
+  - [x] 5. @starting-style, @scope, @counter-style (list markers use it),
+        @font-palette-values, @font-feature-values
+  - [x] 6. attr() in any property
+  - [ ] 6b. Anchor positioning: anchor(), anchor-size(), position-area,
+        position-try-fallbacks and @position-try (the names are parsed)
+  - [x] 7. Legacy -webkit- gradients
+  - [x] 8. Relative colors from currentcolor or a relative color
+  - [x] 9. Missing pseudo-elements and classes (parsed; ::highlight(),
+        ::target-text, ::details-content, ::cue, ::view-transition* never
+        match until they are drawn; the media states never match until media
+        elements report them)
+  - [x] 10. Keyframe timeline offsets, @page size and margin boxes, @property
+        initial-value rule
+  - [x] 11. The remaining longhands, parsed and computed
+  - [ ] 12. Use what is only parsed: emphasis marks, ruby, zoom, break-*
+        in printing and columns, shape-outside around floats, offset-* motion
+        paths, SVG geometry properties (cx, r, d...) and markers from CSS
+  - [ ] 13. Remaining Firefox gaps (docs/architecture/document-formats.md):
+        gradient serialization details, steps() spellings, -moz-box-*,
+        animation-range, text-box, font-variant-alternates, overflow-block/
+        inline, contain-intrinsic-block/inline-size, shape-rendering's
+        crispEdges spelling (only crisp-edges is accepted)
 - [x] SVG painting properties (fill, stroke and its parts, stop-color,
       stop-opacity, text-anchor, paint-order, vector-effect, clip-rule)
 - [ ] SVG's other properties (marker-*, mask as a property, filters'
       flood/lighting colours, dominant-baseline, geometry properties)
-- [ ] Run transitions and animations (interpolation per animation type)
+- [x] Run transitions and animations (libweb's Web.Style.Animations)
 - [ ] Gamut mapping in OKLCh instead of clipping
 - [ ] Incremental restyle (invalidation by changed class, id, attribute or state
       instead of restyling the subtree)
@@ -2359,6 +2390,51 @@ Script bindings (`Web.Bindings*`, `Web.Script*`):
       EventSource, XHR, IndexedDB) are trusted (`internal.fire`, the
       dispatchTrusted native); Turnstile drops untrusted messages, so its
       init/extraParams handshake never finished. The demo now completes
+- [x] britannica.com painted nothing: script-made scripts were not force
+      async, so an ad loader's gpt.js saw `currentScript.async` false and
+      document.write wiped the parsed article; external scripts may no
+      longer reopen a parsed document (ignore-destructive-writes);
+      parsing-blocking external scripts write at their insertion point;
+      script-made parsers fetch the scripts written into them;
+      document.open takes the opener's URL; a removed iframe's nodes stay
+      usable (clarity.js "Illegal invocation"); structuredClone and
+      postMessage clone ArrayBuffers, views, Blob and DOMException and
+      transfer ports the message refers to (the DataCloneError); TLS
+      P-521 shared secrets overran their buffer (c.bing.com); every realm
+      shares the platform scripts' text; a frame freed before its parent
+      left a dangling pointer behind. compare-sites: 25.6/32.5 -> 17.7/14.7
+- [x] britannica.com under the OS ran out of the content process's
+      memory limit (status 217): built-ins compiled once per runtime and
+      shared by its realms; register stacks pooled per runtime; a removed
+      frame's realm freed; past three eighths of the process's committed
+      limit new frames start without scripts, past half they navigate no
+      more; the script heap collects a quarter of the way to its limit.
+      Works in the 2 GB and 6 GB guests (120 s, no crash)
+- [ ] Platform interfaces are still installed in every frame realm (0.79
+      MB of script heap per about:blank frame; 0.33 MB without them):
+      install them lazily, on first use of the global name
+- [ ] Compiled code and sources dominate a big page's script heap
+      (britannica.com's main page: TJsCode 37 MB, sources 20 MB): compile
+      function bodies lazily more often, keep Latin-1 sources in one byte
+      per character
+- [ ] britannica.com: the load event often never fires (hundreds of ad
+      fetches still open after 40 s); the document is 1568 px wide at a
+      1280 px viewport (`.global-nav-top-bar`'s scrollable overflow; the
+      nav categories inside overflow: hidden sliders reach the header's
+      scrollWidth); an Amazon ad frame shows its markup's script text
+- [ ] Cloudflare challenge loop reported on britannica.com in Tuxcat: not
+      reproduced (from this network Cloudflare serves the article, with
+      its precursor script, to webbrowse and Tuxcat alike; the Turnstile
+      test sitekey passes on the host). Candidates for when a challenge
+      can be observed. Done meanwhile: cross-site frames get partitioned
+      cookies through the network service, Partitioned (CHIPS) and state
+      partitioning, frames with a cross-site ancestor are cross-site for
+      SameSite, and an Alt-Svc switch keeps the address family
+- [ ] Cookies: a compromised renderer can still claim a cross-site
+      request is a top-level navigation (Lax cookies sent, not shown);
+      the network service should check navigations against the frame
+      tree it is told about. WebSockets from the network service count a
+      cross-site frame's socket to the top site as same-site
 - [ ] Turnstile: the widget's success mark (inside its nested frame) is
       not painted (retest: CSS transitions and animations in frames did
       not move on before, which may have been the cause)
@@ -2549,6 +2625,29 @@ Script bindings (`Web.Bindings*`, `Web.Script*`):
       border-collapse, formatting contexts beside floats, aspect-ratio
       (docs/Architecture.md "Validating layout against the test suite
       and Gecko")
+- [ ] Rendering against Firefox, ranked by what the December 2026 audit
+      found on common sites (docs/architecture/web-layout.md, "Rendering
+      audit against Firefox"); done there: whole-pixel normal line
+      heights, url() relative to its sheet, floats beside a line's
+      content, boxes of a passing style replaced, viewBox-only SVG sizes,
+      extra table width to auto columns. Left, largest first:
+  - [ ] Table widths between the columns' minimum and maximum in
+        stages (percentage, fixed, then auto columns) as Gecko's
+        guesses do, not every column interpolated at once (Wikipedia's
+        tables wrap at other points)
+  - [ ] Form control intrinsic sizes as Firefox's: text inputs (20
+        characters of the font), selects, textareas (cols and rows),
+        meter and progress, checkboxes 13 against 14 px
+        (reference page replaced-forms)
+  - [ ] A details element with no summary gets HTML's default
+        "Details" summary
+  - [ ] Legacy presentational sizes: `<font size>` steps and `<hr>`
+        (reference page legacy-overflow: 2 to 18 px off)
+  - [ ] Generic monospace at the medium size is 13 px, as in Firefox
+        and Chrome, not 16 (a style matter: paint.html's `<code>` is
+        38.4 px wide against 28.8)
+  - [ ] Media: a player whose video cannot play keeps the poster's
+        ratio (YouTube's watch page is 16:9 here, 4:3 in Firefox)
 - [ ] Layout gaps the reftests show, by failing tests: css-grid (1300
       reftests: subgrid, baseline alignment, abspos in grid, intrinsic
       track sizing, alignment); css-text (1190: text-transform,

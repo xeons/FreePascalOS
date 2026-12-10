@@ -163,6 +163,11 @@ type
     function StartFetch(Context: TObject; const Request: TScriptFetchRequest; Sink: TScriptFetchSink): TObject;
       override;
     procedure CancelFetch(Context: TObject; Handle: TObject); override;
+    { The external scripts of a script-created parser (document.open
+      in a loaded page or a script-made frame): the loader's scheduler
+      runs only its own parser's. }
+    procedure FetchClassicScript(Context: TObject; Element: TElement; const Url, Charset: string;
+      Mode: TScriptFetchMode); override;
     function LoadingContextOf(Context: TObject): TObject; override;
     function IsWorkerAgent: Boolean; override;
     function SharedStorageBackend: TObject; override;
@@ -234,6 +239,8 @@ type
     FScreenModeContexts: array[TScreenModeKind] of TObject;
     function RequestScreenMode(Context: TObject; Kind: TScreenModeKind; Enter: Boolean): TScriptPermission;
     function IndexOfLoader(Loader: TObject): Integer;
+    { Whether Context is one of the page's documents' and not stopped. }
+    function LiveContext(Context: TObject): Boolean;
     { Drops the records of the frames' windows inside Context (they go
       with it). }
     procedure ForgetFramesOf(Context: TBindingContext);
@@ -302,8 +309,13 @@ uses
   Url.Parser,
   Url.Origins,
   Http.Cookies,
+  Web.Fetch.Requests,
+  Web.Fetch.Transports,
+  Web.Fetch.Fetcher,
+  Web.Loading.Contexts,
   Web.EventLoop.Tasks,
   Web.Origins,
+  Web.Html.Parser,
   Web.Loading.Documents;
 
 type
@@ -607,13 +619,18 @@ begin
     Result := 1;
 end;
 
-function ScriptCookieContext(constref Url: TUrlRecord): TCookieRequestContext;
+{ The document of Context's site and partition for its cookies. }
+function CookieAccessOf(Environment: TPageScriptEnvironment; Context: TObject;
+  constref Url: TUrlRecord): TDocumentCookieAccess;
+var
+  Loader: TObject;
+  Client: TFetchClient;
 begin
-  Result := Default(TCookieRequestContext);
-  Result.IsSecure := (Url.Scheme = 'https') or (Url.Scheme = 'wss');
-  Result.SameSite := True;
-  Result.SafeMethod := True;
-  Result.HttpApi := False;
+  Loader := Environment.LoaderOf(Context);
+  Client := nil;
+  if Loader is TLoadingContext then
+    Client := TLoadingContext(Loader).Client;
+  Result := DocumentCookieAccessFor(Client, Url);
 end;
 
 function TPageScriptEnvironment.GetCookies(Context: TObject; const Url: string): string;
@@ -625,7 +642,7 @@ begin
     Exit;
   if (Target.Scheme <> 'http') and (Target.Scheme <> 'https') then
     Exit;
-  Result := FExecutor.FNavigable.Fetcher.Network.DocumentCookie(Target, ScriptCookieContext(Target).IsSecure);
+  Result := FExecutor.FNavigable.Fetcher.Network.DocumentCookie(Target, CookieAccessOf(Self, Context, Target));
 end;
 
 procedure TPageScriptEnvironment.SetCookie(Context: TObject; const Url, Cookie: string);
@@ -636,7 +653,7 @@ begin
     Exit;
   if (Target.Scheme <> 'http') and (Target.Scheme <> 'https') then
     Exit;
-  FExecutor.FNavigable.Fetcher.Network.SetDocumentCookie(Target, Cookie, ScriptCookieContext(Target).IsSecure);
+  FExecutor.FNavigable.Fetcher.Network.SetDocumentCookie(Target, Cookie, CookieAccessOf(Self, Context, Target));
 end;
 
 function TPageScriptEnvironment.UserAgent: string;
@@ -995,8 +1012,21 @@ begin
   if FContexts[Index].Context.ParentContext <> nil then
   begin
     FContexts[Index].Context.Close;
-    UpdateFrameIndices(FContexts[Index].Context.ParentContext);
+    { The parent's frame indices, if it is still one of the page's
+      running documents (in a page's teardown it may have gone first). }
+    if LiveContext(FContexts[Index].Context.ParentContext) then
+      UpdateFrameIndices(FContexts[Index].Context.ParentContext);
   end;
+end;
+
+function TPageScriptExecutor.LiveContext(Context: TObject): Boolean;
+var
+  Index: Integer;
+begin
+  for Index := 0 to High(FContexts) do
+    if FContexts[Index].Context = Context then
+      Exit(not FContexts[Index].Stopped);
+  Result := False;
 end;
 
 procedure TPageScriptExecutor.ForgetFramesOf(Context: TBindingContext);
@@ -1022,6 +1052,11 @@ begin
     if Inside then
     begin
       FEnvironment.ForgetContext(FContexts[Index].Context);
+      { Its loader (and the window it shares with the navigable) goes with
+        the outer document, and DocumentFreed no longer finds it: the
+        context keeps a window of its own, as its parent frees it later. }
+      FContexts[Index].Context.DetachWindow;
+      FContexts[Index].Context.Close;
       FContexts[Index].Modules.Free;
       FContexts[Index] := FContexts[High(FContexts)];
       SetLength(FContexts, Length(FContexts) - 1);
@@ -1066,6 +1101,7 @@ var
   Index: Integer;
   Context: TScriptContext;
   DocumentLoader: TDocumentLoader;
+  Parser: THtmlParser;
   Url: string;
 begin
   Context := nil;
@@ -1086,7 +1122,12 @@ begin
     Url := '';
   if Script.Kind = ScriptModule then
   begin
-    Modules.Run(Script.Source, Url);
+    Context.BeginIgnoringDestructiveWrites;
+    try
+      Modules.Run(Script.Source, Url);
+    finally
+      Context.EndIgnoringDestructiveWrites;
+    end;
     Exit;
   end;
   if Script.Kind = ScriptImportMap then
@@ -1096,11 +1137,20 @@ begin
   end;
   if Script.Kind <> ScriptClassic then
     Exit;
+  Parser := nil;
   if not DocumentLoader.ParsingDone then
+  begin
     Context.AttachParser(DocumentLoader.Parser);
+    if Script.ParsingBlocking and (DocumentLoader.Parser <> nil) and DocumentLoader.Parser.Paused then
+      Parser := DocumentLoader.Parser;
+  end;
+  if Parser <> nil then
+    Parser.BeginPendingScript;
   try
     Context.ExecuteClassicScript(Script.Source, Url, Script.Element, False);
   finally
+    if Parser <> nil then
+      Parser.EndPendingScript;
     Context.AttachParser(nil);
   end;
 end;

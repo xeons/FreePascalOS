@@ -35,18 +35,26 @@ unit Css.Shorthands;
 interface
 
 uses
-  Css.Tokens, Css.Values, Css.PropertyIds;
+  Css.Tokens, Css.Keywords, Css.Values, Css.PropertyIds;
 
 { The longhands Id sets, in the canonical order. }
 function ShorthandLonghands(Id: TCssPropertyId): TCssPropertyIdArray;
 { Parses a shorthand's value (Cursor's whole range); Values gets one
   new value per longhand of ShorthandLonghands(Id). False when invalid. }
 function ExpandShorthand(Id: TCssPropertyId; Cursor: TCssTokenCursor; out Values: TCssValueArray): Boolean;
+{ The white-space keyword a white-space-collapse and text-wrap-mode pair
+  is (normal, pre, nowrap, pre-wrap, pre-line, break-spaces), kwInvalid
+  when no single keyword says it. }
+function LegacyWhiteSpace(Collapse, Mode: TCssKeyword): TCssKeyword;
+{ The shorthand text of white-space and text-wrap from their longhands'
+  texts: the legacy keyword, else the parts not at their initial values. }
+function SerializeWhiteSpace(const Collapse, Mode: string): string;
+function SerializeTextWrap(const Mode, Style: string): string;
 
 implementation
 
 uses
-  Css.Atoms, Css.Keywords, Css.Units, Css.Colors, Css.Grammar, Css.ValueParser, Css.ColorParser, Css.Images,
+  Css.Atoms, Css.Units, Css.Colors, Css.Grammar, Css.ValueParser, Css.ColorParser, Css.Images,
   Css.InitialValues, Css.BoxParsers, Css.GridParsers, Css.TextParsers;
 
 function Ids(const List: array of TCssPropertyId): TCssPropertyIdArray;
@@ -127,6 +135,22 @@ begin
     cpPlaceItems: Result := Ids([cpAlignItems, cpJustifyItems]);
     cpPlaceSelf: Result := Ids([cpAlignSelf, cpJustifySelf]);
     cpOverflow: Result := Ids([cpOverflowX, cpOverflowY]);
+    cpScrollMargin: Result := Ids([cpScrollMarginTop, cpScrollMarginRight, cpScrollMarginBottom, cpScrollMarginLeft]);
+    cpScrollPadding: Result := Ids([cpScrollPaddingTop, cpScrollPaddingRight, cpScrollPaddingBottom,
+      cpScrollPaddingLeft]);
+    cpScrollMarginBlock: Result := Ids([cpScrollMarginBlockStart, cpScrollMarginBlockEnd]);
+    cpScrollMarginInline: Result := Ids([cpScrollMarginInlineStart, cpScrollMarginInlineEnd]);
+    cpScrollPaddingBlock: Result := Ids([cpScrollPaddingBlockStart, cpScrollPaddingBlockEnd]);
+    cpScrollPaddingInline: Result := Ids([cpScrollPaddingInlineStart, cpScrollPaddingInlineEnd]);
+    cpOverscrollBehavior: Result := Ids([cpOverscrollBehaviorX, cpOverscrollBehaviorY]);
+    cpContainIntrinsicSize: Result := Ids([cpContainIntrinsicWidth, cpContainIntrinsicHeight]);
+    cpTextEmphasis: Result := Ids([cpTextEmphasisStyle, cpTextEmphasisColor]);
+    cpMarker: Result := Ids([cpMarkerStart, cpMarkerMid, cpMarkerEnd]);
+    cpFontSynthesis: Result := Ids([cpFontSynthesisWeight, cpFontSynthesisStyle, cpFontSynthesisSmallCaps,
+      cpFontSynthesisPosition]);
+    cpPageBreakBefore: Result := Ids([cpBreakBefore]);
+    cpPageBreakAfter: Result := Ids([cpBreakAfter]);
+    cpPageBreakInside: Result := Ids([cpBreakInside]);
     cpListStyle: Result := Ids([cpListStylePosition, cpListStyleImage, cpListStyleType]);
     cpTextDecoration: Result := Ids([cpTextDecorationLine, cpTextDecorationStyle, cpTextDecorationColor,
       cpTextDecorationThickness]);
@@ -138,6 +162,9 @@ begin
     cpColumns: Result := Ids([cpColumnWidth, cpColumnCount]);
     cpColumnRule: Result := Ids([cpColumnRuleWidth, cpColumnRuleStyle, cpColumnRuleColor]);
     cpContainer: Result := Ids([cpContainerName, cpContainerType]);
+    cpWhiteSpace: Result := Ids([cpWhiteSpaceCollapse, cpTextWrapMode]);
+    cpTextWrap: Result := Ids([cpTextWrapMode, cpTextWrapStyle]);
+    cpWebkitTextStroke: Result := Ids([cpWebkitTextStrokeWidth, cpWebkitTextStrokeColor]);
   else
     Result := nil;
   end;
@@ -523,7 +550,10 @@ begin
     if not Cursor.AtEndIgnoringWhitespace then
       Exit;
     if Color = nil then
+    begin
       Color := NewColor(TransparentColor);
+      Color.Text := 'transparent';
+    end;
     Put(Expansion, cpBackgroundColor, Color);
     Color := nil;
     Put(Expansion, cpBackgroundImage, Layers[0].AddRef);
@@ -1085,9 +1115,10 @@ begin
   Second := ParseLonghandPart(Expansion.Longhands[1], Cursor);
   if Second = nil then
   begin
-    { One value sets both; a baseline value is start for justification. }
-    if First.IsKeyword(kwBaseline) or ((First.Kind = vkList) and (First.Count = 2) and
-      First.Items[1].IsKeyword(kwBaseline)) then
+    { One value sets both; a baseline value is start for justify-content
+      (which has no baseline). }
+    if (Expansion.Longhands[0] = cpAlignContent) and (First.IsKeyword(kwBaseline) or
+      ((First.Kind = vkList) and (First.Count = 2) and First.Items[1].IsKeyword(kwBaseline))) then
       Second := NewKeyword(kwStart)
     else
       Second := First.AddRef;
@@ -1167,6 +1198,95 @@ begin
       Put(Expansion, Expansion.Longhands[Index], Values[Index]);
 end;
 
+{ ---- white space ---- }
+
+function LegacyWhiteSpace(Collapse, Mode: TCssKeyword): TCssKeyword;
+begin
+  Result := kwInvalid;
+  case Collapse of
+    kwCollapse:
+      if Mode = kwNowrap then
+        Result := kwNowrap
+      else
+        Result := kwNormal;
+    kwPreserve:
+      if Mode = kwNowrap then
+        Result := kwPre
+      else
+        Result := kwPreWrap;
+    kwPreserveBreaks:
+      if Mode = kwWrap then
+        Result := kwPreLine;
+    kwBreakSpaces:
+      if Mode = kwWrap then
+        Result := kwBreakSpaces;
+  end;
+end;
+
+function SerializeWhiteSpace(const Collapse, Mode: string): string;
+var
+  Legacy: TCssKeyword;
+begin
+  Legacy := LegacyWhiteSpace(KeywordOfAtom(FindAtom(Collapse)), KeywordOfAtom(FindAtom(Mode)));
+  if Legacy <> kwInvalid then
+    Result := KeywordName(Legacy)
+  else if Mode = 'wrap' then
+    Result := Collapse
+  else if Collapse = 'collapse' then
+    Result := Mode
+  else
+    Result := Collapse + ' ' + Mode;
+end;
+
+function SerializeTextWrap(const Mode, Style: string): string;
+begin
+  if Style = 'auto' then
+    Result := Mode
+  else if Mode = 'wrap' then
+    Result := Style
+  else
+    Result := Mode + ' ' + Style;
+end;
+
+{ white-space (CSS Text 4): one of the legacy keywords, each a pair of
+  white-space-collapse and text-wrap-mode, or those two in any order. }
+function ExpandWhiteSpace(var Expansion: TExpansion; var Cursor: TCssTokenCursor): Boolean;
+var
+  Collapse, Mode: TCssKeyword;
+begin
+  Collapse := kwInvalid;
+  Mode := kwWrap;
+  case PeekKeyword(Cursor) of
+    kwNormal: Collapse := kwCollapse;
+    kwPre:
+      begin
+        Collapse := kwPreserve;
+        Mode := kwNowrap;
+      end;
+    kwNowrap:
+      begin
+        { nowrap alone is the legacy keyword; as a text-wrap-mode it
+          comes out the same. }
+        Collapse := kwCollapse;
+        Mode := kwNowrap;
+      end;
+    kwPreWrap: Collapse := kwPreserve;
+    kwPreLine: Collapse := kwPreserveBreaks;
+  end;
+  if Collapse <> kwInvalid then
+  begin
+    Cursor.NextNonWhitespace;
+    if Cursor.AtEndIgnoringWhitespace then
+    begin
+      Put(Expansion, cpWhiteSpaceCollapse, NewKeyword(Collapse));
+      Put(Expansion, cpTextWrapMode, NewKeyword(Mode));
+      Exit(True);
+    end;
+    Exit(False);
+  end;
+  Result := ExpandAnyOrder(Expansion, Cursor);
+end;
+
 { ---- transitions and animations ---- }
 
 function ExpandTransition(var Expansion: TExpansion; var Cursor: TCssTokenCursor): Boolean;
@@ -1189,7 +1309,13 @@ begin
       Behavior := nil;
       repeat
         Progress := False;
-        if PropertyName = nil then
+        { A timing function's keyword is one, not a property's name. }
+        if Easing = nil then
+        begin
+          Easing := ParseEasing(Cursor);
+          Progress := Easing <> nil;
+        end;
+        if not Progress and (PropertyName = nil) then
         begin
           PropertyName := ParseKeyword(Cursor, [kwNone]);
           if PropertyName = nil then
@@ -1376,6 +1502,80 @@ begin
   Result := True;
 end;
 
+{ marker: one value for marker-start, -mid and -end. }
+function ExpandMarker(var Expansion: TExpansion; var Cursor: TCssTokenCursor): Boolean;
+var
+  Value: TCssValue;
+begin
+  Value := ParseLonghandPart(cpMarkerStart, Cursor);
+  Result := Value <> nil;
+  if Result then
+    PutShared(Expansion, [cpMarkerStart, cpMarkerMid, cpMarkerEnd], Value);
+end;
+
+{ font-synthesis: none | [weight || style || small-caps || position]; the
+  parts named are auto, the others none. }
+function ExpandFontSynthesis(var Expansion: TExpansion; var Cursor: TCssTokenCursor): Boolean;
+const
+  Parts: array[0..3] of string = ('weight', 'style', 'small-caps', 'position');
+var
+  Named: array[0..3] of Boolean;
+  Token: PCssToken;
+  Index, Found: Integer;
+begin
+  Result := False;
+  for Index := 0 to 3 do
+    Named[Index] := False;
+  Token := Cursor.NextNonWhitespace;
+  if (Token^.Kind = tkIdent) and AsciiSameText(Token^.Text, 'none') then
+  else
+  begin
+    repeat
+      if Token^.Kind <> tkIdent then
+        Exit;
+      Found := -1;
+      for Index := 0 to 3 do
+        if AsciiSameText(Token^.Text, Parts[Index]) then
+          Found := Index;
+      if (Found < 0) or Named[Found] then
+        Exit;
+      Named[Found] := True;
+      Cursor.SkipWhitespace;
+      if Cursor.AtEnd then
+        Break;
+      Token := Cursor.Next;
+    until False;
+  end;
+  for Index := 0 to 3 do
+    if Named[Index] then
+      Put(Expansion, Expansion.Longhands[Index], NewKeyword(kwAuto))
+    else
+      Put(Expansion, Expansion.Longhands[Index], NewKeyword(kwNone));
+  Result := True;
+end;
+
+{ page-break-before, -after and -inside: the legacy names of break-*,
+  with always meaning page. }
+function ExpandPageBreak(var Expansion: TExpansion; var Cursor: TCssTokenCursor): Boolean;
+var
+  Keyword: TCssKeyword;
+begin
+  Result := False;
+  Keyword := PeekKeyword(Cursor);
+  if Expansion.Longhands[0] = cpBreakInside then
+  begin
+    if not KeywordIn(Keyword, [kwAuto, kwAvoid]) then
+      Exit;
+  end
+  else if Keyword = kwAlways then
+    Keyword := kwPage
+  else if not KeywordIn(Keyword, [kwAuto, kwAvoid, kwLeft, kwRight]) then
+    Exit;
+  Cursor.NextNonWhitespace;
+  Put(Expansion, Expansion.Longhands[0], NewKeyword(Keyword));
+  Result := True;
+end;
+
 function ExpandShorthand(Id: TCssPropertyId; Cursor: TCssTokenCursor; out Values: TCssValueArray): Boolean;
 var
   Expansion: TExpansion;
@@ -1389,12 +1589,16 @@ begin
   for Index := 0 to High(Expansion.Values) do
     Expansion.Values[Index] := nil;
   case Id of
-    cpMargin, cpPadding, cpInset, cpBorderWidth, cpBorderStyle, cpBorderColor:
+    cpMargin, cpPadding, cpInset, cpBorderWidth, cpBorderStyle, cpBorderColor, cpScrollMargin, cpScrollPadding:
       Result := ExpandSides(Expansion, Cursor);
     cpMarginBlock, cpMarginInline, cpPaddingBlock, cpPaddingInline, cpInsetBlock, cpInsetInline,
     cpBorderBlockWidth, cpBorderBlockStyle, cpBorderBlockColor, cpBorderInlineWidth, cpBorderInlineStyle,
-    cpBorderInlineColor, cpGap, cpOverflow:
+    cpBorderInlineColor, cpGap, cpOverflow, cpScrollMarginBlock, cpScrollMarginInline, cpScrollPaddingBlock,
+    cpScrollPaddingInline, cpOverscrollBehavior, cpContainIntrinsicSize:
       Result := ExpandPair(Expansion, Cursor);
+    cpMarker: Result := ExpandMarker(Expansion, Cursor);
+    cpFontSynthesis: Result := ExpandFontSynthesis(Expansion, Cursor);
+    cpPageBreakBefore, cpPageBreakAfter, cpPageBreakInside: Result := ExpandPageBreak(Expansion, Cursor);
     cpBorderTop, cpBorderRight, cpBorderBottom, cpBorderLeft, cpBorderBlockStart, cpBorderBlockEnd,
     cpBorderInlineStart, cpBorderInlineEnd:
       Result := ExpandBorderSides(Expansion, Cursor, [Expansion.Longhands[0]], [Expansion.Longhands[1]],
@@ -1412,8 +1616,10 @@ begin
         [cpBorderInlineStartStyle, cpBorderInlineEndStyle], [cpBorderInlineStartColor, cpBorderInlineEndColor]);
     cpBorderRadius: Result := ExpandBorderRadius(Expansion, Cursor);
     cpBorderImage: Result := ExpandBorderImage(Expansion, Cursor);
-    cpOutline, cpFlexFlow, cpTextDecoration, cpColumns, cpColumnRule:
+    cpOutline, cpFlexFlow, cpTextDecoration, cpColumns, cpColumnRule, cpTextWrap,
+    cpWebkitTextStroke, cpTextEmphasis:
       Result := ExpandAnyOrder(Expansion, Cursor);
+    cpWhiteSpace: Result := ExpandWhiteSpace(Expansion, Cursor);
     cpBackground: Result := ExpandBackground(Expansion, Cursor);
     cpBackgroundPosition: Result := ExpandPositionPair(Expansion, Cursor, cpBackgroundPositionX,
       cpBackgroundPositionY);

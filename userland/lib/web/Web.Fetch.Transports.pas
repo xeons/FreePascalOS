@@ -63,6 +63,16 @@ type
     procedure HopDone(HopId: QWord; constref Outcome: THttpResult); virtual; abstract;
   end;
 
+  { How a document reaches document.cookie: its context is secure, its
+    site for cookies is the URL's (RFC 6265bis 5.2), and the top-level
+    site its cookies are partitioned under (Http.Cookies' CookieSiteOf;
+    a browser's network service takes its own instead). }
+  TDocumentCookieAccess = record
+    Secure: Boolean;
+    SameSite: Boolean;
+    TopLevelSite: string;
+  end;
+
   { What a page asks for when it opens a WebSocket (the URL ws: or wss:,
     checked already). }
   TWebSocketOpenRequest = record
@@ -73,6 +83,9 @@ type
     { Whether the page's top-level site is the URL's (SameSite cookies);
       a browser decides this itself. }
     SameSite: Boolean;
+    { The page's top-level site (cookie partitions; a browser takes its
+      own). }
+    TopLevelSite: string;
   end;
 
   { Hears one page's WebSocket connections, from any thread. Closed comes
@@ -105,8 +118,10 @@ type
     { Sink is going: nothing more is told to it. }
     procedure ForgetSink(Sink: THopResultSink); virtual; abstract;
     { document.cookie for a document at Url. }
-    function DocumentCookie(constref Url: TUrlRecord; Secure: Boolean): string; virtual; abstract;
-    procedure SetDocumentCookie(constref Url: TUrlRecord; const Cookie: string; Secure: Boolean); virtual; abstract;
+    function DocumentCookie(constref Url: TUrlRecord; constref Access: TDocumentCookieAccess): string; virtual;
+      abstract;
+    procedure SetDocumentCookie(constref Url: TUrlRecord; const Cookie: string;
+      constref Access: TDocumentCookieAccess); virtual; abstract;
     { A file: URL's contents (a folder: the folder's index page as HTML);
       False with Error when it cannot be read or may not be. }
     function ReadLocalFile(constref Url: TUrlRecord; out Contents: TBytes; out IsFolder: Boolean;

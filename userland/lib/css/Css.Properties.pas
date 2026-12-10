@@ -107,37 +107,136 @@ begin
   Result := (Length(Name) > 2) and (Name[1] = '-') and (Name[2] = '-');
 end;
 
+type
+  TPropertyAlias = record
+    Alias, Target: string;
+  end;
+
+const
+  { Legacy names and vendor prefixed spellings that are the same property
+    (CSS Cascade's legacy name aliases, the -webkit- and -moz- ones browsers
+    keep), sorted by alias. }
+  PropertyAliases: array[0..101] of TPropertyAlias = (
+    (Alias: '-moz-animation'; Target: 'animation'),
+    (Alias: '-moz-animation-delay'; Target: 'animation-delay'),
+    (Alias: '-moz-animation-direction'; Target: 'animation-direction'),
+    (Alias: '-moz-animation-duration'; Target: 'animation-duration'),
+    (Alias: '-moz-animation-fill-mode'; Target: 'animation-fill-mode'),
+    (Alias: '-moz-animation-iteration-count'; Target: 'animation-iteration-count'),
+    (Alias: '-moz-animation-name'; Target: 'animation-name'),
+    (Alias: '-moz-animation-play-state'; Target: 'animation-play-state'),
+    (Alias: '-moz-animation-timing-function'; Target: 'animation-timing-function'),
+    (Alias: '-moz-backface-visibility'; Target: 'backface-visibility'),
+    (Alias: '-moz-border-end'; Target: 'border-inline-end'),
+    (Alias: '-moz-border-end-color'; Target: 'border-inline-end-color'),
+    (Alias: '-moz-border-end-style'; Target: 'border-inline-end-style'),
+    (Alias: '-moz-border-end-width'; Target: 'border-inline-end-width'),
+    (Alias: '-moz-border-image'; Target: 'border-image'),
+    (Alias: '-moz-border-start'; Target: 'border-inline-start'),
+    (Alias: '-moz-border-start-color'; Target: 'border-inline-start-color'),
+    (Alias: '-moz-border-start-style'; Target: 'border-inline-start-style'),
+    (Alias: '-moz-border-start-width'; Target: 'border-inline-start-width'),
+    (Alias: '-moz-box-sizing'; Target: 'box-sizing'),
+    (Alias: '-moz-font-feature-settings'; Target: 'font-feature-settings'),
+    (Alias: '-moz-hyphens'; Target: 'hyphens'),
+    (Alias: '-moz-margin-end'; Target: 'margin-inline-end'),
+    (Alias: '-moz-margin-start'; Target: 'margin-inline-start'),
+    (Alias: '-moz-padding-end'; Target: 'padding-inline-end'),
+    (Alias: '-moz-padding-start'; Target: 'padding-inline-start'),
+    (Alias: '-moz-perspective'; Target: 'perspective'),
+    (Alias: '-moz-perspective-origin'; Target: 'perspective-origin'),
+    (Alias: '-moz-tab-size'; Target: 'tab-size'),
+    (Alias: '-moz-transform'; Target: 'transform'),
+    (Alias: '-moz-transform-origin'; Target: 'transform-origin'),
+    (Alias: '-moz-transform-style'; Target: 'transform-style'),
+    (Alias: '-moz-transition'; Target: 'transition'),
+    (Alias: '-moz-transition-delay'; Target: 'transition-delay'),
+    (Alias: '-moz-transition-duration'; Target: 'transition-duration'),
+    (Alias: '-moz-transition-property'; Target: 'transition-property'),
+    (Alias: '-moz-transition-timing-function'; Target: 'transition-timing-function'),
+    (Alias: '-moz-user-select'; Target: 'user-select'),
+    (Alias: '-webkit-align-content'; Target: 'align-content'),
+    (Alias: '-webkit-align-items'; Target: 'align-items'),
+    (Alias: '-webkit-align-self'; Target: 'align-self'),
+    (Alias: '-webkit-animation'; Target: 'animation'),
+    (Alias: '-webkit-animation-delay'; Target: 'animation-delay'),
+    (Alias: '-webkit-animation-direction'; Target: 'animation-direction'),
+    (Alias: '-webkit-animation-duration'; Target: 'animation-duration'),
+    (Alias: '-webkit-animation-fill-mode'; Target: 'animation-fill-mode'),
+    (Alias: '-webkit-animation-iteration-count'; Target: 'animation-iteration-count'),
+    (Alias: '-webkit-animation-name'; Target: 'animation-name'),
+    (Alias: '-webkit-animation-play-state'; Target: 'animation-play-state'),
+    (Alias: '-webkit-animation-timing-function'; Target: 'animation-timing-function'),
+    (Alias: '-webkit-appearance'; Target: 'appearance'),
+    (Alias: '-webkit-backdrop-filter'; Target: 'backdrop-filter'),
+    (Alias: '-webkit-backface-visibility'; Target: 'backface-visibility'),
+    (Alias: '-webkit-background-clip'; Target: 'background-clip'),
+    (Alias: '-webkit-background-origin'; Target: 'background-origin'),
+    (Alias: '-webkit-background-size'; Target: 'background-size'),
+    (Alias: '-webkit-border-bottom-left-radius'; Target: 'border-bottom-left-radius'),
+    (Alias: '-webkit-border-bottom-right-radius'; Target: 'border-bottom-right-radius'),
+    (Alias: '-webkit-border-image'; Target: 'border-image'),
+    (Alias: '-webkit-border-radius'; Target: 'border-radius'),
+    (Alias: '-webkit-border-top-left-radius'; Target: 'border-top-left-radius'),
+    (Alias: '-webkit-border-top-right-radius'; Target: 'border-top-right-radius'),
+    (Alias: '-webkit-box-shadow'; Target: 'box-shadow'),
+    (Alias: '-webkit-box-sizing'; Target: 'box-sizing'),
+    (Alias: '-webkit-clip-path'; Target: 'clip-path'),
+    (Alias: '-webkit-filter'; Target: 'filter'),
+    (Alias: '-webkit-flex'; Target: 'flex'),
+    (Alias: '-webkit-flex-basis'; Target: 'flex-basis'),
+    (Alias: '-webkit-flex-direction'; Target: 'flex-direction'),
+    (Alias: '-webkit-flex-flow'; Target: 'flex-flow'),
+    (Alias: '-webkit-flex-grow'; Target: 'flex-grow'),
+    (Alias: '-webkit-flex-shrink'; Target: 'flex-shrink'),
+    (Alias: '-webkit-flex-wrap'; Target: 'flex-wrap'),
+    (Alias: '-webkit-font-feature-settings'; Target: 'font-feature-settings'),
+    (Alias: '-webkit-justify-content'; Target: 'justify-content'),
+    (Alias: '-webkit-mask'; Target: 'mask'),
+    (Alias: '-webkit-mask-clip'; Target: 'mask-clip'),
+    (Alias: '-webkit-mask-composite'; Target: 'mask-composite'),
+    (Alias: '-webkit-mask-image'; Target: 'mask-image'),
+    (Alias: '-webkit-mask-origin'; Target: 'mask-origin'),
+    (Alias: '-webkit-mask-position'; Target: 'mask-position'),
+    (Alias: '-webkit-mask-position-x'; Target: 'mask-position-x'),
+    (Alias: '-webkit-mask-position-y'; Target: 'mask-position-y'),
+    (Alias: '-webkit-mask-repeat'; Target: 'mask-repeat'),
+    (Alias: '-webkit-mask-size'; Target: 'mask-size'),
+    (Alias: '-webkit-order'; Target: 'order'),
+    (Alias: '-webkit-perspective'; Target: 'perspective'),
+    (Alias: '-webkit-perspective-origin'; Target: 'perspective-origin'),
+    (Alias: '-webkit-transform'; Target: 'transform'),
+    (Alias: '-webkit-transform-origin'; Target: 'transform-origin'),
+    (Alias: '-webkit-transform-style'; Target: 'transform-style'),
+    (Alias: '-webkit-transition'; Target: 'transition'),
+    (Alias: '-webkit-transition-delay'; Target: 'transition-delay'),
+    (Alias: '-webkit-transition-duration'; Target: 'transition-duration'),
+    (Alias: '-webkit-transition-property'; Target: 'transition-property'),
+    (Alias: '-webkit-transition-timing-function'; Target: 'transition-timing-function'),
+    (Alias: '-webkit-user-select'; Target: 'user-select'),
+    (Alias: 'font-width'; Target: 'font-stretch'),
+    (Alias: 'grid-column-gap'; Target: 'column-gap'),
+    (Alias: 'grid-gap'; Target: 'gap'),
+    (Alias: 'grid-row-gap'; Target: 'row-gap'),
+    (Alias: 'word-wrap'; Target: 'overflow-wrap'));
+
 function Alias(const Lower: string): TCssPropertyId;
+var
+  Low, High, Middle: Integer;
 begin
-  if Lower = 'word-wrap' then Result := cpOverflowWrap
-  else if Lower = 'grid-gap' then Result := cpGap
-  else if Lower = 'grid-row-gap' then Result := cpRowGap
-  else if Lower = 'grid-column-gap' then Result := cpColumnGap
-  else if Lower = 'font-width' then Result := cpFontStretch
-  else if Lower = '-webkit-appearance' then Result := cpAppearance
-  else if Lower = '-webkit-box-sizing' then Result := cpBoxSizing
-  else if Lower = '-webkit-transform' then Result := cpTransform
-  else if Lower = '-webkit-transform-origin' then Result := cpTransformOrigin
-  else if Lower = '-webkit-transition' then Result := cpTransition
-  else if Lower = '-webkit-animation' then Result := cpAnimation
-  else if Lower = '-webkit-user-select' then Result := cpUserSelect
-  else if Lower = '-webkit-flex' then Result := cpFlex
-  else if Lower = '-webkit-border-radius' then Result := cpBorderRadius
-  else if Lower = '-webkit-box-shadow' then Result := cpBoxShadow
-  else if Lower = '-webkit-filter' then Result := cpFilter
-  else if Lower = '-webkit-backdrop-filter' then Result := cpBackdropFilter
-  else if Lower = '-webkit-mask-image' then Result := cpMaskImage
-  else if Lower = '-webkit-mask-position' then Result := cpMaskPosition
-  else if Lower = '-webkit-mask-position-x' then Result := cpMaskPositionX
-  else if Lower = '-webkit-mask-position-y' then Result := cpMaskPositionY
-  else if Lower = '-webkit-mask-size' then Result := cpMaskSize
-  else if Lower = '-webkit-mask-repeat' then Result := cpMaskRepeat
-  else if Lower = '-webkit-mask-origin' then Result := cpMaskOrigin
-  else if Lower = '-webkit-mask-clip' then Result := cpMaskClip
-  else if Lower = '-webkit-mask-composite' then Result := cpMaskComposite
-  else if Lower = '-webkit-mask' then Result := cpMask
-  else
-    Result := cpInvalid;
+  Low := 0;
+  High := System.High(PropertyAliases);
+  while Low <= High do
+  begin
+    Middle := (Low + High) div 2;
+    if PropertyAliases[Middle].Alias = Lower then
+      Exit(PropertyByName(PropertyAliases[Middle].Target));
+    if PropertyAliases[Middle].Alias < Lower then
+      Low := Middle + 1
+    else
+      High := Middle - 1;
+  end;
+  Result := cpInvalid;
 end;
 
 function PropertyByName(const Name: string): TCssPropertyId;
@@ -260,6 +359,14 @@ begin
           Result := SideProperty(cpBorderTopColor, PhysicalSide(Side, WritingMode, RightToLeft));
         end;
       end;
+    cpScrollMarginBlockStart..cpScrollMarginInlineEnd:
+      Result := SideProperty(cpScrollMarginTop, PhysicalSide(TCssLogicalSide(Ord(Id) - Ord(cpScrollMarginBlockStart)),
+        WritingMode, RightToLeft));
+    cpScrollPaddingBlockStart..cpScrollPaddingInlineEnd:
+      Result := SideProperty(cpScrollPaddingTop, PhysicalSide(TCssLogicalSide(Ord(Id) -
+        Ord(cpScrollPaddingBlockStart)), WritingMode, RightToLeft));
+    cpOverscrollBehaviorBlock: if Vertical then Result := cpOverscrollBehaviorX else Result := cpOverscrollBehaviorY;
+    cpOverscrollBehaviorInline: if Vertical then Result := cpOverscrollBehaviorY else Result := cpOverscrollBehaviorX;
     cpInlineSize: if Vertical then Result := cpHeight else Result := cpWidth;
     cpBlockSize: if Vertical then Result := cpWidth else Result := cpHeight;
     cpMinInlineSize: if Vertical then Result := cpMinHeight else Result := cpMinWidth;

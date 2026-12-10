@@ -161,6 +161,9 @@ type
     FHistory: TSessionHistory;
     FWindow: TWebWindow;
     FLoader: TDocumentLoader;
+    { The URL of the document being made: the loader starts its scripts'
+      window (TScriptExecutor.DocumentStarted) before it is FLoader. }
+    FStartingUrl: TUrlRecord;
     FConsumer: TNavigationConsumer;
     FNavigationJob: TFetchJob;
     FNavigationHandling: THistoryHandling;
@@ -198,6 +201,7 @@ type
     FCommitClientId: string;
     FCommitControllerId: QWord;
     procedure SetState(State: TLoadingState);
+    procedure NoteFrameAncestry;
     procedure CreateInitialDocument;
     function PromptToUnload: Boolean;
     procedure UnloadActiveDocument;
@@ -340,6 +344,7 @@ uses
   Web.Loading.Srcset,
   Web.Navigation.Events,
   Web.Navigation.ErrorPages,
+  Web.MemoryPressure,
   Web.Origins;
 
 function DefaultNavigateOptions: TNavigateOptions;
@@ -500,12 +505,25 @@ begin
   Loader.OnFrameRemoved := @LoaderFrameRemoved;
 end;
 
+{ RFC 6265bis 5.2.1: a frame whose document, or an ancestor's, is not
+  same-site with the top level has no site for cookies. }
+procedure TNavigable.NoteFrameAncestry;
+begin
+  if (FParent = nil) or (FLoader = nil) then
+    Exit;
+  if FParent.FLoader <> nil then
+    FLoader.Client.NoteFrameAncestry(FParent.FLoader.Client)
+  else
+    FLoader.Client.NoteFrameAncestry(nil);
+end;
+
 procedure TNavigable.CreateInitialDocument;
 var
   Document: TDocument;
   Url: TUrlRecord;
   Entry: TSessionHistoryEntry;
   DocumentExecutor: TScriptExecutor;
+  TopOrigin: TUrlOrigin;
 begin
   ParseUrl('about:blank', Url);
   Document := TDocument.CreateDocument(True);
@@ -516,11 +534,21 @@ begin
     SetDocumentOrigin(Document, DocumentOrigin(FContainer.NodeDocument));
   DocumentExecutor := FExecutor;
   if FSandboxed and not (AllowScripts in FAllowances) then
+    DocumentExecutor := nil
+  else if (FParent <> nil) and (DocumentExecutor <> nil) and RefuseFrameScripts then
     DocumentExecutor := nil;
-  FLoader := TDocumentLoader.Create(Document, FWindow, FFetcher, FSink, Url, FSettings, DocumentExecutor);
+  FStartingUrl := Url;
+  if (FParent <> nil) and (Top.ActiveDocument <> nil) then
+  begin
+    TopOrigin := DocumentOrigin(Top.ActiveDocument);
+    FLoader := TDocumentLoader.Create(Document, FWindow, FFetcher, FSink, Url, FSettings, DocumentExecutor, @TopOrigin);
+  end
+  else
+    FLoader := TDocumentLoader.Create(Document, FWindow, FFetcher, FSink, Url, FSettings, DocumentExecutor);
   if FParent <> nil then
   begin
     FLoader.SetOrigin(DocumentOrigin(FContainer.NodeDocument));
+    NoteFrameAncestry;
     if FParent.FLoader <> nil then
       FLoader.InheritPolicies(FParent.FLoader.Client);
     HookLoader(FLoader);
@@ -575,12 +603,15 @@ end;
 
 function TNavigable.CurrentUrl: TUrlRecord;
 begin
-  Result := FLoader.DocumentUrl;
+  if FLoader = nil then
+    Result := FStartingUrl
+  else
+    Result := FLoader.DocumentUrl;
 end;
 
 function TNavigable.CurrentUrlText: string;
 begin
-  Result := SerializeUrl(FLoader.DocumentUrl);
+  Result := SerializeUrl(CurrentUrl);
 end;
 
 function TNavigable.Title: string;
@@ -669,6 +700,9 @@ var
   Method: string;
 begin
   if not PromptToUnload then
+    Exit;
+  { Near the process's memory limit (Web.MemoryPressure). }
+  if (FParent <> nil) and RefuseFrameLoad then
     Exit;
   if (FParent = nil) and (Handling in [HistoryPush, HistoryReplace]) and (FObserver <> nil) and
      not FObserver.NavigationAllowed(Self, Url, Options, False) then
@@ -810,10 +844,14 @@ begin
     SetDocumentOrigin(Document, Origin);
   DocumentExecutor := FExecutor;
   if FSandboxed and not (AllowScripts in FAllowances) then
+    DocumentExecutor := nil
+  else if (FParent <> nil) and (DocumentExecutor <> nil) and RefuseFrameScripts then
     DocumentExecutor := nil;
+  FStartingUrl := Url;
   FLoader := TDocumentLoader.Create(Document, FWindow, FFetcher, FSink, Url, FSettings, DocumentExecutor, @TopOrigin);
   if HasOrigin then
     FLoader.SetOrigin(Origin);
+  NoteFrameAncestry;
   if FCommitClientId = '' then
     FCommitClientId := NewClientId;
   FLoader.Client.ServiceWorkerClientId := FCommitClientId;

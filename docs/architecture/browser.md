@@ -605,8 +605,11 @@ kept, unlike a back-forward cache).
 **Cross-site iframes stay in their embedder's process** in this pass:
 a frame of another site is laid out, painted and scripted by the
 embedding page's renderer, which therefore may hold another site's
-documents (the network service still refuses it that site's cookies
-and storage by its lock, so document.cookie in such a frame is empty).
+documents. The network service gives such a frame its site's cookies
+in the embedder's partition only (state partitioning, as Firefox's Total
+Cookie Protection): what the frame's responses and document.cookie set
+is kept under the process's site, and the frame never sees its site's
+own cookies (storage is still refused by the lock).
 Out-of-process iframes are the next step: libweb lays a remote frame out
 as an empty replaced box and reports its rectangle; the frame gets a
 view of its own in its site's process (`IpcCreateView` with a parent
@@ -830,11 +833,18 @@ their own.
 
 **What the browser refuses a renderer.** The network service knows the
 site each process is locked to and does not take a renderer's word for
-anything: document.cookie, local storage and IndexedDB only of URLs and
-origins of that site (others are refused and logged, `[network] refused ...`),
+anything: local storage and IndexedDB only of URLs and origins of that
+site (others are refused and logged, `[network] refused ...`); cookies,
+for requests and document.cookie alike, under `Http.Cookies`'
+`SiteLockedCookieContext`: everything is partitioned under the
+process's site (a top-level navigation away is under its own site), and
+a request is same-site only if the renderer says so and its URL is of
+that site, so a process only ever gets its own site's cookies and the
+cookies its frames' sites keep in its partition. (A renderer could
+still claim a cross-site request is a top-level navigation and have Lax
+cookies of another site sent with it, though never shown to it.)
 local files only to the `file:` process, the browser's about pages only
-to the `about:` process, only http and https exchanges; whether a
-request is same-site for its cookies it decides itself. HSTS is the
+to the `about:` process, only http and https exchanges. HSTS is the
 browser's (an http:// request to a known host gets a 307 to https:// as
 an internal redirect; Strict-Transport-Security is learned from every
 response). CORS, mixed content, CSP and the referrer stay the

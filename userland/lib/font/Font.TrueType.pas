@@ -138,6 +138,7 @@ const
   VersionCollection = $74746366; { "ttcf" }
   MaximumCollectionFaces = 256;
   FsSelectionItalic = $0001;
+  FsSelectionUseTypoMetrics = $0080;
   MacStyleItalic = $0002;
   HeadMagic = $5F0F3CF5;
   MaximumTables = 256;
@@ -351,6 +352,15 @@ begin
       FBold := True;
     if Has(Directory.Os2, 62, 2) and ((ReadUnsigned16(Directory.Os2, 62) and FsSelectionItalic) <> 0) then
       FItalic := True;
+    if Has(Directory.Os2, 0, 78) then
+    begin
+      FTypoAscender := ReadSigned16(Directory.Os2, 68);
+      FTypoDescender := -ReadSigned16(Directory.Os2, 70);
+      FTypoLineGap := ReadSigned16(Directory.Os2, 72);
+      FWinAscent := ReadUnsigned16(Directory.Os2, 74);
+      FWinDescent := ReadUnsigned16(Directory.Os2, 76);
+      FUseTypoMetrics := (ReadUnsigned16(Directory.Os2, 62) and FsSelectionUseTypoMetrics) <> 0;
+    end;
     if (FAscender = 0) and (FDescender = 0) and Has(Directory.Os2, 0, 74) then
     begin
       FAscender := ReadSigned16(Directory.Os2, 68);

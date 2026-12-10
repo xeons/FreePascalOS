@@ -469,6 +469,5 @@ refused requests, clearing). `make web-ipc-test`: the payloads of 340 to
 **Not yet.** The service keeps each open origin's databases in memory
 and writes an origin's whole file; storage is never evicted; the
 persistent-storage permission does not follow persist(); IndexedDB's
-getAllRecords() (editor's draft); structuredClone and postMessage still
-use the older in-memory clone (no ArrayBuffer or Blob); the origin
+getAllRecords() (editor's draft); the origin
 private file system (navigator.storage.getDirectory) is not there.

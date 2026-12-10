@@ -13,8 +13,6 @@
   const ImageDataClass = global.ImageData;
   const ImageBitmapClass = global.ImageBitmap;
   const OffscreenCanvasClass = global.OffscreenCanvas;
-  // Taken now: page script may replace window.structuredClone.
-  const structuredCloneOf = global.structuredClone;
 
   function defineOperation(target, name, value) {
     defineProperty(target, name, { configurable: true, enumerable: true, writable: true, value: value });
@@ -162,9 +160,10 @@
   });
 
   // The workers' postMessage: the message cloned with the canvas objects
-  // of the transfer list moved rather than copied (MessagePorts are the
-  // messaging code's).
-  internal.cloneWithTransfer = function (message, transferOrOptions) {
+  // of the transfer list moved rather than copied, its ArrayBuffers
+  // moved and its MessagePorts replaced by receivePorts(ports)
+  // (54-structured-clone.js). Returns { data, ports }.
+  internal.cloneWithTransfer = function (message, transferOrOptions, receivePorts) {
     let transfer = transferOrOptions;
     if (transfer !== null && typeof transfer === "object" && !(Symbol.iterator in transfer))
       transfer = transfer.transfer;
@@ -180,7 +179,7 @@
     const outer = transferring;
     transferring = moving;
     try {
-      return structuredCloneOf(message);
+      return internal.cloneTransferring(message, list, receivePorts);
     } finally {
       transferring = outer;
       for (const item of moving) natives.detachCanvasObject(item);

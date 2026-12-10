@@ -159,8 +159,11 @@ function EncodeStoragePairs(constref Value: TIpcStoragePairs): TBytes;
 function DecodeStoragePairs(const Payload: TBytes): TIpcStoragePairs;
 { A cookie request: the URL, the cookie (empty for a read) and the
   secure flag of the context. }
-function EncodeCookieAccess(const Url, Cookie: string; Secure: Boolean): TBytes;
-procedure DecodeCookieAccess(const Payload: TBytes; out Url, Cookie: string; out Secure: Boolean);
+{ document.cookie of a document at Url: Secure (its context is) and
+  SameSite (its site for cookies is Url's, as the renderer sees it; the
+  browser checks it against the process's site). }
+function EncodeCookieAccess(const Url, Cookie: string; Secure, SameSite: Boolean): TBytes;
+procedure DecodeCookieAccess(const Payload: TBytes; out Url, Cookie: string; out Secure, SameSite: Boolean);
 { A storage change: origin, key, value (as many as the kind has). }
 function EncodeStorageChange(const Origin, Key, Value: string): TBytes;
 procedure DecodeStorageChange(const Payload: TBytes; out Origin, Key, Value: string);
@@ -472,7 +475,7 @@ begin
   end;
 end;
 
-function EncodeCookieAccess(const Url, Cookie: string; Secure: Boolean): TBytes;
+function EncodeCookieAccess(const Url, Cookie: string; Secure, SameSite: Boolean): TBytes;
 var
   Writer: TIpcWriter;
 begin
@@ -481,13 +484,14 @@ begin
     Writer.WriteString(Url);
     Writer.WriteString(Cookie);
     Writer.WriteBoolean(Secure);
+    Writer.WriteBoolean(SameSite);
     Result := Writer.Data;
   finally
     Writer.Free;
   end;
 end;
 
-procedure DecodeCookieAccess(const Payload: TBytes; out Url, Cookie: string; out Secure: Boolean);
+procedure DecodeCookieAccess(const Payload: TBytes; out Url, Cookie: string; out Secure, SameSite: Boolean);
 var
   Reader: TIpcReader;
 begin
@@ -496,6 +500,7 @@ begin
     Url := Reader.ReadString;
     Cookie := Reader.ReadString;
     Secure := Reader.ReadBoolean;
+    SameSite := Reader.ReadBoolean;
   finally
     Reader.Free;
   end;

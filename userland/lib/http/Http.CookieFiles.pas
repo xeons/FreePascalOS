@@ -34,7 +34,8 @@
   session cookie. Lines starting with "#" are comments, but for
   "#HttpOnly_" in front of the domain (an HttpOnly cookie). Expired
   cookies are skipped when read, and so are session cookies when
-  written unless asked for (--keep-session-cookies).
+  written unless asked for (--keep-session-cookies), nor partitioned
+  ones (the format cannot say whose partition).
 
   Plain Pascal (the RTL only), checked on the host by tools/WgetTest.
 }
@@ -167,6 +168,10 @@ begin
     if Cookie.Persistent and (Cookie.ExpiryTime <= Now) then
       Continue;
     if not Cookie.Persistent and not KeepSessionCookies then
+      Continue;
+    { The format has no partitions: a cookie of a top-level site's
+      partition read back would be the site's own. }
+    if Cookie.PartitionKey <> '' then
       Continue;
     Result := Result + CookieLine(Cookie);
   end;

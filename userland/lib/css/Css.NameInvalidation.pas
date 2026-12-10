@@ -48,7 +48,7 @@ unit Css.NameInvalidation;
 interface
 
 uses
-  Css.Atoms, Css.Selectors, Css.RuleIndex, Css.PointerMaps;
+  Css.Atoms, Css.Selectors, Css.RuleIndex, Css.PointerMaps, Css.Stylesheets;
 
 type
   TCssSelectorNameKind = (snClass, snId, snAttribute);
@@ -216,9 +216,25 @@ end;
 procedure TCssNameDependencies.AddEntries(Index: TCssRuleIndex; First: Integer);
 var
   Entry: Integer;
+  Scope, Seen: TCssScopeRule;
 begin
+  Seen := nil;
   for Entry := First to Index.Count - 1 do
+  begin
     AddSelector(Index.Entry(Entry)^.Selector, False, [], 0);
+    { A @scope's root and limit selectors decide which elements, at or
+      under them, its rules reach. }
+    Scope := Index.Entry(Entry)^.Scope;
+    if Scope = Seen then
+      Continue;
+    Seen := Scope;
+    while Scope <> nil do
+    begin
+      AddList(Scope.Start, True, [niSelf, niDescendants], 0);
+      AddList(Scope.Limit, True, [niSelf, niDescendants], 0);
+      Scope := Scope.OuterScope;
+    end;
+  end;
 end;
 
 function TCssNameDependencies.Invalidation(Kind: TCssSelectorNameKind; Name: TCssAtom): TCssNameInvalidation;

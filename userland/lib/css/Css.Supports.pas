@@ -99,6 +99,22 @@ begin
   end;
 end;
 
+{ Whether a function's arguments are one token of Kind whose text is one
+  of Names (ASCII case-insensitive): font-format(woff2), at-rule(@layer). }
+function SingleArgumentIn(Contents: TCssTokenCursor; Kind: TCssTokenKind; const Names: array of string): TState;
+var
+  Token: PCssToken;
+  Index: Integer;
+begin
+  Result := stFalse;
+  Token := Contents.NextNonWhitespace;
+  if (Token^.Kind <> Kind) or not Contents.AtEndIgnoringWhitespace then
+    Exit;
+  for Index := 0 to High(Names) do
+    if AsciiSameText(Token^.Text, Names[Index]) then
+      Exit(stTrue);
+end;
+
 function InParens(var Cursor: TCssTokenCursor): TState;
 var
   Token: PCssToken;
@@ -137,8 +153,13 @@ begin
         Result := stTrue;
       Selectors.Free;
     end
+    else if Lower = 'font-format' then
+      Result := SingleArgumentIn(Contents, tkIdent, ['truetype', 'opentype', 'woff', 'woff2', 'collection'])
+    else if Lower = 'at-rule' then
+      Result := SingleArgumentIn(Contents, tkAtKeyword, ['media', 'supports', 'container', 'layer', 'import',
+        'namespace', 'font-face', 'keyframes', '-webkit-keyframes', 'page', 'property', 'charset'])
     else
-      { font-tech(), font-format() and unknown functions. }
+      { font-tech() (no font technology is promised) and unknown functions. }
       Result := stFalse;
     Exit;
   end;

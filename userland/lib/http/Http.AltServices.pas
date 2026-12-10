@@ -39,7 +39,10 @@
     for a connection to the alternative (libquic's
     Http3.SystemConnections registers HTTP/3's with EnableHttp3); an
     alternative that fails is marked broken for five minutes and the
-    origin's own connection is used meanwhile;
+    origin's own connection is used meanwhile; the alternative is
+    reached over the address family the origin's own connection used
+    (THttpAltService.AddressFamily), so the client's address stays the
+    same when requests move to it;
   - without a factory for any advertised protocol nothing changes.
 
   Thread safe. Plain Pascal (the RTL only), checked on the host by
@@ -76,6 +79,11 @@ type
     { persist=1: kept across changes of network. }
     Persist: Boolean;
     BrokenUntil: Int64;
+    { Set by Choose: the address family (1: IPv4, 2: IPv6; 0: any) of
+      the origin's own last connection. The alternative is reached from
+      the same family, so the client keeps its address (a server may tie
+      state to it, a challenge's clearance cookie for one). }
+    AddressFamily: Integer;
   end;
 
   THttpAltServiceArray = array of THttpAltService;
@@ -91,9 +99,15 @@ type
     Services: THttpAltServiceArray;
   end;
 
+  TAltServiceOriginFamily = record
+    OriginKey: string;
+    Family: Integer;
+  end;
+
   THttpAltServiceCache = class
   private
     FOrigins: array of TAltServiceOrigin;
+    FFamilies: array of TAltServiceOriginFamily;
     FLock: TRTLCriticalSection;
     function IndexOf(const OriginKey: string): Integer;
     procedure Store(const OriginKey: string; constref Services: THttpAltServiceArray);
@@ -107,6 +121,10 @@ type
     function Choose(const OriginKey: string; Now: Int64; AllowHttp3: Boolean; out Service: THttpAltService;
       out Factory: THttpConnectionFactory): Boolean;
     procedure MarkBroken(const OriginKey, ProtocolId: string; Now: Int64);
+    { The origin's own connection reached its server over this address
+      family (Sys.HostNames' HostFamilyIpv4 or HostFamilyIpv6). }
+    procedure NoteAddressFamily(const OriginKey: string; Family: Integer);
+    function AddressFamilyOf(const OriginKey: string): Integer;
     function ServicesOf(const OriginKey: string; Now: Int64): THttpAltServiceArray;
     function OriginCount: Integer;
     procedure Clear;
@@ -346,10 +364,50 @@ begin
     if Assigned(Factory) then
     begin
       Service := Candidate;
+      Service.AddressFamily := AddressFamilyOf(OriginKey);
       Exit(True);
     end;
   end;
   Result := False;
+end;
+
+procedure THttpAltServiceCache.NoteAddressFamily(const OriginKey: string; Family: Integer);
+var
+  Index: Integer;
+begin
+  if Family = 0 then
+    Exit;
+  EnterCriticalSection(FLock);
+  try
+    for Index := 0 to High(FFamilies) do
+      if FFamilies[Index].OriginKey = OriginKey then
+      begin
+        FFamilies[Index].Family := Family;
+        Exit;
+      end;
+    if Length(FFamilies) >= MaximumAltServiceOrigins then
+      Delete(FFamilies, 0, 1);
+    SetLength(FFamilies, Length(FFamilies) + 1);
+    FFamilies[High(FFamilies)].OriginKey := OriginKey;
+    FFamilies[High(FFamilies)].Family := Family;
+  finally
+    LeaveCriticalSection(FLock);
+  end;
+end;
+
+function THttpAltServiceCache.AddressFamilyOf(const OriginKey: string): Integer;
+var
+  Index: Integer;
+begin
+  Result := 0;
+  EnterCriticalSection(FLock);
+  try
+    for Index := 0 to High(FFamilies) do
+      if FFamilies[Index].OriginKey = OriginKey then
+        Exit(FFamilies[Index].Family);
+  finally
+    LeaveCriticalSection(FLock);
+  end;
 end;
 
 procedure THttpAltServiceCache.MarkBroken(const OriginKey, ProtocolId: string; Now: Int64);

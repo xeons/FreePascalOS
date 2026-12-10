@@ -67,9 +67,15 @@ type
       every exchange, local file and cookie through Transport (owned). }
     constructor CreateForTransport(Transport: TNetworkTransport);
     destructor Destroy; override;
-    { document.cookie of a document at Url (Secure: its context is). }
-    function DocumentCookie(constref Url: TUrlRecord; Secure: Boolean): string;
-    procedure SetDocumentCookie(constref Url: TUrlRecord; const Cookie: string; Secure: Boolean);
+    { document.cookie of a document at Url. }
+    function DocumentCookie(constref Url: TUrlRecord; constref Access: TDocumentCookieAccess): string;
+    { The same under a context the caller decided (a network service:
+      Http.Cookies' SiteLockedCookieContext); the local jar only. }
+    function DocumentCookieUnder(constref Url: TUrlRecord; constref Context: TCookieRequestContext): string;
+    procedure SetDocumentCookieUnder(constref Url: TUrlRecord; const Cookie: string;
+      constref Context: TCookieRequestContext);
+    procedure SetDocumentCookie(constref Url: TUrlRecord; const Cookie: string;
+      constref Access: TDocumentCookieAccess);
     { nil when the network is another process's (Transport). }
     property Client: THttpClient read FClient;
     property Transport: TNetworkTransport read FTransport;
@@ -102,14 +108,17 @@ begin
   Result := DateTimeToUnix(LocalTimeToUniversal(Now));
 end;
 
-{ What document.cookie reads and writes under (not an HTTP API). }
-function ScriptCookieContext(Secure: Boolean): TCookieRequestContext;
+{ What document.cookie reads and writes under (not an HTTP API), in the
+  partition of the document's top-level site. }
+function ScriptCookieContext(constref Access: TDocumentCookieAccess): TCookieRequestContext;
 begin
   Result := Default(TCookieRequestContext);
-  Result.IsSecure := Secure;
-  Result.SameSite := True;
+  Result.IsSecure := Access.Secure;
+  Result.SameSite := Access.SameSite;
   Result.SafeMethod := True;
   Result.HttpApi := False;
+  Result.TopLevelSite := Access.TopLevelSite;
+  Result.PartitionThirdParty := True;
 end;
 
 constructor TNetworkContext.Create(Client: THttpClient; OwnsClient: Boolean);
@@ -145,21 +154,37 @@ begin
   FAllowFileAccess := True;
 end;
 
-function TNetworkContext.DocumentCookie(constref Url: TUrlRecord; Secure: Boolean): string;
+function TNetworkContext.DocumentCookie(constref Url: TUrlRecord; constref Access: TDocumentCookieAccess): string;
 begin
   Result := '';
   if FTransport <> nil then
-    Result := FTransport.DocumentCookie(Url, Secure)
+    Result := FTransport.DocumentCookie(Url, Access)
   else if (FClient <> nil) and (FClient.Cookies <> nil) then
-    Result := FClient.Cookies.DocumentCookie(Url, ScriptCookieContext(Secure), UnixTimeNow);
+    Result := FClient.Cookies.DocumentCookie(Url, ScriptCookieContext(Access), UnixTimeNow);
 end;
 
-procedure TNetworkContext.SetDocumentCookie(constref Url: TUrlRecord; const Cookie: string; Secure: Boolean);
+function TNetworkContext.DocumentCookieUnder(constref Url: TUrlRecord;
+  constref Context: TCookieRequestContext): string;
+begin
+  Result := '';
+  if (FClient <> nil) and (FClient.Cookies <> nil) then
+    Result := FClient.Cookies.DocumentCookie(Url, Context, UnixTimeNow);
+end;
+
+procedure TNetworkContext.SetDocumentCookieUnder(constref Url: TUrlRecord; const Cookie: string;
+  constref Context: TCookieRequestContext);
+begin
+  if (FClient <> nil) and (FClient.Cookies <> nil) then
+    FClient.Cookies.SetDocumentCookie(Url, Cookie, Context, UnixTimeNow);
+end;
+
+procedure TNetworkContext.SetDocumentCookie(constref Url: TUrlRecord; const Cookie: string;
+  constref Access: TDocumentCookieAccess);
 begin
   if FTransport <> nil then
-    FTransport.SetDocumentCookie(Url, Cookie, Secure)
+    FTransport.SetDocumentCookie(Url, Cookie, Access)
   else if (FClient <> nil) and (FClient.Cookies <> nil) then
-    FClient.Cookies.SetDocumentCookie(Url, Cookie, ScriptCookieContext(Secure), UnixTimeNow);
+    FClient.Cookies.SetDocumentCookie(Url, Cookie, ScriptCookieContext(Access), UnixTimeNow);
 end;
 
 procedure TNetworkContext.UseHstsStore(Store: THstsStore);

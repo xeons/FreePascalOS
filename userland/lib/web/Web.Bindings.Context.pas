@@ -220,8 +220,15 @@ type
     FFrameElement: TElement;
     FChildFrames: array of TBindingContext;
     FClosed: Boolean;
+    { A closed window's realm is kept (marked) in a collection while
+      its global or a wrapper of it is reachable; Kept: it was in the
+      last one (or none ran since it closed), so its objects still work. }
+    FClosedRealmKept: Boolean;
+    FClosedRealmMarked: Boolean;
     procedure FreeChildFrames;
+    procedure RemoveChildFrame(Child: TBindingContext);
     procedure MarkRoots(Tracer: TJsTracer);
+    function ClosedRealmReachable: Boolean;
     function MarkLiveGroups(Tracer: TJsTracer; Phase: Integer): Boolean;
     function GroupIsLive(Root: TNode): Boolean;
     procedure AddLiveGroup(Root: TNode);
@@ -301,6 +308,9 @@ type
     property ParentContext: TBindingContext read FParentContext;
     property FrameElement: TElement read FFrameElement;
     property Closed: Boolean read FClosed;
+    { A closed window whose realm is still whole: its wrappers' members
+      may run (Web.Bindings.Dispatch). }
+    property ClosedRealmKept: Boolean read FClosedRealmKept;
 
     { Interfaces }
     function IsInterface(InterfaceId, Ancestor: Integer): Boolean;
@@ -450,9 +460,14 @@ type
 { Hooks called at the start of every context's destruction (units with
   per-context state register one). }
 procedure AddContextGoingHook(Hook: TContextGoingHook);
+{ Hooks called when a frame's window closes (its realm is detached):
+  units holding the realm's objects as roots stop marking them. }
+procedure AddContextClosingHook(Hook: TContextGoingHook);
 
 { The context of a realm (natives get the realm). }
 function ContextOfRealm(R: TJsRealm): TBindingContext;
+{ The closed frame window whose global object Value is, else nil. }
+function ClosedContextOfGlobal(const Value: TJsValue): TBindingContext;
 { The script context of a call. }
 function CallContext(const Call: TBindingCall): TBindingContext; inline;
 { The DOM text of a JavaScript string value (WTF-8). }
@@ -474,11 +489,18 @@ var
   Contexts: array of TBindingContext;
   LastContext: TBindingContext;
   ContextGoingHooks: array of TContextGoingHook;
+  ContextClosingHooks: array of TContextGoingHook;
 
 procedure AddContextGoingHook(Hook: TContextGoingHook);
 begin
   SetLength(ContextGoingHooks, Length(ContextGoingHooks) + 1);
   ContextGoingHooks[High(ContextGoingHooks)] := Hook;
+end;
+
+procedure AddContextClosingHook(Hook: TContextGoingHook);
+begin
+  SetLength(ContextClosingHooks, Length(ContextClosingHooks) + 1);
+  ContextClosingHooks[High(ContextClosingHooks)] := Hook;
 end;
 
 function ContextOfRealm(R: TJsRealm): TBindingContext;
@@ -494,6 +516,18 @@ begin
       Exit(LastContext);
     end;
   Result := nil;
+end;
+
+function ClosedContextOfGlobal(const Value: TJsValue): TBindingContext;
+var
+  Index: Integer;
+begin
+  Result := nil;
+  if not JsIsObject(Value) then
+    Exit;
+  for Index := 0 to High(Contexts) do
+    if Contexts[Index].FClosed and (JsObjectValue(Contexts[Index].FEngine.GlobalObject) = Value) then
+      Exit(Contexts[Index]);
 end;
 
 function CallContext(const Call: TBindingCall): TBindingContext;
@@ -763,10 +797,14 @@ var
   Index: Integer;
 begin
   FDestroying := True;
+  { A frame freed before its parent (its constructor failed, out of
+    memory): the parent no longer lists it. }
+  if (FParentContext <> nil) and not FParentContext.FDestroying then
+    FParentContext.RemoveChildFrame(Self);
   for Index := 0 to High(ContextGoingHooks) do
     ContextGoingHooks[Index](Self);
   UnregisterListenerOwner(Self);
-  if FWindow.ListenerList(False) <> nil then
+  if (FWindow <> nil) and (FWindow.ListenerList(False) <> nil) then
     DisableListeners(FWindow.ListenerList(False), Self);
   { The engine's cells go first: the wrappers release their nodes (a
     frame's cells go with the top-level engine, before the frames). }
@@ -791,17 +829,30 @@ begin
   for Index := 0 to High(InterfaceClasses) do
     InterfaceClasses[Index].Free;
   EventHandlerAccessors.Free;
-  if FOwnsWindow and (FDocument.DefaultView = FWindow) then
+  if FOwnsWindow and (FDocument <> nil) and (FDocument.DefaultView = FWindow) then
     FDocument.DefaultView := nil;
   if FDocumentObserver <> nil then
     FDocument.RemoveObserver(FDocumentObserver);
   FreeAndNil(FDocumentObserver);
   if FOwnsWindow then
     FWindow.Free;
-  FDocument.Release;
+  if FDocument <> nil then
+    FDocument.Release;
   if FOwnsEnvironment then
     FEnvironment.Free;
   inherited Destroy;
+end;
+
+procedure TBindingContext.RemoveChildFrame(Child: TBindingContext);
+var
+  Index: Integer;
+begin
+  for Index := 0 to High(FChildFrames) do
+    if FChildFrames[Index] = Child then
+    begin
+      Delete(FChildFrames, Index, 1);
+      Exit;
+    end;
 end;
 
 procedure TBindingContext.FreeChildFrames;
@@ -885,6 +936,7 @@ begin
   if FClosed or (FParentContext = nil) then
     Exit;
   FClosed := True;
+  FClosedRealmKept := True;
   CrossOriginTargets := nil;
   CrossOriginViews := nil;
   for Index := 0 to High(FChildFrames) do
@@ -898,6 +950,8 @@ begin
   FreeAndNil(Timers);
   FEngine.Runtime.Heap.RemoveRootProvider(@MarkRoots);
   FEngine.Detach;
+  for Index := 0 to High(ContextClosingHooks) do
+    ContextClosingHooks[Index](Self);
 end;
 
 procedure TBindingContext.DetachWindow;
@@ -1043,6 +1097,21 @@ begin
   Inc(FLiveGroupCount);
 end;
 
+function TBindingContext.ClosedRealmReachable: Boolean;
+var
+  Index: Integer;
+begin
+  if (FEngine.GlobalObject <> nil) and FEngine.GlobalObject.Marked then
+    Exit(True);
+  for Index := 0 to FNodeWrapperCount - 1 do
+    if FNodeWrappers[Index].Marked then
+      Exit(True);
+  for Index := 0 to FEventWrapperCount - 1 do
+    if FEventWrappers[Index].Marked then
+      Exit(True);
+  Result := False;
+end;
+
 function TBindingContext.MarkLiveGroups(Tracer: TJsTracer; Phase: Integer): Boolean;
 var
   Index, Capacity: Integer;
@@ -1052,7 +1121,20 @@ begin
   if Phase <> 0 then
   begin
     FGroupRootsValid := False;
+    if FClosed then
+    begin
+      FClosedRealmKept := FClosedRealmMarked;
+      FClosedRealmMarked := False;
+    end;
     Exit;
+  end;
+  { Once a collection did not keep it, parts of the realm are freed: it
+    is never marked whole again. }
+  if FClosed and FClosedRealmKept and not FClosedRealmMarked and ClosedRealmReachable then
+  begin
+    FEngine.MarkDetached(Tracer);
+    FClosedRealmMarked := True;
+    Result := True;
   end;
   if not FGroupRootsValid then
   begin

@@ -113,6 +113,9 @@ type
     procedure UpdateFrames;
     procedure TakeFrames;
     function FramesNeedUpdate: Boolean;
+    function BoxContentSize(Box: TObject; out Width, Height: Double): Boolean;
+    function RestyleChangedContainers: Boolean;
+    procedure LayOut;
     function GetPaintVersion: LongWord;
     { A change: anything may look different, or only Rectangle. }
     procedure DamageAll;
@@ -206,6 +209,7 @@ begin
   FStyler.OnNodeRemoved := @NodeRemoved;
   FStyler.OnChildrenChanged := @ChildrenChanged;
   FStyler.OnElementAttributeChanged := @AttributeChanged;
+  FStyler.Adapter.OnContainerSize := @BoxContentSize;
   FResources.AddListener(@ResourcesChanged);
   FBuilder := TBoxTreeBuilder.Create(FStyler, Resources);
   FFixedBoxes := TPositionedList.Create;
@@ -422,6 +426,15 @@ begin
     Exit;
   Box := BoxOf(Element);
   Data := ExistingNodeData(Element);
+  { The box may have been made from an older style than the one this
+    change starts from (styles brought up to date by getComputedStyle
+    with no layout between): what counts is how the box's own style
+    differs from the new one. jQuery measures a hidden slide shown
+    absolutely, hides it, floats it and fades it in; the fade alone
+    looked like a paint change, and the slide kept its absolute box
+    (python.org's slideshow over the page). }
+  if (Box <> nil) and (Data <> nil) and (Box.Style <> Data^.Style) then
+    Change := TStyleChangeKind(Max(Ord(Change), Ord(CompareStyles(Box.Style, Data^.Style))));
   { An element that is not displayed draws nothing either way (a change
     of display itself is a change of boxes), nor does one inside a
     subtree that is not. }
@@ -820,55 +833,108 @@ begin
   FStyler.Animations.Clock := Clock;
 end;
 
+function TDocumentLayout.BoxContentSize(Box: TObject; out Width, Height: Double): Boolean;
+begin
+  Width := TLayoutBox(Box).ContentWidth;
+  Height := TLayoutBox(Box).ContentHeight;
+  Result := True;
+end;
+
+{ After a layout: the elements whose size container queries (or
+  container units) were told and now have another have their subtrees
+  styled again; True if there were any. }
+function TDocumentLayout.RestyleChangedContainers: Boolean;
+var
+  Node, Next: TNode;
+  Data: PNodeData;
+  Known: Boolean;
+  Width, Height: Double;
+begin
+  Result := False;
+  Node := FDocument;
+  while Node <> nil do
+  begin
+    Next := Node.NextInShadowIncludingTree(FDocument);
+    Data := ExistingNodeData(Node);
+    if (Data <> nil) and Data^.ContainerQueried then
+    begin
+      Known := (Data^.Box <> nil) and BoxContentSize(Data^.Box, Width, Height);
+      if (Known <> Data^.QueriedKnown) or
+        (Known and ((Abs(Width - Data^.QueriedWidth) > 0.01) or (Abs(Height - Data^.QueriedHeight) > 0.01))) then
+      begin
+        Data^.ContainerQueried := False;
+        MarkSubtreeStyleDirty(Node);
+        Result := True;
+      end;
+    end;
+    Node := Next;
+  end;
+end;
+
 procedure TDocumentLayout.Update;
+const
+  { Styles that depend on container sizes change the sizes: a few
+    rounds of style and layout, not a loop. }
+  ContainerRounds = 3;
+var
+  Round: Integer;
+begin
+  { Elements drawing their own images (canvases) give their new pixels. }
+  FResources.TakeProvidedImages;
+  Round := 0;
+  repeat
+    EnterPhase(PhaseStyle);
+    try
+      FStyler.UpdateStyles;
+    finally
+      LeavePhase;
+    end;
+    if FFullRebuild or FBoxesChanged or (FRoot = nil) then
+    begin
+      EnterPhase(PhaseBoxes);
+      try
+        UpdateBoxes;
+      finally
+        LeavePhase;
+      end;
+    end;
+    if not (FLayoutDirty or ([bfNeedsLayout, bfChildNeedsLayout] * FRoot.Flags <> [])) then
+      Break;
+    LayOut;
+    Inc(Round);
+  until (Round >= ContainerRounds) or not FStyler.Adapter.ContainersQueried or not RestyleChangedContainers;
+  if FResources.FrameCount > 0 then
+    UpdateFrames;
+end;
+
+{ Lays out the box tree in the viewport. }
+procedure TDocumentLayout.LayOut;
 var
   Input: TLayoutInput;
   Viewport: TLayoutBox;
 begin
-  { Elements drawing their own images (canvases) give their new pixels. }
-  FResources.TakeProvidedImages;
-  EnterPhase(PhaseStyle);
+  Viewport := FRoot;
+  EnterPhase(PhaseLayout);
   try
-    FStyler.UpdateStyles;
+    FillChar(Input, SizeOf(Input), 0);
+    Input.AvailableWidth := FViewportWidth;
+    Input.ContainingHeight := FViewportHeight;
+    Input.WidthMode := wmStretch;
+    Input.FixedWidth := -1;
+    Input.FixedHeight := -1;
+    Input.ViewportWidth := FViewportWidth;
+    Input.ViewportHeight := FViewportHeight;
+    FFixedBoxes.Clear;
+    Input.FixedBoxes := FFixedBoxes;
+    LayoutBox(Viewport, Input);
+    LayoutPositionedBoxes(Viewport, FFixedBoxes, Input);
+    ClearMarksAboveFixedBoxes;
+    ComputeScrollExtents;
+    FLayoutDirty := False;
+    DamageAll;
   finally
     LeavePhase;
   end;
-  if FFullRebuild or FBoxesChanged or (FRoot = nil) then
-  begin
-    EnterPhase(PhaseBoxes);
-    try
-      UpdateBoxes;
-    finally
-      LeavePhase;
-    end;
-  end;
-  Viewport := FRoot;
-  if FLayoutDirty or ([bfNeedsLayout, bfChildNeedsLayout] * Viewport.Flags <> []) then
-  begin
-    EnterPhase(PhaseLayout);
-    try
-      FillChar(Input, SizeOf(Input), 0);
-      Input.AvailableWidth := FViewportWidth;
-      Input.ContainingHeight := FViewportHeight;
-      Input.WidthMode := wmStretch;
-      Input.FixedWidth := -1;
-      Input.FixedHeight := -1;
-      Input.ViewportWidth := FViewportWidth;
-      Input.ViewportHeight := FViewportHeight;
-      FFixedBoxes.Clear;
-      Input.FixedBoxes := FFixedBoxes;
-      LayoutBox(Viewport, Input);
-      LayoutPositionedBoxes(Viewport, FFixedBoxes, Input);
-      ClearMarksAboveFixedBoxes;
-      ComputeScrollExtents;
-      FLayoutDirty := False;
-      DamageAll;
-    finally
-      LeavePhase;
-    end;
-  end;
-  if FResources.FrameCount > 0 then
-    UpdateFrames;
 end;
 
 { A layout inside a fixed box may mark the way up for layout (a block
@@ -913,7 +979,7 @@ begin
     RebuildDirtyBoxes(FDocument);
   if FBoxesChanged then
   begin
-    ResolveGeneratedContent(FRoot);
+    ResolveGeneratedContent(FRoot, @FStyler.Engine.Rules.FindCounterStyle);
     FBoxesChanged := False;
     DamageAll;
   end;

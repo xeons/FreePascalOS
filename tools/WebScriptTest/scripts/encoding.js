@@ -59,3 +59,22 @@ check("a function cannot be cloned", cloneError instanceof DOMException && clone
 cloneError = null;
 try { structuredClone(document.body); } catch (e) { cloneError = e; }
 check("a node cannot be cloned", cloneError && cloneError.name === "DataCloneError");
+var bytes = new Uint8Array([1, 2, 3, 4]);
+var serializable = { a: bytes, b: new DataView(bytes.buffer, 1, 2), buffer: bytes.buffer, error: new RangeError("r"),
+  dom: new DOMException("m", "NotFoundError"), blob: new Blob(["xy"], { type: "text/plain" }) };
+var serialized = structuredClone(serializable);
+check("structuredClone copies buffers and views (one buffer stays one)", serialized.a instanceof Uint8Array &&
+  serialized.a[3] === 4 && serialized.a.buffer !== bytes.buffer && serialized.b.buffer === serialized.a.buffer &&
+  serialized.buffer === serialized.a.buffer && serialized.b.byteOffset === 1 && serialized.b.byteLength === 2);
+check("structuredClone copies errors, DOMException and Blob", serialized.error instanceof RangeError &&
+  serialized.error.message === "r" && serialized.dom instanceof DOMException && serialized.dom.name === "NotFoundError" &&
+  serialized.blob instanceof Blob && serialized.blob !== serializable.blob && serialized.blob.size === 2 &&
+  serialized.blob.type === "text/plain");
+var moving = new ArrayBuffer(8);
+new Uint8Array(moving)[0] = 7;
+var moved = structuredClone({ m: moving }, { transfer: [moving] });
+check("structuredClone transfers a buffer", moved.m.byteLength === 8 && new Uint8Array(moved.m)[0] === 7 &&
+  moving.byteLength === 0 && moving.detached === true);
+cloneError = null;
+try { structuredClone(moving); } catch (e) { cloneError = e; }
+check("a detached buffer cannot be cloned", cloneError && cloneError.name === "DataCloneError");

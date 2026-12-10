@@ -289,6 +289,59 @@ begin
   FFetches.Cancel(Handle);
 end;
 
+type
+  { A script-created parser's external script on its way: fetched as
+    the loader fetches script text (no-cors, the document's encoding),
+    then handed to the context while the context lives. The scheduler
+    frees it unanswered when the loader goes first. }
+  TWrittenScriptFetch = class
+  public
+    Executor: TPageScriptExecutor;
+    Context: TScriptContext;
+    Element: TElement;
+    Url: string;
+    destructor Destroy; override;
+    procedure Done(const Source: string; Success: Boolean; Data: TObject);
+  end;
+
+destructor TWrittenScriptFetch.Destroy;
+begin
+  Element.Release;
+  inherited Destroy;
+end;
+
+procedure TWrittenScriptFetch.Done(const Source: string; Success: Boolean; Data: TObject);
+begin
+  try
+    if Executor.IsLiveContext(Context) then
+      Context.ClassicScriptFetched(Element, Source, Url, Success);
+  finally
+    Free;
+  end;
+end;
+
+procedure TPageScriptEnvironment.FetchClassicScript(Context: TObject; Element: TElement; const Url, Charset: string;
+  Mode: TScriptFetchMode);
+var
+  Loader: TDocumentLoader;
+  Target: TUrlRecord;
+  Pending: TWrittenScriptFetch;
+begin
+  Loader := TDocumentLoader(LoaderOf(Context));
+  if (Loader = nil) or (Loader.Scripts = nil) or not ParseUrl(Url, Target) then
+  begin
+    TScriptContext(Context).ScriptFetchFailed(Element);
+    Exit;
+  end;
+  Pending := TWrittenScriptFetch.Create;
+  Pending.Executor := FExecutor;
+  Pending.Context := TScriptContext(Context);
+  Pending.Element := Element;
+  Element.Retain;
+  Pending.Url := Url;
+  Loader.Scripts.FetchScript(Target, False, @Pending.Done, Pending);
+end;
+
 function TPageScriptEnvironment.LoadingContextOf(Context: TObject): TObject;
 begin
   Result := LoaderOf(Context);

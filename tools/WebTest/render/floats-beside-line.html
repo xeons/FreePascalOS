@@ -1,0 +1,31 @@
+<!-- width=400 -->
+<!doctype html>
+<html><head><style>
+body { margin: 8px; font: 16px sans-serif; }
+.box { display: flow-root; width: 371px; background: #def; margin-bottom: 8px; }
+.pick { display: inline-block; width: 145px; height: 30px; background: #fcc; }
+.r { float: right; }
+.l { float: left; width: 100px; height: 30px; background: #cfc; }
+</style></head>
+<body>
+<!-- A float met after content on a line goes beside that line when it
+     fits in the room the line leaves, as in Gecko (BlockReflowState's
+     AddFloat): DuckDuckGo's two selects (an inline-block, then the same
+     box floated right) shared one line in Firefox, ours put the float
+     below it. -->
+<div class=box>
+  <div class=pick>a</div>
+  <div class="pick r">b</div>
+</div>
+<!-- A left float after text moves the line's content right of it. -->
+<div class=box>Hello <span class=l></span>world and more words that wrap around the float</div>
+<!-- Not enough room left on the line: below it. -->
+<div class=box>Some words on this line here <span class="pick r"></span>after</div>
+<!-- A float after one that went below the line goes below it too,
+     keeping their order. -->
+<div class=box>Some words on this line here <span class="pick r"></span><span class=l style="width:20px"></span>after</div>
+<!-- In a box that does not wrap the float waits for the line's end
+     (WPT float-nowrap-7): below the overflowing line, though the room
+     after the first word would have held it. -->
+<div class=box style="white-space: nowrap">Some <span class=l></span>text that runs on past the end of this box's width</div>
+</body></html>

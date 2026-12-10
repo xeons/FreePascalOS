@@ -213,12 +213,20 @@
     return scope;
   }
 
+  // Ports a message to or from a dedicated worker transfers: moved
+  // within the heap.
+  function movePorts(sent) {
+    return sent.map(internal.movePort);
+  }
+
   function dedicatedSetup(worker, state) {
     return function (scope) {
       scope.name = state.name;
       scope.postMessage = function postMessage(message, transfer) {
-        const ports = internal.transferredPorts(transfer).map(internal.movePort);
-        const data = internal.cloneWithTransfer(message, transfer);
+        internal.transferredPorts(transfer);
+        const transferred = internal.cloneWithTransfer(message, transfer, movePorts);
+        const data = transferred.data;
+        const ports = transferred.ports;
         internal.queueTask(function () {
           if (!state.terminated) internal.fire(worker, new MessageEvent("message", { data: data, ports: ports }));
         });
@@ -321,9 +329,11 @@
     }
     postMessage(message, transfer) {
       const state = workerState(this);
-      const ports = internal.transferredPorts(transfer).map(internal.movePort);
+      internal.transferredPorts(transfer);
       const moduleClones = internal.wasmModuleClones();
-      const data = internal.cloneWithTransfer(message, transfer);
+      const transferred = internal.cloneWithTransfer(message, transfer, movePorts);
+      const data = transferred.data;
+      const ports = transferred.ports;
       if (state.terminated) return;
       state.pending.push({ data: data, ports: ports, adopt: internal.wasmModuleClones() !== moduleClones });
       flushToWorker(state);

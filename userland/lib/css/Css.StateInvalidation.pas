@@ -52,7 +52,8 @@ uses
   Css.Atoms,
   Css.Selectors,
   Css.ElementAdapter,
-  Css.RuleIndex;
+  Css.RuleIndex,
+  Css.Stylesheets;
 
 type
   TCssStateInvalidationPart = (siSelf, siDescendants, siSiblings);
@@ -313,12 +314,28 @@ end;
 procedure TCssStateDependencies.Build(Index: TCssRuleIndex);
 var
   Entry: Integer;
+  Scope, Seen: TCssScopeRule;
 begin
   FItems := nil;
   FCount := 0;
   FUnderHas := [];
+  Seen := nil;
   for Entry := 0 to Index.Count - 1 do
+  begin
     AddSelector(Index.Entry(Entry)^.Selector, 0, False);
+    { A state in a @scope's root or limit selector changes which elements
+      its rules reach. }
+    Scope := Index.Entry(Entry)^.Scope;
+    if Scope = Seen then
+      Continue;
+    Seen := Scope;
+    while Scope <> nil do
+    begin
+      AddList(Scope.Start, 0, True);
+      AddList(Scope.Limit, 0, True);
+      Scope := Scope.OuterScope;
+    end;
+  end;
 end;
 
 function HasClass(Adapter: TCssElementAdapter; Element: TCssElement; Name: TCssAtom): Boolean;

@@ -98,7 +98,7 @@ implementation
 
 uses
   SysUtils, Css.Keywords, Css.Properties, Css.Grammar, Css.Shorthands, Css.ValueParser,
-  Css.Serialization, Css.PropertyParsers;
+  Css.Serialization, Css.PropertyParsers, Css.ShorthandSerialization;
 
 function ContainsSubstitution(Cursor: TCssTokenCursor): Boolean;
 var
@@ -108,7 +108,8 @@ begin
   for Index := Cursor.Position to Cursor.Stop - 1 do
   begin
     Token := @Cursor.Tokens[Index];
-    if (Token^.Kind = tkFunction) and (AsciiSameText(Token^.Text, 'var') or AsciiSameText(Token^.Text, 'env')) then
+    if (Token^.Kind = tkFunction) and (AsciiSameText(Token^.Text, 'var') or AsciiSameText(Token^.Text, 'env') or
+      AsciiSameText(Token^.Text, 'attr')) then
       Exit(True);
   end;
   Result := False;
@@ -347,7 +348,7 @@ function FoldShorthand(Id: TCssPropertyId; const Values: TCssValueArray): string
 var
   Index: Integer;
   AllSame, AllUnparsed: Boolean;
-  Top, Right, Bottom, Left: string;
+  Parts: array of string;
 begin
   Result := '';
   AllSame := True;
@@ -370,48 +371,10 @@ begin
     end
     else if Values[Index].Kind = vkUnparsed then
       Exit('');
-  case Id of
-    cpMargin, cpPadding, cpInset, cpBorderWidth, cpBorderStyle, cpBorderColor:
-      begin
-        Top := Values[0].Serialize;
-        Right := Values[1].Serialize;
-        Bottom := Values[2].Serialize;
-        Left := Values[3].Serialize;
-        if Left <> Right then
-          Result := Top + ' ' + Right + ' ' + Bottom + ' ' + Left
-        else if Bottom <> Top then
-          Result := Top + ' ' + Right + ' ' + Bottom
-        else if Right <> Top then
-          Result := Top + ' ' + Right
-        else
-          Result := Top;
-      end;
-    cpMarginBlock, cpMarginInline, cpPaddingBlock, cpPaddingInline, cpInsetBlock, cpInsetInline,
-    cpBorderBlockWidth, cpBorderBlockStyle, cpBorderBlockColor, cpBorderInlineWidth, cpBorderInlineStyle,
-    cpBorderInlineColor, cpGap, cpOverflow, cpPlaceContent, cpPlaceItems, cpPlaceSelf:
-      begin
-        Top := Values[0].Serialize;
-        Right := Values[1].Serialize;
-        if Top = Right then
-          Result := Top
-        else
-          Result := Top + ' ' + Right;
-      end;
-    cpBorderTop, cpBorderRight, cpBorderBottom, cpBorderLeft, cpOutline, cpColumnRule, cpBorderBlockStart,
-    cpBorderBlockEnd, cpBorderInlineStart, cpBorderInlineEnd:
-      Result := Values[0].Serialize + ' ' + Values[1].Serialize + ' ' + Values[2].Serialize;
-    cpFlex:
-      Result := Values[0].Serialize + ' ' + Values[1].Serialize + ' ' + Values[2].Serialize;
-    cpFlexFlow:
-      Result := Values[0].Serialize + ' ' + Values[1].Serialize;
-    cpGridRow, cpGridColumn:
-      if Values[0].Equals(Values[1]) and (Values[0].Kind = vkCustomIdent) then
-        Result := Values[0].Serialize
-      else if Values[1].IsKeyword(kwAuto) and (Values[0].Kind <> vkCustomIdent) then
-        Result := Values[0].Serialize
-      else
-        Result := Values[0].Serialize + ' / ' + Values[1].Serialize;
-  end;
+  SetLength(Parts, Length(Values));
+  for Index := 0 to High(Values) do
+    Parts[Index] := Values[Index].Serialize;
+  Result := SerializeShorthandParts(Id, Parts);
 end;
 
 function TCssDeclarationBlock.Serialize: string;

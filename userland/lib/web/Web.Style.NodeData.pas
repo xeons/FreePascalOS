@@ -88,6 +88,13 @@ type
       cascaded style under the animated Style, and their state (owned). }
     BaseStyle: TCssComputedStyle;
     Animations: TObject;
+    { A container query or container unit asked this element's size
+      (Css.ContainerQueries): what it was told (QueriedKnown False: that
+      it had not been laid out), for the layout to style again what
+      depends on it when the size it lays out differs. }
+    ContainerQueried: Boolean;
+    QueriedKnown: Boolean;
+    QueriedWidth, QueriedHeight: Double;
   end;
 
 { The node's data, made (all dirty) when missing. }

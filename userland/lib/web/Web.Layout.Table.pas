@@ -180,20 +180,41 @@ end;
 
 { The automatic layout's column widths for Free: their maximums and the
   rest in proportion to them, or between their minimums and maximums,
-  or their minimums. }
+  or their minimums. Width beyond the maximums goes to the columns
+  without a fixed width when there are any (CSS Tables 3, distributing
+  the excess: a column of a given width keeps it while auto ones grow),
+  else to all of them. }
 procedure AutoColumnWidths(var Grid: TTableGrid; Free, SumMin, SumMax: Single);
 var
-  Column: Integer;
-  Weight: Single;
+  Column, AutoCount: Integer;
+  Weight, GrowingMax: Single;
+  GrowAutoOnly: Boolean;
 begin
+  AutoCount := 0;
+  GrowingMax := 0;
+  for Column := 0 to Grid.ColumnCount - 1 do
+    if not Grid.ColumnFixed[Column] then
+    begin
+      Inc(AutoCount);
+      GrowingMax := GrowingMax + Grid.ColumnMax[Column];
+    end;
+  GrowAutoOnly := AutoCount > 0;
+  if not GrowAutoOnly then
+  begin
+    AutoCount := Grid.ColumnCount;
+    GrowingMax := SumMax;
+  end;
   for Column := 0 to Grid.ColumnCount - 1 do
     if Free >= SumMax then
     begin
-      if SumMax > 0 then
-        Weight := Grid.ColumnMax[Column] / SumMax
+      Grid.ColumnWidth[Column] := Grid.ColumnMax[Column];
+      if GrowAutoOnly and Grid.ColumnFixed[Column] then
+        Continue;
+      if GrowingMax > 0 then
+        Weight := Grid.ColumnMax[Column] / GrowingMax
       else
-        Weight := 1 / Grid.ColumnCount;
-      Grid.ColumnWidth[Column] := Grid.ColumnMax[Column] + (Free - SumMax) * Weight;
+        Weight := 1 / AutoCount;
+      Grid.ColumnWidth[Column] := Grid.ColumnWidth[Column] + (Free - SumMax) * Weight;
     end
     else if (Free > SumMin) and (SumMax > SumMin) then
       Grid.ColumnWidth[Column] := Grid.ColumnMin[Column] + (Grid.ColumnMax[Column] - Grid.ColumnMin[Column]) *
