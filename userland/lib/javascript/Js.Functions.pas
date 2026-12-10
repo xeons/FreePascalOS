@@ -73,6 +73,10 @@ const
   CodeSetter = 8192;
   { Not compiled yet: compiled from Lazy when first called. }
   CodeLazy = 16384;
+  { Compiled from a source shared by the realms of the runtime
+    (Js.SharedScripts): its inline caches do not keep their holders and
+    prototypes alive. }
+  CodeShared = 32768;
 
 type
   PJsPropertyCacheExtra = ^TJsPropertyCacheExtra;
@@ -326,12 +330,16 @@ begin
   Result := nil;
 end;
 
-procedure MarkCacheEntry(Tracer: TJsTracer; const Entry: TJsPropertyCache);
+procedure MarkCacheEntry(Tracer: TJsTracer; const Entry: TJsPropertyCache; Shared: Boolean);
 begin
   Tracer.MarkCell(Entry.Shape);
-  Tracer.MarkCell(Entry.Holder);
   Tracer.MarkCell(Entry.HolderShape);
   Tracer.MarkCell(Entry.NewShape);
+  { A realm's objects: a shared code's entries naming them are cleared
+    when nothing else keeps them (Js.SharedScripts). }
+  if Shared then
+    Exit;
+  Tracer.MarkCell(Entry.Holder);
   Tracer.MarkCell(Entry.Prototype);
 end;
 
@@ -350,17 +358,19 @@ end;
 procedure TJsCode.Trace(Tracer: TJsTracer);
 var
   Index, Inner: Integer;
+  Shared: Boolean;
 begin
+  Shared := (Flags and CodeShared) <> 0;
   if System.Length(Constants) > 0 then
     Tracer.MarkValues(@Constants[0], System.Length(Constants));
   for Index := 0 to High(Functions) do
     Tracer.MarkCell(Functions[Index]);
   for Index := 0 to High(Caches) do
   begin
-    MarkCacheEntry(Tracer, Caches[Index]);
+    MarkCacheEntry(Tracer, Caches[Index], Shared);
     if Caches[Index].Extra <> nil then
       for Inner := 0 to 2 do
-        MarkCacheEntry(Tracer, Caches[Index].Extra^.Entries[Inner]);
+        MarkCacheEntry(Tracer, Caches[Index].Extra^.Entries[Inner], Shared);
   end;
   Tracer.MarkCell(Name);
   Tracer.MarkCell(Source);

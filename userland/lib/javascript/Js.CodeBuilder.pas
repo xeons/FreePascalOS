@@ -972,6 +972,8 @@ begin
   Result.EvalChains := Copy(FEvalChains);
   Result.RegisterCount := FMaxRegister;
   SetLength(Result.TemplateObjects, FTemplateSites);
+  if (FContext.Source <> nil) and FContext.Source.SharedText then
+    Result.Flags := Result.Flags or CodeShared;
   Heap.Account(Result.MemorySize - Result.InstanceSize);
 end;
 

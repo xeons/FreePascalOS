@@ -444,6 +444,10 @@ var
   Piece: TJsNode;
   Callee: TJsNode;
 begin
+  { The template object is the realm's (made here, kept in the code):
+    code that every realm runs cannot hold one. }
+  if (FContext.Source <> nil) and FContext.Source.SharedText then
+    raise EJsSyntaxError.CreateAt('Tagged templates are not allowed in shared built-ins', Node.Line, Node.Column);
   R := FContext.Realm;
   Template := Node.B;
   Strings := R.NewArray(0);

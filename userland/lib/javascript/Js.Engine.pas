@@ -79,6 +79,7 @@ uses
   Js.Operations,
   Js.Lexer,
   Js.Compiler,
+  Js.SharedScripts,
   Js.Inspect,
   Js.Interpreter,
   Js.ArrayBuffers,
@@ -225,7 +226,8 @@ type
     function EvaluateBuiltin(const Source: string; const FileName: string): TJsValue;
     { The same for built-ins whose Source lives for the process and is
       shared by every engine evaluating it (each realm keeps a reference,
-      not a copy, and no heap counts the text). }
+      not a copy, and no heap counts the text). The code is compiled once
+      per runtime and run in every realm of it (Js.SharedScripts). }
     function EvaluateSharedBuiltin(const Source: UnicodeString; const FileName: string): TJsValue;
     { False and the error's text when it throws or does not parse. }
     function TryEvaluate(const Source, FileName: string; out Value: TJsValue; out ErrorText: string): Boolean;
@@ -604,9 +606,14 @@ var
   Code: TJsCode;
 begin
   CheckEnterable;
-  Code := CompileReporting(Source, FileName, True);
-  if Code.Source <> nil then
-    Code.Source.Builtin := True;
+  Code := SharedScriptsOf(FRuntime).Find(Source, FileName);
+  if Code = nil then
+  begin
+    Code := CompileReporting(Source, FileName, True);
+    if Code.Source <> nil then
+      Code.Source.Builtin := True;
+    SharedScriptsOf(FRuntime).Add(Source, FileName, Code);
+  end;
   Result := RunCompiled(Code);
 end;
 

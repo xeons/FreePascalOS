@@ -1363,6 +1363,7 @@ begin
       Cache^.Generation := NewShape.Generation;
       Cache^.Slot := Slot;
       Cache^.NewShape := nil;
+      Cache^.Holder := nil;
     end;
   end
   else if (not NewShape.IsDictionary) and (NewShape.Parent = OldShape) and (NewShape.Key = Key) and
@@ -1374,6 +1375,10 @@ begin
     Cache^.Slot := NewShape.Slot;
     Cache^.NewShape := NewShape;
     Cache^.Epoch := Runtime.PrototypeEpoch;
+    { No setter on this prototype chain: another chain (another realm's
+      objects of the same shape) is checked again. }
+    Cache^.Holder := Target.Proto;
+    Cache^.HolderShape := nil;
   end;
 end;
 
@@ -2008,8 +2013,9 @@ DispatchLoop:
         begin
           Cache := @CodeObject.Caches[Code[PC + 3]];
           Target := Cache^.Holder;
-          if (Target <> nil) and (Target.Shape = Cache^.Shape) and (Target.Shape.Generation = Cache^.Generation) and
-            (Cache^.Epoch = GlobalEpoch) then
+          { Only this realm's globals (code may be shared, Js.SharedScripts). }
+          if ((Target = GlobalLexicals) or (Target = GlobalObject)) and (Target.Shape = Cache^.Shape) and
+            (Target.Shape.Generation = Cache^.Generation) and (Cache^.Epoch = GlobalEpoch) then
           begin
             Value := Target.GetSlot(Cache^.Slot);
             if Value = JsHole then
@@ -2041,8 +2047,9 @@ DispatchLoop:
         begin
           Cache := @CodeObject.Caches[Code[PC + 3]];
           Target := Cache^.Holder;
-          { Filled only for writable data bindings by SetGlobal. }
-          if (Target <> nil) and (Target.Shape = Cache^.Shape) and (Target.Shape.Generation = Cache^.Generation) and
+          { Filled only for writable data bindings by SetGlobal; this realm's. }
+          if ((Target = GlobalLexicals) or (Target = GlobalObject)) and (Target.Shape = Cache^.Shape) and
+            (Target.Shape.Generation = Cache^.Generation) and
             (Cache^.Epoch = GlobalEpoch) and (Target.GetSlot(Cache^.Slot) <> JsHole) then
           begin
             Target.SetSlot(Cache^.Slot, Regs[Code[PC + 1]]);
@@ -2239,7 +2246,8 @@ DispatchLoop:
                   Continue;
                 end;
               end
-              else if (Cache^.Epoch = Runtime.PrototypeEpoch) and ((Target.ObjectFlags and (ObjectExtensible or ObjectIsPrototype)) = ObjectExtensible) then
+              else if (Cache^.Epoch = Runtime.PrototypeEpoch) and (Target.Proto = Cache^.Holder) and
+                ((Target.ObjectFlags and (ObjectExtensible or ObjectIsPrototype)) = ObjectExtensible) then
               begin
                 Target.EnsureSlotCapacity(Self, Cache^.Slot + 1);
                 Target.Shape := Cache^.NewShape;
@@ -2262,7 +2270,8 @@ DispatchLoop:
                     Continue;
                   end;
                 end
-                else if (Entry^.Epoch = Runtime.PrototypeEpoch) and ((Target.ObjectFlags and (ObjectExtensible or ObjectIsPrototype)) = ObjectExtensible) then
+                else if (Entry^.Epoch = Runtime.PrototypeEpoch) and (Target.Proto = Entry^.Holder) and
+                  ((Target.ObjectFlags and (ObjectExtensible or ObjectIsPrototype)) = ObjectExtensible) then
                 begin
                   Target.EnsureSlotCapacity(Self, Entry^.Slot + 1);
                   Target.Shape := Entry^.NewShape;

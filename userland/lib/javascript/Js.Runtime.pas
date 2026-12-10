@@ -84,6 +84,9 @@ type
     { The compiled regular expressions kept for reuse (a
       TRxProgramCache of Js.Builtins.RegExp; freed with the runtime). }
     RegExpPrograms: TObject;
+    { The built-ins compiled once for every realm (a TJsSharedScripts of
+      Js.SharedScripts; freed with the runtime, before its heap). }
+    SharedScripts: TObject;
     constructor Create;
     destructor Destroy; override;
     function PushRoot(Value: TJsValue): Integer;
@@ -132,6 +135,7 @@ end;
 
 destructor TJsRuntime.Destroy;
 begin
+  SharedScripts.Free;
   Atoms.Free;
   Heap.Free;
   RegExpPrograms.Free;
