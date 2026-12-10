@@ -460,6 +460,9 @@ type
 { Hooks called at the start of every context's destruction (units with
   per-context state register one). }
 procedure AddContextGoingHook(Hook: TContextGoingHook);
+{ Hooks called when a frame's window closes (its realm is detached):
+  units holding the realm's objects as roots stop marking them. }
+procedure AddContextClosingHook(Hook: TContextGoingHook);
 
 { The context of a realm (natives get the realm). }
 function ContextOfRealm(R: TJsRealm): TBindingContext;
@@ -486,11 +489,18 @@ var
   Contexts: array of TBindingContext;
   LastContext: TBindingContext;
   ContextGoingHooks: array of TContextGoingHook;
+  ContextClosingHooks: array of TContextGoingHook;
 
 procedure AddContextGoingHook(Hook: TContextGoingHook);
 begin
   SetLength(ContextGoingHooks, Length(ContextGoingHooks) + 1);
   ContextGoingHooks[High(ContextGoingHooks)] := Hook;
+end;
+
+procedure AddContextClosingHook(Hook: TContextGoingHook);
+begin
+  SetLength(ContextClosingHooks, Length(ContextClosingHooks) + 1);
+  ContextClosingHooks[High(ContextClosingHooks)] := Hook;
 end;
 
 function ContextOfRealm(R: TJsRealm): TBindingContext;
@@ -940,6 +950,8 @@ begin
   FreeAndNil(Timers);
   FEngine.Runtime.Heap.RemoveRootProvider(@MarkRoots);
   FEngine.Detach;
+  for Index := 0 to High(ContextClosingHooks) do
+    ContextClosingHooks[Index](Self);
 end;
 
 procedure TBindingContext.DetachWindow;
@@ -1116,7 +1128,9 @@ begin
     end;
     Exit;
   end;
-  if FClosed and not FClosedRealmMarked and ClosedRealmReachable then
+  { Once a collection did not keep it, parts of the realm are freed: it
+    is never marked whole again. }
+  if FClosed and FClosedRealmKept and not FClosedRealmMarked and ClosedRealmReachable then
   begin
     FEngine.MarkDetached(Tracer);
     FClosedRealmMarked := True;

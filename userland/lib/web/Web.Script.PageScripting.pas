@@ -1028,6 +1028,11 @@ begin
     if Inside then
     begin
       FEnvironment.ForgetContext(FContexts[Index].Context);
+      { Its loader (and the window it shares with the navigable) goes with
+        the outer document, and DocumentFreed no longer finds it: the
+        context keeps a window of its own, as its parent frees it later. }
+      FContexts[Index].Context.DetachWindow;
+      FContexts[Index].Context.Close;
       FContexts[Index].Modules.Free;
       FContexts[Index] := FContexts[High(FContexts)];
       SetLength(FContexts, Length(FContexts) - 1);

@@ -117,6 +117,10 @@ type
       made there for store objects, so they are of its realm; nil for a
       window's or a frame's realm, which use the agent's. }
     Wrappers: TIdMap;
+    { The realm's window was closed (a removed frame): its objects are
+      kept only while its global is reached; nil once the realm went. }
+    Closed: Boolean;
+    ClosedGlobal: TJsObject;
     destructor Destroy; override;
   end;
 
@@ -135,6 +139,8 @@ type
     function FinishTrace(Tracer: TJsTracer; Phase: Integer): Boolean;
     procedure MarkReference(Reference: Pointer);
     procedure MarkObjects(Map: TIdMap);
+    function MarkRealmData(Realm: TWasmRealmData): Boolean;
+    procedure ForgetDeadRealmObjects;
     function InterruptWanted(Store: TWasmStore): Boolean;
   public
     constructor CreateFor(TopContext: TBindingContext);
@@ -286,6 +292,19 @@ begin
   end;
 end;
 
+{ A frame's window closed: its realm's objects stop being roots. }
+procedure ContextClosing(Context: TBindingContext);
+var
+  Agent: TWasmAgent;
+  Found: TObject;
+begin
+  Agent := AgentOfRealm(Context.Engine.Realm);
+  if (Agent = nil) or not Agent.FRealms.TryGetValue(QWord(PtrUInt(Context.Engine.Realm)), Found) then
+    Exit;
+  TWasmRealmData(Found).Closed := True;
+  TWasmRealmData(Found).ClosedGlobal := Context.Engine.GlobalObject;
+end;
+
 { TWasmAgent }
 
 constructor TWasmAgent.CreateFor(TopContext: TBindingContext);
@@ -354,32 +373,74 @@ end;
 
 { The start of a collection: the host trace begins here and goes on as
   wrappers are reached (TraceReference) until FinishTrace. }
+{ Marks a realm's objects; True when one was not marked yet. }
+function TWasmAgent.MarkRealmData(Realm: TWasmRealmData): Boolean;
+var
+  Kind: TWasmPrototypeKind;
+  ErrorKind: TWasmErrorKind;
+
+  procedure MarkOne(Cell: TJsObject);
+  begin
+    if (Cell <> nil) and not Cell.Marked then
+    begin
+      FTracer.MarkCell(Cell);
+      Result := True;
+    end;
+  end;
+
+begin
+  Result := False;
+  if Realm.Wrappers <> nil then
+    MarkObjects(Realm.Wrappers);
+  for Kind := Low(Kind) to High(Kind) do
+    MarkOne(Realm.Prototypes[Kind]);
+  for ErrorKind := Low(ErrorKind) to High(ErrorKind) do
+    MarkOne(Realm.ErrorConstructors[ErrorKind]);
+end;
+
+{ After marking: a detached realm not reached is going; its objects are
+  not kept (nothing can run in that realm again). }
+procedure TWasmAgent.ForgetDeadRealmObjects;
+var
+  Data: TObjectArray;
+  Realm: TWasmRealmData;
+  Index: Integer;
+  Kind: TWasmPrototypeKind;
+  ErrorKind: TWasmErrorKind;
+begin
+  Data := FRealms.Values;
+  for Index := 0 to High(Data) do
+  begin
+    Realm := TWasmRealmData(Data[Index]);
+    if not Realm.Closed or ((Realm.ClosedGlobal <> nil) and Realm.ClosedGlobal.Marked) then
+      Continue;
+    Realm.ClosedGlobal := nil;
+    for Kind := Low(Kind) to High(Kind) do
+      if (Realm.Prototypes[Kind] <> nil) and not Realm.Prototypes[Kind].Marked then
+        Realm.Prototypes[Kind] := nil;
+    for ErrorKind := Low(ErrorKind) to High(ErrorKind) do
+      if (Realm.ErrorConstructors[ErrorKind] <> nil) and not Realm.ErrorConstructors[ErrorKind].Marked then
+        Realm.ErrorConstructors[ErrorKind] := nil;
+  end;
+end;
+
 procedure TWasmAgent.MarkRoots(Tracer: TJsTracer);
 var
   Data: TObjectArray;
   Index: Integer;
-  Kind: TWasmPrototypeKind;
-  ErrorKind: TWasmErrorKind;
-  Realm: TWasmRealmData;
 begin
   FTracer := Tracer;
   MarkObjects(FWrappers);
   MarkObjects(FBuffers);
   if StringBuiltins <> nil then
     Tracer.MarkCell(StringBuiltins);
+  { A closed frame's realm (detached) keeps its objects only while the
+    realm itself is reached (FinishTrace): marking them here kept every
+    removed frame's realm alive. }
   Data := FRealms.Values;
   for Index := 0 to High(Data) do
-  begin
-    Realm := TWasmRealmData(Data[Index]);
-    if Realm.Wrappers <> nil then
-      MarkObjects(Realm.Wrappers);
-    for Kind := Low(Kind) to High(Kind) do
-      if Realm.Prototypes[Kind] <> nil then
-        Tracer.MarkCell(Realm.Prototypes[Kind]);
-    for ErrorKind := Low(ErrorKind) to High(ErrorKind) do
-      if Realm.ErrorConstructors[ErrorKind] <> nil then
-        Tracer.MarkCell(Realm.ErrorConstructors[ErrorKind]);
-  end;
+    if not TWasmRealmData(Data[Index]).Closed then
+      MarkRealmData(TWasmRealmData(Data[Index]));
   EnumerateHostData(@MarkReference);
   BeginHostTrace(@MarkReference);
   FHostTracing := True;
@@ -397,11 +458,29 @@ function TWasmAgent.FinishTrace(Tracer: TJsTracer; Phase: Integer): Boolean;
 var
   Keys: TIdArray;
   Wrapper: TObject;
+  Data: TObjectArray;
+  Realm: TWasmRealmData;
   Index: Integer;
 begin
   Result := False;
-  if (Phase <> 1) or not FHostTracing then
+  if not FHostTracing then
     Exit;
+  if Phase = 0 then
+  begin
+    { A closed frame's realm still reached (its global marked) keeps its
+      WebAssembly objects. }
+    Data := FRealms.Values;
+    for Index := 0 to High(Data) do
+    begin
+      Realm := TWasmRealmData(Data[Index]);
+      if Realm.Closed and (Realm.ClosedGlobal <> nil) and Realm.ClosedGlobal.Marked and MarkRealmData(Realm) then
+        Result := True;
+    end;
+    Exit;
+  end;
+  if Phase <> 1 then
+    Exit;
+  ForgetDeadRealmObjects;
   Keys := FReferenceObjects.Keys;
   for Index := 0 to High(Keys) do
     if FReferenceObjects.TryGetValue(Keys[Index], Wrapper) and not TJsCell(Wrapper).Marked then
@@ -551,4 +630,5 @@ end;
 initialization
   RealmAgents := TIdMap.Create;
   AddContextGoingHook(@ContextGoing);
+  AddContextClosingHook(@ContextClosing);
 end.

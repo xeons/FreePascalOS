@@ -461,6 +461,13 @@ begin
   Result := JsUndefined;
 end;
 
+{ The script heap's bytes in use (of every realm of the runtime). }
+function NativeScriptHeapBytes(R: TJsRealm; const This: TJsValue; Args: PJsValueArray; ArgCount: Integer;
+  Callee: TJsNativeFunction; const NewTarget: TJsValue): TJsValue;
+begin
+  Result := JsNumber(CurrentBed.Context.Engine.HeapBytes);
+end;
+
 function NativeLiveNodes(R: TJsRealm; const This: TJsValue; Args: PJsValueArray; ArgCount: Integer;
   Callee: TJsNativeFunction; const NewTarget: TJsValue): TJsValue;
 begin
@@ -567,6 +574,7 @@ begin
   Engine.DefineFunction(Global, 'check', @NativeCheck, 2);
   Engine.DefineFunction(Global, 'gc', @NativeGc, 0);
   Engine.DefineFunction(Global, 'liveNodes', @NativeLiveNodes, 0);
+  Engine.DefineFunction(Global, 'scriptHeapBytes', @NativeScriptHeapBytes, 0);
   Engine.DefineFunction(Global, 'wrapperCount', @NativeWrapperCount, 0);
   Engine.DefineFunction(Global, 'consoleText', @NativeConsoleText, 0);
   Engine.DefineFunction(Global, 'clearConsole', @NativeClearConsole, 0);
