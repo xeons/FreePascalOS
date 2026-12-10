@@ -1083,6 +1083,12 @@ Script and styling share the sheet objects: a document's
 the element, or the styler) and again when its text or media changes,
 mirrors the `<link>` sheets the resources own, and keeps the sheets
 script makes and the adopted ones (which come after the document's).
+document.styleSheets reads the document's style and link elements in
+tree order from a list kept until the tree changes (`TreeOrderSheets`),
+not from a walk of the document per length or item read: an obfuscated
+script on an online shop's pages reads every rule of every sheet
+(styleSheets[i].cssRules[j].cssText) ten thousand times a second, and
+those walks were 17% of its page's time.
 document.styleSheets, a style or link element's sheet, CSSStyleSheet
 (cssRules, insertRule, deleteRule, the legacy rules, addRule and
 removeRule, replaceSync, replace, the constructor with baseURL, media

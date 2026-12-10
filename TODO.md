@@ -2210,6 +2210,30 @@ Part 2 (style, layout, painting):
 - [x] Scrollbars (the web view's: theme bars for the viewport, thin bars in
       scroll containers)
 - [ ] Incremental display list updates
+- [x] Paint damage: paint-only style changes and frames repaint their
+      boxes' ink bounds, scrolling moves pixels past fixed and sticky
+      boxes (`Web.Layout.Damage`, `Web.Paint.ScrollDamage`); nested flex
+      boxes laid out once per level; document.styleSheets kept between
+      reads; animations of elements that are not displayed cancelled
+- [ ] Paint damage after a layout: any layout still repaints the whole
+      viewport (an online shop's countdown digit changing once a second,
+      script appending and removing a measuring element); damage the
+      boxes laid out again (old and new bounds) instead
+- [ ] The paint image cache checksums every source image on every
+      display list rebuild (`SourceFingerprint`, 9% of the shop page's
+      time): mark images changed instead (canvas, video frames)
+- [ ] CSSRule.cssText serialized afresh on every read (10% of the shop
+      page's time under its obfuscated script reading every rule): keep
+      it until the rule or its declarations change
+- [ ] A saved copy of the shop page with its external scripts removed is
+      still restyled about 200 times in its first five seconds (1.6 s of
+      style, up to 130 ms a time): find what keeps marking it
+- [ ] The shop's product page (compare-sites `amazon-product`, 2.1 at
+      1280, 2.4 at 400): the search field's placeholder starts 8 px left
+      of Firefox's (its padding); capitals at line starts look heavier
+      (the fallback for its web font?); the countdown's numbers run 28
+      px wider (font metrics); the page never goes quiet under its
+      obfuscated script (render times out at 45 s)
 
 Later phases: loading through libhttp, JavaScript bindings (wrappers in
 the node's rare data, `TScriptHost`, element interface classes via

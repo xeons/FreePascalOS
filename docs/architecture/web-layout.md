@@ -87,7 +87,20 @@ element it compares old and new styles struct by struct (structs are
 interned, so pointers compare) and reports the kind of change to the
 layout: boxes (display, position, float, generated content, lists),
 layout, or paint (the boxes then take the new styles and nothing is laid
-out again); a changed inherited group restyles the children.
+out again); a changed inherited group restyles the children. A struct
+made again with the same values (an animated style copies the structs it
+changes, uninterned) is compared value by value and is no change. In
+the box group, a transform, translate, rotate or scale change is a move
+(layout keeps only a translating transform, as the box's offset; a
+change that leaves that offset alone, such as a spinner's rotation, is
+painting only), transform-origin, perspective, backface-visibility and
+scroll-behavior are paint changes, and a transform appearing or going
+is a layout change (it makes the box a containing block). An element
+styled while out of the document (getComputedStyle before it is
+inserted) keeps node data; an attribute change then marks what was read
+from its attributes (style attribute, classes, id, hints) to be read
+again, since nothing styles it until it is inserted (a countdown widget
+set its numbers' style after reading one, and they kept the first).
 
 **Animations and transitions** (`Web.Style.Animations`, libcss's
 `Css.Interpolation`, `Css.Easing`, `Css.TransformMatrices`). The styler
@@ -107,7 +120,12 @@ percentages (mixed ones as length-percentages), colors in
 premultiplied sRGB, visibility, font weights, transforms (function by
 function when the lists match, none as the other list's identity
 functions, otherwise through 2D matrix decomposition); anything else
-flips half way. Transitions win over animations. While an element has
+flips half way. Transitions win over animations. An element that is
+not displayed (`display: none`, its style or an ancestor's: it gets no
+style of its own changed then) runs no animation or transition: those it
+had are cancelled with animationcancel and transitioncancel events (CSS
+Animations 1, 4.2; CSS Transitions 1, 3), and a spinner hidden in a
+closed menu no longer costs a restyle and a repaint each frame. While an element has
 effects its cascaded style is kept in its node data (`BaseStyle`); each
 frame the owner calls `TDocumentLayout.AdvanceAnimations`, which marks
 the elements with running effects `ndAnimationDirty`, and the styler
@@ -274,6 +292,22 @@ read, so each must cost what the change touched, not the page:
   final layout is skipped when it is the one the box had. Before, every
   item of a container was laid out twice whenever anything in the
   container changed (a 2000-card grid: 23 ms per forced layout, now 1).
+- The layout that measured an item stands as its final layout when the
+  final one asks for the same width and the height it measured
+  (`MeasuringLayoutStands`, `bfLaidOutToMeasure`), unless the box's
+  layout reads the given height (a grid, a flex container with a
+  min-height or max-height, children sized by percentages of it:
+  `bfChildrenUseHeight`), as Gecko skips a flex item's final reflow when
+  its measuring reflow had the size. The input key compares the
+  containing block's height only for boxes whose own size reads it
+  (`OwnSizeUsesContainingHeight`). Nested flex boxes used to be laid out
+  twice per level, so 2^depth times at the bottom: an online shop's
+  product page nests twenty in its reviews widget, 64 million box
+  layouts and 54 s for its first layout, now 49 thousand and 0.18 s.
+- An absolutely positioned box escaping a skipped box (a visually hidden
+  label inside nested flex boxes) is handed on to its containing block
+  again (`EscapingPositioned`, `EscapingFixed`, kept from the last
+  layout) instead of making every box above it be laid out again.
 - A style change that differs only in sizes, offsets, margins, padding,
   borders, flex or grid properties (and painting) keeps the box's
   children and lays the box out again; a box moved over to a rebuilt
@@ -303,7 +337,9 @@ read, so each must cost what the change touched, not the page:
   used width or height (`TDocumentLayout.UpdateStyles`).
 
 - Block formatting (`Web.Layout.Block`, CSS 2.2 9.4.1, 10.3.3, 10.6.3,
-  8.3.1): widths with auto margins, min/max, box-sizing and percentages;
+  8.3.1): widths with auto margins (also of block-level tables and
+  replaced boxes, whose width comes from their content, in block flow and
+  inside an inline box: `PlaceSizedBlock`), min/max, box-sizing and percentages;
   margin collapsing between siblings, through parents' tops and bottoms
   and through empty blocks, positive and negative; clearance; floats
   (`Web.Layout.Floats`, CSS 2.2 9.5.1) and formatting context roots
@@ -326,7 +362,8 @@ read, so each must cost what the change touched, not the page:
   baseline) with vertical-align (baseline, sub, super, text-top, text-bottom,
   middle, lengths, percentages; top and bottom for atomic inlines),
   floats beside or below lines, lines moved below floats too narrow for
-  them, static positions, empty lines after forced breaks. A line scanned
+  them, static positions, empty lines after forced breaks (also when inline
+  boxes end right after the break: `a<br><br></span><span>b`). A line scanned
   again (moved down past the floats, or broken before a float it had
   passed) does not place its floats a second time: the line state keeps
   the index up to which they are placed. Placing them again once made a
@@ -538,6 +575,36 @@ their geometry relative to the mask, 32 MB) and smoothly scaled images
 against a checksum of the source when the list was rebuilt, since only a
 rebuild can follow changed pixels) are kept in least recently used
 caches (`Web.Paint.PaintCaches`).
+
+**Paint damage** (`Web.Layout.Damage`, `TDocumentLayout.PaintDamage`).
+The layout tells its owner what may look different since the owner last
+painted (`AcknowledgePaint`): everything, or a few rectangles in
+document pixels. A paint-only style change on a box adds the ink bounds
+of the box and its descendants before and after the change
+(`BoxInkBounds`: border boxes, the extents of overflowing content, box
+and text shadows, outlines, glyph overhang, through the box's transform;
+up to a clipping box; not known under a fixed or sticky ancestor, a
+filter or a transform below, or past 2000 boxes, which damages
+everything); a frame whose document changed adds its box. Everything
+else damages everything: boxes built again, a layout, a viewport
+scroll. Changes that draw nothing damage nothing and leave the paint
+version alone: text, children, attributes and style changes inside a
+subtree that is not displayed, an attribute of an HTML element that
+painting does not read (`AttributesDrawn`: text areas, buttons, meters,
+progress bars, media, canvases, options; inline SVG draws its
+attributes). An online shop's product page with loading spinners and
+shimmering placeholders repainted the whole viewport 25 times a second
+(14 s of 60 in painting), now only when something in view changes (1.4
+s).
+
+**Scroll damage** (`Web.Paint.ScrollDamage`). When the viewport scrolls
+and its painted pixels are moved along, what is wrong afterwards are
+the boxes that do not move with the page: a fixed box (where its pixels
+went and where it stays) and a sticky box under the viewport whose
+offset changed (where it was and where it goes), found from the extents
+of the display list's fixed and sticky groups (`Web.Paint.GroupExtents`).
+One nested in another or inside a transform, filter or mask makes the
+answer unknown and the owner paints everything.
 
 `TDocumentPainter` (`Web.Paint.Painter`) keeps a layout's display list,
 rebuilt when the layout's `PaintVersion` moved, and hit tests on the

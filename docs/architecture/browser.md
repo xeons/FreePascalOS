@@ -47,11 +47,16 @@ with the document's resources before the document goes).
   forward. A script cannot hold the thread for more than 10 s (the slow
   script watchdog, "Scripts").
 - **Painting** into a backing surface of the viewport's size, copied to
-  the window; the viewport is painted again only when what is painted
-  changed. Scrolling the viewport moves the surface's rows and paints
-  the strip that came into view, unless the page has fixed or sticky boxes or the
-  step is not whole device pixels; the display list is not rebuilt for
-  it (`DisplayListVersion`). The selection, a text field's caret and
+  the window; only what the layout reports as changed is painted again
+  (`TakeLayoutDamage`: the layout's damage rectangles, "Paint damage" in
+  web-layout.md, or everything), kept as a few dirty areas
+  (`WebView.DirtyAreas`) so a spinner in one corner and a placeholder in
+  another stay two small paints. Scrolling the viewport moves the
+  surface's rows and the dirty areas with them, and paints the strip
+  that came into view and the fixed and sticky boxes that do not move
+  with the page (`Web.Paint.ScrollDamage`), unless the step is not whole
+  device pixels or those boxes cannot be told; the display list is not
+  rebuilt for it (`DisplayListVersion`). The selection, a text field's caret and
   the bars of inner scroll containers (visible ones with overflow auto
   or scroll only) are drawn over it.
 - **Scrolling**: the theme's `TScrollBar`s for the viewport (placed in
