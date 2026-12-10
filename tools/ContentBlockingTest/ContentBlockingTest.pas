@@ -37,6 +37,8 @@ uses
   ContentBlockingTest.Engine,
   ContentBlockingTest.Network,
   ContentBlockingTest.Cosmetic,
+  ContentBlockingTest.Dynamic,
+  ContentBlockingTest.Lists,
   ContentBlockingTest.RequestData;
 
 var
@@ -49,6 +51,8 @@ begin
     DataDirectory := GetEnvironmentVariable('HOME') + '/Downloads/sources/ublock-origin';
   RunNetworkTests;
   RunCosmeticTests;
+  RunDynamicTests;
+  RunListTests;
   RunRequestDataTest(DataDirectory);
   FinishChecks('CONTENT BLOCKING TEST');
 end.
