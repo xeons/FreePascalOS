@@ -61,6 +61,11 @@ type
     FSelecting: Boolean;
     FPressX, FPressY: Single;
     FPointerX, FPointerY: Single;
+    { Where the viewport of the document last hit is (a frame's, through
+      HitTestThroughFrames; 0, 0 for the page's own), and whether the
+      hit went into a frame. }
+    FHitOriginX, FHitOriginY: Single;
+    FHitInFrame: Boolean;
     procedure BringLayoutUpToDate;
     procedure SetHover(Element: TElement);
     procedure Fire(Target: TNode; const EventType: string; Button: SmallInt; Detail: LongInt);
@@ -97,6 +102,7 @@ uses
   Css.PropertyIds,
   Css.Keywords,
   Web.Layout.Boxes,
+  Web.Frames.Views,
   WebView.MouseEvents,
   WebView.TextGroups,
   WebView.TextIndex;
@@ -197,8 +203,8 @@ begin
   if Target = nil then
     Exit;
   Init := Default(TMouseEventInit);
-  Init.ClientX := FPointerX;
-  Init.ClientY := FPointerY;
+  Init.ClientX := FPointerX - FHitOriginX;
+  Init.ClientY := FPointerY - FHitOriginY;
   Init.Button := Button;
   if FPressed then
     Init.Buttons := 1;
@@ -211,13 +217,26 @@ begin
   end;
 end;
 
+{ As the web view: through frames to the innermost document's node, the
+  events fired there with client coordinates in that frame's viewport. }
 function TPagePointer.HitAt(X, Y: Single): THitTestResult;
+var
+  Path: TFramePath;
 begin
   Result := Default(THitTestResult);
+  FHitOriginX := 0;
+  FHitOriginY := 0;
+  FHitInFrame := False;
   if FPainter = nil then
     Exit;
   BringLayoutUpToDate;
-  Result := FPainter.HitTest(X, Y);
+  Result := HitTestThroughFrames(FPainter, FLayout, X, Y, Path);
+  if Length(Path) > 0 then
+  begin
+    FHitOriginX := Path[High(Path)].OriginX;
+    FHitOriginY := Path[High(Path)].OriginY;
+    FHitInFrame := True;
+  end;
 end;
 
 procedure TPagePointer.ExtendTo(X, Y: Single);
@@ -329,8 +348,8 @@ begin
     Target.Retain;
     try
       Init := Default(TMouseEventInit);
-      Init.ClientX := X;
-      Init.ClientY := Y;
+      Init.ClientX := X - FHitOriginX;
+      Init.ClientY := Y - FHitOriginY;
       Init.Buttons := 1;
       Init.Detail := ClickCount;
       Proceed := DispatchMouseEvent(Target, 'mousedown', Init);
@@ -338,7 +357,8 @@ begin
       Target.Release;
     end;
   end;
-  if not Proceed or (FLayout = nil) then
+  { The text selection is the page's own (a frame's is not followed). }
+  if not Proceed or (FLayout = nil) or FHitInFrame then
     Exit;
   { The handlers may have laid out or changed the document: the place in
     the text is found now. }

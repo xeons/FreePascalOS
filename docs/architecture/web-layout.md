@@ -119,7 +119,16 @@ while styling and queued by the owner as tasks
 (`Web.Layout.AnimationEvents`: AnimationEvent and TransitionEvent,
 bubbling, at elements still in the document). The web view and
 webbrowse advance animations and queue their events every frame, and
-the view asks for frames while any runs.
+the view asks for frames while any runs. A frame's document has a
+layout of its own (its `TFrameView`) that nothing else advances: the
+top-level layout's `AdvanceAnimations` and `AnimationsRunning` take in
+its frames' (`TEmbeddedContent.AdvanceAnimations`, `AnimationsRunning`,
+down through nested frames), and `FramesQueueAnimationEvents` queues
+their events at their own documents. Before that a transition in an
+iframe stayed at its start: hCaptcha's challenge (in a frame) showed no
+selection on a clicked tile (its badge fades in, its image shrinks) and,
+where the widget itself is in a frame (Imperva's challenge page),
+its challenge fading in stayed translucent.
 
 **Shadow trees in styling** (libcss's `Css.TreeScopes`,
 `Css.SelectorMatching`, `Css.StyleEngine`; `Web.Style.Resolver`). Each
@@ -310,7 +319,11 @@ read, so each must cost what the change touched, not the page:
   spaces, text-indent, text-align (start, end, left, right, center,
   justify, text-align-last, the -webkit- ones HTML's align maps to),
   line heights from each inline box's ascent, descent and half leading
-  with vertical-align (baseline, sub, super, text-top, text-bottom,
+  (in quirks and limited-quirks mode the line height calculation quirk:
+  an inline box, the root inline box too, with no vertical border or
+  padding counts only once it has text of its own or a forced break on
+  the line, so an image alone on a line gets no room below its
+  baseline) with vertical-align (baseline, sub, super, text-top, text-bottom,
   middle, lengths, percentages; top and bottom for atomic inlines),
   floats beside or below lines, lines moved below floats too narrow for
   them, static positions, empty lines after forced breaks. A line scanned
@@ -332,7 +345,15 @@ read, so each must cost what the change touched, not the page:
   the layout dump shows them (`ellipsis at x ... baseline ...`).
 - Intrinsic sizes (`Web.Layout.Sizing`): min-content and max-content of
   inline content, block children, flex containers, tables and replaced
-  boxes; shrink-to-fit.
+  boxes; shrink-to-fit. `width: min-content`, `max-content` and
+  `fit-content` (the `-moz-` and `-webkit-` spellings too) size blocks,
+  shrink-to-fit boxes and absolutely positioned boxes
+  (`ContentKeywordWidth`; fit-content in the room the margins, or the
+  insets, leave), so auto margins centre a fit-content box. An
+  inline-block's baseline is its last line's, found through block
+  children but not through a block-level table (as other browsers: an
+  inline-block holding only a table sits on its bottom edge, which
+  centres hCaptcha's checkbox label).
 - Positioning (`Web.Layout.Positioned`, CSS 2.2 10.3.7, 10.6.4):
   relative offsets, absolute boxes against the padding box of the
   nearest positioned block (left/right/width and top/bottom/height
@@ -421,7 +442,12 @@ outlines. Floats and atomic inlines paint as if they were stacking
 contexts; positioned boxes with z-index auto paint their own content
 there, while their positioned descendants are layers of the enclosing
 stacking context (a z-index: 100 menu inside position: relative goes
-over a later z-index: 1 box). A transform's translations (translate(),
+over a later z-index: 1 box). An integer past 32 bits is clamped when
+parsed (CSS Values; hCaptcha puts its challenge at z-index:
+9999999999999, which was rejected and left at auto), and the stored
+value (a Single, which rounds the highest integers up past
+High(Integer)) is clamped again when read (`IntegerOfComputed`) rather
+than wrapping to the lowest. A transform's translations (translate(),
 translateX/Y, translate3d, a matrix that only translates, the translate
 property; percentages of the border box) move the box like a relative
 offset (`Web.Layout.Transforms`), so it is painted, hit and measured
@@ -915,6 +941,18 @@ them). Problems found are reduced to small cases in the host tests
 (tools/WebTest/render, WebLayoutTest, WebScriptTest, WebLoadTest,
 JavaScriptTest).
 
+The `pokemon*` entries do not compare like with like: Imperva, in front
+of pokemon.com, answers the engine's own user agent with its challenge
+page (an iframe holding hCaptcha's checkbox) while Firefox gets the
+site, and passing the challenge is left to a person. What could be
+compared was the challenge page itself (rendered from a copy in both
+browsers) and hCaptcha's demo (`hcaptcha-demo`); that found the
+checkbox label sitting low (inline-block baselines through tables), the
+widget not centred (fit-content widths) and hCaptcha's z-index
+rejected. The reference viewport is sized again once the page has
+settled: a notification bar Firefox brought up for some pages took 59
+px of its height.
+
 `scripts/qemu-browser-smoke.py ESP SYSTEM-DISK OUT [NAME ...]` does the
 user's part with the real browser: it boots the system under QEMU (KVM
 with `ACCEL=kvm`), waits for the network, starts the display server,
@@ -926,7 +964,10 @@ page after loading and after the steps.
 
 ## Not done yet (layout and painting)
 
-Grid's subgrid, dense packing, baseline alignment, named lines and the
+A fieldset's rendered legend (laid out as an ordinary first block
+inside the border, not over the top border with a gap in it),
+fit-content() and the content keywords for min-width, max-width and
+heights, Grid's subgrid, dense packing, baseline alignment, named lines and the
 full intrinsic track sizing algorithm, collapsed borders in styles
 other than solid and double (drawn solid), multi-column layout, writing modes and bidirectional text
 (rtl only flips text-align), shaping beyond kerning (ligatures, complex
@@ -1019,7 +1060,11 @@ a steep edge rounded to cell -1 in libdrawing's rasterizer.
 webbrowse's `--do` drives the same pointer on real sites: `scroll:DY`,
 `hover:X,Y`, `press:X,Y`, `move:X,Y`, `release:X,Y`,
 `drag:X1,Y1,X2,Y2`, `dblclick:X,Y`, `tripleclick:X,Y`, `selectall` and
-`copy` (prints the selected text).
+`copy` (prints the selected text). The pointer is hit tested through
+src frames as the web view does (`HitTestThroughFrames`): mouse events
+go to the frame's element with client coordinates in the frame's
+viewport (the hover's :hover states and the text selection stay the
+top-level document's).
 
 `make web-script-test` (in `make test`) builds `tools/WebScriptTest`
 with libjavascript, libcss and libhttp's URL units. Each

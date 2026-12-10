@@ -2336,7 +2336,8 @@ Script bindings (`Web.Bindings*`, `Web.Script*`):
       dispatchTrusted native); Turnstile drops untrusted messages, so its
       init/extraParams handshake never finished. The demo now completes
 - [ ] Turnstile: the widget's success mark (inside its nested frame) is
-      not painted
+      not painted (retest: CSS transitions and animations in frames did
+      not move on before, which may have been the cause)
 - [x] reCAPTCHA image grid showed three identical rows: atomic inlines
       and floats got an indefinite containing height, so a tile's
       `top: -100%` was dropped (block flow passes its definite content
@@ -2347,9 +2348,31 @@ Script bindings (`Web.Bindings*`, `Web.Script*`):
 - [ ] hCaptcha froze the browser on the OS after clicking the checkbox
       (not reproduced on the host: webbrowse does not route the pointer
       into src frames)
-- [ ] webbrowse: pointer input into src frames; `location` read before
-      a realm's document is attached raises an access violation (seen
-      from `--preload`, which runs at context start)
+- [x] webbrowse: pointer input into src frames (hit tested through
+      frames as the web view does; events in the frame's coordinates)
+- [ ] webbrowse: `location` read before a realm's document is attached
+      raises an access violation (seen from `--preload`, which runs at
+      context start)
+- [x] hCaptcha's challenge showed no selection on clicked tiles and
+      looked translucent: CSS transitions in an iframe's document never
+      moved on (only the top-level layout was advanced each frame), so
+      the tile's badge fade and shrink and, on Imperva's challenge page
+      (the widget in a frame), the challenge's fade-in stayed at their
+      start; also its z-index 9999999999999 was rejected (integers are
+      clamped now), its checkbox label sat low (inline-block baselines
+      skip tables) and Imperva's widget was not centred (width:
+      fit-content)
+- [ ] hCaptcha on the OS: confirm by hand that a clicked tile shows its
+      check mark and the challenge is opaque (verified on the host only
+      with a reproduction of hCaptcha's markup and a real click into a
+      local frame, not in the live widget)
+- [ ] pokemon.com behind Imperva: the engine's user agent gets the
+      challenge page, so the site itself was not compared with Firefox;
+      compare it once a person has passed the challenge (the cookie)
+- [ ] Fieldset legends: render the first legend over the top border
+      with a gap in the border (hCaptcha's demo form; laid out as a
+      plain block inside the border now); fieldset's groove border in
+      ButtonBorder drawn darker than Firefox's
 - [x] Range/Selection (window/document.getSelection, selectionchange,
       tied to the web view's selection), the CSSOM (document.styleSheets,
       sheets, rules, insertRule appended rules indexed at once,
