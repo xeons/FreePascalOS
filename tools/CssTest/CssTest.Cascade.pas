@@ -274,7 +274,8 @@ begin
     { Shorthands and logical properties (getComputedStyle asks for any). }
     CheckComputed(Outer, 'padding', '20px 40px', 'a shorthand from its longhands');
     CheckComputed(Outer, 'border-top', '3px solid rgb(10, 20, 30)', 'a border side');
-    CheckComputed(Outer, 'border', '', 'a shorthand that cannot be written is empty');
+    CheckComputed(Outer, 'border', '3px solid rgb(10, 20, 30)', 'border with four equal sides');
+    CheckComputed(Inner, 'border', '', 'a shorthand that cannot be written is empty');
     CheckComputed(Leaf, 'margin', '20px', 'four equal sides');
     CheckComputed(Outer, 'overflow', 'visible', 'a pair of equal values');
     CheckComputed(Inner, 'margin-inline-end', '20px', 'a logical longhand is its physical one');

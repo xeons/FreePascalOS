@@ -99,13 +99,8 @@ end;
 
 function CssUnitName(UnitValue: TCssUnit): string;
 begin
+  { Serialized in lowercase, as browsers do (1q, 2hz). }
   Result := UnitNames[UnitValue];
-  if UnitValue = cuQ then
-    Result := 'Q'
-  else if UnitValue = cuHz then
-    Result := 'Hz'
-  else if UnitValue = cuKhz then
-    Result := 'kHz';
 end;
 
 function UnitCategory(UnitValue: TCssUnit): TCssUnitCategory;

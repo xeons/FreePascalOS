@@ -197,6 +197,8 @@ begin
   case Value.Kind of
     vkDimension: Result := (UnitCategory(Value.UnitValue) = ucLength) and (Value.UnitValue <> cuPx);
     vkCalc: Result := True;
+    { A color's declared spelling computes to the color. }
+    vkColor: Result := Value.Text <> '';
     vkList, vkFunction:
       begin
         if IsComputedColorFunction(Value) then
@@ -225,6 +227,7 @@ begin
   if IsComputedColorFunction(Value) and ResolveColor(Value, Context.Color, Context.DarkScheme, Color) then
     Exit(NewColor(Color));
   case Value.Kind of
+    vkColor: Result := NewColor(Value.Color);
     vkDimension:
       Result := NewDimension(ResolveLengthLeaf(Value.Number, Value.UnitValue, @Context), cuPx);
     vkCalc:

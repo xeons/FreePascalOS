@@ -57,7 +57,7 @@ function IsComputedColorFunction(Value: TCssValue): Boolean;
 implementation
 
 uses
-  Math, Css.Atoms, Css.Keywords, Css.Units, Css.Calc, Css.Tokenizer, Css.ValueParser;
+  Math, Css.Atoms, Css.Keywords, Css.Units, Css.Calc, Css.Tokenizer, Css.ValueParser, Css.Serialization, SysUtils;
 
 type
   TChannel = record
@@ -600,13 +600,30 @@ end;
 function ParseColorMix(Contents: TCssTokenCursor): TCssValue;
 var
   Mix: TMixArguments;
+  Written: TCssValue;
 begin
   Result := nil;
   if not ParseMixArguments(Contents, Mix) then
     Exit;
   try
     if (Mix.Colors[0].Kind = vkColor) and (Mix.Colors[1].Kind = vkColor) then
-      Result := NewColor(MixResolved(Mix, Mix.Colors[0].Color, Mix.Colors[1].Color))
+    begin
+      Result := NewColor(MixResolved(Mix, Mix.Colors[0].Color, Mix.Colors[1].Color));
+      { The declared value reads back as the function, with one
+        percentage given the other is written too. }
+      if Mix.HasPercent[0] <> Mix.HasPercent[1] then
+      begin
+        if Mix.HasPercent[0] then
+          Mix.Percents[1] := 100 - Mix.Percents[0]
+        else
+          Mix.Percents[0] := 100 - Mix.Percents[1];
+        Mix.HasPercent[0] := True;
+        Mix.HasPercent[1] := True;
+      end;
+      Written := MixAsValue(Mix, Contents);
+      Result.Text := Written.Serialize;
+      Written.Release;
+    end
     else
       Result := MixAsValue(Mix, Contents);
   finally
@@ -754,6 +771,7 @@ var
   Contents: TCssTokenCursor;
   Parsed, Relative: Boolean;
   Keywords: TCssCalcKeywords;
+  Written: string;
 begin
   Result := nil;
   Saved := Cursor.Position;
@@ -769,16 +787,21 @@ begin
     tkIdent:
       begin
         Lower := AsciiLowercase(Token^.Text);
+        { Named colors keep their name for the declared value. }
         if FindNamedColor(Lower, Color) then
         begin
           Inc(Cursor.Position);
-          Exit(NewColor(Color));
+          Result := NewColor(Color);
+          Result.Text := Lower;
+          Exit;
         end;
         Keyword := KeywordOfAtom(FindAtom(Lower));
         if Keyword = kwTransparent then
         begin
           Inc(Cursor.Position);
-          Exit(NewColor(TransparentColor));
+          Result := NewColor(TransparentColor);
+          Result.Text := 'transparent';
+          Exit;
         end;
         if (Keyword = kwCurrentcolor) or IsSystemColorKeyword(Keyword) then
         begin
@@ -794,6 +817,7 @@ begin
         Parsed := False;
         Keywords := Default(TCssCalcKeywords);
         Relative := (Lower <> 'color-mix') and (Lower <> 'light-dark') and StartsWithFrom(Contents);
+        Written := Lower + '(' + Trim(SerializeTokens(Contents)) + ')';
         if Relative and not ParseRelativeOrigin(Lower, Contents, Keywords) then
           Lower := '';
         if (Lower = 'rgb') or (Lower = 'rgba') then
@@ -833,7 +857,11 @@ begin
               Color := ConvertColor(Color, csSrgb);
             Color.Legacy := False;
           end;
-          Exit(NewColor(Color));
+          Result := NewColor(Color);
+          { A relative color reads back as written. }
+          if Relative then
+            Result.Text := Written;
+          Exit;
         end;
       end;
   end;

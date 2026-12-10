@@ -533,7 +533,10 @@ begin
     if not Cursor.AtEndIgnoringWhitespace then
       Exit;
     if Color = nil then
+    begin
       Color := NewColor(TransparentColor);
+      Color.Text := 'transparent';
+    end;
     Put(Expansion, cpBackgroundColor, Color);
     Color := nil;
     Put(Expansion, cpBackgroundImage, Layers[0].AddRef);
@@ -1288,7 +1291,13 @@ begin
       Behavior := nil;
       repeat
         Progress := False;
-        if PropertyName = nil then
+        { A timing function's keyword is one, not a property's name. }
+        if Easing = nil then
+        begin
+          Easing := ParseEasing(Cursor);
+          Progress := Easing <> nil;
+        end;
+        if not Progress and (PropertyName = nil) then
         begin
           PropertyName := ParseKeyword(Cursor, [kwNone]);
           if PropertyName = nil then

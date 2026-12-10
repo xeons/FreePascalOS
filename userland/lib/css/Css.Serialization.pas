@@ -53,7 +53,10 @@ function SerializeTokenArray(const Tokens: TCssTokenArray): string;
 implementation
 
 uses
-  SysUtils;
+  SysUtils, Math;
+
+var
+  DefaultFormatSettingsWithPoint: TFormatSettings;
 
 function HexEscape(CodePoint: Integer): string;
 begin
@@ -106,17 +109,16 @@ begin
   Result := 'url(' + SerializeString(Url) + ')';
 end;
 
-function SerializeNumber(Value: Double): string;
+{ Fixed notation with up to Decimals decimals, trailing zeros dropped. }
+function FixedText(Value: Double; Decimals: Integer): string;
 var
   Settings: TFormatSettings;
   Position: Integer;
 begin
-  if (Abs(Value) < 1E15) and (Frac(Value) = 0) then
-    Exit(IntToStr(Trunc(Value)));
   Settings := DefaultFormatSettings;
   Settings.DecimalSeparator := '.';
   Settings.ThousandSeparator := #0;
-  Result := FloatToStrF(Value, ffFixed, 18, 6, Settings);
+  Result := FloatToStrF(Value, ffFixed, 18, Decimals, Settings);
   Position := Pos('.', Result);
   if Position > 0 then
   begin
@@ -127,6 +129,46 @@ begin
   end;
   if (Result = '-0') then
     Result := '0';
+end;
+
+{ Numbers in values: six significant digits, as browsers write them
+  (33.3333, 0.944882), exponent notation from 1e21 on. }
+function SerializeNumber(Value: Double): string;
+var
+  Exponent: Integer;
+  Scale, Mantissa: Double;
+begin
+  if (Abs(Value) < 1E15) and (Frac(Value) = 0) and (Abs(Value) < 1E6) then
+    Exit(IntToStr(Trunc(Value)));
+  if (Value = 0) or IsNan(Value) or IsInfinite(Value) then
+    Exit(FixedText(Value, 6));
+  Exponent := Floor(Log10(Abs(Value)));
+  if Exponent >= 21 then
+  begin
+    Mantissa := Value / Power(10, Exponent);
+    Result := FixedText(Mantissa, 5);
+    if Abs(StrToFloat(Result, DefaultFormatSettingsWithPoint)) >= 10 then
+    begin
+      Inc(Exponent);
+      Result := FixedText(Value / Power(10, Exponent), 5);
+    end;
+    Exit(Result + 'e' + IntToStr(Exponent));
+  end;
+  Scale := Power(10, 5 - Exponent);
+  Value := Round(Value * Scale) / Scale;
+  if 5 - Exponent > 0 then
+    Result := FixedText(Value, 5 - Exponent)
+  else
+    Result := FixedText(Value, 0);
+end;
+
+{ Numbers in tokens (custom properties, values with var()): as precise
+  as they were written, to six decimals. }
+function SerializeTokenNumber(Value: Double): string;
+begin
+  if (Abs(Value) < 1E15) and (Frac(Value) = 0) then
+    Exit(IntToStr(Trunc(Value)));
+  Result := FixedText(Value, 6);
 end;
 
 { A dimension's unit, escaped where it would read as an exponent. }
@@ -141,7 +183,7 @@ end;
 
 function SerializeNumberToken(const Token: TCssToken): string;
 begin
-  Result := SerializeNumber(Token.Number);
+  Result := SerializeTokenNumber(Token.Number);
   if (tfSigned in Token.Flags) and (Token.Number >= 0) then
     Result := '+' + Result;
 end;
@@ -280,4 +322,7 @@ begin
   Result := SerializeTokens(TCssTokenCursor.Create(Tokens));
 end;
 
+initialization
+  DefaultFormatSettingsWithPoint := DefaultFormatSettings;
+  DefaultFormatSettingsWithPoint.DecimalSeparator := '.';
 end.

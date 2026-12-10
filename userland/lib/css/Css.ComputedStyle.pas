@@ -87,7 +87,7 @@ var
 implementation
 
 uses
-  Css.Tokens, Css.Properties, Css.Serialization, Css.Shorthands;
+  Css.Tokens, Css.Properties, Css.Serialization, Css.Shorthands, Css.ShorthandSerialization;
 
 constructor TCssComputedStyle.Create;
 begin
@@ -179,104 +179,21 @@ begin
   Result := PhysicalProperty(Id, Mode, Style.Keyword(cpDirection) = kwRtl);
 end;
 
-{ A grid line serialized as a bare line name (not auto, a number or a
-  span). }
-function IsGridLineName(const Line: string): Boolean;
-begin
-  Result := (Line <> '') and (Line <> 'auto') and (Pos(' ', Line) = 0) and
-    not (Line[1] in ['0'..'9', '-', '+']);
-end;
-
-{ CSS Grid: an end line is left out when it is the start line's name
-  repeated or auto after a start that is not a name. }
-function GridEndOmitted(const Start, Finish: string): Boolean;
-begin
-  if IsGridLineName(Start) then
-    Result := Finish = Start
-  else
-    Result := Finish = 'auto';
-end;
-
-{ grid-row and grid-column (start / end) and grid-area (row start /
-  column start / row end / column end), with the ends that can be
-  left out left out. }
-function SerializeGridLines(const Parts: array of string): string;
-var
-  Count, Index: Integer;
-begin
-  Count := System.Length(Parts);
-  if Count = 4 then
-  begin
-    if GridEndOmitted(Parts[1], Parts[3]) then
-    begin
-      Count := 3;
-      if GridEndOmitted(Parts[0], Parts[2]) then
-      begin
-        Count := 2;
-        if GridEndOmitted(Parts[0], Parts[1]) then
-          Count := 1;
-      end;
-    end;
-  end
-  else if GridEndOmitted(Parts[0], Parts[1]) then
-    Count := 1;
-  Result := Parts[0];
-  for Index := 1 to Count - 1 do
-    Result := Result + ' / ' + Parts[Index];
-end;
-
-{ CSSOM: a shorthand's computed value from its longhands' when they can
-  be written as it (the box sides, pairs, a border side, grid lines),
-  the longhands' common value, else ''. }
+{ CSSOM: a shorthand's computed value from its longhands' (Css.ShorthandSerialization). }
 function SerializeShorthand(Style: TCssComputedStyle; Id: TCssPropertyId): string;
 var
   Longhands: TCssPropertyIdArray;
   Parts: array of string;
   Index: Integer;
-  AllSame: Boolean;
 begin
   Result := '';
   Longhands := ShorthandLonghands(Id);
   if System.Length(Longhands) = 0 then
     Exit;
   SetLength(Parts, System.Length(Longhands));
-  AllSame := True;
   for Index := 0 to High(Longhands) do
-  begin
     Parts[Index] := Style.SerializeProperty(Longhands[Index]);
-    if Parts[Index] <> Parts[0] then
-      AllSame := False;
-  end;
-  case Id of
-    cpMargin, cpPadding, cpInset, cpBorderWidth, cpBorderStyle, cpBorderColor:
-      if Parts[3] <> Parts[1] then
-        Result := Parts[0] + ' ' + Parts[1] + ' ' + Parts[2] + ' ' + Parts[3]
-      else if Parts[2] <> Parts[0] then
-        Result := Parts[0] + ' ' + Parts[1] + ' ' + Parts[2]
-      else if Parts[1] <> Parts[0] then
-        Result := Parts[0] + ' ' + Parts[1]
-      else
-        Result := Parts[0];
-    cpMarginBlock, cpMarginInline, cpPaddingBlock, cpPaddingInline, cpInsetBlock, cpInsetInline,
-    cpBorderBlockWidth, cpBorderBlockStyle, cpBorderBlockColor, cpBorderInlineWidth, cpBorderInlineStyle,
-    cpBorderInlineColor, cpGap, cpOverflow, cpPlaceContent, cpPlaceItems, cpPlaceSelf:
-      if AllSame then
-        Result := Parts[0]
-      else
-        Result := Parts[0] + ' ' + Parts[1];
-    cpBorderTop, cpBorderRight, cpBorderBottom, cpBorderLeft, cpOutline, cpColumnRule, cpBorderBlockStart,
-    cpBorderBlockEnd, cpBorderInlineStart, cpBorderInlineEnd, cpFlex:
-      Result := Parts[0] + ' ' + Parts[1] + ' ' + Parts[2];
-    cpFlexFlow:
-      Result := Parts[0] + ' ' + Parts[1];
-    cpGridRow, cpGridColumn, cpGridArea:
-      Result := SerializeGridLines(Parts);
-    cpWhiteSpace: Result := SerializeWhiteSpace(Parts[0], Parts[1]);
-    cpTextWrap: Result := SerializeTextWrap(Parts[0], Parts[1]);
-  else
-    if AllSame then
-      Result := Parts[0];
-  end;
+  Result := SerializeShorthandParts(Id, Parts);
 end;
 
 function TCssComputedStyle.SerializeProperty(Id: TCssPropertyId): string;

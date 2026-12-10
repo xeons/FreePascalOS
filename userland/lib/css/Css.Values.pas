@@ -222,7 +222,12 @@ begin
     vkInteger: Result := IntToStr(Round(Number));
     vkPercentage: Result := SerializeNumber(Number) + '%';
     vkDimension: Result := SerializeNumber(Number) + CssUnitName(UnitValue);
-    vkColor: Result := SerializeColor(Color);
+    vkColor:
+      { Text: the declared spelling (a name, a color function kept as written). }
+      if Text <> '' then
+        Result := Text
+      else
+        Result := SerializeColor(Color);
     vkString: Result := SerializeString(Text);
     vkUrl: Result := SerializeUrl(Text);
     vkCustomIdent: Result := SerializeIdentifierWords(Text);
