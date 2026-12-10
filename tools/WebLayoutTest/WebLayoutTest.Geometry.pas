@@ -223,6 +223,48 @@ begin
   end;
 end;
 
+{ Styles brought up to date without a layout between (getComputedStyle
+  after each change) must not leave a box made from an older style: a
+  slide measured while shown absolutely, then floated and given only a
+  new opacity, is floated (jQuery's measuring of hidden elements and
+  fading in, python.org's slideshow). }
+procedure CheckBoxOfAnOlderStyle;
+const
+  Page = '<!doctype html><head><style>#slides::after{content:"";display:block;clear:both}</style></head>' +
+    '<body style="margin:0"><div id=slides><div id=slide style="display:none"><div style="height:100px"></div>' +
+    '</div></div><div id=after style="height:10px"></div></body>';
+  Floated = 'float:left;width:100%;margin-right:-100%;position:relative;display:block';
+var
+  Document: TDocument;
+  Layout: TDocumentLayout;
+  ScriptLayout: TDocumentScriptLayout;
+  Slide: TElement;
+  X, Y, Width, Height: Double;
+  Found: Boolean;
+begin
+  Layout := LayoutText(Page, 800, Document);
+  ScriptLayout := TDocumentScriptLayout.Create;
+  try
+    ScriptLayout.Layout := Layout;
+    Slide := Document.GetElementById('slide');
+    Slide.SetAttribute('style', 'position:absolute;visibility:hidden;display:block');
+    Layout.Update;
+    Slide.SetAttribute('style', '');
+    Layout.UpdateStyles;
+    Slide.SetAttribute('style', Floated);
+    Layout.UpdateStyles;
+    Slide.SetAttribute('style', Floated + ';opacity:0.5');
+    Layout.UpdateStyles;
+    Found := ScriptLayout.BorderBox(Document.GetElementById('after'), X, Y, Width, Height);
+    Check(Found and (Abs(Y - 100) < 0.5),
+      'geometry: a box made from an older style is made again when only paint seems to change (' +
+      FloatToStr(Y) + ')');
+  finally
+    ScriptLayout.Free;
+    FreeLayout(Layout, Document);
+  end;
+end;
+
 { aspect-ratio on boxes that are not replaced (CSS Sizing 4): a height
   from the width, a width from a definite height, an absolutely
   positioned box's height, and content taller than the ratio's height
@@ -335,6 +377,7 @@ begin
     CheckCollapsedBorders;
     CheckFormattingContextBesideFloats;
     CheckAspectRatio;
+    CheckBoxOfAnOlderStyle;
     { A prefixed svg:svg (as XHTML writes it) is an SVG element: its
       height attribute sizes it. }
     Prefixed := Document.CreateElementNS('http://www.w3.org/2000/svg', 'svg:svg');
