@@ -178,6 +178,9 @@ type
     FPainter: TDocumentPainter;
     { Painting: the viewport's picture and what in it is out of date. }
     FBacking: TViewportBacking;
+    { Rows of display port painted above and below the viewport (a host
+      that moves the picture itself sets them). }
+    FDisplayPortMargin: LongInt;
     { Whether a frame lays out: render-blocking sheets, parser batches. }
     FSchedule: TFrameSchedule;
     { How long the last layout took and when it ended (milliseconds):
@@ -544,6 +547,14 @@ type
     { The page's background as painted on the canvas (the root's or the
       body's; white before there is a layout). }
     function CanvasColor: TColor;
+    { Paints what of the backing (display port included) is out of
+      date, without waiting for the view to be painted: a host sending
+      the port along calls it before taking the view's damage. }
+    procedure PaintDisplayPort;
+    { The pixels of the viewport and the display port around it, and the
+      fixed boxes' layer (WebView.ViewportBacking). }
+    property Backing: TViewportBacking read FBacking;
+    property DisplayPortMargin: LongInt read FDisplayPortMargin write FDisplayPortMargin;
     property Page: TWebPage read FPage;
     property Navigable: TNavigable read GetNavigable;
     property Document: TDocument read FDocument;

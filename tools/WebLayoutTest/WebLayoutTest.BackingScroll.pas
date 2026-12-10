@@ -24,6 +24,8 @@
   testing, an inner scroll container scrolled, a fixed header and a
   sticky bar. After every paint the picture must be the page painted
   whole; and what a layout changed out of view is not painted at all.
+  The same with a display port: the port must be what scrolls painted
+  whole around the viewport, and the fixed layer the fixed boxes.
 }
 unit WebLayoutTest.BackingScroll;
 
@@ -38,12 +40,13 @@ implementation
 
 uses
   SysUtils, Math, TestChecks, Drawing.Colors, Drawing.Surfaces, Drawing.Rectangles, Web.Dom, Web.Layout.Document,
-  Web.Paint.Painter, Web.Paint.DisplayList, Web.Paint.Builder, Web.Paint.ListSignatures, WebView.ViewportBacking,
+  Web.Paint.Painter, Web.Paint.DisplayList, Web.Paint.Raster, Web.Paint.Builder, Web.Paint.ListSignatures, WebView.ViewportBacking,
   WebLayoutTest.Pages;
 
 const
   ViewWidth = 300;
   ViewHeight = 200;
+  PortMargin = 70;
   Blocks = 40;
   Colors: array[0..5] of string = ('#ffe0c0', '#c0e0ff', '#e0ffc0', '#ffc0e0', '#d0d0d0', '#fff0a0');
   { Borders square and rounded, and clips (overflow), resized. }
@@ -97,6 +100,8 @@ var
   Backing: TViewportBacking;
   Fresh: TSurface;
   Step, Wheel, Wheels, Column, Row, Serial, Mismatches, Paints, ListMismatches: Integer;
+  Pass, Margin, FixedMismatches, FixedPaints: Integer;
+  FreshFixed: TSurface;
   CopiedTotal: Int64;
   ScrollX, ScrollY: Single;
   Element, Block: TElement;
@@ -145,13 +150,30 @@ var
     CheckListAsBuiltAnew;
     Backing.PaintDirty(Painter);
     Inc(Paints);
-    { The reference: the list the backing paints from, painted whole. }
-    Painter.PaintAsBuilt(Fresh, MakeRectangle(0, 0, ViewWidth, ViewHeight));
+    { The reference: the list the backing paints from, painted whole
+      (with a port: what scrolls, from Margin rows above the viewport). }
+    if Margin = 0 then
+      Painter.PaintAsBuilt(Fresh, MakeRectangle(0, 0, ViewWidth, ViewHeight))
+    else
+      Painter.PaintLayerAreasAsBuilt(Fresh, [MakeRectangle(0, 0, ViewWidth, ViewHeight + 2 * Margin)], -Margin,
+        rlScrolled);
     if not SameSurfaces(Backing.Surface, Fresh, Column, Row) then
     begin
       Inc(Mismatches);
       if Mismatches <= 3 then
-        Check(False, Format('backing: step %d differs from the page painted whole at %d, %d', [Step, Column, Row]));
+        Check(False, Format('backing: margin %d: step %d differs from the page painted whole at %d, %d',
+          [Margin, Step, Column, Row]));
+    end;
+    if (Margin > 0) and Backing.HasFixedLayer then
+    begin
+      Inc(FixedPaints);
+      Painter.PaintLayerAreasAsBuilt(FreshFixed, [MakeRectangle(0, 0, ViewWidth, ViewHeight)], 0, rlFixed);
+      if not SameSurfaces(Backing.FixedLayer, FreshFixed, Column, Row) then
+      begin
+        Inc(FixedMismatches);
+        if FixedMismatches <= 3 then
+          Check(False, Format('backing: step %d: the fixed layer differs at %d, %d', [Step, Column, Row]));
+      end;
     end;
   end;
 
@@ -161,145 +183,165 @@ var
   end;
 
 begin
-  RandSeed := 20261210;
-  Layout := LayoutText(LoadingPage, ViewWidth, Document);
-  Layout.SetViewport(ViewWidth, ViewHeight, 1);
-  Layout.Update;
-  Painter := TDocumentPainter.Create(Layout);
-  Backing := TViewportBacking.Create;
-  CreateSurface(Fresh, ViewWidth, ViewHeight, ColorBlack);
-  Mismatches := 0;
-  ListMismatches := 0;
-  CopiedTotal := 0;
-  Paints := 0;
-  Serial := 0;
-  try
-    Backing.EnsureSize(ViewWidth, ViewHeight);
-    Paint;
-    for Step := 1 to 400 do
-    begin
-      { Fast scrolling: several wheel steps before the next paint. }
-      Wheels := Random(4);
-      for Wheel := 1 to Wheels do
+  FixedMismatches := 0;
+  FixedPaints := 0;
+  CreateSurface(FreshFixed, ViewWidth, ViewHeight, 0);
+  { First with a display port (its page and backing then go), then
+    without, going on to the checks after. }
+  for Pass := 0 to 1 do
+  begin
+    if Pass = 0 then
+      Margin := PortMargin
+    else
+      Margin := 0;
+    RandSeed := 20261210;
+    Layout := LayoutText(LoadingPage, ViewWidth, Document);
+    Layout.SetViewport(ViewWidth, ViewHeight, 1);
+    Layout.Update;
+    Painter := TDocumentPainter.Create(Layout);
+    Backing := TViewportBacking.Create;
+    CreateSurface(Fresh, ViewWidth, ViewHeight + 2 * Margin, ColorBlack);
+    Mismatches := 0;
+    ListMismatches := 0;
+    CopiedTotal := 0;
+    Paints := 0;
+    Serial := 0;
+    try
+      Backing.EnsureSize(ViewWidth, ViewHeight, Margin);
+      Paint;
+      for Step := 1 to 400 do
       begin
-        Layout.GetScrollOffset(nil, ScrollX, ScrollY);
-        Layout.SetScrollOffset(nil, 0, ScrollY + (Random(9) - 3) * 20 + Random(3));
+        { Fast scrolling: several wheel steps before the next paint. }
+        Wheels := Random(4);
+        for Wheel := 1 to Wheels do
+        begin
+          Layout.GetScrollOffset(nil, ScrollX, ScrollY);
+          Layout.SetScrollOffset(nil, 0, ScrollY + (Random(9) - 3) * 20 + Random(3));
+        end;
+        { What scripts and the parser do meanwhile. }
+        case Random(10) of
+          0:
+            begin
+              Inc(Serial);
+              Element := Document.CreateElement('div');
+              Element.SetAttribute('style', 'height:25px;background:#a0a0ff');
+              Element.AppendChild(Document.CreateTextNode('appended ' + IntToStr(Serial)));
+              Document.GetElementById('list').AppendChild(Element);
+            end;
+          1:
+            begin
+              Inc(Serial);
+              Element := Document.CreateElement('p');
+              Element.AppendChild(Document.CreateTextNode('inserted ' + IntToStr(Serial)));
+              Block := RandomBlock;
+              if Block <> nil then
+                Block.ParentNode.InsertBefore(Element, Block);
+            end;
+          2:
+            begin
+              Block := RandomBlock;
+              if (Block <> nil) and (Block.FirstChild <> nil) then
+                TText(Block.FirstChild).Data := 'changed ' + IntToStr(Step);
+            end;
+          3:
+            begin
+              Block := RandomBlock;
+              if Block <> nil then
+                Block.SetAttribute('style', Format('height:%dpx;background:%s;%s', [20 + Random(40),
+                  Colors[Random(Length(Colors))], Decorations[Random(Length(Decorations))]]));
+            end;
+          4: Layout.SetScrollOffset(Document.GetElementById('inner'), 0, Random(200));
+          5:
+            begin
+              Block := RandomBlock;
+              if (Block <> nil) and (Block.ParentNode <> nil) and (Random(3) = 0) then
+                Block.ParentNode.RemoveChild(Block);
+            end;
+        end;
+        { The layout runs at a frame, or waits for a later one; something
+          else may build the list again meanwhile (hit testing). }
+        if Random(3) > 0 then
+          Layout.Update;
+        if Random(5) = 0 then
+        begin
+          Painter.Refresh;
+          Hit := Painter.HitTest(Random(ViewWidth), Random(ViewHeight));
+        end;
+        if Random(4) > 0 then
+          Paint;
       end;
-      { What scripts and the parser do meanwhile. }
-      case Random(10) of
-        0:
-          begin
-            Inc(Serial);
-            Element := Document.CreateElement('div');
-            Element.SetAttribute('style', 'height:25px;background:#a0a0ff');
-            Element.AppendChild(Document.CreateTextNode('appended ' + IntToStr(Serial)));
-            Document.GetElementById('list').AppendChild(Element);
-          end;
-        1:
-          begin
-            Inc(Serial);
-            Element := Document.CreateElement('p');
-            Element.AppendChild(Document.CreateTextNode('inserted ' + IntToStr(Serial)));
-            Block := RandomBlock;
-            if Block <> nil then
-              Block.ParentNode.InsertBefore(Element, Block);
-          end;
-        2:
-          begin
-            Block := RandomBlock;
-            if (Block <> nil) and (Block.FirstChild <> nil) then
-              TText(Block.FirstChild).Data := 'changed ' + IntToStr(Step);
-          end;
-        3:
-          begin
-            Block := RandomBlock;
-            if Block <> nil then
-              Block.SetAttribute('style', Format('height:%dpx;background:%s;%s', [20 + Random(40),
-                Colors[Random(Length(Colors))], Decorations[Random(Length(Decorations))]]));
-          end;
-        4: Layout.SetScrollOffset(Document.GetElementById('inner'), 0, Random(200));
-        5:
-          begin
-            Block := RandomBlock;
-            if (Block <> nil) and (Block.ParentNode <> nil) and (Random(3) = 0) then
-              Block.ParentNode.RemoveChild(Block);
-          end;
-      end;
-      { The layout runs at a frame, or waits for a later one; something
-        else may build the list again meanwhile (hit testing). }
-      if Random(3) > 0 then
-        Layout.Update;
-      if Random(5) = 0 then
-      begin
-        Painter.Refresh;
-        Hit := Painter.HitTest(Random(ViewWidth), Random(ViewHeight));
-      end;
-      if Random(4) > 0 then
-        Paint;
-    end;
-    Layout.Update;
-    Paint;
-    Check(Mismatches = 0, Format('backing: every one of %d paints is the page painted whole (%d differ)',
-      [Paints, Mismatches]));
-    Check(ListMismatches = 0, Format('backing: every list built from the last is one built anew (%d differ)',
-      [ListMismatches]));
-    Check(CopiedTotal > 0, Format('backing: lists built again copy what did not change (%d items)', [CopiedTotal]));
-    { A block appended far below the viewport draws nothing in view: the
-      layout that places it paints nothing. }
-    Layout.SetScrollOffset(nil, 0, 0);
-    Layout.Update;
-    Paint;
-    Element := Document.CreateElement('div');
-    Element.SetAttribute('style', 'height:25px;background:#a0a0ff');
-    Document.GetElementById('end').AppendChild(Element);
-    Layout.Update;
-    Backing.Sync(Layout, Painter, 1, True);
-    AppendedPixels := Backing.PaintDirty(Painter);
-    Check(AppendedPixels = 0, 'backing: content appended out of view paints nothing (' +
-      IntToStr(AppendedPixels) + ' pixels)');
-    { Boxes with nothing after them resized: a border and a clip. }
-    Layout.SetScrollOffset(nil, 0, 0);
-    for Step := 1 to 12 do
-    begin
-      Document.GetElementById('box').SetAttribute('style', Format('position:absolute;left:%dpx;top:60px;' +
-        'width:%dpx;height:%dpx;border:4px solid #803030;border-radius:6px',
-        [140 + Random(20), 40 + Random(80), 30 + Random(60)]));
-      Document.GetElementById('clip').SetAttribute('style', Format('position:absolute;left:20px;top:120px;' +
-        'width:%dpx;height:%dpx;overflow:hidden', [50 + Random(80), 20 + Random(60)]));
       Layout.Update;
       Paint;
+      Check(Mismatches = 0, Format('backing: every one of %d paints is the page painted whole (%d differ)',
+        [Paints, Mismatches]));
+      Check(ListMismatches = 0, Format('backing: every list built from the last is one built anew (%d differ)',
+        [ListMismatches]));
+      Check(CopiedTotal > 0, Format('backing: lists built again copy what did not change (%d items)', [CopiedTotal]));
+      if Pass = 0 then
+      begin
+        Check((FixedPaints > 0) and (FixedMismatches = 0), Format(
+          'backing: with a display port, every fixed layer is the fixed boxes painted whole (%d of %d differ)',
+          [FixedMismatches, FixedPaints]));
+        Continue;
+      end;
+      { A block appended far below the viewport draws nothing in view: the
+        layout that places it paints nothing. }
+      Layout.SetScrollOffset(nil, 0, 0);
+      Layout.Update;
+      Paint;
+      Element := Document.CreateElement('div');
+      Element.SetAttribute('style', 'height:25px;background:#a0a0ff');
+      Document.GetElementById('end').AppendChild(Element);
+      Layout.Update;
+      Backing.Sync(Layout, Painter, 1, True);
+      AppendedPixels := Backing.PaintDirty(Painter);
+      Check(AppendedPixels = 0, 'backing: content appended out of view paints nothing (' +
+        IntToStr(AppendedPixels) + ' pixels)');
+      { Boxes with nothing after them resized: a border and a clip. }
+      Layout.SetScrollOffset(nil, 0, 0);
+      for Step := 1 to 12 do
+      begin
+        Document.GetElementById('box').SetAttribute('style', Format('position:absolute;left:%dpx;top:60px;' +
+          'width:%dpx;height:%dpx;border:4px solid #803030;border-radius:6px',
+          [140 + Random(20), 40 + Random(80), 30 + Random(60)]));
+        Document.GetElementById('clip').SetAttribute('style', Format('position:absolute;left:20px;top:120px;' +
+          'width:%dpx;height:%dpx;overflow:hidden', [50 + Random(80), 20 + Random(60)]));
+        Layout.Update;
+        Paint;
+      end;
+      Check(Mismatches = 0, Format('backing: borders and clips resized paint as whole (%d differ)', [Mismatches]));
+      { A large border grown a little paints its edges, not what it holds. }
+      Document.GetElementById('box').SetAttribute('style', 'position:absolute;left:40px;top:40px;width:200px;' +
+        'height:120px;border:3px solid #803030');
+      Layout.Update;
+      Paint;
+      Document.GetElementById('box').SetAttribute('style', 'position:absolute;left:40px;top:40px;width:204px;' +
+        'height:124px;border:3px solid #803030');
+      Layout.Update;
+      Backing.Sync(Layout, Painter, 1, True);
+      Painted := Backing.PaintDirty(Painter);
+      Check((Painted > 0) and (Painted < 206 * 126 div 3), 'backing: a border grown paints its edges (' +
+        IntToStr(Painted) + ' pixels)');
+      Painter.PaintAsBuilt(Fresh, MakeRectangle(0, 0, ViewWidth, ViewHeight));
+      Check(SameSurfaces(Backing.Surface, Fresh, Column, Row), 'backing: and is the page painted whole after it');
+      { A colour changed in view paints about that box, not everything. }
+      Block := Document.GetElementById('box');
+      Block.SetAttribute('style', Block.GetAttribute('style') + ';border-color:#000000');
+      Layout.Update;
+      Backing.Sync(Layout, Painter, 1, True);
+      Painted := Backing.PaintDirty(Painter);
+      Check((Painted > 0) and (Painted < ViewWidth * ViewHeight div 2), 'backing: a block changed paints its part (' +
+        IntToStr(Painted) + ' pixels)');
+      Painter.PaintAsBuilt(Fresh, MakeRectangle(0, 0, ViewWidth, ViewHeight));
+      Check(SameSurfaces(Backing.Surface, Fresh, Column, Row), 'backing: and is the page painted whole');
+    finally
+      FreeSurface(Fresh);
+      Backing.Free;
+      Painter.Free;
+      FreeLayout(Layout, Document);
     end;
-    Check(Mismatches = 0, Format('backing: borders and clips resized paint as whole (%d differ)', [Mismatches]));
-    { A large border grown a little paints its edges, not what it holds. }
-    Document.GetElementById('box').SetAttribute('style', 'position:absolute;left:40px;top:40px;width:200px;' +
-      'height:120px;border:3px solid #803030');
-    Layout.Update;
-    Paint;
-    Document.GetElementById('box').SetAttribute('style', 'position:absolute;left:40px;top:40px;width:204px;' +
-      'height:124px;border:3px solid #803030');
-    Layout.Update;
-    Backing.Sync(Layout, Painter, 1, True);
-    Painted := Backing.PaintDirty(Painter);
-    Check((Painted > 0) and (Painted < 206 * 126 div 3), 'backing: a border grown paints its edges (' +
-      IntToStr(Painted) + ' pixels)');
-    Painter.PaintAsBuilt(Fresh, MakeRectangle(0, 0, ViewWidth, ViewHeight));
-    Check(SameSurfaces(Backing.Surface, Fresh, Column, Row), 'backing: and is the page painted whole after it');
-    { A colour changed in view paints about that box, not everything. }
-    Block := Document.GetElementById('box');
-    Block.SetAttribute('style', Block.GetAttribute('style') + ';border-color:#000000');
-    Layout.Update;
-    Backing.Sync(Layout, Painter, 1, True);
-    Painted := Backing.PaintDirty(Painter);
-    Check((Painted > 0) and (Painted < ViewWidth * ViewHeight div 2), 'backing: a block changed paints its part (' +
-      IntToStr(Painted) + ' pixels)');
-    Painter.PaintAsBuilt(Fresh, MakeRectangle(0, 0, ViewWidth, ViewHeight));
-    Check(SameSurfaces(Backing.Surface, Fresh, Column, Row), 'backing: and is the page painted whole');
-  finally
-    FreeSurface(Fresh);
-    Backing.Free;
-    Painter.Free;
-    FreeLayout(Layout, Document);
   end;
+  FreeSurface(FreshFixed);
 end;
 
 end.

@@ -42,7 +42,7 @@ interface
 
 uses
   Drawing.Surfaces, Drawing.Rectangles, Web.Dom, Web.Layout.Boxes, Web.Layout.Document, Web.Paint.DisplayList,
-  Web.Paint.ListSignatures, Web.Paint.Builder;
+  Web.Paint.ListSignatures, Web.Paint.Builder, Web.Paint.Raster;
 
 type
   THitTestResult = record
@@ -69,7 +69,7 @@ type
     FBuilt: Boolean;
     FSignature: TListSignature;
     procedure RasterizeShifted(const Surface: TSurface; const Damage: TRectangle; ShiftX, ShiftY: LongInt;
-      const Areas: array of TRectangle);
+      const Areas: array of TRectangle; Layers: TRasterLayers = rlAll);
   public
     constructor Create(Layout: TDocumentLayout);
     destructor Destroy; override;
@@ -89,6 +89,11 @@ type
     procedure PaintAsBuilt(const Surface: TSurface; const Damage: TRectangle);
     { The same for several areas in one pass over the list. }
     procedure PaintAreasAsBuilt(const Surface: TSurface; const Areas: array of TRectangle);
+    { The same for a surface whose row 0 shows the viewport's device row
+      ShiftY (a display port reaching above the viewport: negative), of
+      the Layers given (Web.Paint.Raster). }
+    procedure PaintLayerAreasAsBuilt(const Surface: TSurface; const Areas: array of TRectangle; ShiftY: LongInt;
+      Layers: TRasterLayers);
     { The node at a viewport point (CSS px). }
     function HitTest(X, Y: Single): THitTestResult;
     property DisplayList: TDisplayList read FList;
@@ -111,7 +116,7 @@ implementation
 
 uses
   Web.Profiling,
-  Math, Css.TransformMatrices, Web.Paint.Raster, Web.Paint.Sticky;
+  Math, Css.TransformMatrices, Web.Paint.Sticky;
 
 constructor TDocumentPainter.Create(Layout: TDocumentLayout);
 begin
@@ -180,6 +185,12 @@ begin
 end;
 
 procedure TDocumentPainter.PaintAreasAsBuilt(const Surface: TSurface; const Areas: array of TRectangle);
+begin
+  PaintLayerAreasAsBuilt(Surface, Areas, 0, rlAll);
+end;
+
+procedure TDocumentPainter.PaintLayerAreasAsBuilt(const Surface: TSurface; const Areas: array of TRectangle;
+  ShiftY: LongInt; Layers: TRasterLayers);
 var
   Bounds: TRectangle;
   Index: Integer;
@@ -192,13 +203,13 @@ begin
   for Index := 1 to High(Areas) do
     Bounds := BoundingRectangle(Bounds, Areas[Index]);
   if Length(Areas) = 1 then
-    RasterizeShifted(Surface, Bounds, 0, 0, [])
+    RasterizeShifted(Surface, Bounds, 0, ShiftY, [], Layers)
   else
-    RasterizeShifted(Surface, Bounds, 0, 0, Areas);
+    RasterizeShifted(Surface, Bounds, 0, ShiftY, Areas, Layers);
 end;
 
 procedure TDocumentPainter.RasterizeShifted(const Surface: TSurface; const Damage: TRectangle; ShiftX,
-  ShiftY: LongInt; const Areas: array of TRectangle);
+  ShiftY: LongInt; const Areas: array of TRectangle; Layers: TRasterLayers);
 var
   View: TRasterView;
   ScrollX, ScrollY: Single;
@@ -213,6 +224,7 @@ begin
   View.ViewportWidth := FLayout.ViewportWidth;
   View.ViewportHeight := FLayout.ViewportHeight;
   View.Damage := Damage;
+  View.Layers := Layers;
   SetLength(View.Areas, Length(Areas));
   for Index := 0 to High(Areas) do
     View.Areas[Index] := Areas[Index];

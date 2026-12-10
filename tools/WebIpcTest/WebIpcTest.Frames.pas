@@ -453,10 +453,87 @@ begin
   Sections := nil;
 end;
 
+{ A frame with a display port (50 rows above and below a 100-row
+  viewport, below the 100-row picture) and a fixed layer: moved, the
+  view shows the port's rows, the fixed box where it was, and the
+  background only past the port; a port that does not fit is ignored. }
+procedure CheckDisplayPort;
+const
+  Margin = 50;
+  PortTop = 100;
+  FixedTop = PortTop + 100 + 2 * Margin;
+  Fixed = TColor($FF00AA00);
+var
+  Frames: TRemoteFrames;
+  Section: TFakeSection;
+  Info: TIpcFrameInfo;
+  Damage: TRectangle;
+  View: TSurface;
+  Canvas, Paint: TCanvas;
+  Y: LongInt;
+begin
+  Frames := TRemoteFrames.Create;
+  try
+    Check(NewSection(100, FixedTop + 100, ColorWhite, Section), 'display port: a section');
+    BeginCanvas(Paint, Section.Surface);
+    { The port's row R shows document row R - Margin + 300 (the viewport
+      at 300); the fixed layer is transparent but for rows 0 to 9. }
+    for Y := 0 to 100 + 2 * Margin - 1 do
+      FillRectangle(Paint, MakeRectangle(0, PortTop + Y, 100, 1), TColor($FF000000 or LongWord(Y)));
+    for Y := 0 to 99 do
+      FillDWord(SurfaceLine(Section.Surface, FixedTop + Y)^, 100, 0);
+    FillRectangle(Paint, MakeRectangle(0, FixedTop, 90, 10), Fixed);
+    Frames.TakeSurface(1, Section, Section.Surface);
+    Info := FrameOf(1, 100, 100);
+    Info.ViewportWidth := 90;
+    Info.ScrollY := 300;
+    Info.DocumentHeight := 2000;
+    Info.InputHandled := 1;
+    Info.PortTop := PortTop;
+    Info.PortRows := 100 + 2 * Margin;
+    Info.PortMargin := Margin;
+    Info.PortDamageTop := 0;
+    Info.PortDamageBottom := Info.PortRows;
+    Info.FixedTop := FixedTop;
+    Info.FixedChanged := True;
+    Check(Frames.TakeFrame(Info, Damage), 'display port: a frame');
+    Frames.Shift(30, 2);
+    Check(CreateSurface(View, 100, 100, ColorBlack), 'display port: a view');
+    BeginCanvas(Canvas, View);
+    Frames.Paint(Canvas, 100, 100);
+    Check(SurfaceLine(View, 50)[5] = TColor($FF000000 or LongWord(Margin + 50 + 30)),
+      'display port: moved down, the port''s rows below the viewport show');
+    Check(SurfaceLine(View, 99)[5] = TColor($FF000000 or LongWord(Margin + 99 + 30)),
+      'display port: down to the bottom');
+    Check(SurfaceLine(View, 5)[5] = Fixed, 'display port: the fixed box stays where it was');
+    Frames.Shift(-90, 3);
+    Frames.Paint(Canvas, 100, 100);
+    Check(SurfaceLine(View, 20)[5] = TColor($FF000000 or LongWord(Margin + 20 - 60)),
+      'display port: moved up, the rows above the viewport show');
+    Check(SurfaceLine(View, 8)[5] = Fixed, 'display port: the fixed box still where it was');
+    Frames.Shift(-40, 4);
+    Frames.Paint(Canvas, 100, 100);
+    Check(SurfaceLine(View, 50)[5] = TColor($FF000000 or LongWord(Margin + 50 - 100)),
+      'display port: further up');
+    Check(SurfaceLine(View, 20)[5] = ColorWhite, 'display port: the background past the port');
+    { A port reaching past the surface is ignored. }
+    Info.InputHandled := 4;
+    Info.PortRows := 10000;
+    Frames.TakeFrame(Info, Damage);
+    Frames.Shift(40, 5);
+    Frames.Paint(Canvas, 100, 100);
+    Check(SurfaceLine(View, 70)[5] = ColorWhite, 'display port: one past the surface is not used');
+    FreeSurface(View);
+  finally
+    Frames.Free;
+  end;
+end;
+
 procedure RunFrameChecks;
 begin
   CheckReplacedSurfaces;
   CheckAsyncScrolling;
+  CheckDisplayPort;
   CheckPartlyHandledScrolling;
   FuzzFrames;
   FreeSections;

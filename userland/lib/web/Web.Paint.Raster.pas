@@ -55,6 +55,11 @@ uses
   Drawing.Surfaces, Drawing.Rectangles, Web.Paint.DisplayList;
 
 type
+  { What of the list is drawn: everything; what scrolls with the page
+    (no fixed groups: a display port the browser moves itself); or only
+    the fixed groups, over transparent pixels (the layer that stays). }
+  TRasterLayers = (rlAll, rlScrolled, rlFixed);
+
   TRasterView = record
     { CSS px of the viewport's top left in the document. }
     ScrollX, ScrollY: Single;
@@ -71,6 +76,7 @@ type
       (ShiftX, ShiftY) (a frame painted into the visible part of its
       box); 0 for a whole viewport. }
     ShiftX, ShiftY: LongInt;
+    Layers: TRasterLayers;
   end;
 
 procedure RasterizeDisplayList(List: TDisplayList; const Surface: TSurface; const View: TRasterView);
@@ -1537,8 +1543,48 @@ begin
   PushGroup(Raster, Item^, PushIndex);
 end;
 
+const
+  { Items that open or close what holds others. }
+  StructureItems = [diPushClip, diPopClip, diPushOpacity, diPopOpacity, diPushMask, diPushMaskLayer, diPushFilter,
+    diPopFilter, diPopMaskLayer, diPushTransform, diPopTransform, diMaskContent, diPopMask, diPushFixed, diPopFixed,
+    diPushSticky, diPopSticky, diHitArea];
+
+{ Rectangle's pixels within the canvas's clip made transparent. }
+procedure ClearRectangle(const Canvas: TCanvas; const Rectangle: TRectangle);
+var
+  Index, Y: LongInt;
+  Piece: TRectangle;
+begin
+  for Index := 0 to Canvas.Clip.Count - 1 do
+    if IntersectRectangles(Canvas.Clip.Rectangles[Index], Rectangle, Piece) then
+      for Y := Piece.Top to Piece.Bottom - 1 do
+        FillDWord((SurfaceLine(Canvas.Surface, Y) + Piece.Left)^, Piece.Right - Piece.Left, 0);
+end;
+
+{ The index after the fixed group that opens at Index. }
+function SkipFixedGroup(List: TDisplayList; Index: Integer): Integer;
+var
+  Depth: Integer;
+begin
+  Depth := 0;
+  Result := Index;
+  while Result < List.Count do
+  begin
+    if List.Items[Result].Kind = diPushFixed then
+      Inc(Depth)
+    else if List.Items[Result].Kind = diPopFixed then
+    begin
+      Dec(Depth);
+      if Depth = 0 then
+        Exit(Result + 1);
+    end;
+    Inc(Result);
+  end;
+end;
+
 procedure RasterizeDisplayList(List: TDisplayList; const Surface: TSurface; const View: TRasterView);
 var
+  FixedDepth: Integer;
   Raster: TRaster;
   Index: Integer;
   Item: PDisplayItem;
@@ -1570,11 +1616,35 @@ begin
       AddRectangleToRegion(Region, View.Areas[Index]);
   end;
   SetCanvasClip(Raster.Canvas, Region);
-  FillRectangle(Raster.Canvas, View.Damage, List.CanvasColor);
+  if View.Layers = rlFixed then
+    ClearRectangle(Raster.Canvas, View.Damage)
+  else
+    FillRectangle(Raster.Canvas, View.Damage, List.CanvasColor);
+  FixedDepth := 0;
   Index := 0;
   while Index < List.Count do
   begin
     Item := @List.Items[Index];
+    { The scrolled layer leaves out fixed groups whole (their pushes and
+      pops pair up inside); the fixed layer keeps every push and pop
+      (what holds a fixed box clips or groups it) but draws only inside
+      fixed groups. }
+    if Item^.Kind = diPushFixed then
+    begin
+      if View.Layers = rlScrolled then
+      begin
+        Index := SkipFixedGroup(List, Index);
+        Continue;
+      end;
+      Inc(FixedDepth);
+    end
+    else if Item^.Kind = diPopFixed then
+      Dec(FixedDepth);
+    if (View.Layers = rlFixed) and (FixedDepth = 0) and not (Item^.Kind in StructureItems) then
+    begin
+      Inc(Index);
+      Continue;
+    end;
     case Item^.Kind of
       diPushClip: PushClip(Raster, Item^, Index);
       diPopClip: PopClip(Raster);

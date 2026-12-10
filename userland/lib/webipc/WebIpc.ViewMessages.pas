@@ -115,6 +115,16 @@ type
     { The page's background (its canvas colour): what the browser shows
       where it moved the last frame past what was painted. }
     BackgroundColor: LongWord;
+    { The display port, below the view's picture in the same surface
+      (PortTop 0: none): PortRows rows of what scrolls (no fixed boxes)
+      from PortMargin rows above the viewport's top, ViewportWidth wide;
+      rows PortDamageTop to PortDamageBottom of it changed. With fixed
+      boxes, their layer (the viewport's size, transparent elsewhere)
+      from row FixedTop (0: none), painted again when FixedChanged. }
+    PortTop, PortRows, PortMargin: LongInt;
+    PortDamageTop, PortDamageBottom: LongInt;
+    FixedTop: LongInt;
+    FixedChanged: Boolean;
   end;
 
   TIpcContextInfo = record
@@ -469,6 +479,13 @@ begin
     Writer.WriteBoolean(Value.HasFixedBoxes);
     Writer.WriteLongWord(Value.InputHandled);
     Writer.WriteLongWord(Value.BackgroundColor);
+    Writer.WriteLongInt(Value.PortTop);
+    Writer.WriteLongInt(Value.PortRows);
+    Writer.WriteLongInt(Value.PortMargin);
+    Writer.WriteLongInt(Value.PortDamageTop);
+    Writer.WriteLongInt(Value.PortDamageBottom);
+    Writer.WriteLongInt(Value.FixedTop);
+    Writer.WriteBoolean(Value.FixedChanged);
     Result := Writer.Data;
   finally
     Writer.Free;
@@ -498,6 +515,13 @@ begin
     Result.HasFixedBoxes := Reader.ReadBoolean;
     Result.InputHandled := Reader.ReadLongWord;
     Result.BackgroundColor := Reader.ReadLongWord;
+    Result.PortTop := Reader.ReadLongInt;
+    Result.PortRows := Reader.ReadLongInt;
+    Result.PortMargin := Reader.ReadLongInt;
+    Result.PortDamageTop := Reader.ReadLongInt;
+    Result.PortDamageBottom := Reader.ReadLongInt;
+    Result.FixedTop := Reader.ReadLongInt;
+    Result.FixedChanged := Reader.ReadBoolean;
   finally
     Reader.Free;
   end;

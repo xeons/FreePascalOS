@@ -83,6 +83,9 @@ type
     FFrameNumber: LongWord;
     FAwaitingAck: Boolean;
     FWidth, FHeight: LongInt;
+    { The display port's rows above and below the viewport, and where it
+      and the fixed layer sit in the surface below the view's picture. }
+    FPortMargin, FPortTop, FFixedTop: LongInt;
     FInputHandled: LongWord;
     { The input handled when the last frame was presented. }
     FInputPresented: LongWord;
@@ -146,6 +149,7 @@ type
     { After each turn of the loop: a frame if something changed and the
       browser took the last one; the selection and the pointer's shape
       if they changed. }
+    function CopyDisplayPort(out Damage: TRectangle; out FixedChanged: Boolean): Boolean;
     procedure FinishTurn;
     procedure ScriptInterrupted;
     property ViewId: LongWord read FViewId;
@@ -155,8 +159,10 @@ type
 implementation
 
 uses
+  Math,
   Drawing.Canvas,
   Image.Model,
+  WebView.ViewportBacking,
   Windowing.Connection,
   Windowing.Windows,
   Url.Parser,
@@ -164,6 +170,8 @@ uses
   WebView.Sites;
 
 const
+  { The display port's margin at most (device rows each side). }
+  DisplayPortMarginLimit = 1024;
   DialogTimeout = -1;
   ClipboardTimeout = 5000;
   AboutTimeout = 10000;
@@ -251,13 +259,27 @@ begin
     FWidth := Geometry.Width;
     FHeight := Geometry.Height;
     FreeAndNil(FSurface);
-    FSurface := TSharedSurface.CreateNew(FWidth, FHeight);
+    { Below the picture: the display port (the viewport and half its
+      height above and below) and the fixed boxes' layer. }
+    FPortMargin := Min(FHeight div 2, DisplayPortMarginLimit);
+    FPortTop := FHeight;
+    FFixedTop := FPortTop + FHeight + 2 * FPortMargin;
+    FSurface := TSharedSurface.CreateNew(FWidth, FFixedTop + FHeight);
+    if FSurface = nil then
+    begin
+      { No memory for the port: the picture alone. }
+      FPortMargin := 0;
+      FPortTop := 0;
+      FFixedTop := 0;
+      FSurface := TSharedSurface.CreateNew(FWidth, FHeight);
+    end;
+    FEngine.DisplayPortMargin := FPortMargin;
     if FSurface <> nil then
     begin
       Inc(FSurfaceId);
       Info.SurfaceId := FSurfaceId;
       Info.Width := FWidth;
-      Info.Height := FHeight;
+      Info.Height := FSurface.Surface.Height;
       Info.StrideBytes := FSurface.StrideBytes;
       Section := FSurface.DuplicateSection;
       if Section >= 0 then
@@ -590,8 +612,42 @@ end;
 
 { ---- frames ---- }
 
+{ The backing's display port rows painted since the last frame, and its
+  fixed layer, copied below the view's picture (row PortTop: the port's
+  first row, the backing's row 0). }
+function TContentView.CopyDisplayPort(out Damage: TRectangle; out FixedChanged: Boolean): Boolean;
+var
+  Canvas: TCanvas;
+  Backing: TViewportBacking;
+  Rows: TRectangle;
+begin
+  Result := False;
+  Damage := MakeRectangle(0, 0, 0, 0);
+  FixedChanged := False;
+  Backing := FEngine.Backing;
+  if (FPortTop = 0) or (Backing.Margin <> FPortMargin) or (Backing.Surface.Pixels = nil) then
+    Exit;
+  BeginCanvas(Canvas, FSurface.Surface);
+  if Backing.TakePortDamage(Rows) and IntersectRectangles(Rows, MakeRectangle(0, 0, Min(FWidth,
+    Backing.Surface.Width), Min(FHeight + 2 * FPortMargin, Backing.Surface.Height)), Damage) then
+  begin
+    { Whole rows: the browser copies rows. }
+    Damage := MakeRectangle(0, Damage.Top, Min(FWidth, Backing.Surface.Width), RectangleHeight(Damage));
+    DrawSurface(Canvas, Backing.Surface, Damage, 0, FPortTop + Damage.Top, False, 255);
+    Result := True;
+  end;
+  if Backing.TakeFixedLayerChange and Backing.HasFixedLayer and (Backing.FixedLayer.Height <= FHeight) then
+  begin
+    DrawSurface(Canvas, Backing.FixedLayer, MakeRectangle(0, 0, Min(FWidth, Backing.FixedLayer.Width),
+      Backing.FixedLayer.Height), 0, FFixedTop, False, 255);
+    FixedChanged := True;
+  end;
+end;
+
 procedure TContentView.FinishTurn;
 var
+  PortDamage: TRectangle;
+  PortChanged, FixedChanged: Boolean;
   Area, Damage: TRectangle;
   Canvas: TCanvas;
   Info: TIpcFrameInfo;
@@ -608,13 +664,18 @@ begin
   if (FSurface = nil) or FAwaitingAck or not FVisible then
     Exit;
   FHost.PerformPendingLayout;
+  { The display port painted (what of it is in view becomes the view's
+    damage) and copied below the picture. }
+  if FPortMargin > 0 then
+    FEngine.PaintDisplayPort;
+  PortChanged := CopyDisplayPort(PortDamage, FixedChanged);
   { A frame also when input was handled that changed nothing drawn (a
     wheel step at the end of the page): the browser, moving the last
     frame meanwhile, learns where the renderer's scrolling stands. }
   if not FHost.TakeDamage(Damage) or
      not IntersectRectangles(Damage, MakeRectangle(0, 0, FWidth, FHeight), Area) then
   begin
-    if FInputHandled = FInputPresented then
+    if (FInputHandled = FInputPresented) and not PortChanged and not FixedChanged then
       Exit;
     Area := MakeRectangle(0, 0, 0, 0);
   end
@@ -637,6 +698,20 @@ begin
   FEngine.GetScrollState(Info.ScrollX, Info.ScrollY, Info.DocumentWidth, Info.DocumentHeight, Info.ViewportWidth,
     Info.ViewportHeight, Info.HasFixedBoxes);
   Info.BackgroundColor := FEngine.CanvasColor;
+  if FPortTop > 0 then
+  begin
+    Info.PortTop := FPortTop;
+    Info.PortRows := FHeight + 2 * FPortMargin;
+    Info.PortMargin := FPortMargin;
+    if PortChanged then
+    begin
+      Info.PortDamageTop := PortDamage.Top;
+      Info.PortDamageBottom := PortDamage.Bottom;
+    end;
+    if FEngine.Backing.HasFixedLayer then
+      Info.FixedTop := FFixedTop;
+    Info.FixedChanged := FixedChanged;
+  end;
   Info.InputHandled := FInputHandled;
   FInputPresented := FInputHandled;
   Send(IpcFramePresented, EncodeFrameInfo(Info));

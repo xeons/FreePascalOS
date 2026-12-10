@@ -45,6 +45,16 @@
      everything dirty.
 
   PaintDirty then paints the dirty areas from that same list.
+
+  With a display port (EnsureSize's Margin) the surface reaches Margin
+  rows above and below the viewport (row Margin is the viewport's top),
+  painted like the viewport, so a browser moving the picture itself
+  while the renderer is busy has the page to show there, as Gecko
+  paints a display port around the viewport for APZ. The fixed boxes
+  then go to a layer of their own (FixedLayer, transparent elsewhere,
+  the viewport's size) which stays where it is while the picture moves;
+  the port holds what scrolls (sticky boxes too: they move with the
+  page until the renderer catches up).
 }
 unit WebView.ViewportBacking;
 
@@ -55,7 +65,7 @@ interface
 
 uses
   Drawing.Surfaces, Drawing.Rectangles, Web.Layout.Document, Web.Paint.Painter, Web.Paint.ListSignatures,
-  WebView.DirtyAreas;
+  Web.Paint.Raster, Web.Paint.DisplayList, WebView.DirtyAreas;
 
 type
   TViewportBacking = class
@@ -67,15 +77,25 @@ type
     FScrollX, FScrollY: Single;
     FShown: TListSignature;
     FShifted: Boolean;
+    { The display port: rows above and below the viewport. }
+    FMargin: LongInt;
+    FViewHeight: LongInt;
+    FFixedLayer: TSurface;
+    FFixedDirty, FHasFixedLayer, FFixedChanged: Boolean;
+    { Rows of the surface painted or moved since TakePortDamage. }
+    FPortDamage: TRectangle;
+    function MarginCss: Single;
+    function ListHasFixedGroups(Painter: TDocumentPainter): Boolean;
     procedure DirtyWhole;
     procedure TakeLayoutDamage(Layout: TDocumentLayout);
     procedure TakeListChanges(Layout: TDocumentLayout; Painter: TDocumentPainter);
     procedure FollowScroll(Layout: TDocumentLayout; Painter: TDocumentPainter);
   public
     destructor Destroy; override;
-    { A surface of Width x Height device pixels; True when it is a new
-      one (all of it dirty). }
-    function EnsureSize(Width, Height: LongInt): Boolean;
+    { A surface for a viewport of Width x Height device pixels, with
+      Margin rows of display port above and below; True when it is a
+      new one (all of it dirty). }
+    function EnsureSize(Width, Height: LongInt; Margin: LongInt = 0): Boolean;
     { Everything dirty (another document, a new scale). }
     procedure Invalidate;
     { The dirty areas brought up to date (see above), at device Scale. }
@@ -84,7 +104,19 @@ type
       Sync); the device pixels painted. }
     function PaintDirty(Painter: TDocumentPainter): Int64;
     procedure Release;
+    { What of the surface was painted or moved since the last call (its
+      bounding box); False when nothing. }
+    function TakePortDamage(out Damage: TRectangle): Boolean;
+    { Whether the fixed layer was painted since the last call. }
+    function TakeFixedLayerChange: Boolean;
+    { The viewport's part of the surface. }
+    function ViewportArea: TRectangle;
     property Surface: TSurface read FSurface;
+    property Margin: LongInt read FMargin;
+    { With a display port and fixed boxes: the fixed boxes, over
+      transparent pixels, drawn over the viewport's part. }
+    property FixedLayer: TSurface read FFixedLayer;
+    property HasFixedLayer: Boolean read FHasFixedLayer;
     property Dirty: TDirtyAreas read FDirty;
     { Whether the last Sync moved the pixels for a scroll. }
     property Shifted: Boolean read FShifted;
@@ -137,20 +169,64 @@ procedure TViewportBacking.Release;
 begin
   FreeSurface(FSurface);
   FSurface := Default(TSurface);
+  FreeSurface(FFixedLayer);
+  FFixedLayer := Default(TSurface);
+  FHasFixedLayer := False;
   FValid := False;
   ClearDirtyAreas(FDirty);
   FShown := Default(TListSignature);
 end;
 
-function TViewportBacking.EnsureSize(Width, Height: LongInt): Boolean;
+function TViewportBacking.EnsureSize(Width, Height: LongInt; Margin: LongInt): Boolean;
 begin
-  if (FSurface.Pixels <> nil) and (FSurface.Width = Width) and (FSurface.Height = Height) then
+  Margin := Max(0, Margin);
+  if (FSurface.Pixels <> nil) and (FSurface.Width = Width) and (FViewHeight = Height) and (FMargin = Margin) then
     Exit(False);
-  FreeSurface(FSurface);
-  if not CreateSurface(FSurface, Width, Height, ColorWhite) then
+  Release;
+  FMargin := Margin;
+  FViewHeight := Height;
+  if not CreateSurface(FSurface, Width, Height + 2 * Margin, ColorWhite) then
     FSurface := Default(TSurface);
+  if (Margin > 0) and (FSurface.Pixels <> nil) and not CreateSurface(FFixedLayer, Width, Height, 0) then
+    FFixedLayer := Default(TSurface);
   FValid := False;
   Result := True;
+end;
+
+function TViewportBacking.ViewportArea: TRectangle;
+begin
+  Result := MakeRectangle(0, FMargin, FSurface.Width, FViewHeight);
+end;
+
+function TViewportBacking.MarginCss: Single;
+begin
+  if FScale > 0 then
+    Result := FMargin / FScale
+  else
+    Result := 0;
+end;
+
+function TViewportBacking.ListHasFixedGroups(Painter: TDocumentPainter): Boolean;
+var
+  Index: Integer;
+begin
+  Result := False;
+  for Index := 0 to Painter.DisplayList.Count - 1 do
+    if Painter.DisplayList.Items[Index].Kind = diPushFixed then
+      Exit(True);
+end;
+
+function TViewportBacking.TakePortDamage(out Damage: TRectangle): Boolean;
+begin
+  Damage := FPortDamage;
+  Result := not RectangleIsEmpty(Damage);
+  FPortDamage := MakeRectangle(0, 0, 0, 0);
+end;
+
+function TViewportBacking.TakeFixedLayerChange: Boolean;
+begin
+  Result := FFixedChanged;
+  FFixedChanged := False;
 end;
 
 procedure TViewportBacking.Invalidate;
@@ -165,6 +241,7 @@ begin
   Whole := MakeRectangle(0, 0, FSurface.Width, FSurface.Height);
   ClearDirtyAreas(FDirty);
   AddDirtyArea(FDirty, Whole, Whole);
+  FFixedDirty := True;
 end;
 
 { 1: what the layout says changed, at the offset the pixels show. }
@@ -174,8 +251,12 @@ var
   ListChanged: Boolean;
 begin
   if Layout.PaintDamage(Rectangles, ListChanged) then
-    AddDamageAreas(FDirty, Rectangles, FScrollX, FScrollY, FScale, MakeRectangle(0, 0, FSurface.Width,
-      FSurface.Height))
+  begin
+    AddDamageAreas(FDirty, Rectangles, FScrollX, FScrollY - MarginCss, FScale, MakeRectangle(0, 0, FSurface.Width,
+      FSurface.Height));
+    if Length(Rectangles) > 0 then
+      FFixedDirty := True;
+  end
   else
     DirtyWhole;
   { A changed list is compared once the painter has it (2). }
@@ -189,12 +270,15 @@ var
 begin
   if Pointer(Painter.Signature.Units) = Pointer(FShown.Units) then
     Exit;
-  if SignatureDamage(FShown, Painter.Signature, FScrollX, FScrollY, Layout.ViewportWidth, Layout.ViewportHeight,
-    Rectangles) then
-    AddDamageAreas(FDirty, Rectangles, FScrollX, FScrollY, FScale, MakeRectangle(0, 0, FSurface.Width,
+  { Fixed units are anchored to the viewport: with a port, the fixed
+    layer is painted again instead. }
+  if SignatureDamage(FShown, Painter.Signature, FScrollX, FScrollY - MarginCss, Layout.ViewportWidth,
+    Layout.ViewportHeight + 2 * MarginCss, Rectangles) then
+    AddDamageAreas(FDirty, Rectangles, FScrollX, FScrollY - MarginCss, FScale, MakeRectangle(0, 0, FSurface.Width,
       FSurface.Height))
   else
     DirtyWhole;
+  FFixedDirty := True;
   FShown := Painter.Signature;
 end;
 
@@ -205,6 +289,7 @@ var
   Pixels: Double;
   Whole, Exposed: TRectangle;
   Areas: TScrollDamageAreas;
+  Index: Integer;
 begin
   Layout.GetScrollOffset(nil, NewX, NewY);
   if (NewX = FScrollX) and (NewY = FScrollY) then
@@ -218,7 +303,15 @@ begin
     ShiftDirtyAreas(FDirty, Round(Pixels), Whole);
     ShiftSurfaceRows(FSurface, Round(Pixels), Exposed);
     AddDirtyArea(FDirty, Exposed, Whole);
+    { Viewport areas (fixed boxes, whose pixels a port leaves out, and
+      sticky ones) at the viewport's rows of the port. }
+    for Index := 0 to High(Areas) do
+    begin
+      Areas[Index].Top := Areas[Index].Top + MarginCss;
+      Areas[Index].Bottom := Areas[Index].Bottom + MarginCss;
+    end;
     AddScrollDamageAreas(FDirty, Areas, FScale, Whole);
+    FPortDamage := Whole;
     FShifted := True;
   end
   else
@@ -258,11 +351,33 @@ begin
 end;
 
 function TViewportBacking.PaintDirty(Painter: TDocumentPainter): Int64;
+var
+  Index: Integer;
 begin
   Result := 0;
-  if (FSurface.Pixels = nil) or DirtyAreasEmpty(FDirty) then
+  if FSurface.Pixels = nil then
     Exit;
-  Painter.PaintAreasAsBuilt(FSurface, Copy(FDirty.Areas, 0, FDirty.Count));
+  { The fixed layer, when the list or what it draws changed. }
+  if FFixedDirty and (FFixedLayer.Pixels <> nil) then
+  begin
+    FFixedDirty := False;
+    FHasFixedLayer := ListHasFixedGroups(Painter);
+    if FHasFixedLayer then
+      Painter.PaintLayerAreasAsBuilt(FFixedLayer, [MakeRectangle(0, 0, FFixedLayer.Width, FFixedLayer.Height)], 0,
+        rlFixed);
+    FFixedChanged := True;
+  end;
+  if DirtyAreasEmpty(FDirty) then
+    Exit;
+  if FMargin = 0 then
+    Painter.PaintAreasAsBuilt(FSurface, Copy(FDirty.Areas, 0, FDirty.Count))
+  else
+    Painter.PaintLayerAreasAsBuilt(FSurface, Copy(FDirty.Areas, 0, FDirty.Count), -FMargin, rlScrolled);
+  for Index := 0 to FDirty.Count - 1 do
+    if RectangleIsEmpty(FPortDamage) then
+      FPortDamage := FDirty.Areas[Index]
+    else
+      FPortDamage := BoundingRectangle(FPortDamage, FDirty.Areas[Index]);
   Result := DirtyPixelCount(FDirty);
   ClearDirtyAreas(FDirty);
 end;

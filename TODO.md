@@ -2265,10 +2265,13 @@ Part 2 (style, layout, painting):
 - [x] Display list built in full on every change: unchanged boxes'
       items are copied (77% of Amazon's items); the signature is still
       made over the whole list
-- [ ] The renderer paints only the viewport: async scrolling while the
-      page thread is busy shows the background past the last frame
-      (Firefox prepaints a display port around it); fixed boxes move
-      with the frame meanwhile
+- [x] The renderer paints only the viewport: it now paints a display
+      port of half the view's height above and below, without the fixed
+      boxes (a layer of their own that stays put while the browser moves
+      the port)
+- [ ] Sticky boxes move with the display port while the browser scrolls
+      it (Firefox moves them on the compositor); selections and the
+      caret are missing from a moved port
 - [x] Dirty areas merge borders' edge strips into their bounding box:
       areas join only when little is wasted (up to 24, painted in one
       pass over the list)

@@ -27,7 +27,9 @@
   control (so a host test can play the renderer): the surface the
   renderer paints into (a shared section, replaced with every new size),
   the view's own copy of the last frame, and the async scrolling that
-  moves that copy while the renderer is busy. Nothing the renderer says
+  moves that copy while the renderer is busy (showing the display port
+  the renderer painted around the viewport where the picture moved, and
+  the fixed boxes' layer over it in place). Nothing the renderer says
   is trusted: a frame of a surface that was replaced, a frame larger
   than its surface, damage outside it, a viewport or document of any
   size are refused or clipped, so a hostile or confused renderer can
@@ -63,9 +65,15 @@ type
     FScrolling: Boolean;
     FScrollTarget: Double;
     FShiftUntilInput: LongWord;
+    { Whether the last frame came with a display port (and fixed layer)
+      that fit the surface. }
+    FHasPort, FHasFixedLayer: Boolean;
     function GetScrollShift: Double;
     function ShiftPixels: LongInt;
     function FillColor: TColor;
+    procedure CheckPort(constref Info: TIpcFrameInfo);
+    procedure TakePortRows(constref Info: TIpcFrameInfo; Resized: Boolean);
+    procedure PaintMoved(var Canvas: TCanvas; Moved: LongInt);
   public
     destructor Destroy; override;
     { A new surface from the renderer (Owner, which keeps Surface's
@@ -141,18 +149,63 @@ begin
   end;
 end;
 
+{ The port and fixed layer only within the surface, below the picture,
+  and as wide as the viewport. }
+procedure TRemoteFrames.CheckPort(constref Info: TIpcFrameInfo);
+var
+  ViewportHeight: LongInt;
+begin
+  ViewportHeight := EnsureRange(Info.ViewportHeight, 0, Info.Height);
+  FHasPort := (Info.PortTop >= Info.Height) and (Info.PortRows > 0) and (Info.PortMargin >= 0) and
+    (Int64(Info.PortMargin) + ViewportHeight <= Info.PortRows) and
+    (Int64(Info.PortTop) + Info.PortRows <= FFrame.Height);
+  FHasFixedLayer := FHasPort and (Info.FixedTop >= Info.PortTop + Info.PortRows) and
+    (Int64(Info.FixedTop) + ViewportHeight <= FFrame.Height);
+end;
+
+procedure TRemoteFrames.TakePortRows(constref Info: TIpcFrameInfo; Resized: Boolean);
+var
+  Canvas: TCanvas;
+  Top, Bottom, ViewportHeight: LongInt;
+begin
+  CheckPort(Info);
+  if not FHasPort then
+    Exit;
+  BeginCanvas(Canvas, FFrame);
+  if Resized then
+  begin
+    Top := 0;
+    Bottom := Info.PortRows;
+  end
+  else
+  begin
+    Top := EnsureRange(Info.PortDamageTop, 0, Info.PortRows);
+    Bottom := EnsureRange(Info.PortDamageBottom, Top, Info.PortRows);
+  end;
+  if Bottom > Top then
+    DrawSurface(Canvas, FSource, MakeRectangle(0, Info.PortTop + Top, FFrame.Width, Bottom - Top), 0,
+      Info.PortTop + Top, False, 255);
+  ViewportHeight := EnsureRange(Info.ViewportHeight, 0, Info.Height);
+  if FHasFixedLayer and (Resized or Info.FixedChanged) then
+    DrawSurface(Canvas, FSource, MakeRectangle(0, Info.FixedTop, FFrame.Width, ViewportHeight), 0, Info.FixedTop,
+      False, 255);
+end;
+
 function TRemoteFrames.TakeFrame(constref Info: TIpcFrameInfo; out Damage: TRectangle): Boolean;
 var
   Canvas: TCanvas;
+  Resized: Boolean;
 begin
   Damage := MakeRectangle(0, 0, 0, 0);
   if (FSourceOwner = nil) or (FSource.Pixels = nil) or (Info.SurfaceId <> FSourceId) or (Info.Width <= 0) or
      (Info.Height <= 0) or (Info.Width > FSource.Width) or (Info.Height > FSource.Height) then
     Exit(False);
-  if (FFrame.Pixels = nil) or (FFrame.Width <> Info.Width) or (FFrame.Height <> Info.Height) then
+  { The frame copy holds the whole surface (picture, port, fixed layer). }
+  Resized := (FFrame.Pixels = nil) or (FFrame.Width <> Info.Width) or (FFrame.Height <> FSource.Height);
+  if Resized then
   begin
     FreeSurface(FFrame);
-    if not CreateSurface(FFrame, Info.Width, Info.Height, ColorWhite) then
+    if not CreateSurface(FFrame, Info.Width, FSource.Height, ColorWhite) then
     begin
       FFrame := Default(TSurface);
       FHasFrame := False;
@@ -178,6 +231,7 @@ begin
   FInfo.DocumentHeight := Bounded(Info.DocumentHeight);
   FInfo.ViewportWidth := EnsureRange(Info.ViewportWidth, 0, Info.Width);
   FInfo.ViewportHeight := EnsureRange(Info.ViewportHeight, 0, Info.Height);
+  TakePortRows(Info, Resized);
   FHasFrame := True;
   if FScrolling then
   begin
@@ -234,11 +288,16 @@ begin
     Result := 0;
 end;
 
-{ The shift in whole pixels, no more than the viewport (past that the
-  whole viewport is unknown anyway). }
+{ The shift in whole pixels, no more than the viewport and the port
+  beyond it (past that the whole viewport is unknown anyway). }
 function TRemoteFrames.ShiftPixels: LongInt;
+var
+  Reach: Double;
 begin
-  Result := Round(EnsureRange(GetScrollShift, -FInfo.ViewportHeight, FInfo.ViewportHeight));
+  Reach := FInfo.ViewportHeight;
+  if FHasPort then
+    Reach := Reach + FInfo.PortRows;
+  Result := Round(EnsureRange(GetScrollShift, -Reach, Reach));
 end;
 
 { Opaque: a page's translucent canvas is shown over white. }
@@ -262,7 +321,9 @@ begin
   end;
   Moved := ShiftPixels;
   if Moved = 0 then
-    DrawSurface(Canvas, FFrame, MakeRectangle(0, 0, FFrame.Width, FFrame.Height), 0, 0, False, 255)
+    DrawSurface(Canvas, FFrame, MakeRectangle(0, 0, FFrame.Width, FInfo.Height), 0, 0, False, 255)
+  else if FHasPort then
+    PaintMoved(Canvas, Moved)
   else
   begin
     { The viewport part moved by the shift; the scroll bars stay. }
@@ -280,13 +341,43 @@ begin
       FillRectangle(Canvas, MakeRectangle(0, 0, Shown, -Moved), FillColor);
     end;
     if FFrame.Width > Shown then
-      DrawSurface(Canvas, FFrame, MakeRectangle(Shown, 0, FFrame.Width - Shown, FFrame.Height), Shown, 0,
+      DrawSurface(Canvas, FFrame, MakeRectangle(Shown, 0, FFrame.Width - Shown, FInfo.Height), Shown, 0,
         False, 255);
   end;
   if FFrame.Width < Width then
     FillRectangle(Canvas, MakeRectangle(FFrame.Width, 0, Width - FFrame.Width, Height), ColorWhite);
-  if FFrame.Height < Height then
-    FillRectangle(Canvas, MakeRectangle(0, FFrame.Height, Width, Height - FFrame.Height), ColorWhite);
+  if FInfo.Height < Height then
+    FillRectangle(Canvas, MakeRectangle(0, FInfo.Height, Width, Height - FInfo.Height), ColorWhite);
+end;
+
+{ The viewport moved by Moved rows from the display port (the page's
+  background past it), the fixed layer over it where it was, and the
+  rest of the picture (the scroll bars) as it is. }
+procedure TRemoteFrames.PaintMoved(var Canvas: TCanvas; Moved: LongInt);
+var
+  Shown, ViewportHeight, First, Last, Row: LongInt;
+begin
+  Shown := Min(FInfo.ViewportWidth, FFrame.Width);
+  ViewportHeight := FInfo.ViewportHeight;
+  { Viewport row R shows port row PortMargin + R + Moved. }
+  First := EnsureRange(-(FInfo.PortMargin + Moved), 0, ViewportHeight);
+  Last := EnsureRange(FInfo.PortRows - FInfo.PortMargin - Moved, First, ViewportHeight);
+  if First > 0 then
+    FillRectangle(Canvas, MakeRectangle(0, 0, Shown, First), FillColor);
+  if Last > First then
+  begin
+    Row := FInfo.PortTop + FInfo.PortMargin + First + Moved;
+    DrawSurface(Canvas, FFrame, MakeRectangle(0, Row, Shown, Last - First), 0, First, False, 255);
+  end;
+  if Last < ViewportHeight then
+    FillRectangle(Canvas, MakeRectangle(0, Last, Shown, ViewportHeight - Last), FillColor);
+  if FHasFixedLayer then
+    DrawSurface(Canvas, FFrame, MakeRectangle(0, FInfo.FixedTop, Shown, ViewportHeight), 0, 0, True, 255);
+  if FFrame.Width > Shown then
+    DrawSurface(Canvas, FFrame, MakeRectangle(Shown, 0, FFrame.Width - Shown, FInfo.Height), Shown, 0, False, 255);
+  if FInfo.Height > ViewportHeight then
+    DrawSurface(Canvas, FFrame, MakeRectangle(0, ViewportHeight, Shown, FInfo.Height - ViewportHeight), 0,
+      ViewportHeight, False, 255);
 end;
 
 end.

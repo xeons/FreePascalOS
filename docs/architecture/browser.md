@@ -721,7 +721,18 @@ wheel moves the last frame in the browser itself, within the document's
 size the last frame gave, and paints the page's background (the canvas
 colour each frame carries, white when it is not opaque) where nothing
 is known yet, as Firefox's APZ shows the background where it
-checkerboards. The browser keeps where the wheel took the page (an
+checkerboards. Most of the time something is known: the content process
+puts the display port its backing paints (half the view's height above
+and below the viewport, without the fixed boxes) and the fixed boxes'
+layer below the view's picture in the shared surface, and each frame
+says which port rows changed (`PortTop`, `PortRows`, `PortMargin`,
+`PortDamageTop`/`Bottom`, `FixedTop`, `FixedChanged` in the frame
+info, protocol version 5); moved, the browser shows the port's rows and
+draws the fixed layer over them where it was, so the page appears
+where the wheel takes it and fixed headers stay. A port or layer that
+does not fit its surface is ignored. Selections, the caret and inner
+scroll bars are drawn on the picture only and miss from a moved port
+until the renderer's frame. The browser keeps where the wheel took the page (an
 offset in device pixels, not a running shift): a frame that handled
 only some of the steps queued meanwhile is shown moved by the steps it
 still lacks, never by all of them again (the page over-scrolled and

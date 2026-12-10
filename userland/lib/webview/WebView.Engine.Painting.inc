@@ -43,7 +43,7 @@ end;
 procedure TWebEngineView.TakeLayoutDamage;
 var
   Index: Integer;
-  Whole: TRectangle;
+  Whole, Part: TRectangle;
 begin
   if (FLayout = nil) or (FPainter = nil) or (FBacking.Surface.Pixels = nil) then
     Exit;
@@ -52,15 +52,26 @@ begin
   if FBacking.Shifted or ((FBacking.Dirty.Count = 1) and RectanglesAreEqual(FBacking.Dirty.Areas[0], Whole)) then
     InvalidateViewport
   else
+  begin
+    { The fixed layer is painted whole when anything changed. }
+    if FBacking.HasFixedLayer and (FBacking.Dirty.Count > 0) then
+      InvalidateViewport;
     for Index := 0 to FBacking.Dirty.Count - 1 do
-      InvalidatePart(FBacking.Dirty.Areas[Index]);
+      if IntersectRectangles(FBacking.Dirty.Areas[Index], FBacking.ViewportArea, Part) then
+        InvalidatePart(OffsetRectangle(Part, 0, -FBacking.Margin));
+  end;
 end;
 
-{ The backing surface has the viewport's size; a new one is painted
-  whole. }
+{ The backing surface has the viewport's size (and the display port's
+  margins); a new one is painted whole. }
 procedure TWebEngineView.EnsureBacking;
 begin
-  FBacking.EnsureSize(ViewportPixelWidth, ViewportPixelHeight);
+  FBacking.EnsureSize(ViewportPixelWidth, ViewportPixelHeight, FDisplayPortMargin);
+end;
+
+procedure TWebEngineView.PaintDisplayPort;
+begin
+  PaintBacking;
 end;
 
 { Whether the list painted has fixed or sticky boxes (the list as built:
@@ -140,8 +151,12 @@ begin
   end;
   PaintBacking;
   if FBacking.Surface.Pixels <> nil then
-    DrawSurface(Canvas, FBacking.Surface, MakeRectangle(0, 0, FBacking.Surface.Width, FBacking.Surface.Height), 0,
-      0, False, AlphaOpaque);
+  begin
+    DrawSurface(Canvas, FBacking.Surface, FBacking.ViewportArea, 0, 0, False, AlphaOpaque);
+    if FBacking.HasFixedLayer then
+      DrawSurface(Canvas, FBacking.FixedLayer, MakeRectangle(0, 0, FBacking.FixedLayer.Width,
+        FBacking.FixedLayer.Height), 0, 0, True, AlphaOpaque);
+  end;
   { The overlays stay within the viewport, on a canvas of their own
     (the one given goes on to the scroll bars). }
   Overlay := Canvas;

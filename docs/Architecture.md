@@ -997,6 +997,7 @@ Web.Style, Web.Text, layout, painting, canvas, webrender, webbrowse
   - Paint damage ([in Painting and hit testing (Web.Paint)](architecture/web-layout.md#painting-and-hit-testing-webpaint))
   - Display list comparison ([in Painting and hit testing (Web.Paint)](architecture/web-layout.md#painting-and-hit-testing-webpaint))
   - Viewport backing ([in Painting and hit testing (Web.Paint)](architecture/web-layout.md#painting-and-hit-testing-webpaint))
+  - Display port ([in Painting and hit testing (Web.Paint)](architecture/web-layout.md#painting-and-hit-testing-webpaint))
   - Dirty areas ([in Painting and hit testing (Web.Paint)](architecture/web-layout.md#painting-and-hit-testing-webpaint))
   - Incremental display lists ([in Painting and hit testing (Web.Paint)](architecture/web-layout.md#painting-and-hit-testing-webpaint))
   - First paint and parser batches ([in Painting and hit testing (Web.Paint)](architecture/web-layout.md#painting-and-hit-testing-webpaint))

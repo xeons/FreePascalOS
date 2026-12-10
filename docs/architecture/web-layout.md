@@ -674,6 +674,23 @@ borders and clips resized, and checks every paint against the page
 painted whole, and every list built from the last one against a list
 built anew.
 
+**Display port.** With a margin (`EnsureSize`'s third argument; the
+content process asks for half the view's height, at most 1024 rows) the
+backing reaches that many rows above and below the viewport and paints
+them like the viewport, as Gecko paints a display port for APZ: scrolled
+into, they are already there, and a browser moving the picture while
+the renderer is busy has the page to show. The port holds only what
+scrolls (`TRasterLayers`: the raster leaves the fixed groups out, or
+draws only them over transparent pixels keeping the clips and groups
+around them); the fixed boxes go to a layer of the viewport's size,
+painted whole whenever the list or the layout's paint damage changed,
+which the view draws over the port's viewport rows and which stays put
+while the browser moves the port. Sticky boxes stay in the port and
+move with it until the renderer catches up (Firefox moves them on the
+compositor). `WebLayoutTest.BackingScroll` runs its fast scrolling with
+a port too, checking the port against what scrolls painted whole and
+the fixed layer against the fixed boxes painted whole.
+
 **Dirty areas** (`WebView.DirtyAreas`). Up to 24 rectangles, which may
 overlap; a new one joins another only when their bounding box is at
 most 1.25 times their two areas or wastes at most 64x64 pixels, so a
