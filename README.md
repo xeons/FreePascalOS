@@ -193,6 +193,17 @@ Inconsolata, the URW base 35 and Droid Sans Fallback, under the SIL OFL
 and Apache 2.0; `userland/data/fonts/MANIFEST` lists them), each family with
 its licence and source in the same directory.
 
+The browser's content blocker (`userland/lib/contentblocking`) translates
+the filter engine of uBlock Origin (https://github.com/gorhill/uBlock,
+Copyright (C) 2014-present Raymond Hill, GPLv3); the units derived from
+it say so in their headers. The filter lists the system disk carries
+(`/lib/contentblocking`, compiled at build time from a download, never
+kept in the repository) are uBlock Origin's own lists (GPLv3), EasyList
+and EasyPrivacy (GPLv3 or CC BY-SA 3.0, The EasyList authors) and the
+Online Malicious URL Blocklist (CC0, Curben); each list's licence note
+goes with it in `/lib/contentblocking/licences`. Lists whose terms do not
+allow redistribution (Peter Lowe's, Dan Pollock's) are never bundled.
+
 The `firmware/` folder holds firmware that devices load into themselves
 (it runs on the device, not in FreePascalOS), copied unmodified from the
 linux-firmware repository and laid out the same way: `firmware/WHENCE`

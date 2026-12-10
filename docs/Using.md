@@ -84,6 +84,19 @@ list` shows the groups, `settings list Notepad` a group's keys,
 set Terminal/FontSize 140` changes one; `settings delete -s Display`
 forgets the remembered display modes and scales.
 
+## Content blocking
+
+The browser blocks ads, trackers and malware with uBlock Origin's
+filters and its default lists (uBlock filters, EasyList, EasyPrivacy, the
+Online Malicious URL Blocklist), compiled into
+`/lib/contentblocking/default-filters.image` when the system is built
+(`make filter-lists` downloads the lists first; without them the browser
+blocks nothing). The browser setting `BlockContent` (on) turns it off:
+`settings set Browser/BlockContent false`. On the host, `webbrowse -b
+build/amd64/user/filters/default-filters.image URL` loads a page with
+blocking, and `make content-blocking-test` checks the engine against
+uBlock Origin's own cases.
+
 ## The system's log
 
 The log service keeps the System, Security, Application and Setup
