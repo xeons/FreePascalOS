@@ -61,7 +61,7 @@ const
     'input[type=color i] { box-sizing: border-box; width: 64px; height: 32px; padding: 4px;'#10 +
     '  background-color: ButtonFace; border: 2px outset ButtonBorder; }'#10 +
     'select { background-color: ButtonFace; border: 2px solid ButtonBorder; padding: 1px 4px; }'#10 +
-    'textarea { overflow: auto; font: 13px monospace; padding: 2px; }'#10 +
+    'textarea { overflow: auto; font: medium monospace; padding: 2px; }'#10 +
     'option, optgroup { display: none; }'#10 +
     { List boxes (Firefox's metrics): the options are rows. }
     'select:is([multiple], [size]):not([size="0"], [size="1"]) { padding: 1px 0; background-color: Field;'#10 +
