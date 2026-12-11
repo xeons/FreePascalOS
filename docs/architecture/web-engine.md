@@ -270,9 +270,16 @@ fragments) the parser constructs a defined custom element at once and
 runs the reactions after each insertion ("create an element for a
 token" with will execute script).
 
+**Form owners.** The parser associates a form-associated element with
+the form its form element pointer names when that form is not an
+ancestor (`<table><form><tr><td><input>`), as a weak link in the
+control's state (`Web.Dom.FormControls.AssociateParserForm`).
+`FormOwner` is HTML's "reset the form owner": the form attribute's form
+(or none), the nearest form ancestor, else that parser form while both
+share a tree; form.elements walks the form's whole tree.
+
 Not yet: the 2025 customizable `<select>` parser changes (the classic
-"in select" modes are implemented), form owners of form-associated
-elements.
+"in select" modes are implemented).
 
 ### The event loop
 

@@ -69,7 +69,8 @@ uses
   Css.PropertyIds,
   Css.ComputedStyle,
   Windowing.Protocol,
-  Web.Atoms;
+  Web.Atoms,
+  Web.Dom.FormControls;
 
 var
   AtomA, AtomArea, AtomInput, AtomButton, AtomSelect, AtomTextArea, AtomForm, AtomHref, AtomType, AtomDisabled,
@@ -198,28 +199,11 @@ begin
 end;
 
 function FormOwnerOf(Element: TElement): TElement;
-var
-  Id: string;
-  Node: TNode;
-  Found: TElement;
 begin
-  Result := nil;
   if Element = nil then
-    Exit;
-  Id := Element.AttributeValueOf(AtomFormAttribute);
-  if (Id <> '') and not Element.IsHtmlElement(AtomForm) and (Element.OwnerDocument <> nil) then
-  begin
-    Found := Element.OwnerDocument.GetElementById(Id);
-    if (Found <> nil) and Found.IsHtmlElement(AtomForm) then
-      Exit(Found);
-  end;
-  Node := Element.ParentNode;
-  while Node <> nil do
-  begin
-    if Node.IsElement and TElement(Node).IsHtmlElement(AtomForm) then
-      Exit(TElement(Node));
-    Node := Node.ParentNode;
-  end;
+    Result := nil
+  else
+    Result := FormOwner(Element);
 end;
 
 function PointerShapeForCursor(Box: TLayoutBox; OverText, OverLink: Boolean): LongWord;

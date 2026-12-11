@@ -238,3 +238,11 @@ var ariaSet = ariaElement.getAttribute("aria-label");
 ariaElement.ariaLabel = null;
 check("ARIA attributes reflect as nullable strings", ariaBefore[0] === null && ariaBefore[1] === null &&
   ariaSet === "label" && !ariaElement.hasAttribute("aria-label") && ariaElement.ariaLabel === null);
+var parsedForms = new DOMParser().parseFromString(
+  "<table><form id=pf><tr><td><input id=pi><input id=po form=other></td></tr></form></table><form id=other></form>",
+  "text/html");
+var parserForm = parsedForms.getElementById("pf");
+check("form owner from the parser's form element pointer",
+  parsedForms.getElementById("pi").form === parserForm && parserForm.elements.length === 1 &&
+  parsedForms.getElementById("po").form === parsedForms.getElementById("other") &&
+  (parsedForms.getElementById("pi").remove(), parserForm.elements.length === 0));

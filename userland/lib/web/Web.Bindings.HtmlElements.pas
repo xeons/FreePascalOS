@@ -90,6 +90,7 @@ type
   TFormElementsCollection = class(THtmlCollection)
   protected
     function Matches(Element: TElement): Boolean; override;
+    function TraversalRoot: TNode; override;
   end;
 
   { A fieldset's elements: the listed elements under it. }
@@ -119,6 +120,11 @@ function TFormElementsCollection.Matches(Element: TElement): Boolean;
 begin
   Result := IsListedElement(Element) and not (Element.IsHtmlElement(AtomInput) and (InputType(Element) = 'image')) and
     (FormOwner(Element) = Root);
+end;
+
+function TFormElementsCollection.TraversalRoot: TNode;
+begin
+  Result := Root.GetRootNode;
 end;
 
 function TFieldSetElementsCollection.Matches(Element: TElement): Boolean;

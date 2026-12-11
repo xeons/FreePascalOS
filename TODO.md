@@ -2194,7 +2194,7 @@ Part 1 (encodings, HTML parsing, DOM):
       modes are implemented)
 - [x] Declarative shadow roots (`<template shadowrootmode>`) and shadow trees
       in the DOM (slots, retargeting, composed events)
-- [ ] Form owners of form-associated elements (the parser's form pointer)
+- [x] Form owners of form-associated elements (the parser's form pointer, the form attribute)
 - [x] DOM core: nodes, mutation algorithms with validity checks, Attr nodes,
       ids, live NodeList/HTMLCollection, DOMTokenList, NamedNodeMap, cloning,
       comparison, namespaces, observer hooks, lifetime (references and

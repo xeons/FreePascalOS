@@ -210,7 +210,8 @@ implementation
 uses
   Web.Dom.Exceptions,
   Web.Html.ForeignContent,
-  Web.Html.Quirks;
+  Web.Html.Quirks,
+  Web.Dom.FormControls;
 
 constructor THtmlTreeBuilder.Create(Document: TDocument);
 begin
@@ -591,7 +592,16 @@ begin
     Attribute := @Token.Attributes[Index - 1];
     Result.AddAttributeFromParser(Attribute^.LocalName, Attribute^.NamespaceId, Attribute^.Value);
   end;
-  { Form owners of form-associated elements come with forms (phase 2). }
+  { "Associate element with the form element pointed to by the form
+    element pointer" for form-associated elements (a form whose controls
+    are not inside it: <table><form><tr><td><input>). }
+  if (FFormElement <> nil) and (Namespace = NamespaceHtml) and IntendedParent.IsElement and
+    ((Token.TagName = AtomInput) or (Token.TagName = AtomButton) or (Token.TagName = AtomSelect) or
+     (Token.TagName = AtomTextarea) or (Token.TagName = AtomFieldset) or (Token.TagName = AtomObject) or
+     (Token.TagName = AtomOutput) or (Token.TagName = AtomImg)) and
+    not FOpenElements.ContainsHtml(AtomTemplate) and not Result.HasAttributeAtom(AtomForm) and
+    (IntendedParent.GetRootNode = FFormElement.GetRootNode) then
+    AssociateParserForm(Result, FFormElement, TElement(IntendedParent));
 end;
 
 procedure THtmlTreeBuilder.InsertAt(Node, Parent, Before: TNode);

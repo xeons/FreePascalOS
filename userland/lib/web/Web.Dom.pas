@@ -946,6 +946,9 @@ type
     function Matches(Element: TElement): Boolean; virtual; abstract;
     { Children only (element.children) rather than all descendants. }
     function ChildrenOnly: Boolean; virtual;
+    { The subtree walked: Root's by default (form.elements walks the
+      form's whole tree, for controls associated from outside it). }
+    function TraversalRoot: TNode; virtual;
   public
     { OwnedByRoot: kept by the root itself (element.children), so it
       does not keep the root alive. }
