@@ -758,8 +758,9 @@ URL of the document whose script called it (relative URLs written into
 an about:blank frame resolve against its opener). Event handler IDL
 attributes and content attributes (`Web.Bindings.EventHandlers`) keep
 their functions in the target wrapper's handler slot; a content
-attribute is compiled as the body of `function on<type>(event)` when
-first needed and again after it changes; each target registers one
+attribute is compiled as the body of `function on<type>(event)` (made
+inside with statements over the document, the form owner and the element,
+the handler's scope chain) when first needed and again after it changes; each target registers one
 listener per handler type, keeping its place among the listeners;
 returning false cancels. `ParseDocument(Html)` parses a whole page with
 its scripts, then fires readystatechange, DOMContentLoaded and the
@@ -1164,8 +1165,7 @@ declaration block in place (the index points at it). Removed rules,
 replaced selectors and sheets of removed or reparsed `<style>` elements
 are retired and freed once the engine has indexed again.
 
-**Not done yet**: custom elements, ErrorEvent and onerror's arguments, the
-event handler scope chain (form, document), the unhandledrejection
+**Not done yet**: custom elements, ErrorEvent and onerror's arguments, the unhandledrejection
 event, XML parsing (DOMParser, XHR's responseXML), shadow DOM,
 TreeWalker, `<object>` and `<embed>` documents, frameset
 layout (`<frame>` loads but is laid out as an inline replaced box),
@@ -1271,8 +1271,7 @@ fills the screen with the page alone) and locks the pointer through the
 display server (see the web view and the display server's pointer
 lock); Escape leaves the lock, else fullscreen.
 
-**Not done yet**: ErrorEvent and onerror's arguments, the event handler
-scope chain (form, document), the unhandledrejection event, XML parsing
+**Not done yet**: ErrorEvent and onerror's arguments, the unhandledrejection event, XML parsing
 (DOMParser, XHR's responseXML), TreeWalker, `<object>` and `<embed>`
 documents, frameset layout (`<frame>` loads but is laid out as an
 inline replaced box), shared and service workers, synchronous
