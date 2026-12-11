@@ -562,7 +562,14 @@ an image, a script, a worker, a frame, a font - at a blob: URL gets a
 basic response from `SchemeFetch` (GET only). revokeObjectURL removes
 the entry, and a script context that goes revokes what it made.
 
-Not yet: ORB, bfcache,
+**Opaque response blocking.** A cross-origin no-cors response (opaque)
+for anything but a document or frame is refused as a network error
+(`Web.Fetch.OpaqueBlocking`) when no element could use it: a MIME type
+ORB never sniffs (PDF, archives, office documents, event streams),
+HTML, JSON or XML under nosniff, or a 206 of a type that is not media
+or an image. ORB's body sniffing for the rest is not done.
+
+Not yet: bfcache,
 pushState/replaceState (the entries have the slot), `<object>`/`<embed>`
 documents, animated images (the first frame is shown).
 

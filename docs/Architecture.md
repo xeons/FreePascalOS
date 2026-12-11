@@ -961,6 +961,7 @@ Atoms, encodings, the DOM, the HTML parser, event loop, fetching, navigation, sc
   - [Navigation](architecture/web-engine.md#navigation)
     - Subresource Integrity ([in Navigation](architecture/web-engine.md#navigation))
     - Blob URLs ([in Navigation](architecture/web-engine.md#navigation))
+    - Opaque response blocking ([in Navigation](architecture/web-engine.md#navigation))
     - Form submission ([in Navigation](architecture/web-engine.md#navigation))
   - [Script bindings](architecture/web-engine.md#script-bindings)
     - Tables from WebIDL ([in Script bindings](architecture/web-engine.md#script-bindings))

@@ -222,7 +222,8 @@ uses
   Web.Fetch.BlockingHook,
   Web.Fetch.ServiceWorkerHook,
   Web.Fetch.Integrity,
-  Web.Fetch.BlobUrls;
+  Web.Fetch.BlobUrls,
+  Web.Fetch.OpaqueBlocking;
 
 constructor TJobIdData.Create(Id: QWord);
 begin
@@ -1444,6 +1445,13 @@ begin
   begin
     Response.Free;
     FailJob(Job, 'blocked by nosniff: ' + Essence + ' for a ' + DestinationName(Request.Destination));
+    Exit;
+  end;
+  if (Response.ResponseType = ResponseTypeOpaque) and
+    OpaqueResponseBlocked(Essence, NoSniff, Response.Status, Request.Destination) then
+  begin
+    Response.Free;
+    FailJob(Job, 'blocked by ORB: ' + Essence + ' for a ' + DestinationName(Request.Destination));
     Exit;
   end;
   AdoptResponse(Job, Response);

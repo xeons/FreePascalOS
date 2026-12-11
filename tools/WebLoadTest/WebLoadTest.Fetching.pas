@@ -245,6 +245,27 @@ begin
   Consumer.Free;
 end;
 
+{ ORB: a cross-origin no-cors response no element could use (a PDF;
+  HTML under nosniff) never reaches the page; an image does. }
+procedure CheckOpaqueResponseBlocking(Client: TFetchClient);
+var
+  Consumer: TRecordingConsumer;
+begin
+  Environment.Site.AddRoute('orb.test/doc.pdf', 200, 'Content-Type: application/pdf', '%PDF-1.7');
+  Environment.Site.AddRoute('orb.test/page.html', 200, 'Content-Type: text/html|X-Content-Type-Options: nosniff',
+    '<p>secret');
+  Environment.Site.AddRoute('orb.test/pic.gif', 200, 'Content-Type: image/gif', 'GIF89a');
+  Consumer := RunFetch(NewRequest('https://orb.test/doc.pdf', Client, FetchModeNoCors, DestinationImage));
+  Check(Consumer.ResponseType = ResponseTypeError, 'orb: a cross-origin PDF for an image is blocked');
+  Consumer.Free;
+  Consumer := RunFetch(NewRequest('https://orb.test/page.html', Client, FetchModeNoCors, DestinationScript));
+  Check(Consumer.ResponseType = ResponseTypeError, 'orb: nosniff HTML for a script is blocked');
+  Consumer.Free;
+  Consumer := RunFetch(NewRequest('https://orb.test/pic.gif', Client, FetchModeNoCors, DestinationImage));
+  Check((Consumer.ResponseType = ResponseTypeOpaque) and Consumer.Succeeded, 'orb: a cross-origin image passes');
+  Consumer.Free;
+end;
+
 procedure CheckCors(Client: TFetchClient);
 var
   Consumer: TRecordingConsumer;
@@ -460,6 +481,7 @@ begin
     CheckBasicFetch(Client);
     CheckRedirects(Client);
     CheckCors(Client);
+    CheckOpaqueResponseBlocking(Client);
     CheckMixedContentAndHsts(Client);
     CheckSchemesAndSniffing(Client, FileClient);
     CheckPiecesAndCancel(Client);
