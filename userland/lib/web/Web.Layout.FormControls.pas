@@ -39,7 +39,7 @@ unit Web.Layout.FormControls;
 interface
 
 uses
-  Web.Layout.Boxes;
+  Web.Dom, Web.Layout.Boxes;
 
 const
   SelectArrowWidth = 18;
@@ -54,6 +54,14 @@ function DropDownSelectWidth(Box: TLayoutBox): Single;
 { Whether Box is a list box select's own box (multiple, or a size above
   1): its options are block children, shown size rows at a time. }
 function IsListBoxSelect(Box: TLayoutBox): Boolean;
+{ Whether Box is a file input's own box. }
+function IsFileInputBox(Box: TLayoutBox): Boolean;
+{ The text of a file input's button and of its label (Firefox's). }
+function FileSelectorButtonText: string;
+function FileInputLabel(Element: TElement): string;
+{ How much narrower than 12em a file input's label is (its label takes
+  at least that, as in Firefox). }
+function FileLabelShortfall(Box: TLayoutBox): Single;
 { A list box's content height: its rows (size, 4 when multiple has no
   size) of the first option's height; ContentHeight is all of them. }
 function ListBoxContentHeight(Box: TLayoutBox; ContentHeight: Single): Single;
@@ -61,13 +69,40 @@ function ListBoxContentHeight(Box: TLayoutBox; ContentHeight: Single): Single;
 implementation
 
 uses
-  SysUtils, Math, Web.Dom, Web.Atoms, Web.Dom.FormControls, Css.PropertyIds, Css.Keywords, Web.Text.FontInstances,
+  SysUtils, Math, Web.Atoms, Web.Dom.FormControls, Css.PropertyIds, Css.Keywords, Web.Text.FontInstances,
   Web.Layout.Values;
 
 function IsSelectElementBox(Box: TLayoutBox): Boolean;
 begin
   Result := (Box.Node <> nil) and Box.Node.IsElement and not (bfAnonymous in Box.Flags) and (Box.Kind <> bkText) and
     TElement(Box.Node).IsHtmlElement(AtomSelect);
+end;
+
+function IsFileInputBox(Box: TLayoutBox): Boolean;
+begin
+  Result := (Box.Node <> nil) and Box.Node.IsElement and not (bfAnonymous in Box.Flags) and (Box.Kind <> bkText) and
+    IsFileInput(TElement(Box.Node));
+end;
+
+function FileSelectorButtonText: string;
+begin
+  Result := 'Browse'#$E2#$80#$A6;
+end;
+
+function FileInputLabel(Element: TElement): string;
+begin
+  if Element.HasAttribute('multiple') then
+    Result := 'No files selected.'
+  else
+    Result := 'No file selected.';
+end;
+
+function FileLabelShortfall(Box: TLayoutBox): Single;
+var
+  Text: string;
+begin
+  Text := FileInputLabel(TElement(Box.Node));
+  Result := Max(0, 12 * Box.Style.FontSize - TextFontOf(Box.Style).MeasureText(Text, 1, Length(Text)));
 end;
 
 function IsListBoxSelect(Box: TLayoutBox): Boolean;

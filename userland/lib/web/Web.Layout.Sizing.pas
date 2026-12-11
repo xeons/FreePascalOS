@@ -302,6 +302,11 @@ begin
     begin
       MinWidth := Max(MinWidth, DropDownSelectWidth(Box));
       MaxWidth := Max(MaxWidth, MinWidth);
+    end
+    else if IsFileInputBox(Box) then
+    begin
+      MinWidth := MinWidth + FileLabelShortfall(Box);
+      MaxWidth := MaxWidth + FileLabelShortfall(Box);
     end;
   end;
   MinWidth := MinWidth + Edges;

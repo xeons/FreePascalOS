@@ -80,6 +80,7 @@ type
       Flag: TBoxFlag);
     procedure AddMarker(Parent: TLayoutBox; Element: TElement);
     procedure AddControlContent(Box: TLayoutBox; Element: TElement);
+    procedure AddFileSelectorButton(Box: TLayoutBox; Element: TElement);
     procedure AddDefaultSummary(Parent: TLayoutBox; Details: TElement);
     procedure FixUpBlockContainer(Box: TLayoutBox);
     procedure FixUpFlexContainer(Box: TLayoutBox);
@@ -543,7 +544,10 @@ begin
     else if InputType = 'reset' then
       Value := 'Reset'
     else if InputType = 'file' then
-      Value := 'Browse...'
+    begin
+      AddFileSelectorButton(Box, Element);
+      Value := FileInputLabel(Element);
+    end
     else
       Value := ' ';
   end
@@ -567,6 +571,40 @@ begin
   Text.IsGenerated := True;
   Text.GeneratedText := Value;
   Box.AppendChild(Text);
+end;
+
+{ A file input's button (its ::file-selector-button), before the label
+  with the chosen files. }
+procedure TBoxTreeBuilder.AddFileSelectorButton(Box: TLayoutBox; Element: TElement);
+var
+  ButtonStyle: TCssComputedStyle;
+  Button: TLayoutBox;
+  Text: TTextBox;
+  Display: TCssKeyword;
+begin
+  ButtonStyle := NodeDataOf(Element)^.FileButtonStyle;
+  if ButtonStyle = nil then
+    Exit;
+  Display := DisplayKeyword(ButtonStyle);
+  if Display = kwNone then
+    Exit;
+  if KeywordIn(Display, [kwInline, kwContents]) then
+  begin
+    Button := TLayoutBox.Create(bkInline, Element, ButtonStyle);
+    Include(Button.Flags, bfInlineLevel);
+  end
+  else
+  begin
+    Button := TLayoutBox.Create(bkBlock, Element, ButtonStyle);
+    Button.Flags := Button.Flags + [bfInlineLevel, bfNewFormattingContext, bfChildrenInline];
+  end;
+  Include(Button.Flags, bfAnonymous);
+  Text := TTextBox.Create(bkText, nil, ButtonStyle);
+  Text.Flags := Text.Flags + [bfInlineLevel, bfAnonymous];
+  Text.IsGenerated := True;
+  Text.GeneratedText := FileSelectorButtonText;
+  Button.AppendChild(Text);
+  Box.AppendChild(Button);
 end;
 
 { The node's existing box if nothing about it changed (it is moved over

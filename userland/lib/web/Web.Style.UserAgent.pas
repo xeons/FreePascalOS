@@ -61,6 +61,11 @@ const
     'input[type=color i] { box-sizing: border-box; width: 64px; height: 32px; padding: 4px;'#10 +
     '  background-color: ButtonFace; border: 2px outset ButtonBorder; }'#10 +
     'select { background-color: ButtonFace; border: 2px solid ButtonBorder; padding: 1px 4px; }'#10 +
+    { A file input is its button and a label (Firefox's metrics). }
+    'input[type=file i] { padding: 0; border: none; background-color: transparent; color: inherit;'#10 +
+    '  white-space: nowrap; overflow: clip; }'#10 +
+    'input[type=file i]::file-selector-button { display: inline-block; margin-inline-end: 5px; font: 1em sans-serif;'#10 +
+    '  background-color: ButtonFace; color: ButtonText; border: 2px outset ButtonBorder; padding: 1px 4px; }'#10 +
     'textarea { overflow: auto; font: medium monospace; padding: 2px; }'#10 +
     'option, optgroup { display: none; }'#10 +
     { List boxes (Firefox's metrics): the options are rows. }
