@@ -453,7 +453,8 @@ createImageBitmap of a video, and the native controls painted. It is
 not part of make test: its fixtures come from the host's ffmpeg (VP9,
 VP8, AV1 and Opus encoders the tree does not have). webbrowse and
 wptrun link libwebmedia too (`WebBrowse.Media`), so WPT's media tests
-run on the host: media-source 428 of 702 subtests (H.264/AAC media,
+run on the host: html/semantics/embedded-content/media-elements 465 of
+916 subtests; media-source 428 of 702 subtests (H.264/AAC media,
 workers and MSE-for-WebCodecs are most of the rest).
 
 ## Video decoders (libvideo: VP8 and VP9)
