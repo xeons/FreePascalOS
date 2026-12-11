@@ -390,6 +390,9 @@ type
     function KeyDown(Code, Character, Modifiers: LongWord): Boolean; override;
     procedure KeyUp(Code, Modifiers: LongWord); override;
     procedure FocusChanged; override;
+    { Moved into another window (a tab torn off): the page goes on as it
+      is; the view's size and frame are given again. }
+    procedure WindowChanged; override;
     procedure ContextMenu(X, Y: LongInt; FromKeyboard: Boolean); override;
     { Files dragged over the page: a file input under the drop takes them. }
     function DragOver(Data: TDragData; X, Y: LongInt; Modifiers: LongWord): TDropEffect; override;

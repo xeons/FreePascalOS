@@ -90,6 +90,13 @@ begin
   end;
 end;
 
+procedure TWebView.WindowChanged;
+begin
+  inherited WindowChanged;
+  SendGeometryIfChanged;
+  Invalidate;
+end;
+
 { The view's page moves to a process of Site (a new view there); False
   when there is none to be had (the page runs in the program then). }
 function TWebView.EnsureProcessFor(const Site: string): Boolean;

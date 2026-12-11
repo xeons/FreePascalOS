@@ -395,8 +395,13 @@ to bottom:
   turning ring, title, close button; the new tab button after the last
   tab, the list of all tabs at the right, arrows and the wheel when
   tabs no longer fit at 100 units; drag a tab along to reorder it, down
-  off the window to give it a window of its own (its entries go along;
-  the page loads again there); a double click on the empty part opens a
+  off the window to give it a window of its own, or onto another
+  window's tab strip to move it there (`MoveTornTab`: the `TWebView`
+  itself is reparented into the other window, `AdoptTab`, so the page
+  goes on live - its content process connection, scroll position, form
+  text, history and scripts; nothing loads again; a window's only tab
+  moves only onto another window, which closes the emptied one, not
+  remembered among closed windows); a double click on the empty part opens a
   tab; the tab context menu (New Tab, Reload Tab, Reload All Tabs, Close
   Other Tabs, Bookmark This Tab, Bookmark All Tabs..., Undo Close Tab,
   Close Tab);

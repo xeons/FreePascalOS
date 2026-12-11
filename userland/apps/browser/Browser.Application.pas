@@ -96,6 +96,9 @@ type
     { A new window with a tab per address (none: the home pages); the
       window (a TBrowserWindow). }
     function NewWindow(const Addresses: TStringArray): TObject;
+    { A window with no tabs yet at the given place and size (a torn-off
+      tab is put in it). }
+    function NewEmptyWindow(Left, Top, Width, Height: LongInt): TObject;
     { A window from the session (a closed one brought back). }
     function RestoreWindow(constref Window: TSessionWindow): TObject;
     { The window is closing: remembered among the closed ones. }
@@ -328,6 +331,19 @@ begin
   Result := Window;
 end;
 
+function TBrowserApplication.NewEmptyWindow(Left, Top, Width, Height: LongInt): TObject;
+var
+  Browser: TBrowserWindow;
+begin
+  Browser := TBrowserWindow.Create;
+  FWindows.Add(Browser);
+  FActiveWindow := Browser;
+  Browser.MoveTo(Left, Top);
+  Browser.SetClientSize(Width, Height);
+  Say('windows ' + IntToStr(FWindows.Count));
+  Result := Browser;
+end;
+
 function TBrowserApplication.RestoreWindow(constref Window: TSessionWindow): TObject;
 var
   Browser: TBrowserWindow;
@@ -390,7 +406,8 @@ begin
   Index := FWindows.IndexOf(Window);
   if Index < 0 then
     Exit;
-  if not FQuitting and (FWindows.Count > 1) and not FPrivate then
+  { A window whose last tab moved to another window is not remembered. }
+  if not FQuitting and (FWindows.Count > 1) and not FPrivate and (TBrowserWindow(Window).TabCount > 0) then
     RememberClosedWindow(FSession, TBrowserWindow(Window).CaptureSession, NowUnix);
   FWindows.Delete(Index);
   if FActiveWindow = Window then
