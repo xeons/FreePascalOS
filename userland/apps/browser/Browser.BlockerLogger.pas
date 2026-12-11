@@ -214,7 +214,7 @@ begin
     Event := BlockerService.LogEvent(Index);
     ListName := '';
     if (Event.Source = SourceStaticFilter) or (Event.Kind <> EventRequest) then
-      ListName := BlockerService.ListTitle(BlockerService.ListOfFilter(Event.Filter));
+      ListName := BlockerService.Lists.ListTitle(BlockerService.Lists.ListOfFilter(Event.Filter));
     if Event.Filter = '' then
       ListName := '';
     if not Wanted(Event, Words, ListName) then

@@ -315,7 +315,7 @@ var
   Catalogue: TFilterListCatalogue;
   Entry: TFilterListEntry;
 begin
-  Catalogue := BlockerService.Catalogue;
+  Catalogue := BlockerService.Lists.Catalogue;
   Top := FLists.TopIndex;
   FLists.Items.Clear;
   FListIds := nil;
@@ -331,8 +331,8 @@ begin
       Entry := Catalogue.Entry(Index);
       if Entry.Group <> Groups[Group] then
         Continue;
-      Row := FLists.Items.Add(ListLine(Entry, BlockerService.States.Find(Entry.Id)));
-      FLists.Checked[Row] := BlockerService.States.IsEnabled(Entry.Id);
+      Row := FLists.Items.Add(ListLine(Entry, BlockerService.Lists.States.Find(Entry.Id)));
+      FLists.Checked[Row] := BlockerService.Lists.States.IsEnabled(Entry.Id);
       if FLists.Checked[Row] then
         Inc(OnCount);
       Insert(Entry.Id, FListIds, Length(FListIds));
@@ -341,8 +341,8 @@ begin
   if Top < FLists.Items.Count then
     FLists.TopIndex := Top;
   FLists.Invalidate;
-  if BlockerService.Status <> '' then
-    FListStatus.Text := BlockerService.Status
+  if BlockerService.Lists.Status <> '' then
+    FListStatus.Text := BlockerService.Lists.Status
   else
     FListStatus.Text := IntToStr(OnCount) + ' lists in use out of ' + IntToStr(Catalogue.Count) + '.';
 end;
@@ -351,19 +351,19 @@ procedure TDashboardWindow.ListChecked(Sender: TControl; Index: LongInt; Checked
 begin
   if (Index < 0) or (Index > High(FListIds)) or (FListIds[Index] = '') then
     Exit;
-  BlockerService.SetListEnabled(FListIds[Index], Checked);
+  BlockerService.Lists.SetListEnabled(FListIds[Index], Checked);
   Say('blocker-list ' + FListIds[Index] + ' ' + BoolToStr(Checked, 'on', 'off'));
 end;
 
 procedure TDashboardWindow.UpdateClicked(Sender: TControl);
 begin
-  BlockerService.UpdateLists(True);
+  BlockerService.Lists.UpdateLists(True);
   Say('blocker-update');
 end;
 
 procedure TDashboardWindow.AddListClicked(Sender: TControl);
 begin
-  if not BlockerService.AddCustomList(Trim(FCustomUrl.Text)) then
+  if not BlockerService.Lists.AddCustomList(Trim(FCustomUrl.Text)) then
   begin
     ShowMessageBox('Add a List', 'That is not the address of a list (or the list is there already).', MessageOk,
       SignWarning, Self);
@@ -379,7 +379,7 @@ begin
   Index := FLists.ItemIndex;
   if (Index < 0) or (Index > High(FListIds)) or (FListIds[Index] = '') then
     Exit;
-  BlockerService.RemoveCustomList(FListIds[Index]);
+  BlockerService.Lists.RemoveCustomList(FListIds[Index]);
 end;
 
 procedure TDashboardWindow.ServiceChanged(Change: TBlockerChange);

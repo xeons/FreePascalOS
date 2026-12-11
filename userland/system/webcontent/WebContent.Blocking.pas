@@ -157,6 +157,10 @@ begin
   end;
 end;
 
+var
+  { The last policy the browser sent. }
+  PolicyText: string;
+
 function HandleBlockingMessage(Message: TIpcMessage): Boolean;
 begin
   Result := True;
@@ -166,7 +170,11 @@ begin
         if Length(Message.Handles) > 0 then
         begin
           if not UseFilterImageHandle(Message.Handles[0]) then
-            WriteLn(StdErr, 'webcontent: the new filter image does not map');
+            WriteLn(StdErr, 'webcontent: the new filter image does not map')
+          else if (PolicyText <> '') and (ContentBlocker <> nil) then
+            { A blocker made by this image (it was off when the process
+              started) takes the policy that came before. }
+            ContentBlocker.UsePolicyText(PolicyText);
           { The mapping outlives the handle. }
           CloseHandle(Message.Handles[0]);
           Message.Handles := nil;
@@ -175,8 +183,9 @@ begin
       end;
     IpcSetBlockingPolicy:
       begin
+        PolicyText := DecodeText(Message.Payload);
         if ContentBlocker <> nil then
-          ContentBlocker.UsePolicyText(DecodeText(Message.Payload));
+          ContentBlocker.UsePolicyText(PolicyText);
       end;
   else
     Result := False;

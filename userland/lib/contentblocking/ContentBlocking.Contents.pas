@@ -65,7 +65,8 @@ uses
   ContentBlocking.Events,
   ContentBlocking.Resources,
   ContentBlocking.Modifiers,
-  ContentBlocking.Scriptlets;
+  ContentBlocking.Scriptlets,
+  ContentBlocking.ListIncludes;
 
 implementation
 

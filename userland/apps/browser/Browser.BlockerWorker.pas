@@ -35,7 +35,8 @@ uses
   SysUtils,
   Classes,
   Windowing.Messages,
-  ContentBlocking.UserImages;
+  ContentBlocking.UserImages,
+  ContentBlocking.ListIncludes;
 
 type
   TBlockerJobKind = (JobDownload, JobCompile);
@@ -83,24 +84,12 @@ type
     procedure Stop;
   end;
 
-{ Puts the "!#include" files of the list's own host in their place
-  (Fetch gives a file's text, '' when it cannot be had). }
-type
-  TFetchText = function(const Url: string; out Text: string; out Error: string): Boolean of object;
-
-function ResolveIncludes(const Url, Text: string; Fetch: TFetchText; Depth: Integer = 0): string;
-
 implementation
 
 uses
-  Url.Records,
-  Url.Parser,
   Http.Client,
   Http.Results,
   WebView.Network;
-
-const
-  MaximumIncludeDepth = 3;
 
 type
   TFetcher = class
@@ -137,51 +126,6 @@ begin
     Exit(False);
   end;
   Result := True;
-end;
-
-function HostOf(const Url: string): string;
-var
-  Parsed: TUrlRecord;
-begin
-  Result := '';
-  if ParseUrl(Url, Parsed) then
-    Result := SerializeHost(Parsed.Host);
-end;
-
-function ResolveIncludes(const Url, Text: string; Fetch: TFetchText; Depth: Integer): string;
-var
-  Lines: TStringList;
-  Index: Integer;
-  Line, Name, Included, IncludedText, Error: string;
-  Base, Target: TUrlRecord;
-begin
-  if Pos('!#include ', Text) = 0 then
-    Exit(Text);
-  Result := '';
-  Lines := TStringList.Create;
-  try
-    Lines.Text := Text;
-    ParseUrl(Url, Base);
-    for Index := 0 to Lines.Count - 1 do
-    begin
-      Line := Lines[Index];
-      if Copy(Line, 1, 10) <> '!#include ' then
-      begin
-        Result := Result + Line + #10;
-        Continue;
-      end;
-      Name := Trim(Copy(Line, 11, Length(Line)));
-      { Only files of the list's own host, as uBO allows. }
-      if (Depth >= MaximumIncludeDepth) or not ParseUrl(Name, Base, Target) or
-         (SerializeHost(Target.Host) <> HostOf(Url)) then
-        Continue;
-      Included := SerializeUrl(Target);
-      if Fetch(Included, IncludedText, Error) then
-        Result := Result + ResolveIncludes(Included, IncludedText, Fetch, Depth + 1) + #10;
-    end;
-  finally
-    Lines.Free;
-  end;
 end;
 
 constructor TBlockerWorker.Create(Receiver: TMessageReceiver; Code: LongWord);

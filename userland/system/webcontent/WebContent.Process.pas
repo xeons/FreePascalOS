@@ -85,6 +85,7 @@ uses
   WebContent.IndexedDb,
   Web.Workers.ServiceWorkers,
   WebView.ContentBlocking,
+  Http.PublicSuffixes,
   WebContent.Blocking,
   WebContent.Views,
   WebContent.Sandbox,
@@ -426,7 +427,11 @@ begin
   begin
     StartContentBlocking(Options.FilterImage);
     StartBlockingReports;
-  end;
+  end
+  else
+    { The blocker may be turned on later (its image comes as a handle):
+      the public suffixes it needs cannot be read in the sandbox. }
+    RegistrableDomainOf('example.com');
   Hello := EnterSandbox(Options.Sandbox, Options.MemoryLimitMegabytes);
   WriteLn(StdErr, 'webcontent: ', CurrentProcessId, ' for ', Options.Site, ': ', Hello);
   Runner := TContentProcessRunner.Create(Options);
