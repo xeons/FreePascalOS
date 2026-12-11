@@ -458,6 +458,8 @@ begin
     Exit;
   NoteUserGesture;
   SetFocus;
+  if (Button = ButtonLeft) and (FPainter <> nil) and InnerBarPress(X, Y) then
+    Exit;
   FLastPointerX := X;
   FLastPointerY := Y;
   if FPainter = nil then
@@ -538,7 +540,10 @@ begin
   begin
     SetFocusedElement(Control, False);
     if (FormControlKindOf(Control) = FormControlRange) and Control.IsConnected then
-      StartRangeDrag(Control, X);
+      StartRangeDrag(Control, X)
+    else if (Control = FFocusedElement) and (FormControlKindOf(Control) in [FormControlText, FormControlPassword,
+      FormControlTextArea]) then
+      PressInField(Control, X, Y);
     Exit;
   end;
   if Link <> nil then
@@ -547,14 +552,18 @@ begin
     Exit;
   end;
   { Inside a frame its document has the focus (no element of it); its
-    text is not selected. }
+    text is selected apart (WebView.Engine.FrameSelection.inc). }
   if InFrame then
   begin
     SetFocusedElement(nil, False);
-    ClearSelection;
+    if (Hit.Node <> nil) and (Hit.Node.NodeDocument <> nil) then
+      PressInFrameText(Hit.Node.NodeDocument, X, Y)
+    else
+      ClearSelection;
     Exit;
   end;
   SetFocusedElement(nil, False);
+  EndFrameSelection;
   { The handlers above (mousedown, focus and blur) may have changed the
     document or laid it out: the place in the text is found now, in the
     index as the layout is now. }
@@ -590,6 +599,8 @@ begin
   FLastPointerY := Y;
   if FPainter = nil then
     Exit;
+  if InnerBarDrag(X, Y) then
+    Exit;
   if FPressButton = ButtonLeft then
   begin
     if not FDragged and MovedPast(X, Y, FPressX, FPressY) then
@@ -601,6 +612,8 @@ begin
       MoveRangeTo(FRangeControl, X);
       Exit;
     end;
+    if DragInField(X, Y) then
+      Exit;
     if FSelecting and FDragged and (FPressButton = ButtonLeft) then
     begin
       { Dragging past the top or bottom scrolls (and goes on scrolling
@@ -652,6 +665,10 @@ begin
   inherited PointerUp(X, Y, Button);
   FLastPointerX := X;
   FLastPointerY := Y;
+  if (Button = ButtonLeft) and InnerBarRelease then
+    Exit;
+  if Button = ButtonLeft then
+    FFieldSelecting := False;
   FButtonsHeld := FButtonsHeld and not ButtonsBitOf(Button);
   if FPainter = nil then
     Exit;

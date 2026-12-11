@@ -41,6 +41,16 @@ begin
     Result := TabAt(FActive);
 end;
 
+function TBrowserWindow.CloseTabOfView(View: TWebView): Boolean;
+var
+  Index: Integer;
+begin
+  Index := TabOfView(View);
+  Result := Index >= 0;
+  if Result then
+    CloseTab(Index);
+end;
+
 function TBrowserWindow.ActiveView: TWebView;
 begin
   if ActiveTab = nil then
@@ -108,25 +118,30 @@ begin
     OpenTab(Addresses[Index], Index = 0);
 end;
 
-procedure TBrowserWindow.OpenUrl(const Url: string; Disposition: TLinkDisposition);
+function TBrowserWindow.OpenUrl(const Url: string; Disposition: TLinkDisposition): TWebView;
 var
   Pages: TStringArray;
+  Tab: TBrowserTab;
 begin
+  Result := nil;
+  Tab := nil;
   case Disposition of
     LinkInNewTab:
-      OpenTab(Url, BrowserApp.Settings.SwitchToNewTabs or (FTabs.Count = 0));
+      Tab := OpenTab(Url, BrowserApp.Settings.SwitchToNewTabs or (FTabs.Count = 0));
     LinkInBackgroundTab:
-      OpenTab(Url, False);
+      Tab := OpenTab(Url, False);
     LinkInNewWindow:
       begin
         Pages := nil;
         SetLength(Pages, 1);
         Pages[0] := Url;
-        BrowserApp.NewWindow(Pages);
+        Result := TBrowserWindow(BrowserApp.NewWindow(Pages)).ActiveView;
       end;
   else
     GoToAddress(Url);
   end;
+  if Tab <> nil then
+    Result := Tab.View;
 end;
 
 procedure TBrowserWindow.ActivateTab(Index: Integer);
@@ -183,6 +198,7 @@ begin
     FActive := Min(Index, FTabs.Count - 1);
   BlockerService.ViewGone(Tab.View);
   BlockerViewGone(Tab.View);
+  PopupWatch.ViewGone(Tab.View);
   Tab.View.Free;
   Tab.Free;
   FActive := EnsureRange(FActive, 0, FTabs.Count - 1);

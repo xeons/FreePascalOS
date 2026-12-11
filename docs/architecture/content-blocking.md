@@ -208,8 +208,13 @@ are snapshots.
 
 **Pop-ups.** `window.open` and links that open a new tab or window
 (`WebView.Engine`) ask `JudgePopup`: `$popup` filters on the new page,
-`$popunder` filters on the opener (uBO's fuller popunder logic, which
-watches the opener tab, is not translated).
+`$popunder` filters on the opener. As uBO does, the browser then
+watches the pop-up and its opener (`Browser.PopupWatch`): whenever
+either goes to another address within ten seconds of the last check
+(the ten seconds start again), the pop-up is judged against `$popup`
+filters and the opener against `$popunder` ones (`JudgePopunder`, which
+also counts a `$popup` filter naming the opener's own hostname), and
+the tab or window found blocked is closed.
 
 **Element hiding.** `CosmeticSheetProvider` (`Web.Layout.Resources`)
 gives a document its sheets when its resources are made, at user origin:

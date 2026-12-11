@@ -123,6 +123,9 @@ begin
   begin
     SetFocusedElement(Control, FFocusVisible and (Control = FFocusedElement));
     InvalidateViewport;
+    { A date or time field drops its picker and still takes typing. }
+    if IsFieldPicker(FormPickerKindFor(Control)) then
+      OpenFormPicker(Control);
     Exit;
   end;
   { The click's listeners may remove the control or move the focus away
@@ -151,6 +154,9 @@ begin
       FormControlSelect:
         if Control.IsConnected then
           OpenSelectMenu(Control);
+      FormControlColor, FormControlFile:
+        if Control.IsConnected then
+          OpenFormPicker(Control);
     end;
   finally
     Control.Release;

@@ -44,6 +44,7 @@ begin
   FScriptLayout := TDocumentScriptLayout.Create;
   TDocumentScriptLayout(FScriptLayout).OnScrolled := @ScriptScrolled;
   FSelection := TPageSelection.Create;
+  FFrameSelection := TPageSelection.Create;
   FFieldEditor := TTextFieldEditor.Create;
   FFieldEditor.OnEdited := @FireInputEvent;
   FFieldEditor.OnSelectionMoved := @FieldSelectionMoved;
@@ -67,6 +68,7 @@ end;
 
 destructor TWebEngineView.Destroy;
 begin
+  ForgetFormPickerAnswer(Self);
   FLoopTimer.Free;
   FFrameTimer.Free;
   if FPage <> nil then
@@ -84,6 +86,7 @@ begin
   FSink.Free;
   FScriptLayout.Free;
   FSelection.Free;
+  FFrameSelection.Free;
   FFieldEditor.Free;
   FFavicon.Free;
   FSelectMenu.Free;
@@ -182,6 +185,12 @@ begin
   if FSelectElement <> nil then
     FSelectElement.Release;
   FSelectElement := nil;
+  if FPickerElement <> nil then
+    FPickerElement.Release;
+  FPickerElement := nil;
+  if FBarDragNode <> nil then
+    FBarDragNode.Release;
+  FBarDragNode := nil;
   if FPendingFragment <> nil then
     FPendingFragment.Release;
   FPendingFragment := nil;
@@ -192,6 +201,12 @@ procedure TWebEngineView.ReleaseDocument;
 begin
   ForgetElements;
   FSelection.Attach(nil, nil, nil);
+  FFrameSelection.Attach(nil, nil, nil);
+  FFrameSelectionLayout := nil;
+  FFrameSelectionPainter := nil;
+  if FSelectionDocument <> nil then
+    FSelectionDocument.Release;
+  FSelectionDocument := nil;
   FSelecting := False;
   TDocumentScriptLayout(FScriptLayout).Layout := nil;
   TDocumentScriptLayout(FScriptLayout).Painter := nil;
@@ -390,6 +405,7 @@ begin
     RequestFrame;
   EnsureBacking;
   TakeLayoutDamage;
+  LoadLazyImagesNearViewport;
   { Tasks the frame queued (animation frame callbacks, events). }
   if FPage.Loop.HasReadyTask then
     PostWake;

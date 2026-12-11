@@ -154,6 +154,11 @@ type
       OpenerUrl (window.open, a target=_blank link), is blocked:
       "$popup" filters on Url, "$popunder" filters on the opener. }
     function JudgePopup(const Url, OpenerUrl: string): Boolean;
+    { uBO's popunder test of an opener that went to OpenerUrl while its
+      pop-up shows PopupUrl: a "$popunder" filter on the opener, or a
+      "$popup" filter that names the opener's hostname (not a broad one,
+      as uBO tells them). True: close the opener. }
+    function JudgePopunder(const OpenerUrl, PopupUrl: string): Boolean;
     { The script running the page's scriptlets ('' for none). }
     function ScriptletCodeFor(constref Filters: TPageFilters): string;
     property Image: TFilterImage read FImage;
@@ -589,6 +594,52 @@ begin
   finally
     LeaveCriticalSection(FLock);
   end;
+end;
+
+function TContentBlocker.JudgePopunder(const OpenerUrl, PopupUrl: string): Boolean;
+var
+  Event: TBlockingEvent;
+  Hostname, FilterText: string;
+begin
+  Result := False;
+  if not FEnabled then
+    Exit;
+  if (Copy(OpenerUrl, 1, 7) <> 'http://') and (Copy(OpenerUrl, 1, 8) <> 'https://') then
+    Exit;
+  Hostname := HostnameFromUrl(OpenerUrl);
+  if Hostname = '' then
+    Exit;
+  Event := NewEvent(OpenerUrl, PopupUrl, HostnameFromUrl(PopupUrl), RequestPopunder);
+  EnterCriticalSection(FLock);
+  try
+    if FPolicy.IsTrusted(OpenerUrl) or (FMatcher = nil) or DocumentExceptedLocked(OpenerUrl) then
+      Exit;
+    Result := JudgeUrlLocked(OpenerUrl, PopupUrl, RequestPopunder, 'GET', FilterText);
+    if not Result then
+    begin
+      { The opener judged as the newly opened page: only a filter that
+        touches its hostname counts. }
+      if Copy(Hostname, 1, 4) = 'www.' then
+        Delete(Hostname, 1, 4);
+      Result := JudgeUrlLocked(OpenerUrl, PopupUrl, RequestPopup, 'GET', FilterText) and
+        (Pos(Hostname, Copy(FilterText, 1, Pos('$', FilterText + '$') - 1)) > 0);
+    end;
+    if Result then
+    begin
+      Inc(FBlockedCount);
+      Event.Source := SourceStaticFilter;
+      Event.Filter := FilterText;
+    end;
+  finally
+    LeaveCriticalSection(FLock);
+  end;
+  if Result then
+  begin
+    Event.Outcome := OutcomeBlocked;
+    ReportEvent(Event);
+  end;
+  if Assigned(FOnNotice) then
+    FOnNotice(OpenerUrl, PopupUrl, RequestPopunder, Result, Event.Filter);
 end;
 
 function TContentBlocker.JudgePopup(const Url, OpenerUrl: string): Boolean;

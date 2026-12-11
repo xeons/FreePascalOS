@@ -85,6 +85,8 @@ uses
   WebIpc.SharedSurfaces,
   WebView.Types,
   WebView.Engine,
+  WebView.FormPickers,
+  Controls.DragData,
   WebView.ContentProcess,
   WebView.PromptSheet,
   WebView.RecoveryPanels,
@@ -328,6 +330,8 @@ type
     procedure TakeFavicon(Message: TIpcMessage);
     procedure TakeContextMenu(Message: TIpcMessage);
     procedure TakePopupMenu(Message: TIpcMessage);
+    procedure TakeFormPicker(Message: TIpcMessage);
+    procedure FormPickerAnswered(constref Answer: TFormPickerAnswer);
     procedure TakeOpenUrl(Message: TIpcMessage);
     procedure TakeDialog(Message: TIpcMessage);
     procedure TakeLinkClicked(Message: TIpcMessage);
@@ -374,6 +378,9 @@ type
     procedure KeyUp(Code, Modifiers: LongWord); override;
     procedure FocusChanged; override;
     procedure ContextMenu(X, Y: LongInt; FromKeyboard: Boolean); override;
+    { Files dragged over the page: a file input under the drop takes them. }
+    function DragOver(Data: TDragData; X, Y: LongInt; Modifiers: LongWord): TDropEffect; override;
+    procedure DragDrop(Data: TDragData; X, Y: LongInt; Effect: TDropEffect); override;
   public
     constructor Create(AParent: TControl); override;
     destructor Destroy; override;
@@ -542,7 +549,9 @@ uses
   WebView.Zoom,
   WebView.Sites,
   WebView.ContentProcesses,
-  WebView.ContentMemory;
+  WebView.ContentMemory,
+  WebView.PickerWindows,
+  Controls.FileLists;
 
 type
   { The view's ear on its content process. }
@@ -592,6 +601,7 @@ end;
 
 destructor TWebView.Destroy;
 begin
+  ForgetFormPickerAnswer(Self);
   FStateTimer.Free;
   LeaveProcess;
   FLink.Free;

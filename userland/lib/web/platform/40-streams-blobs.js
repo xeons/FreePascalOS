@@ -626,8 +626,10 @@
           }
           if ((type === "checkbox" || type === "radio") && !element.checked) continue;
           if (type === "file") {
-            list.push([element.name, element.files && element.files.length ? element.files[0] :
-              new File([], "", { type: "application/octet-stream" })]);
+            const files = element.files;
+            if (files === null || files.length === 0)
+              list.push([element.name, internal.makeFile(new Uint8Array(0), "application/octet-stream", "", Date.now())]);
+            else for (const file of files) list.push([element.name, file]);
             continue;
           }
           if (element.localName === "select") {

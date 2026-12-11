@@ -980,6 +980,7 @@ Atoms, encodings, the DOM, the HTML parser, event loop, fetching, navigation, sc
     - Workers ([in Script bindings](architecture/web-engine.md#script-bindings))
     - Platform scripts ([in Script bindings](architecture/web-engine.md#script-bindings))
     - Forms and focus in the DOM ([in Script bindings](architecture/web-engine.md#script-bindings))
+    - Form pickers and files ([in Script bindings](architecture/web-engine.md#script-bindings))
     - Google search ([in Script bindings](architecture/web-engine.md#script-bindings))
     - Ranges and the selection ([in Script bindings](architecture/web-engine.md#script-bindings))
     - The CSSOM ([in Script bindings](architecture/web-engine.md#script-bindings))

@@ -474,7 +474,11 @@ Subresources, each delaying the load event while it loads:
   twice the width and height attributes at the pixel ratio (or than
   MaximumImageSide); the natural size is the original's over the chosen
   density. load or error at the element; loading=lazy waits for
-  `LoadLazyImage` or the load event. The first six images get the
+  `LoadLazyImage`: a web view (settings' `LazyImagesByView`) loads its
+  top-level document's lazy images within 1250 CSS px of the viewport,
+  checked each frame and after scrolls, where they are drawn
+  (`WebView.Engine.LazyImages.inc`); one without a box waits; a frame's
+  document, or a page no view shows, loads them at its load event. The first six images get the
   urgency of visible ones. SVG files (found by content, libsvg's codec)
   come back as scalable images and are never scaled down; srcset and
   `<picture>` accept image/svg+xml. AVIF is not decoded, and neither
@@ -1139,6 +1143,34 @@ elements are focusable areas, and the focusing steps with blur,
 focusout, focus and focusin carrying relatedTarget); focus(), blur(),
 document.activeElement and the web view all go through it, and the
 view follows the document (`FocusChanged`).
+
+**Form pickers and files.** Date, month, week, time and datetime-local
+fields drop a picker when pressed (or on F4 and Alt+Down) and still take
+typing: a calendar (ISO week numbers for weeks; min and max honoured), a
+time picker with OK, or both; colour inputs open the colour dialog and
+show a swatch; file inputs open the open dialog (multiple, accept turned
+into a filter list) and name the chosen files on their button. The
+values are parsed and written by `WebView.PickerValues` (host-tested in
+web-ipc-test) and the windows are `WebView.PickerWindows`; the engine
+asks its host (`OnFormPicker`, `WebView.Engine.FormPickers.inc`), so a
+page in a content process sends `IpcFormPicker` and the browser answers
+`IpcFormPickerAnswer` with the files' contents (a content process cannot
+open files; at most 64 MiB). Files dropped on the view go to the file
+input under the pointer (`IpcDropFiles`). A file input keeps its files as
+form state (`InputFiles`, `SetInputFiles`): `input.files` is a FileList
+of File objects (`platform/73-input-files.js`), FormData carries them,
+and a submission (from the user or `form.submit()`) hands each chosen
+file with its contents to the one form encoder, `Web.Forms.Submission`,
+which writes it into a multipart/form-data body in the form's encoding. A focused field draws its
+selection, and the pointer places the caret, drags a selection, selects
+a word with a double press and all with a triple one
+(`WebView.Engine.FieldPointer.inc`). The thin bars of inner scroll
+containers drag and page on a track press (`WebView.Engine.InnerBars.inc`).
+Text in a frame's document (one in the same process) is selected apart
+from the page's: a press in the frame starts a selection over the
+frame's layout and painter, found by its document each time, so a frame
+that navigates or goes away ends it; copying takes it, and it is drawn
+clipped to the frame (`WebView.Engine.FrameSelection.inc`).
 
 The user agent is `Mozilla/5.0 (X11; FreePascalOS x86_64)
 AppleWebKit/537.36 (KHTML, like Gecko) libweb/1.0 Safari/537.36`

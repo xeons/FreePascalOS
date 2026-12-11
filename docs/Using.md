@@ -89,6 +89,17 @@ list` shows the groups, `settings list Notepad` a group's keys,
 set Terminal/FontSize 140` changes one; `settings delete -s Display`
 forgets the remembered display modes and scales.
 
+## Forms in web pages
+
+Date, month, week and time fields in a page drop a calendar or a time
+picker when pressed (F4 or Alt+Down from the keyboard; Escape closes it)
+and still take typing. A colour field opens the colour dialog. A file
+field opens a dialog to choose the files to upload (only the kinds the
+page accepts, or All files); files can also be dragged from Files onto
+it. Pressing in a text field places the caret, dragging selects, a double
+press selects a word and a triple press all of it. The thin scroll bars
+of boxes that scroll inside a page can be dragged.
+
 ## Content blocking
 
 The browser blocks ads, trackers and malware with uBlock Origin's
@@ -114,7 +125,9 @@ cell for all sites and one for this site; press a cell's left third to
 allow, middle for noop, right third to block, the same again to remove
 the rule (the grid scrolls when the page used many domains). Rules made
 there are temporary until Save (Undo drops them). Blocked images and
-frames leave no empty box behind.
+frames leave no empty box behind. A pop-up the page opens is watched
+with the page that opened it for ten seconds after each move, and the
+one that turns into an ad (a popunder) is closed.
 Tools > Content Blocker Dashboard chooses the filter lists (the browser
 keeps them up to date; Update now fetches every list in use, and a list
 can be added by its address), edits My filters, My rules and the trusted

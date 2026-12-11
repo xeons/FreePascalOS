@@ -40,6 +40,11 @@
   edit text: the field shows and edits it while its value is what the
   text sanitizes to (empty until it is valid), as browsers keep a
   number field's text apart from its value.
+
+  A file input's selected files (the user's choice from a file chooser
+  or a drop: names, types and contents) are its state too; its value is
+  "C:\fakepath\" and the first file's name, as the standard asks, and
+  FilesVersion moves with every change (script's FileList follows it).
 }
 unit Web.Dom.FormControls;
 
@@ -56,6 +61,16 @@ uses
   Web.Dom;
 
 type
+  { A file the user selected in a file input. }
+  TSelectedFile = record
+    Name: string;
+    MediaType: string;
+    { Milliseconds since the epoch. }
+    LastModified: Int64;
+    Contents: TBytes;
+  end;
+  TSelectedFiles = array of TSelectedFile;
+
   { The state of a form control that is not in its attributes. }
   TFormControlState = class
   public
@@ -77,6 +92,9 @@ type
     { The user's text in a number, date or time field (HasEditText). }
     EditText: string;
     HasEditText: Boolean;
+    { A file input's files, and a count of their changes. }
+    Files: TSelectedFiles;
+    FilesVersion: LongWord;
     { The form the parser's form element pointer associated the control
       with, when that form is not one of its ancestors. Not a reference
       (the two would keep their document alive): a form's state lists
@@ -99,6 +117,12 @@ function InputValue(Input: TElement): string;
 procedure SetInputValue(Input: TElement; const Value: string);
 function InputChecked(Input: TElement): Boolean;
 procedure SetInputChecked(Input: TElement; Checked: Boolean);
+{ A file input's selected files (none for other inputs). }
+function InputFiles(Input: TElement): TSelectedFiles;
+{ A file's contents as a byte string (a form entry's file data). }
+function SelectedFileData(constref FileInfo: TSelectedFile): string;
+function InputFilesVersion(Input: TElement): LongWord;
+procedure SetInputFiles(Input: TElement; const Files: TSelectedFiles);
 
 function TextAreaValue(TextArea: TElement): string;
 procedure SetTextAreaValue(TextArea: TElement; const Value: string);
@@ -239,7 +263,13 @@ begin
       else
         Result := 'on';
     ValueModeFilename:
-      Result := '';
+      begin
+        State := FindFormControlState(Input);
+        if (State <> nil) and (Length(State.Files) > 0) then
+          Result := 'C:\fakepath\' + State.Files[0].Name
+        else
+          Result := '';
+      end;
   else
     begin
       State := FindFormControlState(Input);
@@ -259,7 +289,10 @@ begin
     ValueModeDefault, ValueModeDefaultOn:
       Input.SetAttributeAtom(AtomValue, NamespaceNone, Value);
     ValueModeFilename:
-      ;
+      { Only clearing reaches here (the bindings refuse anything else). }
+      if (Value = '') and (FindFormControlState(Input) <> nil) and
+        (Length(FindFormControlState(Input).Files) > 0) then
+        SetInputFiles(Input, nil);
   else
     begin
       State := FormControlState(Input);
@@ -325,6 +358,44 @@ begin
   StateChanged(Input);
   if Checked and (InputType(Input) = 'radio') then
     UncheckRadioGroup(Input);
+end;
+
+function InputFiles(Input: TElement): TSelectedFiles;
+var
+  State: TFormControlState;
+begin
+  Result := nil;
+  State := FindFormControlState(Input);
+  if (State <> nil) and (InputValueMode(Input) = ValueModeFilename) then
+    Result := State.Files;
+end;
+
+function SelectedFileData(constref FileInfo: TSelectedFile): string;
+begin
+  Result := '';
+  if Length(FileInfo.Contents) > 0 then
+    SetString(Result, PAnsiChar(@FileInfo.Contents[0]), Length(FileInfo.Contents));
+end;
+
+function InputFilesVersion(Input: TElement): LongWord;
+var
+  State: TFormControlState;
+begin
+  State := FindFormControlState(Input);
+  if State = nil then
+    Result := 0
+  else
+    Result := State.FilesVersion;
+end;
+
+procedure SetInputFiles(Input: TElement; const Files: TSelectedFiles);
+var
+  State: TFormControlState;
+begin
+  State := FormControlState(Input);
+  State.Files := Files;
+  Inc(State.FilesVersion);
+  StateChanged(Input);
 end;
 
 function TextAreaValue(TextArea: TElement): string;

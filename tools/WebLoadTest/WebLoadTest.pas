@@ -41,6 +41,7 @@ uses
   WebLoadTest.Editing,
   WebLoadTest.Pointer,
   WebLoadTest.Frames,
+  WebLoadTest.FileSubmission,
   WebLoadTest.BrowserFeatures,
   WebLoadTest.Workers,
   WebLoadTest.Security,
@@ -96,6 +97,7 @@ begin
   RunScriptingTests;
   RunXhtmlTests;
   RunFrameTests;
+  RunFileSubmissionTests;
   RunEditingTests;
   RunPointerTests;
   RunBrowserFeatureTests;

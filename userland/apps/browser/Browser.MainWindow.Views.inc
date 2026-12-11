@@ -75,6 +75,7 @@ begin
   if (Text <> 'about:blank') and (Text <> '') and (Pos('about:', Text) <> 1) then
     BrowserApp.History.AddVisit(Text, Sender.Title, BrowserApp.NowUnix);
   Say('location ' + Text);
+  PopupWatch.LocationChanged(Sender);
   if Index = FActive then
   begin
     if FFindBar.Visible then
@@ -165,7 +166,8 @@ begin
   if (Disposition = LinkInNewWindow) and BrowserApp.Settings.NewWindowsInTabs and
      ((HeldModifiers and ModifierShift) = 0) then
     Disposition := LinkInNewTab;
-  OpenUrl(Url, Disposition);
+  { The page and what it opened are watched for a while (pop-unders). }
+  PopupWatch.PopupOpened(Sender, OpenUrl(Url, Disposition), Url);
   Handled := True;
 end;
 

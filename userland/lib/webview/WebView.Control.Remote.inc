@@ -232,6 +232,7 @@ begin
       end;
     IpcContextMenu: TakeContextMenu(Message);
     IpcPopupMenu: TakePopupMenu(Message);
+    IpcFormPicker: TakeFormPicker(Message);
     IpcConsoleMessage:
       begin
         DecodeTexts(Message.Payload, Value, Second);
@@ -454,6 +455,69 @@ begin
     end;
   ShowPopupMenu(Window, FPopupMenu, Window.ScreenLeft + Unscaled(PixelBounds.Left + Menu.X),
     Window.ScreenTop + Unscaled(PixelBounds.Top + Menu.Y), @PopupItemChosen);
+end;
+
+procedure TWebView.TakeFormPicker(Message: TIpcMessage);
+var
+  Request: TFormPickerRequest;
+  Window: TControlWindow;
+begin
+  Request := DecodeFormPickerRequest(Message.Payload);
+  if (Host <> nil) and (Host.OwnerWindow is TControlWindow) then
+    Window := TControlWindow(Host.OwnerWindow)
+  else
+    Window := nil;
+  ShowFormPicker(Window, PixelBounds.Left, PixelBounds.Top, Request, @FormPickerAnswered);
+end;
+
+procedure TWebView.FormPickerAnswered(constref Answer: TFormPickerAnswer);
+begin
+  SendToProcess(IpcFormPickerAnswer, EncodeFormPickerAnswer(Answer));
+end;
+
+function TWebView.DragOver(Data: TDragData; X, Y: LongInt; Modifiers: LongWord): TDropEffect;
+begin
+  if (Data <> nil) and (Data.Format = DragFormatFileList) then
+    Result := DropCopy
+  else
+    Result := inherited DragOver(Data, X, Y, Modifiers);
+end;
+
+procedure TWebView.DragDrop(Data: TDragData; X, Y: LongInt; Effect: TDropEffect);
+var
+  Paths: TStringList;
+  Action: TFileListAction;
+  Dropped: TFormPickerAnswer;
+  Names: array of string;
+  Index: Integer;
+begin
+  if (Data = nil) or (Data.Format <> DragFormatFileList) then
+  begin
+    inherited DragDrop(Data, X, Y, Effect);
+    Exit;
+  end;
+  Paths := TStringList.Create;
+  try
+    if not DecodeFileList(Data.Text, Action, Paths) or (Paths.Count = 0) then
+      Exit;
+    Names := nil;
+    SetLength(Names, Paths.Count);
+    for Index := 0 to Paths.Count - 1 do
+      Names[Index] := Paths[Index];
+  finally
+    Paths.Free;
+  end;
+  Dropped := Default(TFormPickerAnswer);
+  if not ReadPickedFiles(Names, Dropped.Files) then
+    Exit;
+  if FEngine <> nil then
+    FEngine.DropFiles(X, Y, Dropped.Files)
+  else
+  begin
+    Dropped.Chosen := True;
+    Dropped.Value := IntToStr(X) + ',' + IntToStr(Y);
+    SendToProcess(IpcDropFiles, EncodeFormPickerAnswer(Dropped));
+  end;
 end;
 
 procedure TWebView.PopupItemChosen(Item: TMenuItem);

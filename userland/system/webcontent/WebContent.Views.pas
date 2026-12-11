@@ -52,6 +52,7 @@ uses
   WebIpc.SharedSurfaces,
   WebView.Types,
   WebView.Engine,
+  WebView.FormPickers,
   WebView.ContentBlocking,
   ContentBlocking.Hostnames,
   ContentBlocking.SiteSwitches,
@@ -141,6 +142,8 @@ type
     function EngineScriptPrompt(Sender: TWebEngineView; const Message, Default: string; out Answer: string): Boolean;
     procedure EngineConsole(Sender: TWebEngineView; const Level, Value: string);
     function EnginePopupMenu(Sender: TWebEngineView; Menu: TMenuItem; X, Y: LongInt; OnChosen: TMenuItemEvent): Boolean;
+    function EngineFormPicker(Sender: TWebEngineView; constref Request: TFormPickerRequest): Boolean;
+    procedure DropFiles(const Payload: TBytes);
     function EngineReadClipboard(Sender: TWebEngineView): string;
     procedure EngineWriteClipboard(Sender: TWebEngineView; const Value: string);
     procedure EngineSelectionChanged(Sender: TWebEngineView);
@@ -225,6 +228,7 @@ begin
   FEngine.OnScriptPrompt := @EngineScriptPrompt;
   FEngine.OnConsoleMessage := @EngineConsole;
   FEngine.OnPopupMenu := @EnginePopupMenu;
+  FEngine.OnFormPicker := @EngineFormPicker;
   FEngine.OnReadClipboard := @EngineReadClipboard;
   FEngine.OnWriteClipboard := @EngineWriteClipboard;
   FEngine.OnSelectionChanged := @EngineSelectionChanged;
@@ -378,6 +382,8 @@ begin
         ApplyScripting(FEngine.Url);
       end;
     IpcPickElement: HandlePicker(Message.Payload);
+    IpcFormPickerAnswer: FEngine.AnswerFormPicker(DecodeFormPickerAnswer(Message.Payload));
+    IpcDropFiles: DropFiles(Message.Payload);
     IpcViewCommand: HandleCommand(DecodeNumber(Message.Payload));
     IpcGoToHistoryOffset: FEngine.GoToHistoryOffset(DecodeNumber(Message.Payload));
     IpcRestoreHistory: RestoreHistory(Message.Payload);
@@ -986,6 +992,26 @@ begin
   end;
   Send(IpcPopupMenu, EncodePopupMenu(Wire));
   Result := True;
+end;
+
+function TContentView.EngineFormPicker(Sender: TWebEngineView; constref Request: TFormPickerRequest): Boolean;
+begin
+  Send(IpcFormPicker, EncodeFormPickerRequest(Request));
+  Result := True;
+end;
+
+{ The point comes as the answer's value ("x,y"), the files as its files. }
+procedure TContentView.DropFiles(const Payload: TBytes);
+var
+  Dropped: TFormPickerAnswer;
+  Comma: Integer;
+begin
+  Dropped := DecodeFormPickerAnswer(Payload);
+  Comma := Pos(',', Dropped.Value);
+  if Comma = 0 then
+    Exit;
+  FEngine.DropFiles(StrToIntDef(Copy(Dropped.Value, 1, Comma - 1), -1),
+    StrToIntDef(Copy(Dropped.Value, Comma + 1, MaxInt), -1), Dropped.Files);
 end;
 
 function TContentView.EngineReadClipboard(Sender: TWebEngineView): string;
