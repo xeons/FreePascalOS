@@ -110,7 +110,6 @@ type
     FMarkTime: Double;
     FSweepTime: Double;
     procedure SweepDyingCells;
-    procedure FinishSweep;
     procedure StartCollectionThreshold;
     procedure SetThreshold(Value: Int64);
   public
@@ -149,6 +148,11 @@ type
     { A line per cell class, the Limit biggest by bytes: count and bytes
       (a debugging aid; finishes the sweep first). }
     function Census(Limit: Integer): string;
+    { The first cell of the list of live ones (NextCell links them), for
+      debugging aids that look inside cells; after FinishSweep. }
+    property FirstCell: TJsCell read FFirstCell;
+    { Sweeps what the last collection left to sweep. }
+    procedure FinishSweep;
   end;
 
 implementation

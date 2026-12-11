@@ -318,8 +318,62 @@ function JsIsCallable(Value: TJsValue): Boolean; inline;
 function IsClosure(Target: TJsObject): Boolean; inline;
 function IsNativeFunction(Target: TJsObject): Boolean; inline;
 function JsIsConstructor(Value: TJsValue): Boolean;
+{ What the compiled code of the heap takes, part by part (a debugging
+  aid: webbrowse -m -v). }
+function CodeCensus(Heap: TJsHeap): string;
 
 implementation
+
+uses
+  SysUtils;
+
+function CodeCensus(Heap: TJsHeap): string;
+var
+  Cell: TJsCell;
+  Code: TJsCode;
+  Count, Lazy, Ran: Int64;
+  Instances, Instructions, Constants, Functions, Caches, Handlers, Lines, Other: Int64;
+begin
+  Heap.FinishSweep;
+  Count := 0;
+  Lazy := 0;
+  Ran := 0;
+  Instances := 0;
+  Instructions := 0;
+  Constants := 0;
+  Functions := 0;
+  Caches := 0;
+  Handlers := 0;
+  Lines := 0;
+  Other := 0;
+  Cell := Heap.FirstCell;
+  while Cell <> nil do
+  begin
+    if Cell is TJsCode then
+    begin
+      Code := TJsCode(Cell);
+      Inc(Count);
+      if (Code.Flags and CodeLazy) <> 0 then
+        Inc(Lazy);
+      if System.Length(Code.Caches) > 0 then
+        Inc(Ran);
+      Inc(Instances, Code.InstanceSize);
+      Inc(Instructions, System.Length(Code.Instructions) * 4);
+      Inc(Constants, System.Length(Code.Constants) * 8);
+      Inc(Functions, System.Length(Code.Functions) * 8);
+      Inc(Caches, System.Length(Code.Caches) * SizeOf(TJsPropertyCache));
+      Inc(Handlers, System.Length(Code.Handlers) * SizeOf(TJsHandler));
+      Inc(Lines, System.Length(Code.Lines) * SizeOf(TJsLineEntry));
+      Inc(Other, System.Length(Code.ParameterSlots) * 4 + System.Length(Code.TemplateObjects) * 8 +
+        System.Length(Code.EvalChains) * 8);
+    end;
+    Cell := Cell.NextCell;
+  end;
+  Result := Format('code: %d functions (%d not compiled yet, %d with caches); kB: instances %d, ' +
+    'instructions %d, constants %d, functions %d, caches %d, handlers %d, lines %d, other %d',
+    [Count, Lazy, Ran, Instances div 1024, Instructions div 1024, Constants div 1024, Functions div 1024,
+    Caches div 1024, Handlers div 1024, Lines div 1024, Other div 1024]);
+end;
 
 function TJsSource.MemorySize: SizeInt;
 begin

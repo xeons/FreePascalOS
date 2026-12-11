@@ -119,6 +119,7 @@ uses
   Image.StandardCodecs,
   Js.Engine,
   Js.Values,
+  Js.Functions,
   Web.Script.Layout,
   Web.Layout.AnimationEvents,
   Web.Dom,
@@ -675,6 +676,7 @@ begin
     WriteLn(Format('script heap after a collection: %d kB; the biggest kinds:',
       [Context.Engine.HeapBytes div 1024]));
     Write(Context.Engine.Runtime.Heap.Census(25));
+    WriteLn(CodeCensus(Context.Engine.Runtime.Heap));
   end;
 end;
 
