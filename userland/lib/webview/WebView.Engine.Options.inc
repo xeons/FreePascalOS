@@ -52,6 +52,7 @@ begin
     Exit;
   Settings := FPage.Navigable.Settings;
   Settings.LoadImages := FImagesEnabled;
+  Settings.LazyImagesByView := True;
   FPage.Navigable.Settings := Settings;
   FPage.Navigable.EncodingOverride := FEncodingOverride;
 end;

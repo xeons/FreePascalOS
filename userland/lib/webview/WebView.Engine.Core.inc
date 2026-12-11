@@ -405,6 +405,7 @@ begin
     RequestFrame;
   EnsureBacking;
   TakeLayoutDamage;
+  LoadLazyImagesNearViewport;
   { Tasks the frame queued (animation frame callbacks, events). }
   if FPage.Loop.HasReadyTask then
     PostWake;

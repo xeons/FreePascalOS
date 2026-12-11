@@ -439,7 +439,11 @@ Subresources, each delaying the load event while it loads:
   twice the width and height attributes at the pixel ratio (or than
   MaximumImageSide); the natural size is the original's over the chosen
   density. load or error at the element; loading=lazy waits for
-  `LoadLazyImage` or the load event. The first six images get the
+  `LoadLazyImage`: a web view (settings' `LazyImagesByView`) loads its
+  top-level document's lazy images within 1250 CSS px of the viewport,
+  checked each frame and after scrolls, where they are drawn
+  (`WebView.Engine.LazyImages.inc`); one without a box waits; a frame's
+  document, or a page no view shows, loads them at its load event. The first six images get the
   urgency of visible ones. SVG files (found by content, libsvg's codec)
   come back as scalable images and are never scaled down; srcset and
   `<picture>` accept image/svg+xml. AVIF is not decoded, and neither

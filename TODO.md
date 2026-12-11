@@ -2772,7 +2772,10 @@ Script bindings (`Web.Bindings*`, `Web.Script*`):
       containers dragged and pressed (WebView.Engine.InnerBars.inc)
 - [ ] Web view: drag and drop through the view (files onto file inputs
       done), IME
-- [ ] Web view: lazy images near the viewport, animated images, printing
+- [x] Web view: lazy images load near the viewport (top-level document;
+      a frame's at its load event)
+- [ ] Web view: lazy images of frames near the viewport, animated images,
+      printing
 - [ ] Browser network service: a renderer that ends tears down its
       fetches on the single IPC thread (`WebView.ContentIo.EndProcess`
       frees `Process.Network`, which waits for its fetch threads), and

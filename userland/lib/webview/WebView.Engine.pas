@@ -109,6 +109,7 @@ uses
   Web.Storage,
   Web.IndexedDb.Service,
   Web.ScriptEnvironment,
+  Web.Loading.Images,
   Web.Script.PageScripting,
   Url.Records,
   WebView.Types,
@@ -403,6 +404,10 @@ type
     procedure PressInFrameText(Document: TDocument; X, Y: LongInt);
     function ExtendFrameSelectionTo(X, Y: LongInt): Boolean;
     procedure PaintFrameSelection(var Canvas: TCanvas);
+    { Lazy images near the viewport (WebView.Engine.LazyImages.inc). }
+    function LazyImageLoader: TImageLoader;
+    procedure LoadLazyImagesNearViewport;
+    procedure ScrolledNearLazyImages;
     { Find (WebView.Engine.Find.inc). }
     procedure EnsureHighlights;
     procedure PaintFindHighlights(var Canvas: TCanvas);
@@ -828,5 +833,6 @@ end;
 {$I WebView.Engine.InnerBars.inc}
 {$I WebView.Engine.FieldPointer.inc}
 {$I WebView.Engine.FrameSelection.inc}
+{$I WebView.Engine.LazyImages.inc}
 
 end.

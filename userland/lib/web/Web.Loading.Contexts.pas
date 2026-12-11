@@ -69,6 +69,9 @@ type
     LoadFontsEagerly: Boolean;
     { Most nested @import levels. }
     MaximumImportDepth: Integer;
+    { A view loads loading=lazy images as they come near its viewport
+      (not at the load event); a frame's navigable does not inherit it. }
+    LazyImagesByView: Boolean;
   end;
 
   { The moments of a document's navigation and loading (Navigation
@@ -145,6 +148,7 @@ uses
 function DefaultLoadingSettings: TLoadingSettings;
 begin
   Result.LoadImages := True;
+  Result.LazyImagesByView := False;
   Result.DecodeImagesOnThreads := True;
   Result.DownscaleFactor := 2;
   Result.MaximumImageSide := 8192;
