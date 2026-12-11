@@ -965,6 +965,31 @@ environment. That is the script-only path (an environment that does not
 manage frames: tests, `ParseDocument`); a page's frames are child
 navigables (below).
 
+**Isolated worlds** (`Web.Script.IsolatedWorlds`). A script context
+over a page's document and window whose globals, built-ins and DOM
+wrappers are its own, as browsers give extensions' content scripts (the
+content blocker runs uBO's isolated-world scriptlets there).
+`TScriptContext.CreateIsolatedWorld(Page)` makes a realm in the page's
+engine (`TJsEngine.CreateSharing`, one heap) that is not one of its
+frames; `IsolatedWorldOf(Page)` makes or finds the page's one world and
+`RunInIsolatedWorld` runs code in it. The world keeps its wrappers of
+nodes, events and ranges in a map of its own (`StoredWrapper`,
+`StoreWrapper` and `ForgetWrapper` in `Web.Bindings.Context`: the
+objects' ScriptWrapper slots stay the page's), so what the page sets on
+a prototype or a node's wrapper is not seen there and the other way
+round, while changes to the DOM are seen by both. Listeners of both
+worlds are called for the same events, each in its realm with its own
+event object; an event freed while a world's wrapper of it lives clears
+that wrapper too. The world's timers and mutation observers work (its
+timers live as long as its page's world: `IsLiveContext`); its document
+observer hears only what its mutation observers want, so it runs no
+script elements, compiles no event handler attributes and fires no
+slotchange or selectionchange. It gets no style sheet objects and no
+canvas rendering contexts (their one wrapper slot is the page's), and
+its requestAnimationFrame callbacks do not run. The page's context frees
+its worlds after its engine, as it frees its frames (their wrappers are
+cells of its heap).
+
 **Frames of a page** (`Web.Navigation.Navigables.Frames.inc`,
 `Web.Navigation.FramePolicy`, `Web.Script.FrameNavigables`,
 `Web.Bindings.CrossOrigin`, `Web.Frames.Views`). Each `<iframe>` and

@@ -194,6 +194,7 @@ uses
   Web.Script.ImportMaps,
   Web.Script.PageSockets,
   Web.Script.PageScripting,
+  Web.Script.IsolatedWorlds,
   Web.Bindings.Types,
   Web.Bindings.Strings,
   Web.Bindings.Listeners,

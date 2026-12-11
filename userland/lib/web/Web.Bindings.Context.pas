@@ -84,6 +84,7 @@ uses
   SysUtils,
   Classes,
   fgl,
+  Web.IdMaps,
   Js.Values,
   Js.Heap,
   Js.Strings,
@@ -194,6 +195,15 @@ type
     FNodeWrapperCount: Integer;
     FEventWrappers: TBindingWrapperArray;
     FEventWrapperCount: Integer;
+    { An isolated world (Web.Script.IsolatedWorlds) keeps its wrappers of
+      nodes, events and ranges here, by native object, not in their
+      ScriptWrapper slots (which are the page's). }
+    FIsolatedWorld: Boolean;
+    FIsolatedWrappers: TIdMap;
+    FPageWorld: TBindingContext;
+    { The page's isolated worlds: freed after its engine (their wrappers
+      are cells of its heap), as frames are. }
+    FIsolatedWorlds: array of TBindingContext;
     FGroupRoots: array of TNode;
     FGroupRootsValid: Boolean;
     FLiveGroups: array of TNode;
@@ -285,6 +295,11 @@ type
       context's own). }
     constructor CreateFrame(ADocument: TDocument; AEnvironment: TScriptEnvironment; Parent: TBindingContext;
       AFrameElement: TElement; AWindow: TEventTarget = nil);
+    { An isolated world over Page's document and window: a realm of its
+      own in Page's engine (its own globals and built-ins, its own
+      wrappers of the same nodes), not one of Page's frames. Page frees
+      it, after its engine. }
+    constructor CreateIsolatedWorld(Page: TBindingContext);
     destructor Destroy; override;
 
     { Nested navigables (iframes) }
@@ -322,6 +337,18 @@ type
 
     { Wrappers }
     function WrapNode(Node: TNode): TJsValue;
+    { The wrapper this context made of a node, an event or a range (nil
+      for none): the object's slot, or an isolated world's own map. }
+    function StoredWrapper(Native: TObject): TBindingWrapper;
+    procedure StoreWrapper(Native: TObject; Wrapper: TBindingWrapper);
+    procedure ForgetWrapper(Native: TObject);
+    { Makes this new context an isolated world: a realm of its own over
+      the same document and window, whose wrappers are its own. Called
+      before it wraps anything. }
+    procedure MakeIsolatedWorld;
+    property IsolatedWorld: Boolean read FIsolatedWorld;
+    { An isolated world's page context (nil for others). }
+    property PageWorld: TBindingContext read FPageWorld;
     function WrapEvent(Event: TEvent): TJsValue;
     { A live range's wrapper (one per range, holding a reference to it);
       Prototype nil for the interface's. }
@@ -595,7 +622,19 @@ end;
 procedure EventGoing(Event: TEvent);
 var
   Wrapper: TBindingWrapper;
+  Index: Integer;
 begin
+  { An isolated world's wrapper of the event (it is in no slot). }
+  for Index := 0 to High(Contexts) do
+    if Contexts[Index].FIsolatedWorld then
+    begin
+      Wrapper := Contexts[Index].StoredWrapper(Event);
+      if Wrapper <> nil then
+      begin
+        Wrapper.NativeData := nil;
+        Contexts[Index].ForgetWrapper(Event);
+      end;
+    end;
   Wrapper := TBindingWrapper(Event.ScriptWrapper);
   if Wrapper = nil then
     Exit;
@@ -683,7 +722,7 @@ begin
     if (WrapperFlags and WrapperIsNode) <> 0 then
     begin
       Context.UnregisterWrapper(Context.FNodeWrappers, Context.FNodeWrapperCount, Self);
-      TNode(Native).ScriptWrapper := nil;
+      Context.ForgetWrapper(Native);
       Context.NodeWrapperDying(TNode(Native));
       DisableListeners(TNode(Native).ListenerList(False), Context);
       TNode(Native).Release;
@@ -697,13 +736,13 @@ begin
     end
     else if (WrapperFlags and WrapperIsRange) <> 0 then
     begin
-      TLiveRange(Native).ScriptWrapper := nil;
+      Context.ForgetWrapper(Native);
       TLiveRange(Native).Release;
     end
     else if (WrapperFlags and WrapperIsEvent) <> 0 then
     begin
       Context.UnregisterWrapper(Context.FEventWrappers, Context.FEventWrapperCount, Self);
-      TEvent(Native).ScriptWrapper := nil;
+      Context.ForgetWrapper(Native);
       TEvent(Native).Release;
     end
     else if (WrapperFlags and WrapperOwnsNative) <> 0 then
@@ -745,6 +784,15 @@ begin
   end;
 end;
 
+constructor TBindingContext.CreateIsolatedWorld(Page: TBindingContext);
+begin
+  CreateFrame(Page.FDocument, Page.FEnvironment, Page, nil, Page.FWindow);
+  FPageWorld := Page;
+  SetLength(Page.FIsolatedWorlds, Length(Page.FIsolatedWorlds) + 1);
+  Page.FIsolatedWorlds[High(Page.FIsolatedWorlds)] := Self;
+  MakeIsolatedWorld;
+end;
+
 constructor TBindingContext.CreateFrame(ADocument: TDocument; AEnvironment: TScriptEnvironment;
   Parent: TBindingContext; AFrameElement: TElement; AWindow: TEventTarget);
 const
@@ -766,11 +814,15 @@ begin
     Options.StackCapacity := FrameStackCapacity;
     Options.MaximumFrames := FrameMaximumFrames;
     FEngine := TJsEngine.CreateSharing(Parent.FEngine, Options);
-    FParentContext := Parent;
-    FFrameElement := AFrameElement;
-    FFrameElement.Retain;
-    SetLength(Parent.FChildFrames, Length(Parent.FChildFrames) + 1);
-    Parent.FChildFrames[High(Parent.FChildFrames)] := Self;
+    { No frame element: an isolated world, not a frame. }
+    if AFrameElement <> nil then
+    begin
+      FParentContext := Parent;
+      FFrameElement := AFrameElement;
+      FFrameElement.Retain;
+      SetLength(Parent.FChildFrames, Length(Parent.FChildFrames) + 1);
+      Parent.FChildFrames[High(Parent.FChildFrames)] := Self;
+    end;
   end;
   FDocument := ADocument;
   FDocument.Retain;
@@ -818,10 +870,14 @@ begin
   { The engine's cells go first: the wrappers release their nodes (a
     frame's cells go with the top-level engine, before the frames). }
   FreeAndNil(FEngine);
+  FreeAndNil(FIsolatedWrappers);
   for Index := 0 to High(WorkerEngines) do
     WorkerEngines[Index].Free;
   WorkerEngines := nil;
   FreeChildFrames;
+  for Index := 0 to High(FIsolatedWorlds) do
+    FIsolatedWorlds[Index].Free;
+  FIsolatedWorlds := nil;
   if FFrameElement <> nil then
     FFrameElement.Release;
   FreeAndNil(MutationObservers);
@@ -1030,8 +1086,8 @@ begin
   for Index := 0 to High(CrossOriginViews) do
     Tracer.MarkValue(CrossOriginViews[Index]);
   { The window's document: every wrapper of a connected node lives. }
-  if FDocument.ScriptWrapper <> nil then
-    Tracer.MarkCell(TBindingWrapper(FDocument.ScriptWrapper));
+  if StoredWrapper(FDocument) <> nil then
+    Tracer.MarkCell(StoredWrapper(FDocument));
   { Nodes with pending activity (an image whose load event is still to
     come) keep their wrappers, and with them their groups. }
   for Index := 0 to FNodeWrapperCount - 1 do
@@ -1353,14 +1409,15 @@ var
 begin
   if Node = nil then
     Exit(JsNull);
-  if Node.ScriptWrapper <> nil then
-    Exit(JsObjectValue(TBindingWrapper(Node.ScriptWrapper)));
+  Wrapper := StoredWrapper(Node);
+  if Wrapper <> nil then
+    Exit(JsObjectValue(Wrapper));
   InterfaceId := InterfaceForNode(Node);
   Wrapper := TBindingWrapper(JsAsObject(WrapObjectWithPrototype(Node, InterfaceId, False,
     PrototypeOf(InterfaceId))));
   Wrapper.WrapperFlags := WrapperIsNode;
   Node.Retain;
-  Node.ScriptWrapper := Wrapper;
+  StoreWrapper(Node, Wrapper);
   RegisterWrapper(FNodeWrappers, FNodeWrapperCount, Wrapper);
   NodeWrapped(Node);
   Result := JsObjectValue(Wrapper);
@@ -1373,16 +1430,64 @@ var
 begin
   if Event = nil then
     Exit(JsNull);
-  if Event.ScriptWrapper <> nil then
-    Exit(JsObjectValue(TBindingWrapper(Event.ScriptWrapper)));
+  Wrapper := StoredWrapper(Event);
+  if Wrapper <> nil then
+    Exit(JsObjectValue(Wrapper));
   InterfaceId := EventInterfaceOf(Event);
   Wrapper := TBindingWrapper(JsAsObject(WrapObjectWithPrototype(Event, InterfaceId, False,
     PrototypeOf(InterfaceId))));
   Wrapper.WrapperFlags := WrapperIsEvent;
   Event.Retain;
-  Event.ScriptWrapper := Wrapper;
+  StoreWrapper(Event, Wrapper);
   RegisterWrapper(FEventWrappers, FEventWrapperCount, Wrapper);
   Result := JsObjectValue(Wrapper);
+end;
+
+function TBindingContext.StoredWrapper(Native: TObject): TBindingWrapper;
+var
+  Found: TObject;
+begin
+  if FIsolatedWorld then
+  begin
+    if FIsolatedWrappers.TryGetValue(QWord(PtrUInt(Native)), Found) then
+      Result := TBindingWrapper(Found)
+    else
+      Result := nil;
+  end
+  else if Native is TNode then
+    Result := TBindingWrapper(TNode(Native).ScriptWrapper)
+  else if Native is TEvent then
+    Result := TBindingWrapper(TEvent(Native).ScriptWrapper)
+  else if Native is TLiveRange then
+    Result := TBindingWrapper(TLiveRange(Native).ScriptWrapper)
+  else
+    Result := nil;
+end;
+
+procedure TBindingContext.StoreWrapper(Native: TObject; Wrapper: TBindingWrapper);
+begin
+  if FIsolatedWorld then
+    FIsolatedWrappers.Add(QWord(PtrUInt(Native)), Wrapper)
+  else if Native is TNode then
+    TNode(Native).ScriptWrapper := Wrapper
+  else if Native is TEvent then
+    TEvent(Native).ScriptWrapper := Wrapper
+  else if Native is TLiveRange then
+    TLiveRange(Native).ScriptWrapper := Wrapper;
+end;
+
+procedure TBindingContext.ForgetWrapper(Native: TObject);
+begin
+  StoreWrapper(Native, nil);
+  if FIsolatedWorld then
+    FIsolatedWrappers.Remove(QWord(PtrUInt(Native)));
+end;
+
+procedure TBindingContext.MakeIsolatedWorld;
+begin
+  FIsolatedWorld := True;
+  if FIsolatedWrappers = nil then
+    FIsolatedWrappers := TIdMap.Create;
 end;
 
 function TBindingContext.WrapRange(Range: TLiveRange; InterfaceId: Integer; Prototype: TJsObject): TJsValue;
@@ -1391,14 +1496,15 @@ var
 begin
   if Range = nil then
     Exit(JsNull);
-  if Range.ScriptWrapper <> nil then
-    Exit(JsObjectValue(TBindingWrapper(Range.ScriptWrapper)));
+  Wrapper := StoredWrapper(Range);
+  if Wrapper <> nil then
+    Exit(JsObjectValue(Wrapper));
   if Prototype = nil then
     Prototype := PrototypeOf(InterfaceId);
   Wrapper := TBindingWrapper(JsAsObject(WrapObjectWithPrototype(Range, InterfaceId, False, Prototype)));
   Wrapper.WrapperFlags := WrapperIsRange;
   Range.Retain;
-  Range.ScriptWrapper := Wrapper;
+  StoreWrapper(Range, Wrapper);
   Result := JsObjectValue(Wrapper);
 end;
 
@@ -1501,7 +1607,7 @@ begin
   end;
   Wrapper := TBindingWrapper(JsAsObject(Result));
   Wrapper.WrapperFlags := WrapperIsEvent;
-  Event.ScriptWrapper := Wrapper;
+  StoreWrapper(Event, Wrapper);
   RegisterWrapper(FEventWrappers, FEventWrapperCount, Wrapper);
 end;
 

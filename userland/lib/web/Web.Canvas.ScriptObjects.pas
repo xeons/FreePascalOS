@@ -178,7 +178,9 @@ end;
 function WrapShared(Context: TBindingContext; Shared: TCanvasSharedObject; InterfaceId: Integer;
   OwnerWrapper: TJsValue): TJsValue;
 begin
-  if Shared = nil then
+  { An isolated world gets no rendering contexts (one wrapper slot,
+    the page's). }
+  if (Shared = nil) or Context.IsolatedWorld then
     Exit(JsNull);
   if Shared.ScriptWrapper <> nil then
     Exit(JsObjectValue(TBindingWrapper(Shared.ScriptWrapper)));

@@ -44,6 +44,7 @@ uses
   WebLoadTest.LazyFrames,
   WebLoadTest.FileSubmission,
   WebLoadTest.Feeds,
+  WebLoadTest.IsolatedWorlds,
   WebLoadTest.Printing,
   WebLoadTest.BrowserFeatures,
   WebLoadTest.Workers,
@@ -103,6 +104,7 @@ begin
   RunLazyFrameTests;
   RunFileSubmissionTests;
   RunFeedTests;
+  RunIsolatedWorldTests;
   RunPrintingTests;
   RunEditingTests;
   RunPointerTests;

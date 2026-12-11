@@ -951,6 +951,9 @@ var
   Index: Integer;
   Top: TObject;
 begin
+  { An isolated world lives with its page's world. }
+  if (Context is TBindingContext) and TBindingContext(Context).IsolatedWorld then
+    Context := TBindingContext(Context).PageWorld;
   Top := Context;
   for Index := 0 to High(FContexts) do
     if FContexts[Index].Context = Context then
