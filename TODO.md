@@ -2646,7 +2646,8 @@ Script bindings (`Web.Bindings*`, `Web.Script*`):
 - [ ] crypto.subtle.digest raises a range-check error when the web
       library is built with -Cr (seen under JS_GC_STRESS with a -Cr -Ct
       WebScriptTest build; the normal build has no range checks there)
-- [ ] Workers left: module workers, push messages and notifications
+- [ ] Workers left: module shared and service workers (dedicated
+      module workers are done), push messages and notifications
       (needs a push service), Background Sync, openWindow/focus (need
       notification clicks), WindowClient.navigate resolving to the new
       client, dedicated/shared workers as service worker clients, one

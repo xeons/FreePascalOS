@@ -1001,6 +1001,7 @@ Workers, caches, service workers, web-platform-tests, IndexedDB, Cache API
 - [Workers, caches and service workers](architecture/web-workers-storage.md#workers-caches-and-service-workers)
   - worker agent ([in Workers, caches and service workers](architecture/web-workers-storage.md#workers-caches-and-service-workers))
   - Shared workers ([in Workers, caches and service workers](architecture/web-workers-storage.md#workers-caches-and-service-workers))
+  - Module workers ([in Workers, caches and service workers](architecture/web-workers-storage.md#workers-caches-and-service-workers))
   - Caches in workers ([in Workers, caches and service workers](architecture/web-workers-storage.md#workers-caches-and-service-workers))
   - Service workers ([in Workers, caches and service workers](architecture/web-workers-storage.md#workers-caches-and-service-workers))
   - Handle Fetch ([in Workers, caches and service workers](architecture/web-workers-storage.md#workers-caches-and-service-workers))

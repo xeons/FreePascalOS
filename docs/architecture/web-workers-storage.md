@@ -43,6 +43,18 @@ script that cannot be fetched or parsed fires error at every waiting
 SharedWorker; the worker goes with the last document that connected to
 it, or at close().
 
+**Module workers.** `new Worker(url, { type: "module" })` runs its
+script as a module in the worker's realm (`natives.workerEvaluateModule`,
+Web.Script.NativeWorkers). Every worker realm has a module resolver
+(URL-like specifiers against the importing module's URL; workers have
+no import maps) and a fetcher that, in a later window task, asks the
+platform (`onWorkerModuleFetch`: fetch(), a JavaScript or JSON MIME
+type) and hands the text back in another task, so static imports and
+import() load in module and classic workers alike. importScripts throws
+a TypeError in a module worker; a graph that fails to load or evaluate
+fires error at the Worker. Shared and service workers still run classic
+scripts only.
+
 **Caches in workers.** The Cache API is the storage service's
 (86-cache-storage.js); a worker agent takes the storage service of the
 page that started it (`TScriptEnvironment.SharedStorageBackend`; the
@@ -107,7 +119,7 @@ a content process `TContentOriginData`, which asks the browser
 refuses origins of other sites than the process's lock). Without a
 backend (webbrowse) they live in memory.
 
-Not done: module workers (type 'module' is refused), push messages and
+Not done: module shared and service workers (type 'module' is refused), push messages and
 notifications (no push service; a push event would take the same event
 path as message), Background Sync, Clients.openWindow and
 WindowClient.focus (they need a notification click: always refused),

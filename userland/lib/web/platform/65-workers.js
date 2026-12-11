@@ -10,6 +10,11 @@
 // worker's script fires error at the Worker. importScripts fetches
 // through fetch() (CORS) before the script runs again (see below).
 //
+// A module worker ({ type: "module" }) runs its script as a module
+// (natives.workerEvaluateModule): its imports, and import() in any
+// worker, are fetched here (natives.onWorkerModuleFetch, CORS, a
+// JavaScript or JSON MIME type) and importScripts throws a TypeError.
+//
 // internal.createWorkerRunner is the same machinery for the shared and
 // service workers' scopes (66-shared-workers.js, 69-service-worker-
 // scope.js), which run in a worker agent's window (Web.Workers.Agents).
@@ -149,6 +154,9 @@
   // scripts). Later calls with scripts not fetched then fail.
   function importScriptsOf(state, scope) {
     return function importScripts() {
+      if (state.type === "module")
+        throw new TypeError("Failed to execute 'importScripts' on 'WorkerGlobalScope': Module scripts don't " +
+          "support importScripts().");
       const missing = [];
       const urls = [];
       for (const item of arguments) {
@@ -240,8 +248,45 @@
   // Runs Source in a new scope (again, from the start, once the scripts
   // its importScripts asked for are fetched); Done(error) after, with
   // the uncaught error's text or undefined.
+  natives.onWorkerModuleFetch = function (scope, url, id) {
+    global.fetch(url, { credentials: "same-origin" }).then(function (response) {
+      const type = (response.headers.get("content-type") || "").split(";")[0].trim().toLowerCase();
+      const javascript = /^(text|application)\/(x-)?(javascript|ecmascript)$/.test(type) || type === "text/jscript" ||
+        type === "application/json" || /\+json$/.test(type);
+      if (!response.ok || !javascript) throw new TypeError("cannot load " + url);
+      return response.text();
+    }).then(function (text) {
+      natives.workerModuleFetched(id, text);
+    }, function () {
+      natives.workerModuleFetched(id, null);
+    });
+    return true;
+  };
+
+  // A module worker's script: the evaluation's failure (now or when its
+  // graph has loaded) goes to Done as text.
+  function runModule(state, source, makeNewScope, done) {
+    if (state.scope !== null) natives.workerClose(state.scope);
+    const scope = makeNewScope();
+    const result = natives.workerEvaluateModule(scope, source, state.url);
+    if (typeof result === "string") {
+      done(result);
+      return;
+    }
+    Promise.resolve(result).then(function () {
+      done(undefined);
+    }, function (error) {
+      if (!state.terminated)
+        done(String(error && error.message !== undefined ? error.name + ": " + error.message : error));
+    });
+  }
+
   function runScript(state, source, makeNewScope, done) {
     if (state.terminated) return;
+    if (state.type === "module") {
+      runModule(state, source, makeNewScope, done);
+      return;
+    }
     if (state.scope !== null) natives.workerClose(state.scope);
     const scope = makeNewScope();
     state.missing = [];
@@ -278,7 +323,8 @@
   // fetched). The runner: run(source, done(error)), scope(),
   // deliver(event), handles(type) (a listener or handler for it), close().
   internal.createWorkerRunner = function (options) {
-    const state = { url: options.url, name: options.name || "", scope: null, host: null, terminated: false,
+    const state = { url: options.url, name: options.name || "", type: options.type || "classic", scope: null,
+      host: null, terminated: false,
       imports: options.imports || new Map(), missing: [], starting: false, restarts: 0,
       fetchImport: options.fetchImport || fetchSource };
     return {
@@ -317,7 +363,12 @@
       }
       const name = options !== null && typeof options === "object" && options.name !== undefined ?
         String(options.name) : "";
-      const state = { url: url, name: name, scope: null, host: null, ready: false, terminated: false, pending: [],
+      const type = options !== null && typeof options === "object" && options.type !== undefined ?
+        String(options.type) : "classic";
+      if (type !== "classic" && type !== "module")
+        throw new TypeError("Failed to construct 'Worker': The provided value '" + type +
+          "' is not a valid enum value of type WorkerType.");
+      const state = { url: url, name: name, type: type, scope: null, host: null, ready: false, terminated: false, pending: [],
         scheduled: false, imports: new Map(), missing: [], starting: false, restarts: 0, fetchImport: fetchSource };
       workerData.set(this, state);
       const worker = this;

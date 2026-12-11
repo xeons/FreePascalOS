@@ -1289,7 +1289,7 @@ are retired and freed once the engine has indexed again.
 **Not done yet**: the event handler scope chain (form, document),
 TreeWalker, `<object>` and `<embed>` documents, frameset
 layout (`<frame>` loads but is laid out as an inline replaced box),
-module workers, Web Animations (CSS animations and transitions run, see
+module shared and service workers, Web Animations (CSS animations and transitions run, see
 Styling), Selection.modify, @import in insertRule loading its sheet,
 ObservableArray for adoptedStyleSheets, the storage event between
 windows.
