@@ -120,6 +120,10 @@ type
     FSeekApplied: LongInt;
     FCurrentSeekTarget: Int64;
     FSeekingNow: Boolean;
+    { The sound was primed (decoded at the position) when the output
+      started: it stays so until the output has written it or a seek
+      comes, or readiness would dip while the output starts. }
+    FAudioPrimedAtStart: Boolean;
     FAudioSeekPending: Boolean;
     FEndedNow: Boolean;
     { The snapshot (under the lock). }
@@ -426,6 +430,7 @@ procedure TNativeMediaPlayer.StartAudioOutput;
 begin
   if (FAudio <> nil) or (FAudioDecoding = nil) then
     Exit;
+  FAudioPrimedAtStart := not FSeekingNow and ((FAudioDecoding.QueuedMicroseconds > 0) or FReader.Ended);
   FAudioStream := AcquireAudioStream;
   FAudio := TMediaAudioOutput.Create(FAudioDecoding, FClock, FAudioStream);
   FAudio.SetVolume(FVolume, FMuted);
@@ -441,6 +446,7 @@ begin
   FCurrentSeekTarget := Target;
   FSeekApplied := Request;
   FSeekingNow := True;
+  FAudioPrimedAtStart := False;
   FEndedNow := False;
   FClock.SetStalled(True);
   FClock.Synchronize(Target);
@@ -517,7 +523,7 @@ end;
 function TNativeMediaPlayer.AudioPrimed: Boolean;
 begin
   if FAudio <> nil then
-    Result := FAudio.Primed or FAudio.Ended
+    Result := FAudio.Primed or FAudio.Ended or FAudioPrimedAtStart
   else
     Result := (FAudioDecoding.QueuedMicroseconds > 0) or FReader.Ended;
 end;

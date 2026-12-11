@@ -166,6 +166,9 @@ type
       playback being at Position: False when there is still no room
       (QuotaExceededError). }
     function EvictCodedFrames(Position: Double; NewBytes: Int64): Boolean; virtual;
+    { The latest presentation time of a buffered frame, seconds (0 with
+      none): a MediaSource's duration may not go below it. }
+    function HighestPresentationStart: Double; virtual;
   end;
 
   TMediaSourceHandle = class
@@ -223,6 +226,11 @@ procedure TWebMediaPlayer.Changed;
 begin
   if Assigned(FNotify) then
     FNotify(Self);
+end;
+
+function TMediaSourceBufferHandle.HighestPresentationStart: Double;
+begin
+  Result := 0;
 end;
 
 function TMediaSourceBufferHandle.EvictCodedFrames(Position: Double; NewBytes: Int64): Boolean;

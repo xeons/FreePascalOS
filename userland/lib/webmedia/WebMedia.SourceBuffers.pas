@@ -97,6 +97,7 @@ type
     function Buffered: TMediaTimeRanges; override;
     procedure SetTimestampOffset(Seconds: Double); override;
     function TimestampOffset: Double; override;
+    function HighestPresentationStart: Double; override;
     procedure SetAppendWindow(StartTime, EndTime: Double); override;
     procedure SetSequenceMode(Value: Boolean); override;
     function HasInitSegment: Boolean; override;
@@ -483,6 +484,26 @@ begin
     FGroupStart := FTimestampOffset;
     FHasGroupStart := True;
   end;
+end;
+
+function TNativeSourceBuffer.HighestPresentationStart: Double;
+var
+  Highest: Int64;
+begin
+  Highest := -1;
+  EnterCriticalSection(FShared.Lock);
+  try
+    if FAudio <> nil then
+      Highest := Max(Highest, FAudio.HighestPresentationStart);
+    if FVideo <> nil then
+      Highest := Max(Highest, FVideo.HighestPresentationStart);
+  finally
+    LeaveCriticalSection(FShared.Lock);
+  end;
+  if Highest < 0 then
+    Result := 0
+  else
+    Result := Highest / 1000000;
 end;
 
 function TNativeSourceBuffer.TimestampOffset: Double;

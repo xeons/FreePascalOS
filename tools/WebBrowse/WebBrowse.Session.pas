@@ -100,6 +100,7 @@ function RunBrowse(const Options: TBrowseOptions): Integer;
 implementation
 
 uses
+  WebBrowse.Media,
   Web.MemoryPressure,
   Web.Loading.Documents,
   Web.Frames.Views,

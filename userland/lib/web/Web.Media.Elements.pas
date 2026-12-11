@@ -139,6 +139,7 @@ uses
   Web.Atoms,
   Web.EventLoop.Tasks,
   Web.Script.ContextTasks,
+  Web.MemoryPressure,
   Web.Media.Resources;
 
 type
@@ -310,6 +311,7 @@ begin
   InterlockedExchange(Session.FNoticePending, 0);
   if Session.FContext.Closed or Session.FContext.Destroying then
     Exit;
+  ReleaseMemoryWhenLow;
   Session.FContext.CallPlatform('onMediaChanged', [JsInteger(Session.FId)]);
 end;
 
@@ -319,7 +321,7 @@ var
 begin
   Result := nil;
   Loop := ContextLoop(Context);
-  if Loop = nil then
+  if (Loop = nil) or RefuseMediaPlayer then
     Exit;
   Result := TMediaSession.Create(Context, Element, Loop);
 end;
@@ -403,6 +405,7 @@ initialization
   Dispatcher := TMediaDispatcher.Create;
   AddContextGoingHook(@ContextGoing);
   MediaControlsLookup := @LookUpControls;
+  AddMemoryReleaser(@ReleaseMediaMemory);
 finalization
   MediaControlsLookup := nil;
   FreeAndNil(Dispatcher);

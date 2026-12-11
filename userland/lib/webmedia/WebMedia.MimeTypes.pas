@@ -240,13 +240,39 @@ begin
     Result := MediaSupportNone;
 end;
 
+function IsVideoCodec(const Codec: string): Boolean;
+var
+  Name: string;
+begin
+  Name := LowerCase(Trim(Codec));
+  Result := (Copy(Name, 1, 3) = 'vp8') or (Copy(Name, 1, 3) = 'vp9') or (Copy(Name, 1, 4) = 'vp08') or
+    (Copy(Name, 1, 4) = 'vp09') or (Copy(Name, 1, 4) = 'av01') or (Name = 'av1');
+end;
+
 function MediaSourceTypeSupported(const Text: string): Boolean;
 var
   Parsed: TParsedMediaType;
+  Index: Integer;
+  Name: string;
 begin
   Parsed := ParseMediaType(Text);
   if not (Parsed.Container in [ContainerWebm, ContainerMp4]) then
     Exit(False);
+  { A codecs parameter that names nothing, and WebM without one (its
+    codecs are what a SourceBuffer is made for), are not supported. }
+  if Parsed.HasCodecs and (Length(Parsed.Codecs) = 0) then
+    Exit(False);
+  if (Parsed.Container = ContainerWebm) and not Parsed.HasCodecs then
+    Exit(False);
+  for Index := 0 to High(Parsed.Codecs) do
+  begin
+    Name := LowerCase(Parsed.Codecs[Index]);
+    { Video in an audio type; VP8 has no MP4 byte stream format. }
+    if Parsed.IsAudioOnly and IsVideoCodec(Name) then
+      Exit(False);
+    if (Parsed.Container = ContainerMp4) and ((Copy(Name, 1, 3) = 'vp8') or (Copy(Name, 1, 4) = 'vp08')) then
+      Exit(False);
+  end;
   if Parsed.Essence = 'audio/x-m4a' then
     Exit(False);
   if (Parsed.Width > 2560) or (Parsed.Height > 1440) or (Parsed.FrameRate > 60) then

@@ -78,6 +78,11 @@ begin
   ExpectSource('video/webm; codecs="vp09.02.51.10.01.09.16.09.00"; eotf=smpte2084', False);
   ExpectSource('audio/mpeg', False);
   ExpectSource('video/webm; codecs="vp9, opus"', True);
+  ExpectSource('video/webm', False);
+  ExpectSource('video/webm; codecs=","', False);
+  ExpectSource('audio/webm; codecs="vp8"', False);
+  ExpectSource('video/mp4; codecs="vp8"', False);
+  ExpectSource('audio/webm; codecs="opus"', True);
 end;
 
 end.

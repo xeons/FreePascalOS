@@ -105,6 +105,8 @@ begin
     Check(Pos('play,playing,pause,ended|true|true|true|true|true', Output) = 1,
       'play: play, playing, pause and ended, at the end, in real time (' + Output + ')');
     Check(Page.Evaluate('log.indexOf("resolved") >= 0') = 'true', 'play: the play() promise resolved');
+    Check(Page.Evaluate('log.filter(function (n) { return n === "playing" || n === "canplay"; }).join()') =
+      'canplay,playing', 'play: no second canplay/playing pair while the sound starts (' + Page.Evaluate('log.join()') + ')');
     { No layout here: the video is out of view, so only key frames are
       decoded (one a second). }
     Check(StrToIntDef(Page.Evaluate('v.getVideoPlaybackQuality().totalVideoFrames'), 0) >= 2,

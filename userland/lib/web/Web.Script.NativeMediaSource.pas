@@ -47,6 +47,7 @@
     natives.mediaSourceBufferInfo(id, buffer) [init, audio, video]
     natives.mediaSourceSetDuration(id, seconds)
     natives.mediaSourceDuration(id)
+    natives.mediaSourceHighestStart(id)       the latest frame's time
     natives.mediaSourceEnd(id) / mediaSourceReopen(id)
 
   The session (and with it the source's data) goes with natives.
@@ -386,6 +387,22 @@ begin
     Result := JsNumber(Session.SourceHandle.Duration);
 end;
 
+function NativeHighestStart(R: TJsRealm; const This: TJsValue; Args: PJsValueArray; ArgCount: Integer;
+  Callee: TJsNativeFunction; const NewTarget: TJsValue): TJsValue;
+var
+  Session: TMediaSession;
+  Index: Integer;
+  Highest: Double;
+begin
+  Highest := 0;
+  Session := SessionArg(ContextOfRealm(R), Args, ArgCount);
+  if Session <> nil then
+    for Index := 0 to High(Session.SourceBuffers) do
+      if Session.SourceBuffers[Index] <> nil then
+        Highest := Max(Highest, Session.SourceBuffers[Index].HighestPresentationStart);
+  Result := JsNumber(Highest);
+end;
+
 function NativeEnd(R: TJsRealm; const This: TJsValue; Args: PJsValueArray; ArgCount: Integer;
   Callee: TJsNativeFunction; const NewTarget: TJsValue): TJsValue;
 var
@@ -428,6 +445,7 @@ begin
   Engine.DefineFunction(Natives, 'mediaSourceBufferInfo', @NativeBufferInfo, 2);
   Engine.DefineFunction(Natives, 'mediaSourceSetDuration', @NativeSetDuration, 2);
   Engine.DefineFunction(Natives, 'mediaSourceDuration', @NativeDuration, 1);
+  Engine.DefineFunction(Natives, 'mediaSourceHighestStart', @NativeHighestStart, 1);
   Engine.DefineFunction(Natives, 'mediaSourceEnd', @NativeEnd, 1);
   Engine.DefineFunction(Natives, 'mediaSourceReopen', @NativeReopen, 1);
 end;

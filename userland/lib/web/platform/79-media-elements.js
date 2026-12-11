@@ -406,6 +406,16 @@
     fire(element, "error");
   };
 
+  // A MediaSource's duration change (MSE 3.5.? "duration change"): the
+  // element's duration now, durationchange queued.
+  internal.mediaDurationChanged = function (element, duration) {
+    const data = state(element);
+    if (data.readyState === HAVE_NOTHING || Object.is(data.duration, duration)) return;
+    data.duration = duration;
+    queueEvent(element, data, "durationchange");
+    if (data.position > duration) seek(element, data, duration, false);
+  };
+
   // ---- the snapshot to the standard's transitions ----
 
   function readyStateChanged(element, data, newState) {
@@ -790,7 +800,12 @@
     const data = state(this);
     return new TimeRanges(internal.token, data.playedEnd > 0 ? [0, data.playedEnd] : []);
   });
-  accessor(prototype, "seekable", function () { return new TimeRanges(internal.token, state(this).seekable.slice()); });
+  accessor(prototype, "seekable", function () {
+    const data = state(this);
+    if (data.mediaSource !== null && internal.mediaSourceSeekable)
+      return new TimeRanges(internal.token, internal.mediaSourceSeekable(data.mediaSource, data.duration));
+    return new TimeRanges(internal.token, data.seekable.slice());
+  });
   accessor(prototype, "volume", function () { return state(this).volume; }, function (value) {
     const data = state(this);
     const volume = Number(value);

@@ -97,6 +97,8 @@ type
       first, then from the end down to after Position. }
     function Evict(Position, Wanted: Int64): Int64;
     function Ranges: TMediaTimeRanges;
+    { The latest presentation time of a frame (-1 with none). }
+    function HighestPresentationStart: Int64;
     { A frame's duration when it was not given (the last one seen). }
     function DurationFor(const Frame: TSegmentFrame): Int64;
     { Reading: the next frame in decode order (False: none yet). }
@@ -323,6 +325,16 @@ begin
   Inc(FBytes, Before - FBytes);
   RemoveMarked(Marked);
   Result := Before - FBytes;
+end;
+
+function TTrackBuffer.HighestPresentationStart: Int64;
+var
+  Index: Integer;
+begin
+  Result := -1;
+  for Index := 0 to FCount - 1 do
+    if FFrames[Index].PresentationTime > Result then
+      Result := FFrames[Index].PresentationTime;
 end;
 
 function TTrackBuffer.Ranges: TMediaTimeRanges;

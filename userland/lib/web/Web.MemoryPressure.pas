@@ -43,6 +43,10 @@
   it against the limit (ProcessMemoryQuery: thread stacks, buffers, the
   heap's free blocks too); without that, what the heap holds from the
   system.
+
+  Past the frames' share, caches that can be made again are let go
+  (the releasers registered here: media players' pictures, at most
+  once a second); past half, no new media players start.
 }
 unit Web.MemoryPressure;
 
@@ -53,6 +57,8 @@ interface
 
 type
   TProcessMemoryQuery = function: Int64;
+  { Lets go of memory that can be made again (page thread). }
+  TMemoryReleaser = procedure;
 
 var
   { The bytes the process has committed (nil, or under 0: not known). }
@@ -78,11 +84,24 @@ function ProcessMemoryInUse: Int64;
 function RefuseFrameScripts: Boolean;
 { Whether a frame's navigation is not made (counted, the first logged). }
 function RefuseFrameLoad: Boolean;
+{ Whether a new media player is refused (past half the limit; the
+  releasers run first). }
+function RefuseMediaPlayer: Boolean;
+
+procedure AddMemoryReleaser(Releaser: TMemoryReleaser);
+{ Page thread, as often as it likes: past the frames' share the
+  releasers run, at most once a second. }
+procedure ReleaseMemoryWhenLow;
 
 implementation
 
 uses
+  SysUtils,
   Js.Heap;
+
+var
+  Releasers: array of TMemoryReleaser;
+  LastReleaseCheck: QWord;
 
 function OverShare(Eighths: Integer; out InUse: Int64): Boolean;
 begin
@@ -130,6 +149,48 @@ begin
     Exit;
   Inc(FrameScriptsRefusedCount);
   LogFirst(FrameScriptsRefusedCount, 'new frames start without scripts', InUse);
+end;
+
+procedure AddMemoryReleaser(Releaser: TMemoryReleaser);
+begin
+  SetLength(Releasers, Length(Releasers) + 1);
+  Releasers[High(Releasers)] := Releaser;
+end;
+
+procedure RunReleasers;
+var
+  Index: Integer;
+begin
+  for Index := 0 to High(Releasers) do
+    Releasers[Index]();
+end;
+
+procedure ReleaseMemoryWhenLow;
+var
+  Now: QWord;
+  InUse: Int64;
+begin
+  if (ProcessMemoryLimit <= 0) or (Length(Releasers) = 0) then
+    Exit;
+  Now := GetTickCount64;
+  if Now - LastReleaseCheck < 1000 then
+    Exit;
+  LastReleaseCheck := Now;
+  if OverShare(FrameScriptShareEighths, InUse) then
+    RunReleasers;
+end;
+
+function RefuseMediaPlayer: Boolean;
+var
+  InUse: Int64;
+begin
+  if not OverShare(FrameScriptShareEighths, InUse) then
+    Exit(False);
+  RunReleasers;
+  Result := OverShare(FrameLoadShareEighths, InUse);
+  if Result then
+    WriteLn(ErrOutput, '[memory] a media player was not started: ', InUse div (1024 * 1024), ' of ',
+      ProcessMemoryLimit div (1024 * 1024), ' MiB in use');
 end;
 
 { Script heaps collect before they take more than a third of what is

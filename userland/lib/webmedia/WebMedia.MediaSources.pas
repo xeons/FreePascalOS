@@ -105,9 +105,11 @@ var
   Added: TNativeSourceBuffer;
 begin
   Result := nil;
-  if not MediaSourceTypeSupported(MimeType) then
-    Exit;
   Parsed := ParseMediaType(MimeType);
+  { Without codecs the init segment says which (the decoders then
+    refuse what they do not know). }
+  if Parsed.HasCodecs and not MediaSourceTypeSupported(MimeType) then
+    Exit;
   if Parsed.Container = ContainerWebm then
     Parser := TWebmSegmentParser.Create
   else if Parsed.Container = ContainerMp4 then
@@ -164,9 +166,9 @@ begin
     Highest := 0;
     for Index := 0 to FBuffers.Count - 1 do
       Highest := Max(Highest, TNativeSourceBuffer(FBuffers[Index]).HighestEndSeconds);
-    if (Highest > 0) and (IsNan(FShared.Duration) or IsInfinite(FShared.Duration) or
-       (Highest <> FShared.Duration)) then
-      FShared.Duration := Highest;
+    { The duration becomes the highest end time buffered (0 with
+      nothing buffered). }
+    FShared.Duration := Highest;
   finally
     LeaveCriticalSection(FShared.Lock);
   end;

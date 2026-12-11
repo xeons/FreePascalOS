@@ -19,7 +19,7 @@
   const MEDIA_ERR_NETWORK = 2, MEDIA_ERR_DECODE = 3;
 
   function fire(target, type) {
-    internal.fire(target, new Event(type));
+    internal.fire(target, typeof type === "string" ? new Event(type) : type);
   }
   function queueFire(target, type) {
     internal.queueTask(function () { fire(target, type); });
@@ -45,8 +45,8 @@
   // ---- SourceBufferList ----
 
   class SourceBufferList extends EventTarget {
-    constructor(token) {
-      if (token !== internal.token) internal.illegal();
+    constructor() {
+      if (arguments[0] !== internal.token) internal.illegal();
       super();
       listData.set(this, { items: [] });
     }
@@ -83,6 +83,16 @@
 
   // ---- MediaSource ----
 
+  // addSourceBuffer and changeType also take a WebM or MP4 type without
+  // codecs (the init segment says which), as other engines do;
+  // isTypeSupported does not.
+  function bufferTypeSupported(text) {
+    if (natives.mediaSourceTypeSupported(text)) return true;
+    if (/codecs\s*=/i.test(text)) return false;
+    const essence = text.split(";")[0].trim().toLowerCase();
+    return ["video/webm", "audio/webm", "video/mp4", "audio/mp4"].indexOf(essence) >= 0;
+  }
+
   // Opens a closed or ended source again (an append or a change after
   // endOfStream()).
   function reopen(source, state) {
@@ -92,12 +102,20 @@
     queueFire(source, "sourceopen");
   }
 
+  // The duration change algorithm's effect on the element.
+  function durationChanged(state) {
+    if (state.element !== null && internal.mediaDurationChanged)
+      internal.mediaDurationChanged(state.element, natives.mediaSourceDuration(state.session));
+  }
+
   function endOfStream(source, state, error) {
     state.readyState = "ended";
     queueFire(source, "sourceended");
     if (source instanceof ManagedMediaSource) setStreaming(source, state, false);
     if (error === undefined || error === null || error === "") {
       natives.mediaSourceEnd(state.session);
+      durationChanged(state);
+      for (const buffer of state.buffers) bufferedChanged(buffer, bufferState(buffer));
       return;
     }
     const element = state.element;
@@ -114,6 +132,9 @@
         liveSeekable: null, streaming: false });
     }
     static isTypeSupported(type) {
+      if (arguments.length < 1)
+        throw new TypeError("Failed to execute 'isTypeSupported' on 'MediaSource': 1 argument required, but only 0 " +
+          "present.");
       const text = String(type);
       if (text === "") return false;
       return natives.mediaSourceTypeSupported(text);
@@ -139,24 +160,24 @@
       if (anyUpdating(state))
         throw invalidState("Failed to set the 'duration' property on 'MediaSource': The 'updating' attribute is " +
           "true on one or more of this MediaSource's SourceBuffers.");
-      // The duration change algorithm: never below what is buffered.
-      let highest = 0;
-      for (const buffer of state.buffers) {
-        const list = natives.mediaSourceBuffered(state.session, bufferState(buffer).number);
-        if (list.length > 0) highest = Math.max(highest, list[list.length - 1]);
-      }
+      // The duration change algorithm: never below a buffered frame.
+      const highest = natives.mediaSourceHighestStart(state.session);
       if (duration < highest)
         throw invalidState("Failed to set the 'duration' property on 'MediaSource': The new duration (" + duration +
           ") is lower than the highest buffered presentation time.");
       if (duration === natives.mediaSourceDuration(state.session)) return;
       natives.mediaSourceSetDuration(state.session, duration);
+      durationChanged(state);
     }
     addSourceBuffer(type) {
       const state = sourceState(this);
+      if (arguments.length < 1)
+        throw new TypeError("Failed to execute 'addSourceBuffer' on 'MediaSource': 1 argument required, but only 0 " +
+          "present.");
       const text = String(type);
       if (text === "")
         throw new TypeError("Failed to execute 'addSourceBuffer' on 'MediaSource': The type provided is empty.");
-      if (!natives.mediaSourceTypeSupported(text))
+      if (!bufferTypeSupported(text))
         throw internal.domException("Failed to execute 'addSourceBuffer' on 'MediaSource': The type provided ('" +
           text + "') is unsupported.", "NotSupportedError");
       if (state.readyState !== "open")
@@ -169,14 +190,17 @@
       const Class = this instanceof ManagedMediaSource ? ManagedSourceBuffer : SourceBuffer;
       const buffer = new Class(internal.token);
       bufferData.set(buffer, { source: this, number: number, type: text, mode: "segments", updating: false,
-        timestampOffset: 0, windowStart: 0, windowEnd: Infinity, removed: false, lastBuffered: [] });
+        timestampOffset: 0, windowStart: 0, windowEnd: Infinity, removed: false, lastBuffered: [], ranges: null,
+        rangesList: null });
       state.buffers.push(buffer);
       listAdd(state.sourceBuffers, buffer);
-      listAdd(state.activeSourceBuffers, buffer);
       return buffer;
     }
     removeSourceBuffer(sourceBuffer) {
       const state = sourceState(this);
+      if (!(sourceBuffer instanceof SourceBuffer))
+        throw new TypeError("Failed to execute 'removeSourceBuffer' on 'MediaSource': parameter 1 is not of type " +
+          "'SourceBuffer'.");
       const index = state.buffers.indexOf(sourceBuffer);
       if (index < 0)
         throw internal.domException("Failed to execute 'removeSourceBuffer' on 'MediaSource': The SourceBuffer " +
@@ -193,7 +217,7 @@
       listRemove(state.activeSourceBuffers, sourceBuffer);
       listRemove(state.sourceBuffers, sourceBuffer);
     }
-    endOfStream(error) {
+    endOfStream(error = undefined) {
       const state = sourceState(this);
       if (error !== undefined && error !== "network" && error !== "decode")
         throw new TypeError("Failed to execute 'endOfStream' on 'MediaSource': The provided value '" + error +
@@ -208,6 +232,9 @@
     }
     setLiveSeekableRange(start, end) {
       const state = sourceState(this);
+      if (arguments.length < 2)
+        throw new TypeError("Failed to execute 'setLiveSeekableRange' on 'MediaSource': 2 arguments required, but " +
+          "only " + arguments.length + " present.");
       if (state.readyState !== "open")
         throw invalidState("Failed to execute 'setLiveSeekableRange' on 'MediaSource': The MediaSource's " +
           "readyState is not 'open'.");
@@ -228,6 +255,8 @@
   }
   for (const name of ["sourceopen", "sourceended", "sourceclose"]) internal.defineHandler(MediaSource.prototype, name);
   internal.finishInterface(MediaSource, "MediaSource");
+  Object.defineProperty(MediaSource, "isTypeSupported", { enumerable: true });
+  Object.defineProperty(MediaSource, "canConstructInDedicatedWorker", { enumerable: true });
 
   // ---- ManagedMediaSource (the user agent may evict at will; here it
   // streams whenever it is open) ----
@@ -269,6 +298,23 @@
     const state = sourceData.get(source);
     if (state === undefined || state.readyState === "closed") return [];
     return natives.mediaSourceBuffered(state.session, -1);
+  };
+  // HTMLMediaElement.seekable of an attached source (MSE's extension).
+  internal.mediaSourceSeekable = function (source, duration) {
+    const state = sourceData.get(source);
+    if (state === undefined || state.readyState === "closed" || isNaN(duration)) return [];
+    if (duration !== Infinity) return [0, duration];
+    const buffered = natives.mediaSourceBuffered(state.session, -1);
+    if (state.liveSeekable !== null) {
+      let start = state.liveSeekable[0], end = state.liveSeekable[1];
+      if (buffered.length > 0) {
+        start = Math.min(start, buffered[0]);
+        end = Math.max(end, buffered[buffered.length - 1]);
+      }
+      return [start, end];
+    }
+    if (buffered.length === 0) return [];
+    return [0, buffered[buffered.length - 1]];
   };
   // The detach algorithm (the element's session is closed already).
   internal.mediaSourceDetach = function (source) {
@@ -316,19 +362,52 @@
     if (owner.readyState === "open") endOfStream(source, owner, "decode");
   }
 
+  // After an init segment the buffer is active: activeSourceBuffers
+  // keeps sourceBuffers' order.
+  function activate(buffer, state) {
+    const owner = sourceState(state.source);
+    const active = listData.get(owner.activeSourceBuffers).items;
+    if (active.indexOf(buffer) >= 0) return;
+    if (!natives.mediaSourceBufferInfo(owner.session, state.number)[0]) return;
+    const order = listData.get(owner.sourceBuffers).items;
+    listSet(owner.activeSourceBuffers,
+      order.filter(function (item) { return item === buffer || active.indexOf(item) >= 0; }));
+    queueFire(owner.activeSourceBuffers, "addsourcebuffer");
+  }
+
+  // The parts of one list of ranges not in another.
+  function subtractRanges(from, minus) {
+    const out = [];
+    for (let index = 0; index < from.length; index += 2) {
+      let start = from[index];
+      const end = from[index + 1];
+      for (let other = 0; other < minus.length && start < end; other += 2) {
+        const otherStart = minus[other], otherEnd = minus[other + 1];
+        if (otherEnd <= start || otherStart >= end) continue;
+        if (otherStart > start) out.push(start, otherStart);
+        start = Math.max(start, otherEnd);
+      }
+      if (start < end) out.push(start, end);
+    }
+    return out;
+  }
+
+  // ManagedSourceBuffer's bufferedchange with what was added and removed.
   function bufferedChanged(buffer, state) {
-    if (!(buffer instanceof ManagedSourceBuffer)) return;
+    if (!(buffer instanceof ManagedSourceBuffer) || state.removed) return;
     const now = natives.mediaSourceBuffered(sessionOf(state), state.number);
     const before = state.lastBuffered;
     state.lastBuffered = now;
     if (now.length === before.length && now.every(function (value, index) { return value === before[index]; }))
       return;
-    fire(buffer, "bufferedchange");
+    fire(buffer, new BufferedChangeEvent("bufferedchange", {
+      addedRanges: internal.makeTimeRanges(subtractRanges(now, before)),
+      removedRanges: internal.makeTimeRanges(subtractRanges(before, now)) }));
   }
 
   class SourceBuffer extends EventTarget {
-    constructor(token) {
-      if (token !== internal.token) internal.illegal();
+    constructor() {
+      if (arguments[0] !== internal.token) internal.illegal();
       super();
     }
     get mode() { return bufferState(this).mode; }
@@ -346,12 +425,23 @@
     get buffered() {
       const state = bufferState(this);
       usable(this, state, "read the 'buffered' property");
-      return internal.makeTimeRanges(natives.mediaSourceBuffered(sessionOf(state), state.number));
+      const list = natives.mediaSourceBuffered(sessionOf(state), state.number);
+      const old = state.rangesList;
+      if (state.ranges === null || old.length !== list.length ||
+          !list.every(function (value, index) { return value === old[index]; })) {
+        state.ranges = internal.makeTimeRanges(list);
+        state.rangesList = list;
+      }
+      return state.ranges;
     }
     get timestampOffset() {
       const state = bufferState(this);
-      if (!state.removed && sessionOf(state) !== 0)
-        state.timestampOffset = natives.mediaSourceOffset(sessionOf(state), state.number);
+      // The native side counts microseconds: what script set stays
+      // exact unless sequence mode moved it.
+      if (!state.removed && sessionOf(state) !== 0) {
+        const offset = natives.mediaSourceOffset(sessionOf(state), state.number);
+        if (Math.abs(offset - state.timestampOffset) > 0.000001) state.timestampOffset = offset;
+      }
       return state.timestampOffset;
     }
     set timestampOffset(value) {
@@ -401,6 +491,9 @@
     get textTracks() { return []; }
     appendBuffer(data) {
       const state = bufferState(this);
+      if (arguments.length < 1)
+        throw new TypeError("Failed to execute 'appendBuffer' on 'SourceBuffer': 1 argument required, but only 0 " +
+          "present.");
       if (!internal.isBufferSource(data))
         throw new TypeError("Failed to execute 'appendBuffer' on 'SourceBuffer': The provided value is not of type " +
           "'(ArrayBuffer or ArrayBufferView)'.");
@@ -426,6 +519,7 @@
           return;
         }
         state.updating = false;
+        activate(buffer, state);
         bufferedChanged(buffer, state);
         fire(buffer, "update");
         fire(buffer, "updateend");
@@ -451,6 +545,9 @@
     }
     remove(start, end) {
       const state = bufferState(this);
+      if (arguments.length < 2)
+        throw new TypeError("Failed to execute 'remove' on 'SourceBuffer': 2 arguments required, but only " +
+          arguments.length + " present.");
       start = Number(start);
       end = Number(end);
       usable(this, state, "execute 'remove'");
@@ -480,12 +577,15 @@
     }
     changeType(type) {
       const state = bufferState(this);
+      if (arguments.length < 1)
+        throw new TypeError("Failed to execute 'changeType' on 'SourceBuffer': 1 argument required, but only 0 " +
+          "present.");
       const text = String(type);
       if (text === "")
         throw new TypeError("Failed to execute 'changeType' on 'SourceBuffer': The type provided is empty.");
       usable(this, state, "execute 'changeType'");
       notUpdating(state, "execute 'changeType'");
-      if (!natives.mediaSourceTypeSupported(text))
+      if (!bufferTypeSupported(text))
         throw internal.domException("Failed to execute 'changeType' on 'SourceBuffer': The type provided ('" + text +
           "') is not supported.", "NotSupportedError");
       reopen(state.source, sourceState(state.source));
@@ -496,9 +596,39 @@
     internal.defineHandler(SourceBuffer.prototype, name);
   internal.finishInterface(SourceBuffer, "SourceBuffer");
 
+  // ---- BufferedChangeEvent ----
+
+  const changeData = new WeakMap();
+  class BufferedChangeEvent extends Event {
+    constructor(type, eventInitDict) {
+      if (arguments.length < 1)
+        throw new TypeError("Failed to construct 'BufferedChangeEvent': 1 argument required, but only 0 present.");
+      const init = eventInitDict == null ? {} : eventInitDict;
+      for (const name of ["addedRanges", "removedRanges"])
+        if (init[name] !== undefined && !(init[name] instanceof global.TimeRanges))
+          throw new TypeError("Failed to construct 'BufferedChangeEvent': Failed to read the '" + name +
+            "' property from 'BufferedChangeEventInit': Failed to convert value to 'TimeRanges'.");
+      super(type, init);
+      changeData.set(this, {
+        added: init.addedRanges !== undefined ? init.addedRanges : internal.makeTimeRanges([]),
+        removed: init.removedRanges !== undefined ? init.removedRanges : internal.makeTimeRanges([]) });
+    }
+    get addedRanges() {
+      const data = changeData.get(this);
+      if (data === undefined) throw new TypeError("Illegal invocation");
+      return data.added;
+    }
+    get removedRanges() {
+      const data = changeData.get(this);
+      if (data === undefined) throw new TypeError("Illegal invocation");
+      return data.removed;
+    }
+  }
+  internal.finishInterface(BufferedChangeEvent, "BufferedChangeEvent");
+
   class ManagedSourceBuffer extends SourceBuffer {
-    constructor(token) {
-      super(token);
+    constructor() {
+      super(arguments[0]);
     }
   }
   internal.defineHandler(ManagedSourceBuffer.prototype, "bufferedchange");
