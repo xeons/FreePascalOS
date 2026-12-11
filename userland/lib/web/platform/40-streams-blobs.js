@@ -580,6 +580,12 @@
   const blobUrls = new Map();
   internal.blobUrls = blobUrls;
   internal.define(URL, "createObjectURL", function createObjectURL(object) {
+    // A MediaSource's URL: only a media element resolves it (79-media-source.js).
+    if (internal.isMediaSource !== undefined && internal.isMediaSource(object)) {
+      const sourceUrl = "blob:" + (global.origin === "null" ? "null" : global.origin) + "/" + global.crypto.randomUUID();
+      blobUrls.set(sourceUrl, object);
+      return sourceUrl;
+    }
     if (!(object instanceof Blob)) throw new TypeError("Failed to execute 'createObjectURL' on 'URL': Overload " +
       "resolution failed.");
     const origin = global.origin === "null" ? "null" : global.origin;

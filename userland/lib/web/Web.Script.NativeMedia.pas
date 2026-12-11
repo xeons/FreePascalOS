@@ -76,7 +76,8 @@ uses
   Web.Media.Resources,
   Web.Media.Controls,
   Web.Media.Elements,
-  Web.Media.Mutations;
+  Web.Media.Mutations,
+  Web.Script.NativeMediaSource;
 
 function Arg(Args: PJsValueArray; Count, Index: Integer): TJsValue; inline;
 begin
@@ -495,6 +496,7 @@ begin
   Engine.DefineFunction(Natives, 'mediaState', @NativeMediaState, 1);
   Engine.DefineFunction(Natives, 'mediaControls', @NativeMediaControls, 2);
   Engine.DefineFunction(Natives, 'mediaControlsHit', @NativeMediaControlsHit, 5);
+  DefineMediaSourceNatives(Context, Natives);
   if (MediaBackend <> nil) and (Context.Document <> nil) then
     WatchMediaMutations(Context);
 end;

@@ -90,6 +90,10 @@ type
     procedure SetShowPoster(Value: Boolean);
   public
     Controls: TMediaControlsState;
+    { A MediaSource's native side when the element plays one (owned, goes
+      after the player), and its SourceBuffers by number (nil: removed). }
+    SourceHandle: TMediaSourceHandle;
+    SourceBuffers: array of TMediaSourceBufferHandle;
     { The media came from another origin without CORS: it taints a
       canvas it is drawn on. }
     OriginClean: Boolean;
@@ -221,6 +225,8 @@ begin
   end;
   { Its threads stop before anything they use goes. }
   FreeAndNil(FPlayer);
+  FreeAndNil(SourceHandle);
+  SourceBuffers := nil;
   inherited Destroy;
 end;
 

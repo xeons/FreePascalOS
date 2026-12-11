@@ -116,7 +116,24 @@ end;
 procedure TMediaMutationWatcher.Add(Element: TElement; Kind: TMediaMutationKind);
 var
   Loop: TEventLoop;
+  Index, Kept: Integer;
 begin
+  { A src change runs the load algorithm, which selects a resource
+    itself: an insertion still waiting is dropped, or the element
+    would load twice (once for the insertion, again for src). }
+  if Kind = MutationSource then
+  begin
+    Kept := 0;
+    for Index := 0 to High(FPending) do
+      if (FPending[Index].Element = Element) and (FPending[Index].Kind = MutationConnected) then
+        Element.Release
+      else
+      begin
+        FPending[Kept] := FPending[Index];
+        Inc(Kept);
+      end;
+    SetLength(FPending, Kept);
+  end;
   Element.Retain;
   SetLength(FPending, Length(FPending) + 1);
   FPending[High(FPending)].Element := Element;

@@ -36,7 +36,8 @@ uses
   Av1.MediaDecoder,
   WebMediaTest.Pages,
   WebMediaTest.MimeTypes,
-  WebMediaTest.Playback;
+  WebMediaTest.Playback,
+  WebMediaTest.MediaSource;
 
 begin
   VideoThreadCount := 2;
@@ -45,5 +46,6 @@ begin
     FixtureDirectory := ParamStr(1);
   RunMimeTypeTests;
   RunPlaybackTests;
+  RunMediaSourceTests;
   FinishChecks('web media test');
 end.

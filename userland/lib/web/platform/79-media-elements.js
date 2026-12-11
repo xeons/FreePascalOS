@@ -392,6 +392,20 @@
     }
   }
 
+  // A MediaSource's endOfStream("decode" or "network") (MSE 3.5.?):
+  // before metadata the resource failed, after it a media error.
+  internal.mediaFail = function (element, code, message) {
+    const data = state(element);
+    if (data.error !== null) return;
+    if (data.readyState === HAVE_NOTHING) {
+      resourceFailed(element, data, message);
+      return;
+    }
+    data.error = new MediaError(internal.token, code, message);
+    data.networkState = NETWORK_IDLE;
+    fire(element, "error");
+  };
+
   // ---- the snapshot to the standard's transitions ----
 
   function readyStateChanged(element, data, newState) {
@@ -765,7 +779,13 @@
         "value is non-finite.");
     seek(this, data, time, false);
   });
-  accessor(prototype, "buffered", function () { return new TimeRanges(internal.token, state(this).buffered.slice()); });
+  accessor(prototype, "buffered", function () {
+    const data = state(this);
+    // A MediaSource's buffered ranges are what was appended, now.
+    if (data.mediaSource !== null && internal.mediaSourceBuffered)
+      return new TimeRanges(internal.token, internal.mediaSourceBuffered(data.mediaSource));
+    return new TimeRanges(internal.token, data.buffered.slice());
+  });
   accessor(prototype, "played", function () {
     const data = state(this);
     return new TimeRanges(internal.token, data.playedEnd > 0 ? [0, data.playedEnd] : []);

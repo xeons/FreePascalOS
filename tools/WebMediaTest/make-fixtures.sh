@@ -12,6 +12,8 @@
 #   tone.ogg        1 s Opus in Ogg
 #   tone.flac, tone.mp3, tone.wav  1 s each
 #   broken.webm     the first 64 bytes of vp9-opus.webm, then junk
+#   frag.mp4        vp9.mp4's streams as fragmented MP4 (a moof per key frame)
+#   video-only.webm, audio-only.webm  vp9-opus.webm's streams apart
 set -e
 out="$1"
 mkdir -p "$out"
@@ -31,4 +33,7 @@ $ff -f lavfi -i sine=frequency=440:duration=1 -c:a libmp3lame "$out/tone.mp3"
 $ff -f lavfi -i sine=frequency=440:duration=1 -c:a pcm_s16le "$out/tone.wav"
 head -c 64 "$out/vp9-opus.webm" > "$out/broken.webm"
 head -c 4096 /dev/zero | tr '\0' 'x' >> "$out/broken.webm"
+$ff -i "$out/vp9-opus.webm" -c copy -movflags +frag_keyframe+empty_moov+default_base_moof "$out/frag.mp4"
+$ff -i "$out/vp9-opus.webm" -map 0:v -c copy "$out/video-only.webm"
+$ff -i "$out/vp9-opus.webm" -map 0:a -c copy "$out/audio-only.webm"
 touch "$out/.made"
