@@ -205,7 +205,13 @@ type
     FLoader: TObject;
     FInlineCount: Integer;
     FImportMap: TImportMap;
+    { The cryptographic nonce of each module of a graph whose root had
+      one (HTML's script fetch options: a module's imports are fetched
+      with its nonce, so a nonce-only CSP allows them); key, #1, nonce. }
+    FNonces: TStringList;
+    function NonceOf(const Key: string): string;
     function Resolve(const Specifier, ReferrerKey: string; out Key: string): Boolean;
+    function ResolveKey(const Specifier, ReferrerKey: string; out Key: string): Boolean;
     procedure Fetch(Request: TJsModuleFetch);
     procedure FetchDone(const Source: string; Success: Boolean; Data: TObject);
   public
@@ -214,8 +220,9 @@ type
     destructor Destroy; override;
     { Merges an import map's JSON into the document's. }
     procedure AddImportMap(const Source: string);
-    { Runs a module script (Url '' for an inline one). }
-    procedure Run(const Source, Url: string);
+    { Runs a module script (Url '' for an inline one); Nonce: its
+      element's, passed on to its imports. }
+    procedure Run(const Source, Url, Nonce: string);
   end;
 
   TPageContextRecord = record
@@ -713,10 +720,13 @@ begin
   FContext.Engine.ModuleResolver := @Resolve;
   FContext.Engine.ModuleFetcher := @Fetch;
   FImportMap := TImportMap.Create;
+  FNonces := TStringList.Create;
+  FNonces.NameValueSeparator := #1;
 end;
 
 destructor TContextModules.Destroy;
 begin
+  FNonces.Free;
   FImportMap.Free;
   inherited Destroy;
 end;
@@ -773,7 +783,21 @@ begin
   end;
 end;
 
+function TContextModules.NonceOf(const Key: string): string;
+begin
+  if FNonces.Count = 0 then
+    Exit('');
+  Result := FNonces.Values[Key];
+end;
+
 function TContextModules.Resolve(const Specifier, ReferrerKey: string; out Key: string): Boolean;
+begin
+  Result := ResolveKey(Specifier, ReferrerKey, Key);
+  if Result and (NonceOf(ReferrerKey) <> '') and (FNonces.IndexOfName(Key) < 0) then
+    FNonces.Add(Key + #1 + NonceOf(ReferrerKey));
+end;
+
+function TContextModules.ResolveKey(const Specifier, ReferrerKey: string; out Key: string): Boolean;
 var
   Base, Target: TUrlRecord;
   Referrer: string;
@@ -810,7 +834,7 @@ begin
   end;
   Pending := TModuleFetchRequest.Create;
   Pending.Request := Request;
-  TDocumentLoader(FLoader).Scripts.FetchScript(Target, True, @FetchDone, Pending);
+  TDocumentLoader(FLoader).Scripts.FetchScript(Target, True, @FetchDone, Pending, NonceOf(Request.Key));
 end;
 
 procedure TContextModules.FetchDone(const Source: string; Success: Boolean; Data: TObject);
@@ -827,7 +851,7 @@ begin
     FContext.PerformMicrotaskCheckpoint;
 end;
 
-procedure TContextModules.Run(const Source, Url: string);
+procedure TContextModules.Run(const Source, Url, Nonce: string);
 var
   Key: string;
 begin
@@ -837,6 +861,8 @@ begin
     Inc(FInlineCount);
     Key := TDocumentLoader(FLoader).Document.Url + '#module' + IntToStr(FInlineCount);
   end;
+  if (Nonce <> '') and (FNonces.IndexOfName(Key) < 0) then
+    FNonces.Add(Key + #1 + Nonce);
   { EnterScript arms the slow script watchdog; LeaveScript runs the
     microtask checkpoint. }
   FContext.EnterScript;
@@ -1141,7 +1167,7 @@ begin
   begin
     Context.BeginIgnoringDestructiveWrites;
     try
-      Modules.Run(Script.Source, Url);
+      Modules.Run(Script.Source, Url, Script.Element.CryptographicNonce);
     finally
       Context.EndIgnoringDestructiveWrites;
     end;

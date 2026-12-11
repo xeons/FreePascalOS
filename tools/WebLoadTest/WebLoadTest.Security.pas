@@ -289,6 +289,46 @@ begin
   end;
 end;
 
+procedure CheckNonceHiding;
+var
+  Run: TSecurityRun;
+  Text: string;
+begin
+  Run := TSecurityRun.Create;
+  try
+    { A header policy with a nonce only: the nonce attribute reads empty
+      once connected, element.nonce keeps it, a clone keeps it, a
+      module's static and dynamic imports are fetched with the root's
+      nonce and run; a module without the nonce does not. }
+    Run.Environment.Site.AddRoute('nh.test/page.html', 200, 'Content-Type: text/html|' +
+      'Content-Security-Policy: script-src ''nonce-k''',
+      '<!DOCTYPE html><p id="out">x</p><script nonce="k">var log = [];' +
+      'var me = document.currentScript; log.push("attr=" + me.getAttribute("nonce") + " idl=" + me.nonce +' +
+      ' " clone=" + me.cloneNode(false).nonce);' +
+      'var made = document.createElement("script"); made.setAttribute("nonce", "zz");' +
+      ' log.push("detached=" + made.getAttribute("nonce") + made.nonce);' +
+      'made.nonce = "set"; log.push("set=" + made.getAttribute("nonce") + made.nonce);</script>' +
+      '<script type="module" nonce="k">import { value } from "/a.js"; log.push("root " + value);' +
+      ' import("/c.js").then(function (m) { log.push("dynamic " + m.value); });</script>' +
+      '<script type="module">log.push("no nonce module");</script>' +
+      '<script nonce="k">window.onload = function () { setTimeout(function () {' +
+      ' document.getElementById("out").textContent = log.join("|") + "|done"; }, 100); };</script>');
+    Run.Environment.Site.AddRoute('nh.test/a.js', 200, 'Content-Type: text/javascript',
+      'import { inner } from "/b.js"; export const value = "a" + inner;');
+    Run.Environment.Site.AddRoute('nh.test/b.js', 200, 'Content-Type: text/javascript', 'export const inner = "b";');
+    Run.Environment.Site.AddRoute('nh.test/c.js', 200, 'Content-Type: text/javascript', 'export const value = "c";');
+    Run.Navigable.NavigateTo('https://nh.test/page.html');
+    Check(Run.Environment.RunUntil(@Run.Done, 10000), 'csp nonce hiding: the page finished (' + Run.Console + ')');
+    Text := Run.Output;
+    Check(Pos('attr= idl=k clone=k|detached=zzzz|set=zzset|', Text) = 1,
+      'csp nonce hiding: the attribute is emptied, the slot kept, cloned and set by script (' + Text + ')');
+    Check((Pos('|root ab|', Text) > 0) and (Pos('|dynamic c|', Text) > 0) and (Pos('no nonce module', Text) = 0),
+      'csp: a module graph is fetched with its root''s nonce (' + Text + ')');
+  finally
+    Run.Free;
+  end;
+end;
+
 procedure CheckMetaPolicyInFrame;
 var
   Run: TSecurityRun;
@@ -437,6 +477,7 @@ begin
   CheckWebSocketApi;
   CheckPolicies;
   CheckStrictDynamic;
+  CheckNonceHiding;
   CheckMetaPolicyInFrame;
   CheckWasmPolicy;
 end;

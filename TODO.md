@@ -2358,8 +2358,9 @@ Part 2, loading side (event loop, fetch, loading, navigation):
       (libjavascript's compile-strings hook), form-action, base-uri,
       report-only, securitypolicyviolation events, report-uri and
       report-to with Reporting-Endpoints
-- [ ] CSP: the sandbox directive, workers' own policies, nonce hiding,
-      nonces passed to module imports, Trusted Types
+- [x] CSP nonce hiding (the element's nonce slot) and nonces passed to
+      module imports
+- [ ] CSP: the sandbox directive, workers' own policies, Trusted Types
       (require-trusted-types-for, trusted-types)
 - [x] WebSocket and CloseEvent (the page's channels: libhttp's
       connections in the process, the browser's network service in a

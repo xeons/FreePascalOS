@@ -292,7 +292,7 @@ begin
   end;
   { CSP: a style block its document's policies refuse has no sheet
     (asked once per text: the record keeps the nil). }
-  if CspBlocksInline(TFetchClient(FDocument.SecurityPolicy), CspInlineStyle, Source, Element.AttributeValueOf(AtomNonce),
+  if CspBlocksInline(TFetchClient(FDocument.SecurityPolicy), CspInlineStyle, Source, Element.CryptographicNonce,
     Element) then
   begin
     if Index < 0 then

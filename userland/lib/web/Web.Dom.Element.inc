@@ -319,7 +319,16 @@ begin
         FRareData.ClassAtomsValid := False;
     end
     else if ((LocalAtom = AtomSlot) or (LocalAtom = AtomName)) and FOwnerDocument.FHasShadowRoots then
-      SlotsAttributeChanged(Self, LocalAtom, OldValue, HadValue);
+      SlotsAttributeChanged(Self, LocalAtom, OldValue, HadValue)
+    else if (LocalAtom = AtomNonce) and (FRareData <> nil) and FRareData.HasCryptographicNonce then
+    begin
+      { HTML's attribute change steps of nonce: the slot takes the value
+        (the empty string when it went). }
+      if Index >= 0 then
+        FRareData.CryptographicNonce := FAttributes[Index].Value
+      else
+        FRareData.CryptographicNonce := '';
+    end;
   end;
   if DocumentHasObservers(FOwnerDocument) then
     FOwnerDocument.NotifyAttributeChanged(Self, LocalAtom, Namespace, OldValue, HadValue);
@@ -436,6 +445,8 @@ begin
     Copy.ElementState := Copy.ElementState or (ElementState and ElementStateAlreadyStarted);
   if (FormStateObject <> nil) and Assigned(FormStateCloning) then
     FormStateCloning(Self, Copy);
+  if (FRareData <> nil) and FRareData.HasCryptographicNonce then
+    Copy.SetCryptographicNonce(FRareData.CryptographicNonce);
   Result := Copy;
 end;
 

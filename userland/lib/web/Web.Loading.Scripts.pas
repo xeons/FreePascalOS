@@ -173,7 +173,8 @@ type
     { For the executor: a module import or other script text. OnDone
       comes once, in a later task; when the scheduler goes first it
       never comes and Data is freed. }
-    procedure FetchScript(constref Url: TUrlRecord; IsModule: Boolean; OnDone: TScriptTextEvent; Data: TObject);
+    procedure FetchScript(constref Url: TUrlRecord; IsModule: Boolean; OnDone: TScriptTextEvent; Data: TObject;
+      const Nonce: string = '');
     function HasParsingBlockingScript: Boolean;
     { Scripts of the async and in-order lists not run yet. }
     function PendingAsapCount: Integer;
@@ -441,7 +442,7 @@ begin
   { CSP: an inline script runs only if the document's policies allow
     it (by 'unsafe-inline', its nonce or its hash). }
   if not HasSrc and CspBlocksInline(FContext.Client, CspInlineScript, Element.ChildTextContent,
-    Element.AttributeValueOf(AtomNonce), Element, SerializeUrl(FContext.DocumentUrl, True)) then
+    Element.CryptographicNonce, Element, SerializeUrl(FContext.DocumentUrl, True)) then
     Exit;
   Script := TPendingScript.Create;
   Script.Element := Element;
@@ -539,7 +540,7 @@ begin
   end;
   FContext.ApplyReferrerPolicyAttribute(Request, Element);
   Request.InitiatorType := 'script';
-  Request.CryptographicNonce := Element.AttributeValueOf(AtomNonce);
+  Request.CryptographicNonce := Element.CryptographicNonce;
   Request.Integrity := Element.AttributeValueOf(AtomIntegrity);
   if Script.ParserInserted then
     Request.ParserMetadata := ParserMetadataInserted
@@ -679,7 +680,7 @@ begin
 end;
 
 procedure TScriptScheduler.FetchScript(constref Url: TUrlRecord; IsModule: Boolean; OnDone: TScriptTextEvent;
-  Data: TObject);
+  Data: TObject; const Nonce: string);
 var
   Request: TFetchRequest;
   TextRequest: TScriptTextRequest;
@@ -691,6 +692,7 @@ begin
     Request := FContext.NewRequest(Url, DestinationScript, FetchModeNoCors, FetchCredentialsSameOrigin);
   Request.InitiatorType := 'script';
   Request.Priority := PriorityFor(ResourceDeferredScript);
+  Request.CryptographicNonce := Nonce;
   TextRequest := TScriptTextRequest.Create;
   TextRequest.OnDone := OnDone;
   TextRequest.Data := Data;

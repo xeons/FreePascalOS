@@ -106,6 +106,8 @@ type
     procedure Assign(Source: TCspList);
     { Some enforced policy has the directive. }
     function EnforcesDirective(const Name: string): Boolean;
+    { Some policy came from a response's field (nonce hiding). }
+    function HasHeaderDelivered: Boolean;
     function Count: Integer;
     property Policies[Index: Integer]: TCspPolicy read GetPolicy; default;
   end;
@@ -237,6 +239,16 @@ end;
 function TCspList.GetPolicy(Index: Integer): TCspPolicy;
 begin
   Result := FPolicies[Index];
+end;
+
+function TCspList.HasHeaderDelivered: Boolean;
+var
+  Index: Integer;
+begin
+  for Index := 0 to High(FPolicies) do
+    if FPolicies[Index].Source = CspFromHeader then
+      Exit(True);
+  Result := False;
 end;
 
 procedure TCspList.AddFromField(const Value: string; Disposition: TCspDisposition);

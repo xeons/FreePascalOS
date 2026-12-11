@@ -408,10 +408,22 @@ report-uri (application/csp-report). Reports have no client (they
 outlive the document), the document's origin, no referrer, and are
 sent once per directive, policy and blocked URL (at most 100). The
 preload scanner does not speculate under a policy (its guesses would
-lack nonces). Not done: the sandbox directive, Trusted Types
-(require-trusted-types-for), workers' own policies, nonce hiding
-(element.nonce reflects the attribute), and the nonce passing to a
-module script's imports.
+lack nonces).
+
+Nonces: an element's [[CryptographicNonce]] slot
+(`TElement.CryptographicNonce`, in its rare data once it differs from
+the attribute) is what the checks and element.nonce use. Under a
+header-delivered policy (`TCspList.HasHeaderDelivered`) the loading
+observer hides the nonce of each HTML and SVG element as it is
+connected: the attribute becomes empty and the slot keeps the value
+(`HideNonce`); a changed attribute sets the slot, cloning copies it.
+A module script's imports, static and dynamic, are fetched with its
+root's nonce (`TContextModules` keeps each module's, the nonce passed to
+`TScriptScheduler.FetchScript`), so a nonce-only script-src allows the
+graph.
+
+Not done: the sandbox directive, Trusted Types
+(require-trusted-types-for), workers' own policies.
 
 **Synchronous XMLHttpRequest** (XHR 3.5.6). send() with the synchronous
 flag starts the fetch as usual (`synchronous` in the descriptor: the

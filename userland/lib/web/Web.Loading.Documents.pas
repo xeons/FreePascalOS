@@ -431,11 +431,13 @@ begin
     FClient.Csp.AddFromField(ReportOnly, CspReport);
   FClient.DocumentReferrer := Referrer;
   FCspReporter.SetEndpoints(Endpoints);
+  FObserver.HidesNonces := FClient.Csp.HasHeaderDelivered;
 end;
 
 procedure TDocumentLoader.InheritPolicies(Source: TFetchClient);
 begin
   InheritCsp(FClient, Source);
+  FObserver.HidesNonces := FClient.Csp.HasHeaderDelivered;
 end;
 
 procedure TDocumentLoader.BeginContent(Kind: TDocumentContentKind; const TransportCharset: string);
@@ -904,7 +906,7 @@ begin
     else
       Exit;
     ApplyCorsSettings(Request, Element, Request.Mode);
-    Request.CryptographicNonce := Element.AttributeValueOf(AtomNonce);
+    Request.CryptographicNonce := Element.CryptographicNonce;
     if AsValue = 'font' then
       Request.Mode := FetchModeCors;
     if AsValue = 'image' then

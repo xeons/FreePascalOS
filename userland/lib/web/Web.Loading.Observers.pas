@@ -65,9 +65,13 @@ type
   TLoadingObserver = class(TDocumentObserver)
   private
     FEvents: TLoadingEvents;
+    FHidesNonces: Boolean;
     procedure PictureChanged(Picture: TElement);
   public
     constructor Create(Events: TLoadingEvents);
+    { The document has a header-delivered policy: connected HTML and SVG
+      elements hide their nonce attribute (TElement.HideNonce). }
+    property HidesNonces: Boolean read FHidesNonces write FHidesNonces;
     procedure ChildrenChanged(Parent: TNode); override;
     procedure NodeConnected(Node: TNode); override;
     procedure NodeDisconnected(Node: TNode); override;
@@ -127,6 +131,8 @@ begin
     Exit;
   end;
   Element := TElement(Node);
+  if FHidesNonces and (Element.IsHtml or Element.IsSvg) and Element.HasAttributeAtom(AtomNonce) then
+    Element.HideNonce;
   if not Element.IsHtml then
     Exit;
   case Element.LocalNameAtom of
