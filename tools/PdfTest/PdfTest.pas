@@ -44,6 +44,7 @@ uses
   PdfTest.Rendering,
   PdfTest.Shadings,
   PdfTest.Images,
+  PdfTest.Jpx,
   PdfTest.CMaps,
   PdfTest.TrueTypeFonts,
   PdfTest.Tools;
@@ -77,6 +78,7 @@ begin
   RunTrueTypeChecks(TestFolder, ParamStr(2));
   RunShadingChecks(TestFolder);
   RunImageChecks(TestFolder);
+  RunJpxChecks(TestFolder);
   RunRenderingChecks(TestFolder, ParamStr(2));
   RunToolChecks(TestFolder, ParamStr(2));
   FinishChecks('PDF TEST');

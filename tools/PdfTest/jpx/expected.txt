@@ -1,0 +1,18 @@
+# file width height components colour-space(1 gray, 2 rgb, 4 cmyk) alpha tolerance fnv1a-of-samples-or-expected-file
+rgb-lossless.j2k 45 35 3 2 0 0 9c0d54d5
+rgb-tiles-rpcl.j2k 45 35 3 2 0 0 9c0d54d5
+rgb-modes-layers.j2k 45 35 3 2 0 0 9c0d54d5
+rgb-bypass-pcrl.j2k 45 35 3 2 0 0 9c0d54d5
+rgb-irreversible.j2k 45 35 3 2 0 2 rgb-irreversible.expected
+rgb-poc.j2k 45 35 3 2 0 0 e331b2f2
+gray-roi.jp2 45 35 1 1 0 0 8d02ecdf
+gray16.j2k 33 27 1 1 0 0 d772d0c0
+gray16-irreversible.jp2 33 27 1 1 0 2 gray16-irreversible.expected
+gray4.j2k 32 24 1 1 0 0 a69210fd
+subsampled.j2k 45 35 4 4 0 0 753f62f0
+signed.j2k 30 20 1 1 0 0 bffa9f24
+rgb-ppm.j2k 45 35 3 2 0 0 9c0d54d5
+rgb-ppt.j2k 45 35 3 2 0 0 9c0d54d5
+palette.jp2 24 18 3 2 0 0 50a631b5
+bgra.jp2 24 18 4 2 1 0 920de6a0
+gray-alpha.jp2 24 18 2 1 1 0 fed03b2f
