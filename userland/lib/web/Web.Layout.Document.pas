@@ -112,6 +112,7 @@ type
     FFixedBoxes: TPositionedList;
     FDarkScheme: Boolean;
     FReducedMotion: Boolean;
+    FPrintMedia: Boolean;
     FTextZoom: Double;
     procedure NoteChange;
     { Marks what the node draws (the nearest box at or above it) for its
@@ -155,6 +156,10 @@ type
     procedure SetDarkColorScheme(Dark: Boolean);
     { The user asks for less motion (prefers-reduced-motion: reduce). }
     procedure SetReducedMotion(Reduced: Boolean);
+    { Styles for print media (@media print; no hover) instead of the
+      screen, as a print job lays the document out (Web view printing). }
+    procedure SetPrintMedia(Print: Boolean);
+    property PrintMedia: Boolean read FPrintMedia;
     { Text zoom ("zoom text only"): absolute font sizes are multiplied by
       Zoom (1: none); the page is styled again. }
     procedure SetTextZoom(Zoom: Double);
@@ -296,6 +301,14 @@ begin
   Environment.Resolution := FScale;
   Environment.DarkColorScheme := FDarkScheme;
   Environment.ReducedMotion := FReducedMotion;
+  if FPrintMedia then
+  begin
+    Environment.MediaType := kwPrint;
+    Environment.Hover := kwNone;
+    Environment.AnyHover := kwNone;
+    Environment.Pointer := kwNone;
+    Environment.AnyPointer := kwNone;
+  end;
   Environment.TextZoom := FTextZoom;
   FStyler.SetEnvironment(Environment);
 end;
@@ -328,6 +341,18 @@ begin
     Exit;
   FReducedMotion := Reduced;
   ApplyEnvironment;
+end;
+
+procedure TDocumentLayout.SetPrintMedia(Print: Boolean);
+begin
+  if Print = FPrintMedia then
+    Exit;
+  FPrintMedia := Print;
+  ForgetPaintedItems;
+  ApplyEnvironment;
+  FLayoutDirty := True;
+  if FRoot <> nil then
+    FRoot.MarkNeedsLayout;
 end;
 
 procedure TDocumentLayout.SetTextZoom(Zoom: Double);
