@@ -623,7 +623,7 @@ const
   MaximumCalleeLength = 120;
 var
   Frame: PJsFrame;
-  Text: UnicodeString;
+  Text: TJsSource;
   Line, Column, Offset, Start, Depth: Integer;
   Character: WideChar;
 begin
@@ -636,20 +636,20 @@ begin
   Line := Frame^.Code.LineAt(Frame^.PC, Column);
   if (Line <= 0) or (Column <= 0) then
     Exit;
-  Text := Frame^.Code.Source.Text;
+  Text := Frame^.Code.Source;
   Offset := 1;
-  while (Line > 1) and (Offset <= Length(Text)) do
+  while (Line > 1) and (Offset <= Text.Length) do
   begin
-    if Text[Offset] = #10 then
+    if Text.UnitAt(Offset) = #10 then
       Dec(Line);
     Inc(Offset);
   end;
   Offset := Offset + Column - 1;
   Start := Offset;
   Depth := 0;
-  while (Offset <= Length(Text)) and (Offset - Start < MaximumCalleeLength) do
+  while (Offset <= Text.Length) and (Offset - Start < MaximumCalleeLength) do
   begin
-    Character := Text[Offset];
+    Character := Text.UnitAt(Offset);
     if Depth > 0 then
     begin
       if Character = '[' then
@@ -667,15 +667,15 @@ begin
       Break;
     Inc(Offset);
   end;
-  if (Offset > Length(Text)) or (Offset = Start) or (Depth <> 0) then
+  if (Offset > Text.Length) or (Offset = Start) or (Depth <> 0) then
     Exit;
   { The chain must end where the arguments begin. }
   Depth := Offset;
-  while (Depth <= Length(Text)) and ((Text[Depth] = ' ') or (Text[Depth] = #9)) do
+  while (Depth <= Text.Length) and ((Text.UnitAt(Depth) = ' ') or (Text.UnitAt(Depth) = #9)) do
     Inc(Depth);
-  if (Depth > Length(Text)) or (Text[Depth] <> '(') then
+  if (Depth > Text.Length) or (Text.UnitAt(Depth) <> '(') then
     Exit;
-  Result := UTF8Encode(Copy(Text, Start, Offset - Start));
+  Result := UTF8Encode(Text.Slice(Start, Offset - Start));
   if (Result <> '') and (Result[Length(Result)] in ['.', '?']) then
     Result := '';
 end;

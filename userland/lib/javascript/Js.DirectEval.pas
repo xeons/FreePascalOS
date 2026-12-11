@@ -159,7 +159,7 @@ begin
     R.Heap.Register(Context.Source, ckOther);
     Context.Source.FileName := FileName;
     Context.Source.Text := Source;
-    R.Heap.Account(Length(Source) * 2);
+    R.Heap.Account(Context.Source.MemorySize - Context.Source.InstanceSize);
     Compiler := TJsFunctionCompiler.Create(Context, Program_.Func, nil);
     try
       Result := Compiler.CompileEvalBody(Program_, Names, VariableScope);
