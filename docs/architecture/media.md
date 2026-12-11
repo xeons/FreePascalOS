@@ -326,6 +326,85 @@ coretest makes a WAV file with `tone` and checks `mediaplay -i` and that
 to floats and back exactly), and that a file that is no media file is
 refused.
 
+## Web media (libwebmedia)
+
+Playback for libweb's `<audio>` and `<video>` elements. libweb knows no
+codec: it defines a backend interface (`Web.Media.Backend`: players,
+their snapshots, input streams, and Media Source handles) and
+libwebmedia registers one when a program uses `WebMedia.Contents`
+(webcontent and the browser do). The element model itself (the load
+algorithm, resource selection, events, the IDL) is in libweb; see
+web-engine.md.
+
+**What plays.** `WebMedia.MimeTypes` answers canPlayType from what the
+decoders read: WebM/Matroska, MP4, Ogg, MP3, FLAC and WAV containers;
+VP8, VP9 (profiles 0-3), AV1 (profiles 0-2), Opus, Vorbis, FLAC, MP3
+and PCM. H.264, HEVC, AAC and Theora get "" so pages offer another
+source. A type with no codecs is "maybe", with known ones "probably".
+isTypeSupported (MSE: WebM and MP4 only, no pictures past 2560 x 1440 or
+60 fps, no HDR transfer) answers False until Media Source Extensions
+are in.
+
+**A player.** `TNativeMediaPlayer` runs on threads of its own, none on
+the page thread:
+
+| thread | unit | does |
+|---|---|---|
+| control | `WebMedia.Player` | opens the source (the headers may wait on the network), picks the first decodable audio and video tracks, then every 20 ms applies what the element asked (play, pause, seek, volume, rate, visibility) and works out the snapshot |
+| packet reader | `WebMedia.PacketReader` | packets from a `TMediaPacketSource` into bounded packet queues (1 MiB audio, 6 MiB video); seeks between packets; key frames only for a video nobody sees, then on to the next key frame |
+| audio decoding | libmedia `TAudioDecodeAhead` | a second of sound ahead |
+| video decoding | libmedia `TVideoDecodeAhead` | three frames ahead, skipping to key frames when half a second late |
+| audio output | `WebMedia.AudioOutput` | chunks to a sound stream; the media clock follows what is heard (end written, less what the stream holds and its latency); without a stream the chunks go as the clock (then on the system clock) passes them |
+| presenter | `WebMedia.Presenter` | frames to BGRA images on the clock with libmedia's frame scheduler; three images (being made, latest, the page's) so neither side waits; after a seek the last frame at or before the target is shown, also while paused |
+
+The element's calls only record what is wanted and wake the control
+thread. Readiness: metadata once open; current data when the picture and
+the sound at the position are there; future data when more of both is
+decoded; enough data when the decoders are full or everything has
+arrived. A seek stalls the clock until both are there; a decoder running
+dry while playing stalls it too (waiting). Seeks are numbered: the
+snapshot says how many are done, so the element knows which one ended.
+The player notifies (from its thread; libweb posts it to the page's
+event loop, coalesced) on every change the element sees and every
+250 ms while playing.
+
+**Sources and the network.** `TDemuxerPacketSource` reads a container
+from libweb's `TMediaResourceStream`: the resource fetched with
+`Range: bytes=0-` and read as a file by the demuxer, blocking on its
+thread while the page thread fetches. A seek past what arrived starts a
+new range request; a server without ranges still works (one whole body).
+Blocks behind the reader and far ahead are evicted (48 MiB at most), and
+the fetch pauses 24 MiB ahead of the reader. buffered is what arrived
+contiguously (as a share of the duration) and what was read.
+
+**Sound.** Each player takes a stream of the system's output
+(`WebMedia.AudioDevices`; `WebMedia.SystemAudio` over libaudio). The
+content process's sandbox opens no devices, so webcontent opens four
+streams before entering it (`PrepareMediaAudio`); a fifth player plays
+silently on the system clock. A muted player keeps its stream at volume
+0 and its sync. The stream is taken when playing first starts.
+
+**Pictures.** libweb's media session is the element's image provider:
+the layout takes the presenter's latest image when its version changed,
+copying into the image it gave before (the damage is the video's box).
+The poster shows while the show-poster flag is set and the element has
+one; without a poster the first frame shows. An off-screen or hidden
+video (IntersectionObserver, visibilitychange) decodes key frames only
+and converts no frames; drawing it into a canvas converts the latest.
+Decoders of a page use at most three threads each (`VideoThreadCount`,
+`Av1DecoderThreadCount`).
+
+**Tests.** `make web-media-test` (tools/WebMediaTest, not part of make
+test) makes fixtures with the host's ffmpeg (tools/WebMediaTest/make-
+fixtures.sh: VP9+Opus and VP8+Vorbis WebM, AV1 and VP9 MP4, Opus Ogg,
+FLAC, MP3, WAV, a broken file) and plays them in pages served by
+WebLoadTest's server (which answers byte ranges): canPlayType and
+isTypeSupported, the event order up to canplaythrough, resource
+selection over `<source>` (H.264 skipped, a 404 fires error), decode
+errors, every format's size and duration, seeking (twice, with and
+without ranges), the first frame painted in the video's box, and
+playing to the end in real time.
+
 ## Video decoders (libvideo: VP8 and VP9)
 
 libvideo.so (`userland/lib/video`, over libmedia) decodes VP8 (RFC 6386)

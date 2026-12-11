@@ -75,6 +75,8 @@ type
     Gate: TEvent;
     { When set, the server waits for it before sending the head. }
     HeadGate: TEvent;
+    { Answers "Range: bytes=first-[last]" with 206 and the part. }
+    Ranges: Boolean;
     destructor Destroy; override;
   end;
 
@@ -194,6 +196,37 @@ begin
     FTransport.Write(PChar(Text), Length(Text));
 end;
 
+{ A single byte range of Content ("bytes=first-" or "bytes=first-last"). }
+procedure ApplyRange(const Range: string; var Status: Integer; var Fields, Content: string);
+var
+  Spec: string;
+  Dash: Integer;
+  First, Last, Total: Int64;
+begin
+  if Copy(Range, 1, 6) <> 'bytes=' then
+    Exit;
+  Spec := Copy(Range, 7, MaxInt);
+  Dash := Pos('-', Spec);
+  if Dash <= 1 then
+    Exit;
+  Total := Length(Content);
+  First := StrToInt64Def(Copy(Spec, 1, Dash - 1), -1);
+  Last := StrToInt64Def(Copy(Spec, Dash + 1, MaxInt), Total - 1);
+  if Last >= Total then
+    Last := Total - 1;
+  if (First < 0) or (First >= Total) then
+  begin
+    Status := 416;
+    Fields := Fields + 'Content-Range: bytes */' + IntToStr(Total) + #13#10;
+    Content := '';
+    Exit;
+  end;
+  Status := 206;
+  Fields := Fields + 'Accept-Ranges: bytes'#13#10'Content-Range: bytes ' + IntToStr(First) + '-' + IntToStr(Last) +
+    '/' + IntToStr(Total) + #13#10;
+  Content := Copy(Content, First + 1, Last - First + 1);
+end;
+
 procedure TTestServer.Serve(const Head, Body: string);
 var
   RequestLine, Target, Host, Method, Key, Piece: string;
@@ -222,6 +255,8 @@ begin
     Fields := Route.Fields;
     Content := Route.Body;
   end;
+  if (Route <> nil) and Route.Ranges and (Status = 200) then
+    ApplyRange(HeadField(Head, 'Range'), Status, Fields, Content);
   if Method = 'HEAD' then
     Content := '';
   if (Route <> nil) and (Route.HeadGate <> nil) then

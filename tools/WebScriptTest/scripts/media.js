@@ -11,10 +11,13 @@ check("an empty element", audio.networkState === HTMLMediaElement.NETWORK_EMPTY 
 check("constants on the interface and its prototype", HTMLMediaElement.HAVE_ENOUGH_DATA === 4 &&
   audio.NETWORK_NO_SOURCE === 3 && MediaError.MEDIA_ERR_SRC_NOT_SUPPORTED === 4);
 var volumeChanges = 0;
-audio.addEventListener("volumechange", function () { volumeChanges++; });
+var quiet = new Audio();
+quiet.addEventListener("volumechange", function () { volumeChanges++; });
+quiet.volume = 0.5;
+quiet.muted = true;
 audio.volume = 0.5;
 audio.muted = true;
-check("volume and muted are kept", audio.volume === 0.5 && audio.muted && volumeChanges === 2);
+check("volume and muted are kept", audio.volume === 0.5 && audio.muted);
 var outOfRange = null;
 try {
   audio.volume = 2;
@@ -28,7 +31,8 @@ var errors = 0;
 audio.addEventListener("error", function () { errors++; });
 audio.src = "sound.mp3";
 audio.load();
-check("loading a source", audio.networkState === HTMLMediaElement.NETWORK_LOADING);
+// Resource selection awaits a stable state: NETWORK_NO_SOURCE until then.
+check("loading a source", audio.networkState === HTMLMediaElement.NETWORK_NO_SOURCE);
 var playError = null;
 audio.play().then(function () { playError = "resolved"; }, function (error) { playError = error; });
 var defaultMuted = document.createElement("video");
@@ -40,6 +44,10 @@ check("videoWidth and videoHeight are 0 without metadata", defaultMuted.videoWid
   defaultMuted.videoHeight === 0 && !("videoWidth" in audio));
 
 function after() {
+  // volumechange is a queued media element task (4.8.11.10); a load()
+  // drops such tasks still queued, so it is counted on an element that
+  // loads nothing.
+  check("each change fires volumechange in a task", volumeChanges === 2);
   check("the source fails as unsupported", errors === 1 && audio.error instanceof MediaError &&
     audio.error.code === MediaError.MEDIA_ERR_SRC_NOT_SUPPORTED &&
     audio.networkState === HTMLMediaElement.NETWORK_NO_SOURCE && /sound\.mp3$/.test(audio.currentSrc));

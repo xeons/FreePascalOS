@@ -308,7 +308,7 @@ KERNEL_ELF := $(BUILD_DIRECTORY)/kernel.elf
 
 .PHONY: unicode-test runtime-text-test call-frame-info-test all loader kernel esp run debug test test-disk image font clean check-kernel imaging-controls-test icon-test apps-test paint-test aml-test region-tree-test mapped-file-test frame-run-test clock-page-test hpet-test mount-test scheduler-policy-test responsiveness-policy-test topology-test acpi-power-test sntp-test aslr-test acpi-device-test device-tree-test gem-descriptor-test serial-port-test hdmi-audio-test usb-descriptor-test nvme-queue-test acpi-table-test virtio-used-ring-test graphics-logic-test intel-gpu-test tcp-test drawing-test font-test text-test chart-test settings-test logging-test files-test browser-test controls-test date-controls-test shell-test suspend-stress amdgpu-logic-test \
 	crypto-test tls-test wget-test http-test ipv6-test sharing-test network-protocol-test image-test compression-test archive-test decompression-test media-test video-test ssh-test netstat-test av1-test \
-	ports-test pkg-test quic-test css-test json-test wasm-test wasm-spec-test wasm-spec-test-3 svg-test pdf-test xml-test xml-test-expectations web-test javascript-test test262 test262-expectations web-layout-test webrender web-load-test web-script-test webbrowse wpt web-ipc-test content-blocking-test navigation-controls-test update-fonts system-panels-test processors-test
+	ports-test pkg-test quic-test css-test json-test wasm-test wasm-spec-test wasm-spec-test-3 svg-test pdf-test xml-test xml-test-expectations web-test javascript-test test262 test262-expectations web-layout-test webrender web-load-test web-media-test web-script-test webbrowse wpt web-ipc-test content-blocking-test navigation-controls-test update-fonts system-panels-test processors-test
 
 all: esp
 
@@ -2583,6 +2583,34 @@ web-load-test: $(WEB_LOAD_TEST) $(BASE_FONTS_STAMP)
 	@$(WEB_LOAD_TEST) > build/tools/web-load-test.out || \
 		{ grep -A2 FAIL build/tools/web-load-test.out | head -100; echo "WEB LOAD TEST FAILED (build/tools/web-load-test.out)"; exit 1; }
 	@echo "WEB LOAD TEST PASSED: $$(tail -n 1 build/tools/web-load-test.out | cut -d ' ' -f 4-)"
+
+# Media playback in pages on the host (libweb's media elements over
+# libwebmedia, libmedia, libvideo and libav1, silent) against WebLoadTest's
+# server, with fixtures the host's ffmpeg makes (not part of make test).
+WEB_MEDIA_TEST := build/tools/WebMediaTest
+WEB_MEDIA_TEST_UNITS := build/tools/web-media-test-units
+WEB_MEDIA_FIXTURES := build/tools/web-media-fixtures
+WEB_MEDIA_TEST_SOURCES := $(wildcard tools/WebMediaTest/*.pas) $(wildcard userland/lib/webmedia/*.pas) \
+	$(wildcard userland/lib/media/*.pas) $(wildcard userland/lib/video/*.pas) $(wildcard userland/lib/av1/*.pas) \
+	$(wildcard userland/lib/av1/*.inc) $(WEB_LOAD_TEST_SOURCES)
+
+$(WEB_MEDIA_FIXTURES)/.made: tools/WebMediaTest/make-fixtures.sh
+	sh tools/WebMediaTest/make-fixtures.sh $(WEB_MEDIA_FIXTURES)
+
+$(WEB_MEDIA_TEST): $(WEB_MEDIA_TEST_SOURCES) $(WEB_LOAD_TEST_UNITS)/.generated
+	@mkdir -p $(WEB_MEDIA_TEST_UNITS)
+	fpc -Mobjfpc -O2 -Cr -gl -vew -Futools/WebMediaTest -Futools/WebLoadTest -Futools/CryptoTest -Futools/TlsTest \
+		-Futools/HttpTest -Fuuserland/lib/webmedia -Fuuserland/lib/media -Fiuserland/lib/media -Fuuserland/lib/video \
+		-Fuuserland/lib/av1 -Fiuserland/lib/av1 -Fuuserland/lib/windowing \
+		-Fuuserland/lib/web -Fuuserland/lib/http -Fuuserland/lib/css -Fuuserland/lib/image -Fuuserland/lib/drawing \
+		-Fuuserland/lib/compression -Fuuserland/lib/cryptography -Fuuserland/lib/tls -Fuuserland/lib/font \
+		-Fuuserland/lib/javascript -Fuuserland/lib/wasm -Fiuserland/lib/wasm -Fuuserland/lib/svg -Fushared -Fishared \
+		-Fi$(WEB_LOAD_TEST_UNITS) -FU$(WEB_MEDIA_TEST_UNITS) -o$@ tools/WebMediaTest/WebMediaTest.pas
+
+web-media-test: $(WEB_MEDIA_TEST) $(WEB_MEDIA_FIXTURES)/.made $(BASE_FONTS_STAMP)
+	@$(WEB_MEDIA_TEST) $(WEB_MEDIA_FIXTURES) > build/tools/web-media-test.out || \
+		{ grep -A2 FAIL build/tools/web-media-test.out | head -100; echo "WEB MEDIA TEST FAILED (build/tools/web-media-test.out)"; exit 1; }
+	@echo "WEB MEDIA TEST PASSED: $$(tail -n 1 build/tools/web-media-test.out | cut -d ' ' -f 4-)"
 
 # webbrowse on the host (not part of make test): the real pipeline -
 # TWebPage over libhttp and libtls on host sockets with the host's roots,

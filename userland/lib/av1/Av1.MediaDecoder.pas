@@ -58,6 +58,11 @@ type
     procedure Reset; override;
   end;
 
+var
+  { Worker threads of the decoders made from now on (0: one per
+    processor, at most 8). }
+  Av1DecoderThreadCount: LongInt = 0;
+
 implementation
 
 function DecoderThreads: Integer;
@@ -66,6 +71,8 @@ var
   Information: TSystemInformation;
 {$endif}
 begin
+  if Av1DecoderThreadCount > 0 then
+    Exit(Av1DecoderThreadCount);
 {$ifdef FREEPASCALOS}
   GetSystemInformation(Information);
   Result := Information.ProcessorCount;
