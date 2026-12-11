@@ -2425,7 +2425,8 @@ WEB_RENDER_LIBRARY_SOURCES := $(wildcard userland/lib/web/*.pas) $(wildcard user
 WEB_RENDER_UNIT_PATHS := -Fuuserland/lib/web -Fuuserland/lib/css -Fuuserland/lib/font -Fuuserland/lib/drawing \
 	-Fuuserland/lib/image -Fuuserland/lib/compression -Fuuserland/lib/svg -Fuuserland/lib/http -Fuuserland/lib/cryptography -Futools/TlsTest -Fushared -Fishared
 WEB_LAYOUT_TEST_SOURCES := $(wildcard tools/WebLayoutTest/*.pas) tools/CryptoTest/TestChecks.pas \
-	$(WEB_RENDER_LIBRARY_SOURCES) userland/lib/webview/WebView.ViewportBacking.pas userland/lib/webview/WebView.DirtyAreas.pas
+	$(WEB_RENDER_LIBRARY_SOURCES) userland/lib/webview/WebView.ViewportBacking.pas userland/lib/webview/WebView.DirtyAreas.pas \
+	$(wildcard userland/lib/webview/WebView.Print*.pas) userland/lib/webview/WebView.PageRules.pas $(wildcard userland/lib/pdf/*.pas)
 
 $(WEB_LAYOUT_TEST_UNITS)/.generated: userland/lib/web/make-tables.py $(wildcard userland/lib/web/data/*.txt)
 	@mkdir -p $(WEB_LAYOUT_TEST_UNITS)
@@ -2435,7 +2436,7 @@ $(WEB_LAYOUT_TEST_UNITS)/.generated: userland/lib/web/make-tables.py $(wildcard 
 $(WEB_LAYOUT_TEST): $(WEB_LAYOUT_TEST_SOURCES) $(WEB_LAYOUT_TEST_UNITS)/.generated
 	@mkdir -p $(WEB_LAYOUT_TEST_UNITS)
 	fpc -Mobjfpc -O2 -Cr -vew -Futools/WebLayoutTest -Futools/CryptoTest $(WEB_RENDER_UNIT_PATHS) \
-		-Fuuserland/lib/webview -Fi$(WEB_LAYOUT_TEST_UNITS) -FU$(WEB_LAYOUT_TEST_UNITS) -o$@ \
+		-Fuuserland/lib/webview -Fuuserland/lib/pdf -Fi$(WEB_LAYOUT_TEST_UNITS) -FU$(WEB_LAYOUT_TEST_UNITS) -o$@ \
 		tools/WebLayoutTest/WebLayoutTest.pas
 
 web-layout-test: $(WEB_LAYOUT_TEST) $(BASE_FONTS_STAMP)
