@@ -37,6 +37,13 @@
   Temporary roots: native code that holds a value in a Pascal variable
   across anything that may run JavaScript pushes it here
   (Mark := PushRoot(V); ... PopRoots(Mark)) so a collection keeps it.
+
+  EJsError carries an uncaught JavaScript exception out to Pascal (the
+  embedding API raises it). A Pascal exception that reaches the
+  interpreter loop from a built-in becomes a JavaScript error thrown at
+  the faulting instruction (Js.Interpreter); PascalExceptionReporter,
+  when set, is told of it first, inside the handler, so an embedder can
+  log the back trace (ExceptAddr, ExceptFrames).
 }
 unit Js.Runtime;
 
@@ -46,6 +53,7 @@ unit Js.Runtime;
 interface
 
 uses
+  SysUtils,
   Js.Values,
   Js.Heap,
   Js.Strings,
@@ -54,6 +62,24 @@ uses
   Js.Shapes;
 
 type
+  { An uncaught JavaScript exception (or a syntax error), as text. }
+  EJsError = class(Exception)
+  public
+    { "TypeError", "SyntaxError"... ('' when a non-error was thrown). }
+    ErrorName: string;
+    { The stack trace (or the message). }
+    StackText: string;
+    { What was thrown (HasThrown false for a syntax error); not rooted:
+      report it before running script again. }
+    HasThrown: Boolean;
+    Thrown: TJsValue;
+    { The exception was an uncatchable termination (an interrupt, the
+      memory limit). }
+    WasTerminating: Boolean;
+  end;
+
+  TJsPascalExceptionReporter = procedure(Fault: Exception);
+
   TJsRuntime = class
   private
     FTempRoots: TJsValueList;
@@ -94,6 +120,8 @@ type
     destructor Destroy; override;
     function PushRoot(Value: TJsValue): Integer;
     procedure PopRoots(Mark: Integer); inline;
+    { The mark PushRoot would return now. }
+    function RootMark: Integer; inline;
     { Replaces a pushed root's value. }
     procedure SetRoot(Index: Integer; Value: TJsValue); inline;
     function CharacterString(Code: Word): TJsString;
@@ -105,6 +133,9 @@ type
     { Takes the pending exception. }
     function TakeException: TJsValue;
   end;
+
+var
+  PascalExceptionReporter: TJsPascalExceptionReporter = nil;
 
 function JsAsString(Value: TJsValue): TJsString; inline;
 function JsStringValue(Text: TJsString): TJsValue; inline;
@@ -175,6 +206,11 @@ end;
 procedure TJsRuntime.PopRoots(Mark: Integer);
 begin
   FTempRootCount := Mark;
+end;
+
+function TJsRuntime.RootMark: Integer;
+begin
+  Result := FTempRootCount;
 end;
 
 procedure TJsRuntime.SetRoot(Index: Integer; Value: TJsValue);

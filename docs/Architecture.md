@@ -819,6 +819,7 @@ libjavascript, the WebAssembly engine, test262
 
 - [JavaScript engine](architecture/javascript-wasm.md#javascript-engine)
   - Values ([in JavaScript engine](architecture/javascript-wasm.md#javascript-engine))
+  - Pascal exceptions under a script ([in JavaScript engine](architecture/javascript-wasm.md#javascript-engine))
   - Strings ([in JavaScript engine](architecture/javascript-wasm.md#javascript-engine))
   - Objects ([in JavaScript engine](architecture/javascript-wasm.md#javascript-engine))
   - Compiler ([in JavaScript engine](architecture/javascript-wasm.md#javascript-engine))

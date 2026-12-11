@@ -36,7 +36,8 @@ unit WebContent.Crashes;
 interface
 
 { Puts the report below in place of the runtime's (after SysUtils set
-  its own). }
+  its own); also reports Pascal exceptions the script engine turns into
+  JavaScript errors (Js.Runtime.PascalExceptionReporter). }
 procedure InstallCrashReports;
 { The exception being handled reported as above (an EOutOfMemory ends
   the process there): for a loop that catches it before its finally
@@ -48,6 +49,7 @@ implementation
 uses
   SysUtils,
   Abi.SystemCalls,
+  Js.Runtime,
   WebView.ContentMemory;
 
 procedure WriteErrorLine(const Text: ShortString);
@@ -80,6 +82,21 @@ begin
   { Otherwise the runtime ends the process (217). }
 end;
 
+{ A Pascal exception the script engine turned into an InternalError:
+  the page goes on, but the fault is a bug worth a back trace. }
+procedure ReportScriptFault(Fault: Exception);
+var
+  Index: LongInt;
+  Frames: PCodePointer;
+begin
+  WriteErrorLine('webcontent: a Pascal exception under a script at $' + HexStr(ExceptAddr) + ': ' +
+    Fault.ClassName + ' (thrown to the script as an InternalError)');
+  WriteErrorLine(BackTraceStrFunc(ExceptAddr));
+  Frames := ExceptFrames;
+  for Index := 0 to ExceptFrameCount - 1 do
+    WriteErrorLine(BackTraceStrFunc(Frames[Index]));
+end;
+
 procedure ReportCaughtException;
 begin
   ReportUnhandledException(ExceptObject, ExceptAddr, ExceptFrameCount, ExceptFrames);
@@ -88,6 +105,7 @@ end;
 procedure InstallCrashReports;
 begin
   ExceptProc := @ReportUnhandledException;
+  PascalExceptionReporter := @ReportScriptFault;
 end;
 
 end.

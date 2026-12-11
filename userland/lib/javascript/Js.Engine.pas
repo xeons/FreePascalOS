@@ -103,17 +103,7 @@ type
   TJsModuleMetaHook = Js.Modules.TJsModuleMetaHook;
 
   { An uncaught JavaScript exception (or a syntax error), as text. }
-  EJsError = class(Exception)
-  public
-    { "TypeError", "SyntaxError"... ('' when a non-error was thrown). }
-    ErrorName: string;
-    { The stack trace (or the message). }
-    StackText: string;
-    { What was thrown (HasThrown false for a syntax error); not rooted:
-      report it before running script again. }
-    HasThrown: Boolean;
-    Thrown: TJsValue;
-  end;
+  EJsError = Js.Runtime.EJsError;
 
   TJsEngineOptions = record
     { Values in the register stack (8 bytes each). }
@@ -569,14 +559,17 @@ end;
 
 procedure TJsEngine.RaiseException;
 var
+  Terminating: Boolean;
   Thrown, Name: TJsValue;
   Error: EJsError;
   Text: string;
 begin
+  Terminating := FRuntime.Terminating;
   Thrown := FRuntime.TakeException;
   FinishCall;
   Text := ErrorText(Thrown);
   Error := EJsError.Create(Text);
+  Error.WasTerminating := Terminating;
   Error.StackText := Text;
   Error.HasThrown := True;
   Error.Thrown := Thrown;

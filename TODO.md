@@ -2549,9 +2549,10 @@ Script bindings (`Web.Bindings*`, `Web.Script*`):
       kept for the engine's events, unhandled rejections on the console
 - [x] Event lifetime: engine events released, not freed (the DuckDuckGo
       crash); events hold only node targets
-- [ ] Pascal exceptions raised inside the interpreter loop (by built-ins)
-      are not turned into JavaScript errors; a stray one unwinds past the
-      script's frames
+- [x] Pascal exceptions raised inside the interpreter loop (by built-ins)
+      become JavaScript errors at the faulting instruction (Run catches
+      them around RunLoop; EJsError throws the original value; webcontent
+      logs the back trace); JavaScriptTest's TestPascalExceptions
 - [x] Brotli and zstd content codings (Accept-Encoding offers gzip,
       deflate, br and zstd)
 - [ ] Google search: the challenge runs (its token equals Firefox's for
