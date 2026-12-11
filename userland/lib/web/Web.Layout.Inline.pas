@@ -204,7 +204,7 @@ begin
     Firefox). }
   if (Box.FirstBaseline >= 0) and IsListBoxSelect(Box) then
     Exit(Box.Margin[sideTop] + Box.FirstBaseline);
-  if (Box.Kind in [bkBlock, bkFlex, bkTable]) and (Box.LastBaseline >= 0) and not (bfClipsOverflow in Box.Flags) then
+  if (Box.Kind in [bkBlock, bkFlex, bkTable]) and (Box.LastBaseline >= 0) and not (bfScrollContainer in Box.Flags) then
   begin
     if Box.Kind = bkBlock then
       Result := Box.Margin[sideTop] + Box.LastBaseline
