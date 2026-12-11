@@ -416,6 +416,9 @@ begin
         FHasBase := True;
       end;
     end
+    else if Names.IndexOf('integrity') >= 0 then
+      { The element's request carries integrity metadata a guess would
+        lack (Subresource Integrity checks the fetch it makes). }
     else if Name = 'link' then
     begin
       Rel := Attribute('rel');

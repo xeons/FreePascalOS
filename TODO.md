@@ -2365,7 +2365,8 @@ Part 2, loading side (event loop, fetch, loading, navigation):
       connections in the process, the browser's network service in a
       browser; mixed content, HSTS and CSP connect-src applied)
 - [ ] WebSocket in workers; WebSocketStream
-- [ ] Subresource Integrity (stored on requests now)
+- [x] Subresource Integrity: scripts, style sheets and fetch() (bodies
+      held until checked; opaque responses fail)
 - [x] history.pushState/replaceState (TNavigable.ChangeUrlFromScript)
 - [ ] bfcache; popstate's state object across documents
 - [x] Form submission from the web view (GET and POST, urlencoded)

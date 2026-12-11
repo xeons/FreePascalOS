@@ -424,6 +424,7 @@ begin
   FContext.ApplyReferrerPolicyAttribute(Request, State.Element);
   Request.InitiatorType := 'link';
   Request.CryptographicNonce := State.Element.AttributeValueOf(AtomNonce);
+  Request.Integrity := State.Element.GetAttribute('integrity');
   if ParserInserted then
     Request.ParserMetadata := ParserMetadataInserted
   else

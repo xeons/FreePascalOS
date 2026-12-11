@@ -546,7 +546,16 @@ that message, on a timer after `MillisecondsUntilNextTimer`, or when
 idle, and `RenderingOpportunity` when a frame can be painted. `Run`
 waits for work itself (programs without a GUI loop).
 
-Not yet: Subresource Integrity (stored on the request), ORB, bfcache,
+**Subresource Integrity.** A request with integrity metadata (a
+script's or style sheet's integrity attribute, fetch()'s option) has
+its response and body held in the fetcher (`TellResponse`/`TellBody`)
+until the body is whole; `Web.Fetch.Integrity` checks it against the
+strongest algorithm listed (sha256, sha384, sha512; unknown or
+malformed items ignored), and a body that does not match, or an opaque
+response, reaches the consumer as a network error. The preload scanner
+leaves elements with an integrity attribute alone.
+
+Not yet: ORB, bfcache,
 pushState/replaceState (the entries have the slot), `<object>`/`<embed>`
 documents, blob: URLs, animated images (the first frame is shown).
 

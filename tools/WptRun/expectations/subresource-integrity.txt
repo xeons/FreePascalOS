@@ -1,0 +1,7 @@
+# Known failures for tools/WptRun: a test path, then indented: "!harness STATUS"
+# when the harness does not finish OK, and each subtest that does not pass.
+# Rewritten by "wptrun --update"; tests not listed are expected to pass.
+/subresource-integrity/subresource-integrity.html
+  !harness TIMEOUT
+  Style: Same-origin with correct sha256 and sha512 hash, rel='alternate stylesheet' enabled
+  Style: Same-origin with incorrect sha256 and sha512 hash, rel='alternate stylesheet' enabled

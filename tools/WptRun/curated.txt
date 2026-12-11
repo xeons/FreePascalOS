@@ -31,3 +31,4 @@ selection
 WebCryptoAPI
 compression
 wasm
+subresource-integrity/subresource-integrity.html

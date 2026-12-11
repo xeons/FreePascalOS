@@ -361,8 +361,47 @@ begin
     'csp wasm: ''unsafe-eval'' allows compiling (' + Text + ')');
 end;
 
+{ Subresource Integrity: a script runs only when its body matches the
+  strongest hashes of its integrity attribute; fetch() rejects a body
+  that does not match; metadata with no known algorithm matches. }
+procedure CheckSubresourceIntegrity;
+var
+  Run: TSecurityRun;
+  Text: string;
+begin
+  Run := TSecurityRun.Create;
+  try
+    Run.Environment.Site.AddRoute('sri.test/page.html', 200, 'Content-Type: text/html',
+      '<!DOCTYPE html><p id="out">x</p><script>var log = [];</script>' +
+      '<script src="/good.js" integrity="sha256-RpF0A4YINtObBtyPCTppacKlSooXznzu_6gtFtAdZqE"></script>' +
+      '<script src="/bad.js" integrity="sha256-RpF0A4YINtObBtyPCTppacKlSooXznzu/6gtFtAdZqE="></script>' +
+      '<script src="/strong.js" integrity="sha256-3BTTsa7Uxed4EntDh8RC2qyHyIDmC7bsXzymlKJLesI= ' +
+      'sha384-2o/HueE5/xSXGQpOcY2eiMZ0KfEoJBFGZypQebaV/eg1ruV2EKVC0SMBt7rIghwK"></script>' +
+      '<script src="/unknown.js" integrity="md5-xyz"></script>' +
+      '<script>fetch("/abc.txt", { integrity: "sha256-AAAA" }).then(function () { log.push("fetch-ok"); },' +
+      ' function () { log.push("fetch-rejected"); }).then(function () { return fetch("/abc.txt",' +
+      ' { integrity: "sha256-ungWv48Bz+pBQUDeXa4iI7ADYaOWF3qctBD/YfIAFa0=" }); }).then(function (r) {' +
+      ' return r.text(); }).then(function (t) { log.push("fetch-" + t); document.getElementById("out").textContent =' +
+      ' log.join("|") + "|done"; });</script>');
+    Run.Environment.Site.AddRoute('sri.test/good.js', 200, 'Content-Type: text/javascript', 'log.push("good");');
+    Run.Environment.Site.AddRoute('sri.test/bad.js', 200, 'Content-Type: text/javascript', 'log.push("bad");');
+    Run.Environment.Site.AddRoute('sri.test/strong.js', 200, 'Content-Type: text/javascript', 'log.push("bad");');
+    Run.Environment.Site.AddRoute('sri.test/unknown.js', 200, 'Content-Type: text/javascript',
+      'log.push("unknown");');
+    Run.Environment.Site.AddRoute('sri.test/abc.txt', 200, 'Content-Type: text/plain', 'abc');
+    Run.Navigable.NavigateTo('https://sri.test/page.html');
+    Check(Run.Environment.RunUntil(@Run.Done, 10000), 'integrity: the page finished (' + Trim(Run.Console) + ')');
+    Text := Run.Output;
+    Check(Text = 'good|unknown|fetch-rejected|fetch-abc|done', 'integrity: matching scripts run, others do not; ' +
+      'fetch() checks too (' + Text + ')');
+  finally
+    Run.Free;
+  end;
+end;
+
 procedure RunSecurityTests;
 begin
+  CheckSubresourceIntegrity;
   CheckWebSocketApi;
   CheckPolicies;
   CheckStrictDynamic;
