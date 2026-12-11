@@ -1284,6 +1284,11 @@ specifications decide). The categories, largest first:
    selected option, not its widest, its arrow narrower than Firefox's
    18 px; list box selects (multiple, size) are one line; textareas
    lack Firefox's scroll bar allowance; file and date inputs.
+   Legacy sizes: `<font size>` matched Firefox already (1 to 7 and
+   the relative steps); `<hr size>` did not. Firefox makes a shaded
+   rule size pixels tall between its inset borders (1: one solid
+   line), and a solid one (noshade or color) its size in borders, half
+   above and half below, with no background. Fixed, to the pixel.
 9. **Missing features**, by WPT failures (tools/WptRun/expectations):
    css-grid 1297 (grid-lanes 809, abspos 122, alignment 118, subgrid
    75), css-text 1186 (white-space 359, i18n 147, text-transform 90),

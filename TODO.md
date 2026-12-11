@@ -2704,8 +2704,9 @@ Script bindings (`Web.Bindings*`, `Web.Script*`):
         date inputs as Firefox lays them out
   - [x] A details element with no summary gets HTML's default
         "Details" summary
-  - [ ] Legacy presentational sizes: `<font size>` steps and `<hr>`
-        (reference page legacy-overflow: 2 to 18 px off)
+  - [x] Legacy presentational sizes: `<font size>` steps and `<hr>`
+        (done: hr's size, noshade and color mapped as Firefox maps
+        them; font sizes 1 to 7 and relative steps already matched)
   - [x] Generic monospace at the medium size is 13 px, as in Firefox
         and Chrome, not 16 (done in libcss: `FamilyIsMonospace`)
   - [ ] Media: a player whose video cannot play keeps the poster's
