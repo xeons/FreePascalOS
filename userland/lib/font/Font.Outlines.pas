@@ -110,6 +110,7 @@ type
     FDescender: LongInt;
     FLineGap: LongInt;
     FMaximumAdvance: LongInt;
+    FAverageWidth: LongInt;
     FGlyphCount: LongWord;
     FBold: Boolean;
     FUnderlinePosition: LongInt;
@@ -157,6 +158,8 @@ type
     property Descender: LongInt read FDescender;
     property LineGap: LongInt read FLineGap;
     property MaximumAdvance: LongInt read FMaximumAdvance;
+    { The OS/2 table's average character width (0 when it has none). }
+    property AverageWidth: LongInt read FAverageWidth;
     property GlyphCount: LongWord read FGlyphCount;
     property Bold: Boolean read FBold;
     { The underline's top below the baseline (positive downwards) and

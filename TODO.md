@@ -2278,7 +2278,7 @@ Part 2 (style, layout, painting):
 - [ ] Web Animations: composite add and accumulate, replaced animations
       removed automatically; @keyframes and @font-face in shadow tree
       sheets
-- [ ] Inline boxes split around blocks, relative inline boxes,
+- [ ] Inline boxes split around blocks,
       perspective and preserve-3d, filters, blend modes, clip-path,
       border-image, conic gradients, blurred text shadows
 - [x] Scrollbars (the web view's: theme bars for the viewport, thin bars in
@@ -2605,10 +2605,10 @@ Script bindings (`Web.Bindings*`, `Web.Script*`):
 - [ ] pokemon.com behind Imperva: the engine's user agent gets the
       challenge page, so the site itself was not compared with Firefox;
       compare it once a person has passed the challenge (the cookie)
-- [ ] Fieldset legends: render the first legend over the top border
-      with a gap in the border (hCaptcha's demo form; laid out as a
-      plain block inside the border now); fieldset's groove border in
-      ButtonBorder drawn darker than Firefox's
+- [x] Fieldset legends: render the first legend over the top border
+      with a gap in the border (hCaptcha's demo form)
+- [ ] Fieldset's groove border in ButtonBorder drawn darker than
+      Firefox's
 - [x] Range/Selection (window/document.getSelection, selectionchange,
       tied to the web view's selection), the CSSOM (document.styleSheets,
       sheets, rules, insertRule appended rules indexed at once,
@@ -2767,18 +2767,24 @@ Script bindings (`Web.Bindings*`, `Web.Script*`):
       heights, url() relative to its sheet, floats beside a line's
       content, boxes of a passing style replaced, viewBox-only SVG sizes,
       extra table width to auto columns. Left, largest first:
-  - [ ] Table widths between the columns' minimum and maximum in
+  - [x] Table widths between the columns' minimum and maximum in
         stages (percentage, fixed, then auto columns) as Gecko's
-        guesses do, not every column interpolated at once (Wikipedia's
-        tables wrap at other points)
-  - [ ] Form control intrinsic sizes as Firefox's: text inputs (20
-        characters of the font), selects, textareas (cols and rows),
-        meter and progress, checkboxes 13 against 14 px
-        (reference page replaced-forms)
-  - [ ] A details element with no summary gets HTML's default
+        guesses do, not every column interpolated at once (done:
+        Web.Layout.TableColumns, with percentage columns, merged empty
+        columns and empty tables; css-tables 172 to 197 passing)
+  - [x] Form control intrinsic sizes as Firefox's: text inputs (20
+        characters of the font), textareas (cols and rows), buttons,
+        meter, progress, range, colour, checkboxes 14 px (done: see
+        web-layout.md, "Rendering audit against Firefox")
+  - [ ] Selects as wide as their widest option with Firefox's 18 px
+        arrow at the right edge; list box selects (multiple, size)
+        showing their rows; textareas' scroll bar allowance; file and
+        date inputs as Firefox lays them out
+  - [x] A details element with no summary gets HTML's default
         "Details" summary
-  - [ ] Legacy presentational sizes: `<font size>` steps and `<hr>`
-        (reference page legacy-overflow: 2 to 18 px off)
+  - [x] Legacy presentational sizes: `<font size>` steps and `<hr>`
+        (done: hr's size, noshade and color mapped as Firefox maps
+        them; font sizes 1 to 7 and relative steps already matched)
   - [x] Generic monospace at the medium size is 13 px, as in Firefox
         and Chrome, not 16 (done in libcss: `FamilyIsMonospace`)
   - [ ] Media: a player whose video cannot play keeps the poster's
@@ -2964,7 +2970,8 @@ Script bindings (`Web.Bindings*`, `Web.Script*`):
       computed value (Css.StyleCompute, BlockifiesChildren); WebLayoutTest
 - [ ] getComputedStyle: top/left/right/bottom of positioned boxes are not
       resolved to px
-- [ ] filter: drop-shadow() and url() references are not drawn
+- [x] filter: drop-shadow()
+- [ ] filter: url() references are not drawn
 - [ ] text-overflow: the start side value, and ellipses in right-to-left
       lines; line clamping over block children (only a clamped box's own
       lines are counted)
@@ -3030,7 +3037,7 @@ Script bindings (`Web.Bindings*`, `Web.Script*`):
       PageDown/End, hovering; host loops); webcontent prints
       "webcontent: input failed: ..." with a back trace to look for
 - [ ] Named access on the Window object (an element's id as a global)
-- [ ] Margins of blocks inside an inline box collapse with each other
+- [x] Margins of blocks inside an inline box collapse with each other
 - [x] Web view: range inputs as sliders (pointer and keys), meters and
       progress bars drawn at their values, pointer events with pointer
       capture before the mouse events, mouseenter and mouseleave,

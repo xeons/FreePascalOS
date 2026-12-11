@@ -58,9 +58,17 @@ type
     ColumnCount: Integer;
     { The col (or colgroup without cols) of each column; nil past them. }
     ColumnBoxes: array of TLayoutBox;
-    ColumnMin, ColumnMax, ColumnWidth: array of Single;
-    { A single-column cell of the column has a fixed width. }
-    ColumnFixed: array of Boolean;
+    { The columns' minimum and preferred widths, the percentage of the
+      table they ask for (0 to 1), and their used widths. }
+    ColumnMin, ColumnMax, ColumnPercent, ColumnWidth: array of Single;
+    { A cell or column element gives the column a fixed width. }
+    ColumnSpecified: array of Boolean;
+    { Cells start in the column. }
+    ColumnHasCells: array of Boolean;
+    { Border spacing comes before the column: false for a column of the
+      automatic layout no cell starts in and no column element gives a
+      width (such columns merge into the one before). }
+    ColumnSpaced: array of Boolean;
     SpacingX, SpacingY: Single;
   end;
 
@@ -69,6 +77,9 @@ function SpanAttribute(Cell: TLayoutBox; const Name: string; Limit: Integer): In
 { border-spacing (none with collapsing borders). }
 procedure BorderSpacing(Box: TLayoutBox; out Horizontal, Vertical: Single);
 procedure BuildGrid(Box: TLayoutBox; out Grid: TTableGrid);
+{ The horizontal border spacing of the grid's columns First to Last:
+  between them (Inner) or around them as well. }
+function ColumnSpacing(const Grid: TTableGrid; First, Last: Integer; Inner: Boolean): Single;
 
 implementation
 
@@ -123,6 +134,20 @@ begin
         Vertical := Value^.Data.Items[1].Number;
     end;
   end;
+end;
+
+function ColumnSpacing(const Grid: TTableGrid; First, Last: Integer; Inner: Boolean): Single;
+var
+  Column: Integer;
+begin
+  Result := 0;
+  if Last < First then
+    Exit;
+  for Column := First + 1 to Last do
+    if Grid.ColumnSpaced[Column] then
+      Result := Result + Grid.SpacingX;
+  if not Inner then
+    Result := Result + 2 * Grid.SpacingX;
 end;
 
 procedure AddRowsOf(var Grid: TTableGrid; Group: TLayoutBox);
@@ -276,7 +301,12 @@ begin
   SetLength(Grid.ColumnMin, Grid.ColumnCount);
   SetLength(Grid.ColumnMax, Grid.ColumnCount);
   SetLength(Grid.ColumnWidth, Grid.ColumnCount);
-  SetLength(Grid.ColumnFixed, Grid.ColumnCount);
+  SetLength(Grid.ColumnPercent, Grid.ColumnCount);
+  SetLength(Grid.ColumnSpecified, Grid.ColumnCount);
+  SetLength(Grid.ColumnHasCells, Grid.ColumnCount);
+  SetLength(Grid.ColumnSpaced, Grid.ColumnCount);
+  for Column := 0 to Grid.ColumnCount - 1 do
+    Grid.ColumnSpaced[Column] := True;
 end;
 
 end.

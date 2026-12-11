@@ -28,17 +28,14 @@
 
   The rows and their cells are placed on a grid (Web.Layout.TableGrid),
   cells spanning columns and rows (colspan, rowspan); table-layout:
-  fixed takes its column widths from Web.Layout.TableFixed. Each column gets a minimum and maximum width from its
-  single-column cells (their min-content and max-content widths, a
-  fixed cell width as a floor), then cells spanning several columns
-  spread what they need beyond those. The table is as wide as its width
-  says, or shrinks to fit between the sum of the minimums and the sum
-  of the maximums; the columns get their minimums plus the free space
-  in proportion to what they could still use. What a spanning cell
-  needs beyond its columns goes to them in proportion to their maximum
-  widths, its maximum to the columns without a fixed width first (as
-  browsers do), so a long colspan row does not widen a narrow fixed
-  column. Rows are as tall as
+  fixed takes its column widths from Web.Layout.TableFixed, the
+  automatic layout from Web.Layout.TableColumns (minimum, preferred and
+  percentage widths per column, shared out in stages). The table is as
+  wide as its width says, or shrinks to fit between the sum of the
+  minimums and the preferred width (which percentage columns can make
+  larger). Columns no cell starts in and no column element sizes take
+  no border spacing in the automatic layout, and a table without columns
+  is empty (its rows take no room). Rows are as tall as
   their tallest cell (or their height); cells are laid out at their
   column widths and stretched to their rows, and their contents moved
   for vertical-align (top, middle, bottom, baseline). border-spacing
@@ -63,99 +60,8 @@ implementation
 
 uses
   Math, SysUtils, Web.Dom, Css.ComputedStyle, Css.ComputedValues, Css.PropertyIds, Css.Keywords, Css.Values,
-  Web.Layout.Values, Web.Layout.Sizing, Web.Layout.Dispatch, Web.Layout.TableGrid, Web.Layout.TableFixed,
+  Web.Layout.Values, Web.Layout.Sizing, Web.Layout.Dispatch, Web.Layout.TableGrid, Web.Layout.TableColumns, Web.Layout.TableFixed,
   Web.Layout.TableBorders;
-
-{ Spreads Extra over the columns Cell spans, in proportion to their
-  maximum widths (evenly when those are all zero); with AutoFirst only
-  over the columns without a fixed width, when there are such. }
-procedure DistributeExtra(var Grid: TTableGrid; var Widths: array of Single; constref Cell: TGridCell;
-  Extra: Single; AutoFirst: Boolean);
-var
-  Column, Count: Integer;
-  Total: Single;
-  OnlyAuto: Boolean;
-begin
-  OnlyAuto := False;
-  if AutoFirst then
-    for Column := Cell.Column to Cell.Column + Cell.ColumnSpan - 1 do
-      if not Grid.ColumnFixed[Column] then
-        OnlyAuto := True;
-  Total := 0;
-  Count := 0;
-  for Column := Cell.Column to Cell.Column + Cell.ColumnSpan - 1 do
-    if not OnlyAuto or not Grid.ColumnFixed[Column] then
-    begin
-      Total := Total + Grid.ColumnMax[Column];
-      Inc(Count);
-    end;
-  for Column := Cell.Column to Cell.Column + Cell.ColumnSpan - 1 do
-    if not OnlyAuto or not Grid.ColumnFixed[Column] then
-    begin
-      if Total > 0 then
-        Widths[Column] := Widths[Column] + Extra * Grid.ColumnMax[Column] / Total
-      else
-        Widths[Column] := Widths[Column] + Extra / Count;
-    end;
-end;
-
-procedure ColumnWidths(var Grid: TTableGrid);
-var
-  Index, Column, Pass: Integer;
-  Cell: ^TGridCell;
-  CellMin, CellMax, SpanMin, SpanMax, Fixed: Single;
-  Value: PCssComputedValue;
-begin
-  for Column := 0 to Grid.ColumnCount - 1 do
-  begin
-    Grid.ColumnMin[Column] := 0;
-    Grid.ColumnMax[Column] := 0;
-    Grid.ColumnFixed[Column] := False;
-  end;
-  for Pass := 0 to 1 do
-    for Index := 0 to Grid.CellCount - 1 do
-    begin
-      Cell := @Grid.Cells[Index];
-      if (Pass = 0) <> (Cell^.ColumnSpan = 1) then
-        Continue;
-      ResolveBoxEdges(Cell^.Cell, 0);
-      IntrinsicWidths(Cell^.Cell, CellMin, CellMax);
-      Value := Cell^.Cell.Style.Value(cpWidth);
-      if Value^.Kind = cvLength then
-      begin
-        Fixed := SpecifiedBorderBoxWidth(Cell^.Cell, 0);
-        if Fixed > CellMin then
-          CellMax := Max(Fixed, CellMin)
-        else
-          CellMax := CellMin;
-      end;
-      if Cell^.ColumnSpan = 1 then
-      begin
-        Column := Cell^.Column;
-        if Value^.Kind = cvLength then
-          Grid.ColumnFixed[Column] := True;
-        Grid.ColumnMin[Column] := Max(Grid.ColumnMin[Column], CellMin);
-        Grid.ColumnMax[Column] := Max(Grid.ColumnMax[Column], CellMax);
-      end
-      else
-      begin
-        SpanMin := Grid.SpacingX * (Cell^.ColumnSpan - 1);
-        SpanMax := SpanMin;
-        for Column := Cell^.Column to Cell^.Column + Cell^.ColumnSpan - 1 do
-        begin
-          SpanMin := SpanMin + Grid.ColumnMin[Column];
-          SpanMax := SpanMax + Grid.ColumnMax[Column];
-        end;
-        if CellMin > SpanMin then
-          DistributeExtra(Grid, Grid.ColumnMin, Cell^, CellMin - SpanMin, False);
-        if CellMax > SpanMax then
-          DistributeExtra(Grid, Grid.ColumnMax, Cell^, CellMax - SpanMax, True);
-      end;
-    end;
-  for Column := 0 to Grid.ColumnCount - 1 do
-    if Grid.ColumnMax[Column] < Grid.ColumnMin[Column] then
-      Grid.ColumnMax[Column] := Grid.ColumnMin[Column];
-end;
 
 function TableEdges(Box: TLayoutBox): Single;
 begin
@@ -163,64 +69,6 @@ begin
     Exit(TTableBox(Box).CollapsedBorder[sideLeft] + TTableBox(Box).CollapsedBorder[sideRight]);
   Result := Box.Style.Value(cpBorderLeftWidth)^.Number + Box.Style.Value(cpBorderRightWidth)^.Number +
     Abs(LengthOf(Box.Style, cpPaddingLeft, 0)) + Abs(LengthOf(Box.Style, cpPaddingRight, 0));
-end;
-
-procedure SumColumns(const Grid: TTableGrid; out SumMin, SumMax: Single);
-var
-  Column: Integer;
-begin
-  SumMin := 0;
-  SumMax := 0;
-  for Column := 0 to Grid.ColumnCount - 1 do
-  begin
-    SumMin := SumMin + Grid.ColumnMin[Column];
-    SumMax := SumMax + Grid.ColumnMax[Column];
-  end;
-end;
-
-{ The automatic layout's column widths for Free: their maximums and the
-  rest in proportion to them, or between their minimums and maximums,
-  or their minimums. Width beyond the maximums goes to the columns
-  without a fixed width when there are any (CSS Tables 3, distributing
-  the excess: a column of a given width keeps it while auto ones grow),
-  else to all of them. }
-procedure AutoColumnWidths(var Grid: TTableGrid; Free, SumMin, SumMax: Single);
-var
-  Column, AutoCount: Integer;
-  Weight, GrowingMax: Single;
-  GrowAutoOnly: Boolean;
-begin
-  AutoCount := 0;
-  GrowingMax := 0;
-  for Column := 0 to Grid.ColumnCount - 1 do
-    if not Grid.ColumnFixed[Column] then
-    begin
-      Inc(AutoCount);
-      GrowingMax := GrowingMax + Grid.ColumnMax[Column];
-    end;
-  GrowAutoOnly := AutoCount > 0;
-  if not GrowAutoOnly then
-  begin
-    AutoCount := Grid.ColumnCount;
-    GrowingMax := SumMax;
-  end;
-  for Column := 0 to Grid.ColumnCount - 1 do
-    if Free >= SumMax then
-    begin
-      Grid.ColumnWidth[Column] := Grid.ColumnMax[Column];
-      if GrowAutoOnly and Grid.ColumnFixed[Column] then
-        Continue;
-      if GrowingMax > 0 then
-        Weight := Grid.ColumnMax[Column] / GrowingMax
-      else
-        Weight := 1 / AutoCount;
-      Grid.ColumnWidth[Column] := Grid.ColumnWidth[Column] + (Free - SumMax) * Weight;
-    end
-    else if (Free > SumMin) and (SumMax > SumMin) then
-      Grid.ColumnWidth[Column] := Grid.ColumnMin[Column] + (Grid.ColumnMax[Column] - Grid.ColumnMin[Column]) *
-        (Free - SumMin) / (SumMax - SumMin)
-    else
-      Grid.ColumnWidth[Column] := Grid.ColumnMin[Column];
 end;
 
 { Collapsing borders resolved (the used borders of the table and its
@@ -237,16 +85,16 @@ end;
 procedure TableIntrinsicWidths(Box: TLayoutBox; out MinWidth, MaxWidth: Single);
 var
   Grid: TTableGrid;
-  SumMin, SumMax, Spacing, Caption, CaptionMax: Single;
+  SumMin, SumMax, Expanded, Spacing, Caption, CaptionMax: Single;
   Child: TLayoutBox;
 begin
   BuildGrid(Box, Grid);
   ChooseBorderModel(Box, Grid, 0);
-  ColumnWidths(Grid);
-  SumColumns(Grid, SumMin, SumMax);
-  Spacing := Grid.SpacingX * (Grid.ColumnCount + 1);
-  if Grid.ColumnCount = 0 then
-    Spacing := 0;
+  if not UsesFixedLayout(Box) then
+    MarkSpacedColumns(Grid);
+  MeasureColumns(Grid);
+  SumColumnWidths(Grid, SumMin, SumMax, Expanded);
+  Spacing := ColumnSpacing(Grid, 0, Grid.ColumnCount - 1, False);
   MinWidth := SumMin + Spacing + TableEdges(Box);
   MaxWidth := SumMax + Spacing + TableEdges(Box);
   if UsesFixedLayout(Box) then
@@ -328,7 +176,7 @@ end;
 procedure LayoutTable(Box: TLayoutBox; const Input: TLayoutInput);
 var
   Grid: TTableGrid;
-  SumMin, SumMax, Available, Spacing, TableWidth, Specified, Free, X, Y, CellWidth, Height: Single;
+  SumMin, SumMax, Expanded, Available, Spacing, TableWidth, Specified, Free, X, Y, CellWidth, Height: Single;
   ContentHeight, Extra, Offset, GroupTop, CaptionHeight: Single;
   Column, Index, RowIndex, Last: Integer;
   RowHeights, RowTops, ColumnLefts, RowBaselines: array of Single;
@@ -345,15 +193,15 @@ begin
   begin
     SumMin := FixedColumnsMinimum(Grid);
     SumMax := SumMin;
+    Expanded := SumMin;
   end
   else
   begin
-    ColumnWidths(Grid);
-    SumColumns(Grid, SumMin, SumMax);
+    MarkSpacedColumns(Grid);
+    MeasureColumns(Grid);
+    SumColumnWidths(Grid, SumMin, SumMax, Expanded);
   end;
-  Spacing := Grid.SpacingX * (Grid.ColumnCount + 1);
-  if Grid.ColumnCount = 0 then
-    Spacing := 0;
+  Spacing := ColumnSpacing(Grid, 0, Grid.ColumnCount - 1, False);
   { The table's width. }
   Specified := SpecifiedBorderBoxWidth(Box, Input.AvailableWidth);
   Available := Input.AvailableWidth - Box.Margin[sideLeft] - Box.Margin[sideRight];
@@ -361,8 +209,10 @@ begin
     TableWidth := Input.FixedWidth
   else if Specified >= 0 then
     TableWidth := Specified
+  else if Expanded < 0 then
+    TableWidth := Available
   else
-    TableWidth := Min(Available, SumMax + Spacing + HorizontalBorderPadding(Box));
+    TableWidth := Min(Available, Expanded + Spacing + HorizontalBorderPadding(Box));
   TableWidth := ClampWidth(Box, TableWidth, Input.AvailableWidth);
   if TableWidth < SumMin + Spacing + HorizontalBorderPadding(Box) then
     TableWidth := SumMin + Spacing + HorizontalBorderPadding(Box);
@@ -372,22 +222,30 @@ begin
   if Fixed then
     FixedColumnWidths(Grid, Free)
   else
-    AutoColumnWidths(Grid, Free, SumMin, SumMax);
+    ShareTableWidth(Grid, Free);
   SetLength(ColumnLefts, Grid.ColumnCount + 1);
-  X := Grid.SpacingX;
+  X := 0;
   for Column := 0 to Grid.ColumnCount - 1 do
   begin
+    if Grid.ColumnSpaced[Column] then
+      X := X + Grid.SpacingX;
     ColumnLefts[Column] := X;
-    X := X + Grid.ColumnWidth[Column] + Grid.SpacingX;
+    X := X + Grid.ColumnWidth[Column];
   end;
-  ColumnLefts[Grid.ColumnCount] := X;
+  ColumnLefts[Grid.ColumnCount] := X + Grid.SpacingX;
   { Cells at their widths; rows as tall as their cells. }
   SetLength(RowHeights, Grid.RowCount);
   SetLength(RowTops, Grid.RowCount + 1);
   SetLength(RowBaselines, Grid.RowCount);
+  { A table without columns is empty: its rows take no room (CSS
+    Tables 3). }
+  if Grid.ColumnCount = 0 then
+    Grid.SpacingY := 0;
   for RowIndex := 0 to Grid.RowCount - 1 do
   begin
-    RowHeights[RowIndex] := Max(0, SpecifiedBorderBoxHeight(Grid.Rows[RowIndex], Indefinite));
+    RowHeights[RowIndex] := 0;
+    if Grid.ColumnCount > 0 then
+      RowHeights[RowIndex] := Max(0, SpecifiedBorderBoxHeight(Grid.Rows[RowIndex], Indefinite));
     RowBaselines[RowIndex] := 0;
   end;
   for Index := 0 to Grid.CellCount - 1 do
