@@ -94,6 +94,7 @@ type
     procedure ScrollToFragment(Element: TElement);
     procedure RestoreScrollPosition(X, Y: Double);
     procedure SetViewport(Width, Height, Scale: Single); override;
+    procedure SetShown(Value: Boolean); override;
     function NeedsUpdate: Boolean; override;
     procedure Update; override;
     function PaintVersion: LongWord; override;
@@ -163,6 +164,7 @@ uses
   Web.Atoms,
   Web.Layout.Boxes,
   Web.Layout.Resources,
+  Web.Layout.ImageMemory,
   Web.Layout.AnimationEvents,
   Web.Layout.ViewportOverflow,
   Css.PropertyIds,
@@ -309,6 +311,30 @@ begin
     FLayout.SetViewport(Width, Height, Scale);
 end;
 
+{ A frame that stops showing keeps only its images' files, and so do
+  the frames inside it; one that shows again decodes those in view at
+  its next update. }
+procedure TFrameView.SetShown(Value: Boolean);
+var
+  Resources: TDocumentResources;
+  Index: Integer;
+begin
+  if Value = Shown then
+    Exit;
+  inherited SetShown(Value);
+  if FDocument = nil then
+    Exit;
+  if Value then
+  begin
+    FLayout.RequestImageSweep;
+    Exit;
+  end;
+  Resources := DocumentResourcesOf(FDocument);
+  DiscardElementImages(Resources);
+  for Index := 0 to Resources.FrameCount - 1 do
+    Resources.FrameContentAt(Index).SetShown(False);
+end;
+
 function TFrameView.NeedsUpdate: Boolean;
 begin
   Result := (FLayout <> nil) and (FLayout.NeedsUpdate or FHasPendingFragment or FHasPendingRestore);
@@ -392,6 +418,10 @@ var
 begin
   if (FPainter = nil) or RectangleIsEmpty(Clip) then
     Exit;
+  { Painted while it does not show (a whole page drawn at once): what
+    it shows is decoded and laid out now. }
+  if not Shown then
+    FLayout.RequestImageSweep;
   if FLayout.NeedsUpdate then
     Update;
   Part := SurfaceOnPixels(Surface.Pixels + PtrInt(Clip.Top) * Surface.Stride + Clip.Left, RectangleWidth(Clip),

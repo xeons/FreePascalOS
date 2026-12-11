@@ -99,6 +99,13 @@ type
     { What made the layout due since the last update: the parser's
       insertions, anything else (NoteChange). }
     FParserChanges, FOtherChanges: Boolean;
+    { Element images' pixels near the viewport decoded, far ones dropped
+      (Web.Layout.ImageMemory): a sweep is due, some far image waits for
+      its turn, when the next timed sweep is and where the viewport was
+      at the last. }
+    FImageSweepDue, FImagesWaiting: Boolean;
+    FNextImageSweep: QWord;
+    FLastSweepScrollY: Single;
     { Moves when display list items kept from an earlier build may no
       longer be copied (Web.Paint.Builder): everything damaged, the
       viewport resized, fonts or url() images changed. }
@@ -131,6 +138,9 @@ type
     procedure ApplyEnvironment;
     procedure ComputeScrollExtents;
     procedure ClearMarksAboveFixedBoxes;
+    function FrameShown(Box: TLayoutBox): Boolean;
+    function ImageSweepWanted: Boolean;
+    procedure SweepImages;
     procedure UpdateFrames;
     procedure TakeFrames;
     function FramesNeedUpdate: Boolean;
@@ -160,6 +170,9 @@ type
     procedure SetAuthorStylesEnabled(Enabled: Boolean);
     { Brings style, boxes and layout up to date. }
     procedure Update;
+    { Element images near the viewport are decoded again, far ones
+      dropped, at the next update (a frame that did not show shows). }
+    procedure RequestImageSweep;
     { Whether Update has work to do. }
     function NeedsUpdate: Boolean;
     { Brings only the styles up to date (what script reading a computed
@@ -234,7 +247,8 @@ implementation
 
 uses
   Web.Profiling,
-  Math, Web.Atoms, Web.Namespaces, Css.MediaQueries, Css.Keywords, Css.PropertyIds, Css.ComputedValues, Web.Style.NodeData,
+  Math, SysUtils, Web.Atoms, Web.Namespaces, Css.MediaQueries, Css.Keywords, Css.PropertyIds, Css.ComputedValues,
+  Web.Style.NodeData, Web.Layout.ImageMemory,
   Web.Layout.Counters, Web.Layout.Dispatch,
   Web.Layout.Positioned, Web.Layout.BoxGeometry, Web.Text.FontInstances, Web.Svg.InlineImages,
   Web.Layout.ViewportOverflow, Web.Layout.Overflow, Web.Layout.Transforms;
@@ -746,6 +760,23 @@ begin
     A url() image changes no replaced box: the display lists tell what
     it changed. }
   Element := FResources.ChangedImageElement;
+  if (FRoot <> nil) and (Element <> nil) and FResources.ChangedImagePixelsOnly then
+  begin
+    { Pixels dropped far from view or decoded again: the same image of
+      the same size, only its item is made again. }
+    Box := BoxOf(Element);
+    if Box <> nil then
+    begin
+      if BoxInkBounds(Box, Ink) then
+        AddDamage(Ink)
+      else
+        DamageAll;
+      MarkPaintChanged(Box);
+    end;
+    Exit;
+  end;
+  { A new image may be far from view. }
+  FImageSweepDue := True;
   if (FRoot = nil) or (Element = nil) then
   begin
     { Which boxes draw a url() image is not known here. }
@@ -793,23 +824,39 @@ begin
   end;
 end;
 
-{ Each frame's document laid out at its box's content size. }
+{ A frame shows nothing without a box, at a zero size or when its
+  element is hidden: like a display: none frame in other engines, its
+  document keeps running scripts but is not styled, laid out or painted
+  until it shows (script asking for its geometry lays it out). }
+function TDocumentLayout.FrameShown(Box: TLayoutBox): Boolean;
+begin
+  Result := (Box <> nil) and (Box is TReplacedBox) and (Box.ContentWidth > 0) and (Box.ContentHeight > 0) and
+    (Box.Style <> nil) and (Box.Style.Keyword(cpVisibility) = kwVisible);
+end;
+
+{ Each shown frame's document laid out at its box's content size. }
 procedure TDocumentLayout.UpdateFrames;
 var
   Index: Integer;
   Content: TEmbeddedContent;
   Box: TLayoutBox;
+  Shown: Boolean;
 begin
   Index := 0;
   while Index < FResources.FrameCount do
   begin
     Content := FResources.FrameContentAt(Index);
     Box := BoxOf(FResources.FrameElementAt(Index));
+    Shown := FrameShown(Box);
+    { Far from the viewport it waits until it comes near. }
+    if Shown and (BoxDistanceFromViewport(Self, Box) > FViewportHeight * NearViewports) then
+      Shown := Content.Shown and (BoxDistanceFromViewport(Self, Box) <= FViewportHeight * FarViewports);
     if (Box <> nil) and (Box is TReplacedBox) then
       Content.SetViewport(Box.ContentWidth, Box.ContentHeight, FScale)
     else
       Content.SetViewport(0, 0, FScale);
-    if Content.NeedsUpdate then
+    Content.SetShown(Shown);
+    if Shown and Content.NeedsUpdate then
       Content.Update;
     Inc(Index);
   end;
@@ -818,10 +865,14 @@ end;
 function TDocumentLayout.FramesNeedUpdate: Boolean;
 var
   Index: Integer;
+  Content: TEmbeddedContent;
 begin
   for Index := 0 to FResources.FrameCount - 1 do
-    if FResources.FrameContentAt(Index).NeedsUpdate then
+  begin
+    Content := FResources.FrameContentAt(Index);
+    if Content.Shown and Content.NeedsUpdate then
       Exit(True);
+  end;
   Result := False;
 end;
 
@@ -892,6 +943,8 @@ begin
     Result := FramesNeedUpdate;
   if not Result then
     Result := FResources.ImageProvidersPending;
+  if not Result then
+    Result := ImageSweepWanted;
 end;
 
 procedure TDocumentLayout.UpdateStyles;
@@ -1018,13 +1071,39 @@ begin
     if not (FLayoutDirty or ([bfNeedsLayout, bfChildNeedsLayout] * FRoot.Flags <> [])) then
       Break;
     Inc(FTreeGeneration);
+    FImageSweepDue := True;
     LayOut;
     Inc(Round);
   until (Round >= ContainerRounds) or not FStyler.Adapter.ContainersQueried or not RestyleChangedContainers;
   if FResources.FrameCount > 0 then
     UpdateFrames;
+  if ImageSweepWanted then
+    SweepImages;
   FParserChanges := False;
   FOtherChanges := False;
+end;
+
+const
+  ImageSweepInterval = 1000;
+
+procedure TDocumentLayout.RequestImageSweep;
+begin
+  FImageSweepDue := True;
+end;
+
+function TDocumentLayout.ImageSweepWanted: Boolean;
+begin
+  Result := FImageSweepDue or (FImagesWaiting and (GetTickCount64 >= FNextImageSweep));
+end;
+
+procedure TDocumentLayout.SweepImages;
+var
+  ScrollX: Single;
+begin
+  FImageSweepDue := False;
+  FNextImageSweep := GetTickCount64 + ImageSweepInterval;
+  GetScrollOffset(nil, ScrollX, FLastSweepScrollY);
+  FImagesWaiting := SweepElementImages(Self, FResources);
 end;
 
 procedure TDocumentLayout.NoteChange;
@@ -1273,12 +1352,15 @@ begin
       Inc(FPaintVersion);
       FViewportScrolled := True;
       Inc(FViewportScrolls);
+      if Abs(Y - FLastSweepScrollY) > FViewportHeight / 4 then
+        FImageSweepDue := True;
     end
     else
     begin
       { Its content moves within it. }
       MarkPaintChanged(Box);
       DamageLayout;
+      FImageSweepDue := True;
     end;
   end;
 end;

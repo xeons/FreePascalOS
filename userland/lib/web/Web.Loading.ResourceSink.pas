@@ -85,6 +85,11 @@ type
       Web.Loading.ImageAnimations.AnimationFrameAt picks for the time
       since the image arrived. Its own pixels are the first frame. }
     Animated: Boolean;
+    { The encoded file and the largest size it was decoded at (device
+      pixels), for a sink that drops pixels far from view and decodes
+      them again; nil for scalable and animated images. }
+    Encoded: TBytes;
+    DecodeWidth, DecodeHeight: Integer;
   end;
 
   TResourceSink = class

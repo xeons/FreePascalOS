@@ -62,7 +62,7 @@ unit Web.Layout.Resources;
 interface
 
 uses
-  Web.Dom, Css.Stylesheets, Image.Model, Web.Layout.EmbeddedContent;
+  SysUtils, Web.Dom, Css.Stylesheets, Image.Model, Web.Layout.EmbeddedContent;
 
 type
   { rcFonts: the font library gained faces (@font-face): text is
@@ -108,7 +108,21 @@ type
     Image: TImage;
     { CSS pixels; 0 when the image's own size is its natural size. }
     NaturalWidth, NaturalHeight: Single;
+    { The encoded file and the largest size it was decoded at, kept so
+      the pixels can be dropped and decoded again (nil: they stay). }
+    Encoded: TBytes;
+    DecodeWidth, DecodeHeight: Integer;
+    { The pixels were dropped: Image is 0 x 0 until decoded again. }
+    Discarded: Boolean;
+    { When the image was first seen far from the viewport (GetTickCount64
+      milliseconds; 0: it is near or shown). }
+    UnwantedSince: QWord;
   end;
+  PElementImage = ^TElementImage;
+
+  { Decodes an element's image again from its file (Web.Loading.Images):
+    nil when it cannot. }
+  TElementImageDecoder = function(const Encoded: TBytes; MaximumWidth, MaximumHeight: Integer): TImage;
 
   TElementFrame = record
     Element: TElement;
@@ -134,10 +148,12 @@ type
     FProviders: array of TElementImageProviderEntry;
     FListeners: array of TResourceListener;
     FChangedImageElement: TElement;
+    FChangedImagePixelsOnly: Boolean;
     FOnImageNeeded: TImageNeededEvent;
     FOnImportsNeeded: TImportsNeededEvent;
     FOnSheetObjectRetiring: TSheetObjectRetiringEvent;
     procedure Notify(Change: TResourceChange);
+    procedure NotifyElementImage(Element: TElement; PixelsOnly: Boolean);
     function FindElementImage(Element: TElement): Integer;
     function FindUrlImage(const Url, BaseUrl: string): Integer;
   public
@@ -162,6 +178,24 @@ type
       a srcset density). }
     procedure SetElementImage(Element: TElement; Image: TImage; NaturalWidth, NaturalHeight: Single); overload;
     function ElementImage(Element: TElement): TImage;
+    { The same, decoded again first when its pixels were dropped (for
+      script: a canvas drawing the image). }
+    function ElementImageWithPixels(Element: TElement): TImage;
+    { An image's pixels may be dropped and decoded again from its file
+      (Encoded, at most DecodeWidth x DecodeHeight device pixels). The
+      natural size must have been given explicitly, so the layout does
+      not depend on the pixels. Small images are not worth it. }
+    procedure KeepElementImageSource(Element: TElement; const Encoded: TBytes; DecodeWidth, DecodeHeight: Integer);
+    { The element images whose pixels can be dropped (for
+      Web.Layout.ImageMemory). }
+    function ElementImageCount: Integer;
+    function ElementImageAt(Index: Integer): PElementImage;
+    { Drops the pixels of the image at Index (the TImage stays, 0 x 0);
+      False when they cannot be. }
+    function DiscardElementImageAt(Index: Integer): Boolean;
+    { Decodes the image at Index again into the same TImage; False when
+      that failed (it stays empty). }
+    function RestoreElementImageAt(Index: Integer): Boolean;
     { The natural size given with the element's image; False when none
       was given (the image's pixel size is its natural size). }
     function ElementImageNaturalSize(Element: TElement; out Width, Height: Single): Boolean;
@@ -195,6 +229,10 @@ type
     { While listeners hear rcImages: the element whose image changed (nil
       when it was a url() image). }
     property ChangedImageElement: TElement read FChangedImageElement;
+    { While listeners hear rcImages: only the pixels of the element's
+      image were dropped or decoded again (the same TImage, the same
+      natural size: painting is out of date, not layout). }
+    property ChangedImagePixelsOnly: Boolean read FChangedImagePixelsOnly;
     property OnImageNeeded: TImageNeededEvent read FOnImageNeeded write FOnImageNeeded;
     property OnImportsNeeded: TImportsNeededEvent read FOnImportsNeeded write FOnImportsNeeded;
     property OnSheetObjectRetiring: TSheetObjectRetiringEvent read FOnSheetObjectRetiring
@@ -213,6 +251,8 @@ type
 var
   { nil: no sheets. }
   CosmeticSheetProvider: TCosmeticSheetProvider;
+  { nil: dropped pixels cannot come back, so none are dropped. }
+  ElementImageDecoder: TElementImageDecoder;
 
 { What every document's resources hold: documents, nodes, decoded image
   pixels (a debugging aid: webbrowse -m -v). }
@@ -229,15 +269,15 @@ procedure ForgetElementImageProvider(Provider: TElementImageProvider);
 implementation
 
 uses
-  SysUtils, Web.Style.DocumentSheets;
+  Web.Style.DocumentSheets;
 
 var
   AllResources: array of TDocumentResources;
 
 function ResourceMemoryReport: string;
 var
-  Index, Item, Images: Integer;
-  Nodes, Pixels, Largest: Int64;
+  Index, Item, Images, Discarded: Integer;
+  Nodes, Pixels, Largest, Encoded: Int64;
   Node: TNode;
   Image: TImage;
 begin
@@ -245,6 +285,8 @@ begin
   Pixels := 0;
   Largest := 0;
   Images := 0;
+  Discarded := 0;
+  Encoded := 0;
   for Index := 0 to High(AllResources) do
     with AllResources[Index] do
     begin
@@ -254,13 +296,19 @@ begin
         Inc(Nodes);
         Node := Node.NextInShadowIncludingTree(FDocument);
       end;
+      for Item := 0 to High(FElementImages) do
+      begin
+        Inc(Encoded, Length(FElementImages[Item].Encoded));
+        if FElementImages[Item].Discarded then
+          Inc(Discarded);
+      end;
       for Item := 0 to High(FElementImages) + Length(FUrlImages) do
       begin
         if Item <= High(FElementImages) then
           Image := FElementImages[Item].Image
         else
           Image := FUrlImages[Item - Length(FElementImages)].Image;
-        if Image = nil then
+        if (Image = nil) or (Image.Width = 0) then
           Continue;
         Inc(Images);
         Inc(Pixels, Int64(Image.Width) * Image.Height * 4);
@@ -270,7 +318,8 @@ begin
     end;
   Result := 'documents ' + IntToStr(Length(AllResources)) + ', nodes ' + IntToStr(Nodes) + ', images ' +
     IntToStr(Images) + ' holding ' + IntToStr(Pixels div 1024) + ' kB of pixels (largest ' +
-    IntToStr(Largest div 1024) + ' kB)';
+    IntToStr(Largest div 1024) + ' kB), ' + IntToStr(Discarded) + ' dropped, ' + IntToStr(Encoded div 1024) +
+    ' kB of files kept to decode again';
 end;
 
 function DocumentResourcesOf(Document: TDocument): TDocumentResources;
@@ -481,6 +530,8 @@ begin
     end
     else
     begin
+      FElementImages[Index] := Default(TElementImage);
+      FElementImages[Index].Element := Element;
       FElementImages[Index].Image := Image;
       FElementImages[Index].NaturalWidth := NaturalWidth;
       FElementImages[Index].NaturalHeight := NaturalHeight;
@@ -489,17 +540,111 @@ begin
   else if Image <> nil then
   begin
     SetLength(FElementImages, Length(FElementImages) + 1);
+    FElementImages[High(FElementImages)] := Default(TElementImage);
     FElementImages[High(FElementImages)].Element := Element;
     FElementImages[High(FElementImages)].Image := Image;
     FElementImages[High(FElementImages)].NaturalWidth := NaturalWidth;
     FElementImages[High(FElementImages)].NaturalHeight := NaturalHeight;
   end;
+  NotifyElementImage(Element, False);
+end;
+
+procedure TDocumentResources.NotifyElementImage(Element: TElement; PixelsOnly: Boolean);
+begin
   FChangedImageElement := Element;
+  FChangedImagePixelsOnly := PixelsOnly;
   try
     Notify(rcImages);
   finally
     FChangedImageElement := nil;
+    FChangedImagePixelsOnly := False;
   end;
+end;
+
+const
+  { Pixels worth dropping: 64 kB (128 x 128). }
+  SmallestDiscardableBytes = 64 * 1024;
+
+procedure TDocumentResources.KeepElementImageSource(Element: TElement; const Encoded: TBytes; DecodeWidth,
+  DecodeHeight: Integer);
+var
+  Index: Integer;
+begin
+  Index := FindElementImage(Element);
+  if (Index < 0) or (Encoded = nil) or (FElementImages[Index].NaturalWidth <= 0) or
+     (FElementImages[Index].NaturalHeight <= 0) then
+    Exit;
+  with FElementImages[Index] do
+    if Int64(Image.Width) * Image.Height * 4 < SmallestDiscardableBytes then
+      Exit;
+  FElementImages[Index].Encoded := Encoded;
+  FElementImages[Index].DecodeWidth := DecodeWidth;
+  FElementImages[Index].DecodeHeight := DecodeHeight;
+end;
+
+function TDocumentResources.ElementImageCount: Integer;
+begin
+  Result := Length(FElementImages);
+end;
+
+function TDocumentResources.ElementImageAt(Index: Integer): PElementImage;
+begin
+  Result := @FElementImages[Index];
+end;
+
+function TDocumentResources.DiscardElementImageAt(Index: Integer): Boolean;
+var
+  Entry: PElementImage;
+begin
+  Entry := @FElementImages[Index];
+  Result := (ElementImageDecoder <> nil) and (Entry^.Encoded <> nil) and not Entry^.Discarded;
+  if not Result then
+    Exit;
+  FreeMem(Entry^.Image.ReleasePixels);
+  Entry^.Image.PixelsChanged;
+  Entry^.Discarded := True;
+  NotifyElementImage(Entry^.Element, True);
+end;
+
+function TDocumentResources.RestoreElementImageAt(Index: Integer): Boolean;
+var
+  Entry: PElementImage;
+  Decoded: TImage;
+  Width, Height: LongInt;
+begin
+  Entry := @FElementImages[Index];
+  if not Entry^.Discarded then
+    Exit(True);
+  Decoded := nil;
+  if ElementImageDecoder <> nil then
+    Decoded := ElementImageDecoder(Entry^.Encoded, Entry^.DecodeWidth, Entry^.DecodeHeight);
+  Result := Decoded <> nil;
+  if not Result then
+  begin
+    { It cannot come back: it stays empty, and is not tried again. }
+    Entry^.Encoded := nil;
+    Exit;
+  end;
+  Width := Decoded.Width;
+  Height := Decoded.Height;
+  Entry^.Image.AdoptPixels(Decoded.ReleasePixels, Width, Height);
+  Decoded.Free;
+  Entry^.Image.PixelsChanged;
+  Entry^.Discarded := False;
+  Entry^.UnwantedSince := 0;
+  NotifyElementImage(Entry^.Element, True);
+end;
+
+function TDocumentResources.ElementImageWithPixels(Element: TElement): TImage;
+var
+  Index: Integer;
+begin
+  Index := FindElementImage(Element);
+  if Index < 0 then
+    Exit(nil);
+  if FElementImages[Index].Discarded then
+    RestoreElementImageAt(Index);
+  Result := FElementImages[Index].Image;
 end;
 
 function TDocumentResources.ElementImageNaturalSize(Element: TElement; out Width, Height: Single): Boolean;

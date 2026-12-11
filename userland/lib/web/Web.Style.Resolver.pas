@@ -380,6 +380,9 @@ end;
 
 procedure TDocumentStyler.ResourcesChanged(Change: TResourceChange);
 begin
+  { Pixels dropped or decoded again change no style. }
+  if (Change = rcImages) and FResources.ChangedImagePixelsOnly then
+    Exit;
   NoteStyleChange;
   if Change = rcStyleSheets then
   begin
