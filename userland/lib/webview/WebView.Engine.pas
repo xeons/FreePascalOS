@@ -407,7 +407,6 @@ type
     function ExtendFrameSelectionTo(X, Y: LongInt): Boolean;
     procedure PaintFrameSelection(var Canvas: TCanvas);
     { Lazy images near the viewport (WebView.Engine.LazyImages.inc). }
-    function LazyImageLoader: TImageLoader;
     procedure LoadLazyImagesNearViewport;
     procedure ScrolledNearLazyImages;
     { Animated images (WebView.Engine.ImageAnimations.inc). }
@@ -769,6 +768,7 @@ uses
   Web.Layout.Damage,
   Web.Paint.ScrollDamage,
   Web.Paint.AnimatedImages,
+  WebView.LazyImages,
   Web.Dom.Exceptions,
   Web.Layout.ScrollSnap,
   Css.Keywords,

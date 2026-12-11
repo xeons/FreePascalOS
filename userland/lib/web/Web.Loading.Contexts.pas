@@ -70,7 +70,8 @@ type
     { Most nested @import levels. }
     MaximumImportDepth: Integer;
     { A view loads loading=lazy images as they come near its viewport
-      (not at the load event); a frame's navigable does not inherit it. }
+      (not at the load event); a frame's navigable inherits it (the view
+      checks the frames' documents too). }
     LazyImagesByView: Boolean;
   end;
 

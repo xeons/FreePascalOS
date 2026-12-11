@@ -46,9 +46,9 @@
   - load or error fires at the element (DOM manipulation task source);
     the load event of the document waits for both fetch and decode.
   - loading=lazy images wait until LoadLazyImage (the view: near the
-    viewport) and do not delay the load event; a document no view
-    watches (ViewportDriven False: a frame's) loads them at its load
-    event.
+    viewport, a frame's near its own viewport) and do not delay the
+    load event; a document no view watches (ViewportDriven False) loads
+    them at its load event.
   - The element's image request (Web.Dom.ImageRequests) follows: its
     URL and loading flag when a fetch starts, the natural size and
     completely available when decoded, broken when it fails.

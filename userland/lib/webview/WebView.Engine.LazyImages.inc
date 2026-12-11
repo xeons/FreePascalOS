@@ -22,71 +22,21 @@
   LICENSE.exception file for the exact terms.
 }
 
-{ loading=lazy images of the top-level document load when they come
-  within LazyImageMargin of the viewport (where they are drawn: inner
-  scroll containers' offsets and transforms count, as for
-  getBoundingClientRect), checked each frame and after scrolls. One
-  without a box (display: none) waits. A frame's document loads its
-  lazy images at its load event (Web.Loading.Images). }
-
-const
-  { CSS px around the viewport (Chrome's margin on a fast network). }
-  LazyImageMargin = 1250;
-
-function TWebEngineView.LazyImageLoader: TImageLoader;
-begin
-  Result := nil;
-  if (FPage = nil) or (FPage.Navigable = nil) or (FPage.Navigable.Loader = nil) then
-    Exit;
-  Result := FPage.Navigable.Loader.Images;
-end;
+{ loading=lazy images of the page and its frames load as they come near
+  the viewport (WebView.LazyImages), checked each frame and after
+  scrolls. }
 
 procedure TWebEngineView.LoadLazyImagesNearViewport;
-var
-  Images: TImageLoader;
-  Lazy: TLazyImageArray;
-  Rectangles: TScriptRectArray;
-  Index, Part: Integer;
-  Width, Height: Double;
-  ScrollX, ScrollY: Single;
-  Near: Boolean;
 begin
-  Images := LazyImageLoader;
-  if Images = nil then
+  if FPage = nil then
     Exit;
-  if not Images.ViewportDriven then
-    Exit;
-  if (FLayout = nil) or FLayout.NeedsUpdate or not Images.HasLazyImages then
-    Exit;
-  { The rectangles are in document coordinates (getBoundingClientRect
-    takes the scroll off in script). }
-  FLayout.GetScrollOffset(nil, ScrollX, ScrollY);
-  Width := ViewportCssWidth;
-  Height := ViewportCssHeight;
-  Lazy := Images.LazyImages;
-  for Index := 0 to High(Lazy) do
-  begin
-    if Lazy[Index].NodeDocument <> FDocument then
-      Continue;
-    Rectangles := TDocumentScriptLayout(FScriptLayout).ClientRects(Lazy[Index]);
-    Near := False;
-    for Part := 0 to High(Rectangles) do
-      if (Rectangles[Part].X - ScrollX + Rectangles[Part].Width >= -LazyImageMargin) and
-        (Rectangles[Part].X - ScrollX <= Width + LazyImageMargin) and
-        (Rectangles[Part].Y - ScrollY + Rectangles[Part].Height >= -LazyImageMargin) and
-        (Rectangles[Part].Y - ScrollY <= Height + LazyImageMargin) then
-        Near := True;
-    if Near then
-      FPage.Navigable.Loader.LoadLazyImage(Lazy[Index]);
-  end;
+  LoadLazyImagesNear(FPage.Navigable, FLayout, TDocumentScriptLayout(FScriptLayout), ViewportCssWidth,
+    ViewportCssHeight);
 end;
 
 { A scroll may bring lazy images near: a frame checks them. }
 procedure TWebEngineView.ScrolledNearLazyImages;
-var
-  Images: TImageLoader;
 begin
-  Images := LazyImageLoader;
-  if (Images <> nil) and Images.HasLazyImages then
+  if (FPage <> nil) and WaitsForLazyImages(FPage.Navigable) then
     RequestFrame;
 end;

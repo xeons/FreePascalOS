@@ -330,8 +330,8 @@ program; the types are in `WebView.Types`, re-exported by
   fingerprint.
 
 Not yet: drawing a text field's selection, dragging the bars of inner
-scroll containers, drag and drop, lazy images near the viewport,
-printing, text selection inside frames, Tab moving into frames;
+scroll containers, drag and drop, printing, text selection inside
+frames, Tab moving into frames;
 WindowProxy objects for windows window.open made; text zoom, No Style
 and the encoding override in frames.
 

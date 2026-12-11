@@ -94,7 +94,6 @@ begin
   FLoop := AParent.FLoop;
   FSettings := AParent.FSettings;
   FSettings.LoadIcons := False;
-  FSettings.LazyImagesByView := False;
   FExecutor := AParent.FExecutor;
   FHistory := TSessionHistory.Create;
   FConsumer := TNavigationConsumer.Create;
