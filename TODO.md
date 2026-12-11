@@ -2517,9 +2517,11 @@ Script bindings (`Web.Bindings*`, `Web.Script*`):
       into src frames)
 - [x] webbrowse: pointer input into src frames (hit tested through
       frames as the web view does; events in the frame's coordinates)
-- [ ] webbrowse: `location` read before a realm's document is attached
-      raises an access violation (seen from `--preload`, which runs at
-      context start)
+- [x] webbrowse: `location` read before a realm's document is attached
+      raised an access violation (seen from `--preload`): the location
+      readers take a missing document or navigable as about:blank (not
+      reproduced since; --preload on hCaptcha's demo and on frames made,
+      removed and remade reads every realm's location)
 - [x] hCaptcha's challenge showed no selection on clicked tiles and
       looked translucent: CSS transitions in an iframe's document never
       moved on (only the top-level layout was advanced each frame), so
