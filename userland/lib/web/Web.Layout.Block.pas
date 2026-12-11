@@ -60,7 +60,7 @@ implementation
 
 uses
   Css.ComputedStyle, Css.ComputedValues, Css.PropertyIds, Css.Keywords, Web.Layout.Values, Web.Layout.Floats,
-  Web.Layout.Inline, Web.Layout.Dispatch, Web.Layout.Sizing, Web.Layout.LineClamp, Web.Atoms, Web.Dom;
+  Web.Layout.Inline, Web.Layout.Dispatch, Web.Layout.Sizing, Web.Layout.LineClamp, Web.Layout.Fieldset, Web.Atoms, Web.Dom;
 
 type
   TMarginStrut = record
@@ -244,7 +244,9 @@ var
   Clear: TCssKeyword;
   Attempt, FloatsBefore, Moves: Integer;
   Fits: Boolean;
+  Legend: TLayoutBox;
 begin
+  Legend := RenderedLegendOf(Box);
   CollapseTop := CanCollapseTop(Box);
   CollapseBottom := CanCollapseBottom(Box);
   ParentTop := EmptyStrut;
@@ -259,6 +261,11 @@ begin
     if bfOutsideMarker in Child.Flags then
     begin
       Marker := Child;
+      Child := Child.NextSibling;
+      Continue;
+    end;
+    if Child = Legend then
+    begin
       Child := Child.NextSibling;
       Continue;
     end;
@@ -497,7 +504,7 @@ var
   ContentHeight, ContentWidth, ChildContainingHeight, Lowest: Single;
   OwnFloats: TFloatContext;
   Inner: TLayoutInput;
-  Marker, Child: TLayoutBox;
+  Marker, Child, Legend: TLayoutBox;
   EdgeMargins: TInlineEdgeMargins;
 begin
   if Box.Kind = bkViewport then
@@ -558,7 +565,12 @@ begin
     end
     else
     begin
+      Legend := RenderedLegendOf(Box);
+      if Legend <> nil then
+        LayOutLegend(Box, Legend, Inner);
       LayoutBlockChildren(Box, Inner, ContentWidth, ChildContainingHeight, ContentHeight);
+      if Legend <> nil then
+        PlaceLegend(Box, Legend);
     end;
     if OwnFloats <> nil then
     begin

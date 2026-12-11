@@ -99,7 +99,7 @@ procedure BuildDisplayList(Root: TLayoutBox; Resources: TDocumentResources; List
 implementation
 
 uses
-  Math, SysUtils, Web.Dom, Web.Atoms, Web.Layout.LineClamp, Web.Paint.Filters, Drawing.Colors, Drawing.Rasterizer, Drawing.SmoothRoundedRectangles,
+  Math, SysUtils, Web.Dom, Web.Atoms, Web.Layout.LineClamp, Web.Layout.Fieldset, Web.Paint.Filters, Drawing.Colors, Drawing.Rasterizer, Drawing.SmoothRoundedRectangles,
   Css.ComputedStyle, Css.ComputedValues, Css.Colors, Css.Values, Css.Keywords, Css.PropertyIds,
   Web.Layout.Values, Web.Layout.TreeBuilder, Web.Text.FontInstances, Web.Paint.Sticky, Image.Model,
   Web.Dom.FormControls, Web.Dom.InputValues, Css.TransformMatrices, Web.Layout.Transforms,
@@ -884,13 +884,60 @@ begin
 end;
 
 { Background, shadows and borders of a box at (X, Y). }
+{ A fieldset with a rendered legend: its background and border from
+  the legend's middle (when the legend is taller than the border), the
+  border broken across the legend's margin box. }
+procedure PaintFieldsetDecorations(var Builder: TBuilder; Box, Legend: TLayoutBox; X, Y: Single);
+var
+  Radii: TCornerRadii;
+  HasRadii: Boolean;
+  Shift, SavedHeight, GapLeft, GapRight: Single;
+
+  procedure BordersClippedTo(ClipX, ClipY, ClipWidth, ClipHeight: Single);
+  begin
+    if (ClipWidth <= 0) or (ClipHeight <= 0) then
+      Exit;
+    Builder.List.Add(diPushClip, ClipX, ClipY, ClipWidth, ClipHeight, Box);
+    PaintBorders(Builder, Box, X, Y + Shift, Radii, HasRadii);
+    Builder.List.Add(diPopClip, 0, 0, 0, 0, Box);
+  end;
+
+begin
+  Shift := LegendBorderShift(Box, Legend);
+  SavedHeight := Box.Height;
+  Box.Height := Box.Height - Shift;
+  if Box.Style.Keyword(cpPointerEvents) <> kwNone then
+    Builder.List.Add(diHitArea, X, Y + Shift, Box.Width, Box.Height, Box);
+  HasRadii := BorderRadii(Box, Radii);
+  PaintShadows(Builder, Box, X, Y + Shift, False, Radii, HasRadii);
+  if Box <> Builder.CanvasBox then
+    PaintBackgroundLayers(Builder, Box, Box.Style, X, Y + Shift, Box.Width, Box.Height, Radii, HasRadii);
+  PaintShadows(Builder, Box, X, Y + Shift, True, Radii, HasRadii);
+  GapLeft := Legend.X - Legend.Margin[sideLeft];
+  GapRight := Legend.X + Legend.Width + Legend.Margin[sideRight];
+  BordersClippedTo(X, Y + Shift, GapLeft, Box.Height);
+  BordersClippedTo(X + GapRight, Y + Shift, Box.Width - GapRight, Box.Height);
+  BordersClippedTo(X + GapLeft, Y + Shift + Box.Border[sideTop], GapRight - GapLeft,
+    Box.Height - Box.Border[sideTop]);
+  Box.Height := SavedHeight;
+end;
+
 procedure PaintDecorations(var Builder: TBuilder; Box: TLayoutBox; X, Y: Single);
 var
   Radii: TCornerRadii;
   HasRadii: Boolean;
+  Legend: TLayoutBox;
 begin
   if (Box.Kind in [bkViewport, bkText, bkTableColumn, bkTableColumnGroup]) or not IsVisible(Box) then
     Exit;
+  Legend := nil;
+  if Box.Kind = bkBlock then
+    Legend := RenderedLegendOf(Box);
+  if Legend <> nil then
+  begin
+    PaintFieldsetDecorations(Builder, Box, Legend, X, Y);
+    Exit;
+  end;
   if Box.Style.Keyword(cpPointerEvents) <> kwNone then
     Builder.List.Add(diHitArea, X, Y, Box.Width, Box.Height, Box);
   HasRadii := BorderRadii(Box, Radii);
@@ -1234,13 +1281,23 @@ end;
 
 { ---- normal flow ---- }
 
+{ Where a box's overflow clip starts below its border box's top: its
+  top border, but a fieldset's legend is not clipped (the whole top). }
+function OverflowClipTop(Box: TLayoutBox): Single;
+begin
+  if RenderedLegendOf(Box) <> nil then
+    Result := 0
+  else
+    Result := Box.Border[sideTop];
+end;
+
 procedure PushOverflowClip(var Builder: TBuilder; Box: TLayoutBox; X, Y: Single);
 var
   Entry: PDisplayItem;
   Radii: TCornerRadii;
 begin
-  Entry := Builder.List.Add(diPushClip, X + Box.Border[sideLeft], Y + Box.Border[sideTop],
-    Box.Width - Box.Border[sideLeft] - Box.Border[sideRight], Box.Height - Box.Border[sideTop] -
+  Entry := Builder.List.Add(diPushClip, X + Box.Border[sideLeft], Y + OverflowClipTop(Box),
+    Box.Width - Box.Border[sideLeft] - Box.Border[sideRight], Box.Height - OverflowClipTop(Box) -
     Box.Border[sideBottom], Box);
   if BorderRadii(Box, Radii) then
     Entry^.Index := Builder.List.AddRadii(InsetRadii(Radii, Box.Border[sideTop], Box.Border[sideRight],
@@ -1557,9 +1614,9 @@ var
   begin
     SetLength(Clips, Length(Clips) + 1);
     Clips[High(Clips)].X := ClipperX + Clipper.Border[sideLeft];
-    Clips[High(Clips)].Y := ClipperY + Clipper.Border[sideTop];
+    Clips[High(Clips)].Y := ClipperY + OverflowClipTop(Clipper);
     Clips[High(Clips)].Width := Clipper.Width - Clipper.Border[sideLeft] - Clipper.Border[sideRight];
-    Clips[High(Clips)].Height := Clipper.Height - Clipper.Border[sideTop] - Clipper.Border[sideBottom];
+    Clips[High(Clips)].Height := Clipper.Height - OverflowClipTop(Clipper) - Clipper.Border[sideBottom];
     Clips[High(Clips)].Radii := -1;
     if BorderRadii(Clipper, Radii) then
       Clips[High(Clips)].Radii := Builder.List.AddRadii(InsetRadii(Radii, Clipper.Border[sideTop],
@@ -2112,9 +2169,9 @@ begin
   begin
     SetLength(Clips, 1);
     Clips[0].X := X + Box.Border[sideLeft];
-    Clips[0].Y := Y + Box.Border[sideTop];
+    Clips[0].Y := Y + OverflowClipTop(Box);
     Clips[0].Width := Box.Width - Box.Border[sideLeft] - Box.Border[sideRight];
-    Clips[0].Height := Box.Height - Box.Border[sideTop] - Box.Border[sideBottom];
+    Clips[0].Height := Box.Height - OverflowClipTop(Box) - Box.Border[sideBottom];
     Clips[0].Radii := -1;
   end;
   if WithDescendantLayers then
