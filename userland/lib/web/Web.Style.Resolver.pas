@@ -293,6 +293,10 @@ var
 begin
   if (Old = nil) or (New = nil) then
     Exit(True);
+  { Becoming or ceasing to be a flex or grid container changes the
+    children's display (blockified or not). }
+  if Old.BlockifiesChildren <> New.BlockifiesChildren then
+    Exit(True);
   for Group := Low(TCssStructGroup) to High(TCssStructGroup) do
     if (Group in InheritedGroups) and (Old.Structs[Group] <> New.Structs[Group]) then
       Exit(True);

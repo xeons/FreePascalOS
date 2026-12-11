@@ -2884,9 +2884,10 @@ Script bindings (`Web.Bindings*`, `Web.Script*`):
       sheet with @import or @font-face; the loader hears when an inline
       sheet or rule is retired: OnSheetObjectRetiring); WebLoadTest's
       render checks
-- [ ] getComputedStyle: display of flex and grid items is not blockified in
-      the computed value (layout blockifies the boxes); top/left/right/bottom
-      of positioned boxes are not resolved to px
+- [x] getComputedStyle: display of flex and grid items is blockified in the
+      computed value (Css.StyleCompute, BlockifiesChildren); WebLayoutTest
+- [ ] getComputedStyle: top/left/right/bottom of positioned boxes are not
+      resolved to px
 - [ ] filter: drop-shadow() and url() references are not drawn
 - [ ] text-overflow: the start side value, and ellipses in right-to-left
       lines; line clamping over block children (only a clamped box's own

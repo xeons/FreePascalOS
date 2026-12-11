@@ -57,6 +57,10 @@ type
       family's medium size (16px, 13px for monospace), so that a change of
       family changes the size as in browsers; 0 otherwise. }
     FontSizeKeywordFactor: Double;
+    { Its children are flex or grid items (it is a flex or grid
+      container, or display: contents inside one): their display is
+      blockified. }
+    BlockifiesChildren: Boolean;
     constructor Create;
     destructor Destroy; override;
     function AddRef: TCssComputedStyle;

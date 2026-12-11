@@ -191,7 +191,7 @@ begin
     CheckComputed(Target, 'padding-top', '5px', 'inherit padding');
     CheckComputed(Child, 'color', 'rgb(0, 0, 0)', 'unset inherits an inherited property');
     CheckComputed(Child, 'padding-top', '0px', 'unset resets a reset property');
-    CheckComputed(Child, 'display', 'inline', 'revert to the user agent display');
+    CheckComputed(Child, 'display', 'block', 'revert to the user agent display (inline), blockified as a flex item');
     CheckComputed(Child, 'letter-spacing', '20px', 'em is the element''s font size');
     CheckComputed(Body, 'display', 'inline', 'nothing sets body''s display');
     CheckComputed(Html, 'display', 'block', 'the root is blockified');
