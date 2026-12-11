@@ -99,6 +99,34 @@ page accepts, or All files); files can also be dragged from Files onto
 it. Pressing in a text field places the caret, dragging selects, a double
 press selects a word and a triple press all of it. The thin scroll bars
 of boxes that scroll inside a page can be dragged.
+Choosing files in the picker and submitting sends them with the form
+(multipart/form-data), in the form's encoding.
+
+## Printing, feeds and tabs in the browser
+
+The system has no printers, so the browser prints to PDF files. File >
+Print... (Ctrl+P, or a page's own print button) opens the print dialog:
+the pages to print, paper (A4, Letter, and others), orientation, scale,
+margins, whether to use the page's own @page size and margins, the
+header and footer fields (title, address, date, page number, "page n of
+m") and whether to print backgrounds (off by default). Print asks where
+to save the PDF (Downloads by default). File > Page Setup... sets the
+same things without printing, and File > Print Preview shows the pages
+as they will be saved: the toolbar moves between pages (or Page Up,
+Page Down, Home and End), changes the scale and the orientation, and
+Escape closes it.
+
+An RSS or Atom feed opens as a readable page with the feed's title and
+its items (title, date, author and summary); bookmark it (Ctrl+D) to
+come back to it.
+
+Dragging a tab out of the tab strip moves the page, as it is, into a
+new window; dropping it on another window's tab strip moves it there.
+The page is not loaded again, so what you scrolled to or typed stays.
+Links, pictures and selected text can be dragged out of a page (onto the
+address bar, the bookmarks toolbar, the tab strip or another program),
+and text and links can be dropped into a page's text fields. Animated
+pictures play while they are on screen.
 
 ## Content blocking
 
