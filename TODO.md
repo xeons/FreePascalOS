@@ -2423,6 +2423,12 @@ Script bindings (`Web.Bindings*`, `Web.Script*`):
 - [x] Focus tracking (document.activeElement, Web.Dom.Focus's focusing
       steps from script and the input code)
 - [x] AbortSignal for addEventListener's signal option (platform/50-fetch.js)
+- [x] The user's wheel and keys do not scroll a viewport whose overflow is
+      hidden (body { position: fixed; overflow: hidden } under a consent
+      dialog)
+- [ ] CNN's consent dialog: its dim overlay stopped partway down the
+      viewport (not reproduced with a page of its own; check on cnn.com in
+      QEMU now that the page underneath no longer scrolls)
 - [x] Typed arrays: TextEncoder.encode gives a Uint8Array (checked in the
       browser)
 - [x] Platform scripts (built-in JavaScript over natives): Performance,

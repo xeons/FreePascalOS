@@ -473,7 +473,10 @@ read, so each must cost what the change touched, not the page:
   not clip, and the viewport shows no bar along an axis it makes hidden
   (`body { overflow-y: scroll }` over a page of positioned boxes is a
   scroll bar, not a body 0 px tall clipping everything, as YouTube's
-  page was).
+  page was). Nor does the user scroll the viewport along that axis (the
+  web view's wheel, keys and ScrollBy, a frame view's ScrollViewportBy):
+  a consent dialog that sets the body's overflow to hidden keeps the page
+  still; scripts still scroll it.
 
 `Web.Layout.Dump` writes the layout tree as text (box kind, element,
 border box in document coordinates, lines and fragments) for the tests.
