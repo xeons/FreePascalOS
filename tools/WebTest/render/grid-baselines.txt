@@ -1,0 +1,28 @@
+viewport (anonymous) at (0,0) size 800x600
+  block <html> at (0,0) size 800x180
+    block <body> at (8,8) size 784x164
+      grid <div> at (8,8) size 784x40
+        block <div> at (8,10) size 100x38
+          line 0 at y 10 height 38 baseline 40
+            text "Big" at (8,10) size 51.16x38
+        block <div> at (108,25) size 100x19
+          line 0 at y 25 height 19 baseline 40
+            text "small" at (108,25) size 42.62x19
+        block <div> at (208,8) size 100x35
+          line 0 at y 28 height 15 baseline 40
+            text "pad" at (208,28) size 22.59x15
+      grid <div> at (8,58) size 784x44
+        block <div> at (8,58) size 100x40
+        block <div> at (108,83) size 100x19
+          line 0 at y 83 height 19 baseline 98
+            text "text" at (108,83) size 31.58x19
+      grid <div> at (8,112) size 784x60
+        block <div> at (8,112) size 100x29
+          line 0 at y 112 height 29 baseline 135
+            text "one" at (8,112) size 44.66x29
+        block <div> at (108,120) size 100x19
+          line 0 at y 120 height 19 baseline 135
+            text "two" at (108,120) size 29.15x19
+        block <div> at (208,153) size 100x19
+          line 0 at y 153 height 19 baseline 168
+            text "end" at (208,153) size 30.14x19

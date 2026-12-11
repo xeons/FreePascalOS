@@ -832,6 +832,53 @@ begin
   Result.FixedHeight := Height;
 end;
 
+{ Whether an item takes part in its row's baseline alignment
+  (align-self: baseline or first baseline). }
+function AlignsToBaseline(Grid, Item: TLayoutBox): Boolean;
+var
+  Value: PCssComputedValue;
+  Keyword: TCssKeyword;
+  Index: Integer;
+begin
+  Value := Item.Style.Value(cpAlignSelf);
+  Keyword := KeywordOf(Item.Style, cpAlignSelf);
+  if KeywordIn(Keyword, [kwAuto, kwNormal]) then
+  begin
+    Value := Grid.Style.Value(cpAlignItems);
+    Keyword := KeywordOf(Grid.Style, cpAlignItems);
+  end;
+  Result := Keyword = kwBaseline;
+  { "first baseline" is read as first + baseline; "last baseline" is
+    not aligned here. }
+  if (Value^.Kind = cvValue) and (Value^.Data <> nil) then
+    for Index := 0 to Value^.Data.Count - 1 do
+      if Value^.Data.Items[Index].IsKeyword(kwLast) then
+        Exit(False)
+      else if Value^.Data.Items[Index].IsKeyword(kwBaseline) then
+        Result := True;
+end;
+
+{ The space above each baseline-aligned item that lines its baseline up
+  with the others starting in the same row (CSS Box Alignment 3 9.3, a
+  baseline-sharing group per row); 0 for the rest. }
+procedure BaselineShims(const State: TGridState; const Baselines: array of Single; var Shims: array of Single);
+var
+  Index, Other: Integer;
+  Highest: Single;
+begin
+  for Index := 0 to High(Shims) do
+  begin
+    Shims[Index] := 0;
+    if Baselines[Index] < 0 then
+      Continue;
+    Highest := Baselines[Index];
+    for Other := 0 to High(Baselines) do
+      if (Baselines[Other] >= 0) and (State.Items[Other].RowStart = State.Items[Index].RowStart) then
+        Highest := Max(Highest, Baselines[Other]);
+    Shims[Index] := Highest - Baselines[Index];
+  end;
+end;
+
 procedure LayoutGridContainer(Box: TLayoutBox; const Input: TLayoutInput);
 var
   State: TGridState;
@@ -845,6 +892,7 @@ var
   StretchWidth, StretchHeight: Boolean;
   MinWidth, MaxWidth: Single;
   MeasuredWidth, MeasuredBaseline: Single;
+  Baselines, Shims: array of Single;
   MeasuredHeights: array of Single;
   ItemInputs: array of TLayoutInput;
 begin
@@ -871,6 +919,8 @@ begin
   SetLength(MaxSizes, Count);
   SetLength(MeasuredHeights, Count);
   SetLength(ItemInputs, Count);
+  SetLength(Baselines, Count);
+  SetLength(Shims, Count);
   { Columns from the items' min/max-content widths. }
   for Index := 0 to Count - 1 do
   begin
@@ -902,6 +952,20 @@ begin
     Starts[Index] := Item^.RowStart;
     Ends[Index] := Item^.RowEnd;
     MinSizes[Index] := MeasuredHeights[Index] + ItemBox.Margin[sideTop] + ItemBox.Margin[sideBottom];
+    Baselines[Index] := -1;
+    if AlignsToBaseline(Box, ItemBox) then
+    begin
+      { No baseline: the bottom of its border box (synthesized). }
+      if MeasuredBaseline < 0 then
+        MeasuredBaseline := MeasuredHeights[Index];
+      Baselines[Index] := ItemBox.Margin[sideTop] + MeasuredBaseline;
+    end;
+    MaxSizes[Index] := MinSizes[Index];
+  end;
+  BaselineShims(State, Baselines, Shims);
+  for Index := 0 to Count - 1 do
+  begin
+    MinSizes[Index] := MinSizes[Index] + Shims[Index];
     MaxSizes[Index] := MinSizes[Index];
   end;
   SizeTracks(State.Rows, Starts, Ends, MinSizes, MaxSizes, ContentHeight, State.RowGap,
@@ -949,6 +1013,9 @@ begin
     OffsetY := 0;
     Free := AreaHeight - ItemBox.MarginBoxHeight;
     if Free > 0 then
+      if Baselines[Index] >= 0 then
+        OffsetY := Shims[Index]
+      else
       case AlignSelf of
         kwCenter: OffsetY := Free / 2;
         kwEnd, kwFlexEnd, kwSelfEnd: OffsetY := Free;
