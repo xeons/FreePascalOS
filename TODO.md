@@ -2629,9 +2629,10 @@ Script bindings (`Web.Bindings*`, `Web.Script*`):
       removes its own iframe), and closed frames' listeners, timers,
       handlers, messages, module results and jobs no longer enter it
       (TJsRealm.CanEnter); frames-closing.js and TestDetachedRealm
-- [ ] crypto.subtle.digest raises a range-check error when the web
-      library is built with -Cr (seen under JS_GC_STRESS with a -Cr -Ct
-      WebScriptTest build; the normal build has no range checks there)
+- [x] crypto.subtle.digest raised a range-check error when the web
+      library was built with -Cr: the SHA compression functions now wrap
+      without range checks; a -Cr -Ct WebScriptTest under JS_GC_STRESS
+      passes, and platform.js checks SHA-1/384/512, empty input and views
 - [ ] Workers left: module workers, push messages and notifications
       (needs a push service), Background Sync, openWindow/focus (need
       notification clicks), WindowClient.navigate resolving to the new
