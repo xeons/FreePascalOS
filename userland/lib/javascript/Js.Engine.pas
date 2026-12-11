@@ -242,6 +242,11 @@ type
     { The same, with the promises themselves (Promises[I] was rejected
       with Result[I]). }
     function TakeUnhandledRejectedPromises(out Promises: TJsValueList): TJsValueList;
+    { Rejected promises that got their first handler after leaving the
+      unhandled list (each once), for HTML's rejectionhandled event. }
+    function TakeLateHandledRejections: TJsValueList;
+    { A promise's [[PromiseIsHandled]]; False for anything else. }
+    function PromiseIsHandled(const Value: TJsValue): Boolean;
 
     function GlobalObject: TJsObject;
     function NewObject: TJsObject;
@@ -713,6 +718,23 @@ function TJsEngine.TakeUnhandledRejectedPromises(out Promises: TJsValueList): TJ
 begin
   Promises := Copy(FRealm.UnhandledRejections);
   Result := TakeUnhandledRejections;
+end;
+
+function TJsEngine.TakeLateHandledRejections: TJsValueList;
+begin
+  Result := FRealm.LateHandledRejections;
+  FRealm.LateHandledRejections := nil;
+end;
+
+function TJsEngine.PromiseIsHandled(const Value: TJsValue): Boolean;
+var
+  Item: TJsObject;
+begin
+  Result := False;
+  if not JsIsObject(Value) then
+    Exit;
+  Item := JsAsObject(Value);
+  Result := (Item is TJsPromise) and TJsPromise(Item).IsHandled;
 end;
 
 function TJsEngine.TakeUnhandledRejections: TJsValueList;

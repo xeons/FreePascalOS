@@ -233,6 +233,9 @@ type
     MaximumRunDepth: Integer;
     { Unhandled rejections noted by the tracker. }
     UnhandledRejections: TJsValueList;
+    { Rejected promises that got a handler after they left
+      UnhandledRejections (HTML's rejectionhandled). }
+    LateHandledRejections: TJsValueList;
     ConsoleWriter: TJsConsoleWriter;
     { The weak collections' state (Js.Builtins.Collections), freed with
       the realm. }
@@ -330,6 +333,11 @@ begin
         SetLength(Realm.UnhandledRejections, Count - 1);
         Exit;
       end;
+    { Reported (or about to be) at an earlier checkpoint: the host may
+      owe a rejectionhandled event. }
+    Count := Length(Realm.LateHandledRejections);
+    SetLength(Realm.LateHandledRejections, Count + 1);
+    Realm.LateHandledRejections[Count] := JsObjectValue(Promise);
     Exit;
   end;
   SetLength(Realm.UnhandledRejections, Count + 1);
@@ -449,6 +457,7 @@ begin
   Tracer.MarkValue(TypedArrayLengthGetter);
   Tracer.MarkValue(TypedArrayValues);
   Tracer.MarkValues(@UnhandledRejections[0], Length(UnhandledRejections));
+  Tracer.MarkValues(@LateHandledRejections[0], Length(LateHandledRejections));
 end;
 
 function TJsInterpreterRealm.LastExitSuspended: Boolean;

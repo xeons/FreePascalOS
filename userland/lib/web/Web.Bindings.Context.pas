@@ -1798,13 +1798,27 @@ end;
   unhandledrejection event at the global, in a task (the platform's
   onUnhandledRejection queues it); one no listener cancels reaches the
   console (natives.reportUnhandledRejection). Without the platform the
-  console line comes at once. }
+  console line comes at once. A reported promise that gets a handler
+  later goes to onRejectionHandled (the rejectionhandled event). }
 procedure TBindingContext.ReportUnhandledRejections;
 var
-  Reasons, Promises: TJsValueList;
+  Reasons, Promises, LateHandled: TJsValueList;
   Index, Mark: Integer;
   Queued: Boolean;
 begin
+  LateHandled := FEngine.TakeLateHandledRejections;
+  if (Length(LateHandled) > 0) and not FClosed and FEngine.Realm.CanEnter then
+  begin
+    Mark := FEngine.Runtime.PushRoot(JsUndefined);
+    try
+      for Index := 0 to High(LateHandled) do
+        FEngine.Runtime.PushRoot(LateHandled[Index]);
+      for Index := 0 to High(LateHandled) do
+        CallPlatform('onRejectionHandled', [LateHandled[Index]]);
+    finally
+      FEngine.Runtime.PopRoots(Mark);
+    end;
+  end;
   Reasons := FEngine.TakeUnhandledRejectedPromises(Promises);
   if Length(Reasons) = 0 then
     Exit;

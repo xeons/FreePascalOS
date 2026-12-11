@@ -988,6 +988,7 @@ Atoms, encodings, the DOM, the HTML parser, event loop, fetching, navigation, sc
     - Custom elements ([in Script bindings](architecture/web-engine.md#script-bindings))
     - Web Animations ([in Script bindings](architecture/web-engine.md#script-bindings))
     - Fullscreen and Pointer Lock ([in Script bindings](architecture/web-engine.md#script-bindings))
+    - Rejected promises ([in Script bindings](architecture/web-engine.md#script-bindings))
     - Not done yet ([in Script bindings](architecture/web-engine.md#script-bindings))
     - Added for html5test.co ([in Script bindings](architecture/web-engine.md#script-bindings))
   - [Tests](architecture/web-engine.md#tests)

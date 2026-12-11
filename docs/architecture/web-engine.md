@@ -1350,9 +1350,18 @@ fills the screen with the page alone) and locks the pointer through the
 display server (see the web view and the display server's pointer
 lock); Escape leaves the lock, else fullscreen.
 
+**Rejected promises** (HTML 8.1.4.7): a promise left rejected at a
+checkpoint gets a task (`natives.onUnhandledRejection`) that fires
+unhandledrejection unless the promise got a handler meanwhile
+(`natives.promiseIsHandled`); one still unhandled after its event joins
+the outstanding set. libjavascript lists a rejected promise whose first
+handler comes after it left the unhandled list
+(`TJsEngine.TakeLateHandledRejections`); the checkpoint hands those to
+`natives.onRejectionHandled`, which fires rejectionhandled in a task for
+the outstanding ones.
+
 **Not done yet**: the event handler scope chain (form, document),
-rejectionhandled (unhandledrejection fires: a task per promise left
-rejected at a checkpoint, `natives.onUnhandledRejection`), TreeWalker, `<object>` and `<embed>`
+TreeWalker, `<object>` and `<embed>`
 documents, frameset layout (`<frame>` loads but is laid out as an
 inline replaced box), shared and service workers, synchronous
 XMLHttpRequest, Selection.modify, @import in insertRule loading its

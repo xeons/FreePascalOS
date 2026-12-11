@@ -2419,8 +2419,9 @@ Script bindings (`Web.Bindings*`, `Web.Script*`):
       loader's `TScriptExecutor`; host test with a scripted page
 - [x] ErrorEvent and window.onerror for reported exceptions;
       unhandledrejection (PromiseRejectionEvent)
-- [ ] rejectionhandled; unhandledrejection skipping a promise handled
-      before its task runs (needs the engine to say)
+- [x] rejectionhandled; unhandledrejection skipping a promise handled
+      before its task runs (TJsEngine.TakeLateHandledRejections,
+      PromiseIsHandled)
 - [ ] document.open() replacing a loaded document; document.write from
       timers after loading (refused with NotSupportedError today)
 - [ ] Event handler scope (form and document in the scope chain: needs the
