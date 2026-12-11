@@ -46,7 +46,7 @@
 
   Past the frames' share, caches that can be made again are let go
   (the releasers registered here: media players' pictures, at most
-  once a second); past half, no new media players start.
+  once a second); past seven eighths, no new media players start.
 }
 unit Web.MemoryPressure;
 
@@ -69,6 +69,9 @@ var
   { Frames navigate no more (they keep their initial empty document) past
     this share. }
   FrameLoadShareEighths: Integer = 4;
+  { No new media players start past this share (a player's decoders,
+    pictures and threads need room the page may not have left). }
+  MediaPlayerShareEighths: Integer = 7;
   { The process's memory limit in bytes (0: none known, nothing refused). }
   ProcessMemoryLimit: Int64 = 0;
   { Frame documents started without scripts so far. }
@@ -84,8 +87,8 @@ function ProcessMemoryInUse: Int64;
 function RefuseFrameScripts: Boolean;
 { Whether a frame's navigation is not made (counted, the first logged). }
 function RefuseFrameLoad: Boolean;
-{ Whether a new media player is refused (past half the limit; the
-  releasers run first). }
+{ Whether a new media player is refused (past MediaPlayerShareEighths;
+  the releasers run first). }
 function RefuseMediaPlayer: Boolean;
 
 procedure AddMemoryReleaser(Releaser: TMemoryReleaser);
@@ -187,7 +190,7 @@ begin
   if not OverShare(FrameScriptShareEighths, InUse) then
     Exit(False);
   RunReleasers;
-  Result := OverShare(FrameLoadShareEighths, InUse);
+  Result := OverShare(MediaPlayerShareEighths, InUse);
   if Result then
     WriteLn(ErrOutput, '[memory] a media player was not started: ', InUse div (1024 * 1024), ' of ',
       ProcessMemoryLimit div (1024 * 1024), ' MiB in use');
