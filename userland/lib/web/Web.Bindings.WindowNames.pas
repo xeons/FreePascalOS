@@ -29,12 +29,11 @@
   or Window.prototype has that name. It is exotic: a name it answers is
   an own property that cannot be defined or deleted.
 
-  What it answers: the first element in tree order whose id is the name
-  (through the document's id map: a miss on the window costs one
-  lookup). Not yet: embed, form, img and object by their name
-  attribute, and a collection when several elements share the name.
-  The frames by name are the window's own properties
-  (Web.Bindings.CrossOrigin).
+  What it answers (Web.Bindings.NamedAccess): the element whose id is
+  the name, or the embed, form, img or object element so named, and an
+  HTMLCollection when there are several (through the document's id and
+  name maps: a miss on the window costs two lookups). The frames by
+  name are the window's own properties (Web.Bindings.CrossOrigin).
 }
 unit Web.Bindings.WindowNames;
 
@@ -65,13 +64,14 @@ implementation
 
 uses
   Js.Shapes,
-  Web.Dom;
+  Web.Dom,
+  Web.Bindings.NamedAccess;
 
 function TWindowNamedProperties.GetOwnProperty(R: TJsRealm; Key: TJsValue; out Desc: TJsPropertyDescriptor): Integer;
 var
   Name: string;
   Document: TDocument;
-  Element: TElement;
+  Value: TJsValue;
 begin
   Result := inherited GetOwnProperty(R, Key, Desc);
   if (Result <> 0) or not JsIsString(Key) or (Context = nil) then
@@ -82,10 +82,10 @@ begin
   Name := ValueToText(R, Key);
   if Name = '' then
     Exit;
-  Element := Document.GetElementById(Name);
-  if Element = nil then
+  Value := WindowNamedValue(Context, Document, Name);
+  if JsIsUndefined(Value) then
     Exit;
-  Desc := DataDescriptor(Context.WrapNode(Element), PropertyWritable or PropertyConfigurable);
+  Desc := DataDescriptor(Value, PropertyWritable or PropertyConfigurable);
   Result := 1;
 end;
 

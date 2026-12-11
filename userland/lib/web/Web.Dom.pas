@@ -723,6 +723,10 @@ type
     FLastModified: string;
     FObservers: TDocumentObserverArray;
     FIdMap: TObject;
+    { The elements a document is named by (Web.Dom.NamedElements.inc),
+      and a filter of the names it ever had (bits by their hash). }
+    FNameMap: TObject;
+    FNameFilter: array[0..63] of QWord;
     FTemplateContentsOwner: TDocument;
     FIsTemplateContentsOwner: Boolean;
     FScriptingEnabled: Boolean;
@@ -766,6 +770,9 @@ type
     procedure SubtreeDisconnected(Root: TNode);
     procedure RegisterId(Element: TElement; const IdValue: string);
     procedure UnregisterId(Element: TElement; const IdValue: string);
+    procedure RegisterDocumentNames(Element: TElement);
+    procedure UnregisterDocumentNames(Element: TElement);
+    procedure DocumentNamesChanged(Element: TElement; LocalAtom: TAtom; const OldValue: string; HadValue: Boolean);
     procedure FreeListedNodes;
     procedure AddLiveRange(Range: TLiveRange);
     procedure RemoveLiveRange(Range: TLiveRange);
@@ -835,6 +842,20 @@ type
     function ImportNode(Node: TNode; Deep: Boolean = False): TNode;
     function AdoptNode(Node: TNode): TNode;
     function GetElementById(const IdValue: string): TElement;
+    { Named access (HTML 7.2.2.3 and 3.1.6): the elements the document
+      (embed, form, iframe, img, object by name; object, and img with
+      a name, by id) or the window (embed, form, img, object by name,
+      any element by id) is named by Name. 0, 1 (Single is it) or 2
+      for several (a collection: IsDocumentNamedElement and
+      IsWindowNamedElement are its filters). }
+    function DocumentNamedElement(const Name: string; out Single: TElement): Integer;
+    { False when no element was ever named by a name whose hash (FNV-1a
+      over its UTF-16 code units, as libjavascript hashes strings) is
+      Hash: the bindings' quick answer for document.foo. }
+    function MayHaveDocumentName(Hash: LongWord): Boolean;
+    function WindowNamedElement(const Name: string; out Single: TElement): Integer;
+    { The names the document supports, in tree order of their elements. }
+    function DocumentNames: TStringArray;
     { The appropriate template contents owner document. }
     function TemplateContentsOwner: TDocument;
     procedure AddObserver(Observer: TDocumentObserver);
@@ -1201,6 +1222,10 @@ function IsValidDoctypeName(const Name: string): Boolean;
 { The "string replace all" helper for text content: the text of all
   Text descendants. }
 function DescendantTextContent(Node: TNode): string;
+{ The filters of a document's and a window's named collections (several
+  elements by one name; Web.Dom.NamedElements.inc). }
+function IsDocumentNamedElement(Element: TElement; const Name: string): Boolean;
+function IsWindowNamedElement(Element: TElement; const Name: string): Boolean;
 
 { A node's length (DOM Standard): characters of character data (UTF-16
   code units), 0 for a doctype, else its children. }
@@ -1221,6 +1246,7 @@ uses
 {$I Web.Dom.Element.inc}
 {$I Web.Dom.Attributes.inc}
 {$I Web.Dom.Document.inc}
+{$I Web.Dom.NamedElements.inc}
 {$I Web.Dom.Collections.inc}
 {$I Web.Dom.Ranges.inc}
 {$I Web.Dom.Selection.inc}

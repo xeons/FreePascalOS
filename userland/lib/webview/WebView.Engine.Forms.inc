@@ -213,8 +213,8 @@ begin
       if (TElement(Node).LocalName = 'summary') and (TElement(Node).ParentElement <> nil) and
          (TElement(Node).ParentElement.LocalName = 'details') then
       begin
+        { The open attribute's change queues the toggle event. }
         TElement(Node).ParentElement.ToggleAttribute('open');
-        FireEvent(TElement(Node).ParentElement, 'toggle');
         RequestFrame;
         PostWake;
         Exit;

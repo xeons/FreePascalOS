@@ -70,6 +70,7 @@ type
     function ComputedValue(Element: TElement; const PropertyName: string; const PseudoElement: string = ''): string;
       override;
     function TextRects(Node: TNode; StartOffset, EndOffset: Integer): TScriptRectArray; override;
+    function InnerText(Element: TElement; out Text: string): Boolean; override;
     function CssAnimations(Element: TElement): TScriptCssAnimationArray; override;
     procedure ControlCssAnimation(Element: TElement; IsTransition: Boolean; const Name: string;
       Action: TScriptCssAnimationAction; Value: Double); override;
@@ -88,6 +89,7 @@ uses
   Web.Layout.Boxes,
   Web.Layout.BoxGeometry,
   Web.Layout.Overflow,
+  Web.Layout.RenderedText,
   Web.Layout.TextOffsets,
   Web.Layout.Transforms,
   Web.Paint.DisplayList,
@@ -535,6 +537,18 @@ begin
   end;
   Result := PseudoElementByName(Name);
   Valid := Result <> peNone;
+end;
+
+{ innerText reads the boxes (what is rendered), so it lays out first;
+  an element that is not being rendered gives its text content. }
+function TDocumentScriptLayout.InnerText(Element: TElement; out Text: string): Boolean;
+begin
+  Text := '';
+  if not Ready then
+    Exit(False);
+  if not RenderedTextOf(Layout, Element, Text) then
+    Text := DescendantTextContent(Element);
+  Result := True;
 end;
 
 function TDocumentScriptLayout.ComputedValue(Element: TElement; const PropertyName: string;

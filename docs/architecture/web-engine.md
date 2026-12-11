@@ -757,6 +757,28 @@ History and Navigator; TextEncoder and TextDecoder over libweb's decoders
 are libjavascript's (console output goes to the context's
 OnConsoleMessage).
 
+**Named access** (`Web.Bindings.NamedAccess`, `Web.Dom.NamedElements.inc`).
+The document keeps a name map beside its id map: its connected embed,
+form, iframe, img and object elements under their name, and object
+elements (and img elements that have a name) under their id, kept up to
+date as elements connect, disconnect and change their id or name.
+`window.foo` (the named properties object, `Web.Bindings.WindowNames`)
+answers from both maps: any element by id, embed, form, img and object
+by name (an iframe's name is its window, an own property of the
+window). `document.foo` is HTMLDocument's named getter
+([LegacyOverrideBuiltIns], so `<form name=title>` hides document.title,
+as in other browsers; a single iframe gives its window). Several
+elements by one name are a live HTMLCollection. The document wrapper is
+then a legacy platform object that is asked about every property it is
+read for: a 4096-bit filter of the names the document ever had, by the
+hash libjavascript keeps on each key, turns most reads away without a
+call. A form's named getter gives its controls by id or name (a
+RadioNodeList with value for several, also from
+HTMLFormControlsCollection.namedItem), then its img elements, and its
+indexed getter its controls; the form's control list is kept until the
+DOM changes, as script reads form members in bursts. Not done: a form's
+past names map.
+
 **MutationObserver** (`Web.Bindings.MutationObservers`) takes the
 document observer's records: registrations (an observer, a node, the
 options; transient ones for removed nodes of observed subtrees until the
@@ -1112,7 +1134,7 @@ error) over `TScriptEnvironment`:
 | 72-selection | Range.getClientRects and getBoundingClientRect (the layout's line fragments of the text in the range, the boxes of the elements in it: `TScriptLayout.TextRects`); selectionchange, once a task for any number of changes |
 | 74-cssom | CSSStyleSheet.replace (replaceSync, then a settled promise) |
 | 75-observers | IntersectionObserver and ResizeObserver (checked after observe() and every 200 ms while something is observed) |
-| 79-media-elements | the media element API without playback: load() with a source fails as an unsupported one (error event, MediaError 4, NETWORK_NO_SOURCE), play() rejects with NotSupportedError, canPlayType() is "", volume, muted and the rates are kept; TimeRanges are empty; videoWidth and videoHeight are 0 (no metadata) |
+| 79-media-elements | the media element API without playback: load() with a source fails as an unsupported one (error event, MediaError 4, NETWORK_NO_SOURCE), play() rejects with NotSupportedError, canPlayType() is "", volume, muted and the rates are kept; TimeRanges are empty; videoWidth and videoHeight are 0 (no metadata); hCaptcha's video tasks (`vlas`) fail here, and the widget asks for another task until it gets an image one |
 | 80-structured-serialize | StructuredSerializeForStorage and StructuredDeserialize to and from bytes (see "IndexedDB, the Cache API and navigator.storage") |
 | 81-indexeddb-keys | IndexedDB keys as byte strings that sort as keys, key paths, IDBKeyRange |
 | 82-indexeddb-backend | the requests to the storage service and their replies, its notices, tasks that are never clamped |
@@ -1128,7 +1150,12 @@ The environment hooks they use (`Web.ScriptEnvironment`):
 `TScriptFetchSink`, and `Layout`, a `TScriptLayout` that answers geometry
 and computed values (`Web.Script.Layout` answers from a
 `TDocumentLayout` after bringing it up to date; the web view and
-webbrowse set one). The page environment implements them: navigation
+webbrowse set one). innerText asks it too (`TScriptLayout.InnerText`:
+`Web.Layout.RenderedText` runs HTML's rendered text collection steps
+over the boxes, so author CSS's display: none and visibility, a closed
+details and white-space count; an element that is not rendered gives
+its text content; without a layout the binding falls back to the text
+without script, style, noscript and template). The page environment implements them: navigation
 timing from `TLoadingContext.Times` (the navigable notes the navigation
 start, response start and protocol, the loader DOM interactive, the
 DOMContentLoaded and load events; the window's time origin is the
@@ -1156,6 +1183,16 @@ elements are focusable areas, and the focusing steps with blur,
 focusout, focus and focusin carrying relatedTarget); focus(), blur(),
 document.activeElement and the web view all go through it, and the
 view follows the document (`FocusChanged`).
+
+**The details element.** A summary's activation behavior (the user's
+click in the web view, a script's click()) only toggles the details'
+open attribute. The attribute changed steps (`TScriptDocumentObserver.
+AttributeChanged`) hand each change of the attribute's presence to
+`platform/79-details.js`, which queues a task firing a ToggleEvent
+(oldState, newState); a change while one is queued cancels it and the
+new one keeps its old state, so opening and closing in one task fires
+one toggle ("closed" to "closed"), as HTML's details toggle task
+tracker says. The name attribute's exclusive groups are not done.
 
 The user agent is `Mozilla/5.0 (X11; FreePascalOS x86_64)
 AppleWebKit/537.36 (KHTML, like Gecko) libweb/1.0 Safari/537.36`

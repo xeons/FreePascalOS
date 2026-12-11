@@ -228,6 +228,7 @@ begin
   FUrl := 'about:blank';
   FMode := DocumentModeNoQuirks;
   FIdMap := TIdMap.Create;
+  FNameMap := TIdMap.Create;
 end;
 
 procedure FreeChildren(Parent: TContainerNode);
@@ -260,6 +261,7 @@ begin
   if (FTemplateContentsOwner <> nil) and (FTemplateContentsOwner <> Self) then
     FTemplateContentsOwner.Release;
   FIdMap.Free;
+  FNameMap.Free;
   inherited Destroy;
 end;
 
@@ -629,6 +631,8 @@ begin
     Node.FFlags := Node.FFlags or NodeFlagConnected;
     if ((Node.FFlags and NodeFlagHasId) <> 0) and not IsInShadowTreeNode(Node) then
       RegisterId(TElement(Node), TElement(Node).AttributeValueOf(AtomId));
+    if (Node.FNodeType = NodeTypeElement) and IsDocumentNamedKind(TElement(Node)) and not IsInShadowTreeNode(Node) then
+      RegisterDocumentNames(TElement(Node));
     Node := Node.NextInShadowIncludingTree(Root);
   end;
 end;
@@ -659,6 +663,8 @@ begin
     Node.FFlags := Node.FFlags and not NodeFlagConnected;
     if ((Node.FFlags and NodeFlagHasId) <> 0) and not IsInShadowTreeNode(Node) then
       UnregisterId(TElement(Node), TElement(Node).AttributeValueOf(AtomId));
+    if (Node.FNodeType = NodeTypeElement) and IsDocumentNamedKind(TElement(Node)) and not IsInShadowTreeNode(Node) then
+      UnregisterDocumentNames(TElement(Node));
     if Node = FTargetElement then
       FTargetElement := nil;
     if Node = FFocusedElement then

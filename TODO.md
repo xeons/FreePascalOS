@@ -2457,7 +2457,12 @@ Script bindings (`Web.Bindings*`, `Web.Script*`):
       dialog)
 - [ ] CNN's consent dialog: its dim overlay stopped partway down the
       viewport (not reproduced with a page of its own; check on cnn.com in
-      QEMU now that the page underneath no longer scrolls)
+      QEMU now that the page underneath no longer scrolls). Not checkable
+      yet (2026-12-11, KVM, qemu-browser-smoke.py cnn): with 2 GB the
+      content process ran out of its 510 MiB (script heap 353 MiB; the
+      last allocation a FillShape in painting), and with MEMORY=3G the
+      out-of-memory handler ended the browser process itself at 2614 MiB
+      resident and committed, which needs looking at first
 - [x] Typed arrays: TextEncoder.encode gives a Uint8Array (checked in the
       browser)
 - [x] Platform scripts (built-in JavaScript over natives): Performance,
@@ -2562,28 +2567,42 @@ Script bindings (`Web.Bindings*`, `Web.Script*`):
       the network service should check navigations against the frame
       tree it is told about. WebSockets from the network service count a
       cross-site frame's socket to the top site as same-site
-- [ ] Turnstile: the widget's success mark (inside its nested frame) is
-      not painted (retest: CSS transitions and animations in frames did
-      not move on before, which may have been the cause)
+- [x] Turnstile: the widget's success mark (inside its nested frame) was
+      not painted: inline SVG kept the picture of its first layout after
+      any change in its subtree (attributes, styles, animations of the
+      svg or its shapes; a replaced box was only laid out again), and
+      drew the svg element's opacity twice (its box and libsvg);
+      WebLayoutTest's CheckInlineSvgChanges
 - [x] reCAPTCHA image grid showed three identical rows: atomic inlines
       and floats got an indefinite containing height, so a tile's
       `top: -100%` was dropped (block flow passes its definite content
       height to inline content now)
-- [ ] WebAssembly (decoder, validator, interpreter, the JS API):
-      hCaptcha's proof of work (hsw.js) needs WebAssembly.instantiate,
-      so its checkbox cannot complete
+- [x] WebAssembly (decoder, validator, interpreter, the JS API):
+      hCaptcha's proof of work (hsw.js) is instantiated and its checkbox
+      completes (its getcaptcha requests carry the proof; see libwasm)
 - [ ] hCaptcha froze the browser on the OS after clicking the checkbox
       (not reproduced on the host: webbrowse does not route the pointer
       into src frames)
 - [x] webbrowse: pointer input into src frames (hit tested through
       frames as the web view does; events in the frame's coordinates)
-- [ ] hCaptcha's demo (2026-12): clicking the checkbox no longer freezes the
-      browser (QEMU, KVM: still responsive), but the challenge never shows:
-      getcaptcha answers with a challenge (its images and challenge.js load),
-      the challenge iframe's container stays at top -10000px and the widget
-      asks getcaptcha again about every second (api, api2, hcaptcha.com).
-      Next: follow the postMessage traffic between the challenge frame and
-      the page (--preload) to see which step the widget takes as a failure
+- [x] hCaptcha's demo (2026-12): the challenge never showed and the widget
+      asked getcaptcha again about every second. Followed with --preload
+      (postMessage, JSON.parse and caught rejections in the challenge
+      frame) and compared with Firefox: image tasks (image_label_binary)
+      show and work; tasks with `vlas` in their request config
+      (image_label_area_select) load each tile as a video (canPlayType
+      for WebM VP9/VP8, else MP4, then loadedmetadata), and the media
+      element's every source fails as unsupported, so the frame reports
+      challenge-error and asks for another task until it gets an image
+      task or gives up ("Failed to setup task: 0 / 2"). Not a message,
+      origin, geometry or observer difference
+- [ ] Media elements that play: hCaptcha's video tasks need a video
+      element that fetches a WebM (VP8/VP9) or MP4 resource, reports its
+      metadata (videoWidth, videoHeight, duration, loadedmetadata,
+      canPlayType from the registered decoders), plays muted and can be
+      drawn into a canvas (drawImage with the current frame); libmedia's
+      demuxers and libvideo's decoders exist, the web engine's media
+      element (platform/79-media-elements.js) fails every source
 - [x] webbrowse: `location` read before a realm's document is attached
       raised an access violation (seen from `--preload`): the location
       readers take a missing document or navigable as about:blank (not
@@ -2856,8 +2875,10 @@ Script bindings (`Web.Bindings*`, `Web.Script*`):
       the IPC thread (`WebView.ContentTeardown`: its network part, whose
       fetch threads may sit in a lookup, connect or handshake, and the
       reaping), so a crashed renderer no longer holds up the others
-- [ ] Cancelling a fetch that is looking a name up, connecting or in a
-      TLS handshake (it runs to its timeout on its thread)
+- [x] Cancelling a fetch that is looking a name up, connecting or in a
+      TLS handshake stops it at once (`Http.ConnectAborts`: the DNS waits
+      and the connect race look at it every 50 ms, the handshake's socket
+      is shut down)
 - [x] TLS: the record layer has a write lock of its own (records, alerts
       and a KeyUpdate's answer with its key switch); TlsTest.Concurrency
 - [x] Web view: what the Firefox 3.6 chrome needs - session history lists,
@@ -2932,8 +2953,10 @@ Script bindings (`Web.Bindings*`, `Web.Script*`):
       Courier New and monospace Liberation Mono
 - [x] details: the summary's activation behavior in the DOM (summary.click()
       toggles its details; Web.Bindings.HtmlElements)
-- [ ] details: the default summary of a details without one; the toggle
-      event fires at once rather than from a task
+- [ ] details: the default summary of a details without one; the name
+      attribute's exclusive groups
+- [x] details: the toggle event (a ToggleEvent) comes from a task queued
+      by the open attribute's changes, one per task (platform/79-details.js)
 - [x] A NodeIterator moved when the node it rests on is removed (a live
       Range before the reference node, platform/71-traversal.js)
 - [ ] Parse large scripts off the GUI thread (Wikipedia's 790 KB module
@@ -2983,8 +3006,10 @@ Script bindings (`Web.Bindings*`, `Web.Script*`):
       overflow-x/y computed values: visible becomes auto and clip hidden
       beside a scrolling axis (Css.StyleCompute)
 - [x] innerText skips what is never rendered (script, style, noscript,
-      template) and gives br as a line break; elements hidden by author CSS
-      (display: none) still count, as innerText does not ask the layout yet
+      template) and gives br as a line break
+- [x] innerText from the layout (Web.Layout.RenderedText): author CSS's
+      display: none and visibility, closed details, white space as
+      rendered, text-transform, block, paragraph, cell and row separators
 - [ ] Wikipedia's TOC and menus as with JS (check in the browser)
 - [x] DuckDuckGo: typing in the search box (suggestions from /ac/), Enter,
       the results page (main and html.duckduckgo.com/html/, whose late
@@ -3035,8 +3060,17 @@ Script bindings (`Web.Bindings*`, `Web.Script*`):
 - [ ] Fast wheel on Wikipedia reported "Access violation" in QEMU: not
       reproduced (KVM and TCG wheel storms with resizes, scroll-bar drags,
       PageDown/End, hovering; host loops); webcontent prints
-      "webcontent: input failed: ..." with a back trace to look for
-- [ ] Named access on the Window object (an element's id as a global)
+      "webcontent: input failed: ..." with a back trace to look for.
+      Tried again 2026-12-11: webbrowse wheel storms during the load
+      (lazy images, --every-frame, a resize after), with hover moves at a
+      small viewport, and the KVM smoke run (wheel, hover, drag, clicks):
+      no fault
+- [x] Named access on the Window object (an element's id as a global;
+      embed, form, img and object by name, collections for several),
+      the document's (HTMLDocument's named getter, a name map in the DOM)
+      and a form's (its controls by id or name, RadioNodeList, form[i])
+- [ ] A form's past names map (a renamed control stays reachable by its
+      old name)
 - [x] Margins of blocks inside an inline box collapse with each other
 - [x] Web view: range inputs as sliders (pointer and keys), meters and
       progress bars drawn at their values, pointer events with pointer

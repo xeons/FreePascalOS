@@ -39,6 +39,7 @@ unit Http.Observers;
 interface
 
 uses
+  Http.ConnectAborts,
   Http.Proxies,
   Tls.CipherSuites;
 
@@ -74,6 +75,9 @@ type
     MaximumRedirects: Integer;
     { The environment's proxies unless set otherwise (Http.Proxies). }
     Proxy: THttpProxySettings;
+    { Set by the client for one connection being made: its fetch's
+      cancel stops the lookup, connect or handshake (nil: none). }
+    ConnectAbort: THttpConnectAbort;
   end;
 
   THttpClientObserver = class

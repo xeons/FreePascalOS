@@ -26,7 +26,8 @@
   TCP connects to a host's addresses on FreePascalOS sockets, raced as
   Http.ConnectionRace decides: non-blocking sockets, each waited on for
   writability, its pending error read once it is ready. The socket that
-  wins is handed back blocking; the others are closed.
+  wins is handed back blocking; the others are closed. The settings'
+  ConnectAbort stops the race (HttpCanceled).
 
   FreePascalOS only.
 }
@@ -55,6 +56,7 @@ uses
   Sys.AddressText,
   Sys.Errors,
   Sys.Sockets,
+  Http.ConnectAborts,
   Http.ConnectionRace;
 
 type
@@ -67,6 +69,8 @@ type
     Order: TAddressOrder;
     Sockets: array of Int64;
     LastError: LongInt;
+    Abort: THttpConnectAbort;
+    function Canceled: Boolean; override;
     function StartAttempt(Index: Integer): Boolean; override;
     function PollAttempt(Index: Integer; WaitMilliseconds: Int64): TConnectAttemptState; override;
     procedure AbandonAttempt(Index: Integer); override;
@@ -141,6 +145,11 @@ begin
   Sockets[Index] := -1;
 end;
 
+function TSocketConnectRace.Canceled: Boolean;
+begin
+  Result := ConnectAborted(Abort);
+end;
+
 function TSocketConnectRace.NowMilliseconds: Int64;
 begin
   Result := Int64(GetTickCount64);
@@ -162,6 +171,7 @@ begin
     Race.Host := Host;
     Race.Port := Port;
     Race.Observer := Observer;
+    Race.Abort := Settings.ConnectAbort;
     Race.Addresses := Addresses;
     Families := nil;
     SetLength(Families, Length(Addresses));
@@ -183,6 +193,8 @@ begin
           Observer.Connected;
           Result := HttpOk;
         end;
+      RaceCanceled:
+        Result := HttpFailure(HttpCanceled, 'canceled');
       RaceTimedOut:
         begin
           Observer.ConnectFailed(ErrorMessage(ErrorTimedOut));
