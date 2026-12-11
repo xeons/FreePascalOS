@@ -521,6 +521,10 @@ begin
   Box.FirstBaseline := -1;
   Box.LastBaseline := -1;
   ChildContainingHeight := DefiniteContentHeight(Box, Input);
+  { An anonymous block wrapper is passed over when percentages resolve
+    (CSS 2.2 10.1): its children use what it was given. }
+  if (bfAnonymous in Box.Flags) and (Box.Node = nil) and (Box.Kind = bkBlock) then
+    ChildContainingHeight := Input.ContainingHeight;
   Inner := Input;
   OwnFloats := nil;
   if (bfNewFormattingContext in Box.Flags) or (Input.Floats = nil) then
