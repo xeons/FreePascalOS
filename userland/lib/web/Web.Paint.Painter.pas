@@ -69,7 +69,7 @@ type
     FBuilt: Boolean;
     FSignature: TListSignature;
     procedure RasterizeShifted(const Surface: TSurface; const Damage: TRectangle; ShiftX, ShiftY: LongInt;
-      const Areas: array of TRectangle; Layers: TRasterLayers = rlAll);
+      const Areas: array of TRectangle; Layers: TRasterLayers = rlAll; const LeftOut: TItemIndexArray = nil);
   public
     constructor Create(Layout: TDocumentLayout);
     destructor Destroy; override;
@@ -93,7 +93,11 @@ type
       ShiftY (a display port reaching above the viewport: negative), of
       the Layers given (Web.Paint.Raster). }
     procedure PaintLayerAreasAsBuilt(const Surface: TSurface; const Areas: array of TRectangle; ShiftY: LongInt;
-      Layers: TRasterLayers);
+      Layers: TRasterLayers; const LeftOut: TItemIndexArray = nil);
+    { The sticky group opening at PushIndex alone, at offset 0, over
+      transparent pixels: Surface's pixel (0, 0) shows the document
+      point (OriginX, OriginY) (Web.Paint.StickyLayers). }
+    procedure PaintStickyLayerAsBuilt(const Surface: TSurface; PushIndex: Integer; OriginX, OriginY: Single);
     { The node at a viewport point (CSS px). }
     function HitTest(X, Y: Single): THitTestResult;
     property DisplayList: TDisplayList read FList;
@@ -190,7 +194,7 @@ begin
 end;
 
 procedure TDocumentPainter.PaintLayerAreasAsBuilt(const Surface: TSurface; const Areas: array of TRectangle;
-  ShiftY: LongInt; Layers: TRasterLayers);
+  ShiftY: LongInt; Layers: TRasterLayers; const LeftOut: TItemIndexArray);
 var
   Bounds: TRectangle;
   Index: Integer;
@@ -203,13 +207,37 @@ begin
   for Index := 1 to High(Areas) do
     Bounds := BoundingRectangle(Bounds, Areas[Index]);
   if Length(Areas) = 1 then
-    RasterizeShifted(Surface, Bounds, 0, ShiftY, [], Layers)
+    RasterizeShifted(Surface, Bounds, 0, ShiftY, [], Layers, LeftOut)
   else
-    RasterizeShifted(Surface, Bounds, 0, ShiftY, Areas, Layers);
+    RasterizeShifted(Surface, Bounds, 0, ShiftY, Areas, Layers, LeftOut);
+end;
+
+procedure TDocumentPainter.PaintStickyLayerAsBuilt(const Surface: TSurface; PushIndex: Integer; OriginX,
+  OriginY: Single);
+var
+  View: TRasterView;
+begin
+  if not Paintable then
+    Refresh;
+  View := Default(TRasterView);
+  View.ScrollX := OriginX;
+  View.ScrollY := OriginY;
+  View.Scale := FLayout.Scale;
+  View.ViewportWidth := FLayout.ViewportWidth;
+  View.ViewportHeight := FLayout.ViewportHeight;
+  View.Damage := MakeRectangle(0, 0, Surface.Width, Surface.Height);
+  View.Layers := rlSticky;
+  View.StickyPush := PushIndex;
+  EnterPhase(PhasePaint);
+  try
+    RasterizeDisplayList(FList, Surface, View);
+  finally
+    LeavePhase;
+  end;
 end;
 
 procedure TDocumentPainter.RasterizeShifted(const Surface: TSurface; const Damage: TRectangle; ShiftX,
-  ShiftY: LongInt; const Areas: array of TRectangle; Layers: TRasterLayers);
+  ShiftY: LongInt; const Areas: array of TRectangle; Layers: TRasterLayers; const LeftOut: TItemIndexArray);
 var
   View: TRasterView;
   ScrollX, ScrollY: Single;
@@ -225,6 +253,8 @@ begin
   View.ViewportHeight := FLayout.ViewportHeight;
   View.Damage := Damage;
   View.Layers := Layers;
+  View.LeftOut := LeftOut;
+  View.StickyPush := -1;
   SetLength(View.Areas, Length(Areas));
   for Index := 0 to High(Areas) do
     View.Areas[Index] := Areas[Index];

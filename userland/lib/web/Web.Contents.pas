@@ -120,6 +120,8 @@ uses
   Web.Paint.DisplayList,
   Web.Paint.Gradients,
   Web.Paint.Sticky,
+  Web.Paint.StickyAxis,
+  Web.Paint.StickyLayers,
   Web.Paint.ScrollDamage,
   Web.Layout.ScrollSnap,
   Web.Paint.Builder,

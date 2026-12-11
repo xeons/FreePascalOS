@@ -53,8 +53,9 @@ begin
     InvalidateViewport
   else
   begin
-    { The fixed layer is painted whole when anything changed. }
-    if FBacking.HasFixedLayer and (FBacking.Dirty.Count > 0) then
+    { The fixed and sticky layers are painted whole when anything
+      changed. }
+    if (FBacking.HasFixedLayer or (Length(FBacking.StickyLayers) > 0)) and (FBacking.Dirty.Count > 0) then
       InvalidateViewport;
     for Index := 0 to FBacking.Dirty.Count - 1 do
       if IntersectRectangles(FBacking.Dirty.Areas[Index], FBacking.ViewportArea, Part) then
@@ -158,6 +159,7 @@ begin
   if FBacking.Surface.Pixels <> nil then
   begin
     DrawSurface(Canvas, FBacking.Surface, FBacking.ViewportArea, 0, 0, False, AlphaOpaque);
+    FBacking.DrawStickyLayers(Canvas, 0);
     if FBacking.HasFixedLayer then
       DrawSurface(Canvas, FBacking.FixedLayer, MakeRectangle(0, 0, FBacking.FixedLayer.Width,
         FBacking.FixedLayer.Height), 0, 0, True, AlphaOpaque);

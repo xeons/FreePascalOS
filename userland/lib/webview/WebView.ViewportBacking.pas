@@ -53,8 +53,14 @@
   paints a display port around the viewport for APZ. The fixed boxes
   then go to a layer of their own (FixedLayer, transparent elsewhere,
   the viewport's size) which stays where it is while the picture moves;
-  the port holds what scrolls (sticky boxes too: they move with the
-  page until the renderer catches up).
+  the port holds what scrolls. Sticky boxes that can be drawn apart
+  (Web.Paint.StickyLayers) are left out of it and go to layers of their
+  own, drawn at offset 0 with what of them the port can show; whoever
+  shows the picture puts each where its offset for the scroll of the
+  moment puts it (DrawStickyLayers here, the browser from the frame's
+  sticky layers), as Gecko's compositor moves sticky layers. The rest
+  stay in the port and move with the page until the renderer catches
+  up.
 }
 unit WebView.ViewportBacking;
 
@@ -65,9 +71,22 @@ interface
 
 uses
   Drawing.Surfaces, Drawing.Rectangles, Web.Layout.Document, Web.Paint.Painter, Web.Paint.ListSignatures,
-  Web.Paint.Raster, Web.Paint.DisplayList, WebView.DirtyAreas;
+  Web.Paint.Raster, Web.Paint.DisplayList, Web.Paint.StickyLayers, Drawing.Canvas, WebView.DirtyAreas;
 
 type
+  { A sticky layer's pixels. }
+  TBackingStickyLayer = record
+    Layer: TStickyLayer;
+    { The box it is for (to tell the layers of two lists apart). }
+    Box: TObject;
+    Surface: TSurface;
+    { The document's device pixel (at offset 0) its pixel (0, 0) shows. }
+    Left, Top: LongInt;
+    { Only the part the port could show at the scroll it was painted
+      at: painted again when the viewport scrolls. }
+    Cut: Boolean;
+  end;
+  TBackingStickyLayerArray = array of TBackingStickyLayer;
   TViewportBacking = class
   private
     FSurface: TSurface;
@@ -84,6 +103,20 @@ type
     FFixedDirty, FHasFixedLayer, FFixedChanged: Boolean;
     { Rows of the surface painted or moved since TakePortDamage. }
     FPortDamage: TRectangle;
+    { With a port: the sticky layers, the list revision they were found
+      in, and the push items the port leaves out. }
+    FStickyLayers: TBackingStickyLayerArray;
+    FStickyRevision: LongWord;
+    FLeftOut: TItemIndexArray;
+    FStickyDirty, FStickyChanged: Boolean;
+    FStickyRowLimit: LongInt;
+    { The layout and painter of the last Sync. }
+    FLayout: TDocumentLayout;
+    FPainter: TDocumentPainter;
+    procedure FindLayers(Painter: TDocumentPainter);
+    procedure PaintStickyLayers(Layout: TDocumentLayout; Painter: TDocumentPainter);
+    procedure ReleaseStickyLayers;
+    function StickyLayersCurrent: Boolean;
     function MarginCss: Single;
     function ListHasFixedGroups(Painter: TDocumentPainter): Boolean;
     procedure DirtyWhole;
@@ -91,6 +124,20 @@ type
     procedure TakeListChanges(Layout: TDocumentLayout; Painter: TDocumentPainter);
     procedure FollowScroll(Layout: TDocumentLayout; Painter: TDocumentPainter);
   public
+    { Where a sticky layer goes in the viewport for the scroll the
+      pixels show (device pixels). }
+    procedure StickyLayerPlace(Index: Integer; out X, Y: LongInt);
+    { The sticky layers over Canvas, whose row ViewTop is the viewport's
+      top, where their offsets for the scroll the pixels show put them. }
+    procedure DrawStickyLayers(var Canvas: TCanvas; ViewTop: LongInt);
+    { A sticky layer's constraints along the page, in the document's
+      device pixels (Web.Paint.StickyAxis's arguments); False when the
+      layers are not the list's. }
+    function StickyLayerConstraints(Index: Integer; out BoxTop, BoxHeight, LimitTop, LimitBottom, InsetTop,
+      InsetBottom: Double; out HasTop, HasBottom: Boolean): Boolean;
+    { Whether the sticky layers were painted or moved since the last
+      call. }
+    function TakeStickyLayersChange: Boolean;
     destructor Destroy; override;
     { A surface for a viewport of Width x Height device pixels, with
       Margin rows of display port above and below; True when it is a
@@ -101,7 +148,7 @@ type
     { The dirty areas brought up to date (see above), at device Scale. }
     procedure Sync(Layout: TDocumentLayout; Painter: TDocumentPainter; Scale: Double; Refresh: Boolean);
     { Paints the dirty areas from the painter's list as built (after
-      Sync); the device pixels painted. }
+      Sync), and the layers; the device pixels painted. }
     function PaintDirty(Painter: TDocumentPainter): Int64;
     procedure Release;
     { What of the surface was painted or moved since the last call (its
@@ -117,6 +164,13 @@ type
       transparent pixels, drawn over the viewport's part. }
     property FixedLayer: TSurface read FFixedLayer;
     property HasFixedLayer: Boolean read FHasFixedLayer;
+    { With a display port: the sticky boxes drawn apart. }
+    property StickyLayers: TBackingStickyLayerArray read FStickyLayers;
+    { The push items of the list the port leaves out. }
+    property LeftOut: TItemIndexArray read FLeftOut;
+    { The rows all sticky layers may take together (EnsureSize: the
+      viewport's height). }
+    property StickyRowLimit: LongInt read FStickyRowLimit;
     property Dirty: TDirtyAreas read FDirty;
     { Whether the last Sync moved the pixels for a scroll. }
     property Shifted: Boolean read FShifted;
@@ -172,6 +226,9 @@ begin
   FreeSurface(FFixedLayer);
   FFixedLayer := Default(TSurface);
   FHasFixedLayer := False;
+  ReleaseStickyLayers;
+  FLayout := nil;
+  FPainter := nil;
   FValid := False;
   ClearDirtyAreas(FDirty);
   FShown := Default(TListSignature);
@@ -185,6 +242,7 @@ begin
   Release;
   FMargin := Margin;
   FViewHeight := Height;
+  FStickyRowLimit := Height;
   if not CreateSurface(FSurface, Width, Height + 2 * Margin, ColorWhite) then
     FSurface := Default(TSurface);
   if (Margin > 0) and (FSurface.Pixels <> nil) and not CreateSurface(FFixedLayer, Width, Height, 0) then
@@ -232,6 +290,16 @@ end;
 procedure TViewportBacking.Invalidate;
 begin
   FValid := False;
+  ReleaseStickyLayers;
+  FLayout := nil;
+  FPainter := nil;
+end;
+
+{ Whether the sticky layers belong to the painter's list as it is. }
+function TViewportBacking.StickyLayersCurrent: Boolean;
+begin
+  Result := (FPainter <> nil) and (FLayout <> nil) and (Length(FStickyLayers) > 0) and
+    (FPainter.DisplayList.Revision = FStickyRevision);
 end;
 
 procedure TViewportBacking.DirtyWhole;
@@ -242,6 +310,7 @@ begin
   ClearDirtyAreas(FDirty);
   AddDirtyArea(FDirty, Whole, Whole);
   FFixedDirty := True;
+  FStickyDirty := True;
 end;
 
 { 1: what the layout says changed, at the offset the pixels show. }
@@ -255,7 +324,10 @@ begin
     AddDamageAreas(FDirty, Rectangles, FScrollX, FScrollY - MarginCss, FScale, MakeRectangle(0, 0, FSurface.Width,
       FSurface.Height));
     if Length(Rectangles) > 0 then
+    begin
       FFixedDirty := True;
+      FStickyDirty := True;
+    end;
   end
   else
     DirtyWhole;
@@ -279,6 +351,7 @@ begin
   else
     DirtyWhole;
   FFixedDirty := True;
+  FStickyDirty := True;
   FShown := Painter.Signature;
 end;
 
@@ -318,6 +391,10 @@ begin
     DirtyWhole;
   FScrollX := NewX;
   FScrollY := NewY;
+  { Layers cut to what the port showed: what it shows now. }
+  for Index := 0 to High(FStickyLayers) do
+    if FStickyLayers[Index].Cut then
+      FStickyDirty := True;
 end;
 
 procedure TViewportBacking.Sync(Layout: TDocumentLayout; Painter: TDocumentPainter; Scale: Double;
@@ -326,6 +403,8 @@ begin
   FShifted := False;
   if (FSurface.Pixels = nil) or (Layout = nil) or (Painter = nil) then
     Exit;
+  FLayout := Layout;
+  FPainter := Painter;
   { A list built before an update built or laid out boxes again reads
     boxes that may be gone: built anew, whatever the caller asked; and
     from boxes brought up to date first if the document changed again
@@ -343,11 +422,176 @@ begin
     Layout.AcknowledgePaint;
     FShown := Painter.Signature;
     FValid := True;
+    FindLayers(Painter);
     Exit;
   end;
   TakeLayoutDamage(Layout);
   TakeListChanges(Layout, Painter);
   FollowScroll(Layout, Painter);
+  FindLayers(Painter);
+end;
+
+procedure TViewportBacking.ReleaseStickyLayers;
+var
+  Index: Integer;
+begin
+  for Index := 0 to High(FStickyLayers) do
+    FreeSurface(FStickyLayers[Index].Surface);
+  FStickyLayers := nil;
+  FLeftOut := nil;
+  FStickyRevision := 0;
+end;
+
+{ The sticky groups drawn apart, found again for another list; when
+  others than before are, the port is painted again whole (the list
+  comparison does not see a box go into or out of it). }
+procedure TViewportBacking.FindLayers(Painter: TDocumentPainter);
+var
+  Found: TStickyLayerArray;
+  Kept: TBackingStickyLayerArray;
+  Index, Count: Integer;
+  Rows, Budget: LongInt;
+  Same: Boolean;
+begin
+  if (FMargin = 0) or (FScale <= 0) then
+    Exit;
+  if (FStickyRevision <> 0) and (FStickyRevision = Painter.DisplayList.Revision) then
+    Exit;
+  Found := FindStickyLayers(Painter.DisplayList);
+  { Within the rows the layers may take together (each at most what
+    the port shows). }
+  Kept := nil;
+  Count := 0;
+  Budget := FStickyRowLimit;
+  for Index := 0 to High(Found) do
+  begin
+    Rows := Min(Ceil((Found[Index].InkBottom - Found[Index].InkTop) * FScale) + 1, FSurface.Height);
+    if Rows > Budget then
+      Continue;
+    Dec(Budget, Rows);
+    SetLength(Kept, Count + 1);
+    Kept[Count] := Default(TBackingStickyLayer);
+    Kept[Count].Layer := Found[Index];
+    Kept[Count].Box := Painter.DisplayList.Items[Found[Index].PushIndex].Box;
+    Inc(Count);
+  end;
+  Same := Length(Kept) = Length(FStickyLayers);
+  if Same then
+    for Index := 0 to High(Kept) do
+      if Kept[Index].Box <> FStickyLayers[Index].Box then
+        Same := False;
+  ReleaseStickyLayers;
+  FStickyRevision := Painter.DisplayList.Revision;
+  FStickyLayers := Kept;
+  SetLength(FLeftOut, Length(Kept));
+  for Index := 0 to High(Kept) do
+    FLeftOut[Index] := Kept[Index].Layer.PushIndex;
+  if not Same then
+    DirtyWhole;
+  FStickyDirty := True;
+end;
+
+{ Each layer painted with what of it the port can show at the scroll
+  of the moment. }
+procedure TViewportBacking.PaintStickyLayers(Layout: TDocumentLayout; Painter: TDocumentPainter);
+var
+  Index: Integer;
+  OffsetX, OffsetY: Single;
+  Left, Top, Right, Bottom, WindowTop, WindowLeft: LongInt;
+  Layer: ^TBackingStickyLayer;
+begin
+  for Index := 0 to High(FStickyLayers) do
+  begin
+    Layer := @FStickyLayers[Index];
+    StickyLayerOffset(Painter.DisplayList, Layer^.Layer, FScrollX, FScrollY, Layout.ViewportWidth,
+      Layout.ViewportHeight, OffsetX, OffsetY);
+    Left := Floor(Layer^.Layer.InkLeft * FScale);
+    Top := Floor(Layer^.Layer.InkTop * FScale);
+    Right := Ceil(Layer^.Layer.InkRight * FScale);
+    Bottom := Ceil(Layer^.Layer.InkBottom * FScale);
+    { The viewport's columns and the port's rows at this scroll, in the
+      layer's own (offset 0) document pixels. }
+    WindowLeft := Floor((FScrollX - OffsetX) * FScale);
+    WindowTop := Floor((FScrollY - OffsetY) * FScale) - FMargin;
+    Layer^.Cut := (Left < WindowLeft) or (Top < WindowTop) or (Right > WindowLeft + FSurface.Width) or
+      (Bottom > WindowTop + FSurface.Height);
+    Left := Max(Left, WindowLeft);
+    Top := Max(Top, WindowTop);
+    Right := Min(Right, WindowLeft + FSurface.Width);
+    Bottom := Min(Bottom, WindowTop + FSurface.Height);
+    Layer^.Left := Left;
+    Layer^.Top := Top;
+    if (Right <= Left) or (Bottom <= Top) then
+    begin
+      FreeSurface(Layer^.Surface);
+      Layer^.Surface := Default(TSurface);
+      Continue;
+    end;
+    if (Layer^.Surface.Pixels = nil) or (Layer^.Surface.Width <> Right - Left) or
+      (Layer^.Surface.Height <> Bottom - Top) then
+    begin
+      FreeSurface(Layer^.Surface);
+      if not CreateSurface(Layer^.Surface, Right - Left, Bottom - Top, 0) then
+      begin
+        Layer^.Surface := Default(TSurface);
+        Continue;
+      end;
+    end;
+    Painter.PaintStickyLayerAsBuilt(Layer^.Surface, Layer^.Layer.PushIndex, Left / FScale, Top / FScale);
+  end;
+end;
+
+procedure TViewportBacking.StickyLayerPlace(Index: Integer; out X, Y: LongInt);
+var
+  OffsetX, OffsetY: Single;
+begin
+  StickyLayerOffset(FPainter.DisplayList, FStickyLayers[Index].Layer, FScrollX, FScrollY, FLayout.ViewportWidth,
+    FLayout.ViewportHeight, OffsetX, OffsetY);
+  X := FStickyLayers[Index].Left + Round((OffsetX - FScrollX) * FScale);
+  Y := FStickyLayers[Index].Top + Round((OffsetY - FScrollY) * FScale);
+end;
+
+procedure TViewportBacking.DrawStickyLayers(var Canvas: TCanvas; ViewTop: LongInt);
+var
+  Index: Integer;
+  X, Y: LongInt;
+begin
+  if not StickyLayersCurrent then
+    Exit;
+  for Index := 0 to High(FStickyLayers) do
+    if FStickyLayers[Index].Surface.Pixels <> nil then
+    begin
+      StickyLayerPlace(Index, X, Y);
+      DrawSurface(Canvas, FStickyLayers[Index].Surface, MakeRectangle(0, 0, FStickyLayers[Index].Surface.Width,
+        FStickyLayers[Index].Surface.Height), X, ViewTop + Y, True, 255);
+    end;
+end;
+
+function TViewportBacking.StickyLayerConstraints(Index: Integer; out BoxTop, BoxHeight, LimitTop, LimitBottom,
+  InsetTop, InsetBottom: Double; out HasTop, HasBottom: Boolean): Boolean;
+var
+  Item: PDisplayItem;
+  Run: TStickyRun;
+begin
+  Result := StickyLayersCurrent and (Index >= 0) and (Index < Length(FStickyLayers));
+  if not Result then
+    Exit;
+  Item := @FPainter.DisplayList.Items[FStickyLayers[Index].Layer.PushIndex];
+  Run := FPainter.DisplayList.Stickies[Item^.Index];
+  BoxTop := Item^.Y * FScale;
+  BoxHeight := Item^.Height * FScale;
+  LimitTop := Run.LimitTop * FScale;
+  LimitBottom := Run.LimitBottom * FScale;
+  InsetTop := Run.InsetTop * FScale;
+  InsetBottom := Run.InsetBottom * FScale;
+  HasTop := Run.HasTop;
+  HasBottom := Run.HasBottom;
+end;
+
+function TViewportBacking.TakeStickyLayersChange: Boolean;
+begin
+  Result := FStickyChanged;
+  FStickyChanged := False;
 end;
 
 function TViewportBacking.PaintDirty(Painter: TDocumentPainter): Int64;
@@ -367,12 +611,19 @@ begin
         rlFixed);
     FFixedChanged := True;
   end;
+  if FStickyDirty and (FMargin > 0) and StickyLayersCurrent then
+  begin
+    FStickyDirty := False;
+    PaintStickyLayers(FLayout, Painter);
+    FStickyChanged := True;
+  end;
   if DirtyAreasEmpty(FDirty) then
     Exit;
   if FMargin = 0 then
     Painter.PaintAreasAsBuilt(FSurface, Copy(FDirty.Areas, 0, FDirty.Count))
   else
-    Painter.PaintLayerAreasAsBuilt(FSurface, Copy(FDirty.Areas, 0, FDirty.Count), -FMargin, rlScrolled);
+    Painter.PaintLayerAreasAsBuilt(FSurface, Copy(FDirty.Areas, 0, FDirty.Count), -FMargin, rlScrolled,
+      FLeftOut);
   for Index := 0 to FDirty.Count - 1 do
     if RectangleIsEmpty(FPortDamage) then
       FPortDamage := FDirty.Areas[Index]

@@ -529,11 +529,91 @@ begin
   end;
 end;
 
+{ A sticky layer (10 rows below the fixed layer): its box at document
+  row 280, 10 rows tall, sticking at the top within rows 0 to 400. The
+  frame at 300 shows it stuck at the viewport's top; moved further down
+  it stays there; moved up to 200 it is back in its place (row 80); at
+  395 its containing block's end has pushed it up. }
+procedure CheckStickyLayer;
+const
+  Margin = 50;
+  PortTop = 100;
+  FixedTop = PortTop + 100 + 2 * Margin;
+  StickyTop = FixedTop + 100;
+  Sticky = TColor($FFAA0000);
+var
+  Frames: TRemoteFrames;
+  Section: TFakeSection;
+  Info: TIpcFrameInfo;
+  Damage: TRectangle;
+  View: TSurface;
+  Canvas, Paint: TCanvas;
+  Y: LongInt;
+begin
+  Frames := TRemoteFrames.Create;
+  try
+    Check(NewSection(100, StickyTop + 10, ColorWhite, Section), 'sticky layer: a section');
+    BeginCanvas(Paint, Section.Surface);
+    for Y := 0 to 100 + 2 * Margin - 1 do
+      FillRectangle(Paint, MakeRectangle(0, PortTop + Y, 100, 1), TColor($FF000000 or LongWord(Y)));
+    FillRectangle(Paint, MakeRectangle(0, StickyTop, 90, 10), Sticky);
+    Frames.TakeSurface(1, Section, Section.Surface);
+    Info := FrameOf(1, 100, 100);
+    Info.ViewportWidth := 90;
+    Info.ScrollY := 300;
+    Info.DocumentHeight := 2000;
+    Info.InputHandled := 1;
+    Info.PortTop := PortTop;
+    Info.PortRows := 100 + 2 * Margin;
+    Info.PortMargin := Margin;
+    Info.PortDamageTop := 0;
+    Info.PortDamageBottom := Info.PortRows;
+    SetLength(Info.StickyLayers, 1);
+    Info.StickyLayers[0].SourceTop := StickyTop;
+    Info.StickyLayers[0].Width := 90;
+    Info.StickyLayers[0].Height := 10;
+    Info.StickyLayers[0].Left := 0;
+    Info.StickyLayers[0].Top := 0;
+    Info.StickyLayers[0].BoxTop := 280;
+    Info.StickyLayers[0].BoxHeight := 10;
+    Info.StickyLayers[0].LimitTop := 0;
+    Info.StickyLayers[0].LimitBottom := 400;
+    Info.StickyLayers[0].HasTop := True;
+    Info.StickyChanged := True;
+    Check(Frames.TakeFrame(Info, Damage), 'sticky layer: a frame');
+    Check(CreateSurface(View, 100, 100, ColorBlack), 'sticky layer: a view');
+    BeginCanvas(Canvas, View);
+    Frames.Shift(30, 2);
+    Frames.Paint(Canvas, 100, 100);
+    Check((SurfaceLine(View, 5)[5] = Sticky) and (SurfaceLine(View, 12)[5] <> Sticky),
+      'sticky layer: moved down, it stays stuck at the top');
+    Frames.Shift(-130, 3);
+    Frames.Paint(Canvas, 100, 100);
+    Check((SurfaceLine(View, 5)[5] <> Sticky) and (SurfaceLine(View, 85)[5] = Sticky) and
+      (SurfaceLine(View, 79)[5] <> Sticky), 'sticky layer: moved up, it is back in its place');
+    Frames.Shift(195, 4);
+    Frames.Paint(Canvas, 100, 100);
+    Check((SurfaceLine(View, 2)[5] = Sticky) and (SurfaceLine(View, 6)[5] <> Sticky),
+      'sticky layer: its containing block''s end pushes it up');
+    { One whose pixels reach past the surface is not shown. }
+    Info.InputHandled := 4;
+    Info.StickyLayers[0].Height := 1000;
+    Frames.TakeFrame(Info, Damage);
+    Frames.Shift(-100, 5);
+    Frames.Paint(Canvas, 100, 100);
+    Check(SurfaceLine(View, 80)[5] <> Sticky, 'sticky layer: one past the surface is not used');
+    FreeSurface(View);
+  finally
+    Frames.Free;
+  end;
+end;
+
 procedure RunFrameChecks;
 begin
   CheckReplacedSurfaces;
   CheckAsyncScrolling;
   CheckDisplayPort;
+  CheckStickyLayer;
   CheckPartlyHandledScrolling;
   FuzzFrames;
   FreeSections;
