@@ -49,6 +49,7 @@ uses
   Js.Shapes,
   Js.Objects,
   Js.Conversions,
+  Web.Dom,
   Web.Bindings.Types,
   Web.Bindings.Strings,
   Web.Bindings.Context,
@@ -117,6 +118,14 @@ begin
   Member := Info^.NamedGetter;
   if (Member < 0) or not JsIsString(Key) or (NativeData = nil) then
     Exit(0);
+  { The document answers every property read first (it overrides
+    built-ins): its name filter turns most reads away without a call. }
+  if TObject(NativeData) is TDocument then
+  begin
+    JsAsString(Key).Flatten(R.Heap);
+    if not TDocument(NativeData).MayHaveDocumentName(JsAsString(Key).Hash) then
+      Exit(0);
+  end;
   SetLength(Arguments, 1);
   Arguments[0].Kind := bvString;
   Arguments[0].Text := JsStringToText(R.Heap, JsAsString(Key));

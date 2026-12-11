@@ -819,6 +819,7 @@ uses
   WebView.LazyImages,
   Web.Dom.Exceptions,
   Web.Layout.ScrollSnap,
+  Web.Layout.ViewportOverflow,
   Css.Keywords,
   Css.PropertyIds,
   Abi.SystemCalls,

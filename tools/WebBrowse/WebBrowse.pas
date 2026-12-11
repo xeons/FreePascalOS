@@ -74,6 +74,8 @@
                    (:hover on the chain under it) and time each move
     --profile      sample the page thread every millisecond; print the
                    functions it spent its time in
+    --heap-profile where the page thread's memory still in use at the
+                   end was allocated (sampled)
     -v             progress on standard error
 
   Exit status: 0 loaded, 1 navigation failed, 2 timed out, 3 hung
@@ -219,6 +221,8 @@ begin
       Options.HoverMoves := StrToIntDef(NextArgument, 0)
     else if Argument = '--profile' then
       Options.Profile := True
+    else if Argument = '--heap-profile' then
+      Options.HeapProfile := True
     else if Argument = '-v' then
       Options.Verbose := True
     else if (Argument <> '') and (Argument[1] = '-') then

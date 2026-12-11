@@ -294,6 +294,11 @@ begin
       CanvasDimensionsChanged(Element);
     if (NamespaceId = NamespaceNone) and IsEventHandlerAttribute(NameOfAtom(LocalName)) then
       EventHandlerAttributeChanged(FContext, Element, LocalName);
+    { The details element's attribute changed steps: open added or
+      removed queues its toggle event (platform/79-details.js). }
+    if (NamespaceId = NamespaceNone) and (LocalName = AtomOpen) and Element.IsHtmlElement(AtomDetails) and
+       (HadValue <> Element.HasAttributeAtom(AtomOpen)) and not FContext.Closed then
+      FContext.CallPlatform('onDetailsToggle', [FContext.WrapNode(Element), JsBoolean(HadValue)]);
   end;
   if FContext.MutationObservers <> nil then
     TMutationObservers(FContext.MutationObservers).AttributeChanged(Element, LocalName, NamespaceId, OldValue,

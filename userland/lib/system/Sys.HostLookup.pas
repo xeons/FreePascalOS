@@ -54,6 +54,10 @@ type
   try them; ErrorNone, or the resolver's error (HostLookupErrorMessage
   says it in words). }
 function ResolveHost(const Host: string; Families: LongWord; out Addresses: TInternetAddressArray): LongInt;
+{ The same, stopped soon (ErrorInterrupted) once another thread sets
+  Canceled^ (a canceled fetch). }
+function ResolveHost(const Host: string; Families: LongWord; Canceled: PBoolean;
+  out Addresses: TInternetAddressArray): LongInt;
 { True if this machine has a route and a fitting source address for the
   IPv6 address. }
 function Ipv6AddressIsReachable(constref Address: TInternetAddress): Boolean;
@@ -138,11 +142,17 @@ begin
 end;
 
 function ResolveHost(const Host: string; Families: LongWord; out Addresses: TInternetAddressArray): LongInt;
+begin
+  Result := ResolveHost(Host, Families, nil, Addresses);
+end;
+
+function ResolveHost(const Host: string; Families: LongWord; Canceled: PBoolean;
+  out Addresses: TInternetAddressArray): LongInt;
 var
   Found: THostAddresses;
 begin
   Addresses := nil;
-  Result := LookUpHostAddresses(Host, Families, Found);
+  Result := LookUpHostAddresses(Host, Families, Canceled, Found);
   if Result <> ErrorNone then
     Exit;
   Addresses := Copy(Found.Addresses);

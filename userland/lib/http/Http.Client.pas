@@ -71,6 +71,7 @@ uses
   Http.Authentication,
   Http.BodySinks,
   Http.Cache,
+  Http.ConnectAborts,
   Http.ConnectionPool,
   Http.Connections,
   Http.Connectors,
@@ -96,6 +97,7 @@ type
     FCanceled: Boolean;
     FResponse: THttpResponse;
     FExchange: THttpExchange;
+    FConnectAbort: THttpConnectAbort;
   public
     constructor Create;
     destructor Destroy; override;
@@ -105,6 +107,8 @@ type
     procedure TrackExchange(Exchange: THttpExchange);
     procedure Untrack;
     property Canceled: Boolean read FCanceled;
+    { Stops a connection the fetch is making (lookup, connect, TLS). }
+    property ConnectAbort: THttpConnectAbort read FConnectAbort;
   end;
 
   THttpClient = class
@@ -130,10 +134,12 @@ type
       out SentAuthorization: Boolean);
     function OpenAlternative(constref Url: TUrlRecord; constref Service: THttpAltService;
       Factory: THttpConnectionFactory; out Connection: THttpConnection; out Exchange: THttpExchange): Boolean;
-    function OpenConnection(constref Url: TUrlRecord; constref Route: THttpRoute; out Connection: THttpConnection;
+    function OpenConnection(constref Url: TUrlRecord; constref Route: THttpRoute; Token: THttpCancelToken;
+      out Connection: THttpConnection;
       out Exchange: THttpExchange): THttpResult;
     function ObtainConnection(constref Url: TUrlRecord; constref Route: THttpRoute; ForceNew: Boolean;
-      out Connection: THttpConnection; out Exchange: THttpExchange; out Reused: Boolean): THttpResult;
+      Token: THttpCancelToken; out Connection: THttpConnection; out Exchange: THttpExchange;
+      out Reused: Boolean): THttpResult;
     procedure Abandon(Exchange: THttpExchange; Connection: THttpConnection);
     function ShouldFallBack(Request: THttpRequest; WasAlternative: Boolean; constref Failure: THttpResult;
       SendFailed: Boolean): Boolean;
@@ -268,10 +274,12 @@ constructor THttpCancelToken.Create;
 begin
   inherited Create;
   InitCriticalSection(FLock);
+  FConnectAbort := THttpConnectAbort.Create;
 end;
 
 destructor THttpCancelToken.Destroy;
 begin
+  FConnectAbort.Free;
   DoneCriticalSection(FLock);
   inherited Destroy;
 end;
@@ -281,6 +289,7 @@ begin
   EnterCriticalSection(FLock);
   try
     FCanceled := True;
+    FConnectAbort.Abort;
     if FResponse <> nil then
       FResponse.Abort
     else if FExchange <> nil then
@@ -510,9 +519,10 @@ begin
   Result := True;
 end;
 
-function THttpClient.OpenConnection(constref Url: TUrlRecord; constref Route: THttpRoute;
+function THttpClient.OpenConnection(constref Url: TUrlRecord; constref Route: THttpRoute; Token: THttpCancelToken;
   out Connection: THttpConnection; out Exchange: THttpExchange): THttpResult;
 var
+  ConnectSettings: THttpClientSettings;
   Transport: THttpTransport;
   Key: string;
   Service: THttpAltService;
@@ -526,7 +536,17 @@ begin
      FAltServices.Choose(Key, Now, FSettings.AllowHttp3, Service, Factory) and
      OpenAlternative(Url, Service, Factory, Connection, Exchange) then
     Exit(HttpOk);
-  Result := OpenRoute(FConnector, Route, Url, FSettings, Observer, Transport);
+  { The fetch's cancel reaches the lookup, connects and handshake. }
+  ConnectSettings := FSettings;
+  if Token <> nil then
+    ConnectSettings.ConnectAbort := Token.ConnectAbort;
+  Result := OpenRoute(FConnector, Route, Url, ConnectSettings, Observer, Transport);
+  if (Token <> nil) and Token.Canceled then
+  begin
+    if HttpSucceeded(Result) then
+      Transport.Free;
+    Exit(HttpFailure(HttpCanceled, 'canceled'));
+  end;
   if not HttpSucceeded(Result) then
     Exit;
   if (Route.Kind = RouteDirect) and (Url.Scheme = 'https') then
@@ -551,7 +571,7 @@ begin
 end;
 
 function THttpClient.ObtainConnection(constref Url: TUrlRecord; constref Route: THttpRoute; ForceNew: Boolean;
-  out Connection: THttpConnection; out Exchange: THttpExchange; out Reused: Boolean): THttpResult;
+  Token: THttpCancelToken; out Connection: THttpConnection; out Exchange: THttpExchange; out Reused: Boolean): THttpResult;
 var
   Service: THttpAltService;
   Factory: THttpConnectionFactory;
@@ -587,7 +607,7 @@ begin
       Exit(HttpOk);
     end;
   end;
-  Result := OpenConnection(Url, Route, Connection, Exchange);
+  Result := OpenConnection(Url, Route, Token, Connection, Exchange);
 end;
 
 procedure THttpClient.Abandon(Exchange: THttpExchange; Connection: THttpConnection);
@@ -650,7 +670,7 @@ begin
   begin
     if (Attempt > 1) and (Request.Body <> nil) and not Request.Body.Rewind then
       Exit;
-    Result := ObtainConnection(Request.Url, Route, ForceNew, Connection, Exchange, Reused);
+    Result := ObtainConnection(Request.Url, Route, ForceNew, Token, Connection, Exchange, Reused);
     if not HttpSucceeded(Result) then
       Exit;
     if Exchange = nil then

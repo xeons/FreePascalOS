@@ -299,8 +299,10 @@ interface HTMLOptGroupElement : HTMLElement {
   [Reflect] attribute DOMString label;
 };
 
-[Exposed=Window, LocalNames=(form)]
+[Exposed=Window, LocalNames=(form), LegacyOverrideBuiltIns, LegacyUnenumerableNamedProperties]
 interface HTMLFormElement : HTMLElement {
+  getter Element (unsigned long index);
+  getter (RadioNodeList or Element) (DOMString name);
   [HTMLConstructor] constructor();
   [Reflect=accept-charset] attribute DOMString acceptCharset;
   [ReflectURL] attribute USVString action;

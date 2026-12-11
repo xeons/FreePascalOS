@@ -151,6 +151,11 @@ type
   end;
 
   TCssSelectorList = class
+  private
+    { Serialize's text, made once (a list does not change after it is
+      parsed; scripts read a rule's selectorText over and over). }
+    FText: string;
+    FTextMade: Boolean;
   public
     Items: array of TCssComplexSelector;
     destructor Destroy; override;
@@ -543,6 +548,7 @@ procedure TCssSelectorList.Add(Selector: TCssComplexSelector);
 begin
   SetLength(Items, Length(Items) + 1);
   Items[High(Items)] := Selector;
+  FTextMade := False;
 end;
 
 function TCssSelectorList.Count: Integer;
@@ -564,6 +570,8 @@ function TCssSelectorList.Serialize: string;
 var
   Index: Integer;
 begin
+  if FTextMade then
+    Exit(FText);
   Result := '';
   for Index := 0 to High(Items) do
   begin
@@ -571,6 +579,8 @@ begin
       Result := Result + ', ';
     Result := Result + Items[Index].Serialize;
   end;
+  FText := Result;
+  FTextMade := True;
 end;
 
 initialization

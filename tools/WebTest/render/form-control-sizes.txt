@@ -6,8 +6,8 @@ viewport (anonymous) at (0,0) size 800x600
           replaced <input> at (0,7) size 600x24
       block <div> at (0,38) size 800x20
         line 0 at y 38 height 20 baseline 53.5
-          atomic <input> at (0,40.5) size 30x13
-        replaced <input> at (0,40.5) size 30x13
+          atomic <input> at (0,39.5) size 30x14
+        replaced <input> at (0,39.5) size 30x14
       block <button> at (0,58) size 64x40
         line 0 at y 66 height 24 baseline 81.6
           atomic <span> at (20,66) size 24x24

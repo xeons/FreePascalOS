@@ -63,6 +63,11 @@ type
     DownscaleFactor: Double;
     { No decoded image side above this many device pixels. }
     MaximumImageSide: Integer;
+    { No side above this many CSS pixels (times the device pixel ratio)
+      for an image whose element gives no width or height: a page's
+      photo at 3000 pixels square was 46 MB decoded, shown at a fraction
+      of that. }
+    UnsizedImageSide: Integer;
     { Fetch favicons (the browser shows them; a web view may not). }
     LoadIcons: Boolean;
     { Fetch @font-face sources as soon as their sheet is loaded. }
@@ -154,6 +159,7 @@ begin
   Result.DecodeImagesOnThreads := True;
   Result.DownscaleFactor := 2;
   Result.MaximumImageSide := 8192;
+  Result.UnsizedImageSide := 2048;
   Result.LoadIcons := True;
   Result.LoadFontsEagerly := True;
   Result.MaximumImportDepth := 16;

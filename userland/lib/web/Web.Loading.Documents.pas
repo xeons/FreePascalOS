@@ -200,6 +200,9 @@ type
     function DocumentWrite(const Text: string): Boolean;
     { The sink's own sheet (a style element's): its imports load. }
     procedure LoadImportsOf(Owner: TElement; Sheet: TCssStyleSheet);
+    { A <style> element's sheet or rule went out of use: its imports and
+      fonts stop loading. }
+    procedure SheetObjectRetiring(Item: TObject);
     { Layout: an image is near the viewport; the viewport changed. }
     procedure LoadLazyImage(Element: TElement);
     procedure EnvironmentChanged;
@@ -1043,6 +1046,17 @@ end;
 procedure TDocumentLoader.LoadImportsOf(Owner: TElement; Sheet: TCssStyleSheet);
 begin
   FStyleSheets.LoadImportsOf(Owner, Sheet, BaseUrl);
+end;
+
+procedure TDocumentLoader.SheetObjectRetiring(Item: TObject);
+begin
+  if Item is TCssStyleSheet then
+  begin
+    FStyleSheets.ForgetExternalSheet(TCssStyleSheet(Item));
+    FFonts.ForgetSheet(TCssStyleSheet(Item));
+  end
+  else if Item is TCssRule then
+    FFonts.ForgetRule(TCssRule(Item));
 end;
 
 procedure TDocumentLoader.LoadLazyImage(Element: TElement);

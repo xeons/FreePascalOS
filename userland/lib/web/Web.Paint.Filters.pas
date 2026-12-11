@@ -30,8 +30,10 @@
   blur() is a Gaussian blur (Drawing.Blurring, three box blurs);
   brightness(), contrast(), grayscale(), hue-rotate(), invert(),
   opacity(), saturate() and sepia() are the colour matrices and transfer
-  functions of section 13.2, on unpremultiplied sRGB values. drop-shadow()
-  and url() references are not drawn (the function is skipped).
+  functions of section 13.2, on unpremultiplied sRGB values.
+  drop-shadow() is the group's alpha in the shadow's colour (currentcolor
+  when none is given), blurred, moved by the offsets and drawn under the
+  group. url() references are not drawn (the function is skipped).
 }
 unit Web.Paint.Filters;
 
@@ -45,13 +47,17 @@ uses
 
 type
   TFilterOperationKind = (foBlur, foBrightness, foContrast, foGrayscale, foHueRotate, foInvert, foOpacity,
-    foSaturate, foSepia);
+    foSaturate, foSepia, foDropShadow);
 
   TFilterOperation = record
     Kind: TFilterOperationKind;
     { blur: the standard deviation in CSS pixels; hue-rotate: degrees;
-      the others: the amount (1 = 100%). }
+      drop-shadow: the blur's standard deviation; the others: the
+      amount (1 = 100%). }
     Amount: Single;
+    { drop-shadow: the offsets (CSS pixels) and the colour (ARGB). }
+    OffsetX, OffsetY: Single;
+    Color: LongWord;
   end;
 
   TFilterOperations = array of TFilterOperation;
@@ -65,7 +71,8 @@ procedure ApplyFilterOperations(var Surface: TSurface; const Operations: TFilter
 implementation
 
 uses
-  Math, SysUtils, Css.ComputedValues, Css.PropertyIds, Css.Values, Css.Units, Drawing.Colors, Drawing.Blurring;
+  Math, SysUtils, Css.ComputedValues, Css.PropertyIds, Css.Values, Css.Units, Css.Colors, Css.ColorParser, Drawing.Colors,
+  Drawing.Blurring;
 
 type
   TColorMatrix = array[0..2, 0..2] of Double;
@@ -86,6 +93,67 @@ begin
         Result := Argument.Number * CanonicalFactor(Argument.UnitValue)
       else
         Result := Argument.Number;
+  end;
+end;
+
+function CssColorToArgb(const Color: TCssColor): LongWord;
+var
+  Rgba: TCssRgba8;
+begin
+  Rgba := ColorToRgba8(Color);
+  Result := ArgbColor(Rgba.Alpha, Rgba.Red, Rgba.Green, Rgba.Blue);
+end;
+
+{ drop-shadow(<color>? <length>{2,3}), the parts in either order (the
+  blur radius is twice the standard deviation). }
+function DropShadowOperation(Style: TCssComputedStyle; Item: TCssValue): TFilterOperation;
+var
+  Lengths: Integer;
+
+  procedure TakeParts(Parts: TCssValue);
+  var
+    Part: Integer;
+    Argument: TCssValue;
+    Color: TCssColor;
+  begin
+    for Part := 0 to Parts.Count - 1 do
+    begin
+      Argument := Parts.Items[Part];
+      if Argument.Kind = vkList then
+        TakeParts(Argument)
+      else if Argument.Kind in [vkDimension, vkNumber, vkInteger] then
+      begin
+        case Lengths of
+          0: Result.OffsetX := Argument.Number;
+          1: Result.OffsetY := Argument.Number;
+          2: Result.Amount := Max(0, Argument.Number / 2);
+        end;
+        Inc(Lengths);
+      end
+      else if ResolveColor(Argument, Style.Color, False, Color) then
+        Result.Color := CssColorToArgb(Color);
+    end;
+  end;
+
+begin
+  Result := Default(TFilterOperation);
+  Result.Kind := foDropShadow;
+  Result.Color := CssColorToArgb(Style.Color);
+  Lengths := 0;
+  TakeParts(Item);
+end;
+
+function IsIdentity(const Operation: TFilterOperation): Boolean;
+begin
+  case Operation.Kind of
+    foBlur, foGrayscale, foHueRotate, foInvert, foSepia:
+      Result := Operation.Amount = 0;
+    foBrightness, foContrast, foOpacity, foSaturate:
+      Result := Operation.Amount = 1;
+    foDropShadow:
+      Result := AlphaOf(Operation.Color) = 0;
+  else
+    Result := False;
   end;
 end;
 
@@ -115,11 +183,14 @@ begin
     if Item.Kind <> vkFunction then
       Continue;
     Name := LowerCase(Item.Text);
+    Operation := Default(TFilterOperation);
     if Name = 'blur' then
     begin
       Operation.Kind := foBlur;
       Operation.Amount := ArgumentAmount(Item, 0);
     end
+    else if Name = 'drop-shadow' then
+      Operation := DropShadowOperation(Style, Item)
     else if Name = 'hue-rotate' then
     begin
       Operation.Kind := foHueRotate;
@@ -141,6 +212,10 @@ begin
       if Operation.Kind in [foGrayscale, foInvert, foOpacity, foSepia] then
         Operation.Amount := Min(Operation.Amount, 1);
     end;
+    { Functions that change nothing (blur(0), opacity(1), ...) make no
+      group: the content is drawn as without the filter. }
+    if IsIdentity(Operation) then
+      Continue;
     SetLength(Result, Length(Result) + 1);
     Result[High(Result)] := Operation;
   end;
@@ -254,6 +329,67 @@ begin
   end;
 end;
 
+{ The surface's alpha in the shadow's colour, blurred and moved, drawn
+  under it. }
+procedure ApplyDropShadow(var Surface: TSurface; const Operation: TFilterOperation; Scale: Double);
+var
+  Shadow: array of LongWord;
+  Width, Height, X, Y, SourceX, SourceY, ShiftX, ShiftY, Index: LongInt;
+  ShadowAlpha, Red, Green, Blue: LongWord;
+  Source, Under: TColor;
+  SourceA, UnderA, OutA: Double;
+  Pixel: PLongWord;
+
+  function Mix(SourceChannel, UnderChannel: Byte): Byte;
+  begin
+    Result := ClampChannel((SourceChannel / 255 * SourceA + UnderChannel / 255 * UnderA * (1 - SourceA)) / OutA);
+  end;
+
+begin
+  Width := Surface.Width;
+  Height := Surface.Height;
+  if (Width <= 0) or (Height <= 0) then
+    Exit;
+  Pixel := Surface.Pixels;
+  ShadowAlpha := AlphaOf(Operation.Color);
+  Red := RedOf(Operation.Color);
+  Green := GreenOf(Operation.Color);
+  Blue := BlueOf(Operation.Color);
+  ShiftX := Round(Operation.OffsetX * Scale);
+  ShiftY := Round(Operation.OffsetY * Scale);
+  SetLength(Shadow, Width * Height);
+  for Y := 0 to Height - 1 do
+    for X := 0 to Width - 1 do
+    begin
+      SourceX := X - ShiftX;
+      SourceY := Y - ShiftY;
+      if (SourceX >= 0) and (SourceX < Width) and (SourceY >= 0) and (SourceY < Height) then
+        Shadow[Y * Width + X] := ArgbColor(AlphaOf(Pixel[SourceY * Width + SourceX]) * ShadowAlpha div 255,
+          Red, Green, Blue)
+      else
+        Shadow[Y * Width + X] := ArgbColor(0, Red, Green, Blue);
+    end;
+  if Operation.Amount > 0 then
+    BlurColors(@Shadow[0], Width, Height, Operation.Amount * Scale);
+  for Index := 0 to Width * Height - 1 do
+  begin
+    Source := Pixel[Index];
+    Under := Shadow[Index];
+    SourceA := AlphaOf(Source) / 255;
+    UnderA := AlphaOf(Under) / 255;
+    if SourceA >= 1 then
+      Continue;
+    OutA := SourceA + UnderA * (1 - SourceA);
+    if OutA <= 0 then
+    begin
+      Pixel[Index] := 0;
+      Continue;
+    end;
+    Pixel[Index] := ArgbColor(ClampChannel(OutA), Mix(RedOf(Source), RedOf(Under)),
+      Mix(GreenOf(Source), GreenOf(Under)), Mix(BlueOf(Source), BlueOf(Under)));
+  end;
+end;
+
 procedure ApplyFilterOperations(var Surface: TSurface; const Operations: TFilterOperations; Scale: Double);
 var
   Index: Integer;
@@ -266,6 +402,8 @@ begin
       if Operations[Index].Amount > 0 then
         BlurColors(Surface.Pixels, Surface.Width, Surface.Height, Operations[Index].Amount * Scale);
     end
+    else if Operations[Index].Kind = foDropShadow then
+      ApplyDropShadow(Surface, Operations[Index], Scale)
     else
       ApplyColorOperation(Surface, Operations[Index]);
 end;

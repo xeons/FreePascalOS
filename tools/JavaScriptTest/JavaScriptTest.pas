@@ -42,6 +42,7 @@ uses
   SysUtils,
   Classes,
   Js.Values,
+  Js.Runtime,
   Js.Objects,
   Js.Functions,
   Js.Operations,
@@ -719,6 +720,74 @@ begin
   Result := JsNumber(Sqrt(Point.X * Point.X + Point.Y * Point.Y));
 end;
 
+{ Pascal exceptions raised by built-ins become JavaScript errors at the
+  faulting call (Js.Interpreter.Run). }
+var
+  FaultEngine: TJsEngine;
+  ReportedFaults: Integer;
+
+procedure CountReportedFault(Fault: Exception);
+begin
+  Inc(ReportedFaults);
+end;
+
+function NativeRaisePascal(R: TJsRealm; const This: TJsValue; Args: PJsValueArray; ArgCount: Integer;
+  Callee: TJsNativeFunction; const NewTarget: TJsValue): TJsValue;
+begin
+  case Trunc(JsNumberValue(Arg(Args, ArgCount, 0))) of
+    1: raise ERangeError.Create('Range check error');
+    2: Exit(FaultEngine.Call(Arg(Args, ArgCount, 1), JsUndefined, []));
+  else
+    raise EConvertError.Create('not a number');
+  end;
+  Result := JsUndefined;
+end;
+
+procedure TestPascalExceptions;
+var
+  Value: TJsValue;
+  Raised: Boolean;
+  ErrorName: string;
+begin
+  FaultEngine := TJsEngine.Create;
+  PascalExceptionReporter := @CountReportedFault;
+  ReportedFaults := 0;
+  try
+    FaultEngine.DefineFunction(FaultEngine.GlobalObject, 'raisePascal', @NativeRaisePascal, 2);
+    Value := FaultEngine.Evaluate('let seen = ""; try { raisePascal(1); } catch (e) { seen = e.name + "|" + ' +
+      'e.message; } seen');
+    Check(FaultEngine.ToText(Value) = 'InternalError|ERangeError: Range check error',
+      'pascal exceptions: a built-in''s range error is caught by the script (' + FaultEngine.ToText(Value) + ')');
+    Check(ReportedFaults = 1, 'pascal exceptions: the reporter is told');
+    Value := FaultEngine.Evaluate('function inner() { try { return raisePascal(3); } finally { seen = "finally"; } } ' +
+      'function outer() { try { inner(); } catch (e) { return seen + ":" + e.message; } } outer()');
+    Check(FaultEngine.ToText(Value) = 'finally:EConvertError: not a number',
+      'pascal exceptions: finally blocks run and the caller catches');
+    Value := FaultEngine.Evaluate('const thrown = new TypeError("original"); ' +
+      'try { raisePascal(2, () => { throw thrown; }); } catch (e) { e === thrown }');
+    Check(Value = JsTrue, 'pascal exceptions: a host call''s escaped exception is thrown again as itself');
+    Value := FaultEngine.Evaluate('try { [1, 2].map(() => raisePascal(1)); "no" } catch (e) { e.name }');
+    Check(FaultEngine.ToText(Value) = 'InternalError', 'pascal exceptions: raised under a callback of a built-in');
+    Raised := False;
+    ErrorName := '';
+    try
+      FaultEngine.Evaluate('(function f() { raisePascal(1); })()');
+    except
+      on Error: EJsError do
+      begin
+        Raised := True;
+        ErrorName := Error.ErrorName;
+      end;
+    end;
+    Check(Raised and (ErrorName = 'InternalError'), 'pascal exceptions: uncaught, they leave as EJsError');
+    Value := FaultEngine.Evaluate('(function deep(n) { return n ? deep(n - 1) + 1 : 0; })(50)');
+    Check(FaultEngine.ToNumber(Value) = 50, 'pascal exceptions: the engine runs on afterwards');
+  finally
+    PascalExceptionReporter := nil;
+    FaultEngine.Free;
+  end;
+end;
+
 procedure TestEmbedding;
 var
   Gate: TCompileGate;
@@ -864,6 +933,7 @@ begin
     for Index := 0 to Files.Count - 1 do
       RunScript(Files[Index]);
     TestEmbedding;
+    TestPascalExceptions;
     TestBinaryData;
     TestModuleLoading;
     TestSharedEngineModules;

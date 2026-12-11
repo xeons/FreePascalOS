@@ -825,8 +825,14 @@ end;
 { ---- CSSRule ---- }
 
 function CSSRule_get_cssText(var Call: TBindingCall): TJsValue;
+var
+  Rule: TCssRule;
 begin
-  Result := Context(Call).TextValue(ThisRule(Call).Serialize);
+  Rule := ThisRule(Call);
+  if Rule is TCssStyleRule then
+    Result := Context(Call).TextValue(TCssStyleRule(Rule).CssText)
+  else
+    Result := Context(Call).TextValue(Rule.Serialize);
 end;
 
 function CSSRule_set_cssText(var Call: TBindingCall): TJsValue;
@@ -912,6 +918,7 @@ begin
   if Rule.Selectors <> nil then
     Sheets(Call).RetireObject(Rule.Selectors);
   Rule.Selectors := Parsed;
+  Rule.ForgetText;
   Sheets(Call).ContentsChanged(Rule.Sheet);
 end;
 

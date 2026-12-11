@@ -75,8 +75,12 @@ function LookUpHost(const Host: string; out Address: TInternetAddress): LongInt;
   one if it has one): for naming a server, such as a DNS server. To
   connect, Sys.HostLookup orders the addresses better. }
 function LookUpAnyHostAddress(const Host: string; out Address: TInternetAddress): LongInt;
-{ Every address of Host of the families asked for. }
+{ Every address of Host of the families asked for. Canceled (nil:
+  never), set by another thread, stops a DNS query soon
+  (ErrorInterrupted). }
 function LookUpHostAddresses(const Host: string; Families: LongWord; out Found: THostAddresses): LongInt;
+function LookUpHostAddresses(const Host: string; Families: LongWord; Canceled: PBoolean;
+  out Found: THostAddresses): LongInt;
 { The name of Address (reverse lookup): /etc/hosts, then a PTR record.
   Name is without the final dot. }
 function LookUpAddressName(constref Address: TInternetAddress; out Name: string): LongInt;
@@ -189,16 +193,19 @@ begin
   until False;
 end;
 
-function LookUpInDns(const Host: string; Families: LongWord; var Found: THostAddresses): LongInt;
+function LookUpInDns(const Host: string; Families: LongWord; Canceled: PBoolean; var Found: THostAddresses): LongInt;
 var
   Options: TDnsQueryOptions;
   Ipv6Error: LongInt;
 begin
   SystemDnsQueryOptions(Options);
   Options.UseCache := True;
+  Options.Canceled := Canceled;
   Result := ErrorNotFound;
   if (Families and HostFamilyIpv4) <> 0 then
     Result := QueryAddresses(Host, DnsTypeA, Options, Found);
+  if Result = ErrorInterrupted then
+    Exit;
   if (Families and HostFamilyIpv6) <> 0 then
   begin
     Ipv6Error := QueryAddresses(Host, DnsTypeAaaa, Options, Found);
@@ -216,6 +223,12 @@ begin
 end;
 
 function LookUpHostAddresses(const Host: string; Families: LongWord; out Found: THostAddresses): LongInt;
+begin
+  Result := LookUpHostAddresses(Host, Families, nil, Found);
+end;
+
+function LookUpHostAddresses(const Host: string; Families: LongWord; Canceled: PBoolean;
+  out Found: THostAddresses): LongInt;
 var
   Address: TInternetAddress;
   FromFile: THostsFileAddresses;
@@ -251,7 +264,7 @@ begin
       AddAddress(Found, LoopbackIpv6Address);
     Exit(ErrorNone);
   end;
-  Result := LookUpInDns(Host, Families, Found);
+  Result := LookUpInDns(Host, Families, Canceled, Found);
 end;
 
 { The first address of Host of Families. }

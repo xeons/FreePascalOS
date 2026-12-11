@@ -125,6 +125,12 @@ alone without; TLS 1.2 suites after them (below); a program may choose
   KeyUpdate moves the read keys on and, when asked, the client answers
   with its own and moves its write keys; post-handshake authentication
   was not offered and is refused.
+- One thread may read while another writes (HTTP/2's reader and its
+  writers): every record sent takes the connection's recursive
+  `WriteLock` (the output buffer, the write keys and their sequence
+  number), and a KeyUpdate's answer and the switch to the new write
+  keys happen under one hold of it. TlsTest's concurrency test reads
+  400 KeyUpdates while a thread writes and opens every record again.
 
 **Resumption** (TLS 1.3 PSK, RFC 8446 sections 2.2 and 4.6.1). With a
 cache key (`TTlsClientOptions.SessionCacheKey`; `TTlsSocketSession`
@@ -922,6 +928,17 @@ only a connection class of its own.
   HPACK's Huffman code (`Http.HpackHuffman`) and the header field record
   are QPACK's too.
 
+**Connecting** (`Http.ConnectionRace`, `Http.SocketAttempts`; the host's
+copy in WebBrowse.HostNetwork). A host's addresses are raced as RFC 8305
+says: the families alternate (the lookup's first family first), the
+first connect starts at once and each next one 250 ms later while the
+earlier stay open, a refusal starts the next at once, the first to
+connect wins and the rest are closed. The client's timeout bounds the
+whole race: freepascal.org's banner host has three addresses that all
+drop the SYN, and the page waited three timeouts (three minutes) for
+its load event before. HttpTest's connection race checks the schedule
+on a virtual clock.
+
 **The client** (`Http.Client`). `Execute` is one request: a connection
 from the pool (`Http.ConnectionPool`: a shared HTTP/2 connection with
 room for a stream, an idle HTTP/1.1 one, at most 6 idle per origin and
@@ -948,7 +965,16 @@ first and a cancel token stops it from another thread. `Get` is the
 one-line form; `Http.FetchTasks` runs fetches on threads (OnHead,
 OnData, OnDone on the task's thread; Cancel resets an HTTP/2 stream or
 closes an HTTP/1.1 connection), many tasks sharing one client and its
-HTTP/2 connections. The client, pool, jar, cache and authenticator are
+HTTP/2 connections. A cancel also stops a connection still being made
+(`Http.ConnectAborts`): the client hands the token's
+`THttpConnectAbort` to the connector in its settings' `ConnectAbort`;
+the system's connector passes its flag to the resolver (libsystem's DNS
+waits look at `TDnsQueryOptions.Canceled` every 50 ms and end with
+ErrorInterrupted), the connect race asks its driver's `Canceled` between
+waits of at most 50 ms (`RaceCanceled`), and the TLS handshake's
+transport is watched, so the abort shuts its socket down and the
+blocked read returns. A closed tab or a navigation no longer waits for
+a lookup, connect or handshake to time out. The client, pool, jar, cache and authenticator are
 thread safe.
 
 - **Cookies** (`Http.Cookies`, RFC 6265bis): nameless cookies, 4096

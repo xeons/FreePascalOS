@@ -206,10 +206,10 @@ begin
       else
         ScrollBy(0, ViewHeight - ArrowStep);
     KeyHome:
-      if FLayout <> nil then
+      if (FLayout <> nil) and ViewportShowsBar(FLayout.Document, cpOverflowY) then
         ScrollViewportTo(0, 0);
     KeyEnd:
-      if FLayout <> nil then
+      if (FLayout <> nil) and ViewportShowsBar(FLayout.Document, cpOverflowY) then
         ScrollViewportTo(0, FLayout.DocumentHeight);
     KeyEscape:
       if HasSelection then

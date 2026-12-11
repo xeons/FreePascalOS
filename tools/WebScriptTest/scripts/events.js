@@ -174,3 +174,58 @@ check("WheelEvent: its deltas and the mouse event's members", wheel instanceof M
   Object.prototype.toString.call(wheel) === "[object WheelEvent]");
 check("WheelEvent defaults", new WheelEvent("wheel").deltaY === 0 && new WheelEvent("wheel").deltaMode === 0 &&
   WheelEvent.DOM_DELTA_PAGE === 2);
+
+// addEventListener's signal option.
+var signalTarget = document.createElement("div"), signalHits = 0, signalController = new AbortController();
+signalTarget.addEventListener("x", function () { signalHits++; }, { signal: signalController.signal });
+signalTarget.dispatchEvent(new Event("x"));
+signalController.abort();
+signalTarget.dispatchEvent(new Event("x"));
+signalTarget.addEventListener("x", function () { signalHits += 10; }, { signal: AbortSignal.abort() });
+signalTarget.dispatchEvent(new Event("x"));
+var badSignal = null;
+try { signalTarget.addEventListener("x", function () {}, { signal: {} }); } catch (e) { badSignal = e; }
+check("a listener's signal removes it, an aborted one adds nothing", signalHits === 1 && badSignal instanceof TypeError);
+
+// An event handler content attribute's scope: the element, its form
+// owner, then the document.
+var scopeForm = document.createElement("form");
+scopeForm.setAttribute("action", "/scoped");
+scopeForm.innerHTML = "<button type=button title=own onclick='window.scopeSeen = [title, typeof elements, " +
+  "typeof getElementById, typeof scopeForm].join()'></button>";
+document.body.appendChild(scopeForm);
+scopeForm.querySelector("button").click();
+check("an event handler sees the element, its form and the document (" + window.scopeSeen + ")",
+  window.scopeSeen === "own,object,function,object");
+scopeForm.remove();
+
+// A summary's activation behavior: click() opens and closes its details.
+var clickedDetails = document.createElement("details"), toggles = [];
+clickedDetails.innerHTML = "<summary><span>s</span></summary><summary id=second></summary>body";
+clickedDetails.addEventListener("toggle", function (event) {
+  toggles.push(event.constructor.name + ":" + event.oldState + ">" + event.newState + ":" + event.isTrusted);
+});
+clickedDetails.querySelector("span").click();
+var openedByClick = clickedDetails.open;
+clickedDetails.querySelector("summary").click();
+clickedDetails.querySelector("#second").click();
+check("summary.click() toggles its details (only the first summary)", openedByClick && !clickedDetails.open);
+
+// The toggle event comes from a task, one for changes made in one task
+// (the details toggle task tracker keeps the first old state).
+check("toggle is not fired synchronously", toggles.length === 0);
+runTimers();
+check("opening and closing in one task fires one toggle (" + toggles.join(",") + ")",
+  toggles.join(",") === "ToggleEvent:closed>closed:true");
+toggles = [];
+clickedDetails.open = true;
+runTimers();
+clickedDetails.removeAttribute("open");
+clickedDetails.setAttribute("open", "");
+clickedDetails.setAttribute("open", "again");
+runTimers();
+check("the open attribute's presence fires toggle (" + toggles.join(",") + ")",
+  toggles.join(",") === "ToggleEvent:closed>open:true,ToggleEvent:open>open:true");
+var made = new ToggleEvent("toggle", { oldState: "open", newState: "closed" });
+check("ToggleEvent's constructor", made.oldState === "open" && made.newState === "closed" &&
+  new ToggleEvent("x").newState === "");

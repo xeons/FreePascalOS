@@ -47,6 +47,7 @@ uses
   HttpTest.Interop,
   HttpTest.Loopback,
   HttpTest.Client,
+  HttpTest.ConnectionRace,
   HttpTest.Proxies,
   HttpTest.CookiesAndCache,
   HttpTest.Urls,
@@ -75,6 +76,7 @@ begin
   TestHttp2Frames;
   TestLoopback;
   TestClient;
+  TestConnectionRace;
   TestProxies;
   TestCookiesAndCache(ExtractFilePath(ParamStr(0)));
   TestWebSockets;

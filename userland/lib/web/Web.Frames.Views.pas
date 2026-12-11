@@ -165,6 +165,8 @@ uses
   Web.Layout.Boxes,
   Web.Layout.Resources,
   Web.Layout.AnimationEvents,
+  Web.Layout.ViewportOverflow,
+  Css.PropertyIds,
   Web.Loading.LayoutSink;
 
 type
@@ -447,6 +449,14 @@ var
 begin
   Result := False;
   if (FLayout = nil) or not Scrollable then
+    Exit;
+  { overflow: hidden on the viewport (from the root or body) stops the
+    user's scrolling along that axis. }
+  if not ViewportShowsBar(FLayout.Document, cpOverflowX) then
+    DeltaX := 0;
+  if not ViewportShowsBar(FLayout.Document, cpOverflowY) then
+    DeltaY := 0;
+  if (DeltaX = 0) and (DeltaY = 0) then
     Exit;
   FLayout.GetScrollOffset(nil, OldX, OldY);
   FLayout.SetScrollOffset(nil, OldX + DeltaX, OldY + DeltaY);

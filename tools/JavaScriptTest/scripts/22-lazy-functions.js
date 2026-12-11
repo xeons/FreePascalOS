@@ -93,6 +93,20 @@ const lateArrow = async value => {
 };
 console.log(lateArrow.toString().slice(0, 11));
 lateArrow("async").then(v => console.log(v));
+// Sources kept in one byte per unit, with the few units beyond Latin-1
+// apart: lazy bodies and toString see them in their places.
+function wideTextInside(name) {
+  const greeting = "你好 — café 😀";
+  const label = "été → " + name + " / padding to make this body long enough to be lazy";
+  return greeting + " " + label + " " + "Ω".repeat(2);
+}
+console.log(wideTextInside("x"));
+console.log(wideTextInside.toString().indexOf("你好") > 0, wideTextInside.toString().length);
+const lazyArrowWithWide = (value) => {
+  const marker = "☃"; // a snowman, and enough text after it to make this arrow's body lazy
+  return marker + value + "☃";
+};
+console.log(lazyArrowWithWide("!"), lazyArrowWithWide.toString().endsWith("\u2603\";\n}") ? "ends" : "brace");
 /* expected
 6 outer c 61 object 8 outer c 81
 3628800
@@ -104,6 +118,9 @@ function shortOne() { return 1; } function makeCounter(start) { 1 makeCounter
 at throwsAtLine (22-lazy-functions.js:73:9)
 6
 async value
+你好 — café 😀 été → x / padding to make this body long enough to be lazy ΩΩ
+true 212
+☃!☃ ends
 async outer function
 async arrow
 */

@@ -101,7 +101,7 @@ procedure BuildDisplayList(Root: TLayoutBox; Resources: TDocumentResources; List
 implementation
 
 uses
-  Math, SysUtils, Web.Dom, Web.Atoms, Web.Layout.LineClamp, Web.Paint.Filters, Drawing.Colors, Drawing.Rasterizer, Drawing.SmoothRoundedRectangles,
+  Math, SysUtils, Web.Dom, Web.Atoms, Web.Layout.LineClamp, Web.Layout.Fieldset, Web.Paint.Filters, Drawing.Colors, Drawing.Rasterizer, Drawing.SmoothRoundedRectangles,
   Css.ComputedStyle, Css.ComputedValues, Css.Colors, Css.Values, Css.Keywords, Css.PropertyIds,
   Web.Layout.Values, Web.Layout.TreeBuilder, Web.Text.FontInstances, Web.Paint.Sticky, Image.Model,
   Web.Dom.FormControls, Web.Dom.InputValues, Css.TransformMatrices, Web.Layout.Transforms,
@@ -924,13 +924,60 @@ begin
 end;
 
 { Background, shadows and borders of a box at (X, Y). }
+{ A fieldset with a rendered legend: its background and border from
+  the legend's middle (when the legend is taller than the border), the
+  border broken across the legend's margin box. }
+procedure PaintFieldsetDecorations(var Builder: TBuilder; Box, Legend: TLayoutBox; X, Y: Single);
+var
+  Radii: TCornerRadii;
+  HasRadii: Boolean;
+  Shift, SavedHeight, GapLeft, GapRight: Single;
+
+  procedure BordersClippedTo(ClipX, ClipY, ClipWidth, ClipHeight: Single);
+  begin
+    if (ClipWidth <= 0) or (ClipHeight <= 0) then
+      Exit;
+    Builder.List.Add(diPushClip, ClipX, ClipY, ClipWidth, ClipHeight, Box);
+    PaintBorders(Builder, Box, X, Y + Shift, Radii, HasRadii);
+    Builder.List.Add(diPopClip, 0, 0, 0, 0, Box);
+  end;
+
+begin
+  Shift := LegendBorderShift(Box, Legend);
+  SavedHeight := Box.Height;
+  Box.Height := Box.Height - Shift;
+  if Box.Style.Keyword(cpPointerEvents) <> kwNone then
+    Builder.List.Add(diHitArea, X, Y + Shift, Box.Width, Box.Height, Box);
+  HasRadii := BorderRadii(Box, Radii);
+  PaintShadows(Builder, Box, X, Y + Shift, False, Radii, HasRadii);
+  if Box <> Builder.CanvasBox then
+    PaintBackgroundLayers(Builder, Box, Box.Style, X, Y + Shift, Box.Width, Box.Height, Radii, HasRadii);
+  PaintShadows(Builder, Box, X, Y + Shift, True, Radii, HasRadii);
+  GapLeft := Legend.X - Legend.Margin[sideLeft];
+  GapRight := Legend.X + Legend.Width + Legend.Margin[sideRight];
+  BordersClippedTo(X, Y + Shift, GapLeft, Box.Height);
+  BordersClippedTo(X + GapRight, Y + Shift, Box.Width - GapRight, Box.Height);
+  BordersClippedTo(X + GapLeft, Y + Shift + Box.Border[sideTop], GapRight - GapLeft,
+    Box.Height - Box.Border[sideTop]);
+  Box.Height := SavedHeight;
+end;
+
 procedure PaintDecorations(var Builder: TBuilder; Box: TLayoutBox; X, Y: Single);
 var
   Radii: TCornerRadii;
   HasRadii: Boolean;
+  Legend: TLayoutBox;
 begin
   if (Box.Kind in [bkViewport, bkText, bkTableColumn, bkTableColumnGroup]) or not IsVisible(Box) then
     Exit;
+  Legend := nil;
+  if Box.Kind = bkBlock then
+    Legend := RenderedLegendOf(Box);
+  if Legend <> nil then
+  begin
+    PaintFieldsetDecorations(Builder, Box, Legend, X, Y);
+    Exit;
+  end;
   if Box.Style.Keyword(cpPointerEvents) <> kwNone then
     Builder.List.Add(diHitArea, X, Y, Box.Width, Box.Height, Box);
   HasRadii := BorderRadii(Box, Radii);
@@ -1200,7 +1247,38 @@ begin
   end;
 end;
 
-procedure PaintFragments(var Builder: TBuilder; Box: TLayoutBox; X, Y: Single);
+{ A positioned (relative, sticky) or stacking inline box: painted as a
+  layer with its fragments. }
+function IsInlineLayer(Box: TLayoutBox): Boolean;
+begin
+  Result := (Box.Kind = bkInline) and IsLayer(Box);
+end;
+
+{ The positioned (or stacking) inline box that Box is in, itself
+  included, below Container; nil when none: its fragments paint with
+  that layer, moved by its relative offset, not in the normal flow. }
+function InlineLayerOf(Box, Container: TLayoutBox): TLayoutBox;
+begin
+  Result := nil;
+  while (Box <> nil) and (Box <> Container) do
+  begin
+    if (Result = nil) and IsInlineLayer(Box) then
+      Result := Box;
+    Box := Box.Parent;
+  end;
+end;
+
+{ The block whose line fragments hold an inline box's. }
+function InlineContainerOf(Box: TLayoutBox): TLayoutBox;
+begin
+  Result := Box.Parent;
+  while (Result <> nil) and (Result.Kind = bkInline) do
+    Result := Result.Parent;
+end;
+
+{ Box's line fragments: those in the normal flow (Layer nil) or those of
+  the inline layer Layer. }
+procedure PaintFragments(var Builder: TBuilder; Box: TLayoutBox; X, Y: Single; Layer: TLayoutBox = nil);
 var
   Index: Integer;
   Fragment: PLineFragment;
@@ -1222,12 +1300,13 @@ begin
     Fragment := @Box.Inline.Fragments[Index];
     if Fragment^.Clipped then
       Continue;
+    if InlineLayerOf(TLayoutBox(Fragment^.Box), Box) <> Layer then
+      Continue;
     case Fragment^.Kind of
       fkText:
         PaintText(Builder, Fragment^, X, Y);
       fkInlineBox:
-        if not IsLayer(TLayoutBox(Fragment^.Box)) then
-          PaintInlineBoxFragment(Builder, Fragment^, X, Y);
+        PaintInlineBoxFragment(Builder, Fragment^, X, Y);
       fkAtomic:
         begin
           Child := TLayoutBox(Fragment^.Box);
@@ -1243,13 +1322,23 @@ end;
 
 { ---- normal flow ---- }
 
+{ Where a box's overflow clip starts below its border box's top: its
+  top border, but a fieldset's legend is not clipped (the whole top). }
+function OverflowClipTop(Box: TLayoutBox): Single;
+begin
+  if RenderedLegendOf(Box) <> nil then
+    Result := 0
+  else
+    Result := Box.Border[sideTop];
+end;
+
 procedure PushOverflowClip(var Builder: TBuilder; Box: TLayoutBox; X, Y: Single);
 var
   Entry: PDisplayItem;
   Radii: TCornerRadii;
 begin
-  Entry := Builder.List.Add(diPushClip, X + Box.Border[sideLeft], Y + Box.Border[sideTop],
-    Box.Width - Box.Border[sideLeft] - Box.Border[sideRight], Box.Height - Box.Border[sideTop] -
+  Entry := Builder.List.Add(diPushClip, X + Box.Border[sideLeft], Y + OverflowClipTop(Box),
+    Box.Width - Box.Border[sideLeft] - Box.Border[sideRight], Box.Height - OverflowClipTop(Box) -
     Box.Border[sideBottom], Box);
   if BorderRadii(Box, Radii) then
     Entry^.Index := Builder.List.AddRadii(InsetRadii(Radii, Box.Border[sideTop], Box.Border[sideRight],
@@ -1526,8 +1615,10 @@ begin
   begin
     if Child.Kind = bkInline then
     begin
-      { Floats and blocks inside inline boxes. }
-      WalkFlow(Builder, Child, X, Y, Phase);
+      { Floats and blocks inside inline boxes (a positioned one paints
+        its own as a layer). }
+      if not IsInlineLayer(Child) then
+        WalkFlow(Builder, Child, X, Y, Phase);
       Child := Child.NextSibling;
       Continue;
     end;
@@ -1564,9 +1655,9 @@ var
   begin
     SetLength(Clips, Length(Clips) + 1);
     Clips[High(Clips)].X := ClipperX + Clipper.Border[sideLeft];
-    Clips[High(Clips)].Y := ClipperY + Clipper.Border[sideTop];
+    Clips[High(Clips)].Y := ClipperY + OverflowClipTop(Clipper);
     Clips[High(Clips)].Width := Clipper.Width - Clipper.Border[sideLeft] - Clipper.Border[sideRight];
-    Clips[High(Clips)].Height := Clipper.Height - Clipper.Border[sideTop] - Clipper.Border[sideBottom];
+    Clips[High(Clips)].Height := Clipper.Height - OverflowClipTop(Clipper) - Clipper.Border[sideBottom];
     Clips[High(Clips)].Radii := -1;
     if BorderRadii(Clipper, Radii) then
       Clips[High(Clips)].Radii := Builder.List.AddRadii(InsetRadii(Radii, Clipper.Border[sideTop],
@@ -1579,9 +1670,9 @@ begin
   Child := Box.FirstChild;
   while Child <> nil do
   begin
-    if Child.Kind = bkInline then
+    if (Child.Kind = bkInline) and not IsInlineLayer(Child) then
     begin
-      CollectLayers(Builder, Child, X, Y, Clips, Layers, Count);
+      CollectLayers(Builder, Child, InnerX, InnerY, Clips, Layers, Count);
       Child := Child.NextSibling;
       Continue;
     end;
@@ -1592,6 +1683,13 @@ begin
     end;
     ChildX := InnerX + Child.X + Child.RelativeX;
     ChildY := InnerY + Child.Y + Child.RelativeY;
+    if Child.Kind = bkInline then
+    begin
+      { An inline layer is placed by its container's origin moved by
+        its relative offset; its fragments carry their own positions. }
+      ChildX := InnerX + Child.RelativeX;
+      ChildY := InnerY + Child.RelativeY;
+    end;
     if IsLayer(Child) then
     begin
       if Count >= Length(Layers) then
@@ -1706,6 +1804,16 @@ begin
   { The block's children are placed from (InnerX, InnerY). }
   InnerX := X - Box.X - Box.RelativeX;
   InnerY := Y - Box.Y - Box.RelativeY;
+  { An anonymous block (around inline content beside blocks) is not the
+    containing block, as in browsers: its parent is. }
+  while (Block <> nil) and (bfAnonymous in Block.Flags) and (Block.Kind = bkBlock) and (Block.Parent <> nil) do
+  begin
+    InnerX := InnerX - Block.X - Block.RelativeX;
+    InnerY := InnerY - Block.Y - Block.RelativeY;
+    Block := Block.Parent;
+    while (Block <> nil) and (Block.Kind = bkInline) do
+      Block := Block.Parent;
+  end;
   if (Block = nil) or (Block.Kind = bkViewport) then
   begin
     Left := InnerX;
@@ -1744,18 +1852,66 @@ end;
 { Paints a sticky layer: under the viewport inside a push/pop whose
   offset painting works out; inside an inner scroll container (whose
   scroll offset is known now) at its offset already. }
+{ The rectangle around an inline box's fragments, relative to its
+  container's origin. }
+procedure InlineBoxBounds(Box: TLayoutBox; out Left, Top, Width, Height: Single);
+var
+  Container: TLayoutBox;
+  Index: Integer;
+  Fragment: PLineFragment;
+  Right, Bottom: Single;
+begin
+  Left := 0;
+  Top := 0;
+  Right := 0;
+  Bottom := 0;
+  Container := InlineContainerOf(Box);
+  if (Container <> nil) and (Container.Inline <> nil) then
+    for Index := 0 to Container.Inline.FragmentCount - 1 do
+    begin
+      Fragment := @Container.Inline.Fragments[Index];
+      if (Fragment^.Kind <> fkInlineBox) or (Fragment^.Box <> Box) then
+        Continue;
+      if Right <= Left then
+      begin
+        Left := Fragment^.X;
+        Top := Fragment^.Y;
+        Right := Fragment^.X + Fragment^.Width;
+        Bottom := Fragment^.Y + Fragment^.Height;
+      end
+      else
+      begin
+        Left := Min(Left, Fragment^.X);
+        Top := Min(Top, Fragment^.Y);
+        Right := Max(Right, Fragment^.X + Fragment^.Width);
+        Bottom := Max(Bottom, Fragment^.Y + Fragment^.Height);
+      end;
+    end;
+  Width := Right - Left;
+  Height := Bottom - Top;
+end;
+
+{ A sticky box's layer; a sticky inline box sticks by the rectangle
+  around its fragments (X, Y is then its container's origin). }
 procedure PaintStickyLayer(var Builder: TBuilder; Box: TLayoutBox; X, Y: Single);
 var
   Container: TLayoutBox;
   Run: TStickyRun;
   Entry: PDisplayItem;
   PortX, PortY, PortWidth, PortHeight, OffsetX, OffsetY: Single;
+  Left, Top, Width, Height: Single;
 begin
+  Left := 0;
+  Top := 0;
+  Width := Box.Width;
+  Height := Box.Height;
+  if Box.Kind = bkInline then
+    InlineBoxBounds(Box, Left, Top, Width, Height);
   Container := NearestScrollContainer(Box);
   if (Container = nil) or (Container.Kind = bkViewport) then
   begin
     Run := StickyRunOf(Box, X, Y, Builder.ViewportWidth, Builder.ViewportHeight);
-    Entry := Builder.List.Add(diPushSticky, X, Y, Box.Width, Box.Height, Box);
+    Entry := Builder.List.Add(diPushSticky, X + Left, Y + Top, Width, Height, Box);
     Entry^.Index := Builder.List.AddSticky(Run);
     PaintLayer(Builder, Box, X, Y);
     Builder.List.Add(diPopSticky, 0, 0, 0, 0, Box);
@@ -1767,7 +1923,7 @@ begin
   PortWidth := Container.Width - Container.Border[sideLeft] - Container.Border[sideRight];
   PortHeight := Container.Height - Container.Border[sideTop] - Container.Border[sideBottom];
   Run := StickyRunOf(Box, X, Y, PortWidth, PortHeight);
-  StickyOffset(Run, X, Y, Box.Width, Box.Height, PortX, PortY, PortWidth, PortHeight, OffsetX, OffsetY);
+  StickyOffset(Run, X + Left, Y + Top, Width, Height, PortX, PortY, PortWidth, PortHeight, OffsetX, OffsetY);
   PaintLayer(Builder, Box, X + OffsetX, Y + OffsetY);
 end;
 
@@ -1988,6 +2144,20 @@ begin
   Item^.Height := Bottom - Top;
 end;
 
+{ A positioned inline box's fragments (its own, its text's, those of
+  inline boxes in it that are not layers) and its atomic inlines, from
+  its container's lines; X, Y is the container's origin moved by the
+  box's relative offset. }
+procedure PaintInlineLayerFragments(var Builder: TBuilder; Box: TLayoutBox; X, Y: Single);
+var
+  Container: TLayoutBox;
+begin
+  Container := InlineContainerOf(Box);
+  if (Container = nil) or (Container.Inline = nil) then
+    Exit;
+  PaintFragments(Builder, Container, X, Y, Box);
+end;
+
 procedure PaintLayerItems(var Builder: TBuilder; Box: TLayoutBox; X, Y: Single; WithDescendantLayers: Boolean);
 var
   TransformIndex: Integer;
@@ -2030,7 +2200,8 @@ begin
     Entry^.Value := 1;
     Entry^.Index := Builder.List.AddFilter(Filters);
   end;
-  PaintDecorations(Builder, Box, X, Y);
+  if Box.Kind <> bkInline then
+    PaintDecorations(Builder, Box, X, Y);
   Layers := nil;
   Count := 0;
   Clips := nil;
@@ -2039,9 +2210,9 @@ begin
   begin
     SetLength(Clips, 1);
     Clips[0].X := X + Box.Border[sideLeft];
-    Clips[0].Y := Y + Box.Border[sideTop];
+    Clips[0].Y := Y + OverflowClipTop(Box);
     Clips[0].Width := Box.Width - Box.Border[sideLeft] - Box.Border[sideRight];
-    Clips[0].Height := Box.Height - Box.Border[sideTop] - Box.Border[sideBottom];
+    Clips[0].Height := Box.Height - OverflowClipTop(Box) - Box.Border[sideBottom];
     Clips[0].Radii := -1;
   end;
   if WithDescendantLayers then
@@ -2061,6 +2232,8 @@ begin
     PaintCollapsedBorders(Builder, Box, X, Y);
   WalkFlow(Builder, Box, X, Y, phFloats);
   WalkFlow(Builder, Box, X, Y, phInline);
+  if Box.Kind = bkInline then
+    PaintInlineLayerFragments(Builder, Box, X, Y);
   if ClipsOverflow then
     Builder.List.Add(diPopClip, 0, 0, 0, 0, Box);
   { z-index auto and 0, then positive. }

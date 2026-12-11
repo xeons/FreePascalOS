@@ -77,6 +77,7 @@ uses
   Web.Encoding.Utf8,
   Web.Bindings.Context,
   Web.Bindings.FormControls,
+  Web.Bindings.NamedAccess,
   Web.Bindings.Collections,
   Web.Bindings.Reflection,
   Web.Bindings.Style,
@@ -87,12 +88,6 @@ uses
   Web.ScriptEnvironment;
 
 type
-  TFormElementsCollection = class(THtmlCollection)
-  protected
-    function Matches(Element: TElement): Boolean; override;
-    function TraversalRoot: TNode; override;
-  end;
-
   { A fieldset's elements: the listed elements under it. }
   TFieldSetElementsCollection = class(THtmlCollection)
   protected
@@ -105,27 +100,6 @@ type
   public
     Context: TBindingContext;
   end;
-
-{ Listed elements: the form controls and form-associated custom
-  elements. }
-function IsListedElement(Element: TElement): Boolean;
-begin
-  Result := Element.IsHtml and ((Element.LocalNameAtom = AtomButton) or (Element.LocalNameAtom = AtomFieldset) or
-    (Element.LocalNameAtom = AtomInput) or (Element.LocalNameAtom = AtomObject) or
-    (Element.LocalNameAtom = AtomOutput) or (Element.LocalNameAtom = AtomSelect) or
-    (Element.LocalNameAtom = AtomTextarea) or IsFormAssociatedCustomElement(Element));
-end;
-
-function TFormElementsCollection.Matches(Element: TElement): Boolean;
-begin
-  Result := IsListedElement(Element) and not (Element.IsHtmlElement(AtomInput) and (InputType(Element) = 'image')) and
-    (FormOwner(Element) = Root);
-end;
-
-function TFormElementsCollection.TraversalRoot: TNode;
-begin
-  Result := Root.GetRootNode;
-end;
 
 function TFieldSetElementsCollection.Matches(Element: TElement): Boolean;
 begin
@@ -256,11 +230,52 @@ begin
   end;
 end;
 
+{ The details element whose summary (its first summary child) is Element
+  or holds it, with no interactive element between that would take the
+  click itself; nil if none. }
+function DetailsSummarized(Element: TElement): TElement;
+var
+  Current, Parent, Child: TElement;
+  Node: TNode;
+begin
+  Result := nil;
+  Current := Element;
+  while Current <> nil do
+  begin
+    if Current.IsHtmlElement(AtomSummary) then
+    begin
+      Parent := Current.ParentElement;
+      if (Parent = nil) or not Parent.IsHtmlElement(AtomDetails) then
+        Exit;
+      Node := Parent.FirstChild;
+      Child := nil;
+      while Node <> nil do
+      begin
+        if (Node.NodeType = NodeTypeElement) and TElement(Node).IsHtmlElement(AtomSummary) then
+        begin
+          Child := TElement(Node);
+          Break;
+        end;
+        Node := Node.NextSibling;
+      end;
+      if Child = Current then
+        Result := Parent;
+      Exit;
+    end;
+    if (Current <> Element) and (Current.IsHtmlElement(AtomA) or Current.IsHtmlElement(AtomButton) or
+      Current.IsHtmlElement(AtomInput) or Current.IsHtmlElement(AtomSelect) or Current.IsHtmlElement(AtomTextarea) or
+      Current.IsHtmlElement(AtomLabel)) then
+      Exit;
+    Current := Current.ParentElement;
+  end;
+end;
+
 function HTMLElement_click(var Call: TBindingCall): TJsValue;
 var
   Element: TElement;
   Event: TMouseEvent;
   WasChecked, IsCheckable: Boolean;
+  Details: TElement;
 begin
   Result := JsUndefined;
   Element := ThisElement(Call);
@@ -296,6 +311,12 @@ begin
     FireSimpleEvent(Element, 'input', True);
     FireSimpleEvent(Element, 'change', True);
   end;
+  { A summary's activation behavior: its details opens or closes (as a
+    user's click does in libwebview's ActOnClick); the open attribute's
+    change queues the toggle event. }
+  Details := DetailsSummarized(Element);
+  if Details <> nil then
+    Details.ToggleAttribute('open');
 end;
 
 function HTMLOrSVGElement_focus(var Call: TBindingCall): TJsValue;
@@ -377,9 +398,49 @@ begin
   Result := InlineStyleObject(Context(Call), ThisElement(Call), Call.This);
 end;
 
-function HTMLElement_get_innerText(var Call: TBindingCall): TJsValue;
+{ innerText without layout's help (no layout, or the element is not
+  being rendered): the text of the descendants that are
+  rendered, which leaves out what is never rendered (script, style,
+  noscript and template elements: display: none in the user agent
+  sheet), with a line break for each br. The element itself is not
+  skipped: a script's innerText is its source, as for an element that
+  is not rendered. }
+function RenderedTextOf(Element: TElement): string;
+var
+  Current: TNode;
+  Child: TElement;
 begin
-  Result := Text(Call, ThisElement(Call).TextContent);
+  Result := '';
+  Current := Element.FirstChild;
+  while Current <> nil do
+  begin
+    if Current.IsText then
+      Result := Result + TCharacterData(Current).Data
+    else if Current.NodeType = NodeTypeElement then
+    begin
+      Child := TElement(Current);
+      if Child.IsHtmlElement(AtomScript) or Child.IsHtmlElement(AtomStyle) or Child.IsHtmlElement(AtomNoscript) or
+        Child.IsHtmlElement(AtomTemplate) then
+      begin
+        Current := Current.NextInTreeSkippingChildren(Element);
+        Continue;
+      end;
+      if Child.IsHtmlElement(AtomBr) then
+        Result := Result + #10;
+    end;
+    Current := Current.NextInTree(Element);
+  end;
+end;
+
+function HTMLElement_get_innerText(var Call: TBindingCall): TJsValue;
+var
+  Layout: TScriptLayout;
+  Rendered: string;
+begin
+  Layout := Context(Call).Environment.Layout;
+  if (Layout <> nil) and Layout.InnerText(ThisElement(Call), Rendered) then
+    Exit(Text(Call, Rendered));
+  Result := Text(Call, RenderedTextOf(ThisElement(Call)));
 end;
 
 { The text with line breaks as br elements, in a fragment. }
@@ -1392,6 +1453,31 @@ begin
     end;
     Node := Node.NextInTree(Root);
   end;
+end;
+
+{ form[index] and form.name (Web.Bindings.NamedAccess). }
+function HTMLFormElement_indexedGetter(var Call: TBindingCall): TJsValue;
+var
+  Controls: TNodeArray;
+  Index: Double;
+begin
+  Controls := FormControls(ThisElement(Call));
+  Index := Call.Number(0);
+  if (Index < 0) or (Index >= Length(Controls)) then
+    Exit(JsNull);
+  Result := Context(Call).WrapNode(Controls[Trunc(Index)]);
+end;
+
+function HTMLFormElement_namedGetter(var Call: TBindingCall): TJsValue;
+begin
+  Result := FormNamedValue(Context(Call), ThisElement(Call), Call.Text(0));
+  if JsIsUndefined(Result) then
+    Result := JsNull;
+end;
+
+function HTMLFormElement_supportedNames(var Call: TBindingCall): TJsValue;
+begin
+  Result := Context(Call).StringArray(FormSupportedNames(ThisElement(Call)));
 end;
 
 function HTMLFormElement_get_length(var Call: TBindingCall): TJsValue;

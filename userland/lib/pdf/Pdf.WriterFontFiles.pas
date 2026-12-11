@@ -386,7 +386,7 @@ begin
     Finish := GlyphOffset(Loca, LongFormat, Glyph + 1);
     if (Finish > Start) and Has(Glyf, Start, Finish - Start) then
     begin
-      PutTable(NewGlyf, FontTableAt(Glyf.Data, Glyf.Start + Start, Finish - Start));
+      PutTable(NewGlyf, TableWithin(Glyf, Start, Finish - Start));
       PadToFour(NewGlyf);
     end;
   end;

@@ -1,6 +1,6 @@
 viewport (anonymous) at (0,0) size 500x600
-  block <html> at (0,0) size 500x281
-    block <body> at (4,6) size 492x269
+  block <html> at (0,0) size 500x279
+    block <body> at (4,6) size 492x267
       block <center> at (4,6) size 492x19
         line 0 at y 6 height 19 baseline 21
           text "Centered by the center element" at (121.41,6) size 257.18x19
@@ -14,34 +14,34 @@ viewport (anonymous) at (0,0) size 500x600
           text " " at (144.72,84) size 5.09x19
           inline-box <font> at (149.8,86) size 117.4x17
           text "monospaced face" at (149.8,86) size 117.4x17
-      block <hr> at (126,113) size 248x6 scroll 246x4
-      block <div> at (4,127) size 202x52 scroll 200x76
-        line 0 at y 128 height 19 baseline 143
-          text "Overflow hidden clips" at (5,128) size 172.67x19
-        line 1 at y 147 height 19 baseline 162
-          text "this long text that does" at (5,147) size 186.27x19
-        line 2 at y 166 height 19 baseline 181
-          text "not fit in the box at all," at (5,166) size 182.7x19
-        line 3 at y 185 height 19 baseline 200
-          text "line after line after line." at (5,185) size 187.76x19
-      block <div> at (4,183) size 202x52 scroll 300x120
-        block <div> at (5,184) size 300x120
-          line 0 at y 184 height 19 baseline 199
-            text "Scrollable content taller and wider" at (5,184) size 275.31x19
-          line 1 at y 203 height 19 baseline 218
-            text "than its box." at (5,203) size 99.59x19
-      block (anonymous) at (4,235) size 492x40
-        line 0 at y 235 height 40 baseline 251
-          atomic <div> at (4,235) size 102x40
-          text " " at (106,236) size 5.09x19
-          atomic <div> at (111.09,235) size 59.24x21
-          br at (170.33,235) size 0x40
-        inline-block <div> at (4,235) size 102x40
-          line 0 at y 236 height 19 baseline 251
-            text "inline-block" at (5,236) size 91.69x19
-          line 1 at y 255 height 19 baseline 270
-            text "with text" at (5,255) size 70.61x19
-        inline-block <div> at (111.09,235) size 59.24x21
-          line 0 at y 236 height 19 baseline 251
-            text "shrinks" at (112.09,236) size 57.24x19
-        br <br> at (4,235) size 0x0
+      block <hr> at (125,113) size 250x4 scroll 246x0
+      block <div> at (4,125) size 202x52 scroll 200x76
+        line 0 at y 126 height 19 baseline 141
+          text "Overflow hidden clips" at (5,126) size 172.67x19
+        line 1 at y 145 height 19 baseline 160
+          text "this long text that does" at (5,145) size 186.27x19
+        line 2 at y 164 height 19 baseline 179
+          text "not fit in the box at all," at (5,164) size 182.7x19
+        line 3 at y 183 height 19 baseline 198
+          text "line after line after line." at (5,183) size 187.76x19
+      block <div> at (4,181) size 202x52 scroll 300x120
+        block <div> at (5,182) size 300x120
+          line 0 at y 182 height 19 baseline 197
+            text "Scrollable content taller and wider" at (5,182) size 275.31x19
+          line 1 at y 201 height 19 baseline 216
+            text "than its box." at (5,201) size 99.59x19
+      block (anonymous) at (4,233) size 492x40
+        line 0 at y 233 height 40 baseline 249
+          atomic <div> at (4,233) size 102x40
+          text " " at (106,234) size 5.09x19
+          atomic <div> at (111.09,233) size 59.24x21
+          br at (170.33,233) size 0x40
+        inline-block <div> at (4,233) size 102x40
+          line 0 at y 234 height 19 baseline 249
+            text "inline-block" at (5,234) size 91.69x19
+          line 1 at y 253 height 19 baseline 268
+            text "with text" at (5,253) size 70.61x19
+        inline-block <div> at (111.09,233) size 59.24x21
+          line 0 at y 234 height 19 baseline 249
+            text "shrinks" at (112.09,234) size 57.24x19
+        br <br> at (4,233) size 0x0

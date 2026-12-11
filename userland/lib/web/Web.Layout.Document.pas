@@ -417,6 +417,13 @@ begin
     end;
     if (Box <> nil) and (Box.Kind = bkReplaced) then
     begin
+      { Inline SVG draws its subtree into its image: building its
+        children again makes the image again (TBoxTreeBuilder). }
+      if IsOutermostSvgElement(TElement(Current)) then
+      begin
+        MarkBoxesDirty(Current);
+        FBoxesChanged := True;
+      end;
       Box.MarkNeedsLayout;
       FLayoutDirty := True;
       Exit;
@@ -575,6 +582,12 @@ begin
       layout of the box reads: a new translation lays it out again (its
       offset), as does a new size, margin, padding or border. }
     TakePaintStyles(Box, Element, Data^.Style);
+    { The outermost svg's own style is drawn into its image too. }
+    if (Box.Kind = bkReplaced) and IsOutermostSvgElement(Element) then
+    begin
+      MarkBoxesDirty(Element);
+      FBoxesChanged := True;
+    end;
     if Change <> scPaint then
     begin
       DamageNode(Element);

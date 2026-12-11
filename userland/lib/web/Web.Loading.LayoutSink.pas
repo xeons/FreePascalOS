@@ -96,6 +96,7 @@ type
     procedure Attach(Document: TDocument);
     procedure UrlImageNeeded(const Url, BaseUrl: string);
     procedure ImportsNeeded(Sheet: TCssStyleSheet; Owner: TElement);
+    procedure SheetObjectRetiring(Item: TObject);
     procedure StyleImageComplete(Fetch: TBufferedFetch; Success: Boolean);
     procedure CancelStyleImages(Document: TDocument);
   public
@@ -232,6 +233,7 @@ begin
   Resources := DocumentResourcesOf(Document);
   Resources.OnImageNeeded := @UrlImageNeeded;
   Resources.OnImportsNeeded := @ImportsNeeded;
+  Resources.OnSheetObjectRetiring := @SheetObjectRetiring;
 end;
 
 procedure TLayoutResourceSink.PrepareDocument(Document: TDocument);
@@ -250,6 +252,7 @@ begin
     Resources := DocumentResourcesOf(Document);
     Resources.OnImageNeeded := nil;
     Resources.OnImportsNeeded := nil;
+    Resources.OnSheetObjectRetiring := nil;
     FAttached := nil;
   end;
 end;
@@ -322,6 +325,13 @@ begin
   if (FNavigable = nil) or (FNavigable.Loader = nil) or (FNavigable.Loader.Document <> Owner.OwnerDocument) then
     Exit;
   FNavigable.Loader.LoadImportsOf(Owner, Sheet);
+end;
+
+procedure TLayoutResourceSink.SheetObjectRetiring(Item: TObject);
+begin
+  if (FNavigable = nil) or (FNavigable.Loader = nil) then
+    Exit;
+  FNavigable.Loader.SheetObjectRetiring(Item);
 end;
 
 procedure TLayoutResourceSink.ImportsLoaded(Owner: TElement; Sheet: TCssStyleSheet);

@@ -33,7 +33,8 @@
     frees it), and user sheets (AddUserStyleSheet). Imported sheets hang
     on their @import rules (TCssImportRule.StyleSheet); after filling
     them the loader calls StyleSheetsChanged. OnImportsNeeded asks for
-    the imports of sheets made here (from <style> elements).
+    the imports and fonts of sheets made here (from <style> elements);
+    OnSheetObjectRetiring says when one of their sheets or rules goes.
   - images: an element's own image (<img>, <input type=image>, <video
     poster>, <object>: SetElementImage, with the natural size the
     loader computed when the pixels were scaled down or have a density)
@@ -90,8 +91,12 @@ type
   { A url() image is wanted (once per URL text): Url as written, BaseUrl
     the URL it is relative to (the sheet's, else the document's). }
   TImageNeededEvent = procedure(const Url, BaseUrl: string) of object;
-  { A sheet made from a <style> element has @import rules to load. }
+  { A sheet made from a <style> element has @import or @font-face rules
+    to load. }
   TImportsNeededEvent = procedure(Sheet: TCssStyleSheet; Owner: TElement) of object;
+  { A sheet or rule of a <style> element goes out of use (CSSOM, a new
+    text, the element removed). }
+  TSheetObjectRetiringEvent = procedure(Item: TObject) of object;
 
   TElementSheet = record
     Owner: TElement;
@@ -131,6 +136,7 @@ type
     FChangedImageElement: TElement;
     FOnImageNeeded: TImageNeededEvent;
     FOnImportsNeeded: TImportsNeededEvent;
+    FOnSheetObjectRetiring: TSheetObjectRetiringEvent;
     procedure Notify(Change: TResourceChange);
     function FindElementImage(Element: TElement): Integer;
     function FindUrlImage(const Url, BaseUrl: string): Integer;
@@ -176,6 +182,7 @@ type
     procedure RemoveListener(Listener: TResourceListener);
     { For sheets made here (from <style>). }
     procedure RequestImports(Sheet: TCssStyleSheet; Owner: TElement);
+    procedure SheetObjectRetiring(Item: TObject);
     { An element's image comes from Provider (not owned; nil: no longer). }
     procedure SetElementImageProvider(Element: TElement; Provider: TElementImageProvider);
     { A provider has new pixels for the layout to take. }
@@ -195,6 +202,8 @@ type
     property ChangedImageElement: TElement read FChangedImageElement;
     property OnImageNeeded: TImageNeededEvent read FOnImageNeeded write FOnImageNeeded;
     property OnImportsNeeded: TImportsNeededEvent read FOnImportsNeeded write FOnImportsNeeded;
+    property OnSheetObjectRetiring: TSheetObjectRetiringEvent read FOnSheetObjectRetiring
+      write FOnSheetObjectRetiring;
   end;
 
 { The document's resources, made when first asked for. }
@@ -210,6 +219,9 @@ var
   { nil: no sheets. }
   CosmeticSheetProvider: TCosmeticSheetProvider;
 
+{ What every document's resources hold: documents, nodes, decoded image
+  pixels (a debugging aid: webbrowse -m -v). }
+function ResourceMemoryReport: string;
 function DocumentResourcesOf(Document: TDocument): TDocumentResources;
 { Frees the document's resources (when the document goes). }
 procedure FreeDocumentResources(Document: TDocument);
@@ -222,11 +234,51 @@ procedure ForgetElementImageProvider(Provider: TElementImageProvider);
 implementation
 
 uses
+  SysUtils,
   Web.Style.DocumentSheets,
   Web.Paint.AnimatedImages;
 
 var
   AllResources: array of TDocumentResources;
+
+function ResourceMemoryReport: string;
+var
+  Index, Item, Images: Integer;
+  Nodes, Pixels, Largest: Int64;
+  Node: TNode;
+  Image: TImage;
+begin
+  Nodes := 0;
+  Pixels := 0;
+  Largest := 0;
+  Images := 0;
+  for Index := 0 to High(AllResources) do
+    with AllResources[Index] do
+    begin
+      Node := FDocument;
+      while Node <> nil do
+      begin
+        Inc(Nodes);
+        Node := Node.NextInShadowIncludingTree(FDocument);
+      end;
+      for Item := 0 to High(FElementImages) + Length(FUrlImages) do
+      begin
+        if Item <= High(FElementImages) then
+          Image := FElementImages[Item].Image
+        else
+          Image := FUrlImages[Item - Length(FElementImages)].Image;
+        if Image = nil then
+          Continue;
+        Inc(Images);
+        Inc(Pixels, Int64(Image.Width) * Image.Height * 4);
+        if Int64(Image.Width) * Image.Height * 4 > Largest then
+          Largest := Int64(Image.Width) * Image.Height * 4;
+      end;
+    end;
+  Result := 'documents ' + IntToStr(Length(AllResources)) + ', nodes ' + IntToStr(Nodes) + ', images ' +
+    IntToStr(Images) + ' holding ' + IntToStr(Pixels div 1024) + ' kB of pixels (largest ' +
+    IntToStr(Largest div 1024) + ' kB)';
+end;
 
 function DocumentResourcesOf(Document: TDocument): TDocumentResources;
 var
@@ -605,6 +657,12 @@ procedure TDocumentResources.RequestImports(Sheet: TCssStyleSheet; Owner: TEleme
 begin
   if Assigned(FOnImportsNeeded) then
     FOnImportsNeeded(Sheet, Owner);
+end;
+
+procedure TDocumentResources.SheetObjectRetiring(Item: TObject);
+begin
+  if Assigned(FOnSheetObjectRetiring) then
+    FOnSheetObjectRetiring(Item);
 end;
 
 procedure TDocumentResources.SetElementImageProvider(Element: TElement; Provider: TElementImageProvider);

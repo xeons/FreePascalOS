@@ -158,9 +158,9 @@ begin
     Result := EmptyExtent;
 end;
 
-{ How far a filter's blurs spread its content (CSS px): the three box
-  blurs of a Gaussian reach less than three standard deviations, and a
-  pixel or two for rounding. }
+{ How far a filter's blurs and drop shadows spread its content (CSS px):
+  the three box blurs of a Gaussian reach less than three standard
+  deviations, and a pixel or two for rounding. }
 function FilterSpread(const Operations: TFilterOperations): Single;
 var
   Index: Integer;
@@ -168,7 +168,10 @@ begin
   Result := 0;
   for Index := 0 to High(Operations) do
     if Operations[Index].Kind = foBlur then
-      Result := Result + 3 * Operations[Index].Amount + 2;
+      Result := Result + 3 * Operations[Index].Amount + 2
+    else if Operations[Index].Kind = foDropShadow then
+      Result := Result + Max(Abs(Operations[Index].OffsetX), Abs(Operations[Index].OffsetY)) +
+        3 * Operations[Index].Amount + 2;
 end;
 
 function SpreadExtent(const Content: TGroupExtent; Spread: Single): TGroupExtent;

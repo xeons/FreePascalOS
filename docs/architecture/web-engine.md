@@ -486,7 +486,9 @@ Subresources, each delaying the load event while it loads:
   pixel ratio; fetched with image sniffing, decoded by libimage on a
   worker thread (at most 3 at once, the rest waiting; on the page thread
   when no thread can be had) (orientation, sRGB), scaled down there when larger than
-  twice the width and height attributes at the pixel ratio (or than
+  twice the width and height attributes at the pixel ratio (without
+  them, than `UnsizedImageSide`, 2048 CSS pixels at the pixel ratio: a
+  product photo of 46 MB decoded is 9.7 MB; never more than
   MaximumImageSide); the natural size is the original's over the chosen
   density. load or error at the element; loading=lazy waits for
   `LoadLazyImage`: a web view (settings' `LazyImagesByView`, which
@@ -504,7 +506,8 @@ Subresources, each delaying the load event while it loads:
   back to the formats that are.
 - Fonts (`Web.Loading.Fonts`): @font-face src lists (url() and format();
   local() is the sink's), the first supported source fetched in CORS
-  mode, the next tried on failure; the bytes go to the sink.
+  mode, the next tried on failure; the bytes go to the sink. Linked
+  and `<style>` sheets alike, with their imports (web-layout.md).
 - The favicon (`Web.Loading.Icons`): after parsing, the link rel=icon
   whose sizes fit 16 CSS pixels at the pixel ratio best (else any, else
   the last), or /favicon.ico; decoded and handed to the observer (an
@@ -694,9 +697,17 @@ DOMStringMap, CSSStyleDeclaration's indices) have exotic wrappers
 platform objects do, with the named property visibility rules,
 `[LegacyUnenumerableNamedProperties]` and `[LegacyOverrideBuiltIns]`.
 Interface objects are made when first needed (a wrapper of the
-interface, or a script reading its name, which is an accessor on the
-global object until then), parents first; the window's members are the
-global object's own and its prototype becomes Window.prototype.
+interface, or a script reading its name), parents first; the window's
+members are the global object's own and its prototype becomes
+Window.prototype. Members are made on first use too
+(`Js.LazyMembers`): each interface has a member table built once for
+the process (`TInterfaceMemberTable`: operations, attributes, event
+handlers, constants and stringifiers by name) that its prototype
+carries, the window's on the global object, and the interface names a
+table on the global object (`TInterfaceNameTable`) whose member makes
+the interface; static members and constants go on the constructor at
+once. A frame realm went from 1938 native functions and 1310 accessor
+pairs (808 kB of script heap) to 782 and 567 (545 kB).
 
 **Wrappers and lifetime** (`Web.Bindings.Context`). A wrapper is a
 `TBindingWrapper` (a host object) whose native object is a node, an
@@ -767,6 +778,28 @@ History and Navigator; TextEncoder and TextDecoder over libweb's decoders
 `Url.*`; MutationObserver and MutationRecord. console and queueMicrotask
 are libjavascript's (console output goes to the context's
 OnConsoleMessage).
+
+**Named access** (`Web.Bindings.NamedAccess`, `Web.Dom.NamedElements.inc`).
+The document keeps a name map beside its id map: its connected embed,
+form, iframe, img and object elements under their name, and object
+elements (and img elements that have a name) under their id, kept up to
+date as elements connect, disconnect and change their id or name.
+`window.foo` (the named properties object, `Web.Bindings.WindowNames`)
+answers from both maps: any element by id, embed, form, img and object
+by name (an iframe's name is its window, an own property of the
+window). `document.foo` is HTMLDocument's named getter
+([LegacyOverrideBuiltIns], so `<form name=title>` hides document.title,
+as in other browsers; a single iframe gives its window). Several
+elements by one name are a live HTMLCollection. The document wrapper is
+then a legacy platform object that is asked about every property it is
+read for: a 4096-bit filter of the names the document ever had, by the
+hash libjavascript keeps on each key, turns most reads away without a
+call. A form's named getter gives its controls by id or name (a
+RadioNodeList with value for several, also from
+HTMLFormControlsCollection.namedItem), then its img elements, and its
+indexed getter its controls; the form's control list is kept until the
+DOM changes, as script reads form members in bursts. Not done: a form's
+past names map.
 
 **MutationObserver** (`Web.Bindings.MutationObservers`) takes the
 document observer's records: registrations (an observer, a node, the
@@ -861,8 +894,9 @@ URL of the document whose script called it (relative URLs written into
 an about:blank frame resolve against its opener). Event handler IDL
 attributes and content attributes (`Web.Bindings.EventHandlers`) keep
 their functions in the target wrapper's handler slot; a content
-attribute is compiled as the body of `function on<type>(event)` when
-first needed and again after it changes; each target registers one
+attribute is compiled as the body of `function on<type>(event)` (made
+inside with statements over the document, the form owner and the element,
+the handler's scope chain) when first needed and again after it changes; each target registers one
 listener per handler type, keeping its place among the listeners;
 returning false cancels. `ParseDocument(Html)` parses a whole page with
 its scripts, then fires readystatechange, DOMContentLoaded and the
@@ -1064,7 +1098,12 @@ they did not arrive (on the host as well as in QEMU: webbrowse quit
 before the timeouts). Frames are also found by name: window[name] and
 frames[name] (`UpdateFrameIndices` defines them below the window's own
 properties; cross-origin views answer them), which reCAPTCHA's challenge
-frame uses to reach its anchor. A frame's window
+frame uses to reach its anchor. The open frames in tree order
+(`TBindingContext.FrameAt`) are kept while the DOM and the frames are
+as they were, and a name is looked for among them unsorted unless
+several frames share it: britannica.com's measurement script reads its
+ad frames' windows by name, and sorting them on every read held one of
+its tasks for ten seconds. A frame's window
 is closed when its document is left (contentWindow is then the next
 document's) and freed with its top-level context. The global object's
 index properties follow its frames (`UpdateFrameIndices`). A
@@ -1142,7 +1181,7 @@ error) over `TScriptEnvironment`:
 | 72-selection | Range.getClientRects and getBoundingClientRect (the layout's line fragments of the text in the range, the boxes of the elements in it: `TScriptLayout.TextRects`); selectionchange, once a task for any number of changes |
 | 74-cssom | CSSStyleSheet.replace (replaceSync, then a settled promise) |
 | 75-observers | IntersectionObserver and ResizeObserver (checked after observe() and every 200 ms while something is observed) |
-| 79-media-elements | the media element API without playback: load() with a source fails as an unsupported one (error event, MediaError 4, NETWORK_NO_SOURCE), play() rejects with NotSupportedError, canPlayType() is "", volume, muted and the rates are kept; TimeRanges are empty; videoWidth and videoHeight are 0 (no metadata) |
+| 79-media-elements | the media element API without playback: load() with a source fails as an unsupported one (error event, MediaError 4, NETWORK_NO_SOURCE), play() rejects with NotSupportedError, canPlayType() is "", volume, muted and the rates are kept; TimeRanges are empty; videoWidth and videoHeight are 0 (no metadata); hCaptcha's video tasks (`vlas`) fail here, and the widget asks for another task until it gets an image one |
 | 80-structured-serialize | StructuredSerializeForStorage and StructuredDeserialize to and from bytes (see "IndexedDB, the Cache API and navigator.storage") |
 | 81-indexeddb-keys | IndexedDB keys as byte strings that sort as keys, key paths, IDBKeyRange |
 | 82-indexeddb-backend | the requests to the storage service and their replies, its notices, tasks that are never clamped |
@@ -1158,7 +1197,12 @@ The environment hooks they use (`Web.ScriptEnvironment`):
 `TScriptFetchSink`, and `Layout`, a `TScriptLayout` that answers geometry
 and computed values (`Web.Script.Layout` answers from a
 `TDocumentLayout` after bringing it up to date; the web view and
-webbrowse set one). The page environment implements them: navigation
+webbrowse set one). innerText asks it too (`TScriptLayout.InnerText`:
+`Web.Layout.RenderedText` runs HTML's rendered text collection steps
+over the boxes, so author CSS's display: none and visibility, a closed
+details and white-space count; an element that is not rendered gives
+its text content; without a layout the binding falls back to the text
+without script, style, noscript and template). The page environment implements them: navigation
 timing from `TLoadingContext.Times` (the navigable notes the navigation
 start, response start and protocol, the loader DOM interactive, the
 DOMContentLoaded and load events; the window's time origin is the
@@ -1214,6 +1258,16 @@ from the page's: a press in the frame starts a selection over the
 frame's layout and painter, found by its document each time, so a frame
 that navigates or goes away ends it; copying takes it, and it is drawn
 clipped to the frame (`WebView.Engine.FrameSelection.inc`).
+
+**The details element.** A summary's activation behavior (the user's
+click in the web view, a script's click()) only toggles the details'
+open attribute. The attribute changed steps (`TScriptDocumentObserver.
+AttributeChanged`) hand each change of the attribute's presence to
+`platform/79-details.js`, which queues a task firing a ToggleEvent
+(oldState, newState); a change while one is queued cancels it and the
+new one keeps its old state, so opening and closing in one task fires
+one toggle ("closed" to "closed"), as HTML's details toggle task
+tracker says. The name attribute's exclusive groups are not done.
 
 The user agent is `Mozilla/5.0 (X11; FreePascalOS x86_64)
 AppleWebKit/537.36 (KHTML, like Gecko) libweb/1.0 Safari/537.36`
@@ -1296,7 +1350,12 @@ tree order from a list kept until the tree changes (`TreeOrderSheets`),
 not from a walk of the document per length or item read: an obfuscated
 script on an online shop's pages reads every rule of every sheet
 (styleSheets[i].cssRules[j].cssText) ten thousand times a second, and
-those walks were 17% of its page's time.
+those walks were 17% of its page's time. For the same script a style
+rule without child rules keeps its cssText until its declarations
+change (a declaration block counts its changes, `Version`) or
+selectorText replaces its selectors (`TCssStyleRule.CssText`), and a
+selector list, which does not change once parsed, keeps its text:
+serializing was 6% of the page thread's samples, now under 1%.
 document.styleSheets, a style or link element's sheet, CSSStyleSheet
 (cssRules, insertRule, deleteRule, the legacy rules, addRule and
 removeRule, replaceSync, replace, the constructor with baseURL, media
@@ -1320,7 +1379,7 @@ declaration block in place (the index points at it). Removed rules,
 replaced selectors and sheets of removed or reparsed `<style>` elements
 are retired and freed once the engine has indexed again.
 
-**Not done yet**: the event handler scope chain (form, document),
+**Not done yet**:
 TreeWalker, `<object>` and `<embed>` documents, frameset
 layout (`<frame>` loads but is laid out as an inline replaced box),
 module workers, synchronous
@@ -1425,8 +1484,7 @@ fills the screen with the page alone) and locks the pointer through the
 display server (see the web view and the display server's pointer
 lock); Escape leaves the lock, else fullscreen.
 
-**Not done yet**: the event handler scope chain (form, document),
-rejectionhandled (unhandledrejection fires: a task per promise left
+**Not done yet**: rejectionhandled (unhandledrejection fires: a task per promise left
 rejected at a checkpoint, `natives.onUnhandledRejection`), TreeWalker, `<object>` and `<embed>`
 documents, frameset layout (`<frame>` loads but is laid out as an
 inline replaced box), shared and service workers, synchronous

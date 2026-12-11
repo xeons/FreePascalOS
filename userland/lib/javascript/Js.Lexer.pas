@@ -130,7 +130,13 @@ type
 
   TJsLexer = class
   private
+    { The text lexed: the whole source, or a window of it starting after
+      FBase units (a lazy function's own text). FText is indexed by
+      positions in the whole source (1-based) and FLength is the last
+      position in the window. }
     FSource: UnicodeString;
+    FBase: Integer;
+    FText: PWideChar;
     FLength: Integer;
     FPosition: Integer;
     FLine: Integer;
@@ -167,6 +173,9 @@ type
     procedure ScanPunctuator(var Token: TJsToken);
   public
     constructor Create(const Source: UnicodeString);
+    { Lexes Window, the units of a source after its first Base: positions
+      are the whole source's (a lazy function parsed from its own text). }
+    constructor CreateWindow(const Window: UnicodeString; Base: Integer);
     procedure Next(out Token: TJsToken);
     { Rescans from Token's start as a regular expression literal. }
     procedure ScanRegExp(var Token: TJsToken);
@@ -190,7 +199,6 @@ type
     { The name is a reserved word (spelled with an escape it is still
       reserved, 12.7.2). }
     function IsReservedName(Name: Integer): Boolean; inline;
-    property Source: UnicodeString read FSource;
     { Interned names, by a token's Name. }
     property Names: TJsNameList read FNames;
   end;
@@ -210,6 +218,9 @@ uses
   Character;
 
 const
+  { What an empty source's text points at: its terminating zero. }
+  EmptyText: WideChar = #0;
+
   KeywordTexts: array[tkBreak..tkWith] of UnicodeString = (
     'break', 'case', 'catch', 'class', 'const', 'continue', 'debugger',
     'default', 'delete', 'do', 'else', 'enum', 'export', 'extends', 'false',
@@ -389,10 +400,20 @@ end;
 
 constructor TJsLexer.Create(const Source: UnicodeString);
 begin
+  CreateWindow(Source, 0);
+end;
+
+constructor TJsLexer.CreateWindow(const Window: UnicodeString; Base: Integer);
+begin
   inherited Create;
-  FSource := Source;
-  FLength := Length(Source);
-  FPosition := 1;
+  FSource := Window;
+  FBase := Base;
+  if Window = '' then
+    FText := PWideChar(@EmptyText) - 1 - Base
+  else
+    FText := PWideChar(FSource) - 1 - Base;
+  FLength := Base + Length(Window);
+  FPosition := Base + 1;
   FLine := 1;
   FLineStart := 1;
   if WordsLexer <> nil then
@@ -400,8 +421,8 @@ begin
   else
     InternWords;
   { A #! line at the very start is a comment. }
-  if (FLength >= 2) and (FSource[1] = '#') and (FSource[2] = '!') then
-    while (FPosition <= FLength) and not IsLineTerminator(FSource[FPosition]) do
+  if (Base = 0) and (FLength >= 2) and (FText[1] = '#') and (FText[2] = '!') then
+    while (FPosition <= FLength) and not IsLineTerminator(FText[FPosition]) do
       Inc(FPosition);
 end;
 
@@ -413,14 +434,14 @@ end;
 function TJsLexer.Peek(Offset: Integer): WideChar;
 begin
   if FPosition + Offset <= FLength then
-    Result := FSource[FPosition + Offset]
+    Result := FText[FPosition + Offset]
   else
     Result := #0;
 end;
 
 function TJsLexer.SourceText(Start, Finish: Integer): UnicodeString;
 begin
-  Result := Copy(FSource, Start, Finish - Start);
+  Result := Copy(FSource, Start - FBase, Finish - Start);
 end;
 
 procedure TJsLexer.SavePosition(out Position, Line, LineStart: Integer);
@@ -479,7 +500,7 @@ var
   Entry, Index: Integer;
   Text, Name: PWideChar;
 begin
-  Text := @FSource[Start];
+  Text := @FText[Start];
   Mask := LongWord(Length(FNameSlots) - 1);
   Slot := Hash and Mask;
   while True do
@@ -526,7 +547,7 @@ end;
 function TJsLexer.AddName(Start, Count: Integer; Hash: LongWord): Integer;
 begin
   Result := NewNameEntry(Hash);
-  SetString(FNames[Result], PWideChar(@FSource[Start]), Count);
+  SetString(FNames[Result], PWideChar(@FText[Start]), Count);
   if FNameCount * 2 > Length(FNameSlots) then
     GrowNameSlots
   else
@@ -605,10 +626,10 @@ procedure TJsLexer.SkipComment;
 var
   Character: WideChar;
 begin
-  Character := FSource[FPosition];
+  Character := FText[FPosition];
   if (Character = '/') and (Peek(1) = '/') then
   begin
-    while (FPosition <= FLength) and not IsLineTerminator(FSource[FPosition]) do
+    while (FPosition <= FLength) and not IsLineTerminator(FText[FPosition]) do
       Inc(FPosition);
   end
   else if (Character = '/') and (Peek(1) = '*') then
@@ -618,7 +639,7 @@ begin
     begin
       if FPosition > FLength then
         Fail('Unterminated comment');
-      Character := FSource[FPosition];
+      Character := FText[FPosition];
       if (Character = '*') and (Peek(1) = '/') then
       begin
         Inc(FPosition, 2);
@@ -639,7 +660,7 @@ begin
     ((Character = '-') and (Peek(1) = '-') and (Peek(2) = '>') and (FNewline or (FPosition = 1))) then
   begin
     { An HTML-like comment (Annex B). }
-    while (FPosition <= FLength) and not IsLineTerminator(FSource[FPosition]) do
+    while (FPosition <= FLength) and not IsLineTerminator(FText[FPosition]) do
       Inc(FPosition);
   end;
 end;
@@ -651,7 +672,7 @@ var
 begin
   while FPosition <= FLength do
   begin
-    Character := FSource[FPosition];
+    Character := FText[FPosition];
     if Ord(Character) < 128 then
     begin
       case SpaceClasses[Ord(Character)] of
@@ -712,7 +733,7 @@ begin
   Result := -1;
   if FPosition > FLength then
     Fail('Unterminated string');
-  Character := FSource[FPosition];
+  Character := FText[FPosition];
   Inc(FPosition);
   case Character of
     'n': Result := 10;
@@ -833,7 +854,7 @@ var
 begin
   Start := FPosition;
   Position := Start;
-  Text := PWideChar(FSource) - 1;
+  Text := FText;
   Hash := HashOffset;
   {$push}{$R-}{$Q-}
   while Position <= FLength do
@@ -870,7 +891,7 @@ begin
   Name := '';
   while FPosition <= FLength do
   begin
-    Character := FSource[FPosition];
+    Character := FText[FPosition];
     if Character = '\' then
     begin
       Inc(FPosition);
@@ -919,16 +940,16 @@ begin
   Start := FPosition;
   Index := FPosition;
   Value := 0;
-  while (Index <= FLength) and (FSource[Index] >= '0') and (FSource[Index] <= '9') do
+  while (Index <= FLength) and (FText[Index] >= '0') and (FText[Index] <= '9') do
   begin
-    Value := Value * 10 + (Ord(FSource[Index]) - Ord('0'));
+    Value := Value * 10 + (Ord(FText[Index]) - Ord('0'));
     Inc(Index);
   end;
-  if (Index - Start > 15) or ((FSource[Start] = '0') and (Index - Start > 1)) then
+  if (Index - Start > 15) or ((FText[Start] = '0') and (Index - Start > 1)) then
     Exit;
   if Index <= FLength then
   begin
-    Character := FSource[Index];
+    Character := FText[Index];
     case Character of
       '.', '_', '$', '\', 'a'..'z', 'A'..'Z':
         Exit;
@@ -957,7 +978,7 @@ var
     LastWasSeparator := True;
     while FPosition <= FLength do
     begin
-      Character := FSource[FPosition];
+      Character := FText[FPosition];
       if Character = '_' then
       begin
         if LastWasSeparator then
@@ -1070,8 +1091,8 @@ begin
     end;
     Token.Number := Value;
   end;
-  if (FPosition <= FLength) and (IsIdentifierStart(Ord(FSource[FPosition])) or
-    ((FSource[FPosition] >= '0') and (FSource[FPosition] <= '9'))) then
+  if (FPosition <= FLength) and (IsIdentifierStart(Ord(FText[FPosition])) or
+    ((FText[FPosition] >= '0') and (FText[FPosition] <= '9'))) then
     Fail('Invalid or unexpected token');
 end;
 
@@ -1085,8 +1106,8 @@ begin
     Inc(First, 2);
   { Up to the n. }
   for Index := First to Token.Finish - 2 do
-    if FSource[Index] <> '_' then
-      Digits := Digits + FSource[Index];
+    if FText[Index] <> '_' then
+      Digits := Digits + FText[Index];
 end;
 
 { Strings }
@@ -1101,7 +1122,7 @@ begin
   begin
     if FPosition > FLength then
       Fail('Unterminated string');
-    Character := FSource[FPosition];
+    Character := FText[FPosition];
     if Character = Quote then
       Break;
     if Character = '\' then
@@ -1126,7 +1147,7 @@ var
 begin
   if not Token.HasEscape then
   begin
-    SetString(Text, PWideChar(@FSource[Token.Start + 1]), Token.Finish - Token.Start - 2);
+    SetString(Text, PWideChar(@FText[Token.Start + 1]), Token.Finish - Token.Start - 2);
     Exit;
   end;
   SavePosition(SavedPosition, SavedLine, SavedLineStart);
@@ -1136,9 +1157,9 @@ begin
   Start := FPosition;
   while FPosition < Token.Finish - 1 do
   begin
-    if FSource[FPosition] = '\' then
+    if FText[FPosition] = '\' then
     begin
-      Text := Text + Copy(FSource, Start, FPosition - Start);
+      Text := Text + Copy(FSource, Start - FBase, FPosition - Start);
       Inc(FPosition);
       CodePoint := ScanEscape(Scratch, False);
       if CodePoint >= 0 then
@@ -1148,7 +1169,7 @@ begin
     else
       Inc(FPosition);
   end;
-  Text := Text + Copy(FSource, Start, Token.Finish - 1 - Start);
+  Text := Text + Copy(FSource, Start - FBase, Token.Finish - 1 - Start);
   RestorePosition(SavedPosition, SavedLine, SavedLineStart);
 end;
 
@@ -1157,7 +1178,7 @@ const
   Directive: UnicodeString = 'use strict';
 begin
   Result := (Token.Kind = tkString) and (Token.Finish - Token.Start = Length(Directive) + 2) and
-    (CompareWord(FSource[Token.Start + 1], Directive[1], Length(Directive)) = 0);
+    (CompareWord(FText[Token.Start + 1], Directive[1], Length(Directive)) = 0);
 end;
 
 { Templates }
@@ -1175,7 +1196,7 @@ begin
   begin
     if FPosition > FLength then
       Fail('Unterminated template literal');
-    Character := FSource[FPosition];
+    Character := FText[FPosition];
     if Character = '`' then
     begin
       Inc(FPosition);
@@ -1254,7 +1275,7 @@ begin
     Finish := Token.Finish - 2;
   if not Token.HasEscape then
   begin
-    SetString(Cooked, PWideChar(@FSource[Token.Start + 1]), Finish - Token.Start - 1);
+    SetString(Cooked, PWideChar(@FText[Token.Start + 1]), Finish - Token.Start - 1);
     Raw := Cooked;
     Exit;
   end;
@@ -1265,7 +1286,7 @@ begin
   FPosition := Token.Start + 1;
   while FPosition < Finish do
   begin
-    Character := FSource[FPosition];
+    Character := FText[FPosition];
     if Character = '\' then
     begin
       RawStart := FPosition;
@@ -1273,12 +1294,12 @@ begin
       CodePoint := ScanEscape(Scratch, True);
       if CodePoint >= 0 then
         Cooked := Cooked + CodePointText(CodePoint);
-      Raw := Raw + NormalizeLineEnds(Copy(FSource, RawStart, FPosition - RawStart));
+      Raw := Raw + NormalizeLineEnds(Copy(FSource, RawStart - FBase, FPosition - RawStart));
       Continue;
     end;
     if Character = #13 then
     begin
-      if (FPosition + 1 < Finish) and (FSource[FPosition + 1] = #10) then
+      if (FPosition + 1 < Finish) and (FText[FPosition + 1] = #10) then
         Inc(FPosition);
       Character := #10;
     end;
@@ -1300,13 +1321,13 @@ begin
   InClass := False;
   while True do
   begin
-    if (FPosition > FLength) or IsLineTerminator(FSource[FPosition]) then
+    if (FPosition > FLength) or IsLineTerminator(FText[FPosition]) then
       Fail('Invalid regular expression: missing /');
-    Character := FSource[FPosition];
+    Character := FText[FPosition];
     Inc(FPosition);
     if Character = '\' then
     begin
-      if (FPosition > FLength) or IsLineTerminator(FSource[FPosition]) then
+      if (FPosition > FLength) or IsLineTerminator(FText[FPosition]) then
         Fail('Invalid regular expression: missing /');
       Inc(FPosition);
       Continue;
@@ -1319,7 +1340,7 @@ begin
       Break;
   end;
   Token.FlagsStart := FPosition;
-  while (FPosition <= FLength) and IsIdentifierPart(Ord(FSource[FPosition])) do
+  while (FPosition <= FLength) and IsIdentifierPart(Ord(FText[FPosition])) do
     Inc(FPosition);
   Token.Kind := tkRegExp;
   Token.Finish := FPosition;
@@ -1327,8 +1348,8 @@ end;
 
 procedure TJsLexer.DecodeRegExp(const Token: TJsToken; var Body, Flags: UnicodeString);
 begin
-  Body := Copy(FSource, Token.Start + 1, Token.FlagsStart - Token.Start - 2);
-  Flags := Copy(FSource, Token.FlagsStart, Token.Finish - Token.FlagsStart);
+  Body := Copy(FSource, Token.Start + 1 - FBase, Token.FlagsStart - Token.Start - 2);
+  Flags := Copy(FSource, Token.FlagsStart - FBase, Token.Finish - Token.FlagsStart);
 end;
 
 { Punctuators }
@@ -1350,7 +1371,7 @@ begin
   BestLength := 0;
   Next1 := Peek(1);
   { The longest punctuator starting here. }
-  case FSource[FPosition] of
+  case FText[FPosition] of
     '{': Take(tkLeftBrace, 1);
     '}': Take(tkRightBrace, 1);
     '(': Take(tkLeftParen, 1);
@@ -1533,7 +1554,7 @@ begin
     Token.Finish := FPosition;
     Exit;
   end;
-  Character := FSource[FPosition];
+  Character := FText[FPosition];
   case Character of
     'a'..'z', 'A'..'Z', '$', '_', '\':
       ScanIdentifier(Token);
@@ -1549,8 +1570,8 @@ begin
     '#':
       begin
         Inc(FPosition);
-        if (FPosition <= FLength) and (IsIdentifierStart(Ord(FSource[FPosition])) or (FSource[FPosition] = '\') or
-          ((FSource[FPosition] >= #$D800) and (FSource[FPosition] <= #$DBFF))) then
+        if (FPosition <= FLength) and (IsIdentifierStart(Ord(FText[FPosition])) or (FText[FPosition] = '\') or
+          ((FText[FPosition] >= #$D800) and (FText[FPosition] <= #$DBFF))) then
         begin
           ScanIdentifier(Token);
           Token.Kind := tkPrivateName;

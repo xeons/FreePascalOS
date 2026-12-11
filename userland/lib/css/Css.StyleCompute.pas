@@ -32,9 +32,10 @@
   units against the viewport; container units fall back to the small
   viewport), percentages stay, currentcolor stays except in 'color',
   var() is substituted, 'inherit', 'initial' and 'unset' are applied,
-  display is blockified for floats, absolutely positioned boxes and
-  the root, and a border or outline whose style is none or hidden has
-  a width of 0.
+  display is blockified for floats, absolutely positioned boxes, flex
+  and grid items and the root, overflow's visible or clip on one axis
+  becomes auto or hidden beside a scrolling other axis, and a border or
+  outline whose style is none or hidden has a width of 0.
 
   A group nothing was declared for is not rebuilt: the element takes
   the parent's struct (inherited groups) or the initial one. Rebuilt
@@ -63,6 +64,8 @@ type
   TCssComputeContext = record
     Parent: TCssComputedStyle;
     IsRoot: Boolean;
+    { The parent is a flex or grid container (Parent.BlockifiesChildren). }
+    ParentBlockifies: Boolean;
     ParentFontSize, FontSize, RootFontSize: Double;
     LineHeight, RootLineHeight: Double;
     ViewportWidth, ViewportHeight: Double;
@@ -787,6 +790,52 @@ begin
   inherited Destroy;
 end;
 
+{ Flex and grid containers blockify their children, and so does the
+  legacy -webkit-box, laid out as flex, unless it clamps lines (then it
+  is a block container: Web.Layout.LineClamp); so does display: contents
+  inside one, whose children are the container's items. }
+function ChildrenAreBlockified(Style: TCssComputedStyle; ParentBlockifies: Boolean): Boolean;
+var
+  Display: TCssKeyword;
+  Clamp: PCssComputedValue;
+begin
+  Display := Style.Keyword(cpDisplay);
+  if KeywordIn(Display, [kwWebkitBox, kwWebkitInlineBox]) then
+  begin
+    Clamp := Style.Value(cpWebkitLineClamp);
+    Exit(not (KeywordIn(Style.Keyword(cpWebkitBoxOrient), [kwVertical, kwBlockAxis]) and
+      (Clamp^.Kind in [cvInteger, cvNumber]) and (Clamp^.Number >= 1)));
+  end;
+  Result := KeywordIn(Display, [kwFlex, kwInlineFlex, kwGrid, kwInlineGrid]) or
+    ((Display = kwContents) and ParentBlockifies);
+end;
+
+{ overflow-x and overflow-y: when one is neither visible nor clip, the
+  other's visible computes to auto and its clip to hidden (a box cannot
+  scroll on one axis and spill out on the other). }
+procedure FixOverflowPair(OverflowX, OverflowY: PCssComputedValue);
+
+  procedure Adjust(Value: PCssComputedValue);
+  begin
+    case KeywordOfComputed(Value^) of
+      kwVisible: Value^ := ComputedKeyword(kwAuto);
+      kwClip: Value^ := ComputedKeyword(kwHidden);
+    end;
+  end;
+
+var
+  ScrollsX, ScrollsY: Boolean;
+begin
+  if (OverflowX^.Kind <> cvKeyword) or (OverflowY^.Kind <> cvKeyword) then
+    Exit;
+  ScrollsX := not KeywordIn(KeywordOfComputed(OverflowX^), [kwVisible, kwClip]);
+  ScrollsY := not KeywordIn(KeywordOfComputed(OverflowY^), [kwVisible, kwClip]);
+  if ScrollsX and not ScrollsY then
+    Adjust(OverflowY)
+  else if ScrollsY and not ScrollsX then
+    Adjust(OverflowX);
+end;
+
 procedure ApplyFixups(Struct: PCssStyleStruct; var Context: TCssComputeContext);
 const
   WidthOf: array[0..3] of TCssPropertyId = (cpBorderTopWidth, cpBorderRightWidth, cpBorderBottomWidth,
@@ -819,12 +868,13 @@ begin
       SnapBorderWidth(StructValue(Struct, PropertySlot(cpColumnRuleWidth))^, Context.Resolution);
     pgBox:
       begin
+        FixOverflowPair(StructValue(Struct, PropertySlot(cpOverflowX)), StructValue(Struct, PropertySlot(cpOverflowY)));
         Display := StructValue(Struct, PropertySlot(cpDisplay));
         Position := StructValue(Struct, PropertySlot(cpPosition));
         FloatValue := StructValue(Struct, PropertySlot(cpFloat));
         if KeywordIn(KeywordOfComputed(Position^), [kwAbsolute, kwFixed]) then
           FloatValue^ := ComputedKeyword(kwNone);
-        Blockify := Context.IsRoot or not IsComputedKeyword(FloatValue^, kwNone) or
+        Blockify := Context.IsRoot or Context.ParentBlockifies or not IsComputedKeyword(FloatValue^, kwNone) or
           KeywordIn(KeywordOfComputed(Position^), [kwAbsolute, kwFixed]);
         if Blockify then
         begin
@@ -1085,6 +1135,7 @@ begin
     Context := Default(TCssComputeContext);
     Context.Parent := Parent;
     Context.IsRoot := IsRoot;
+    Context.ParentBlockifies := (Parent <> nil) and Parent.BlockifiesChildren;
     Context.ContainerSizes := FContainerSizes;
     Context.ViewportWidth := FEnvironment.Width;
     Context.ViewportHeight := FEnvironment.Height;
@@ -1199,7 +1250,7 @@ begin
         InheritedStruct := Parent.Structs[Group]
       else
         InheritedStruct := FInitial[Group];
-      AnySet := (Group = pgBox) and IsRoot;
+      AnySet := (Group = pgBox) and (IsRoot or Context.ParentBlockifies);
       for Slot := 0 to GroupSize(Group) - 1 do
         if Cascaded.Values[PropertyAtSlot(Group, Slot)] <> nil then
         begin
@@ -1265,6 +1316,7 @@ begin
       FCache.Intern(Struct);
       Result.Structs[Group] := Struct;
     end;
+    Result.BlockifiesChildren := ChildrenAreBlockified(Result, Context.ParentBlockifies);
   finally
     for Index := 0 to Resolved.Count - 1 do
       Resolved.Values[Index].Release;

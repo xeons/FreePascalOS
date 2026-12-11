@@ -964,9 +964,7 @@ begin
   Result.Instructions := Copy(FInstructions, 0, FCount);
   Result.Constants := Copy(FConstants, 0, FConstantCount);
   Result.Functions := Copy(FFunctions, 0, FFunctionCount);
-  SetLength(Result.Caches, FCacheCount);
-  if FCacheCount > 0 then
-    FillChar(Result.Caches[0], FCacheCount * SizeOf(TJsPropertyCache), 0);
+  Result.CacheCount := FCacheCount;
   Result.Handlers := Copy(FHandlers, 0, FHandlerCount);
   Result.Lines := Copy(FLines, 0, FLineCount);
   Result.EvalChains := Copy(FEvalChains);

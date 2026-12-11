@@ -319,7 +319,10 @@ begin
       Exit;
     NodeState := ChildState(State, Style);
     NodeState.Transform := CombineTransforms(State.Transform, ElementTransform(Node));
-    Opacity := OpacityOf(Style, cpOpacity);
+    if (Node = FDocument.Root) and FDocument.HostDrawsRootOpacity then
+      Opacity := 1
+    else
+      Opacity := OpacityOf(Style, cpOpacity);
     if Opacity <= 0 then
       Exit;
     ClipNode := ReferencedNode(FDocument, ReferenceOfUrl(Style, cpClipPath), SvgClipPath);

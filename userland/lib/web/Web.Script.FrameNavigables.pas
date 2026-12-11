@@ -93,6 +93,7 @@ type
 implementation
 
 uses
+  Web.Bindings.UrlResolution,
   Url.Records,
   Url.Parser,
   Url.Origins,
@@ -129,10 +130,10 @@ end;
 
 function TNavigableFrameEnvironment.LocationHref(Context: TObject): string;
 begin
-  if FNavigable = nil then
-    Result := TBindingContext(Context).Document.Url
+  if FNavigable <> nil then
+    Result := FNavigable.CurrentUrlText
   else
-    Result := FNavigable.CurrentUrlText;
+    Result := DocumentUrlText(TBindingContext(Context).Document);
 end;
 
 procedure TNavigableFrameEnvironment.NavigateWithBody(Context: TObject; const Url, Body, ContentType: string);

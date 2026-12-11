@@ -111,6 +111,15 @@ var
 begin
   if FLayout = nil then
     Exit;
+  { The user's scrolling: none along an axis whose viewport overflow
+    (from the root or body) is hidden or clip, as a dialog that fixes the
+    body with overflow: hidden expects. Script scrolls still move it. }
+  if not ViewportShowsBar(FLayout.Document, cpOverflowX) then
+    DeltaX := 0;
+  if not ViewportShowsBar(FLayout.Document, cpOverflowY) then
+    DeltaY := 0;
+  if (DeltaX = 0) and (DeltaY = 0) then
+    Exit;
   FLayout.GetScrollOffset(nil, ScrollX, ScrollY);
   TargetX := ScrollX + DeltaX;
   TargetY := ScrollY + DeltaY;

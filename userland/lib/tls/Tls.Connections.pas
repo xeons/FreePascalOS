@@ -31,6 +31,10 @@
   A connection fails once: the first error is kept, the matching alert
   is sent to the server if the connection still carries anything, and
   every later call returns the same error.
+
+  One thread may read while another writes (HTTP/2 does): everything
+  that sends a record takes WriteLock, so an alert or a KeyUpdate's
+  answer from the reader cannot interleave with a writer's record.
 }
 unit Tls.Connections;
 
@@ -156,6 +160,10 @@ type
     InputEnd: PtrUInt;
     { A record being sent. }
     Output: PByte;
+    { Held while a record is sealed and sent (Output, the write keys and
+      their sequence number): another thread's reader may send an alert
+      or answer a KeyUpdate while a writer is sending. Recursive. }
+    WriteLock: TRTLCriticalSection;
     { Handshake messages being put together, and how much of the front
       the last message handed out takes. }
     HandshakeBuffer: TTlsBuilder;
@@ -247,6 +255,7 @@ begin
   Connection^.Input := GetMem(InputBufferSize);
   Connection^.Output := GetMem(InputBufferSize);
   Connection^.Plain := GetMem(MaximumPlaintextLength + 256);
+  InitCriticalSection(Connection^.WriteLock);
   InitializeBuilder(Connection^.HandshakeBuffer);
   InitializeTranscript(Connection^.Transcript);
   Result := Connection;
@@ -277,6 +286,7 @@ begin
   FreeMem(Connection^.Input);
   FreeMem(Connection^.Output);
   FreeMem(Connection^.Plain);
+  DoneCriticalSection(Connection^.WriteLock);
   Finalize(Connection^);
   FreeMem(Connection);
   Connection := nil;

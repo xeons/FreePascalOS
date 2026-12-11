@@ -63,6 +63,7 @@ type
     FCount: Integer;
     FImportantCount: Integer;
     FUsesAttributes: Boolean;
+    FVersion: LongWord;
     function IndexOf(Id: TCssPropertyId; CustomName: TCssAtom): Integer;
     procedure RemoveAt(Index: Integer);
   public
@@ -82,6 +83,9 @@ type
     { CSSOM getPropertyValue (longhands and the foldable shorthands). }
     function PropertyValue(const Name: string): string;
     property Count: Integer read FCount;
+    { Changes with every declaration added, replaced or removed (what
+      caches of the block's text check). }
+    property Version: LongWord read FVersion;
     function HasImportant: Boolean;
     function HasNormal: Boolean;
     { Some value needs the element's attributes (attr()), so styles
@@ -153,6 +157,7 @@ begin
   FItems := nil;
   FCount := 0;
   FImportantCount := 0;
+  Inc(FVersion);
 end;
 
 function TCssDeclarationBlock.IndexOf(Id: TCssPropertyId; CustomName: TCssAtom): Integer;
@@ -176,6 +181,7 @@ begin
     FItems[Other] := FItems[Other + 1];
   Dec(FCount);
   FItems[FCount].Value := nil;
+  Inc(FVersion);
 end;
 
 procedure TCssDeclarationBlock.Add(Id: TCssPropertyId; Value: TCssValue; Important: Boolean;
@@ -195,6 +201,7 @@ begin
   end;
   if FCount >= Length(FItems) then
     SetLength(FItems, FCount * 2 + 4);
+  Inc(FVersion);
   FItems[FCount].Id := Id;
   FItems[FCount].Important := Important;
   FItems[FCount].Shorthand := Shorthand;

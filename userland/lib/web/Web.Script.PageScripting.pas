@@ -305,6 +305,7 @@ const
 implementation
 
 uses
+  Web.Bindings.UrlResolution,
   Web.Profiling,
   Web.Dom.Events,
   Web.Script.Natives,
@@ -497,7 +498,10 @@ end;
 
 function TPageScriptEnvironment.LocationHref(Context: TObject): string;
 begin
-  Result := FExecutor.FNavigable.CurrentUrlText;
+  if FExecutor.FNavigable <> nil then
+    Result := FExecutor.FNavigable.CurrentUrlText
+  else
+    Result := DocumentUrlText(TBindingContext(Context).Document);
 end;
 
 procedure TPageScriptEnvironment.NavigateWithBody(Context: TObject; const Url, Body, ContentType: string);

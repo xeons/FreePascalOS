@@ -49,6 +49,7 @@ procedure CreateIntrinsics(R: TJsInterpreterRealm);
 implementation
 
 uses
+  Js.LazyMembers,
   Js.Builtins.Objects,
   Js.Builtins.Functions,
   Js.Builtins.Error,
@@ -142,7 +143,8 @@ begin
       inArrayBufferPrototype, inDataViewPrototype] then
       R.Intrinsics[Intrinsic] := Plain(ObjectPrototype);
   R.Intrinsics[inTypedArrayPrototype] := Plain(ObjectPrototype);
-  R.GlobalObject := R.NewObject(ObjectPrototype);
+  { An embedder may give it members made on first use. }
+  R.GlobalObject := NewLazyMembersObject(R, ObjectPrototype);
 
   InstallObject(R);
   InstallFunction(R);

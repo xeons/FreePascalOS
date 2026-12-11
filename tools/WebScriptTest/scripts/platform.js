@@ -74,6 +74,17 @@ var digestHex = null;
 crypto.subtle.digest("SHA-256", new TextEncoder().encode("abc")).then(function (buffer) {
   digestHex = Array.from(new Uint8Array(buffer), function (b) { return (b + 256).toString(16).slice(1); }).join("");
 });
+// The other algorithms, empty input and a view into the middle of a buffer
+// (a range-check error was once reported here under -Cr builds).
+var digestHexes = {};
+function hexOf(buffer) {
+  return Array.from(new Uint8Array(buffer), function (b) { return (b + 256).toString(16).slice(1); }).join("");
+}
+var abcInside = new Uint8Array([0, 0, 0x61, 0x62, 0x63, 0]);
+[["SHA-1", new TextEncoder().encode("abc")], ["SHA-384", new TextEncoder().encode("abc")],
+ ["SHA-512", new ArrayBuffer(0)], ["SHA-256", new DataView(abcInside.buffer, 2, 3)]].forEach(function (pair) {
+  crypto.subtle.digest({ name: pair[0] }, pair[1]).then(function (buffer) { digestHexes[pair[0]] = hexOf(buffer); });
+});
 
 // Blob, File, FormData
 var blob = new Blob(["ab", new Uint8Array([99]), new Blob(["d"])], { type: "Text/Plain" });
@@ -161,6 +172,13 @@ function after() {
   check("idle callback ran", idle !== null && idle.didTimeout === false && typeof idle.timeRemaining() === "number");
   check("performance observer", observed.length === 1 && observed[0].name === "seen");
   check("digest", digestHex === "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+  check("digest: SHA-1, SHA-384, SHA-512 of nothing, SHA-256 of a view",
+    digestHexes["SHA-1"] === "a9993e364706816aba3e25717850c26c9cd0d89d" &&
+    digestHexes["SHA-384"] === "cb00753f45a35e8bb5a03d699ac65007272c32ab0eded1631a8b605a43ff5bed" +
+      "8086072ba1e7cc2358baeca134c825a7" &&
+    digestHexes["SHA-512"] === "cf83e1357eefb8bdf1542850d66d8007d620e4050b5715dc83f4a921d36ce9ce" +
+      "47d0d13c5d85f2b0ff8318d2877eec2f63b931bd47417a81a538327af927da3e" &&
+    digestHexes["SHA-256"] === "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
   check("blob text", blobText === "abcd");
   check("stream reading", streamed.join() === "a,b,true");
   check("compression streams round trip", roundTrips.sort().join() === "brotli ok,deflate ok,deflate-raw ok,gzip ok");
