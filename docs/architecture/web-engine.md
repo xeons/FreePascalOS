@@ -1079,6 +1079,11 @@ selection, and the pointer places the caret, drags a selection, selects
 a word with a double press and all with a triple one
 (`WebView.Engine.FieldPointer.inc`). The thin bars of inner scroll
 containers drag and page on a track press (`WebView.Engine.InnerBars.inc`).
+Text in a frame's document (one in the same process) is selected apart
+from the page's: a press in the frame starts a selection over the
+frame's layout and painter, found by its document each time, so a frame
+that navigates or goes away ends it; copying takes it, and it is drawn
+clipped to the frame (`WebView.Engine.FrameSelection.inc`).
 
 The user agent is `Mozilla/5.0 (X11; FreePascalOS x86_64)
 AppleWebKit/537.36 (KHTML, like Gecko) libweb/1.0 Safari/537.36`

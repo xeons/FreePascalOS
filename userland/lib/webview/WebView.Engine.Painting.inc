@@ -176,6 +176,7 @@ begin
   FSelection.Refresh;
   PaintFindHighlights(Canvas);
   PaintTextRectangles(Canvas, FSelection.Rectangles(TextViewport), WithAlpha(Theme.Selection, SelectionAlpha));
+  PaintFrameSelection(Canvas);
 end;
 
 { Where the text before Offset (UTF-16 code units) of a field's value

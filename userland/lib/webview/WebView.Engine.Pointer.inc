@@ -552,14 +552,18 @@ begin
     Exit;
   end;
   { Inside a frame its document has the focus (no element of it); its
-    text is not selected. }
+    text is selected apart (WebView.Engine.FrameSelection.inc). }
   if InFrame then
   begin
     SetFocusedElement(nil, False);
-    ClearSelection;
+    if (Hit.Node <> nil) and (Hit.Node.NodeDocument <> nil) then
+      PressInFrameText(Hit.Node.NodeDocument, X, Y)
+    else
+      ClearSelection;
     Exit;
   end;
   SetFocusedElement(nil, False);
+  EndFrameSelection;
   { The handlers above (mousedown, focus and blur) may have changed the
     document or laid it out: the place in the text is found now, in the
     index as the layout is now. }

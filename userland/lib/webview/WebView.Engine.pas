@@ -277,6 +277,13 @@ type
     { The user's selection over the page's text (the document's
       Selection both ways). }
     FSelection: TPageSelection;
+    { A selection in a frame's document (WebView.Engine.FrameSelection.inc):
+      the document (held; nil: none) and the layout and painter it is
+      attached to. }
+    FFrameSelection: TPageSelection;
+    FSelectionDocument: TDocument;
+    FFrameSelectionLayout: TDocumentLayout;
+    FFrameSelectionPainter: TDocumentPainter;
     FSelecting: Boolean;
     { Clicks in a row at one place (1 a click, 2 a double click, 3 a
       triple click): the word, then the line. }
@@ -389,6 +396,13 @@ type
     procedure TakeLayoutDamage;
     function PageHasFixedBoxes: Boolean;
     procedure PaintSelection(var Canvas: TCanvas);
+    function FrameSelectionPlace(out OriginX, OriginY: Single; out FrameLayout: TDocumentLayout): Boolean;
+    procedure BeginFrameSelection(Document: TDocument);
+    procedure EndFrameSelection;
+    function FrameTextPositionAt(X, Y: LongInt): TTextPosition;
+    procedure PressInFrameText(Document: TDocument; X, Y: LongInt);
+    function ExtendFrameSelectionTo(X, Y: LongInt): Boolean;
+    procedure PaintFrameSelection(var Canvas: TCanvas);
     { Find (WebView.Engine.Find.inc). }
     procedure EnsureHighlights;
     procedure PaintFindHighlights(var Canvas: TCanvas);
@@ -813,5 +827,6 @@ end;
 {$I WebView.Engine.FormPickers.inc}
 {$I WebView.Engine.InnerBars.inc}
 {$I WebView.Engine.FieldPointer.inc}
+{$I WebView.Engine.FrameSelection.inc}
 
 end.

@@ -44,6 +44,7 @@ begin
   FScriptLayout := TDocumentScriptLayout.Create;
   TDocumentScriptLayout(FScriptLayout).OnScrolled := @ScriptScrolled;
   FSelection := TPageSelection.Create;
+  FFrameSelection := TPageSelection.Create;
   FFieldEditor := TTextFieldEditor.Create;
   FFieldEditor.OnEdited := @FireInputEvent;
   FFieldEditor.OnSelectionMoved := @FieldSelectionMoved;
@@ -85,6 +86,7 @@ begin
   FSink.Free;
   FScriptLayout.Free;
   FSelection.Free;
+  FFrameSelection.Free;
   FFieldEditor.Free;
   FFavicon.Free;
   FSelectMenu.Free;
@@ -199,6 +201,12 @@ procedure TWebEngineView.ReleaseDocument;
 begin
   ForgetElements;
   FSelection.Attach(nil, nil, nil);
+  FFrameSelection.Attach(nil, nil, nil);
+  FFrameSelectionLayout := nil;
+  FFrameSelectionPainter := nil;
+  if FSelectionDocument <> nil then
+    FSelectionDocument.Release;
+  FSelectionDocument := nil;
   FSelecting := False;
   TDocumentScriptLayout(FScriptLayout).Layout := nil;
   TDocumentScriptLayout(FScriptLayout).Painter := nil;

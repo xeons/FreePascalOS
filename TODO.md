@@ -2765,8 +2765,8 @@ Script bindings (`Web.Bindings*`, `Web.Script*`):
       pointer fuzz test (WebLoadTest.Pointer) and webbrowse pointer steps
 - [x] DOM: TreeWalker, NodeIterator and NodeFilter (document.createTreeWalker,
       platform/71-traversal.js)
-- [ ] Web view: selecting text inside frames (a press in a frame clears the
-      selection)
+- [x] Web view: selecting text inside frames (same-process frames: a
+      selection of the frame's own, copied and drawn clipped to it)
 - [x] Web view: a field's selection drawn and made with the pointer
       (press, drag, double and triple press), the bars of inner scroll
       containers dragged and pressed (WebView.Engine.InnerBars.inc)
