@@ -763,7 +763,13 @@ only: the renderer waits, the browser and its other tabs go on.
 **Crashes and hangs.** A content process that ends without being asked
 (a crash, killed for memory, `about:crash`) is seen by the IPC thread
 when its channel breaks or its process handle signals; its exit status
-comes with the end. Each of its views shows "This tab crashed" with the
+comes with the end. The IPC thread only stops watching it: freeing its
+network service part (which waits for its fetch threads, and a lookup,
+connect or TLS handshake runs to its timeout) and reaping the process
+happen on a thread of its own (`WebView.ContentTeardown`), which then
+delivers the end, so a crashed tab does not hold up the others'
+messages; at browser exit a teardown still running is left to the
+system. Each of its views shows "This tab crashed" with the
 reason and Reload (`WebView.RecoveryPanels`), which loads the page again
 in a new process; other tabs are not touched. The manager pings every
 process once a second; one that has not answered for

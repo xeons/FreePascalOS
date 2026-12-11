@@ -30,8 +30,10 @@
   a view goes to the GUI thread's queue, which is woken with one posted
   message however much is waiting. Messages the channel would not take
   (the renderer is not reading) are sent again every few milliseconds
-  until they go. A process whose channel broke or that ended is told to
-  the GUI thread once, with its exit status, and not looked at again.
+  until they go. A process whose channel broke or that ended is not
+  looked at again; WebView.ContentTeardown frees its network part and
+  reaps it on a thread of its own, then tells the GUI thread once, with
+  its exit status.
 }
 unit WebView.ContentIo;
 
@@ -79,6 +81,7 @@ uses
   Sys.Processes,
   WebIpc.Messages,
   WebIpc.Endpoints,
+  WebView.ContentTeardown,
   WebView.NetworkService;
 
 const
@@ -106,6 +109,7 @@ begin
   Terminate;
   Wake;
   inherited Destroy;
+  DetachProcessTeardowns;
   CloseHandle(FWakeEvent);
   DoneCriticalSection(FLock);
   FProcesses.Free;
@@ -139,9 +143,6 @@ begin
 end;
 
 procedure TContentIoThread.EndProcess(Process: TContentProcess);
-var
-  Item: TContentDelivery;
-  Code: LongInt;
 begin
   EnterCriticalSection(FLock);
   try
@@ -149,21 +150,8 @@ begin
   finally
     LeaveCriticalSection(FLock);
   end;
-  { Its exchanges stop before it goes (their threads send to it). }
-  FreeAndNil(Process.Network);
-  Code := 0;
-  if WaitForProgramWithTimeout(Process.ProcessHandle, 2000, Code) <> ErrorNone then
-  begin
-    { It closed its channel but runs on: it is not ours to trust. }
-    TerminateProgram(ProcessIdOf(Process.ProcessHandle), 137);
-    if WaitForProgramWithTimeout(Process.ProcessHandle, 2000, Code) <> ErrorNone then
-      Code := -1;
-  end;
-  Process.ExitCode := Code;
-  Process.Ended := True;
-  Item := TContentDelivery.Create;
-  Item.Process := Process;
-  FOnDelivery(Item);
+  { Its fetches and the reaping may take a while: not on this thread. }
+  StartProcessTeardown(Process, FOnDelivery);
 end;
 
 function TContentIoThread.ServeProcess(Process: TContentProcess): Boolean;

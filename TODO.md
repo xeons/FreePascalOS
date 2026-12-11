@@ -2772,12 +2772,12 @@ Script bindings (`Web.Bindings*`, `Web.Script*`):
 - [ ] Web view: drawing a field's selection, dragging the bars of inner
       scroll containers, drag and drop, IME
 - [ ] Web view: lazy images near the viewport, animated images, printing
-- [ ] Browser network service: a renderer that ends tears down its
-      fetches on the single IPC thread (`WebView.ContentIo.EndProcess`
-      frees `Process.Network`, which waits for its fetch threads), and
-      connecting, DNS and handshakes cannot be cancelled, so a crashed
-      renderer can hold up delivery to every other one for up to the
-      connect timeout; move that teardown off the IPC thread
+- [x] Browser network service: a renderer that ends is torn down off
+      the IPC thread (`WebView.ContentTeardown`: its network part, whose
+      fetch threads may sit in a lookup, connect or handshake, and the
+      reaping), so a crashed renderer no longer holds up the others
+- [ ] Cancelling a fetch that is looking a name up, connecting or in a
+      TLS handshake (it runs to its timeout on its thread)
 - [x] TLS: the record layer has a write lock of its own (records, alerts
       and a KeyUpdate's answer with its key switch); TlsTest.Concurrency
 - [x] Web view: what the Firefox 3.6 chrome needs - session history lists,
