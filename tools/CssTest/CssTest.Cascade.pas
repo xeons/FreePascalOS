@@ -224,10 +224,10 @@ begin
       '  height: 10vh; min-width: 2in; line-height: 2em; outline: 3px dashed }'#10 +
       '.inner { font-size: larger; margin-right: 1rem; padding-left: calc(10px + 5%); text-indent: 2ch;'#10 +
       '  border-top-style: solid; border-top-width: 0.3px; font-weight: bolder; opacity: 150%;'#10 +
-      '  grid-area: a / b / a / b; z-index: 9999999999999 }'#10 +
+      '  grid-area: a / b / a / b; z-index: 9999999999999; overflow-x: scroll; overflow-y: visible }'#10 +
       '.leaf { font-weight: lighter; font-size: calc(1em + 2px); width: min(10px, 5%); color: currentcolor;'#10 +
       '  border-left-color: currentcolor; margin: var(--gap); grid-row: calc(2 * sign(1em) - 1) }'#10 +
-      '.floated { float: left; display: inline-flex; position: relative }'#10 +
+      '.floated { float: left; display: inline-flex; position: relative; overflow: clip auto }'#10 +
       '@media (min-width: 1000px) { .floated { z-index: 3 } }'#10 +
       '@media (max-width: 500px) { .floated { z-index: 4 } }'#10 +
       '@media (prefers-color-scheme: dark) { .floated { order: 9 } }', coAuthor);
@@ -280,6 +280,8 @@ begin
     CheckComputed(Inner, 'border', '', 'a shorthand that cannot be written is empty');
     CheckComputed(Leaf, 'margin', '20px', 'four equal sides');
     CheckComputed(Outer, 'overflow', 'visible', 'a pair of equal values');
+    CheckComputed(Inner, 'overflow', 'scroll auto', 'visible beside scroll computes to auto');
+    CheckComputed(Floated, 'overflow', 'hidden auto', 'clip beside auto computes to hidden');
     CheckComputed(Inner, 'margin-inline-end', '20px', 'a logical longhand is its physical one');
     CheckComputed(Inner, 'padding-inline', 'calc(5% + 10px) 0px', 'a logical pair');
     CheckComputed(Leaf, 'grid-row', '1', 'grid lines leave out an auto end');

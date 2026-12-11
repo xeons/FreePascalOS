@@ -86,6 +86,12 @@ data.style = "width: 3px";
 check("style PutForwards to cssText", data.style.width === "3px");
 data.style.color = "not a color";
 check("an invalid value is ignored", data.style.color === "");
+var serialized = [];
+["RED", "#ff0000", "#f008", "hsl(120, 100%, 50%)", "transparent"].forEach(function (c) {
+  data.style.color = c; serialized.push(data.style.color);
+});
+check("declared colours serialize as browsers do (keywords lowercase, the rest rgb())",
+  serialized.join(";") === "red;rgb(255, 0, 0);rgba(255, 0, 0, 0.533);rgb(0, 255, 0);transparent");
 
 check("text node data", document.createTextNode("abc").length === 3);
 var text = document.createTextNode("hello world");

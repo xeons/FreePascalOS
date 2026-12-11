@@ -329,7 +329,9 @@ are 0 when their style is none or hidden, display is blockified for
 floats, absolutely positioned boxes, the root and the children of flex
 and grid containers (`BlockifiesChildren` on the parent's style: also
 through display: contents, and for a -webkit-box that does not clamp
-lines; a change of it restyles the children), and a float is none
+lines; a change of it restyles the children), overflow-x's or
+overflow-y's visible or clip becomes auto or hidden when the other axis
+scrolls, and a float is none
 when the box is absolutely positioned. var() is substituted before
 anything is computed: custom properties are resolved in dependency
 order with cycle detection (a property in a cycle is invalid; one that

@@ -2895,9 +2895,10 @@ Script bindings (`Web.Bindings*`, `Web.Script*`):
 - [ ] A web font's TrueType face looks condensed next to the installed one
       at text sizes (the autohinter's blue zones from Google's Roboto v51
       TTF): seen on YouTube's title when the web face was matched first
-- [ ] Inline style serialization keeps colours as specified (red, not
-      rgb(255, 0, 0)); overflow-x/y computed values (visible becomes auto
-      beside scroll)
+- [x] Inline style serialization of colours matches browsers (keywords as
+      written, lowercased; hex and hsl() as rgb()); checked in WebScriptTest.
+      overflow-x/y computed values: visible becomes auto and clip hidden
+      beside a scrolling axis (Css.StyleCompute)
 - [x] innerText skips what is never rendered (script, style, noscript,
       template) and gives br as a line break; elements hidden by author CSS
       (display: none) still count, as innerText does not ask the layout yet
