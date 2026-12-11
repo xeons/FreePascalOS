@@ -45,12 +45,16 @@ uses
 { The document's URL, about:blank when it has none. }
 function DocumentUrlText(Document: TDocument): string;
 function DocumentBaseUrl(Document: TDocument; out Base: TUrlRecord): Boolean;
-{ Text parsed against the document's base URL. }
+{ Text parsed against the document's base URL, a query in the document's
+  encoding ("encoding-parsing a URL"). }
 function ResolveUrl(Document: TDocument; const Text: string; out Url: TUrlRecord): Boolean;
 { The serialization of Text resolved, or '' when it is not a URL. }
 function ResolveUrlText(Document: TDocument; const Text: string; out Resolved: string): Boolean;
 
 implementation
+
+uses
+  Web.Encoding.Encoders;
 
 function DocumentUrlText(Document: TDocument): string;
 begin
@@ -93,9 +97,9 @@ var
   Base: TUrlRecord;
 begin
   if DocumentBaseUrl(Document, Base) then
-    Result := ParseUrl(Text, @Base, Url)
+    Result := ParseUrl(Text, @Base, Url, QueryEncoderFor(Document.CharacterSet))
   else
-    Result := ParseUrl(Text, nil, Url);
+    Result := ParseUrl(Text, nil, Url, QueryEncoderFor(Document.CharacterSet));
 end;
 
 function ResolveUrlText(Document: TDocument; const Text: string; out Resolved: string): Boolean;

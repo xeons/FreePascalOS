@@ -140,7 +140,8 @@ implementation
 uses
   Url.Parser,
   Web.Atoms,
-  Web.Fetch.CspChecks;
+  Web.Fetch.CspChecks,
+  Web.Encoding.Encoders;
 
 function DefaultLoadingSettings: TLoadingSettings;
 begin
@@ -217,7 +218,7 @@ var
   Base: TUrlRecord;
 begin
   Base := BaseUrl;
-  Result := ParseUrl(Text, Base, Url);
+  Result := ParseUrl(Text, @Base, Url, QueryEncoderFor(FDocument.CharacterSet));
 end;
 
 function TLoadingContext.NewRequest(constref Url: TUrlRecord; Destination: TFetchDestination; Mode: TFetchMode;

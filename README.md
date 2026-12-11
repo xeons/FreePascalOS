@@ -218,6 +218,12 @@ BSD 3-Clause licence, which goes with them as `/lib/pdf/cmaps/LICENSE`.
 Built from poppler-data's copy instead, they carry its Adobe licence the
 same way.
 
+libweb's multi-byte encoding tables (`userland/lib/web/data/multi-byte-indexes.txt`,
+written by `scripts/encoding-indexes.py` from the WHATWG Encoding
+Standard's indexes, https://encoding.spec.whatwg.org/indexes.json) are
+Copyright WHATWG (Apple, Google, Mozilla, Microsoft), under the BSD
+3-Clause licence as incorporated into source code.
+
 The `firmware/` folder holds firmware that devices load into themselves
 (it runs on the device, not in FreePascalOS), copied unmodified from the
 linux-firmware repository and laid out the same way: `firmware/WHENCE`

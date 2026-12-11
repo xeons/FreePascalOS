@@ -36,8 +36,8 @@ uses
   Web.Encoding.Labels,
   Web.Encoding.Decoders;
 
-{ A new decoder, or nil for an encoding libweb cannot decode yet (the
-  multi-byte CJK encodings: IsDecodableEncoding). }
+{ A new decoder for any encoding (nil only for one IsDecodableEncoding
+  says libweb cannot decode). }
 function CreateDecoder(Encoding: TTextEncoding): TTextDecoder;
 { Decodes all of Bytes (no BOM handling) with a decoder for Encoding. }
 function DecodeBytes(const Bytes: string; Encoding: TTextEncoding): string;
@@ -48,7 +48,10 @@ uses
   SysUtils,
   Web.Encoding.Utf8Decoder,
   Web.Encoding.Utf16Decoder,
-  Web.Encoding.SingleByteDecoder;
+  Web.Encoding.SingleByteDecoder,
+  Web.Encoding.ChineseDecoders,
+  Web.Encoding.JapaneseDecoders,
+  Web.Encoding.KoreanDecoder;
 
 function CreateDecoder(Encoding: TTextEncoding): TTextDecoder;
 begin
@@ -61,6 +64,18 @@ begin
       Result := TUserDefinedDecoder.Create(Encoding);
     TextEncodingReplacement:
       Result := TReplacementDecoder.Create(Encoding);
+    TextEncodingGbk, TextEncodingGb18030:
+      Result := TGb18030Decoder.Create(Encoding);
+    TextEncodingBig5:
+      Result := TBig5Decoder.Create(Encoding);
+    TextEncodingEucJp:
+      Result := TEucJpDecoder.Create(Encoding);
+    TextEncodingIso2022Jp:
+      Result := TIso2022JpDecoder.Create(Encoding);
+    TextEncodingShiftJis:
+      Result := TShiftJisDecoder.Create(Encoding);
+    TextEncodingEucKr:
+      Result := TEucKrDecoder.Create(Encoding);
   else
     if IsSingleByteEncoding(Encoding) then
       Result := TSingleByteDecoder.Create(Encoding)

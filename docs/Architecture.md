@@ -946,6 +946,8 @@ Atoms, encodings, the DOM, the HTML parser, event loop, fetching, navigation, sc
 - [Web engine (libweb)](architecture/web-engine.md#web-engine-libweb)
   - [Atoms and namespaces](architecture/web-engine.md#atoms-and-namespaces)
   - [Encodings](architecture/web-engine.md#encodings)
+    - Multi-byte encodings ([in Encodings](architecture/web-engine.md#encodings))
+    - Encoders ([in Encodings](architecture/web-engine.md#encodings))
   - [Text: UTF-8 inside, UTF-16 at the API](architecture/web-engine.md#text-utf-8-inside-utf-16-at-the-api)
   - [The DOM](architecture/web-engine.md#the-dom)
     - Shadow trees ([in The DOM](architecture/web-engine.md#the-dom))

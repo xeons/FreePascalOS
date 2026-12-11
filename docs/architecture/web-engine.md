@@ -44,15 +44,43 @@ x-user-defined, replacement), the BOM sniff, the meta prescan with its
 Content-Type pragma, and the HTML encoding sniffing algorithm (BOM,
 transport charset: certain; prescan of the first 1024 bytes: tentative;
 windows-1252). The UTF-8 encoder (lone surrogates to U+FFFD) and UTF-16
-helpers are in `Web.Encoding.Utf8`. The multi-byte CJK encodings (GBK,
-gb18030, Big5, EUC-JP, ISO-2022-JP, Shift_JIS, EUC-KR) are recognized
-but not decoded yet: the parser reads them as windows-1252 and says so
-(`UnsupportedEncoding`).
+helpers are in `Web.Encoding.Utf8`.
+
+**Multi-byte encodings.** The CJK decoders follow the standard's
+handlers byte by byte: `Web.Encoding.ChineseDecoders` (gb18030, which
+GBK decodes with too, with the four-byte ranges; Big5 with its four
+two-code-point pointers), `Web.Encoding.JapaneseDecoders` (EUC-JP with
+JIS X 0212, Shift_JIS with the user-defined area, ISO-2022-JP's escape
+states) and `Web.Encoding.KoreanDecoder` (EUC-KR). Their frame,
+`Web.Encoding.MultiByteDecoder`, keeps the bytes a handler "restores"
+in a small queue taken before the input, so a sequence split between
+pieces decodes as a whole one does, and passes ASCII runs straight
+through while no sequence is open.
+
+**Encoders.** `Web.Encoding.Encoders` takes text (UTF-8) to an
+encoding's bytes one scalar value at a time (UTF-8, the single-byte
+encodings, x-user-defined; the CJK ones in
+`Web.Encoding.MultiByteEncoders`, with ISO-2022-JP's escapes and the
+standard's index Shift_JIS and index Big5 pointer rules), with the two
+error modes on top: `EncodeText` ("html": `&#N;`) and
+`PercentEncodeAfterEncoding` (the URL Standard's, `%26%23N%3B`). The
+"index pointer" lookups use reverse tables (`Web.Encoding.MultiByteIndexes`)
+sorted the first time an encoder needs one. libhttp's URL parser takes a
+query encoder (`TUrlQueryEncoder`); `QueryEncoderFor` gives one for a
+document's character set, which `ResolveUrl` and the loading context
+pass, so the query of a URL in a Shift_JIS page is Shift_JIS
+("encoding-parsing a URL").
 
 The data files were written once from the standards' tables (the named
 references and the single-byte indexes with Python's own copies of
 them, patched where WHATWG differs: KOI8-U is KOI8-RU, windows-1255
-0xCA, the C1 bytes of the windows-* encodings); nothing is downloaded.
+0xCA, the C1 bytes of the windows-* encodings). The multi-byte indexes
+(`data/multi-byte-indexes.txt`, jis0208, jis0212, EUC-KR, gb18030 with
+its ranges, Big5, the ISO-2022-JP katakana) are a compact copy (runs of
+consecutive code points folded) that `scripts/encoding-indexes.py`
+writes from the WHATWG's indexes.json, downloaded into
+~/Downloads/sources/encoding-indexes; make-tables.py turns them into
+`Web.Encoding.MultiByteTables.inc` at build time.
 
 ### Text: UTF-8 inside, UTF-16 at the API
 

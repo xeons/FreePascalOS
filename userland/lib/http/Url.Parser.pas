@@ -44,9 +44,16 @@ unit Url.Parser;
 interface
 
 uses
-  Url.Records;
+  Url.Records,
+  Url.PercentEncoding;
 
 type
+  { The URL Standard's "percent-encode after encoding" with the legacy
+    encoding of the document a URL is parsed for (HTML's "encoding-parsing
+    a URL"): only the query of a special URL other than ws: and wss: is
+    encoded that way. }
+  TUrlQueryEncoder = function(const Text: string; EncodeSet: TPercentEncodeSet): string of object;
+
   TUrlParserState = (StateNone, StateSchemeStart, StateScheme, StateNoScheme, StateSpecialRelativeOrAuthority,
     StatePathOrAuthority, StateRelative, StateRelativeSlash, StateSpecialAuthoritySlashes,
     StateSpecialAuthorityIgnoreSlashes, StateAuthority, StateHost, StateHostname, StatePort, StateFile,
@@ -56,6 +63,9 @@ type
 function ParseUrl(const Input: string; Base: PUrlRecord; out Url: TUrlRecord): Boolean; overload;
 function ParseUrl(const Input: string; out Url: TUrlRecord): Boolean; overload;
 function ParseUrl(const Input: string; constref Base: TUrlRecord; out Url: TUrlRecord): Boolean; overload;
+{ With a query encoder (nil: UTF-8). }
+function ParseUrl(const Input: string; Base: PUrlRecord; out Url: TUrlRecord;
+  QueryEncoder: TUrlQueryEncoder): Boolean; overload;
 { The parser run on an existing URL from StateOverride (a setter). False
   on failure; Url may then be partly changed, so setters work on a
   copy. }
@@ -65,8 +75,7 @@ implementation
 
 uses
   SysUtils,
-  Url.Hosts,
-  Url.PercentEncoding;
+  Url.Hosts;
 
 type
   TStep = (StepContinue, StepReturn, StepFailure);
@@ -83,6 +92,7 @@ type
     FAtSignSeen: Boolean;
     FInsideBrackets: Boolean;
     FPasswordTokenSeen: Boolean;
+    FQueryEncoder: TUrlQueryEncoder;
     function C: Char;
     function AtEnd: Boolean;
     function Remaining: string;
@@ -117,6 +127,7 @@ type
     function Fragment: TStep;
     function RunState: TStep;
   public
+    property QueryEncoder: TUrlQueryEncoder read FQueryEncoder write FQueryEncoder;
     function Run(const Input: string; Base: PUrlRecord; var Url: TUrlRecord; HaveUrl: Boolean;
       StateOverride: TUrlParserState): Boolean;
   end;
@@ -704,7 +715,9 @@ begin
   Result := StepContinue;
   if (not HasOverride and not AtEnd and (C = '#')) or AtEnd then
   begin
-    if IsSpecial then
+    if Assigned(FQueryEncoder) and IsSpecial and (FUrl.Scheme <> 'ws') and (FUrl.Scheme <> 'wss') then
+      FUrl.Query := FUrl.Query + FQueryEncoder(FBuffer, EncodeSpecialQuery)
+    else if IsSpecial then
       FUrl.Query := FUrl.Query + PercentEncode(FBuffer, EncodeSpecialQuery)
     else
       FUrl.Query := FUrl.Query + PercentEncode(FBuffer, EncodeQuery);
@@ -791,12 +804,19 @@ begin
 end;
 
 function ParseUrl(const Input: string; Base: PUrlRecord; out Url: TUrlRecord): Boolean;
+begin
+  Result := ParseUrl(Input, Base, Url, nil);
+end;
+
+function ParseUrl(const Input: string; Base: PUrlRecord; out Url: TUrlRecord;
+  QueryEncoder: TUrlQueryEncoder): Boolean;
 var
   Parser: TUrlParser;
 begin
   Url := EmptyUrl;
   Parser := TUrlParser.Create;
   try
+    Parser.QueryEncoder := QueryEncoder;
     Result := Parser.Run(Input, Base, Url, False, StateNone);
   finally
     Parser.Free;

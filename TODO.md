@@ -2181,9 +2181,9 @@ Part 1 (encodings, HTML parsing, DOM):
 - [x] Encoding Standard: labels, streaming UTF-8 / UTF-16LE/BE / single-byte /
       x-user-defined / replacement decoders, BOM sniff, meta prescan, HTML
       encoding sniffing, UTF-8 encoder, UTF-16 offset helpers
-- [ ] Decoders (and encoders) for the multi-byte CJK encodings: GBK, gb18030,
-      Big5, EUC-JP, ISO-2022-JP, Shift_JIS, EUC-KR (labels recognized, read as
-      windows-1252 for now); single-byte encoders for form submission
+- [x] Decoders and encoders for the multi-byte CJK encodings (GBK, gb18030,
+      Big5, EUC-JP, ISO-2022-JP, Shift_JIS, EUC-KR) and single-byte
+      encoders: form submission and URL queries in the document's encoding
 - [x] HTML tokenizer (all states, all 2231 named references, error codes),
       streaming in any pieces
 - [x] Tree construction: all insertion modes, adoption agency, foster
@@ -2720,9 +2720,7 @@ Script bindings (`Web.Bindings*`, `Web.Script*`):
       normal-flow block-in-inline-*); collapsed borders in dashed,
       dotted, inset and outset styles (drawn solid) and corner ownership;
       vertical writing modes (css-writing-modes, CSS2 floats vertical)
-- [ ] WPT gaps, by size: legacy encoders (GBK, Big5, Shift_JIS,
-      EUC-KR ... for form submission and URLs in legacy-encoded
-      documents; only decoders exist); SubtleCrypto beyond digest
+- [ ] WPT gaps, by size: SubtleCrypto beyond digest
       (generateKey, importKey, sign, encrypt, CryptoKey; libcryptography
       has the primitives for TLS); worker scopes reuse the
       window's interfaces, so errors the window's natives and platform

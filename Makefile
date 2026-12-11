@@ -2264,7 +2264,7 @@ $(WEB_TEST_UNITS)/.generated: userland/lib/web/make-tables.py $(wildcard userlan
 
 $(WEB_TEST): $(WEB_TEST_SOURCES) $(WEB_TEST_UNITS)/.generated
 	@mkdir -p $(WEB_TEST_UNITS)
-	fpc -Mobjfpc -O2 -Cr -vew -Futools/WebTest -Futools/CryptoTest -Fuuserland/lib/web -Fi$(WEB_TEST_UNITS) \
+	fpc -Mobjfpc -O2 -Cr -vew -Futools/WebTest -Futools/CryptoTest -Fuuserland/lib/web -Fuuserland/lib/http -Fi$(WEB_TEST_UNITS) \
 		-FU$(WEB_TEST_UNITS) -o$@ tools/WebTest/WebTest.pas
 
 web-test: $(WEB_TEST)
