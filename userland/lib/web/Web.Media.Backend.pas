@@ -162,6 +162,10 @@ type
     function HasVideo: Boolean; virtual; abstract;
     { Bytes the buffer holds (for QuotaExceededError). }
     function BufferedBytes: Int64; virtual; abstract;
+    { The coded frame eviction algorithm before an append of NewBytes,
+      playback being at Position: False when there is still no room
+      (QuotaExceededError). }
+    function EvictCodedFrames(Position: Double; NewBytes: Int64): Boolean; virtual;
   end;
 
   TMediaSourceHandle = class
@@ -219,6 +223,11 @@ procedure TWebMediaPlayer.Changed;
 begin
   if Assigned(FNotify) then
     FNotify(Self);
+end;
+
+function TMediaSourceBufferHandle.EvictCodedFrames(Position: Double; NewBytes: Int64): Boolean;
+begin
+  Result := True;
 end;
 
 procedure RegisterMediaBackend(Backend: TWebMediaBackend);

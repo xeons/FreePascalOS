@@ -134,6 +134,7 @@ type
     procedure Monitor;
     procedure Fail(Code: TMediaErrorCode; const Message: string);
     function ClockNow: Int64;
+    function ReaderWaiting: Boolean;
     function AudioPrimed: Boolean;
     function AudioReady: Int64;
     function AudioEnded: Boolean;
@@ -406,8 +407,14 @@ begin
     FVideoDecoding.Clock := @ClockNow;
     FVideoDecoding.SkipLateness := 500000;
     FPresenter := TMediaPresenter.Create(FVideoDecoding, FClock);
+    FPresenter.InputWaiting := @ReaderWaiting;
   end;
   FReader := TMediaPacketReader.Create(FSource, FAudioQueue, FVideoQueue, AudioIndex, VideoIndex);
+end;
+
+function TNativeMediaPlayer.ReaderWaiting: Boolean;
+begin
+  Result := (FReader <> nil) and FReader.Waiting;
 end;
 
 function TNativeMediaPlayer.ClockNow: Int64;

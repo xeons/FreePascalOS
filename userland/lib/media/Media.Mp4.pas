@@ -84,6 +84,10 @@ type
     function ReadPacket(out Packet: TMediaPacket): Boolean; override;
     function SeekTo(Microseconds: Int64): Boolean; override;
     function FormatName: string; override;
+    { Each track's samples and fragment defaults (TMp4TrackState), for a
+      media source's segment parser: it adds the fragments it is given
+      (Media.Mp4.Fragments) and takes their samples itself. }
+    property TrackStates: TObjectList read FStates;
   end;
 
 implementation

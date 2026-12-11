@@ -25,8 +25,9 @@
 {
   libwebmedia's media backend for libweb: canPlayType and
   isTypeSupported from WebMedia.MimeTypes, players over libmedia
-  (WebMedia.Player). Registered when the unit is used; until Media
-  Source Extensions are in, a page gets no MediaSource.
+  (WebMedia.Player), Media Source Extensions' sources
+  (WebMedia.MediaSources) and their players (WebMedia.SourceReader).
+  Registered when the unit is used.
 }
 unit WebMedia.Backend;
 
@@ -42,6 +43,8 @@ uses
   Web.Media.Backend,
   WebMedia.MimeTypes,
   WebMedia.PacketSources,
+  WebMedia.MediaSources,
+  WebMedia.SourceReader,
   WebMedia.Player;
 
 type
@@ -61,7 +64,7 @@ end;
 
 function TNativeMediaBackend.IsSourceTypeSupported(const MimeType: string): Boolean;
 begin
-  Result := False;
+  Result := MediaSourceTypeSupported(MimeType);
 end;
 
 function TNativeMediaBackend.CreatePlayer(Input: TMediaInputStream; Notify: TMediaPlayerNotify): TWebMediaPlayer;
@@ -71,12 +74,14 @@ end;
 
 function TNativeMediaBackend.CreateMediaSource: TMediaSourceHandle;
 begin
-  Result := nil;
+  Result := TNativeMediaSource.Create;
 end;
 
 function TNativeMediaBackend.CreateSourcePlayer(Source: TMediaSourceHandle; Notify: TMediaPlayerNotify): TWebMediaPlayer;
 begin
   Result := nil;
+  if Source is TNativeMediaSource then
+    Result := TNativeMediaPlayer.Create(TSourcePacketSource.Create(TNativeMediaSource(Source)), True, Notify);
 end;
 
 var

@@ -59,6 +59,10 @@ uses
   WebMedia.Clock;
 
 type
+  { True when the packets have run out for now without the stream
+    being at its end (a MediaSource waiting for appends). }
+  TMediaInputWaiting = function: Boolean of object;
+
   TMediaPresenter = class(TThread)
   private
     FSource: TVideoDecodeAhead;
@@ -77,6 +81,7 @@ type
     FSeekTarget: Int64;
     FFirstPending: Boolean;
     FSeekDone: Boolean;
+    FIdleSeen: Boolean;
     FEnded: Boolean;
     FStarving: Boolean;
     FHolding: Boolean;
@@ -84,6 +89,7 @@ type
     FWidth, FHeight: LongInt;
     FLastTime: Int64;
     FPresented, FDropped: Int64;
+    FInputWaiting: TMediaInputWaiting;
     function TakeItem(out Item: TDecodedVideo; Milliseconds: LongInt): Boolean;
     procedure Hold(const Item: TDecodedVideo);
     procedure Show(const Item: TDecodedVideo);
@@ -112,6 +118,9 @@ type
     procedure Counts(out Presented, Dropped: Int64);
     { Lets go of the images it can make again. }
     procedure ReleaseMemory;
+    { Lets a seek land on the last frame there is when the input waits
+      (set before the thread runs its first seek). }
+    property InputWaiting: TMediaInputWaiting read FInputWaiting write FInputWaiting;
   end;
 
 implementation
@@ -379,6 +388,20 @@ begin
         { The next frame (or the end) is still being decoded. }
         if FSource.QueuedCount = 0 then
         begin
+          { Nothing more until new data comes: this frame is the
+            nearest there is (seen idle twice, 5 ms apart). }
+          if Assigned(FInputWaiting) and FInputWaiting() and FSource.Idle then
+          begin
+            if FIdleSeen then
+            begin
+              FIdleSeen := False;
+              Show(Item);
+              Exit;
+            end;
+            FIdleSeen := True;
+          end
+          else
+            FIdleSeen := False;
           Hold(Item);
           RTLEventWaitFor(FWake, 5);
           Exit;

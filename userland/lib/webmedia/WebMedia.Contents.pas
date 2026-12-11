@@ -49,6 +49,13 @@ uses
   WebMedia.PacketSources,
   WebMedia.PacketReader,
   WebMedia.Player,
+  WebMedia.SegmentParsers,
+  WebMedia.WebmSegments,
+  WebMedia.Mp4Segments,
+  WebMedia.TrackBuffers,
+  WebMedia.SourceBuffers,
+  WebMedia.MediaSources,
+  WebMedia.SourceReader,
   WebMedia.Backend,
   Video.MediaDecoders,
   Av1.MediaDecoder;

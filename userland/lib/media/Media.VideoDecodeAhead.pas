@@ -86,6 +86,7 @@ type
     { Packets decoded since the last flush: none are skipped until the
       clock has caught up with where the seek landed. }
     FSinceFlush: LongInt;
+    FBusy: Boolean;
     function MustSkip(const Packet: TMediaPacket): Boolean;
     procedure AddItem(const Item: TDecodedVideo);
     procedure AddMarker(Kind: TQueuedItemKind);
@@ -106,6 +107,10 @@ type
     procedure DiscardDecoded;
     procedure Stop;
     function QueuedCount: LongInt;
+    { Nothing waits in the input and no packet is being decoded (seen
+      twice a few milliseconds apart, nothing more is coming without
+      new input). }
+    function Idle: Boolean;
     property Track: TMediaTrack read FTrack;
     property Errors: LongInt read FErrors;
     property Decoded: Int64 read FDecoded;
@@ -199,6 +204,11 @@ begin
   LeaveCriticalSection(FLock);
 end;
 
+function TVideoDecodeAhead.Idle: Boolean;
+begin
+  Result := not FBusy and (FInput.Count = 0);
+end;
+
 function TVideoDecodeAhead.WaitForRoom: Boolean;
 begin
   while not Terminated and (QueuedCount >= FQueueLength) do
@@ -259,6 +269,7 @@ begin
         Break;
       Continue;
     end;
+    FBusy := True;
     case Input.Kind of
       QueuedPacket:
         if not MustSkip(Input.Packet) then
@@ -292,6 +303,7 @@ begin
           AddMarker(QueuedEnd);
         end;
     end;
+    FBusy := False;
   end;
 end;
 
