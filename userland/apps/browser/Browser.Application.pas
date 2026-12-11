@@ -160,6 +160,7 @@ uses
   Browser.Output,
   Browser.MainWindow,
   Browser.DownloadsWindow,
+  Browser.Launch,
   Windowing.Protocol,
   Windowing.Notifications,
   Configuration.ProgramMenuLists,
@@ -674,7 +675,9 @@ begin
       Item.EndReported := True;
       Say('download ' + Item.FileName + ' ' + StateNames[Item.State]);
       { A notification by the taskbar's notification area. }
-      if Item.State = DownloadDone then
+      if (Item.State = DownloadDone) and (Item.OpenWith <> '') then
+        LaunchProgram(Item.OpenWith, [Item.Path])
+      else if Item.State = DownloadDone then
         ShowNotification(1, NotificationPictureInformation, 'Download complete', Item.FileName)
       else if Item.State = DownloadFailed then
         ShowNotification(1, NotificationPictureWarning, 'Download failed', Item.FileName);

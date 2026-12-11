@@ -31,7 +31,8 @@
   or OnPaint may draw it); a hint (Hint) says what it does. It looks
   raised while the pointer is over it, pressed while held, and clicks
   when let go on it, or on Alt and its mnemonic ("&Bold"). A toggle
-  button stays down until clicked again (Down). Separators are gaps
+  button stays down until clicked again (Down). Other controls (an edit box, a combo box)
+  go in line with the buttons (AddControl). Separators are gaps
   with an etched line.
 
   A button may drop a menu down (DropDownMenu, filled in OnDropDown):
@@ -130,10 +131,16 @@ type
     { A button of Width logical units after the last (0: as wide as its
       text needs). }
     function AddButton(const AText: string; Width: LongInt; AOnClick: TControlEvent = nil): TToolButton;
-    { The same with picture ImageIndex of Images, and a hint. }
+    { The same with picture ImageIndex of Images, and a hint (Width 0: as
+      wide as the picture and its text need). }
     function AddImageButton(ImageIndex: LongInt; const AText, AHint: string; Width: LongInt;
       AOnClick: TControlEvent = nil): TToolButton;
     procedure AddSeparator;
+    { Puts Control (made with the toolbar as its parent: an edit box, a
+      combo box, a label) after the last item, Width logical units wide
+      (0: its preferred width), as tall as it would like (at most the
+      toolbar's room) and centred across the toolbar. }
+    procedure AddControl(Control: TControl; Width: LongInt);
     function PreferredSize: TSize; override;
     { The buttons' pictures (shared: the toolbar does not own it). }
     property Images: TImageList read FImages write SetImages;
@@ -520,6 +527,15 @@ end;
 function TToolBar.AddImageButton(ImageIndex: LongInt; const AText, AHint: string; Width: LongInt;
   AOnClick: TControlEvent): TToolButton;
 begin
+  if Width <= 0 then
+  begin
+    { The picture at the left, the text beside it. }
+    Width := PictureGap + SmallIconSize;
+    if AText <> '' then
+      Width := Width + Unscaled(MnemonicTextWidth(ControlFace, AText)) + TextButtonPadding
+    else
+      Width := Width + PictureGap;
+  end;
   Result := AddButton(AText, Width, AOnClick);
   Result.ImageIndex := ImageIndex;
   Result.Hint := AHint;
@@ -544,6 +560,21 @@ begin
   Separator.FIsSeparator := True;
   Separator.SetBounds(FNextLeft, (ToolBarHeight - ButtonHeight) div 2, SeparatorWidth, ButtonHeight);
   FNextLeft := FNextLeft + SeparatorWidth;
+end;
+
+procedure TToolBar.AddControl(Control: TControl; Width: LongInt);
+var
+  Wanted: TSize;
+  Height: LongInt;
+begin
+  Wanted := Control.PreferredSize;
+  if Width <= 0 then
+    Width := Wanted.Width;
+  Height := Wanted.Height;
+  if (Height <= 0) or (Height > ToolBarHeight - 2) then
+    Height := ToolBarHeight - 2;
+  Control.SetBounds(FNextLeft + 1, (ToolBarHeight - Height) div 2, Width, Height);
+  FNextLeft := FNextLeft + Width + 3;
 end;
 
 procedure TToolBar.Paint(var Canvas: TCanvas);

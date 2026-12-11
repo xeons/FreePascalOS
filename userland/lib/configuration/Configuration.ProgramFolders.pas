@@ -78,6 +78,11 @@ function ShownPrograms(const List: TProgramList): TProgramList;
 { The index of the program with that executable or folder name; -1. }
 function FindProgramByExecutable(const List: TProgramList; const Executable: string): Integer;
 function FindProgramByFolder(const List: TProgramList; const FolderName: string): Integer;
+{ The program that says it opens media type MimeType: the first naming
+  it exactly, else the first taking its "type/*"; failing both, the first
+  opening files with Extension (small letters, no dot; '' for none); -1
+  if none does. }
+function FindProgramForType(const List: TProgramList; const MimeType, Extension: string): Integer;
 { The executable's full path (/app/notepad/notepad). }
 function ProgramExecutablePath(const Info: TProgramInfo): string;
 { The folder's own icon file for the program's icon ('' if none). }
@@ -276,6 +281,34 @@ begin
   for Index := 0 to High(List) do
     if List[Index].FolderName = FolderName then
       Exit(Index);
+  Result := -1;
+end;
+
+function FindProgramForType(const List: TProgramList; const MimeType, Extension: string): Integer;
+var
+  Index, Item: Integer;
+  Wildcard: string;
+begin
+  Wildcard := '';
+  if Pos('/', MimeType) > 0 then
+    Wildcard := Copy(MimeType, 1, Pos('/', MimeType)) + '*';
+  { A program naming the exact type before one taking the whole family
+    (text/html before text/*). }
+  if MimeType <> '' then
+    for Index := 0 to High(List) do
+      for Item := 0 to High(List[Index].MimeTypes) do
+        if List[Index].MimeTypes[Item] = LowerCase(MimeType) then
+          Exit(Index);
+  if Wildcard <> '' then
+    for Index := 0 to High(List) do
+      for Item := 0 to High(List[Index].MimeTypes) do
+        if List[Index].MimeTypes[Item] = LowerCase(Wildcard) then
+          Exit(Index);
+  if Extension <> '' then
+    for Index := 0 to High(List) do
+      for Item := 0 to High(List[Index].Extensions) do
+        if List[Index].Extensions[Item] = LowerCase(Extension) then
+          Exit(Index);
   Result := -1;
 end;
 

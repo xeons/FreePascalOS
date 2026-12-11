@@ -288,6 +288,7 @@ uses
   Browser.InputDialog,
   Browser.Options,
   Browser.LibraryWindow,
+  Browser.PdfHandoff,
   Browser.PageInfo,
   Browser.PageSource,
   Browser.ErrorConsole,

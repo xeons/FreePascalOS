@@ -167,7 +167,23 @@ end;
 procedure TBrowserWindow.ViewDownloadRequested(Sender: TWebView; constref Download: TDownloadInfo);
 var
   Path: string;
+  Item: TDownloadItem;
 begin
+  { A PDF may go to the PDF Viewer instead of being saved. }
+  if IsPdfDownload(Download.MimeType, Download.FileName) and PdfViewerInstalled then
+    case ShowMessageBox('PDF document', Download.FileName + ' is a PDF document.'#10'Open it in the PDF Viewer? ' +
+      '(No saves it instead.)', MessageYesNoCancel, SignQuestion, Self) of
+      ResultYes:
+        begin
+          Item := BrowserApp.StartDownload(Download.Url, Download.FileName, TemporaryPdfPath(Download.FileName));
+          if Item <> nil then
+            Item.OpenWith := PdfViewerProgram;
+          Say('pdf to viewer ' + Download.Url);
+          RefreshChrome;
+          Exit;
+        end;
+      ResultCancel: Exit;
+    end;
   if BrowserApp.Settings.AskWhereToSave then
   begin
     Path := Download.FileName;

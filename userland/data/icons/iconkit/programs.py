@@ -15,10 +15,10 @@
 # along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 """Programs: the file manager, terminal, text editor, web browser (Tuxcat), mail,
-calendar, contacts, media player, image viewer, paint, calculator, the
-Control Panel, task manager, help, system information, volume control,
-the controls' tour and demo, the dialogs, games, and a program of no
-icon of its own."""
+calendar, contacts, media player, image viewer, PDF viewer, paint,
+calculator, the Control Panel, task manager, help, system information,
+volume control, the controls' tour and demo, the dialogs, games, and a
+program of no icon of its own."""
 
 import math
 
@@ -249,6 +249,17 @@ def draw_help(pen):
 def draw_system_info(pen):
     monitor(pen, 5.0, 36.0, 34.0, 25.0, 4.0)
     badge(pen, 34.0, 34.0, 10.0 if not pen.small else 12.0, BLUE, glyph_info)
+
+
+@icon('app-pdf-viewer', 'PDF viewer')
+def draw_pdf_viewer(pen):
+    def content(pen):
+        # A red band across the top of the page, lines of text under it.
+        pen.shape(rect_path(0, -38, 26, 8), pen.vertical(RED_LIGHT, RED, -38, -30))
+        text_lines(pen, '#7a8396', -25, -6, count=5 if not pen.small else 3)
+    page(pen, content)
+    # A magnifying glass over the page's foot: the document read.
+    magnifier(pen, 31.0, 31.0, 7.0 if not pen.small else 8.0, 0.8)
 
 
 @icon('app-log-viewer', 'Log viewer')
