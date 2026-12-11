@@ -508,6 +508,14 @@ SYSTEM_DISK := $(BUILD_DIRECTORY)/system-disk.img
 # USB_SPARE_MIB sets the free space (1024), USB_ESP_MIB the ESP's size.
 USB_IMAGE := $(BUILD_DIRECTORY)/usb.img
 
+.PHONY: pdf-cmaps
+# The predefined CMaps of Adobe's cmap-resources (BSD-3-Clause), downloaded
+# into ~/Downloads/sources/cmap-resources (not into the repository); the
+# userland build compiles them into the system disk's /lib/pdf/cmaps
+# (tools/CMapCompile) when they are there.
+pdf-cmaps:
+	python3 -I -B scripts/fetch-cmaps.py
+
 .PHONY: filter-lists
 # The content blocker's default filter lists (those whose licences allow
 # redistribution) and the Public Suffix List, downloaded from their
@@ -1850,8 +1858,16 @@ $(PDF_TEST): $(PDF_TEST_SOURCES)
 		-Fuuserland/lib/cryptography -Fuuserland/lib/image -Fuuserland/lib/font -Fuuserland/lib/drawing \
 		-Fushared -Fishared -FU$(PDF_TEST_UNITS) -o$@ tools/PdfTest/PdfTest.pas
 
-pdf-test: $(PDF_TEST)
-	@$(PDF_TEST) tools/PdfTest/ userland/data/fonts > build/tools/pdf-test.out 2>&1 || \
+# The predefined CMaps are compiled for it from the same sources as the
+# system disk's (CMAP_SOURCES in userland/userland.mk), and every one is
+# compared with its text.
+PDF_TEST_CMAPS := build/tools/pdf-test-cmaps
+
+pdf-test: $(PDF_TEST) $(CMAP_COMPILER)
+	@rm -rf $(PDF_TEST_CMAPS)
+	$(if $(CMAP_SOURCES),@$(CMAP_COMPILER) $(PDF_TEST_CMAPS) $(CMAP_SOURCES) > /dev/null)
+	@PDF_TEST_COMPILED_CMAPS=$(PDF_TEST_CMAPS) PDF_TEST_CMAP_SOURCES="$(CMAP_TEXT_SOURCES)" \
+		$(PDF_TEST) tools/PdfTest/ userland/data/fonts > build/tools/pdf-test.out 2>&1 || \
 		{ grep FAIL build/tools/pdf-test.out; echo "PDF TEST FAILED (build/tools/pdf-test.out)"; exit 1; }
 	@echo "PDF TEST PASSED: $$(tail -n 1 build/tools/pdf-test.out | cut -d ' ' -f 3-)"
 

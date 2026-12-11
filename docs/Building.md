@@ -163,6 +163,24 @@ never into the repository; `make system-disk` and `make usb-image` then
 put the files, with their licences, in `/lib/firmware`. The Realtek
 Ethernet firmware is in the repository (`firmware/`).
 
+### PDF CMaps and filter lists
+
+```
+make pdf-cmaps        # Adobe's predefined CJK CMaps (cmap-resources, BSD-3-Clause)
+make filter-lists     # the content blocker's default filter lists
+```
+
+Both download into `~/Downloads/sources` (`cmap-resources`,
+`filter-lists`), never into the repository; `make userland` compiles
+them for the system disk. The CMaps become compact binary files in
+`/lib/pdf/cmaps` (tools/CMapCompile, about 1 MB for 7 MB of text, with
+the CID to Unicode maps text extraction needs and Adobe's licence);
+without the download the build uses poppler-data's
+`/usr/share/poppler/cMap` when the build machine has it, and otherwise
+leaves the folder out, so that only Identity-H and -V and CMaps embedded
+in documents work. `make pdf-test` compares every compiled CMap with its
+text.
+
 ### The C and C++ toolchain
 
 ```
@@ -290,6 +308,8 @@ drivers' staged bring-up is in [Graphics.md](Graphics.md).
 | `PORTS` | | the ports `make ports` builds |
 | `SYSTEM_IMAGE_COMPRESSION` | `xz` | how a network-booted system image is served (`xz`, `gzip`, `none`) |
 | `USB_SPARE_MIB` | `1024` | free space on the USB image's system volume |
+| `CMAP_RESOURCES` | `~/Downloads/sources/cmap-resources` | where `make pdf-cmaps` puts Adobe's CMaps |
+| `POPPLER_CMAPS` | `/usr/share/poppler/cMap` | the CMaps used when there is no download |
 
 ## Troubleshooting
 

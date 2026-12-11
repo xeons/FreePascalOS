@@ -1866,9 +1866,12 @@ cortex-a72` (see "The AArch64 port" in docs/Architecture.md).
       optional content, annotation appearances; text extraction; outline,
       links, destinations, page labels
 - [x] The PDF Viewer
-- [ ] Ship the predefined CJK CMaps (poppler-data, BSD-3, 13 MB) or a
-      compact form of them in /lib/pdf/cmaps; until then only Identity-H/V
-      and embedded CMaps work on the system
+- [x] The predefined CJK CMaps in /lib/pdf/cmaps: Adobe's cmap-resources
+      (make pdf-cmaps) compiled into compact CMaps at build time (1 MB for
+      7 MB of text), with the collections' CID to Unicode maps
+- [ ] CID to Unicode for the 6846 Adobe-Japan1 CIDs (rotated, italic and
+      other glyph variants) cid2code.txt gives no code point; poppler-data
+      maps them to their base characters
 - [ ] Appearances for annotations and form fields without one
       (NeedAppearances, highlight and ink without /AP); filling forms
 - [ ] Knockout groups; non-isolated groups are drawn as isolated

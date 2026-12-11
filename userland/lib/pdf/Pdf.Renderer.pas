@@ -651,9 +651,10 @@ begin
       Break;
     { Text space to user space: the text state then the text matrix. }
     TextToUser := MultiplyMatrices(PdfMatrix(Size * Scaling, 0, 0, Size, 0, FState.Rise), FTextMatrix);
+    { The origin of a vertical glyph is its position vector away (9.7.4.3),
+      in glyph units: the text state's matrix scales it to the font size. }
     if Font.Vertical then
-      TextToUser := MultiplyMatrices(PdfMatrix(1, 0, 0, 1, -Glyph.OriginX * Size * Scaling, -Glyph.OriginY * Size),
-        TextToUser);
+      TextToUser := MultiplyMatrices(PdfMatrix(1, 0, 0, 1, -Glyph.OriginX, -Glyph.OriginY), TextToUser);
     TextToDevice := MultiplyMatrices(TextToUser, FState.Matrix);
     if Assigned(FOnGlyph) then
     begin

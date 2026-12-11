@@ -25,7 +25,7 @@ AES, RC4). Every unit builds on the host too (`make pdf-test`).
   Pdf.PathPainting  Pdf.Raster (premultiplied pixels, blend modes, masks)
   Pdf.Images  Pdf.ImageSamples  Pdf.ImageDrawing  Pdf.ImageModel
   Pdf.Shadings (.Colors .Meshes .Triangles)   Pdf.ColorSpaces  Pdf.Functions
-  Pdf.Fonts  Pdf.FontSubstitution  Pdf.CMaps  Pdf.Encodings
+  Pdf.Fonts  Pdf.FontSubstitution  Pdf.CMaps (Pdf.CompactCMaps)  Pdf.Encodings
   Pdf.CffFonts  Pdf.Type1Fonts  Pdf.TrueTypeFonts  (Pdf.FontPrograms base)
   Pdf.Jpx.*  Pdf.Jbig2.*  Pdf.ArithmeticDecoder
 =========== the file ======================================================
@@ -67,8 +67,7 @@ password, or `OnPassword` asks for one while opening.
 their encoding (base encodings and `Differences`, the Adobe Glyph List,
 TrueType's (3,1), (3,0) and (1,0) maps the way 9.6.6.4 says), Type 0
 fonts through their CMap (embedded, Identity, or predefined ones from
-`CMapDirectory`, `/lib/pdf/cmaps`, which the system does not ship yet)
-and `CIDToGIDMap`, Type 3 fonts as content streams. The programs:
+`CMapDirectory`, `/lib/pdf/cmaps`, see below) and `CIDToGIDMap`, Type 3 fonts as content streams. The programs:
 `TType1FontProgram` (PFA, PFB, eexec, flex, seac), `TCffFontProgram`
 (Type1C and CIDFontType0C, using libfont's charstring interpreter) and
 `TTrueTypeFontProgram` (glyf, OpenType CFF, collections; lenient about
@@ -79,6 +78,42 @@ Mono PS, Standard Symbols PS, D050000L), others by name and descriptor
 flags, CID fonts to Noto Sans CJK through the collection's Unicode map;
 substitute glyphs are stretched to the widths the PDF gives. Text comes
 from `ToUnicode`, then glyph names, then the collection's map.
+
+**Predefined CMaps.** The system carries Adobe's predefined CMaps
+(cmap-resources, BSD-3-Clause: the CJK encodings such as 90ms-RKSJ-H,
+UniJIS-UTF16-V, UniGB-UCS2-H, B5pc-H, KSCms-UHC-H) in `/lib/pdf/cmaps`
+as compact CMaps (`Pdf.CompactCMaps`), with `LICENSE` beside them.
+`make pdf-cmaps` (`scripts/fetch-cmaps.py`) downloads them into
+`~/Downloads/sources/cmap-resources`, never into the repository; without
+it the build takes poppler-data's `/usr/share/poppler/cMap` when the
+build machine has it, and otherwise leaves the folder out.
+`tools/CMapCompile` reads each text CMap with libpdf's own parser and
+writes what the parsed CMap holds: the codespace ranges, then the CID,
+notdef and Unicode ranges in key order, each as the gap from the last
+range, its span and its value less the one the previous range would
+have given next (LEB128 varints, signed ones zigzagged), with runs of
+single mappings folded into ranges; the whole deflated when that is
+smaller. `usecmap` stays a reference by name (resolving it would add
+about 1 MB: 74 of the CMaps use another), loaded the same way. Adobe's
+7.1 MB of text become 1.07 MB in 195 files (poppler-data's 11.7 MB, 242
+files: 1.44 MB). The loader tells a compact file from a text one by its
+first bytes, loads each CMap when a document first uses it (about 1 ms
+for UniJIS-UTF32-H, 5 ms parsing its text) and shares it; a compact
+file that breaks any rule (keys that do not rise, a count or value past
+the text parser's limits, bytes left over) is refused whole.
+
+Text of CID fonts without `ToUnicode` comes from the collection's CID to
+Unicode map (`CidToUnicodeMap`, Adobe-Japan1-UCS2 and so on: codes are
+CIDs of 2 bytes, the "CID" they give the code point). cmap-resources has
+no such CMaps, so the compiler makes them from each collection's
+`cid2code.txt` (`CMapCompile.CidTables`): the main UTF-32 column, then
+the other UTF-32 ones, then the UCS-2 ones (the half-width forms); of
+several codes in a cell the first that is not a variant (no-break space,
+spacing or combining accents, Kangxi radicals, compatibility
+ideographs, vertical and compatibility forms, private use). That agrees
+with poppler-data's maps for 97% (Adobe-Japan1) to 99.9% (Adobe-GB1) of
+the CIDs both map; poppler-data also maps 6846 Adobe-Japan1 glyph
+variants cid2code.txt gives no code for.
 
 **Drawing.** Rasters are premultiplied `$AARRGGBB`. Paths are flattened
 and stroked by libdrawing in user space (a skewed matrix skews the pen;
@@ -153,7 +188,13 @@ pattern cells for one page.
 `make-jbig2-samples.py`, font fixtures): the parser and repair, every
 filter, every revision of the security handler, Type 1, CFF and
 TrueType programs against libfont, CMaps (and poppler-data's predefined
-ones when `/usr/share/poppler/cMap` exists), JBIG2 (the T.88 Annex H
+ones when `/usr/share/poppler/cMap` exists), compact CMaps (written
+here, broken and mutated; and when there are predefined CMaps to
+compile, every one compiled into `build/tools/pdf-test-cmaps` and
+compared with its text: every code of 1 and 2 bytes, the ends of every
+range and random longer codes, the splitting of strings; then
+`cjk-predefined.pdf`'s Japanese, Chinese and Korean lines and PDF.js's
+`mixedfonts.pdf` give their text, and the vertical line is drawn), JBIG2 (the T.88 Annex H
 example), JPEG 2000, images and shadings against pdftoppm and
 pdftocairo renderings, pixels probed on rendered pages, text extraction,
 and fuzzing (mutated copies of every file opened, drawn and searched).

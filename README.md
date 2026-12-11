@@ -207,6 +207,13 @@ Online Malicious URL Blocklist (CC0, Curben); each list's licence note
 goes with it in `/lib/contentblocking/licences`. Lists whose terms do not
 allow redistribution (Peter Lowe's, Dan Pollock's) are never bundled.
 
+libpdf's predefined CMaps (`/lib/pdf/cmaps`, compiled at build time from
+a download of Adobe's cmap-resources, https://github.com/adobe-type-tools/cmap-resources,
+never kept in the repository) are Copyright 1990-2023 Adobe, under the
+BSD 3-Clause licence, which goes with them as `/lib/pdf/cmaps/LICENSE`.
+Built from poppler-data's copy instead, they carry its Adobe licence the
+same way.
+
 The `firmware/` folder holds firmware that devices load into themselves
 (it runs on the device, not in FreePascalOS), copied unmodified from the
 linux-firmware repository and laid out the same way: `firmware/WHENCE`

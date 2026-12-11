@@ -45,6 +45,14 @@ unit Pdf.CMapRanges;
 interface
 
 type
+  { A codespace range: codes of ByteCount bytes (1-4), each byte between
+    its Low and High. }
+  TCodespaceRange = record
+    ByteCount: LongInt;
+    Low: array[0..3] of Byte;
+    High: array[0..3] of Byte;
+  end;
+
   TCMapRange = record
     Low: QWord;
     High: QWord;

@@ -43,6 +43,9 @@
 #                   their texts in lists/ (the browser compiles the
 #                   user's choice from them offline) (and the Public
 #                   Suffix List, also in /usr/share/publicsuffix)
+#   /lib/pdf/cmaps  libpdf's predefined CMaps, compiled from Adobe's
+#                   cmap-resources (make pdf-cmaps) or poppler-data's,
+#                   with their licence
 #   /lib/fonts, /lib/pointers   the fonts and the pointer's shapes (its
 #                   pictures too, from <user-build-directory>/pointers)
 #   /usr/share/icons   the icon theme (from <user-build-directory>/icons)
@@ -126,6 +129,13 @@ if [[ -d "$user_build_directory/filters" ]]; then
         mkdir -p "$staging_directory/usr/share/publicsuffix"
         cp "$user_build_directory/filters/public_suffix_list.dat" "$staging_directory/usr/share/publicsuffix/"
     fi
+fi
+# libpdf's predefined CMaps, compiled (Pdf.CompactCMaps), with their
+# licence: when they were downloaded (make pdf-cmaps) or the build
+# machine has poppler-data's.
+if [[ -f "$user_build_directory/pdf-cmaps/LICENSE" ]]; then
+    mkdir -p "$staging_directory/lib/pdf/cmaps"
+    cp "$user_build_directory"/pdf-cmaps/* "$staging_directory/lib/pdf/cmaps/"
 fi
 # The pointer's shapes, which the display server reads (it has built-in
 # ones for any that are missing).

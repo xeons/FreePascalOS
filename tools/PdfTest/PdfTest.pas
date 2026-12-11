@@ -46,6 +46,7 @@ uses
   PdfTest.Images,
   PdfTest.Jpx,
   PdfTest.CMaps,
+  PdfTest.CompactCMaps,
   PdfTest.TrueTypeFonts,
   PdfTest.Tools;
 
@@ -75,6 +76,7 @@ begin
   RunFontProgramChecks(TestFolder, ParamStr(2));
   RunJbig2Checks(TestFolder);
   RunCMapChecks(TestFolder);
+  RunCompactCMapChecks(TestFolder, ParamStr(2));
   RunTrueTypeChecks(TestFolder, ParamStr(2));
   RunShadingChecks(TestFolder);
   RunImageChecks(TestFolder);

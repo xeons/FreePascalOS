@@ -927,6 +927,7 @@ libpdf (parsing, filters, encryption, fonts, images, rendering, text), the PDF V
   - Filters ([in libpdf](architecture/pdf.md#libpdf))
   - Security ([in libpdf](architecture/pdf.md#libpdf))
   - Fonts ([in libpdf](architecture/pdf.md#libpdf))
+  - Predefined CMaps ([in libpdf](architecture/pdf.md#libpdf))
   - Drawing ([in libpdf](architecture/pdf.md#libpdf))
   - Images ([in libpdf](architecture/pdf.md#libpdf))
   - JPEG 2000 ([in libpdf](architecture/pdf.md#libpdf))

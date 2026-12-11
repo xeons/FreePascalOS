@@ -193,6 +193,23 @@ CONTENT_BLOCKING_OUTPUT := $(USER_BUILD_DIRECTORY)/filters
 CONTENT_BLOCKING_STAMP := $(CONTENT_BLOCKING_OUTPUT)/.compiled
 CONTENT_BLOCKING_COMPILER := build/tools/ContentBlockingCompile
 CONTENT_BLOCKING_CATALOGUE := userland/data/contentblocking/filter-lists.list
+# libpdf's predefined CMaps for /lib/pdf/cmaps (see their rule).
+CMAP_RESOURCES ?= $(HOME)/Downloads/sources/cmap-resources
+POPPLER_CMAPS ?= /usr/share/poppler/cMap
+PDF_CMAP_OUTPUT := $(USER_BUILD_DIRECTORY)/pdf-cmaps
+PDF_CMAP_STAMP := $(PDF_CMAP_OUTPUT)/.compiled
+CMAP_COMPILER := build/tools/CMapCompile
+ifneq ($(wildcard $(CMAP_RESOURCES)/Adobe-*/CMap),)
+CMAP_TEXT_SOURCES := $(wildcard $(CMAP_RESOURCES)/Adobe-*/CMap)
+CMAP_SOURCES := $(CMAP_TEXT_SOURCES) $(wildcard $(CMAP_RESOURCES)/Adobe-*/cid2code.txt)
+CMAP_LICENSE := $(CMAP_RESOURCES)/LICENSE.md
+CMAP_MANIFEST := $(CMAP_RESOURCES)/MANIFEST
+else ifneq ($(wildcard $(POPPLER_CMAPS)),)
+CMAP_TEXT_SOURCES := $(POPPLER_CMAPS)
+CMAP_SOURCES := $(POPPLER_CMAPS)
+CMAP_LICENSE := $(wildcard /usr/share/licenses/poppler-data/COPYING.adobe)
+CMAP_MANIFEST :=
+endif
 MEDIA_LIBRARY := $(USER_LIBRARY_OUTPUT)/libmedia.so
 VIDEO_LIBRARY := $(USER_LIBRARY_OUTPUT)/libvideo.so
 WASM_LIBRARY := $(USER_LIBRARY_OUTPUT)/libwasm.so
@@ -289,7 +306,7 @@ ICONS_STAMP := $(ICON_OUTPUT)/.drawn
 
 userland: $(SYSTEM_LIBRARY) $(CRYPTO_LIBRARY) $(CORE_LIBRARY) $(AUDIO_LIBRARY) $(DRAWING_LIBRARY) $(FONT_LIBRARY) $(WINDOWING_LIBRARY) $(CONTROLS_LIBRARY) $(SYSTEM_PANELS_LIBRARY) $(AV1_LIBRARY) \
 	$(CONFIGURATION_LIBRARY) $(TLS_LIBRARY) $(SSH_LIBRARY) $(QUIC_LIBRARY) $(HTTP_LIBRARY) $(CSS_LIBRARY) $(JSON_LIBRARY) $(WIRELESS_LIBRARY) $(LOGGING_LIBRARY) $(SVG_LIBRARY) $(PDF_LIBRARY) $(WEB_LIBRARY) $(WEBIPC_LIBRARY) $(CONTENTBLOCKING_LIBRARY) $(WEBVIEW_LIBRARY) $(JAVASCRIPT_LIBRARY) $(IMAGE_LIBRARY) $(COMPRESSION_LIBRARY) $(ARCHIVE_LIBRARY) $(XML_LIBRARY) $(PLUGIN_LIBRARY) $(TLSTEST_LIBRARY) $(DYNTLS_LIBRARY) $(STATICTLS_LIBRARY) $(DYNPASCAL_LIBRARY) $(MEDIA_LIBRARY) $(VIDEO_LIBRARY) $(WASM_LIBRARY) $(USER_PROGRAMS) $(SYSTEM_FONTS_STAMP) \
-	$(OUTLINE_FONTS_STAMP) $(ICONS_STAMP) $(APP_FOLDERS) $(CONTENT_BLOCKING_STAMP)
+	$(OUTLINE_FONTS_STAMP) $(ICONS_STAMP) $(APP_FOLDERS) $(CONTENT_BLOCKING_STAMP) $(PDF_CMAP_STAMP)
 
 # The compiler and the runtime library's flags: when they change (a new
 # target, a different compiler), the whole runtime library and with it
@@ -638,6 +655,30 @@ $(CONTENT_BLOCKING_STAMP): $(CONTENT_BLOCKING_COMPILER) $(CONTENT_BLOCKING_CATAL
 	@mkdir -p $(CONTENT_BLOCKING_OUTPUT)
 	$(CONTENT_BLOCKING_COMPILER) $(CONTENT_BLOCKING_CATALOGUE) $(FILTER_LIST_DIRECTORY) $(CONTENT_BLOCKING_OUTPUT) LICENSE \
 		$(UBLOCK_SOURCES)
+	@touch $@
+
+# libpdf's predefined CMaps (/lib/pdf/cmaps): Adobe's cmap-resources,
+# downloaded by make pdf-cmaps into CMAP_RESOURCES (never into this
+# repository), or poppler-data's copy when the build machine has it and
+# there is no download; compiled on the build machine into compact CMaps
+# (tools/CMapCompile, Pdf.CompactCMaps) with the CID to Unicode maps of
+# the collections, and installed with their licence. Without either the
+# folder stays empty (Identity-H and -V are built in).
+$(CMAP_COMPILER): $(wildcard tools/CMapCompile/*.pas) $(wildcard userland/lib/pdf/*.pas) $(wildcard userland/lib/pdf/*.inc) \
+		$(wildcard userland/lib/compression/*.pas)
+	@mkdir -p build/tools/cmap-compile-units
+	fpc -B -Mobjfpc -O2 -vew -Futools/CMapCompile -Fuuserland/lib/pdf -Fuuserland/lib/compression \
+		-Fuuserland/lib/cryptography -Fuuserland/lib/image -Fuuserland/lib/font -Fuuserland/lib/drawing \
+		-Fushared -Fishared -FUbuild/tools/cmap-compile-units -o$@ tools/CMapCompile/CMapCompile.pas
+
+$(PDF_CMAP_STAMP): $(CMAP_COMPILER) $(foreach source,$(CMAP_SOURCES),$(if $(filter %.txt,$(source)),$(source),$(wildcard $(source)/*)))
+	@rm -rf $(PDF_CMAP_OUTPUT)
+	@mkdir -p $(PDF_CMAP_OUTPUT)
+ifneq ($(CMAP_SOURCES),)
+	$(CMAP_COMPILER) $(PDF_CMAP_OUTPUT) $(CMAP_SOURCES)
+	$(if $(CMAP_LICENSE),cp $(CMAP_LICENSE) $(PDF_CMAP_OUTPUT)/LICENSE)
+	$(if $(CMAP_MANIFEST),cp $(CMAP_MANIFEST) $(PDF_CMAP_OUTPUT)/MANIFEST)
+endif
 	@touch $@
 
 # libwebview: TWebView, the control that shows web pages (libweb in a

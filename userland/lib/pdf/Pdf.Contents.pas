@@ -44,6 +44,7 @@ uses
   Pdf.CffFonts,
   Pdf.CffStandardData,
   Pdf.ColorSpaces,
+  Pdf.CompactCMaps,
   Pdf.CompressionFilters,
   Pdf.ContentParser,
   Pdf.CrossReference,

@@ -347,6 +347,42 @@ def make_text(folder):
     write(folder, 'text.pdf', writer.build())
 
 
+# Lines of CJK text, each in a font with a predefined CMap and no
+# program (the viewer substitutes one), and no ToUnicode: its text comes
+# through the CMap (codes to CIDs) and the collection's CID to Unicode
+# map, both from /lib/pdf/cmaps.
+CJK_LINES = [
+    ('90ms-RKSJ-H', 'Japan1', 'cp932', '\u65e5\u672c\u8a9e\u306e\u30c6\u30ad\u30b9\u30c8PDF'),
+    ('UniJIS-UTF16-V', 'Japan1', 'utf-16-be', '\u7e26\u66f8\u304d\u3001\u6f22\u5b57'),
+    ('UniGB-UCS2-H', 'GB1', 'utf-16-be', '\u4e2d\u6587\u6587\u672c'),
+    ('B5pc-H', 'CNS1', 'big5', '\u7e41\u9ad4\u4e2d\u6587'),
+    ('KSCms-UHC-H', 'Korea1', 'cp949', '\ud55c\uad6d\uc5b4 \ud14d\uc2a4\ud2b8'),
+]
+
+
+def make_cjk_text(folder):
+    """Japanese, Chinese and Korean text through predefined CMaps."""
+    content = b'BT'
+    for index, (_, _, codec, text) in enumerate(CJK_LINES):
+        data = text.encode(codec).hex().encode()
+        content += b' /F%d 16 Tf 1 0 0 1 10 %d Tm <%s> Tj' % (index + 1, 170 - 30 * index, data)
+    content += b' ET'
+    writer = simple_document([content], info=False, extra_page_entries=b' /Resources 5 0 R')
+    fonts = b' '.join(b'/F%d %d 0 R' % (index + 1, 20 + 3 * index) for index in range(len(CJK_LINES)))
+    writer.add(5, b'<< /Font << ' + fonts + b' >> >>')
+    for index, (cmap, ordering, _, _) in enumerate(CJK_LINES):
+        number = 20 + 3 * index
+        name = b'CJKFont%d' % index
+        writer.add(number, b'<< /Type /Font /Subtype /Type0 /BaseFont /%s /Encoding /%s /DescendantFonts [%d 0 R] >>'
+                   % (name, cmap.encode(), number + 1))
+        writer.add(number + 1, b'<< /Type /Font /Subtype /CIDFontType0 /BaseFont /%s /CIDSystemInfo << /Registry '
+                   b'(Adobe) /Ordering (%s) /Supplement 2 >> /FontDescriptor %d 0 R /DW 1000 >>'
+                   % (name, ordering.encode(), number + 2))
+        writer.add(number + 2, b'<< /Type /FontDescriptor /FontName /%s /Flags 6 /FontBBox [0 -120 1000 880] '
+                   b'/ItalicAngle 0 /Ascent 880 /Descent -120 /CapHeight 700 /StemV 80 >>' % name)
+    write(folder, 'cjk-predefined.pdf', writer.build())
+
+
 def write(folder, name, data):
     with open(os.path.join(folder, name), 'wb') as handle:
         handle.write(data)
@@ -367,6 +403,7 @@ def main():
     make_filters(folder)
     make_graphics(folder)
     make_text(folder)
+    make_cjk_text(folder)
     run_qpdf(folder, 'basic.pdf', 'object-streams.pdf', '--object-streams=generate', '--deterministic-id')
     run_qpdf(folder, 'basic.pdf', 'linearized.pdf', '--linearize', '--deterministic-id')
     for name, bits, extra in (('rc4-40', '40', []), ('rc4-128', '128', ['--use-aes=n']),

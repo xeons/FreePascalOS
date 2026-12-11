@@ -41,7 +41,11 @@
   whose codespace ranges it shares. Predefined CMaps are read from
   CMapDirectory, either flat or with a folder for each character
   collection (as poppler-data has them: Adobe-Japan1/UniJIS-UCS2-H),
-  parsed once and shared; Identity-H and Identity-V are built in.
+  each when a document first uses it, parsed once and shared;
+  Identity-H and Identity-V are built in. A file there may be text or
+  a compact CMap (Pdf.CompactCMaps, as the system installs them),
+  told apart by its first bytes; a compact one names the CMap it uses,
+  which is loaded the same way.
 
   Limits keep a broken file small: 1M mappings a CMap, 65536 codes a
   bfrange, usecmap at most 8 deep (which also ends a cycle), 512 UTF-16
@@ -62,7 +66,8 @@ uses
   SysUtils,
   Pdf.Objects,
   Pdf.Document,
-  Pdf.CMapRanges;
+  Pdf.CMapRanges,
+  Pdf.CompactCMaps;
 
 const
   MaximumCMapEntries = 1000000;
@@ -72,11 +77,8 @@ const
   MaximumCMapFileSize = 16 * 1024 * 1024;
 
 type
-  TCodespaceRange = record
-    ByteCount: LongInt;
-    Low: array[0..3] of Byte;
-    High: array[0..3] of Byte;
-  end;
+  TCodespaceRange = Pdf.CMapRanges.TCodespaceRange;
+  TCMapSourceLengths = set of 1..4;
 
   TPdfCMap = class
   private
@@ -94,7 +96,7 @@ type
     FIdentity: Boolean;
     FParent: TPdfCMap;
     FOwnsParent: Boolean;
-    FSourceLengths: set of 1..4;
+    FSourceLengths: TCMapSourceLengths;
     FName: string;
     function AddString(const Text: RawByteString): LongInt;
     procedure AddCodespace(const FirstCode, LastCode: RawByteString);
@@ -103,6 +105,8 @@ type
     procedure AddUnicodeArray(const FirstCode, LastCode: RawByteString;
       const Destinations: array of RawByteString; DestinationCount: LongInt);
     procedure Finish;
+    procedure SortCodespaces;
+    procedure LoadCompact(const Contents: TCompactCMap);
     procedure UseParent(Parent: TPdfCMap; Owned: Boolean);
     function MatchCodespace(const Text: RawByteString; Position: LongInt): LongInt;
     function GuessCodeLength(const Text: RawByteString; Position: LongInt): LongInt;
@@ -127,6 +131,9 @@ type
     function UnicodeOf(Code: LongWord; ByteCount: LongInt): string;
     function IsVertical: Boolean;
     function IsIdentity: Boolean;
+    { Its own mappings (not those of the CMap it uses, which is named
+      only if it was loaded by name), as a compact CMap holds them. }
+    procedure GetCompactContents(out Contents: TCompactCMap);
     { The name it was loaded by (predefined CMaps), '' for others. }
     property Name: string read FName;
   end;
@@ -239,24 +246,6 @@ begin
     High := $D800 + ((CodePoint - $10000) shr 10);
     Low := $DC00 + ((CodePoint - $10000) and $3FF);
     Result := Chr(High shr 8) + Chr(High and $FF) + Chr(Low shr 8) + Chr(Low and $FF);
-  end;
-end;
-
-{ Destination incremented by Offset, as a big-endian number. }
-function IncrementedString(const Destination: RawByteString; Offset: LongWord): RawByteString;
-var
-  Index: LongInt;
-  Carry: LongWord;
-begin
-  Result := Destination;
-  Carry := Offset;
-  Index := Length(Result);
-  while (Carry <> 0) and (Index >= 1) do
-  begin
-    Carry := Carry + Ord(Result[Index]);
-    Result[Index] := Chr(Carry and $FF);
-    Carry := Carry shr 8;
-    Dec(Index);
   end;
 end;
 
@@ -394,8 +383,6 @@ end;
 procedure TPdfCMap.Finish;
 var
   Index: LongInt;
-  Temporary: TCodespaceRange;
-  Other: LongInt;
 begin
   FinishRanges(FCids);
   FinishRanges(FNotdefs);
@@ -407,7 +394,16 @@ begin
     if FUnicodeArrays[FUnicodes.Items[Index].Order] then
       FUnicodes.Items[Index].Order := -1 - FUnicodes.Items[Index].Order;
   SetLength(FStrings, FStringCount);
-  { Codespaces shortest first (insertion sort; there are few). }
+  SortCodespaces;
+end;
+
+{ Codespaces shortest first (insertion sort; there are few). }
+procedure TPdfCMap.SortCodespaces;
+var
+  Index: LongInt;
+  Temporary: TCodespaceRange;
+  Other: LongInt;
+begin
   for Index := 1 to High(FCodespaces) do
   begin
     Temporary := FCodespaces[Index];
@@ -418,6 +414,110 @@ begin
       Dec(Other);
     end;
     FCodespaces[Other + 1] := Temporary;
+  end;
+end;
+
+{ Ranges of a compact CMap into a range list (they are in order and
+  apart already). }
+procedure LoadCidRanges(const Ranges: TCompactCidRanges; var List: TCMapRangeList;
+  var SourceLengths: TCMapSourceLengths);
+var
+  Index: LongInt;
+begin
+  SetLength(List.Items, Length(Ranges));
+  List.Count := Length(Ranges);
+  for Index := 0 to High(Ranges) do
+  begin
+    List.Items[Index].Low := Ranges[Index].Low;
+    List.Items[Index].High := Ranges[Index].High;
+    List.Items[Index].Origin := Ranges[Index].Low;
+    List.Items[Index].Value := Ranges[Index].Cid;
+    List.Items[Index].Order := Index;
+    Include(SourceLengths, LongInt(Ranges[Index].Low shr 32));
+  end;
+end;
+
+procedure TPdfCMap.LoadCompact(const Contents: TCompactCMap);
+var
+  Index: LongInt;
+  TextIndex: LongInt;
+  First: LongInt;
+begin
+  FWritingMode := Contents.WritingMode;
+  FCodespaces := Copy(Contents.Codespaces);
+  SortCodespaces;
+  LoadCidRanges(Contents.Cids, FCids, FSourceLengths);
+  LoadCidRanges(Contents.Notdefs, FNotdefs, FSourceLengths);
+  SetLength(FUnicodes.Items, Length(Contents.Unicodes));
+  FUnicodes.Count := Length(Contents.Unicodes);
+  for Index := 0 to High(Contents.Unicodes) do
+  begin
+    First := FStringCount;
+    for TextIndex := 0 to High(Contents.Unicodes[Index].Texts) do
+      AddString(Contents.Unicodes[Index].Texts[TextIndex]);
+    FUnicodes.Items[Index].Low := Contents.Unicodes[Index].Low;
+    FUnicodes.Items[Index].High := Contents.Unicodes[Index].High;
+    FUnicodes.Items[Index].Origin := Contents.Unicodes[Index].Low;
+    FUnicodes.Items[Index].Value := First;
+    if Contents.Unicodes[Index].IsArray then
+      FUnicodes.Items[Index].Order := -1 - Index
+    else
+      FUnicodes.Items[Index].Order := Index;
+    Include(FSourceLengths, LongInt(Contents.Unicodes[Index].Low shr 32));
+  end;
+  SetLength(FStrings, FStringCount);
+  FEntryCount := FCids.Count + FNotdefs.Count + FUnicodes.Count;
+end;
+
+procedure TPdfCMap.GetCompactContents(out Contents: TCompactCMap);
+var
+  Index: LongInt;
+  TextIndex: LongInt;
+  StringIndex: Int64;
+begin
+  ClearCompactCMap(Contents);
+  Contents.WritingMode := FWritingMode;
+  if FParent <> nil then
+    Contents.ParentName := FParent.FName;
+  Contents.Codespaces := Copy(FCodespaces);
+  SetLength(Contents.Cids, FCids.Count);
+  for Index := 0 to FCids.Count - 1 do
+  begin
+    Contents.Cids[Index].Low := FCids.Items[Index].Low;
+    Contents.Cids[Index].High := FCids.Items[Index].High;
+    Contents.Cids[Index].Cid := RangeValue(FCids, Index, FCids.Items[Index].Low);
+  end;
+  SetLength(Contents.Notdefs, FNotdefs.Count);
+  for Index := 0 to FNotdefs.Count - 1 do
+  begin
+    Contents.Notdefs[Index].Low := FNotdefs.Items[Index].Low;
+    Contents.Notdefs[Index].High := FNotdefs.Items[Index].High;
+    Contents.Notdefs[Index].Cid := FNotdefs.Items[Index].Value;
+  end;
+  SetLength(Contents.Unicodes, FUnicodes.Count);
+  for Index := 0 to FUnicodes.Count - 1 do
+  begin
+    Contents.Unicodes[Index].Low := FUnicodes.Items[Index].Low;
+    Contents.Unicodes[Index].High := FUnicodes.Items[Index].High;
+    Contents.Unicodes[Index].IsArray := FUnicodes.Items[Index].Order < 0;
+    if Contents.Unicodes[Index].IsArray then
+    begin
+      SetLength(Contents.Unicodes[Index].Texts, FUnicodes.Items[Index].High - FUnicodes.Items[Index].Low + 1);
+      for TextIndex := 0 to High(Contents.Unicodes[Index].Texts) do
+      begin
+        StringIndex := RangeValue(FUnicodes, Index, FUnicodes.Items[Index].Low + QWord(TextIndex));
+        if (StringIndex >= 0) and (StringIndex < FStringCount) then
+          Contents.Unicodes[Index].Texts[TextIndex] := FStrings[StringIndex]
+        else
+          Contents.Unicodes[Index].Texts[TextIndex] := '';
+      end;
+    end
+    else
+    begin
+      SetLength(Contents.Unicodes[Index].Texts, 1);
+      Contents.Unicodes[Index].Texts[0] := IncrementedText(FStrings[FUnicodes.Items[Index].Value],
+        FUnicodes.Items[Index].Low - FUnicodes.Items[Index].Origin);
+    end;
   end;
 end;
 
@@ -581,7 +681,7 @@ begin
     else
     begin
       Offset := Key - FUnicodes.Items[Index].Origin;
-      Text := IncrementedString(FStrings[FUnicodes.Items[Index].Value], Offset);
+      Text := IncrementedText(FStrings[FUnicodes.Items[Index].Value], Offset);
     end;
     Exit(True);
   end;
@@ -956,6 +1056,37 @@ begin
   end;
 end;
 
+{ A compact CMap's file: its mappings, then the CMap it uses by name. }
+function LoadCompactCMap(const Data: TBytes; Depth: LongInt): TPdfCMap;
+var
+  Contents: TCompactCMap;
+begin
+  Result := nil;
+  if not DecodeCompactCMap(Data, Contents) then
+    Exit;
+  Result := TPdfCMap.Create;
+  try
+    Result.LoadCompact(Contents);
+    if Contents.ParentName <> '' then
+      Result.UseParent(LoadSharedCMap(Contents.ParentName, Depth + 1), False);
+  except
+    FreeAndNil(Result);
+    raise;
+  end;
+end;
+
+{ A predefined CMap's file, text or compact. }
+function LoadCMapFile(const Path: string; Depth: LongInt): TPdfCMap;
+var
+  Data: TBytes;
+begin
+  Data := ReadCMapFile(Path);
+  if IsCompactCMap(Data) then
+    Result := LoadCompactCMap(Data, Depth)
+  else
+    Result := ParseCMap(Data, Depth);
+end;
+
 function MakeIdentityCMap(Vertical: Boolean): TPdfCMap;
 begin
   Result := TPdfCMap.Create;
@@ -996,7 +1127,7 @@ begin
     if Path = '' then
       Loaded := nil
     else
-      Loaded := ParseCMap(ReadCMapFile(Path), Depth);
+      Loaded := LoadCMapFile(Path, Depth);
   end;
   if Loaded <> nil then
     Loaded.FName := Name;
