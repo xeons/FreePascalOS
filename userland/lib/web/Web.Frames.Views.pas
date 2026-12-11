@@ -140,6 +140,9 @@ type
   end;
   TFramePath = array of TFrameStep;
 
+{ Each frame view: the document it is in and the one it shows, a line
+  each (a debugging aid: webbrowse -m -v). }
+function FrameViewReport: string;
 { The frame view showing Document, nil if none (a top-level document). }
 function FrameViewOfDocument(Document: TDocument): TFrameView;
 { The frame view an element (an iframe) shows, nil if none. }
@@ -520,6 +523,24 @@ begin
   end;
   Layout := View.Layout;
   Painter := View.Painter;
+end;
+
+function FrameViewReport: string;
+var
+  Index: Integer;
+  View: TFrameView;
+  Shown: string;
+begin
+  Result := '';
+  for Index := 0 to AllViews.Count - 1 do
+  begin
+    View := TFrameView(AllViews[Index]);
+    Shown := '(none)';
+    if View.FDocument <> nil then
+      Shown := Copy(View.FDocument.Url, 1, 60);
+    Result := Result + '  frame view in ' + Copy(View.FParentDocument.Url, 1, 60) + ' (' +
+      HexStr(View.FParentDocument) + ') shows ' + Shown + LineEnding;
+  end;
 end;
 
 { Lookups }

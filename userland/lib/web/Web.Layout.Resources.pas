@@ -316,7 +316,8 @@ begin
           Largest := Int64(Image.Width) * Image.Height * 4;
       end;
     end;
-  Result := 'documents ' + IntToStr(Length(AllResources)) + ', nodes ' + IntToStr(Nodes) + ', images ' +
+  Result := 'documents ' + IntToStr(Length(AllResources)) + ', nodes ' + IntToStr(Nodes) + ' (' +
+    IntToStr(LiveNodeCount) + ' node objects alive), images ' +
     IntToStr(Images) + ' holding ' + IntToStr(Pixels div 1024) + ' kB of pixels (largest ' +
     IntToStr(Largest div 1024) + ' kB), ' + IntToStr(Discarded) + ' dropped, ' + IntToStr(Encoded div 1024) +
     ' kB of files kept to decode again';

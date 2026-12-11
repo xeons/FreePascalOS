@@ -101,6 +101,8 @@ implementation
 
 uses
   Web.MemoryPressure,
+  Web.Loading.Documents,
+  Web.Frames.Views,
   WebView.ContentBlocking,
   WebView.ContentBlocking.Pages,
   SysUtils,
@@ -680,6 +682,9 @@ begin
     Write(Context.Engine.Runtime.Heap.Census(25));
     WriteLn(CodeCensus(Context.Engine.Runtime.Heap));
     WriteLn(ResourceMemoryReport);
+    Write(LiveDocumentReport);
+    Write(FrameViewReport);
+    WriteLn('loaders: ', LiveLoaderCount);
   end;
 end;
 

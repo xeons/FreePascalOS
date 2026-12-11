@@ -1208,6 +1208,9 @@ function DomVersion: LongWord; inline;
 function ListedNodeCount: Integer;
 { How many node objects exist (for tests and statistics). }
 function LiveNodeCount: Int64;
+{ Each document object that exists: its URL, subtree references and
+  nodes, a line each (a debugging aid: webbrowse -m -v). }
+function LiveDocumentReport: string;
 
 { HTML's valid custom element name, and the same for an atom. }
 function IsValidCustomElementName(const Name: string): Boolean;
@@ -1237,7 +1240,7 @@ function CompareBoundaryPoints(NodeA: TNode; OffsetA: Integer; NodeB: TNode; Off
 implementation
 
 uses
-  Web.Encoding.Utf8;
+  Classes, Web.Encoding.Utf8;
 
 {$I Web.Dom.Lifetime.inc}
 {$I Web.Dom.Node.inc}
