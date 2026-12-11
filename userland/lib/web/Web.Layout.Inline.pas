@@ -78,7 +78,8 @@ implementation
 
 uses
   Math, Web.Dom, Css.ComputedStyle, Css.ComputedValues, Css.PropertyIds, Css.Keywords, Web.Text.FontInstances,
-  Web.Text.Breaking, Web.Layout.Values, Web.Layout.Floats, Web.Layout.Dispatch, Web.Layout.InlinePositioned, Web.Layout.FormControls;
+  Web.Text.Breaking, Web.Layout.Values, Web.Layout.Floats, Web.Layout.Dispatch, Web.Layout.InlinePositioned, Web.Layout.FormControls,
+  Web.Atoms;
 
 const
   Epsilon = 0.01;
@@ -198,6 +199,11 @@ begin
     Abs(LengthOf(Box.Style, cpPaddingRight, ContentWidth));
 end;
 
+function IsImageElementBox(Box: TLayoutBox): Boolean;
+begin
+  Result := (Box.Node <> nil) and Box.Node.IsElement and TElement(Box.Node).IsHtmlElement(AtomImg);
+end;
+
 function AtomicBaseline(Box: TLayoutBox): Single;
 begin
   { A list box scrolls, yet sits on its first row's baseline (as in
@@ -206,7 +212,11 @@ begin
     Exit(Box.Margin[sideTop] + Box.FirstBaseline);
   if HasControlBaseline(Box) then
     Exit(ControlBaseline(Box));
-  if (Box.Kind in [bkBlock, bkFlex, bkTable]) and (Box.LastBaseline >= 0) and not (bfScrollContainer in Box.Flags) then
+  { Only a scroll container's baseline is its bottom edge (CSS Inline 3):
+    overflow: clip keeps the text's, except for an image's alternative
+    text, which stands in for the image. }
+  if (Box.Kind in [bkBlock, bkFlex, bkTable]) and (Box.LastBaseline >= 0) and
+    not (bfScrollContainer in Box.Flags) and not ((bfClipsOverflow in Box.Flags) and IsImageElementBox(Box)) then
   begin
     if Box.Kind = bkBlock then
       Result := Box.Margin[sideTop] + Box.LastBaseline
