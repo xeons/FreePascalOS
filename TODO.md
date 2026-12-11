@@ -2929,8 +2929,10 @@ Script bindings (`Web.Bindings*`, `Web.Script*`):
       error)
 - [x] Transforms beyond translation (scale, rotate, skew) in painting and
       hit testing; CSS animations and transitions in the web view's frames
-- [ ] Large pages in QEMU need the kernel's growable address-space region
-      table (1024 regions run out on Wikipedia's Linux article)
+- [x] Large pages in QEMU need the kernel's growable address-space region
+      table (1024 regions run out on Wikipedia's Linux article): done by
+      the region tree (65536 regions by default); Wikipedia's Linux article
+      loads and scrolls to its end under a wheel storm in QEMU (KVM, 2 GB)
 - [ ] Interruptible style and layout (a first layout of a long page is one
       piece of work on the GUI thread)
 - [x] Browser process model: pages in content processes (/bin/webcontent),
