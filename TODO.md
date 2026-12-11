@@ -2417,8 +2417,10 @@ Script bindings (`Web.Bindings*`, `Web.Script*`):
 - [x] The event loop's side of `TScriptEnvironment` (Web.Script.PageScripting:
       timers, navigation, history, prompts, cookies, viewport) and the
       loader's `TScriptExecutor`; host test with a scripted page
-- [ ] ErrorEvent and window.onerror for reported exceptions;
-      unhandledrejection
+- [x] ErrorEvent and window.onerror for reported exceptions;
+      unhandledrejection (PromiseRejectionEvent)
+- [ ] rejectionhandled; unhandledrejection skipping a promise handled
+      before its task runs (needs the engine to say)
 - [ ] document.open() replacing a loaded document; document.write from
       timers after loading (refused with NotSupportedError today)
 - [ ] Event handler scope (form and document in the scope chain: needs the
@@ -2550,8 +2552,7 @@ Script bindings (`Web.Bindings*`, `Web.Script*`):
       [HTMLConstructor], reactions, upgrades, customized built-ins,
       ElementInternals with form-associated custom elements,
       CustomStateSet), the Fullscreen API and the Pointer Lock API
-- [ ] Synchronous XHR, XML parsing (DOMParser's XML types,
-      responseXML), the unhandledrejection event, Selection.modify,
+- [ ] Synchronous XHR, Selection.modify,
       delegatesFocus in the focusing steps
 - [x] DOMParser (text/html), SVGElement/SVGGraphicsElement/SVGSVGElement,
       document.open/write/close outside the parser, Location's setters,

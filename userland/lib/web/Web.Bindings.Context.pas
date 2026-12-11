@@ -388,6 +388,9 @@ type
     procedure ReportPendingException(const Where: string = '');
     procedure Console(const Level, Text: string);
     procedure ReportUnhandledRejections;
+    { The console line of a rejection no unhandledrejection listener
+      cancelled. }
+    procedure LogUnhandledRejection(Reason: TJsValue);
 
     { Calling script from native code. }
     procedure EnterScript;
@@ -1790,32 +1793,60 @@ begin
   end;
 end;
 
-{ HTML 8.1.4.7: promises rejected with nobody to handle them are
-  reported at the end of a microtask checkpoint (the unhandledrejection
-  event is not fired yet). }
+{ HTML 8.1.4.7 "notify about rejected promises": promises rejected with
+  nobody to handle them at the end of a microtask checkpoint get an
+  unhandledrejection event at the global, in a task (the platform's
+  onUnhandledRejection queues it); one no listener cancels reaches the
+  console (natives.reportUnhandledRejection). Without the platform the
+  console line comes at once. }
 procedure TBindingContext.ReportUnhandledRejections;
 var
-  Reasons: TJsValueList;
-  Index, Handle: Integer;
+  Reasons, Promises: TJsValueList;
+  Index, Mark: Integer;
+  Queued: Boolean;
+begin
+  Reasons := FEngine.TakeUnhandledRejectedPromises(Promises);
+  if Length(Reasons) = 0 then
+    Exit;
+  Mark := FEngine.Runtime.PushRoot(JsUndefined);
+  try
+    for Index := 0 to High(Reasons) do
+    begin
+      FEngine.Runtime.PushRoot(Reasons[Index]);
+      FEngine.Runtime.PushRoot(Promises[Index]);
+    end;
+    for Index := 0 to High(Reasons) do
+    begin
+      Queued := not FClosed and FEngine.Realm.CanEnter and
+        CallPlatform('onUnhandledRejection', [Promises[Index], Reasons[Index]]);
+      if not Queued then
+        LogUnhandledRejection(Reasons[Index]);
+    end;
+  finally
+    FEngine.Runtime.PopRoots(Mark);
+  end;
+end;
+
+procedure TBindingContext.LogUnhandledRejection(Reason: TJsValue);
+var
+  Handle: Integer;
   Text: string;
   Data: TObject;
 begin
-  Reasons := FEngine.TakeUnhandledRejections;
-  for Index := 0 to High(Reasons) do
-  begin
-    { Its text may run script (an error's stack getter): kept meanwhile. }
-    Handle := FEngine.Protect(Reasons[Index]);
-    try
-      Data := Unwrap(Reasons[Index], InterfaceDOMException);
-      if Data <> nil then
-        Text := TDomExceptionData(Data).Name + ': ' + TDomExceptionData(Data).Message
-      else
-        Text := FEngine.ErrorText(Reasons[Index]);
-    finally
-      FEngine.Unprotect(Handle);
-    end;
-    Console('error', 'Uncaught (in promise) ' + Text);
+  { Its text may run script (an error's stack getter): kept meanwhile. }
+  Handle := FEngine.Protect(Reason);
+  try
+    Data := Unwrap(Reason, InterfaceDOMException);
+    if Data <> nil then
+      Text := TDomExceptionData(Data).Name + ': ' + TDomExceptionData(Data).Message
+    else
+      Text := FEngine.ErrorText(Reason);
+  finally
+    FEngine.Unprotect(Handle);
   end;
+  if Copy(Text, 1, 9) = 'Uncaught ' then
+    Delete(Text, 1, 9);
+  Console('error', 'Uncaught (in promise) ' + Text);
 end;
 
 procedure TBindingContext.PerformMicrotaskCheckpoint;

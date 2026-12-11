@@ -1243,9 +1243,7 @@ declaration block in place (the index points at it). Removed rules,
 replaced selectors and sheets of removed or reparsed `<style>` elements
 are retired and freed once the engine has indexed again.
 
-**Not done yet**: custom elements, ErrorEvent and onerror's arguments, the
-event handler scope chain (form, document), the unhandledrejection
-event, XML parsing (DOMParser, XHR's responseXML), shadow DOM,
+**Not done yet**: the event handler scope chain (form, document),
 TreeWalker, `<object>` and `<embed>` documents, frameset
 layout (`<frame>` loads but is laid out as an inline replaced box),
 module workers, synchronous
@@ -1350,9 +1348,9 @@ fills the screen with the page alone) and locks the pointer through the
 display server (see the web view and the display server's pointer
 lock); Escape leaves the lock, else fullscreen.
 
-**Not done yet**: ErrorEvent and onerror's arguments, the event handler
-scope chain (form, document), the unhandledrejection event, XML parsing
-(DOMParser, XHR's responseXML), TreeWalker, `<object>` and `<embed>`
+**Not done yet**: the event handler scope chain (form, document),
+rejectionhandled (unhandledrejection fires: a task per promise left
+rejected at a checkpoint, `natives.onUnhandledRejection`), TreeWalker, `<object>` and `<embed>`
 documents, frameset layout (`<frame>` loads but is laid out as an
 inline replaced box), shared and service workers, synchronous
 XMLHttpRequest, Selection.modify, @import in insertRule loading its

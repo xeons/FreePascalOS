@@ -239,6 +239,9 @@ type
     { The reasons of the promises rejected with no handler since the last
       call (HTML's "notify about rejected promises" reports them). }
     function TakeUnhandledRejections: TJsValueList;
+    { The same, with the promises themselves (Promises[I] was rejected
+      with Result[I]). }
+    function TakeUnhandledRejectedPromises(out Promises: TJsValueList): TJsValueList;
 
     function GlobalObject: TJsObject;
     function NewObject: TJsObject;
@@ -704,6 +707,12 @@ end;
 function TJsEngine.PendingJobs: Integer;
 begin
   Result := FRealm.PendingJobCount;
+end;
+
+function TJsEngine.TakeUnhandledRejectedPromises(out Promises: TJsValueList): TJsValueList;
+begin
+  Promises := Copy(FRealm.UnhandledRejections);
+  Result := TakeUnhandledRejections;
 end;
 
 function TJsEngine.TakeUnhandledRejections: TJsValueList;
