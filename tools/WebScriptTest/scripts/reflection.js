@@ -141,6 +141,11 @@ check("contentEditable", editable.contentEditable === "inherit" && (editable.con
   editable.isContentEditable));
 editable.innerText = "a\nb";
 check("innerText setter makes line breaks", editable.innerHTML === "a<br>b");
+check("innerText getter turns br into a line break", editable.innerText === "a\nb");
+var rendered = document.createElement("div");
+rendered.innerHTML = "x<script>var hidden;<\/script><style>p{}</style><noscript>n</noscript><b>y</b>";
+check("innerText leaves out script, style and noscript text", rendered.innerText === "xy" &&
+  rendered.querySelector("script").innerText === "var hidden;");
 
 var fieldset = document.createElement("fieldset");
 fieldset.innerHTML = "<legend>l</legend><input name=a><div><select name=b></select><output></output></div>" +

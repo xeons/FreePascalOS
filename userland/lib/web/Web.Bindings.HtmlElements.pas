@@ -370,9 +370,42 @@ begin
   Result := InlineStyleObject(Context(Call), ThisElement(Call), Call.This);
 end;
 
+{ innerText without layout's help: the text of the descendants that are
+  rendered, which leaves out what is never rendered (script, style,
+  noscript and template elements: display: none in the user agent
+  sheet), with a line break for each br. The element itself is not
+  skipped: a script's innerText is its source, as for an element that
+  is not rendered. }
+function RenderedTextOf(Element: TElement): string;
+var
+  Current: TNode;
+  Child: TElement;
+begin
+  Result := '';
+  Current := Element.FirstChild;
+  while Current <> nil do
+  begin
+    if Current.IsText then
+      Result := Result + TCharacterData(Current).Data
+    else if Current.NodeType = NodeTypeElement then
+    begin
+      Child := TElement(Current);
+      if Child.IsHtmlElement(AtomScript) or Child.IsHtmlElement(AtomStyle) or Child.IsHtmlElement(AtomNoscript) or
+        Child.IsHtmlElement(AtomTemplate) then
+      begin
+        Current := Current.NextInTreeSkippingChildren(Element);
+        Continue;
+      end;
+      if Child.IsHtmlElement(AtomBr) then
+        Result := Result + #10;
+    end;
+    Current := Current.NextInTree(Element);
+  end;
+end;
+
 function HTMLElement_get_innerText(var Call: TBindingCall): TJsValue;
 begin
-  Result := Text(Call, ThisElement(Call).TextContent);
+  Result := Text(Call, RenderedTextOf(ThisElement(Call)));
 end;
 
 { The text with line breaks as br elements, in a fragment. }

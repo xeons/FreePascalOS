@@ -2898,7 +2898,9 @@ Script bindings (`Web.Bindings*`, `Web.Script*`):
 - [ ] Inline style serialization keeps colours as specified (red, not
       rgb(255, 0, 0)); overflow-x/y computed values (visible becomes auto
       beside scroll)
-- [ ] innerText skips what is not rendered (script and style text shows up)
+- [x] innerText skips what is never rendered (script, style, noscript,
+      template) and gives br as a line break; elements hidden by author CSS
+      (display: none) still count, as innerText does not ask the layout yet
 - [ ] Wikipedia's TOC and menus as with JS (check in the browser)
 - [x] DuckDuckGo: typing in the search box (suggestions from /ac/), Enter,
       the results page (main and html.duckduckgo.com/html/, whose late
