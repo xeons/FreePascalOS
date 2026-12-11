@@ -81,6 +81,9 @@ function RefuseFrameLoad: Boolean;
 
 implementation
 
+uses
+  Js.Heap;
+
 function OverShare(Eighths: Integer; out InUse: Int64): Boolean;
 begin
   InUse := 0;
@@ -128,5 +131,23 @@ begin
   Inc(FrameScriptsRefusedCount);
   LogFirst(FrameScriptsRefusedCount, 'new frames start without scripts', InUse);
 end;
+
+{ Script heaps collect before they take more than a third of what is
+  left under the process's limit (at least 8 MiB): the garbage between
+  collections is memory the documents, images and the other heaps
+  need. }
+function ScriptCollectionRoom(Live: Int64): Int64;
+const
+  SmallestRoom = 8 * 1024 * 1024;
+begin
+  if ProcessMemoryLimit <= 0 then
+    Exit(0);
+  Result := (ProcessMemoryLimit - ProcessMemoryInUse) div 3;
+  if Result < SmallestRoom then
+    Result := SmallestRoom;
+end;
+
+initialization
+  JsCollectionRoomQuery := @ScriptCollectionRoom;
 
 end.

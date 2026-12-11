@@ -31,7 +31,9 @@
   frame's document (same process: its navigable inherits the view's
   LazyImagesByView) loads its own when they come near the frame's
   viewport and near the top-level viewport too, so a frame scrolled out
-  of sight loads nothing.
+  of sight loads nothing; nor does a frame not yet laid out because it
+  is far from the viewport (Web.Layout.Document's UpdateFrames) until it
+  comes near enough to be.
 }
 unit WebView.LazyImages;
 

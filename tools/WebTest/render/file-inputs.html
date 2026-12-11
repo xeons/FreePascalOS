@@ -1,0 +1,18 @@
+<!-- width=800 -->
+<!doctype html>
+<meta charset=utf-8>
+<!-- File inputs as Firefox lays them out, checked with
+     getBoundingClientRect: the ::file-selector-button (button styles, the
+     input's font size, 5px after it) and a label at least 12em wide, no
+     border or padding of the input's own, its contents clipped; the
+     input sits on its text's baseline. -->
+<html><body style="font-family:'Liberation Sans';margin:8px">
+<style>input,::file-selector-button{font-family:'Liberation Sans'} #f2::file-selector-button{display:none}
+#f4::file-selector-button{margin:0}</style>
+<div id=d1>Text <input id=f1 type=file> after</div>
+<div><input id=f2 type=file></div>
+<div><input id=f3 type=file style="font-size:20px"></div>
+<div><input id=f4 type=file multiple></div>
+<div><input id=f5 type=file style="width:100px"></div>
+<div id=d6>Clip <span id=c1 style="display:inline-block;overflow:clip;width:40px">clipped text</span> baseline</div>
+</body></html>

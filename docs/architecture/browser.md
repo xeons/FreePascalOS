@@ -49,7 +49,7 @@ with the document's resources before the document goes).
 - **Painting** into a backing surface of the viewport's size, copied to
   the window; only what the layout reports as changed is painted again
   (`TakeLayoutDamage`: the layout's damage rectangles, "Paint damage" in
-  web-layout.md, or everything), kept as a few dirty areas
+  web-painting.md, or everything), kept as a few dirty areas
   (`WebView.DirtyAreas`) so a spinner in one corner and a placeholder in
   another stay two small paints. Scrolling the viewport moves the
   surface's rows and the dirty areas with them, and paints the strip

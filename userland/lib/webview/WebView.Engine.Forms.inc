@@ -112,7 +112,32 @@ begin
     SetClipboardText(Value);
 end;
 
-procedure TWebEngineView.ActivateControl(Control: TElement);
+{ A click in a list box (a select with multiple or a size above 1, its
+  options shown as rows) selects the option under it, alone. }
+procedure TWebEngineView.ChooseListBoxOption(Select: TElement; Target: TNode);
+var
+  Options: TSelectOptionArray;
+  Index: Integer;
+  Option: TElement;
+begin
+  while (Target <> nil) and (Target <> Select) and not (Target.IsElement and
+    (TElement(Target).LocalName = 'option')) do
+    Target := Target.ParentNode;
+  if (Target = nil) or (Target = Select) then
+    Exit;
+  Option := TElement(Target);
+  if Option.HasAttribute('disabled') then
+    Exit;
+  Options := SelectOptions(Select);
+  for Index := 0 to High(Options) do
+    if Options[Index].Element <> Option then
+      SetOptionSelected(Options[Index].Element, False);
+  ChooseSelectOption(Select, Option);
+  ControlEdited(Select);
+  FireEvent(Select, 'change', True);
+end;
+
+procedure TWebEngineView.ActivateControl(Control: TElement; Target: TNode);
 var
   Kind: TFormControlKind;
 begin
@@ -152,7 +177,10 @@ begin
       FormControlSubmit:
         SubmitForm(FormOwnerOf(Control), Control);
       FormControlSelect:
-        if Control.IsConnected then
+        if not Control.IsConnected then
+        else if Control.HasAttribute('multiple') or (StrToIntDef(Trim(Control.GetAttribute('size')), 1) > 1) then
+          ChooseListBoxOption(Control, Target)
+        else
           OpenSelectMenu(Control);
       FormControlColor, FormControlFile:
         if Control.IsConnected then

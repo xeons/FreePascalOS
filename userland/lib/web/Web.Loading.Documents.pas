@@ -241,6 +241,10 @@ type
     property CspReporter: TDocumentCspReporter read FCspReporter;
   end;
 
+var
+  { How many loaders exist (a debugging aid: webbrowse -m -v). }
+  LiveLoaderCount: Integer = 0;
+
 implementation
 
 uses
@@ -391,10 +395,12 @@ begin
   FDocument.AddObserver(FObserver);
   if Executor <> nil then
     Executor.DocumentStarted(Self);
+  Inc(LiveLoaderCount);
 end;
 
 destructor TDocumentLoader.Destroy;
 begin
+  Dec(LiveLoaderCount);
   if FScripts.Executor <> nil then
   begin
     FScripts.Executor.DocumentStopped(Self);

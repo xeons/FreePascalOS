@@ -101,7 +101,7 @@ procedure BuildDisplayList(Root: TLayoutBox; Resources: TDocumentResources; List
 implementation
 
 uses
-  Math, SysUtils, Web.Dom, Web.Atoms, Web.Layout.LineClamp, Web.Layout.Fieldset, Web.Paint.Filters, Drawing.Colors, Drawing.Rasterizer, Drawing.SmoothRoundedRectangles,
+  Math, SysUtils, Web.Dom, Web.Atoms, Web.Layout.LineClamp, Web.Layout.Fieldset, Web.Layout.FormControls, Web.Paint.Filters, Drawing.Colors, Drawing.Rasterizer, Drawing.SmoothRoundedRectangles,
   Css.ComputedStyle, Css.ComputedValues, Css.Colors, Css.Values, Css.Keywords, Css.PropertyIds,
   Web.Layout.Values, Web.Layout.TreeBuilder, Web.Text.FontInstances, Web.Paint.Sticky, Image.Model,
   Web.Dom.FormControls, Web.Dom.InputValues, Css.TransformMatrices, Web.Layout.Transforms,
@@ -962,6 +962,37 @@ begin
   Box.Height := SavedHeight;
 end;
 
+{ backdrop-filter: what is behind the border box, filtered, before the
+  background is painted over it. Rounded corners do not clip it yet (a
+  rounded clip draws into a group of its own, which holds nothing of
+  the backdrop). }
+procedure PaintBackdropFilter(var Builder: TBuilder; Box: TLayoutBox; X, Y: Single);
+var
+  Operations: TFilterOperations;
+  Entry: PDisplayItem;
+begin
+  if (Box.Kind in [bkViewport, bkInline]) or (Box = Builder.CanvasBox) then
+    Exit;
+  Operations := BackdropFilterOperationsOf(Box.Style);
+  if Operations = nil then
+    Exit;
+  Entry := Builder.List.Add(diBackdropFilter, X, Y, Box.Width, Box.Height, Box);
+  Entry^.Index := Builder.List.AddFilter(Operations);
+end;
+
+{ A drop-down select's arrow, at the end of its content box. }
+procedure PaintSelectArrow(var Builder: TBuilder; Box: TLayoutBox; X, Y: Single);
+var
+  Entry: PDisplayItem;
+  Width: Single;
+begin
+  Width := Min(SelectArrowWidth, Box.ContentWidth);
+  Entry := Builder.List.Add(diControl, X + Box.ContentLeft + Box.ContentWidth - Width, Y + Box.ContentTop, Width,
+    Box.ContentHeight, Box);
+  Entry^.Index := ControlSelectArrow;
+  Entry^.Color := ToColor(Box.Style.Color);
+end;
+
 procedure PaintDecorations(var Builder: TBuilder; Box: TLayoutBox; X, Y: Single);
 var
   Radii: TCornerRadii;
@@ -982,6 +1013,7 @@ begin
     Builder.List.Add(diHitArea, X, Y, Box.Width, Box.Height, Box);
   HasRadii := BorderRadii(Box, Radii);
   PaintShadows(Builder, Box, X, Y, False, Radii, HasRadii);
+  PaintBackdropFilter(Builder, Box, X, Y);
   if Box <> Builder.CanvasBox then
     PaintBackgroundLayers(Builder, Box, Box.Style, X, Y, Box.Width, Box.Height, Radii, HasRadii);
   PaintShadows(Builder, Box, X, Y, True, Radii, HasRadii);
@@ -990,7 +1022,9 @@ begin
     PaintBorders(Builder, Box, X, Y, Radii, HasRadii);
   PaintColorSwatch(Builder, Box, X, Y);
   if Box.Kind = bkReplaced then
-    PaintReplacedContent(Builder, TReplacedBox(Box), X, Y);
+    PaintReplacedContent(Builder, TReplacedBox(Box), X, Y)
+  else if DrawsSelectArrow(Box) then
+    PaintSelectArrow(Builder, Box, X, Y);
 end;
 
 { ---- text ---- }
@@ -1362,7 +1396,9 @@ begin
 end;
 
 { One collapsed edge as a rectangle (two for double), in its owner's
-  color for its side. }
+  color for its side; dashed, dotted and the 3D styles as a border of
+  one side filling the rectangle (inset drawn as ridge and outset as
+  groove, CSS 2.2 17.6.2.1). }
 procedure AddCollapsedEdge(var Builder: TBuilder; Table: TLayoutBox; constref Edge: TCollapsedEdge;
   Left, Top, Width, Height: Single; Horizontal: Boolean);
 const
@@ -1372,6 +1408,8 @@ var
   Entry: PDisplayItem;
   Color: TColor;
   Third: Single;
+  Sides: TBorderSides;
+  SideIndex: Integer;
 begin
   if (Edge.Owner = nil) or (Edge.Width <= 0) or KeywordIn(Edge.Style, [kwNone, kwHidden]) or (Width <= 0) or
     (Height <= 0) then
@@ -1395,6 +1433,30 @@ begin
       Entry := Builder.List.Add(diRectangle, Left + Width - Third, Top, Third, Height, Table);
     end;
     Entry^.Color := Color;
+    Exit;
+  end;
+  if KeywordIn(Edge.Style, [kwDashed, kwDotted, kwGroove, kwRidge, kwInset, kwOutset]) then
+  begin
+    Sides := Default(TBorderSides);
+    Sides.Radii := -1;
+    SideIndex := Ord(Edge.Side);
+    if Horizontal and not (Edge.Side in [sideTop, sideBottom]) then
+      SideIndex := Ord(sideTop)
+    else if not Horizontal and not (Edge.Side in [sideLeft, sideRight]) then
+      SideIndex := Ord(sideLeft);
+    if Horizontal then
+      Sides.Widths[SideIndex] := Height
+    else
+      Sides.Widths[SideIndex] := Width;
+    Sides.Colors[SideIndex] := Color;
+    case Edge.Style of
+      kwInset: Sides.Styles[SideIndex] := kwRidge;
+      kwOutset: Sides.Styles[SideIndex] := kwGroove;
+    else
+      Sides.Styles[SideIndex] := Edge.Style;
+    end;
+    Entry := Builder.List.Add(diBorder, Left, Top, Width, Height, Table);
+    Entry^.Index := Builder.List.AddBorder(Sides);
     Exit;
   end;
   Entry := Builder.List.Add(diRectangle, Left, Top, Width, Height, Table);

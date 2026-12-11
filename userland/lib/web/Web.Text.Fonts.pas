@@ -57,7 +57,7 @@ unit Web.Text.Fonts;
 interface
 
 uses
-  SysUtils, Font.Outlines, Font.Configuration, Web.Text.UnicodeRanges;
+  SysUtils, Classes, Font.Outlines, Font.Configuration, Web.Text.UnicodeRanges;
 
 type
   TFontFaceEntry = class
@@ -104,6 +104,8 @@ type
   TFontLibrary = class
   private
     FFaces: TFontFaceArray;
+    { Keys of the web fonts added (WebFaceKey), sorted. }
+    FWebFaceKeys: TStringList;
     FDefaultFamily: string;
     FMonospaceFamily: string;
     FFallbackCache: array of record
@@ -120,6 +122,11 @@ type
     { Lists the families under Directory (one subdirectory each). }
     procedure AddDirectory(const Directory: string);
     procedure AddFace(Face: TFontFaceEntry);
+    { Web fonts are added once per process, whichever frame's sheet asks
+      for them: Key (WebFaceKey) names the face by its descriptors and
+      file contents. }
+    function HasWebFace(const Key: string): Boolean;
+    procedure AddWebFace(Face: TFontFaceEntry; const Key: string);
     { The family a CSS family name or generic keyword stands for here
       ('' when none is installed). Name lowercase. }
     function ResolveFamily(const Name: string; Generic: Boolean): string;
@@ -149,6 +156,10 @@ var
     system's, the user's own fonts; '' for none. }
   WebUserFontDirectory: string = '';
 
+{ What names a web font in the library: family, weight, style,
+  unicode-range and a hash of the font file's bytes. }
+function WebFaceKey(const Family: string; Weight: Integer; Italic: Boolean; const Ranges: string;
+  const Data: array of Byte): string;
 { The process's font library (made from WebFontDirectory when first used). }
 function WebFontLibrary: TFontLibrary;
 { Forgets the library (the next use lists WebFontDirectory again). }
@@ -157,7 +168,7 @@ procedure ResetWebFontLibrary;
 implementation
 
 uses
-  Classes, Font.TrueType, Font.Summaries, Font.ColorBitmaps, Image.PictureColors, Web.Text.FontFiles;
+  Font.TrueType, Font.Summaries, Font.ColorBitmaps, Image.PictureColors, Web.Text.FontFiles;
 
 const
   { A CJK collection is about 20 MB. }
@@ -320,7 +331,46 @@ var
 begin
   for Index := 0 to High(FFaces) do
     FFaces[Index].Free;
+  FWebFaceKeys.Free;
   inherited Destroy;
+end;
+
+function TFontLibrary.HasWebFace(const Key: string): Boolean;
+begin
+  Result := (FWebFaceKeys <> nil) and (FWebFaceKeys.IndexOf(Key) >= 0);
+end;
+
+procedure TFontLibrary.AddWebFace(Face: TFontFaceEntry; const Key: string);
+begin
+  if FWebFaceKeys = nil then
+  begin
+    FWebFaceKeys := TStringList.Create;
+    FWebFaceKeys.Sorted := True;
+  end;
+  FWebFaceKeys.Add(Key);
+  AddFace(Face);
+end;
+
+{ FNV-1a, 64 bits. }
+function ContentHash(const Data: array of Byte): QWord;
+var
+  Index: SizeInt;
+begin
+  Result := QWord($CBF29CE484222325);
+  for Index := 0 to High(Data) do
+  begin
+    Result := Result xor Data[Index];
+    {$push}{$Q-}{$R-}
+    Result := Result * QWord($100000001B3);
+    {$pop}
+  end;
+end;
+
+function WebFaceKey(const Family: string; Weight: Integer; Italic: Boolean; const Ranges: string;
+  const Data: array of Byte): string;
+begin
+  Result := LowerCase(Trim(Family)) + '|' + IntToStr(Weight) + '|' + BoolToStr(Italic, True) + '|' +
+    LowerCase(Trim(Ranges)) + '|' + IntToStr(Length(Data)) + '|' + IntToHex(ContentHash(Data), 16);
 end;
 
 procedure TFontLibrary.AddFace(Face: TFontFaceEntry);

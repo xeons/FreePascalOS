@@ -80,6 +80,7 @@ type
       Flag: TBoxFlag);
     procedure AddMarker(Parent: TLayoutBox; Element: TElement);
     procedure AddControlContent(Box: TLayoutBox; Element: TElement);
+    procedure AddFileSelectorButton(Box: TLayoutBox; Element: TElement);
     procedure AddDefaultSummary(Parent: TLayoutBox; Details: TElement);
     procedure FixUpBlockContainer(Box: TLayoutBox);
     procedure FixUpFlexContainer(Box: TLayoutBox);
@@ -121,13 +122,16 @@ const
   ControlMeter = 5;
   { input type=range: a track and a thumb at the value. }
   ControlRange = 6;
+  { A drop-down select's arrow (painted in its box's content end, not a
+    replaced box of its own). }
+  ControlSelectArrow = 7;
   ControlNone = -1;
 
 implementation
 
 uses
   SysUtils, Web.Atoms, Css.Keywords, Css.PropertyIds, Css.ComputedValues, Web.Style.NodeData, Web.Layout.Values,
-  Web.Dom.FormControls, Web.Layout.ViewportOverflow, Web.Layout.LineClamp;
+  Web.Dom.FormControls, Web.Layout.ViewportOverflow, Web.Layout.LineClamp, Web.Layout.FormControls;
 
 const
   { Boxes whose children are fixed up for them (FixUp). }
@@ -183,21 +187,6 @@ begin
       Exit(ControlNone);
     Exit(ControlTextField);
   end;
-end;
-
-{ A file input's button: Browse... until files are chosen, then the
-  file's name or how many there are. }
-function FileInputCaption(Input: TElement): string;
-var
-  Files: TSelectedFiles;
-begin
-  Files := InputFiles(Input);
-  if Length(Files) = 1 then
-    Result := Files[0].Name
-  else if Length(Files) > 1 then
-    Result := IntToStr(Length(Files)) + ' files'
-  else
-    Result := 'Browse...';
 end;
 
 constructor TBoxTreeBuilder.Create(Styler: TDocumentStyler; Resources: TDocumentResources);
@@ -558,23 +547,25 @@ begin
     else if InputType = 'reset' then
       Value := 'Reset'
     else if InputType = 'file' then
-      Value := FileInputCaption(Element)
+    begin
+      AddFileSelectorButton(Box, Element);
+      Value := FileInputLabel(Element);
+    end
     else
       Value := ' ';
   end
   else if Element.IsHtmlElement(AtomSelect) then
   begin
     { The selected option (the form control state's selectedness, which
-      script and the user change), and the drop-down arrow unless the
-      page draws its own (appearance: none). }
+      script and the user change); the arrow is painted in the room
+      Web.Layout.FormControls leaves for it. }
     Options := SelectOptions(Element);
     Index := SelectSelectedIndex(Element);
     if (Index >= 0) and (Index <= High(Options)) then
       Value := Trim(DescendantTextContent(Options[Index]));
-    if Box.Style.Keyword(cpAppearance) <> kwNone then
-      Value := Value + ' '#$E2#$96#$BE#$C2#$A0
-    else if Value = '' then
-      Value := ' ';
+    { An empty one still takes a line. }
+    if Value = '' then
+      Value := #$C2#$A0;
   end
   else
     Exit;
@@ -583,6 +574,40 @@ begin
   Text.IsGenerated := True;
   Text.GeneratedText := Value;
   Box.AppendChild(Text);
+end;
+
+{ A file input's button (its ::file-selector-button), before the label
+  with the chosen files. }
+procedure TBoxTreeBuilder.AddFileSelectorButton(Box: TLayoutBox; Element: TElement);
+var
+  ButtonStyle: TCssComputedStyle;
+  Button: TLayoutBox;
+  Text: TTextBox;
+  Display: TCssKeyword;
+begin
+  ButtonStyle := NodeDataOf(Element)^.FileButtonStyle;
+  if ButtonStyle = nil then
+    Exit;
+  Display := DisplayKeyword(ButtonStyle);
+  if Display = kwNone then
+    Exit;
+  if KeywordIn(Display, [kwInline, kwContents]) then
+  begin
+    Button := TLayoutBox.Create(bkInline, Element, ButtonStyle);
+    Include(Button.Flags, bfInlineLevel);
+  end
+  else
+  begin
+    Button := TLayoutBox.Create(bkBlock, Element, ButtonStyle);
+    Button.Flags := Button.Flags + [bfInlineLevel, bfNewFormattingContext, bfChildrenInline];
+  end;
+  Include(Button.Flags, bfAnonymous);
+  Text := TTextBox.Create(bkText, nil, ButtonStyle);
+  Text.Flags := Text.Flags + [bfInlineLevel, bfAnonymous];
+  Text.IsGenerated := True;
+  Text.GeneratedText := FileSelectorButtonText;
+  Button.AppendChild(Text);
+  Box.AppendChild(Button);
 end;
 
 { The node's existing box if nothing about it changed (it is moved over
@@ -830,7 +855,7 @@ begin
   if bfListItem in Box.Flags then
     AddMarker(Box, Element);
   AddGeneratedBox(Box, Element, Data^.BeforeStyle, bfBefore);
-  if Element.IsHtmlElement(AtomInput) or Element.IsHtmlElement(AtomSelect) then
+  if Element.IsHtmlElement(AtomInput) or (Element.IsHtmlElement(AtomSelect) and not IsListBoxSelect(Box)) then
     AddControlContent(Box, Element)
   else
     AddChildrenOf(Box, Element);

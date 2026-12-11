@@ -48,6 +48,7 @@ interface
 
 uses
   SysUtils,
+  Classes,
   Css.Stylesheets,
   Http.HeaderFields,
   Web.Fetch.Requests,
@@ -198,6 +199,11 @@ type
   private
     FGeneric: TCssStyleSheet;
     FRetired: array of TCssStyleSheet;
+    { The sites' own sheets by their text, shared by the documents and
+      frames of a site (at most SharedSiteSheetLimit). }
+    FSiteSheets: TStringList;
+    function SiteSheet(const Css: string; out Shared: Boolean): TCssStyleSheet;
+    procedure RetireSiteSheets;
   public
     destructor Destroy; override;
     procedure AddSheetsFor(Resources: TDocumentResources; const DocumentUrl: string); override;
@@ -1006,15 +1012,60 @@ destructor TCosmeticSheets.Destroy;
 var
   Index: Integer;
 begin
+  RetireSiteSheets;
+  FSiteSheets.Free;
   for Index := 0 to High(FRetired) do
     FRetired[Index].Free;
   FGeneric.Free;
   inherited Destroy;
 end;
 
+const
+  SharedSiteSheetLimit = 64;
+
+{ The parsed sheet for Css: one already made for another document of
+  the site (Shared), else a new one, kept for the next while there is
+  room (Shared), else the caller's. }
+function TCosmeticSheets.SiteSheet(const Css: string; out Shared: Boolean): TCssStyleSheet;
+var
+  Index: Integer;
+begin
+  if FSiteSheets = nil then
+  begin
+    FSiteSheets := TStringList.Create;
+    FSiteSheets.Sorted := True;
+    FSiteSheets.CaseSensitive := True;
+  end;
+  if FSiteSheets.Find(Css, Index) then
+  begin
+    Shared := True;
+    Exit(TCssStyleSheet(FSiteSheets.Objects[Index]));
+  end;
+  Result := ParseStyleSheet(Css, coUser);
+  Shared := FSiteSheets.Count < SharedSiteSheetLimit;
+  if Shared then
+    FSiteSheets.AddObject(Css, Result);
+end;
+
+{ Documents may still hold them: kept until the process ends. }
+procedure TCosmeticSheets.RetireSiteSheets;
+var
+  Index: Integer;
+begin
+  if FSiteSheets = nil then
+    Exit;
+  for Index := 0 to FSiteSheets.Count - 1 do
+  begin
+    SetLength(FRetired, Length(FRetired) + 1);
+    FRetired[High(FRetired)] := TCssStyleSheet(FSiteSheets.Objects[Index]);
+  end;
+  FSiteSheets.Clear;
+end;
+
 procedure TCosmeticSheets.Reset;
 begin
   FreeAndNil(FGeneric);
+  RetireSiteSheets;
 end;
 
 procedure TCosmeticSheets.Forget;
@@ -1025,6 +1076,7 @@ begin
     FRetired[High(FRetired)] := FGeneric;
     FGeneric := nil;
   end;
+  RetireSiteSheets;
 end;
 
 procedure TCosmeticSheets.AddSheetsFor(Resources: TDocumentResources; const DocumentUrl: string);
@@ -1032,7 +1084,8 @@ var
   Blocker: TContentBlocker;
   Filters: TPageFilters;
   Hostname, Css: string;
-  NoGeneric, NoSpecific: Boolean;
+  NoGeneric, NoSpecific, Shared: Boolean;
+  Sheet: TCssStyleSheet;
 begin
   Blocker := ContentBlocker;
   if (Blocker = nil) or not Blocker.Enabled or (Blocker.Image = nil) then
@@ -1070,7 +1123,8 @@ begin
   Css := BlockedElementsCss;
   if not NoSpecific then
     Css := Css + SpecificCss(Filters.Hide, Filters.Styles) + ProceduralHidingCss(Filters.Procedural);
-  Resources.AddUserStyleSheet(ParseStyleSheet(Css, coUser));
+  Sheet := SiteSheet(Css, Shared);
+  Resources.AddUserStyleSheet(Sheet, Shared);
 end;
 
 { The image changes for pages made from now on: the shared generic sheet

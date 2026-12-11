@@ -965,6 +965,9 @@ units. querySelector, matches and closest match through the style
 system's element adapter (`Web.Style.Adapter`), so script sees the
 hover, active and focus states the web view sets.
 
+**What a page's documents keep** is in docs/architecture/web-memory.md,
+"Per-document costs".
+
 **Nested windows (iframes)** (`Web.Script.Frames`). An iframe element
 that becomes connected in a scripted document gets a window of its own:
 a `TScriptContext` made with `CreateFrame`, whose engine is another
@@ -1236,7 +1239,7 @@ fields drop a picker when pressed (or on F4 and Alt+Down) and still take
 typing: a calendar (ISO week numbers for weeks; min and max honoured), a
 time picker with OK, or both; colour inputs open the colour dialog and
 show a swatch; file inputs open the open dialog (multiple, accept turned
-into a filter list) and name the chosen files on their button. The
+into a filter list) and name the chosen files in their label. The
 values are parsed and written by `WebView.PickerValues` (host-tested in
 web-ipc-test) and the windows are `WebView.PickerWindows`; the engine
 asks its host (`OnFormPicker`, `WebView.Engine.FormPickers.inc`), so a

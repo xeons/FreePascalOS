@@ -1,0 +1,18 @@
+<!-- width=800 -->
+<!doctype html>
+<!-- Baseline alignment of grid items (as Firefox aligns them, checked
+     with getBoundingClientRect): items of different font sizes in a row
+     share a baseline and the row grows by the shift (g1), an item without
+     text aligns by its bottom edge (g2), and items not aligned to the
+     baseline keep their own alignment (g3). -->
+<html><body style="font-family:'Liberation Sans';font-size:16px;line-height:normal;margin:8px">
+<div id=g1 style="display:grid;grid-template-columns:100px 100px 100px;align-items:baseline;margin-bottom:10px">
+  <div id=i1a style="font-size:32px">Big</div><div id=i1b>small</div><div id=i1c style="font-size:12px;padding-top:20px">pad</div>
+</div>
+<div id=g2 style="display:grid;grid-template-columns:100px 100px;align-items:baseline;margin-bottom:10px">
+  <div id=i2a style="height:40px;background:#ccc"></div><div id=i2b>text</div>
+</div>
+<div id=g3 style="display:grid;grid-template-columns:100px 100px 100px;height:60px">
+  <div id=i3a style="align-self:first baseline;font-size:24px">one</div><div id=i3b style="align-self:baseline">two</div><div id=i3c style="align-self:end">end</div>
+</div>
+</body></html>

@@ -130,6 +130,7 @@ type
     function ComputingAttribute(const Name: string; out Value: string): Boolean;
     procedure ClearSharing;
     function FindShared(Hash: LongWord; Parent: TCssComputedStyle; Flags: LongWord; Count: Integer): TCssComputedStyle;
+    procedure GrowSharing(Slots: Integer);
     procedure AddShared(Hash: LongWord; Parent: TCssComputedStyle; Flags: LongWord; Count: Integer;
       Style: TCssComputedStyle);
     function Resolve(Element: TCssElement; Parent: TCssComputedStyle; PseudoElement: TCssPseudoElement;
@@ -208,6 +209,7 @@ uses
 
 const
   SharingCacheLimit = 4096;
+  InitialSharingSlots = 64;
   FlagRoot = 1;
   FlagPseudoShift = 8;
 
@@ -400,6 +402,47 @@ begin
   end;
 end;
 
+{ The table starts small (a frame's document has a few dozen elements)
+  and doubles while it is at most half full, up to twice
+  SharingCacheLimit slots. }
+procedure TCssStyleEngine.GrowSharing(Slots: Integer);
+var
+  OldKeys, OldFlags: array of LongWord;
+  OldParents, OldStyles: array of TCssComputedStyle;
+  OldSignatures: array of TCssIntegerArray;
+  Index: Integer;
+  Slot, Mask: LongWord;
+begin
+  OldKeys := FShareKeys;
+  OldParents := FShareParents;
+  OldSignatures := FShareSignatures;
+  OldFlags := FShareFlags;
+  OldStyles := FShareStyles;
+  FShareKeys := nil;
+  FShareParents := nil;
+  FShareSignatures := nil;
+  FShareFlags := nil;
+  FShareStyles := nil;
+  SetLength(FShareKeys, Slots);
+  SetLength(FShareParents, Slots);
+  SetLength(FShareSignatures, Slots);
+  SetLength(FShareFlags, Slots);
+  SetLength(FShareStyles, Slots);
+  Mask := LongWord(Slots - 1);
+  for Index := 0 to High(OldStyles) do
+    if OldStyles[Index] <> nil then
+    begin
+      Slot := OldKeys[Index] and Mask;
+      while FShareStyles[Slot] <> nil do
+        Slot := (Slot + 1) and Mask;
+      FShareKeys[Slot] := OldKeys[Index];
+      FShareParents[Slot] := OldParents[Index];
+      FShareSignatures[Slot] := OldSignatures[Index];
+      FShareFlags[Slot] := OldFlags[Index];
+      FShareStyles[Slot] := OldStyles[Index];
+    end;
+end;
+
 procedure TCssStyleEngine.AddShared(Hash: LongWord; Parent: TCssComputedStyle; Flags: LongWord; Count: Integer;
   Style: TCssComputedStyle);
 var
@@ -409,13 +452,9 @@ begin
   if FShareCount >= SharingCacheLimit then
     ClearSharing;
   if Length(FShareKeys) = 0 then
-  begin
-    SetLength(FShareKeys, SharingCacheLimit * 2);
-    SetLength(FShareParents, SharingCacheLimit * 2);
-    SetLength(FShareSignatures, SharingCacheLimit * 2);
-    SetLength(FShareFlags, SharingCacheLimit * 2);
-    SetLength(FShareStyles, SharingCacheLimit * 2);
-  end;
+    GrowSharing(InitialSharingSlots)
+  else if (FShareCount + 1) * 2 > Length(FShareKeys) then
+    GrowSharing(Length(FShareKeys) * 2);
   Mask := LongWord(Length(FShareKeys) - 1);
   Slot := Hash and Mask;
   while FShareStyles[Slot] <> nil do

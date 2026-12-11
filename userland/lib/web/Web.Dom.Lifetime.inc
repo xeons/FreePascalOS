@@ -50,6 +50,8 @@ var
   CollectorEntries: TNodeArray;
   CollectorCount: Integer;
   NodeObjectCount: Int64;
+  { Every TDocument (LiveDocumentReport). }
+  LiveDocuments: TList;
   GlobalDomVersion: LongWord;
 
 { The subtree reference count and the collector slot live in the rare

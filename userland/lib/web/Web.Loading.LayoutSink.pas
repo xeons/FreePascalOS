@@ -89,7 +89,6 @@ type
     FEnvironment: TCssMediaEnvironment;
     FAttached: TDocument;
     FStyleImages: TList;
-    FLoadedFontKeys: TStringList;
     { A child sink's frame view (owned). }
     FFrameView: TObject;
     function Accepts(Document: TDocument): Boolean;
@@ -160,6 +159,8 @@ uses
   Web.Text.FontInstances,
   Web.Text.Woff,
   Web.Text.UnicodeRanges,
+  Web.Loading.Images,
+  Web.Layout.ImageMemory,
   Web.Frames.Views;
 
 function FontFaceWeight(const Text: string): Integer;
@@ -195,8 +196,6 @@ begin
   inherited Create;
   FEnvironment := ScreenMediaEnvironment(1024, 768, 1);
   FStyleImages := TList.Create;
-  FLoadedFontKeys := TStringList.Create;
-  FLoadedFontKeys.Sorted := True;
   RegisterStandardImageCodecs;
 end;
 
@@ -205,7 +204,6 @@ begin
   FFrameView.Free;
   CancelStyleImages(nil);
   FStyleImages.Free;
-  FLoadedFontKeys.Free;
   inherited Destroy;
 end;
 
@@ -346,6 +344,7 @@ end;
 procedure TLayoutResourceSink.ImageLoaded(Element: TElement; Image: TImage; constref Info: TLoadedImageInfo);
 var
   NaturalWidth, NaturalHeight: Single;
+  Resources: TDocumentResources;
 begin
   if not Accepts(Element.OwnerDocument) then
   begin
@@ -355,14 +354,21 @@ begin
   Attach(Element.OwnerDocument);
   NaturalWidth := 0;
   NaturalHeight := 0;
-  { The natural size only when it is not the pixels' own. }
+  { The natural size only when it is not the pixels' own, or when the
+    pixels may be dropped (the layout must not depend on them then). }
   if (Info.NaturalWidth > 0) and (Info.NaturalHeight > 0) and
-     ((Abs(Info.NaturalWidth - Image.Width) > 0.01) or (Abs(Info.NaturalHeight - Image.Height) > 0.01)) then
+     ((Abs(Info.NaturalWidth - Image.Width) > 0.01) or (Abs(Info.NaturalHeight - Image.Height) > 0.01) or
+     (Info.Encoded <> nil)) then
   begin
     NaturalWidth := Info.NaturalWidth;
     NaturalHeight := Info.NaturalHeight;
   end;
-  DocumentResourcesOf(Element.OwnerDocument).SetElementImage(Element, Image, NaturalWidth, NaturalHeight);
+  Resources := DocumentResourcesOf(Element.OwnerDocument);
+  Resources.SetElementImage(Element, Image, NaturalWidth, NaturalHeight);
+  Resources.KeepElementImageSource(Element, Info.Encoded, Info.DecodeWidth, Info.DecodeHeight);
+  { A frame that does not show keeps only the file. }
+  if (FFrameView <> nil) and not TFrameView(FFrameView).Shown then
+    DiscardElementImages(Resources);
 end;
 
 procedure TLayoutResourceSink.ImageFailed(Element: TElement);
@@ -495,13 +501,15 @@ var
   Font: TTrueTypeFont;
   Weight: Integer;
   Italic: Boolean;
-  Key: string;
+  Key, Ranges: string;
   Face: TFontFaceEntry;
 begin
   Weight := FontFaceWeight(Rule.DescriptorText('font-weight'));
   Italic := FontFaceItalic(Rule.DescriptorText('font-style'));
-  Key := LowerCase(Family) + '|' + IntToStr(Weight) + '|' + BoolToStr(Italic, True) + '|' + Url;
-  if FLoadedFontKeys.IndexOf(Key) >= 0 then
+  Ranges := Rule.DescriptorText('unicode-range');
+  { Frames of a page often load the same fonts: the library keeps one. }
+  Key := WebFaceKey(Family, Weight, Italic, Ranges, Data);
+  if WebFontLibrary.HasWebFace(Key) then
     Exit;
   Sfnt := WebFontToSfnt(Data);
   if Sfnt = nil then
@@ -509,10 +517,9 @@ begin
   Font := LoadTrueTypeFont(Sfnt);
   if Font = nil then
     Exit;
-  FLoadedFontKeys.Add(Key);
   Face := TFontFaceEntry.CreateFromFont(LowerCase(Trim(Family)), Font, Weight, Italic);
-  Face.Ranges := ParseUnicodeRanges(Rule.DescriptorText('unicode-range'));
-  WebFontLibrary.AddFace(Face);
+  Face.Ranges := ParseUnicodeRanges(Ranges);
+  WebFontLibrary.AddWebFace(Face, Key);
   if RefreshTextFonts then
     NotifyFontsChanged;
 end;
@@ -521,5 +528,8 @@ procedure TLayoutResourceSink.FontFailed(Rule: TCssFontFaceRule; const Family: s
 begin
   { The family falls back to the next in the font-family list. }
 end;
+
+initialization
+  ElementImageDecoder := @DecodeElementImageAgain;
 
 end.

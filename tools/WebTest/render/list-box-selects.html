@@ -1,0 +1,13 @@
+<!-- width=800 -->
+<!doctype html>
+<!-- List box selects (multiple, or a size above 1) sized as Firefox
+     sizes them, checked with getBoundingClientRect: the options are
+     rows (2px 4px padding), size rows shown (4 for multiple), as wide as
+     the widest option, no inline padding, on the first row's baseline. -->
+<html><body style="font-family:'Liberation Sans';margin:8px">
+<style>select{font-family:'Liberation Sans'}</style>
+<div id=d1>Text <select id=s1 size=3><option>Alpha</option><option selected>Beta longer</option><option>Gamma</option><option>Delta</option></select> after</div>
+<div><select id=s2 multiple><option>Alpha</option><option>Beta</option></select></div>
+<div><select id=s3 size=2 style="font-size:20px"><option>One</option><option>Two</option><option>Three</option></select></div>
+<div><select id=s4 size=1><option>Drop</option></select></div>
+</body></html>

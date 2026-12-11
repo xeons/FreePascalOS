@@ -160,8 +160,9 @@ begin
     UpdateAndLoad;
     Check(not StillLazy(First, 'far'), 'lazy frames: scrolled near, the frame''s far image loads');
     Check(StillLazy(Second, 'low'), 'lazy frames: ... and the frame far down still waits');
-    { The page scrolled near the second frame. }
-    Layout.SetScrollOffset(nil, 0, 4000);
+    { The page scrolled to the second frame (a frame far from the
+      viewport is not laid out, so its images wait until it comes near). }
+    Layout.SetScrollOffset(nil, 0, 5000);
     UpdateAndLoad;
     Check(not StillLazy(Second, 'low'), 'lazy frames: the page scrolled near a frame loads its image');
     Check(not WaitsForLazyImages(Navigable), 'lazy frames: nothing waits after');

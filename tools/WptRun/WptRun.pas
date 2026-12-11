@@ -353,7 +353,8 @@ end;
 procedure Usage;
 begin
   WriteLn(StdErr, 'usage: wptrun [-j N] [--wpt DIR] [--list] [--update] [--expectations DIR] [--depth N]');
-  WriteLn(StdErr, '         [--multiplier X] [-v] [--dry-run] [-f FONTDIR] [--shots DIR] PATH|@FILE...');
+  WriteLn(StdErr, '         [--multiplier X] [-v] [--dry-run] [-f FONTDIR] [--shots DIR]');
+  WriteLn(StdErr, '         [--port-offset N] PATH|@FILE...');
   Halt(2);
 end;
 
@@ -407,6 +408,8 @@ begin
         Runner.Verbose := True
       else if Argument = '-f' then
         Runner.FontDirectory := NextArgument
+      else if Argument = '--port-offset' then
+        SetWptPortOffset(StrToIntDef(NextArgument, 0))
       else if Argument = '--shots' then
         Runner.ShotDirectory := NextArgument
       else if (Argument <> '') and (Argument[1] = '-') then

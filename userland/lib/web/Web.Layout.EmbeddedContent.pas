@@ -47,7 +47,15 @@ uses
 
 type
   TEmbeddedContent = class
+  private
+    FShown: Boolean;
   public
+    constructor Create;
+    { Whether the frame shows (it has a box of some size and is not
+      hidden): content that does not show is not brought up to date by
+      the parent's layout and may drop what only painting needs. }
+    procedure SetShown(Value: Boolean); virtual;
+    property Shown: Boolean read FShown;
     { The content box in CSS pixels and the device pixels per CSS pixel
       (the parent's: zoom and DPI are inherited). }
     procedure SetViewport(Width, Height, Scale: Single); virtual; abstract;
@@ -77,6 +85,17 @@ type
   end;
 
 implementation
+
+constructor TEmbeddedContent.Create;
+begin
+  inherited Create;
+  FShown := True;
+end;
+
+procedure TEmbeddedContent.SetShown(Value: Boolean);
+begin
+  FShown := Value;
+end;
 
 function TEmbeddedContent.AnimationsRunning: Boolean;
 begin

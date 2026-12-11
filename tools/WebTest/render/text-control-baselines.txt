@@ -1,0 +1,38 @@
+viewport (anonymous) at (0,0) size 800x600
+  block <html> at (0,0) size 800x179
+    block <body> at (8,8) size 784x163
+      block <div> at (8,8) size 784x23
+        line 0 at y 8 height 23 baseline 24
+          text "Name " at (8,9) size 52.29x19
+          atomic <input> at (60.29,8) size 202x23
+          text " after" at (262.29,9) size 42.94x19
+        replaced <input> at (60.29,8) size 202x23
+      block <div> at (8,31) size 784x35
+        line 0 at y 31 height 35 baseline 57
+          text "Big " at (8,42) size 30.66x19
+          atomic <input> at (38.66,31) size 88x35
+          text " text" at (126.66,42) size 36.66x19
+        replaced <input> at (38.66,31) size 88x35
+      block <div> at (8,66) size 784x59
+        line 0 at y 66 height 59 baseline 121
+          text "Notes " at (8,106) size 51.3x19
+          atomic <textarea> at (59.3,66) size 112x59
+          text " end" at (171.3,106) size 35.23x19
+        replaced <textarea> at (59.3,66) size 112x59 scroll 108x55
+      block <div> at (8,125) size 784x23
+        line 0 at y 125 height 23 baseline 141
+          atomic <input> at (8,125) size 131.4x23
+          text " " at (139.4,126) size 5.09x19
+          atomic <input> at (144.49,125) size 85.07x23
+          text " " at (229.56,126) size 5.09x19
+          atomic <input> at (234.65,125) size 197.95x23
+        replaced <input> at (8,125) size 131.4x23
+        replaced <input> at (144.49,125) size 85.07x23
+        replaced <input> at (234.65,125) size 197.95x23
+      block <div> at (8,148) size 784x23
+        line 0 at y 148 height 23 baseline 164
+          atomic <input> at (8,148) size 124.8x23
+          text " " at (132.8,149) size 5.09x19
+          atomic <input> at (137.89,148) size 109.68x23
+        replaced <input> at (8,148) size 124.8x23
+        replaced <input> at (137.89,148) size 109.68x23

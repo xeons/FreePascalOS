@@ -525,7 +525,8 @@ type
     { Form controls (WebView.Engine.Forms.inc). }
     procedure ClickElement(Element: TElement);
     procedure ActOnClick(Element: TElement);
-    procedure ActivateControl(Control: TElement);
+    procedure ActivateControl(Control: TElement; Target: TNode = nil);
+    procedure ChooseListBoxOption(Select: TElement; Target: TNode);
     procedure SubmitForm(Form, Submitter: TElement);
     procedure OpenSelectMenu(Select: TElement);
     procedure SelectOptionChosen(Item: TMenuItem);

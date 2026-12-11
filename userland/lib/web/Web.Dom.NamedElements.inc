@@ -60,7 +60,11 @@ begin
       Second := IdValue;
 end;
 
-{ FNV-1a over the UTF-16 code units of Name (0 becomes 1). }
+{ FNV-1a over the UTF-16 code units of Name (0 becomes 1). The
+  multiplication wraps by design: no range or overflow checks (a build
+  with -Cr raised ERangeError here, and the element's insertion steps
+  stopped, so a named iframe got no navigable). }
+{$push}{$R-}{$Q-}
 function NameKeyHash(const Name: string): LongWord;
 var
   Units: UnicodeString;
@@ -73,6 +77,7 @@ begin
   if Result = 0 then
     Result := 1;
 end;
+{$pop}
 
 procedure NoteName(var Filter: array of QWord; const Name: string);
 var

@@ -94,6 +94,7 @@ type
     procedure ScrollToFragment(Element: TElement);
     procedure RestoreScrollPosition(X, Y: Double);
     procedure SetViewport(Width, Height, Scale: Single); override;
+    procedure SetShown(Value: Boolean); override;
     function NeedsUpdate: Boolean; override;
     procedure Update; override;
     function PaintVersion: LongWord; override;
@@ -140,6 +141,9 @@ type
   end;
   TFramePath = array of TFrameStep;
 
+{ Each frame view: the document it is in and the one it shows, a line
+  each (a debugging aid: webbrowse -m -v). }
+function FrameViewReport: string;
 { The frame view showing Document, nil if none (a top-level document). }
 function FrameViewOfDocument(Document: TDocument): TFrameView;
 { The frame view an element (an iframe) shows, nil if none. }
@@ -164,6 +168,7 @@ uses
   Web.Atoms,
   Web.Layout.Boxes,
   Web.Layout.Resources,
+  Web.Layout.ImageMemory,
   Web.Layout.AnimationEvents,
   Web.Layout.ViewportOverflow,
   Css.PropertyIds,
@@ -310,6 +315,30 @@ begin
     FLayout.SetViewport(Width, Height, Scale);
 end;
 
+{ A frame that stops showing keeps only its images' files, and so do
+  the frames inside it; one that shows again decodes those in view at
+  its next update. }
+procedure TFrameView.SetShown(Value: Boolean);
+var
+  Resources: TDocumentResources;
+  Index: Integer;
+begin
+  if Value = Shown then
+    Exit;
+  inherited SetShown(Value);
+  if FDocument = nil then
+    Exit;
+  if Value then
+  begin
+    FLayout.RequestImageSweep;
+    Exit;
+  end;
+  Resources := DocumentResourcesOf(FDocument);
+  DiscardElementImages(Resources);
+  for Index := 0 to Resources.FrameCount - 1 do
+    Resources.FrameContentAt(Index).SetShown(False);
+end;
+
 function TFrameView.NeedsUpdate: Boolean;
 begin
   Result := (FLayout <> nil) and (FLayout.NeedsUpdate or FHasPendingFragment or FHasPendingRestore);
@@ -399,6 +428,10 @@ var
 begin
   if (FPainter = nil) or RectangleIsEmpty(Clip) then
     Exit;
+  { Painted while it does not show (a whole page drawn at once): what
+    it shows is decoded and laid out now. }
+  if not Shown then
+    FLayout.RequestImageSweep;
   if FLayout.NeedsUpdate then
     Update;
   Part := SurfaceOnPixels(Surface.Pixels + PtrInt(Clip.Top) * Surface.Stride + Clip.Left, RectangleWidth(Clip),
@@ -497,6 +530,24 @@ begin
   end;
   Layout := View.Layout;
   Painter := View.Painter;
+end;
+
+function FrameViewReport: string;
+var
+  Index: Integer;
+  View: TFrameView;
+  Shown: string;
+begin
+  Result := '';
+  for Index := 0 to AllViews.Count - 1 do
+  begin
+    View := TFrameView(AllViews[Index]);
+    Shown := '(none)';
+    if View.FDocument <> nil then
+      Shown := Copy(View.FDocument.Url, 1, 60);
+    Result := Result + '  frame view in ' + Copy(View.FParentDocument.Url, 1, 60) + ' (' +
+      HexStr(View.FParentDocument) + ') shows ' + Shown + LineEnding;
+  end;
 end;
 
 { Lookups }
