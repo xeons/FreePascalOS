@@ -60,6 +60,7 @@ uses
   Js.Functions,
   Js.Operations,
   Js.Engine,
+  Js.LazyMembers,
   Web.Atoms,
   Web.Bindings.Types,
   Web.Bindings.Tables,
@@ -74,33 +75,23 @@ begin
   Result.HostData := Data;
 end;
 
-procedure InstallMember(Context: TBindingContext; Info: PBindingInterface; InterfaceId: Integer;
-  Member: PBindingMember; Prototype, Constructor_: TJsObject; IsGlobal: Boolean);
+{ Defines one member on Target: the prototype, the constructor (static
+  members and constants) or the global object (the window's members). }
+procedure InstallMember(Context: TBindingContext; InterfaceId: Integer; Member: PBindingMember; Target: TJsObject;
+  IsGlobal: Boolean);
 var
   R: TJsRealm;
   Index: Integer;
-  Key, Getter, Setter: TJsValue;
-  Target: TJsObject;
+  Getter, Setter: TJsValue;
   Flags: Byte;
   Length: Integer;
   Name: string;
 begin
   R := Context.Engine.Realm;
   Name := string(Member^.Name);
-  if (Member^.Flags and MemberHidden) <> 0 then
-    Exit;
-  if (Member^.Flags and MemberStatic) <> 0 then
-    Target := Constructor_
-  else
-    Target := Prototype;
   case Member^.Kind of
     mkConstant:
-      begin
-        Key := R.Intern(Name);
-        Prototype.DefineData(R, Key, JsNumber(Member^.Value), PropertyEnumerable);
-        if Constructor_ <> Prototype then
-          Constructor_.DefineData(R, Key, JsNumber(Member^.Value), PropertyEnumerable);
-      end;
+      Target.DefineData(R, R.Intern(Name), JsNumber(Member^.Value), PropertyEnumerable);
     mkEventHandler:
       begin
         { One pair of functions per handler name serves every interface
@@ -130,7 +121,6 @@ begin
       end;
     mkAttribute, mkReflected:
       begin
-        Key := R.Intern(Name);
         Getter := JsObjectValue(NewFunction(Context, 'get ' + Name, @GetterEntry, 0, InterfaceId, Member));
         if ((Member^.Flags and MemberReadonly) = 0) or
           ((Member^.Flags and (MemberPutForwards or MemberReplaceable)) <> 0) then
@@ -140,11 +130,7 @@ begin
         Flags := PropertyEnumerable or PropertyConfigurable;
         if IsGlobal and ((Member^.Flags and MemberUnforgeable) <> 0) then
           Flags := PropertyEnumerable;
-        Target.DefineAccessor(R, Key, Getter, Setter, Flags);
-        if (Member^.Flags and MemberStringifier) <> 0 then
-          Prototype.DefineData(R, R.Intern('toString'),
-            JsObjectValue(NewFunction(Context, 'toString', @GetterEntry, 0, InterfaceId, Member)),
-            PropertyDefault);
+        Target.DefineAccessor(R, R.Intern(Name), Getter, Setter, Flags);
       end;
     mkOperation:
       begin
@@ -153,9 +139,151 @@ begin
           JsObjectValue(NewFunction(Context, Name, @OperationEntry, Length, InterfaceId, Member)), PropertyDefault);
       end;
     mkStringifier:
-      Prototype.DefineData(R, R.Intern('toString'),
+      Target.DefineData(R, R.Intern('toString'),
         JsObjectValue(NewFunction(Context, 'toString', @StringifierEntry, 0, InterfaceId, Member)), PropertyDefault);
   end;
+end;
+
+{ The toString of a stringifier attribute. }
+procedure InstallAttributeStringifier(Context: TBindingContext; InterfaceId: Integer; Member: PBindingMember;
+  Prototype: TJsObject);
+var
+  R: TJsRealm;
+begin
+  R := Context.Engine.Realm;
+  Prototype.DefineData(R, R.Intern('toString'),
+    JsObjectValue(NewFunction(Context, 'toString', @GetterEntry, 0, InterfaceId, Member)), PropertyDefault);
+end;
+
+type
+  { An interface's members on its prototype (the window's on the global
+    object), made the first time a script looks one up. }
+  TInterfaceMemberTable = class(TJsMemberTable)
+  public
+    InterfaceId: Integer;
+    IsGlobal: Boolean;
+    { Per entry: the member (an index into BindingMembers), and whether
+      the entry is the toString of a stringifier attribute. }
+    MemberIndexes: array of Integer;
+    AttributeStringifiers: array of Boolean;
+    procedure AddMember(const Name: AnsiString; MemberIndex: Integer; IsStringifier: Boolean);
+    procedure Make(R: TJsRealm; Target: TJsObject; Index: Integer; const Members: TJsLazyMemberSet); override;
+  end;
+
+  { The interface objects on the global object, made the first time a
+    script reads their name (or a wrapper needs one). }
+  TInterfaceNameTable = class(TJsMemberTable)
+  public
+    InterfaceIds: array of Integer;
+    procedure AddInterfaceName(const Name: AnsiString; InterfaceId: Integer);
+    procedure Make(R: TJsRealm; Target: TJsObject; Index: Integer; const Members: TJsLazyMemberSet); override;
+  end;
+
+var
+  { Built once for the process (they hold no realm's values). }
+  InterfaceMemberTables: array of TInterfaceMemberTable;
+  InterfaceNames: TInterfaceNameTable;
+
+procedure TInterfaceMemberTable.AddMember(const Name: AnsiString; MemberIndex: Integer; IsStringifier: Boolean);
+var
+  Index: Integer;
+begin
+  Index := IndexOfName(Name);
+  if Index < 0 then
+  begin
+    Index := AddName(Name);
+    SetLength(MemberIndexes, Index + 1);
+    SetLength(AttributeStringifiers, Index + 1);
+  end;
+  MemberIndexes[Index] := MemberIndex;
+  AttributeStringifiers[Index] := IsStringifier;
+end;
+
+procedure TInterfaceMemberTable.Make(R: TJsRealm; Target: TJsObject; Index: Integer;
+  const Members: TJsLazyMemberSet);
+var
+  Context: TBindingContext;
+  Member: PBindingMember;
+begin
+  Context := ContextOfRealm(R);
+  Member := @BindingMembers[MemberIndexes[Index]];
+  if AttributeStringifiers[Index] then
+    InstallAttributeStringifier(Context, InterfaceId, Member, Target)
+  else
+    InstallMember(Context, InterfaceId, Member, Target, IsGlobal);
+end;
+
+procedure TInterfaceNameTable.AddInterfaceName(const Name: AnsiString; InterfaceId: Integer);
+var
+  Index: Integer;
+begin
+  Index := AddName(Name);
+  SetLength(InterfaceIds, Index + 1);
+  InterfaceIds[Index] := InterfaceId;
+end;
+
+procedure TInterfaceNameTable.Make(R: TJsRealm; Target: TJsObject; Index: Integer;
+  const Members: TJsLazyMemberSet);
+begin
+  ContextOfRealm(R).EnsureInterface(InterfaceIds[Index]);
+end;
+
+{ Whether the member goes on the prototype (or the global object) when
+  first used, rather than on the constructor at once. }
+function IsLazyMember(Member: PBindingMember; IsGlobal: Boolean): Boolean;
+begin
+  Result := ((Member^.Flags and (MemberHidden or MemberStatic)) = 0) and
+    not (IsGlobal and (Member^.Kind = mkConstant));
+end;
+
+procedure BuildMemberTables;
+var
+  InterfaceId, MemberIndex: Integer;
+  Info: PBindingInterface;
+  Table: TInterfaceMemberTable;
+  Member: PBindingMember;
+begin
+  SetLength(InterfaceMemberTables, InterfaceCount);
+  InterfaceNames := TInterfaceNameTable.Create;
+  for InterfaceId := 0 to InterfaceCount - 1 do
+  begin
+    Info := @BindingInterfaces[InterfaceId];
+    Table := TInterfaceMemberTable.Create;
+    Table.InterfaceId := InterfaceId;
+    Table.IsGlobal := (Info^.Flags and InterfaceGlobal) <> 0;
+    for MemberIndex := Info^.FirstMember to Info^.FirstMember + Info^.MemberCount - 1 do
+    begin
+      Member := @BindingMembers[MemberIndex];
+      if not IsLazyMember(Member, Table.IsGlobal) then
+        Continue;
+      case Member^.Kind of
+        mkStringifier:
+          Table.AddMember('toString', MemberIndex, False);
+        mkAttribute, mkReflected:
+          begin
+            Table.AddMember(AnsiString(Member^.Name), MemberIndex, False);
+            if (Member^.Flags and MemberStringifier) <> 0 then
+              Table.AddMember('toString', MemberIndex, True);
+          end;
+      else
+        Table.AddMember(AnsiString(Member^.Name), MemberIndex, False);
+      end;
+    end;
+    InterfaceMemberTables[InterfaceId] := Table;
+    InterfaceNames.AddInterfaceName(AnsiString(Info^.Name), InterfaceId);
+    if Info^.Alias <> nil then
+      InterfaceNames.AddInterfaceName(AnsiString(Info^.Alias), InterfaceId);
+  end;
+end;
+
+procedure FreeMemberTables;
+var
+  InterfaceId: Integer;
+begin
+  for InterfaceId := 0 to High(InterfaceMemberTables) do
+    InterfaceMemberTables[InterfaceId].Free;
+  InterfaceMemberTables := nil;
+  FreeAndNil(InterfaceNames);
 end;
 
 function DefinesOwnIndexedGetter(Info: PBindingInterface): Boolean;
@@ -207,46 +335,6 @@ end;
 
 procedure InstallInterface(Context: TBindingContext; InterfaceId: Integer); forward;
 
-{ The global property of an interface not made yet: reading it makes the
-  interface (its constructor replaces the accessor); writing replaces it
-  with the value. }
-function LazyInterfaceGetter(R: TJsRealm; const This: TJsValue; Args: PJsValueArray; ArgCount: Integer;
-  Callee: TJsNativeFunction; const NewTarget: TJsValue): TJsValue;
-var
-  Context: TBindingContext;
-begin
-  Context := ContextOfRealm(R);
-  Context.EnsureInterface(Callee.Magic);
-  Result := Context.Engine.GlobalObject.GetValue(R, Callee.Data);
-end;
-
-function LazyInterfaceSetter(R: TJsRealm; const This: TJsValue; Args: PJsValueArray; ArgCount: Integer;
-  Callee: TJsNativeFunction; const NewTarget: TJsValue): TJsValue;
-var
-  Global: TJsObject;
-begin
-  Global := ContextOfRealm(R).Engine.GlobalObject;
-  Global.DeleteProperty(R, Callee.Data);
-  Global.CreateDataProperty(R, Callee.Data, Arg(Args, ArgCount, 0));
-  Result := JsUndefined;
-end;
-
-procedure DefineLazyName(Context: TBindingContext; const Name: string; InterfaceId: Integer);
-var
-  R: TJsRealm;
-  Key: TJsValue;
-  Getter, Setter: TJsNativeFunction;
-begin
-  R := Context.Engine.Realm;
-  Key := R.Intern(Name);
-  Getter := NewFunction(Context, 'get ' + Name, @LazyInterfaceGetter, 0, InterfaceId, nil);
-  Getter.Data := Key;
-  Setter := NewFunction(Context, 'set ' + Name, @LazyInterfaceSetter, 1, InterfaceId, nil);
-  Setter.Data := Key;
-  Context.Engine.GlobalObject.DefineAccessor(R, Key, JsObjectValue(Getter), JsObjectValue(Setter),
-    PropertyConfigurable);
-end;
-
 { Makes the interface objects of InterfaceId (and its parents first). }
 procedure InstallInterface(Context: TBindingContext; InterfaceId: Integer);
 var
@@ -257,6 +345,7 @@ var
   Parent: TJsHostClass;
   Callback: TJsNativeCallback;
   Prototype, Global: TJsObject;
+  Member: PBindingMember;
   IsGlobal: Boolean;
 begin
   R := Context.Engine.Realm;
@@ -273,9 +362,10 @@ begin
     Callback := @ConstructorEntry
   else
     Callback := nil;
-  Global.DeleteProperty(R, R.Intern(string(Info^.Name)));
+  { The constructor takes the place of the lazy name. }
+  TJsLazyMembersObject(Global).MarkMemberMade(R.Intern(string(Info^.Name)));
   if Info^.Alias <> nil then
-    Global.DeleteProperty(R, R.Intern(string(Info^.Alias)));
+    TJsLazyMembersObject(Global).MarkMemberMade(R.Intern(string(Info^.Alias)));
   Binding.HostClass := Context.Engine.DefineClass(string(Info^.Name), Callback, Info^.ConstructorLength, Parent);
   Binding.HostClass.Tracer := @Binding.TraceNative;
   Binding.HostClass.Constructor_.Magic := InterfaceId;
@@ -283,13 +373,22 @@ begin
   if (Info^.Flags and InterfaceExceptionLike) <> 0 then
     Prototype.Proto := R.Intrinsics[inErrorPrototype];
   IsGlobal := (Info^.Flags and InterfaceGlobal) <> 0;
+  { Static members and constants on the constructor now; the rest when
+    first used (constants of the window's interface on its prototype). }
   for Index := Info^.FirstMember to Info^.FirstMember + Info^.MemberCount - 1 do
-    if IsGlobal and (BindingMembers[Index].Kind <> mkConstant) then
-      InstallMember(Context, Info, InterfaceId, @BindingMembers[Index], Global, Binding.HostClass.Constructor_,
-        True)
-    else
-      InstallMember(Context, Info, InterfaceId, @BindingMembers[Index], Prototype, Binding.HostClass.Constructor_,
-        False);
+  begin
+    Member := @BindingMembers[Index];
+    if (Member^.Flags and MemberHidden) <> 0 then
+      Continue;
+    if ((Member^.Flags and MemberStatic) <> 0) or (Member^.Kind = mkConstant) then
+      InstallMember(Context, InterfaceId, Member, Binding.HostClass.Constructor_, False);
+    if IsGlobal and (Member^.Kind = mkConstant) then
+      InstallMember(Context, InterfaceId, Member, Prototype, False);
+  end;
+  if IsGlobal then
+    TJsLazyMembersObject(Global).AddMemberTable(InterfaceMemberTables[InterfaceId])
+  else
+    TJsLazyMembersObject(Prototype).AddMemberTable(InterfaceMemberTables[InterfaceId]);
   InstallIterable(Context, Info, InterfaceId, Prototype);
   if Info^.Alias <> nil then
     Global.DefineData(R, R.Intern(string(Info^.Alias)), JsObjectValue(Binding.HostClass.Constructor_),
@@ -323,10 +422,8 @@ begin
     Binding.Flags := Info^.Flags;
     Binding.CacheSlotCount := Info^.CacheSlotCount;
     Context.InterfaceClasses[InterfaceId] := Binding;
-    DefineLazyName(Context, string(Info^.Name), InterfaceId);
-    if Info^.Alias <> nil then
-      DefineLazyName(Context, string(Info^.Alias), InterfaceId);
   end;
+  TJsLazyMembersObject(Context.Engine.GlobalObject).AddMemberTable(InterfaceNames);
   { The window's members are the global object's own. }
   Context.EnsureInterface(InterfaceWindow);
   for Index := Low(BindingElementInterfaces) to High(BindingElementInterfaces) do
@@ -346,4 +443,8 @@ begin
   end;
 end;
 
+initialization
+  BuildMemberTables;
+finalization
+  FreeMemberTables;
 end.
