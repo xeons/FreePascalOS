@@ -301,6 +301,10 @@ type
       or a top-level await has not finished); raises EJsError for a
       syntax error or when the evaluation failed already. }
     function EvaluateModule(const Source, Key: string): TJsValue;
+    { The same, but never raising: the promise of the evaluation, rejected
+      with the syntax error when Source does not parse (a host settles
+      its script's events from it). }
+    function StartModule(const Source, Key: string): TJsValue;
     { import(Specifier) as from the module ReferrerKey: a promise for the
       namespace (settled by RunJobs once the graph is fetched). }
     function ImportModule(const Specifier: string; const ReferrerKey: string = ''): TJsValue;
@@ -969,6 +973,27 @@ begin
       FRuntime.HasException := True;
       RaiseException;
     end;
+  finally
+    Unprotect(Handle);
+  end;
+end;
+
+function TJsEngine.StartModule(const Source, Key: string): TJsValue;
+var
+  Handle: Integer;
+  Promise: TJsPromise;
+begin
+  CheckEnterable;
+  Result := ModuleLoaderOf(FRealm).EvaluateSource(Source, Key);
+  if Result = JsException then
+  begin
+    Promise := NewPromise(FRealm);
+    RejectPromise(FRealm, Promise, FRuntime.TakeException);
+    Result := JsObjectValue(Promise);
+  end;
+  Handle := Protect(Result);
+  try
+    RunJobs;
   finally
     Unprotect(Handle);
   end;
