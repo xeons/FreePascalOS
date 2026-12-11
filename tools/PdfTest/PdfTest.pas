@@ -39,6 +39,7 @@ uses
   SysUtils,
   TestChecks,
   PdfTest.Parser,
+  PdfTest.FontPrograms,
   PdfTest.Tools;
 
 var
@@ -64,6 +65,7 @@ begin
   end;
   TestFolder := IncludeTrailingPathDelimiter(ParamStr(1));
   RunParserChecks(TestFolder + 'files');
+  RunFontProgramChecks(TestFolder, ParamStr(2));
   RunToolChecks(TestFolder, ParamStr(2));
   FinishChecks('PDF TEST');
 end.

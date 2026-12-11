@@ -43,7 +43,9 @@
   of which only each item variation data's region count is needed:
   blends keep their default values, so the font is drawn as its
   default instance. Font names, charsets and encodings are not needed
-  (cmap gives the glyphs; hmtx the advances).
+  (cmap gives the glyphs; hmtx the advances), but each Private DICT's
+  nominal and default widths are kept for readers of bare CFF fonts
+  (PDF's embedded ones), which take advances from the charstrings.
 }
 unit Font.CffOutlines;
 
@@ -68,6 +70,9 @@ type
     { One for each font DICT (one for a font that is not CID-keyed). }
     LocalSubroutines: array of TCffIndex;
     DefaultVariationIndexes: array of LongInt;
+    { Each font DICT's Private DICT nominalWidthX and defaultWidthX. }
+    NominalWidths: array of Double;
+    DefaultWidths: array of Double;
     { The FDSelect (missing: every glyph uses font DICT 0). }
     FontSelect: TFontTable;
     FontSelectFormat: LongWord;
@@ -80,6 +85,12 @@ function OpenCffOutlines(const Table: TFontTable; IsCff2: Boolean; GlyphCount: L
   out Outlines: TCffOutlines): Boolean;
 { Glyph's outline in font units; False if its program is broken. }
 function LoadCffOutline(const Outlines: TCffOutlines; Glyph: LongWord; out Outline: TGlyphOutline): Boolean;
+{ The font DICT Glyph uses (0 if the FDSelect does not say or is
+  broken; always 0 for a font that is not CID-keyed). }
+function CffFontDictOf(const Outlines: TCffOutlines; Glyph: LongWord): LongInt;
+{ What Glyph's charstring runs with (no accent table); False if the
+  glyph or its font DICT is not there. }
+function CffGlyphContext(const Outlines: TCffOutlines; Glyph: LongWord; out Context: TCharStringContext): Boolean;
 
 implementation
 
@@ -87,6 +98,8 @@ const
   OperatorCharStrings = 17;
   OperatorPrivate = 18;
   OperatorSubroutines = 19;
+  OperatorDefaultWidth = 20;
+  OperatorNominalWidth = 21;
   OperatorVariationIndex = 22;
   OperatorVariationStore = 24;
   OperatorCharStringType = EscapedOperator + 6;
@@ -99,7 +112,7 @@ const
   DICT a DICT (the Top DICT or a font DICT) points at; an empty INDEX if
   it has none. }
 function ReadPrivate(const Table, Dict: TFontTable; Wide: Boolean; out Subroutines: TCffIndex;
-  out VariationIndex: LongInt): Boolean;
+  out VariationIndex: LongInt; out NominalWidth, DefaultWidth: Double): Boolean;
 var
   Operands: TDictOperands;
   PrivateDict: TFontTable;
@@ -108,6 +121,8 @@ var
 begin
   Result := False;
   VariationIndex := 0;
+  NominalWidth := 0;
+  DefaultWidth := 0;
   Subroutines.Present := False;
   Subroutines.Count := 0;
   Subroutines.Table := Table;
@@ -126,8 +141,15 @@ begin
   PrivateDict := Table;
   PrivateDict.Start := Table.Start + PrivateOffset;
   PrivateDict.Length := PrivateSize;
-  if FindDictOperands(PrivateDict, OperatorVariationIndex, Operands) and (Operands.Count >= 1) then
+  if FindDictOperands(PrivateDict, OperatorVariationIndex, Operands) and (Operands.Count >= 1) and
+     (Abs(Operands.Values[0]) < 65536) then
     VariationIndex := Trunc(Operands.Values[0]);
+  if FindDictOperands(PrivateDict, OperatorNominalWidth, Operands) and (Operands.Count >= 1) and
+     (Abs(Operands.Values[0]) < 1000000) then
+    NominalWidth := Operands.Values[0];
+  if FindDictOperands(PrivateDict, OperatorDefaultWidth, Operands) and (Operands.Count >= 1) and
+     (Abs(Operands.Values[0]) < 1000000) then
+    DefaultWidth := Operands.Values[0];
   if FindDictOperands(PrivateDict, OperatorSubroutines, Operands) and (Operands.Count >= 1) and
      (Operands.Values[0] > 0) then
     Result := ReadCffIndex(Table, PrivateOffset + QWord(Trunc(Operands.Values[0])), Wide, Subroutines)
@@ -150,9 +172,12 @@ begin
     Exit;
   SetLength(Outlines.LocalSubroutines, FontArray.Count);
   SetLength(Outlines.DefaultVariationIndexes, FontArray.Count);
+  SetLength(Outlines.NominalWidths, FontArray.Count);
+  SetLength(Outlines.DefaultWidths, FontArray.Count);
   for Item := 0 to FontArray.Count - 1 do
     if not ReadPrivate(Outlines.Table, CffIndexItem(FontArray, Item), Outlines.IsCff2,
-       Outlines.LocalSubroutines[Item], Outlines.DefaultVariationIndexes[Item]) then
+       Outlines.LocalSubroutines[Item], Outlines.DefaultVariationIndexes[Item], Outlines.NominalWidths[Item],
+       Outlines.DefaultWidths[Item]) then
       Exit;
   Result := True;
 end;
@@ -202,6 +227,8 @@ begin
   Outlines.Table := Table;
   Outlines.LocalSubroutines := nil;
   Outlines.DefaultVariationIndexes := nil;
+  Outlines.NominalWidths := nil;
+  Outlines.DefaultWidths := nil;
   Outlines.FontSelect := MissingTable;
   Outlines.FontSelectFormat := 0;
   Outlines.RegionCounts := nil;
@@ -268,7 +295,10 @@ begin
   begin
     SetLength(Outlines.LocalSubroutines, 1);
     SetLength(Outlines.DefaultVariationIndexes, 1);
-    if not ReadPrivate(Table, TopDict, False, Outlines.LocalSubroutines[0], Unused) then
+    SetLength(Outlines.NominalWidths, 1);
+    SetLength(Outlines.DefaultWidths, 1);
+    if not ReadPrivate(Table, TopDict, False, Outlines.LocalSubroutines[0], Unused, Outlines.NominalWidths[0],
+       Outlines.DefaultWidths[0]) then
       Exit;
     Outlines.DefaultVariationIndexes[0] := 0;
   end;
@@ -276,9 +306,7 @@ begin
   Result := True;
 end;
 
-{ The font DICT Glyph uses (0 if the FDSelect does not say or is
-  broken). }
-function FontDictOf(const Outlines: TCffOutlines; Glyph: LongWord): LongInt;
+function CffFontDictOf(const Outlines: TCffOutlines; Glyph: LongWord): LongInt;
 var
   Select: TFontTable;
   RangeCount: LongWord;
@@ -356,24 +384,35 @@ begin
   end;
 end;
 
+function CffGlyphContext(const Outlines: TCffOutlines; Glyph: LongWord; out Context: TCharStringContext): Boolean;
+var
+  FontDict: LongInt;
+begin
+  Result := False;
+  Context.GlobalSubroutines := Outlines.GlobalSubroutines;
+  Context.LocalSubroutines := Outlines.GlobalSubroutines;
+  Context.IsCff2 := Outlines.IsCff2;
+  Context.RegionCounts := Outlines.RegionCounts;
+  Context.DefaultVariationIndex := 0;
+  Context.CharStrings := Outlines.CharStrings;
+  Context.StandardCodeGlyphs := nil;
+  if not Outlines.Opened or (Glyph >= Outlines.CharStrings.Count) then
+    Exit;
+  FontDict := CffFontDictOf(Outlines, Glyph);
+  if (FontDict < 0) or (FontDict >= Length(Outlines.LocalSubroutines)) then
+    Exit;
+  Context.LocalSubroutines := Outlines.LocalSubroutines[FontDict];
+  Context.DefaultVariationIndex := Outlines.DefaultVariationIndexes[FontDict];
+  Result := True;
+end;
+
 function LoadCffOutline(const Outlines: TCffOutlines; Glyph: LongWord; out Outline: TGlyphOutline): Boolean;
 var
   Context: TCharStringContext;
-  FontDict: LongInt;
 begin
   ClearOutline(Outline);
-  Result := False;
-  if not Outlines.Opened or (Glyph >= Outlines.CharStrings.Count) then
-    Exit;
-  FontDict := FontDictOf(Outlines, Glyph);
-  if (FontDict < 0) or (FontDict >= Length(Outlines.LocalSubroutines)) then
-    Exit;
-  Context.GlobalSubroutines := Outlines.GlobalSubroutines;
-  Context.LocalSubroutines := Outlines.LocalSubroutines[FontDict];
-  Context.IsCff2 := Outlines.IsCff2;
-  Context.RegionCounts := Outlines.RegionCounts;
-  Context.DefaultVariationIndex := Outlines.DefaultVariationIndexes[FontDict];
-  Result := RunCharString(CffIndexItem(Outlines.CharStrings, Glyph), Context, Outline);
+  Result := CffGlyphContext(Outlines, Glyph, Context) and
+    RunCharString(CffIndexItem(Outlines.CharStrings, Glyph), Context, Outline);
 end;
 
 end.

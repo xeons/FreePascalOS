@@ -1,0 +1,29 @@
+Font program fixtures of PdfTest.FontPrograms (libpdf's Type 1 and bare
+CFF readers). make-font-fixtures.py makes all of them again:
+
+    python3 make-font-fixtures.py /usr/share/libwmf/fonts/NimbusSans-Regular.t1
+
+handmade-type1.pfa, handmade-type1.pfb
+    A hand-made Type 1 font (hexadecimal eexec, RD/NP/ND, lenIV 4; and
+    the same in PFB segments, binary eexec, -|/|/|-, lenIV -1) whose
+    glyphs use flex, seac, hint replacement, div, sbw, both curve
+    shorthands, endless subroutine nesting and missing operands.
+    Made for FreePascalOS; GPL-3.0-or-later like the rest of it.
+
+handmade.cff, handmade-cid.cff
+    Hand-made bare CFF fonts: a name-keyed one (charset format 1,
+    encoding format 1 with supplements, String INDEX names, local and
+    global subroutines, an accented endchar, nominal and default
+    widths, an oblique FontMatrix) and a CID-keyed one (charset format
+    2, FDSelect format 3, two font DICTs with their own FontMatrix and
+    Private DICT). Made for FreePascalOS; GPL-3.0-or-later.
+
+nimbus-sans-subset.t1
+    18 glyphs of URW's Nimbus Sans Regular Type 1 font (the private
+    dictionary as it is, the CharStrings cut down), from the libwmf
+    package's copy of the URW base 35 fonts. The same family's OpenType
+    files ship in userland/data/fonts/nimbus-sans, under the same terms:
+    AGPL-3.0-only WITH PS-or-PDF-font-exception-20170817,
+    (URW)++,Copyright 2014 by (URW)++ Design & Development;
+    upstream https://github.com/ArtifexSoftware/urw-base35-fonts.
+    See userland/data/fonts/nimbus-sans/LICENSE for the full text.

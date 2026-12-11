@@ -187,6 +187,11 @@ procedure AddOutlinePoint(var Outline: TGlyphOutline; X, Y: Double; OnCurve: Boo
 procedure AddCubicControlPoint(var Outline: TGlyphOutline; X, Y: Double);
 { Ends the contour at the last point added. }
 procedure EndOutlineContour(var Outline: TGlyphOutline);
+{ Ends the contour of the points added since the last one ended, as
+  PostScript outlines close theirs: a last point on the curve where the
+  first is is dropped (closing joins them anyway), and a contour of
+  fewer than two points is dropped. }
+procedure CloseOutlineContour(var Outline: TGlyphOutline);
 
 implementation
 
@@ -260,6 +265,26 @@ begin
     SetLength(Outline.ContourEnds, 2 * Outline.ContourCount + 8);
   Outline.ContourEnds[Outline.ContourCount] := Outline.PointCount - 1;
   Inc(Outline.ContourCount);
+end;
+
+procedure CloseOutlineContour(var Outline: TGlyphOutline);
+var
+  First: LongInt;
+begin
+  if Outline.ContourCount = 0 then
+    First := 0
+  else
+    First := Outline.ContourEnds[Outline.ContourCount - 1] + 1;
+  if (Outline.PointCount - First > 1) and Outline.Points[Outline.PointCount - 1].OnCurve and
+     (Outline.Points[Outline.PointCount - 1].X = Outline.Points[First].X) and
+     (Outline.Points[Outline.PointCount - 1].Y = Outline.Points[First].Y) then
+    Dec(Outline.PointCount);
+  if Outline.PointCount - First < 2 then
+  begin
+    Outline.PointCount := First;
+    Exit;
+  end;
+  EndOutlineContour(Outline);
 end;
 
 function TOutlineFont.GlyphOf(CodePoint: LongWord): LongWord;
