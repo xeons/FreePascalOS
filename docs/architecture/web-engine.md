@@ -886,7 +886,11 @@ writes lands right after it, as for inline scripts. In a document that
 document.open gave a script-made parser, external scripts it writes are
 fetched through the page's loader (`FetchClassicScript` of the page
 and frame environments) and block that parser until they ran
-(`ClassicScriptFetched`); document.open also gives the document the
+(`ClassicScriptFetched`); its module and import map scripts go to the
+loader as scripts inserted outside the parser
+(`TScriptEnvironment.PrepareOpenedScript`: modules run in order once
+their graphs are in, an import map is added at once); document.open
+also gives the document the
 URL of the document whose script called it (relative URLs written into
 an about:blank frame resolve against its opener). Event handler IDL
 attributes and content attributes (`Web.Bindings.EventHandlers`) keep
@@ -942,7 +946,9 @@ module's URL; bare ones through the document's import maps,
 `Web.Script.ImportMaps`: imports, "/"-ending prefixes, scopes with the
 most specific covering the referrer first, null entries blocking a
 specifier, maps merged as they arrive with entries already there kept;
-the JSON read with the engine's JSON.parse) and a fetcher
+the JSON read with the engine's JSON.parse; an inline module's
+specifiers, scope matching and import.meta.url use the document's base
+URL when it ran, kept per module key) and a fetcher
 that asks the loader (`TScriptScheduler.FetchScript`: CORS, UTF-8), one
 pair per context. The loop's microtask checkpoint runs every live
 context's jobs. The environment: timers as the loop's delayed tasks

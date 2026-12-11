@@ -2413,10 +2413,13 @@ Script bindings (`Web.Bindings*`, `Web.Script*`):
       states shared)
 - [x] Module scripts through the loader (resolver and fetcher per context)
 - [x] Import maps (imports, scopes, prefixes; HTMLScriptElement.supports)
-- [ ] Import maps left (WPT import-maps 83/168): the resolved module set
-      (a later map must not change specifiers already resolved), the
-      integrity section, maps of documents written into about:blank
-      frames with a <base>, URL-like keys mapped to bare specifiers
+- [x] Import maps in documents written by document.open, inline
+      modules at the document's base URL (WPT import-maps 343/396, from
+      84/168 when the data-driven tests could not run)
+- [ ] Import maps left: the resolved module set (a later map must not
+      change specifiers already resolved), the integrity section,
+      URL-like keys mapped to bare specifiers, external import map
+      errors, type attribute whitespace
 - [x] The event loop's side of `TScriptEnvironment` (Web.Script.PageScripting:
       timers, navigation, history, prompts, cookies, viewport) and the
       loader's `TScriptExecutor`; host test with a scripted page
@@ -2425,8 +2428,10 @@ Script bindings (`Web.Bindings*`, `Web.Script*`):
 - [x] rejectionhandled; unhandledrejection skipping a promise handled
       before its task runs (TJsEngine.TakeLateHandledRejections,
       PromiseIsHandled)
-- [ ] document.open() replacing a loaded document; document.write from
-      timers after loading (refused with NotSupportedError today)
+- [ ] document.open of a document without its own window
+      (createHTMLDocument, DOMParser) and while the document still loads
+      (both refused with NotSupportedError); a loaded document is opened
+      anew, also when another window writes it
 - [ ] Event handler scope (form and document in the scope chain: needs the
       with statement or an environment hook in libjavascript), onerror's
       five arguments, body/frameset handlers forwarding to the window

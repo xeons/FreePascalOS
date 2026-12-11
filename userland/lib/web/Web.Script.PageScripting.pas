@@ -171,6 +171,7 @@ type
     procedure FetchClassicScript(Context: TObject; Element: TElement; const Url, Charset: string;
       Mode: TScriptFetchMode); override;
     function LoadingContextOf(Context: TObject): TObject; override;
+    function PrepareOpenedScript(Context: TObject; Element: TElement): Boolean; override;
     function IsWorkerAgent: Boolean; override;
     function SharedStorageBackend: TObject; override;
     function SupportsWebSockets: Boolean; override;
@@ -209,7 +210,13 @@ type
       one (HTML's script fetch options: a module's imports are fetched
       with its nonce, so a nonce-only CSP allows them); key, #1, nonce. }
     FNonces: TStringList;
+    { The base URL of each inline module (the document's when it ran:
+      its import.meta.url, what its specifiers resolve against and the
+      URL the import map's scopes match); key, #1, base URL. }
+    FInlineBases: TStringList;
     function NonceOf(const Key: string): string;
+    function BaseOf(const Key: string): string;
+    procedure AddMeta(const Key: string; Meta: TJsObject);
     function Resolve(const Specifier, ReferrerKey: string; out Key: string): Boolean;
     function ResolveKey(const Specifier, ReferrerKey: string; out Key: string): Boolean;
     procedure Fetch(Request: TJsModuleFetch);
@@ -719,13 +726,17 @@ begin
   FLoader := Loader;
   FContext.Engine.ModuleResolver := @Resolve;
   FContext.Engine.ModuleFetcher := @Fetch;
+  FContext.Engine.ModuleMetaHook := @AddMeta;
   FImportMap := TImportMap.Create;
   FNonces := TStringList.Create;
   FNonces.NameValueSeparator := #1;
+  FInlineBases := TStringList.Create;
+  FInlineBases.NameValueSeparator := #1;
 end;
 
 destructor TContextModules.Destroy;
 begin
+  FInlineBases.Free;
   FNonces.Free;
   FImportMap.Free;
   inherited Destroy;
@@ -790,6 +801,28 @@ begin
   Result := FNonces.Values[Key];
 end;
 
+function TContextModules.BaseOf(const Key: string): string;
+var
+  Index: Integer;
+begin
+  Result := Key;
+  if Pos('#module', Key) = 0 then
+    Exit;
+  Index := FInlineBases.IndexOfName(Key);
+  if Index >= 0 then
+    Result := FInlineBases.ValueFromIndex[Index];
+end;
+
+procedure TContextModules.AddMeta(const Key: string; Meta: TJsObject);
+var
+  Realm: TJsRealm;
+begin
+  if BaseOf(Key) = Key then
+    Exit;
+  Realm := FContext.Engine.Realm;
+  Meta.DefineData(Realm, Realm.Intern('url'), Realm.NewString(BaseOf(Key)));
+end;
+
 function TContextModules.Resolve(const Specifier, ReferrerKey: string; out Key: string): Boolean;
 begin
   Result := ResolveKey(Specifier, ReferrerKey, Key);
@@ -803,16 +836,16 @@ var
   Referrer: string;
 begin
   Key := '';
-  if (ReferrerKey = '') or not ParseUrl(ReferrerKey, Base) then
+  { An inline module resolves against its base URL, also for the map's
+    scopes. }
+  Referrer := BaseOf(ReferrerKey);
+  if (Referrer = '') or not ParseUrl(Referrer, Base) then
+  begin
     Base := TDocumentLoader(FLoader).BaseUrl;
+    Referrer := SerializeUrl(Base);
+  end;
   if not FImportMap.IsEmpty then
   begin
-    { An inline module is the document's for the map's scopes. }
-    Referrer := ReferrerKey;
-    if Pos('#module', Referrer) > 0 then
-      Referrer := Copy(Referrer, 1, Pos('#module', Referrer) - 1);
-    if Referrer = '' then
-      Referrer := SerializeUrl(TDocumentLoader(FLoader).BaseUrl);
     Result := FImportMap.Resolve(Specifier, Referrer, Base, Key) = ImportResolved;
     Exit;
   end;
@@ -860,6 +893,7 @@ begin
   begin
     Inc(FInlineCount);
     Key := TDocumentLoader(FLoader).Document.Url + '#module' + IntToStr(FInlineCount);
+    FInlineBases.Add(Key + #1 + SerializeUrl(TDocumentLoader(FLoader).BaseUrl));
   end;
   if (Nonce <> '') and (FNonces.IndexOfName(Key) < 0) then
     FNonces.Add(Key + #1 + Nonce);

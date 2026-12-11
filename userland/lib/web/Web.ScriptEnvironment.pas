@@ -318,6 +318,10 @@ type
       nil when it has none: workers, service workers and caches find
       the context's event loop, origin and client through it. }
     function LoadingContextOf(Context: TObject): TObject; virtual;
+    { A module or import map script of a document.open parser (which
+      itself runs only classic scripts): the document's loader prepares
+      it as a script inserted outside the parser. False: nobody can. }
+    function PrepareOpenedScript(Context: TObject; Element: TElement): Boolean; virtual;
     { The environment is a worker agent's (Web.Workers.Agents): its
       window is no page (not a service worker client). }
     function IsWorkerAgent: Boolean; virtual;
@@ -597,6 +601,11 @@ end;
 
 procedure TScriptEnvironment.ForgetWebSocket(Context: TObject; Handle: TObject);
 begin
+end;
+
+function TScriptEnvironment.PrepareOpenedScript(Context: TObject; Element: TElement): Boolean;
+begin
+  Result := False;
 end;
 
 function TScriptEnvironment.LoadingContextOf(Context: TObject): TObject;

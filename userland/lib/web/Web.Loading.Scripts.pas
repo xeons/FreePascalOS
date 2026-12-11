@@ -508,7 +508,9 @@ begin
   end
   else
     Execute(Script);
-  if Script.Ready and (FAsync.IndexOf(Script) >= 0) then
+  { An inline script inserted outside the parser (a module: its graph
+    is fetched when it executes) is ready now. }
+  if Script.Ready and ((FAsync.IndexOf(Script) >= 0) or (FInOrder.IndexOf(Script) >= 0)) then
     QueueProcessReady;
 end;
 

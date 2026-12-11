@@ -250,6 +250,56 @@ end;
   nested pump runs neither the page's timer nor another fetch's events
   meanwhile, a document may not give a synchronous request a response
   type, and a CORS failure throws a NetworkError. }
+{ A frame's document its parent writes anew after it loaded: an import
+  map and module scripts in the written markup are the document's. }
+procedure CheckOpenedDocumentModules;
+var
+  Environment: TTestEnvironment;
+  Conditions: TFetchConditions;
+  Sink: TNullResourceSink;
+  Navigable: TNavigable;
+  Executor: TPageScriptExecutor;
+  Text: string;
+begin
+  Environment := TTestEnvironment.Create;
+  Conditions := TFetchConditions.Create;
+  Sink := TNullResourceSink.Create;
+  Navigable := TNavigable.Create(Environment.Fetcher, Sink, DefaultLoadingSettings);
+  Executor := TPageScriptExecutor.Create(Navigable);
+  Executor.OnConsoleMessage := @Conditions.ConsoleMessage;
+  Navigable.Executor := Executor;
+  Conditions.Navigable := Navigable;
+  try
+    Environment.Site.AddRoute('s.test/page.html', 200, 'Content-Type: text/html',
+      '<!DOCTYPE html><p id="out">x</p><script>const log = [];' +
+      'window.addEventListener("message", function (e) { log.push(e.data);' +
+      ' if (log.length === 2) document.getElementById("out").textContent = log.join("|") + "|done"; });' +
+      'const frame = document.createElement("iframe"); frame.src = "/blank.html";' +
+      'frame.addEventListener("load", function () { frame.contentDocument.write(' +
+      '''<base href="https://s.test/sub/"><script>window.classic = "c";<\/script><script type="importmap">{"imports": {"lib": "/lib.js"}}<\/script>'' +' +
+      '''<script type="module">import { word } from "lib"; parent.postMessage("static " + word + " " + window.classic, "*");'' +' +
+      '''<\/script><script type="module">import("lib").then(m => parent.postMessage("dynamic " + m.word + " " + import.meta.url + " " + import.meta.resolve("./x.js"), "*"));<\/script>'');' +
+      ' frame.contentDocument.close(); }, { once: true }); document.body.appendChild(frame);</script>');
+    Environment.Site.AddRoute('s.test/blank.html', 200, 'Content-Type: text/html', '<!DOCTYPE html><title>blank</title>');
+    Environment.Site.AddRoute('s.test/lib.js', 200, 'Content-Type: text/javascript', 'export const word = "mapped";');
+    Navigable.NavigateTo('https://s.test/page.html');
+    Environment.RunUntil(@Conditions.Done, 10000);
+    if Navigable.ActiveDocument.GetElementById('out') <> nil then
+      Text := Navigable.ActiveDocument.GetElementById('out').TextContent
+    else
+      Text := '';
+    Check((Pos('static mapped c', Text) > 0) and (Pos('dynamic mapped https://s.test/sub/ https://s.test/sub/x.js', Text) > 0) and (Pos('|done', Text) > 0),
+      'document.open: the written document''s import map and module scripts, inline ones at its base URL (' + Text + ' ' +
+      Trim(Conditions.Console) + ')');
+  finally
+    Navigable.Free;
+    Executor.Free;
+    Sink.Free;
+    Conditions.Free;
+    Environment.Free;
+  end;
+end;
+
 procedure CheckSynchronousRequests;
 var
   Environment: TTestEnvironment;
@@ -870,6 +920,7 @@ begin
   CheckScriptedPage;
   CheckScriptFetches;
   CheckSynchronousRequests;
+  CheckOpenedDocumentModules;
   CheckScriptInsertedAsync;
   CheckWrittenScripts;
   CheckImportMaps;

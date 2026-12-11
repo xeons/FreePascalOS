@@ -348,6 +348,16 @@ begin
   Loader.Scripts.FetchScript(Target, False, @Pending.Done, Pending);
 end;
 
+function TPageScriptEnvironment.PrepareOpenedScript(Context: TObject; Element: TElement): Boolean;
+var
+  Loader: TDocumentLoader;
+begin
+  Loader := TDocumentLoader(LoaderOf(Context));
+  Result := (Loader <> nil) and (Loader.Scripts <> nil) and (Loader.Document = Element.NodeDocument);
+  if Result then
+    Loader.Scripts.Prepare(Element, False);
+end;
+
 function TPageScriptEnvironment.LoadingContextOf(Context: TObject): TObject;
 begin
   Result := LoaderOf(Context);
