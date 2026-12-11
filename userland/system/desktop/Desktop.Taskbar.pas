@@ -66,6 +66,7 @@ uses
   Desktop.TaskbarOptions,
   Desktop.StartButton,
   Desktop.StartMenu,
+  Desktop.StartMenuWindow,
   Desktop.TaskBand,
   Desktop.DesktopSwitcher,
   Desktop.ShowDesktopButton,
@@ -103,6 +104,7 @@ type
     FMoving: Boolean;
     FOnTaskManagerChosen: TTaskbarEvent;
     FOnPropertiesChosen: TTaskbarEvent;
+    FOnStartMenuPropertiesChosen: TTaskbarEvent;
     FOnPlaced: TTaskbarEvent;
     function Thickness: LongInt;
     procedure Place;
@@ -118,6 +120,7 @@ type
     function IsBare(X, Y: LongInt): Boolean;
     procedure StartClicked(Sender: TControl);
     procedure StartMenuClosed(Sender: TControl);
+    procedure StartMenuRequested(Request: TStartMenuRequest);
     procedure BandMenu(Sender: TTaskBand; Kind: TTaskMenuKind; Group, Window: LongInt; X, Y: LongInt);
     procedure BandPreview(Sender: TTaskBand; Group, Window: LongInt; const Button: TRectangle; Shown: Boolean);
     procedure PinChanged(const ProgramName: string; Pinned: Boolean);
@@ -174,6 +177,9 @@ type
       Alt+Space). }
     procedure OpenWindowMenu(WindowId: LongWord; Left, Top: LongInt);
     procedure OpenStartMenu;
+    { Opens the Start menu, or closes it if open (the Start button, the
+      Super key, Ctrl+Esc). }
+    procedure ToggleStartMenu;
     { What it leaves of its display to the windows (logical units of the
       desktop). }
     function WorkArea: TRectangle;
@@ -183,6 +189,9 @@ type
     property Band: TTaskBand read FBand;
     property OnTaskManagerChosen: TTaskbarEvent read FOnTaskManagerChosen write FOnTaskManagerChosen;
     property OnPropertiesChosen: TTaskbarEvent read FOnPropertiesChosen write FOnPropertiesChosen;
+    { The properties opened at their Start menu page. }
+    property OnStartMenuPropertiesChosen: TTaskbarEvent read FOnStartMenuPropertiesChosen
+      write FOnStartMenuPropertiesChosen;
     { It was placed again (another edge, size, or hiding): what it leaves
       of the display may be new (WorkArea). }
     property OnPlaced: TTaskbarEvent read FOnPlaced write FOnPlaced;
@@ -213,6 +222,8 @@ uses
   Desktop.ProgramMenu,
   Desktop.WindowArrangement,
   Desktop.ShowDesktop,
+  Desktop.NetworkPopup,
+  Desktop.RunDialog,
   Desktop.Report;
 
 const
@@ -252,6 +263,7 @@ begin
   FStartMenu.OnClosed := @StartMenuClosed;
   FStartMenu.IsPinned := @ProgramPinned;
   FStartMenu.OnPinChanged := @PinChanged;
+  FStartMenu.OnRequest := @StartMenuRequested;
   FBand := TTaskBand.CreateBand(Root, WindowList);
   FBand.OnMenu := @BandMenu;
   FBand.OnPreview := @BandPreview;
@@ -573,15 +585,41 @@ end;
 
 procedure TTaskbarWindow.OpenStartMenu;
 begin
-  if FStartButton.Down then
+  if FStartMenu.IsOpen then
     Exit;
   FStartButton.Down := True;
   FStartMenu.Open(Self, ScreenRectangleOf(FStartButton.PixelBounds));
 end;
 
+procedure TTaskbarWindow.ToggleStartMenu;
+begin
+  if FStartMenu.IsOpen then
+    FStartMenu.Close
+  else
+    OpenStartMenu;
+end;
+
 procedure TTaskbarWindow.StartClicked(Sender: TControl);
 begin
-  OpenStartMenu;
+  ToggleStartMenu;
+end;
+
+{ What the Start menu cannot do itself: the network flyout opens from
+  the notification area's end of the taskbar. }
+procedure TTaskbarWindow.StartMenuRequested(Request: TStartMenuRequest);
+begin
+  case Request of
+    RequestConnectTo:
+      TNetworkPopup.CreateNetworkPopup(Self, TaskbarBounds.Right - 80, (TaskbarBounds.Top +
+        TaskbarBounds.Bottom) div 2).Open;
+    RequestRun:
+      OpenRunDialog;
+    RequestProperties:
+      if Assigned(FOnStartMenuPropertiesChosen) then
+        FOnStartMenuPropertiesChosen()
+      else if Assigned(FOnPropertiesChosen) then
+        FOnPropertiesChosen();
+  end;
 end;
 
 procedure TTaskbarWindow.StartMenuClosed(Sender: TControl);

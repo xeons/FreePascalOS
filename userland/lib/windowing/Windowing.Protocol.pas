@@ -729,6 +729,12 @@ const
     modifiers taken with it are all let go (an EventHotkey with
     HotkeyReleased ends it): a window switcher held open with Alt. }
   HotkeyHoldsKeyboard = $01;
+  { RequestRegisterHotkey's Flags: the key counts when it is let go with
+    no other key pressed since it went down (the Super key alone opens
+    the Start menu; Super with L locks the screen). Its press and
+    release still reach the active window; the modifiers it is
+    registered with are not compared. }
+  HotkeyAlone = $02;
   { EventHotkey's Flags: a key pressed (Value 1) or let go (Value 0)
     while a key that holds the keyboard is held; and the end of that. }
   HotkeyHeldKey = $01;

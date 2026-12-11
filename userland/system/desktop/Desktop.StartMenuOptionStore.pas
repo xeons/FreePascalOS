@@ -32,6 +32,7 @@
     StartMenu/PinnedPrograms = ["browser", "files"]
     StartMenu/ProgramUses = ["notepad<TAB>1900<TAB>12", ...]
     StartMenu/KnownPrograms = ["notepad", ...]
+    StartMenu/RemovedPrograms = ["paint"]   (taken off the frequent list)
 
   StoreRecentItems is read by libconfiguration too
   (Configuration.ProgramMenuStore), which keeps no recent items while it
@@ -67,6 +68,13 @@ procedure SaveProgramUses(Store: TSettings; const History: TProgramUses);
 { Command started: counted (unless the user keeps no recent programs)
   and known from now on. }
 procedure NoteProgramStartedIn(Store: TSettings; const Command: string);
+
+{ Command taken off the frequent list (Remove from this list): its
+  count forgotten, and it no longer fills the list by default until it
+  is started again. }
+procedure ForgetProgramIn(Store: TSettings; const Command: string);
+{ The programs taken off the list that way. }
+function LoadRemovedPrograms(Store: TSettings): TStringArray;
 
 { The programs of Installed that are new: not known before. The first
   time, all of them become known and none is new. }
@@ -193,10 +201,42 @@ begin
   Store.WriteList(Path('ProgramUses'), EncodeProgramUses(History));
 end;
 
+function IndexOfText(const Items: TStringArray; const Text: string): LongInt;
+var
+  Index: LongInt;
+begin
+  for Index := 0 to High(Items) do
+    if Items[Index] = Text then
+      Exit(Index);
+  Result := -1;
+end;
+
+function LoadRemovedPrograms(Store: TSettings): TStringArray;
+begin
+  Result := Store.ReadList(Path('RemovedPrograms'), nil);
+end;
+
+procedure ForgetProgramIn(Store: TSettings; const Command: string);
+var
+  History: TProgramUses;
+  Removed: TStringArray;
+begin
+  History := LoadProgramUses(Store);
+  ForgetProgramUse(History, Command);
+  SaveProgramUses(Store, History);
+  Removed := LoadRemovedPrograms(Store);
+  if not ContainsText(Removed, Command) then
+  begin
+    Insert(Command, Removed, Length(Removed));
+    Store.WriteList(Path('RemovedPrograms'), Removed);
+  end;
+end;
+
 procedure NoteProgramStartedIn(Store: TSettings; const Command: string);
 var
   History: TProgramUses;
   Known: TStringArray;
+  Removed: TStringArray;
 begin
   if Command = '' then
     Exit;
@@ -205,6 +245,12 @@ begin
     History := LoadProgramUses(Store);
     NoteProgramUse(History, Command);
     SaveProgramUses(Store, History);
+  end;
+  Removed := LoadRemovedPrograms(Store);
+  if ContainsText(Removed, Command) then
+  begin
+    Delete(Removed, IndexOfText(Removed, Command), 1);
+    Store.WriteList(Path('RemovedPrograms'), Removed);
   end;
   Known := Store.ReadList(Path('KnownPrograms'), nil);
   if not ContainsText(Known, Command) then

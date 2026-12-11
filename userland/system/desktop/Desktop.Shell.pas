@@ -86,6 +86,7 @@ type
     procedure EndRequested(Reason: LongWord);
     procedure OpenTaskManager;
     procedure OpenProperties;
+    procedure OpenStartMenuProperties;
     procedure CustomizeIcons;
     procedure OpenSwitcher(Back: Boolean);
     procedure SwitcherClosed;
@@ -119,6 +120,7 @@ uses
   Desktop.TaskbarOptions,
   Desktop.TaskbarSettings,
   Desktop.TaskbarProperties,
+  Desktop.RunDialog,
   Desktop.NotificationIconsDialog,
   Desktop.Report;
 
@@ -143,6 +145,7 @@ begin
   LayOut;
   FTaskbar.OnTaskManagerChosen := @OpenTaskManager;
   FTaskbar.OnPropertiesChosen := @OpenProperties;
+  FTaskbar.OnStartMenuPropertiesChosen := @OpenStartMenuProperties;
   FTaskbar.OnTaskViewChosen := @ToggleTaskView;
   FTaskbar.OnPlaced := @TaskbarPlaced;
   TaskbarPlaced;
@@ -396,6 +399,16 @@ begin
         end;
     ShellCommandTaskView:
       ToggleTaskView;
+    ShellCommandStartMenu:
+      begin
+        Say('hotkey start menu');
+        FTaskbar.ToggleStartMenu;
+      end;
+    ShellCommandRun:
+      begin
+        Say('hotkey run');
+        OpenRunDialog;
+      end;
     ShellCommandPreviousDesktop:
       FDesktops.SwitchBy(-1);
     ShellCommandNextDesktop:
@@ -497,6 +510,11 @@ end;
 procedure TShell.OpenProperties;
 begin
   ShowTaskbarProperties(@CustomizeIcons);
+end;
+
+procedure TShell.OpenStartMenuProperties;
+begin
+  ShowTaskbarProperties(@CustomizeIcons, PropertiesStartMenuPage);
 end;
 
 procedure TShell.CustomizeIcons;

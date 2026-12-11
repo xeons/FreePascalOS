@@ -224,6 +224,12 @@ begin
   CheckNumber('new programs: no longer new once started', Length(NewProgramsIn(Store, Installed)), 0);
   CheckText('new programs: the plain difference', Joined(NewlyInstalled(Texts(['a', 'b', 'c']), Texts(['b']))),
     'a,c');
+  ForgetProgramIn(Store, 'notepad');
+  Check('removed programs: kept, so a default does not fill the list with it',
+    ContainsText(LoadRemovedPrograms(Store), 'notepad'));
+  NoteProgramStartedIn(Store, 'notepad');
+  Check('removed programs: started again, it is counted again',
+    not ContainsText(LoadRemovedPrograms(Store), 'notepad'));
   Store.Free;
   Storage.Free;
 end;

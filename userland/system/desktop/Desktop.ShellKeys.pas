@@ -22,6 +22,8 @@
   (checked on the host, tools/ShellTest):
 
     Ctrl+Shift+Escape          the task manager
+    Super (alone), Ctrl+Esc    the Start menu
+    Super+R                    the Run dialog
     Super+L, Ctrl+Alt+L        lock the screen
     Super+1 ... Super+9        the Nth taskbar button (Shift: start anew)
     Super+T (Shift+Super+T)    the next (previous) button's thumbnails,
@@ -41,7 +43,9 @@
     Alt+Tab (Shift+Alt+Tab)    the window switcher, held while Alt is
 
   Super+T and Alt+Tab hold the keyboard (HotkeyHoldsKeyboard): the keys
-  after them come to the shell until their modifiers are let go.
+  after them come to the shell until their modifiers are let go. The
+  Super keys alone count when let go with no key pressed between
+  (HotkeyAlone), so Super with another key is that key's.
 }
 unit Desktop.ShellKeys;
 
@@ -56,7 +60,7 @@ type
     ShellCommandMaximize, ShellCommandRestoreOrMinimize, ShellCommandMaximizeVertically, ShellCommandTaskView,
     ShellCommandPreviousDesktop, ShellCommandNextDesktop, ShellCommandNewDesktop, ShellCommandRemoveDesktop,
     ShellCommandWindowToPreviousDesktop, ShellCommandWindowToNextDesktop, ShellCommandSwitchWindows,
-    ShellCommandSwitchWindowsBack);
+    ShellCommandSwitchWindowsBack, ShellCommandStartMenu, ShellCommandRun);
 
 { Takes every key of the list from the display server. }
 procedure RegisterShellKeys;
@@ -85,7 +89,14 @@ type
   end;
 
 const
-  ShellKeys: array[0..21] of TShellKey = (
+  LeftSuperKey = $5B or KeyCodeExtended;
+  RightSuperKey = $5C or KeyCodeExtended;
+
+  ShellKeys: array[0..25] of TShellKey = (
+    (Code: LeftSuperKey; Modifiers: 0; Command: ShellCommandStartMenu; Flags: HotkeyAlone),
+    (Code: RightSuperKey; Modifiers: 0; Command: ShellCommandStartMenu; Flags: HotkeyAlone),
+    (Code: KeyEscape; Modifiers: ModifierControl; Command: ShellCommandStartMenu; Flags: 0),
+    (Code: KeyR; Modifiers: ModifierSuper; Command: ShellCommandRun; Flags: 0),
     (Code: KeyEscape; Modifiers: ModifierControl or ModifierShift; Command: ShellCommandTaskManager; Flags: 0),
     (Code: KeyL; Modifiers: ModifierSuper; Command: ShellCommandLock; Flags: 0),
     (Code: KeyL; Modifiers: ModifierControl or ModifierAlt; Command: ShellCommandLock; Flags: 0),

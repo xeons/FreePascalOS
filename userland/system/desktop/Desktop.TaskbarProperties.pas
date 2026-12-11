@@ -17,18 +17,21 @@
 }
 
 {
-  The taskbar's properties (its menu's Properties): lock the taskbar,
+  The taskbar and Start menu's properties (the taskbar menu's
+  Properties), on two pages. The Taskbar page: lock the taskbar,
   hide it by itself, small taskbar buttons, its place on the display, how buttons
   combine, peeking, the windows of every virtual desktop or of the one
   shown, the desktops' switcher and how many desktops, up to two more
   clocks (a time zone and a label each) and the notification area's
-  icons (Customize...). OK and Apply keep them in the user's settings
-  (Desktop.TaskbarSettings), which the taskbar takes at once.
+  icons (Customize...). The Start Menu page: Desktop.StartMenuPage. OK
+  and Apply keep them in the user's settings (Desktop.TaskbarSettings,
+  Desktop.StartMenuSettings), which the taskbar takes at once.
 
   It says "taskbar-properties" when it opens, "place properties-NAME X
   Y" for its controls (lock, autohide, small, edge, combine, peek,
-  all-desktops, switcher, desktops, ok, apply, cancel, customize) and
-  "properties-kept" when they are kept.
+  all-desktops, switcher, desktops, ok, apply, cancel, customize,
+  start-page and the Start menu page's) and "properties-kept" when they
+  are kept.
 }
 unit Desktop.TaskbarProperties;
 
@@ -39,16 +42,18 @@ interface
 
 type
   TCustomizeIconsEvent = procedure of object;
+  TPropertiesPage = (PropertiesTaskbarPage, PropertiesStartMenuPage);
 
-{ Shows the properties; OnCustomize opens the notification icons'
-  choices. }
-procedure ShowTaskbarProperties(OnCustomize: TCustomizeIconsEvent);
+{ Shows the properties at Page; OnCustomize opens the notification
+  icons' choices. }
+procedure ShowTaskbarProperties(OnCustomize: TCustomizeIconsEvent; Page: TPropertiesPage = PropertiesTaskbarPage);
 
 implementation
 
 uses
   SysUtils,
   Sys.TimeZones,
+  Drawing.Rectangles,
   Windowing.Windows,
   Windowing.Connection,
   Controls.Base,
@@ -59,15 +64,20 @@ uses
   Controls.ComboBox,
   Controls.EditBox,
   Controls.Panels,
+  Controls.TabControl,
+  Desktop.StartMenuPage,
   Desktop.TaskbarOptions,
   Desktop.TaskbarSettings,
   Desktop.Report;
 
 const
   { Logical units. }
-  DialogWidth = 440;
-  DialogHeight = 540;
+  DialogWidth = 480;
+  DialogHeight = 590;
   Margin = 12;
+  { The pages' room, inside the tabs. }
+  PagesHeight = DialogHeight - 3 * Margin - 26;
+  ContentWidth = DialogWidth - 4 * Margin;
   RowHeight = 26;
   ResultApply = 100;
   ClockCount = 2;
@@ -75,6 +85,9 @@ const
 type
   TPropertiesDialog = class(TDialog)
   private
+    FTabs: TTabControl;
+    FPage: TControl;
+    FStartMenu: TStartMenuPage;
     FLock: TCheckBox;
     FAutoHide: TCheckBox;
     FSmall: TCheckBox;
@@ -99,13 +112,20 @@ type
     procedure Load(const Options: TTaskbarOptions);
     procedure Keep;
     procedure TellPlaces;
+    destructor Destroy; override;
   end;
+
+destructor TPropertiesDialog.Destroy;
+begin
+  FStartMenu.Free;
+  inherited Destroy;
+end;
 
 function TPropertiesDialog.AddCheck(const Caption: string; Top: LongInt): TCheckBox;
 begin
-  Result := TCheckBox.Create(Root);
+  Result := TCheckBox.Create(FPage);
   Result.Text := Caption;
-  Result.SetBounds(Margin, Top, DialogWidth - 2 * Margin, 22);
+  Result.SetBounds(Margin, Top, ContentWidth, 22);
 end;
 
 function TPropertiesDialog.AddChoice(const Caption: string; Top: LongInt; const Choices: array of string): TComboBox;
@@ -113,13 +133,13 @@ var
   Text: TLabel;
   Index: LongInt;
 begin
-  Text := TLabel.Create(Root);
+  Text := TLabel.Create(FPage);
   Text.Text := Caption;
   Text.SetBounds(Margin, Top + 3, 190, 20);
-  Result := TComboBox.Create(Root);
+  Result := TComboBox.Create(FPage);
   for Index := 0 to High(Choices) do
     Result.Items.Add(Choices[Index]);
-  Result.SetBounds(Margin + 196, Top, DialogWidth - 2 * Margin - 196, 24);
+  Result.SetBounds(Margin + 196, Top, ContentWidth - 196, 24);
 end;
 
 constructor TPropertiesDialog.CreateProperties(OnCustomize: TCustomizeIconsEvent);
@@ -130,8 +150,11 @@ var
   Counts: array of string;
   Heading: TLabel;
 begin
-  inherited CreateDialog('Taskbar properties', DialogWidth, DialogHeight);
+  inherited CreateDialog('Taskbar and Start Menu Properties', DialogWidth, DialogHeight);
   FOnCustomize := OnCustomize;
+  FTabs := TTabControl.Create(Root);
+  FTabs.SetBounds(Margin, Margin, DialogWidth - 2 * Margin, PagesHeight);
+  FPage := FTabs.AddPage('Taskbar');
   Top := Margin;
   FLock := AddCheck('&Lock the taskbar', Top);
   Inc(Top, RowHeight);
@@ -155,30 +178,30 @@ begin
     Insert(IntToStr(Index), Counts, Length(Counts));
   FDesktopCount := AddChoice('&Number of virtual desktops:', Top, Counts);
   Inc(Top, RowHeight + 10);
-  Heading := TLabel.Create(Root);
+  Heading := TLabel.Create(FPage);
   Heading.Text := 'More clocks in the calendar:';
-  Heading.SetBounds(Margin, Top, DialogWidth - 2 * Margin, 20);
+  Heading.SetBounds(Margin, Top, ContentWidth, 20);
   Inc(Top, 24);
   for Index := 0 to ClockCount - 1 do
   begin
-    FClockOn[Index] := TCheckBox.Create(Root);
+    FClockOn[Index] := TCheckBox.Create(FPage);
     FClockOn[Index].Text := '';
     FClockOn[Index].SetBounds(Margin, Top + 2, 22, 22);
-    FClockZone[Index] := TComboBox.Create(Root);
+    FClockZone[Index] := TComboBox.Create(FPage);
     for Zone := 0 to TimeZoneCount - 1 do
       FClockZone[Index].Items.Add(string(TimeZoneAt(Zone)^.Name));
     FClockZone[Index].SetBounds(Margin + 28, Top, 200, 24);
-    FClockCaption[Index] := TEditBox.Create(Root);
-    FClockCaption[Index].SetBounds(Margin + 236, Top, DialogWidth - 2 * Margin - 236, 24);
+    FClockCaption[Index] := TEditBox.Create(FPage);
+    FClockCaption[Index].SetBounds(Margin + 236, Top, ContentWidth - 236, 24);
     Inc(Top, RowHeight + 4);
   end;
   Inc(Top, 6);
-  Heading := TLabel.Create(Root);
+  Heading := TLabel.Create(FPage);
   Heading.Text := 'Notification area:';
   Heading.SetBounds(Margin, Top + 4, 200, 20);
-  FCustomize := TButton.Create(Root);
+  FCustomize := TButton.Create(FPage);
   FCustomize.Text := '&Customize...';
-  FCustomize.SetBounds(DialogWidth - Margin - 110, Top, 110, 26);
+  FCustomize.SetBounds(Margin + ContentWidth - 110, Top, 110, 26);
   FCustomize.OnClick := @CustomizeClicked;
   AddButton('OK', ResultOk, DialogWidth - Margin - 3 * 84 + 8, DialogHeight - Margin - 26, 76, 26, True);
   AddButton('Cancel', ResultCancel, DialogWidth - Margin - 2 * 84 + 8, DialogHeight - Margin - 26, 76, 26, False, True);
@@ -186,6 +209,7 @@ begin
   FApply.Text := '&Apply';
   FApply.SetBounds(DialogWidth - Margin - 76, DialogHeight - Margin - 26, 76, 26);
   FApply.OnClick := @ApplyClicked;
+  FStartMenu := TStartMenuPage.Create(FTabs.AddPage('Start Menu'), DialogWidth - 2 * Margin, Self);
 end;
 
 procedure TPropertiesDialog.Load(const Options: TTaskbarOptions);
@@ -248,6 +272,7 @@ begin
       Insert(ClockLine(Zone, Caption), Options.ExtraClocks, Length(Options.ExtraClocks));
     end;
   WriteTaskbarOptions(Options);
+  FStartMenu.Keep;
   Say('properties-kept');
 end;
 
@@ -270,6 +295,8 @@ procedure TPropertiesDialog.TellPlaces;
       (Control.PixelBounds.Top + Control.PixelBounds.Bottom) div 2);
   end;
 
+var
+  Box: TRectangle;
 begin
   PrepareToReceive;
   Tell('lock', FLock);
@@ -283,15 +310,21 @@ begin
   Tell('desktops', FDesktopCount);
   Tell('customize', FCustomize);
   Tell('apply', FApply);
+  Box := FTabs.TabBounds(1);
+  SayPlace('properties-start-page', Self, FTabs.PixelBounds.Left + (Box.Left + Box.Right) div 2,
+    FTabs.PixelBounds.Top + (Box.Top + Box.Bottom) div 2);
+  FStartMenu.TellPlaces;
 end;
 
-procedure ShowTaskbarProperties(OnCustomize: TCustomizeIconsEvent);
+procedure ShowTaskbarProperties(OnCustomize: TCustomizeIconsEvent; Page: TPropertiesPage);
 var
   Dialog: TPropertiesDialog;
 begin
   Dialog := TPropertiesDialog.CreateProperties(OnCustomize);
   try
     Dialog.Load(ReadTaskbarOptions);
+    Dialog.FStartMenu.Load;
+    Dialog.FTabs.PageIndex := Ord(Page);
     Say('taskbar-properties');
     Dialog.TellPlaces;
     if Dialog.ShowModal = ResultOk then

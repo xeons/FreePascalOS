@@ -22,6 +22,7 @@
   files [PLACE]
   files --open|--open-with|--properties PATH
   files --compress PATH...
+  files --search TEXT [FOLDER]
 
   A window with tabs showing a place: a folder (PLACE relative to the
   current folder), a page ("Home", the default; "Gallery", "Computer",
@@ -97,12 +98,26 @@ uses
   FileManager.MainWindow,
   FileManager.ShellVerbs;
 
+{ files --search TEXT [FOLDER]: the search results for TEXT in FOLDER
+  (the home folder when left out), as the Start menu's "See more
+  results" asks. }
+function IsSearchRequest: Boolean;
+begin
+  Result := (ParamCount >= 2) and (ParamStr(1) = '--search');
+end;
+
 { Where to start: the place named (a path relative to the current
   folder, or a page's name), or Home. }
 function StartLocation: TLocation;
 var
   Current: string;
 begin
+  if IsSearchRequest then
+  begin
+    if ParamCount >= 3 then
+      Exit(FolderLocation(ParamStr(3)));
+    Exit(FolderLocation(HomeFolder));
+  end;
   if ParamCount < 1 then
     Exit(PageLocation(LocationHome));
   if CurrentDirectoryPath(Current) <> ErrorNone then
@@ -134,6 +149,8 @@ begin
   if Window.TabCount = 0 then
     Window.NewTab(PageLocation(LocationHome));
   Window.Show;
+  if IsSearchRequest then
+    Window.StartSearch(ParamStr(2));
   Window.TellPlaces;
   RunMessageLoop;
 end.
