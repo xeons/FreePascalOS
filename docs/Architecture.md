@@ -936,6 +936,7 @@ libpdf (parsing, filters, encryption, fonts, images, rendering, text), the PDF V
   - Running a page ([in libpdf](architecture/pdf.md#libpdf))
   - Text ([in libpdf](architecture/pdf.md#libpdf))
   - Navigation ([in libpdf](architecture/pdf.md#libpdf))
+  - PDF writer ([in libpdf](architecture/pdf.md#libpdf))
   - Caches and threads ([in libpdf](architecture/pdf.md#libpdf))
   - Tests ([in libpdf](architecture/pdf.md#libpdf))
 
