@@ -2543,9 +2543,12 @@ Script bindings (`Web.Bindings*`, `Web.Script*`):
       the network service should check navigations against the frame
       tree it is told about. WebSockets from the network service count a
       cross-site frame's socket to the top site as same-site
-- [ ] Turnstile: the widget's success mark (inside its nested frame) is
-      not painted (retest: CSS transitions and animations in frames did
-      not move on before, which may have been the cause)
+- [x] Turnstile: the widget's success mark (inside its nested frame) was
+      not painted: inline SVG kept the picture of its first layout after
+      any change in its subtree (attributes, styles, animations of the
+      svg or its shapes; a replaced box was only laid out again), and
+      drew the svg element's opacity twice (its box and libsvg);
+      WebLayoutTest's CheckInlineSvgChanges
 - [x] reCAPTCHA image grid showed three identical rows: atomic inlines
       and floats got an indefinite containing height, so a tile's
       `top: -100%` was dropped (block flow passes its definite content

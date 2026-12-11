@@ -70,6 +70,7 @@ type
     FFontSource: TSvgFontSource;
     FOnFindExternal: TSvgFindExternalEvent;
     FImages: TSvgImageCache;
+    FHostDrawsRootOpacity: Boolean;
     procedure IndexIds(Node: TSvgNode);
     function GetImages: TSvgImageCache;
     function GetFontSource: TSvgFontSource;
@@ -99,6 +100,9 @@ type
     property OnFindExternal: TSvgFindExternalEvent read FOnFindExternal write FOnFindExternal;
     { The pictures <image> elements refer to. }
     property Images: TSvgImageCache read GetImages;
+    { The root's opacity is drawn by whoever shows the picture (inline
+      SVG: the CSS box of the outermost svg element), not again here. }
+    property HostDrawsRootOpacity: Boolean read FHostDrawsRootOpacity write FHostDrawsRootOpacity;
   end;
 
 { Parses and styles an SVG file; raises ESvgError (Svg.Xml) when it has

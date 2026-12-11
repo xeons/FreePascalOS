@@ -493,7 +493,14 @@ page's sprite of symbols). The box tree builder keeps one image per
 element and makes it again when a signature of the subtree (nodes,
 attributes, text, style objects) changes, keeping the replaced one
 until the next replacement; images are drawn when painted, at the size
-shown. Without width and height the box takes the SVG's natural size:
+shown. A change inside the subtree after layout (an attribute, a style,
+a CSS animation of a descendant) and a paint-only change of the svg
+element's own style mark the svg's boxes for building again, which is
+what asks for the image again (a replaced box that was only laid out
+again kept its old picture: Turnstile's success mark stayed at its
+animation's first frame). The svg element's opacity is drawn by its
+box, so libsvg leaves the root's opacity out for inline SVG
+(`TSvgDocument.HostDrawsRootOpacity`; drawn twice before). Without width and height the box takes the SVG's natural size:
 an outer `<svg>` has one only from width and height attributes in
 absolute units (their default is 100%), so one with a viewBox alone has
 a ratio and no size, fills its containing block's width and takes its

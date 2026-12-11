@@ -39,7 +39,7 @@ program WebLayoutTest;
 
 uses
   SysUtils, Classes, DateUtils, TestChecks, WebLayoutTest.Pages, WebLayoutTest.Dynamic, WebLayoutTest.Damage, WebLayoutTest.BackingScroll, WebLayoutTest.Directionality, WebLayoutTest.Painting,
-  WebLayoutTest.StyleSheets, WebLayoutTest.Transforms, WebLayoutTest.Geometry, WebLayoutTest.RenderedText, WebLayoutTest.Fonts, WebLayoutTest.SystemFonts, WebLayoutTest.ShadowTrees, WebLayoutTest.ScriptAnimations,
+  WebLayoutTest.StyleSheets, WebLayoutTest.Transforms, WebLayoutTest.Geometry, WebLayoutTest.RenderedText, WebLayoutTest.InlineSvgChanges, WebLayoutTest.Fonts, WebLayoutTest.SystemFonts, WebLayoutTest.ShadowTrees, WebLayoutTest.ScriptAnimations,
   WebLayoutTest.ViewportOverflow,
   WebLayoutTest.ScrollSnap,
   WebLayoutTest.CounterStyles;
@@ -85,6 +85,7 @@ begin
   CheckAnimations;
   CheckElementGeometry;
   CheckRenderedText;
+  CheckInlineSvgChanges;
   CheckFontChoice;
   ReportPerformance;
   CheckSystemFonts;
