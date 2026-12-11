@@ -125,6 +125,9 @@ type
     procedure DocumentWrite(const Text: string);
     { Carries on after a parsing-blocking script. }
     procedure Resume;
+    { The decoded input not parsed yet (for the preload scanner while
+      the parser waits). }
+    function UnparsedText: string;
     { Around running the pending parsing-blocking script the parser
       paused for (HTML 13.2.6.4.8, the "text" insertion mode's script
       end tag): the insertion point just before the next input
@@ -377,6 +380,11 @@ begin
     FPaused := True;
     FTokenizer.RequestStop;
   end;
+end;
+
+function THtmlParser.UnparsedText: string;
+begin
+  Result := FInput.Unconsumed;
 end;
 
 procedure THtmlParser.Resume;

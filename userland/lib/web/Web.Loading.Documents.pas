@@ -114,6 +114,8 @@ type
     FKeptBytes: string;
     FKeepingBytes: Boolean;
     FScanPending: string;
+    { The parser's unparsed input was scanned since it last paused. }
+    FPauseScanned: Boolean;
     FInParser: Integer;
     FInputEnded: Boolean;
     FParsingDone: Boolean;
@@ -656,20 +658,32 @@ begin
   end;
 end;
 
-{ The bytes the parser has not got to yet are scanned while it waits
-  for a script; once it is running (and decoding) they are its own. }
+{ The input the parser has not got to yet is scanned while it waits
+  for a script: when it pauses, its unparsed (decoded) input from where
+  it stopped, then the bytes that arrive while it waits; once it is
+  running (and decoding) they are its own. }
 procedure TDocumentLoader.ScanIfBlocked;
 begin
   if FParser = nil then
     Exit;
   if FParser.Paused then
   begin
-    if FScanPending <> '' then
+    if not FPauseScanned and FParser.EncodingDecided then
+    begin
+      FPauseScanned := True;
+      FScanner.Restart;
+      FScanner.Scan(FParser.UnparsedText);
+    end
+    else if FScanPending <> '' then
       FScanner.Scan(FScanPending);
     FScanPending := '';
   end
-  else if FParser.EncodingDecided then
-    FScanPending := '';
+  else
+  begin
+    FPauseScanned := False;
+    if FParser.EncodingDecided then
+      FScanPending := '';
+  end;
 end;
 
 procedure TDocumentLoader.EndOfInput;
@@ -760,6 +774,7 @@ begin
     Exit;
   ParserCall(nil, 0, False, True);
   CheckRestart;
+  ScanIfBlocked;
   CheckParserEnded;
 end;
 

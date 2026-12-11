@@ -516,6 +516,34 @@ begin
     'downloads: handed over, the page stays');
 end;
 
+{ Paused again after a resume, the scanner starts from the parser's
+  unparsed input: nothing fetched twice, what follows fetched ahead. }
+procedure CheckScanAfterResume;
+var
+  First, Second: TTestRoute;
+begin
+  Environment.Site.AddRoute('a.test/twice.html', 200, 'Content-Type: text/html',
+    '<!DOCTYPE html><script src=first.js></script><script src=second.js></script><img src=after.png>');
+  First := Environment.Site.AddRoute('a.test/first.js', 200, 'Content-Type: text/javascript', 'first;');
+  First.Pieces := 2;
+  First.Gate := SyncObjs.TEvent.Create(nil, True, False, '');
+  Second := Environment.Site.AddRoute('a.test/second.js', 200, 'Content-Type: text/javascript', 'second;');
+  Second.Pieces := 2;
+  Second.Gate := SyncObjs.TEvent.Create(nil, True, False, '');
+  Environment.Site.AddRoute('a.test/after.png', 200, 'Content-Type: image/png', PngBytes(4, 4));
+  Navigable.NavigateTo('https://a.test/twice.html');
+  Environment.RunFor(200);
+  First.Gate.SetEvent;
+  Environment.RunFor(200);
+  Check((Environment.Site.RequestCount('after.png') = 1) and (Environment.Site.RequestCount('second.js') = 1) and
+    (Navigable.ActiveDocument.GetElementsByTagName('img').Length = 0),
+    'scripts: paused again, the scanner has fetched ahead once');
+  Second.Gate.SetEvent;
+  Environment.RunUntil(@Conditions.Complete);
+  Check((Environment.Site.RequestCount('after.png') = 1) and (Environment.Site.RequestCount('second.js') = 1),
+    'scripts: the parser used the speculative fetches');
+end;
+
 procedure CheckScripts;
 var
   Route: TTestRoute;
@@ -551,6 +579,7 @@ begin
   Check((Environment.Site.RequestCount('d.js') = 1) and (Environment.Site.RequestCount('block.js') = 1) and
     (Environment.Site.RequestCount('as.js') = 1),
     'scripts: what the parser fetched before it blocked is not fetched again by the scanner');
+  CheckScanAfterResume;
 end;
 
 procedure CheckHistory;

@@ -2382,8 +2382,8 @@ Part 2, loading side (event loop, fetch, loading, navigation):
 - [ ] ORB's body sniffing (JSON and HTML served as other types)
 - [ ] Lazy @font-face loading driven by layout (`TFontLoader.LoadFace`
       exists; fonts load eagerly by default)
-- [ ] The preload scanner sees only bytes that arrive while the parser
-      waits; the parser's own unparsed input is not scanned
+- [x] The preload scanner scans the parser's unparsed input each time it
+      pauses (written text included), then the bytes arriving meanwhile
 
 Script bindings (`Web.Bindings*`, `Web.Script*`):
 - [x] WebIDL files and `make-bindings.py`: interfaces, mixins, partials,

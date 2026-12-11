@@ -109,6 +109,9 @@ type
     constructor Create(Context: TLoadingContext; Cache: TPreloadCache);
     { More bytes of the document (in order). }
     procedure Scan(const Bytes: string);
+    { Starts over in the data state: what comes next is scanned from a
+      new place (the parser's unparsed input). }
+    procedure Restart;
   end;
 
 { The attributes of a start tag's text (after the name), lower case
@@ -463,6 +466,13 @@ begin
   Result := PosEx(Needle, Text, Start);
   if Result > 0 then
     Result := Result - Start + 1;
+end;
+
+procedure TPreloadScanner.Restart;
+begin
+  FCarry := '';
+  FRawTextEnd := '';
+  FInComment := False;
 end;
 
 procedure TPreloadScanner.Scan(const Bytes: string);

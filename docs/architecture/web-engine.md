@@ -500,7 +500,9 @@ Subresources, each delaying the load event while it loads:
   come, script-inserted ones in order. load and error at the element.
   `FetchScript` is for the executor's module imports.
 - `Web.Loading.Preloads`: `<link rel=preload>` and the preload scanner,
-  which reads the bytes that arrive while the parser waits for a script
+  which reads, each time the parser pauses for a script, the parser's
+  unparsed input from where it stopped (`THtmlParser.UnparsedText`,
+  document.write's text included), then the bytes arriving meanwhile
   (link stylesheet and preload, script src, img src and srcset, base)
   and starts their fetches at urgency 6; the real loader claims such a
   fetch (done or still arriving) instead of fetching again.
