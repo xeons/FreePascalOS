@@ -164,6 +164,7 @@ type
     function StartFetch(Context: TObject; const Request: TScriptFetchRequest; Sink: TScriptFetchSink): TObject;
       override;
     procedure CancelFetch(Context: TObject; Handle: TObject); override;
+    function WaitForFetch(Context: TObject; Handle: TObject): Boolean; override;
     { The external scripts of a script-created parser (document.open
       in a loaded page or a script-made frame): the loader's scheduler
       runs only its own parser's. }

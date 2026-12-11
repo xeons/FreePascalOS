@@ -115,6 +115,8 @@ type
     Destination: string;
     Integrity: string;
     Keepalive: Boolean;
+    { A synchronous XMLHttpRequest's (WaitForFetch will wait for it). }
+    Synchronous: Boolean;
   end;
 
   { Where a script fetch's results go, on the page thread and never from
@@ -306,6 +308,11 @@ type
     function StartFetch(Context: TObject; const Request: TScriptFetchRequest; Sink: TScriptFetchSink): TObject; virtual;
     { No more calls to the sink of Handle. }
     procedure CancelFetch(Context: TObject; Handle: TObject); virtual;
+    { Synchronous XMLHttpRequest: runs only the deliveries of the fetch
+      Handle (to its sink) until it ends, nothing else of the page;
+      False when the environment cannot (the request then goes on
+      asynchronously). }
+    function WaitForFetch(Context: TObject; Handle: TObject): Boolean; virtual;
     { The loading context (Web.Loading.Contexts.TLoadingContext: the
       document's loop, fetcher and fetch client) of a context's document,
       nil when it has none: workers, service workers and caches find
@@ -562,6 +569,11 @@ end;
 
 procedure TScriptEnvironment.CancelFetch(Context: TObject; Handle: TObject);
 begin
+end;
+
+function TScriptEnvironment.WaitForFetch(Context: TObject; Handle: TObject): Boolean;
+begin
+  Result := False;
 end;
 
 function TScriptEnvironment.SupportsWebSockets: Boolean;

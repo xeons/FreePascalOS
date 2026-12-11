@@ -413,6 +413,25 @@ lack nonces). Not done: the sandbox directive, Trusted Types
 (element.nonce reflects the attribute), and the nonce passing to a
 module script's imports.
 
+**Synchronous XMLHttpRequest** (XHR 3.5.6). send() with the synchronous
+flag starts the fetch as usual (`synchronous` in the descriptor: the
+request's hops start at once even when all of the runner's slots are
+taken, since the slots free up in tasks that do not run meanwhile) and
+calls `natives.fetchWait`, which asks the environment's `WaitForFetch`.
+The page's (`TScriptFetches.Wait`) is a nested pump: the loop's
+`RunMatchingTask` runs the oldest queued task that
+`TFetcher.TaskServesJob` says carries that job's work (its start, its
+hops' heads, data and ends found by hop, local file pieces, a service
+worker's answer: data descending from `TFetchJobTaskData`) with no
+microtask checkpoint, and `WaitForPostedTask` blocks until a network
+thread posts more; timers, other fetches and every other task stay
+queued. The events then come at once (readystatechange at DONE, load,
+loadend; no loadstart or progress); a failure throws NetworkError
+(TimeoutError past a worker's timeout). A document may not give a
+synchronous request a timeout or a responseType (InvalidAccessError).
+An environment that cannot wait (the host test's) leaves the request
+asynchronous with a console warning.
+
 **WebSocket** (WebSockets Standard over libhttp's `Http.WebSockets`).
 The platform script `63-websocket.js` has WebSocket and CloseEvent; the
 interface exists only where the environment opens connections
@@ -1079,7 +1098,7 @@ error) over `TScriptEnvironment`:
 | 30-window | Image, Option and Audio factories; requestAnimationFrame at the window's rendering opportunities (a 16 ms beat without them); requestIdleCallback; Screen; matchMedia with change events; the CSS namespace (supports through libcss, escape); Crypto (getRandomValues, randomUUID, subtle.digest with libcryptography); navigator plugins, mime types, permissions, sendBeacon |
 | 35-fonts | FontFace, FontFaceSet, document.fonts (settled at once: style sheets' fonts are the loader's) |
 | 40-streams-blobs | ReadableStream (default readers, tee, pipes, async iteration), WritableStream, TransformStream, TextDecoderStream and TextEncoderStream; Blob, File, FileReader, blob: URLs; FormData |
-| 50-fetch | AbortController and AbortSignal (abort, timeout, any), Headers (guards, forbidden names), Request, Response (the body mixin, clone with tee), fetch(), XMLHttpRequest (asynchronous; all response types) |
+| 50-fetch | AbortController and AbortSignal (abort, timeout, any), Headers (guards, forbidden names), Request, Response (the body mixin, clone with tee), fetch(), XMLHttpRequest (all response types; synchronous requests too) |
 | 54-structured-clone | structuredClone and the clone postMessage makes within a heap (HTML StructuredSerializeWithTransfer): primitives, arrays, objects, wrapper objects, Date, RegExp, Map, Set, errors by name, DOMException, ArrayBuffer (resizable too; transferred ones copied, then detached), typed arrays and DataView over the cloned buffers, Blob, File, the hooks of other files (`internal.cloneHooks`); a MessagePort is transferred only when it is in the transfer list, and one the message refers to that is not is a DataCloneError (`internal.cloneTransferring`) |
 | 55-serialization | StructuredSerialize to text and back, for values going to another heap (worker agents, BroadcastChannel, message links): primitives, arrays, objects, the wrapper objects, Date, RegExp, Map, Set, errors, ArrayBuffer, typed arrays and DataView, Blob, File, transferred ports |
 | 57-webassembly | the WebAssembly namespace (see "The JavaScript WebAssembly object") |
@@ -1248,8 +1267,7 @@ are retired and freed once the engine has indexed again.
 **Not done yet**: the event handler scope chain (form, document),
 TreeWalker, `<object>` and `<embed>` documents, frameset
 layout (`<frame>` loads but is laid out as an inline replaced box),
-module workers, synchronous
-XMLHttpRequest, Web Animations (CSS animations and transitions run, see
+module workers, Web Animations (CSS animations and transitions run, see
 Styling), Selection.modify, @import in insertRule loading its sheet,
 ObservableArray for adoptedStyleSheets, the storage event between
 windows.
@@ -1363,8 +1381,7 @@ the outstanding ones.
 **Not done yet**: the event handler scope chain (form, document),
 TreeWalker, `<object>` and `<embed>`
 documents, frameset layout (`<frame>` loads but is laid out as an
-inline replaced box), shared and service workers, synchronous
-XMLHttpRequest, Selection.modify, @import in insertRule loading its
+inline replaced box), shared and service workers, Selection.modify, @import in insertRule loading its
 sheet, ObservableArray for adoptedStyleSheets, the storage event
 between windows, a shadow root's delegatesFocus in the focusing steps,
 @keyframes and @font-face in shadow tree sheets.

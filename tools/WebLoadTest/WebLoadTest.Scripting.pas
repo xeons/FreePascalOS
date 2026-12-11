@@ -246,6 +246,68 @@ begin
   end;
 end;
 
+{ Synchronous XMLHttpRequest: send() returns with the response, the
+  nested pump runs neither the page's timer nor another fetch's events
+  meanwhile, a document may not give a synchronous request a response
+  type, and a CORS failure throws a NetworkError. }
+procedure CheckSynchronousRequests;
+var
+  Environment: TTestEnvironment;
+  Conditions: TFetchConditions;
+  Sink: TNullResourceSink;
+  Navigable: TNavigable;
+  Executor: TPageScriptExecutor;
+  Text: string;
+begin
+  Environment := TTestEnvironment.Create;
+  Conditions := TFetchConditions.Create;
+  Sink := TNullResourceSink.Create;
+  Navigable := TNavigable.Create(Environment.Fetcher, Sink, DefaultLoadingSettings);
+  Executor := TPageScriptExecutor.Create(Navigable);
+  Executor.OnConsoleMessage := @Conditions.ConsoleMessage;
+  Navigable.Executor := Executor;
+  Conditions.Navigable := Navigable;
+  try
+    Environment.Site.AddRoute('s.test/page.html', 200, 'Content-Type: text/html',
+      '<!DOCTYPE html><p id="out">x</p><script>var log = [];' +
+      'setTimeout(function () { log.push("timer"); }, 0);' +
+      'var a = new XMLHttpRequest(); a.open("GET", "/other.txt"); a.onload = function () { log.push("async"); };' +
+      ' a.send();' +
+      'var x = new XMLHttpRequest(); x.onreadystatechange = function () { log.push("rs" + x.readyState); };' +
+      'x.onloadstart = function () { log.push("loadstart"); }; x.onprogress = function () { log.push("progress"); };' +
+      'x.onload = function () { log.push("load"); };' +
+      'x.open("GET", "/data.txt", false); x.send();' +
+      'log.push("sync " + x.status + " " + x.responseText + " " + x.getResponseHeader("x-tag"));' +
+      'x.onreadystatechange = null;' +
+      'x.open("GET", "/data.txt", false); try { x.responseType = "json"; } catch (e) { log.push(e.name); }' +
+      'var y = new XMLHttpRequest(); y.open("GET", "https://other.test/closed.txt", false);' +
+      'try { y.send(); log.push("sent"); } catch (e) { log.push(e.name + " " + y.readyState); }' +
+      'setTimeout(function () { document.getElementById("out").textContent = log.join("|") + "|done"; }, 100);' +
+      '</script>');
+    Environment.Site.AddRoute('s.test/data.txt', 200, 'Content-Type: text/plain|X-Tag: t', 'hello');
+    Environment.Site.AddRoute('s.test/other.txt', 200, 'Content-Type: text/plain', 'other');
+    Environment.Site.AddRoute('other.test/closed.txt', 200, 'Content-Type: text/plain', 'closed');
+    Navigable.NavigateTo('https://s.test/page.html');
+    Check(Environment.RunUntil(@Conditions.Done), 'synchronous XHR: the page finished (' +
+      Trim(Conditions.Console) + ')');
+    if Navigable.ActiveDocument.GetElementById('out') <> nil then
+      Text := Navigable.ActiveDocument.GetElementById('out').TextContent
+    else
+      Text := '';
+    Check(Pos('rs1|rs4|load|sync 200 hello t|InvalidAccessError|NetworkError 4|', Text) = 1,
+      'synchronous XHR: the response at once, only readystatechange 4 and load, errors thrown (' + Text + ')');
+    Check((Pos('|timer|', Text) > 0) and (Pos('|async|', Text) > 0) and
+      (Pos('NetworkError 4|', Text) < Pos('|timer|', Text)),
+      'synchronous XHR: the timer and the other request wait for the script (' + Text + ')');
+  finally
+    Navigable.Free;
+    Executor.Free;
+    Sink.Free;
+    Conditions.Free;
+    Environment.Free;
+  end;
+end;
+
 { Script-made scripts: "force async" makes them async until async is
   set or the async attribute added (the parser's are not); an external
   script that writes after parsing (here one inserted with async false,
@@ -807,6 +869,7 @@ begin
   CheckDetachedImages;
   CheckScriptedPage;
   CheckScriptFetches;
+  CheckSynchronousRequests;
   CheckScriptInsertedAsync;
   CheckWrittenScripts;
   CheckImportMaps;

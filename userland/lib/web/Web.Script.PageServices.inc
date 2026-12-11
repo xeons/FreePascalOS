@@ -289,6 +289,12 @@ begin
   FFetches.Cancel(Handle);
 end;
 
+function TPageScriptEnvironment.WaitForFetch(Context: TObject; Handle: TObject): Boolean;
+begin
+  FFetches.Wait(Handle);
+  Result := True;
+end;
+
 type
   { A script-created parser's external script on its way: fetched as
     the loader fetches script text (no-cors, the document's encoding),

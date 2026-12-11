@@ -2553,8 +2553,9 @@ Script bindings (`Web.Bindings*`, `Web.Script*`):
       [HTMLConstructor], reactions, upgrades, customized built-ins,
       ElementInternals with form-associated custom elements,
       CustomStateSet), the Fullscreen API and the Pointer Lock API
-- [ ] Synchronous XHR, Selection.modify,
-      delegatesFocus in the focusing steps
+- [x] Synchronous XHR (a nested pump that runs only the request's
+      deliveries: TEventLoop.RunMatchingTask, TFetcher.TaskServesJob)
+- [ ] Selection.modify, delegatesFocus in the focusing steps
 - [x] DOMParser (text/html), SVGElement/SVGGraphicsElement/SVGSVGElement,
       document.open/write/close outside the parser, Location's setters,
       HTML's cloning steps (scripts that ran, control values), isTrusted

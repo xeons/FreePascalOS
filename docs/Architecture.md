@@ -957,6 +957,7 @@ Atoms, encodings, the DOM, the HTML parser, event loop, fetching, navigation, sc
   - [The event loop](architecture/web-engine.md#the-event-loop)
   - [Fetching](architecture/web-engine.md#fetching)
     - Content Security Policy ([in Fetching](architecture/web-engine.md#fetching))
+    - Synchronous XMLHttpRequest ([in Fetching](architecture/web-engine.md#fetching))
     - WebSocket ([in Fetching](architecture/web-engine.md#fetching))
   - [Loading documents and subresources](architecture/web-engine.md#loading-documents-and-subresources)
   - [Navigation](architecture/web-engine.md#navigation)

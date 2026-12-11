@@ -29,6 +29,9 @@
                                     environment, returns its id (-1: the
                                     environment cannot fetch)
     natives.fetchAbort(id)          cancels it
+    natives.fetchWait(id)           waits for its end (synchronous
+                                    XMLHttpRequest), false when the
+                                    environment cannot
 
   and what comes back as natives.onFetchEvent(id, kind, ...):
   ('response', status, statusText, headers, url, details: type and redirected),
@@ -169,6 +172,7 @@ begin
   Result.Destination := TextProperty(Context, Descriptor, 'destination');
   Result.Integrity := TextProperty(Context, Descriptor, 'integrity');
   Result.Keepalive := Engine.GetProperty(Descriptor, 'keepalive') = JsTrue;
+  Result.Synchronous := Engine.GetProperty(Descriptor, 'synchronous') = JsTrue;
   Headers := Engine.GetProperty(Descriptor, 'headers');
   if JsIsObject(Headers) then
   begin
@@ -238,6 +242,30 @@ begin
   Forget(Sink);
 end;
 
+{ fetchWait(id): synchronous XMLHttpRequest - the fetch's events come
+  (to onFetchEvent) before this returns, nothing else of the page runs
+  meanwhile; false when the environment cannot wait. }
+function NativeFetchWait(R: TJsRealm; const This: TJsValue; Args: PJsValueArray; ArgCount: Integer;
+  Callee: TJsNativeFunction; const NewTarget: TJsValue): TJsValue;
+var
+  Context: TBindingContext;
+  Sink: TNativeFetchSink;
+begin
+  Context := ContextOfRealm(R);
+  Result := JsTrue;
+  if ArgCount < 1 then
+    Exit;
+  Sink := FindSink(Context, Trunc(Context.Engine.ToNumber(Args^[0])));
+  if Sink = nil then
+    Exit;
+  try
+    Result := JsBoolean(Context.Environment.WaitForFetch(Context, Sink.Handle));
+  except
+    on Error: Exception do
+      Result := Context.ThrowFromException(Error);
+  end;
+end;
+
 { A context going cancels its fetches. }
 procedure ContextGoing(Context: TBindingContext);
 var
@@ -260,6 +288,7 @@ procedure DefineFetchNatives(Context: TBindingContext; Natives: TJsObject);
 begin
   Context.Engine.DefineFunction(Natives, 'fetchStart', @NativeFetchStart, 1);
   Context.Engine.DefineFunction(Natives, 'fetchAbort', @NativeFetchAbort, 1);
+  Context.Engine.DefineFunction(Natives, 'fetchWait', @NativeFetchWait, 1);
 end;
 
 initialization

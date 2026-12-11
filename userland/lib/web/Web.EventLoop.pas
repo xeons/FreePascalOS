@@ -80,6 +80,8 @@ type
 
   { Milliseconds from an arbitrary start, never going back. }
   TEventLoopClock = function: Double of object;
+  { Picks the tasks a nested pump may run (RunMatchingTask). }
+  TTaskFilter = function(Task: TWebTask): Boolean of object;
 
   { A document taking part in "update the rendering". }
   TRenderingClient = class
@@ -152,6 +154,14 @@ type
     { Blocks until a task is posted or the next timer is due, at most
       TimeoutMilliseconds (negative: no limit). True if work is ready. }
     function WaitForWork(TimeoutMilliseconds: Integer): Boolean;
+    { A nested pump (synchronous XMLHttpRequest): runs the oldest queued
+      task Filter accepts, leaving every other task (and the timers)
+      where it is, with no microtask checkpoint after it (script is on
+      the stack). False when there is none. }
+    function RunMatchingTask(Filter: TTaskFilter): Boolean;
+    { Blocks until another thread posts a task or TimeoutMilliseconds
+      pass; timers do not end the wait. }
+    procedure WaitForPostedTask(TimeoutMilliseconds: Integer);
     { Any thread: wakes WaitForWork and calls OnWake. }
     procedure Wake;
     procedure AddRenderingClient(Client: TRenderingClient);
@@ -644,6 +654,65 @@ begin
     RTLEventWaitFor(FWakeEvent, Trunc(Wait) + 1);
   RTLEventResetEvent(FWakeEvent);
   Result := HasReadyTask;
+end;
+
+function TEventLoop.RunMatchingTask(Filter: TTaskFilter): Boolean;
+var
+  Source, ChosenSource: TTaskSource;
+  Index, ChosenIndex: Integer;
+  Candidate: TWebTask;
+  Oldest: QWord;
+  Task, Previous: TWebTask;
+begin
+  TakeInbox;
+  ChosenIndex := -1;
+  ChosenSource := Low(TTaskSource);
+  Oldest := High(QWord);
+  for Source := Low(TTaskSource) to High(TTaskSource) do
+    for Index := 0 to FQueues[Source].Count - 1 do
+    begin
+      Candidate := FQueues[Source].Items[Index];
+      if Candidate.Sequence >= Oldest then
+        Break;
+      if Filter(Candidate) then
+      begin
+        Oldest := Candidate.Sequence;
+        ChosenSource := Source;
+        ChosenIndex := Index;
+        Break;
+      end;
+    end;
+  if ChosenIndex < 0 then
+    Exit(False);
+  Task := FQueues[ChosenSource].Extract(ChosenIndex);
+  Previous := FCurrentTask;
+  FCurrentTask := Task;
+  try
+    try
+      Task.Run;
+    except
+      on Error: Exception do
+        ReportException(Error);
+    end;
+  finally
+    FCurrentTask := Previous;
+    Task.Free;
+  end;
+  Inc(FTasksRun);
+  Result := True;
+end;
+
+procedure TEventLoop.WaitForPostedTask(TimeoutMilliseconds: Integer);
+var
+  Posted: Boolean;
+begin
+  EnterCriticalSection(FInboxLock);
+  Posted := FInboxCount > 0;
+  LeaveCriticalSection(FInboxLock);
+  if Posted then
+    Exit;
+  RTLEventWaitFor(FWakeEvent, TimeoutMilliseconds);
+  RTLEventResetEvent(FWakeEvent);
 end;
 
 function TEventLoop.GetCurrentTimerNestingLevel: Integer;

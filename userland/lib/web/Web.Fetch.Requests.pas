@@ -147,6 +147,10 @@ type
     Priority: THttpPriority;
     { A navigation the user started (typed, bookmark): same-site cookies. }
     UserInitiated: Boolean;
+    { A synchronous XMLHttpRequest's: the page thread waits for it, so
+      its hops never wait for a free slot (the slots' ends are tasks
+      that do not run meanwhile). }
+    Synchronous: Boolean;
     Integrity: string;
     CryptographicNonce: string;
     { State the fetch keeps. }
