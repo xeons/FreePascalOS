@@ -78,7 +78,7 @@ implementation
 
 uses
   Math, Web.Dom, Css.ComputedStyle, Css.ComputedValues, Css.PropertyIds, Css.Keywords, Web.Text.FontInstances,
-  Web.Text.Breaking, Web.Layout.Values, Web.Layout.Floats, Web.Layout.Dispatch;
+  Web.Text.Breaking, Web.Layout.Values, Web.Layout.Floats, Web.Layout.Dispatch, Web.Layout.InlinePositioned;
 
 const
   Epsilon = 0.01;
@@ -137,7 +137,37 @@ type
     AfterBlockY: Single;
     HasBlockBefore: Boolean;
     Edges: TInlineEdgeMargins;
+    { Positioned inline boxes among the items, and the absolutely
+      positioned boxes they are the containing block of (made on first
+      use). }
+    HasContainingInline: Boolean;
+    ContainingBlocks: TInlineContainingBlocks;
   end;
+
+{ The list Box's absolutely positioned boxes (Box's own if it is one, or
+  those escaping from its layout) go to: its nearest positioned inline
+  ancestor's in the container, or the one the container was given. }
+function PositionedListFor(var State: TLineState; Box: TLayoutBox): TPositionedList;
+begin
+  Result := State.Input.Positioned;
+  if not State.HasContainingInline or (Result = nil) then
+    Exit;
+  if State.ContainingBlocks = nil then
+    State.ContainingBlocks := TInlineContainingBlocks.Create;
+  Result := State.ContainingBlocks.ListFor(Box, State.Container);
+  if Result = nil then
+    Result := State.Input.Positioned;
+end;
+
+function HasContainingInlineItem(Items: TInlineItems): Boolean;
+var
+  Index: Integer;
+begin
+  for Index := 0 to Items.Count - 1 do
+    if (Items.Items[Index].Kind = ikOpen) and IsContainingInline(Items.Items[Index].Box) then
+      Exit(True);
+  Result := False;
+end;
 
 function InlineItemsOf(Container: TLayoutBox): TInlineItems;
 var
@@ -242,6 +272,7 @@ begin
   ChildInput := MakeChildInput(State.Input, State.ContentWidth, State.Input.ContainingHeight, wmShrinkToFit);
   ChildInput.BfcX := State.Input.BfcX + State.Container.ContentLeft;
   ChildInput.BfcY := State.Input.BfcY + State.Container.ContentTop + MinimumTop;
+  ChildInput.Positioned := PositionedListFor(State, Box);
   LayoutBox(Box, ChildInput);
 end;
 
@@ -873,6 +904,7 @@ begin
   ChildInput.Floats := nil;
   ChildInput.BfcX := 0;
   ChildInput.BfcY := 0;
+  ChildInput.Positioned := PositionedListFor(State, Box);
   LayoutBox(Box, ChildInput);
 end;
 
@@ -889,6 +921,7 @@ begin
     LengthOf(Box.Style, cpMarginLeft, State.ContentWidth);
   ChildInput.BfcY := State.Input.BfcY + State.Container.ContentTop + State.Y +
     LengthOf(Box.Style, cpMarginTop, State.ContentWidth);
+  ChildInput.Positioned := PositionedListFor(State, Box);
   LayoutBox(Box, ChildInput);
   PlaceSizedBlock(Box, State.Container, State.ContentWidth);
   Box.X := State.Container.ContentLeft + Box.Margin[sideLeft];
@@ -951,6 +984,8 @@ begin
   State.SplitHappened := False;
   State.DeferredCount := 0;
   State.FloatsPlacedBefore := 0;
+  State.HasContainingInline := HasContainingInlineItem(Items);
+  State.ContainingBlocks := nil;
   State.CollapseTop := CollapseTop;
   State.HasBlockBefore := False;
   State.AfterBlockY := -1;
@@ -1092,7 +1127,7 @@ begin
                 Input.FixedBoxes.Add(Item^.Box);
             end
             else if Input.Positioned <> nil then
-              Input.Positioned.Add(Item^.Box);
+              PositionedListFor(State, Item^.Box).Add(Item^.Box);
             Inc(Index);
           end;
         ikBlock:
@@ -1120,7 +1155,7 @@ begin
       if Items.Items[Index].Kind = ikAbsolute then
       begin
         if Input.Positioned <> nil then
-          Input.Positioned.Add(Items.Items[Index].Box);
+          PositionedListFor(State, Items.Items[Index].Box).Add(Items.Items[Index].Box);
       end;
       Inc(Index);
     end;
@@ -1151,6 +1186,11 @@ begin
   for Index := 0 to Items.Count - 1 do
     if (Items.Items[Index].Kind = ikOpen) and (bfRelative in Items.Items[Index].Box.Flags) then
       ComputeRelativeOffset(Items.Items[Index].Box, ContentWidth, Input.ContainingHeight);
+  if State.ContainingBlocks <> nil then
+  begin
+    State.ContainingBlocks.LayOut(Container, Items, Input);
+    State.ContainingBlocks.Free;
+  end;
   if State.SplitHappened then
     Container.Inline.ItemsValid := False;
 end;

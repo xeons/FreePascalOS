@@ -1,0 +1,39 @@
+viewport (anonymous) at (0,0) size 800x600
+  block <html> at (0,0) size 800x246
+    block <body> at (8,8) size 784x230
+      block <div> at (8,8) size 300x50
+        block <div> at (8,8) size 300x50
+          line 0 at y 8 height 20 baseline 23.5
+            text "card" at (8,8.5) size 35.05x19
+        block <span> at (-2,8) size 10x10 positioned
+      block <div> at (8,58) size 300x50
+        block <div> at (8,58) size 300x50
+          line 0 at y 58 height 20 baseline 73.5
+            text "card" at (8,58.5) size 35.05x19
+          block <span> at (8,98) size 10x10 positioned
+      block <div> at (8,108) size 300x70
+        line 0 at y 108 height 20 baseline 123.5
+          text "lead " at (8,108.5) size 39.34x19
+          inline-box <a> at (47.34,108.5) size 9.47x19
+          text "x" at (47.34,108.5) size 9.47x19
+        line 1 at y 158 height 20 baseline 173.5
+          inline-box <a> at (8,158.5) size 9.47x19
+          text "y" at (8,158.5) size 9.47x19
+        block <div> at (8,128) size 300x30
+          line 0 at y 128 height 20 baseline 143.5
+            text "card" at (8,128.5) size 35.05x19
+        block <span> at (47.34,108.5) size 0x69 positioned
+      block <div> at (8,178) size 300x40
+        line 0 at y 198 height 20 baseline 213.5
+          inline-box <span> at (8,198.5) size 37.85x19
+          text "after" at (8,198.5) size 37.85x19
+        block <div> at (8,178) size 300x20
+          line 0 at y 178 height 20 baseline 193.5
+            text "moved" at (8,178.5) size 54.84x19
+      block <div> at (8,218) size 300x20
+        line 0 at y 218 height 20 baseline 233.5
+          text "some " at (8,218.5) size 48.64x19
+          inline-box <span> at (56.64,213.5) size 36.23x29
+          text "tag" at (61.64,218.5) size 26.23x19
+          text " text" at (92.88,218.5) size 36.66x19
+        block <b> at (59.64,239.5) size 40x4 positioned

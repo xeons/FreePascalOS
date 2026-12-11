@@ -46,15 +46,20 @@ uses
 
 { Lays out the boxes of List, whose containing block is Container. }
 procedure LayoutPositionedBoxes(Container: TLayoutBox; List: TPositionedList; const Input: TLayoutInput);
+{ Lays out the boxes of List in a containing block given as a rectangle
+  relative to Reference's border box (a positioned inline box's, CSS 2.2
+  10.1: from its first fragment's padding edges to its last's). }
+procedure LayoutPositionedBoxesInRectangle(Reference: TLayoutBox; RectangleX, RectangleY, RectangleWidth,
+  RectangleHeight: Single; List: TPositionedList; const Input: TLayoutInput);
 
 implementation
 
 uses
   Css.PropertyIds, Web.Layout.Values, Web.Layout.Sizing, Web.Layout.Dispatch;
 
-procedure LayoutOne(Container, Box: TLayoutBox; const Input: TLayoutInput);
+procedure LayoutOne(Container: TLayoutBox; OriginX, OriginY, ContainingWidth, ContainingHeight: Single;
+  Box: TLayoutBox; const Input: TLayoutInput);
 var
-  ContainingWidth, ContainingHeight, OriginX, OriginY: Single;
   LeftValue, RightValue, TopValue, BottomValue: Single;
   Width, Available, SpecifiedWidth: Double;
   HasLeft, HasRight, HasTop, HasBottom, AutoWidth, AutoHeight: Boolean;
@@ -66,20 +71,6 @@ var
   HasRatio: Boolean;
   Ratio: Double;
 begin
-  if Container.Kind = bkViewport then
-  begin
-    ContainingWidth := Container.Width;
-    ContainingHeight := Container.Height;
-    OriginX := 0;
-    OriginY := 0;
-  end
-  else
-  begin
-    ContainingWidth := Container.Width - Container.Border[sideLeft] - Container.Border[sideRight];
-    ContainingHeight := Container.Height - Container.Border[sideTop] - Container.Border[sideBottom];
-    OriginX := Container.Border[sideLeft];
-    OriginY := Container.Border[sideTop];
-  end;
   LayoutParent := Box.LayoutParent;
   if (bfFixed in Box.Flags) then
     Box.OffsetFrom(nil, ParentX, ParentY)
@@ -204,7 +195,8 @@ begin
   Box.Y := OriginY + TopValue + Box.Margin[sideTop] - ParentY;
 end;
 
-procedure LayoutPositionedBoxes(Container: TLayoutBox; List: TPositionedList; const Input: TLayoutInput);
+procedure LayoutPositionedBoxesInRectangle(Reference: TLayoutBox; RectangleX, RectangleY, RectangleWidth,
+  RectangleHeight: Single; List: TPositionedList; const Input: TLayoutInput);
 var
   Index: Integer;
 begin
@@ -212,9 +204,19 @@ begin
   { The list can grow while it is worked through (nested boxes). }
   while Index < List.Count do
   begin
-    LayoutOne(Container, List.Boxes[Index], Input);
+    LayoutOne(Reference, RectangleX, RectangleY, RectangleWidth, RectangleHeight, List.Boxes[Index], Input);
     Inc(Index);
   end;
+end;
+
+procedure LayoutPositionedBoxes(Container: TLayoutBox; List: TPositionedList; const Input: TLayoutInput);
+begin
+  if Container.Kind = bkViewport then
+    LayoutPositionedBoxesInRectangle(Container, 0, 0, Container.Width, Container.Height, List, Input)
+  else
+    LayoutPositionedBoxesInRectangle(Container, Container.Border[sideLeft], Container.Border[sideTop],
+      Container.Width - Container.Border[sideLeft] - Container.Border[sideRight],
+      Container.Height - Container.Border[sideTop] - Container.Border[sideBottom], List, Input);
 end;
 
 end.
