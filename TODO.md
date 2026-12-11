@@ -2320,6 +2320,13 @@ Part 2 (style, layout, painting):
 - [x] CSSRule.cssText serialized afresh on every read: a style rule
       keeps it until its declarations or selectors change, a selector
       list its text (serializing 6% of the shop page's samples to 1%)
+- [ ] The shop's product page still runs its content process out of
+      memory in the 2 GB guest (commit limit 510 MiB): new frames start
+      without scripts at 279 MiB (script heap 232), frames stop
+      navigating at 371, then EOutOfMemory in a script and status 217.
+      On the host the process peaks at 770 MB (995 before the script
+      heap work), about 250 MB of it outside the script heap (93
+      frames' documents, styles, layout, images)
 - [ ] A saved copy of the shop page with its external scripts removed is
       still restyled about 200 times in its first five seconds (1.6 s of
       style, up to 130 ms a time): find what keeps marking it
