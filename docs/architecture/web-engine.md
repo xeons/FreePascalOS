@@ -943,6 +943,9 @@ units. querySelector, matches and closest match through the style
 system's element adapter (`Web.Style.Adapter`), so script sees the
 hover, active and focus states the web view sets.
 
+**What a page's documents keep** is in docs/architecture/web-memory.md,
+"Per-document costs".
+
 **Nested windows (iframes)** (`Web.Script.Frames`). An iframe element
 that becomes connected in a scripted document gets a window of its own:
 a `TScriptContext` made with `CreateFrame`, whose engine is another

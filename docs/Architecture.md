@@ -980,6 +980,7 @@ Atoms, encodings, the DOM, the HTML parser, event loop, fetching, navigation, sc
     - Memory pressure ([in Script bindings](architecture/web-engine.md#script-bindings))
     - What the rest of the engine provides ([in Script bindings](architecture/web-engine.md#script-bindings))
     - Scripts in loaded pages ([in Script bindings](architecture/web-engine.md#script-bindings))
+    - What a page's documents keep ([in Script bindings](architecture/web-engine.md#script-bindings))
     - Nested windows (iframes) ([in Script bindings](architecture/web-engine.md#script-bindings))
     - Frames of a page ([in Script bindings](architecture/web-engine.md#script-bindings))
     - Workers ([in Script bindings](architecture/web-engine.md#script-bindings))
@@ -997,6 +998,13 @@ Atoms, encodings, the DOM, the HTML parser, event loop, fetching, navigation, sc
     - Not done yet ([in Script bindings](architecture/web-engine.md#script-bindings))
     - Added for html5test.co ([in Script bindings](architecture/web-engine.md#script-bindings))
   - [Tests](architecture/web-engine.md#tests)
+
+### [Web engine memory](architecture/web-memory.md)
+
+what a page's documents and frames cost in memory: frames that do not show, decoded pixels dropped far from view, web fonts and blocker sheets once per process
+
+- [Per-document costs](architecture/web-memory.md#per-document-costs)
+  - What a page's documents keep ([in Per-document costs](architecture/web-memory.md#per-document-costs))
 
 ### [Web engine: workers, storage and WPT](architecture/web-workers-storage.md)
 

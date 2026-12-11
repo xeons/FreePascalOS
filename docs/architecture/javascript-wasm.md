@@ -86,8 +86,9 @@ parser asks for them. Nodes live in pooled memory (`Js.NodePool`:
 zeroed slots handed out in order from blocks, the latest given back
 together) instead of one heap object each.
 
-**Lazy compilation.** A function of 160 source characters or more
-(not class constructors, field initializers, functions using private
+**Lazy compilation.** A function of 64 source characters or more
+(160 before: the shop page's compiled code went from 35.7 to 30.6 MB of
+script heap; not class constructors, field initializers, functions using private
 names, or a function or arrow right inside parentheses - an IIFE,
 called at once, which would otherwise be parsed twice: a bundle's
 whole body) gets a stub TJsCode: its flags, name, length and source
