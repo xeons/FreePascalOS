@@ -1064,6 +1064,7 @@ begin
   Context := nil;
   try
     Parser := TJsParser.Create(Code.Source.Text, Arena);
+    Parser.InModule := Code.Module <> nil;
     Info := Parser.ParseLazyFunction(Lazy.Start, Lazy.Line, Lazy.Column, BuildScopes(Lazy.Chain, Arena), Lazy.FunctionKind,
       Lazy.IsAsync, Lazy.IsGenerator, Lazy.IsStrict, Lazy.HasSelfName, Lazy.Name);
     ResolveFunctionScope(Info.Scope);
