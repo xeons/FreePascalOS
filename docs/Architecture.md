@@ -831,6 +831,7 @@ libjavascript, the WebAssembly engine, test262
   - Interpreter ([in JavaScript engine](architecture/javascript-wasm.md#javascript-engine))
   - Collector ([in JavaScript engine](architecture/javascript-wasm.md#javascript-engine))
   - Realms of one runtime ([in JavaScript engine](architecture/javascript-wasm.md#javascript-engine))
+  - Lazy members ([in JavaScript engine](architecture/javascript-wasm.md#javascript-engine))
   - Binary data ([in JavaScript engine](architecture/javascript-wasm.md#javascript-engine))
   - Modules ([in JavaScript engine](architecture/javascript-wasm.md#javascript-engine))
   - Embedding ([in JavaScript engine](architecture/javascript-wasm.md#javascript-engine))

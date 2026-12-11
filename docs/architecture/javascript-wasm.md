@@ -221,6 +221,27 @@ when it leaves its last frame, so a page of 300 frame realms commits a
 few stacks rather than one each. 100 about:blank frames went from
 1.36 MB of script heap each (349 MB RSS) to 0.79 MB (212 MB).
 
+**Lazy members** (`Js.LazyMembers`). An embedder's interfaces have
+thousands of members of which a page uses a few. A `TJsMemberTable`
+lists members by name (ASCII, hashed as atoms are, so a key is found
+without making text) and makes one on request; an object made by
+`NewLazyMembersObject` (host class prototypes and the global object
+are) carries tables with a bit per member, flagged
+`ObjectLazyMembers` while any is left. `TJsObject.PrepareKey` makes
+Key's member before the key is looked up in the shape: in the
+internal methods (GetOwnProperty, Get, Set and its walk, Delete,
+DefineData) and in the interpreter's property and global paths; listing
+the keys or preventing extensions makes every member left
+(`MaterializeLazy`), in table order after those made on demand. A
+member is noted made before its table makes it (so what the table
+defines on the object does not make it again) and is made once:
+deleted afterwards it stays deleted. Property caches stay correct
+because a lookup prepares its key on every object of the chain before
+it fills a cache: a member made later cannot hide a cached lookup, so
+making members leaves the prototype epochs alone
+(`TJsRuntime.MakingLazyMembers`). A table may keep cells for an object
+(`AddMemberTable`'s two cells, traced by the object).
+
 **Binary data** (`Js.ArrayBuffers`, `Js.Builtins.ArrayBuffer`,
 `Js.Builtins.TypedArrays`, `Js.Builtins.Atomics`, `Js.Builtins.Base64`):
 ArrayBuffer (resizable, transfer and transferToFixedLength moving the

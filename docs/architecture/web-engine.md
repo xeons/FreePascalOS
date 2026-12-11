@@ -471,7 +471,9 @@ Subresources, each delaying the load event while it loads:
   pixel ratio; fetched with image sniffing, decoded by libimage on a
   worker thread (at most 3 at once, the rest waiting; on the page thread
   when no thread can be had) (orientation, sRGB), scaled down there when larger than
-  twice the width and height attributes at the pixel ratio (or than
+  twice the width and height attributes at the pixel ratio (without
+  them, than `UnsizedImageSide`, 2048 CSS pixels at the pixel ratio: a
+  product photo of 46 MB decoded is 9.7 MB; never more than
   MaximumImageSide); the natural size is the original's over the chosen
   density. load or error at the element; loading=lazy waits for
   `LoadLazyImage` or the load event. The first six images get the
@@ -673,9 +675,17 @@ DOMStringMap, CSSStyleDeclaration's indices) have exotic wrappers
 platform objects do, with the named property visibility rules,
 `[LegacyUnenumerableNamedProperties]` and `[LegacyOverrideBuiltIns]`.
 Interface objects are made when first needed (a wrapper of the
-interface, or a script reading its name, which is an accessor on the
-global object until then), parents first; the window's members are the
-global object's own and its prototype becomes Window.prototype.
+interface, or a script reading its name), parents first; the window's
+members are the global object's own and its prototype becomes
+Window.prototype. Members are made on first use too
+(`Js.LazyMembers`): each interface has a member table built once for
+the process (`TInterfaceMemberTable`: operations, attributes, event
+handlers, constants and stringifiers by name) that its prototype
+carries, the window's on the global object, and the interface names a
+table on the global object (`TInterfaceNameTable`) whose member makes
+the interface; static members and constants go on the constructor at
+once. A frame realm went from 1938 native functions and 1310 accessor
+pairs (808 kB of script heap) to 782 and 567 (545 kB).
 
 **Wrappers and lifetime** (`Web.Bindings.Context`). A wrapper is a
 `TBindingWrapper` (a host object) whose native object is a node, an

@@ -179,7 +179,13 @@ the host tools point it at userland/data/fonts): a subdirectory per family
 ("liberation-sans" is "Liberation Sans"), each .ttf, .otf or .ttc file a
 face (a collection's first), weight and slant from its header
 (`Font.Summaries`, a few hundred bytes read), so a face's file is read
-only when it is chosen. Matching walks the font-family list: an
+only when it is chosen. It is mapped read-only and shared
+(`Web.Text.FontFiles`; read into the heap only where mapping fails):
+the fallback CJK collection and colour emoji were 50 MB of each content
+process's heap on a page showing a few such characters, and mapped
+pages are the file cache's, shared by every process and outside the
+commit limit (`LoadTrueTypeFontOver`: libfont's tables read through a
+pointer, `TFontTable.Data`). Matching walks the font-family list: an
 installed family by its name, else what the system's font configuration
 (/etc/fonts.conf, see "Fonts" under libfont) says stands for the name:
 sans-serif, Arial and Helvetica are Liberation Sans (Arial's metrics),
@@ -353,7 +359,13 @@ read, so each must cost what the change touched, not the page:
   a read loop lay out 800 times instead of 10). The marks above fixed
   boxes are cleared once they are laid out.
 - getComputedStyle brings only the styles up to date unless it reads a
-  used width or height (`TDocumentLayout.UpdateStyles`).
+  used width or height (`TDocumentLayout.UpdateStyles`). An element with
+  no style of its own (in a display: none subtree, a frame not shown) is
+  resolved from its styled ancestor down for script; the styler keeps
+  the last 64 such styles (`TDocumentStyler.CachedScriptStyle`) while
+  nothing changed: every notification it hears and every restyle bumps
+  a stamp. Amazon's product page read them in animation frames, a fifth
+  of its script time spent resolving the same styles again.
 
 - Block formatting (`Web.Layout.Block`, CSS 2.2 9.4.1, 10.3.3, 10.6.3,
   8.3.1): widths with auto margins (also of block-level tables and
@@ -1042,7 +1054,7 @@ ready task, no layout due for `-q` ms) or the timeout:
     webbrowse [-o OUT.png] [-w W] [-h H] [-s SCALE] [-y SCROLL] [--full]
       [--resize WxH] [-l LAYOUT|-] [--dom HTML|-] [-c] [-n] [--live] [-p] [-m]
       [-t SECONDS] [-q MS] [--stall S] [--script-limit MS] [--no-script] [-e JS]
-      [--do STEP]... [--hover N] [--profile] [-f FONTDIR] [-v] URL
+      [--do STEP]... [--hover N] [--profile] [--heap-profile] [-f FONTDIR] [-v] URL
 
 `-n` prints every request (start, time to the head, total, status,
 protocol, destination, bytes, outcome) from a fetch monitor
@@ -1059,7 +1071,14 @@ and painted; before and after the load event, the layouts at frames
 and those scripts forced, the paints, how many were whole viewports
 and how many viewports of pixels they covered); `-c` console messages; `-m` peak
 memory and the page's script heap (now and at the most; with `-v` also
-after a collection, by cell class: `TJsHeap.Census`); `--script-limit`
+after a collection, by cell class: `TJsHeap.Census`; what compiled code
+takes part by part, `CodeCensus`; documents, nodes and decoded image
+pixels, `ResourceMemoryReport`); `--heap-profile` samples one
+allocation of the page thread per 32 KiB allocated (every large one)
+with its stack, forgets it when freed, and at the end sums what is
+still live by the function that allocated it and its two callers
+(`WebBrowse.HeapProfiler`; its own table takes about 180 MB, so read
+memory figures from a run without it); `--script-limit`
 sets the slow script limit (to see what a script would do past 10 s);
 `--hover N` moves the pointer over the page as the web view
 does (:hover on the chain under it) and times each move; `--resize`

@@ -1924,7 +1924,11 @@ cortex-a72` (see "The AArch64 port" in docs/Architecture.md).
 - [x] Property caches made when a function first runs (half of them were never-called functions'):
       the shop page's TJsCode 39.6 to 35.1 MB
 - [ ] TJsCode is still about 560 bytes a function on big pages (britannica.com: 104 MB in 151 000):
-      the 160-byte instance (rarely used fields apart), instruction words, 12-byte line entries
+      the 160-byte instance (rarely used fields apart), instruction words, 12-byte line entries.
+      The shop page (webbrowse -m -v, `CodeCensus`): 62 400 functions, 16 300 not compiled yet and
+      only 11 500 ever run; instances 10.2 MB, instructions 12.9, caches 6.9, lines 3.1, constants
+      1.5 (and a heap block with its header per dynamic array, not counted): the 35 000 compiled and
+      never run are the larger part
 - [ ] Incremental or generational marking (needs a write barrier on reference stores)
 - [x] Polymorphic inline caches (four shapes per site)
 - [ ] Fused instructions for more cases; deeper prototype chains in the inline caches
@@ -2502,22 +2506,37 @@ Script bindings (`Web.Bindings*`, `Web.Script*`):
       limit new frames start without scripts, past half they navigate no
       more; the script heap collects a quarter of the way to its limit.
       Works in the 2 GB and 6 GB guests (120 s, no crash)
-- [ ] Platform interfaces are still installed in every frame realm (0.79
-      MB of script heap per about:blank frame; 0.33 MB without them):
-      install them lazily, on first use of the global name. Measured per
-      frame realm: 1935 native functions (338 kB: the base JavaScript
-      realm makes 585, the rest are binding members of the interfaces the
-      platform scripts touch), 1400 closures (220 kB), 1260 accessor
-      pairs; by script, 30-window 90 kB, 50-fetch 39, 77-animations 36,
-      35-fonts 35, 10-performance 29, 70-matrix 29, 40-streams-blobs 27.
-      Only six scripts define nothing but globals and register no
-      callbacks (performance, storage, compression, eventsource, matrix,
-      observers: 17%); the rest extend other interfaces' prototypes, so
-      the larger win is binding members made per property on first use
-      (a prototype that resolves a missing key from its member table)
-      and a smaller TJsNativeFunction (176 bytes; Method, Data2 and
-      HostData are rarely used). britannica.com (about 250 realms): 469
-      MB live, TJsNativeFunction 77 MB, TJsClosure 88 MB
+- [x] Binding members made per property on first use (`Js.LazyMembers`: a
+      prototype or the global object resolves a missing key from its
+      interface's member table; the interface names likewise): a frame
+      realm's script heap 808 to 545 kB (native functions 1938 to 782,
+      accessor pairs 1310 to 567); britannica.com's script heap peak
+      372 to 271 MB in one run (its ads vary)
+- [ ] Platform scripts still make about 1430 closures per frame realm
+      (224 kB, now the largest part of an about:blank frame): their
+      classes' methods could be made lazily the same way (a class member
+      table per class site of shared code, kept in the code's constants;
+      the prototype keeps the class environment; finishInterface's
+      enumerable flag as a table option: `TJsLazyMemberSet.Enumerable`
+      and `MakeMembersEnumerable` are there for it). Also the 585 native
+      functions of the base JavaScript realm, and a smaller
+      TJsNativeFunction (176 bytes; Method, Data2 and HostData rarely
+      used)
+- [ ] Amazon's product page in the 2 GB guest: images without width or
+      height decoded at most 2048 CSS pixels a side (the photo was 46 MB,
+      all images 90 to 53 MB), font files mapped instead of read (65 MB
+      of CJK and emoji in the heap), getComputedStyle's styles for
+      unstyled elements kept between changes (a fifth of its script time);
+      host heap peak 507 to 429 MB. Still out of memory in the 2 GB
+      guest (status 217), later than before: frames started without
+      scripts at 235 MiB in use (heap 175) instead of 282 (231), and
+      navigated no more at 327 (242) instead of 382 (293). Left: frames with no box or a zero
+      viewport still style, lay out and decode their images
+      (`TDocumentLayout.UpdateFrames`); every frame parses its own
+      content blocking sheet of the specific selectors and builds its own
+      rule index; web fonts are added to the shared library once per
+      frame's sink (`FLoadedFontKeys`); decoded images are never dropped
+      off screen
 - [ ] Compiled code and sources dominate a big page's script heap
       (britannica.com's main page: TJsCode 37 MB, sources 20 MB): compile
       function bodies lazily more often, keep Latin-1 sources in one byte
@@ -2615,9 +2634,8 @@ Script bindings (`Web.Bindings*`, `Web.Script*`):
       deflate, br and zstd)
 - [ ] Google search: the challenge runs (its token equals Firefox's for
       the same inputs) but Google sends this engine to its CAPTCHA page
-- [ ] A cheaper interface object: native accessors keyed by property in
-      libjavascript would let one getter serve every attribute (a window
-      costs about 420 KB of script heap over the bare realm today)
+- [x] A cheaper interface object: members made per property on first use
+      (`Js.LazyMembers`; see above)
 - [x] html5test.co runs to its score (273 of 588; Firefox 547): HTML-like
       comments after white space, images outside the document (pending
       activity keeping their listeners), image natural sizes and
