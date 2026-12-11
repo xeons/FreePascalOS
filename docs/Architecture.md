@@ -1150,6 +1150,8 @@ the browser's content blocker (uBlock Origin's filters): libcontentblocking, fil
   - Responses ([in Content blocking in the engine](architecture/content-blocking.md#content-blocking-in-the-engine))
   - Procedural filters ([in Content blocking in the engine](architecture/content-blocking.md#content-blocking-in-the-engine))
   - Scriptlets in pages ([in Content blocking in the engine](architecture/content-blocking.md#content-blocking-in-the-engine))
+  - Blocked elements ([in Content blocking in the engine](architecture/content-blocking.md#content-blocking-in-the-engine))
+  - XPath ([in Content blocking in the engine](architecture/content-blocking.md#content-blocking-in-the-engine))
   - Pop-ups ([in Content blocking in the engine](architecture/content-blocking.md#content-blocking-in-the-engine))
   - Element hiding ([in Content blocking in the engine](architecture/content-blocking.md#content-blocking-in-the-engine))
   - Processes ([in Content blocking in the engine](architecture/content-blocking.md#content-blocking-in-the-engine))

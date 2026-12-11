@@ -143,7 +143,12 @@ filter makes the response a network error (not for the top document,
 as in uBO); a document or frame gets a Content-Security-Policy and a
 Permissions-Policy header with its `$csp=` and `$permissions=` values;
 `##^responseheader()` removes a header (only location, refresh,
-report-to and set-cookie, as in uBO). With `$replace=` filters (text
+report-to and set-cookie, as in uBO). With `no-large-media` on for the
+page, an image or media response larger than the limit (Content-Length)
+fails as "large media held back by the content blocker"; a CSP report
+(destination `report`) is refused where `no-csp-reports` is on for the
+report's own host (the default rules have `no-csp-reports: * true`, as
+uBO's Firefox defaults). With `$replace=` filters (text
 types) or HTML filters (an HTML document), the hook gives a body filter
 (`TResponseBodyFilter`): the fetcher hands it the whole body and gives
 the consumer what it makes of it at the end (Content-Length dropped).
@@ -160,7 +165,10 @@ watch-attr, xpath, and spath for CSS between operators) and its action
 (hide, `:style()`, `:remove()`, `:remove-attr()`, `:remove-class()`);
 `WebView.ProceduralSelectors` (uBO's `PSelector`) runs them on a DOM,
 asking an environment for computed styles, media queries and the page's
-path. In a page (`WebView.ContentBlocking.Pages`) a `TPageFilterer`
+path, script properties (`:matches-prop()`: the page's own value at a
+dotted path from the element, read through the realm's getters as uBO
+does) and XPath (`:xpath()` runs `Web.Dom.XPath`, below). In a page
+(`WebView.ContentBlocking.Pages`) a `TPageFilterer`
 watches the document (nodes added or removed; attributes with
 `:watch-attr()`) and runs the filters in a task 16 ms after a change
 (changes in between share the run; a task asks no frame and no layout),
@@ -172,7 +180,31 @@ lose them.
 **Scriptlets in pages.** `PageContextStartedHook` (chained) runs a
 document's scriptlet script in its realm as soon as its script context
 exists, before the parser makes anything, in every frame; a frame
-without a URL of its own (about:blank) takes its parent's.
+without a URL of its own (about:blank) takes its parent's. A frame also
+gets the scriptlets filed as `ancestor>>##+js(...)` for the hostnames
+(and their parent domains and entities) of the http(s) pages above it,
+as uBO's scriptlet retrieval with `request.ancestors`; only scriptlets
+are filed that way.
+
+**Blocked elements.** A refused image, frame, embed or object
+(`Web.Loading.BlockedElements`: the loader passes the element and the
+error text to a handler) is collapsed by `WebView.BlockedElements`
+(uBO's domCollapser): an attribute of the master token's makes it
+`display:none` through the page's user sheet. An image, audio or video
+held back by `no-large-media` gets uBO's placeholder style instead; a
+click on it lets large media through for five seconds and reloads it.
+
+**XPath.** `Web.Dom.XPath` is an XPath 1.0 evaluator over the DOM:
+`.Values` (the four types, conversions, document order), `.Steps` (the
+13 axes but namespace, node tests, predicates; HTML names match in any
+case), `.Operators`, `.Functions` (the core library; `id()` and `lang()`
+give nothing) and `.Parser` (the grammar, operator names told apart by
+place; variables are refused). Prefixes are not resolved: names match by
+their local part. `document.evaluate`, `createExpression`,
+`createNSResolver`, `XPathEvaluator`, `XPathExpression` and
+`XPathResult` (`platform/71-xpath.js` over the native
+`xpathEvaluate`, `Web.Script.NativeXPath`) give it to pages; iterators
+are snapshots.
 
 **Pop-ups.** `window.open` and links that open a new tab or window
 (`WebView.Engine`) ask `JudgePopup`: `$popup` filters on the new page,
@@ -281,7 +313,13 @@ anything reports to; in a content process `WebContent.Blocking` collects
 events from every thread and sends each page's batch to the browser
 (`IpcBlockingEvents`) at the end of a turn. `TWebView.OnBlockingEvents`
 hands them to the browser. The engine's procedural, scriptlet and HTML
-filter code reports through `ContentBlocker.ReportEvent`.
+filter code reports through `ContentBlocker.ReportEvent` /
+`ReportApplied`: cosmetic filters (a site's hiding selector the first
+time it matches, checked at most once a second while the logger
+listens), procedural filters (the first time they pick something),
+scriptlets (`##+js(...)`), HTML filters (`##^...`), redirects with the
+filter that redirected, and `$csp=`, `$permissions=`, `$replace=`,
+`$header=` and `##^responseheader()` as modifications.
 
 ## Lists and the user's image
 
@@ -298,7 +336,7 @@ days after the system was built.
 **Downloads.** `Browser.BlockerWorker` downloads on a thread through
 libhttp (the profile's network context: the proxy and the HTTP cache
 apply) and puts the `!#include` files of the list's own host in place, as
-uBO does. Lists whose terms forbid redistribution (Peter Lowe's, Dan
+uBO does (`ContentBlocking.ListIncludes`, with a host test). Lists whose terms forbid redistribution (Peter Lowe's, Dan
 Pollock's) are only ever fetched this way.
 
 **The user's image.** While the lists in use are exactly the system's
@@ -325,9 +363,13 @@ reads all of it as one text file.
 
 ## The browser's interface
 
-`Browser.BlockerService` is uBO's background page: it owns the lists,
-rules and settings, sends the policy and image out, counts each tab's
-page (`Browser.BlockerPages`) and keeps the logger's events.
+`Browser.BlockerService` is uBO's background page: it owns the rules
+and settings, sends the policy out, counts each tab's page
+(`Browser.BlockerPages`) and keeps the logger's events.
+`Browser.BlockerLists` owns the lists: the catalogue and states, the
+worker, the update schedule and the user's image. Turned on while the
+browser runs without it, the blocker sends the image and then the
+policy to the content processes already running.
 
 **Toolbar button and pop-up.** The `blocker` toolbar item (in the
 default set) shows the page's blocked count as a badge (a `BadgeText`
@@ -338,14 +380,16 @@ the five switches, the zapper, picker, logger and dashboard, and More,
 which opens the dynamic filtering grid (`Browser.BlockerGrid`: rows for
 the types and every domain the page used, with blocked / allowed counts
 and the global and local cells; a cell's left third allows, its middle
-noop, its right third blocks, the same again removes the rule) with
-Save and Undo for the site's temporary rules. Switches are saved as
+noop, its right third blocks, the same again removes the rule; it
+scrolls when the page used more domains than fit) with Save and Undo
+for the site's temporary rules. Switches are saved as
 they are toggled, as in uBO.
 
 **Element zapper and picker.** `Browser.BlockerPicker`: the engine's
 picking mode (`WebView.Engine.Picker.inc`) outlines the element under
 the pointer and reports the element pressed with its ancestors; the
-zapper hides it at once, the picker lists the site's and generic
+zapper hides it at once (Undo brings the last one back, as often as it
+was used), the picker lists the site's and generic
 cosmetic filters and network filters for its resource
 (`ContentBlocking.PickerFilters`), with an editable filter, a live
 preview (an overlay user sheet) and Create, which adds it to My filters.
@@ -363,10 +407,8 @@ Content has the switch and a Dashboard... button.
 
 ## Still to do
 
-`no-large-media` waits for a response hook and `no-csp-reports` for CSP
-reports; blocked frames and images are not collapsed; the grid cannot
-scroll past its height and the zapper keeps no history; `:xpath()` has
-no XPath engine to run on and `:matches-prop()` matches nothing;
-scriptlets with `>>` (ancestor frames) are not filed, and uBO's
-isolated-world scriptlets run in the page's own realm. TODO.md
-("Content blocker") lists it all.
+uBO's popunder logic, which watches the opener tab for ten seconds and
+closes it when it turns into a `$popunder` page, is not translated (the
+check happens once, when the window opens); `>>` scriptlets see only the
+ancestors in the same content process; uBO's isolated-world scriptlets
+run in the page's own realm. TODO.md ("Content blocker") lists it all.

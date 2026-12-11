@@ -2940,37 +2940,39 @@ See docs/architecture/content-blocking.md.
 - [x] Procedural cosmetic filters (`:has-text()`, `:upward()`,
       `:matches-css()`, `:remove()`, `:watch-attr()`, `:others()`...)
       applied natively, re-run in a batched task after DOM changes
-- [ ] `:xpath()` (needs an XPath 1.0 evaluator, Web.Dom.XPath) and
-      `:matches-prop()` (script properties): both match nothing yet
+- [x] `:xpath()` (libweb's XPath 1.0, Web.Dom.XPath, also
+      document.evaluate) and `:matches-prop()` (the page's script
+      properties)
 - [x] HTML filters (`##^`) on the response before parsing;
       `##^responseheader()`
 - [x] Scriptlets: uBO's scriptlet library read from its sources at build
       time, injected at realm creation before page scripts in every
       frame; trust rule and `#@#+js()` exceptions
-- [ ] Scriptlets with `>>` (ancestor frames); isolated-world scriptlets
-      (they run in the page's realm now)
+- [x] Scriptlets with `>>` (ancestor frames in the same process)
+- [ ] Isolated-world scriptlets (they run in the page's realm now)
 - [x] Redirect resources (uBO's `web_accessible_resources` in the image,
       served as data: URLs) and `$redirect` / `$redirect-rule` priorities
 - [x] Response modifiers: `$csp`, `$permissions`, `$header`,
       `$removeparam`, `$urlskip`, `$uritransform`, `$replace`
 - [x] `$popup` / `$popunder` at window.open and links opening a new tab
-      (uBO's opener-tab popunder logic is not translated)
-- [ ] Collapse blocked images and frames (display:none)
+- [ ] uBO's opener-tab popunder logic (watch the opener for ten seconds,
+      close it when it becomes a `$popunder` page)
+- [x] Collapse blocked images and frames (display:none)
 - [x] Shrink the image (27 MB to 9.4 MB with the default lists, resources
       included; matching 5.4 us a request)
 - [x] Dynamic filtering: uBO's dynamic rules and precedence, per-site
       switches (no popups, no cosmetic filtering, no remote fonts, no
       scripting), trusted sites, temporary rules with commit and revert,
       kept in the profile; the policy sent to content processes
-- [ ] `no-large-media` at the response (Content-Length; the check is
-      there) and `no-csp-reports`
+- [x] `no-large-media` at the response (Content-Length) with uBO's
+      click-to-load placeholder, and `no-csp-reports`
 - [x] Browser UI: toolbar button with the blocked count and a uBO-like
       pop-up (power switch, counts, domains, switches, dynamic filtering
       grid with save and undo); element picker and zapper with a live
       preview; logger window; dashboard (settings, filter lists, My
       filters, My rules, trusted sites, backup, restore, reset); the
       switch in Options > Content
-- [ ] The grid scrolls when the page used more domains than fit; a zapper
+- [x] The grid scrolls when the page used more domains than fit; a zapper
       history (undo)
 - [x] Runtime list fetching and updates through libhttp following
       `! Expires:` (non-redistributable lists only this way), lists added

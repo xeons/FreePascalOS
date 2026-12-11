@@ -97,15 +97,19 @@ blocks nothing). The browser setting `BlockContent` (on) turns it off:
 The shield on the toolbar shows how many requests the blocker stopped on
 the page. Pressing it opens its pop-up: the big power button turns the
 blocker off for the site (trusts it); the row of icons blocks pop-ups,
-large media (once the engine checks sizes) or remote fonts, or turns off cosmetic filtering or
-JavaScript on the site; the next row has the element zapper (press
-elements to remove them until the page is loaded again), the element
+large media (images and video over the size set in the dashboard wait
+behind a placeholder: press it to load them) or remote fonts, or turns
+off cosmetic filtering or JavaScript on the site; the next row has the
+element zapper (press elements to remove them until the page is loaded
+again; Undo brings back the last one), the element
 picker (press an element, choose or edit a filter, Preview, Create: it
 goes to My filters), the logger and the dashboard. More opens the
 dynamic filtering grid: for every type and every domain the page used, a
 cell for all sites and one for this site; press a cell's left third to
 allow, middle for noop, right third to block, the same again to remove
-the rule. Rules made there are temporary until Save (Undo drops them).
+the rule (the grid scrolls when the page used many domains). Rules made
+there are temporary until Save (Undo drops them). Blocked images and
+frames leave no empty box behind.
 Tools > Content Blocker Dashboard chooses the filter lists (the browser
 keeps them up to date; Update now fetches every list in use, and a list
 can be added by its address), edits My filters, My rules and the trusted
