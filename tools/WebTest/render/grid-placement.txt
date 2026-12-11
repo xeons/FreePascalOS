@@ -1,0 +1,76 @@
+viewport (anonymous) at (0,0) size 800x600
+  block <html> at (0,0) size 800x338
+    block <body> at (8,8) size 784x320
+      grid <div> at (8,8) size 400x60
+        block <div> at (58,8) size 130x20
+          line 0 at y 8 height 20 baseline 23.5
+            text "b-c" at (58,8.5) size 24.73x19
+        block <div> at (118,28) size 150x20
+          line 0 at y 28 height 20 baseline 43.5
+            text "2a" at (118,28.5) size 19.98x19
+        block <div> at (8,48) size 50x20
+          line 0 at y 48 height 20 baseline 63.5
+            text "a" at (8,48.5) size 9.8x19
+      grid <div> at (8,78) size 400x40
+        block <div> at (208,78) size 100x40
+          line 0 at y 78 height 20 baseline 93.5
+            text "s" at (208,78.5) size 8.34x19
+        block <div> at (8,98) size 200x20
+          line 0 at y 98 height 20 baseline 113.5
+            text "m" at (8,98.5) size 15.59x19
+        block <div> at (8,78) size 200x20
+          line 0 at y 78 height 20 baseline 93.5
+            text "h" at (8,78.5) size 10.14x19
+      grid <div> at (8,128) size 400x20
+        block <div> at (8,128) size 30x20
+          line 0 at y 128 height 20 baseline 143.5
+            text "lead" at (8,128.5) size 34.25x19
+        block <div> at (38,128) size 100x20
+          line 0 at y 128 height 20 baseline 143.5
+            text "one" at (38,128.5) size 29.77x19
+        block <div> at (138,128) size 100x20
+          line 0 at y 128 height 20 baseline 143.5
+            text "auto" at (138,128.5) size 36.01x19
+      grid <div> at (8,158) size 400x40
+        block <div> at (8,158) size 50x20
+          line 0 at y 158 height 20 baseline 173.5
+            text "1" at (8,158.5) size 10.18x19
+        block <div> at (58,158) size 150x20
+          line 0 at y 158 height 20 baseline 173.5
+            text "2" at (58,158.5) size 10.18x19
+        block <div> at (8,178) size 100x20
+          line 0 at y 178 height 20 baseline 193.5
+            text "3" at (8,178.5) size 10.18x19
+        block <div> at (108,178) size 50x20
+          line 0 at y 178 height 20 baseline 193.5
+            text "4" at (108,178.5) size 10.18x19
+        block <div> at (158,178) size 50x20
+          line 0 at y 178 height 20 baseline 193.5
+            text "5" at (158,178.5) size 10.18x19
+      grid <div> at (8,208) size 400x40
+        block <div> at (8,208) size 160x20
+          line 0 at y 208 height 20 baseline 223.5
+            text "span x" at (8,208.5) size 52.99x19
+        block <div> at (88,228) size 80x20
+          line 0 at y 228 height 20 baseline 243.5
+            text "to end" at (88,228.5) size 51.29x19
+      grid <div> at (8,258) size 400x20
+        block <div> at (8,258) size 195x20
+          line 0 at y 258 height 20 baseline 273.5
+            text "one" at (8,258.5) size 29.77x19
+        block <div> at (213,258) size 195x20
+          line 0 at y 258 height 20 baseline 273.5
+            text "two" at (213,258.5) size 29.15x19
+      grid <div> at (8,288) size 400x40
+        block <div> at (8,288) size 120x20
+          line 0 at y 288 height 20 baseline 303.5
+            text "a" at (8,288.5) size 9.8x19
+        block <div> at (148,288) size 120x20
+          line 0 at y 288 height 20 baseline 303.5
+            text "b" at (148,288.5) size 10.16x19
+        block <div> at (288,288) size 120x20
+          line 0 at y 288 height 20 baseline 303.5
+            text "c" at (288,288.5) size 8.8x19
+        block <div> at (8,308) size 120x20
+          line 0 at y 308 height 20 baseline 323.5
+            text "d" at (8,308.5) size 10.16x19
