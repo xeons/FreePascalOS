@@ -90,7 +90,8 @@ uses
   WebView.ContentProcess,
   WebView.PromptSheet,
   WebView.RecoveryPanels,
-  WebView.RemoteFrames;
+  WebView.RemoteFrames,
+  WebView.PrintSettings;
 
 const
   { A child the view no longer shows (a sheet, a bar, the crashed page)
@@ -153,6 +154,8 @@ type
   TWebViewFindDetailsEvent = procedure(Sender: TWebView; const Needle: string; Found, Wrapped: Boolean;
     MatchCount: Integer) of object;
   TWebViewPageInfoEvent = procedure(Sender: TWebView; constref Info: TWebPageInfo) of object;
+  { A print's PDF (nil: nothing printed) and the document's pages. }
+  TWebViewPrintedEvent = procedure(Sender: TWebView; const Pdf: TBytes; PageCount: Integer) of object;
   { Kind: 'alert', 'confirm', 'prompt' or 'leave'. }
   TWebViewDialogEvent = procedure(Sender: TWebView; const Kind, Message: string) of object;
   { Crashed: the process ended (ExitCode); Hung: stopped answering
@@ -204,6 +207,7 @@ type
     FRemoteCanGoBack: Boolean;
     FRemoteCanGoForward: Boolean;
     FPageInfoRequestId: LongWord;
+    FPrintRequestId: LongWord;
     { Display options (WebView.Control.Options.inc). }
     FImagesEnabled: Boolean;
     FTextOnlyZoom: Boolean;
@@ -242,6 +246,8 @@ type
     FOnFindResult: TWebViewFindEvent;
     FOnFindDetails: TWebViewFindDetailsEvent;
     FOnPageInfo: TWebViewPageInfoEvent;
+    FOnPrinted: TWebViewPrintedEvent;
+    FOnPrintRequested: TWebViewEvent;
     FOnPopupBlocked: TWebViewTextEvent;
     FOnBlockingEvents: TWebViewTextEvent;
     FOnElementPicked: TWebViewPickedEvent;
@@ -293,6 +299,11 @@ type
     procedure SetEncodingOverride(const Value: string);
     procedure TakeFindResult(Message: TIpcMessage);
     procedure TakePageInfo(Message: TIpcMessage);
+    { Printing (WebView.Control.Printing.inc). }
+    procedure TakePrintResult(Message: TIpcMessage);
+    procedure TellPrinted(const Pdf: TBytes; PageCount: Integer);
+    procedure TellPrintRequested;
+    procedure EnginePrintRequested(Sender: TWebEngineView);
     procedure EnginePopupBlocked(Sender: TWebEngineView; const Value: string);
     function EngineFullscreenRequest(Sender: TWebEngineView; Enter: Boolean): Boolean;
     function AskFullscreen(Enter: Boolean): Boolean;
@@ -426,6 +437,9 @@ type
     procedure RestoreHistory(const Entries: TWebHistoryList; Index: Integer);
     { Page Info of the page shown: answered once, on OnPageInfo. }
     procedure RequestPageInfo;
+    { The page printed to a PDF (print media, paginated; beforeprint and
+      afterprint fire): answered once, on OnPrinted. }
+    procedure PrintToPdf(constref Settings: TPrintSettings);
     { The page's whole text as shown (in a content process: the last
       the process told; asking refreshes it). }
     function PageText: string;
@@ -485,6 +499,9 @@ type
     { Fired with OnFindResult. }
     property OnFindDetails: TWebViewFindDetailsEvent read FOnFindDetails write FOnFindDetails;
     property OnPageInfo: TWebViewPageInfoEvent read FOnPageInfo write FOnPageInfo;
+    property OnPrinted: TWebViewPrintedEvent read FOnPrinted write FOnPrinted;
+    { The page called window.print(): the host shows its print dialog. }
+    property OnPrintRequested: TWebViewEvent read FOnPrintRequested write FOnPrintRequested;
     { Images load (on unless turned off): from the next document. }
     property ImagesEnabled: Boolean read FImagesEnabled write SetImagesEnabled;
     { Zoom scales the text (font sizes) only, not images and boxes. }
@@ -551,6 +568,7 @@ uses
   Controls.Clipboard,
   Web.Encoding.Labels,
   WebIpc.Wire,
+  WebView.PrintWire,
   WebView.Zoom,
   WebView.Sites,
   WebView.ContentProcesses,
@@ -1134,5 +1152,6 @@ end;
 {$I WebView.Control.Recovery.inc}
 {$I WebView.Control.History.inc}
 {$I WebView.Control.Options.inc}
+{$I WebView.Control.Printing.inc}
 
 end.

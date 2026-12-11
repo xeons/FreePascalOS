@@ -118,6 +118,7 @@ type
     procedure NavigateTo(const Payload: TBytes);
     procedure Find(Message: TIpcMessage);
     procedure AnswerPageInfo(Message: TIpcMessage);
+    procedure AnswerPrint(Message: TIpcMessage);
     procedure RestoreHistory(const Payload: TBytes);
     procedure SetFindHighlight(const Payload: TBytes);
     procedure ApplyDisplayOptions(const Payload: TBytes);
@@ -138,6 +139,7 @@ type
     procedure EngineContextMenu(Sender: TWebEngineView; constref Info: TWebContextInfo; var Handled: Boolean);
     function EngineConfirmUnload(Sender: TWebEngineView): Boolean;
     procedure EngineScriptAlert(Sender: TWebEngineView; const Value: string);
+    procedure EnginePrintRequested(Sender: TWebEngineView);
     function EngineScriptConfirm(Sender: TWebEngineView; const Message: string): Boolean;
     function EngineScriptPrompt(Sender: TWebEngineView; const Message, Default: string; out Answer: string): Boolean;
     procedure EngineConsole(Sender: TWebEngineView; const Level, Value: string);
@@ -183,7 +185,8 @@ uses
   Windowing.Windows,
   Url.Parser,
   WebIpc.Wire,
-  WebView.Sites;
+  WebView.Sites,
+  WebView.PrintWire;
 
 const
   { The display port's margin at most (device rows each side). }
@@ -224,6 +227,7 @@ begin
   FEngine.OnContextMenuRequested := @EngineContextMenu;
   FEngine.OnConfirmUnload := @EngineConfirmUnload;
   FEngine.OnScriptAlert := @EngineScriptAlert;
+  FEngine.OnPrintRequested := @EnginePrintRequested;
   FEngine.OnScriptConfirm := @EngineScriptConfirm;
   FEngine.OnScriptPrompt := @EngineScriptPrompt;
   FEngine.OnConsoleMessage := @EngineConsole;
@@ -389,6 +393,7 @@ begin
     IpcRestoreHistory: RestoreHistory(Message.Payload);
     IpcSetFindHighlight: SetFindHighlight(Message.Payload);
     IpcRequestPageInfo: AnswerPageInfo(Message);
+    IpcPrintToPdf: AnswerPrint(Message);
     IpcSetDisplayOptions: ApplyDisplayOptions(Message.Payload);
   end;
 end;
@@ -498,6 +503,17 @@ begin
   Wire.FormCount := Info.FormCount;
   Wire.LinkCount := Info.LinkCount;
   FContext.Connection.Reply(Message, EncodePageInfo(Wire));
+end;
+
+procedure TContentView.AnswerPrint(Message: TIpcMessage);
+var
+  Answer: TIpcPrintResult;
+  PageCount: Integer;
+begin
+  Answer := Default(TIpcPrintResult);
+  Answer.Pdf := FEngine.PrintToPdf(PrintSettingsFromWire(DecodePrintRequest(Message.Payload)), PageCount);
+  Answer.PageCount := PageCount;
+  FContext.Connection.Reply(Message, EncodePrintResult(Answer));
 end;
 
 procedure TContentView.HandleCommand(Command: LongInt);
@@ -938,6 +954,11 @@ begin
   finally
     Answer.Free;
   end;
+end;
+
+procedure TContentView.EnginePrintRequested(Sender: TWebEngineView);
+begin
+  Send(IpcPrintRequested, nil);
 end;
 
 procedure TContentView.EngineScriptAlert(Sender: TWebEngineView; const Value: string);

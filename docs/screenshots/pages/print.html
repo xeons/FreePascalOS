@@ -1,0 +1,47 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>PrintTest</title>
+<style>
+body { font: 16px/1.5 sans-serif; margin: 24px; color: #222; }
+h1 { color: #1a5fb4; border-bottom: 3px double #888; }
+.card { background: linear-gradient(#fff6d5, #ffd27a); border: 1px solid #c89b2c; border-radius: 10px; padding: 12px 16px; }
+.screen-note { background: #e01b24; color: white; padding: 8px; }
+.print-note { display: none; }
+@media print {
+  .screen-note, button { display: none; }
+  .print-note { display: block; font-style: italic; }
+  a::after { content: " (" attr(href) ")"; font-size: 80%; color: #555; }
+}
+table { border-collapse: collapse; }
+td, th { border: 1px solid #999; padding: 4px 10px; }
+</style>
+</head>
+<body>
+<h1>Printing in Tuxcat</h1>
+<p class="screen-note">This red bar shows on screen only.</p>
+<p class="print-note">This line is only in print.</p>
+<p><button onclick="window.print()">window.print()</button></p>
+<div class="card">A card with a gradient background and rounded corners. See
+<a href="https://www.freepascal.org/">Free Pascal</a> for the compiler.</div>
+<h2>A table</h2>
+<table>
+<tr><th>Paper</th><th>Width</th><th>Height</th></tr>
+<tr><td>A4</td><td>210 mm</td><td>297 mm</td></tr>
+<tr><td>Letter</td><td>8.5 in</td><td>11 in</td></tr>
+<tr><td>A5</td><td>148 mm</td><td>210 mm</td></tr>
+</table>
+<h2 style="break-before: page">Second page</h2>
+<p>This heading starts a new page (break-before: page).</p>
+<ol id="lines"></ol>
+<script>
+var list = document.getElementById('lines');
+for (var i = 1; i <= 70; i++) {
+  var item = document.createElement('li');
+  item.textContent = 'Line ' + i + ' of a long list that runs over pages.';
+  list.appendChild(item);
+}
+</script>
+</body>
+</html>

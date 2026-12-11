@@ -57,7 +57,7 @@ uses
 const
   { Changed whenever a message's payload changes: the content process
     refuses a browser of another version (they come from one build). }
-  WebIpcProtocolVersion = 6;
+  WebIpcProtocolVersion = 7;
 
   { ---- either side ---- }
   { Content process to browser, first: protocol version, process id. }
@@ -139,6 +139,9 @@ const
     again), 3 hide the elements of the selector for good (the zapper and
     a saved filter take effect at once). }
   IpcPickElement = 134;
+  { A request: print the page to PDF with TIpcPrintRequest's settings
+    (beforeprint and afterprint fire); the reply: TIpcPrintResult. }
+  IpcPrintToPdf = 135;
   { The choice of a form control's picker (WebView.FormPickers'
     TFormPickerAnswer: a value, or files with their contents). }
   IpcFormPickerAnswer = 150;
@@ -210,6 +213,9 @@ const
   { The element picker's choice: the picked element and its ancestors
     (ContentBlocking.PickerFilters' text) and its resource's address. }
   IpcElementPicked = 233;
+  { The page called window.print(): the browser shows its print dialog
+    (no payload). }
+  IpcPrintRequested = 234;
   { A form control asks for its picker (WebView.FormPickers'
     TFormPickerRequest: a date, a time, a colour, files). }
   IpcFormPicker = 250;
@@ -328,6 +334,8 @@ begin
     IpcPickElement: Result := 'pick-element';
     IpcBlockingEvents: Result := 'blocking-events';
     IpcElementPicked: Result := 'element-picked';
+    IpcPrintToPdf: Result := 'print-to-pdf';
+    IpcPrintRequested: Result := 'print-requested';
     IpcOriginDataLoad: Result := 'origin-data-load';
     IpcOriginDataSave: Result := 'origin-data-save';
     IpcHopStart: Result := 'hop-start';

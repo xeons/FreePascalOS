@@ -254,7 +254,10 @@ begin
       if (Message.RequestId = FFindRequestId) and (FFindRequestId <> 0) then
         TakeFindResult(Message)
       else if (Message.RequestId = FPageInfoRequestId) and (FPageInfoRequestId <> 0) then
-        TakePageInfo(Message);
+        TakePageInfo(Message)
+      else if (Message.RequestId = FPrintRequestId) and (FPrintRequestId <> 0) then
+        TakePrintResult(Message);
+    IpcPrintRequested: TellPrintRequested;
   end;
 end;
 
@@ -579,6 +582,12 @@ begin
     ProcessId := FProcess.ProcessId;
   FProcess := nil;
   FFrames.TakeSurface(0, nil, Default(TSurface));
+  { A print asked of the process gets no answer now. }
+  if FPrintRequestId <> 0 then
+  begin
+    FPrintRequestId := 0;
+    TellPrinted(nil, 0);
+  end;
   if not Crashed then
     Exit;
   TellProcessEvent('crashed', ExitCode);

@@ -41,6 +41,7 @@ uses
   WebIpcTest.Fragments,
   WebIpcTest.Payloads,
   WebIpcTest.PagePayloads,
+  WebIpcTest.Printing,
   WebIpcTest.Frames,
   WebIpcTest.PickerValues;
 
@@ -49,6 +50,7 @@ begin
   RunFragmentChecks;
   RunPayloadChecks;
   RunPagePayloadChecks;
+  RunPrintingChecks;
   RunFrameChecks;
   RunPickerValueChecks;
   FinishChecks('WEB IPC TEST');

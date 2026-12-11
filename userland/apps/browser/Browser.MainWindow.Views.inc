@@ -43,6 +43,8 @@ begin
   View.OnElementPicked := @ViewElementPicked;
   View.OnFullscreenRequest := @ViewFullscreenRequest;
   View.OnPageInfo := @ViewPageInfo;
+  View.OnPrinted := @ViewPrinted;
+  View.OnPrintRequested := @ViewPrintRequested;
 end;
 
 procedure TBrowserWindow.ViewTitleChanged(Sender: TWebView; const Text: string);
@@ -260,6 +262,17 @@ end;
 procedure TBrowserWindow.ViewPageInfo(Sender: TWebView; constref Info: TWebPageInfo);
 begin
   PageInfoArrived(Sender, Info);
+end;
+
+procedure TBrowserWindow.ViewPrinted(Sender: TWebView; const Pdf: TBytes; PageCount: Integer);
+begin
+  PrintArrived(Sender, Pdf, PageCount);
+end;
+
+procedure TBrowserWindow.ViewPrintRequested(Sender: TWebView);
+begin
+  if Sender = ActiveView then
+    PrintRequestedBy(Sender, Self);
 end;
 
 { ---- the page's context menu ---- }

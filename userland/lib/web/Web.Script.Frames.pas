@@ -71,6 +71,7 @@ type
     procedure HistoryGo(Context: TObject; Delta: Integer); override;
     procedure HistoryChangeUrl(Context: TObject; const Url: string; ReplaceEntry: Boolean); override;
     procedure Alert(Context: TObject; const Message: string); override;
+    procedure PrintRequested(Context: TObject); override;
     function OpenWindow(Context: TObject; const Url, Target, Features: string): Boolean; override;
     { The frame's own window asks (it hears when the mode ends). }
     function RequestFullscreen(Context: TObject; Enter: Boolean): TScriptPermission; override;
@@ -223,6 +224,11 @@ end;
 procedure TFrameEnvironment.Alert(Context: TObject; const Message: string);
 begin
   FParent.Alert(FParentContext, Message);
+end;
+
+procedure TFrameEnvironment.PrintRequested(Context: TObject);
+begin
+  FParent.PrintRequested(FParentContext);
 end;
 
 function TFrameEnvironment.Confirm(Context: TObject; const Message: string): Boolean;

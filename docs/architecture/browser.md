@@ -270,6 +270,25 @@ program; the types are in `WebView.Types`, re-exported by
   `IsEditable` (a text field, a text area or contenteditable content),
   `FrameUrl` (the frame document's URL when the point is in a frame)
   and `CanCopy`; `ImageUrl` is resolved now.
+- **Printing.** `PrintToPdf(Settings)` answers once on `OnPrinted`
+  with the PDF bytes and the document's page count (nil, 0: nothing
+  printed; also when the content process ends before answering).
+  `TPrintSettings` (`WebView.PrintSettings`, no controls): paper (A4,
+  Letter, Legal, A5, A3), orientation, margins in points, scale in
+  percent, background graphics, the header's and footer's left, centre
+  and right fields (blank, title, URL, date, page number, page n of m),
+  a page range and whether the page's `@page` size and margins win. The
+  engine (`WebView.Engine.Printing.inc`) fires `beforeprint` at the
+  window, lays its own layout out for print media at the page box's
+  width (`WebView.PrintJob`, see web-layout.md's Printing), writes the
+  PDF, lays it out for the screen again where it was scrolled to and
+  fires `afterprint`. `window.print()` reaches the host as
+  `OnPrintRequested` (the engine's `OnPrintRequested`, through
+  `TScriptEnvironment.PrintRequested`; frames forward it to the page and
+  a sandboxed frame without modals is refused); the host shows its print
+  dialog later, not inside the script. In a content process the request
+  is `IpcPrintToPdf` (settings converted by `WebView.PrintWire`) and the
+  page's call is `IpcPrintRequested`.
 - **Page Info.** `RequestPageInfo` answers once on `OnPageInfo` with a
   `TWebPageInfo` (`WebView.PageInfo`, no controls): URL, title,
   referrer, content type, encoding, the rendering mode ('Standards
@@ -490,6 +509,26 @@ session" starts that way.
   request; a server sending everything starts again), Cancel, Retry,
   Open, Show in Folder (the file manager, `Browser.Launch`), Remove,
   Clear List, search; the list survives restarts.
+- Printing (`Browser.Printing`, `Browser.PrintDialog`,
+  `Browser.PrintPreview`). The system has no printers, so a print is
+  saved as a PDF. File > Print... (Ctrl+P, the toolbar's Print, and the
+  page's `window.print()`) shows the print dialog: the destination
+  (Save as PDF), the range (all pages, or from .. to), paper,
+  orientation, scale, margins (default 0.5 in, none, narrow, wide), the
+  page's own `@page` size and margins, the header's and footer's three
+  fields, and background colours and images (off by default, as in
+  Firefox). Print asks the view for the PDF and a save dialog (in
+  Downloads, named after the title) writes it. File > Page Setup... is
+  the same dialog without the destination and range. File > Print
+  Preview opens a window with Firefox 3.6's preview toolbar (Print...,
+  Page Setup..., first, previous, next and last page with "Page n of
+  m", the scale, portrait or landscape, Close; Page Up, Page Down, Home,
+  End, Escape); it shows the pages of the same PDF drawn by libpdf, so
+  it is what Print saves, and prints again when the scale, orientation
+  or page setup change. The settings are the session's (not saved).
+  Replies come back by view (`PrintArrived`) to whoever asked; dialogs
+  that follow a reply run from a timer, after the content process's
+  message or the page's script.
 - Page Info (`Browser.PageInfo`): General (address, type, render mode,
   encoding, referrer, modified, meta tags, forms and links), Media
   (images with a preview and Save As...), Permissions (cookies for the
@@ -520,7 +559,6 @@ All, Search for "...", View Selection Source), form fields (spelling,
 Undo, Cut, Copy, Paste, Delete, Select All), the page (Back, Forward,
 Reload or Stop, Bookmark This Page, Save Page As..., Send Link..., View
 Background Image, Select All, View Page Source, View Page Info).
-Printing, Page Setup and Print Preview say printing is not available;
 Subscribe, Import, Report Web Forgery and Check for Updates are stubs.
 
 **libcontrols gained** for it: `TToolButton` drop-down menus
@@ -671,6 +709,10 @@ service: an IndexedDB request, a client closed, and a notice the other
 way; 343-344 the per-origin records of service worker registrations;
 350-358 WebSockets: open, send, close, abort from the renderer,
 opened, message, bytes sent, close received, closed from the browser).
+Version 7 added printing: 135 print to PDF (a request with
+`TIpcPrintRequest`, the print settings; the reply `TIpcPrintResult`,
+the page count and the PDF's bytes) and 234 the page called
+`window.print()` (no payload).
 Records with encoders
 and decoders for the larger payloads are in `WebIpc.ViewMessages` and
 `WebIpc.NetworkMessages`. Version 2 changed three payloads: the history

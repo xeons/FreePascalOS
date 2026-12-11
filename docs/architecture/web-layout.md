@@ -1297,6 +1297,52 @@ style the box was built from; Gecko's table strategy works in guesses
 (minimum, minimum with percentages, with fixed widths, preferred) and
 distributes between whichever two the width falls between.
 
+## Printing (WebView.PrintJob)
+
+A document prints with its own layout: `TDocumentLayout.SetPrintMedia`
+styles it for print media (`@media print` applies, screen-only rules do
+not, hover and pointer are none) and the viewport becomes the page box:
+the paper less its margins, in CSS pixels at the settings' scale (0.75
+points a CSS pixel at 100 %). With `UsePageRules` the page's `@page`
+rules (no selector, at the top level or in a matching `@media`) give
+the size (lengths, a5, a4, a3, b4, b5, letter, legal, ledger, portrait,
+landscape) and the margins (`WebView.PageRules`). Margins leave at least
+an inch of page. The display list is built anew into a list of its own
+(without backgrounds unless they are printed: `BuildDisplayList`'s
+`Backgrounds` leaves out background colours, images and box shadows),
+then the layout goes back to the screen.
+
+Pagination (`WebView.PrintPagination`) cuts the long layout into
+slices a page high: at the first forced break on the page (break-before
+or break-after page, always, left, right, recto, verso, and the legacy
+page-break-* that libcss maps to them, on in-flow block boxes), else as
+low as it can without cutting a line box, a replaced element or a box
+with break-inside: avoid that fits on a page, else at the page's
+height. A slice under a fifth of a page is not made. Fixed boxes are on
+every page.
+
+`WebView.PrintPdf` draws each slice into a libpdf `TPdfCanvas`:
+rectangles and rounded rectangles, borders (solid, double, dashed,
+dotted; rounded uniform ones as rings), clips (rounded as paths),
+transforms, opacity (multiplied into colours), text as the glyphs
+layout placed (system faces embedded from their files and subset, web
+fonts from their outlines; selectable and searchable), images (vector
+ones rendered at twice their size; tiled backgrounds as tiles), and
+links as link annotations. Gradients, shadows, form controls, frames,
+masks and filters are drawn by the page's raster at 2 device pixels per
+CSS pixel and put in as images. `WebView.PrintJob` adds the headers and
+footers in a sans-serif face. web-layout-test's Printing checks prints
+a page with print and screen rules, forced breaks and 60 lines, and
+reads the PDF back with libpdf (page count, size, text per page, every
+line whole on one page, headers and footers, a page range); it leaves
+build/tools/web-print-test.pdf and web-print-backgrounds.pdf to look
+at.
+
+Not done: break-before/after: avoid, orphans and widows, named pages
+and `@page :first`/margin boxes, fragmenting borders and backgrounds
+across pages (a box cut by a break is drawn cut), repeating table
+headers, `print-color-adjust`, shrink-to-fit.
+
 ## Not done yet (layout and painting)
 
 A fieldset's rendered legend (laid out as an ordinary first block

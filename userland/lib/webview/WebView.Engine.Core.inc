@@ -137,6 +137,7 @@ begin
       TPageScriptExecutor(FExecutor).Environment.IndexedDb := SharedIndexedDb;
     TPageScriptExecutor(FExecutor).Environment.Layout := TDocumentScriptLayout(FScriptLayout);
     TPageScriptExecutor(FExecutor).OnAlert := @ScriptAlert;
+    TPageScriptExecutor(FExecutor).OnPrint := @ScriptPrint;
     TPageScriptExecutor(FExecutor).OnConfirm := @ScriptConfirm;
     TPageScriptExecutor(FExecutor).OnPrompt := @ScriptPrompt;
     TPageScriptExecutor(FExecutor).OnConsoleMessage := @ScriptConsole;

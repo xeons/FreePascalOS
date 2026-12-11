@@ -170,6 +170,25 @@ type
     MatchCount: LongInt;
   end;
 
+  { Printing to PDF (IpcPrintToPdf): WebView.PrintSettings' settings,
+    its enumerations as their ordinals. }
+  TIpcPrintRequest = record
+    Paper: Byte;
+    Landscape: Boolean;
+    MarginTop, MarginRight, MarginBottom, MarginLeft: Double;
+    Scale: Double;
+    PrintBackgrounds: Boolean;
+    UsePageRules: Boolean;
+    Header, Footer: array[0..2] of Byte;
+    FirstPage, LastPage: LongInt;
+  end;
+
+  TIpcPrintResult = record
+    { The document's pages (0: nothing to print). }
+    PageCount: LongInt;
+    Pdf: TBytes;
+  end;
+
   TIpcDisplayOptions = record
     ImagesEnabled: Boolean;
     TextOnlyZoom: Boolean;
@@ -273,6 +292,10 @@ function EncodeDisplayOptions(constref Value: TIpcDisplayOptions): TBytes;
 function DecodeDisplayOptions(const Payload: TBytes): TIpcDisplayOptions;
 function EncodePageInfo(constref Value: TIpcPageInfo): TBytes;
 function DecodePageInfo(const Payload: TBytes): TIpcPageInfo;
+function EncodePrintRequest(constref Value: TIpcPrintRequest): TBytes;
+function DecodePrintRequest(const Payload: TBytes): TIpcPrintRequest;
+function EncodePrintResult(constref Value: TIpcPrintResult): TBytes;
+function DecodePrintResult(const Payload: TBytes): TIpcPrintResult;
 
 { Payloads of a few plain values. }
 function EncodeText(const Text: string): TBytes;
@@ -882,6 +905,96 @@ begin
     Result := Writer.Data;
   finally
     Writer.Free;
+  end;
+end;
+
+{ ---- printing ---- }
+
+function EncodePrintRequest(constref Value: TIpcPrintRequest): TBytes;
+var
+  Writer: TIpcWriter;
+  Index: Integer;
+begin
+  Writer := TIpcWriter.Create;
+  try
+    Writer.WriteByte(Value.Paper);
+    Writer.WriteBoolean(Value.Landscape);
+    Writer.WriteDouble(Value.MarginTop);
+    Writer.WriteDouble(Value.MarginRight);
+    Writer.WriteDouble(Value.MarginBottom);
+    Writer.WriteDouble(Value.MarginLeft);
+    Writer.WriteDouble(Value.Scale);
+    Writer.WriteBoolean(Value.PrintBackgrounds);
+    Writer.WriteBoolean(Value.UsePageRules);
+    for Index := 0 to 2 do
+      Writer.WriteByte(Value.Header[Index]);
+    for Index := 0 to 2 do
+      Writer.WriteByte(Value.Footer[Index]);
+    Writer.WriteLongInt(Value.FirstPage);
+    Writer.WriteLongInt(Value.LastPage);
+    Result := Writer.Data;
+  finally
+    Writer.Free;
+  end;
+end;
+
+function DecodePrintRequest(const Payload: TBytes): TIpcPrintRequest;
+var
+  Reader: TIpcReader;
+  Index: Integer;
+begin
+  Reader := TIpcReader.Create(Payload);
+  try
+    Result.Paper := Reader.ReadByte;
+    Result.Landscape := Reader.ReadBoolean;
+    Result.MarginTop := Reader.ReadDouble;
+    Result.MarginRight := Reader.ReadDouble;
+    Result.MarginBottom := Reader.ReadDouble;
+    Result.MarginLeft := Reader.ReadDouble;
+    Result.Scale := Reader.ReadDouble;
+    Result.PrintBackgrounds := Reader.ReadBoolean;
+    Result.UsePageRules := Reader.ReadBoolean;
+    for Index := 0 to 2 do
+      Result.Header[Index] := Reader.ReadByte;
+    for Index := 0 to 2 do
+      Result.Footer[Index] := Reader.ReadByte;
+    Result.FirstPage := Reader.ReadLongInt;
+    Result.LastPage := Reader.ReadLongInt;
+    if (Result.FirstPage < 0) or (Result.LastPage < 0) then
+      raise EIpcMalformed.Create('a negative page in a print range');
+    if not (Result.Scale > 0) or (Result.Scale > 1000) then
+      raise EIpcMalformed.Create('a print scale out of range');
+  finally
+    Reader.Free;
+  end;
+end;
+
+function EncodePrintResult(constref Value: TIpcPrintResult): TBytes;
+var
+  Writer: TIpcWriter;
+begin
+  Writer := TIpcWriter.Create;
+  try
+    Writer.WriteLongInt(Value.PageCount);
+    Writer.WriteBytes(Value.Pdf);
+    Result := Writer.Data;
+  finally
+    Writer.Free;
+  end;
+end;
+
+function DecodePrintResult(const Payload: TBytes): TIpcPrintResult;
+var
+  Reader: TIpcReader;
+begin
+  Reader := TIpcReader.Create(Payload);
+  try
+    Result.PageCount := Reader.ReadLongInt;
+    if Result.PageCount < 0 then
+      raise EIpcMalformed.Create('a negative count of pages');
+    Result.Pdf := Reader.ReadBytes;
+  finally
+    Reader.Free;
   end;
 end;
 

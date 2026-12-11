@@ -75,6 +75,7 @@ type
     function HistoryLength(Context: TObject): Integer; override;
     procedure HistoryChangeUrl(Context: TObject; const Url: string; ReplaceEntry: Boolean); override;
     procedure Alert(Context: TObject; const Message: string); override;
+    procedure PrintRequested(Context: TObject); override;
     function OpenWindow(Context: TObject; const Url, Target, Features: string): Boolean; override;
     function RequestPointerLock(Context: TObject; Lock: Boolean): TScriptPermission; override;
     function Confirm(Context: TObject; const Message: string): Boolean; override;
@@ -214,6 +215,12 @@ procedure TNavigableFrameEnvironment.Alert(Context: TObject; const Message: stri
 begin
   if ModalsAllowed then
     inherited Alert(Context, Message);
+end;
+
+procedure TNavigableFrameEnvironment.PrintRequested(Context: TObject);
+begin
+  if ModalsAllowed then
+    inherited PrintRequested(Context);
 end;
 
 function TNavigableFrameEnvironment.Confirm(Context: TObject; const Message: string): Boolean;

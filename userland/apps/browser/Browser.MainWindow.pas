@@ -223,6 +223,8 @@ type
     function ViewFullscreenRequest(Sender: TWebView; Enter: Boolean): Boolean;
     procedure LeavePageFullscreen(TellPage: Boolean);
     procedure ViewPageInfo(Sender: TWebView; constref Info: TWebPageInfo);
+    procedure ViewPrinted(Sender: TWebView; const Pdf: TBytes; PageCount: Integer);
+    procedure ViewPrintRequested(Sender: TWebView);
     procedure ApplyViewSettings(View: TWebView);
     { about:crash, about:kill and about:hang (tests): False for others. }
     function RunDebugAddress(Tab: TBrowserTab; const Text: string): Boolean;
@@ -301,6 +303,8 @@ uses
   Browser.LibraryWindow,
   Browser.PdfHandoff,
   Browser.PageInfo,
+  Browser.Printing,
+  Browser.PrintPreview,
   Browser.PageSource,
   Browser.ErrorConsole,
   Browser.ClearHistory,

@@ -2281,6 +2281,7 @@ WEB_IPC_TEST_SOURCES := $(wildcard tools/WebIpcTest/*.pas) tools/CryptoTest/Test
 	userland/lib/webipc/WebIpc.Wire.pas userland/lib/webipc/WebIpc.Messages.pas userland/lib/webipc/WebIpc.Fragments.pas \
 	userland/lib/webipc/WebIpc.ViewMessages.pas userland/lib/webipc/WebIpc.NetworkMessages.pas \
 	userland/lib/webview/WebView.RemoteFrames.pas userland/lib/webview/WebView.PickerValues.pas \
+	userland/lib/webview/WebView.PrintSettings.pas userland/lib/webview/WebView.PrintWire.pas \
 	$(wildcard userland/lib/drawing/*.pas)
 
 $(WEB_IPC_TEST): $(WEB_IPC_TEST_SOURCES)

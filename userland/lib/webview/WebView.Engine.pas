@@ -111,6 +111,7 @@ uses
   Web.ScriptEnvironment,
   Web.Loading.Images,
   Web.Script.PageScripting,
+  WebView.PrintSettings,
   Url.Records,
   WebView.Types,
   WebView.TextIndex,
@@ -187,6 +188,7 @@ type
     { Script prompts (modal dialogs) are open: the page waits. }
     FModalDepth: Integer;
     FOnScriptAlert: TWebEngineViewTextEvent;
+    FOnPrintRequested: TWebEngineViewEvent;
     FOnScriptConfirm: TWebEngineViewScriptConfirmEvent;
     FOnScriptPrompt: TWebEngineViewScriptPromptEvent;
     FOnConsoleMessage: TWebEngineViewConsoleEvent;
@@ -361,6 +363,8 @@ type
     procedure SelectionChanged;
     procedure SetScriptingEnabled(Value: Boolean);
     procedure ScriptAlert(const Message: string);
+    procedure ScriptPrint;
+    procedure FirePrintEvent(const EventType: string);
     function ScriptConfirm(const Message: string): Boolean;
     function ScriptPrompt(const Message, Default: string; out Answer: string): Boolean;
     procedure ScriptConsole(const Level, Line: string);
@@ -621,6 +625,10 @@ type
     procedure RestoreHistory(const Entries: TWebHistoryList; Index: Integer);
     { Page Info of the document shown. }
     function PageInfo: TWebPageInfo;
+    { The document printed to a PDF (WebView.Engine.Printing.inc), with
+      beforeprint and afterprint; nil without a document. PageCount: the
+      document's pages (the PDF holds those in the settings' range). }
+    function PrintToPdf(constref Settings: TPrintSettings; out PageCount: Integer): TBytes;
     procedure ClearSelection;
     procedure SelectAll;
     function SelectedText: string;
@@ -671,6 +679,9 @@ type
     { window.alert, confirm and prompt (unanswered: confirm is False and
       prompt gives nothing). }
     property OnScriptAlert: TWebEngineViewTextEvent read FOnScriptAlert write FOnScriptAlert;
+    { window.print(): the host shows its print dialog (later, not inside
+      the script). }
+    property OnPrintRequested: TWebEngineViewEvent read FOnPrintRequested write FOnPrintRequested;
     property OnScriptConfirm: TWebEngineViewScriptConfirmEvent read FOnScriptConfirm write FOnScriptConfirm;
     property OnScriptPrompt: TWebEngineViewScriptPromptEvent read FOnScriptPrompt write FOnScriptPrompt;
     { The page's console (console.log, uncaught errors). }
@@ -801,6 +812,7 @@ uses
   WebView.ClipboardEvents,
   Web.Dom.AccessKeys,
   WebView.PageInfo,
+  WebView.PrintJob,
   Web.Navigation.SessionHistory,
   Web.Loading.Contexts,
   Web.Script.Layout;
@@ -845,5 +857,6 @@ end;
 {$I WebView.Engine.FrameSelection.inc}
 {$I WebView.Engine.LazyImages.inc}
 {$I WebView.Engine.ImageAnimations.inc}
+{$I WebView.Engine.Printing.inc}
 
 end.
