@@ -158,6 +158,8 @@ type
     FRunDepth: Integer;
     FExit: TJsExitKind;
     function Run(StartThrowing: Boolean): TJsValue;
+    function RunLoop(StartThrowing: Boolean): TJsValue;
+    function ThrowPascalException(Fault: Exception): Boolean;
     function EnterFrame(Closure: TJsClosure; Base, ArgumentCount: Integer; NewTarget: TJsValue;
       Flags, ReturnRegister: Integer): Boolean;
     function CallClosure(Closure: TJsClosure; This: TJsValue; Args: PJsValue; Count: Integer;
@@ -2004,7 +2006,65 @@ end;
 
 { The loop }
 
+{ A Pascal exception raised under the loop (by a built-in, a host
+  callback, the runtime's own range checks) would otherwise unwind past
+  the frames of the script, leaving them on the frame stack. It becomes
+  a JavaScript exception thrown at the instruction the topmost frame
+  stands on, and the loop is entered again to unwind it: a catch in the
+  script takes it like any other. An EJsError (a host call that let a
+  script's exception out) throws what the script threw; an EOutOfMemory
+  goes on (the process cannot be trusted to allocate the error); others
+  are InternalErrors naming the Pascal class. Nested runs catch their
+  own first, so the topmost frame belongs to this run. }
 function TJsInterpreterRealm.Run(StartThrowing: Boolean): TJsValue;
+var
+  EntryFrameCount, EntryRunDepth, EntryRootMark: Integer;
+begin
+  EntryFrameCount := FFrameCount;
+  EntryRunDepth := FRunDepth;
+  EntryRootMark := Runtime.RootMark;
+  repeat
+    try
+      Exit(RunLoop(StartThrowing));
+    except
+      on Fault: Exception do
+      begin
+        if (Fault is EOutOfMemory) or (FFrameCount < EntryFrameCount) then
+          raise;
+        FRunDepth := EntryRunDepth;
+        Runtime.PopRoots(EntryRootMark);
+        if not ThrowPascalException(Fault) then
+          raise;
+      end;
+    end;
+    StartThrowing := True;
+  until False;
+end;
+
+function TJsInterpreterRealm.ThrowPascalException(Fault: Exception): Boolean;
+var
+  Error: EJsError;
+begin
+  if Fault is EJsError then
+  begin
+    Error := EJsError(Fault);
+    if not Error.HasThrown then
+      Exit(False);
+    Throw(Error.Thrown);
+    Runtime.Terminating := Error.WasTerminating;
+    Exit(True);
+  end;
+  if Assigned(PascalExceptionReporter) then
+    PascalExceptionReporter(Fault);
+  { A termination under way stays one. }
+  if Runtime.Terminating and Runtime.HasException then
+    Exit(True);
+  Runtime.Terminating := False;
+  ThrowError(ekInternal, Fault.ClassName + ': ' + Fault.Message);
+  Result := True;
+end;
+
+function TJsInterpreterRealm.RunLoop(StartThrowing: Boolean): TJsValue;
 var
   FrameIndex, EntryIndex, PC, Handler, Index, Count: Integer;
   Frame: PJsFrame;

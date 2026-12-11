@@ -121,6 +121,7 @@ function OriginUrlOf(Context: TBindingContext): string;
 implementation
 
 uses
+  Web.Bindings.UrlResolution,
   Web.Atoms,
   Web.Namespaces,
   Web.Dom.Events,
@@ -175,9 +176,7 @@ end;
 
 function TFrameEnvironment.LocationHref(Context: TObject): string;
 begin
-  Result := TBindingContext(Context).Document.Url;
-  if Result = '' then
-    Result := 'about:blank';
+  Result := DocumentUrlText(TBindingContext(Context).Document);
 end;
 
 procedure TFrameEnvironment.Navigate(Context: TObject; const Url: string; ReplaceEntry: Boolean);

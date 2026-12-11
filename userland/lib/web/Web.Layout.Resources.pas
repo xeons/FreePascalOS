@@ -33,7 +33,8 @@
     frees it), and user sheets (AddUserStyleSheet). Imported sheets hang
     on their @import rules (TCssImportRule.StyleSheet); after filling
     them the loader calls StyleSheetsChanged. OnImportsNeeded asks for
-    the imports of sheets made here (from <style> elements).
+    the imports and fonts of sheets made here (from <style> elements);
+    OnSheetObjectRetiring says when one of their sheets or rules goes.
   - images: an element's own image (<img>, <input type=image>, <video
     poster>, <object>: SetElementImage, with the natural size the
     loader computed when the pixels were scaled down or have a density)
@@ -90,8 +91,12 @@ type
   { A url() image is wanted (once per URL text): Url as written, BaseUrl
     the URL it is relative to (the sheet's, else the document's). }
   TImageNeededEvent = procedure(const Url, BaseUrl: string) of object;
-  { A sheet made from a <style> element has @import rules to load. }
+  { A sheet made from a <style> element has @import or @font-face rules
+    to load. }
   TImportsNeededEvent = procedure(Sheet: TCssStyleSheet; Owner: TElement) of object;
+  { A sheet or rule of a <style> element goes out of use (CSSOM, a new
+    text, the element removed). }
+  TSheetObjectRetiringEvent = procedure(Item: TObject) of object;
 
   TElementSheet = record
     Owner: TElement;
@@ -131,6 +136,7 @@ type
     FChangedImageElement: TElement;
     FOnImageNeeded: TImageNeededEvent;
     FOnImportsNeeded: TImportsNeededEvent;
+    FOnSheetObjectRetiring: TSheetObjectRetiringEvent;
     procedure Notify(Change: TResourceChange);
     function FindElementImage(Element: TElement): Integer;
     function FindUrlImage(const Url, BaseUrl: string): Integer;
@@ -176,6 +182,7 @@ type
     procedure RemoveListener(Listener: TResourceListener);
     { For sheets made here (from <style>). }
     procedure RequestImports(Sheet: TCssStyleSheet; Owner: TElement);
+    procedure SheetObjectRetiring(Item: TObject);
     { An element's image comes from Provider (not owned; nil: no longer). }
     procedure SetElementImageProvider(Element: TElement; Provider: TElementImageProvider);
     { A provider has new pixels for the layout to take. }
@@ -190,6 +197,8 @@ type
     property ChangedImageElement: TElement read FChangedImageElement;
     property OnImageNeeded: TImageNeededEvent read FOnImageNeeded write FOnImageNeeded;
     property OnImportsNeeded: TImportsNeededEvent read FOnImportsNeeded write FOnImportsNeeded;
+    property OnSheetObjectRetiring: TSheetObjectRetiringEvent read FOnSheetObjectRetiring
+      write FOnSheetObjectRetiring;
   end;
 
 { The document's resources, made when first asked for. }
@@ -599,6 +608,12 @@ procedure TDocumentResources.RequestImports(Sheet: TCssStyleSheet; Owner: TEleme
 begin
   if Assigned(FOnImportsNeeded) then
     FOnImportsNeeded(Sheet, Owner);
+end;
+
+procedure TDocumentResources.SheetObjectRetiring(Item: TObject);
+begin
+  if Assigned(FOnSheetObjectRetiring) then
+    FOnSheetObjectRetiring(Item);
 end;
 
 procedure TDocumentResources.SetElementImageProvider(Element: TElement; Provider: TElementImageProvider);

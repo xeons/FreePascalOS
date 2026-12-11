@@ -58,6 +58,10 @@ uses
 
 function DocumentUrlText(Document: TDocument): string;
 begin
+  { No document attached yet (a realm read at its start): a window's
+    first document is about:blank. }
+  if Document = nil then
+    Exit('about:blank');
   Result := Document.Url;
   if Result = '' then
     Result := 'about:blank';

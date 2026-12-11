@@ -78,6 +78,31 @@
   }
   internal.finishInterface(AbortController, "AbortController");
 
+  // addEventListener's signal option (DOM 2.7.3): no listener is added
+  // for a signal that is already aborted, and the listener is removed
+  // when the signal aborts. The engine's addEventListener does the rest.
+  const addListenerDescriptor = Object.getOwnPropertyDescriptor(EventTarget.prototype, "addEventListener");
+  const nativeAddListener = addListenerDescriptor.value;
+  addListenerDescriptor.value = {
+    addEventListener(type, callback, options) {
+      if (options === null || typeof options !== "object" || !("signal" in options))
+        return nativeAddListener.apply(this, arguments);
+      const signal = options.signal;
+      const state = signalData.get(signal);
+      if (state === undefined)
+        throw new TypeError("Failed to execute 'addEventListener' on 'EventTarget': member signal is not of type " +
+          "'AbortSignal'");
+      if (state.aborted) return undefined;
+      if (callback === null || callback === undefined) return nativeAddListener.apply(this, arguments);
+      const capture = Boolean(options.capture);
+      const target = this;
+      const result = nativeAddListener.apply(this, arguments);
+      state.algorithms.push(function () { target.removeEventListener(type, callback, capture); });
+      return result;
+    }
+  }.addEventListener;
+  Object.defineProperty(EventTarget.prototype, "addEventListener", addListenerDescriptor);
+
   // ---- Headers ----
 
   const forbiddenRequestHeaders = ["accept-charset", "accept-encoding", "access-control-request-headers",

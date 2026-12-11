@@ -692,6 +692,7 @@ uses
   Web.Paint.ScrollDamage,
   Web.Dom.Exceptions,
   Web.Layout.ScrollSnap,
+  Web.Layout.ViewportOverflow,
   Css.Keywords,
   Css.PropertyIds,
   Abi.SystemCalls,

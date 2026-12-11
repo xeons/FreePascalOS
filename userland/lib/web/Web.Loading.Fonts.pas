@@ -34,7 +34,8 @@
   load event, as the document's font set does.
 
   LoadFacesOf walks a sheet, its @media and @supports blocks and its
-  imports; LoadFace is for the style side to ask for one face when it
+  imports (a linked sheet once it and its imports are in, a <style>
+  element's when its imports are, or at once without any); LoadFace is for the style side to ask for one face when it
   is first used (the lazy way).
 }
 unit Web.Loading.Fonts;
@@ -90,6 +91,9 @@ type
     procedure LoadFace(Rule: TCssFontFaceRule; Sheet: TCssStyleSheet);
     { The sheet is going: its faces are dropped (loads cancelled). }
     procedure ForgetSheet(Sheet: TCssStyleSheet);
+    { A rule is going: its faces (an @font-face, or those inside a
+      grouping rule or an imported sheet) are dropped. }
+    procedure ForgetRule(Rule: TCssRule);
     function LoadingCount: Integer;
   end;
 
@@ -353,6 +357,34 @@ begin
       FFaces.Delete(Index);
     end;
   end;
+end;
+
+procedure TFontLoader.ForgetRule(Rule: TCssRule);
+var
+  Index: Integer;
+  Face: TFaceLoad;
+begin
+  if Rule is TCssFontFaceRule then
+  begin
+    for Index := FFaces.Count - 1 downto 0 do
+    begin
+      Face := TFaceLoad(FFaces[Index]);
+      if Face.Rule = Rule then
+      begin
+        if not Face.Done then
+          FContext.UndelayLoad;
+        Face.Free;
+        FFaces.Delete(Index);
+      end;
+    end;
+  end
+  else if Rule is TCssGroupingRule then
+  begin
+    for Index := 0 to High(TCssGroupingRule(Rule).Rules) do
+      ForgetRule(TCssGroupingRule(Rule).Rules[Index]);
+  end
+  else if (Rule is TCssImportRule) and (TCssImportRule(Rule).StyleSheet <> nil) then
+    ForgetSheet(TCssImportRule(Rule).StyleSheet);
 end;
 
 function TFontLoader.LoadingCount: Integer;

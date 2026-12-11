@@ -2423,15 +2423,24 @@ Script bindings (`Web.Bindings*`, `Web.Script*`):
       before its task runs (needs the engine to say)
 - [ ] document.open() replacing a loaded document; document.write from
       timers after loading (refused with NotSupportedError today)
-- [ ] Event handler scope (form and document in the scope chain: needs the
-      with statement or an environment hook in libjavascript), onerror's
-      five arguments, body/frameset handlers forwarding to the window
+- [x] Event handler scope: the element, its form owner and the document in
+      the scope chain (with statements, Web.Bindings.EventHandlers)
+- [ ] onerror's five arguments, body/frameset handlers forwarding to the
+      window (check what is left)
+- [ ] A form element's named access (form.q for <input name=q>, also seen
+      through a handler's scope)
 - [x] getComputedStyle from the style system; layout answers (offset*,
       client*, scroll*, getBoundingClientRect, elementFromPoint) through
       `TScriptLayout`
 - [x] Focus tracking (document.activeElement, Web.Dom.Focus's focusing
       steps from script and the input code)
-- [ ] AbortSignal for addEventListener's signal option
+- [x] AbortSignal for addEventListener's signal option (platform/50-fetch.js)
+- [x] The user's wheel and keys do not scroll a viewport whose overflow is
+      hidden (body { position: fixed; overflow: hidden } under a consent
+      dialog)
+- [ ] CNN's consent dialog: its dim overlay stopped partway down the
+      viewport (not reproduced with a page of its own; check on cnn.com in
+      QEMU now that the page underneath no longer scrolls)
 - [x] Typed arrays: TextEncoder.encode gives a Uint8Array (checked in the
       browser)
 - [x] Platform scripts (built-in JavaScript over natives): Performance,
@@ -2520,9 +2529,18 @@ Script bindings (`Web.Bindings*`, `Web.Script*`):
       into src frames)
 - [x] webbrowse: pointer input into src frames (hit tested through
       frames as the web view does; events in the frame's coordinates)
-- [ ] webbrowse: `location` read before a realm's document is attached
-      raises an access violation (seen from `--preload`, which runs at
-      context start)
+- [ ] hCaptcha's demo (2026-12): clicking the checkbox no longer freezes the
+      browser (QEMU, KVM: still responsive), but the challenge never shows:
+      getcaptcha answers with a challenge (its images and challenge.js load),
+      the challenge iframe's container stays at top -10000px and the widget
+      asks getcaptcha again about every second (api, api2, hcaptcha.com).
+      Next: follow the postMessage traffic between the challenge frame and
+      the page (--preload) to see which step the widget takes as a failure
+- [x] webbrowse: `location` read before a realm's document is attached
+      raised an access violation (seen from `--preload`): the location
+      readers take a missing document or navigable as about:blank (not
+      reproduced since; --preload on hCaptcha's demo and on frames made,
+      removed and remade reads every realm's location)
 - [x] hCaptcha's challenge showed no selection on clicked tiles and
       looked translucent: CSS transitions in an iframe's document never
       moved on (only the top-level layout was advanced each frame), so
@@ -2560,9 +2578,10 @@ Script bindings (`Web.Bindings*`, `Web.Script*`):
       kept for the engine's events, unhandled rejections on the console
 - [x] Event lifetime: engine events released, not freed (the DuckDuckGo
       crash); events hold only node targets
-- [ ] Pascal exceptions raised inside the interpreter loop (by built-ins)
-      are not turned into JavaScript errors; a stray one unwinds past the
-      script's frames
+- [x] Pascal exceptions raised inside the interpreter loop (by built-ins)
+      become JavaScript errors at the faulting instruction (Run catches
+      them around RunLoop; EJsError throws the original value; webcontent
+      logs the back trace); JavaScriptTest's TestPascalExceptions
 - [x] Brotli and zstd content codings (Accept-Encoding offers gzip,
       deflate, br and zstd)
 - [ ] Google search: the challenge runs (its token equals Firefox's for
@@ -2639,9 +2658,10 @@ Script bindings (`Web.Bindings*`, `Web.Script*`):
       removes its own iframe), and closed frames' listeners, timers,
       handlers, messages, module results and jobs no longer enter it
       (TJsRealm.CanEnter); frames-closing.js and TestDetachedRealm
-- [ ] crypto.subtle.digest raises a range-check error when the web
-      library is built with -Cr (seen under JS_GC_STRESS with a -Cr -Ct
-      WebScriptTest build; the normal build has no range checks there)
+- [x] crypto.subtle.digest raised a range-check error when the web
+      library was built with -Cr: the SHA compression functions now wrap
+      without range checks; a -Cr -Ct WebScriptTest under JS_GC_STRESS
+      passes, and platform.js checks SHA-1/384/512, empty input and views
 - [ ] Workers left: module workers, push messages and notifications
       (needs a push service), Background Sync, openWindow/focus (need
       notification clicks), WindowClient.navigate resolving to the new
@@ -2779,16 +2799,14 @@ Script bindings (`Web.Bindings*`, `Web.Script*`):
 - [ ] Web view: drawing a field's selection, dragging the bars of inner
       scroll containers, drag and drop, IME
 - [ ] Web view: lazy images near the viewport, animated images, printing
-- [ ] Browser network service: a renderer that ends tears down its
-      fetches on the single IPC thread (`WebView.ContentIo.EndProcess`
-      frees `Process.Network`, which waits for its fetch threads), and
-      connecting, DNS and handshakes cannot be cancelled, so a crashed
-      renderer can hold up delivery to every other one for up to the
-      connect timeout; move that teardown off the IPC thread
-- [ ] TLS: the record layer has no lock of its own; an HTTP/2 reader
-      thread answering a TLS 1.3 KeyUpdate (or sending an alert) while
-      another thread writes under the HTTP/2 write lock can corrupt that
-      connection
+- [x] Browser network service: a renderer that ends is torn down off
+      the IPC thread (`WebView.ContentTeardown`: its network part, whose
+      fetch threads may sit in a lookup, connect or handshake, and the
+      reaping), so a crashed renderer no longer holds up the others
+- [ ] Cancelling a fetch that is looking a name up, connecting or in a
+      TLS handshake (it runs to its timeout on its thread)
+- [x] TLS: the record layer has a write lock of its own (records, alerts
+      and a KeyUpdate's answer with its key switch); TlsTest.Concurrency
 - [x] Web view: what the Firefox 3.6 chrome needs - session history lists,
       going several entries at once and session restore across processes,
       find with wrap and match count and highlight all, Page Info, context
@@ -2859,10 +2877,12 @@ Script bindings (`Web.Bindings*`, `Web.Script*`):
 - [x] A metric-compatible sans-serif: sans-serif, Arial and Helvetica are
       Liberation Sans (fonts.conf), Times New Roman Liberation Serif,
       Courier New and monospace Liberation Mono
-- [ ] details: the summary's activation behavior in the DOM (a script's
-      summary.click() does nothing; libwebview's ActOnClick toggles on a
-      user's click), and the default summary of a details without one
-- [ ] A NodeIterator moved when the node it rests on is removed
+- [x] details: the summary's activation behavior in the DOM (summary.click()
+      toggles its details; Web.Bindings.HtmlElements)
+- [ ] details: the default summary of a details without one; the toggle
+      event fires at once rather than from a task
+- [x] A NodeIterator moved when the node it rests on is removed (a live
+      Range before the reference node, platform/71-traversal.js)
 - [ ] Parse large scripts off the GUI thread (Wikipedia's 790 KB module
       bundle holds the window about 7 s under TCG, half of it parsing)
 - [x] YouTube's front page renders (logged out: masthead, guide icons, "Try
@@ -2889,13 +2909,14 @@ Script bindings (`Web.Bindings*`, `Web.Script*`):
       display: none and for pseudo-elements
 - [ ] Web Audio (window.AudioContext): YouTube shows its voice search button
       only with it
-- [ ] @font-face in `<style>` sheets: never loaded (only linked sheets reach
-      the font loader through SheetReady; DocumentSheets asks for imports
-      only); needs the loader told when an inline sheet is retired
-      (TFontLoader keeps the rule and sheet) before it can load them
-- [ ] getComputedStyle: display of flex and grid items is not blockified in
-      the computed value (layout blockifies the boxes); top/left/right/bottom
-      of positioned boxes are not resolved to px
+- [x] @font-face in `<style>` sheets is loaded (DocumentSheets asks for a
+      sheet with @import or @font-face; the loader hears when an inline
+      sheet or rule is retired: OnSheetObjectRetiring); WebLoadTest's
+      render checks
+- [x] getComputedStyle: display of flex and grid items is blockified in the
+      computed value (Css.StyleCompute, BlockifiesChildren); WebLayoutTest
+- [ ] getComputedStyle: top/left/right/bottom of positioned boxes are not
+      resolved to px
 - [ ] filter: drop-shadow() and url() references are not drawn
 - [ ] text-overflow: the start side value, and ellipses in right-to-left
       lines; line clamping over block children (only a clamped box's own
@@ -2903,10 +2924,13 @@ Script bindings (`Web.Bindings*`, `Web.Script*`):
 - [ ] A web font's TrueType face looks condensed next to the installed one
       at text sizes (the autohinter's blue zones from Google's Roboto v51
       TTF): seen on YouTube's title when the web face was matched first
-- [ ] Inline style serialization keeps colours as specified (red, not
-      rgb(255, 0, 0)); overflow-x/y computed values (visible becomes auto
-      beside scroll)
-- [ ] innerText skips what is not rendered (script and style text shows up)
+- [x] Inline style serialization of colours matches browsers (keywords as
+      written, lowercased; hex and hsl() as rgb()); checked in WebScriptTest.
+      overflow-x/y computed values: visible becomes auto and clip hidden
+      beside a scrolling axis (Css.StyleCompute)
+- [x] innerText skips what is never rendered (script, style, noscript,
+      template) and gives br as a line break; elements hidden by author CSS
+      (display: none) still count, as innerText does not ask the layout yet
 - [ ] Wikipedia's TOC and menus as with JS (check in the browser)
 - [x] DuckDuckGo: typing in the search box (suggestions from /ac/), Enter,
       the results page (main and html.duckduckgo.com/html/, whose late
@@ -2921,8 +2945,10 @@ Script bindings (`Web.Bindings*`, `Web.Script*`):
       error)
 - [x] Transforms beyond translation (scale, rotate, skew) in painting and
       hit testing; CSS animations and transitions in the web view's frames
-- [ ] Large pages in QEMU need the kernel's growable address-space region
-      table (1024 regions run out on Wikipedia's Linux article)
+- [x] Large pages in QEMU need the kernel's growable address-space region
+      table (1024 regions run out on Wikipedia's Linux article): done by
+      the region tree (65536 regions by default); Wikipedia's Linux article
+      loads and scrolls to its end under a wheel storm in QEMU (KVM, 2 GB)
 - [ ] Interruptible style and layout (a first layout of a long page is one
       piece of work on the GUI thread)
 - [x] Browser process model: pages in content processes (/bin/webcontent),

@@ -473,7 +473,10 @@ read, so each must cost what the change touched, not the page:
   not clip, and the viewport shows no bar along an axis it makes hidden
   (`body { overflow-y: scroll }` over a page of positioned boxes is a
   scroll bar, not a body 0 px tall clipping everything, as YouTube's
-  page was).
+  page was). Nor does the user scroll the viewport along that axis (the
+  web view's wheel, keys and ScrollBy, a frame view's ScrollViewportBy):
+  a consent dialog that sets the body's overflow to hidden keeps the page
+  still; scripts still scroll it.
 
 `Web.Layout.Dump` writes the layout tree as text (box kind, element,
 border box in document coordinates, lines and fragments) for the tests.
@@ -802,9 +805,13 @@ results to styling and layout without either knowing the other:
   or gives a new image (laid out again as any image). A canvas drawn a
   thousand times between two frames is copied once.
   `ForgetElementImageProvider` when the provider goes.
-- @font-face rules of `<style>` sheets are not loaded yet (only those of
-  linked sheets and their imports reach the font loader through
-  `SheetReady`): see TODO.md.
+- @font-face rules of `<style>` sheets load as linked sheets' do: a
+  sheet parsed with @import or @font-face rules anywhere in it goes to
+  `LoadImportsOf` (`OnImportsNeeded`), which hands it to `SheetReady`
+  once its imports are in (at once without any). When the sheet or a
+  rule leaves (a new text, CSSOM deleteRule, the element removed),
+  `OnSheetObjectRetiring` tells the loader before it is freed: its
+  import loads stop and its faces are forgotten.
 - `FreeDocumentResources(Document)` when the document goes.
 
 The sink that fills them is `TLayoutResourceSink`

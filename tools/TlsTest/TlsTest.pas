@@ -25,7 +25,8 @@
         key schedule, transcript, records and Finished messages, and
         HelloRetryRequest (RFC 8448's transcript, and the client against
         a scripted server), resumption (RFC 8448 sections 3 and 4) and
-        the session cache, TLS 1.2 answers, and the fixtures
+        the session cache, a reader answering KeyUpdates while
+        another thread writes, TLS 1.2 answers, and the fixtures
         make-fixtures.py made: name constraints, Ed25519 and P-521
         chains, OCSP responses, the TLS 1.2 PRF.
     TlsTest --connect PORT SERVER-NAME TRUST-FILE [CIPHER-SUITE] [--no-verify]
@@ -40,9 +41,13 @@ program TlsTest;
 {$H+}
 
 uses
+  {$ifdef unix}
+  cthreads,
+  {$endif}
   SysUtils,
   TestChecks,
   TlsTest.Certificates,
+  TlsTest.Concurrency,
   TlsTest.Interop,
   TlsTest.Fixtures,
   TlsTest.KeySchedule,
@@ -93,6 +98,7 @@ begin
   TestRetryExchange;
   TestRfc8448Resumption;
   TestSessionCache;
+  TestConcurrentKeyUpdates;
   TestTestCertificates(ParamStr(1));
   TestCertificateSummaries(ParamStr(1));
   TestBundleSummaries(ParamStr(2));

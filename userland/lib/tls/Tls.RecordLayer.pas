@@ -40,7 +40,8 @@
   keys (EnsureNoBufferedHandshake).
 
   Writing: data goes out in records of at most 2^14 bytes, sealed with
-  the write keys when they are set.
+  the write keys when they are set, under the connection's WriteLock
+  (a reader thread may send an alert while another thread writes).
 
   In QUIC mode (Options.Quic) there are no records: handshake bytes go
   to and come from the QUIC connection at the current encryption level,
@@ -437,16 +438,21 @@ begin
     Exit(Connection^.Options.Quic^.SendHandshake(Connection^.Options.Quic^.Context, Connection^.QuicWriteLevel,
       Data, Length));
   end;
-  repeat
-    Take := Length;
-    if Take > MaximumPlaintextLength then
-      Take := MaximumPlaintextLength;
-    Result := SendOneRecord(Connection, ContentType, Data, Take);
-    if Result <> TlsErrorNone then
-      Exit;
-    Data := Data + Take;
-    Length := Length - Take;
-  until Length = 0;
+  EnterCriticalSection(Connection^.WriteLock);
+  try
+    repeat
+      Take := Length;
+      if Take > MaximumPlaintextLength then
+        Take := MaximumPlaintextLength;
+      Result := SendOneRecord(Connection, ContentType, Data, Take);
+      if Result <> TlsErrorNone then
+        Exit;
+      Data := Data + Take;
+      Length := Length - Take;
+    until Length = 0;
+  finally
+    LeaveCriticalSection(Connection^.WriteLock);
+  end;
 end;
 
 procedure SendAlert(Connection: PTlsConnection; Description: LongInt);
@@ -467,7 +473,12 @@ begin
   else
     Alert[0] := 2;
   Alert[1] := Byte(Description);
-  SendOneRecord(Connection, ContentAlert, @Alert[0], 2);
+  EnterCriticalSection(Connection^.WriteLock);
+  try
+    SendOneRecord(Connection, ContentAlert, @Alert[0], 2);
+  finally
+    LeaveCriticalSection(Connection^.WriteLock);
+  end;
 end;
 
 function SendChangeCipherSpec(Connection: PTlsConnection): LongInt;

@@ -86,6 +86,12 @@ data.style = "width: 3px";
 check("style PutForwards to cssText", data.style.width === "3px");
 data.style.color = "not a color";
 check("an invalid value is ignored", data.style.color === "");
+var serialized = [];
+["RED", "#ff0000", "#f008", "hsl(120, 100%, 50%)", "transparent"].forEach(function (c) {
+  data.style.color = c; serialized.push(data.style.color);
+});
+check("declared colours serialize as browsers do (keywords lowercase, the rest rgb())",
+  serialized.join(";") === "red;rgb(255, 0, 0);rgba(255, 0, 0, 0.533);rgb(0, 255, 0);transparent");
 
 check("text node data", document.createTextNode("abc").length === 3);
 var text = document.createTextNode("hello world");
@@ -170,6 +176,25 @@ var found = [];
 for (var textNode = texts.nextNode(); textNode; textNode = texts.nextNode()) found.push(textNode.data);
 check("NodeIterator with an acceptNode object", found.join() === "a,b,i" && texts.previousNode().data === "i" &&
   texts.pointerBeforeReferenceNode === true && texts instanceof NodeIterator);
+// The pre-removing steps: removing the reference node (or an ancestor of
+// it) moves the iterator to the node before it, or after it while the
+// pointer is before the reference.
+var removalRoot = document.createElement("div");
+removalRoot.innerHTML = "<a></a><b><u></u></b><i></i><s></s>";
+var moving = document.createNodeIterator(removalRoot, NodeFilter.SHOW_ELEMENT);
+moving.nextNode(); moving.nextNode(); moving.nextNode(); moving.nextNode();
+var movedTo = [moving.referenceNode.tagName];
+removalRoot.querySelector("b").remove();
+movedTo.push(moving.referenceNode.tagName + moving.pointerBeforeReferenceNode);
+moving.previousNode(); moving.nextNode();
+var beforeI = moving.nextNode();
+moving.previousNode();
+removalRoot.querySelector("i").remove();
+movedTo.push(beforeI.tagName + ">" + moving.referenceNode.tagName + moving.pointerBeforeReferenceNode);
+removalRoot.querySelector("s").remove();
+movedTo.push(moving.referenceNode.tagName + moving.pointerBeforeReferenceNode + moving.nextNode());
+check("a NodeIterator moves when its reference node is removed (" + movedTo.join() + ")",
+  movedTo.join() === "U,Afalse,I>Strue,Afalsenull");
 
 // XPath (document.evaluate over libweb's XPath 1.0).
 var xpathRoot = document.createElement("div");

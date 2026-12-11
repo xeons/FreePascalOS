@@ -213,6 +213,9 @@ begin
   for Index := 0 to FProcesses.Count - 1 do
   begin
     Process := TContentProcess(FProcesses[Index]);
+    { A teardown still running has it (the system reclaims it). }
+    if Process.TearingDown then
+      Continue;
     if Process.ProcessHandle >= 0 then
       CloseHandle(Process.ProcessHandle);
     Process.Free;

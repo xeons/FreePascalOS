@@ -23,6 +23,19 @@ in the int32 range are kept as integers so loops and indexing take
 integer paths. A routine that has thrown returns `JsException`; the
 thrown value waits in the runtime (no Pascal exception per JS throw).
 
+**Pascal exceptions under a script** (a built-in's range check, a host
+callback's fault) are caught where the interpreter loop is entered
+(`TJsInterpreterRealm.Run` around `RunLoop`): the run depth and the
+temporary roots go back to their entry values and the exception is
+thrown to the script at the instruction the topmost frame stands on, so
+its catch and finally blocks see it. An `EJsError` (a host call that let
+a script's exception out) throws the original value again, keeping a
+termination uncatchable; an `EOutOfMemory` goes on to the embedder;
+anything else is an InternalError naming the Pascal class, and
+`Js.Runtime.PascalExceptionReporter` is told first (webcontent prints the
+back trace for scripts/symbolize.py). The guard costs one exception
+frame per entry into the loop (about 5 ns per call from Pascal).
+
 **Strings** (`Js.Strings`) are immutable UTF-16 sequences stored with one
 byte per unit when Latin-1 and two otherwise; concatenations longer than
 40 units make ropes, flattened (iteratively, never recursively) on first
