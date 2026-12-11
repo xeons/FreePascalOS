@@ -30,10 +30,14 @@
   ratio; video, canvas, iframe, embed and object without one are 300 by
   150; an img without its image is 0 by 0 (the attributes' width and
   height arrive as presentational hints). The engine-drawn controls
-  have the sizes of their fonts: a text field of size characters, a
-  textarea of cols by rows, 13 pixel check boxes and radio buttons,
-  meters and ranges. Used sizes keep the ratio when only one side is
-  given and when min/max sizes clamp an auto size.
+  have the sizes of their fonts, as Firefox gives them: a text field of
+  size characters and a textarea of cols by rows (a character the
+  font's average width or its zero's, whichever is wider, rounded up to
+  a pixel, and for proportional fonts a slop of the widest advance, at
+  most two characters, less 4 px), 14 pixel check boxes and radio
+  buttons, meters 5em by 1em, progress bars 10em by 1em and ranges 12em
+  by 1.3em. Used sizes keep the ratio when only one side is given and
+  when min/max sizes clamp an auto size.
 }
 unit Web.Layout.Replaced;
 
@@ -80,17 +84,41 @@ begin
     TElement(Box.Node).IsHtmlElement(AtomObject));
 end;
 
+{ The width of Columns characters of a text field or textarea in Font. }
+function CharacterColumnsWidth(Font: TTextFont; Columns: Integer): Single;
+var
+  CharacterWidth, Slop: Double;
+begin
+  CharacterWidth := Ceil(Max(Font.AdvanceOf(Ord('0')), Font.AverageCharWidth) - 0.05);
+  if CharacterWidth < 1 then
+    CharacterWidth := 1;
+  Result := Columns * CharacterWidth;
+  { Room for wide characters in a proportional font (small sizes stay
+    usable). }
+  if Font.MaximumAdvance - CharacterWidth > 1 then
+  begin
+    Slop := Round(Max(0, Min(Font.MaximumAdvance, 2 * CharacterWidth) - 4));
+    Result := Result + Slop;
+  end;
+end;
+
+function IsProgressElement(Box: TReplacedBox): Boolean;
+begin
+  Result := (Box.Node <> nil) and Box.Node.IsElement and TElement(Box.Node).IsHtml and
+    (TElement(Box.Node).LocalName = 'progress');
+end;
+
 procedure UpdateIntrinsicSize(Box: TReplacedBox);
 var
   Scalable: TScalableImage;
   Font: TTextFont;
-  CharacterWidth, LineHeight: Single;
+  LineHeight, Em: Single;
 begin
   Box.HasIntrinsicWidth := False;
   Box.HasIntrinsicHeight := False;
   Box.IntrinsicRatio := 0;
   Font := TextFontOf(Box.Style);
-  CharacterWidth := Font.AdvanceOf(Ord('0'));
+  Em := Box.Style.Value(cpFontSize)^.Number;
   LineHeight := Font.Ascent + Font.Descent;
   case Box.ControlKind of
     ControlImage:
@@ -143,7 +171,7 @@ begin
       end;
     ControlTextField:
       begin
-        Box.IntrinsicWidth := AttributeNumber(Box, 'size', 20) * CharacterWidth;
+        Box.IntrinsicWidth := CharacterColumnsWidth(Font, AttributeNumber(Box, 'size', 20));
         { A line of text: the line-height when one is given (as other
           browsers do), else the font's height. }
         if Box.Style.Value(cpLineHeight)^.Kind = cvKeyword then
@@ -155,29 +183,31 @@ begin
       end;
     ControlTextArea:
       begin
-        Box.IntrinsicWidth := AttributeNumber(Box, 'cols', 20) * CharacterWidth;
+        Box.IntrinsicWidth := CharacterColumnsWidth(Font, AttributeNumber(Box, 'cols', 20));
         Box.IntrinsicHeight := AttributeNumber(Box, 'rows', 2) * UsedLineHeight(Box.Style);
         Box.HasIntrinsicWidth := True;
         Box.HasIntrinsicHeight := True;
       end;
     ControlCheckbox, ControlRadio:
       begin
-        Box.IntrinsicWidth := 13;
-        Box.IntrinsicHeight := 13;
+        Box.IntrinsicWidth := 14;
+        Box.IntrinsicHeight := 14;
         Box.HasIntrinsicWidth := True;
         Box.HasIntrinsicHeight := True;
       end;
     ControlMeter:
       begin
-        Box.IntrinsicWidth := 80;
-        Box.IntrinsicHeight := 16;
+        Box.IntrinsicWidth := 5 * Em;
+        if IsProgressElement(Box) then
+          Box.IntrinsicWidth := 10 * Em;
+        Box.IntrinsicHeight := Em;
         Box.HasIntrinsicWidth := True;
         Box.HasIntrinsicHeight := True;
       end;
     ControlRange:
       begin
-        Box.IntrinsicWidth := 129;
-        Box.IntrinsicHeight := 16;
+        Box.IntrinsicWidth := 12 * Em;
+        Box.IntrinsicHeight := Round(1.3 * Em);
         Box.HasIntrinsicWidth := True;
         Box.HasIntrinsicHeight := True;
       end;

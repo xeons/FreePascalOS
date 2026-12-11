@@ -1266,9 +1266,24 @@ specifications decide). The categories, largest first:
    pixel. WPT css-tables went from 172 to 197 of 315 tests passing
    (reftests 114 to 122 of 172).
 8. **Form controls**: intrinsic sizes of text inputs, selects,
-   textareas, meters and progress bars differ from Firefox's by up to
+   textareas, meters and progress bars differed from Firefox's by up to
    40 px (reference page replaced-forms), and a details element without
-   a summary shows nothing where HTML gives it a "Details" summary.
+   a summary showed nothing where HTML gives it a "Details" summary.
+   Fixed: a text field or textarea is its columns of a character the
+   font's average width (OS/2) or its zero's, whichever is wider,
+   rounded up to a pixel, plus for proportional fonts a slop of the
+   widest advance (at most two characters) less 4 px, as Gecko's text
+   control frame measures (20, 5 and 1 columns of Liberation Sans at
+   13.333 and 20 px: Firefox's widths exactly); buttons have 4 px
+   padding, a submit button says "Submit Query", check boxes and radio
+   buttons are 14 px with Firefox's margins, meters 5em by 1em,
+   progress bars 10em by 1em, ranges 12em by 1.3em, colour inputs 64 by
+   32, selects a 2 px border and 4 px padding, textareas monospace; a
+   details element without a summary gets an anonymous one with the
+   disclosure triangle and "Details". Left: a select is as wide as its
+   selected option, not its widest, its arrow narrower than Firefox's
+   18 px; list box selects (multiple, size) are one line; textareas
+   lack Firefox's scroll bar allowance; file and date inputs.
 9. **Missing features**, by WPT failures (tools/WptRun/expectations):
    css-grid 1297 (grid-lanes 809, abspos 122, alignment 118, subgrid
    75), css-text 1186 (white-space 359, i18n 147, text-transform 90),

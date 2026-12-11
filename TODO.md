@@ -2694,11 +2694,15 @@ Script bindings (`Web.Bindings*`, `Web.Script*`):
         guesses do, not every column interpolated at once (done:
         Web.Layout.TableColumns, with percentage columns, merged empty
         columns and empty tables; css-tables 172 to 197 passing)
-  - [ ] Form control intrinsic sizes as Firefox's: text inputs (20
-        characters of the font), selects, textareas (cols and rows),
-        meter and progress, checkboxes 13 against 14 px
-        (reference page replaced-forms)
-  - [ ] A details element with no summary gets HTML's default
+  - [x] Form control intrinsic sizes as Firefox's: text inputs (20
+        characters of the font), textareas (cols and rows), buttons,
+        meter, progress, range, colour, checkboxes 14 px (done: see
+        web-layout.md, "Rendering audit against Firefox")
+  - [ ] Selects as wide as their widest option with Firefox's 18 px
+        arrow at the right edge; list box selects (multiple, size)
+        showing their rows; textareas' scroll bar allowance; file and
+        date inputs as Firefox lays them out
+  - [x] A details element with no summary gets HTML's default
         "Details" summary
   - [ ] Legacy presentational sizes: `<font size>` steps and `<hr>`
         (reference page legacy-overflow: 2 to 18 px off)

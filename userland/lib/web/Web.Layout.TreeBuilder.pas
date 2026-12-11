@@ -80,6 +80,7 @@ type
       Flag: TBoxFlag);
     procedure AddMarker(Parent: TLayoutBox; Element: TElement);
     procedure AddControlContent(Box: TLayoutBox; Element: TElement);
+    procedure AddDefaultSummary(Parent: TLayoutBox; Details: TElement);
     procedure FixUpBlockContainer(Box: TLayoutBox);
     procedure FixUpFlexContainer(Box: TLayoutBox);
     procedure FixUpTable(Box: TLayoutBox);
@@ -502,7 +503,7 @@ begin
     if Element.HasAttributeAtom(AtomValue) then
       Value := Element.AttributeValueOf(AtomValue)
     else if InputType = 'submit' then
-      Value := 'Submit'
+      Value := 'Submit Query'
     else if InputType = 'reset' then
       Value := 'Reset'
     else if InputType = 'file' then
@@ -520,7 +521,7 @@ begin
     if (Index >= 0) and (Index <= High(Options)) then
       Value := Trim(DescendantTextContent(Options[Index]));
     if Box.Style.Keyword(cpAppearance) <> kwNone then
-      Value := Value + ' '#$E2#$96#$BE
+      Value := Value + ' '#$E2#$96#$BE#$C2#$A0
     else if Value = '' then
       Value := ' ';
   end
@@ -658,11 +659,37 @@ begin
     Result := Result.NextSibling;
 end;
 
+{ A details element without a summary child gets HTML's default one:
+  a block with the disclosure triangle and "Details". }
+procedure TBoxTreeBuilder.AddDefaultSummary(Parent: TLayoutBox; Details: TElement);
+const
+  ClosedTriangle = #$E2#$96#$B8' ';
+  OpenTriangle = #$E2#$96#$BE' ';
+var
+  Box: TLayoutBox;
+  Text: TTextBox;
+begin
+  Box := TLayoutBox.Create(bkBlock, nil, AnonymousStyleFor(Parent.Style));
+  Box.Flags := Box.Flags + [bfAnonymous, bfChildrenInline];
+  Text := TTextBox.Create(bkText, nil, Box.Style);
+  Text.Flags := Text.Flags + [bfInlineLevel, bfAnonymous];
+  Text.IsGenerated := True;
+  if Details.HasAttribute('open') then
+    Text.GeneratedText := OpenTriangle + 'Details'
+  else
+    Text.GeneratedText := ClosedTriangle + 'Details';
+  Box.AppendChild(Text);
+  Parent.AppendChild(Box);
+end;
+
 procedure TBoxTreeBuilder.AddChildrenOf(Parent: TLayoutBox; Node: TNode);
 var
   Child: TNode;
   Cursor: TFlatTreeCursor;
 begin
+  if Node.IsElement and TElement(Node).IsHtmlElement(AtomDetails) and (FirstSummaryOf(Node) = nil) and
+     (Parent.Kind = bkBlock) then
+    AddDefaultSummary(Parent, TElement(Node));
   if IsClosedDetails(Node) then
   begin
     Child := FirstSummaryOf(Node);
