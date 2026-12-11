@@ -338,18 +338,11 @@ begin
     FireSimpleEvent(Element, 'change', True);
   end;
   { A summary's activation behavior: its details opens or closes (as a
-    user's click does in libwebview's ActOnClick). }
+    user's click does in libwebview's ActOnClick); the open attribute's
+    change queues the toggle event. }
   Details := DetailsSummarized(Element);
   if Details <> nil then
-  begin
-    Details.Retain;
-    try
-      Details.ToggleAttribute('open');
-      FireSimpleEvent(Details, 'toggle', False);
-    finally
-      Details.Release;
-    end;
-  end;
+    Details.ToggleAttribute('open');
 end;
 
 function HTMLOrSVGElement_focus(var Call: TBindingCall): TJsValue;

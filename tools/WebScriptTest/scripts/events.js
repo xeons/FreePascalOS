@@ -200,12 +200,32 @@ check("an event handler sees the element, its form and the document (" + window.
 scopeForm.remove();
 
 // A summary's activation behavior: click() opens and closes its details.
-var clickedDetails = document.createElement("details"), toggles = 0;
+var clickedDetails = document.createElement("details"), toggles = [];
 clickedDetails.innerHTML = "<summary><span>s</span></summary><summary id=second></summary>body";
-clickedDetails.addEventListener("toggle", function () { toggles++; });
+clickedDetails.addEventListener("toggle", function (event) {
+  toggles.push(event.constructor.name + ":" + event.oldState + ">" + event.newState + ":" + event.isTrusted);
+});
 clickedDetails.querySelector("span").click();
 var openedByClick = clickedDetails.open;
 clickedDetails.querySelector("summary").click();
 clickedDetails.querySelector("#second").click();
-check("summary.click() toggles its details (only the first summary)", openedByClick && !clickedDetails.open &&
-  toggles === 2);
+check("summary.click() toggles its details (only the first summary)", openedByClick && !clickedDetails.open);
+
+// The toggle event comes from a task, one for changes made in one task
+// (the details toggle task tracker keeps the first old state).
+check("toggle is not fired synchronously", toggles.length === 0);
+runTimers();
+check("opening and closing in one task fires one toggle (" + toggles.join(",") + ")",
+  toggles.join(",") === "ToggleEvent:closed>closed:true");
+toggles = [];
+clickedDetails.open = true;
+runTimers();
+clickedDetails.removeAttribute("open");
+clickedDetails.setAttribute("open", "");
+clickedDetails.setAttribute("open", "again");
+runTimers();
+check("the open attribute's presence fires toggle (" + toggles.join(",") + ")",
+  toggles.join(",") === "ToggleEvent:closed>open:true,ToggleEvent:open>open:true");
+var made = new ToggleEvent("toggle", { oldState: "open", newState: "closed" });
+check("ToggleEvent's constructor", made.oldState === "open" && made.newState === "closed" &&
+  new ToggleEvent("x").newState === "");

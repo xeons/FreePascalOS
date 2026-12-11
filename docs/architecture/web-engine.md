@@ -1147,6 +1147,16 @@ focusout, focus and focusin carrying relatedTarget); focus(), blur(),
 document.activeElement and the web view all go through it, and the
 view follows the document (`FocusChanged`).
 
+**The details element.** A summary's activation behavior (the user's
+click in the web view, a script's click()) only toggles the details'
+open attribute. The attribute changed steps (`TScriptDocumentObserver.
+AttributeChanged`) hand each change of the attribute's presence to
+`platform/79-details.js`, which queues a task firing a ToggleEvent
+(oldState, newState); a change while one is queued cancels it and the
+new one keeps its old state, so opening and closing in one task fires
+one toggle ("closed" to "closed"), as HTML's details toggle task
+tracker says. The name attribute's exclusive groups are not done.
+
 The user agent is `Mozilla/5.0 (X11; FreePascalOS x86_64)
 AppleWebKit/537.36 (KHTML, like Gecko) libweb/1.0 Safari/537.36`
 (aarch64 on ARM; `WebView.Network`, the script environment's default

@@ -2908,8 +2908,10 @@ Script bindings (`Web.Bindings*`, `Web.Script*`):
       Courier New and monospace Liberation Mono
 - [x] details: the summary's activation behavior in the DOM (summary.click()
       toggles its details; Web.Bindings.HtmlElements)
-- [ ] details: the default summary of a details without one; the toggle
-      event fires at once rather than from a task
+- [ ] details: the default summary of a details without one; the name
+      attribute's exclusive groups
+- [x] details: the toggle event (a ToggleEvent) comes from a task queued
+      by the open attribute's changes, one per task (platform/79-details.js)
 - [x] A NodeIterator moved when the node it rests on is removed (a live
       Range before the reference node, platform/71-traversal.js)
 - [ ] Parse large scripts off the GUI thread (Wikipedia's 790 KB module
