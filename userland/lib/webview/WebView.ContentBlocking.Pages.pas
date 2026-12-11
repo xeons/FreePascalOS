@@ -146,6 +146,8 @@ uses
   Css.MediaQueries,
   Web.ScriptEnvironment,
   Web.Script.PageScripting,
+  Web.Script.IsolatedWorlds,
+  ContentBlocking.Scriptlets,
   ContentBlocking.CosmeticMatcher,
   ContentBlocking.Hostnames,
   ContentBlocking.Events,
@@ -537,12 +539,22 @@ begin
   Inc(ScriptletInjectionCount);
 end;
 
+{ uBO's isolated-world scriptlets: in the page's isolated world
+  (Web.Script.IsolatedWorlds), before the page's scripts. }
+procedure RunIsolatedScriptlets(Context: TBindingContext; const Code: string);
+var
+  ErrorText: string;
+begin
+  RunInIsolatedWorld(Context, Code, '<content blocker>', ErrorText);
+  Inc(ScriptletInjectionCount);
+end;
+
 procedure PageContextStarted(Context: TBindingContext);
 var
   Blocker: TContentBlocker;
   Filters: TPageFilters;
   NoSpecific: Boolean;
-  Code, PageUrl: string;
+  Code, IsolatedCode, PageUrl: string;
   Index: Integer;
   Watched: Boolean;
   Source: TBindingContext;
@@ -556,9 +568,13 @@ begin
   if not Blocker.PageFiltersFor(PageUrl, AncestorHostnamesOf(Source), Filters, NoSpecific) then
     Exit;
   Code := Blocker.ScriptletCodeFor(Filters);
-  if Code <> '' then
+  IsolatedCode := Blocker.ScriptletCodeFor(Filters, ScriptletWorldIsolated);
+  if (Code <> '') or (IsolatedCode <> '') then
   begin
-    RunScriptlets(Context, Code);
+    if Code <> '' then
+      RunScriptlets(Context, Code);
+    if IsolatedCode <> '' then
+      RunIsolatedScriptlets(Context, IsolatedCode);
     for Index := 0 to High(Filters.Scriptlets) do
       Blocker.ReportApplied(EventScriptlet, PageUrl, '##+js(' + Filters.Scriptlets[Index] + ')');
   end;

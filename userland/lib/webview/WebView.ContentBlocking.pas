@@ -61,6 +61,7 @@ uses
   ContentBlocking.Firewall,
   ContentBlocking.Events,
   ContentBlocking.CosmeticMatcher,
+  ContentBlocking.Scriptlets,
   ContentBlocking.Resources;
 
 const
@@ -160,7 +161,7 @@ type
       as uBO tells them). True: close the opener. }
     function JudgePopunder(const OpenerUrl, PopupUrl: string): Boolean;
     { The script running the page's scriptlets ('' for none). }
-    function ScriptletCodeFor(constref Filters: TPageFilters): string;
+    function ScriptletCodeFor(constref Filters: TPageFilters; World: TScriptletWorld = ScriptletWorldMain): string;
     property Image: TFilterImage read FImage;
     property Enabled: Boolean read FEnabled write FEnabled;
     property BlockedCount: Int64 read FBlockedCount;
@@ -235,7 +236,6 @@ uses
   Css.Parser,
   ContentBlocking.Hostnames,
   ContentBlocking.Modifiers,
-  ContentBlocking.Scriptlets,
   WebView.ProceduralHiding,
   WebView.BlockedElements,
   WebView.ContentBlocking.Responses;
@@ -689,7 +689,7 @@ begin
     FOnNotice(Url, OpenerUrl, RequestPopup, Result, Event.Filter);
 end;
 
-function TContentBlocker.ScriptletCodeFor(constref Filters: TPageFilters): string;
+function TContentBlocker.ScriptletCodeFor(constref Filters: TPageFilters; World: TScriptletWorld): string;
 var
   Calls: TScriptletCalls;
   Index: Integer;
@@ -705,7 +705,7 @@ begin
   end;
   EnterCriticalSection(FLock);
   try
-    Result := AssembleScriptlets(FCatalog, Calls);
+    Result := AssembleScriptlets(FCatalog, Calls, World);
   finally
     LeaveCriticalSection(FLock);
   end;

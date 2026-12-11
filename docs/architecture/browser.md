@@ -374,11 +374,10 @@ program; the types are in `WebView.Types`, re-exported by
   names, common name, organization, validity, serial number and SHA-256
   fingerprint.
 
-Not yet: drawing a text field's selection, dragging the bars of inner
-scroll containers, the drop's effect told to dragend, a drag image,
-drag events while the system's drag is under way (one drag only),
-KeyboardEvent.isComposing, printing, text selection inside
-frames, Tab moving into frames;
+Not yet: the drop's effect told to dragend, a drag image, drag events
+while the system's drag is under way (one drag only),
+KeyboardEvent.isComposing, an input method calling the composition
+API, Tab moving into frames;
 WindowProxy objects for windows window.open made; text zoom, No Style
 and the encoding override in frames.
 
@@ -1034,9 +1033,9 @@ watchdog off and gets the "not responding" bar, Stop ends its renderer
 and the browser lives on; no renderer starting up (the first page's,
 the local pages', the one Reload starts) is ever reported hung.
 
-**Not yet.** Out-of-process iframes (above); a network process; IME
-text (`InputText` is in the protocol, not used); drag and drop into and
-out of pages other than files onto file inputs; the selection's text in a context menu before the
+**Not yet.** Out-of-process iframes (above); a network process; an
+input method (the composition messages are there, no system IME calls
+them); the selection's text in a context menu before the
 renderer told it; per-page attribution of watchdog interrupts (all views
 of the process hear them); cross-process `storage` events; dragging the
 scroll bars while the renderer is hung; GPU compositing (frames are

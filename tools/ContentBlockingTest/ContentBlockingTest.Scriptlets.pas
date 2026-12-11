@@ -117,6 +117,29 @@ begin
   end;
 end;
 
+{ uBO's isolated-world scriptlets (set-attr, remove-class) go to the
+  isolated world's script, the others to the page's. }
+procedure CheckIsolatedSplit(Catalog: TResourceCatalog);
+var
+  Calls: TScriptletCalls;
+  Main, Isolated: string;
+begin
+  SetLength(Calls, 3);
+  Calls[0].Body := 'set-attr, a.ad, href, #';
+  Calls[1].Body := 'set-constant, ads, false';
+  Calls[2].Body := 'remove-class, banner, div';
+  Check(ScriptletWorldOf(Catalog, Catalog.FindScriptlet('set-attr')) = ScriptletWorldIsolated,
+    'scriptlet: set-attr runs in the isolated world');
+  Check(ScriptletWorldOf(Catalog, Catalog.FindScriptlet('set-constant')) = ScriptletWorldMain,
+    'scriptlet: set-constant runs in the page''s world');
+  Main := AssembleScriptlets(Catalog, Calls, ScriptletWorldMain);
+  Isolated := AssembleScriptlets(Catalog, Calls, ScriptletWorldIsolated);
+  Check((Pos('setConstant', Main) > 0) and (Pos('setAttr(', Main) = 0) and (Pos('removeClass(', Main) = 0),
+    'scriptlet: the page''s script has only its own calls');
+  Check((Pos('setAttr(', Isolated) > 0) and (Pos('removeClass(', Isolated) > 0) and (Pos('setConstant(', Isolated) = 0),
+    'scriptlet: the isolated world''s script has the isolated calls');
+end;
+
 procedure TestUboScriptlets(const UboDirectory: string);
 var
   Resources: TFilterResourceArray;
@@ -132,6 +155,7 @@ begin
   Engine := TTestEngine.CreateWith('', True, Resources);
   Catalog := TResourceCatalog.Create(Engine.Image);
   try
+    CheckIsolatedSplit(Catalog);
     CheckEquals('false', RunPage(Catalog, ['set-constant, ads.enabled, false'],
       'window.ads = { enabled: true }; String(window.ads.enabled)'), 'uBO scriptlet: set-constant');
     CheckEquals('undefined', RunPage(Catalog, ['set-constant.js, adBlockDetected, undefined'],

@@ -179,12 +179,29 @@ lose them.
 
 **Scriptlets in pages.** `PageContextStartedHook` (chained) runs a
 document's scriptlet script in its realm as soon as its script context
-exists, before the parser makes anything, in every frame; a frame
+exists (and the scriptlets uBO registers for the isolated world in the
+page's isolated world, below), before the parser makes anything, in every frame; a frame
 without a URL of its own (about:blank) takes its parent's. A frame also
 gets the scriptlets filed as `ancestor>>##+js(...)` for the hostnames
 (and their parent domains and entities) of the http(s) pages above it,
 as uBO's scriptlet retrieval with `request.ancestors`; only scriptlets
 are filed that way.
+
+**Isolated-world scriptlets.** uBO registers some scriptlets for the
+isolated world (`world: 'ISOLATED'`: set-attr, remove-class,
+href-sanitizer, the cookie and storage setters, prevent-refresh,
+trusted-click-element and others), where they run in Chromium as
+content scripts do. The resource reader keeps the flag
+(`ResourceIsolatedWorld`), `AssembleScriptlets` makes one script per
+world (`TScriptletWorld`), and the page hook runs the isolated one with
+`RunInIsolatedWorld` (`Web.Script.IsolatedWorlds`): a realm of its own
+in the page's engine over the same document and window, with its own
+globals, built-ins and DOM wrappers, so a page that patches
+`Element.prototype` or a node's wrapper cannot reach or fool the
+scriptlet, and the scriptlet's helpers are not visible to the page.
+Both worlds see the same DOM, and listeners of both are called for the
+same events, each with its own event object. See "Isolated worlds" in
+web-engine.md.
 
 **Blocked elements.** A refused image, frame, embed or object
 (`Web.Loading.BlockedElements`: the loader passes the element and the
@@ -412,8 +429,8 @@ Content has the switch and a Dashboard... button.
 
 ## Still to do
 
-uBO's popunder logic, which watches the opener tab for ten seconds and
-closes it when it turns into a `$popunder` page, is not translated (the
-check happens once, when the window opens); `>>` scriptlets see only the
-ancestors in the same content process; uBO's isolated-world scriptlets
-run in the page's own realm. TODO.md ("Content blocker") lists it all.
+`>>` scriptlets see only the ancestors in the same content process; an
+isolated world gets no style sheet objects or canvas rendering contexts
+and its requestAnimationFrame callbacks do not run, and a frame's
+isolated world sees its own window as `top`. TODO.md ("Content
+blocker") lists it all.

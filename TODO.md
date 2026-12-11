@@ -3017,7 +3017,11 @@ See docs/architecture/content-blocking.md.
       time, injected at realm creation before page scripts in every
       frame; trust rule and `#@#+js()` exceptions
 - [x] Scriptlets with `>>` (ancestor frames in the same process)
-- [ ] Isolated-world scriptlets (they run in the page's realm now)
+- [x] Isolated-world scriptlets: uBO's `world: 'ISOLATED'` scriptlets run
+      in the page's isolated world (Web.Script.IsolatedWorlds: a realm of
+      its own over the same DOM, with its own wrappers)
+- [ ] Isolated worlds: no CSSOM objects or canvas contexts there, no
+      requestAnimationFrame, a frame's world sees itself as top
 - [x] Redirect resources (uBO's `web_accessible_resources` in the image,
       served as data: URLs) and `$redirect` / `$redirect-rule` priorities
 - [x] Response modifiers: `$csp`, `$permissions`, `$header`,
