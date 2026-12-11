@@ -37,7 +37,7 @@ ORDER = [
     'c-library', 'terminals', 'display', '../Graphics', 'controls',
     'applications', 'sound', 'media', 'networking', 'network-drivers',
     'wireless', 'tls-quic-http', 'ssh', 'compression-archives',
-    'ports-packages', '../Lazarus', 'javascript-wasm', 'document-formats',
+    'ports-packages', '../Lazarus', 'javascript-wasm', 'document-formats', 'pdf',
     'web-engine', 'web-workers-storage', 'web-layout', 'browser', 'aarch64',
     'diagnostics', 'real-hardware',
 ]

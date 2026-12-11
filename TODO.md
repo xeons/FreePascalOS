@@ -1853,6 +1853,31 @@ cortex-a72` (see "The AArch64 port" in docs/Architecture.md).
       foreignObject's HTML, .svgz without Content-Encoding
 - [ ] Hit testing inside inline SVG (pointer events per element)
 
+## PDF (libpdf)
+
+- [x] Objects, lexer, parser; cross-reference tables and streams, object
+      streams, incremental updates, repair by scanning; linearized files
+- [x] Filters: Flate, LZW with predictors, ASCIIHex, ASCII85, RunLength,
+      CCITT fax, JBIG2, DCT, JPX; the standard security handler R2-R6
+- [x] Fonts: Type 1, CFF, TrueType, OpenType, Type 3, Type 0 with CMaps,
+      ToUnicode, the standard 14 from the URW fonts
+- [x] Rendering: paths, clipping, colour spaces, images and masks,
+      shadings 1-7, tiling patterns, groups, soft masks, blend modes,
+      optional content, annotation appearances; text extraction; outline,
+      links, destinations, page labels
+- [x] The PDF Viewer
+- [ ] Ship the predefined CJK CMaps (poppler-data, BSD-3, 13 MB) or a
+      compact form of them in /lib/pdf/cmaps; until then only Identity-H/V
+      and embedded CMaps work on the system
+- [ ] Appearances for annotations and form fields without one
+      (NeedAppearances, highlight and ink without /AP); filling forms
+- [ ] Knockout groups; non-isolated groups are drawn as isolated
+- [ ] ICC profiles (ICCBased uses its alternate space); overprint
+- [ ] CCITT EncodedByteAlign; JBIG2 extended templates and colour extension
+- [ ] Hinting or stem darkening for small text; sub-pixel glyph positioning
+      is exact but unhinted
+- [ ] Reading order for multi-column text (extraction keeps content order)
+
 ## JavaScript engine
 
 - [x] libjavascript: NaN-boxed values, Latin-1/UTF-16 strings with ropes, atoms

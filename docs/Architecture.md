@@ -910,6 +910,27 @@ libjson, libcss, libsvg, libxml
   - Not done yet ([in XML (libxml)](architecture/document-formats.md#xml-libxml))
   - Tests ([in XML (libxml)](architecture/document-formats.md#xml-libxml))
 
+### [PDF](architecture/pdf.md)
+
+libpdf (parsing, filters, encryption, fonts, images, rendering, text), the PDF Viewer
+
+- [libpdf](architecture/pdf.md#libpdf)
+  - libpdf ([in libpdf](architecture/pdf.md#libpdf))
+  - Objects and parsing ([in libpdf](architecture/pdf.md#libpdf))
+  - The cross-reference ([in libpdf](architecture/pdf.md#libpdf))
+  - Filters ([in libpdf](architecture/pdf.md#libpdf))
+  - Security ([in libpdf](architecture/pdf.md#libpdf))
+  - Fonts ([in libpdf](architecture/pdf.md#libpdf))
+  - Drawing ([in libpdf](architecture/pdf.md#libpdf))
+  - Images ([in libpdf](architecture/pdf.md#libpdf))
+  - JPEG 2000 ([in libpdf](architecture/pdf.md#libpdf))
+  - JBIG2 ([in libpdf](architecture/pdf.md#libpdf))
+  - Running a page ([in libpdf](architecture/pdf.md#libpdf))
+  - Text ([in libpdf](architecture/pdf.md#libpdf))
+  - Navigation ([in libpdf](architecture/pdf.md#libpdf))
+  - Caches and threads ([in libpdf](architecture/pdf.md#libpdf))
+  - Tests ([in libpdf](architecture/pdf.md#libpdf))
+
 ### [Web engine (libweb): DOM, loading and scripts](architecture/web-engine.md)
 
 Atoms, encodings, the DOM, the HTML parser, event loop, fetching, navigation, script bindings
