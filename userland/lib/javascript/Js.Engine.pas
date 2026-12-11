@@ -86,7 +86,8 @@ uses
   Js.ModuleRecords,
   Js.Modules,
   Js.Promises,
-  Js.Intrinsics;
+  Js.Intrinsics,
+  Js.LazyMembers;
 
 type
   TJsValue = Js.Values.TJsValue;
@@ -978,7 +979,8 @@ begin
     ParentPrototype := Parent.Prototype
   else
     ParentPrototype := FRealm.Intrinsics[inObjectPrototype];
-  Result.Prototype := FRealm.NewObject(ParentPrototype);
+  { Its members may be made on first use (Js.LazyMembers). }
+  Result.Prototype := NewLazyMembersObject(FRealm, ParentPrototype);
   FRealm.NoteIsPrototype(Result.Prototype);
   if not Assigned(Callback) then
     Callback := @HostConstructorRefused;

@@ -107,6 +107,9 @@ type
       changes a named property, or an object's prototype changes:
       caches of properties found deeper on a prototype chain compare it. }
     PrototypeShapeEpoch: LongWord;
+    { Above zero while an object makes a lazy member (Js.LazyMembers):
+      its properties then leave the prototype epochs alone. }
+    MakingLazyMembers: Integer;
     { The compiled regular expressions kept for reuse (a
       TRxProgramCache of Js.Builtins.RegExp; freed with the runtime). }
     RegExpPrograms: TObject;

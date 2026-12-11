@@ -97,6 +97,9 @@ const
     "undefined", it converts to false, and it is loosely equal to null
     and undefined. }
   ObjectHtmlDda = 4096;
+  { Some properties are made the first time they are looked up
+    (Js.LazyMembers: an embedder's interface members). }
+  ObjectLazyMembers = 8192;
 
   { Descriptor fields present. }
   HasValue = 1;
@@ -197,8 +200,13 @@ type
     function SlotAddress(Index: Integer): PJsValue; inline;
     procedure EnsureSlotCapacity(R: TJsRealm; Count: Integer);
     procedure EnsureElementCapacity(R: TJsRealm; Count: Integer);
-    { Makes the lazily made properties (a function's prototype). }
+    { Makes the lazily made properties (a function's prototype, the lazy
+      members). }
     procedure MaterializeLazy(R: TJsRealm); virtual;
+    { Makes Key's lazy member if the object has one not made yet. }
+    procedure MakeLazyMember(R: TJsRealm; Key: TJsValue); virtual;
+    { Before Key is looked up in the shape: makes its lazy member. }
+    procedure PrepareKey(R: TJsRealm; Key: TJsValue); inline;
     function IsCallable: Boolean; inline;
     function IsExtensibleFlag: Boolean; inline;
 
@@ -585,6 +593,16 @@ begin
   ObjectFlags := ObjectFlags and not ObjectLazyPrototype;
 end;
 
+procedure TJsObject.MakeLazyMember(R: TJsRealm; Key: TJsValue);
+begin
+end;
+
+procedure TJsObject.PrepareKey(R: TJsRealm; Key: TJsValue);
+begin
+  if (ObjectFlags and ObjectLazyMembers) <> 0 then
+    MakeLazyMember(R, Key);
+end;
+
 function TJsObject.IsCallable: Boolean;
 begin
   Result := (ObjectFlags and ObjectCallable) <> 0;
@@ -627,7 +645,7 @@ begin
   SetSlot(Slot, Value);
   if JsIsInteger(Key) then
     ObjectFlags := ObjectFlags or ObjectIndexedByName;
-  if (ObjectFlags and ObjectIsPrototype) <> 0 then
+  if ((ObjectFlags and ObjectIsPrototype) <> 0) and (R.Runtime.MakingLazyMembers = 0) then
   begin
     Inc(R.Runtime.PrototypeShapeEpoch);
     if (PropertyFlags and (PropertyAccessor or PropertyWritable)) <> PropertyWritable then
@@ -704,6 +722,7 @@ begin
   end
   else if ((ObjectFlags and ObjectLazyPrototype) <> 0) and (Key = R.PrototypeKey) then
     MaterializeLazy(R);
+  PrepareKey(R, Key);
   Slot := Shape.Find(Key, PropertyFlags);
   if Slot < 0 then
     Exit(0);
@@ -1078,6 +1097,7 @@ begin
       Exit(JsNumber(TJsArray(Current).ArrayLength))
     else if ((Current.ObjectFlags and ObjectLazyPrototype) <> 0) and (Key = R.PrototypeKey) then
       Current.MaterializeLazy(R);
+    Current.PrepareKey(R, Key);
     Slot := Current.Shape.Find(Key, PropertyFlags);
     if Slot >= 0 then
     begin
@@ -1183,6 +1203,7 @@ begin
     MaterializeLazy(R);
   if not JsIsInteger(Key) or ((ObjectFlags and ObjectIndexedByName) <> 0) then
   begin
+    PrepareKey(R, Key);
     Slot := Shape.Find(Key, PropertyFlags);
     if Slot >= 0 then
     begin
@@ -1228,6 +1249,7 @@ begin
     begin
       if ((Current.ObjectFlags and ObjectLazyPrototype) <> 0) and (Key = R.PrototypeKey) then
         Current.MaterializeLazy(R);
+      Current.PrepareKey(R, Key);
       Slot := Current.Shape.Find(Key, PropertyFlags);
       if Slot >= 0 then
       begin
@@ -1302,6 +1324,7 @@ begin
     Exit(0)
   else if ((ObjectFlags and ObjectLazyPrototype) <> 0) and (Key = R.PrototypeKey) then
     MaterializeLazy(R);
+  PrepareKey(R, Key);
   Slot := Shape.Find(Key, PropertyFlags);
   if Slot < 0 then
     Exit(1);
@@ -1322,7 +1345,7 @@ var
   Key: TJsValue;
 begin
   Keys := nil;
-  if (ObjectFlags and ObjectLazyPrototype) <> 0 then
+  if (ObjectFlags and (ObjectLazyPrototype or ObjectLazyMembers)) <> 0 then
     MaterializeLazy(R);
   Entries := Shape.Entries;
   System.SetLength(Keys, ElementCount + Length(Entries));
@@ -1402,6 +1425,9 @@ end;
 
 function TJsObject.PreventExtensions(R: TJsRealm): Integer;
 begin
+  { The properties are fixed from now on: the lazy ones are made. }
+  if (ObjectFlags and ObjectLazyMembers) <> 0 then
+    MaterializeLazy(R);
   ObjectFlags := ObjectFlags and not ObjectExtensible;
   Inc(R.Runtime.PrototypeEpoch);
   Result := 1;
@@ -1425,6 +1451,7 @@ begin
     DefineOwnProperty(R, Key, DataDescriptor(Value, PropertyFlags), False);
     Exit;
   end;
+  PrepareKey(R, Key);
   Slot := Shape.Find(Key, OldFlags);
   if Slot < 0 then
     AddNamed(R, Key, PropertyFlags, Value)
@@ -1446,7 +1473,7 @@ var
 begin
   if ((ObjectFlags and (ObjectExotic or ObjectIndexedByName)) = 0) and (ObjectClass <> ocArray) and
     not JsIsInteger(Key) and ((ObjectFlags and ObjectExtensible) <> 0) and
-    ((ObjectFlags and ObjectLazyPrototype) = 0) then
+    ((ObjectFlags and (ObjectLazyPrototype or ObjectLazyMembers)) = 0) then
   begin
     if Shape.Find(Key, PropertyFlags) < 0 then
     begin

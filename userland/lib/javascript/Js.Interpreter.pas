@@ -1388,7 +1388,10 @@ var
   Flags: Byte;
 begin
   Holder := Target.Proto;
-  if (Holder = nil) or not IsCacheablePrototype(Holder) or (Holder.Shape.Find(Key, Flags) >= 0) then
+  if (Holder = nil) or not IsCacheablePrototype(Holder) then
+    Exit;
+  Holder.PrepareKey(Self, Key);
+  if Holder.Shape.Find(Key, Flags) >= 0 then
     Exit;
   Depth := 1;
   repeat
@@ -1396,6 +1399,9 @@ begin
     Inc(Depth);
     if (Holder = nil) or (Depth > High(Byte)) or not IsCacheablePrototype(Holder) then
       Exit;
+    { Every object a cached lookup passes has made Key's lazy member, so
+      making one later never hides an entry (Js.LazyMembers). }
+    Holder.PrepareKey(Self, Key);
     Slot := Holder.Shape.Find(Key, Flags);
   until Slot >= 0;
   Cache := CacheEntryFor(Cache, Target.Shape);
@@ -1440,6 +1446,7 @@ begin
           Exit(JsUndefined);
         Exit(Call(Pair.Getter, Base, nil, 0));
       end;
+      Target.PrepareKey(Self, Key);
       Slot := Target.Shape.Find(Key, Flags);
       if Slot >= 0 then
       begin
@@ -1462,6 +1469,7 @@ begin
           ((Holder <> nil) and (Target.ObjectClass = ocArray) and not JsIsInteger(Key) and
           ((Holder.ObjectFlags and (ObjectExotic or ObjectLazyPrototype)) = 0) and not Holder.Shape.IsDictionary) then
         begin
+          Holder.PrepareKey(Self, Key);
           Slot := Holder.Shape.Find(Key, Flags);
           if (Slot >= 0) and ((Flags and PropertyAccessor) = 0) then
           begin
@@ -1575,6 +1583,7 @@ begin
     Cache^.Epoch := GlobalEpoch;
     Exit;
   end;
+  GlobalObject.PrepareKey(Self, Key);
   Slot := GlobalObject.Shape.Find(Key, Flags);
   if (Slot >= 0) and ((Flags and PropertyAccessor) = 0) then
   begin
@@ -1623,6 +1632,7 @@ begin
     Cache^.Epoch := GlobalEpoch;
     Exit(True);
   end;
+  GlobalObject.PrepareKey(Self, Key);
   Slot := GlobalObject.Shape.Find(Key, Flags);
   if (Slot >= 0) and ((Flags and (PropertyAccessor or PropertyWritable)) = PropertyWritable) then
   begin
