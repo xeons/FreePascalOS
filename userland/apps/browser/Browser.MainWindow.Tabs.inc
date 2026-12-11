@@ -199,6 +199,7 @@ begin
   BlockerService.ViewGone(Tab.View);
   BlockerViewGone(Tab.View);
   PopupWatch.ViewGone(Tab.View);
+  PrintViewGone(Tab.View);
   Tab.View.Free;
   Tab.Free;
   FActive := EnsureRange(FActive, 0, FTabs.Count - 1);

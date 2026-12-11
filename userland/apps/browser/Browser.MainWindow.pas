@@ -346,6 +346,7 @@ begin
     BlockerService.ViewGone(TBrowserTab(FTabs[Index]).View);
     BlockerViewGone(TBrowserTab(FTabs[Index]).View);
     PopupWatch.ViewGone(TBrowserTab(FTabs[Index]).View);
+    PrintViewGone(TBrowserTab(FTabs[Index]).View);
   end;
   for Index := 0 to FTabs.Count - 1 do
     TBrowserTab(FTabs[Index]).Free;

@@ -104,6 +104,7 @@ type
     procedure OrientationClicked(Sender: TControl);
     procedure CloseClicked(Sender: TControl);
     procedure PageKey(Sender: TControlWindow);
+    procedure ViewGone(View: TWebView);
   protected
     procedure CloseRequested; override;
     procedure Resized; override;
@@ -140,6 +141,7 @@ begin
   inherited Create('Print Preview - ' + View.Title, 60, 30, 1000, 720, WindowFramed or WindowResizable, nil);
   IconName := 'app-web-browser';
   FView := View;
+  AddPrintViewWatcher(@ViewGone);
   FTitle := View.Title;
   if FTitle = '' then
     FTitle := View.Url;
@@ -214,13 +216,22 @@ end;
 
 destructor TPrintPreviewWindow.Destroy;
 begin
+  RemovePrintViewWatcher(@ViewGone);
   ForgetPdfRequests(Self);
   FDocument.Free;
   inherited Destroy;
 end;
 
+{ The previewed tab closed: so does the preview. }
+procedure TPrintPreviewWindow.ViewGone(View: TWebView);
+begin
+  if (View = FView) and (FView <> nil) then
+    CloseRequested;
+end;
+
 procedure TPrintPreviewWindow.CloseRequested;
 begin
+  RemovePrintViewWatcher(@ViewGone);
   ForgetPdfRequests(Self);
   FView := nil;
   Hide;

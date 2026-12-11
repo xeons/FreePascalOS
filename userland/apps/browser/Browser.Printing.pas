@@ -49,6 +49,8 @@ type
   { A view's PDF (nil: nothing printed) and its document's pages. }
   TPrintReceiver = procedure(View: TWebView; const Pdf: TBytes; PageCount: Integer) of object;
   TDeferredCall = procedure of object;
+  { Told when a view goes (its tab closed): a preview of it closes. }
+  TPrintViewGoneEvent = procedure(View: TWebView) of object;
 
 var
   { The session's print settings. }
@@ -66,6 +68,11 @@ procedure RequestPdf(View: TWebView; constref Settings: TPrintSettings; Receiver
 procedure ForgetPdfRequests(Receiver: TObject);
 { What View answered (TWebView.OnPrinted). }
 procedure PrintArrived(View: TWebView; const Pdf: TBytes; PageCount: Integer);
+{ View is going: its requests are dropped (their jobs given up), jobs
+  waiting to ask for its PDF forget it and the watchers hear. }
+procedure PrintViewGone(View: TWebView);
+procedure AddPrintViewWatcher(Handler: TPrintViewGoneEvent);
+procedure RemovePrintViewWatcher(Handler: TPrintViewGoneEvent);
 { The save dialog for a PDF, then it is written; False if not saved. }
 function SavePdfAs(Owner: TWindow; const Pdf: TBytes; const Title: string): Boolean;
 { Call runs from the event loop, after the event being handled. }
@@ -109,6 +116,9 @@ type
 
 var
   Requests: array of TPdfRequest;
+  Watchers: array of TPrintViewGoneEvent;
+  { Jobs not finished yet (their view may go meanwhile). }
+  LiveJobs: TList;
   Runner: TSoonRunner;
   { Jobs live until saved or given up (freed from the next job's start,
     never inside their own handlers). }
@@ -227,12 +237,18 @@ begin
   end;
 end;
 
+procedure FinishJob(Job: TPrintJob);
+begin
+  LiveJobs.Remove(Job);
+  FinishedJobs.Add(Job);
+end;
+
 procedure TPrintJob.AskSettings;
 begin
-  if EditPrintSettings(Owner, BrowserPrintSettings) then
+  if (View <> nil) and EditPrintSettings(Owner, BrowserPrintSettings) and (View <> nil) then
     RequestPdf(View, BrowserPrintSettings, @Printed)
   else
-    FinishedJobs.Add(Self);
+    FinishJob(Self);
 end;
 
 procedure TPrintJob.Printed(Sender: TWebView; const Data: TBytes; PageCount: Integer);
@@ -240,7 +256,7 @@ begin
   Pdf := Data;
   if Length(Pdf) = 0 then
   begin
-    FinishedJobs.Add(Self);
+    FinishJob(Self);
     ShowMessageBox('Print', 'This page could not be printed.', MessageOk, SignError, Owner);
     Exit;
   end;
@@ -250,7 +266,7 @@ end;
 procedure TPrintJob.Save;
 begin
   SavePdfAs(Owner, Pdf, Title);
-  FinishedJobs.Add(Self);
+  FinishJob(Self);
 end;
 
 function NewJob(View: TWebView; Owner: TWindow): TPrintJob;
@@ -262,6 +278,45 @@ begin
   Result.Title := View.Title;
   if Result.Title = '' then
     Result.Title := View.Url;
+  LiveJobs.Add(Result);
+end;
+
+procedure PrintViewGone(View: TWebView);
+var
+  Index: Integer;
+  Receiver: TObject;
+  Pending: array of TPrintViewGoneEvent;
+begin
+  for Index := High(Requests) downto 0 do
+    if Requests[Index].View = View then
+    begin
+      Receiver := TObject(TMethod(Requests[Index].Receiver).Data);
+      Delete(Requests, Index, 1);
+      if LiveJobs.IndexOf(Receiver) >= 0 then
+        FinishJob(TPrintJob(Receiver));
+    end;
+  for Index := 0 to LiveJobs.Count - 1 do
+    if TPrintJob(LiveJobs[Index]).View = View then
+      TPrintJob(LiveJobs[Index]).View := nil;
+  Pending := Copy(Watchers);
+  for Index := 0 to High(Pending) do
+    Pending[Index](View);
+end;
+
+procedure AddPrintViewWatcher(Handler: TPrintViewGoneEvent);
+begin
+  SetLength(Watchers, Length(Watchers) + 1);
+  Watchers[High(Watchers)] := Handler;
+end;
+
+procedure RemovePrintViewWatcher(Handler: TPrintViewGoneEvent);
+var
+  Index: Integer;
+begin
+  for Index := High(Watchers) downto 0 do
+    if (TMethod(Watchers[Index]).Code = TMethod(Handler).Code) and
+      (TMethod(Watchers[Index]).Data = TMethod(Handler).Data) then
+      Delete(Watchers, Index, 1);
 end;
 
 procedure PrintView(View: TWebView; Owner: TWindow);
@@ -283,7 +338,9 @@ end;
 initialization
   BrowserPrintSettings := DefaultPrintSettings;
   FinishedJobs := TList.Create;
+  LiveJobs := TList.Create;
 finalization
   FreeFinishedJobs;
   FinishedJobs.Free;
+  LiveJobs.Free;
 end.
