@@ -698,7 +698,7 @@ function ShowPopupMenuBeside(Owner: TControlWindow; Menu: TMenuItem; const Box: 
   OnChoose: TMenuItemEvent): TMenuList;
 begin
   Result := OpenMenuList(Owner, Menu, MenuAnchorBesideParent, MakeRectangle(Box.Left, Box.Top - MenuInset,
-    Box.Right, Box.Top - MenuInset));
+    RectangleWidth(Box), 0));
   Result.FOnChoose := OnChoose;
 end;
 

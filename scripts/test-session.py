@@ -458,11 +458,16 @@ def wait_for_control_panel(text, seconds, after=0):
 
 def open_start_submenu(login_marker, found, category):
     """Opens the Start menu of the session that `login_marker` began
-    (`found`: its places so far) and its submenu of `category` (in lower
-    case: the programs are in a submenu for each category); the places
-    then, the submenu's programs' (start-COMMAND) among them."""
+    (`found`: its places so far), All Programs and its folder `category`
+    (in lower case: the programs are in a folder for each category); the
+    places then, the folder's programs' (start-COMMAND) among them."""
     if 'start' in found:
         click_at(*found['start'])
+        time.sleep(1)
+        log = session_log()
+        found = places(log[log.rfind(login_marker):])
+    if 'start-all-programs' in found:
+        click_at(*found['start-all-programs'])
         time.sleep(1)
         log = session_log()
         found = places(log[log.rfind(login_marker):])
@@ -576,15 +581,24 @@ def open_notepad_with_text(after):
     return started
 
 
-def choose_from_start_menu(name):
-    """Opens the Start menu of the session the user logged in to last and
-    clicks the item `name` (start-NAME)."""
+POWER_MENU_ITEMS = ('lock', 'logoff', 'suspend', 'restart')
+
+
+def choose_from_start_menu(name, marker=b'session: user logged in'):
+    """Opens the Start menu of the session `marker` began last and clicks
+    the item `name` (start-NAME): Lock, Log off, Sleep and Restart are
+    in the power button's menu, opened first."""
     log = session_log()
-    found = places(log[log.rfind(b'session: user logged in'):])
+    found = places(log[log.rfind(marker):])
     click_place(found, 'start')
     time.sleep(1)
     log = session_log()
-    found = places(log[log.rfind(b'session: user logged in'):])
+    found = places(log[log.rfind(marker):])
+    if name in POWER_MENU_ITEMS:
+        click_place(found, 'start-power-menu')
+        time.sleep(1)
+        log = session_log()
+        found = places(log[log.rfind(marker):])
     click_place(found, 'start-' + name)
 
 
@@ -963,16 +977,9 @@ checks.append(('after waking the desktop is back and its clock shows the time',
 # the session ends without anything being ended outright; the login
 # window comes back.
 notepad_open = open_notepad_with_text(session_log().count(b'title Untitled - Notepad'))
-log = session_log()
-place = places(log[log.rfind(b'session: user logged in'):])
-if 'start' in place:
-    click_at(*place['start'])
-    time.sleep(1)
-    place = places(session_log())
-if 'start-logoff' in place:
-    click_at(*place['start-logoff'])
-    time.sleep(1)
-    press('ret')
+choose_from_start_menu('logoff')
+time.sleep(1)
+press('ret')
 time.sleep(3)
 press('alt-n')
 log = wait_for_session_log(['session of user ended', 'login window shown'], 30)
@@ -1007,16 +1014,9 @@ log = wait_for_session_log(['desktop: ready'], 30, after=1)
 listing = run_and_read('ps -e -o user= -o comm= | grep desktop')
 checks.append(('the new user logs in through the login window, with the password the Control Panel gave',
                b'session: alice logged in' in log and re.search(rb'alice +desktop', listing) is not None))
-place = places(log[log.rfind(b'session: alice logged in'):])
-if 'start' in place:
-    click_at(*place['start'])
-    time.sleep(1)
-    log = session_log()
-    place = places(log[log.rfind(b'session: alice logged in'):])
-if 'start-logoff' in place:
-    click_at(*place['start-logoff'])
-    time.sleep(1)
-    press('ret')
+choose_from_start_menu('logoff', b'session: alice logged in')
+time.sleep(1)
+press('ret')
 log = wait_for_session_log(['session of alice ended', 'login window shown'], 30, after=1)
 log_in_through_window('user', 'user')
 log = wait_for_session_log(['user logged in'], 30, after=1)

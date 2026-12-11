@@ -69,6 +69,7 @@ type
     FPressY: LongInt;
     FDragging: Boolean;
     FDropPlace: LongInt;
+    FLeaveClearsHot: Boolean;
     FOnRowChosen: TStartPaneRowEvent;
     FOnRowMenu: TStartPaneMenuEvent;
     FOnRowHot: TStartPaneRowEvent;
@@ -114,6 +115,9 @@ type
     property HotIndex: LongInt read FHot;
     property LargeIcons: Boolean read FLargeIcons write FLargeIcons;
     property AllowDragging: Boolean read FAllowDragging write FAllowDragging;
+    { The pointer leaving takes the highlight away (not while a recent
+      item list of the row shows). }
+    property LeaveClearsHot: Boolean read FLeaveClearsHot write FLeaveClearsHot;
     { All Programs tinted while it holds a new program. }
     property BottomHighlighted: Boolean read FBottomHighlighted write FBottomHighlighted;
     property OnRowChosen: TStartPaneRowEvent read FOnRowChosen write FOnRowChosen;
@@ -670,6 +674,10 @@ begin
     FBottomHot := False;
     Invalidate;
   end;
+  { The row stays highlighted while its recent item list shows (the
+    pointer went over to it), and in the search (the top hit). }
+  if not FDragging and FLeaveClearsHot and (FView <> PaneViewSearch) then
+    SetHotRow(-1, False);
 end;
 
 procedure TStartProgramPane.Wheel(Steps: LongInt);

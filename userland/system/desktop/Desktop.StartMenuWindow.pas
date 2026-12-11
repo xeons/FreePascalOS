@@ -91,6 +91,8 @@ type
     FMenuImages: TImageList;
     FRestingRow: LongInt;
     FClosing: Boolean;
+    { The size Prepare chose (logical units). }
+    FHeight: LongInt;
     FOnClosed: TControlEvent;
     FOnRequest: TStartMenuRequestEvent;
     FIsTaskbarPinned: TTaskbarPinnedQuery;
@@ -279,6 +281,7 @@ begin
     ListHeight := TallestListHeight;
   Width := 2 * FrameMargin + ProgramPaneWidth + ColumnGap + PlacesWidth;
   Height := 2 * FrameMargin + ListHeight + BottomGap + SearchHeight;
+  FHeight := Height;
   SetClientSize(Width, Height);
 end;
 
@@ -291,7 +294,8 @@ var
   PowerWidth: LongInt;
 begin
   Width := 2 * FrameMargin + ProgramPaneWidth + ColumnGap + PlacesWidth;
-  Height := Unscaled(RectangleHeight(Root.PixelBounds));
+  { (Root's bounds follow the new size only once the server has it.) }
+  Height := FHeight;
   ListHeight := Height - 2 * FrameMargin - BottomGap - SearchHeight;
   PlacesLeft := FrameMargin + ProgramPaneWidth + ColumnGap;
   FProgramPane.SetBounds(FrameMargin, FrameMargin, ProgramPaneWidth, ListHeight);
@@ -318,6 +322,7 @@ begin
   FKeys := KeysInPrograms;
   FPower.Focus := PowerPartNone;
   FPlacesPane.ShowPlacesAgain;
+  FProgramPane.LeaveClearsHot := True;
   ShowPrograms;
   Show;
   Activate;
@@ -502,6 +507,7 @@ begin
       FOptions.RecentItemCount))
   else
     FPlacesPane.ShowRecentList(Command, BuildRecentItemList(PinnedItems(Command), nil, 0));
+  FProgramPane.LeaveClearsHot := False;
   Say('recent items ' + Command);
 end;
 
@@ -510,6 +516,7 @@ begin
   if not FPlacesPane.ShowingList then
     Exit;
   FPlacesPane.ShowPlacesAgain;
+  FProgramPane.LeaveClearsHot := True;
   if FKeys = KeysInList then
     FKeys := KeysInPrograms;
 end;
@@ -574,7 +581,7 @@ begin
   Box := FPlacesPane.PlaceBox(Index);
   Box := OffsetRectangle(Box, FPlacesPane.PixelBounds.Left, FPlacesPane.PixelBounds.Top);
   List := ShowPopupMenuBeside(Self, FPlaceMenu.Menu, MakeRectangle(ScreenLeft + Unscaled(Box.Left), ScreenTop +
-    Unscaled(Box.Top), ScreenLeft + Unscaled(Box.Right), ScreenTop + Unscaled(Box.Bottom)));
+    Unscaled(Box.Top), Unscaled(RectangleWidth(Box)), Unscaled(RectangleHeight(Box))));
   TWindow(List.Host.OwnerWindow).PrepareToReceive;
   SayPlace('start-place-menu', TWindow(List.Host.OwnerWindow), Scaled(40),
     Scaled(PopupMenuItemTop(FPlaceMenu.Menu, 0) + Theme.MenuItemHeight div 2));
@@ -849,7 +856,6 @@ var
   Action: TPowerAction;
 begin
   Action := FOptions.PowerAction;
-  Say('menu ' + PowerActionCaptions[Action]);
   CloseMenu;
   CarryOutPowerAction(Action);
 end;
@@ -900,7 +906,6 @@ var
   Action: TPowerAction;
 begin
   Action := TPowerAction(Item.Tag);
-  Say('menu ' + PowerActionCaptions[Action]);
   CloseMenu;
   CarryOutPowerAction(Action);
 end;

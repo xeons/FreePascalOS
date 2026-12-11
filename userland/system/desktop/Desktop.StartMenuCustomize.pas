@@ -59,11 +59,11 @@ uses
 
 const
   { Logical units. }
-  DialogWidth = 600;
+  DialogWidth = 720;
   DialogHeight = 476;
   Margin = 12;
   RowHeight = 28;
-  ColumnWidth = 280;
+  ColumnWidth = 290;
   PlaceLabelWidth = 130;
 
   ChoiceCaptions: array[TPlaceDisplay] of string = ('Display as a link', 'Display as a menu', 'Don''t display');
@@ -137,7 +137,7 @@ var
 begin
   inherited CreateDialog('Customize Start Menu', DialogWidth, DialogHeight, OwnerWindow);
   Text := TLabel.Create(Root);
-  Text.Text := 'How the places on the right of the Start menu look:';
+  Text.Text := 'The places on the right of the menu:';
   Text.SetBounds(Margin, Margin, ColumnWidth, 20);
   Top := Margin + 26;
   for Place := Low(TStartPlace) to High(TStartPlace) do

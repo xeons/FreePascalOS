@@ -72,7 +72,7 @@ uses
 
 const
   { Logical units. }
-  DialogWidth = 480;
+  DialogWidth = 530;
   DialogHeight = 590;
   Margin = 12;
   { The pages' room, inside the tabs. }
