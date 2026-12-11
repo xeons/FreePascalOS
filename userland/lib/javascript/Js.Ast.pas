@@ -387,7 +387,7 @@ type
 
 const
   { Functions with less source than this are compiled at once. }
-  LazySourceLength = 160;
+  LazySourceLength = 64;
 
 { A function compiled when first called: its body was parsed (early
   errors checked, its free variables marked captured), but it gets no
