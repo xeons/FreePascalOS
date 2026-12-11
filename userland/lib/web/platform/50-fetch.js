@@ -888,7 +888,10 @@
     }
     const state = requestState(request);
     if (state.signal.aborted) return Promise.reject(state.signal.reason);
-    if (state.url.startsWith("blob:")) return fetchBlobUrl(state);
+    // This realm's own blob URLs answer at once; others (a worker fetching
+    // its window's) go to the process's store through the fetcher.
+    if (state.url.startsWith("blob:") && internal.blobUrls.has(state.url.split("#")[0]))
+      return fetchBlobUrl(state);
     const body = bodyOf(request);
     const bodyBytes = body.stream === null ? Promise.resolve(null) :
       body.bytes !== undefined ? Promise.resolve(body.bytes) : internal.readAllBytes(body.stream);
@@ -1078,7 +1081,7 @@
         credentials: state.withCredentials ? "include" : "same-origin", cache: "default", redirect: "follow",
         referrer: "about:client", referrerPolicy: "", keepalive: false, integrity: "", priority: "auto",
         destination: "" };
-      if (state.url.startsWith("blob:")) {
+      if (state.url.startsWith("blob:") && internal.blobUrls.has(state.url.split("#")[0])) {
         fetchBlobUrl(requestStateValue).then(function (response) {
           return response.arrayBuffer().then(function (buffer) {
             receiveHead(target, state, 200, "OK", internal.headerList(response.headers), state.url);

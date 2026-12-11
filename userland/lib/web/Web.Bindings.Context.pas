@@ -478,6 +478,7 @@ implementation
 uses
   DateUtils,
   Web.Profiling,
+  Web.Fetch.BlobUrls,
   Web.Navigation.Events,
   Js.Inspect,
   Css.Stylesheets,
@@ -803,6 +804,7 @@ begin
     FParentContext.RemoveChildFrame(Self);
   for Index := 0 to High(ContextGoingHooks) do
     ContextGoingHooks[Index](Self);
+  RevokeBlobUrlsOf(Self);
   UnregisterListenerOwner(Self);
   if (FWindow <> nil) and (FWindow.ListenerList(False) <> nil) then
     DisableListeners(FWindow.ListenerList(False), Self);

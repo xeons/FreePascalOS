@@ -399,8 +399,40 @@ begin
   end;
 end;
 
+{ blob: URLs from URL.createObjectURL load as scripts and images (the
+  process's blob URL store), and stop loading once revoked. }
+procedure CheckBlobUrls;
+var
+  Run: TSecurityRun;
+  Text: string;
+begin
+  Run := TSecurityRun.Create;
+  try
+    Run.Environment.Site.AddRoute('blob.test/page.html', 200, 'Content-Type: text/html',
+      '<!DOCTYPE html><p id="out">x</p><script>var log = [];' +
+      'function finish() { document.getElementById("out").textContent = log.join("|") + "|done"; }' +
+      'var url = URL.createObjectURL(new Blob(["log.push(\"ran\")"], { type: "text/javascript" }));' +
+      'var first = document.createElement("script"); first.src = url;' +
+      'first.onload = function () { log.push("load"); URL.revokeObjectURL(url);' +
+      ' var second = document.createElement("script"); second.src = url;' +
+      ' second.onload = function () { log.push("revoked-load"); finish(); };' +
+      ' second.onerror = function () { log.push("revoked-error"); finish(); };' +
+      ' document.head.appendChild(second); };' +
+      'first.onerror = function () { log.push("error"); finish(); };' +
+      'document.head.appendChild(first);</script>');
+    Run.Navigable.NavigateTo('https://blob.test/page.html');
+    Check(Run.Environment.RunUntil(@Run.Done, 10000), 'blob URLs: the page finished (' + Trim(Run.Console) + ')');
+    Text := Run.Output;
+    Check(Text = 'ran|load|revoked-error|done', 'blob URLs: a script loads from one, not after it is revoked (' +
+      Text + ')');
+  finally
+    Run.Free;
+  end;
+end;
+
 procedure RunSecurityTests;
 begin
+  CheckBlobUrls;
   CheckSubresourceIntegrity;
   CheckWebSocketApi;
   CheckPolicies;

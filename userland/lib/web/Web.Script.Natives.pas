@@ -93,7 +93,8 @@ uses
   Web.Origins,
   Web.Bindings.CrossOrigin,
   Web.Dom.RangeContents,
-  Web.Dom.Events;
+  Web.Dom.Events,
+  Web.Fetch.BlobUrls;
 
 const
   LocalKind = 0;
@@ -562,6 +563,30 @@ begin
   Result := Context.Engine.NewUint8Array(@Output[0], DigestSize(Algorithm));
 end;
 
+{ registerBlobUrl(url, bytes, type): URL.createObjectURL's entry in the
+  process's blob URL store; revokeBlobUrl(url). }
+function NativeRegisterBlobUrl(Context: TBindingContext; Args: PJsValueArray; ArgCount: Integer): TJsValue;
+var
+  Data: PByte;
+  Length_: SizeInt;
+  Bytes: string;
+begin
+  Bytes := '';
+  if Context.Engine.BufferSourceData(Arg(Args, ArgCount, 1), Data, Length_) and (Length_ > 0) then
+  begin
+    SetLength(Bytes, Length_);
+    Move(Data^, Bytes[1], Length_);
+  end;
+  RegisterBlobUrl(ArgText(Context, Args, ArgCount, 0), Bytes, ArgText(Context, Args, ArgCount, 2), Context);
+  Result := JsUndefined;
+end;
+
+function NativeRevokeBlobUrl(Context: TBindingContext; Args: PJsValueArray; ArgCount: Integer): TJsValue;
+begin
+  RevokeBlobUrl(ArgText(Context, Args, ArgCount, 0));
+  Result := JsUndefined;
+end;
+
 function NativeRandomFill(Context: TBindingContext; Args: PJsValueArray; ArgCount: Integer): TJsValue;
 var
   Data: PByte;
@@ -625,7 +650,7 @@ begin
 end;
 
 const
-  NativeCount = 32;
+  NativeCount = 34;
   NativeNames: array[0..NativeCount - 1] of string = (
     'now',
     'timeOrigin',
@@ -658,9 +683,11 @@ const
     'rangeRects',
     'elementRects',
     'dispatchTrusted',
-    'markHtmlDda');
+    'markHtmlDda',
+    'registerBlobUrl',
+    'revokeBlobUrl');
   NativeLengths: array[0..NativeCount - 1] of Integer = (0, 0, 0, 1, 1, 2, 2, 3, 2, 1, 1, 0, 0, 1, 1, 2, 1, 3, 1, 0, 1, 1, 3, 0, 2, 2, 0,
-    1, 1, 1, 2, 1);
+    1, 1, 1, 2, 1, 3, 1);
   NativeRoutines: array[0..NativeCount - 1] of TNativeRoutine = (
     @NativeNow,
     @NativeTimeOrigin,
@@ -693,7 +720,9 @@ const
     @NativeRangeRects,
     @NativeElementRects,
     @NativeDispatchTrusted,
-    @NativeMarkHtmlDda);
+    @NativeMarkHtmlDda,
+    @NativeRegisterBlobUrl,
+    @NativeRevokeBlobUrl);
 
 { Every native: runs its routine in the realm's context; a Pascal
   exception becomes a script error. }

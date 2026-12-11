@@ -221,7 +221,8 @@ uses
   Web.Fetch.ReferrerPolicy,
   Web.Fetch.BlockingHook,
   Web.Fetch.ServiceWorkerHook,
-  Web.Fetch.Integrity;
+  Web.Fetch.Integrity,
+  Web.Fetch.BlobUrls;
 
 constructor TJobIdData.Create(Id: QWord);
 begin
@@ -715,7 +716,8 @@ begin
       Exit;
     end;
   end;
-  if (Current.Scheme = 'data') or (Current.Scheme = 'about') or (Request.Mode = FetchModeNavigate) or
+  if (Current.Scheme = 'data') or (Current.Scheme = 'about') or (Current.Scheme = 'blob') or
+     (Request.Mode = FetchModeNavigate) or
      SameOrigin(Request.Origin, OriginOfUrl(Current)) and (Request.ResponseTainting = TaintingBasic) then
     SchemeFetch(Job)
   else if Request.Mode = FetchModeNoCors then
@@ -749,7 +751,7 @@ var
   Current: TUrlRecord;
   Response: TFetchResponse;
   DataUrl: TDataUrlResult;
-  Path: string;
+  Path, BlobBytes, BlobType: string;
 begin
   Current := Job.Request.CurrentUrl;
   if Current.Scheme = 'about' then
@@ -770,6 +772,26 @@ begin
     Response.MimeType := ParseMimeType('text/html;charset=utf-8');
     Response.Protocol := 'about';
     CompleteWithBody(Job, Response, AboutHtml);
+  end
+  else if Current.Scheme = 'blob' then
+  begin
+    { The blob URL store (URL.createObjectURL): GET only. }
+    if (Job.Request.Method <> 'GET') or not ResolveBlobUrl(SerializeUrl(Current), BlobBytes, BlobType) then
+    begin
+      FailJob(Job, 'no blob at ' + SerializeUrl(Current));
+      Exit;
+    end;
+    Response := TFetchResponse.Create;
+    Response.ResponseType := ResponseTypeBasic;
+    Response.StatusText := 'OK';
+    Response.Headers.Add('content-length', IntToStr(Length(BlobBytes)));
+    if BlobType <> '' then
+    begin
+      Response.Headers.Add('content-type', BlobType);
+      Response.MimeType := ParseMimeType(BlobType);
+    end;
+    Response.Protocol := 'blob';
+    CompleteWithBody(Job, Response, BlobBytes);
   end
   else if Current.Scheme = 'data' then
   begin

@@ -2376,7 +2376,8 @@ Part 2, loading side (event loop, fetch, loading, navigation):
       of multipart bodies
 - [ ] Animated images (only the first frame goes to the sink); decoding
       images progressively as they arrive
-- [ ] ORB (opaque response blocking) for no-cors responses; blob: URLs
+- [x] blob: URLs for every fetch (the process's blob URL store)
+- [ ] ORB (opaque response blocking) for no-cors responses
 - [ ] Lazy @font-face loading driven by layout (`TFontLoader.LoadFace`
       exists; fonts load eagerly by default)
 - [ ] The preload scanner sees only bytes that arrive while the parser

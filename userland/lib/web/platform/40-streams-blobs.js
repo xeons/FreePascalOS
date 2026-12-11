@@ -585,10 +585,13 @@
     const origin = global.origin === "null" ? "null" : global.origin;
     const url = "blob:" + origin + "/" + global.crypto.randomUUID();
     blobUrls.set(url, object);
+    // The process's store: what an <img>, a script, a worker or a frame fetches.
+    if (typeof natives.registerBlobUrl === "function") natives.registerBlobUrl(url, blob(object).bytes, object.type);
     return url;
   });
   internal.define(URL, "revokeObjectURL", function revokeObjectURL(url) {
     blobUrls.delete(String(url));
+    if (typeof natives.revokeBlobUrl === "function") natives.revokeBlobUrl(String(url));
   });
 
   // ---- FormData (XMLHttpRequest Standard 5) ----

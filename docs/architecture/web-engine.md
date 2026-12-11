@@ -555,9 +555,16 @@ malformed items ignored), and a body that does not match, or an opaque
 response, reaches the consumer as a network error. The preload scanner
 leaves elements with an integrity attribute alone.
 
+**Blob URLs.** `URL.createObjectURL` registers the blob's bytes and
+type in the process's blob URL store (`Web.Fetch.BlobUrls`, through the
+registerBlobUrl native) besides the realm's own map, so any fetch -
+an image, a script, a worker, a frame, a font - at a blob: URL gets a
+basic response from `SchemeFetch` (GET only). revokeObjectURL removes
+the entry, and a script context that goes revokes what it made.
+
 Not yet: ORB, bfcache,
 pushState/replaceState (the entries have the slot), `<object>`/`<embed>`
-documents, blob: URLs, animated images (the first frame is shown).
+documents, animated images (the first frame is shown).
 
 **Form submission.** `Web.Forms.Submission` is the encoding half that
 the web view (`WebView.Forms`, a click or Enter) and the bindings
