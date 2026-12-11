@@ -2411,9 +2411,12 @@ Script bindings (`Web.Bindings*`, `Web.Script*`):
       unhandledrejection
 - [ ] document.open() replacing a loaded document; document.write from
       timers after loading (refused with NotSupportedError today)
-- [ ] Event handler scope (form and document in the scope chain: needs the
-      with statement or an environment hook in libjavascript), onerror's
-      five arguments, body/frameset handlers forwarding to the window
+- [x] Event handler scope: the element, its form owner and the document in
+      the scope chain (with statements, Web.Bindings.EventHandlers)
+- [ ] onerror's five arguments, body/frameset handlers forwarding to the
+      window (check what is left)
+- [ ] A form element's named access (form.q for <input name=q>, also seen
+      through a handler's scope)
 - [x] getComputedStyle from the style system; layout answers (offset*,
       client*, scroll*, getBoundingClientRect, elementFromPoint) through
       `TScriptLayout`
@@ -2853,7 +2856,8 @@ Script bindings (`Web.Bindings*`, `Web.Script*`):
 - [ ] details: the summary's activation behavior in the DOM (a script's
       summary.click() does nothing; libwebview's ActOnClick toggles on a
       user's click), and the default summary of a details without one
-- [ ] A NodeIterator moved when the node it rests on is removed
+- [x] A NodeIterator moved when the node it rests on is removed (a live
+      Range before the reference node, platform/71-traversal.js)
 - [ ] Parse large scripts off the GUI thread (Wikipedia's 790 KB module
       bundle holds the window about 7 s under TCG, half of it parsing)
 - [x] YouTube's front page renders (logged out: masthead, guide icons, "Try

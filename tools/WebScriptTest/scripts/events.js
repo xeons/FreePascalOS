@@ -187,3 +187,15 @@ var badSignal = null;
 try { signalTarget.addEventListener("x", function () {}, { signal: {} }); } catch (e) { badSignal = e; }
 check("a listener's signal removes it, an aborted one adds nothing", signalHits === 1 && badSignal instanceof TypeError);
 
+// An event handler content attribute's scope: the element, its form
+// owner, then the document.
+var scopeForm = document.createElement("form");
+scopeForm.setAttribute("action", "/scoped");
+scopeForm.innerHTML = "<button type=button title=own onclick='window.scopeSeen = [title, typeof elements, " +
+  "typeof getElementById, typeof scopeForm].join()'></button>";
+document.body.appendChild(scopeForm);
+scopeForm.querySelector("button").click();
+check("an event handler sees the element, its form and the document (" + window.scopeSeen + ")",
+  window.scopeSeen === "own,object,function,object");
+scopeForm.remove();
+
