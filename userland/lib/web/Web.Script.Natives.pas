@@ -75,6 +75,7 @@ uses
   Crypto.Random,
   Web.Storage,
   Web.ScriptEnvironment,
+  Web.Loading.Contexts,
   Web.Script.PlatformSources,
   Web.Script.NativeFetch,
   Web.Script.NativeWebSockets,
@@ -578,6 +579,21 @@ begin
   Result := JsBoolean(Context.Engine.PromiseIsHandled(Arg(Args, ArgCount, 0)));
 end;
 
+{ moduleScriptSettled(): a module script whose evaluation settled no
+  longer delays its document's load event (TContextModules.Run delayed
+  it). }
+function NativeModuleScriptSettled(Context: TBindingContext; Args: PJsValueArray; ArgCount: Integer): TJsValue;
+var
+  Loader: TObject;
+begin
+  Result := JsUndefined;
+  if Context.Environment = nil then
+    Exit;
+  Loader := Context.Environment.LoadingContextOf(Context);
+  if Loader is TLoadingContext then
+    TLoadingContext(Loader).UndelayLoad;
+end;
+
 { registerBlobUrl(url, bytes, type): URL.createObjectURL's entry in the
   process's blob URL store; revokeBlobUrl(url). }
 function NativeRegisterBlobUrl(Context: TBindingContext; Args: PJsValueArray; ArgCount: Integer): TJsValue;
@@ -665,7 +681,7 @@ begin
 end;
 
 const
-  NativeCount = 36;
+  NativeCount = 37;
   NativeNames: array[0..NativeCount - 1] of string = (
     'now',
     'timeOrigin',
@@ -702,9 +718,10 @@ const
     'registerBlobUrl',
     'revokeBlobUrl',
     'reportUnhandledRejection',
-    'promiseIsHandled');
+    'promiseIsHandled',
+    'moduleScriptSettled');
   NativeLengths: array[0..NativeCount - 1] of Integer = (0, 0, 0, 1, 1, 2, 2, 3, 2, 1, 1, 0, 0, 1, 1, 2, 1, 3, 1, 0, 1, 1, 3, 0, 2, 2, 0,
-    1, 1, 1, 2, 1, 3, 1, 1, 1);
+    1, 1, 1, 2, 1, 3, 1, 1, 1, 0);
   NativeRoutines: array[0..NativeCount - 1] of TNativeRoutine = (
     @NativeNow,
     @NativeTimeOrigin,
@@ -741,7 +758,8 @@ const
     @NativeRegisterBlobUrl,
     @NativeRevokeBlobUrl,
     @NativeReportUnhandledRejection,
-    @NativePromiseIsHandled);
+    @NativePromiseIsHandled,
+    @NativeModuleScriptSettled);
 
 { Every native: runs its routine in the realm's context; a Pascal
   exception becomes a script error. }

@@ -943,13 +943,29 @@ While a parser-inserted script runs, document.write goes to the loader's
 parser (`AttachParser`). Module scripts run through the engine's
 `EvaluateModule` with a resolver (specifiers against the importing
 module's URL; bare ones through the document's import maps,
-`Web.Script.ImportMaps`: imports, "/"-ending prefixes, scopes with the
-most specific covering the referrer first, null entries blocking a
-specifier, maps merged as they arrive with entries already there kept;
+`Web.Script.ImportMaps`: imports, "/"-ending prefixes (for bare
+specifiers and special URLs only), scopes with the most specific
+covering the referrer first ("" is the map's base URL), null entries
+blocking a specifier, maps merged as they arrive with entries already
+there kept and a later entry of the same map replacing an earlier one;
+the resolved module set: a later map drops entries that would change a
+resolution already made; the integrity section, used for imports and
+for a module script without an integrity attribute; an external or
+whitespace-typed import map is none (error, or ignored);
 the JSON read with the engine's JSON.parse; an inline module's
 specifiers, scope matching and import.meta.url use the document's base
-URL when it ran, kept per module key) and a fetcher
-that asks the loader (`TScriptScheduler.FetchScript`: CORS, UTF-8), one
+URL when it ran, kept per module key; `TJsEngine.StartModule` gives
+the evaluation's promise and the platform's `onModuleScriptSettled`
+fires the element's events from it (the document's load event waits
+for them): error when the graph could not be
+fetched, else load for an external script after it ran, with a parse
+or resolution error or a throw reported at the window first; a top-level
+await that never settles holds the load event, where the standard fires
+load once evaluation started) and a fetcher
+that asks the loader (`TScriptScheduler.FetchScript`: CORS, UTF-8, a
+JavaScript or JSON MIME type, the map's integrity, the importing
+module as referrer and the referrerpolicy of the graph's script
+element, kept per module key like its nonce), one
 pair per context. The loop's microtask checkpoint runs every live
 context's jobs. The environment: timers as the loop's delayed tasks
 grouped by context (they stop with its document); location; navigation

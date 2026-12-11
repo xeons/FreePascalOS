@@ -251,6 +251,28 @@
         { promise: promise, reason: reason }));
     });
   };
+  // A module script's evaluation settled (HTML: execute the script
+  // element): a graph that could not be fetched fires error at the
+  // element; a parse or resolution error, or a throw while it ran, is
+  // reported at the window, then an external script fires load, as one
+  // that ran.
+  natives.onModuleScriptSettled = function (element, evaluation, external) {
+    function finished() {
+      if (external) internal.fire(element, new Event("load"));
+      natives.moduleScriptSettled();
+    }
+    evaluation.then(finished, function (error) {
+      if (error instanceof TypeError && /^cannot load /.test(error.message)) {
+        internal.fire(element, new Event("error"));
+        natives.moduleScriptSettled();
+        return;
+      }
+      natives.reportError(error);
+      finished();
+    });
+    return true;
+  };
+
   if (typeof global.reportError !== "function")
     internal.define(global, "reportError", function reportError(e) {
       if (arguments.length === 0) throw new TypeError("reportError needs an argument");

@@ -2414,12 +2414,16 @@ Script bindings (`Web.Bindings*`, `Web.Script*`):
 - [x] Module scripts through the loader (resolver and fetcher per context)
 - [x] Import maps (imports, scopes, prefixes; HTMLScriptElement.supports)
 - [x] Import maps in documents written by document.open, inline
-      modules at the document's base URL (WPT import-maps 343/396, from
-      84/168 when the data-driven tests could not run)
-- [ ] Import maps left: the resolved module set (a later map must not
-      change specifiers already resolved), the integrity section,
-      URL-like keys mapped to bare specifiers, external import map
-      errors, type attribute whitespace
+      modules at the document's base URL, a module script's load and
+      error events after its graph ran, the resolved module set, the
+      integrity section, external and whitespace-typed maps, module MIME
+      type checks (WPT import-maps 385/399, from 84/168 when the
+      data-driven tests could not run)
+- [ ] Import maps left: a map that arrives while a module graph loads
+      applying to the rest of that graph, CSP for the URL before mapping,
+      import map nonces, modulepreload ignoring the integrity section,
+      a resolved URL spelled differently in a later map; a module that
+      throws is reported in a promise reaction, not during its run
 - [x] The event loop's side of `TScriptEnvironment` (Web.Script.PageScripting:
       timers, navigation, history, prompts, cookies, viewport) and the
       loader's `TScriptExecutor`; host test with a scripted page

@@ -300,6 +300,70 @@ begin
   end;
 end;
 
+{ Module scripts and import maps: a module served as text/plain fires
+  error; one that throws is reported, then fires load, and the load event
+  waits for it; an import map's integrity entry blocks a module whose
+  bytes differ; a later map does not change a specifier already resolved. }
+procedure CheckModuleScriptEvents;
+var
+  Environment: TTestEnvironment;
+  Conditions: TFetchConditions;
+  Sink: TNullResourceSink;
+  Navigable: TNavigable;
+  Executor: TPageScriptExecutor;
+  Text: string;
+begin
+  Environment := TTestEnvironment.Create;
+  Conditions := TFetchConditions.Create;
+  Sink := TNullResourceSink.Create;
+  Navigable := TNavigable.Create(Environment.Fetcher, Sink, DefaultLoadingSettings);
+  Executor := TPageScriptExecutor.Create(Navigable);
+  Executor.OnConsoleMessage := @Conditions.ConsoleMessage;
+  Navigable.Executor := Executor;
+  Conditions.Navigable := Navigable;
+  try
+    Environment.Site.AddRoute('s.test/page.html', 200, 'Content-Type: text/html',
+      '<!DOCTYPE html><p id="out">x</p><script>const log = [];' +
+      'window.onerror = function (message) { log.push("onerror"); };' +
+      'window.onload = function () { log.push("window load"); (async function () {' +
+      ' try { await import("bad"); log.push("bad loaded"); } catch (e) { log.push("bad " + e.name); }' +
+      ' const map = document.createElement("script"); map.type = "importmap";' +
+      ' map.textContent = ''{"imports": {"lib": "/other.js"}}''; document.head.appendChild(map);' +
+      ' log.push("lib " + (await import("lib")).word);' +
+      ' document.getElementById("out").textContent = log.join("|") + "|done"; })(); };</script>' +
+      '<script type="importmap">{"imports": {"lib": "/lib.js", "bad": "/bad.js"},' +
+      ' "integrity": {"/bad.js": "sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="}}</script>' +
+      '<script type="module" src="/plain.js" onerror="log.push(''plain error'')" onload="log.push(''plain load'')"></script>' +
+      '<script type="module" src="/throws.js" onerror="log.push(''throws error'')" onload="log.push(''throws load'')">' +
+      '</script><script type="module">import "lib"; log.push("inline");</script>');
+    Environment.Site.AddRoute('s.test/plain.js', 200, 'Content-Type: text/plain', 'log.push("plain ran");');
+    Environment.Site.AddRoute('s.test/throws.js', 200, 'Content-Type: text/javascript',
+      'import "lib"; log.push("throws ran"); throw new Error("x");');
+    Environment.Site.AddRoute('s.test/lib.js', 200, 'Content-Type: text/javascript', 'export const word = "lib";');
+    Environment.Site.AddRoute('s.test/bad.js', 200, 'Content-Type: text/javascript', 'export const word = "bad";');
+    Environment.Site.AddRoute('s.test/other.js', 200, 'Content-Type: text/javascript', 'export const word = "other";');
+    Navigable.NavigateTo('https://s.test/page.html');
+    Environment.RunUntil(@Conditions.Done, 10000);
+    if Navigable.ActiveDocument.GetElementById('out') <> nil then
+      Text := Navigable.ActiveDocument.GetElementById('out').TextContent
+    else
+      Text := '';
+    Check((Pos('plain error', Text) > 0) and (Pos('plain ran', Text) = 0) and
+      (Pos('throws ran', Text) > 0) and (Pos('throws ran', Text) < Pos('onerror', Text)) and
+      (Pos('onerror', Text) < Pos('throws load', Text)) and (Pos('inline', Text) > 0) and
+      (Pos('window load|bad TypeError|lib lib|done', Text) > 0) and
+      (Pos('window load', Text) > Pos('throws load', Text)),
+      'module scripts: MIME check, events after the graph ran, import map integrity and resolved set (' + Text +
+      ' ' + Trim(Conditions.Console) + ')');
+  finally
+    Navigable.Free;
+    Executor.Free;
+    Sink.Free;
+    Conditions.Free;
+    Environment.Free;
+  end;
+end;
+
 procedure CheckSynchronousRequests;
 var
   Environment: TTestEnvironment;
@@ -921,6 +985,7 @@ begin
   CheckScriptFetches;
   CheckSynchronousRequests;
   CheckOpenedDocumentModules;
+  CheckModuleScriptEvents;
   CheckScriptInsertedAsync;
   CheckWrittenScripts;
   CheckImportMaps;
