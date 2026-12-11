@@ -459,12 +459,27 @@ read, so each must cost what the change touched, not the page:
   tracks stretched); columns first, rows from the items laid out at
   their widths; justify/align-self and -items (stretch, start, center,
   end), justify/align-content, gaps.
-- Tables (`Web.Layout.Table`): automatic layout in brief (grid with
-  colspan/rowspan, header groups first and footers last, column
-  min/max from cells, spanning cells spread, distribution by what each
-  column can still use, width beyond the maximums to the columns
-  without a fixed width first, as Firefox does, row heights, cells stretched to their rows with
-  vertical-align, border-spacing, captions above or below the grid).
+- Tables (`Web.Layout.Table`): grid with colspan/rowspan, header
+  groups first and footers last, row heights, cells stretched to their
+  rows with vertical-align, border-spacing, captions above or below the
+  grid. The automatic layout's columns (`Web.Layout.TableColumns`)
+  work as browsers agree: each column has a minimum, a preferred width
+  (a fixed cell or column width replaces the content's), whether a
+  fixed width was given and a percentage; spanning cells come after,
+  the narrow spans first, sharing what they need the way the table
+  shares its width; percentages are cut to 100% in column order. A
+  width is shared in stages (every column at its minimum; percentage
+  columns at their share; fixed columns at theirs; every column at its
+  preferred width) and a width between two stages moves only the
+  columns that change between them, in proportion to what they gain;
+  past the last stage the extra goes to auto columns first, then empty
+  auto columns, fixed ones, percentage ones. A table of auto width
+  takes the preferred width percentages imply (a 25% column of 100 px
+  needs a 400 px table; 100% with other content takes all the room).
+  Columns no cell starts in and no column element sizes take no border
+  spacing (they merge), a table without columns is empty, and
+  `table-layout: fixed` applies to every width but auto and
+  max-content.
 - Overflow: boxes whose overflow is not visible clip their contents and
   (except overflow: clip) are scroll containers; their scrollable
   overflow is computed after layout. The root's overflow, or the body's
@@ -1242,11 +1257,14 @@ specifications decide). The categories, largest first:
    WPT css-sizing/aspect-ratio has 138 failing tests left.
 7. **Tables**: extra width went to fixed-width columns as well as
    auto ones (Gecko's BasicTableLayoutStrategy gives it to auto columns
-   first). Fixed. Left: Gecko shrinks a table between its columns'
-   minimum and maximum in three stages (percentage columns to their
-   minimum guess, then fixed, then auto), where ours interpolates every
-   column at once; Wikipedia's infobox and data tables wrap at slightly
-   different points. WPT css-tables: 60 failing.
+   first). Fixed. Then the widths between the columns' minimum and
+   maximum: ours interpolated every column at once, where Gecko moves
+   percentage columns, then fixed, then auto ones in stages, and
+   percentage columns were not seen at all; now shared in stages too
+   (see "Boxes and layout"), and test tables of percentage, fixed,
+   auto and spanning cells measure as in Firefox to the tenth of a
+   pixel. WPT css-tables went from 172 to 197 of 315 tests passing
+   (reftests 114 to 122 of 172).
 8. **Form controls**: intrinsic sizes of text inputs, selects,
    textareas, meters and progress bars differ from Firefox's by up to
    40 px (reference page replaced-forms), and a details element without

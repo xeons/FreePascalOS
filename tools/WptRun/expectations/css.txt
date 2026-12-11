@@ -16812,7 +16812,8 @@
 /css/css-tables/absolute-tables-002.html
   !passing
 /css/css-tables/absolute-tables-003.html
-  !passing
+  .table 3
+  .table 4
 /css/css-tables/absolute-tables-004.html
   !passing
 /css/css-tables/absolute-tables-005.html
@@ -16864,12 +16865,6 @@
   Multiple captions can be rendered
 /css/css-tables/caption-writing-mode-001.html
   !passing
-/css/css-tables/col-definite-max-size-001.html
-  !harness FAIL
-/css/css-tables/col-definite-min-size-001.html
-  !harness FAIL
-/css/css-tables/col-definite-size-001.html
-  !harness FAIL
 /css/css-tables/col-offsetwidth-span-starting-inside-spanning-cell.html
   !passing
   colgroup-children: colgroup-children-first does not extend past colgroup-children-spanning
@@ -16879,44 +16874,24 @@
 /css/css-tables/col-offsetwidth-spanning-cell.html
   Last col is as wide as the cell in its column
   Last colgroup is as wide as the cell in its column
-/css/css-tables/col_removal.html
-  !passing
 /css/css-tables/collapsed-border-background-inset.html
   !harness FAIL
 /css/css-tables/collapsed-border-large-rowgroup-002.html
   !harness FAIL
 /css/css-tables/collapsed-border-positioned-tr-td.html
   !harness FAIL
-/css/css-tables/colspan-004.html
-  !harness FAIL
 /css/css-tables/column-track-merging.html
-  !passing
-  main table 10
-  main table 2
-  main table 4
-  main table 5
-  main table 9
-/css/css-tables/dynamic-rowspan-change.html
-  main table 2
-/css/css-tables/fixed-layout-2.html
-  auto
-  max-content
+  main table 12
 /css/css-tables/fixed-table-layout-collapsed-border-rtl-001.html
   !harness FAIL
-/css/css-tables/fractional-percent-width.html
-  !passing
 /css/css-tables/height-distribution/computing-row-measure-0.html
   Checking intermediate min-content height for span 1 (2)
   Checking intermediate min-content height for span 1 (4)
-/css/css-tables/height-distribution/computing-row-measure-1.html
-  !passing
-  Checking intermediate min-content width for span 2 (1)
 /css/css-tables/height-distribution/percentage-sizing-of-table-cell-007.html
   !harness FAIL
 /css/css-tables/height-distribution/percentage-sizing-of-table-cell-children-006.html
   !harness FAIL
 /css/css-tables/height-distribution/percentage-sizing-of-table-cell-children.html
-  Percentages resolve based on the final column width
   Percentages resolve based on the final row height
   Unresolvable percentage heights are resolved as 0px in first pass (scrollable overflow)
 /css/css-tables/height-distribution/td-different-subpixel-padding-in-same-row-vertical-rl.html
@@ -16928,17 +16903,10 @@
   4: HTML -> CSS Mapping for borders is applied correctly on table markup (td left style)
   5a: HTML -> CSS Mapping for borders is applied correctly on table markup (table left style)
 /css/css-tables/html5-table-formatting-1.html
-  !passing
-  Empty tables can still get a lsyout
   Empty tables do not take table-columns into account
-/css/css-tables/html5-table-formatting-2.html
-  Border-spacing is added between any two unmerged columns (1)
-  Border-spacing is added between any two unmerged columns (2)
-  Border-spacing is added between any two unmerged columns (3)
-  Border-spacing is added between any two unmerged columns (4)
-  Border-spacing is added between any two unmerged columns (5)
-  Explicitely defined columns are not merged
+  Empty tables do not take table-rows into account
 /css/css-tables/html5-table-formatting-3.html
+  Explicitely-defined consecutive columns spanned by the same set of cells are not merged
   Explicitely-defined consecutive columns spanned by the same set of cells are not merged, and cells span across border-spacing
   Explicitely-defined consecutive rows spanned by the same set of cells are not merged, and cells span across border-spacing
 /css/css-tables/min-height-table-2.html
@@ -16964,13 +16932,7 @@
   !harness FAIL
 /css/css-tables/percent-height-replaced-in-percent-cell-004.html
   !harness FAIL
-/css/css-tables/percent-width-cell-dynamic.html
-  !harness FAIL
-/css/css-tables/percent-width-ignored-001.tentative.html
-  !passing
 /css/css-tables/percent-width-ignored-002.tentative.html
-  !passing
-/css/css-tables/percent-width-ignored-003.tentative.html
   !passing
 /css/css-tables/row-group-margin-border-padding.html
   !harness FAIL
@@ -16983,10 +16945,6 @@
 /css/css-tables/table-cell-overflow-explicit-height-001.html
   !harness FAIL
 /css/css-tables/table-cell-overflow-explicit-height-002.html
-  !harness FAIL
-/css/css-tables/table-cell-width-0-excess-width-distribution.html
-  !harness FAIL
-/css/css-tables/table-cell-width-0.html
   !harness FAIL
 /css/css-tables/table-intrinsic-size-001.html
   !harness FAIL
@@ -17001,16 +16959,12 @@
   Replaced elements outside a table cannot be table-row and are considered inline -- input=file elements
   Replaced elements outside a table cannot be table-row-group and are considered inline -- input=file elements
 /css/css-tables/table-model-fixup.html
-  2.1. An anonymous table-row box must be generated around each sequence of consecutive children of a table-root box which are not proper table child boxes. (1/2)
   2.2. An anonymous table-row box must be generated around each sequence of consecutive children of a table-row-grouping box which are not table-row boxes. (1/3)
   2.2. An anonymous table-row box must be generated around each sequence of consecutive children of a table-row-grouping box which are not table-row boxes. (2/3)
-  2.3 happens after 2.1. and 2.2. (2/2)
 /css/css-tables/table-row-group-nested-anonymous-001.html
   !harness FAIL
 /css/css-tables/table-stretch-in-flex-and-grid.html
   !passing
-/css/css-tables/table_grid_size_col_colspan.html
-  !harness FAIL
 /css/css-tables/tentative/baseline-table.html
   !passing
   .container 1
@@ -17040,37 +16994,12 @@
   table 5
   table 6
   table 7
-/css/css-tables/tentative/colgroup-col.html
-  !passing
-  table 5
 /css/css-tables/tentative/colspan-redistribution.html
-  !passing
-  table 21
-  table 24
+  table 26
   table 29
   table 30
   table 31
-  table 6
-  table 7
-  table 8
-  table 9
-/css/css-tables/tentative/column-widths.html
-  !passing
-  table 1
-  table 10
-  table 11
-  table 15
-  table 18
-  table 2
-  table 24
-  table 27
-  table 29
-  table 3
-  table 32
-  table 33
-  table 4
-  table 6
-  table 9
+  table 5
 /css/css-tables/tentative/element-sizing.html
   !passing
 /css/css-tables/tentative/padding-percentage.html
@@ -17120,16 +17049,11 @@
   table 30
   table 31
   table 5
-/css/css-tables/tentative/table-limited-quirks.html
-  table 3
 /css/css-tables/tentative/table-minmax.html
-  table 1
   table 13
   table 16
-  table 2
 /css/css-tables/tentative/table-quirks.html
   table 1
-  table 3
   table 6
 /css/css-tables/tentative/table-width-redistribution-fixed-padding.html
   table 11
@@ -17139,24 +17063,13 @@
   table 8
 /css/css-tables/tentative/table-width-redistribution-fixed.html
   table 13
-  table 3
 /css/css-tables/tentative/table-width-redistribution.html
-  !passing
-  table 16
-  table 2
-  table 21
-  table 7
-  table 8
+  table 3
+  table 4
+  table 6
 /css/css-tables/tentative/tbody-height-redistribution.html
   !passing
   table 6
-/css/css-tables/tentative/td-box-sizing-001.html
-  table 1
-  table 10
-  table 2
-  table 3
-  table 4
-  table 9
 /css/css-tables/tentative/td-box-sizing-003.html
   table 11
   table 8
@@ -17220,21 +17133,10 @@
   third row visibility:collapse makes row height 0
 /css/css-tables/visibility-collapse-rowspan-005.html
   !harness FAIL
-/css/css-tables/width-distribution/computing-column-measure-0.html
-  Checking intermediate min-content width for span 1 (1)
-  Checking intermediate min-content width for span 1 (4)
 /css/css-tables/width-distribution/computing-column-measure-1.html
-  !passing
-/css/css-tables/width-distribution/computing-column-measure-2.html
   !passing
 /css/css-tables/width-distribution/computing-table-width-0.html
   !passing
-/css/css-tables/width-distribution/distribution-algo-min-content-specified-guess.html
-  !passing
-/css/css-tables/width-distribution/td-max-width-auto-layout.html
-  Cell with max-width smaller than width is clamped
-/css/css-tables/width-distribution/td-min-width-auto-layout.html
-  Cell with min-width larger than max-width uses min-width
 /css/css-tables/width-distribution/td-with-subpixel-padding-vertical-rl.html
   !passing
 /css/css-tables/zero-rowspan-001.html

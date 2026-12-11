@@ -2689,10 +2689,11 @@ Script bindings (`Web.Bindings*`, `Web.Script*`):
       heights, url() relative to its sheet, floats beside a line's
       content, boxes of a passing style replaced, viewBox-only SVG sizes,
       extra table width to auto columns. Left, largest first:
-  - [ ] Table widths between the columns' minimum and maximum in
+  - [x] Table widths between the columns' minimum and maximum in
         stages (percentage, fixed, then auto columns) as Gecko's
-        guesses do, not every column interpolated at once (Wikipedia's
-        tables wrap at other points)
+        guesses do, not every column interpolated at once (done:
+        Web.Layout.TableColumns, with percentage columns, merged empty
+        columns and empty tables; css-tables 172 to 197 passing)
   - [ ] Form control intrinsic sizes as Firefox's: text inputs (20
         characters of the font), selects, textareas (cols and rows),
         meter and progress, checkboxes 13 against 14 px
