@@ -753,7 +753,9 @@ enter and leave). The pointer shape comes back (`IpcCursorChanged`).
 The window's accelerators run before a view gets a key, so the
 browser's shortcuts work whatever the page does. Pop-up menus (a
 select's options) are described to the browser and shown there
-(`IpcPopupMenu`, the answer `IpcMenuChosen`); context menus go to the
+(`IpcPopupMenu`, the answer `IpcMenuChosen`), and so are form pickers
+(`IpcFormPicker`, `IpcFormPickerAnswer`; files dropped on the view go as
+`IpcDropFiles`); context menus go to the
 host's `OnContextMenuRequested`, else the facade's own menu. The
 clipboard is the browser's. A page's alert, confirm, prompt and
 beforeunload go to the host's handlers if it set them, else to a sheet
@@ -936,7 +938,7 @@ the local pages', the one Reload starts) is ever reported hung.
 
 **Not yet.** Out-of-process iframes (above); a network process; IME
 text (`InputText` is in the protocol, not used); drag and drop into and
-out of pages; the selection's text in a context menu before the
+out of pages other than files onto file inputs; the selection's text in a context menu before the
 renderer told it; per-page attribution of watchdog interrupts (all views
 of the process hear them); cross-process `storage` events; dragging the
 scroll bars while the renderer is hung; GPU compositing (frames are

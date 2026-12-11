@@ -2767,8 +2767,11 @@ Script bindings (`Web.Bindings*`, `Web.Script*`):
       platform/71-traversal.js)
 - [ ] Web view: selecting text inside frames (a press in a frame clears the
       selection)
-- [ ] Web view: drawing a field's selection, dragging the bars of inner
-      scroll containers, drag and drop, IME
+- [x] Web view: a field's selection drawn and made with the pointer
+      (press, drag, double and triple press), the bars of inner scroll
+      containers dragged and pressed (WebView.Engine.InnerBars.inc)
+- [ ] Web view: drag and drop through the view (files onto file inputs
+      done), IME
 - [ ] Web view: lazy images near the viewport, animated images, printing
 - [ ] Browser network service: a renderer that ends tears down its
       fetches on the single IPC thread (`WebView.ContentIo.EndProcess`
@@ -2953,8 +2956,10 @@ Script bindings (`Web.Bindings*`, `Web.Script*`):
       progress bars drawn at their values, pointer events with pointer
       capture before the mouse events, mouseenter and mouseleave,
       clipboard events before copy, cut and paste, Alt+Shift access keys
-- [ ] Web view: date and time pickers, a colour picker, a file chooser for
-      input type=file
+- [x] Web view: date, month, week, time and datetime-local pickers, a
+      colour picker, a file chooser for input type=file (multiple,
+      accept filters, files dropped on it), input.files, FormData and
+      multipart/form-data and text/plain submission
 
 ## Content blocker
 
@@ -2988,8 +2993,9 @@ See docs/architecture/content-blocking.md.
 - [x] Response modifiers: `$csp`, `$permissions`, `$header`,
       `$removeparam`, `$urlskip`, `$uritransform`, `$replace`
 - [x] `$popup` / `$popunder` at window.open and links opening a new tab
-- [ ] uBO's opener-tab popunder logic (watch the opener for ten seconds,
-      close it when it becomes a `$popunder` page)
+- [x] uBO's opener-tab popunder logic: a pop-up and its opener watched
+      for ten seconds after each move, the blocked one closed
+      (Browser.PopupWatch)
 - [x] Collapse blocked images and frames (display:none)
 - [x] Shrink the image (27 MB to 9.4 MB with the default lists, resources
       included; matching 5.4 us a request)

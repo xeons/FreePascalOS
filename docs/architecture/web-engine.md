@@ -1058,6 +1058,28 @@ focusout, focus and focusin carrying relatedTarget); focus(), blur(),
 document.activeElement and the web view all go through it, and the
 view follows the document (`FocusChanged`).
 
+**Form pickers and files.** Date, month, week, time and datetime-local
+fields drop a picker when pressed (or on F4 and Alt+Down) and still take
+typing: a calendar (ISO week numbers for weeks; min and max honoured), a
+time picker with OK, or both; colour inputs open the colour dialog and
+show a swatch; file inputs open the open dialog (multiple, accept turned
+into a filter list) and name the chosen files on their button. The
+values are parsed and written by `WebView.PickerValues` (host-tested in
+web-ipc-test) and the windows are `WebView.PickerWindows`; the engine
+asks its host (`OnFormPicker`, `WebView.Engine.FormPickers.inc`), so a
+page in a content process sends `IpcFormPicker` and the browser answers
+`IpcFormPickerAnswer` with the files' contents (a content process cannot
+open files; at most 64 MiB). Files dropped on the view go to the file
+input under the pointer (`IpcDropFiles`). A file input keeps its files as
+form state (`InputFiles`, `SetInputFiles`): `input.files` is a FileList
+of File objects (`platform/73-input-files.js`), FormData carries them,
+and forms submit multipart/form-data and text/plain as well as
+urlencoded (`WebView.MultipartForms`). A focused field draws its
+selection, and the pointer places the caret, drags a selection, selects
+a word with a double press and all with a triple one
+(`WebView.Engine.FieldPointer.inc`). The thin bars of inner scroll
+containers drag and page on a track press (`WebView.Engine.InnerBars.inc`).
+
 The user agent is `Mozilla/5.0 (X11; FreePascalOS x86_64)
 AppleWebKit/537.36 (KHTML, like Gecko) libweb/1.0 Safari/537.36`
 (aarch64 on ARM; `WebView.Network`, the script environment's default
