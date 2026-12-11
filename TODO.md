@@ -2462,7 +2462,17 @@ Script bindings (`Web.Bindings*`, `Web.Script*`):
       content process ran out of its 510 MiB (script heap 353 MiB; the
       last allocation a FillShape in painting), and with MEMORY=3G the
       out-of-memory handler ended the browser process itself at 2614 MiB
-      resident and committed, which needs looking at first
+      resident and committed. Since the frame, image and script heap
+      limits the smoke passes in 2 GB and 3 GB guests (2026-12-11). The
+      browser-process growth was not reproduced: with scrolls and
+      click/Back cycles in a 3 GB guest the browser stayed at 135-157 MB
+      resident (by the kernel's policy a browser holding most of memory is
+      the right victim, so the growth itself is the bug if it comes back)
+- [ ] Navigating cnn.com's home to /world and back leaks the first home
+      document (3 subtree references, 14 871 nodes; 25-57 MB of heap a
+      navigation on the host, webbrowse -m -v lists the live documents);
+      not frame views, ranges or the selection. In a 3 GB guest the content
+      process grew 490 to 701 MB over click/Back cycles before ending (217)
 - [x] Typed arrays: TextEncoder.encode gives a Uint8Array (checked in the
       browser)
 - [x] Platform scripts (built-in JavaScript over natives): Performance,
@@ -2527,21 +2537,27 @@ Script bindings (`Web.Bindings*`, `Web.Script*`):
       functions of the base JavaScript realm, and a smaller
       TJsNativeFunction (176 bytes; Method, Data2 and HostData rarely
       used)
-- [ ] Amazon's product page in the 2 GB guest: images without width or
-      height decoded at most 2048 CSS pixels a side (the photo was 46 MB,
-      all images 90 to 53 MB), font files mapped instead of read (65 MB
-      of CJK and emoji in the heap), getComputedStyle's styles for
-      unstyled elements kept between changes (a fifth of its script time);
-      host heap peak 507 to 429 MB. Still out of memory in the 2 GB
-      guest (status 217), later than before: frames started without
-      scripts at 235 MiB in use (heap 175) instead of 282 (231), and
-      navigated no more at 327 (242) instead of 382 (293). Left: frames with no box or a zero
-      viewport still style, lay out and decode their images
-      (`TDocumentLayout.UpdateFrames`); every frame parses its own
-      content blocking sheet of the specific selectors and builds its own
-      rule index; web fonts are added to the shared library once per
-      frame's sink (`FLoadedFontKeys`); decoded images are never dropped
-      off screen
+- [x] Amazon's product page in the 2 GB guest: images without width or
+      height decoded at most 2048 CSS pixels a side, font files mapped,
+      getComputedStyle's unstyled styles kept; then frames that do not show
+      (no box, zero size, hidden, or 2.5 viewports away) are not styled or
+      laid out and drop their images, off-screen images over 64 kB drop
+      their pixels after 2 s and decode again from the kept file when
+      near, web fonts added once a process (family, weight, ranges, FNV
+      hash of the file), a site's hiding sheet parsed once a process,
+      functions of 64 characters or more compiled lazily, and script heaps
+      collect before growing by a third of what is left under the process
+      limit. The smoke passes (2026-12-11, KVM, 2 GB): frames start
+      without scripts at 214-227 MiB (heap 155-169), navigate no more at
+      304-351 MiB. Host -t 90 VmHWM: amazon 733 to 696 MB, britannica
+      1415 to 1264, cnn 616 to 598, youtube 470 to 433, wikipedia 117 to 114
+- [ ] Content blocking: every document still builds its own rule index of
+      the generic and site sheets (about 290 kB a document; 9.4 MB on a
+      page of 32 frames)
+- [ ] Images dropped off screen decode again synchronously on the main
+      thread when they come near; url() background images are never dropped
+- [ ] Bytecode of functions that never run is kept (only the lazy
+      compilation threshold was lowered, 160 to 64 characters)
 - [ ] Compiled code and sources dominate a big page's script heap
       (britannica.com's main page: TJsCode 37 MB, sources 20 MB): compile
       function bodies lazily more often, keep Latin-1 sources in one byte
