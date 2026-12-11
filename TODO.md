@@ -2960,8 +2960,10 @@ Script bindings (`Web.Bindings*`, `Web.Script*`):
       overflow-x/y computed values: visible becomes auto and clip hidden
       beside a scrolling axis (Css.StyleCompute)
 - [x] innerText skips what is never rendered (script, style, noscript,
-      template) and gives br as a line break; elements hidden by author CSS
-      (display: none) still count, as innerText does not ask the layout yet
+      template) and gives br as a line break
+- [x] innerText from the layout (Web.Layout.RenderedText): author CSS's
+      display: none and visibility, closed details, white space as
+      rendered, text-transform, block, paragraph, cell and row separators
 - [ ] Wikipedia's TOC and menus as with JS (check in the browser)
 - [x] DuckDuckGo: typing in the search box (suggestions from /ac/), Enter,
       the results page (main and html.duckduckgo.com/html/, whose late

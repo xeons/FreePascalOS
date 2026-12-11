@@ -424,7 +424,8 @@ begin
   Result := InlineStyleObject(Context(Call), ThisElement(Call), Call.This);
 end;
 
-{ innerText without layout's help: the text of the descendants that are
+{ innerText without layout's help (no layout, or the element is not
+  being rendered): the text of the descendants that are
   rendered, which leaves out what is never rendered (script, style,
   noscript and template elements: display: none in the user agent
   sheet), with a line break for each br. The element itself is not
@@ -458,7 +459,13 @@ begin
 end;
 
 function HTMLElement_get_innerText(var Call: TBindingCall): TJsValue;
+var
+  Layout: TScriptLayout;
+  Rendered: string;
 begin
+  Layout := Context(Call).Environment.Layout;
+  if (Layout <> nil) and Layout.InnerText(ThisElement(Call), Rendered) then
+    Exit(Text(Call, Rendered));
   Result := Text(Call, RenderedTextOf(ThisElement(Call)));
 end;
 

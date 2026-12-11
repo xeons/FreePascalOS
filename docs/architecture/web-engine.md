@@ -1118,7 +1118,12 @@ The environment hooks they use (`Web.ScriptEnvironment`):
 `TScriptFetchSink`, and `Layout`, a `TScriptLayout` that answers geometry
 and computed values (`Web.Script.Layout` answers from a
 `TDocumentLayout` after bringing it up to date; the web view and
-webbrowse set one). The page environment implements them: navigation
+webbrowse set one). innerText asks it too (`TScriptLayout.InnerText`:
+`Web.Layout.RenderedText` runs HTML's rendered text collection steps
+over the boxes, so author CSS's display: none and visibility, a closed
+details and white-space count; an element that is not rendered gives
+its text content; without a layout the binding falls back to the text
+without script, style, noscript and template). The page environment implements them: navigation
 timing from `TLoadingContext.Times` (the navigable notes the navigation
 start, response start and protocol, the loader DOM interactive, the
 DOMContentLoaded and load events; the window's time origin is the

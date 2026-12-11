@@ -195,6 +195,11 @@ type
       pseudo-element of it ("::before"; '' for one that does not exist). }
     function ComputedValue(Element: TElement; const PropertyName: string; const PseudoElement: string = ''): string;
       virtual; abstract;
+    { innerText from the rendering (HTML's rendered text collection
+      steps, or the text content of an element that is not being
+      rendered); False without a layout (innerText is then the text
+      content without script and style text). }
+    function InnerText(Element: TElement; out Text: string): Boolean; virtual;
     { The element's CSS animations and transitions, and script's control
       of one (by default: none). }
     function CssAnimations(Element: TElement): TScriptCssAnimationArray; virtual;
@@ -338,6 +343,12 @@ implementation
 procedure RaiseUnsupported(const What: string);
 begin
   raise EScriptEnvironmentUnsupported.Create(What + ' is not available here');
+end;
+
+function TScriptLayout.InnerText(Element: TElement; out Text: string): Boolean;
+begin
+  Text := '';
+  Result := False;
 end;
 
 function TScriptLayout.CssAnimations(Element: TElement): TScriptCssAnimationArray;
