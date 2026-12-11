@@ -153,6 +153,17 @@ sections go with `CallFreeMemory`;
 libraries are never unloaded, and everything goes with the address
 space.
 
+A thread whose threadvar block is refused (its process at its commit
+limit as the thread starts) cannot run any of the runtime: `RunError`
+and `Halt` use threadvars (`ExitCode`, `InOutRes`), so reaching for them
+asked for the block again, was refused again and recursed until the
+stack overflowed (a content process at its limit ended with 139, its
+report lost). `SysAllocateThreadVars` now writes "Runtime error 203: no
+memory for a new thread's threadvars" straight to the error output and
+ends the process with 203 at once, as any refused heap block would
+(`memorytest charge` starts a thread at its own commit limit and wants
+203).
+
 #### Address space layout randomization
 
 Every process gets its own layout (`Processes.AddressLayout`, chosen in

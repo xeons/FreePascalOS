@@ -112,6 +112,24 @@ begin
   Inc(ThreadVarBlockSize, Size);
 end;
 
+const
+  NoThreadVarsMessage: string[80] = 'Runtime error 203: no memory for a new thread''s threadvars' + LineEnding;
+  NoThreadVarsExitStatus = 203;
+
+{ A thread whose threadvars could not be had (its process's memory
+  limit reached as it started): nothing of the RTL runs on it, since
+  RunError and Halt use threadvars (ExitCode, InOutRes) - reaching for
+  them allocates again, fails again and recurses until the stack
+  overflows (a content process at its limit ended with 139 or 217
+  that way, its report lost). The process ends at once as out of
+  memory (run time error 203, which a browser shows as such). }
+procedure EndForMissingThreadVars; noreturn;
+begin
+  SystemCall(CallWrite, StdErrorHandle, QWord(@NoThreadVarsMessage[1]), Length(NoThreadVarsMessage), 0, 0, 0);
+  while True do
+    SystemCall(CallExit, NoThreadVarsExitStatus, 0, 0, 0, 0, 0);
+end;
+
 procedure SysAllocateThreadVars;
 var
   Address: Int64;
@@ -123,7 +141,7 @@ begin
     if the thread is ended without coming back here to free it. }
   Address := SystemCall(CallAllocateMemory, ThreadVarBlockSize + 16, AllocateForThread, 0, 0, 0, 0);
   if Address <= 0 then
-    RunError(226);
+    EndForMissingThreadVars;
   WriteRuntimeWord(Pointer(Address));
 end;
 

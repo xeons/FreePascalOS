@@ -39,7 +39,9 @@
       count as committed but not resident and raise the footprint and
       the score; touching half of it moves that half to resident; the
       footprint of another process (a hog holding 8 MiB) can be read
-      too. (A coretest line.)
+      too. A process at its own commit limit starting a thread whose
+      threadvars cannot be had ends as out of memory (203), not with a
+      stack overflow or an unhandled exception. (A coretest line.)
   memorytest trim
       On the volumes labelled TRIMNVME and TRIMVIRT: writes a 24 MiB
       file, syncs, removes it; on TRIMNVME syncs again (the batched
@@ -53,6 +55,9 @@
                  [--until-pressure] [--adjust N]
       Takes memory STEP MiB at a time, touching every page, up to LIMIT
       MiB (without end if 0), or until memory is short; then holds it.
+  memorytest thread-at-limit
+      Lowers its own commit limit to what it has committed, takes the
+      rest page by page and starts a thread (see charge).
 
   Each check prints a line; "memorytest: N of M checks passed" ends a
   run, and the exit status is 0 only if every check passed.
@@ -72,6 +77,7 @@ uses
   Sys.Memory,
   Sys.MemoryStatus,
   Sys.Processes,
+  Sys.Restrictions,
   Sys.Streams;
 
 const
@@ -206,6 +212,65 @@ begin
   if Step = 0 then
     Step := 1;
   RunHog(Step, Limit, Hold, UntilPressure);
+end;
+
+function ThreadAtLimitMain(Parameter: Pointer): PtrInt;
+begin
+  Result := 0;
+end;
+
+{ A thread started with the process's commit limit reached: its
+  threadvars are refused, and the process must end with 203. The pages
+  taken are given back one at a time until the thread itself (its
+  stack) can be made, so what is left cannot hold its threadvars too.
+  Statuses 4 (no thread could be made at all) and 5 (it ran) say the
+  limit was not where the check needs it. }
+procedure RunThreadAtLimit;
+const
+  HeadroomBytes = 2 * 1024 * 1024;
+  SmallStackBytes = 64 * 1024;
+var
+  Resources: TAbiProcessResources;
+  Pages: array of Int64;
+  Count: Integer;
+  Reservation: Int64;
+  Thread, ThreadId: TThreadID;
+begin
+  PrintString('');
+  { The thread manager and its heap made beforehand: what fails is the
+    new thread's threadvars, not the start. }
+  Thread := BeginThread(nil, SmallStackBytes, @ThreadAtLimitMain, nil, 0, ThreadId);
+  WaitForThreadTerminate(Thread, 10000);
+  CloseThread(Thread);
+  SetLength(Pages, HeadroomBytes div PageBytes + 16);
+  if KernelGetProcessResources(0, Resources) < 0 then
+    Halt(3);
+  LimitCommittedMemory(QWord(Resources.CommitChargePages) * PageBytes + HeadroomBytes);
+  Count := 0;
+  while Count < Length(Pages) do
+  begin
+    Reservation := KernelReserveMemory(PageBytes);
+    if Reservation <= 0 then
+      Break;
+    if KernelCommitMemory(Pointer(PtrUInt(Reservation)), PageBytes, MemoryReadWrite) < 0 then
+    begin
+      KernelFreeMemory(Pointer(PtrUInt(Reservation)));
+      Break;
+    end;
+    Pages[Count] := Reservation;
+    Inc(Count);
+  end;
+  repeat
+    Thread := BeginThread(nil, SmallStackBytes, @ThreadAtLimitMain, nil, 0, ThreadId);
+    if Thread <> 0 then
+      Break;
+    if Count = 0 then
+      Halt(4);
+    Dec(Count);
+    KernelFreeMemory(Pointer(PtrUInt(Pages[Count])));
+  until False;
+  WaitForThreadTerminate(Thread, 10000);
+  Halt(5);
 end;
 
 { Starts this program with Arguments (after the program name); returns
@@ -423,6 +488,8 @@ var
   Other: TProcessMemoryCharge;
   Reservation: Int64;
   Hog: Int64;
+  Limited: Int64;
+  Status: LongInt;
 begin
   Check(GetProcessMemoryCharge(0, Before) = 0, 'the kernel tells this process''s charge');
   Check(Before.FootprintPages >= Before.ResidentPages, 'the footprint covers the resident pages');
@@ -463,6 +530,17 @@ begin
     Format('the hog has its 8 MiB resident (%d pages)', [Other.ResidentPages]));
   EndAndClose(Hog);
   Check(GetProcessMemoryCharge(999999, Other) <> 0, 'no charge for a process that does not exist');
+  Limited := StartSelf(['thread-at-limit']);
+  Check(Limited >= 0, 'started a process that starts a thread at its commit limit');
+  if Limited < 0 then
+    Exit;
+  Status := WaitForStatus(Limited, 30);
+  Check(Status = 203, Format('it ended as out of memory (status %d; 203 expected, not a stack overflow''s 139)',
+    [Status]));
+  if Status = -1 then
+    EndAndClose(Limited)
+  else
+    CloseFile(Limited);
 end;
 
 { --- Discarding -------------------------------------------------------------- }
@@ -565,6 +643,8 @@ begin
     Mode := 'suite';
   if Mode = 'hog' then
     RunHogFromArguments
+  else if Mode = 'thread-at-limit' then
+    RunThreadAtLimit
   else if Mode = 'cache' then
     TestCacheUnderPressure
   else if Mode = 'oom' then
@@ -580,7 +660,7 @@ begin
   end
   else
   begin
-    PrintErrorStringLine('Usage: memorytest cache|oom|charge|trim|suite|hog [...]');
+    PrintErrorStringLine('Usage: memorytest cache|oom|charge|trim|suite|hog [...]|thread-at-limit');
     Halt(2);
   end;
   Finish;
