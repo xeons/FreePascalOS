@@ -261,6 +261,7 @@ end;
 
 function Window_print(var Call: TBindingCall): TJsValue;
 begin
+  Context(Call).Environment.PrintRequested(Context(Call));
   Result := JsUndefined;
 end;
 

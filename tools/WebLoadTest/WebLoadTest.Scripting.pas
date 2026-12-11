@@ -59,6 +59,8 @@ uses
   WebView.MouseEvents,
   WebView.FieldEditing,
   WebView.ClipboardEvents,
+  WebView.DragEvents,
+  WebView.Composition,
   Web.Dom.FormControls,
   WebView.KeyNames,
   WebBrowse.Input,
@@ -746,6 +748,137 @@ begin
   end;
 end;
 
+{ Drag and drop through the page (WebView.DragEvents) and composed text
+  (WebView.Composition), as the web view fires them: a drag in with
+  dragenter, dragleave and dragover as the target changes, a drop with
+  its text, address and files; a drag out with dragstart (the page
+  changing the data, or cancelling), drag and dragend; DragEvent and
+  CompositionEvent made by script; compositionstart, compositionupdate,
+  input insertCompositionText with isComposing and compositionend, the
+  composed text in the field and given up again. }
+procedure CheckDragAndComposition;
+var
+  Environment: TTestEnvironment;
+  Conditions: TScriptConditions;
+  Sink: TNullResourceSink;
+  Navigable: TNavigable;
+  Executor: TPageScriptExecutor;
+  Document: TDocument;
+  Context: TScriptContext;
+  Drops: TDropSession;
+  Source: TDragSourceSession;
+  Composition: TFieldComposition;
+  Zone, Field, Link: TElement;
+  Payload, Outgoing: TDragPayload;
+  Accepted, Cancelled, Started: Boolean;
+  Text: string;
+  Start, Finish: Integer;
+begin
+  Environment := TTestEnvironment.Create;
+  Conditions := TScriptConditions.Create;
+  Sink := TNullResourceSink.Create;
+  Navigable := TNavigable.Create(Environment.Fetcher, Sink, DefaultLoadingSettings);
+  Executor := TPageScriptExecutor.Create(Navigable);
+  Executor.OnConsoleMessage := @Conditions.ConsoleMessage;
+  Navigable.Executor := Executor;
+  Conditions.Navigable := Navigable;
+  Drops := TDropSession.Create;
+  Source := TDragSourceSession.Create;
+  Composition := TFieldComposition.Create;
+  try
+    Environment.Site.AddRoute('d.test/page.html', 200, 'Content-Type: text/html',
+      '<!DOCTYPE html><div id=zone>zone</div><input id=f value="ab"><a id=l href="/next">link</a>' +
+      '<p id="out">x</p><script>var log = [];' +
+      '["dragenter", "dragleave", "dragover", "drop", "dragstart", "drag", "dragend"].forEach(function (t) {' +
+      ' document.addEventListener(t, function (e) { var d = e.dataTransfer;' +
+      '  log.push(t + ":" + e.target.id + ":" + (e instanceof DragEvent) + ":" + e.isTrusted + ":" + d.types.join("+") +' +
+      '   ":" + d.getData("text") + ":" + d.files.length + (e.relatedTarget ? ">" + e.relatedTarget.id : ""));' +
+      '  if (t === "dragover" && e.target.id === "zone") e.preventDefault();' +
+      '  if (t === "drop" && e.target.id === "zone") { log.push("file:" + d.files[0].name + ":" + d.files[0].size); e.preventDefault(); }' +
+      '  if (t === "dragstart" && e.target.id === "l") d.setData("text/plain", "changed");' +
+      '  if (t === "dragstart" && e.target.id === "f") e.preventDefault();' +
+      '  if (t === "dragend") log.push("effect:" + d.dropEffect); }); });' +
+      '["compositionstart", "compositionupdate", "compositionend", "input"].forEach(function (t) {' +
+      ' document.addEventListener(t, function (e) { log.push(t + ":" + (e.data === null ? "-" : e.data) + ":" +' +
+      '  (e.isComposing === undefined ? "" : e.isComposing + ":" + e.inputType + ":") + e.target.value); }); });' +
+      'document.getElementById("out").textContent = "timer";</script>');
+    Navigable.NavigateTo('https://d.test/page.html');
+    Check(Environment.RunUntil(@Conditions.TimerRan), 'drag and drop: the page ran');
+    Document := Navigable.ActiveDocument;
+    Context := Executor.ContextOf(Document);
+    Zone := Document.GetElementById('zone');
+    Field := Document.GetElementById('f');
+    Link := Document.GetElementById('l');
+    Payload := LinkDragPayload('https://x.test/a', 'words');
+    SetLength(Payload.Files, 1);
+    Payload.Files[0].Name := 'a.txt';
+    Payload.Files[0].MediaType := 'text/plain';
+    Payload.Files[0].Contents := TBytes.Create(1, 2, 3);
+    Accepted := Drops.Over(Field, Payload, 5, 5);
+    Check(not Accepted, 'drag and drop: an uncancelled dragover leaves the drop to the view');
+    Accepted := Drops.Over(Zone, Payload, 6, 6);
+    Cancelled := Drops.Drop(Zone, Payload, 6, 6);
+    Check(Accepted and Cancelled and (Drops.Target = nil),
+      'drag and drop: a cancelled dragover and drop are the page''s');
+    Drops.Over(Field, Payload, 5, 5);
+    Drops.Leave;
+    Text := Context.Engine.ToText(Context.Engine.Evaluate('log.join(" ")'));
+    Check(Text = 'dragenter:f:true:true:text/plain+text/uri-list::0 dragover:f:true:true:text/plain+text/uri-list::0 ' +
+      'dragenter:zone:true:true:text/plain+text/uri-list::0>f dragleave:f:true:true:text/plain+text/uri-list::0>zone ' +
+      'dragover:zone:true:true:text/plain+text/uri-list::0 drop:zone:true:true:text/plain+text/uri-list:words:1 ' +
+      'file:a.txt:3 dragenter:f:true:true:text/plain+text/uri-list::0 dragover:f:true:true:text/plain+text/uri-list::0 ' +
+      'dragleave:f:true:true:::0',
+      'drag and drop: dragenter, dragleave, dragover and drop with protected data, the drop''s text and files (' +
+      Text + ')');
+    Context.Engine.Evaluate('log = [];');
+    Started := Source.Start(Link, LinkDragPayload('https://d.test/next', ''), 1, 1, Outgoing);
+    Check(Started and Source.Active and (Outgoing.Text = 'changed') and (Outgoing.Url = 'https://d.test/next'),
+      'drag and drop: dragstart lets the page change the dragged text (' + Outgoing.Text + ', ' + Outgoing.Url + ')');
+    Source.Moved(2, 2);
+    Source.Finish('copy');
+    Payload := Default(TDragPayload);
+    Payload.Text := 'ab';
+    Started := Source.Start(Field, Payload, 1, 1, Outgoing);
+    Check(not Started and not Source.Active, 'drag and drop: a cancelled dragstart starts no drag');
+    Text := Context.Engine.ToText(Context.Engine.Evaluate('log.join(" ")'));
+    Check(Text = 'dragstart:l:true:true:text/plain+text/uri-list:https://d.test/next:0 ' +
+      'drag:l:true:true:text/plain+text/uri-list::0 dragend:l:true:true:text/plain+text/uri-list::0 effect:copy ' +
+      'dragstart:f:true:true:text/plain:ab:0',
+      'drag and drop: dragstart, drag and dragend at the source (' + Text + ')');
+    Text := Context.Engine.ToText(Context.Engine.Evaluate('(function () { var d = new DataTransfer();' +
+      ' d.setData("text", "t"); var e = new DragEvent("drop", { dataTransfer: d, clientX: 3, bubbles: true });' +
+      ' var c = new CompositionEvent("compositionupdate", { data: "x" });' +
+      ' return [e.dataTransfer === d, e.clientX, e instanceof MouseEvent, new DragEvent("drag").dataTransfer,' +
+      ' c.data, c instanceof UIEvent, d.files.length].join(); })()'));
+    Check(Text = 'true,3,true,,x,true,0', 'drag and drop: DragEvent and CompositionEvent made by script (' + Text + ')');
+    Context.Engine.Evaluate('log = []; f.setSelectionRange(1, 1);');
+    Composition.Update(Field, 'k');
+    Composition.Update(Field, 'ka');
+    Check(Composition.Range(Field, Start, Finish) and (Start = 1) and (Finish = 3) and
+      (TextControlValue(Field) = 'akab'), 'composition: the composed text in the field (' + TextControlValue(Field) + ')');
+    Composition.Commit('K');
+    Composition.Update(Field, 'z');
+    Composition.Cancel;
+    Text := Context.Engine.ToText(Context.Engine.Evaluate('log.join(" ")'));
+    Check((Text = 'compositionstart::ab compositionupdate:k:ab input:k:true:insertCompositionText:akb ' +
+      'compositionupdate:ka:akb input:ka:true:insertCompositionText:akab compositionupdate:K:akab ' +
+      'input:K:true:insertCompositionText:aKb compositionend:K:aKb compositionstart::aKb compositionupdate:z:aKb ' +
+      'input:z:true:insertCompositionText:aKzb compositionupdate::aKzb input::true:deleteCompositionText:aKb ' +
+      'compositionend::aKb') and not Composition.Active,
+      'composition: compositionstart, compositionupdate, input with isComposing, compositionend; a cancel takes ' +
+      'the text out (' + Text + ')');
+  finally
+    Composition.Free;
+    Source.Free;
+    Drops.Free;
+    Navigable.Free;
+    Executor.Free;
+    Sink.Free;
+    Conditions.Free;
+    Environment.Free;
+  end;
+end;
+
 { Access keys: accessKeyLabel ("Alt+Shift+" and the first one-letter or
   one-digit token), and Alt+Shift with the key clicking the element as
   the web view does (webbrowse's TPageInput). }
@@ -802,6 +935,7 @@ procedure RunScriptingTests;
 begin
   CheckAccessKeys;
   CheckClipboardEvents;
+  CheckDragAndComposition;
   CheckPointerEvents;
   CheckEventSource;
   CheckDetachedImages;

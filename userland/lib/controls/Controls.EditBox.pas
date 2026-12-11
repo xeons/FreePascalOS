@@ -677,10 +677,13 @@ begin
     Face := InflateRectangle(Box, -BevelWidth);
   NarrowCanvasClip(Inner, Face);
   TextTop := (RectangleHeight(Box) - TextHeight(ControlFace)) div 2;
-  if (Text = '') and not Focused and (FPlaceholder <> '') then
+  { The placeholder stays while the box is focused, until something is
+    typed, as in browsers; the caret is drawn over it. }
+  if (Text = '') and (FPlaceholder <> '') then
   begin
     DrawTextInBox(Inner, ControlFace, FPlaceholder, MakeRectangle(TextLeft, TextTop, RectangleWidth(Face),
       TextHeight(ControlFace)), AlignTextLeft, Theme.DisabledText);
+    PaintCaret(Inner, TextTop, Face);
     Exit;
   end;
   if Enabled then

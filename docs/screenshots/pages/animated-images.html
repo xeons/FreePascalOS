@@ -1,0 +1,14 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>Animated images</title>
+<style>body { font-family: sans-serif; margin: 24px; }
+img { width: 128px; height: 128px; image-rendering: pixelated; border: 1px solid #888; }
+#tiles { width: 256px; height: 128px; background: url(quadrants.gif); background-size: 64px 64px; border: 1px solid #888; }
+.gap { height: 2400px; }</style></head>
+<body>
+<p>An animated GIF (four frames, 400 ms each) as an image and as a tiled background:</p>
+<img src="quadrants.gif" alt="animation">
+<div id="tiles"></div>
+<iframe src="animated-frame.html" width="200" height="160"></iframe>
+<div class="gap"></div>
+<p>Far below: <img src="quadrants.gif" alt="animation below"></p>
+</body></html>

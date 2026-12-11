@@ -44,6 +44,10 @@ begin
   FScriptLayout := TDocumentScriptLayout.Create;
   TDocumentScriptLayout(FScriptLayout).OnScrolled := @ScriptScrolled;
   FSelection := TPageSelection.Create;
+  FDropSession := TDropSession.Create;
+  FDragSource := TDragSourceSession.Create;
+  FComposition := TFieldComposition.Create;
+  FFrameSelection := TPageSelection.Create;
   FFieldEditor := TTextFieldEditor.Create;
   FFieldEditor.OnEdited := @FireInputEvent;
   FFieldEditor.OnSelectionMoved := @FieldSelectionMoved;
@@ -63,12 +67,20 @@ begin
   FFrameTimer := TTimer.Create(Self);
   FFrameTimer.Interval := FrameIntervalMilliseconds;
   FFrameTimer.OnTimer := @FrameTimerFired;
+  FImageFrameTimer := TTimer.Create(Self);
+  FImageFrameTimer.OnTimer := @ImageFrameTimerFired;
+  FImageFrameTimer.Enabled := False;
 end;
 
 destructor TWebEngineView.Destroy;
 begin
+  ForgetFormPickerAnswer(Self);
+  FreeAndNil(FDropSession);
+  FreeAndNil(FDragSource);
+  FreeAndNil(FComposition);
   FLoopTimer.Free;
   FFrameTimer.Free;
+  FImageFrameTimer.Free;
   if FPage <> nil then
   begin
     FPage.OnWake := nil;
@@ -84,6 +96,7 @@ begin
   FSink.Free;
   FScriptLayout.Free;
   FSelection.Free;
+  FFrameSelection.Free;
   FFieldEditor.Free;
   FFavicon.Free;
   FSelectMenu.Free;
@@ -130,6 +143,7 @@ begin
       TPageScriptExecutor(FExecutor).Environment.IndexedDb := SharedIndexedDb;
     TPageScriptExecutor(FExecutor).Environment.Layout := TDocumentScriptLayout(FScriptLayout);
     TPageScriptExecutor(FExecutor).OnAlert := @ScriptAlert;
+    TPageScriptExecutor(FExecutor).OnPrint := @ScriptPrint;
     TPageScriptExecutor(FExecutor).OnConfirm := @ScriptConfirm;
     TPageScriptExecutor(FExecutor).OnPrompt := @ScriptPrompt;
     TPageScriptExecutor(FExecutor).OnConsoleMessage := @ScriptConsole;
@@ -182,6 +196,12 @@ begin
   if FSelectElement <> nil then
     FSelectElement.Release;
   FSelectElement := nil;
+  if FPickerElement <> nil then
+    FPickerElement.Release;
+  FPickerElement := nil;
+  if FBarDragNode <> nil then
+    FBarDragNode.Release;
+  FBarDragNode := nil;
   if FPendingFragment <> nil then
     FPendingFragment.Release;
   FPendingFragment := nil;
@@ -192,6 +212,12 @@ procedure TWebEngineView.ReleaseDocument;
 begin
   ForgetElements;
   FSelection.Attach(nil, nil, nil);
+  FFrameSelection.Attach(nil, nil, nil);
+  FFrameSelectionLayout := nil;
+  FFrameSelectionPainter := nil;
+  if FSelectionDocument <> nil then
+    FSelectionDocument.Release;
+  FSelectionDocument := nil;
   FSelecting := False;
   TDocumentScriptLayout(FScriptLayout).Layout := nil;
   TDocumentScriptLayout(FScriptLayout).Painter := nil;
@@ -379,6 +405,7 @@ begin
   { CSS animations and transitions move on with each frame. }
   if FLayout.AnimationsRunning then
     FLayout.AdvanceAnimations;
+  AdvanceImageAnimations;
   if FLayout.NeedsUpdate then
     FSchedule.LaidOut(GetTickCount64);
   UpdateLayout;
@@ -390,6 +417,7 @@ begin
     RequestFrame;
   EnsureBacking;
   TakeLayoutDamage;
+  LoadLazyImagesNearViewport;
   { Tasks the frame queued (animation frame callbacks, events). }
   if FPage.Loop.HasReadyTask then
     PostWake;

@@ -703,19 +703,19 @@ endif
 
 # libwebview: TWebView, the control that shows web pages (libweb in a
 # libcontrols control), for the browser and any program.
-$(WEBVIEW_LIBRARY): $(WEB_LIBRARY) $(CONTROLS_LIBRARY) $(WEBIPC_LIBRARY) $(CONTENTBLOCKING_LIBRARY) $(wildcard userland/lib/webview/*.pas) \
+$(WEBVIEW_LIBRARY): $(WEB_LIBRARY) $(CONTROLS_LIBRARY) $(WEBIPC_LIBRARY) $(CONTENTBLOCKING_LIBRARY) $(PDF_LIBRARY) $(wildcard userland/lib/webview/*.pas) \
 		$(wildcard userland/lib/webview/*.inc)
 	@rm -rf $(WEBVIEW_LIBRARY_OBJECTS)
 	@mkdir -p $(WEBVIEW_LIBRARY_OBJECTS)
 	$(TARGET_FPC) $(USER_FLAGS) -Fu$(RTL_USER_DIRECTORY) -Fu$(SYSTEM_LIBRARY_OBJECTS) -Fu$(JAVASCRIPT_LIBRARY_OBJECTS) -Fu$(HTTP_LIBRARY_OBJECTS) \
 		-Fu$(TLS_LIBRARY_OBJECTS) -Fu$(CRYPTO_LIBRARY_OBJECTS) -Fu$(COMPRESSION_LIBRARY_OBJECTS) \
 		-Fu$(CSS_LIBRARY_OBJECTS) -Fu$(FONT_LIBRARY_OBJECTS) -Fu$(IMAGE_LIBRARY_OBJECTS) -Fu$(DRAWING_LIBRARY_OBJECTS) \
-		-Fu$(SVG_LIBRARY_OBJECTS) -Fu$(WASM_LIBRARY_OBJECTS) \
+		-Fu$(SVG_LIBRARY_OBJECTS) -Fu$(WASM_LIBRARY_OBJECTS) -Fu$(PDF_LIBRARY_OBJECTS) \
 		-Fu$(WEB_LIBRARY_OBJECTS) -Fu$(CONFIGURATION_LIBRARY_OBJECTS) -Fu$(WINDOWING_LIBRARY_OBJECTS) \
 		-Fu$(CONTROLS_LIBRARY_OBJECTS) -Fu$(WEBIPC_LIBRARY_OBJECTS) -Fu$(CONTENTBLOCKING_LIBRARY_OBJECTS) -Fi$(WEB_GENERATED) \
 		-Fuuserland/lib/webview -FU$(WEBVIEW_LIBRARY_OBJECTS) userland/lib/webview/WebView.Contents.pas
 	$(LD) -shared $(USER_LIBRARY_LINK_FLAGS) -soname libwebview.so -o $@ \
-		$(WEBVIEW_LIBRARY_OBJECTS)/*.o -L$(USER_LIBRARY_OUTPUT) -lweb -lwebipc -lcontentblocking -lsvg -ljavascript -lwasm -lcontrols -lwindowing -lconfiguration -lhttp \
+		$(WEBVIEW_LIBRARY_OBJECTS)/*.o -L$(USER_LIBRARY_OUTPUT) -lweb -lwebipc -lcontentblocking -lpdf -lsvg -ljavascript -lwasm -lcontrols -lwindowing -lconfiguration -lhttp \
 		-lcss -lfont -limage -ldrawing -ltls -lcompression -lcryptography -lsystem
 
 # libjavascript: the ECMAScript engine (Js.*) and its embedding API.
@@ -951,9 +951,9 @@ $(WEB_PROGRAMS): $(WEB_LIBRARY)
 # The browser: web views (libwebview over libweb and libjavascript), with
 # HTTP/3 from libquic.
 BROWSER_PROGRAMS := $(addprefix $(APP_PROGRAM_OUTPUT)/,browser)
-$(BROWSER_PROGRAMS): EXTRA_PROGRAM_LIBRARIES := -lwebview -lwebipc -lcontentblocking -lwebmedia -lav1 -lvideo -lmedia -laudio -lweb -lsvg -ljavascript -lwasm -lquic -lhttp -lcss -lcontrols -lwindowing \
+$(BROWSER_PROGRAMS): EXTRA_PROGRAM_LIBRARIES := -lwebview -lwebipc -lcontentblocking -lpdf -lwebmedia -lav1 -lvideo -lmedia -laudio -lweb -lsvg -ljavascript -lwasm -lquic -lhttp -lcss -lcontrols -lwindowing \
 	-lconfiguration -lfont -limage -lcompression -ldrawing -ltls
-$(BROWSER_PROGRAMS): EXTRA_PROGRAM_UNITS := -Fu$(WEBVIEW_LIBRARY_OBJECTS) -Fu$(WEBMEDIA_LIBRARY_OBJECTS) -Fu$(MEDIA_LIBRARY_OBJECTS) -Fu$(VIDEO_LIBRARY_OBJECTS) -Fu$(AV1_LIBRARY_OBJECTS) -Fu$(AUDIO_LIBRARY_OBJECTS) -Fu$(WEBIPC_LIBRARY_OBJECTS) -Fu$(CONTENTBLOCKING_LIBRARY_OBJECTS) -Fu$(WEB_LIBRARY_OBJECTS) -Fu$(SVG_LIBRARY_OBJECTS) -Fu$(WASM_LIBRARY_OBJECTS) \
+$(BROWSER_PROGRAMS): EXTRA_PROGRAM_UNITS := -Fu$(WEBVIEW_LIBRARY_OBJECTS) -Fu$(PDF_LIBRARY_OBJECTS) -Fu$(WEBMEDIA_LIBRARY_OBJECTS) -Fu$(MEDIA_LIBRARY_OBJECTS) -Fu$(VIDEO_LIBRARY_OBJECTS) -Fu$(AV1_LIBRARY_OBJECTS) -Fu$(AUDIO_LIBRARY_OBJECTS) -Fu$(WEBIPC_LIBRARY_OBJECTS) -Fu$(CONTENTBLOCKING_LIBRARY_OBJECTS) -Fu$(WEB_LIBRARY_OBJECTS) -Fu$(SVG_LIBRARY_OBJECTS) -Fu$(WASM_LIBRARY_OBJECTS) \
 	-Fu$(JAVASCRIPT_LIBRARY_OBJECTS) -Fu$(QUIC_LIBRARY_OBJECTS) -Fu$(HTTP_LIBRARY_OBJECTS) -Fu$(TLS_LIBRARY_OBJECTS) \
 	-Fu$(CSS_LIBRARY_OBJECTS) -Fu$(DRAWING_LIBRARY_OBJECTS) -Fu$(FONT_LIBRARY_OBJECTS) -Fu$(CONFIGURATION_LIBRARY_OBJECTS) \
 	-Fu$(WINDOWING_LIBRARY_OBJECTS) -Fu$(CONTROLS_LIBRARY_OBJECTS) -Fu$(COMPRESSION_LIBRARY_OBJECTS) \
@@ -962,9 +962,9 @@ $(BROWSER_PROGRAMS): $(WEBVIEW_LIBRARY) $(QUIC_LIBRARY) $(WEBMEDIA_LIBRARY)
 # The browser's content process: the page engine (libwebview) in a
 # sandboxed process of its own, talking to the browser over libwebipc.
 WEBCONTENT_PROGRAMS := $(addprefix $(USER_PROGRAM_OUTPUT)/,webcontent)
-$(WEBCONTENT_PROGRAMS): EXTRA_PROGRAM_LIBRARIES := -lwebview -lwebipc -lcontentblocking -lwebmedia -lav1 -lvideo -lmedia -laudio -lweb -lsvg -ljavascript -lwasm -lhttp -lcss -lcontrols \
+$(WEBCONTENT_PROGRAMS): EXTRA_PROGRAM_LIBRARIES := -lwebview -lwebipc -lcontentblocking -lpdf -lwebmedia -lav1 -lvideo -lmedia -laudio -lweb -lsvg -ljavascript -lwasm -lhttp -lcss -lcontrols \
 	-lwindowing -lconfiguration -lfont -limage -lcompression -ldrawing -ltls
-$(WEBCONTENT_PROGRAMS): EXTRA_PROGRAM_UNITS := -Fu$(WEBVIEW_LIBRARY_OBJECTS) -Fu$(WEBMEDIA_LIBRARY_OBJECTS) -Fu$(MEDIA_LIBRARY_OBJECTS) -Fu$(VIDEO_LIBRARY_OBJECTS) -Fu$(AV1_LIBRARY_OBJECTS) -Fu$(AUDIO_LIBRARY_OBJECTS) -Fu$(WEBIPC_LIBRARY_OBJECTS) -Fu$(CONTENTBLOCKING_LIBRARY_OBJECTS) \
+$(WEBCONTENT_PROGRAMS): EXTRA_PROGRAM_UNITS := -Fu$(WEBVIEW_LIBRARY_OBJECTS) -Fu$(PDF_LIBRARY_OBJECTS) -Fu$(WEBMEDIA_LIBRARY_OBJECTS) -Fu$(MEDIA_LIBRARY_OBJECTS) -Fu$(VIDEO_LIBRARY_OBJECTS) -Fu$(AV1_LIBRARY_OBJECTS) -Fu$(AUDIO_LIBRARY_OBJECTS) -Fu$(WEBIPC_LIBRARY_OBJECTS) -Fu$(CONTENTBLOCKING_LIBRARY_OBJECTS) \
 	-Fu$(WEB_LIBRARY_OBJECTS) -Fu$(SVG_LIBRARY_OBJECTS) -Fu$(WASM_LIBRARY_OBJECTS) -Fu$(JAVASCRIPT_LIBRARY_OBJECTS) \
 	-Fu$(HTTP_LIBRARY_OBJECTS) -Fu$(TLS_LIBRARY_OBJECTS) -Fu$(CSS_LIBRARY_OBJECTS) -Fu$(DRAWING_LIBRARY_OBJECTS) -Fu$(FONT_LIBRARY_OBJECTS) \
 	-Fu$(CONFIGURATION_LIBRARY_OBJECTS) -Fu$(WINDOWING_LIBRARY_OBJECTS) -Fu$(CONTROLS_LIBRARY_OBJECTS) \
@@ -974,9 +974,9 @@ $(WEBCONTENT_PROGRAMS): $(WEBVIEW_LIBRARY) $(WEBIPC_LIBRARY) $(WEBMEDIA_LIBRARY)
 # The file manager: previews web pages in a web view (libwebview) and
 # browses, makes and extracts archives (libarchive).
 FILES_PROGRAMS := $(addprefix $(APP_PROGRAM_OUTPUT)/,files)
-$(FILES_PROGRAMS): EXTRA_PROGRAM_LIBRARIES := -lwebview -lwebipc -lcontentblocking -lweb -lsvg -ljavascript -lwasm -lquic -lhttp -lcss -lcontrols -lwindowing \
+$(FILES_PROGRAMS): EXTRA_PROGRAM_LIBRARIES := -lwebview -lwebipc -lcontentblocking -lpdf -lweb -lsvg -ljavascript -lwasm -lquic -lhttp -lcss -lcontrols -lwindowing \
 	-lconfiguration -lfont -larchive -limage -lcompression -ldrawing -ltls
-$(FILES_PROGRAMS): EXTRA_PROGRAM_UNITS := -Fu$(WEBVIEW_LIBRARY_OBJECTS) -Fu$(WEBIPC_LIBRARY_OBJECTS) -Fu$(CONTENTBLOCKING_LIBRARY_OBJECTS) -Fu$(WEB_LIBRARY_OBJECTS) -Fu$(SVG_LIBRARY_OBJECTS) -Fu$(WASM_LIBRARY_OBJECTS) \
+$(FILES_PROGRAMS): EXTRA_PROGRAM_UNITS := -Fu$(WEBVIEW_LIBRARY_OBJECTS) -Fu$(PDF_LIBRARY_OBJECTS) -Fu$(WEBIPC_LIBRARY_OBJECTS) -Fu$(CONTENTBLOCKING_LIBRARY_OBJECTS) -Fu$(WEB_LIBRARY_OBJECTS) -Fu$(SVG_LIBRARY_OBJECTS) -Fu$(WASM_LIBRARY_OBJECTS) \
 	-Fu$(JAVASCRIPT_LIBRARY_OBJECTS) -Fu$(QUIC_LIBRARY_OBJECTS) -Fu$(HTTP_LIBRARY_OBJECTS) -Fu$(TLS_LIBRARY_OBJECTS) \
 	-Fu$(CSS_LIBRARY_OBJECTS) -Fu$(DRAWING_LIBRARY_OBJECTS) -Fu$(FONT_LIBRARY_OBJECTS) -Fu$(CONFIGURATION_LIBRARY_OBJECTS) \
 	-Fu$(WINDOWING_LIBRARY_OBJECTS) -Fu$(CONTROLS_LIBRARY_OBJECTS) -Fu$(ARCHIVE_LIBRARY_OBJECTS) \

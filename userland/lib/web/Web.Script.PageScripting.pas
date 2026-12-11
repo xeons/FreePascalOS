@@ -80,6 +80,8 @@ uses
 
 type
   TScriptAlertEvent = procedure(const Message: string) of object;
+  { window.print(): the host's print dialog. }
+  TScriptPrintEvent = procedure of object;
   { window.open (Url absolute): True when the host opened something. }
   TScriptOpenWindowEvent = function(const Url, Target, Features: string): Boolean of object;
   TScriptConfirmEvent = function(const Message: string): Boolean of object;
@@ -138,6 +140,7 @@ type
     procedure HistoryGo(Context: TObject; Delta: Integer); override;
     procedure HistoryChangeUrl(Context: TObject; const Url: string; ReplaceEntry: Boolean); override;
     procedure Alert(Context: TObject; const Message: string); override;
+    procedure PrintRequested(Context: TObject); override;
     function OpenWindow(Context: TObject; const Url, Target, Features: string): Boolean; override;
     function RequestFullscreen(Context: TObject; Enter: Boolean): TScriptPermission; override;
     function RequestPointerLock(Context: TObject; Lock: Boolean): TScriptPermission; override;
@@ -231,6 +234,7 @@ type
     FEnvironment: TPageScriptEnvironment;
     FContexts: array of TPageContextRecord;
     FOnAlert: TScriptAlertEvent;
+    FOnPrint: TScriptPrintEvent;
     FOnOpenWindow: TScriptOpenWindowEvent;
     FOnConfirm: TScriptConfirmEvent;
     FOnPrompt: TScriptPromptEvent;
@@ -266,6 +270,7 @@ type
     property Navigable: TNavigable read FNavigable;
     property Environment: TPageScriptEnvironment read FEnvironment;
     property OnAlert: TScriptAlertEvent read FOnAlert write FOnAlert;
+    property OnPrint: TScriptPrintEvent read FOnPrint write FOnPrint;
     property OnOpenWindow: TScriptOpenWindowEvent read FOnOpenWindow write FOnOpenWindow;
     property OnConfirm: TScriptConfirmEvent read FOnConfirm write FOnConfirm;
     property OnPrompt: TScriptPromptEvent read FOnPrompt write FOnPrompt;
@@ -275,6 +280,9 @@ type
     { The host left a screen mode by itself: the window that had it hears
       (fullscreenchange, pointerlockchange). }
     procedure ScreenModeEnded(Kind: TScreenModeKind);
+    { A trusted, simple event at Document's window (beforeprint,
+      afterprint), then a microtask checkpoint. }
+    procedure FireWindowEvent(Document: TDocument; const EventType: string);
   end;
 
 type
@@ -299,6 +307,7 @@ implementation
 uses
   Web.Bindings.UrlResolution,
   Web.Profiling,
+  Web.Dom.Events,
   Web.Script.Natives,
   DateUtils,
   Js.Values,
@@ -605,10 +614,35 @@ begin
     CallPlatformCallback(TBindingContext(Context), Callbacks[Kind], []);
 end;
 
+procedure TPageScriptExecutor.FireWindowEvent(Document: TDocument; const EventType: string);
+var
+  Context: TScriptContext;
+  Event: TEvent;
+begin
+  Context := ContextOf(Document);
+  if (Context = nil) or (Context.Window = nil) then
+    Exit;
+  Event := TEvent.Create(EventType, False, False);
+  try
+    Event.TimeStamp := Now;
+    Event.IsTrusted := True;
+    Context.Window.DispatchEvent(Event);
+  finally
+    Event.Release;
+  end;
+  Context.PerformMicrotaskCheckpoint;
+end;
+
 procedure TPageScriptEnvironment.Alert(Context: TObject; const Message: string);
 begin
   if Assigned(FExecutor.FOnAlert) then
     FExecutor.FOnAlert(Message);
+end;
+
+procedure TPageScriptEnvironment.PrintRequested(Context: TObject);
+begin
+  if Assigned(FExecutor.FOnPrint) then
+    FExecutor.FOnPrint;
 end;
 
 function TPageScriptEnvironment.Confirm(Context: TObject; const Message: string): Boolean;
@@ -921,6 +955,9 @@ var
   Index: Integer;
   Top: TObject;
 begin
+  { An isolated world lives with its page's world. }
+  if (Context is TBindingContext) and TBindingContext(Context).IsolatedWorld then
+    Context := TBindingContext(Context).PageWorld;
   Top := Context;
   for Index := 0 to High(FContexts) do
     if FContexts[Index].Context = Context then

@@ -335,6 +335,7 @@ implementation
 uses
   Math,
   Url.Parser,
+  Web.Feeds.Sniffing,
   Url.PercentEncoding,
   Http.Priorities,
   Web.EventLoop.Tasks,
@@ -1018,6 +1019,8 @@ begin
   { XHTML is an XML document (the XML parser runs its scripts). }
   if IsHtmlMimeType(Essence) then
     Kind := ContentHtml
+  else if (FParent = nil) and IsFeedMimeType(Essence) then
+    Kind := ContentFeed
   else if IsXmlMimeType(Essence) and not IsSupportedImageType(Essence) then
     Kind := ContentXml
   else if IsTextLikeMimeType(Essence) then

@@ -102,6 +102,13 @@ type
 
   TFocusEvent = class(TUiEvent);
 
+  { compositionstart, compositionupdate and compositionend (text an
+    input method is composing). }
+  TCompositionEvent = class(TUiEvent)
+  public
+    Data: string;
+  end;
+
   TInputEvent = class(TUiEvent)
   public
     Data: string;

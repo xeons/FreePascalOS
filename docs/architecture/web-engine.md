@@ -440,6 +440,21 @@ URL, settings and the load event delay count that every loader shares):
   parses the kept bytes again in the new encoding (`Restarts`,
   `OnRestarted`). text/plain and the text-like types become a `<pre>`
   the decoded text is appended to; images an image document.
+- **Feeds** (`Web.Feeds.*`): a top-level document of type
+  application/rss+xml, application/atom+xml or application/rdf+xml, or
+  of text/xml or application/xml whose first element (after the prolog)
+  is `<rss>`, Atom's `<feed>` or RSS 1.0's `<rdf:RDF>` (the fetcher
+  sniffs it, as Firefox does, unless nosniff), is shown as a preview
+  page instead of an XML tree (`ContentFeed`): the bytes are kept, then
+  decoded (a byte order mark, the transport charset, the XML
+  declaration's encoding, UTF-8), parsed as XML apart from the page and
+  read (`Web.Feeds.Model`: RSS 0.9x/2.0, RSS 1.0, Atom 1.0; titles,
+  links resolved against the feed with only http and https kept, dates,
+  authors, summaries as plain text with the markup and scripts dropped),
+  and `Web.Feeds.Preview` writes the HTML page that is parsed as the
+  document: a box saying what a feed is, the feed's title and
+  description, each item. Everything from the feed is escaped text and
+  the page has no scripts. A feed in a frame stays XML.
 - The end: readyState interactive (readystatechange), the deferred
   scripts, DOMContentLoaded (bubbling to the window), then, once
   nothing delays the load event and no async or in-order script waits,
@@ -476,7 +491,14 @@ Subresources, each delaying the load event while it loads:
   product photo of 46 MB decoded is 9.7 MB; never more than
   MaximumImageSide); the natural size is the original's over the chosen
   density. load or error at the element; loading=lazy waits for
-  `LoadLazyImage` or the load event. The first six images get the
+  `LoadLazyImage`: a web view (settings' `LazyImagesByView`, which
+  frames' navigables inherit) loads the lazy images of its document and
+  its frames' within 1250 CSS px of the viewport, checked each frame and
+  after scrolls, where they are drawn (`WebView.LazyImages`, no
+  controls, so the web load test drives it); a frame's must be near its
+  own viewport and near the top-level one too, so a frame scrolled out
+  of sight loads none; one without a box waits; a page no view shows
+  loads them at its load event. The first six images get the
   urgency of visible ones. SVG files (found by content, libsvg's codec)
   come back as scalable images and are never scaled down; srcset and
   `<picture>` accept image/svg+xml. AVIF is not decoded, and neither
@@ -730,8 +752,8 @@ a TextDecoder):
 
 **Interfaces.** EventTarget (with capture, once, passive, handleEvent
 objects), Event, CustomEvent, UIEvent, MouseEvent, KeyboardEvent,
-FocusEvent, InputEvent (`Web.Dom.UiEvents` has their native classes for
-the input code); Node, Document, DOMImplementation, DocumentFragment,
+FocusEvent, InputEvent, CompositionEvent (`Web.Dom.UiEvents` has their
+native classes for the input code), DragEvent; Node, Document, DOMImplementation, DocumentFragment,
 DocumentType, CharacterData, Text, CDATASection, Comment,
 ProcessingInstruction, Attr, Element with the ParentNode, ChildNode and
 NonDocumentTypeChildNode mixins; innerHTML, outerHTML,
@@ -980,6 +1002,31 @@ environment. That is the script-only path (an environment that does not
 manage frames: tests, `ParseDocument`); a page's frames are child
 navigables (below).
 
+**Isolated worlds** (`Web.Script.IsolatedWorlds`). A script context
+over a page's document and window whose globals, built-ins and DOM
+wrappers are its own, as browsers give extensions' content scripts (the
+content blocker runs uBO's isolated-world scriptlets there).
+`TScriptContext.CreateIsolatedWorld(Page)` makes a realm in the page's
+engine (`TJsEngine.CreateSharing`, one heap) that is not one of its
+frames; `IsolatedWorldOf(Page)` makes or finds the page's one world and
+`RunInIsolatedWorld` runs code in it. The world keeps its wrappers of
+nodes, events and ranges in a map of its own (`StoredWrapper`,
+`StoreWrapper` and `ForgetWrapper` in `Web.Bindings.Context`: the
+objects' ScriptWrapper slots stay the page's), so what the page sets on
+a prototype or a node's wrapper is not seen there and the other way
+round, while changes to the DOM are seen by both. Listeners of both
+worlds are called for the same events, each in its realm with its own
+event object; an event freed while a world's wrapper of it lives clears
+that wrapper too. The world's timers and mutation observers work (its
+timers live as long as its page's world: `IsLiveContext`); its document
+observer hears only what its mutation observers want, so it runs no
+script elements, compiles no event handler attributes and fires no
+slotchange or selectionchange. It gets no style sheet objects and no
+canvas rendering contexts (their one wrapper slot is the page's), and
+its requestAnimationFrame callbacks do not run. The page's context frees
+its worlds after its engine, as it frees its frames (their wrappers are
+cells of its heap).
+
 **Frames of a page** (`Web.Navigation.Navigables.Frames.inc`,
 `Web.Navigation.FramePolicy`, `Web.Script.FrameNavigables`,
 `Web.Bindings.CrossOrigin`, `Web.Frames.Views`). Each `<iframe>` and
@@ -1186,6 +1233,34 @@ elements are focusable areas, and the focusing steps with blur,
 focusout, focus and focusin carrying relatedTarget); focus(), blur(),
 document.activeElement and the web view all go through it, and the
 view follows the document (`FocusChanged`).
+
+**Form pickers and files.** Date, month, week, time and datetime-local
+fields drop a picker when pressed (or on F4 and Alt+Down) and still take
+typing: a calendar (ISO week numbers for weeks; min and max honoured), a
+time picker with OK, or both; colour inputs open the colour dialog and
+show a swatch; file inputs open the open dialog (multiple, accept turned
+into a filter list) and name the chosen files in their label. The
+values are parsed and written by `WebView.PickerValues` (host-tested in
+web-ipc-test) and the windows are `WebView.PickerWindows`; the engine
+asks its host (`OnFormPicker`, `WebView.Engine.FormPickers.inc`), so a
+page in a content process sends `IpcFormPicker` and the browser answers
+`IpcFormPickerAnswer` with the files' contents (a content process cannot
+open files; at most 64 MiB). Files dropped on the view go to the file
+input under the pointer (`IpcDropFiles`). A file input keeps its files as
+form state (`InputFiles`, `SetInputFiles`): `input.files` is a FileList
+of File objects (`platform/73-input-files.js`), FormData carries them,
+and a submission (from the user or `form.submit()`) hands each chosen
+file with its contents to the one form encoder, `Web.Forms.Submission`,
+which writes it into a multipart/form-data body in the form's encoding. A focused field draws its
+selection, and the pointer places the caret, drags a selection, selects
+a word with a double press and all with a triple one
+(`WebView.Engine.FieldPointer.inc`). The thin bars of inner scroll
+containers drag and page on a track press (`WebView.Engine.InnerBars.inc`).
+Text in a frame's document (one in the same process) is selected apart
+from the page's: a press in the frame starts a selection over the
+frame's layout and painter, found by its document each time, so a frame
+that navigates or goes away ends it; copying takes it, and it is drawn
+clipped to the frame (`WebView.Engine.FrameSelection.inc`).
 
 **The details element.** A summary's activation behavior (the user's
 click in the web view, a script's click()) only toggles the details'
@@ -1446,8 +1521,12 @@ what is left):
   pending capture kept by the document and dropped when the element
   leaves it); the pointer events themselves come from the web view
   (WebView.MouseEvents).
-- DataTransfer's string data and ClipboardEvent (`Web.Dom.DataTransfer`);
-  the events come from the web view (WebView.ClipboardEvents).
+- DataTransfer's string data, its files (a drop's, `files` as a
+  FileList through `natives.dataTransferFiles`), ClipboardEvent and
+  DragEvent (`Web.Dom.DataTransfer`); protected mode (a dragover's)
+  lists the types without the data. The events come from the web view
+  (WebView.ClipboardEvents, WebView.DragEvents; CompositionEvent from
+  WebView.Composition).
 - Access keys (`Web.Dom.AccessKeys`): the assigned key and
   accessKeyLabel ("Alt+Shift+K", the keys the web view takes).
 - The preload cache remembers what loaders asked for, so the scanner

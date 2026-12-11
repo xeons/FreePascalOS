@@ -947,6 +947,7 @@ libpdf (parsing, filters, encryption, fonts, images, rendering, text), the PDF V
   - Running a page ([in libpdf](architecture/pdf.md#libpdf))
   - Text ([in libpdf](architecture/pdf.md#libpdf))
   - Navigation ([in libpdf](architecture/pdf.md#libpdf))
+  - PDF writer ([in libpdf](architecture/pdf.md#libpdf))
   - Caches and threads ([in libpdf](architecture/pdf.md#libpdf))
   - Tests ([in libpdf](architecture/pdf.md#libpdf))
 
@@ -989,10 +990,12 @@ Atoms, encodings, the DOM, the HTML parser, event loop, fetching, navigation, sc
     - Scripts in loaded pages ([in Script bindings](architecture/web-engine.md#script-bindings))
     - What a page's documents keep ([in Script bindings](architecture/web-engine.md#script-bindings))
     - Nested windows (iframes) ([in Script bindings](architecture/web-engine.md#script-bindings))
+    - Isolated worlds ([in Script bindings](architecture/web-engine.md#script-bindings))
     - Frames of a page ([in Script bindings](architecture/web-engine.md#script-bindings))
     - Workers ([in Script bindings](architecture/web-engine.md#script-bindings))
     - Platform scripts ([in Script bindings](architecture/web-engine.md#script-bindings))
     - Forms and focus in the DOM ([in Script bindings](architecture/web-engine.md#script-bindings))
+    - Form pickers and files ([in Script bindings](architecture/web-engine.md#script-bindings))
     - The details element ([in Script bindings](architecture/web-engine.md#script-bindings))
     - Google search ([in Script bindings](architecture/web-engine.md#script-bindings))
     - Ranges and the selection ([in Script bindings](architecture/web-engine.md#script-bindings))
@@ -1053,6 +1056,8 @@ Web.Style, Web.Text, layout, the web view's API
   - Inline SVG ([in Boxes and layout (Web.Layout)](architecture/web-layout.md#boxes-and-layout-weblayout))
 - [The web view's API](architecture/web-layout.md#the-web-views-api)
 - [Not done yet (layout and painting)](architecture/web-layout.md#not-done-yet-layout-and-painting)
+- [Printing (WebView.PrintJob)](architecture/web-layout.md#printing-webviewprintjob)
+- [Not done yet (layout and painting)](architecture/web-layout.md#not-done-yet-layout-and-painting-1)
 
 ### [Web engine: painting, resources and canvas](architecture/web-painting.md)
 
@@ -1218,6 +1223,7 @@ the browser's content blocker (uBlock Origin's filters): libcontentblocking, fil
   - Responses ([in Content blocking in the engine](architecture/content-blocking.md#content-blocking-in-the-engine))
   - Procedural filters ([in Content blocking in the engine](architecture/content-blocking.md#content-blocking-in-the-engine))
   - Scriptlets in pages ([in Content blocking in the engine](architecture/content-blocking.md#content-blocking-in-the-engine))
+  - Isolated-world scriptlets ([in Content blocking in the engine](architecture/content-blocking.md#content-blocking-in-the-engine))
   - Blocked elements ([in Content blocking in the engine](architecture/content-blocking.md#content-blocking-in-the-engine))
   - XPath ([in Content blocking in the engine](architecture/content-blocking.md#content-blocking-in-the-engine))
   - Pop-ups ([in Content blocking in the engine](architecture/content-blocking.md#content-blocking-in-the-engine))

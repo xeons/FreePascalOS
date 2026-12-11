@@ -48,7 +48,8 @@ uses
   PdfTest.CMaps,
   PdfTest.CompactCMaps,
   PdfTest.TrueTypeFonts,
-  PdfTest.Tools;
+  PdfTest.Tools,
+  PdfTest.Writer;
 
 var
   TestFolder: string;
@@ -83,5 +84,6 @@ begin
   RunJpxChecks(TestFolder);
   RunRenderingChecks(TestFolder, ParamStr(2));
   RunToolChecks(TestFolder, ParamStr(2));
+  RunWriterChecks(ParamStr(2));
   FinishChecks('PDF TEST');
 end.

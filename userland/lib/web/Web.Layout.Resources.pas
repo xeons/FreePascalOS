@@ -223,6 +223,11 @@ type
     function ImageProvidersPending: Boolean;
     { The providers' new pixels become the elements' images. }
     procedure TakeProvidedImages;
+    { Animated images (elements' and url() ones) show the frame due at
+      Now (Web.Paint.AnimatedImages); listeners hear rcImagePixels when
+      any changed. NextDue is lowered to the milliseconds until the
+      next frame of one still playing. }
+    procedure AdvanceImageAnimations(Now: QWord; ReducedMotion: Boolean; var NextDue: Int64);
     { Forget what belongs to an element that left the document. }
     procedure ElementRemoved(Element: TElement);
     property Document: TDocument read FDocument;
@@ -269,7 +274,8 @@ procedure ForgetElementImageProvider(Provider: TElementImageProvider);
 implementation
 
 uses
-  Web.Style.DocumentSheets;
+  Web.Style.DocumentSheets,
+  Web.Paint.AnimatedImages;
 
 var
   AllResources: array of TDocumentResources;
@@ -862,6 +868,23 @@ begin
     end;
   end;
   if PixelsChanged then
+    Notify(rcImagePixels);
+end;
+
+procedure TDocumentResources.AdvanceImageAnimations(Now: QWord; ReducedMotion: Boolean; var NextDue: Int64);
+var
+  Index: Integer;
+  Changed: Boolean;
+begin
+  Changed := False;
+  for Index := 0 to High(FElementImages) do
+    if AdvanceAnimatedImage(FElementImages[Index].Image, Now, ReducedMotion, NextDue) then
+      Changed := True;
+  for Index := 0 to High(FUrlImages) do
+    if (FUrlImages[Index].Image <> nil) and
+      AdvanceAnimatedImage(FUrlImages[Index].Image, Now, ReducedMotion, NextDue) then
+      Changed := True;
+  if Changed then
     Notify(rcImagePixels);
 end;
 

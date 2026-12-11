@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<rss version="2.0" xmlns:dc="http://purl.org/dc/elements/1.1/">
+<channel>
+<title>FreePascalOS News</title>
+<link>https://example.org/</link>
+<description>What changed in FreePascalOS this week.</description>
+<item><title>Tuxcat previews feeds</title><link>https://example.org/feeds</link><pubDate>Fri, 11 Dec 2026 10:00:00 GMT</pubDate><dc:creator>The browser team</dc:creator>
+<description>&lt;p&gt;RSS and Atom feeds now open as a &lt;b&gt;readable page&lt;/b&gt; with each item's title, date and summary.&lt;/p&gt;</description></item>
+<item><title>Animated images play</title><link>https://example.org/animations</link><pubDate>Thu, 10 Dec 2026 09:30:00 GMT</pubDate>
+<description>GIF, APNG and WebP animations play on screen and pause when scrolled away.</description></item>
+<item><title>Lazy images in frames</title><link>https://example.org/lazy</link><pubDate>Wed, 09 Dec 2026 15:10:00 GMT</pubDate>
+<description>Images with loading=lazy inside frames load as they come near the viewport.</description></item>
+</channel>
+</rss>

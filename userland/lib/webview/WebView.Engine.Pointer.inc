@@ -458,6 +458,8 @@ begin
     Exit;
   NoteUserGesture;
   SetFocus;
+  if (Button = ButtonLeft) and (FPainter <> nil) and InnerBarPress(X, Y) then
+    Exit;
   FLastPointerX := X;
   FLastPointerY := Y;
   if FPainter = nil then
@@ -501,6 +503,7 @@ var
   Position: TTextPosition;
   Proceed: Boolean;
 begin
+  FPressInSelection := False;
   { A cancelled mousedown keeps the focus and the selection as they are. }
   Proceed := FireMouse(Hit.Element, 'mousedown', DomButtonOf(Button), FClickCount);
   if Button = ButtonMiddle then
@@ -538,7 +541,10 @@ begin
   begin
     SetFocusedElement(Control, False);
     if (FormControlKindOf(Control) = FormControlRange) and Control.IsConnected then
-      StartRangeDrag(Control, X);
+      StartRangeDrag(Control, X)
+    else if (Control = FFocusedElement) and (FormControlKindOf(Control) in [FormControlText, FormControlPassword,
+      FormControlTextArea]) then
+      PressInField(Control, X, Y);
     Exit;
   end;
   if Link <> nil then
@@ -547,14 +553,18 @@ begin
     Exit;
   end;
   { Inside a frame its document has the focus (no element of it); its
-    text is not selected. }
+    text is selected apart (WebView.Engine.FrameSelection.inc). }
   if InFrame then
   begin
     SetFocusedElement(nil, False);
-    ClearSelection;
+    if (Hit.Node <> nil) and (Hit.Node.NodeDocument <> nil) then
+      PressInFrameText(Hit.Node.NodeDocument, X, Y)
+    else
+      ClearSelection;
     Exit;
   end;
   SetFocusedElement(nil, False);
+  EndFrameSelection;
   { The handlers above (mousedown, focus and blur) may have changed the
     document or laid it out: the place in the text is found now, in the
     index as the layout is now. }
@@ -568,6 +578,14 @@ begin
     end
     else if FSelection.SelectLineAt(Position) then
       InvalidateViewport;
+    FSelecting := False;
+    Exit;
+  end;
+  { A press in the selection may drag it (WebView.Engine.DragDrop.inc);
+    let go without a drag, it clears it. }
+  FPressInSelection := PressInsideSelection(Position);
+  if FPressInSelection then
+  begin
     FSelecting := False;
     Exit;
   end;
@@ -590,10 +608,18 @@ begin
   FLastPointerY := Y;
   if FPainter = nil then
     Exit;
+  if InnerBarDrag(X, Y) then
+    Exit;
   if FPressButton = ButtonLeft then
   begin
+    if FDragSource.Active then
+      Exit;
     if not FDragged and MovedPast(X, Y, FPressX, FPressY) then
+    begin
       FDragged := True;
+      if TryStartDragOut(FPressX, FPressY) then
+        Exit;
+    end;
     { The page sees the pointer move while the button is held too. }
     FireMoveWhilePressed(X / Scale, Y / Scale);
     if (FRangeControl <> nil) and FRangeControl.IsConnected then
@@ -601,6 +627,8 @@ begin
       MoveRangeTo(FRangeControl, X);
       Exit;
     end;
+    if DragInField(X, Y) then
+      Exit;
     if FSelecting and FDragged and (FPressButton = ButtonLeft) then
     begin
       { Dragging past the top or bottom scrolls (and goes on scrolling
@@ -652,7 +680,13 @@ begin
   inherited PointerUp(X, Y, Button);
   FLastPointerX := X;
   FLastPointerY := Y;
+  if (Button = ButtonLeft) and InnerBarRelease then
+    Exit;
+  if Button = ButtonLeft then
+    FFieldSelecting := False;
   FButtonsHeld := FButtonsHeld and not ButtonsBitOf(Button);
+  if (Button = ButtonLeft) and FinishDragOut then
+    Exit;
   if FPainter = nil then
     Exit;
   Scale := DeviceScale;
@@ -722,6 +756,12 @@ begin
     end;
     SetChain(FActiveChain, nil);
     FSelecting := False;
+    if FPressInSelection then
+    begin
+      FPressInSelection := False;
+      if not FDragged then
+        ClearSelection;
+    end;
     EndRangeDrag;
     if not FDragged then
     begin

@@ -46,8 +46,10 @@
     divided by the chosen density.
   - load or error fires at the element (DOM manipulation task source);
     the load event of the document waits for both fetch and decode.
-  - loading=lazy images wait until LoadLazyImage (layout: near the
-    viewport) or the document's load event, and do not delay it.
+  - loading=lazy images wait until LoadLazyImage (the view: near the
+    viewport, a frame's near its own viewport) and do not delay the
+    load event; a document no view watches (ViewportDriven False) loads
+    them at its load event.
   - The element's image request (Web.Dom.ImageRequests) follows: its
     URL and loading flag when a fetch starts, the natural size and
     completely available when decoded, broken when it fails.
@@ -91,6 +93,8 @@ type
     destructor Destroy; override;
   end;
 
+  TLazyImageArray = array of TElement;
+
   TImageLoader = class
   private
     FContext: TLoadingContext;
@@ -128,9 +132,17 @@ type
     { The viewport or the pixel ratio changed: choices are made again. }
     procedure EnvironmentChanged;
     procedure LoadLazyImage(Element: TElement);
-    { The document's load event fired: lazy images load now. }
+    { The lazy images still waiting. }
+    function LazyImages: TLazyImageArray;
+    function HasLazyImages: Boolean;
+    { The document's load event fired: lazy images load now unless a
+      view loads them as they come near its viewport. }
     procedure LoadEventFired;
     function PendingCount: Integer;
+  public
+    { A view loads the lazy images near its viewport (LoadLazyImage);
+      from the settings' LazyImagesByView. }
+    ViewportDriven: Boolean;
   end;
 
 { A still image's pixels decoded again from its file, as the loader
@@ -348,6 +360,7 @@ begin
   inherited Create;
   FContext := Context;
   FPreloads := Preloads;
+  ViewportDriven := Context.Settings.LazyImagesByView;
   FStates := TList.Create;
   FDecoders := TList.Create;
   FPendingDecodes := TList.Create;
@@ -473,8 +486,8 @@ begin
     Exit;
   State.Key := Key;
   State.Density := Choice.Density;
-  Lazy := (AsciiLowerCase(Element.AttributeValueOf(Atomize('loading'))) = 'lazy') and not FLoadEventFired and
-    not Force;
+  Lazy := (AsciiLowerCase(Element.AttributeValueOf(Atomize('loading'))) = 'lazy') and
+    (ViewportDriven or not FLoadEventFired) and not Force;
   State.Lazy := Lazy;
   if Lazy then
     Exit;
@@ -768,19 +781,38 @@ begin
     Update(Element, True);
 end;
 
-procedure TImageLoader.LoadEventFired;
+function TImageLoader.LazyImages: TLazyImageArray;
 var
   Index: Integer;
-  Lazy: array of TElement;
 begin
-  FLoadEventFired := True;
-  Lazy := nil;
+  Result := nil;
   for Index := 0 to FStates.Count - 1 do
     if TImageState(FStates[Index]).Lazy then
     begin
-      SetLength(Lazy, Length(Lazy) + 1);
-      Lazy[High(Lazy)] := TImageState(FStates[Index]).Element;
+      SetLength(Result, Length(Result) + 1);
+      Result[High(Result)] := TImageState(FStates[Index]).Element;
     end;
+end;
+
+function TImageLoader.HasLazyImages: Boolean;
+var
+  Index: Integer;
+begin
+  for Index := 0 to FStates.Count - 1 do
+    if TImageState(FStates[Index]).Lazy then
+      Exit(True);
+  Result := False;
+end;
+
+procedure TImageLoader.LoadEventFired;
+var
+  Index: Integer;
+  Lazy: TLazyImageArray;
+begin
+  FLoadEventFired := True;
+  if ViewportDriven then
+    Exit;
+  Lazy := LazyImages;
   for Index := 0 to High(Lazy) do
     Update(Lazy[Index], True);
 end;

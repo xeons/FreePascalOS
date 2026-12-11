@@ -111,7 +111,15 @@ uses
   Pdf.TrueTypeGlyphNames,
   Pdf.Type1CharStrings,
   Pdf.Type1Files,
-  Pdf.Type1Fonts;
+  Pdf.Type1Fonts,
+  Pdf.Writer,
+  Pdf.WriterCanvas,
+  Pdf.WriterFile,
+  Pdf.WriterFontFiles,
+  Pdf.WriterFonts,
+  Pdf.WriterImages,
+  Pdf.WriterOutlineFonts,
+  Pdf.WriterSyntax;
 
 implementation
 

@@ -1504,8 +1504,8 @@ begin
   Result := HTMLFormElement_checkValidity(Call);
 end;
 
-{ The form data of the controls (file inputs as files without one
-  chosen: the bindings keep no chosen files). }
+{ The form data of the controls (a file input: each file chosen in its
+  picker, or an empty file without one). }
 function FormDataSet(const Call: TBindingCall; Form, Submitter: TElement): TFormEntryList;
 var
   Controls: TNodeArray;
@@ -1514,6 +1514,7 @@ var
   Name, TypeName: string;
   Options: TNodeArray;
   OptionIndex: Integer;
+  Files: TSelectedFiles;
 
   procedure Add(const PairName, Value: string);
   begin
@@ -1566,7 +1567,14 @@ begin
           Add(Name, InputValue(Context(Call), Control));
       end
       else if TypeName = 'file' then
-        AddFormFileEntry(Result, Name, '', '', '')
+      begin
+        Files := InputFiles(Control);
+        if Length(Files) = 0 then
+          AddFormFileEntry(Result, Name, '', '', '');
+        for OptionIndex := 0 to High(Files) do
+          AddFormFileEntry(Result, Name, Files[OptionIndex].Name, Files[OptionIndex].MediaType,
+            SelectedFileData(Files[OptionIndex]));
+      end
       else if (TypeName = 'hidden') and SameText(Name, '_charset_') and not Control.HasAttributeAtom(AtomValue) then
         Add(Name, EncodingName(FormEncodingOf(Form)))
       else if (TypeName <> 'reset') and (TypeName <> 'button') then
@@ -1667,6 +1675,12 @@ begin
   State.ValueDirty := False;
   State.CheckedDirty := False;
   State.SelectedDirty := False;
+  { A reset form forgets a file input's files. }
+  if Length(State.Files) > 0 then
+  begin
+    State.Files := nil;
+    Inc(State.FilesVersion);
+  end;
 end;
 
 function HTMLFormElement_reset(var Call: TBindingCall): TJsValue;

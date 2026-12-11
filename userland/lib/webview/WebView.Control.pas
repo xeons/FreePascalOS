@@ -85,10 +85,14 @@ uses
   WebIpc.SharedSurfaces,
   WebView.Types,
   WebView.Engine,
+  WebView.FormPickers,
+  WebView.DragEvents,
+  Controls.DragData,
   WebView.ContentProcess,
   WebView.PromptSheet,
   WebView.RecoveryPanels,
-  WebView.RemoteFrames;
+  WebView.RemoteFrames,
+  WebView.PrintSettings;
 
 const
   { A child the view no longer shows (a sheet, a bar, the crashed page)
@@ -151,6 +155,8 @@ type
   TWebViewFindDetailsEvent = procedure(Sender: TWebView; const Needle: string; Found, Wrapped: Boolean;
     MatchCount: Integer) of object;
   TWebViewPageInfoEvent = procedure(Sender: TWebView; constref Info: TWebPageInfo) of object;
+  { A print's PDF (nil: nothing printed) and the document's pages. }
+  TWebViewPrintedEvent = procedure(Sender: TWebView; const Pdf: TBytes; PageCount: Integer) of object;
   { Kind: 'alert', 'confirm', 'prompt' or 'leave'. }
   TWebViewDialogEvent = procedure(Sender: TWebView; const Kind, Message: string) of object;
   { Crashed: the process ended (ExitCode); Hung: stopped answering
@@ -202,10 +208,12 @@ type
     FRemoteCanGoBack: Boolean;
     FRemoteCanGoForward: Boolean;
     FPageInfoRequestId: LongWord;
+    FPrintRequestId: LongWord;
     { Display options (WebView.Control.Options.inc). }
     FImagesEnabled: Boolean;
     FTextOnlyZoom: Boolean;
     FAuthorStylesEnabled: Boolean;
+    FReducedMotion: Boolean;
     FPopupsBlocked: Boolean;
     FEncodingOverride: string;
     FSelectedText: string;
@@ -239,6 +247,8 @@ type
     FOnFindResult: TWebViewFindEvent;
     FOnFindDetails: TWebViewFindDetailsEvent;
     FOnPageInfo: TWebViewPageInfoEvent;
+    FOnPrinted: TWebViewPrintedEvent;
+    FOnPrintRequested: TWebViewEvent;
     FOnPopupBlocked: TWebViewTextEvent;
     FOnBlockingEvents: TWebViewTextEvent;
     FOnElementPicked: TWebViewPickedEvent;
@@ -285,10 +295,21 @@ type
     procedure SetImagesEnabled(Value: Boolean);
     procedure SetTextOnlyZoom(Value: Boolean);
     procedure SetAuthorStylesEnabled(Value: Boolean);
+    procedure SetReducedMotion(Value: Boolean);
     procedure SetPopupsBlocked(Value: Boolean);
     procedure SetEncodingOverride(const Value: string);
     procedure TakeFindResult(Message: TIpcMessage);
     procedure TakePageInfo(Message: TIpcMessage);
+    { Printing (WebView.Control.Printing.inc). }
+    procedure TakePrintResult(Message: TIpcMessage);
+    procedure TellPrinted(const Pdf: TBytes; PageCount: Integer);
+    procedure TellPrintRequested;
+    procedure EnginePrintRequested(Sender: TWebEngineView);
+    { Drags and composition (WebView.Control.DragDrop.inc). }
+    procedure TakeStartDrag(Message: TIpcMessage);
+    function DragPayloadOf(Data: TDragData; ReadFiles: Boolean; out Payload: TDragPayload): Boolean;
+    procedure SendDragEvent(Kind: TIpcDragKind; X, Y: LongInt; constref Payload: TDragPayload);
+    procedure SendComposition(Kind: TIpcCompositionKind; const Composed: string);
     procedure EnginePopupBlocked(Sender: TWebEngineView; const Value: string);
     function EngineFullscreenRequest(Sender: TWebEngineView; Enter: Boolean): Boolean;
     function AskFullscreen(Enter: Boolean): Boolean;
@@ -328,6 +349,8 @@ type
     procedure TakeFavicon(Message: TIpcMessage);
     procedure TakeContextMenu(Message: TIpcMessage);
     procedure TakePopupMenu(Message: TIpcMessage);
+    procedure TakeFormPicker(Message: TIpcMessage);
+    procedure FormPickerAnswered(constref Answer: TFormPickerAnswer);
     procedure TakeOpenUrl(Message: TIpcMessage);
     procedure TakeDialog(Message: TIpcMessage);
     procedure TakeLinkClicked(Message: TIpcMessage);
@@ -373,7 +396,16 @@ type
     function KeyDown(Code, Character, Modifiers: LongWord): Boolean; override;
     procedure KeyUp(Code, Modifiers: LongWord); override;
     procedure FocusChanged; override;
+    { Moved into another window (a tab torn off): the page goes on as it
+      is; the view's size and frame are given again. }
+    procedure WindowChanged; override;
     procedure ContextMenu(X, Y: LongInt; FromKeyboard: Boolean); override;
+    { Text, addresses and files dragged over the page: the page hears
+      the drag events; a field under the drop takes text, a file input
+      files, and an address dropped elsewhere is followed. }
+    function DragOver(Data: TDragData; X, Y: LongInt; Modifiers: LongWord): TDropEffect; override;
+    procedure DragLeave; override;
+    procedure DragDrop(Data: TDragData; X, Y: LongInt; Effect: TDropEffect); override;
   public
     constructor Create(AParent: TControl); override;
     destructor Destroy; override;
@@ -417,6 +449,17 @@ type
     procedure RestoreHistory(const Entries: TWebHistoryList; Index: Integer);
     { Page Info of the page shown: answered once, on OnPageInfo. }
     procedure RequestPageInfo;
+    { The page printed to a PDF (print media, paginated; beforeprint and
+      afterprint fire): answered once, on OnPrinted. }
+    procedure PrintToPdf(constref Settings: TPrintSettings);
+    { Text an input method is composing in the focused field: shown
+      underlined, with compositionstart, compositionupdate and an
+      InputEvent insertCompositionText, until committed (compositionend)
+      or cancelled. The system has no input method of its own: a program
+      or a future input method calls these. }
+    procedure SetComposition(const Composed: string);
+    procedure CommitComposition(const Composed: string);
+    procedure CancelComposition;
     { The page's whole text as shown (in a content process: the last
       the process told; asking refreshes it). }
     function PageText: string;
@@ -476,6 +519,9 @@ type
     { Fired with OnFindResult. }
     property OnFindDetails: TWebViewFindDetailsEvent read FOnFindDetails write FOnFindDetails;
     property OnPageInfo: TWebViewPageInfoEvent read FOnPageInfo write FOnPageInfo;
+    property OnPrinted: TWebViewPrintedEvent read FOnPrinted write FOnPrinted;
+    { The page called window.print(): the host shows its print dialog. }
+    property OnPrintRequested: TWebViewEvent read FOnPrintRequested write FOnPrintRequested;
     { Images load (on unless turned off): from the next document. }
     property ImagesEnabled: Boolean read FImagesEnabled write SetImagesEnabled;
     { Zoom scales the text (font sizes) only, not images and boxes. }
@@ -483,6 +529,9 @@ type
     { False: "No Style" - the page's style sheets and style attributes
       are ignored (the user agent's sheet only); applies at once. }
     property AuthorStylesEnabled: Boolean read FAuthorStylesEnabled write SetAuthorStylesEnabled;
+    { Less motion: prefers-reduced-motion matches "reduce" and animated
+      images stay on their first frame; applies at once. }
+    property ReducedMotion: Boolean read FReducedMotion write SetReducedMotion;
     { An encoding label ('': detect); setting another reloads the
       document decoded with it. SupportedEncodings lists the choices. }
     property EncodingOverride: string read FEncodingOverride write SetEncodingOverride;
@@ -539,10 +588,13 @@ uses
   Controls.Clipboard,
   Web.Encoding.Labels,
   WebIpc.Wire,
+  WebView.PrintWire,
   WebView.Zoom,
   WebView.Sites,
   WebView.ContentProcesses,
-  WebView.ContentMemory;
+  WebView.ContentMemory,
+  WebView.PickerWindows,
+  Controls.FileLists;
 
 type
   { The view's ear on its content process. }
@@ -592,6 +644,7 @@ end;
 
 destructor TWebView.Destroy;
 begin
+  ForgetFormPickerAnswer(Self);
   FStateTimer.Free;
   LeaveProcess;
   FLink.Free;
@@ -1119,5 +1172,7 @@ end;
 {$I WebView.Control.Recovery.inc}
 {$I WebView.Control.History.inc}
 {$I WebView.Control.Options.inc}
+{$I WebView.Control.Printing.inc}
+{$I WebView.Control.DragDrop.inc}
 
 end.

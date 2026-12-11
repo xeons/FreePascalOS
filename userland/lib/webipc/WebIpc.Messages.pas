@@ -57,7 +57,7 @@ uses
 const
   { Changed whenever a message's payload changes: the content process
     refuses a browser of another version (they come from one build). }
-  WebIpcProtocolVersion = 5;
+  WebIpcProtocolVersion = 8;
 
   { ---- either side ---- }
   { Content process to browser, first: protocol version, process id. }
@@ -139,6 +139,20 @@ const
     again), 3 hide the elements of the selector for good (the zapper and
     a saved filter take effect at once). }
   IpcPickElement = 134;
+  { A request: print the page to PDF with TIpcPrintRequest's settings
+    (beforeprint and afterprint fire); the reply: TIpcPrintResult. }
+  IpcPrintToPdf = 135;
+  { The choice of a form control's picker (WebView.FormPickers'
+    TFormPickerAnswer: a value, or files with their contents). }
+  IpcFormPickerAnswer = 150;
+  { Files dropped on the view: the point (view pixels) and the files
+    (a TFormPickerAnswer's files). }
+  IpcDropFiles = 151;
+  { A drag from elsewhere over the view, leaving it or dropped on it:
+    TIpcDragEvent (dragenter, dragover, dragleave, drop). }
+  IpcDragEvent = 152;
+  { Text an input method composes in the focused field: TIpcComposition. }
+  IpcComposition = 153;
 
   { ---- content process to browser ---- }
   { A new surface (a section handle comes with it): TIpcSurfaceInfo. }
@@ -204,6 +218,15 @@ const
   { The element picker's choice: the picked element and its ancestors
     (ContentBlocking.PickerFilters' text) and its resource's address. }
   IpcElementPicked = 233;
+  { The page called window.print(): the browser shows its print dialog
+    (no payload). }
+  IpcPrintRequested = 234;
+  { The page started a drag (dragstart let it go): its text and address
+    (EncodeTexts); the browser starts the system's drag. }
+  IpcStartDrag = 235;
+  { A form control asks for its picker (WebView.FormPickers'
+    TFormPickerRequest: a date, a time, a colour, files). }
+  IpcFormPicker = 250;
 
   { ---- the network service ---- }
   { Content to browser: TIpcHopRequest (HopId is the content process's). }
@@ -319,6 +342,11 @@ begin
     IpcPickElement: Result := 'pick-element';
     IpcBlockingEvents: Result := 'blocking-events';
     IpcElementPicked: Result := 'element-picked';
+    IpcPrintToPdf: Result := 'print-to-pdf';
+    IpcPrintRequested: Result := 'print-requested';
+    IpcDragEvent: Result := 'drag-event';
+    IpcComposition: Result := 'composition';
+    IpcStartDrag: Result := 'start-drag';
     IpcOriginDataLoad: Result := 'origin-data-load';
     IpcOriginDataSave: Result := 'origin-data-save';
     IpcHopStart: Result := 'hop-start';

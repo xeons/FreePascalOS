@@ -58,6 +58,7 @@ uses
   WebView.Control,
   WebView.Types,
   Browser.BlockerService,
+  Browser.PopupWatch,
   Browser.BlockerPopup,
   Browser.Settings,
   Browser.SessionStore,
@@ -77,6 +78,9 @@ uses
 const
   MessageEndCustomize = MessageUser + 10;
   MessageCloseTabLater = MessageUser + 11;
+  { A torn-off tab moves (Parameter1 its index, Parameter2 the screen
+    point it was let go at: x in the high half, y in the low). }
+  MessageMoveTabLater = MessageUser + 12;
 
 type
   TBrowserWindow = class(TControlWindow)
@@ -122,7 +126,10 @@ type
     procedure TabSelected(Sender: TObject; Index: Integer);
     procedure TabClosed(Sender: TObject; Index: Integer);
     procedure TabMoved(Sender: TObject; FromIndex, ToIndex: Integer);
-    procedure TabTornOff(Sender: TObject; Index: Integer);
+    procedure TabTornOff(Sender: TObject; Index: Integer; ScreenX, ScreenY: LongInt);
+    procedure MoveTornTab(Index: Integer; ScreenX, ScreenY: LongInt);
+    { Takes the tab at Index out of the window, its view alive. }
+    function DetachTab(Index: Integer): TBrowserTab;
     procedure TabMenuRequested(Sender: TObject; Index: Integer; X, Y: LongInt);
     procedure NewTabClicked(Sender: TControl);
     procedure RefreshTab(Index: Integer);
@@ -222,6 +229,8 @@ type
     function ViewFullscreenRequest(Sender: TWebView; Enter: Boolean): Boolean;
     procedure LeavePageFullscreen(TellPage: Boolean);
     procedure ViewPageInfo(Sender: TWebView; constref Info: TWebPageInfo);
+    procedure ViewPrinted(Sender: TWebView; const Pdf: TBytes; PageCount: Integer);
+    procedure ViewPrintRequested(Sender: TWebView);
     procedure ApplyViewSettings(View: TWebView);
     { about:crash, about:kill and about:hang (tests): False for others. }
     function RunDebugAddress(Tab: TBrowserTab; const Text: string): Boolean;
@@ -233,15 +242,24 @@ type
     constructor Create;
     destructor Destroy; override;
     procedure ReceiveMessage(var Message: TPostedMessage); override;
+    { Puts a tab from another window in at Index, its page live (the
+      view moves here; nothing is loaded again), and chooses it. }
+    procedure AdoptTab(Tab: TBrowserTab; Index: Integer);
+    { Where a tab let go at the screen point goes in this window's tab
+      strip, -1 if the point is not on it. }
+    function TabDropIndexAt(ScreenX, ScreenY: LongInt): Integer;
     { Opens Url (as typed: Browser.Addresses) in a new tab after the
       chosen one; Bringing shows it. }
     function OpenTab(const Url: string; Bringing: Boolean): TBrowserTab;
     { A tab per address, the first shown. }
     procedure OpenAddresses(const Addresses: TStringArray);
     { Url here, in a new tab, a background tab or a new window. }
-    procedure OpenUrl(const Url: string; Disposition: TLinkDisposition);
+    { The view the address opened in (nil: none made). }
+    function OpenUrl(const Url: string; Disposition: TLinkDisposition): TWebView;
     procedure GoToAddress(const Text: string);
     function ActiveView: TWebView;
+    { Closes the tab showing View: False when none of this window's does. }
+    function CloseTabOfView(View: TWebView): Boolean;
     function TabCount: Integer;
     function TabUrl(Index: Integer): string;
     { The window's session, and the window from one. }
@@ -297,6 +315,10 @@ uses
   Browser.LibraryWindow,
   Browser.PdfHandoff,
   Browser.PageInfo,
+  Browser.Printing,
+  Drawing.Rectangles,
+  Windowing.Displays,
+  Browser.PrintPreview,
   Browser.PageSource,
   Browser.ErrorConsole,
   Browser.ClearHistory,
@@ -337,6 +359,8 @@ begin
   begin
     BlockerService.ViewGone(TBrowserTab(FTabs[Index]).View);
     BlockerViewGone(TBrowserTab(FTabs[Index]).View);
+    PopupWatch.ViewGone(TBrowserTab(FTabs[Index]).View);
+    PrintViewGone(TBrowserTab(FTabs[Index]).View);
   end;
   for Index := 0 to FTabs.Count - 1 do
     TBrowserTab(FTabs[Index]).Free;
@@ -1015,6 +1039,12 @@ begin
   if Message.Code = MessageCloseTabLater then
   begin
     CloseTab(Message.Parameter1);
+    Exit;
+  end;
+  if Message.Code = MessageMoveTabLater then
+  begin
+    MoveTornTab(Message.Parameter1, LongInt(Int64(Message.Parameter2) shr 32),
+      LongInt(Int64(Message.Parameter2) and $FFFFFFFF));
     Exit;
   end;
   inherited ReceiveMessage(Message);

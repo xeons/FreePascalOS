@@ -215,7 +215,10 @@ buttons, its Layout page a marquee (`Tour.Looks`).
 (`Controls.Base`) has a parent, children, bounds in logical units within
 the parent (or a side to dock to, in the order they were made; one
 docked to the client area fills what the others leave, whenever it was
-made), and virtual handlers (paint on a
+made; written `Parent` may move it into another window: the old
+window forgets it - focus, capture, hover, caret, drag - and it and
+each of its children hear `WindowChanged` to set up again what they
+keep of their window), and virtual handlers (paint on a
 canvas whose origin is its own top left, clipped to it; pointer, wheel,
 keys, focus, size); the `On...` events let code hook any control without
 making a new class, and a control tells its parent what happened through

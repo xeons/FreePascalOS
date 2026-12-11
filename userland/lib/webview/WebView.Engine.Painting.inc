@@ -129,7 +129,12 @@ begin
   { What it finds out of date now is painted now, and shown again (the
     parts outside what is being shown come with the next frame). }
   TakeLayoutDamage;
+  { An animated image paused out of sight that this paint draws plays
+    on (Web.Paint.AnimatedImages). }
+  TakeAnimationResumed;
   FBacking.PaintDirty(FPainter);
+  if TakeAnimationResumed then
+    RequestFrame;
 end;
 
 procedure TWebEngineView.Paint(var Canvas: TCanvas);
@@ -176,23 +181,72 @@ begin
   FSelection.Refresh;
   PaintFindHighlights(Canvas);
   PaintTextRectangles(Canvas, FSelection.Rectangles(TextViewport), WithAlpha(Theme.Selection, SelectionAlpha));
+  PaintFrameSelection(Canvas);
 end;
 
-{ A text field with the focus shows its caret where its selection's
-  focus is (on its line in a text area). }
+{ Where the text before Offset (UTF-16 code units) of a field's value
+  ends: its line (a text area's lines; 0 in a field) and how far along
+  that line it is (CSS px). }
+procedure FieldTextPlace(const Value: string; Offset: Integer; Kind: TFormControlKind; Font: TTextFont;
+  out LineIndex: Integer; out X: Single);
+var
+  Before: string;
+  Index: Integer;
+begin
+  Before := Copy(Value, 1, ByteIndexOfUtf16(Value, Offset) - 1);
+  LineIndex := 0;
+  if Kind = FormControlTextArea then
+  begin
+    for Index := 1 to Length(Before) do
+      if Before[Index] = #10 then
+        Inc(LineIndex);
+    if LastDelimiter(#10, Before) > 0 then
+      Before := Copy(Before, LastDelimiter(#10, Before) + 1, MaxInt);
+  end
+  else if Kind = FormControlPassword then
+    Before := StringOfChar('*', Utf16CountOf(Before));
+  X := 0;
+  if Before <> '' then
+    X := Font.MeasureText(Before, 1, Length(Before));
+end;
+
+{ A text field with the focus shows its selection, or its caret where
+  the selection is collapsed (on its line in a text area). }
 procedure TWebEngineView.PaintCaret(var Canvas: TCanvas);
 var
   Box: TLayoutBox;
-  BoxX, BoxY, TextWidth, LineHeight, LineTop: Single;
+  BoxX, BoxY, LineHeight, StartX, EndX, CaretX, Left, Right: Single;
   ScrollX, ScrollY: Single;
   Scale: Double;
-  Value, Before, Direction: string;
-  Left, Top, Bottom: LongInt;
+  Value, Direction: string;
   Font: TTextFont;
   Kind: TFormControlKind;
-  Start, Finish, Caret, LineIndex, Index: Integer;
+  Start, Finish, Caret, StartLine, EndLine, CaretLine, Line: Integer;
+  ComposedStart, ComposedEnd: Integer;
   TargetLayout: TDocumentLayout;
   OriginX, OriginY: Single;
+
+  { The top of a line of the text (CSS px, the box's content): where the
+    painter puts it (Web.Paint.Raster's DrawControlText): a field's line
+    centred in its content box, a text area's lines from its top. }
+  function LineTop(Index: Integer): Single;
+  begin
+    if Kind = FormControlTextArea then
+      Result := Index * LineHeight
+    else
+      Result := Max(0, (Box.ContentHeight - LineHeight) / 2);
+  end;
+
+  function DeviceRectangle(LeftX, Top, RightX, Bottom: Single): TRectangle;
+  begin
+    Result.Left := Round((BoxX + Box.ContentLeft + LeftX - ScrollX) * Scale);
+    Result.Top := Round((BoxY + Box.ContentTop + Top - ScrollY) * Scale);
+    Result.Right := Round((BoxX + Box.ContentLeft + RightX - ScrollX) * Scale);
+    Result.Bottom := Round((BoxY + Box.ContentTop + Bottom - ScrollY) * Scale);
+  end;
+
+var
+  Bar: TRectangle;
 begin
   if (FLayout = nil) or (FFocusedElement = nil) or not Focused then
     Exit;
@@ -208,43 +262,67 @@ begin
   Box.AbsolutePosition(BoxX, BoxY);
   Value := ControlValue(FFocusedElement);
   GetTextSelection(FFocusedElement, Start, Finish, Direction);
-  if Direction = 'backward' then
-    Caret := Start
-  else
-    Caret := Finish;
-  Before := Copy(Value, 1, ByteIndexOfUtf16(Value, Caret) - 1);
-  LineIndex := 0;
-  if Kind = FormControlTextArea then
-  begin
-    for Index := 1 to Length(Before) do
-      if Before[Index] = #10 then
-        Inc(LineIndex);
-    if LastDelimiter(#10, Before) > 0 then
-      Before := Copy(Before, LastDelimiter(#10, Before) + 1, MaxInt);
-  end
-  else if Kind = FormControlPassword then
-    Before := StringOfChar('*', Utf16CountOf(Before));
   Font := TextFontOf(Box.Style);
-  TextWidth := 0;
-  if Before <> '' then
-    TextWidth := Font.MeasureText(Before, 1, Length(Before));
-  { Where the painter puts the text (Web.Paint.Raster's DrawControlText):
-    a field's line centred in its content box, a text area's lines from
-    its top. }
   LineHeight := Font.Ascent + Font.Descent;
-  if Kind = FormControlTextArea then
-    LineTop := LineIndex * LineHeight
-  else
-    LineTop := (Box.ContentHeight - LineHeight) / 2;
   TargetLayout.GetScrollOffset(nil, ScrollX, ScrollY);
   ScrollX := ScrollX - OriginX;
   ScrollY := ScrollY - OriginY;
   Scale := DeviceScale;
-  Left := Round((BoxX + Box.ContentLeft + Min(TextWidth, Box.ContentWidth) - ScrollX) * Scale);
-  Top := Round((BoxY + Box.ContentTop + Max(0, LineTop) - ScrollY) * Scale);
-  Bottom := Round((BoxY + Box.ContentTop + Max(0, LineTop) + Min(Box.ContentHeight, LineHeight) - ScrollY) *
-    Scale);
-  FillRectangle(Canvas, MakeRectangle(Left, Top, Max(1, Round(Scale)), Max(1, Bottom - Top)), ColorBlack);
+  { Text being composed (WebView.Composition): underlined. }
+  if FComposition.Range(FFocusedElement, ComposedStart, ComposedEnd) then
+  begin
+    FieldTextPlace(Value, ComposedStart, Kind, Font, StartLine, StartX);
+    FieldTextPlace(Value, ComposedEnd, Kind, Font, EndLine, EndX);
+    for Line := StartLine to EndLine do
+    begin
+      if Line = StartLine then
+        Left := StartX
+      else
+        Left := 0;
+      if Line = EndLine then
+        Right := EndX
+      else
+        Right := Box.ContentWidth;
+      Left := Min(Left, Box.ContentWidth);
+      Right := Min(Right, Box.ContentWidth);
+      Bar := DeviceRectangle(Left, LineTop(Line), Right, LineTop(Line) + Min(Box.ContentHeight, LineHeight));
+      FillRectangle(Canvas, MakeRectangle(Bar.Left, Bar.Bottom - Max(1, Round(Scale)), Max(1, Bar.Right - Bar.Left),
+        Max(1, Round(Scale))), ColorBlack);
+    end;
+  end;
+  if Start <> Finish then
+  begin
+    FieldTextPlace(Value, Start, Kind, Font, StartLine, StartX);
+    FieldTextPlace(Value, Finish, Kind, Font, EndLine, EndX);
+    for Line := StartLine to EndLine do
+    begin
+      if Line = StartLine then
+        Left := StartX
+      else
+        Left := 0;
+      if Line = EndLine then
+        Right := EndX
+      else
+        { A whole line between: to the box's edge. }
+        Right := Box.ContentWidth;
+      Left := Min(Left, Box.ContentWidth);
+      Right := Min(Right, Box.ContentWidth);
+      if Right <= Left then
+        Right := Left + 1 / Scale;
+      FillRectangle(Canvas, DeviceRectangle(Left, LineTop(Line), Right, LineTop(Line) +
+        Min(Box.ContentHeight, LineHeight)), WithAlpha(Theme.Selection, SelectionAlpha));
+    end;
+    Exit;
+  end;
+  if Direction = 'backward' then
+    Caret := Start
+  else
+    Caret := Finish;
+  FieldTextPlace(Value, Caret, Kind, Font, CaretLine, CaretX);
+  Bar := DeviceRectangle(Min(CaretX, Box.ContentWidth), LineTop(CaretLine), Min(CaretX, Box.ContentWidth),
+    LineTop(CaretLine) + Min(Box.ContentHeight, LineHeight));
+  FillRectangle(Canvas, MakeRectangle(Bar.Left, Bar.Top, Max(1, Round(Scale)), Max(1, Bar.Bottom - Bar.Top)),
+    ColorBlack);
 end;
 
 { Whether what is at the viewport point (CSS px) is Container or inside
@@ -268,50 +346,3 @@ end;
 
 { Scroll containers inside the page show a thin bar of the theme's
   colours along their right (and bottom) edge. }
-procedure TWebEngineView.PaintInnerScrollBars(var Canvas: TCanvas);
-var
-  Containers: TScrollContainerArray;
-  Index: Integer;
-  Scale: Double;
-  ScrollX, ScrollY: Single;
-  Info: TScrollContainerInfo;
-  Track, Thumb: TRectangle;
-  Thickness, Length_, ThumbLength, ThumbStart: LongInt;
-begin
-  if FLayout = nil then
-    Exit;
-  Containers := FLayout.ScrollContainers;
-  Scale := DeviceScale;
-  FLayout.GetScrollOffset(nil, ScrollX, ScrollY);
-  Thickness := Scaled(InnerBarThickness);
-  for Index := 1 to High(Containers) do
-  begin
-    Info := Containers[Index];
-    if (Info.Height <= 0) or (Info.Width <= 0) then
-      Continue;
-    if Info.BarY and (Info.ScrollHeight > Info.Height + 0.5) and
-      ShowsAt(Info.Node, Info.X + Info.Width - 2 - ScrollX, Info.Y + Info.Height / 2 - ScrollY) then
-    begin
-      Track := MakeRectangle(Round((Info.X + Info.Width - ScrollX) * Scale) - Thickness,
-        Round((Info.Y - ScrollY) * Scale), Thickness, Round(Info.Height * Scale));
-      FillRectangle(Canvas, Track, WithAlpha(Theme.ScrollTrack, 200));
-      Length_ := RectangleHeight(Track);
-      ThumbLength := Max(Thickness * 2, Round(Length_ * Info.Height / Info.ScrollHeight));
-      ThumbStart := Round((Length_ - ThumbLength) * Info.ScrollY / Max(1, Info.ScrollHeight - Info.Height));
-      Thumb := MakeRectangle(Track.Left, Track.Top + ThumbStart, Thickness, ThumbLength);
-      FillRectangle(Canvas, Thumb, Theme.Shadow);
-    end;
-    if Info.BarX and (Info.ScrollWidth > Info.Width + 0.5) and
-      ShowsAt(Info.Node, Info.X + Info.Width / 2 - ScrollX, Info.Y + Info.Height - 2 - ScrollY) then
-    begin
-      Track := MakeRectangle(Round((Info.X - ScrollX) * Scale), Round((Info.Y + Info.Height - ScrollY) * Scale) -
-        Thickness, Round(Info.Width * Scale), Thickness);
-      FillRectangle(Canvas, Track, WithAlpha(Theme.ScrollTrack, 200));
-      Length_ := RectangleWidth(Track);
-      ThumbLength := Max(Thickness * 2, Round(Length_ * Info.Width / Info.ScrollWidth));
-      ThumbStart := Round((Length_ - ThumbLength) * Info.ScrollX / Max(1, Info.ScrollWidth - Info.Width));
-      Thumb := MakeRectangle(Track.Left + ThumbStart, Track.Top, ThumbLength, Thickness);
-      FillRectangle(Canvas, Thumb, Theme.Shadow);
-    end;
-  end;
-end;

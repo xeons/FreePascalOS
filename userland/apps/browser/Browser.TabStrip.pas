@@ -28,7 +28,8 @@
   A click picks a tab, its cross or a middle click closes it, a double
   click on the empty part opens a new tab. A tab dragged along the row
   moves; dragged down off the window (or well below the row) it goes to
-  a window of its own (OnTearOff). A right click asks for the tab's
+  a window of its own, or onto another window's tab strip (OnTearOff,
+  with the screen point where it was let go). A right click asks for the tab's
   context menu (OnTabMenu). The chosen tab is drawn in the theme's
   header band (golden in Sunrise), raised on the face in Classic; the
   others are flat on a darker face.
@@ -52,6 +53,8 @@ uses
 type
   TTabIndexEvent = procedure(Sender: TObject; Index: Integer) of object;
   TTabMoveEvent = procedure(Sender: TObject; FromIndex, ToIndex: Integer) of object;
+  { ScreenX, ScreenY: where the tab was let go (screen units). }
+  TTabTearOffEvent = procedure(Sender: TObject; Index: Integer; ScreenX, ScreenY: LongInt) of object;
   { X, Y: this control's pixels. }
   TTabMenuEvent = procedure(Sender: TObject; Index: Integer; X, Y: LongInt) of object;
 
@@ -83,7 +86,7 @@ type
     FOnClose: TTabIndexEvent;
     FOnNewTab: TControlEvent;
     FOnMove: TTabMoveEvent;
-    FOnTearOff: TTabIndexEvent;
+    FOnTearOff: TTabTearOffEvent;
     FOnTabMenu: TTabMenuEvent;
     function GetItem(Index: Integer): TTabStripItem;
     function GetCount: Integer;
@@ -137,7 +140,12 @@ type
     property OnClose: TTabIndexEvent read FOnClose write FOnClose;
     property OnNewTab: TControlEvent read FOnNewTab write FOnNewTab;
     property OnMove: TTabMoveEvent read FOnMove write FOnMove;
-    property OnTearOff: TTabIndexEvent read FOnTearOff write FOnTearOff;
+    property OnTearOff: TTabTearOffEvent read FOnTearOff write FOnTearOff;
+    { The strip's place on the screen (screen units), for a tab dropped
+      from another window. }
+    function ScreenBounds: TRectangle;
+    { Where a tab let go at ScreenX goes among the tabs. }
+    function DropIndexAtScreen(ScreenX: LongInt): Integer;
     property OnTabMenu: TTabMenuEvent read FOnTabMenu write FOnTabMenu;
   end;
 
@@ -729,8 +737,9 @@ begin
       Outside := (PixelBounds.Left + X < 0) or (PixelBounds.Left + X >= TControlWindow(Host.OwnerWindow).Root.PixelBounds.Right);
     if Outside then
     begin
-      if Assigned(FOnTearOff) and (FItems.Count > 1) then
-        FOnTearOff(Self, Source);
+      if Assigned(FOnTearOff) and (Host <> nil) and (Host.OwnerWindow is TControlWindow) then
+        FOnTearOff(Self, Source, TControlWindow(Host.OwnerWindow).ScreenLeft + Unscaled(PixelBounds.Left + X),
+          TControlWindow(Host.OwnerWindow).ScreenTop + Unscaled(PixelBounds.Top + Y));
       Exit;
     end;
     Target := DropIndexAt(X);
@@ -753,6 +762,23 @@ begin
   if (Button = ButtonMiddle) or ((Button = ButtonLeft) and OverClose) then
     if Assigned(FOnClose) then
       FOnClose(Self, Tab);
+end;
+
+function TTabStrip.ScreenBounds: TRectangle;
+var
+  Window: TControlWindow;
+begin
+  Result := MakeRectangle(0, 0, 0, 0);
+  if (Host = nil) or not (Host.OwnerWindow is TControlWindow) or not Visible then
+    Exit;
+  Window := TControlWindow(Host.OwnerWindow);
+  Result := MakeRectangle(Window.ScreenLeft + Unscaled(PixelBounds.Left), Window.ScreenTop + Unscaled(PixelBounds.Top),
+    Unscaled(RectangleWidth(PixelBounds)), Unscaled(RectangleHeight(PixelBounds)));
+end;
+
+function TTabStrip.DropIndexAtScreen(ScreenX: LongInt): Integer;
+begin
+  Result := EnsureRange(DropIndexAt(Scaled(ScreenX - ScreenBounds.Left)), 0, FItems.Count);
 end;
 
 procedure TTabStrip.Wheel(Steps: LongInt);

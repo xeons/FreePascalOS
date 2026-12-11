@@ -29,7 +29,8 @@
   or cut event is dispatched, read-only for paste, protected otherwise),
   getData, setData and clearData with their format rules ("text" is
   text/plain, "url" is text/uri-list of which getData gives the first
-  URL), and the clipboard event carrying one.
+  URL), the files of a drop, and the clipboard and drag events carrying
+  one (DragEvent: HTML Standard 6.11.5).
 }
 unit Web.Dom.DataTransfer;
 
@@ -40,7 +41,9 @@ interface
 
 uses
   SysUtils,
-  Web.Dom.Events;
+  Web.Dom.Events,
+  Web.Dom.UiEvents,
+  Web.Dom.FormControls;
 
 type
   TDataTransferMode = (DataTransferReadWrite, DataTransferReadOnly, DataTransferProtected);
@@ -54,6 +57,8 @@ type
     Mode: TDataTransferMode;
     DropEffect: string;
     EffectAllowed: string;
+    { The files of a drop (DataTransfer.files). }
+    Files: TSelectedFiles;
     constructor Create;
     function GetData(const Format: string): string;
     procedure SetData(const Format, Data: string);
@@ -67,6 +72,14 @@ type
   public
     { The event's data (nil: none); freed with the event when OwnsData. }
     ClipboardData: TDataTransfer;
+    OwnsData: Boolean;
+    destructor Destroy; override;
+  end;
+
+  { dragstart, drag, dragend, dragenter, dragover, dragleave and drop. }
+  TDragEvent = class(TMouseEvent)
+  public
+    DataTransfer: TDataTransfer;
     OwnsData: Boolean;
     destructor Destroy; override;
   end;
@@ -197,6 +210,13 @@ destructor TClipboardEvent.Destroy;
 begin
   if OwnsData then
     ClipboardData.Free;
+  inherited Destroy;
+end;
+
+destructor TDragEvent.Destroy;
+begin
+  if OwnsData then
+    DataTransfer.Free;
   inherited Destroy;
 end;
 

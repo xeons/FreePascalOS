@@ -213,6 +213,7 @@ uses
   Http.PublicSuffixes,
   Web.Fetch.MimeTypes,
   Web.Fetch.Sniffing,
+  Web.Feeds.Sniffing,
   Web.Fetch.DataUrls,
   Web.Fetch.LocalFiles,
   Web.Fetch.Cors,
@@ -597,6 +598,11 @@ begin
     Options.NoSniff := ListHasNoSniffValue(Response.Headers.Combined('x-content-type-options'));
     Options.CheckForApacheBug := IsApacheBugContentType(Response.Headers.Value('content-type'));
     Response.ComputedEssence := SniffMimeType(MimeEssence(Response.MimeType), Header, Options);
+    { A top-level document of an XML type may be a feed (shown as its
+      preview). }
+    if (Job.Request.Destination = DestinationDocument) and not Options.NoSniff and
+      MayBeFeedMimeType(Response.ComputedEssence) and (SniffFeedMimeType(Header) <> '') then
+      Response.ComputedEssence := SniffFeedMimeType(Header);
   end;
   Held := Job.SniffBuffer;
   Job.SniffBuffer := '';
@@ -1456,7 +1462,8 @@ begin
   end;
   AdoptResponse(Job, Response);
   if Request.SniffContent and (Response.Status <> 204) and (Response.Status <> 304) and
-     SniffingCanChange(Essence, NoSniff, IsApacheBugContentType(Response.Headers.Value('content-type'))) then
+     (SniffingCanChange(Essence, NoSniff, IsApacheBugContentType(Response.Headers.Value('content-type'))) or
+      ((Request.Destination = DestinationDocument) and not NoSniff and MayBeFeedMimeType(Essence))) then
     Job.State := JobSniffing
   else
   begin

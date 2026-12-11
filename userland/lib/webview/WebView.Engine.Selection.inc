@@ -80,6 +80,8 @@ procedure TWebEngineView.ExtendSelectionTo(X, Y: LongInt);
 var
   Focus: TTextPosition;
 begin
+  if ExtendFrameSelectionTo(X, Y) then
+    Exit;
   { The place is found in the index as it is now; the anchor kept is
     the one the index (rebuilt if the layout changed) has now. }
   Focus := TextPositionAt(X, Y);
@@ -113,6 +115,7 @@ end;
 
 procedure TWebEngineView.ClearSelection;
 begin
+  EndFrameSelection;
   if FSelection.Clear then
   begin
     InvalidateViewport;
@@ -124,6 +127,7 @@ procedure TWebEngineView.SelectAll;
 begin
   if FLayout = nil then
     Exit;
+  EndFrameSelection;
   EnsureTextIndex;
   if FSelection.SelectAll then
   begin
@@ -133,18 +137,28 @@ begin
 end;
 
 function TWebEngineView.HasSelection: Boolean;
+var
+  OriginX, OriginY: Single;
+  FrameLayout: TDocumentLayout;
 begin
   if FLayout <> nil then
     EnsureTextIndex;
+  if FrameSelectionPlace(OriginX, OriginY, FrameLayout) then
+    Exit(FFrameSelection.HasSelection);
   Result := FSelection.HasSelection;
 end;
 
 function TWebEngineView.SelectedText: string;
+var
+  OriginX, OriginY: Single;
+  FrameLayout: TDocumentLayout;
 begin
   Result := '';
   if FLayout = nil then
     Exit;
   EnsureTextIndex;
+  if FrameSelectionPlace(OriginX, OriginY, FrameLayout) then
+    Exit(FFrameSelection.SelectedText);
   Result := FSelection.SelectedText;
 end;
 

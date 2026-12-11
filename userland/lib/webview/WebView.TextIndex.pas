@@ -282,7 +282,9 @@ begin
   Glyph := 0;
   Spaces := 0;
   Characters := 0;
-  while Offset < Entry^.TextLength do
+  { The box's text may have changed since the index was built (a script
+    changed it before the next frame): its places stop where it ends. }
+  while (Offset < Entry^.TextLength) and (Entry^.TextStart + Offset <= Length(Text)) do
   begin
     if Glyph < GlyphCount then
       Place := Glyphs[Glyph].X

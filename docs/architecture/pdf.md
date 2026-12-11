@@ -178,6 +178,44 @@ Named actions), page labels (number trees, the five styles),
 `FindPageByLabel`, and the document's properties (the Info dictionary,
 the XMP title when Info has none).
 
+**PDF writer.** `TPdfWriter` (`Pdf.Writer`) writes PDF 1.7 documents,
+for the browser's printing and any program that saves one. Pages are
+drawn one at a time on a `TPdfCanvas` (`Pdf.WriterCanvas`) of a size in
+points (`PdfA4Width`, `PdfLetterWidth`, ...), top-down by default (the
+origin at the top left, y downwards, as a layout's; the canvas puts the
+flipping matrix first and places images and text upright) or PDF's own
+bottom-up space. The canvas has paths (lines, cubic and quadratic
+curves, rectangles; non-zero and even-odd fills, strokes with width,
+caps, joins, miter limit and dashes; clips), `SaveState`/`RestoreState`,
+`Transform`, colours as libdrawing's `$AARRGGBB` (alpha through shared
+ExtGState objects, set only when it changes), `DrawImage`, `ShowGlyphs`
+and `AddLink` (a URI link annotation). `ShowGlyphs` takes glyph ids
+with their pen positions and the text each stands for (`TPdfGlyph`,
+like the display list's placed glyphs) and writes them as one TJ array
+per font, with the adjustments that put each glyph where it was given.
+`AddImage` turns a surface into an image XObject (`Pdf.WriterImages`:
+deflated RGB samples, a soft mask when any pixel is not opaque, the
+same pixels written once however often they are added). `AddFont`
+embeds a TrueType or OpenType file as a Type0 font with Identity-H
+(`Pdf.WriterFonts`): TrueType outlines as a CIDFontType2 subset to the
+glyphs shown (`Pdf.WriterFontFiles`: glyph ids kept, unused outlines
+emptied, loca written again, only the tables a consumer reads, the
+checksums new), CFF outlines as a CIDFontType0 with the whole file;
+each with widths for the glyphs shown and a ToUnicode CMap, so the text
+can be selected and searched. A CFF2 font, or a font with no file at
+hand (a web font decoded in memory), goes through `AddOutlineFont`
+(`Pdf.WriterOutlineFonts`): Type 3 fonts in parts of 256 glyphs whose
+procedures are the outlines filled with the text's colour. The file
+itself (`Pdf.WriterFile`) is numbered objects kept as text until saving,
+streams deflated through libcompression, a cross-reference table and a
+trailer with an ID; the Info dictionary has the title, author, subject,
+keywords, creator, Producer FreePascalOS and the creation date.
+`Pdf.WriterSyntax` writes numbers (four decimals, a point whatever the
+locale), names, strings, text strings (UTF-16BE beyond ASCII) and
+dates. Not yet: gradients and patterns, blend modes and soft-masked
+groups, subsetting CFF, tagged (accessible) PDF, outlines (bookmarks)
+and compressed object streams.
+
 **Caches and threads.** A document may be used from several threads:
 resolving objects is locked. `TPdfFontCache` keeps fonts per document
 and is thread-safe; each renderer keeps its own images, shadings and
@@ -197,6 +235,10 @@ range and random longer codes, the splitting of strings; then
 `mixedfonts.pdf` give their text, and the vertical line is drawn), JBIG2 (the T.88 Annex H
 example), JPEG 2000, images and shadings against pdftoppm and
 pdftocairo renderings, pixels probed on rendered pages, text extraction,
+the writer (documents written and read back: no repair needed, page
+sizes, the Info title, pixels of shapes, translucency, clips, an image
+with alpha written once, text in a subset TrueType, a CFF and an outline
+font extracted and drawn; left as `build/tools/pdf-writer-*.pdf`),
 and fuzzing (mutated copies of every file opened, drawn and searched).
 `PdfTest render FILE PAGE DPI OUT.ppm` draws a page;
 `scripts/compare-pdf-rendering.py` scores pages against pdftoppm (the

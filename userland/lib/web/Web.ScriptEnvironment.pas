@@ -247,6 +247,9 @@ type
     procedure Alert(Context: TObject; const Message: string); virtual;
     function Confirm(Context: TObject; const Message: string): Boolean; virtual;
     function Prompt(Context: TObject; const Message, Default: string; out Answer: string): Boolean; virtual;
+    { window.print(): the host shows its print dialog (by default there
+      is none). }
+    procedure PrintRequested(Context: TObject); virtual;
     { window.open of Url (absolute) for Target (a name, _blank, _top,
       _parent) with Features: True when the host opened or navigated
       something (a host may refuse a pop-up nobody asked for). }
@@ -467,6 +470,10 @@ function TScriptEnvironment.Prompt(Context: TObject; const Message, Default: str
 begin
   Answer := '';
   Result := False;
+end;
+
+procedure TScriptEnvironment.PrintRequested(Context: TObject);
+begin
 end;
 
 function TScriptEnvironment.ViewportWidth: Integer;
