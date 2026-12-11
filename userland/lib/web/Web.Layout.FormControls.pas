@@ -54,6 +54,18 @@ function DropDownSelectWidth(Box: TLayoutBox): Single;
 { Whether Box is a list box select's own box (multiple, or a size above
   1): its options are block children, shown size rows at a time. }
 function IsListBoxSelect(Box: TLayoutBox): Boolean;
+{ Whether Box is a replaced form control with a baseline of its own:
+  a text field, a textarea, a checkbox or a radio button (drawn by the
+  theme). }
+function HasControlBaseline(Box: TLayoutBox): Boolean;
+{ That baseline, from the top of its margin box: a text field's line of
+  text (centred in its content box), a textarea's content box bottom,
+  2px above a checkbox's or radio button's bottom edge (as Firefox). }
+function ControlBaseline(Box: TLayoutBox): Single;
+{ The content width of a date, time or datetime-local input (its
+  fields' text and its button, as Firefox draws them); False for other
+  inputs. }
+function DateInputWidth(Box: TLayoutBox; out Width: Single): Boolean;
 { Whether Box is a file input's own box. }
 function IsFileInputBox(Box: TLayoutBox): Boolean;
 { The text of a file input's button and of its label (Firefox's). }
@@ -70,12 +82,96 @@ implementation
 
 uses
   SysUtils, Math, Web.Atoms, Web.Dom.FormControls, Css.PropertyIds, Css.Keywords, Web.Text.FontInstances,
-  Web.Layout.Values;
+  Web.Layout.Values, Web.Layout.TreeBuilder;
 
 function IsSelectElementBox(Box: TLayoutBox): Boolean;
 begin
   Result := (Box.Node <> nil) and Box.Node.IsElement and not (bfAnonymous in Box.Flags) and (Box.Kind <> bkText) and
     TElement(Box.Node).IsHtmlElement(AtomSelect);
+end;
+
+function HasControlBaseline(Box: TLayoutBox): Boolean;
+begin
+  Result := False;
+  if not (Box is TReplacedBox) then
+    Exit;
+  case TReplacedBox(Box).ControlKind of
+    ControlTextField, ControlTextArea: Result := True;
+    ControlCheckbox, ControlRadio: Result := Box.Style.Keyword(cpAppearance) <> kwNone;
+  end;
+end;
+
+function ControlBaseline(Box: TLayoutBox): Single;
+const
+  CheckboxBorderWidth = 2;
+var
+  Font: TTextFont;
+begin
+  case TReplacedBox(Box).ControlKind of
+    ControlTextField:
+      begin
+        Font := TextFontOf(Box.Style);
+        Result := Box.Margin[sideTop] + Box.ContentTop + (Box.ContentHeight - (Font.Ascent + Font.Descent)) / 2 +
+          Font.Ascent;
+      end;
+    ControlTextArea:
+      Result := Box.Margin[sideTop] + Box.ContentTop + Box.ContentHeight;
+  else
+    Result := Box.Margin[sideTop] + Max(0, Box.Height - CheckboxBorderWidth);
+  end;
+end;
+
+function DateInputWidth(Box: TLayoutBox; out Width: Single): Boolean;
+const
+  { Firefox's calendar button and the room around the fields. }
+  DateButtonWidth = 23;
+  TimeFieldsSlack = 31;
+  DateTimeSlack = 35;
+  DateFields = 'mm / dd / yyyy';
+  DateDigits = '00 / 00 / 0000';
+  TimeFields = '-- : -- --';
+  TimeDigits = '00 : 00 PM';
+var
+  Element: TElement;
+  Font: TTextFont;
+  InputType, DateText, TimeText: string;
+  HasValue: Boolean;
+
+  function Measure(const Text: string): Single;
+  begin
+    Result := Font.MeasureText(Text, 1, Length(Text));
+  end;
+
+begin
+  Width := 0;
+  Result := False;
+  if (Box.Node = nil) or not Box.Node.IsElement then
+    Exit;
+  Element := TElement(Box.Node);
+  if not Element.IsHtmlElement(AtomInput) then
+    Exit;
+  InputType := LowerCase(Element.GetAttribute('type'));
+  if (InputType <> 'date') and (InputType <> 'time') and (InputType <> 'datetime-local') then
+    Exit;
+  Font := TextFontOf(Box.Style);
+  HasValue := InputValue(Element) <> '';
+  if HasValue then
+  begin
+    DateText := DateDigits;
+    TimeText := TimeDigits;
+  end
+  else
+  begin
+    DateText := DateFields;
+    TimeText := TimeFields;
+  end;
+  if InputType = 'date' then
+    Width := Measure(DateText) + DateButtonWidth
+  else if InputType = 'time' then
+    Width := Measure(TimeText) + TimeFieldsSlack
+  else
+    Width := Measure(DateText + ', ' + TimeText) + DateTimeSlack;
+  Result := True;
 end;
 
 function IsFileInputBox(Box: TLayoutBox): Boolean;

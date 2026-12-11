@@ -1,0 +1,15 @@
+<!-- width=800 -->
+<!doctype html>
+<meta charset=utf-8>
+<!-- Text fields and textareas sit on their first line's baseline in a
+     line of text, and date, time and datetime-local inputs are as wide
+     as their fields and button, as Firefox lays them out (checked with
+     getBoundingClientRect). -->
+<html><body style="font-family:'Liberation Sans';margin:8px">
+<style>input,textarea{font-family:'Liberation Sans';font-size:13.333px}</style>
+<div id=r1>Name <input id=i1> after</div>
+<div id=r2>Big <input id=i2 style="font-size:24px;width:80px"> text</div>
+<div id=r3>Notes <textarea id=t1 rows=3 cols=10></textarea> end</div>
+<div id=r4><input id=d1 type=date> <input id=d2 type=time> <input id=d3 type=datetime-local></div>
+<div id=r5><input id=d4 type=date value="2026-12-11"> <input id=d5 type=time value="13:45"></div>
+</body></html>
