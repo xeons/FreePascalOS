@@ -89,6 +89,7 @@ uses
   Web.Script.NativeXPath,
   Web.Script.NativeStorage,
   Web.Script.NativeCanvas,
+  Web.Script.NativeMedia,
   Web.Script.NativeWasm,
   Web.Origins,
   Web.Bindings.CrossOrigin,
@@ -730,6 +731,7 @@ begin
   DefineXPathNatives(Context, Natives);
   DefineStorageNatives(Context, Natives);
   DefineCanvasNatives(Context, Natives);
+  DefineMediaNatives(Context, Natives);
   DefineWasmNatives(Context, Natives);
 end;
 
