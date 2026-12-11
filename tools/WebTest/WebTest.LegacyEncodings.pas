@@ -44,6 +44,7 @@ uses
   Web.Encoding.DecoderFactory,
   Web.Encoding.Encoders,
   Web.Encoding.MultiByteIndexes,
+  Web.Forms.Submission,
   Web.Encoding.Utf8;
 
 const
@@ -173,6 +174,28 @@ begin
     'percent-encode after encoding, form, Shift_JIS');
 end;
 
+procedure TestFormBodies;
+var
+  Entries: TFormEntryList;
+  Body: TFormBody;
+  Boundary: string;
+begin
+  Entries := nil;
+  AddFormEntry(Entries, 'a b', U($3042) + #10'x');
+  AddFormFileEntry(Entries, 'f"', '', '', '');
+  Body := EncodeFormEntries(Entries, FormEnctypeUrlEncoded, TextEncodingShiftJis);
+  Check(Body.Bytes = 'a+b=%82%A0%0D%0Ax&f%22=', 'urlencoded form body in Shift_JIS (' + Body.Bytes + ')');
+  Body := EncodeFormEntries(Entries, FormEnctypeMultipart, TextEncodingShiftJis);
+  Boundary := Copy(Body.ContentType, Pos('boundary=', Body.ContentType) + 9, MaxInt);
+  Check(Body.Bytes = '--' + Boundary + #13#10'Content-Disposition: form-data; name="a b"'#13#10#13#10#$82#$A0#13#10'x'#13#10 +
+    '--' + Boundary + #13#10'Content-Disposition: form-data; name="f%22"; filename=""'#13#10 +
+    'Content-Type: application/octet-stream'#13#10#13#10#13#10'--' + Boundary + '--'#13#10,
+    'multipart form body: names escaped, values encoded, an empty file');
+  Body := EncodeFormEntries(Entries, FormEnctypeTextPlain, TextEncodingUtf8);
+  Check((Body.Bytes = 'a b=' + U($3042) + #13#10'x'#13#10'f"='#13#10) and (Body.ContentType = 'text/plain'),
+    'text/plain form body');
+end;
+
 { Every pointer an encoder picks decodes back to its code point. }
 procedure CheckRoundTrips(Encoding: TTextEncoding; Kind: TReverseIndexKind; IndexLength: LongWord);
 var
@@ -219,6 +242,7 @@ begin
   TestJapaneseDecoders;
   TestKoreanDecoder;
   TestEncoders;
+  TestFormBodies;
   TestRoundTrips;
 end;
 

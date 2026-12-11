@@ -959,6 +959,7 @@ Atoms, encodings, the DOM, the HTML parser, event loop, fetching, navigation, sc
     - WebSocket ([in Fetching](architecture/web-engine.md#fetching))
   - [Loading documents and subresources](architecture/web-engine.md#loading-documents-and-subresources)
   - [Navigation](architecture/web-engine.md#navigation)
+    - Form submission ([in Navigation](architecture/web-engine.md#navigation))
   - [Script bindings](architecture/web-engine.md#script-bindings)
     - Tables from WebIDL ([in Script bindings](architecture/web-engine.md#script-bindings))
     - The dispatcher ([in Script bindings](architecture/web-engine.md#script-bindings))

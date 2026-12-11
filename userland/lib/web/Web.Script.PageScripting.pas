@@ -132,6 +132,7 @@ type
     procedure StopTimer(Context: TObject; TimerId: Integer); override;
     function LocationHref(Context: TObject): string; override;
     procedure Navigate(Context: TObject; const Url: string; ReplaceEntry: Boolean); override;
+    procedure NavigateWithBody(Context: TObject; const Url, Body, ContentType: string); override;
     procedure Reload(Context: TObject); override;
     function HistoryLength(Context: TObject): Integer; override;
     procedure HistoryGo(Context: TObject; Delta: Integer); override;
@@ -488,6 +489,21 @@ end;
 function TPageScriptEnvironment.LocationHref(Context: TObject): string;
 begin
   Result := FExecutor.FNavigable.CurrentUrlText;
+end;
+
+procedure TPageScriptEnvironment.NavigateWithBody(Context: TObject; const Url, Body, ContentType: string);
+var
+  Target: TUrlRecord;
+  Options: TNavigateOptions;
+begin
+  if not ParseUrl(Url, Target) then
+    Exit;
+  Options := DefaultNavigateOptions;
+  Options.Source := FExecutor.FNavigable.Loader;
+  Options.Method := 'POST';
+  Options.Body := BytesOf(Body);
+  Options.ContentType := ContentType;
+  FExecutor.FNavigable.Navigate(Target, Options);
 end;
 
 procedure TPageScriptEnvironment.Navigate(Context: TObject; const Url: string; ReplaceEntry: Boolean);

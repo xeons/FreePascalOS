@@ -548,8 +548,21 @@ waits for work itself (programs without a GUI loop).
 
 Not yet: Subresource Integrity (stored on the request), ORB, bfcache,
 pushState/replaceState (the entries have the slot), `<object>`/`<embed>`
-documents, form submission, blob: URLs, animated images (the first
-frame is shown). Service workers see a navigation before the network
+documents, blob: URLs, animated images (the first frame is shown).
+
+**Form submission.** `Web.Forms.Submission` is the encoding half that
+the web view (`WebView.Forms`, a click or Enter) and the bindings
+(`form.submit()`, `requestSubmit()`) share: the method and enctype
+(formmethod and formenctype first), the encoding (the first
+accept-charset label that names one, else the document's), and the
+entry list as a urlencoded query or body, multipart/form-data (names
+escaped, values in the encoding with `&#N;` for what it lacks, a file
+input without a file as an empty file named "") or text/plain. A
+scripted POST goes through `TScriptEnvironment.NavigateWithBody` to
+the target's navigable. Each side builds the entry list from its own
+control state; `_charset_` hidden inputs get the encoding's name.
+`Body.formData()` parses multipart/form-data bodies back
+(platform/50-fetch.js), and `new FormData(form)` lists file inputs. Service workers see a navigation before the network
 (see "Workers, caches and service workers").
 
 `htmldump [-s] [-e] [-c CHARSET] [-f CONTEXT] FILE` parses a file and

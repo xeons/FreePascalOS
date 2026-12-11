@@ -325,6 +325,56 @@
     return { bytes: bytes, type: "multipart/form-data; boundary=" + boundary };
   }
 
+  // multipart/form-data (RFC 7578) back into a FormData: parts with a
+  // filename become Files, the others UTF-8 strings.
+  function parseMultipart(bytes, type) {
+    const failure = "Could not parse content as FormData.";
+    const match = /;\s*boundary=(?:"([^"]+)"|([^;\s]+))/i.exec(type);
+    if (match === null) throw new TypeError(failure);
+    const delimiter = "--" + (match[1] !== undefined ? match[1] : match[2]);
+    let text = "";
+    for (let offset = 0; offset < bytes.length; offset += 8192)
+      text += String.fromCharCode.apply(null, bytes.subarray(offset, Math.min(offset + 8192, bytes.length)));
+    function binaryBytes(binary) {
+      const view = new Uint8Array(binary.length);
+      for (let index = 0; index < binary.length; index++) view[index] = binary.charCodeAt(index);
+      return view;
+    }
+    if (!text.startsWith(delimiter)) throw new TypeError(failure);
+    const form = new FormData();
+    let position = delimiter.length;
+    while (!text.startsWith("--", position)) {
+      if (!text.startsWith("\r\n", position)) throw new TypeError(failure);
+      position += 2;
+      const headersEnd = text.indexOf("\r\n\r\n", position);
+      if (headersEnd < 0) throw new TypeError(failure);
+      let name = null, fileName = null, contentType = "text/plain";
+      for (const line of text.substring(position, headersEnd).split("\r\n")) {
+        const colon = line.indexOf(":");
+        if (colon < 0) continue;
+        const field = line.substring(0, colon).trim().toLowerCase();
+        const value = line.substring(colon + 1).trim();
+        if (field === "content-disposition") {
+          const nameMatch = /(?:^|;)\s*name="([^"]*)"/i.exec(value);
+          const fileMatch = /;\s*filename="([^"]*)"/i.exec(value);
+          if (nameMatch !== null) name = internal.decodeText(binaryBytes(nameMatch[1]));
+          if (fileMatch !== null) fileName = internal.decodeText(binaryBytes(fileMatch[1]));
+        } else if (field === "content-type") {
+          contentType = value;
+        }
+      }
+      if (name === null) throw new TypeError(failure);
+      const bodyStart = headersEnd + 4;
+      const bodyEnd = text.indexOf("\r\n" + delimiter, bodyStart);
+      if (bodyEnd < 0) throw new TypeError(failure);
+      const body = binaryBytes(text.substring(bodyStart, bodyEnd));
+      if (fileName !== null) form.append(name, new File([body], fileName, { type: contentType }));
+      else form.append(name, internal.decodeText(body));
+      position = bodyEnd + 2 + delimiter.length;
+    }
+    return form;
+  }
+
   // The Body mixin over a body record { stream, used }.
   const bodyData = new WeakMap();
   function bodyOf(object) {
@@ -378,6 +428,7 @@
               form.append(name, value);
             return form;
           }
+          if (/^multipart\/form-data/i.test(type)) return parseMultipart(bytes, type);
           throw new TypeError("Could not parse content as FormData.");
         });
       }

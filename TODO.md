@@ -2370,7 +2370,9 @@ Part 2, loading side (event loop, fetch, loading, navigation):
 - [ ] bfcache; popstate's state object across documents
 - [x] Form submission from the web view (GET and POST, urlencoded)
 - [x] iframes and nested navigables (child navigables, joint session history)
-- [ ] multipart/form-data
+- [x] multipart/form-data and text/plain form submission, POST from
+      form.submit(), the form's encoding (accept-charset), Body.formData()
+      of multipart bodies
 - [ ] Animated images (only the first frame goes to the sink); decoding
       images progressively as they arrive
 - [ ] ORB (opaque response blocking) for no-cors responses; blob: URLs

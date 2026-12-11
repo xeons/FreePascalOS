@@ -622,7 +622,11 @@
             if (element !== submitter) continue;
           }
           if ((type === "checkbox" || type === "radio") && !element.checked) continue;
-          if (type === "file") continue;
+          if (type === "file") {
+            list.push([element.name, element.files && element.files.length ? element.files[0] :
+              new File([], "", { type: "application/octet-stream" })]);
+            continue;
+          }
           if (element.localName === "select") {
             for (const option of element.options) if (option.selected && !option.disabled)
               list.push([element.name, option.value]);

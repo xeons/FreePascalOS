@@ -124,8 +124,8 @@ with the document's resources before the document goes).
   typing (characters, Backspace, Ctrl+V; the value attribute or the text
   area's text is the value), check boxes and radio groups toggle, a
   select opens a pop-up menu of its options, a submit button or Enter in
-  a field submits the form (urlencoded, GET or POST, through the
-  navigable). Number, date and time fields are typed (their text kept
+  a field submits the form (urlencoded, multipart or text/plain in the
+  form's encoding, GET or POST, through the navigable). Number, date and time fields are typed (their text kept
   apart from the sanitized value). A range input is a slider
   (`WebView.Engine.Ranges.inc`): pressing moves the thumb to the
   pointer and dragging moves it on (input on each change, change when
