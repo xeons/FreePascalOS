@@ -2517,6 +2517,13 @@ Script bindings (`Web.Bindings*`, `Web.Script*`):
       into src frames)
 - [x] webbrowse: pointer input into src frames (hit tested through
       frames as the web view does; events in the frame's coordinates)
+- [ ] hCaptcha's demo (2026-12): clicking the checkbox no longer freezes the
+      browser (QEMU, KVM: still responsive), but the challenge never shows:
+      getcaptcha answers with a challenge (its images and challenge.js load),
+      the challenge iframe's container stays at top -10000px and the widget
+      asks getcaptcha again about every second (api, api2, hcaptcha.com).
+      Next: follow the postMessage traffic between the challenge frame and
+      the page (--preload) to see which step the widget takes as a failure
 - [x] webbrowse: `location` read before a realm's document is attached
       raised an access violation (seen from `--preload`): the location
       readers take a missing document or navigable as about:blank (not
