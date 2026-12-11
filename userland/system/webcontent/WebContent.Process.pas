@@ -90,7 +90,8 @@ uses
   WebContent.Views,
   WebContent.Sandbox,
   Web.Bindings.Context,
-  Web.MemoryPressure;
+  Web.MemoryPressure,
+  WebContent.Crashes;
 
 const
   { Eighths of the process's memory limit its pages' script heaps may hold. }
@@ -295,6 +296,10 @@ begin
       try
         Dispatch(Message);
       except
+        { The memory limit reached: the process ends (WebContent.Crashes),
+          it does not go on with half-made state. }
+        on EOutOfMemory do
+          raise;
         on Error: Exception do
         begin
           { Where it failed, module and offset per frame (symbolize.py
@@ -404,6 +409,7 @@ var
   Hello: string;
   Accent: TColor;
 begin
+  InstallCrashReports;
   UseScale(Options.ScalePercent, Options.Dpi);
   if Options.ThemeKey <> '' then
     LoadThemeByKey(Options.ThemeKey);
@@ -438,7 +444,14 @@ begin
   try
     Runner.FContext.Connection.Send(IpcHello, 0,
       EncodeNumbers(WebIpcProtocolVersion, LongInt(CurrentProcessId)));
-    Runner.Run;
+    try
+      Runner.Run;
+    except
+      { Before the finally below frees what the process made (which
+        would allocate again): reported, and ended as out of memory. }
+      on EOutOfMemory do
+        ReportCaughtException;
+    end;
   finally
     Runner.Free;
   end;

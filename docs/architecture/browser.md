@@ -835,7 +835,17 @@ three levels:
   process ended for memory (137); the tab's crash panel then says the
   page ran out of memory (`EndedForMemory`: 203, or 137 when the
   kernel's last process ended for memory is that one), the other tabs
-  live on. about:support shows both limits and the job's charge.
+  live on. about:support shows both limits and the job's charge. With
+  SysUtils a refused block is an `EOutOfMemory`, and one nothing caught
+  ended the process with 217 (an unhandled exception: "crashed (status
+  217)", what an Amazon product page did on a 2 GiB machine, whose pages
+  get 510 MiB) and the runtime's report, which formats the message,
+  allocated and was cut off. `WebContent.Crashes` replaces that report
+  on every thread with one written from short strings (class, address,
+  back trace with modules for `scripts/symbolize.py`) and ends an
+  `EOutOfMemory` with 203; the content process's message loop passes
+  one on instead of logging it and going on, and its main loop reports
+  it before its finally blocks free (and allocate).
 - *Hangs.* A page that stops answering gets the hang bar (Wait, Stop);
   a browser window that stops answering is ended from its close button
   (see "Programs that stop responding").

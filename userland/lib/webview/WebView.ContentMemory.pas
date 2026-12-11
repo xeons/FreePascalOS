@@ -42,6 +42,10 @@ interface
 const
   MinimumPageMemoryMegabytes = 256;
   MaximumPageMemoryMegabytes = 2048;
+  { How a content process ends when its heap was refused (run time
+    error 203; WebContent ends with it when an EOutOfMemory reaches its
+    loop rather than as an unhandled exception's 217). }
+  ExitStatusHeapOverflow = 203;
 
 { A content process's own limit for a machine with RamMegabytes. }
 function PageMemoryLimitFor(RamMegabytes: QWord): LongWord;
@@ -74,7 +78,6 @@ const
   Mebibyte = QWord(1024) * 1024;
   PageBytes = 4096;
   ExitStatusEndedForMemory = 137;
-  ExitStatusHeapOverflow = 203;
 
 var
   ContentJob: Int64 = -1;
