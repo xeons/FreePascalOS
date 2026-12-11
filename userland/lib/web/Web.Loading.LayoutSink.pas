@@ -89,7 +89,6 @@ type
     FEnvironment: TCssMediaEnvironment;
     FAttached: TDocument;
     FStyleImages: TList;
-    FLoadedFontKeys: TStringList;
     { A child sink's frame view (owned). }
     FFrameView: TObject;
     function Accepts(Document: TDocument): Boolean;
@@ -193,8 +192,6 @@ begin
   inherited Create;
   FEnvironment := ScreenMediaEnvironment(1024, 768, 1);
   FStyleImages := TList.Create;
-  FLoadedFontKeys := TStringList.Create;
-  FLoadedFontKeys.Sorted := True;
   RegisterStandardImageCodecs;
 end;
 
@@ -203,7 +200,6 @@ begin
   FFrameView.Free;
   CancelStyleImages(nil);
   FStyleImages.Free;
-  FLoadedFontKeys.Free;
   inherited Destroy;
 end;
 
@@ -475,13 +471,15 @@ var
   Font: TTrueTypeFont;
   Weight: Integer;
   Italic: Boolean;
-  Key: string;
+  Key, Ranges: string;
   Face: TFontFaceEntry;
 begin
   Weight := FontFaceWeight(Rule.DescriptorText('font-weight'));
   Italic := FontFaceItalic(Rule.DescriptorText('font-style'));
-  Key := LowerCase(Family) + '|' + IntToStr(Weight) + '|' + BoolToStr(Italic, True) + '|' + Url;
-  if FLoadedFontKeys.IndexOf(Key) >= 0 then
+  Ranges := Rule.DescriptorText('unicode-range');
+  { Frames of a page often load the same fonts: the library keeps one. }
+  Key := WebFaceKey(Family, Weight, Italic, Ranges, Data);
+  if WebFontLibrary.HasWebFace(Key) then
     Exit;
   Sfnt := WebFontToSfnt(Data);
   if Sfnt = nil then
@@ -489,10 +487,9 @@ begin
   Font := LoadTrueTypeFont(Sfnt);
   if Font = nil then
     Exit;
-  FLoadedFontKeys.Add(Key);
   Face := TFontFaceEntry.CreateFromFont(LowerCase(Trim(Family)), Font, Weight, Italic);
-  Face.Ranges := ParseUnicodeRanges(Rule.DescriptorText('unicode-range'));
-  WebFontLibrary.AddFace(Face);
+  Face.Ranges := ParseUnicodeRanges(Ranges);
+  WebFontLibrary.AddWebFace(Face, Key);
   if RefreshTextFonts then
     NotifyFontsChanged;
 end;
