@@ -186,6 +186,9 @@ begin
   if FPickerElement <> nil then
     FPickerElement.Release;
   FPickerElement := nil;
+  if FBarDragNode <> nil then
+    FBarDragNode.Release;
+  FBarDragNode := nil;
   if FPendingFragment <> nil then
     FPendingFragment.Release;
   FPendingFragment := nil;

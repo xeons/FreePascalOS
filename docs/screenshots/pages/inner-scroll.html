@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Inner scrollers</title>
+<style>
+  body { font-family: sans-serif; margin: 24px; }
+  #box { width: 300px; height: 150px; overflow: auto; border: 1px solid #888; }
+  #box p { margin: 4px 8px; }
+  input, textarea { display: block; margin-top: 16px; width: 300px; }
+</style>
+</head>
+<body>
+<div id="box">
+  <p>Line 1</p><p>Line 2</p><p>Line 3</p><p>Line 4</p><p>Line 5</p>
+  <p>Line 6</p><p>Line 7</p><p>Line 8</p><p>Line 9</p><p>Line 10</p>
+  <p>Line 11</p><p>Line 12</p><p>Line 13</p><p>Line 14</p><p>Line 15</p>
+  <p>Line 16</p><p>Line 17</p><p>Line 18</p><p>Line 19</p><p>Line 20 (end)</p>
+</div>
+<input id="field" value="Select some of this text">
+<textarea id="area" rows="3">First line of the area
+Second line of the area
+Third line</textarea>
+</body>
+</html>

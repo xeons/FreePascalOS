@@ -258,6 +258,18 @@ type
     { A range input being dragged, and its value when the drag began. }
     FRangeControl: TElement;
     FRangeStartValue: string;
+    { An inner scroll container's thumb being dragged: the container,
+      the axis, where the pointer and the scroll were when it began, and
+      the scroll per pointer pixel. }
+    FBarDragNode: TNode;
+    FBarDragVertical: Boolean;
+    FBarDragStart: LongInt;
+    FBarDragScroll: Single;
+    FBarDragRatio: Double;
+    { A drag selecting in the pressed text control, from FFieldAnchor
+      (UTF-16 code units). }
+    FFieldSelecting: Boolean;
+    FFieldAnchor: Integer;
     FLastPointerX, FLastPointerY: LongInt;
     FLastClickTime: QWord;
     FLastClickX, FLastClickY: LongInt;
@@ -398,7 +410,17 @@ type
     function LeaveScreenModeByKey: Boolean;
     procedure PaintCaret(var Canvas: TCanvas);
     function ShowsAt(Container: TNode; X, Y: Single): Boolean;
+    { Inner scroll containers' bars (WebView.Engine.InnerBars.inc). }
+    function InnerBarGeometry(constref Info: TScrollContainerInfo; Vertical: Boolean;
+      out Track, Thumb: TRectangle): Boolean;
     procedure PaintInnerScrollBars(var Canvas: TCanvas);
+    function InnerBarPress(X, Y: LongInt): Boolean;
+    function InnerBarDrag(X, Y: LongInt): Boolean;
+    function InnerBarRelease: Boolean;
+    { The pointer in text controls (WebView.Engine.FieldPointer.inc). }
+    function FieldOffsetAt(Control: TElement; X, Y: LongInt): Integer;
+    procedure PressInField(Control: TElement; X, Y: LongInt);
+    function DragInField(X, Y: LongInt): Boolean;
     { Scrolling (WebView.Engine.Scrolling.inc). }
     procedure UpdateScrollBars;
     procedure ScrollBarMoved(Bar: TScrollBar);
@@ -789,5 +811,7 @@ end;
 {$I WebView.Engine.ScreenModes.inc}
 {$I WebView.Engine.Picker.inc}
 {$I WebView.Engine.FormPickers.inc}
+{$I WebView.Engine.InnerBars.inc}
+{$I WebView.Engine.FieldPointer.inc}
 
 end.
