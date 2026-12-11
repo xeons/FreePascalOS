@@ -922,6 +922,24 @@ begin
   Box.Height := SavedHeight;
 end;
 
+{ backdrop-filter: what is behind the border box, filtered, before the
+  background is painted over it. Rounded corners do not clip it yet (a
+  rounded clip draws into a group of its own, which holds nothing of
+  the backdrop). }
+procedure PaintBackdropFilter(var Builder: TBuilder; Box: TLayoutBox; X, Y: Single);
+var
+  Operations: TFilterOperations;
+  Entry: PDisplayItem;
+begin
+  if (Box.Kind in [bkViewport, bkInline]) or (Box = Builder.CanvasBox) then
+    Exit;
+  Operations := BackdropFilterOperationsOf(Box.Style);
+  if Operations = nil then
+    Exit;
+  Entry := Builder.List.Add(diBackdropFilter, X, Y, Box.Width, Box.Height, Box);
+  Entry^.Index := Builder.List.AddFilter(Operations);
+end;
+
 { A drop-down select's arrow, at the end of its content box. }
 procedure PaintSelectArrow(var Builder: TBuilder; Box: TLayoutBox; X, Y: Single);
 var
@@ -955,6 +973,7 @@ begin
     Builder.List.Add(diHitArea, X, Y, Box.Width, Box.Height, Box);
   HasRadii := BorderRadii(Box, Radii);
   PaintShadows(Builder, Box, X, Y, False, Radii, HasRadii);
+  PaintBackdropFilter(Builder, Box, X, Y);
   if Box <> Builder.CanvasBox then
     PaintBackgroundLayers(Builder, Box, Box.Style, X, Y, Box.Width, Box.Height, Radii, HasRadii);
   PaintShadows(Builder, Box, X, Y, True, Radii, HasRadii);

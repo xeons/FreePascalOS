@@ -292,7 +292,7 @@ begin
         Mix(Result, Ord(HasLeft) or (Ord(HasTop) shl 1) or (Ord(HasRight) shl 2) or (Ord(HasBottom) shl 3));
       end;
     diPushTransform: MixBytes(Result, List.Transforms[Item.Index], SizeOf(List.Transforms[Item.Index]));
-    diPushFilter:
+    diPushFilter, diBackdropFilter:
       for Index := 0 to High(List.Filters[Item.Index]) do
       begin
         Mix(Result, Ord(List.Filters[Item.Index][Index].Kind));

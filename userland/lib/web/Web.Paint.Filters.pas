@@ -64,6 +64,9 @@ type
 
 { The functions of the box's filter that are drawn (none: empty). }
 function FilterOperationsOf(Style: TCssComputedStyle): TFilterOperations;
+{ The same for its backdrop-filter (Filter Effects 2): what is drawn
+  behind the box, filtered, under its background. }
+function BackdropFilterOperationsOf(Style: TCssComputedStyle): TFilterOperations;
 { Surface (unpremultiplied colours, Stride = Width) filtered in place;
   Scale is device pixels per CSS pixel. }
 procedure ApplyFilterOperations(var Surface: TSurface; const Operations: TFilterOperations; Scale: Double);
@@ -157,7 +160,7 @@ begin
   end;
 end;
 
-function FilterOperationsOf(Style: TCssComputedStyle): TFilterOperations;
+function OperationsOfProperty(Style: TCssComputedStyle; Id: TCssPropertyId): TFilterOperations;
 var
   Value: PCssComputedValue;
   List, Item: TCssValue;
@@ -166,7 +169,7 @@ var
   Name: string;
 begin
   Result := nil;
-  Value := Style.Value(cpFilter);
+  Value := Style.Value(Id);
   if (Value^.Kind <> cvValue) or (Value^.Data = nil) then
     Exit;
   List := Value^.Data;
@@ -219,6 +222,16 @@ begin
     SetLength(Result, Length(Result) + 1);
     Result[High(Result)] := Operation;
   end;
+end;
+
+function FilterOperationsOf(Style: TCssComputedStyle): TFilterOperations;
+begin
+  Result := OperationsOfProperty(Style, cpFilter);
+end;
+
+function BackdropFilterOperationsOf(Style: TCssComputedStyle): TFilterOperations;
+begin
+  Result := OperationsOfProperty(Style, cpBackdropFilter);
 end;
 
 { Filter Effects 1, 13.2: the matrices of saturate, hue-rotate,

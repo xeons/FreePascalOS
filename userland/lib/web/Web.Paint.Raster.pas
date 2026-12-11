@@ -1358,6 +1358,42 @@ begin
   Inc(Raster.ShiftY, Bounds.Top);
 end;
 
+{ The pixels under the item's bounds (and a blur's reach around them)
+  copied, filtered and put back within the bounds and the clips. }
+procedure DrawBackdropFilter(var Raster: TRaster; const Item: TDisplayItem);
+var
+  Bounds, Source, Visible: TRectangle;
+  Operations: TFilterOperations;
+  Backdrop: TSurface;
+  Index, Margin, Row: LongInt;
+  Saved: TRegion;
+begin
+  Operations := Raster.List.Filters[Item.Index];
+  Margin := 0;
+  for Index := 0 to High(Operations) do
+    if Operations[Index].Kind = foBlur then
+      Inc(Margin, BlurMargin(Operations[Index].Amount * Raster.View.Scale));
+  Bounds := DeviceRectangle(Raster, Item.X, Item.Y, Item.Width, Item.Height);
+  if not IntersectRectangles(Bounds, RegionBounds(Raster.Canvas.Clip), Visible) then
+    Exit;
+  if not IntersectRectangles(InflateRectangle(Visible, Margin),
+    MakeRectangle(0, 0, Raster.Canvas.Surface.Width, Raster.Canvas.Surface.Height), Source) then
+    Exit;
+  if (RectangleWidth(Source) > MaximumFilterSide) or (RectangleHeight(Source) > MaximumFilterSide) or
+     not TakePooledSurface(Backdrop, RectangleWidth(Source), RectangleHeight(Source)) then
+    Exit;
+  for Row := 0 to RectangleHeight(Source) - 1 do
+    Move(Raster.Canvas.Surface.Pixels[(Source.Top + Row) * Raster.Canvas.Surface.Stride + Source.Left],
+      Backdrop.Pixels[Row * Backdrop.Stride], RectangleWidth(Source) * SizeOf(LongWord));
+  ApplyFilterOperations(Backdrop, Operations, Raster.View.Scale);
+  CopyRegion(Raster.Canvas.Clip, Saved);
+  IntersectRegionWithRectangle(Raster.Canvas.Clip, Visible);
+  DrawSurface(Raster.Canvas, Backdrop, MakeRectangle(0, 0, Backdrop.Width, Backdrop.Height), Source.Left, Source.Top,
+    False, 255);
+  CopyRegion(Saved, Raster.Canvas.Clip);
+  ReturnPooledSurface(Backdrop);
+end;
+
 { The group's drawing filtered, then put on the surface below (within
   its clips). }
 procedure PopFilter(var Raster: TRaster);
@@ -1662,6 +1698,7 @@ begin
       diPushMask: PushGroup(Raster, Item^, Index);
       diPushMaskLayer: PushMaskLayer(Raster, Item^, Index);
       diPushFilter: PushFilter(Raster, Item^, Index);
+      diBackdropFilter: DrawBackdropFilter(Raster, Item^);
       diPopFilter: PopFilter(Raster);
       diPopMaskLayer: PopMaskLayer(Raster);
       diPushTransform: PushTransform(Raster, Item^);
