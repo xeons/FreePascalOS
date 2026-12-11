@@ -93,8 +93,10 @@ type
 
 { Fills List from the laid out tree under Root (the viewport box);
   with History, copying what did not change from its previous list. }
+{ Backgrounds False (printing without backgrounds): no background
+  colours, images or box shadows, a white canvas. }
 procedure BuildDisplayList(Root: TLayoutBox; Resources: TDocumentResources; List: TDisplayList;
-  History: TBuildHistory = nil);
+  History: TBuildHistory = nil; Backgrounds: Boolean = True);
 
 implementation
 
@@ -143,6 +145,8 @@ type
     { Copying from the last build (nil: everything made anew). }
     History: TBuildHistory;
     Epoch: LongWord;
+    { Printing without backgrounds. }
+    SkipBackgrounds: Boolean;
   end;
 
 const
@@ -604,7 +608,7 @@ procedure PaintBackgroundLayers(var Builder: TBuilder; Box: TLayoutBox; Style: T
 var
   Entry: PDisplayItem;
 begin
-  if Builder.TextMask then
+  if Builder.TextMask or Builder.SkipBackgrounds then
     Exit;
   if LayerKeyword(Style, cpBackgroundClip, 0, kwBorderBox) <> kwText then
   begin
@@ -638,6 +642,8 @@ var
   Entry: PDisplayItem;
   Extent: Single;
 begin
+  if Builder.SkipBackgrounds then
+    Exit;
   Shadows := Box.Style.Value(cpBoxShadow);
   if (Shadows^.Kind <> cvValue) or (Shadows^.Data = nil) then
     Exit;
@@ -2131,7 +2137,7 @@ begin
 end;
 
 procedure BuildDisplayList(Root: TLayoutBox; Resources: TDocumentResources; List: TDisplayList;
-  History: TBuildHistory);
+  History: TBuildHistory; Backgrounds: Boolean);
 var
   Builder: TBuilder;
   Canvas: TLayoutBox;
@@ -2154,6 +2160,7 @@ begin
   Builder.ViewportWidth := Root.Width;
   Builder.ViewportHeight := Root.Height;
   Builder.Epoch := PaintEpoch;
+  Builder.SkipBackgrounds := not Backgrounds;
   Canvas := FindCanvasBox(Root);
   Builder.CanvasBox := Canvas;
   if History <> nil then
@@ -2186,6 +2193,8 @@ begin
       List.CanvasColor := ColorWhite
     else
       List.CanvasColor := BlendColors(ColorWhite, List.CanvasColor);
+    if not Backgrounds then
+      List.CanvasColor := ColorWhite;
     FillChar(NoRadii, SizeOf(NoRadii), 0);
     Canvas.AbsolutePosition(CanvasX, CanvasY);
     { Images are positioned against the root element's box but cover the

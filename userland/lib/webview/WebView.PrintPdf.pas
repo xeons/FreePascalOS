@@ -40,8 +40,8 @@
   What PDF cannot draw the same way (gradients, box shadows, form
   controls and their text, frames, masks, filters) is drawn by the
   page's own raster (Web.Paint.Raster) at 2 device pixels per CSS pixel
-  and put in as an image. With backgrounds off, rectangles, gradients,
-  shadows and background images are left out (the page is white).
+  and put in as an image. Without backgrounds the list is built without
+  them (BuildDisplayList's Backgrounds) and the page stays white.
 }
 unit WebView.PrintPdf;
 
@@ -73,7 +73,8 @@ type
 
     function ImageFor(Image: TObject; WidthCss, HeightCss: Single): TPdfImage;
   public
-    { Backgrounds (rectangles, gradients, shadows, background images). }
+    { The canvas's colour is painted (the list is built without
+      backgrounds when they are not printed). }
     PrintBackgrounds: Boolean;
     { The PDF font of a TFontFaceEntry (embedded once). }
     function FontFor(Face: TObject): TPdfWriterFont;
@@ -759,18 +760,6 @@ begin
     DrawRasterized(Owner, State, First, Last, Item.X, Item.Y, Item.Width, Item.Height);
 end;
 
-function IsBackgroundItem(const Item: TDisplayItem): Boolean;
-begin
-  case Item.Kind of
-    { Text decorations are rectangles of the text's box. }
-    diRectangle: Result := not (Item.Box is TTextBox);
-    diGradient, diShadow: Result := True;
-    diImage: Result := not (Item.Box is TReplacedBox);
-  else
-    Result := False;
-  end;
-end;
-
 procedure TDisplayListPdf.DrawSlice(List: TDisplayList; Canvas: TPdfCanvas; SliceTop, SliceWidth, SliceHeight,
   Scale, OriginX, OriginY: Double);
 var
@@ -844,15 +833,11 @@ begin
         Canvas.RestoreState;
       diPushMask, diPushFilter:
         begin
-          if PrintBackgrounds or (Item.Kind = diPushFilter) then
-            DrawGroupRasterized(Self, State, Index, Last)
-          else
-            Last := MatchingPop(List, Index);
+          DrawGroupRasterized(Self, State, Index, Last);
           Index := Last;
         end;
       diHitArea, diMaskContent, diPopMask, diPushMaskLayer, diPopMaskLayer, diPopFilter: ;
     else
-      if PrintBackgrounds or not IsBackgroundItem(Item) then
       begin
         { Skip what is wholly above or below the slice. }
         if (State.FixedDepth > 0) or (TransformDepth > 0) or

@@ -274,7 +274,7 @@ begin
     Layout.SetViewport(CssWidth, CssHeight, 1);
     Layout.Update;
     List.Clear;
-    BuildDisplayList(Layout.Root, Layout.Resources, List);
+    BuildDisplayList(Layout.Root, Layout.Resources, List, nil, Settings.PrintBackgrounds);
     Tops := PaginateLayout(Layout.Root, Max(Layout.DocumentHeight, 1), CssHeight);
     Result.PageCount := Length(Tops);
 
