@@ -295,6 +295,38 @@ begin
     Include(Box.Flags, bfNewFormattingContext);
 end;
 
+{ A fieldset's rendered legend (its first legend child, neither floated
+  nor absolutely positioned) is laid out as a block whatever its display
+  (HTML 15.3.12): inline and table-internal displays become block, the
+  inline flex, grid and table ones their block forms. }
+function RenderedLegendDisplay(Element: TElement; Style: TCssComputedStyle; Display: TCssKeyword): TCssKeyword;
+var
+  Parent, Child: TElement;
+begin
+  Result := Display;
+  if not Element.IsHtmlElement(AtomLegend) or (Style.Keyword(cpFloat) <> kwNone) or
+     KeywordIn(Style.Keyword(cpPosition), [kwAbsolute, kwFixed]) then
+    Exit;
+  Parent := Element.ParentElement;
+  if (Parent = nil) or not Parent.IsHtmlElement(AtomFieldset) then
+    Exit;
+  Child := Parent.FirstElementChild;
+  while (Child <> nil) and not Child.IsHtmlElement(AtomLegend) do
+    Child := Child.NextElementSibling;
+  if Child <> Element then
+    Exit;
+  case Display of
+    kwInlineFlex: Result := kwFlex;
+    kwInlineGrid: Result := kwGrid;
+    kwInlineTable: Result := kwTable;
+    kwInlineListItem: Result := kwListItem;
+    kwInline, kwInlineBlock, kwRuby, kwRubyBase, kwRubyText, kwRubyBaseContainer, kwRubyTextContainer,
+    kwTableRowGroup, kwTableHeaderGroup, kwTableFooterGroup, kwTableRow, kwTableCell, kwTableCaption,
+    kwTableColumn, kwTableColumnGroup:
+      Result := kwBlock;
+  end;
+end;
+
 function TBoxTreeBuilder.MakeElementBox(Element: TElement; Style: TCssComputedStyle): TLayoutBox;
 var
   Display: TCssKeyword;
@@ -305,6 +337,7 @@ begin
   Display := DisplayKeyword(Style);
   if KeywordIn(Display, [kwNone, kwContents]) then
     Exit;
+  Display := RenderedLegendDisplay(Element, Style, Display);
   Control := ReplacedControlKind(Element);
   if Control <> ControlNone then
   begin
