@@ -176,6 +176,25 @@ var found = [];
 for (var textNode = texts.nextNode(); textNode; textNode = texts.nextNode()) found.push(textNode.data);
 check("NodeIterator with an acceptNode object", found.join() === "a,b,i" && texts.previousNode().data === "i" &&
   texts.pointerBeforeReferenceNode === true && texts instanceof NodeIterator);
+// The pre-removing steps: removing the reference node (or an ancestor of
+// it) moves the iterator to the node before it, or after it while the
+// pointer is before the reference.
+var removalRoot = document.createElement("div");
+removalRoot.innerHTML = "<a></a><b><u></u></b><i></i><s></s>";
+var moving = document.createNodeIterator(removalRoot, NodeFilter.SHOW_ELEMENT);
+moving.nextNode(); moving.nextNode(); moving.nextNode(); moving.nextNode();
+var movedTo = [moving.referenceNode.tagName];
+removalRoot.querySelector("b").remove();
+movedTo.push(moving.referenceNode.tagName + moving.pointerBeforeReferenceNode);
+moving.previousNode(); moving.nextNode();
+var beforeI = moving.nextNode();
+moving.previousNode();
+removalRoot.querySelector("i").remove();
+movedTo.push(beforeI.tagName + ">" + moving.referenceNode.tagName + moving.pointerBeforeReferenceNode);
+removalRoot.querySelector("s").remove();
+movedTo.push(moving.referenceNode.tagName + moving.pointerBeforeReferenceNode + moving.nextNode());
+check("a NodeIterator moves when its reference node is removed (" + movedTo.join() + ")",
+  movedTo.join() === "U,Afalse,I>Strue,Afalsenull");
 
 // XPath (document.evaluate over libweb's XPath 1.0).
 var xpathRoot = document.createElement("div");

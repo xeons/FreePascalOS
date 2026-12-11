@@ -3,7 +3,11 @@
 // firstChild, nextSibling ...), made by document.createTreeWalker and
 // createNodeIterator. Lit and the web components polyfills walk their
 // templates with a TreeWalker (archive.org drew nothing without it).
-// A NodeIterator is not moved when the node it rests on is removed.
+// A NodeIterator whose reference node is removed moves as the DOM's
+// pre-removing steps say: a live Range kept before the reference node
+// follows the removal (the engine moves ranges out of removed subtrees),
+// and the next look at the iterator takes the node after or before that
+// point.
 (function (natives, global, internal) {
   "use strict";
   if (typeof global.Document !== "function" || typeof global.Node !== "function") return;
@@ -214,6 +218,73 @@
     return sibling;
   }
 
+  // The range kept before an iterator's reference node (none while it
+  // rests on the root, which its pre-removing steps never move).
+  const RangePrototype = global.Range && global.Range.prototype;
+  function inheritedGetter(prototype, name) {
+    for (let object = prototype; object !== null; object = Object.getPrototypeOf(object)) {
+      const descriptor = Object.getOwnPropertyDescriptor(object, name);
+      if (descriptor !== undefined) return descriptor.get;
+    }
+    return undefined;
+  }
+  const rangeGetter = name => inheritedGetter(RangePrototype, name);
+  const rangeStartContainer = RangePrototype && rangeGetter("startContainer"),
+    rangeStartOffset = RangePrototype && rangeGetter("startOffset"),
+    rangeSetStartBefore = RangePrototype && RangePrototype.setStartBefore,
+    rangeCollapse = RangePrototype && RangePrototype.collapse,
+    ownerDocumentOf = inheritedGetter(NodePrototype, "ownerDocument");
+  function childAt(node, offset) {
+    let child = first(node);
+    while (child !== null && offset > 0) {
+      child = next(child);
+      offset--;
+    }
+    return child;
+  }
+  function isInclusiveDescendant(node, root) {
+    while (node !== null && node !== root) node = parent(node);
+    return node === root;
+  }
+  function anchorReference(data) {
+    if (RangePrototype === undefined || data.reference === data.root) return;
+    if (data.anchor === undefined)
+      data.anchor = global.Document.prototype.createRange.call(ownerDocumentOf.call(data.reference));
+    rangeSetStartBefore.call(data.anchor, data.reference);
+    rangeCollapse.call(data.anchor, true);
+  }
+  // The pre-removing steps, for removals since the iterator last moved.
+  function followRemovals(data) {
+    if (data.anchor === undefined || data.reference === data.root) return;
+    const container = rangeStartContainer.call(data.anchor), offset = rangeStartOffset.call(data.anchor);
+    if (childAt(container, offset) === data.reference) return;
+    if (isInclusiveDescendant(data.reference, data.root)) {
+      anchorReference(data);
+      return;
+    }
+    // The point where the removed node was: the node after it, if the
+    // pointer was before the reference and there is one in the root;
+    // else the node before it.
+    if (data.beforeReference) {
+      let after = childAt(container, offset), node = container;
+      while (after === null && node !== data.root && node !== null) {
+        after = next(node);
+        node = parent(node);
+      }
+      if (after !== null) {
+        data.reference = after;
+        anchorReference(data);
+        return;
+      }
+      data.beforeReference = false;
+    }
+    let before = offset > 0 ? childAt(container, offset - 1) : container;
+    if (offset > 0)
+      while (last(before) !== null) before = last(before);
+    data.reference = before;
+    anchorReference(data);
+  }
+
   class NodeIterator {
     constructor(key, data) {
       if (key !== token) internal.illegal();
@@ -222,8 +293,16 @@
       state.set(this, data);
     }
     get root() { return state.get(this).root; }
-    get referenceNode() { return state.get(this).reference; }
-    get pointerBeforeReferenceNode() { return state.get(this).beforeReference; }
+    get referenceNode() {
+      const data = state.get(this);
+      followRemovals(data);
+      return data.reference;
+    }
+    get pointerBeforeReferenceNode() {
+      const data = state.get(this);
+      followRemovals(data);
+      return data.beforeReference;
+    }
     get whatToShow() { return state.get(this).whatToShow; }
     get filter() { return state.get(this).filter; }
     nextNode() { return traverseIterator(state.get(this), true); }
@@ -233,6 +312,7 @@
   internal.finishInterface(NodeIterator, "NodeIterator");
 
   function traverseIterator(data, forward) {
+    followRemovals(data);
     let node = data.reference;
     let before = data.beforeReference;
     for (;;) {
@@ -251,6 +331,7 @@
     }
     data.reference = node;
     data.beforeReference = before;
+    anchorReference(data);
     return node;
   }
 
