@@ -27,3 +27,24 @@ nimbus-sans-subset.t1
     (URW)++,Copyright 2014 by (URW)++ Design & Development;
     upstream https://github.com/ArtifexSoftware/urw-base35-fonts.
     See userland/data/fonts/nimbus-sans/LICENSE for the full text.
+
+subset-minimal.ttf, subset-macintosh.ttf, subset-formats.ttf,
+subset-broken-cmap.ttf, subset-collection.ttc
+    TrueType fixtures of PdfTest.TrueTypeFonts, made by
+    make-truetype-fixtures.py from DejaVu Sans (userland/data/fonts/
+    dejavu-sans/DejaVuSans.ttf):
+
+        python3 -I make-truetype-fixtures.py [DejaVuSans.ttf]
+
+    Seven glyphs of DejaVu Sans (.notdef A B C a b o space), their
+    outlines and metrics as they are, in fonts built the way careless
+    PDF writers build subsets: only head, loca, glyf, hmtx and a (3,0)
+    symbol map (minimal); no head, maxp counting 300 glyphs, (1,0)
+    format 0 and (3,1) format 6 maps, post format 2 with a name of its
+    own (macintosh); cmap formats 12, 13, 10 and 2 and post format 2.5
+    (formats); a subtable offset past the table and a format 4 map with
+    its segments reversed and a length of 0 (broken-cmap); a ttcf of
+    the macintosh and minimal faces (collection).
+    DejaVu Sans is under the Bitstream Vera license (with the DejaVu
+    changes in the public domain); see userland/data/fonts/dejavu-sans/
+    LICENSE for the full text.

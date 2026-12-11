@@ -323,6 +323,30 @@ def make_graphics(folder):
     write(folder, 'graphics.pdf', writer.build())
 
 
+# Helvetica's widths for codes 32 to 126 (Adobe's AFM, as in every PDF
+# library's standard font metrics).
+HELVETICA_WIDTHS = [
+    278, 278, 355, 556, 556, 889, 667, 191, 333, 333, 389, 584, 278, 333, 278, 278, 556, 556, 556, 556, 556,
+    556, 556, 556, 556, 556, 278, 278, 584, 584, 584, 556, 1015, 667, 667, 722, 722, 667, 611, 778, 722, 278,
+    500, 667, 556, 833, 722, 778, 667, 778, 722, 667, 611, 722, 667, 944, 667, 667, 611, 278, 278, 278, 469,
+    556, 333, 556, 556, 500, 556, 556, 278, 556, 556, 222, 222, 500, 222, 833, 556, 556, 556, 556, 333, 500,
+    278, 556, 500, 722, 500, 500, 500, 334, 260, 334, 584]
+
+
+def make_text(folder):
+    """Text in a standard font for extraction and rendering checks."""
+    pages = [
+        b'BT /F1 24 Tf 20 150 Td (Hello) Tj [( W) 20 (orld)] TJ 0 -40 Td (Second line) Tj '
+        b'1 0 0 1 20 60 Tm [(Gap) -2000 (here)] TJ ET',
+    ]
+    writer = simple_document(pages, info=False, extra_page_entries=b' /Resources 5 0 R')
+    writer.add(5, b'<< /Font << /F1 6 0 R >> >>')
+    widths = b' '.join(b'%d' % width for width in HELVETICA_WIDTHS)
+    writer.add(6, b'<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding '
+               b'/FirstChar 32 /LastChar 126 /Widths [' + widths + b'] >>')
+    write(folder, 'text.pdf', writer.build())
+
+
 def write(folder, name, data):
     with open(os.path.join(folder, name), 'wb') as handle:
         handle.write(data)
@@ -342,6 +366,7 @@ def main():
     make_basic(folder)
     make_filters(folder)
     make_graphics(folder)
+    make_text(folder)
     run_qpdf(folder, 'basic.pdf', 'object-streams.pdf', '--object-streams=generate', '--deterministic-id')
     run_qpdf(folder, 'basic.pdf', 'linearized.pdf', '--linearize', '--deterministic-id')
     for name, bits, extra in (('rc4-40', '40', []), ('rc4-128', '128', ['--use-aes=n']),

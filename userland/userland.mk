@@ -53,6 +53,8 @@
 #                  log, the Log Viewer)
 #                  libcss, libfont, libimage <- libsvg (SVG documents and images;
 #                  libweb)
+#                  libfont, libimage, libcryptography <- libpdf (PDF documents,
+#                  their rendering and text; the PDF viewer)
 #                  libweb, libcontrols <- libwebview (the web view control; browser)
 #                  libmedia <- libvideo (VP8 and VP9 decoders; mediaplay)
 #   programs       ld -pie against the libraries, with si_prc providing
@@ -142,6 +144,7 @@ JSON_LIBRARY_OBJECTS := $(USER_BUILD_DIRECTORY)/json
 WIRELESS_LIBRARY_OBJECTS := $(USER_BUILD_DIRECTORY)/wireless
 LOGGING_LIBRARY_OBJECTS := $(USER_BUILD_DIRECTORY)/logging
 SVG_LIBRARY_OBJECTS := $(USER_BUILD_DIRECTORY)/svg
+PDF_LIBRARY_OBJECTS := $(USER_BUILD_DIRECTORY)/pdf
 WEB_LIBRARY_OBJECTS := $(USER_BUILD_DIRECTORY)/web
 JAVASCRIPT_LIBRARY_OBJECTS := $(USER_BUILD_DIRECTORY)/javascript
 WEBVIEW_LIBRARY_OBJECTS := $(USER_BUILD_DIRECTORY)/webview
@@ -174,6 +177,7 @@ JSON_LIBRARY := $(USER_LIBRARY_OUTPUT)/libjson.so
 WIRELESS_LIBRARY := $(USER_LIBRARY_OUTPUT)/libwireless.so
 LOGGING_LIBRARY := $(USER_LIBRARY_OUTPUT)/liblogging.so
 SVG_LIBRARY := $(USER_LIBRARY_OUTPUT)/libsvg.so
+PDF_LIBRARY := $(USER_LIBRARY_OUTPUT)/libpdf.so
 WEB_LIBRARY := $(USER_LIBRARY_OUTPUT)/libweb.so
 JAVASCRIPT_LIBRARY := $(USER_LIBRARY_OUTPUT)/libjavascript.so
 WEBVIEW_LIBRARY := $(USER_LIBRARY_OUTPUT)/libwebview.so
@@ -273,7 +277,7 @@ ICONS_STAMP := $(ICON_OUTPUT)/.drawn
 .SECONDEXPANSION:
 
 userland: $(SYSTEM_LIBRARY) $(CRYPTO_LIBRARY) $(CORE_LIBRARY) $(AUDIO_LIBRARY) $(DRAWING_LIBRARY) $(FONT_LIBRARY) $(WINDOWING_LIBRARY) $(CONTROLS_LIBRARY) $(SYSTEM_PANELS_LIBRARY) $(AV1_LIBRARY) \
-	$(CONFIGURATION_LIBRARY) $(TLS_LIBRARY) $(SSH_LIBRARY) $(QUIC_LIBRARY) $(HTTP_LIBRARY) $(CSS_LIBRARY) $(JSON_LIBRARY) $(WIRELESS_LIBRARY) $(LOGGING_LIBRARY) $(SVG_LIBRARY) $(WEB_LIBRARY) $(WEBIPC_LIBRARY) $(WEBVIEW_LIBRARY) $(JAVASCRIPT_LIBRARY) $(IMAGE_LIBRARY) $(COMPRESSION_LIBRARY) $(ARCHIVE_LIBRARY) $(XML_LIBRARY) $(PLUGIN_LIBRARY) $(TLSTEST_LIBRARY) $(DYNTLS_LIBRARY) $(STATICTLS_LIBRARY) $(DYNPASCAL_LIBRARY) $(MEDIA_LIBRARY) $(VIDEO_LIBRARY) $(WASM_LIBRARY) $(USER_PROGRAMS) $(SYSTEM_FONTS_STAMP) \
+	$(CONFIGURATION_LIBRARY) $(TLS_LIBRARY) $(SSH_LIBRARY) $(QUIC_LIBRARY) $(HTTP_LIBRARY) $(CSS_LIBRARY) $(JSON_LIBRARY) $(WIRELESS_LIBRARY) $(LOGGING_LIBRARY) $(SVG_LIBRARY) $(PDF_LIBRARY) $(WEB_LIBRARY) $(WEBIPC_LIBRARY) $(WEBVIEW_LIBRARY) $(JAVASCRIPT_LIBRARY) $(IMAGE_LIBRARY) $(COMPRESSION_LIBRARY) $(ARCHIVE_LIBRARY) $(XML_LIBRARY) $(PLUGIN_LIBRARY) $(TLSTEST_LIBRARY) $(DYNTLS_LIBRARY) $(STATICTLS_LIBRARY) $(DYNPASCAL_LIBRARY) $(MEDIA_LIBRARY) $(VIDEO_LIBRARY) $(WASM_LIBRARY) $(USER_PROGRAMS) $(SYSTEM_FONTS_STAMP) \
 	$(OUTLINE_FONTS_STAMP) $(ICONS_STAMP) $(APP_FOLDERS)
 
 # The compiler and the runtime library's flags: when they change (a new
@@ -526,6 +530,20 @@ $(SVG_LIBRARY): $(CSS_LIBRARY) $(FONT_LIBRARY) $(IMAGE_LIBRARY) $(wildcard userl
 		-Fu$(COMPRESSION_LIBRARY_OBJECTS) -Fuuserland/lib/svg -FU$(SVG_LIBRARY_OBJECTS) userland/lib/svg/Svg.Contents.pas
 	$(LD) -shared $(USER_LIBRARY_LINK_FLAGS) -soname libsvg.so -o $@ \
 		$(SVG_LIBRARY_OBJECTS)/*.o -L$(USER_LIBRARY_OUTPUT) -lcss -lfont -limage -lcompression -ldrawing -lsystem
+
+# libpdf: PDF documents (parsing with repair, filters, the standard security
+# handler with libcryptography), their fonts (libfont's outlines), images
+# (JPEG through libimage, JPEG 2000 and JBIG2 of its own) and rendering
+# with libdrawing's rasterizer, text extraction and navigation.
+$(PDF_LIBRARY): $(FONT_LIBRARY) $(IMAGE_LIBRARY) $(CRYPTO_LIBRARY) $(wildcard userland/lib/pdf/*.pas) \
+		$(wildcard userland/lib/pdf/*.inc)
+	@rm -rf $(PDF_LIBRARY_OBJECTS)
+	@mkdir -p $(PDF_LIBRARY_OBJECTS)
+	$(TARGET_FPC) $(USER_FLAGS) -Fu$(RTL_USER_DIRECTORY) -Fu$(SYSTEM_LIBRARY_OBJECTS) -Fu$(FONT_LIBRARY_OBJECTS) \
+		-Fu$(DRAWING_LIBRARY_OBJECTS) -Fu$(IMAGE_LIBRARY_OBJECTS) -Fu$(COMPRESSION_LIBRARY_OBJECTS) \
+		-Fu$(CRYPTO_LIBRARY_OBJECTS) -Fuuserland/lib/pdf -FU$(PDF_LIBRARY_OBJECTS) userland/lib/pdf/Pdf.Contents.pas
+	$(LD) -shared $(USER_LIBRARY_LINK_FLAGS) -soname libpdf.so -o $@ \
+		$(PDF_LIBRARY_OBJECTS)/*.o -L$(USER_LIBRARY_OUTPUT) -lfont -limage -lcompression -lcryptography -ldrawing -lsystem
 
 # libweb: the browser engine (encodings, the HTML parser, the DOM, the event
 # loop, fetching through libhttp, loading and navigation, styling, layout,

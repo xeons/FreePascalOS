@@ -40,6 +40,12 @@ uses
   TestChecks,
   PdfTest.Parser,
   PdfTest.FontPrograms,
+  PdfTest.Jbig2,
+  PdfTest.Rendering,
+  PdfTest.Shadings,
+  PdfTest.Images,
+  PdfTest.CMaps,
+  PdfTest.TrueTypeFonts,
   PdfTest.Tools;
 
 var
@@ -66,6 +72,12 @@ begin
   TestFolder := IncludeTrailingPathDelimiter(ParamStr(1));
   RunParserChecks(TestFolder + 'files');
   RunFontProgramChecks(TestFolder, ParamStr(2));
+  RunJbig2Checks(TestFolder);
+  RunCMapChecks(TestFolder);
+  RunTrueTypeChecks(TestFolder, ParamStr(2));
+  RunShadingChecks(TestFolder);
+  RunImageChecks(TestFolder);
+  RunRenderingChecks(TestFolder, ParamStr(2));
   RunToolChecks(TestFolder, ParamStr(2));
   FinishChecks('PDF TEST');
 end.

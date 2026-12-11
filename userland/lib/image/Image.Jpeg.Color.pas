@@ -53,6 +53,8 @@ procedure ConvertRgbLine(Red, Green, Blue: PByte; Output: PLongWord; Width: Long
 procedure ConvertCmykLine(Cyan, Magenta, Yellow, Black: PByte; Output: PLongWord; Width: LongInt;
   InkInverted: Boolean);
 procedure ConvertYcckLine(Luma, BlueDifference, RedDifference, Black: PByte; Output: PLongWord; Width: LongInt);
+{ One YCbCr sample as red, green and blue (0-255). }
+procedure ConvertYCbCrSample(Luma, BlueDifference, RedDifference: Byte; out Red, Green, Blue: LongWord);
 
 implementation
 
@@ -80,6 +82,11 @@ begin
   Red := Clamp(Luma + SarLongint(RedFromCr * Cr + OneHalf, 16));
   Green := Clamp(Luma + SarLongint(-GreenFromCb * Cb - GreenFromCr * Cr + OneHalf, 16));
   Blue := Clamp(Luma + SarLongint(BlueFromCb * Cb + OneHalf, 16));
+end;
+
+procedure ConvertYCbCrSample(Luma, BlueDifference, RedDifference: Byte; out Red, Green, Blue: LongWord);
+begin
+  YCbCrToRgb(Luma, BlueDifference, RedDifference, Red, Green, Blue);
 end;
 
 function Opaque(Red, Green, Blue: LongWord): LongWord; inline;

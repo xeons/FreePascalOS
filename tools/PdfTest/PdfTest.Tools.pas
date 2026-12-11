@@ -33,8 +33,6 @@ interface
 uses
   SysUtils;
 
-function RenderCommand: LongInt;
-function TextCommand: LongInt;
 function FuzzCommand: LongInt;
 procedure RunToolChecks(const TestFolder, FontFolder: string);
 { Opens Data, resolves and decodes everything, works through every page. }
@@ -47,7 +45,11 @@ uses
   TestChecks,
   Pdf.Objects,
   Pdf.Document,
-  Pdf.CrossReference;
+  Pdf.CrossReference,
+  Pdf.Raster,
+  Pdf.Renderer,
+  Pdf.TextExtraction,
+  Pdf.Navigation;
 
 function ReadFileBytes(const Path: string): TBytes;
 var
@@ -69,6 +71,9 @@ var
   Document: TPdfDocument;
   Number: LongInt;
   Value: TPdfObject;
+  Raster: TPdfRaster;
+  Text: TPdfPageText;
+  Outline: TPdfOutlineItem;
 begin
   Document := TPdfDocument.Create;
   try
@@ -83,6 +88,22 @@ begin
       if (Value <> nil) and (Value.Kind = PdfStream) then
         Document.StreamData(Value);
     end;
+    { Every page drawn small, its text and links, the outline. }
+    for Number := 0 to Document.PageCount - 1 do
+    begin
+      if Number >= 4 then
+        Break;
+      Raster := RenderPageToRaster(Document, Document.Pages[Number], 0.25, 90 * Number);
+      Raster.Free;
+      Text := ExtractPageText(Document, Document.Pages[Number]);
+      Text.Find('e', False);
+      Text.Free;
+      PageLinks(Document, Number);
+      PageLabel(Document, Number);
+    end;
+    Outline := LoadOutline(Document);
+    Outline.Free;
+    DocumentProperties(Document);
   finally
     Document.Free;
   end;
@@ -157,18 +178,6 @@ begin
       end;
     end;
   end;
-end;
-
-function RenderCommand: LongInt;
-begin
-  WriteLn('render: not built yet');
-  Result := 1;
-end;
-
-function TextCommand: LongInt;
-begin
-  WriteLn('text: not built yet');
-  Result := 1;
 end;
 
 function FuzzCommand: LongInt;

@@ -41,6 +41,12 @@
   knows better (TIFF's photometric interpretation) can force three
   components to be YCbCr or RGB (DecodeJpegImageWithTransform).
 
+  A container that colours the samples itself (PDF's DCTDecode filter)
+  takes them before any conversion to colours (DecodeJpegSamples):
+  grey, RGB (YCbCr turned to RGB) or CMYK as stored (YCCK turned to
+  CMYK the way libjpeg does, so it reads like the CMYK of the same
+  writer), saying whether an Adobe segment marks the CMYK as inverted.
+
   A file that ends early, or whose data breaks off, keeps what was
   decoded (blocks not reached are mid grey) as long as the frame header
   and the start of a scan were read; with less it is ImageErrorTruncated.
@@ -71,10 +77,27 @@ type
     knows better says (TIFF's photometric interpretation). }
   TJpegColorTransform = (JpegTransformAutomatic, JpegTransformYCbCr, JpegTransformNone);
 
+  { A JPEG file's samples, Width * Height * ComponentCount bytes,
+    interleaved, row by row from the top. }
+  TJpegSamples = record
+    Width: LongInt;
+    Height: LongInt;
+    ComponentCount: LongInt;
+    Samples: TBytes;
+    { The file has an Adobe segment and four components: by Adobe's
+      convention each CMYK sample is 255 - ink. }
+    InkInverted: Boolean;
+  end;
+
 { Data's JPEG file as an image. }
 function DecodeJpegImage(const Data: TBytes): TImage;
 { The same, with the colour transform of three components forced. }
 function DecodeJpegImageWithTransform(const Data: TBytes; Transform: TJpegColorTransform): TImage;
+{ Data's samples without conversion to colours: one component grey,
+  three RGB, four CMYK as stored (see InkInverted). Transform is the
+  container's word on whether three or four components were colour
+  transformed (YCbCr, YCCK); an Adobe segment's own word comes first. }
+function DecodeJpegSamples(const Data: TBytes; Transform: TJpegColorTransform): TJpegSamples;
 
 implementation
 
@@ -352,11 +375,10 @@ begin
   Result := DecodeJpegImageWithTransform(Data, JpegTransformAutomatic);
 end;
 
-function DecodeJpegImageWithTransform(const Data: TBytes; Transform: TJpegColorTransform): TImage;
+{ Reads every segment of Data into a new state, ready to produce lines. }
+function DecodeJpegState(const Data: TBytes; out Comment: string): TJpegState;
 var
   State: TJpegState;
-  Comment: string;
-  Image: TImage;
 begin
   if (Length(Data) < 3) or (Data[0] <> $FF) or (Data[1] <> MarkerStartOfImage) then
     RaiseImageError(ImageErrorUnknownFormat, 'not a JPEG file');
@@ -371,6 +393,21 @@ begin
       RaiseImageError(ImageErrorTruncated, 'no scan');
     if State.Frame.Progressive then
       FinishProgressiveFrame(State);
+  except
+    State.Free;
+    raise;
+  end;
+  Result := State;
+end;
+
+function DecodeJpegImageWithTransform(const Data: TBytes; Transform: TJpegColorTransform): TImage;
+var
+  State: TJpegState;
+  Comment: string;
+  Image: TImage;
+begin
+  State := DecodeJpegState(Data, Comment);
+  try
     Image := TImage.Create(State.Frame.Width, State.Frame.Height);
     try
       ProduceColors(State, Image, Transform);
@@ -380,6 +417,108 @@ begin
       raise;
     end;
     Result := Image;
+  finally
+    State.Free;
+  end;
+end;
+
+{ The colour space of the samples as a container sees them: an Adobe
+  segment decides, then the container, then the file's other hints. }
+function ChooseSampleColorSpace(State: TJpegState; Transform: TJpegColorTransform): TJpegColorSpace;
+begin
+  Result := ChooseColorSpace(State, JpegTransformAutomatic);
+  if State.HasAdobe or (Transform = JpegTransformAutomatic) then
+    Exit;
+  case State.Frame.ComponentCount of
+    3:
+      if Transform = JpegTransformYCbCr then
+        Result := JpegYCbCr
+      else
+        Result := JpegRgb;
+    4:
+      if Transform = JpegTransformYCbCr then
+        Result := JpegYcck
+      else
+        Result := JpegCmyk;
+  end;
+end;
+
+procedure StoreSampleLine(ColorSpace: TJpegColorSpace; const Lines: array of PByte; Output: PByte;
+  Width: LongInt);
+var
+  Column: LongInt;
+  Red, Green, Blue: LongWord;
+begin
+  for Column := 0 to Width - 1 do
+    case ColorSpace of
+      JpegGrey:
+        Output[Column] := Lines[0][Column];
+      JpegYCbCr:
+        begin
+          ConvertYCbCrSample(Lines[0][Column], Lines[1][Column], Lines[2][Column], Red, Green, Blue);
+          Output[3 * Column] := Red;
+          Output[3 * Column + 1] := Green;
+          Output[3 * Column + 2] := Blue;
+        end;
+      JpegRgb:
+        begin
+          Output[3 * Column] := Lines[0][Column];
+          Output[3 * Column + 1] := Lines[1][Column];
+          Output[3 * Column + 2] := Lines[2][Column];
+        end;
+      JpegCmyk:
+        begin
+          Output[4 * Column] := Lines[0][Column];
+          Output[4 * Column + 1] := Lines[1][Column];
+          Output[4 * Column + 2] := Lines[2][Column];
+          Output[4 * Column + 3] := Lines[3][Column];
+        end;
+      JpegYcck:
+        begin
+          { As libjpeg: C = 255 - R, M = 255 - G, Y = 255 - B, K as it
+            is (see ConvertYcckLine). }
+          ConvertYCbCrSample(Lines[0][Column], Lines[1][Column], Lines[2][Column], Red, Green, Blue);
+          Output[4 * Column] := 255 - Red;
+          Output[4 * Column + 1] := 255 - Green;
+          Output[4 * Column + 2] := 255 - Blue;
+          Output[4 * Column + 3] := Lines[3][Column];
+        end;
+    end;
+end;
+
+function DecodeJpegSamples(const Data: TBytes; Transform: TJpegColorTransform): TJpegSamples;
+var
+  State: TJpegState;
+  Comment: string;
+  ColorSpace: TJpegColorSpace;
+  Buffers: array[0..JpegMaximumComponents - 1] of TBytes;
+  Lines: array[0..JpegMaximumComponents - 1] of PByte;
+  Index, Y, Count, RowBytes: LongInt;
+begin
+  State := DecodeJpegState(Data, Comment);
+  try
+    ColorSpace := ChooseSampleColorSpace(State, Transform);
+    case ColorSpace of
+      JpegGrey: Count := 1;
+      JpegYCbCr, JpegRgb: Count := 3;
+    else
+      Count := 4;
+    end;
+    Result.Width := State.Frame.Width;
+    Result.Height := State.Frame.Height;
+    Result.ComponentCount := Count;
+    Result.InkInverted := State.HasAdobe and (Count = 4);
+    RowBytes := Result.Width * Count;
+    Result.Samples := nil;
+    SetLength(Result.Samples, PtrInt(RowBytes) * Result.Height);
+    for Index := 0 to State.Frame.ComponentCount - 1 do
+      SetLength(Buffers[Index], UpsampleBufferSize(State.Frame));
+    for Y := 0 to Result.Height - 1 do
+    begin
+      for Index := 0 to State.Frame.ComponentCount - 1 do
+        Lines[Index] := UpsampleLine(State.Frame, State.Frame.Components[Index], Y, @Buffers[Index][0]);
+      StoreSampleLine(ColorSpace, Lines, @Result.Samples[PtrInt(Y) * RowBytes], Result.Width);
+    end;
   finally
     State.Free;
   end;

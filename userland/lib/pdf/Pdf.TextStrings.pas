@@ -45,6 +45,8 @@ procedure AppendCodePointUtf8(var Text: string; CodePoint: LongWord);
 function CodePointToUtf8(CodePoint: LongWord): string;
 { The Unicode character of a PDFDocEncoding byte. }
 function PdfDocEncodingCharacter(Value: Byte): LongWord;
+{ The first character of UTF-8 Text (0 if empty or broken). }
+function Utf8FirstCodePoint(const Text: string): LongWord;
 
 implementation
 
@@ -151,6 +153,39 @@ begin
   Result := '';
   for Index := 1 to Length(Bytes) do
     AppendCodePointUtf8(Result, PdfDocEncodingCharacter(Ord(Bytes[Index])));
+end;
+
+function Utf8FirstCodePoint(const Text: string): LongWord;
+var
+  Lead, Count, Index: LongInt;
+begin
+  Result := 0;
+  if Text = '' then
+    Exit;
+  Lead := Ord(Text[1]);
+  if Lead < $80 then
+    Exit(Lead);
+  if Lead and $E0 = $C0 then
+  begin
+    Result := Lead and $1F;
+    Count := 1;
+  end
+  else if Lead and $F0 = $E0 then
+  begin
+    Result := Lead and $0F;
+    Count := 2;
+  end
+  else if Lead and $F8 = $F0 then
+  begin
+    Result := Lead and $07;
+    Count := 3;
+  end
+  else
+    Exit(0);
+  if Length(Text) < Count + 1 then
+    Exit(0);
+  for Index := 2 to Count + 1 do
+    Result := (Result shl 6) or (Ord(Text[Index]) and $3F);
 end;
 
 end.

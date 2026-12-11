@@ -26,8 +26,10 @@
   Colour spaces (ISO 32000-1, 8.6): every colour becomes sRGB for
   drawing.
 
-  DeviceGray, DeviceRGB and DeviceCMYK (CMYK by the simple complement:
-  each of red, green, blue is (1 - C|M|Y)(1 - K)); CalGray and CalRGB
+  DeviceGray, DeviceRGB and DeviceCMYK (CMYK as printed inks look: the
+  eight mixtures of cyan, magenta and yellow have the sRGB colours of
+  typical process inks on paper, a colour in between is interpolated
+  among them, and black ink darkens towards its own colour); CalGray and CalRGB
   through their gamma and matrix to XYZ, adapted to D65 sRGB; Lab
   through its white point; ICCBased as its alternate space (or the
   device space of its component count); Indexed through its lookup
@@ -207,10 +209,40 @@ begin
   Result.Blue := Clamp(Blue);
 end;
 
+const
+  { Paper, C, M, CM, Y, CY, MY, CMY (index: C + 2 M + 4 Y), as sRGB. }
+  InkMixtures: array[0..7, 0..2] of Double = (
+    (1, 1, 1), (0, 0.682, 0.937), (0.925, 0, 0.549), (0.180, 0.192, 0.573),
+    (1, 0.949, 0), (0, 0.651, 0.314), (0.929, 0.110, 0.141), (0.137, 0.122, 0.125));
+  { What full black ink leaves of the colour under it. }
+  BlackInk: array[0..2] of Double = (0.137, 0.122, 0.125);
+
 function CmykToRgb(Cyan, Magenta, Yellow, Black: Double): TRgb;
+var
+  Corner, Channel: LongInt;
+  Weight: Double;
+  Mixed: array[0..2] of Double;
+  C, M, Y, K: Double;
 begin
-  Result := MakeRgb((1 - Clamp(Cyan)) * (1 - Clamp(Black)), (1 - Clamp(Magenta)) * (1 - Clamp(Black)),
-    (1 - Clamp(Yellow)) * (1 - Clamp(Black)));
+  C := Clamp(Cyan);
+  M := Clamp(Magenta);
+  Y := Clamp(Yellow);
+  K := Clamp(Black);
+  for Channel := 0 to 2 do
+    Mixed[Channel] := 0;
+  for Corner := 0 to 7 do
+  begin
+    if Corner and 1 <> 0 then Weight := C else Weight := 1 - C;
+    if Corner and 2 <> 0 then Weight := Weight * M else Weight := Weight * (1 - M);
+    if Corner and 4 <> 0 then Weight := Weight * Y else Weight := Weight * (1 - Y);
+    if Weight = 0 then
+      Continue;
+    for Channel := 0 to 2 do
+      Mixed[Channel] := Mixed[Channel] + Weight * InkMixtures[Corner, Channel];
+  end;
+  for Channel := 0 to 2 do
+    Mixed[Channel] := Mixed[Channel] * (1 - K + K * BlackInk[Channel]);
+  Result := MakeRgb(Mixed[0], Mixed[1], Mixed[2]);
 end;
 
 { XYZ (any white) to sRGB, with a simple von Kries-like scaling to D65. }
