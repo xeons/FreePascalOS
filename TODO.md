@@ -1917,8 +1917,14 @@ cortex-a72` (see "The AArch64 port" in docs/Architecture.md).
       (19 s of script and 1 GB down to 3 s and 570 MB on the host)
 - [x] [[IsHTMLDDA]] (document.all; test262's $262.IsHTMLDDA)
 - [ ] Smaller syntax tree nodes (144 bytes each; the eager part of a bundle is a million of them)
-- [ ] Source text kept as Latin-1 when it is (TJsSource holds UTF-16: 22 MB for an 11 MB bundle)
-- [ ] A growth factor below 2 for big heaps (a 200 MB page heap peaks near 400 MB before collecting)
+- [x] Source text kept in one byte per unit when mostly Latin-1 (the rare wider units apart; a lazy
+      function lexed from a window of its own text): the shop page's sources 38.2 to 19.5 MB
+- [x] A growth factor below 2 for big heaps (one and a half past 128 MiB): the shop page's script
+      heap peak 358 to 237 MB, the process's 995 to 805 MB
+- [x] Property caches made when a function first runs (half of them were never-called functions'):
+      the shop page's TJsCode 39.6 to 35.1 MB
+- [ ] TJsCode is still about 560 bytes a function on big pages (britannica.com: 104 MB in 151 000):
+      the 160-byte instance (rarely used fields apart), instruction words, 12-byte line entries
 - [ ] Incremental or generational marking (needs a write barrier on reference stores)
 - [x] Polymorphic inline caches (four shapes per site)
 - [ ] Fused instructions for more cases; deeper prototype chains in the inline caches
@@ -2311,9 +2317,16 @@ Part 2 (style, layout, painting):
 - [x] The paint image cache checksums every source image on every
       display list rebuild: images carry a serial and a pixel generation
       that canvases and video frames bump
-- [ ] CSSRule.cssText serialized afresh on every read (10% of the shop
-      page's time under its obfuscated script reading every rule): keep
-      it until the rule or its declarations change
+- [x] CSSRule.cssText serialized afresh on every read: a style rule
+      keeps it until its declarations or selectors change, a selector
+      list its text (serializing 6% of the shop page's samples to 1%)
+- [ ] The shop's product page still runs its content process out of
+      memory in the 2 GB guest (commit limit 510 MiB): new frames start
+      without scripts at 279 MiB (script heap 232), frames stop
+      navigating at 371, then EOutOfMemory in a script and status 217.
+      On the host the process peaks at 770 MB (995 before the script
+      heap work), about 250 MB of it outside the script heap (93
+      frames' documents, styles, layout, images)
 - [ ] A saved copy of the shop page with its external scripts removed is
       still restyled about 200 times in its first five seconds (1.6 s of
       style, up to 130 ms a time): find what keeps marking it
@@ -2491,13 +2504,29 @@ Script bindings (`Web.Bindings*`, `Web.Script*`):
       Works in the 2 GB and 6 GB guests (120 s, no crash)
 - [ ] Platform interfaces are still installed in every frame realm (0.79
       MB of script heap per about:blank frame; 0.33 MB without them):
-      install them lazily, on first use of the global name
+      install them lazily, on first use of the global name. Measured per
+      frame realm: 1935 native functions (338 kB: the base JavaScript
+      realm makes 585, the rest are binding members of the interfaces the
+      platform scripts touch), 1400 closures (220 kB), 1260 accessor
+      pairs; by script, 30-window 90 kB, 50-fetch 39, 77-animations 36,
+      35-fonts 35, 10-performance 29, 70-matrix 29, 40-streams-blobs 27.
+      Only six scripts define nothing but globals and register no
+      callbacks (performance, storage, compression, eventsource, matrix,
+      observers: 17%); the rest extend other interfaces' prototypes, so
+      the larger win is binding members made per property on first use
+      (a prototype that resolves a missing key from its member table)
+      and a smaller TJsNativeFunction (176 bytes; Method, Data2 and
+      HostData are rarely used). britannica.com (about 250 realms): 469
+      MB live, TJsNativeFunction 77 MB, TJsClosure 88 MB
 - [ ] Compiled code and sources dominate a big page's script heap
       (britannica.com's main page: TJsCode 37 MB, sources 20 MB): compile
       function bodies lazily more often, keep Latin-1 sources in one byte
       per character
 - [ ] britannica.com: the load event often never fires (hundreds of ad
-      fetches still open after 40 s); the document is 1568 px wide at a
+      fetches still open after 40 s; one task of DoubleVerify's script
+      took ten seconds sorting the frames for each lookup by name, fixed:
+      the load event now comes at about 47 s, after 27 s of script, the
+      page thread busy so long that fetch heads are handled seconds late); the document is 1568 px wide at a
       1280 px viewport (`.global-nav-top-bar`'s scrollable overflow; the
       nav categories inside overflow: hidden sliders reach the header's
       scrollWidth); an Amazon ad frame shows its markup's script text

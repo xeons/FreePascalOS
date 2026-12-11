@@ -826,6 +826,7 @@ libjavascript, the WebAssembly engine, test262
   - Compiler ([in JavaScript engine](architecture/javascript-wasm.md#javascript-engine))
   - Lexer and syntax tree ([in JavaScript engine](architecture/javascript-wasm.md#javascript-engine))
   - Lazy compilation ([in JavaScript engine](architecture/javascript-wasm.md#javascript-engine))
+  - Script sources ([in JavaScript engine](architecture/javascript-wasm.md#javascript-engine))
   - Direct eval, with, arguments ([in JavaScript engine](architecture/javascript-wasm.md#javascript-engine))
   - Interpreter ([in JavaScript engine](architecture/javascript-wasm.md#javascript-engine))
   - Collector ([in JavaScript engine](architecture/javascript-wasm.md#javascript-engine))

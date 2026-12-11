@@ -196,7 +196,7 @@ begin
   begin
     Code := TJsClosure(Target).Code;
     if (Code.Source <> nil) and not Code.Source.Builtin and (Code.SourceFinish > Code.SourceStart) then
-      Exit(JsStringValue(NewStringFromUnicode(R.Heap, Copy(Code.Source.Text, Code.SourceStart,
+      Exit(JsStringValue(NewStringFromUnicode(R.Heap, Code.Source.Slice(Code.SourceStart,
         Code.SourceFinish - Code.SourceStart))));
   end;
   Name := '';

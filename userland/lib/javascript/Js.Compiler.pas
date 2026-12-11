@@ -913,10 +913,9 @@ begin
     Context.Source := TJsSource.Create;
     Realm.Heap.Register(Context.Source, ckOther);
     Context.Source.FileName := FileName;
-    Context.Source.Text := Source;
     Context.Source.SharedText := SharedText;
-    if not SharedText then
-      Realm.Heap.Account(Length(Source) * 2);
+    Context.Source.Text := Source;
+    Realm.Heap.Account(Context.Source.MemorySize - Context.Source.InstanceSize);
     Compiler := TJsFunctionCompiler.Create(Context, Program_.Func, nil);
     try
       Result := Compiler.CompileScriptBody(Program_);
@@ -1026,7 +1025,7 @@ begin
     Realm.Heap.Register(Context.Source, ckOther);
     Context.Source.FileName := FileName;
     Context.Source.Text := Source;
-    Realm.Heap.Account(Length(Source) * 2);
+    Realm.Heap.Account(Context.Source.MemorySize - Context.Source.InstanceSize);
     Compiler := TJsFunctionCompiler.Create(Context, Program_.Func, nil);
     try
       Module.Body := Compiler.CompileModuleBody(Program_);
@@ -1063,7 +1062,10 @@ begin
   Parser := nil;
   Context := nil;
   try
-    Parser := TJsParser.Create(Code.Source.Text, Arena);
+    { Only the function's own text is lexed, so a big script kept in one
+      byte per unit is not widened whole for each function. }
+    Parser := TJsParser.CreateWindow(Code.Source.Slice(Lazy.Start, Code.SourceFinish - Lazy.Start),
+      Lazy.Start - 1, Arena);
     Info := Parser.ParseLazyFunction(Lazy.Start, Lazy.Line, Lazy.Column, BuildScopes(Lazy.Chain, Arena), Lazy.FunctionKind,
       Lazy.IsAsync, Lazy.IsGenerator, Lazy.IsStrict, Lazy.HasSelfName, Lazy.Name);
     ResolveFunctionScope(Info.Scope);
@@ -1082,8 +1084,7 @@ begin
     Code.Instructions := Compiled.Instructions;
     Code.Constants := Compiled.Constants;
     Code.Functions := Compiled.Functions;
-    Code.Caches := Compiled.Caches;
-    Compiled.Caches := nil;
+    Code.CacheCount := Compiled.CacheCount;
     Code.Handlers := Compiled.Handlers;
     Code.Lines := Compiled.Lines;
     Code.RegisterCount := Compiled.RegisterCount;

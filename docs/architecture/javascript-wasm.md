@@ -105,6 +105,21 @@ now). Its bytecode is made on the first call (EnterFrame), by
 parsing the function again from its parameters inside scopes rebuilt
 from the chain, so its identifiers resolve to the same environment hops
 and slots. The closures keep the TJsCode, which is filled in place.
+Only the function's own text is lexed then: the parser and lexer take
+a window of the source (`TJsParser.CreateWindow`), with positions still
+those of the whole source.
+
+**Script sources** (`TJsSource`) keep text that is mostly Latin-1 in
+one byte per unit, the few units beyond Latin-1 apart by position
+(`PlaceholderUnit` in their place, found by binary search); text with
+more of them than a sixth of its length, and the shared built-ins'
+text, stays UTF-16. Slice, UnitAt and Length read it (toString, lazy
+compilation, the callee text of a not-a-function error). The shop
+page's sources went from 38.2 to 19.5 MB of script heap. A function's
+property caches are made when it first runs (`TJsCode.CacheCount`,
+made as the interpreter loads its frame): half of that page's cache
+memory belonged to functions compiled and never called (TJsCode 39.6
+to 35.1 MB).
 
 A chain is a TJsEvalChain cell per scope linked outward, made once per
 scope (`TJsScope.Snapshot`) and shared: by the functions of one scope,
@@ -177,7 +192,10 @@ of a reference into a cell (object slots and elements, environments,
 the built-ins' direct element writes), which is the next step. Weak structures: the atom table, shape transitions,
 WeakMap/WeakSet (ephemerons: values marked to a fixpoint for live keys),
 WeakRef, FinalizationRegistry (cleanup queued as jobs). The next
-collection is due at twice what survived (at least 4 MiB by default),
+collection is due at twice what survived up to 64 MiB, 64 MiB more up
+to 128 MiB and one and a half times it beyond (`GrowthRoom`: the shop
+page's script heap peaked at 358 MB with 180 MB live, 237 MB now; at
+least 4 MiB by default),
 but with a memory limit no later than a quarter of the way from what
 survived to the limit (the garbage between collections is memory the
 rest of the process may not have: on britannica.com this took a content

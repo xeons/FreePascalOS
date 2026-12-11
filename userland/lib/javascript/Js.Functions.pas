@@ -56,6 +56,9 @@ uses
   Js.Objects;
 
 const
+  { Where a narrow source text has a unit beyond Latin-1 (TJsSource). }
+  PlaceholderUnit = #$1A;
+
   CodeStrict = 1;
   CodeArrow = 2;
   CodeGenerator = 4;
@@ -126,18 +129,40 @@ type
     Column: Integer;
   end;
 
-  { The text of a script, shared by its functions (toString). }
+  { The text of a script, shared by its functions (toString, lazy
+    compilation, error messages). Text that is mostly Latin-1 is kept in
+    one byte per unit (a bundle is nearly always ASCII), the few units
+    beyond Latin-1 apart, by position, with PlaceholderUnit in their
+    place; other text, and shared text, as UTF-16. Positions are 1-based,
+    as in the parser. }
   TJsSource = class(TJsCell)
+  private
+    FNarrow: RawByteString;
+    FWide: UnicodeString;
+    FLength: Integer;
+    { The units beyond Latin-1 of a narrow text, by ascending position. }
+    FWidePositions: array of Integer;
+    FWideUnits: array of WideChar;
+    function FindWideUnit(Position: Integer): Integer;
+    function GetText: UnicodeString;
+    procedure SetText(const Value: UnicodeString);
   public
     FileName: string;
-    Text: UnicodeString;
     { Built-ins an embedder wrote in JavaScript: their functions show as
       native code (Function.prototype.toString). }
     Builtin: Boolean;
     { Text is a string that lives for the process and is shared by every
-      realm compiling it (an embedder's built-ins): no heap counts it. }
+      realm compiling it (an embedder's built-ins): no heap counts it and
+      it is kept as it is. Set before Text. }
     SharedText: Boolean;
     function MemorySize: SizeInt; override;
+    { Count units from Start, as Copy would take them. }
+    function Slice(Start, Count: Integer): UnicodeString;
+    { The unit at Position (1 to Length). }
+    function UnitAt(Position: Integer): WideChar;
+    { The whole text (a copy when kept narrow). }
+    property Text: UnicodeString read GetText write SetText;
+    property Length: Integer read FLength;
   end;
 
   TJsCode = class(TJsCell)
@@ -145,7 +170,10 @@ type
     Instructions: array of LongInt;
     Constants: TJsValueList;
     Functions: array of TJsCode;
+    { The property caches, made when the code first runs (most of a
+      page's functions never do): CacheCount of them. }
     Caches: array of TJsPropertyCache;
+    CacheCount: Integer;
     Handlers: array of TJsHandler;
     Lines: array of TJsLineEntry;
     Name: TJsString;
@@ -174,6 +202,8 @@ type
     procedure Trace(Tracer: TJsTracer); override;
     function MemorySize: SizeInt; override;
     function LineAt(PC: Integer; out Column: Integer): Integer;
+    { Makes the caches; returns the bytes they take. }
+    function AllocateCaches: SizeInt;
   end;
 
   TJsEnvironment = class(TJsCell)
@@ -295,7 +325,125 @@ function TJsSource.MemorySize: SizeInt;
 begin
   Result := InstanceSize + System.Length(FileName);
   if not SharedText then
-    Inc(Result, System.Length(Text) * 2);
+    Inc(Result, System.Length(FNarrow) + System.Length(FWide) * 2 + System.Length(FWidePositions) *
+      (SizeOf(Integer) + SizeOf(WideChar)));
+end;
+
+procedure TJsSource.SetText(const Value: UnicodeString);
+var
+  Index, WideCount: Integer;
+  Wide: PWideChar;
+  Narrow: PAnsiChar;
+begin
+  FLength := System.Length(Value);
+  FNarrow := '';
+  FWide := '';
+  FWidePositions := nil;
+  FWideUnits := nil;
+  if SharedText then
+  begin
+    FWide := Value;
+    Exit;
+  end;
+  Wide := PWideChar(Value);
+  WideCount := 0;
+  for Index := 0 to FLength - 1 do
+    if Ord(Wide[Index]) > $FF then
+      Inc(WideCount);
+  { Six bytes a unit apart: beyond a sixth of the text UTF-16 is smaller. }
+  if WideCount > FLength div 6 then
+  begin
+    FWide := Value;
+    Exit;
+  end;
+  SetLength(FWidePositions, WideCount);
+  SetLength(FWideUnits, WideCount);
+  SetLength(FNarrow, FLength);
+  Narrow := PAnsiChar(FNarrow);
+  WideCount := 0;
+  for Index := 0 to FLength - 1 do
+    if Ord(Wide[Index]) > $FF then
+    begin
+      Narrow[Index] := PlaceholderUnit;
+      FWidePositions[WideCount] := Index + 1;
+      FWideUnits[WideCount] := Wide[Index];
+      Inc(WideCount);
+    end
+    else
+      Narrow[Index] := AnsiChar(Ord(Wide[Index]));
+end;
+
+{ The index of the first unit apart at Position or after it. }
+function TJsSource.FindWideUnit(Position: Integer): Integer;
+var
+  Low, High, Middle: Integer;
+begin
+  Low := 0;
+  High := System.Length(FWidePositions);
+  while Low < High do
+  begin
+    Middle := (Low + High) div 2;
+    if FWidePositions[Middle] < Position then
+      Low := Middle + 1
+    else
+      High := Middle;
+  end;
+  Result := Low;
+end;
+
+function TJsSource.GetText: UnicodeString;
+begin
+  if FWide <> '' then
+    Result := FWide
+  else
+    Result := Slice(1, FLength);
+end;
+
+function TJsSource.Slice(Start, Count: Integer): UnicodeString;
+var
+  Index: Integer;
+  Narrow: PAnsiChar;
+  Wide: PWideChar;
+begin
+  if Start < 1 then
+  begin
+    Inc(Count, Start - 1);
+    Start := 1;
+  end;
+  if Count > FLength - Start + 1 then
+    Count := FLength - Start + 1;
+  if Count <= 0 then
+    Exit('');
+  if FWide <> '' then
+    Exit(Copy(FWide, Start, Count));
+  SetLength(Result, Count);
+  Narrow := PAnsiChar(FNarrow) + Start - 1;
+  Wide := PWideChar(Result);
+  for Index := 0 to Count - 1 do
+    Wide[Index] := WideChar(Ord(Narrow[Index]));
+  if FWidePositions = nil then
+    Exit;
+  Index := FindWideUnit(Start);
+  while (Index < System.Length(FWidePositions)) and (FWidePositions[Index] < Start + Count) do
+  begin
+    Wide[FWidePositions[Index] - Start] := FWideUnits[Index];
+    Inc(Index);
+  end;
+end;
+
+function TJsSource.UnitAt(Position: Integer): WideChar;
+var
+  Index: Integer;
+begin
+  if FWide <> '' then
+    Exit(FWide[Position]);
+  Result := WideChar(Ord(FNarrow[Position]));
+  if Result = WideChar(PlaceholderUnit) then
+  begin
+    Index := FindWideUnit(Position);
+    if (Index < System.Length(FWidePositions)) and (FWidePositions[Index] = Position) then
+      Result := FWideUnits[Index];
+  end;
 end;
 
 function CacheEntryFor(Cache: PJsPropertyCache; Shape: TJsShape): PJsPropertyCache;
@@ -387,6 +535,14 @@ begin
   Result := InstanceSize + System.Length(Instructions) * 4 + System.Length(Constants) * 8 +
     System.Length(Functions) * 8 + System.Length(Caches) * SizeOf(TJsPropertyCache) +
     System.Length(Handlers) * SizeOf(TJsHandler) + System.Length(Lines) * SizeOf(TJsLineEntry);
+end;
+
+function TJsCode.AllocateCaches: SizeInt;
+begin
+  SetLength(Caches, CacheCount);
+  Result := CacheCount * SizeOf(TJsPropertyCache);
+  if CacheCount > 0 then
+    FillChar(Caches[0], Result, 0);
 end;
 
 function TJsCode.LineAt(PC: Integer; out Column: Integer): Integer;

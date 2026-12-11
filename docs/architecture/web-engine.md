@@ -1019,7 +1019,12 @@ they did not arrive (on the host as well as in QEMU: webbrowse quit
 before the timeouts). Frames are also found by name: window[name] and
 frames[name] (`UpdateFrameIndices` defines them below the window's own
 properties; cross-origin views answer them), which reCAPTCHA's challenge
-frame uses to reach its anchor. A frame's window
+frame uses to reach its anchor. The open frames in tree order
+(`TBindingContext.FrameAt`) are kept while the DOM and the frames are
+as they were, and a name is looked for among them unsorted unless
+several frames share it: britannica.com's measurement script reads its
+ad frames' windows by name, and sorting them on every read held one of
+its tasks for ten seconds. A frame's window
 is closed when its document is left (contentWindow is then the next
 document's) and freed with its top-level context. The global object's
 index properties follow its frames (`UpdateFrameIndices`). A
@@ -1223,7 +1228,12 @@ tree order from a list kept until the tree changes (`TreeOrderSheets`),
 not from a walk of the document per length or item read: an obfuscated
 script on an online shop's pages reads every rule of every sheet
 (styleSheets[i].cssRules[j].cssText) ten thousand times a second, and
-those walks were 17% of its page's time.
+those walks were 17% of its page's time. For the same script a style
+rule without child rules keeps its cssText until its declarations
+change (a declaration block counts its changes, `Version`) or
+selectorText replaces its selectors (`TCssStyleRule.CssText`), and a
+selector list, which does not change once parsed, keeps its text:
+serializing was 6% of the page thread's samples, now under 1%.
 document.styleSheets, a style or link element's sheet, CSSStyleSheet
 (cssRules, insertRule, deleteRule, the legacy rules, addRule and
 removeRule, replaceSync, replace, the constructor with baseURL, media
