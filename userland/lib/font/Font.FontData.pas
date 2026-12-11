@@ -43,8 +43,9 @@ uses
 
 type
   TFontTable = record
-    { The whole file's bytes. }
-    Data: TBytes;
+    { The whole file's bytes (kept by the font: a heap copy or a mapping
+      of the file). }
+    Data: PByte;
     Start: QWord;
     Length: QWord;
     Present: Boolean;
@@ -54,6 +55,10 @@ type
 function MissingTable: TFontTable;
 { Count bytes from Start of Data, if they lie inside it (else missing). }
 function FontTableAt(const Data: TBytes; Start, Count: QWord): TFontTable;
+{ The whole of Size bytes at Data, as a table. }
+function WholeFontData(Data: PByte; Size: QWord): TFontTable;
+{ Count bytes from Start of a whole file's table (else missing). }
+function TableWithin(const Whole: TFontTable; Start, Count: QWord): TFontTable;
 { The part of Table from Offset to its end (missing if Offset is past it). }
 function TablePart(const Table: TFontTable; Offset: QWord): TFontTable;
 { Whether Count bytes from Offset lie inside the table. }
@@ -84,10 +89,29 @@ begin
   Size := System.Length(Data);
   if (Start > Size) or (Count > Size - Start) then
     Exit(MissingTable);
-  Result.Data := Data;
+  Result.Data := PByte(Data);
   Result.Start := Start;
   Result.Length := Count;
   Result.Present := True;
+end;
+
+function WholeFontData(Data: PByte; Size: QWord): TFontTable;
+begin
+  if Data = nil then
+    Exit(MissingTable);
+  Result.Data := Data;
+  Result.Start := 0;
+  Result.Length := Size;
+  Result.Present := True;
+end;
+
+function TableWithin(const Whole: TFontTable; Start, Count: QWord): TFontTable;
+begin
+  if not Whole.Present or (Start > Whole.Length) or (Count > Whole.Length - Start) then
+    Exit(MissingTable);
+  Result := Whole;
+  Result.Start := Whole.Start + Start;
+  Result.Length := Count;
 end;
 
 function TablePart(const Table: TFontTable; Offset: QWord): TFontTable;

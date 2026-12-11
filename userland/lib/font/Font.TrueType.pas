@@ -70,9 +70,15 @@ uses
 type
   TOutlineKind = (QuadraticOutlines, CffOutlines, BitmapsOnly);
 
+  { Gives back memory a font was made over (LoadTrueTypeFontOver). }
+  TFontDataRelease = procedure(Data: PByte; Size: QWord);
+
   TTrueTypeFont = class(TOutlineFont)
   private
     FData: TBytes;
+    { The file's bytes: FData's, or memory the font was given. }
+    FWhole: TFontTable;
+    FReleaseData: TFontDataRelease;
     FFaceIndex: LongInt;
     FKind: TOutlineKind;
     FLocations: TGlyphLocations;
@@ -104,6 +110,7 @@ type
     property WeightClass: LongInt read FWeightClass;
     property Italic: Boolean read FItalic;
     property FaceIndex: LongInt read FFaceIndex;
+    destructor Destroy; override;
     { Each kerning table on its own (for tests). }
     function KernTableUnits(LeftGlyph, RightGlyph: LongWord): LongInt;
     function PositioningUnits(LeftGlyph, RightGlyph: LongWord): LongInt;
@@ -112,6 +119,11 @@ type
 { The font in Data (face FaceIndex of a collection); nil if it is not a
   font that can be used. }
 function LoadTrueTypeFont(const Data: TBytes; FaceIndex: LongInt = 0): TTrueTypeFont;
+{ The same over Size bytes at Data that the caller keeps (a mapping of
+  the file, not counted as the process's memory); Release, when given,
+  is called with them when the font is freed (also when this fails). }
+function LoadTrueTypeFontOver(Data: PByte; Size: QWord; FaceIndex: LongInt;
+  Release: TFontDataRelease): TTrueTypeFont;
 { How many faces the file holds: 1 for a single font, a collection's
   count, 0 if it is neither. }
 function FontFaceCount(const Data: TBytes): LongInt;
@@ -179,13 +191,11 @@ begin
   Result := Version = VersionCollection;
 end;
 
-function FontFaceCount(const Data: TBytes): LongInt;
+function FaceCountOf(const Whole: TFontTable): LongInt;
 var
-  Whole: TFontTable;
   Version: LongWord;
 begin
   Result := 0;
-  Whole := FontTableAt(Data, 0, Length(Data));
   if not Has(Whole, 0, 12) then
     Exit;
   Version := ReadUnsigned32(Whole, 0);
@@ -198,18 +208,25 @@ begin
   Result := ReadUnsigned32(Whole, 8);
 end;
 
-function FaceDirectoryOffset(const Data: TBytes; FaceIndex: LongInt; out Offset: QWord): Boolean;
-var
-  Whole: TFontTable;
+function FontFaceCount(const Data: TBytes): LongInt;
+begin
+  Result := FaceCountOf(FontTableAt(Data, 0, Length(Data)));
+end;
+
+function FaceOffsetOf(const Whole: TFontTable; FaceIndex: LongInt; out Offset: QWord): Boolean;
 begin
   Offset := 0;
   Result := False;
-  if (FaceIndex < 0) or (FaceIndex >= FontFaceCount(Data)) then
+  if (FaceIndex < 0) or (FaceIndex >= FaceCountOf(Whole)) then
     Exit;
-  Whole := FontTableAt(Data, 0, Length(Data));
   if ReadUnsigned32(Whole, 0) = VersionCollection then
     Offset := ReadUnsigned32(Whole, 12 + 4 * QWord(FaceIndex));
   Result := True;
+end;
+
+function FaceDirectoryOffset(const Data: TBytes; FaceIndex: LongInt; out Offset: QWord): Boolean;
+begin
+  Result := FaceOffsetOf(FontTableAt(Data, 0, Length(Data)), FaceIndex, Offset);
 end;
 
 function LooksLikeTrueType(Data: PByte; Length: PtrUInt): Boolean;
@@ -224,9 +241,8 @@ begin
 end;
 
 { Every table listed, each inside the file (or the file is refused). }
-function ReadTableDirectory(const Data: TBytes; FaceIndex: LongInt; out Directory: TTableDirectory): Boolean;
+function ReadTableDirectory(const Whole: TFontTable; FaceIndex: LongInt; out Directory: TTableDirectory): Boolean;
 var
-  Whole: TFontTable;
   Base: QWord;
   TableCount: LongWord;
   Index: LongWord;
@@ -250,8 +266,7 @@ begin
   Directory.Cff2 := MissingTable;
   Directory.Cblc := MissingTable;
   Directory.Cbdt := MissingTable;
-  Whole := FontTableAt(Data, 0, Length(Data));
-  if not FaceDirectoryOffset(Data, FaceIndex, Base) or not Has(Whole, Base, 12) or
+  if not FaceOffsetOf(Whole, FaceIndex, Base) or not Has(Whole, Base, 12) or
      not IsTrueTypeVersion(ReadUnsigned32(Whole, Base)) then
     Exit;
   TableCount := ReadUnsigned16(Whole, Base + 4);
@@ -261,7 +276,7 @@ begin
   begin
     Entry := Base + 12 + 16 * QWord(Index - 1);
     Tag := ReadTag(Whole, Entry);
-    Table := FontTableAt(Data, ReadUnsigned32(Whole, Entry + 8), ReadUnsigned32(Whole, Entry + 12));
+    Table := TableWithin(Whole, ReadUnsigned32(Whole, Entry + 8), ReadUnsigned32(Whole, Entry + 12));
     if not Table.Present then
       Exit;
     { The first of a tag counts. }
@@ -309,7 +324,7 @@ var
   Os2Weight: LongWord;
 begin
   Result := False;
-  if not ReadTableDirectory(FData, FFaceIndex, Directory) then
+  if not ReadTableDirectory(FWhole, FFaceIndex, Directory) then
     Exit;
   { head }
   if not Has(Directory.Head, 0, HeadSize) or (ReadUnsigned32(Directory.Head, 12) <> HeadMagic) then
@@ -519,9 +534,28 @@ function LoadTrueTypeFont(const Data: TBytes; FaceIndex: LongInt): TTrueTypeFont
 begin
   Result := TTrueTypeFont.Create;
   Result.FData := Data;
+  Result.FWhole := FontTableAt(Data, 0, Length(Data));
   Result.FFaceIndex := FaceIndex;
   if not Result.Open then
     FreeAndNil(Result);
+end;
+
+function LoadTrueTypeFontOver(Data: PByte; Size: QWord; FaceIndex: LongInt;
+  Release: TFontDataRelease): TTrueTypeFont;
+begin
+  Result := TTrueTypeFont.Create;
+  Result.FWhole := WholeFontData(Data, Size);
+  Result.FReleaseData := Release;
+  Result.FFaceIndex := FaceIndex;
+  if not Result.Open then
+    FreeAndNil(Result);
+end;
+
+destructor TTrueTypeFont.Destroy;
+begin
+  inherited Destroy;
+  if Assigned(FReleaseData) then
+    FReleaseData(FWhole.Data, FWhole.Length);
 end;
 
 end.
