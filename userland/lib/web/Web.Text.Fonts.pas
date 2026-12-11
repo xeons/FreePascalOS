@@ -32,7 +32,7 @@
   .ttc file (a collection's first face) a face whose weight and slant
   come from its header (Font.Summaries: OS/2's weight class, the italic
   bits), read without reading the rest of the file. A face's file is
-  read when it is first used.
+  mapped (read where it cannot be) when it is first used.
 
   Matching follows CSS Fonts 4 in brief: the font-family list is tried
   in order; a name that is an installed family is that family, else the
@@ -157,7 +157,7 @@ procedure ResetWebFontLibrary;
 implementation
 
 uses
-  Classes, Font.TrueType, Font.Summaries, Font.ColorBitmaps, Image.PictureColors;
+  Classes, Font.TrueType, Font.Summaries, Font.ColorBitmaps, Image.PictureColors, Web.Text.FontFiles;
 
 const
   { A CJK collection is about 20 MB. }
@@ -244,15 +244,23 @@ end;
 function TFontFaceEntry.Load: Boolean;
 var
   Data: TBytes;
+  Mapped: PByte;
+  MappedSize: QWord;
   CodePoint: Integer;
 begin
   if FFont <> nil then
     Exit(True);
   if FLoadFailed then
     Exit(False);
-  Data := ReadWholeFile(FPath);
-  if Data <> nil then
-    FFont := LoadTrueTypeFont(Data, FFaceIndex);
+  { Mapped where it can be (Web.Text.FontFiles), else read. }
+  if MapFontFile(FPath, Mapped, MappedSize) then
+    FFont := LoadTrueTypeFontOver(Mapped, MappedSize, FFaceIndex, @ReleaseFontFile)
+  else
+  begin
+    Data := ReadWholeFile(FPath);
+    if Data <> nil then
+      FFont := LoadTrueTypeFont(Data, FFaceIndex);
+  end;
   if FFont = nil then
   begin
     FLoadFailed := True;
