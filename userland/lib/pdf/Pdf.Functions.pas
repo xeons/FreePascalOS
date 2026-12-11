@@ -356,6 +356,7 @@ var
   Bit: LongInt;
   Maximum: Double;
 begin
+  Result := nil;
   Data := Document.StreamData(Stream);
   SetLength(Result, Count);
   Maximum := Power(2, BitsPerSample) - 1;
@@ -392,16 +393,18 @@ var
   Index: LongInt;
   Total: Int64;
   BitsPerSample: LongInt;
+  Size: Double;
 begin
   Target.FSizes := nil;
-  BitsPerSample := Document.GetInteger(Dictionary, 'BitsPerSample', 8);
+  BitsPerSample := Max(0, Min(64, Document.GetInteger(Dictionary, 'BitsPerSample', 8)));
   if not (BitsPerSample in [1, 2, 4, 8, 12, 16, 24, 32]) or (Dictionary.Kind <> PdfStream) then
     Exit(False);
   Total := Target.FOutputCount;
   SetLength(Target.FSizes, Target.FInputCount);
   for Index := 0 to Target.FInputCount - 1 do
   begin
-    Target.FSizes[Index] := Trunc(Document.ArrayNumber(Document.GetArray(Dictionary, 'Size'), Index, 0));
+    Size := Document.ArrayNumber(Document.GetArray(Dictionary, 'Size'), Index, 0);
+    Target.FSizes[Index] := Trunc(Max(0, Min(MaximumSamples + 1, Size)));
     if (Target.FSizes[Index] < 1) or (Target.FSizes[Index] > MaximumSamples) then
       Exit(False);
     Total := Total * Target.FSizes[Index];
@@ -428,7 +431,8 @@ end;
 function LoadFunction(Document: TPdfDocument; Value: TPdfObject; Depth: LongInt): TPdfFunction;
 var
   Dictionary, Functions: TPdfObject;
-  FunctionType, Index, OutputCount: LongInt;
+  FunctionType: Int64;
+  Index, OutputCount: LongInt;
   Sampled: TSampledFunction;
   Exponential: TExponentialFunction;
   Stitching: TStitchingFunction;
