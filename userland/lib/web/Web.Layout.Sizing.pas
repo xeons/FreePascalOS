@@ -63,7 +63,7 @@ implementation
 
 uses
   Css.ComputedValues, Css.PropertyIds, Css.Keywords, Web.Layout.Values, Web.Layout.InlineItems,
-  Web.Layout.Inline, Web.Layout.Replaced, Web.Layout.Table;
+  Web.Layout.Inline, Web.Layout.Replaced, Web.Layout.Table, Web.Layout.Grid;
 
 function FixedLength(Box: TLayoutBox; Id: TCssPropertyId): Single;
 var
@@ -279,8 +279,10 @@ begin
           MinWidth := 0;
         Exit;
       end;
-    bkFlex, bkGrid:
+    bkFlex:
       FlexChildrenWidths(Box, MinWidth, MaxWidth);
+    bkGrid:
+      GridIntrinsicWidths(Box, MinWidth, MaxWidth);
     bkTable:
       begin
         TableIntrinsicWidths(Box, MinWidth, MaxWidth);

@@ -55,6 +55,12 @@ uses
   Web.Layout.Boxes, Web.Layout.Context;
 
 procedure LayoutGridContainer(Box: TLayoutBox; const Input: TLayoutInput);
+{ The grid's min-content and max-content content widths (without its
+  border and padding): its columns sized under a min-content and a
+  max-content constraint (CSS Grid 1 section 12: no free space to grow
+  into and an fr of zero under the first; tracks at their growth limits
+  and the fr from the items under the second). }
+procedure GridIntrinsicWidths(Box: TLayoutBox; out MinWidth, MaxWidth: Single);
 
 implementation
 
@@ -719,7 +725,7 @@ end;
 { Sizes Tracks for the items' contributions (MinSizes, MaxSizes per item
   along this axis) in Available (-1 indefinite). }
 procedure SizeTracks(var Tracks: TTrackArray; const Starts, Ends: array of Integer; const MinSizes,
-  MaxSizes: array of Single; Available, Gap: Single; Stretch: Boolean);
+  MaxSizes: array of Single; Available, Gap: Single; Stretch: Boolean; MinContent: Boolean = False);
 var
   Index, Item, Track, Count, FlexibleCount: Integer;
   Need, Have, Extra, Free, FlexSum, FlexUnit, Used: Single;
@@ -797,6 +803,8 @@ begin
     Used := Used + Tracks[Index].Base;
   if Available >= 0 then
     Free := Available - Used
+  else if MinContent then
+    Free := 0
   else
     Free := 1e9;
   Guard := 0;
@@ -822,13 +830,32 @@ begin
     if Done then
       Break;
   end;
+  { Under a min-content constraint the fr is zero: flexible tracks keep
+    their base sizes. }
+  if (Available < 0) and MinContent then
+    Exit;
   if Available < 0 then
   begin
     { Indefinite: flexible tracks take their items' sizes in proportion. }
     FlexUnit := 0;
     for Index := 0 to High(Tracks) do
       if (Tracks[Index].Size.MaxKind = tkFlex) and (Tracks[Index].Size.MaxValue > 0) then
-        FlexUnit := Max(FlexUnit, Tracks[Index].Base / Tracks[Index].Size.MaxValue);
+        FlexUnit := Max(FlexUnit, Tracks[Index].Base / Max(1, Tracks[Index].Size.MaxValue));
+    { And the fr each item crossing flexible tracks needs for its
+      max-content contribution (CSS Grid 1 12.7.1 with the item's
+      tracks and that space to fill). }
+    for Item := 0 to High(Starts) do
+    begin
+      FlexSum := 0;
+      Need := MaxSizes[Item] - Gap * (Ends[Item] - Starts[Item] - 1);
+      for Track := Starts[Item] to Ends[Item] - 1 do
+        if Tracks[Track].Size.MaxKind = tkFlex then
+          FlexSum := FlexSum + Tracks[Track].Size.MaxValue
+        else
+          Need := Need - Tracks[Track].Base;
+      if FlexSum > 0 then
+        FlexUnit := Max(FlexUnit, Need / Max(1, FlexSum));
+    end;
     for Index := 0 to High(Tracks) do
       if Tracks[Index].Size.MaxKind = tkFlex then
         Tracks[Index].Base := Max(Tracks[Index].Base, FlexUnit * Tracks[Index].Size.MaxValue);
@@ -1114,6 +1141,68 @@ begin
   Box.BottomPositive := Max(Box.Margin[sideBottom], 0);
   Box.BottomNegative := Min(Box.Margin[sideBottom], 0);
   Box.CollapsesThrough := False;
+end;
+
+function TracksTotal(const Tracks: TTrackArray; Gap: Single): Single;
+var
+  Index: Integer;
+begin
+  Result := Gap * Max(0, Length(Tracks) - 1);
+  for Index := 0 to High(Tracks) do
+    Result := Result + Tracks[Index].Base;
+end;
+
+procedure GridIntrinsicWidths(Box: TLayoutBox; out MinWidth, MaxWidth: Single);
+var
+  State: TGridState;
+  AutoColumnSizes, AutoRowSizes, MaxColumns: TTrackArray;
+  Count, Index: Integer;
+  Starts, Ends: array of Integer;
+  MinSizes, MaxSizes: array of Single;
+  ItemMin, ItemMax, Margins: Single;
+begin
+  State := Default(TGridState);
+  State.Box := Box;
+  if IsAutoValue(Box.Style, cpColumnGap) then
+    State.ColumnGap := 0
+  else
+    State.ColumnGap := LengthOf(Box.Style, cpColumnGap, Indefinite);
+  State.ColumnFlow := KeywordOf(Box.Style, cpGridAutoFlow) = kwColumn;
+  ReadAreas(State);
+  ExpandTracks(Box.Style.Value(cpGridTemplateColumns), Indefinite, State.ColumnGap, State.Columns);
+  ExpandTracks(Box.Style.Value(cpGridTemplateRows), Indefinite, 0, State.Rows);
+  for Index := 0 to High(State.Areas) do
+  begin
+    while Length(State.Columns) < State.Areas[Index].ColumnEnd do
+      AddTrack(State.Columns, SizeFromValue(nil, -1));
+    while Length(State.Rows) < State.Areas[Index].RowEnd do
+      AddTrack(State.Rows, SizeFromValue(nil, -1));
+  end;
+  State.ExplicitColumns := Length(State.Columns);
+  State.ExplicitRows := Length(State.Rows);
+  AutoColumnSizes := AutoSizes(Box.Style.Value(cpGridAutoColumns), Indefinite);
+  AutoRowSizes := AutoSizes(Box.Style.Value(cpGridAutoRows), Indefinite);
+  CollectItems(State);
+  PlaceItems(State, AutoColumnSizes, AutoRowSizes);
+  Count := Length(State.Items);
+  SetLength(Starts, Count);
+  SetLength(Ends, Count);
+  SetLength(MinSizes, Count);
+  SetLength(MaxSizes, Count);
+  for Index := 0 to Count - 1 do
+  begin
+    IntrinsicWidths(State.Items[Index].Box, ItemMin, ItemMax);
+    Margins := FixedHorizontalMargins(State.Items[Index].Box);
+    Starts[Index] := State.Items[Index].ColumnStart;
+    Ends[Index] := State.Items[Index].ColumnEnd;
+    MinSizes[Index] := ItemMin + Margins;
+    MaxSizes[Index] := ItemMax + Margins;
+  end;
+  MaxColumns := Copy(State.Columns);
+  SizeTracks(State.Columns, Starts, Ends, MinSizes, MaxSizes, Indefinite, State.ColumnGap, False, True);
+  SizeTracks(MaxColumns, Starts, Ends, MinSizes, MaxSizes, Indefinite, State.ColumnGap, False, False);
+  MinWidth := TracksTotal(State.Columns, State.ColumnGap);
+  MaxWidth := Max(MinWidth, TracksTotal(MaxColumns, State.ColumnGap));
 end;
 
 end.

@@ -1,0 +1,46 @@
+viewport (anonymous) at (0,0) size 800x600
+  block <html> at (0,0) size 800x186
+    block <body> at (8,8) size 784x170
+      block <div> at (8,8) size 301.86x50 float
+        grid <div> at (8,8) size 301.86x50
+          block <div> at (8,8) size 93.95x20
+            line 0 at y 8 height 20 baseline 23.5
+              text "one two" at (8,8.5) size 64.01x19
+          block <div> at (111.95,8) size 93.95x20
+            line 0 at y 8 height 20 baseline 23.5
+              text "three" at (111.95,8.5) size 42.33x19
+          block <div> at (215.91,8) size 93.95x20
+            line 0 at y 8 height 20 baseline 23.5
+              text "four five six" at (215.91,8.5) size 93.95x19
+          block <div> at (8,38) size 93.95x20
+            line 0 at y 38 height 20 baseline 53.5
+              text "seven" at (8,38.5) size 47.63x19
+      block <div> at (8,58) size 784x0
+      grid <div> at (8,58) size 784x80
+        block <div> at (8,58) size 584x80
+          grid <div> at (8,58) size 584x80
+            block <div> at (8,58) size 184x60
+              line 0 at y 58 height 20 baseline 73.5
+                text "A headline long" at (8,58.5) size 124.47x19
+              line 1 at y 78 height 20 baseline 93.5
+                text "enough to wrap over" at (8,78.5) size 166.84x19
+              line 2 at y 98 height 20 baseline 113.5
+                text "several lines here" at (8,98.5) size 141.76x19
+            block <div> at (208,58) size 384x60
+              line 0 at y 58 height 20 baseline 73.5
+                text "Picture text here too" at (208,58.5) size 163.77x19
+            block <div> at (8,118) size 584x20
+              line 0 at y 118 height 20 baseline 133.5
+                text "A third row spanning everything at once" at (8,118.5) size 322.2x19
+        block <div> at (608,58) size 184x80
+          line 0 at y 58 height 20 baseline 73.5
+            text "side" at (608,58.5) size 32.78x19
+      grid <div> at (8,138) size 94.35x40
+        block <div> at (8,138) size 44.35x40
+          line 0 at y 138 height 20 baseline 153.5
+            text "alpha" at (8,138.5) size 44.35x19
+          line 1 at y 158 height 20 baseline 173.5
+            text "beta" at (8,158.5) size 36.08x19
+        block <div> at (52.35,138) size 50x40
+          line 0 at y 138 height 20 baseline 153.5
+            text "x" at (52.35,138.5) size 9.47x19
