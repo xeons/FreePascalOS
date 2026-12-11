@@ -125,6 +125,9 @@ type
     property Element: TElement read FElement;
     property Player: TWebMediaPlayer read FPlayer;
     property ShowPoster: Boolean read FShowPoster write SetShowPoster;
+    { The poster is what the element shows: the flag is set and there is
+      a poster (without one, the first frame shows instead). }
+    function PosterShown: Boolean;
   end;
 
 { A session for Element in Context (page thread); nil when the context
@@ -170,14 +173,14 @@ var
 
 function TMediaFrameProvider.ImageChanged: Boolean;
 begin
-  Result := (Session <> nil) and (Session.FPlayer <> nil) and not Session.FShowPoster and
+  Result := (Session <> nil) and (Session.FPlayer <> nil) and not Session.PosterShown and
     ((Session.FPlayer.FrameVersion <> Session.FShownVersion) or
      (Session.FControlsVersion <> Session.FControlsShownVersion));
 end;
 
 function TMediaFrameProvider.HasImage: Boolean;
 begin
-  Result := (Session <> nil) and (Session.FPlayer <> nil) and not Session.FShowPoster and
+  Result := (Session <> nil) and (Session.FPlayer <> nil) and not Session.PosterShown and
     (Session.FPlayer.FrameVersion <> 0);
 end;
 
@@ -252,6 +255,11 @@ begin
     FResources := DocumentResourcesOf(FElement.NodeDocument);
     FResources.SetElementImageProvider(FElement, FProvider);
   end;
+end;
+
+function TMediaSession.PosterShown: Boolean;
+begin
+  Result := FShowPoster and (Trim(FElement.GetAttribute('poster')) <> '');
 end;
 
 procedure TMediaSession.SetShowPoster(Value: Boolean);

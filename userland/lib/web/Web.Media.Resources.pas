@@ -150,6 +150,8 @@ type
       not one the document may fetch. }
     function Start: Boolean;
     function Read(var Buffer; Count: Longint): Longint; override;
+    { What is there from the position on (waits for at least a byte). }
+    function ReadSome(var Buffer; Count: Longint): Longint;
     function Write(const Buffer; Count: Longint): Longint; override;
     function Seek(const Offset: Int64; Origin: TSeekOrigin): Int64; override;
     procedure Abort; override;
@@ -724,7 +726,23 @@ begin
   end;
 end;
 
+{ Waits until Count bytes are there or the resource ends: the demuxers
+  read like from a file. }
 function TMediaResourceStream.Read(var Buffer; Count: Longint): Longint;
+var
+  Got: Longint;
+begin
+  Result := 0;
+  while Result < Count do
+  begin
+    Got := ReadSome(PByte(@Buffer)[Result], Count - Result);
+    if Got <= 0 then
+      Break;
+    Inc(Result, Got);
+  end;
+end;
+
+function TMediaResourceStream.ReadSome(var Buffer; Count: Longint): Longint;
 var
   Available, Block, InBlock, Piece: Int64;
   Done: Longint;

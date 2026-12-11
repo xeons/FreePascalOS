@@ -488,8 +488,14 @@
       }
     }
     if (data.generation !== data.generationAtApply) return;
+    // The data at the new position comes before seeked.
+    const seekDone = data.seeking && snapshot.seeksDone >= data.seekRequests && !snapshot.seeking;
+    let ready = snapshot.readyState;
+    if (data.seeking && !seekDone && ready > HAVE_METADATA) ready = HAVE_METADATA;
+    readyStateChanged(element, data, ready);
+    if (data.generation !== data.generationAtApply) return;
     // A seek done.
-    if (data.seeking && snapshot.seeksDone >= data.seekRequests && !snapshot.seeking) {
+    if (seekDone && data.seeking) {
       data.seeking = false;
       data.position = snapshot.position;
       data.lastTimeUpdate = Date.now();
@@ -508,10 +514,6 @@
         if (data.generation !== data.generationAtApply) return;
       }
     }
-    let ready = snapshot.readyState;
-    if (data.seeking && ready > HAVE_METADATA) ready = HAVE_METADATA;
-    readyStateChanged(element, data, ready);
-    if (data.generation !== data.generationAtApply) return;
     // The end, going forwards.
     if (snapshot.ended && !data.seeking && !data.endedHandled && data.playbackRate >= 0) {
       data.endedHandled = true;
@@ -683,6 +685,7 @@
       return;
     }
     if (data.deferredUrl !== undefined) startDeferred(element, data);
+    setShowPoster(data, false);
     if (isFinite(data.duration) && time > data.duration) time = data.duration;
     if (time < 0) time = 0;
     time = seekableRangeFor(data, time);
