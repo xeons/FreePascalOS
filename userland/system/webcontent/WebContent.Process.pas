@@ -91,7 +91,14 @@ uses
   WebContent.Sandbox,
   Web.Bindings.Context,
   Web.MemoryPressure,
+  WebMedia.Contents,
+  WebMedia.SystemAudio,
   WebContent.Crashes;
+
+const
+  { Sound streams opened before the sandbox: as many players of a page
+    as play sound at once (more play silently). }
+  MediaAudioStreams = 4;
 
 const
   { Eighths of the process's memory limit its pages' script heaps may hold. }
@@ -438,6 +445,8 @@ begin
     { The blocker may be turned on later (its image comes as a handle):
       the public suffixes it needs cannot be read in the sandbox. }
     RegistrableDomainOf('example.com');
+  { The sandbox opens no device: the media players' sound streams first. }
+  PrepareMediaAudio(MediaAudioStreams);
   Hello := EnterSandbox(Options.Sandbox, Options.MemoryLimitMegabytes);
   WriteLn(StdErr, 'webcontent: ', CurrentProcessId, ' for ', Options.Site, ': ', Hello);
   Runner := TContentProcessRunner.Create(Options);

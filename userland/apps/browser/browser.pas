@@ -75,6 +75,8 @@ uses
   WebView.Control,
   WebView.ContentProcesses,
   WebView.ContentBlocking,
+  { Media playback for pages shown in this process. }
+  WebMedia.Contents,
   Configuration.ProgramMenuLists,
   Configuration.ProgramMenus,
   Browser.Settings,

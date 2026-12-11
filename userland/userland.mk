@@ -57,6 +57,8 @@
 #                  their rendering and text; the PDF viewer)
 #                  libweb, libcontrols <- libwebview (the web view control; browser)
 #                  libmedia <- libvideo (VP8 and VP9 decoders; mediaplay)
+#                  libweb, libvideo, libav1, libaudio <- libwebmedia (media
+#                  element playback; webcontent, browser)
 #   programs       ld -pie against the libraries, with si_prc providing
 #                  the entry point; symbols are bound by the kernel's
 #                  loader when the program starts
@@ -152,6 +154,7 @@ WEBIPC_LIBRARY_OBJECTS := $(USER_BUILD_DIRECTORY)/webipc
 CONTENTBLOCKING_LIBRARY_OBJECTS := $(USER_BUILD_DIRECTORY)/contentblocking
 MEDIA_LIBRARY_OBJECTS := $(USER_BUILD_DIRECTORY)/media
 VIDEO_LIBRARY_OBJECTS := $(USER_BUILD_DIRECTORY)/video
+WEBMEDIA_LIBRARY_OBJECTS := $(USER_BUILD_DIRECTORY)/webmedia
 WASM_LIBRARY_OBJECTS := $(USER_BUILD_DIRECTORY)/wasm
 
 SYSTEM_LIBRARY := $(USER_LIBRARY_OUTPUT)/libsystem.so
@@ -212,6 +215,7 @@ CMAP_MANIFEST :=
 endif
 MEDIA_LIBRARY := $(USER_LIBRARY_OUTPUT)/libmedia.so
 VIDEO_LIBRARY := $(USER_LIBRARY_OUTPUT)/libvideo.so
+WEBMEDIA_LIBRARY := $(USER_LIBRARY_OUTPUT)/libwebmedia.so
 WASM_LIBRARY := $(USER_LIBRARY_OUTPUT)/libwasm.so
 PLUGIN_LIBRARY := $(USER_LIBRARY_OUTPUT)/libplugin.so
 TLSTEST_LIBRARY := $(USER_LIBRARY_OUTPUT)/libtlstest.so
@@ -305,7 +309,7 @@ ICONS_STAMP := $(ICON_OUTPUT)/.drawn
 .SECONDEXPANSION:
 
 userland: $(SYSTEM_LIBRARY) $(CRYPTO_LIBRARY) $(CORE_LIBRARY) $(AUDIO_LIBRARY) $(DRAWING_LIBRARY) $(FONT_LIBRARY) $(WINDOWING_LIBRARY) $(CONTROLS_LIBRARY) $(SYSTEM_PANELS_LIBRARY) $(AV1_LIBRARY) \
-	$(CONFIGURATION_LIBRARY) $(TLS_LIBRARY) $(SSH_LIBRARY) $(QUIC_LIBRARY) $(HTTP_LIBRARY) $(CSS_LIBRARY) $(JSON_LIBRARY) $(WIRELESS_LIBRARY) $(LOGGING_LIBRARY) $(SVG_LIBRARY) $(PDF_LIBRARY) $(WEB_LIBRARY) $(WEBIPC_LIBRARY) $(CONTENTBLOCKING_LIBRARY) $(WEBVIEW_LIBRARY) $(JAVASCRIPT_LIBRARY) $(IMAGE_LIBRARY) $(COMPRESSION_LIBRARY) $(ARCHIVE_LIBRARY) $(XML_LIBRARY) $(PLUGIN_LIBRARY) $(TLSTEST_LIBRARY) $(DYNTLS_LIBRARY) $(STATICTLS_LIBRARY) $(DYNPASCAL_LIBRARY) $(MEDIA_LIBRARY) $(VIDEO_LIBRARY) $(WASM_LIBRARY) $(USER_PROGRAMS) $(SYSTEM_FONTS_STAMP) \
+	$(CONFIGURATION_LIBRARY) $(TLS_LIBRARY) $(SSH_LIBRARY) $(QUIC_LIBRARY) $(HTTP_LIBRARY) $(CSS_LIBRARY) $(JSON_LIBRARY) $(WIRELESS_LIBRARY) $(LOGGING_LIBRARY) $(SVG_LIBRARY) $(PDF_LIBRARY) $(WEB_LIBRARY) $(WEBIPC_LIBRARY) $(CONTENTBLOCKING_LIBRARY) $(WEBVIEW_LIBRARY) $(JAVASCRIPT_LIBRARY) $(IMAGE_LIBRARY) $(COMPRESSION_LIBRARY) $(ARCHIVE_LIBRARY) $(XML_LIBRARY) $(PLUGIN_LIBRARY) $(TLSTEST_LIBRARY) $(DYNTLS_LIBRARY) $(STATICTLS_LIBRARY) $(DYNPASCAL_LIBRARY) $(MEDIA_LIBRARY) $(VIDEO_LIBRARY) $(WEBMEDIA_LIBRARY) $(WASM_LIBRARY) $(USER_PROGRAMS) $(SYSTEM_FONTS_STAMP) \
 	$(OUTLINE_FONTS_STAMP) $(ICONS_STAMP) $(APP_FOLDERS) $(CONTENT_BLOCKING_STAMP) $(PDF_CMAP_STAMP)
 
 # The compiler and the runtime library's flags: when they change (a new
@@ -410,6 +414,22 @@ $(VIDEO_LIBRARY): $(MEDIA_LIBRARY) $(wildcard userland/lib/video/*.pas)
 		-Fuuserland/lib/video -FU$(VIDEO_LIBRARY_OBJECTS) userland/lib/video/Video.Contents.pas
 	$(LD) -shared $(USER_LIBRARY_LINK_FLAGS) -soname libvideo.so -o $@ \
 		$(VIDEO_LIBRARY_OBJECTS)/*.o -L$(USER_LIBRARY_OUTPUT) -lmedia -lsystem
+
+# libwebmedia: media playback for libweb's audio and video elements (the
+# players over libmedia, the decoders of libvideo and libav1, sound through
+# libaudio), registered as libweb's media backend.
+$(WEBMEDIA_LIBRARY): $(WEB_LIBRARY) $(MEDIA_LIBRARY) $(VIDEO_LIBRARY) $(AV1_LIBRARY) $(AUDIO_LIBRARY) \
+		$(wildcard userland/lib/webmedia/*.pas)
+	@rm -rf $(WEBMEDIA_LIBRARY_OBJECTS)
+	@mkdir -p $(WEBMEDIA_LIBRARY_OBJECTS)
+	$(TARGET_FPC) $(USER_FLAGS) -Fu$(RTL_USER_DIRECTORY) -Fu$(SYSTEM_LIBRARY_OBJECTS) -Fu$(MEDIA_LIBRARY_OBJECTS) \
+		-Fu$(VIDEO_LIBRARY_OBJECTS) -Fu$(AV1_LIBRARY_OBJECTS) -Fu$(AUDIO_LIBRARY_OBJECTS) -Fu$(WEB_LIBRARY_OBJECTS) \
+		-Fu$(JAVASCRIPT_LIBRARY_OBJECTS) -Fu$(HTTP_LIBRARY_OBJECTS) -Fu$(TLS_LIBRARY_OBJECTS) -Fu$(CRYPTO_LIBRARY_OBJECTS) \
+		-Fu$(COMPRESSION_LIBRARY_OBJECTS) -Fu$(CSS_LIBRARY_OBJECTS) -Fu$(FONT_LIBRARY_OBJECTS) -Fu$(IMAGE_LIBRARY_OBJECTS) \
+		-Fu$(DRAWING_LIBRARY_OBJECTS) -Fu$(SVG_LIBRARY_OBJECTS) -Fu$(WASM_LIBRARY_OBJECTS) \
+		-Fuuserland/lib/webmedia -FU$(WEBMEDIA_LIBRARY_OBJECTS) userland/lib/webmedia/WebMedia.Contents.pas
+	$(LD) -shared $(USER_LIBRARY_LINK_FLAGS) -soname libwebmedia.so -o $@ \
+		$(WEBMEDIA_LIBRARY_OBJECTS)/*.o -L$(USER_LIBRARY_OUTPUT) -lweb -lav1 -lvideo -lmedia -laudio -limage -lsystem
 
 # libdrawing: surfaces, clipping regions and drawing on them.
 $(DRAWING_LIBRARY): $(SYSTEM_LIBRARY) $(wildcard userland/lib/drawing/*.pas)
@@ -931,25 +951,25 @@ $(WEB_PROGRAMS): $(WEB_LIBRARY)
 # The browser: web views (libwebview over libweb and libjavascript), with
 # HTTP/3 from libquic.
 BROWSER_PROGRAMS := $(addprefix $(APP_PROGRAM_OUTPUT)/,browser)
-$(BROWSER_PROGRAMS): EXTRA_PROGRAM_LIBRARIES := -lwebview -lwebipc -lcontentblocking -lweb -lsvg -ljavascript -lwasm -lquic -lhttp -lcss -lcontrols -lwindowing \
+$(BROWSER_PROGRAMS): EXTRA_PROGRAM_LIBRARIES := -lwebview -lwebipc -lcontentblocking -lwebmedia -lav1 -lvideo -lmedia -laudio -lweb -lsvg -ljavascript -lwasm -lquic -lhttp -lcss -lcontrols -lwindowing \
 	-lconfiguration -lfont -limage -lcompression -ldrawing -ltls
-$(BROWSER_PROGRAMS): EXTRA_PROGRAM_UNITS := -Fu$(WEBVIEW_LIBRARY_OBJECTS) -Fu$(WEBIPC_LIBRARY_OBJECTS) -Fu$(CONTENTBLOCKING_LIBRARY_OBJECTS) -Fu$(WEB_LIBRARY_OBJECTS) -Fu$(SVG_LIBRARY_OBJECTS) -Fu$(WASM_LIBRARY_OBJECTS) \
+$(BROWSER_PROGRAMS): EXTRA_PROGRAM_UNITS := -Fu$(WEBVIEW_LIBRARY_OBJECTS) -Fu$(WEBMEDIA_LIBRARY_OBJECTS) -Fu$(MEDIA_LIBRARY_OBJECTS) -Fu$(VIDEO_LIBRARY_OBJECTS) -Fu$(AV1_LIBRARY_OBJECTS) -Fu$(AUDIO_LIBRARY_OBJECTS) -Fu$(WEBIPC_LIBRARY_OBJECTS) -Fu$(CONTENTBLOCKING_LIBRARY_OBJECTS) -Fu$(WEB_LIBRARY_OBJECTS) -Fu$(SVG_LIBRARY_OBJECTS) -Fu$(WASM_LIBRARY_OBJECTS) \
 	-Fu$(JAVASCRIPT_LIBRARY_OBJECTS) -Fu$(QUIC_LIBRARY_OBJECTS) -Fu$(HTTP_LIBRARY_OBJECTS) -Fu$(TLS_LIBRARY_OBJECTS) \
 	-Fu$(CSS_LIBRARY_OBJECTS) -Fu$(DRAWING_LIBRARY_OBJECTS) -Fu$(FONT_LIBRARY_OBJECTS) -Fu$(CONFIGURATION_LIBRARY_OBJECTS) \
 	-Fu$(WINDOWING_LIBRARY_OBJECTS) -Fu$(CONTROLS_LIBRARY_OBJECTS) -Fu$(COMPRESSION_LIBRARY_OBJECTS) \
 	-Fu$(IMAGE_LIBRARY_OBJECTS) -Fi$(WEB_GENERATED)
-$(BROWSER_PROGRAMS): $(WEBVIEW_LIBRARY) $(QUIC_LIBRARY)
+$(BROWSER_PROGRAMS): $(WEBVIEW_LIBRARY) $(QUIC_LIBRARY) $(WEBMEDIA_LIBRARY)
 # The browser's content process: the page engine (libwebview) in a
 # sandboxed process of its own, talking to the browser over libwebipc.
 WEBCONTENT_PROGRAMS := $(addprefix $(USER_PROGRAM_OUTPUT)/,webcontent)
-$(WEBCONTENT_PROGRAMS): EXTRA_PROGRAM_LIBRARIES := -lwebview -lwebipc -lcontentblocking -lweb -lsvg -ljavascript -lwasm -lhttp -lcss -lcontrols \
+$(WEBCONTENT_PROGRAMS): EXTRA_PROGRAM_LIBRARIES := -lwebview -lwebipc -lcontentblocking -lwebmedia -lav1 -lvideo -lmedia -laudio -lweb -lsvg -ljavascript -lwasm -lhttp -lcss -lcontrols \
 	-lwindowing -lconfiguration -lfont -limage -lcompression -ldrawing -ltls
-$(WEBCONTENT_PROGRAMS): EXTRA_PROGRAM_UNITS := -Fu$(WEBVIEW_LIBRARY_OBJECTS) -Fu$(WEBIPC_LIBRARY_OBJECTS) -Fu$(CONTENTBLOCKING_LIBRARY_OBJECTS) \
+$(WEBCONTENT_PROGRAMS): EXTRA_PROGRAM_UNITS := -Fu$(WEBVIEW_LIBRARY_OBJECTS) -Fu$(WEBMEDIA_LIBRARY_OBJECTS) -Fu$(MEDIA_LIBRARY_OBJECTS) -Fu$(VIDEO_LIBRARY_OBJECTS) -Fu$(AV1_LIBRARY_OBJECTS) -Fu$(AUDIO_LIBRARY_OBJECTS) -Fu$(WEBIPC_LIBRARY_OBJECTS) -Fu$(CONTENTBLOCKING_LIBRARY_OBJECTS) \
 	-Fu$(WEB_LIBRARY_OBJECTS) -Fu$(SVG_LIBRARY_OBJECTS) -Fu$(WASM_LIBRARY_OBJECTS) -Fu$(JAVASCRIPT_LIBRARY_OBJECTS) \
 	-Fu$(HTTP_LIBRARY_OBJECTS) -Fu$(TLS_LIBRARY_OBJECTS) -Fu$(CSS_LIBRARY_OBJECTS) -Fu$(DRAWING_LIBRARY_OBJECTS) -Fu$(FONT_LIBRARY_OBJECTS) \
 	-Fu$(CONFIGURATION_LIBRARY_OBJECTS) -Fu$(WINDOWING_LIBRARY_OBJECTS) -Fu$(CONTROLS_LIBRARY_OBJECTS) \
 	-Fu$(COMPRESSION_LIBRARY_OBJECTS) -Fu$(IMAGE_LIBRARY_OBJECTS) -Fi$(WEB_GENERATED)
-$(WEBCONTENT_PROGRAMS): $(WEBVIEW_LIBRARY) $(WEBIPC_LIBRARY)
+$(WEBCONTENT_PROGRAMS): $(WEBVIEW_LIBRARY) $(WEBIPC_LIBRARY) $(WEBMEDIA_LIBRARY)
 
 # The file manager: previews web pages in a web view (libwebview) and
 # browses, makes and extracts archives (libarchive).
