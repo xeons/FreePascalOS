@@ -79,6 +79,10 @@ type
   end;
 
   TCssStyleRule = class(TCssGroupingRule)
+  private
+    FCssText: string;
+    FTextDeclarations: TCssDeclarationBlock;
+    FTextVersion: LongWord;
   public
     { nil for nested declarations (they take the parent's selectors). }
     Selectors: TCssSelectorList;
@@ -88,6 +92,11 @@ type
     { The style rule whose selectors this one's '&' refers to. }
     function ParentStyleRule: TCssStyleRule;
     function Serialize(const Indent: string = ''): string; override;
+    { CSSOM's cssText: Serialize, kept until the declarations change or
+      ForgetText (scripts read every rule's text over and over). }
+    function CssText: string;
+    { The selectors changed: CssText serializes afresh. }
+    procedure ForgetText;
   end;
 
   TCssMediaRule = class(TCssGroupingRule)
@@ -405,6 +414,27 @@ begin
   while (Rule <> nil) and not ((Rule is TCssStyleRule) and (Rule.Kind = rkStyle)) do
     Rule := Rule.Parent;
   Result := TCssStyleRule(Rule);
+end;
+
+function TCssStyleRule.CssText: string;
+begin
+  { Child rules may change on their own: only a rule without them keeps
+    its text. }
+  if Length(Rules) > 0 then
+    Exit(Serialize);
+  if (FTextDeclarations <> Declarations) or (FTextVersion <> Declarations.Version) then
+  begin
+    FCssText := Serialize;
+    FTextDeclarations := Declarations;
+    FTextVersion := Declarations.Version;
+  end;
+  Result := FCssText;
+end;
+
+procedure TCssStyleRule.ForgetText;
+begin
+  FTextDeclarations := nil;
+  FCssText := '';
 end;
 
 function TCssStyleRule.Serialize(const Indent: string): string;
