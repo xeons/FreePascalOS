@@ -61,8 +61,9 @@
 #   make navigation-controls-test  Check the plain logic of libcontrols' tab
 #                   strip, breadcrumb bar, command bar and transfer rates on the host
 #   make shell-test  Check the taskbar's grouping, button layout, options and
-#                   program menus and the display server's virtual desktops,
-#                   snapping and shaking on the host
+#                   program menus, the Start menu's ranking, options, search
+#                   and recent item lists, and the display server's virtual
+#                   desktops, snapping and shaking on the host
 #   make settings-test  Check the settings library on the host (files, escaping,
 #                   layering, two writers, damaged files, the network's
 #                   settings and state files)
@@ -1664,6 +1665,10 @@ SHELL_TEST_SOURCES := $(wildcard tools/ShellTest/*.pas) tools/SettingsTest/Setti
 	userland/system/desktop/Desktop.DropRules.pas userland/lib/controls/Controls.NaturalOrder.pas \
 	userland/lib/controls/Controls.DragData.pas userland/lib/controls/Controls.FileNames.pas \
 	userland/system/desktop/Desktop.WallpaperPlacement.pas userland/system/desktop/Desktop.Slideshow.pas \
+	userland/system/desktop/Desktop.StartMenuOptions.pas userland/system/desktop/Desktop.StartMenuOptionStore.pas \
+	userland/system/desktop/Desktop.ProgramUsage.pas userland/system/desktop/Desktop.StartPins.pas \
+	userland/system/desktop/Desktop.ProgramTree.pas userland/system/desktop/Desktop.StartSearchModel.pas \
+	userland/system/desktop/Desktop.RecentItemLists.pas \
 	userland/lib/image/Image.FolderPictures.pas userland/lib/drawing/Drawing.Rectangles.pas $(SETTINGS_TEST_SOURCES)
 
 $(SHELL_TEST): $(SHELL_TEST_SOURCES)

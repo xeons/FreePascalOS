@@ -492,6 +492,7 @@ Paint, file manager, terminal, desktop shell, task manager, log viewer, small ap
 - [The file manager](architecture/applications.md#the-file-manager)
 - [The terminal window](architecture/applications.md#the-terminal-window)
 - [The desktop shell](architecture/applications.md#the-desktop-shell)
+  - The Start menu ([in The desktop shell](architecture/applications.md#the-desktop-shell))
 - [The task manager](architecture/applications.md#the-task-manager)
 - [The Log Viewer](architecture/applications.md#the-log-viewer)
 - [The image viewer, the calculator and the volume control](architecture/applications.md#the-image-viewer-the-calculator-and-the-volume-control)

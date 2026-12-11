@@ -361,6 +361,12 @@ function ShowPopupMenuAbove(Owner: TControlWindow; Menu: TMenuItem; Left, Bottom
   units), above it if there is no room below. }
 function ShowPopupMenuFromBox(Owner: TControlWindow; Menu: TMenuItem; const Box: TRectangle;
   OnChoose: TMenuItemEvent = nil): TMenuList;
+{ Opens Menu's items beside Box (a row's place on the screen, logical
+  units), its first item level with Box's top: to the right of it, to
+  the left if there is no room - a cascading menu from a row that is not
+  a menu's. }
+function ShowPopupMenuBeside(Owner: TControlWindow; Menu: TMenuItem; const Box: TRectangle;
+  OnChoose: TMenuItemEvent = nil): TMenuList;
 { Code with Modifiers (an accelerator of Window) chooses Item, as a click
   on it would, if it is enabled once its menu's OnOpening has run. The
   item must last as long as the window. }
@@ -685,6 +691,14 @@ function ShowPopupMenuFromBox(Owner: TControlWindow; Menu: TMenuItem; const Box:
   OnChoose: TMenuItemEvent): TMenuList;
 begin
   Result := OpenMenuList(Owner, Menu, MenuAnchorBelowBox, Box);
+  Result.FOnChoose := OnChoose;
+end;
+
+function ShowPopupMenuBeside(Owner: TControlWindow; Menu: TMenuItem; const Box: TRectangle;
+  OnChoose: TMenuItemEvent): TMenuList;
+begin
+  Result := OpenMenuList(Owner, Menu, MenuAnchorBesideParent, MakeRectangle(Box.Left, Box.Top - MenuInset,
+    RectangleWidth(Box), 0));
   Result.FOnChoose := OnChoose;
 end;
 

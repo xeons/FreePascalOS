@@ -82,13 +82,48 @@ var
   { While a key that holds the keyboard is held: the modifiers it was
     taken with (0: none is held). }
   HoldingModifiers: LongWord;
+  { A key registered alone (HotkeyAlone) that is down with no other key
+    pressed since: its release tells the shell. }
+  AloneCode: LongWord = NoKey;
+
+function IndexOfAloneHotkey(Code: LongWord): LongInt;
+var
+  Index: LongInt;
+begin
+  for Index := 0 to HotkeyCount - 1 do
+    if (Hotkeys[Index].Code = Code) and ((Hotkeys[Index].Flags and HotkeyAlone) <> 0) then
+      Exit(Index);
+  Result := -1;
+end;
+
+{ Follows a key registered alone: down, then let go with nothing between
+  (True: the release tells the shell, and is not taken). }
+function AloneKeyLetGo(const Event: TAbiInputEvent): Boolean;
+begin
+  Result := False;
+  if Event.Value <> 0 then
+  begin
+    if Event.Code = AloneCode then
+      Exit;
+    AloneCode := NoKey;
+    if (IndexOfAloneHotkey(Event.Code) >= 0) and
+       ((Event.Modifiers and (ModifierShift or ModifierControl or ModifierAlt or ModifierAltGr)) = 0) then
+      AloneCode := Event.Code;
+    Exit;
+  end;
+  if Event.Code <> AloneCode then
+    Exit;
+  AloneCode := NoKey;
+  Result := True;
+end;
 
 function IndexOfHotkey(Code, Modifiers: LongWord): LongInt;
 var
   Index: LongInt;
 begin
   for Index := 0 to HotkeyCount - 1 do
-    if (Hotkeys[Index].Code = Code) and (Hotkeys[Index].Modifiers = Modifiers) then
+    if (Hotkeys[Index].Code = Code) and (Hotkeys[Index].Modifiers = Modifiers) and
+       ((Hotkeys[Index].Flags and HotkeyAlone) = 0) then
       Exit(Index);
   Result := -1;
 end;
@@ -98,7 +133,10 @@ var
   Index: LongInt;
 begin
   Modifiers := Modifiers and ComparedModifiers;
-  Index := IndexOfHotkey(Code, Modifiers);
+  if (Flags and HotkeyAlone) <> 0 then
+    Index := IndexOfAloneHotkey(Code)
+  else
+    Index := IndexOfHotkey(Code, Modifiers);
   if Take and (Index >= 0) then
     Hotkeys[Index].Flags := Flags
   else if Take and (HotkeyCount < MaximumHotkeys) then
@@ -120,6 +158,7 @@ begin
   HotkeyCount := 0;
   HeldHotkeyCode := NoKey;
   HoldingModifiers := 0;
+  AloneCode := NoKey;
 end;
 
 procedure TellShell(Code, Modifiers, Flags: LongWord; Value: LongInt);
@@ -156,6 +195,11 @@ begin
   begin
     TakeHeldKey(Event);
     Exit(True);
+  end;
+  if AloneKeyLetGo(Event) then
+  begin
+    TellShell(Event.Code, 0, 0, 1);
+    Exit(False);
   end;
   if Event.Value = 0 then
   begin

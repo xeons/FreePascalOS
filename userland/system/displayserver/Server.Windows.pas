@@ -182,6 +182,9 @@ function ClientRectangle(Window: TServerWindow): TRectangle;
 { The whole window, frame included. }
 function FrameRectangle(Window: TServerWindow): TRectangle;
 function IsFramed(Window: TServerWindow): Boolean;
+{ Whether the window's pixels are blended by their alpha over what is
+  behind (WindowSurfaceAlpha) rather than copied. }
+function HasSurfaceAlpha(Window: TServerWindow): Boolean;
 { The topmost visible window whose frame holds (X, Y) (less its cut
   corners, and with the band round a sizable one where its edges are
   grabbed: Server.WindowShapes), or nil; while the screen is locked,
@@ -355,6 +358,11 @@ end;
 function IsFramed(Window: TServerWindow): Boolean;
 begin
   Result := ((Window.Flags and WindowFramed) <> 0) and not Window.FullScreen;
+end;
+
+function HasSurfaceAlpha(Window: TServerWindow): Boolean;
+begin
+  Result := (Window.Flags and WindowSurfaceAlpha) <> 0;
 end;
 
 function WindowScreen(Window: TServerWindow): PScreen;

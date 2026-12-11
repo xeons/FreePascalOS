@@ -729,6 +729,12 @@ const
     modifiers taken with it are all let go (an EventHotkey with
     HotkeyReleased ends it): a window switcher held open with Alt. }
   HotkeyHoldsKeyboard = $01;
+  { RequestRegisterHotkey's Flags: the key counts when it is let go with
+    no other key pressed since it went down (the Super key alone opens
+    the Start menu; Super with L locks the screen). Its press and
+    release still reach the active window; the modifiers it is
+    registered with are not compared. }
+  HotkeyAlone = $02;
   { EventHotkey's Flags: a key pressed (Value 1) or let go (Value 0)
     while a key that holds the keyboard is held; and the end of that. }
   HotkeyHeldKey = $01;
@@ -847,6 +853,11 @@ const
   { A minimize button on a window whose borders do not drag (a fixed
     size dialog that may still go to the taskbar). }
   WindowMinimizable = $400;
+  { The window's own pixels carry alpha (straight, as everything drawn
+    here): what it leaves translucent shows the windows behind it, as
+    a glass frame does (the Start menu's). Without it the pixels are
+    copied as they are and their alpha is ignored. }
+  WindowSurfaceAlpha = $800;
   { The flags RequestSetWindowFlags may change after the window is
     made; the frame's own (framed, resizable, pop-up shape, desktop)
     are given once. }

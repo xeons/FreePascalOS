@@ -64,6 +64,14 @@ type
   end;
   TProgramTasks = array of TProgramTask;
 
+  { An item of the list of everything opened lately, whatever opened it
+    (the Start menu's Recent Items): the item and its program. }
+  TRecentDocument = record
+    ProgramName: string;
+    Item: TProgramMenuItem;
+  end;
+  TRecentDocuments = array of TRecentDocument;
+
 function ProgramMenuItem(const Target, Title: string): TProgramMenuItem;
 function ProgramTask(const Title, Arguments, IconName: string): TProgramTask;
 
@@ -75,6 +83,15 @@ function DecodeMenuItems(const Lines: TStringArray): TProgramMenuItems;
 function EncodeTasks(const Tasks: TProgramTasks): TStringArray;
 function DecodeTasks(const Lines: TStringArray): TProgramTasks;
 
+{ A recent document as a line (its program, a tab, the item's line),
+  and back. }
+function EncodeRecentDocuments(const Documents: TRecentDocuments): TStringArray;
+function DecodeRecentDocuments(const Lines: TStringArray): TRecentDocuments;
+{ Target opened by ProgramName put first among Documents (taken from
+  where it was), at most Most kept. }
+procedure PutDocumentFirst(var Documents: TRecentDocuments; const ProgramName: string; const Item: TProgramMenuItem;
+  Most: LongInt);
+procedure RemoveDocument(var Documents: TRecentDocuments; const Target: string);
 function IndexOfTarget(const Items: TProgramMenuItems; const Target: string): LongInt;
 { Item put first (taken from where it was), at most Most kept. }
 procedure PutFirst(var Items: TProgramMenuItems; const Item: TProgramMenuItem; Most: LongInt);
@@ -208,6 +225,56 @@ begin
       Task.IconName := Parts[2];
     Insert(Task, Result, Length(Result));
   end;
+end;
+
+function EncodeRecentDocuments(const Documents: TRecentDocuments): TStringArray;
+var
+  Index: LongInt;
+begin
+  Result := nil;
+  SetLength(Result, Length(Documents));
+  for Index := 0 to High(Documents) do
+    Result[Index] := Field(Documents[Index].ProgramName) + Separator + EncodeMenuItem(Documents[Index].Item);
+end;
+
+function DecodeRecentDocuments(const Lines: TStringArray): TRecentDocuments;
+var
+  Index: LongInt;
+  Split: LongInt;
+  Document: TRecentDocument;
+begin
+  Result := nil;
+  for Index := 0 to High(Lines) do
+  begin
+    Split := Pos(Separator, Lines[Index]);
+    if Split <= 1 then
+      Continue;
+    Document.ProgramName := Copy(Lines[Index], 1, Split - 1);
+    if DecodeMenuItem(Copy(Lines[Index], Split + 1, MaxInt), Document.Item) then
+      Insert(Document, Result, Length(Result));
+  end;
+end;
+
+procedure RemoveDocument(var Documents: TRecentDocuments; const Target: string);
+var
+  Index: LongInt;
+begin
+  for Index := High(Documents) downto 0 do
+    if Documents[Index].Item.Target = Target then
+      Delete(Documents, Index, 1);
+end;
+
+procedure PutDocumentFirst(var Documents: TRecentDocuments; const ProgramName: string; const Item: TProgramMenuItem;
+  Most: LongInt);
+var
+  Document: TRecentDocument;
+begin
+  RemoveDocument(Documents, Item.Target);
+  Document.ProgramName := ProgramName;
+  Document.Item := Item;
+  Insert(Document, Documents, 0);
+  if Length(Documents) > Most then
+    SetLength(Documents, Most);
 end;
 
 function IndexOfTarget(const Items: TProgramMenuItems; const Target: string): LongInt;

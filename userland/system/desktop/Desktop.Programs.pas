@@ -25,7 +25,8 @@
   a description, a category, an icon and the executable. Hidden ones
   are left out; the rest are in the menu's order, by category, then by
   name. Each is known by its executable's name (Command: notepad), as
-  it is started and reported ("started notepad").
+  it is started and reported ("started notepad"), and counted for the
+  Start menu's frequent programs (Desktop.StartMenuSettings).
 
   A program is started in a process group of its own, so it outlives
   the desktop and Ctrl-C on the console does not reach it; it inherits
@@ -90,6 +91,7 @@ uses
   Util.Commands,
   Configuration.ProgramFolders,
   Controls.MessageBoxes,
+  Desktop.StartMenuSettings,
   Desktop.Report;
 
 function DesktopProgramFrom(const Info: TProgramInfo): TDesktopProgram;
@@ -153,6 +155,8 @@ begin
   ProcessId := QWord(ProcessIdOf(Process));
   { Nobody waits for it: the handle is not needed. }
   CloseHandle(Process);
+  { Counted for the Start menu's frequent programs. }
+  NoteProgramStarted(Command);
   if Argument <> '' then
     Say('started ' + Command + ' ' + Argument)
   else

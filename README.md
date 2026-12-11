@@ -51,6 +51,8 @@ taken by `scripts/take-screenshots.py` from the plans in
 | The controls tour: lists, group boxes, split buttons, progress | Doom (the doomgeneric port) playing Freedoom: Phase 1 |
 | ![A taskbar button's thumbnail](docs/screenshots/taskbar-thumbnails.png) | ![The overview of the virtual desktops](docs/screenshots/taskbar-overview.png) |
 | The taskbar: pinned programs, a button per window, a window's live thumbnail with its program's buttons, the desktop switcher | The overview (Super+Tab): the desktop's windows, and a tile for each virtual desktop to show, add, remove or drag a window onto |
+| ![The Start menu with Notepad's recent items](docs/screenshots/start-menu.png) | ![The Start menu's search](docs/screenshots/start-menu-search.png) |
+| The Start menu: pinned and most used programs, Notepad's recent item list, the places and the power button, on a translucent frame | The Start menu's search: programs, Control Panel pages and documents in groups, the top hit ready for Enter |
 | ![The Log Viewer](docs/screenshots/logviewer.png) | ![The Control Panel's Processors page](docs/screenshots/control-panel-processors.png) |
 | The Log Viewer: the channels of the system's log, the Security channel's log-ons and su, a record's details | The Control Panel's Processors page: two packages of two cores with two threads each, how busy each is |
 | ![The task manager's Performance tab](docs/screenshots/task-manager-performance.png) | ![The task manager's scheduling columns](docs/screenshots/task-manager-scheduling.png) |
@@ -124,8 +126,10 @@ Each line links to the notes that describe it.
 **Desktop**
 - A display server with a composited desktop, the Contour theme (light
   and dark, accent colours), a taskbar with grouping, thumbnails and
-  virtual desktops ([display](docs/architecture/display.md),
-  [controls](docs/architecture/controls.md)).
+  virtual desktops, and a Start menu with search, recent item lists and
+  a classic style ([display](docs/architecture/display.md),
+  [controls](docs/architecture/controls.md),
+  [applications](docs/architecture/applications.md)).
 - Files, Notepad, Paint, a terminal, the Task Manager, the Log Viewer,
   the Control Panel, an image viewer, a PDF viewer, a calculator and the
   Media Player

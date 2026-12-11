@@ -118,7 +118,7 @@ begin
     DrawFrame(Canvas, Window, Window = ActiveWindow);
   if Window.Surface.Pixels <> nil then
     DrawSurface(Canvas, Window.Surface, MakeRectangle(0, 0, Window.Surface.Width, Window.Surface.Height),
-      Window.ClientLeft, Window.ClientTop, False, 255);
+      Window.ClientLeft, Window.ClientTop, HasSurfaceAlpha(Window), 255);
 end;
 
 function DrawPeekedWindow(const Canvas: TCanvas; Window: TServerWindow): Boolean;

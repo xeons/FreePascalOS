@@ -242,7 +242,7 @@ Start menu does not open, the task manager's key is not heard); a
 wrong password is refused after the pause and the right one unlocks
 (the taskbar back); Super+L and the Start menu's Lock lock it again;
 then Alt+F4 closes Notepad at once, having had the keyboard back and
-none of the keys typed while locked. Then Suspend on the Start menu
+none of the keys typed while locked. Then Sleep on the Start menu's power menu
 locks the screen, the machine sleeps (QEMU says so) and wakes
 (`system_wakeup`) with the lock screen showing; the password unlocks
 it and the desktop and its clock are back. The input test checks that
@@ -625,7 +625,7 @@ System programs with windows (`displayserver`, `desktop`,
 Name, Category and Executable are required; the Executable is a file
 name in the folder (no path). Category is one of Accessories, Games,
 Graphics, Internet, Multimedia, Development, System and Settings (the
-order the Start menu shows them in). Icon defaults to `app-generic`;
+order the Start menu's All Programs shows them in, or by name). Icon defaults to `app-generic`;
 the folder's `icons/ICON.ico` (one ICO file with the theme's sizes, 16
 to 96 pixels) is used before the theme's `/usr/share/icons/ICON.ico`.
 Keywords are a list (or one string split at `;` and `,`). `Hidden =
@@ -656,7 +656,13 @@ checked on the host (`make settings-test`, `SettingsTest.Programs`,
 which also checks every `program.info` of the source tree). The
 desktop builds its icons and its Start menu from the list
 (`Desktop.Programs`) and logs `programs N`, and `skipped program folder
-PATH: WHY` for each folder left out.
+PATH: WHY` for each folder left out. The Start menu keeps, in the
+settings group `StartMenu`, its options, its pins, each program's
+launch count (`ProgramUses`, decaying), the programs taken off its list
+(`RemovedPrograms`) and those it has listed (`KnownPrograms`, so a newly
+installed one is highlighted); `RecentDocuments/Items` is everything
+opened lately, across programs, beside each program's own
+`ProgramMenus` lists, and `StartMenu/StoreRecentItems` off stops both.
 
 Programs are still started by name. `FindProgramPath`
 (`Sys.Processes`) looks in `PATH` first, then in the program folders

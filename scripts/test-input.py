@@ -2767,11 +2767,14 @@ place = shell_places('CLOSED')
 checks.append(('desktop: a taskbar button\'s program menu closes its window',
                b'program-menu-chose close window' in log_since('TOUR $m') and
                re.search(rb'task-gone \d+', log_since('TOURMENU $m')) is not None))
-# The programs are in a submenu for each category: the Dialogs tour in
-# Development's.
+# The programs are in All Programs, in a folder for each category: the
+# Dialogs tour in Development's.
 if 'start' in place:
     click_at(*place['start'])
     place = shell_places('START')
+    if 'start-all-programs' in place:
+        click_at(*place['start-all-programs'])
+        place = shell_places('ALLPROGRAMS')
     if 'start-category-development' in place:
         click_at(*place['start-category-development'])
         place = shell_places('SUBMENU')
@@ -2779,7 +2782,7 @@ if 'start' in place:
         click_at(*place['start-dialogtour'])
         wait_for_shell_log(['place open-button', 'place task-Dialog-tour'], 30)
 place = shell_places('STARTED')
-checks.append(('desktop: the Start menu starts a program from its category\'s submenu',
+checks.append(('desktop: the Start menu starts a program from its category\'s folder in All Programs',
                b'place start-category-development' in log_since('CLOSED $m') and
                b'menu Dialogs tour' in log_since('CLOSED $m') and b'started dialogtour' in log_since('CLOSED $m') and
                b'place open-button' in log_since('CLOSED $m')))
