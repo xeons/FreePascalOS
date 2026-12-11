@@ -54,7 +54,8 @@ has 4 GiB, enough for the browser on real sites, and four processors;
 SCREENSHOT_SMP gives QEMU's -smp another value
 ("8,sockets=2,cores=2,threads=2") and SCREENSHOT_NUMA=N splits the
 processors and memory into N nodes, for plans that show the processors'
-layout. Machine is used by scripts/test-processors.py too.
+layout. SCREENSHOT_MEMORY gives the memory in MiB (4096 by default).
+Machine is used by scripts/test-processors.py too.
 """
 
 import json
@@ -71,6 +72,7 @@ from PIL import Image, ImageDraw
 
 SCREEN_WIDTH = 1280
 SCREEN_HEIGHT = 800
+MEMORY_MIB = int(os.environ.get('SCREENSHOT_MEMORY', '4096'))
 FIRMWARE_CODE = '/usr/share/edk2/x64/OVMF_CODE.4m.fd'
 FIRMWARE_VARIABLES = '/usr/share/edk2/x64/OVMF_VARS.4m.fd'
 
@@ -109,14 +111,14 @@ def draw_sample_picture(path):
 
 def numa_arguments(smp, nodes):
     """QEMU's -numa options splitting the processors (the count -smp
-    starts with) and 4 GiB into nodes, 20 apart."""
+    starts with) and the memory into nodes, 20 apart."""
     if nodes < 2:
         return []
     count = int(smp.split(',')[0])
     per_node = count // nodes
     arguments = []
     for node in range(nodes):
-        arguments += ['-object', 'memory-backend-ram,id=memory%d,size=%dM' % (node, 4096 // nodes),
+        arguments += ['-object', 'memory-backend-ram,id=memory%d,size=%dM' % (node, MEMORY_MIB // nodes),
                       '-numa', 'node,nodeid=%d,cpus=%d-%d,memdev=memory%d' % (node, node * per_node,
                                                                             (node + 1) * per_node - 1, node)]
     for node in range(1, nodes):
@@ -151,7 +153,7 @@ class Machine:
         for suffix in ('.in', '.out'):
             os.mkfifo(os.path.join(work, 'serial' + suffix))
         self.process = subprocess.Popen(
-            ['qemu-system-x86_64', '-machine', 'q35', '-accel', 'kvm', '-cpu', 'host', '-m', '4G', '-smp', smp,
+            ['qemu-system-x86_64', '-machine', 'q35', '-accel', 'kvm', '-cpu', 'host', '-m', '%dM' % MEMORY_MIB, '-smp', smp,
              *numa_arguments(smp, numa_nodes),
              '-drive', 'if=pflash,format=raw,readonly=on,file=' + FIRMWARE_CODE,
              '-drive', 'if=pflash,format=raw,file=vars.fd',
