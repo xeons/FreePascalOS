@@ -1041,9 +1041,14 @@ normalized (0-65535), not pixels.
       keywords, version, hidden) and their own icons; the desktop's icons
       and the Start menu (a submenu per category) built from them; still
       started by name (FindProgramPath falls back to /app)
-- [ ] Start menu: descriptions as tooltips (the menus have no tooltips
-      yet), searching by name and keywords, programs installed while the
-      desktop runs (it reads /app once)
+- [x] Start menu like Windows 7's: pinned and frequent programs, recent
+      item lists, All Programs inline, search (programs, Control Panel,
+      files), places as links or menus, split power button, context
+      menus, dragging to pin, keyboard, Customize, classic style
+- [ ] Start menu: descriptions as tooltips, programs installed while the
+      desktop runs (it reads /app once), a real file index for the
+      search (it walks the home folder), Run as another user, switch
+      user and hibernate (the system has neither)
 - [x] Taskbar dimensions (Desktop.TaskbarMetrics: large and small buttons,
       "Use small taskbar buttons"); window icons asked for at both sizes
 - [x] Desktop background: the drawn design, a picture to fill, fit, stretch,

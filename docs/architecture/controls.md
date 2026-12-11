@@ -121,10 +121,11 @@ connects (`Windowing.Connection`) and follows it from its first window
 on (`Windowing.Windows`: `TWindow.ThemeChanged`, which repaints; the
 desktop draws its wallpaper again; an open pop-up menu measures itself
 again, `TPopupWindow.OnThemeChanged`, its bottom kept in place when it
-was opened above a point with `ShowPopupMenuAbove`, as the Start menu
-is). Header bands are
+was opened above a point with `ShowPopupMenuAbove`, as the classic
+Start menu is; `ShowPopupMenuBeside` opens one beside a row that is not
+a menu's, as the Start menu's places cascade). Header bands are
 `Controls.HeaderBands` (gold or navy; a plain label where the theme
-does not band panels), the Start menu's side band `Controls.MenuBand`
+does not band panels), the classic Start menu's side band `Controls.MenuBand`
 (a menu's `SideBand` text). The theme also holds the font families:
 the interface's text (`TextFamily`: Noto Sans in Contour, DejaVu Sans
 in Sunrise and Classic; proportional, TrueType) and a monospaced one

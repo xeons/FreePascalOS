@@ -23,9 +23,14 @@ status|start|stop|restart NAME` manages one; their output is in
 `/var/log/NAME.log`):
 
 - **Graphical** (the default): the display server, then the login
-  window; logging in starts the desktop as that user. The Start menu has
-  the programs, Log off and Shut down; Ctrl+Shift+Escape opens the Task
-  Manager. The serial port (the terminal `make run` starts in) keeps a
+  window; logging in starts the desktop as that user. The Start menu
+  (the Start button, the Super key or Ctrl+Esc) has the pinned and most
+  used programs, All Programs, a search box (type to find programs,
+  Control Panel pages and files), the user's folders and places, and
+  the power button (Shut down; its arrow for Lock, Log off, Sleep and
+  Restart). Right-click the taskbar, Properties, Start Menu to change
+  its style, the power button and what it shows. Super+R opens Run;
+  Ctrl+Shift+Escape opens the Task Manager. The serial port (the terminal `make run` starts in) keeps a
   text login for debugging.
 - **Text** (`mode=text`): a login on the console, the screen and the
   serial port.

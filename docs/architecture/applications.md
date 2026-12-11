@@ -508,22 +508,96 @@ both (`Desktop.TaskIcons`), so none is a smaller picture grown. Its
 parts, along it: the Start button (`Desktop.StartButton`: in the
 outlined look a rounded square in the accent with the sunrise mark,
 in the middle of its room; in the bevelled looks the mark and a bold
-caption; pressed in while its menu is open) opens the Start menu
-(`Desktop.StartMenu`: a submenu for each category with programs, in the
-categories' order, its programs by name, each with its icon, a right
-click on one offering Open and pinning it to the taskbar
-(`Controls.Menus`' `OnSecondaryClick`); then Lock, Log off, Suspend and
-Shut down, opened next to the taskbar wherever it is,
-`Desktop.TaskbarPlace`). Log off and Shut down ask in a message box,
-then ask the session manager (`Windowing.Sessions`, see "Startup,
-services and sessions"): Log off ends the session, Shut down turns the
-computer off (the session manager is root; the user is not). Lock and
-Suspend, next to them, act at once (`Desktop.Locking`): the session
-manager shows the lock screen, or suspends the computer (locking it
-first when the user wants it locked on resume); Super+L and Ctrl+Alt+L
-lock it too. A desktop started by hand, with no session manager, ends
-itself to log off, calls the system's shutdown and suspend itself (root
-only) and cannot lock.
+caption; pressed in while its menu is open) opens the Start menu,
+described below, as do the Super key pressed alone and Ctrl+Esc.
+
+**The Start menu** (`Desktop.StartMenu`, opened next to the taskbar
+wherever it is, `Desktop.TaskbarPlace`) comes in two styles, chosen on
+the Start Menu page of the taskbar's properties: the two-column menu
+(`Desktop.StartMenuWindow`) and the classic cascading one
+(`Desktop.ClassicStartMenu`: a submenu for each category, then Lock,
+Log off, Sleep and Shut down). The two-column menu is a window of its
+own, topmost and taking the keyboard (it closes when another window
+takes it); its frame is translucent glass under the modern theme (the
+window's pixels carry alpha, `WindowSurfaceAlpha`, blended by the
+server) and the theme's band or face under Sunrise and Classic
+(`Desktop.StartMenuLook`).
+
+- *The left column* (`Desktop.StartProgramPane`, rows from
+  `Desktop.StartRowBuilder`): the programs pinned to the menu, a line,
+  then the most used, ranked by launch counts that decay
+  (`Desktop.ProgramUsage`: each start adds 1000 and every count loses a
+  tenth, so a program used often lately outranks one used much long
+  ago; counted in `Desktop.Programs` when a program starts). Until a
+  few have been started, the usual programs fill the list. A program
+  with recent or pinned items has an arrow that opens its recent item
+  list in the right column (on pointing at the arrow, or resting on the
+  row); an item there is opened, or pinned to the list with its pin.
+  The lists are `Configuration.ProgramMenus`' (any program that calls
+  `NoteOpenedHere` has one: Notepad, the image viewer, Files, the PDF
+  viewer, the Media Player), which also keeps one list of everything
+  opened lately for Recent Items and the search. All Programs swaps the
+  column for the programs' tree (`Desktop.ProgramTree`: a folder per
+  category expanding inline, Back at the bottom); programs installed
+  since the menu last listed them are highlighted, and so is All
+  Programs while it holds one. Pinned programs are reordered by
+  dragging, and a program dragged among them is pinned there
+  (`Desktop.StartPins`). A right click offers Open, pinning to the menu
+  and to the taskbar, Remove from this list and Properties
+  (`Desktop.StartMenuContext`).
+- *The search box* under it has the keyboard while the menu is open:
+  typing searches the programs (names, descriptions, keywords,
+  weighted by use), the Control Panel's pages (`Desktop.SettingPages`),
+  the recent documents and the user's files (`Desktop.StartFileIndex`:
+  the home folder walked when first needed, at most four folders deep
+  and 4000 names, hidden ones left out, kept for 30 seconds). Results
+  are grouped (`Desktop.StartSearchModel`: Programs, Control Panel,
+  Documents, Pictures, Music, Videos, Files), the top hit highlighted
+  for Enter; See more results opens Files' search (`files --search`).
+- *The right column* (`Desktop.StartPlacesPane`, `Desktop.StartPlaces`):
+  the account picture (`~/.face.ico` or the theme's person, the hovered
+  place's icon meanwhile), then the user's folder, Documents, Pictures,
+  Music, Videos, Downloads, Games (with a game installed), Recent Items,
+  Computer, Network, Connect To (the taskbar's network flyout), Control
+  Panel and Run... (`Desktop.RunDialog`, also Super+R). Each is shown as
+  a link, as a menu (a cascade of its contents, `ShowPopupMenuBeside`)
+  or not at all, as the Customize dialog says; a right click offers
+  Open and, for Computer, the home folder, Network and Control Panel,
+  Show on desktop. The system has no Devices and Printers, Default
+  Programs or Help and Support, so those are left out.
+- *The power button* (`Desktop.StartPowerButton`) carries out the
+  action the options name (Shut down by default) and its arrow opens
+  the others: Lock, Log off, Sleep, Restart and Shut down
+  (`Desktop.PowerActions`). The system has no switching users nor
+  hibernation, so those are left out. Log off, Restart and Shut down
+  ask in a message box, then ask the session manager
+  (`Windowing.Sessions`, see "Startup, services and sessions"); Lock
+  and Sleep act at once (`Desktop.Locking`): the session manager shows
+  the lock screen, or suspends the computer (locking it first when the
+  user wants it locked on resume). Super+L and Ctrl+Alt+L lock it too.
+  A desktop started by hand, with no session manager, ends itself to
+  log off, calls the system's shutdown and suspend itself (root only)
+  and cannot lock.
+- *The keys*: the arrows move through the column the keys are in, Tab
+  and Left/Right move between the programs, the places and the power
+  button, Right opens a program's recent item list or a place's menu,
+  Enter acts, Escape steps back (out of a list, the search, All
+  Programs) and then closes the menu.
+- *The options* (`Desktop.StartMenuOptions`, kept in the settings group
+  `StartMenu` by `Desktop.StartMenuOptionStore`): style, power button
+  action, storing recent programs and recent items (off clears them),
+  each place's link/menu/hidden, context menus and dragging,
+  highlighting new programs, opening lists by resting the pointer,
+  sorting All Programs by name, searching files, searching programs and
+  the Control Panel, large icons, and how many recent programs and
+  items show. The Start Menu page (`Desktop.StartMenuPage`) and its
+  Customize dialog (`Desktop.StartMenuCustomize`, with Use Default
+  Settings) edit them.
+
+The Super key alone is a hotkey of its own kind (`HotkeyAlone`): the
+display server tells the shell when it is let go with no key pressed
+since it went down, and lets the press and release through, so Super
+with another key stays that key's.
 
 The band of buttons (`Desktop.TaskBand`) follows the window list
 (`Desktop.WindowList`: the server's events, each window's program - the
@@ -687,7 +761,7 @@ with its global IPv6 addresses when it has any (the row grows by a line,
 in logical units like the rest), and Network settings..., which opens
 the Control Panel's Network page.
 
-`desktop` prints what happens (`asking log off`, `logging off`, `menu Lock`, `menu Suspend`, `hotkey lock`,
+`desktop` prints what happens (`asking log off`, `logging off`, `menu Lock`, `menu Suspend`, `hotkey lock`, `hotkey start menu`, `hotkey run`, `recent items COMMAND`, `start pins LIST`, `run LINE`, `start-customize`,
 `locking`, `suspending`, `task N STATE TITLE`, `task-overlay N NAME`,
 `task-thumbnail-button N PLACE NUMBER TOOLTIP` and `task-gone N`
 for the list, `started COMMAND`, `menu TEXT`, `context ITEM`, `clock
@@ -734,7 +808,7 @@ the taskbar still showing, and that its button's window menu (a
 Shift+right click) restores it; that
 a new window low on the screen is moved up into the work area; that a
 double click on an icon starts controlstour, whose button's program menu
-closes it; that the Start menu starts dialogtour and that Shut down asks
+closes it; that the Start menu starts dialogtour (All Programs, Development) and that Shut down asks
 first (Escape says no); that wintest's icon (the third, after the
 shell's volume and network icons) shows its tooltip and goes when
 wintest ends; that a wintest window's overlay and thumbnail buttons
@@ -1350,7 +1424,7 @@ every second the kernel's link and counters are read again.
 afresh every second (`CallListBatteries`, `CallGetPerformanceControl`,
 `CallListProcessorPerformance`). What the system cannot change yet is
 said rather than offered: the power button shuts down (the kernel's
-policy in `Kernel.Startup`), sleep is the Start menu's Suspend, the lid
+policy in `Kernel.Startup`), sleep is the Start menu's Sleep, the lid
 is not watched, and no display is turned off after a while (the display
 server has no blanking and the drivers no DPMS). The Processors page's
 diagram is libsystempanels' `TProcessorDiagram`, grown to fill the
