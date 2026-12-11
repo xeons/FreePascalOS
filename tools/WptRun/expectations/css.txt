@@ -696,8 +696,6 @@
   !harness FAIL
 /css/CSS2/linebox/iframe-in-wrapped-span.html
   !harness FAIL
-/css/CSS2/linebox/inline-box-002.xht
-  !harness FAIL
 /css/CSS2/linebox/inline-formatting-context-001.xht
   !harness FAIL
 /css/CSS2/linebox/inline-formatting-context-022.xht
@@ -896,17 +894,12 @@
 /css/CSS2/normal-flow/block-in-inline-append-002.xht
   !harness FAIL
 /css/CSS2/normal-flow/block-in-inline-client-rects-001.html
-  !passing
   t1.getBoundingClientRect().width
 /css/CSS2/normal-flow/block-in-inline-empty-001.xht
   !harness FAIL
 /css/CSS2/normal-flow/block-in-inline-empty-002.xht
   !harness FAIL
 /css/CSS2/normal-flow/block-in-inline-empty-004.xht
-  !harness FAIL
-/css/CSS2/normal-flow/block-in-inline-float-between-001.xht
-  !harness FAIL
-/css/CSS2/normal-flow/block-in-inline-float-in-layer-001.html
   !harness FAIL
 /css/CSS2/normal-flow/block-in-inline-hittest-margin.html
   !passing
@@ -1010,9 +1003,6 @@
   !harness FAIL
 /css/CSS2/normal-flow/block-in-inline-remove-006.xht
   !harness FAIL
-/css/CSS2/normal-flow/block-in-inline-self-collapsing-margin-001.html
-  A self collapsing block's margin collapses out of a containing block without one (nested)
-  The margin behaves the same whether the self collapsing block is nested in an inline box or a sibling of inline content (plain containing block)
 /css/CSS2/normal-flow/block-non-replaced-width-001.xht
   !harness FAIL
 /css/CSS2/normal-flow/block-non-replaced-width-002.xht
@@ -1294,8 +1284,6 @@
   !harness FAIL
 /css/CSS2/positioning/abspos-inline-007.xht
   !harness FAIL
-/css/CSS2/positioning/abspos-inline-008.xht
-  !harness FAIL
 /css/CSS2/positioning/abspos-negative-margin-001.html
   !harness FAIL
 /css/CSS2/positioning/abspos-overflow-001.xht
@@ -1357,8 +1345,6 @@
 /css/CSS2/positioning/position-relative-030.xht
   !harness FAIL
 /css/CSS2/positioning/position-relative-031.xht
-  !harness FAIL
-/css/CSS2/positioning/position-relative-032.xht
   !harness FAIL
 /css/CSS2/positioning/position-relative-033.xht
   !harness FAIL
@@ -1832,8 +1818,6 @@
 /css/CSS2/visuren/emptyspan-2.html
   !harness FAIL
 /css/CSS2/visuren/emptyspan-4.html
-  !harness FAIL
-/css/CSS2/visuren/float-inside-inline-between-blocks-1.html
   !harness FAIL
 /css/CSS2/visuren/remove-from-split-inline-2.html
   !harness FAIL
@@ -14452,10 +14436,6 @@
   !harness TIMEOUT
 /css/css-position/position-fixed-scroll-nested-fixed.html
   !harness FAIL
-/css/css-position/position-relative-001.html
-  !harness FAIL
-/css/css-position/position-relative-002.html
-  !harness FAIL
 /css/css-position/position-relative-011.html
   !harness FAIL
 /css/css-position/position-relative-012.html
@@ -14467,8 +14447,6 @@
 /css/css-position/position-relative-016.html
   abspos containing block, height: stretch, child bottom: 50%
   abspos containing block, height: stretch, child top: 50%
-/css/css-position/position-relative-empty-inline.html
-  !harness FAIL
 /css/css-position/position-relative-root-percentage-top.html
   !harness FAIL
 /css/css-position/position-relative-table-tbody-left-absolute-child.html
@@ -24594,3 +24572,9 @@
 /css/cssom/variable-names.html
   custom property '--\\'
   custom property '--a;b'
+/css/filter-effects/animation/css-filters-animation-drop-shadow.html
+  !harness FAIL
+/css/filter-effects/backdrop-filter-backdrop-root-clip-path-2.html
+  !harness FAIL
+/css/filter-effects/blur-text.html
+  !harness FAIL

@@ -2268,7 +2268,7 @@ Part 2 (style, layout, painting):
 - [ ] Web Animations: composite add and accumulate, replaced animations
       removed automatically; @keyframes and @font-face in shadow tree
       sheets
-- [ ] Inline boxes split around blocks, relative inline boxes,
+- [ ] Inline boxes split around blocks,
       perspective and preserve-3d, filters, blend modes, clip-path,
       border-image, conic gradients, blurred text shadows
 - [x] Scrollbars (the web view's: theme bars for the viewport, thin bars in
@@ -2527,10 +2527,10 @@ Script bindings (`Web.Bindings*`, `Web.Script*`):
 - [ ] pokemon.com behind Imperva: the engine's user agent gets the
       challenge page, so the site itself was not compared with Firefox;
       compare it once a person has passed the challenge (the cookie)
-- [ ] Fieldset legends: render the first legend over the top border
-      with a gap in the border (hCaptcha's demo form; laid out as a
-      plain block inside the border now); fieldset's groove border in
-      ButtonBorder drawn darker than Firefox's
+- [x] Fieldset legends: render the first legend over the top border
+      with a gap in the border (hCaptcha's demo form)
+- [ ] Fieldset's groove border in ButtonBorder drawn darker than
+      Firefox's
 - [x] Range/Selection (window/document.getSelection, selectionchange,
       tied to the web view's selection), the CSSOM (document.styleSheets,
       sheets, rules, insertRule appended rules indexed at once,
@@ -2893,7 +2893,8 @@ Script bindings (`Web.Bindings*`, `Web.Script*`):
 - [ ] getComputedStyle: display of flex and grid items is not blockified in
       the computed value (layout blockifies the boxes); top/left/right/bottom
       of positioned boxes are not resolved to px
-- [ ] filter: drop-shadow() and url() references are not drawn
+- [x] filter: drop-shadow()
+- [ ] filter: url() references are not drawn
 - [ ] text-overflow: the start side value, and ellipses in right-to-left
       lines; line clamping over block children (only a clamped box's own
       lines are counted)
@@ -2954,7 +2955,7 @@ Script bindings (`Web.Bindings*`, `Web.Script*`):
       PageDown/End, hovering; host loops); webcontent prints
       "webcontent: input failed: ..." with a back trace to look for
 - [ ] Named access on the Window object (an element's id as a global)
-- [ ] Margins of blocks inside an inline box collapse with each other
+- [x] Margins of blocks inside an inline box collapse with each other
 - [x] Web view: range inputs as sliders (pointer and keys), meters and
       progress bars drawn at their values, pointer events with pointer
       capture before the mouse events, mouseenter and mouseleave,

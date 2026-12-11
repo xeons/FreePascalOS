@@ -286,7 +286,17 @@ is never skipped: the context is made anew on every layout, and a skipped
 box would leave its floats out of it, so the boxes after it would not
 flow around them (4chan's posts were laid over their thumbnails once an
 icon in them loaded). A block inside an inline box (block-in-inline)
-looks for the floats from its margin edge, as in block flow.
+looks for the floats from its margin edge, as in block flow. Its margins
+collapse as in block flow (`LayOutBlockInInline`): with the bottom margin
+of a block-in-inline just before it when no line came between, and the
+first one's top and the last one's bottom out of the container when the
+container's own could collapse with a child's (`TInlineEdgeMargins`,
+joined into the container's struts in `LayoutBlockFlow`). A relatively
+positioned inline box is moved when painted: its offset is computed after
+the lines, it is a layer whose fragments (and those of the non-layer
+inline boxes and text in it) are painted from its container's lines with
+the offset, not with the flow (`PaintInlineLayerFragments`), and its
+client rectangles move too; they also include the blocks inside it.
 
 Script reading geometry in a loop (offsetHeight, getBoundingClientRect,
 getComputedStyle after each change: layout thrashing) makes a layout per
@@ -562,6 +572,9 @@ under the viewport the list holds a sticky push/pop with those limits
 and insets and painting and hit testing work out the offset for the
 scroll offset of the moment; inside an inner scroll container (whose
 offset is known when the list is built) the offset is applied then.
+A sticky inline box sticks by the rectangle around its fragments, and
+an anonymous block around it is not its containing block (its parent
+is, as in browsers).
 Masks (`mask-image`, `-position`, `-size`, `-repeat`, `-origin`,
 `-clip`, `-mode`, the `mask` shorthand and the `-webkit-` names) are a
 mask group: its image layers (url() images and gradients, laid out like
@@ -579,7 +592,10 @@ opacity groups): blur() (Drawing.Blurring's three box blurs; the group
 reaches past the clip as far as the blur does, so what is drawn there
 blurs in), brightness(), contrast(), grayscale(), hue-rotate(), invert(),
 opacity(), saturate() and sepia() (the spec's matrices and transfer
-functions on unpremultiplied sRGB); drop-shadow() and url() are not
+functions on unpremultiplied sRGB) and drop-shadow() (the group's alpha
+in the shadow's colour, currentcolor by default, blurred by half the
+radius as standard deviation, moved and drawn under the group; the group
+reaches as far as the offset and blur do); url() references are not
 drawn. The root's (or body's) background paints the canvas.
 Backgrounds have all their layers: color, url() images (sized with
 background-size auto/cover/contain/lengths, positioned, repeated) and
@@ -1335,11 +1351,20 @@ style the box was built from; Gecko's table strategy works in guesses
 (minimum, minimum with percentages, with fixed widths, preferred) and
 distributes between whichever two the width falls between.
 
+A fieldset's rendered legend (`Web.Layout.Fieldset`: the first legend
+child that is not floated or absolutely positioned) is out of the flow:
+it is sized to its content in the fieldset's content width, placed at
+the content box's left over the top border (centred on a border thicker
+than it; its align attribute, auto inline margins or an rtl fieldset
+centre it or put it at the right), and a legend taller than the border grows the fieldset's top
+padding by the difference. The painter draws the fieldset's background
+and border from the legend's middle, the border clipped out across the
+legend's margin box (`PaintFieldsetDecorations`). Measured against
+Firefox with getBoundingClientRect, the boxes match to the pixel.
+
 ## Not done yet (layout and painting)
 
-A fieldset's rendered legend (laid out as an ordinary first block
-inside the border, not over the top border with a gap in it),
-fit-content() and the content keywords for min-width, max-width and
+A legend in a fieldset that is a flex or grid container, fit-content() and the content keywords for min-width, max-width and
 heights, Grid's subgrid, dense packing, baseline alignment, named lines and the
 full intrinsic track sizing algorithm, collapsed borders in styles
 other than solid and double (drawn solid), multi-column layout, writing modes and bidirectional text
@@ -1348,7 +1373,7 @@ scripts: Arabic draws unjoined), emoji ZWJ sequences and flags (their
 parts draw one by one), a collection's face chosen by language (its
 first is used), ::first-line and ::first-letter, inline boxes
 split around blocks (blocks inside inline boxes take lines of their own
-instead), relative positioning of inline boxes,
+instead),
 perspective and preserve-3d, filters, blend modes, clip-path, border-image, conic
 gradients, text-shadow blur, outlines following border radii, the
 `visibility: collapse` of table parts.
