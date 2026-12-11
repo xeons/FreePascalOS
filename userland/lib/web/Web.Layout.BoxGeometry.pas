@@ -98,6 +98,7 @@ var
   Fragment: PLineFragment;
   ContainerX, ContainerY, X, Y: Single;
   Index: Integer;
+  Ancestor, Child: TLayoutBox;
 begin
   Result := nil;
   if Box = nil then
@@ -112,11 +113,36 @@ begin
   if Container <> nil then
   begin
     Container.AbsolutePosition(ContainerX, ContainerY);
+    { Relatively positioned inline boxes (this one and those it is in)
+      move their fragments. }
+    Ancestor := Box;
+    while (Ancestor <> nil) and (Ancestor.Kind = bkInline) do
+    begin
+      ContainerX := ContainerX + Ancestor.RelativeX;
+      ContainerY := ContainerY + Ancestor.RelativeY;
+      Ancestor := Ancestor.Parent;
+    end;
     for Index := 0 to Container.Inline.FragmentCount - 1 do
     begin
       Fragment := @Container.Inline.Fragments[Index];
       if (Fragment^.Kind = fkInlineBox) and (Fragment^.Box = Box) then
         AddRectangle(Result, ContainerX + Fragment^.X, ContainerY + Fragment^.Y, Fragment^.Width, Fragment^.Height);
+    end;
+    { Blocks inside it are parts of it too (the inline box is split
+      around them). }
+    if Result <> nil then
+    begin
+      Child := Box.FirstChild;
+      while Child <> nil do
+      begin
+        if not (Child.Kind in [bkText, bkInline, bkLineBreak]) and not Child.IsFloating and
+           not Child.IsAbsolutelyPositioned and not Child.IsAtomicInline then
+        begin
+          Child.AbsolutePosition(X, Y);
+          AddRectangle(Result, X, Y, Child.Width, Child.Height);
+        end;
+        Child := Child.NextSibling;
+      end;
     end;
   end;
   if Result = nil then
