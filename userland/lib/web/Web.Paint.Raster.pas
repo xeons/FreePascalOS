@@ -891,6 +891,15 @@ begin
       end;
     ControlRange:
       DrawRange(Raster, Bounds, Item.Value);
+    ControlSelectArrow:
+      begin
+        { A small down-pointing triangle in the middle of the room. }
+        Size := 4 * Raster.View.Scale;
+        Points[0] := PrecisePoint((Bounds.Left + Bounds.Right) / 2 - Size, (Bounds.Top + Bounds.Bottom) / 2 - Size / 2);
+        Points[1] := PrecisePoint((Bounds.Left + Bounds.Right) / 2 + Size, (Bounds.Top + Bounds.Bottom) / 2 - Size / 2);
+        Points[2] := PrecisePoint((Bounds.Left + Bounds.Right) / 2, (Bounds.Top + Bounds.Bottom) / 2 + Size / 2);
+        FillSmoothPolygon(Raster.Canvas, Points, Item.Color);
+      end;
   end;
 end;
 

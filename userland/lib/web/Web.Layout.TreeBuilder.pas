@@ -121,6 +121,9 @@ const
   ControlMeter = 5;
   { input type=range: a track and a thumb at the value. }
   ControlRange = 6;
+  { A drop-down select's arrow (painted in its box's content end, not a
+    replaced box of its own). }
+  ControlSelectArrow = 7;
   ControlNone = -1;
 
 implementation
@@ -547,16 +550,15 @@ begin
   else if Element.IsHtmlElement(AtomSelect) then
   begin
     { The selected option (the form control state's selectedness, which
-      script and the user change), and the drop-down arrow unless the
-      page draws its own (appearance: none). }
+      script and the user change); the arrow is painted in the room
+      Web.Layout.FormControls leaves for it. }
     Options := SelectOptions(Element);
     Index := SelectSelectedIndex(Element);
     if (Index >= 0) and (Index <= High(Options)) then
       Value := Trim(DescendantTextContent(Options[Index]));
-    if Box.Style.Keyword(cpAppearance) <> kwNone then
-      Value := Value + ' '#$E2#$96#$BE#$C2#$A0
-    else if Value = '' then
-      Value := ' ';
+    { An empty one still takes a line. }
+    if Value = '' then
+      Value := #$C2#$A0;
   end
   else
     Exit;

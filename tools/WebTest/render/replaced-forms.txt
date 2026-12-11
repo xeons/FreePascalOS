@@ -42,16 +42,16 @@ viewport (anonymous) at (0,0) size 500x600
           text " " at (64.66,407) size 4.45x17
           atomic <input> at (69.11,404) size 104.05x23
           text " " at (173.17,407) size 4.45x17
-          atomic <select> at (177.62,404) size 76.69x23
+          atomic <select> at (177.62,404) size 80x23
         inline-block <button> at (8,404) size 56.66x23
           line 0 at y 407 height 17 baseline 420
             text "Button" at (14,407) size 44.66x17
         inline-block <input> at (69.11,404) size 104.05x23
           line 0 at y 407 height 17 baseline 420
             text "Submit Query" at (75.11,407) size 92.05x17
-        inline-block <select> at (177.62,404) size 76.69x23
+        inline-block <select> at (177.62,404) size 80x23
           line 0 at y 407 height 17 baseline 420
-            text "Chosen ▾ " at (183.62,407) size 64.69x17
+            text "Chosen" at (183.62,407) size 49.52x17
       block <p> at (8,441) size 484x46
         line 0 at y 441 height 46 baseline 483
           atomic <textarea> at (8,441) size 88x42

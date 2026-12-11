@@ -99,7 +99,7 @@ procedure BuildDisplayList(Root: TLayoutBox; Resources: TDocumentResources; List
 implementation
 
 uses
-  Math, SysUtils, Web.Dom, Web.Atoms, Web.Layout.LineClamp, Web.Layout.Fieldset, Web.Paint.Filters, Drawing.Colors, Drawing.Rasterizer, Drawing.SmoothRoundedRectangles,
+  Math, SysUtils, Web.Dom, Web.Atoms, Web.Layout.LineClamp, Web.Layout.Fieldset, Web.Layout.FormControls, Web.Paint.Filters, Drawing.Colors, Drawing.Rasterizer, Drawing.SmoothRoundedRectangles,
   Css.ComputedStyle, Css.ComputedValues, Css.Colors, Css.Values, Css.Keywords, Css.PropertyIds,
   Web.Layout.Values, Web.Layout.TreeBuilder, Web.Text.FontInstances, Web.Paint.Sticky, Image.Model,
   Web.Dom.FormControls, Web.Dom.InputValues, Css.TransformMatrices, Web.Layout.Transforms,
@@ -922,6 +922,19 @@ begin
   Box.Height := SavedHeight;
 end;
 
+{ A drop-down select's arrow, at the end of its content box. }
+procedure PaintSelectArrow(var Builder: TBuilder; Box: TLayoutBox; X, Y: Single);
+var
+  Entry: PDisplayItem;
+  Width: Single;
+begin
+  Width := Min(SelectArrowWidth, Box.ContentWidth);
+  Entry := Builder.List.Add(diControl, X + Box.ContentLeft + Box.ContentWidth - Width, Y + Box.ContentTop, Width,
+    Box.ContentHeight, Box);
+  Entry^.Index := ControlSelectArrow;
+  Entry^.Color := ToColor(Box.Style.Color);
+end;
+
 procedure PaintDecorations(var Builder: TBuilder; Box: TLayoutBox; X, Y: Single);
 var
   Radii: TCornerRadii;
@@ -949,7 +962,9 @@ begin
   if not (bfCollapsedBorders in Box.Flags) then
     PaintBorders(Builder, Box, X, Y, Radii, HasRadii);
   if Box.Kind = bkReplaced then
-    PaintReplacedContent(Builder, TReplacedBox(Box), X, Y);
+    PaintReplacedContent(Builder, TReplacedBox(Box), X, Y)
+  else if DrawsSelectArrow(Box) then
+    PaintSelectArrow(Builder, Box, X, Y);
 end;
 
 { ---- text ---- }

@@ -1,0 +1,101 @@
+{
+  FreePascalOS
+  Copyright (C) 2026 Brandon Scott
+
+  This program is free software: you can redistribute it and/or modify
+  it under the terms of the GNU General Public License as published by
+  the Free Software Foundation, either version 3 of the License, or
+  (at your option) any later version.
+
+  This program is distributed in the hope that it will be useful,
+  but WITHOUT ANY WARRANTY; without even the implied warranty of
+  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+  GNU General Public License for more details.
+
+  You should have received a copy of the GNU General Public License
+  along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+  As an additional permission under section 7 of the GNU General Public
+  License, version 3, this file is covered by the FreePascalOS Platform
+  Linking Exception, version 1.0: independent applications targeting
+  FreePascalOS may link with it under terms of their choice. See the
+  LICENSE.exception file for the exact terms.
+}
+
+{
+  Form controls laid out as ordinary boxes with engine-made content.
+
+  A drop-down select (no multiple, a size of one or none) shows its
+  selected option, but is as wide as its widest option, plus room for
+  the drop-down arrow at its end unless the page draws its own
+  (appearance: none), as other browsers size it (Firefox's arrow button
+  is 18 px wide).
+}
+unit Web.Layout.FormControls;
+
+{$mode objfpc}
+{$H+}
+
+interface
+
+uses
+  Web.Layout.Boxes;
+
+const
+  SelectArrowWidth = 18;
+
+{ Whether Box is a drop-down select's own box. }
+function IsDropDownSelect(Box: TLayoutBox): Boolean;
+{ Whether a drop-down select draws its arrow. }
+function DrawsSelectArrow(Box: TLayoutBox): Boolean;
+{ The content width a drop-down select asks for: its widest option's
+  text and the arrow. }
+function DropDownSelectWidth(Box: TLayoutBox): Single;
+
+implementation
+
+uses
+  SysUtils, Math, Web.Dom, Web.Atoms, Web.Dom.FormControls, Css.PropertyIds, Css.Keywords, Web.Text.FontInstances;
+
+function IsDropDownSelect(Box: TLayoutBox): Boolean;
+var
+  Element: TElement;
+begin
+  Result := False;
+  if (Box.Node = nil) or not Box.Node.IsElement or (bfAnonymous in Box.Flags) or (Box.Kind = bkText) then
+    Exit;
+  Element := TElement(Box.Node);
+  if not Element.IsHtmlElement(AtomSelect) or Element.HasAttribute('multiple') then
+    Exit;
+  Result := StrToIntDef(Trim(Element.GetAttribute('size')), 1) <= 1;
+end;
+
+function DrawsSelectArrow(Box: TLayoutBox): Boolean;
+begin
+  Result := IsDropDownSelect(Box) and (Box.Style.Keyword(cpAppearance) <> kwNone);
+end;
+
+function DropDownSelectWidth(Box: TLayoutBox): Single;
+var
+  Options: TNodeArray;
+  Font: TTextFont;
+  Index: Integer;
+  Text: string;
+begin
+  Result := 0;
+  Font := TextFontOf(Box.Style);
+  Options := SelectOptions(TElement(Box.Node));
+  for Index := 0 to High(Options) do
+  begin
+    Text := Trim(DescendantTextContent(Options[Index]));
+    if Options[Index].IsElement and TElement(Options[Index]).HasAttribute('label') then
+      Text := TElement(Options[Index]).GetAttribute('label');
+    if Text <> '' then
+      Result := Max(Result, Font.MeasureText(Text, 1, Length(Text)));
+  end;
+  Result := Ceil(Result - 0.01);
+  if DrawsSelectArrow(Box) then
+    Result := Result + SelectArrowWidth;
+end;
+
+end.
