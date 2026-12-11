@@ -1562,6 +1562,12 @@ begin
   State.ValueDirty := False;
   State.CheckedDirty := False;
   State.SelectedDirty := False;
+  { A reset form forgets a file input's files. }
+  if Length(State.Files) > 0 then
+  begin
+    State.Files := nil;
+    Inc(State.FilesVersion);
+  end;
 end;
 
 function HTMLFormElement_reset(var Call: TBindingCall): TJsValue;

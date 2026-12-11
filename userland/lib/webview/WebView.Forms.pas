@@ -34,8 +34,10 @@
     group (same name and form owner) unchecked;
   - a select's options, and choosing one;
   - building a form submission (HTML's "constructing the entry list"
-    in brief, application/x-www-form-urlencoded): GET puts the entries
-    in the action URL's query, POST in the body.
+    in brief): GET puts the entries in the action URL's query
+    (urlencoded), POST in the body, urlencoded, multipart/form-data
+    (a file input's files with their contents) or text/plain as the
+    form's enctype says (WebView.MultipartForms).
 }
 unit WebView.Forms;
 
@@ -90,7 +92,8 @@ uses
   Url.Parser,
   Url.FormEncoding,
   Web.Atoms,
-  WebView.Elements;
+  WebView.Elements,
+  WebView.MultipartForms;
 
 var
   AtomValue, AtomChecked, AtomName, AtomType, AtomOption, AtomSelected, AtomDisabled, AtomAction, AtomMethod,
@@ -226,13 +229,17 @@ begin
       end;
 end;
 
-function FormEntries(Form, Submitter: TElement): TNameValueList;
+function FormEntries(Form, Submitter: TElement): TFormEntries;
 var
   Node: TNode;
   Element: TElement;
   Name: string;
   Kind: TFormControlKind;
   Document: TDocument;
+  Files: TSelectedFiles;
+  Values: TNameValueList;
+  Index: Integer;
+  NoFile: TSelectedFile;
 begin
   Result := nil;
   Document := Form.OwnerDocument;
@@ -251,29 +258,58 @@ begin
             if InputChecked(Element) then
             begin
               if Element.HasAttributeAtom(AtomValue) then
-                AddEntry(Result, Name, Element.AttributeValueOf(AtomValue))
+                AddValueEntry(Result, Name, Element.AttributeValueOf(AtomValue))
               else
-                AddEntry(Result, Name, 'on');
+                AddValueEntry(Result, Name, 'on');
             end;
           FormControlSubmit, FormControlButton, FormControlReset:
             if (Element = Submitter) and (Kind = FormControlSubmit) then
-              AddEntry(Result, Name, Element.AttributeValueOf(AtomValue));
+              AddValueEntry(Result, Name, Element.AttributeValueOf(AtomValue));
           FormControlSelect:
-            AddSelectEntries(Result, Element, Name);
+            begin
+              Values := nil;
+              AddSelectEntries(Values, Element, Name);
+              for Index := 0 to High(Values) do
+                AddValueEntry(Result, Values[Index].Name, Values[Index].Value);
+            end;
           FormControlTextArea:
-            AddEntry(Result, Name, StringReplace(TextAreaValue(Element), #10, #13#10, [rfReplaceAll]));
+            AddValueEntry(Result, Name, StringReplace(TextAreaValue(Element), #10, #13#10, [rfReplaceAll]));
+          FormControlFile:
+            begin
+              { Each file chosen; none: an empty file with no name. }
+              Files := InputFiles(Element);
+              if Length(Files) = 0 then
+              begin
+                NoFile := Default(TSelectedFile);
+                NoFile.MediaType := 'application/octet-stream';
+                AddFileEntry(Result, Name, NoFile);
+              end;
+              for Index := 0 to High(Files) do
+                AddFileEntry(Result, Name, Files[Index]);
+            end;
         else
-          AddEntry(Result, Name, InputValue(Element));
+          AddValueEntry(Result, Name, InputValue(Element));
         end;
     end;
     Node := Node.NextInTree(Document);
   end;
 end;
 
+{ urlencoded: a file entry gives its file's name. }
+function EntriesAsNameValues(constref Entries: TFormEntries): TNameValueList;
+var
+  Index: Integer;
+begin
+  Result := nil;
+  for Index := 0 to High(Entries) do
+    AddEntry(Result, Entries[Index].Name, Entries[Index].Value);
+end;
+
 function BuildFormSubmission(Form, Submitter: TElement; Context: TLoadingContext; out Url: TUrlRecord;
   out Options: TNavigateOptions): Boolean;
 var
-  Action, Method, Encoded: string;
+  Action, Method, Encoded, Enctype, Boundary: string;
+  Entries: TFormEntries;
 begin
   Result := False;
   Options := DefaultNavigateOptions;
@@ -286,15 +322,32 @@ begin
     Action := Trim(Submitter.GetAttribute('formaction'));
   if (Submitter <> nil) and Submitter.HasAttribute('formmethod') then
     Method := LowerCase(Trim(Submitter.GetAttribute('formmethod')));
+  Enctype := LowerCase(Trim(Form.GetAttribute('enctype')));
+  if (Submitter <> nil) and Submitter.HasAttribute('formenctype') then
+    Enctype := LowerCase(Trim(Submitter.GetAttribute('formenctype')));
   if Action = '' then
     Url := Context.DocumentUrl
   else if not Context.ResolveUrl(Action, Url) then
     Exit;
   if (Url.Scheme <> 'http') and (Url.Scheme <> 'https') and (Url.Scheme <> 'file') then
     Exit;
-  Encoded := SerializeFormEncoded(FormEntries(Form, Submitter));
+  Entries := FormEntries(Form, Submitter);
+  Encoded := SerializeFormEncoded(EntriesAsNameValues(Entries));
   Options.UserInitiated := True;
-  if Method = 'post' then
+  if (Method = 'post') and (Enctype = 'multipart/form-data') then
+  begin
+    Boundary := NewMultipartBoundary;
+    Options.Method := 'POST';
+    Options.Body := EncodeMultipartForm(Entries, Boundary);
+    Options.ContentType := 'multipart/form-data; boundary=' + Boundary;
+  end
+  else if (Method = 'post') and (Enctype = 'text/plain') then
+  begin
+    Options.Method := 'POST';
+    Options.Body := EncodePlainTextForm(Entries);
+    Options.ContentType := 'text/plain';
+  end
+  else if Method = 'post' then
   begin
     Options.Method := 'POST';
     Options.Body := BytesOf(Encoded);

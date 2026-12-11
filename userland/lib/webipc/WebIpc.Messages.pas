@@ -57,7 +57,7 @@ uses
 const
   { Changed whenever a message's payload changes: the content process
     refuses a browser of another version (they come from one build). }
-  WebIpcProtocolVersion = 5;
+  WebIpcProtocolVersion = 6;
 
   { ---- either side ---- }
   { Content process to browser, first: protocol version, process id. }
@@ -139,6 +139,12 @@ const
     again), 3 hide the elements of the selector for good (the zapper and
     a saved filter take effect at once). }
   IpcPickElement = 134;
+  { The choice of a form control's picker (WebView.FormPickers'
+    TFormPickerAnswer: a value, or files with their contents). }
+  IpcFormPickerAnswer = 150;
+  { Files dropped on the view: the point (view pixels) and the files
+    (a TFormPickerAnswer's files). }
+  IpcDropFiles = 151;
 
   { ---- content process to browser ---- }
   { A new surface (a section handle comes with it): TIpcSurfaceInfo. }
@@ -204,6 +210,9 @@ const
   { The element picker's choice: the picked element and its ancestors
     (ContentBlocking.PickerFilters' text) and its resource's address. }
   IpcElementPicked = 233;
+  { A form control asks for its picker (WebView.FormPickers'
+    TFormPickerRequest: a date, a time, a colour, files). }
+  IpcFormPicker = 250;
 
   { ---- the network service ---- }
   { Content to browser: TIpcHopRequest (HopId is the content process's). }

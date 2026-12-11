@@ -115,6 +115,8 @@ begin
   if ((Modifiers and ModifierAlt) <> 0) and ((Modifiers and ModifierShift) <> 0) and not Control and
      ActivateAccessKey(Code, Character) then
     Exit;
+  if PickerKeyDown(Code, Modifiers) then
+    Exit;
   { A text field with the focus takes what it types. }
   if TypeIntoField(Code, Character, Modifiers) then
     Exit;
@@ -170,7 +172,7 @@ begin
   begin
     Kind := FormControlKindOf(FFocusedElement);
     if (Kind <> FormControlNone) and ((Code = KeySpace) or (Kind in [FormControlSubmit, FormControlReset,
-       FormControlButton, FormControlSelect])) then
+       FormControlButton, FormControlSelect, FormControlColor, FormControlFile])) then
     begin
       ActivateControl(FFocusedElement);
       Exit;

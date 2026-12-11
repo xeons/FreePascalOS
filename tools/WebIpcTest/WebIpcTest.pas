@@ -41,7 +41,8 @@ uses
   WebIpcTest.Fragments,
   WebIpcTest.Payloads,
   WebIpcTest.PagePayloads,
-  WebIpcTest.Frames;
+  WebIpcTest.Frames,
+  WebIpcTest.PickerValues;
 
 begin
   RunWireChecks;
@@ -49,5 +50,6 @@ begin
   RunPayloadChecks;
   RunPagePayloadChecks;
   RunFrameChecks;
+  RunPickerValueChecks;
   FinishChecks('WEB IPC TEST');
 end.

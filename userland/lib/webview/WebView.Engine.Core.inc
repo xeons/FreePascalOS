@@ -67,6 +67,7 @@ end;
 
 destructor TWebEngineView.Destroy;
 begin
+  ForgetFormPickerAnswer(Self);
   FLoopTimer.Free;
   FFrameTimer.Free;
   if FPage <> nil then
@@ -182,6 +183,9 @@ begin
   if FSelectElement <> nil then
     FSelectElement.Release;
   FSelectElement := nil;
+  if FPickerElement <> nil then
+    FPickerElement.Release;
+  FPickerElement := nil;
   if FPendingFragment <> nil then
     FPendingFragment.Release;
   FPendingFragment := nil;

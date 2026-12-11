@@ -184,6 +184,21 @@ begin
   end;
 end;
 
+{ A file input's button: Browse... until files are chosen, then the
+  file's name or how many there are. }
+function FileInputCaption(Input: TElement): string;
+var
+  Files: TSelectedFiles;
+begin
+  Files := InputFiles(Input);
+  if Length(Files) = 1 then
+    Result := Files[0].Name
+  else if Length(Files) > 1 then
+    Result := IntToStr(Length(Files)) + ' files'
+  else
+    Result := 'Browse...';
+end;
+
 constructor TBoxTreeBuilder.Create(Styler: TDocumentStyler; Resources: TDocumentResources);
 begin
   inherited Create;
@@ -499,14 +514,17 @@ begin
   if Element.IsHtmlElement(AtomInput) then
   begin
     InputType := AsciiLowerCase(Element.AttributeValueOf(AtomType));
-    if Element.HasAttributeAtom(AtomValue) then
+    { A colour input is a swatch (the painter fills it): room for one. }
+    if InputType = 'color' then
+      Value := #$C2#$A0#$C2#$A0#$C2#$A0#$C2#$A0#$C2#$A0#$C2#$A0#$C2#$A0
+    else if Element.HasAttributeAtom(AtomValue) then
       Value := Element.AttributeValueOf(AtomValue)
     else if InputType = 'submit' then
       Value := 'Submit'
     else if InputType = 'reset' then
       Value := 'Reset'
     else if InputType = 'file' then
-      Value := 'Browse...'
+      Value := FileInputCaption(Element)
     else
       Value := ' ';
   end

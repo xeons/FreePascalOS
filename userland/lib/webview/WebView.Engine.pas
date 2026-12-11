@@ -118,6 +118,9 @@ uses
   WebView.FieldEditing,
   WebView.Elements,
   WebView.MouseEvents,
+  WebView.PickerValues,
+  WebView.FormPickers,
+  Web.Dom.FormControls,
   Css.Stylesheets;
 
 const
@@ -165,6 +168,10 @@ type
   TWebEngineViewMenuEvent = function(Sender: TWebEngineView; Menu: TMenuItem; X, Y: LongInt;
     OnChosen: TMenuItemEvent): Boolean of object;
   TWebEngineViewClipboardReadEvent = function(Sender: TWebEngineView): string of object;
+  { A form control's picker (a date, a colour, files): True when the host
+    shows it (and calls AnswerFormPicker with the choice). }
+  TWebEngineViewPickerEvent = function(Sender: TWebEngineView; constref Request: TFormPickerRequest): Boolean
+    of object;
   TWebEngineViewNavigationEvent = function(Sender: TWebEngineView; constref Url: TUrlRecord;
     constref Options: TNavigateOptions; AtResponse: Boolean): Boolean of object;
 
@@ -298,6 +305,11 @@ type
     { A select's pop-up. }
     FSelectMenu: TMenuItem;
     FSelectElement: TElement;
+    { The control whose picker is open (WebView.Engine.FormPickers.inc)
+      and the number its request carries. }
+    FPickerElement: TElement;
+    FPickerId: LongWord;
+    FOnFormPicker: TWebEngineViewPickerEvent;
     FOwnMenu: TMenuItem;
     FMenuLink: string;
     { Events. }
@@ -450,6 +462,14 @@ type
     procedure SubmitForm(Form, Submitter: TElement);
     procedure OpenSelectMenu(Select: TElement);
     procedure SelectOptionChosen(Item: TMenuItem);
+    { Form control pickers (WebView.Engine.FormPickers.inc). }
+    function FormPickerKindFor(Control: TElement): TFormPickerKind;
+    function ControlViewBox(Control: TElement; out X, Y, Width, Height: LongInt): Boolean;
+    procedure OpenFormPicker(Control: TElement);
+    { F4 or Alt+Down in a field with a picker opens it. }
+    function PickerKeyDown(Code, Modifiers: LongWord): Boolean;
+    procedure FormPickerAnswered(constref Answer: TFormPickerAnswer);
+    procedure ChooseControlFiles(Control: TElement; const Files: TSelectedFiles);
     function TypeIntoField(Code, Character, Modifiers: LongWord): Boolean;
     procedure FieldSelectionMoved(Element: TElement);
     function ReadClipboard: string;
@@ -562,6 +582,12 @@ type
     procedure CopySelection;
     { The page's whole text as shown. }
     function PageText: string;
+    { The choice of the picker OnFormPicker showed (one of an older
+      request is ignored). }
+    procedure AnswerFormPicker(constref Answer: TFormPickerAnswer);
+    { Files dropped at (X, Y) of the view's pixels: a file input there
+      takes them (True). }
+    function DropFiles(X, Y: LongInt; const Files: TSelectedFiles): Boolean;
     { Where the viewport is and how big the document is, in device
       pixels, and the viewport's size without the scroll bars: what a
       host needs to scroll the last picture itself while the page is
@@ -624,6 +650,8 @@ type
       selection changing, top-level navigations (AtResponse: after
       redirects) it may take elsewhere (False). }
     property OnPopupMenu: TWebEngineViewMenuEvent read FOnPopupMenu write FOnPopupMenu;
+    { Unset: the view shows the pickers itself (WebView.PickerWindows). }
+    property OnFormPicker: TWebEngineViewPickerEvent read FOnFormPicker write FOnFormPicker;
     property OnReadClipboard: TWebEngineViewClipboardReadEvent read FOnReadClipboard write FOnReadClipboard;
     property OnWriteClipboard: TWebEngineViewTextEvent read FOnWriteClipboard write FOnWriteClipboard;
     property OnSelectionChanged: TWebEngineViewEvent read FOnSelectionChanged write FOnSelectionChanged;
@@ -712,8 +740,8 @@ uses
   Web.Text.FontInstances,
   Web.Layout.AnimationEvents,
   Web.Dom.Focus,
-  Web.Dom.FormControls,
   Web.Dom.InputValues,
+  WebView.PickerWindows,
   WebView.Network,
   WebView.Zoom,
   WebView.Forms,
@@ -760,5 +788,6 @@ end;
 {$I WebView.Engine.Options.inc}
 {$I WebView.Engine.ScreenModes.inc}
 {$I WebView.Engine.Picker.inc}
+{$I WebView.Engine.FormPickers.inc}
 
 end.

@@ -772,6 +772,40 @@ begin
       Result := Result + #$E2#$80#$A2;
 end;
 
+{ A colour input's value fills its content box, a little inside. }
+procedure PaintColorSwatch(var Builder: TBuilder; Box: TLayoutBox; X, Y: Single);
+var
+  Element: TElement;
+  Value: string;
+  Rgb: LongWord;
+  Index: Integer;
+  Entry: PDisplayItem;
+  Inset: Single;
+begin
+  if (Box.Node = nil) or not Box.Node.IsElement then
+    Exit;
+  Element := TElement(Box.Node);
+  if not Element.IsHtmlElement(AtomInput) or (InputType(Element) <> 'color') then
+    Exit;
+  Value := InputValue(Element);
+  if (Length(Value) <> 7) or (Value[1] <> '#') then
+    Exit;
+  Rgb := 0;
+  for Index := 2 to 7 do
+    case Value[Index] of
+      '0'..'9': Rgb := Rgb * 16 + LongWord(Ord(Value[Index]) - Ord('0'));
+      'a'..'f': Rgb := Rgb * 16 + LongWord(Ord(Value[Index]) - Ord('a') + 10);
+    else
+      Exit;
+    end;
+  Inset := 2;
+  if (Box.ContentWidth <= 2 * Inset) or (Box.ContentHeight <= 2 * Inset) then
+    Exit;
+  Entry := Builder.List.Add(diRectangle, X + Box.ContentLeft + Inset, Y + Box.ContentTop + Inset,
+    Box.ContentWidth - 2 * Inset, Box.ContentHeight - 2 * Inset, Box);
+  Entry^.Color := TColor($FF000000 or Rgb);
+end;
+
 procedure PaintReplacedContent(var Builder: TBuilder; Box: TReplacedBox; X, Y: Single);
 var
   ContentX, ContentY, ContentWidth, ContentHeight, DrawWidth, DrawHeight, Ratio: Single;
@@ -901,6 +935,7 @@ begin
   { Collapsing table borders are the table's (PaintCollapsedBorders). }
   if not (bfCollapsedBorders in Box.Flags) then
     PaintBorders(Builder, Box, X, Y, Radii, HasRadii);
+  PaintColorSwatch(Builder, Box, X, Y);
   if Box.Kind = bkReplaced then
     PaintReplacedContent(Builder, TReplacedBox(Box), X, Y);
 end;
