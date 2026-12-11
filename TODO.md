@@ -2777,10 +2777,8 @@ Script bindings (`Web.Bindings*`, `Web.Script*`):
       connecting, DNS and handshakes cannot be cancelled, so a crashed
       renderer can hold up delivery to every other one for up to the
       connect timeout; move that teardown off the IPC thread
-- [ ] TLS: the record layer has no lock of its own; an HTTP/2 reader
-      thread answering a TLS 1.3 KeyUpdate (or sending an alert) while
-      another thread writes under the HTTP/2 write lock can corrupt that
-      connection
+- [x] TLS: the record layer has a write lock of its own (records, alerts
+      and a KeyUpdate's answer with its key switch); TlsTest.Concurrency
 - [x] Web view: what the Firefox 3.6 chrome needs - session history lists,
       going several entries at once and session restore across processes,
       find with wrap and match count and highlight all, Page Info, context

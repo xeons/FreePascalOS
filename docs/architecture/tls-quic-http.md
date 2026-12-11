@@ -125,6 +125,12 @@ alone without; TLS 1.2 suites after them (below); a program may choose
   KeyUpdate moves the read keys on and, when asked, the client answers
   with its own and moves its write keys; post-handshake authentication
   was not offered and is refused.
+- One thread may read while another writes (HTTP/2's reader and its
+  writers): every record sent takes the connection's recursive
+  `WriteLock` (the output buffer, the write keys and their sequence
+  number), and a KeyUpdate's answer and the switch to the new write
+  keys happen under one hold of it. TlsTest's concurrency test reads
+  400 KeyUpdates while a thread writes and opens every record again.
 
 **Resumption** (TLS 1.3 PSK, RFC 8446 sections 2.2 and 4.6.1). With a
 cache key (`TTlsClientOptions.SessionCacheKey`; `TTlsSocketSession`
