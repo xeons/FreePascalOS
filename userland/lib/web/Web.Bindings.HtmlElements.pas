@@ -77,6 +77,7 @@ uses
   Web.Encoding.Utf8,
   Web.Bindings.Context,
   Web.Bindings.FormControls,
+  Web.Bindings.NamedAccess,
   Web.Bindings.Collections,
   Web.Bindings.Reflection,
   Web.Bindings.Style,
@@ -87,12 +88,6 @@ uses
   Web.ScriptEnvironment;
 
 type
-  TFormElementsCollection = class(THtmlCollection)
-  protected
-    function Matches(Element: TElement): Boolean; override;
-    function TraversalRoot: TNode; override;
-  end;
-
   { A fieldset's elements: the listed elements under it. }
   TFieldSetElementsCollection = class(THtmlCollection)
   protected
@@ -105,27 +100,6 @@ type
   public
     Context: TBindingContext;
   end;
-
-{ Listed elements: the form controls and form-associated custom
-  elements. }
-function IsListedElement(Element: TElement): Boolean;
-begin
-  Result := Element.IsHtml and ((Element.LocalNameAtom = AtomButton) or (Element.LocalNameAtom = AtomFieldset) or
-    (Element.LocalNameAtom = AtomInput) or (Element.LocalNameAtom = AtomObject) or
-    (Element.LocalNameAtom = AtomOutput) or (Element.LocalNameAtom = AtomSelect) or
-    (Element.LocalNameAtom = AtomTextarea) or IsFormAssociatedCustomElement(Element));
-end;
-
-function TFormElementsCollection.Matches(Element: TElement): Boolean;
-begin
-  Result := IsListedElement(Element) and not (Element.IsHtmlElement(AtomInput) and (InputType(Element) = 'image')) and
-    (FormOwner(Element) = Root);
-end;
-
-function TFormElementsCollection.TraversalRoot: TNode;
-begin
-  Result := Root.GetRootNode;
-end;
 
 function TFieldSetElementsCollection.Matches(Element: TElement): Boolean;
 begin
@@ -1479,6 +1453,31 @@ begin
     end;
     Node := Node.NextInTree(Root);
   end;
+end;
+
+{ form[index] and form.name (Web.Bindings.NamedAccess). }
+function HTMLFormElement_indexedGetter(var Call: TBindingCall): TJsValue;
+var
+  Controls: TNodeArray;
+  Index: Double;
+begin
+  Controls := FormControls(ThisElement(Call));
+  Index := Call.Number(0);
+  if (Index < 0) or (Index >= Length(Controls)) then
+    Exit(JsNull);
+  Result := Context(Call).WrapNode(Controls[Trunc(Index)]);
+end;
+
+function HTMLFormElement_namedGetter(var Call: TBindingCall): TJsValue;
+begin
+  Result := FormNamedValue(Context(Call), ThisElement(Call), Call.Text(0));
+  if JsIsUndefined(Result) then
+    Result := JsNull;
+end;
+
+function HTMLFormElement_supportedNames(var Call: TBindingCall): TJsValue;
+begin
+  Result := Context(Call).StringArray(FormSupportedNames(ThisElement(Call)));
 end;
 
 function HTMLFormElement_get_length(var Call: TBindingCall): TJsValue;

@@ -50,6 +50,12 @@ interface DOMStringMap {
 
 [Exposed=Window]
 interface HTMLFormControlsCollection : HTMLCollection {
+  getter (RadioNodeList or Element)? namedItem(DOMString name);
+};
+
+[Exposed=Window]
+interface RadioNodeList : NodeList {
+  attribute DOMString value;
 };
 
 [Exposed=Window]

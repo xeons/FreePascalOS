@@ -747,6 +747,28 @@ History and Navigator; TextEncoder and TextDecoder over libweb's decoders
 are libjavascript's (console output goes to the context's
 OnConsoleMessage).
 
+**Named access** (`Web.Bindings.NamedAccess`, `Web.Dom.NamedElements.inc`).
+The document keeps a name map beside its id map: its connected embed,
+form, iframe, img and object elements under their name, and object
+elements (and img elements that have a name) under their id, kept up to
+date as elements connect, disconnect and change their id or name.
+`window.foo` (the named properties object, `Web.Bindings.WindowNames`)
+answers from both maps: any element by id, embed, form, img and object
+by name (an iframe's name is its window, an own property of the
+window). `document.foo` is HTMLDocument's named getter
+([LegacyOverrideBuiltIns], so `<form name=title>` hides document.title,
+as in other browsers; a single iframe gives its window). Several
+elements by one name are a live HTMLCollection. The document wrapper is
+then a legacy platform object that is asked about every property it is
+read for: a 4096-bit filter of the names the document ever had, by the
+hash libjavascript keeps on each key, turns most reads away without a
+call. A form's named getter gives its controls by id or name (a
+RadioNodeList with value for several, also from
+HTMLFormControlsCollection.namedItem), then its img elements, and its
+indexed getter its controls; the form's control list is kept until the
+DOM changes, as script reads form members in bursts. Not done: a form's
+past names map.
+
 **MutationObserver** (`Web.Bindings.MutationObservers`) takes the
 document observer's records: registrations (an observer, a node, the
 options; transient ones for removed nodes of observed subtrees until the

@@ -973,6 +973,7 @@ Atoms, encodings, the DOM, the HTML parser, event loop, fetching, navigation, sc
     - The dispatcher ([in Script bindings](architecture/web-engine.md#script-bindings))
     - Wrappers and lifetime ([in Script bindings](architecture/web-engine.md#script-bindings))
     - Interfaces ([in Script bindings](architecture/web-engine.md#script-bindings))
+    - Named access ([in Script bindings](architecture/web-engine.md#script-bindings))
     - MutationObserver ([in Script bindings](architecture/web-engine.md#script-bindings))
     - Scripts ([in Script bindings](architecture/web-engine.md#script-bindings))
     - Memory pressure ([in Script bindings](architecture/web-engine.md#script-bindings))

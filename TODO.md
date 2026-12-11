@@ -3015,7 +3015,12 @@ Script bindings (`Web.Bindings*`, `Web.Script*`):
       reproduced (KVM and TCG wheel storms with resizes, scroll-bar drags,
       PageDown/End, hovering; host loops); webcontent prints
       "webcontent: input failed: ..." with a back trace to look for
-- [ ] Named access on the Window object (an element's id as a global)
+- [x] Named access on the Window object (an element's id as a global;
+      embed, form, img and object by name, collections for several),
+      the document's (HTMLDocument's named getter, a name map in the DOM)
+      and a form's (its controls by id or name, RadioNodeList, form[i])
+- [ ] A form's past names map (a renamed control stays reachable by its
+      old name)
 - [ ] Margins of blocks inside an inline box collapse with each other
 - [x] Web view: range inputs as sliders (pointer and keys), meters and
       progress bars drawn at their values, pointer events with pointer
