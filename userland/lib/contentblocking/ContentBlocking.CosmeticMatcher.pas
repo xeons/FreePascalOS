@@ -64,6 +64,11 @@ type
 
 { The extended filters of the page whose hostname is Hostname. }
 procedure FiltersForPage(Image: TFilterImage; const Hostname: string; out Filters: TPageFilters);
+{ The same for a frame inside pages of Ancestors (hostnames, nearest
+  first): it also gets the scriptlets filed as "ancestor>>##+js(...)"
+  (uBO's scriptletDB retrieve with request.ancestors). }
+procedure FiltersForPage(Image: TFilterImage; const Hostname: string; const Ancestors: array of string;
+  out Filters: TPageFilters);
 { Every generic selector as a rule hiding it (one rule each: a selector
   the engine rejects drops its rule only), less Excepted. }
 function GenericHidingCss(Image: TFilterImage; const Excepted: TCosmeticStrings): string;
@@ -120,9 +125,29 @@ begin
   end;
 end;
 
+{ An ancestor's keys: its hostname and parent domains and its entity,
+  each followed by ">>". }
+procedure AddAncestorKeys(const Hostname: string; var Keys: TCosmeticStrings);
+var
+  Own: TCosmeticStrings;
+  Index: Integer;
+begin
+  PageKeys(LowerAscii(Hostname), Own);
+  for Index := 0 to High(Own) do
+    if Own[Index] <> '*' then
+      AddString(Keys, Own[Index] + '>>');
+end;
+
 procedure FiltersForPage(Image: TFilterImage; const Hostname: string; out Filters: TPageFilters);
+begin
+  FiltersForPage(Image, Hostname, [], Filters);
+end;
+
+procedure FiltersForPage(Image: TFilterImage; const Hostname: string; const Ancestors: array of string;
+  out Filters: TPageFilters);
 var
   Keys: TCosmeticStrings;
+  FirstAncestorKey: Integer;
   Exceptions, Seen: TStringSet;
   Pass, KeyIndex: Integer;
   Item: Int64;
@@ -134,6 +159,10 @@ begin
   if (Image = nil) or (Image.Header^.CosmeticSlotCount = 0) then
     Exit;
   PageKeys(LowerAscii(Hostname), Keys);
+  FirstAncestorKey := Length(Keys);
+  for KeyIndex := 0 to High(Ancestors) do
+    if Ancestors[KeyIndex] <> '' then
+      AddAncestorKeys(Ancestors[KeyIndex], Keys);
   Exceptions := TStringSet.Create;
   Seen := TStringSet.Create;
   try
@@ -146,6 +175,9 @@ begin
         for Item := 0 to Int64(Items.Count) - 1 do
         begin
           Rec := Image.Cosmetic(Items.Get(Item));
+          { Only scriptlets are filed under an ancestor. }
+          if (KeyIndex >= FirstAncestorKey) and (Rec^.Kind <> CosmeticScriptlet) then
+            Continue;
           Body := Image.Text(Rec^.Body);
           Tag := IntToStr(Rec^.Kind) + ':' + Body;
           if (Rec^.Flags and CosmeticFlagException) <> 0 then

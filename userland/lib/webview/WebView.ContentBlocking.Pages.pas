@@ -147,6 +147,7 @@ uses
   Web.ScriptEnvironment,
   Web.Script.PageScripting,
   ContentBlocking.CosmeticMatcher,
+  ContentBlocking.Hostnames,
   ContentBlocking.Events,
   WebView.ProceduralHiding,
   WebView.ContentBlocking;
@@ -472,17 +473,52 @@ end;
 
 { The URL whose filters a document takes: its own, or (about:blank,
   srcdoc) its parent's. }
-function FilterUrlOf(Context: TBindingContext): string;
+function IsWebUrl(const Url: string): Boolean;
+begin
+  Result := (Copy(Url, 1, 7) = 'http://') or (Copy(Url, 1, 8) = 'https://');
+end;
+
+{ The address filters go by: the document's, or its nearest http(s)
+  ancestor's (about:blank and srcdoc frames); Source is the context
+  that gave it. }
+function FilterUrlOf(Context: TBindingContext; out Source: TBindingContext): string;
 begin
   Result := '';
+  Source := nil;
   while Context <> nil do
   begin
     if Context.Document <> nil then
     begin
       Result := Context.Document.Url;
-      if (Copy(Result, 1, 7) = 'http://') or (Copy(Result, 1, 8) = 'https://') then
+      Source := Context;
+      if IsWebUrl(Result) then
         Exit;
     end;
+    Context := Context.ParentContext;
+  end;
+end;
+
+function FilterUrlOf(Context: TBindingContext): string;
+var
+  Source: TBindingContext;
+begin
+  Result := FilterUrlOf(Context, Source);
+end;
+
+{ The hostnames of the http(s) pages above Source, nearest first (those
+  in this content process). }
+function AncestorHostnamesOf(Source: TBindingContext): TStringArray;
+var
+  Context: TBindingContext;
+begin
+  Result := nil;
+  if Source = nil then
+    Exit;
+  Context := Source.ParentContext;
+  while Context <> nil do
+  begin
+    if (Context.Document <> nil) and IsWebUrl(Context.Document.Url) then
+      Insert(HostnameFromUrl(Context.Document.Url), Result, Length(Result));
     Context := Context.ParentContext;
   end;
 end;
@@ -509,14 +545,15 @@ var
   Code, PageUrl: string;
   Index: Integer;
   Watched: Boolean;
+  Source: TBindingContext;
 begin
   if Assigned(PreviousContextStarted) then
     PreviousContextStarted(Context);
   Blocker := ContentBlocker;
   if (Blocker = nil) or (Context.Document = nil) then
     Exit;
-  PageUrl := FilterUrlOf(Context);
-  if not Blocker.PageFiltersFor(PageUrl, Filters, NoSpecific) then
+  PageUrl := FilterUrlOf(Context, Source);
+  if not Blocker.PageFiltersFor(PageUrl, AncestorHostnamesOf(Source), Filters, NoSpecific) then
     Exit;
   Code := Blocker.ScriptletCodeFor(Filters);
   if Code <> '' then

@@ -146,6 +146,10 @@ type
       off, not http(s), a "$document" exception). NoSpecific: a
       "$specifichide" exception. }
     function PageFiltersFor(const DocumentUrl: string; out Filters: TPageFilters; out NoSpecific: Boolean): Boolean;
+    { The same for a frame inside pages of AncestorHostnames (nearest
+      first), which also bring their "ancestor>>##+js()" scriptlets. }
+    function PageFiltersFor(const DocumentUrl: string; const AncestorHostnames: array of string;
+      out Filters: TPageFilters; out NoSpecific: Boolean): Boolean;
     { Whether a new window or tab for Url, opened by the page at
       OpenerUrl (window.open, a target=_blank link), is blocked:
       "$popup" filters on Url, "$popunder" filters on the opener. }
@@ -554,6 +558,12 @@ end;
 function TContentBlocker.PageFiltersFor(const DocumentUrl: string; out Filters: TPageFilters;
   out NoSpecific: Boolean): Boolean;
 begin
+  Result := PageFiltersFor(DocumentUrl, [], Filters, NoSpecific);
+end;
+
+function TContentBlocker.PageFiltersFor(const DocumentUrl: string; const AncestorHostnames: array of string;
+  out Filters: TPageFilters; out NoSpecific: Boolean): Boolean;
+begin
   Filters := Default(TPageFilters);
   NoSpecific := False;
   Result := False;
@@ -566,7 +576,7 @@ begin
     if (FImage = nil) or DocumentExceptedLocked(DocumentUrl) or FPolicy.IsTrusted(DocumentUrl) then
       Exit;
     NoSpecific := HasExceptionLocked(DocumentUrl, RequestSpecificHide);
-    FiltersForPage(FImage, HostnameFromUrl(DocumentUrl), Filters);
+    FiltersForPage(FImage, HostnameFromUrl(DocumentUrl), AncestorHostnames, Filters);
     { "no-cosmetic-filtering" (uBO's getCosmeticFiltering) leaves the
       scriptlets and HTML filters. }
     if FPolicy.SwitchOn(SwitchNoCosmeticFiltering, HostnameFromUrl(DocumentUrl)) then

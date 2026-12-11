@@ -180,6 +180,29 @@ begin
   end;
 end;
 
+{ "host>>##+js()": the scriptlet runs in the frames inside host's pages. }
+procedure TestAncestorScriptlets;
+var
+  Engine: TTestEngine;
+  Filters: TPageFilters;
+begin
+  Engine := TTestEngine.CreateWith('site.example>>##+js(set-constant, a, 1)'#10 +
+    'site.example>>##+js(set-constant, b, 1)'#10'ads.example#@#+js(set-constant, b, 1)'#10 +
+    'site.example>>##.banner', True, nil);
+  try
+    FiltersForPage(Engine.Image, 'ads.example', [], Filters);
+    Check(Length(Filters.Scriptlets) = 0, 'scriptlet: >> not for a frame elsewhere');
+    FiltersForPage(Engine.Image, 'ads.example', ['www.site.example'], Filters);
+    CheckEquals('set-constant, a, 1', string.Join('|', Filters.Scriptlets),
+      'scriptlet: >> for a frame inside the site (its exception kept)');
+    Check(Length(Filters.Hide) = 0, 'scriptlet: >> brings scriptlets only');
+    FiltersForPage(Engine.Image, 'site.example', [], Filters);
+    Check(Length(Filters.Scriptlets) = 0, 'scriptlet: >> not for the site itself');
+  finally
+    Engine.Free;
+  end;
+end;
+
 { What a page costs the content blocker before its first byte is
   parsed, with the default lists: its extended filters looked up and its
   scriptlets put together. }
@@ -247,6 +270,7 @@ procedure RunScriptletTests(const UboDirectory: string);
 begin
   TestArguments;
   TestPageFilters;
+  TestAncestorScriptlets;
   TestUboScriptlets(UboDirectory);
   MeasurePageCosts;
 end;
