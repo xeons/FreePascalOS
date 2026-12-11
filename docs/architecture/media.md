@@ -342,8 +342,10 @@ VP8, VP9 (profiles 0-3), AV1 (profiles 0-2), Opus, Vorbis, FLAC, MP3
 and PCM. H.264, HEVC, AAC and Theora get "" so pages offer another
 source. A type with no codecs is "maybe", with known ones "probably".
 isTypeSupported (MSE: WebM and MP4 only, no pictures past 2560 x 1440 or
-60 fps, no HDR transfer) answers False until Media Source Extensions
-are in.
+60 fps, no HDR transfer) answers for those codecs; WebM needs a codecs
+parameter, an empty one, video codecs in an audio type and VP8 in MP4
+are refused. addSourceBuffer and changeType also take a WebM or MP4
+type without codecs (the init segment then says which).
 
 **A player.** `TNativeMediaPlayer` runs on threads of its own, none on
 the page thread:
@@ -391,8 +393,49 @@ The poster shows while the show-poster flag is set and the element has
 one; without a poster the first frame shows. An off-screen or hidden
 video (IntersectionObserver, visibilitychange) decodes key frames only
 and converts no frames; drawing it into a canvas converts the latest.
+canvas drawImage(video) and createImageBitmap(video) take the current
+frame once the element has current data (nothing before), tainting the
+canvas for a cross-origin video without CORS
+(`Web.Canvas.ScriptObjects.VideoElementSource`).
+
+**Native controls.** With `controls` a video gets a floating bar (6 px
+in, rounded, dark and translucent: play/pause, the seek track with what
+is buffered, the time, mute and volume, fullscreen; a centre play
+button while paused) and an audio element a 300 x 40 bar; hovered
+buttons take the accent gradient. The geometry is `Web.Media.Controls`,
+the drawing `Web.Paint.MediaControls`, the behaviour
+`platform/79-media-controls.js`; a controls change repaints only the
+element's box.
 Decoders of a page use at most three threads each (`VideoThreadCount`,
 `Av1DecoderThreadCount`).
+
+**Media Source Extensions.** A MediaSource attached to an element is a
+media session whose player reads track buffers instead of a resource:
+
+| unit | does |
+|---|---|
+| `WebMedia.SegmentParsers` | the segment parser loop's base: bytes appended, the init segment's tracks, coded frames (decode and presentation time, duration, key frame, trims; microseconds) |
+| `WebMedia.WebmSegments` | WebM: the EBML header, Info and Tracks make the init segment (a `TMatroskaDemuxer` over them gives the tracks); Clusters of known or unknown size are gathered block by block, and each batch is read by a demuxer over the init segment plus that cluster, so lacing, timestamps and Opus trims are as in file playback |
+| `WebMedia.Mp4Segments` | fragmented MP4: moov opens a `TMp4Demuxer` kept for the stream; each moof with its mdat goes through libmedia's movie fragment reader into the demuxer's track states (`TMp4Demuxer.TrackStates`) |
+| `WebMedia.TrackBuffers` | a track's coded frames in decode order, buffered ranges, removal by presentation range with dependent frames up to the next key frame, eviction (played GOPs first, then far-future ones), the read position |
+| `WebMedia.SourceBuffers` | a SourceBuffer: the init segment received algorithm, coded frame processing (timestampOffset, segments and sequence modes, discontinuities, the append window, frame durations from the next frame when missing, overlaps), remove, abort, the quota (150 MB video, 12 MB audio) |
+| `WebMedia.MediaSources` | the MediaSource: its buffers, duration, endOfStream (the duration becomes the highest end), buffered as the intersection |
+| `WebMedia.SourceReader` | the player's packet source: the first video and audio track buffers, packets by decode time, waiting (not ending) when the data runs out before endOfStream |
+
+The page side is `platform/79-media-source.js` (MediaSource,
+SourceBuffer, SourceBufferList, ManagedMediaSource, ManagedSourceBuffer,
+BufferedChangeEvent) over `Web.Script.NativeMediaSource`; appends are
+parsed when appendBuffer is called and the events follow in order. A
+seek lands on the last frame there is when the reader waits for appends
+(the presenter does not wait for a next frame that cannot come). Not
+yet: changeType switching parsers, audioTracks/videoTracks, MediaSource
+in workers, a MediaSource attached again within the same task (media
+element src changes are seen a task later).
+
+**Memory.** `Web.MemoryPressure` runs `ReleaseMediaMemory` (players let
+go of the pictures they can make again) at most once a second past
+three eighths of the process's limit, and refuses new players past
+seven eighths.
 
 **Tests.** `make web-media-test` (tools/WebMediaTest, not part of make
 test) makes fixtures with the host's ffmpeg (tools/WebMediaTest/make-
@@ -403,7 +446,15 @@ isTypeSupported, the event order up to canplaythrough, resource
 selection over `<source>` (H.264 skipped, a 404 fires error), decode
 errors, every format's size and duration, seeking (twice, with and
 without ranges), the first frame painted in the video's box, and
-playing to the end in real time.
+playing to the end in real time; Media Source Extensions (WebM and
+fragmented MP4 appended whole and in pieces, two SourceBuffers, remove,
+timestampOffset, a parse error, a seek while open), drawImage and
+createImageBitmap of a video, and the native controls painted. It is
+not part of make test: its fixtures come from the host's ffmpeg (VP9,
+VP8, AV1 and Opus encoders the tree does not have). webbrowse and
+wptrun link libwebmedia too (`WebBrowse.Media`), so WPT's media tests
+run on the host: media-source 428 of 702 subtests (H.264/AAC media,
+workers and MSE-for-WebCodecs are most of the rest).
 
 ## Video decoders (libvideo: VP8 and VP9)
 

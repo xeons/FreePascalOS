@@ -3000,31 +3000,48 @@ Script bindings (`Web.Bindings*`, `Web.Script*`):
 - [x] A closed tab's content process is ended by force when it does not end
       within 3 s (a busy page thread); a page's script heap is limited
       (five eighths of the process's memory limit) with an out of memory error
-- [ ] YouTube: video playback (needs Media Source Extensions; the watch page
-      says "Your browser can't play this video"); Google
-      Fonts serves TTF instead of WOFF2 to the engine's user agent (20 MB of
-      YouTube Sans per visit)
+- [ ] YouTube: video playback. Media Source Extensions are in and the
+      watch page plays (AV1 or VP9 in MP4/WebM, Opus) on the host and in
+      the system, picture and sound, but after about 40 s the player
+      tears down ("Something went wrong"): from about 30 s on,
+      googlevideo's videoplayback answers with 123-byte bodies and no
+      more media arrives. Find out why (likely the player's integrity
+      check not completing in the engine; compare with Firefox's
+      requests). In the system (2 GB guest) the rest of the watch page
+      also stays skeletons while the video plays. Google Fonts serves
+      TTF instead of WOFF2 to the engine's user agent (20 MB of YouTube
+      Sans per visit)
 - [x] Media elements play: libwebmedia players (WebM, MP4, Ogg, MP3, FLAC,
       WAV; VP8, VP9, AV1, Opus, Vorbis, FLAC, MP3, PCM) off the page thread,
       frames to the video's box, sound through libaudio with A/V sync on the
       audio clock, ranged HTTP, key frames only out of view;
       `make web-media-test`
+- [x] Native media controls (`controls`): play/pause, seek bar with what
+      is buffered, time, mute and volume, fullscreen, hover and keys
+- [x] canvas drawImage(video) and createImageBitmap(video) (cross-origin
+      tainting kept)
+- [x] Media Source Extensions: MediaSource, SourceBuffer, SourceBufferList,
+      ManagedMediaSource, BufferedChangeEvent; WebM and fragmented MP4
+      segment parsers, track buffers, coded frame processing, remove,
+      eviction; WPT media-source 428 of 702 subtests on the host
+- [x] Memory pressure: `ReleaseMediaMemory` from Web.MemoryPressure, new
+      players refused near the process's memory limit
+- [x] The canplay/playing pair right after play() (sound priming carried
+      across the output's start); a src set right after insertion loads
+      once, not twice
 - [ ] Media elements, still to do:
-  - [ ] Native controls (`controls`): play/pause, seek bar, time, volume,
-        fullscreen, drawn by the painter from `TMediaSession.Controls`
-  - [ ] canvas drawImage(video) and createImageBitmap(video)
-        (`VideoFrameOf` is there; `Web.Canvas.ScriptObjects` still says
-        not ready)
-  - [ ] Media Source Extensions: MediaSource, SourceBuffer (WebM and
-        fMP4 segment parsers, track buffers, remove, eviction),
-        ManagedMediaSource; then YouTube
-  - [ ] Memory pressure: `ReleaseMediaMemory` from Web.MemoryPressure, and
-        refusing new players near the process's memory limit
-  - [ ] A spurious canplay/playing pair right after play() (readiness
-        dips to current data while the audio output starts)
-  - [ ] WPT media-elements tests on the host
+  - [ ] MSE: changeType switching between WebM and MP4 parsers,
+        audioTracks/videoTracks, MediaSource in dedicated workers
+        (MediaSourceHandle), config changes mid-stream (WPT config-change
+        tests time out), a src change seen in the same task (media element
+        src changes are delivered a task later)
+  - [ ] WPT html/semantics/embedded-content/media-elements on the host:
+        go through the failures
   - [ ] Amazon product videos are H.264 MP4: they stay unplayable (no
         royalty-bearing codecs); check the tile shows its poster
+  - [ ] hCaptcha's video tasks (WebM VP9/VP8 tiles): check the widget
+        sets up as in Firefox
+  - [ ] texImage2D(video) once WebGL exists
 - [x] YouTube's front and watch pages against Firefox (compare-sites.py,
       youtube and youtube-watch): censored calc() results (a NaN aspect
       ratio left the primary column NaN px tall), videoWidth/videoHeight,
