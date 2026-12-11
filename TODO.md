@@ -2550,21 +2550,32 @@ Script bindings (`Web.Bindings*`, `Web.Script*`):
       and floats got an indefinite containing height, so a tile's
       `top: -100%` was dropped (block flow passes its definite content
       height to inline content now)
-- [ ] WebAssembly (decoder, validator, interpreter, the JS API):
-      hCaptcha's proof of work (hsw.js) needs WebAssembly.instantiate,
-      so its checkbox cannot complete
+- [x] WebAssembly (decoder, validator, interpreter, the JS API):
+      hCaptcha's proof of work (hsw.js) is instantiated and its checkbox
+      completes (its getcaptcha requests carry the proof; see libwasm)
 - [ ] hCaptcha froze the browser on the OS after clicking the checkbox
       (not reproduced on the host: webbrowse does not route the pointer
       into src frames)
 - [x] webbrowse: pointer input into src frames (hit tested through
       frames as the web view does; events in the frame's coordinates)
-- [ ] hCaptcha's demo (2026-12): clicking the checkbox no longer freezes the
-      browser (QEMU, KVM: still responsive), but the challenge never shows:
-      getcaptcha answers with a challenge (its images and challenge.js load),
-      the challenge iframe's container stays at top -10000px and the widget
-      asks getcaptcha again about every second (api, api2, hcaptcha.com).
-      Next: follow the postMessage traffic between the challenge frame and
-      the page (--preload) to see which step the widget takes as a failure
+- [x] hCaptcha's demo (2026-12): the challenge never showed and the widget
+      asked getcaptcha again about every second. Followed with --preload
+      (postMessage, JSON.parse and caught rejections in the challenge
+      frame) and compared with Firefox: image tasks (image_label_binary)
+      show and work; tasks with `vlas` in their request config
+      (image_label_area_select) load each tile as a video (canPlayType
+      for WebM VP9/VP8, else MP4, then loadedmetadata), and the media
+      element's every source fails as unsupported, so the frame reports
+      challenge-error and asks for another task until it gets an image
+      task or gives up ("Failed to setup task: 0 / 2"). Not a message,
+      origin, geometry or observer difference
+- [ ] Media elements that play: hCaptcha's video tasks need a video
+      element that fetches a WebM (VP8/VP9) or MP4 resource, reports its
+      metadata (videoWidth, videoHeight, duration, loadedmetadata,
+      canPlayType from the registered decoders), plays muted and can be
+      drawn into a canvas (drawImage with the current frame); libmedia's
+      demuxers and libvideo's decoders exist, the web engine's media
+      element (platform/79-media-elements.js) fails every source
 - [x] webbrowse: `location` read before a realm's document is attached
       raised an access violation (seen from `--preload`): the location
       readers take a missing document or navigable as about:blank (not

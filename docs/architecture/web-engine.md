@@ -1124,7 +1124,7 @@ error) over `TScriptEnvironment`:
 | 72-selection | Range.getClientRects and getBoundingClientRect (the layout's line fragments of the text in the range, the boxes of the elements in it: `TScriptLayout.TextRects`); selectionchange, once a task for any number of changes |
 | 74-cssom | CSSStyleSheet.replace (replaceSync, then a settled promise) |
 | 75-observers | IntersectionObserver and ResizeObserver (checked after observe() and every 200 ms while something is observed) |
-| 79-media-elements | the media element API without playback: load() with a source fails as an unsupported one (error event, MediaError 4, NETWORK_NO_SOURCE), play() rejects with NotSupportedError, canPlayType() is "", volume, muted and the rates are kept; TimeRanges are empty; videoWidth and videoHeight are 0 (no metadata) |
+| 79-media-elements | the media element API without playback: load() with a source fails as an unsupported one (error event, MediaError 4, NETWORK_NO_SOURCE), play() rejects with NotSupportedError, canPlayType() is "", volume, muted and the rates are kept; TimeRanges are empty; videoWidth and videoHeight are 0 (no metadata); hCaptcha's video tasks (`vlas`) fail here, and the widget asks for another task until it gets an image one |
 | 80-structured-serialize | StructuredSerializeForStorage and StructuredDeserialize to and from bytes (see "IndexedDB, the Cache API and navigator.storage") |
 | 81-indexeddb-keys | IndexedDB keys as byte strings that sort as keys, key paths, IDBKeyRange |
 | 82-indexeddb-backend | the requests to the storage service and their replies, its notices, tasks that are never clamped |
