@@ -36,6 +36,8 @@
     --dom FILE     the document serialized as HTML ("-": standard output)
     -c             console messages
     -n             network requests (timing, status, protocol, bytes)
+    -b IMAGE       the content blocker with this filter image (a system
+                   disk's build/ARCH/user/filters/default-filters.image)
     --live         each request as it ends, on standard error
     -p             time in each phase (parse, style, layout, paint, script)
     -m             peak memory
@@ -99,8 +101,13 @@ var
   Index: Integer;
   Argument: string;
 
-procedure Usage;
+procedure Usage(const Problem: string = '');
 begin
+  { What was wrong first: an option and its value given as one argument
+    ("-b FILE" quoted, or a shell variable zsh does not split) reads as
+    an unknown option. }
+  if Problem <> '' then
+    WriteLn(StdErr, 'webbrowse: ', Problem);
   WriteLn(StdErr, 'usage: webbrowse [-o OUT.png] [-w W] [-h H] [-s SCALE] [-y Y] [--full] [-l FILE] [--dom FILE] [-c] [-n] [-b FILTER-IMAGE]');
   WriteLn(StdErr, '         [--live] [-p] [-m] [-t SECONDS] [-q MS] [--stall S] [--memory-limit MIB] [--no-script] [--every-frame] [-e JS] [--do STEP]... [-f FONTDIR] [--user-fonts DIR] [-v] URL');
   Halt(2);
@@ -109,7 +116,7 @@ end;
 function NextArgument: string;
 begin
   if Index >= ParamCount then
-    Usage;
+    Usage(ParamStr(Index) + ' needs a value');
   Inc(Index);
   Result := ParamStr(Index);
 end;
@@ -147,9 +154,14 @@ begin
     else if Argument = '-n' then
       Options.ShowNetwork := True
     else if Argument = '-b' then
+    begin
       { The content blocker, with a filter image (a system disk's
         build/ARCH/user/filters/default-filters.image). }
-      StartContentBlocking(NextArgument)
+      Argument := NextArgument;
+      if not FileExists(Argument) then
+        Usage('no filter image "' + Argument + '" (make system-disk builds it)');
+      StartContentBlocking(Argument);
+    end
     else if Argument = '--live' then
       Options.LiveNetwork := True
     else if Argument = '-p' then
@@ -185,7 +197,7 @@ begin
     begin
       Argument := NextArgument;
       if Pos('=', Argument) < 2 then
-        Usage;
+        Usage('--map-host takes DOMAIN=ADDRESS');
       MapHostToAddress(Copy(Argument, 1, Pos('=', Argument) - 1), Copy(Argument, Pos('=', Argument) + 1, MaxInt));
     end
     else if Argument = '--trust-ca' then
@@ -210,15 +222,15 @@ begin
     else if Argument = '-v' then
       Options.Verbose := True
     else if (Argument <> '') and (Argument[1] = '-') then
-      Usage
+      Usage('unknown option "' + Argument + '"')
     else if Options.Url = '' then
       Options.Url := Argument
     else
-      Usage;
+      Usage('a second URL "' + Argument + '" (the first: "' + Options.Url + '")');
     Inc(Index);
   end;
   if Options.Url = '' then
-    Usage;
+    Usage('no URL');
   { JS_GC_STRESS: the script engines collect every 16 KiB (finds values
     the collector does not see). }
   if GetEnvironmentVariable('JS_GC_STRESS') <> '' then
