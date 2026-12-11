@@ -63,6 +63,18 @@ const
     'select { background-color: ButtonFace; border: 2px solid ButtonBorder; padding: 1px 4px; }'#10 +
     'textarea { overflow: auto; font: 13px monospace; padding: 2px; }'#10 +
     'option, optgroup { display: none; }'#10 +
+    { List boxes (Firefox's metrics): the options are rows. }
+    'select:is([multiple], [size]):not([size="0"], [size="1"]) { padding: 1px 0; background-color: Field;'#10 +
+    '  overflow-y: auto; white-space: nowrap; }'#10 +
+    'select:is([multiple], [size]):not([size="0"], [size="1"]) :is(option, optgroup) { display: block; }'#10 +
+    'select:is([multiple], [size]):not([size="0"], [size="1"]) option { padding: 2px 4px; }'#10 +
+    'select:is([multiple], [size]):not([size="0"], [size="1"]) optgroup { font-weight: bold; }'#10 +
+    'select:is([multiple], [size]):not([size="0"], [size="1"]) optgroup::before { content: attr(label);'#10 +
+    '  display: block; padding: 2px 4px; }'#10 +
+    'select:is([multiple], [size]):not([size="0"], [size="1"]) optgroup > option { font-weight: normal;'#10 +
+    '  padding-inline-start: 20px; }'#10 +
+    'select:is([multiple], [size]):not([size="0"], [size="1"]) option:checked { background-color: SelectedItem;'#10 +
+    '  color: SelectedItemText; }'#10 +
     'fieldset { min-inline-size: auto; }'#10 +
     'summary { cursor: default; }'#10 +
     'img { overflow: clip; }'#10 +

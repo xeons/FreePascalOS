@@ -130,7 +130,7 @@ implementation
 
 uses
   SysUtils, Web.Atoms, Css.Keywords, Css.PropertyIds, Css.ComputedValues, Web.Style.NodeData, Web.Layout.Values,
-  Web.Dom.FormControls, Web.Layout.ViewportOverflow, Web.Layout.LineClamp;
+  Web.Dom.FormControls, Web.Layout.ViewportOverflow, Web.Layout.LineClamp, Web.Layout.FormControls;
 
 const
   { Boxes whose children are fixed up for them (FixUp). }
@@ -814,7 +814,7 @@ begin
   if bfListItem in Box.Flags then
     AddMarker(Box, Element);
   AddGeneratedBox(Box, Element, Data^.BeforeStyle, bfBefore);
-  if Element.IsHtmlElement(AtomInput) or Element.IsHtmlElement(AtomSelect) then
+  if Element.IsHtmlElement(AtomInput) or (Element.IsHtmlElement(AtomSelect) and not IsListBoxSelect(Box)) then
     AddControlContent(Box, Element)
   else
     AddChildrenOf(Box, Element);

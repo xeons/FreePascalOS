@@ -736,7 +736,7 @@ begin
         PostWake;
       end
       else if (Control <> nil) and (FormControlOf(Hit.Node) = Control) then
-        ActivateControl(Control)
+        ActivateControl(Control, Hit.Node)
       else if ClickedLink <> nil then
         ActivateClickedLink(ClickedLink, DispositionFor(ButtonLeft, HeldModifiers, ClickedLink), Clicked, ButtonLeft)
       else if Clicked <> nil then

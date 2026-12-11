@@ -452,7 +452,9 @@ begin
   for Index := 0 to High(Options) do
     if ExplicitlySelected(TElement(Options[Index])) then
       Exit(Index);
-  if not Select.HasAttributeAtom(AtomMultiple) then
+  { HTML's selectedness setting algorithm picks the first option only
+    for a drop-down (no multiple, a display size of 1). }
+  if not Select.HasAttributeAtom(AtomMultiple) and (StrToIntDef(Trim(Select.GetAttribute('size')), 1) <= 1) then
     for Index := 0 to High(Options) do
       if not TElement(Options[Index]).HasAttributeAtom(AtomDisabled) then
         Exit(Index);

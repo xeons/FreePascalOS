@@ -60,7 +60,8 @@ implementation
 
 uses
   Css.ComputedStyle, Css.ComputedValues, Css.PropertyIds, Css.Keywords, Web.Layout.Values, Web.Layout.Floats,
-  Web.Layout.Inline, Web.Layout.Dispatch, Web.Layout.Sizing, Web.Layout.LineClamp, Web.Layout.Fieldset, Web.Atoms, Web.Dom;
+  Web.Layout.Inline, Web.Layout.Dispatch, Web.Layout.Sizing, Web.Layout.LineClamp, Web.Layout.Fieldset, Web.Atoms, Web.Dom,
+  Web.Layout.FormControls;
 
 type
   TMarginStrut = record
@@ -495,7 +496,7 @@ begin
   if (Box.Node = nil) or not Box.Node.IsElement or (bfAnonymous in Box.Flags) then
     Exit;
   Element := TElement(Box.Node);
-  Result := Element.IsHtmlElement(AtomButton) or Element.IsHtmlElement(AtomSelect) or
+  Result := Element.IsHtmlElement(AtomButton) or (Element.IsHtmlElement(AtomSelect) and not IsListBoxSelect(Box)) or
     Element.IsHtmlElement(AtomInput);
 end;
 
@@ -582,6 +583,8 @@ begin
     OwnFloats.Free;
   end;
   Box.ContentExtent := ContentHeight;
+  if IsListBoxSelect(Box) then
+    ContentHeight := ListBoxContentHeight(Box, ContentHeight);
   if Box.Kind <> bkViewport then
   begin
     ComputeUsedHeight(Box, Input, ContentHeight);

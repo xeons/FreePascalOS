@@ -78,7 +78,7 @@ implementation
 
 uses
   Math, Web.Dom, Css.ComputedStyle, Css.ComputedValues, Css.PropertyIds, Css.Keywords, Web.Text.FontInstances,
-  Web.Text.Breaking, Web.Layout.Values, Web.Layout.Floats, Web.Layout.Dispatch, Web.Layout.InlinePositioned;
+  Web.Text.Breaking, Web.Layout.Values, Web.Layout.Floats, Web.Layout.Dispatch, Web.Layout.InlinePositioned, Web.Layout.FormControls;
 
 const
   Epsilon = 0.01;
@@ -200,6 +200,10 @@ end;
 
 function AtomicBaseline(Box: TLayoutBox): Single;
 begin
+  { A list box scrolls, yet sits on its first row's baseline (as in
+    Firefox). }
+  if (Box.FirstBaseline >= 0) and IsListBoxSelect(Box) then
+    Exit(Box.Margin[sideTop] + Box.FirstBaseline);
   if (Box.Kind in [bkBlock, bkFlex, bkTable]) and (Box.LastBaseline >= 0) and not (bfClipsOverflow in Box.Flags) then
   begin
     if Box.Kind = bkBlock then

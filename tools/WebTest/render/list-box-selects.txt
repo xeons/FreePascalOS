@@ -1,0 +1,50 @@
+viewport (anonymous) at (0,0) size 800x600
+  block <html> at (0,0) size 800x260
+    block <body> at (8,8) size 784x244
+      block <div> at (8,8) size 784x69
+        line 0 at y 8 height 69 baseline 26
+          text "Text " at (8,11) size 37.45x19
+          atomic <select> at (45.45,8) size 89.45x69
+          text " after" at (134.89,11) size 42.94x19
+        inline-block <select> at (45.45,8) size 89.45x69 scroll 85.45x86
+          block <option> at (47.45,11) size 85.45x21
+            line 0 at y 13 height 17 baseline 26
+              text "Alpha" at (51.45,13) size 37.91x17
+          block <option> at (47.45,32) size 85.45x21
+            line 0 at y 34 height 17 baseline 47
+              text "Beta longer" at (51.45,34) size 77.45x17
+          block <option> at (47.45,53) size 85.45x21
+            line 0 at y 55 height 17 baseline 68
+              text "Gamma" at (51.45,55) size 52.65x17
+          block <option> at (47.45,74) size 85.45x21
+            line 0 at y 76 height 17 baseline 89
+              text "Delta" at (51.45,76) size 35.57x17
+      block <div> at (8,77) size 784x90
+        line 0 at y 77 height 90 baseline 95
+          atomic <select> at (8,77) size 49.91x90
+        inline-block <select> at (8,77) size 49.91x90 scroll 45.91x86
+          block <option> at (10,80) size 45.91x21
+            line 0 at y 82 height 17 baseline 95
+              text "Alpha" at (14,82) size 37.91x17
+          block <option> at (10,101) size 45.91x21
+            line 0 at y 103 height 17 baseline 116
+              text "Beta" at (14,103) size 30.75x17
+      block <div> at (8,167) size 784x62
+        line 0 at y 167 height 62 baseline 191
+          atomic <select> at (8,167) size 69.29x62
+        inline-block <select> at (8,167) size 69.29x62 scroll 65.29x86
+          block <option> at (10,170) size 65.29x28
+            line 0 at y 172 height 24 baseline 191
+              text "One" at (14,172) size 40.72x24
+          block <option> at (10,198) size 65.29x28
+            line 0 at y 200 height 24 baseline 219
+              text "Two" at (14,200) size 37.5x24
+          block <option> at (10,226) size 65.29x28
+            line 0 at y 228 height 24 baseline 247
+              text "Three" at (14,228) size 57.29x24
+      block <div> at (8,229) size 784x23
+        line 0 at y 229 height 23 baseline 245
+          atomic <select> at (8,229) size 63x23
+        inline-block <select> at (8,229) size 63x23
+          line 0 at y 232 height 17 baseline 245
+            text "Drop" at (14,232) size 32.08x17

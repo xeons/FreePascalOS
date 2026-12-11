@@ -51,11 +51,60 @@ function DrawsSelectArrow(Box: TLayoutBox): Boolean;
 { The content width a drop-down select asks for: its widest option's
   text and the arrow. }
 function DropDownSelectWidth(Box: TLayoutBox): Single;
+{ Whether Box is a list box select's own box (multiple, or a size above
+  1): its options are block children, shown size rows at a time. }
+function IsListBoxSelect(Box: TLayoutBox): Boolean;
+{ A list box's content height: its rows (size, 4 when multiple has no
+  size) of the first option's height; ContentHeight is all of them. }
+function ListBoxContentHeight(Box: TLayoutBox; ContentHeight: Single): Single;
 
 implementation
 
 uses
-  SysUtils, Math, Web.Dom, Web.Atoms, Web.Dom.FormControls, Css.PropertyIds, Css.Keywords, Web.Text.FontInstances;
+  SysUtils, Math, Web.Dom, Web.Atoms, Web.Dom.FormControls, Css.PropertyIds, Css.Keywords, Web.Text.FontInstances,
+  Web.Layout.Values;
+
+function IsSelectElementBox(Box: TLayoutBox): Boolean;
+begin
+  Result := (Box.Node <> nil) and Box.Node.IsElement and not (bfAnonymous in Box.Flags) and (Box.Kind <> bkText) and
+    TElement(Box.Node).IsHtmlElement(AtomSelect);
+end;
+
+function IsListBoxSelect(Box: TLayoutBox): Boolean;
+begin
+  Result := IsSelectElementBox(Box) and not IsDropDownSelect(Box);
+end;
+
+function ListBoxRows(Element: TElement): Integer;
+begin
+  Result := StrToIntDef(Trim(Element.GetAttribute('size')), 0);
+  if Result <= 1 then
+    Result := 4;
+end;
+
+{ The first option's border box height (an option inside an optgroup
+  too), or a line and the options' padding when there is none. }
+function ListBoxRowHeight(Box: TLayoutBox): Single;
+var
+  Child: TLayoutBox;
+begin
+  Child := Box.FirstChild;
+  while Child <> nil do
+  begin
+    if (Child.Node <> nil) and Child.Node.IsElement and TElement(Child.Node).IsHtmlElement(AtomOption) then
+      Exit(Child.Height);
+    if (Child.Node <> nil) and Child.Node.IsElement and TElement(Child.Node).IsHtmlElement(AtomOptgroup) and
+      (Child.FirstChild <> nil) and (Child.FirstChild.NextSibling <> nil) then
+      Exit(Child.FirstChild.NextSibling.Height);
+    Child := Child.NextSibling;
+  end;
+  Result := Round(UsedLineHeight(Box.Style)) + 4;
+end;
+
+function ListBoxContentHeight(Box: TLayoutBox; ContentHeight: Single): Single;
+begin
+  Result := ListBoxRows(TElement(Box.Node)) * ListBoxRowHeight(Box);
+end;
 
 function IsDropDownSelect(Box: TLayoutBox): Boolean;
 var
