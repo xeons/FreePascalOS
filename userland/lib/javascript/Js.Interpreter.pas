@@ -2059,6 +2059,8 @@ begin
 ReloadFrame:
   Frame := @FFrames^[FrameIndex];
   CodeObject := Frame^.Code;
+  if (CodeObject.Caches = nil) and (CodeObject.CacheCount > 0) then
+    Heap.Account(CodeObject.AllocateCaches);
   Code := @CodeObject.Instructions[0];
   Regs := @FStack[Frame^.Base];
   Constants := @CodeObject.Constants[0];

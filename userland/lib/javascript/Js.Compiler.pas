@@ -1084,8 +1084,7 @@ begin
     Code.Instructions := Compiled.Instructions;
     Code.Constants := Compiled.Constants;
     Code.Functions := Compiled.Functions;
-    Code.Caches := Compiled.Caches;
-    Compiled.Caches := nil;
+    Code.CacheCount := Compiled.CacheCount;
     Code.Handlers := Compiled.Handlers;
     Code.Lines := Compiled.Lines;
     Code.RegisterCount := Compiled.RegisterCount;

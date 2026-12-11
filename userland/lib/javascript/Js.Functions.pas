@@ -170,7 +170,10 @@ type
     Instructions: array of LongInt;
     Constants: TJsValueList;
     Functions: array of TJsCode;
+    { The property caches, made when the code first runs (most of a
+      page's functions never do): CacheCount of them. }
     Caches: array of TJsPropertyCache;
+    CacheCount: Integer;
     Handlers: array of TJsHandler;
     Lines: array of TJsLineEntry;
     Name: TJsString;
@@ -199,6 +202,8 @@ type
     procedure Trace(Tracer: TJsTracer); override;
     function MemorySize: SizeInt; override;
     function LineAt(PC: Integer; out Column: Integer): Integer;
+    { Makes the caches; returns the bytes they take. }
+    function AllocateCaches: SizeInt;
   end;
 
   TJsEnvironment = class(TJsCell)
@@ -530,6 +535,14 @@ begin
   Result := InstanceSize + System.Length(Instructions) * 4 + System.Length(Constants) * 8 +
     System.Length(Functions) * 8 + System.Length(Caches) * SizeOf(TJsPropertyCache) +
     System.Length(Handlers) * SizeOf(TJsHandler) + System.Length(Lines) * SizeOf(TJsLineEntry);
+end;
+
+function TJsCode.AllocateCaches: SizeInt;
+begin
+  SetLength(Caches, CacheCount);
+  Result := CacheCount * SizeOf(TJsPropertyCache);
+  if CacheCount > 0 then
+    FillChar(Caches[0], Result, 0);
 end;
 
 function TJsCode.LineAt(PC: Integer; out Column: Integer): Integer;
