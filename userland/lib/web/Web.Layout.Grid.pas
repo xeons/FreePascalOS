@@ -227,6 +227,39 @@ begin
       AddLineName(Names, Line, Value.Items[Index].Text);
 end;
 
+{ What the tracks of a template other than its auto repetition take,
+  with a gap after each. }
+function OtherTracksSize(List: TCssValue; Available, Gap: Single): Single;
+var
+  Index, Part, Times: Integer;
+  Item, Inner: TCssValue;
+begin
+  Result := 0;
+  for Index := 0 to List.Count - 1 do
+  begin
+    Item := List.Items[Index];
+    if IsLineNames(Item) then
+      Continue;
+    if (Item.Kind = vkFunction) and (Item.Text = 'repeat') and (Item.Count >= 2) then
+    begin
+      if Item.Items[0].Kind = vkKeyword then
+        Continue;
+      Times := Max(1, Round(Item.Items[0].Number));
+      Inner := Item.Items[1];
+      if Inner.Kind = vkList then
+      begin
+        for Part := 0 to Inner.Count - 1 do
+          if not IsLineNames(Inner.Items[Part]) then
+            Result := Result + Times * (RepetitionSize(SizeFromValue(Inner.Items[Part], Available)) + Gap);
+      end
+      else
+        Result := Result + Times * (RepetitionSize(SizeFromValue(Inner, Available)) + Gap);
+    end
+    else
+      Result := Result + RepetitionSize(SizeFromValue(Item, Available)) + Gap;
+  end;
+end;
+
 procedure ExpandTracks(Template: PCssComputedValue; Available, Gap: Single; var Tracks: TTrackArray;
   var Names: TGridLineNames);
 var
@@ -291,12 +324,13 @@ begin
       AutoRepeat := Item.Items[0].Kind = vkKeyword;
       if AutoRepeat then
       begin
-        { As many as fit in the available size (at least one). }
+        { As many as fit in the available size beside the other tracks
+          (at least one). }
         Used := 0;
         for Part := 0 to High(Pattern) do
           Used := Used + Max(RepetitionSize(Pattern[Part]), 1) + Gap;
         if (Available > 0) and (Used > 0) then
-          Count := Max(1, Floor((Available + Gap) / Used))
+          Count := Max(1, Floor((Available - OtherTracksSize(List, Available, Gap) + Gap) / Used))
         else
           Count := 1;
       end
@@ -557,6 +591,33 @@ begin
       for Track := Starts[Item] to Ends[Item] - 1 do
         if IsIntrinsic(Tracks[Track].Size.MinKind) then
           Tracks[Track].Base := Tracks[Track].Base + Extra;
+    end;
+  end;
+  { And their max-content contributions raise the growth limits of the
+    tracks with an intrinsic maximum (an infinite limit counted as the
+    base size). }
+  for Item := 0 to High(Starts) do
+  begin
+    if Ends[Item] - Starts[Item] <= 1 then
+      Continue;
+    Have := Gap * (Ends[Item] - Starts[Item] - 1);
+    Count := 0;
+    for Track := Starts[Item] to Ends[Item] - 1 do
+    begin
+      if Tracks[Track].Limit >= 0 then
+        Have := Have + Max(Tracks[Track].Limit, Tracks[Track].Base)
+      else
+        Have := Have + Tracks[Track].Base;
+      if IsIntrinsic(Tracks[Track].Size.MaxKind) then
+        Inc(Count);
+    end;
+    Need := MaxSizes[Item];
+    if (Need > Have) and (Count > 0) then
+    begin
+      Extra := (Need - Have) / Count;
+      for Track := Starts[Item] to Ends[Item] - 1 do
+        if IsIntrinsic(Tracks[Track].Size.MaxKind) then
+          Tracks[Track].Limit := Max(Tracks[Track].Limit, Tracks[Track].Base) + Extra;
     end;
   end;
   for Index := 0 to High(Tracks) do
