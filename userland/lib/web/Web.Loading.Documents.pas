@@ -36,6 +36,9 @@
   - Plain text (text/plain and the text-like types): a <pre> that the
     decoded text is appended to as it comes. Images: an <img> of the
     document's URL in an otherwise empty document.
+  - Feeds (RSS and Atom, by type or sniffed by the fetcher): the bytes
+    are kept, then read as a feed and its preview page parsed as the
+    HTML document (Web.Feeds.Preview).
   - The end: readyState "interactive", the deferred scripts in order,
     DOMContentLoaded (a task), then, once nothing delays the load event
     (style sheets, images, fonts, scripts) and no async or in-order
@@ -87,7 +90,9 @@ type
   TDocumentLoader = class;
   PUrlOrigin = ^TUrlOrigin;
 
-  TDocumentContentKind = (ContentHtml, ContentText, ContentImage, ContentPrepared, ContentXml);
+  { ContentFeed: an RSS or Atom feed, shown as its preview page (an HTML
+    document made from the feed once it is all here). }
+  TDocumentContentKind = (ContentHtml, ContentText, ContentImage, ContentPrepared, ContentXml, ContentFeed);
 
   TTitleChangedEvent = procedure(Loader: TDocumentLoader; const Title: string) of object;
   TLoaderEvent = procedure(Loader: TDocumentLoader) of object;
@@ -167,6 +172,7 @@ type
     procedure AppendTextContent(Bytes: PByte; Count: SizeInt; Flush: Boolean);
     procedure BuildTextDocument;
     procedure BuildXmlDocument;
+    procedure BuildFeedDocument;
     procedure RunXmlParser;
     function XmlScriptEnded(Script: TElement): Boolean;
     procedure BuildImageDocument;
@@ -241,6 +247,7 @@ uses
   Web.EventLoop.Tasks,
   Web.Encoding.Sniffing,
   Web.Encoding.DecoderFactory,
+  Web.Feeds.Preview,
   Web.Fetch.ReferrerPolicy,
   Web.Fetch.ContentSecurityPolicy,
   Web.Navigation.Events,
@@ -459,7 +466,23 @@ begin
       BuildImageDocument;
     ContentXml:
       FDocument.IsXmlDocumentObject := True;
+    ContentFeed:
+      FDocument.ContentType := 'text/html';
   end;
+end;
+
+{ The feed's preview page, parsed as an HTML document of its own. }
+procedure TDocumentLoader.BuildFeedDocument;
+var
+  Html: string;
+begin
+  Html := FeedPageHtml(FXmlBytes, FTransportCharset, DocumentUrl);
+  FXmlBytes := '';
+  BeginContent(ContentHtml, 'utf-8');
+  ParserCall(PByte(PChar(Html)), Length(Html), False, False);
+  ParserCall(nil, 0, True, False);
+  CheckRestart;
+  CheckParserEnded;
 end;
 
 { The XML document from its bytes (the byte order mark, else the
@@ -635,7 +658,7 @@ begin
   case FContentKind of
     ContentText:
       AppendTextContent(Data, Count, False);
-    ContentXml:
+    ContentXml, ContentFeed:
       begin
         SetString(Chunk, PChar(Data), Count);
         FXmlBytes := FXmlBytes + Chunk;
@@ -708,6 +731,8 @@ begin
       end;
     ContentXml:
       BuildXmlDocument;
+    ContentFeed:
+      BuildFeedDocument;
   else
     TheEnd;
   end;

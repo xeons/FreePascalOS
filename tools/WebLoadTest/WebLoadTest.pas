@@ -43,6 +43,7 @@ uses
   WebLoadTest.Frames,
   WebLoadTest.LazyFrames,
   WebLoadTest.FileSubmission,
+  WebLoadTest.Feeds,
   WebLoadTest.BrowserFeatures,
   WebLoadTest.Workers,
   WebLoadTest.Security,
@@ -100,6 +101,7 @@ begin
   RunFrameTests;
   RunLazyFrameTests;
   RunFileSubmissionTests;
+  RunFeedTests;
   RunEditingTests;
   RunPointerTests;
   RunBrowserFeatureTests;

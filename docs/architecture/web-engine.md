@@ -440,6 +440,21 @@ URL, settings and the load event delay count that every loader shares):
   parses the kept bytes again in the new encoding (`Restarts`,
   `OnRestarted`). text/plain and the text-like types become a `<pre>`
   the decoded text is appended to; images an image document.
+- **Feeds** (`Web.Feeds.*`): a top-level document of type
+  application/rss+xml, application/atom+xml or application/rdf+xml, or
+  of text/xml or application/xml whose first element (after the prolog)
+  is `<rss>`, Atom's `<feed>` or RSS 1.0's `<rdf:RDF>` (the fetcher
+  sniffs it, as Firefox does, unless nosniff), is shown as a preview
+  page instead of an XML tree (`ContentFeed`): the bytes are kept, then
+  decoded (a byte order mark, the transport charset, the XML
+  declaration's encoding, UTF-8), parsed as XML apart from the page and
+  read (`Web.Feeds.Model`: RSS 0.9x/2.0, RSS 1.0, Atom 1.0; titles,
+  links resolved against the feed with only http and https kept, dates,
+  authors, summaries as plain text with the markup and scripts dropped),
+  and `Web.Feeds.Preview` writes the HTML page that is parsed as the
+  document: a box saying what a feed is, the feed's title and
+  description, each item. Everything from the feed is escaped text and
+  the page has no scripts. A feed in a frame stays XML.
 - The end: readyState interactive (readystatechange), the deferred
   scripts, DOMContentLoaded (bubbling to the window), then, once
   nothing delays the load event and no async or in-order script waits,
