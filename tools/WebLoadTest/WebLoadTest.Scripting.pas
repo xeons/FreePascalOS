@@ -248,6 +248,187 @@ begin
   end;
 end;
 
+{ Synchronous XMLHttpRequest: send() returns with the response, the
+  nested pump runs neither the page's timer nor another fetch's events
+  meanwhile, a document may not give a synchronous request a response
+  type, and a CORS failure throws a NetworkError. }
+{ A frame's document its parent writes anew after it loaded: an import
+  map and module scripts in the written markup are the document's. }
+procedure CheckOpenedDocumentModules;
+var
+  Environment: TTestEnvironment;
+  Conditions: TFetchConditions;
+  Sink: TNullResourceSink;
+  Navigable: TNavigable;
+  Executor: TPageScriptExecutor;
+  Text: string;
+begin
+  Environment := TTestEnvironment.Create;
+  Conditions := TFetchConditions.Create;
+  Sink := TNullResourceSink.Create;
+  Navigable := TNavigable.Create(Environment.Fetcher, Sink, DefaultLoadingSettings);
+  Executor := TPageScriptExecutor.Create(Navigable);
+  Executor.OnConsoleMessage := @Conditions.ConsoleMessage;
+  Navigable.Executor := Executor;
+  Conditions.Navigable := Navigable;
+  try
+    Environment.Site.AddRoute('s.test/page.html', 200, 'Content-Type: text/html',
+      '<!DOCTYPE html><p id="out">x</p><script>const log = [];' +
+      'window.addEventListener("message", function (e) { log.push(e.data);' +
+      ' if (log.length === 2) document.getElementById("out").textContent = log.join("|") + "|done"; });' +
+      'const frame = document.createElement("iframe"); frame.src = "/blank.html";' +
+      'frame.addEventListener("load", function () { frame.contentDocument.write(' +
+      '''<base href="https://s.test/sub/"><script>window.classic = "c";<\/script><script type="importmap">{"imports": {"lib": "/lib.js"}}<\/script>'' +' +
+      '''<script type="module">import { word } from "lib"; parent.postMessage("static " + word + " " + window.classic, "*");'' +' +
+      '''<\/script><script type="module">import("lib").then(m => parent.postMessage("dynamic " + m.word + " " + import.meta.url + " " + import.meta.resolve("./x.js"), "*"));<\/script>'');' +
+      ' frame.contentDocument.close(); }, { once: true }); document.body.appendChild(frame);</script>');
+    Environment.Site.AddRoute('s.test/blank.html', 200, 'Content-Type: text/html', '<!DOCTYPE html><title>blank</title>');
+    Environment.Site.AddRoute('s.test/lib.js', 200, 'Content-Type: text/javascript', 'export const word = "mapped";');
+    Navigable.NavigateTo('https://s.test/page.html');
+    Environment.RunUntil(@Conditions.Done, 10000);
+    if Navigable.ActiveDocument.GetElementById('out') <> nil then
+      Text := Navigable.ActiveDocument.GetElementById('out').TextContent
+    else
+      Text := '';
+    Check((Pos('static mapped c', Text) > 0) and (Pos('dynamic mapped https://s.test/sub/ https://s.test/sub/x.js', Text) > 0) and (Pos('|done', Text) > 0),
+      'document.open: the written document''s import map and module scripts, inline ones at its base URL (' + Text + ' ' +
+      Trim(Conditions.Console) + ')');
+  finally
+    Navigable.Free;
+    Executor.Free;
+    Sink.Free;
+    Conditions.Free;
+    Environment.Free;
+  end;
+end;
+
+{ Module scripts and import maps: a module served as text/plain fires
+  error; one that throws is reported, then fires load, and the load event
+  waits for it; one whose top-level await never settles fires load and
+  does not hold the document's; an import map's integrity entry blocks a module whose
+  bytes differ; a later map does not change a specifier already resolved. }
+procedure CheckModuleScriptEvents;
+var
+  Environment: TTestEnvironment;
+  Conditions: TFetchConditions;
+  Sink: TNullResourceSink;
+  Navigable: TNavigable;
+  Executor: TPageScriptExecutor;
+  Text: string;
+begin
+  Environment := TTestEnvironment.Create;
+  Conditions := TFetchConditions.Create;
+  Sink := TNullResourceSink.Create;
+  Navigable := TNavigable.Create(Environment.Fetcher, Sink, DefaultLoadingSettings);
+  Executor := TPageScriptExecutor.Create(Navigable);
+  Executor.OnConsoleMessage := @Conditions.ConsoleMessage;
+  Navigable.Executor := Executor;
+  Conditions.Navigable := Navigable;
+  try
+    Environment.Site.AddRoute('s.test/page.html', 200, 'Content-Type: text/html',
+      '<!DOCTYPE html><p id="out">x</p><script>const log = [];' +
+      'window.onerror = function (message) { log.push("onerror"); };' +
+      'window.onload = function () { log.push("window load"); (async function () {' +
+      ' try { await import("bad"); log.push("bad loaded"); } catch (e) { log.push("bad " + e.name); }' +
+      ' const map = document.createElement("script"); map.type = "importmap";' +
+      ' map.textContent = ''{"imports": {"lib": "/other.js"}}''; document.head.appendChild(map);' +
+      ' log.push("lib " + (await import("lib")).word);' +
+      ' document.getElementById("out").textContent = log.join("|") + "|done"; })(); };</script>' +
+      '<script type="importmap">{"imports": {"lib": "/lib.js", "bad": "/bad.js"},' +
+      ' "integrity": {"/bad.js": "sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="}}</script>' +
+      '<script type="module" src="/plain.js" onerror="log.push(''plain error'')" onload="log.push(''plain load'')"></script>' +
+      '<script type="module" src="/throws.js" onerror="log.push(''throws error'')" onload="log.push(''throws load'')">' +
+      '</script><script type="module">import "lib"; log.push("inline");</script>' +
+      '<script type="module" src="/hang.js" onload="log.push(''hang load'')"></script>');
+    Environment.Site.AddRoute('s.test/plain.js', 200, 'Content-Type: text/plain', 'log.push("plain ran");');
+    Environment.Site.AddRoute('s.test/throws.js', 200, 'Content-Type: text/javascript',
+      'import "lib"; log.push("throws ran"); throw new Error("x");');
+    Environment.Site.AddRoute('s.test/lib.js', 200, 'Content-Type: text/javascript', 'export const word = "lib";');
+    Environment.Site.AddRoute('s.test/bad.js', 200, 'Content-Type: text/javascript', 'export const word = "bad";');
+    Environment.Site.AddRoute('s.test/hang.js', 200, 'Content-Type: text/javascript',
+      'log.push("hang ran"); await new Promise(function () {});');
+    Environment.Site.AddRoute('s.test/other.js', 200, 'Content-Type: text/javascript', 'export const word = "other";');
+    Navigable.NavigateTo('https://s.test/page.html');
+    Environment.RunUntil(@Conditions.Done, 10000);
+    if Navigable.ActiveDocument.GetElementById('out') <> nil then
+      Text := Navigable.ActiveDocument.GetElementById('out').TextContent
+    else
+      Text := '';
+    Check((Pos('plain error', Text) > 0) and (Pos('plain ran', Text) = 0) and
+      (Pos('throws ran', Text) > 0) and (Pos('throws ran', Text) < Pos('onerror', Text)) and
+      (Pos('onerror', Text) < Pos('throws load', Text)) and (Pos('inline', Text) > 0) and
+      (Pos('window load|bad TypeError|lib lib|done', Text) > 0) and
+      (Pos('window load', Text) > Pos('throws load', Text)) and (Pos('hang load', Text) > 0) and
+      (Pos('window load', Text) > Pos('hang load', Text)),
+      'module scripts: MIME check, events after the graph ran, import map integrity and resolved set (' + Text +
+      ' ' + Trim(Conditions.Console) + ')');
+  finally
+    Navigable.Free;
+    Executor.Free;
+    Sink.Free;
+    Conditions.Free;
+    Environment.Free;
+  end;
+end;
+
+procedure CheckSynchronousRequests;
+var
+  Environment: TTestEnvironment;
+  Conditions: TFetchConditions;
+  Sink: TNullResourceSink;
+  Navigable: TNavigable;
+  Executor: TPageScriptExecutor;
+  Text: string;
+begin
+  Environment := TTestEnvironment.Create;
+  Conditions := TFetchConditions.Create;
+  Sink := TNullResourceSink.Create;
+  Navigable := TNavigable.Create(Environment.Fetcher, Sink, DefaultLoadingSettings);
+  Executor := TPageScriptExecutor.Create(Navigable);
+  Executor.OnConsoleMessage := @Conditions.ConsoleMessage;
+  Navigable.Executor := Executor;
+  Conditions.Navigable := Navigable;
+  try
+    Environment.Site.AddRoute('s.test/page.html', 200, 'Content-Type: text/html',
+      '<!DOCTYPE html><p id="out">x</p><script>var log = [];' +
+      'setTimeout(function () { log.push("timer"); }, 0);' +
+      'var a = new XMLHttpRequest(); a.open("GET", "/other.txt"); a.onload = function () { log.push("async"); };' +
+      ' a.send();' +
+      'var x = new XMLHttpRequest(); x.onreadystatechange = function () { log.push("rs" + x.readyState); };' +
+      'x.onloadstart = function () { log.push("loadstart"); }; x.onprogress = function () { log.push("progress"); };' +
+      'x.onload = function () { log.push("load"); };' +
+      'x.open("GET", "/data.txt", false); x.send();' +
+      'log.push("sync " + x.status + " " + x.responseText + " " + x.getResponseHeader("x-tag"));' +
+      'x.onreadystatechange = null;' +
+      'x.open("GET", "/data.txt", false); try { x.responseType = "json"; } catch (e) { log.push(e.name); }' +
+      'var y = new XMLHttpRequest(); y.open("GET", "https://other.test/closed.txt", false);' +
+      'try { y.send(); log.push("sent"); } catch (e) { log.push(e.name + " " + y.readyState); }' +
+      'setTimeout(function () { document.getElementById("out").textContent = log.join("|") + "|done"; }, 100);' +
+      '</script>');
+    Environment.Site.AddRoute('s.test/data.txt', 200, 'Content-Type: text/plain|X-Tag: t', 'hello');
+    Environment.Site.AddRoute('s.test/other.txt', 200, 'Content-Type: text/plain', 'other');
+    Environment.Site.AddRoute('other.test/closed.txt', 200, 'Content-Type: text/plain', 'closed');
+    Navigable.NavigateTo('https://s.test/page.html');
+    Check(Environment.RunUntil(@Conditions.Done), 'synchronous XHR: the page finished (' +
+      Trim(Conditions.Console) + ')');
+    if Navigable.ActiveDocument.GetElementById('out') <> nil then
+      Text := Navigable.ActiveDocument.GetElementById('out').TextContent
+    else
+      Text := '';
+    Check(Pos('rs1|rs4|load|sync 200 hello t|InvalidAccessError|NetworkError 4|', Text) = 1,
+      'synchronous XHR: the response at once, only readystatechange 4 and load, errors thrown (' + Text + ')');
+    Check((Pos('|timer|', Text) > 0) and (Pos('|async|', Text) > 0) and
+      (Pos('NetworkError 4|', Text) < Pos('|timer|', Text)),
+      'synchronous XHR: the timer and the other request wait for the script (' + Text + ')');
+  finally
+    Navigable.Free;
+    Executor.Free;
+    Sink.Free;
+    Conditions.Free;
+    Environment.Free;
+  end;
+end;
+
 { Script-made scripts: "force async" makes them async until async is
   set or the async attribute added (the parser's are not); an external
   script that writes after parsing (here one inserted with async false,
@@ -941,6 +1122,9 @@ begin
   CheckDetachedImages;
   CheckScriptedPage;
   CheckScriptFetches;
+  CheckSynchronousRequests;
+  CheckOpenedDocumentModules;
+  CheckModuleScriptEvents;
   CheckScriptInsertedAsync;
   CheckWrittenScripts;
   CheckImportMaps;

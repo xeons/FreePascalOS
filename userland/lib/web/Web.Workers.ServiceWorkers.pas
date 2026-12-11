@@ -154,6 +154,7 @@ uses
   Web.EventLoop.Tasks,
   Web.Fetch.Requests,
   Web.Fetch.Fetcher,
+  Web.Fetch.Jobs,
   Web.Fetch.MimeTypes,
   Web.Fetch.ServiceWorkerHook,
   Web.Fetch.ReferrerPolicy,
@@ -227,10 +228,9 @@ type
     IsNavigation: Boolean;
   end;
 
-  TFetchCompletion = class
+  TFetchCompletion = class(TFetchJobTaskData)
   public
     Fetcher: TFetcher;
-    JobId: QWord;
     Kind: TFetchAnswerKind;
     Response: TFetchResponse;
     Body: string;

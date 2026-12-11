@@ -47,7 +47,10 @@
   - FontLoaded: an @font-face source fetched (the bytes as they came:
     TrueType, OpenType, WOFF, WOFF2); FontFailed: none of its sources
     could be loaded. FontFormatSupported says which format() hints are
-    worth fetching.
+    worth fetching. DefersFontFace: a sink that lays text out may take a
+    face to start (Start) when text first uses it, instead of the
+    loader fetching every face at once; DeferredFontFaceGone: the face
+    went before it started.
   - MediaEnvironment: the viewport, device pixel ratio and preferences
     for link media, sizes and srcset.
 
@@ -70,6 +73,9 @@ uses
   Web.Dom;
 
 type
+  { Starts a deferred @font-face load (DefersFontFace). }
+  TDeferredFontStart = procedure of object;
+
   TLoadedImageInfo = record
     { CSS pixels: the image's pixel size divided by its density. }
     NaturalWidth: Double;
@@ -105,6 +111,9 @@ type
     procedure FontFailed(Rule: TCssFontFaceRule; const Family: string); virtual; abstract;
     { format() hints worth fetching ('' when the source gave none). }
     function FontFormatSupported(const Format: string): Boolean; virtual;
+    function DefersFontFace(Rule: TCssFontFaceRule; const Family: string; Face: TObject;
+      Start: TDeferredFontStart): Boolean; virtual;
+    procedure DeferredFontFaceGone(Face: TObject); virtual;
     function MediaEnvironment: TCssMediaEnvironment; virtual;
     { The sink for a child navigable (an iframe's) of the navigable this
       sink serves (the caller owns it): a null sink unless the sink
@@ -158,6 +167,16 @@ end;
 function TResourceSink.NavigableObserver: TObject;
 begin
   Result := nil;
+end;
+
+function TResourceSink.DefersFontFace(Rule: TCssFontFaceRule; const Family: string; Face: TObject;
+  Start: TDeferredFontStart): Boolean;
+begin
+  Result := False;
+end;
+
+procedure TResourceSink.DeferredFontFaceGone(Face: TObject);
+begin
 end;
 
 function TResourceSink.FontFormatSupported(const Format: string): Boolean;

@@ -233,6 +233,11 @@ type
     { The same, with the promises themselves (Promises[I] was rejected
       with Result[I]). }
     function TakeUnhandledRejectedPromises(out Promises: TJsValueList): TJsValueList;
+    { Rejected promises that got their first handler after leaving the
+      unhandled list (each once), for HTML's rejectionhandled event. }
+    function TakeLateHandledRejections: TJsValueList;
+    { A promise's [[PromiseIsHandled]]; False for anything else. }
+    function PromiseIsHandled(const Value: TJsValue): Boolean;
 
     function GlobalObject: TJsObject;
     function NewObject: TJsObject;
@@ -287,6 +292,14 @@ type
       or a top-level await has not finished); raises EJsError for a
       syntax error or when the evaluation failed already. }
     function EvaluateModule(const Source, Key: string): TJsValue;
+    { The same, but never raising: the promise of the evaluation, rejected
+      with the syntax error when Source does not parse (a host settles
+      its script's events from it). }
+    function StartModule(const Source, Key: string): TJsValue; overload;
+    { The same; Started settles once the evaluation started (the graph
+      loaded and the module's synchronous part ran), rejected when it
+      could not; a top-level await does not hold it. }
+    function StartModule(const Source, Key: string; out Started: TJsValue): TJsValue; overload;
     { import(Specifier) as from the module ReferrerKey: a promise for the
       namespace (settled by RunJobs once the graph is fetched). }
     function ImportModule(const Specifier: string; const ReferrerKey: string = ''): TJsValue;
@@ -709,6 +722,23 @@ begin
   Result := TakeUnhandledRejections;
 end;
 
+function TJsEngine.TakeLateHandledRejections: TJsValueList;
+begin
+  Result := FRealm.LateHandledRejections;
+  FRealm.LateHandledRejections := nil;
+end;
+
+function TJsEngine.PromiseIsHandled(const Value: TJsValue): Boolean;
+var
+  Item: TJsObject;
+begin
+  Result := False;
+  if not JsIsObject(Value) then
+    Exit;
+  Item := JsAsObject(Value);
+  Result := (Item is TJsPromise) and TJsPromise(Item).IsHandled;
+end;
+
 function TJsEngine.TakeUnhandledRejections: TJsValueList;
 var
   Index: Integer;
@@ -942,6 +972,41 @@ begin
       RaiseException;
     end;
   finally
+    Unprotect(Handle);
+  end;
+end;
+
+function TJsEngine.StartModule(const Source, Key: string): TJsValue;
+var
+  Started: TJsValue;
+begin
+  Result := StartModule(Source, Key, Started);
+end;
+
+function TJsEngine.StartModule(const Source, Key: string; out Started: TJsValue): TJsValue;
+var
+  Handle, StartedHandle: Integer;
+  Promise: TJsPromise;
+  Error: TJsValue;
+begin
+  CheckEnterable;
+  Result := ModuleLoaderOf(FRealm).EvaluateSource(Source, Key, Started);
+  if Result = JsException then
+  begin
+    Error := FRuntime.TakeException;
+    Promise := NewPromise(FRealm);
+    RejectPromise(FRealm, Promise, Error);
+    Result := JsObjectValue(Promise);
+    Promise := NewPromise(FRealm);
+    RejectPromise(FRealm, Promise, Error);
+    Started := JsObjectValue(Promise);
+  end;
+  Handle := Protect(Result);
+  StartedHandle := Protect(Started);
+  try
+    RunJobs;
+  finally
+    Unprotect(StartedHandle);
     Unprotect(Handle);
   end;
 end;

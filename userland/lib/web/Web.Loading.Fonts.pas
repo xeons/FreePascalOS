@@ -35,8 +35,10 @@
 
   LoadFacesOf walks a sheet, its @media and @supports blocks and its
   imports (a linked sheet once it and its imports are in, a <style>
-  element's when its imports are, or at once without any); LoadFace is for the style side to ask for one face when it
-  is first used (the lazy way).
+  element's when its imports are, or at once without any). A sink that
+  lays text out takes each face to start later (DefersFontFace): the
+  face then loads, and delays the load event, only once text is laid
+  out with it (Web.Text.LazyFaces). LoadFace asks for one face at once.
 }
 unit Web.Loading.Fonts;
 
@@ -61,8 +63,15 @@ type
 
   TFontSourceArray = array of TFontSource;
 
+  TFontLoader = class;
+
   TFaceLoad = class
   public
+    Loader: TFontLoader;
+    { Declared to the sink, waiting for text to use it; Declared stays
+      set after it started (the sink still lists it). }
+    Deferred: Boolean;
+    Declared: Boolean;
     Rule: TCssFontFaceRule;
     Sheet: TCssStyleSheet;
     { The sheet the sink got (Sheet may be one it imports). }
@@ -73,6 +82,8 @@ type
     Fetch: TBufferedFetch;
     Done: Boolean;
     destructor Destroy; override;
+    { The sink's call when text first uses a deferred face. }
+    procedure Start;
   end;
 
   TFontLoader = class
@@ -83,7 +94,9 @@ type
     procedure TryNextSource(Face: TFaceLoad);
     procedure SourceComplete(Fetch: TBufferedFetch; Success: Boolean);
     procedure WalkRules(const Rules: TCssRuleArray; Sheet, Root: TCssStyleSheet);
-    procedure AddFace(Rule: TCssFontFaceRule; Sheet, Root: TCssStyleSheet);
+    procedure AddFace(Rule: TCssFontFaceRule; Sheet, Root: TCssStyleSheet; Defer: Boolean);
+    procedure StartDeferred(Face: TFaceLoad);
+    procedure DropFace(Face: TFaceLoad);
   public
     constructor Create(Context: TLoadingContext);
     destructor Destroy; override;
@@ -107,6 +120,11 @@ uses
   Url.Parser,
   Web.Fetch.Requests,
   Web.Loading.Priorities;
+
+procedure TFaceLoad.Start;
+begin
+  Loader.StartDeferred(Self);
+end;
 
 destructor TFaceLoad.Destroy;
 begin
@@ -226,7 +244,7 @@ var
   Index: Integer;
 begin
   for Index := 0 to FFaces.Count - 1 do
-    TFaceLoad(FFaces[Index]).Free;
+    DropFace(TFaceLoad(FFaces[Index]));
   FFaces.Free;
   inherited Destroy;
 end;
@@ -250,7 +268,7 @@ begin
   begin
     Rule := Rules[Index];
     if Rule is TCssFontFaceRule then
-      AddFace(TCssFontFaceRule(Rule), Sheet, Root)
+      AddFace(TCssFontFaceRule(Rule), Sheet, Root, True)
     else if (Rule is TCssImportRule) and (TCssImportRule(Rule).StyleSheet <> nil) then
       WalkRules(TCssImportRule(Rule).StyleSheet.Rules, TCssImportRule(Rule).StyleSheet, Root)
     else if (Rule is TCssSupportsRule) and TCssSupportsRule(Rule).Matches then
@@ -268,11 +286,33 @@ begin
 end;
 
 procedure TFontLoader.LoadFace(Rule: TCssFontFaceRule; Sheet: TCssStyleSheet);
+var
+  Face: TFaceLoad;
 begin
-  AddFace(Rule, Sheet, Sheet);
+  Face := FindFace(Rule);
+  if (Face <> nil) and Face.Deferred then
+    StartDeferred(Face)
+  else
+    AddFace(Rule, Sheet, Sheet, False);
 end;
 
-procedure TFontLoader.AddFace(Rule: TCssFontFaceRule; Sheet, Root: TCssStyleSheet);
+procedure TFontLoader.StartDeferred(Face: TFaceLoad);
+begin
+  if not Face.Deferred then
+    Exit;
+  Face.Deferred := False;
+  FContext.DelayLoad;
+  TryNextSource(Face);
+end;
+
+procedure TFontLoader.DropFace(Face: TFaceLoad);
+begin
+  if Face.Declared then
+    FContext.Sink.DeferredFontFaceGone(Face);
+  Face.Free;
+end;
+
+procedure TFontLoader.AddFace(Rule: TCssFontFaceRule; Sheet, Root: TCssStyleSheet; Defer: Boolean);
 var
   Face: TFaceLoad;
 begin
@@ -285,7 +325,14 @@ begin
   if (Sheet = nil) or (Sheet.Href = '') or not ParseUrl(Sheet.Href, Face.Base) then
     Face.Base := FContext.BaseUrl;
   Face.Sources := ParseFontSources(Rule.DescriptorText('src'));
+  Face.Loader := Self;
   FFaces.Add(Face);
+  if Defer and FContext.Sink.DefersFontFace(Rule, Rule.Family, Face, @Face.Start) then
+  begin
+    Face.Deferred := True;
+    Face.Declared := True;
+    Exit;
+  end;
   FContext.DelayLoad;
   TryNextSource(Face);
 end;
@@ -351,9 +398,9 @@ begin
     Face := TFaceLoad(FFaces[Index]);
     if (Face.RootSheet = Sheet) or (Face.Sheet = Sheet) then
     begin
-      if not Face.Done then
+      if not Face.Done and not Face.Deferred then
         FContext.UndelayLoad;
-      Face.Free;
+      DropFace(Face);
       FFaces.Delete(Index);
     end;
   end;
@@ -371,9 +418,9 @@ begin
       Face := TFaceLoad(FFaces[Index]);
       if Face.Rule = Rule then
       begin
-        if not Face.Done then
+        if not Face.Done and not Face.Deferred then
           FContext.UndelayLoad;
-        Face.Free;
+        DropFace(Face);
         FFaces.Delete(Index);
       end;
     end;
@@ -393,7 +440,7 @@ var
 begin
   Result := 0;
   for Index := 0 to FFaces.Count - 1 do
-    if not TFaceLoad(FFaces[Index]).Done then
+    if not TFaceLoad(FFaces[Index]).Done and not TFaceLoad(FFaces[Index]).Deferred then
       Inc(Result);
 end;
 

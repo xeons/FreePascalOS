@@ -97,6 +97,9 @@ type
   TScriptExecutor = class
   public
     function SupportsModules: Boolean; virtual;
+    { The integrity metadata the document's import maps give a module
+      script's URL, used when its element has no integrity attribute. }
+    function ModuleIntegrity(Element: TElement; constref Url: TUrlRecord): string; virtual;
     { Runs a script (Source is UTF-8; Url its URL, or the document's
       for an inline script). document.currentScript is Script.Element
       for classic scripts. }
@@ -173,7 +176,9 @@ type
     { For the executor: a module import or other script text. OnDone
       comes once, in a later task; when the scheduler goes first it
       never comes and Data is freed. }
-    procedure FetchScript(constref Url: TUrlRecord; IsModule: Boolean; OnDone: TScriptTextEvent; Data: TObject);
+    procedure FetchScript(constref Url: TUrlRecord; IsModule: Boolean; OnDone: TScriptTextEvent; Data: TObject;
+      const Nonce: string = ''; const Integrity: string = ''; const Referrer: string = '';
+      const ReferrerPolicyText: string = '');
     function HasParsingBlockingScript: Boolean;
     { Scripts of the async and in-order lists not run yet. }
     function PendingAsapCount: Integer;
@@ -191,6 +196,7 @@ implementation
 
 uses
   Url.Parser,
+  Web.Fetch.ReferrerPolicy,
   Web.Atoms,
   Web.EventLoop.Tasks,
   Web.Encoding.Labels,
@@ -244,6 +250,10 @@ begin
   FTextFetches.Remove(Fetch);
   Request := TScriptTextRequest(Fetch.Data);
   Text := '';
+  { A module must come as JavaScript (or JSON, for a JSON module). }
+  if Success and Request.IsModule and not IsJavaScriptMimeType(Fetch.Essence) and
+    not IsJsonMimeType(Fetch.Essence) then
+    Success := False;
   if Success then
   begin
     if Request.IsModule then
@@ -276,6 +286,11 @@ begin
   end;
   Element.Release;
   inherited Destroy;
+end;
+
+function TScriptExecutor.ModuleIntegrity(Element: TElement; constref Url: TUrlRecord): string;
+begin
+  Result := '';
 end;
 
 function TScriptExecutor.SupportsModules: Boolean;
@@ -357,7 +372,9 @@ begin
     Kind := ScriptModule;
     Exit(True);
   end;
-  if TypeText = 'importmap' then
+  { An import map's type is matched as written (whatwg/html#13012:
+    whitespace around it makes it no import map). }
+  if AsciiLowerCase(Element.AttributeValueOf(AtomType)) = 'importmap' then
   begin
     Kind := ScriptImportMap;
     Exit(True);
@@ -441,7 +458,7 @@ begin
   { CSP: an inline script runs only if the document's policies allow
     it (by 'unsafe-inline', its nonce or its hash). }
   if not HasSrc and CspBlocksInline(FContext.Client, CspInlineScript, Element.ChildTextContent,
-    Element.AttributeValueOf(AtomNonce), Element, SerializeUrl(FContext.DocumentUrl, True)) then
+    Element.CryptographicNonce, Element, SerializeUrl(FContext.DocumentUrl, True)) then
     Exit;
   Script := TPendingScript.Create;
   Script.Element := Element;
@@ -451,7 +468,14 @@ begin
   FAll.Add(Script);
   IsAsync := Element.HasAttributeAtom(AtomAsync) or ForceAsync;
   IsDefer := Element.HasAttributeAtom(AtomDefer);
-  if HasSrc and (Kind <> ScriptImportMap) then
+  { External import maps are not supported by the standard: error. }
+  if HasSrc and (Kind = ScriptImportMap) then
+  begin
+    FireScriptEvent(Element, 'error');
+    Forget(Script);
+    Exit;
+  end;
+  if HasSrc then
   begin
     Script.External := True;
     if (Element.AttributeValueOf(AtomSrc) = '') or
@@ -507,7 +531,9 @@ begin
   end
   else
     Execute(Script);
-  if Script.Ready and (FAsync.IndexOf(Script) >= 0) then
+  { An inline script inserted outside the parser (a module: its graph
+    is fetched when it executes) is ready now. }
+  if Script.Ready and ((FAsync.IndexOf(Script) >= 0) or (FInOrder.IndexOf(Script) >= 0)) then
     QueueProcessReady;
 end;
 
@@ -539,8 +565,10 @@ begin
   end;
   FContext.ApplyReferrerPolicyAttribute(Request, Element);
   Request.InitiatorType := 'script';
-  Request.CryptographicNonce := Element.AttributeValueOf(AtomNonce);
+  Request.CryptographicNonce := Element.CryptographicNonce;
   Request.Integrity := Element.AttributeValueOf(AtomIntegrity);
+  if (Script.Kind = ScriptModule) and not Element.HasAttributeAtom(AtomIntegrity) then
+    Request.Integrity := FExecutor.ModuleIntegrity(Element, Script.Url);
   if Script.ParserInserted then
     Request.ParserMetadata := ParserMetadataInserted
   else
@@ -564,6 +592,9 @@ var
 begin
   Script := TPendingScript(Fetch.Data);
   Script.Fetch := nil;
+  { A module script must come as JavaScript. }
+  if Success and (Script.Kind = ScriptModule) and not IsJavaScriptMimeType(Fetch.Essence) then
+    Success := False;
   if Success then
   begin
     if Script.Kind = ScriptModule then
@@ -606,7 +637,9 @@ begin
       on Error: Exception do
         FLastError := Error.Message;
     end;
-    if WasExternal then
+    { A module's events come when its graph has loaded and run (the
+      executor's). }
+    if WasExternal and (Script.Kind <> ScriptModule) then
       FireScriptEvent(Element, 'load');
   end;
   Forget(Script);
@@ -679,11 +712,12 @@ begin
 end;
 
 procedure TScriptScheduler.FetchScript(constref Url: TUrlRecord; IsModule: Boolean; OnDone: TScriptTextEvent;
-  Data: TObject);
+  Data: TObject; const Nonce, Integrity, Referrer, ReferrerPolicyText: string);
 var
   Request: TFetchRequest;
   TextRequest: TScriptTextRequest;
   Fetch: TBufferedFetch;
+  ReferrerRecord: TUrlRecord;
 begin
   if IsModule then
     Request := FContext.NewRequest(Url, DestinationScript, FetchModeCors, FetchCredentialsSameOrigin)
@@ -691,6 +725,17 @@ begin
     Request := FContext.NewRequest(Url, DestinationScript, FetchModeNoCors, FetchCredentialsSameOrigin);
   Request.InitiatorType := 'script';
   Request.Priority := PriorityFor(ResourceDeferredScript);
+  Request.CryptographicNonce := Nonce;
+  Request.Integrity := Integrity;
+  { A module's import: its referrer is the importing module, with the
+    referrer policy of the graph's script element. }
+  if (Referrer <> '') and ParseUrl(Referrer, ReferrerRecord) then
+  begin
+    Request.ReferrerKind := ReferrerUrl;
+    Request.ReferrerUrl := ReferrerRecord;
+  end;
+  if ReferrerPolicyFromAttribute(ReferrerPolicyText) <> ReferrerPolicyEmpty then
+    Request.ReferrerPolicy := ReferrerPolicyFromAttribute(ReferrerPolicyText);
   TextRequest := TScriptTextRequest.Create;
   TextRequest.OnDone := OnDone;
   TextRequest.Data := Data;

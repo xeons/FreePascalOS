@@ -605,6 +605,9 @@ begin
     Exit;
   if not IsClassicScriptType(Script) then
   begin
+    if (Parser <> nil) and (Parser = FOpenedParser) and (Script.NodeDocument = Document) and
+      Environment.PrepareOpenedScript(Self, Script) then
+      Exit;
     if AsciiLowerCase(Trim(Script.AttributeValueOf(AtomType))) = 'module' then
       Console('warn', 'module scripts are not supported yet');
     Exit;

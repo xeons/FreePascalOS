@@ -605,6 +605,16 @@ type
     { The is value ('' none). }
     function IsValue: string;
     procedure SetIsValue(const Value: string);
+    { HTML's [[CryptographicNonce]] slot: what CSP checks and the nonce
+      IDL attribute use. It follows the nonce attribute (the attribute's
+      value until script sets the slot or the attribute is hidden) and
+      outlives hiding (HideNonce). }
+    function CryptographicNonce: string;
+    procedure SetCryptographicNonce(const Value: string);
+    { Nonce hiding (HTML's post-connection steps of HTMLOrSVGElement,
+      for a document with a header-delivered policy): the attribute
+      becomes empty, the slot keeps the value. }
+    procedure HideNonce;
     { The custom element definition (the bindings' object), nil if none;
       setting one holds it until the element goes. }
     function CustomElementDefinition: TObject;
@@ -1164,6 +1174,10 @@ type
     CustomDefinition: TObject;
     CustomData: TObject;
     CustomStates: TStringArray;
+    { The [[CryptographicNonce]] slot when it no longer equals the nonce
+      attribute (set by script, hidden, or copied by cloning). }
+    CryptographicNonce: string;
+    HasCryptographicNonce: Boolean;
     { Web Animations' keyframe effects targeting the element
       (Web.Style.ScriptAnimations), owned. }
     AnimationEffects: TObject;

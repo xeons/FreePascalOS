@@ -205,10 +205,12 @@
   // PromiseRejectionEvent and "notify about rejected promises" (HTML
   // 8.1.4.7): TBindingContext.ReportUnhandledRejections hands over each
   // promise left rejected at a checkpoint; a task fires
-  // unhandledrejection at the global, and a rejection no listener
-  // cancels goes to the console. A promise handled before the task runs
-  // is still reported (the engine does not say), and rejectionhandled
-  // is not fired yet.
+  // unhandledrejection at the global unless the promise got a handler
+  // meanwhile, and a rejection no listener cancels goes to the console.
+  // A promise still unhandled after its event joins the outstanding set;
+  // when it gets a handler later (onRejectionHandled) a task fires
+  // rejectionhandled.
+  const outstandingRejections = new WeakMap();
   const rejectionData = new WeakMap();
   class PromiseRejectionEvent extends Event {
     constructor(type, eventInitDict) {
@@ -231,12 +233,56 @@
       return true;
     }
     internal.queueTask(function () {
+      if (natives.promiseIsHandled(promise)) return;
       const event = new PromiseRejectionEvent("unhandledrejection",
         { cancelable: true, promise: promise, reason: reason });
       if (global.dispatchEvent(event)) natives.reportUnhandledRejection(reason);
+      if (!natives.promiseIsHandled(promise)) outstandingRejections.set(promise, reason);
     });
     return true;
   };
+  natives.onRejectionHandled = function (promise) {
+    if (!outstandingRejections.has(promise)) return;
+    const reason = outstandingRejections.get(promise);
+    outstandingRejections.delete(promise);
+    if (typeof global.dispatchEvent !== "function") return;
+    internal.queueTask(function () {
+      global.dispatchEvent(new PromiseRejectionEvent("rejectionhandled",
+        { promise: promise, reason: reason }));
+    });
+  };
+  // A module script's events (HTML: execute the script element): a
+  // graph that could not be fetched fires error at the element; a parse
+  // or resolution error, or a throw, is reported at the window; an
+  // external script fires load once Started settles, which is when the
+  // graph loaded and evaluation began (a top-level await does not hold
+  // the script's load event nor the document's).
+  natives.onModuleScriptSettled = function (element, evaluation, external, started) {
+    let failedToFetch = false;
+    // A throw (now or after an await) is reported when the evaluation
+    // rejects; this reaction comes before Started's.
+    evaluation.then(undefined, function (error) {
+      if (error instanceof TypeError && /^cannot load /.test(error.message)) {
+        failedToFetch = true;
+        return;
+      }
+      natives.reportError(error);
+    });
+    started.then(function () {
+      if (external) internal.fire(element, new Event("load"));
+      natives.moduleScriptSettled();
+    }, function () {
+      // The graph did not load (error), or did not parse or link, or
+      // threw before any await (reported above, then load).
+      Promise.resolve().then(function () {
+        if (failedToFetch) internal.fire(element, new Event("error"));
+        else if (external) internal.fire(element, new Event("load"));
+        natives.moduleScriptSettled();
+      });
+    });
+    return true;
+  };
+
   if (typeof global.reportError !== "function")
     internal.define(global, "reportError", function reportError(e) {
       if (arguments.length === 0) throw new TypeError("reportError needs an argument");

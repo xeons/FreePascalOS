@@ -622,6 +622,57 @@ begin
   end;
 end;
 
+{ Module workers: the script's static imports and import() load, a
+  classic worker gets import() too, importScripts throws in a module
+  worker, a failed import fires error at the Worker. }
+procedure CheckModuleWorkers;
+var
+  Finished: Boolean;
+  Environment: TTestEnvironment;
+  Sink: TNullResourceSink;
+  Page: TWorkerPage;
+  Conditions: TWorkerConditions;
+begin
+  Environment := TTestEnvironment.Create;
+  Sink := TNullResourceSink.Create;
+  Conditions := TWorkerConditions.Create;
+  try
+    Environment.Site.AddRoute('m.test/w/main.js', 200, JavaScriptType,
+      'import { twice } from "./lib.js"; let scripts = "ok"; try { importScripts("lib.js"); scripts = "ran"; } ' +
+      'catch (e) { scripts = e.name; } self.onmessage = async function (e) { const extra = await import("/w/extra.js"); ' +
+      'postMessage(twice(e.data) + " " + extra.word + " " + scripts + " " + (typeof self.document) + " " + ' +
+      'import.meta.url.endsWith("/w/main.js")); };');
+    Environment.Site.AddRoute('m.test/w/lib.js', 200, JavaScriptType, 'export function twice(n) { return n * 2; }');
+    Environment.Site.AddRoute('m.test/w/extra.js', 200, JavaScriptType, 'export const word = "extra";');
+    Environment.Site.AddRoute('m.test/w/classic.js', 200, JavaScriptType,
+      'onmessage = function () { import("./lib.js").then(m => postMessage("classic " + m.twice(4))); };');
+    Environment.Site.AddRoute('m.test/w/broken.js', 200, JavaScriptType, 'import "./missing.js";');
+    Environment.Site.AddRoute('m.test/page.html', 200, HtmlType, LogScript + '<script>' +
+      'const module = new Worker("w/main.js", { type: "module" }); module.onmessage = function (e) { log(e.data); ' +
+      ' const classic = new Worker("w/classic.js"); classic.onmessage = function (e) { log(e.data); ' +
+      '  const broken = new Worker("w/broken.js", { type: "module" }); broken.onerror = function () { log("error"); ' +
+      '  log("done"); }; }; classic.postMessage(0); }; module.postMessage(21);' +
+      'try { new Worker("w/main.js", { type: "nope" }); } catch (e) { log(e.name); }</script>');
+    Page := TWorkerPage.Create(Environment, Sink);
+    try
+      SetLength(Conditions.Pages, 1);
+      Conditions.Pages[0] := Page;
+      Conditions.Marker := 'done';
+      Page.Navigable.NavigateTo('https://m.test/page.html');
+      Finished := Environment.RunUntil(@Conditions.AllHaveMarker, 10000);
+      Check(Finished and (Page.Output = 'TypeError|42 extra TypeError undefined true|classic 8|error|done'),
+        'module workers: imports, import(), importScripts refused, a failed graph fires error (' + Page.Output + ' ' +
+        Trim(Page.Console) + ')');
+    finally
+      Page.Free;
+    end;
+  finally
+    Conditions.Free;
+    Sink.Free;
+    Environment.Free;
+  end;
+end;
+
 function ReadFixture(const Path: string): string;
 var
   Lines: TStringList;
@@ -680,6 +731,7 @@ begin
     CheckCaches;
     CheckServiceWorkers;
     CheckWorkerPolicies;
+    CheckModuleWorkers;
   finally
     FreeAndNil(TestStorage);
   end;

@@ -121,7 +121,11 @@ type
     destructor Destroy; override;
     { Loads, links and evaluates a module from source; a promise
       settled when it has run (JsException: a syntax error thrown). }
-    function EvaluateSource(const Source, Key: string): TJsValue;
+    function EvaluateSource(const Source, Key: string): TJsValue; overload;
+    { The same; Started settles when the evaluation started (the graph
+      loaded and linked, the module's synchronous part ran: fulfilled) or
+      failed before an await (rejected as the evaluation is). }
+    function EvaluateSource(const Source, Key: string; out Started: TJsValue): TJsValue; overload;
     { import(Specifier) from ReferrerKey: a promise for the namespace. }
     function Import(const Specifier, ReferrerKey: string; Json: Boolean): TJsValue;
     { The module loaded for Key (nil: none). }
@@ -176,6 +180,8 @@ type
     Failed: Boolean;
     Visited: TJsModuleList;
     Promise: TJsPromise;
+    { EvaluateSource's Started (nil when not asked for). }
+    Started: TJsPromise;
     { import(): the promise gets the namespace; else undefined. }
     ForImport: Boolean;
     { Module map entries it waits in. }
@@ -430,6 +436,8 @@ begin
     Load := TGraphLoad(FLoads[Index]);
     Tracer.MarkCell(Load.Root);
     Tracer.MarkCell(Load.Promise);
+    if Load.Started <> nil then
+      Tracer.MarkCell(Load.Started);
     for Inner := 0 to High(Load.Visited) do
       Tracer.MarkCell(Load.Visited[Inner]);
   end;
@@ -559,6 +567,8 @@ begin
     Exit;
   Graph.Failed := True;
   RejectPromise(FRealm, Graph.Promise, Error);
+  if Graph.Started <> nil then
+    RejectPromise(FRealm, Graph.Started, Error);
   RemoveLoad(Graph);
 end;
 
@@ -641,6 +651,14 @@ end;
 
 procedure ContinueGraphJob(R: TJsRealm; const Values: array of TJsValue); forward;
 
+function StartedValue(Graph: TGraphLoad): TJsValue;
+begin
+  if Graph.Started <> nil then
+    Result := JsObjectValue(Graph.Started)
+  else
+    Result := JsUndefined;
+end;
+
 procedure TJsModuleLoader.InnerModuleLoading(Load: TObject; Module: TJsModule);
 var
   Graph: TGraphLoad;
@@ -680,17 +698,25 @@ begin
   { Linking and evaluation run as a job, as after the specification's
     loading promise. }
   FRealm.EnqueueJob(@ContinueGraphJob, JsObjectValue(Graph.Promise), JsObjectValue(Graph.Root),
-    JsBoolean(Graph.ForImport), JsUndefined);
+    JsBoolean(Graph.ForImport), StartedValue(Graph));
   RemoveLoad(Graph);
 end;
 
 function TJsModuleLoader.EvaluateSource(const Source, Key: string): TJsValue;
+var
+  Started: TJsValue;
+begin
+  Result := EvaluateSource(Source, Key, Started);
+end;
+
+function TJsModuleLoader.EvaluateSource(const Source, Key: string; out Started: TJsValue): TJsValue;
 var
   Entry: TModuleMapEntry;
   Module: TJsModule;
   Graph: TGraphLoad;
   Mark: Integer;
 begin
+  Started := JsUndefined;
   Module := NewModule(Key, False);
   Mark := FRealm.Runtime.PushRoot(JsObjectValue(Module));
   Enter;
@@ -707,11 +733,13 @@ begin
     Entry.Failed := False;
     Graph := TGraphLoad.Create;
     Graph.Promise := NewPromise(FRealm);
+    Graph.Started := NewPromise(FRealm);
     Graph.Root := Module;
     Graph.Pending := 1;
     SetLength(FLoads, Length(FLoads) + 1);
     FLoads[High(FLoads)] := Graph;
     Result := JsObjectValue(Graph.Promise);
+    Started := JsObjectValue(Graph.Started);
     InnerModuleLoading(Graph, Module);
   finally
     Leave;
@@ -1152,31 +1180,49 @@ end;
 procedure ContinueGraphJob(R: TJsRealm; const Values: array of TJsValue);
 var
   Loader: TJsModuleLoader;
-  Promise, Evaluation: TJsPromise;
+  Promise, Evaluation, Started: TJsPromise;
   Module: TJsModule;
+  Error: TJsValue;
   Mark: Integer;
 begin
   Loader := ModuleLoaderOf(R);
   Promise := TJsPromise(JsAsObject(Values[0]));
   Module := TJsModule(JsAsObject(Values[1]));
+  Started := nil;
+  if JsIsObject(Values[3]) then
+    Started := TJsPromise(JsAsObject(Values[3]));
   Mark := R.Runtime.PushRoot(Values[0]);
   R.Runtime.PushRoot(Values[1]);
+  R.Runtime.PushRoot(Values[3]);
   try
     if not Loader.Link(Module) then
     begin
       if not R.Runtime.Terminating then
-        RejectPromise(R, Promise, R.Runtime.TakeException);
+      begin
+        Error := R.Runtime.TakeException;
+        RejectPromise(R, Promise, Error);
+        if Started <> nil then
+          RejectPromise(R, Started, Error);
+      end;
       Exit;
     end;
     Evaluation := Loader.Evaluate(Module);
     if Evaluation = nil then
       Exit;
+    { The synchronous part ran: Started is fulfilled now; when it threw,
+      Started is rejected after the evaluation's own reactions (below), so
+      a host reports the error first. }
+    if (Started <> nil) and (Evaluation.State <> psRejected) then
+      ResolvePromise(R, Started, JsUndefined);
     if Values[2] = JsTrue then
       PerformPromiseThen(R, Evaluation, NewReaction(R, ReactionNamespace, Values[0], Values[1]),
         NewReaction(R, ReactionReject, Values[0], JsUndefined), JsUndefined, JsUndefined, JsUndefined)
     else
       PerformPromiseThen(R, Evaluation, NewReaction(R, ReactionUndefined, Values[0], JsUndefined),
         NewReaction(R, ReactionReject, Values[0], JsUndefined), JsUndefined, JsUndefined, JsUndefined);
+    if (Started <> nil) and (Evaluation.State = psRejected) then
+      PerformPromiseThen(R, Evaluation, JsUndefined, NewReaction(R, ReactionReject, Values[3], JsUndefined),
+        JsUndefined, JsUndefined, JsUndefined);
   finally
     R.Runtime.PopRoots(Mark);
   end;

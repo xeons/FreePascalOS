@@ -94,11 +94,13 @@ type
     function StartFetch(Context: TObject; const Request: TScriptFetchRequest; Sink: TScriptFetchSink): TObject;
       override;
     procedure CancelFetch(Context: TObject; Handle: TObject); override;
+    function WaitForFetch(Context: TObject; Handle: TObject): Boolean; override;
     { The scripts document.write puts in the frame (an ad's script-made
       frame): fetched as the parent's environment fetches them. }
     procedure FetchClassicScript(Context: TObject; Element: TElement; const Url, Charset: string;
       Mode: TScriptFetchMode); override;
     function LoadingContextOf(Context: TObject): TObject; override;
+    function PrepareOpenedScript(Context: TObject; Element: TElement): Boolean; override;
     function IsWorkerAgent: Boolean; override;
     function SharedStorageBackend: TObject; override;
     function SupportsWebSockets: Boolean; override;
@@ -331,6 +333,16 @@ end;
 procedure TFrameEnvironment.CancelFetch(Context: TObject; Handle: TObject);
 begin
   FParent.CancelFetch(Context, Handle);
+end;
+
+function TFrameEnvironment.WaitForFetch(Context: TObject; Handle: TObject): Boolean;
+begin
+  Result := FParent.WaitForFetch(Context, Handle);
+end;
+
+function TFrameEnvironment.PrepareOpenedScript(Context: TObject; Element: TElement): Boolean;
+begin
+  Result := FParent.PrepareOpenedScript(Context, Element);
 end;
 
 function TFrameEnvironment.LoadingContextOf(Context: TObject): TObject;

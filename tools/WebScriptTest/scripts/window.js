@@ -114,20 +114,31 @@ check("PopStateEvent and PageTransitionEvent", new PopStateEvent("popstate", { s
   new PopStateEvent("popstate").state === null && new PageTransitionEvent("pageshow", { persisted: true }).persisted &&
   typeof BeforeUnloadEvent === "function");
 check("createEvent of the navigation events", document.createEvent("HashChangeEvent") instanceof HashChangeEvent);
-var rejectionReasons = [];
+var rejectionReasons = [], handledReasons = [];
+var skippedPromise;
 window.addEventListener("unhandledrejection", function (event) {
   rejectionReasons.push(event.reason + (event.promise instanceof Promise ? "" : "?"));
   if (event.reason === "quiet") event.preventDefault();
+  if (event.reason === "loud") skippedPromise.catch(function () {});
+});
+window.addEventListener("rejectionhandled", function (event) {
+  handledReasons.push(event.reason + (event.promise === quietPromise ? "" : "?"));
 });
 Promise.reject("loud");
-Promise.reject("quiet");
+var quietPromise = Promise.reject("quiet");
+skippedPromise = Promise.reject("skipped");
 Promise.reject("handled").catch(function () {});
 setTimeout(function () {
   check("unhandledrejection fires at the window for each unhandled rejection",
     rejectionReasons.join(",") === "loud,quiet");
   check("one no listener cancels reaches the console", consoleText().indexOf("Uncaught (in promise) 'loud'") >= 0 &&
-    consoleText().indexOf("quiet") < 0);
+    consoleText().indexOf("quiet") < 0 && consoleText().indexOf("skipped") < 0);
   clearConsole();
   check("PromiseRejectionEvent's constructor", new PromiseRejectionEvent("x", { promise: Promise.resolve(), reason: 1 })
     .reason === 1);
+  check("no rejectionhandled for a promise handled before its unhandledrejection task", handledReasons.length === 0);
+  quietPromise.catch(function () {});
+  setTimeout(function () {
+    check("rejectionhandled fires when a reported promise gets a handler", handledReasons.join(",") === "quiet");
+  }, 10);
 }, 50);

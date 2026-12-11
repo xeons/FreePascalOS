@@ -121,6 +121,67 @@ begin
   Result := Pos('done', Output) > 0;
 end;
 
+{ A dedicated worker's WebSocket: a relative URL against the worker's,
+  an echo, the close. }
+procedure CheckWorkerWebSockets;
+var
+  Run: TSecurityRun;
+begin
+  Run := TSecurityRun.Create;
+  try
+    Run.Environment.Site.AddRoute('ws.test/w/socket.js', 200, 'Content-Type: text/javascript',
+      'const relative = new WebSocket("sock"); relative.onerror = function () {}; relative.close();' +
+      'const ws = new WebSocket("wss://wsecho.test/"); const seen = [relative.url, typeof CloseEvent,' +
+      ' new WebSocketStream("sock").url];' +
+      'ws.onopen = function () { ws.send("hi"); };' +
+      'ws.onmessage = function (e) { seen.push(e.data); ws.close(1000); };' +
+      'ws.onclose = function (e) { seen.push(e instanceof CloseEvent, e.wasClean, e.code); postMessage(seen.join(" ")); };');
+    Run.Environment.Site.AddRoute('ws.test/w/page.html', 200, 'Content-Type: text/html',
+      '<!DOCTYPE html><base href="https://ws.test/elsewhere/"><p id="out">x</p><script>' +
+      'const worker = new Worker("/w/socket.js");' +
+      'worker.onmessage = function (e) { document.getElementById("out").textContent = e.data + "|done"; };' +
+      'worker.onerror = function () { document.getElementById("out").textContent = "error|done"; };</script>');
+    Run.Navigable.NavigateTo('https://ws.test/w/page.html');
+    Run.Environment.RunUntil(@Run.Done, 10000);
+    Check(Run.Output = 'wss://ws.test/w/sock function wss://ws.test/w/sock hi true true 1000|done',
+      'websocket: a worker''s socket, its URL against the worker''s (' + Run.Output + ' ' + Trim(Run.Console) + ')');
+  finally
+    Run.Free;
+  end;
+end;
+
+{ WebSocketStream: opened's streams echo a text and a binary message,
+  close() settles closed; a refused connection rejects both. }
+procedure CheckWebSocketStreams;
+var
+  Run: TSecurityRun;
+begin
+  Run := TSecurityRun.Create;
+  try
+    Run.Environment.Site.AddRoute('ws.test/stream.html', 200, 'Content-Type: text/html',
+      '<!DOCTYPE html><p id="out">x</p><script>const log = []; (async function () { try {' +
+      'const wss = new WebSocketStream("wss://wsecho.test/", { protocols: ["chat"] });' +
+      'const { readable, writable, protocol } = await wss.opened; log.push("open " + protocol);' +
+      'const writer = writable.getWriter(); const reader = readable.getReader();' +
+      'await writer.write("hello"); log.push("text " + (await reader.read()).value);' +
+      'await writer.write(new Uint8Array([7, 8])); const binary = (await reader.read()).value;' +
+      'log.push("binary " + (binary instanceof Uint8Array) + " " + binary.join(","));' +
+      'wss.close({ closeCode: 4000, reason: "bye" }); const info = await wss.closed;' +
+      'log.push("closed " + info.closeCode + " " + info.reason);' +
+      'try { wss.close({ closeCode: 1001 }); } catch (e) { log.push(e.name); }' +
+      'const refused = new WebSocketStream("wss://wsrefuse.test/");' +
+      'try { await refused.opened; } catch (e) { log.push("refused " + (e instanceof WebSocketError) + " " + e.name); }' +
+      '} catch (e) { log.push("fail " + e); } document.getElementById("out").textContent = log.join("|") + "|done"; })();' +
+      '</script>');
+    Run.Navigable.NavigateTo('https://ws.test/stream.html');
+    Run.Environment.RunUntil(@Run.Done, 10000);
+    Check(Run.Output = 'open chat|text hello|binary true 7,8|closed 4000 bye|InvalidAccessError|' +
+      'refused true WebSocketError|done', 'websocket: WebSocketStream (' + Run.Output + ' ' + Trim(Run.Console) + ')');
+  finally
+    Run.Free;
+  end;
+end;
+
 procedure CheckWebSocketApi;
 var
   Run: TSecurityRun;
@@ -289,6 +350,46 @@ begin
   end;
 end;
 
+procedure CheckNonceHiding;
+var
+  Run: TSecurityRun;
+  Text: string;
+begin
+  Run := TSecurityRun.Create;
+  try
+    { A header policy with a nonce only: the nonce attribute reads empty
+      once connected, element.nonce keeps it, a clone keeps it, a
+      module's static and dynamic imports are fetched with the root's
+      nonce and run; a module without the nonce does not. }
+    Run.Environment.Site.AddRoute('nh.test/page.html', 200, 'Content-Type: text/html|' +
+      'Content-Security-Policy: script-src ''nonce-k''',
+      '<!DOCTYPE html><p id="out">x</p><script nonce="k">var log = [];' +
+      'var me = document.currentScript; log.push("attr=" + me.getAttribute("nonce") + " idl=" + me.nonce +' +
+      ' " clone=" + me.cloneNode(false).nonce);' +
+      'var made = document.createElement("script"); made.setAttribute("nonce", "zz");' +
+      ' log.push("detached=" + made.getAttribute("nonce") + made.nonce);' +
+      'made.nonce = "set"; log.push("set=" + made.getAttribute("nonce") + made.nonce);</script>' +
+      '<script type="module" nonce="k">import { value } from "/a.js"; log.push("root " + value);' +
+      ' import("/c.js").then(function (m) { log.push("dynamic " + m.value); });</script>' +
+      '<script type="module">log.push("no nonce module");</script>' +
+      '<script nonce="k">window.onload = function () { setTimeout(function () {' +
+      ' document.getElementById("out").textContent = log.join("|") + "|done"; }, 100); };</script>');
+    Run.Environment.Site.AddRoute('nh.test/a.js', 200, 'Content-Type: text/javascript',
+      'import { inner } from "/b.js"; export const value = "a" + inner;');
+    Run.Environment.Site.AddRoute('nh.test/b.js', 200, 'Content-Type: text/javascript', 'export const inner = "b";');
+    Run.Environment.Site.AddRoute('nh.test/c.js', 200, 'Content-Type: text/javascript', 'export const value = "c";');
+    Run.Navigable.NavigateTo('https://nh.test/page.html');
+    Check(Run.Environment.RunUntil(@Run.Done, 10000), 'csp nonce hiding: the page finished (' + Run.Console + ')');
+    Text := Run.Output;
+    Check(Pos('attr= idl=k clone=k|detached=zzzz|set=zzset|', Text) = 1,
+      'csp nonce hiding: the attribute is emptied, the slot kept, cloned and set by script (' + Text + ')');
+    Check((Pos('|root ab|', Text) > 0) and (Pos('|dynamic c|', Text) > 0) and (Pos('no nonce module', Text) = 0),
+      'csp: a module graph is fetched with its root''s nonce (' + Text + ')');
+  finally
+    Run.Free;
+  end;
+end;
+
 procedure CheckMetaPolicyInFrame;
 var
   Run: TSecurityRun;
@@ -435,8 +536,11 @@ begin
   CheckBlobUrls;
   CheckSubresourceIntegrity;
   CheckWebSocketApi;
+  CheckWorkerWebSockets;
+  CheckWebSocketStreams;
   CheckPolicies;
   CheckStrictDynamic;
+  CheckNonceHiding;
   CheckMetaPolicyInFrame;
   CheckWasmPolicy;
 end;

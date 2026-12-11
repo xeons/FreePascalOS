@@ -115,6 +115,8 @@ type
     Destination: string;
     Integrity: string;
     Keepalive: Boolean;
+    { A synchronous XMLHttpRequest's (WaitForFetch will wait for it). }
+    Synchronous: Boolean;
   end;
 
   { Where a script fetch's results go, on the page thread and never from
@@ -314,11 +316,20 @@ type
     function StartFetch(Context: TObject; const Request: TScriptFetchRequest; Sink: TScriptFetchSink): TObject; virtual;
     { No more calls to the sink of Handle. }
     procedure CancelFetch(Context: TObject; Handle: TObject); virtual;
+    { Synchronous XMLHttpRequest: runs only the deliveries of the fetch
+      Handle (to its sink) until it ends, nothing else of the page;
+      False when the environment cannot (the request then goes on
+      asynchronously). }
+    function WaitForFetch(Context: TObject; Handle: TObject): Boolean; virtual;
     { The loading context (Web.Loading.Contexts.TLoadingContext: the
       document's loop, fetcher and fetch client) of a context's document,
       nil when it has none: workers, service workers and caches find
       the context's event loop, origin and client through it. }
     function LoadingContextOf(Context: TObject): TObject; virtual;
+    { A module or import map script of a document.open parser (which
+      itself runs only classic scripts): the document's loader prepares
+      it as a script inserted outside the parser. False: nobody can. }
+    function PrepareOpenedScript(Context: TObject; Element: TElement): Boolean; virtual;
     { The environment is a worker agent's (Web.Workers.Agents): its
       window is no page (not a service worker client). }
     function IsWorkerAgent: Boolean; virtual;
@@ -582,6 +593,11 @@ procedure TScriptEnvironment.CancelFetch(Context: TObject; Handle: TObject);
 begin
 end;
 
+function TScriptEnvironment.WaitForFetch(Context: TObject; Handle: TObject): Boolean;
+begin
+  Result := False;
+end;
+
 function TScriptEnvironment.SupportsWebSockets: Boolean;
 begin
   Result := False;
@@ -603,6 +619,11 @@ end;
 
 procedure TScriptEnvironment.ForgetWebSocket(Context: TObject; Handle: TObject);
 begin
+end;
+
+function TScriptEnvironment.PrepareOpenedScript(Context: TObject; Element: TElement): Boolean;
+begin
+  Result := False;
 end;
 
 function TScriptEnvironment.LoadingContextOf(Context: TObject): TObject;

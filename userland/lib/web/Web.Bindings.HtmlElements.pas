@@ -498,6 +498,17 @@ begin
     (Element.LocalNameAtom = AtomIframe) or (Element.LocalNameAtom = AtomSummary));
 end;
 
+function HTMLOrSVGElement_get_nonce(var Call: TBindingCall): TJsValue;
+begin
+  Result := Context(Call).TextValue(ThisElement(Call).CryptographicNonce);
+end;
+
+function HTMLOrSVGElement_set_nonce(var Call: TBindingCall): TJsValue;
+begin
+  ThisElement(Call).SetCryptographicNonce(Call.Text(0));
+  Result := Nothing;
+end;
+
 function HTMLOrSVGElement_get_tabIndex(var Call: TBindingCall): TJsValue;
 var
   Value: Int64;
