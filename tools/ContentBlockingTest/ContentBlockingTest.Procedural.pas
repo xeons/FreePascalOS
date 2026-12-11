@@ -60,6 +60,7 @@ type
   public
     function ComputedValue(Element: TElement; const Prop, Pseudo: string): string; override;
     function PathAndQuery: string; override;
+    function PropertyValue(Element: TElement; const Path: string; out Value: string): Boolean; override;
   end;
 
 function TTestEnvironment.ComputedValue(Element: TElement; const Prop, Pseudo: string): string;
@@ -78,6 +79,15 @@ end;
 function TTestEnvironment.PathAndQuery: string;
 begin
   Result := '/news/article?id=5';
+end;
+
+{ A stand-in for the page's script: p2 has "adData.kind" = "sponsored". }
+function TTestEnvironment.PropertyValue(Element: TElement; const Path: string; out Value: string): Boolean;
+begin
+  Value := '';
+  Result := (Path = 'adData.kind') and (Element.GetAttribute('id') = 'p2');
+  if Result then
+    Value := 'sponsored';
 end;
 
 function IdsOf(const Nodes: TNodeArray): string;
@@ -131,6 +141,10 @@ begin
   CheckEquals('p3', Picked('.post:matches-css(position: absolute)'), 'procedural: :matches-css()');
   CheckEquals('p3', Picked('.post:matches-css(position: /^abs/)'), 'procedural: :matches-css(/regex/)');
   CheckEquals('p1', Picked('.post:matches-css-before(content: /Ad/)'), 'procedural: :matches-css-before()');
+  CheckEquals('p2', Picked('.post:matches-prop(adData.kind)'), 'procedural: :matches-prop(name) defined');
+  CheckEquals('p2', Picked('.post:matches-prop(adData.kind=sponsored)'), 'procedural: :matches-prop(name=value)');
+  CheckEquals('p2', Picked('.post:matches-prop(adData.kind=/^spon/)'), 'procedural: :matches-prop(name=/regex/)');
+  CheckEquals('', Picked('.post:matches-prop(adData.kind=other)'), 'procedural: :matches-prop() wrong value');
   CheckEquals('p3', Picked('.post:min-text-length(20)'), 'procedural: :min-text-length()');
   CheckEquals('p1 p2 p3 p4', Picked('.post:matches-path(/^\/news\//)'), 'procedural: :matches-path() on the page');
   CheckEquals('', Picked('.post:matches-path(/shop)'), 'procedural: :matches-path() elsewhere');

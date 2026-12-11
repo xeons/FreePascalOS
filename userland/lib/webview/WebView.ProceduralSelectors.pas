@@ -52,6 +52,10 @@ type
     function PathAndQuery: string; virtual;
     { The nodes of an XPath expression from Context. }
     function EvaluateXPath(const Expression: string; Context: TNode): TNodeArray; virtual;
+    { matches-prop: the page's script value at Path (names joined by
+      dots) from Element, as text; False when the walk meets undefined
+      or null before its end, or ends on undefined. }
+    function PropertyValue(Element: TElement; const Path: string; out Value: string): Boolean; virtual;
   end;
 
 { The nodes Selector picks under Root (a document or element). }
@@ -83,6 +87,12 @@ end;
 function TProceduralEnvironment.PathAndQuery: string;
 begin
   Result := '';
+end;
+
+function TProceduralEnvironment.PropertyValue(Element: TElement; const Path: string; out Value: string): Boolean;
+begin
+  Value := '';
+  Result := False;
 end;
 
 function TProceduralEnvironment.EvaluateXPath(const Expression: string; Context: TNode): TNodeArray;
@@ -253,6 +263,7 @@ procedure Transpose(constref Task: TProceduralTask; Node: TNode; Environment: TP
   var Output: TNodeArray; var Count: Integer);
 var
   Shadow: TShadowRoot;
+  Text: string;
   Found: TNodeArray;
   Index: Integer;
 begin
@@ -302,8 +313,15 @@ begin
           if Found[Index] is TElement then
             Push(Output, Count, Found[Index]);
       end;
+    TaskMatchesProp:
+      { uBO: without a value the property has to be defined; with one,
+        its text has to match. }
+      if (Node is TElement) and Environment.PropertyValue(TElement(Node), Task.Text, Text) then
+        if (Task.ValuePattern.Literal = '') and (Task.ValuePattern.Regex = nil) and
+           not Task.ValuePattern.MatchesAll or Task.ValuePattern.Matches(Text) then
+          Push(Output, Count, Node);
   else
-    { TaskVoid, TaskMatchesProp: nothing. }
+    { TaskVoid: nothing. }
   end;
 end;
 

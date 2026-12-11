@@ -72,6 +72,7 @@ type
     function ComputedValue(Element: TElement; const Prop, Pseudo: string): string; override;
     function MediaMatches(const Query: string): Boolean; override;
     function PathAndQuery: string; override;
+    function PropertyValue(Element: TElement; const Path: string; out Value: string): Boolean; override;
   end;
 
   TFilterRunTask = class(TWebTask)
@@ -166,6 +167,35 @@ constructor TPageEnvironment.Create(Context: TBindingContext);
 begin
   inherited Create;
   FContext := Context;
+end;
+
+function TPageEnvironment.PropertyValue(Element: TElement; const Path: string; out Value: string): Boolean;
+var
+  Names: TStringArray;
+  Current: TJsValue;
+  Index: Integer;
+begin
+  Value := '';
+  if (FContext = nil) or (FContext.Engine = nil) or (Path = '') then
+    Exit(False);
+  Names := Path.Split(['.']);
+  try
+    { The page's own getters run, as they do for uBO. }
+    Current := FContext.WrapNode(Element);
+    for Index := 0 to High(Names) do
+    begin
+      if (Current = JsUndefined) or (Current = JsNull) then
+        Exit(False);
+      Current := FContext.Engine.GetProperty(Current, Names[Index]);
+    end;
+    if Current = JsUndefined then
+      Exit(False);
+    Value := FContext.Engine.ToText(Current);
+    Result := True;
+  except
+    on Exception do
+      Result := False;
+  end;
 end;
 
 function TPageEnvironment.ComputedValue(Element: TElement; const Prop, Pseudo: string): string;
