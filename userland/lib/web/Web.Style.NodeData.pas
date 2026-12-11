@@ -75,6 +75,8 @@ type
     BeforeStyle: TCssComputedStyle;
     AfterStyle: TCssComputedStyle;
     MarkerStyle: TCssComputedStyle;
+    { A file input's ::file-selector-button. }
+    FileButtonStyle: TCssComputedStyle;
     StyleAttribute: TCssDeclarationBlock;
     Hints: TCssDeclarationBlock;
     IdAtom: TCssAtom;
@@ -154,6 +156,7 @@ begin
   Data^.BeforeStyle.Release;
   Data^.AfterStyle.Release;
   Data^.MarkerStyle.Release;
+  Data^.FileButtonStyle.Release;
   Data^.BaseStyle.Release;
   Data^.Animations.Free;
   Data^.StyleAttribute.Free;

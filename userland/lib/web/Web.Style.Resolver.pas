@@ -201,7 +201,7 @@ implementation
 uses
   Css.PropertyIds, Css.Properties, Css.StateInvalidation, Css.NameInvalidation, Css.StyleStructs, Css.ComputedValues, Css.Keywords,
   Css.Parser, Web.Style.Hints, Web.Style.UserAgent, Web.Style.AttributeChanges, Web.Dom.Directionality,
-  Web.Fetch.Requests, Web.Fetch.CspChecks;
+  Web.Fetch.Requests, Web.Fetch.CspChecks, Web.Dom.FormControls;
 
 type
   { A shadow tree's style scope with the sheets version it collected. }
@@ -793,8 +793,9 @@ end;
 procedure TDocumentStyler.ResolvePseudoStyles(Element: TElement; Data: PNodeData; AfterElement: Boolean;
   var Change: TStyleChangeKind);
 var
-  Before, After, Marker: TCssComputedStyle;
+  Before, After, Marker, FileButton: TCssComputedStyle;
 begin
+  FileButton := nil;
   if Data^.Style.IsDisplayNone then
   begin
     Before := nil;
@@ -809,9 +810,12 @@ begin
     if KeywordIn(Data^.Style.Keyword(cpDisplay), [kwListItem, kwInlineListItem]) or
        IsListItemDisplay(Data^.Style) then
       Marker := FEngine.ResolvePseudoStyle(Element, Data^.Style, peMarker, AfterElement);
+    if IsFileInput(Element) then
+      FileButton := FEngine.ResolvePseudoStyle(Element, Data^.Style, peFileSelectorButton, AfterElement);
   end;
   if (CompareStyles(Data^.BeforeStyle, Before) <> scNone) or (CompareStyles(Data^.AfterStyle, After) <> scNone) or
-     (CompareStyles(Data^.MarkerStyle, Marker) <> scNone) then
+     (CompareStyles(Data^.MarkerStyle, Marker) <> scNone) or
+     (CompareStyles(Data^.FileButtonStyle, FileButton) <> scNone) then
     Change := scBoxes;
   Data^.BeforeStyle.Release;
   Data^.AfterStyle.Release;
@@ -819,6 +823,8 @@ begin
   Data^.BeforeStyle := Before;
   Data^.AfterStyle := After;
   Data^.MarkerStyle := Marker;
+  Data^.FileButtonStyle.Release;
+  Data^.FileButtonStyle := FileButton;
 end;
 
 { Restyles Element (Cascade False: only its animations moved on, the

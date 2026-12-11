@@ -121,6 +121,8 @@ function CollapseAsciiWhitespace(const Text: string): string;
 
 { Text controls (text-like inputs and textareas). }
 function IsTextControl(Element: TElement): Boolean;
+{ Whether Element is an input of type file. }
+function IsFileInput(Element: TElement): Boolean;
 { The value of a text control (an input's or a textarea's). }
 function TextControlValue(Element: TElement): string;
 { The user's edit: the value changes (dirty) and the selection is kept
@@ -452,7 +454,9 @@ begin
   for Index := 0 to High(Options) do
     if ExplicitlySelected(TElement(Options[Index])) then
       Exit(Index);
-  if not Select.HasAttributeAtom(AtomMultiple) then
+  { HTML's selectedness setting algorithm picks the first option only
+    for a drop-down (no multiple, a display size of 1). }
+  if not Select.HasAttributeAtom(AtomMultiple) and (StrToIntDef(Trim(Select.GetAttribute('size')), 1) <= 1) then
     for Index := 0 to High(Options) do
       if not TElement(Options[Index]).HasAttributeAtom(AtomDisabled) then
         Exit(Index);
@@ -583,6 +587,11 @@ begin
   State := FindFormControlState(Element);
   if (State <> nil) and (State.ParserForm <> nil) and (State.ParserForm.GetRootNode = Element.GetRootNode) then
     Result := State.ParserForm;
+end;
+
+function IsFileInput(Element: TElement): Boolean;
+begin
+  Result := Element.IsHtmlElement(AtomInput) and (AsciiLowerCase(Element.AttributeValueOf(AtomType)) = 'file');
 end;
 
 function IsTextControl(Element: TElement): Boolean;

@@ -322,6 +322,8 @@ begin
     Exit(pePlaceholder);
   if LowerName = '-moz-selection' then
     Exit(peSelection);
+  if LowerName = '-webkit-file-upload-button' then
+    Exit(peFileSelectorButton);
   if (Copy(LowerName, 1, 8) = '-webkit-') or (Copy(LowerName, 1, 5) = '-moz-') then
     Exit(peUnknownPrefixed);
   Result := peNone;

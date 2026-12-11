@@ -1,0 +1,17 @@
+<!-- width=800 -->
+<!doctype html>
+<!-- Relatively positioned inline boxes are the containing blocks of the
+     absolutely positioned boxes inside them (CSS 2.2 10.1), from the
+     first fragment's padding edge to the last's, also when a block
+     inside splits them (as Firefox places them, checked with
+     getBoundingClientRect): a badge at the right of an empty part
+     (ab1), a corner of a block inside a link (ab2), an overlay over a
+     split link (ab3), and a block inside a moved span moving with it
+     (d4). -->
+<html><body style="font-family:'Liberation Sans';font-size:16px;line-height:20px;margin:8px">
+<div id=c1 style="width:300px"><a id=a1 href="#" style="position:relative"><div id=d1 style="height:50px">card</div><span id=ab1 style="position:absolute;top:0;right:0;width:10px;height:10px;background:red"></span></a></div>
+<div id=c2 style="width:300px"><a id=a2 href="#" style="position:relative"><div id=d2 style="height:50px">card<span id=ab2 style="position:absolute;bottom:0;left:0;width:10px;height:10px;background:red"></span></div></a></div>
+<div id=c3 style="width:300px">lead <a id=a3 href="#" style="position:relative">x<div id=d3 style="height:30px">card</div>y<span id=ab3 style="position:absolute;top:0;left:0;right:0;bottom:0;background:rgba(0,0,0,.2)"></span></a></div>
+<div id=c4 style="width:300px"><span id=s4 style="position:relative;left:10px"><div id=d4>moved</div>after</span></div>
+<div id=c5 style="width:300px">some <span id=s5 style="position:relative;padding:2px;border:3px solid blue">tag<b id=ab5 style="position:absolute;left:0;top:100%;width:40px;height:4px;background:green"></b></span> text</div>
+</body></html>

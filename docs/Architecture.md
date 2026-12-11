@@ -1036,7 +1036,7 @@ Workers, caches, service workers, web-platform-tests, IndexedDB, Cache API
 
 ### [Web engine: style, layout and painting](architecture/web-layout.md)
 
-Web.Style, Web.Text, layout, painting, canvas, webrender, webbrowse
+Web.Style, Web.Text, layout, the web view's API
 
 - [Styling (Web.Style)](architecture/web-layout.md#styling-webstyle)
   - Animations and transitions ([in Styling (Web.Style)](architecture/web-layout.md#styling-webstyle))
@@ -1044,24 +1044,34 @@ Web.Style, Web.Text, layout, painting, canvas, webrender, webbrowse
 - [Text (Web.Text)](architecture/web-layout.md#text-webtext)
 - [Boxes and layout (Web.Layout)](architecture/web-layout.md#boxes-and-layout-weblayout)
   - Inline SVG ([in Boxes and layout (Web.Layout)](architecture/web-layout.md#boxes-and-layout-weblayout))
-- [Painting and hit testing (Web.Paint)](architecture/web-layout.md#painting-and-hit-testing-webpaint)
-  - Paint damage ([in Painting and hit testing (Web.Paint)](architecture/web-layout.md#painting-and-hit-testing-webpaint))
-  - Display list comparison ([in Painting and hit testing (Web.Paint)](architecture/web-layout.md#painting-and-hit-testing-webpaint))
-  - Viewport backing ([in Painting and hit testing (Web.Paint)](architecture/web-layout.md#painting-and-hit-testing-webpaint))
-  - Display port ([in Painting and hit testing (Web.Paint)](architecture/web-layout.md#painting-and-hit-testing-webpaint))
-  - Dirty areas ([in Painting and hit testing (Web.Paint)](architecture/web-layout.md#painting-and-hit-testing-webpaint))
-  - Incremental display lists ([in Painting and hit testing (Web.Paint)](architecture/web-layout.md#painting-and-hit-testing-webpaint))
-  - First paint and parser batches ([in Painting and hit testing (Web.Paint)](architecture/web-layout.md#painting-and-hit-testing-webpaint))
-  - Image identity ([in Painting and hit testing (Web.Paint)](architecture/web-layout.md#painting-and-hit-testing-webpaint))
-  - Scroll damage ([in Painting and hit testing (Web.Paint)](architecture/web-layout.md#painting-and-hit-testing-webpaint))
-- [Resources: what the loader supplies](architecture/web-layout.md#resources-what-the-loader-supplies)
-- [Canvas (Web.Canvas)](architecture/web-layout.md#canvas-webcanvas)
 - [The web view's API](architecture/web-layout.md#the-web-views-api)
-- [Tests and webrender](architecture/web-layout.md#tests-and-webrender)
-- [webbrowse: real sites on the host](architecture/web-layout.md#webbrowse-real-sites-on-the-host)
-  - [Comparing common sites with a reference browser](architecture/web-layout.md#comparing-common-sites-with-a-reference-browser)
-  - [Rendering audit against Firefox](architecture/web-layout.md#rendering-audit-against-firefox)
 - [Not done yet (layout and painting)](architecture/web-layout.md#not-done-yet-layout-and-painting)
+
+### [Web engine: painting, resources and canvas](architecture/web-painting.md)
+
+Web.Paint display lists, rasterising, damage, the loader's resources, Web.Canvas
+
+- [Painting and hit testing (Web.Paint)](architecture/web-painting.md#painting-and-hit-testing-webpaint)
+  - Paint damage ([in Painting and hit testing (Web.Paint)](architecture/web-painting.md#painting-and-hit-testing-webpaint))
+  - Display list comparison ([in Painting and hit testing (Web.Paint)](architecture/web-painting.md#painting-and-hit-testing-webpaint))
+  - Viewport backing ([in Painting and hit testing (Web.Paint)](architecture/web-painting.md#painting-and-hit-testing-webpaint))
+  - Display port ([in Painting and hit testing (Web.Paint)](architecture/web-painting.md#painting-and-hit-testing-webpaint))
+  - Dirty areas ([in Painting and hit testing (Web.Paint)](architecture/web-painting.md#painting-and-hit-testing-webpaint))
+  - Incremental display lists ([in Painting and hit testing (Web.Paint)](architecture/web-painting.md#painting-and-hit-testing-webpaint))
+  - First paint and parser batches ([in Painting and hit testing (Web.Paint)](architecture/web-painting.md#painting-and-hit-testing-webpaint))
+  - Image identity ([in Painting and hit testing (Web.Paint)](architecture/web-painting.md#painting-and-hit-testing-webpaint))
+  - Scroll damage ([in Painting and hit testing (Web.Paint)](architecture/web-painting.md#painting-and-hit-testing-webpaint))
+- [Resources: what the loader supplies](architecture/web-painting.md#resources-what-the-loader-supplies)
+- [Canvas (Web.Canvas)](architecture/web-painting.md#canvas-webcanvas)
+
+### [Web engine: rendering tests and site comparisons](architecture/web-layout-testing.md)
+
+webrender, the layout tests, webbrowse, comparisons and the audit against Firefox
+
+- [Tests and webrender](architecture/web-layout-testing.md#tests-and-webrender)
+- [webbrowse: real sites on the host](architecture/web-layout-testing.md#webbrowse-real-sites-on-the-host)
+  - [Comparing common sites with a reference browser](architecture/web-layout-testing.md#comparing-common-sites-with-a-reference-browser)
+  - [Rendering audit against Firefox](architecture/web-layout-testing.md#rendering-audit-against-firefox)
 
 ### [Web view and browser](architecture/browser.md)
 

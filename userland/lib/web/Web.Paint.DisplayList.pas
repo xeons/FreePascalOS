@@ -81,6 +81,9 @@ type
     { A filtered subtree (the filter property; Index: its operations in
       Filters), drawn into a group filtered at the pop. }
     diPushFilter, diPopFilter,
+    { What is drawn below the bounds so far, filtered in place (the
+      backdrop-filter property; Index: its operations in Filters). }
+    diBackdropFilter,
     { Not drawn: where a box is, for hit testing. }
     diHitArea,
     { A control's own text (a text field's value; Index: a string), in
@@ -427,7 +430,7 @@ begin
       diFrame: Item^.Index := AddFrame(Source.Frames[Item^.Index]);
       diPushSticky: Item^.Index := AddSticky(Source.Stickies[Item^.Index]);
       diPushTransform: Item^.Index := AddTransform(Source.Transforms[Item^.Index]);
-      diPushFilter: Item^.Index := AddFilter(Source.Filters[Item^.Index]);
+      diPushFilter, diBackdropFilter: Item^.Index := AddFilter(Source.Filters[Item^.Index]);
     end;
   end;
 end;

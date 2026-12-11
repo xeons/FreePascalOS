@@ -59,7 +59,7 @@ implementation
 
 uses
   SysUtils, Math, Image.Scalable, Web.Atoms, Web.Dom, Css.PropertyIds, Css.ComputedValues, Css.Keywords, Web.Layout.Values, Web.Layout.TreeBuilder,
-  Web.Text.FontInstances;
+  Web.Text.FontInstances, Web.Layout.FormControls;
 
 function AttributeNumber(Box: TLayoutBox; const Name: string; Default: Integer): Integer;
 var
@@ -89,7 +89,12 @@ function CharacterColumnsWidth(Font: TTextFont; Columns: Integer): Single;
 var
   CharacterWidth, Slop: Double;
 begin
-  CharacterWidth := Ceil(Max(Font.AdvanceOf(Ord('0')), Font.AverageCharWidth) - 0.05);
+  { The zero's advance, as Firefox measures a column (the OS/2 average
+    width, wider in proportional fonts, only without a zero). }
+  CharacterWidth := Font.AdvanceOf(Ord('0'));
+  if CharacterWidth <= 0 then
+    CharacterWidth := Font.AverageCharWidth;
+  CharacterWidth := Ceil(CharacterWidth - 0.05);
   if CharacterWidth < 1 then
     CharacterWidth := 1;
   Result := Columns * CharacterWidth;
@@ -112,7 +117,7 @@ procedure UpdateIntrinsicSize(Box: TReplacedBox);
 var
   Scalable: TScalableImage;
   Font: TTextFont;
-  LineHeight, Em: Single;
+  LineHeight, Em, FieldWidth: Single;
 begin
   Box.HasIntrinsicWidth := False;
   Box.HasIntrinsicHeight := False;
@@ -171,7 +176,9 @@ begin
       end;
     ControlTextField:
       begin
-        Box.IntrinsicWidth := CharacterColumnsWidth(Font, AttributeNumber(Box, 'size', 20));
+        if not DateInputWidth(Box, FieldWidth) then
+          FieldWidth := CharacterColumnsWidth(Font, AttributeNumber(Box, 'size', 20));
+        Box.IntrinsicWidth := FieldWidth;
         { A line of text: the line-height when one is given (as other
           browsers do), else the font's height. }
         if Box.Style.Value(cpLineHeight)^.Kind = cvKeyword then

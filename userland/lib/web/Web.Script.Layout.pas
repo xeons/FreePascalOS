@@ -166,7 +166,9 @@ begin
   Current := Box;
   while Current <> nil do
   begin
-    if Current.Kind <> bkInline then
+    { An inline box's rectangles carry its own offset; the boxes inside
+      it (blocks, atomic inlines) move by it too. }
+    if (Current.Kind <> bkInline) or ((Current <> Box) and (Box.Kind <> bkInline)) then
     begin
       OffsetX := OffsetX + Current.RelativeX;
       OffsetY := OffsetY + Current.RelativeY;

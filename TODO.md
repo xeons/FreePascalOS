@@ -2246,8 +2246,12 @@ Part 2 (style, layout, painting):
 - [x] Grid layout, basic: templates with repeat()/minmax()/fr/auto-fill,
       areas, line and span placement, auto placement (row/column, sparse),
       implicit tracks, simplified track sizing, alignment, gaps
-- [ ] Grid: subgrid, dense packing, baseline alignment, named lines, the full
-      intrinsic track sizing algorithm
+- [x] Grid: dense packing, first-baseline alignment in rows, named lines
+      (repeat(), area -start/-end, "N name", span name), placement before
+      the explicit grid, auto-fit collapsing, grid min/max-content widths,
+      spanning items raising growth limits
+- [ ] Grid: subgrid, last-baseline and column baseline alignment, the
+      full intrinsic track sizing algorithm
 - [ ] Fixed table layout, collapsing borders, `visibility: collapse`
 - [x] Synthetic bold and oblique for faces the system lacks; paint-only
       restyle without relayout
@@ -2278,8 +2282,11 @@ Part 2 (style, layout, painting):
 - [ ] Web Animations: composite add and accumulate, replaced animations
       removed automatically; @keyframes and @font-face in shadow tree
       sheets
-- [ ] Inline boxes split around blocks,
-      perspective and preserve-3d, filters, blend modes, clip-path,
+- [x] Inline boxes split around blocks: positioned inline boxes are
+      containing blocks, blocks inside them take their relative offsets
+      and are their client rects
+- [x] backdrop-filter; filter and backdrop-filter interpolation
+- [ ] perspective and preserve-3d, filters, blend modes, clip-path,
       border-image, conic gradients, blurred text shadows
 - [x] Scrollbars (the web view's: theme bars for the viewport, thin bars in
       scroll containers)
@@ -2797,7 +2804,7 @@ Script bindings (`Web.Bindings*`, `Web.Script*`):
       (docs/Architecture.md "Validating layout against the test suite
       and Gecko")
 - [ ] Rendering against Firefox, ranked by what the December 2026 audit
-      found on common sites (docs/architecture/web-layout.md, "Rendering
+      found on common sites (docs/architecture/web-layout-testing.md, "Rendering
       audit against Firefox"); done there: whole-pixel normal line
       heights, url() relative to its sheet, floats beside a line's
       content, boxes of a passing style replaced, viewBox-only SVG sizes,
@@ -2810,11 +2817,19 @@ Script bindings (`Web.Bindings*`, `Web.Script*`):
   - [x] Form control intrinsic sizes as Firefox's: text inputs (20
         characters of the font), textareas (cols and rows), buttons,
         meter, progress, range, colour, checkboxes 14 px (done: see
-        web-layout.md, "Rendering audit against Firefox")
-  - [ ] Selects as wide as their widest option with Firefox's 18 px
-        arrow at the right edge; list box selects (multiple, size)
-        showing their rows; textareas' scroll bar allowance; file and
-        date inputs as Firefox lays them out
+        web-layout-testing.md, "Rendering audit against Firefox")
+  - [x] Selects as wide as their widest option with Firefox's 18 px
+        arrow at the right edge (done: Web.Layout.FormControls)
+  - [x] List box selects (multiple, size): rows, size rows high, a
+        click selects (done; the selected row is not highlighted yet: a
+        user agent option:checked rule set off a paint race that drew
+        text twice)
+  - [ ] Paint damage race: with an option:checked rule in the user
+        agent sheet, a page's text is at times painted twice when an
+        image arrives (line-height-006, margin-collapse-013 reftests)
+        showing their rows; file and date inputs as Firefox lays them
+        out (done: list boxes, file inputs, date/time widths, control
+        baselines); textareas in a monospace font below 16px
   - [x] A details element with no summary gets HTML's default
         "Details" summary
   - [x] Legacy presentational sizes: `<font size>` steps and `<hr>`
@@ -2835,9 +2850,8 @@ Script bindings (`Web.Bindings*`, `Web.Script*`):
       replaced and flex/grid items, stretch, contain-intrinsic-size,
       intrinsic percentages of replaced elements); css-flexbox (abspos
       children, intrinsic sizes, aspect-ratio items, percentage
-      heights); css-box margin-trim; block-in-inline splitting (CSS2
-      normal-flow block-in-inline-*); collapsed borders in dashed,
-      dotted, inset and outset styles (drawn solid) and corner ownership;
+      heights); css-box margin-trim; collapsed borders'
+      corner ownership (dashed, dotted and the 3D styles now drawn);
       vertical writing modes (css-writing-modes, CSS2 floats vertical)
 - [ ] WPT gaps, by size: SubtleCrypto beyond digest
       (generateKey, importKey, sign, encrypt, CryptoKey; libcryptography

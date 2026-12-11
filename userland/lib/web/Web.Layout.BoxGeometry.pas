@@ -82,7 +82,7 @@ begin
   Child := Box.FirstChild;
   while Child <> nil do
   begin
-    if Child.Kind <> bkText then
+    if (Child.Kind <> bkText) and not Child.IsAbsolutelyPositioned then
     begin
       Inner := BoxRectangles(Child);
       for Index := 0 to High(Inner) do
@@ -92,13 +92,35 @@ begin
   end;
 end;
 
+{ The blocks inside an inline box (inside the inline boxes in it too),
+  moved by Shift (the relative offsets of the inline boxes they are in). }
+procedure AddBlockParts(Box: TLayoutBox; ShiftX, ShiftY: Single; var Rectangles: TBoxRectangleArray);
+var
+  Child: TLayoutBox;
+  X, Y: Single;
+begin
+  Child := Box.FirstChild;
+  while Child <> nil do
+  begin
+    if Child.Kind = bkInline then
+      AddBlockParts(Child, ShiftX + Child.RelativeX, ShiftY + Child.RelativeY, Rectangles)
+    else if not (Child.Kind in [bkText, bkLineBreak]) and not Child.IsFloating and
+       not Child.IsAbsolutelyPositioned and not Child.IsAtomicInline then
+    begin
+      Child.AbsolutePosition(X, Y);
+      AddRectangle(Rectangles, X + ShiftX, Y + ShiftY, Child.Width, Child.Height);
+    end;
+    Child := Child.NextSibling;
+  end;
+end;
+
 function BoxRectangles(Box: TLayoutBox): TBoxRectangleArray;
 var
   Container: TLayoutBox;
   Fragment: PLineFragment;
-  ContainerX, ContainerY, X, Y: Single;
+  ContainerX, ContainerY, X, Y, ShiftX, ShiftY: Single;
   Index: Integer;
-  Ancestor, Child: TLayoutBox;
+  Ancestor: TLayoutBox;
 begin
   Result := nil;
   if Box = nil then
@@ -115,13 +137,17 @@ begin
     Container.AbsolutePosition(ContainerX, ContainerY);
     { Relatively positioned inline boxes (this one and those it is in)
       move their fragments. }
+    ShiftX := 0;
+    ShiftY := 0;
     Ancestor := Box;
     while (Ancestor <> nil) and (Ancestor.Kind = bkInline) do
     begin
-      ContainerX := ContainerX + Ancestor.RelativeX;
-      ContainerY := ContainerY + Ancestor.RelativeY;
+      ShiftX := ShiftX + Ancestor.RelativeX;
+      ShiftY := ShiftY + Ancestor.RelativeY;
       Ancestor := Ancestor.Parent;
     end;
+    ContainerX := ContainerX + ShiftX;
+    ContainerY := ContainerY + ShiftY;
     for Index := 0 to Container.Inline.FragmentCount - 1 do
     begin
       Fragment := @Container.Inline.Fragments[Index];
@@ -129,21 +155,9 @@ begin
         AddRectangle(Result, ContainerX + Fragment^.X, ContainerY + Fragment^.Y, Fragment^.Width, Fragment^.Height);
     end;
     { Blocks inside it are parts of it too (the inline box is split
-      around them). }
+      around them), moved with it. }
     if Result <> nil then
-    begin
-      Child := Box.FirstChild;
-      while Child <> nil do
-      begin
-        if not (Child.Kind in [bkText, bkInline, bkLineBreak]) and not Child.IsFloating and
-           not Child.IsAbsolutelyPositioned and not Child.IsAtomicInline then
-        begin
-          Child.AbsolutePosition(X, Y);
-          AddRectangle(Result, X, Y, Child.Width, Child.Height);
-        end;
-        Child := Child.NextSibling;
-      end;
-    end;
+      AddBlockParts(Box, ShiftX, ShiftY, Result);
   end;
   if Result = nil then
     AddChildRectangles(Box, Result);
@@ -152,7 +166,7 @@ end;
 function BoxBounds(Box: TLayoutBox; out X, Y, Width, Height: Single): Boolean;
 var
   Rectangles: TBoxRectangleArray;
-  Index: Integer;
+  Index, First: Integer;
   Left, Top, Right, Bottom: Single;
 begin
   X := 0;
@@ -163,12 +177,26 @@ begin
   Result := Length(Rectangles) > 0;
   if not Result then
     Exit;
-  Left := Rectangles[0].X;
-  Top := Rectangles[0].Y;
-  Right := Left + Rectangles[0].Width;
-  Bottom := Top + Rectangles[0].Height;
-  for Index := 1 to High(Rectangles) do
+  { The union leaves out empty rectangles (an inline box's empty part
+    beside a block inside it), as Gecko's rectangle union does; the
+    first stands when all are empty. }
+  First := -1;
+  for Index := 0 to High(Rectangles) do
+    if (Rectangles[Index].Width > 0) and (Rectangles[Index].Height > 0) then
+    begin
+      First := Index;
+      Break;
+    end;
+  if First < 0 then
+    First := 0;
+  Left := Rectangles[First].X;
+  Top := Rectangles[First].Y;
+  Right := Left + Rectangles[First].Width;
+  Bottom := Top + Rectangles[First].Height;
+  for Index := First + 1 to High(Rectangles) do
   begin
+    if (Rectangles[Index].Width <= 0) or (Rectangles[Index].Height <= 0) then
+      Continue;
     if Rectangles[Index].X < Left then
       Left := Rectangles[Index].X;
     if Rectangles[Index].Y < Top then
