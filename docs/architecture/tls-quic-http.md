@@ -928,6 +928,17 @@ only a connection class of its own.
   HPACK's Huffman code (`Http.HpackHuffman`) and the header field record
   are QPACK's too.
 
+**Connecting** (`Http.ConnectionRace`, `Http.SocketAttempts`; the host's
+copy in WebBrowse.HostNetwork). A host's addresses are raced as RFC 8305
+says: the families alternate (the lookup's first family first), the
+first connect starts at once and each next one 250 ms later while the
+earlier stay open, a refusal starts the next at once, the first to
+connect wins and the rest are closed. The client's timeout bounds the
+whole race: freepascal.org's banner host has three addresses that all
+drop the SYN, and the page waited three timeouts (three minutes) for
+its load event before. HttpTest's connection race checks the schedule
+on a virtual clock.
+
 **The client** (`Http.Client`). `Execute` is one request: a connection
 from the pool (`Http.ConnectionPool`: a shared HTTP/2 connection with
 room for a stream, an idle HTTP/1.1 one, at most 6 idle per origin and

@@ -691,6 +691,7 @@ libtls and wget, libquic and HTTP/3, libhttp
   - URLs ([in libhttp](architecture/tls-quic-http.md#libhttp))
   - Messages ([in libhttp](architecture/tls-quic-http.md#libhttp))
   - Connections ([in libhttp](architecture/tls-quic-http.md#libhttp))
+  - Connecting ([in libhttp](architecture/tls-quic-http.md#libhttp))
   - The client ([in libhttp](architecture/tls-quic-http.md#libhttp))
   - Proxies ([in libhttp](architecture/tls-quic-http.md#libhttp))
   - WebSockets ([in libhttp](architecture/tls-quic-http.md#libhttp))

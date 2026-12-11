@@ -317,7 +317,8 @@ begin
   Settings := DefaultClientSettings;
   Settings.UserAgent := UserAgentText;
   Settings.AllowHttp3 := False;
-  Settings.TimeoutMilliseconds := 20000;
+  { As the browser waits (WebView.Network keeps libhttp's default). }
+  Settings.TimeoutMilliseconds := DefaultTimeoutMilliseconds;
   FNetwork := TNetworkContext.Create(CreateHostClient(Settings), True);
   FSink := TLayoutResourceSink.Create;
   FPage := TWebPage.Create(FNetwork, FSink, nil);
