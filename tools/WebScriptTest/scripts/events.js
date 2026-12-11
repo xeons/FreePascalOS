@@ -199,3 +199,13 @@ check("an event handler sees the element, its form and the document (" + window.
   window.scopeSeen === "own,object,function,object");
 scopeForm.remove();
 
+// A summary's activation behavior: click() opens and closes its details.
+var clickedDetails = document.createElement("details"), toggles = 0;
+clickedDetails.innerHTML = "<summary><span>s</span></summary><summary id=second></summary>body";
+clickedDetails.addEventListener("toggle", function () { toggles++; });
+clickedDetails.querySelector("span").click();
+var openedByClick = clickedDetails.open;
+clickedDetails.querySelector("summary").click();
+clickedDetails.querySelector("#second").click();
+check("summary.click() toggles its details (only the first summary)", openedByClick && !clickedDetails.open &&
+  toggles === 2);

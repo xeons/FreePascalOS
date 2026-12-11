@@ -249,11 +249,52 @@ begin
   end;
 end;
 
+{ The details element whose summary (its first summary child) is Element
+  or holds it, with no interactive element between that would take the
+  click itself; nil if none. }
+function DetailsSummarized(Element: TElement): TElement;
+var
+  Current, Parent, Child: TElement;
+  Node: TNode;
+begin
+  Result := nil;
+  Current := Element;
+  while Current <> nil do
+  begin
+    if Current.IsHtmlElement(AtomSummary) then
+    begin
+      Parent := Current.ParentElement;
+      if (Parent = nil) or not Parent.IsHtmlElement(AtomDetails) then
+        Exit;
+      Node := Parent.FirstChild;
+      Child := nil;
+      while Node <> nil do
+      begin
+        if (Node.NodeType = NodeTypeElement) and TElement(Node).IsHtmlElement(AtomSummary) then
+        begin
+          Child := TElement(Node);
+          Break;
+        end;
+        Node := Node.NextSibling;
+      end;
+      if Child = Current then
+        Result := Parent;
+      Exit;
+    end;
+    if (Current <> Element) and (Current.IsHtmlElement(AtomA) or Current.IsHtmlElement(AtomButton) or
+      Current.IsHtmlElement(AtomInput) or Current.IsHtmlElement(AtomSelect) or Current.IsHtmlElement(AtomTextarea) or
+      Current.IsHtmlElement(AtomLabel)) then
+      Exit;
+    Current := Current.ParentElement;
+  end;
+end;
+
 function HTMLElement_click(var Call: TBindingCall): TJsValue;
 var
   Element: TElement;
   Event: TMouseEvent;
   WasChecked, IsCheckable: Boolean;
+  Details: TElement;
 begin
   Result := JsUndefined;
   Element := ThisElement(Call);
@@ -288,6 +329,19 @@ begin
   begin
     FireSimpleEvent(Element, 'input', True);
     FireSimpleEvent(Element, 'change', True);
+  end;
+  { A summary's activation behavior: its details opens or closes (as a
+    user's click does in libwebview's ActOnClick). }
+  Details := DetailsSummarized(Element);
+  if Details <> nil then
+  begin
+    Details.Retain;
+    try
+      Details.ToggleAttribute('open');
+      FireSimpleEvent(Details, 'toggle', False);
+    finally
+      Details.Release;
+    end;
   end;
 end;
 

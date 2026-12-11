@@ -2853,9 +2853,10 @@ Script bindings (`Web.Bindings*`, `Web.Script*`):
 - [x] A metric-compatible sans-serif: sans-serif, Arial and Helvetica are
       Liberation Sans (fonts.conf), Times New Roman Liberation Serif,
       Courier New and monospace Liberation Mono
-- [ ] details: the summary's activation behavior in the DOM (a script's
-      summary.click() does nothing; libwebview's ActOnClick toggles on a
-      user's click), and the default summary of a details without one
+- [x] details: the summary's activation behavior in the DOM (summary.click()
+      toggles its details; Web.Bindings.HtmlElements)
+- [ ] details: the default summary of a details without one; the toggle
+      event fires at once rather than from a task
 - [x] A NodeIterator moved when the node it rests on is removed (a live
       Range before the reference node, platform/71-traversal.js)
 - [ ] Parse large scripts off the GUI thread (Wikipedia's 790 KB module
