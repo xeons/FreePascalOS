@@ -2832,8 +2832,10 @@ Script bindings (`Web.Bindings*`, `Web.Script*`):
       the IPC thread (`WebView.ContentTeardown`: its network part, whose
       fetch threads may sit in a lookup, connect or handshake, and the
       reaping), so a crashed renderer no longer holds up the others
-- [ ] Cancelling a fetch that is looking a name up, connecting or in a
-      TLS handshake (it runs to its timeout on its thread)
+- [x] Cancelling a fetch that is looking a name up, connecting or in a
+      TLS handshake stops it at once (`Http.ConnectAborts`: the DNS waits
+      and the connect race look at it every 50 ms, the handshake's socket
+      is shut down)
 - [x] TLS: the record layer has a write lock of its own (records, alerts
       and a KeyUpdate's answer with its key switch); TlsTest.Concurrency
 - [x] Web view: what the Firefox 3.6 chrome needs - session history lists,

@@ -965,7 +965,16 @@ first and a cancel token stops it from another thread. `Get` is the
 one-line form; `Http.FetchTasks` runs fetches on threads (OnHead,
 OnData, OnDone on the task's thread; Cancel resets an HTTP/2 stream or
 closes an HTTP/1.1 connection), many tasks sharing one client and its
-HTTP/2 connections. The client, pool, jar, cache and authenticator are
+HTTP/2 connections. A cancel also stops a connection still being made
+(`Http.ConnectAborts`): the client hands the token's
+`THttpConnectAbort` to the connector in its settings' `ConnectAbort`;
+the system's connector passes its flag to the resolver (libsystem's DNS
+waits look at `TDnsQueryOptions.Canceled` every 50 ms and end with
+ErrorInterrupted), the connect race asks its driver's `Canceled` between
+waits of at most 50 ms (`RaceCanceled`), and the TLS handshake's
+transport is watched, so the abort shuts its socket down and the
+blocked read returns. A closed tab or a navigation no longer waits for
+a lookup, connect or handshake to time out. The client, pool, jar, cache and authenticator are
 thread safe.
 
 - **Cookies** (`Http.Cookies`, RFC 6265bis): nameless cookies, 4096

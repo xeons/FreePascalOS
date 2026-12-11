@@ -36,7 +36,8 @@
   first to connect wins and every other is abandoned. The timeout
   bounds the whole race, however many addresses there are: a host
   whose addresses all drop the SYN costs the timeout once, not once per
-  address.
+  address. A driver whose Canceled turns true (the fetch was canceled)
+  ends the race within a poll slice.
 }
 unit Http.ConnectionRace;
 
@@ -51,10 +52,12 @@ const
   { How long one of several pending attempts is waited on before the
     next is looked at. }
   RacePollSliceMilliseconds = 10;
+  { The longest single wait, so that a cancel is seen soon. }
+  RaceCancelSliceMilliseconds = 50;
 
 type
   TConnectAttemptState = (AttemptPending, AttemptConnected, AttemptFailed);
-  TConnectionRaceOutcome = (RaceConnected, RaceFailed, RaceTimedOut);
+  TConnectionRaceOutcome = (RaceConnected, RaceFailed, RaceTimedOut, RaceCanceled);
 
   TConnectionRaceDriver = class
   public
@@ -67,6 +70,8 @@ type
     { Closes a pending attempt that lost or ran out of time. }
     procedure AbandonAttempt(Index: Integer); virtual; abstract;
     function NowMilliseconds: Int64; virtual; abstract;
+    { The race should stop now (by default never). }
+    function Canceled: Boolean; virtual;
   end;
 
   TAddressFamilyList = array of Integer;
@@ -85,6 +90,11 @@ function RaceConnections(Driver: TConnectionRaceDriver; Count: Integer; TimeoutM
   AttemptDelayMilliseconds: Int64; out Winner: Integer): TConnectionRaceOutcome;
 
 implementation
+
+function TConnectionRaceDriver.Canceled: Boolean;
+begin
+  Result := False;
+end;
 
 function InterleaveAddressFamilies(constref Families: TAddressFamilyList): TAddressOrder;
 var
@@ -160,6 +170,12 @@ begin
     Now := Driver.NowMilliseconds;
     if HasDeadline and (Now >= Deadline) then
       Break;
+    if Driver.Canceled then
+    begin
+      for Index := 0 to PendingCount - 1 do
+        Driver.AbandonAttempt(Pending[Index]);
+      Exit(RaceCanceled);
+    end;
     if (Next < Count) and ((PendingCount = 0) or (Now >= NextStart)) then
     begin
       if Driver.StartAttempt(Next) then
@@ -181,6 +197,8 @@ begin
       Wait := Deadline - Now;
     if Wait < 0 then
       Wait := 0;
+    if Wait > RaceCancelSliceMilliseconds then
+      Wait := RaceCancelSliceMilliseconds;
     Index := 0;
     while Index < PendingCount do
     begin
