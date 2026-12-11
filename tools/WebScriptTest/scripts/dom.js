@@ -171,6 +171,29 @@ for (var textNode = texts.nextNode(); textNode; textNode = texts.nextNode()) fou
 check("NodeIterator with an acceptNode object", found.join() === "a,b,i" && texts.previousNode().data === "i" &&
   texts.pointerBeforeReferenceNode === true && texts instanceof NodeIterator);
 
+// XPath (document.evaluate over libweb's XPath 1.0).
+var xpathRoot = document.createElement("div");
+xpathRoot.innerHTML = "<p id=x1 class=a>one</p><p id=x2>two</p><span id=x3 title=t>Ad</span>";
+var snapshot = document.evaluate(".//p", xpathRoot, null, XPathResult.ORDERED_NODE_SNAPSHOT_TYPE, null);
+check("XPath snapshot", snapshot.snapshotLength === 2 && snapshot.snapshotItem(1).id === "x2" &&
+  snapshot.resultType === 7);
+var iterator = document.evaluate("*[@id]", xpathRoot, null, XPathResult.ANY_TYPE, null);
+var xpathIds = [];
+for (var xpathNode = iterator.iterateNext(); xpathNode; xpathNode = iterator.iterateNext()) xpathIds.push(xpathNode.id);
+check("XPath ANY_TYPE iterator", iterator.resultType === 4 && xpathIds.join() === "x1,x2,x3");
+check("XPath first node", document.evaluate("span[text()='Ad']/..", xpathRoot.firstChild, null, 9, null)
+  .singleNodeValue === null && document.evaluate("../span[text()='Ad']", xpathRoot.firstChild, null, 9, null)
+  .singleNodeValue.id === "x3");
+check("XPath values", document.evaluate("count(p)", xpathRoot, null, 0, null).numberValue === 2 &&
+  document.evaluate("string(p[2])", xpathRoot, null, 0, null).stringValue === "two" &&
+  document.evaluate("p", xpathRoot, null, XPathResult.BOOLEAN_TYPE, null).booleanValue === true);
+check("XPath attribute nodes", document.evaluate("span/@title", xpathRoot, null, 9, null).singleNodeValue.value === "t");
+var xpathError = "";
+try { document.evaluate("p[", xpathRoot, null, 0, null); } catch (e) { xpathError = e.name; }
+check("XPath bad expression is a SyntaxError", xpathError === "SyntaxError");
+check("XPath expression object", document.createExpression("p").evaluate(xpathRoot, 7, null).snapshotLength === 2 &&
+  new XPathEvaluator().evaluate("p", xpathRoot, null, 7, null).snapshotLength === 2);
+
 // Collections with an indexed getter and a length iterate as arrays do
 // (WebIDL): 4chan's ads code runs for...of over getElementsByClassName,
 // and the rest of its start-up never ran when that threw.
