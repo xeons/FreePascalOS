@@ -68,18 +68,16 @@ const
     '  background-color: ButtonFace; color: ButtonText; border: 2px outset ButtonBorder; padding: 1px 4px; }'#10 +
     'textarea { overflow: auto; font: medium monospace; padding: 2px; }'#10 +
     'option, optgroup { display: none; }'#10 +
-    { List boxes (Firefox's metrics): the options are rows. }
-    'select:is([multiple], [size]):not([size="0"], [size="1"]) { padding: 1px 0; background-color: Field;'#10 +
-    '  overflow-y: auto; white-space: nowrap; }'#10 +
-    'select:is([multiple], [size]):not([size="0"], [size="1"]) :is(option, optgroup) { display: block; }'#10 +
-    'select:is([multiple], [size]):not([size="0"], [size="1"]) option { padding: 2px 4px; }'#10 +
-    'select:is([multiple], [size]):not([size="0"], [size="1"]) optgroup { font-weight: bold; }'#10 +
-    'select:is([multiple], [size]):not([size="0"], [size="1"]) optgroup::before { content: attr(label);'#10 +
-    '  display: block; padding: 2px 4px; }'#10 +
-    'select:is([multiple], [size]):not([size="0"], [size="1"]) optgroup > option { font-weight: normal;'#10 +
+    { List boxes (Firefox's metrics): the options are rows; a size of
+      0 or 1 without multiple is a drop-down again. }
+    'select[multiple], select[size] { padding: 1px 0; background-color: Field; overflow-y: auto;'#10 +
+    '  white-space: nowrap; }'#10 +
+    'select[size="0"]:not([multiple]), select[size="1"]:not([multiple]) { padding: 1px 4px;'#10 +
+    '  background-color: ButtonFace; overflow-y: visible; white-space: normal; }'#10 +
+    'select[multiple] option, select[size] option { display: block; padding: 2px 4px; }'#10 +
+    'select[multiple] optgroup, select[size] optgroup { display: block; font-weight: bold; }'#10 +
+    'select[multiple] optgroup > option, select[size] optgroup > option { font-weight: normal;'#10 +
     '  padding-inline-start: 20px; }'#10 +
-    'select:is([multiple], [size]):not([size="0"], [size="1"]) option:checked { background-color: SelectedItem;'#10 +
-    '  color: SelectedItemText; }'#10 +
     'fieldset { min-inline-size: auto; }'#10 +
     'summary { cursor: default; }'#10 +
     'img { overflow: clip; }'#10 +
