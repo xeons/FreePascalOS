@@ -135,7 +135,8 @@ script.text = "1 + 1";
 check("script text and async (force async)", script.text === "1 + 1" && script.async === true &&
   !script.hasAttribute("async") && (script.async = false, script.async === false) && (script.async = true,
   script.hasAttribute("async")));
-check("HTMLScriptElement.supports", HTMLScriptElement.supports("classic") && !HTMLScriptElement.supports("module"));
+check("HTMLScriptElement.supports", HTMLScriptElement.supports("classic") && HTMLScriptElement.supports("module") &&
+  HTMLScriptElement.supports("importmap") && !HTMLScriptElement.supports("speculationrules"));
 var editable = document.createElement("div");
 check("contentEditable", editable.contentEditable === "inherit" && (editable.contentEditable = "true",
   editable.isContentEditable));

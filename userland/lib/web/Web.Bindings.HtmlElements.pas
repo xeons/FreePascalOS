@@ -1741,7 +1741,7 @@ end;
 
 function HTMLScriptElement_supports(var Call: TBindingCall): TJsValue;
 begin
-  Result := JsBoolean(Call.Text(0) = 'classic');
+  Result := JsBoolean((Call.Text(0) = 'classic') or (Call.Text(0) = 'module') or (Call.Text(0) = 'importmap'));
 end;
 
 function HTMLTemplateElement_get_content(var Call: TBindingCall): TJsValue;

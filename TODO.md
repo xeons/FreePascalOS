@@ -2406,7 +2406,11 @@ Script bindings (`Web.Bindings*`, `Web.Script*`):
 - [x] Selectors through the style system's element adapter (hover, focus
       states shared)
 - [x] Module scripts through the loader (resolver and fetcher per context)
-- [ ] Import maps (bare specifiers fail)
+- [x] Import maps (imports, scopes, prefixes; HTMLScriptElement.supports)
+- [ ] Import maps left (WPT import-maps 83/168): the resolved module set
+      (a later map must not change specifiers already resolved), the
+      integrity section, maps of documents written into about:blank
+      frames with a <base>, URL-like keys mapped to bare specifiers
 - [x] The event loop's side of `TScriptEnvironment` (Web.Script.PageScripting:
       timers, navigation, history, prompts, cookies, viewport) and the
       loader's `TScriptExecutor`; host test with a scripted page
