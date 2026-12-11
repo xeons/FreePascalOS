@@ -1,6 +1,6 @@
 viewport (anonymous) at (0,0) size 400x600
-  block <html> at (0,0) size 400x117
-    block <body> at (8,8) size 384x93
+  block <html> at (0,0) size 400x136
+    block <body> at (8,8) size 384x112
       block <details> at (8,8) size 384x19
         block <summary> at (8,8) size 384x19
           line 0 at y 8 height 19 baseline 23
@@ -17,7 +17,10 @@ viewport (anonymous) at (0,0) size 400x600
           block (anonymous) at (8,46) size 51.49x20
             line 0 at y 46 height 19 baseline 61
               text "shown" at (8,46) size 51.49x19
-      block <details> at (8,66) size 384x0
-      block <p> at (8,82) size 384x19
-        line 0 at y 82 height 19 baseline 97
-          text "after" at (8,82) size 37.85x19
+      block <details> at (8,66) size 384x19
+        block (anonymous) at (8,66) size 384x19
+          line 0 at y 66 height 19 baseline 81
+            text "▸ Details" at (8,66) size 68.59x19
+      block <p> at (8,101) size 384x19
+        line 0 at y 101 height 19 baseline 116
+          text "after" at (8,101) size 37.85x19

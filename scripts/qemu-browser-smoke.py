@@ -17,9 +17,10 @@
 
 """The browser in the real system, driven like a user (not part of make
 test: it needs the network): boots the system under QEMU (KVM when
-ACCEL=kvm) with root's shell on the serial port, starts the display
-server, and for each page opens /app/browser/browser on it, waits for
-it to load, scrolls down with the wheel and back up, moves the pointer
+ACCEL=kvm; MEMORY is the guest's memory, 2G by default) with root's
+shell on the serial port, starts the display server, and for each
+page opens /app/browser/browser on it, waits for it to load, scrolls
+down with the wheel and back up, moves the pointer
 over a grid of points (hovering), drags a selection, clicks a few
 points (links, most likely) and goes back with Alt+Left, then checks
 that the browser is still running, no content process (/bin/webcontent,
@@ -94,7 +95,7 @@ class Machine:
         self.qemu = subprocess.Popen([
             'qemu-system-x86_64', '-machine', 'q35',
             *(['-accel', 'kvm', '-cpu', 'host'] if kvm else ['-cpu', 'max']),
-            '-m', '2G', '-smp', os.environ.get('PROCESSORS', '4'),
+            '-m', os.environ.get('MEMORY', '2G'), '-smp', os.environ.get('PROCESSORS', '4'),
             '-drive', 'if=pflash,format=raw,readonly=on,file=' + code,
             '-drive', 'if=pflash,format=raw,file=' + os.path.join(work, 'vars.fd'),
             '-drive', 'format=raw,file=fat:rw:' + os.path.join(work, 'esp'),

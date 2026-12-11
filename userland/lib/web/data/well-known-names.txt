@@ -36,7 +36,7 @@ media async defer nomodule crossorigin integrity srcdoc sandbox colspan rowspan 
 reversed placeholder readonly required multiple autofocus tabindex accesskey contenteditable
 draggable spellcheck translate part is nonce srcset sizes loading form list min max step pattern
 maxlength minlength cols rows wrap shadowrootmode shadowrootdelegatesfocus shadowrootclonable
-shadowrootserializable exportparts
+shadowrootserializable exportparts open
 actuate arcrole role show space
 AtomDefinitionUrl=definitionURL
 AtomDefinitionUrlLowerCase=definitionurl

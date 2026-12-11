@@ -621,6 +621,16 @@ class Model:
         members.extend(sorted(definition.members, key=lambda member: member.name))
         return members
 
+    def operation_key(self, member):
+        # Overloads share a key; anonymous special operations are told
+        # apart by their kind and, for getters, indexed from named.
+        if member.name is not None:
+            return (member.name, member.static, ())
+        argument_type = ''
+        if member.arguments:
+            argument_type = self.resolve_typedef(member.arguments[0].type).name
+        return (None, member.static, tuple(member.specials), argument_type == 'unsigned long')
+
     def build_interface(self, definition):
         flags = 0
         attributes = definition.attributes
@@ -665,7 +675,7 @@ class Model:
         operation_order = []
         for member in members:
             if member.kind == 'operation':
-                key = (member.name, member.static, tuple(member.specials) if member.name is None else ())
+                key = self.operation_key(member)
                 if key not in operations:
                     operations[key] = []
                     operation_order.append(key)
@@ -682,7 +692,7 @@ class Model:
                     cache_slot += 1
                 self.members.append(row)
             elif member.kind == 'operation':
-                key = (member.name, member.static, tuple(member.specials) if member.name is None else ())
+                key = self.operation_key(member)
                 if key in emitted_operations:
                     continue
                 emitted_operations.add(key)
@@ -797,6 +807,8 @@ class Model:
             flags |= 128
             special = member.specials[0]
             routine = '%s_named%s' % (owner, special.capitalize())
+            if special == 'getter' and self.resolve_typedef(member.arguments[0].type).name == 'unsigned long':
+                routine = '%s_indexedGetter' % owner
             name = ''
         else:
             routine = '%s_%s' % (owner, member.name)

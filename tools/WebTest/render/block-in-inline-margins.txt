@@ -1,0 +1,45 @@
+viewport (anonymous) at (0,0) size 800x600
+  block <html> at (0,0) size 800x321
+    block <body> at (8,8) size 784x305
+      block <div> at (8,8) size 784x77
+        line 0 at y 8 height 19 baseline 23
+          text "text " at (8,8) size 36.66x19
+          inline-box <span> at (44.66,3) size 56.49x29
+          text "before" at (49.66,8) size 51.49x19
+        line 1 at y 66 height 19 baseline 81
+          inline-box <span> at (8,61) size 42.85x29
+          text "after" at (8,66) size 37.85x19
+          text " tail" at (50.85,66) size 30.05x19
+        block <div> at (8,37) size 784x19
+          line 0 at y 37 height 19 baseline 52
+            text "block in span" at (8,37) size 105.65x19
+      block <div> at (8,105) size 784x30
+        block <div> at (8,105) size 784x30
+          line 0 at y 105 height 19 baseline 120
+            text "card" at (8,105) size 35.05x19
+      block <div> at (8,150) size 784x19
+        line 0 at y 150 height 19 baseline 165
+          text "x" at (8,150) size 9.47x19
+          inline-box <span> at (17.47,150) size 20.52x19
+          text "rel" at (17.47,150) size 20.52x19
+          text "y" at (37.98,150) size 9.47x19
+      block <div> at (8,169) size 784x57
+        line 0 at y 169 height 19 baseline 184
+          inline-box <span> at (28,169) size 50.27x19
+          text "start" at (41,169) size 37.27x19
+        line 1 at y 207 height 19 baseline 222
+          inline-box <span> at (8,207) size 30.14x19
+          text "end" at (8,207) size 30.14x19
+        block <div> at (8,188) size 784x19
+          line 0 at y 188 height 19 baseline 203
+            text "blk" at (8,188) size 23.87x19
+      block <div> at (8,226) size 784x68
+        block <div> at (8,226) size 784x19
+          line 0 at y 226 height 19 baseline 241
+            text "m1" at (8,226) size 25.77x19
+        block <div> at (8,275) size 784x19
+          line 0 at y 275 height 19 baseline 290
+            text "m2" at (8,275) size 25.77x19
+      block <div> at (8,294) size 784x19
+        line 0 at y 294 height 19 baseline 309
+          text "after" at (8,294) size 37.85x19

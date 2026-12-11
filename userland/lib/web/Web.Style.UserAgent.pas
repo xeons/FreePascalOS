@@ -53,12 +53,15 @@ const
     'input, select, textarea, button { font: 13.333px sans-serif; color: FieldText; }'#10 +
     'input, textarea { background-color: Field; border: 2px inset ButtonBorder; padding: 1px 2px; }'#10 +
     'input:is([type=submit i], [type=reset i], [type=button i]), button {'#10 +
-    '  background-color: ButtonFace; color: ButtonText; border: 2px outset ButtonBorder; padding: 1px 6px; }'#10 +
+    '  background-color: ButtonFace; color: ButtonText; border: 2px outset ButtonBorder; padding: 1px 4px; }'#10 +
     'input:is([type=checkbox i], [type=radio i]) { margin: 3px 3px 3px 4px; padding: 0; border: none;'#10 +
     '  background-color: transparent; }'#10 +
+    'input[type=radio i] { margin: 3px 3px 0 5px; }'#10 +
     'input[type=range i] { margin: 2px; padding: 0; border: none; background-color: transparent; }'#10 +
-    'select { background-color: ButtonFace; border: 1px solid ButtonBorder; padding: 1px 2px; }'#10 +
-    'textarea { overflow: auto; }'#10 +
+    'input[type=color i] { box-sizing: border-box; width: 64px; height: 32px; padding: 4px;'#10 +
+    '  background-color: ButtonFace; border: 2px outset ButtonBorder; }'#10 +
+    'select { background-color: ButtonFace; border: 2px solid ButtonBorder; padding: 1px 4px; }'#10 +
+    'textarea { overflow: auto; font: 13px monospace; padding: 2px; }'#10 +
     'option, optgroup { display: none; }'#10 +
     'fieldset { min-inline-size: auto; }'#10 +
     'summary { cursor: default; }'#10 +

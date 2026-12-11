@@ -29,6 +29,9 @@
   (Http.SocketAttempts, Http.ConnectionRace: RFC 8305's staggered
   attempts), and for https TLS over the winner (Http.SocketTransports)
   offering "h2" when HTTP/2 is allowed. The observer hears each step.
+  The settings' ConnectAbort (a canceled fetch) stops each step at once:
+  the lookup and the race look at it between short waits, and the
+  handshake's socket is shut down (HttpCanceled).
 
   Through a proxy: TLS to the origin over the CONNECT tunnel's socket,
   or over the TLS to an https:// proxy (THttpLayeredTlsTransport).
@@ -78,6 +81,7 @@ uses
   Sys.InternetAddresses,
   Sys.Sockets,
   Sys.Time,
+  Http.ConnectAborts,
   Http.SocketAttempts,
   Http.SocketTransports;
 
@@ -92,7 +96,7 @@ begin
   Result.Clock := @SystemUnixTime;
 end;
 
-function ResolveUrlHost(const Host: string; Observer: THttpClientObserver;
+function ResolveUrlHost(const Host: string; Observer: THttpClientObserver; Abort: THttpConnectAbort;
   out Addresses: TInternetAddressArray): THttpResult;
 var
   Error: LongInt;
@@ -104,7 +108,12 @@ begin
   IsName := not TextToAddress(Host, Numeric);
   if IsName then
     Observer.LookingUp(Host);
-  Error := ResolveHost(Host, HostFamilyAny, Addresses);
+  if Abort <> nil then
+    Error := ResolveHost(Host, HostFamilyAny, Abort.CanceledFlag, Addresses)
+  else
+    Error := ResolveHost(Host, HostFamilyAny, Addresses);
+  if ConnectAborted(Abort) then
+    Exit(HttpFailure(HttpCanceled, 'canceled'));
   if (Error = ErrorNone) and (Length(Addresses) = 0) then
     Error := ErrorNotFound;
   if Error <> ErrorNone then
@@ -124,6 +133,29 @@ begin
   Result := HttpOk;
 end;
 
+{ TLS over Transport, which the settings' ConnectAbort shuts down if the
+  fetch is canceled meanwhile. }
+function HandshakeWatched(Transport: THttpTransport; const Host: string; Port: Word;
+  constref Settings: THttpClientSettings; Observer: THttpClientObserver): THttpResult;
+var
+  Abort: THttpConnectAbort;
+begin
+  Abort := Settings.ConnectAbort;
+  if Abort <> nil then
+    Abort.Watch(Transport);
+  try
+    if Transport is THttpSocketTransport then
+      Result := THttpSocketTransport(Transport).StartTls(Host, Port, Settings, Observer)
+    else
+      Result := THttpLayeredTlsTransport(Transport).StartTls(Host, Port, Settings, Observer);
+  finally
+    if Abort <> nil then
+      Abort.Unwatch;
+  end;
+  if ConnectAborted(Abort) then
+    Result := HttpFailure(HttpCanceled, 'canceled');
+end;
+
 function THttpSocketConnector.Connect(constref Url: TUrlRecord; constref Settings: THttpClientSettings;
   Observer: THttpClientObserver; out Transport: THttpTransport): THttpResult;
 var
@@ -137,7 +169,7 @@ begin
   Transport := nil;
   Host := HostNameOf(Url);
   Port := UrlEffectivePort(Url);
-  Result := ResolveUrlHost(Host, Observer, Addresses);
+  Result := ResolveUrlHost(Host, Observer, Settings.ConnectAbort, Addresses);
   if not HttpSucceeded(Result) then
     Exit;
   Result := ConnectToAddresses(Host, Addresses, Port, Settings, Observer, Socket, Reached);
@@ -150,7 +182,7 @@ begin
     Secure.PeerAddressFamily := HostFamilyIpv4;
   if Url.Scheme = 'https' then
   begin
-    Result := Secure.StartTls(Host, Port, Settings, Observer);
+    Result := HandshakeWatched(Secure, Host, Port, Settings, Observer);
     if not HttpSucceeded(Result) then
     begin
       Secure.Free;
@@ -174,7 +206,7 @@ begin
   Transport := nil;
   if (Tunnel is THttpSocketTransport) and not THttpSocketTransport(Tunnel).IsSecure then
   begin
-    Result := THttpSocketTransport(Tunnel).StartTls(HostNameOf(Url), UrlEffectivePort(Url), Settings, Observer);
+    Result := HandshakeWatched(Tunnel, HostNameOf(Url), UrlEffectivePort(Url), Settings, Observer);
     if HttpSucceeded(Result) then
       Transport := Tunnel
     else
@@ -182,7 +214,7 @@ begin
     Exit;
   end;
   Layered := THttpLayeredTlsTransport.Create(Tunnel);
-  Result := Layered.StartTls(HostNameOf(Url), UrlEffectivePort(Url), Settings, Observer);
+  Result := HandshakeWatched(Layered, HostNameOf(Url), UrlEffectivePort(Url), Settings, Observer);
   if HttpSucceeded(Result) then
     Transport := Layered
   else

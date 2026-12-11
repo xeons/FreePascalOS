@@ -6,7 +6,7 @@ viewport (anonymous) at (0,0) size 400x600
           row-group <tbody> at (100,0) size 200x19
             row <tr> at (100,0) size 200x19
               cell <td> at (100,0) size 57.98x19
-                block <center> at (100,0) size 57.98x19
+                block <center> at (100,3) size 57.98x10
                   block <div> at (123.99,3) size 10x10
               cell <td> at (157.98,0) size 142.02x19
                 line 0 at y 0 height 19 baseline 15

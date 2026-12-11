@@ -39,6 +39,8 @@ implementation
 uses
   SysUtils,
   TestChecks,
+  Http.Transports,
+  Http.ConnectAborts,
   Http.ConnectionRace;
 
 const
@@ -66,6 +68,88 @@ type
     function NowMilliseconds: Int64; override;
     function StateAt(Index: Integer; Time: Int64): TConnectAttemptState;
   end;
+
+  { Canceled from CancelAt on (the fetch's cancel token). }
+  TCanceledRace = class(TScriptedRace)
+  public
+    CancelAt: Int64;
+    function Canceled: Boolean; override;
+  end;
+
+  { A transport that only notes Shutdown. }
+  TNotedTransport = class(THttpTransport)
+  public
+    WasShutDown: Boolean;
+    function Read(Buffer: Pointer; Count: PtrUInt): Int64; override;
+    function Write(Buffer: Pointer; Count: PtrUInt): Boolean; override;
+    procedure Shutdown; override;
+    procedure Close; override;
+  end;
+
+function TCanceledRace.Canceled: Boolean;
+begin
+  Result := Clock >= CancelAt;
+end;
+
+function TNotedTransport.Read(Buffer: Pointer; Count: PtrUInt): Int64;
+begin
+  Result := 0;
+end;
+
+function TNotedTransport.Write(Buffer: Pointer; Count: PtrUInt): Boolean;
+begin
+  Result := False;
+end;
+
+procedure TNotedTransport.Shutdown;
+begin
+  WasShutDown := True;
+end;
+
+procedure TNotedTransport.Close;
+begin
+end;
+
+{ A fetch canceled while it connects ends the race within a slice, and
+  one canceled in its handshake shuts the watched transport down. }
+procedure TestConnectCancel;
+var
+  Race: TCanceledRace;
+  Winner: Integer;
+  Outcome: TConnectionRaceOutcome;
+  Abort: THttpConnectAbort;
+  Transport, Later: TNotedTransport;
+begin
+  Race := TCanceledRace.Create;
+  Race.CancelAt := 1000;
+  Race.Add(Never, Never);
+  Race.Add(Never, Never);
+  Outcome := RaceConnections(Race, 2, 60000, 250, Winner);
+  Check((Outcome = RaceCanceled) and (Race.Clock < 1000 + RaceCancelSliceMilliseconds) and
+    Race.Addresses[0].Abandoned and Race.Addresses[1].Abandoned,
+    'connection race: a cancel ends it within a slice (at ' + IntToStr(Race.Clock) + ' ms)');
+  Race.Free;
+
+  Abort := THttpConnectAbort.Create;
+  Transport := TNotedTransport.Create;
+  Later := TNotedTransport.Create;
+  try
+    Abort.Watch(Transport);
+    Check(not Abort.Canceled and not Transport.WasShutDown, 'connect abort: watching does nothing by itself');
+    Abort.Abort;
+    Check(Abort.Canceled and Abort.CanceledFlag^ and Transport.WasShutDown,
+      'connect abort: aborting shuts the watched transport down');
+    Abort.Unwatch;
+    Abort.Watch(Later);
+    Check(Later.WasShutDown, 'connect abort: a transport watched after the abort is shut down at once');
+    Abort.Unwatch;
+    Check(ConnectAborted(Abort) and not ConnectAborted(nil), 'connect abort: ConnectAborted');
+  finally
+    Later.Free;
+    Transport.Free;
+    Abort.Free;
+  end;
+end;
 
 procedure TScriptedRace.Add(ConnectsAfter, FailsAfter: Int64; FailsAtOnce: Boolean);
 begin
@@ -188,6 +272,8 @@ begin
     Race.Addresses[0].Abandoned and Race.Addresses[1].Abandoned and Race.Addresses[2].Abandoned,
     'connection race: silent addresses cost the timeout once (' + IntToStr(Race.Clock) + ' ms)');
   Race.Free;
+
+  TestConnectCancel;
 
   { The families alternate, each in its own order. }
   Families := nil;

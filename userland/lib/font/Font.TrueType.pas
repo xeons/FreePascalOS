@@ -360,6 +360,9 @@ begin
     FWeightClass := 700;
   if Has(Directory.Os2, 0, 6) then
   begin
+    FAverageWidth := ReadSigned16(Directory.Os2, 2);
+    if FAverageWidth < 0 then
+      FAverageWidth := 0;
     Os2Weight := ReadUnsigned16(Directory.Os2, 4);
     if (Os2Weight >= 1) and (Os2Weight <= 1000) then
       FWeightClass := Os2Weight;

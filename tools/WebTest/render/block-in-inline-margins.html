@@ -1,0 +1,15 @@
+<!-- width=800 -->
+<!doctype html>
+<!-- Blocks inside inline boxes (as Firefox lays them out, checked with
+     getBoundingClientRect): the margins of a block that is all of a link
+     collapse out of its container (c2), those of consecutive blocks
+     collapse with each other (c5), and a relatively positioned span moves
+     (s3). -->
+<html><body style="font-family:'Liberation Sans';margin:8px">
+<div id=c1>text <span id=s1 style="border:2px solid red;padding:3px">before <div id=d1 style="margin:10px 0">block in span</div> after</span> tail</div>
+<div id=c2><a id=a2 href="#" style="background:yellow"><div id=d2 style="margin-top:20px;margin-bottom:15px;height:30px">card</div></a></div>
+<div id=c3>x<span id=s3 style="position:relative;top:10px;left:5px">rel</span>y</div>
+<div id=c4><span id=s4 style="margin-left:20px;padding-left:10px;border-left:3px solid">start<div id=d4>blk</div>end</span></div>
+<div id=c5><span><div id=d5a style="margin-bottom:20px">m1</div><div id=d5b style="margin-top:30px">m2</div></span></div>
+<div id=after>after</div>
+</body></html>
