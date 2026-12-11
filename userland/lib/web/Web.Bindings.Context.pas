@@ -219,12 +219,22 @@ type
     FParentContext: TBindingContext;
     FFrameElement: TElement;
     FChildFrames: array of TBindingContext;
+    { FrameAt's list, the open frames in tree order, kept while the DOM
+      and the frames are as they were (scripts walk window.frames, and
+      look frames up by name, over and over: sorting each time took
+      seconds on pages with hundreds of ad frames). }
+    FOrderedFrames: array of TBindingContext;
+    FOrderedDomVersion: LongWord;
+    FOrderedChildCount: Integer;
+    FOrderedOpenCount: Integer;
+    FOrderedValid: Boolean;
     FClosed: Boolean;
     { A closed window's realm is kept (marked) in a collection while
       its global or a wrapper of it is reachable; Kept: it was in the
       last one (or none ran since it closed), so its objects still work. }
     FClosedRealmKept: Boolean;
     FClosedRealmMarked: Boolean;
+    procedure OrderFrames;
     procedure FreeChildFrames;
     procedure RemoveChildFrame(Child: TBindingContext);
     procedure MarkRoots(Tracer: TJsTracer);
@@ -763,6 +773,7 @@ begin
     FFrameElement.Retain;
     SetLength(Parent.FChildFrames, Length(Parent.FChildFrames) + 1);
     Parent.FChildFrames[High(Parent.FChildFrames)] := Self;
+    Parent.FOrderedValid := False;
   end;
   FDocument := ADocument;
   FDocument.Retain;
@@ -851,6 +862,7 @@ begin
     if FChildFrames[Index] = Child then
     begin
       Delete(FChildFrames, Index, 1);
+      FOrderedValid := False;
       Exit;
     end;
 end;
@@ -862,6 +874,8 @@ begin
   for Index := 0 to High(FChildFrames) do
     FChildFrames[Index].Free;
   FChildFrames := nil;
+  FOrderedFrames := nil;
+  FOrderedValid := False;
 end;
 
 function TBindingContext.FrameOf(Element: TElement): TBindingContext;
@@ -886,47 +900,79 @@ end;
 
 function TBindingContext.FrameNamed(const Name: string): TBindingContext;
 var
-  Index: Integer;
+  Index, Matches: Integer;
   Candidate: TBindingContext;
 begin
   Result := nil;
   if Name = '' then
     Exit;
-  for Index := 0 to FrameCount - 1 do
+  { Mostly a miss, or one frame: tree order only matters among several. }
+  Matches := 0;
+  for Index := 0 to High(FChildFrames) do
   begin
-    Candidate := FrameAt(Index);
-    if (Candidate <> nil) and (ValueToText(Candidate.Engine.Realm, Candidate.Singleton(SingletonWindowName)) = Name) then
+    Candidate := FChildFrames[Index];
+    if (not Candidate.FClosed) and
+      (ValueToText(Candidate.Engine.Realm, Candidate.Singleton(SingletonWindowName)) = Name) then
+    begin
+      Result := Candidate;
+      Inc(Matches);
+    end;
+  end;
+  if Matches < 2 then
+    Exit;
+  OrderFrames;
+  for Index := 0 to High(FOrderedFrames) do
+  begin
+    Candidate := FOrderedFrames[Index];
+    if ValueToText(Candidate.Engine.Realm, Candidate.Singleton(SingletonWindowName)) = Name then
       Exit(Candidate);
   end;
 end;
 
-{ The open frames in the tree order of their elements (window.frames). }
-function TBindingContext.FrameAt(Index: Integer): TBindingContext;
+{ The open frames in the tree order of their elements, made again when
+  the DOM or the frames changed. }
+procedure TBindingContext.OrderFrames;
 var
-  Open: array of TBindingContext;
-  Walk, Position: Integer;
+  Walk, Position, OpenCount: Integer;
   Candidate: TBindingContext;
 begin
-  Result := nil;
-  Open := nil;
+  OpenCount := FrameCount;
+  if FOrderedValid and (FOrderedDomVersion = DomVersion) and (FOrderedChildCount = Length(FChildFrames)) and
+    (FOrderedOpenCount = OpenCount) then
+    Exit;
+  FOrderedFrames := nil;
+  SetLength(FOrderedFrames, OpenCount);
+  OpenCount := 0;
   for Walk := 0 to High(FChildFrames) do
   begin
     Candidate := FChildFrames[Walk];
     if Candidate.FClosed then
       Continue;
     { Insertion sort by the elements' places in the document. }
-    SetLength(Open, Length(Open) + 1);
-    Position := High(Open);
-    while (Position > 0) and ((Candidate.FFrameElement.CompareDocumentPosition(Open[Position - 1].FFrameElement) and
-      DocumentPositionFollowing) <> 0) do
+    Position := OpenCount;
+    while (Position > 0) and ((Candidate.FFrameElement.CompareDocumentPosition(
+      FOrderedFrames[Position - 1].FFrameElement) and DocumentPositionFollowing) <> 0) do
     begin
-      Open[Position] := Open[Position - 1];
+      FOrderedFrames[Position] := FOrderedFrames[Position - 1];
       Dec(Position);
     end;
-    Open[Position] := Candidate;
+    FOrderedFrames[Position] := Candidate;
+    Inc(OpenCount);
   end;
-  if (Index >= 0) and (Index <= High(Open)) then
-    Result := Open[Index];
+  FOrderedDomVersion := DomVersion;
+  FOrderedChildCount := Length(FChildFrames);
+  FOrderedOpenCount := OpenCount;
+  FOrderedValid := True;
+end;
+
+{ The open frames in the tree order of their elements (window.frames). }
+function TBindingContext.FrameAt(Index: Integer): TBindingContext;
+begin
+  OrderFrames;
+  if (Index >= 0) and (Index <= High(FOrderedFrames)) then
+    Result := FOrderedFrames[Index]
+  else
+    Result := nil;
 end;
 
 procedure TBindingContext.Close;
