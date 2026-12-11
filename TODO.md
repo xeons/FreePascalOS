@@ -2374,8 +2374,9 @@ Part 2, loading side (event loop, fetch, loading, navigation):
 - [x] multipart/form-data and text/plain form submission, POST from
       form.submit(), the form's encoding (accept-charset), Body.formData()
       of multipart bodies
-- [ ] Animated images (only the first frame goes to the sink); decoding
-      images progressively as they arrive
+- [x] Animated images decoded as whole frames for the sink, with
+      AnimationFrameAt for painters (the web view draws them)
+- [ ] Decoding images progressively as they arrive
 - [x] blob: URLs for every fetch (the process's blob URL store)
 - [x] ORB for no-cors responses, by MIME type and nosniff
 - [ ] ORB's body sniffing (JSON and HTML served as other types)

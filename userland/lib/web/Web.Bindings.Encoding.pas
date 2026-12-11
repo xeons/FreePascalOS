@@ -269,7 +269,7 @@ var
   Data: TTextDecoderData;
   Encoding: TTextEncoding;
 begin
-  if not EncodingForLabel(Trim(Call.Text(0)), Encoding) or (Encoding = TextEncodingReplacement) then
+  if not EncodingForLabel(Call.Text(0), Encoding) or (Encoding = TextEncodingReplacement) then
     raise EBindingRangeError.Create('''' + Call.Text(0) + ''' is not a supported encoding');
   if not IsDecodableEncoding(Encoding) then
     raise EBindingRangeError.Create('''' + Call.Text(0) + ''' cannot be decoded yet');

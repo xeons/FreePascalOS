@@ -571,7 +571,16 @@ or an image. ORB's body sniffing for the rest is not done.
 
 Not yet: bfcache,
 pushState/replaceState (the entries have the slot), `<object>`/`<embed>`
-documents, animated images (the first frame is shown).
+documents.
+
+**Animated images.** GIF, APNG and animated WebP decode on the image
+thread into whole frames (`Web.Loading.ImageAnimations.FlattenAnimation`:
+composited, scaled down with the image, delays of 10 ms or less as
+100 ms; past 96 MB of frames only the first is kept). The sink gets a
+TAnimatedImage whose own pixels are the first frame and
+`TLoadedImageInfo.Animated`; a painter asks `AnimationFrameAt` which
+frame to show for the time since the image arrived and when the next
+change is due (the web view's drawing side).
 
 **Form submission.** `Web.Forms.Submission` is the encoding half that
 the web view (`WebView.Forms`, a click or Enter) and the bindings
