@@ -127,6 +127,46 @@ exports them (JSON, CSV); the Log Viewer shows them in a window.
 Programs write with `LogInfo('source', 'message')` (libsystem). See
 [architecture/diagnostics.md](architecture/diagnostics.md#logging).
 
+## The PDF Viewer
+
+`pdfviewer [FILE [PAGE]]` (PDF Viewer in the start menu, under
+Accessories) opens PDF documents. You can open one from the command
+line, with File > Open (Ctrl+O), from File > Recent Files, by dropping
+a file on the window, or from Files: the viewer is the program for
+`.pdf` and `application/pdf`. When the browser is asked to download a
+PDF, it offers to open it in the viewer. Yes fetches the document into
+`/tmp` and opens it there; No saves it like any other download.
+
+- Moving about:
+  - the arrow keys, Page Up and Down, Space, Home and End;
+  - the page box in the toolbar ("3 / 120") takes a page number or the
+    document's own page label (Ctrl+G goes there);
+  - the sidebar (F9) holds page thumbnails and the document's outline,
+    and clicking either goes to that place.
+- Links: links inside the document go to their page, and web links
+  open in the program for web pages (the browser). The pointer turns
+  into a hand over a link.
+- Views:
+  - continuous (the default), single page or two pages (View menu);
+  - zoom with Ctrl+plus and Ctrl+minus, Ctrl+wheel (about the pointer)
+    or the zoom box; Ctrl+0 is 100 %, Ctrl+1 fits the width and Ctrl+2
+    fits the page;
+  - Ctrl+L and Ctrl+R turn the pages a quarter turn.
+- Finding: Ctrl+F opens the find bar, and case is ignored. Every match
+  is marked, and the current one stands out more. Enter, F3 and
+  Shift+F3 go to the next and previous match across the whole
+  document.
+- Copying: drag across the text to select it, or press Ctrl+A to
+  select the page's text; Ctrl+C copies.
+- Properties: File > Properties (Alt+Enter) shows the document's title,
+  author, dates, version, page size and more.
+- Passwords: a document with a password asks for it, and asks again
+  when it is wrong; Cancel gives up.
+
+The viewer keeps the sidebar, toolbar and status bar, the view mode and
+the recent files in the user's settings (group PdfViewer). How it works:
+[architecture/applications.md](architecture/applications.md#the-pdf-viewer).
+
 ## Remote access
 
 The SSH server (`sshd`, on by default) listens on port 22, so another

@@ -72,6 +72,8 @@ type
     Worker: TThread;
     { Asks for the rest of a paused download. }
     Resuming: Boolean;
+    { A program to open the file with once it is complete ('': none). }
+    OpenWith: string;
   end;
 
   TDownloadManager = class

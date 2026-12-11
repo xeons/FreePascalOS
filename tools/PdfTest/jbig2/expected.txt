@@ -1,0 +1,14 @@
+# stream globals width height fnv1a-of-packed-rows (made by make-jbig2-samples.py)
+generic.jb2 - 160 120 1b42cca8
+mmr.jb2 - 300 90 cb66e225
+striped.jb2 - 120 105 5d681a8c
+refinement.jb2 - 100 80 60dda83f
+intermediate.jb2 - 100 80 9d1db9d0
+text-arithmetic.jb2 text-arithmetic.globals 200 150 73e488c2
+text-huffman.jb2 - 220 160 9e20f5f8
+text-huffman-refine.jb2 - 220 160 a7e98b29
+aggregate.jb2 - 150 100 45fa4920
+retained.jb2 - 150 100 c654067d
+random-access.jb2 - 160 120 05e814af
+halftone.jb2 - 140 100 bacc6e37
+halftone-mmr.jb2 - 140 100 e22d2c50

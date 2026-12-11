@@ -495,6 +495,12 @@ Paint, file manager, terminal, desktop shell, task manager, log viewer, small ap
 - [The task manager](architecture/applications.md#the-task-manager)
 - [The Log Viewer](architecture/applications.md#the-log-viewer)
 - [The image viewer, the calculator and the volume control](architecture/applications.md#the-image-viewer-the-calculator-and-the-volume-control)
+- [The PDF Viewer](architecture/applications.md#the-pdf-viewer)
+  - The page view ([in The PDF Viewer](architecture/applications.md#the-pdf-viewer))
+  - Rendering in the background ([in The PDF Viewer](architecture/applications.md#the-pdf-viewer))
+  - Text ([in The PDF Viewer](architecture/applications.md#the-pdf-viewer))
+  - Properties and settings ([in The PDF Viewer](architecture/applications.md#the-pdf-viewer))
+  - The browser's hand-off ([in The PDF Viewer](architecture/applications.md#the-pdf-viewer))
 - [The Media Player](architecture/applications.md#the-media-player)
 - [The Control Panel](architecture/applications.md#the-control-panel)
   - Root's changes from a user's Control Panel ([in The Control Panel](architecture/applications.md#the-control-panel))
@@ -909,6 +915,27 @@ libjson, libcss, libsvg, libxml
   - xmltool ([in XML (libxml)](architecture/document-formats.md#xml-libxml))
   - Not done yet ([in XML (libxml)](architecture/document-formats.md#xml-libxml))
   - Tests ([in XML (libxml)](architecture/document-formats.md#xml-libxml))
+
+### [PDF](architecture/pdf.md)
+
+libpdf (parsing, filters, encryption, fonts, images, rendering, text), the PDF Viewer
+
+- [libpdf](architecture/pdf.md#libpdf)
+  - libpdf ([in libpdf](architecture/pdf.md#libpdf))
+  - Objects and parsing ([in libpdf](architecture/pdf.md#libpdf))
+  - The cross-reference ([in libpdf](architecture/pdf.md#libpdf))
+  - Filters ([in libpdf](architecture/pdf.md#libpdf))
+  - Security ([in libpdf](architecture/pdf.md#libpdf))
+  - Fonts ([in libpdf](architecture/pdf.md#libpdf))
+  - Drawing ([in libpdf](architecture/pdf.md#libpdf))
+  - Images ([in libpdf](architecture/pdf.md#libpdf))
+  - JPEG 2000 ([in libpdf](architecture/pdf.md#libpdf))
+  - JBIG2 ([in libpdf](architecture/pdf.md#libpdf))
+  - Running a page ([in libpdf](architecture/pdf.md#libpdf))
+  - Text ([in libpdf](architecture/pdf.md#libpdf))
+  - Navigation ([in libpdf](architecture/pdf.md#libpdf))
+  - Caches and threads ([in libpdf](architecture/pdf.md#libpdf))
+  - Tests ([in libpdf](architecture/pdf.md#libpdf))
 
 ### [Web engine (libweb): DOM, loading and scripts](architecture/web-engine.md)
 

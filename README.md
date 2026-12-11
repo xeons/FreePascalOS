@@ -111,8 +111,10 @@ Each line links to the notes that describe it.
   ([userland](docs/architecture/userland.md)).
 - Libraries for TLS 1.3, QUIC and HTTP/1.1-3, SSH, compression and
   archives, images, audio and video (FLAC, Opus, MP3, VP8, VP9, AV1),
-  JSON, XML, CSS, SVG, a JavaScript engine and a WebAssembly engine
+  JSON, XML, CSS, SVG, PDF (parsing, encryption, fonts, JPEG 2000 and
+  JBIG2, rendering, text), a JavaScript engine and a WebAssembly engine
   ([TLS, QUIC, HTTP](docs/architecture/tls-quic-http.md),
+  [PDF](docs/architecture/pdf.md),
   [media](docs/architecture/media.md),
   [JavaScript and WebAssembly](docs/architecture/javascript-wasm.md)).
 - A web engine and the Tuxcat browser, with a process per site
@@ -125,7 +127,8 @@ Each line links to the notes that describe it.
   virtual desktops ([display](docs/architecture/display.md),
   [controls](docs/architecture/controls.md)).
 - Files, Notepad, Paint, a terminal, the Task Manager, the Log Viewer,
-  the Control Panel, an image viewer, a calculator and the Media Player
+  the Control Panel, an image viewer, a PDF viewer, a calculator and the
+  Media Player
   ([applications](docs/architecture/applications.md)); the Lazarus IDE
   on the system's own LCL widget set ([Lazarus.md](docs/Lazarus.md)).
 - Ports built into packages with `pkg` to manage them: Mesa (OpenGL and
@@ -222,6 +225,12 @@ is not in this repository. When it has been downloaded from linux-firmware
 `/lib/firmware`, with linux-firmware's licences for it, `LICENSE.amdgpu`
 and `LICENSE.i915`, and a `WHENCE.gpu` saying where it came from; it is
 distributed under those terms, not under the GNU General Public License.
+
+libpdf's glyph name table (`userland/lib/pdf/Pdf.GlyphListData.inc`) is
+generated from the Adobe Glyph List, Copyright 2002-2019 Adobe, under the
+BSD 3-Clause licence printed at the top of that file; its encoding tables
+(`Pdf.EncodingData.inc`) are the PDF standard's. Both are written by
+`userland/lib/pdf/make-pdf-tables.py`.
 
 `userland/data/etc/ssl/certs/ca-certificates.crt` is the Mozilla CA
 certificate list (from NSS's certdata.txt, as packaged in

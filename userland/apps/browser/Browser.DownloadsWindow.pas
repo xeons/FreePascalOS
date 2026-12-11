@@ -83,6 +83,7 @@ uses
   Controls.Labels,
   Browser.Application,
   Browser.Launch,
+  Browser.PdfHandoff,
   Browser.Output;
 
 function TimeLeftText(Seconds: Int64): string;
@@ -329,6 +330,9 @@ var
 begin
   Item := Chosen;
   if (Item = nil) or (Item.State <> DownloadDone) then
+    Exit;
+  { A PDF in the PDF Viewer: the browser does not show it. }
+  if IsPdfDownload('', Item.Path) and LaunchProgram(PdfViewerProgram, [Item.Path]) then
     Exit;
   BrowserApp.OpenInActiveWindow('file://' + Item.Path);
 end;

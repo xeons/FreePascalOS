@@ -132,6 +132,9 @@
 #                   wg-3.0 tag, downloaded into ~/Downloads/sources/wasm-spec-3.0)
 #   make svg-test   Check libsvg on the host: SVG documents drawn and probed pixel by
 #                   pixel (shapes, strokes, paints, clips, masks, text, use, images)
+#   make pdf-test   Check libpdf on the host: parsing, repair, every filter, decryption,
+#                   font programs, CMaps, images, shadings, rendering probes, text
+#                   extraction and fuzzing (generated files in tools/PdfTest)
 #   make xml-test   Check libxml on the host: the reader, SAX, push parsing, the DOM,
 #                   the writer and round trips, encodings, DTD defaults and validation,
 #                   entity limits, Canonical XML (against libxml2's), XPath, and the W3C
@@ -304,7 +307,7 @@ KERNEL_ELF := $(BUILD_DIRECTORY)/kernel.elf
 
 .PHONY: unicode-test runtime-text-test call-frame-info-test all loader kernel esp run debug test test-disk image font clean check-kernel imaging-controls-test icon-test apps-test paint-test aml-test region-tree-test mapped-file-test frame-run-test clock-page-test hpet-test mount-test scheduler-policy-test responsiveness-policy-test topology-test acpi-power-test sntp-test aslr-test acpi-device-test device-tree-test gem-descriptor-test serial-port-test hdmi-audio-test usb-descriptor-test nvme-queue-test acpi-table-test virtio-used-ring-test graphics-logic-test intel-gpu-test tcp-test drawing-test font-test text-test chart-test settings-test logging-test files-test browser-test controls-test date-controls-test shell-test suspend-stress amdgpu-logic-test \
 	crypto-test tls-test wget-test http-test ipv6-test sharing-test network-protocol-test image-test compression-test archive-test decompression-test media-test video-test ssh-test netstat-test av1-test \
-	ports-test pkg-test quic-test css-test json-test wasm-test wasm-spec-test wasm-spec-test-3 svg-test xml-test xml-test-expectations web-test javascript-test test262 test262-expectations web-layout-test webrender web-load-test web-script-test webbrowse wpt web-ipc-test content-blocking-test navigation-controls-test update-fonts system-panels-test processors-test
+	ports-test pkg-test quic-test css-test json-test wasm-test wasm-spec-test wasm-spec-test-3 svg-test pdf-test xml-test xml-test-expectations web-test javascript-test test262 test262-expectations web-layout-test webrender web-load-test web-script-test webbrowse wpt web-ipc-test content-blocking-test navigation-controls-test update-fonts system-panels-test processors-test
 
 all: esp
 
@@ -693,7 +696,7 @@ $(TEST_DISK): scripts/make-test-disk.sh scripts/exfat-tool.py
 test-disk: $(TEST_DISK)
 
 test: docs-check unicode-test runtime-text-test c-abi-check c-abi-layout-test c-header-example-test call-frame-info-test native-fpc-test fpc-packages-test aml-test region-tree-test mapped-file-test frame-run-test mount-test file-system-image-test scheduler-policy-test responsiveness-policy-test clock-page-test aslr-test acpi-device-test acpi-power-test sntp-test device-tree-test gem-descriptor-test serial-port-test hdmi-audio-test usb-descriptor-test nvme-queue-test acpi-table-test virtio-used-ring-test graphics-logic-test intel-gpu-test tcp-test pi5-eeprom-test drawing-test font-test text-test chart-test settings-test logging-test files-test browser-test controls-test date-controls-test system-panels-test shell-test apps-test paint-test crypto-test tls-test wget-test http-test ipv6-test sharing-test network-protocol-test image-test compression-test archive-test decompression-test media-test video-test ssh-test netstat-test av1-test amdgpu-logic-test wireless-test \
-		quic-test css-test json-test wasm-test svg-test xml-test web-test javascript-test web-layout-test web-load-test web-script-test web-ipc-test content-blocking-test navigation-controls-test imaging-controls-test icon-test cache-policy-test ports-test pkg-test hpet-test clang-driver-test esp $(TEST_DISK) \
+		quic-test css-test json-test wasm-test svg-test pdf-test xml-test web-test javascript-test web-layout-test web-load-test web-script-test web-ipc-test content-blocking-test navigation-controls-test imaging-controls-test icon-test cache-policy-test ports-test pkg-test hpet-test clang-driver-test esp $(TEST_DISK) \
 		$(SYSTEM_DISK)
 	scripts/test-qemu.sh $(ARCH) $(ESP_DIRECTORY) $(TEST_DISK) $(SYSTEM_DISK)
 	scripts/test-panic-trace.sh $(ARCH) $(ESP_DIRECTORY)
@@ -1824,6 +1827,33 @@ svg-test: $(SVG_TEST)
 	@$(SVG_TEST) userland/data/fonts > build/tools/svg-test.out || \
 		{ grep FAIL build/tools/svg-test.out; echo "SVG TEST FAILED (build/tools/svg-test.out)"; exit 1; }
 	@echo "SVG TEST PASSED: $$(tail -n 1 build/tools/svg-test.out | cut -d ' ' -f 3-)"
+
+# libpdf on the host: the generated files in tools/PdfTest (parser, repair,
+# filters, encryption, fonts, JBIG2, JPX, images, shadings, rendering, text)
+# and fuzzing. The digest and cipher units are built first without range
+# checks (their arithmetic wraps on purpose). PdfTest render FILE PAGE DPI
+# OUT.ppm draws a page; scripts/compare-pdf-rendering.py scores it against
+# pdftoppm.
+PDF_TEST := build/tools/PdfTest
+PDF_TEST_UNITS := build/tools/pdf-test-units
+PDF_TEST_SOURCES := $(wildcard tools/PdfTest/*.pas) tools/CryptoTest/TestChecks.pas \
+	$(filter-out %/Pdf.Contents.pas,$(wildcard userland/lib/pdf/*.pas)) $(wildcard userland/lib/pdf/*.inc) \
+	$(wildcard userland/lib/drawing/*.pas) $(wildcard userland/lib/font/*.pas) $(wildcard userland/lib/image/*.pas) \
+	$(wildcard userland/lib/compression/*.pas) $(wildcard userland/lib/cryptography/*.pas)
+
+$(PDF_TEST): $(PDF_TEST_SOURCES)
+	@mkdir -p $(PDF_TEST_UNITS)
+	@for unit in Crypto.Digests Crypto.Aes Crypto.Rc4; do \
+		fpc -Mobjfpc -O2 -vew -Fuuserland/lib/cryptography -Fushared -Fishared -FU$(PDF_TEST_UNITS) \
+			userland/lib/cryptography/$$unit.pas > /dev/null || exit 1; done
+	fpc -Mobjfpc -O2 -Cr -vew -Futools/PdfTest -Futools/CryptoTest -Fuuserland/lib/pdf -Fuuserland/lib/compression \
+		-Fuuserland/lib/cryptography -Fuuserland/lib/image -Fuuserland/lib/font -Fuuserland/lib/drawing \
+		-Fushared -Fishared -FU$(PDF_TEST_UNITS) -o$@ tools/PdfTest/PdfTest.pas
+
+pdf-test: $(PDF_TEST)
+	@$(PDF_TEST) tools/PdfTest/ userland/data/fonts > build/tools/pdf-test.out 2>&1 || \
+		{ grep FAIL build/tools/pdf-test.out; echo "PDF TEST FAILED (build/tools/pdf-test.out)"; exit 1; }
+	@echo "PDF TEST PASSED: $$(tail -n 1 build/tools/pdf-test.out | cut -d ' ' -f 3-)"
 
 # libxml on the host (with range checks): the parsing interfaces, the
 # DOM, the writer, encodings, DTDs, limits, Canonical XML (the C14N

@@ -1,0 +1,14 @@
+# PDF Viewer: how the Start menu and the desktop show it, and the files
+# it opens (Configuration.ProgramInfo). Installed as
+# /app/pdfviewer/program.info.
+
+[Program]
+Name = PDF Viewer
+Description = Read PDF documents
+Category = Accessories
+Icon = app-pdf-viewer
+Executable = pdfviewer
+Keywords = ["pdf", "documents", "reader"]
+Version = 1.0
+Extensions = ["pdf"]
+MimeTypes = ["application/pdf"]

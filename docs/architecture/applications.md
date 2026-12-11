@@ -1008,6 +1008,115 @@ made through the clipboard, the calculator evaluating keys given with
 12*(3+4) and Enter into the calculator on the keyboard and copies the
 84.
 
+## The PDF Viewer
+
+`pdfviewer [FILE [PAGE]]` (`userland/apps/pdfviewer`) shows the
+documents libpdf reads ([pdf.md](pdf.md)). Its program.info claims the
+`pdf` extension and `application/pdf`, so Files and the start menu find
+it; no other program claims PDF. For the tests, it prints one line for
+each thing it does, for example "opened PATH pages N, version V,
+outline on", "found page P match M", "link page P", "open-url URL",
+"zoom N%" and "rotation N".
+
+The window is `PdfViewer.MainWindow`. Two include files hold parts of
+it: `.Document.inc` opens and closes documents, and `.Commands.inc`
+holds the menus and keys. The window docks these parts:
+
+- a toolbar at the top;
+- a left sidebar: a tab control holding the page thumbnails
+  (`PdfViewer.Thumbnails`) and the outline tree
+  (`PdfViewer.OutlineTree`), with a splitter beside it;
+- the page view, filling the rest;
+- a find bar above a status bar at the bottom.
+
+The toolbar's page box and zoom combo box are ordinary controls, placed
+in line with the buttons by `TToolBar.AddControl`.
+
+Opening a document goes through these steps:
+
+1. If libpdf says a password is needed, `PdfViewer.PasswordDialog` asks
+   for one. It asks again while `Authenticate` refuses it, and wipes
+   the text afterwards.
+2. The viewer loads the outline and the page labels.
+3. It goes to the page asked for. If the document has an outline, the
+   Outline tab comes forward.
+
+**The page view.** `PdfViewer.PageView` is one control with its own
+scroll bars, scrolling in pixels. Its painting is in `.Painting.inc`,
+and its pointer and key handling in `.Pointer.inc`.
+
+- `PdfViewer.PageLayout` is plain arithmetic:
+  - each page's displayed size in points, from libpdf's
+    `PageDisplaySize` (rotation and UserUnit included);
+  - where every page goes in each view mode: continuous, single page,
+    or rows of two, each row centred;
+  - the fit-width and fit-page scales. These leave one pixel spare per
+    page, so rounding never brings up a scroll bar.
+- The scroll bars are settled before anything scrolls. A fitted scale
+  changes with the room a bar takes, so the pages are arranged again
+  until the bars stop changing.
+- Zooming, turning and changing the mode keep an anchor and restore it
+  after the new layout. The anchor is a page, a spot on that page and
+  where the spot was in the window, so Ctrl+wheel keeps the spot under
+  the pointer.
+- `PdfViewer.PageMapping` converts page space, and the text
+  extractor's device space, to view pixels and back with libpdf's
+  `PageMatrix`. Selection, links and find marks therefore follow any
+  rotation.
+
+**Rendering in the background.** `PdfViewer.RenderQueue`'s
+`TPageRenderer` runs one worker thread.
+
+- The window collects what the view and the thumbnail list want: the
+  pages in view plus one on either side, and the thumbnails in view at
+  their small scale.
+- It hands the whole list over with `Want`. That replaces the queue,
+  and stops a page being rendered that is no longer wanted, through
+  libpdf's Cancel flag.
+- A finished raster comes back as a posted message and goes into
+  `PdfViewer.PageCache`. The cache is bounded at 192 MiB. It drops the
+  rasters painted least recently, but never one the current paint uses.
+- Until the raster at the current scale arrives, a page shows the
+  nearest one scaled. If there is none, it shows a white placeholder
+  with a light border.
+- The worker and the UI thread share libpdf's font cache, which is
+  thread-safe.
+- Zoom is capped at 400 %, because libpdf renders whole pages.
+
+**Text.** `PdfViewer.TextSearch` extracts a page's text on the UI
+thread the first time it is needed (`ExtractPageText`) and keeps it.
+
+- Find runs from a timer, one 60 ms slice at a time, so a long
+  document never freezes the window. Case is ignored. Every match on
+  every page is painted, and the current one is stronger and outlined.
+  Next and previous go across pages and wrap around.
+- Dragging selects from the character under the press to the character
+  under the pointer, and the view scrolls when the pointer goes past
+  its edges. Ctrl+A selects the whole page.
+- Selection and find marks are drawn as runs per line from the
+  characters' quads. Ctrl+C copies `TextBetween`.
+- Links (`PageLinks`) are hit-tested in page space. An internal link
+  goes to its destination with `GoToDestination`: the page, zoom and
+  spot the link asks for. A URI goes to the program for `text/html`,
+  found by `PdfViewer.Launching` with `FindProgramForType`.
+
+**Properties and settings.** `PdfViewer.Properties` lists libpdf's
+`DocumentProperties`, plus the file's name, folder and size and the
+current page's size in points and millimetres. `PdfViewer.Settings`
+keeps these in group PdfViewer: whether the sidebar, toolbar and status
+bar are shown, the sidebar width, the view mode, and up to ten recent
+files.
+
+**The browser's hand-off.** `Browser.PdfHandoff` covers a download
+that is `application/pdf` or has a name ending in `.pdf`:
+
+1. The browser asks whether to open it in the viewer.
+2. On Yes, it downloads the file to `/tmp` and sets the download's
+   `OpenWith`.
+3. When the download is complete, the browser starts the viewer on it.
+
+The Downloads window also opens finished PDFs in the viewer.
+
 ## The Media Player
 
 `mediaplayer [FILE|PLAYLIST]...` (`userland/apps/mediaplayer`, Start

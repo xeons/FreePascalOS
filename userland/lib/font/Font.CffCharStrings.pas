@@ -34,15 +34,21 @@
   subroutine count), hints (stems and masks, read only to be skipped:
   the hinting is the system's own, Font.Hinting) and arithmetic. In
   CFF the first stack-clearing operator may carry the glyph's width
-  first (ignored: hmtx gives advances); CFF2 has no widths and no
+  first (RunCharStringWithWidth gives it; OpenType fonts take advances
+  from hmtx instead); CFF2 has no widths and no
   endchar, and its blend operator mixes deltas for a variable font,
   of which the default instance is taken (the deltas dropped).
 
   Every read is checked against the charstring; nesting deeper than
   ten subroutines, too many operators run, a stack overflow or a call
   to a subroutine that is not there refuses the glyph (it is drawn as
-  nothing). seac (an accented glyph built from two others in endchar)
-  is not supported: such glyphs end there.
+  nothing).
+
+  An endchar with four arguments (CFF 1, from Type 1's seac) builds an
+  accented glyph from two others, a base and an accent moved by
+  (adx, ady), both named by their StandardEncoding codes: the context
+  says which glyph each code is (bare CFF fonts in PDF files have such
+  glyphs; without that table such a glyph ends there).
 }
 unit Font.CffCharStrings;
 
@@ -66,11 +72,26 @@ type
     IsCff2: Boolean;
     RegionCounts: array of LongInt;
     DefaultVariationIndex: LongInt;
+    { For accented endchar: the glyph programs, and the glyph each
+      StandardEncoding code (0 to 255) names, -1 for none. Without all
+      256 entries accents are not drawn. }
+    CharStrings: TCffIndex;
+    StandardCodeGlyphs: array of LongInt;
+  end;
+
+  { The width a CFF charstring gave (to be added to the Private DICT's
+    nominalWidthX), or Given False when it gave none (defaultWidthX). }
+  TCharStringWidth = record
+    Given: Boolean;
+    Value: Double;
   end;
 
 { The outline CharString draws, in font units; False if it is broken. }
 function RunCharString(const CharString: TFontTable; const Context: TCharStringContext;
   out Outline: TGlyphOutline): Boolean;
+{ The same, with the width the charstring gave. }
+function RunCharStringWithWidth(const CharString: TFontTable; const Context: TCharStringContext;
+  out Outline: TGlyphOutline; out Width: TCharStringWidth): Boolean;
 
 implementation
 
@@ -88,6 +109,10 @@ type
     Y: Double;
     StemCount: LongInt;
     WidthDone: Boolean;
+    WidthGiven: Boolean;
+    Width: Double;
+    { Running a part of an accented glyph (which cannot have one). }
+    InAccent: Boolean;
     ContourOpen: Boolean;
     Finished: Boolean;
     Failed: Boolean;
@@ -113,28 +138,11 @@ begin
 end;
 
 procedure CloseContour(var Machine: TCharStringMachine; var Outline: TGlyphOutline);
-var
-  First: LongInt;
 begin
   if not Machine.ContourOpen then
     Exit;
   Machine.ContourOpen := False;
-  if Outline.ContourCount = 0 then
-    First := 0
-  else
-    First := Outline.ContourEnds[Outline.ContourCount - 1] + 1;
-  { A contour that ends where it started drops the repeated point:
-    closing it joins them anyway. }
-  if (Outline.PointCount - First > 1) and Outline.Points[Outline.PointCount - 1].OnCurve and
-     (Outline.Points[Outline.PointCount - 1].X = Outline.Points[First].X) and
-     (Outline.Points[Outline.PointCount - 1].Y = Outline.Points[First].Y) then
-    Dec(Outline.PointCount);
-  if Outline.PointCount - First < 2 then
-  begin
-    Outline.PointCount := First;
-    Exit;
-  end;
-  EndOutlineContour(Outline);
+  CloseOutlineContour(Outline);
 end;
 
 procedure MoveTo(var Machine: TCharStringMachine; var Outline: TGlyphOutline; DeltaX, DeltaY: Double);
@@ -183,8 +191,12 @@ end;
 function TakeWidth(var Machine: TCharStringMachine; const Context: TCharStringContext; HasExtra: Boolean): LongInt;
 begin
   Result := 0;
-  if not Machine.WidthDone and not Context.IsCff2 and HasExtra then
+  if not Machine.WidthDone and not Context.IsCff2 and HasExtra and (Machine.Count > 0) then
+  begin
     Result := 1;
+    Machine.WidthGiven := True;
+    Machine.Width := Machine.Stack[0];
+  end;
   Machine.WidthDone := True;
 end;
 
@@ -473,6 +485,68 @@ begin
 end;
 
 procedure Run(var Machine: TCharStringMachine; const Context: TCharStringContext; const CharString: TFontTable;
+  Depth: LongInt; var Outline: TGlyphOutline); forward;
+
+{ Runs one part of an accented glyph, the glyph StandardEncoding gives
+  Code, drawn moved by (OffsetX, OffsetY) into Outline. }
+procedure RunAccentPart(var Machine: TCharStringMachine; const Context: TCharStringContext; Code: LongInt;
+  OffsetX, OffsetY: Double; var Outline: TGlyphOutline);
+var
+  Part: PCharStringMachine;
+  Glyph: LongInt;
+begin
+  if (Code < 0) or (Code > 255) then
+  begin
+    Machine.Failed := True;
+    Exit;
+  end;
+  Glyph := Context.StandardCodeGlyphs[Code];
+  if (Glyph < 0) or not Context.CharStrings.Present or (LongWord(Glyph) >= Context.CharStrings.Count) then
+  begin
+    Machine.Failed := True;
+    Exit;
+  end;
+  New(Part);
+  try
+    FillChar(Part^, SizeOf(Part^), 0);
+    Part^.X := OffsetX;
+    Part^.Y := OffsetY;
+    Part^.InAccent := True;
+    Part^.VariationIndex := Context.DefaultVariationIndex;
+    Part^.RandomSeed := 1;
+    { Both parts count against the whole glyph's operations. }
+    Part^.Operations := Machine.Operations;
+    Run(Part^, Context, CffIndexItem(Context.CharStrings, Glyph), 1, Outline);
+    CloseContour(Part^, Outline);
+    Machine.Operations := Part^.Operations;
+    if Part^.Failed then
+      Machine.Failed := True;
+  finally
+    Dispose(Part);
+  end;
+end;
+
+{ endchar's accented form: adx ady bchar achar on the stack from First. }
+procedure DoAccentedGlyph(var Machine: TCharStringMachine; const Context: TCharStringContext; First: LongInt;
+  var Outline: TGlyphOutline);
+var
+  OffsetX: Double;
+  OffsetY: Double;
+  BaseCode: LongInt;
+  AccentCode: LongInt;
+begin
+  CloseContour(Machine, Outline);
+  OffsetX := Machine.Stack[First];
+  OffsetY := Machine.Stack[First + 1];
+  BaseCode := SafeRound(Machine.Stack[First + 2]);
+  AccentCode := SafeRound(Machine.Stack[First + 3]);
+  Machine.Count := 0;
+  RunAccentPart(Machine, Context, BaseCode, 0, 0, Outline);
+  if not Machine.Failed then
+    RunAccentPart(Machine, Context, AccentCode, OffsetX, OffsetY, Outline);
+end;
+
+procedure Run(var Machine: TCharStringMachine; const Context: TCharStringContext; const CharString: TFontTable;
   Depth: LongInt; var Outline: TGlyphOutline);
 var
   Position: QWord;
@@ -665,7 +739,10 @@ begin
         Exit;
       14: { endchar }
         begin
-          TakeWidth(Machine, Context, Odd(Machine.Count));
+          Start := TakeWidth(Machine, Context, Odd(Machine.Count));
+          if (Machine.Count - Start = 4) and not Context.IsCff2 and not Machine.InAccent and
+             (Length(Context.StandardCodeGlyphs) = 256) then
+            DoAccentedGlyph(Machine, Context, Start, Outline);
           CloseContour(Machine, Outline);
           Machine.Finished := True;
           Exit;
@@ -715,9 +792,19 @@ end;
 function RunCharString(const CharString: TFontTable; const Context: TCharStringContext;
   out Outline: TGlyphOutline): Boolean;
 var
+  Width: TCharStringWidth;
+begin
+  Result := RunCharStringWithWidth(CharString, Context, Outline, Width);
+end;
+
+function RunCharStringWithWidth(const CharString: TFontTable; const Context: TCharStringContext;
+  out Outline: TGlyphOutline; out Width: TCharStringWidth): Boolean;
+var
   Machine: PCharStringMachine;
 begin
   ClearOutline(Outline);
+  Width.Given := False;
+  Width.Value := 0;
   New(Machine);
   try
     FillChar(Machine^, SizeOf(Machine^), 0);
@@ -726,6 +813,11 @@ begin
     Run(Machine^, Context, CharString, 0, Outline);
     CloseContour(Machine^, Outline);
     Result := not Machine^.Failed and PointsInReason(Outline);
+    if Result and Machine^.WidthGiven and (Abs(Machine^.Width) <= 1000000) then
+    begin
+      Width.Given := True;
+      Width.Value := Machine^.Width;
+    end;
   finally
     Dispose(Machine);
   end;

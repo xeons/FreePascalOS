@@ -71,7 +71,8 @@ uses
   Crypto.AesKeyWrap,
   Crypto.AesCmac,
   Crypto.Md4,
-  Crypto.Des;
+  Crypto.Des,
+  Crypto.Rc4;
 
 implementation
 

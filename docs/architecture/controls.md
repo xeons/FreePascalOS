@@ -429,7 +429,10 @@ kept if none; `Panel2Collapsed` hides the second panel and the splitter
 until it comes back with the extents it had). A scrolling panel gives
 both scroll bars their new place before either may scroll it, so one
 bar's change cannot scroll back to where the other still was. A text
-toolbar button added with width 0 is as wide as its caption. A `TPanel` with `AutoScroll` shows scroll bars when its
+toolbar button added with width 0 is as wide as its caption; an image
+button added with width 0 also makes room for its picture.
+`TToolBar.AddControl` puts any other control (an edit box, a combo box,
+a label) in line with the buttons. A `TPanel` with `AutoScroll` shows scroll bars when its
 children need more room, scrolls with them, the wheel and the keys its
 children leave alone, and brings a descendant focused from the
 keyboard into view (the window calls `DescendantFocused` on each
