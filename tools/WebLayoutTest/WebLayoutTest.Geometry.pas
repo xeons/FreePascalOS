@@ -388,6 +388,45 @@ begin
   end;
 end;
 
+{ Grid tracks sized by calc(), min(), max() and clamp() with a
+  percentage (a news site's "minmax(0, 1fr) max(340px, 33.33% - 12px)"):
+  lengths of the container's width, not auto tracks sized by their
+  content (the 1fr column got nothing and its headlines piled up). }
+procedure CheckGridMathTracks;
+const
+  Page: PChar = '<!doctype html><body style="margin:0;font:10px/20px sans-serif">' +
+    '<div style="display:grid;width:1200px;column-gap:24px;grid-template-columns:minmax(0,1fr) max(340px, 33.33% - 12px)">' +
+    '<div id=wide>wide</div><div id=side>side</div></div>' +
+    '<div style="display:grid;width:1200px;grid-template-columns:calc(25% + 10px) 1fr">' +
+    '<div id=quarter>a</div><div id=rest>b</div></div>' +
+    '<div style="display:grid;width:300px;grid-template-columns:max(340px, 10%) 1fr">' +
+    '<div id=floor>a</div><div>b</div></div>' +
+    '</body>';
+  Names: array[0..4] of string = ('wide', 'side', 'quarter', 'rest', 'floor');
+var
+  Document: TDocument;
+  Layout: TDocumentLayout;
+  ScriptLayout: TDocumentScriptLayout;
+  X, Y, Width, Height: Double;
+  Sizes: string;
+  Name: string;
+begin
+  Layout := LayoutText(string(Page), 1280, Document);
+  ScriptLayout := TDocumentScriptLayout.Create;
+  try
+    ScriptLayout.Layout := Layout;
+    Sizes := '';
+    for Name in Names do
+      if ScriptLayout.BorderBox(Document.GetElementById(Name), X, Y, Width, Height) then
+        Sizes := Sizes + FloatToStr(Round(X)) + ':' + FloatToStr(Round(Width)) + ' ';
+    Check(Sizes = '0:788 812:388 0:310 310:890 0:340 ', 'geometry: grid tracks of calc() and max() with percentages (' +
+      Sizes + ')');
+  finally
+    ScriptLayout.Free;
+    FreeLayout(Layout, Document);
+  end;
+end;
+
 procedure CheckElementGeometry;
 var
   Document: TDocument;
@@ -473,6 +512,7 @@ begin
     CheckContainerQueries;
     CheckBoxOfAnOlderStyle;
     CheckBreaksAndCentredImages;
+    CheckGridMathTracks;
     { A prefixed svg:svg (as XHTML writes it) is an SVG element: its
       height attribute sizes it. }
     Prefixed := Document.CreateElementNS('http://www.w3.org/2000/svg', 'svg:svg');

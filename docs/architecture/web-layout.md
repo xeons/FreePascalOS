@@ -444,7 +444,13 @@ read, so each must cost what the change touched, not the page:
 - Grid (`Web.Layout.Grid`, CSS Grid 1 in its basic form): explicit
   tracks from grid-template-columns/rows (lengths, percentages, fr,
   auto, min-content, max-content, minmax(), fit-content(), repeat() with
-  counts and auto-fill/auto-fit) and grid-template-areas; placement by
+  counts and auto-fill/auto-fit) and grid-template-areas; calc(), min(),
+  max() and clamp() with a percentage are lengths of the container's
+  size (auto while it is indefinite, as a plain percentage; they were
+  all auto, sized by their content: cnn.com's "minmax(0, 1fr)
+  max(340px, 33.33% - 12px)" gave the side column the whole width and
+  the 1fr column none, so its headlines lay on top of each other);
+  placement by
   line numbers (negative from the end), spans and area names, the rest
   by the sparse auto-placement cursor in row or column flow; implicit
   tracks from grid-auto-rows/columns; track sizing (fixed, intrinsic

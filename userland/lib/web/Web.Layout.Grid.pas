@@ -59,7 +59,7 @@ procedure LayoutGridContainer(Box: TLayoutBox; const Input: TLayoutInput);
 implementation
 
 uses
-  Math, SysUtils, Css.ComputedStyle, Css.ComputedValues, Css.Values, Css.Units, Css.Keywords, Css.PropertyIds,
+  Math, SysUtils, Css.Calc, Css.ComputedStyle, Css.ComputedValues, Css.Values, Css.Units, Css.Keywords, Css.PropertyIds,
   Web.Layout.Values, Web.Layout.Sizing, Web.Layout.Dispatch;
 
 type
@@ -131,6 +131,15 @@ function SizeFromValue(Value: TCssValue; Basis: Single): TTrackSize;
         begin
           Kind := tkFixed;
           Amount := Item.Number * Basis / 100;
+        end;
+      { calc(), min(), max() and clamp() left with a percentage when
+        computed: a length once the basis is known (auto before, as a
+        plain percentage). }
+      vkCalc:
+        if (Basis >= 0) or not Item.Calc.HasPercentage then
+        begin
+          Kind := tkFixed;
+          Amount := Max(0, ResolveComputed(ComputedCalc(Item), Max(Basis, 0)));
         end;
       vkKeyword:
         case Item.Keyword of
