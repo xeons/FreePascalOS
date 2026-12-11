@@ -741,8 +741,8 @@ a TextDecoder):
 
 **Interfaces.** EventTarget (with capture, once, passive, handleEvent
 objects), Event, CustomEvent, UIEvent, MouseEvent, KeyboardEvent,
-FocusEvent, InputEvent (`Web.Dom.UiEvents` has their native classes for
-the input code); Node, Document, DOMImplementation, DocumentFragment,
+FocusEvent, InputEvent, CompositionEvent (`Web.Dom.UiEvents` has their
+native classes for the input code), DragEvent; Node, Document, DOMImplementation, DocumentFragment,
 DocumentType, CharacterData, Text, CDATASection, Comment,
 ProcessingInstruction, Attr, Element with the ParentNode, ChildNode and
 NonDocumentTypeChildNode mixins; innerHTML, outerHTML,
@@ -1435,8 +1435,12 @@ what is left):
   pending capture kept by the document and dropped when the element
   leaves it); the pointer events themselves come from the web view
   (WebView.MouseEvents).
-- DataTransfer's string data and ClipboardEvent (`Web.Dom.DataTransfer`);
-  the events come from the web view (WebView.ClipboardEvents).
+- DataTransfer's string data, its files (a drop's, `files` as a
+  FileList through `natives.dataTransferFiles`), ClipboardEvent and
+  DragEvent (`Web.Dom.DataTransfer`); protected mode (a dragover's)
+  lists the types without the data. The events come from the web view
+  (WebView.ClipboardEvents, WebView.DragEvents; CompositionEvent from
+  WebView.Composition).
 - Access keys (`Web.Dom.AccessKeys`): the assigned key and
   accessKeyLabel ("Alt+Shift+K", the keys the web view takes).
 - The preload cache remembers what loaders asked for, so the scanner

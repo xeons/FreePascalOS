@@ -42,6 +42,7 @@ uses
   WebIpcTest.Payloads,
   WebIpcTest.PagePayloads,
   WebIpcTest.Printing,
+  WebIpcTest.DragDrop,
   WebIpcTest.Frames,
   WebIpcTest.PickerValues;
 
@@ -51,6 +52,7 @@ begin
   RunPayloadChecks;
   RunPagePayloadChecks;
   RunPrintingChecks;
+  RunDragDropChecks;
   RunFrameChecks;
   RunPickerValueChecks;
   FinishChecks('WEB IPC TEST');

@@ -53,6 +53,7 @@ uses
   WebView.Types,
   WebView.Engine,
   WebView.FormPickers,
+  WebView.DragEvents,
   WebView.ContentBlocking,
   ContentBlocking.Hostnames,
   ContentBlocking.SiteSwitches,
@@ -140,12 +141,15 @@ type
     function EngineConfirmUnload(Sender: TWebEngineView): Boolean;
     procedure EngineScriptAlert(Sender: TWebEngineView; const Value: string);
     procedure EnginePrintRequested(Sender: TWebEngineView);
+    function EngineStartDrag(Sender: TWebEngineView; constref Payload: TDragPayload): Boolean;
     function EngineScriptConfirm(Sender: TWebEngineView; const Message: string): Boolean;
     function EngineScriptPrompt(Sender: TWebEngineView; const Message, Default: string; out Answer: string): Boolean;
     procedure EngineConsole(Sender: TWebEngineView; const Level, Value: string);
     function EnginePopupMenu(Sender: TWebEngineView; Menu: TMenuItem; X, Y: LongInt; OnChosen: TMenuItemEvent): Boolean;
     function EngineFormPicker(Sender: TWebEngineView; constref Request: TFormPickerRequest): Boolean;
     procedure DropFiles(const Payload: TBytes);
+    procedure TakeDragEvent(const Payload: TBytes);
+    procedure TakeComposition(const Payload: TBytes);
     function EngineReadClipboard(Sender: TWebEngineView): string;
     procedure EngineWriteClipboard(Sender: TWebEngineView; const Value: string);
     procedure EngineSelectionChanged(Sender: TWebEngineView);
@@ -228,6 +232,7 @@ begin
   FEngine.OnConfirmUnload := @EngineConfirmUnload;
   FEngine.OnScriptAlert := @EngineScriptAlert;
   FEngine.OnPrintRequested := @EnginePrintRequested;
+  FEngine.OnStartDrag := @EngineStartDrag;
   FEngine.OnScriptConfirm := @EngineScriptConfirm;
   FEngine.OnScriptPrompt := @EngineScriptPrompt;
   FEngine.OnConsoleMessage := @EngineConsole;
@@ -388,6 +393,8 @@ begin
     IpcPickElement: HandlePicker(Message.Payload);
     IpcFormPickerAnswer: FEngine.AnswerFormPicker(DecodeFormPickerAnswer(Message.Payload));
     IpcDropFiles: DropFiles(Message.Payload);
+    IpcDragEvent: TakeDragEvent(Message.Payload);
+    IpcComposition: TakeComposition(Message.Payload);
     IpcViewCommand: HandleCommand(DecodeNumber(Message.Payload));
     IpcGoToHistoryOffset: FEngine.GoToHistoryOffset(DecodeNumber(Message.Payload));
     IpcRestoreHistory: RestoreHistory(Message.Payload);
@@ -1034,6 +1041,45 @@ begin
     Exit;
   FEngine.DropFiles(StrToIntDef(Copy(Dropped.Value, 1, Comma - 1), -1),
     StrToIntDef(Copy(Dropped.Value, Comma + 1, MaxInt), -1), Dropped.Files);
+end;
+
+{ A drag from elsewhere (the browser's TWebView passes it on). }
+procedure TContentView.TakeDragEvent(const Payload: TBytes);
+var
+  Event: TIpcDragEvent;
+  Drag: TDragPayload;
+begin
+  Event := DecodeDragEvent(Payload);
+  Drag := Default(TDragPayload);
+  Drag.Text := Event.Text;
+  Drag.Url := Event.Url;
+  if Length(Event.Files) > 0 then
+    Drag.Files := DecodeFormPickerAnswer(Event.Files).Files;
+  case Event.Kind of
+    IpcDragOver: FEngine.DragOverAt(Event.X, Event.Y, Drag);
+    IpcDragLeave: FEngine.DragLeftView;
+    IpcDragDrop: FEngine.DropAt(Event.X, Event.Y, Drag);
+  end;
+end;
+
+procedure TContentView.TakeComposition(const Payload: TBytes);
+var
+  Composition: TIpcComposition;
+begin
+  Composition := DecodeComposition(Payload);
+  case Composition.Kind of
+    IpcCompositionUpdate: FEngine.SetCompositionText(Composition.Text);
+    IpcCompositionCommit: FEngine.CommitCompositionText(Composition.Text);
+    IpcCompositionCancel: FEngine.CancelCompositionText;
+  end;
+end;
+
+{ The page started a drag: the browser starts the system's (the button
+  let go, which comes as input, ends it here). }
+function TContentView.EngineStartDrag(Sender: TWebEngineView; constref Payload: TDragPayload): Boolean;
+begin
+  Send(IpcStartDrag, EncodeTexts(Payload.Text, Payload.Url));
+  Result := True;
 end;
 
 function TContentView.EngineReadClipboard(Sender: TWebEngineView): string;

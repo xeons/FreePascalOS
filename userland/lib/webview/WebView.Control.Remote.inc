@@ -265,6 +265,7 @@ begin
       else if (Message.RequestId = FPrintRequestId) and (FPrintRequestId <> 0) then
         TakePrintResult(Message);
     IpcPrintRequested: TellPrintRequested;
+    IpcStartDrag: TakeStartDrag(Message);
   end;
 end;
 
@@ -483,51 +484,6 @@ end;
 procedure TWebView.FormPickerAnswered(constref Answer: TFormPickerAnswer);
 begin
   SendToProcess(IpcFormPickerAnswer, EncodeFormPickerAnswer(Answer));
-end;
-
-function TWebView.DragOver(Data: TDragData; X, Y: LongInt; Modifiers: LongWord): TDropEffect;
-begin
-  if (Data <> nil) and (Data.Format = DragFormatFileList) then
-    Result := DropCopy
-  else
-    Result := inherited DragOver(Data, X, Y, Modifiers);
-end;
-
-procedure TWebView.DragDrop(Data: TDragData; X, Y: LongInt; Effect: TDropEffect);
-var
-  Paths: TStringList;
-  Action: TFileListAction;
-  Dropped: TFormPickerAnswer;
-  Names: array of string;
-  Index: Integer;
-begin
-  if (Data = nil) or (Data.Format <> DragFormatFileList) then
-  begin
-    inherited DragDrop(Data, X, Y, Effect);
-    Exit;
-  end;
-  Paths := TStringList.Create;
-  try
-    if not DecodeFileList(Data.Text, Action, Paths) or (Paths.Count = 0) then
-      Exit;
-    Names := nil;
-    SetLength(Names, Paths.Count);
-    for Index := 0 to Paths.Count - 1 do
-      Names[Index] := Paths[Index];
-  finally
-    Paths.Free;
-  end;
-  Dropped := Default(TFormPickerAnswer);
-  if not ReadPickedFiles(Names, Dropped.Files) then
-    Exit;
-  if FEngine <> nil then
-    FEngine.DropFiles(X, Y, Dropped.Files)
-  else
-  begin
-    Dropped.Chosen := True;
-    Dropped.Value := IntToStr(X) + ',' + IntToStr(Y);
-    SendToProcess(IpcDropFiles, EncodeFormPickerAnswer(Dropped));
-  end;
 end;
 
 procedure TWebView.PopupItemChosen(Item: TMenuItem);

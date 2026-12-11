@@ -195,6 +195,26 @@ interface DataTransfer {
   undefined clearData(optional DOMString format);
 };
 
+dictionary DragEventInit : MouseEventInit {
+  DataTransfer? dataTransfer = null;
+};
+
+[Exposed=Window]
+interface DragEvent : MouseEvent {
+  constructor(DOMString type, optional DragEventInit eventInitDict = {});
+  readonly attribute DataTransfer? dataTransfer;
+};
+
+dictionary CompositionEventInit : UIEventInit {
+  DOMString data = "";
+};
+
+[Exposed=Window]
+interface CompositionEvent : UIEvent {
+  constructor(DOMString type, optional CompositionEventInit eventInitDict = {});
+  readonly attribute DOMString data;
+};
+
 dictionary ClipboardEventInit : EventInit {
   DataTransfer? clipboardData = null;
 };

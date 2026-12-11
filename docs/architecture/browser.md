@@ -154,6 +154,32 @@ with the document's resources before the document goes).
   fire their ClipboardEvents first (`WebView.ClipboardEvents`): a
   cancelled copy or cut puts the page's text/plain on the clipboard, a
   cancelled paste inserts nothing.
+- **Drag and drop** (`WebView.DragEvents`, `WebView.Engine.DragDrop.inc`,
+  `WebView.Control.DragDrop.inc`): text and files dragged onto the view
+  (from another program, another view, the browser's own bars) fire
+  dragenter, dragleave and dragover at the element under the pointer
+  and drop where they are let go, with a DataTransfer of text/plain,
+  text/uri-list (text that is one address) and a drop's files; the view
+  always accepts the drag as a copy and the page decides. A drop the
+  page does not cancel puts files in a file input, text in a text field
+  at the drop point (input `insertFromDrop`) or follows an address
+  dropped elsewhere. A press on a link, an image, the selected text or a
+  `draggable="true"` element that moves past the drag threshold fires
+  dragstart (the page may change the data or cancel; `draggable="false"`
+  stops it), one drag, then starts the system's drag of the text or the
+  address (`BeginDrag`, through the browser in the content process:
+  `IpcStartDrag`); the button let go fires dragend (with copy: the
+  window does not report what the drop did). A press in the selection
+  without a drag clears it.
+- **Composed text** (`WebView.Composition`): the system has no input
+  method framework, dead keys or compose key. `SetComposition`,
+  `CommitComposition` and `CancelComposition` on `TWebView` (the engine's
+  `...CompositionText`) let a program, or an input method later, put
+  text still being composed into the focused field: compositionstart,
+  then for each change compositionupdate and an InputEvent
+  `insertCompositionText` with `isComposing`, compositionend at the
+  commit; a cancel takes the text out (`deleteCompositionText`). The
+  caret painter underlines the composed range.
 - **Zoom** (Ctrl+plus, Ctrl+minus, Ctrl+0, `Zoom`): the CSS-to-device
   scale is the window's display scale times the zoom (30 % to 300 %),
   the top of the page kept; at another display scale the view lays out
@@ -349,7 +375,9 @@ program; the types are in `WebView.Types`, re-exported by
   fingerprint.
 
 Not yet: drawing a text field's selection, dragging the bars of inner
-scroll containers, drag and drop, printing, text selection inside
+scroll containers, the drop's effect told to dragend, a drag image,
+drag events while the system's drag is under way (one drag only),
+KeyboardEvent.isComposing, printing, text selection inside
 frames, Tab moving into frames;
 WindowProxy objects for windows window.open made; text zoom, No Style
 and the encoding override in frames.
@@ -717,7 +745,12 @@ opened, message, bytes sent, close received, closed from the browser).
 Version 7 added printing: 135 print to PDF (a request with
 `TIpcPrintRequest`, the print settings; the reply `TIpcPrintResult`,
 the page count and the PDF's bytes) and 234 the page called
-`window.print()` (no payload).
+`window.print()` (no payload). Version 8 added drag and drop and
+composition: 152 a drag over the view, leaving it or dropped on it
+(`TIpcDragEvent`: kind, point, text, address, files as a form picker
+answer's encoding), 153 composed text (`TIpcComposition`: update,
+commit, cancel), and 235 the page started a drag (its text and
+address).
 Records with encoders
 and decoders for the larger payloads are in `WebIpc.ViewMessages` and
 `WebIpc.NetworkMessages`. Version 2 changed three payloads: the history

@@ -222,6 +222,7 @@ var
   Font: TTextFont;
   Kind: TFormControlKind;
   Start, Finish, Caret, StartLine, EndLine, CaretLine, Line: Integer;
+  ComposedStart, ComposedEnd: Integer;
   TargetLayout: TDocumentLayout;
   OriginX, OriginY: Single;
 
@@ -267,6 +268,28 @@ begin
   ScrollX := ScrollX - OriginX;
   ScrollY := ScrollY - OriginY;
   Scale := DeviceScale;
+  { Text being composed (WebView.Composition): underlined. }
+  if FComposition.Range(FFocusedElement, ComposedStart, ComposedEnd) then
+  begin
+    FieldTextPlace(Value, ComposedStart, Kind, Font, StartLine, StartX);
+    FieldTextPlace(Value, ComposedEnd, Kind, Font, EndLine, EndX);
+    for Line := StartLine to EndLine do
+    begin
+      if Line = StartLine then
+        Left := StartX
+      else
+        Left := 0;
+      if Line = EndLine then
+        Right := EndX
+      else
+        Right := Box.ContentWidth;
+      Left := Min(Left, Box.ContentWidth);
+      Right := Min(Right, Box.ContentWidth);
+      Bar := DeviceRectangle(Left, LineTop(Line), Right, LineTop(Line) + Min(Box.ContentHeight, LineHeight));
+      FillRectangle(Canvas, MakeRectangle(Bar.Left, Bar.Bottom - Max(1, Round(Scale)), Max(1, Bar.Right - Bar.Left),
+        Max(1, Round(Scale))), ColorBlack);
+    end;
+  end;
   if Start <> Finish then
   begin
     FieldTextPlace(Value, Start, Kind, Font, StartLine, StartX);

@@ -118,6 +118,8 @@ uses
   WebView.TextGroups,
   WebView.PageSelection,
   WebView.FieldEditing,
+  WebView.DragEvents,
+  WebView.Composition,
   WebView.Elements,
   WebView.MouseEvents,
   WebView.PickerValues,
@@ -174,6 +176,9 @@ type
     shows it (and calls AnswerFormPicker with the choice). }
   TWebEngineViewPickerEvent = function(Sender: TWebEngineView; constref Request: TFormPickerRequest): Boolean
     of object;
+  { The page started a drag of Payload (WebView.DragEvents): True when
+    the host carries it on (the button let go ends it, PointerUp). }
+  TWebEngineViewDragEvent = function(Sender: TWebEngineView; constref Payload: TDragPayload): Boolean of object;
   TWebEngineViewNavigationEvent = function(Sender: TWebEngineView; constref Url: TUrlRecord;
     constref Options: TNavigateOptions; AtResponse: Boolean): Boolean of object;
 
@@ -189,6 +194,13 @@ type
     FModalDepth: Integer;
     FOnScriptAlert: TWebEngineViewTextEvent;
     FOnPrintRequested: TWebEngineViewEvent;
+    { Drags into the page and out of it, and text being composed
+      (WebView.Engine.DragDrop.inc, WebView.Engine.Composition.inc). }
+    FDropSession: TDropSession;
+    FDragSource: TDragSourceSession;
+    FPressInSelection: Boolean;
+    FComposition: TFieldComposition;
+    FOnStartDrag: TWebEngineViewDragEvent;
     FOnScriptConfirm: TWebEngineViewScriptConfirmEvent;
     FOnScriptPrompt: TWebEngineViewScriptPromptEvent;
     FOnConsoleMessage: TWebEngineViewConsoleEvent;
@@ -448,6 +460,11 @@ type
     { The pointer in text controls (WebView.Engine.FieldPointer.inc). }
     function FieldOffsetAt(Control: TElement; X, Y: LongInt): Integer;
     procedure PressInField(Control: TElement; X, Y: LongInt);
+    function PressInsideSelection(constref Position: TTextPosition): Boolean;
+    function TryStartDragOut(X, Y: LongInt): Boolean;
+    function FinishDragOut: Boolean;
+    function DropTargetAt(X, Y: LongInt): TElement;
+    function DropIntoField(Field: TElement; X, Y: LongInt; const Dropped: string): Boolean;
     function DragInField(X, Y: LongInt): Boolean;
     { Scrolling (WebView.Engine.Scrolling.inc). }
     procedure UpdateScrollBars;
@@ -642,6 +659,23 @@ type
     { Files dropped at (X, Y) of the view's pixels: a file input there
       takes them (True). }
     function DropFiles(X, Y: LongInt; const Files: TSelectedFiles): Boolean;
+    { A drag from elsewhere (another program, the browser's bars) over
+      (X, Y) of the view's pixels: dragenter, dragleave and dragover;
+      True when a drop there would do something. }
+    function DragOverAt(X, Y: LongInt; constref Payload: TDragPayload): Boolean;
+    { The drag left the view: dragleave. }
+    procedure DragLeftView;
+    { The drag dropped at (X, Y): drop, then, unless the page cancelled
+      it, files to a file input, text into a field, an address followed;
+      True when something took it. }
+    function DropAt(X, Y: LongInt; constref Payload: TDragPayload): Boolean;
+    { Text an input method is composing in the focused field (there is
+      no system input method; WebView.Composition): shown underlined
+      until committed or cancelled. }
+    procedure SetCompositionText(const Composed: string);
+    procedure CommitCompositionText(const Composed: string);
+    procedure CancelCompositionText;
+    function IsComposing: Boolean;
     { Where the viewport is and how big the document is, in device
       pixels, and the viewport's size without the scroll bars: what a
       host needs to scroll the last picture itself while the page is
@@ -682,6 +716,9 @@ type
     { window.print(): the host shows its print dialog (later, not inside
       the script). }
     property OnPrintRequested: TWebEngineViewEvent read FOnPrintRequested write FOnPrintRequested;
+    { The page started a drag (a link, an image, a selection, a draggable
+      element): without a handler the view starts it itself (BeginDrag). }
+    property OnStartDrag: TWebEngineViewDragEvent read FOnStartDrag write FOnStartDrag;
     property OnScriptConfirm: TWebEngineViewScriptConfirmEvent read FOnScriptConfirm write FOnScriptConfirm;
     property OnScriptPrompt: TWebEngineViewScriptPromptEvent read FOnScriptPrompt write FOnScriptPrompt;
     { The page's console (console.log, uncaught errors). }
@@ -791,6 +828,7 @@ uses
   Windowing.Windows,
   Windowing.Protocol,
   Controls.Window,
+  Controls.DragData,
   Controls.Keys,
   Controls.Clipboard,
   Controls.Painting,
@@ -858,5 +896,7 @@ end;
 {$I WebView.Engine.LazyImages.inc}
 {$I WebView.Engine.ImageAnimations.inc}
 {$I WebView.Engine.Printing.inc}
+{$I WebView.Engine.DragDrop.inc}
+{$I WebView.Engine.Composition.inc}
 
 end.

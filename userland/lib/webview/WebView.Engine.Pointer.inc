@@ -503,6 +503,7 @@ var
   Position: TTextPosition;
   Proceed: Boolean;
 begin
+  FPressInSelection := False;
   { A cancelled mousedown keeps the focus and the selection as they are. }
   Proceed := FireMouse(Hit.Element, 'mousedown', DomButtonOf(Button), FClickCount);
   if Button = ButtonMiddle then
@@ -580,6 +581,14 @@ begin
     FSelecting := False;
     Exit;
   end;
+  { A press in the selection may drag it (WebView.Engine.DragDrop.inc);
+    let go without a drag, it clears it. }
+  FPressInSelection := PressInsideSelection(Position);
+  if FPressInSelection then
+  begin
+    FSelecting := False;
+    Exit;
+  end;
   FSelecting := True;
   SetSelection(Position, Position);
 end;
@@ -603,8 +612,14 @@ begin
     Exit;
   if FPressButton = ButtonLeft then
   begin
+    if FDragSource.Active then
+      Exit;
     if not FDragged and MovedPast(X, Y, FPressX, FPressY) then
+    begin
       FDragged := True;
+      if TryStartDragOut(FPressX, FPressY) then
+        Exit;
+    end;
     { The page sees the pointer move while the button is held too. }
     FireMoveWhilePressed(X / Scale, Y / Scale);
     if (FRangeControl <> nil) and FRangeControl.IsConnected then
@@ -670,6 +685,8 @@ begin
   if Button = ButtonLeft then
     FFieldSelecting := False;
   FButtonsHeld := FButtonsHeld and not ButtonsBitOf(Button);
+  if (Button = ButtonLeft) and FinishDragOut then
+    Exit;
   if FPainter = nil then
     Exit;
   Scale := DeviceScale;
@@ -739,6 +756,12 @@ begin
     end;
     SetChain(FActiveChain, nil);
     FSelecting := False;
+    if FPressInSelection then
+    begin
+      FPressInSelection := False;
+      if not FDragged then
+        ClearSelection;
+    end;
     EndRangeDrag;
     if not FDragged then
     begin

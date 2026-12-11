@@ -69,6 +69,23 @@
     configurable: true
   });
 
+  // A drop's files (DataTransfer.files): the same FileList each time.
+  const transferFiles = new WeakMap();
+  Object.defineProperty(global.DataTransfer.prototype, "files", {
+    get: function () {
+      let list = transferFiles.get(this);
+      if (list === undefined) {
+        list = new FileList(internal.token, natives.dataTransferFiles(this).map(function (entry) {
+          return internal.makeFile(entry[3], entry[1], entry[0], entry[2]);
+        }));
+        transferFiles.set(this, list);
+      }
+      return list;
+    },
+    enumerable: true,
+    configurable: true
+  });
+
   // For DataTransfer and the like: a FileList over Files.
   internal.makeFileList = function (files) { return new FileList(internal.token, Array.from(files)); };
 })

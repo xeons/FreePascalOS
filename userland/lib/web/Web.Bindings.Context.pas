@@ -557,6 +557,10 @@ begin
     Result := InterfaceWheelEvent
   else if Event is TClipboardEvent then
     Result := InterfaceClipboardEvent
+  else if Event is TDragEvent then
+    Result := InterfaceDragEvent
+  else if Event is TCompositionEvent then
+    Result := InterfaceCompositionEvent
   else if Event is TSecurityPolicyViolationEvent then
     Result := InterfaceSecurityPolicyViolationEvent
   else if Event is TMouseEvent then

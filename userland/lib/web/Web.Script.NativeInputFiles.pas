@@ -30,6 +30,7 @@
     natives.inputFilesVersion(input)   a count of the choice's changes
     natives.setInputFiles(input, list) script's assignment of a FileList
                                        (entries as inputFiles gives them)
+    natives.dataTransferFiles(data)    a DataTransfer's files (a drop's)
 
   The files are the input's form control state (Web.Dom.FormControls),
   which the web view sets from its file chooser or a drop.
@@ -55,6 +56,7 @@ uses
   Js.Functions,
   Web.Dom,
   Web.Dom.FormControls,
+  Web.Dom.DataTransfer,
   Web.Bindings.Types;
 
 function Arg(Args: PJsValueArray; Count, Index: Integer): TJsValue; inline;
@@ -76,19 +78,15 @@ begin
     Result := nil;
 end;
 
-function NativeInputFiles(Context: TBindingContext; Args: PJsValueArray; ArgCount: Integer): TJsValue;
+{ [[name, type, lastModified, bytes]] of Files. }
+function FileEntries(Context: TBindingContext; const Files: TSelectedFiles): TJsValue;
 var
-  Input: TElement;
-  Files: TSelectedFiles;
   Items: array of TJsValue;
   Index: Integer;
   Contents: TJsValue;
 begin
-  Input := InputArg(Context, Args, ArgCount);
   Items := nil;
-  if Input <> nil then
   begin
-    Files := InputFiles(Input);
     SetLength(Items, Length(Files));
     for Index := 0 to High(Files) do
     begin
@@ -101,6 +99,29 @@ begin
     end;
   end;
   Result := Context.NewArray(Items);
+end;
+
+function NativeInputFiles(Context: TBindingContext; Args: PJsValueArray; ArgCount: Integer): TJsValue;
+var
+  Input: TElement;
+begin
+  Input := InputArg(Context, Args, ArgCount);
+  if Input = nil then
+    Result := FileEntries(Context, nil)
+  else
+    Result := FileEntries(Context, InputFiles(Input));
+end;
+
+{ The files of a DataTransfer (a drop's), as inputFiles gives them. }
+function NativeDataTransferFiles(Context: TBindingContext; Args: PJsValueArray; ArgCount: Integer): TJsValue;
+var
+  Native: TObject;
+begin
+  Native := Context.Unwrap(Arg(Args, ArgCount, 0), InterfaceDataTransfer);
+  if Native is TDataTransfer then
+    Result := FileEntries(Context, TDataTransfer(Native).Files)
+  else
+    Result := FileEntries(Context, nil);
 end;
 
 function NativeInputFilesVersion(Context: TBindingContext; Args: PJsValueArray; ArgCount: Integer): TJsValue;
@@ -151,12 +172,12 @@ type
   TInputFileNative = function(Context: TBindingContext; Args: PJsValueArray; ArgCount: Integer): TJsValue;
 
 const
-  InputFileNativeCount = 3;
+  InputFileNativeCount = 4;
   InputFileNativeNames: array[0..InputFileNativeCount - 1] of string = ('inputFiles', 'inputFilesVersion',
-    'setInputFiles');
-  InputFileNativeLengths: array[0..InputFileNativeCount - 1] of Integer = (1, 1, 2);
+    'setInputFiles', 'dataTransferFiles');
+  InputFileNativeLengths: array[0..InputFileNativeCount - 1] of Integer = (1, 1, 2, 1);
   InputFileNativeRoutines: array[0..InputFileNativeCount - 1] of TInputFileNative = (@NativeInputFiles,
-    @NativeInputFilesVersion, @NativeSetInputFiles);
+    @NativeInputFilesVersion, @NativeSetInputFiles, @NativeDataTransferFiles);
 
 function InputFileNativeEntry(R: TJsRealm; const This: TJsValue; Args: PJsValueArray; ArgCount: Integer;
   Callee: TJsNativeFunction; const NewTarget: TJsValue): TJsValue;

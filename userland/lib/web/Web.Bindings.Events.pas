@@ -69,6 +69,8 @@ const
   CacheSlotDetail = 1;
   { A ClipboardEvent's clipboardData wrapper. }
   CacheSlotClipboardData = 1;
+  { A DragEvent's dataTransfer wrapper. }
+  CacheSlotDataTransfer = 1;
   { A constructed PopStateEvent's state. }
   CacheSlotPopState = 1;
 
@@ -363,14 +365,11 @@ var
   Values: array of TJsValue;
   Index: Integer;
 begin
-  Values := nil;
-  if ThisDataTransfer(Call).Mode <> DataTransferProtected then
-  begin
-    Types := ThisDataTransfer(Call).Types;
-    SetLength(Values, Length(Types));
-    for Index := 0 to High(Types) do
-      Values[Index] := CallContext(Call).TextValue(Types[Index]);
-  end;
+  { Protected mode lists the formats too (a dragover's), not the data. }
+  Types := ThisDataTransfer(Call).Types;
+  SetLength(Values, Length(Types));
+  for Index := 0 to High(Types) do
+    Values[Index] := CallContext(Call).TextValue(Types[Index]);
   Result := CallContext(Call).NewArray(Values);
 end;
 
@@ -426,6 +425,56 @@ begin
     Exit(JsNull);
   Result := CallContext(Call).WrapObject(Event.ClipboardData, InterfaceDataTransfer, False, Call.This);
   Wrapper.SetCachedValue(CacheSlotClipboardData, Result);
+end;
+
+{ DragEvent: as ClipboardEvent, a script's DataTransfer is kept by its
+  wrapper; the view's own drag events own theirs. }
+
+function DragEvent_constructor(var Call: TBindingCall): TJsValue;
+var
+  Event: TDragEvent;
+  Data: PBindingValue;
+begin
+  Event := TDragEvent.Create(Call.Text(0));
+  ApplyMouseInit(Event, Call.Arguments[1]);
+  Data := @Call.Arguments[1].Items[DragEventInit_dataTransfer];
+  if Data^.Native is TDataTransfer then
+    Event.DataTransfer := TDataTransfer(Data^.Native);
+  Result := StartEvent(Call, Event);
+  if Event.DataTransfer <> nil then
+    CallContext(Call).WrapperOf(Result).SetCachedValue(CacheSlotDataTransfer, Data^.Script);
+end;
+
+function DragEvent_get_dataTransfer(var Call: TBindingCall): TJsValue;
+var
+  Wrapper: TBindingWrapper;
+  Event: TDragEvent;
+begin
+  Wrapper := TBindingWrapper(Call.Wrapper);
+  Result := Wrapper.CachedValue(CacheSlotDataTransfer);
+  if Result <> JsUndefined then
+    Exit;
+  Event := TDragEvent(Call.Target);
+  if Event.DataTransfer = nil then
+    Exit(JsNull);
+  Result := CallContext(Call).WrapObject(Event.DataTransfer, InterfaceDataTransfer, False, Call.This);
+  Wrapper.SetCachedValue(CacheSlotDataTransfer, Result);
+end;
+
+function CompositionEvent_constructor(var Call: TBindingCall): TJsValue;
+var
+  Event: TCompositionEvent;
+begin
+  Event := TCompositionEvent.Create(Call.Text(0));
+  Event.HasView := Call.Arguments[1].Items[CompositionEventInit_view].Native <> nil;
+  Event.Detail := Trunc(Call.Arguments[1].Items[CompositionEventInit_detail].Number);
+  Event.Data := Call.Arguments[1].Items[CompositionEventInit_data].Text;
+  Result := StartEvent(Call, Event);
+end;
+
+function CompositionEvent_get_data(var Call: TBindingCall): TJsValue;
+begin
+  Result := CallContext(Call).TextValue(TCompositionEvent(Call.Target).Data);
 end;
 
 { UIEvent and its kinds: the dictionaries are flattened, so the members

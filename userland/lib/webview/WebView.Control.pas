@@ -86,6 +86,7 @@ uses
   WebView.Types,
   WebView.Engine,
   WebView.FormPickers,
+  WebView.DragEvents,
   Controls.DragData,
   WebView.ContentProcess,
   WebView.PromptSheet,
@@ -304,6 +305,11 @@ type
     procedure TellPrinted(const Pdf: TBytes; PageCount: Integer);
     procedure TellPrintRequested;
     procedure EnginePrintRequested(Sender: TWebEngineView);
+    { Drags and composition (WebView.Control.DragDrop.inc). }
+    procedure TakeStartDrag(Message: TIpcMessage);
+    function DragPayloadOf(Data: TDragData; ReadFiles: Boolean; out Payload: TDragPayload): Boolean;
+    procedure SendDragEvent(Kind: TIpcDragKind; X, Y: LongInt; constref Payload: TDragPayload);
+    procedure SendComposition(Kind: TIpcCompositionKind; const Composed: string);
     procedure EnginePopupBlocked(Sender: TWebEngineView; const Value: string);
     function EngineFullscreenRequest(Sender: TWebEngineView; Enter: Boolean): Boolean;
     function AskFullscreen(Enter: Boolean): Boolean;
@@ -394,8 +400,11 @@ type
       is; the view's size and frame are given again. }
     procedure WindowChanged; override;
     procedure ContextMenu(X, Y: LongInt; FromKeyboard: Boolean); override;
-    { Files dragged over the page: a file input under the drop takes them. }
+    { Text, addresses and files dragged over the page: the page hears
+      the drag events; a field under the drop takes text, a file input
+      files, and an address dropped elsewhere is followed. }
     function DragOver(Data: TDragData; X, Y: LongInt; Modifiers: LongWord): TDropEffect; override;
+    procedure DragLeave; override;
     procedure DragDrop(Data: TDragData; X, Y: LongInt; Effect: TDropEffect); override;
   public
     constructor Create(AParent: TControl); override;
@@ -443,6 +452,14 @@ type
     { The page printed to a PDF (print media, paginated; beforeprint and
       afterprint fire): answered once, on OnPrinted. }
     procedure PrintToPdf(constref Settings: TPrintSettings);
+    { Text an input method is composing in the focused field: shown
+      underlined, with compositionstart, compositionupdate and an
+      InputEvent insertCompositionText, until committed (compositionend)
+      or cancelled. The system has no input method of its own: a program
+      or a future input method calls these. }
+    procedure SetComposition(const Composed: string);
+    procedure CommitComposition(const Composed: string);
+    procedure CancelComposition;
     { The page's whole text as shown (in a content process: the last
       the process told; asking refreshes it). }
     function PageText: string;
@@ -1156,5 +1173,6 @@ end;
 {$I WebView.Control.History.inc}
 {$I WebView.Control.Options.inc}
 {$I WebView.Control.Printing.inc}
+{$I WebView.Control.DragDrop.inc}
 
 end.

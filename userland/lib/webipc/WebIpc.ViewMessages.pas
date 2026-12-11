@@ -189,6 +189,25 @@ type
     Pdf: TBytes;
   end;
 
+  TIpcDragKind = (IpcDragOver, IpcDragLeave, IpcDragDrop);
+
+  { A drag from elsewhere at (X, Y) of the view's pixels: its text, its
+    address ('' none) and its files (a WebView.FormPickers answer's
+    encoding, empty for none). }
+  TIpcDragEvent = record
+    Kind: TIpcDragKind;
+    X, Y: LongInt;
+    Text, Url: string;
+    Files: TBytes;
+  end;
+
+  TIpcCompositionKind = (IpcCompositionUpdate, IpcCompositionCommit, IpcCompositionCancel);
+
+  TIpcComposition = record
+    Kind: TIpcCompositionKind;
+    Text: string;
+  end;
+
   TIpcDisplayOptions = record
     ImagesEnabled: Boolean;
     TextOnlyZoom: Boolean;
@@ -296,6 +315,10 @@ function EncodePrintRequest(constref Value: TIpcPrintRequest): TBytes;
 function DecodePrintRequest(const Payload: TBytes): TIpcPrintRequest;
 function EncodePrintResult(constref Value: TIpcPrintResult): TBytes;
 function DecodePrintResult(const Payload: TBytes): TIpcPrintResult;
+function EncodeDragEvent(constref Value: TIpcDragEvent): TBytes;
+function DecodeDragEvent(const Payload: TBytes): TIpcDragEvent;
+function EncodeComposition(constref Value: TIpcComposition): TBytes;
+function DecodeComposition(const Payload: TBytes): TIpcComposition;
 
 { Payloads of a few plain values. }
 function EncodeText(const Text: string): TBytes;
@@ -993,6 +1016,78 @@ begin
     if Result.PageCount < 0 then
       raise EIpcMalformed.Create('a negative count of pages');
     Result.Pdf := Reader.ReadBytes;
+  finally
+    Reader.Free;
+  end;
+end;
+
+{ ---- drags and composition ---- }
+
+function EncodeDragEvent(constref Value: TIpcDragEvent): TBytes;
+var
+  Writer: TIpcWriter;
+begin
+  Writer := TIpcWriter.Create;
+  try
+    Writer.WriteByte(Ord(Value.Kind));
+    Writer.WriteLongInt(Value.X);
+    Writer.WriteLongInt(Value.Y);
+    Writer.WriteString(Value.Text);
+    Writer.WriteString(Value.Url);
+    Writer.WriteBytes(Value.Files);
+    Result := Writer.Data;
+  finally
+    Writer.Free;
+  end;
+end;
+
+function DecodeDragEvent(const Payload: TBytes): TIpcDragEvent;
+var
+  Reader: TIpcReader;
+  Kind: Byte;
+begin
+  Reader := TIpcReader.Create(Payload);
+  try
+    Kind := Reader.ReadByte;
+    if Kind > Ord(High(TIpcDragKind)) then
+      raise EIpcMalformed.Create('an unknown kind of drag event');
+    Result.Kind := TIpcDragKind(Kind);
+    Result.X := Reader.ReadLongInt;
+    Result.Y := Reader.ReadLongInt;
+    Result.Text := Reader.ReadString;
+    Result.Url := Reader.ReadString;
+    Result.Files := Reader.ReadBytes;
+  finally
+    Reader.Free;
+  end;
+end;
+
+function EncodeComposition(constref Value: TIpcComposition): TBytes;
+var
+  Writer: TIpcWriter;
+begin
+  Writer := TIpcWriter.Create;
+  try
+    Writer.WriteByte(Ord(Value.Kind));
+    Writer.WriteString(Value.Text);
+    Result := Writer.Data;
+  finally
+    Writer.Free;
+  end;
+end;
+
+function DecodeComposition(const Payload: TBytes): TIpcComposition;
+var
+  Reader: TIpcReader;
+  Kind: Byte;
+begin
+  Reader := TIpcReader.Create(Payload);
+  try
+    Kind := Reader.ReadByte;
+    if Kind > Ord(High(TIpcCompositionKind)) then
+      raise EIpcMalformed.Create('an unknown kind of composition');
+    Result.Kind := TIpcCompositionKind(Kind);
+    Result.Text := Reader.ReadString;
   finally
     Reader.Free;
   end;

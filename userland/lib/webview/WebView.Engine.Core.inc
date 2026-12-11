@@ -44,6 +44,9 @@ begin
   FScriptLayout := TDocumentScriptLayout.Create;
   TDocumentScriptLayout(FScriptLayout).OnScrolled := @ScriptScrolled;
   FSelection := TPageSelection.Create;
+  FDropSession := TDropSession.Create;
+  FDragSource := TDragSourceSession.Create;
+  FComposition := TFieldComposition.Create;
   FFrameSelection := TPageSelection.Create;
   FFieldEditor := TTextFieldEditor.Create;
   FFieldEditor.OnEdited := @FireInputEvent;
@@ -72,6 +75,9 @@ end;
 destructor TWebEngineView.Destroy;
 begin
   ForgetFormPickerAnswer(Self);
+  FreeAndNil(FDropSession);
+  FreeAndNil(FDragSource);
+  FreeAndNil(FComposition);
   FLoopTimer.Free;
   FFrameTimer.Free;
   FImageFrameTimer.Free;
