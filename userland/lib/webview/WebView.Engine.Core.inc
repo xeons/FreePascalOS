@@ -64,6 +64,9 @@ begin
   FFrameTimer := TTimer.Create(Self);
   FFrameTimer.Interval := FrameIntervalMilliseconds;
   FFrameTimer.OnTimer := @FrameTimerFired;
+  FImageFrameTimer := TTimer.Create(Self);
+  FImageFrameTimer.OnTimer := @ImageFrameTimerFired;
+  FImageFrameTimer.Enabled := False;
 end;
 
 destructor TWebEngineView.Destroy;
@@ -71,6 +74,7 @@ begin
   ForgetFormPickerAnswer(Self);
   FLoopTimer.Free;
   FFrameTimer.Free;
+  FImageFrameTimer.Free;
   if FPage <> nil then
   begin
     FPage.OnWake := nil;
@@ -394,6 +398,7 @@ begin
   { CSS animations and transitions move on with each frame. }
   if FLayout.AnimationsRunning then
     FLayout.AdvanceAnimations;
+  AdvanceImageAnimations;
   if FLayout.NeedsUpdate then
     FSchedule.LaidOut(GetTickCount64);
   UpdateLayout;

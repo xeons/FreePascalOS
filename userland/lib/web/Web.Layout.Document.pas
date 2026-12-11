@@ -111,6 +111,7 @@ type
     FAcknowledgedFrameVersions: array of LongWord;
     FFixedBoxes: TPositionedList;
     FDarkScheme: Boolean;
+    FReducedMotion: Boolean;
     FTextZoom: Double;
     procedure NoteChange;
     { Marks what the node draws (the nearest box at or above it) for its
@@ -152,6 +153,8 @@ type
     { The viewport in CSS pixels and the device scale. }
     procedure SetViewport(Width, Height, Scale: Single);
     procedure SetDarkColorScheme(Dark: Boolean);
+    { The user asks for less motion (prefers-reduced-motion: reduce). }
+    procedure SetReducedMotion(Reduced: Boolean);
     { Text zoom ("zoom text only"): absolute font sizes are multiplied by
       Zoom (1: none); the page is styled again. }
     procedure SetTextZoom(Zoom: Double);
@@ -187,6 +190,10 @@ type
       top-level document's frames move on). }
     function AnimationsRunning: Boolean;
     procedure AdvanceAnimations;
+    { Animated images here and in the frames show the frame due at Now
+      (milliseconds); NextDue is lowered to when the next one is due
+      (Web.Paint.AnimatedImages). }
+    procedure AdvanceImageAnimations(Now: QWord; ReducedMotion: Boolean; var NextDue: Int64);
     { The document's own animation events; FramesQueueAnimationEvents
       queues those of its frames' documents. }
     function TakeAnimationEvents: TPendingAnimationEventArray;
@@ -288,6 +295,7 @@ begin
   Environment.DeviceHeight := FViewportHeight;
   Environment.Resolution := FScale;
   Environment.DarkColorScheme := FDarkScheme;
+  Environment.ReducedMotion := FReducedMotion;
   Environment.TextZoom := FTextZoom;
   FStyler.SetEnvironment(Environment);
 end;
@@ -311,6 +319,14 @@ begin
   if Dark = FDarkScheme then
     Exit;
   FDarkScheme := Dark;
+  ApplyEnvironment;
+end;
+
+procedure TDocumentLayout.SetReducedMotion(Reduced: Boolean);
+begin
+  if Reduced = FReducedMotion then
+    Exit;
+  FReducedMotion := Reduced;
   ApplyEnvironment;
 end;
 
@@ -926,6 +942,15 @@ begin
     FStyler.Animations.MarkDue;
   for Index := 0 to FResources.FrameCount - 1 do
     FResources.FrameContentAt(Index).AdvanceAnimations;
+end;
+
+procedure TDocumentLayout.AdvanceImageAnimations(Now: QWord; ReducedMotion: Boolean; var NextDue: Int64);
+var
+  Index: Integer;
+begin
+  FResources.AdvanceImageAnimations(Now, ReducedMotion, NextDue);
+  for Index := 0 to FResources.FrameCount - 1 do
+    FResources.FrameContentAt(Index).AdvanceImageAnimations(Now, ReducedMotion, NextDue);
 end;
 
 procedure TDocumentLayout.FramesQueueAnimationEvents(Loop: TEventLoop);

@@ -102,6 +102,7 @@ type
     function AnimationsRunning: Boolean; override;
     procedure AdvanceAnimations; override;
     procedure QueueAnimationEvents(Loop: TEventLoop); override;
+    procedure AdvanceImageAnimations(Now: QWord; ReducedMotion: Boolean; var NextDue: Int64); override;
     { Whether the element lets its document scroll (scrolling="no"
       does not). }
     function Scrollable: Boolean;
@@ -366,6 +367,12 @@ procedure TFrameView.AdvanceAnimations;
 begin
   if FLayout <> nil then
     FLayout.AdvanceAnimations;
+end;
+
+procedure TFrameView.AdvanceImageAnimations(Now: QWord; ReducedMotion: Boolean; var NextDue: Int64);
+begin
+  if FLayout <> nil then
+    FLayout.AdvanceImageAnimations(Now, ReducedMotion, NextDue);
 end;
 
 procedure TFrameView.QueueAnimationEvents(Loop: TEventLoop);

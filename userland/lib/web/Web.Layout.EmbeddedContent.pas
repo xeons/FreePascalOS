@@ -71,6 +71,9 @@ type
     function AnimationsRunning: Boolean; virtual;
     procedure AdvanceAnimations; virtual;
     procedure QueueAnimationEvents(Loop: TEventLoop); virtual;
+    { Animated images of the content's documents show the frame due at
+      Now; NextDue lowered to when the next is (Web.Paint.AnimatedImages). }
+    procedure AdvanceImageAnimations(Now: QWord; ReducedMotion: Boolean; var NextDue: Int64); virtual;
   end;
 
 implementation
@@ -81,6 +84,10 @@ begin
 end;
 
 procedure TEmbeddedContent.AdvanceAnimations;
+begin
+end;
+
+procedure TEmbeddedContent.AdvanceImageAnimations(Now: QWord; ReducedMotion: Boolean; var NextDue: Int64);
 begin
 end;
 

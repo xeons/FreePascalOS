@@ -177,6 +177,8 @@ type
     PopupsBlocked: Boolean;
     { An encoding label, '' to detect. }
     EncodingOverride: string;
+    { prefers-reduced-motion: reduce; animated images stand still. }
+    ReducedMotion: Boolean;
   end;
 
   TIpcMetaItem = record
@@ -912,6 +914,7 @@ begin
     Writer.WriteBoolean(Value.AuthorStylesEnabled);
     Writer.WriteBoolean(Value.PopupsBlocked);
     Writer.WriteString(Value.EncodingOverride);
+    Writer.WriteBoolean(Value.ReducedMotion);
     Result := Writer.Data;
   finally
     Writer.Free;
@@ -931,6 +934,7 @@ begin
     Result.EncodingOverride := Reader.ReadString;
     if Length(Result.EncodingOverride) > EncodingLabelLimit then
       raise EIpcMalformed.Create('an encoding label too long to be one');
+    Result.ReducedMotion := Reader.ReadBoolean;
   finally
     Reader.Free;
   end;

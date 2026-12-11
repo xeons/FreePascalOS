@@ -208,6 +208,7 @@ type
     FImagesEnabled: Boolean;
     FTextOnlyZoom: Boolean;
     FAuthorStylesEnabled: Boolean;
+    FReducedMotion: Boolean;
     FPopupsBlocked: Boolean;
     FEncodingOverride: string;
     FSelectedText: string;
@@ -287,6 +288,7 @@ type
     procedure SetImagesEnabled(Value: Boolean);
     procedure SetTextOnlyZoom(Value: Boolean);
     procedure SetAuthorStylesEnabled(Value: Boolean);
+    procedure SetReducedMotion(Value: Boolean);
     procedure SetPopupsBlocked(Value: Boolean);
     procedure SetEncodingOverride(const Value: string);
     procedure TakeFindResult(Message: TIpcMessage);
@@ -490,6 +492,9 @@ type
     { False: "No Style" - the page's style sheets and style attributes
       are ignored (the user agent's sheet only); applies at once. }
     property AuthorStylesEnabled: Boolean read FAuthorStylesEnabled write SetAuthorStylesEnabled;
+    { Less motion: prefers-reduced-motion matches "reduce" and animated
+      images stay on their first frame; applies at once. }
+    property ReducedMotion: Boolean read FReducedMotion write SetReducedMotion;
     { An encoding label ('': detect); setting another reloads the
       document decoded with it. SupportedEncodings lists the choices. }
     property EncodingOverride: string read FEncodingOverride write SetEncodingOverride;

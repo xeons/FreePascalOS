@@ -129,7 +129,12 @@ begin
   { What it finds out of date now is painted now, and shown again (the
     parts outside what is being shown come with the next frame). }
   TakeLayoutDamage;
+  { An animated image paused out of sight that this paint draws plays
+    on (Web.Paint.AnimatedImages). }
+  TakeAnimationResumed;
   FBacking.PaintDirty(FPainter);
+  if TakeAnimationResumed then
+    RequestFrame;
 end;
 
 procedure TWebEngineView.Paint(var Canvas: TCanvas);

@@ -150,6 +150,8 @@ uses
   Image.Errors,
   Image.Files,
   Image.StandardCodecs,
+  Image.Frames,
+  Web.Loading.ImageAnimations,
   Web.Fetch.Requests,
   Web.Loading.Documents,
   Web.Layout.Resources,
@@ -408,6 +410,8 @@ var
   Body: string;
   Bytes: TBytes;
   Image: TImage;
+  Flattened: TAnimatedImage;
+  Downscaled: Boolean;
   Reason: TImageErrorReason;
 begin
   Pending := TStyleImageFetch(Fetch.Data);
@@ -421,7 +425,23 @@ begin
     SetLength(Bytes, Length(Body));
     Move(Body[1], Bytes[0], Length(Body));
     if TryLoadImage(Bytes, Image, Reason, [ImageLoadApplyOrientation, ImageLoadConvertToSrgb]) then
+    begin
+      { An animation as whole frames, for the painter to play. }
+      if (Image is TAnimatedImage) and (TAnimatedImage(Image).FrameCount > 1) then
+      begin
+        try
+          Flattened := FlattenAnimation(TAnimatedImage(Image), 0, 0, Downscaled);
+        except
+          Flattened := nil;
+        end;
+        if Flattened <> nil then
+        begin
+          Image.Free;
+          Image := Flattened;
+        end;
+      end;
       DocumentResourcesOf(Pending.Document).SetUrlImage(Pending.UrlText, Pending.BaseText, Image);
+    end;
   finally
     Pending.Free;
   end;

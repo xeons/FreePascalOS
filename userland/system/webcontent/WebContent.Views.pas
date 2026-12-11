@@ -462,6 +462,7 @@ begin
   FEngine.AuthorStylesEnabled := Options.AuthorStylesEnabled;
   FEngine.PopupsBlocked := Options.PopupsBlocked;
   FEngine.EncodingOverride := Options.EncodingOverride;
+  FEngine.ReducedMotion := Options.ReducedMotion;
 end;
 
 procedure TContentView.AnswerPageInfo(Message: TIpcMessage);

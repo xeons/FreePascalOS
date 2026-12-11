@@ -301,6 +301,8 @@ type
     FImagesEnabled: Boolean;
     FTextOnlyZoom: Boolean;
     FAuthorStylesEnabled: Boolean;
+    FReducedMotion: Boolean;
+    FImageFrameTimer: TTimer;
     FPopupsBlocked: Boolean;
     { The element picker (WebView.Engine.Picker.inc). }
     FPicking: Boolean;
@@ -408,6 +410,9 @@ type
     function LazyImageLoader: TImageLoader;
     procedure LoadLazyImagesNearViewport;
     procedure ScrolledNearLazyImages;
+    { Animated images (WebView.Engine.ImageAnimations.inc). }
+    procedure AdvanceImageAnimations;
+    procedure ImageFrameTimerFired(Sender: TTimer);
     { Find (WebView.Engine.Find.inc). }
     procedure EnsureHighlights;
     procedure PaintFindHighlights(var Canvas: TCanvas);
@@ -418,6 +423,7 @@ type
     procedure SetImagesEnabled(Value: Boolean);
     procedure SetTextOnlyZoom(Value: Boolean);
     procedure SetAuthorStylesEnabled(Value: Boolean);
+    procedure SetReducedMotion(Value: Boolean);
     procedure SetEncodingOverride(const Value: string);
     procedure NoteUserGesture;
     function HasUserGesture: Boolean;
@@ -713,6 +719,9 @@ type
     { False: author style sheets and style attributes are ignored (the
       user agent's sheet only); applies at once. }
     property AuthorStylesEnabled: Boolean read FAuthorStylesEnabled write SetAuthorStylesEnabled;
+    { Less motion: prefers-reduced-motion matches "reduce" and animated
+      images show their first frame. }
+    property ReducedMotion: Boolean read FReducedMotion write SetReducedMotion;
     { An encoding label documents are decoded with ('': detect); setting
       another reloads the document. }
     property EncodingOverride: string read FEncodingOverride write SetEncodingOverride;
@@ -759,6 +768,7 @@ uses
   WebView.BlockedElements,
   Web.Layout.Damage,
   Web.Paint.ScrollDamage,
+  Web.Paint.AnimatedImages,
   Web.Dom.Exceptions,
   Web.Layout.ScrollSnap,
   Css.Keywords,
@@ -834,5 +844,6 @@ end;
 {$I WebView.Engine.FieldPointer.inc}
 {$I WebView.Engine.FrameSelection.inc}
 {$I WebView.Engine.LazyImages.inc}
+{$I WebView.Engine.ImageAnimations.inc}
 
 end.

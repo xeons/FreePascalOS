@@ -117,6 +117,24 @@ with the document's resources before the document goes).
 - **Animations**: each frame advances the layout's CSS animations and
   transitions and queues their events; the view asks for frames while
   any runs.
+- **Animated images** (GIF, APNG, animated WebP: `<img>`, CSS
+  background and list images, in frames too; `Web.Paint.AnimatedImages`,
+  `WebView.Engine.ImageAnimations.inc`): the loader hands them over as
+  whole frames (`Web.Loading.ImageAnimations`; url() images are
+  flattened the same way by the layout sink), and each frame of the view
+  copies the frame due into the image's own pixels and moves its pixel
+  generation (`TDocumentLayout.AdvanceImageAnimations`, through the
+  frames' layouts), so the display list comparison repaints just the
+  image's box and the painter's scaled copy is made again. A timer
+  brings the frame when the next image frame is due, not every 16 ms.
+  The time an animation has played runs only while it is seen: the
+  raster notes each animated image it drew, and an image whose last
+  frame change no paint drew (scrolled away, a hidden tab, a window not
+  painted) pauses where it is; a paint that draws it again asks for a
+  frame and it plays on. With `ReducedMotion` (a view option, sent to
+  content processes with the display options) prefers-reduced-motion
+  matches `reduce` and animations show their first frame; no browser
+  setting sets it yet.
 - **The keyboard and forms** (`WebView.Elements`, `WebView.Forms`): Tab
   and Shift+Tab move the page's focus between links and controls
   (:focus, :focus-visible, :focus-within), Enter follows a link or

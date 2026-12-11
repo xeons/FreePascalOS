@@ -200,10 +200,11 @@ begin
   Options.AuthorStylesEnabled := False;
   Options.PopupsBlocked := True;
   Options.EncodingOverride := 'windows-1251';
+  Options.ReducedMotion := True;
   Payload := EncodeDisplayOptions(Options);
   Back := DecodeDisplayOptions(Payload);
   Check(not Back.ImagesEnabled and Back.TextOnlyZoom and not Back.AuthorStylesEnabled and Back.PopupsBlocked and
-    (Back.EncodingOverride = 'windows-1251'), 'page payloads: display options');
+    (Back.EncodingOverride = 'windows-1251') and Back.ReducedMotion, 'page payloads: display options');
   Check(RefusesEveryCut(@DecodeDisplayOptionsOnly, Payload), 'page payloads: display options cut short are refused');
   Options.EncodingOverride := StringOfChar('x', 65);
   Check(Refuses(@DecodeDisplayOptionsOnly, EncodeDisplayOptions(Options)),
