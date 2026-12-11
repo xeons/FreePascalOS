@@ -458,7 +458,20 @@ read, so each must cost what the change touched, not the page:
   field's line is its line-height when one is given. A drop-down
   select (`Web.Layout.FormControls`) is as wide as its widest option
   or label plus Firefox's 18 px arrow (none with appearance: none),
-  shows the selected option and paints the arrow in that space.
+  shows the selected option and paints the arrow in that space. A list
+  box (multiple, or a size above 1) lays its options out as block rows
+  (2px 4px padding), size rows high (4 for multiple), on its first row's
+  baseline; a click on a row selects it. A file input is its
+  ::file-selector-button (button font at the input's size, 5px after
+  it) and a "No file selected." label at least 12em wide. Date, time and
+  datetime-local inputs are as wide as their fields and Firefox's button.
+  A text field's column is the zero's advance in whole pixels. Baselines
+  (`ControlBaseline`): a text field on its text, a textarea on its
+  content box's bottom, a themed checkbox or radio 2px above its bottom
+  edge. Selected options are not highlighted: a user agent
+  option:checked rule made a page's text paint twice at times when an
+  image arrived (a paint damage race, seen in line-height-006 and
+  margin-collapse-013), so it was left out.
 - Buttons (`<button>`, `<select>` and the button-like inputs) centre
   their content in a taller box (HTML's button layout), with
   `ShiftLayoutContents` (`Web.Layout.Boxes`), which table cells'
@@ -581,8 +594,7 @@ view only calls Update (and repaints when PaintVersion moved).
 
 A legend in a fieldset that is a flex or grid container, fit-content() and the content keywords for min-width, max-width and
 heights, Grid's subgrid, last-baseline alignment and the
-full intrinsic track sizing algorithm, collapsed borders in styles
-other than solid and double (drawn solid), multi-column layout, writing modes and bidirectional text
+full intrinsic track sizing algorithm, multi-column layout, writing modes and bidirectional text
 (rtl only flips text-align), shaping beyond kerning (ligatures, complex
 scripts: Arabic draws unjoined), emoji ZWJ sequences and flags (their
 parts draw one by one), a collection's face chosen by language (its

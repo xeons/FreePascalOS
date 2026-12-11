@@ -2785,9 +2785,16 @@ Script bindings (`Web.Bindings*`, `Web.Script*`):
         web-layout-testing.md, "Rendering audit against Firefox")
   - [x] Selects as wide as their widest option with Firefox's 18 px
         arrow at the right edge (done: Web.Layout.FormControls)
-  - [ ] List box selects (multiple, size)
-        showing their rows; textareas' scroll bar allowance; file and
-        date inputs as Firefox lays them out
+  - [x] List box selects (multiple, size): rows, size rows high, a
+        click selects (done; the selected row is not highlighted yet: a
+        user agent option:checked rule set off a paint race that drew
+        text twice)
+  - [ ] Paint damage race: with an option:checked rule in the user
+        agent sheet, a page's text is at times painted twice when an
+        image arrives (line-height-006, margin-collapse-013 reftests)
+        showing their rows; file and date inputs as Firefox lays them
+        out (done: list boxes, file inputs, date/time widths, control
+        baselines); textareas in a monospace font below 16px
   - [x] A details element with no summary gets HTML's default
         "Details" summary
   - [x] Legacy presentational sizes: `<font size>` steps and `<hr>`
@@ -2808,8 +2815,8 @@ Script bindings (`Web.Bindings*`, `Web.Script*`):
       replaced and flex/grid items, stretch, contain-intrinsic-size,
       intrinsic percentages of replaced elements); css-flexbox (abspos
       children, intrinsic sizes, aspect-ratio items, percentage
-      heights); css-box margin-trim; collapsed borders in dashed,
-      dotted, inset and outset styles (drawn solid) and corner ownership;
+      heights); css-box margin-trim; collapsed borders'
+      corner ownership (dashed, dotted and the 3D styles now drawn);
       vertical writing modes (css-writing-modes, CSS2 floats vertical)
 - [ ] WPT gaps, by size: SubtleCrypto beyond digest
       (generateKey, importKey, sign, encrypt, CryptoKey; libcryptography
