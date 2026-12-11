@@ -48,6 +48,7 @@ uses
   Classes,
   Windowing.Messages,
   Controls.Timers,
+  WebView.Control,
   Browser.Settings,
   Browser.History,
   Browser.Bookmarks,
@@ -106,6 +107,8 @@ type
     { Someone asked the browser to end (kill, log off, shut down): it
       ends without asking, the session kept. }
     procedure EndRequested(Reason: LongWord);
+    { The pop-up watch closes a pop-up or pop-under's tab. }
+    procedure ClosePopupView(View: TWebView);
     { The session is to be saved soon. }
     procedure SessionChanged;
     procedure SaveSessionNow(Running: Boolean);
@@ -153,6 +156,7 @@ uses
   WebView.ContentProcesses,
   WebView.ContentBlocking,
   Browser.BlockerService,
+  Browser.PopupWatch,
   Windowing.Windows,
   Controls.MessageBoxes,
   Controls.Dialogs,
@@ -241,6 +245,7 @@ begin
   FSaveTimer.Interval := SessionSaveDelay;
   FSaveTimer.OnTimer := @SaveTimerFired;
   OnEndRequested := @EndRequested;
+  PopupWatch.OnCloseView := @ClosePopupView;
 end;
 
 destructor TBrowserApplication.Destroy;
@@ -268,6 +273,15 @@ var
 begin
   for Index := 0 to FWindows.Count - 1 do
     TBrowserWindow(FWindows[Index]).BookmarksChanged;
+end;
+
+procedure TBrowserApplication.ClosePopupView(View: TWebView);
+var
+  Index: Integer;
+begin
+  for Index := FWindows.Count - 1 downto 0 do
+    if TBrowserWindow(FWindows[Index]).CloseTabOfView(View) then
+      Exit;
 end;
 
 function TBrowserApplication.WindowCount: Integer;

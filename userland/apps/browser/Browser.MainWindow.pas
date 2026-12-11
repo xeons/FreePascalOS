@@ -58,6 +58,7 @@ uses
   WebView.Control,
   WebView.Types,
   Browser.BlockerService,
+  Browser.PopupWatch,
   Browser.BlockerPopup,
   Browser.Settings,
   Browser.SessionStore,
@@ -239,9 +240,12 @@ type
     { A tab per address, the first shown. }
     procedure OpenAddresses(const Addresses: TStringArray);
     { Url here, in a new tab, a background tab or a new window. }
-    procedure OpenUrl(const Url: string; Disposition: TLinkDisposition);
+    { The view the address opened in (nil: none made). }
+    function OpenUrl(const Url: string; Disposition: TLinkDisposition): TWebView;
     procedure GoToAddress(const Text: string);
     function ActiveView: TWebView;
+    { Closes the tab showing View: False when none of this window's does. }
+    function CloseTabOfView(View: TWebView): Boolean;
     function TabCount: Integer;
     function TabUrl(Index: Integer): string;
     { The window's session, and the window from one. }
@@ -337,6 +341,7 @@ begin
   begin
     BlockerService.ViewGone(TBrowserTab(FTabs[Index]).View);
     BlockerViewGone(TBrowserTab(FTabs[Index]).View);
+    PopupWatch.ViewGone(TBrowserTab(FTabs[Index]).View);
   end;
   for Index := 0 to FTabs.Count - 1 do
     TBrowserTab(FTabs[Index]).Free;
