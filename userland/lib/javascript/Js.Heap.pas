@@ -79,6 +79,10 @@ type
     no processor marks anything (Result True when it marked something);
     phase 1 once before the sweep, to forget unmarked cells. }
   TJsWeakProcessor = function(Tracer: TJsTracer; Phase: Integer): Boolean of object;
+  { The most the heap may grow past what survived a collection before
+    the next one, in bytes (0 or less: no cap), given what survived: an
+    embedder near its process's memory limit collects sooner. }
+  TJsCollectionRoomQuery = function(Live: Int64): Int64;
 
   TJsHeap = class(TJsTracer)
   private
@@ -154,6 +158,10 @@ type
     { Sweeps what the last collection left to sweep. }
     procedure FinishSweep;
   end;
+
+var
+  { nil: the heap's own rules alone (Web.MemoryPressure sets it). }
+  JsCollectionRoomQuery: TJsCollectionRoomQuery = nil;
 
 implementation
 
@@ -341,6 +349,7 @@ procedure TJsHeap.SweepSome;
 var
   Cell, Next: TJsCell;
   Count: Integer;
+  Room: Int64;
 begin
   if not FSweeping then
     Exit;
@@ -376,6 +385,12 @@ begin
       documents, images and the rest) may not have. }
     if (FMemoryLimit > 0) and (FCollectThreshold > FSweepLiveBytes + (FMemoryLimit - FSweepLiveBytes) div 4) then
       FCollectThreshold := FSweepLiveBytes + (FMemoryLimit - FSweepLiveBytes) div 4;
+    if Assigned(JsCollectionRoomQuery) then
+    begin
+      Room := JsCollectionRoomQuery(FSweepLiveBytes);
+      if (Room > 0) and (FCollectThreshold > FSweepLiveBytes + Room) then
+        FCollectThreshold := FSweepLiveBytes + Room;
+    end;
     if FCollectThreshold < FMinimumThreshold then
       FCollectThreshold := FMinimumThreshold;
     if FCollectThreshold < FBytesAllocated then
