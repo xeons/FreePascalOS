@@ -35,6 +35,12 @@
   go in line with the buttons (AddControl). Separators are gaps
   with an etched line.
 
+  A button added without a width is as wide as its picture and text
+  need, measured again whenever the toolbar is laid out (the scale or
+  the text face changed, its Text or picture changed): when it needs
+  another width, it grows or shrinks and what comes after it moves
+  along, so a caption is never cut short.
+
   A button may drop a menu down (DropDownMenu, filled in OnDropDown):
   DropDownOnHold clicks as usual but opens the menu when held for a
   moment or right-clicked (a browser's Back and Forward with their
@@ -76,6 +82,8 @@ type
     FOnDropDown: TControlEvent;
     FHoldTimer: TTimer;
     FBadgeText: string;
+    { Added without a width: sized to what it shows. }
+    FAutoWidth: Boolean;
     procedure SetDown(Value: Boolean);
     procedure SetBadgeText(const Value: string);
     procedure PaintBadge(var Canvas: TCanvas; const ImageBox: TRectangle);
@@ -96,6 +104,7 @@ type
     procedure PointerDown(X, Y: LongInt; Button: LongWord); override;
     procedure PointerUp(X, Y: LongInt; Button: LongWord); override;
     procedure ContextMenu(X, Y: LongInt; FromKeyboard: Boolean); override;
+    procedure TextChanged; override;
   public
     constructor Create(AParent: TControl); override;
     destructor Destroy; override;
@@ -130,8 +139,12 @@ type
     FNextLeft: LongInt;
     FImages: TImageList;
     procedure SetImages(Value: TImageList);
+    function AutomaticWidth(Button: TToolButton): LongInt;
+    function AppendButton(const AText: string; ImageIndex, Width: LongInt; AOnClick: TControlEvent): TToolButton;
+    procedure FitAutomaticButtons;
   protected
     procedure Paint(var Canvas: TCanvas); override;
+    procedure Layout; override;
   public
     constructor Create(AParent: TControl); override;
     { A button of Width logical units after the last (0: as wide as its
@@ -227,12 +240,23 @@ end;
 procedure TToolButton.SetImageIndex(Value: LongInt);
 begin
   FImageIndex := Value;
+  if FAutoWidth and (Parent <> nil) then
+    Parent.RequestLayout;
   Invalidate;
+end;
+
+procedure TToolButton.TextChanged;
+begin
+  inherited TextChanged;
+  if FAutoWidth and (Parent <> nil) then
+    Parent.RequestLayout;
 end;
 
 procedure TToolButton.SetImages(Value: TImageList);
 begin
   FImages := Value;
+  if FAutoWidth and (Parent <> nil) then
+    Parent.RequestLayout;
   Invalidate;
 end;
 
@@ -550,36 +574,93 @@ var
   Index: LongInt;
 begin
   FImages := Value;
+  RequestLayout;
   for Index := 0 to ChildCount - 1 do
     Children[Index].Invalidate;
+end;
+
+{ What a button added without a width needs (logical units): the
+  picture at the left and the text beside it, or the text alone. }
+function TToolBar.AutomaticWidth(Button: TToolButton): LongInt;
+var
+  TextPart: LongInt;
+begin
+  TextPart := 0;
+  if Button.Text <> '' then
+    TextPart := Unscaled(MnemonicTextWidth(ControlFace, Button.Text));
+  if Button.PictureList = nil then
+    Result := TextPart + TextButtonPadding
+  else if Button.Text <> '' then
+    Result := PictureGap + SmallIconSize + TextPart + TextButtonPadding
+  else
+    Result := PictureGap + SmallIconSize + PictureGap;
+end;
+
+function TToolBar.AppendButton(const AText: string; ImageIndex, Width: LongInt;
+  AOnClick: TControlEvent): TToolButton;
+begin
+  Result := TToolButton.Create(Self);
+  Result.Text := AText;
+  Result.OnClick := AOnClick;
+  Result.FImageIndex := ImageIndex;
+  Result.FAutoWidth := Width <= 0;
+  if Result.FAutoWidth then
+    Width := AutomaticWidth(Result);
+  Result.SetBounds(FNextLeft, (ToolBarHeight - ButtonHeight) div 2, Width, ButtonHeight);
+  FNextLeft := FNextLeft + Width + 1;
 end;
 
 function TToolBar.AddImageButton(ImageIndex: LongInt; const AText, AHint: string; Width: LongInt;
   AOnClick: TControlEvent): TToolButton;
 begin
-  if Width <= 0 then
-  begin
-    { The picture at the left, the text beside it. }
-    Width := PictureGap + SmallIconSize;
-    if AText <> '' then
-      Width := Width + Unscaled(MnemonicTextWidth(ControlFace, AText)) + TextButtonPadding
-    else
-      Width := Width + PictureGap;
-  end;
-  Result := AddButton(AText, Width, AOnClick);
-  Result.ImageIndex := ImageIndex;
+  Result := AppendButton(AText, ImageIndex, Width, AOnClick);
   Result.Hint := AHint;
 end;
 
 function TToolBar.AddButton(const AText: string; Width: LongInt; AOnClick: TControlEvent): TToolButton;
 begin
-  if Width <= 0 then
-    Width := Unscaled(MnemonicTextWidth(ControlFace, AText)) + TextButtonPadding;
-  Result := TToolButton.Create(Self);
-  Result.Text := AText;
-  Result.OnClick := AOnClick;
-  Result.SetBounds(FNextLeft, (ToolBarHeight - ButtonHeight) div 2, Width, ButtonHeight);
-  FNextLeft := FNextLeft + Width + 1;
+  Result := AppendButton(AText, -1, Width, AOnClick);
+end;
+
+{ Each button sized to what it shows that needs another width now
+  (another scale or text face, another text or picture): it changes
+  and whatever comes after it moves along. }
+procedure TToolBar.FitAutomaticButtons;
+var
+  Index: LongInt;
+  Other: LongInt;
+  Button: TToolButton;
+  Box: TRectangle;
+  OtherBox: TRectangle;
+  Change: LongInt;
+begin
+  for Index := 0 to ChildCount - 1 do
+  begin
+    if not (Children[Index] is TToolButton) then
+      Continue;
+    Button := TToolButton(Children[Index]);
+    if not Button.FAutoWidth or Button.FIsSeparator then
+      Continue;
+    Box := Button.Bounds;
+    Change := AutomaticWidth(Button) - RectangleWidth(Box);
+    if Change = 0 then
+      Continue;
+    for Other := 0 to ChildCount - 1 do
+    begin
+      OtherBox := Children[Other].Bounds;
+      if (Other <> Index) and (OtherBox.Left >= Box.Right) then
+        Children[Other].SetBounds(OtherBox.Left + Change, OtherBox.Top, RectangleWidth(OtherBox),
+          RectangleHeight(OtherBox));
+    end;
+    Button.SetBounds(Box.Left, Box.Top, RectangleWidth(Box) + Change, RectangleHeight(Box));
+    Inc(FNextLeft, Change);
+  end;
+end;
+
+procedure TToolBar.Layout;
+begin
+  FitAutomaticButtons;
+  inherited Layout;
 end;
 
 procedure TToolBar.AddSeparator;

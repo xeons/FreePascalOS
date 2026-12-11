@@ -430,7 +430,11 @@ until it comes back with the extents it had). A scrolling panel gives
 both scroll bars their new place before either may scroll it, so one
 bar's change cannot scroll back to where the other still was. A text
 toolbar button added with width 0 is as wide as its caption; an image
-button added with width 0 also makes room for its picture.
+button added with width 0 also makes room for its picture. Such a
+button is measured again whenever the toolbar is laid out (another
+scale or text face, a new caption or picture): when it needs another
+width it grows or shrinks and the items after it move along, so its
+caption is never cut short; buttons given a width keep it.
 `TToolBar.AddControl` puts any other control (an edit box, a combo box,
 a label) in line with the buttons. A `TPanel` with `AutoScroll` shows scroll bars when its
 children need more room, scrolls with them, the wheel and the keys its
