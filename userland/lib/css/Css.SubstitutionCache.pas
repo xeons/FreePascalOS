@@ -32,7 +32,8 @@
   and direction.
 
   A fixed table, one entry per slot (a newer answer replaces an older
-  one). Each entry holds references to its declaration value and its
+  one), made when the first answer is stored (most frames' documents
+  use no var()). Each entry holds references to its declaration value and its
   set, so neither address can be reused by another while it is there.
 }
 unit Css.SubstitutionCache;
@@ -106,7 +107,6 @@ end;
 constructor TCssSubstitutionCache.Create;
 begin
   inherited Create;
-  SetLength(FEntries, SlotCount);
 end;
 
 destructor TCssSubstitutionCache.Destroy;
@@ -138,6 +138,11 @@ function TCssSubstitutionCache.Find(const Key: TCssSubstitutionKey; out Value: T
 var
   Entry: ^TEntry;
 begin
+  if FEntries = nil then
+  begin
+    Value := nil;
+    Exit(False);
+  end;
   Entry := @FEntries[SlotOf(Key)];
   Result := Entry^.Used and SameKey(Entry^.Key, Key);
   if Result then
@@ -150,6 +155,8 @@ procedure TCssSubstitutionCache.Store(const Key: TCssSubstitutionKey; Value: TCs
 var
   Entry: ^TEntry;
 begin
+  if FEntries = nil then
+    SetLength(FEntries, SlotCount);
   Entry := @FEntries[SlotOf(Key)];
   ReleaseEntry(Entry^);
   Entry^.Key := Key;
