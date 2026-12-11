@@ -1,0 +1,50 @@
+%PDF-1.7
+%‚„œ”
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [10 0 R 12 0 R] /Count 2 /MediaBox [0 0 200 200] /Resources << >> >>
+endobj
+3 0 obj
+<< /Title (Test Document) /Author <FEFF00C4006E006E0061> /Producer (make-test-pdfs) >>
+endobj
+10 0 obj
+<< /Type /Page /Parent 2 0 R /Contents 11 0 R >>
+endobj
+11 0 obj
+<< /Length 25 >>
+stream
+0 0 1 rg 10 10 50 50 re f
+endstream
+endobj
+12 0 obj
+<< /Type /Page /Parent 2 0 R /Contents 13 0 R >>
+endobj
+13 0 obj
+<< /Length 27 >>
+stream
+1 0 0 rg 100 100 50 50 re f
+endstream
+endobj
+xref
+0 14
+0000000000 65535 f 
+0000000015 00000 n 
+0000000064 00000 n 
+0000000170 00000 n 
+0000000000 65535 f 
+0000000000 65535 f 
+0000000000 65535 f 
+0000000000 65535 f 
+0000000000 65535 f 
+0000000000 65535 f 
+0000000272 00000 n 
+0000000337 00000 n 
+0000000413 00000 n 
+0000000478 00000 n 
+trailer
+<< /Size 14 /Root 1 0 R /Info 3 0 R >>
+startxref
+556
+%%EOF
