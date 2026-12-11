@@ -97,6 +97,10 @@ type
       out GlyphCount: Integer): Double;
     { The advance of one character. }
     function AdvanceOf(CodePoint: LongWord): Double;
+    { The primary face's average character width (its OS/2 table's, else
+      the advance of x) and its widest advance, CSS px. }
+    function AverageCharWidth: Double;
+    function MaximumAdvance: Double;
     { Takes another primary face (the library gained a better match):
       metrics and cached advances start again. }
     procedure Rebind(Primary: TFontFaceEntry);
@@ -324,6 +328,22 @@ end;
 function IsVariationSelector(CodePoint: LongWord): Boolean;
 begin
   Result := ((CodePoint >= $FE00) and (CodePoint <= $FE0F)) or ((CodePoint >= $E0100) and (CodePoint <= $E01EF));
+end;
+
+function TTextFont.AverageCharWidth: Double;
+begin
+  if (FPrimary <> nil) and (FPrimary.Font <> nil) and (FPrimary.Font.AverageWidth > 0) then
+    Result := FPrimary.Font.AverageWidth * FUnitScale
+  else
+    Result := AdvanceOf(Ord('x'));
+end;
+
+function TTextFont.MaximumAdvance: Double;
+begin
+  if (FPrimary <> nil) and (FPrimary.Font <> nil) and (FPrimary.Font.MaximumAdvance > 0) then
+    Result := FPrimary.Font.MaximumAdvance * FUnitScale
+  else
+    Result := AverageCharWidth;
 end;
 
 function TTextFont.AdvanceOf(CodePoint: LongWord): Double;

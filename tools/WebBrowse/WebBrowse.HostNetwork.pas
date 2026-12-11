@@ -75,6 +75,7 @@ uses
   Unix,
   Sockets,
   cnetdb,
+  Http.ConnectionRace,
   Tls.Client,
   Tls.Connections,
   Tls.Errors,
@@ -370,43 +371,6 @@ begin
   FContext.Handle := -1;
 end;
 
-{ A non-blocking connect to one address, waited for at most the timeout. }
-function ConnectAddress(Info: PAddrInfo; TimeoutMilliseconds: Int64; out Handle: LongInt): Boolean;
-var
-  Flags: LongInt;
-  Pending: LongInt;
-  Size: TSockLen;
-begin
-  Result := False;
-  Handle := fpSocket(Info^.ai_family, SOCK_STREAM, 0);
-  if Handle < 0 then
-    Exit;
-  Flags := fpFcntl(Handle, F_GETFL);
-  fpFcntl(Handle, F_SETFL, Flags or O_NONBLOCK);
-  if fpConnect(Handle, Info^.ai_addr, Info^.ai_addrlen) <> 0 then
-  begin
-    if fpgeterrno <> ESysEINPROGRESS then
-    begin
-      CloseSocket(Handle);
-      Exit;
-    end;
-    if not WaitForHostSocket(Handle, POLLOUT, TimeoutMilliseconds) then
-    begin
-      CloseSocket(Handle);
-      Exit;
-    end;
-    Pending := 0;
-    Size := SizeOf(Pending);
-    if (fpGetSockOpt(Handle, SOL_SOCKET, SO_ERROR, @Pending, @Size) <> 0) or (Pending <> 0) then
-    begin
-      CloseSocket(Handle);
-      Exit;
-    end;
-  end;
-  fpFcntl(Handle, F_SETFL, Flags and not O_NONBLOCK);
-  Result := True;
-end;
-
 function AddressText(Info: PAddrInfo): string;
 begin
   if Info^.ai_family = AF_INET6 then
@@ -414,6 +378,89 @@ begin
   else
     Result := NetAddrToStr(PInetSockAddr(Info^.ai_addr)^.sin_addr);
 end;
+
+{ The host's sockets under Http.ConnectionRace, as Http.SocketAttempts
+  does it on FreePascalOS. }
+type
+  THostConnectRace = class(TConnectionRaceDriver)
+  public
+    Infos: array of PAddrInfo;
+    Order: TAddressOrder;
+    Handles: array of LongInt;
+    Host: string;
+    Port: Word;
+    Observer: THttpClientObserver;
+    function StartAttempt(Index: Integer): Boolean; override;
+    function PollAttempt(Index: Integer; WaitMilliseconds: Int64): TConnectAttemptState; override;
+    procedure AbandonAttempt(Index: Integer); override;
+    function NowMilliseconds: Int64; override;
+  end;
+
+function THostConnectRace.StartAttempt(Index: Integer): Boolean;
+var
+  Info: PAddrInfo;
+  Handle: LongInt;
+begin
+  Info := Infos[Order[Index]];
+  if Observer <> nil then
+    Observer.Connecting(Host, AddressText(Info), Port);
+  Handle := fpSocket(Info^.ai_family, SOCK_STREAM, 0);
+  Handles[Index] := Handle;
+  Result := False;
+  if Handle >= 0 then
+  begin
+    fpFcntl(Handle, F_SETFL, fpFcntl(Handle, F_GETFL) or O_NONBLOCK);
+    Result := (fpConnect(Handle, Info^.ai_addr, Info^.ai_addrlen) = 0) or (fpgeterrno = ESysEINPROGRESS);
+  end;
+  if not Result then
+  begin
+    AbandonAttempt(Index);
+    if Observer <> nil then
+      Observer.ConnectFailed('cannot connect');
+  end;
+end;
+
+function THostConnectRace.PollAttempt(Index: Integer; WaitMilliseconds: Int64): TConnectAttemptState;
+var
+  Poll: TPollFd;
+  Timeout, Status, Pending: LongInt;
+  Size: TSockLen;
+begin
+  Poll.fd := Handles[Index];
+  Poll.events := POLLOUT;
+  Poll.revents := 0;
+  if WaitMilliseconds > High(LongInt) then
+    Timeout := -1
+  else
+    Timeout := LongInt(WaitMilliseconds);
+  repeat
+    Status := fpPoll(@Poll, 1, Timeout);
+  until (Status >= 0) or (fpgeterrno <> ESysEINTR);
+  if Status = 0 then
+    Exit(AttemptPending);
+  Pending := 0;
+  Size := SizeOf(Pending);
+  if (Status > 0) and (fpGetSockOpt(Handles[Index], SOL_SOCKET, SO_ERROR, @Pending, @Size) = 0) and
+     (Pending = 0) then
+    Exit(AttemptConnected);
+  AbandonAttempt(Index);
+  if Observer <> nil then
+    Observer.ConnectFailed('cannot connect');
+  Result := AttemptFailed;
+end;
+
+procedure THostConnectRace.AbandonAttempt(Index: Integer);
+begin
+  if Handles[Index] >= 0 then
+    CloseSocket(Handles[Index]);
+  Handles[Index] := -1;
+end;
+
+function THostConnectRace.NowMilliseconds: Int64;
+begin
+  Result := Int64(GetTickCount64);
+end;
+
 
 function THostConnector.Connect(constref Url: TUrlRecord; constref Settings: THttpClientSettings;
   Observer: THttpClientObserver; out Transport: THttpTransport): THttpResult;
@@ -426,6 +473,10 @@ var
   Handle: LongInt;
   Texts: array of string;
   Secure: THostSocketTransport;
+  Race: THostConnectRace;
+  Families: TAddressFamilyList;
+  Outcome: TConnectionRaceOutcome;
+  Winner: Integer;
 begin
   Transport := nil;
   Host := HostNameOf(Url);
@@ -454,22 +505,39 @@ begin
     end;
     if Observer <> nil then
       Observer.LookedUp(Host, Texts);
-    Handle := -1;
-    Info := List;
-    while Info <> nil do
-    begin
-      if Observer <> nil then
-        Observer.Connecting(Host, AddressText(Info), Port);
-      if ConnectAddress(Info, Settings.TimeoutMilliseconds, Handle) then
-        Break;
-      if Observer <> nil then
-        Observer.ConnectFailed('cannot connect');
+    Race := THostConnectRace.Create;
+    try
+      Race.Host := Host;
+      Race.Port := Port;
+      Race.Observer := Observer;
+      Families := nil;
+      Info := List;
+      while Info <> nil do
+      begin
+        SetLength(Race.Infos, Length(Race.Infos) + 1);
+        Race.Infos[High(Race.Infos)] := Info;
+        SetLength(Families, Length(Families) + 1);
+        Families[High(Families)] := Info^.ai_family;
+        Info := Info^.ai_next;
+      end;
+      Race.Order := InterleaveAddressFamilies(Families);
+      SetLength(Race.Handles, Length(Race.Infos));
+      Outcome := RaceConnections(Race, Length(Race.Infos), Settings.TimeoutMilliseconds,
+        DefaultAttemptDelayMilliseconds, Winner);
       Handle := -1;
-      Info := Info^.ai_next;
+      if Outcome = RaceConnected then
+      begin
+        Handle := Race.Handles[Winner];
+        fpFcntl(Handle, F_SETFL, fpFcntl(Handle, F_GETFL) and not O_NONBLOCK);
+      end;
+    finally
+      Race.Free;
     end;
   finally
     freeaddrinfo(List);
   end;
+  if Outcome = RaceTimedOut then
+    Exit(HttpFailure(HttpTimedOut, 'connecting to ' + Host + ' timed out'));
   if Handle < 0 then
     Exit(HttpFailure(HttpConnectFailed, 'cannot connect to ' + Host));
   if Observer <> nil then

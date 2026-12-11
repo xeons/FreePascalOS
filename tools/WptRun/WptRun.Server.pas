@@ -37,9 +37,15 @@ unit WptRun.Server;
 
 interface
 
-const
-  WptHttpPort = 8000;
-  WptHttpsPort = 8443;
+var
+  { The ports of config.json moved by the run's port offset. }
+  WptHttpPort: Word = 8000;
+  WptHttpsPort: Word = 8443;
+
+{ Moves every fixed port of the server (and the ones tests are sent to)
+  by Offset, so runs from several trees can each have a server of their
+  own (wptrun --port-offset N). }
+procedure SetWptPortOffset(Offset: Integer);
 
 { True when something accepts connections on 127.0.0.1:Port. }
 function PortOpen(Port: Word): Boolean;
@@ -57,12 +63,58 @@ implementation
 uses
   SysUtils,
   Classes,
+  fpjson,
+  jsonparser,
   BaseUnix,
   Unix,
   Sockets;
 
 var
   ServerPid: TPid = 0;
+  PortOffset: Integer = 0;
+
+procedure SetWptPortOffset(Offset: Integer);
+begin
+  PortOffset := Offset;
+  WptHttpPort := 8000 + Offset;
+  WptHttpsPort := 8443 + Offset;
+end;
+
+{ ConfigFile with its fixed ports moved by PortOffset, written into
+  WorkDirectory; ConfigFile itself when there is no offset. }
+function OffsetConfigFile(const ConfigFile, WorkDirectory: string): string;
+var
+  Config: TJSONData;
+  Ports: TJSONObject;
+  Numbers: TJSONArray;
+  Text: TStringList;
+  PortIndex, NumberIndex: Integer;
+begin
+  if PortOffset = 0 then
+    Exit(ExpandFileName(ConfigFile));
+  Text := TStringList.Create;
+  try
+    Text.LoadFromFile(ConfigFile);
+    Config := GetJSON(Text.Text);
+    try
+      Ports := TJSONObject(Config).Objects['ports'];
+      for PortIndex := 0 to Ports.Count - 1 do
+      begin
+        Numbers := Ports.Items[PortIndex] as TJSONArray;
+        for NumberIndex := 0 to Numbers.Count - 1 do
+          if Numbers.Types[NumberIndex] = jtNumber then
+            Numbers.Integers[NumberIndex] := Numbers.Integers[NumberIndex] + PortOffset;
+      end;
+      Result := ExpandFileName(IncludeTrailingPathDelimiter(WorkDirectory) + 'config.json');
+      Text.Text := Config.FormatJSON;
+      Text.SaveToFile(Result);
+    finally
+      Config.Free;
+    end;
+  finally
+    Text.Free;
+  end;
+end;
 
 function PortOpen(Port: Word): Boolean;
 var
@@ -97,7 +149,7 @@ function StartWptServer(const WptRoot, ConfigFile, HarnessDirectory, WorkDirecto
 var
   Arguments: array of AnsiString;
   ArgumentPointers: array of PChar;
-  AliasFile, LogFile: string;
+  AliasFile, LogFile, ServerConfig: string;
   Index, Waited: Integer;
   Log: LongInt;
 begin
@@ -110,9 +162,10 @@ begin
   AliasFile := ExpandFileName(IncludeTrailingPathDelimiter(WorkDirectory) + 'aliases.txt');
   LogFile := ExpandFileName(IncludeTrailingPathDelimiter(WorkDirectory) + 'server.log');
   WriteAliasFile(AliasFile, HarnessDirectory);
+  ServerConfig := OffsetConfigFile(ConfigFile, WorkDirectory);
   Arguments := ['python3', IncludeTrailingPathDelimiter(WptRoot) + 'wpt',
     '--venv', IncludeTrailingPathDelimiter(WptRoot) + '_venv3', '--skip-venv-setup',
-    'serve', '--config', ExpandFileName(ConfigFile), '--alias_file', AliasFile, '--no-h2'];
+    'serve', '--config', ServerConfig, '--alias_file', AliasFile, '--no-h2'];
   SetLength(ArgumentPointers, Length(Arguments) + 1);
   for Index := 0 to High(Arguments) do
     ArgumentPointers[Index] := PChar(Arguments[Index]);

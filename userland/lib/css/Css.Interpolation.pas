@@ -446,6 +446,162 @@ begin
   Value := ComputedTree(Mixed);
 end;
 
+{ ---- filters (Filter Effects 1 section 8) ---- }
+
+{ A filter function with its argument given and as a number where a
+  percentage may stand (brightness(50%) is brightness(0.5)); nil for
+  one that is not interpolated here (drop-shadow, url()). }
+function NormalizedFilter(Func: TCssValue): TCssValue;
+var
+  Name: string;
+  Argument: TCssValue;
+begin
+  Result := nil;
+  if (Func = nil) or (Func.Kind <> vkFunction) or (Func.Count > 1) then
+    Exit;
+  Name := Func.Text;
+  Argument := nil;
+  if Func.Count = 1 then
+    Argument := Func.Items[0];
+  Result := NewFunction(Name);
+  if Name = 'blur' then
+  begin
+    if (Argument <> nil) and (Argument.Kind = vkDimension) then
+      Result.Add(Argument.AddRef)
+    else
+      Result.Add(NewDimension(0, cuPx));
+  end
+  else if Name = 'hue-rotate' then
+  begin
+    if (Argument <> nil) and (Argument.Kind = vkDimension) then
+      Result.Add(Argument.AddRef)
+    else
+      Result.Add(NewDimension(0, cuDeg));
+  end
+  else if (Name = 'brightness') or (Name = 'contrast') or (Name = 'opacity') or (Name = 'saturate') or
+    (Name = 'grayscale') or (Name = 'invert') or (Name = 'sepia') then
+  begin
+    if Argument = nil then
+      Result.Add(NewNumber(1))
+    else if Argument.Kind = vkPercentage then
+      Result.Add(NewNumber(Argument.Number / 100))
+    else if Argument.Kind in [vkNumber, vkInteger] then
+      Result.Add(NewNumber(Argument.Number))
+    else
+    begin
+      Result.Release;
+      Result := nil;
+    end;
+  end
+  else
+  begin
+    Result.Release;
+    Result := nil;
+  end;
+end;
+
+{ The function that changes nothing, of Func's kind (Func normalized). }
+function FilterIdentity(Func: TCssValue): TCssValue;
+var
+  Name: string;
+begin
+  Name := Func.Text;
+  Result := NewFunction(Name);
+  if Name = 'blur' then
+    Result.Add(NewDimension(0, cuPx))
+  else if Name = 'hue-rotate' then
+    Result.Add(NewDimension(0, cuDeg))
+  else if (Name = 'grayscale') or (Name = 'invert') or (Name = 'sepia') then
+    Result.Add(NewNumber(0))
+  else
+    Result.Add(NewNumber(1));
+end;
+
+{ Two filter lists function by function, the shorter padded with the
+  longer's identity functions when it is the start of it (none being
+  the empty list); nil when they do not match. }
+function InterpolateFilterLists(FromData, TargetData: TCssValue; Progress: Double): TCssValue;
+var
+  Raw: TCssValueArray;
+  A, B: TCssValueArray;
+  Index: Integer;
+  Matches: Boolean;
+
+  function Normalized(const Source: TCssValueArray; out Target: TCssValueArray): Boolean;
+  var
+    Position: Integer;
+  begin
+    SetLength(Target, Length(Source));
+    Result := True;
+    for Position := 0 to High(Source) do
+    begin
+      Target[Position] := NormalizedFilter(Source[Position]);
+      if Target[Position] = nil then
+        Result := False;
+    end;
+  end;
+
+  procedure ReleaseAll(var Values: TCssValueArray);
+  var
+    Position: Integer;
+  begin
+    for Position := 0 to High(Values) do
+      if Values[Position] <> nil then
+        Values[Position].Release;
+    Values := nil;
+  end;
+
+begin
+  Result := nil;
+  A := nil;
+  B := nil;
+  Raw := FunctionsOf(FromData);
+  Matches := Normalized(Raw, A);
+  Raw := FunctionsOf(TargetData);
+  Matches := Normalized(Raw, B) and Matches;
+  if Matches then
+  begin
+    if (Length(A) = 0) and (Length(B) = 0) then
+      Result := NewKeyword(kwNone)
+    else
+    begin
+      for Index := 0 to Min(High(A), High(B)) do
+        if A[Index].Text <> B[Index].Text then
+          Matches := False;
+      if Matches then
+      begin
+        while Length(A) < Length(B) do
+        begin
+          SetLength(A, Length(A) + 1);
+          A[High(A)] := FilterIdentity(B[High(A)]);
+        end;
+        while Length(B) < Length(A) do
+        begin
+          SetLength(B, Length(B) + 1);
+          B[High(B)] := FilterIdentity(A[High(B)]);
+        end;
+        Result := MixFunctionLists(A, B, Progress);
+      end;
+    end;
+  end;
+  ReleaseAll(A);
+  ReleaseAll(B);
+end;
+
+function InterpolateFilter(const From, Target: TCssComputedValue; Progress: Double;
+  out Value: TCssComputedValue): Boolean;
+var
+  Mixed: TCssValue;
+begin
+  Result := (From.Kind in [cvValue, cvKeyword]) and (Target.Kind in [cvValue, cvKeyword]);
+  if not Result then
+    Exit;
+  Mixed := InterpolateFilterLists(DataOf(From), DataOf(Target), Progress);
+  if Mixed = nil then
+    Exit(False);
+  Value := ComputedTree(Mixed);
+end;
+
 { ---- the dispatch ---- }
 
 function NumberOf(const Value: TCssComputedValue; out Number: Double): Boolean;
@@ -500,6 +656,9 @@ begin
       end;
     atTransform:
       Result := InterpolateTransform(Id, From, Target, Progress, Value);
+    atByComputedValue:
+      if Id in [cpFilter, cpBackdropFilter] then
+        Result := InterpolateFilter(From, Target, Progress, Value);
   end;
 end;
 
@@ -521,6 +680,7 @@ begin
   if Base.Custom <> nil then
     Result.Custom := Base.Custom.AddRef;
   Result.PseudoElement := Base.PseudoElement;
+  Result.BlockifiesChildren := Base.BlockifiesChildren;
   for Index := 0 to Count - 1 do
   begin
     Group := PropertyGroup(Overrides[Index].Id);

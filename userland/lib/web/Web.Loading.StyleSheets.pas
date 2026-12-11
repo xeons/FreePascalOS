@@ -145,6 +145,8 @@ type
     procedure LinkRemoved(Element: TElement);
     { The imports of the sink's own sheet; ImportsLoaded comes after. }
     procedure LoadImportsOf(Owner: TElement; Sheet: TCssStyleSheet; constref BaseUrl: TUrlRecord);
+    { A sheet given to LoadImportsOf is going: its loads stop. }
+    procedure ForgetExternalSheet(Sheet: TCssStyleSheet);
     { Parser-inserted sheets still loading (they block scripts). }
     property BlockingCount: Integer read FBlockingCount;
     property OnSheetReady: TSheetReadyEvent read FOnSheetReady write FOnSheetReady;
@@ -561,6 +563,16 @@ begin
   FContext.Loop.QueueTask(TDataTask.Create(@EventFirer.Fire, Item), TaskSourceDomManipulation, FContext);
 end;
 
+function SheetHasImports(Sheet: TCssStyleSheet): Boolean;
+var
+  Index: Integer;
+begin
+  for Index := 0 to High(Sheet.Rules) do
+    if Sheet.Rules[Index] is TCssImportRule then
+      Exit(True);
+  Result := False;
+end;
+
 procedure TStyleSheetLoader.Finish(Load: TSheetLoad);
 var
   State: TLinkState;
@@ -570,7 +582,11 @@ begin
   if Load.External then
   begin
     FExternalLoads.Remove(Load);
-    FContext.Sink.ImportsLoaded(Load.Owner, Load.Sheet);
+    if SheetHasImports(Load.Sheet) then
+      FContext.Sink.ImportsLoaded(Load.Owner, Load.Sheet);
+    { Its fonts (and its imports' fonts) load now. }
+    if Assigned(FOnSheetReady) then
+      FOnSheetReady(Load.Owner, Load.Sheet);
     Load.Free;
     FContext.UndelayLoad;
     Exit;
@@ -626,6 +642,23 @@ begin
   FContext.DelayLoad;
   StartImports(Load, Sheet, 1, ' ' + Sheet.Href + ' ');
   CheckDone(Load);
+end;
+
+procedure TStyleSheetLoader.ForgetExternalSheet(Sheet: TCssStyleSheet);
+var
+  Index: Integer;
+  Load: TSheetLoad;
+begin
+  for Index := FExternalLoads.Count - 1 downto 0 do
+  begin
+    Load := TSheetLoad(FExternalLoads[Index]);
+    if Load.Sheet = Sheet then
+    begin
+      FExternalLoads.Delete(Index);
+      Load.Free;
+      FContext.UndelayLoad;
+    end;
+  end;
 end;
 
 initialization

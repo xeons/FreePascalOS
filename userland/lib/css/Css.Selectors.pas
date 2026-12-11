@@ -151,6 +151,11 @@ type
   end;
 
   TCssSelectorList = class
+  private
+    { Serialize's text, made once (a list does not change after it is
+      parsed; scripts read a rule's selectorText over and over). }
+    FText: string;
+    FTextMade: Boolean;
   public
     Items: array of TCssComplexSelector;
     destructor Destroy; override;
@@ -317,6 +322,8 @@ begin
     Exit(pePlaceholder);
   if LowerName = '-moz-selection' then
     Exit(peSelection);
+  if LowerName = '-webkit-file-upload-button' then
+    Exit(peFileSelectorButton);
   if (Copy(LowerName, 1, 8) = '-webkit-') or (Copy(LowerName, 1, 5) = '-moz-') then
     Exit(peUnknownPrefixed);
   Result := peNone;
@@ -543,6 +550,7 @@ procedure TCssSelectorList.Add(Selector: TCssComplexSelector);
 begin
   SetLength(Items, Length(Items) + 1);
   Items[High(Items)] := Selector;
+  FTextMade := False;
 end;
 
 function TCssSelectorList.Count: Integer;
@@ -564,6 +572,8 @@ function TCssSelectorList.Serialize: string;
 var
   Index: Integer;
 begin
+  if FTextMade then
+    Exit(FText);
   Result := '';
   for Index := 0 to High(Items) do
   begin
@@ -571,6 +581,8 @@ begin
       Result := Result + ', ';
     Result := Result + Items[Index].Serialize;
   end;
+  FText := Result;
+  FTextMade := True;
 end;
 
 initialization

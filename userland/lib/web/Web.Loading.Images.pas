@@ -39,7 +39,8 @@
     come back as scalable images, never scaled down: the painter draws
     them again at the size shown. Images much
     larger than needed (DownscaleFactor times the width and height
-    attributes at the device pixel ratio, or MaximumImageSide) are
+    attributes at the device pixel ratio, UnsizedImageSide without
+    them, at most MaximumImageSide) are
     scaled down there, so a huge photo shown small does not keep its
     full pixels. The natural size given to the sink is the original's
     divided by the chosen density.
@@ -132,6 +133,11 @@ type
     function PendingCount: Integer;
   end;
 
+{ A still image's pixels decoded again from its file, as the loader
+  decoded them (pixels dropped far from view: Web.Layout.ImageMemory);
+  nil when that fails. }
+function DecodeElementImageAgain(const Encoded: TBytes; MaximumWidth, MaximumHeight: Integer): TImage;
+
 implementation
 
 uses
@@ -187,6 +193,10 @@ type
     Downscaled: Boolean;
     { Image is a TAnimatedImage of whole frames (Web.Loading.ImageAnimations). }
     Animated: Boolean;
+    { The file, when the pixels can be made again from it (a still
+      raster image), and the limits it was decoded with. }
+    Encoded: TBytes;
+    MaximumWidth, MaximumHeight: Integer;
     destructor Destroy; override;
   end;
 
@@ -257,6 +267,10 @@ begin
   Result.OriginalHeight := Image.Height;
   if Image is TScalableImage then
     Exit;
+  Result.MaximumWidth := MaximumWidth;
+  Result.MaximumHeight := MaximumHeight;
+  if not (Image is TAnimatedImage) or (TAnimatedImage(Image).FrameCount <= 1) then
+    Result.Encoded := Bytes;
   if (Image is TAnimatedImage) and (TAnimatedImage(Image).FrameCount > 1) then
   begin
     try
@@ -283,6 +297,23 @@ begin
     except
       ;
     end;
+  end;
+end;
+
+function DecodeElementImageAgain(const Encoded: TBytes; MaximumWidth, MaximumHeight: Integer): TImage;
+var
+  Decoded: TDecodedImage;
+begin
+  Result := nil;
+  Decoded := DecodeImageBytes(Encoded, MaximumWidth, MaximumHeight, 0);
+  try
+    if (Decoded.Image <> nil) and not Decoded.Animated and not (Decoded.Image is TScalableImage) then
+    begin
+      Result := Decoded.Image;
+      Decoded.Image := nil;
+    end;
+  finally
+    Decoded.Free;
   end;
 end;
 
@@ -505,8 +536,13 @@ begin
   Result := FContext.Settings.MaximumImageSide;
   Value := StrToIntDef(Trim(Element.AttributeValueOf(Attribute)), 0);
   if Value > 0 then
+  begin
     if Round(Value * Ratio * FContext.Settings.DownscaleFactor) < Result then
       Result := Round(Value * Ratio * FContext.Settings.DownscaleFactor);
+  end
+  else if (FContext.Settings.UnsizedImageSide > 0) and
+    (Round(FContext.Settings.UnsizedImageSide * Ratio) < Result) then
+    Result := Round(FContext.Settings.UnsizedImageSide * Ratio);
 end;
 
 procedure TImageLoader.FetchComplete(Fetch: TBufferedFetch; Success: Boolean);
@@ -650,6 +686,12 @@ begin
   Info.CurrentUrl := Copy(State.Key, 1, Pos(' ', State.Key) - 1);
   Info.Downscaled := Decoded.Downscaled;
   Info.Animated := Decoded.Animated;
+  if not Decoded.Animated then
+  begin
+    Info.Encoded := Decoded.Encoded;
+    Info.DecodeWidth := Decoded.MaximumWidth;
+    Info.DecodeHeight := Decoded.MaximumHeight;
+  end;
   Image := Decoded.Image;
   Decoded.Image := nil;
   ImageRequest := ImageRequestOf(State.Element);

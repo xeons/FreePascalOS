@@ -273,6 +273,8 @@ begin
   StyleResolver := FResolver;
   FontSource := Web.Svg.InlineImages.FontSource;
   OnFindExternal := @FindExternal;
+  { The svg element's box draws its opacity (a CSS property of it). }
+  HostDrawsRootOpacity := True;
 end;
 
 destructor TInlineSvgDocument.Destroy;

@@ -49,7 +49,7 @@ with the document's resources before the document goes).
 - **Painting** into a backing surface of the viewport's size, copied to
   the window; only what the layout reports as changed is painted again
   (`TakeLayoutDamage`: the layout's damage rectangles, "Paint damage" in
-  web-layout.md, or everything), kept as a few dirty areas
+  web-painting.md, or everything), kept as a few dirty areas
   (`WebView.DirtyAreas`) so a spinner in one corner and a placeholder in
   another stay two small paints. Scrolling the viewport moves the
   surface's rows and the dirty areas with them, and paints the strip
@@ -763,7 +763,13 @@ only: the renderer waits, the browser and its other tabs go on.
 **Crashes and hangs.** A content process that ends without being asked
 (a crash, killed for memory, `about:crash`) is seen by the IPC thread
 when its channel breaks or its process handle signals; its exit status
-comes with the end. Each of its views shows "This tab crashed" with the
+comes with the end. The IPC thread only stops watching it: freeing its
+network service part (which waits for its fetch threads, and a lookup,
+connect or TLS handshake runs to its timeout) and reaping the process
+happen on a thread of its own (`WebView.ContentTeardown`), which then
+delivers the end, so a crashed tab does not hold up the others'
+messages; at browser exit a teardown still running is left to the
+system. Each of its views shows "This tab crashed" with the
 reason and Reload (`WebView.RecoveryPanels`), which loads the page again
 in a new process; other tabs are not touched. The manager pings every
 process once a second; one that has not answered for

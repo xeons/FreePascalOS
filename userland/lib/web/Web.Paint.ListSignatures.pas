@@ -292,11 +292,14 @@ begin
         Mix(Result, Ord(HasLeft) or (Ord(HasTop) shl 1) or (Ord(HasRight) shl 2) or (Ord(HasBottom) shl 3));
       end;
     diPushTransform: MixBytes(Result, List.Transforms[Item.Index], SizeOf(List.Transforms[Item.Index]));
-    diPushFilter:
+    diPushFilter, diBackdropFilter:
       for Index := 0 to High(List.Filters[Item.Index]) do
       begin
         Mix(Result, Ord(List.Filters[Item.Index][Index].Kind));
         MixSingle(Result, List.Filters[Item.Index][Index].Amount);
+        MixSingle(Result, List.Filters[Item.Index][Index].OffsetX);
+        MixSingle(Result, List.Filters[Item.Index][Index].OffsetY);
+        Mix(Result, List.Filters[Item.Index][Index].Color);
       end;
     diPushMask, diPushMaskLayer: Mix(Result, QWord(Item.Index));
   end;

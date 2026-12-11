@@ -1,0 +1,61 @@
+viewport (anonymous) at (0,0) size 800x600
+  block <html> at (0,0) size 800x172
+    block <body> at (8,8) size 784x156
+      block <div> at (8,8) size 784x23
+        line 0 at y 8 height 23 baseline 24
+          text "Text " at (8,9) size 37.45x19
+          atomic <input> at (45.45,8) size 238.88x23
+          text " after" at (284.32,9) size 42.94x19
+        inline-block <input> at (45.45,8) size 238.88x23
+          line 0 at y 8 height 23 baseline 24
+            atomic (anonymous) at (45.45,8) size 78.88x23
+            text "No file selected." at (124.33,11) size 107.43x17
+          inline-block (anonymous) at (45.45,8) size 73.88x23
+            line 0 at y 11 height 17 baseline 24
+              text "Browse…" at (51.45,11) size 61.88x17
+      block <div> at (8,31) size 784x19
+        line 0 at y 31 height 19 baseline 46
+          atomic <input> at (8,33) size 160x17
+        inline-block <input> at (8,33) size 160x17
+          line 0 at y 33 height 17 baseline 46
+            text "No file selected." at (8,33) size 107.43x17
+      block <div> at (8,50) size 784x30
+        line 0 at y 50 height 30 baseline 72
+          atomic <input> at (8,50) size 349.82x30
+        inline-block <input> at (8,50) size 349.82x30
+          line 0 at y 50 height 30 baseline 72
+            atomic (anonymous) at (8,50) size 109.82x30
+            text "No file selected." at (117.82,53) size 161.15x24
+          inline-block (anonymous) at (8,50) size 104.82x30
+            line 0 at y 53 height 24 baseline 72
+              text "Browse…" at (14,53) size 92.82x24
+      block <div> at (8,80) size 784x23
+        line 0 at y 80 height 23 baseline 96
+          atomic <input> at (8,80) size 233.88x23
+        inline-block <input> at (8,80) size 233.88x23
+          line 0 at y 80 height 23 baseline 96
+            atomic (anonymous) at (8,80) size 73.88x23
+            text "No files selected." at (81.88,83) size 114.38x17
+          inline-block (anonymous) at (8,80) size 73.88x23
+            line 0 at y 83 height 17 baseline 96
+              text "Browse…" at (14,83) size 61.88x17
+      block <div> at (8,103) size 784x23
+        line 0 at y 103 height 23 baseline 119
+          atomic <input> at (8,103) size 100x23
+        inline-block <input> at (8,103) size 100x23
+          line 0 at y 103 height 23 baseline 119
+            atomic (anonymous) at (8,103) size 78.88x23
+            text "No file selected." at (86.88,106) size 107.43x17
+          inline-block (anonymous) at (8,103) size 73.88x23
+            line 0 at y 106 height 17 baseline 119
+              text "Browse…" at (14,106) size 61.88x17
+      block <div> at (8,126) size 784x38
+        line 0 at y 126 height 38 baseline 160
+          text "Clip " at (8,145) size 35.3x19
+          atomic <span> at (43.3,126) size 40x38
+          text " baseline" at (83.3,145) size 72.1x19
+        inline-block <span> at (43.3,126) size 40x38
+          line 0 at y 126 height 19 baseline 141
+            text "clipped" at (43.3,126) size 58x19
+          line 1 at y 145 height 19 baseline 160
+            text "text" at (43.3,145) size 31.58x19

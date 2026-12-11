@@ -228,6 +228,36 @@ begin
   FUrl := 'about:blank';
   FMode := DocumentModeNoQuirks;
   FIdMap := TIdMap.Create;
+  FNameMap := TIdMap.Create;
+  if LiveDocuments = nil then
+    LiveDocuments := TList.Create;
+  LiveDocuments.Add(Self);
+end;
+
+function LiveDocumentReport: string;
+var
+  Index: Integer;
+  Document: TDocument;
+  Node: TNode;
+  Nodes: Integer;
+begin
+  Result := '';
+  if LiveDocuments = nil then
+    Exit;
+  for Index := 0 to LiveDocuments.Count - 1 do
+  begin
+    Document := TDocument(LiveDocuments[Index]);
+    Nodes := 0;
+    Node := Document;
+    while Node <> nil do
+    begin
+      Inc(Nodes);
+      Node := Node.NextInShadowIncludingTree(Document);
+    end;
+    Result := Result + '  document ' + Copy(Document.FUrl, 1, 60) + ' (' + HexStr(Document) + '): ' + IntToStr(SubtreeCount(Document)) +
+      ' references, ' + IntToStr(Nodes) + ' nodes, ' + IntToStr(Document.FLiveRangeCount) + ' ranges, selection ' +
+      BoolToStr(Document.FSelection <> nil, True) + ', listed ' + IntToStr(ListedNodeCount) + LineEnding;
+  end;
 end;
 
 procedure FreeChildren(Parent: TContainerNode);
@@ -248,6 +278,7 @@ end;
 
 destructor TDocument.Destroy;
 begin
+  LiveDocuments.Remove(Self);
   FreeAndNil(FStyleSheets);
   if FSelection <> nil then
   begin
@@ -260,6 +291,7 @@ begin
   if (FTemplateContentsOwner <> nil) and (FTemplateContentsOwner <> Self) then
     FTemplateContentsOwner.Release;
   FIdMap.Free;
+  FNameMap.Free;
   inherited Destroy;
 end;
 
@@ -629,6 +661,8 @@ begin
     Node.FFlags := Node.FFlags or NodeFlagConnected;
     if ((Node.FFlags and NodeFlagHasId) <> 0) and not IsInShadowTreeNode(Node) then
       RegisterId(TElement(Node), TElement(Node).AttributeValueOf(AtomId));
+    if (Node.FNodeType = NodeTypeElement) and IsDocumentNamedKind(TElement(Node)) and not IsInShadowTreeNode(Node) then
+      RegisterDocumentNames(TElement(Node));
     Node := Node.NextInShadowIncludingTree(Root);
   end;
 end;
@@ -659,6 +693,8 @@ begin
     Node.FFlags := Node.FFlags and not NodeFlagConnected;
     if ((Node.FFlags and NodeFlagHasId) <> 0) and not IsInShadowTreeNode(Node) then
       UnregisterId(TElement(Node), TElement(Node).AttributeValueOf(AtomId));
+    if (Node.FNodeType = NodeTypeElement) and IsDocumentNamedKind(TElement(Node)) and not IsInShadowTreeNode(Node) then
+      UnregisterDocumentNames(TElement(Node));
     if Node = FTargetElement then
       FTargetElement := nil;
     if Node = FFocusedElement then

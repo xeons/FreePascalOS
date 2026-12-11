@@ -1,0 +1,17 @@
+<!-- width=800 -->
+<!doctype html>
+<!-- A grid's min-content and max-content widths come from its columns
+     sized under those constraints, not from its items side by side (as
+     Firefox sizes them, checked with getBoundingClientRect): a grid of
+     fr columns in a shrink-to-fit float (f1), a grid item spanning fr
+     columns that holds a grid of fr columns (BBC News' front page, g2),
+     and a min-content grid with an auto and a fixed column (g3). -->
+<html><body style="font-family:'Liberation Sans';font-size:16px;line-height:20px;margin:8px">
+<div id=f1 style="float:left"><div id=g1 style="display:grid;grid-template-columns:repeat(3,1fr);gap:10px"><div id=i1a>one two</div><div id=i1b>three</div><div id=i1c>four five six</div><div id=i1d>seven</div></div></div>
+<div style="clear:both"></div>
+<div id=g2 style="display:grid;grid-template-columns:repeat(24,1fr);column-gap:16px;width:784px">
+  <div id=i2 style="grid-column:1 / span 18"><div id=g2b style="display:grid;grid-template-columns:repeat(24,1fr);column-gap:16px"><div id=i2a style="grid-column:1 / span 8">A headline long enough to wrap over several lines here</div><div id=i2b style="grid-column:9 / span 16">Picture text here too</div><div id=i2c style="grid-column:1 / span 24">A third row spanning everything at once</div></div></div>
+  <div id=i3 style="grid-column:19 / span 6">side</div>
+</div>
+<div id=g3 style="display:grid;grid-template-columns:auto 50px;width:min-content;background:#eee"><div id=i3a>alpha beta</div><div id=i3b>x</div></div>
+</body></html>

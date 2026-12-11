@@ -277,7 +277,7 @@ begin
     RaiseDomError(InvalidStateError, 'The HTMLImageElement provided is in the ''broken'' state.');
   if (Request = nil) or (Request.State <> ImageRequestCompletelyAvailable) or (Element.NodeDocument = nil) then
     Exit(SourceNotReady);
-  Image := DocumentResourcesOf(Element.NodeDocument).ElementImage(Element);
+  Image := DocumentResourcesOf(Element.NodeDocument).ElementImageWithPixels(Element);
   if Image = nil then
     Exit(SourceNotReady);
   Source.Image := Image;

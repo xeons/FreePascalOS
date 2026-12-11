@@ -88,6 +88,7 @@ uses
   Web.Text.Woff,
   Web.Text.Woff2,
   Web.Layout.EmbeddedContent,
+  Web.Layout.ImageMemory,
   Web.Layout.Resources,
   Web.Layout.TextOffsets,
   Web.Layout.AnimationEvents,

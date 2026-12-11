@@ -60,6 +60,7 @@ type
     { Sample the page thread's stack every millisecond and print where
       the time went. }
     Profile: Boolean;
+    HeapProfile: Boolean;
     { Moves of the pointer down the viewport once quiet (hover). }
     HoverMoves: Integer;
     { What a user does once the page is quiet (after -e), each step when
@@ -100,6 +101,8 @@ implementation
 
 uses
   Web.MemoryPressure,
+  Web.Loading.Documents,
+  Web.Frames.Views,
   WebView.ContentBlocking,
   WebView.ContentBlocking.Pages,
   SysUtils,
@@ -119,6 +122,8 @@ uses
   Image.StandardCodecs,
   Js.Engine,
   Js.Values,
+  Js.Functions,
+  WebBrowse.HeapProfiler,
   Web.Script.Layout,
   Web.Layout.AnimationEvents,
   Web.Dom,
@@ -317,7 +322,8 @@ begin
   Settings := DefaultClientSettings;
   Settings.UserAgent := UserAgentText;
   Settings.AllowHttp3 := False;
-  Settings.TimeoutMilliseconds := 20000;
+  { As the browser waits (WebView.Network keeps libhttp's default). }
+  Settings.TimeoutMilliseconds := DefaultTimeoutMilliseconds;
   FNetwork := TNetworkContext.Create(CreateHostClient(Settings), True);
   FSink := TLayoutResourceSink.Create;
   FPage := TWebPage.Create(FNetwork, FSink, nil);
@@ -674,6 +680,11 @@ begin
     WriteLn(Format('script heap after a collection: %d kB; the biggest kinds:',
       [Context.Engine.HeapBytes div 1024]));
     Write(Context.Engine.Runtime.Heap.Census(25));
+    WriteLn(CodeCensus(Context.Engine.Runtime.Heap));
+    WriteLn(ResourceMemoryReport);
+    Write(LiveDocumentReport);
+    Write(FrameViewReport);
+    WriteLn('loaders: ', LiveLoaderCount);
   end;
 end;
 
@@ -1251,7 +1262,11 @@ begin
   try
     if Options.Profile then
       StartProfiler(1000);
+    if Options.HeapProfile then
+      StartHeapProfiler;
     Result := Session.Run;
+    if Options.HeapProfile then
+      StopHeapProfiler(40);
     if Options.Profile then
       StopProfiler(40);
   finally

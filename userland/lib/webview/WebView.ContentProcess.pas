@@ -78,6 +78,9 @@ type
     KilledAsHung: Boolean;
     { The IPC thread saw it end and no longer looks at it. }
     Ended: Boolean;
+    { Its end is being dealt with off the IPC thread
+      (WebView.ContentTeardown), which owns it until it delivers. }
+    TearingDown: Boolean;
     ExitCode: LongInt;
     { The network service's part (WebView.NetworkService), used on the
       IPC thread and the network threads. }

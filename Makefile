@@ -2628,7 +2628,7 @@ $(WPT_RUN): $(wildcard tools/WptRun/*.pas) $(WEB_BROWSE_SOURCES) $(WEB_BROWSE_UN
 		-Fuuserland/lib/web -Fuuserland/lib/http -Fuuserland/lib/css -Fuuserland/lib/image -Fuuserland/lib/drawing \
 		-Fuuserland/lib/compression -Fuuserland/lib/cryptography -Fuuserland/lib/tls -Fuuserland/lib/font \
 		-Fuuserland/lib/javascript -Fuuserland/lib/wasm -Fiuserland/lib/wasm -Fuuserland/lib/svg -Fuuserland/lib/webview \
-		-Fuuserland/lib/windowing -Fushared -Fishared \
+		-Fuuserland/lib/windowing -Fuuserland/lib/contentblocking -Fushared -Fishared \
 		-Fi$(WEB_BROWSE_UNITS) -FU$(WEB_BROWSE_UNITS) -o$@ tools/WptRun/WptRun.pas
 
 wpt: $(WPT_RUN) $(BASE_FONTS_STAMP)

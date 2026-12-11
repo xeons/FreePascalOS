@@ -60,6 +60,7 @@ uses
   Web.Html.Parser,
   Web.Bindings.Context,
   Web.Bindings.Shadow,
+  Web.Bindings.NamedAccess,
   Web.Bindings.UrlResolution;
 
 type
@@ -101,6 +102,20 @@ end;
 function Context(const Call: TBindingCall): TBindingContext; inline;
 begin
   Result := TBindingContext(Call.Context);
+end;
+
+{ Named access on the document (Web.Bindings.NamedAccess): null for a
+  name nothing has, which the legacy platform object takes as none. }
+function HTMLDocument_namedGetter(var Call: TBindingCall): TJsValue;
+begin
+  Result := DocumentNamedValue(Context(Call), ThisDocument(Call), Call.Text(0));
+  if JsIsUndefined(Result) then
+    Result := JsNull;
+end;
+
+function HTMLDocument_supportedNames(var Call: TBindingCall): TJsValue;
+begin
+  Result := Context(Call).StringArray(ThisDocument(Call).DocumentNames);
 end;
 
 { A new document's wrapper: the wrapper's reference replaces the

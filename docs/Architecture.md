@@ -691,6 +691,7 @@ libtls and wget, libquic and HTTP/3, libhttp
   - URLs ([in libhttp](architecture/tls-quic-http.md#libhttp))
   - Messages ([in libhttp](architecture/tls-quic-http.md#libhttp))
   - Connections ([in libhttp](architecture/tls-quic-http.md#libhttp))
+  - Connecting ([in libhttp](architecture/tls-quic-http.md#libhttp))
   - The client ([in libhttp](architecture/tls-quic-http.md#libhttp))
   - Proxies ([in libhttp](architecture/tls-quic-http.md#libhttp))
   - WebSockets ([in libhttp](architecture/tls-quic-http.md#libhttp))
@@ -819,15 +820,18 @@ libjavascript, the WebAssembly engine, test262
 
 - [JavaScript engine](architecture/javascript-wasm.md#javascript-engine)
   - Values ([in JavaScript engine](architecture/javascript-wasm.md#javascript-engine))
+  - Pascal exceptions under a script ([in JavaScript engine](architecture/javascript-wasm.md#javascript-engine))
   - Strings ([in JavaScript engine](architecture/javascript-wasm.md#javascript-engine))
   - Objects ([in JavaScript engine](architecture/javascript-wasm.md#javascript-engine))
   - Compiler ([in JavaScript engine](architecture/javascript-wasm.md#javascript-engine))
   - Lexer and syntax tree ([in JavaScript engine](architecture/javascript-wasm.md#javascript-engine))
   - Lazy compilation ([in JavaScript engine](architecture/javascript-wasm.md#javascript-engine))
+  - Script sources ([in JavaScript engine](architecture/javascript-wasm.md#javascript-engine))
   - Direct eval, with, arguments ([in JavaScript engine](architecture/javascript-wasm.md#javascript-engine))
   - Interpreter ([in JavaScript engine](architecture/javascript-wasm.md#javascript-engine))
   - Collector ([in JavaScript engine](architecture/javascript-wasm.md#javascript-engine))
   - Realms of one runtime ([in JavaScript engine](architecture/javascript-wasm.md#javascript-engine))
+  - Lazy members ([in JavaScript engine](architecture/javascript-wasm.md#javascript-engine))
   - Binary data ([in JavaScript engine](architecture/javascript-wasm.md#javascript-engine))
   - Modules ([in JavaScript engine](architecture/javascript-wasm.md#javascript-engine))
   - Embedding ([in JavaScript engine](architecture/javascript-wasm.md#javascript-engine))
@@ -972,16 +976,19 @@ Atoms, encodings, the DOM, the HTML parser, event loop, fetching, navigation, sc
     - The dispatcher ([in Script bindings](architecture/web-engine.md#script-bindings))
     - Wrappers and lifetime ([in Script bindings](architecture/web-engine.md#script-bindings))
     - Interfaces ([in Script bindings](architecture/web-engine.md#script-bindings))
+    - Named access ([in Script bindings](architecture/web-engine.md#script-bindings))
     - MutationObserver ([in Script bindings](architecture/web-engine.md#script-bindings))
     - Scripts ([in Script bindings](architecture/web-engine.md#script-bindings))
     - Memory pressure ([in Script bindings](architecture/web-engine.md#script-bindings))
     - What the rest of the engine provides ([in Script bindings](architecture/web-engine.md#script-bindings))
     - Scripts in loaded pages ([in Script bindings](architecture/web-engine.md#script-bindings))
+    - What a page's documents keep ([in Script bindings](architecture/web-engine.md#script-bindings))
     - Nested windows (iframes) ([in Script bindings](architecture/web-engine.md#script-bindings))
     - Frames of a page ([in Script bindings](architecture/web-engine.md#script-bindings))
     - Workers ([in Script bindings](architecture/web-engine.md#script-bindings))
     - Platform scripts ([in Script bindings](architecture/web-engine.md#script-bindings))
     - Forms and focus in the DOM ([in Script bindings](architecture/web-engine.md#script-bindings))
+    - The details element ([in Script bindings](architecture/web-engine.md#script-bindings))
     - Google search ([in Script bindings](architecture/web-engine.md#script-bindings))
     - Ranges and the selection ([in Script bindings](architecture/web-engine.md#script-bindings))
     - The CSSOM ([in Script bindings](architecture/web-engine.md#script-bindings))
@@ -994,6 +1001,13 @@ Atoms, encodings, the DOM, the HTML parser, event loop, fetching, navigation, sc
     - Not done yet ([in Script bindings](architecture/web-engine.md#script-bindings))
     - Added for html5test.co ([in Script bindings](architecture/web-engine.md#script-bindings))
   - [Tests](architecture/web-engine.md#tests)
+
+### [Web engine memory](architecture/web-memory.md)
+
+what a page's documents and frames cost in memory: frames that do not show, decoded pixels dropped far from view, web fonts and blocker sheets once per process
+
+- [Per-document costs](architecture/web-memory.md#per-document-costs)
+  - What a page's documents keep ([in Per-document costs](architecture/web-memory.md#per-document-costs))
 
 ### [Web engine: workers, storage and WPT](architecture/web-workers-storage.md)
 
@@ -1026,7 +1040,7 @@ Workers, caches, service workers, web-platform-tests, IndexedDB, Cache API
 
 ### [Web engine: style, layout and painting](architecture/web-layout.md)
 
-Web.Style, Web.Text, layout, painting, canvas, webrender, webbrowse
+Web.Style, Web.Text, layout, the web view's API
 
 - [Styling (Web.Style)](architecture/web-layout.md#styling-webstyle)
   - Animations and transitions ([in Styling (Web.Style)](architecture/web-layout.md#styling-webstyle))
@@ -1034,24 +1048,34 @@ Web.Style, Web.Text, layout, painting, canvas, webrender, webbrowse
 - [Text (Web.Text)](architecture/web-layout.md#text-webtext)
 - [Boxes and layout (Web.Layout)](architecture/web-layout.md#boxes-and-layout-weblayout)
   - Inline SVG ([in Boxes and layout (Web.Layout)](architecture/web-layout.md#boxes-and-layout-weblayout))
-- [Painting and hit testing (Web.Paint)](architecture/web-layout.md#painting-and-hit-testing-webpaint)
-  - Paint damage ([in Painting and hit testing (Web.Paint)](architecture/web-layout.md#painting-and-hit-testing-webpaint))
-  - Display list comparison ([in Painting and hit testing (Web.Paint)](architecture/web-layout.md#painting-and-hit-testing-webpaint))
-  - Viewport backing ([in Painting and hit testing (Web.Paint)](architecture/web-layout.md#painting-and-hit-testing-webpaint))
-  - Display port ([in Painting and hit testing (Web.Paint)](architecture/web-layout.md#painting-and-hit-testing-webpaint))
-  - Dirty areas ([in Painting and hit testing (Web.Paint)](architecture/web-layout.md#painting-and-hit-testing-webpaint))
-  - Incremental display lists ([in Painting and hit testing (Web.Paint)](architecture/web-layout.md#painting-and-hit-testing-webpaint))
-  - First paint and parser batches ([in Painting and hit testing (Web.Paint)](architecture/web-layout.md#painting-and-hit-testing-webpaint))
-  - Image identity ([in Painting and hit testing (Web.Paint)](architecture/web-layout.md#painting-and-hit-testing-webpaint))
-  - Scroll damage ([in Painting and hit testing (Web.Paint)](architecture/web-layout.md#painting-and-hit-testing-webpaint))
-- [Resources: what the loader supplies](architecture/web-layout.md#resources-what-the-loader-supplies)
-- [Canvas (Web.Canvas)](architecture/web-layout.md#canvas-webcanvas)
 - [The web view's API](architecture/web-layout.md#the-web-views-api)
-- [Tests and webrender](architecture/web-layout.md#tests-and-webrender)
-- [webbrowse: real sites on the host](architecture/web-layout.md#webbrowse-real-sites-on-the-host)
-  - [Comparing common sites with a reference browser](architecture/web-layout.md#comparing-common-sites-with-a-reference-browser)
-  - [Rendering audit against Firefox](architecture/web-layout.md#rendering-audit-against-firefox)
 - [Not done yet (layout and painting)](architecture/web-layout.md#not-done-yet-layout-and-painting)
+
+### [Web engine: painting, resources and canvas](architecture/web-painting.md)
+
+Web.Paint display lists, rasterising, damage, the loader's resources, Web.Canvas
+
+- [Painting and hit testing (Web.Paint)](architecture/web-painting.md#painting-and-hit-testing-webpaint)
+  - Paint damage ([in Painting and hit testing (Web.Paint)](architecture/web-painting.md#painting-and-hit-testing-webpaint))
+  - Display list comparison ([in Painting and hit testing (Web.Paint)](architecture/web-painting.md#painting-and-hit-testing-webpaint))
+  - Viewport backing ([in Painting and hit testing (Web.Paint)](architecture/web-painting.md#painting-and-hit-testing-webpaint))
+  - Display port ([in Painting and hit testing (Web.Paint)](architecture/web-painting.md#painting-and-hit-testing-webpaint))
+  - Dirty areas ([in Painting and hit testing (Web.Paint)](architecture/web-painting.md#painting-and-hit-testing-webpaint))
+  - Incremental display lists ([in Painting and hit testing (Web.Paint)](architecture/web-painting.md#painting-and-hit-testing-webpaint))
+  - First paint and parser batches ([in Painting and hit testing (Web.Paint)](architecture/web-painting.md#painting-and-hit-testing-webpaint))
+  - Image identity ([in Painting and hit testing (Web.Paint)](architecture/web-painting.md#painting-and-hit-testing-webpaint))
+  - Scroll damage ([in Painting and hit testing (Web.Paint)](architecture/web-painting.md#painting-and-hit-testing-webpaint))
+- [Resources: what the loader supplies](architecture/web-painting.md#resources-what-the-loader-supplies)
+- [Canvas (Web.Canvas)](architecture/web-painting.md#canvas-webcanvas)
+
+### [Web engine: rendering tests and site comparisons](architecture/web-layout-testing.md)
+
+webrender, the layout tests, webbrowse, comparisons and the audit against Firefox
+
+- [Tests and webrender](architecture/web-layout-testing.md#tests-and-webrender)
+- [webbrowse: real sites on the host](architecture/web-layout-testing.md#webbrowse-real-sites-on-the-host)
+  - [Comparing common sites with a reference browser](architecture/web-layout-testing.md#comparing-common-sites-with-a-reference-browser)
+  - [Rendering audit against Firefox](architecture/web-layout-testing.md#rendering-audit-against-firefox)
 
 ### [Web view and browser](architecture/browser.md)
 

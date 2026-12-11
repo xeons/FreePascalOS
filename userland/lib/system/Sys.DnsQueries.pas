@@ -67,6 +67,7 @@ uses
 const
   DnsServerPort = 53;
   DefaultDnsTimeoutMilliseconds = 2500;
+  CancelPollMilliseconds = 50;
   DefaultDnsAttempts = 2;
 
 type
@@ -87,6 +88,10 @@ type
     EdnsPayloadSize: Word;
     { Answer from, and keep answers in, the process's cache. }
     UseCache: Boolean;
+    { Another thread sets it true to stop the query (a canceled fetch):
+      the waits for an answer look at it every CancelPollMilliseconds
+      and the query ends with ErrorInterrupted. nil: never. }
+    Canceled: PBoolean;
   end;
 
   { How a query went. }
@@ -241,13 +246,18 @@ begin
     (QuestionClass = DnsClassInternet);
 end;
 
+function IsCanceled(Canceled: PBoolean): Boolean; inline;
+begin
+  Result := (Canceled <> nil) and Canceled^;
+end;
+
 function ExchangeOverUdp(constref Server: TAbiSocketAddress; constref Pending: TPendingQuery;
-  Timeout: LongWord; Reply: PByte; out ReplyLength: LongWord): LongInt;
+  Timeout: LongWord; Canceled: PBoolean; Reply: PByte; out ReplyLength: LongWord): LongInt;
 var
   Socket: Int64;
   Deadline: QWord;
   Now: QWord;
-  Waited: Int64;
+  Waited, Slice: Int64;
   Received: Int64;
 begin
   ReplyLength := 0;
@@ -272,7 +282,17 @@ begin
       Result := ErrorTimedOut;
       Break;
     end;
-    Waited := WaitForSocket(Socket, SocketReadable, Int64(Deadline - Now));
+    if IsCanceled(Canceled) then
+    begin
+      Result := ErrorInterrupted;
+      Break;
+    end;
+    Slice := Int64(Deadline - Now);
+    if (Canceled <> nil) and (Slice > CancelPollMilliseconds) then
+      Slice := CancelPollMilliseconds;
+    Waited := WaitForSocket(Socket, SocketReadable, Slice);
+    if (Waited < 0) and (ErrorCodeOf(Waited) = ErrorTimedOut) and (Slice < Int64(Deadline - Now)) then
+      Continue;
     if Waited < 0 then
     begin
       Result := ErrorCodeOf(Waited);
@@ -380,7 +400,7 @@ begin
     Result := ExchangeOverTcp(Server, Pending, Options.TimeoutMilliseconds, Reply, ReplyLength)
   else
   begin
-    Result := ExchangeOverUdp(Server, Pending, Options.TimeoutMilliseconds, Reply, ReplyLength);
+    Result := ExchangeOverUdp(Server, Pending, Options.TimeoutMilliseconds, Options.Canceled, Reply, ReplyLength);
     if (Result = ErrorNone) and (ReplyLength >= 4) and ((Reply[2] and (DnsFlagTruncated shr 8)) <> 0) then
     begin
       { The whole answer over TCP; the truncated one if that fails. }
@@ -528,6 +548,8 @@ begin
     for Attempt := 1 to Options.Attempts do
       for ServerIndex := 0 to High(Options.Servers) do
       begin
+        if IsCanceled(Options.Canceled) then
+          Exit(ErrorInterrupted);
         Error := AskServerWithEdnsFallback(Options.Servers[ServerIndex], Pending, Options, Reply, Message, Details);
         if Error <> ErrorNone then
         begin

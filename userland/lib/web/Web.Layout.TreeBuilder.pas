@@ -80,6 +80,8 @@ type
       Flag: TBoxFlag);
     procedure AddMarker(Parent: TLayoutBox; Element: TElement);
     procedure AddControlContent(Box: TLayoutBox; Element: TElement);
+    procedure AddFileSelectorButton(Box: TLayoutBox; Element: TElement);
+    procedure AddDefaultSummary(Parent: TLayoutBox; Details: TElement);
     procedure FixUpBlockContainer(Box: TLayoutBox);
     procedure FixUpFlexContainer(Box: TLayoutBox);
     procedure FixUpTable(Box: TLayoutBox);
@@ -120,13 +122,16 @@ const
   ControlMeter = 5;
   { input type=range: a track and a thumb at the value. }
   ControlRange = 6;
+  { A drop-down select's arrow (painted in its box's content end, not a
+    replaced box of its own). }
+  ControlSelectArrow = 7;
   ControlNone = -1;
 
 implementation
 
 uses
   SysUtils, Web.Atoms, Css.Keywords, Css.PropertyIds, Css.ComputedValues, Web.Style.NodeData, Web.Layout.Values,
-  Web.Dom.FormControls, Web.Layout.ViewportOverflow, Web.Layout.LineClamp;
+  Web.Dom.FormControls, Web.Layout.ViewportOverflow, Web.Layout.LineClamp, Web.Layout.FormControls;
 
 const
   { Boxes whose children are fixed up for them (FixUp). }
@@ -294,6 +299,38 @@ begin
     Include(Box.Flags, bfNewFormattingContext);
 end;
 
+{ A fieldset's rendered legend (its first legend child, neither floated
+  nor absolutely positioned) is laid out as a block whatever its display
+  (HTML 15.3.12): inline and table-internal displays become block, the
+  inline flex, grid and table ones their block forms. }
+function RenderedLegendDisplay(Element: TElement; Style: TCssComputedStyle; Display: TCssKeyword): TCssKeyword;
+var
+  Parent, Child: TElement;
+begin
+  Result := Display;
+  if not Element.IsHtmlElement(AtomLegend) or (Style.Keyword(cpFloat) <> kwNone) or
+     KeywordIn(Style.Keyword(cpPosition), [kwAbsolute, kwFixed]) then
+    Exit;
+  Parent := Element.ParentElement;
+  if (Parent = nil) or not Parent.IsHtmlElement(AtomFieldset) then
+    Exit;
+  Child := Parent.FirstElementChild;
+  while (Child <> nil) and not Child.IsHtmlElement(AtomLegend) do
+    Child := Child.NextElementSibling;
+  if Child <> Element then
+    Exit;
+  case Display of
+    kwInlineFlex: Result := kwFlex;
+    kwInlineGrid: Result := kwGrid;
+    kwInlineTable: Result := kwTable;
+    kwInlineListItem: Result := kwListItem;
+    kwInline, kwInlineBlock, kwRuby, kwRubyBase, kwRubyText, kwRubyBaseContainer, kwRubyTextContainer,
+    kwTableRowGroup, kwTableHeaderGroup, kwTableFooterGroup, kwTableRow, kwTableCell, kwTableCaption,
+    kwTableColumn, kwTableColumnGroup:
+      Result := kwBlock;
+  end;
+end;
+
 function TBoxTreeBuilder.MakeElementBox(Element: TElement; Style: TCssComputedStyle): TLayoutBox;
 var
   Display: TCssKeyword;
@@ -304,6 +341,7 @@ begin
   Display := DisplayKeyword(Style);
   if KeywordIn(Display, [kwNone, kwContents]) then
     Exit;
+  Display := RenderedLegendDisplay(Element, Style, Display);
   Control := ReplacedControlKind(Element);
   if Control <> ControlNone then
   begin
@@ -502,27 +540,29 @@ begin
     if Element.HasAttributeAtom(AtomValue) then
       Value := Element.AttributeValueOf(AtomValue)
     else if InputType = 'submit' then
-      Value := 'Submit'
+      Value := 'Submit Query'
     else if InputType = 'reset' then
       Value := 'Reset'
     else if InputType = 'file' then
-      Value := 'Browse...'
+    begin
+      AddFileSelectorButton(Box, Element);
+      Value := FileInputLabel(Element);
+    end
     else
       Value := ' ';
   end
   else if Element.IsHtmlElement(AtomSelect) then
   begin
     { The selected option (the form control state's selectedness, which
-      script and the user change), and the drop-down arrow unless the
-      page draws its own (appearance: none). }
+      script and the user change); the arrow is painted in the room
+      Web.Layout.FormControls leaves for it. }
     Options := SelectOptions(Element);
     Index := SelectSelectedIndex(Element);
     if (Index >= 0) and (Index <= High(Options)) then
       Value := Trim(DescendantTextContent(Options[Index]));
-    if Box.Style.Keyword(cpAppearance) <> kwNone then
-      Value := Value + ' '#$E2#$96#$BE
-    else if Value = '' then
-      Value := ' ';
+    { An empty one still takes a line. }
+    if Value = '' then
+      Value := #$C2#$A0;
   end
   else
     Exit;
@@ -531,6 +571,40 @@ begin
   Text.IsGenerated := True;
   Text.GeneratedText := Value;
   Box.AppendChild(Text);
+end;
+
+{ A file input's button (its ::file-selector-button), before the label
+  with the chosen files. }
+procedure TBoxTreeBuilder.AddFileSelectorButton(Box: TLayoutBox; Element: TElement);
+var
+  ButtonStyle: TCssComputedStyle;
+  Button: TLayoutBox;
+  Text: TTextBox;
+  Display: TCssKeyword;
+begin
+  ButtonStyle := NodeDataOf(Element)^.FileButtonStyle;
+  if ButtonStyle = nil then
+    Exit;
+  Display := DisplayKeyword(ButtonStyle);
+  if Display = kwNone then
+    Exit;
+  if KeywordIn(Display, [kwInline, kwContents]) then
+  begin
+    Button := TLayoutBox.Create(bkInline, Element, ButtonStyle);
+    Include(Button.Flags, bfInlineLevel);
+  end
+  else
+  begin
+    Button := TLayoutBox.Create(bkBlock, Element, ButtonStyle);
+    Button.Flags := Button.Flags + [bfInlineLevel, bfNewFormattingContext, bfChildrenInline];
+  end;
+  Include(Button.Flags, bfAnonymous);
+  Text := TTextBox.Create(bkText, nil, ButtonStyle);
+  Text.Flags := Text.Flags + [bfInlineLevel, bfAnonymous];
+  Text.IsGenerated := True;
+  Text.GeneratedText := FileSelectorButtonText;
+  Button.AppendChild(Text);
+  Box.AppendChild(Button);
 end;
 
 { The node's existing box if nothing about it changed (it is moved over
@@ -658,11 +732,37 @@ begin
     Result := Result.NextSibling;
 end;
 
+{ A details element without a summary child gets HTML's default one:
+  a block with the disclosure triangle and "Details". }
+procedure TBoxTreeBuilder.AddDefaultSummary(Parent: TLayoutBox; Details: TElement);
+const
+  ClosedTriangle = #$E2#$96#$B8' ';
+  OpenTriangle = #$E2#$96#$BE' ';
+var
+  Box: TLayoutBox;
+  Text: TTextBox;
+begin
+  Box := TLayoutBox.Create(bkBlock, nil, AnonymousStyleFor(Parent.Style));
+  Box.Flags := Box.Flags + [bfAnonymous, bfChildrenInline];
+  Text := TTextBox.Create(bkText, nil, Box.Style);
+  Text.Flags := Text.Flags + [bfInlineLevel, bfAnonymous];
+  Text.IsGenerated := True;
+  if Details.HasAttribute('open') then
+    Text.GeneratedText := OpenTriangle + 'Details'
+  else
+    Text.GeneratedText := ClosedTriangle + 'Details';
+  Box.AppendChild(Text);
+  Parent.AppendChild(Box);
+end;
+
 procedure TBoxTreeBuilder.AddChildrenOf(Parent: TLayoutBox; Node: TNode);
 var
   Child: TNode;
   Cursor: TFlatTreeCursor;
 begin
+  if Node.IsElement and TElement(Node).IsHtmlElement(AtomDetails) and (FirstSummaryOf(Node) = nil) and
+     (Parent.Kind = bkBlock) then
+    AddDefaultSummary(Parent, TElement(Node));
   if IsClosedDetails(Node) then
   begin
     Child := FirstSummaryOf(Node);
@@ -752,7 +852,7 @@ begin
   if bfListItem in Box.Flags then
     AddMarker(Box, Element);
   AddGeneratedBox(Box, Element, Data^.BeforeStyle, bfBefore);
-  if Element.IsHtmlElement(AtomInput) or Element.IsHtmlElement(AtomSelect) then
+  if Element.IsHtmlElement(AtomInput) or (Element.IsHtmlElement(AtomSelect) and not IsListBoxSelect(Box)) then
     AddControlContent(Box, Element)
   else
     AddChildrenOf(Box, Element);

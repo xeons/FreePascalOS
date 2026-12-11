@@ -55,10 +55,22 @@ interface
 uses
   Web.Layout.Boxes, Web.Layout.Context, Web.Layout.InlineItems;
 
+type
+  { The margins of blocks inside inline boxes that collapse out of the
+    container: the first block's top margin when nothing comes before
+    it, the last one's bottom margin when nothing follows (positive and
+    negative parts, as block flow collapses them). }
+  TInlineEdgeMargins = record
+    TopPositive, TopNegative, BottomPositive, BottomNegative: Single;
+  end;
+
 { Lays out Container's inline content in ContentWidth; returns the height
-  of its lines (content box coordinates start at 0). }
+  of its lines (content box coordinates start at 0). Blocks inside
+  inline boxes collapse their margins with each other and, when
+  CollapseTop or CollapseBottom allow, with the container's (returned
+  in Edges, not in ContentHeight). }
 procedure LayoutInlineContent(Container: TLayoutBox; const Input: TLayoutInput; ContentWidth: Single;
-  out ContentHeight: Single);
+  CollapseTop, CollapseBottom: Boolean; out ContentHeight: Single; out Edges: TInlineEdgeMargins);
 { The container's items, collected when they are missing or stale. }
 function InlineItemsOf(Container: TLayoutBox): TInlineItems;
 
@@ -66,7 +78,8 @@ implementation
 
 uses
   Math, Web.Dom, Css.ComputedStyle, Css.ComputedValues, Css.PropertyIds, Css.Keywords, Web.Text.FontInstances,
-  Web.Text.Breaking, Web.Layout.Values, Web.Layout.Floats, Web.Layout.Dispatch;
+  Web.Text.Breaking, Web.Layout.Values, Web.Layout.Floats, Web.Layout.Dispatch, Web.Layout.InlinePositioned, Web.Layout.FormControls,
+  Web.Atoms;
 
 const
   Epsilon = 0.01;
@@ -117,7 +130,45 @@ type
     LineStarts, LineLengths: array of Integer;
     LineWidths, LineShifts: array of Single;
     LineFrames: array of TInlineFrame;
+    { Blocks inside inline boxes: whether the container's top margin
+      can take the first one's, the bottom margin of the last one
+      placed (part of Y) and Y right after it. }
+    CollapseTop: Boolean;
+    BlockBottomPositive, BlockBottomNegative: Single;
+    AfterBlockY: Single;
+    HasBlockBefore: Boolean;
+    Edges: TInlineEdgeMargins;
+    { Positioned inline boxes among the items, and the absolutely
+      positioned boxes they are the containing block of (made on first
+      use). }
+    HasContainingInline: Boolean;
+    ContainingBlocks: TInlineContainingBlocks;
   end;
+
+{ The list Box's absolutely positioned boxes (Box's own if it is one, or
+  those escaping from its layout) go to: its nearest positioned inline
+  ancestor's in the container, or the one the container was given. }
+function PositionedListFor(var State: TLineState; Box: TLayoutBox): TPositionedList;
+begin
+  Result := State.Input.Positioned;
+  if not State.HasContainingInline or (Result = nil) then
+    Exit;
+  if State.ContainingBlocks = nil then
+    State.ContainingBlocks := TInlineContainingBlocks.Create;
+  Result := State.ContainingBlocks.ListFor(Box, State.Container);
+  if Result = nil then
+    Result := State.Input.Positioned;
+end;
+
+function HasContainingInlineItem(Items: TInlineItems): Boolean;
+var
+  Index: Integer;
+begin
+  for Index := 0 to Items.Count - 1 do
+    if (Items.Items[Index].Kind = ikOpen) and IsContainingInline(Items.Items[Index].Box) then
+      Exit(True);
+  Result := False;
+end;
 
 function InlineItemsOf(Container: TLayoutBox): TInlineItems;
 var
@@ -148,9 +199,24 @@ begin
     Abs(LengthOf(Box.Style, cpPaddingRight, ContentWidth));
 end;
 
+function IsImageElementBox(Box: TLayoutBox): Boolean;
+begin
+  Result := (Box.Node <> nil) and Box.Node.IsElement and TElement(Box.Node).IsHtmlElement(AtomImg);
+end;
+
 function AtomicBaseline(Box: TLayoutBox): Single;
 begin
-  if (Box.Kind in [bkBlock, bkFlex, bkTable]) and (Box.LastBaseline >= 0) and not (bfClipsOverflow in Box.Flags) then
+  { A list box scrolls, yet sits on its first row's baseline (as in
+    Firefox). }
+  if (Box.FirstBaseline >= 0) and IsListBoxSelect(Box) then
+    Exit(Box.Margin[sideTop] + Box.FirstBaseline);
+  if HasControlBaseline(Box) then
+    Exit(ControlBaseline(Box));
+  { Only a scroll container's baseline is its bottom edge (CSS Inline 3):
+    overflow: clip keeps the text's, except for an image's alternative
+    text, which stands in for the image. }
+  if (Box.Kind in [bkBlock, bkFlex, bkTable]) and (Box.LastBaseline >= 0) and
+    not (bfScrollContainer in Box.Flags) and not ((bfClipsOverflow in Box.Flags) and IsImageElementBox(Box)) then
   begin
     if Box.Kind = bkBlock then
       Result := Box.Margin[sideTop] + Box.LastBaseline
@@ -222,6 +288,7 @@ begin
   ChildInput := MakeChildInput(State.Input, State.ContentWidth, State.Input.ContainingHeight, wmShrinkToFit);
   ChildInput.BfcX := State.Input.BfcX + State.Container.ContentLeft;
   ChildInput.BfcY := State.Input.BfcY + State.Container.ContentTop + MinimumTop;
+  ChildInput.Positioned := PositionedListFor(State, Box);
   LayoutBox(Box, ChildInput);
 end;
 
@@ -853,12 +920,14 @@ begin
   ChildInput.Floats := nil;
   ChildInput.BfcX := 0;
   ChildInput.BfcY := 0;
+  ChildInput.Positioned := PositionedListFor(State, Box);
   LayoutBox(Box, ChildInput);
 end;
 
 procedure LayOutBlockInInline(var State: TLineState; Box: TLayoutBox);
 var
   ChildInput: TLayoutInput;
+  TopPositive, TopNegative, BorderTop: Single;
 begin
   ChildInput := MakeChildInput(State.Input, State.ContentWidth, State.Input.ContainingHeight, wmStretch);
   { Where its border box will be in the formatting context (its margins
@@ -868,15 +937,41 @@ begin
     LengthOf(Box.Style, cpMarginLeft, State.ContentWidth);
   ChildInput.BfcY := State.Input.BfcY + State.Container.ContentTop + State.Y +
     LengthOf(Box.Style, cpMarginTop, State.ContentWidth);
+  ChildInput.Positioned := PositionedListFor(State, Box);
   LayoutBox(Box, ChildInput);
   PlaceSizedBlock(Box, State.Container, State.ContentWidth);
   Box.X := State.Container.ContentLeft + Box.Margin[sideLeft];
-  Box.Y := State.Container.ContentTop + State.Y + Box.Margin[sideTop];
-  State.Y := State.Y + Box.MarginBoxHeight;
+  { Its top margin (with what collapses through it) collapses with the
+    bottom margin of a block just before it, or out of the container
+    when it comes first; else it is added as in block flow. }
+  TopPositive := Box.TopPositive;
+  TopNegative := Box.TopNegative;
+  if State.HasBlockBefore and (Abs(State.Y - State.AfterBlockY) < 0.01) then
+    BorderTop := State.Y - (State.BlockBottomPositive + State.BlockBottomNegative) +
+      Max(TopPositive, State.BlockBottomPositive) + Min(TopNegative, State.BlockBottomNegative)
+  else if State.CollapseTop and (State.Y = 0) and not State.HasBlockBefore then
+  begin
+    State.Edges.TopPositive := TopPositive;
+    State.Edges.TopNegative := TopNegative;
+    BorderTop := 0;
+  end
+  else
+    BorderTop := State.Y + TopPositive + TopNegative;
+  Box.Y := State.Container.ContentTop + BorderTop;
+  State.BlockBottomPositive := Box.BottomPositive;
+  State.BlockBottomNegative := Box.BottomNegative;
+  if Box.CollapsesThrough then
+  begin
+    State.BlockBottomPositive := 0;
+    State.BlockBottomNegative := 0;
+  end;
+  State.Y := BorderTop + Box.Height + State.BlockBottomPositive + State.BlockBottomNegative;
+  State.AfterBlockY := State.Y;
+  State.HasBlockBefore := True;
 end;
 
 procedure LayoutInlineContent(Container: TLayoutBox; const Input: TLayoutInput; ContentWidth: Single;
-  out ContentHeight: Single);
+  CollapseTop, CollapseBottom: Boolean; out ContentHeight: Single; out Edges: TInlineEdgeMargins);
 var
   State: TLineState;
   Items: TInlineItems;
@@ -905,6 +1000,14 @@ begin
   State.SplitHappened := False;
   State.DeferredCount := 0;
   State.FloatsPlacedBefore := 0;
+  State.HasContainingInline := HasContainingInlineItem(Items);
+  State.ContainingBlocks := nil;
+  State.CollapseTop := CollapseTop;
+  State.HasBlockBefore := False;
+  State.AfterBlockY := -1;
+  State.BlockBottomPositive := 0;
+  State.BlockBottomNegative := 0;
+  State.Edges := Default(TInlineEdgeMargins);
   Container.FirstBaseline := -1;
   Container.LastBaseline := -1;
   StrutHeight := UsedLineHeight(Container.Style);
@@ -1040,7 +1143,7 @@ begin
                 Input.FixedBoxes.Add(Item^.Box);
             end
             else if Input.Positioned <> nil then
-              Input.Positioned.Add(Item^.Box);
+              PositionedListFor(State, Item^.Box).Add(Item^.Box);
             Inc(Index);
           end;
         ikBlock:
@@ -1068,7 +1171,7 @@ begin
       if Items.Items[Index].Kind = ikAbsolute then
       begin
         if Input.Positioned <> nil then
-          Input.Positioned.Add(Items.Items[Index].Box);
+          PositionedListFor(State, Items.Items[Index].Box).Add(Items.Items[Index].Box);
       end;
       Inc(Index);
     end;
@@ -1086,6 +1189,24 @@ begin
     State.DeferredCount := 0;
   end;
   ContentHeight := State.Y;
+  { The last block's bottom margin collapses out of the container when
+    nothing follows it. }
+  if CollapseBottom and State.HasBlockBefore and (Abs(State.Y - State.AfterBlockY) < 0.01) then
+  begin
+    ContentHeight := State.Y - (State.BlockBottomPositive + State.BlockBottomNegative);
+    State.Edges.BottomPositive := State.BlockBottomPositive;
+    State.Edges.BottomNegative := State.BlockBottomNegative;
+  end;
+  Edges := State.Edges;
+  { Relatively positioned inline boxes are moved when painted. }
+  for Index := 0 to Items.Count - 1 do
+    if (Items.Items[Index].Kind = ikOpen) and (bfRelative in Items.Items[Index].Box.Flags) then
+      ComputeRelativeOffset(Items.Items[Index].Box, ContentWidth, Input.ContainingHeight);
+  if State.ContainingBlocks <> nil then
+  begin
+    State.ContainingBlocks.LayOut(Container, Items, Input);
+    State.ContainingBlocks.Free;
+  end;
   if State.SplitHappened then
     Container.Inline.ItemsValid := False;
 end;

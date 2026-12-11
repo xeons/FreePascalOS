@@ -53,13 +53,31 @@ const
     'input, select, textarea, button { font: 13.333px sans-serif; color: FieldText; }'#10 +
     'input, textarea { background-color: Field; border: 2px inset ButtonBorder; padding: 1px 2px; }'#10 +
     'input:is([type=submit i], [type=reset i], [type=button i]), button {'#10 +
-    '  background-color: ButtonFace; color: ButtonText; border: 2px outset ButtonBorder; padding: 1px 6px; }'#10 +
+    '  background-color: ButtonFace; color: ButtonText; border: 2px outset ButtonBorder; padding: 1px 4px; }'#10 +
     'input:is([type=checkbox i], [type=radio i]) { margin: 3px 3px 3px 4px; padding: 0; border: none;'#10 +
     '  background-color: transparent; }'#10 +
+    'input[type=radio i] { margin: 3px 3px 0 5px; }'#10 +
     'input[type=range i] { margin: 2px; padding: 0; border: none; background-color: transparent; }'#10 +
-    'select { background-color: ButtonFace; border: 1px solid ButtonBorder; padding: 1px 2px; }'#10 +
-    'textarea { overflow: auto; }'#10 +
+    'input[type=color i] { box-sizing: border-box; width: 64px; height: 32px; padding: 4px;'#10 +
+    '  background-color: ButtonFace; border: 2px outset ButtonBorder; }'#10 +
+    'select { background-color: ButtonFace; border: 2px solid ButtonBorder; padding: 1px 4px; }'#10 +
+    { A file input is its button and a label (Firefox's metrics). }
+    'input[type=file i] { padding: 0; border: none; background-color: transparent; color: inherit;'#10 +
+    '  white-space: nowrap; overflow: clip; }'#10 +
+    'input[type=file i]::file-selector-button { display: inline-block; margin-inline-end: 5px; font: 1em sans-serif;'#10 +
+    '  background-color: ButtonFace; color: ButtonText; border: 2px outset ButtonBorder; padding: 1px 4px; }'#10 +
+    'textarea { overflow: auto; font: medium monospace; padding: 2px; }'#10 +
     'option, optgroup { display: none; }'#10 +
+    { List boxes (Firefox's metrics): the options are rows; a size of
+      0 or 1 without multiple is a drop-down again. }
+    'select[multiple], select[size] { padding: 1px 0; background-color: Field; overflow-y: auto;'#10 +
+    '  white-space: nowrap; }'#10 +
+    'select[size="0"]:not([multiple]), select[size="1"]:not([multiple]) { padding: 1px 4px;'#10 +
+    '  background-color: ButtonFace; overflow-y: visible; white-space: normal; }'#10 +
+    'select[multiple] option, select[size] option { display: block; padding: 2px 4px; }'#10 +
+    'select[multiple] optgroup, select[size] optgroup { display: block; font-weight: bold; }'#10 +
+    'select[multiple] optgroup > option, select[size] optgroup > option { font-weight: normal;'#10 +
+    '  padding-inline-start: 20px; }'#10 +
     'fieldset { min-inline-size: auto; }'#10 +
     'summary { cursor: default; }'#10 +
     'img { overflow: clip; }'#10 +

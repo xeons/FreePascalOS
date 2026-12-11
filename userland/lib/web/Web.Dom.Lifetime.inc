@@ -39,6 +39,7 @@ procedure SlotsNodeRemoved(Node: TNode; OldParent: TContainerNode; OldSlot: TEle
 procedure SlotsAttributeChanged(Element: TElement; LocalAtom: TAtom; const OldValue: string; HadValue: Boolean);
   forward;
 function IsInShadowTreeNode(Node: TNode): Boolean; forward;
+function IsDocumentNamedKind(Element: TElement): Boolean; forward;
 procedure CustomReactionsConnected(Root: TNode); forward;
 procedure CustomReactionsDisconnected(Root: TNode); forward;
 procedure CustomReactionsAdopted(Root: TNode; OldDocument, NewDocument: TDocument); forward;
@@ -49,6 +50,8 @@ var
   CollectorEntries: TNodeArray;
   CollectorCount: Integer;
   NodeObjectCount: Int64;
+  { Every TDocument (LiveDocumentReport). }
+  LiveDocuments: TList;
   GlobalDomVersion: LongWord;
 
 { The subtree reference count and the collector slot live in the rare

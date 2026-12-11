@@ -319,8 +319,8 @@ begin
         FRareData.ClassAtomsValid := False;
     end
     else if ((LocalAtom = AtomSlot) or (LocalAtom = AtomName)) and FOwnerDocument.FHasShadowRoots then
-      SlotsAttributeChanged(Self, LocalAtom, OldValue, HadValue)
-    else if (LocalAtom = AtomNonce) and (FRareData <> nil) and FRareData.HasCryptographicNonce then
+      SlotsAttributeChanged(Self, LocalAtom, OldValue, HadValue);
+    if (LocalAtom = AtomNonce) and (FRareData <> nil) and FRareData.HasCryptographicNonce then
     begin
       { HTML's attribute change steps of nonce: the slot takes the value
         (the empty string when it went). }
@@ -329,6 +329,9 @@ begin
       else
         FRareData.CryptographicNonce := '';
     end;
+    if ((LocalAtom = AtomId) or (LocalAtom = AtomName)) and ((FFlags and NodeFlagConnected) <> 0) and
+      IsDocumentNamedKind(Self) and not IsInShadowTreeNode(Self) then
+      FOwnerDocument.DocumentNamesChanged(Self, LocalAtom, OldValue, HadValue);
   end;
   if DocumentHasObservers(FOwnerDocument) then
     FOwnerDocument.NotifyAttributeChanged(Self, LocalAtom, Namespace, OldValue, HadValue);

@@ -37,8 +37,8 @@
   list, which keeps the handler's place among the listeners, as the
   standard says; it calls InvokeEventHandler.
 
-  Not done: the element's form and the document in the handler's scope
-  chain (libjavascript has no with statement) and onbeforeunload's
+  A handler's scope is the global one, then the element's document, its
+  form owner and the element (CompileHandler). Not done: onbeforeunload's
   return value. Body and frameset elements' window-reflecting handlers
   are the window's (HandlerTarget).
 }
@@ -81,8 +81,10 @@ function IsEventHandlerAttribute(const Name: string): Boolean;
 implementation
 
 uses
+  Js.Engine,
   Web.Fetch.Requests,
   Web.Fetch.CspChecks,
+  Web.Dom.FormControls,
   Web.Bindings.UrlResolution;
 
 function IsEventHandlerAttribute(const Name: string): Boolean;
@@ -118,20 +120,65 @@ begin
   Target.AddEventListener(EventType, TEventHandlerListener.Create(Context, TypeAtom), False);
 end;
 
+{ The form whose object is in a handler's scope: a form-associated
+  element's form owner (HTML Standard 8.1.8.1). }
+function HandlerScopeForm(Element: TElement): TElement;
+begin
+  Result := nil;
+  if Element.IsHtmlElement(AtomButton) or Element.IsHtmlElement(AtomFieldset) or Element.IsHtmlElement(AtomInput) or
+    Element.IsHtmlElement(AtomObject) or Element.IsHtmlElement(AtomOutput) or Element.IsHtmlElement(AtomSelect) or
+    Element.IsHtmlElement(AtomTextarea) or Element.IsHtmlElement(AtomImg) then
+    Result := FormOwner(Element);
+end;
+
+{ The handler is "function on<type>(event)" with the attribute's value as
+  its body, its scope the global one, then the element's document, its
+  form owner and the element itself: made inside with statements over
+  those objects (passed as arguments, so that no name of the maker's
+  shows through). }
 function CompileHandler(Context: TBindingContext; Element: TElement; const EventType, Body: string): TJsValue;
 var
-  Source, ErrorText: string;
+  Source, ErrorText, Scopes: string;
+  Form: TElement;
+  Maker, DocumentObject, FormObject, ElementObject: TJsValue;
+  Mark: Integer;
 begin
   { CSP: an event handler attribute is inline script ('script-src-attr'). }
   if CspBlocksInline(TFetchClient(Element.NodeDocument.SecurityPolicy), CspInlineScriptAttribute, Body, '', Element,
     DocumentUrlText(Element.NodeDocument)) then
     Exit(JsNull);
-  Source := '(function on' + EventType + '(event) {' + LineEnding + Body + LineEnding + '})';
-  if not Context.Engine.TryEvaluate(Source, DocumentUrlText(Element.NodeDocument) + ' (on' + EventType + ')',
-    Result, ErrorText) then
-  begin
-    Context.Console('error', 'Uncaught ' + ErrorText);
-    Result := JsNull;
+  Form := HandlerScopeForm(Element);
+  if Form <> nil then
+    Scopes := 'with (arguments[0]) with (arguments[1]) with (arguments[2]) '
+  else
+    Scopes := 'with (arguments[0]) with (arguments[2]) ';
+  Source := '(function () { ' + Scopes + 'return function on' + EventType + '(event) {' + LineEnding + Body +
+    LineEnding + '}; })';
+  Result := JsNull;
+  DocumentObject := Context.WrapTarget(Element.NodeDocument);
+  Mark := Context.Engine.Runtime.PushRoot(DocumentObject);
+  try
+    FormObject := JsNull;
+    if Form <> nil then
+      FormObject := Context.WrapTarget(Form);
+    Context.Engine.Runtime.PushRoot(FormObject);
+    ElementObject := Context.WrapTarget(Element);
+    Context.Engine.Runtime.PushRoot(ElementObject);
+    if not Context.Engine.TryEvaluate(Source, DocumentUrlText(Element.NodeDocument) + ' (on' + EventType + ')',
+      Maker, ErrorText) then
+    begin
+      Context.Console('error', 'Uncaught ' + ErrorText);
+      Exit;
+    end;
+    Context.Engine.Runtime.PushRoot(Maker);
+    try
+      Result := Context.Engine.Call(Maker, JsUndefined, [DocumentObject, FormObject, ElementObject]);
+    except
+      on Error: EJsError do
+        Context.Console('error', 'Uncaught ' + Error.Message);
+    end;
+  finally
+    Context.Engine.Runtime.PopRoots(Mark);
   end;
 end;
 

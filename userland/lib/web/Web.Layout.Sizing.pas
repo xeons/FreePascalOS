@@ -62,8 +62,8 @@ function FixedHorizontalMargins(Box: TLayoutBox): Single;
 implementation
 
 uses
-  Css.ComputedValues, Css.PropertyIds, Css.Keywords, Web.Layout.Values, Web.Layout.InlineItems,
-  Web.Layout.Inline, Web.Layout.Replaced, Web.Layout.Table;
+  Math, Css.ComputedValues, Css.PropertyIds, Css.Keywords, Web.Layout.Values, Web.Layout.InlineItems,
+  Web.Layout.Inline, Web.Layout.Replaced, Web.Layout.Table, Web.Layout.Grid, Web.Layout.FormControls;
 
 function FixedLength(Box: TLayoutBox; Id: TCssPropertyId): Single;
 var
@@ -279,8 +279,10 @@ begin
           MinWidth := 0;
         Exit;
       end;
-    bkFlex, bkGrid:
+    bkFlex:
       FlexChildrenWidths(Box, MinWidth, MaxWidth);
+    bkGrid:
+      GridIntrinsicWidths(Box, MinWidth, MaxWidth);
     bkTable:
       begin
         TableIntrinsicWidths(Box, MinWidth, MaxWidth);
@@ -296,6 +298,16 @@ begin
       InlineContentWidths(Box, MinWidth, MaxWidth)
     else
       BlockChildrenWidths(Box, MinWidth, MaxWidth);
+    if IsDropDownSelect(Box) then
+    begin
+      MinWidth := Max(MinWidth, DropDownSelectWidth(Box));
+      MaxWidth := Max(MaxWidth, MinWidth);
+    end
+    else if IsFileInputBox(Box) then
+    begin
+      MinWidth := MinWidth + FileLabelShortfall(Box);
+      MaxWidth := MaxWidth + FileLabelShortfall(Box);
+    end;
   end;
   MinWidth := MinWidth + Edges;
   MaxWidth := MaxWidth + Edges;

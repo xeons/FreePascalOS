@@ -24,10 +24,14 @@
 
 {
   The system's connector: the host looked up (Sys.HostLookup: numeric
-  addresses without DNS, IPv6 first when this machine can reach it), a
-  non-blocking TCP connect within the timeout to each address in turn
-  until one takes it, and for https TLS over it (Http.SocketTransports)
+  addresses without DNS, IPv6 first when this machine can reach it),
+  non-blocking TCP connects raced over the addresses within one timeout
+  (Http.SocketAttempts, Http.ConnectionRace: RFC 8305's staggered
+  attempts), and for https TLS over the winner (Http.SocketTransports)
   offering "h2" when HTTP/2 is allowed. The observer hears each step.
+  The settings' ConnectAbort (a canceled fetch) stops each step at once:
+  the lookup and the race look at it between short waits, and the
+  handshake's socket is shut down (HttpCanceled).
 
   Through a proxy: TLS to the origin over the CONNECT tunnel's socket,
   or over the TLS to an https:// proxy (THttpLayeredTlsTransport).
@@ -77,6 +81,8 @@ uses
   Sys.InternetAddresses,
   Sys.Sockets,
   Sys.Time,
+  Http.ConnectAborts,
+  Http.SocketAttempts,
   Http.SocketTransports;
 
 function SystemUnixTime: Int64;
@@ -90,29 +96,7 @@ begin
   Result.Clock := @SystemUnixTime;
 end;
 
-{ A non-blocking connect, waited for at most the timeout. }
-function ConnectWithTimeout(Socket: Int64; constref Target: TAbiSocketAddress; TimeoutMilliseconds: Int64): LongInt;
-var
-  Waited, Pending, Timeout: Int64;
-begin
-  Result := ConnectSocket(Socket, Target);
-  if Result = ErrorInProgress then
-  begin
-    Timeout := TimeoutMilliseconds;
-    if Timeout <= 0 then
-      Timeout := InfiniteWait;
-    Waited := WaitForSocket(Socket, SocketWritable, Timeout);
-    if Waited < 0 then
-      Exit(ErrorCodeOf(Waited));
-    Result := GetSocketOption(Socket, SocketOptionError, Pending);
-    if Result = ErrorNone then
-      Result := LongInt(Pending);
-  end;
-  if Result = ErrorNone then
-    SetSocketOption(Socket, SocketOptionNonBlocking, 0);
-end;
-
-function ResolveUrlHost(const Host: string; Observer: THttpClientObserver;
+function ResolveUrlHost(const Host: string; Observer: THttpClientObserver; Abort: THttpConnectAbort;
   out Addresses: TInternetAddressArray): THttpResult;
 var
   Error: LongInt;
@@ -124,7 +108,12 @@ begin
   IsName := not TextToAddress(Host, Numeric);
   if IsName then
     Observer.LookingUp(Host);
-  Error := ResolveHost(Host, HostFamilyAny, Addresses);
+  if Abort <> nil then
+    Error := ResolveHost(Host, HostFamilyAny, Abort.CanceledFlag, Addresses)
+  else
+    Error := ResolveHost(Host, HostFamilyAny, Addresses);
+  if ConnectAborted(Abort) then
+    Exit(HttpFailure(HttpCanceled, 'canceled'));
   if (Error = ErrorNone) and (Length(Addresses) = 0) then
     Error := ErrorNotFound;
   if Error <> ErrorNone then
@@ -144,39 +133,34 @@ begin
   Result := HttpOk;
 end;
 
-function ConnectToAddress(const Host: string; constref Address: TInternetAddress; Port: Word;
-  constref Settings: THttpClientSettings; Observer: THttpClientObserver; out Socket: Int64): THttpResult;
+{ TLS over Transport, which the settings' ConnectAbort shuts down if the
+  fetch is canceled meanwhile. }
+function HandshakeWatched(Transport: THttpTransport; const Host: string; Port: Word;
+  constref Settings: THttpClientSettings; Observer: THttpClientObserver): THttpResult;
 var
-  Error: LongInt;
+  Abort: THttpConnectAbort;
 begin
-  Observer.Connecting(Host, AddressToText(Address), Port);
-  Socket := CreateSocket(Address.Family, SocketKindStream or SocketKindNonBlocking, ProtocolDefault);
-  if Socket < 0 then
-  begin
-    Error := ErrorCodeOf(Socket);
-    Socket := -1;
-    Observer.ConnectFailed(ErrorMessage(Error));
-    Exit(HttpFailure(HttpConnectFailed, ErrorMessage(Error), Error));
+  Abort := Settings.ConnectAbort;
+  if Abort <> nil then
+    Abort.Watch(Transport);
+  try
+    if Transport is THttpSocketTransport then
+      Result := THttpSocketTransport(Transport).StartTls(Host, Port, Settings, Observer)
+    else
+      Result := THttpLayeredTlsTransport(Transport).StartTls(Host, Port, Settings, Observer);
+  finally
+    if Abort <> nil then
+      Abort.Unwatch;
   end;
-  Error := ConnectWithTimeout(Socket, MakeSocketAddress(Address, Port), Settings.TimeoutMilliseconds);
-  if Error <> ErrorNone then
-  begin
-    Observer.ConnectFailed(ErrorMessage(Error));
-    CloseSocket(Socket);
-    Socket := -1;
-    if Error = ErrorTimedOut then
-      Exit(HttpFailure(HttpTimedOut, ErrorMessage(Error), Error));
-    Exit(HttpFailure(HttpConnectFailed, ErrorMessage(Error), Error));
-  end;
-  Observer.Connected;
-  Result := HttpOk;
+  if ConnectAborted(Abort) then
+    Result := HttpFailure(HttpCanceled, 'canceled');
 end;
 
 function THttpSocketConnector.Connect(constref Url: TUrlRecord; constref Settings: THttpClientSettings;
   Observer: THttpClientObserver; out Transport: THttpTransport): THttpResult;
 var
   Addresses: TInternetAddressArray;
-  Address, Reached: TInternetAddress;
+  Reached: TInternetAddress;
   Host: string;
   Port: Word;
   Socket: Int64;
@@ -185,21 +169,11 @@ begin
   Transport := nil;
   Host := HostNameOf(Url);
   Port := UrlEffectivePort(Url);
-  Result := ResolveUrlHost(Host, Observer, Addresses);
+  Result := ResolveUrlHost(Host, Observer, Settings.ConnectAbort, Addresses);
   if not HttpSucceeded(Result) then
     Exit;
-  Socket := -1;
-  Reached := Default(TInternetAddress);
-  for Address in Addresses do
-  begin
-    Result := ConnectToAddress(Host, Address, Port, Settings, Observer, Socket);
-    if HttpSucceeded(Result) then
-    begin
-      Reached := Address;
-      Break;
-    end;
-  end;
-  if Socket < 0 then
+  Result := ConnectToAddresses(Host, Addresses, Port, Settings, Observer, Socket, Reached);
+  if not HttpSucceeded(Result) then
     Exit;
   Secure := THttpSocketTransport.Create(Socket, Settings.TimeoutMilliseconds);
   if Reached.Family = AddressFamilyIPv6 then
@@ -208,7 +182,7 @@ begin
     Secure.PeerAddressFamily := HostFamilyIpv4;
   if Url.Scheme = 'https' then
   begin
-    Result := Secure.StartTls(Host, Port, Settings, Observer);
+    Result := HandshakeWatched(Secure, Host, Port, Settings, Observer);
     if not HttpSucceeded(Result) then
     begin
       Secure.Free;
@@ -232,7 +206,7 @@ begin
   Transport := nil;
   if (Tunnel is THttpSocketTransport) and not THttpSocketTransport(Tunnel).IsSecure then
   begin
-    Result := THttpSocketTransport(Tunnel).StartTls(HostNameOf(Url), UrlEffectivePort(Url), Settings, Observer);
+    Result := HandshakeWatched(Tunnel, HostNameOf(Url), UrlEffectivePort(Url), Settings, Observer);
     if HttpSucceeded(Result) then
       Transport := Tunnel
     else
@@ -240,7 +214,7 @@ begin
     Exit;
   end;
   Layered := THttpLayeredTlsTransport.Create(Tunnel);
-  Result := Layered.StartTls(HostNameOf(Url), UrlEffectivePort(Url), Settings, Observer);
+  Result := HandshakeWatched(Layered, HostNameOf(Url), UrlEffectivePort(Url), Settings, Observer);
   if HttpSucceeded(Result) then
     Transport := Layered
   else

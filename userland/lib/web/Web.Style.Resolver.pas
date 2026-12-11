@@ -60,8 +60,20 @@ type
     which layout keeps as an offset of the box. }
   TStyleChangeKind = (scNone, scPaint, scMove, scLayout, scBoxes);
 
+const
+  ScriptStyleCacheSize = 64;
+
+type
+
   TStyleChangedEvent = procedure(Element: TElement; Change: TStyleChangeKind) of object;
   TNodeChangedEvent = procedure(Node: TNode) of object;
+
+  TScriptStyleEntry = record
+    Element: TElement;
+    PseudoElement: TCssPseudoElement;
+    Stamp: LongWord;
+    Style: TCssComputedStyle;
+  end;
 
   TDocumentStyler = class(TDocumentObserver)
   private
@@ -89,6 +101,17 @@ type
     FShadowSheetsVersion: LongWord;
     { What rules newly in effect may style, marked at the next update. }
     FNewRuleTargets: TStyleRuleTargets;
+    { Styles script asked for of elements that have none of their own (in
+      display: none subtrees, frames not shown): resolved again for each
+      getComputedStyle read before, the rest of a frame's script time on
+      some pages. An entry holds while ScriptStyleStamp is what it was;
+      every change the styler hears of, and every restyle, bumps it. }
+    FScriptStyles: array[0..ScriptStyleCacheSize - 1] of TScriptStyleEntry;
+    FScriptStyleStamp: LongWord;
+    procedure NoteStyleChange; inline;
+    function CachedScriptStyle(Element: TElement; PseudoElement: TCssPseudoElement): TCssComputedStyle;
+    procedure CacheScriptStyle(Element: TElement; PseudoElement: TCssPseudoElement; Style: TCssComputedStyle);
+    procedure ClearScriptStyles;
     procedure SetAuthorStylesEnabled(Value: Boolean);
     function GetAuthorStylesEnabled: Boolean;
     procedure ResourcesChanged(Change: TResourceChange);
@@ -178,7 +201,7 @@ implementation
 uses
   Css.PropertyIds, Css.Properties, Css.StateInvalidation, Css.NameInvalidation, Css.StyleStructs, Css.ComputedValues, Css.Keywords,
   Css.Parser, Web.Style.Hints, Web.Style.UserAgent, Web.Style.AttributeChanges, Web.Dom.Directionality,
-  Web.Fetch.Requests, Web.Fetch.CspChecks;
+  Web.Fetch.Requests, Web.Fetch.CspChecks, Web.Dom.FormControls;
 
 type
   { A shadow tree's style scope with the sheets version it collected. }
@@ -293,6 +316,10 @@ var
 begin
   if (Old = nil) or (New = nil) then
     Exit(True);
+  { Becoming or ceasing to be a flex or grid container changes the
+    children's display (blockified or not). }
+  if Old.BlockifiesChildren <> New.BlockifiesChildren then
+    Exit(True);
   for Group := Low(TCssStructGroup) to High(TCssStructGroup) do
     if (Group in InheritedGroups) and (Old.Structs[Group] <> New.Structs[Group]) then
       Exit(True);
@@ -341,6 +368,7 @@ begin
     FResources.RemoveListener(@ResourcesChanged);
   if ExistingDocumentSheets(FDocument) <> nil then
     ExistingDocumentSheets(FDocument).RemoveListener(@DocumentSheetsChanged);
+  ClearScriptStyles;
   FreeSubtreeData(FDocument);
   FAnimations.Free;
   FEngine.Free;
@@ -352,6 +380,10 @@ end;
 
 procedure TDocumentStyler.ResourcesChanged(Change: TResourceChange);
 begin
+  { Pixels dropped or decoded again change no style. }
+  if (Change = rcImages) and FResources.ChangedImagePixelsOnly then
+    Exit;
+  NoteStyleChange;
   if Change = rcStyleSheets then
   begin
     FSheetsDirty := True;
@@ -400,6 +432,7 @@ procedure TDocumentStyler.ShadowSheetsChanged(Node: TNode);
 var
   Shadow: TShadowRoot;
 begin
+  NoteStyleChange;
   Shadow := Node.ContainingShadowRoot;
   if (Shadow = nil) or (Shadow.Host = nil) then
     Exit;
@@ -412,6 +445,7 @@ end;
   last sheet is indexed at once; anything else indexes them again. }
 procedure TDocumentStyler.DocumentSheetsChanged(Change: TSheetChange; Sheet: TCssStyleSheet; Rule: TCssRule);
 begin
+  NoteStyleChange;
   if (Change = scRuleAppended) and not FSheetsDirty and FEngine.AppendRule(Sheet, Rule) then
   begin
     FNewRuleTargets.AddRule(Rule);
@@ -466,6 +500,7 @@ var
   Index: Integer;
   Same, ContentsChanged: Boolean;
 begin
+  NoteStyleChange;
   FSheetsDirty := False;
   if FAuthorStylesDisabled then
     Sheets := nil
@@ -518,6 +553,7 @@ end;
 
 procedure TDocumentStyler.SetAuthorStylesEnabled(Value: Boolean);
 begin
+  NoteStyleChange;
   if Value = not FAuthorStylesDisabled then
     Exit;
   FAuthorStylesDisabled := not Value;
@@ -530,6 +566,7 @@ end;
 
 procedure TDocumentStyler.InvalidateAll;
 begin
+  NoteStyleChange;
   FSheetsDirty := True;
   FEngine.Invalidate;
   MarkSubtreeStyleDirty(FDocument);
@@ -537,6 +574,7 @@ end;
 
 procedure TDocumentStyler.SetEnvironment(const Environment: TCssMediaEnvironment);
 begin
+  NoteStyleChange;
   FEngine.SetEnvironment(Environment);
   FEngine.Invalidate;
   MarkSubtreeStyleDirty(FDocument);
@@ -547,6 +585,7 @@ var
   Data: PNodeData;
   Invalidation: TCssStateInvalidation;
 begin
+  NoteStyleChange;
   Data := NodeDataOf(Element);
   if Data^.States = States then
     Exit;
@@ -597,6 +636,53 @@ begin
   Result := FEngine.ResolveStyle(Element, ParentStyle);
 end;
 
+procedure TDocumentStyler.NoteStyleChange;
+begin
+  Inc(FScriptStyleStamp);
+end;
+
+function ScriptStyleSlot(Element: TElement; PseudoElement: TCssPseudoElement): Integer; inline;
+begin
+  Result := Integer(((PtrUInt(Element) shr 4) xor Ord(PseudoElement)) and (ScriptStyleCacheSize - 1));
+end;
+
+function TDocumentStyler.CachedScriptStyle(Element: TElement; PseudoElement: TCssPseudoElement): TCssComputedStyle;
+var
+  Entry: ^TScriptStyleEntry;
+begin
+  Result := nil;
+  Entry := @FScriptStyles[ScriptStyleSlot(Element, PseudoElement)];
+  if (Entry^.Style <> nil) and (Entry^.Element = Element) and (Entry^.PseudoElement = PseudoElement) and
+    (Entry^.Stamp = FScriptStyleStamp) then
+    Result := Entry^.Style.AddRef;
+end;
+
+procedure TDocumentStyler.CacheScriptStyle(Element: TElement; PseudoElement: TCssPseudoElement;
+  Style: TCssComputedStyle);
+var
+  Entry: ^TScriptStyleEntry;
+begin
+  Entry := @FScriptStyles[ScriptStyleSlot(Element, PseudoElement)];
+  if Entry^.Style <> nil then
+    Entry^.Style.Release;
+  Entry^.Element := Element;
+  Entry^.PseudoElement := PseudoElement;
+  Entry^.Stamp := FScriptStyleStamp;
+  Entry^.Style := Style.AddRef;
+end;
+
+procedure TDocumentStyler.ClearScriptStyles;
+var
+  Index: Integer;
+begin
+  for Index := 0 to ScriptStyleCacheSize - 1 do
+    if FScriptStyles[Index].Style <> nil then
+    begin
+      FScriptStyles[Index].Style.Release;
+      FScriptStyles[Index].Style := nil;
+    end;
+end;
+
 function TDocumentStyler.StyleForScript(Element: TElement; PseudoElement: TCssPseudoElement): TCssComputedStyle;
 var
   Chain, Ancestors: array of TElement;
@@ -609,6 +695,8 @@ begin
   if Base <> nil then
     Base := Base.AddRef
   else
+    Base := CachedScriptStyle(Element, peNone);
+  if Base = nil then
   begin
     { The unstyled elements from Element up, and the styled ancestor. }
     Chain := nil;
@@ -650,6 +738,8 @@ begin
         FEngine.PushAncestor(Chain[Index]);
     end;
     FEngine.ResetAncestors;
+    if (Base <> nil) and Element.IsConnected then
+      CacheScriptStyle(Element, peNone, Base);
   end;
   if PseudoElement = peNone then
     Exit(Base);
@@ -703,8 +793,9 @@ end;
 procedure TDocumentStyler.ResolvePseudoStyles(Element: TElement; Data: PNodeData; AfterElement: Boolean;
   var Change: TStyleChangeKind);
 var
-  Before, After, Marker: TCssComputedStyle;
+  Before, After, Marker, FileButton: TCssComputedStyle;
 begin
+  FileButton := nil;
   if Data^.Style.IsDisplayNone then
   begin
     Before := nil;
@@ -719,9 +810,12 @@ begin
     if KeywordIn(Data^.Style.Keyword(cpDisplay), [kwListItem, kwInlineListItem]) or
        IsListItemDisplay(Data^.Style) then
       Marker := FEngine.ResolvePseudoStyle(Element, Data^.Style, peMarker, AfterElement);
+    if IsFileInput(Element) then
+      FileButton := FEngine.ResolvePseudoStyle(Element, Data^.Style, peFileSelectorButton, AfterElement);
   end;
   if (CompareStyles(Data^.BeforeStyle, Before) <> scNone) or (CompareStyles(Data^.AfterStyle, After) <> scNone) or
-     (CompareStyles(Data^.MarkerStyle, Marker) <> scNone) then
+     (CompareStyles(Data^.MarkerStyle, Marker) <> scNone) or
+     (CompareStyles(Data^.FileButtonStyle, FileButton) <> scNone) then
     Change := scBoxes;
   Data^.BeforeStyle.Release;
   Data^.AfterStyle.Release;
@@ -729,6 +823,8 @@ begin
   Data^.BeforeStyle := Before;
   Data^.AfterStyle := After;
   Data^.MarkerStyle := Marker;
+  Data^.FileButtonStyle.Release;
+  Data^.FileButtonStyle := FileButton;
 end;
 
 { Restyles Element (Cascade False: only its animations moved on, the
@@ -825,6 +921,7 @@ begin
   Data := NodeDataOf(FDocument);
   if not (ndDescendantStyleDirty in Data^.Flags) and not (ndStyleDirty in Data^.Flags) then
     Exit;
+  NoteStyleChange;
   if FTreeChanged then
   begin
     FEngine.TreeChanged;
@@ -897,6 +994,7 @@ procedure TDocumentStyler.TreeMutated(Target: TNode; const Added, Removed: TNode
 var
   Index: Integer;
 begin
+  NoteStyleChange;
   if not Target.IsConnected then
     Exit;
   FTreeChanged := True;
@@ -927,6 +1025,7 @@ end;
 
 procedure TDocumentStyler.NodeDisconnected(Node: TNode);
 begin
+  NoteStyleChange;
   if Node.IsElement then
     FAnimations.ElementRemoved(TElement(Node));
   if Assigned(FOnNodeRemoved) then
@@ -986,6 +1085,7 @@ procedure TDocumentStyler.AttributeChanged(Element: TElement; LocalName: TAtom; 
 var
   Data: PNodeData;
 begin
+  NoteStyleChange;
   if not Element.IsConnected then
   begin
     { Styled while out of the document (getComputedStyle on an element
@@ -1028,6 +1128,7 @@ end;
 
 procedure TDocumentStyler.ControlStateChanged(Element: TElement);
 begin
+  NoteStyleChange;
   if not Element.IsConnected then
     Exit;
   FTreeChanged := True;
@@ -1041,6 +1142,7 @@ end;
 
 procedure TDocumentStyler.ShadowRootAttached(Host: TElement);
 begin
+  NoteStyleChange;
   if not Host.IsConnected then
     Exit;
   FTreeChanged := True;
@@ -1096,6 +1198,7 @@ end;
 
 procedure TDocumentStyler.SlotAssignmentChanged(Slot: TElement);
 begin
+  NoteStyleChange;
   if not Slot.IsConnected then
     Exit;
   FTreeChanged := True;
@@ -1107,11 +1210,13 @@ end;
 
 procedure TDocumentStyler.CustomElementStateChanged(Element: TElement);
 begin
+  NoteStyleChange;
   ControlStateChanged(Element);
 end;
 
 procedure TDocumentStyler.CharacterDataChanged(Node: TCharacterData; const OldValue: string);
 begin
+  NoteStyleChange;
   if not Node.IsConnected then
     Exit;
   if Node.ParentNode <> nil then

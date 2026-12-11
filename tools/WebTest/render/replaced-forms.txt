@@ -1,6 +1,6 @@
 viewport (anonymous) at (0,0) size 500x600
-  block <html> at (0,0) size 500x535
-    block <body> at (8,14) size 484x507
+  block <html> at (0,0) size 500x529
+    block <body> at (8,14) size 484x501
       block <p> at (8,14) size 484x36
         line 0 at y 14 height 36 baseline 46
           text "An image with only width and height attributes: " at (8,33) size 339.6x17
@@ -24,47 +24,47 @@ viewport (anonymous) at (0,0) size 500x600
           atomic <iframe> at (8,301) size 124x44
           text " iframe" at (132,332) size 49.85x17
         replaced <iframe> at (8,301) size 124x44
-      block <p> at (8,363) size 484x27
-        line 0 at y 363 height 27 baseline 386
-          text "Text field " at (8,373) size 67.42x17
-          atomic <input> at (75.42,363) size 177.66x23
-          text " and " at (253.08,373) size 35.24x17
-          atomic <input> at (288.32,367) size 20x19
-          text " check " at (308.32,373) size 49.89x17
-          atomic <input> at (358.21,367) size 20x19
-          text " radio." at (378.21,373) size 44.33x17
-        replaced <input> at (75.42,363) size 177.66x23
-        replaced <input> at (292.32,370) size 13x13
-        replaced <input> at (362.21,370) size 13x13
-      block <p> at (8,404) size 484x23
-        line 0 at y 404 height 23 baseline 420
-          atomic <button> at (8,404) size 60.66x23
-          text " " at (68.66,407) size 4.45x17
-          atomic <input> at (73.11,404) size 63.3x23
-          text " " at (136.41,407) size 4.45x17
-          atomic <select> at (140.86,405) size 66.45x21
-        inline-block <button> at (8,404) size 60.66x23
-          line 0 at y 407 height 17 baseline 420
-            text "Button" at (16,407) size 44.66x17
-        inline-block <input> at (73.11,404) size 63.3x23
-          line 0 at y 407 height 17 baseline 420
-            text "Submit" at (81.11,407) size 47.3x17
-        inline-block <select> at (140.86,405) size 66.45x21
-          line 0 at y 407 height 17 baseline 420
-            text "Chosen ▾" at (143.86,407) size 60.45x17
-      block <p> at (8,441) size 484x44
-        line 0 at y 441 height 44 baseline 481
-          atomic <textarea> at (8,441) size 92.83x40
-          text " " at (100.83,468) size 4.45x17
-          atomic <meter> at (105.28,465) size 80x16
-          text " " at (185.28,468) size 4.45x17
-          atomic <progress> at (189.73,465) size 80x16
-        replaced <textarea> at (8,441) size 92.83x40 scroll 88.83x36
-        replaced <meter> at (105.28,465) size 80x16
-        replaced <progress> at (189.73,465) size 80x16
-      block <p> at (8,499) size 484x22
-        line 0 at y 499 height 22 baseline 513.78
-          text "Middle " at (8,500.78) size 50.7x17
-          atomic <img> at (58.7,499) size 22x22
-          text " aligned." at (80.7,500.78) size 60.52x17
-        replaced <img> at (58.7,499) size 22x22
+      block <p> at (8,363) size 484x23
+        line 0 at y 363 height 23 baseline 379
+          text "Text field " at (8,366) size 67.42x17
+          atomic <input> at (75.42,363) size 202x23
+          text " and " at (277.42,366) size 35.24x17
+          atomic <input> at (312.66,364) size 21x20
+          text " check " at (333.66,366) size 49.89x17
+          atomic <input> at (383.55,364) size 22x17
+          text " radio." at (405.55,366) size 44.33x17
+        replaced <input> at (75.42,363) size 202x23
+        replaced <input> at (316.66,367) size 14x14
+        replaced <input> at (388.55,367) size 14x14
+      block <p> at (8,400) size 484x23
+        line 0 at y 400 height 23 baseline 416
+          atomic <button> at (8,400) size 56.66x23
+          text " " at (64.66,403) size 4.45x17
+          atomic <input> at (69.11,400) size 104.05x23
+          text " " at (173.17,403) size 4.45x17
+          atomic <select> at (177.62,400) size 80x23
+        inline-block <button> at (8,400) size 56.66x23
+          line 0 at y 403 height 17 baseline 416
+            text "Button" at (14,403) size 44.66x17
+        inline-block <input> at (69.11,400) size 104.05x23
+          line 0 at y 403 height 17 baseline 416
+            text "Submit Query" at (75.11,403) size 92.05x17
+        inline-block <select> at (177.62,400) size 80x23
+          line 0 at y 403 height 17 baseline 416
+            text "Chosen" at (183.62,403) size 49.52x17
+      block <p> at (8,437) size 484x42
+        line 0 at y 437 height 42 baseline 475
+          atomic <textarea> at (8,437) size 88x42
+          text " " at (96,462) size 4.45x17
+          atomic <meter> at (100.45,461) size 70x14
+          text " " at (170.45,462) size 4.45x17
+          atomic <progress> at (174.9,461) size 140x14
+        replaced <textarea> at (8,437) size 88x42 scroll 84x38
+        replaced <meter> at (100.45,461) size 70x14
+        replaced <progress> at (174.9,461) size 140x14
+      block <p> at (8,493) size 484x22
+        line 0 at y 493 height 22 baseline 507.78
+          text "Middle " at (8,494.78) size 50.7x17
+          atomic <img> at (58.7,493) size 22x22
+          text " aligned." at (80.7,494.78) size 60.52x17
+        replaced <img> at (58.7,493) size 22x22

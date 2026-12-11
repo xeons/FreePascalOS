@@ -60,6 +60,10 @@ const
       asking) and of pseudo-elements. }
     '<div style="display:none;color:rgb(1,2,3)"><span id=hidden style="width:7px">x</span></div>' +
     '<style>#pseudo::before{content:"a";color:rgb(4,5,6)}</style><p id=pseudo>z</p>' +
+    { Flex and grid items: display blockified in the computed value. }
+    '<div style="display:flex"><span id=fi>a</span><b id=fib style="display:inline-block">b</b>' +
+    '<i style="display:contents"><span id=fic>c</span></i><em id=fit style="display:inline-table"></em></div>' +
+    '<div style="display:inline-grid"><span id=gi>g</span></div><div><span id=plainitem>p</span></div>' +
     '</body>';
 
 { An absolutely positioned box without a positioned ancestor is placed
@@ -498,6 +502,21 @@ begin
       ScriptLayout.ComputedValue(Document.GetElementById('pseudo'), 'color', '::before') + ')');
     Check(ScriptLayout.ComputedValue(Document.GetElementById('pseudo'), 'color', '::nothing') = '',
       'computed style: of an unknown pseudo-element is empty');
+    Check((ScriptLayout.ComputedValue(Document.GetElementById('fi'), 'display') = 'block') and
+      (ScriptLayout.ComputedValue(Document.GetElementById('fib'), 'display') = 'block') and
+      (ScriptLayout.ComputedValue(Document.GetElementById('fic'), 'display') = 'block') and
+      (ScriptLayout.ComputedValue(Document.GetElementById('fit'), 'display') = 'table') and
+      (ScriptLayout.ComputedValue(Document.GetElementById('gi'), 'display') = 'block') and
+      (ScriptLayout.ComputedValue(Document.GetElementById('plainitem'), 'display') = 'inline'),
+      'computed style: flex and grid items are blockified (through display: contents too) (' +
+      ScriptLayout.ComputedValue(Document.GetElementById('fi'), 'display') + ', ' +
+      ScriptLayout.ComputedValue(Document.GetElementById('fic'), 'display') + ', ' +
+      ScriptLayout.ComputedValue(Document.GetElementById('fit'), 'display') + ')');
+    Document.GetElementById('fi').ParentElement.SetAttribute('style', 'display:block');
+    Check((ScriptLayout.ComputedValue(Document.GetElementById('fi'), 'display') = 'inline') and
+      (ScriptLayout.ComputedValue(Document.GetElementById('fib'), 'display') = 'inline-block'),
+      'computed style: the items of a container that is no longer flex are not blockified (' +
+      ScriptLayout.ComputedValue(Document.GetElementById('fi'), 'display') + ')');
     Found := ScriptLayout.BorderBox(Document.GetElementById('tilebox'), X, Unscrolled, Width, Height) and
       ScriptLayout.BorderBox(Document.GetElementById('tile'), X, Y, Width, Height);
     Check(Found and (Abs(X + 200) < 0.5) and (Abs(Y - (Unscrolled - 100)) < 0.5) and (Abs(Height - 300) < 0.5),

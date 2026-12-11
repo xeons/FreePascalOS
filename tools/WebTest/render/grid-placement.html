@@ -1,0 +1,33 @@
+<!-- width=800 -->
+<!doctype html>
+<!-- Grid placement (as Firefox places the items, checked with
+     getBoundingClientRect): named lines and the Nth line of a name (g1),
+     an area's implicit -start/-end lines and a name used as an area (g2),
+     lines before the explicit grid making leading implicit tracks (g3),
+     dense packing filling the holes sparse placement leaves (g4), a
+     named span (g5), empty repeat(auto-fit) tracks collapsing so the
+     items stretch (g6) and auto-fill counting a track's maximum (g7). -->
+<html><body style="font-family:'Liberation Sans';font-size:16px;line-height:20px;margin:8px">
+<style>div > div { background: #ddd; min-height: 20px } .g { display: grid; margin-bottom: 10px }</style>
+<div id=g1 class=g style="grid-template-columns:[a] 50px [b] 60px [a] 70px [c] 80px;width:400px">
+  <div id=i1a style="grid-column:b / c">b-c</div><div id=i1b style="grid-column:2 a / -1">2a</div><div id=i1c style="grid-column:a">a</div>
+</div>
+<div id=g2 class=g style="grid-template-columns:100px 100px 100px;grid-template-areas:'h h s' 'm m s';width:400px">
+  <div id=i2a style="grid-area:s">s</div><div id=i2b style="grid-column:h-start / m-end;grid-row:m">m</div><div id=i2c style="grid-column:h">h</div>
+</div>
+<div id=g3 class=g style="grid-template-columns:100px 100px;grid-auto-columns:30px;width:400px">
+  <div id=i3a style="grid-column:-4 / -3">lead</div><div id=i3b style="grid-column:1">one</div><div id=i3c>auto</div>
+</div>
+<div id=g4 class=g style="grid-template-columns:repeat(4,50px);grid-auto-flow:row dense;width:400px">
+  <div id=i4a>1</div><div id=i4b style="grid-column:span 3">2</div><div id=i4c style="grid-column:span 2">3</div><div id=i4d>4</div><div id=i4e>5</div>
+</div>
+<div id=g5 class=g style="grid-template-columns:[x] 40px 40px [x] 40px 40px [x];width:400px">
+  <div id=i5a style="grid-column:1 / span 2 x">span x</div><div id=i5b style="grid-column:span x / -1">to end</div>
+</div>
+<div id=g6 class=g style="grid-template-columns:repeat(auto-fit,minmax(100px,1fr));gap:10px;width:400px">
+  <div id=i6a>one</div><div id=i6b>two</div>
+</div>
+<div id=g7 class=g style="grid-template-columns:repeat(auto-fill,minmax(50px,120px));column-gap:10px;width:400px;justify-content:space-between">
+  <div id=i7a>a</div><div id=i7b>b</div><div id=i7c>c</div><div id=i7d>d</div>
+</div>
+</body></html>

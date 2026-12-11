@@ -158,6 +158,8 @@ type
     FRunDepth: Integer;
     FExit: TJsExitKind;
     function Run(StartThrowing: Boolean): TJsValue;
+    function RunLoop(StartThrowing: Boolean): TJsValue;
+    function ThrowPascalException(Fault: Exception): Boolean;
     function EnterFrame(Closure: TJsClosure; Base, ArgumentCount: Integer; NewTarget: TJsValue;
       Flags, ReturnRegister: Integer): Boolean;
     function CallClosure(Closure: TJsClosure; This: TJsValue; Args: PJsValue; Count: Integer;
@@ -632,7 +634,7 @@ const
   MaximumCalleeLength = 120;
 var
   Frame: PJsFrame;
-  Text: UnicodeString;
+  Text: TJsSource;
   Line, Column, Offset, Start, Depth: Integer;
   Character: WideChar;
 begin
@@ -645,20 +647,20 @@ begin
   Line := Frame^.Code.LineAt(Frame^.PC, Column);
   if (Line <= 0) or (Column <= 0) then
     Exit;
-  Text := Frame^.Code.Source.Text;
+  Text := Frame^.Code.Source;
   Offset := 1;
-  while (Line > 1) and (Offset <= Length(Text)) do
+  while (Line > 1) and (Offset <= Text.Length) do
   begin
-    if Text[Offset] = #10 then
+    if Text.UnitAt(Offset) = #10 then
       Dec(Line);
     Inc(Offset);
   end;
   Offset := Offset + Column - 1;
   Start := Offset;
   Depth := 0;
-  while (Offset <= Length(Text)) and (Offset - Start < MaximumCalleeLength) do
+  while (Offset <= Text.Length) and (Offset - Start < MaximumCalleeLength) do
   begin
-    Character := Text[Offset];
+    Character := Text.UnitAt(Offset);
     if Depth > 0 then
     begin
       if Character = '[' then
@@ -676,15 +678,15 @@ begin
       Break;
     Inc(Offset);
   end;
-  if (Offset > Length(Text)) or (Offset = Start) or (Depth <> 0) then
+  if (Offset > Text.Length) or (Offset = Start) or (Depth <> 0) then
     Exit;
   { The chain must end where the arguments begin. }
   Depth := Offset;
-  while (Depth <= Length(Text)) and ((Text[Depth] = ' ') or (Text[Depth] = #9)) do
+  while (Depth <= Text.Length) and ((Text.UnitAt(Depth) = ' ') or (Text.UnitAt(Depth) = #9)) do
     Inc(Depth);
-  if (Depth > Length(Text)) or (Text[Depth] <> '(') then
+  if (Depth > Text.Length) or (Text.UnitAt(Depth) <> '(') then
     Exit;
-  Result := UTF8Encode(Copy(Text, Start, Offset - Start));
+  Result := UTF8Encode(Text.Slice(Start, Offset - Start));
   if (Result <> '') and (Result[Length(Result)] in ['.', '?']) then
     Result := '';
 end;
@@ -1395,7 +1397,10 @@ var
   Flags: Byte;
 begin
   Holder := Target.Proto;
-  if (Holder = nil) or not IsCacheablePrototype(Holder) or (Holder.Shape.Find(Key, Flags) >= 0) then
+  if (Holder = nil) or not IsCacheablePrototype(Holder) then
+    Exit;
+  Holder.PrepareKey(Self, Key);
+  if Holder.Shape.Find(Key, Flags) >= 0 then
     Exit;
   Depth := 1;
   repeat
@@ -1403,6 +1408,9 @@ begin
     Inc(Depth);
     if (Holder = nil) or (Depth > High(Byte)) or not IsCacheablePrototype(Holder) then
       Exit;
+    { Every object a cached lookup passes has made Key's lazy member, so
+      making one later never hides an entry (Js.LazyMembers). }
+    Holder.PrepareKey(Self, Key);
     Slot := Holder.Shape.Find(Key, Flags);
   until Slot >= 0;
   Cache := CacheEntryFor(Cache, Target.Shape);
@@ -1447,6 +1455,7 @@ begin
           Exit(JsUndefined);
         Exit(Call(Pair.Getter, Base, nil, 0));
       end;
+      Target.PrepareKey(Self, Key);
       Slot := Target.Shape.Find(Key, Flags);
       if Slot >= 0 then
       begin
@@ -1469,6 +1478,7 @@ begin
           ((Holder <> nil) and (Target.ObjectClass = ocArray) and not JsIsInteger(Key) and
           ((Holder.ObjectFlags and (ObjectExotic or ObjectLazyPrototype)) = 0) and not Holder.Shape.IsDictionary) then
         begin
+          Holder.PrepareKey(Self, Key);
           Slot := Holder.Shape.Find(Key, Flags);
           if (Slot >= 0) and ((Flags and PropertyAccessor) = 0) then
           begin
@@ -1582,6 +1592,7 @@ begin
     Cache^.Epoch := GlobalEpoch;
     Exit;
   end;
+  GlobalObject.PrepareKey(Self, Key);
   Slot := GlobalObject.Shape.Find(Key, Flags);
   if (Slot >= 0) and ((Flags and PropertyAccessor) = 0) then
   begin
@@ -1630,6 +1641,7 @@ begin
     Cache^.Epoch := GlobalEpoch;
     Exit(True);
   end;
+  GlobalObject.PrepareKey(Self, Key);
   Slot := GlobalObject.Shape.Find(Key, Flags);
   if (Slot >= 0) and ((Flags and (PropertyAccessor or PropertyWritable)) = PropertyWritable) then
   begin
@@ -2013,7 +2025,65 @@ end;
 
 { The loop }
 
+{ A Pascal exception raised under the loop (by a built-in, a host
+  callback, the runtime's own range checks) would otherwise unwind past
+  the frames of the script, leaving them on the frame stack. It becomes
+  a JavaScript exception thrown at the instruction the topmost frame
+  stands on, and the loop is entered again to unwind it: a catch in the
+  script takes it like any other. An EJsError (a host call that let a
+  script's exception out) throws what the script threw; an EOutOfMemory
+  goes on (the process cannot be trusted to allocate the error); others
+  are InternalErrors naming the Pascal class. Nested runs catch their
+  own first, so the topmost frame belongs to this run. }
 function TJsInterpreterRealm.Run(StartThrowing: Boolean): TJsValue;
+var
+  EntryFrameCount, EntryRunDepth, EntryRootMark: Integer;
+begin
+  EntryFrameCount := FFrameCount;
+  EntryRunDepth := FRunDepth;
+  EntryRootMark := Runtime.RootMark;
+  repeat
+    try
+      Exit(RunLoop(StartThrowing));
+    except
+      on Fault: Exception do
+      begin
+        if (Fault is EOutOfMemory) or (FFrameCount < EntryFrameCount) then
+          raise;
+        FRunDepth := EntryRunDepth;
+        Runtime.PopRoots(EntryRootMark);
+        if not ThrowPascalException(Fault) then
+          raise;
+      end;
+    end;
+    StartThrowing := True;
+  until False;
+end;
+
+function TJsInterpreterRealm.ThrowPascalException(Fault: Exception): Boolean;
+var
+  Error: EJsError;
+begin
+  if Fault is EJsError then
+  begin
+    Error := EJsError(Fault);
+    if not Error.HasThrown then
+      Exit(False);
+    Throw(Error.Thrown);
+    Runtime.Terminating := Error.WasTerminating;
+    Exit(True);
+  end;
+  if Assigned(PascalExceptionReporter) then
+    PascalExceptionReporter(Fault);
+  { A termination under way stays one. }
+  if Runtime.Terminating and Runtime.HasException then
+    Exit(True);
+  Runtime.Terminating := False;
+  ThrowError(ekInternal, Fault.ClassName + ': ' + Fault.Message);
+  Result := True;
+end;
+
+function TJsInterpreterRealm.RunLoop(StartThrowing: Boolean): TJsValue;
 var
   FrameIndex, EntryIndex, PC, Handler, Index, Count: Integer;
   Frame: PJsFrame;
@@ -2068,6 +2138,8 @@ begin
 ReloadFrame:
   Frame := @FFrames^[FrameIndex];
   CodeObject := Frame^.Code;
+  if (CodeObject.Caches = nil) and (CodeObject.CacheCount > 0) then
+    Heap.Account(CodeObject.AllocateCaches);
   Code := @CodeObject.Instructions[0];
   Regs := @FStack[Frame^.Base];
   Constants := @CodeObject.Constants[0];

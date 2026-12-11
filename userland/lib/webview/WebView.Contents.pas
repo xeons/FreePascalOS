@@ -49,6 +49,7 @@ uses
   WebView.NetworkService,
   WebView.NetworkSockets,
   WebView.ContentIo,
+  WebView.ContentTeardown,
   WebView.ContentProcesses,
   WebView.PromptSheet,
   WebView.RecoveryPanels,

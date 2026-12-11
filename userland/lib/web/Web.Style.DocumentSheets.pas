@@ -58,8 +58,12 @@ uses
 type
   TSheetChange = (scContentsChanged, scRuleAppended, scSheetsChanged);
   TSheetChangeListener = procedure(Change: TSheetChange; Sheet: TCssStyleSheet; Rule: TCssRule) of object;
-  { A sheet made from a <style> element has @import rules to load. }
+  { A sheet made from a <style> element has @import or @font-face rules
+    to load. }
   TSheetParsedEvent = procedure(Sheet: TCssStyleSheet; Owner: TElement) of object;
+  { A sheet or rule is taken out of use (freed later, see FRetired):
+    whoever loads for it lets go now. }
+  TSheetObjectRetiringEvent = procedure(Item: TObject) of object;
 
   TOwnedSheet = record
     Owner: TElement;
@@ -83,6 +87,7 @@ type
       longer refers to them (FreeRetired, after it indexed again). }
     FRetired: array of TObject;
     FOnSheetParsed: TSheetParsedEvent;
+    FOnRetiring: TSheetObjectRetiringEvent;
     { The document's <style> and <link> elements in tree order (outside
       templates), found again after the tree changed. }
     FTreeOwners: array of TElement;
@@ -133,6 +138,7 @@ type
       PreviousSibling, NextSibling: TNode); override;
     property Document: TDocument read FDocument;
     property OnSheetParsed: TSheetParsedEvent read FOnSheetParsed write FOnSheetParsed;
+    property OnRetiring: TSheetObjectRetiringEvent read FOnRetiring write FOnRetiring;
   end;
 
 { A shadow root's adoptedStyleSheets (the sheets are the document's
@@ -220,10 +226,25 @@ begin
   Result := -1;
 end;
 
+{ An @font-face rule anywhere in Rules (inside @media and the other
+  grouping rules too). }
+function HasFontFaces(const Rules: TCssRuleArray): Boolean;
+var
+  Index: Integer;
+begin
+  for Index := 0 to High(Rules) do
+    if (Rules[Index] is TCssFontFaceRule) or
+       ((Rules[Index] is TCssGroupingRule) and HasFontFaces(TCssGroupingRule(Rules[Index]).Rules)) then
+      Exit(True);
+  Result := False;
+end;
+
 procedure TDocumentSheets.RetireSheet(Sheet: TCssStyleSheet);
 begin
   if Sheet = nil then
     Exit;
+  if Assigned(FOnRetiring) then
+    FOnRetiring(Sheet);
   if (Sheet.HostData <> nil) and Assigned(CssHostDataFreed) then
     CssHostDataFreed(Sheet.HostData);
   Sheet.HostData := nil;
@@ -233,6 +254,8 @@ end;
 
 procedure TDocumentSheets.RetireRule(Rule: TCssRule);
 begin
+  if Assigned(FOnRetiring) then
+    FOnRetiring(Rule);
   { Its CSSOM object keeps answering until the rule is freed. }
   Rule.Parent := nil;
   SetRuleSheet(Rule, nil);
@@ -331,7 +354,7 @@ begin
   for Rule := 0 to High(Result.Rules) do
     if Result.Rules[Rule].Kind = rkImport then
       HasImports := True;
-  if HasImports and Assigned(FOnSheetParsed) then
+  if (HasImports or HasFontFaces(Result.Rules)) and Assigned(FOnSheetParsed) then
     FOnSheetParsed(Result, Element);
 end;
 

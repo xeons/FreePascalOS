@@ -53,8 +53,10 @@
   BytesAllocated counts the bytes cells hold (instances and their
   buffers): measured over the survivors when a sweep ends, estimated in
   between from what was registered and accounted. The next collection
-  is due when it passes Threshold: twice what survived (at least
-  MinimumThreshold). While a sweep is unfinished, passing the
+  is due when it passes Threshold: twice what survived up to 64 MiB,
+  64 MiB more up to 128 MiB, one and a half times it beyond (a 200 MB
+  heap of a big page would otherwise peak near 400 MB before
+  collecting), at least MinimumThreshold. While a sweep is unfinished, passing the
   threshold finishes it first.
 
   Pause times (LongestPause...) are measured with Js.Platform's
@@ -77,6 +79,10 @@ type
     no processor marks anything (Result True when it marked something);
     phase 1 once before the sweep, to forget unmarked cells. }
   TJsWeakProcessor = function(Tracer: TJsTracer; Phase: Integer): Boolean of object;
+  { The most the heap may grow past what survived a collection before
+    the next one, in bytes (0 or less: no cap), given what survived: an
+    embedder near its process's memory limit collects sooner. }
+  TJsCollectionRoomQuery = function(Live: Int64): Int64;
 
   TJsHeap = class(TJsTracer)
   private
@@ -108,7 +114,6 @@ type
     FMarkTime: Double;
     FSweepTime: Double;
     procedure SweepDyingCells;
-    procedure FinishSweep;
     procedure StartCollectionThreshold;
     procedure SetThreshold(Value: Int64);
   public
@@ -147,7 +152,16 @@ type
     { A line per cell class, the Limit biggest by bytes: count and bytes
       (a debugging aid; finishes the sweep first). }
     function Census(Limit: Integer): string;
+    { The first cell of the list of live ones (NextCell links them), for
+      debugging aids that look inside cells; after FinishSweep. }
+    property FirstCell: TJsCell read FFirstCell;
+    { Sweeps what the last collection left to sweep. }
+    procedure FinishSweep;
   end;
+
+var
+  { nil: the heap's own rules alone (Web.MemoryPressure sets it). }
+  JsCollectionRoomQuery: TJsCollectionRoomQuery = nil;
 
 implementation
 
@@ -317,10 +331,25 @@ const
   { Cells looked at per SweepSome. }
   SweepSlice = 4096;
 
+{ How much may be allocated after a collection that left Live bytes
+  before the next: as much as survived for small heaps, half of it for
+  big ones, never less than LargeHeapRoom in between. }
+function GrowthRoom(Live: Int64): Int64;
+const
+  LargeHeapRoom = 64 * 1024 * 1024;
+begin
+  Result := Live div 2;
+  if Result < LargeHeapRoom then
+    Result := LargeHeapRoom;
+  if Result > Live then
+    Result := Live;
+end;
+
 procedure TJsHeap.SweepSome;
 var
   Cell, Next: TJsCell;
   Count: Integer;
+  Room: Int64;
 begin
   if not FSweeping then
     Exit;
@@ -350,12 +379,18 @@ begin
     { What the survivors hold, measured, and what came since. }
     FSweeping := False;
     FBytesAllocated := FSweepLiveBytes + FBytesSinceSweep;
-    FCollectThreshold := FSweepLiveBytes * 2;
+    FCollectThreshold := FSweepLiveBytes + GrowthRoom(FSweepLiveBytes);
     { Near a memory limit the next collection comes a quarter of the way
       to it: the garbage between collections is memory the process (its
       documents, images and the rest) may not have. }
     if (FMemoryLimit > 0) and (FCollectThreshold > FSweepLiveBytes + (FMemoryLimit - FSweepLiveBytes) div 4) then
       FCollectThreshold := FSweepLiveBytes + (FMemoryLimit - FSweepLiveBytes) div 4;
+    if Assigned(JsCollectionRoomQuery) then
+    begin
+      Room := JsCollectionRoomQuery(FSweepLiveBytes);
+      if (Room > 0) and (FCollectThreshold > FSweepLiveBytes + Room) then
+        FCollectThreshold := FSweepLiveBytes + Room;
+    end;
     if FCollectThreshold < FMinimumThreshold then
       FCollectThreshold := FMinimumThreshold;
     if FCollectThreshold < FBytesAllocated then

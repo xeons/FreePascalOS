@@ -76,6 +76,7 @@ type
     function ImportApplied: Boolean;
     function FrameLoaded: Boolean;
     function WebFontsJoined: Boolean;
+    function InlineFontsArrived: Boolean;
   end;
 
 var
@@ -98,6 +99,14 @@ function TRenderConditions.WebFontsJoined: Boolean;
 begin
   Result := (WebFontLibrary.ResolveFamily('testface', False) = 'testface') and
     (WebFontLibrary.ResolveFamily('woffface', False) = 'woffface');
+end;
+
+{ The faces of the page's <style> elements (one with an @import, one
+  without) joined the library. }
+function TRenderConditions.InlineFontsArrived: Boolean;
+begin
+  Result := (WebFontLibrary.ResolveFamily('inlineface', False) = 'inlineface') and
+    (WebFontLibrary.ResolveFamily('plainface', False) = 'plainface');
 end;
 
 function TRenderConditions.Complete: Boolean;
@@ -241,10 +250,15 @@ begin
   Environment.Site.AddRoute('r.test/page.html', 200, 'Content-Type: text/html; charset=utf-8',
     '<!DOCTYPE html><html><head><link rel=stylesheet href=r.css><link rel=stylesheet href=css/deep.css>' +
     '<style>@import "imp.css"; #bg { width: 10px; height: 10px; background-image: url(bg.png) } ' +
-    '#near { width: 10px; height: 10px; background-image: url(img/dot.png) }</style>' +
+    '#near { width: 10px; height: 10px; background-image: url(img/dot.png) } ' +
+    '@media screen { @font-face { font-family: Inlineface; src: url(face.ttf) format("truetype") } } ' +
+    '#imono { font-family: Inlineface, sans-serif }</style>' +
+    '<style>@font-face { font-family: Plainface; src: url(face.woff) } #pmono { font-family: Plainface, sans-serif }' +
+    '</style>' +
     '</head><body style="margin:0"><div id=box>x</div><img id=pic src=pic.png><div id=bg></div>' +
     '<div id=near></div><div id=deep></div>' +
     '<p id=imported>i</p><span id=sans>iiii</span> <span id=mono>iiii</span> <span id=wmono>iiii</span>' +
+    ' <span id=imono>iiii</span> <span id=pmono>iiii</span>' +
     '</body></html>');
   Environment.Site.AddRoute('r.test/r.css', 200, 'Content-Type: text/css',
     '#box { width: 123px; height: 45px } span { display: inline-block } ' +
@@ -329,6 +343,14 @@ begin
     Check(Abs(WoffWidth - MonoWidth) < 0.01, 'render: the WOFF face measures the same (' + FloatToStr(WoffWidth) + ')');
     Check((Environment.Site.RequestCount('unused.ttf') = 0) and (Environment.Site.RequestCount('bold.ttf') = 0),
       'render: @font-face faces no text uses are not fetched (' + IntToStr(Environment.Site.RequestCount('unused.ttf')) + ' ' + IntToStr(Environment.Site.RequestCount('bold.ttf')) + ')');
+    { @font-face in <style> elements (inside @media, and in a sheet
+      without imports) loads as in linked sheets. }
+    Check(Environment.RunUntil(@Conditions.InlineFontsArrived), 'render: the <style> elements'' web fonts load');
+    Layout.Update;
+    Check(Abs(WidthOf(Layout, Document, 'imono', Height) - MonoWidth) < 0.01,
+      'render: text in a <style> sheet''s web font (inside @media)');
+    Check(Abs(WidthOf(Layout, Document, 'pmono', Height) - MonoWidth) < 0.01,
+      'render: text in a <style> sheet''s web font (no imports)');
   finally
     Painter.Free;
     Layout.Free;

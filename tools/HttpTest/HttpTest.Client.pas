@@ -48,6 +48,7 @@ uses
   Http.BodySinks,
   Http.Cache,
   Http.Client,
+  Http.ConnectAborts,
   Http.Connections,
   Http.Connectors,
   Http.Cookies,
@@ -113,7 +114,21 @@ function TPipeConnector.Connect(constref Url: TUrlRecord; constref Settings: THt
 var
   Pair: TPipePair;
   Server: TThread;
+  Waited: Integer;
 begin
+  { A host whose connection never comes (a lookup or handshake that
+    hangs): only the fetch's cancel ends the wait. }
+  if Url.Host.Name = 'stalled.test' then
+  begin
+    Transport := nil;
+    for Waited := 1 to 1000 do
+    begin
+      if ConnectAborted(Settings.ConnectAbort) then
+        Exit(HttpFailure(HttpCanceled, 'canceled'));
+      Sleep(10);
+    end;
+    Exit(HttpFailure(HttpTimedOut, 'stalled'));
+  end;
   if Copy(Url.Host.Name, 1, 3) = 'h2.' then
   begin
     Pair := TPipePair.Create('h2');
@@ -376,6 +391,15 @@ begin
     Check((Held.Outcome.Code = HttpCanceled) and (GetTickCount64 - Started < 3000), 'client: a task canceled');
     Held.Free;
     Check(GetText(Client, 'https://h2.test/hello', Status) = 'hello', 'client: the connection goes on after a cancel');
+    Held := THttpFetchTask.Create(Client, MakeRequest('GET', 'https://stalled.test/'), nil, nil, nil, 0);
+    Sleep(100);
+    Started := GetTickCount64;
+    Held.Cancel;
+    Held.WaitFor;
+    Check((Held.Outcome.Code = HttpCanceled) and (GetTickCount64 - Started < 1000),
+      'client: a task canceled while its connection is being made ends at once (' +
+      IntToStr(GetTickCount64 - Started) + ' ms)');
+    Held.Free;
     { Responses left after their heads, each with as much unread as its
       stream's window let come: together more than the connection's
       window, which must still be whole for a large response after

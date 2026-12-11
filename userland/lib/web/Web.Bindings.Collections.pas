@@ -58,7 +58,8 @@ uses
   Web.Namespaces,
   Web.Dom.Exceptions,
   Web.Bindings.Context,
-  Web.Bindings.FormControls;
+  Web.Bindings.FormControls,
+  Web.Bindings.NamedAccess;
 
 function Context(const Call: TBindingCall): TBindingContext; inline;
 begin
@@ -104,6 +105,29 @@ begin
   if Call.Text(0) = '' then
     Exit(JsNull);
   Result := Context(Call).WrapNode(THtmlCollection(Call.Target).NamedItem(Call.Text(0)));
+end;
+
+{ HTMLFormControlsCollection: several controls by one name are a
+  RadioNodeList. }
+function HTMLFormControlsCollection_namedItem(var Call: TBindingCall): TJsValue;
+begin
+  Result := FormControlsNamedValue(Context(Call), TElement(THtmlCollection(Call.Target).Root), Call.Text(0));
+end;
+
+function HTMLFormControlsCollection_supportedNames(var Call: TBindingCall): TJsValue;
+begin
+  Result := HTMLCollection_supportedNames(Call);
+end;
+
+function RadioNodeList_get_value(var Call: TBindingCall): TJsValue;
+begin
+  Result := Context(Call).TextValue(RadioNodeListValue(Context(Call), TRadioNodeList(Call.Target)));
+end;
+
+function RadioNodeList_set_value(var Call: TBindingCall): TJsValue;
+begin
+  SetRadioNodeListValue(Context(Call), TRadioNodeList(Call.Target), Call.Text(0));
+  Result := JsUndefined;
 end;
 
 procedure AddUnique(var Names: TStringArray; var Count: Integer; const Name: string);

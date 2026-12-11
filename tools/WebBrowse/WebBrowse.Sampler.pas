@@ -49,6 +49,8 @@ function TakeSample(out Sample: TStackSample): Boolean;
 function DescribeSample(constref Sample: TStackSample): string;
 
 procedure StartProfiler(IntervalMicroseconds: Integer);
+{ The function at Address ("File.pas: NAME"; symbols loaded at first). }
+function FunctionNameAt(Address: CodePointer): string;
 { Stops it and prints the report (Top functions each way). }
 procedure StopProfiler(Top: Integer);
 
@@ -284,6 +286,19 @@ begin
   Names[Key] := Result;
 end;
 
+var
+  SharedNames: TFPStringHashTable;
+
+function FunctionNameAt(Address: CodePointer): string;
+begin
+  if SharedNames = nil then
+  begin
+    LoadSymbols;
+    SharedNames := TFPStringHashTable.Create;
+  end;
+  Result := FunctionOf(Address, SharedNames);
+end;
+
 procedure PrintTop(const Title: string; Counts: TStringList; Total, Top: Integer);
 var
   Index: Integer;
@@ -389,5 +404,6 @@ end;
 initialization
   InitCriticalSection(SampleLock);
 finalization
+  SharedNames.Free;
   DoneCriticalSection(SampleLock);
 end.

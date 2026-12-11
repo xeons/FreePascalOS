@@ -84,8 +84,10 @@ interface Document : Node {
 
 // The legacy interface of HTML documents (HTML Standard 3.1.1): what a
 // page's document is an instance of.
-[Exposed=Window]
-interface HTMLDocument : Document { };
+[Exposed=Window, LegacyOverrideBuiltIns]
+interface HTMLDocument : Document {
+  getter object (DOMString name);
+};
 
 // What createDocument() and an XML parse make (DOM Standard 4.5.1).
 [Exposed=Window]
