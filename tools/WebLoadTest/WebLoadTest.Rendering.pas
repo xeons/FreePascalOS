@@ -75,6 +75,7 @@ type
     function RelativeBackgroundsArrived: Boolean;
     function ImportApplied: Boolean;
     function FrameLoaded: Boolean;
+    function WebFontsJoined: Boolean;
   end;
 
 var
@@ -90,6 +91,13 @@ function TRenderConditions.FrameLoaded: Boolean;
 begin
   Result := Complete and (Navigable.ChildCount > 0) and (Navigable.Child(0).State = LoadingComplete) and
     (Navigable.Child(0).ActiveDocument <> nil) and (Navigable.Child(0).ActiveDocument.GetElementById('b') <> nil);
+end;
+
+{ The faces start when layout first measures text with them. }
+function TRenderConditions.WebFontsJoined: Boolean;
+begin
+  Result := (WebFontLibrary.ResolveFamily('testface', False) = 'testface') and
+    (WebFontLibrary.ResolveFamily('woffface', False) = 'woffface');
 end;
 
 function TRenderConditions.Complete: Boolean;
@@ -242,6 +250,8 @@ begin
     '#box { width: 123px; height: 45px } span { display: inline-block } ' +
     '@font-face { font-family: Testface; src: url(nothing.woff2) format("woff2"), url(face.ttf) format("truetype") } ' +
     '@font-face { font-family: Woffface; src: url(face.woff) format("woff") } ' +
+    '@font-face { font-family: Unused; src: url(unused.ttf) format("truetype") } ' +
+    '@font-face { font-family: Testface; font-weight: 700; src: url(bold.ttf) format("truetype") } ' +
     '#mono { font-family: Testface, sans-serif } #wmono { font-family: Woffface, sans-serif }');
   { url() in a sheet resolves against the sheet's address, not the
     page's (weather.gov's backgrounds: url(images/bg.png) in /css/). }
@@ -307,14 +317,18 @@ begin
     finally
       FreeSurface(Surface);
     end;
+    Check(Environment.RunUntil(@Conditions.WebFontsJoined), 'render: the web fonts text uses are fetched');
     Check(WebFontLibrary.ResolveFamily('testface', False) = 'testface', 'render: the web font joined the library');
     Check(WebFontLibrary.ResolveFamily('woffface', False) = 'woffface', 'render: the WOFF font joined the library');
+    Layout.Update;
     SansWidth := WidthOf(Layout, Document, 'sans', Height);
     MonoWidth := WidthOf(Layout, Document, 'mono', Height);
     WoffWidth := WidthOf(Layout, Document, 'wmono', Height);
     Check(MonoWidth > SansWidth + 4, 'render: text measured with the web font (' + FloatToStr(SansWidth) + ' ' +
       FloatToStr(MonoWidth) + ')');
     Check(Abs(WoffWidth - MonoWidth) < 0.01, 'render: the WOFF face measures the same (' + FloatToStr(WoffWidth) + ')');
+    Check((Environment.Site.RequestCount('unused.ttf') = 0) and (Environment.Site.RequestCount('bold.ttf') = 0),
+      'render: @font-face faces no text uses are not fetched (' + IntToStr(Environment.Site.RequestCount('unused.ttf')) + ' ' + IntToStr(Environment.Site.RequestCount('bold.ttf')) + ')');
   finally
     Painter.Free;
     Layout.Free;

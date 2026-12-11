@@ -126,6 +126,10 @@ type
       const Url: string); override;
     procedure FontFailed(Rule: TCssFontFaceRule; const Family: string); override;
     function FontFormatSupported(const Format: string): Boolean; override;
+    { @font-face faces load when text uses them (Web.Text.LazyFaces). }
+    function DefersFontFace(Rule: TCssFontFaceRule; const Family: string; Face: TObject;
+      Start: TDeferredFontStart): Boolean; override;
+    procedure DeferredFontFaceGone(Face: TObject); override;
     function MediaEnvironment: TCssMediaEnvironment; override;
     { A rendering sink for an iframe's navigable, with the frame view
       (Web.Frames.Views) that lays it out and paints it into the frame. }
@@ -157,6 +161,7 @@ uses
   Web.Text.FontInstances,
   Web.Text.Woff,
   Web.Text.UnicodeRanges,
+  Web.Text.LazyFaces,
   Web.Frames.Views;
 
 function FontFaceWeight(const Text: string): Integer;
@@ -485,6 +490,20 @@ begin
   WebFontLibrary.AddFace(Face);
   if RefreshTextFonts then
     NotifyFontsChanged;
+end;
+
+function TLayoutResourceSink.DefersFontFace(Rule: TCssFontFaceRule; const Family: string; Face: TObject;
+  Start: TDeferredFontStart): Boolean;
+begin
+  DeclareLazyFace(LowerCase(Trim(Family)), FontFaceWeight(Rule.DescriptorText('font-weight')),
+    FontFaceItalic(Rule.DescriptorText('font-style')), ParseUnicodeRanges(Rule.DescriptorText('unicode-range')), Face,
+    TLazyFaceStart(Start));
+  Result := True;
+end;
+
+procedure TLayoutResourceSink.DeferredFontFaceGone(Face: TObject);
+begin
+  ForgetLazyFace(Face);
 end;
 
 procedure TLayoutResourceSink.FontFailed(Rule: TCssFontFaceRule; const Family: string);

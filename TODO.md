@@ -2381,8 +2381,9 @@ Part 2, loading side (event loop, fetch, loading, navigation):
 - [x] blob: URLs for every fetch (the process's blob URL store)
 - [x] ORB for no-cors responses, by MIME type and nosniff
 - [ ] ORB's body sniffing (JSON and HTML served as other types)
-- [ ] Lazy @font-face loading driven by layout (`TFontLoader.LoadFace`
-      exists; fonts load eagerly by default)
+- [x] Lazy @font-face loading driven by layout (Web.Text.LazyFaces:
+      faces start when text is first laid out with them, by weight,
+      slant and unicode-range)
 - [x] The preload scanner scans the parser's unparsed input each time it
       pauses (written text included), then the bytes arriving meanwhile
 

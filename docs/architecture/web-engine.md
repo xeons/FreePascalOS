@@ -513,7 +513,17 @@ Subresources, each delaying the load event while it loads:
   back to the formats that are.
 - Fonts (`Web.Loading.Fonts`): @font-face src lists (url() and format();
   local() is the sink's), the first supported source fetched in CORS
-  mode, the next tried on failure; the bytes go to the sink.
+  mode, the next tried on failure; the bytes go to the sink. A sink
+  that lays text out (the layout sink) takes each face to start later
+  (`DefersFontFace`) and declares it in `Web.Text.LazyFaces`: when
+  layout picks the font of a font-family list (`TextFontOf`), the first
+  family with declared faces starts those nearest the weight and slant
+  whose unicode-range covers Latin text (unless a loaded face of the
+  family is as near), and a character no loaded subset has starts the
+  subset that covers it; a face on its way stays listed so a farther
+  one does not start. Only started faces delay the load event; when one
+  arrives the fonts are chosen again (fonts whose characters took
+  fallbacks too) and layout runs again.
 - The favicon (`Web.Loading.Icons`): after parsing, the link rel=icon
   whose sizes fit 16 CSS pixels at the pixel ratio best (else any, else
   the last), or /favicon.ico; decoded and handed to the observer (an
