@@ -214,6 +214,9 @@ var
   { nil: no sheets. }
   CosmeticSheetProvider: TCosmeticSheetProvider;
 
+{ What every document's resources hold: documents, nodes, decoded image
+  pixels (a debugging aid: webbrowse -m -v). }
+function ResourceMemoryReport: string;
 function DocumentResourcesOf(Document: TDocument): TDocumentResources;
 { Frees the document's resources (when the document goes). }
 procedure FreeDocumentResources(Document: TDocument);
@@ -226,10 +229,49 @@ procedure ForgetElementImageProvider(Provider: TElementImageProvider);
 implementation
 
 uses
-  Web.Style.DocumentSheets;
+  SysUtils, Web.Style.DocumentSheets;
 
 var
   AllResources: array of TDocumentResources;
+
+function ResourceMemoryReport: string;
+var
+  Index, Item, Images: Integer;
+  Nodes, Pixels, Largest: Int64;
+  Node: TNode;
+  Image: TImage;
+begin
+  Nodes := 0;
+  Pixels := 0;
+  Largest := 0;
+  Images := 0;
+  for Index := 0 to High(AllResources) do
+    with AllResources[Index] do
+    begin
+      Node := FDocument;
+      while Node <> nil do
+      begin
+        Inc(Nodes);
+        Node := Node.NextInShadowIncludingTree(FDocument);
+      end;
+      for Item := 0 to High(FElementImages) + Length(FUrlImages) do
+      begin
+        if Item <= High(FElementImages) then
+          Image := FElementImages[Item].Image
+        else
+          Image := FUrlImages[Item - Length(FElementImages)].Image;
+        if Image = nil then
+          Continue;
+        Inc(Images);
+        Inc(Pixels, Int64(Image.Width) * Image.Height * 4);
+        if Int64(Image.Width) * Image.Height * 4 > Largest then
+          Largest := Int64(Image.Width) * Image.Height * 4;
+      end;
+    end;
+  Result := 'documents ' + IntToStr(Length(AllResources)) + ', nodes ' + IntToStr(Nodes) + ', images ' +
+    IntToStr(Images) + ' holding ' + IntToStr(Pixels div 1024) + ' kB of pixels (largest ' +
+    IntToStr(Largest div 1024) + ' kB)';
+end;
 
 function DocumentResourcesOf(Document: TDocument): TDocumentResources;
 var

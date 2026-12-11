@@ -60,6 +60,7 @@ type
     { Sample the page thread's stack every millisecond and print where
       the time went. }
     Profile: Boolean;
+    HeapProfile: Boolean;
     { Moves of the pointer down the viewport once quiet (hover). }
     HoverMoves: Integer;
     { What a user does once the page is quiet (after -e), each step when
@@ -120,6 +121,7 @@ uses
   Js.Engine,
   Js.Values,
   Js.Functions,
+  WebBrowse.HeapProfiler,
   Web.Script.Layout,
   Web.Layout.AnimationEvents,
   Web.Dom,
@@ -677,6 +679,7 @@ begin
       [Context.Engine.HeapBytes div 1024]));
     Write(Context.Engine.Runtime.Heap.Census(25));
     WriteLn(CodeCensus(Context.Engine.Runtime.Heap));
+    WriteLn(ResourceMemoryReport);
   end;
 end;
 
@@ -1254,7 +1257,11 @@ begin
   try
     if Options.Profile then
       StartProfiler(1000);
+    if Options.HeapProfile then
+      StartHeapProfiler;
     Result := Session.Run;
+    if Options.HeapProfile then
+      StopHeapProfiler(40);
     if Options.Profile then
       StopProfiler(40);
   finally
