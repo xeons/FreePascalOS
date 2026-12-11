@@ -70,6 +70,10 @@ procedure FillSpan(const Canvas: TCanvas; Y, Left, Right: LongInt; Color: TColor
 
 procedure DrawPixel(const Canvas: TCanvas; X, Y: LongInt; Color: TColor);
 procedure FillRectangle(const Canvas: TCanvas; const Rectangle: TRectangle; Color: TColor);
+{ Rectangle's pixels set to Color, its alpha too, with no blending:
+  the translucent ground of a window whose pixels carry alpha
+  (WindowSurfaceAlpha), which what is drawn after blends over. }
+procedure ReplaceRectangle(const Canvas: TCanvas; const Rectangle: TRectangle; Color: TColor);
 { A one pixel frame just inside Rectangle. }
 procedure DrawRectangleOutline(const Canvas: TCanvas; const Rectangle: TRectangle; Color: TColor);
 procedure DrawHorizontalLine(const Canvas: TCanvas; Left, Right, Y: LongInt; Color: TColor);
@@ -165,6 +169,29 @@ begin
     Exit;
   for Y := Target.Top to Target.Bottom - 1 do
     FillSpan(Canvas, Y, Target.Left, Target.Right, Color);
+end;
+
+procedure ReplaceRectangle(const Canvas: TCanvas; const Rectangle: TRectangle; Color: TColor);
+var
+  Target: TRectangle;
+  Piece: TRectangle;
+  Index: LongInt;
+  Row: LongInt;
+  Column: LongInt;
+  Line: PLongWord;
+begin
+  Target := OffsetRectangle(Rectangle, Canvas.OriginX, Canvas.OriginY);
+  for Index := 0 to Canvas.Clip.Count - 1 do
+  begin
+    if not IntersectRectangles(Target, Canvas.Clip.Rectangles[Index], Piece) then
+      Continue;
+    for Row := Piece.Top to Piece.Bottom - 1 do
+    begin
+      Line := SurfaceLine(Canvas.Surface, Row);
+      for Column := Piece.Left to Piece.Right - 1 do
+        Line[Column] := Color;
+    end;
+  end;
 end;
 
 procedure DrawHorizontalLine(const Canvas: TCanvas; Left, Right, Y: LongInt; Color: TColor);

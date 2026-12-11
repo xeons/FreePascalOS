@@ -847,6 +847,11 @@ const
   { A minimize button on a window whose borders do not drag (a fixed
     size dialog that may still go to the taskbar). }
   WindowMinimizable = $400;
+  { The window's own pixels carry alpha (straight, as everything drawn
+    here): what it leaves translucent shows the windows behind it, as
+    a glass frame does (the Start menu's). Without it the pixels are
+    copied as they are and their alpha is ignored. }
+  WindowSurfaceAlpha = $800;
   { The flags RequestSetWindowFlags may change after the window is
     made; the frame's own (framed, resizable, pop-up shape, desktop)
     are given once. }

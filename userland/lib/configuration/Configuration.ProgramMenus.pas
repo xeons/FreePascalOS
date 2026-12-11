@@ -41,7 +41,9 @@
   Configuration.ProgramMenuStore). A program calls NoteOpened when it
   opens a document (the file manager a folder, the browser a page), and
   SetProgramTasks once, at start; the shell pins, unpins and forgets
-  items. Program names that are not settings names are ignored.
+  items. NoteOpenedHere is all a program needs to report a document:
+  it then appears in its button's menu on the taskbar and in its
+  recent item list in the Start menu. Program names that are not settings names are ignored.
 }
 unit Configuration.ProgramMenus;
 
@@ -76,6 +78,9 @@ procedure PinItem(const ProgramName: string; const Item: TProgramMenuItem);
 procedure UnpinItem(const ProgramName, Target: string);
 { Takes Target off the recent and frequent lists. }
 procedure ForgetItem(const ProgramName, Target: string);
+{ Everything opened lately by any program, the latest first (the Start
+  menu's Recent Items). }
+function RecentDocuments: TRecentDocuments;
 
 implementation
 
@@ -190,6 +195,18 @@ begin
   Store := OpenSettings;
   try
     ChangePinnedIn(Store, ProgramName, ProgramMenuItem(Target, ''), False);
+  finally
+    Store.Free;
+  end;
+end;
+
+function RecentDocuments: TRecentDocuments;
+var
+  Store: TSettings;
+begin
+  Store := OpenSettings;
+  try
+    Result := RecentDocumentsIn(Store);
   finally
     Store.Free;
   end;

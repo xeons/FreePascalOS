@@ -29,6 +29,12 @@
   executable, the lists Recent, Frequent, Pinned and Tasks
   (Configuration.ProgramMenuLists). Program names that are not settings
   names are ignored.
+
+  Everything opened lately, whatever opened it, is also kept in one list
+  (RecentDocuments/Items, at most MostRecentDocuments: the Start menu's
+  Recent Items). Nothing is kept while the user has turned the keeping
+  of recent items off (StartMenu/StoreRecentItems = false, the Start
+  menu's privacy setting).
 }
 unit Configuration.ProgramMenuStore;
 
@@ -46,6 +52,15 @@ const
   ProgramMenusGroup = 'ProgramMenus';
   MostRecent = 15;
   MostFrequent = 15;
+  MostRecentDocuments = 30;
+  { The Start menu's privacy setting: whether recent items are kept. }
+  StoreRecentItemsPath = 'StartMenu/StoreRecentItems';
+  RecentDocumentsPath = 'RecentDocuments/Items';
+
+{ Whether recent items are kept at all (the user may turn it off). }
+function RecentItemsKeptIn(Store: TSettings): Boolean;
+{ Everything opened lately, the latest first. }
+function RecentDocumentsIn(Store: TSettings): TRecentDocuments;
 
 { Target was opened by ProgramName (first in Recent, counted in Frequent). }
 procedure NoteOpenedIn(Store: TSettings; const ProgramName, Target, Title: string);
@@ -81,15 +96,29 @@ begin
   Store.WriteList(ListPath(ProgramName, List), EncodeMenuItems(Items));
 end;
 
+function RecentItemsKeptIn(Store: TSettings): Boolean;
+begin
+  Result := Store.ReadBoolean(StoreRecentItemsPath, True);
+end;
+
+function RecentDocumentsIn(Store: TSettings): TRecentDocuments;
+begin
+  Result := DecodeRecentDocuments(Store.ReadList(RecentDocumentsPath, nil));
+end;
+
 procedure NoteOpenedIn(Store: TSettings; const ProgramName, Target, Title: string);
 var
   Item: TProgramMenuItem;
   Recent: TProgramMenuItems;
   Frequent: TProgramMenuItems;
+  Documents: TRecentDocuments;
 begin
-  if not IsSettingsName(ProgramName) or (Target = '') then
+  if not IsSettingsName(ProgramName) or (Target = '') or not RecentItemsKeptIn(Store) then
     Exit;
   Item := ProgramMenuItem(Target, Title);
+  Documents := RecentDocumentsIn(Store);
+  PutDocumentFirst(Documents, ProgramName, Item, MostRecentDocuments);
+  Store.WriteList(RecentDocumentsPath, EncodeRecentDocuments(Documents));
   Recent := ReadItems(Store, ProgramName, 'Recent');
   Frequent := ReadItems(Store, ProgramName, 'Frequent');
   PutFirst(Recent, Item, MostRecent);
@@ -157,6 +186,7 @@ end;
 procedure ForgetItemIn(Store: TSettings; const ProgramName, Target: string);
 var
   Items: TProgramMenuItems;
+  Documents: TRecentDocuments;
 begin
   if not IsSettingsName(ProgramName) then
     Exit;
@@ -166,6 +196,9 @@ begin
   Items := ReadItems(Store, ProgramName, 'Frequent');
   RemoveTarget(Items, Target);
   WriteItems(Store, ProgramName, 'Frequent', Items);
+  Documents := RecentDocumentsIn(Store);
+  RemoveDocument(Documents, Target);
+  Store.WriteList(RecentDocumentsPath, EncodeRecentDocuments(Documents));
 end;
 
 end.
