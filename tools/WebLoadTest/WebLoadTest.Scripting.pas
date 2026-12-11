@@ -302,7 +302,8 @@ end;
 
 { Module scripts and import maps: a module served as text/plain fires
   error; one that throws is reported, then fires load, and the load event
-  waits for it; an import map's integrity entry blocks a module whose
+  waits for it; one whose top-level await never settles fires load and
+  does not hold the document's; an import map's integrity entry blocks a module whose
   bytes differ; a later map does not change a specifier already resolved. }
 procedure CheckModuleScriptEvents;
 var
@@ -335,12 +336,15 @@ begin
       ' "integrity": {"/bad.js": "sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="}}</script>' +
       '<script type="module" src="/plain.js" onerror="log.push(''plain error'')" onload="log.push(''plain load'')"></script>' +
       '<script type="module" src="/throws.js" onerror="log.push(''throws error'')" onload="log.push(''throws load'')">' +
-      '</script><script type="module">import "lib"; log.push("inline");</script>');
+      '</script><script type="module">import "lib"; log.push("inline");</script>' +
+      '<script type="module" src="/hang.js" onload="log.push(''hang load'')"></script>');
     Environment.Site.AddRoute('s.test/plain.js', 200, 'Content-Type: text/plain', 'log.push("plain ran");');
     Environment.Site.AddRoute('s.test/throws.js', 200, 'Content-Type: text/javascript',
       'import "lib"; log.push("throws ran"); throw new Error("x");');
     Environment.Site.AddRoute('s.test/lib.js', 200, 'Content-Type: text/javascript', 'export const word = "lib";');
     Environment.Site.AddRoute('s.test/bad.js', 200, 'Content-Type: text/javascript', 'export const word = "bad";');
+    Environment.Site.AddRoute('s.test/hang.js', 200, 'Content-Type: text/javascript',
+      'log.push("hang ran"); await new Promise(function () {});');
     Environment.Site.AddRoute('s.test/other.js', 200, 'Content-Type: text/javascript', 'export const word = "other";');
     Navigable.NavigateTo('https://s.test/page.html');
     Environment.RunUntil(@Conditions.Done, 10000);
@@ -352,7 +356,8 @@ begin
       (Pos('throws ran', Text) > 0) and (Pos('throws ran', Text) < Pos('onerror', Text)) and
       (Pos('onerror', Text) < Pos('throws load', Text)) and (Pos('inline', Text) > 0) and
       (Pos('window load|bad TypeError|lib lib|done', Text) > 0) and
-      (Pos('window load', Text) > Pos('throws load', Text)),
+      (Pos('window load', Text) > Pos('throws load', Text)) and (Pos('hang load', Text) > 0) and
+      (Pos('window load', Text) > Pos('hang load', Text)),
       'module scripts: MIME check, events after the graph ran, import map integrity and resolved set (' + Text +
       ' ' + Trim(Conditions.Console) + ')');
   finally

@@ -989,13 +989,14 @@ whitespace-typed import map is none (error, or ignored);
 the JSON read with the engine's JSON.parse; an inline module's
 specifiers, scope matching and import.meta.url use the document's base
 URL when it ran, kept per module key; `TJsEngine.StartModule` gives
-the evaluation's promise and the platform's `onModuleScriptSettled`
-fires the element's events from it (the document's load event waits
-for them): error when the graph could not be
-fetched, else load for an external script after it ran, with a parse
-or resolution error or a throw reported at the window first; a top-level
-await that never settles holds the load event, where the standard fires
-load once evaluation started) and a fetcher
+the evaluation's promise and a Started promise (settled once the graph
+loaded and evaluation began, as HTML has it: a top-level await does not
+hold it), and the platform's `onModuleScriptSettled` fires the
+element's events from them (the document's load event waits for them):
+error when the graph could not be fetched, else load for an external
+script once it started, with a parse or resolution error or a throw
+before any await reported at the window first; a later throw is
+reported when the evaluation rejects) and a fetcher
 that asks the loader (`TScriptScheduler.FetchScript`: CORS, UTF-8, a
 JavaScript or JSON MIME type, the map's integrity, the importing
 module as referrer and the referrerpolicy of the graph's script

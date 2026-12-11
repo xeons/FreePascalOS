@@ -932,8 +932,8 @@ end;
 procedure TContextModules.Run(const Source, Url, Nonce: string; Element: TElement);
 var
   Key: string;
-  Evaluation: TJsValue;
-  Handle: Integer;
+  Evaluation, Started: TJsValue;
+  Handle, StartedHandle: Integer;
 begin
   Key := Url;
   if Key = '' then
@@ -952,19 +952,22 @@ begin
   try
     SetPhaseDetail(Key);
     try
-      Evaluation := FContext.Engine.StartModule(Source, Key);
+      Evaluation := FContext.Engine.StartModule(Source, Key, Started);
       Handle := FContext.Engine.Protect(Evaluation);
+      StartedHandle := FContext.Engine.Protect(Started);
       try
-        { The document's load event waits for the graph to load and run
-          (the platform's natives.moduleScriptSettled ends the delay). }
+        { The document's load event waits until the graph loaded and the
+          module's evaluation started (not for a top-level await; the
+          platform's natives.moduleScriptSettled ends the delay). }
         TDocumentLoader(FLoader).DelayLoad;
         if not FContext.CallPlatform('onModuleScriptSettled', [FContext.WrapNode(Element), Evaluation,
-          JsBoolean(Url <> '')]) then
+          JsBoolean(Url <> ''), Started]) then
         begin
           TDocumentLoader(FLoader).UndelayLoad;
           FContext.Console('warn', 'module script events are not available');
         end;
       finally
+        FContext.Engine.Unprotect(StartedHandle);
         FContext.Engine.Unprotect(Handle);
       end;
     except

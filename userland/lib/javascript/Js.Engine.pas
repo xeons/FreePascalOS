@@ -295,7 +295,11 @@ type
     { The same, but never raising: the promise of the evaluation, rejected
       with the syntax error when Source does not parse (a host settles
       its script's events from it). }
-    function StartModule(const Source, Key: string): TJsValue;
+    function StartModule(const Source, Key: string): TJsValue; overload;
+    { The same; Started settles once the evaluation started (the graph
+      loaded and the module's synchronous part ran), rejected when it
+      could not; a top-level await does not hold it. }
+    function StartModule(const Source, Key: string; out Started: TJsValue): TJsValue; overload;
     { import(Specifier) as from the module ReferrerKey: a promise for the
       namespace (settled by RunJobs once the graph is fetched). }
     function ImportModule(const Specifier: string; const ReferrerKey: string = ''): TJsValue;
@@ -974,21 +978,35 @@ end;
 
 function TJsEngine.StartModule(const Source, Key: string): TJsValue;
 var
-  Handle: Integer;
+  Started: TJsValue;
+begin
+  Result := StartModule(Source, Key, Started);
+end;
+
+function TJsEngine.StartModule(const Source, Key: string; out Started: TJsValue): TJsValue;
+var
+  Handle, StartedHandle: Integer;
   Promise: TJsPromise;
+  Error: TJsValue;
 begin
   CheckEnterable;
-  Result := ModuleLoaderOf(FRealm).EvaluateSource(Source, Key);
+  Result := ModuleLoaderOf(FRealm).EvaluateSource(Source, Key, Started);
   if Result = JsException then
   begin
+    Error := FRuntime.TakeException;
     Promise := NewPromise(FRealm);
-    RejectPromise(FRealm, Promise, FRuntime.TakeException);
+    RejectPromise(FRealm, Promise, Error);
     Result := JsObjectValue(Promise);
+    Promise := NewPromise(FRealm);
+    RejectPromise(FRealm, Promise, Error);
+    Started := JsObjectValue(Promise);
   end;
   Handle := Protect(Result);
+  StartedHandle := Protect(Started);
   try
     RunJobs;
   finally
+    Unprotect(StartedHandle);
     Unprotect(Handle);
   end;
 end;

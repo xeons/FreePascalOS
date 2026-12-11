@@ -251,24 +251,34 @@
         { promise: promise, reason: reason }));
     });
   };
-  // A module script's evaluation settled (HTML: execute the script
-  // element): a graph that could not be fetched fires error at the
-  // element; a parse or resolution error, or a throw while it ran, is
-  // reported at the window, then an external script fires load, as one
-  // that ran.
-  natives.onModuleScriptSettled = function (element, evaluation, external) {
-    function finished() {
-      if (external) internal.fire(element, new Event("load"));
-      natives.moduleScriptSettled();
-    }
-    evaluation.then(finished, function (error) {
+  // A module script's events (HTML: execute the script element): a
+  // graph that could not be fetched fires error at the element; a parse
+  // or resolution error, or a throw, is reported at the window; an
+  // external script fires load once Started settles, which is when the
+  // graph loaded and evaluation began (a top-level await does not hold
+  // the script's load event nor the document's).
+  natives.onModuleScriptSettled = function (element, evaluation, external, started) {
+    let failedToFetch = false;
+    // A throw (now or after an await) is reported when the evaluation
+    // rejects; this reaction comes before Started's.
+    evaluation.then(undefined, function (error) {
       if (error instanceof TypeError && /^cannot load /.test(error.message)) {
-        internal.fire(element, new Event("error"));
-        natives.moduleScriptSettled();
+        failedToFetch = true;
         return;
       }
       natives.reportError(error);
-      finished();
+    });
+    started.then(function () {
+      if (external) internal.fire(element, new Event("load"));
+      natives.moduleScriptSettled();
+    }, function () {
+      // The graph did not load (error), or did not parse or link, or
+      // threw before any await (reported above, then load).
+      Promise.resolve().then(function () {
+        if (failedToFetch) internal.fire(element, new Event("error"));
+        else if (external) internal.fire(element, new Event("load"));
+        natives.moduleScriptSettled();
+      });
     });
     return true;
   };
