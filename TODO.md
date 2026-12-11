@@ -1917,8 +1917,18 @@ cortex-a72` (see "The AArch64 port" in docs/Architecture.md).
       (19 s of script and 1 GB down to 3 s and 570 MB on the host)
 - [x] [[IsHTMLDDA]] (document.all; test262's $262.IsHTMLDDA)
 - [ ] Smaller syntax tree nodes (144 bytes each; the eager part of a bundle is a million of them)
-- [ ] Source text kept as Latin-1 when it is (TJsSource holds UTF-16: 22 MB for an 11 MB bundle)
-- [ ] A growth factor below 2 for big heaps (a 200 MB page heap peaks near 400 MB before collecting)
+- [x] Source text kept in one byte per unit when mostly Latin-1 (the rare wider units apart; a lazy
+      function lexed from a window of its own text): the shop page's sources 38.2 to 19.5 MB
+- [x] A growth factor below 2 for big heaps (one and a half past 128 MiB): the shop page's script
+      heap peak 358 to 237 MB, the process's 995 to 805 MB
+- [x] Property caches made when a function first runs (half of them were never-called functions'):
+      the shop page's TJsCode 39.6 to 35.1 MB
+- [ ] TJsCode is still about 560 bytes a function on big pages (britannica.com: 104 MB in 151 000):
+      the 160-byte instance (rarely used fields apart), instruction words, 12-byte line entries.
+      The shop page (webbrowse -m -v, `CodeCensus`): 62 400 functions, 16 300 not compiled yet and
+      only 11 500 ever run; instances 10.2 MB, instructions 12.9, caches 6.9, lines 3.1, constants
+      1.5 (and a heap block with its header per dynamic array, not counted): the 35 000 compiled and
+      never run are the larger part
 - [ ] Incremental or generational marking (needs a write barrier on reference stores)
 - [x] Polymorphic inline caches (four shapes per site)
 - [ ] Fused instructions for more cases; deeper prototype chains in the inline caches
@@ -2181,9 +2191,9 @@ Part 1 (encodings, HTML parsing, DOM):
 - [x] Encoding Standard: labels, streaming UTF-8 / UTF-16LE/BE / single-byte /
       x-user-defined / replacement decoders, BOM sniff, meta prescan, HTML
       encoding sniffing, UTF-8 encoder, UTF-16 offset helpers
-- [ ] Decoders (and encoders) for the multi-byte CJK encodings: GBK, gb18030,
-      Big5, EUC-JP, ISO-2022-JP, Shift_JIS, EUC-KR (labels recognized, read as
-      windows-1252 for now); single-byte encoders for form submission
+- [x] Decoders and encoders for the multi-byte CJK encodings (GBK, gb18030,
+      Big5, EUC-JP, ISO-2022-JP, Shift_JIS, EUC-KR) and single-byte
+      encoders: form submission and URL queries in the document's encoding
 - [x] HTML tokenizer (all states, all 2231 named references, error codes),
       streaming in any pieces
 - [x] Tree construction: all insertion modes, adoption agency, foster
@@ -2194,7 +2204,7 @@ Part 1 (encodings, HTML parsing, DOM):
       modes are implemented)
 - [x] Declarative shadow roots (`<template shadowrootmode>`) and shadow trees
       in the DOM (slots, retargeting, composed events)
-- [ ] Form owners of form-associated elements (the parser's form pointer)
+- [x] Form owners of form-associated elements (the parser's form pointer, the form attribute)
 - [x] DOM core: nodes, mutation algorithms with validity checks, Attr nodes,
       ids, live NodeList/HTMLCollection, DOMTokenList, NamedNodeMap, cloning,
       comparison, namespaces, observer hooks, lifetime (references and
@@ -2268,7 +2278,7 @@ Part 2 (style, layout, painting):
 - [ ] Web Animations: composite add and accumulate, replaced animations
       removed automatically; @keyframes and @font-face in shadow tree
       sheets
-- [ ] Inline boxes split around blocks, relative inline boxes,
+- [ ] Inline boxes split around blocks,
       perspective and preserve-3d, filters, blend modes, clip-path,
       border-image, conic gradients, blurred text shadows
 - [x] Scrollbars (the web view's: theme bars for the viewport, thin bars in
@@ -2311,9 +2321,16 @@ Part 2 (style, layout, painting):
 - [x] The paint image cache checksums every source image on every
       display list rebuild: images carry a serial and a pixel generation
       that canvases and video frames bump
-- [ ] CSSRule.cssText serialized afresh on every read (10% of the shop
-      page's time under its obfuscated script reading every rule): keep
-      it until the rule or its declarations change
+- [x] CSSRule.cssText serialized afresh on every read: a style rule
+      keeps it until its declarations or selectors change, a selector
+      list its text (serializing 6% of the shop page's samples to 1%)
+- [ ] The shop's product page still runs its content process out of
+      memory in the 2 GB guest (commit limit 510 MiB): new frames start
+      without scripts at 279 MiB (script heap 232), frames stop
+      navigating at 371, then EOutOfMemory in a script and status 217.
+      On the host the process peaks at 770 MB (995 before the script
+      heap work), about 250 MB of it outside the script heap (93
+      frames' documents, styles, layout, images)
 - [ ] A saved copy of the shop page with its external scripts removed is
       still restyled about 200 times in its first five seconds (1.6 s of
       style, up to 130 ms a time): find what keeps marking it
@@ -2365,19 +2382,25 @@ Part 2, loading side (event loop, fetch, loading, navigation):
       connections in the process, the browser's network service in a
       browser; mixed content, HSTS and CSP connect-src applied)
 - [ ] WebSocket in workers; WebSocketStream
-- [ ] Subresource Integrity (stored on requests now)
+- [x] Subresource Integrity: scripts, style sheets and fetch() (bodies
+      held until checked; opaque responses fail)
 - [x] history.pushState/replaceState (TNavigable.ChangeUrlFromScript)
 - [ ] bfcache; popstate's state object across documents
 - [x] Form submission from the web view (GET and POST, urlencoded)
 - [x] iframes and nested navigables (child navigables, joint session history)
-- [ ] multipart/form-data
-- [ ] Animated images (only the first frame goes to the sink); decoding
-      images progressively as they arrive
-- [ ] ORB (opaque response blocking) for no-cors responses; blob: URLs
+- [x] multipart/form-data and text/plain form submission, POST from
+      form.submit(), the form's encoding (accept-charset), Body.formData()
+      of multipart bodies
+- [x] Animated images decoded as whole frames for the sink, with
+      AnimationFrameAt for painters (the web view draws them)
+- [ ] Decoding images progressively as they arrive
+- [x] blob: URLs for every fetch (the process's blob URL store)
+- [x] ORB for no-cors responses, by MIME type and nosniff
+- [ ] ORB's body sniffing (JSON and HTML served as other types)
 - [ ] Lazy @font-face loading driven by layout (`TFontLoader.LoadFace`
       exists; fonts load eagerly by default)
-- [ ] The preload scanner sees only bytes that arrive while the parser
-      waits; the parser's own unparsed input is not scanned
+- [x] The preload scanner scans the parser's unparsed input each time it
+      pauses (written text included), then the bytes arriving meanwhile
 
 Script bindings (`Web.Bindings*`, `Web.Script*`):
 - [x] WebIDL files and `make-bindings.py`: interfaces, mixins, partials,
@@ -2403,23 +2426,38 @@ Script bindings (`Web.Bindings*`, `Web.Script*`):
 - [x] Selectors through the style system's element adapter (hover, focus
       states shared)
 - [x] Module scripts through the loader (resolver and fetcher per context)
-- [ ] Import maps (bare specifiers fail)
+- [x] Import maps (imports, scopes, prefixes; HTMLScriptElement.supports)
+- [ ] Import maps left (WPT import-maps 83/168): the resolved module set
+      (a later map must not change specifiers already resolved), the
+      integrity section, maps of documents written into about:blank
+      frames with a <base>, URL-like keys mapped to bare specifiers
 - [x] The event loop's side of `TScriptEnvironment` (Web.Script.PageScripting:
       timers, navigation, history, prompts, cookies, viewport) and the
       loader's `TScriptExecutor`; host test with a scripted page
-- [ ] ErrorEvent and window.onerror for reported exceptions;
-      unhandledrejection
+- [x] ErrorEvent and window.onerror for reported exceptions;
+      unhandledrejection (PromiseRejectionEvent)
+- [ ] rejectionhandled; unhandledrejection skipping a promise handled
+      before its task runs (needs the engine to say)
 - [ ] document.open() replacing a loaded document; document.write from
       timers after loading (refused with NotSupportedError today)
-- [ ] Event handler scope (form and document in the scope chain: needs the
-      with statement or an environment hook in libjavascript), onerror's
-      five arguments, body/frameset handlers forwarding to the window
+- [x] Event handler scope: the element, its form owner and the document in
+      the scope chain (with statements, Web.Bindings.EventHandlers)
+- [ ] onerror's five arguments, body/frameset handlers forwarding to the
+      window (check what is left)
+- [ ] A form element's named access (form.q for <input name=q>, also seen
+      through a handler's scope)
 - [x] getComputedStyle from the style system; layout answers (offset*,
       client*, scroll*, getBoundingClientRect, elementFromPoint) through
       `TScriptLayout`
 - [x] Focus tracking (document.activeElement, Web.Dom.Focus's focusing
       steps from script and the input code)
-- [ ] AbortSignal for addEventListener's signal option
+- [x] AbortSignal for addEventListener's signal option (platform/50-fetch.js)
+- [x] The user's wheel and keys do not scroll a viewport whose overflow is
+      hidden (body { position: fixed; overflow: hidden } under a consent
+      dialog)
+- [ ] CNN's consent dialog: its dim overlay stopped partway down the
+      viewport (not reproduced with a page of its own; check on cnn.com in
+      QEMU now that the page underneath no longer scrolls)
 - [x] Typed arrays: TextEncoder.encode gives a Uint8Array (checked in the
       browser)
 - [x] Platform scripts (built-in JavaScript over natives): Performance,
@@ -2468,15 +2506,46 @@ Script bindings (`Web.Bindings*`, `Web.Script*`):
       limit new frames start without scripts, past half they navigate no
       more; the script heap collects a quarter of the way to its limit.
       Works in the 2 GB and 6 GB guests (120 s, no crash)
-- [ ] Platform interfaces are still installed in every frame realm (0.79
-      MB of script heap per about:blank frame; 0.33 MB without them):
-      install them lazily, on first use of the global name
+- [x] Binding members made per property on first use (`Js.LazyMembers`: a
+      prototype or the global object resolves a missing key from its
+      interface's member table; the interface names likewise): a frame
+      realm's script heap 808 to 545 kB (native functions 1938 to 782,
+      accessor pairs 1310 to 567); britannica.com's script heap peak
+      372 to 271 MB in one run (its ads vary)
+- [ ] Platform scripts still make about 1430 closures per frame realm
+      (224 kB, now the largest part of an about:blank frame): their
+      classes' methods could be made lazily the same way (a class member
+      table per class site of shared code, kept in the code's constants;
+      the prototype keeps the class environment; finishInterface's
+      enumerable flag as a table option: `TJsLazyMemberSet.Enumerable`
+      and `MakeMembersEnumerable` are there for it). Also the 585 native
+      functions of the base JavaScript realm, and a smaller
+      TJsNativeFunction (176 bytes; Method, Data2 and HostData rarely
+      used)
+- [ ] Amazon's product page in the 2 GB guest: images without width or
+      height decoded at most 2048 CSS pixels a side (the photo was 46 MB,
+      all images 90 to 53 MB), font files mapped instead of read (65 MB
+      of CJK and emoji in the heap), getComputedStyle's styles for
+      unstyled elements kept between changes (a fifth of its script time);
+      host heap peak 507 to 429 MB. Still out of memory in the 2 GB
+      guest (status 217), later than before: frames started without
+      scripts at 235 MiB in use (heap 175) instead of 282 (231), and
+      navigated no more at 327 (242) instead of 382 (293). Left: frames with no box or a zero
+      viewport still style, lay out and decode their images
+      (`TDocumentLayout.UpdateFrames`); every frame parses its own
+      content blocking sheet of the specific selectors and builds its own
+      rule index; web fonts are added to the shared library once per
+      frame's sink (`FLoadedFontKeys`); decoded images are never dropped
+      off screen
 - [ ] Compiled code and sources dominate a big page's script heap
       (britannica.com's main page: TJsCode 37 MB, sources 20 MB): compile
       function bodies lazily more often, keep Latin-1 sources in one byte
       per character
 - [ ] britannica.com: the load event often never fires (hundreds of ad
-      fetches still open after 40 s); the document is 1568 px wide at a
+      fetches still open after 40 s; one task of DoubleVerify's script
+      took ten seconds sorting the frames for each lookup by name, fixed:
+      the load event now comes at about 47 s, after 27 s of script, the
+      page thread busy so long that fetch heads are handled seconds late); the document is 1568 px wide at a
       1280 px viewport (`.global-nav-top-bar`'s scrollable overflow; the
       nav categories inside overflow: hidden sliders reach the header's
       scrollWidth); an Amazon ad frame shows its markup's script text
@@ -2508,9 +2577,18 @@ Script bindings (`Web.Bindings*`, `Web.Script*`):
       into src frames)
 - [x] webbrowse: pointer input into src frames (hit tested through
       frames as the web view does; events in the frame's coordinates)
-- [ ] webbrowse: `location` read before a realm's document is attached
-      raises an access violation (seen from `--preload`, which runs at
-      context start)
+- [ ] hCaptcha's demo (2026-12): clicking the checkbox no longer freezes the
+      browser (QEMU, KVM: still responsive), but the challenge never shows:
+      getcaptcha answers with a challenge (its images and challenge.js load),
+      the challenge iframe's container stays at top -10000px and the widget
+      asks getcaptcha again about every second (api, api2, hcaptcha.com).
+      Next: follow the postMessage traffic between the challenge frame and
+      the page (--preload) to see which step the widget takes as a failure
+- [x] webbrowse: `location` read before a realm's document is attached
+      raised an access violation (seen from `--preload`): the location
+      readers take a missing document or navigable as about:blank (not
+      reproduced since; --preload on hCaptcha's demo and on frames made,
+      removed and remade reads every realm's location)
 - [x] hCaptcha's challenge showed no selection on clicked tiles and
       looked translucent: CSS transitions in an iframe's document never
       moved on (only the top-level layout was advanced each frame), so
@@ -2527,10 +2605,10 @@ Script bindings (`Web.Bindings*`, `Web.Script*`):
 - [ ] pokemon.com behind Imperva: the engine's user agent gets the
       challenge page, so the site itself was not compared with Firefox;
       compare it once a person has passed the challenge (the cookie)
-- [ ] Fieldset legends: render the first legend over the top border
-      with a gap in the border (hCaptcha's demo form; laid out as a
-      plain block inside the border now); fieldset's groove border in
-      ButtonBorder drawn darker than Firefox's
+- [x] Fieldset legends: render the first legend over the top border
+      with a gap in the border (hCaptcha's demo form)
+- [ ] Fieldset's groove border in ButtonBorder drawn darker than
+      Firefox's
 - [x] Range/Selection (window/document.getSelection, selectionchange,
       tied to the web view's selection), the CSSOM (document.styleSheets,
       sheets, rules, insertRule appended rules indexed at once,
@@ -2540,8 +2618,7 @@ Script bindings (`Web.Bindings*`, `Web.Script*`):
       [HTMLConstructor], reactions, upgrades, customized built-ins,
       ElementInternals with form-associated custom elements,
       CustomStateSet), the Fullscreen API and the Pointer Lock API
-- [ ] Synchronous XHR, XML parsing (DOMParser's XML types,
-      responseXML), the unhandledrejection event, Selection.modify,
+- [ ] Synchronous XHR, Selection.modify,
       delegatesFocus in the focusing steps
 - [x] DOMParser (text/html), SVGElement/SVGGraphicsElement/SVGSVGElement,
       document.open/write/close outside the parser, Location's setters,
@@ -2549,16 +2626,16 @@ Script bindings (`Web.Bindings*`, `Web.Script*`):
       kept for the engine's events, unhandled rejections on the console
 - [x] Event lifetime: engine events released, not freed (the DuckDuckGo
       crash); events hold only node targets
-- [ ] Pascal exceptions raised inside the interpreter loop (by built-ins)
-      are not turned into JavaScript errors; a stray one unwinds past the
-      script's frames
+- [x] Pascal exceptions raised inside the interpreter loop (by built-ins)
+      become JavaScript errors at the faulting instruction (Run catches
+      them around RunLoop; EJsError throws the original value; webcontent
+      logs the back trace); JavaScriptTest's TestPascalExceptions
 - [x] Brotli and zstd content codings (Accept-Encoding offers gzip,
       deflate, br and zstd)
 - [ ] Google search: the challenge runs (its token equals Firefox's for
       the same inputs) but Google sends this engine to its CAPTCHA page
-- [ ] A cheaper interface object: native accessors keyed by property in
-      libjavascript would let one getter serve every attribute (a window
-      costs about 420 KB of script heap over the bare realm today)
+- [x] A cheaper interface object: members made per property on first use
+      (`Js.LazyMembers`; see above)
 - [x] html5test.co runs to its score (273 of 588; Firefox 547): HTML-like
       comments after white space, images outside the document (pending
       activity keeping their listeners), image natural sizes and
@@ -2628,9 +2705,10 @@ Script bindings (`Web.Bindings*`, `Web.Script*`):
       removes its own iframe), and closed frames' listeners, timers,
       handlers, messages, module results and jobs no longer enter it
       (TJsRealm.CanEnter); frames-closing.js and TestDetachedRealm
-- [ ] crypto.subtle.digest raises a range-check error when the web
-      library is built with -Cr (seen under JS_GC_STRESS with a -Cr -Ct
-      WebScriptTest build; the normal build has no range checks there)
+- [x] crypto.subtle.digest raised a range-check error when the web
+      library was built with -Cr: the SHA compression functions now wrap
+      without range checks; a -Cr -Ct WebScriptTest under JS_GC_STRESS
+      passes, and platform.js checks SHA-1/384/512, empty input and views
 - [ ] Workers left: module workers, push messages and notifications
       (needs a push service), Background Sync, openWindow/focus (need
       notification clicks), WindowClient.navigate resolving to the new
@@ -2689,18 +2767,24 @@ Script bindings (`Web.Bindings*`, `Web.Script*`):
       heights, url() relative to its sheet, floats beside a line's
       content, boxes of a passing style replaced, viewBox-only SVG sizes,
       extra table width to auto columns. Left, largest first:
-  - [ ] Table widths between the columns' minimum and maximum in
+  - [x] Table widths between the columns' minimum and maximum in
         stages (percentage, fixed, then auto columns) as Gecko's
-        guesses do, not every column interpolated at once (Wikipedia's
-        tables wrap at other points)
-  - [ ] Form control intrinsic sizes as Firefox's: text inputs (20
-        characters of the font), selects, textareas (cols and rows),
-        meter and progress, checkboxes 13 against 14 px
-        (reference page replaced-forms)
-  - [ ] A details element with no summary gets HTML's default
+        guesses do, not every column interpolated at once (done:
+        Web.Layout.TableColumns, with percentage columns, merged empty
+        columns and empty tables; css-tables 172 to 197 passing)
+  - [x] Form control intrinsic sizes as Firefox's: text inputs (20
+        characters of the font), textareas (cols and rows), buttons,
+        meter, progress, range, colour, checkboxes 14 px (done: see
+        web-layout.md, "Rendering audit against Firefox")
+  - [ ] Selects as wide as their widest option with Firefox's 18 px
+        arrow at the right edge; list box selects (multiple, size)
+        showing their rows; textareas' scroll bar allowance; file and
+        date inputs as Firefox lays them out
+  - [x] A details element with no summary gets HTML's default
         "Details" summary
-  - [ ] Legacy presentational sizes: `<font size>` steps and `<hr>`
-        (reference page legacy-overflow: 2 to 18 px off)
+  - [x] Legacy presentational sizes: `<font size>` steps and `<hr>`
+        (done: hr's size, noshade and color mapped as Firefox maps
+        them; font sizes 1 to 7 and relative steps already matched)
   - [x] Generic monospace at the medium size is 13 px, as in Firefox
         and Chrome, not 16 (done in libcss: `FamilyIsMonospace`)
   - [ ] Media: a player whose video cannot play keeps the poster's
@@ -2720,9 +2804,7 @@ Script bindings (`Web.Bindings*`, `Web.Script*`):
       normal-flow block-in-inline-*); collapsed borders in dashed,
       dotted, inset and outset styles (drawn solid) and corner ownership;
       vertical writing modes (css-writing-modes, CSS2 floats vertical)
-- [ ] WPT gaps, by size: legacy encoders (GBK, Big5, Shift_JIS,
-      EUC-KR ... for form submission and URLs in legacy-encoded
-      documents; only decoders exist); SubtleCrypto beyond digest
+- [ ] WPT gaps, by size: SubtleCrypto beyond digest
       (generateKey, importKey, sign, encrypt, CryptoKey; libcryptography
       has the primitives for TLS); worker scopes reuse the
       window's interfaces, so errors the window's natives and platform
@@ -2770,16 +2852,14 @@ Script bindings (`Web.Bindings*`, `Web.Script*`):
 - [ ] Web view: drawing a field's selection, dragging the bars of inner
       scroll containers, drag and drop, IME
 - [ ] Web view: lazy images near the viewport, animated images, printing
-- [ ] Browser network service: a renderer that ends tears down its
-      fetches on the single IPC thread (`WebView.ContentIo.EndProcess`
-      frees `Process.Network`, which waits for its fetch threads), and
-      connecting, DNS and handshakes cannot be cancelled, so a crashed
-      renderer can hold up delivery to every other one for up to the
-      connect timeout; move that teardown off the IPC thread
-- [ ] TLS: the record layer has no lock of its own; an HTTP/2 reader
-      thread answering a TLS 1.3 KeyUpdate (or sending an alert) while
-      another thread writes under the HTTP/2 write lock can corrupt that
-      connection
+- [x] Browser network service: a renderer that ends is torn down off
+      the IPC thread (`WebView.ContentTeardown`: its network part, whose
+      fetch threads may sit in a lookup, connect or handshake, and the
+      reaping), so a crashed renderer no longer holds up the others
+- [ ] Cancelling a fetch that is looking a name up, connecting or in a
+      TLS handshake (it runs to its timeout on its thread)
+- [x] TLS: the record layer has a write lock of its own (records, alerts
+      and a KeyUpdate's answer with its key switch); TlsTest.Concurrency
 - [x] Web view: what the Firefox 3.6 chrome needs - session history lists,
       going several entries at once and session restore across processes,
       find with wrap and match count and highlight all, Page Info, context
@@ -2850,10 +2930,12 @@ Script bindings (`Web.Bindings*`, `Web.Script*`):
 - [x] A metric-compatible sans-serif: sans-serif, Arial and Helvetica are
       Liberation Sans (fonts.conf), Times New Roman Liberation Serif,
       Courier New and monospace Liberation Mono
-- [ ] details: the summary's activation behavior in the DOM (a script's
-      summary.click() does nothing; libwebview's ActOnClick toggles on a
-      user's click), and the default summary of a details without one
-- [ ] A NodeIterator moved when the node it rests on is removed
+- [x] details: the summary's activation behavior in the DOM (summary.click()
+      toggles its details; Web.Bindings.HtmlElements)
+- [ ] details: the default summary of a details without one; the toggle
+      event fires at once rather than from a task
+- [x] A NodeIterator moved when the node it rests on is removed (a live
+      Range before the reference node, platform/71-traversal.js)
 - [ ] Parse large scripts off the GUI thread (Wikipedia's 790 KB module
       bundle holds the window about 7 s under TCG, half of it parsing)
 - [x] YouTube's front page renders (logged out: masthead, guide icons, "Try
@@ -2880,24 +2962,29 @@ Script bindings (`Web.Bindings*`, `Web.Script*`):
       display: none and for pseudo-elements
 - [ ] Web Audio (window.AudioContext): YouTube shows its voice search button
       only with it
-- [ ] @font-face in `<style>` sheets: never loaded (only linked sheets reach
-      the font loader through SheetReady; DocumentSheets asks for imports
-      only); needs the loader told when an inline sheet is retired
-      (TFontLoader keeps the rule and sheet) before it can load them
-- [ ] getComputedStyle: display of flex and grid items is not blockified in
-      the computed value (layout blockifies the boxes); top/left/right/bottom
-      of positioned boxes are not resolved to px
-- [ ] filter: drop-shadow() and url() references are not drawn
+- [x] @font-face in `<style>` sheets is loaded (DocumentSheets asks for a
+      sheet with @import or @font-face; the loader hears when an inline
+      sheet or rule is retired: OnSheetObjectRetiring); WebLoadTest's
+      render checks
+- [x] getComputedStyle: display of flex and grid items is blockified in the
+      computed value (Css.StyleCompute, BlockifiesChildren); WebLayoutTest
+- [ ] getComputedStyle: top/left/right/bottom of positioned boxes are not
+      resolved to px
+- [x] filter: drop-shadow()
+- [ ] filter: url() references are not drawn
 - [ ] text-overflow: the start side value, and ellipses in right-to-left
       lines; line clamping over block children (only a clamped box's own
       lines are counted)
 - [ ] A web font's TrueType face looks condensed next to the installed one
       at text sizes (the autohinter's blue zones from Google's Roboto v51
       TTF): seen on YouTube's title when the web face was matched first
-- [ ] Inline style serialization keeps colours as specified (red, not
-      rgb(255, 0, 0)); overflow-x/y computed values (visible becomes auto
-      beside scroll)
-- [ ] innerText skips what is not rendered (script and style text shows up)
+- [x] Inline style serialization of colours matches browsers (keywords as
+      written, lowercased; hex and hsl() as rgb()); checked in WebScriptTest.
+      overflow-x/y computed values: visible becomes auto and clip hidden
+      beside a scrolling axis (Css.StyleCompute)
+- [x] innerText skips what is never rendered (script, style, noscript,
+      template) and gives br as a line break; elements hidden by author CSS
+      (display: none) still count, as innerText does not ask the layout yet
 - [ ] Wikipedia's TOC and menus as with JS (check in the browser)
 - [x] DuckDuckGo: typing in the search box (suggestions from /ac/), Enter,
       the results page (main and html.duckduckgo.com/html/, whose late
@@ -2912,8 +2999,10 @@ Script bindings (`Web.Bindings*`, `Web.Script*`):
       error)
 - [x] Transforms beyond translation (scale, rotate, skew) in painting and
       hit testing; CSS animations and transitions in the web view's frames
-- [ ] Large pages in QEMU need the kernel's growable address-space region
-      table (1024 regions run out on Wikipedia's Linux article)
+- [x] Large pages in QEMU need the kernel's growable address-space region
+      table (1024 regions run out on Wikipedia's Linux article): done by
+      the region tree (65536 regions by default); Wikipedia's Linux article
+      loads and scrolls to its end under a wheel storm in QEMU (KVM, 2 GB)
 - [ ] Interruptible style and layout (a first layout of a long page is one
       piece of work on the GUI thread)
 - [x] Browser process model: pages in content processes (/bin/webcontent),
@@ -2948,7 +3037,7 @@ Script bindings (`Web.Bindings*`, `Web.Script*`):
       PageDown/End, hovering; host loops); webcontent prints
       "webcontent: input failed: ..." with a back trace to look for
 - [ ] Named access on the Window object (an element's id as a global)
-- [ ] Margins of blocks inside an inline box collapse with each other
+- [x] Margins of blocks inside an inline box collapse with each other
 - [x] Web view: range inputs as sliders (pointer and keys), meters and
       progress bars drawn at their values, pointer events with pointer
       capture before the mouse events, mouseenter and mouseleave,

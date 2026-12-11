@@ -202,6 +202,41 @@
       filename: location.filename, lineno: location.lineno, colno: location.colno, error: error });
     return !global.dispatchEvent(event);
   };
+  // PromiseRejectionEvent and "notify about rejected promises" (HTML
+  // 8.1.4.7): TBindingContext.ReportUnhandledRejections hands over each
+  // promise left rejected at a checkpoint; a task fires
+  // unhandledrejection at the global, and a rejection no listener
+  // cancels goes to the console. A promise handled before the task runs
+  // is still reported (the engine does not say), and rejectionhandled
+  // is not fired yet.
+  const rejectionData = new WeakMap();
+  class PromiseRejectionEvent extends Event {
+    constructor(type, eventInitDict) {
+      if (arguments.length < 2) throw new TypeError("PromiseRejectionEvent needs a type and an init dictionary");
+      if (eventInitDict === null || typeof eventInitDict !== "object" || !("promise" in eventInitDict))
+        throw new TypeError("PromiseRejectionEventInit needs a promise");
+      super(type, eventInitDict);
+      const promise = eventInitDict.promise;
+      if (promise === null || (typeof promise !== "object" && typeof promise !== "function"))
+        throw new TypeError("PromiseRejectionEventInit.promise must be an object");
+      rejectionData.set(this, { promise: promise, reason: eventInitDict.reason });
+    }
+    get promise() { return rejectionData.get(this).promise; }
+    get reason() { return rejectionData.get(this).reason; }
+  }
+  internal.finishInterface(PromiseRejectionEvent, "PromiseRejectionEvent");
+  natives.onUnhandledRejection = function (promise, reason) {
+    if (typeof global.dispatchEvent !== "function") {
+      natives.reportUnhandledRejection(reason);
+      return true;
+    }
+    internal.queueTask(function () {
+      const event = new PromiseRejectionEvent("unhandledrejection",
+        { cancelable: true, promise: promise, reason: reason });
+      if (global.dispatchEvent(event)) natives.reportUnhandledRejection(reason);
+    });
+    return true;
+  };
   if (typeof global.reportError !== "function")
     internal.define(global, "reportError", function reportError(e) {
       if (arguments.length === 0) throw new TypeError("reportError needs an argument");

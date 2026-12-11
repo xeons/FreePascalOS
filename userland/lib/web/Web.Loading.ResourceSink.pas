@@ -80,7 +80,10 @@ type
     CurrentUrl: string;
     { The pixels were scaled down from a larger image. }
     Downscaled: Boolean;
-    { The image has more frames (animation), not decoded yet. }
+    { The image is a TAnimatedImage (Image.Frames) of whole frames, each
+      the full picture: a painter shows the frame
+      Web.Loading.ImageAnimations.AnimationFrameAt picks for the time
+      since the image arrived. Its own pixels are the first frame. }
     Animated: Boolean;
   end;
 

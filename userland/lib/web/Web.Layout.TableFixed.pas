@@ -24,8 +24,8 @@
 
 {
   The fixed table layout (CSS 2.2 17.5.2.1, table-layout: fixed with a
-  width that is not auto; an auto width is laid out automatically, as
-  browsers do). A column's width comes from its column element's width,
+  width that is not auto or max-content; those are laid out
+  automatically, as browsers do). A column's width comes from its column element's width,
   else from the cell of the first row in it (a length, or a percentage
   of the table, both with the cell's padding and border; a spanning
   cell is shared out evenly), never from content. Columns that took too
@@ -60,8 +60,14 @@ type
   TColumnWidthKind = (ColumnAuto, ColumnLength, ColumnPercentage);
 
 function UsesFixedLayout(Box: TLayoutBox): Boolean;
+var
+  Width: TCssKeyword;
 begin
-  Result := (Box.Style.Keyword(cpTableLayout) = kwFixed) and not IsAutoValue(Box.Style, cpWidth);
+  if Box.Style.Keyword(cpTableLayout) <> kwFixed then
+    Exit(False);
+  { Every width but auto and max-content (CSS Tables 3, "in fixed mode"). }
+  Width := KeywordOfComputed(Box.Style.Value(cpWidth)^);
+  Result := (Width <> kwAuto) and (Width <> kwMaxContent);
 end;
 
 { The cell of the first row that covers Column; nil when none. }

@@ -75,6 +75,7 @@ type
     function RelativeBackgroundsArrived: Boolean;
     function ImportApplied: Boolean;
     function FrameLoaded: Boolean;
+    function InlineFontsArrived: Boolean;
   end;
 
 var
@@ -90,6 +91,14 @@ function TRenderConditions.FrameLoaded: Boolean;
 begin
   Result := Complete and (Navigable.ChildCount > 0) and (Navigable.Child(0).State = LoadingComplete) and
     (Navigable.Child(0).ActiveDocument <> nil) and (Navigable.Child(0).ActiveDocument.GetElementById('b') <> nil);
+end;
+
+{ The faces of the page's <style> elements (one with an @import, one
+  without) joined the library. }
+function TRenderConditions.InlineFontsArrived: Boolean;
+begin
+  Result := (WebFontLibrary.ResolveFamily('inlineface', False) = 'inlineface') and
+    (WebFontLibrary.ResolveFamily('plainface', False) = 'plainface');
 end;
 
 function TRenderConditions.Complete: Boolean;
@@ -233,10 +242,15 @@ begin
   Environment.Site.AddRoute('r.test/page.html', 200, 'Content-Type: text/html; charset=utf-8',
     '<!DOCTYPE html><html><head><link rel=stylesheet href=r.css><link rel=stylesheet href=css/deep.css>' +
     '<style>@import "imp.css"; #bg { width: 10px; height: 10px; background-image: url(bg.png) } ' +
-    '#near { width: 10px; height: 10px; background-image: url(img/dot.png) }</style>' +
+    '#near { width: 10px; height: 10px; background-image: url(img/dot.png) } ' +
+    '@media screen { @font-face { font-family: Inlineface; src: url(face.ttf) format("truetype") } } ' +
+    '#imono { font-family: Inlineface, sans-serif }</style>' +
+    '<style>@font-face { font-family: Plainface; src: url(face.woff) } #pmono { font-family: Plainface, sans-serif }' +
+    '</style>' +
     '</head><body style="margin:0"><div id=box>x</div><img id=pic src=pic.png><div id=bg></div>' +
     '<div id=near></div><div id=deep></div>' +
     '<p id=imported>i</p><span id=sans>iiii</span> <span id=mono>iiii</span> <span id=wmono>iiii</span>' +
+    ' <span id=imono>iiii</span> <span id=pmono>iiii</span>' +
     '</body></html>');
   Environment.Site.AddRoute('r.test/r.css', 200, 'Content-Type: text/css',
     '#box { width: 123px; height: 45px } span { display: inline-block } ' +
@@ -315,6 +329,14 @@ begin
     Check(MonoWidth > SansWidth + 4, 'render: text measured with the web font (' + FloatToStr(SansWidth) + ' ' +
       FloatToStr(MonoWidth) + ')');
     Check(Abs(WoffWidth - MonoWidth) < 0.01, 'render: the WOFF face measures the same (' + FloatToStr(WoffWidth) + ')');
+    { @font-face in <style> elements (inside @media, and in a sheet
+      without imports) loads as in linked sheets. }
+    Check(Environment.RunUntil(@Conditions.InlineFontsArrived), 'render: the <style> elements'' web fonts load');
+    Layout.Update;
+    Check(Abs(WidthOf(Layout, Document, 'imono', Height) - MonoWidth) < 0.01,
+      'render: text in a <style> sheet''s web font (inside @media)');
+    Check(Abs(WidthOf(Layout, Document, 'pmono', Height) - MonoWidth) < 0.01,
+      'render: text in a <style> sheet''s web font (no imports)');
   finally
     Painter.Free;
     Layout.Free;

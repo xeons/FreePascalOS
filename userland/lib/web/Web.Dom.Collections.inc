@@ -129,16 +129,22 @@ begin
   Result := False;
 end;
 
+function THtmlCollection.TraversalRoot: TNode;
+begin
+  Result := FRoot;
+end;
+
 procedure THtmlCollection.Refresh;
 var
-  Node: TNode;
+  Node, Walked: TNode;
 begin
   if FValid and (FVersion = GlobalDomVersion) then
     Exit;
   FVersion := GlobalDomVersion;
   FValid := True;
   FCount := 0;
-  Node := FRoot.GetFirstChild;
+  Walked := TraversalRoot;
+  Node := Walked.GetFirstChild;
   while Node <> nil do
   begin
     if (Node.FNodeType = NodeTypeElement) and Matches(TElement(Node)) then
@@ -151,7 +157,7 @@ begin
     if ChildrenOnly then
       Node := Node.FNextSibling
     else
-      Node := Node.NextInTree(FRoot);
+      Node := Node.NextInTree(Walked);
   end;
 end;
 

@@ -80,6 +80,7 @@ type
       Flag: TBoxFlag);
     procedure AddMarker(Parent: TLayoutBox; Element: TElement);
     procedure AddControlContent(Box: TLayoutBox; Element: TElement);
+    procedure AddDefaultSummary(Parent: TLayoutBox; Details: TElement);
     procedure FixUpBlockContainer(Box: TLayoutBox);
     procedure FixUpFlexContainer(Box: TLayoutBox);
     procedure FixUpTable(Box: TLayoutBox);
@@ -294,6 +295,38 @@ begin
     Include(Box.Flags, bfNewFormattingContext);
 end;
 
+{ A fieldset's rendered legend (its first legend child, neither floated
+  nor absolutely positioned) is laid out as a block whatever its display
+  (HTML 15.3.12): inline and table-internal displays become block, the
+  inline flex, grid and table ones their block forms. }
+function RenderedLegendDisplay(Element: TElement; Style: TCssComputedStyle; Display: TCssKeyword): TCssKeyword;
+var
+  Parent, Child: TElement;
+begin
+  Result := Display;
+  if not Element.IsHtmlElement(AtomLegend) or (Style.Keyword(cpFloat) <> kwNone) or
+     KeywordIn(Style.Keyword(cpPosition), [kwAbsolute, kwFixed]) then
+    Exit;
+  Parent := Element.ParentElement;
+  if (Parent = nil) or not Parent.IsHtmlElement(AtomFieldset) then
+    Exit;
+  Child := Parent.FirstElementChild;
+  while (Child <> nil) and not Child.IsHtmlElement(AtomLegend) do
+    Child := Child.NextElementSibling;
+  if Child <> Element then
+    Exit;
+  case Display of
+    kwInlineFlex: Result := kwFlex;
+    kwInlineGrid: Result := kwGrid;
+    kwInlineTable: Result := kwTable;
+    kwInlineListItem: Result := kwListItem;
+    kwInline, kwInlineBlock, kwRuby, kwRubyBase, kwRubyText, kwRubyBaseContainer, kwRubyTextContainer,
+    kwTableRowGroup, kwTableHeaderGroup, kwTableFooterGroup, kwTableRow, kwTableCell, kwTableCaption,
+    kwTableColumn, kwTableColumnGroup:
+      Result := kwBlock;
+  end;
+end;
+
 function TBoxTreeBuilder.MakeElementBox(Element: TElement; Style: TCssComputedStyle): TLayoutBox;
 var
   Display: TCssKeyword;
@@ -304,6 +337,7 @@ begin
   Display := DisplayKeyword(Style);
   if KeywordIn(Display, [kwNone, kwContents]) then
     Exit;
+  Display := RenderedLegendDisplay(Element, Style, Display);
   Control := ReplacedControlKind(Element);
   if Control <> ControlNone then
   begin
@@ -502,7 +536,7 @@ begin
     if Element.HasAttributeAtom(AtomValue) then
       Value := Element.AttributeValueOf(AtomValue)
     else if InputType = 'submit' then
-      Value := 'Submit'
+      Value := 'Submit Query'
     else if InputType = 'reset' then
       Value := 'Reset'
     else if InputType = 'file' then
@@ -520,7 +554,7 @@ begin
     if (Index >= 0) and (Index <= High(Options)) then
       Value := Trim(DescendantTextContent(Options[Index]));
     if Box.Style.Keyword(cpAppearance) <> kwNone then
-      Value := Value + ' '#$E2#$96#$BE
+      Value := Value + ' '#$E2#$96#$BE#$C2#$A0
     else if Value = '' then
       Value := ' ';
   end
@@ -658,11 +692,37 @@ begin
     Result := Result.NextSibling;
 end;
 
+{ A details element without a summary child gets HTML's default one:
+  a block with the disclosure triangle and "Details". }
+procedure TBoxTreeBuilder.AddDefaultSummary(Parent: TLayoutBox; Details: TElement);
+const
+  ClosedTriangle = #$E2#$96#$B8' ';
+  OpenTriangle = #$E2#$96#$BE' ';
+var
+  Box: TLayoutBox;
+  Text: TTextBox;
+begin
+  Box := TLayoutBox.Create(bkBlock, nil, AnonymousStyleFor(Parent.Style));
+  Box.Flags := Box.Flags + [bfAnonymous, bfChildrenInline];
+  Text := TTextBox.Create(bkText, nil, Box.Style);
+  Text.Flags := Text.Flags + [bfInlineLevel, bfAnonymous];
+  Text.IsGenerated := True;
+  if Details.HasAttribute('open') then
+    Text.GeneratedText := OpenTriangle + 'Details'
+  else
+    Text.GeneratedText := ClosedTriangle + 'Details';
+  Box.AppendChild(Text);
+  Parent.AppendChild(Box);
+end;
+
 procedure TBoxTreeBuilder.AddChildrenOf(Parent: TLayoutBox; Node: TNode);
 var
   Child: TNode;
   Cursor: TFlatTreeCursor;
 begin
+  if Node.IsElement and TElement(Node).IsHtmlElement(AtomDetails) and (FirstSummaryOf(Node) = nil) and
+     (Parent.Kind = bkBlock) then
+    AddDefaultSummary(Parent, TElement(Node));
   if IsClosedDetails(Node) then
   begin
     Child := FirstSummaryOf(Node);

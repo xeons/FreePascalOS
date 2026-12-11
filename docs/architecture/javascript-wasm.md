@@ -23,6 +23,19 @@ in the int32 range are kept as integers so loops and indexing take
 integer paths. A routine that has thrown returns `JsException`; the
 thrown value waits in the runtime (no Pascal exception per JS throw).
 
+**Pascal exceptions under a script** (a built-in's range check, a host
+callback's fault) are caught where the interpreter loop is entered
+(`TJsInterpreterRealm.Run` around `RunLoop`): the run depth and the
+temporary roots go back to their entry values and the exception is
+thrown to the script at the instruction the topmost frame stands on, so
+its catch and finally blocks see it. An `EJsError` (a host call that let
+a script's exception out) throws the original value again, keeping a
+termination uncatchable; an `EOutOfMemory` goes on to the embedder;
+anything else is an InternalError naming the Pascal class, and
+`Js.Runtime.PascalExceptionReporter` is told first (webcontent prints the
+back trace for scripts/symbolize.py). The guard costs one exception
+frame per entry into the loop (about 5 ns per call from Pascal).
+
 **Strings** (`Js.Strings`) are immutable UTF-16 sequences stored with one
 byte per unit when Latin-1 and two otherwise; concatenations longer than
 40 units make ropes, flattened (iteratively, never recursively) on first
@@ -92,6 +105,21 @@ now). Its bytecode is made on the first call (EnterFrame), by
 parsing the function again from its parameters inside scopes rebuilt
 from the chain, so its identifiers resolve to the same environment hops
 and slots. The closures keep the TJsCode, which is filled in place.
+Only the function's own text is lexed then: the parser and lexer take
+a window of the source (`TJsParser.CreateWindow`), with positions still
+those of the whole source.
+
+**Script sources** (`TJsSource`) keep text that is mostly Latin-1 in
+one byte per unit, the few units beyond Latin-1 apart by position
+(`PlaceholderUnit` in their place, found by binary search); text with
+more of them than a sixth of its length, and the shared built-ins'
+text, stays UTF-16. Slice, UnitAt and Length read it (toString, lazy
+compilation, the callee text of a not-a-function error). The shop
+page's sources went from 38.2 to 19.5 MB of script heap. A function's
+property caches are made when it first runs (`TJsCode.CacheCount`,
+made as the interpreter loads its frame): half of that page's cache
+memory belonged to functions compiled and never called (TJsCode 39.6
+to 35.1 MB).
 
 A chain is a TJsEvalChain cell per scope linked outward, made once per
 scope (`TJsScope.Snapshot`) and shared: by the functions of one scope,
@@ -164,7 +192,10 @@ of a reference into a cell (object slots and elements, environments,
 the built-ins' direct element writes), which is the next step. Weak structures: the atom table, shape transitions,
 WeakMap/WeakSet (ephemerons: values marked to a fixpoint for live keys),
 WeakRef, FinalizationRegistry (cleanup queued as jobs). The next
-collection is due at twice what survived (at least 4 MiB by default),
+collection is due at twice what survived up to 64 MiB, 64 MiB more up
+to 128 MiB and one and a half times it beyond (`GrowthRoom`: the shop
+page's script heap peaked at 358 MB with 180 MB live, 237 MB now; at
+least 4 MiB by default),
 but with a memory limit no later than a quarter of the way from what
 survived to the limit (the garbage between collections is memory the
 rest of the process may not have: on britannica.com this took a content
@@ -189,6 +220,27 @@ frame array (2 MB and 5000 frames by default) belong to the runtime
 when it leaves its last frame, so a page of 300 frame realms commits a
 few stacks rather than one each. 100 about:blank frames went from
 1.36 MB of script heap each (349 MB RSS) to 0.79 MB (212 MB).
+
+**Lazy members** (`Js.LazyMembers`). An embedder's interfaces have
+thousands of members of which a page uses a few. A `TJsMemberTable`
+lists members by name (ASCII, hashed as atoms are, so a key is found
+without making text) and makes one on request; an object made by
+`NewLazyMembersObject` (host class prototypes and the global object
+are) carries tables with a bit per member, flagged
+`ObjectLazyMembers` while any is left. `TJsObject.PrepareKey` makes
+Key's member before the key is looked up in the shape: in the
+internal methods (GetOwnProperty, Get, Set and its walk, Delete,
+DefineData) and in the interpreter's property and global paths; listing
+the keys or preventing extensions makes every member left
+(`MaterializeLazy`), in table order after those made on demand. A
+member is noted made before its table makes it (so what the table
+defines on the object does not make it again) and is made once:
+deleted afterwards it stays deleted. Property caches stay correct
+because a lookup prepares its key on every object of the chain before
+it fills a cache: a member made later cannot hide a cached lookup, so
+making members leaves the prototype epochs alone
+(`TJsRuntime.MakingLazyMembers`). A table may keep cells for an object
+(`AddMemberTable`'s two cells, traced by the object).
 
 **Binary data** (`Js.ArrayBuffers`, `Js.Builtins.ArrayBuffer`,
 `Js.Builtins.TypedArrays`, `Js.Builtins.Atomics`, `Js.Builtins.Base64`):

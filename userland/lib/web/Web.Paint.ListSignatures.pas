@@ -297,6 +297,9 @@ begin
       begin
         Mix(Result, Ord(List.Filters[Item.Index][Index].Kind));
         MixSingle(Result, List.Filters[Item.Index][Index].Amount);
+        MixSingle(Result, List.Filters[Item.Index][Index].OffsetX);
+        MixSingle(Result, List.Filters[Item.Index][Index].OffsetY);
+        Mix(Result, List.Filters[Item.Index][Index].Color);
       end;
     diPushMask, diPushMaskLayer: Mix(Result, QWord(Item.Index));
   end;

@@ -146,6 +146,13 @@ type
     procedure FailJob(Job: TFetchJob; const Reason: string);
     procedure AdoptResponse(Job: TFetchJob; Response: TFetchResponse);
     procedure DeliverResponse(Job: TFetchJob; Response: TFetchResponse);
+    { The consumer hears of the response and the body through these: a
+      request with integrity metadata has them held until its end. }
+    procedure TellResponse(Job: TFetchJob; Response: TFetchResponse);
+    procedure TellBody(Job: TFetchJob; Data: Pointer; Count: PtrUInt);
+    { The held response and body to the consumer if the body matches the
+      metadata; a network error otherwise. False when the job ended. }
+    function ReleaseIntegrityHold(Job: TFetchJob; var Success: Boolean): Boolean;
     procedure DeliverBody(Job: TFetchJob; Data: Pointer; Count: PtrUInt);
     procedure PassBody(Job: TFetchJob; Data: Pointer; Count: PtrUInt);
     procedure FinishJob(Job: TFetchJob; Success: Boolean);
@@ -213,7 +220,10 @@ uses
   Web.Fetch.CspChecks,
   Web.Fetch.ReferrerPolicy,
   Web.Fetch.BlockingHook,
-  Web.Fetch.ServiceWorkerHook;
+  Web.Fetch.ServiceWorkerHook,
+  Web.Fetch.Integrity,
+  Web.Fetch.BlobUrls,
+  Web.Fetch.OpaqueBlocking;
 
 constructor TJobIdData.Create(Id: QWord);
 begin
@@ -480,7 +490,7 @@ begin
   AdoptResponse(Job, Response);
   Job.State := JobReceiving;
   if Job.Consumer <> nil then
-    Job.Consumer.ProcessResponse(Job, Response);
+    TellResponse(Job, Response);
 end;
 
 procedure TFetcher.DeliverBody(Job: TFetchJob; Data: Pointer; Count: PtrUInt);
@@ -501,12 +511,73 @@ end;
 
 { To the consumer, or to the content blocker's body filter, which gets
   the whole body first. }
+procedure TFetcher.TellResponse(Job: TFetchJob; Response: TFetchResponse);
+begin
+  if Job.Consumer = nil then
+    Exit;
+  if (Job.Request.Integrity <> '') and (Response.ResponseType <> ResponseTypeError) then
+  begin
+    Job.IntegrityHeld := True;
+    Job.IntegrityBody := '';
+    Exit;
+  end;
+  Job.Consumer.ProcessResponse(Job, Response);
+end;
+
+procedure TFetcher.TellBody(Job: TFetchJob; Data: Pointer; Count: PtrUInt);
+var
+  Start: SizeInt;
+begin
+  if Job.IntegrityHeld then
+  begin
+    Start := Length(Job.IntegrityBody);
+    SetLength(Job.IntegrityBody, Start + SizeInt(Count));
+    if Count > 0 then
+      Move(Data^, Job.IntegrityBody[Start + 1], Count);
+  end
+  else if Job.Consumer <> nil then
+    Job.Consumer.ProcessBody(Job, Data, Count);
+end;
+
+function TFetcher.ReleaseIntegrityHold(Job: TFetchJob; var Success: Boolean): Boolean;
+var
+  Body: string;
+  Response: TFetchResponse;
+begin
+  Result := True;
+  if not Job.IntegrityHeld then
+    Exit;
+  Job.IntegrityHeld := False;
+  Body := Job.IntegrityBody;
+  Job.IntegrityBody := '';
+  if Job.Consumer = nil then
+    Exit;
+  { SRI needs a body script may read: an opaque response fails. }
+  if Success and (Job.Response.ResponseType <> ResponseTypeOpaque) and
+    BodyMatchesIntegrity(Body, Job.Request.Integrity) then
+  begin
+    Job.Consumer.ProcessResponse(Job, Job.Response);
+    if Job.Active and (Body <> '') and (Job.Consumer <> nil) then
+      Job.Consumer.ProcessBody(Job, PChar(Body), Length(Body));
+  end
+  else
+  begin
+    if Success and (FMonitor <> nil) then
+      FMonitor.FetchFailed(Job, 'the body does not match its integrity metadata');
+    Success := False;
+    Response := TFetchResponse.NetworkError('the body does not match its integrity metadata');
+    AdoptResponse(Job, Response);
+    Job.Consumer.ProcessResponse(Job, Response);
+  end;
+  Result := Job.Active;
+end;
+
 procedure TFetcher.PassBody(Job: TFetchJob; Data: Pointer; Count: PtrUInt);
 begin
   if Job.BodyFilter <> nil then
     TResponseBodyFilter(Job.BodyFilter).Append(Data, Count)
   else if Job.Consumer <> nil then
-    Job.Consumer.ProcessBody(Job, Data, Count);
+    TellBody(Job, Data, Count);
 end;
 
 procedure TFetcher.FlushSniffing(Job: TFetchJob);
@@ -531,7 +602,7 @@ begin
   Job.SniffBuffer := '';
   Job.State := JobReceiving;
   if Job.Consumer <> nil then
-    Job.Consumer.ProcessResponse(Job, Response);
+    TellResponse(Job, Response);
   if Job.Active and (Held <> '') then
     PassBody(Job, PChar(Held), Length(Held));
 end;
@@ -554,10 +625,12 @@ begin
       Filtered := TResponseBodyFilter(Job.BodyFilter).Finish;
     FreeAndNil(Job.BodyFilter);
     if (Filtered <> '') and (Job.Consumer <> nil) then
-      Job.Consumer.ProcessBody(Job, PChar(Filtered), Length(Filtered));
+      TellBody(Job, PChar(Filtered), Length(Filtered));
     if not Job.Active then
       Exit;
   end;
+  if not ReleaseIntegrityHold(Job, Success) then
+    Exit;
   Job.State := JobFinished;
   Job.CurrentHop := 0;
   if FMonitor <> nil then
@@ -644,7 +717,8 @@ begin
       Exit;
     end;
   end;
-  if (Current.Scheme = 'data') or (Current.Scheme = 'about') or (Request.Mode = FetchModeNavigate) or
+  if (Current.Scheme = 'data') or (Current.Scheme = 'about') or (Current.Scheme = 'blob') or
+     (Request.Mode = FetchModeNavigate) or
      SameOrigin(Request.Origin, OriginOfUrl(Current)) and (Request.ResponseTainting = TaintingBasic) then
     SchemeFetch(Job)
   else if Request.Mode = FetchModeNoCors then
@@ -678,7 +752,7 @@ var
   Current: TUrlRecord;
   Response: TFetchResponse;
   DataUrl: TDataUrlResult;
-  Path: string;
+  Path, BlobBytes, BlobType: string;
 begin
   Current := Job.Request.CurrentUrl;
   if Current.Scheme = 'about' then
@@ -699,6 +773,26 @@ begin
     Response.MimeType := ParseMimeType('text/html;charset=utf-8');
     Response.Protocol := 'about';
     CompleteWithBody(Job, Response, AboutHtml);
+  end
+  else if Current.Scheme = 'blob' then
+  begin
+    { The blob URL store (URL.createObjectURL): GET only. }
+    if (Job.Request.Method <> 'GET') or not ResolveBlobUrl(SerializeUrl(Current), BlobBytes, BlobType) then
+    begin
+      FailJob(Job, 'no blob at ' + SerializeUrl(Current));
+      Exit;
+    end;
+    Response := TFetchResponse.Create;
+    Response.ResponseType := ResponseTypeBasic;
+    Response.StatusText := 'OK';
+    Response.Headers.Add('content-length', IntToStr(Length(BlobBytes)));
+    if BlobType <> '' then
+    begin
+      Response.Headers.Add('content-type', BlobType);
+      Response.MimeType := ParseMimeType(BlobType);
+    end;
+    Response.Protocol := 'blob';
+    CompleteWithBody(Job, Response, BlobBytes);
   end
   else if Current.Scheme = 'data' then
   begin
@@ -794,7 +888,7 @@ begin
   begin
     Job.State := JobReceiving;
     if Job.Consumer <> nil then
-      Job.Consumer.ProcessResponse(Job, Job.Response);
+      TellResponse(Job, Job.Response);
   end;
   if Job.Active and (Whole.Body <> '') then
     DeliverBody(Job, PChar(Whole.Body), Length(Whole.Body));
@@ -925,7 +1019,7 @@ begin
     Job.State := JobReceiving;
     Job.Response.ComputedEssence := MimeEssence(Job.Response.MimeType);
     if Job.Consumer <> nil then
-      Job.Consumer.ProcessResponse(Job, Job.Response);
+      TellResponse(Job, Job.Response);
     if not Job.Active then
       Exit;
   end;
@@ -1353,6 +1447,13 @@ begin
     FailJob(Job, 'blocked by nosniff: ' + Essence + ' for a ' + DestinationName(Request.Destination));
     Exit;
   end;
+  if (Response.ResponseType = ResponseTypeOpaque) and
+    OpaqueResponseBlocked(Essence, NoSniff, Response.Status, Request.Destination) then
+  begin
+    Response.Free;
+    FailJob(Job, 'blocked by ORB: ' + Essence + ' for a ' + DestinationName(Request.Destination));
+    Exit;
+  end;
   AdoptResponse(Job, Response);
   if Request.SniffContent and (Response.Status <> 204) and (Response.Status <> 304) and
      SniffingCanChange(Essence, NoSniff, IsApacheBugContentType(Response.Headers.Value('content-type'))) then
@@ -1362,7 +1463,7 @@ begin
     Response.ComputedEssence := Essence;
     Job.State := JobReceiving;
     if Job.Consumer <> nil then
-      Job.Consumer.ProcessResponse(Job, Response);
+      TellResponse(Job, Response);
   end;
 end;
 

@@ -49,6 +49,7 @@ unit Web.Dom.FormControls;
 interface
 
 uses
+  Classes,
   SysUtils,
   Web.Atoms,
   Web.Namespaces,
@@ -76,6 +77,14 @@ type
     { The user's text in a number, date or time field (HasEditText). }
     EditText: string;
     HasEditText: Boolean;
+    { The form the parser's form element pointer associated the control
+      with, when that form is not one of its ancestors. Not a reference
+      (the two would keep their document alive): a form's state lists
+      the states pointing at it (ParserControls), and whichever of the
+      two goes first unlinks them. }
+    ParserForm: TElement;
+    ParserControls: TList;
+    destructor Destroy; override;
   end;
 
   TInputValueMode = (ValueModeValue, ValueModeDefault, ValueModeDefaultOn, ValueModeFilename);
@@ -105,6 +114,8 @@ function SelectSelectedIndex(Select: TElement): Integer;
 procedure SetSelectSelectedIndex(Select: TElement; Index: Integer);
 
 function FormOwner(Element: TElement): TElement;
+{ The parser's "associate element with the form element pointer". }
+procedure AssociateParserForm(Element, Form, IntendedParent: TElement);
 { Strips and collapses ASCII white space. }
 function CollapseAsciiWhitespace(const Text: string): string;
 
@@ -502,11 +513,76 @@ begin
   StateChanged(Option);
 end;
 
-function FormOwner(Element: TElement): TElement;
+destructor TFormControlState.Destroy;
+var
+  Index: Integer;
+  FormState: TFormControlState;
 begin
+  if ParserForm <> nil then
+  begin
+    FormState := FindFormControlState(ParserForm);
+    if (FormState <> nil) and (FormState.ParserControls <> nil) then
+      FormState.ParserControls.Remove(Self);
+  end;
+  if ParserControls <> nil then
+  begin
+    for Index := 0 to ParserControls.Count - 1 do
+      TFormControlState(ParserControls[Index]).ParserForm := nil;
+    ParserControls.Free;
+  end;
+  inherited Destroy;
+end;
+
+procedure AssociateParserForm(Element, Form, IntendedParent: TElement);
+var
+  State, FormState: TFormControlState;
+begin
+  if (Form = nil) or Form.IsInclusiveAncestorOf(IntendedParent) then
+    Exit;
+  State := FormControlState(Element);
+  FormState := FormControlState(Form);
+  if State.ParserForm <> nil then
+    Exit;
+  if FormState.ParserControls = nil then
+    FormState.ParserControls := TList.Create;
+  FormState.ParserControls.Add(State);
+  State.ParserForm := Form;
+end;
+
+function IsReassociateable(Element: TElement): Boolean;
+begin
+  Result := Element.IsHtmlElement(AtomInput) or Element.IsHtmlElement(AtomButton) or
+    Element.IsHtmlElement(AtomSelect) or Element.IsHtmlElement(AtomTextarea) or
+    Element.IsHtmlElement(AtomFieldset) or Element.IsHtmlElement(AtomObject) or Element.IsHtmlElement(AtomOutput);
+end;
+
+{ HTML "reset the form owner": the form attribute's form (or none) for a
+  listed element that has one, else the nearest form ancestor, else the
+  form the parser associated it with while both are in the same tree. }
+function FormOwner(Element: TElement): TElement;
+var
+  Id: string;
+  Found: TElement;
+  State: TFormControlState;
+begin
+  if IsReassociateable(Element) and Element.HasAttributeAtom(AtomForm) then
+  begin
+    Id := Element.AttributeValueOf(AtomForm);
+    Found := nil;
+    if (Id <> '') and Element.IsConnected and (Element.OwnerDocument <> nil) then
+      Found := Element.OwnerDocument.GetElementById(Id);
+    if (Found <> nil) and Found.IsHtmlElement(AtomForm) then
+      Exit(Found);
+    Exit(nil);
+  end;
   Result := Element.ParentElement;
   while (Result <> nil) and not Result.IsHtmlElement(AtomForm) do
     Result := Result.ParentElement;
+  if Result <> nil then
+    Exit;
+  State := FindFormControlState(Element);
+  if (State <> nil) and (State.ParserForm <> nil) and (State.ParserForm.GetRootNode = Element.GetRootNode) then
+    Result := State.ParserForm;
 end;
 
 function IsTextControl(Element: TElement): Boolean;

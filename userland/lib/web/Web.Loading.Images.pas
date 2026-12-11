@@ -39,7 +39,8 @@
     come back as scalable images, never scaled down: the painter draws
     them again at the size shown. Images much
     larger than needed (DownscaleFactor times the width and height
-    attributes at the device pixel ratio, or MaximumImageSide) are
+    attributes at the device pixel ratio, UnsizedImageSide without
+    them, at most MaximumImageSide) are
     scaled down there, so a huge photo shown small does not keep its
     full pixels. The natural size given to the sink is the original's
     divided by the chosen density.
@@ -148,7 +149,9 @@ uses
   Web.Navigation.Events,
   Web.Loading.Priorities,
   Web.Loading.Srcset,
-  Web.Loading.BlockedElements;
+  Web.Loading.BlockedElements,
+  Image.Frames,
+  Web.Loading.ImageAnimations;
 
 const
   VisibleImageCount = 6;
@@ -183,6 +186,8 @@ type
     Image: TImage;
     OriginalWidth, OriginalHeight: Integer;
     Downscaled: Boolean;
+    { Image is a TAnimatedImage of whole frames (Web.Loading.ImageAnimations). }
+    Animated: Boolean;
     destructor Destroy; override;
   end;
 
@@ -236,6 +241,8 @@ end;
 function DecodeImageBytes(const Bytes: TBytes; MaximumWidth, MaximumHeight: Integer; Generation: QWord): TDecodedImage;
 var
   Image, Scaled: TImage;
+  Flattened: TAnimatedImage;
+  FlattenedSmaller: Boolean;
   Reason: TImageErrorReason;
 begin
   Result := TDecodedImage.Create;
@@ -251,6 +258,22 @@ begin
   Result.OriginalHeight := Image.Height;
   if Image is TScalableImage then
     Exit;
+  if (Image is TAnimatedImage) and (TAnimatedImage(Image).FrameCount > 1) then
+  begin
+    try
+      Flattened := FlattenAnimation(TAnimatedImage(Image), MaximumWidth, MaximumHeight, FlattenedSmaller);
+    except
+      Flattened := nil;
+    end;
+    if Flattened <> nil then
+    begin
+      Result.Image := Flattened;
+      Result.Downscaled := FlattenedSmaller;
+      Result.Animated := True;
+      Image.Free;
+      Exit;
+    end;
+  end;
   if (MaximumWidth > 0) and (MaximumHeight > 0) and ((Image.Width > MaximumWidth) or (Image.Height > MaximumHeight)) then
   begin
     try
@@ -483,8 +506,13 @@ begin
   Result := FContext.Settings.MaximumImageSide;
   Value := StrToIntDef(Trim(Element.AttributeValueOf(Attribute)), 0);
   if Value > 0 then
+  begin
     if Round(Value * Ratio * FContext.Settings.DownscaleFactor) < Result then
       Result := Round(Value * Ratio * FContext.Settings.DownscaleFactor);
+  end
+  else if (FContext.Settings.UnsizedImageSide > 0) and
+    (Round(FContext.Settings.UnsizedImageSide * Ratio) < Result) then
+    Result := Round(FContext.Settings.UnsizedImageSide * Ratio);
 end;
 
 procedure TImageLoader.FetchComplete(Fetch: TBufferedFetch; Success: Boolean);
@@ -627,6 +655,7 @@ begin
   Info.NaturalHeight := Decoded.OriginalHeight / State.Density;
   Info.CurrentUrl := Copy(State.Key, 1, Pos(' ', State.Key) - 1);
   Info.Downscaled := Decoded.Downscaled;
+  Info.Animated := Decoded.Animated;
   Image := Decoded.Image;
   Decoded.Image := nil;
   ImageRequest := ImageRequestOf(State.Element);

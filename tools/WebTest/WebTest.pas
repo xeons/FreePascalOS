@@ -38,6 +38,7 @@ uses
   TestChecks,
   WebTest.TreeConstruction,
   WebTest.Encoding,
+  WebTest.LegacyEncodings,
   WebTest.Dom,
   WebTest.Events,
   WebTest.Serialization,
@@ -51,6 +52,7 @@ begin
   else
     RunTreeConstructionTests('tools/WebTest/tree-construction');
   RunEncodingTests;
+  RunLegacyEncodingTests;
   RunDomTests;
   RunEventTests;
   RunSerializationTests;

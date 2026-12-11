@@ -169,18 +169,25 @@ begin
   SetRecordProtection(Connection^.ReadProtection, Connection^.Suite, Connection^.Schedule.ServerApplicationTraffic);
   if UpdateRequested then
   begin
-    { Answer with update_not_requested under the old keys, then change. }
+    { Answer with update_not_requested under the old keys, then change;
+      a writer on another thread waits for both (the lock is
+      recursive: SendRecords takes it again). }
     Reply[0] := HandshakeKeyUpdate;
     Reply[1] := 0;
     Reply[2] := 0;
     Reply[3] := 1;
     Reply[4] := 0;
-    Result := SendRecords(Connection, ContentHandshake, @Reply[0], 5);
-    if Result <> TlsErrorNone then
-      Exit;
-    NextTrafficSecret(Connection^.Suite.Hash, Connection^.Schedule.ClientApplicationTraffic);
-    SetRecordProtection(Connection^.WriteProtection, Connection^.Suite,
-      Connection^.Schedule.ClientApplicationTraffic);
+    EnterCriticalSection(Connection^.WriteLock);
+    try
+      Result := SendRecords(Connection, ContentHandshake, @Reply[0], 5);
+      if Result <> TlsErrorNone then
+        Exit;
+      NextTrafficSecret(Connection^.Suite.Hash, Connection^.Schedule.ClientApplicationTraffic);
+      SetRecordProtection(Connection^.WriteProtection, Connection^.Suite,
+        Connection^.Schedule.ClientApplicationTraffic);
+    finally
+      LeaveCriticalSection(Connection^.WriteLock);
+    end;
   end;
 end;
 

@@ -219,12 +219,22 @@ type
     FParentContext: TBindingContext;
     FFrameElement: TElement;
     FChildFrames: array of TBindingContext;
+    { FrameAt's list, the open frames in tree order, kept while the DOM
+      and the frames are as they were (scripts walk window.frames, and
+      look frames up by name, over and over: sorting each time took
+      seconds on pages with hundreds of ad frames). }
+    FOrderedFrames: array of TBindingContext;
+    FOrderedDomVersion: LongWord;
+    FOrderedChildCount: Integer;
+    FOrderedOpenCount: Integer;
+    FOrderedValid: Boolean;
     FClosed: Boolean;
     { A closed window's realm is kept (marked) in a collection while
       its global or a wrapper of it is reachable; Kept: it was in the
       last one (or none ran since it closed), so its objects still work. }
     FClosedRealmKept: Boolean;
     FClosedRealmMarked: Boolean;
+    procedure OrderFrames;
     procedure FreeChildFrames;
     procedure RemoveChildFrame(Child: TBindingContext);
     procedure MarkRoots(Tracer: TJsTracer);
@@ -388,6 +398,9 @@ type
     procedure ReportPendingException(const Where: string = '');
     procedure Console(const Level, Text: string);
     procedure ReportUnhandledRejections;
+    { The console line of a rejection no unhandledrejection listener
+      cancelled. }
+    procedure LogUnhandledRejection(Reason: TJsValue);
 
     { Calling script from native code. }
     procedure EnterScript;
@@ -478,6 +491,7 @@ implementation
 uses
   DateUtils,
   Web.Profiling,
+  Web.Fetch.BlobUrls,
   Web.Navigation.Events,
   Js.Inspect,
   Css.Stylesheets,
@@ -763,6 +777,7 @@ begin
     FFrameElement.Retain;
     SetLength(Parent.FChildFrames, Length(Parent.FChildFrames) + 1);
     Parent.FChildFrames[High(Parent.FChildFrames)] := Self;
+    Parent.FOrderedValid := False;
   end;
   FDocument := ADocument;
   FDocument.Retain;
@@ -803,6 +818,7 @@ begin
     FParentContext.RemoveChildFrame(Self);
   for Index := 0 to High(ContextGoingHooks) do
     ContextGoingHooks[Index](Self);
+  RevokeBlobUrlsOf(Self);
   UnregisterListenerOwner(Self);
   if (FWindow <> nil) and (FWindow.ListenerList(False) <> nil) then
     DisableListeners(FWindow.ListenerList(False), Self);
@@ -851,6 +867,7 @@ begin
     if FChildFrames[Index] = Child then
     begin
       Delete(FChildFrames, Index, 1);
+      FOrderedValid := False;
       Exit;
     end;
 end;
@@ -862,6 +879,8 @@ begin
   for Index := 0 to High(FChildFrames) do
     FChildFrames[Index].Free;
   FChildFrames := nil;
+  FOrderedFrames := nil;
+  FOrderedValid := False;
 end;
 
 function TBindingContext.FrameOf(Element: TElement): TBindingContext;
@@ -886,47 +905,79 @@ end;
 
 function TBindingContext.FrameNamed(const Name: string): TBindingContext;
 var
-  Index: Integer;
+  Index, Matches: Integer;
   Candidate: TBindingContext;
 begin
   Result := nil;
   if Name = '' then
     Exit;
-  for Index := 0 to FrameCount - 1 do
+  { Mostly a miss, or one frame: tree order only matters among several. }
+  Matches := 0;
+  for Index := 0 to High(FChildFrames) do
   begin
-    Candidate := FrameAt(Index);
-    if (Candidate <> nil) and (ValueToText(Candidate.Engine.Realm, Candidate.Singleton(SingletonWindowName)) = Name) then
+    Candidate := FChildFrames[Index];
+    if (not Candidate.FClosed) and
+      (ValueToText(Candidate.Engine.Realm, Candidate.Singleton(SingletonWindowName)) = Name) then
+    begin
+      Result := Candidate;
+      Inc(Matches);
+    end;
+  end;
+  if Matches < 2 then
+    Exit;
+  OrderFrames;
+  for Index := 0 to High(FOrderedFrames) do
+  begin
+    Candidate := FOrderedFrames[Index];
+    if ValueToText(Candidate.Engine.Realm, Candidate.Singleton(SingletonWindowName)) = Name then
       Exit(Candidate);
   end;
 end;
 
-{ The open frames in the tree order of their elements (window.frames). }
-function TBindingContext.FrameAt(Index: Integer): TBindingContext;
+{ The open frames in the tree order of their elements, made again when
+  the DOM or the frames changed. }
+procedure TBindingContext.OrderFrames;
 var
-  Open: array of TBindingContext;
-  Walk, Position: Integer;
+  Walk, Position, OpenCount: Integer;
   Candidate: TBindingContext;
 begin
-  Result := nil;
-  Open := nil;
+  OpenCount := FrameCount;
+  if FOrderedValid and (FOrderedDomVersion = DomVersion) and (FOrderedChildCount = Length(FChildFrames)) and
+    (FOrderedOpenCount = OpenCount) then
+    Exit;
+  FOrderedFrames := nil;
+  SetLength(FOrderedFrames, OpenCount);
+  OpenCount := 0;
   for Walk := 0 to High(FChildFrames) do
   begin
     Candidate := FChildFrames[Walk];
     if Candidate.FClosed then
       Continue;
     { Insertion sort by the elements' places in the document. }
-    SetLength(Open, Length(Open) + 1);
-    Position := High(Open);
-    while (Position > 0) and ((Candidate.FFrameElement.CompareDocumentPosition(Open[Position - 1].FFrameElement) and
-      DocumentPositionFollowing) <> 0) do
+    Position := OpenCount;
+    while (Position > 0) and ((Candidate.FFrameElement.CompareDocumentPosition(
+      FOrderedFrames[Position - 1].FFrameElement) and DocumentPositionFollowing) <> 0) do
     begin
-      Open[Position] := Open[Position - 1];
+      FOrderedFrames[Position] := FOrderedFrames[Position - 1];
       Dec(Position);
     end;
-    Open[Position] := Candidate;
+    FOrderedFrames[Position] := Candidate;
+    Inc(OpenCount);
   end;
-  if (Index >= 0) and (Index <= High(Open)) then
-    Result := Open[Index];
+  FOrderedDomVersion := DomVersion;
+  FOrderedChildCount := Length(FChildFrames);
+  FOrderedOpenCount := OpenCount;
+  FOrderedValid := True;
+end;
+
+{ The open frames in the tree order of their elements (window.frames). }
+function TBindingContext.FrameAt(Index: Integer): TBindingContext;
+begin
+  OrderFrames;
+  if (Index >= 0) and (Index <= High(FOrderedFrames)) then
+    Result := FOrderedFrames[Index]
+  else
+    Result := nil;
 end;
 
 procedure TBindingContext.Close;
@@ -1788,32 +1839,60 @@ begin
   end;
 end;
 
-{ HTML 8.1.4.7: promises rejected with nobody to handle them are
-  reported at the end of a microtask checkpoint (the unhandledrejection
-  event is not fired yet). }
+{ HTML 8.1.4.7 "notify about rejected promises": promises rejected with
+  nobody to handle them at the end of a microtask checkpoint get an
+  unhandledrejection event at the global, in a task (the platform's
+  onUnhandledRejection queues it); one no listener cancels reaches the
+  console (natives.reportUnhandledRejection). Without the platform the
+  console line comes at once. }
 procedure TBindingContext.ReportUnhandledRejections;
 var
-  Reasons: TJsValueList;
-  Index, Handle: Integer;
+  Reasons, Promises: TJsValueList;
+  Index, Mark: Integer;
+  Queued: Boolean;
+begin
+  Reasons := FEngine.TakeUnhandledRejectedPromises(Promises);
+  if Length(Reasons) = 0 then
+    Exit;
+  Mark := FEngine.Runtime.PushRoot(JsUndefined);
+  try
+    for Index := 0 to High(Reasons) do
+    begin
+      FEngine.Runtime.PushRoot(Reasons[Index]);
+      FEngine.Runtime.PushRoot(Promises[Index]);
+    end;
+    for Index := 0 to High(Reasons) do
+    begin
+      Queued := not FClosed and FEngine.Realm.CanEnter and
+        CallPlatform('onUnhandledRejection', [Promises[Index], Reasons[Index]]);
+      if not Queued then
+        LogUnhandledRejection(Reasons[Index]);
+    end;
+  finally
+    FEngine.Runtime.PopRoots(Mark);
+  end;
+end;
+
+procedure TBindingContext.LogUnhandledRejection(Reason: TJsValue);
+var
+  Handle: Integer;
   Text: string;
   Data: TObject;
 begin
-  Reasons := FEngine.TakeUnhandledRejections;
-  for Index := 0 to High(Reasons) do
-  begin
-    { Its text may run script (an error's stack getter): kept meanwhile. }
-    Handle := FEngine.Protect(Reasons[Index]);
-    try
-      Data := Unwrap(Reasons[Index], InterfaceDOMException);
-      if Data <> nil then
-        Text := TDomExceptionData(Data).Name + ': ' + TDomExceptionData(Data).Message
-      else
-        Text := FEngine.ErrorText(Reasons[Index]);
-    finally
-      FEngine.Unprotect(Handle);
-    end;
-    Console('error', 'Uncaught (in promise) ' + Text);
+  { Its text may run script (an error's stack getter): kept meanwhile. }
+  Handle := FEngine.Protect(Reason);
+  try
+    Data := Unwrap(Reason, InterfaceDOMException);
+    if Data <> nil then
+      Text := TDomExceptionData(Data).Name + ': ' + TDomExceptionData(Data).Message
+    else
+      Text := FEngine.ErrorText(Reason);
+  finally
+    FEngine.Unprotect(Handle);
   end;
+  if Copy(Text, 1, 9) = 'Uncaught ' then
+    Delete(Text, 1, 9);
+  Console('error', 'Uncaught (in promise) ' + Text);
 end;
 
 procedure TBindingContext.PerformMicrotaskCheckpoint;

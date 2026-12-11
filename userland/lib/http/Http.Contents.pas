@@ -30,7 +30,8 @@
   WebSocket connections (RFC 6455 with permessage-deflate).
   Compiling this unit compiles all of them.
 
-  Everything but Http.SocketTransports and Http.SocketConnector is
+  Everything but Http.SocketTransports, Http.SocketAttempts and
+  Http.SocketConnector is
   plain Pascal and builds on the host too (make http-test).
 }
 unit Http.Contents;
@@ -78,6 +79,7 @@ uses
   Http.Proxies,
   Http.Observers,
   Http.ProxyTunnels,
+  Http.ConnectionRace,
   Http.Connectors,
   Http.Routes,
   Http.ConnectionPool,
@@ -103,6 +105,7 @@ uses
   Http.WebSockets,
   Http.ConnectionSecurity,
   Http.SocketTransports,
+  Http.SocketAttempts,
   Http.SocketConnector;
 
 implementation

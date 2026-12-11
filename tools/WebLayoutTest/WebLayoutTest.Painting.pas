@@ -87,8 +87,8 @@ const
     their values. }
   GaugePage =
     '<!doctype html><body style="margin:0;background:#ffffff">' +
-    '<div><input type=range min=0 max=10 value=10 style="margin:0"></div>' +
-    '<div><input type=range min=0 max=10 value=0 style="margin:0"></div>' +
+    '<div><input type=range min=0 max=10 value=10 style="margin:0;width:129px;height:16px"></div>' +
+    '<div><input type=range min=0 max=10 value=0 style="margin:0;width:129px;height:16px"></div>' +
     '<div><meter value=0.25 style="width:100px;height:16px;display:block"></meter></div>' +
     '<div><progress value=3 max=4 style="width:100px;height:16px;display:block"></progress></div>' +
     '</body>';

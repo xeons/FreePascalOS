@@ -125,6 +125,12 @@ alone without; TLS 1.2 suites after them (below); a program may choose
   KeyUpdate moves the read keys on and, when asked, the client answers
   with its own and moves its write keys; post-handshake authentication
   was not offered and is refused.
+- One thread may read while another writes (HTTP/2's reader and its
+  writers): every record sent takes the connection's recursive
+  `WriteLock` (the output buffer, the write keys and their sequence
+  number), and a KeyUpdate's answer and the switch to the new write
+  keys happen under one hold of it. TlsTest's concurrency test reads
+  400 KeyUpdates while a thread writes and opens every record again.
 
 **Resumption** (TLS 1.3 PSK, RFC 8446 sections 2.2 and 4.6.1). With a
 cache key (`TTlsClientOptions.SessionCacheKey`; `TTlsSocketSession`
@@ -921,6 +927,17 @@ only a connection class of its own.
   `AltServiceTimeoutMilliseconds` (3 s) every five minutes.
   HPACK's Huffman code (`Http.HpackHuffman`) and the header field record
   are QPACK's too.
+
+**Connecting** (`Http.ConnectionRace`, `Http.SocketAttempts`; the host's
+copy in WebBrowse.HostNetwork). A host's addresses are raced as RFC 8305
+says: the families alternate (the lookup's first family first), the
+first connect starts at once and each next one 250 ms later while the
+earlier stay open, a refusal starts the next at once, the first to
+connect wins and the rest are closed. The client's timeout bounds the
+whole race: freepascal.org's banner host has three addresses that all
+drop the SYN, and the page waited three timeouts (three minutes) for
+its load event before. HttpTest's connection race checks the schedule
+on a virtual clock.
 
 **The client** (`Http.Client`). `Execute` is one request: a connection
 from the pool (`Http.ConnectionPool`: a shared HTTP/2 connection with

@@ -521,6 +521,7 @@ begin
   if Base.Custom <> nil then
     Result.Custom := Base.Custom.AddRef;
   Result.PseudoElement := Base.PseudoElement;
+  Result.BlockifiesChildren := Base.BlockifiesChildren;
   for Index := 0 to Count - 1 do
   begin
     Group := PropertyGroup(Overrides[Index].Id);

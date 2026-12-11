@@ -48,6 +48,8 @@ uses
   Css.Stylesheets,
   Css.MediaQueries,
   Image.Model,
+  Image.Frames,
+  Web.Loading.ImageAnimations,
   Image.Codecs,
   Image.Files,
   Web.Dom.Events,
@@ -514,6 +516,34 @@ begin
     'downloads: handed over, the page stays');
 end;
 
+{ Paused again after a resume, the scanner starts from the parser's
+  unparsed input: nothing fetched twice, what follows fetched ahead. }
+procedure CheckScanAfterResume;
+var
+  First, Second: TTestRoute;
+begin
+  Environment.Site.AddRoute('a.test/twice.html', 200, 'Content-Type: text/html',
+    '<!DOCTYPE html><script src=first.js></script><script src=second.js></script><img src=after.png>');
+  First := Environment.Site.AddRoute('a.test/first.js', 200, 'Content-Type: text/javascript', 'first;');
+  First.Pieces := 2;
+  First.Gate := SyncObjs.TEvent.Create(nil, True, False, '');
+  Second := Environment.Site.AddRoute('a.test/second.js', 200, 'Content-Type: text/javascript', 'second;');
+  Second.Pieces := 2;
+  Second.Gate := SyncObjs.TEvent.Create(nil, True, False, '');
+  Environment.Site.AddRoute('a.test/after.png', 200, 'Content-Type: image/png', PngBytes(4, 4));
+  Navigable.NavigateTo('https://a.test/twice.html');
+  Environment.RunFor(200);
+  First.Gate.SetEvent;
+  Environment.RunFor(200);
+  Check((Environment.Site.RequestCount('after.png') = 1) and (Environment.Site.RequestCount('second.js') = 1) and
+    (Navigable.ActiveDocument.GetElementsByTagName('img').Length = 0),
+    'scripts: paused again, the scanner has fetched ahead once');
+  Second.Gate.SetEvent;
+  Environment.RunUntil(@Conditions.Complete);
+  Check((Environment.Site.RequestCount('after.png') = 1) and (Environment.Site.RequestCount('second.js') = 1),
+    'scripts: the parser used the speculative fetches');
+end;
+
 procedure CheckScripts;
 var
   Route: TTestRoute;
@@ -549,6 +579,7 @@ begin
   Check((Environment.Site.RequestCount('d.js') = 1) and (Environment.Site.RequestCount('block.js') = 1) and
     (Environment.Site.RequestCount('as.js') = 1),
     'scripts: what the parser fetched before it blocked is not fetched again by the scanner');
+  CheckScanAfterResume;
 end;
 
 procedure CheckHistory;
@@ -601,9 +632,57 @@ begin
   Check((Environment.Site.RequestCount('h2.html') = Before + 1) and (Navigable.Title = 'two'), 'history: reload');
 end;
 
+{ Animated images reach the sink as whole frames, scaled with the
+  image, and AnimationFrameAt walks them by time (short delays count as
+  100 ms; a finite loop stops on the last frame). }
+procedure CheckImageAnimations;
+var
+  Source, Flat: TAnimatedImage;
+  Frame: TImageFrame;
+  Smaller: Boolean;
+  Next: Int64;
+begin
+  Source := TAnimatedImage.Create(4, 4);
+  try
+    Frame := TImageFrame.Create(TImage.Create(4, 4));
+    Frame.Image.Pixels[0] := $FFFF0000;
+    Frame.Delay := 50;
+    Source.AddFrame(Frame);
+    Frame := TImageFrame.Create(TImage.Create(2, 2));
+    Frame.Image.Pixels[0] := $FF00FF00;
+    Frame.Left := 2;
+    Frame.Top := 2;
+    Frame.Delay := 0;
+    Source.AddFrame(Frame);
+    Source.LoopCount := 2;
+    Flat := FlattenAnimation(Source, 0, 0, Smaller);
+    try
+      Check((Flat <> nil) and (Flat.FrameCount = 2) and not Smaller and (Flat.Width = 4) and
+        (Flat.Frames[1].Image.Width = 4) and (Flat.Frames[1].Image.Pixels[0] = $FFFF0000) and
+        (Flat.Frames[1].Image.Pixels[2 * 4 + 2] = $FF00FF00) and (Flat.Pixels[0] = $FFFF0000),
+        'animations: frames are whole pictures, the image''s own pixels the first');
+      Check((AnimationFrameAt(Flat, 0, Next) = 0) and (Next = 50) and (AnimationFrameAt(Flat, 60, Next) = 1) and
+        (Next = 90) and (AnimationFrameAt(Flat, 160, Next) = 0) and (AnimationFrameAt(Flat, 1000, Next) = 1) and
+        (Next = -1), 'animations: frames by time, a 0 ms delay as 100 ms, two loops then the last frame');
+    finally
+      Flat.Free;
+    end;
+    Flat := FlattenAnimation(Source, 2, 2, Smaller);
+    try
+      Check((Flat <> nil) and Smaller and (Flat.Width = 2) and (Flat.Frames[1].Image.Width = 2),
+        'animations: scaled down with the image');
+    finally
+      Flat.Free;
+    end;
+  finally
+    Source.Free;
+  end;
+end;
+
 procedure RunLoadingTests;
 begin
   CheckSrcset;
+  CheckImageAnimations;
   Environment := TTestEnvironment.Create;
   Sink := TRecordingSink.Create;
   Observer := TRecordingObserver.Create;

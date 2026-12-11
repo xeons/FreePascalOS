@@ -60,7 +60,7 @@ implementation
 
 uses
   Css.ComputedStyle, Css.ComputedValues, Css.PropertyIds, Css.Keywords, Web.Layout.Values, Web.Layout.Floats,
-  Web.Layout.Inline, Web.Layout.Dispatch, Web.Layout.Sizing, Web.Layout.LineClamp, Web.Atoms, Web.Dom;
+  Web.Layout.Inline, Web.Layout.Dispatch, Web.Layout.Sizing, Web.Layout.LineClamp, Web.Layout.Fieldset, Web.Atoms, Web.Dom;
 
 type
   TMarginStrut = record
@@ -194,6 +194,19 @@ begin
   Result := IsAutoValue(Style, cpHeight) and not PreferredAspectRatio(Style, Ratio);
 end;
 
+{ Whether the box's top (bottom) margin collapses with its children's. }
+function CanCollapseTop(Box: TLayoutBox): Boolean;
+begin
+  Result := not (bfNewFormattingContext in Box.Flags) and (Box.Border[sideTop] = 0) and
+    (Box.Padding[sideTop] = 0) and (Box.Kind <> bkViewport);
+end;
+
+function CanCollapseBottom(Box: TLayoutBox): Boolean;
+begin
+  Result := not (bfNewFormattingContext in Box.Flags) and (Box.Border[sideBottom] = 0) and
+    (Box.Padding[sideBottom] = 0) and HeightFromContent(Box.Style) and (Box.Kind <> bkViewport);
+end;
+
 const
   { Tries of a box beside floats before it is left where it is. }
   MostFloatMoves = 64;
@@ -231,11 +244,11 @@ var
   Clear: TCssKeyword;
   Attempt, FloatsBefore, Moves: Integer;
   Fits: Boolean;
+  Legend: TLayoutBox;
 begin
-  CollapseTop := not (bfNewFormattingContext in Box.Flags) and (Box.Border[sideTop] = 0) and
-    (Box.Padding[sideTop] = 0) and (Box.Kind <> bkViewport);
-  CollapseBottom := not (bfNewFormattingContext in Box.Flags) and (Box.Border[sideBottom] = 0) and
-    (Box.Padding[sideBottom] = 0) and HeightFromContent(Box.Style) and (Box.Kind <> bkViewport);
+  Legend := RenderedLegendOf(Box);
+  CollapseTop := CanCollapseTop(Box);
+  CollapseBottom := CanCollapseBottom(Box);
   ParentTop := EmptyStrut;
   AddMargin(ParentTop, Box.Margin[sideTop]);
   Pending := EmptyStrut;
@@ -248,6 +261,11 @@ begin
     if bfOutsideMarker in Child.Flags then
     begin
       Marker := Child;
+      Child := Child.NextSibling;
+      Continue;
+    end;
+    if Child = Legend then
+    begin
       Child := Child.NextSibling;
       Continue;
     end;
@@ -486,7 +504,8 @@ var
   ContentHeight, ContentWidth, ChildContainingHeight, Lowest: Single;
   OwnFloats: TFloatContext;
   Inner: TLayoutInput;
-  Marker, Child: TLayoutBox;
+  Marker, Child, Legend: TLayoutBox;
+  EdgeMargins: TInlineEdgeMargins;
 begin
   if Box.Kind = bkViewport then
   begin
@@ -516,11 +535,21 @@ begin
   try
     if bfChildrenInline in Box.Flags then
     begin
-      LayoutInlineContent(Box, Inner, ContentWidth, ContentHeight);
+      LayoutInlineContent(Box, Inner, ContentWidth, CanCollapseTop(Box), CanCollapseBottom(Box), ContentHeight,
+        EdgeMargins);
       if LineClampOf(Box.Style) > 0 then
         ClampLines(Box, LineClampOf(Box.Style), ContentHeight);
       ApplyTextOverflow(Box);
       SetOwnMargins(Box);
+      { Margins of blocks inside inline boxes that collapse through. }
+      if Box.TopPositive < EdgeMargins.TopPositive then
+        Box.TopPositive := EdgeMargins.TopPositive;
+      if Box.TopNegative > EdgeMargins.TopNegative then
+        Box.TopNegative := EdgeMargins.TopNegative;
+      if Box.BottomPositive < EdgeMargins.BottomPositive then
+        Box.BottomPositive := EdgeMargins.BottomPositive;
+      if Box.BottomNegative > EdgeMargins.BottomNegative then
+        Box.BottomNegative := EdgeMargins.BottomNegative;
       if (ContentHeight = 0) and (Box.Inline.LineCount = 0) and HeightFromContent(Box.Style) and
          (VerticalBorderPadding(Box) = 0) and not (bfNewFormattingContext in Box.Flags) and
          (MinBorderBoxHeight(Box, Input.ContainingHeight) <= 0) then
@@ -536,7 +565,12 @@ begin
     end
     else
     begin
+      Legend := RenderedLegendOf(Box);
+      if Legend <> nil then
+        LayOutLegend(Box, Legend, Inner);
       LayoutBlockChildren(Box, Inner, ContentWidth, ChildContainingHeight, ContentHeight);
+      if Legend <> nil then
+        PlaceLegend(Box, Legend);
     end;
     if OwnFloats <> nil then
     begin

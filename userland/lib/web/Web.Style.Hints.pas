@@ -62,7 +62,7 @@ function ParseHtmlLegacyColor(const Value: string): string;
 implementation
 
 uses
-  SysUtils, Web.Atoms, Web.Namespaces, Css.Colors, Css.Parser, Svg.Presentation;
+  SysUtils, Math, Web.Atoms, Web.Namespaces, Css.Colors, Css.Parser, Svg.Presentation;
 
 var
   AtomBgcolor, AtomAlign, AtomValign, AtomBorder, AtomCellspacing, AtomCellpadding, AtomNowrap,
@@ -443,30 +443,44 @@ var
   Value: string;
   Number: Integer;
   Color: string;
+  Solid, HasSize: Boolean;
 begin
   MapDimension(Writer, AtomWidth, 'width', True);
-  if Attribute(Writer, AtomSize, Value) and ParseNonNegativeInteger(Value, Number) and (Number > 0) then
+  { As Firefox maps them: a solid rule (noshade or a colour) is its size
+    in borders, half above and half below (at least one pixel above); a
+    shaded one is size pixels tall between its inset borders, a size of
+    1 a single solid line. }
+  Solid := Writer.Element.HasAttributeAtom(AtomNoshade) or Writer.Element.HasAttributeAtom(AtomColor);
+  HasSize := Attribute(Writer, AtomSize, Value) and ParseNonNegativeInteger(Value, Number);
+  if Solid then
   begin
-    if Writer.Element.HasAttributeAtom(AtomNoshade) or Writer.Element.HasAttributeAtom(AtomColor) then
-      AddDeclaration(Writer, 'height', IntToStr(Number) + 'px')
-    else if Number = 1 then
-      AddDeclaration(Writer, 'border-bottom-width', '0')
-    else
-      AddDeclaration(Writer, 'height', IntToStr(Number - 2) + 'px');
+    AddDeclaration(Writer, 'border-style', 'solid');
+    AddDeclaration(Writer, 'height', '0');
+    if HasSize then
+    begin
+      AddDeclaration(Writer, 'border-top-width', IntToStr(Max(1, Number div 2)) + 'px');
+      AddDeclaration(Writer, 'border-bottom-width', IntToStr(Number div 2) + 'px');
+      AddDeclaration(Writer, 'border-left-width', IntToStr(Max(1, Number div 2)) + 'px');
+      AddDeclaration(Writer, 'border-right-width', IntToStr(Max(1, Number div 2)) + 'px');
+    end;
+  end
+  else if HasSize then
+  begin
+    AddDeclaration(Writer, 'height', IntToStr(Max(1, Number)) + 'px');
+    if Number = 1 then
+    begin
+      AddDeclaration(Writer, 'border-bottom-width', '0');
+      AddDeclaration(Writer, 'border-style', 'solid');
+    end;
   end;
   if Attribute(Writer, AtomColor, Value) then
   begin
     Color := ParseHtmlLegacyColor(Value);
     AddDeclaration(Writer, 'color', Color);
-    AddDeclaration(Writer, 'background-color', Color);
-    AddDeclaration(Writer, 'border-style', 'none');
-  end;
-  if Writer.Element.HasAttributeAtom(AtomNoshade) then
-  begin
-    AddDeclaration(Writer, 'border-style', 'solid');
+    AddDeclaration(Writer, 'border-color', Color);
+  end
+  else if Writer.Element.HasAttributeAtom(AtomNoshade) then
     AddDeclaration(Writer, 'border-color', 'gray');
-    AddDeclaration(Writer, 'background-color', 'gray');
-  end;
   if Attribute(Writer, AtomAlign, Value) then
   begin
     Value := AsciiLowerCase(Trim(Value));

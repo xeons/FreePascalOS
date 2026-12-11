@@ -239,6 +239,9 @@ type
     function IsSimpleAssignmentTarget(Node: TJsNode): Boolean;
   public
     constructor Create(const Source: UnicodeString; Arena: TJsAstArena);
+    { Parses a window of a source: the units after its first Base (see
+      TJsLexer.CreateWindow); for ParseLazyFunction. }
+    constructor CreateWindow(const Window: UnicodeString; Base: Integer; Arena: TJsAstArena);
     destructor Destroy; override;
     { The whole program; Strict as if it began with "use strict". }
     function ParseProgram(Strict: Boolean; Goal: TJsParseGoal = pgScript): TJsNode;
@@ -265,8 +268,13 @@ const
 
 constructor TJsParser.Create(const Source: UnicodeString; Arena: TJsAstArena);
 begin
+  CreateWindow(Source, 0, Arena);
+end;
+
+constructor TJsParser.CreateWindow(const Window: UnicodeString; Base: Integer; Arena: TJsAstArena);
+begin
   inherited Create;
-  FLexer := TJsLexer.Create(Source);
+  FLexer := TJsLexer.CreateWindow(Window, Base);
   FArena := Arena;
 end;
 

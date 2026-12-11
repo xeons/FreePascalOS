@@ -66,6 +66,7 @@ type
     procedure ConsoleMessage(const Level, Text: string);
     function OutputDone: Boolean;
     function FrameAtTall: Boolean;
+    function FrameAtPosted: Boolean;
     function FrameBack: Boolean;
     function FrameDone: Boolean;
   end;
@@ -105,6 +106,11 @@ begin
   Result := (Pos('tall.html', ChildUrl(Navigable, 0)) > 0) and (Navigable.Child(0).State = LoadingComplete);
 end;
 
+function TFrameConditions.FrameAtPosted: Boolean;
+begin
+  Result := (Pos('posted.html', ChildUrl(Navigable, 0)) > 0) and (Navigable.Child(0).State = LoadingComplete);
+end;
+
 function TFrameConditions.FrameBack: Boolean;
 begin
   Result := (Pos('child.html', ChildUrl(Navigable, 0)) > 0) and (Navigable.Child(0).State = LoadingComplete);
@@ -125,6 +131,7 @@ end;
 
 procedure AddRoutes(Site: TTestSite);
 begin
+  Site.AddRoute('p.test/posted.html', 200, 'Content-Type: text/html', '<!DOCTYPE html><p>posted');
   Site.AddRoute('p.test/page.html', 200, 'Content-Type: text/html',
     '<!DOCTYPE html><title>Top</title><p id="out">x</p>' +
     '<iframe id="a" src="child.html" name="kid"></iframe>' +
@@ -207,6 +214,14 @@ begin
     Check(Environment.RunUntil(@Conditions.FrameAtTall), 'frames: a scripted submit goes to the frame its target ' +
       'names (' + ChildUrl(Navigable, 0) + ')');
     Check(Pos('page.html', Navigable.CurrentUrlText) > 0, 'frames: ... and the top-level document stays');
+    Executor.ContextOf(Navigable.ActiveDocument).Engine.Evaluate('var post = document.createElement("form");' +
+      ' post.method = "post"; post.enctype = "multipart/form-data"; post.action = "posted.html";' +
+      ' post.target = "kid"; var field = document.createElement("input"); field.name = "q"; field.value = "x";' +
+      ' post.appendChild(field); document.body.appendChild(post); post.submit();', 'test');
+    Check(Environment.RunUntil(@Conditions.FrameAtPosted) and
+      (Environment.Site.RequestCount('POST https://p.test/posted.html') = 1) and
+      (Pos('multipart/form-data; boundary=', Environment.Site.LastHead('POST https://p.test/posted.html')) > 0),
+      'frames: a scripted multipart POST submit (' + Environment.Site.LastHead('posted.html') + ')');
     Executor.ContextOf(Navigable.ActiveDocument).Engine.Evaluate('document.getElementById("a").remove()', 'test');
     Check(Navigable.ChildCount = 5, 'frames: removing the element drops its navigable');
   finally

@@ -66,7 +66,8 @@ uses
   Url.Records,
   Url.Parser,
   Url.Accessors,
-  Url.FormEncoding,
+  Web.Encoding.Labels,
+  Web.Forms.Submission,
   Web.Atoms,
   Web.Namespaces,
   Web.Dom,
@@ -89,6 +90,7 @@ type
   TFormElementsCollection = class(THtmlCollection)
   protected
     function Matches(Element: TElement): Boolean; override;
+    function TraversalRoot: TNode; override;
   end;
 
   { A fieldset's elements: the listed elements under it. }
@@ -118,6 +120,11 @@ function TFormElementsCollection.Matches(Element: TElement): Boolean;
 begin
   Result := IsListedElement(Element) and not (Element.IsHtmlElement(AtomInput) and (InputType(Element) = 'image')) and
     (FormOwner(Element) = Root);
+end;
+
+function TFormElementsCollection.TraversalRoot: TNode;
+begin
+  Result := Root.GetRootNode;
 end;
 
 function TFieldSetElementsCollection.Matches(Element: TElement): Boolean;
@@ -249,11 +256,52 @@ begin
   end;
 end;
 
+{ The details element whose summary (its first summary child) is Element
+  or holds it, with no interactive element between that would take the
+  click itself; nil if none. }
+function DetailsSummarized(Element: TElement): TElement;
+var
+  Current, Parent, Child: TElement;
+  Node: TNode;
+begin
+  Result := nil;
+  Current := Element;
+  while Current <> nil do
+  begin
+    if Current.IsHtmlElement(AtomSummary) then
+    begin
+      Parent := Current.ParentElement;
+      if (Parent = nil) or not Parent.IsHtmlElement(AtomDetails) then
+        Exit;
+      Node := Parent.FirstChild;
+      Child := nil;
+      while Node <> nil do
+      begin
+        if (Node.NodeType = NodeTypeElement) and TElement(Node).IsHtmlElement(AtomSummary) then
+        begin
+          Child := TElement(Node);
+          Break;
+        end;
+        Node := Node.NextSibling;
+      end;
+      if Child = Current then
+        Result := Parent;
+      Exit;
+    end;
+    if (Current <> Element) and (Current.IsHtmlElement(AtomA) or Current.IsHtmlElement(AtomButton) or
+      Current.IsHtmlElement(AtomInput) or Current.IsHtmlElement(AtomSelect) or Current.IsHtmlElement(AtomTextarea) or
+      Current.IsHtmlElement(AtomLabel)) then
+      Exit;
+    Current := Current.ParentElement;
+  end;
+end;
+
 function HTMLElement_click(var Call: TBindingCall): TJsValue;
 var
   Element: TElement;
   Event: TMouseEvent;
   WasChecked, IsCheckable: Boolean;
+  Details: TElement;
 begin
   Result := JsUndefined;
   Element := ThisElement(Call);
@@ -288,6 +336,19 @@ begin
   begin
     FireSimpleEvent(Element, 'input', True);
     FireSimpleEvent(Element, 'change', True);
+  end;
+  { A summary's activation behavior: its details opens or closes (as a
+    user's click does in libwebview's ActOnClick). }
+  Details := DetailsSummarized(Element);
+  if Details <> nil then
+  begin
+    Details.Retain;
+    try
+      Details.ToggleAttribute('open');
+      FireSimpleEvent(Details, 'toggle', False);
+    finally
+      Details.Release;
+    end;
   end;
 end;
 
@@ -370,9 +431,42 @@ begin
   Result := InlineStyleObject(Context(Call), ThisElement(Call), Call.This);
 end;
 
+{ innerText without layout's help: the text of the descendants that are
+  rendered, which leaves out what is never rendered (script, style,
+  noscript and template elements: display: none in the user agent
+  sheet), with a line break for each br. The element itself is not
+  skipped: a script's innerText is its source, as for an element that
+  is not rendered. }
+function RenderedTextOf(Element: TElement): string;
+var
+  Current: TNode;
+  Child: TElement;
+begin
+  Result := '';
+  Current := Element.FirstChild;
+  while Current <> nil do
+  begin
+    if Current.IsText then
+      Result := Result + TCharacterData(Current).Data
+    else if Current.NodeType = NodeTypeElement then
+    begin
+      Child := TElement(Current);
+      if Child.IsHtmlElement(AtomScript) or Child.IsHtmlElement(AtomStyle) or Child.IsHtmlElement(AtomNoscript) or
+        Child.IsHtmlElement(AtomTemplate) then
+      begin
+        Current := Current.NextInTreeSkippingChildren(Element);
+        Continue;
+      end;
+      if Child.IsHtmlElement(AtomBr) then
+        Result := Result + #10;
+    end;
+    Current := Current.NextInTree(Element);
+  end;
+end;
+
 function HTMLElement_get_innerText(var Call: TBindingCall): TJsValue;
 begin
-  Result := Text(Call, ThisElement(Call).TextContent);
+  Result := Text(Call, RenderedTextOf(ThisElement(Call)));
 end;
 
 { The text with line breaks as br elements, in a fragment. }
@@ -1411,9 +1505,9 @@ begin
   Result := HTMLFormElement_checkValidity(Call);
 end;
 
-{ The form data of the controls as name-value pairs (text values only:
-  no files). }
-function FormDataSet(const Call: TBindingCall; Form, Submitter: TElement): TNameValueList;
+{ The form data of the controls (file inputs as files without one
+  chosen: the bindings keep no chosen files). }
+function FormDataSet(const Call: TBindingCall; Form, Submitter: TElement): TFormEntryList;
 var
   Controls: TNodeArray;
   Index, Count: Integer;
@@ -1424,9 +1518,7 @@ var
 
   procedure Add(const PairName, Value: string);
   begin
-    SetLength(Result, Count + 1);
-    Result[Count].Name := PairName;
-    Result[Count].Value := Value;
+    AddFormEntry(Result, PairName, Value);
     Inc(Count);
   end;
 
@@ -1474,7 +1566,11 @@ begin
         if Control = Submitter then
           Add(Name, InputValue(Context(Call), Control));
       end
-      else if (TypeName <> 'reset') and (TypeName <> 'button') and (TypeName <> 'file') then
+      else if TypeName = 'file' then
+        AddFormFileEntry(Result, Name, '', '', '')
+      else if (TypeName = 'hidden') and SameText(Name, '_charset_') and not Control.HasAttributeAtom(AtomValue) then
+        Add(Name, EncodingName(FormEncodingOf(Form)))
+      else if (TypeName <> 'reset') and (TypeName <> 'button') then
         Add(Name, InputValue(Context(Call), Control));
     end
     else if Control.IsHtmlElement(AtomButton) then
@@ -1495,25 +1591,33 @@ begin
   end;
 end;
 
-{ Form submission: GET forms navigate to the action with the form data
-  as the query (through the environment); POST needs request bodies,
-  which navigation does not take yet. }
+{ Form submission: a GET form navigates to the action with the form data
+  as the query, a POST form with it as the body (urlencoded, multipart or
+  text/plain), in the form's encoding (through the environment). }
 procedure SubmitForm(const Call: TBindingCall; Form, Submitter: TElement);
 var
   Action: TUrlRecord;
   ActionText, Method, TargetName: string;
   Target: TBindingContext;
+  Body: TFormBody;
+  Encoding: TTextEncoding;
 begin
-  Method := AsciiLowerCase(Form.AttributeValueOf(AtomMethod));
-  if Method = 'post' then
-    RaiseUnsupported('form submission by POST');
+  Method := FormMethodOf(Form, Submitter);
   if Method = 'dialog' then
     Exit;
   ActionText := Form.AttributeValueOf(AtomAction);
+  if (Submitter <> nil) and Submitter.HasAttribute('formaction') then
+    ActionText := Submitter.GetAttribute('formaction');
   if not ResolveUrl(Form.NodeDocument, ActionText, Action) then
     Exit;
-  Action.HasQuery := True;
-  Action.Query := SerializeFormEncoded(FormDataSet(Call, Form, Submitter));
+  Encoding := FormEncodingOf(Form);
+  if Method = 'post' then
+    Body := EncodeFormEntries(FormDataSet(Call, Form, Submitter), FormEnctypeOf(Form, Submitter), Encoding)
+  else
+  begin
+    Action.HasQuery := True;
+    Action.Query := EncodeFormEntries(FormDataSet(Call, Form, Submitter), FormEnctypeUrlEncoded, Encoding).Bytes;
+  end;
   if CspBlocksFormAction(TFetchClient(Form.NodeDocument.SecurityPolicy), Action, Form) then
     Exit;
   { The submitter's formtarget, else the form's target: a frame by name,
@@ -1524,7 +1628,9 @@ begin
   else
     TargetName := Trim(Form.AttributeValueOf(Atomize('target')));
   Target := ChooseTargetContext(Context(Call), TargetName);
-  if Target = nil then
+  if (Target <> nil) and (Method = 'post') then
+    Target.Environment.NavigateWithBody(Target, SerializeUrl(Action), Body.Bytes, Body.ContentType)
+  else if Target = nil then
     Context(Call).Environment.OpenWindow(Context(Call), SerializeUrl(Action), TargetName, '')
   else
     Target.Environment.Navigate(Target, SerializeUrl(Action), False);
@@ -1728,7 +1834,7 @@ end;
 
 function HTMLScriptElement_supports(var Call: TBindingCall): TJsValue;
 begin
-  Result := JsBoolean(Call.Text(0) = 'classic');
+  Result := JsBoolean((Call.Text(0) = 'classic') or (Call.Text(0) = 'module') or (Call.Text(0) = 'importmap'));
 end;
 
 function HTMLTemplateElement_get_content(var Call: TBindingCall): TJsValue;

@@ -179,7 +179,13 @@ the host tools point it at userland/data/fonts): a subdirectory per family
 ("liberation-sans" is "Liberation Sans"), each .ttf, .otf or .ttc file a
 face (a collection's first), weight and slant from its header
 (`Font.Summaries`, a few hundred bytes read), so a face's file is read
-only when it is chosen. Matching walks the font-family list: an
+only when it is chosen. It is mapped read-only and shared
+(`Web.Text.FontFiles`; read into the heap only where mapping fails):
+the fallback CJK collection and colour emoji were 50 MB of each content
+process's heap on a page showing a few such characters, and mapped
+pages are the file cache's, shared by every process and outside the
+commit limit (`LoadTrueTypeFontOver`: libfont's tables read through a
+pointer, `TFontTable.Data`). Matching walks the font-family list: an
 installed family by its name, else what the system's font configuration
 (/etc/fonts.conf, see "Fonts" under libfont) says stands for the name:
 sans-serif, Arial and Helvetica are Liberation Sans (Arial's metrics),
@@ -286,7 +292,17 @@ is never skipped: the context is made anew on every layout, and a skipped
 box would leave its floats out of it, so the boxes after it would not
 flow around them (4chan's posts were laid over their thumbnails once an
 icon in them loaded). A block inside an inline box (block-in-inline)
-looks for the floats from its margin edge, as in block flow.
+looks for the floats from its margin edge, as in block flow. Its margins
+collapse as in block flow (`LayOutBlockInInline`): with the bottom margin
+of a block-in-inline just before it when no line came between, and the
+first one's top and the last one's bottom out of the container when the
+container's own could collapse with a child's (`TInlineEdgeMargins`,
+joined into the container's struts in `LayoutBlockFlow`). A relatively
+positioned inline box is moved when painted: its offset is computed after
+the lines, it is a layer whose fragments (and those of the non-layer
+inline boxes and text in it) are painted from its container's lines with
+the offset, not with the flow (`PaintInlineLayerFragments`), and its
+client rectangles move too; they also include the blocks inside it.
 
 Script reading geometry in a loop (offsetHeight, getBoundingClientRect,
 getComputedStyle after each change: layout thrashing) makes a layout per
@@ -353,7 +369,13 @@ read, so each must cost what the change touched, not the page:
   a read loop lay out 800 times instead of 10). The marks above fixed
   boxes are cleared once they are laid out.
 - getComputedStyle brings only the styles up to date unless it reads a
-  used width or height (`TDocumentLayout.UpdateStyles`).
+  used width or height (`TDocumentLayout.UpdateStyles`). An element with
+  no style of its own (in a display: none subtree, a frame not shown) is
+  resolved from its styled ancestor down for script; the styler keeps
+  the last 64 such styles (`TDocumentStyler.CachedScriptStyle`) while
+  nothing changed: every notification it hears and every restyle bumps
+  a stamp. Amazon's product page read them in animation frames, a fifth
+  of its script time spent resolving the same styles again.
 
 - Block formatting (`Web.Layout.Block`, CSS 2.2 9.4.1, 10.3.3, 10.6.3,
   8.3.1): widths with auto margins (also of block-level tables and
@@ -459,12 +481,27 @@ read, so each must cost what the change touched, not the page:
   tracks stretched); columns first, rows from the items laid out at
   their widths; justify/align-self and -items (stretch, start, center,
   end), justify/align-content, gaps.
-- Tables (`Web.Layout.Table`): automatic layout in brief (grid with
-  colspan/rowspan, header groups first and footers last, column
-  min/max from cells, spanning cells spread, distribution by what each
-  column can still use, width beyond the maximums to the columns
-  without a fixed width first, as Firefox does, row heights, cells stretched to their rows with
-  vertical-align, border-spacing, captions above or below the grid).
+- Tables (`Web.Layout.Table`): grid with colspan/rowspan, header
+  groups first and footers last, row heights, cells stretched to their
+  rows with vertical-align, border-spacing, captions above or below the
+  grid. The automatic layout's columns (`Web.Layout.TableColumns`)
+  work as browsers agree: each column has a minimum, a preferred width
+  (a fixed cell or column width replaces the content's), whether a
+  fixed width was given and a percentage; spanning cells come after,
+  the narrow spans first, sharing what they need the way the table
+  shares its width; percentages are cut to 100% in column order. A
+  width is shared in stages (every column at its minimum; percentage
+  columns at their share; fixed columns at theirs; every column at its
+  preferred width) and a width between two stages moves only the
+  columns that change between them, in proportion to what they gain;
+  past the last stage the extra goes to auto columns first, then empty
+  auto columns, fixed ones, percentage ones. A table of auto width
+  takes the preferred width percentages imply (a 25% column of 100 px
+  needs a 400 px table; 100% with other content takes all the room).
+  Columns no cell starts in and no column element sizes take no border
+  spacing (they merge), a table without columns is empty, and
+  `table-layout: fixed` applies to every width but auto and
+  max-content.
 - Overflow: boxes whose overflow is not visible clip their contents and
   (except overflow: clip) are scroll containers; their scrollable
   overflow is computed after layout. The root's overflow, or the body's
@@ -473,7 +510,10 @@ read, so each must cost what the change touched, not the page:
   not clip, and the viewport shows no bar along an axis it makes hidden
   (`body { overflow-y: scroll }` over a page of positioned boxes is a
   scroll bar, not a body 0 px tall clipping everything, as YouTube's
-  page was).
+  page was). Nor does the user scroll the viewport along that axis (the
+  web view's wheel, keys and ScrollBy, a frame view's ScrollViewportBy):
+  a consent dialog that sets the body's overflow to hidden keeps the page
+  still; scripts still scroll it.
 
 `Web.Layout.Dump` writes the layout tree as text (box kind, element,
 border box in document coordinates, lines and fragments) for the tests.
@@ -547,6 +587,9 @@ under the viewport the list holds a sticky push/pop with those limits
 and insets and painting and hit testing work out the offset for the
 scroll offset of the moment; inside an inner scroll container (whose
 offset is known when the list is built) the offset is applied then.
+A sticky inline box sticks by the rectangle around its fragments, and
+an anonymous block around it is not its containing block (its parent
+is, as in browsers).
 Masks (`mask-image`, `-position`, `-size`, `-repeat`, `-origin`,
 `-clip`, `-mode`, the `mask` shorthand and the `-webkit-` names) are a
 mask group: its image layers (url() images and gradients, laid out like
@@ -564,7 +607,10 @@ opacity groups): blur() (Drawing.Blurring's three box blurs; the group
 reaches past the clip as far as the blur does, so what is drawn there
 blurs in), brightness(), contrast(), grayscale(), hue-rotate(), invert(),
 opacity(), saturate() and sepia() (the spec's matrices and transfer
-functions on unpremultiplied sRGB); drop-shadow() and url() are not
+functions on unpremultiplied sRGB) and drop-shadow() (the group's alpha
+in the shadow's colour, currentcolor by default, blurred by half the
+radius as standard deviation, moved and drawn under the group; the group
+reaches as far as the offset and blur do); url() references are not
 drawn. The root's (or body's) background paints the canvas.
 Backgrounds have all their layers: color, url() images (sized with
 background-size auto/cover/contain/lengths, positioned, repeated) and
@@ -802,9 +848,13 @@ results to styling and layout without either knowing the other:
   or gives a new image (laid out again as any image). A canvas drawn a
   thousand times between two frames is copied once.
   `ForgetElementImageProvider` when the provider goes.
-- @font-face rules of `<style>` sheets are not loaded yet (only those of
-  linked sheets and their imports reach the font loader through
-  `SheetReady`): see TODO.md.
+- @font-face rules of `<style>` sheets load as linked sheets' do: a
+  sheet parsed with @import or @font-face rules anywhere in it goes to
+  `LoadImportsOf` (`OnImportsNeeded`), which hands it to `SheetReady`
+  once its imports are in (at once without any). When the sheet or a
+  rule leaves (a new text, CSSOM deleteRule, the element removed),
+  `OnSheetObjectRetiring` tells the loader before it is freed: its
+  import loads stop and its faces are forgotten.
 - `FreeDocumentResources(Document)` when the document goes.
 
 The sink that fills them is `TLayoutResourceSink`
@@ -1035,7 +1085,7 @@ ready task, no layout due for `-q` ms) or the timeout:
     webbrowse [-o OUT.png] [-w W] [-h H] [-s SCALE] [-y SCROLL] [--full]
       [--resize WxH] [-l LAYOUT|-] [--dom HTML|-] [-c] [-n] [--live] [-p] [-m]
       [-t SECONDS] [-q MS] [--stall S] [--script-limit MS] [--no-script] [-e JS]
-      [--do STEP]... [--hover N] [--profile] [-f FONTDIR] [-v] URL
+      [--do STEP]... [--hover N] [--profile] [--heap-profile] [-f FONTDIR] [-v] URL
 
 `-n` prints every request (start, time to the head, total, status,
 protocol, destination, bytes, outcome) from a fetch monitor
@@ -1052,7 +1102,14 @@ and painted; before and after the load event, the layouts at frames
 and those scripts forced, the paints, how many were whole viewports
 and how many viewports of pixels they covered); `-c` console messages; `-m` peak
 memory and the page's script heap (now and at the most; with `-v` also
-after a collection, by cell class: `TJsHeap.Census`); `--script-limit`
+after a collection, by cell class: `TJsHeap.Census`; what compiled code
+takes part by part, `CodeCensus`; documents, nodes and decoded image
+pixels, `ResourceMemoryReport`); `--heap-profile` samples one
+allocation of the page thread per 32 KiB allocated (every large one)
+with its stack, forgets it when freed, and at the end sums what is
+still live by the function that allocated it and its two callers
+(`WebBrowse.HeapProfiler`; its own table takes about 180 MB, so read
+memory figures from a run without it); `--script-limit`
 sets the slow script limit (to see what a script would do past 10 s);
 `--hover N` moves the pointer over the page as the web view
 does (:hover on the chain under it) and times each move; `--resize`
@@ -1242,15 +1299,38 @@ specifications decide). The categories, largest first:
    WPT css-sizing/aspect-ratio has 138 failing tests left.
 7. **Tables**: extra width went to fixed-width columns as well as
    auto ones (Gecko's BasicTableLayoutStrategy gives it to auto columns
-   first). Fixed. Left: Gecko shrinks a table between its columns'
-   minimum and maximum in three stages (percentage columns to their
-   minimum guess, then fixed, then auto), where ours interpolates every
-   column at once; Wikipedia's infobox and data tables wrap at slightly
-   different points. WPT css-tables: 60 failing.
+   first). Fixed. Then the widths between the columns' minimum and
+   maximum: ours interpolated every column at once, where Gecko moves
+   percentage columns, then fixed, then auto ones in stages, and
+   percentage columns were not seen at all; now shared in stages too
+   (see "Boxes and layout"), and test tables of percentage, fixed,
+   auto and spanning cells measure as in Firefox to the tenth of a
+   pixel. WPT css-tables went from 172 to 197 of 315 tests passing
+   (reftests 114 to 122 of 172).
 8. **Form controls**: intrinsic sizes of text inputs, selects,
-   textareas, meters and progress bars differ from Firefox's by up to
+   textareas, meters and progress bars differed from Firefox's by up to
    40 px (reference page replaced-forms), and a details element without
-   a summary shows nothing where HTML gives it a "Details" summary.
+   a summary showed nothing where HTML gives it a "Details" summary.
+   Fixed: a text field or textarea is its columns of a character the
+   font's average width (OS/2) or its zero's, whichever is wider,
+   rounded up to a pixel, plus for proportional fonts a slop of the
+   widest advance (at most two characters) less 4 px, as Gecko's text
+   control frame measures (20, 5 and 1 columns of Liberation Sans at
+   13.333 and 20 px: Firefox's widths exactly); buttons have 4 px
+   padding, a submit button says "Submit Query", check boxes and radio
+   buttons are 14 px with Firefox's margins, meters 5em by 1em,
+   progress bars 10em by 1em, ranges 12em by 1.3em, colour inputs 64 by
+   32, selects a 2 px border and 4 px padding, textareas monospace; a
+   details element without a summary gets an anonymous one with the
+   disclosure triangle and "Details". Left: a select is as wide as its
+   selected option, not its widest, its arrow narrower than Firefox's
+   18 px; list box selects (multiple, size) are one line; textareas
+   lack Firefox's scroll bar allowance; file and date inputs.
+   Legacy sizes: `<font size>` matched Firefox already (1 to 7 and
+   the relative steps); `<hr size>` did not. Firefox makes a shaded
+   rule size pixels tall between its inset borders (1: one solid
+   line), and a solid one (noshade or color) its size in borders, half
+   above and half below, with no background. Fixed, to the pixel.
 9. **Missing features**, by WPT failures (tools/WptRun/expectations):
    css-grid 1297 (grid-lanes 809, abspos 122, alignment 118, subgrid
    75), css-text 1186 (white-space 359, i18n 147, text-transform 90),
@@ -1297,11 +1377,20 @@ style the box was built from; Gecko's table strategy works in guesses
 (minimum, minimum with percentages, with fixed widths, preferred) and
 distributes between whichever two the width falls between.
 
+A fieldset's rendered legend (`Web.Layout.Fieldset`: the first legend
+child that is not floated or absolutely positioned) is out of the flow:
+it is sized to its content in the fieldset's content width, placed at
+the content box's left over the top border (centred on a border thicker
+than it; its align attribute, auto inline margins or an rtl fieldset
+centre it or put it at the right), and a legend taller than the border grows the fieldset's top
+padding by the difference. The painter draws the fieldset's background
+and border from the legend's middle, the border clipped out across the
+legend's margin box (`PaintFieldsetDecorations`). Measured against
+Firefox with getBoundingClientRect, the boxes match to the pixel.
+
 ## Not done yet (layout and painting)
 
-A fieldset's rendered legend (laid out as an ordinary first block
-inside the border, not over the top border with a gap in it),
-fit-content() and the content keywords for min-width, max-width and
+A legend in a fieldset that is a flex or grid container, fit-content() and the content keywords for min-width, max-width and
 heights, Grid's subgrid, dense packing, baseline alignment, named lines and the
 full intrinsic track sizing algorithm, collapsed borders in styles
 other than solid and double (drawn solid), multi-column layout, writing modes and bidirectional text
@@ -1310,7 +1399,7 @@ scripts: Arabic draws unjoined), emoji ZWJ sequences and flags (their
 parts draw one by one), a collection's face chosen by language (its
 first is used), ::first-line and ::first-letter, inline boxes
 split around blocks (blocks inside inline boxes take lines of their own
-instead), relative positioning of inline boxes,
+instead),
 perspective and preserve-3d, filters, blend modes, clip-path, border-image, conic
 gradients, text-shadow blur, outlines following border radii, the
 `visibility: collapse` of table parts.

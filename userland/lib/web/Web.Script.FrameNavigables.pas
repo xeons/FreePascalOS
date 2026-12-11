@@ -70,6 +70,7 @@ type
     function ManagesFrames: Boolean; override;
     function LocationHref(Context: TObject): string; override;
     procedure Navigate(Context: TObject; const Url: string; ReplaceEntry: Boolean); override;
+    procedure NavigateWithBody(Context: TObject; const Url, Body, ContentType: string); override;
     procedure Reload(Context: TObject); override;
     function HistoryLength(Context: TObject): Integer; override;
     procedure HistoryChangeUrl(Context: TObject; const Url: string; ReplaceEntry: Boolean); override;
@@ -91,6 +92,7 @@ type
 implementation
 
 uses
+  Web.Bindings.UrlResolution,
   Url.Records,
   Url.Parser,
   Url.Origins,
@@ -127,10 +129,25 @@ end;
 
 function TNavigableFrameEnvironment.LocationHref(Context: TObject): string;
 begin
-  if FNavigable = nil then
-    Result := TBindingContext(Context).Document.Url
+  if FNavigable <> nil then
+    Result := FNavigable.CurrentUrlText
   else
-    Result := FNavigable.CurrentUrlText;
+    Result := DocumentUrlText(TBindingContext(Context).Document);
+end;
+
+procedure TNavigableFrameEnvironment.NavigateWithBody(Context: TObject; const Url, Body, ContentType: string);
+var
+  Target: TUrlRecord;
+  Options: TNavigateOptions;
+begin
+  if (FNavigable = nil) or not ParseUrl(Url, Target) then
+    Exit;
+  Options := DefaultNavigateOptions;
+  Options.Source := FNavigable.Loader;
+  Options.Method := 'POST';
+  Options.Body := BytesOf(Body);
+  Options.ContentType := ContentType;
+  FNavigable.Navigate(Target, Options);
 end;
 
 procedure TNavigableFrameEnvironment.Navigate(Context: TObject; const Url: string; ReplaceEntry: Boolean);

@@ -44,15 +44,43 @@ x-user-defined, replacement), the BOM sniff, the meta prescan with its
 Content-Type pragma, and the HTML encoding sniffing algorithm (BOM,
 transport charset: certain; prescan of the first 1024 bytes: tentative;
 windows-1252). The UTF-8 encoder (lone surrogates to U+FFFD) and UTF-16
-helpers are in `Web.Encoding.Utf8`. The multi-byte CJK encodings (GBK,
-gb18030, Big5, EUC-JP, ISO-2022-JP, Shift_JIS, EUC-KR) are recognized
-but not decoded yet: the parser reads them as windows-1252 and says so
-(`UnsupportedEncoding`).
+helpers are in `Web.Encoding.Utf8`.
+
+**Multi-byte encodings.** The CJK decoders follow the standard's
+handlers byte by byte: `Web.Encoding.ChineseDecoders` (gb18030, which
+GBK decodes with too, with the four-byte ranges; Big5 with its four
+two-code-point pointers), `Web.Encoding.JapaneseDecoders` (EUC-JP with
+JIS X 0212, Shift_JIS with the user-defined area, ISO-2022-JP's escape
+states) and `Web.Encoding.KoreanDecoder` (EUC-KR). Their frame,
+`Web.Encoding.MultiByteDecoder`, keeps the bytes a handler "restores"
+in a small queue taken before the input, so a sequence split between
+pieces decodes as a whole one does, and passes ASCII runs straight
+through while no sequence is open.
+
+**Encoders.** `Web.Encoding.Encoders` takes text (UTF-8) to an
+encoding's bytes one scalar value at a time (UTF-8, the single-byte
+encodings, x-user-defined; the CJK ones in
+`Web.Encoding.MultiByteEncoders`, with ISO-2022-JP's escapes and the
+standard's index Shift_JIS and index Big5 pointer rules), with the two
+error modes on top: `EncodeText` ("html": `&#N;`) and
+`PercentEncodeAfterEncoding` (the URL Standard's, `%26%23N%3B`). The
+"index pointer" lookups use reverse tables (`Web.Encoding.MultiByteIndexes`)
+sorted the first time an encoder needs one. libhttp's URL parser takes a
+query encoder (`TUrlQueryEncoder`); `QueryEncoderFor` gives one for a
+document's character set, which `ResolveUrl` and the loading context
+pass, so the query of a URL in a Shift_JIS page is Shift_JIS
+("encoding-parsing a URL").
 
 The data files were written once from the standards' tables (the named
 references and the single-byte indexes with Python's own copies of
 them, patched where WHATWG differs: KOI8-U is KOI8-RU, windows-1255
-0xCA, the C1 bytes of the windows-* encodings); nothing is downloaded.
+0xCA, the C1 bytes of the windows-* encodings). The multi-byte indexes
+(`data/multi-byte-indexes.txt`, jis0208, jis0212, EUC-KR, gb18030 with
+its ranges, Big5, the ISO-2022-JP katakana) are a compact copy (runs of
+consecutive code points folded) that `scripts/encoding-indexes.py`
+writes from the WHATWG's indexes.json, downloaded into
+~/Downloads/sources/encoding-indexes; make-tables.py turns them into
+`Web.Encoding.MultiByteTables.inc` at build time.
 
 ### Text: UTF-8 inside, UTF-16 at the API
 
@@ -242,9 +270,16 @@ fragments) the parser constructs a defined custom element at once and
 runs the reactions after each insertion ("create an element for a
 token" with will execute script).
 
+**Form owners.** The parser associates a form-associated element with
+the form its form element pointer names when that form is not an
+ancestor (`<table><form><tr><td><input>`), as a weak link in the
+control's state (`Web.Dom.FormControls.AssociateParserForm`).
+`FormOwner` is HTML's "reset the form owner": the form attribute's form
+(or none), the nearest form ancestor, else that parser form while both
+share a tree; form.elements walks the form's whole tree.
+
 Not yet: the 2025 customizable `<select>` parser changes (the classic
-"in select" modes are implemented), form owners of form-associated
-elements.
+"in select" modes are implemented).
 
 ### The event loop
 
@@ -436,7 +471,9 @@ Subresources, each delaying the load event while it loads:
   pixel ratio; fetched with image sniffing, decoded by libimage on a
   worker thread (at most 3 at once, the rest waiting; on the page thread
   when no thread can be had) (orientation, sRGB), scaled down there when larger than
-  twice the width and height attributes at the pixel ratio (or than
+  twice the width and height attributes at the pixel ratio (without
+  them, than `UnsizedImageSide`, 2048 CSS pixels at the pixel ratio: a
+  product photo of 46 MB decoded is 9.7 MB; never more than
   MaximumImageSide); the natural size is the original's over the chosen
   density. load or error at the element; loading=lazy waits for
   `LoadLazyImage` or the load event. The first six images get the
@@ -447,7 +484,8 @@ Subresources, each delaying the load event while it loads:
   back to the formats that are.
 - Fonts (`Web.Loading.Fonts`): @font-face src lists (url() and format();
   local() is the sink's), the first supported source fetched in CORS
-  mode, the next tried on failure; the bytes go to the sink.
+  mode, the next tried on failure; the bytes go to the sink. Linked
+  and `<style>` sheets alike, with their imports (web-layout.md).
 - The favicon (`Web.Loading.Icons`): after parsing, the link rel=icon
   whose sizes fit 16 CSS pixels at the pixel ratio best (else any, else
   the last), or /favicon.ico; decoded and handed to the observer (an
@@ -465,7 +503,9 @@ Subresources, each delaying the load event while it loads:
   come, script-inserted ones in order. load and error at the element.
   `FetchScript` is for the executor's module imports.
 - `Web.Loading.Preloads`: `<link rel=preload>` and the preload scanner,
-  which reads the bytes that arrive while the parser waits for a script
+  which reads, each time the parser pauses for a script, the parser's
+  unparsed input from where it stopped (`THtmlParser.UnparsedText`,
+  document.write's text included), then the bytes arriving meanwhile
   (link stylesheet and preload, script src, img src and srcset, base)
   and starts their fetches at urgency 6; the real loader claims such a
   fetch (done or still arriving) instead of fetching again.
@@ -518,10 +558,55 @@ that message, on a timer after `MillisecondsUntilNextTimer`, or when
 idle, and `RenderingOpportunity` when a frame can be painted. `Run`
 waits for work itself (programs without a GUI loop).
 
-Not yet: Subresource Integrity (stored on the request), ORB, bfcache,
+**Subresource Integrity.** A request with integrity metadata (a
+script's or style sheet's integrity attribute, fetch()'s option) has
+its response and body held in the fetcher (`TellResponse`/`TellBody`)
+until the body is whole; `Web.Fetch.Integrity` checks it against the
+strongest algorithm listed (sha256, sha384, sha512; unknown or
+malformed items ignored), and a body that does not match, or an opaque
+response, reaches the consumer as a network error. The preload scanner
+leaves elements with an integrity attribute alone.
+
+**Blob URLs.** `URL.createObjectURL` registers the blob's bytes and
+type in the process's blob URL store (`Web.Fetch.BlobUrls`, through the
+registerBlobUrl native) besides the realm's own map, so any fetch -
+an image, a script, a worker, a frame, a font - at a blob: URL gets a
+basic response from `SchemeFetch` (GET only). revokeObjectURL removes
+the entry, and a script context that goes revokes what it made.
+
+**Opaque response blocking.** A cross-origin no-cors response (opaque)
+for anything but a document or frame is refused as a network error
+(`Web.Fetch.OpaqueBlocking`) when no element could use it: a MIME type
+ORB never sniffs (PDF, archives, office documents, event streams),
+HTML, JSON or XML under nosniff, or a 206 of a type that is not media
+or an image. ORB's body sniffing for the rest is not done.
+
+Not yet: bfcache,
 pushState/replaceState (the entries have the slot), `<object>`/`<embed>`
-documents, form submission, blob: URLs, animated images (the first
-frame is shown). Service workers see a navigation before the network
+documents.
+
+**Animated images.** GIF, APNG and animated WebP decode on the image
+thread into whole frames (`Web.Loading.ImageAnimations.FlattenAnimation`:
+composited, scaled down with the image, delays of 10 ms or less as
+100 ms; past 96 MB of frames only the first is kept). The sink gets a
+TAnimatedImage whose own pixels are the first frame and
+`TLoadedImageInfo.Animated`; a painter asks `AnimationFrameAt` which
+frame to show for the time since the image arrived and when the next
+change is due (the web view's drawing side).
+
+**Form submission.** `Web.Forms.Submission` is the encoding half that
+the web view (`WebView.Forms`, a click or Enter) and the bindings
+(`form.submit()`, `requestSubmit()`) share: the method and enctype
+(formmethod and formenctype first), the encoding (the first
+accept-charset label that names one, else the document's), and the
+entry list as a urlencoded query or body, multipart/form-data (names
+escaped, values in the encoding with `&#N;` for what it lacks, a file
+input without a file as an empty file named "") or text/plain. A
+scripted POST goes through `TScriptEnvironment.NavigateWithBody` to
+the target's navigable. Each side builds the entry list from its own
+control state; `_charset_` hidden inputs get the encoding's name.
+`Body.formData()` parses multipart/form-data bodies back
+(platform/50-fetch.js), and `new FormData(form)` lists file inputs. Service workers see a navigation before the network
 (see "Workers, caches and service workers").
 
 `htmldump [-s] [-e] [-c CHARSET] [-f CONTEXT] FILE` parses a file and
@@ -590,9 +675,17 @@ DOMStringMap, CSSStyleDeclaration's indices) have exotic wrappers
 platform objects do, with the named property visibility rules,
 `[LegacyUnenumerableNamedProperties]` and `[LegacyOverrideBuiltIns]`.
 Interface objects are made when first needed (a wrapper of the
-interface, or a script reading its name, which is an accessor on the
-global object until then), parents first; the window's members are the
-global object's own and its prototype becomes Window.prototype.
+interface, or a script reading its name), parents first; the window's
+members are the global object's own and its prototype becomes
+Window.prototype. Members are made on first use too
+(`Js.LazyMembers`): each interface has a member table built once for
+the process (`TInterfaceMemberTable`: operations, attributes, event
+handlers, constants and stringifiers by name) that its prototype
+carries, the window's on the global object, and the interface names a
+table on the global object (`TInterfaceNameTable`) whose member makes
+the interface; static members and constants go on the constructor at
+once. A frame realm went from 1938 native functions and 1310 accessor
+pairs (808 kB of script heap) to 782 and 567 (545 kB).
 
 **Wrappers and lifetime** (`Web.Bindings.Context`). A wrapper is a
 `TBindingWrapper` (a host object) whose native object is a node, an
@@ -757,8 +850,9 @@ URL of the document whose script called it (relative URLs written into
 an about:blank frame resolve against its opener). Event handler IDL
 attributes and content attributes (`Web.Bindings.EventHandlers`) keep
 their functions in the target wrapper's handler slot; a content
-attribute is compiled as the body of `function on<type>(event)` when
-first needed and again after it changes; each target registers one
+attribute is compiled as the body of `function on<type>(event)` (made
+inside with statements over the document, the form owner and the element,
+the handler's scope chain) when first needed and again after it changes; each target registers one
 listener per handler type, keeping its place among the listeners;
 returning false cancels. `ParseDocument(Html)` parses a whole page with
 its scripts, then fires readystatechange, DOMContentLoaded and the
@@ -935,7 +1029,12 @@ they did not arrive (on the host as well as in QEMU: webbrowse quit
 before the timeouts). Frames are also found by name: window[name] and
 frames[name] (`UpdateFrameIndices` defines them below the window's own
 properties; cross-origin views answer them), which reCAPTCHA's challenge
-frame uses to reach its anchor. A frame's window
+frame uses to reach its anchor. The open frames in tree order
+(`TBindingContext.FrameAt`) are kept while the DOM and the frames are
+as they were, and a name is looked for among them unsorted unless
+several frames share it: britannica.com's measurement script reads its
+ad frames' windows by name, and sorting them on every read held one of
+its tasks for ten seconds. A frame's window
 is closed when its document is left (contentWindow is then the next
 document's) and freed with its top-level context. The global object's
 index properties follow its frames (`UpdateFrameIndices`). A
@@ -1139,7 +1238,12 @@ tree order from a list kept until the tree changes (`TreeOrderSheets`),
 not from a walk of the document per length or item read: an obfuscated
 script on an online shop's pages reads every rule of every sheet
 (styleSheets[i].cssRules[j].cssText) ten thousand times a second, and
-those walks were 17% of its page's time.
+those walks were 17% of its page's time. For the same script a style
+rule without child rules keeps its cssText until its declarations
+change (a declaration block counts its changes, `Version`) or
+selectorText replaces its selectors (`TCssStyleRule.CssText`), and a
+selector list, which does not change once parsed, keeps its text:
+serializing was 6% of the page thread's samples, now under 1%.
 document.styleSheets, a style or link element's sheet, CSSStyleSheet
 (cssRules, insertRule, deleteRule, the legacy rules, addRule and
 removeRule, replaceSync, replace, the constructor with baseURL, media
@@ -1163,9 +1267,7 @@ declaration block in place (the index points at it). Removed rules,
 replaced selectors and sheets of removed or reparsed `<style>` elements
 are retired and freed once the engine has indexed again.
 
-**Not done yet**: custom elements, ErrorEvent and onerror's arguments, the
-event handler scope chain (form, document), the unhandledrejection
-event, XML parsing (DOMParser, XHR's responseXML), shadow DOM,
+**Not done yet**:
 TreeWalker, `<object>` and `<embed>` documents, frameset
 layout (`<frame>` loads but is laid out as an inline replaced box),
 module workers, synchronous
@@ -1270,9 +1372,8 @@ fills the screen with the page alone) and locks the pointer through the
 display server (see the web view and the display server's pointer
 lock); Escape leaves the lock, else fullscreen.
 
-**Not done yet**: ErrorEvent and onerror's arguments, the event handler
-scope chain (form, document), the unhandledrejection event, XML parsing
-(DOMParser, XHR's responseXML), TreeWalker, `<object>` and `<embed>`
+**Not done yet**: rejectionhandled (unhandledrejection fires: a task per promise left
+rejected at a checkpoint, `natives.onUnhandledRejection`), TreeWalker, `<object>` and `<embed>`
 documents, frameset layout (`<frame>` loads but is laid out as an
 inline replaced box), shared and service workers, synchronous
 XMLHttpRequest, Selection.modify, @import in insertRule loading its

@@ -179,8 +179,7 @@ begin
   CheckDecode(TextEncodingXUserDefined, 'a'#$80#$FF, 'a'#$EF#$9E#$80#$EF#$9F#$BF, 'x-user-defined');
   CheckDecode(TextEncodingReplacement, 'abc', Replacement, 'replacement: one U+FFFD');
   CheckDecode(TextEncodingReplacement, '', '', 'replacement: nothing for nothing');
-  Check(CreateDecoder(TextEncodingShiftJis) = nil, 'no Shift_JIS decoder yet');
-  Check(not IsDecodableEncoding(TextEncodingGb18030), 'gb18030 is not decodable yet');
+  Check(IsDecodableEncoding(TextEncodingGb18030), 'gb18030 is decodable');
   Check(IsDecodableEncoding(TextEncodingWindows1250), 'windows-1250 is decodable');
 end;
 
@@ -377,7 +376,7 @@ begin
   Check(AllLabels, 'selectable encodings: each name is its own label');
   Check(AllDecodable, 'selectable encodings: only decodable ones, not replacement or x-user-defined');
   Check(HasWindows1252 and HasUtf16, 'selectable encodings: windows-1252 and UTF-16LE are there');
-  Check(not HasShiftJis, 'selectable encodings: not Shift_JIS (not decoded yet)');
+  Check(HasShiftJis, 'selectable encodings: Shift_JIS is there');
 end;
 
 procedure RunEncodingTests;

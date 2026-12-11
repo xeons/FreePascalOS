@@ -88,7 +88,7 @@ uses
   Web.Dom.FormControls,
   Web.Navigation.Events,
   Url.Parser,
-  Url.FormEncoding,
+  Web.Forms.Submission,
   Web.Atoms,
   WebView.Elements;
 
@@ -193,14 +193,12 @@ begin
     Result := Trim(Option.TextContent);
 end;
 
-procedure AddEntry(var List: TNameValueList; const Name, Value: string);
+procedure AddEntry(var List: TFormEntryList; const Name, Value: string);
 begin
-  SetLength(List, Length(List) + 1);
-  List[High(List)].Name := Name;
-  List[High(List)].Value := Value;
+  AddFormEntry(List, Name, Value);
 end;
 
-procedure AddSelectEntries(var List: TNameValueList; Select: TElement; const Name: string);
+procedure AddSelectEntries(var List: TFormEntryList; Select: TElement; const Name: string);
 var
   Options: TSelectOptionArray;
   Index: Integer;
@@ -226,7 +224,7 @@ begin
       end;
 end;
 
-function FormEntries(Form, Submitter: TElement): TNameValueList;
+function FormEntries(Form, Submitter: TElement): TFormEntryList;
 var
   Node: TNode;
   Element: TElement;
@@ -273,7 +271,8 @@ end;
 function BuildFormSubmission(Form, Submitter: TElement; Context: TLoadingContext; out Url: TUrlRecord;
   out Options: TNavigateOptions): Boolean;
 var
-  Action, Method, Encoded: string;
+  Action, Method: string;
+  Body: TFormBody;
 begin
   Result := False;
   Options := DefaultNavigateOptions;
@@ -292,18 +291,18 @@ begin
     Exit;
   if (Url.Scheme <> 'http') and (Url.Scheme <> 'https') and (Url.Scheme <> 'file') then
     Exit;
-  Encoded := SerializeFormEncoded(FormEntries(Form, Submitter));
   Options.UserInitiated := True;
   if Method = 'post' then
   begin
+    Body := EncodeFormEntries(FormEntries(Form, Submitter), FormEnctypeOf(Form, Submitter), FormEncodingOf(Form));
     Options.Method := 'POST';
-    Options.Body := BytesOf(Encoded);
-    Options.ContentType := 'application/x-www-form-urlencoded';
+    Options.Body := BytesOf(Body.Bytes);
+    Options.ContentType := Body.ContentType;
   end
   else
   begin
     Url.HasQuery := True;
-    Url.Query := Encoded;
+    Url.Query := EncodeFormEntries(FormEntries(Form, Submitter), FormEnctypeUrlEncoded, FormEncodingOf(Form)).Bytes;
   end;
   Url.HasFragment := False;
   Url.Fragment := '';

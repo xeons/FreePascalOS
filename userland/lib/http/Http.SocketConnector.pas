@@ -24,9 +24,10 @@
 
 {
   The system's connector: the host looked up (Sys.HostLookup: numeric
-  addresses without DNS, IPv6 first when this machine can reach it), a
-  non-blocking TCP connect within the timeout to each address in turn
-  until one takes it, and for https TLS over it (Http.SocketTransports)
+  addresses without DNS, IPv6 first when this machine can reach it),
+  non-blocking TCP connects raced over the addresses within one timeout
+  (Http.SocketAttempts, Http.ConnectionRace: RFC 8305's staggered
+  attempts), and for https TLS over the winner (Http.SocketTransports)
   offering "h2" when HTTP/2 is allowed. The observer hears each step.
 
   Through a proxy: TLS to the origin over the CONNECT tunnel's socket,
@@ -77,6 +78,7 @@ uses
   Sys.InternetAddresses,
   Sys.Sockets,
   Sys.Time,
+  Http.SocketAttempts,
   Http.SocketTransports;
 
 function SystemUnixTime: Int64;
@@ -88,28 +90,6 @@ function CreateSystemClient(constref Settings: THttpClientSettings): THttpClient
 begin
   Result := THttpClient.Create(Settings, THttpSocketConnector.Create, True);
   Result.Clock := @SystemUnixTime;
-end;
-
-{ A non-blocking connect, waited for at most the timeout. }
-function ConnectWithTimeout(Socket: Int64; constref Target: TAbiSocketAddress; TimeoutMilliseconds: Int64): LongInt;
-var
-  Waited, Pending, Timeout: Int64;
-begin
-  Result := ConnectSocket(Socket, Target);
-  if Result = ErrorInProgress then
-  begin
-    Timeout := TimeoutMilliseconds;
-    if Timeout <= 0 then
-      Timeout := InfiniteWait;
-    Waited := WaitForSocket(Socket, SocketWritable, Timeout);
-    if Waited < 0 then
-      Exit(ErrorCodeOf(Waited));
-    Result := GetSocketOption(Socket, SocketOptionError, Pending);
-    if Result = ErrorNone then
-      Result := LongInt(Pending);
-  end;
-  if Result = ErrorNone then
-    SetSocketOption(Socket, SocketOptionNonBlocking, 0);
 end;
 
 function ResolveUrlHost(const Host: string; Observer: THttpClientObserver;
@@ -144,39 +124,11 @@ begin
   Result := HttpOk;
 end;
 
-function ConnectToAddress(const Host: string; constref Address: TInternetAddress; Port: Word;
-  constref Settings: THttpClientSettings; Observer: THttpClientObserver; out Socket: Int64): THttpResult;
-var
-  Error: LongInt;
-begin
-  Observer.Connecting(Host, AddressToText(Address), Port);
-  Socket := CreateSocket(Address.Family, SocketKindStream or SocketKindNonBlocking, ProtocolDefault);
-  if Socket < 0 then
-  begin
-    Error := ErrorCodeOf(Socket);
-    Socket := -1;
-    Observer.ConnectFailed(ErrorMessage(Error));
-    Exit(HttpFailure(HttpConnectFailed, ErrorMessage(Error), Error));
-  end;
-  Error := ConnectWithTimeout(Socket, MakeSocketAddress(Address, Port), Settings.TimeoutMilliseconds);
-  if Error <> ErrorNone then
-  begin
-    Observer.ConnectFailed(ErrorMessage(Error));
-    CloseSocket(Socket);
-    Socket := -1;
-    if Error = ErrorTimedOut then
-      Exit(HttpFailure(HttpTimedOut, ErrorMessage(Error), Error));
-    Exit(HttpFailure(HttpConnectFailed, ErrorMessage(Error), Error));
-  end;
-  Observer.Connected;
-  Result := HttpOk;
-end;
-
 function THttpSocketConnector.Connect(constref Url: TUrlRecord; constref Settings: THttpClientSettings;
   Observer: THttpClientObserver; out Transport: THttpTransport): THttpResult;
 var
   Addresses: TInternetAddressArray;
-  Address, Reached: TInternetAddress;
+  Reached: TInternetAddress;
   Host: string;
   Port: Word;
   Socket: Int64;
@@ -188,18 +140,8 @@ begin
   Result := ResolveUrlHost(Host, Observer, Addresses);
   if not HttpSucceeded(Result) then
     Exit;
-  Socket := -1;
-  Reached := Default(TInternetAddress);
-  for Address in Addresses do
-  begin
-    Result := ConnectToAddress(Host, Address, Port, Settings, Observer, Socket);
-    if HttpSucceeded(Result) then
-    begin
-      Reached := Address;
-      Break;
-    end;
-  end;
-  if Socket < 0 then
+  Result := ConnectToAddresses(Host, Addresses, Port, Settings, Observer, Socket, Reached);
+  if not HttpSucceeded(Result) then
     Exit;
   Secure := THttpSocketTransport.Create(Socket, Settings.TimeoutMilliseconds);
   if Reached.Family = AddressFamilyIPv6 then

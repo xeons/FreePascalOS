@@ -107,6 +107,10 @@ type
       TResponseBodyFilter, owned): the body goes to it, and what it
       makes of it to the consumer at the end. }
     BodyFilter: TObject;
+    { Subresource Integrity: the response and its body are held back
+      until the body is whole and checked against the metadata. }
+    IntegrityHeld: Boolean;
+    IntegrityBody: string;
     { OnCancel: how the job is stopped when its consumer goes first. }
     constructor Create(Id: QWord; Request: TFetchRequest; Consumer: TFetchConsumer; Group: Pointer;
       OnCancel: TFetchJobCancelEvent);

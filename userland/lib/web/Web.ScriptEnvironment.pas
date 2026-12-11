@@ -228,6 +228,9 @@ type
     { Location and history. }
     function LocationHref(Context: TObject): string; virtual;
     procedure Navigate(Context: TObject; const Url: string; ReplaceEntry: Boolean); virtual;
+    { A form's POST: Url (absolute) navigated to with Body as the request
+      body of type ContentType. }
+    procedure NavigateWithBody(Context: TObject; const Url, Body, ContentType: string); virtual;
     procedure Reload(Context: TObject); virtual;
     function HistoryLength(Context: TObject): Integer; virtual;
     procedure HistoryGo(Context: TObject; Delta: Integer); virtual;
@@ -398,6 +401,11 @@ end;
 procedure TScriptEnvironment.Navigate(Context: TObject; const Url: string; ReplaceEntry: Boolean);
 begin
   RaiseUnsupported('navigation');
+end;
+
+procedure TScriptEnvironment.NavigateWithBody(Context: TObject; const Url, Body, ContentType: string);
+begin
+  RaiseUnsupported('form submission by POST');
 end;
 
 procedure TScriptEnvironment.Reload(Context: TObject);

@@ -43,7 +43,7 @@ function EncodingName(Encoding: TTextEncoding): string; inline;
 { Get an output encoding: UTF-8 for replacement, UTF-16BE and UTF-16LE. }
 function OutputEncoding(Encoding: TTextEncoding): TTextEncoding;
 function IsSingleByteEncoding(Encoding: TTextEncoding): Boolean; inline;
-{ Whether libweb can decode it (the multi-byte CJK encodings not yet). }
+{ Whether libweb can decode it (every encoding of the standard now). }
 function IsDecodableEncoding(Encoding: TTextEncoding): Boolean;
 
 type
@@ -143,8 +143,7 @@ end;
 
 function IsDecodableEncoding(Encoding: TTextEncoding): Boolean;
 begin
-  Result := not (Encoding in [TextEncodingGbk, TextEncodingGb18030, TextEncodingBig5, TextEncodingEucJp,
-    TextEncodingIso2022Jp, TextEncodingShiftJis, TextEncodingEucKr]);
+  Result := True;
 end;
 
 end.

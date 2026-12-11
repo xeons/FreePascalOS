@@ -135,12 +135,18 @@ script.text = "1 + 1";
 check("script text and async (force async)", script.text === "1 + 1" && script.async === true &&
   !script.hasAttribute("async") && (script.async = false, script.async === false) && (script.async = true,
   script.hasAttribute("async")));
-check("HTMLScriptElement.supports", HTMLScriptElement.supports("classic") && !HTMLScriptElement.supports("module"));
+check("HTMLScriptElement.supports", HTMLScriptElement.supports("classic") && HTMLScriptElement.supports("module") &&
+  HTMLScriptElement.supports("importmap") && !HTMLScriptElement.supports("speculationrules"));
 var editable = document.createElement("div");
 check("contentEditable", editable.contentEditable === "inherit" && (editable.contentEditable = "true",
   editable.isContentEditable));
 editable.innerText = "a\nb";
 check("innerText setter makes line breaks", editable.innerHTML === "a<br>b");
+check("innerText getter turns br into a line break", editable.innerText === "a\nb");
+var rendered = document.createElement("div");
+rendered.innerHTML = "x<script>var hidden;<\/script><style>p{}</style><noscript>n</noscript><b>y</b>";
+check("innerText leaves out script, style and noscript text", rendered.innerText === "xy" &&
+  rendered.querySelector("script").innerText === "var hidden;");
 
 var fieldset = document.createElement("fieldset");
 fieldset.innerHTML = "<legend>l</legend><input name=a><div><select name=b></select><output></output></div>" +
@@ -237,3 +243,11 @@ var ariaSet = ariaElement.getAttribute("aria-label");
 ariaElement.ariaLabel = null;
 check("ARIA attributes reflect as nullable strings", ariaBefore[0] === null && ariaBefore[1] === null &&
   ariaSet === "label" && !ariaElement.hasAttribute("aria-label") && ariaElement.ariaLabel === null);
+var parsedForms = new DOMParser().parseFromString(
+  "<table><form id=pf><tr><td><input id=pi><input id=po form=other></td></tr></form></table><form id=other></form>",
+  "text/html");
+var parserForm = parsedForms.getElementById("pf");
+check("form owner from the parser's form element pointer",
+  parsedForms.getElementById("pi").form === parserForm && parserForm.elements.length === 1 &&
+  parsedForms.getElementById("po").form === parsedForms.getElementById("other") &&
+  (parsedForms.getElementById("pi").remove(), parserForm.elements.length === 0));

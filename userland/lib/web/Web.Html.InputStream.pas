@@ -82,6 +82,9 @@ type
     procedure InsertAtInsertionPoint(const Text: string);
     { No more text will come. }
     procedure MarkEnded;
+    { The text not consumed yet, to the end of the buffer (past any
+      insertion point limit). }
+    function Unconsumed: string;
     { Whether a byte is available (before the limit). }
     function HasByte: Boolean; inline;
     { Whether the end of the stream has been reached (not merely the
@@ -327,6 +330,11 @@ end;
 procedure THtmlInputStream.Skip(Count: SizeInt);
 begin
   Inc(FPosition, Count);
+end;
+
+function THtmlInputStream.Unconsumed: string;
+begin
+  Result := Copy(FBuffer, FPosition + 1, FLength - FPosition);
 end;
 
 function THtmlInputStream.Available: SizeInt;

@@ -99,7 +99,10 @@ begin
   FDocument := Document;
   FResources := Resources;
   if Resources <> nil then
+  begin
     DocumentSheetsOf(Document).OnSheetParsed := @Resources.RequestImports;
+    DocumentSheetsOf(Document).OnRetiring := @Resources.SheetObjectRetiring;
+  end;
 end;
 
 procedure AddSheet(Item: TCssStyleSheet; var Result: TCssStyleSheetArray; var Count: Integer);

@@ -114,3 +114,20 @@ check("PopStateEvent and PageTransitionEvent", new PopStateEvent("popstate", { s
   new PopStateEvent("popstate").state === null && new PageTransitionEvent("pageshow", { persisted: true }).persisted &&
   typeof BeforeUnloadEvent === "function");
 check("createEvent of the navigation events", document.createEvent("HashChangeEvent") instanceof HashChangeEvent);
+var rejectionReasons = [];
+window.addEventListener("unhandledrejection", function (event) {
+  rejectionReasons.push(event.reason + (event.promise instanceof Promise ? "" : "?"));
+  if (event.reason === "quiet") event.preventDefault();
+});
+Promise.reject("loud");
+Promise.reject("quiet");
+Promise.reject("handled").catch(function () {});
+setTimeout(function () {
+  check("unhandledrejection fires at the window for each unhandled rejection",
+    rejectionReasons.join(",") === "loud,quiet");
+  check("one no listener cancels reaches the console", consoleText().indexOf("Uncaught (in promise) 'loud'") >= 0 &&
+    consoleText().indexOf("quiet") < 0);
+  clearConsole();
+  check("PromiseRejectionEvent's constructor", new PromiseRejectionEvent("x", { promise: Promise.resolve(), reason: 1 })
+    .reason === 1);
+}, 50);
