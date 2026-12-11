@@ -2880,10 +2880,10 @@ Script bindings (`Web.Bindings*`, `Web.Script*`):
       display: none and for pseudo-elements
 - [ ] Web Audio (window.AudioContext): YouTube shows its voice search button
       only with it
-- [ ] @font-face in `<style>` sheets: never loaded (only linked sheets reach
-      the font loader through SheetReady; DocumentSheets asks for imports
-      only); needs the loader told when an inline sheet is retired
-      (TFontLoader keeps the rule and sheet) before it can load them
+- [x] @font-face in `<style>` sheets is loaded (DocumentSheets asks for a
+      sheet with @import or @font-face; the loader hears when an inline
+      sheet or rule is retired: OnSheetObjectRetiring); WebLoadTest's
+      render checks
 - [ ] getComputedStyle: display of flex and grid items is not blockified in
       the computed value (layout blockifies the boxes); top/left/right/bottom
       of positioned boxes are not resolved to px

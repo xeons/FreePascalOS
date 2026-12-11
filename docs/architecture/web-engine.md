@@ -447,7 +447,8 @@ Subresources, each delaying the load event while it loads:
   back to the formats that are.
 - Fonts (`Web.Loading.Fonts`): @font-face src lists (url() and format();
   local() is the sink's), the first supported source fetched in CORS
-  mode, the next tried on failure; the bytes go to the sink.
+  mode, the next tried on failure; the bytes go to the sink. Linked
+  and `<style>` sheets alike, with their imports (web-layout.md).
 - The favicon (`Web.Loading.Icons`): after parsing, the link rel=icon
   whose sizes fit 16 CSS pixels at the pixel ratio best (else any, else
   the last), or /favicon.ico; decoded and handed to the observer (an

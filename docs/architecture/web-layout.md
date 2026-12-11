@@ -802,9 +802,13 @@ results to styling and layout without either knowing the other:
   or gives a new image (laid out again as any image). A canvas drawn a
   thousand times between two frames is copied once.
   `ForgetElementImageProvider` when the provider goes.
-- @font-face rules of `<style>` sheets are not loaded yet (only those of
-  linked sheets and their imports reach the font loader through
-  `SheetReady`): see TODO.md.
+- @font-face rules of `<style>` sheets load as linked sheets' do: a
+  sheet parsed with @import or @font-face rules anywhere in it goes to
+  `LoadImportsOf` (`OnImportsNeeded`), which hands it to `SheetReady`
+  once its imports are in (at once without any). When the sheet or a
+  rule leaves (a new text, CSSOM deleteRule, the element removed),
+  `OnSheetObjectRetiring` tells the loader before it is freed: its
+  import loads stop and its faces are forgotten.
 - `FreeDocumentResources(Document)` when the document goes.
 
 The sink that fills them is `TLayoutResourceSink`
