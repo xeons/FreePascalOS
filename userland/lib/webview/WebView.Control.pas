@@ -501,6 +501,8 @@ type
     procedure PreviewSelector(const Selector: string);
     { Hides what Selector matches until the page is left. }
     procedure HideSelector(const Selector: string);
+    { The zapper's undo: what the last HideSelector hid shows again. }
+    procedure UnhideLastSelector;
     property OnElementPicked: TWebViewPickedEvent read FOnElementPicked write FOnElementPicked;
     { Element.requestFullscreen (nil: the page cannot go fullscreen). }
     property OnFullscreenRequest: TWebViewFullscreenEvent read FOnFullscreenRequest write FOnFullscreenRequest;
@@ -690,6 +692,7 @@ begin
       1: FEngine.Picking := True;
       2: FEngine.PreviewSelector(Selector);
       3: FEngine.HideSelector(Selector);
+      4: FEngine.UnhideLastSelector;
     end
   else if FProcess <> nil then
     SendToProcess(IpcPickElement, EncodeTexts(IntToStr(Command), Selector));
@@ -713,6 +716,11 @@ end;
 procedure TWebView.HideSelector(const Selector: string);
 begin
   SendPickerCommand(3, Selector);
+end;
+
+procedure TWebView.UnhideLastSelector;
+begin
+  SendPickerCommand(4, '');
 end;
 
 procedure TWebView.EngineElementPicked(Sender: TWebEngineView; const PathText, ResourceUrl, Selector: string);

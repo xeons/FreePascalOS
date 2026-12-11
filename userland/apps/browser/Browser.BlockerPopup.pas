@@ -58,6 +58,7 @@ uses
   Windowing.Theme,
   Windowing.Connection,
   Controls.Labels,
+  Controls.ScrollBox,
   Controls.Buttons,
   Controls.Popups,
   Controls.ToolBar,
@@ -110,6 +111,9 @@ type
     SwitchButtons: array[0..4] of TToolButton;
     Tools: TToolBar;
     MoreButton, CommitButton, RevertButton: TButton;
+    { The grid scrolls in its box when the page used more domains than
+      GridMaximumHeight shows. }
+    GridBox: TScrollBox;
     Grid: TFirewallGrid;
     Expanded: Boolean;
     destructor Destroy; override;
@@ -232,7 +236,9 @@ begin
   GridHeading := MakeLabel(Face, 12, CompactHeight, CompactWidth - 24);
   GridHeading.Text := 'Dynamic filtering: every site | this site';
   GridHeading.Alignment := AlignTextRight;
-  Grid := TFirewallGrid.Create(Face);
+  GridBox := TScrollBox.Create(Face);
+  Grid := TFirewallGrid.Create(GridBox);
+  Grid.Anchors := [akLeft, akTop, akRight];
   Grid.OnChanged := @GridChanged;
   BlockerService.AddListener(@ServiceChanged);
 end;
@@ -243,7 +249,7 @@ var
 begin
   Height := CompactHeight;
   MoreButton.SetBounds(CompactWidth - 92, 224, 80, 26);
-  Grid.Visible := Expanded;
+  GridBox.Visible := Expanded;
   GridHeading.Visible := Expanded;
   CommitButton.Visible := Expanded;
   RevertButton.Visible := Expanded;
@@ -254,7 +260,8 @@ begin
     GridHeight := Grid.NeededHeight;
     if GridHeight > GridMaximumHeight then
       GridHeight := GridMaximumHeight;
-    Grid.SetBounds(8, CompactHeight + 20, CompactWidth - 16, GridHeight);
+    GridBox.SetBounds(8, CompactHeight + 20, CompactWidth - 16, GridHeight);
+    Grid.SetBounds(0, 0, CompactWidth - 16, Grid.NeededHeight);
     CommitButton.SetBounds(CompactWidth - 176, CompactHeight + 26 + GridHeight, 80, 26);
     RevertButton.SetBounds(CompactWidth - 88, CompactHeight + 26 + GridHeight, 80, 26);
     Height := CompactHeight + 62 + GridHeight;

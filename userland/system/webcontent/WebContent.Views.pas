@@ -1062,8 +1062,8 @@ begin
   Send(IpcBlockingEvents, EncodeText(Text));
 end;
 
-{ The element picker: a number (1 pick, 0 stop, 2 preview, 3 hide) and
-  a selector. }
+{ The element picker: a number (1 pick, 0 stop, 2 preview, 3 hide, 4
+  show the last hidden again) and a selector. }
 procedure TContentView.HandlePicker(const Payload: TBytes);
 var
   Command, Selector: string;
@@ -1078,6 +1078,7 @@ begin
     1: FEngine.Picking := True;
     2: FEngine.PreviewSelector(Selector);
     3: FEngine.HideSelector(Selector);
+    4: FEngine.UnhideLastSelector;
   end;
 end;
 

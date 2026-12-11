@@ -280,7 +280,9 @@ type
     FPickerHovered: string;
     FOverlaySheets: array[TOverlaySlot] of TCssStyleSheet;
     FOverlayDocument: TDocument;
-    FHiddenCss: string;
+    { What the zapper hid, in order (UnhideLastSelector takes the last
+      back). }
+    FHiddenSelectors: array of string;
     FOnElementPicked: TWebEngineViewPickedEvent;
     FEncodingOverride: string;
     { When the user last clicked or typed (GetTickCount64): window.open
@@ -378,6 +380,7 @@ type
     function HasUserGesture: Boolean;
     function ScriptOpenWindow(const Url, Target, Features: string): Boolean;
     function PopupBlockedByFilters(const Url: string): Boolean;
+    procedure ApplyHiddenSelectors;
     function ScriptScreenMode(Kind: TScreenModeKind; Enter: Boolean): TScriptPermission;
     { Escape leaves the pointer lock, else fullscreen: True when it did. }
     function LeaveScreenModeByKey: Boolean;
@@ -657,6 +660,8 @@ type
     { Hides what Selector matches until the page is left (a filter just
       saved, the zapper). }
     procedure HideSelector(const Selector: string);
+    { Shows again what the last HideSelector hid (the zapper's undo). }
+    procedure UnhideLastSelector;
     { Hides what Selector matches for a preview ('' shows it again). }
     procedure PreviewSelector(const Selector: string);
     { Element.requestFullscreen and exitFullscreen (nil: no fullscreen). }

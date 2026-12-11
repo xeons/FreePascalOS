@@ -72,7 +72,7 @@ type
     FList: TListBox;
     FFilter: TEditBox;
     FPreview: TCheckBox;
-    FCreate, FPick, FQuit: TButton;
+    FCreate, FPick, FUndo, FQuit: TButton;
     FZapped: Integer;
     procedure ListChanged(Sender: TControl);
     procedure FilterChanged(Sender: TControl);
@@ -80,6 +80,8 @@ type
     procedure CreateClicked(Sender: TControl);
     procedure PickClicked(Sender: TControl);
     procedure QuitClicked(Sender: TControl);
+    procedure UndoClicked(Sender: TControl);
+    procedure ShowZapped;
     function CosmeticSelector: string;
     procedure UpdatePreview;
     procedure Arrange;
@@ -123,6 +125,10 @@ begin
   FCreate.Text := '&Create';
   FCreate.SetBounds(240, 262, 80, 28);
   FCreate.OnClick := @CreateClicked;
+  FUndo := TButton.Create(Root);
+  FUndo.Text := '&Undo';
+  FUndo.Hint := 'Bring back the element removed last';
+  FUndo.OnClick := @UndoClicked;
   FQuit := TButton.Create(Root);
   FQuit.Text := '&Quit';
   FQuit.SetBounds(330, 262, 80, 28);
@@ -136,10 +142,13 @@ begin
   FPreview.Visible := not FZapper;
   FPick.Visible := not FZapper;
   FCreate.Visible := not FZapper;
+  FUndo.Visible := FZapper;
   if FZapper then
   begin
     Title := 'Element Zapper';
     FQuit.Text := '&Done';
+    FUndo.SetBounds(240, 50, 80, 28);
+    FUndo.Enabled := FZapped > 0;
     FQuit.SetBounds(330, 50, 80, 28);
     SetClientSize(420, 88);
   end
@@ -197,9 +206,11 @@ begin
   if FZapper then
   begin
     if Selector <> '' then
+    begin
       FView.HideSelector(Selector);
-    Inc(FZapped);
-    FHint.Text := IntToStr(FZapped) + ' removed. Press more elements, or Done.';
+      Inc(FZapped);
+    end;
+    ShowZapped;
     Exit;
   end;
   { One element at a time: the page is the user's again while choosing. }
@@ -293,6 +304,25 @@ begin
   FPreview.Checked := False;
   FView.StartPicking;
   FHint.Text := 'Press the element on the page that should be hidden.';
+end;
+
+procedure TPickerWindow.ShowZapped;
+begin
+  if FZapped = 0 then
+    FHint.Text := 'Press the elements on the page to remove them. They come back when the page is loaded again.'
+  else
+    FHint.Text := IntToStr(FZapped) + ' removed. Press more elements, Undo, or Done.';
+  FUndo.Enabled := FZapped > 0;
+end;
+
+{ The zapper's history: the element removed last comes back. }
+procedure TPickerWindow.UndoClicked(Sender: TControl);
+begin
+  if (FView = nil) or (FZapped = 0) then
+    Exit;
+  FView.UnhideLastSelector;
+  Dec(FZapped);
+  ShowZapped;
 end;
 
 procedure TPickerWindow.QuitClicked(Sender: TControl);

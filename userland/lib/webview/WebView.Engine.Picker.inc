@@ -129,7 +129,7 @@ begin
   begin
     FOverlayDocument := FDocument;
     FillChar(FOverlaySheets, SizeOf(FOverlaySheets), 0);
-    FHiddenCss := '';
+    FHiddenSelectors := nil;
   end;
   if FDocument = nil then
     Exit;
@@ -149,14 +149,34 @@ begin
   RequestFrame;
 end;
 
+procedure TWebEngineView.ApplyHiddenSelectors;
+var
+  Css: string;
+  Index: Integer;
+begin
+  Css := '';
+  for Index := 0 to High(FHiddenSelectors) do
+    Css := Css + FHiddenSelectors[Index] + ' { display: none !important; }'#10;
+  SetOverlayCss(OverlayHidden, Css);
+end;
+
 procedure TWebEngineView.HideSelector(const Selector: string);
 begin
   if Trim(Selector) = '' then
     Exit;
-  if FHiddenCss <> '' then
-    FHiddenCss := FHiddenCss + #10;
-  FHiddenCss := FHiddenCss + Selector + ' { display: none !important; }';
-  SetOverlayCss(OverlayHidden, FHiddenCss);
+  { A list of another document is left behind with it. }
+  if FOverlayDocument <> FDocument then
+    SetOverlayCss(OverlayHidden, '');
+  Insert(Selector, FHiddenSelectors, Length(FHiddenSelectors));
+  ApplyHiddenSelectors;
+end;
+
+procedure TWebEngineView.UnhideLastSelector;
+begin
+  if (FOverlayDocument <> FDocument) or (Length(FHiddenSelectors) = 0) then
+    Exit;
+  SetLength(FHiddenSelectors, Length(FHiddenSelectors) - 1);
+  ApplyHiddenSelectors;
 end;
 
 procedure TWebEngineView.PreviewSelector(const Selector: string);
