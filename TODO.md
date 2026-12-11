@@ -2419,7 +2419,7 @@ Script bindings (`Web.Bindings*`, `Web.Script*`):
       `TScriptLayout`
 - [x] Focus tracking (document.activeElement, Web.Dom.Focus's focusing
       steps from script and the input code)
-- [ ] AbortSignal for addEventListener's signal option
+- [x] AbortSignal for addEventListener's signal option (platform/50-fetch.js)
 - [x] Typed arrays: TextEncoder.encode gives a Uint8Array (checked in the
       browser)
 - [x] Platform scripts (built-in JavaScript over natives): Performance,

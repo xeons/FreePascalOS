@@ -174,3 +174,16 @@ check("WheelEvent: its deltas and the mouse event's members", wheel instanceof M
   Object.prototype.toString.call(wheel) === "[object WheelEvent]");
 check("WheelEvent defaults", new WheelEvent("wheel").deltaY === 0 && new WheelEvent("wheel").deltaMode === 0 &&
   WheelEvent.DOM_DELTA_PAGE === 2);
+
+// addEventListener's signal option.
+var signalTarget = document.createElement("div"), signalHits = 0, signalController = new AbortController();
+signalTarget.addEventListener("x", function () { signalHits++; }, { signal: signalController.signal });
+signalTarget.dispatchEvent(new Event("x"));
+signalController.abort();
+signalTarget.dispatchEvent(new Event("x"));
+signalTarget.addEventListener("x", function () { signalHits += 10; }, { signal: AbortSignal.abort() });
+signalTarget.dispatchEvent(new Event("x"));
+var badSignal = null;
+try { signalTarget.addEventListener("x", function () {}, { signal: {} }); } catch (e) { badSignal = e; }
+check("a listener's signal removes it, an aborted one adds nothing", signalHits === 1 && badSignal instanceof TypeError);
+
