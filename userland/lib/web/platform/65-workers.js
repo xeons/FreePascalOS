@@ -84,7 +84,7 @@
     "URLSearchParams", "Blob", "File", "FileReader", "FormData", "Headers", "Request", "Response", "AbortController",
     "AbortSignal", "ReadableStream", "WritableStream", "TransformStream", "TextEncoderStream", "TextDecoderStream",
     "MessageChannel", "MessagePort", "MessageEvent", "BroadcastChannel", "Event", "EventTarget", "CustomEvent",
-    "ErrorEvent", "ProgressEvent", "DOMException", "XMLHttpRequest", "EventSource", "isSecureContext",
+    "ErrorEvent", "ProgressEvent", "DOMException", "XMLHttpRequest", "CloseEvent", "WebSocketError", "isSecureContext",
     "origin",
     // IndexedDB and the Cache API (the window's origin is the worker's).
     "indexedDB", "IDBFactory", "IDBDatabase", "IDBTransaction", "IDBRequest", "IDBOpenDBRequest", "IDBObjectStore",
@@ -185,6 +185,31 @@
     };
   }
 
+  const workerRelativeConstructors = ["WebSocket", "WebSocketStream", "EventSource"];
+
+  // A constructor that is the window's but takes its first argument, a
+  // URL, relative to Base.
+  function workerRelative(WindowConstructor, name, base) {
+    const WorkerConstructor = function (url) {
+      if (new.target === undefined)
+        throw new TypeError("Failed to construct '" + name + "': Please use the 'new' operator.");
+      const args = Array.prototype.slice.call(arguments);
+      if (args.length > 0) {
+        try {
+          args[0] = new URL(String(url), base).href;
+        } catch (error) {
+          // The window's constructor reports the invalid URL.
+        }
+      }
+      return Reflect.construct(WindowConstructor, args, new.target);
+    };
+    Object.defineProperty(WorkerConstructor, "name", { value: name });
+    Object.defineProperty(WorkerConstructor, "length", { value: WindowConstructor.length });
+    WorkerConstructor.prototype = WindowConstructor.prototype;
+    Object.setPrototypeOf(WorkerConstructor, WindowConstructor);
+    return WorkerConstructor;
+  }
+
   // A worker scope (a realm of this window's runtime) for State (url,
   // name, imports, missing, starting, scope, host): Kind is its global
   // scope interface's name, Handlers its event handler attributes, Setup
@@ -210,6 +235,10 @@
       Object.setPrototypeOf(WorkerRequest, WindowRequest);
       scope.XMLHttpRequest = WorkerRequest;
     }
+    // The scope's connections resolve a relative URL against the
+    // worker's, not the document's (the connections are the window's).
+    for (const name of workerRelativeConstructors)
+      if (typeof global[name] === "function") scope[name] = workerRelative(global[name], name, state.url);
     // WebAssembly is the scope's own (its objects and errors of its realm).
     state.wasmNatives = natives.wasmInstall(scope);
     scope.self = scope;

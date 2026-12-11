@@ -447,8 +447,10 @@ asynchronous with a console warning.
 **WebSocket** (WebSockets Standard over libhttp's `Http.WebSockets`).
 The platform script `63-websocket.js` has WebSocket and CloseEvent; the
 interface exists only where the environment opens connections
-(`TScriptEnvironment.SupportsWebSockets`: pages, not the bare test
-environment or workers). `Web.Script.PageSockets` makes the handshake
+(`TScriptEnvironment.SupportsWebSockets`: pages and worker agents, not
+the bare test environment). Worker scopes share the window's WebSocket,
+WebSocketStream and EventSource through constructors that resolve a
+relative URL against the worker's (65-workers.js). `Web.Script.PageSockets` makes the handshake
 the document's request: upgrade-insecure-requests, HSTS (ws: becomes
 wss:), mixed content (ws: from a secure context fails), CSP
 connect-src, then a channel of the page's `TWebSocketChannels`
@@ -457,6 +459,15 @@ context. A blocked or failed connection fires error, then close 1006.
 bufferedAmount counts what send() queued and goes down as the
 connection reports bytes written; binaryType gives Blobs or
 ArrayBuffers; a document that is left closes its sockets with 1001.
+
+**WebSocketStream** (`64-websocket-stream.js`, over the same WebSocket):
+opened resolves to the readable (strings and Uint8Arrays), the writable
+(strings and buffer sources), protocol and extensions; closed to
+{ closeCode, reason } after a clean close, else both reject with a
+WebSocketError (a DOMException with closeCode and reason). close(),
+closing or aborting the writable, cancelling the readable and an abort
+signal before it opened close the connection. Received messages queue
+without limit: there is no backpressure toward the network.
 
 ### Loading documents and subresources
 
@@ -1126,6 +1137,7 @@ error) over `TScriptEnvironment`:
 | 57-webassembly | the WebAssembly namespace (see "The JavaScript WebAssembly object") |
 | 58-webassembly-exceptions | WebAssembly.Tag, WebAssembly.Exception and WebAssembly.JSTag (the same section) |
 | 60-messaging | postMessage with the calling window as source (libjavascript notes the caller realm of a cross-realm call), MessageEvent, MessageChannel, MessagePort (over message links when its other side is in another heap), BroadcastChannel across the process |
+| 63-websocket, 64-websocket-stream | WebSocket and CloseEvent; WebSocketStream and WebSocketError over it |
 | 65-workers | dedicated workers (a realm of the window's runtime) and the runner the shared and service workers' scopes are made with |
 | 66-shared-workers | SharedWorker and the shared worker's side in its agent |
 | 68-service-workers | navigator.serviceWorker, ServiceWorkerRegistration, ServiceWorker, NavigationPreloadManager |

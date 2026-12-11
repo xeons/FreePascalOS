@@ -2365,7 +2365,8 @@ Part 2, loading side (event loop, fetch, loading, navigation):
 - [x] WebSocket and CloseEvent (the page's channels: libhttp's
       connections in the process, the browser's network service in a
       browser; mixed content, HSTS and CSP connect-src applied)
-- [ ] WebSocket in workers; WebSocketStream
+- [x] WebSocket in workers; WebSocketStream (no network backpressure:
+      received messages queue without limit)
 - [x] Subresource Integrity: scripts, style sheets and fetch() (bodies
       held until checked; opaque responses fail)
 - [x] history.pushState/replaceState (TNavigable.ChangeUrlFromScript)

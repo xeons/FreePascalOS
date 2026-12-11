@@ -121,6 +121,67 @@ begin
   Result := Pos('done', Output) > 0;
 end;
 
+{ A dedicated worker's WebSocket: a relative URL against the worker's,
+  an echo, the close. }
+procedure CheckWorkerWebSockets;
+var
+  Run: TSecurityRun;
+begin
+  Run := TSecurityRun.Create;
+  try
+    Run.Environment.Site.AddRoute('ws.test/w/socket.js', 200, 'Content-Type: text/javascript',
+      'const relative = new WebSocket("sock"); relative.onerror = function () {}; relative.close();' +
+      'const ws = new WebSocket("wss://wsecho.test/"); const seen = [relative.url, typeof CloseEvent,' +
+      ' new WebSocketStream("sock").url];' +
+      'ws.onopen = function () { ws.send("hi"); };' +
+      'ws.onmessage = function (e) { seen.push(e.data); ws.close(1000); };' +
+      'ws.onclose = function (e) { seen.push(e instanceof CloseEvent, e.wasClean, e.code); postMessage(seen.join(" ")); };');
+    Run.Environment.Site.AddRoute('ws.test/w/page.html', 200, 'Content-Type: text/html',
+      '<!DOCTYPE html><base href="https://ws.test/elsewhere/"><p id="out">x</p><script>' +
+      'const worker = new Worker("/w/socket.js");' +
+      'worker.onmessage = function (e) { document.getElementById("out").textContent = e.data + "|done"; };' +
+      'worker.onerror = function () { document.getElementById("out").textContent = "error|done"; };</script>');
+    Run.Navigable.NavigateTo('https://ws.test/w/page.html');
+    Run.Environment.RunUntil(@Run.Done, 10000);
+    Check(Run.Output = 'wss://ws.test/w/sock function wss://ws.test/w/sock hi true true 1000|done',
+      'websocket: a worker''s socket, its URL against the worker''s (' + Run.Output + ' ' + Trim(Run.Console) + ')');
+  finally
+    Run.Free;
+  end;
+end;
+
+{ WebSocketStream: opened's streams echo a text and a binary message,
+  close() settles closed; a refused connection rejects both. }
+procedure CheckWebSocketStreams;
+var
+  Run: TSecurityRun;
+begin
+  Run := TSecurityRun.Create;
+  try
+    Run.Environment.Site.AddRoute('ws.test/stream.html', 200, 'Content-Type: text/html',
+      '<!DOCTYPE html><p id="out">x</p><script>const log = []; (async function () { try {' +
+      'const wss = new WebSocketStream("wss://wsecho.test/", { protocols: ["chat"] });' +
+      'const { readable, writable, protocol } = await wss.opened; log.push("open " + protocol);' +
+      'const writer = writable.getWriter(); const reader = readable.getReader();' +
+      'await writer.write("hello"); log.push("text " + (await reader.read()).value);' +
+      'await writer.write(new Uint8Array([7, 8])); const binary = (await reader.read()).value;' +
+      'log.push("binary " + (binary instanceof Uint8Array) + " " + binary.join(","));' +
+      'wss.close({ closeCode: 4000, reason: "bye" }); const info = await wss.closed;' +
+      'log.push("closed " + info.closeCode + " " + info.reason);' +
+      'try { wss.close({ closeCode: 1001 }); } catch (e) { log.push(e.name); }' +
+      'const refused = new WebSocketStream("wss://wsrefuse.test/");' +
+      'try { await refused.opened; } catch (e) { log.push("refused " + (e instanceof WebSocketError) + " " + e.name); }' +
+      '} catch (e) { log.push("fail " + e); } document.getElementById("out").textContent = log.join("|") + "|done"; })();' +
+      '</script>');
+    Run.Navigable.NavigateTo('https://ws.test/stream.html');
+    Run.Environment.RunUntil(@Run.Done, 10000);
+    Check(Run.Output = 'open chat|text hello|binary true 7,8|closed 4000 bye|InvalidAccessError|' +
+      'refused true WebSocketError|done', 'websocket: WebSocketStream (' + Run.Output + ' ' + Trim(Run.Console) + ')');
+  finally
+    Run.Free;
+  end;
+end;
+
 procedure CheckWebSocketApi;
 var
   Run: TSecurityRun;
@@ -475,6 +536,8 @@ begin
   CheckBlobUrls;
   CheckSubresourceIntegrity;
   CheckWebSocketApi;
+  CheckWorkerWebSockets;
+  CheckWebSocketStreams;
   CheckPolicies;
   CheckStrictDynamic;
   CheckNonceHiding;
