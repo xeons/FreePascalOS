@@ -223,6 +223,9 @@ type
     function ImageProvidersPending: Boolean;
     { The providers' new pixels become the elements' images. }
     procedure TakeProvidedImages;
+    { What an element draws itself changed (its media controls): its
+      box is painted again, nothing laid out. }
+    procedure ElementPaintChanged(Element: TElement);
     { Forget what belongs to an element that left the document. }
     procedure ElementRemoved(Element: TElement);
     property Document: TDocument read FDocument;
@@ -863,6 +866,11 @@ begin
   end;
   if PixelsChanged then
     Notify(rcImagePixels);
+end;
+
+procedure TDocumentResources.ElementPaintChanged(Element: TElement);
+begin
+  NotifyElementImage(Element, True);
 end;
 
 procedure TDocumentResources.ElementRemoved(Element: TElement);

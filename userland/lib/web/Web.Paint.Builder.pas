@@ -953,6 +953,32 @@ begin
   Entry^.Color := ToColor(Box.Style.Color);
 end;
 
+{ The native controls of a video or audio element with the controls
+  attribute, over its content box (drawn from the element's state when
+  the list is rasterized; Web.Media.Elements damages the box when it
+  changes). The accent is the element's accent-color. }
+procedure PaintMediaControls(var Builder: TBuilder; Box: TLayoutBox; X, Y: Single);
+var
+  Element: TElement;
+  Entry: PDisplayItem;
+begin
+  if (Box.Node = nil) or not Box.Node.IsElement then
+    Exit;
+  Element := TElement(Box.Node);
+  if not (Element.IsHtmlElement(Atomize('video')) or Element.IsHtmlElement(Atomize('audio'))) or
+     not Element.HasAttributeAtom(Atomize('controls')) then
+    Exit;
+  if (Box.ContentWidth <= 0) or (Box.ContentHeight <= 0) then
+    Exit;
+  Entry := Builder.List.Add(diControl, X + Box.ContentLeft, Y + Box.ContentTop, Box.ContentWidth,
+    Box.ContentHeight, Box);
+  Entry^.Index := ControlMediaControls;
+  if Box.Style.Keyword(cpAccentColor) = kwAuto then
+    Entry^.Color := RgbColor($00, $75, $FF)
+  else
+    Entry^.Color := StyleColor(Box, cpAccentColor);
+end;
+
 procedure PaintDecorations(var Builder: TBuilder; Box: TLayoutBox; X, Y: Single);
 var
   Radii: TCornerRadii;
@@ -981,7 +1007,10 @@ begin
   if not (bfCollapsedBorders in Box.Flags) then
     PaintBorders(Builder, Box, X, Y, Radii, HasRadii);
   if Box.Kind = bkReplaced then
-    PaintReplacedContent(Builder, TReplacedBox(Box), X, Y)
+  begin
+    PaintReplacedContent(Builder, TReplacedBox(Box), X, Y);
+    PaintMediaControls(Builder, Box, X, Y);
+  end
   else if DrawsSelectArrow(Box) then
     PaintSelectArrow(Builder, Box, X, Y);
 end;

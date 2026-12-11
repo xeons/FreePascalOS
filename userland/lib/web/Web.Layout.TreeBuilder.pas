@@ -125,6 +125,9 @@ const
   { A drop-down select's arrow (painted in its box's content end, not a
     replaced box of its own). }
   ControlSelectArrow = 7;
+  { A media element's native controls (the controls attribute), over its
+    content box (Web.Paint.MediaControls). }
+  ControlMediaControls = 8;
   ControlNone = -1;
 
 implementation

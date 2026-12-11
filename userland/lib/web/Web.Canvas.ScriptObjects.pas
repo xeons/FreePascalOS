@@ -128,7 +128,9 @@ uses
   Web.Origins,
   Web.Dom.Exceptions,
   Web.Dom.ImageRequests,
-  Web.Layout.Resources;
+  Web.Layout.Resources,
+  Web.Media.Backend,
+  Web.Media.Elements;
 
 constructor TCanvasPath2D.Create;
 begin
@@ -292,6 +294,37 @@ begin
   Result := SourceUsable;
 end;
 
+{ A video's current frame at its natural size (videoWidth x videoHeight).
+  Before HAVE_CURRENT_DATA there is none: drawImage draws nothing,
+  createImageBitmap fails (HTML 4.12.5.1.14). A video from another
+  origin without CORS taints the canvas. }
+function VideoElementSource(Element: TElement; out Source: TCanvasImageSource): TImageSourceState;
+var
+  Session: TMediaSession;
+  Snapshot: TMediaPlayerSnapshot;
+  Frame: TImage;
+begin
+  Session := MediaSessionOfElement(Element);
+  if (Session = nil) or (Session.Player = nil) then
+    Exit(SourceNotReady);
+  Snapshot := Session.Player.Snapshot;
+  if Snapshot.Readiness < ReadyCurrentData then
+    Exit(SourceNotReady);
+  Frame := Session.Player.CurrentFrame;
+  if (Frame = nil) or (Frame.Width = 0) or (Frame.Height = 0) then
+    Exit(SourceNotReady);
+  Source.Image := Frame;
+  Source.Width := Snapshot.VideoWidth;
+  Source.Height := Snapshot.VideoHeight;
+  if (Source.Width <= 0) or (Source.Height <= 0) then
+  begin
+    Source.Width := Frame.Width;
+    Source.Height := Frame.Height;
+  end;
+  Source.OriginClean := Session.OriginIsClean;
+  Result := SourceUsable;
+end;
+
 function SurfaceSource(Surface: TCanvasSurface; Image: TImage; out Source: TCanvasImageSource): TImageSourceState;
 begin
   if (Image = nil) or (Image.Width = 0) or (Image.Height = 0) then
@@ -333,9 +366,7 @@ begin
       Exit(SurfaceSource(Surface, TCanvasElementSurface(Surface).ShownBitmap, Source));
     end;
     if TElement(Native).IsHtmlElement(AtomVideo) then
-      { No media play yet: readyState is HAVE_NOTHING, so nothing is
-        drawn (the standard's rule for a video without a frame). }
-      Exit(SourceNotReady);
+      Exit(VideoElementSource(TElement(Native), Source));
     raise EBindingTypeError.Create('The provided value is not of type ''CanvasImageSource''');
   end;
   if Native is TOffscreenCanvasHandle then

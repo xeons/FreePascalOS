@@ -93,7 +93,7 @@ uses
   Font.GlyphCache, Font.GlyphDrawing, Image.Model, Image.Surfaces, Image.Scalable, Web.Layout.Boxes, Web.Layout.TreeBuilder, Web.Text.Fonts,
   Web.Text.FontInstances, Web.Paint.Gradients, Web.Paint.Sticky, Web.Layout.EmbeddedContent, Drawing.Transforms,
   Drawing.Paints, Drawing.PaintFilling, Css.TransformMatrices, Web.Paint.GroupExtents, Web.Paint.SurfacePool,
-  Web.Paint.ShadowCache, Web.Paint.ImageCache;
+  Web.Paint.ShadowCache, Web.Paint.ImageCache, Web.Dom, Web.Atoms, Web.Media.Controls, Web.Paint.MediaControls;
 
 type
   { A group: drawn into a surface of its own (as big as what it draws
@@ -840,6 +840,37 @@ begin
   FillSmoothEllipse(Raster.Canvas, Thumb, RgbColor($00, $75, $FF));
 end;
 
+{ A media element's controls (its state from its media session), the
+  time in the controls' font. }
+procedure DrawMediaControlsItem(var Raster: TRaster; const Item: TDisplayItem);
+var
+  Element: TElement;
+  Geometry: TMediaControlsGeometry;
+  Font: TTextFont;
+  Count, Index, PixelSize: Integer;
+  TextWidth, PenX, Baseline: Double;
+  Part: TMediaControlRectangle;
+begin
+  if (Item.Box = nil) or (Item.Box.Node = nil) or not Item.Box.Node.IsElement then
+    Exit;
+  Element := TElement(Item.Box.Node);
+  Geometry := DrawMediaControls(Raster.Canvas, DeviceX(Raster, Item.X), DeviceY(Raster, Item.Y), Raster.View.Scale,
+    Item.Width, Item.Height, Element.IsHtmlElement(Atomize('video')), MediaControlsStateOf(Element),
+    ItemColor(Raster, Item.Color));
+  Part := Geometry.Parts[PartTime];
+  if not Part.Shown then
+    Exit;
+  Font := ControlTextFont;
+  PixelSize := Max(1, Round(Font.Size * Raster.View.Scale));
+  TextWidth := Font.PlaceGlyphs(Geometry.TimeText, 1, Length(Geometry.TimeText), Raster.Glyphs, Count);
+  PenX := Item.X + Part.Left + (Part.Width - TextWidth) / 2;
+  Baseline := Item.Y + Part.Top + (Part.Height - (Font.Ascent + Font.Descent)) / 2 + Font.Ascent;
+  for Index := 0 to Count - 1 do
+    if Raster.Glyphs[Index].Face.Font <> nil then
+      DrawGlyph(Raster, Raster.Glyphs[Index].Face.Font, PixelSize, Raster.Glyphs[Index].Glyph,
+        DeviceX(Raster, PenX + Raster.Glyphs[Index].X), DeviceY(Raster, Baseline), MediaControlsTextColor, False);
+end;
+
 procedure DrawControl(var Raster: TRaster; const Item: TDisplayItem);
 var
   Bounds, Inner: TRectangle;
@@ -891,6 +922,8 @@ begin
       end;
     ControlRange:
       DrawRange(Raster, Bounds, Item.Value);
+    ControlMediaControls:
+      DrawMediaControlsItem(Raster, Item);
     ControlSelectArrow:
       begin
         { A small down-pointing triangle in the middle of the room. }

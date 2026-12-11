@@ -122,6 +122,9 @@ type
 function TextFontOf(Style: TCssComputedStyle): TTextFont;
 { The font for a family list's text (tests and tools). }
 function MakeTextFont(const Families: array of string; Size: Double; Weight: Integer; Italic: Boolean): TTextFont;
+{ The sans-serif font of the controls the engine draws itself (media
+  controls), 12 px; kept like the others until ClearTextFonts. }
+function ControlTextFont: TTextFont;
 procedure ClearTextFonts;
 { The font library gained faces (web fonts): every font made from a
   style picks its face again, in place (no font object goes, so display
@@ -165,6 +168,7 @@ var
   Hits: Int64 = 0;
   Misses: Int64 = 0;
   OwnedFonts: array of TTextFont;
+  SharedControlFont: TTextFont;
 
 { A font distance at Size in the 26.6 fixed point font rasterizers
   scale to. }
@@ -655,10 +659,18 @@ begin
   KeepFont(Result);
 end;
 
+function ControlTextFont: TTextFont;
+begin
+  if SharedControlFont = nil then
+    SharedControlFont := MakeTextFont(['sans-serif'], 12, 400, False);
+  Result := SharedControlFont;
+end;
+
 procedure ClearTextFonts;
 var
   Index: Integer;
 begin
+  SharedControlFont := nil;
   for Index := 0 to High(FontCache) do
   begin
     ReleaseStruct(FontCache[Index].Struct);

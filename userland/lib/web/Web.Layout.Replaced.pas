@@ -59,7 +59,7 @@ implementation
 
 uses
   SysUtils, Math, Image.Scalable, Web.Atoms, Web.Dom, Css.PropertyIds, Css.ComputedValues, Css.Keywords, Web.Layout.Values, Web.Layout.TreeBuilder,
-  Web.Text.FontInstances, Web.Layout.FormControls;
+  Web.Text.FontInstances, Web.Layout.FormControls, Web.Media.Controls;
 
 function AttributeNumber(Box: TLayoutBox; const Name: string; Default: Integer): Integer;
 var
@@ -162,6 +162,15 @@ begin
         Box.IntrinsicHeight := 0;
         Box.HasIntrinsicWidth := True;
         Box.HasIntrinsicHeight := True;
+      end
+      else if (Box.Node <> nil) and TElement(Box.Node).IsHtmlElement(Atomize('audio')) then
+      begin
+        { An audio element's controls: Firefox's 300 by 40, no ratio. }
+        Box.IntrinsicWidth := AudioControlsWidth;
+        Box.IntrinsicHeight := AudioControlsHeight;
+        Box.HasIntrinsicWidth := True;
+        Box.HasIntrinsicHeight := True;
+        Exit;
       end
       else
       begin

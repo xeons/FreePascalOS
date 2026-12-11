@@ -90,6 +90,10 @@ begin
   end;
   if (Name = 'iframe') or (Name = 'embed') or (Name = 'object') then
     Exit(True);
+  { A media element showing its controls (HTML 6.6.3's suggested
+    focusable areas; Firefox and Chrome focus it). }
+  if ((Name = 'video') or (Name = 'audio')) and Element.HasAttribute('controls') then
+    Exit(True);
   if (Name = 'summary') and (Element.ParentElement <> nil) and (Element.ParentElement.LocalName = 'details') then
     Exit(True);
 end;

@@ -35,8 +35,9 @@
     image as changed, the next frame copies it in and damages only the
     element's box (rcImagePixels). The poster stays until the first
     picture is to be shown (ShowPoster cleared by the script).
-  - The controls' state (Web.Media.Controls draws it) lives here too,
-    so a change damages the box the same way.
+  - The controls' state (Web.Media.Controls) lives here too; a change
+    has the element's box painted again (Web.Paint.MediaControls draws
+    it from the state when the list is rasterized).
   - VideoFrameOf gives canvas drawImage and createImageBitmap the
     current picture.
   - A context going ends its sessions.
@@ -56,7 +57,8 @@ uses
   Web.EventLoop,
   Web.Layout.Resources,
   Web.Bindings.Context,
-  Web.Media.Backend;
+  Web.Media.Backend,
+  Web.Media.Controls;
 
 type
   TMediaSession = class;
@@ -67,22 +69,6 @@ type
     function ImageChanged: Boolean; override;
     function HasImage: Boolean; override;
     function ProvideImage(Current: TImage; out NewImage: TImage): Boolean; override;
-  end;
-
-  { What the native controls show (Web.Media.Controls). }
-  TMediaControlsState = record
-    Shown: Boolean;
-    Playing: Boolean;
-    Position, Duration: Double;
-    BufferedEnd: Double;
-    Volume: Double;
-    Muted: Boolean;
-    HasAudio: Boolean;
-    Fullscreen: Boolean;
-    { -1: none; else the part under the pointer (TMediaControlPart). }
-    HoverPart: Integer;
-    { The bar is shown (the pointer is over the element, or paused). }
-    BarVisible: Boolean;
   end;
 
   TMediaSession = class
@@ -99,8 +85,6 @@ type
     FShownVersion: LongWord;
     FLastProvided: TImage;
     FShowPoster: Boolean;
-    FControlsVersion: LongWord;
-    FControlsShownVersion: LongWord;
     FHoldsActivity: Boolean;
     procedure PlayerChanged(Player: TWebMediaPlayer);
     procedure SetShowPoster(Value: Boolean);
@@ -174,8 +158,7 @@ var
 function TMediaFrameProvider.ImageChanged: Boolean;
 begin
   Result := (Session <> nil) and (Session.FPlayer <> nil) and not Session.PosterShown and
-    ((Session.FPlayer.FrameVersion <> Session.FShownVersion) or
-     (Session.FControlsVersion <> Session.FControlsShownVersion));
+    (Session.FPlayer.FrameVersion <> Session.FShownVersion);
 end;
 
 function TMediaFrameProvider.HasImage: Boolean;
@@ -193,7 +176,6 @@ begin
   if (Session = nil) or (Session.FPlayer = nil) then
     Exit;
   Session.FShownVersion := Session.FPlayer.FrameVersion;
-  Session.FControlsShownVersion := Session.FControlsVersion;
   Frame := Session.FPlayer.CurrentFrame;
   if Frame = nil then
   begin
@@ -223,8 +205,7 @@ begin
   FLoop := ALoop;
   FShowPoster := True;
   OriginClean := True;
-  Controls.Volume := 1;
-  Controls.HoverPart := -1;
+  Controls := DefaultMediaControlsState;
   Sessions.Add(Self);
 end;
 
@@ -248,11 +229,12 @@ begin
   FPlayer := Player;
   FInput := Input;
   FPlayer.Notify := @PlayerChanged;
-  if FElement.IsHtmlElement(Atomize('video')) and (FElement.NodeDocument <> nil) then
+  if FElement.NodeDocument <> nil then
+    FResources := DocumentResourcesOf(FElement.NodeDocument);
+  if FElement.IsHtmlElement(Atomize('video')) and (FResources <> nil) then
   begin
     FProvider := TMediaFrameProvider.Create;
     FProvider.Session := Self;
-    FResources := DocumentResourcesOf(FElement.NodeDocument);
     FResources.SetElementImageProvider(FElement, FProvider);
   end;
 end;
@@ -273,7 +255,9 @@ end;
 
 procedure TMediaSession.ControlsChanged;
 begin
-  Inc(FControlsVersion);
+  if (FResources <> nil) and (FElement.NodeDocument <> nil) and
+     (DocumentResourcesOf(FElement.NodeDocument) = FResources) then
+    FResources.ElementPaintChanged(FElement);
   if FLoop <> nil then
     FLoop.RequestRendering;
 end;
@@ -386,6 +370,17 @@ begin
       TMediaSession(Sessions[Index]).FPlayer.ReleaseMemory;
 end;
 
+{ The controls' state the painter draws (Web.Media.Controls). }
+function LookUpControls(Element: TElement; out State: TMediaControlsState): Boolean;
+var
+  Session: TMediaSession;
+begin
+  Session := MediaSessionOfElement(Element);
+  Result := Session <> nil;
+  if Result then
+    State := Session.Controls;
+end;
+
 { A context going ends the sessions it made. }
 procedure ContextGoing(Context: TBindingContext);
 var
@@ -401,7 +396,9 @@ initialization
   Sessions := TList.Create;
   Dispatcher := TMediaDispatcher.Create;
   AddContextGoingHook(@ContextGoing);
+  MediaControlsLookup := @LookUpControls;
 finalization
+  MediaControlsLookup := nil;
   FreeAndNil(Dispatcher);
   FreeAndNil(Sessions);
 end.

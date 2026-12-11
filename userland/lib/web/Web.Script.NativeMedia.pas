@@ -39,6 +39,8 @@
     natives.mediaShowPoster(id, show)
     natives.mediaState(id)               the player's snapshot as an object
     natives.mediaControls(id, state)     what the native controls show
+    natives.mediaControlsHit(element, x, y, width, height)
+                                         [part, fraction, track] under a point
 
   and onMediaChanged(id) when a session's snapshot changed
   (Web.Media.Elements), onMediaMutation(element, kind) for the DOM
@@ -72,6 +74,7 @@ uses
   Web.Loading.Contexts,
   Web.Media.Backend,
   Web.Media.Resources,
+  Web.Media.Controls,
   Web.Media.Elements,
   Web.Media.Mutations;
 
@@ -432,12 +435,44 @@ begin
   Controls.Muted := FlagProperty(Context, State, 'muted');
   Controls.HasAudio := FlagProperty(Context, State, 'hasAudio');
   Controls.Fullscreen := FlagProperty(Context, State, 'fullscreen');
-  Controls.HoverPart := Trunc(NumberProperty(Context, State, 'hover'));
+  Controls.HoverPart := EnsureRange(Trunc(NumberProperty(Context, State, 'hover')), 0, Ord(High(TMediaControlPart)));
   Controls.BarVisible := FlagProperty(Context, State, 'barVisible');
+  Controls.DragPart := Trunc(NumberProperty(Context, State, 'drag'));
+  Controls.Focused := FlagProperty(Context, State, 'focused');
+  if IsNan(Controls.BufferedEnd) then
+    Controls.BufferedEnd := 0;
   if CompareByte(Controls, Session.Controls, SizeOf(Controls)) = 0 then
     Exit;
   Session.Controls := Controls;
   Session.ControlsChanged;
+end;
+
+{ mediaControlsHit(element, x, y, width, height): [part, fraction,
+  trackLeft, trackWidth], the part of the element's controls at (x, y)
+  of its content box (Web.Media.Controls' geometry, as the painter draws
+  it), with the track of a seek or volume bar. }
+function NativeMediaControlsHit(R: TJsRealm; const This: TJsValue; Args: PJsValueArray; ArgCount: Integer;
+  Callee: TJsNativeFunction; const NewTarget: TJsValue): TJsValue;
+var
+  Context: TBindingContext;
+  Element: TElement;
+  Geometry: TMediaControlsGeometry;
+  Part: TMediaControlPart;
+  Fraction: Double;
+  Rectangle: TMediaControlRectangle;
+begin
+  Context := ContextOfRealm(R);
+  Result := JsNull;
+  Element := ElementArg(Context, Args, ArgCount, 0);
+  if Element = nil then
+    Exit;
+  Geometry := MediaControlsGeometry(ArgNumber(Context, Args, ArgCount, 3), ArgNumber(Context, Args, ArgCount, 4),
+    Element.IsHtmlElement(Atomize('video')), MediaControlsStateOf(Element));
+  Part := MediaControlPartAt(Geometry, ArgNumber(Context, Args, ArgCount, 1), ArgNumber(Context, Args, ArgCount, 2),
+    Fraction);
+  Rectangle := Geometry.Parts[Part];
+  Result := Context.NewArray([JsInteger(Ord(Part)), JsNumber(Fraction),
+    JsNumber(Rectangle.Left + MediaTrackInset), JsNumber(Rectangle.Width - 2 * MediaTrackInset)]);
 end;
 
 procedure DefineMediaNatives(Context: TBindingContext; Natives: TJsObject);
@@ -459,6 +494,7 @@ begin
   Engine.DefineFunction(Natives, 'mediaShowPoster', @NativeMediaShowPoster, 2);
   Engine.DefineFunction(Natives, 'mediaState', @NativeMediaState, 1);
   Engine.DefineFunction(Natives, 'mediaControls', @NativeMediaControls, 2);
+  Engine.DefineFunction(Natives, 'mediaControlsHit', @NativeMediaControlsHit, 5);
   if (MediaBackend <> nil) and (Context.Document <> nil) then
     WatchMediaMutations(Context);
 end;
