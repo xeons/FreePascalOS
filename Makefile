@@ -2288,7 +2288,7 @@ CONTENT_BLOCKING_TEST_UNITS := build/tools/content-blocking-test-units
 CONTENT_BLOCKING_TEST_SOURCES := $(wildcard tools/ContentBlockingTest/*.pas) tools/CryptoTest/TestChecks.pas \
 	$(wildcard userland/lib/contentblocking/*.pas) $(wildcard userland/lib/javascript/*.pas) \
 	userland/lib/http/Http.PublicSuffixes.pas $(wildcard userland/lib/webview/WebView.Procedural*.pas) \
-	userland/lib/webview/WebView.HtmlFilters.pas
+	userland/lib/webview/WebView.HtmlFilters.pas $(wildcard userland/lib/web/Web.Dom.XPath*.pas)
 
 $(CONTENT_BLOCKING_TEST_UNITS)/.generated: userland/lib/web/make-tables.py $(wildcard userland/lib/web/data/*.txt)
 	@mkdir -p $(CONTENT_BLOCKING_TEST_UNITS)

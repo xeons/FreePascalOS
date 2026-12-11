@@ -40,6 +40,7 @@ uses
   ContentBlockingTest.Dynamic,
   ContentBlockingTest.Lists,
   ContentBlockingTest.Includes,
+  ContentBlockingTest.XPath,
   ContentBlockingTest.Modifiers,
   ContentBlockingTest.Procedural,
   ContentBlockingTest.Scriptlets,
@@ -58,6 +59,7 @@ begin
   RunDynamicTests;
   RunListTests;
   RunIncludeTests;
+  RunXPathTests;
   RunProceduralTests;
   RunScriptletTests(IncludeTrailingPathDelimiter(DataDirectory) + 'uBlock');
   RunModifierTests(IncludeTrailingPathDelimiter(DataDirectory) + 'uBlock');

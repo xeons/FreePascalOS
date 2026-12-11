@@ -24,10 +24,9 @@
   Procedural selectors run against a DOM (uBO's PSelector): the nodes of
   the starting CSS, then each task turns the nodes so far into the next
   ones. What the DOM alone cannot tell (computed styles, media queries,
-  the page's path, XPath) the environment answers; without a page (HTML
-  filters, before parsing is done) its defaults answer "no".
-
-  Not done: matches-prop (it reads script properties) matches nothing.
+  the page's path, script properties) the environment answers; without
+  a page (HTML filters, before parsing is done) its defaults answer
+  "no". ":xpath()" runs libweb's XPath 1.0 (Web.Dom.XPath) anywhere.
 }
 unit WebView.ProceduralSelectors;
 
@@ -68,6 +67,9 @@ function PathAndQueryOfUrl(const Url: string): string;
 
 implementation
 
+uses
+  Web.Dom.XPath;
+
 function TProceduralEnvironment.ComputedValue(Element: TElement; const Prop, Pseudo: string): string;
 begin
   Result := '';
@@ -85,7 +87,7 @@ end;
 
 function TProceduralEnvironment.EvaluateXPath(const Expression: string; Context: TNode): TNodeArray;
 begin
-  Result := nil;
+  Result := XPathNodes(Expression, Context);
 end;
 
 function PathAndQueryOfUrl(const Url: string): string;
