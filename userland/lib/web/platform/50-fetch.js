@@ -867,7 +867,8 @@
       method: state.method, url: state.url, headers: state.headerList.map(function (entry) { return entry.slice(); }),
       body: bytes, mode: state.mode, credentials: state.credentials, cache: state.cache, redirect: state.redirect,
       referrer: state.referrer, referrerPolicy: state.referrerPolicy, keepalive: state.keepalive,
-      integrity: state.integrity, priority: state.priority, destination: state.destination || ""
+      integrity: state.integrity, priority: state.priority, destination: state.destination || "",
+      synchronous: !!state.synchronous
     });
     pending.set(id, handlers);
     return id;
@@ -1043,9 +1044,12 @@
       } catch (error) {
         throw internal.domException("Failed to execute 'open' on 'XMLHttpRequest': Invalid URL", "SyntaxError");
       }
-      if (arguments.length >= 3 && !async)
-        console.warn("Synchronous XMLHttpRequest is not supported: the request runs asynchronously.");
+      const synchronous = arguments.length >= 3 && !async;
+      if (synchronous && isWindowGlobal() && (state.timeout !== 0 || state.responseType !== ""))
+        throw internal.domException("Failed to execute 'open' on 'XMLHttpRequest': Synchronous requests from a " +
+          "document must not set a timeout or a response type.", "InvalidAccessError");
       abortRunning(state);
+      state.synchronous = synchronous;
       state.method = ["DELETE", "GET", "HEAD", "OPTIONS", "POST", "PUT", "PATCH"].indexOf(upper) >= 0 ? upper :
         methodText;
       state.url = parsed.href;
@@ -1078,7 +1082,13 @@
       else state.headerList.push([checkedName, checkedValue]);
     }
     get timeout() { return xhrState(this).timeout; }
-    set timeout(value) { xhrState(this).timeout = Number(value) >>> 0; }
+    set timeout(value) {
+      const state = xhrState(this);
+      if (state.synchronous && isWindowGlobal())
+        throw internal.domException("Failed to set the 'timeout' property on 'XMLHttpRequest': Timeouts cannot " +
+          "be set for synchronous requests made from a document.", "InvalidAccessError");
+      state.timeout = Number(value) >>> 0;
+    }
     get withCredentials() { return xhrState(this).withCredentials; }
     set withCredentials(value) { xhrState(this).withCredentials = !!value; }
     get upload() { return xhrState(this).upload; }
@@ -1099,6 +1109,7 @@
       }
       state.sendFlag = true;
       state.errorFlag = false;
+      if (state.synchronous && sendSynchronously(this, state, bytes)) return;
       fireXhrProgress(this, "loadstart", 0, 0, false);
       if (bytes !== null) fireXhrProgress(state.upload, "loadstart", 0, bytes.length, true);
       if (state.readyState !== OPENED || !state.sendFlag) return;
@@ -1193,6 +1204,9 @@
       const state = xhrState(this);
       const type = String(value);
       if (["", "arraybuffer", "blob", "document", "json", "text"].indexOf(type) < 0) return;
+      if (state.synchronous && isWindowGlobal())
+        throw internal.domException("Failed to set the 'responseType' property on 'XMLHttpRequest': The response " +
+          "type cannot be changed for synchronous requests made from a document.", "InvalidAccessError");
       if (state.readyState === LOADING || state.readyState === DONE)
         throw internal.domException("Failed to set the 'responseType' property on 'XMLHttpRequest': The response " +
           "type cannot be set if the object's state is LOADING or DONE.", "InvalidStateError");
@@ -1327,6 +1341,71 @@
       state.timer = null;
     }
   }
+  function isWindowGlobal() {
+    return typeof global.Window === "function" && global instanceof global.Window;
+  }
+
+  // XMLHttpRequest's send() with the synchronous flag (XHR 3.5.6): the
+  // fetch runs to its end in a nested pump (natives.fetchWait runs only
+  // its deliveries), no progress events, readystatechange only at DONE,
+  // and a failure throws a NetworkError (a TimeoutError past the
+  // timeout, which only workers may set). False when the environment
+  // cannot wait: the request then goes on asynchronously.
+  function sendSynchronously(target, state, bytes) {
+    if (state.url.startsWith("blob:")) return false;
+    const requestStateValue = { method: state.method, url: state.url, headerList: state.headerList, mode: "cors",
+      credentials: state.withCredentials ? "include" : "same-origin", cache: "default", redirect: "follow",
+      referrer: "about:client", referrerPolicy: "", keepalive: false, integrity: "", priority: "auto",
+      destination: "", synchronous: true };
+    const outcome = { head: null, chunks: [], received: 0, done: false, failed: false };
+    const started = Date.now();
+    const id = startFetch(requestStateValue, bytes, {
+      onResponse: function (status, statusText, headerList, url) {
+        outcome.head = [status, statusText, headerList, url];
+      },
+      onData: function (chunk) {
+        outcome.chunks.push(chunk);
+        outcome.received += chunk.length;
+      },
+      onEnd: function () { outcome.done = true; },
+      onError: function () { outcome.failed = true; }
+    });
+    if (!outcome.done && !outcome.failed && !natives.fetchWait(id)) {
+      console.warn("Synchronous XMLHttpRequest is not supported here: the request runs asynchronously.");
+      abortFetch(id);
+      return false;
+    }
+    abortFetch(id);
+    const timedOut = state.timeout > 0 && Date.now() - started > state.timeout;
+    if (!state.sendFlag) return true;
+    if (outcome.failed || !outcome.done || outcome.head === null || timedOut) {
+      state.readyState = DONE;
+      state.sendFlag = false;
+      state.errorFlag = true;
+      state.status = 0;
+      state.statusText = "";
+      state.responseHeaders = [];
+      state.chunks = [];
+      state.received = 0;
+      if (timedOut) throw internal.domException("The request timed out.", "TimeoutError");
+      throw internal.domException("Failed to execute 'send' on 'XMLHttpRequest': Failed to load '" + state.url +
+        "'.", "NetworkError");
+    }
+    state.status = outcome.head[0];
+    state.statusText = outcome.head[1];
+    state.responseHeaders = outcome.head[2];
+    state.responseUrl = outcome.head[3];
+    state.chunks = outcome.chunks;
+    state.received = outcome.received;
+    state.total = outcome.received;
+    state.readyState = DONE;
+    state.sendFlag = false;
+    internal.fire(target, new Event("readystatechange"));
+    fireXhrProgress(target, "load", state.received, state.total, true);
+    fireXhrProgress(target, "loadend", state.received, state.total, true);
+    return true;
+  }
+
   function receiveHead(target, state, status, statusText, headerList, url) {
     state.status = status;
     state.statusText = statusText;

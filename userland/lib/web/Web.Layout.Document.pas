@@ -118,6 +118,8 @@ type
     FAcknowledgedFrameVersions: array of LongWord;
     FFixedBoxes: TPositionedList;
     FDarkScheme: Boolean;
+    FReducedMotion: Boolean;
+    FPrintMedia: Boolean;
     FTextZoom: Double;
     procedure NoteChange;
     { Marks what the node draws (the nearest box at or above it) for its
@@ -162,6 +164,12 @@ type
     { The viewport in CSS pixels and the device scale. }
     procedure SetViewport(Width, Height, Scale: Single);
     procedure SetDarkColorScheme(Dark: Boolean);
+    { The user asks for less motion (prefers-reduced-motion: reduce). }
+    procedure SetReducedMotion(Reduced: Boolean);
+    { Styles for print media (@media print; no hover) instead of the
+      screen, as a print job lays the document out (Web view printing). }
+    procedure SetPrintMedia(Print: Boolean);
+    property PrintMedia: Boolean read FPrintMedia;
     { Text zoom ("zoom text only"): absolute font sizes are multiplied by
       Zoom (1: none); the page is styled again. }
     procedure SetTextZoom(Zoom: Double);
@@ -200,6 +208,10 @@ type
       top-level document's frames move on). }
     function AnimationsRunning: Boolean;
     procedure AdvanceAnimations;
+    { Animated images here and in the frames show the frame due at Now
+      (milliseconds); NextDue is lowered to when the next one is due
+      (Web.Paint.AnimatedImages). }
+    procedure AdvanceImageAnimations(Now: QWord; ReducedMotion: Boolean; var NextDue: Int64);
     { The document's own animation events; FramesQueueAnimationEvents
       queues those of its frames' documents. }
     function TakeAnimationEvents: TPendingAnimationEventArray;
@@ -302,6 +314,15 @@ begin
   Environment.DeviceHeight := FViewportHeight;
   Environment.Resolution := FScale;
   Environment.DarkColorScheme := FDarkScheme;
+  Environment.ReducedMotion := FReducedMotion;
+  if FPrintMedia then
+  begin
+    Environment.MediaType := kwPrint;
+    Environment.Hover := kwNone;
+    Environment.AnyHover := kwNone;
+    Environment.Pointer := kwNone;
+    Environment.AnyPointer := kwNone;
+  end;
   Environment.TextZoom := FTextZoom;
   FStyler.SetEnvironment(Environment);
 end;
@@ -326,6 +347,26 @@ begin
     Exit;
   FDarkScheme := Dark;
   ApplyEnvironment;
+end;
+
+procedure TDocumentLayout.SetReducedMotion(Reduced: Boolean);
+begin
+  if Reduced = FReducedMotion then
+    Exit;
+  FReducedMotion := Reduced;
+  ApplyEnvironment;
+end;
+
+procedure TDocumentLayout.SetPrintMedia(Print: Boolean);
+begin
+  if Print = FPrintMedia then
+    Exit;
+  FPrintMedia := Print;
+  ForgetPaintedItems;
+  ApplyEnvironment;
+  FLayoutDirty := True;
+  if FRoot <> nil then
+    FRoot.MarkNeedsLayout;
 end;
 
 procedure TDocumentLayout.SetTextZoom(Zoom: Double);
@@ -992,6 +1033,15 @@ begin
     FStyler.Animations.MarkDue;
   for Index := 0 to FResources.FrameCount - 1 do
     FResources.FrameContentAt(Index).AdvanceAnimations;
+end;
+
+procedure TDocumentLayout.AdvanceImageAnimations(Now: QWord; ReducedMotion: Boolean; var NextDue: Int64);
+var
+  Index: Integer;
+begin
+  FResources.AdvanceImageAnimations(Now, ReducedMotion, NextDue);
+  for Index := 0 to FResources.FrameCount - 1 do
+    FResources.FrameContentAt(Index).AdvanceImageAnimations(Now, ReducedMotion, NextDue);
 end;
 
 procedure TDocumentLayout.FramesQueueAnimationEvents(Loop: TEventLoop);

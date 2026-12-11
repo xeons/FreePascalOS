@@ -88,6 +88,7 @@ type
     FServers: TList;
     FLog: TStringList;
     FHeads: TStringList;
+    FBodies: TStringList;
     FSocketServers: TList;
   public
     constructor Create;
@@ -96,11 +97,13 @@ type
       out Transport: THttpTransport): THttpResult; override;
     function AddRoute(const Key: string; Status: Integer; const Fields, Body: string): TTestRoute;
     function FindRoute(const Key: string): TTestRoute;
-    procedure LogRequest(const Line, Head: string);
+    procedure LogRequest(const Line, Head: string; const Body: string = '');
     { How many logged requests contain Text. }
     function RequestCount(const Text: string): Integer;
     { The head of the last request whose log line contains Text. }
     function LastHead(const Text: string): string;
+    { The body of the last request whose log line contains Text. }
+    function LastBody(const Text: string): string;
     function LogText: string;
     procedure ClearLog;
     { What every WebSocket server saw, and their handshake requests. }
@@ -241,7 +244,7 @@ begin
   Target := Parts[1];
   Host := HeadField(Head, 'Host');
   Key := Host + Target;
-  FSite.LogRequest(Method + ' ' + FScheme + '://' + Key, Head);
+  FSite.LogRequest(Method + ' ' + FScheme + '://' + Key, Head, Body);
   Route := FSite.FindRoute(Key);
   if Route = nil then
   begin
@@ -320,6 +323,7 @@ begin
   FSocketServers := TList.Create;
   FLog := TStringList.Create;
   FHeads := TStringList.Create;
+  FBodies := TStringList.Create;
 end;
 
 destructor TTestSite.Destroy;
@@ -345,6 +349,7 @@ begin
   FSocketServers.Free;
   FLog.Free;
   FHeads.Free;
+  FBodies.Free;
   DoneCriticalSection(FLock);
   inherited Destroy;
 end;
@@ -409,11 +414,12 @@ begin
   end;
 end;
 
-procedure TTestSite.LogRequest(const Line, Head: string);
+procedure TTestSite.LogRequest(const Line, Head: string; const Body: string);
 begin
   EnterCriticalSection(FLock);
   FLog.Add(Line);
   FHeads.Add(StringReplace(Head, #13#10, #1, [rfReplaceAll]));
+  FBodies.Add(Body);
   LeaveCriticalSection(FLock);
 end;
 
@@ -444,6 +450,21 @@ begin
   LeaveCriticalSection(FLock);
 end;
 
+function TTestSite.LastBody(const Text: string): string;
+var
+  Index: Integer;
+begin
+  Result := '';
+  EnterCriticalSection(FLock);
+  for Index := FLog.Count - 1 downto 0 do
+    if Pos(Text, FLog[Index]) > 0 then
+    begin
+      Result := FBodies[Index];
+      Break;
+    end;
+  LeaveCriticalSection(FLock);
+end;
+
 function TTestSite.LogText: string;
 begin
   EnterCriticalSection(FLock);
@@ -456,6 +477,7 @@ begin
   EnterCriticalSection(FLock);
   FLog.Clear;
   FHeads.Clear;
+  FBodies.Clear;
   LeaveCriticalSection(FLock);
 end;
 

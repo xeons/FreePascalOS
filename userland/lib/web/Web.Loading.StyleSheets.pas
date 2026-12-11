@@ -425,7 +425,7 @@ begin
   FContext.ApplyCorsSettings(Request, State.Element, FetchModeNoCors);
   FContext.ApplyReferrerPolicyAttribute(Request, State.Element);
   Request.InitiatorType := 'link';
-  Request.CryptographicNonce := State.Element.AttributeValueOf(AtomNonce);
+  Request.CryptographicNonce := State.Element.CryptographicNonce;
   Request.Integrity := State.Element.GetAttribute('integrity');
   if ParserInserted then
     Request.ParserMetadata := ParserMetadataInserted

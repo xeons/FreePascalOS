@@ -170,6 +170,44 @@ type
     MatchCount: LongInt;
   end;
 
+  { Printing to PDF (IpcPrintToPdf): WebView.PrintSettings' settings,
+    its enumerations as their ordinals. }
+  TIpcPrintRequest = record
+    Paper: Byte;
+    Landscape: Boolean;
+    MarginTop, MarginRight, MarginBottom, MarginLeft: Double;
+    Scale: Double;
+    PrintBackgrounds: Boolean;
+    UsePageRules: Boolean;
+    Header, Footer: array[0..2] of Byte;
+    FirstPage, LastPage: LongInt;
+  end;
+
+  TIpcPrintResult = record
+    { The document's pages (0: nothing to print). }
+    PageCount: LongInt;
+    Pdf: TBytes;
+  end;
+
+  TIpcDragKind = (IpcDragOver, IpcDragLeave, IpcDragDrop);
+
+  { A drag from elsewhere at (X, Y) of the view's pixels: its text, its
+    address ('' none) and its files (a WebView.FormPickers answer's
+    encoding, empty for none). }
+  TIpcDragEvent = record
+    Kind: TIpcDragKind;
+    X, Y: LongInt;
+    Text, Url: string;
+    Files: TBytes;
+  end;
+
+  TIpcCompositionKind = (IpcCompositionUpdate, IpcCompositionCommit, IpcCompositionCancel);
+
+  TIpcComposition = record
+    Kind: TIpcCompositionKind;
+    Text: string;
+  end;
+
   TIpcDisplayOptions = record
     ImagesEnabled: Boolean;
     TextOnlyZoom: Boolean;
@@ -177,6 +215,8 @@ type
     PopupsBlocked: Boolean;
     { An encoding label, '' to detect. }
     EncodingOverride: string;
+    { prefers-reduced-motion: reduce; animated images stand still. }
+    ReducedMotion: Boolean;
   end;
 
   TIpcMetaItem = record
@@ -271,6 +311,14 @@ function EncodeDisplayOptions(constref Value: TIpcDisplayOptions): TBytes;
 function DecodeDisplayOptions(const Payload: TBytes): TIpcDisplayOptions;
 function EncodePageInfo(constref Value: TIpcPageInfo): TBytes;
 function DecodePageInfo(const Payload: TBytes): TIpcPageInfo;
+function EncodePrintRequest(constref Value: TIpcPrintRequest): TBytes;
+function DecodePrintRequest(const Payload: TBytes): TIpcPrintRequest;
+function EncodePrintResult(constref Value: TIpcPrintResult): TBytes;
+function DecodePrintResult(const Payload: TBytes): TIpcPrintResult;
+function EncodeDragEvent(constref Value: TIpcDragEvent): TBytes;
+function DecodeDragEvent(const Payload: TBytes): TIpcDragEvent;
+function EncodeComposition(constref Value: TIpcComposition): TBytes;
+function DecodeComposition(const Payload: TBytes): TIpcComposition;
 
 { Payloads of a few plain values. }
 function EncodeText(const Text: string): TBytes;
@@ -883,6 +931,168 @@ begin
   end;
 end;
 
+{ ---- printing ---- }
+
+function EncodePrintRequest(constref Value: TIpcPrintRequest): TBytes;
+var
+  Writer: TIpcWriter;
+  Index: Integer;
+begin
+  Writer := TIpcWriter.Create;
+  try
+    Writer.WriteByte(Value.Paper);
+    Writer.WriteBoolean(Value.Landscape);
+    Writer.WriteDouble(Value.MarginTop);
+    Writer.WriteDouble(Value.MarginRight);
+    Writer.WriteDouble(Value.MarginBottom);
+    Writer.WriteDouble(Value.MarginLeft);
+    Writer.WriteDouble(Value.Scale);
+    Writer.WriteBoolean(Value.PrintBackgrounds);
+    Writer.WriteBoolean(Value.UsePageRules);
+    for Index := 0 to 2 do
+      Writer.WriteByte(Value.Header[Index]);
+    for Index := 0 to 2 do
+      Writer.WriteByte(Value.Footer[Index]);
+    Writer.WriteLongInt(Value.FirstPage);
+    Writer.WriteLongInt(Value.LastPage);
+    Result := Writer.Data;
+  finally
+    Writer.Free;
+  end;
+end;
+
+function DecodePrintRequest(const Payload: TBytes): TIpcPrintRequest;
+var
+  Reader: TIpcReader;
+  Index: Integer;
+begin
+  Reader := TIpcReader.Create(Payload);
+  try
+    Result.Paper := Reader.ReadByte;
+    Result.Landscape := Reader.ReadBoolean;
+    Result.MarginTop := Reader.ReadDouble;
+    Result.MarginRight := Reader.ReadDouble;
+    Result.MarginBottom := Reader.ReadDouble;
+    Result.MarginLeft := Reader.ReadDouble;
+    Result.Scale := Reader.ReadDouble;
+    Result.PrintBackgrounds := Reader.ReadBoolean;
+    Result.UsePageRules := Reader.ReadBoolean;
+    for Index := 0 to 2 do
+      Result.Header[Index] := Reader.ReadByte;
+    for Index := 0 to 2 do
+      Result.Footer[Index] := Reader.ReadByte;
+    Result.FirstPage := Reader.ReadLongInt;
+    Result.LastPage := Reader.ReadLongInt;
+    if (Result.FirstPage < 0) or (Result.LastPage < 0) then
+      raise EIpcMalformed.Create('a negative page in a print range');
+    if not (Result.Scale > 0) or (Result.Scale > 1000) then
+      raise EIpcMalformed.Create('a print scale out of range');
+  finally
+    Reader.Free;
+  end;
+end;
+
+function EncodePrintResult(constref Value: TIpcPrintResult): TBytes;
+var
+  Writer: TIpcWriter;
+begin
+  Writer := TIpcWriter.Create;
+  try
+    Writer.WriteLongInt(Value.PageCount);
+    Writer.WriteBytes(Value.Pdf);
+    Result := Writer.Data;
+  finally
+    Writer.Free;
+  end;
+end;
+
+function DecodePrintResult(const Payload: TBytes): TIpcPrintResult;
+var
+  Reader: TIpcReader;
+begin
+  Reader := TIpcReader.Create(Payload);
+  try
+    Result.PageCount := Reader.ReadLongInt;
+    if Result.PageCount < 0 then
+      raise EIpcMalformed.Create('a negative count of pages');
+    Result.Pdf := Reader.ReadBytes;
+  finally
+    Reader.Free;
+  end;
+end;
+
+{ ---- drags and composition ---- }
+
+function EncodeDragEvent(constref Value: TIpcDragEvent): TBytes;
+var
+  Writer: TIpcWriter;
+begin
+  Writer := TIpcWriter.Create;
+  try
+    Writer.WriteByte(Ord(Value.Kind));
+    Writer.WriteLongInt(Value.X);
+    Writer.WriteLongInt(Value.Y);
+    Writer.WriteString(Value.Text);
+    Writer.WriteString(Value.Url);
+    Writer.WriteBytes(Value.Files);
+    Result := Writer.Data;
+  finally
+    Writer.Free;
+  end;
+end;
+
+function DecodeDragEvent(const Payload: TBytes): TIpcDragEvent;
+var
+  Reader: TIpcReader;
+  Kind: Byte;
+begin
+  Reader := TIpcReader.Create(Payload);
+  try
+    Kind := Reader.ReadByte;
+    if Kind > Ord(High(TIpcDragKind)) then
+      raise EIpcMalformed.Create('an unknown kind of drag event');
+    Result.Kind := TIpcDragKind(Kind);
+    Result.X := Reader.ReadLongInt;
+    Result.Y := Reader.ReadLongInt;
+    Result.Text := Reader.ReadString;
+    Result.Url := Reader.ReadString;
+    Result.Files := Reader.ReadBytes;
+  finally
+    Reader.Free;
+  end;
+end;
+
+function EncodeComposition(constref Value: TIpcComposition): TBytes;
+var
+  Writer: TIpcWriter;
+begin
+  Writer := TIpcWriter.Create;
+  try
+    Writer.WriteByte(Ord(Value.Kind));
+    Writer.WriteString(Value.Text);
+    Result := Writer.Data;
+  finally
+    Writer.Free;
+  end;
+end;
+
+function DecodeComposition(const Payload: TBytes): TIpcComposition;
+var
+  Reader: TIpcReader;
+  Kind: Byte;
+begin
+  Reader := TIpcReader.Create(Payload);
+  try
+    Kind := Reader.ReadByte;
+    if Kind > Ord(High(TIpcCompositionKind)) then
+      raise EIpcMalformed.Create('an unknown kind of composition');
+    Result.Kind := TIpcCompositionKind(Kind);
+    Result.Text := Reader.ReadString;
+  finally
+    Reader.Free;
+  end;
+end;
+
 function DecodeFindResult(const Payload: TBytes): TIpcFindResult;
 var
   Reader: TIpcReader;
@@ -912,6 +1122,7 @@ begin
     Writer.WriteBoolean(Value.AuthorStylesEnabled);
     Writer.WriteBoolean(Value.PopupsBlocked);
     Writer.WriteString(Value.EncodingOverride);
+    Writer.WriteBoolean(Value.ReducedMotion);
     Result := Writer.Data;
   finally
     Writer.Free;
@@ -931,6 +1142,7 @@ begin
     Result.EncodingOverride := Reader.ReadString;
     if Length(Result.EncodingOverride) > EncodingLabelLimit then
       raise EIpcMalformed.Create('an encoding label too long to be one');
+    Result.ReducedMotion := Reader.ReadBoolean;
   finally
     Reader.Free;
   end;

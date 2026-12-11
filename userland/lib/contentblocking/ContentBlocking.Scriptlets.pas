@@ -50,12 +50,19 @@ type
     Trusted: Boolean;
   end;
   TScriptletCalls = array of TScriptletCall;
+  { Where a scriptlet runs: the page's own realm, or the isolated world
+    uBO registers some for (world: 'ISOLATED'). }
+  TScriptletWorld = (ScriptletWorldMain, ScriptletWorldIsolated);
 
 { uBO's ArglistParser over a "+js()" body: the scriptlet's name (without
   ".js") first, then its arguments. }
 function ParseScriptletArguments(const Body: string): TCosmeticStringList;
-{ The script running Calls; '' when none of them can run. }
-function AssembleScriptlets(Catalog: TResourceCatalog; const Calls: TScriptletCalls): string;
+{ The script running those of Calls that run in World; '' when none of
+  them can run. }
+function AssembleScriptlets(Catalog: TResourceCatalog; const Calls: TScriptletCalls;
+  World: TScriptletWorld = ScriptletWorldMain): string;
+{ The world a scriptlet resource runs in. }
+function ScriptletWorldOf(Catalog: TResourceCatalog; Scriptlet: Integer): TScriptletWorld;
 { Text as a JavaScript string literal. }
 function JsStringLiteral(const Text: string): string;
 
@@ -214,7 +221,16 @@ begin
   Code := Code + Catalog.Body(Index) + LineEnding;
 end;
 
-function AssembleScriptlets(Catalog: TResourceCatalog; const Calls: TScriptletCalls): string;
+function ScriptletWorldOf(Catalog: TResourceCatalog; Scriptlet: Integer): TScriptletWorld;
+begin
+  if (Catalog.Flags(Scriptlet) and ResourceIsolatedWorld) <> 0 then
+    Result := ScriptletWorldIsolated
+  else
+    Result := ScriptletWorldMain;
+end;
+
+function AssembleScriptlets(Catalog: TResourceCatalog; const Calls: TScriptletCalls;
+  World: TScriptletWorld): string;
 var
   Included: array of Boolean;
   Functions, Invocations: string;
@@ -236,6 +252,8 @@ begin
     if Scriptlet < 0 then
       Continue;
     if ((Catalog.Flags(Scriptlet) and ResourceRequiresTrust) <> 0) and not Calls[CallIndex].Trusted then
+      Continue;
+    if ScriptletWorldOf(Catalog, Scriptlet) <> World then
       Continue;
     AddFunction(Catalog, Scriptlet, Included, Functions, 0);
     Invocations := Invocations + 'try { ' + Catalog.FunctionName(Scriptlet) + '(';

@@ -38,7 +38,7 @@ program WebLayoutTest;
 {$H+}
 
 uses
-  SysUtils, Classes, DateUtils, TestChecks, WebLayoutTest.Pages, WebLayoutTest.Dynamic, WebLayoutTest.Damage, WebLayoutTest.BackingScroll, WebLayoutTest.Directionality, WebLayoutTest.Painting,
+  SysUtils, Classes, DateUtils, TestChecks, WebLayoutTest.Pages, WebLayoutTest.Dynamic, WebLayoutTest.Damage, WebLayoutTest.ImageAnimations, WebLayoutTest.Printing, WebLayoutTest.BackingScroll, WebLayoutTest.Directionality, WebLayoutTest.Painting,
   WebLayoutTest.StyleSheets, WebLayoutTest.Transforms, WebLayoutTest.Geometry, WebLayoutTest.RenderedText, WebLayoutTest.InlineSvgChanges, WebLayoutTest.Fonts, WebLayoutTest.SystemFonts, WebLayoutTest.ShadowTrees, WebLayoutTest.ScriptAnimations,
   WebLayoutTest.ViewportOverflow,
   WebLayoutTest.ScrollSnap,
@@ -62,6 +62,8 @@ begin
   CheckHitTesting;
   CheckPaintDamage;
   CheckScrollDamage;
+  CheckImageAnimations;
+  CheckPrinting;
   CheckBackingWhileLoading;
   CheckNestedFlexCost;
   CheckViewportOverflow;

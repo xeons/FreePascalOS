@@ -109,6 +109,9 @@ type
     procedure Push(Task: TWebTask);
     function Peek: TWebTask;
     function Pop: TWebTask;
+    { Takes out the task at Index (0 is the head), keeping the order of
+      the others. }
+    function Extract(Index: Integer): TWebTask;
     { Frees the tasks of Group (all when Group is nil and All). }
     procedure Discard(Group: Pointer; All: Boolean = False);
     property Count: Integer read FCount;
@@ -191,6 +194,17 @@ begin
   Result := FItems[FHead];
   FItems[FHead] := nil;
   FHead := (FHead + 1) mod Length(FItems);
+  Dec(FCount);
+end;
+
+function TTaskQueue.Extract(Index: Integer): TWebTask;
+var
+  Position: Integer;
+begin
+  Result := GetItem(Index);
+  for Position := Index to FCount - 2 do
+    FItems[(FHead + Position) mod Length(FItems)] := FItems[(FHead + Position + 1) mod Length(FItems)];
+  FItems[(FHead + FCount - 1) mod Length(FItems)] := nil;
   Dec(FCount);
 end;
 

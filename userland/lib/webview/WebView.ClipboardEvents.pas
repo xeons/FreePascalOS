@@ -106,6 +106,7 @@ begin
       Result.HasData := Data.HasData;
       Result.Data := Data.GetData('text/plain');
     end;
+    Data.ClearData('');
     Data.Mode := DataTransferProtected;
   finally
     Target.Release;

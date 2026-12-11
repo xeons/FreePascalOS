@@ -259,6 +259,19 @@ end;
 
 { --- Size and place ------------------------------------------------------------- }
 
+{ The fewest logical units whose pixels cover Pixels (Unscaled rounds,
+  which can come out a pixel or two short). }
+function LogicalCovering(Pixels: LongInt): LongInt;
+begin
+  Result := Unscaled(Pixels);
+  while Scaled(Result) < Pixels do
+    Inc(Result);
+  { The pane's edges are placed in logical units too; a unit more keeps
+    a rounded top edge from taking the last row's pixel. }
+  if Scaled(Result) <> Pixels then
+    Inc(Result);
+end;
+
 procedure TStartMenuWindow.Prepare(out Width, Height: LongInt);
 var
   ListHeight: LongInt;
@@ -271,7 +284,7 @@ begin
   FProgramPane.AllowDragging := FOptions.ContextMenus;
   FPlacesPane.ShowPlaces(FOptions);
   FPower.Action := FOptions.PowerAction;
-  ListHeight := FProgramPane.MeasureRows(BuildProgramRows(FOptions, FPins, FNewPrograms)) + Unscaled(
+  ListHeight := LogicalCovering(FProgramPane.MeasureRows(BuildProgramRows(FOptions, FPins, FNewPrograms)) +
     FProgramPane.BottomHeight);
   if FPlacesPane.NeededHeight > ListHeight then
     ListHeight := FPlacesPane.NeededHeight;

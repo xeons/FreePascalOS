@@ -34,8 +34,10 @@
     group (same name and form owner) unchecked;
   - a select's options, and choosing one;
   - building a form submission (HTML's "constructing the entry list"
-    in brief, application/x-www-form-urlencoded): GET puts the entries
-    in the action URL's query, POST in the body.
+    in brief): GET puts the entries in the action URL's query
+    (urlencoded), POST in the body as the form's enctype says, in the
+    form's encoding (Web.Forms.Submission); a file input gives each file
+    the picker chose, with its contents.
 }
 unit WebView.Forms;
 
@@ -231,6 +233,8 @@ var
   Name: string;
   Kind: TFormControlKind;
   Document: TDocument;
+  Files: TSelectedFiles;
+  Index: Integer;
 begin
   Result := nil;
   Document := Form.OwnerDocument;
@@ -260,6 +264,16 @@ begin
             AddSelectEntries(Result, Element, Name);
           FormControlTextArea:
             AddEntry(Result, Name, StringReplace(TextAreaValue(Element), #10, #13#10, [rfReplaceAll]));
+          FormControlFile:
+            begin
+              { Each file chosen; none: an empty file with no name. }
+              Files := InputFiles(Element);
+              if Length(Files) = 0 then
+                AddFormFileEntry(Result, Name, '', '', '');
+              for Index := 0 to High(Files) do
+                AddFormFileEntry(Result, Name, Files[Index].Name, Files[Index].MediaType,
+                  SelectedFileData(Files[Index]));
+            end;
         else
           AddEntry(Result, Name, InputValue(Element));
         end;

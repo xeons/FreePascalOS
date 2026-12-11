@@ -60,6 +60,7 @@ begin
   FEngine.OnContextMenuRequested := @EngineContextMenu;
   FEngine.OnConfirmUnload := @EngineConfirmUnload;
   FEngine.OnScriptAlert := @EngineScriptAlert;
+  FEngine.OnPrintRequested := @EnginePrintRequested;
   FEngine.OnScriptConfirm := @EngineScriptConfirm;
   FEngine.OnScriptPrompt := @EngineScriptPrompt;
   FEngine.OnConsoleMessage := @EngineConsole;

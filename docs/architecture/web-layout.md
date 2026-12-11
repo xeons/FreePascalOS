@@ -717,3 +717,173 @@ document outliving its context, and prints the bytes per wrapper. Freed
 memory is overwritten first (`WebScriptTest.Poison`), so a read of a
 freed object fails instead of finding stale contents.
 `JS_GC_STRESS=1` makes the engines collect every 16 KiB.
+
+## Printing (WebView.PrintJob)
+
+A document prints with its own layout: `TDocumentLayout.SetPrintMedia`
+styles it for print media (`@media print` applies, screen-only rules do
+not, hover and pointer are none) and the viewport becomes the page box:
+the paper less its margins, in CSS pixels at the settings' scale (0.75
+points a CSS pixel at 100 %). With `UsePageRules` the page's `@page`
+rules (no selector, at the top level or in a matching `@media`) give
+the size (lengths, a5, a4, a3, b4, b5, letter, legal, ledger, portrait,
+landscape) and the margins (`WebView.PageRules`). Margins leave at least
+an inch of page. The display list is built anew into a list of its own
+(without backgrounds unless they are printed: `BuildDisplayList`'s
+`Backgrounds` leaves out background colours, images and box shadows),
+then the layout goes back to the screen.
+
+Pagination (`WebView.PrintPagination`) cuts the long layout into
+slices a page high: at the first forced break on the page (break-before
+or break-after page, always, left, right, recto, verso, and the legacy
+page-break-* that libcss maps to them, on in-flow block boxes), else as
+low as it can without cutting a line box, a replaced element or a box
+with break-inside: avoid that fits on a page, else at the page's
+height. A slice under a fifth of a page is not made. Fixed boxes are on
+every page.
+
+`WebView.PrintPdf` draws each slice into a libpdf `TPdfCanvas`:
+rectangles and rounded rectangles, borders (solid, double, dashed,
+dotted; rounded uniform ones as rings), clips (rounded as paths),
+transforms, opacity (multiplied into colours), text as the glyphs
+layout placed (system faces embedded from their files and subset, web
+fonts from their outlines; selectable and searchable), images (vector
+ones rendered at twice their size; tiled backgrounds as tiles), and
+links as link annotations. Gradients, shadows, form controls, frames,
+masks and filters are drawn by the page's raster at 2 device pixels per
+CSS pixel and put in as images. `WebView.PrintJob` adds the headers and
+footers in a sans-serif face. web-layout-test's Printing checks prints
+a page with print and screen rules, forced breaks and 60 lines, and
+reads the PDF back with libpdf (page count, size, text per page, every
+line whole on one page, headers and footers, a page range); it leaves
+build/tools/web-print-test.pdf and web-print-backgrounds.pdf to look
+at.
+
+Not done: break-before/after: avoid, orphans and widows, named pages
+and `@page :first`/margin boxes, fragmenting borders and backgrounds
+across pages (a box cut by a break is drawn cut), repeating table
+headers, `print-color-adjust`, shrink-to-fit.
+
+## Not done yet (layout and painting)
+
+A legend in a fieldset that is a flex or grid container, fit-content() and the content keywords for min-width, max-width and
+heights, Grid's subgrid, dense packing, baseline alignment, named lines and the
+full intrinsic track sizing algorithm, collapsed borders in styles
+other than solid and double (drawn solid), multi-column layout, writing modes and bidirectional text
+(rtl only flips text-align), shaping beyond kerning (ligatures, complex
+scripts: Arabic draws unjoined), emoji ZWJ sequences and flags (their
+parts draw one by one), a collection's face chosen by language (its
+first is used), ::first-line and ::first-letter, inline boxes
+split around blocks (blocks inside inline boxes take lines of their own
+instead),
+perspective and preserve-3d, filters, blend modes, clip-path, border-image, conic
+gradients, text-shadow blur, outlines following border radii, the
+`visibility: collapse` of table parts.
+
+`make web-load-test` (in `make test`) builds `tools/WebLoadTest` with
+libhttp, libcss, libimage and what they need, with range checks. It
+checks the event loop with a hand-driven clock (tasks against
+microtasks, sources, timer order, clearing, nesting clamps for
+timeouts and intervals, frame callbacks, 200 tasks posted from another
+thread, dropping a group, the id map), the fetch layer's rules (MIME
+types, data: URLs and base64, sniffing, every referrer policy, HSTS,
+CSP, mixed content, CORS and preflights), the fetcher against an
+in-process site (a libhttp connector of in-memory pipes to HTTP/1.1
+server threads whose routes can send bodies in pieces behind a gate:
+the fields sent, redirects and their limits, CORS with a cached
+preflight, mixed content blocked before any request, HSTS, schemes,
+sniffing, nosniff, file: in pieces, cancelling), and documents through
+a navigable with a recording sink, observer and script executor: the
+first piece parsed before the rest arrives, readyState and events in
+order, style sheets with imports, media, alternate and disabled holding
+the load event, fonts, srcset at a pixel ratio of 2, downscaling, the
+favicon, a late meta charset restarting the parse, text and error
+documents, downloads, scripts in order with the preload scanner
+fetching ahead, unload events, and history (fragments, back, forward,
+reload). Then a page rendered end to end: a navigable with the layout's
+sink loads a page with a linked sheet, a `<style>` with an @import, an
+image, a url() background and web fonts (TrueType and WOFF made from
+DejaVu Sans Mono) from the in-process site; the layout dump has the
+sizes those give, the background and the image are painted, and the
+web fonts measure. And a scripted page through `TPageScriptExecutor`:
+inline, external and deferred scripts in order, document.write,
+DOMContentLoaded and load at the page's listeners and handlers,
+setTimeout, document.cookie without the HttpOnly cookie, readyState and
+location, an onclick attribute, alert and pushState.
+
+Then a fuzz test of editing (`WebLoadTest.Editing`): a hostile page
+(`tools/WebLoadTest/editing-fuzz.html`) whose listeners replace,
+remove, move, hide, retype and disable the fields being typed into,
+rebuild forms, clone its body and move the focus during keydown,
+keypress, keyup, input, focus and change events (and in microtasks,
+timers and frames after them) is given 2500 seeded random key presses,
+edits and clicks the way the web view gives them (webbrowse's
+`TPageInput`: keydown, keypress, `WebView.FieldEditing`, keyup;
+mousedown, focus, mouseup, click; change when the focus leaves a
+changed field), with layout, painting, hit testing, the caret's reads
+and both collectors between steps. It passes when it survives with
+every field's selection within its value, the document whole, the page
+not navigated (every submission cancelled or of a detached form) and no
+uncaught script errors. `WebLoadTest editing` runs it alone,
+`WEB_EDITING_VERBOSE=1` prints a line a step, `JS_GC_STRESS=1` makes
+the engines collect every 16 KiB. It found the script clones that ran
+again, a detached form submitting, and empty root arrays failing range
+checks in the collector.
+
+And a fuzz test of the pointer (`WebLoadTest.Pointer`): a long generated
+page (`tools/WebLoadTest/pointer-fuzz.html`: a sticky header and
+section titles, a fixed footer, floats, transformed, animated and
+absolutely placed paragraphs, an inner scroll container, a frame) whose
+listeners on every mouse event, selectionchange, timer and animation
+frame read sizes (laying the page out inside the event), remove,
+replace, split, merge, move and hide the text under the pointer and in
+the selection, set the selection (also into a detached tree), delete it
+from the document and scroll, is given 3000 seeded random moves,
+presses, drags (past the viewport's edges, the wheel turned in the
+middle), releases, double and triple clicks, wheel steps, resizes,
+copies and select-alls through `TPagePointer` (`WebBrowse.Pointer`: the
+web view's pointer steps over its `TPageSelection`), with the layout
+brought up to date or left behind (as the web view puts a slow layout
+off), painting, hit testing, the selection's rectangles and both
+collectors between steps; then 600 more with the engines collecting
+every 16 KiB; then a wheel storm of 2000 steps, most of them bursts of
+10 to 60 wheel steps both ways with the pointer moving over the page,
+the layout left behind, and tasks, rendering steps, animations, hit
+tests and resizes in between. It passes when the document's selection stays in the
+document, the view's selection in its current index, its text and
+rectangles readable, and no script error is uncaught. `WebLoadTest
+pointer` runs it alone, `WEB_POINTER_VERBOSE=1` prints a line a step.
+It found a removed frame's freed document painted from a stale box and
+a steep edge rounded to cell -1 in libdrawing's rasterizer.
+webbrowse's `--do` drives the same pointer on real sites: `scroll:DY`,
+`hover:X,Y`, `press:X,Y`, `move:X,Y`, `release:X,Y`,
+`drag:X1,Y1,X2,Y2`, `dblclick:X,Y`, `tripleclick:X,Y`, `selectall` and
+`copy` (prints the selected text). The pointer is hit tested through
+src frames as the web view does (`HitTestThroughFrames`): mouse events
+go to the frame's element with client coordinates in the frame's
+viewport (the hover's :hover states and the text selection stay the
+top-level document's).
+
+`make web-script-test` (in `make test`) builds `tools/WebScriptTest`
+with libjavascript, libcss and libhttp's URL units. Each
+`scripts/*.js` runs in a fresh window over its `scripts/*.html` page (or
+an empty one) with a test environment (timers fired as tasks, external
+scripts served from a table, navigations recorded) and makes its checks
+with `check()`: tree changes and serialization, events (order, once,
+stopping, canceling, handlers, the window in the path, exceptions in
+listeners), wrapper identity and prototype chains, selectors,
+reflection and form controls, parsing with scripts and document.write,
+MutationObserver records and their microtask, ranges (live adjustment,
+the content operations) and the selection, the CSSOM, MessagePorts
+between realms and frames by name, TextEncoder/TextDecoder,
+atob/btoa, structuredClone, URL and URLSearchParams, the window and the
+timers. The Pascal side checks that unreachable wrappers are collected
+and their nodes freed, that expandos and listeners live while their node
+is in the document, that detached cycles go in one collection, events
+made by native code, events the engine fired kept by a listener past
+their dispatch and a collection (the DuckDuckGo crash) and an event
+keeping a target that is not a node, fetched scripts in parser order, a
+document outliving its context, and prints the bytes per wrapper. Freed
+memory is overwritten first (`WebScriptTest.Poison`), so a read of a
+freed object fails instead of finding stale contents.
+`JS_GC_STRESS=1` makes the engines collect every 16 KiB.

@@ -139,7 +139,7 @@ function MeasureCacheMisses: Int64;
 implementation
 
 uses
-  SysUtils, Math, Font.Outlines, Font.Utf8, Css.Values, Css.Keywords, Css.PropertyIds, Css.ComputedValues,
+  SysUtils, Math, Font.Outlines, Font.Utf8, Web.Text.LazyFaces, Css.Values, Css.Keywords, Css.PropertyIds, Css.ComputedValues,
   Css.StyleStructs;
 
 const
@@ -277,6 +277,9 @@ begin
   Library_ := WebFontLibrary;
   { Another subset (unicode-range) of the same family, then a fallback. }
   Result := Library_.FindFaceFor(FPrimary.Family, CodePoint, FWeight, FItalic);
+  { A declared subset that has it loads; the fallback draws meanwhile. }
+  if (Result = nil) and (LazyFaceCount > 0) then
+    StartLazyFaces(FPrimary.Family, FWeight, FItalic, CodePoint);
   if Result = nil then
     Result := Library_.FallbackFace(CodePoint, FWeight, FItalic);
   if Result = nil then
@@ -531,14 +534,38 @@ begin
   end;
 end;
 
+{ Lazy @font-face loading (Web.Text.LazyFaces): the first family of the
+  list with declared faces not loaded yet starts the ones it wants. }
+procedure StartDeclaredFaces(Library_: TFontLibrary; const Name: string; Generic: Boolean; Weight: Integer;
+  Italic: Boolean; var Started: Boolean);
+var
+  Family: string;
+  Loaded: TFontFaceEntry;
+begin
+  if Started or Generic or (LazyFaceCount = 0) then
+    Exit;
+  Family := LowerCase(Trim(Name));
+  if not HasLazyFaces(Family) then
+    Exit;
+  Started := True;
+  Loaded := nil;
+  if Library_.ResolveFamily(Family, False) = Family then
+    Loaded := Library_.FindFace(Family, Weight, Italic);
+  if Loaded <> nil then
+    StartLazyFaces(Family, Weight, Italic, 0, True, Loaded.Weight, Loaded.Italic)
+  else
+    StartLazyFaces(Family, Weight, Italic, 0);
+end;
+
 function ChooseFace(Families: TCssValue; Weight: Integer; Italic: Boolean): TFontFaceEntry;
 var
   Library_: TFontLibrary;
   Index: Integer;
   Name, Family: string;
-  Generic: Boolean;
+  Generic, Started: Boolean;
 begin
   Library_ := WebFontLibrary;
+  Started := False;
   if Families <> nil then
   begin
     if Families.Kind = vkList then
@@ -546,6 +573,7 @@ begin
       for Index := 0 to Families.Count - 1 do
       begin
         Name := FamilyName(Families.Items[Index], Generic);
+        StartDeclaredFaces(Library_, Name, Generic, Weight, Italic, Started);
         Family := Library_.ResolveFamily(Name, Generic);
         if Family <> '' then
         begin
@@ -558,6 +586,7 @@ begin
     else
     begin
       Name := FamilyName(Families, Generic);
+      StartDeclaredFaces(Library_, Name, Generic, Weight, Italic, Started);
       Family := Library_.ResolveFamily(Name, Generic);
       if Family <> '' then
       begin
@@ -620,7 +649,9 @@ begin
   for Index := 0 to High(FontCache) do
   begin
     Face := ChooseFace(FontCache[Index].Families, FontCache[Index].Weight, FontCache[Index].Italic);
-    if Face <> FontCache[Index].Font.Primary then
+    { A font whose characters took fallbacks looks again: the new face
+      may be the family's subset for them. }
+    if (Face <> FontCache[Index].Font.Primary) or (Length(FontCache[Index].Font.FFallbacks) > 0) then
     begin
       FontCache[Index].Font.Rebind(Face);
       Result := True;

@@ -253,6 +253,9 @@ type
       scopes around it (Outer: the innermost). }
     function ParseLazyFunction(Start, Line, Column: Integer; Outer: TJsScope; Kind: TJsFunctionKind;
       IsAsync, IsGenerator, Strict, HasSelfName: Boolean; const Name: UnicodeString): TJsFunctionInfo;
+    { Set before ParseLazyFunction for a function of a module's code
+      (import.meta allowed). }
+    property InModule: Boolean read ModuleGoal write ModuleGoal;
     { The source text between two positions (Function.prototype.toString). }
     function SourceText(Start, Finish: Integer): UnicodeString;
   end;

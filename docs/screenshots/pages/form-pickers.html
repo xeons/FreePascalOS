@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Form pickers</title>
+<style>
+  body { font-family: sans-serif; margin: 24px; }
+  label { display: block; margin: 10px 0; }
+  span.name { display: inline-block; width: 130px; }
+  input { font-size: 14px; }
+  #output { margin-top: 16px; color: #335; white-space: pre; }
+</style>
+</head>
+<body>
+<h1>Form pickers</h1>
+<form action="about:blank" method="post" enctype="multipart/form-data">
+  <label><span class="name">Date</span><input type="date" name="date" value="2026-12-11" min="2026-01-01"></label>
+  <label><span class="name">Month</span><input type="month" name="month" value="2026-12"></label>
+  <label><span class="name">Week</span><input type="week" name="week" value="2026-W50"></label>
+  <label><span class="name">Time</span><input type="time" name="time" value="13:45"></label>
+  <label><span class="name">Date and time</span><input type="datetime-local" name="when" value="2026-12-11T08:30"></label>
+  <label><span class="name">Colour</span><input type="color" name="colour" value="#3366cc"></label>
+  <label><span class="name">Files</span><input type="file" name="files" multiple accept="image/*,.txt"></label>
+</form>
+<div id="output"></div>
+<script>
+  const output = document.getElementById("output");
+  for (const input of document.querySelectorAll("input")) {
+    input.addEventListener("change", function () {
+      let text = input.name + " = " + input.value;
+      if (input.files) text += " (" + Array.from(input.files).map(f => f.name + ", " + f.size + " bytes").join("; ") + ")";
+      output.textContent += text + "\n";
+    });
+  }
+</script>
+</body>
+</html>

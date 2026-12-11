@@ -117,6 +117,24 @@ with the document's resources before the document goes).
 - **Animations**: each frame advances the layout's CSS animations and
   transitions and queues their events; the view asks for frames while
   any runs.
+- **Animated images** (GIF, APNG, animated WebP: `<img>`, CSS
+  background and list images, in frames too; `Web.Paint.AnimatedImages`,
+  `WebView.Engine.ImageAnimations.inc`): the loader hands them over as
+  whole frames (`Web.Loading.ImageAnimations`; url() images are
+  flattened the same way by the layout sink), and each frame of the view
+  copies the frame due into the image's own pixels and moves its pixel
+  generation (`TDocumentLayout.AdvanceImageAnimations`, through the
+  frames' layouts), so the display list comparison repaints just the
+  image's box and the painter's scaled copy is made again. A timer
+  brings the frame when the next image frame is due, not every 16 ms.
+  The time an animation has played runs only while it is seen: the
+  raster notes each animated image it drew, and an image whose last
+  frame change no paint drew (scrolled away, a hidden tab, a window not
+  painted) pauses where it is; a paint that draws it again asks for a
+  frame and it plays on. With `ReducedMotion` (a view option, sent to
+  content processes with the display options) prefers-reduced-motion
+  matches `reduce` and animations show their first frame; no browser
+  setting sets it yet.
 - **The keyboard and forms** (`WebView.Elements`, `WebView.Forms`): Tab
   and Shift+Tab move the page's focus between links and controls
   (:focus, :focus-visible, :focus-within), Enter follows a link or
@@ -136,6 +154,32 @@ with the document's resources before the document goes).
   fire their ClipboardEvents first (`WebView.ClipboardEvents`): a
   cancelled copy or cut puts the page's text/plain on the clipboard, a
   cancelled paste inserts nothing.
+- **Drag and drop** (`WebView.DragEvents`, `WebView.Engine.DragDrop.inc`,
+  `WebView.Control.DragDrop.inc`): text and files dragged onto the view
+  (from another program, another view, the browser's own bars) fire
+  dragenter, dragleave and dragover at the element under the pointer
+  and drop where they are let go, with a DataTransfer of text/plain,
+  text/uri-list (text that is one address) and a drop's files; the view
+  always accepts the drag as a copy and the page decides. A drop the
+  page does not cancel puts files in a file input, text in a text field
+  at the drop point (input `insertFromDrop`) or follows an address
+  dropped elsewhere. A press on a link, an image, the selected text or a
+  `draggable="true"` element that moves past the drag threshold fires
+  dragstart (the page may change the data or cancel; `draggable="false"`
+  stops it), one drag, then starts the system's drag of the text or the
+  address (`BeginDrag`, through the browser in the content process:
+  `IpcStartDrag`); the button let go fires dragend (with copy: the
+  window does not report what the drop did). A press in the selection
+  without a drag clears it.
+- **Composed text** (`WebView.Composition`): the system has no input
+  method framework, dead keys or compose key. `SetComposition`,
+  `CommitComposition` and `CancelComposition` on `TWebView` (the engine's
+  `...CompositionText`) let a program, or an input method later, put
+  text still being composed into the focused field: compositionstart,
+  then for each change compositionupdate and an InputEvent
+  `insertCompositionText` with `isComposing`, compositionend at the
+  commit; a cancel takes the text out (`deleteCompositionText`). The
+  caret painter underlines the composed range.
 - **Zoom** (Ctrl+plus, Ctrl+minus, Ctrl+0, `Zoom`): the CSS-to-device
   scale is the window's display scale times the zoom (30 % to 300 %),
   the top of the page kept; at another display scale the view lays out
@@ -252,6 +296,25 @@ program; the types are in `WebView.Types`, re-exported by
   `IsEditable` (a text field, a text area or contenteditable content),
   `FrameUrl` (the frame document's URL when the point is in a frame)
   and `CanCopy`; `ImageUrl` is resolved now.
+- **Printing.** `PrintToPdf(Settings)` answers once on `OnPrinted`
+  with the PDF bytes and the document's page count (nil, 0: nothing
+  printed; also when the content process ends before answering).
+  `TPrintSettings` (`WebView.PrintSettings`, no controls): paper (A4,
+  Letter, Legal, A5, A3), orientation, margins in points, scale in
+  percent, background graphics, the header's and footer's left, centre
+  and right fields (blank, title, URL, date, page number, page n of m),
+  a page range and whether the page's `@page` size and margins win. The
+  engine (`WebView.Engine.Printing.inc`) fires `beforeprint` at the
+  window, lays its own layout out for print media at the page box's
+  width (`WebView.PrintJob`, see web-layout.md's Printing), writes the
+  PDF, lays it out for the screen again where it was scrolled to and
+  fires `afterprint`. `window.print()` reaches the host as
+  `OnPrintRequested` (the engine's `OnPrintRequested`, through
+  `TScriptEnvironment.PrintRequested`; frames forward it to the page and
+  a sandboxed frame without modals is refused); the host shows its print
+  dialog later, not inside the script. In a content process the request
+  is `IpcPrintToPdf` (settings converted by `WebView.PrintWire`) and the
+  page's call is `IpcPrintRequested`.
 - **Page Info.** `RequestPageInfo` answers once on `OnPageInfo` with a
   `TWebPageInfo` (`WebView.PageInfo`, no controls): URL, title,
   referrer, content type, encoding, the rendering mode ('Standards
@@ -311,9 +374,10 @@ program; the types are in `WebView.Types`, re-exported by
   names, common name, organization, validity, serial number and SHA-256
   fingerprint.
 
-Not yet: drawing a text field's selection, dragging the bars of inner
-scroll containers, drag and drop, lazy images near the viewport,
-printing, text selection inside frames, Tab moving into frames;
+Not yet: the drop's effect told to dragend, a drag image, drag events
+while the system's drag is under way (one drag only),
+KeyboardEvent.isComposing, an input method calling the composition
+API, Tab moving into frames;
 WindowProxy objects for windows window.open made; text zoom, No Style
 and the encoding override in frames.
 
@@ -358,8 +422,13 @@ to bottom:
   turning ring, title, close button; the new tab button after the last
   tab, the list of all tabs at the right, arrows and the wheel when
   tabs no longer fit at 100 units; drag a tab along to reorder it, down
-  off the window to give it a window of its own (its entries go along;
-  the page loads again there); a double click on the empty part opens a
+  off the window to give it a window of its own, or onto another
+  window's tab strip to move it there (`MoveTornTab`: the `TWebView`
+  itself is reparented into the other window, `AdoptTab`, so the page
+  goes on live - its content process connection, scroll position, form
+  text, history and scripts; nothing loads again; a window's only tab
+  moves only onto another window, which closes the emptied one, not
+  remembered among closed windows); a double click on the empty part opens a
   tab; the tab context menu (New Tab, Reload Tab, Reload All Tabs, Close
   Other Tabs, Bookmark This Tab, Bookmark All Tabs..., Undo Close Tab,
   Close Tab);
@@ -472,6 +541,26 @@ session" starts that way.
   request; a server sending everything starts again), Cancel, Retry,
   Open, Show in Folder (the file manager, `Browser.Launch`), Remove,
   Clear List, search; the list survives restarts.
+- Printing (`Browser.Printing`, `Browser.PrintDialog`,
+  `Browser.PrintPreview`). The system has no printers, so a print is
+  saved as a PDF. File > Print... (Ctrl+P, the toolbar's Print, and the
+  page's `window.print()`) shows the print dialog: the destination
+  (Save as PDF), the range (all pages, or from .. to), paper,
+  orientation, scale, margins (default 0.5 in, none, narrow, wide), the
+  page's own `@page` size and margins, the header's and footer's three
+  fields, and background colours and images (off by default, as in
+  Firefox). Print asks the view for the PDF and a save dialog (in
+  Downloads, named after the title) writes it. File > Page Setup... is
+  the same dialog without the destination and range. File > Print
+  Preview opens a window with Firefox 3.6's preview toolbar (Print...,
+  Page Setup..., first, previous, next and last page with "Page n of
+  m", the scale, portrait or landscape, Close; Page Up, Page Down, Home,
+  End, Escape); it shows the pages of the same PDF drawn by libpdf, so
+  it is what Print saves, and prints again when the scale, orientation
+  or page setup change. The settings are the session's (not saved).
+  Replies come back by view (`PrintArrived`) to whoever asked; dialogs
+  that follow a reply run from a timer, after the content process's
+  message or the page's script.
 - Page Info (`Browser.PageInfo`): General (address, type, render mode,
   encoding, referrer, modified, meta tags, forms and links), Media
   (images with a preview and Save As...), Permissions (cookies for the
@@ -502,7 +591,6 @@ All, Search for "...", View Selection Source), form fields (spelling,
 Undo, Cut, Copy, Paste, Delete, Select All), the page (Back, Forward,
 Reload or Stop, Bookmark This Page, Save Page As..., Send Link..., View
 Background Image, Select All, View Page Source, View Page Info).
-Printing, Page Setup and Print Preview say printing is not available;
 Subscribe, Import, Report Web Forgery and Check for Updates are stubs.
 
 **libcontrols gained** for it: `TToolButton` drop-down menus
@@ -653,6 +741,15 @@ service: an IndexedDB request, a client closed, and a notice the other
 way; 343-344 the per-origin records of service worker registrations;
 350-358 WebSockets: open, send, close, abort from the renderer,
 opened, message, bytes sent, close received, closed from the browser).
+Version 7 added printing: 135 print to PDF (a request with
+`TIpcPrintRequest`, the print settings; the reply `TIpcPrintResult`,
+the page count and the PDF's bytes) and 234 the page called
+`window.print()` (no payload). Version 8 added drag and drop and
+composition: 152 a drag over the view, leaving it or dropped on it
+(`TIpcDragEvent`: kind, point, text, address, files as a form picker
+answer's encoding), 153 composed text (`TIpcComposition`: update,
+commit, cancel), and 235 the page started a drag (its text and
+address).
 Records with encoders
 and decoders for the larger payloads are in `WebIpc.ViewMessages` and
 `WebIpc.NetworkMessages`. Version 2 changed three payloads: the history
@@ -753,7 +850,9 @@ enter and leave). The pointer shape comes back (`IpcCursorChanged`).
 The window's accelerators run before a view gets a key, so the
 browser's shortcuts work whatever the page does. Pop-up menus (a
 select's options) are described to the browser and shown there
-(`IpcPopupMenu`, the answer `IpcMenuChosen`); context menus go to the
+(`IpcPopupMenu`, the answer `IpcMenuChosen`), and so are form pickers
+(`IpcFormPicker`, `IpcFormPickerAnswer`; files dropped on the view go as
+`IpcDropFiles`); context menus go to the
 host's `OnContextMenuRequested`, else the facade's own menu. The
 clipboard is the browser's. A page's alert, confirm, prompt and
 beforeunload go to the host's handlers if it set them, else to a sheet
@@ -940,9 +1039,9 @@ watchdog off and gets the "not responding" bar, Stop ends its renderer
 and the browser lives on; no renderer starting up (the first page's,
 the local pages', the one Reload starts) is ever reported hung.
 
-**Not yet.** Out-of-process iframes (above); a network process; IME
-text (`InputText` is in the protocol, not used); drag and drop into and
-out of pages; the selection's text in a context menu before the
+**Not yet.** Out-of-process iframes (above); a network process; an
+input method (the composition messages are there, no system IME calls
+them); the selection's text in a context menu before the
 renderer told it; per-page attribution of watchdog interrupts (all views
 of the process hear them); cross-process `storage` events; dragging the
 scroll bars while the renderer is hung; GPU compositing (frames are

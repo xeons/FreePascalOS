@@ -408,16 +408,49 @@ report-uri (application/csp-report). Reports have no client (they
 outlive the document), the document's origin, no referrer, and are
 sent once per directive, policy and blocked URL (at most 100). The
 preload scanner does not speculate under a policy (its guesses would
-lack nonces). Not done: the sandbox directive, Trusted Types
-(require-trusted-types-for), workers' own policies, nonce hiding
-(element.nonce reflects the attribute), and the nonce passing to a
-module script's imports.
+lack nonces).
+
+Nonces: an element's [[CryptographicNonce]] slot
+(`TElement.CryptographicNonce`, in its rare data once it differs from
+the attribute) is what the checks and element.nonce use. Under a
+header-delivered policy (`TCspList.HasHeaderDelivered`) the loading
+observer hides the nonce of each HTML and SVG element as it is
+connected: the attribute becomes empty and the slot keeps the value
+(`HideNonce`); a changed attribute sets the slot, cloning copies it.
+A module script's imports, static and dynamic, are fetched with its
+root's nonce (`TContextModules` keeps each module's, the nonce passed to
+`TScriptScheduler.FetchScript`), so a nonce-only script-src allows the
+graph.
+
+Not done: the sandbox directive, Trusted Types
+(require-trusted-types-for), workers' own policies.
+
+**Synchronous XMLHttpRequest** (XHR 3.5.6). send() with the synchronous
+flag starts the fetch as usual (`synchronous` in the descriptor: the
+request's hops start at once even when all of the runner's slots are
+taken, since the slots free up in tasks that do not run meanwhile) and
+calls `natives.fetchWait`, which asks the environment's `WaitForFetch`.
+The page's (`TScriptFetches.Wait`) is a nested pump: the loop's
+`RunMatchingTask` runs the oldest queued task that
+`TFetcher.TaskServesJob` says carries that job's work (its start, its
+hops' heads, data and ends found by hop, local file pieces, a service
+worker's answer: data descending from `TFetchJobTaskData`) with no
+microtask checkpoint, and `WaitForPostedTask` blocks until a network
+thread posts more; timers, other fetches and every other task stay
+queued. The events then come at once (readystatechange at DONE, load,
+loadend; no loadstart or progress); a failure throws NetworkError
+(TimeoutError past a worker's timeout). A document may not give a
+synchronous request a timeout or a responseType (InvalidAccessError).
+An environment that cannot wait (the host test's) leaves the request
+asynchronous with a console warning.
 
 **WebSocket** (WebSockets Standard over libhttp's `Http.WebSockets`).
 The platform script `63-websocket.js` has WebSocket and CloseEvent; the
 interface exists only where the environment opens connections
-(`TScriptEnvironment.SupportsWebSockets`: pages, not the bare test
-environment or workers). `Web.Script.PageSockets` makes the handshake
+(`TScriptEnvironment.SupportsWebSockets`: pages and worker agents, not
+the bare test environment). Worker scopes share the window's WebSocket,
+WebSocketStream and EventSource through constructors that resolve a
+relative URL against the worker's (65-workers.js). `Web.Script.PageSockets` makes the handshake
 the document's request: upgrade-insecure-requests, HSTS (ws: becomes
 wss:), mixed content (ws: from a secure context fails), CSP
 connect-src, then a channel of the page's `TWebSocketChannels`
@@ -426,6 +459,15 @@ context. A blocked or failed connection fires error, then close 1006.
 bufferedAmount counts what send() queued and goes down as the
 connection reports bytes written; binaryType gives Blobs or
 ArrayBuffers; a document that is left closes its sockets with 1001.
+
+**WebSocketStream** (`64-websocket-stream.js`, over the same WebSocket):
+opened resolves to the readable (strings and Uint8Arrays), the writable
+(strings and buffer sources), protocol and extensions; closed to
+{ closeCode, reason } after a clean close, else both reject with a
+WebSocketError (a DOMException with closeCode and reason). close(),
+closing or aborting the writable, cancelling the readable and an abort
+signal before it opened close the connection. Received messages queue
+without limit: there is no backpressure toward the network.
 
 ### Loading documents and subresources
 
@@ -440,6 +482,21 @@ URL, settings and the load event delay count that every loader shares):
   parses the kept bytes again in the new encoding (`Restarts`,
   `OnRestarted`). text/plain and the text-like types become a `<pre>`
   the decoded text is appended to; images an image document.
+- **Feeds** (`Web.Feeds.*`): a top-level document of type
+  application/rss+xml, application/atom+xml or application/rdf+xml, or
+  of text/xml or application/xml whose first element (after the prolog)
+  is `<rss>`, Atom's `<feed>` or RSS 1.0's `<rdf:RDF>` (the fetcher
+  sniffs it, as Firefox does, unless nosniff), is shown as a preview
+  page instead of an XML tree (`ContentFeed`): the bytes are kept, then
+  decoded (a byte order mark, the transport charset, the XML
+  declaration's encoding, UTF-8), parsed as XML apart from the page and
+  read (`Web.Feeds.Model`: RSS 0.9x/2.0, RSS 1.0, Atom 1.0; titles,
+  links resolved against the feed with only http and https kept, dates,
+  authors, summaries as plain text with the markup and scripts dropped),
+  and `Web.Feeds.Preview` writes the HTML page that is parsed as the
+  document: a box saying what a feed is, the feed's title and
+  description, each item. Everything from the feed is escaped text and
+  the page has no scripts. A feed in a frame stays XML.
 - The end: readyState interactive (readystatechange), the deferred
   scripts, DOMContentLoaded (bubbling to the window), then, once
   nothing delays the load event and no async or in-order script waits,
@@ -476,7 +533,14 @@ Subresources, each delaying the load event while it loads:
   product photo of 46 MB decoded is 9.7 MB; never more than
   MaximumImageSide); the natural size is the original's over the chosen
   density. load or error at the element; loading=lazy waits for
-  `LoadLazyImage` or the load event. The first six images get the
+  `LoadLazyImage`: a web view (settings' `LazyImagesByView`, which
+  frames' navigables inherit) loads the lazy images of its document and
+  its frames' within 1250 CSS px of the viewport, checked each frame and
+  after scrolls, where they are drawn (`WebView.LazyImages`, no
+  controls, so the web load test drives it); a frame's must be near its
+  own viewport and near the top-level one too, so a frame scrolled out
+  of sight loads none; one without a box waits; a page no view shows
+  loads them at its load event. The first six images get the
   urgency of visible ones. SVG files (found by content, libsvg's codec)
   come back as scalable images and are never scaled down; srcset and
   `<picture>` accept image/svg+xml. AVIF is not decoded, and neither
@@ -484,7 +548,17 @@ Subresources, each delaying the load event while it loads:
   back to the formats that are.
 - Fonts (`Web.Loading.Fonts`): @font-face src lists (url() and format();
   local() is the sink's), the first supported source fetched in CORS
-  mode, the next tried on failure; the bytes go to the sink. Linked
+  mode, the next tried on failure; the bytes go to the sink. A sink
+  that lays text out (the layout sink) takes each face to start later
+  (`DefersFontFace`) and declares it in `Web.Text.LazyFaces`: when
+  layout picks the font of a font-family list (`TextFontOf`), the first
+  family with declared faces starts those nearest the weight and slant
+  whose unicode-range covers Latin text (unless a loaded face of the
+  family is as near), and a character no loaded subset has starts the
+  subset that covers it; a face on its way stays listed so a farther
+  one does not start. Only started faces delay the load event; when one
+  arrives the fonts are chosen again (fonts whose characters took
+  fallbacks too) and layout runs again. Linked
   and `<style>` sheets alike, with their imports (web-layout.md).
 - The favicon (`Web.Loading.Icons`): after parsing, the link rel=icon
   whose sizes fit 16 CSS pixels at the pixel ratio best (else any, else
@@ -730,8 +804,8 @@ a TextDecoder):
 
 **Interfaces.** EventTarget (with capture, once, passive, handleEvent
 objects), Event, CustomEvent, UIEvent, MouseEvent, KeyboardEvent,
-FocusEvent, InputEvent (`Web.Dom.UiEvents` has their native classes for
-the input code); Node, Document, DOMImplementation, DocumentFragment,
+FocusEvent, InputEvent, CompositionEvent (`Web.Dom.UiEvents` has their
+native classes for the input code), DragEvent; Node, Document, DOMImplementation, DocumentFragment,
 DocumentType, CharacterData, Text, CDATASection, Comment,
 ProcessingInstruction, Attr, Element with the ParentNode, ChildNode and
 NonDocumentTypeChildNode mixins; innerHTML, outerHTML,
@@ -867,7 +941,11 @@ writes lands right after it, as for inline scripts. In a document that
 document.open gave a script-made parser, external scripts it writes are
 fetched through the page's loader (`FetchClassicScript` of the page
 and frame environments) and block that parser until they ran
-(`ClassicScriptFetched`); document.open also gives the document the
+(`ClassicScriptFetched`); its module and import map scripts go to the
+loader as scripts inserted outside the parser
+(`TScriptEnvironment.PrepareOpenedScript`: modules run in order once
+their graphs are in, an import map is added at once); document.open
+also gives the document the
 URL of the document whose script called it (relative URLs written into
 an about:blank frame resolve against its opener). Event handler IDL
 attributes and content attributes (`Web.Bindings.EventHandlers`) keep
@@ -921,11 +999,30 @@ While a parser-inserted script runs, document.write goes to the loader's
 parser (`AttachParser`). Module scripts run through the engine's
 `EvaluateModule` with a resolver (specifiers against the importing
 module's URL; bare ones through the document's import maps,
-`Web.Script.ImportMaps`: imports, "/"-ending prefixes, scopes with the
-most specific covering the referrer first, null entries blocking a
-specifier, maps merged as they arrive with entries already there kept;
-the JSON read with the engine's JSON.parse) and a fetcher
-that asks the loader (`TScriptScheduler.FetchScript`: CORS, UTF-8), one
+`Web.Script.ImportMaps`: imports, "/"-ending prefixes (for bare
+specifiers and special URLs only), scopes with the most specific
+covering the referrer first ("" is the map's base URL), null entries
+blocking a specifier, maps merged as they arrive with entries already
+there kept and a later entry of the same map replacing an earlier one;
+the resolved module set: a later map drops entries that would change a
+resolution already made; the integrity section, used for imports and
+for a module script without an integrity attribute; an external or
+whitespace-typed import map is none (error, or ignored);
+the JSON read with the engine's JSON.parse; an inline module's
+specifiers, scope matching and import.meta.url use the document's base
+URL when it ran, kept per module key; `TJsEngine.StartModule` gives
+the evaluation's promise and a Started promise (settled once the graph
+loaded and evaluation began, as HTML has it: a top-level await does not
+hold it), and the platform's `onModuleScriptSettled` fires the
+element's events from them (the document's load event waits for them):
+error when the graph could not be fetched, else load for an external
+script once it started, with a parse or resolution error or a throw
+before any await reported at the window first; a later throw is
+reported when the evaluation rejects) and a fetcher
+that asks the loader (`TScriptScheduler.FetchScript`: CORS, UTF-8, a
+JavaScript or JSON MIME type, the map's integrity, the importing
+module as referrer and the referrerpolicy of the graph's script
+element, kept per module key like its nonce), one
 pair per context. The loop's microtask checkpoint runs every live
 context's jobs. The environment: timers as the loop's delayed tasks
 grouped by context (they stop with its document); location; navigation
@@ -979,6 +1076,31 @@ prompts, cookies, storage, fetches and the user agent to the parent's
 environment. That is the script-only path (an environment that does not
 manage frames: tests, `ParseDocument`); a page's frames are child
 navigables (below).
+
+**Isolated worlds** (`Web.Script.IsolatedWorlds`). A script context
+over a page's document and window whose globals, built-ins and DOM
+wrappers are its own, as browsers give extensions' content scripts (the
+content blocker runs uBO's isolated-world scriptlets there).
+`TScriptContext.CreateIsolatedWorld(Page)` makes a realm in the page's
+engine (`TJsEngine.CreateSharing`, one heap) that is not one of its
+frames; `IsolatedWorldOf(Page)` makes or finds the page's one world and
+`RunInIsolatedWorld` runs code in it. The world keeps its wrappers of
+nodes, events and ranges in a map of its own (`StoredWrapper`,
+`StoreWrapper` and `ForgetWrapper` in `Web.Bindings.Context`: the
+objects' ScriptWrapper slots stay the page's), so what the page sets on
+a prototype or a node's wrapper is not seen there and the other way
+round, while changes to the DOM are seen by both. Listeners of both
+worlds are called for the same events, each in its realm with its own
+event object; an event freed while a world's wrapper of it lives clears
+that wrapper too. The world's timers and mutation observers work (its
+timers live as long as its page's world: `IsLiveContext`); its document
+observer hears only what its mutation observers want, so it runs no
+script elements, compiles no event handler attributes and fires no
+slotchange or selectionchange. It gets no style sheet objects and no
+canvas rendering contexts (their one wrapper slot is the page's), and
+its requestAnimationFrame callbacks do not run. The page's context frees
+its worlds after its engine, as it frees its frames (their wrappers are
+cells of its heap).
 
 **Frames of a page** (`Web.Navigation.Navigables.Frames.inc`,
 `Web.Navigation.FramePolicy`, `Web.Script.FrameNavigables`,
@@ -1121,12 +1243,13 @@ error) over `TScriptEnvironment`:
 | 30-window | Image, Option and Audio factories; requestAnimationFrame at the window's rendering opportunities (a 16 ms beat without them); requestIdleCallback; Screen; matchMedia with change events; the CSS namespace (supports through libcss, escape); Crypto (getRandomValues, randomUUID, subtle.digest with libcryptography); navigator plugins, mime types, permissions, sendBeacon |
 | 35-fonts | FontFace, FontFaceSet, document.fonts (settled at once: style sheets' fonts are the loader's) |
 | 40-streams-blobs | ReadableStream (default readers, tee, pipes, async iteration), WritableStream, TransformStream, TextDecoderStream and TextEncoderStream; Blob, File, FileReader, blob: URLs; FormData |
-| 50-fetch | AbortController and AbortSignal (abort, timeout, any), Headers (guards, forbidden names), Request, Response (the body mixin, clone with tee), fetch(), XMLHttpRequest (asynchronous; all response types) |
+| 50-fetch | AbortController and AbortSignal (abort, timeout, any), Headers (guards, forbidden names), Request, Response (the body mixin, clone with tee), fetch(), XMLHttpRequest (all response types; synchronous requests too) |
 | 54-structured-clone | structuredClone and the clone postMessage makes within a heap (HTML StructuredSerializeWithTransfer): primitives, arrays, objects, wrapper objects, Date, RegExp, Map, Set, errors by name, DOMException, ArrayBuffer (resizable too; transferred ones copied, then detached), typed arrays and DataView over the cloned buffers, Blob, File, the hooks of other files (`internal.cloneHooks`); a MessagePort is transferred only when it is in the transfer list, and one the message refers to that is not is a DataCloneError (`internal.cloneTransferring`) |
 | 55-serialization | StructuredSerialize to text and back, for values going to another heap (worker agents, BroadcastChannel, message links): primitives, arrays, objects, the wrapper objects, Date, RegExp, Map, Set, errors, ArrayBuffer, typed arrays and DataView, Blob, File, transferred ports |
 | 57-webassembly | the WebAssembly namespace (see "The JavaScript WebAssembly object") |
 | 58-webassembly-exceptions | WebAssembly.Tag, WebAssembly.Exception and WebAssembly.JSTag (the same section) |
 | 60-messaging | postMessage with the calling window as source (libjavascript notes the caller realm of a cross-realm call), MessageEvent, MessageChannel, MessagePort (over message links when its other side is in another heap), BroadcastChannel across the process |
+| 63-websocket, 64-websocket-stream | WebSocket and CloseEvent; WebSocketStream and WebSocketError over it |
 | 65-workers | dedicated workers (a realm of the window's runtime) and the runner the shared and service workers' scopes are made with |
 | 66-shared-workers | SharedWorker and the shared worker's side in its agent |
 | 68-service-workers | navigator.serviceWorker, ServiceWorkerRegistration, ServiceWorker, NavigationPreloadManager |
@@ -1188,6 +1311,34 @@ elements are focusable areas, and the focusing steps with blur,
 focusout, focus and focusin carrying relatedTarget); focus(), blur(),
 document.activeElement and the web view all go through it, and the
 view follows the document (`FocusChanged`).
+
+**Form pickers and files.** Date, month, week, time and datetime-local
+fields drop a picker when pressed (or on F4 and Alt+Down) and still take
+typing: a calendar (ISO week numbers for weeks; min and max honoured), a
+time picker with OK, or both; colour inputs open the colour dialog and
+show a swatch; file inputs open the open dialog (multiple, accept turned
+into a filter list) and name the chosen files in their label. The
+values are parsed and written by `WebView.PickerValues` (host-tested in
+web-ipc-test) and the windows are `WebView.PickerWindows`; the engine
+asks its host (`OnFormPicker`, `WebView.Engine.FormPickers.inc`), so a
+page in a content process sends `IpcFormPicker` and the browser answers
+`IpcFormPickerAnswer` with the files' contents (a content process cannot
+open files; at most 64 MiB). Files dropped on the view go to the file
+input under the pointer (`IpcDropFiles`). A file input keeps its files as
+form state (`InputFiles`, `SetInputFiles`): `input.files` is a FileList
+of File objects (`platform/73-input-files.js`), FormData carries them,
+and a submission (from the user or `form.submit()`) hands each chosen
+file with its contents to the one form encoder, `Web.Forms.Submission`,
+which writes it into a multipart/form-data body in the form's encoding. A focused field draws its
+selection, and the pointer places the caret, drags a selection, selects
+a word with a double press and all with a triple one
+(`WebView.Engine.FieldPointer.inc`). The thin bars of inner scroll
+containers drag and page on a track press (`WebView.Engine.InnerBars.inc`).
+Text in a frame's document (one in the same process) is selected apart
+from the page's: a press in the frame starts a selection over the
+frame's layout and painter, found by its document each time, so a frame
+that navigates or goes away ends it; copying takes it, and it is drawn
+clipped to the frame (`WebView.Engine.FrameSelection.inc`).
 
 **The details element.** A summary's activation behavior (the user's
 click in the web view, a script's click()) only toggles the details'
@@ -1312,8 +1463,7 @@ are retired and freed once the engine has indexed again.
 **Not done yet**:
 TreeWalker, `<object>` and `<embed>` documents, frameset
 layout (`<frame>` loads but is laid out as an inline replaced box),
-module workers, synchronous
-XMLHttpRequest, Web Animations (CSS animations and transitions run, see
+module shared and service workers, Web Animations (CSS animations and transitions run, see
 Styling), Selection.modify, @import in insertRule loading its sheet,
 ObservableArray for adoptedStyleSheets, the storage event between
 windows.
@@ -1414,11 +1564,19 @@ fills the screen with the page alone) and locks the pointer through the
 display server (see the web view and the display server's pointer
 lock); Escape leaves the lock, else fullscreen.
 
-**Not done yet**: rejectionhandled (unhandledrejection fires: a task per promise left
-rejected at a checkpoint, `natives.onUnhandledRejection`), TreeWalker, `<object>` and `<embed>`
+**Rejected promises** (HTML 8.1.4.7): a promise left rejected at a
+checkpoint gets a task (`natives.onUnhandledRejection`) that fires
+unhandledrejection unless the promise got a handler meanwhile
+(`natives.promiseIsHandled`); one still unhandled after its event joins
+the outstanding set. libjavascript lists a rejected promise whose first
+handler comes after it left the unhandled list
+(`TJsEngine.TakeLateHandledRejections`); the checkpoint hands those to
+`natives.onRejectionHandled`, which fires rejectionhandled in a task for
+the outstanding ones.
+
+**Not done yet**: TreeWalker, `<object>` and `<embed>`
 documents, frameset layout (`<frame>` loads but is laid out as an
-inline replaced box), shared and service workers, synchronous
-XMLHttpRequest, Selection.modify, @import in insertRule loading its
+inline replaced box), shared and service workers, Selection.modify, @import in insertRule loading its
 sheet, ObservableArray for adoptedStyleSheets, the storage event
 between windows, a shadow root's delegatesFocus in the focusing steps,
 @keyframes and @font-face in shadow tree sheets.
@@ -1448,8 +1606,12 @@ what is left):
   pending capture kept by the document and dropped when the element
   leaves it); the pointer events themselves come from the web view
   (WebView.MouseEvents).
-- DataTransfer's string data and ClipboardEvent (`Web.Dom.DataTransfer`);
-  the events come from the web view (WebView.ClipboardEvents).
+- DataTransfer's string data, its files (a drop's, `files` as a
+  FileList through `natives.dataTransferFiles`), ClipboardEvent and
+  DragEvent (`Web.Dom.DataTransfer`); protected mode (a dragover's)
+  lists the types without the data. The events come from the web view
+  (WebView.ClipboardEvents, WebView.DragEvents; CompositionEvent from
+  WebView.Composition).
 - Access keys (`Web.Dom.AccessKeys`): the assigned key and
   accessKeyLabel ("Alt+Shift+K", the keys the web view takes).
 - The preload cache remembers what loaders asked for, so the scanner

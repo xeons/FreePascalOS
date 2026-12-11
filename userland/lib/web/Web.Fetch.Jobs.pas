@@ -77,6 +77,14 @@ type
     procedure ProcessEndOfBody(Job: TFetchJob; Success: Boolean); virtual;
   end;
 
+  { The data of a task queued with a fetcher as its group that serves
+    one of its jobs (TFetcher.TaskServesJob finds them for a nested
+    pump). }
+  TFetchJobTaskData = class
+  public
+    JobId: QWord;
+  end;
+
   TFetchJobState = (JobQueued, JobPreflight, JobAwaitingResponse, JobSniffing, JobReceiving, JobFinished,
     JobCanceled);
 

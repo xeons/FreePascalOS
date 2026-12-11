@@ -93,7 +93,8 @@ uses
   Font.GlyphCache, Font.GlyphDrawing, Image.Model, Image.Surfaces, Image.Scalable, Web.Layout.Boxes, Web.Layout.TreeBuilder, Web.Text.Fonts,
   Web.Text.FontInstances, Web.Paint.Gradients, Web.Paint.Sticky, Web.Layout.EmbeddedContent, Drawing.Transforms,
   Drawing.Paints, Drawing.PaintFilling, Css.TransformMatrices, Web.Paint.GroupExtents, Web.Paint.SurfacePool,
-  Web.Paint.ShadowCache, Web.Paint.ImageCache, Web.Dom, Web.Atoms, Web.Media.Controls, Web.Paint.MediaControls;
+  Web.Paint.ShadowCache, Web.Paint.ImageCache, Web.Paint.AnimatedImages, Web.Dom, Web.Atoms, Web.Media.Controls,
+  Web.Paint.MediaControls;
 
 type
   { A group: drawn into a surface of its own (as big as what it draws
@@ -617,6 +618,7 @@ var
   Saved: TRegion;
   TileX, TileY, StartX, StartY, EndX, EndY: Single;
   Guard: Integer;
+  Drawn: Boolean;
 begin
   Run := Raster.List.Images[Item.Index];
   if (Run.Image = nil) or (Run.TileWidth <= 0) or (Run.TileHeight <= 0) then
@@ -643,6 +645,7 @@ begin
       EndY := Item.Y + Item.Height;
     end;
     Guard := 0;
+    Drawn := False;
     TileY := StartY;
     while (TileY < EndY - 0.01) and (Guard < 100000) do
     begin
@@ -651,12 +654,18 @@ begin
       begin
         Destination := DeviceRectangle(Raster, TileX, TileY, Run.TileWidth, Run.TileHeight);
         if IntersectRectangles(Destination, RegionBounds(Raster.Canvas.Clip), Common) then
+        begin
           DrawImageTile(Raster, Run, Source, Destination);
+          Drawn := True;
+        end;
         TileX := TileX + Run.TileWidth;
         Inc(Guard);
       end;
       TileY := TileY + Run.TileHeight;
     end;
+    { An animation seen goes on playing (Web.Paint.AnimatedImages). }
+    if Drawn then
+      NoteImageDrawn(Run.Image);
   finally
     Raster.Canvas.Clip := Saved;
   end;

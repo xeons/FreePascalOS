@@ -96,9 +96,8 @@ type
     Kind: THopKind;
   end;
 
-  TJobIdData = class
+  TJobIdData = class(TFetchJobTaskData)
   public
-    JobId: QWord;
     constructor Create(Id: QWord);
   end;
 
@@ -185,6 +184,10 @@ type
     procedure Cancel(Job: TFetchJob);
     procedure CancelGroup(Group: Pointer);
     function ActiveJobCount: Integer;
+    { Task (queued on the fetcher's loop) carries the work of job JobId:
+      its start, a hop's head, data or end, a local file's piece, a
+      service worker's answer. }
+    function TaskServesJob(Task: TWebTask; JobId: QWord): Boolean;
     property Loop: TEventLoop read FLoop;
     property Network: TNetworkContext read FNetwork;
     { Pages for about: URLs other than blank and srcdoc, given only to
@@ -213,6 +216,7 @@ uses
   Http.PublicSuffixes,
   Web.Fetch.MimeTypes,
   Web.Fetch.Sniffing,
+  Web.Feeds.Sniffing,
   Web.Fetch.DataUrls,
   Web.Fetch.LocalFiles,
   Web.Fetch.Cors,
@@ -238,9 +242,8 @@ begin
 end;
 
 type
-  TWholeBody = class
+  TWholeBody = class(TFetchJobTaskData)
   public
-    JobId: QWord;
     Body: string;
   end;
 
@@ -364,6 +367,29 @@ begin
   if FMonitor <> nil then
     FMonitor.FetchCanceled(Job);
   ForgetJob(Job);
+end;
+
+function TFetcher.TaskServesJob(Task: TWebTask; JobId: QWord): Boolean;
+var
+  Data: TObject;
+  HopId: QWord;
+  Hop: THopRecord;
+begin
+  Result := False;
+  if (Task.Group <> Pointer(Self)) or not (Task is TDataTask) then
+    Exit;
+  Data := TDataTask(Task).Data;
+  if Data is TFetchJobTaskData then
+    Exit(TFetchJobTaskData(Data).JobId = JobId);
+  if Data is THopHeadMessage then
+    HopId := THopHeadMessage(Data).HopId
+  else if Data is THopDataMessage then
+    HopId := THopDataMessage(Data).HopId
+  else if Data is THopDoneMessage then
+    HopId := THopDoneMessage(Data).HopId
+  else
+    Exit;
+  Result := FindHop(HopId, Hop) and (Hop.JobId = JobId);
 end;
 
 procedure TFetcher.CancelGroup(Group: Pointer);
@@ -597,6 +623,11 @@ begin
     Options.NoSniff := ListHasNoSniffValue(Response.Headers.Combined('x-content-type-options'));
     Options.CheckForApacheBug := IsApacheBugContentType(Response.Headers.Value('content-type'));
     Response.ComputedEssence := SniffMimeType(MimeEssence(Response.MimeType), Header, Options);
+    { A top-level document of an XML type may be a feed (shown as its
+      preview). }
+    if (Job.Request.Destination = DestinationDocument) and not Options.NoSniff and
+      MayBeFeedMimeType(Response.ComputedEssence) and (SniffFeedMimeType(Header) <> '') then
+      Response.ComputedEssence := SniffFeedMimeType(Header);
   end;
   Held := Job.SniffBuffer;
   Job.SniffBuffer := '';
@@ -1222,7 +1253,7 @@ begin
   { What the page cannot show without goes ahead of images. }
   FRunner.Start(FNetwork.Client, BuildHttpRequest(Job, Kind), FNextHopId,
     Job.Request.Destination in [DestinationDocument, DestinationIframe, DestinationFrame, DestinationStyle, DestinationScript,
-    DestinationFont, DestinationEmpty]);
+    DestinationFont, DestinationEmpty], Job.Request.Synchronous);
 end;
 
 procedure TFetcher.StartPreflight(Job: TFetchJob);
@@ -1456,7 +1487,8 @@ begin
   end;
   AdoptResponse(Job, Response);
   if Request.SniffContent and (Response.Status <> 204) and (Response.Status <> 304) and
-     SniffingCanChange(Essence, NoSniff, IsApacheBugContentType(Response.Headers.Value('content-type'))) then
+     (SniffingCanChange(Essence, NoSniff, IsApacheBugContentType(Response.Headers.Value('content-type'))) or
+      ((Request.Destination = DestinationDocument) and not NoSniff and MayBeFeedMimeType(Essence))) then
     Job.State := JobSniffing
   else
   begin

@@ -42,7 +42,7 @@ uses
 type
   TFormControlKind = (FormControlNone, FormControlText, FormControlPassword, FormControlTextArea,
     FormControlCheckbox, FormControlRadio, FormControlSubmit, FormControlReset, FormControlButton,
-    FormControlSelect, FormControlRange);
+    FormControlSelect, FormControlRange, FormControlColor, FormControlFile);
 
 { The a or area element with href at or above Node, nil if none. }
 function LinkElementOf(Node: TNode): TElement;
@@ -134,7 +134,11 @@ begin
       Result := FormControlPassword
     else if InputType = 'range' then
       Result := FormControlRange
-    else if (InputType = 'hidden') or (InputType = 'file') or (InputType = 'color') then
+    else if InputType = 'color' then
+      Result := FormControlColor
+    else if InputType = 'file' then
+      Result := FormControlFile
+    else if InputType = 'hidden' then
       Result := FormControlNone
     else
       Result := FormControlText;

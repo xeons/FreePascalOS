@@ -109,15 +109,22 @@ uses
   Web.Storage,
   Web.IndexedDb.Service,
   Web.ScriptEnvironment,
+  Web.Loading.Images,
   Web.Script.PageScripting,
+  WebView.PrintSettings,
   Url.Records,
   WebView.Types,
   WebView.TextIndex,
   WebView.TextGroups,
   WebView.PageSelection,
   WebView.FieldEditing,
+  WebView.DragEvents,
+  WebView.Composition,
   WebView.Elements,
   WebView.MouseEvents,
+  WebView.PickerValues,
+  WebView.FormPickers,
+  Web.Dom.FormControls,
   Css.Stylesheets;
 
 const
@@ -165,6 +172,13 @@ type
   TWebEngineViewMenuEvent = function(Sender: TWebEngineView; Menu: TMenuItem; X, Y: LongInt;
     OnChosen: TMenuItemEvent): Boolean of object;
   TWebEngineViewClipboardReadEvent = function(Sender: TWebEngineView): string of object;
+  { A form control's picker (a date, a colour, files): True when the host
+    shows it (and calls AnswerFormPicker with the choice). }
+  TWebEngineViewPickerEvent = function(Sender: TWebEngineView; constref Request: TFormPickerRequest): Boolean
+    of object;
+  { The page started a drag of Payload (WebView.DragEvents): True when
+    the host carries it on (the button let go ends it, PointerUp). }
+  TWebEngineViewDragEvent = function(Sender: TWebEngineView; constref Payload: TDragPayload): Boolean of object;
   TWebEngineViewNavigationEvent = function(Sender: TWebEngineView; constref Url: TUrlRecord;
     constref Options: TNavigateOptions; AtResponse: Boolean): Boolean of object;
 
@@ -179,6 +193,14 @@ type
     { Script prompts (modal dialogs) are open: the page waits. }
     FModalDepth: Integer;
     FOnScriptAlert: TWebEngineViewTextEvent;
+    FOnPrintRequested: TWebEngineViewEvent;
+    { Drags into the page and out of it, and text being composed
+      (WebView.Engine.DragDrop.inc, WebView.Engine.Composition.inc). }
+    FDropSession: TDropSession;
+    FDragSource: TDragSourceSession;
+    FPressInSelection: Boolean;
+    FComposition: TFieldComposition;
+    FOnStartDrag: TWebEngineViewDragEvent;
     FOnScriptConfirm: TWebEngineViewScriptConfirmEvent;
     FOnScriptPrompt: TWebEngineViewScriptPromptEvent;
     FOnConsoleMessage: TWebEngineViewConsoleEvent;
@@ -251,6 +273,18 @@ type
     { A range input being dragged, and its value when the drag began. }
     FRangeControl: TElement;
     FRangeStartValue: string;
+    { An inner scroll container's thumb being dragged: the container,
+      the axis, where the pointer and the scroll were when it began, and
+      the scroll per pointer pixel. }
+    FBarDragNode: TNode;
+    FBarDragVertical: Boolean;
+    FBarDragStart: LongInt;
+    FBarDragScroll: Single;
+    FBarDragRatio: Double;
+    { A drag selecting in the pressed text control, from FFieldAnchor
+      (UTF-16 code units). }
+    FFieldSelecting: Boolean;
+    FFieldAnchor: Integer;
     FLastPointerX, FLastPointerY: LongInt;
     FLastClickTime: QWord;
     FLastClickX, FLastClickY: LongInt;
@@ -258,6 +292,13 @@ type
     { The user's selection over the page's text (the document's
       Selection both ways). }
     FSelection: TPageSelection;
+    { A selection in a frame's document (WebView.Engine.FrameSelection.inc):
+      the document (held; nil: none) and the layout and painter it is
+      attached to. }
+    FFrameSelection: TPageSelection;
+    FSelectionDocument: TDocument;
+    FFrameSelectionLayout: TDocumentLayout;
+    FFrameSelectionPainter: TDocumentPainter;
     FSelecting: Boolean;
     { Clicks in a row at one place (1 a click, 2 a double click, 3 a
       triple click): the word, then the line. }
@@ -274,6 +315,8 @@ type
     FImagesEnabled: Boolean;
     FTextOnlyZoom: Boolean;
     FAuthorStylesEnabled: Boolean;
+    FReducedMotion: Boolean;
+    FImageFrameTimer: TTimer;
     FPopupsBlocked: Boolean;
     { The element picker (WebView.Engine.Picker.inc). }
     FPicking: Boolean;
@@ -298,6 +341,11 @@ type
     { A select's pop-up. }
     FSelectMenu: TMenuItem;
     FSelectElement: TElement;
+    { The control whose picker is open (WebView.Engine.FormPickers.inc)
+      and the number its request carries. }
+    FPickerElement: TElement;
+    FPickerId: LongWord;
+    FOnFormPicker: TWebEngineViewPickerEvent;
     FOwnMenu: TMenuItem;
     FMenuLink: string;
     { Events. }
@@ -327,6 +375,8 @@ type
     procedure SelectionChanged;
     procedure SetScriptingEnabled(Value: Boolean);
     procedure ScriptAlert(const Message: string);
+    procedure ScriptPrint;
+    procedure FirePrintEvent(const EventType: string);
     function ScriptConfirm(const Message: string): Boolean;
     function ScriptPrompt(const Message, Default: string; out Answer: string): Boolean;
     procedure ScriptConsole(const Level, Line: string);
@@ -365,6 +415,19 @@ type
     procedure TakeLayoutDamage;
     function PageHasFixedBoxes: Boolean;
     procedure PaintSelection(var Canvas: TCanvas);
+    function FrameSelectionPlace(out OriginX, OriginY: Single; out FrameLayout: TDocumentLayout): Boolean;
+    procedure BeginFrameSelection(Document: TDocument);
+    procedure EndFrameSelection;
+    function FrameTextPositionAt(X, Y: LongInt): TTextPosition;
+    procedure PressInFrameText(Document: TDocument; X, Y: LongInt);
+    function ExtendFrameSelectionTo(X, Y: LongInt): Boolean;
+    procedure PaintFrameSelection(var Canvas: TCanvas);
+    { Lazy images near the viewport (WebView.Engine.LazyImages.inc). }
+    procedure LoadLazyImagesNearViewport;
+    procedure ScrolledNearLazyImages;
+    { Animated images (WebView.Engine.ImageAnimations.inc). }
+    procedure AdvanceImageAnimations;
+    procedure ImageFrameTimerFired(Sender: TTimer);
     { Find (WebView.Engine.Find.inc). }
     procedure EnsureHighlights;
     procedure PaintFindHighlights(var Canvas: TCanvas);
@@ -375,6 +438,7 @@ type
     procedure SetImagesEnabled(Value: Boolean);
     procedure SetTextOnlyZoom(Value: Boolean);
     procedure SetAuthorStylesEnabled(Value: Boolean);
+    procedure SetReducedMotion(Value: Boolean);
     procedure SetEncodingOverride(const Value: string);
     procedure NoteUserGesture;
     function HasUserGesture: Boolean;
@@ -386,7 +450,22 @@ type
     function LeaveScreenModeByKey: Boolean;
     procedure PaintCaret(var Canvas: TCanvas);
     function ShowsAt(Container: TNode; X, Y: Single): Boolean;
+    { Inner scroll containers' bars (WebView.Engine.InnerBars.inc). }
+    function InnerBarGeometry(constref Info: TScrollContainerInfo; Vertical: Boolean;
+      out Track, Thumb: TRectangle): Boolean;
     procedure PaintInnerScrollBars(var Canvas: TCanvas);
+    function InnerBarPress(X, Y: LongInt): Boolean;
+    function InnerBarDrag(X, Y: LongInt): Boolean;
+    function InnerBarRelease: Boolean;
+    { The pointer in text controls (WebView.Engine.FieldPointer.inc). }
+    function FieldOffsetAt(Control: TElement; X, Y: LongInt): Integer;
+    procedure PressInField(Control: TElement; X, Y: LongInt);
+    function PressInsideSelection(constref Position: TTextPosition): Boolean;
+    function TryStartDragOut(X, Y: LongInt): Boolean;
+    function FinishDragOut: Boolean;
+    function DropTargetAt(X, Y: LongInt): TElement;
+    function DropIntoField(Field: TElement; X, Y: LongInt; const Dropped: string): Boolean;
+    function DragInField(X, Y: LongInt): Boolean;
     { Scrolling (WebView.Engine.Scrolling.inc). }
     procedure UpdateScrollBars;
     procedure ScrollBarMoved(Bar: TScrollBar);
@@ -451,6 +530,14 @@ type
     procedure SubmitForm(Form, Submitter: TElement);
     procedure OpenSelectMenu(Select: TElement);
     procedure SelectOptionChosen(Item: TMenuItem);
+    { Form control pickers (WebView.Engine.FormPickers.inc). }
+    function FormPickerKindFor(Control: TElement): TFormPickerKind;
+    function ControlViewBox(Control: TElement; out X, Y, Width, Height: LongInt): Boolean;
+    procedure OpenFormPicker(Control: TElement);
+    { F4 or Alt+Down in a field with a picker opens it. }
+    function PickerKeyDown(Code, Modifiers: LongWord): Boolean;
+    procedure FormPickerAnswered(constref Answer: TFormPickerAnswer);
+    procedure ChooseControlFiles(Control: TElement; const Files: TSelectedFiles);
     function TypeIntoField(Code, Character, Modifiers: LongWord): Boolean;
     procedure FieldSelectionMoved(Element: TElement);
     function ReadClipboard: string;
@@ -556,6 +643,10 @@ type
     procedure RestoreHistory(const Entries: TWebHistoryList; Index: Integer);
     { Page Info of the document shown. }
     function PageInfo: TWebPageInfo;
+    { The document printed to a PDF (WebView.Engine.Printing.inc), with
+      beforeprint and afterprint; nil without a document. PageCount: the
+      document's pages (the PDF holds those in the settings' range). }
+    function PrintToPdf(constref Settings: TPrintSettings; out PageCount: Integer): TBytes;
     procedure ClearSelection;
     procedure SelectAll;
     function SelectedText: string;
@@ -563,6 +654,29 @@ type
     procedure CopySelection;
     { The page's whole text as shown. }
     function PageText: string;
+    { The choice of the picker OnFormPicker showed (one of an older
+      request is ignored). }
+    procedure AnswerFormPicker(constref Answer: TFormPickerAnswer);
+    { Files dropped at (X, Y) of the view's pixels: a file input there
+      takes them (True). }
+    function DropFiles(X, Y: LongInt; const Files: TSelectedFiles): Boolean;
+    { A drag from elsewhere (another program, the browser's bars) over
+      (X, Y) of the view's pixels: dragenter, dragleave and dragover;
+      True when a drop there would do something. }
+    function DragOverAt(X, Y: LongInt; constref Payload: TDragPayload): Boolean;
+    { The drag left the view: dragleave. }
+    procedure DragLeftView;
+    { The drag dropped at (X, Y): drop, then, unless the page cancelled
+      it, files to a file input, text into a field, an address followed;
+      True when something took it. }
+    function DropAt(X, Y: LongInt; constref Payload: TDragPayload): Boolean;
+    { Text an input method is composing in the focused field (there is
+      no system input method; WebView.Composition): shown underlined
+      until committed or cancelled. }
+    procedure SetCompositionText(const Composed: string);
+    procedure CommitCompositionText(const Composed: string);
+    procedure CancelCompositionText;
+    function IsComposing: Boolean;
     { Where the viewport is and how big the document is, in device
       pixels, and the viewport's size without the scroll bars: what a
       host needs to scroll the last picture itself while the page is
@@ -600,6 +714,12 @@ type
     { window.alert, confirm and prompt (unanswered: confirm is False and
       prompt gives nothing). }
     property OnScriptAlert: TWebEngineViewTextEvent read FOnScriptAlert write FOnScriptAlert;
+    { window.print(): the host shows its print dialog (later, not inside
+      the script). }
+    property OnPrintRequested: TWebEngineViewEvent read FOnPrintRequested write FOnPrintRequested;
+    { The page started a drag (a link, an image, a selection, a draggable
+      element): without a handler the view starts it itself (BeginDrag). }
+    property OnStartDrag: TWebEngineViewDragEvent read FOnStartDrag write FOnStartDrag;
     property OnScriptConfirm: TWebEngineViewScriptConfirmEvent read FOnScriptConfirm write FOnScriptConfirm;
     property OnScriptPrompt: TWebEngineViewScriptPromptEvent read FOnScriptPrompt write FOnScriptPrompt;
     { The page's console (console.log, uncaught errors). }
@@ -625,6 +745,8 @@ type
       selection changing, top-level navigations (AtResponse: after
       redirects) it may take elsewhere (False). }
     property OnPopupMenu: TWebEngineViewMenuEvent read FOnPopupMenu write FOnPopupMenu;
+    { Unset: the view shows the pickers itself (WebView.PickerWindows). }
+    property OnFormPicker: TWebEngineViewPickerEvent read FOnFormPicker write FOnFormPicker;
     property OnReadClipboard: TWebEngineViewClipboardReadEvent read FOnReadClipboard write FOnReadClipboard;
     property OnWriteClipboard: TWebEngineViewTextEvent read FOnWriteClipboard write FOnWriteClipboard;
     property OnSelectionChanged: TWebEngineViewEvent read FOnSelectionChanged write FOnSelectionChanged;
@@ -645,6 +767,9 @@ type
     { False: author style sheets and style attributes are ignored (the
       user agent's sheet only); applies at once. }
     property AuthorStylesEnabled: Boolean read FAuthorStylesEnabled write SetAuthorStylesEnabled;
+    { Less motion: prefers-reduced-motion matches "reduce" and animated
+      images show their first frame. }
+    property ReducedMotion: Boolean read FReducedMotion write SetReducedMotion;
     { An encoding label documents are decoded with ('': detect); setting
       another reloads the document. }
     property EncodingOverride: string read FEncodingOverride write SetEncodingOverride;
@@ -691,6 +816,8 @@ uses
   WebView.BlockedElements,
   Web.Layout.Damage,
   Web.Paint.ScrollDamage,
+  Web.Paint.AnimatedImages,
+  WebView.LazyImages,
   Web.Dom.Exceptions,
   Web.Layout.ScrollSnap,
   Web.Layout.ViewportOverflow,
@@ -703,6 +830,7 @@ uses
   Windowing.Windows,
   Windowing.Protocol,
   Controls.Window,
+  Controls.DragData,
   Controls.Keys,
   Controls.Clipboard,
   Controls.Painting,
@@ -714,8 +842,8 @@ uses
   Web.Text.FontInstances,
   Web.Layout.AnimationEvents,
   Web.Dom.Focus,
-  Web.Dom.FormControls,
   Web.Dom.InputValues,
+  WebView.PickerWindows,
   WebView.Network,
   WebView.Zoom,
   WebView.Forms,
@@ -724,6 +852,7 @@ uses
   WebView.ClipboardEvents,
   Web.Dom.AccessKeys,
   WebView.PageInfo,
+  WebView.PrintJob,
   Web.Navigation.SessionHistory,
   Web.Loading.Contexts,
   Web.Script.Layout;
@@ -762,5 +891,14 @@ end;
 {$I WebView.Engine.Options.inc}
 {$I WebView.Engine.ScreenModes.inc}
 {$I WebView.Engine.Picker.inc}
+{$I WebView.Engine.FormPickers.inc}
+{$I WebView.Engine.InnerBars.inc}
+{$I WebView.Engine.FieldPointer.inc}
+{$I WebView.Engine.FrameSelection.inc}
+{$I WebView.Engine.LazyImages.inc}
+{$I WebView.Engine.ImageAnimations.inc}
+{$I WebView.Engine.Printing.inc}
+{$I WebView.Engine.DragDrop.inc}
+{$I WebView.Engine.Composition.inc}
 
 end.

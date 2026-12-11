@@ -100,6 +100,7 @@ begin
     FPage.Navigable.SaveScrollPosition(NewX, NewY);
   UpdateScrollBars;
   InvalidateViewport;
+  ScrolledNearLazyImages;
 end;
 
 { A relative scroll comes to rest at a snap position when the root
@@ -172,6 +173,7 @@ begin
       begin
         DocumentLayout.SetScrollOffset(Box.Node, TargetX, TargetY);
         InvalidateViewport;
+        ScrolledNearLazyImages;
         Exit(True);
       end;
       { overscroll-behavior contain or none: the scroll does not chain on to

@@ -1066,6 +1066,7 @@ begin
       byte per unit is not widened whole for each function. }
     Parser := TJsParser.CreateWindow(Code.Source.Slice(Lazy.Start, Code.SourceFinish - Lazy.Start),
       Lazy.Start - 1, Arena);
+    Parser.InModule := Code.Module <> nil;
     Info := Parser.ParseLazyFunction(Lazy.Start, Lazy.Line, Lazy.Column, BuildScopes(Lazy.Chain, Arena), Lazy.FunctionKind,
       Lazy.IsAsync, Lazy.IsGenerator, Lazy.IsStrict, Lazy.HasSelfName, Lazy.Name);
     ResolveFunctionScope(Info.Scope);

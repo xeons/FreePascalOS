@@ -40,6 +40,7 @@ begin
   else
     FLayout.SetTextZoom(1);
   FLayout.SetAuthorStylesEnabled(FAuthorStylesEnabled);
+  FLayout.SetReducedMotion(FReducedMotion);
 end;
 
 { The navigable's share: images and the encoding, from its next
@@ -52,6 +53,7 @@ begin
     Exit;
   Settings := FPage.Navigable.Settings;
   Settings.LoadImages := FImagesEnabled;
+  Settings.LazyImagesByView := True;
   FPage.Navigable.Settings := Settings;
   FPage.Navigable.EncodingOverride := FEncodingOverride;
 end;
@@ -97,6 +99,15 @@ begin
   ApplyDocumentOptions;
   RequestFrame;
   InvalidateViewport;
+end;
+
+procedure TWebEngineView.SetReducedMotion(Value: Boolean);
+begin
+  if Value = FReducedMotion then
+    Exit;
+  FReducedMotion := Value;
+  ApplyDocumentOptions;
+  RequestFrame;
 end;
 
 procedure TWebEngineView.SetEncodingOverride(const Value: string);

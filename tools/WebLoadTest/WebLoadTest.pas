@@ -41,6 +41,11 @@ uses
   WebLoadTest.Editing,
   WebLoadTest.Pointer,
   WebLoadTest.Frames,
+  WebLoadTest.LazyFrames,
+  WebLoadTest.FileSubmission,
+  WebLoadTest.Feeds,
+  WebLoadTest.IsolatedWorlds,
+  WebLoadTest.Printing,
   WebLoadTest.BrowserFeatures,
   WebLoadTest.Workers,
   WebLoadTest.Security,
@@ -96,6 +101,11 @@ begin
   RunScriptingTests;
   RunXhtmlTests;
   RunFrameTests;
+  RunLazyFrameTests;
+  RunFileSubmissionTests;
+  RunFeedTests;
+  RunIsolatedWorldTests;
+  RunPrintingTests;
   RunEditingTests;
   RunPointerTests;
   RunBrowserFeatureTests;

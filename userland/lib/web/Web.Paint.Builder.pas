@@ -93,8 +93,10 @@ type
 
 { Fills List from the laid out tree under Root (the viewport box);
   with History, copying what did not change from its previous list. }
+{ Backgrounds False (printing without backgrounds): no background
+  colours, images or box shadows, a white canvas. }
 procedure BuildDisplayList(Root: TLayoutBox; Resources: TDocumentResources; List: TDisplayList;
-  History: TBuildHistory = nil);
+  History: TBuildHistory = nil; Backgrounds: Boolean = True);
 
 implementation
 
@@ -143,6 +145,8 @@ type
     { Copying from the last build (nil: everything made anew). }
     History: TBuildHistory;
     Epoch: LongWord;
+    { Printing without backgrounds. }
+    SkipBackgrounds: Boolean;
   end;
 
 const
@@ -604,7 +608,7 @@ procedure PaintBackgroundLayers(var Builder: TBuilder; Box: TLayoutBox; Style: T
 var
   Entry: PDisplayItem;
 begin
-  if Builder.TextMask then
+  if Builder.TextMask or Builder.SkipBackgrounds then
     Exit;
   if LayerKeyword(Style, cpBackgroundClip, 0, kwBorderBox) <> kwText then
   begin
@@ -638,6 +642,8 @@ var
   Entry: PDisplayItem;
   Extent: Single;
 begin
+  if Builder.SkipBackgrounds then
+    Exit;
   Shadows := Box.Style.Value(cpBoxShadow);
   if (Shadows^.Kind <> cvValue) or (Shadows^.Data = nil) then
     Exit;
@@ -770,6 +776,40 @@ begin
   for Index := 1 to Length(Text) do
     if (Ord(Text[Index]) and $C0) <> $80 then
       Result := Result + #$E2#$80#$A2;
+end;
+
+{ A colour input's value fills its content box, a little inside. }
+procedure PaintColorSwatch(var Builder: TBuilder; Box: TLayoutBox; X, Y: Single);
+var
+  Element: TElement;
+  Value: string;
+  Rgb: LongWord;
+  Index: Integer;
+  Entry: PDisplayItem;
+  Inset: Single;
+begin
+  if (Box.Node = nil) or not Box.Node.IsElement then
+    Exit;
+  Element := TElement(Box.Node);
+  if not Element.IsHtmlElement(AtomInput) or (InputType(Element) <> 'color') then
+    Exit;
+  Value := InputValue(Element);
+  if (Length(Value) <> 7) or (Value[1] <> '#') then
+    Exit;
+  Rgb := 0;
+  for Index := 2 to 7 do
+    case Value[Index] of
+      '0'..'9': Rgb := Rgb * 16 + LongWord(Ord(Value[Index]) - Ord('0'));
+      'a'..'f': Rgb := Rgb * 16 + LongWord(Ord(Value[Index]) - Ord('a') + 10);
+    else
+      Exit;
+    end;
+  Inset := 2;
+  if (Box.ContentWidth <= 2 * Inset) or (Box.ContentHeight <= 2 * Inset) then
+    Exit;
+  Entry := Builder.List.Add(diRectangle, X + Box.ContentLeft + Inset, Y + Box.ContentTop + Inset,
+    Box.ContentWidth - 2 * Inset, Box.ContentHeight - 2 * Inset, Box);
+  Entry^.Color := TColor($FF000000 or Rgb);
 end;
 
 procedure PaintReplacedContent(var Builder: TBuilder; Box: TReplacedBox; X, Y: Single);
@@ -1006,6 +1046,7 @@ begin
   { Collapsing table borders are the table's (PaintCollapsedBorders). }
   if not (bfCollapsedBorders in Box.Flags) then
     PaintBorders(Builder, Box, X, Y, Radii, HasRadii);
+  PaintColorSwatch(Builder, Box, X, Y);
   if Box.Kind = bkReplaced then
   begin
     PaintReplacedContent(Builder, TReplacedBox(Box), X, Y);
@@ -2360,7 +2401,7 @@ begin
 end;
 
 procedure BuildDisplayList(Root: TLayoutBox; Resources: TDocumentResources; List: TDisplayList;
-  History: TBuildHistory);
+  History: TBuildHistory; Backgrounds: Boolean);
 var
   Builder: TBuilder;
   Canvas: TLayoutBox;
@@ -2383,6 +2424,7 @@ begin
   Builder.ViewportWidth := Root.Width;
   Builder.ViewportHeight := Root.Height;
   Builder.Epoch := PaintEpoch;
+  Builder.SkipBackgrounds := not Backgrounds;
   Canvas := FindCanvasBox(Root);
   Builder.CanvasBox := Canvas;
   if History <> nil then
@@ -2415,6 +2457,8 @@ begin
       List.CanvasColor := ColorWhite
     else
       List.CanvasColor := BlendColors(ColorWhite, List.CanvasColor);
+    if not Backgrounds then
+      List.CanvasColor := ColorWhite;
     FillChar(NoRadii, SizeOf(NoRadii), 0);
     Canvas.AbsolutePosition(CanvasX, CanvasY);
     { Images are positioned against the root element's box but cover the

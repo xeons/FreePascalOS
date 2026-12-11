@@ -126,6 +126,10 @@ type
       const Url: string); override;
     procedure FontFailed(Rule: TCssFontFaceRule; const Family: string); override;
     function FontFormatSupported(const Format: string): Boolean; override;
+    { @font-face faces load when text uses them (Web.Text.LazyFaces). }
+    function DefersFontFace(Rule: TCssFontFaceRule; const Family: string; Face: TObject;
+      Start: TDeferredFontStart): Boolean; override;
+    procedure DeferredFontFaceGone(Face: TObject); override;
     function MediaEnvironment: TCssMediaEnvironment; override;
     { A rendering sink for an iframe's navigable, with the frame view
       (Web.Frames.Views) that lays it out and paints it into the frame. }
@@ -150,6 +154,8 @@ uses
   Image.Errors,
   Image.Files,
   Image.StandardCodecs,
+  Image.Frames,
+  Web.Loading.ImageAnimations,
   Web.Fetch.Requests,
   Web.Loading.Documents,
   Web.Layout.Resources,
@@ -157,6 +163,7 @@ uses
   Web.Text.FontInstances,
   Web.Text.Woff,
   Web.Text.UnicodeRanges,
+  Web.Text.LazyFaces,
   Web.Loading.Images,
   Web.Layout.ImageMemory,
   Web.Frames.Views;
@@ -424,6 +431,8 @@ var
   Body: string;
   Bytes: TBytes;
   Image: TImage;
+  Flattened: TAnimatedImage;
+  Downscaled: Boolean;
   Reason: TImageErrorReason;
 begin
   Pending := TStyleImageFetch(Fetch.Data);
@@ -437,7 +446,23 @@ begin
     SetLength(Bytes, Length(Body));
     Move(Body[1], Bytes[0], Length(Body));
     if TryLoadImage(Bytes, Image, Reason, [ImageLoadApplyOrientation, ImageLoadConvertToSrgb]) then
+    begin
+      { An animation as whole frames, for the painter to play. }
+      if (Image is TAnimatedImage) and (TAnimatedImage(Image).FrameCount > 1) then
+      begin
+        try
+          Flattened := FlattenAnimation(TAnimatedImage(Image), 0, 0, Downscaled);
+        except
+          Flattened := nil;
+        end;
+        if Flattened <> nil then
+        begin
+          Image.Free;
+          Image := Flattened;
+        end;
+      end;
       DocumentResourcesOf(Pending.Document).SetUrlImage(Pending.UrlText, Pending.BaseText, Image);
+    end;
   finally
     Pending.Free;
   end;
@@ -502,6 +527,20 @@ begin
   WebFontLibrary.AddWebFace(Face, Key);
   if RefreshTextFonts then
     NotifyFontsChanged;
+end;
+
+function TLayoutResourceSink.DefersFontFace(Rule: TCssFontFaceRule; const Family: string; Face: TObject;
+  Start: TDeferredFontStart): Boolean;
+begin
+  DeclareLazyFace(LowerCase(Trim(Family)), FontFaceWeight(Rule.DescriptorText('font-weight')),
+    FontFaceItalic(Rule.DescriptorText('font-style')), ParseUnicodeRanges(Rule.DescriptorText('unicode-range')), Face,
+    TLazyFaceStart(Start));
+  Result := True;
+end;
+
+procedure TLayoutResourceSink.DeferredFontFaceGone(Face: TObject);
+begin
+  ForgetLazyFace(Face);
 end;
 
 procedure TLayoutResourceSink.FontFailed(Rule: TCssFontFaceRule; const Family: string);

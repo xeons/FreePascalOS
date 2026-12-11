@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>Drag and drop</title>
+<style>
+body{font-family:sans-serif;margin:0}
+#link{position:absolute;left:20px;top:20px}
+#field{position:absolute;left:20px;top:80px;width:300px;height:24px}
+#target{position:absolute;left:20px;top:140px;width:300px;height:80px;border:2px dashed #888;box-sizing:border-box;padding:8px}
+#target.over{background:#e6f0ff;border-color:#3a6fd8}
+#log{position:absolute;left:20px;top:250px;width:600px;font-size:14px;line-height:1.5}
+</style></head>
+<body>
+<a id="link" href="https://example.org/dragged">Drag this link</a>
+<input id="field" placeholder="Drop here: the address goes in">
+<div id="target">Drop zone (the page takes the drop)</div>
+<div id="log"></div>
+<script>
+const log = document.getElementById("log");
+const target = document.getElementById("target");
+function note(text) { const line = document.createElement("div"); line.textContent = text; log.appendChild(line); }
+for (const type of ["dragstart", "dragend"])
+  document.getElementById("link").addEventListener(type, (e) => note(type + " at the link"));
+target.addEventListener("dragenter", (e) => { target.classList.add("over"); note("dragenter: " + e.dataTransfer.types.join(", ")); });
+target.addEventListener("dragleave", () => target.classList.remove("over"));
+target.addEventListener("dragover", (e) => e.preventDefault());
+target.addEventListener("drop", (e) => {
+  e.preventDefault();
+  target.classList.remove("over");
+  note("drop: text/plain " + e.dataTransfer.getData("text/plain") + ", text/uri-list " + e.dataTransfer.getData("text/uri-list"));
+});
+document.getElementById("field").addEventListener("input", (e) => note("input " + e.inputType + ": " + e.target.value));
+</script>
+</body></html>

@@ -48,6 +48,7 @@ uses
   Classes,
   Windowing.Messages,
   Controls.Timers,
+  WebView.Control,
   Browser.Settings,
   Browser.History,
   Browser.Bookmarks,
@@ -95,6 +96,9 @@ type
     { A new window with a tab per address (none: the home pages); the
       window (a TBrowserWindow). }
     function NewWindow(const Addresses: TStringArray): TObject;
+    { A window with no tabs yet at the given place and size (a torn-off
+      tab is put in it). }
+    function NewEmptyWindow(Left, Top, Width, Height: LongInt): TObject;
     { A window from the session (a closed one brought back). }
     function RestoreWindow(constref Window: TSessionWindow): TObject;
     { The window is closing: remembered among the closed ones. }
@@ -106,6 +110,8 @@ type
     { Someone asked the browser to end (kill, log off, shut down): it
       ends without asking, the session kept. }
     procedure EndRequested(Reason: LongWord);
+    { The pop-up watch closes a pop-up or pop-under's tab. }
+    procedure ClosePopupView(View: TWebView);
     { The session is to be saved soon. }
     procedure SessionChanged;
     procedure SaveSessionNow(Running: Boolean);
@@ -153,6 +159,7 @@ uses
   WebView.ContentProcesses,
   WebView.ContentBlocking,
   Browser.BlockerService,
+  Browser.PopupWatch,
   Windowing.Windows,
   Controls.MessageBoxes,
   Controls.Dialogs,
@@ -241,6 +248,7 @@ begin
   FSaveTimer.Interval := SessionSaveDelay;
   FSaveTimer.OnTimer := @SaveTimerFired;
   OnEndRequested := @EndRequested;
+  PopupWatch.OnCloseView := @ClosePopupView;
 end;
 
 destructor TBrowserApplication.Destroy;
@@ -268,6 +276,15 @@ var
 begin
   for Index := 0 to FWindows.Count - 1 do
     TBrowserWindow(FWindows[Index]).BookmarksChanged;
+end;
+
+procedure TBrowserApplication.ClosePopupView(View: TWebView);
+var
+  Index: Integer;
+begin
+  for Index := FWindows.Count - 1 downto 0 do
+    if TBrowserWindow(FWindows[Index]).CloseTabOfView(View) then
+      Exit;
 end;
 
 function TBrowserApplication.WindowCount: Integer;
@@ -312,6 +329,19 @@ begin
   Say('windows ' + IntToStr(FWindows.Count));
   SessionChanged;
   Result := Window;
+end;
+
+function TBrowserApplication.NewEmptyWindow(Left, Top, Width, Height: LongInt): TObject;
+var
+  Browser: TBrowserWindow;
+begin
+  Browser := TBrowserWindow.Create;
+  FWindows.Add(Browser);
+  FActiveWindow := Browser;
+  Browser.MoveTo(Left, Top);
+  Browser.SetClientSize(Width, Height);
+  Say('windows ' + IntToStr(FWindows.Count));
+  Result := Browser;
 end;
 
 function TBrowserApplication.RestoreWindow(constref Window: TSessionWindow): TObject;
@@ -376,7 +406,8 @@ begin
   Index := FWindows.IndexOf(Window);
   if Index < 0 then
     Exit;
-  if not FQuitting and (FWindows.Count > 1) and not FPrivate then
+  { A window whose last tab moved to another window is not remembered. }
+  if not FQuitting and (FWindows.Count > 1) and not FPrivate and (TBrowserWindow(Window).TabCount > 0) then
     RememberClosedWindow(FSession, TBrowserWindow(Window).CaptureSession, NowUnix);
   FWindows.Delete(Index);
   if FActiveWindow = Window then

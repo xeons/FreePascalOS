@@ -52,7 +52,9 @@ HTMLElement includes ElementCSSInlineStyle;
 // What HTML and SVG elements share (SVGElement includes them too).
 interface mixin HTMLOrSVGElement {
   [SameObject] readonly attribute DOMStringMap dataset;
-  [Reflect] attribute DOMString nonce;
+  // The element's [[CryptographicNonce]] slot, not the attribute (nonce
+  // hiding empties the attribute; TElement.CryptographicNonce).
+  attribute DOMString nonce;
   [Reflect] attribute boolean autofocus;
   attribute long tabIndex;
   undefined focus(optional FocusOptions options = {});

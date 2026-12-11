@@ -124,7 +124,9 @@ type
     { Cancels and frees every task (waiting for their threads). }
     destructor Destroy; override;
     { Starts Request (taken over) on Client as hop HopId, or queues it. }
-    procedure Start(Client: THttpClient; Request: THttpRequest; HopId: QWord; Urgent: Boolean = False);
+    { Immediate: started at once even past MaximumRunningHops. }
+    procedure Start(Client: THttpClient; Request: THttpRequest; HopId: QWord; Urgent: Boolean = False;
+      Immediate: Boolean = False);
     { From the page thread: stop the hop (its done message still comes). }
     procedure Cancel(HopId: QWord);
     { After its done message: the task's thread is over, free it. }
@@ -235,7 +237,8 @@ begin
   end;
 end;
 
-procedure THopRunner.Start(Client: THttpClient; Request: THttpRequest; HopId: QWord; Urgent: Boolean);
+procedure THopRunner.Start(Client: THttpClient; Request: THttpRequest; HopId: QWord; Urgent: Boolean;
+  Immediate: Boolean);
 var
   Queued: THopQueued;
 begin
@@ -244,7 +247,7 @@ begin
     FTransport.StartHop(Request, HopId, Urgent, Self);
     Exit;
   end;
-  if (RunningCount < MaximumRunningHops) and (FQueue.Count = 0) then
+  if Immediate or ((RunningCount < MaximumRunningHops) and (FQueue.Count = 0)) then
   begin
     Launch(Client, Request, HopId);
     Exit;

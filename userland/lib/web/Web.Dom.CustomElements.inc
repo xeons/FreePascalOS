@@ -108,6 +108,31 @@ begin
   FOwnerDocument.NotifyCustomElementStateChanged(Self);
 end;
 
+function TElement.CryptographicNonce: string;
+begin
+  if (FRareData <> nil) and FRareData.HasCryptographicNonce then
+    Result := FRareData.CryptographicNonce
+  else
+    Result := AttributeValueOf(AtomNonce);
+end;
+
+procedure TElement.SetCryptographicNonce(const Value: string);
+begin
+  RareData.CryptographicNonce := Value;
+  FRareData.HasCryptographicNonce := True;
+end;
+
+procedure TElement.HideNonce;
+var
+  Nonce: string;
+begin
+  Nonce := CryptographicNonce;
+  if (Nonce = '') or (AttributeValueOf(AtomNonce) = '') then
+    Exit;
+  SetAttributeAtom(AtomNonce, NamespaceNone, '');
+  SetCryptographicNonce(Nonce);
+end;
+
 function TElement.IsValue: string;
 begin
   if FRareData = nil then

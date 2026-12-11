@@ -538,11 +538,13 @@ begin
           LineEnding + View.Url, MessageOk, SignInformation, Self);
       end;
     CommandPageSetup:
-      NotAvailable(Self, 'Page Setup');
+      ShowPageSetup(Self);
     CommandPrintPreview:
-      NotAvailable(Self, 'Print Preview');
+      if View <> nil then
+        ShowPrintPreview(View, Self);
     CommandPrint:
-      NotAvailable(Self, 'Printing');
+      if View <> nil then
+        PrintView(View, Self);
     CommandImport:
       ShowMessageBox('Import Wizard', 'There is no other browser on this system to import settings, bookmarks or ' +
         'history from.', MessageOk, SignInformation, Self);

@@ -68,7 +68,8 @@ function ControlBaseline(Box: TLayoutBox): Single;
 function DateInputWidth(Box: TLayoutBox; out Width: Single): Boolean;
 { Whether Box is a file input's own box. }
 function IsFileInputBox(Box: TLayoutBox): Boolean;
-{ The text of a file input's button and of its label (Firefox's). }
+{ The text of a file input's button and of its label (Firefox's: the
+  chosen file's name, how many there are, or that none is). }
 function FileSelectorButtonText: string;
 function FileInputLabel(Element: TElement): string;
 { How much narrower than 12em a file input's label is (its label takes
@@ -186,8 +187,15 @@ begin
 end;
 
 function FileInputLabel(Element: TElement): string;
+var
+  Files: TSelectedFiles;
 begin
-  if Element.HasAttribute('multiple') then
+  Files := InputFiles(Element);
+  if Length(Files) = 1 then
+    Result := Files[0].Name
+  else if Length(Files) > 1 then
+    Result := IntToStr(Length(Files)) + ' files selected.'
+  else if Element.HasAttribute('multiple') then
     Result := 'No files selected.'
   else
     Result := 'No file selected.';

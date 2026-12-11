@@ -41,6 +41,16 @@ begin
     Result := TabAt(FActive);
 end;
 
+function TBrowserWindow.CloseTabOfView(View: TWebView): Boolean;
+var
+  Index: Integer;
+begin
+  Index := TabOfView(View);
+  Result := Index >= 0;
+  if Result then
+    CloseTab(Index);
+end;
+
 function TBrowserWindow.ActiveView: TWebView;
 begin
   if ActiveTab = nil then
@@ -108,25 +118,30 @@ begin
     OpenTab(Addresses[Index], Index = 0);
 end;
 
-procedure TBrowserWindow.OpenUrl(const Url: string; Disposition: TLinkDisposition);
+function TBrowserWindow.OpenUrl(const Url: string; Disposition: TLinkDisposition): TWebView;
 var
   Pages: TStringArray;
+  Tab: TBrowserTab;
 begin
+  Result := nil;
+  Tab := nil;
   case Disposition of
     LinkInNewTab:
-      OpenTab(Url, BrowserApp.Settings.SwitchToNewTabs or (FTabs.Count = 0));
+      Tab := OpenTab(Url, BrowserApp.Settings.SwitchToNewTabs or (FTabs.Count = 0));
     LinkInBackgroundTab:
-      OpenTab(Url, False);
+      Tab := OpenTab(Url, False);
     LinkInNewWindow:
       begin
         Pages := nil;
         SetLength(Pages, 1);
         Pages[0] := Url;
-        BrowserApp.NewWindow(Pages);
+        Result := TBrowserWindow(BrowserApp.NewWindow(Pages)).ActiveView;
       end;
   else
     GoToAddress(Url);
   end;
+  if Tab <> nil then
+    Result := Tab.View;
 end;
 
 procedure TBrowserWindow.ActivateTab(Index: Integer);
@@ -183,6 +198,8 @@ begin
     FActive := Min(Index, FTabs.Count - 1);
   BlockerService.ViewGone(Tab.View);
   BlockerViewGone(Tab.View);
+  PopupWatch.ViewGone(Tab.View);
+  PrintViewGone(Tab.View);
   Tab.View.Free;
   Tab.Free;
   FActive := EnsureRange(FActive, 0, FTabs.Count - 1);
@@ -241,23 +258,101 @@ end;
 
 { The tab goes to a window of its own (its page loaded again there,
   with its back and forward entries). }
-procedure TBrowserWindow.TabTornOff(Sender: TObject; Index: Integer);
-var
-  Window: TSessionWindow;
+{ Handled once the strip's pointer handling is over. }
+procedure TBrowserWindow.TabTornOff(Sender: TObject; Index: Integer; ScreenX, ScreenY: LongInt);
 begin
-  if (Index < 0) or (Index >= FTabs.Count) or (FTabs.Count < 2) then
+  PostMessage(Self, MessageMoveTabLater, Index, PtrInt((Int64(ScreenX) shl 32) or (Int64(ScreenY) and $FFFFFFFF)));
+end;
+
+function TBrowserWindow.DetachTab(Index: Integer): TBrowserTab;
+begin
+  Result := TabAt(Index);
+  if (FPageFullscreenView <> nil) and (FPageFullscreenView = Result.View) then
+    LeavePageFullscreen(True);
+  FTabs.Delete(Index);
+  FTabStrip.Delete(Index);
+  Result.View.Visible := False;
+  if FActive > Index then
+    Dec(FActive)
+  else if FActive = Index then
+    FActive := Min(Index, FTabs.Count - 1);
+  if FTabs.Count > 0 then
+  begin
+    FActive := EnsureRange(FActive, 0, FTabs.Count - 1);
+    ActivateTab(FActive);
+  end;
+  UpdateBarsVisible;
+end;
+
+procedure TBrowserWindow.AdoptTab(Tab: TBrowserTab; Index: Integer);
+begin
+  if (Index < 0) or (Index > FTabs.Count) then
+    Index := FTabs.Count;
+  Tab.View.Parent := FContent;
+  Tab.View.Align := AlignClient;
+  HookView(Tab.View);
+  FTabs.Insert(Index, Tab);
+  FTabStrip.Insert(Index, Tab.Caption);
+  if FActive >= Index then
+    Inc(FActive);
+  RefreshTab(Index);
+  ActivateTab(Index);
+  UpdateBarsVisible;
+  Say('tabs ' + IntToStr(FTabs.Count));
+  BrowserApp.SessionChanged;
+end;
+
+function TBrowserWindow.TabDropIndexAt(ScreenX, ScreenY: LongInt): Integer;
+begin
+  if not Visible or not RectangleContainsPoint(FTabStrip.ScreenBounds, ScreenX, ScreenY) then
+    Exit(-1);
+  Result := FTabStrip.DropIndexAtScreen(ScreenX);
+end;
+
+{ A tab let go off the strip: onto another window's tab strip it moves
+  there, else into a window of its own, its page live either way. A
+  window's only tab moves only onto another window (which closes this
+  one). }
+procedure TBrowserWindow.MoveTornTab(Index: Integer; ScreenX, ScreenY: LongInt);
+var
+  Target: TBrowserWindow;
+  WindowIndex, DropIndex, Left, Top: Integer;
+  Tab: TBrowserTab;
+  Area: TRectangle;
+begin
+  if (Index < 0) or (Index >= FTabs.Count) then
     Exit;
-  Window := Default(TSessionWindow);
-  SetLength(Window.Tabs, 1);
-  Window.Tabs[0] := CaptureTab(Index);
-  Window.Left := ScreenLeft + 40;
-  Window.Top := ScreenTop + 40;
-  Window.Width := ClientWidth;
-  Window.Height := ClientHeight;
+  Target := nil;
+  DropIndex := -1;
+  for WindowIndex := 0 to BrowserApp.WindowCount - 1 do
+    if BrowserApp.WindowAt(WindowIndex) <> Self then
+    begin
+      DropIndex := TBrowserWindow(BrowserApp.WindowAt(WindowIndex)).TabDropIndexAt(ScreenX, ScreenY);
+      if DropIndex >= 0 then
+      begin
+        Target := TBrowserWindow(BrowserApp.WindowAt(WindowIndex));
+        Break;
+      end;
+    end;
+  if (Target = nil) and (FTabs.Count < 2) then
+    Exit;
+  Tab := DetachTab(Index);
+  if Target = nil then
+  begin
+    { At the point it was let go, kept within the work area. }
+    Area := WorkAreaAtPoint(ScreenX, ScreenY);
+    Left := Max(Area.Left, Min(ScreenX - 60, Area.Right - ClientWidth - 8));
+    Top := Max(Area.Top, Min(ScreenY - 20, Area.Bottom - ClientHeight - 40));
+    Target := TBrowserWindow(BrowserApp.NewEmptyWindow(Left, Top, ClientWidth, ClientHeight));
+    DropIndex := 0;
+  end;
   Say('tab-torn-off ' + IntToStr(Index));
-  { Not remembered among closed tabs: it lives on in the new window. }
-  PostMessage(Self, MessageCloseTabLater, Index);
-  BrowserApp.RestoreWindow(Window);
+  Target.AdoptTab(Tab, DropIndex);
+  Target.Show;
+  if FTabs.Count = 0 then
+    CloseRequested
+  else
+    BrowserApp.SessionChanged;
 end;
 
 procedure TBrowserWindow.NewTabClicked(Sender: TControl);

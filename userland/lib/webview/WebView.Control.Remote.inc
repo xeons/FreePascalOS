@@ -90,6 +90,13 @@ begin
   end;
 end;
 
+procedure TWebView.WindowChanged;
+begin
+  inherited WindowChanged;
+  SendGeometryIfChanged;
+  Invalidate;
+end;
+
 { The view's page moves to a process of Site (a new view there); False
   when there is none to be had (the page runs in the program then). }
 function TWebView.EnsureProcessFor(const Site: string): Boolean;
@@ -232,6 +239,7 @@ begin
       end;
     IpcContextMenu: TakeContextMenu(Message);
     IpcPopupMenu: TakePopupMenu(Message);
+    IpcFormPicker: TakeFormPicker(Message);
     IpcConsoleMessage:
       begin
         DecodeTexts(Message.Payload, Value, Second);
@@ -253,7 +261,11 @@ begin
       if (Message.RequestId = FFindRequestId) and (FFindRequestId <> 0) then
         TakeFindResult(Message)
       else if (Message.RequestId = FPageInfoRequestId) and (FPageInfoRequestId <> 0) then
-        TakePageInfo(Message);
+        TakePageInfo(Message)
+      else if (Message.RequestId = FPrintRequestId) and (FPrintRequestId <> 0) then
+        TakePrintResult(Message);
+    IpcPrintRequested: TellPrintRequested;
+    IpcStartDrag: TakeStartDrag(Message);
   end;
 end;
 
@@ -456,6 +468,24 @@ begin
     Window.ScreenTop + Unscaled(PixelBounds.Top + Menu.Y), @PopupItemChosen);
 end;
 
+procedure TWebView.TakeFormPicker(Message: TIpcMessage);
+var
+  Request: TFormPickerRequest;
+  Window: TControlWindow;
+begin
+  Request := DecodeFormPickerRequest(Message.Payload);
+  if (Host <> nil) and (Host.OwnerWindow is TControlWindow) then
+    Window := TControlWindow(Host.OwnerWindow)
+  else
+    Window := nil;
+  ShowFormPicker(Window, PixelBounds.Left, PixelBounds.Top, Request, @FormPickerAnswered);
+end;
+
+procedure TWebView.FormPickerAnswered(constref Answer: TFormPickerAnswer);
+begin
+  SendToProcess(IpcFormPickerAnswer, EncodeFormPickerAnswer(Answer));
+end;
+
 procedure TWebView.PopupItemChosen(Item: TMenuItem);
 begin
   SendToProcess(IpcMenuChosen, EncodeNumbers(LongInt(FPopupMenuId), Item.Tag));
@@ -515,6 +545,12 @@ begin
     ProcessId := FProcess.ProcessId;
   FProcess := nil;
   FFrames.TakeSurface(0, nil, Default(TSurface));
+  { A print asked of the process gets no answer now. }
+  if FPrintRequestId <> 0 then
+  begin
+    FPrintRequestId := 0;
+    TellPrinted(nil, 0);
+  end;
   if not Crashed then
     Exit;
   TellProcessEvent('crashed', ExitCode);

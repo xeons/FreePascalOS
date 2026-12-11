@@ -67,6 +67,10 @@ type
       the document may fetch. }
     function Start(Loader: TLoadingContext; const Request: TScriptFetchRequest; Sink: TScriptFetchSink): TObject;
     procedure Cancel(Handle: TObject);
+    { Synchronous XMLHttpRequest's pump: runs only the tasks of the
+      fetch Handle on its loop until it ends (see TEventLoop.
+      RunMatchingTask). }
+    procedure Wait(Handle: TObject);
     { Cancels every fetch of Loader (its document went). }
     procedure CancelLoader(Loader: TLoadingContext);
     { A beacon: a keepalive POST nobody waits for. }
@@ -81,6 +85,8 @@ function ScriptRequestToFetch(Client: TFetchClient; const Request: TScriptFetchR
 implementation
 
 uses
+  Web.EventLoop,
+  Web.EventLoop.Tasks,
   Url.Records,
   Url.Parser,
   Http.HeaderFields,
@@ -183,6 +189,7 @@ begin
   Result.Redirect := RedirectOf(Request.Redirect);
   Result.PriorityHint := PriorityOf(Request.Priority);
   Result.Integrity := Request.Integrity;
+  Result.Synchronous := Request.Synchronous;
   Result.InitiatorType := 'fetch';
   if Request.Referrer = 'no-referrer' then
     Result.ReferrerKind := ReferrerNone
@@ -350,6 +357,46 @@ begin
   if Consumer.Job <> nil then
     Consumer.Job.Cancel;
   FDone.Add(Consumer);
+end;
+
+type
+  { The filter of a nested pump: the tasks of one job of one fetcher. }
+  TJobTaskFilter = class
+  public
+    Fetcher: TFetcher;
+    JobId: QWord;
+    function Accepts(Task: TWebTask): Boolean;
+  end;
+
+function TJobTaskFilter.Accepts(Task: TWebTask): Boolean;
+begin
+  Result := Fetcher.TaskServesJob(Task, JobId);
+end;
+
+procedure TScriptFetches.Wait(Handle: TObject);
+var
+  Consumer: TScriptFetchConsumer;
+  Filter: TJobTaskFilter;
+  Loop: TEventLoop;
+begin
+  if (Handle = nil) or (FActive.IndexOf(Handle) < 0) then
+    Exit;
+  Consumer := TScriptFetchConsumer(Handle);
+  if Consumer.Job = nil then
+    Exit;
+  Filter := TJobTaskFilter.Create;
+  try
+    Filter.Fetcher := Consumer.Loader.Fetcher;
+    Filter.JobId := Consumer.Job.Id;
+    Loop := Filter.Fetcher.Loop;
+    { The consumer leaves FActive at its end (or when cancelled); a job
+      released without telling it ends the wait too. }
+    while (FActive.IndexOf(Consumer) >= 0) and (Consumer.Job <> nil) do
+      if not Loop.RunMatchingTask(@Filter.Accepts) then
+        Loop.WaitForPostedTask(50);
+  finally
+    Filter.Free;
+  end;
 end;
 
 procedure TScriptFetches.CancelLoader(Loader: TLoadingContext);

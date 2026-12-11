@@ -212,13 +212,16 @@ begin
   Result := Scaled(RowHeightFor(FRows[Index].Kind, FView, FLargeIcons));
 end;
 
+{ In pixels, summed as ContentHeight sums them: each row scaled on its
+  own, so a fractional display scale's rounding does not leave the list
+  a few pixels short (and scrolling). }
 function TStartProgramPane.MeasureRows(const Rows: TStartRows): LongInt;
 var
   Index: LongInt;
 begin
-  Result := 2 * RowInset;
+  Result := 2 * Scaled(RowInset);
   for Index := 0 to High(Rows) do
-    Inc(Result, RowHeightFor(Rows[Index].Kind, PaneViewPrograms, FLargeIcons));
+    Inc(Result, Scaled(RowHeightFor(Rows[Index].Kind, PaneViewPrograms, FLargeIcons)));
 end;
 
 function TStartProgramPane.ContentHeight: LongInt;

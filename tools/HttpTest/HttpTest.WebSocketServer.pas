@@ -351,7 +351,8 @@ begin
             if Length(Payload) >= 2 then
             begin
               Code := (Payload[0] shl 8) or Payload[1];
-              SetString(Text, PChar(@Payload[2]), Length(Payload) - 2);
+              if Length(Payload) > 2 then
+                SetString(Text, PChar(@Payload[2]), Length(Payload) - 2);
             end;
             Note('close:' + IntToStr(Code) + ':' + Text);
             if FScenario = ScenarioEcho then

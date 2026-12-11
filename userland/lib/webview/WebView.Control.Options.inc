@@ -47,6 +47,7 @@ begin
   Options.ImagesEnabled := FImagesEnabled;
   Options.TextOnlyZoom := FTextOnlyZoom;
   Options.AuthorStylesEnabled := FAuthorStylesEnabled;
+  Options.ReducedMotion := FReducedMotion;
   Options.PopupsBlocked := FPopupsBlocked;
   Options.EncodingOverride := FEncodingOverride;
   SendToProcess(IpcSetDisplayOptions, EncodeDisplayOptions(Options));
@@ -59,6 +60,7 @@ begin
   FEngine.ImagesEnabled := FImagesEnabled;
   FEngine.TextOnlyZoom := FTextOnlyZoom;
   FEngine.AuthorStylesEnabled := FAuthorStylesEnabled;
+  FEngine.ReducedMotion := FReducedMotion;
   FEngine.PopupsBlocked := FPopupsBlocked;
   FEngine.EncodingOverride := FEncodingOverride;
 end;
@@ -90,6 +92,17 @@ begin
   if Value = FAuthorStylesEnabled then
     Exit;
   FAuthorStylesEnabled := Value;
+  if FEngine <> nil then
+    ApplyEngineOptions
+  else
+    SendDisplayOptions;
+end;
+
+procedure TWebView.SetReducedMotion(Value: Boolean);
+begin
+  if Value = FReducedMotion then
+    Exit;
+  FReducedMotion := Value;
   if FEngine <> nil then
     ApplyEngineOptions
   else

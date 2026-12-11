@@ -117,7 +117,9 @@ var
   OwnerValue: TJsValue;
   Wrapper: TBindingWrapper;
 begin
-  if Sheet = nil then
+  { An isolated world sees no style sheet objects: their one wrapper
+    slot is the page's. }
+  if (Sheet = nil) or Context.IsolatedWorld then
     Exit(JsNull);
   if Sheet.HostData <> nil then
     Exit(JsObjectValue(TBindingWrapper(Sheet.HostData)));
@@ -155,7 +157,9 @@ var
   OwnerValue: TJsValue;
   Wrapper: TBindingWrapper;
 begin
-  if Rule = nil then
+  { An isolated world sees no style sheet objects: their one wrapper
+    slot is the page's. }
+  if (Rule = nil) or Context.IsolatedWorld then
     Exit(JsNull);
   if Rule.HostData <> nil then
     Exit(JsObjectValue(TBindingWrapper(Rule.HostData)));

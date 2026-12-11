@@ -41,13 +41,19 @@ uses
   WebIpcTest.Fragments,
   WebIpcTest.Payloads,
   WebIpcTest.PagePayloads,
-  WebIpcTest.Frames;
+  WebIpcTest.Printing,
+  WebIpcTest.DragDrop,
+  WebIpcTest.Frames,
+  WebIpcTest.PickerValues;
 
 begin
   RunWireChecks;
   RunFragmentChecks;
   RunPayloadChecks;
   RunPagePayloadChecks;
+  RunPrintingChecks;
+  RunDragDropChecks;
   RunFrameChecks;
+  RunPickerValueChecks;
   FinishChecks('WEB IPC TEST');
 end.

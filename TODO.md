@@ -2382,13 +2382,15 @@ Part 2, loading side (event loop, fetch, loading, navigation):
       (libjavascript's compile-strings hook), form-action, base-uri,
       report-only, securitypolicyviolation events, report-uri and
       report-to with Reporting-Endpoints
-- [ ] CSP: the sandbox directive, workers' own policies, nonce hiding,
-      nonces passed to module imports, Trusted Types
+- [x] CSP nonce hiding (the element's nonce slot) and nonces passed to
+      module imports
+- [ ] CSP: the sandbox directive, workers' own policies, Trusted Types
       (require-trusted-types-for, trusted-types)
 - [x] WebSocket and CloseEvent (the page's channels: libhttp's
       connections in the process, the browser's network service in a
       browser; mixed content, HSTS and CSP connect-src applied)
-- [ ] WebSocket in workers; WebSocketStream
+- [x] WebSocket in workers; WebSocketStream (no network backpressure:
+      received messages queue without limit)
 - [x] Subresource Integrity: scripts, style sheets and fetch() (bodies
       held until checked; opaque responses fail)
 - [x] history.pushState/replaceState (TNavigable.ChangeUrlFromScript)
@@ -2404,8 +2406,9 @@ Part 2, loading side (event loop, fetch, loading, navigation):
 - [x] blob: URLs for every fetch (the process's blob URL store)
 - [x] ORB for no-cors responses, by MIME type and nosniff
 - [ ] ORB's body sniffing (JSON and HTML served as other types)
-- [ ] Lazy @font-face loading driven by layout (`TFontLoader.LoadFace`
-      exists; fonts load eagerly by default)
+- [x] Lazy @font-face loading driven by layout (Web.Text.LazyFaces:
+      faces start when text is first laid out with them, by weight,
+      slant and unicode-range)
 - [x] The preload scanner scans the parser's unparsed input each time it
       pauses (written text included), then the bytes arriving meanwhile
 
@@ -2434,19 +2437,29 @@ Script bindings (`Web.Bindings*`, `Web.Script*`):
       states shared)
 - [x] Module scripts through the loader (resolver and fetcher per context)
 - [x] Import maps (imports, scopes, prefixes; HTMLScriptElement.supports)
-- [ ] Import maps left (WPT import-maps 83/168): the resolved module set
-      (a later map must not change specifiers already resolved), the
-      integrity section, maps of documents written into about:blank
-      frames with a <base>, URL-like keys mapped to bare specifiers
+- [x] Import maps in documents written by document.open, inline
+      modules at the document's base URL, a module script's load and
+      error events after its graph ran, the resolved module set, the
+      integrity section, external and whitespace-typed maps, module MIME
+      type checks (WPT import-maps 385/399, from 84/168 when the
+      data-driven tests could not run)
+- [ ] Import maps left: a map that arrives while a module graph loads
+      applying to the rest of that graph, CSP for the URL before mapping,
+      import map nonces, modulepreload ignoring the integrity section,
+      a resolved URL spelled differently in a later map; a module that
+      throws is reported in a promise reaction, not during its run
 - [x] The event loop's side of `TScriptEnvironment` (Web.Script.PageScripting:
       timers, navigation, history, prompts, cookies, viewport) and the
       loader's `TScriptExecutor`; host test with a scripted page
 - [x] ErrorEvent and window.onerror for reported exceptions;
       unhandledrejection (PromiseRejectionEvent)
-- [ ] rejectionhandled; unhandledrejection skipping a promise handled
-      before its task runs (needs the engine to say)
-- [ ] document.open() replacing a loaded document; document.write from
-      timers after loading (refused with NotSupportedError today)
+- [x] rejectionhandled; unhandledrejection skipping a promise handled
+      before its task runs (TJsEngine.TakeLateHandledRejections,
+      PromiseIsHandled)
+- [ ] document.open of a document without its own window
+      (createHTMLDocument, DOMParser) and while the document still loads
+      (both refused with NotSupportedError); a loaded document is opened
+      anew, also when another window writes it
 - [x] Event handler scope: the element, its form owner and the document in
       the scope chain (with statements, Web.Bindings.EventHandlers)
 - [ ] onerror's five arguments, body/frameset handlers forwarding to the
@@ -2660,8 +2673,9 @@ Script bindings (`Web.Bindings*`, `Web.Script*`):
       [HTMLConstructor], reactions, upgrades, customized built-ins,
       ElementInternals with form-associated custom elements,
       CustomStateSet), the Fullscreen API and the Pointer Lock API
-- [ ] Synchronous XHR, Selection.modify,
-      delegatesFocus in the focusing steps
+- [x] Synchronous XHR (a nested pump that runs only the request's
+      deliveries: TEventLoop.RunMatchingTask, TFetcher.TaskServesJob)
+- [ ] Selection.modify, delegatesFocus in the focusing steps
 - [x] DOMParser (text/html), SVGElement/SVGGraphicsElement/SVGSVGElement,
       document.open/write/close outside the parser, Location's setters,
       HTML's cloning steps (scripts that ran, control values), isTrusted
@@ -2751,7 +2765,8 @@ Script bindings (`Web.Bindings*`, `Web.Script*`):
       library was built with -Cr: the SHA compression functions now wrap
       without range checks; a -Cr -Ct WebScriptTest under JS_GC_STRESS
       passes, and platform.js checks SHA-1/384/512, empty input and views
-- [ ] Workers left: module workers, push messages and notifications
+- [ ] Workers left: module shared and service workers (dedicated
+      module workers are done), push messages and notifications
       (needs a push service), Background Sync, openWindow/focus (need
       notification clicks), WindowClient.navigate resolving to the new
       client, dedicated/shared workers as service worker clients, one
@@ -2896,11 +2911,31 @@ Script bindings (`Web.Bindings*`, `Web.Script*`):
       pointer fuzz test (WebLoadTest.Pointer) and webbrowse pointer steps
 - [x] DOM: TreeWalker, NodeIterator and NodeFilter (document.createTreeWalker,
       platform/71-traversal.js)
-- [ ] Web view: selecting text inside frames (a press in a frame clears the
-      selection)
-- [ ] Web view: drawing a field's selection, dragging the bars of inner
-      scroll containers, drag and drop, IME
-- [ ] Web view: lazy images near the viewport, animated images, printing
+- [x] Web view: selecting text inside frames (same-process frames: a
+      selection of the frame's own, copied and drawn clipped to it)
+- [x] Web view: a field's selection drawn and made with the pointer
+      (press, drag, double and triple press), the bars of inner scroll
+      containers dragged and pressed (WebView.Engine.InnerBars.inc)
+- [x] Web view: drag and drop through the view: files onto file inputs,
+      text and links in and out with the HTML drag events
+      (WebView.DragEvents), composition events through SetComposition
+      (WebView.Composition)
+- [ ] Web view: no OS input method calls the composition API yet; only
+      one drag event during a drag, no drag image, dragend's dropEffect
+      always copy
+- [x] Web view: lazy images load near the viewport (top-level document;
+      a frame's at its load event)
+- [x] Web view: lazy images of frames near the viewport
+      (WebView.LazyImages), animated images drawn frame by frame with
+      repaints of just their boxes, paused off screen, prefers-reduced-motion
+      (ReducedMotion; no browser setting yet)
+- [x] Web view: printing to PDF (print media, @page size and margins,
+      pagination at forced breaks and between lines, vector output with
+      subset fonts, links, headers and footers; WebView.Print*)
+- [ ] Printing: break-*: avoid between boxes, orphans and widows, named
+      pages, @page :first and margin boxes, fragmented borders and
+      backgrounds, repeated table headers, print-color-adjust, shrink to
+      fit; print settings kept only for the session
 - [x] Browser network service: a renderer that ends is torn down off
       the IPC thread (`WebView.ContentTeardown`: its network part, whose
       fetch threads may sit in a lookup, connect or handshake, and the
@@ -2938,13 +2973,18 @@ Script bindings (`Web.Bindings*`, `Web.Script*`):
       Engines, bookmark folders, tags and keywords, several windows,
       private browsing, session restore with recently closed tabs and
       windows; host test (make browser-test) and test-input checks
-- [ ] Browser: printing (File > Print shows it is not available), feeds,
-      spelling, add-ons, update checks and forgery reports (stubs); the
+- [x] Browser: File > Print (Save as PDF; the system has no printers),
+      Page Setup and Print Preview; window.print()
+- [x] Feeds: RSS and Atom shown as a preview page (Web.Feeds.*), sniffed
+      from XML types
+- [ ] Browser: spelling, add-ons, update checks and forgery reports (stubs); the
       saved-passwords list is never filled (no form capture yet) and is
       not encrypted; the proxy settings, default font and the advanced
       JavaScript switches are kept but not applied; Import from HTML
-- [ ] Browser: a dragged-out tab loads its page again in the new window
-      (views cannot move between windows); Restore Session page after a
+- [x] Browser: a dragged-out tab moves its live page to the new window
+      or onto another window's tab strip (no reload; controls move between
+      windows through WindowChanged)
+- [ ] Browser: Restore Session page after a
       crash (the session is restored at once); per-site pop-up and image
       exceptions
 - [x] webbrowse (make webbrowse): the engine on real sites from the host
@@ -3116,8 +3156,7 @@ Script bindings (`Web.Bindings*`, `Web.Script*`):
       runs out
 - [ ] Out-of-process iframes (cross-site frames still render in their
       embedder's process; plan in "Browser process model")
-- [ ] A separate network process; IME text and drag and drop through the
-      content process; storage events across processes
+- [ ] A separate network process; storage events across processes
 - [x] getComputedStyle and layout metrics from the web view's layout
 - [x] 4chan's boards: for...of over HTMLCollection (indexed collections
       iterate as arrays), thumbnails no longer covered by posts once an
@@ -3145,8 +3184,10 @@ Script bindings (`Web.Bindings*`, `Web.Script*`):
       progress bars drawn at their values, pointer events with pointer
       capture before the mouse events, mouseenter and mouseleave,
       clipboard events before copy, cut and paste, Alt+Shift access keys
-- [ ] Web view: date and time pickers, a colour picker, a file chooser for
-      input type=file
+- [x] Web view: date, month, week, time and datetime-local pickers, a
+      colour picker, a file chooser for input type=file (multiple,
+      accept filters, files dropped on it), input.files, FormData and
+      multipart/form-data and text/plain submission
 
 ## Content blocker
 
@@ -3174,14 +3215,19 @@ See docs/architecture/content-blocking.md.
       time, injected at realm creation before page scripts in every
       frame; trust rule and `#@#+js()` exceptions
 - [x] Scriptlets with `>>` (ancestor frames in the same process)
-- [ ] Isolated-world scriptlets (they run in the page's realm now)
+- [x] Isolated-world scriptlets: uBO's `world: 'ISOLATED'` scriptlets run
+      in the page's isolated world (Web.Script.IsolatedWorlds: a realm of
+      its own over the same DOM, with its own wrappers)
+- [ ] Isolated worlds: no CSSOM objects or canvas contexts there, no
+      requestAnimationFrame, a frame's world sees itself as top
 - [x] Redirect resources (uBO's `web_accessible_resources` in the image,
       served as data: URLs) and `$redirect` / `$redirect-rule` priorities
 - [x] Response modifiers: `$csp`, `$permissions`, `$header`,
       `$removeparam`, `$urlskip`, `$uritransform`, `$replace`
 - [x] `$popup` / `$popunder` at window.open and links opening a new tab
-- [ ] uBO's opener-tab popunder logic (watch the opener for ten seconds,
-      close it when it becomes a `$popunder` page)
+- [x] uBO's opener-tab popunder logic: a pop-up and its opener watched
+      for ten seconds after each move, the blocked one closed
+      (Browser.PopupWatch)
 - [x] Collapse blocked images and frames (display:none)
 - [x] Shrink the image (27 MB to 9.4 MB with the default lists, resources
       included; matching 5.4 us a request)

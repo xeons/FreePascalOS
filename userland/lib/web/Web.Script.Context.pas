@@ -102,6 +102,10 @@ type
     { An iframe's window (Web.Script.Frames makes them). }
     constructor CreateFrame(ADocument: TDocument; AEnvironment: TScriptEnvironment; Parent: TBindingContext;
       AFrameElement: TElement; AWindow: TEventTarget = nil);
+    { An isolated world over Page's document (see TBindingContext): it
+      runs only what it is given, and of the document's changes hears
+      only what its mutation observers want. }
+    constructor CreateIsolatedWorld(Page: TBindingContext);
     destructor Destroy; override;
 
     { Runs a classic script (an inline one, or an external one the
@@ -208,7 +212,7 @@ type
   change event at the document). }
 procedure TScriptDocumentObserver.ScreenModeElementRemoved(Element: TElement; Fullscreen: Boolean);
 begin
-  if FContext.Closed then
+  if FContext.Closed or FContext.IsolatedWorld then
     Exit;
   if Fullscreen then
     FContext.CallPlatform('onFullscreenElementRemoved', [])
@@ -219,14 +223,14 @@ end;
 { slotchange fires at the next mutation observer microtask. }
 procedure TScriptDocumentObserver.SlotChangeSignaled(Slot: TElement);
 begin
-  if not FContext.Closed then
+  if not FContext.Closed and not FContext.IsolatedWorld then
     MutationObserversOf(FContext).SignalSlot(Slot);
 end;
 
 { The platform script queues selectionchange (platform/72-selection.js). }
 procedure TScriptDocumentObserver.SelectionChanged(Document: TDocument);
 begin
-  if not FContext.Closed then
+  if not FContext.Closed and not FContext.IsolatedWorld then
     FContext.CallPlatform('onSelectionChange', []);
 end;
 
@@ -251,13 +255,16 @@ end;
 
 procedure TScriptDocumentObserver.ChildrenChanged(Parent: TNode);
 begin
-  { A script element that gets its text while connected runs then. }
-  if IsPendingScript(Parent) and Parent.IsConnected then
+  { A script element that gets its text while connected runs then (in
+    the page's world). }
+  if IsPendingScript(Parent) and Parent.IsConnected and not FContext.IsolatedWorld then
     FContext.PrepareScript(TElement(Parent), nil);
 end;
 
 procedure TScriptDocumentObserver.NodeDisconnected(Node: TNode);
 begin
+  if FContext.IsolatedWorld then
+    Exit;
   if (Node.NodeType = NodeTypeElement) and TElement(Node).IsHtmlElement(AtomIframe) and
      not FContext.Environment.ManagesFrames then
     FrameElementDisconnected(FContext, TElement(Node));
@@ -265,7 +272,7 @@ end;
 
 procedure TScriptDocumentObserver.NodeConnected(Node: TNode);
 begin
-  if Node.NodeType <> NodeTypeElement then
+  if (Node.NodeType <> NodeTypeElement) or FContext.IsolatedWorld then
     Exit;
   if TElement(Node).IsHtmlElement(AtomIframe) and (Node.OwnerDocument = FContext.Document) and
      not FContext.Environment.ManagesFrames then
@@ -280,16 +287,19 @@ procedure TScriptDocumentObserver.AttributeChanged(Element: TElement; LocalName:
   const OldValue: string; HadValue: Boolean);
 begin
   { A canvas's width or height set: its bitmap and context reset. }
-  if (NamespaceId = NamespaceNone) and ((LocalName = AtomWidth) or (LocalName = AtomHeight)) and
-     Element.IsHtmlElement(AtomCanvas) then
-    CanvasDimensionsChanged(Element);
-  if (NamespaceId = NamespaceNone) and IsEventHandlerAttribute(NameOfAtom(LocalName)) then
-    EventHandlerAttributeChanged(FContext, Element, LocalName);
-  { The details element's attribute changed steps: open added or
-    removed queues its toggle event (platform/79-details.js). }
-  if (NamespaceId = NamespaceNone) and (LocalName = AtomOpen) and Element.IsHtmlElement(AtomDetails) and
-     (HadValue <> Element.HasAttributeAtom(AtomOpen)) and not FContext.Closed then
-    FContext.CallPlatform('onDetailsToggle', [FContext.WrapNode(Element), JsBoolean(HadValue)]);
+  if not FContext.IsolatedWorld then
+  begin
+    if (NamespaceId = NamespaceNone) and ((LocalName = AtomWidth) or (LocalName = AtomHeight)) and
+       Element.IsHtmlElement(AtomCanvas) then
+      CanvasDimensionsChanged(Element);
+    if (NamespaceId = NamespaceNone) and IsEventHandlerAttribute(NameOfAtom(LocalName)) then
+      EventHandlerAttributeChanged(FContext, Element, LocalName);
+    { The details element's attribute changed steps: open added or
+      removed queues its toggle event (platform/79-details.js). }
+    if (NamespaceId = NamespaceNone) and (LocalName = AtomOpen) and Element.IsHtmlElement(AtomDetails) and
+       (HadValue <> Element.HasAttributeAtom(AtomOpen)) and not FContext.Closed then
+      FContext.CallPlatform('onDetailsToggle', [FContext.WrapNode(Element), JsBoolean(HadValue)]);
+  end;
   if FContext.MutationObservers <> nil then
     TMutationObservers(FContext.MutationObservers).AttributeChanged(Element, LocalName, NamespaceId, OldValue,
       HadValue);
@@ -314,6 +324,13 @@ constructor TScriptContext.CreateFrame(ADocument: TDocument; AEnvironment: TScri
 begin
   inherited CreateFrame(ADocument, AEnvironment, Parent, AFrameElement, AWindow);
   Setup;
+end;
+
+constructor TScriptContext.CreateIsolatedWorld(Page: TBindingContext);
+begin
+  inherited CreateIsolatedWorld(Page);
+  Setup;
+  FPreparesScripts := False;
 end;
 
 procedure TScriptContext.Setup;
@@ -588,6 +605,9 @@ begin
     Exit;
   if not IsClassicScriptType(Script) then
   begin
+    if (Parser <> nil) and (Parser = FOpenedParser) and (Script.NodeDocument = Document) and
+      Environment.PrepareOpenedScript(Self, Script) then
+      Exit;
     if AsciiLowerCase(Trim(Script.AttributeValueOf(AtomType))) = 'module' then
       Console('warn', 'module scripts are not supported yet');
     Exit;

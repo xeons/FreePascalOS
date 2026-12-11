@@ -62,6 +62,7 @@ uses
   SysUtils,
   Classes,
   Css.MediaQueries,
+  Url.Records,
   Web.Dom,
   Web.EventLoop,
   Web.Storage,
@@ -80,6 +81,8 @@ uses
 
 type
   TScriptAlertEvent = procedure(const Message: string) of object;
+  { window.print(): the host's print dialog. }
+  TScriptPrintEvent = procedure of object;
   { window.open (Url absolute): True when the host opened something. }
   TScriptOpenWindowEvent = function(const Url, Target, Features: string): Boolean of object;
   TScriptConfirmEvent = function(const Message: string): Boolean of object;
@@ -138,6 +141,7 @@ type
     procedure HistoryGo(Context: TObject; Delta: Integer); override;
     procedure HistoryChangeUrl(Context: TObject; const Url: string; ReplaceEntry: Boolean); override;
     procedure Alert(Context: TObject; const Message: string); override;
+    procedure PrintRequested(Context: TObject); override;
     function OpenWindow(Context: TObject; const Url, Target, Features: string): Boolean; override;
     function RequestFullscreen(Context: TObject; Enter: Boolean): TScriptPermission; override;
     function RequestPointerLock(Context: TObject; Lock: Boolean): TScriptPermission; override;
@@ -164,12 +168,14 @@ type
     function StartFetch(Context: TObject; const Request: TScriptFetchRequest; Sink: TScriptFetchSink): TObject;
       override;
     procedure CancelFetch(Context: TObject; Handle: TObject); override;
+    function WaitForFetch(Context: TObject; Handle: TObject): Boolean; override;
     { The external scripts of a script-created parser (document.open
       in a loaded page or a script-made frame): the loader's scheduler
       runs only its own parser's. }
     procedure FetchClassicScript(Context: TObject; Element: TElement; const Url, Charset: string;
       Mode: TScriptFetchMode); override;
     function LoadingContextOf(Context: TObject): TObject; override;
+    function PrepareOpenedScript(Context: TObject; Element: TElement): Boolean; override;
     function IsWorkerAgent: Boolean; override;
     function SharedStorageBackend: TObject; override;
     function SupportsWebSockets: Boolean; override;
@@ -204,7 +210,23 @@ type
     FLoader: TObject;
     FInlineCount: Integer;
     FImportMap: TImportMap;
+    { The cryptographic nonce of each module of a graph whose root had
+      one (HTML's script fetch options: a module's imports are fetched
+      with its nonce, so a nonce-only CSP allows them); key, #1, nonce. }
+    FNonces: TStringList;
+    { The base URL of each inline module (the document's when it ran:
+      its import.meta.url, what its specifiers resolve against and the
+      URL the import map's scopes match); key, #1, base URL. }
+    FInlineBases: TStringList;
+    { Each module's importer (its fetch's referrer) and the referrer
+      policy of its graph's script element: key, #1, value. }
+    FImporters: TStringList;
+    FPolicies: TStringList;
+    function NonceOf(const Key: string): string;
+    function BaseOf(const Key: string): string;
+    procedure AddMeta(const Key: string; Meta: TJsObject);
     function Resolve(const Specifier, ReferrerKey: string; out Key: string): Boolean;
+    function ResolveKey(const Specifier, ReferrerKey: string; out Key: string): Boolean;
     procedure Fetch(Request: TJsModuleFetch);
     procedure FetchDone(const Source: string; Success: Boolean; Data: TObject);
   public
@@ -213,8 +235,12 @@ type
     destructor Destroy; override;
     { Merges an import map's JSON into the document's. }
     procedure AddImportMap(const Source: string);
-    { Runs a module script (Url '' for an inline one). }
-    procedure Run(const Source, Url: string);
+    { The integrity metadata the import maps give for a module's URL. }
+    function IntegrityFor(const Url: string): string;
+    { Runs a module script (Url '' for an inline one); Nonce: its
+      element's, passed on to its imports. When its evaluation settles
+      the platform fires Element's events (onModuleScriptSettled). }
+    procedure Run(const Source, Url, Nonce: string; Element: TElement);
   end;
 
   TPageContextRecord = record
@@ -231,6 +257,7 @@ type
     FEnvironment: TPageScriptEnvironment;
     FContexts: array of TPageContextRecord;
     FOnAlert: TScriptAlertEvent;
+    FOnPrint: TScriptPrintEvent;
     FOnOpenWindow: TScriptOpenWindowEvent;
     FOnConfirm: TScriptConfirmEvent;
     FOnPrompt: TScriptPromptEvent;
@@ -254,6 +281,7 @@ type
       are dropped; contexts still go with their loaders. }
     procedure Shutdown;
     function SupportsModules: Boolean; override;
+    function ModuleIntegrity(Element: TElement; constref Url: TUrlRecord): string; override;
     procedure ExecuteScript(Script: TPendingScript); override;
     procedure DocumentStarted(Loader: TObject); override;
     procedure DocumentTimed(Loader: TObject); override;
@@ -266,6 +294,7 @@ type
     property Navigable: TNavigable read FNavigable;
     property Environment: TPageScriptEnvironment read FEnvironment;
     property OnAlert: TScriptAlertEvent read FOnAlert write FOnAlert;
+    property OnPrint: TScriptPrintEvent read FOnPrint write FOnPrint;
     property OnOpenWindow: TScriptOpenWindowEvent read FOnOpenWindow write FOnOpenWindow;
     property OnConfirm: TScriptConfirmEvent read FOnConfirm write FOnConfirm;
     property OnPrompt: TScriptPromptEvent read FOnPrompt write FOnPrompt;
@@ -275,6 +304,9 @@ type
     { The host left a screen mode by itself: the window that had it hears
       (fullscreenchange, pointerlockchange). }
     procedure ScreenModeEnded(Kind: TScreenModeKind);
+    { A trusted, simple event at Document's window (beforeprint,
+      afterprint), then a microtask checkpoint. }
+    procedure FireWindowEvent(Document: TDocument; const EventType: string);
   end;
 
 type
@@ -299,6 +331,7 @@ implementation
 uses
   Web.Bindings.UrlResolution,
   Web.Profiling,
+  Web.Dom.Events,
   Web.Script.Natives,
   DateUtils,
   Js.Values,
@@ -307,7 +340,7 @@ uses
   Web.Script.Frames,
   Web.Script.FrameNavigables,
   Web.Bindings.CrossOrigin,
-  Url.Records,
+  Web.Atoms,
   Url.Parser,
   Url.Origins,
   Http.Cookies,
@@ -605,10 +638,35 @@ begin
     CallPlatformCallback(TBindingContext(Context), Callbacks[Kind], []);
 end;
 
+procedure TPageScriptExecutor.FireWindowEvent(Document: TDocument; const EventType: string);
+var
+  Context: TScriptContext;
+  Event: TEvent;
+begin
+  Context := ContextOf(Document);
+  if (Context = nil) or (Context.Window = nil) then
+    Exit;
+  Event := TEvent.Create(EventType, False, False);
+  try
+    Event.TimeStamp := Now;
+    Event.IsTrusted := True;
+    Context.Window.DispatchEvent(Event);
+  finally
+    Event.Release;
+  end;
+  Context.PerformMicrotaskCheckpoint;
+end;
+
 procedure TPageScriptEnvironment.Alert(Context: TObject; const Message: string);
 begin
   if Assigned(FExecutor.FOnAlert) then
     FExecutor.FOnAlert(Message);
+end;
+
+procedure TPageScriptEnvironment.PrintRequested(Context: TObject);
+begin
+  if Assigned(FExecutor.FOnPrint) then
+    FExecutor.FOnPrint;
 end;
 
 function TPageScriptEnvironment.Confirm(Context: TObject; const Message: string): Boolean;
@@ -715,11 +773,24 @@ begin
   FLoader := Loader;
   FContext.Engine.ModuleResolver := @Resolve;
   FContext.Engine.ModuleFetcher := @Fetch;
+  FContext.Engine.ModuleMetaHook := @AddMeta;
   FImportMap := TImportMap.Create;
+  FNonces := TStringList.Create;
+  FNonces.NameValueSeparator := #1;
+  FInlineBases := TStringList.Create;
+  FInlineBases.NameValueSeparator := #1;
+  FImporters := TStringList.Create;
+  FImporters.NameValueSeparator := #1;
+  FPolicies := TStringList.Create;
+  FPolicies.NameValueSeparator := #1;
 end;
 
 destructor TContextModules.Destroy;
 begin
+  FPolicies.Free;
+  FImporters.Free;
+  FInlineBases.Free;
+  FNonces.Free;
   FImportMap.Free;
   inherited Destroy;
 end;
@@ -736,8 +807,9 @@ const
     '   out.push(scope + "" + key + "" + (typeof table[key] === "string" ? table[key] : "")); }' +
     ' if (map === null || typeof map !== "object") return "!the import map is not an object";' +
     ' add("", map.imports);' +
+    ' if (map.integrity !== null && typeof map.integrity === "object") add("\u0005", map.integrity);' +
     ' if (map.scopes !== null && typeof map.scopes === "object")' +
-    '  for (var scope in map.scopes) if (own.call(map.scopes, scope)) add(scope, map.scopes[scope]);' +
+    '  for (var scope in map.scopes) if (own.call(map.scopes, scope)) add("\u0004" + scope, map.scopes[scope]);' +
     ' return out.join(""); })';
 
 procedure TContextModules.AddImportMap(const Source: string);
@@ -768,37 +840,97 @@ begin
   if Text = '' then
     Exit;
   Entries := Text.Split([#3]);
+  FImportMap.BeginMap;
   for Index := 0 to High(Entries) do
   begin
     Parts := Entries[Index].Split([#1]);
-    if Length(Parts) = 3 then
+    { The integrity section's (#5; only strings count), a scope's: its
+      key after #4 (it may be ""). }
+    if (Length(Parts) = 3) and (Parts[0] = #5) then
+    begin
+      if Parts[2] <> #2 then
+        FImportMap.AddIntegrity(Parts[1], Parts[2], Base);
+    end
+    else if (Length(Parts) = 3) and (Copy(Parts[0], 1, 1) = #4) then
+      FImportMap.AddEntry(Copy(Parts[0], 2, MaxInt), Parts[1], Parts[2], Parts[2] <> #2, Base, True)
+    else if Length(Parts) = 3 then
       FImportMap.AddEntry(Parts[0], Parts[1], Parts[2], Parts[2] <> #2, Base);
   end;
 end;
 
+function TContextModules.IntegrityFor(const Url: string): string;
+begin
+  Result := FImportMap.IntegrityFor(Url);
+end;
+
+function TContextModules.NonceOf(const Key: string): string;
+begin
+  if FNonces.Count = 0 then
+    Exit('');
+  Result := FNonces.Values[Key];
+end;
+
+function TContextModules.BaseOf(const Key: string): string;
+var
+  Index: Integer;
+begin
+  Result := Key;
+  if Pos('#module', Key) = 0 then
+    Exit;
+  Index := FInlineBases.IndexOfName(Key);
+  if Index >= 0 then
+    Result := FInlineBases.ValueFromIndex[Index];
+end;
+
+procedure TContextModules.AddMeta(const Key: string; Meta: TJsObject);
+var
+  Realm: TJsRealm;
+begin
+  if BaseOf(Key) = Key then
+    Exit;
+  Realm := FContext.Engine.Realm;
+  Meta.DefineData(Realm, Realm.Intern('url'), Realm.NewString(BaseOf(Key)));
+end;
+
 function TContextModules.Resolve(const Specifier, ReferrerKey: string; out Key: string): Boolean;
+begin
+  Result := ResolveKey(Specifier, ReferrerKey, Key);
+  if Result and (NonceOf(ReferrerKey) <> '') and (FNonces.IndexOfName(Key) < 0) then
+    FNonces.Add(Key + #1 + NonceOf(ReferrerKey));
+  if Result and (ReferrerKey <> '') and (FImporters.IndexOfName(Key) < 0) then
+  begin
+    FImporters.Add(Key + #1 + BaseOf(ReferrerKey));
+    if FPolicies.IndexOfName(ReferrerKey) >= 0 then
+      FPolicies.Add(Key + #1 + FPolicies.Values[ReferrerKey]);
+  end;
+end;
+
+function TContextModules.ResolveKey(const Specifier, ReferrerKey: string; out Key: string): Boolean;
 var
   Base, Target: TUrlRecord;
   Referrer: string;
 begin
   Key := '';
-  if (ReferrerKey = '') or not ParseUrl(ReferrerKey, Base) then
+  { An inline module resolves against its base URL, also for the map's
+    scopes. }
+  Referrer := BaseOf(ReferrerKey);
+  if (Referrer = '') or not ParseUrl(Referrer, Base) then
+  begin
     Base := TDocumentLoader(FLoader).BaseUrl;
+    Referrer := SerializeUrl(Base);
+  end;
   if not FImportMap.IsEmpty then
   begin
-    { An inline module is the document's for the map's scopes. }
-    Referrer := ReferrerKey;
-    if Pos('#module', Referrer) > 0 then
-      Referrer := Copy(Referrer, 1, Pos('#module', Referrer) - 1);
-    if Referrer = '' then
-      Referrer := SerializeUrl(TDocumentLoader(FLoader).BaseUrl);
     Result := FImportMap.Resolve(Specifier, Referrer, Base, Key) = ImportResolved;
     Exit;
   end;
   { Without an import map a bare specifier resolves only as a URL. }
   Result := ParseUrlLike(Specifier, Base, Target);
   if Result then
+  begin
     Key := SerializeUrl(Target);
+    FImportMap.NoteResolved(Referrer, Key);
+  end;
 end;
 
 procedure TContextModules.Fetch(Request: TJsModuleFetch);
@@ -813,7 +945,8 @@ begin
   end;
   Pending := TModuleFetchRequest.Create;
   Pending.Request := Request;
-  TDocumentLoader(FLoader).Scripts.FetchScript(Target, True, @FetchDone, Pending);
+  TDocumentLoader(FLoader).Scripts.FetchScript(Target, True, @FetchDone, Pending, NonceOf(Request.Key),
+    FImportMap.IntegrityFor(Request.Key), FImporters.Values[Request.Key], FPolicies.Values[Request.Key]);
 end;
 
 procedure TContextModules.FetchDone(const Source: string; Success: Boolean; Data: TObject);
@@ -830,23 +963,47 @@ begin
     FContext.PerformMicrotaskCheckpoint;
 end;
 
-procedure TContextModules.Run(const Source, Url: string);
+procedure TContextModules.Run(const Source, Url, Nonce: string; Element: TElement);
 var
   Key: string;
+  Evaluation, Started: TJsValue;
+  Handle, StartedHandle: Integer;
 begin
   Key := Url;
   if Key = '' then
   begin
     Inc(FInlineCount);
     Key := TDocumentLoader(FLoader).Document.Url + '#module' + IntToStr(FInlineCount);
+    FInlineBases.Add(Key + #1 + SerializeUrl(TDocumentLoader(FLoader).BaseUrl));
   end;
+  if (Element <> nil) and Element.HasAttributeAtom(Atomize('referrerpolicy')) and (FPolicies.IndexOfName(Key) < 0) then
+    FPolicies.Add(Key + #1 + Element.AttributeValueOf(Atomize('referrerpolicy')));
+  if (Nonce <> '') and (FNonces.IndexOfName(Key) < 0) then
+    FNonces.Add(Key + #1 + Nonce);
   { EnterScript arms the slow script watchdog; LeaveScript runs the
     microtask checkpoint. }
   FContext.EnterScript;
   try
     SetPhaseDetail(Key);
     try
-      FContext.Engine.EvaluateModule(Source, Key);
+      Evaluation := FContext.Engine.StartModule(Source, Key, Started);
+      Handle := FContext.Engine.Protect(Evaluation);
+      StartedHandle := FContext.Engine.Protect(Started);
+      try
+        { The document's load event waits until the graph loaded and the
+          module's evaluation started (not for a top-level await; the
+          platform's natives.moduleScriptSettled ends the delay). }
+        TDocumentLoader(FLoader).DelayLoad;
+        if not FContext.CallPlatform('onModuleScriptSettled', [FContext.WrapNode(Element), Evaluation,
+          JsBoolean(Url <> ''), Started]) then
+        begin
+          TDocumentLoader(FLoader).UndelayLoad;
+          FContext.Console('warn', 'module script events are not available');
+        end;
+      finally
+        FContext.Engine.Unprotect(StartedHandle);
+        FContext.Engine.Unprotect(Handle);
+      end;
     except
       on Error: EJsError do
         FContext.Console('error', 'Uncaught ' + Error.Message);
@@ -901,6 +1058,17 @@ begin
   FLoop := nil;
 end;
 
+function TPageScriptExecutor.ModuleIntegrity(Element: TElement; constref Url: TUrlRecord): string;
+var
+  Index: Integer;
+begin
+  Result := '';
+  for Index := 0 to High(FContexts) do
+    if (FContexts[Index].Context.Document = Element.NodeDocument) and not FContexts[Index].Stopped and
+      (FContexts[Index].Modules <> nil) then
+      Exit(FContexts[Index].Modules.IntegrityFor(SerializeUrl(Url)));
+end;
+
 function TPageScriptExecutor.SupportsModules: Boolean;
 begin
   Result := True;
@@ -921,6 +1089,9 @@ var
   Index: Integer;
   Top: TObject;
 begin
+  { An isolated world lives with its page's world. }
+  if (Context is TBindingContext) and TBindingContext(Context).IsolatedWorld then
+    Context := TBindingContext(Context).PageWorld;
   Top := Context;
   for Index := 0 to High(FContexts) do
     if FContexts[Index].Context = Context then
@@ -1144,7 +1315,7 @@ begin
   begin
     Context.BeginIgnoringDestructiveWrites;
     try
-      Modules.Run(Script.Source, Url);
+      Modules.Run(Script.Source, Url, Script.Element.CryptographicNonce, Script.Element);
     finally
       Context.EndIgnoringDestructiveWrites;
     end;

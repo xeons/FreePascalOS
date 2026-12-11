@@ -59,6 +59,8 @@ uses
   WebView.MouseEvents,
   WebView.FieldEditing,
   WebView.ClipboardEvents,
+  WebView.DragEvents,
+  WebView.Composition,
   Web.Dom.FormControls,
   WebView.KeyNames,
   WebBrowse.Input,
@@ -241,6 +243,187 @@ begin
     Sink.Free;
     Environment.Client.Cookies := nil;
     Jar.Free;
+    Conditions.Free;
+    Environment.Free;
+  end;
+end;
+
+{ Synchronous XMLHttpRequest: send() returns with the response, the
+  nested pump runs neither the page's timer nor another fetch's events
+  meanwhile, a document may not give a synchronous request a response
+  type, and a CORS failure throws a NetworkError. }
+{ A frame's document its parent writes anew after it loaded: an import
+  map and module scripts in the written markup are the document's. }
+procedure CheckOpenedDocumentModules;
+var
+  Environment: TTestEnvironment;
+  Conditions: TFetchConditions;
+  Sink: TNullResourceSink;
+  Navigable: TNavigable;
+  Executor: TPageScriptExecutor;
+  Text: string;
+begin
+  Environment := TTestEnvironment.Create;
+  Conditions := TFetchConditions.Create;
+  Sink := TNullResourceSink.Create;
+  Navigable := TNavigable.Create(Environment.Fetcher, Sink, DefaultLoadingSettings);
+  Executor := TPageScriptExecutor.Create(Navigable);
+  Executor.OnConsoleMessage := @Conditions.ConsoleMessage;
+  Navigable.Executor := Executor;
+  Conditions.Navigable := Navigable;
+  try
+    Environment.Site.AddRoute('s.test/page.html', 200, 'Content-Type: text/html',
+      '<!DOCTYPE html><p id="out">x</p><script>const log = [];' +
+      'window.addEventListener("message", function (e) { log.push(e.data);' +
+      ' if (log.length === 2) document.getElementById("out").textContent = log.join("|") + "|done"; });' +
+      'const frame = document.createElement("iframe"); frame.src = "/blank.html";' +
+      'frame.addEventListener("load", function () { frame.contentDocument.write(' +
+      '''<base href="https://s.test/sub/"><script>window.classic = "c";<\/script><script type="importmap">{"imports": {"lib": "/lib.js"}}<\/script>'' +' +
+      '''<script type="module">import { word } from "lib"; parent.postMessage("static " + word + " " + window.classic, "*");'' +' +
+      '''<\/script><script type="module">import("lib").then(m => parent.postMessage("dynamic " + m.word + " " + import.meta.url + " " + import.meta.resolve("./x.js"), "*"));<\/script>'');' +
+      ' frame.contentDocument.close(); }, { once: true }); document.body.appendChild(frame);</script>');
+    Environment.Site.AddRoute('s.test/blank.html', 200, 'Content-Type: text/html', '<!DOCTYPE html><title>blank</title>');
+    Environment.Site.AddRoute('s.test/lib.js', 200, 'Content-Type: text/javascript', 'export const word = "mapped";');
+    Navigable.NavigateTo('https://s.test/page.html');
+    Environment.RunUntil(@Conditions.Done, 10000);
+    if Navigable.ActiveDocument.GetElementById('out') <> nil then
+      Text := Navigable.ActiveDocument.GetElementById('out').TextContent
+    else
+      Text := '';
+    Check((Pos('static mapped c', Text) > 0) and (Pos('dynamic mapped https://s.test/sub/ https://s.test/sub/x.js', Text) > 0) and (Pos('|done', Text) > 0),
+      'document.open: the written document''s import map and module scripts, inline ones at its base URL (' + Text + ' ' +
+      Trim(Conditions.Console) + ')');
+  finally
+    Navigable.Free;
+    Executor.Free;
+    Sink.Free;
+    Conditions.Free;
+    Environment.Free;
+  end;
+end;
+
+{ Module scripts and import maps: a module served as text/plain fires
+  error; one that throws is reported, then fires load, and the load event
+  waits for it; one whose top-level await never settles fires load and
+  does not hold the document's; an import map's integrity entry blocks a module whose
+  bytes differ; a later map does not change a specifier already resolved. }
+procedure CheckModuleScriptEvents;
+var
+  Environment: TTestEnvironment;
+  Conditions: TFetchConditions;
+  Sink: TNullResourceSink;
+  Navigable: TNavigable;
+  Executor: TPageScriptExecutor;
+  Text: string;
+begin
+  Environment := TTestEnvironment.Create;
+  Conditions := TFetchConditions.Create;
+  Sink := TNullResourceSink.Create;
+  Navigable := TNavigable.Create(Environment.Fetcher, Sink, DefaultLoadingSettings);
+  Executor := TPageScriptExecutor.Create(Navigable);
+  Executor.OnConsoleMessage := @Conditions.ConsoleMessage;
+  Navigable.Executor := Executor;
+  Conditions.Navigable := Navigable;
+  try
+    Environment.Site.AddRoute('s.test/page.html', 200, 'Content-Type: text/html',
+      '<!DOCTYPE html><p id="out">x</p><script>const log = [];' +
+      'window.onerror = function (message) { log.push("onerror"); };' +
+      'window.onload = function () { log.push("window load"); (async function () {' +
+      ' try { await import("bad"); log.push("bad loaded"); } catch (e) { log.push("bad " + e.name); }' +
+      ' const map = document.createElement("script"); map.type = "importmap";' +
+      ' map.textContent = ''{"imports": {"lib": "/other.js"}}''; document.head.appendChild(map);' +
+      ' log.push("lib " + (await import("lib")).word);' +
+      ' document.getElementById("out").textContent = log.join("|") + "|done"; })(); };</script>' +
+      '<script type="importmap">{"imports": {"lib": "/lib.js", "bad": "/bad.js"},' +
+      ' "integrity": {"/bad.js": "sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="}}</script>' +
+      '<script type="module" src="/plain.js" onerror="log.push(''plain error'')" onload="log.push(''plain load'')"></script>' +
+      '<script type="module" src="/throws.js" onerror="log.push(''throws error'')" onload="log.push(''throws load'')">' +
+      '</script><script type="module">import "lib"; log.push("inline");</script>' +
+      '<script type="module" src="/hang.js" onload="log.push(''hang load'')"></script>');
+    Environment.Site.AddRoute('s.test/plain.js', 200, 'Content-Type: text/plain', 'log.push("plain ran");');
+    Environment.Site.AddRoute('s.test/throws.js', 200, 'Content-Type: text/javascript',
+      'import "lib"; log.push("throws ran"); throw new Error("x");');
+    Environment.Site.AddRoute('s.test/lib.js', 200, 'Content-Type: text/javascript', 'export const word = "lib";');
+    Environment.Site.AddRoute('s.test/bad.js', 200, 'Content-Type: text/javascript', 'export const word = "bad";');
+    Environment.Site.AddRoute('s.test/hang.js', 200, 'Content-Type: text/javascript',
+      'log.push("hang ran"); await new Promise(function () {});');
+    Environment.Site.AddRoute('s.test/other.js', 200, 'Content-Type: text/javascript', 'export const word = "other";');
+    Navigable.NavigateTo('https://s.test/page.html');
+    Environment.RunUntil(@Conditions.Done, 10000);
+    if Navigable.ActiveDocument.GetElementById('out') <> nil then
+      Text := Navigable.ActiveDocument.GetElementById('out').TextContent
+    else
+      Text := '';
+    Check((Pos('plain error', Text) > 0) and (Pos('plain ran', Text) = 0) and
+      (Pos('throws ran', Text) > 0) and (Pos('throws ran', Text) < Pos('onerror', Text)) and
+      (Pos('onerror', Text) < Pos('throws load', Text)) and (Pos('inline', Text) > 0) and
+      (Pos('window load|bad TypeError|lib lib|done', Text) > 0) and
+      (Pos('window load', Text) > Pos('throws load', Text)) and (Pos('hang load', Text) > 0) and
+      (Pos('window load', Text) > Pos('hang load', Text)),
+      'module scripts: MIME check, events after the graph ran, import map integrity and resolved set (' + Text +
+      ' ' + Trim(Conditions.Console) + ')');
+  finally
+    Navigable.Free;
+    Executor.Free;
+    Sink.Free;
+    Conditions.Free;
+    Environment.Free;
+  end;
+end;
+
+procedure CheckSynchronousRequests;
+var
+  Environment: TTestEnvironment;
+  Conditions: TFetchConditions;
+  Sink: TNullResourceSink;
+  Navigable: TNavigable;
+  Executor: TPageScriptExecutor;
+  Text: string;
+begin
+  Environment := TTestEnvironment.Create;
+  Conditions := TFetchConditions.Create;
+  Sink := TNullResourceSink.Create;
+  Navigable := TNavigable.Create(Environment.Fetcher, Sink, DefaultLoadingSettings);
+  Executor := TPageScriptExecutor.Create(Navigable);
+  Executor.OnConsoleMessage := @Conditions.ConsoleMessage;
+  Navigable.Executor := Executor;
+  Conditions.Navigable := Navigable;
+  try
+    Environment.Site.AddRoute('s.test/page.html', 200, 'Content-Type: text/html',
+      '<!DOCTYPE html><p id="out">x</p><script>var log = [];' +
+      'setTimeout(function () { log.push("timer"); }, 0);' +
+      'var a = new XMLHttpRequest(); a.open("GET", "/other.txt"); a.onload = function () { log.push("async"); };' +
+      ' a.send();' +
+      'var x = new XMLHttpRequest(); x.onreadystatechange = function () { log.push("rs" + x.readyState); };' +
+      'x.onloadstart = function () { log.push("loadstart"); }; x.onprogress = function () { log.push("progress"); };' +
+      'x.onload = function () { log.push("load"); };' +
+      'x.open("GET", "/data.txt", false); x.send();' +
+      'log.push("sync " + x.status + " " + x.responseText + " " + x.getResponseHeader("x-tag"));' +
+      'x.onreadystatechange = null;' +
+      'x.open("GET", "/data.txt", false); try { x.responseType = "json"; } catch (e) { log.push(e.name); }' +
+      'var y = new XMLHttpRequest(); y.open("GET", "https://other.test/closed.txt", false);' +
+      'try { y.send(); log.push("sent"); } catch (e) { log.push(e.name + " " + y.readyState); }' +
+      'setTimeout(function () { document.getElementById("out").textContent = log.join("|") + "|done"; }, 100);' +
+      '</script>');
+    Environment.Site.AddRoute('s.test/data.txt', 200, 'Content-Type: text/plain|X-Tag: t', 'hello');
+    Environment.Site.AddRoute('s.test/other.txt', 200, 'Content-Type: text/plain', 'other');
+    Environment.Site.AddRoute('other.test/closed.txt', 200, 'Content-Type: text/plain', 'closed');
+    Navigable.NavigateTo('https://s.test/page.html');
+    Check(Environment.RunUntil(@Conditions.Done), 'synchronous XHR: the page finished (' +
+      Trim(Conditions.Console) + ')');
+    if Navigable.ActiveDocument.GetElementById('out') <> nil then
+      Text := Navigable.ActiveDocument.GetElementById('out').TextContent
+    else
+      Text := '';
+    Check(Pos('rs1|rs4|load|sync 200 hello t|InvalidAccessError|NetworkError 4|', Text) = 1,
+      'synchronous XHR: the response at once, only readystatechange 4 and load, errors thrown (' + Text + ')');
+    Check((Pos('|timer|', Text) > 0) and (Pos('|async|', Text) > 0) and
+      (Pos('NetworkError 4|', Text) < Pos('|timer|', Text)),
+      'synchronous XHR: the timer and the other request wait for the script (' + Text + ')');
+  finally
+    Navigable.Free;
+    Executor.Free;
+    Sink.Free;
     Conditions.Free;
     Environment.Free;
   end;
@@ -746,6 +929,137 @@ begin
   end;
 end;
 
+{ Drag and drop through the page (WebView.DragEvents) and composed text
+  (WebView.Composition), as the web view fires them: a drag in with
+  dragenter, dragleave and dragover as the target changes, a drop with
+  its text, address and files; a drag out with dragstart (the page
+  changing the data, or cancelling), drag and dragend; DragEvent and
+  CompositionEvent made by script; compositionstart, compositionupdate,
+  input insertCompositionText with isComposing and compositionend, the
+  composed text in the field and given up again. }
+procedure CheckDragAndComposition;
+var
+  Environment: TTestEnvironment;
+  Conditions: TScriptConditions;
+  Sink: TNullResourceSink;
+  Navigable: TNavigable;
+  Executor: TPageScriptExecutor;
+  Document: TDocument;
+  Context: TScriptContext;
+  Drops: TDropSession;
+  Source: TDragSourceSession;
+  Composition: TFieldComposition;
+  Zone, Field, Link: TElement;
+  Payload, Outgoing: TDragPayload;
+  Accepted, Cancelled, Started: Boolean;
+  Text: string;
+  Start, Finish: Integer;
+begin
+  Environment := TTestEnvironment.Create;
+  Conditions := TScriptConditions.Create;
+  Sink := TNullResourceSink.Create;
+  Navigable := TNavigable.Create(Environment.Fetcher, Sink, DefaultLoadingSettings);
+  Executor := TPageScriptExecutor.Create(Navigable);
+  Executor.OnConsoleMessage := @Conditions.ConsoleMessage;
+  Navigable.Executor := Executor;
+  Conditions.Navigable := Navigable;
+  Drops := TDropSession.Create;
+  Source := TDragSourceSession.Create;
+  Composition := TFieldComposition.Create;
+  try
+    Environment.Site.AddRoute('d.test/page.html', 200, 'Content-Type: text/html',
+      '<!DOCTYPE html><div id=zone>zone</div><input id=f value="ab"><a id=l href="/next">link</a>' +
+      '<p id="out">x</p><script>var log = [];' +
+      '["dragenter", "dragleave", "dragover", "drop", "dragstart", "drag", "dragend"].forEach(function (t) {' +
+      ' document.addEventListener(t, function (e) { var d = e.dataTransfer;' +
+      '  log.push(t + ":" + e.target.id + ":" + (e instanceof DragEvent) + ":" + e.isTrusted + ":" + d.types.join("+") +' +
+      '   ":" + d.getData("text") + ":" + d.files.length + (e.relatedTarget ? ">" + e.relatedTarget.id : ""));' +
+      '  if (t === "dragover" && e.target.id === "zone") e.preventDefault();' +
+      '  if (t === "drop" && e.target.id === "zone") { log.push("file:" + d.files[0].name + ":" + d.files[0].size); e.preventDefault(); }' +
+      '  if (t === "dragstart" && e.target.id === "l") d.setData("text/plain", "changed");' +
+      '  if (t === "dragstart" && e.target.id === "f") e.preventDefault();' +
+      '  if (t === "dragend") log.push("effect:" + d.dropEffect); }); });' +
+      '["compositionstart", "compositionupdate", "compositionend", "input"].forEach(function (t) {' +
+      ' document.addEventListener(t, function (e) { log.push(t + ":" + (e.data === null ? "-" : e.data) + ":" +' +
+      '  (e.isComposing === undefined ? "" : e.isComposing + ":" + e.inputType + ":") + e.target.value); }); });' +
+      'document.getElementById("out").textContent = "timer";</script>');
+    Navigable.NavigateTo('https://d.test/page.html');
+    Check(Environment.RunUntil(@Conditions.TimerRan), 'drag and drop: the page ran');
+    Document := Navigable.ActiveDocument;
+    Context := Executor.ContextOf(Document);
+    Zone := Document.GetElementById('zone');
+    Field := Document.GetElementById('f');
+    Link := Document.GetElementById('l');
+    Payload := LinkDragPayload('https://x.test/a', 'words');
+    SetLength(Payload.Files, 1);
+    Payload.Files[0].Name := 'a.txt';
+    Payload.Files[0].MediaType := 'text/plain';
+    Payload.Files[0].Contents := TBytes.Create(1, 2, 3);
+    Accepted := Drops.Over(Field, Payload, 5, 5);
+    Check(not Accepted, 'drag and drop: an uncancelled dragover leaves the drop to the view');
+    Accepted := Drops.Over(Zone, Payload, 6, 6);
+    Cancelled := Drops.Drop(Zone, Payload, 6, 6);
+    Check(Accepted and Cancelled and (Drops.Target = nil),
+      'drag and drop: a cancelled dragover and drop are the page''s');
+    Drops.Over(Field, Payload, 5, 5);
+    Drops.Leave;
+    Text := Context.Engine.ToText(Context.Engine.Evaluate('log.join(" ")'));
+    Check(Text = 'dragenter:f:true:true:text/plain+text/uri-list::0 dragover:f:true:true:text/plain+text/uri-list::0 ' +
+      'dragenter:zone:true:true:text/plain+text/uri-list::0>f dragleave:f:true:true:text/plain+text/uri-list::0>zone ' +
+      'dragover:zone:true:true:text/plain+text/uri-list::0 drop:zone:true:true:text/plain+text/uri-list:words:1 ' +
+      'file:a.txt:3 dragenter:f:true:true:text/plain+text/uri-list::0 dragover:f:true:true:text/plain+text/uri-list::0 ' +
+      'dragleave:f:true:true:::0',
+      'drag and drop: dragenter, dragleave, dragover and drop with protected data, the drop''s text and files (' +
+      Text + ')');
+    Context.Engine.Evaluate('log = [];');
+    Started := Source.Start(Link, LinkDragPayload('https://d.test/next', ''), 1, 1, Outgoing);
+    Check(Started and Source.Active and (Outgoing.Text = 'changed') and (Outgoing.Url = 'https://d.test/next'),
+      'drag and drop: dragstart lets the page change the dragged text (' + Outgoing.Text + ', ' + Outgoing.Url + ')');
+    Source.Moved(2, 2);
+    Source.Finish('copy');
+    Payload := Default(TDragPayload);
+    Payload.Text := 'ab';
+    Started := Source.Start(Field, Payload, 1, 1, Outgoing);
+    Check(not Started and not Source.Active, 'drag and drop: a cancelled dragstart starts no drag');
+    Text := Context.Engine.ToText(Context.Engine.Evaluate('log.join(" ")'));
+    Check(Text = 'dragstart:l:true:true:text/plain+text/uri-list:https://d.test/next:0 ' +
+      'drag:l:true:true:text/plain+text/uri-list::0 dragend:l:true:true:text/plain+text/uri-list::0 effect:copy ' +
+      'dragstart:f:true:true:text/plain:ab:0',
+      'drag and drop: dragstart, drag and dragend at the source (' + Text + ')');
+    Text := Context.Engine.ToText(Context.Engine.Evaluate('(function () { var d = new DataTransfer();' +
+      ' d.setData("text", "t"); var e = new DragEvent("drop", { dataTransfer: d, clientX: 3, bubbles: true });' +
+      ' var c = new CompositionEvent("compositionupdate", { data: "x" });' +
+      ' return [e.dataTransfer === d, e.clientX, e instanceof MouseEvent, new DragEvent("drag").dataTransfer,' +
+      ' c.data, c instanceof UIEvent, d.files.length].join(); })()'));
+    Check(Text = 'true,3,true,,x,true,0', 'drag and drop: DragEvent and CompositionEvent made by script (' + Text + ')');
+    Context.Engine.Evaluate('log = []; f.setSelectionRange(1, 1);');
+    Composition.Update(Field, 'k');
+    Composition.Update(Field, 'ka');
+    Check(Composition.Range(Field, Start, Finish) and (Start = 1) and (Finish = 3) and
+      (TextControlValue(Field) = 'akab'), 'composition: the composed text in the field (' + TextControlValue(Field) + ')');
+    Composition.Commit('K');
+    Composition.Update(Field, 'z');
+    Composition.Cancel;
+    Text := Context.Engine.ToText(Context.Engine.Evaluate('log.join(" ")'));
+    Check((Text = 'compositionstart::ab compositionupdate:k:ab input:k:true:insertCompositionText:akb ' +
+      'compositionupdate:ka:akb input:ka:true:insertCompositionText:akab compositionupdate:K:akab ' +
+      'input:K:true:insertCompositionText:aKb compositionend:K:aKb compositionstart::aKb compositionupdate:z:aKb ' +
+      'input:z:true:insertCompositionText:aKzb compositionupdate::aKzb input::true:deleteCompositionText:aKb ' +
+      'compositionend::aKb') and not Composition.Active,
+      'composition: compositionstart, compositionupdate, input with isComposing, compositionend; a cancel takes ' +
+      'the text out (' + Text + ')');
+  finally
+    Composition.Free;
+    Source.Free;
+    Drops.Free;
+    Navigable.Free;
+    Executor.Free;
+    Sink.Free;
+    Conditions.Free;
+    Environment.Free;
+  end;
+end;
+
 { Access keys: accessKeyLabel ("Alt+Shift+" and the first one-letter or
   one-digit token), and Alt+Shift with the key clicking the element as
   the web view does (webbrowse's TPageInput). }
@@ -802,11 +1116,15 @@ procedure RunScriptingTests;
 begin
   CheckAccessKeys;
   CheckClipboardEvents;
+  CheckDragAndComposition;
   CheckPointerEvents;
   CheckEventSource;
   CheckDetachedImages;
   CheckScriptedPage;
   CheckScriptFetches;
+  CheckSynchronousRequests;
+  CheckOpenedDocumentModules;
+  CheckModuleScriptEvents;
   CheckScriptInsertedAsync;
   CheckWrittenScripts;
   CheckImportMaps;

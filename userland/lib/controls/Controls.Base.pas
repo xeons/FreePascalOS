@@ -373,6 +373,7 @@ type
     procedure SetParent(Value: TControl);
     procedure AttachToHost(NewHost: TControlHost);
     procedure DetachFromHost;
+    procedure TellWindowChanged;
     function GetChildIndex: LongInt;
     procedure SetChildIndex(Value: LongInt);
     function GetClickCount: LongInt;
@@ -405,6 +406,11 @@ type
       again). }
     procedure VisibleChanged; virtual;
     procedure ParentChanged; virtual;
+    { It (with its parent or an ancestor) moved into another window:
+      told to it and to each of its children, after the move. What a
+      control keeps of its window (a caret, a size it sent somewhere)
+      is to be set up again. The default does nothing. }
+    procedure WindowChanged; virtual;
     procedure LooksChanged; virtual;
     { RightToLeft or ScrollBarOnLeft changed: the default paints and
       lays it out again. }
@@ -1843,6 +1849,19 @@ procedure TControl.ParentChanged;
 begin
 end;
 
+procedure TControl.WindowChanged;
+begin
+end;
+
+procedure TControl.TellWindowChanged;
+var
+  Index: LongInt;
+begin
+  WindowChanged;
+  for Index := 0 to FChildren.Count - 1 do
+    TControl(FChildren[Index]).TellWindowChanged;
+end;
+
 procedure TControl.LooksChanged;
 begin
   Invalidate;
@@ -1977,6 +1996,7 @@ end;
 procedure TControl.SetParent(Value: TControl);
 var
   Ancestor: TControl;
+  OldHost: TControlHost;
 begin
   if (Value = FParent) or FDestroying then
     Exit;
@@ -1998,6 +2018,7 @@ begin
       FParent.ChildRemoved(Self);
     FParent.RequestLayout;
   end;
+  OldHost := FHost;
   DetachFromHost;
   FParent := Value;
   FPixelBounds := MakeRectangle(0, 0, 0, 0);
@@ -2009,6 +2030,8 @@ begin
     RequestLayout;
   end;
   ParentChanged;
+  if (OldHost <> nil) and (FHost <> nil) and (OldHost <> FHost) then
+    TellWindowChanged;
   if Assigned(FOnParentChanged) then
     FOnParentChanged(Self);
 end;

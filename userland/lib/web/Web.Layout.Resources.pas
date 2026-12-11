@@ -226,6 +226,11 @@ type
     { What an element draws itself changed (its media controls): its
       box is painted again, nothing laid out. }
     procedure ElementPaintChanged(Element: TElement);
+    { Animated images (elements' and url() ones) show the frame due at
+      Now (Web.Paint.AnimatedImages); listeners hear rcImagePixels when
+      any changed. NextDue is lowered to the milliseconds until the
+      next frame of one still playing. }
+    procedure AdvanceImageAnimations(Now: QWord; ReducedMotion: Boolean; var NextDue: Int64);
     { Forget what belongs to an element that left the document. }
     procedure ElementRemoved(Element: TElement);
     property Document: TDocument read FDocument;
@@ -272,7 +277,8 @@ procedure ForgetElementImageProvider(Provider: TElementImageProvider);
 implementation
 
 uses
-  Web.Style.DocumentSheets;
+  Web.Style.DocumentSheets,
+  Web.Paint.AnimatedImages;
 
 var
   AllResources: array of TDocumentResources;
@@ -871,6 +877,23 @@ end;
 procedure TDocumentResources.ElementPaintChanged(Element: TElement);
 begin
   NotifyElementImage(Element, True);
+end;
+
+procedure TDocumentResources.AdvanceImageAnimations(Now: QWord; ReducedMotion: Boolean; var NextDue: Int64);
+var
+  Index: Integer;
+  Changed: Boolean;
+begin
+  Changed := False;
+  for Index := 0 to High(FElementImages) do
+    if AdvanceAnimatedImage(FElementImages[Index].Image, Now, ReducedMotion, NextDue) then
+      Changed := True;
+  for Index := 0 to High(FUrlImages) do
+    if (FUrlImages[Index].Image <> nil) and
+      AdvanceAnimatedImage(FUrlImages[Index].Image, Now, ReducedMotion, NextDue) then
+      Changed := True;
+  if Changed then
+    Notify(rcImagePixels);
 end;
 
 procedure TDocumentResources.ElementRemoved(Element: TElement);
