@@ -2453,7 +2453,12 @@ Script bindings (`Web.Bindings*`, `Web.Script*`):
       dialog)
 - [ ] CNN's consent dialog: its dim overlay stopped partway down the
       viewport (not reproduced with a page of its own; check on cnn.com in
-      QEMU now that the page underneath no longer scrolls)
+      QEMU now that the page underneath no longer scrolls). Not checkable
+      yet (2026-12-11, KVM, qemu-browser-smoke.py cnn): with 2 GB the
+      content process ran out of its 510 MiB (script heap 353 MiB; the
+      last allocation a FillShape in painting), and with MEMORY=3G the
+      out-of-memory handler ended the browser process itself at 2614 MiB
+      resident and committed, which needs looking at first
 - [x] Typed arrays: TextEncoder.encode gives a Uint8Array (checked in the
       browser)
 - [x] Platform scripts (built-in JavaScript over natives): Performance,
@@ -3030,7 +3035,11 @@ Script bindings (`Web.Bindings*`, `Web.Script*`):
 - [ ] Fast wheel on Wikipedia reported "Access violation" in QEMU: not
       reproduced (KVM and TCG wheel storms with resizes, scroll-bar drags,
       PageDown/End, hovering; host loops); webcontent prints
-      "webcontent: input failed: ..." with a back trace to look for
+      "webcontent: input failed: ..." with a back trace to look for.
+      Tried again 2026-12-11: webbrowse wheel storms during the load
+      (lazy images, --every-frame, a resize after), with hover moves at a
+      small viewport, and the KVM smoke run (wheel, hover, drag, clicks):
+      no fault
 - [x] Named access on the Window object (an element's id as a global;
       embed, form, img and object by name, collections for several),
       the document's (HTMLDocument's named getter, a name map in the DOM)
