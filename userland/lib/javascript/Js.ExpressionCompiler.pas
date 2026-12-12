@@ -280,8 +280,13 @@ begin
         Expression(Node, -1)
       else if NeedsTdzCheck(Node.Variable, Node) then
         LoadVariable(Node.Variable, Node.Text, -1, Node);
-    nkNumber, nkString, nkNull, nkTrue, nkFalse, nkThis, nkFunction:
+    nkNumber, nkString, nkNull, nkTrue, nkFalse, nkFunction:
       ;
+    nkThis:
+      { A derived constructor's this may still be unbound: read it. }
+      if (Node.Variable <> nil) and (Node.Variable.Scope.Func <> nil) and
+        (Node.Variable.Scope.Func.Kind = fkDerivedConstructor) then
+        Expression(Node, -1);
     nkSequence:
       CompileSequence(Node, -1);
   else

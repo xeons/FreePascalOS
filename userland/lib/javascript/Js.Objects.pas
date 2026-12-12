@@ -235,6 +235,10 @@ type
     { Defines a data property with the attributes; for building objects
       (no checks that could fail on a fresh extensible object). }
     procedure DefineData(R: TJsRealm; Key, Value: TJsValue; PropertyFlags: Byte = PropertyDefault);
+    { A private element (Key a private name, not there yet): an entry of
+      the object itself whatever its kind, which no trap, extensibility
+      or exotic behaviour has a say in. }
+    procedure AddPrivateElement(R: TJsRealm; Key: TJsValue; PropertyFlags: Byte; Value: TJsValue);
     procedure DefineAccessor(R: TJsRealm; Key, Getter, Setter: TJsValue; PropertyFlags: Byte);
     { CreateDataProperty: false when refused or thrown (see R.HasException). }
     function CreateDataProperty(R: TJsRealm; Key, Value: TJsValue): Boolean;
@@ -1509,6 +1513,12 @@ begin
     AddNamed(R, Key, PropertyFlags, Value)
   else
     OrdinaryDefine(R, Key, DataDescriptor(Value, PropertyFlags), False);
+end;
+
+procedure TJsObject.AddPrivateElement(R: TJsRealm; Key: TJsValue; PropertyFlags: Byte; Value: TJsValue);
+begin
+  PrepareKey(R, Key);
+  AddNamed(R, Key, PropertyFlags, Value);
 end;
 
 procedure TJsObject.DefineAccessor(R: TJsRealm; Key, Getter, Setter: TJsValue; PropertyFlags: Byte);

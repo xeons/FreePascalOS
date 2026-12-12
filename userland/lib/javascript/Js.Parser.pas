@@ -2959,6 +2959,9 @@ begin
   end;
 end;
 
+const
+  RelationalPrecedence = 8;
+
 function BinaryPrecedence(Kind: TJsTokenKind; NoIn: Boolean): Integer;
 begin
   case Kind of
@@ -2996,7 +2999,8 @@ begin
   Next;
   Result := NewNodeAt(nkPrivateIn, StartToken);
   Result.A := NewIdentifier(PrivateName, StartToken);
-  Result.B := ParseBinary(9, NoIn);
+  { RelationalExpression : PrivateIdentifier in ShiftExpression }
+  Result.B := ParseBinary(RelationalPrecedence, NoIn);
 end;
 
 function TJsParser.ParseBinary(MinimumPrecedence: Integer; NoIn: Boolean): TJsNode;
@@ -3007,7 +3011,9 @@ var
   StartToken: TJsSourceMark;
 begin
   StartToken := CurrentMark;
-  if (FToken.Kind = tkPrivateName) and (PeekToken.Kind = tkIn) then
+  { #name in ...: where a relational expression may start. }
+  if (FToken.Kind = tkPrivateName) and not NoIn and (MinimumPrecedence < RelationalPrecedence) and
+    (PeekToken.Kind = tkIn) then
     Result := ParsePrivateIn(NoIn)
   else
     Result := ParseUnary;

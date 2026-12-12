@@ -2087,25 +2087,39 @@ begin
   end;
   if FindPrivate(Target, Name, Holder, Slot, Flags) then
   begin
+    { The getter and the setter of one name come one by one; a half
+      already there is a second initialisation. }
     if IsAccessor and ((Flags and PropertyAccessor) <> 0) then
     begin
       Pair := TJsAccessorPair(JsAsCell(Holder.GetSlot(Slot)));
-      if Getter <> JsUndefined then
-        Pair.Getter := Getter;
-      if Setter <> JsUndefined then
-        Pair.Setter := Setter;
-      Exit(True);
+      if ((Getter = JsUndefined) or (Pair.Getter = JsUndefined)) and
+        ((Setter = JsUndefined) or (Pair.Setter = JsUndefined)) then
+      begin
+        if Getter <> JsUndefined then
+          Pair.Getter := Getter;
+        if Setter <> JsUndefined then
+          Pair.Setter := Setter;
+        Exit(True);
+      end;
     end;
     ThrowTypeError('Cannot initialize ' + PrivateDescription(Self, Name) + ' twice on the same object');
     Exit;
   end;
+  { Added to the object itself, whatever it is (a proxy's traps are
+    not asked, a frozen object takes it). }
   Holder := JsAsObject(Target);
   if IsAccessor then
-    Holder.DefineAccessor(Self, Name, Getter, Setter, 0)
+  begin
+    Pair := TJsAccessorPair.Create;
+    Heap.Register(Pair, ckAccessor);
+    Pair.Getter := Getter;
+    Pair.Setter := Setter;
+    Holder.AddPrivateElement(Self, Name, PropertyAccessor, JsCellValue(JsObjectBase, Pair));
+  end
   else if Writable then
-    Holder.DefineData(Self, Name, Value, PropertyWritable)
+    Holder.AddPrivateElement(Self, Name, PropertyWritable, Value)
   else
-    Holder.DefineData(Self, Name, Value, 0);
+    Holder.AddPrivateElement(Self, Name, 0, Value);
   Result := True;
 end;
 

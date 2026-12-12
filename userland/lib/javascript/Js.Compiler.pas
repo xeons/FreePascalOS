@@ -403,6 +403,10 @@ begin
     StoreVariable(FInfo.SelfVariable, FInfo.SelfVariable.Name, Value, True);
   end;
   ReleaseTo(Mark);
+  { A base class's fields are there before its parameters are bound
+    ([[Construct]] initialises them before the body is entered). }
+  if FInfo.Kind = fkClassConstructor then
+    Emit(opRunClassFields, -1, -2);
   { Parameters with defaults or patterns. }
   for Index := 0 to FInfo.ParameterCount - 1 do
   begin
@@ -420,8 +424,6 @@ begin
   if FInfo.BodyScope <> nil then
     EnterFunctionBody;
   HoistFunctions(FInfo.Body, FInfo.BodyCount);
-  if FInfo.Kind = fkClassConstructor then
-    Emit(opRunClassFields, -1, -2);
   if FInfo.IsGenerator then
     Emit(opInitialYield);
 end;
