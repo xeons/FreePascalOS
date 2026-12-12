@@ -78,6 +78,8 @@ const
     'select[multiple] optgroup, select[size] optgroup { display: block; font-weight: bold; }'#10 +
     'select[multiple] optgroup > option, select[size] optgroup > option { font-weight: normal;'#10 +
     '  padding-inline-start: 20px; }'#10 +
+    'select[multiple] option:checked, select[size] option:checked { background-color: SelectedItem;'#10 +
+    '  color: SelectedItemText; }'#10 +
     'fieldset { min-inline-size: auto; }'#10 +
     'summary { cursor: default; }'#10 +
     'img { overflow: clip; }'#10 +
