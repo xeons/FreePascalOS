@@ -116,7 +116,8 @@ type
     nkCase,            { A test (nil: default), List: statements }
     nkLabeled,         { Text: label, A: statement }
     nkDebugger,
-    nkFunctionDeclaration, { Func }
+    nkFunctionDeclaration, { Func; A: the binding identifier; B: a sloppy block
+                           function's reference to the var it also sets (Annex B) }
     nkClassDeclaration,    { as nkClass }
     nkWith,            { A object, B body }
     nkImport,          { unused: imports are entries of the module syntax }
@@ -179,6 +180,10 @@ type
       object or a binding of the global lexical environment, by name. }
     IsGlobal: Boolean;
     function IsLexical: Boolean;
+    { A block's binding a var of the same name may not pass: lexical
+      declarations, block functions and a catch clause's destructured
+      parameters (a plain catch parameter lets vars through, B.3.4). }
+    function BlocksVar: Boolean;
   end;
 
   TJsScopeKind = (skScript, skFunction, skBlock, skCatch, skClass, skFor, skSwitch, skEval, skModule);
@@ -231,6 +236,14 @@ type
     Snapshot: TObject;
     { The variables not declared yet (nil: all are). }
     Backing: TJsScopeBacking;
+    { A block-like scope: the names of the var declarations inside it
+      (hoisted past it), which its lexical declarations may not take. }
+    HoistedVarNames: array of UnicodeString;
+    { A function, script or eval scope: its sloppy block functions
+      (nkFunctionDeclaration, Scope: the block declaring it), which
+      may also be vars of the function (Annex B.3.2), decided once the
+      whole body is parsed (Js.Declarations). }
+    BlockFunctions: array of TJsNode;
   private
     { Name lookup for a scope with many variables (a bundle's top level
       holds thousands): open addressing, slot = variable index + 1 (0:
@@ -516,6 +529,12 @@ end;
 function TJsVariable.IsLexical: Boolean;
 begin
   Result := DeclarationIsLexical(Kind);
+end;
+
+function TJsVariable.BlocksVar: Boolean;
+begin
+  Result := DeclarationIsLexical(Kind) or
+    ((Kind = dkFunction) and not (Scope.Kind in [skScript, skFunction, skEval, skModule]));
 end;
 
 function TJsScope.HasEnvironment: Boolean;

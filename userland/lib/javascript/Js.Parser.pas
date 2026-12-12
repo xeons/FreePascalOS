@@ -50,7 +50,8 @@ uses
   SysUtils,
   Js.Lexer,
   Js.Ast,
-  Js.LazyBodies;
+  Js.LazyBodies,
+  Js.Declarations;
 
 const
   MaximumDepth = 400;
@@ -105,6 +106,9 @@ type
     FSwitchDepth: Integer;
     { Parsing a module (import.meta allowed throughout). }
     ModuleGoal: Boolean;
+    { The statement about to be parsed is the body of a loop, an if or a
+      with: not a labelled function (taken by ParseStatementAtDepth). }
+    FSubstatement: Boolean;
     procedure Fail(const Text: string);
     { The early errors of a regular expression literal: its flags and
       its pattern. }
@@ -156,6 +160,12 @@ type
     function ParseStatement: TJsNode;
     function ParseStatementAtDepth: TJsNode;
     function ParseBlock(NewScope: Boolean = True): TJsNode;
+    { The body of a loop or a with statement: no declaration, no
+      labelled function. }
+    function ParseSubstatement: TJsNode;
+    { A clause of an if statement: a substatement, or in sloppy code a
+      plain function declaration, as if in a block of its own (B.3.3). }
+    function ParseIfClause: TJsNode;
     function ParseVariableStatement(Kind: TJsDeclarationKind; InFor: Boolean): TJsNode;
     function ParseIf: TJsNode;
     function ParseFor: TJsNode;
@@ -167,8 +177,8 @@ type
     function ParseTry: TJsNode;
     function ParseSwitch: TJsNode;
     function ParseWith: TJsNode;
-    function ParseLabeledOrExpression: TJsNode;
-    function ParseLabeledStatement: TJsNode;
+    function ParseLabeledOrExpression(Substatement: Boolean): TJsNode;
+    function ParseLabeledStatement(Substatement: Boolean): TJsNode;
     function ParseFunctionDeclaration(IsAsync: Boolean; DefaultExport: Boolean = False): TJsNode;
     function ParseClassDeclaration: TJsNode;
     function IsLetDeclaration: Boolean;
@@ -537,14 +547,19 @@ begin
     while Walk <> Walk.FunctionScope do
     begin
       Existing := Walk.Find(Name);
-      if (Existing <> nil) and Existing.IsLexical then
+      if (Existing <> nil) and Existing.BlocksVar then
         FailRedeclared(Token, Name);
+      NoteHoistedVar(Walk, Name);
       Walk := Walk.Parent;
     end;
     Target := FScope.FunctionScope;
   end
   else
+  begin
     Target := FScope;
+    if (Kind in [dkLet, dkConst, dkClass]) and ClashesWithLexical(Target, Name) then
+      FailRedeclared(Token, Name);
+  end;
   Existing := Target.Find(Name);
   if Existing <> nil then
   begin
@@ -704,6 +719,7 @@ begin
   end;
   if Goal = pgModule then
     FinishModuleExports;
+  DeclareBlockFunctionVars(FScope, FArena);
   PopScope;
 end;
 
@@ -1276,7 +1292,11 @@ begin
 end;
 
 function TJsParser.ParseStatementAtDepth: TJsNode;
+var
+  Substatement: Boolean;
 begin
+  Substatement := FSubstatement;
+  FSubstatement := False;
   case FToken.Kind of
     tkLeftBrace: Result := ParseBlock;
     tkSemicolon:
@@ -1306,7 +1326,9 @@ begin
       begin
         if FStrict then
           Fail('In strict mode code, functions can only be declared at top level or inside a block');
-        Result := ParseFunctionDeclaration(False);
+        Fail('In non-strict mode code, functions can only be declared at top level, inside a block, ' +
+          'or as the body of an if statement');
+        Result := nil;
       end;
     tkClass, tkConst:
       begin
@@ -1316,8 +1338,26 @@ begin
   else
     if IsLetDeclaration and (PeekToken.Kind = tkLeftBracket) then
       Fail('Lexical declaration cannot appear in a single-statement context');
-    Result := ParseLabeledOrExpression;
+    Result := ParseLabeledOrExpression(Substatement);
   end;
+end;
+
+function TJsParser.ParseSubstatement: TJsNode;
+begin
+  FSubstatement := True;
+  Result := ParseStatement;
+end;
+
+function TJsParser.ParseIfClause: TJsNode;
+begin
+  if (FToken.Kind <> tkFunction) or FStrict then
+    Exit(ParseSubstatement);
+  if PeekToken.Kind = tkStar then
+    Fail('Generators can only be declared at the top level or inside a block');
+  Result := NewNode(nkBlock);
+  Result.Scope := PushScope(skBlock);
+  Result.Add(ParseFunctionDeclaration(False));
+  PopScope;
 end;
 
 function TJsParser.ParseBlock(NewScope: Boolean): TJsNode;
@@ -1372,9 +1412,9 @@ begin
   Expect(tkLeftParen);
   Result.A := ParseExpression;
   Expect(tkRightParen);
-  Result.B := ParseStatement;
+  Result.B := ParseIfClause;
   if Accept(tkElse) then
-    Result.C := ParseStatement;
+    Result.C := ParseIfClause;
 end;
 
 function TJsParser.ParseWhile: TJsNode;
@@ -1385,7 +1425,7 @@ begin
   Result.A := ParseExpression;
   Expect(tkRightParen);
   Inc(FLoopDepth);
-  Result.D := ParseStatement;
+  Result.D := ParseSubstatement;
   Dec(FLoopDepth);
 end;
 
@@ -1394,7 +1434,7 @@ begin
   Result := NewNode(nkDoWhile);
   Next;
   Inc(FLoopDepth);
-  Result.D := ParseStatement;
+  Result.D := ParseSubstatement;
   Dec(FLoopDepth);
   Expect(tkWhile);
   Expect(tkLeftParen);
@@ -1479,7 +1519,7 @@ begin
   end;
   Result.Scope := Scope;
   Inc(FLoopDepth);
-  Result.D := ParseStatement;
+  Result.D := ParseSubstatement;
   Dec(FLoopDepth);
   PopScope;
 end;
@@ -1541,7 +1581,12 @@ begin
     Result.Scope := PushScope(skCatch);
     if Accept(tkLeftParen) then
     begin
-      Result.B := ParseBindingTarget(dkCatch);
+      { A destructured parameter's names are lexical: they clash with
+        vars and with each other (B.3.4 spares only a plain one). }
+      if FToken.Kind in [tkLeftBracket, tkLeftBrace] then
+        Result.B := ParseBindingTarget(dkLet)
+      else
+        Result.B := ParseBindingTarget(dkCatch);
       Expect(tkRightParen);
     end;
     Result.C := ParseBlock;
@@ -1605,17 +1650,24 @@ begin
   Result.Scope := PushScope(skBlock);
   Result.Scope.WithVariable := Result.Scope.Declare('%with', dkImplicit, 0);
   Result.Scope.WithVariable.Captured := True;
-  Result.B := ParseStatement;
+  Result.B := ParseSubstatement;
   PopScope;
 end;
 
-function TJsParser.ParseLabeledOrExpression: TJsNode;
+function TJsParser.ParseLabeledOrExpression(Substatement: Boolean): TJsNode;
 var
-  StartToken: TJsToken;
+  StartToken, Peeked: TJsToken;
   Expression: TJsNode;
 begin
   if (FToken.Kind = tkIdentifier) and (PeekToken.Kind = tkColon) and IsIdentifierToken then
-    Exit(ParseLabeledStatement);
+    Exit(ParseLabeledStatement(Substatement));
+  if IsContextual(jwAsync) then
+  begin
+    { An expression statement does not start with async function. }
+    Peeked := PeekToken;
+    if (Peeked.Kind = tkFunction) and not Peeked.NewlineBefore then
+      Fail('Async functions can only be declared at the top level or inside a block');
+  end;
   StartToken := FToken;
   Expression := ParseExpression;
   Result := NewNodeAt(nkExpressionStatement, StartToken);
@@ -1624,7 +1676,7 @@ begin
 end;
 
 { label: statement (the current token is the label). }
-function TJsParser.ParseLabeledStatement: TJsNode;
+function TJsParser.ParseLabeledStatement(Substatement: Boolean): TJsNode;
 begin
   Result := NewNode(nkLabeled);
   Result.Text := FLexer.Names[FToken.Name];
@@ -1638,12 +1690,17 @@ begin
   begin
     if FStrict then
       Fail('In strict mode code, functions can only be declared at top level or inside a block');
+    { Not the body of a loop or an if (IsLabelledFunction), and only a
+      plain function. }
+    if Substatement or (PeekToken.Kind = tkStar) then
+      Fail('Labelled function declarations are only allowed as statements');
     Result.A := ParseFunctionDeclaration(False);
   end
   else
   begin
     { A labelled statement that is not a loop still takes break. }
     Inc(FSwitchDepth);
+    FSubstatement := Substatement;
     Result.A := ParseStatement;
     Dec(FSwitchDepth);
   end;
@@ -1657,9 +1714,8 @@ var
   Name, BindingName: UnicodeString;
   Variable: TJsVariable;
   Kind: TJsDeclarationKind;
-  Outer, AnnexScope: TJsScope;
+  Outer: TJsScope;
   Existing: TJsVariable;
-  Blocked: Boolean;
 begin
   StartToken := FToken;
   Expect(tkFunction);
@@ -1688,6 +1744,8 @@ begin
     if (Existing <> nil) and (FStrict or (Existing.Kind <> dkFunction) or not Existing.IsPlainBlockFunction or
       IsAsync or IsGenerator) then
       FailRedeclared(NameToken, Name);
+    if ClashesWithLexical(FScope, Name) then
+      FailRedeclared(NameToken, Name);
     if Existing <> nil then
       Variable := Existing
     else
@@ -1696,32 +1754,13 @@ begin
       Variable.IsPlainBlockFunction := not IsAsync and not IsGenerator;
     end;
     Variable.Kind := dkFunction;
+    { Annex B: perhaps a var of the function too, decided at its end. }
     if not FStrict and not IsAsync and not IsGenerator then
     begin
-      { Annex B: also a var of the function, when that does not clash
-        with a lexical binding on the way. }
-      Blocked := False;
-      Outer := FScope.Parent;
-      while Outer <> FScope.FunctionScope do
-      begin
-        Existing := Outer.Find(Name);
-        if (Existing <> nil) and Existing.IsLexical then
-          Blocked := True;
-        Outer := Outer.Parent;
-      end;
-      AnnexScope := FScope.FunctionScope;
-      Existing := AnnexScope.Find(Name);
-      if (Existing <> nil) and Existing.IsLexical then
-        Blocked := True;
-      if not Blocked then
-      begin
-        if Existing = nil then
-        begin
-          Existing := AnnexScope.Declare(Name, dkVar, NameToken.Start);
-          Existing.IsAnnexB := True;
-        end;
-        Result.Name := Name;
-      end;
+      Result.Scope := FScope;
+      Outer := FScope.FunctionScope;
+      SetLength(Outer.BlockFunctions, Length(Outer.BlockFunctions) + 1);
+      Outer.BlockFunctions[High(Outer.BlockFunctions)] := Result;
     end;
   end
   else
@@ -1793,6 +1832,7 @@ begin
   ParseParameters(Result);
   ParseFunctionBody(Result);
   Result.SourceFinish := FPreviousFinish;
+  DeclareBlockFunctionVars(FScope, FArena);
   PopScope;
   FFunction := SavedFunction;
   if Result.UsesPrivateNames and (FFunction <> nil) then
@@ -1961,6 +2001,7 @@ begin
     Inc(Info.ParameterCount);
   end;
   ParseArrowBody(Info);
+  DeclareBlockFunctionVars(FScope, FArena);
   PopScope;
   FFunction := SavedFunction;
   if Info.UsesPrivateNames and (FFunction <> nil) then

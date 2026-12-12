@@ -746,19 +746,15 @@ end;
 
 procedure TJsStatementCompiler.CompileFunctionDeclaration(Node: TJsNode);
 var
-  Variable: TJsVariable;
   Mark, Value: Integer;
 begin
   { Made when the scope was entered; a sloppy block function also sets
-    the function's var of that name here (Annex B). }
-  if Node.Name = '' then
-    Exit;
-  Variable := FScope.FunctionScope.Find(Node.Name);
-  if (Variable = nil) or (Variable = Node.A.Variable) then
+    the function's var of that name here (Annex B, Node.B). }
+  if (Node.B = nil) or (Node.B.Variable = Node.A.Variable) and (Node.B.Variable <> nil) then
     Exit;
   Mark := FNextRegister;
-  Value := LoadVariable(Node.A.Variable, Node.Name, -1, nil);
-  StoreVariable(Variable, Node.Name, Value, True);
+  Value := LoadVariable(Node.A.Variable, Node.A.Text, -1, nil);
+  StoreVariable(Node.B.Variable, Node.B.Text, Value, False, Node.B);
   ReleaseTo(Mark);
 end;
 
