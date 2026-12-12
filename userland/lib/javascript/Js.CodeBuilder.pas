@@ -949,8 +949,14 @@ begin
         Emit(opThrowConstAssign, AtomConstant(Name));
       Exit;
     end;
+    { A named function expression's own name: immutable, an error
+      only in strict code. }
     if (Variable.Kind = dkImplicit) and (Variable.Name <> 'arguments') and (Variable.Name <> '%this') then
+    begin
+      if FStrict then
+        Emit(opThrowConstAssign, AtomConstant(Name));
       Exit;
+    end;
   end;
   if Variable.Captured then
   begin

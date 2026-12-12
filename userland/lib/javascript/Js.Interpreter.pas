@@ -3832,12 +3832,16 @@ DispatchLoop:
           begin
             Regs[Index + 1] := JsHole;
             FStackTop := Frame^.Base + CodeObject.RegisterCount;
-            Equal := IteratorClose(Self, Regs[Index], Op = opIteratorCloseQuiet);
+            { A return completion (a generator's return()) closes as
+              a normal exit does. }
+            Equal := (Op = opIteratorCloseQuiet) and not (JsIsObject(Regs[Code[PC + 2]]) and
+              (JsAsCell(Regs[Code[PC + 2]]) is TJsReturnCompletion));
+            Equal := IteratorClose(Self, Regs[Index], Equal);
             Frame := @FFrames^[FrameIndex];
             if not Equal then
               goto Unwind;
           end;
-          Inc(PC, 2);
+          Inc(PC, 1 + OperandCounts[Op]);
         end;
       opIteratorRest:
         begin

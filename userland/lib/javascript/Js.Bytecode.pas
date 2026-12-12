@@ -152,7 +152,8 @@ type
     opGetIterator,        { dst (two registers: iterator, next), src, async }
     opIteratorNext,       { dst, iterator (two registers), done target }
     opIteratorClose,      { iterator (two registers) }
-    opIteratorCloseQuiet, { iterator: closing on a throw, errors ignored }
+    opIteratorCloseQuiet, { iterator, completion: closing on an abrupt completion; a throw's errors win over
+                            the closing's (a return's do not) }
     opForInStart,         { dst, object }
     opForInNext,          { dst, iterator, done target }
     opIteratorRest,       { dst, iterator (rest of the iterator as an array) }
@@ -231,7 +232,7 @@ begin
       Result := 0;
     opLoadUndefined, opLoadNull, opLoadTrue, opLoadFalse, opLoadHole, opPushScope, opThrowConstAssign,
     opThrowReference, opLoadHome, opLoadNewTarget, opLoadCallee, opNewObject, opArrayHole, opJump,
-    opReturn, opThrow, opIteratorClose, opIteratorCloseQuiet, opResumeKind, opRethrowCompletion,
+    opReturn, opThrow, opIteratorClose, opResumeKind, opRethrowCompletion,
     opReturnCompletion, opGetArgumentsObject, opThrowIfNotHole, opImportMeta, opMapArguments:
       Result := 1;
     opLoadInteger, opLoadConstant, opMove, opCheckInitialized, opTypeofGlobal, opCheckGlobalDeclaration,
@@ -240,7 +241,7 @@ begin
     opSetClassFields, opSetHome, opNegate, opPlus, opBitNot, opNot, opIncrement, opDecrement,
     opToNumeric, opTypeof, opToPropertyKey, opToString, opVoid, opTemplateAppend, opGetTemplateObject,
     opJumpIfTrue, opJumpIfFalse, opJumpIfNullish, opJumpIfNotNullish, opJumpIfUndefined,
-    opJumpIfNotUndefined, opThrowIfNullish, opThrowIfNotObject, opForInStart,
+    opJumpIfNotUndefined, opIteratorCloseQuiet, opThrowIfNullish, opThrowIfNotObject, opForInStart,
     opIteratorRest, opYield, opYieldDelegate, opAwait, opAsyncGeneratorYield,
     opCreateRestFromArguments, opRunClassFields, opGetClassSlot, opToObject:
       Result := 2;

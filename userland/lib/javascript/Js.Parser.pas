@@ -241,6 +241,7 @@ type
     function ParseObjectBindingPattern(Kind: TJsDeclarationKind): TJsNode;
     function ParseBindingElement(Kind: TJsDeclarationKind): TJsNode;
     function ToPattern(Node: TJsNode; Binding: Boolean): TJsNode;
+    function NestedPattern(Node: TJsNode; Binding: Boolean): TJsNode;
 
     { Expressions }
     function ParseExpression(NoIn: Boolean = False): TJsNode;
@@ -1541,7 +1542,10 @@ begin
       { A left-hand side expression, not an assignment. }
       if (Init.Kind in [nkAssign, nkSequence]) and ((Init.Flags and NodeFlagParenthesized) = 0) then
         Fail('Invalid left-hand side in for-in loop');
-      Init := ToPattern(Init, False);
+      { A call is a target in sloppy code (Annex B): a ReferenceError
+        when it is assigned. }
+      if (Init.Kind <> nkCall) or FStrict then
+        Init := ToPattern(Init, False);
     end;
     Next;
     Result.A := Init;
@@ -2623,6 +2627,15 @@ begin
 end;
 
 { An expression parsed under a cover grammar, as a pattern. }
+{ A pattern inside a pattern: a literal in parentheses is an
+  expression, never a pattern. }
+function TJsParser.NestedPattern(Node: TJsNode; Binding: Boolean): TJsNode;
+begin
+  if (Node.Kind in [nkArray, nkObject]) and ((Node.Flags and NodeFlagParenthesized) <> 0) then
+    raise EJsSyntaxError.CreateAt('Invalid destructuring assignment target', Node.Line, Node.Column);
+  Result := ToPattern(Node, Binding);
+end;
+
 function TJsParser.ToPattern(Node: TJsNode; Binding: Boolean): TJsNode;
 var
   Index: Integer;
@@ -2640,6 +2653,8 @@ begin
         raise EJsSyntaxError.CreateAt('Invalid destructuring target', Node.Line, Node.Column);
     nkArray:
       begin
+        if (Node.Flags and LiteralFlagCommaAfterSpread) <> 0 then
+          raise EJsSyntaxError.CreateAt('Rest element must be last element', Node.Line, Node.Column);
         Node.Kind := nkArrayPattern;
         for Index := 0 to Node.Count - 1 do
         begin
@@ -2652,14 +2667,16 @@ begin
               raise EJsSyntaxError.CreateAt('Rest element may not have a default initializer', Element.Line,
                 Element.Column);
             Element.Kind := nkRest;
-            Element.A := ToPattern(Element.A, Binding);
+            Element.A := NestedPattern(Element.A, Binding);
           end
           else if Element.Kind <> nkHole then
-            Node.List[Index] := ToPattern(Element, Binding);
+            Node.List[Index] := NestedPattern(Element, Binding);
         end;
       end;
     nkObject:
       begin
+        if (Node.Flags and LiteralFlagCommaAfterSpread) <> 0 then
+          raise EJsSyntaxError.CreateAt('Rest element must be last element', Node.Line, Node.Column);
         Node.Kind := nkObjectPattern;
         for Index := 0 to Node.Count - 1 do
         begin
@@ -2676,7 +2693,7 @@ begin
           begin
             if (Element.Flags and (PropertyFlagMethod or PropertyFlagGetter or PropertyFlagSetter)) <> 0 then
               raise EJsSyntaxError.CreateAt('Invalid destructuring assignment target', Element.Line, Element.Column);
-            Element.B := ToPattern(Element.B, Binding);
+            Element.B := NestedPattern(Element.B, Binding);
           end;
         end;
       end;
@@ -2685,7 +2702,7 @@ begin
         if Node.Op <> tkAssign then
           raise EJsSyntaxError.CreateAt('Invalid destructuring assignment target', Node.Line, Node.Column);
         Node.Kind := nkAssignPattern;
-        Node.A := ToPattern(Node.A, Binding);
+        Node.A := NestedPattern(Node.A, Binding);
       end;
     nkAssignPattern:
       Node.A := ToPattern(Node.A, Binding);
@@ -2845,7 +2862,9 @@ begin
   Op := FToken.Kind;
   if Op = tkAssign then
   begin
-    if Left.Kind in [nkArray, nkObject] then
+    if (Left.Kind in [nkArray, nkObject]) and ((Left.Flags and NodeFlagParenthesized) <> 0) then
+      Fail('Invalid left-hand side in assignment')
+    else if Left.Kind in [nkArray, nkObject] then
       Left := ToPattern(Left, False)
     else if not IsSimpleAssignmentTarget(Left) then
       Fail('Invalid left-hand side in assignment');
@@ -3337,6 +3356,8 @@ begin
       FDeferCoverError := True;
       Spread.A := ParseAssignment;
       Result.Add(Spread);
+      if FToken.Kind = tkComma then
+        Result.Flags := Result.Flags or LiteralFlagCommaAfterSpread;
     end
     else
     begin
@@ -3370,10 +3391,14 @@ begin
     begin
       Next;
       Property_.Flags := PropertyFlagSpread;
+      FDeferCoverError := True;
       Property_.A := ParseAssignment;
       Result.Add(Property_);
       if FToken.Kind <> tkRightBrace then
+      begin
         Expect(tkComma);
+        Result.Flags := Result.Flags or LiteralFlagCommaAfterSpread;
+      end;
       Continue;
     end;
     IsAsync := False;

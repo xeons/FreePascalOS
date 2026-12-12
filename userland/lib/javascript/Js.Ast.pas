@@ -458,6 +458,9 @@ const
   ForFlagAwait = 1;
   { nkFunction: parenthesized (for the name inference rules) }
   NodeFlagParenthesized = 2048;
+  { An array or object literal with a comma after a spread element:
+    not a pattern (a rest element is last, with no comma after it). }
+  LiteralFlagCommaAfterSpread = 4096;
 
 function DeclarationIsLexical(Kind: TJsDeclarationKind): Boolean; inline;
 

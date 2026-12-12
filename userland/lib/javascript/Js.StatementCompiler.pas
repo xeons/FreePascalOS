@@ -445,7 +445,7 @@ begin
   Skip := EmitJump;
   HandlerPC := Here;
   Caught := AllocateRegister;
-  Emit(opIteratorCloseQuiet, Iterator);
+  Emit(opIteratorCloseQuiet, Iterator, Caught);
   Emit(opRethrowCompletion, Caught);
   ReleaseTo(Value + 1);
   AddHandler(BodyStart, BodyEnd, HandlerPC, Caught, Control.EnvironmentDepth, True, Closer.Gaps);
@@ -505,7 +505,7 @@ begin
   Skip := EmitJump;
   HandlerPC := Here;
   Caught := AllocateRegister;
-  Emit(opIteratorCloseQuiet, Iterator);
+  Emit(opIteratorCloseQuiet, Iterator, Caught);
   Emit(opRethrowCompletion, Caught);
   ReleaseTo(Value + 1);
   AddHandler(BodyStart, BodyEnd, HandlerPC, Caught, Control.EnvironmentDepth, True, Closer.Gaps);

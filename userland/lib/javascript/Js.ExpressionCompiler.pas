@@ -62,6 +62,17 @@ type
 
   TJsBindMode = (bmAssign, bmInitialize, bmVar);
 
+  { Where a destructuring element's value comes from: the next value or
+    the rest of an iterator (Source: its register pair), a named or a
+    keyed property of Source. }
+  TJsElementSource = (esNext, esRest, esNamed, esKeyed);
+  TJsElementFetch = record
+    Kind: TJsElementSource;
+    Source: Integer;
+    Key: Integer;
+    Name: UnicodeString;
+  end;
+
   TJsExpressionCompiler = class(TJsCodeBuilder)
   protected
     FOptionalExits: array of TJsPatchList;
@@ -115,6 +126,11 @@ type
     { Jumps (added to Patches) when Node is WhenTrue, falls through otherwise. }
     procedure Branch(Node: TJsNode; WhenTrue: Boolean; var Patches: TJsPatchList);
     procedure BindPattern(Pattern: TJsNode; Value: Integer; Mode: TJsBindMode);
+    { A destructuring element: its target reference (a member's object
+      and key) is evaluated before Fetch takes the value (into Value);
+      then the default, if the value is undefined, and the store. }
+    procedure BindElement(Element: TJsNode; Value: Integer; Mode: TJsBindMode; Fetch: TJsElementFetch);
+    procedure EvaluateMemberTarget(Target: TJsNode; out ObjectRegister, Key: Integer);
     { The this value into a register (frame or captured variable). }
     function LoadThis(Owner: TJsScope; Variable: TJsVariable; Target: Integer; Reference: TJsNode): Integer;
 
@@ -1199,6 +1215,14 @@ begin
         Old := AllocateRegister;
         EmitGetSuper(Operand, Old, Key);
       end;
+    nkCall:
+      begin
+        { Sloppy code (Annex B): the call is made, then it fails. }
+        ExpressionDiscard(Operand);
+        Emit(opThrowReference, AtomConstant('Invalid left-hand side expression in update operation'));
+        ReleaseTo(Mark);
+        Exit;
+      end;
   else
     raise EJsSyntaxError.CreateAt('Invalid left-hand side expression', Node.Line, Node.Column);
   end;
@@ -1398,6 +1422,16 @@ begin
   ReleaseTo(Mark);
 end;
 
+{ The name an anonymous function assigned to Left gets: none when
+  the identifier is in parentheses. }
+function AssignedName(Left: TJsNode): UnicodeString;
+begin
+  if (Left.Flags and NodeFlagParenthesized) <> 0 then
+    Result := ''
+  else
+    Result := Left.Text;
+end;
+
 function TJsExpressionCompiler.CompileAssign(Node: TJsNode; Target: Integer; Discard: Boolean): Integer;
 var
   Mark, Value, ObjectRegister, Key, Current, Skip, Holder: Integer;
@@ -1416,7 +1450,7 @@ begin
     if (Variable <> nil) and not HasDynamicScopes(Left) and not Variable.Captured and not Variable.IsGlobal and
       not DeclarationIsConstant(Variable) and not NeedsTdzCheck(Variable, Left) and (Variable.Kind <> dkImplicit) and WritesTargetLast(Node.B) then
     begin
-      Value := NamedExpression(Node.B, Variable.Index, Left.Text);
+      Value := NamedExpression(Node.B, Variable.Index, AssignedName(Left));
       if Value <> Variable.Index then
         Emit(opMove, Variable.Index, Value);
       ReleaseTo(Mark);
@@ -1433,7 +1467,7 @@ begin
     Holder := -1;
     if HasDynamicScopes(Left) then
       Holder := ResolveReference(Left, Left.Text);
-    Value := NamedExpression(Node.B, Target, Left.Text);
+    Value := NamedExpression(Node.B, Target, AssignedName(Left));
     if Value <> Target then
       Emit(opMove, Target, Value);
     StoreResolved(Holder, Variable, Left.Text, Target, Left);
@@ -1505,7 +1539,13 @@ begin
       end;
     nkSuperMember:
       begin
-        if Left.A <> nil then
+        if (Left.A <> nil) and (Node.Op = tkAssign) then
+        begin
+          { Converted to a key when it is stored, after the value. }
+          Key := AllocateRegister;
+          ExpressionInto(Left.A, Key);
+        end
+        else if Left.A <> nil then
           Key := CompileKey(Left.A, True, -1)
         else
         begin
@@ -1540,7 +1580,7 @@ begin
     end;
     Skip := EmitJumpIf(JumpOpcode, Target);
     if Left.Kind = nkIdentifier then
-      Value := NamedExpression(Node.B, Target, Left.Text)
+      Value := NamedExpression(Node.B, Target, AssignedName(Left))
     else
       Value := Expression(Node.B, Target);
     if Value <> Target then
@@ -1672,9 +1712,92 @@ end;
 
 { Patterns }
 
+procedure TJsExpressionCompiler.EvaluateMemberTarget(Target: TJsNode; out ObjectRegister, Key: Integer);
+var
+  Name: UnicodeString;
+  Copy: Integer;
+begin
+  ObjectRegister := -1;
+  Key := -1;
+  if Target.Kind = nkMember then
+  begin
+    ObjectRegister := Expression(Target.A, -1);
+    if IsLocalRegister(ObjectRegister) then
+    begin
+      Copy := AllocateRegister;
+      Emit(opMove, Copy, ObjectRegister);
+      ObjectRegister := Copy;
+    end;
+    if (Target.Flags and MemberFlagPrivate) <> 0 then
+      Key := CompilePrivateName(Target.B, -1)
+    else if ((Target.Flags and MemberFlagComputed) <> 0) and not ((Target.B.Kind = nkString) and
+      KeyIsName(Target.B, Name)) then
+    begin
+      Key := AllocateRegister;
+      ExpressionInto(Target.B, Key);
+    end;
+  end
+  else if Target.A <> nil then
+  begin
+    Key := AllocateRegister;
+    ExpressionInto(Target.A, Key);
+  end
+  else
+  begin
+    Key := AllocateRegister;
+    Emit(opLoadConstant, Key, AtomConstant(Target.Text));
+  end;
+end;
+
+procedure TJsExpressionCompiler.BindElement(Element: TJsNode; Value: Integer; Mode: TJsBindMode;
+  Fetch: TJsElementFetch);
+var
+  Target, Default: TJsNode;
+  IsMember: Boolean;
+  ObjectRegister, Key, Skip: Integer;
+begin
+  Target := Element;
+  Default := nil;
+  if Element.Kind = nkAssignPattern then
+  begin
+    Target := Element.A;
+    Default := Element.B;
+  end;
+  IsMember := Target.Kind in [nkMember, nkSuperMember];
+  if IsMember then
+    EvaluateMemberTarget(Target, ObjectRegister, Key);
+  case Fetch.Kind of
+    esNext:
+      begin
+        Emit(opIteratorNext, Value, Fetch.Source, 0);
+        Patch(LastOperand, Here);
+      end;
+    esRest:
+      Emit(opIteratorRest, Value, Fetch.Source);
+    esNamed:
+      Emit(opGetNamed, Value, Fetch.Source, AtomConstant(Fetch.Name), NewCache);
+  else
+    Emit(opGetIndex, Value, Fetch.Source, Fetch.Key);
+  end;
+  if Default <> nil then
+  begin
+    Skip := EmitJumpIf(opJumpIfNotUndefined, Value);
+    if Target.Kind = nkIdentifier then
+      NamedExpression(Default, Value, Target.Text)
+    else
+      ExpressionInto(Default, Value);
+    PatchHere(Skip);
+  end;
+  if IsMember then
+    StoreToMember(Target, ObjectRegister, Key, Value)
+  else
+    BindPattern(Target, Value, Mode);
+end;
+
 procedure TJsExpressionCompiler.BindPattern(Pattern: TJsNode; Value: Integer; Mode: TJsBindMode);
 var
   Mark, Temporary, Skip, Iterator, Index, ObjectRegister, Key, Excluded: Integer;
+  Fetch: TJsElementFetch;
   Element, Property_, Target: TJsNode;
   Name: UnicodeString;
   HasRest: Boolean;
@@ -1687,24 +1810,7 @@ begin
       StoreVariable(Pattern.Variable, Pattern.Text, Value, Mode = bmInitialize, Pattern);
     nkMember, nkSuperMember:
       begin
-        ObjectRegister := -1;
-        Key := -1;
-        if Pattern.Kind = nkMember then
-        begin
-          ObjectRegister := Expression(Pattern.A, -1);
-          if (Pattern.Flags and MemberFlagPrivate) <> 0 then
-            Key := CompilePrivateName(Pattern.B, -1)
-          else if ((Pattern.Flags and MemberFlagComputed) <> 0) and not ((Pattern.B.Kind = nkString) and
-            KeyIsName(Pattern.B, Name)) then
-            Key := Expression(Pattern.B, -1);
-        end
-        else if Pattern.A <> nil then
-          Key := CompileKey(Pattern.A, True, -1)
-        else
-        begin
-          Key := AllocateRegister;
-          Emit(opLoadConstant, Key, AtomConstant(Pattern.Text));
-        end;
+        EvaluateMemberTarget(Pattern, ObjectRegister, Key);
         StoreToMember(Pattern, ObjectRegister, Key, Value);
       end;
     nkAssignPattern:
@@ -1726,21 +1832,25 @@ begin
         Emit(opGetIterator, Iterator, Value, 0);
         { An exception while binding closes the iterator. }
         StartPC := Here;
+        Fetch.Source := Iterator;
         for Index := 0 to Pattern.Count - 1 do
         begin
           Element := Pattern.List[Index];
           Temporary := AllocateRegister;
           if Element.Kind = nkRest then
           begin
-            Emit(opIteratorRest, Temporary, Iterator);
-            BindPattern(Element.A, Temporary, Mode);
+            Fetch.Kind := esRest;
+            BindElement(Element.A, Temporary, Mode, Fetch);
           end
-          else
+          else if Element.Kind = nkHole then
           begin
             Emit(opIteratorNext, Temporary, Iterator, 0);
             Patch(LastOperand, Here);
-            if Element.Kind <> nkHole then
-              BindPattern(Element, Temporary, Mode);
+          end
+          else
+          begin
+            Fetch.Kind := esNext;
+            BindElement(Element, Temporary, Mode, Fetch);
           end;
           ReleaseTo(Iterator + 2);
         end;
@@ -1749,7 +1859,7 @@ begin
         Skip := EmitJump;
         HandlerPC := Here;
         Caught := AllocateRegister;
-        Emit(opIteratorCloseQuiet, Iterator);
+        Emit(opIteratorCloseQuiet, Iterator, Caught);
         Emit(opRethrowCompletion, Caught);
         PatchHere(Skip);
         AddHandler(StartPC, HandlerSkip, HandlerPC, Caught, FEnvironmentDepth, True, []);
@@ -1778,9 +1888,11 @@ begin
           Temporary := AllocateRegister;
           Target := Property_.B;
           Computed := (Property_.Flags and PropertyFlagComputed) <> 0;
+          Fetch.Source := Value;
           if (not Computed) and KeyIsName(Property_.A, Name) then
           begin
-            Emit(opGetNamed, Temporary, Value, AtomConstant(Name), NewCache);
+            Fetch.Kind := esNamed;
+            Fetch.Name := Name;
             if HasRest then
             begin
               Key := AllocateRegister;
@@ -1791,16 +1903,23 @@ begin
           else
           begin
             Key := CompileKey(Property_.A, Computed, -1);
-            Emit(opGetIndex, Temporary, Value, Key);
+            Fetch.Kind := esKeyed;
+            Fetch.Key := Key;
             if HasRest then
               Emit(opArrayPush, Excluded, Key);
           end;
-          BindPattern(Target, Temporary, Mode);
+          BindElement(Target, Temporary, Mode, Fetch);
           ReleaseTo(Temporary);
         end;
       end;
     nkHole:
       ;
+    nkCall:
+      begin
+        { A for-in/of head in sloppy code (Annex B). }
+        ExpressionDiscard(Pattern);
+        Emit(opThrowReference, AtomConstant('Invalid left-hand side in assignment'));
+      end;
   else
     raise EJsSyntaxError.CreateAt('Invalid destructuring target', Pattern.Line, Pattern.Column);
   end;
