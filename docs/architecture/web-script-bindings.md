@@ -418,7 +418,17 @@ slotchange or selectionchange. It gets no style sheet objects and no
 canvas rendering contexts (their one wrapper slot is the page's), and
 its requestAnimationFrame callbacks do not run. The page's context frees
 its worlds after its engine, as it frees its frames (their wrappers are
-cells of its heap).
+cells of its heap). A frame's world shares the frame's window: when the
+frame's document goes (`DetachWindow`, then `Close`) the world's
+listeners on the old window are dropped, it shares the frame's new
+window, and it is closed with the frame (no longer a root provider, its
+timers stopped). Before, the world kept marking the listeners of the
+freed window, and the collector faulted: YouTube with the content
+blocker's isolated-world scriptlets got InternalErrors from every
+script after a few seconds. A world's WebAssembly agent is its page's
+top-level window's (`AgentContextOf` in `Web.Script.WasmAgents`), not
+one of its own whose heap went first. `make web-load-test` (`WebLoadTest
+isolated` alone) checks both.
 
 **Frames of a page** (`Web.Navigation.Navigables.Frames.inc`,
 `Web.Navigation.FramePolicy`, `Web.Script.FrameNavigables`,

@@ -3064,6 +3064,13 @@ Script bindings (`Web.Bindings*`, `Web.Script*`):
 - [x] A closed tab's content process is ended by force when it does not end
       within 3 s (a busy page thread); a page's script heap is limited
       (five eighths of the process's memory limit) with an out of memory error
+- [x] YouTube with the content blocker: a frame's isolated world (uBO's
+      isolated-world scriptlets) kept marking the listeners of the frame's
+      freed window once the frame's document went, and the collector
+      faulted: every script then got an InternalError (scheduler.js,
+      the player) a few seconds in. The world now follows the frame's
+      window and closes with it; its WebAssembly agent is its page's.
+      webbrowse prints the back trace of such faults
 - [ ] YouTube: video playback. Media Source Extensions are in and the
       watch page plays (AV1 or VP9 in MP4/WebM, Opus) on the host and in
       the system, picture and sound, but after about 40 s the player
