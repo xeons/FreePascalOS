@@ -304,6 +304,10 @@ type
     { Set before ParseLazyFunction for a function of a module's code
       (import.meta allowed). }
     property InModule: Boolean read ModuleGoal write ModuleGoal;
+  public
+    { A function expression starting here has a name it does not bind
+      (the Function constructor's anonymous). }
+    UnboundNameStart: Integer;
     { The source text between two positions (Function.prototype.toString). }
     function SourceText(Start, Finish: Integer): UnicodeString;
   end;
@@ -709,6 +713,10 @@ end;
   it declares the name). }
 procedure TJsParser.NameFunctionExpression(Info: TJsFunctionInfo);
 begin
+  { The Function constructor's function is named anonymous, but does
+    not see that name. }
+  if Info.SourceStart = UnboundNameStart then
+    Exit;
   if (Info.Name <> '') and (Info.Scope.Find(Info.Name) = nil) then
     Info.SelfVariable := Info.Scope.Declare(Info.Name, dkImplicit, 0);
 end;
@@ -2136,6 +2144,7 @@ var
   Directives, OctalDirective: Boolean;
   Statement: TJsNode;
 begin
+  Info.BodyOpen := FToken.Start;
   Expect(tkLeftBrace);
   if HasParameterExpressions(Info) then
   begin
@@ -2173,6 +2182,7 @@ begin
     Info.Body[Info.BodyCount] := Statement;
     Inc(Info.BodyCount);
   end;
+  Info.BodyClose := FToken.Start;
   Next;
   if Info.BodyScope <> nil then
   begin

@@ -1218,9 +1218,14 @@ begin
   Arena := TJsAstArena.Create;
   Parser := TJsParser.Create(Source, Arena);
   try
+    Parser.UnboundNameStart := 2;
     Program_ := Parser.ParseProgram(False);
+    { The parameters and the body each parse on their own: the body's
+      braces are where they were put. }
     if (Program_.Count <> 1) or (Program_.List[0].Kind <> nkExpressionStatement) or
-      (Program_.List[0].A.Kind <> nkFunction) then
+      (Program_.List[0].A.Kind <> nkFunction) or
+      (Program_.List[0].A.Func.BodyOpen <> Length(Prefix) + Length(Parameters) + 16) or
+      (Program_.List[0].A.Func.BodyClose <> Length(Source) - 1) then
       raise EJsSyntaxError.CreateAt('Invalid function body', 1, 1);
     Statement := Program_.List[0];
     Script := CompileProgramNode(Realm, Program_, Source, 'anonymous');

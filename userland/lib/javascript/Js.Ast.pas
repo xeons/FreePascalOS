@@ -325,6 +325,9 @@ type
     EvalVarsVariable: TJsVariable;
     SourceStart: Integer;
     SourceFinish: Integer;
+    { Where the body's braces are (the Function constructor checks its
+      pieces ended where they were put). }
+    BodyOpen, BodyClose: Integer;
     Line: Integer;
     Column: Integer;
     { Where the parameter list starts (a lazy function is parsed again
