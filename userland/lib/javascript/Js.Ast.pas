@@ -229,6 +229,11 @@ type
       the private names around the class, not the class's own. }
     HeritageStart: Integer;
     HeritageFinish: Integer;
+    { The body of a function whose parameter list has expressions: a
+      block scope of its own that the body's var declarations go to
+      (FunctionDeclarationInstantiation's separate var environment),
+      so closures in the parameters do not see them. }
+    IsFunctionBody: Boolean;
     { A direct eval can see the scope's bindings by name: they all live
       in its environment. }
     EvalExposed: Boolean;
@@ -297,6 +302,9 @@ type
     Scope: TJsScope;
     { The binding of a named function expression's own name. }
     SelfVariable: TJsVariable;
+    { The body's var scope when the parameters have expressions (nil:
+      the function's scope). }
+    BodyScope: TJsScope;
     { Implicit variables. }
     ThisVariable: TJsVariable;
     ArgumentsVariable: TJsVariable;

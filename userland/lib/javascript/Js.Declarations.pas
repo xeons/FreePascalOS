@@ -72,8 +72,22 @@ function ClashesWithLexical(Scope: TJsScope; const Name: UnicodeString): Boolean
   function's scope. }
 procedure NoteHoistedVar(Scope: TJsScope; const Name: UnicodeString);
 
+{ Where var declarations stop: a function's (script's, eval's) scope,
+  or the body scope of a function with parameter expressions. }
+function IsVarScope(Scope: TJsScope): Boolean; inline;
+
+{ The scope Scope's var declarations go to. }
+function VarScopeOf(Scope: TJsScope): TJsScope;
+
+{ Name is a parameter of the function whose scope is Scope. }
+function IsParameterOf(Scope: TJsScope; const Name: UnicodeString): Boolean;
+
+{ Whether a parameter list has expressions (defaults, computed keys):
+  the body then gets a var scope of its own. }
+function HasParameterExpressions(Info: TJsFunctionInfo): Boolean;
+
 { The scope a sloppy eval's var declarations go to, from the eval's
-  scope: the caller's function or script scope. }
+  scope: the caller's function, function body or script scope. }
 function EvalVariableScope(Scope: TJsScope): TJsScope;
 
 { Decides the block functions of FunctionScope's body (see above):
@@ -111,8 +125,8 @@ begin
   for Index := 0 to High(Scope.HoistedVarNames) do
     if Scope.HoistedVarNames[Index] = Name then
       Exit(True);
-  { catch (e) { let e; }: the block's names may not repeat the
-    parameter's. }
+  { A catch block's lexical names may not repeat its parameter's
+    (catch (e) with let e in the block). }
   if (Scope.Kind = skBlock) and (Scope.Parent <> nil) and (Scope.Parent.Kind = skCatch) then
   begin
     Parameter := Scope.Parent.Find(Name);
@@ -133,11 +147,62 @@ begin
   Scope.HoistedVarNames[High(Scope.HoistedVarNames)] := Name;
 end;
 
+function IsVarScope(Scope: TJsScope): Boolean;
+begin
+  Result := (Scope = Scope.FunctionScope) or Scope.IsFunctionBody;
+end;
+
+function VarScopeOf(Scope: TJsScope): TJsScope;
+begin
+  Result := Scope;
+  while not IsVarScope(Result) do
+    Result := Result.Parent;
+end;
+
+function PatternHasExpressions(Pattern: TJsNode): Boolean;
+var
+  Index: Integer;
+begin
+  Result := False;
+  if Pattern = nil then
+    Exit;
+  case Pattern.Kind of
+    nkAssignPattern:
+      Result := True;
+    nkArrayPattern:
+      for Index := 0 to Pattern.Count - 1 do
+        if PatternHasExpressions(Pattern.List[Index]) then
+          Exit(True);
+    nkObjectPattern:
+      for Index := 0 to Pattern.Count - 1 do
+        if Pattern.List[Index].Kind = nkRest then
+        begin
+          if PatternHasExpressions(Pattern.List[Index].A) then
+            Exit(True);
+        end
+        else if ((Pattern.List[Index].Flags and PropertyFlagComputed) <> 0) or
+          PatternHasExpressions(Pattern.List[Index].B) then
+          Exit(True);
+    nkRest:
+      Result := PatternHasExpressions(Pattern.A);
+  end;
+end;
+
+function HasParameterExpressions(Info: TJsFunctionInfo): Boolean;
+var
+  Index: Integer;
+begin
+  for Index := 0 to Info.ParameterCount - 1 do
+    if PatternHasExpressions(Info.Parameters[Index]) then
+      Exit(True);
+  Result := False;
+end;
+
 function EvalVariableScope(Scope: TJsScope): TJsScope;
 begin
-  Result := Scope.FunctionScope;
+  Result := VarScopeOf(Scope);
   while (Result.Kind = skEval) and (Result.Parent <> nil) do
-    Result := Result.Parent.FunctionScope;
+    Result := VarScopeOf(Result.Parent);
 end;
 
 { Between the block and the function: a binding of the name other than
@@ -180,6 +245,14 @@ begin
   Result := False;
 end;
 
+function IsParameterOf(Scope: TJsScope; const Name: UnicodeString): Boolean;
+var
+  Existing: TJsVariable;
+begin
+  Existing := Scope.Find(Name);
+  Result := (Existing <> nil) and (Existing.Kind = dkParameter);
+end;
+
 procedure DeclareBlockFunctionVars(FunctionScope: TJsScope; Arena: TJsAstArena);
 var
   Index: Integer;
@@ -188,7 +261,7 @@ var
   Existing: TJsVariable;
   IsFunction: Boolean;
 begin
-  IsFunction := (FunctionScope.Kind = skFunction) and (FunctionScope.Func <> nil);
+  IsFunction := ((FunctionScope.Kind = skFunction) or FunctionScope.IsFunctionBody) and (FunctionScope.Func <> nil);
   for Index := 0 to High(FunctionScope.BlockFunctions) do
   begin
     Node := FunctionScope.BlockFunctions[Index];
@@ -197,6 +270,8 @@ begin
       Continue;
     Existing := FunctionScope.Find(Name);
     if (Existing <> nil) and (Existing.IsLexical or (Existing.Kind = dkParameter)) then
+      Continue;
+    if (Existing = nil) and FunctionScope.IsFunctionBody and IsParameterOf(FunctionScope.Parent, Name) then
       Continue;
     { A function's arguments stays its arguments object. }
     if IsFunction and (Name = 'arguments') then

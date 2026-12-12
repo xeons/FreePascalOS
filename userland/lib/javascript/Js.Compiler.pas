@@ -79,6 +79,7 @@ type
     FMappedArguments: Boolean;
     procedure EmitReturnValue(Value: Integer); override;
     procedure CompilePrologue;
+    procedure EnterFunctionBody;
     procedure CompileFieldInitializerBody;
     function PrivateNameVariable(ClassNode: TJsNode; const Name: UnicodeString): TJsVariable;
     procedure SetCodeFlags(const Name: UnicodeString);
@@ -317,6 +318,32 @@ begin
   FCode.SourceFinish := FInfo.SourceFinish;
 end;
 
+{ The body's own var scope (parameters with expressions): its vars
+  named like a parameter (or arguments) start with that binding's
+  value. }
+procedure TJsFunctionCompiler.EnterFunctionBody;
+var
+  Index, Mark, Value: Integer;
+  Variable, Outer: TJsVariable;
+begin
+  EnterScope(FInfo.BodyScope);
+  for Index := 0 to FInfo.BodyScope.VariableCount - 1 do
+  begin
+    Variable := FInfo.BodyScope.Variables[Index];
+    if Variable.Kind <> dkVar then
+      Continue;
+    Outer := FInfo.Scope.Find(Variable.Name);
+    if (Outer = nil) and (Variable.Name = 'arguments') then
+      Outer := FInfo.ArgumentsVariable;
+    if (Outer = nil) or not (Outer.Kind in [dkParameter, dkImplicit]) or (Outer.Name <> Variable.Name) then
+      Continue;
+    Mark := FNextRegister;
+    Value := LoadVariable(Outer, Outer.Name, -1, nil);
+    StoreVariable(Variable, Variable.Name, Value, True);
+    ReleaseTo(Mark);
+  end;
+end;
+
 procedure TJsFunctionCompiler.CompilePrologue;
 var
   Index, Mark, Value: Integer;
@@ -390,6 +417,8 @@ begin
     end;
     ReleaseTo(Mark);
   end;
+  if FInfo.BodyScope <> nil then
+    EnterFunctionBody;
   HoistFunctions(FInfo.Body, FInfo.BodyCount);
   if FInfo.Kind = fkClassConstructor then
     Emit(opRunClassFields, -1, -2);

@@ -568,7 +568,7 @@ begin
     { Hoisted to the function; a lexical binding of the name on the
       way up is a redeclaration. }
     Walk := FScope;
-    while Walk <> Walk.FunctionScope do
+    while not IsVarScope(Walk) do
     begin
       Existing := Walk.Find(Name);
       if (Existing <> nil) and Existing.BlocksVar then
@@ -576,12 +576,13 @@ begin
       NoteHoistedVar(Walk, Name);
       Walk := Walk.Parent;
     end;
-    Target := FScope.FunctionScope;
+    Target := Walk;
   end
   else
   begin
     Target := FScope;
-    if (Kind in [dkLet, dkConst, dkClass]) and ClashesWithLexical(Target, Name) then
+    if (Kind in [dkLet, dkConst, dkClass]) and (ClashesWithLexical(Target, Name) or
+      Target.IsFunctionBody and IsParameterOf(Target.Parent, Name)) then
       FailRedeclared(Token, Name);
   end;
   Existing := Target.Find(Name);
@@ -1785,11 +1786,8 @@ begin
     BindingName := Name;
   end;
   Result := NewNodeAt(nkFunctionDeclaration, StartToken);
-  if FScope = FScope.FunctionScope then
-    Kind := dkFunction
-  else
-    Kind := dkFunction;
-  if FScope <> FScope.FunctionScope then
+  Kind := dkFunction;
+  if not IsVarScope(FScope) then
   begin
     { A block's function: lexical in the block. }
     Existing := FScope.Find(Name);
@@ -1810,7 +1808,7 @@ begin
     if not FStrict and not IsAsync and not IsGenerator then
     begin
       Result.Scope := FScope;
-      Outer := FScope.FunctionScope;
+      Outer := VarScopeOf(FScope);
       SetLength(Outer.BlockFunctions, Length(Outer.BlockFunctions) + 1);
       Outer.BlockFunctions[High(Outer.BlockFunctions)] := Result;
     end;
@@ -1965,6 +1963,11 @@ var
   Statement: TJsNode;
 begin
   Expect(tkLeftBrace);
+  if HasParameterExpressions(Info) then
+  begin
+    Info.BodyScope := PushScope(skBlock);
+    Info.BodyScope.IsFunctionBody := True;
+  end;
   Directives := True;
   while FToken.Kind <> tkRightBrace do
   begin
@@ -1991,6 +1994,11 @@ begin
     Inc(Info.BodyCount);
   end;
   Next;
+  if Info.BodyScope <> nil then
+  begin
+    DeclareBlockFunctionVars(FScope, FArena);
+    PopScope;
+  end;
 end;
 
 { The arrow's parameters were parsed as an expression from NodeMark

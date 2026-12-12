@@ -70,6 +70,7 @@ uses
   Js.Ast,
   Js.Parser,
   Js.Scopes,
+  Js.Declarations,
   Js.EvalScopes,
   Js.CodeBuilder,
   Js.Compiler;
@@ -77,9 +78,7 @@ uses
 { The scope the caller's var declarations go to. }
 function VariableScopeOf(Scope: TJsScope): TJsScope;
 begin
-  Result := Scope.FunctionScope;
-  while (Result.Kind = skEval) and (Result.Parent <> nil) do
-    Result := Result.Parent.FunctionScope;
+  Result := EvalVariableScope(Scope);
 end;
 
 { An eval in the parameter list of a function that has an arguments

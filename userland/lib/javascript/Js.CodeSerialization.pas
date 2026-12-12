@@ -622,6 +622,8 @@ begin
       Flags := Flags or 4;
     if Chain.InParameters then
       Flags := Flags or 8;
+    if Chain.Level.IsFunctionBody then
+      Flags := Flags or 16;
     FOut.WriteByte(Flags);
     FOut.WriteByte(Ord(Chain.Level.Kind));
     FOut.WriteByte(Ord(Chain.Level.FunctionKind));
@@ -1038,6 +1040,7 @@ begin
     Chain.Level.IsStrict := (Flags and 2) <> 0;
     Chain.Level.EnvironmentProvided := (Flags and 4) <> 0;
     Chain.InParameters := (Flags and 8) <> 0;
+    Chain.Level.IsFunctionBody := (Flags and 16) <> 0;
     Kind := FIn.ReadByte;
     if Kind > Ord(High(TJsScopeKind)) then
       FIn.Fail;

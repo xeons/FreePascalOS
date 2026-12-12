@@ -71,6 +71,7 @@ type
     IsStrict: Boolean;
     EnvironmentSize: Integer;
     EnvironmentProvided: Boolean;
+    IsFunctionBody: Boolean;
     Variables: array of TJsEvalVariable;
     { Indices in Variables (-1: none). }
     WithVariable: Integer;
@@ -274,6 +275,7 @@ begin
   end;
   Level.EnvironmentSize := Scope.EnvironmentSize;
   Level.EnvironmentProvided := Scope.EnvironmentProvided;
+  Level.IsFunctionBody := Scope.IsFunctionBody;
   Level.WithVariable := -1;
   Level.EvalVarsVariable := -1;
   SetLength(Level.Variables, Scope.VariableCount);
@@ -346,6 +348,7 @@ begin
     Scope.Parent := Outer;
     Scope.EnvironmentSize := Level^.EnvironmentSize;
     Scope.EnvironmentProvided := Level^.EnvironmentProvided;
+    Scope.IsFunctionBody := Level^.IsFunctionBody;
     if Scope.Kind in [skScript, skFunction, skEval, skModule] then
     begin
       Scope.FunctionScope := Scope;

@@ -307,12 +307,44 @@ begin
   end;
 end;
 
+{ A var arguments of a function (not an arrow) starts as its arguments
+  object: in the function's scope it is that binding; in a body scope
+  of its own (parameter expressions) it is copied from it. }
+procedure PrepareArgumentsVar(Info: TJsFunctionInfo);
+var
+  Variable: TJsVariable;
+begin
+  if Info.Kind in [fkArrow, fkClassFieldInitializer] then
+    Exit;
+  Variable := Info.Scope.Find('arguments');
+  if Info.BodyScope = nil then
+  begin
+    if (Variable <> nil) and (Variable.Kind = dkVar) and (Info.ArgumentsVariable = nil) then
+    begin
+      Info.ArgumentsVariable := Variable;
+      Info.UsesArguments := True;
+    end;
+    Exit;
+  end;
+  if Variable <> nil then
+    Exit;
+  Variable := Info.BodyScope.Find('arguments');
+  if (Variable <> nil) and (Variable.Kind = dkVar) then
+  begin
+    EnsureImplicit(Info.Scope, 'arguments', Info.ArgumentsVariable);
+    Info.UsesArguments := True;
+  end;
+end;
+
 procedure PrepareScope(Scope: TJsScope);
 var
   Index: Integer;
 begin
   if (Scope.Kind = skFunction) and (Scope.Func <> nil) and (Scope.Func.Kind = fkDerivedConstructor) then
     EnsureImplicit(Scope, '%this', Scope.Func.ThisVariable);
+  if (Scope.Kind = skFunction) and (Scope.Func <> nil) and (Scope.Func.Scope = Scope) and
+    not Scope.Func.BodyDiscarded then
+    PrepareArgumentsVar(Scope.Func);
   if Scope.HasDirectEval then
     for Index := 0 to Scope.ReferenceCount - 1 do
       if (Scope.References[Index].Kind = nkCall) and
