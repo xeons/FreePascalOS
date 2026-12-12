@@ -108,6 +108,7 @@ uses
   Web.Script.CodeCache,
   WebView.ContentBlocking,
   WebView.ContentBlocking.Pages,
+  Web.UserAgent,
   WebBrowse.HostNetwork,
   WebBrowse.Preload,
   WebBrowse.MissingProperties,
@@ -146,7 +147,7 @@ begin
   if Problem <> '' then
     WriteLn(StdErr, 'webbrowse: ', Problem);
   WriteLn(StdErr, 'usage: webbrowse [-o OUT.png] [-w W] [-h H] [-s SCALE] [-y Y] [--full] [-l FILE] [--dom FILE] [-c] [-n] [-b FILTER-IMAGE]');
-  WriteLn(StdErr, '         [--live] [-p] [-m] [-t SECONDS] [-q MS] [--stall S] [--memory-limit MIB] [--no-script] [--every-frame] [-e JS] [--do STEP]... [-f FONTDIR] [--user-fonts DIR] [-v] URL');
+  WriteLn(StdErr, '         [--live] [-p] [-m] [-t SECONDS] [-q MS] [--stall S] [--memory-limit MIB] [--no-script] [--every-frame] [-e JS] [--do STEP]... [-f FONTDIR] [--user-fonts DIR] [--user-agent NAME] [-v] URL');
   Halt(2);
 end;
 
@@ -270,6 +271,13 @@ begin
       ScriptCodeStore := TFolderScriptCodeStore.Create(NextArgument)
     else if Argument = '--heap-profile' then
       Options.HeapProfile := True
+    else if Argument = '--user-agent' then
+    begin
+      Argument := NextArgument;
+      Options.UserAgent := EngineUserAgentVariant(Argument);
+      if Options.UserAgent = '' then
+        Usage('--user-agent takes one of: ' + EngineUserAgentVariantNames);
+    end
     else if Argument = '-v' then
       Options.Verbose := True
     else if (Argument <> '') and (Argument[1] = '-') then

@@ -113,6 +113,9 @@ function GetTemporalRelativeToOption(R: TJsRealm; Options: TJsObject): TRelative
   calendar or timeZone (TypeError otherwise). }
 function RejectTemporalLikeObject(R: TJsRealm; Value: TJsValue): TJsObject;
 
+{ The fields of a parsed duration string (zeros positive). }
+function DurationFromParse(const Parsed: TParsedDuration): TDurationFields;
+
 implementation
 
 uses

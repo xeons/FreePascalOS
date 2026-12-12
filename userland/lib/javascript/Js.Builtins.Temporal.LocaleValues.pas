@@ -25,9 +25,9 @@
   What Intl.DateTimeFormat needs to know of a Temporal object to format
   it: which kind of object it is, its calendar, and the time to format
   as a time value (milliseconds). Plain dates and times, which have no
-  time zone, give their wall-clock reading as if it were UTC, as does a
-  ZonedDateTime (read in its own time zone, whose name comes along);
-  an Instant gives its epoch milliseconds.
+  time zone, give their wall-clock reading as if it were UTC; an
+  Instant and a ZonedDateTime give their epoch milliseconds (the latter
+  with its time zone).
 }
 unit Js.Builtins.Temporal.LocaleValues;
 
@@ -47,8 +47,8 @@ type
     Kind: TTemporalValueKind;
     Calendar: string;
     Milliseconds: Double;
-    { ZonedDateTime: its time zone, by identifier and as a GMT offset. }
-    ZoneIdentifier, ZoneOffsetText: string;
+    { ZonedDateTime: its time zone. }
+    ZoneIdentifier: string;
   end;
 
 { False when Value is no Temporal object (Durations are not dates). }
@@ -69,32 +69,14 @@ begin
     (((Time.Hour * 60 + Time.Minute) * 60 + Time.Second) * 1000 + Time.Millisecond);
 end;
 
-function GmtOffsetText(OffsetNanoseconds: Int64): string;
-var
-  Minutes: Int64;
-begin
-  Minutes := OffsetNanoseconds div NanosecondsPerMinute;
-  if Minutes = 0 then
-    Exit('GMT');
-  if Minutes < 0 then
-    Result := 'GMT-'
-  else
-    Result := 'GMT+';
-  Result := Result + IntToStr(Abs(Minutes) div 60);
-  if Abs(Minutes) mod 60 <> 0 then
-    Result := Result + ':' + Format('%.2d', [Abs(Minutes) mod 60]);
-end;
-
 function TemporalLocaleValueOf(Value: TJsValue; out Info: TTemporalLocaleValue): Boolean;
 var
   Target: TJsObject;
   Zoned: TTemporalZonedDateTime;
-  Offset: Int64;
 begin
   Info.Calendar := '';
   Info.Milliseconds := 0;
   Info.ZoneIdentifier := '';
-  Info.ZoneOffsetText := '';
   Info.Kind := tvInstant;
   if not JsIsObject(Value) then
     Exit(False);
@@ -140,10 +122,8 @@ begin
     Zoned := TTemporalZonedDateTime(Target);
     Info.Kind := tvZonedDateTime;
     Info.Calendar := Zoned.Calendar;
-    Offset := GetOffsetNanosecondsFor(Zoned.TimeZone, Zoned.EpochNanoseconds);
-    Info.Milliseconds := EpochMillisecondsOf(Zoned.EpochNanoseconds) + Offset div 1000000;
+    Info.Milliseconds := EpochMillisecondsOf(Zoned.EpochNanoseconds);
     Info.ZoneIdentifier := Zoned.TimeZone.Identifier;
-    Info.ZoneOffsetText := GmtOffsetText(Offset);
   end
   else
     Result := False;

@@ -401,9 +401,10 @@ begin
     Exit(JsException);
   if Callee.Magic = 0 then
     Exit(JsObjectValue(View.Buffer));
+  { Out of bounds (or detached), both are +0. }
   Length := View.CurrentByteLength;
   if Length < 0 then
-    Exit(R.ThrowTypeError('DataView is out of bounds'));
+    Exit(JsInteger(0));
   if Callee.Magic = 1 then
     Result := JsNumber(Length)
   else

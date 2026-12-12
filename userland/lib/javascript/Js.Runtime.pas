@@ -91,6 +91,12 @@ type
     Atoms: TJsAtomTable;
     RootShape: TJsShape;
     WellKnownSymbols: array[TJsWellKnownSymbol] of TJsSymbol;
+    { The global symbol registry (Symbol.for), shared by every realm of
+      the runtime: a cell made by the first realm (Js.Builtins.Symbol). }
+    SymbolRegistry: TJsCell;
+    { The promises of Atomics.waitAsync waiting for a notify (made by
+      the first waitAsync that waits, Js.Builtins.Atomics). }
+    AtomicsWaiters: TJsCell;
     EmptyString: TJsString;
     { The value being thrown, while HasException. }
     Exception: TJsValue;
@@ -189,6 +195,10 @@ begin
   Tracer.MarkCell(RootShape);
   for Symbol := Low(TJsWellKnownSymbol) to High(TJsWellKnownSymbol) do
     Tracer.MarkCell(WellKnownSymbols[Symbol]);
+  if SymbolRegistry <> nil then
+    Tracer.MarkCell(SymbolRegistry);
+  if AtomicsWaiters <> nil then
+    Tracer.MarkCell(AtomicsWaiters);
   for Index := 0 to 255 do
     if FCharacterStrings[Index] <> nil then
       Tracer.MarkCell(FCharacterStrings[Index]);

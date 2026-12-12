@@ -50,7 +50,7 @@ uses
   Js.Builtins.Temporal.Objects,
   Js.Builtins.Temporal.Options,
   Js.Builtins.Temporal.Conversions,
-  Js.Builtins.Intl;
+  Js.Builtins.Temporal.LocaleFormat;
 
 function TimeArgument(R: TJsRealm; Args: PJsValueArray; ArgCount, Index: Integer; const Name: string): Int64;
 var

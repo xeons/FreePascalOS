@@ -850,6 +850,7 @@ var
   Name: string;
 begin
   EnsureDatabase;
+  Result := nil;
   SetLength(Result, Length(Names));
   Count := 0;
   for Index := 0 to High(Names) do
@@ -883,8 +884,8 @@ var
   Name, Normalized: string;
 begin
   Name := '';
-  if Assigned(JsLocalTimeZone) then
-    Name := JsLocalTimeZone();
+  if Assigned(JsZoneIdentifier) then
+    Name := JsZoneIdentifier();
   if (Name <> '') and FindTimeZoneName(Name, Normalized) then
     Result := PrimaryTimeZoneName(Normalized)
   else

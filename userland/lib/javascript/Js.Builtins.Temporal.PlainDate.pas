@@ -52,7 +52,7 @@ uses
   Js.Builtins.Temporal.Options,
   Js.Builtins.Temporal.Conversions,
   Js.Builtins.Temporal.DateProperties,
-  Js.Builtins.Intl;
+  Js.Builtins.Temporal.LocaleFormat;
 
 function DateArgument(R: TJsRealm; Args: PJsValueArray; ArgCount, Index: Integer; const Name: string): Int64;
 begin

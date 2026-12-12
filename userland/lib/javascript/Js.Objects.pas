@@ -148,6 +148,12 @@ type
     inFloat32ArrayPrototype, inFloat64ArrayPrototype, inBigInt64ArrayPrototype, inBigUint64ArrayPrototype,
     inInt8Array, inUint8Array, inUint8ClampedArray, inInt16Array, inUint16Array, inInt32Array, inUint32Array,
     inFloat16Array, inFloat32Array, inFloat64Array, inBigInt64Array, inBigUint64Array,
+    inIntlCollatorPrototype, inIntlDateTimeFormatPrototype, inIntlDisplayNamesPrototype,
+    inIntlDurationFormatPrototype, inIntlListFormatPrototype, inIntlLocalePrototype, inIntlNumberFormatPrototype,
+    inIntlPluralRulesPrototype, inIntlRelativeTimeFormatPrototype, inIntlSegmenterPrototype,
+    inIntlSegmentsPrototype, inIntlSegmentIteratorPrototype,
+    inDisposableStackPrototype, inAsyncDisposableStackPrototype, inIteratorHelperPrototype,
+    inWrapForValidIteratorPrototype,
     inTemporalInstantPrototype, inTemporalPlainDatePrototype, inTemporalPlainTimePrototype,
     inTemporalPlainDateTimePrototype, inTemporalPlainYearMonthPrototype, inTemporalPlainMonthDayPrototype,
     inTemporalZonedDateTimePrototype, inTemporalDurationPrototype);

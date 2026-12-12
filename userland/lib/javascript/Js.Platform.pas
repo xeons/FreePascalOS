@@ -54,23 +54,31 @@ type
   TJsZoneNameFunction = function(UtcMilliseconds: Double): string;
   { A monotonic millisecond count for performance.now(). }
   TJsMonotonicFunction = function: Double;
+  { The IANA name of the zone local time is in ("Europe/Berlin"); '' when
+    not known. }
+  TJsZoneIdentifierFunction = function: string;
+  { The offset (local time minus UTC, in milliseconds) of the IANA zone
+    Zone at the UTC moment given; False when the zone is not known. }
+  TJsNamedZoneOffsetFunction = function(const Zone: string; UtcMilliseconds: Double; out Offset: Double): Boolean;
   { The contents of a file of the time zone database, by its path
     relative to the database ("tzdata.zi", "Europe/Berlin"). }
   TJsReadTimeZoneFileFunction = function(const RelativePath: string; out Contents: RawByteString): Boolean;
-  { The IANA name of the system's time zone, '' when unknown. }
-  TJsLocalTimeZoneFunction = function: string;
 
 var
   JsCurrentTime: TJsClockFunction;
   JsLocalOffset: TJsOffsetFunction;
   JsZoneName: TJsZoneNameFunction;
   JsMonotonicTime: TJsMonotonicFunction;
+  JsZoneIdentifier: TJsZoneIdentifierFunction;
+  JsNamedZoneOffset: TJsNamedZoneOffsetFunction;
   JsReadTimeZoneFile: TJsReadTimeZoneFileFunction;
-  JsLocalTimeZone: TJsLocalTimeZoneFunction;
 
 implementation
 
 uses
+  {$ifdef unix}
+  BaseUnix,
+  {$endif}
   SysUtils,
   DateUtils;
 
@@ -130,25 +138,34 @@ begin
   end;
 end;
 
-function HostLocalTimeZone: string;
-const
-  Marker = 'zoneinfo/';
+{ TZ, else the zone /etc/localtime links to. }
+function HostZoneIdentifier: string;
 var
-  Target: RawByteString;
-  Position: SizeInt;
+  Target: string;
+  Position: Integer;
 begin
   Result := GetEnvironmentVariable('TZ');
   if (Result <> '') and (Result[1] = ':') then
     Delete(Result, 1, 1);
   if Result <> '' then
     Exit;
-  if FileGetSymLinkTarget('/etc/localtime', Target) then
-  begin
-    Position := Pos(Marker, Target);
-    if Position > 0 then
-      Exit(Copy(Target, Position + Length(Marker), MaxInt));
-  end;
-  Result := '';
+  {$ifdef unix}
+  Target := fpReadLink('/etc/localtime');
+  {$else}
+  Target := '';
+  {$endif}
+  Position := Pos('zoneinfo/', Target);
+  if Position > 0 then
+    Result := Copy(Target, Position + Length('zoneinfo/'), MaxInt);
+end;
+
+{ The host knows the offsets of its own zone only. }
+function HostNamedZoneOffset(const Zone: string; UtcMilliseconds: Double; out Offset: Double): Boolean;
+begin
+  Offset := 0;
+  Result := (Zone <> '') and (Zone = HostZoneIdentifier);
+  if Result then
+    Offset := HostLocalOffset(UtcMilliseconds);
 end;
 
 initialization
@@ -156,6 +173,7 @@ initialization
   JsLocalOffset := @HostLocalOffset;
   JsZoneName := @HostZoneName;
   JsMonotonicTime := @HostMonotonicTime;
+  JsZoneIdentifier := @HostZoneIdentifier;
+  JsNamedZoneOffset := @HostNamedZoneOffset;
   JsReadTimeZoneFile := @HostReadTimeZoneFile;
-  JsLocalTimeZone := @HostLocalTimeZone;
 end.

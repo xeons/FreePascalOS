@@ -94,6 +94,25 @@ begin
   Result := Abbreviation;
 end;
 
+function SystemZoneIdentifier: string;
+begin
+  if (ProgramZone = nil) or (ProgramZone^.Name = nil) then
+    Exit('');
+  Result := ProgramZone^.Name;
+end;
+
+function SystemNamedZoneOffset(const Zone: string; UtcMilliseconds: Double; out Offset: Double): Boolean;
+var
+  Found: PTimeZone;
+begin
+  Offset := 0;
+  Found := FindTimeZone(PChar(Zone));
+  if (Found = nil) or IsNan(UtcMilliseconds) then
+    Exit(Found <> nil);
+  Offset := ZoneOffsetAt(Found, Trunc(FloorDouble(UtcMilliseconds / 1000.0))).Offset * 1000.0;
+  Result := True;
+end;
+
 function SystemMonotonicTime: Double;
 begin
   Result := UptimeMilliseconds;
@@ -104,4 +123,6 @@ initialization
   JsLocalOffset := @SystemLocalOffset;
   JsZoneName := @SystemZoneName;
   JsMonotonicTime := @SystemMonotonicTime;
+  JsZoneIdentifier := @SystemZoneIdentifier;
+  JsNamedZoneOffset := @SystemNamedZoneOffset;
 end.

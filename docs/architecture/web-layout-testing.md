@@ -57,7 +57,7 @@ ready task, no layout due for `-q` ms) or the timeout:
       [--resize WxH] [-l LAYOUT|-] [--dom HTML|-] [-c] [-n] [--live] [-p] [-m]
       [-t SECONDS] [-q MS] [--stall S] [--script-limit MS] [--no-script] [-e JS]
       [--do STEP]... [--hover N] [--profile] [--heap-profile] [--missing FILE]
-      [--reads FILE] [-f FONTDIR] [-v] URL
+      [--reads FILE] [-f FONTDIR] [--user-agent NAME] [-v] URL
 
 `-n` prints every request (start, time to the head, total, status,
 protocol, destination, bytes, outcome) from a fetch monitor
@@ -91,7 +91,13 @@ engine lacks; `WebBrowse.MissingProperties`, over the realm's
 `MissingPropertyObserver` and `EngineErrorObserver`); `--reads FILE`
 lists every property read on platform objects (`PropertyReadObserver`;
 reads an inline cache answers are not seen), to compare what a site
-looks at with another browser;
+looks at with another browser; `--user-agent NAME` sends another
+spelling of the engine's user agent (`EngineUserAgentVariant` in
+`Web.UserAgent`: `standard`, `no-safari` without the trailing Safari
+token, `engine` with no compatibility tokens, `gecko-compatible` with
+`rv:` and `Gecko/20100101` in place of the WebKit ones; each names
+FreePascalOS and libweb and no other browser) to see what sites serve
+it (`scripts/compare-sites.py --user-agent NAME` passes it on);
 `--hover N` moves the pointer over the page as the web view
 does (:hover on the chain under it) and times each move; `--resize`
 changes the viewport once quiet; `-e` evaluates script once quiet;

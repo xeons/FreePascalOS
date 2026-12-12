@@ -59,7 +59,7 @@ uses
   Js.Builtins.Temporal.Objects,
   Js.Builtins.Temporal.Options,
   Js.Builtins.Temporal.Conversions,
-  Js.Builtins.Intl;
+  Js.Builtins.Temporal.LocaleFormat;
 
 function TemporalInstantToString(const EpochNanoseconds: TTemporalInteger; HasTimeZone: Boolean;
   const TimeZone: TTimeZone; Precision: Integer): string;

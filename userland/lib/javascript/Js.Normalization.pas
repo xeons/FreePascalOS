@@ -265,6 +265,12 @@ begin
     $0345: Result := 240;
     $035C, $035F, $0362: Result := 233;
     $035D, $035E, $0360, $0361: Result := 234;
+    { Supplementary marks. }
+    $101FD, $1D17B..$1D182, $1D18A, $1D18B: Result := 220;
+    $1D185..$1D189, $1D1AA..$1D1AD: Result := 230;
+    $1D165, $1D166, $1D16E..$1D172: Result := 216;
+    $1D167..$1D169: Result := 1;
+    $1D16D: Result := 226;
   else
     Result := 0;
   end;

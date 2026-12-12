@@ -172,6 +172,12 @@ type
     function ParseFunctionDeclaration(IsAsync: Boolean; DefaultExport: Boolean = False): TJsNode;
     function ParseClassDeclaration: TJsNode;
     function IsLetDeclaration: Boolean;
+    { using x (on one line), or await using x in async code. }
+    function IsUsingDeclaration: Boolean;
+    function IsAwaitUsingDeclaration: Boolean;
+    function ParseUsingDeclaration(IsAwait, InFor: Boolean): TJsNode;
+    { The token after the next one. }
+    function PeekSecondToken: TJsToken;
 
     { Modules }
     function ParseModuleItem: TJsNode;
@@ -307,11 +313,8 @@ begin
   end;
   if (Pos('u', Flags) > 0) and (Pos('v', Flags) > 0) then
     Fail('Invalid regular expression flags');
-  { The v flag's set notation is checked when the literal runs. }
-  if Pos('v', Flags) > 0 then
-    Exit;
   try
-    ValidateRegExp(Pattern, Pos('i', Flags) > 0, Pos('u', Flags) > 0);
+    ValidateRegExp(Pattern, Pos('i', Flags) > 0, Pos('u', Flags) > 0, Pos('v', Flags) > 0);
   except
     on Error: ERegExpSyntax do
       Fail(Error.Message);
@@ -364,6 +367,16 @@ var
   Position, Line, LineStart: Integer;
 begin
   FLexer.SavePosition(Position, Line, LineStart);
+  FLexer.Next(Result);
+  FLexer.RestorePosition(Position, Line, LineStart);
+end;
+
+function TJsParser.PeekSecondToken: TJsToken;
+var
+  Position, Line, LineStart: Integer;
+begin
+  FLexer.SavePosition(Position, Line, LineStart);
+  FLexer.Next(Result);
   FLexer.Next(Result);
   FLexer.RestorePosition(Position, Line, LineStart);
 end;
@@ -1232,6 +1245,75 @@ begin
     Exit(True);
 end;
 
+function TJsParser.IsUsingDeclaration: Boolean;
+var
+  Peeked: TJsToken;
+begin
+  if not IsContextual(jwUsing) then
+    Exit(False);
+  Peeked := PeekToken;
+  Result := (Peeked.Kind = tkIdentifier) and not Peeked.NewlineBefore;
+end;
+
+function TJsParser.IsAwaitUsingDeclaration: Boolean;
+var
+  Peeked: TJsToken;
+begin
+  if not (IsContextual(jwAwait) and FInAsync) then
+    Exit(False);
+  Peeked := PeekToken;
+  if (Peeked.Kind <> tkIdentifier) or (Peeked.Word <> jwUsing) or Peeked.Escaped or Peeked.NewlineBefore then
+    Exit(False);
+  Peeked := PeekSecondToken;
+  Result := (Peeked.Kind = tkIdentifier) and not Peeked.NewlineBefore;
+end;
+
+{ using a = x, b = y; (await using with IsAwait): constants whose values
+  are disposed when the scope is left. Only binding identifiers, each
+  initialised (but in a for-of head); not directly in a script's or an
+  eval's top level, nor in a case clause. }
+function TJsParser.ParseUsingDeclaration(IsAwait, InFor: Boolean): TJsNode;
+var
+  Declarator: TJsNode;
+begin
+  if FScope.Kind in [skScript, skEval] then
+    Fail('using declarations are not allowed at the top level of a script');
+  if FScope.Kind = skSwitch then
+    Fail('using declarations are not allowed in a case clause');
+  Result := NewNode(nkVariables);
+  if IsAwait then
+  begin
+    Result.Flags := Ord(dkConst) or VariablesFlagAwaitUsing;
+    FScope.DisposesAsynchronously := True;
+    if FFunction.Kind = fkModule then
+      FFunction.IsAsync := True;
+    Next;
+  end
+  else
+    Result.Flags := Ord(dkConst) or VariablesFlagUsing;
+  FScope.DisposesResources := True;
+  Next;
+  repeat
+    if FToken.Kind <> tkIdentifier then
+      Unexpected;
+    { await is reserved in a class static block. }
+    if (FToken.Word = jwAwait) and FInClassField and (FFunction.Kind = fkClassFieldInitializer) then
+      Unexpected;
+    Declarator := NewNode(nkDeclarator);
+    Declarator.A := ParseBindingTarget(dkConst);
+    if Accept(tkAssign) then
+    begin
+      Declarator.B := ParseAssignment(InFor);
+      MarkInitialized(Declarator.A);
+    end
+    else if not InFor then
+      Fail('Missing initializer in using declaration');
+    Result.Add(Declarator);
+  until not Accept(tkComma);
+  if not InFor then
+    ConsumeSemicolon;
+end;
+
 function TJsParser.ParseStatementListItem: TJsNode;
 var
   Peeked: TJsToken;
@@ -1254,6 +1336,10 @@ begin
   end;
   if IsLetDeclaration then
     Exit(ParseVariableStatement(dkLet, False));
+  if IsUsingDeclaration then
+    Exit(ParseUsingDeclaration(False, False));
+  if IsAwaitUsingDeclaration then
+    Exit(ParseUsingDeclaration(True, False));
   if IsContextual(jwAsync) then
   begin
     Peeked := PeekToken;
@@ -1405,6 +1491,7 @@ end;
 
 function TJsParser.ParseFor: TJsNode;
 var
+  Index: Integer;
   StartToken: TJsToken;
   Init: TJsNode;
   IsAwait: Boolean;
@@ -1435,6 +1522,11 @@ begin
       Kind := dkLet;
     Init := ParseVariableStatement(Kind, True);
   end
+  else if IsUsingDeclaration and not ((PeekToken.Word = jwOf) and not PeekToken.Escaped and
+    (PeekSecondToken.Kind <> tkAssign)) then
+    Init := ParseUsingDeclaration(False, True)
+  else if IsAwaitUsingDeclaration then
+    Init := ParseUsingDeclaration(True, True)
   else
     Init := ParseExpression(True);
   if (Init <> nil) and (IsContextual(jwOf) or (FToken.Kind = tkIn)) then
@@ -1449,6 +1541,8 @@ begin
     begin
       if Init.Count <> 1 then
         Fail('Invalid left-hand side in for loop: must have a single binding');
+      if ((Init.Flags and (VariablesFlagUsing or VariablesFlagAwaitUsing)) <> 0) and (FToken.Kind = tkIn) then
+        Fail('using declarations are not allowed in a for-in loop');
       if (Init.List[0].B <> nil) and ((Result.Kind = nkForOf) or FStrict or (Init.Flags <> Ord(dkVar)) or
         (Init.List[0].A.Kind <> nkIdentifier)) then
         Fail('for-in loop variable declaration may not have an initializer');
@@ -1469,6 +1563,11 @@ begin
       Unexpected;
     Result := NewNodeAt(nkFor, StartToken);
     Result.A := Init;
+    if (Init <> nil) and (Init.Kind = nkVariables) and
+      ((Init.Flags and (VariablesFlagUsing or VariablesFlagAwaitUsing)) <> 0) then
+      for Index := 0 to Init.Count - 1 do
+        if Init.List[Index].B = nil then
+          Fail('Missing initializer in using declaration');
     Expect(tkSemicolon);
     if FToken.Kind <> tkSemicolon then
       Result.B := ParseExpression;

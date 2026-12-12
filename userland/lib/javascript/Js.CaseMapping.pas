@@ -97,9 +97,102 @@ begin
   FlushRun(Length_ + 1);
 end;
 
-function JsLowerCase(const Text: UnicodeString): UnicodeString;
+function CodePointAt(const Text: UnicodeString; Index: Integer; out Size: Integer): UCS4Char;
 begin
-  Result := MapRuns(Text, False);
+  Result := Ord(Text[Index]);
+  Size := 1;
+  if (Result >= $D800) and (Result <= $DBFF) and (Index < Length(Text)) and (Ord(Text[Index + 1]) >= $DC00) and
+    (Ord(Text[Index + 1]) <= $DFFF) then
+  begin
+    Result := $10000 + ((Result - $D800) shl 10) + (Ord(Text[Index + 1]) - $DC00);
+    Size := 2;
+  end;
+end;
+
+function CategoryOf(CodePoint: UCS4Char): TUnicodeCategory;
+begin
+  if IsSurrogateUnit(CodePoint) then
+    Exit(TUnicodeCategory.ucSurrogate);
+  Result := TCharacter.GetUnicodeCategory(TCharacter.ConvertFromUtf32(CodePoint), 1);
+end;
+
+{ Unicode's Case_Ignorable: marks, format characters, modifiers and the
+  word-internal punctuation (Word_Break MidLetter, MidNumLet and
+  Single_Quote). }
+function IsCaseIgnorable(CodePoint: UCS4Char): Boolean;
+begin
+  case CodePoint of
+    $0027, $002E, $003A, $00B7, $0387, $055F, $05F4, $2018, $2019, $2024, $2027, $FE13, $FE52, $FE55, $FF07, $FF0E,
+    $FF1A:
+      Exit(True);
+  end;
+  Result := CategoryOf(CodePoint) in [TUnicodeCategory.ucNonSpacingMark, TUnicodeCategory.ucEnclosingMark,
+    TUnicodeCategory.ucFormat, TUnicodeCategory.ucModifierLetter, TUnicodeCategory.ucModifierSymbol];
+end;
+
+{ Unicode's Cased (approximately: the letters with case). }
+function IsCased(CodePoint: UCS4Char): Boolean;
+begin
+  Result := CategoryOf(CodePoint) in [TUnicodeCategory.ucUppercaseLetter, TUnicodeCategory.ucLowercaseLetter,
+    TUnicodeCategory.ucTitlecaseLetter];
+end;
+
+{ The Final_Sigma condition of the capital sigma at Index. }
+function IsFinalSigma(const Text: UnicodeString; Index: Integer): Boolean;
+var
+  Position, Size: Integer;
+  CodePoint: UCS4Char;
+  Before: Boolean;
+begin
+  Before := False;
+  Position := Index - 1;
+  while Position >= 1 do
+  begin
+    if (Position > 1) and (Ord(Text[Position]) >= $DC00) and (Ord(Text[Position]) <= $DFFF) and
+      (Ord(Text[Position - 1]) >= $D800) and (Ord(Text[Position - 1]) <= $DBFF) then
+      Dec(Position);
+    CodePoint := CodePointAt(Text, Position, Size);
+    if not IsCaseIgnorable(CodePoint) then
+    begin
+      Before := IsCased(CodePoint);
+      Break;
+    end;
+    Dec(Position);
+  end;
+  if not Before then
+    Exit(False);
+  Position := Index + 1;
+  while Position <= Length(Text) do
+  begin
+    CodePoint := CodePointAt(Text, Position, Size);
+    if not IsCaseIgnorable(CodePoint) then
+      Exit(not IsCased(CodePoint));
+    Inc(Position, Size);
+  end;
+  Result := True;
+end;
+
+{ The full lower case mapping: the run-time library's, with the special
+  casings it leaves out (U+0130 to i and a dot; the final sigma). }
+function JsLowerCase(const Text: UnicodeString): UnicodeString;
+var
+  Index, RunStart: Integer;
+begin
+  Result := '';
+  RunStart := 1;
+  for Index := 1 to Length(Text) do
+    if (Text[Index] = #$0130) or (Text[Index] = #$03A3) then
+    begin
+      Result := Result + MapRuns(Copy(Text, RunStart, Index - RunStart), False);
+      if Text[Index] = #$0130 then
+        Result := Result + 'i'#$0307
+      else if IsFinalSigma(Text, Index) then
+        Result := Result + #$03C2
+      else
+        Result := Result + #$03C3;
+      RunStart := Index + 1;
+    end;
+  Result := Result + MapRuns(Copy(Text, RunStart, MaxInt), False);
 end;
 
 function JsUpperCase(const Text: UnicodeString): UnicodeString;

@@ -55,7 +55,7 @@ uses
   Js.Builtins.Temporal.Options,
   Js.Builtins.Temporal.Conversions,
   Js.Builtins.Temporal.DateProperties,
-  Js.Builtins.Intl;
+  Js.Builtins.Temporal.LocaleFormat;
 
 function WallDateTime(const Zoned: TTemporalZonedDateTime): TIsoDateTime;
 begin

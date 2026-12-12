@@ -383,6 +383,7 @@ var
   Index, Slot: Integer;
   Name: string;
 begin
+  Result := nil;
   SetLength(Result, Length(Systems));
   for Index := 0 to High(Systems) do
     Result[Index] := Systems[Index].Identifier;

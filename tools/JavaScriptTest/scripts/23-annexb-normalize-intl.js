@@ -72,13 +72,13 @@ RangeError
 Friday, November 20, 2026 at 3:04 PM Nov 20, 2026 11/20/26
 Friday, November 20, 2026 15:04 Nov 20 3:04:05 PM UTC
 ["month","literal","day","literal","year"] UTC en-US
-B,a,b,e,é 0 1 -1
+a,b,B,e,é 0 1 -1
 one other other one,two,few,other,other,other,other,one,two,few,one
 7 0,1,2
 Hello|world|It's|3.5|km
 One. |Two? |Three! b
 a, b, and c a or b x, y, & z 1, 2
-en-US,de-DE en-GB [object Intl] [object Intl.NumberFormat]
+en-US,de-DE en-GB,fr [object Intl] [object Intl.NumberFormat]
 RangeError
 RangeError
 */

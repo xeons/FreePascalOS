@@ -35,7 +35,7 @@
   might match the empty string anywhere: then there is no filter.
 
   A pattern beginning with ^ (no m flag) matches only at position 0;
-  a run of literal characters at the start (no i flag) is a prefix the
+  a run of characters compared exactly at the start is a prefix the
   search compares before trying the matcher.
 }
 unit Js.RegExpStartFilter;
@@ -45,12 +45,16 @@ unit Js.RegExpStartFilter;
 interface
 
 uses
-  Js.RegExpCompiler;
+  Js.RegExpProgram;
 
 { Fills Target.StartFilter from its code. }
 procedure ComputeStartFilter(Target: TRxProgram);
 
 implementation
+
+uses
+  Js.UnicodeRanges,
+  Js.UnicodeProperties;
 
 type
   TStartWalk = record
@@ -81,25 +85,28 @@ end;
 procedure AddAtomUnits(var Walk: TStartWalk; Atom, Operand: LongInt);
 var
   Index: Integer;
-  Code: LongWord;
   Members: TRxClass;
+  Variants: TUnicodeRanges;
+  Code: LongWord;
 begin
   case Atom of
     RxChar:
+      { A code point above the BMP starts with its high surrogate. }
+      AddUnit(Walk, LongWord(Operand));
+    RxCharIgnoringCase:
       begin
-        Code := LongWord(Operand);
-        if not Walk.Target.IgnoreCase then
+        { The characters whose canonical case is the operand: those of
+          its case closure. }
+        Variants := CaseClosure(SingleRange(LongWord(Operand), LongWord(Operand)), Walk.Target.Unicode);
+        for Index := 0 to High(Variants) do
         begin
-          { A code point above the BMP starts with its high surrogate. }
-          AddUnit(Walk, Code);
-          Exit;
+          Code := Variants[Index].First;
+          while Code <= Variants[Index].Last do
+          begin
+            AddUnit(Walk, Code);
+            Inc(Code);
+          end;
         end;
-        { The characters whose canonical case is Code: those of Latin-1
-          by test, any other conservatively. }
-        for Index := 0 to 255 do
-          if CanonicalizeCase(Index, Walk.Target.Unicode) = Code then
-            AddUnit(Walk, Index);
-        Walk.HighUnits := True;
       end;
     RxClass:
       begin
@@ -137,7 +144,7 @@ var
 begin
   Code := Walk.Target.Code;
   case Code[PC] of
-    RxChar, RxAny, RxClass:
+    RxChar, RxCharIgnoringCase, RxAny, RxClass:
       if Code[PC + 1] <> ForwardDirection then
         Walk.MatchesEmpty := True
       else if Code[PC] = RxAny then
@@ -150,10 +157,10 @@ begin
         if Code[PC + 3] = 0 then
           Follow(Walk, PC + 6);
       end;
-    RxLineStart, RxLineEnd:
-      Follow(Walk, PC + 1);
-    RxWordBoundary, RxSave, RxRepeatStart, RxSavePosition:
+    RxLineStart, RxLineEnd, RxSave, RxRepeatStart, RxSavePosition:
       Follow(Walk, PC + 2);
+    RxWordBoundary:
+      Follow(Walk, PC + 3);
     RxResetCaptures:
       Follow(Walk, PC + 3);
     RxSplit:
@@ -178,7 +185,7 @@ begin
   end;
 end;
 
-{ The literal characters every match starts with (no i flag). }
+{ The characters compared exactly that every match starts with. }
 procedure ComputePrefix(Target: TRxProgram; PC: Integer);
 var
   Code: array of LongInt;
@@ -187,8 +194,6 @@ var
 begin
   Code := Target.Code;
   Count := 0;
-  if Target.IgnoreCase then
-    Exit;
   while PC < Length(Code) do
     case Code[PC] of
       RxSave:
@@ -219,7 +224,7 @@ begin
   Target.StartFilter := Default(TRxStartFilter);
   if (Length(Target.Code) <= FirstPC) or (Target.Code[0] <> RxSave) then
     Exit;
-  Target.StartFilter.Anchored := (Target.Code[FirstPC] = RxLineStart) and not Target.Multiline;
+  Target.StartFilter.Anchored := (Target.Code[FirstPC] = RxLineStart) and (Target.Code[FirstPC + 1] = 0);
   Walk := Default(TStartWalk);
   Walk.Target := Target;
   SetLength(Walk.Visited, Length(Target.Code));
