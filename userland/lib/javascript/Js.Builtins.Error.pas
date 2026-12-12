@@ -24,7 +24,8 @@
 
 {
   Error and its kinds (EvalError, RangeError, ReferenceError,
-  SyntaxError, TypeError, URIError, AggregateError, and InternalError
+  SyntaxError, TypeError, URIError, AggregateError, SuppressedError
+  (explicit resource management: error and suppressed), and InternalError
   for the engine's own failures).
 
   An error made by a constructor gets the message, the cause (options.cause) and the stack trace of the frames running then
@@ -58,7 +59,7 @@ implementation
 const
   KindIntrinsics: array[TJsErrorKind] of TJsIntrinsic = (inErrorPrototype, inEvalErrorPrototype,
     inRangeErrorPrototype, inReferenceErrorPrototype, inSyntaxErrorPrototype, inTypeErrorPrototype,
-    inUriErrorPrototype, inAggregateErrorPrototype, inInternalErrorPrototype);
+    inUriErrorPrototype, inAggregateErrorPrototype, inSuppressedErrorPrototype, inInternalErrorPrototype);
 
 function ErrorConstructor(R: TJsRealm; const This: TJsValue; Args: PJsValueArray; ArgCount: Integer;
   Callee: TJsNativeFunction; const NewTarget: TJsValue): TJsValue;
@@ -84,7 +85,9 @@ begin
   Result := JsObjectValue(Target);
   MessageIndex := 0;
   if Kind = ekAggregate then
-    MessageIndex := 1;
+    MessageIndex := 1
+  else if Kind = ekSuppressed then
+    MessageIndex := 2;
   Message := Arg(Args, ArgCount, MessageIndex);
   if Message <> JsUndefined then
   begin
@@ -93,7 +96,10 @@ begin
       Exit(JsException);
     Target.DefineData(R, R.Atom(anMessage), JsStringValue(Text), PropertyHidden);
   end;
-  Options := Arg(Args, ArgCount, MessageIndex + 1);
+  { SuppressedError(error, suppressed, message) takes no options. }
+  Options := JsUndefined;
+  if Kind <> ekSuppressed then
+    Options := Arg(Args, ArgCount, MessageIndex + 1);
   if JsIsObject(Options) then
   begin
     Found := JsAsObject(Options).HasProperty(R, R.Atom(anCause));
@@ -113,6 +119,11 @@ begin
       Exit(JsException);
     Errors := JsObjectValue(R.NewArrayFrom(@List[0], Length(List)));
     Target.DefineData(R, R.Atom(anErrors), Errors, PropertyHidden);
+  end
+  else if Kind = ekSuppressed then
+  begin
+    Target.DefineData(R, R.Intern('error'), Arg(Args, ArgCount, 0), PropertyHidden);
+    Target.DefineData(R, R.Intern('suppressed'), Arg(Args, ArgCount, 1), PropertyHidden);
   end;
   { The stack: the header as toString would give it, and the frames. }
   Name := Target.GetValue(R, R.Atom(anName));
@@ -209,6 +220,8 @@ begin
     Name := ErrorKindName(Kind);
     if Kind = ekAggregate then
       Constructor_ := DefineConstructor(R, R.GlobalObject, Name, @ErrorConstructor, 2, Prototype)
+    else if Kind = ekSuppressed then
+      Constructor_ := DefineConstructor(R, R.GlobalObject, Name, @ErrorConstructor, 3, Prototype)
     else if Kind = ekInternal then
       Constructor_ := DefineConstructor(R, nil, Name, @ErrorConstructor, 1, Prototype)
     else

@@ -287,9 +287,10 @@ var
   { Compiles a lazy function's code in place; False when that threw
   (set by Js.DirectEval, which has the compiler). }
   JsCompileLazyHook: function(R: TJsRealm; Code: TJsCode): Boolean = nil;
-  { A direct eval: compiles Source against the scopes Chain describes
-    and runs it in Environment (set by Js.DirectEval). }
-  JsDirectEvalHook: function(R: TJsRealm; Source: TJsValue; Chain: TJsCell; Caller: TJsCode;
+  { A direct eval: compiles Source (a string; Trusted: from an object
+    HostGetCodeForEval took) against the scopes Chain describes and runs
+    it in Environment (set by Js.DirectEval). }
+  JsDirectEvalHook: function(R: TJsRealm; Source: TJsValue; Trusted: Boolean; Chain: TJsCell; Caller: TJsCode;
     Environment: TJsEnvironment; This: TJsValue): TJsValue = nil;
   { Called for each async generator made (Js.Generators sets up its
     driver). }
@@ -299,10 +300,10 @@ implementation
 
 const
   ErrorNames: array[TJsErrorKind] of string = ('Error', 'EvalError', 'RangeError', 'ReferenceError',
-    'SyntaxError', 'TypeError', 'URIError', 'AggregateError', 'InternalError');
+    'SyntaxError', 'TypeError', 'URIError', 'AggregateError', 'SuppressedError', 'InternalError');
   ErrorPrototypeIntrinsics: array[TJsErrorKind] of TJsIntrinsic = (inErrorPrototype, inEvalErrorPrototype,
     inRangeErrorPrototype, inReferenceErrorPrototype, inSyntaxErrorPrototype, inTypeErrorPrototype,
-    inUriErrorPrototype, inAggregateErrorPrototype, inInternalErrorPrototype);
+    inUriErrorPrototype, inAggregateErrorPrototype, inSuppressedErrorPrototype, inInternalErrorPrototype);
 
 function ErrorKindName(Kind: TJsErrorKind): string;
 begin
@@ -3949,11 +3950,15 @@ DispatchLoop:
           begin
             if Count = 0 then
               Value := JsUndefined
-            else if not JsIsString(Regs[Index + 2]) then
-              Value := Regs[Index + 2]
             else
-              Value := JsDirectEvalHook(Self, Regs[Index + 2], CodeObject.EvalChains[Code[PC + 4]], CodeObject,
-                Frame^.Environment, Regs[-1]);
+            begin
+              Value := GetCodeForEval(Regs[Index + 2]);
+              if Value = JsUndefined then
+                Value := Regs[Index + 2]
+              else
+                Value := JsDirectEvalHook(Self, Value, not JsIsString(Regs[Index + 2]),
+                  CodeObject.EvalChains[Code[PC + 4]], CodeObject, Frame^.Environment, Regs[-1]);
+            end;
           end
           else
             Value := Call(Callee, Regs[Index + 1], @Regs[Index + 2], Count);

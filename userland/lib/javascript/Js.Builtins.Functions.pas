@@ -236,9 +236,20 @@ var
   Code: TJsCode;
   Closure: TJsClosure;
   Prototype: TJsObject;
+  Trusted: Boolean;
+  ArgumentCode: TJsValue;
 begin
   Parameters := '';
   Body := '';
+  { Trusted when each argument is code HostGetCodeForEval takes (its
+    string is the same as the argument's). }
+  Trusted := ArgCount > 0;
+  for Index := 0 to ArgCount - 1 do
+  begin
+    ArgumentCode := R.GetCodeForEval(Args^[Index]);
+    if JsIsString(Args^[Index]) or (ArgumentCode = JsUndefined) then
+      Trusted := False;
+  end;
   for Index := 0 to ArgCount - 2 do
   begin
     Text := ToJsString(R, Args^[Index]);
@@ -256,7 +267,8 @@ begin
     Body := StringToUnicode(R.Heap, Text);
   end;
   if Assigned(R.CompileStringsCheck) and
-     not R.MayCompileStrings('function anonymous(' + Parameters + #10') {'#10 + Body + #10'}') then
+     not R.MayCompileStrings('function anonymous(' + Parameters + #10') {'#10 + Body + #10'}', ckFunction,
+       Trusted) then
     Exit(JsException);
   try
     Code := CompileFunctionSource(R, Parameters, Body, Callee.Magic >= 2, Odd(Callee.Magic));

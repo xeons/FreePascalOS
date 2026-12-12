@@ -123,14 +123,14 @@ type
     ocDataView, ocForIn, ocEnvironmentRecord);
 
   TJsErrorKind = (ekError, ekEval, ekRange, ekReference, ekSyntax, ekType, ekUri,
-    ekAggregate, ekInternal);
+    ekAggregate, ekSuppressed, ekInternal);
 
   TJsIntrinsic = (
     inObjectPrototype, inFunctionPrototype, inArrayPrototype, inStringPrototype,
     inNumberPrototype, inBooleanPrototype, inSymbolPrototype, inBigIntPrototype,
     inErrorPrototype, inEvalErrorPrototype, inRangeErrorPrototype,
     inReferenceErrorPrototype, inSyntaxErrorPrototype, inTypeErrorPrototype,
-    inUriErrorPrototype, inAggregateErrorPrototype, inInternalErrorPrototype,
+    inUriErrorPrototype, inAggregateErrorPrototype, inSuppressedErrorPrototype, inInternalErrorPrototype,
     inIteratorPrototype, inArrayIteratorPrototype, inStringIteratorPrototype,
     inMapIteratorPrototype, inSetIteratorPrototype, inRegExpStringIteratorPrototype,
     inGeneratorPrototype, inGeneratorFunctionPrototype, inAsyncFunctionPrototype,
@@ -280,10 +280,20 @@ type
     Continuation: TJsValue;
   end;
 
-  { The host's HostEnsureCanCompileStrings (ECMAScript 19.2.1.2, CSP's
-    'unsafe-eval'): False refuses to compile Source (eval or Function),
-    and an EvalError is thrown. }
-  TJsCompileStringsCheck = function(Realm: TJsRealm; const Source: UnicodeString): Boolean of object;
+  TJsCompileKind = (ckEval, ckFunction);
+
+  { The host's HostEnsureCanCompileStrings (ECMAScript 19.2.1.2 with the
+    dynamic code brand checks: CSP's 'unsafe-eval', Trusted Types):
+    False refuses to compile Source (eval's code, or Function's whole
+    "function anonymous(...) {...}"), and an EvalError is thrown (the
+    host's CompileRefusal its message, if it set one). Trusted: every
+    argument it came from was an object HostGetCodeForEval took. }
+  TJsCompileStringsCheck = function(Realm: TJsRealm; const Source: UnicodeString; Kind: TJsCompileKind;
+    Trusted: Boolean): Boolean of object;
+  { The host's HostGetCodeForEval: the code of an object that stands for
+    code (Trusted Types' TrustedScript), a string, or undefined for any
+    other value (eval returns it as it is). }
+  TJsCodeForEval = function(Realm: TJsRealm; Value: TJsValue): TJsValue of object;
 
   TJsRealm = class
   private
@@ -314,6 +324,11 @@ type
     CallerRealm: TJsRealm;
     { Asked before eval and Function compile a string (nil: always). }
     CompileStringsCheck: TJsCompileStringsCheck;
+    { The EvalError's message when CompileStringsCheck refuses (set by it;
+      '' for CSP's). }
+    CompileRefusal: string;
+    { HostGetCodeForEval (nil: no value but a string is code). }
+    CodeForEval: TJsCodeForEval;
     { The host's continuation-preserved data (undefined: none): a value
       the host sets around a callback, which every job made while it is
       set (a promise reaction when its then or await is done, a
@@ -323,7 +338,10 @@ type
     ContinuationData: TJsValue;
     constructor Create(ARuntime: TJsRuntime);
     { HostEnsureCanCompileStrings: False with an EvalError thrown. }
-    function MayCompileStrings(const Source: UnicodeString): Boolean;
+    function MayCompileStrings(const Source: UnicodeString; Kind: TJsCompileKind = ckEval;
+      Trusted: Boolean = False): Boolean;
+    { HostGetCodeForEval: Value's code (a string) or undefined. }
+    function GetCodeForEval(Value: TJsValue): TJsValue;
     destructor Destroy; override;
     { The realm's engine goes but its runtime stays (other realms use it):
       functions of this realm may still be reachable from them. }
@@ -1772,12 +1790,30 @@ begin
     Tracer.MarkCell(GlobalObject);
 end;
 
-function TJsRealm.MayCompileStrings(const Source: UnicodeString): Boolean;
+function TJsRealm.MayCompileStrings(const Source: UnicodeString; Kind: TJsCompileKind; Trusted: Boolean): Boolean;
 begin
-  Result := not Assigned(CompileStringsCheck) or CompileStringsCheck(Self, Source);
-  if not Result then
+  CompileRefusal := '';
+  Result := not Assigned(CompileStringsCheck) or CompileStringsCheck(Self, Source, Kind, Trusted);
+  if Result then
+    Exit;
+  if CompileRefusal <> '' then
+    ThrowError(ekEval, CompileRefusal)
+  else
     ThrowError(ekEval, 'Refused to evaluate a string as JavaScript because ''unsafe-eval'' is not an allowed ' +
       'source of script in the Content Security Policy');
+  CompileRefusal := '';
+end;
+
+function TJsRealm.GetCodeForEval(Value: TJsValue): TJsValue;
+begin
+  if JsIsString(Value) then
+    Exit(Value);
+  if Assigned(CodeForEval) and JsIsObject(Value) then
+    Result := CodeForEval(Self, Value)
+  else
+    Result := JsUndefined;
+  if not JsIsString(Result) then
+    Result := JsUndefined;
 end;
 
 function TJsRealm.Throw(Value: TJsValue): TJsValue;

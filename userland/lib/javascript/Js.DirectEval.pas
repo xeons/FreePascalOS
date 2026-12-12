@@ -173,14 +173,15 @@ begin
   end;
 end;
 
-function DirectEval(R: TJsRealm; Source: TJsValue; Chain: TJsCell; Caller: TJsCode; Environment: TJsEnvironment;
-  This: TJsValue): TJsValue;
+function DirectEval(R: TJsRealm; Source: TJsValue; Trusted: Boolean; Chain: TJsCell; Caller: TJsCode;
+  Environment: TJsEnvironment; This: TJsValue): TJsValue;
 var
   Code: TJsCode;
   Closure: TJsClosure;
   Mark: Integer;
 begin
-  if Assigned(R.CompileStringsCheck) and not R.MayCompileStrings(StringToUnicode(R.Heap, JsAsString(Source))) then
+  if Assigned(R.CompileStringsCheck) and
+     not R.MayCompileStrings(StringToUnicode(R.Heap, JsAsString(Source)), ckEval, Trusted) then
     Exit(JsException);
   try
     Code := CompileDirectEval(R, StringToUnicode(R.Heap, JsAsString(Source)), TJsEvalChain(Chain), Caller);

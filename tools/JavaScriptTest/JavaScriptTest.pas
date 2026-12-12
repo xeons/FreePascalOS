@@ -391,13 +391,22 @@ type
   TCompileGate = class
   public
     Seen: string;
-    function Allowed(Realm: TJsRealm; const Source: UnicodeString): Boolean;
+    function Allowed(Realm: TJsRealm; const Source: UnicodeString; Kind: TJsCompileKind; Trusted: Boolean): Boolean;
+    { An object with a "code" string property stands for that code. }
+    function CodeOf(Realm: TJsRealm; Value: TJsValue): TJsValue;
   end;
 
-function TCompileGate.Allowed(Realm: TJsRealm; const Source: UnicodeString): Boolean;
+function TCompileGate.Allowed(Realm: TJsRealm; const Source: UnicodeString; Kind: TJsCompileKind;
+  Trusted: Boolean): Boolean;
 begin
-  Seen := Seen + string(Source) + ';';
+  Seen := Seen + string(Source) + BoolToStr(Trusted, '(trusted)', '') + BoolToStr(Kind = ckFunction, '(function)',
+    '') + ';';
   Result := Pos('refuse', string(Source)) = 0;
+end;
+
+function TCompileGate.CodeOf(Realm: TJsRealm; Value: TJsValue): TJsValue;
+begin
+  Result := JsAsObject(Value).GetValue(Realm, Realm.Intern('code'));
 end;
 
 var
@@ -851,6 +860,16 @@ begin
         'api: the compile-strings hook refuses eval and Function (' + Engine.ToText(Value) + ')');
       Check(Pos('function anonymous(a'#10') {'#10'return refuse'#10'}', Gate.Seen) > 0,
         'api: the hook sees Function''s whole source');
+      Engine.Realm.CodeForEval := @Gate.CodeOf;
+      Gate.Seen := '';
+      Value := Engine.Evaluate('[eval({ code: "6 * 7" }), (0, eval)({ code: "1 + 2" }), ' +
+        'Function({ code: "a", toString() { return "a"; } }, ' +
+        '{ code: "return a + 1", toString() { return this.code; } })(1), typeof eval({ other: 1 })].join()');
+      Check(Engine.ToText(Value) = '42,3,2,object', 'api: HostGetCodeForEval gives code objects'' code to eval ' +
+        'and Function (' + Engine.ToText(Value) + ')');
+      Check((Pos('6 * 7(trusted);', Gate.Seen) > 0) and (Pos('return a + 1'#10'}(trusted)(function);', Gate.Seen) > 0),
+        'api: the compile-strings hook hears code from code objects is trusted (' + Gate.Seen + ')');
+      Engine.Realm.CodeForEval := nil;
       Engine.Realm.CompileStringsCheck := nil;
     finally
       Gate.Free;
