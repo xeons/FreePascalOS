@@ -4258,22 +4258,37 @@ DispatchLoop:
           Callee := Regs[Index];
           Count := Code[PC + 3];
           FStackTop := Frame^.Base + CodeObject.RegisterCount;
+          { A negative count: the arguments are spread from an array. }
+          if Count < 0 then
+          begin
+            if not CreateListFromArrayLike(Self, Regs[-1 - Count], List) then
+              goto Unwind;
+            Frame := @FFrames^[FrameIndex];
+            Count := Length(List);
+            SetLength(List, Count + 1);
+          end
+          else
+          begin
+            SetLength(List, Count + 1);
+            if Count > 0 then
+              Move(Regs[Index + 2], List[0], Count * SizeOf(TJsValue));
+          end;
           if (Callee = JsObjectValue(Intrinsics[inEval])) and Assigned(JsDirectEvalHook) then
           begin
             if Count = 0 then
               Value := JsUndefined
             else
             begin
-              Value := GetCodeForEval(Regs[Index + 2]);
+              Value := GetCodeForEval(List[0]);
               if Value = JsUndefined then
-                Value := Regs[Index + 2]
+                Value := List[0]
               else
-                Value := JsDirectEvalHook(Self, Value, not JsIsString(Regs[Index + 2]),
+                Value := JsDirectEvalHook(Self, Value, not JsIsString(List[0]),
                   CodeObject.EvalChains[Code[PC + 4]], CodeObject, Frame^.Environment, Regs[-1]);
             end;
           end
           else
-            Value := Call(Callee, Regs[Index + 1], @Regs[Index + 2], Count);
+            Value := Call(Callee, Regs[Index + 1], @List[0], Count);
           Frame := @FFrames^[FrameIndex];
           if Value = JsException then
             goto Unwind;

@@ -117,6 +117,15 @@ begin
     Variable := Pending[Index];
     if InParameters and (Variable.Name = 'arguments') and DeclaresArguments(VariableScope) then
       raise EJsSyntaxError.CreateAt('Identifier ''arguments'' has already been declared', 1, 1);
+    { The parameters are bound in an environment of their own, between
+      the eval and the function's vars (FunctionDeclarationInstantiation
+      with parameter expressions): a var may not repeat one. }
+    if InParameters then
+    begin
+      Existing := VariableScope.Find(Variable.Name);
+      if (Existing <> nil) and (Existing.Kind = dkParameter) then
+        raise EJsSyntaxError.CreateAt('Identifier ''' + string(Variable.Name) + ''' has already been declared', 1, 1);
+    end;
     Walk := EvalScope.Parent;
     while Walk <> nil do
     begin

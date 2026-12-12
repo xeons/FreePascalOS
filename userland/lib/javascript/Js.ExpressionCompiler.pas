@@ -902,7 +902,9 @@ begin
     OptionalExit(Base);
   CompileArguments(Node, Base + 2, Count, SpreadArray);
   NoteLine(Node);
-  if ((Node.Flags and CallFlagDirectEval) <> 0) and (SpreadArray < 0) then
+  if ((Node.Flags and CallFlagDirectEval) <> 0) and (SpreadArray >= 0) then
+    Emit(opDirectEval, Target, Base, -1 - SpreadArray, AddEvalChain((Node.Flags and CallFlagInParameters) <> 0))
+  else if (Node.Flags and CallFlagDirectEval) <> 0 then
     Emit(opDirectEval, Target, Base, Count, AddEvalChain((Node.Flags and CallFlagInParameters) <> 0))
   else if SpreadArray >= 0 then
     Emit(opCallSpread, Target, Base, SpreadArray)
