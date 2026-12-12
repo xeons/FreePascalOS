@@ -185,7 +185,7 @@ begin
   else
     Text := ToJsString(R, Value);
   if Text = nil then
-    Exit(JsUndefined);
+    Exit(JsException);
   Result := JsUndefined;
   { [CEReactions]: the style attribute's attributeChangedCallback runs
     before the assignment returns. }
