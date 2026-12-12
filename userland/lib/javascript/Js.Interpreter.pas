@@ -3006,6 +3006,9 @@ DispatchLoop:
           Key := ToPropertyKey(Self, Regs[Code[PC + 3]]);
           if Key = JsException then
             goto Unwind;
+          { The key register is the reference's own: converted once,
+            for the store of a compound assignment too. }
+          Regs[Code[PC + 3]] := Key;
           if Prototype = nil then
           begin
             ThrowTypeError('Cannot read properties of null');
@@ -3037,7 +3040,7 @@ DispatchLoop:
           Comparison := Prototype.SetValue(Self, Key, Regs[Code[PC + 3]], Regs[Code[PC + 1]]);
           if Comparison < 0 then
             goto Unwind;
-          if Comparison = 0 then
+          if (Comparison = 0) and ((CodeObject.Flags and CodeStrict) <> 0) then
           begin
             ThrowTypeError('Cannot assign to read only property ''' + KeyToPascal(Self, Key) + '''');
             goto Unwind;

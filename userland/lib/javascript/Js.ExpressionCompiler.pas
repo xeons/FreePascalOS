@@ -114,6 +114,11 @@ type
     function LoadHomeObject(Node: TJsNode): Integer;
     { super[key] read into Target, with this as the receiver. }
     procedure EmitGetSuper(Node: TJsNode; Target, Key: Integer);
+    { super[expression] or super.name: this is checked first (it must be
+      bound), then the key is evaluated into a register of its own; it
+      becomes a property key only once the super base is known
+      (opGetSuper converts it in place). }
+    function SuperKey(Node: TJsNode): Integer;
     function BinaryOpcode(Kind: TJsTokenKind): TJsOpcode;
   public
     PendingName: UnicodeString;
@@ -750,6 +755,20 @@ begin
   Result := LoadVariable(Node.Variable, 'this', Target, nil);
 end;
 
+function TJsExpressionCompiler.SuperKey(Node: TJsNode): Integer;
+var
+  Mark: Integer;
+begin
+  Mark := FNextRegister;
+  LoadThis(Node.Scope, Node.Variable, -1, nil);
+  ReleaseTo(Mark);
+  Result := AllocateRegister;
+  if Node.A <> nil then
+    ExpressionInto(Node.A, Result)
+  else
+    Emit(opLoadConstant, Result, AtomConstant(Node.Text));
+end;
+
 function TJsExpressionCompiler.CompileSuperMember(Node: TJsNode; Target: Integer): Integer;
 var
   Mark, Key: Integer;
@@ -758,13 +777,7 @@ begin
     Target := AllocateRegister;
   Result := Target;
   Mark := FNextRegister;
-  if Node.A <> nil then
-    Key := CompileKey(Node.A, True, -1)
-  else
-  begin
-    Key := AllocateRegister;
-    Emit(opLoadConstant, Key, AtomConstant(Node.Text));
-  end;
+  Key := SuperKey(Node);
   EmitGetSuper(Node, Target, Key);
   ReleaseTo(Mark);
 end;
@@ -868,13 +881,7 @@ begin
   end
   else if Callee.Kind = nkSuperMember then
   begin
-    if Callee.A <> nil then
-      Key := CompileKey(Callee.A, True, -1)
-    else
-    begin
-      Key := AllocateRegister;
-      Emit(opLoadConstant, Key, AtomConstant(Callee.Text));
-    end;
+    Key := SuperKey(Callee);
     LoadThis(Callee.Scope, Callee.Variable, Base + 1, nil);
     EmitGetSuper(Callee, Base, Key);
     ReleaseTo(Base + 2);
@@ -1207,13 +1214,7 @@ begin
       end;
     nkSuperMember:
       begin
-        if Operand.A <> nil then
-          Key := CompileKey(Operand.A, True, -1)
-        else
-        begin
-          Key := AllocateRegister;
-          Emit(opLoadConstant, Key, AtomConstant(Operand.Text));
-        end;
+        Key := SuperKey(Operand);
         Old := AllocateRegister;
         EmitGetSuper(Operand, Old, Key);
       end;
@@ -1541,19 +1542,9 @@ begin
       end;
     nkSuperMember:
       begin
-        if (Left.A <> nil) and (Node.Op = tkAssign) then
-        begin
-          { Converted to a key when it is stored, after the value. }
-          Key := AllocateRegister;
-          ExpressionInto(Left.A, Key);
-        end
-        else if Left.A <> nil then
-          Key := CompileKey(Left.A, True, -1)
-        else
-        begin
-          Key := AllocateRegister;
-          Emit(opLoadConstant, Key, AtomConstant(Left.Text));
-        end;
+        { Converted to a key when it is read or stored, after the
+          value. }
+        Key := SuperKey(Left);
         if Node.Op <> tkAssign then
         begin
           Current := AllocateRegister;
@@ -1739,16 +1730,8 @@ begin
       ExpressionInto(Target.B, Key);
     end;
   end
-  else if Target.A <> nil then
-  begin
-    Key := AllocateRegister;
-    ExpressionInto(Target.A, Key);
-  end
   else
-  begin
-    Key := AllocateRegister;
-    Emit(opLoadConstant, Key, AtomConstant(Target.Text));
-  end;
+    Key := SuperKey(Target);
 end;
 
 procedure TJsExpressionCompiler.BindElement(Element: TJsNode; Value: Integer; Mode: TJsBindMode;
