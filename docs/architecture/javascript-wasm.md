@@ -393,13 +393,38 @@ written by hand - Latin-1, Latin Extended-A, pinyin, Romanian and
 Vietnamese letters, basic Greek, Cyrillic, Hangul (computed), the
 combining marks' classes, and the common compatibility forms; Greek
 Extended, other Latin Extended Additional letters and other scripts'
-marks are left as they are. Intl (`Js.Builtins.Intl`), one locale
-(en-US): NumberFormat (decimal, percent, currency, unit; digits,
-grouping, signs; formatToParts), DateTimeFormat (fields and
-date/timeStyle, local zone or UTC), Collator (code point order;
-base/accent sensitivity, numeric), PluralRules, Segmenter (graphemes,
-words, sentences), ListFormat; Number, BigInt and Date toLocaleString
-use them. `Js.Inspect` prints values as Node's util.inspect does, on
+marks are left as they are. Intl (ECMA-402; `Js.Builtins.Intl` installs it): the
+locale data is CLDR's, made into tables by `scripts/intl-data.py`
+(`Js.IntlData.*`: tags and their aliases, likely subtags, supported
+values, a few dozen locales' data as "locale:path=text" entries that
+differ from the parent's, region hour cycles and day periods, every
+language's plural rules); en-US is the default. The shared layers are
+`Js.Intl.*`: language tags (parse, canonicalize, maximize/minimize),
+options (GetOption and its kin), locales (CanonicalizeLocaleList,
+ResolveLocale with the relevant keys, the data locale's parent chain),
+exact decimals (rounding modes and increments without doubles), number
+formatting (patterns, compact, scientific, currencies, units, signs,
+ranges with the approximately sign), plural rules, collation (NFD,
+multi-level comparison, numeric, case first, punctuation), calendars
+(gregory, buddhist, roc, japanese eras, islamic civil/tabular, persian,
+hebrew, coptic, ethiopic, indian), time zones (offsets, the IANA names
+with their primaries, the host's zone through `JsZoneIdentifier` and
+`JsNamedZoneOffset` in Js.Platform), date patterns (skeleton matching
+over CLDR's available formats, hour cycles, interval formats) and date
+formatting (`Js.Intl.DateFormatting`: plain settings - locale,
+calendar, numbering system, zone, pattern - so Temporal's
+toLocaleString can format with it too; flexible day periods, ranges
+split at the greatest differing field). The services, one unit each
+(`Js.Builtins.Intl<Name>`): NumberFormat, DateTimeFormat (and the legacy
+[[FallbackSymbol]] behaviour of both), Collator, PluralRules,
+RelativeTimeFormat, ListFormat, DisplayNames, DurationFormat (exact
+sub-second sums; `DurationStringParser` is Temporal's hook for duration
+strings), Segmenter, Locale; Intl.getCanonicalLocales and
+supportedValuesOf; Number, BigInt and Date toLocaleString,
+String localeCompare and toLocaleLowerCase/UpperCase (Turkish, Azeri
+and Lithuanian special casing, `Js.Intl.CaseMapping`), Array and typed
+array toLocaleString pass their arguments on. Dates write a plain space
+before AM/PM, as browsers do (CLDR has U+202F). `Js.Inspect` prints values as Node's util.inspect does, on
 one line.
 
 **Several realms.** `TJsEngine.CreateSharing(Parent)` makes another
@@ -433,8 +458,10 @@ literal that reads the variable no longer builds it in that variable's
 register first (`b = {x: b}`).
 
 Not there yet: structuredClone (a host matter), private names inside
-direct eval code, locales other than en-US, the full Unicode tables for
-normalization and RegExp scripts; there is no JIT, and the collector's
+direct eval code, the chinese and dangi calendars, the islamic-umalqura
+calendar's own tables (it is computed as the civil one), named time
+zones other than the host's own on the host, CLDR's full collation
+tables, the full Unicode tables for normalization and RegExp scripts; there is no JIT, and the collector's
 marking is neither incremental nor generational.
 
 `make javascript-test` (tools/JavaScriptTest) runs each

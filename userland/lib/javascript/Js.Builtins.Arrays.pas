@@ -1508,7 +1508,11 @@ var
   Text: TJsString;
   Outcome: TJsString;
   Comma: TJsString;
+  LocaleArguments: array[0..1] of TJsValue;
 begin
+  { ECMA-402: the locales and options go to each element's toLocaleString. }
+  LocaleArguments[0] := Arg(Args, ArgCount, 0);
+  LocaleArguments[1] := Arg(Args, ArgCount, 1);
   if not ThisArrayLike(R, This, Like) then
     Exit(JsException);
   Outcome := R.Runtime.EmptyString;
@@ -1522,7 +1526,7 @@ begin
       Exit(JsException);
     if not JsIsNullish(Value) then
     begin
-      Value := CallMethod(R, Value, anToLocaleString, nil, 0);
+      Value := CallMethod(R, Value, anToLocaleString, @LocaleArguments[0], 2);
       if Value = JsException then
         Exit(JsException);
       Text := ToJsString(R, Value);

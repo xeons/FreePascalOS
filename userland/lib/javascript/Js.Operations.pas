@@ -127,6 +127,7 @@ function DefineConstructor(R: TJsRealm; Target: TJsObject; const Name: string; C
 procedure SetFunctionName(R: TJsRealm; Target: TJsObject; Key: TJsValue; const Prefix: string);
 { The prototype from a new.target (GetPrototypeFromConstructor). }
 function PrototypeFromConstructor(R: TJsRealm; NewTarget: TJsValue; Fallback: TJsIntrinsic): TJsObject;
+function FunctionRealm(R: TJsRealm; Target: TJsObject): TJsRealm;
 function Arg(Args: PJsValueArray; Count, Index: Integer): TJsValue; inline;
 
 implementation
@@ -1038,6 +1039,33 @@ begin
   Target.DefineOwnProperty(R, R.Atom(anName), DataDescriptor(Name, PropertyConfigurable), False);
 end;
 
+{ GetFunctionRealm: the realm a function was made in (a bound
+  function's target's); the current one for the others. }
+function FunctionRealm(R: TJsRealm; Target: TJsObject): TJsRealm;
+var
+  Depth: Integer;
+begin
+  for Depth := 1 to 64 do
+  begin
+    if Target is TJsNativeFunction then
+    begin
+      if TJsNativeFunction(Target).Realm <> nil then
+        Exit(TJsNativeFunction(Target).Realm);
+      Break;
+    end;
+    if Target is TJsClosure then
+    begin
+      if TJsClosure(Target).Realm <> nil then
+        Exit(TJsClosure(Target).Realm);
+      Break;
+    end;
+    if not (Target is TJsBoundFunction) or not JsIsObject(TJsBoundFunction(Target).Target) then
+      Break;
+    Target := JsAsObject(TJsBoundFunction(Target).Target);
+  end;
+  Result := R;
+end;
+
 function PrototypeFromConstructor(R: TJsRealm; NewTarget: TJsValue; Fallback: TJsIntrinsic): TJsObject;
 var
   Prototype: TJsValue;
@@ -1049,7 +1077,9 @@ begin
   if Prototype = JsException then
     Exit(nil);
   if JsIsObject(Prototype) then
-    Result := JsAsObject(Prototype);
+    Result := JsAsObject(Prototype)
+  else
+    Result := FunctionRealm(R, JsAsObject(NewTarget)).Intrinsics[Fallback];
 end;
 
 end.
