@@ -23,10 +23,15 @@
 }
 
 {
-  The natives of platform/32-device.js (Web.DeviceInfo):
+  The natives of platform/32-device.js (Web.DeviceInfo) and
+  platform/51-scheduling.js:
 
     deviceMemory()      navigator.deviceMemory's value (GiB, bucketed)
     keyboardLayout()    the system keyboard layout's name ("us")
+    continuationData()  the realm's continuation-preserved data
+    setContinuationData(value)
+                        sets it (TJsRealm.ContinuationData: promise
+                        jobs made while it is set run with it)
 }
 unit Web.Script.NativeDevice;
 
@@ -56,10 +61,19 @@ var
 begin
   Context := ContextOfRealm(R);
   try
-    if Callee.Magic = 0 then
-      Result := JsNumber(DeviceMemoryGigabytes)
+    case Callee.Magic of
+      0: Result := JsNumber(DeviceMemoryGigabytes);
+      1: Result := Context.TextValue(KeyboardLayoutName);
+      2: Result := R.ContinuationData;
     else
-      Result := Context.TextValue(KeyboardLayoutName);
+      begin
+        if ArgCount > 0 then
+          R.ContinuationData := Args^[0]
+        else
+          R.ContinuationData := JsUndefined;
+        Result := JsUndefined;
+      end;
+    end;
   except
     on Error: Exception do
       Result := Context.ThrowFromException(Error);
@@ -70,6 +84,8 @@ procedure DefineDeviceNatives(Context: TBindingContext; Natives: TJsObject);
 begin
   Context.Engine.DefineFunction(Natives, 'deviceMemory', @DeviceNativeEntry, 0, 0);
   Context.Engine.DefineFunction(Natives, 'keyboardLayout', @DeviceNativeEntry, 0, 1);
+  Context.Engine.DefineFunction(Natives, 'continuationData', @DeviceNativeEntry, 0, 2);
+  Context.Engine.DefineFunction(Natives, 'setContinuationData', @DeviceNativeEntry, 1, 3);
 end;
 
 end.

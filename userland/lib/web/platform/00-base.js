@@ -92,6 +92,23 @@
     global.setTimeout(callback, 0);
   };
 
+  // A task of the environment's own, never clamped like nested timers (a
+  // timer where the environment has none).
+  const environmentTasks = new Map();
+  let nextEnvironmentTask = 1;
+  natives.onQueuedTask = function (id) {
+    const callback = environmentTasks.get(id);
+    if (callback === undefined) return;
+    environmentTasks.delete(id);
+    callback();
+  };
+  internal.queueEnvironmentTask = function (callback) {
+    const id = nextEnvironmentTask++;
+    environmentTasks.set(id, callback);
+    if (typeof natives.queueTask !== "function" || !natives.queueTask(id))
+      global.setTimeout(function () { natives.onQueuedTask(id); }, 0);
+  };
+
   // An event handler IDL attribute (HTML Standard 8.1.8.1) of a platform
   // interface: one listener is added the first time a handler is set,
   // and it calls whatever handler is current.

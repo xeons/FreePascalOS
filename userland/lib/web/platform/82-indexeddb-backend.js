@@ -169,21 +169,8 @@
     return stores;
   }
 
-  // Tasks of their own (the environment's, never clamped like nested
-  // timers; a timer where it has none).
-  const queued = new Map();
-  let nextTask = 1;
-  natives.onQueuedTask = function (id) {
-    const callback = queued.get(id);
-    if (callback === undefined) return;
-    queued.delete(id);
-    callback();
-  };
-  function queueTask(callback) {
-    const id = nextTask++;
-    queued.set(id, callback);
-    if (!natives.queueTask(id)) global.setTimeout(function () { natives.onQueuedTask(id); }, 0);
-  }
+  // Tasks of their own (internal.queueEnvironmentTask).
+  const queueTask = internal.queueEnvironmentTask;
 
   // Notices of the service, by kind, to whoever listens.
   const noticeHandlers = [];

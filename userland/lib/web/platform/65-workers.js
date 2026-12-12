@@ -84,6 +84,7 @@
     "URLSearchParams", "Blob", "File", "FileReader", "FormData", "Headers", "Request", "Response", "AbortController",
     "AbortSignal", "ReadableStream", "WritableStream", "TransformStream", "TextEncoderStream", "TextDecoderStream",
     "MessageChannel", "MessagePort", "MessageEvent", "BroadcastChannel", "Event", "EventTarget", "CustomEvent",
+    "scheduler", "Scheduler", "TaskController", "TaskSignal", "TaskPriorityChangeEvent",
     "ErrorEvent", "ProgressEvent", "DOMException", "XMLHttpRequest", "CloseEvent", "WebSocketError", "isSecureContext",
     "origin",
     // IndexedDB and the Cache API (the window's origin is the worker's).

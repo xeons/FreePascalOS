@@ -19,7 +19,10 @@
     constructor(key) {
       if (key !== token) internal.illegal();
       super();
-      signalData.set(this, { aborted: false, reason: undefined, algorithms: [], dependents: [] });
+      // sources and dependents: DOM's source and dependent signals (a
+      // dependent signal made by any() follows its sources).
+      signalData.set(this, { aborted: false, reason: undefined, algorithms: [], dependents: [], sources: [],
+        dependent: false });
     }
     get aborted() { return signalState(this).aborted; }
     get reason() { return signalState(this).reason; }
@@ -40,30 +43,63 @@
       return signal;
     }
     static any(signals) {
-      const result = new AbortSignal(token);
-      const list = Array.from(signals);
-      for (const signal of list)
-        if (signal.aborted) {
-          signalAbort(result, signal.reason);
-          return result;
-        }
-      for (const signal of list) signalState(signal).dependents.push(result);
-      return result;
+      return followSignals(new AbortSignal(token), Array.from(signals));
     }
   }
   internal.defineHandler(AbortSignal.prototype, "abort");
   internal.finishInterface(AbortSignal, "AbortSignal");
 
+  // DOM "signal abort": the signal and its dependents not yet aborted
+  // are all marked aborted with the reason first, then each runs its
+  // abort algorithms and fires abort, the signal first.
   function signalAbort(signal, reason) {
     const state = signalState(signal);
     if (state.aborted) return;
     state.aborted = true;
     state.reason = reason === undefined ? internal.domException("signal is aborted without reason", "AbortError") :
       reason;
+    const toAbort = [];
+    for (const dependent of state.dependents) {
+      const dependentState = signalState(dependent);
+      if (dependentState.aborted) continue;
+      dependentState.aborted = true;
+      dependentState.reason = state.reason;
+      toAbort.push(dependent);
+    }
+    runAbortSteps(signal);
+    for (const dependent of toAbort) runAbortSteps(dependent);
+  }
+  function runAbortSteps(signal) {
+    const state = signalState(signal);
     for (const algorithm of state.algorithms.splice(0)) algorithm();
     internal.fire(signal, new Event("abort"));
-    for (const dependent of state.dependents.splice(0)) signalAbort(dependent, state.reason);
   }
+  // AbortSignal.any's steps for Result (a new signal) over Signals.
+  // DOM "create a dependent abort signal": Result follows each signal,
+  // or the sources of one that is itself dependent.
+  function followSignals(result, signals) {
+    for (const signal of signals) signalState(signal);
+    const resultState = signalState(result);
+    for (const signal of signals)
+      if (signal.aborted) {
+        resultState.aborted = true;
+        resultState.reason = signal.reason;
+        return result;
+      }
+    resultState.dependent = true;
+    function follow(source) {
+      if (resultState.sources.indexOf(source) >= 0) return;
+      resultState.sources.push(source);
+      signalState(source).dependents.push(result);
+    }
+    for (const signal of signals) {
+      const state = signalState(signal);
+      if (!state.dependent) follow(signal);
+      else for (const source of state.sources) if (!signalState(source).aborted) follow(source);
+    }
+    return result;
+  }
+  internal.followSignals = followSignals;
   internal.onAbort = function (signal, algorithm) {
     signalState(signal).algorithms.push(algorithm);
   };
@@ -77,6 +113,10 @@
     abort(reason) { signalAbort(controllerData.get(this), reason); }
   }
   internal.finishInterface(AbortController, "AbortController");
+  // A subclass's controller (TaskController) with its own kind of signal.
+  internal.setControllerSignal = function (controller, signal) {
+    controllerData.set(controller, signal);
+  };
 
   // addEventListener's signal option (DOM 2.7.3): no listener is added
   // for a signal that is already aborted, and the listener is removed

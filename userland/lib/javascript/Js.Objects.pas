@@ -276,6 +276,8 @@ type
   TJsJob = record
     Handler: TJsJobHandler;
     Values: array[0..3] of TJsValue;
+    { The realm's ContinuationData while the job runs. }
+    Continuation: TJsValue;
   end;
 
   { The host's HostEnsureCanCompileStrings (ECMAScript 19.2.1.2, CSP's
@@ -312,6 +314,13 @@ type
     CallerRealm: TJsRealm;
     { Asked before eval and Function compile a string (nil: always). }
     CompileStringsCheck: TJsCompileStringsCheck;
+    { The host's continuation-preserved data (undefined: none): a value
+      the host sets around a callback, which every job made while it is
+      set (a promise reaction when its then or await is done, a
+      queueMicrotask callback) gets back while it runs, so it follows
+      the code across await. Prioritized Task Scheduling keeps the
+      running task's priority and signal in it for scheduler.yield. }
+    ContinuationData: TJsValue;
     constructor Create(ARuntime: TJsRuntime);
     { HostEnsureCanCompileStrings: False with an EvalError thrown. }
     function MayCompileStrings(const Source: UnicodeString): Boolean;
@@ -346,6 +355,9 @@ type
     function HasException: Boolean; inline;
     { The job queue (microtasks): run in order by RunJobs. }
     procedure EnqueueJob(Handler: TJsJobHandler; V0, V1, V2, V3: TJsValue);
+    { The same with the ContinuationData the job runs with (that of when
+      a promise reaction was made). }
+    procedure EnqueueJobWithContinuation(Handler: TJsJobHandler; Continuation, V0, V1, V2, V3: TJsValue);
     { Runs jobs until the queue is empty; False when a job threw (the
       exception is left pending, the remaining jobs stay queued). }
     function RunJobs: Boolean;
@@ -1694,6 +1706,7 @@ begin
   inherited Create;
   Runtime := ARuntime;
   Heap := ARuntime.Heap;
+  ContinuationData := JsUndefined;
   LengthKey := ARuntime.AtomValue(anLength);
   PrototypeKey := ARuntime.AtomValue(anPrototype);
   ConstructorKey := ARuntime.AtomValue(anConstructor);
@@ -1747,7 +1760,11 @@ var
   Index: Integer;
 begin
   for Index := FJobHead to FJobHead + FJobCount - 1 do
+  begin
     Tracer.MarkValues(@FJobs[Index].Values[0], 4);
+    Tracer.MarkValue(FJobs[Index].Continuation);
+  end;
+  Tracer.MarkValue(ContinuationData);
   for Intrinsic := Low(TJsIntrinsic) to High(TJsIntrinsic) do
     if Intrinsics[Intrinsic] <> nil then
       Tracer.MarkCell(Intrinsics[Intrinsic]);
@@ -1796,6 +1813,11 @@ begin
 end;
 
 procedure TJsRealm.EnqueueJob(Handler: TJsJobHandler; V0, V1, V2, V3: TJsValue);
+begin
+  EnqueueJobWithContinuation(Handler, ContinuationData, V0, V1, V2, V3);
+end;
+
+procedure TJsRealm.EnqueueJobWithContinuation(Handler: TJsJobHandler; Continuation, V0, V1, V2, V3: TJsValue);
 var
   Index: Integer;
 begin
@@ -1819,6 +1841,7 @@ begin
   FJobs[Index].Values[1] := V1;
   FJobs[Index].Values[2] := V2;
   FJobs[Index].Values[3] := V3;
+  FJobs[Index].Continuation := Continuation;
   Inc(FJobCount);
 end;
 
@@ -1826,6 +1849,7 @@ function TJsRealm.RunJobs: Boolean;
 var
   Job: TJsJob;
   Mark: Integer;
+  Outer: TJsValue;
 begin
   Result := True;
   while FJobCount > 0 do
@@ -1839,7 +1863,12 @@ begin
     Runtime.PushRoot(Job.Values[1]);
     Runtime.PushRoot(Job.Values[2]);
     Runtime.PushRoot(Job.Values[3]);
+    Outer := ContinuationData;
+    Runtime.PushRoot(Outer);
+    Runtime.PushRoot(Job.Continuation);
+    ContinuationData := Job.Continuation;
     Job.Handler(Self, Job.Values);
+    ContinuationData := Outer;
     Runtime.PopRoots(Mark);
     if Runtime.HasException then
       Exit(False);

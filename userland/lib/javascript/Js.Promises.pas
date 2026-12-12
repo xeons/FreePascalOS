@@ -64,6 +64,8 @@ type
     Promise: TJsValue;
     Resolve: TJsValue;
     Reject: TJsValue;
+    { The realm's ContinuationData when the reaction was made. }
+    Continuation: TJsValue;
   end;
 
   TJsPromise = class(TJsObject)
@@ -122,6 +124,7 @@ begin
     Tracer.MarkValue(Reactions[Index].Promise);
     Tracer.MarkValue(Reactions[Index].Resolve);
     Tracer.MarkValue(Reactions[Index].Reject);
+    Tracer.MarkValue(Reactions[Index].Continuation);
   end;
 end;
 
@@ -250,9 +253,11 @@ begin
   begin
     Reaction := Promise.Reactions[Index];
     if Promise.State = psFulfilled then
-      R.EnqueueJob(@FulfillReactionJob, Reaction.OnFulfilled, Promise.Value, Reaction.Resolve, Reaction.Reject)
+      R.EnqueueJobWithContinuation(@FulfillReactionJob, Reaction.Continuation, Reaction.OnFulfilled,
+        Promise.Value, Reaction.Resolve, Reaction.Reject)
     else
-      R.EnqueueJob(@RejectReactionJob, Reaction.OnRejected, Promise.Value, Reaction.Resolve, Reaction.Reject);
+      R.EnqueueJobWithContinuation(@RejectReactionJob, Reaction.Continuation, Reaction.OnRejected,
+        Promise.Value, Reaction.Resolve, Reaction.Reject);
   end;
   Promise.Reactions := nil;
   Promise.ReactionCount := 0;
@@ -323,6 +328,7 @@ begin
   Reaction.Promise := ResultPromise;
   Reaction.Resolve := ResultResolve;
   Reaction.Reject := ResultReject;
+  Reaction.Continuation := R.ContinuationData;
   case Promise.State of
     psPending:
       begin
