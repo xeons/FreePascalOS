@@ -109,6 +109,12 @@ type
     { The statement about to be parsed is the body of a loop, an if or a
       with: not a labelled function (taken by ParseStatementAtDepth). }
     FSubstatement: Boolean;
+    { Inside a class static block (not crossing a function): await is
+      reserved. }
+    FInStaticBlock: Boolean;
+    { Parsing a function's formal parameters (not crossing a nested
+      function): no yield or await expressions. }
+    FInFormalParameters: Boolean;
     procedure Fail(const Text: string);
     { The early errors of a regular expression literal: its flags and
       its pattern. }
@@ -118,6 +124,7 @@ type
       would need an exception frame for its strings on every call. }
     procedure FailRedeclared(const Token: TJsToken; const Name: UnicodeString);
     procedure FailUndefinedLabel(const Name: UnicodeString);
+    procedure FailDuplicateLabel(const Name: UnicodeString);
     procedure Unexpected;
     procedure Next;
     function PeekToken: TJsToken;
@@ -346,6 +353,11 @@ begin
   FailAt(Token, 'Identifier ''' + string(Name) + ''' has already been declared');
 end;
 
+procedure TJsParser.FailDuplicateLabel(const Name: UnicodeString);
+begin
+  Fail('Label ''' + string(Name) + ''' has already been declared');
+end;
+
 procedure TJsParser.FailUndefinedLabel(const Name: UnicodeString);
 begin
   Fail('Undefined label ''' + string(Name) + '''');
@@ -408,7 +420,7 @@ begin
     jwYield:
       Result := not (FInGenerator or FStrict);
     jwAwait:
-      Result := not FInAsync;
+      Result := not (FInAsync or FInStaticBlock);
   else
     Result := True;
   end;
@@ -658,7 +670,7 @@ begin
   if not IsIdentifierToken then
   begin
     if (FToken.Kind = tkIdentifier) and (FToken.Word = jwYield) and not FInGenerator and not FStrict then
-    else if (FToken.Kind = tkIdentifier) and (FToken.Word = jwAwait) and not FInAsync then
+    else if (FToken.Kind = tkIdentifier) and (FToken.Word = jwAwait) and not FInAsync and not FInStaticBlock then
     else
       Unexpected;
   end;
@@ -1538,7 +1550,7 @@ end;
 
 function TJsParser.ParseReturn: TJsNode;
 begin
-  if FFunction.Kind in [fkScript, fkModule] then
+  if FFunction.Kind in [fkScript, fkModule, fkClassFieldInitializer] then
     Fail('Illegal return statement');
   Result := NewNode(nkReturn);
   Next;
@@ -1689,9 +1701,14 @@ end;
 
 { label: statement (the current token is the label). }
 function TJsParser.ParseLabeledStatement(Substatement: Boolean): TJsNode;
+var
+  Index: Integer;
 begin
   Result := NewNode(nkLabeled);
   Result.Text := FLexer.Names[FToken.Name];
+  for Index := FLabelBase to FLabelCount - 1 do
+    if FLabels[Index] = Result.Text then
+      FailDuplicateLabel(Result.Text);
   Next;
   Next;
   if FLabelCount >= Length(FLabels) then
@@ -1805,7 +1822,7 @@ function TJsParser.ParseFunction(Kind: TJsFunctionKind; IsAsync, IsGenerator: Bo
   const Name: UnicodeString; const StartToken: TJsToken): TJsFunctionInfo;
 var
   SavedFunction: TJsFunctionInfo;
-  SavedStrict, SavedGenerator, SavedAsync, SavedClassField: Boolean;
+  SavedStrict, SavedGenerator, SavedAsync, SavedClassField, SavedStaticBlock, SavedParameters: Boolean;
   SavedLabelBase, SavedLoop, SavedSwitch: Integer;
   NodeMark: Integer;
 begin
@@ -1834,6 +1851,9 @@ begin
   FLoopDepth := 0;
   FSwitchDepth := 0;
   FInClassField := False;
+  SavedStaticBlock := FInStaticBlock;
+  SavedParameters := FInFormalParameters;
+  FInStaticBlock := False;
   Result.IsStrict := FStrict;
   Result.Scope := PushScope(skFunction);
   FInGenerator := IsGenerator;
@@ -1841,7 +1861,9 @@ begin
   Result.ParametersStart := FToken.Start;
   Result.ParametersLine := FToken.Line;
   Result.ParametersColumn := FToken.Column;
+  FInFormalParameters := True;
   ParseParameters(Result);
+  FInFormalParameters := False;
   Result.Scope.MarkParameterEvals;
   ParseFunctionBody(Result);
   CheckParameterList(Result);
@@ -1855,6 +1877,8 @@ begin
   FInGenerator := SavedGenerator;
   FInAsync := SavedAsync;
   FInClassField := SavedClassField;
+  FInStaticBlock := SavedStaticBlock;
+  FInFormalParameters := SavedParameters;
   FLabelBase := SavedLabelBase;
   FLoopDepth := SavedLoop;
   FSwitchDepth := SavedSwitch;
@@ -2035,9 +2059,11 @@ end;
 { After =>: a block or an expression. }
 procedure TJsParser.ParseArrowBody(Info: TJsFunctionInfo);
 var
-  SavedStrict, SavedGenerator, SavedAsync: Boolean;
+  SavedStrict, SavedGenerator, SavedAsync, SavedStaticBlock: Boolean;
   SavedLabelBase, SavedLoop, SavedSwitch: Integer;
 begin
+  SavedStaticBlock := FInStaticBlock;
+  FInStaticBlock := False;
   SavedStrict := FStrict;
   SavedGenerator := FInGenerator;
   SavedAsync := FInAsync;
@@ -2057,6 +2083,7 @@ begin
   FStrict := SavedStrict;
   FInGenerator := SavedGenerator;
   FInAsync := SavedAsync;
+  FInStaticBlock := SavedStaticBlock;
   FLabelBase := SavedLabelBase;
   FLoopDepth := SavedLoop;
   FSwitchDepth := SavedSwitch;
@@ -2137,7 +2164,8 @@ var
   Init: TJsFunctionInfo;
   SavedScope: TJsScope;
   SavedFunction: TJsFunctionInfo;
-  SavedClassField, SavedAsync, SavedGenerator: Boolean;
+  SavedClassField, SavedAsync, SavedGenerator, SavedStaticBlock: Boolean;
+  SavedLabelBase, SavedLoop, SavedSwitch: Integer;
   Block: TJsNode;
   FunctionNode: TJsNode;
 
@@ -2170,17 +2198,29 @@ begin
       SavedClassField := FInClassField;
       SavedAsync := FInAsync;
       SavedGenerator := FInGenerator;
+      SavedStaticBlock := FInStaticBlock;
+      SavedLabelBase := FLabelBase;
+      SavedLoop := FLoopDepth;
+      SavedSwitch := FSwitchDepth;
       FScope := StaticInit.Scope;
       FFunction := StaticInit;
       FInClassField := True;
       FInAsync := False;
       FInGenerator := False;
+      FInStaticBlock := True;
+      FLabelBase := FLabelCount;
+      FLoopDepth := 0;
+      FSwitchDepth := 0;
       Block := ParseBlock;
       FScope := SavedScope;
       FFunction := SavedFunction;
       FInClassField := SavedClassField;
       FInAsync := SavedAsync;
       FInGenerator := SavedGenerator;
+      FInStaticBlock := SavedStaticBlock;
+      FLabelBase := SavedLabelBase;
+      FLoopDepth := SavedLoop;
+      FSwitchDepth := SavedSwitch;
       Result.Flags := Result.Flags or PropertyFlagStaticBlock;
       Result.B := Block;
       Exit;
@@ -2203,7 +2243,10 @@ begin
   if (IsContextual(jwGet) or IsContextual(jwSet)) and not IsAsync and not IsGenerator then
   begin
     Peeked := PeekToken;
-    if not (Peeked.Kind in [tkLeftParen, tkAssign, tkSemicolon, tkRightBrace]) then
+    { get or set, a new line, then *: a field so named, then a
+      generator method. }
+    if not (Peeked.Kind in [tkLeftParen, tkAssign, tkSemicolon, tkRightBrace]) and
+      not ((Peeked.Kind = tkStar) and Peeked.NewlineBefore) then
     begin
       if FToken.Word = jwGet then
       begin
@@ -2231,6 +2274,8 @@ begin
   if FToken.Kind = tkLeftParen then
   begin
     Result.Flags := Result.Flags or PropertyFlagMethod;
+    if IsStatic and (not Computed) and (Key.Kind = nkString) and (KeyName = 'prototype') then
+      Fail('Classes may not have a static property named ''prototype''');
     if (not IsStatic) and (not Computed) and (Key.Kind = nkString) and (KeyName = 'constructor') then
     begin
       if (Kind <> fkMethod) or IsAsync or IsGenerator then
@@ -2302,12 +2347,19 @@ var
   Inner: TJsVariable;
   Initializer: TJsNode;
   Index: Integer;
+  PrivateNames: TJsPrivateNames;
+  HasConstructor: Boolean;
 begin
+  HasConstructor := False;
   Expect(tkClass);
   Result := NewNodeAt(nkClass, StartToken);
   Name := '';
   NameToken := FToken;
-  if IsIdentifierToken or ((FToken.Kind = tkIdentifier) and (FToken.Word = jwAwait) and not FInAsync) then
+  { All of a class is strict code, its name too. }
+  SavedStrict := FStrict;
+  FStrict := True;
+  if IsIdentifierToken or ((FToken.Kind = tkIdentifier) and (FToken.Word = jwAwait) and not FInAsync and
+    not FInStaticBlock) then
   begin
     Name := TokenText;
     Next;
@@ -2315,8 +2367,6 @@ begin
   else if not IsExpression then
     Unexpected;
   Result.Text := Name;
-  SavedStrict := FStrict;
-  FStrict := True;
   if (Name <> '') and not IsExpression then
   begin
     DeclareName(Name, dkClass, NameToken);
@@ -2330,10 +2380,17 @@ begin
     Inner.DeclarationStart := MaxInt;
   end;
   if Accept(tkExtends) then
+  begin
+    { The heritage sees the private names around the class, not the
+      class's own (Js.Scopes, by this range). }
+    ClassScope.HeritageStart := FToken.Start;
     Result.A := ParseLeftHandSide;
+    ClassScope.HeritageFinish := FPreviousFinish;
+  end;
   Expect(tkLeftBrace);
   InstanceInit := nil;
   StaticInit := nil;
+  PrivateNames := nil;
   while FToken.Kind <> tkRightBrace do
   begin
     if Accept(tkSemicolon) then
@@ -2341,6 +2398,12 @@ begin
     if FToken.Kind = tkEnd then
       Unexpected;
     Member := ParseClassMember(Result, InstanceInit, StaticInit);
+    if (Member.Flags and PropertyFlagProto) <> 0 then
+    begin
+      if HasConstructor then
+        Fail('A class may only have one constructor');
+      HasConstructor := True;
+    end;
     if (Member.Flags and PropertyFlagPrivate) <> 0 then
     begin
       { The private name: a hidden constant of the class scope. }
@@ -2350,10 +2413,10 @@ begin
         if InstanceInit = nil then
           InstanceInit := NewFieldInitializer(Result, False);
       end;
+      if not AddPrivateName(PrivateNames, Member.A.Text, Member.Flags) then
+        FailRedeclared(FToken, Member.A.Text);
       if ClassScope.Find(Member.A.Text) = nil then
-        ClassScope.Declare(Member.A.Text, dkConst, 0).Captured := True
-      else if (Member.Flags and (PropertyFlagGetter or PropertyFlagSetter)) = 0 then
-        Fail('Identifier ''' + string(Member.A.Text) + ''' has already been declared');
+        ClassScope.Declare(Member.A.Text, dkConst, 0).Captured := True;
     end;
     Result.Add(Member);
   end;
@@ -2463,6 +2526,8 @@ begin
     Property_ := NewNode(nkProperty);
     StartToken := FToken;
     Key := ParsePropertyKey(Computed, KeyName);
+    if Key.Kind = nkPrivateName then
+      Unexpected;
     Property_.A := Key;
     if Computed then
       Property_.Flags := PropertyFlagComputed;
@@ -2628,7 +2693,7 @@ end;
 
 function TJsParser.ParseYield(NoIn: Boolean): TJsNode;
 begin
-  if FInClassField then
+  if FInClassField or FInFormalParameters then
     Fail('Yield expression not allowed in formal parameter');
   Result := NewNode(nkYield);
   Next;
@@ -2903,6 +2968,8 @@ begin
       it is that arrow's. }
     if IsContextual(jwAwait) and FInAsync then
     begin
+      if FInFormalParameters then
+        Fail('Illegal await-expression in formal parameters of async function');
       if FFunction.Kind = fkModule then
         FFunction.IsAsync := True;
       Next;
@@ -3515,7 +3582,7 @@ begin
   begin
     if (FToken.Word = jwLet) and not FStrict then
     else if (FToken.Word = jwYield) and not FInGenerator and not FStrict then
-    else if (FToken.Word = jwAwait) and not FInAsync then
+    else if (FToken.Word = jwAwait) and not FInAsync and not FInStaticBlock then
     else if (FToken.Word = jwStatic) and not FStrict then
     else
       Unexpected;
@@ -3530,7 +3597,7 @@ end;
 function TJsParser.ParseFunctionExpression(const StartToken: TJsToken): TJsNode;
 var
   Name: UnicodeString;
-  InParentheses, IsGenerator: Boolean;
+  InParentheses, IsGenerator, SavedStaticBlock: Boolean;
 begin
   InParentheses := FFunctionInParentheses;
   FFunctionInParentheses := False;
@@ -3543,7 +3610,12 @@ begin
   begin
     if IsGenerator and (FToken.Word = jwYield) then
       Unexpected;
+    { The expression's name belongs to the function (await may name
+      it in a static block). }
+    SavedStaticBlock := FInStaticBlock;
+    FInStaticBlock := False;
     Name := BindingIdentifierName;
+    FInStaticBlock := SavedStaticBlock;
   end;
   Result.Func := ParseFunction(fkNormal, False, IsGenerator, Name, StartToken);
   Result.Func.IsExpression := True;

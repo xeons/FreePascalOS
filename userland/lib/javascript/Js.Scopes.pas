@@ -129,6 +129,13 @@ begin
     Node.Line, Node.Column);
 end;
 
+{ A private name in a class's heritage: not one of the class's. }
+function InClassHeritage(Node: TJsNode; Scope: TJsScope): Boolean; inline;
+begin
+  Result := (Scope.Kind = skClass) and (Scope.HeritageFinish > 0) and (Node.Text <> '') and
+    (Node.Text[1] = '#') and (Node.Number >= Scope.HeritageStart) and (Node.Number < Scope.HeritageFinish);
+end;
+
 { The error paths are procedures of their own: this runs for every
   identifier, without the frame their strings would need. }
 procedure ResolveIdentifier(Node: TJsNode; Scope: TJsScope);
@@ -144,6 +151,11 @@ begin
     Node.DynamicScopes := nil;
   while Walk <> nil do
   begin
+    if InClassHeritage(Node, Walk) then
+    begin
+      Walk := Walk.Parent;
+      Continue;
+    end;
     Variable := Walk.Find(Node.Text);
     if Variable <> nil then
       Break;

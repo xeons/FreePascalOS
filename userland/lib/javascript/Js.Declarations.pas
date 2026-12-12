@@ -51,6 +51,19 @@ interface
 uses
   Js.Ast;
 
+type
+  { A class body's private names, with what each declares. }
+  TJsPrivateNameEntry = record
+    Name: UnicodeString;
+    Flags: Word;
+  end;
+  TJsPrivateNames = array of TJsPrivateNameEntry;
+
+{ Adds a private name declared by a class member with Flags
+  (PropertyFlag...); False when the class declares it already, unless
+  the two are a getter and a setter, both static or both not. }
+function AddPrivateName(var Names: TJsPrivateNames; const Name: UnicodeString; Flags: Word): Boolean;
+
 { A lexical declaration of Name in Scope clashes with a var hoisted
   past the scope or with the catch parameter right around the block. }
 function ClashesWithLexical(Scope: TJsScope; const Name: UnicodeString): Boolean;
@@ -203,6 +216,30 @@ begin
     Node.B := Reference;
   end;
   FunctionScope.BlockFunctions := nil;
+end;
+
+function AddPrivateName(var Names: TJsPrivateNames; const Name: UnicodeString; Flags: Word): Boolean;
+const
+  Accessors = PropertyFlagGetter or PropertyFlagSetter;
+var
+  Index: Integer;
+  Existing: Word;
+begin
+  for Index := 0 to High(Names) do
+    if Names[Index].Name = Name then
+    begin
+      Existing := Names[Index].Flags;
+      if ((Existing and PropertyFlagStatic) <> (Flags and PropertyFlagStatic)) or
+        ((Existing and Accessors) = 0) or ((Flags and Accessors) = 0) or
+        ((Existing and Accessors and Flags) <> 0) then
+        Exit(False);
+      Names[Index].Flags := Existing or Flags;
+      Exit(True);
+    end;
+  SetLength(Names, Length(Names) + 1);
+  Names[High(Names)].Name := Name;
+  Names[High(Names)].Flags := Flags;
+  Result := True;
 end;
 
 procedure MarkParametersInitialized(Scope: TJsScope; Pattern: TJsNode; Position: Integer);

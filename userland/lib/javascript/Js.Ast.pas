@@ -225,6 +225,10 @@ type
       no constructor of its own). }
     ClassSourceStart: Integer;
     ClassSourceFinish: Integer;
+    { A class's scope: where its heritage (extends ...) is, which sees
+      the private names around the class, not the class's own. }
+    HeritageStart: Integer;
+    HeritageFinish: Integer;
     { A direct eval can see the scope's bindings by name: they all live
       in its environment. }
     EvalExposed: Boolean;
