@@ -289,8 +289,18 @@ resizes it: a WebAssembly memory's); modules
 ModuleFetcher and ModuleMetaHook hooks); HostEnsureCanCompileStrings
 as `Realm.CompileStringsCheck` (asked with the source before eval,
 indirect eval and the Function constructors compile a string - the
-latter's as "function anonymous(...) {...}" -; False throws EvalError:
-libweb's CSP 'unsafe-eval').
+latter's as "function anonymous(...) {...}" -, with the compilation's
+kind (`ckEval`, `ckFunction`) and whether the code came from host code
+objects; False throws EvalError, whose message is `Realm.CompileRefusal`
+if the host set one: libweb's CSP 'unsafe-eval' and Trusted Types);
+HostGetCodeForEval as `Realm.CodeForEval` (an object eval or Function is
+given may stand for code - Trusted Types' TrustedScript - and is then
+compiled as that string; `TJsRealm.GetCodeForEval`). Continuation data
+(`Realm.ContinuationData`): a value the host sets, which every job made
+while it is set (a promise reaction when then or await registers it,
+queueMicrotask) runs with, so it follows code across await -
+`TJsRealm.EnqueueJobWithContinuation`; libweb's scheduler.yield
+inherits its priority this way.
 Uncaught exceptions reach the host as `EJsError` with the stack text.
 `Js.Platform` holds the clock and time zone hooks; `Js.SystemClock`
 fills them on FreePascalOS from the kernel's clock and the time zone

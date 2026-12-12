@@ -2388,8 +2388,9 @@ Part 2, loading side (event loop, fetch, loading, navigation):
       report-to with Reporting-Endpoints
 - [x] CSP nonce hiding (the element's nonce slot) and nonces passed to
       module imports
-- [ ] CSP: the sandbox directive, workers' own policies, Trusted Types
-      (require-trusted-types-for, trusted-types)
+- [x] CSP Trusted Types (require-trusted-types-for, trusted-types;
+      Web.Fetch.CspTrustedTypes, platform/87-trusted-types.js)
+- [ ] CSP: the sandbox directive, workers' own policies
 - [x] WebSocket and CloseEvent (the page's channels: libhttp's
       connections in the process, the browser's network service in a
       browser; mixed content, HSTS and CSP connect-src applied)
@@ -2897,10 +2898,10 @@ Script bindings (`Web.Bindings*`, `Web.Script*`):
       has the primitives for TLS); worker scopes reuse the
       window's interfaces, so errors the window's natives and platform
       scripts throw are the window's TypeErrors (instanceof fails in
-      .worker, .sharedworker and .serviceworker variants); streams per
-      the Streams Standard (BYOB readers, tee, pipeTo options, byte
-      streams, ReadableByteStreamController, WritableStreamDefaultWriter
-      and the controllers as interfaces); in XHTML documents innerHTML and
+      .worker, .sharedworker and .serviceworker variants); streams:
+      transferring streams through postMessage, TextDecoderStream and
+      TextEncoderStream as their own interfaces (not TransformStream
+      subclasses); in XHTML documents innerHTML and
       insertAdjacentHTML still serialize and parse as HTML (not XML),
       the XML parser does not put template contents in their fragment,
       and :link/:target differ (dom/nodes, domparsing xhtml tests);
@@ -3127,13 +3128,22 @@ Script bindings (`Web.Bindings*`, `Web.Script*`):
       navigator.keyboard (Keyboard Map, Keyboard Lock),
       ByteLengthQueuingStrategy and CountQueuingStrategy.
       performance.memory is Chrome's alone and stays out
+- [x] Trusted Types (with HostGetCodeForEval for TrustedScript in
+      libjavascript), scheduler.postTask and scheduler.yield with
+      TaskController and TaskSignal (yield inherits through the realm's
+      continuation data), the whole Streams Standard (byte streams, BYOB
+      readers, WritableStream and TransformStream with their writers and
+      controllers, pipeTo/pipeThrough; platform/37- to 39-),
+      navigator.clipboard over the system clipboard,
+      navigator.mediaCapabilities from the media backend's decoders,
+      cookieStore, SuppressedError, AbortSignal.any as dependent signals
 - [ ] More of what those scripts look up, standard and missing, by how
-      often: trustedTypes (needs eval of a TrustedScript in
-      libjavascript), scheduler.postTask with TaskController and
-      TaskSignal, the Streams classes above, navigator.locks (Web Locks,
-      shared by the origin's processes), navigator.mediaCapabilities,
-      navigator.mediaSession, cookieStore, document.hasStorageAccess,
-      URLPattern, Notification, CryptoKey, SuppressedError
+      often: navigator.locks (Web Locks, shared by the origin's processes
+      through the browser process), URLPattern,
+      navigator.mediaSession wired to the browser's media controls,
+      document.hasStorageAccess, Notification, CryptoKey; scheduler.yield
+      inheriting across frames and through timers and
+      requestIdleCallback
 - [ ] The browser's setting for audible autoplay: plumb it to
       TPageScriptExecutor.AudibleAutoplayBlocked through the web view
       and the content process (allowed until then)

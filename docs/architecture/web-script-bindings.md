@@ -563,9 +563,15 @@ error) over `TScriptEnvironment`:
 | 30-window | Image, Option and Audio factories; requestAnimationFrame at the window's rendering opportunities (a 16 ms beat without them); requestIdleCallback; Screen; matchMedia with change events; the CSS namespace (supports through libcss, escape); Crypto (getRandomValues, randomUUID, subtle.digest with libcryptography); navigator plugins, mime types, permissions, sendBeacon |
 | 31-user-activation | UserActivation and navigator.userActivation; `internal.hasTransientActivation`, `hasStickyActivation` and `consumeUserActivation` for the gated APIs (see "User activation") |
 | 32-device | navigator.deviceMemory (Device Memory) and navigator.keyboard (Keyboard, KeyboardLayoutMap: Keyboard Map and Keyboard Lock), secure contexts only, from `Web.DeviceInfo` (natives in `Web.Script.NativeDevice`) |
+| 33-clipboard | the Async Clipboard API: navigator.clipboard (Clipboard: readText, writeText, read, write) and ClipboardItem (getType, supports) over the system clipboard (`ReadClipboard`/`WriteClipboard` environment hooks, natives in `Web.Script.NativeClipboard`); every call needs transient activation, read and write carry text/plain; clipboard-write is granted in Permissions; secure contexts only |
+| 34-cookie-store | the Cookie Store API: window.cookieStore (CookieStore: get, getAll, set, delete; CookieChangeEvent, onchange) over the document's cookie getter and setter, with the specification's checks of names, values, domains, paths and expiry; changes the page makes are noticed and fired in a task; secure contexts only |
 | 35-fonts | FontFace, FontFaceSet, document.fonts (settled at once: style sheets' fonts are the loader's) |
-| 40-streams-blobs | ReadableStream (default readers, tee, pipes, async iteration; a strategy's size measures the queue), ByteLengthQueuingStrategy, CountQueuingStrategy, WritableStream, TransformStream, TextDecoderStream and TextEncoderStream; Blob, File, FileReader, blob: URLs; FormData |
-| 50-fetch | AbortController and AbortSignal (abort, timeout, any), Headers (guards, forbidden names), Request, Response (the body mixin, clone with tee), fetch(), XMLHttpRequest (all response types; synchronous requests too) |
+| 37-readable-streams | the Streams Standard's readable side, by its abstract operations: ReadableStream (default and byte streams, getReader with BYOB mode, tee of both kinds, async iteration, ReadableStream.from), ReadableStreamDefaultReader, ReadableStreamBYOBReader (read with min), ReadableStreamDefaultController, ReadableByteStreamController (autoAllocateChunkSize, pending pull-intos), ReadableStreamBYOBRequest (respond, respondWithNewView; buffers move by ArrayBuffer transfer), ByteLengthQueuingStrategy, CountQueuingStrategy; the operations other scripts use are in `internal.streams` |
+| 38-writable-streams | WritableStream, WritableStreamDefaultWriter, WritableStreamDefaultController (signal, error) with the erroring/abort states and backpressure; ReadableStream's pipeTo and pipeThrough (preventClose/Abort/Cancel, an abort signal) |
+| 39-transform-streams | TransformStream (writable and readable strategies, cancel) and TransformStreamDefaultController (enqueue, error, terminate) |
+| 40-streams-blobs | TextDecoderStream and TextEncoderStream; the stream helpers fetch uses (streamOfBytes, readAllBytes); Blob, File, FileReader, blob: URLs; FormData |
+| 50-fetch | AbortController and AbortSignal (abort, timeout, any as a dependent signal over flattened sources), Headers (guards, forbidden names), Request, Response (the body mixin, clone with tee), fetch(), XMLHttpRequest (all response types; synchronous requests too) |
+| 51-scheduling | Prioritized Task Scheduling (see "Task scheduling"): window.scheduler (postTask, yield), TaskController, TaskSignal (priority, any), TaskPriorityChangeEvent |
 | 54-structured-clone | structuredClone and the clone postMessage makes within a heap (HTML StructuredSerializeWithTransfer): primitives, arrays, objects, wrapper objects, Date, RegExp, Map, Set, errors by name, DOMException, ArrayBuffer (resizable too; transferred ones copied, then detached), typed arrays and DataView over the cloned buffers, Blob, File, the hooks of other files (`internal.cloneHooks`); a MessagePort is transferred only when it is in the transfer list, and one the message refers to that is not is a DataCloneError (`internal.cloneTransferring`) |
 | 55-serialization | StructuredSerialize to text and back, for values going to another heap (worker agents, BroadcastChannel, message links): primitives, arrays, objects, the wrapper objects, Date, RegExp, Map, Set, errors, ArrayBuffer, typed arrays and DataView, Blob, File, transferred ports |
 | 57-webassembly | the WebAssembly namespace (see "The JavaScript WebAssembly object") |
@@ -585,6 +591,7 @@ error) over `TScriptEnvironment`:
 | 79-media-elements | HTMLMediaElement per the HTML spec over the native media backend (media.md, "Web media"): the load algorithm (abort, emptied, pending play promises rejected), resource selection (src attribute, `<source>` children with type and media, waiting for a source, a stable state first), networkState and readyState with their events (loadstart, durationchange, resize, loadedmetadata, loadeddata, canplay, canplaythrough, playing, waiting, timeupdate every 250 ms, seeking, seeked, ended, progress, suspend, error), play()/pause() promises, autoplay and play() under the autoplay policy (sound waits for sticky activation when the host blocks audible autoplay; see "User activation"), loop, preload=none deferral, currentTime and fastSeek clamped to seekable, buffered/seekable/played TimeRanges, volume, muted, playbackRate, the poster flag, MediaError, getVideoPlaybackQuality. Without a backend (no libwebmedia) every source fails as unsupported. Natives: `Web.Script.NativeMedia`; the player's notices come through `Web.Media.Elements` (a session per element, its image provider, the element kept alive while playing); `Web.Media.Mutations` watches src changes and inserted sources; `Web.Media.Resources` is the ranged, bounded resource stream |
 | 79-media-controls | The native controls of a media element with `controls`: pointer state per element, hover, dragging the seek and volume tracks, clicks (play, mute, fullscreen, the picture), double click to fullscreen, keys when focused (Space/k, arrows, Home/End, m, f), the bar hiding while playing; the painter draws them from `TMediaSession.Controls` (`Web.Media.Controls` geometry, `Web.Paint.MediaControls`), `natives.mediaControlsHit` answers what is under a point |
 | 79-media-source | Media Source Extensions (media.md, "Media Source Extensions"): MediaSource, SourceBuffer, SourceBufferList, ManagedMediaSource, ManagedSourceBuffer, BufferedChangeEvent; createObjectURL of a MediaSource; the element's buffered, seekable and duration from the source |
+| 79-media-capabilities | navigator.mediaCapabilities (MediaCapabilities: decodingInfo, encodingInfo): configurations checked as the specification asks, answered from the media backend's decoders (canPlayType for files, MediaSource.isTypeSupported for media sources); WebRTC and encoding unsupported; software decoding is smooth up to 1080p60 and never power efficient |
 | 80-structured-serialize | StructuredSerializeForStorage and StructuredDeserialize to and from bytes (see "IndexedDB, the Cache API and navigator.storage") |
 | 81-indexeddb-keys | IndexedDB keys as byte strings that sort as keys, key paths, IDBKeyRange |
 | 82-indexeddb-backend | the requests to the storage service and their replies, its notices, tasks that are never clamped |
@@ -592,6 +599,7 @@ error) over `TScriptEnvironment`:
 | 84-indexeddb-stores | IDBObjectStore, IDBIndex, IDBCursor, IDBCursorWithValue |
 | 85-storage-manager | StorageManager (navigator.storage: estimate, persist, persisted) |
 | 86-cache-storage | CacheStorage (window.caches) and Cache |
+| 87-trusted-types | Trusted Types (see "Trusted Types"): TrustedHTML, TrustedScript, TrustedScriptURL, TrustedTypePolicy, TrustedTypePolicyFactory and window.trustedTypes; the injection sinks wrapped to take trusted values when CSP requires them |
 
 The environment hooks they use (`Web.ScriptEnvironment`):
 `NavigationTiming`, `StorageArea` and `StorageChanged`,
@@ -916,6 +924,57 @@ handler comes after it left the unhandled list
 (`TJsEngine.TakeLateHandledRejections`); the checkpoint hands those to
 `natives.onRejectionHandled`, which fires rejectionhandled in a task for
 the outstanding ones.
+
+**Environment tasks** (`internal.queueEnvironmentTask` in
+`platform/00-base.js`): a platform script queues a task on the window's
+event loop through `natives.queueTask` (the DOM manipulation task
+source); `natives.onQueuedTask(id)` runs it. IndexedDB, the scheduler and
+the cookie store use it; without the native (a worker) it falls back to
+a zero timer.
+
+**Task scheduling** (Prioritized Task Scheduling; `platform/51-scheduling.js`).
+`scheduler.postTask` and `scheduler.yield` keep six queues, a
+continuation queue and a task queue for each priority (user-blocking,
+user-visible, background), continuations first; every task queued
+asks for one environment task, which runs the first runnable task of
+the highest queue, so scheduler tasks take turns with the event loop's
+other tasks. A delay waits on a timer before queueing. A TaskSignal's
+priority change moves its queued tasks (in their order, by sequence
+number) and fires prioritychange; an abort rejects the task's promise,
+even when its callback is running. AbortSignal.any and TaskSignal.any
+make dependent signals over flattened sources (DOM's "create a
+dependent abort signal", `internal.followSignals`), aborted before the
+abort steps of any of them run. `scheduler.yield()` inherits the
+priority and signal of the task it runs in: the state is the realm's
+continuation data (libjavascript, javascript-wasm.md), which every
+promise job and queueMicrotask callback carry from the code that made
+them, so it survives await (`natives.continuationData`,
+`setContinuationData` in `Web.Script.NativeDevice`).
+
+**Trusted Types** (`platform/87-trusted-types.js`,
+`Web.Fetch.CspTrustedTypes`, `Web.Script.NativeTrustedTypes`). Policies
+come from `trustedTypes.createPolicy`, limited by CSP's `trusted-types`
+directive (names, 'none', 'allow-duplicates', *; a refusal is reported
+as 'trusted-types-policy'). When a policy has `require-trusted-types-for
+'script'`, the sinks take Trusted values: a string goes through the
+default policy, and if that gives nothing the sink reports
+'require-trusted-types-for' (sample "Sink|text") and, enforced, throws
+a TypeError. The sinks are wrapped in script: innerHTML, outerHTML,
+insertAdjacentHTML, setHTMLUnsafe (elements and shadow roots),
+createContextualFragment, DOMParser.parseFromString,
+Document.parseHTMLUnsafe, iframe srcdoc, a script's src, text,
+textContent and innerText (on HTMLScriptElement.prototype only),
+document.write and writeln, string timers, Worker and SharedWorker
+URLs, and attributes by their type (event handlers, script URLs:
+setAttribute, setAttributeNS, Attr.value). eval and Function go through
+libjavascript's hooks: `HostGetCodeForEval` (`TJsRealm.CodeForEval`,
+answered by `natives.onCodeForEval`) makes a TrustedScript count as
+its code, and `HostEnsureCanCompileStrings`
+(`TBindingContext.CompileStringsAllowed`) is told the kind (eval or
+Function) and whether the code came from such objects; untrusted code
+goes through the default policy (`natives.onCompileStrings`) and is
+refused unless the policy returns it unchanged, then CSP's
+'unsafe-eval' check runs.
 
 **Not done yet**: TreeWalker, `<object>` and `<embed>`
 documents, frameset layout (`<frame>` loads but is laid out as an

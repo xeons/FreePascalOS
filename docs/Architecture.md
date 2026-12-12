@@ -1019,6 +1019,9 @@ the DOM and window in front of libjavascript: WebIDL tables, wrappers, script co
   - Fullscreen and Pointer Lock ([in Script bindings](architecture/web-script-bindings.md#script-bindings))
   - User activation ([in Script bindings](architecture/web-script-bindings.md#script-bindings))
   - Rejected promises ([in Script bindings](architecture/web-script-bindings.md#script-bindings))
+  - Environment tasks ([in Script bindings](architecture/web-script-bindings.md#script-bindings))
+  - Task scheduling ([in Script bindings](architecture/web-script-bindings.md#script-bindings))
+  - Trusted Types ([in Script bindings](architecture/web-script-bindings.md#script-bindings))
   - Not done yet ([in Script bindings](architecture/web-script-bindings.md#script-bindings))
   - Added for html5test.co ([in Script bindings](architecture/web-script-bindings.md#script-bindings))
 
