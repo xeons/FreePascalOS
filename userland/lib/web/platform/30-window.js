@@ -1,6 +1,6 @@
 // Smaller parts of the window: the legacy factory functions (Image,
 // Option, Audio), animation frames and idle callbacks, screen,
-// matchMedia, crypto (getRandomValues, randomUUID, subtle.digest), and
+// matchMedia, crypto (getRandomValues, randomUUID, subtle), and
 // navigator's plugins, mime types, permissions and sendBeacon.
 (function (natives, global, internal) {
   "use strict";
@@ -291,37 +291,16 @@
   Object.defineProperty(CSSNamespace, Symbol.toStringTag, { value: "CSS", configurable: true });
   define(global, "CSS", CSSNamespace);
 
-  // Web Cryptography: getRandomValues, randomUUID and subtle.digest.
+  // Web Cryptography: getRandomValues and randomUUID; crypto.subtle is
+  // 45-subtle-crypto.js's.
   const integerArrays = [Int8Array, Uint8Array, Uint8ClampedArray, Int16Array, Uint16Array, Int32Array, Uint32Array,
     BigInt64Array, BigUint64Array];
-  class SubtleCrypto {
-    constructor(key) {
-      if (key !== token) internal.illegal();
-    }
-    digest(algorithm, data) {
-      try {
-        const name = String(typeof algorithm === "object" && algorithm !== null ? algorithm.name : algorithm)
-          .toUpperCase();
-        if (["SHA-1", "SHA-256", "SHA-384", "SHA-512"].indexOf(name) < 0)
-          throw internal.domException("Algorithm: Unrecognized name", "NotSupportedError");
-        if (!internal.isBufferSource(data))
-          throw new TypeError("Failed to execute 'digest' on 'SubtleCrypto': parameter 2 is not of type " +
-            "'(ArrayBuffer or ArrayBufferView)'.");
-        return Promise.resolve(natives.digest(name, internal.bufferBytes(data)).buffer);
-      } catch (error) {
-        return Promise.reject(error);
-      }
-    }
-  }
-  internal.finishInterface(SubtleCrypto, "SubtleCrypto");
-  let subtle = null;
   class Crypto {
     constructor(key) {
       if (key !== token) internal.illegal();
     }
     get subtle() {
-      if (subtle === null) subtle = new SubtleCrypto(token);
-      return subtle;
+      return internal.subtleCrypto();
     }
     getRandomValues(array) {
       if (!integerArrays.some(function (Type) { return array instanceof Type; }))
