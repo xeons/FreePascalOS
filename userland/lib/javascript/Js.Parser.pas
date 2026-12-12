@@ -2300,6 +2300,8 @@ begin
   Next;
   { The constructor's source text is the whole class's
     (Function.prototype.toString of a class). }
+  ClassScope.ClassSourceStart := StartToken.Start;
+  ClassScope.ClassSourceFinish := FPreviousFinish;
   for Index := 0 to Result.Count - 1 do
     if ((Result.List[Index].Flags and PropertyFlagProto) <> 0) and (Result.List[Index].B <> nil) and
       (Result.List[Index].B.Func <> nil) then

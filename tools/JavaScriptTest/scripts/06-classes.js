@@ -64,6 +64,11 @@ console.log(`${methods}`, methods * 2, new Mixed() instanceof Object);
 class Fields { a = 1; b = this.a + 1; ["c"] = 3; static d = this.name; arrow = () => this.a; }
 const f = new Fields();
 console.log(f.a, f.b, f.c, Fields.d, f.arrow.call(null), Object.keys(f));
+// A class's source text, also without a constructor of its own (uBO's
+// scriptlets are assembled from their classes' toString).
+class NoConstructor { m() { return 1; } }
+class DerivedNoConstructor extends NoConstructor {}
+console.log(String(NoConstructor), String(DerivedNoConstructor), String(class { x = 1; }), String(Fields).length);
 /* expected
 circle#1 area=13 (round) 1 s1 1 true true false
 true function Circle true
@@ -82,4 +87,5 @@ true
 ReferenceError
 obj 14 true
 1 2 3 Fields 1 [ 'a', 'b', 'c', 'arrow' ]
+class NoConstructor { m() { return 1; } } class DerivedNoConstructor extends NoConstructor {} class { x = 1; } 94
 */

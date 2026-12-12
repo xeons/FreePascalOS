@@ -581,6 +581,7 @@ var
   Value, Key, TargetObject, Name_, Base, InstanceSlots, StaticSlots, Slot: Integer;
   TheClassName, MemberName: UnicodeString;
   Member, ConstructorMember: TJsNode;
+  DefaultConstructor: TJsCode;
   Variable: TJsVariable;
   Flags: Word;
   IsStatic, Computed: Boolean;
@@ -622,7 +623,12 @@ begin
   if ConstructorMember <> nil then
     CompileFunctionNode(ConstructorMember.B, Constructor_, TheClassName, True)
   else
-    Emit(opClosure, Constructor_, AddFunction(BuildDefaultConstructor(FContext, Node.A <> nil, TheClassName)));
+  begin
+    DefaultConstructor := BuildDefaultConstructor(FContext, Node.A <> nil, TheClassName);
+    DefaultConstructor.SourceStart := Scope.ClassSourceStart;
+    DefaultConstructor.SourceFinish := Scope.ClassSourceFinish;
+    Emit(opClosure, Constructor_, AddFunction(DefaultConstructor));
+  end;
   Pair := AllocateRegisters(2);
   Prototype := Pair + 1;
   Emit(opMakeClass, Pair, Constructor_, Heritage);

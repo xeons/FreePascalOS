@@ -549,7 +549,10 @@ var
 begin
   Context.EnterScript;
   try
-    Context.Engine.TryEvaluate(Code, '<content blocker>', Value, ErrorText);
+    { The page's scriptlets are one script: one that does not compile
+      stops all of them, which nothing else would show. }
+    if not Context.Engine.TryEvaluate(Code, '<content blocker>', Value, ErrorText) then
+      WriteLn(StdErr, '[content blocker] the scriptlets of ', Context.Document.Url, ' failed: ', ErrorText);
   finally
     Context.LeaveScript;
   end;
@@ -562,7 +565,8 @@ procedure RunIsolatedScriptlets(Context: TBindingContext; const Code: string);
 var
   ErrorText: string;
 begin
-  RunInIsolatedWorld(Context, Code, '<content blocker>', ErrorText);
+  if not RunInIsolatedWorld(Context, Code, '<content blocker>', ErrorText) then
+    WriteLn(StdErr, '[content blocker] the isolated scriptlets of ', Context.Document.Url, ' failed: ', ErrorText);
   Inc(ScriptletInjectionCount);
 end;
 
