@@ -696,6 +696,10 @@ var
   Prototype: TJsObject;
 begin
   inherited MaterializeLazy(R);
+  { The prototype object is made in the function's own realm, whichever
+    realm first looks at it. }
+  if Realm <> nil then
+    R := Realm;
   if (Code.Flags and CodeGenerator) <> 0 then
   begin
     if (Code.Flags and CodeAsync) <> 0 then

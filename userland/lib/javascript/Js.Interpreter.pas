@@ -183,6 +183,7 @@ type
     function CallClosureOnStack(Closure: TJsClosure; This: TJsValue; Args: PJsValue; Count: Integer;
       NewTarget: TJsValue; IsConstruct: Boolean): TJsValue;
     function StartGenerator(Closure: TJsClosure; This: TJsValue; Args: PJsValue; Count: Integer): TJsValue;
+    function GeneratorDefaultPrototype(Closure: TJsClosure): TJsObject;
     function StartGeneratorOnStack(Closure: TJsClosure; This: TJsValue; Args: PJsValue; Count: Integer): TJsValue;
     function StartAsync(Closure: TJsClosure; This: TJsValue; Args: PJsValue; Count: Integer): TJsValue;
     function StartAsyncOnStack(Closure: TJsClosure; This: TJsValue; Args: PJsValue; Count: Integer): TJsValue;
@@ -1013,24 +1014,32 @@ begin
   Result := Run(False);
 end;
 
+{ The prototype of a generator object whose function's prototype
+  property is no object: the intrinsic of the function's realm. }
+function TJsInterpreterRealm.GeneratorDefaultPrototype(Closure: TJsClosure): TJsObject;
+var
+  Realm: TJsRealm;
+begin
+  Realm := Closure.Realm;
+  if Realm = nil then
+    Realm := Self;
+  if (Closure.Code.Flags and CodeAsync) <> 0 then
+    Result := Realm.Intrinsics[inAsyncGeneratorPrototype]
+  else
+    Result := Realm.Intrinsics[inGeneratorPrototype];
+end;
+
 function TJsInterpreterRealm.StartGeneratorOnStack(Closure: TJsClosure; This: TJsValue; Args: PJsValue;
   Count: Integer): TJsValue;
 var
   Suspension: TJsSuspension;
   Base, Index: Integer;
-  PrototypeValue: TJsValue;
   Prototype: TJsObject;
   Mark: Integer;
 begin
-  PrototypeValue := Closure.GetValue(Self, PrototypeKey);
-  if PrototypeValue = JsException then
-    Exit(JsException);
-  if JsIsObject(PrototypeValue) then
-    Prototype := JsAsObject(PrototypeValue)
-  else if (Closure.Code.Flags and CodeAsync) <> 0 then
-    Prototype := Intrinsics[inAsyncGeneratorPrototype]
-  else
-    Prototype := Intrinsics[inGeneratorPrototype];
+  { The prototype property is read once the parameters are bound (at
+    opInitialYield); until then the default of the function's realm. }
+  Prototype := GeneratorDefaultPrototype(Closure);
   if (Closure.Code.Flags and CodeAsync) <> 0 then
     Suspension := TJsSuspension(NewObjectOfClass(TJsSuspension, Prototype, ocAsyncGenerator))
   else
@@ -3919,6 +3928,15 @@ DispatchLoop:
       opInitialYield:
         begin
           Suspension := Frame^.Suspension;
+          Closure := TJsClosure(JsAsObject(Suspension.Callee));
+          Value := Closure.GetValue(Self, PrototypeKey);
+          Frame := @FFrames^[FrameIndex];
+          if Value = JsException then
+            goto Unwind;
+          if JsIsObject(Value) then
+            Suspension.SetPrototype(Self, JsAsObject(Value))
+          else
+            Suspension.SetPrototype(Self, GeneratorDefaultPrototype(Closure));
           SaveFrame(Suspension, Frame, PC + 1, PC, -1);
           Suspension.State := ssSuspendedStart;
           FStackTop := Frame^.SavedTop;
