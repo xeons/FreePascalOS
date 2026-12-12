@@ -43,6 +43,7 @@ uses
   Js.Objects,
   Js.Intl.DateFormatting,
   Js.Builtins.IntlDateTimeFormat,
+  Js.Builtins.Temporal.Durations,
   Js.Builtins.Temporal.LocaleValues;
 
 { The settings and time value a Temporal object is formatted with by
@@ -52,6 +53,8 @@ function TemporalFormatSettings(R: TJsRealm; Format: TIntlDateTimeFormat; const 
   out Settings: TDateFormatSettings): Boolean;
 { The toLocaleString of the Temporal date and time objects. }
 function TemporalToLocaleString(R: TJsRealm; Value: TJsValue; Locales, Options: TJsValue): TJsValue;
+{ Temporal.Duration's toLocaleString, by Intl.DurationFormat. }
+function DurationToLocaleString(R: TJsRealm; const Duration: TDurationFields; Locales, Options: TJsValue): TJsValue;
 
 implementation
 
@@ -65,7 +68,6 @@ uses
   Js.Builtins.IntlDurationFormat,
   Js.Builtins.Temporal.Records,
   Js.Builtins.Temporal.Parser,
-  Js.Builtins.Temporal.Durations,
   Js.Builtins.Temporal.Conversions;
 
 const
@@ -160,7 +162,7 @@ begin
   Settings := Format.Settings;
   { A date in another calendar than the formatter's (an ISO date takes
     the formatter's). }
-  if ((Info.Kind in [tvPlainDate, tvPlainDateTime]) and (Info.Calendar <> 'iso8601') and
+  if ((Info.Kind in [tvPlainDate, tvPlainDateTime, tvZonedDateTime]) and (Info.Calendar <> 'iso8601') and
     (Info.Calendar <> Settings.Calendar)) or ((Info.Kind in [tvPlainYearMonth, tvPlainMonthDay]) and
     (Info.Calendar <> Settings.Calendar)) then
   begin
@@ -182,8 +184,26 @@ begin
       R.ThrowTypeError('The dateStyle and timeStyle options do not fit a Temporal object of this kind');
       Exit;
     end;
-    Pattern := StylesPattern(Settings.DataLocale, Settings.Prefix, Format.DateStyle, Format.TimeStyle,
-      Format.RequestedHourCycle, Skeleton);
+    if Info.Kind in [tvPlainYearMonth, tvPlainMonthDay] then
+    begin
+      { The style's month width, without the field the kind lacks. }
+      Components := Default(TDateComponents);
+      if Info.Kind = tvPlainYearMonth then
+        Components.Year := 'numeric'
+      else
+        Components.Day := 'numeric';
+      if (Format.DateStyle = 'full') or (Format.DateStyle = 'long') then
+        Components.Month := 'long'
+      else if Format.DateStyle = 'medium' then
+        Components.Month := 'short'
+      else
+        Components.Month := 'numeric';
+      Pattern := ComponentsPattern(Settings.DataLocale, Settings.Prefix, Components, Format.RequestedHourCycle,
+        NumberSymbol(Settings.DataLocale, Settings.NumberingSystem, 'dec'), Skeleton);
+    end
+    else
+      Pattern := StylesPattern(Settings.DataLocale, Settings.Prefix, Format.DateStyle, Format.TimeStyle,
+        Format.RequestedHourCycle, Skeleton);
   end
   else
   begin
@@ -239,6 +259,26 @@ begin
   end;
 end;
 
+function IntlFieldsOf(const Duration: Js.Builtins.Temporal.Durations.TDurationFields): Js.Builtins.IntlDurationFormat.TDurationFields;
+begin
+  Result[0] := Duration.Years;
+  Result[1] := Duration.Months;
+  Result[2] := Duration.Weeks;
+  Result[3] := Duration.Days;
+  Result[4] := Duration.Hours;
+  Result[5] := Duration.Minutes;
+  Result[6] := Duration.Seconds;
+  Result[7] := Duration.Milliseconds;
+  Result[8] := Duration.Microseconds;
+  Result[9] := Duration.Nanoseconds;
+end;
+
+function DurationToLocaleString(R: TJsRealm; const Duration: Js.Builtins.Temporal.Durations.TDurationFields;
+  Locales, Options: TJsValue): TJsValue;
+begin
+  Result := FormatDurationLocaleString(R, IntlFieldsOf(Duration), Locales, Options);
+end;
+
 { Intl.DurationFormat's strings: ParseTemporalDurationString, then the
   checks of CreateTemporalDuration. }
 function ParseDurationText(R: TJsRealm; const Text: string;
@@ -258,16 +298,7 @@ begin
       Exit(False);
     end;
   end;
-  Fields[0] := Duration.Years;
-  Fields[1] := Duration.Months;
-  Fields[2] := Duration.Weeks;
-  Fields[3] := Duration.Days;
-  Fields[4] := Duration.Hours;
-  Fields[5] := Duration.Minutes;
-  Fields[6] := Duration.Seconds;
-  Fields[7] := Duration.Milliseconds;
-  Fields[8] := Duration.Microseconds;
-  Fields[9] := Duration.Nanoseconds;
+  Fields := IntlFieldsOf(Duration);
   Result := True;
 end;
 

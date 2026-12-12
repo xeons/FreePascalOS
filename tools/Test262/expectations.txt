@@ -558,9 +558,9 @@ intl402/Collator/prototype/compare/canonically-equivalent-strings.js  # [non-str
 intl402/DateTimeFormat/prototype/format/temporal-objects-ignore-timezone.js  # [non-strict] runtime TypeError: The dateStyle and timeStyle options do not fit a Temporal object of this kind
 intl402/DateTimeFormat/prototype/format/temporal-objects-no-time-clip-non-latin-numerals.js  # [non-strict] runtime Test262Error: max date should include day 13 in Arabic-Indic digits, got: 13‏/9‏/275760
 intl402/DateTimeFormat/prototype/format/temporal-plaindate-formatting-datetime-style.js  # [non-strict] runtime TypeError: The dateStyle and timeStyle options do not fit a Temporal object of this kind
-intl402/DateTimeFormat/prototype/format/temporal-plainmonthday-formatting-datetime-style.js  # [non-strict] runtime Test262Error: dateStyle=full: year should not appear Expected SameValue(«true», «false») to be ...
+intl402/DateTimeFormat/prototype/format/temporal-plainmonthday-formatting-datetime-style.js  # [non-strict] runtime TypeError: The dateStyle and timeStyle options do not fit a Temporal object of this kind
 intl402/DateTimeFormat/prototype/format/temporal-plaintime-formatting-datetime-style.js  # [non-strict] runtime TypeError: The dateStyle and timeStyle options do not fit a Temporal object of this kind
-intl402/DateTimeFormat/prototype/format/temporal-plainyearmonth-formatting-datetime-style.js  # [non-strict] runtime Test262Error: dateStyle=full: day should not appear Expected SameValue(«true», «false») to be t...
+intl402/DateTimeFormat/prototype/format/temporal-plainyearmonth-formatting-datetime-style.js  # [non-strict] runtime TypeError: The dateStyle and timeStyle options do not fit a Temporal object of this kind
 intl402/DateTimeFormat/prototype/formatRange/temporal-objects-ignore-timezone.js  # [non-strict] runtime TypeError: The dateStyle and timeStyle options do not fit a Temporal object of this kind
 intl402/DateTimeFormat/prototype/formatRange/temporal-objects-resolved-time-zone.js  # [non-strict] runtime Test262Error: plain datetimes Expected SameValue(«"8/4/2021, 12:30:45 AM – 8/4/2021, 11:30:4...
 intl402/DateTimeFormat/prototype/formatRangeToParts/temporal-objects-ignore-timezone.js  # [non-strict] runtime TypeError: The dateStyle and timeStyle options do not fit a Temporal object of this kind
@@ -580,7 +580,6 @@ intl402/DurationFormat/prototype/formatToParts/taint-temporal-duration-prototype
 intl402/Intl/supportedValuesOf/calendars-required-by-intl-era-monthcode.js  # [non-strict] runtime Test262Error: Actual [buddhist, chinese, coptic, dangi, ethioaa, ethiopic, gregory, hebrew, indian,...
 
 # intl402/Temporal
-intl402/Temporal/Duration/prototype/toLocaleString/returns-same-results-as-DurationFormat.js  # [non-strict] runtime Test262Error: locale="undefined", options="undefined", duration=""P1Y2M3W4DT5H6M7.00800901S"" Expec...
 intl402/Temporal/PlainDate/from/calendar-invalid-era.js  # [non-strict] runtime RangeError: Unknown calendar: chinese
 intl402/Temporal/PlainDate/from/calendar-not-supporting-eras.js  # [non-strict] runtime RangeError: Unknown calendar: chinese
 intl402/Temporal/PlainDate/from/calendarresolvefields-error-ordering-chinese.js  # [non-strict] runtime Test262Error: Missing year throws TypeError before month/monthCode conflict throws RangeError Expec...
@@ -797,7 +796,6 @@ intl402/Temporal/PlainMonthDay/from/dangi-month-codes.js  # [non-strict] runtime
 intl402/Temporal/PlainMonthDay/from/islamic-umalqura-month-codes.js  # [non-strict] runtime RangeError: Unknown calendar: islamic-umalqura
 intl402/Temporal/PlainMonthDay/prototype/monthCode/chinese-calendar-dates.js  # [non-strict] runtime RangeError: Unknown calendar: chinese
 intl402/Temporal/PlainMonthDay/prototype/monthCode/dangi-calendar-dates.js  # [non-strict] runtime RangeError: Unknown calendar: dangi
-intl402/Temporal/PlainMonthDay/prototype/toLocaleString/dateStyle.js  # [non-strict] runtime Test262Error: dateStyle: full should not format reference year at all
 intl402/Temporal/PlainYearMonth/from/calendar-not-supporting-eras.js  # [non-strict] runtime RangeError: Unknown calendar: chinese
 intl402/Temporal/PlainYearMonth/from/calendarresolvefields-error-ordering-chinese.js  # [non-strict] runtime Test262Error: Missing year throws TypeError before month/monthCode conflict throws RangeError Expec...
 intl402/Temporal/PlainYearMonth/from/era-boundary-islamic-umalqura.js  # [non-strict] runtime RangeError: Unknown calendar: islamic-umalqura
@@ -847,7 +845,6 @@ intl402/Temporal/PlainYearMonth/prototype/subtract/leap-month-chinese-numerical-
 intl402/Temporal/PlainYearMonth/prototype/subtract/leap-month-dangi-numerical-months.js  # [non-strict] runtime RangeError: Unknown calendar: dangi
 intl402/Temporal/PlainYearMonth/prototype/subtract/leap-months-chinese.js  # [non-strict] runtime RangeError: Unknown calendar: chinese
 intl402/Temporal/PlainYearMonth/prototype/subtract/leap-months-dangi.js  # [non-strict] runtime RangeError: Unknown calendar: dangi
-intl402/Temporal/PlainYearMonth/prototype/toLocaleString/dateStyle.js  # [non-strict] runtime Test262Error: dateStyle: full should not format reference day at all
 intl402/Temporal/PlainYearMonth/prototype/until/basic-chinese.js  # [non-strict] runtime RangeError: Unknown calendar: chinese
 intl402/Temporal/PlainYearMonth/prototype/until/basic-dangi.js  # [non-strict] runtime RangeError: Unknown calendar: dangi
 intl402/Temporal/PlainYearMonth/prototype/until/basic-islamic-umalqura.js  # [non-strict] runtime RangeError: Unknown calendar: islamic-umalqura
@@ -937,7 +934,6 @@ intl402/Temporal/ZonedDateTime/prototype/subtract/leap-months-dangi.js  # [non-s
 intl402/Temporal/ZonedDateTime/prototype/subtract/month-boundary-chinese.js  # [non-strict] runtime RangeError: Unknown calendar: chinese
 intl402/Temporal/ZonedDateTime/prototype/subtract/month-boundary-dangi.js  # [non-strict] runtime RangeError: Unknown calendar: dangi
 intl402/Temporal/ZonedDateTime/prototype/subtract/month-boundary-islamic-umalqura.js  # [non-strict] runtime RangeError: Unknown calendar: islamic-umalqura
-intl402/Temporal/ZonedDateTime/prototype/toLocaleString/calendar-mismatch.js  # [non-strict] runtime Test262Error: calendar mismatch Expected a RangeError to be thrown but no exception was thrown at a...
 intl402/Temporal/ZonedDateTime/prototype/toLocaleString/options-timeZoneName-affects-instance-time-zone.js  # [non-strict] runtime Test262Error: time zone name can be written out in full
 intl402/Temporal/ZonedDateTime/prototype/until/basic-chinese.js  # [non-strict] runtime RangeError: Unknown calendar: chinese
 intl402/Temporal/ZonedDateTime/prototype/until/basic-dangi.js  # [non-strict] runtime RangeError: Unknown calendar: dangi
@@ -2237,7 +2233,7 @@ staging/sm/class/superPropStrictAssign.js  # [non-strict] runtime TypeError: Can
 staging/sm/Date/non-iso.js  # [non-strict] runtime Test262Error: Expected SameValue(«857804461000», «857804461010») to be true
 staging/sm/Date/to-temporal-instant.js  # [non-strict] runtime TypeError: undefined is not a function
 staging/sm/Date/two-digit-years.js  # [non-strict] runtime Test262Error: Expected SameValue(«-62167197600000», «946706400000») to be true
-staging/sm/destructuring/array-iterator-close.js  # timed out after 10 s
+staging/sm/destructuring/array-iterator-close.js  # host exception EOutOfMemory: Out of memory
 staging/sm/destructuring/bug1396261.js  # [non-strict] runtime Test262Error: Expected a SyntaxError to be thrown but no exception was thrown at all
 staging/sm/destructuring/order-super.js  # [non-strict] runtime Test262Error: Expected SameValue(«"rhs get @@iterator,rhs call @@iterator,rhs get @@iterator()::ne...
 staging/sm/destructuring/order.js  # [non-strict] runtime Test262Error: Expected SameValue(«"rhs get @@iterator,rhs call @@iterator,rhs get @@iterator()::ne...

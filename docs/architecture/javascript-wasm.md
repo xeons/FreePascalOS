@@ -542,8 +542,10 @@ the fields its kind has, takes the kind's defaults when none is left
 formatter's calendar (ISO dates take the formatter's) and is read in UTC
 (plain kinds, their wall-clock time), the formatter's zone (Instant) or
 its own zone (ZonedDateTime, where a timeZone option is a TypeError;
-`TIntlDateTimeFormat.OwnTimeZone`). The unit also installs
-Intl.DurationFormat's `DurationStringParser`.
+`TIntlDateTimeFormat.OwnTimeZone`); year-months and month-days take a
+dateStyle as its month width. Duration's toLocaleString is
+Intl.DurationFormat's (`FormatDurationLocaleString`, from the internal
+fields), and the unit installs DurationFormat's `DurationStringParser`.
 
 `Js.DecimalNumbers` converts decimal text and BigInts to correctly
 rounded doubles (used by Number parsing and Temporal's fractional

@@ -49,6 +49,7 @@ uses
   Math,
   Js.Values,
   Js.Operations,
+  Js.Builtins.Temporal.LocaleFormat,
   Js.Builtins.Temporal.Numbers,
   Js.Builtins.Temporal.Records,
   Js.Builtins.Temporal.Formatting,
@@ -548,10 +549,12 @@ begin
   Result := TextValue(R, TemporalDurationToString(ThisDuration(This, 'toJSON').Fields, PrecisionAuto));
 end;
 
-function DurationToLocaleString(R: TJsRealm; const This: TJsValue; Args: PJsValueArray; ArgCount: Integer;
+function DurationLocaleString(R: TJsRealm; const This: TJsValue; Args: PJsValueArray; ArgCount: Integer;
   const NewTarget: TJsValue): TJsValue;
 begin
-  Result := TextValue(R, TemporalDurationToString(ThisDuration(This, 'toLocaleString').Fields, PrecisionAuto));
+  Result := DurationToLocaleString(R, ThisDuration(This, 'toLocaleString').Fields, Arg(Args, ArgCount, 0),
+    Arg(Args, ArgCount, 1));
+  CheckPending(Result);
 end;
 
 procedure InstallTemporalDuration(R: TJsRealm; Temporal: TJsObject);
@@ -583,7 +586,7 @@ begin
   DefineTemporalMethod(R, Prototype, 'total', @DurationTotal, 1);
   DefineTemporalMethod(R, Prototype, 'toString', @DurationToString, 0);
   DefineTemporalMethod(R, Prototype, 'toJSON', @DurationToJSON, 0);
-  DefineTemporalMethod(R, Prototype, 'toLocaleString', @DurationToLocaleString, 0);
+  DefineTemporalMethod(R, Prototype, 'toLocaleString', @DurationLocaleString, 0);
   DefineTemporalMethod(R, Prototype, 'valueOf', @TemporalValueOf, 0);
   DefineToStringTag(R, Prototype, 'Temporal.Duration');
 end;

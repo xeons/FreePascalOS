@@ -39,6 +39,7 @@ unit Js.Builtins.IntlDurationFormat;
 interface
 
 uses
+  Js.Values,
   Js.Objects;
 
 type
@@ -53,13 +54,15 @@ var
   DurationStringParser: TDurationStringParser = nil;
 
 procedure InstallIntlDurationFormat(R: TJsRealm; Intl: TJsObject);
+{ Temporal.Duration.prototype.toLocaleString: a duration's fields
+  formatted as by new Intl.DurationFormat(Locales, Options). }
+function FormatDurationLocaleString(R: TJsRealm; const Fields: TDurationFields; Locales, Options: TJsValue): TJsValue;
 
 implementation
 
 uses
   SysUtils,
   Math,
-  Js.Values,
   Js.Symbols,
   Js.Shapes,
   Js.Runtime,
@@ -181,10 +184,8 @@ begin
   Result := True;
 end;
 
-function DurationFormatConstructor(R: TJsRealm; const This: TJsValue; Args: PJsValueArray; ArgCount: Integer;
-  Callee: TJsNativeFunction; const NewTarget: TJsValue): TJsValue;
+function InitializeDurationFormat(R: TJsRealm; Format: TIntlDurationFormat; Locales, OptionsValue: TJsValue): Boolean;
 var
-  Format: TIntlDurationFormat;
   Requested: TStringArray;
   Options: TJsObject;
   Wanted: TKeyValues;
@@ -192,6 +193,44 @@ var
   System, PreviousStyle: string;
   HasSystem: Boolean;
   UnitKind: TDurationUnit;
+begin
+  Result := False;
+  if not CanonicalizeLocaleList(R, Locales, Requested) then
+    Exit;
+  if not GetOptionsObject(R, OptionsValue, Options) then
+    Exit;
+  if not ReadLocaleMatcher(R, Options) then
+    Exit;
+  if not ReadStringOption(R, Options, 'numberingSystem', [], System, HasSystem) then
+    Exit;
+  if HasSystem and not IsUnicodeType(System) then
+  begin
+    R.ThrowRangeError('Invalid numberingSystem: ' + System);
+    Exit;
+  end;
+  Wanted := Default(TKeyValues);
+  Wanted[rkNumberingSystem] := System;
+  Resolved := ResolveLocale(Requested, Wanted, [rkNumberingSystem]);
+  Format.Locale := Resolved.Locale;
+  Format.DataLocale := Resolved.DataLocale;
+  Format.NumberingSystem := Resolved.Values[rkNumberingSystem];
+  if not GetStringOption(R, Options, 'style', ['long', 'short', 'narrow', 'digital'], 'short', Format.Style) then
+    Exit;
+  PreviousStyle := '';
+  for UnitKind := Low(TDurationUnit) to High(TDurationUnit) do
+  begin
+    if not ReadUnitOptions(R, Format, Options, UnitKind, PreviousStyle) then
+      Exit;
+    if UnitKind >= duHours then
+      PreviousStyle := Format.UnitStyles[UnitKind];
+  end;
+  Result := GetNumberOption(R, Options, 'fractionalDigits', 0, 9, -1, Format.FractionalDigits);
+end;
+
+function DurationFormatConstructor(R: TJsRealm; const This: TJsValue; Args: PJsValueArray; ArgCount: Integer;
+  Callee: TJsNativeFunction; const NewTarget: TJsValue): TJsValue;
+var
+  Format: TIntlDurationFormat;
   Mark: Integer;
 begin
   if NewTarget = JsUndefined then
@@ -201,33 +240,7 @@ begin
     Exit(JsException);
   Mark := R.Runtime.PushRoot(JsObjectValue(Format));
   try
-    if not CanonicalizeLocaleList(R, Arg(Args, ArgCount, 0), Requested) then
-      Exit(JsException);
-    if not GetOptionsObject(R, Arg(Args, ArgCount, 1), Options) then
-      Exit(JsException);
-    if not ReadLocaleMatcher(R, Options) then
-      Exit(JsException);
-    if not ReadStringOption(R, Options, 'numberingSystem', [], System, HasSystem) then
-      Exit(JsException);
-    if HasSystem and not IsUnicodeType(System) then
-      Exit(R.ThrowRangeError('Invalid numberingSystem: ' + System));
-    Wanted := Default(TKeyValues);
-    Wanted[rkNumberingSystem] := System;
-    Resolved := ResolveLocale(Requested, Wanted, [rkNumberingSystem]);
-    Format.Locale := Resolved.Locale;
-    Format.DataLocale := Resolved.DataLocale;
-    Format.NumberingSystem := Resolved.Values[rkNumberingSystem];
-    if not GetStringOption(R, Options, 'style', ['long', 'short', 'narrow', 'digital'], 'short', Format.Style) then
-      Exit(JsException);
-    PreviousStyle := '';
-    for UnitKind := Low(TDurationUnit) to High(TDurationUnit) do
-    begin
-      if not ReadUnitOptions(R, Format, Options, UnitKind, PreviousStyle) then
-        Exit(JsException);
-      if UnitKind >= duHours then
-        PreviousStyle := Format.UnitStyles[UnitKind];
-    end;
-    if not GetNumberOption(R, Options, 'fractionalDigits', 0, 9, -1, Format.FractionalDigits) then
+    if not InitializeDurationFormat(R, Format, Arg(Args, ArgCount, 0), Arg(Args, ArgCount, 1)) then
       Exit(JsException);
     Result := JsObjectValue(Format);
   finally
@@ -604,6 +617,28 @@ function DurationFormatSupportedLocalesOf(R: TJsRealm; const This: TJsValue; Arg
   Callee: TJsNativeFunction; const NewTarget: TJsValue): TJsValue;
 begin
   Result := SupportedLocalesOf(R, Arg(Args, ArgCount, 0), Arg(Args, ArgCount, 1));
+end;
+
+function FormatDurationLocaleString(R: TJsRealm; const Fields: TDurationFields; Locales, Options: TJsValue): TJsValue;
+var
+  Format: TIntlDurationFormat;
+  Values: TDurationValues;
+  UnitKind: TDurationUnit;
+  Mark: Integer;
+begin
+  Format := TIntlDurationFormat(R.NewObjectOfClass(TIntlDurationFormat,
+    R.Intrinsics[inIntlDurationFormatPrototype], ocObject));
+  Format.BoundFunction := JsUndefined;
+  Mark := R.Runtime.PushRoot(JsObjectValue(Format));
+  try
+    if not InitializeDurationFormat(R, Format, Locales, Options) then
+      Exit(JsException);
+    for UnitKind := Low(TDurationUnit) to High(TDurationUnit) do
+      Values[UnitKind] := Fields[Ord(UnitKind)];
+    Result := R.NewString(PartsText(DurationParts(Format, Values)));
+  finally
+    R.Runtime.PopRoots(Mark);
+  end;
 end;
 
 procedure InstallIntlDurationFormat(R: TJsRealm; Intl: TJsObject);
