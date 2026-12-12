@@ -78,7 +78,8 @@ uses
   Js.DirectEval,
   Js.Builtins.AnnexB,
   Js.Builtins.Intl,
-  Js.Builtins.SelfHosted;
+  Js.Builtins.SelfHosted,
+  Js.Builtins.IteratorHelpers;
 
 procedure CreateIntrinsics(R: TJsInterpreterRealm);
 var
@@ -181,6 +182,7 @@ begin
   InstallAnnexB(R);
   InstallIntl(R);
   InstallSelfHosted(R);
+  InstallIteratorHelpers(R);
 end;
 
 end.
