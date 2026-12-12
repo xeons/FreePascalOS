@@ -151,6 +151,9 @@ type
       (references before this point check the dead zone). }
     procedure MarkInitialized(Pattern: TJsNode);
     procedure NameFunctionExpression(Info: TJsFunctionInfo);
+    { The parameter list's early errors known after the body
+      (Js.Declarations.ParameterListError). }
+    procedure CheckParameterList(Info: TJsFunctionInfo);
     { A binding identifier: its interned name, the token taken. }
     function BindingIdentifier: Integer;
     function BindingIdentifierName: UnicodeString;
@@ -631,6 +634,15 @@ begin
     nkAssignPattern, nkRest:
       MarkInitialized(Pattern.A);
   end;
+end;
+
+procedure TJsParser.CheckParameterList(Info: TJsFunctionInfo);
+var
+  Message: string;
+begin
+  Message := ParameterListError(Info);
+  if Message <> '' then
+    Fail(Message);
 end;
 
 { A named function expression sees its own name (unless something in
@@ -1832,6 +1844,7 @@ begin
   ParseParameters(Result);
   Result.Scope.MarkParameterEvals;
   ParseFunctionBody(Result);
+  CheckParameterList(Result);
   Result.SourceFinish := FPreviousFinish;
   DeclareBlockFunctionVars(FScope, FArena);
   PopScope;
@@ -1880,6 +1893,7 @@ begin
     end;
     if Counting then
       Inc(Info.Length);
+    MarkParametersInitialized(FScope, Parameter, FPreviousFinish);
     if Info.ParameterCount >= Length(Info.Parameters) then
       SetLength(Info.Parameters, Length(Info.Parameters) * 2 + 4);
     Info.Parameters[Info.ParameterCount] := Parameter;
@@ -1998,11 +2012,13 @@ begin
     if Counting then
       Inc(Info.Length);
     DeclarePatternNames(Parameter, dkParameter);
+    MarkParametersInitialized(Scope, Parameter, ParameterEnd(Parameter));
     Info.Parameters[Info.ParameterCount] := Parameter;
     Inc(Info.ParameterCount);
   end;
   Scope.MarkParameterEvals;
   ParseArrowBody(Info);
+  CheckParameterList(Info);
   DeclareBlockFunctionVars(FScope, FArena);
   PopScope;
   FFunction := SavedFunction;

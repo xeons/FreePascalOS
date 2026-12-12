@@ -69,6 +69,22 @@ function EvalVariableScope(Scope: TJsScope): TJsScope;
   others. }
 procedure DeclareBlockFunctionVars(FunctionScope: TJsScope; Arena: TJsAstArena);
 
+{ The parameters bound by Pattern count as initialized from Position
+  on: with parameter expressions, a parameter read before (in its own
+  default or an earlier one) is in its dead zone. }
+procedure MarkParametersInitialized(Scope: TJsScope; Pattern: TJsNode; Position: Integer);
+
+{ Where an arrow's parameter (parsed as an expression) ends: after the
+  last identifier in it. }
+function ParameterEnd(Pattern: TJsNode): Integer;
+
+{ The early errors of a function's parameter list known once its body
+  is parsed (the body may make it strict): duplicate names (in strict
+  code, with a non-simple list, or in arrows and methods), and in strict
+  code eval, arguments and the strict reserved words as parameter or
+  function names. The message, or '' when there is none. }
+function ParameterListError(Info: TJsFunctionInfo): string;
+
 implementation
 
 uses
@@ -187,6 +203,122 @@ begin
     Node.B := Reference;
   end;
   FunctionScope.BlockFunctions := nil;
+end;
+
+procedure MarkParametersInitialized(Scope: TJsScope; Pattern: TJsNode; Position: Integer);
+var
+  Index: Integer;
+  Variable: TJsVariable;
+begin
+  if Pattern = nil then
+    Exit;
+  case Pattern.Kind of
+    nkIdentifier:
+      begin
+        Variable := Scope.Find(Pattern.Text);
+        if (Variable <> nil) and (Variable.Kind = dkParameter) then
+          Variable.DeclarationStart := Position;
+      end;
+    nkArrayPattern:
+      for Index := 0 to Pattern.Count - 1 do
+        MarkParametersInitialized(Scope, Pattern.List[Index], Position);
+    nkObjectPattern:
+      for Index := 0 to Pattern.Count - 1 do
+        if Pattern.List[Index].Kind = nkRest then
+          MarkParametersInitialized(Scope, Pattern.List[Index].A, Position)
+        else
+          MarkParametersInitialized(Scope, Pattern.List[Index].B, Position);
+    nkAssignPattern, nkRest:
+      MarkParametersInitialized(Scope, Pattern.A, Position);
+  end;
+end;
+
+function ParameterEnd(Pattern: TJsNode): Integer;
+var
+  Index, Inner: Integer;
+begin
+  Result := 0;
+  if Pattern = nil then
+    Exit;
+  if Pattern.Kind = nkIdentifier then
+    Exit(Trunc(Pattern.Number) + Length(Pattern.Text));
+  { A nested function's body is its own. }
+  if Pattern.Kind = nkFunction then
+    Exit;
+  Result := ParameterEnd(Pattern.A);
+  Inner := ParameterEnd(Pattern.B);
+  if Inner > Result then
+    Result := Inner;
+  Inner := ParameterEnd(Pattern.C);
+  if Inner > Result then
+    Result := Inner;
+  Inner := ParameterEnd(Pattern.D);
+  if Inner > Result then
+    Result := Inner;
+  for Index := 0 to Pattern.Count - 1 do
+  begin
+    Inner := ParameterEnd(Pattern.List[Index]);
+    if Inner > Result then
+      Result := Inner;
+  end;
+end;
+
+procedure CollectBoundNames(Pattern: TJsNode; var Names: TJsNameArray);
+var
+  Index: Integer;
+begin
+  if Pattern = nil then
+    Exit;
+  case Pattern.Kind of
+    nkIdentifier:
+      begin
+        SetLength(Names, Length(Names) + 1);
+        Names[High(Names)] := Pattern.Text;
+      end;
+    nkArrayPattern:
+      for Index := 0 to Pattern.Count - 1 do
+        CollectBoundNames(Pattern.List[Index], Names);
+    nkObjectPattern:
+      for Index := 0 to Pattern.Count - 1 do
+        if Pattern.List[Index].Kind = nkRest then
+          CollectBoundNames(Pattern.List[Index].A, Names)
+        else
+          CollectBoundNames(Pattern.List[Index].B, Names);
+    nkAssignPattern, nkRest:
+      CollectBoundNames(Pattern.A, Names);
+  end;
+end;
+
+function IsStrictOnlyReserved(const Name: UnicodeString): Boolean;
+begin
+  Result := (Name = 'eval') or (Name = 'arguments') or (Name = 'implements') or (Name = 'interface') or
+    (Name = 'let') or (Name = 'package') or (Name = 'private') or (Name = 'protected') or (Name = 'public') or
+    (Name = 'static') or (Name = 'yield');
+end;
+
+function ParameterListError(Info: TJsFunctionInfo): string;
+var
+  Names: TJsNameArray;
+  Index, Other: Integer;
+  UniqueNames: Boolean;
+begin
+  Result := '';
+  Names := nil;
+  for Index := 0 to Info.ParameterCount - 1 do
+    CollectBoundNames(Info.Parameters[Index], Names);
+  UniqueNames := Info.IsStrict or not Info.HasSimpleParameters or (Info.Kind <> fkNormal);
+  if UniqueNames then
+    for Index := 1 to High(Names) do
+      for Other := 0 to Index - 1 do
+        if Names[Index] = Names[Other] then
+          Exit('Duplicate parameter name not allowed in this context');
+  if not Info.IsStrict then
+    Exit;
+  for Index := 0 to High(Names) do
+    if IsStrictOnlyReserved(Names[Index]) then
+      Exit('Unexpected eval or arguments in strict mode');
+  if (Info.Kind = fkNormal) and IsStrictOnlyReserved(Info.Name) then
+    Exit('Unexpected eval or arguments in strict mode');
 end;
 
 initialization

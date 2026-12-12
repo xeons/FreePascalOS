@@ -779,11 +779,23 @@ begin
   Result := LoadVariableStatic(Variable, Name, Target, Reference);
 end;
 
+{ A parameter read or written in the parameter list before it is
+  bound (a default reading itself or a later parameter): always a
+  ReferenceError. Function bodies come after the list, and a nested
+  function runs later, so only the function's own list can do it. }
+function ReadsParameterEarly(Variable: TJsVariable; Reference: TJsNode; Scope: TJsScope): Boolean;
+begin
+  Result := (Variable.Kind = dkParameter) and (Reference <> nil) and (Reference.Kind = nkIdentifier) and
+    (Variable.Scope = Scope.FunctionScope) and (Trunc(Reference.Number) < Variable.DeclarationStart);
+end;
+
 function TJsCodeBuilder.LoadVariableStatic(Variable: TJsVariable; const Name: UnicodeString; Target: Integer;
   Reference: TJsNode): Integer;
 var
   Check: Boolean;
 begin
+  if (Variable <> nil) and ReadsParameterEarly(Variable, Reference, FScope) then
+    Emit(opThrowReference, AtomConstant('Cannot access ''' + Name + ''' before initialization'));
   if (Variable = nil) or Variable.IsGlobal then
   begin
     if Target < 0 then
@@ -847,6 +859,8 @@ end;
 procedure TJsCodeBuilder.StoreVariableStatic(Variable: TJsVariable; const Name: UnicodeString; Source: Integer;
   Initializing: Boolean; Reference: TJsNode);
 begin
+  if (Variable <> nil) and not Initializing and ReadsParameterEarly(Variable, Reference, FScope) then
+    Emit(opThrowReference, AtomConstant('Cannot access ''' + Name + ''' before initialization'));
   if (Variable <> nil) and Variable.IsGlobal and Initializing and Variable.IsLexical then
   begin
     Emit(opInitializeGlobalLexical, AtomConstant(Name), Source);
