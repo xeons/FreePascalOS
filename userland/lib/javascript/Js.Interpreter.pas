@@ -3016,9 +3016,9 @@ DispatchLoop:
             goto Unwind;
           Inc(PC, 3);
         end;
-      opGetSuper:
+      opGetSuperBase:
         begin
-          Value := Regs[Code[PC + 4]];
+          Value := Regs[Code[PC + 2]];
           if not JsIsObject(Value) then
           begin
             ThrowError(ekSyntax, '''super'' keyword unexpected here');
@@ -3026,6 +3026,19 @@ DispatchLoop:
           end;
           if not JsAsObject(Value).GetPrototype(Self, Prototype) then
             goto Unwind;
+          if Prototype = nil then
+            Regs[Code[PC + 1]] := JsNull
+          else
+            Regs[Code[PC + 1]] := JsObjectValue(Prototype);
+          Inc(PC, 3);
+        end;
+      opGetSuper:
+        begin
+          Value := Regs[Code[PC + 4]];
+          if JsIsObject(Value) then
+            Prototype := JsAsObject(Value)
+          else
+            Prototype := nil;
           Key := ToPropertyKey(Self, Regs[Code[PC + 3]]);
           if Key = JsException then
             goto Unwind;
@@ -3046,12 +3059,10 @@ DispatchLoop:
       opSetSuper:
         begin
           Value := Regs[Code[PC + 4]];
-          if not JsIsObject(Value) or not JsAsObject(Value).GetPrototype(Self, Prototype) then
-          begin
-            if not HasException then
-              ThrowError(ekSyntax, '''super'' keyword unexpected here');
-            goto Unwind;
-          end;
+          if JsIsObject(Value) then
+            Prototype := JsAsObject(Value)
+          else
+            Prototype := nil;
           Key := ToPropertyKey(Self, Regs[Code[PC + 2]]);
           if Key = JsException then
             goto Unwind;

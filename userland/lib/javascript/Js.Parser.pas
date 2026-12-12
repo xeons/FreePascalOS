@@ -234,6 +234,7 @@ type
     procedure ParseParameters(Info: TJsFunctionInfo);
     procedure ParseFunctionBody(Info: TJsFunctionInfo);
     function ParsePrivateIn(NoIn: Boolean): TJsNode;
+    function ParseSuper(AllowCall: Boolean): TJsNode;
     function AsyncArrowParameterFollows: Boolean;
     function ParseAsyncArrowWithIdentifier(const Start: TJsSourceMark): TJsNode;
     function ParseArrowFunction(Parameters: TJsNode; IsAsync: Boolean; const StartToken: TJsSourceMark;
@@ -3216,15 +3217,62 @@ begin
     Callee := ParseNew()
   else
   begin
-    if FToken.Kind = tkImport then
+    if (FToken.Kind = tkImport) and (PeekToken.Kind <> tkDot) then
       Fail('Cannot use new with import');
-    Callee := ParsePrimary;
+    { new super.name() and new import.meta(): member expressions. }
+    if FToken.Kind = tkSuper then
+      Callee := ParseSuper(False)
+    else if FToken.Kind = tkImport then
+    begin
+      Next;
+      Next;
+      if not IsContextual(jwMeta) then
+        Unexpected;
+      if not ModuleGoal then
+        Fail('Cannot use ''import.meta'' outside a module');
+      Callee := NewNode(nkImportMeta);
+      Next;
+    end
+    else
+      Callee := ParsePrimary;
     Callee := ParseCallTail(Callee, False);
   end;
   Result := NewNodeAt(nkNew, StartToken);
   Result.A := Callee;
   if FToken.Kind = tkLeftParen then
     ParseArguments(Result);
+end;
+
+{ super(...) (when AllowCall), super.name or super[expression]. }
+function TJsParser.ParseSuper(AllowCall: Boolean): TJsNode;
+var
+  StartToken: TJsSourceMark;
+begin
+  StartToken := CurrentMark;
+  Next;
+  if AllowCall and (FToken.Kind = tkLeftParen) then
+  begin
+    Result := NewNodeAtMark(nkSuperCall, StartToken);
+    ParseArguments(Result);
+  end
+  else if Accept(tkDot) then
+  begin
+    Result := NewNodeAtMark(nkSuperMember, StartToken);
+    TakeIdentifierName(Result.Text);
+  end
+  else if Accept(tkLeftBracket) then
+  begin
+    Result := NewNodeAtMark(nkSuperMember, StartToken);
+    Result.A := ParseExpression;
+    Expect(tkRightBracket);
+  end
+  else
+  begin
+    Unexpected;
+    Result := nil;
+  end;
+  FFunction.UsesSuper := True;
+  FScope.AddReference(Result);
 end;
 
 function TJsParser.ParseLeftHandSide: TJsNode;
@@ -3235,32 +3283,7 @@ begin
   if FToken.Kind = tkNew then
     Result := ParseNew
   else if FToken.Kind = tkSuper then
-  begin
-    Next;
-    if FToken.Kind = tkLeftParen then
-    begin
-      Result := NewNodeAtMark(nkSuperCall, StartToken);
-      ParseArguments(Result);
-    end
-    else if Accept(tkDot) then
-    begin
-      Result := NewNodeAtMark(nkSuperMember, StartToken);
-      TakeIdentifierName(Result.Text);
-    end
-    else if Accept(tkLeftBracket) then
-    begin
-      Result := NewNodeAtMark(nkSuperMember, StartToken);
-      Result.A := ParseExpression;
-      Expect(tkRightBracket);
-    end
-    else
-    begin
-      Unexpected;
-      Result := nil;
-    end;
-    FFunction.UsesSuper := True;
-    FScope.AddReference(Result);
-  end
+    Result := ParseSuper(True)
   else if (FToken.Kind = tkImport) then
   begin
     Next;

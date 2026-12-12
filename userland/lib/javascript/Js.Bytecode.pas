@@ -94,8 +94,11 @@ type
     opArrayPush,          { array, src }
     opArrayHole,          { array }
     opArraySpread,        { array, iterable }
-    opGetSuper,           { dst, receiver, key, home object }
-    opSetSuper,           { receiver, key, src, home object }
+    { The super base (the home object's prototype, or null) is taken
+      when the reference is made, before a right-hand side. }
+    opGetSuperBase,       { dst, home object }
+    opGetSuper,           { dst, receiver, key, super base }
+    opSetSuper,           { receiver, key, src, super base }
     opGetPrivate,         { dst, object, private name }
     opSetPrivate,         { object, private name, src }
     opDefinePrivate,      { object, private name, src }
@@ -243,7 +246,7 @@ begin
     opJumpIfTrue, opJumpIfFalse, opJumpIfNullish, opJumpIfNotNullish, opJumpIfUndefined,
     opJumpIfNotUndefined, opIteratorCloseQuiet, opThrowIfNullish, opThrowIfNotObject, opForInStart,
     opIteratorRest, opYield, opYieldDelegate, opAwait, opAsyncGeneratorYield,
-    opCreateRestFromArguments, opRunClassFields, opGetClassSlot, opToObject:
+    opCreateRestFromArguments, opRunClassFields, opGetClassSlot, opToObject, opGetSuperBase:
       Result := 2;
     opGetEnvironment, opSetEnvironment, opGetGlobal, opGetIndex, opSetIndex, opGetLength,
     opDeleteNamed, opDeleteIndex, opDefineIndex, opCopyDataProperties, opGetPrivate, opSetPrivate,
