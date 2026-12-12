@@ -263,6 +263,7 @@ type
 implementation
 
 uses
+  Js.Bytecode,
   Js.RegExpCompiler;
 
 const
@@ -3516,4 +3517,6 @@ begin
   NameFunctionExpression(Result.Func);
 end;
 
+initialization
+  NoteCodeShapingUnit('Js.Parser', {$I %DATE%} + ' ' + {$I %TIME%});
 end.

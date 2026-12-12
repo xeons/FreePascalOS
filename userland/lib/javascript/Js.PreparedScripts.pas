@@ -32,6 +32,13 @@
 
   A script that does not parse keeps no tree: the engine compiles its
   text again when it runs, which reports the error as usual.
+
+  The code cache (Web.Script.CodeCache, Js.CodeSerialization) works
+  through it too: CachedCode, when the embedder found bytes for this
+  exact text, is made into code instead of parsing; KeepCode asks the
+  engine to keep the code the script ran as (KeptCode, a handle for
+  TJsEngine.SerializeKeptScript) so it can be written out later, with
+  the functions compiled meanwhile.
 }
 unit Js.PreparedScripts;
 
@@ -41,6 +48,7 @@ unit Js.PreparedScripts;
 interface
 
 uses
+  SysUtils,
   Js.Ast,
   Js.Parser;
 
@@ -52,10 +60,27 @@ type
     FArena: TJsAstArena;
     FParser: TJsParser;
     FProgram: TJsNode;
+    FDecoded: Boolean;
   public
+    { Set by the embedder before Prepare: the code cache's bytes for
+      this text (the engine makes the code from them, or parses when
+      they do not read). }
+    CachedCode: TBytes;
+    { Set by the embedder: keep the code for SerializeKeptScript. }
+    KeepCode: Boolean;
+    { Set by the engine when it ran: the kept code's handle (-1: none),
+      whether it came from CachedCode and how many of its functions were
+      compiled then. }
+    KeptCode: Integer;
+    UsedCache: Boolean;
+    CompiledCount: Integer;
     { Source: the script's UTF-8 text (copied). }
     constructor Create(const Utf8Source: string);
     destructor Destroy; override;
+    { Decodes, and parses unless there is CachedCode (any thread). }
+    procedure Prepare;
+    { Decodes (any thread, once). }
+    procedure Decode;
     { Decodes and parses (any thread, once). }
     procedure Parse;
     { Gives the tree to the compiler: Parsed is False afterwards. }
@@ -68,13 +93,13 @@ type
 implementation
 
 uses
-  SysUtils,
   Js.Compiler;
 
 constructor TJsPreparedScript.Create(const Utf8Source: string);
 begin
   inherited Create;
   FUtf8Source := Utf8Source;
+  KeptCode := -1;
 end;
 
 destructor TJsPreparedScript.Destroy;
@@ -84,11 +109,27 @@ begin
   inherited Destroy;
 end;
 
+procedure TJsPreparedScript.Prepare;
+begin
+  if Length(CachedCode) > 0 then
+    Decode
+  else
+    Parse;
+end;
+
+procedure TJsPreparedScript.Decode;
+begin
+  if FDecoded then
+    Exit;
+  FSource := UTF8Decode(FUtf8Source);
+  FDecoded := True;
+end;
+
 procedure TJsPreparedScript.Parse;
 begin
   if FArena <> nil then
     Exit;
-  FSource := UTF8Decode(FUtf8Source);
+  Decode;
   FArena := TJsAstArena.Create;
   FParser := TJsParser.Create(FSource, FArena);
   try

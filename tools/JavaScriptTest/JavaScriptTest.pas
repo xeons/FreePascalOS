@@ -50,6 +50,7 @@ uses
   Js.ArrayBuffers,
   Js.Modules,
   Js.Promises,
+  Js.PreparedScripts,
   Js.Engine;
 
 { The counting memory manager }
@@ -255,7 +256,91 @@ begin
   Result := True;
 end;
 
-procedure RunScript(const Path: string);
+{ The script's code as the code cache keeps it: run once (so the
+  functions it calls are compiled) and written out; nil when it does not
+  compile or cannot be written. }
+function CachedCodeOf(const Source, FileName: string): TBytes;
+var
+  Engine: TJsEngine;
+  Prepared: TJsPreparedScript;
+  Count: Integer;
+begin
+  Result := nil;
+  Engine := TJsEngine.Create;
+  Prepared := TJsPreparedScript.Create(Source);
+  try
+    Engine.Realm.ConsoleWriter := nil;
+    Prepared.KeepCode := True;
+    Prepared.Prepare;
+    try
+      Engine.EvaluatePrepared(Prepared, FileName);
+      Engine.RunJobs;
+    except
+      on EJsError do;
+    end;
+    if Prepared.KeptCode >= 0 then
+      Engine.SerializeKeptScript(Prepared.KeptCode, Result, Count);
+  finally
+    Prepared.Free;
+    Engine.Free;
+  end;
+end;
+
+{ Bytes of the code cache that are cut short or of another build are
+  refused: the script is parsed again and runs as usual. }
+procedure TestCodeCacheRefusals;
+const
+  Text = 'function twice(x) { return x * 2 } var later = function () { return "lazy" }; twice(21)';
+var
+  Engine: TJsEngine;
+  Prepared: TJsPreparedScript;
+  Bytes, Cut: TBytes;
+  Value: TJsValue;
+begin
+  Bytes := CachedCodeOf(Text, 'refusals.js');
+  Check(Length(Bytes) > 0, 'code cache: a script is written');
+  Cut := Copy(Bytes, 0, Length(Bytes) - 3);
+  Engine := TJsEngine.Create;
+  Prepared := TJsPreparedScript.Create(Text);
+  try
+    Prepared.CachedCode := Cut;
+    Prepared.Prepare;
+    Value := Engine.EvaluatePrepared(Prepared, 'refusals.js');
+    Check(not Prepared.UsedCache and (Engine.ToText(Value) = '42'), 'code cache: cut bytes are refused');
+  finally
+    Prepared.Free;
+    Engine.Free;
+  end;
+  Cut := Copy(Bytes);
+  Cut[12] := Cut[12] xor 1;
+  Engine := TJsEngine.Create;
+  Prepared := TJsPreparedScript.Create(Text);
+  try
+    Prepared.CachedCode := Cut;
+    Prepared.Prepare;
+    Value := Engine.EvaluatePrepared(Prepared, 'refusals.js');
+    Check(not Prepared.UsedCache and (Engine.ToText(Value) = '42'), 'code cache: another build''s bytes are refused');
+  finally
+    Prepared.Free;
+    Engine.Free;
+  end;
+  Engine := TJsEngine.Create;
+  Prepared := TJsPreparedScript.Create(Text);
+  try
+    Prepared.CachedCode := Bytes;
+    Prepared.Prepare;
+    Value := Engine.EvaluatePrepared(Prepared, 'refusals.js');
+    Check(Prepared.UsedCache and (Engine.ToText(Value) = '42') and
+      (Engine.ToText(Engine.Evaluate('later()')) = 'lazy'),
+      'code cache: a function left lazy compiles from the cached stub');
+  finally
+    Prepared.Free;
+    Engine.Free;
+  end;
+end;
+
+{ Cached: the script runs from the bytes of the code cache instead. }
+procedure RunScript(const Path: string; Cached: Boolean = False);
 var
   Engine: TJsEngine;
   Capture: TCapture;
@@ -264,8 +349,25 @@ var
   Index: Integer;
   Same: Boolean;
   Options: TJsEngineOptions;
+  Prepared: TJsPreparedScript;
+  Bytes: TBytes;
+  CheckName: string;
 begin
   Source := ReadText(Path);
+  CheckName := ExtractFileName(Path);
+  Prepared := nil;
+  if Cached then
+  begin
+    if ExtractFileExt(Path) = '.mjs' then
+      Exit;
+    Bytes := CachedCodeOf(Source, ExtractFileName(Path));
+    if Bytes = nil then
+      Exit;
+    CheckName := CheckName + ' (code cache)';
+    Prepared := TJsPreparedScript.Create(Source);
+    Prepared.CachedCode := Bytes;
+    Prepared.Prepare;
+  end;
   Expected := TStringList.Create;
   Capture := TCapture.Create;
   { JS_GC_STRESS: collect every few kilobytes, to shake out roots the
@@ -277,7 +379,7 @@ begin
   try
     if not ExpectedOf(Source, Expected) then
     begin
-      Check(False, ExtractFileName(Path) + ' (no expected block)');
+      Check(False, CheckName + ' (no expected block)');
       Exit;
     end;
     Engine.Realm.ConsoleWriter := @Capture.Write;
@@ -287,6 +389,11 @@ begin
     try
       if ExtractFileExt(Path) = '.mjs' then
         Engine.EvaluateModule(Source, Path)
+      else if Prepared <> nil then
+      begin
+        Engine.EvaluatePrepared(Prepared, ExtractFileName(Path));
+        Check(Prepared.UsedCache, CheckName + ' read its cached code');
+      end
       else
         Engine.Evaluate(Source, ExtractFileName(Path));
       Engine.RunJobs;
@@ -309,7 +416,7 @@ begin
           Same := False;
           Break;
         end;
-    Check(Same, ExtractFileName(Path));
+    Check(Same, CheckName);
     if not Same then
     begin
       for Index := 0 to Expected.Count - 1 do
@@ -329,6 +436,7 @@ begin
     Engine.Free;
     Capture.Free;
     Expected.Free;
+    Prepared.Free;
   end;
 end;
 
@@ -932,6 +1040,9 @@ begin
     Files.Sort;
     for Index := 0 to Files.Count - 1 do
       RunScript(Files[Index]);
+    for Index := 0 to Files.Count - 1 do
+      RunScript(Files[Index], True);
+    TestCodeCacheRefusals;
     TestEmbedding;
     TestPascalExceptions;
     TestBinaryData;

@@ -81,6 +81,7 @@ uses
   Js.Ast,
   Js.Compiler,
   Js.PreparedScripts,
+  Js.CodeSerialization,
   Js.SharedScripts,
   Js.Inspect,
   Js.Interpreter,
@@ -161,6 +162,8 @@ type
     FRuntime: TJsRuntime;
     FRealm: TJsInterpreterRealm;
     FRoots: TJsValueList;
+    { Scripts kept for the code cache (KeepScriptCode). }
+    FKeptCodes: array of TJsCode;
     FFreeRoots: array of Integer;
     FHostClasses: array of TJsHostClass;
     FOwnsRuntime: Boolean;
@@ -177,6 +180,7 @@ type
     function CompileReporting(const Source: UnicodeString; const FileName: string;
       SharedText: Boolean): TJsCode;
     procedure MarkRoots(Tracer: TJsTracer);
+    function KeepScriptCode(Code: TJsCode): Integer;
     procedure RaiseException;
     { Raises EJsError when the realm cannot be entered (detached, with
       nothing running in it). }
@@ -226,6 +230,12 @@ type
       compiling its tree; one that did not parse is compiled from its text,
       which raises its SyntaxError as Evaluate does. }
     function EvaluatePrepared(Prepared: TJsPreparedScript; const FileName: string): TJsValue;
+    { The code cache: the bytes of a script kept by EvaluatePrepared
+      (KeepCode), with the functions it compiled since; False when it
+      cannot be written (Js.CodeSerialization). ReleaseKeptScript lets
+      the code go. }
+    function SerializeKeptScript(Handle: Integer; out Bytes: TBytes; out CompiledCount: Integer): Boolean;
+    procedure ReleaseKeptScript(Handle: Integer);
     { False and the error's text when it throws or does not parse. }
     function TryEvaluate(const Source, FileName: string; out Value: TJsValue; out ErrorText: string): Boolean;
     function Call(F, This: TJsValue; const Args: array of TJsValue): TJsValue;
@@ -534,6 +544,8 @@ begin
     Exit;
   if Length(FRoots) > 0 then
     Tracer.MarkValues(@FRoots[0], Length(FRoots));
+  for Index := 0 to High(FKeptCodes) do
+    Tracer.MarkCell(FKeptCodes[Index]);
   for Index := 0 to High(FHostClasses) do
   begin
     Tracer.MarkCell(FHostClasses[Index].Prototype);
@@ -648,19 +660,66 @@ function TJsEngine.EvaluatePrepared(Prepared: TJsPreparedScript; const FileName:
 var
   Program_: TJsNode;
   Code: TJsCode;
+  Count: Integer;
 begin
   CheckEnterable;
-  if not Prepared.Parsed then
-    Exit(EvaluateCode(Prepared.Utf8Source, FileName, False));
-  Prepared.TakeProgram(Program_);
-  try
-    Code := CompileResolvedProgram(FRealm, Program_, Prepared.Source, FileName);
-  except
-    on Syntax: EJsSyntaxError do
-      { An error only the compiler finds: reported as Evaluate does. }
-      Exit(EvaluateCode(Prepared.Utf8Source, FileName, False));
+  Code := nil;
+  if Length(Prepared.CachedCode) > 0 then
+  begin
+    Prepared.Decode;
+    Code := DeserializeScriptCode(FRealm, Prepared.CachedCode, Prepared.Source, FileName, Count);
+    Prepared.CachedCode := nil;
+    Prepared.UsedCache := Code <> nil;
+    if Code <> nil then
+      Prepared.CompiledCount := Count;
   end;
+  if Code = nil then
+  begin
+    Prepared.Parse;
+    if not Prepared.Parsed then
+      Exit(EvaluateCode(Prepared.Utf8Source, FileName, False));
+    Prepared.TakeProgram(Program_);
+    try
+      Code := CompileResolvedProgram(FRealm, Program_, Prepared.Source, FileName);
+    except
+      on Syntax: EJsSyntaxError do
+        { An error only the compiler finds: reported as Evaluate does. }
+        Exit(EvaluateCode(Prepared.Utf8Source, FileName, False));
+    end;
+  end;
+  if Prepared.KeepCode then
+    Prepared.KeptCode := KeepScriptCode(Code);
   Result := RunCompiled(Code);
+end;
+
+function TJsEngine.KeepScriptCode(Code: TJsCode): Integer;
+var
+  Index: Integer;
+begin
+  for Index := 0 to High(FKeptCodes) do
+    if FKeptCodes[Index] = nil then
+    begin
+      FKeptCodes[Index] := Code;
+      Exit(Index);
+    end;
+  SetLength(FKeptCodes, Length(FKeptCodes) + 1);
+  Result := High(FKeptCodes);
+  FKeptCodes[Result] := Code;
+end;
+
+function TJsEngine.SerializeKeptScript(Handle: Integer; out Bytes: TBytes; out CompiledCount: Integer): Boolean;
+begin
+  Bytes := nil;
+  CompiledCount := 0;
+  if (Handle < 0) or (Handle > High(FKeptCodes)) or (FKeptCodes[Handle] = nil) then
+    Exit(False);
+  Result := SerializeScriptCode(FRealm, FKeptCodes[Handle], Bytes, CompiledCount);
+end;
+
+procedure TJsEngine.ReleaseKeptScript(Handle: Integer);
+begin
+  if (Handle >= 0) and (Handle <= High(FKeptCodes)) then
+    FKeptCodes[Handle] := nil;
 end;
 
 { Compiles a script; a syntax error raises EJsError naming where. }

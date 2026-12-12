@@ -75,6 +75,9 @@ function ThisScopeOf(Scope: TJsScope): TJsScope;
 
 implementation
 
+uses
+  Js.Bytecode;
+
 function IsArrowScope(Scope: TJsScope): Boolean;
 begin
   { A direct eval's code takes this from around it, like an arrow. }
@@ -354,4 +357,6 @@ begin
   CaptureExposed(Program_.Scope);
 end;
 
+initialization
+  NoteCodeShapingUnit('Js.Scopes', {$I %DATE%} + ' ' + {$I %TIME%});
 end.

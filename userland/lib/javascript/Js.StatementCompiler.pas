@@ -760,4 +760,6 @@ begin
   ReleaseTo(Mark);
 end;
 
+initialization
+  NoteCodeShapingUnit('Js.StatementCompiler', {$I %DATE%} + ' ' + {$I %TIME%});
 end.

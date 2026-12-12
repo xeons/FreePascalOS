@@ -74,6 +74,7 @@ uses
   Web.Fetch.NetworkContexts,
   Web.Storage,
   Web.Script.Watchdog,
+  Web.Script.CodeCache,
   Web.LongWork,
   WebIpc.Messages,
   WebIpc.ViewMessages,
@@ -415,6 +416,7 @@ var
   Runner: TContentProcessRunner;
   Hello: string;
   Accent: TColor;
+  CodeBudget: Int64;
 begin
   InstallCrashReports;
   UseScale(Options.ScalePercent, Options.Dpi);
@@ -447,6 +449,12 @@ begin
     RegistrableDomainOf('example.com');
   { The sandbox opens no device: the media players' sound streams first. }
   PrepareMediaAudio(MediaAudioStreams);
+  { The code cache: big scripts' compiled code, kept for the process's
+    next loads of them (the sandbox writes no files, so in memory). }
+  CodeBudget := DefaultScriptCodeMemoryBudget;
+  if (Options.MemoryLimitMegabytes > 0) and (Int64(Options.MemoryLimitMegabytes) * 1024 * 1024 div 8 < CodeBudget) then
+    CodeBudget := Int64(Options.MemoryLimitMegabytes) * 1024 * 1024 div 8;
+  ScriptCodeStore := TMemoryScriptCodeStore.Create(CodeBudget);
   Hello := EnterSandbox(Options.Sandbox, Options.MemoryLimitMegabytes);
   WriteLn(StdErr, 'webcontent: ', CurrentProcessId, ' for ', Options.Site, ': ', Hello);
   Runner := TContentProcessRunner.Create(Options);
@@ -463,6 +471,7 @@ begin
     end;
   finally
     Runner.Free;
+    FreeAndNil(ScriptCodeStore);
   end;
   Result := 0;
 end;

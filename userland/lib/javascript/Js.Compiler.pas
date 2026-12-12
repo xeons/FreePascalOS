@@ -1158,4 +1158,6 @@ begin
   end;
 end;
 
+initialization
+  NoteCodeShapingUnit('Js.Compiler', {$I %DATE%} + ' ' + {$I %TIME%});
 end.

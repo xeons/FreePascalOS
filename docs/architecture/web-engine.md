@@ -583,6 +583,35 @@ Subresources, each delaying the load event while it loads:
   parser-inserted modules after parsing in order, async ones as they
   come, script-inserted ones in order. load and error at the element.
   `FetchScript` is for the executor's module imports.
+- Script preparation (`Web.Script.Preparations`): an external classic
+  script of 48 KiB or more is parsed on a thread of its own when its
+  source has come (`TScriptExecutor.PrepareClassicScript`), as Firefox
+  compiles scripts off the main thread; the script waits as "not ready"
+  while the page thread runs other tasks, and a networking task makes it
+  ready when the parse is done. Running it compiles the tree made
+  (`TJsEngine.EvaluatePrepared`). On YouTube's watch page the one long
+  task left (the 11 MB bundle running) no longer holds the network
+  data behind its parse: playback about 1.4 s earlier.
+- The code cache (`Web.Script.CodeCache`, `Web.Script.CodeSaving`,
+  `Js.CodeSerialization`): with a store (`ScriptCodeStore`, set by the
+  embedder) the preparation thread first digests the script's text
+  (SHA-256) and looks it up by URL and digest; on a hit it only decodes
+  the text and the engine makes the code from the kept bytes. The code
+  a prepared script ran as is kept, and the page's saver writes it to
+  the store 5 s after it ran (when the start of the page has compiled
+  the functions it calls; written again only when more were compiled),
+  or when its document stops. The content process keeps a memory store
+  (64 MiB, an eighth of its memory limit at most; the sandbox writes no
+  files), so later loads in that process use it; `webbrowse
+  --script-cache DIR` keeps files (a header with magic, the engine's
+  identity, URL, digest, length and SHA-256 of the bytes, written to a
+  temporary file and renamed; any mismatch is a miss). Measured with
+  webbrowse (3 runs each): YouTube's script time 4.0 to 3.3 s warm,
+  the load event about 250 ms earlier, playback about 0.4 s earlier;
+  YouTube serves a different module set on some loads (its experiments),
+  which misses. Not done: a store across browser runs (the content
+  process would hand the bytes to the browser process to keep with the
+  HTTP cache entry), and scripts under 48 KiB and inline scripts.
 - `Web.Loading.Preloads`: `<link rel=preload>` and the preload scanner,
   which reads, each time the parser pauses for a script, the parser's
   unparsed input from where it stopped (`THtmlParser.UnparsedText`,

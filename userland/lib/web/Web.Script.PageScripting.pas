@@ -74,6 +74,7 @@ uses
   Web.Script.Layout,
   Web.Script.ImportMaps,
   Js.Engine,
+  Web.Script.CodeSaving,
   Web.Bindings.Context,
   Web.Script.Context,
   Web.Loading.Scripts,
@@ -256,6 +257,8 @@ type
     FLoop: TEventLoop;
     FEnvironment: TPageScriptEnvironment;
     FContexts: array of TPageContextRecord;
+    { The code cache's writes (Web.Script.CodeSaving). }
+    FCodeSaver: TScriptCodeSaver;
     FOnAlert: TScriptAlertEvent;
     FOnPrint: TScriptPrintEvent;
     FOnOpenWindow: TScriptOpenWindowEvent;
@@ -351,6 +354,7 @@ uses
   Web.Fetch.Fetcher,
   Web.Loading.Contexts,
   Web.EventLoop.Tasks,
+  Js.PreparedScripts,
   Web.Script.Preparations,
   Web.Origins,
   Web.Html.Parser,
@@ -1024,6 +1028,7 @@ begin
   FNavigable := Navigable;
   FLoop := Navigable.Loop;
   FEnvironment := TPageScriptEnvironment.Create(Self);
+  FCodeSaver := TScriptCodeSaver.Create(FLoop);
   FLoop.OnMicrotaskCheckpoint := @MicrotaskCheckpoint;
 end;
 
@@ -1043,6 +1048,7 @@ begin
       FContexts[Index].Context.Free;
   FContexts := nil;
   FEnvironment.Free;
+  FCodeSaver.Free;
   inherited Destroy;
 end;
 
@@ -1052,6 +1058,7 @@ var
 begin
   if FLoop = nil then
     Exit;
+  FCodeSaver.Shutdown;
   for Index := 0 to High(FContexts) do
     FEnvironment.ForgetContext(FContexts[Index].Context);
   FEnvironment.ForgetTimers;
@@ -1198,6 +1205,7 @@ begin
   FContexts[Index].Stopped := True;
   FContexts[Index].Modules.Stopped := True;
   FContexts[Index].Context.AttachParser(nil);
+  FCodeSaver.SaveContext(FContexts[Index].Context);
   FEnvironment.ForgetContext(FContexts[Index].Context);
   { A frame's window closes when its document is left (contentWindow is
       the next document's). }
@@ -1271,6 +1279,7 @@ begin
   if Index < 0 then
     Exit;
   Context := FContexts[Index].Context;
+  FCodeSaver.SaveContext(Context);
   FContexts[Index].Modules.Free;
   FContexts[Index] := FContexts[High(FContexts)];
   SetLength(FContexts, Length(FContexts) - 1);
@@ -1297,6 +1306,8 @@ var
   DocumentLoader: TDocumentLoader;
   Parser: THtmlParser;
   Url: string;
+  Preparation: TScriptPreparation;
+  Prepared: TJsPreparedScript;
 begin
   Context := nil;
   DocumentLoader := nil;
@@ -1340,12 +1351,22 @@ begin
   end;
   if Parser <> nil then
     Parser.BeginPendingScript;
+  Preparation := PreparationOf(Script);
+  Prepared := nil;
+  if Preparation <> nil then
+    Prepared := Preparation.Prepared;
   try
-    Context.ExecuteClassicScript(Script.Source, Url, Script.Element, False, PreparedScriptOf(Script));
+    Context.ExecuteClassicScript(Script.Source, Url, Script.Element, False, Prepared);
   finally
     if Parser <> nil then
       Parser.EndPendingScript;
     Context.AttachParser(nil);
+  end;
+  if (Prepared <> nil) and (Prepared.KeptCode >= 0) then
+  begin
+    FCodeSaver.Add(Context, Context.Engine, Prepared.KeptCode, Preparation.Store, Preparation.Url,
+      Preparation.Digest, Prepared.UsedCache, Prepared.CompiledCount);
+    Prepared.KeptCode := -1;
   end;
 end;
 

@@ -1916,6 +1916,16 @@ cortex-a72` (see "The AArch64 port" in docs/Architecture.md).
       parentheses compiled at once, identifier names kept once, a lighter lexer and parser
       (19 s of script and 1 GB down to 3 s and 570 MB on the host)
 - [x] [[IsHTMLDDA]] (document.all; test262's $262.IsHTMLDDA)
+- [x] Big external scripts parsed off the page thread (Js.PreparedScripts, Web.Script.Preparations):
+      YouTube playback about 1.4 s earlier
+- [x] Code cache (Js.CodeSerialization, Web.Script.CodeCache): compiled code with lazy stubs kept by
+      URL and text digest, refused for another build; a memory store in the content process,
+      `webbrowse --script-cache DIR`: YouTube's script time 4.0 to 3.3 s warm
+- [ ] Code cache across browser runs: the content process hands the bytes to the browser process to
+      keep with the HTTP cache entry (its sandbox writes no files); inline and small scripts
+- [ ] Interpreter: cache absent properties (848 000 of YouTube's 3.5 million slow named gets walk a
+      whole prototype chain and find nothing), `length` of non-arrays, accessors on the direct
+      prototype; property reads on primitive strings (a million)
 - [ ] Smaller syntax tree nodes (144 bytes each; the eager part of a bundle is a million of them)
 - [x] Source text kept in one byte per unit when mostly Latin-1 (the rare wider units apart; a lazy
       function lexed from a window of its own text): the shop page's sources 38.2 to 19.5 MB

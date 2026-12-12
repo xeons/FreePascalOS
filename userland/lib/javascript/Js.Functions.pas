@@ -325,6 +325,7 @@ function CodeCensus(Heap: TJsHeap): string;
 implementation
 
 uses
+  Js.Bytecode,
   SysUtils;
 
 function CodeCensus(Heap: TJsHeap): string;
@@ -766,4 +767,6 @@ begin
   Result := JsIsObject(Value) and ((JsAsObject(Value).ObjectFlags and ObjectConstructor) <> 0);
 end;
 
+initialization
+  NoteCodeShapingUnit('Js.Functions', {$I %DATE%} + ' ' + {$I %TIME%});
 end.

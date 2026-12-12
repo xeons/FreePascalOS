@@ -32,6 +32,12 @@
   script is ready. Running it then compiles the tree that was made
   (TJsEngine.EvaluatePrepared).
 
+  With a code cache (Web.Script.CodeCache's ScriptCodeStore), the
+  thread first digests the text and looks the script up: on a hit it
+  only decodes the text, and the engine makes the code from the kept
+  bytes instead of compiling. Either way the engine keeps the code it
+  ran, for Web.Script.CodeSaving to write out later.
+
   The thread touches only its own text and tree and posts one task to
   the page's loop. The preparation belongs to the pending script, and
   freeing it waits for its thread; the task finds it by number, so a
@@ -48,7 +54,8 @@ uses
   Classes,
   Js.PreparedScripts,
   Web.EventLoop,
-  Web.Loading.Scripts;
+  Web.Loading.Scripts,
+  Web.Script.CodeCache;
 
 const
   { Smaller scripts parse in less time than a thread takes to start. }
@@ -63,12 +70,19 @@ type
     FThread: TThread;
     FLoop: TEventLoop;
     FOnPrepared: TScriptPreparedEvent;
+    FStore: TScriptCodeStore;
+    FUrl: string;
+    FDigest: string;
   public
     { Starts parsing Script's source; OnPrepared(Script) comes in a task
       of Loop when it is done. }
     constructor Create(Loop: TEventLoop; Script: TPendingScript; OnPrepared: TScriptPreparedEvent);
     destructor Destroy; override;
     property Prepared: TJsPreparedScript read FPrepared;
+    { The code cache the script is kept in (nil: none), and its keys. }
+    property Store: TScriptCodeStore read FStore;
+    property Url: string read FUrl;
+    property Digest: string read FDigest;
   end;
 
 { Starts a preparation for Script when it is worth one (kept in
@@ -76,11 +90,14 @@ type
 function StartScriptPreparation(Loop: TEventLoop; Script: TPendingScript; OnPrepared: TScriptPreparedEvent): Boolean;
 { The parsed script of a pending script, nil when it has none. }
 function PreparedScriptOf(Script: TPendingScript): TJsPreparedScript;
+{ The preparation of a pending script, nil when it has none. }
+function PreparationOf(Script: TPendingScript): TScriptPreparation;
 
 implementation
 
 uses
   SysUtils,
+  Url.Records,
   Web.EventLoop.Tasks;
 
 const
@@ -123,8 +140,15 @@ end;
 procedure TPreparationThread.Execute;
 var
   Done: TPreparationDone;
+  Bytes: TBytes;
 begin
-  FPreparation.FPrepared.Parse;
+  if FPreparation.FStore <> nil then
+  begin
+    FPreparation.FDigest := ScriptTextDigest(FPreparation.FPrepared.Utf8Source);
+    if FPreparation.FStore.Lookup(FPreparation.FUrl, FPreparation.FDigest, Bytes) then
+      FPreparation.FPrepared.CachedCode := Bytes;
+  end;
+  FPreparation.FPrepared.Prepare;
   Done := TPreparationDone.Create;
   Done.Number := FPreparation.FNumber;
   FPreparation.FLoop.PostMethod(@Notifier.Deliver, Done, TaskSourceNetworking, nil);
@@ -159,6 +183,12 @@ begin
   FScript := Script;
   FOnPrepared := OnPrepared;
   FPrepared := TJsPreparedScript.Create(Script.Source);
+  FStore := ScriptCodeStore;
+  if FStore <> nil then
+  begin
+    FUrl := SerializeUrl(Script.Url, True);
+    FPrepared.KeepCode := True;
+  end;
   EnterCriticalSection(PreparationsLock);
   try
     Inc(NextNumber);
@@ -207,6 +237,13 @@ begin
   Result := nil;
   if Script.Preparation is TScriptPreparation then
     Result := TScriptPreparation(Script.Preparation).Prepared;
+end;
+
+function PreparationOf(Script: TPendingScript): TScriptPreparation;
+begin
+  Result := nil;
+  if Script.Preparation is TScriptPreparation then
+    Result := TScriptPreparation(Script.Preparation);
 end;
 
 initialization

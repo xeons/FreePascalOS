@@ -97,6 +97,7 @@ uses
   Js.Builtins.SelfHosted,
   Js.Intrinsics,
   Js.PreparedScripts,
+  Js.CodeSerialization,
   Js.Engine;
 
 implementation

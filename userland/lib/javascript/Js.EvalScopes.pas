@@ -138,6 +138,9 @@ function BuildScopes(Chain: TJsEvalChain; Arena: TJsAstArena): TJsScope;
 
 implementation
 
+uses
+  Js.Bytecode;
+
 procedure TJsLazyFunction.Trace(Tracer: TJsTracer);
 begin
   Tracer.MarkCell(Chain);
@@ -367,4 +370,6 @@ begin
   Result := Outer;
 end;
 
+initialization
+  NoteCodeShapingUnit('Js.EvalScopes', {$I %DATE%} + ' ' + {$I %TIME%});
 end.

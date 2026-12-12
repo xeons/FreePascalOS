@@ -4122,4 +4122,6 @@ Finished:
   Dec(FRunDepth);
 end;
 
+initialization
+  NoteCodeShapingUnit('Js.Interpreter', {$I %DATE%} + ' ' + {$I %TIME%});
 end.
