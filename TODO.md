@@ -2250,8 +2250,11 @@ Part 2 (style, layout, painting):
       (repeat(), area -start/-end, "N name", span name), placement before
       the explicit grid, auto-fit collapsing, grid min/max-content widths,
       spanning items raising growth limits
-- [ ] Grid: subgrid, last-baseline and column baseline alignment, the
-      full intrinsic track sizing algorithm
+- [x] Grid: subgrid (`Web.Layout.Subgrid`; css-grid/subgrid WPT 42 to
+      64 of 128 tests)
+- [ ] Grid: last-baseline and column baseline alignment, the full
+      intrinsic track sizing algorithm, subgrids in vertical writing
+      modes
 - [ ] Fixed table layout, collapsing borders, `visibility: collapse`
 - [x] Synthetic bold and oblique for faces the system lacks; paint-only
       restyle without relayout
@@ -2319,9 +2322,10 @@ Part 2 (style, layout, painting):
       port of half the view's height above and below, without the fixed
       boxes (a layer of their own that stays put while the browser moves
       the port)
-- [ ] Sticky boxes move with the display port while the browser scrolls
-      it (Firefox moves them on the compositor); selections and the
-      caret are missing from a moved port
+- [x] Sticky boxes drawn apart as layers the browser moves while it
+      scrolls the display port (`Web.Paint.StickyLayers`, at most 8;
+      sticky boxes overlapped by later content stay in the port)
+- [ ] Selections and the caret are missing from a moved port
 - [x] Dirty areas merge borders' edge strips into their bounding box:
       areas join only when little is wasted (up to 24, painted in one
       pass over the list)

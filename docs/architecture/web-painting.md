@@ -213,11 +213,27 @@ draws only them over transparent pixels keeping the clips and groups
 around them); the fixed boxes go to a layer of the viewport's size,
 painted whole whenever the list or the layout's paint damage changed,
 which the view draws over the port's viewport rows and which stays put
-while the browser moves the port. Sticky boxes stay in the port and
-move with it until the renderer catches up (Firefox moves them on the
-compositor). `WebLayoutTest.BackingScroll` runs its fast scrolling with
-a port too, checking the port against what scrolls painted whole and
-the fixed layer against the fixed boxes painted whole.
+while the browser moves the port. Sticky boxes that can be drawn apart
+become layers of their own (`Web.Paint.StickyLayers`, at most 8): a
+sticky group at the top level of the list, holding no fixed or sticky
+group, with a bounded ink extent that nothing drawn after it (outside
+the fixed groups) reaches anywhere along its sweep (the ink stretched
+to its limits). The port then leaves those groups out (`rlScrolled`
+with `LeftOut`) and each layer is painted apart at offset 0 (`rlSticky`,
+cut to the viewport's columns and the port's rows), and the view draws
+them over the port at the offset of the moment (`StickyAxisOffset` in
+`Web.Paint.StickyAxis`, shared with the browser). The content process
+stacks the layers' pixels below the fixed layer in the shared surface
+and sends their places and constraints (`TIpcStickyLayer` in the
+frame info); the browser's `TRemoteFrames` works out each layer's
+offset for the scroll it shows while it moves the port, so a sticky
+header stays stuck as Firefox's compositor keeps it. Other sticky boxes
+stay in the port and move with it until the renderer catches up.
+`WebLayoutTest.BackingScroll` runs its fast scrolling with
+a port too, checking the port against what scrolls painted whole, the
+port with its sticky layer against the same, and the fixed layer
+against the fixed boxes painted whole; `WebIpcTest.Frames` checks a
+layer stuck, back in place and pushed out by its containing block.
 
 **Dirty areas** (`WebView.DirtyAreas`). Up to 24 rectangles, which may
 overlap; a new one joins another only when their bounding box is at
