@@ -20,7 +20,8 @@
   Media Source Extensions in pages: WebM and fragmented MP4 appended
   whole and in pieces, one SourceBuffer per stream, buffered ranges,
   duration, endOfStream and playing to the end, seeking, remove(),
-  timestampOffset, a parse error; then a video drawn into a canvas and
+  timestampOffset, a parse error, a seek into a gap of an ended source;
+  then a video drawn into a canvas and
   the native controls painted over a video.
 }
 unit WebMediaTest.MediaSource;
@@ -177,6 +178,31 @@ begin
     'seek: a seek in the buffered range lands, the stream still open (' + Output + ')');
 end;
 
+{ YouTube's player seeks back into a gap of a source it ended, then
+  appends there: the seek waits for the append (reading must not have
+  ended at the gap). }
+procedure CheckSeekIntoGapAfterEnd;
+var
+  Output: string;
+begin
+  RunPage('var ms = new MediaSource(), sb, data, filled = false; v.src = URL.createObjectURL(ms);' +
+    'ms.addEventListener("sourceopen", function () {' +
+    '  if (sb) return;' +
+    '  sb = ms.addSourceBuffer(''video/webm; codecs="vp9,opus"'');' +
+    '  bytes("vp9-opus.webm").then(function (b) { data = b; appendAll(sb, [b], function () {' +
+    '    sb.timestampOffset = 5; appendAll(sb, [b], function () {' +
+    '      ms.endOfStream(); log.push(ranges(v.buffered) + " " + ms.readyState);' +
+    '      if (v.readyState > 0) v.currentTime = 3;' +
+    '      else v.addEventListener("loadedmetadata", function () { v.currentTime = 3; }); }); }); }); });' +
+    'v.addEventListener("seeking", function () { if (filled) return; filled = true;' +
+    '  setTimeout(function () { sb.timestampOffset = 2; appendAll(sb, [data], function () {}); }, 300); });' +
+    'v.addEventListener("seeked", function () {' +
+    '  finish(log.join(";") + "|" + ranges(v.buffered) + " " + ms.readyState + " " + v.currentTime.toFixed(1)); });' +
+    'v.addEventListener("error", function () { finish("error " + v.error.message); });', Output, 'seek into a gap');
+  Check(Output = '0.0-2.0,5.0-7.0 ended|0.0-4.0,5.0-7.0 open 3.0 done',
+    'seek into a gap: an ended source''s seek waits for the append and lands (' + Output + ')');
+end;
+
 procedure CheckCanvas;
 var
   Page: TMediaPage;
@@ -262,6 +288,7 @@ begin
   CheckTwoBuffers;
   CheckEditing;
   CheckSeek;
+  CheckSeekIntoGapAfterEnd;
   CheckCanvas;
   CheckControlsPainted;
 end;

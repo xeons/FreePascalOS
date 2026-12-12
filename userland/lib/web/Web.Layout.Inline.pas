@@ -79,7 +79,7 @@ implementation
 uses
   Math, Web.Dom, Css.ComputedStyle, Css.ComputedValues, Css.PropertyIds, Css.Keywords, Web.Text.FontInstances,
   Web.Text.Breaking, Web.Layout.Values, Web.Layout.Floats, Web.Layout.Dispatch, Web.Layout.InlinePositioned, Web.Layout.FormControls,
-  Web.Atoms;
+  Web.Atoms, Web.Text.Emphasis;
 
 const
   Epsilon = 0.01;
@@ -88,6 +88,9 @@ type
   TInlineFrame = record
     Box: TLayoutBox;
     Shift, Ascent, Descent, HalfLeading, FontSize: Single;
+    { The leading above and below the content area: the half-leading,
+      unless emphasis marks need more on their side. }
+    LeadingAbove, LeadingBelow: Single;
     Fragment: Integer;
     StartX: Single;
     HasStart: Boolean;
@@ -227,6 +230,37 @@ begin
     Result := Box.MarginBoxHeight;
 end;
 
+{ Emphasis marks need room on their side (as Firefox gives it): when
+  the box's leading is less, the side short of it takes the difference,
+  or both sides take what the marks need (none on the other). }
+procedure AddEmphasisLeading(Style: TCssComputedStyle; Node: TNode; var Frame: TInlineFrame);
+var
+  Needed, Shortfall: Single;
+  Under: Boolean;
+begin
+  Needed := EmphasisLeading(Style);
+  if Needed <= 0 then
+    Exit;
+  Shortfall := Needed - (Frame.LeadingAbove + Frame.LeadingBelow);
+  if Shortfall <= 0 then
+    Exit;
+  Under := EmphasisUnder(Style, Node);
+  if not Under and (Frame.LeadingBelow > 0) then
+    Frame.LeadingAbove := Frame.LeadingAbove + Shortfall
+  else if Under and (Frame.LeadingAbove > 0) then
+    Frame.LeadingBelow := Frame.LeadingBelow + Shortfall
+  else if Under then
+  begin
+    Frame.LeadingAbove := 0;
+    Frame.LeadingBelow := Needed;
+  end
+  else
+  begin
+    Frame.LeadingAbove := Needed;
+    Frame.LeadingBelow := 0;
+  end;
+end;
+
 procedure FrameMetrics(Box: TLayoutBox; out Frame: TInlineFrame);
 var
   Font: TTextFont;
@@ -239,6 +273,9 @@ begin
   Frame.FontSize := Box.Style.FontSize;
   LineHeight := UsedLineHeight(Box.Style);
   Frame.HalfLeading := (LineHeight - (Font.Ascent + Font.Descent)) / 2;
+  Frame.LeadingAbove := Frame.HalfLeading;
+  Frame.LeadingBelow := Frame.HalfLeading;
+  AddEmphasisLeading(Box.Style, Box.Node, Frame);
   Frame.Shift := 0;
   Frame.Fragment := -1;
   Frame.StartX := 0;
@@ -522,7 +559,7 @@ var
       Exit;
     Frames[FrameCount - 1].Counted := True;
     with Frames[FrameCount - 1] do
-      Extend(Shift - Ascent - HalfLeading, Shift + Descent + HalfLeading);
+      Extend(Shift - Ascent - LeadingAbove, Shift + Descent + LeadingBelow);
   end;
 
   { An inline box's own metrics count at once unless the quirk holds
@@ -669,8 +706,8 @@ begin
   end
   else
   begin
-    TopRel := -(Root.Ascent + Root.HalfLeading);
-    BottomRel := Root.Descent + Root.HalfLeading;
+    TopRel := -(Root.Ascent + Root.LeadingAbove);
+    BottomRel := Root.Descent + Root.LeadingBelow;
   end;
   FrameCount := 0;
   PushFrame(Root);

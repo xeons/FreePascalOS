@@ -329,11 +329,13 @@ type
       if none (window[name], frames[name]). }
     function FrameNamed(const Name: string): TBindingContext;
     { The frame element went from the document: its window closes (no
-      longer reachable as contentWindow; its realm stops being a root). }
+      longer reachable as contentWindow; its realm stops being a root),
+      and its isolated world with it. }
     procedure Close;
     { The window event target it was given goes before the context (a
-      frame's document was left): its listeners are dropped and the
-      context gets a target of its own. }
+      frame's document was left): its listeners (and its isolated
+      world's) are dropped and the context gets a target of its own,
+      which its isolated world then shares. }
     procedure DetachWindow;
     { The top-level window's context. }
     function TopContext: TBindingContext;
@@ -1119,7 +1121,8 @@ procedure TBindingContext.Close;
 var
   Index: Integer;
 begin
-  if FClosed or (FParentContext = nil) then
+  { A frame's window, or the isolated world of one. }
+  if FClosed or ((FParentContext = nil) and not FIsolatedWorld) then
     Exit;
   FClosed := True;
   FClosedRealmKept := True;
@@ -1127,6 +1130,9 @@ begin
   CrossOriginViews := nil;
   for Index := 0 to High(FChildFrames) do
     FChildFrames[Index].Close;
+  { The frame's isolated world shares its window: it stops with it. }
+  for Index := 0 to High(FIsolatedWorlds) do
+    FIsolatedWorlds[Index].Close;
   { Nothing calls into the closed window again: its listeners (on any
     target) do nothing, the window's lose their callbacks (no longer
     marked), its timers stop. }
@@ -1141,13 +1147,22 @@ begin
 end;
 
 procedure TBindingContext.DetachWindow;
+var
+  Index: Integer;
 begin
   if FOwnsWindow then
     Exit;
   if FWindow.ListenerList(False) <> nil then
     DisableListeners(FWindow.ListenerList(False), Self);
+  { The isolated world shares the window that goes: it shares the new
+    one (the page's, which frees it), not a freed target. }
+  for Index := 0 to High(FIsolatedWorlds) do
+    if FWindow.ListenerList(False) <> nil then
+      DisableListeners(FWindow.ListenerList(False), FIsolatedWorlds[Index]);
   FWindow := TWindowTarget.Create;
   FOwnsWindow := True;
+  for Index := 0 to High(FIsolatedWorlds) do
+    FIsolatedWorlds[Index].FWindow := FWindow;
 end;
 
 function TBindingContext.TopContext: TBindingContext;

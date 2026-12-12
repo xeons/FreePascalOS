@@ -26,7 +26,13 @@
   Math functions (CSS Values and Units Level 4, section 10): calc(),
   min(), max(), clamp(), round(), mod(), rem(), abs(), sign(), the
   trigonometric and exponential functions, and the constants e, pi,
-  infinity, -infinity and NaN.
+  infinity, -infinity and NaN. Also anchor() and anchor-size() (CSS
+  Anchor Positioning 1, sections 5 and 6) where the property being
+  parsed allows them (AllowedAnchorFunctions): lengths only known at
+  layout, given by the resolver the layout installs while it evaluates
+  (AnchorResolver), else their fallback; with neither the evaluation
+  notes the failure (AnchorEvaluationFailed), which makes the property
+  invalid at computed-value time.
 
   Parsing builds a calculation tree and checks its type (exponents of
   length, angle, time, frequency, resolution, flex and percent; a
@@ -52,7 +58,15 @@ uses
 type
   TCssCalcKind = (ckLeaf, ckSum, ckProduct, ckNegate, ckInvert, ckMin, ckMax, ckClamp,
     ckRound, ckMod, ckRem, ckAbs, ckSign, ckSin, ckCos, ckTan, ckAsin, ckAcos, ckAtan,
-    ckAtan2, ckPow, ckSqrt, ckHypot, ckLog, ckExp);
+    ckAtan2, ckPow, ckSqrt, ckHypot, ckLog, ckExp, ckAnchor, ckAnchorSize);
+
+  { The side of an anchor() or the size of an anchor-size() (asNone: not
+    given; asPercent: the percentage in the node's Value). }
+  TCssAnchorSide = (asNone, asInside, asOutside, asTop, asLeft, asRight, asBottom, asStart, asEnd,
+    asSelfStart, asSelfEnd, asCenter, asPercent, asWidth, asHeight, asBlock, asInline, asSelfBlock,
+    asSelfInline);
+  TCssAnchorFunction = (afAnchor, afAnchorSize);
+  TCssAnchorFunctions = set of TCssAnchorFunction;
 
   TCssCalcBase = (cbLength, cbAngle, cbTime, cbFrequency, cbResolution, cbFlex, cbPercent);
   TCssCalcType = record
@@ -67,6 +81,10 @@ type
     UnitValue: TCssUnit;
     { round()'s strategy: kwNearest, kwUp, kwDown, kwToZero. }
     Strategy: TCssKeyword;
+    { anchor() and anchor-size(): the anchor's name ('' for the default
+      anchor), the side or size; the fallback is the only child. }
+    AnchorName: string;
+    AnchorSide: TCssAnchorSide;
     Children: array of TCssCalcNode;
     constructor CreateLeaf(AValue: Double; AUnit: TCssUnit);
     constructor CreateNode(AKind: TCssCalcKind);
@@ -77,7 +95,13 @@ type
     { Whether any leaf is a percentage / a relative length. }
     function HasPercentage: Boolean;
     function HasRelativeLength: Boolean;
+    { Whether an anchor() or anchor-size() is in it. }
+    function HasAnchor: Boolean;
   end;
+
+  { The length an anchor() or anchor-size() gives, False when its
+    anchor is missing or the function is not valid where it is. }
+  TCssAnchorResolver = function(Node: TCssCalcNode; Data: Pointer; out Value: Double): Boolean;
 
   { Turns a leaf into a canonical number (px, deg, s, Hz, dppx, or the
     resolved percentage). Data is the caller's. }
@@ -91,6 +115,15 @@ type
     Names: array[0..3] of string;
     Values: array[0..3] of Double;
   end;
+
+threadvar
+  { Set while a declaration of a property taking them is parsed. }
+  AllowedAnchorFunctions: TCssAnchorFunctions;
+  { Set by the layout while it evaluates a positioned box's values. }
+  AnchorResolver: TCssAnchorResolver;
+  AnchorResolverData: Pointer;
+  { Set when an anchor function had neither an anchor nor a fallback. }
+  AnchorEvaluationFailed: Boolean;
 
 { Whether a function token starts a math function. }
 function IsMathFunction(const Name: string): Boolean;
@@ -173,9 +206,23 @@ begin
   Result.Value := Value;
   Result.UnitValue := UnitValue;
   Result.Strategy := Strategy;
+  Result.AnchorName := AnchorName;
+  Result.AnchorSide := AnchorSide;
   SetLength(Result.Children, Length(Children));
   for Index := 0 to High(Children) do
     Result.Children[Index] := Children[Index].Clone;
+end;
+
+function TCssCalcNode.HasAnchor: Boolean;
+var
+  Index: Integer;
+begin
+  if Kind in [ckAnchor, ckAnchorSize] then
+    Exit(True);
+  for Index := 0 to High(Children) do
+    if Children[Index].HasAnchor then
+      Exit(True);
+  Result := False;
 end;
 
 function TCssCalcNode.IsLeaf: Boolean;
@@ -214,6 +261,10 @@ var
 begin
   Lower := AsciiLowercase(Name);
   if (Lower = 'calc') or (Lower = '-webkit-calc') then
+    Exit(True);
+  if (Lower = 'anchor') and (afAnchor in AllowedAnchorFunctions) then
+    Exit(True);
+  if (Lower = 'anchor-size') and (afAnchorSize in AllowedAnchorFunctions) then
     Exit(True);
   for Kind := Low(FunctionNames) to High(FunctionNames) do
     if FunctionNames[Kind] = Lower then
@@ -355,6 +406,12 @@ begin
         for Index := 0 to High(Node.Children) do
           if not IsNumberType(TypeOf(Parser, Node.Children[Index])) then
             Exit(InvalidType);
+      end;
+    ckAnchor, ckAnchorSize:
+      begin
+        Result := TypeOfBase(cbLength);
+        if (Length(Node.Children) > 0) and not SameType(Result, TypeOf(Parser, Node.Children[0])) then
+          Result := InvalidType;
       end;
   else
     Result := InvalidType;
@@ -505,6 +562,117 @@ begin
 end;
 
 { The comma separated arguments of a math function, each a sum. }
+function AnchorSideByName(const Lower: string; IsSize: Boolean): TCssAnchorSide;
+const
+  SideNames: array[asInside..asCenter] of string = ('inside', 'outside', 'top', 'left', 'right', 'bottom',
+    'start', 'end', 'self-start', 'self-end', 'center');
+  SizeNames: array[asWidth..asSelfInline] of string = ('width', 'height', 'block', 'inline', 'self-block',
+    'self-inline');
+var
+  Side: TCssAnchorSide;
+begin
+  Result := asNone;
+  if IsSize then
+  begin
+    for Side := Low(SizeNames) to High(SizeNames) do
+      if SizeNames[Side] = Lower then
+        Exit(Side);
+  end
+  else
+    for Side := Low(SideNames) to High(SideNames) do
+      if SideNames[Side] = Lower then
+        Exit(Side);
+end;
+
+{ A side given as a math function of percentages: it must come to one. }
+function ParsePercentSide(var Parser: TCalcParser; Token: PCssToken; Contents: TCssTokenCursor;
+  Node: TCssCalcNode): Boolean;
+var
+  Side: TCssCalcNode;
+  Saved: TCssUnitCategory;
+begin
+  Result := False;
+  if not IsMathFunction(Token^.Text) then
+    Exit;
+  Saved := Parser.PercentAs;
+  Parser.PercentAs := ucPercent;
+  Side := ParseFunctionBody(Parser, Token, Contents);
+  Parser.PercentAs := Saved;
+  if Side = nil then
+    Exit;
+  SimplifyCalc(Side);
+  if Side.IsLeaf and (Side.UnitValue = cuPercent) then
+  begin
+    Node.AnchorSide := asPercent;
+    Node.Value := Side.Value;
+    { Kept as written: calc() around it. }
+    Node.UnitValue := cuPercent;
+    Result := True;
+  end;
+  Side.Free;
+end;
+
+{ anchor( <anchor-name>? && <anchor-side>, <length-percentage>? ) and
+  anchor-size( [ <anchor-name> || <anchor-size> ]?, <length-percentage>? ). }
+function ParseAnchorFunction(var Parser: TCalcParser; Contents: TCssTokenCursor; IsSize: Boolean): TCssCalcNode;
+var
+  Token: PCssToken;
+  Side: TCssAnchorSide;
+  Fallback: TCssCalcNode;
+begin
+  if IsSize then
+    Result := TCssCalcNode.CreateNode(ckAnchorSize)
+  else
+    Result := TCssCalcNode.CreateNode(ckAnchor);
+  Result.AnchorSide := asNone;
+  repeat
+    Token := Contents.NextNonWhitespace;
+    case Token^.Kind of
+      tkEof, tkComma: Break;
+      tkIdent:
+        if Copy(Token^.Text, 1, 2) = '--' then
+        begin
+          if Result.AnchorName <> '' then
+            Parser.Failed := True;
+          Result.AnchorName := Token^.Text;
+        end
+        else
+        begin
+          Side := AnchorSideByName(AsciiLowercase(Token^.Text), IsSize);
+          if (Side = asNone) or (Result.AnchorSide <> asNone) then
+            Parser.Failed := True;
+          Result.AnchorSide := Side;
+        end;
+      tkPercentage:
+        begin
+          if IsSize or (Result.AnchorSide <> asNone) then
+            Parser.Failed := True;
+          Result.AnchorSide := asPercent;
+          Result.Value := Token^.Number;
+        end;
+      tkFunction:
+        { A math function giving a percentage. }
+        if IsSize or (Result.AnchorSide <> asNone) or not ParsePercentSide(Parser, Token,
+          Contents.Contents(Token), Result) then
+          Parser.Failed := True;
+    else
+      Parser.Failed := True;
+    end;
+  until Parser.Failed;
+  if not IsSize and (Result.AnchorSide = asNone) then
+    Parser.Failed := True;
+  if not Parser.Failed and (Token^.Kind = tkComma) then
+  begin
+    Fallback := ParseSum(Parser, TCssTokenCursor.CreateRange(Contents.Tokens, Contents.Position, Contents.Stop));
+    if Fallback = nil then
+      Parser.Failed := True
+    else
+      Result.AddChild(Fallback);
+  end;
+  if Parser.Failed then
+    FreeAndNil(Result);
+end;
+
 function ParseArguments(var Parser: TCalcParser; Contents: TCssTokenCursor; Node: TCssCalcNode): Boolean;
 var
   Start: Integer;
@@ -548,6 +716,11 @@ begin
   if (Lower = 'calc') or (Lower = '-webkit-calc') then
   begin
     Result := ParseSum(Parser, Contents);
+    Exit;
+  end;
+  if (Lower = 'anchor') or (Lower = 'anchor-size') then
+  begin
+    Result := ParseAnchorFunction(Parser, Contents, Lower = 'anchor-size');
     Exit;
   end;
   Kind := ckLeaf;
@@ -773,6 +946,8 @@ begin
   end;
   for Index := 0 to High(Node.Children) do
     SimplifyCalc(Node.Children[Index]);
+  if Node.Kind in [ckAnchor, ckAnchorSize] then
+    Exit;
   case Node.Kind of
     ckNegate:
       if Node.Children[0].IsLeaf then
@@ -959,6 +1134,15 @@ begin
       Exit(Resolver(Node.Value, Node.UnitValue, Data));
     Exit(Node.Value * CanonicalFactor(Node.UnitValue));
   end;
+  if Node.Kind in [ckAnchor, ckAnchorSize] then
+  begin
+    if Assigned(AnchorResolver) and AnchorResolver(Node, AnchorResolverData, Result) then
+      Exit;
+    if Length(Node.Children) > 0 then
+      Exit(EvaluateCalcNode(Node.Children[0], Resolver, Data));
+    AnchorEvaluationFailed := True;
+    Exit(0);
+  end;
   SetLength(Values, Length(Node.Children));
   for Index := 0 to High(Node.Children) do
     Values[Index] := TrigonometricArgument(Node, EvaluateCalcNode(Node.Children[Index], Resolver, Data));
@@ -984,6 +1168,10 @@ begin
   end;
   Result := TCssCalcNode.CreateNode(Node.Kind);
   Result.Strategy := Node.Strategy;
+  Result.Value := Node.Value;
+  Result.UnitValue := Node.UnitValue;
+  Result.AnchorName := Node.AnchorName;
+  Result.AnchorSide := Node.AnchorSide;
   SetLength(Result.Children, Length(Node.Children));
   for Index := 0 to High(Node.Children) do
     Result.Children[Index] := AbsolutizeCalc(Node.Children[Index], Resolver, Data);
@@ -1113,10 +1301,42 @@ begin
   end;
 end;
 
+function SerializeAnchorFunction(Node: TCssCalcNode): string;
+const
+  SideNames: array[TCssAnchorSide] of string = ('', 'inside', 'outside', 'top', 'left', 'right', 'bottom',
+    'start', 'end', 'self-start', 'self-end', 'center', '', 'width', 'height', 'block', 'inline',
+    'self-block', 'self-inline');
+var
+  Words: string;
+begin
+  Words := Node.AnchorName;
+  if (Node.AnchorSide = asPercent) and (Node.UnitValue = cuPercent) then
+    Words := Trim(Words + ' calc(' + SerializeLeafValue(Node.Value, cuPercent) + ')')
+  else if Node.AnchorSide = asPercent then
+    Words := Trim(Words + ' ' + SerializeLeafValue(Node.Value, cuPercent))
+  else if Node.AnchorSide <> asNone then
+    Words := Trim(Words + ' ' + SideNames[Node.AnchorSide]);
+  if Length(Node.Children) > 0 then
+  begin
+    if Words <> '' then
+      Words := Words + ', ';
+    if Node.Children[0].IsLeaf then
+      Words := Words + SerializeLeafValue(Node.Children[0].Value, Node.Children[0].UnitValue)
+    else
+      Words := Words + SerializeCalc(Node.Children[0]);
+  end;
+  if Node.Kind = ckAnchor then
+    Result := 'anchor(' + Words + ')'
+  else
+    Result := 'anchor-size(' + Words + ')';
+end;
+
 function SerializeFunction(Node: TCssCalcNode): string;
 var
   Index: Integer;
 begin
+  if Node.Kind in [ckAnchor, ckAnchorSize] then
+    Exit(SerializeAnchorFunction(Node));
   Result := FunctionNames[Node.Kind] + '(';
   if (Node.Kind = ckRound) and (Node.Strategy <> kwNearest) then
     Result := Result + KeywordName(Node.Strategy) + ', ';

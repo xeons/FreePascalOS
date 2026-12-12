@@ -252,6 +252,70 @@ begin
   end;
 end;
 
+{ The pop-up's power switch, as the browser runs it: turned off for a
+  site, the trusted sites are saved and the policy goes to the content
+  processes, which then leave the site's requests, its frames' and
+  workers' requests (judged by the tab's page) and its scriptlets and
+  cosmetic filters (Policy.IsTrusted of the page) alone; the choice
+  survives a restart (the saved text); turned on again, filtering
+  comes back. }
+procedure TestSiteTurnedOff;
+const
+  Watch = 'https://www.youtube.com/watch?v=abc#t=1';
+var
+  Browser, Restarted: TTrustedSites;
+  Policy: TFirewallPolicy;
+  Saved, Rule: string;
+
+  procedure SendPolicy(Sites: TTrustedSites);
+  var
+    Sent: TFirewallPolicy;
+  begin
+    Sent := TFirewallPolicy.Create;
+    try
+      Sent.Trusted.Assign(Sites);
+      Sent.RuleSet.AddLine('* * 3p-script block');
+      Policy.Decode(Sent.Encode);
+    finally
+      Sent.Free;
+    end;
+  end;
+
+begin
+  Browser := TTrustedSites.Create;
+  Restarted := TTrustedSites.Create;
+  Policy := TFirewallPolicy.Create;
+  try
+    SendPolicy(Browser);
+    Check(Policy.Judge(Watch, 'www.youtube.com', 'ads.example', RequestScript, Rule) = FirewallBlock,
+      'site off: filtered before');
+    Check(not Policy.IsTrusted(Watch), 'site off: scriptlets run before');
+    Check(Browser.Toggle(Watch, False, True) = 1, 'site off: the power switch trusts the site');
+    Saved := Browser.ToText;
+    Check(Saved = 'www.youtube.com', 'site off: the hostname is saved');
+    SendPolicy(Browser);
+    Check(Policy.Judge(Watch, 'www.youtube.com', 'ads.example', RequestScript, Rule) = FirewallTrusted,
+      'site off: requests are left alone');
+    Check(Policy.Judge('https://www.youtube.com/', 'www.youtube.com', 'rr1.googlevideo.com', RequestXhr,
+      Rule) = FirewallTrusted, 'site off: a worker''s requests (the tab by origin) too');
+    Check(Policy.IsTrusted('https://www.youtube.com/results?search_query=x'), 'site off: every page of it');
+    Check(Policy.IsTrusted(Watch), 'site off: no scriptlets or cosmetic filters');
+    Check(not Policy.IsTrusted('https://www.example.com/'), 'site off: other sites are still filtered');
+    Restarted.SetText(Saved);
+    Check(Restarted.IsTrusted(Watch), 'site off: the choice persists');
+    Check(Restarted.Toggle(Watch, False, False) = -1, 'site on: the power switch untrusts it');
+    Check(Restarted.ToText = '', 'site on: nothing is saved');
+    SendPolicy(Restarted);
+    Check(Policy.Judge(Watch, 'www.youtube.com', 'ads.example', RequestScript, Rule) = FirewallBlock,
+      'site on: filtered again');
+    Check(not Policy.IsTrusted(Watch), 'site on: scriptlets run again');
+  finally
+    Policy.Free;
+    Restarted.Free;
+    Browser.Free;
+  end;
+end;
+
 procedure TestCommitAndRevert;
 var
   Permanent, Session: TRuleSet;
@@ -289,6 +353,7 @@ begin
   TestSwitches;
   TestTrustedSites;
   TestPolicy;
+  TestSiteTurnedOff;
   TestCommitAndRevert;
 end;
 

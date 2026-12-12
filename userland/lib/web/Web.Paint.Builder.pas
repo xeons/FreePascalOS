@@ -105,7 +105,8 @@ uses
   Css.ComputedStyle, Css.ComputedValues, Css.Colors, Css.Values, Css.Keywords, Css.PropertyIds,
   Web.Layout.Values, Web.Layout.TreeBuilder, Web.Text.FontInstances, Web.Paint.Sticky, Image.Model,
   Web.Dom.FormControls, Web.Dom.InputValues, Css.TransformMatrices, Web.Layout.Transforms,
-  Web.Layout.TableBorders;
+  Web.Layout.TableBorders, Web.Text.Emphasis, Web.Encoding.Utf8, Svg.FilterGraphs,
+  Web.Paint.FilterReferences;
 
 type
   TClipEntry = record
@@ -1111,6 +1112,58 @@ begin
   end;
 end;
 
+{ Emphasis marks (Web.Text.Emphasis): one centred over (or under) each
+  character that takes one. }
+procedure AddEmphasisMarks(var Builder: TBuilder; Text: TTextBox; const Fragment: TLineFragment; X, Y: Single;
+  Font: TTextFont);
+var
+  Mark: string;
+  MarkFont: TTextFont;
+  MarkWidth, Advance, Left, Baseline: Single;
+  Index, Next: SizeInt;
+  Stop: Integer;
+  CodePoint: LongWord;
+  Run: TTextRun;
+  Entry: PDisplayItem;
+  Color: TColor;
+  Literal: Integer;
+begin
+  Mark := EmphasisMarkOf(Text.Style);
+  if Mark = '' then
+    Exit;
+  Color := ToColor(Text.Style.ColorOf(cpTextEmphasisColor));
+  if AlphaOf(Color) = 0 then
+    Exit;
+  MarkFont := EmphasisFontOf(Text.Style);
+  MarkWidth := MarkFont.MeasureText(Mark, 1, Length(Mark));
+  Baseline := Y + Fragment.Baseline + EmphasisBaselineOffset(Text.Style, Text.Node);
+  Literal := Builder.List.AddString(Mark);
+  Left := X + Fragment.X;
+  Index := Fragment.TextStart;
+  Stop := Fragment.TextStart + Fragment.TextLength;
+  while Index < Stop do
+  begin
+    Next := Index;
+    CodePoint := NextCodePoint(Text.Text, Next);
+    Advance := Font.MeasureText(Text.Text, Index, Next - Index) + Fragment.LetterExtra;
+    if CodePoint = 32 then
+      Advance := Advance + Fragment.SpaceExtra;
+    if TakesEmphasisMark(CodePoint) then
+    begin
+      Run := Default(TTextRun);
+      Run.Font := MarkFont;
+      Run.Literal := Literal;
+      Run.Baseline := Baseline;
+      Entry := Builder.List.Add(diText, Left + (Advance - Fragment.LetterExtra - MarkWidth) / 2,
+        Baseline - MarkFont.Ascent, MarkWidth, MarkFont.Ascent + MarkFont.Descent, Text);
+      Entry^.Color := Color;
+      Entry^.Index := Builder.List.AddText(Run);
+    end;
+    Left := Left + Advance;
+    Index := Next;
+  end;
+end;
+
 { -webkit-text-stroke: the glyphs grown by half the width (copies moved
   around a circle) in the stroke color; with a transparent fill only the
   ring outside the glyphs (the copies less the glyphs, as a mask). }
@@ -1243,7 +1296,42 @@ begin
     Entry^.Color := Fill;
     Entry^.Index := Builder.List.AddText(Run);
   end;
+  AddEmphasisMarks(Builder, Text, Fragment, X, Y, Run.Font);
   AddDecorationLines(Builder, Text, Fragment, X, Y, Run.Font);
+end;
+
+function HasCurrentColorShadow(const Filters: TFilterOperations; Before: Integer): Boolean;
+var
+  Index: Integer;
+begin
+  Result := False;
+  for Index := 0 to Before - 1 do
+    if (Filters[Index].Kind = foDropShadow) and Filters[Index].CurrentColor then
+      Exit(True);
+end;
+
+{ The url() filters' graphs for the box; a reference to no filter
+  element drops the whole list (Filter Effects 1, 13.1). }
+procedure ResolveFilterReferences(Box: TLayoutBox; var Filters: TFilterOperations);
+var
+  Index: Integer;
+  Graph: TFilterGraph;
+begin
+  for Index := 0 to High(Filters) do
+  begin
+    if Filters[Index].Kind <> foReference then
+      Continue;
+    if ContainsForeignFrame(Box) or not FilterGraphFor(Box, Filters[Index].Reference, Graph) then
+    begin
+      Filters := nil;
+      Exit;
+    end;
+    { An earlier currentcolor drop-shadow taints the source graphic. }
+    Graph.SourceTainted := HasCurrentColorShadow(Filters, Index);
+    Filters[Index].Graph := Graph;
+    Filters[Index].Amount := Max(0, Max(Max(-Graph.X, -Graph.Y),
+      Max(Graph.X + Graph.Width - Box.Width, Graph.Y + Graph.Height - Box.Height)));
+  end;
 end;
 
 procedure ResolveBoxEdgesForPaint(Box: TLayoutBox);
@@ -2268,7 +2356,7 @@ begin
   if (Opacity <= 0) and (Box.Kind <> bkViewport) then
     Exit;
   Transformed := (Box.Kind <> bkViewport) and not (Box.Kind in [bkInline, bkText, bkLineBreak]) and
-    HasPaintTransform(Box.Style);
+    not Box.IsRubyPart and HasPaintTransform(Box.Style);
   TransformIndex := -1;
   if Transformed then
   begin
@@ -2285,6 +2373,7 @@ begin
   Filters := nil;
   if (Box.Kind <> bkViewport) and (Box.Style <> nil) then
     Filters := FilterOperationsOf(Box.Style);
+  ResolveFilterReferences(Box, Filters);
   if Filters <> nil then
   begin
     Entry := Builder.List.Add(diPushFilter, X, Y, Box.Width, Box.Height, Box);
@@ -2353,6 +2442,9 @@ var
   Kind: Byte;
   First: Integer;
 begin
+  { position-visibility hid it. }
+  if bfAnchorHidden in Box.Flags then
+    Exit;
   if WithDescendantLayers then
     Kind := RangeLayer
   else

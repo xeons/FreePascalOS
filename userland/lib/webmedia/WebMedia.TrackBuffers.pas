@@ -106,6 +106,11 @@ type
     function Take(Index: Integer): TSegmentFrame;
     function DecodeTimeOf(Index: Integer): Int64;
     procedure Seek(Target: Int64);
+    { A seek waits for its target to be appended: the target is before
+      the end of what is buffered (a gap the page may fill), so reading
+      has not ended even when endOfStream() was called (the page appends
+      again after a seek). }
+    function SeekAwaitsData: Boolean;
     property Track: TMediaTrack read FTrack;
     property Count: Integer read FCount;
     property Bytes: Int64 read FBytes;
@@ -447,6 +452,17 @@ procedure TTrackBuffer.Seek(Target: Int64);
 begin
   SeekPending := True;
   SeekTarget := Target;
+end;
+
+function TTrackBuffer.SeekAwaitsData: Boolean;
+var
+  List: TMediaTimeRanges;
+begin
+  Result := False;
+  if not SeekPending or Retired then
+    Exit;
+  List := Ranges;
+  Result := (Length(List) > 0) and (SeekTarget / 1000000 < List[High(List)].EndTime);
 end;
 
 function TTrackBuffer.PeekNext(out Index: Integer): Boolean;

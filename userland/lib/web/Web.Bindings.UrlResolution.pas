@@ -67,19 +67,32 @@ begin
     Result := 'about:blank';
 end;
 
+{ The walk is kept until a base element comes, goes or changes its
+  href (TDocument.BaseGeneration): a page resolving many URLs walked its
+  whole document for each. The generation counts from 1 once moved, so
+  a cache generation of 0 means none. }
 function FirstBaseHref(Document: TDocument): TElement;
 var
   Node: TNode;
 begin
+  if (Document.CachedBaseGeneration <> 0) and (Document.CachedBaseGeneration = Document.BaseGeneration + 1) then
+    Exit(Document.CachedBaseElement);
+  Result := nil;
   Node := Document.FirstChild;
   while Node <> nil do
   begin
     if (Node.NodeType = NodeTypeElement) and TElement(Node).IsHtmlElement(AtomBase) and
       TElement(Node).HasAttributeAtom(AtomHref) then
-      Exit(TElement(Node));
+    begin
+      Result := TElement(Node);
+      Break;
+    end;
     Node := Node.NextInTree(Document);
   end;
-  Result := nil;
+  Document.CachedBaseElement := Result;
+  {$push}{$R-}{$Q-}
+  Document.CachedBaseGeneration := Document.BaseGeneration + 1;
+  {$pop}
 end;
 
 function DocumentBaseUrl(Document: TDocument; out Base: TUrlRecord): Boolean;

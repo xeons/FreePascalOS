@@ -56,7 +56,8 @@ ready task, no layout due for `-q` ms) or the timeout:
     webbrowse [-o OUT.png] [-w W] [-h H] [-s SCALE] [-y SCROLL] [--full]
       [--resize WxH] [-l LAYOUT|-] [--dom HTML|-] [-c] [-n] [--live] [-p] [-m]
       [-t SECONDS] [-q MS] [--stall S] [--script-limit MS] [--no-script] [-e JS]
-      [--do STEP]... [--hover N] [--profile] [--heap-profile] [-f FONTDIR] [-v] URL
+      [--do STEP]... [--hover N] [--profile] [--heap-profile] [--missing FILE]
+      [--reads FILE] [-f FONTDIR] [-v] URL
 
 `-n` prints every request (start, time to the head, total, status,
 protocol, destination, bytes, outcome) from a fetch monitor
@@ -82,6 +83,15 @@ still live by the function that allocated it and its two callers
 (`WebBrowse.HeapProfiler`; its own table takes about 180 MB, so read
 memory figures from a run without it); `--script-limit`
 sets the slow script limit (to see what a script would do past 10 s);
+`--missing FILE` lists every property page scripts looked for on a
+platform object (the window, a wrapper, an interface's prototype) and
+did not find, with counts and the script place that first looked, and
+the errors the engine itself threw (a site's probes for features the
+engine lacks; `WebBrowse.MissingProperties`, over the realm's
+`MissingPropertyObserver` and `EngineErrorObserver`); `--reads FILE`
+lists every property read on platform objects (`PropertyReadObserver`;
+reads an inline cache answers are not seen), to compare what a site
+looks at with another browser;
 `--hover N` moves the pointer over the page as the web view
 does (:hover on the chain under it) and times each move; `--resize`
 changes the viewport once quiet; `-e` evaluates script once quiet;

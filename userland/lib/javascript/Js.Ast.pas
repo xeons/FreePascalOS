@@ -215,6 +215,11 @@ type
     EnvironmentProvided: Boolean;
     { A with statement's scope: the variable holding its object. }
     WithVariable: TJsVariable;
+    { A class's scope: where the class's source text starts and ends
+      (Function.prototype.toString of the class, also when the class has
+      no constructor of its own). }
+    ClassSourceStart: Integer;
+    ClassSourceFinish: Integer;
     { A direct eval can see the scope's bindings by name: they all live
       in its environment. }
     EvalExposed: Boolean;

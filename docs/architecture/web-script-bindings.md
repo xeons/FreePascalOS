@@ -420,7 +420,17 @@ slotchange or selectionchange. It gets no style sheet objects and no
 canvas rendering contexts (their one wrapper slot is the page's), and
 its requestAnimationFrame callbacks do not run. The page's context frees
 its worlds after its engine, as it frees its frames (their wrappers are
-cells of its heap).
+cells of its heap). A frame's world shares the frame's window: when the
+frame's document goes (`DetachWindow`, then `Close`) the world's
+listeners on the old window are dropped, it shares the frame's new
+window, and it is closed with the frame (no longer a root provider, its
+timers stopped). Before, the world kept marking the listeners of the
+freed window, and the collector faulted: YouTube with the content
+blocker's isolated-world scriptlets got InternalErrors from every
+script after a few seconds. A world's WebAssembly agent is its page's
+top-level window's (`AgentContextOf` in `Web.Script.WasmAgents`), not
+one of its own whose heap went first. `make web-load-test` (`WebLoadTest
+isolated` alone) checks both.
 
 **Frames of a page** (`Web.Navigation.Navigables.Frames.inc`,
 `Web.Navigation.FramePolicy`, `Web.Script.FrameNavigables`,
@@ -560,7 +570,7 @@ error) over `TScriptEnvironment`:
 | 00-base | the helpers; event handler attributes of platform interfaces; ProgressEvent |
 | 10-performance | Performance (now, timeOrigin, timing, navigation, entries, marks, measures), PerformanceObserver, PerformanceNavigationTiming from the loader's moments |
 | 20-storage | Storage, localStorage and sessionStorage: a proxy over the environment's `TWebStorageArea` (named properties, `in`, Object.keys, the 5 MiB quota) |
-| 30-window | Image, Option and Audio factories; requestAnimationFrame at the window's rendering opportunities (a 16 ms beat without them); requestIdleCallback; Screen; matchMedia with change events; the CSS namespace (supports through libcss, escape); Crypto (getRandomValues, randomUUID, subtle.digest with libcryptography); navigator plugins, mime types, permissions, sendBeacon |
+| 30-window | Image, Option and Audio factories; requestAnimationFrame at the window's rendering opportunities (a 16 ms beat without them); requestIdleCallback; Screen (with availLeft/availTop/left/top at 0); the bar props (locationbar, menubar, personalbar, scrollbars, statusbar, toolbar: BarProp, visible); opener (null, replaceable); matchMedia with change events; the CSS namespace (supports through libcss, escape); Crypto (getRandomValues, randomUUID, subtle.digest with libcryptography); navigator plugins, mime types, permissions, sendBeacon |
 | 31-user-activation | UserActivation and navigator.userActivation; `internal.hasTransientActivation`, `hasStickyActivation` and `consumeUserActivation` for the gated APIs (see "User activation") |
 | 32-device | navigator.deviceMemory (Device Memory) and navigator.keyboard (Keyboard, KeyboardLayoutMap: Keyboard Map and Keyboard Lock), secure contexts only, from `Web.DeviceInfo` (natives in `Web.Script.NativeDevice`) |
 | 33-clipboard | the Async Clipboard API: navigator.clipboard (Clipboard: readText, writeText, read, write) and ClipboardItem (getType, supports) over the system clipboard (`ReadClipboard`/`WriteClipboard` environment hooks, natives in `Web.Script.NativeClipboard`); every call needs transient activation, read and write carry text/plain; clipboard-write is granted in Permissions; secure contexts only |

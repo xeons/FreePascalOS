@@ -127,7 +127,31 @@ type
 
 function IsAnonymousDefinition(Node: TJsNode): Boolean;
 
+{ A tagged template's strings array: Cooked (strings, or undefined for
+  an invalid escape) frozen, with the frozen Raw strings as its raw
+  property (also how the code cache makes it again). }
+function NewTemplateObject(R: TJsRealm; const Cooked, Raw: TJsValueList): TJsArray;
+
 implementation
+
+function NewTemplateObject(R: TJsRealm; const Cooked, Raw: TJsValueList): TJsArray;
+var
+  Raws: TJsArray;
+  Index: Integer;
+begin
+  Result := R.NewArray(0);
+  Raws := R.NewArray(0);
+  for Index := 0 to High(Cooked) do
+  begin
+    Result.Put(R, JsInteger(Index), Cooked[Index]);
+    Raws.Put(R, JsInteger(Index), Raw[Index]);
+  end;
+  Raws.PreventExtensions(R);
+  Raws.ObjectFlags := Raws.ObjectFlags or ObjectElementsFrozen or ObjectElementsSealed or ObjectLengthReadOnly;
+  Result.DefineData(R, R.Atom(anRaw), JsObjectValue(Raws), 0);
+  Result.PreventExtensions(R);
+  Result.ObjectFlags := Result.ObjectFlags or ObjectElementsFrozen or ObjectElementsSealed or ObjectLengthReadOnly;
+end;
 
 function IsAnonymousDefinition(Node: TJsNode): Boolean;
 begin
@@ -438,7 +462,8 @@ end;
 function TJsExpressionCompiler.CompileTaggedTemplate(Node: TJsNode; Target: Integer): Integer;
 var
   Template: TJsNode;
-  Strings, Raws: TJsArray;
+  Strings: TJsArray;
+  Cooked, Raw: TJsValueList;
   Index, Base, Count, Mark: Integer;
   R: TJsRealm;
   Piece: TJsNode;
@@ -450,24 +475,22 @@ begin
     raise EJsSyntaxError.CreateAt('Tagged templates are not allowed in shared built-ins', Node.Line, Node.Column);
   R := FContext.Realm;
   Template := Node.B;
-  Strings := R.NewArray(0);
-  Raws := R.NewArray(0);
+  Cooked := nil;
+  Raw := nil;
+  SetLength(Cooked, (Template.Count + 1) div 2);
+  SetLength(Raw, Length(Cooked));
   Index := 0;
   while Index < Template.Count do
   begin
     Piece := Template.List[Index];
     if Piece.Flags = 1 then
-      Strings.Put(R, JsInteger(Index div 2), JsUndefined)
+      Cooked[Index div 2] := JsUndefined
     else
-      Strings.Put(R, JsInteger(Index div 2), JsStringValue(NewStringFromUnicode(Heap, Piece.Text)));
-    Raws.Put(R, JsInteger(Index div 2), JsStringValue(NewStringFromUnicode(Heap, Piece.Name)));
+      Cooked[Index div 2] := JsStringValue(NewStringFromUnicode(Heap, Piece.Text));
+    Raw[Index div 2] := JsStringValue(NewStringFromUnicode(Heap, Piece.Name));
     Inc(Index, 2);
   end;
-  Raws.PreventExtensions(R);
-  Raws.ObjectFlags := Raws.ObjectFlags or ObjectElementsFrozen or ObjectElementsSealed or ObjectLengthReadOnly;
-  Strings.DefineData(R, R.Atom(anRaw), JsObjectValue(Raws), 0);
-  Strings.PreventExtensions(R);
-  Strings.ObjectFlags := Strings.ObjectFlags or ObjectElementsFrozen or ObjectElementsSealed or ObjectLengthReadOnly;
+  Strings := NewTemplateObject(R, Cooked, Raw);
   if Target < 0 then
     Target := AllocateRegister;
   Result := Target;
@@ -1761,4 +1784,6 @@ begin
   ReleaseTo(Mark);
 end;
 
+initialization
+  NoteCodeShapingUnit('Js.ExpressionCompiler', {$I %DATE%} + ' ' + {$I %TIME%});
 end.

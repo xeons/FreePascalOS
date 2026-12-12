@@ -57,6 +57,9 @@ procedure DiscardLazyBody(Arena: TJsAstArena; Info: TJsFunctionInfo; Mark: Integ
 
 implementation
 
+uses
+  Js.Bytecode;
+
 const
   { Scopes with more kept identifiers than this find duplicates
     through a hash. }
@@ -200,4 +203,6 @@ begin
   Arena.ReleaseNodes(Mark);
 end;
 
+initialization
+  NoteCodeShapingUnit('Js.LazyBodies', {$I %DATE%} + ' ' + {$I %TIME%});
 end.

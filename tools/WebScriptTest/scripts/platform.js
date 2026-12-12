@@ -57,6 +57,17 @@ check("Image", image instanceof HTMLImageElement && image.width === 10 && image.
 var option = new Option("Text", "v", true, true);
 check("Option", option.text === "Text" && option.value === "v" && option.defaultSelected && option.selected);
 check("screen", screen.width > 0 && screen.colorDepth === 24 && screen instanceof Screen);
+check("screen position", screen.availLeft === 0 && screen.availTop === 0 && "availLeft" in Screen.prototype);
+check("bar props", toolbar instanceof BarProp && toolbar.visible === true && toolbar === window.toolbar &&
+  locationbar !== menubar && [personalbar, scrollbars, statusbar].every(function (bar) { return bar.visible; }));
+var newBarFailed = false;
+try { new BarProp(); } catch (e) { newBarFailed = e instanceof TypeError; }
+check("BarProp has no constructor", newBarFailed);
+check("opener", opener === null && "opener" in window);
+window.opener = 5;
+check("opener replaced by a value", opener === 5);
+window.opener = null;
+check("opener set to null", opener === null);
 check("matchMedia", matchMedia("(min-width: 1px)").matches && !matchMedia("(max-width: 1px)").matches &&
   matchMedia("screen").media === "screen" && matchMedia("(prefers-color-scheme: light)").matches);
 var frameTime = null;

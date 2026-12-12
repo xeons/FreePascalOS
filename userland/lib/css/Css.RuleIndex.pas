@@ -96,6 +96,7 @@ type
     FLayerRoots: array[TCssOrigin] of LongInt;
     FAnonymousLayers: Integer;
     FKeyframes: array of TCssKeyframesRule;
+    FPositionTries: array of TCssPositionTryRule;
     FFontFaces: array of TCssFontFaceRule;
     FRegistered: array of TCssRegisteredProperty;
     FEnvironment: TCssMediaEnvironment;
@@ -136,6 +137,8 @@ type
       out Count: Integer);
     function Entry(Index: Integer): PCssRuleEntry; inline;
     function FindKeyframes(const Name: string): TCssKeyframesRule;
+    { The last @position-try rule of that name, or nil. }
+    function FindPositionTry(const Name: string): TCssPositionTryRule;
     { The last @counter-style of a name, nil for none. }
     function FindCounterStyle(const Name: string): TCssCounterStyleRule;
     function FontFaceCount: Integer;
@@ -210,6 +213,7 @@ begin
   for Origin := Low(TCssOrigin) to High(TCssOrigin) do
     FLayerRoots[Origin] := NoLayer;
   FKeyframes := nil;
+  FPositionTries := nil;
   FFontFaces := nil;
   FRegistered := nil;
 end;
@@ -480,6 +484,11 @@ begin
         SetLength(FKeyframes, Length(FKeyframes) + 1);
         FKeyframes[High(FKeyframes)] := TCssKeyframesRule(Rule);
       end;
+    rkPositionTry:
+      begin
+        SetLength(FPositionTries, Length(FPositionTries) + 1);
+        FPositionTries[High(FPositionTries)] := TCssPositionTryRule(Rule);
+      end;
     rkFontFace:
       begin
         SetLength(FFontFaces, Length(FFontFaces) + 1);
@@ -617,6 +626,16 @@ begin
   for Index := High(FKeyframes) downto 0 do
     if FKeyframes[Index].Name = Name then
       Exit(FKeyframes[Index]);
+  Result := nil;
+end;
+
+function TCssRuleIndex.FindPositionTry(const Name: string): TCssPositionTryRule;
+var
+  Index: Integer;
+begin
+  for Index := High(FPositionTries) downto 0 do
+    if FPositionTries[Index].Name = Name then
+      Exit(FPositionTries[Index]);
   Result := nil;
 end;
 

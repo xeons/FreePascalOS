@@ -46,7 +46,7 @@ type
 
   TCssRuleKind = (rkStyle, rkNestedDeclarations, rkMedia, rkSupports, rkContainer, rkLayerBlock,
     rkLayerStatement, rkImport, rkNamespace, rkFontFace, rkKeyframes, rkKeyframe, rkPage, rkProperty, rkScope,
-    rkStartingStyle, rkCounterStyle, rkFontPaletteValues, rkFontFeatureValues);
+    rkStartingStyle, rkCounterStyle, rkFontPaletteValues, rkFontFeatureValues, rkPositionTry);
 
   TCssStyleSheet = class;
   TCssRule = class;
@@ -251,6 +251,16 @@ type
     { The size descriptor as written (lowercase), or ''. }
     Size: string;
     MarginBoxes: array of TCssPageMarginBox;
+    destructor Destroy; override;
+    function Serialize(const Indent: string = ''): string; override;
+  end;
+
+  { @position-try (CSS Anchor Positioning 1, 4.2): a named set of
+    declarations a positioned box tries when its own position overflows. }
+  TCssPositionTryRule = class(TCssRule)
+  public
+    Name: string;
+    Declarations: TCssDeclarationBlock;
     destructor Destroy; override;
     function Serialize(const Indent: string = ''): string; override;
   end;
@@ -796,6 +806,23 @@ end;
 function TCssKeyframesRule.Serialize(const Indent: string): string;
 begin
   Result := '@keyframes ' + SerializeIdentifier(Name) + ' {' + #10 + SerializeChildren(Indent) + Indent + '}';
+end;
+
+destructor TCssPositionTryRule.Destroy;
+begin
+  Declarations.Free;
+  inherited Destroy;
+end;
+
+function TCssPositionTryRule.Serialize(const Indent: string): string;
+var
+  Text: string;
+begin
+  Text := Declarations.Serialize;
+  Result := '@position-try ' + Name + ' {';
+  if Text <> '' then
+    Result := Result + ' ' + Text;
+  Result := Result + ' }';
 end;
 
 destructor TCssPageRule.Destroy;

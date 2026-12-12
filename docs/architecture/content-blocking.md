@@ -67,7 +67,9 @@ slot holds a lone filter number itself or points at a counted list:
   ~/Downloads/sources/ublock-origin/uBlock, never committed) by running
   its ES modules in libjavascript (`ContentBlocking.ResourceLoader`):
   each with its aliases, MIME type, body (a scriptlet's is its function's
-  source, as uBO injects it), helper dependencies and flags (requires
+  source, as uBO injects it: `Function.prototype.toString`, so also a
+  class's whole text when it has no constructor of its own, like
+  jsonpath.fn's `JSONPath`), helper dependencies and flags (requires
   trust, redirectable). `TResourceCatalog` finds them by name or alias.
 
 `TFilterImage` opens one from bytes, from memory, or from a file, which
@@ -185,7 +187,10 @@ without a URL of its own (about:blank) takes its parent's. A frame also
 gets the scriptlets filed as `ancestor>>##+js(...)` for the hostnames
 (and their parent domains and entities) of the http(s) pages above it,
 as uBO's scriptlet retrieval with `request.ancestors`; only scriptlets
-are filed that way.
+are filed that way. The page's scriptlets are one script, so one that
+does not compile stops them all: that is written to standard error
+(`[content blocker] the scriptlets of URL failed: ...`), as a
+`[native code]` helper once stopped every YouTube scriptlet.
 
 **Isolated-world scriptlets.** uBO registers some scriptlets for the
 isolated world (`world: 'ISOLATED'`: set-attr, remove-class,
@@ -311,7 +316,14 @@ hostname and inherited by its subdomains ("*" holds the defaults).
 
 **Trusted sites.** `ContentBlocking.TrustedSites`: hostnames, URLs with
 `*` (unanchored, as uBO matches them) and `/regex/` lines; the pop-up's
-power switch adds or removes the site's hostname.
+power switch adds or removes the site's hostname (saved in
+`trusted-sites.txt` at once). The switch is a `TButton` drawn round (a
+bare `TControl` never clicks: it once was one, and did nothing). As in
+uBO, a change does not reload the page: a reload button appears beside
+the switch once the power or a site switch differs from when the pop-up
+opened. Trust goes by the tab's page, as uBO's page store does: a
+trusted page's frames get no scriptlets (the topmost http(s) page in the
+process, `TopPageUrlOf`) and no response filters (the request's tab URL).
 
 **The policy.** `ContentBlocking.Firewall` puts rules, switches, trusted
 sites and the large media limit (default 50 KB) into one text

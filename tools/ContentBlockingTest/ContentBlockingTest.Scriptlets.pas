@@ -168,6 +168,13 @@ begin
       'uBO scriptlet: abort-on-property-write (alias)');
     CheckEquals('{"content":1}', RunPage(Catalog, ['json-prune, ads'],
       'JSON.stringify(JSON.parse(''{"content":1,"ads":[1,2]}''))'), 'uBO scriptlet: json-prune');
+    { jsonpath.fn is a class without a constructor of its own: its source
+      text (the class's toString) goes into the script. }
+    CheckEquals('{"content":1}', RunPage(Catalog, ['json-edit, .ads'],
+      'JSON.stringify(JSON.parse(''{"content":1,"ads":[1,2]}''))'), 'uBO scriptlet: json-edit (the JSONPath class)');
+    CheckEquals('ok', RunPage(Catalog, ['json-prune-fetch-response, adPlacements, , propsToMatch, /player',
+      'trusted-edit-inbound-object, JSON.stringify, 0, [?.x].y=1', 'set-constant, ytInitialPlayerResponse.adSlots, undefined'],
+      '"ok"', True), 'uBO scriptlet: YouTube''s set compiles together');
     CheckEquals('function(){}', RunPage(Catalog, ['no-setTimeout-if, adblock'],
       'setTimeout(function() { "adblock check" }, 10); globalThis.__timers[0]'),
       'uBO scriptlet: no-setTimeout-if (a class among its helpers)');

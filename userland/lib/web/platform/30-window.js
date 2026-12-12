@@ -143,6 +143,12 @@
     }
     get availWidth() { return natives.screen().availWidth; }
     get availHeight() { return natives.screen().availHeight; }
+    // The available area's origin and the screen's own (not in CSSOM
+    // View, but every engine has them): one screen at the origin.
+    get availLeft() { return 0; }
+    get availTop() { return 0; }
+    get left() { return 0; }
+    get top() { return 0; }
     get width() { return natives.screen().width; }
     get height() { return natives.screen().height; }
     get colorDepth() { return 24; }
@@ -164,6 +170,34 @@
   internal.defineGetter(global, "screenTop", function () { return 0; });
   internal.defineGetter(global, "outerWidth", function () { return global.innerWidth; });
   internal.defineGetter(global, "outerHeight", function () { return global.innerHeight; });
+
+  // HTML 7.2.2.2: the bar prop objects. A browser tab shows its location
+  // bar, menu, toolbar and scroll bars; a page sees each as visible.
+  class BarProp {
+    constructor(key) {
+      if (key !== token) internal.illegal();
+    }
+    get visible() { return true; }
+  }
+  internal.finishInterface(BarProp, "BarProp");
+  for (const name of ["locationbar", "menubar", "personalbar", "scrollbars", "statusbar", "toolbar"]) {
+    let bar = null;
+    internal.defineGetter(global, name, function () {
+      if (bar === null) bar = new BarProp(token);
+      return bar;
+    });
+  }
+
+  // HTML 7.2.2.1: window.opener. Windows open as the host's tabs and
+  // window.open() gives null, so no window here has an opener; a page
+  // may set it to null or replace it with a value of its own.
+  Object.defineProperty(global, "opener", {
+    get: function opener() { return null; },
+    set: function opener(value) {
+      if (value !== null) Object.defineProperty(global, "opener", { value: value, writable: true, enumerable: true, configurable: true });
+    },
+    enumerable: true, configurable: true
+  });
 
   // matchMedia (CSSOM View 4.2): the media environment answers; lists
   // are told of changes when the viewport changes.

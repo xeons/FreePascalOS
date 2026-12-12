@@ -198,6 +198,39 @@ begin
   end;
 end;
 
+procedure CheckScriptCodePayloads;
+var
+  Number: QWord;
+  Url, Digest: string;
+  Data, Bytes, Cut: TBytes;
+  Length_: Integer;
+  Refused: Boolean;
+begin
+  DecodeScriptCodeRequest(EncodeScriptCodeRequest(42, 'https://a.example/app.js'), Number, Url);
+  Check((Number = 42) and (Url = 'https://a.example/app.js'), 'payloads: a script code request');
+  DecodeScriptCodeEntry(EncodeScriptCodeEntry(42, BytesOf('entry')), Number, Data);
+  Check((Number = 42) and (StringOf(Data) = 'entry'), 'payloads: a script code entry');
+  DecodeScriptCodeEntry(EncodeScriptCodeEntry(43, nil), Number, Data);
+  Check((Number = 43) and (Length(Data) = 0), 'payloads: no script code entry');
+  Bytes := EncodeScriptCodeSave('https://a.example/app.js', StringOfChar('d', 64), BytesOf('code'));
+  DecodeScriptCodeSave(Bytes, Url, Digest, Data);
+  Check((Url = 'https://a.example/app.js') and (Digest = StringOfChar('d', 64)) and (StringOf(Data) = 'code'),
+    'payloads: script code to keep');
+  Refused := True;
+  for Length_ := 0 to Length(Bytes) - 1 do
+  begin
+    Cut := Copy(Bytes, 0, Length_);
+    try
+      DecodeScriptCodeSave(Cut, Url, Digest, Data);
+      Refused := False;
+    except
+      on EIpcMalformed do
+        ;
+    end;
+  end;
+  Check(Refused, 'payloads: cut script code to keep is refused');
+end;
+
 procedure CheckNetworkPayloads;
 var
   Request, RequestBack: TIpcHopRequest;
@@ -341,6 +374,8 @@ begin
     end;
   end;
   Check(Refused, 'payloads: a cut IndexedDB request is refused');
+
+  CheckScriptCodePayloads;
 end;
 
 procedure CheckWebSocketPayloads;

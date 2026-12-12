@@ -525,6 +525,23 @@ begin
   end;
 end;
 
+{ The topmost http(s) page above and including Source in this content
+  process: the tab's page, whose trust (uBO's pageStore.isTrusted, by
+  the tab's URL) covers its frames too. }
+function TopPageUrlOf(Source: TBindingContext): string;
+var
+  Context: TBindingContext;
+begin
+  Result := '';
+  Context := Source;
+  while Context <> nil do
+  begin
+    if (Context.Document <> nil) and IsWebUrl(Context.Document.Url) then
+      Result := Context.Document.Url;
+    Context := Context.ParentContext;
+  end;
+end;
+
 procedure RunScriptlets(Context: TBindingContext; const Code: string);
 var
   Value: TJsValue;
@@ -532,7 +549,10 @@ var
 begin
   Context.EnterScript;
   try
-    Context.Engine.TryEvaluate(Code, '<content blocker>', Value, ErrorText);
+    { The page's scriptlets are one script: one that does not compile
+      stops all of them, which nothing else would show. }
+    if not Context.Engine.TryEvaluate(Code, '<content blocker>', Value, ErrorText) then
+      WriteLn(StdErr, '[content blocker] the scriptlets of ', Context.Document.Url, ' failed: ', ErrorText);
   finally
     Context.LeaveScript;
   end;
@@ -545,7 +565,8 @@ procedure RunIsolatedScriptlets(Context: TBindingContext; const Code: string);
 var
   ErrorText: string;
 begin
-  RunInIsolatedWorld(Context, Code, '<content blocker>', ErrorText);
+  if not RunInIsolatedWorld(Context, Code, '<content blocker>', ErrorText) then
+    WriteLn(StdErr, '[content blocker] the isolated scriptlets of ', Context.Document.Url, ' failed: ', ErrorText);
   Inc(ScriptletInjectionCount);
 end;
 
@@ -565,6 +586,8 @@ begin
   if (Blocker = nil) or (Context.Document = nil) then
     Exit;
   PageUrl := FilterUrlOf(Context, Source);
+  if (Source <> nil) and Blocker.PageTrusted(TopPageUrlOf(Source)) then
+    Exit;
   if not Blocker.PageFiltersFor(PageUrl, AncestorHostnamesOf(Source), Filters, NoSpecific) then
     Exit;
   Code := Blocker.ScriptletCodeFor(Filters);

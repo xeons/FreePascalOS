@@ -63,6 +63,7 @@ uses
   Web.Storage,
   Web.Storage.OriginData,
   Web.IndexedDb.Service,
+  Web.Script.CodeCache,
   Web.UserAgent;
 
 type
@@ -122,6 +123,12 @@ procedure SetWebStorageFolder(const Folder: string);
   folder's, a memory store while private browsing, nil when no folder
   was set. }
 function SharedOriginData: TOriginDataBackend;
+{ Where the code cache keeps the compiled scripts content processes
+  hand over (Web.Script.CodeCache; '' keeps none), at most Budget bytes. }
+procedure SetScriptCodeFolder(const Folder: string; Budget: Int64);
+{ The code cache's store: nil while private browsing (nothing is
+  written then) or when no folder was set. Thread safe. }
+function SharedScriptCode: TFolderScriptCodeStore;
 { The program's local storage, shared by its web views (the private
   one while private browsing). }
 function SharedLocalStorage: TWebStorageRegistry;
@@ -212,6 +219,7 @@ var
   StorageLock: TRTLCriticalSection;
   PersistentOriginData: TFolderOriginData = nil;
   PrivateOriginData: TMemoryOriginData = nil;
+  PersistentScriptCode: TFolderScriptCodeStore = nil;
 
 procedure EnterLocalStorage;
 begin
@@ -221,6 +229,21 @@ end;
 procedure LeaveLocalStorage;
 begin
   LeaveCriticalSection(StorageLock);
+end;
+
+procedure SetScriptCodeFolder(const Folder: string; Budget: Int64);
+begin
+  FreeAndNil(PersistentScriptCode);
+  if Folder <> '' then
+    PersistentScriptCode := TFolderScriptCodeStore.Create(Folder, Budget);
+end;
+
+function SharedScriptCode: TFolderScriptCodeStore;
+begin
+  if PrivateMode then
+    Result := nil
+  else
+    Result := PersistentScriptCode;
 end;
 
 function SharedOriginData: TOriginDataBackend;
@@ -480,6 +503,9 @@ end;
 procedure ClearHttpCache;
 begin
   ActiveCache.Clear;
+  { Compiled scripts are kept with the cache, and go with it. }
+  if PersistentScriptCode <> nil then
+    PersistentScriptCode.Clear;
 end;
 
 function HttpCacheBytes: Int64;
@@ -631,5 +657,6 @@ initialization
   InitCriticalSection(StorageLock);
 
 finalization
+  FreeAndNil(PersistentScriptCode);
   DoneCriticalSection(StorageLock);
 end.

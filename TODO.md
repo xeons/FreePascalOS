@@ -1807,8 +1807,13 @@ cortex-a72` (see "The AArch64 port" in docs/Architecture.md).
   - [x] 5. @starting-style, @scope, @counter-style (list markers use it),
         @font-palette-values, @font-feature-values
   - [x] 6. attr() in any property
-  - [ ] 6b. Anchor positioning: anchor(), anchor-size(), position-area,
-        position-try-fallbacks and @position-try (the names are parsed)
+  - [x] 6b. Anchor positioning: anchor(), anchor-size(), position-area,
+        position-try-fallbacks, @position-try, position-try-order and
+        position-visibility (docs/architecture/web-layout.md)
+  - [ ] 6c. Anchor positioning left: anchors inside scrollers following
+        the scroll, implicit anchors (popover, ::before/::after), anchor-scope,
+        vertical writing modes, the CSSPositionTryRule CSSOM, a stricter
+        position-try-fallbacks grammar
   - [x] 7. Legacy -webkit- gradients
   - [x] 8. Relative colors from currentcolor or a relative color
   - [x] 9. Missing pseudo-elements and classes (parsed; ::highlight(),
@@ -1818,7 +1823,10 @@ cortex-a72` (see "The AArch64 port" in docs/Architecture.md).
   - [x] 10. Keyframe timeline offsets, @page size and margin boxes, @property
         initial-value rule
   - [x] 11. The remaining longhands, parsed and computed
-  - [ ] 12. Use what is only parsed: emphasis marks, ruby, zoom, break-*
+  - [x] 12a. Ruby layout and emphasis marks (docs/architecture/web-layout.md;
+        left: ruby-align, line breaks inside ruby, annotation spans,
+        inlinized blocks, vertical writing modes)
+  - [ ] 12. Use what is only parsed: zoom, break-*
         in printing and columns, shape-outside around floats, offset-* motion
         paths, SVG geometry properties (cx, r, d...) and markers from CSS
   - [ ] 13. Remaining Firefox gaps (docs/architecture/document-formats.md):
@@ -1851,8 +1859,16 @@ cortex-a72` (see "The AArch64 port" in docs/Architecture.md).
 - [x] Host test (make svg-test) and a webrender reference page
 - [ ] Markers; textPath along its path; text decorations, vertical and
       bidirectional text
-- [ ] Filters (feGaussianBlur, feColorMatrix, feOffset, feMerge, ... and CSS
-      filter: url())
+- [x] Filters (Svg.FilterBuilder/Svg.FilterGraphs: flood, offset, blur,
+      colour matrix, component transfer, composite, blend, merge,
+      morphology, tile, drop shadow, displacement map, convolve matrix;
+      tainting) on SVG elements and as CSS filter: url()
+- [ ] Filters: feImage, feTurbulence, the lighting primitives,
+      kernelUnitLength; the bounding box of a CSS box's url() filter is its
+      border box, not its pre-effects ink overflow (transformed children);
+      filter lists of several url()s on SVG elements; a frame's content in a
+      url() filter group is drawn about 3 px up and left; frames inside
+      same-origin frames are not checked for other origins
 - [ ] SMIL animation; CSS transforms and animations on SVG elements
 - [ ] External references (use and image of other URLs, through the loader),
       foreignObject's HTML, .svgz without Content-Encoding
@@ -1916,6 +1932,18 @@ cortex-a72` (see "The AArch64 port" in docs/Architecture.md).
       parentheses compiled at once, identifier names kept once, a lighter lexer and parser
       (19 s of script and 1 GB down to 3 s and 570 MB on the host)
 - [x] [[IsHTMLDDA]] (document.all; test262's $262.IsHTMLDDA)
+- [x] Big external scripts parsed off the page thread (Js.PreparedScripts, Web.Script.Preparations):
+      YouTube playback about 1.4 s earlier
+- [x] Code cache (Js.CodeSerialization, Web.Script.CodeCache): compiled code with lazy stubs kept by
+      URL and text digest, refused for another build; a memory store in the content process,
+      `webbrowse --script-cache DIR`: YouTube's script time 4.0 to 3.3 s warm
+- [x] Code cache across browser runs: the content process asks the browser process, which keeps
+      entries per site in the profile (none while private browsing, cleared with the HTTP cache)
+- [ ] Code cache for inline and small scripts
+- [x] Property caches for keys absent from the whole chain, getters on the direct prototype, `length`
+      of objects that are not arrays, and methods of primitive strings
+- [ ] Fewer chain cache refills: the prototype shape epoch is global and moves whenever any
+      prototype changes (300 000 refills on YouTube); per-prototype validity cells as V8 has
 - [ ] Smaller syntax tree nodes (144 bytes each; the eager part of a bundle is a million of them)
 - [x] Source text kept in one byte per unit when mostly Latin-1 (the rare wider units apart; a lazy
       function lexed from a window of its own text): the shop page's sources 38.2 to 19.5 MB
@@ -3066,17 +3094,48 @@ Script bindings (`Web.Bindings*`, `Web.Script*`):
 - [x] A closed tab's content process is ended by force when it does not end
       within 3 s (a busy page thread); a page's script heap is limited
       (five eighths of the process's memory limit) with an out of memory error
+- [x] YouTube with the content blocker: a frame's isolated world (uBO's
+      isolated-world scriptlets) kept marking the listeners of the frame's
+      freed window once the frame's document went, and the collector
+      faulted: every script then got an InternalError (scheduler.js,
+      the player) a few seconds in. The world now follows the frame's
+      window and closes with it; its WebAssembly agent is its page's.
+      webbrowse prints the back trace of such faults
+- [x] MSE: a seek into a gap of an ended source (YouTube's player seeks
+      back after it called endOfStream(), then appends there) waits for
+      the appends instead of ending the reading (the seek landed at the
+      end, or stalled ~9 s until the player seeked again)
 - [ ] YouTube: video playback. Media Source Extensions are in and the
       watch page plays (AV1 or VP9 in MP4/WebM, Opus) on the host and in
-      the system, picture and sound, but after about 40 s the player
-      tears down ("Something went wrong"): from about 30 s on,
-      googlevideo's videoplayback answers with 123-byte bodies and no
-      more media arrives. Find out why (likely the player's integrity
-      check not completing in the engine; compare with Firefox's
-      requests). In the system (2 GB guest) the rest of the watch page
+      the system, picture and sound. Some videos (dQw4w9WgXcQ,
+      jNQXAC9IVRw) play to the end; popular ones (9bZkp7q19f0,
+      kJQP7kiw5Fk, dMH0bHeiRNg) stop after about 30-50 s ("Something
+      went wrong"): googlevideo's SABR answers carry stream protection
+      status 2 (attestation pending) from the first request and status 3
+      (refused) from about 25 s on, then no media. BotGuard (google.com/
+      js/th) runs to the end: its program loads in ~250 ms, the snapshot
+      is made, /youtubei/v1/att/log returns an integrity token and every
+      request from ~7 s carries a 96-byte minted PO token; cold and warm
+      loads alike (not a timing race). The same video in a cold headless
+      Firefox profile plays 70 s with no stream protection events, so the
+      server trusts that client and not this one. Probes BotGuard makes
+      that the engine still lacks (webbrowse --missing): CSS properties
+      as CSSStyleProperties.prototype accessors (they are answered on the
+      wrapper), navigator.userActivation (no user activation tracking),
+      deviceMemory, gpu, keyboard, performance.memory. Implement them as
+      the specs say (not to pass the check); the decision itself is the
+      server's. In the system (2 GB guest) the rest of the watch page
       also stays skeletons while the video plays. Google Fonts serves
       TTF instead of WOFF2 to the engine's user agent (20 MB of YouTube
       Sans per visit)
+- [x] YouTube's uBO scriptlets ran in no page: the page's scriptlet script
+      did not compile, as jsonpath.fn's `JSONPath` class (no constructor
+      of its own) read `function JSONPath() { [native code] }` from
+      Function.prototype.toString when the image was built. A class's
+      default constructor now has the class's source text; a scriptlet
+      script that does not compile is reported
+- [x] window.opener, the bar props (BarProp), screen.availLeft/availTop/
+      left/top; webbrowse --missing and --reads (what a site probes)
 - [x] Media elements play: libwebmedia players (WebM, MP4, Ogg, MP3, FLAC,
       WAV; VP8, VP9, AV1, Opus, Vorbis, FLAC, MP3, PCM) off the page thread,
       frames to the video's box, sound through libaudio with A/V sync on the
@@ -3156,7 +3215,7 @@ Script bindings (`Web.Bindings*`, `Web.Script*`):
 - [ ] getComputedStyle: top/left/right/bottom of positioned boxes are not
       resolved to px
 - [x] filter: drop-shadow()
-- [ ] filter: url() references are not drawn
+- [x] filter: url() references (SVG filter elements of the document)
 - [ ] text-overflow: the start side value, and ellipses in right-to-left
       lines; line clamping over block children (only a clamped box's own
       lines are counted)
@@ -3298,6 +3357,9 @@ See docs/architecture/content-blocking.md.
       switch in Options > Content
 - [x] The grid scrolls when the page used more domains than fit; a zapper
       history (undo)
+- [x] The pop-up's power switch clicks (it was a bare control that never
+      did) and offers uBO's reload button after a change; a trusted tab's
+      frames get no scriptlets or response filters (`TestSiteTurnedOff`)
 - [x] Runtime list fetching and updates through libhttp following
       `! Expires:` (non-redistributable lists only this way), lists added
       by address; a user image recompiled on a thread and given to

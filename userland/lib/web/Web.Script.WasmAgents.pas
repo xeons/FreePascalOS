@@ -222,12 +222,22 @@ begin
   Result := nil;
 end;
 
+{ The context whose agent Context's realm is in: its top-level window's
+  (an isolated world's: its page's, whose heap it shares and which
+  outlives it). }
+function AgentContextOf(Context: TBindingContext): TBindingContext;
+begin
+  if Context.PageWorld <> nil then
+    Context := Context.PageWorld;
+  Result := Context.TopContext;
+end;
+
 function AgentOf(Context: TBindingContext): TWasmAgent;
 var
   Top: TBindingContext;
   Index: Integer;
 begin
-  Top := Context.TopContext;
+  Top := AgentContextOf(Context);
   for Index := 0 to High(Agents) do
     if Agents[Index].FContext = Top then
       Exit(Agents[Index]);
@@ -283,7 +293,7 @@ begin
       Agent.Free;
       Exit;
     end;
-    if Context.TopContext = Agent.FContext then
+    if AgentContextOf(Context) = Agent.FContext then
     begin
       Agent.ForgetRealm(Context.Engine.Realm);
       for Worker := 0 to High(Context.WorkerEngines) do

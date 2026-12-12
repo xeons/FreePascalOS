@@ -87,7 +87,12 @@ const
     'sup { vertical-align: super; }'#10 +
     'sub, sup { line-height: normal; font-size: smaller; }'#10 +
     'ruby { display: ruby; }'#10 +
+    'rb { display: ruby-base; white-space: nowrap; }'#10 +
     'rt { display: ruby-text; }'#10 +
+    'rtc { display: ruby-text-container; }'#10 +
+    'rtc, rt { white-space: nowrap; font-size: 50%; line-height: 1; text-emphasis: none; text-indent: 0; }'#10 +
+    'rtc > rt { font-size: unset; }'#10 +
+    'ruby, rb, rt, rtc { unicode-bidi: isolate; }'#10 +
     ':link { color: #0000EE; }'#10 +
     ':visited { color: #551A8B; }'#10 +
     ':link:active, :visited:active { color: #FF0000; }'#10 +

@@ -27,12 +27,8 @@
 
   They are laid out after their containing block (the padding box of
   the nearest positioned block ancestor, the viewport for fixed boxes)
-  has its size: left, right and width (and top, bottom and height)
-  solve the constraint, an auto side takes the static position (where
-  the box would have been in flow), an auto width or height shrinks to
-  fit or comes from the content, auto margins center a box whose three
-  values are all given. The result is stored relative to the box's
-  layout parent like any other box.
+  has its size, each by Web.Layout.PositionedPlacement, or, when it is
+  anchored (CSS Anchor Positioning 1), by Web.Layout.AnchoredBoxes.
 }
 unit Web.Layout.Positioned;
 
@@ -55,144 +51,30 @@ procedure LayoutPositionedBoxesInRectangle(Reference: TLayoutBox; RectangleX, Re
 implementation
 
 uses
-  Css.PropertyIds, Web.Layout.Values, Web.Layout.Sizing, Web.Layout.Dispatch;
+  Web.Layout.Anchors, Web.Layout.AnchorStyles, Web.Layout.AnchoredBoxes, Web.Layout.PositionedPlacement;
 
 procedure LayoutOne(Container: TLayoutBox; OriginX, OriginY, ContainingWidth, ContainingHeight: Single;
   Box: TLayoutBox; const Input: TLayoutInput);
 var
-  LeftValue, RightValue, TopValue, BottomValue: Single;
-  Width, Available, SpecifiedWidth: Double;
-  HasLeft, HasRight, HasTop, HasBottom, AutoWidth, AutoHeight: Boolean;
-  LayoutParent: TLayoutBox;
-  ParentX, ParentY, StaticX, StaticY, Remaining: Single;
-  ChildInput: TLayoutInput;
-  OwnPositioned: TPositionedList;
-  SavedMargins: TBoxEdges;
-  HasRatio: Boolean;
-  Ratio: Double;
+  Containing: TContainingRectangle;
+  Insets: TPlacedInsets;
 begin
-  LayoutParent := Box.LayoutParent;
-  if (bfFixed in Box.Flags) then
-    Box.OffsetFrom(nil, ParentX, ParentY)
-  else
-    LayoutParent.OffsetFrom(Container, ParentX, ParentY);
-  if bfFixed in Box.Flags then
+  RestoreElementStyle(Box);
+  if UsesAnchorPositioning(Box.Style) then
   begin
-    LayoutParent.OffsetFrom(nil, ParentX, ParentY);
-    StaticX := ParentX + Box.StaticX - OriginX;
-    StaticY := ParentY + Box.StaticY - OriginY;
+    Containing.Container := Container;
+    Containing.OriginX := OriginX;
+    Containing.OriginY := OriginY;
+    Containing.Width := ContainingWidth;
+    Containing.Height := ContainingHeight;
+    LayoutAnchoredBox(Containing, Box, Input);
   end
   else
   begin
-    StaticX := ParentX + Box.StaticX - OriginX;
-    StaticY := ParentY + Box.StaticY - OriginY;
+    Exclude(Box.Flags, bfAnchorHidden);
+    PlaceBox(Container, OriginX, OriginY, ContainingWidth, ContainingHeight, Box, Input, StyleAlignment(Box.Style),
+      Insets);
   end;
-  ResolveBoxEdges(Box, ContainingWidth);
-  HasLeft := TryLength(Box.Style, cpLeft, ContainingWidth, LeftValue);
-  HasRight := TryLength(Box.Style, cpRight, ContainingWidth, RightValue);
-  HasTop := TryLength(Box.Style, cpTop, ContainingHeight, TopValue);
-  HasBottom := TryLength(Box.Style, cpBottom, ContainingHeight, BottomValue);
-  SpecifiedWidth := SpecifiedBorderBoxWidth(Box, ContainingWidth);
-  if SpecifiedWidth < 0 then
-  begin
-    { min-content, max-content or fit-content: in the room the insets
-      leave (all of the containing block's when neither is set). }
-    Available := ContainingWidth;
-    if HasLeft then
-      Available := Available - LeftValue;
-    if HasRight then
-      Available := Available - RightValue;
-    SpecifiedWidth := ContentKeywordWidth(Box, Available - Box.Margin[sideLeft] - Box.Margin[sideRight]);
-  end;
-  AutoWidth := SpecifiedWidth < 0;
-  AutoHeight := SpecifiedBorderBoxHeight(Box, ContainingHeight) < 0;
-  HasRatio := PreferredAspectRatio(Box.Style, Ratio);
-  { The width. }
-  if AutoWidth and HasRatio and not AutoHeight then
-    Width := ClampWidth(Box, WidthFromRatio(Box, SpecifiedBorderBoxHeight(Box, ContainingHeight), Ratio),
-      ContainingWidth)
-  else if AutoWidth then
-  begin
-    if HasLeft and HasRight then
-      Width := ContainingWidth - LeftValue - RightValue - Box.Margin[sideLeft] - Box.Margin[sideRight]
-    else
-    begin
-      if HasLeft then
-        Available := ContainingWidth - LeftValue
-      else if HasRight then
-        Available := ContainingWidth - RightValue
-      else
-        Available := ContainingWidth - StaticX;
-      Width := ShrinkToFitWidth(Box, Available - Box.Margin[sideLeft] - Box.Margin[sideRight]);
-    end;
-    Width := ClampWidth(Box, Width, ContainingWidth);
-  end
-  else
-    Width := ClampWidth(Box, SpecifiedWidth, ContainingWidth);
-  if not HasLeft and not HasRight then
-  begin
-    LeftValue := StaticX;
-    HasLeft := True;
-  end;
-  if HasLeft and HasRight and not AutoWidth then
-  begin
-    Remaining := ContainingWidth - LeftValue - RightValue - Width - Box.Margin[sideLeft] - Box.Margin[sideRight];
-    if IsAutoValue(Box.Style, cpMarginLeft) and IsAutoValue(Box.Style, cpMarginRight) and (Remaining > 0) then
-    begin
-      Box.Margin[sideLeft] := Remaining / 2;
-      Box.Margin[sideRight] := Remaining / 2;
-    end
-    else if IsAutoValue(Box.Style, cpMarginLeft) then
-      Box.Margin[sideLeft] := Remaining;
-  end;
-  if not HasLeft then
-    LeftValue := ContainingWidth - RightValue - Width - Box.Margin[sideLeft] - Box.Margin[sideRight];
-  { Lay out with that width; a height from top and bottom. }
-  ChildInput := MakeChildInput(Input, ContainingWidth, ContainingHeight, wmFixed);
-  ChildInput.FixedWidth := Width;
-  ChildInput.Floats := nil;
-  ChildInput.BfcX := 0;
-  ChildInput.BfcY := 0;
-  OwnPositioned := nil;
-  if AutoHeight and HasTop and HasBottom and not HasRatio then
-    ChildInput.FixedHeight := ContainingHeight - TopValue - BottomValue - Box.Margin[sideTop] -
-      Box.Margin[sideBottom];
-  { Laid out again whenever its containing block is (the static position
-    and the containing block's size come from that layout). Only the box
-    is marked: its ancestors were laid out already, and marking them
-    (MarkNeedsLayout) left the tree dirty after every layout of a page
-    with fixed boxes, laid out after the viewport. }
-  Include(Box.Flags, bfNeedsLayout);
-  SavedMargins := Box.Margin;
-  LayoutBox(Box, ChildInput);
-  { The layout resolved the margins again (auto as 0). }
-  Box.Margin[sideLeft] := SavedMargins[sideLeft];
-  Box.Margin[sideRight] := SavedMargins[sideRight];
-  OwnPositioned.Free;
-  if not HasTop and not HasBottom then
-  begin
-    TopValue := StaticY;
-    HasTop := True;
-  end;
-  if HasTop and HasBottom and not AutoHeight then
-  begin
-    Remaining := ContainingHeight - TopValue - BottomValue - Box.Height - Box.Margin[sideTop] -
-      Box.Margin[sideBottom];
-    if IsAutoValue(Box.Style, cpMarginTop) and IsAutoValue(Box.Style, cpMarginBottom) and (Remaining > 0) then
-    begin
-      Box.Margin[sideTop] := Remaining / 2;
-      Box.Margin[sideBottom] := Remaining / 2;
-    end;
-  end;
-  if not HasTop then
-    TopValue := ContainingHeight - BottomValue - Box.Height - Box.Margin[sideTop] - Box.Margin[sideBottom];
-  { Relative to the layout parent. }
-  if bfFixed in Box.Flags then
-    LayoutParent.OffsetFrom(nil, ParentX, ParentY)
-  else
-    LayoutParent.OffsetFrom(Container, ParentX, ParentY);
-  Box.X := OriginX + LeftValue + Box.Margin[sideLeft] - ParentX;
-  Box.Y := OriginY + TopValue + Box.Margin[sideTop] - ParentY;
 end;
 
 procedure LayoutPositionedBoxesInRectangle(Reference: TLayoutBox; RectangleX, RectangleY, RectangleWidth,

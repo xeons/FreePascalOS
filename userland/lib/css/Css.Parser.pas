@@ -808,6 +808,21 @@ begin
   end;
 end;
 
+{ @position-try <dashed-ident> { declarations } }
+function ParsePositionTry(Prelude, Block: TCssTokenCursor): TCssPositionTryRule;
+var
+  Token: PCssToken;
+begin
+  Result := nil;
+  Token := Prelude.NextNonWhitespace;
+  if (Token^.Kind <> tkIdent) or (Copy(Token^.Text, 1, 2) <> '--') or not Prelude.AtEndIgnoringWhitespace then
+    Exit;
+  Result := TCssPositionTryRule.Create(rkPositionTry);
+  Result.Name := Token^.Text;
+  Result.Declarations := TCssDeclarationBlock.Create;
+  ParseDeclarationsInto(Block, Result.Declarations);
+end;
+
 function ParsePage(var Parser: TSheetParser; Prelude, Block: TCssTokenCursor): TCssPageRule;
 var
   Scan: TCssTokenCursor;
@@ -1099,6 +1114,8 @@ begin
     Rule := ParseFontFace(Parser, Block)
   else if HasBlock and not Nested and ((Name = 'keyframes') or (Name = '-webkit-keyframes')) then
     Rule := ParseKeyframes(Parser, Prelude, Block)
+  else if HasBlock and not Nested and (Name = 'position-try') then
+    Rule := ParsePositionTry(Prelude, Block)
   else if HasBlock and not Nested and (Name = 'page') then
     Rule := ParsePage(Parser, Prelude, Block)
   else if HasBlock and not Nested and (Name = 'property') then

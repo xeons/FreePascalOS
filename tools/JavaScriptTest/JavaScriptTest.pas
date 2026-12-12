@@ -45,11 +45,13 @@ uses
   Js.Runtime,
   Js.Objects,
   Js.Functions,
+  Js.Strings,
   Js.Operations,
   Js.Interpreter,
   Js.ArrayBuffers,
   Js.Modules,
   Js.Promises,
+  Js.PreparedScripts,
   Js.Engine;
 
 { The counting memory manager }
@@ -255,7 +257,91 @@ begin
   Result := True;
 end;
 
-procedure RunScript(const Path: string);
+{ The script's code as the code cache keeps it: run once (so the
+  functions it calls are compiled) and written out; nil when it does not
+  compile or cannot be written. }
+function CachedCodeOf(const Source, FileName: string): TBytes;
+var
+  Engine: TJsEngine;
+  Prepared: TJsPreparedScript;
+  Count: Integer;
+begin
+  Result := nil;
+  Engine := TJsEngine.Create;
+  Prepared := TJsPreparedScript.Create(Source);
+  try
+    Engine.Realm.ConsoleWriter := nil;
+    Prepared.KeepCode := True;
+    Prepared.Prepare;
+    try
+      Engine.EvaluatePrepared(Prepared, FileName);
+      Engine.RunJobs;
+    except
+      on EJsError do;
+    end;
+    if Prepared.KeptCode >= 0 then
+      Engine.SerializeKeptScript(Prepared.KeptCode, Result, Count);
+  finally
+    Prepared.Free;
+    Engine.Free;
+  end;
+end;
+
+{ Bytes of the code cache that are cut short or of another build are
+  refused: the script is parsed again and runs as usual. }
+procedure TestCodeCacheRefusals;
+const
+  Text = 'function twice(x) { return x * 2 } var later = function () { return "lazy" }; twice(21)';
+var
+  Engine: TJsEngine;
+  Prepared: TJsPreparedScript;
+  Bytes, Cut: TBytes;
+  Value: TJsValue;
+begin
+  Bytes := CachedCodeOf(Text, 'refusals.js');
+  Check(Length(Bytes) > 0, 'code cache: a script is written');
+  Cut := Copy(Bytes, 0, Length(Bytes) - 3);
+  Engine := TJsEngine.Create;
+  Prepared := TJsPreparedScript.Create(Text);
+  try
+    Prepared.CachedCode := Cut;
+    Prepared.Prepare;
+    Value := Engine.EvaluatePrepared(Prepared, 'refusals.js');
+    Check(not Prepared.UsedCache and (Engine.ToText(Value) = '42'), 'code cache: cut bytes are refused');
+  finally
+    Prepared.Free;
+    Engine.Free;
+  end;
+  Cut := Copy(Bytes);
+  Cut[12] := Cut[12] xor 1;
+  Engine := TJsEngine.Create;
+  Prepared := TJsPreparedScript.Create(Text);
+  try
+    Prepared.CachedCode := Cut;
+    Prepared.Prepare;
+    Value := Engine.EvaluatePrepared(Prepared, 'refusals.js');
+    Check(not Prepared.UsedCache and (Engine.ToText(Value) = '42'), 'code cache: another build''s bytes are refused');
+  finally
+    Prepared.Free;
+    Engine.Free;
+  end;
+  Engine := TJsEngine.Create;
+  Prepared := TJsPreparedScript.Create(Text);
+  try
+    Prepared.CachedCode := Bytes;
+    Prepared.Prepare;
+    Value := Engine.EvaluatePrepared(Prepared, 'refusals.js');
+    Check(Prepared.UsedCache and (Engine.ToText(Value) = '42') and
+      (Engine.ToText(Engine.Evaluate('later()')) = 'lazy'),
+      'code cache: a function left lazy compiles from the cached stub');
+  finally
+    Prepared.Free;
+    Engine.Free;
+  end;
+end;
+
+{ Cached: the script runs from the bytes of the code cache instead. }
+procedure RunScript(const Path: string; Cached: Boolean = False);
 var
   Engine: TJsEngine;
   Capture: TCapture;
@@ -264,8 +350,25 @@ var
   Index: Integer;
   Same: Boolean;
   Options: TJsEngineOptions;
+  Prepared: TJsPreparedScript;
+  Bytes: TBytes;
+  CheckName: string;
 begin
   Source := ReadText(Path);
+  CheckName := ExtractFileName(Path);
+  Prepared := nil;
+  if Cached then
+  begin
+    if ExtractFileExt(Path) = '.mjs' then
+      Exit;
+    Bytes := CachedCodeOf(Source, ExtractFileName(Path));
+    if Bytes = nil then
+      Exit;
+    CheckName := CheckName + ' (code cache)';
+    Prepared := TJsPreparedScript.Create(Source);
+    Prepared.CachedCode := Bytes;
+    Prepared.Prepare;
+  end;
   Expected := TStringList.Create;
   Capture := TCapture.Create;
   { JS_GC_STRESS: collect every few kilobytes, to shake out roots the
@@ -277,7 +380,7 @@ begin
   try
     if not ExpectedOf(Source, Expected) then
     begin
-      Check(False, ExtractFileName(Path) + ' (no expected block)');
+      Check(False, CheckName + ' (no expected block)');
       Exit;
     end;
     Engine.Realm.ConsoleWriter := @Capture.Write;
@@ -287,6 +390,11 @@ begin
     try
       if ExtractFileExt(Path) = '.mjs' then
         Engine.EvaluateModule(Source, Path)
+      else if Prepared <> nil then
+      begin
+        Engine.EvaluatePrepared(Prepared, ExtractFileName(Path));
+        Check(Prepared.UsedCache, CheckName + ' read its cached code');
+      end
       else
         Engine.Evaluate(Source, ExtractFileName(Path));
       Engine.RunJobs;
@@ -309,7 +417,7 @@ begin
           Same := False;
           Break;
         end;
-    Check(Same, ExtractFileName(Path));
+    Check(Same, CheckName);
     if not Same then
     begin
       for Index := 0 to Expected.Count - 1 do
@@ -329,6 +437,7 @@ begin
     Engine.Free;
     Capture.Free;
     Expected.Free;
+    Prepared.Free;
   end;
 end;
 
@@ -395,6 +504,68 @@ type
     { An object with a "code" string property stands for that code. }
     function CodeOf(Realm: TJsRealm; Value: TJsValue): TJsValue;
   end;
+
+  { The realm's debugging observers: what they were told, as text. }
+  TLookupWatcher = class
+  public
+    Missing, Read, Errors: string;
+    procedure PropertyMissing(Realm: TJsRealm; Holder: TJsObject; Key: TJsValue);
+    procedure PropertyRead(Realm: TJsRealm; Holder: TJsObject; Key: TJsValue);
+    procedure EngineErrorThrown(Realm: TJsRealm; Kind: TJsErrorKind; const Message: string);
+  end;
+
+function KeyText(Realm: TJsRealm; Key: TJsValue): string;
+begin
+  if JsIsString(Key) then
+    Result := StringToUtf8(Realm.Heap, JsAsString(Key))
+  else
+    Result := '?';
+end;
+
+procedure TLookupWatcher.PropertyMissing(Realm: TJsRealm; Holder: TJsObject; Key: TJsValue);
+begin
+  Missing := Missing + KeyText(Realm, Key) + ';';
+end;
+
+procedure TLookupWatcher.PropertyRead(Realm: TJsRealm; Holder: TJsObject; Key: TJsValue);
+begin
+  Read := Read + KeyText(Realm, Key) + ';';
+end;
+
+procedure TLookupWatcher.EngineErrorThrown(Realm: TJsRealm; Kind: TJsErrorKind; const Message: string);
+begin
+  if Kind = ekType then
+    Errors := Errors + 'TypeError;';
+end;
+
+{ Missing lookups ([[Get]] and `in`), reads and the engine's own errors
+  reach the realm's observers; a script's throw is not the engine's. }
+procedure TestLookupObservers;
+var
+  Engine: TJsEngine;
+  Watcher: TLookupWatcher;
+begin
+  Engine := TJsEngine.Create;
+  Watcher := TLookupWatcher.Create;
+  try
+    Engine.Evaluate('var probe = { here: 1 };');
+    Engine.Realm.MissingPropertyObserver := @Watcher.PropertyMissing;
+    Engine.Realm.PropertyReadObserver := @Watcher.PropertyRead;
+    Engine.Realm.EngineErrorObserver := @Watcher.EngineErrorThrown;
+    Engine.Evaluate('probe["not" + "Here"]; "alsoNot" in probe; probe["he" + "re"];' +
+      'try { null.x; } catch (e) {} try { throw new TypeError("own"); } catch (e) {}');
+    Engine.Realm.MissingPropertyObserver := nil;
+    Engine.Realm.PropertyReadObserver := nil;
+    Engine.Realm.EngineErrorObserver := nil;
+    Check((Pos('notHere;', Watcher.Missing) > 0) and (Pos('alsoNot;', Watcher.Missing) > 0) and
+      (Pos('here;', Watcher.Missing) = 0), 'api: missing property observer');
+    Check(Pos('here;', Watcher.Read) > 0, 'api: property read observer');
+    Check(Watcher.Errors = 'TypeError;', 'api: engine error observer (not a script''s throw)');
+  finally
+    Watcher.Free;
+    Engine.Free;
+  end;
+end;
 
 function TCompileGate.Allowed(Realm: TJsRealm; const Source: UnicodeString; Kind: TJsCompileKind;
   Trusted: Boolean): Boolean;
@@ -951,7 +1122,11 @@ begin
     Files.Sort;
     for Index := 0 to Files.Count - 1 do
       RunScript(Files[Index]);
+    for Index := 0 to Files.Count - 1 do
+      RunScript(Files[Index], True);
+    TestCodeCacheRefusals;
     TestEmbedding;
+    TestLookupObservers;
     TestPascalExceptions;
     TestBinaryData;
     TestModuleLoading;

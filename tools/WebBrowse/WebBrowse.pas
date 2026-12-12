@@ -49,6 +49,11 @@
     --every-frame  lay out at every frame as soon as anything is due (no
                    render-blocking style sheets, no parser batches)
     -e JS          evaluate JS once the page is quiet; print the result
+    --missing FILE what page scripts looked for on platform objects (the
+                   window, wrappers, interface prototypes) and did not
+                   find, with counts (features a site probes and lacks),
+                   and the errors the engine threw
+    --reads FILE   every property page scripts read on platform objects
     --preload FILE run this script in every document (frames too) before
                    the page's own scripts (watching a site from inside)
     --do STEP      then what a user does, each step once the page is quiet
@@ -74,9 +79,16 @@
                    (:hover on the chain under it) and time each move
     --profile      sample the page thread every millisecond; print the
                    functions it spent its time in
+    --profile-stacks FILE  with --profile: every sample's time and
+                   functions, one line each (for windows and call trees)
+    --script-cache DIR  keep big scripts' compiled code in DIR and use
+                   it on later runs (the code cache; Web.Script.CodeCache)
     --heap-profile where the page thread's memory still in use at the
                    end was allocated (sampled)
     -v             progress on standard error
+
+  A Pascal exception the script engine turns into an InternalError (an
+  engine bug) prints its back trace on standard error (the first five).
 
   Exit status: 0 loaded, 1 navigation failed, 2 timed out, 3 hung
   (the watchdog gave up).
@@ -89,19 +101,42 @@ program WebBrowse;
 uses
   cthreads,
   SysUtils,
+  Js.Runtime,
   Web.Bindings.Context,
   Web.MemoryPressure,
   Web.Script.Watchdog,
+  Web.Script.CodeCache,
   WebView.ContentBlocking,
   WebView.ContentBlocking.Pages,
   WebBrowse.HostNetwork,
   WebBrowse.Preload,
+  WebBrowse.MissingProperties,
+  WebBrowse.Sampler,
   WebBrowse.Session;
 
 var
   Options: TBrowseOptions;
   Index: Integer;
   Argument: string;
+  ScriptFaultsReported: Integer = 0;
+  BrowseResult: Integer;
+
+{ A Pascal exception the script engine turned into an InternalError is
+  an engine bug: its back trace on standard error (the first few). }
+procedure ReportScriptFault(Fault: Exception);
+var
+  Frame: Integer;
+  Frames: PCodePointer;
+begin
+  Inc(ScriptFaultsReported);
+  if ScriptFaultsReported > 5 then
+    Exit;
+  WriteLn(StdErr, 'webbrowse: a Pascal exception under a script: ', Fault.ClassName, ': ', Fault.Message);
+  WriteLn(StdErr, BackTraceStrFunc(ExceptAddr));
+  Frames := ExceptFrames;
+  for Frame := 0 to ExceptFrameCount - 1 do
+    WriteLn(StdErr, BackTraceStrFunc(Frames[Frame]));
+end;
 
 procedure Usage(const Problem: string = '');
 begin
@@ -124,6 +159,7 @@ begin
 end;
 
 begin
+  PascalExceptionReporter := @ReportScriptFault;
   Options := DefaultBrowseOptions;
   Index := 1;
   while Index <= ParamCount do
@@ -204,6 +240,10 @@ begin
     end
     else if Argument = '--trust-ca' then
       TrustCertificateFile(NextArgument)
+    else if Argument = '--missing' then
+      InstallMissingPropertyLog(NextArgument)
+    else if Argument = '--reads' then
+      InstallPropertyReadLog(NextArgument)
     else if Argument = '--preload' then
       InstallPreloadScript(NextArgument)
     else if Argument = '--do' then
@@ -221,6 +261,13 @@ begin
       Options.HoverMoves := StrToIntDef(NextArgument, 0)
     else if Argument = '--profile' then
       Options.Profile := True
+    else if Argument = '--profile-stacks' then
+    begin
+      Options.Profile := True;
+      ProfileStacksFile := NextArgument;
+    end
+    else if Argument = '--script-cache' then
+      ScriptCodeStore := TFolderScriptCodeStore.Create(NextArgument)
     else if Argument = '--heap-profile' then
       Options.HeapProfile := True
     else if Argument = '-v' then
@@ -239,5 +286,8 @@ begin
     the collector does not see). }
   if GetEnvironmentVariable('JS_GC_STRESS') <> '' then
     ContextHeapThreshold := 16 * 1024;
-  Halt(RunBrowse(Options));
+  BrowseResult := RunBrowse(Options);
+  WriteMissingPropertyLog;
+  FreeAndNil(ScriptCodeStore);
+  Halt(BrowseResult);
 end.

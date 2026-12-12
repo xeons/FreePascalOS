@@ -33,7 +33,7 @@
   functions of section 13.2, on unpremultiplied sRGB values.
   drop-shadow() is the group's alpha in the shadow's colour (currentcolor
   when none is given), blurred, moved by the offsets and drawn under the
-  group. url() references are not drawn (the function is skipped).
+  group. url() draws the SVG filter it names (Svg.FilterGraphs).
 }
 unit Web.Paint.Filters;
 
@@ -43,11 +43,11 @@ unit Web.Paint.Filters;
 interface
 
 uses
-  Css.ComputedStyle, Drawing.Surfaces;
+  Css.ComputedStyle, Drawing.Surfaces, Svg.FilterGraphs;
 
 type
   TFilterOperationKind = (foBlur, foBrightness, foContrast, foGrayscale, foHueRotate, foInvert, foOpacity,
-    foSaturate, foSepia, foDropShadow);
+    foSaturate, foSepia, foDropShadow, foReference);
 
   TFilterOperation = record
     Kind: TFilterOperationKind;
@@ -58,6 +58,13 @@ type
     { drop-shadow: the offsets (CSS pixels) and the colour (ARGB). }
     OffsetX, OffsetY: Single;
     Color: LongWord;
+    { drop-shadow's colour is currentcolor. }
+    CurrentColor: Boolean;
+    { url(): the reference, and the filter graph it names for the box
+      (Web.Paint.FilterReferences sets it when the list is built; Amount
+      is then how far its region reaches beyond the box, CSS px). }
+    Reference: string;
+    Graph: TFilterGraph;
   end;
 
   TFilterOperations = array of TFilterOperation;
@@ -68,13 +75,16 @@ function FilterOperationsOf(Style: TCssComputedStyle): TFilterOperations;
   behind the box, filtered, under its background. }
 function BackdropFilterOperationsOf(Style: TCssComputedStyle): TFilterOperations;
 { Surface (unpremultiplied colours, Stride = Width) filtered in place;
-  Scale is device pixels per CSS pixel. }
-procedure ApplyFilterOperations(var Surface: TSurface; const Operations: TFilterOperations; Scale: Double);
+  Scale is device pixels per CSS pixel, the box's border box origin at
+  BoxLeft, BoxTop in the surface (for url() filters). }
+procedure ApplyFilterOperations(var Surface: TSurface; const Operations: TFilterOperations; Scale: Double;
+  BoxLeft: Double = 0; BoxTop: Double = 0);
 
 implementation
 
 uses
-  Math, SysUtils, Css.ComputedValues, Css.PropertyIds, Css.Values, Css.Units, Css.Colors, Css.ColorParser, Drawing.Colors,
+  Math, SysUtils, Css.Keywords, Css.ComputedValues, Css.PropertyIds, Css.Values, Css.Units, Css.Colors,
+  Css.ColorParser, Drawing.Colors,
   Drawing.Blurring;
 
 type
@@ -134,7 +144,10 @@ var
         Inc(Lengths);
       end
       else if ResolveColor(Argument, Style.Color, False, Color) then
+      begin
         Result.Color := CssColorToArgb(Color);
+        Result.CurrentColor := (Argument.Kind = vkKeyword) and (Argument.Keyword = kwCurrentcolor);
+      end;
     end;
   end;
 
@@ -142,6 +155,7 @@ begin
   Result := Default(TFilterOperation);
   Result.Kind := foDropShadow;
   Result.Color := CssColorToArgb(Style.Color);
+  Result.CurrentColor := True;
   Lengths := 0;
   TakeParts(Item);
 end;
@@ -183,6 +197,15 @@ begin
       Item := List.Items[Index]
     else
       Item := List;
+    if (Item.Kind = vkUrl) and (Id = cpFilter) then
+    begin
+      Operation := Default(TFilterOperation);
+      Operation.Kind := foReference;
+      Operation.Reference := Item.Text;
+      SetLength(Result, Length(Result) + 1);
+      Result[High(Result)] := Operation;
+      Continue;
+    end;
     if Item.Kind <> vkFunction then
       Continue;
     Name := LowerCase(Item.Text);
@@ -403,7 +426,8 @@ begin
   end;
 end;
 
-procedure ApplyFilterOperations(var Surface: TSurface; const Operations: TFilterOperations; Scale: Double);
+procedure ApplyFilterOperations(var Surface: TSurface; const Operations: TFilterOperations; Scale: Double;
+  BoxLeft: Double; BoxTop: Double);
 var
   Index: Integer;
 begin
@@ -417,6 +441,8 @@ begin
     end
     else if Operations[Index].Kind = foDropShadow then
       ApplyDropShadow(Surface, Operations[Index], Scale)
+    else if Operations[Index].Kind = foReference then
+      ApplyFilterGraph(Surface, Operations[Index].Graph, BoxLeft, BoxTop, Scale)
     else
       ApplyColorOperation(Surface, Operations[Index]);
 end;

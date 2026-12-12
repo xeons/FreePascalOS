@@ -125,8 +125,10 @@ type
     DeviceTransform: TAffineTransform;
     { A mask layer's group: how it combines with the layers below. }
     Composite: TMaskComposite;
-    { A filter's group: its operations (Filters of the list), else -1. }
+    { A filter's group: its operations (Filters of the list), else -1,
+      and where the box's border box starts in its surface. }
     Filter: Integer;
+    FilterBoxLeft, FilterBoxTop: Double;
   end;
   PGroup = ^TGroup;
 
@@ -1380,23 +1382,38 @@ var
   Bounds, Content: TRectangle;
   Operations: TFilterOperations;
   Index, Margin: LongInt;
+  HasReference: Boolean;
 begin
   Group := NewGroup(Raster);
   Group^.Filter := Item.Index;
   Operations := Raster.List.Filters[Item.Index];
   Margin := 0;
+  HasReference := False;
   for Index := 0 to High(Operations) do
     if Operations[Index].Kind = foBlur then
-      Inc(Margin, BlurMargin(Operations[Index].Amount * Raster.View.Scale));
+      Inc(Margin, BlurMargin(Operations[Index].Amount * Raster.View.Scale))
+    else if Operations[Index].Kind = foReference then
+    begin
+      Inc(Margin, Ceil(Operations[Index].Amount * Raster.View.Scale) + 2);
+      HasReference := True;
+    end;
   Bounds := RegionBounds(Raster.Canvas.Clip);
   if RectangleIsEmpty(Bounds) then
     Exit;
   Bounds := InflateRectangle(Bounds, Margin);
-  if GroupContentBounds(Raster, PushIndex, Content) and
-     not IntersectRectangles(Bounds, InflateRectangle(Content, Margin), Bounds) then
-    Bounds := MakeRectangle(Bounds.Left, Bounds.Top, 1, 1);
+  if GroupContentBounds(Raster, PushIndex, Content) then
+  begin
+    { An SVG filter draws over its region whatever the content (a flood
+      fills it). }
+    if HasReference then
+      Content := BoundingRectangle(Content, DeviceRectangle(Raster, Item.X, Item.Y, Item.Width, Item.Height));
+    if not IntersectRectangles(Bounds, InflateRectangle(Content, Margin), Bounds) then
+      Bounds := MakeRectangle(Bounds.Left, Bounds.Top, 1, 1);
+  end;
   Group^.Left := Bounds.Left;
   Group^.Top := Bounds.Top;
+  Group^.FilterBoxLeft := DeviceX(Raster, Item.X) - Bounds.Left;
+  Group^.FilterBoxTop := DeviceY(Raster, Item.Y) - Bounds.Top;
   if (RectangleWidth(Bounds) > MaximumFilterSide) or (RectangleHeight(Bounds) > MaximumFilterSide) or
      not TakePooledSurface(Group^.Surface, RectangleWidth(Bounds), RectangleHeight(Bounds)) then
   begin
@@ -1452,7 +1469,8 @@ var
 begin
   if not LeaveGroup(Raster, Group) then
     Exit;
-  ApplyFilterOperations(Group^.Surface, Raster.List.Filters[Group^.Filter], Raster.View.Scale);
+  ApplyFilterOperations(Group^.Surface, Raster.List.Filters[Group^.Filter], Raster.View.Scale, Group^.FilterBoxLeft,
+    Group^.FilterBoxTop);
   DrawSurface(Raster.Canvas, Group^.Surface, MakeRectangle(0, 0, Group^.Surface.Width, Group^.Surface.Height),
     Group^.Left, Group^.Top, True, 255);
   ReturnPooledSurface(Group^.Surface);

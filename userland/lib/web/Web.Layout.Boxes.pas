@@ -148,7 +148,15 @@ type
     { Neither it nor a box below it has generated text or touches a
       counter (Web.Layout.Counters passes it by); forgotten when the box
       or something below it changes. }
-    bfCounterFree);
+    bfCounterFree,
+    { position-visibility hides it (CSS Anchor Positioning 1, 4.5): it
+      and its subtree are neither painted nor hit. }
+    bfAnchorHidden,
+    { A ruby container (CSS Ruby 1): an atomic inline whose children are
+      its bases and annotations (Web.Layout.Ruby). }
+    bfRuby,
+    { A ruby annotation (rt, rtc) inside a ruby container. }
+    bfRubyText);
   TBoxFlags = set of TBoxFlag;
 
   TLayoutBox = class;
@@ -302,6 +310,14 @@ type
       takes from it). }
     PaintStamp, SubtreePaintStamp: LongWord;
     PaintRanges: array of TBoxPaintRange;
+    { An anchored box (CSS Anchor Positioning): while Style is one the
+      layout derived from the element's (its anchor functions resolved,
+      a position-try fallback applied), the element's style and the
+      derived one's serial; AnchorState keeps what the layout found
+      about it from layout to layout (Web.Layout.AnchoredBoxes). }
+    AnchorBase: TCssComputedStyle;
+    AnchorDerivedSerial: LongWord;
+    AnchorState: TObject;
     constructor Create(AKind: TBoxKind; ANode: TNode; AStyle: TCssComputedStyle);
     destructor Destroy; override;
     procedure AppendChild(Child: TLayoutBox);
@@ -316,6 +332,9 @@ type
     function IsPositioned: Boolean; inline;
     function IsBlockContainer: Boolean; inline;
     function IsAtomicInline: Boolean; inline;
+    { A ruby container or one of its bases and annotations: inline boxes
+      to CSS, so transforms do not apply. }
+    function IsRubyPart: Boolean;
     { Content box geometry. }
     function ContentLeft: Single; inline;
     function ContentTop: Single; inline;
@@ -474,6 +493,8 @@ begin
   end;
   Inline.Free;
   Style.Release;
+  AnchorBase.Release;
+  AnchorState.Free;
   Dec(LiveBoxCount);
   inherited Destroy;
 end;
@@ -680,6 +701,11 @@ end;
 function TLayoutBox.IsAtomicInline: Boolean;
 begin
   Result := (bfInlineLevel in Flags) and not (Kind in [bkInline, bkText, bkLineBreak]);
+end;
+
+function TLayoutBox.IsRubyPart: Boolean;
+begin
+  Result := ([bfRuby, bfRubyText] * Flags <> []) or ((Parent <> nil) and (bfRuby in Parent.Flags));
 end;
 
 function TLayoutBox.ContentLeft: Single;

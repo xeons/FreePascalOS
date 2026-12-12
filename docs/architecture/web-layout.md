@@ -449,6 +449,60 @@ read, so each must cost what the change touched, not the page:
   the blocks it holds; such a block and its children move with the
   inline's relative offset, and getClientRects gives them as the
   inline's parts (empty parts left out of the bounds).
+  The placement itself is `Web.Layout.PositionedPlacement`: with both
+  insets set and no auto margins, justify-self and align-self place the
+  box inside the inset-modified containing block (an overflowing box is
+  kept inside it, as CSS Box Alignment's safe default does).
+- Anchor positioning (CSS Anchor Positioning 1):
+  - anchor() and anchor-size() are calc nodes (`Css.Calc`), allowed
+    only in the insets (both) and in sizes and margins (anchor-size).
+    Layout resolves them through a resolver callback; an anchor that is
+    missing or not acceptable makes the fallback apply, or the property
+    its initial value.
+  - `Web.Layout.Anchors` finds the anchor: the last box with the
+    anchor-name in tree order that is inside the containing block, not
+    the positioned box or inside it, and laid out before it (its outermost
+    absolute ancestor comes earlier). Rectangles are relative to the
+    containing block, with relative offsets and scrolling applied.
+  - `Web.Layout.AnchorStyles` derives a used style from the element's
+    (`TCssComputedStyle.Derive`): anchor functions become lengths, a
+    position-area turns auto insets into 0 and aligns towards the anchor,
+    try tactics flip the insets, margins, sizes, alignment and anchor
+    sides. The element's own style is put back before each layout.
+  - `Web.Layout.AnchoredBoxes` lays out the options: the base style, then
+    each position-try-fallbacks entry (a position-area, or an
+    @position-try block re-cascaded onto the element as the last author
+    declarations, plus tactics). The first that fits in the containing
+    block is used (with position-try-order, the fitting one with the most
+    room); none fitting keeps the base. position-visibility hides the box
+    (`bfAnchorHidden`) when it overflows (no-overflow) or its anchor is
+    clipped out (anchors-visible).
+  - Not done: scroll-following of anchors in scrollers, implicit anchors
+    (popovers, pseudo-elements), anchor-scope, vertical writing modes
+    for position-area and the logical sides, and the CSSOM
+    CSSPositionTryRule.
+- Ruby (`Web.Layout.Ruby`, CSS Ruby 1): a ruby container is an atomic
+  inline (`bfRuby`) whose children the tree builder makes blocks: its
+  rb and rt (rtc) children, and each run of other content in an
+  anonymous base (white space between them goes; an annotation outside
+  a ruby gets an anonymous one; an empty ruby stays an empty inline).
+  Bases pair with annotations by segment and make columns as wide as
+  the wider, both centred. A base or annotation of one line is trimmed
+  to its content area, as the ruby container itself is: the annotation's
+  line box sits on the bases' em box (over, or under by the container's
+  ruby-position), and what reaches beyond the bases' half-leading is
+  added to the container as margins, so the line grows only by that
+  (Firefox's line heights). Transforms do not apply to ruby parts. Not
+  done: ruby-align (always centred), line breaks inside a ruby, spans
+  of one annotation over several bases, inlinizing blocks in ruby.
+- Emphasis marks (`Web.Text.Emphasis`, CSS Text Decoration 3): the
+  mark of text-emphasis-style (shapes filled or open, or a string's
+  first character) in half the font size, its em box on the text's em
+  box, over or under (auto is under for Chinese); none on spaces,
+  controls, unassigned code points and punctuation. An inline box with
+  marks gets the leading they need on their side (`AddEmphasisLeading`
+  in `Web.Layout.Inline`); `Web.Paint.Builder` draws them centred over
+  each character. Vertical writing modes are not done.
 - Replaced elements (`Web.Layout.Replaced`): intrinsic sizes from the
   image (or 300x150, or the controls' font-based sizes), the ratio kept
   when one side or a min/max applies; object-fit and object-position

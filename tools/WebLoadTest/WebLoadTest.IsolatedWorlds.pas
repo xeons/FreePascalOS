@@ -23,7 +23,11 @@
   same DOM changes; a listener added from the world is called for the
   page's events with an event object of its own; a timer of the world
   fires; collecting garbage keeps it all working; the world goes with
-  its page.
+  its page. A frame's world with listeners on the frame's window and a
+  timer outlives the frame's document (the frame navigates): it shares
+  the frame's new window, not the freed one, and is closed, so the
+  collector marks nothing freed (a YouTube page with the content
+  blocker's scriptlets crashed this way).
 }
 unit WebLoadTest.IsolatedWorlds;
 
@@ -44,6 +48,7 @@ uses
   Web.Loading.Contexts,
   Web.Loading.ResourceSink,
   Web.Navigation.Navigables,
+  Web.Bindings.Context,
   Web.Script.Context,
   Web.Script.PageScripting,
   Web.Script.IsolatedWorlds,
@@ -65,12 +70,22 @@ const
     'setTimeout(function () { x.setAttribute("data-timer", "fired"); }, 0);' +
     'x.setAttribute("data-seen", seen.join(","));';
 
+  FramePageHtml = '<!DOCTYPE html><title>Framed</title><iframe src="frame-one.html"></iframe>';
+  FrameOneHtml = '<!DOCTYPE html><title>One</title><p>one</p>';
+  FrameTwoHtml = '<!DOCTYPE html><title>Two</title><p id="two">two</p>';
+  FrameWorldScript =
+    'window.addEventListener("message", function () {});' +
+    'window.addEventListener("resize", function () {}, true);' +
+    'setTimeout(function () {}, 100000);';
+
 type
   TIsolatedConditions = class
   public
     Navigable: TNavigable;
     function Loaded: Boolean;
     function TimerFired: Boolean;
+    function FrameLoaded: Boolean;
+    function FrameNavigated: Boolean;
   end;
 
 function TIsolatedConditions.Loaded: Boolean;
@@ -83,6 +98,36 @@ function TIsolatedConditions.TimerFired: Boolean;
 begin
   Result := (Navigable.ActiveDocument <> nil) and
     (Navigable.ActiveDocument.GetElementById('x').GetAttribute('data-timer') = 'fired');
+end;
+
+function FrameDocumentHas(Navigable: TNavigable; const Text: string): Boolean;
+var
+  Page: TScriptContext;
+  Value: TJsValue;
+  ErrorText: string;
+begin
+  Result := False;
+  if (Navigable.ActiveDocument = nil) or (Navigable.State <> LoadingComplete) then
+    Exit;
+  Page := nil;
+  if Navigable.Executor is TPageScriptExecutor then
+    Page := TPageScriptExecutor(Navigable.Executor).ContextOf(Navigable.ActiveDocument);
+  if Page = nil then
+    Exit;
+  if Page.Engine.TryEvaluate('var f = document.querySelector("iframe"); ' +
+    'f && f.contentDocument && f.contentDocument.readyState === "complete" ? f.contentDocument.title : ""',
+    'test', Value, ErrorText) then
+    Result := Page.Engine.ToText(Value) = Text;
+end;
+
+function TIsolatedConditions.FrameLoaded: Boolean;
+begin
+  Result := FrameDocumentHas(Navigable, 'One');
+end;
+
+function TIsolatedConditions.FrameNavigated: Boolean;
+begin
+  Result := FrameDocumentHas(Navigable, 'Two');
 end;
 
 function PageText(Context: TScriptContext; const Code: string): string;
@@ -151,9 +196,61 @@ begin
   end;
 end;
 
+procedure CheckFrameWorldOutlivesDocument;
+var
+  Environment: TTestEnvironment;
+  Conditions: TIsolatedConditions;
+  Sink: TNullResourceSink;
+  Navigable: TNavigable;
+  Executor: TPageScriptExecutor;
+  Page: TScriptContext;
+  Frame: TBindingContext;
+  ErrorText: string;
+begin
+  Environment := TTestEnvironment.Create;
+  Conditions := TIsolatedConditions.Create;
+  Sink := TNullResourceSink.Create;
+  Navigable := TNavigable.Create(Environment.Fetcher, Sink, DefaultLoadingSettings);
+  Executor := TPageScriptExecutor.Create(Navigable);
+  Navigable.Executor := Executor;
+  Conditions.Navigable := Navigable;
+  try
+    Environment.Site.AddRoute('i.test/framed.html', 200, 'Content-Type: text/html', FramePageHtml);
+    Environment.Site.AddRoute('i.test/frame-one.html', 200, 'Content-Type: text/html', FrameOneHtml);
+    Environment.Site.AddRoute('i.test/frame-two.html', 200, 'Content-Type: text/html', FrameTwoHtml);
+    Navigable.NavigateTo('https://i.test/framed.html');
+    Check(Environment.RunUntil(@Conditions.FrameLoaded), 'frame world: the page and its frame loaded');
+    if Navigable.ActiveDocument = nil then
+      Exit;
+    Page := Executor.ContextOf(Navigable.ActiveDocument);
+    Frame := Page.FrameAt(0);
+    Check(Frame <> nil, 'frame world: the frame has a context');
+    if Frame = nil then
+      Exit;
+    Check(RunInIsolatedWorld(Frame, FrameWorldScript, 'world', ErrorText), 'frame world: its script ran (' +
+      ErrorText + ')');
+    PageText(Page, 'document.querySelector("iframe").src = "frame-two.html"; ""');
+    Check(Environment.RunUntil(@Conditions.FrameNavigated), 'frame world: the frame navigated');
+    { The old document's window is gone: marking its listeners faulted. }
+    Page.Engine.CollectGarbage;
+    Check(PageText(Page, 'document.querySelector("iframe").contentDocument.getElementById("two").textContent') =
+      'two', 'frame world: the page goes on after a collection');
+    Environment.RunFor(100);
+    Page.Engine.CollectGarbage;
+    Check(True, 'frame world: collecting twice did not fault');
+  finally
+    Navigable.Free;
+    Executor.Free;
+    Sink.Free;
+    Conditions.Free;
+    Environment.Free;
+  end;
+end;
+
 procedure RunIsolatedWorldTests;
 begin
   CheckIsolatedWorld;
+  CheckFrameWorldOutlivesDocument;
 end;
 
 end.

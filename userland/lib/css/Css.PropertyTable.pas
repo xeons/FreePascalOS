@@ -569,6 +569,11 @@ const
     { cpPositionTryOrder }
     (Group: pgPosition; Initial: 'normal'; Grammar: 'normal | most-width | most-height | most-block-size | most-inline-size';
       Compute: cmpKeyword; Animation: atDiscrete),
+    { cpPositionArea }
+    (Group: pgPosition; Initial: 'none'; Grammar: '@position-area'; Compute: cmpValue; Animation: atDiscrete),
+    { cpPositionTryFallbacks }
+    (Group: pgPosition; Initial: 'none'; Grammar: '@position-try-fallbacks'; Compute: cmpValue;
+      Animation: atDiscrete),
     { cpPage }
     (Group: pgBox; Initial: 'auto'; Grammar: 'auto | <custom-ident>'; Compute: cmpValue; Animation: atDiscrete),
     { cpTimelineScope }
@@ -633,6 +638,7 @@ const
     (Group: pgNone; Initial: 'auto'; Grammar: 'auto | contain | none'; Compute: cmpKeyword; Animation: atDiscrete),
 
     { shorthands (Css.Shorthands expands them) }
+    (Group: pgNone; Initial: ''; Grammar: ''; Compute: cmpKeyword; Animation: atNone),
     (Group: pgNone; Initial: ''; Grammar: ''; Compute: cmpKeyword; Animation: atNone),
     (Group: pgNone; Initial: ''; Grammar: ''; Compute: cmpKeyword; Animation: atNone),
     (Group: pgNone; Initial: ''; Grammar: ''; Compute: cmpKeyword; Animation: atNone),
