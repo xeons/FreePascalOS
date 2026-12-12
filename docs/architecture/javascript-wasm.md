@@ -381,7 +381,9 @@ skips the positions where no match can begin (`Js.RegExpStartFilter`:
 first characters, ^ anchor, literal prefix), compiled programs shared
 by pattern and flags (`Js.RegExpCache`); named groups, back references,
 lookahead and lookbehind, the u, v, y, s, d, i, m, g flags, \p general
-categories and 38 scripts by their blocks),
+categories, 38 scripts by their blocks, and ID_Start and ID_Continue
+(with XID_ and short names) from the general categories and the
+Other_ID_Start and Other_ID_Continue code points),
 globalThis, the URI functions, parseInt/parseFloat, eval,
 queueMicrotask, console, Error.captureStackTrace and stackTraceLimit.
 Annex B: escape/unescape, the String HTML methods, __defineGetter__ and
