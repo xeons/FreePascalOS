@@ -58,6 +58,9 @@ function SetIntegrityLevel(R: TJsRealm; Target: TJsObject; Frozen: Boolean): Boo
 function TestIntegrityLevel(R: TJsRealm; Target: TJsObject; Frozen: Boolean; out Outcome: Boolean): Boolean;
 { The class name Object.prototype.toString shows. }
 function BuiltinTag(Target: TJsObject): string;
+{ Object.prototype.toString (Array.prototype.toString falls back on it). }
+function ObjectPrototypeToString(R: TJsRealm; const This: TJsValue; Args: PJsValueArray; ArgCount: Integer;
+  Callee: TJsNativeFunction; const NewTarget: TJsValue): TJsValue;
 
 implementation
 
@@ -715,34 +718,52 @@ begin
   Result := JsBoolean(Found > 0);
 end;
 
+{ Object.fromEntries: AddEntriesFromIterable, the iterator closed when
+  an entry fails. }
 function ObjectFromEntries(R: TJsRealm; const This: TJsValue; Args: PJsValueArray; ArgCount: Integer;
   Callee: TJsNativeFunction; const NewTarget: TJsValue): TJsValue;
 var
-  Entries: TJsValueList;
+  Iterator: TJsIteratorRecord;
   Outcome: TJsObject;
-  Index, Mark: Integer;
-  Key, Value: TJsValue;
+  Mark: Integer;
+  Entry, Key, Value: TJsValue;
 begin
-  if not IterableToList(R, Arg(Args, ArgCount, 0), Entries) then
-    Exit(JsException);
+  if JsIsNullish(Arg(Args, ArgCount, 0)) then
+    Exit(R.ThrowTypeError('Object.fromEntries needs an iterable'));
   Outcome := R.NewPlainObject;
   Mark := R.Runtime.PushRoot(JsObjectValue(Outcome));
   try
-    for Index := 0 to High(Entries) do
+    if not GetIterator(R, Args^[0], False, Iterator) then
+      Exit(JsException);
+    R.Runtime.PushRoot(Iterator.Iterator);
+    R.Runtime.PushRoot(JsUndefined);
+    R.Runtime.PushRoot(JsUndefined);
+    while IteratorStep(R, Iterator, Entry) do
     begin
-      if not JsIsObject(Entries[Index]) then
-        Exit(R.ThrowTypeError('Iterator value ' + ValueToPascal(R, Entries[Index]) + ' is not an entry object'));
-      Key := GetPropertyByKey(R, Entries[Index], JsInteger(0));
-      if Key = JsException then
+      R.Runtime.SetRoot(Mark + 2, Entry);
+      if not JsIsObject(Entry) then
+      begin
+        IteratorClose(R, Iterator.Iterator, True);
+        Exit(R.ThrowTypeError('Iterator value ' + ValueToPascal(R, Entry) + ' is not an entry object'));
+      end;
+      Value := JsUndefined;
+      Key := GetPropertyByKey(R, Entry, JsInteger(0));
+      if Key <> JsException then
+      begin
+        R.Runtime.SetRoot(Mark + 3, Key);
+        Value := GetPropertyByKey(R, Entry, JsInteger(1));
+      end;
+      if (Key <> JsException) and (Value <> JsException) then
+        Key := ToPropertyKey(R, Key);
+      if (Key = JsException) or (Value = JsException) then
+      begin
+        IteratorClose(R, Iterator.Iterator, True);
         Exit(JsException);
-      Value := GetPropertyByKey(R, Entries[Index], JsInteger(1));
-      if Value = JsException then
-        Exit(JsException);
-      Key := ToPropertyKey(R, Key);
-      if Key = JsException then
-        Exit(JsException);
+      end;
       Outcome.CreateDataProperty(R, Key, Value);
     end;
+    if R.HasException then
+      Exit(JsException);
   finally
     R.Runtime.PopRoots(Mark);
   end;

@@ -58,7 +58,13 @@ function ParseJsonText(R: TJsRealm; Text: TJsValue): TJsValue;
 implementation
 
 uses
-  Js.Builtins.Arrays;
+  Js.Builtins.Arrays,
+  Js.Builtins.Objects;
+
+type
+  { What JSON.rawJSON makes ([[IsRawJSON]]): a frozen null-prototype
+    object whose rawJSON text stringify writes as it is. }
+  TJsRawJson = class(TJsObject);
 
 type
   TUnits = record
@@ -880,6 +886,18 @@ begin
         Exit;
       R.Runtime.SetRoot(Mark, Value);
     end;
+    if JsIsObject(Value) and (JsAsObject(Value) is TJsRawJson) then
+    begin
+      Value := JsAsObject(Value).GetValue(R, R.Intern('rawJSON'));
+      if Value = JsException then
+        Exit;
+      Text := ToJsString(R, Value);
+      if Text = nil then
+        Exit;
+      PutString(Writer.Output, Text);
+      Wrote := True;
+      Exit(True);
+    end;
     if JsIsObject(Value) then
     begin
       Target := JsAsObject(Value);
@@ -1057,6 +1075,49 @@ begin
   Result := JsStringValue(NewUtf16String(R.Heap, @Writer.Output.Data[0], Writer.Output.Count));
 end;
 
+{ JSON.rawJSON(text): text that parses as a JSON primitive, with no
+  white space around it. }
+function JsonRawJson(R: TJsRealm; const This: TJsValue; Args: PJsValueArray; ArgCount: Integer;
+  Callee: TJsNativeFunction; const NewTarget: TJsValue): TJsValue;
+var
+  Text: TJsString;
+  First, Final: Word;
+  Made: TJsObject;
+  Mark: Integer;
+begin
+  Text := ToJsString(R, Arg(Args, ArgCount, 0));
+  if Text = nil then
+    Exit(JsException);
+  Text.Flatten(R.Heap);
+  if Text.Length = 0 then
+    Exit(R.ThrowError(ekSyntax, 'JSON.rawJSON needs text'));
+  First := Text.CharAt(0);
+  Final := Text.CharAt(Text.Length - 1);
+  if (First in [9, 10, 13, 32]) or (Final in [9, 10, 13, 32]) then
+    Exit(R.ThrowError(ekSyntax, 'JSON.rawJSON text has white space around it'));
+  if (First = Ord('{')) or (First = Ord('[')) then
+    Exit(R.ThrowError(ekSyntax, 'JSON.rawJSON text must be a primitive'));
+  Mark := R.Runtime.PushRoot(JsStringValue(Text));
+  try
+    if ParseJsonText(R, JsStringValue(Text)) = JsException then
+      Exit(JsException);
+    Made := R.NewObjectOfClass(TJsRawJson, nil, ocObject);
+    R.Runtime.PushRoot(JsObjectValue(Made));
+    Made.CreateDataProperty(R, R.Intern('rawJSON'), JsStringValue(Text));
+    if not SetIntegrityLevel(R, Made, True) then
+      Exit(JsException);
+    Result := JsObjectValue(Made);
+  finally
+    R.Runtime.PopRoots(Mark);
+  end;
+end;
+
+function JsonIsRawJson(R: TJsRealm; const This: TJsValue; Args: PJsValueArray; ArgCount: Integer;
+  Callee: TJsNativeFunction; const NewTarget: TJsValue): TJsValue;
+begin
+  Result := JsBoolean(JsIsObject(Arg(Args, ArgCount, 0)) and (JsAsObject(Args^[0]) is TJsRawJson));
+end;
+
 procedure InstallJson(R: TJsInterpreterRealm);
 var
   Json: TJsObject;
@@ -1065,6 +1126,8 @@ begin
   DefineValue(R, R.GlobalObject, 'JSON', JsObjectValue(Json));
   DefineMethod(R, Json, 'parse', @JsonParse, 2);
   DefineMethod(R, Json, 'stringify', @JsonStringify, 3);
+  DefineMethod(R, Json, 'rawJSON', @JsonRawJson, 1);
+  DefineMethod(R, Json, 'isRawJSON', @JsonIsRawJson, 1);
   Json.DefineData(R, R.Runtime.SymbolValue(wsToStringTag), R.NewString('JSON'), PropertyConfigurable);
 end;
 

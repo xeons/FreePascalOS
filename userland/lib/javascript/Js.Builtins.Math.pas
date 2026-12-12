@@ -54,6 +54,9 @@ procedure InstallMath(R: TJsInterpreterRealm);
 
 implementation
 
+uses
+  Js.Builtins.SumPrecise;
+
 var
   RandomState0: QWord = QWord($9E3779B97F4A7C15);
   RandomState1: QWord = QWord($BF58476D1CE4E5B9);
@@ -93,6 +96,138 @@ begin
     Result := Lower;
   if (Result = 0) and (X < 0) then
     Result := -0.0;
+end;
+
+{ Functions whose naive formulas lose precision near zero, written with
+  the usual cancellation-free identities. }
+
+{ Below 1/2 the Taylor series (its terms shrink at least fourfold a
+  step, so it stops within twenty), above it exp(x) - 1. }
+function Expm1Accurate(X: Double): Double;
+var
+  Term, Sum: Extended;
+  Index: Integer;
+begin
+  if IsNaNDouble(X) or (Abs(X) >= 0.5) then
+    Exit(Exp(X) - 1);
+  Term := X;
+  Sum := X;
+  Index := 1;
+  repeat
+    Inc(Index);
+    Term := Term * X / Index;
+    Sum := Sum + Term;
+  until Abs(Term) <= Abs(Sum) * 1e-20;
+  Result := Sum;
+end;
+
+{ Goldberg: the rounding error of 1 + x cancels in x / (u - 1). }
+function Log1pAccurate(X: Double): Double;
+var
+  U: Extended;
+begin
+  U := 1 + Extended(X);
+  if (U = 1) or IsNaNDouble(X) then
+    Exit(X);
+  if not IsFiniteDouble(X) then
+    Exit(X);
+  Result := Ln(U) * X / (U - 1);
+end;
+
+function SinhAccurate(X: Double): Double;
+var
+  A, T, W: Double;
+begin
+  A := Abs(X);
+  if A < 3.7252902984e-09 then
+    Exit(X);
+  if A < 22 then
+  begin
+    T := Expm1Accurate(A);
+    if A < 1 then
+      Result := 0.5 * (2 * T - T * T / (T + 1))
+    else
+      Result := 0.5 * (T + T / (T + 1));
+  end
+  else if A < 709.78 then
+    Result := 0.5 * Exp(A)
+  else
+  begin
+    W := Exp(0.5 * A);
+    Result := (0.5 * W) * W;
+  end;
+  if X < 0 then
+    Result := -Result;
+end;
+
+function TanhAccurate(X: Double): Double;
+var
+  A, T: Double;
+begin
+  A := Abs(X);
+  if IsNaNDouble(X) or (A < 2.7755575615628914e-17) then
+    Exit(X);
+  if A < 1 then
+  begin
+    T := Expm1Accurate(-2 * A);
+    Result := -T / (T + 2);
+  end
+  else if A < 22 then
+  begin
+    T := Expm1Accurate(2 * A);
+    Result := 1 - 2 / (T + 2);
+  end
+  else
+    Result := 1;
+  if X < 0 then
+    Result := -Result;
+end;
+
+function AsinhAccurate(X: Double): Double;
+var
+  A: Extended;
+begin
+  A := Abs(X);
+  if A < 3.7252902984e-09 then
+    Exit(X);
+  if A > 268435456.0 then
+    Result := Ln(A) + Ln(2)
+  else if A > 2 then
+    Result := Ln(2 * A + 1 / (Sqrt(A * A + 1) + A))
+  else
+    Result := Log1pAccurate(A + A * A / (1 + Sqrt(1 + A * A)));
+  if X < 0 then
+    Result := -Result;
+end;
+
+{ X >= 1. }
+function AcoshAccurate(X: Double): Double;
+var
+  T: Double;
+begin
+  if X > 268435456.0 then
+    Result := Ln(X) + Ln(2)
+  else if X > 2 then
+    Result := Ln(2 * X - 1 / (X + Sqrt(X * X - 1)))
+  else
+  begin
+    T := X - 1;
+    Result := Log1pAccurate(T + Sqrt(2 * T + T * T));
+  end;
+end;
+
+{ A finite non-zero X: a Newton step on the power's estimate. }
+function CbrtAccurate(X: Double): Double;
+var
+  A, Root: Double;
+begin
+  A := Abs(X);
+  Root := Power(A, Double(1) / 3);
+  Root := (2 * Root + A / (Root * Root)) / 3;
+  if X < 0 then
+    Result := -Root
+  else
+    Result := Root;
 end;
 
 function MathUnary(R: TJsRealm; const This: TJsValue; Args: PJsValueArray; ArgCount: Integer;
@@ -135,7 +270,7 @@ begin
       if (X < 1) or IsNaNDouble(X) then
         Result := JsNaN
       else
-        Result := JsNumber(ArcCosh(X));
+        Result := JsNumber(AcoshAccurate(X));
     FnAsin:
       if (X < -1) or (X > 1) or IsNaNDouble(X) then
         Result := JsNaN
@@ -145,7 +280,7 @@ begin
       if X = 0 then
         Result := JsDouble(X)
       else
-        Result := JsNumber(ArcSinh(X));
+        Result := JsNumber(AsinhAccurate(X));
     FnAtan: Result := JsNumber(ArcTan(X));
     FnAtanh:
       if (X < -1) or (X > 1) or IsNaNDouble(X) then
@@ -159,10 +294,8 @@ begin
     FnCbrt:
       if (X = 0) or IsNaNDouble(X) or not IsFiniteDouble(X) then
         Result := JsDouble(X)
-      else if X < 0 then
-        Result := JsNumber(-Power(-X, Double(1) / 3))
       else
-        Result := JsNumber(Power(X, Double(1) / 3));
+        Result := JsNumber(CbrtAccurate(X));
     FnCeil:
       if IsNaNDouble(X) or not IsFiniteDouble(X) or (X = 0) then
         Result := JsDouble(X)
@@ -182,10 +315,8 @@ begin
     FnExpm1:
       if X = 0 then
         Result := JsDouble(X)
-      else if Abs(X) < 1e-5 then
-        Result := JsNumber(X + X * X / 2 + X * X * X / 6)
       else
-        Result := JsNumber(Exp(X) - 1);
+        Result := JsNumber(Expm1Accurate(X));
     FnFloor:
       if IsNaNDouble(X) or not IsFiniteDouble(X) or (X = 0) then
         Result := JsDouble(X)
@@ -207,10 +338,8 @@ begin
         Result := JsDouble(NegInfinity)
       else if X = 0 then
         Result := JsDouble(X)
-      else if Abs(X) < 1e-5 then
-        Result := JsNumber(X - X * X / 2 + X * X * X / 3)
       else
-        Result := JsNumber(Ln(1 + X));
+        Result := JsNumber(Log1pAccurate(X));
     FnLog10:
       if IsNaNDouble(X) or (X < 0) then
         Result := JsNaN
@@ -242,7 +371,7 @@ begin
       if X = 0 then
         Result := JsDouble(X)
       else
-        Result := JsNumber(Sinh(X));
+        Result := JsNumber(SinhAccurate(X));
     FnSqrt:
       if IsNaNDouble(X) or (X < 0) then
         Result := JsNaN
@@ -256,12 +385,8 @@ begin
     FnTanh:
       if X = 0 then
         Result := JsDouble(X)
-      else if X > 20 then
-        Result := JsInteger(1)
-      else if X < -20 then
-        Result := JsInteger(-1)
       else
-        Result := JsNumber(Tanh(X));
+        Result := JsNumber(TanhAccurate(X));
     FnTrunc:
       if IsNaNDouble(X) or not IsFiniteDouble(X) or (X = 0) then
         Result := JsDouble(X)
@@ -445,6 +570,7 @@ begin
   DefineMethod(R, MathObject, 'pow', @MathPow, 2);
   DefineMethod(R, MathObject, 'atan2', @MathAtan2, 2);
   DefineMethod(R, MathObject, 'hypot', @MathHypot, 2);
+  DefineMethod(R, MathObject, 'sumPrecise', @MathSumPrecise, 1);
   DefineMethod(R, MathObject, 'imul', @MathImul, 2);
   DefineMethod(R, MathObject, 'random', @MathRandom, 0);
 end;

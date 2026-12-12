@@ -47,6 +47,10 @@ procedure InstallAnnexB(R: TJsInterpreterRealm);
 { Notes a match for the RegExp statics: the input and the capture
   positions (start and end per group, -1 when unmatched). }
 procedure RecordLegacyMatch(R: TJsRealm; Input: TJsString; const Captures: array of Integer; GroupCount: Integer);
+{ Notes a match of a regexp without the legacy features (a subclass's,
+  or made by another realm's constructor): the statics throw until the
+  next recorded match. }
+procedure InvalidateLegacyMatch(R: TJsRealm);
 
 implementation
 
@@ -265,7 +269,8 @@ begin
 end;
 
 { The RegExp statics: the state is an array on the RegExp constructor
-  (Data2): the input, then start and end per group. }
+  (Data2): the input, then start and end per group; empty when
+  invalidated. }
 
 const
   StaticInput = 10;
@@ -305,6 +310,30 @@ begin
   State.ArrayLength := Count + 1;
 end;
 
+procedure InvalidateLegacyMatch(R: TJsRealm);
+var
+  State: TJsArray;
+begin
+  if R.Intrinsics[inRegExp] = nil then
+    Exit;
+  State := LegacyState(R);
+  State.ElementCount := 0;
+  State.ArrayLength := 0;
+end;
+
+{ GetLegacyRegExpStaticProperty's checks: the receiver is the realm's
+  RegExp, and the statics are not invalidated. }
+function CheckLegacyReceiver(R: TJsRealm; const This: TJsValue; State: TJsArray): Boolean;
+begin
+  Result := False;
+  if This <> JsObjectValue(R.Intrinsics[inRegExp]) then
+    R.ThrowTypeError('RegExp legacy static accessed on another receiver than RegExp')
+  else if (State <> nil) and (State.ElementCount = 0) then
+    R.ThrowTypeError('RegExp legacy static read after a match of a regexp without the legacy features')
+  else
+    Result := True;
+end;
+
 function StateSlice(R: TJsRealm; State: TJsArray; Group: Integer): TJsValue;
 var
   Input: TJsString;
@@ -329,6 +358,8 @@ var
   Groups, Start, Finish: Integer;
 begin
   State := LegacyState(R);
+  if not CheckLegacyReceiver(R, This, State) then
+    Exit(JsException);
   case Callee.Magic of
     1..9: Result := StateSlice(R, State, Callee.Magic);
     StaticInput: Result := State.Elements^[0];
@@ -359,11 +390,20 @@ function RegExpSetInput(R: TJsRealm; const This: TJsValue; Args: PJsValueArray; 
   Callee: TJsNativeFunction; const NewTarget: TJsValue): TJsValue;
 var
   Text: TJsString;
+  State: TJsArray;
 begin
+  if not CheckLegacyReceiver(R, This, nil) then
+    Exit(JsException);
   Text := ToJsString(R, Arg(Args, ArgCount, 0));
   if Text = nil then
     Exit(JsException);
-  LegacyState(R).Elements^[0] := JsStringValue(Text);
+  State := LegacyState(R);
+  if State.ElementCount = 0 then
+  begin
+    State.ElementCount := 1;
+    State.ArrayLength := 1;
+  end;
+  State.Elements^[0] := JsStringValue(Text);
   Result := JsUndefined;
 end;
 

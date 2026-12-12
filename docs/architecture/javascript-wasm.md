@@ -42,7 +42,7 @@ byte per unit when Latin-1 and two otherwise; concatenations longer than
 read. Property keys are atoms (`Js.Atoms`: interned strings, compared by
 pointer; the table is weak) or symbols, or int32 values for array indices
 below 2^31. Case mapping (`Js.CaseMapping`: toLowerCase, toUpperCase,
-localeCompare's folding, case-insensitive regular expression classes)
+localeCompare's folding)
 maps runs of well-formed text and leaves lone surrogates as they are
 (the run-time library raises on them).
 
@@ -310,7 +310,11 @@ Float16Array (integer-indexed exotic objects: canonical numeric keys are
 elements or nothing; fixed or length-tracking windows, out of bounds
 after a shrink or detach), %TypedArray% with all its methods working on
 the bytes (moves between same kinds, numeric sort without a comparator),
-Atomics (single agent: wait throws as on a main thread), Math.f16round,
+Atomics (single agent: wait throws as on a main thread; waitAsync's
+promises wait in the runtime's waiter list, keyed by the element's
+address, until a notify of the same element settles them with "ok" -
+the engine has no timers, so a finite timeout other than 0 waits like
+an infinite one), Math.f16round,
 and Uint8Array base64/hex. A buffer's block counts towards the heap and
 may be the host's memory (freed through the host's procedure).
 
@@ -364,26 +368,41 @@ Uncaught exceptions reach the host as `EJsError` with the stack text.
 fills them on FreePascalOS from the kernel's clock and the time zone
 database (the host tests keep the runtime's).
 
+Self-hosted built-ins (`Js.Builtins.SelfHosted.RunSelfHosted`) are
+compiled once per runtime (`Js.SharedScripts`, keyed by the source
+string's identity) and run in each realm with that realm's intrinsics
+and native helpers. Symbol.for's registry is the runtime's
+(`TJsRuntime.SymbolRegistry`), shared by its realms.
+
 **Built-ins**: Object, Function (and the generator/async function
 constructors), Array, String, Number, Boolean, Symbol, BigInt, Math,
 JSON, Error and its kinds (with causes and V8-style stack traces),
-Map/Set (ordered hash tables whose iterators survive deletions; the Set
-methods), WeakMap/WeakSet/WeakRef/FinalizationRegistry, Promise (all,
-allSettled, any, race, withResolvers, try), Array.fromAsync (written in
-JavaScript, `Js.Builtins.SelfHosted`), iterator helpers
-(Iterator.prototype.map and the others, Iterator.from), Reflect, Proxy,
+Map/Set (ordered hash tables whose iterators survive deletions;
+getOrInsert and getOrInsertComputed; the Set methods walk this set or
+the other's keys by the sizes, as specified), WeakMap/WeakSet/WeakRef/
+FinalizationRegistry, Promise (all, allSettled, any, race,
+withResolvers, try), Array.fromAsync (written in JavaScript,
+`Js.Builtins.SelfHosted`), iterator helpers (`Js.Builtins.Iterators`
+has Iterator, Iterator.from with %WrapForValidIteratorPrototype%, and
+the methods that consume: reduce, toArray, forEach, some, every, find,
+includes; `Js.Builtins.IteratorHelpers` the lazy ones - map, filter,
+take, drop, flatMap, chunks, windows, Iterator.concat, zip and
+zipKeyed - each a self-hosted generator run to a first `yield` and then
+branded with %IteratorHelperPrototype%, whose native next and return
+resume it; a return before the first next closes the underlying
+iterators, and the helper counts as completed while it does), explicit
+resource management (`Js.Disposal` keeps a scope's resources and runs
+DisposeResources for the six opDispose* instructions the compiler emits
+for `using` and `await using` in blocks, function and module bodies and
+for heads; `Js.Builtins.Disposal` has DisposableStack,
+AsyncDisposableStack, SuppressedError's use and the iterator
+prototypes' Symbol.dispose and Symbol.asyncDispose), Math.sumPrecise
+(`Js.Builtins.SumPrecise`: an exact fixed-point sum in units of 2^-1074,
+rounded once), JSON.rawJSON and isRawJSON, Reflect, Proxy (every trap's
+invariants checked against the target),
 Date (proleptic Gregorian arithmetic, ISO and toString/toUTCString
-parsing, en-US locale strings), RegExp (`Js.RegExpCompiler` and
-`Js.RegExpMatcher`: a backtracking matcher with an undo stack, a
-quantified single character run as a loop, ?, * and + of a body that
-cannot match empty compiled to splits without a counter, a search that
-skips the positions where no match can begin (`Js.RegExpStartFilter`:
-first characters, ^ anchor, literal prefix), compiled programs shared
-by pattern and flags (`Js.RegExpCache`); named groups, back references,
-lookahead and lookbehind, the u, v, y, s, d, i, m, g flags, \p general
-categories, 38 scripts by their blocks, and ID_Start and ID_Continue
-(with XID_ and short names) from the general categories and the
-Other_ID_Start and Other_ID_Continue code points),
+parsing, en-US locale strings), RegExp (see "Regular expressions"
+below), RegExp.escape (`Js.Builtins.RegExpEscape`),
 globalThis, the URI functions, parseInt/parseFloat, eval,
 queueMicrotask, console, Error.captureStackTrace and stackTraceLimit.
 Annex B: escape/unescape, the String HTML methods, __defineGetter__ and
@@ -460,10 +479,10 @@ literal that reads the variable no longer builds it in that variable's
 register first (`b = {x: b}`).
 
 Not there yet: structuredClone (a host matter), private names inside
-direct eval code, the islamic-umalqura
-calendar's own tables (it is computed as the civil one), named time
-zones other than the host's own on the host, CLDR's full collation
-tables, the full Unicode tables for normalization and RegExp scripts; there is no JIT, and the collector's
+direct eval code, the islamic-umalqura calendar's own tables (it is
+computed as the civil one), named time zones other than the host's own
+on the host, CLDR's full collation tables, the full Unicode tables for
+normalization; there is no JIT, and the collector's
 marking is neither incremental nor generational.
 
 `make javascript-test` (tools/JavaScriptTest) runs each
@@ -475,6 +494,51 @@ buffers without copies, modules fetched later) and runs
 `benchmarks/*.js`, reporting time, the heap's peak, the process's peak
 bytes, the collections and the longest pause; `JS_GC_STRESS=1` collects
 every 16 KiB to find missed roots.
+
+### Regular expressions
+
+A pattern is read into a syntax tree (`Js.RegExpParser`, over
+`Js.RegExpPatternReader`: position, escapes, group names, and the flags
+in force), its classes resolved to code point sets as they are read
+(`Js.RegExpClassParser`), and the tree compiled
+(`Js.RegExpCodeGenerator`) to a program of words (`Js.RegExpProgram`)
+for the backtracking matcher (`Js.RegExpMatcher`: an undo stack, a
+quantified single character run as a loop, ?, * and + of a body that
+cannot match empty compiled to splits without a counter).
+`Js.RegExpCompiler` ties them together; a search skips the positions
+where no match can begin (`Js.RegExpStartFilter`: first characters, ^
+anchor, a prefix of exactly compared characters), and compiled
+programs are shared by pattern and flags (`Js.RegExpCache`).
+
+The whole ECMAScript 2025 pattern grammar with Annex B's leniency
+without u or v: named groups (names with escapes, duplicates in other
+alternatives), back references, lookahead and lookbehind, the d, g, i,
+m, s, u, v and y flags, and the modifier groups `(?ims-ims:...)`: the
+i, m and s flags in force are operands of the instructions they affect
+(a character under i that has another case is compared by its
+canonical case, any other exactly; ^ and $ carry m, the dot s, \b and
+back references i), so the matcher reads only the u flag from the
+program. Back references with u or v compare code points.
+
+Unicode 17 (the version test262 is generated from) comes from
+`Js.UnicodePropertyData`, written by `scripts/unicode-properties.py`
+from the Unicode Character Database (downloaded into
+`~/Downloads/sources/unicode-17.0.0`, never committed; the unit is
+about 95 KB: code point ranges as compact text). `Js.UnicodeProperties`
+reads it: every General_Category value and alias, Script and
+Script_Extensions by any value name (Unknown is what no script has),
+the binary properties ECMA-262 lists (names matched exactly), the
+properties of strings for v (Basic_Emoji, the emoji sequences,
+RGI_Emoji), simple case folding (the canonical case with u or v) and
+the single-character uppercase (without). Sets are sorted ranges
+(`Js.UnicodeRanges`: union, intersection, difference, complement).
+Under i a class is closed under case (every code point sharing a
+member's canonical case added, from the case tables' groups), before
+its complement without v and operand by operand with v, as the
+standard's MaybeSimpleCaseFolding has it. A v class is a set
+expression: nested classes, &&, --, `\q{...}` strings; one that may
+contain strings compiles to an alternation of its strings, longest
+first, then its single characters.
 
 ## WebAssembly engine
 

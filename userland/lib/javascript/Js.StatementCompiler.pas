@@ -44,6 +44,14 @@
   for-of keeps its iterator in two registers; leaving the loop early
   closes the iterator, and an exception in the body closes it quietly
   and goes on.
+
+  A scope with using declarations keeps its resource list in a register
+  (Js.Disposal) and is a control context like a finally block: the
+  disposal is emitted at its normal end, in front of each jump out, and
+  in a handler for exceptions and generator returns, which disposes
+  with the error and throws what the disposal ends with. An await using
+  scope awaits as it disposes: a loop of opDisposeStep and opAwait, a
+  rejection noted by a handler around the await.
 }
 unit Js.StatementCompiler;
 
@@ -80,6 +88,7 @@ type
     procedure CompileForOf(Node: TJsNode);
     procedure CompileForAwait(Node: TJsNode);
     procedure BindLoopTarget(Left: TJsNode; Value: Integer);
+    procedure CompileLoopBody(Node: TJsNode; Value: Integer);
     procedure CompileJump(Node: TJsNode);
     procedure CompileReturn(Node: TJsNode);
     procedure CompileTry(Node: TJsNode);
@@ -90,6 +99,17 @@ type
     { The value a return statement gives back (derived constructors
       give this when it is undefined). }
     procedure EmitReturnValue(Value: Integer); virtual;
+    { using declarations: the list is made by BeginDisposal and disposed
+      from EndDisposal on (the control must be the innermost again). }
+    function BeginDisposal(IsAsync: Boolean): TJsControl;
+    procedure EndDisposal(Control: TJsControl);
+    procedure EmitDisposal(Control: TJsControl); override;
+    { The innermost disposal context: where a using declaration's value
+      goes. }
+    function CurrentDisposal: TJsControl;
+    { A using declaration's (or for-of head's) value joins the list. }
+    procedure EmitAddDisposable(Declaration: TJsNode; Value: Integer);
+    procedure CompileStatementsDisposing(const List: array of TJsNode; Count: Integer; Scope: TJsScope);
   public
     procedure Statement(Node: TJsNode);
     procedure CompileFinallyBlock(Block: TJsNode); override;
@@ -130,6 +150,104 @@ var
 begin
   for Index := 0 to Count - 1 do
     Statement(List[Index]);
+end;
+
+procedure TJsStatementCompiler.CompileStatementsDisposing(const List: array of TJsNode; Count: Integer;
+  Scope: TJsScope);
+var
+  Control: TJsControl;
+begin
+  if (Scope = nil) or not Scope.DisposesResources then
+  begin
+    CompileStatements(List, Count);
+    Exit;
+  end;
+  Control := BeginDisposal(Scope.DisposesAsynchronously);
+  CompileStatements(List, Count);
+  EndDisposal(Control);
+end;
+
+function TJsStatementCompiler.BeginDisposal(IsAsync: Boolean): TJsControl;
+var
+  List: Integer;
+begin
+  List := AllocateRegister;
+  Emit(opDisposeCreate, List);
+  Result := PushControl(ctDisposal);
+  Result.DisposalRegister := List;
+  Result.IsAsync := IsAsync;
+  Result.RangeStart := Here;
+end;
+
+{ Steps through the list; an await using list awaits what each step
+  gives, a rejection recorded by the handler around the await. }
+procedure TJsStatementCompiler.EmitDisposal(Control: TJsControl);
+var
+  Mark, Value, Caught, Top, Done, AwaitStart, AwaitEnd, HandlerPC: Integer;
+begin
+  Mark := FNextRegister;
+  Value := AllocateRegister;
+  Emit(opDisposeBegin, Control.DisposalRegister);
+  Top := Here;
+  Emit(opDisposeStep, Value, Control.DisposalRegister, 0);
+  Done := LastOperand;
+  if Control.IsAsync then
+  begin
+    AwaitStart := Here;
+    Emit(opAwait, Value, Value);
+    AwaitEnd := Here;
+    EmitJumpTo(Top);
+    HandlerPC := Here;
+    Caught := AllocateRegister;
+    Emit(opDisposeCaught, Control.DisposalRegister, Caught);
+    AddHandler(AwaitStart, AwaitEnd, HandlerPC, Caught, FEnvironmentDepth, False, []);
+  end;
+  EmitJumpTo(Top);
+  PatchHere(Done);
+  Emit(opDisposeFinish, Control.DisposalRegister);
+  ReleaseTo(Mark);
+end;
+
+procedure TJsStatementCompiler.EndDisposal(Control: TJsControl);
+var
+  RangeEnd, Skip, HandlerPC, Caught, Mark: Integer;
+  Gaps: array of TJsGap;
+begin
+  RangeEnd := Here;
+  Gaps := Copy(Control.Gaps);
+  Dec(FControlCount);
+  { The normal way out. }
+  EmitDisposal(Control);
+  Skip := EmitJump;
+  { An exception (the disposal's error) or a generator's return. }
+  HandlerPC := Here;
+  Mark := FNextRegister;
+  Caught := AllocateRegister;
+  Emit(opDisposeCaught, Control.DisposalRegister, Caught);
+  EmitDisposal(Control);
+  Emit(opRethrowCompletion, Caught);
+  ReleaseTo(Mark);
+  PatchHere(Skip);
+  AddHandler(Control.RangeStart, RangeEnd, HandlerPC, Caught, Control.EnvironmentDepth, True, Gaps);
+  Control.Free;
+end;
+
+function TJsStatementCompiler.CurrentDisposal: TJsControl;
+var
+  Index: Integer;
+begin
+  for Index := FControlCount - 1 downto 0 do
+    if FControls[Index].Kind = ctDisposal then
+      Exit(FControls[Index]);
+  raise EJsSyntaxError.Create('using declaration outside a disposal scope');
+end;
+
+procedure TJsStatementCompiler.EmitAddDisposable(Declaration: TJsNode; Value: Integer);
+begin
+  if (Declaration.Flags and VariablesFlagAwaitUsing) <> 0 then
+    Emit(opDisposeAdd, CurrentDisposal.DisposalRegister, Value, 1)
+  else if (Declaration.Flags and VariablesFlagUsing) <> 0 then
+    Emit(opDisposeAdd, CurrentDisposal.DisposalRegister, Value, 0);
 end;
 
 procedure TJsStatementCompiler.CompileFinallyBlock(Block: TJsNode);
@@ -220,7 +338,7 @@ var
   Declarator: TJsNode;
   Kind: TJsDeclarationKind;
 begin
-  Kind := TJsDeclarationKind(Node.Flags);
+  Kind := VariablesKind(Node);
   for Index := 0 to Node.Count - 1 do
   begin
     Mark := FNextRegister;
@@ -236,6 +354,7 @@ begin
     else if Declarator.A.Kind = nkIdentifier then
     begin
       Value := NamedExpression(Declarator.B, -1, Declarator.A.Text);
+      EmitAddDisposable(Node, Value);
       if Kind = dkVar then
         BindPattern(Declarator.A, Value, bmVar)
       else
@@ -258,7 +377,7 @@ begin
   if Node.Scope <> nil then
     EnterScope(Node.Scope);
   HoistFunctions(Node.List, Node.Count);
-  CompileStatements(Node.List, Node.Count);
+  CompileStatementsDisposing(Node.List, Node.Count, Node.Scope);
   if Node.Scope <> nil then
     LeaveScope(Node.Scope);
 end;
@@ -324,13 +443,17 @@ end;
 
 procedure TJsStatementCompiler.CompileFor(Node: TJsNode);
 var
-  Control: TJsControl;
+  Control, Disposal: TJsControl;
   Start, ContinueTarget: Integer;
   ExitPatches: TJsPatchList;
   Scope: TJsScope;
 begin
   Scope := Node.Scope;
   EnterScope(Scope);
+  { for (using x = ...; ...): disposed after the whole loop. }
+  Disposal := nil;
+  if Scope.DisposesResources then
+    Disposal := BeginDisposal(Scope.DisposesAsynchronously);
   if Node.A <> nil then
   begin
     if Node.A.Kind = nkVariables then
@@ -352,6 +475,8 @@ begin
   EmitJumpTo(Start);
   PatchAll(ExitPatches, Here);
   PopControl(Control, Here, ContinueTarget);
+  if Disposal <> nil then
+    EndDisposal(Disposal);
   LeaveScope(Scope);
 end;
 
@@ -363,7 +488,7 @@ var
 begin
   if Left.Kind = nkVariables then
   begin
-    Kind := TJsDeclarationKind(Left.Flags);
+    Kind := VariablesKind(Left);
     if Kind = dkVar then
       BindPattern(Left.List[0].A, Value, bmVar)
     else
@@ -406,6 +531,25 @@ begin
   ReleaseTo(Mark);
 end;
 
+{ A for-of body with its value bound: for (using x of ...) disposes x
+  at the end of each iteration. }
+procedure TJsStatementCompiler.CompileLoopBody(Node: TJsNode; Value: Integer);
+var
+  Disposal: TJsControl;
+begin
+  if not Node.Scope.DisposesResources then
+  begin
+    BindLoopTarget(Node.A, Value);
+    Statement(Node.D);
+    Exit;
+  end;
+  Disposal := BeginDisposal(Node.Scope.DisposesAsynchronously);
+  EmitAddDisposable(Node.A, Value);
+  BindLoopTarget(Node.A, Value);
+  Statement(Node.D);
+  EndDisposal(Disposal);
+end;
+
 procedure TJsStatementCompiler.CompileForOf(Node: TJsNode);
 var
   Control, Closer: TJsControl;
@@ -435,8 +579,7 @@ begin
   Done := LastOperand;
   BodyStart := Here;
   EnterScope(Scope);
-  BindLoopTarget(Node.A, Value);
-  Statement(Node.D);
+  CompileLoopBody(Node, Value);
   LeaveScope(Scope);
   EmitJumpTo(Start);
   BodyEnd := Here;
@@ -497,8 +640,7 @@ begin
   ReleaseTo(Value + 1);
   BodyStart := Here;
   EnterScope(Scope);
-  BindLoopTarget(Node.A, Value);
-  Statement(Node.D);
+  CompileLoopBody(Node, Value);
   LeaveScope(Scope);
   EmitJumpTo(Start);
   BodyEnd := Here;
