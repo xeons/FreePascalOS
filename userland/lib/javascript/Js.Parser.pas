@@ -2705,7 +2705,8 @@ end;
   expression, never a pattern. }
 function TJsParser.NestedPattern(Node: TJsNode; Binding: Boolean): TJsNode;
 begin
-  if (Node.Kind in [nkArray, nkObject]) and ((Node.Flags and NodeFlagParenthesized) <> 0) then
+  { (a = 1) and ([a]) are no targets inside a pattern: (a) is. }
+  if (Node.Kind in [nkArray, nkObject, nkAssign]) and ((Node.Flags and NodeFlagParenthesized) <> 0) then
     raise EJsSyntaxError.CreateAt('Invalid destructuring assignment target', Node.Line, Node.Column);
   Result := ToPattern(Node, Binding);
 end;
@@ -2908,7 +2909,10 @@ begin
   if (FToken.Kind = tkArrow) or ((FToken.Kind = tkAssign) and (Left.Kind in [nkArray, nkObject])) then
     { Parameters or a pattern: the cover forms are what they are for. }
     FCoverError := 0
-  else if (FCoverError <> 0) and not Defer then
+  else if (FCoverError <> 0) and (not Defer or not (Left.Kind in [nkArray, nkObject]) or
+    ((Left.Flags and NodeFlagParenthesized) <> 0)) then
+    { Deferred only while the literal may still become a pattern: not
+      inside a member access ({a = 0}.x) or parentheses. }
     FailAt(FToken, 'Invalid shorthand property initializer');
   if FCoverError = 0 then
     FCoverError := SavedCover;
