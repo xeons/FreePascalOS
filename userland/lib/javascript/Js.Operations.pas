@@ -127,12 +127,16 @@ function DefineConstructor(R: TJsRealm; Target: TJsObject; const Name: string; C
 procedure SetFunctionName(R: TJsRealm; Target: TJsObject; Key: TJsValue; const Prefix: string);
 { The prototype from a new.target (GetPrototypeFromConstructor). }
 function PrototypeFromConstructor(R: TJsRealm; NewTarget: TJsValue; Fallback: TJsIntrinsic): TJsObject;
+{ GetFunctionRealm: the realm a function object was made in (through
+  bound functions and proxies); nil after a TypeError (a revoked proxy). }
+function FunctionRealm(R: TJsRealm; F: TJsObject): TJsRealm;
 function Arg(Args: PJsValueArray; Count, Index: Integer): TJsValue; inline;
 
 implementation
 
 uses
-  Js.Builtins.AsyncFromSync;
+  Js.Builtins.AsyncFromSync,
+  Js.Builtins.Reflect;
 
 function Arg(Args: PJsValueArray; Count, Index: Integer): TJsValue;
 begin
@@ -1042,9 +1046,47 @@ begin
   Target.DefineOwnProperty(R, R.Atom(anName), DataDescriptor(Name, PropertyConfigurable), False);
 end;
 
+function FunctionRealm(R: TJsRealm; F: TJsObject): TJsRealm;
+begin
+  Result := R;
+  while True do
+  begin
+    if F is TJsClosure then
+    begin
+      if TJsClosure(F).Realm <> nil then
+        Result := TJsClosure(F).Realm;
+      Exit;
+    end;
+    if F is TJsNativeFunction then
+    begin
+      if TJsNativeFunction(F).Realm <> nil then
+        Result := TJsNativeFunction(F).Realm;
+      Exit;
+    end;
+    if F is TJsBoundFunction then
+    begin
+      if not JsIsObject(TJsBoundFunction(F).Target) then
+        Exit;
+      F := JsAsObject(TJsBoundFunction(F).Target);
+    end
+    else if F is TJsProxy then
+    begin
+      if TJsProxy(F).Handler = nil then
+      begin
+        R.ThrowTypeError('Cannot perform operation on a revoked proxy');
+        Exit(nil);
+      end;
+      F := TJsProxy(F).Target;
+    end
+    else
+      Exit;
+  end;
+end;
+
 function PrototypeFromConstructor(R: TJsRealm; NewTarget: TJsValue; Fallback: TJsIntrinsic): TJsObject;
 var
   Prototype: TJsValue;
+  Realm: TJsRealm;
 begin
   Result := R.Intrinsics[Fallback];
   if not JsIsObject(NewTarget) then
@@ -1053,7 +1095,12 @@ begin
   if Prototype = JsException then
     Exit(nil);
   if JsIsObject(Prototype) then
-    Result := JsAsObject(Prototype);
+    Exit(JsAsObject(Prototype));
+  { No object: the intrinsic of new.target's realm. }
+  Realm := FunctionRealm(R, JsAsObject(NewTarget));
+  if Realm = nil then
+    Exit(nil);
+  Result := Realm.Intrinsics[Fallback];
 end;
 
 end.
