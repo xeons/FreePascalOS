@@ -625,7 +625,14 @@ replaces it.
   invalidates it locally and, outside its lock, calls
   `InvalidateRemoteTranslations` (`Kernel.InterProcessor`): every other
   processor for a kernel address, only those with that address space
-  loaded for a user address. Each processor publishes the address space
+  loaded for a user address. It invalidates the run on the calling
+  processor too, at DispatchLevel: between the page table lock and the
+  call the thread may have been preempted and moved to another
+  processor, which the loop over the others skips, and that one kept a
+  translation to pages freed and handed out again (a bounded request's
+  buffer written into a block cache write's heap memory, and a freed
+  heap block found with a zeroed header, in the TCG clock test and the
+  bounded request stress test). Each processor publishes the address space
   it loads before switching CR3, so a processor either receives the
   request or only ever sees the changed table. The sender waits at
   DispatchLevel with interrupts on for all acknowledgements; page faults

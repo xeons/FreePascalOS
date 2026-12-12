@@ -214,7 +214,24 @@ the device has played nothing for three seconds. A self test
 (`Kernel.BoundedRequestSelfTest`) uses a driver that loses every
 request: a cancelled read and an open of a thread that must end are
 given up, the late completions leave the senders' buffers alone, and a
-thread that need not end still gets its late result. Should a process
+thread that need not end still gets its late result. A stress test
+(`Kernel.BoundedRequestStressTest`, 600 ms at boot, 30 s with the
+`boundedstress` option) has four threads
+send batches of writes sharing one give-up time (as
+`WriteBlocksTogether` does), alertable reads that are cancelled, and
+reads of a thread that must end, to a driver that completes from a
+system thread and from a deferred call at once, some at once and some
+up to 8 ms late, while another thread keeps alerting the senders: no
+write may reach the driver without its bytes, requests must be
+completed, cancelled and given up, and every record must be freed
+afterwards (`LiveBoundedRequestCount`). Mistakes in this protocol show
+where they happen, not later as a freed buffer: a record released once
+too often, a request completed a second time (`CompleteRequest` panics
+unless the request is pending, which `CallDriver` makes it) and a
+kernel address range freed while not in use (`FreeVirtualRange`) each
+panic naming the culprit's back trace. It found the stale translation after a TLB
+shootdown described in clock-power-processors.md: its senders' bytes
+turned up in a block cache write's heap memory. Should a process
 still not end (a driver stuck inside its dispatch routine), the hang
 watch says so: a process still there 10 seconds after it was told to
 end is written to the log with where each of its threads is

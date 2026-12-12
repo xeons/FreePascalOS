@@ -91,6 +91,7 @@ uses
   Kernel.PriorityInheritanceSelfTest,
   Kernel.ClockSelfTest,
   Kernel.BoundedRequestSelfTest,
+  Kernel.BoundedRequestStressTest,
   Kernel.HeapCheckTest,
   Kernel.ProtectionSelfTest,
   Kernel.ProtectionFaultTest,
@@ -452,6 +453,7 @@ begin
   RunProtectionFaultTest;
   RunIoSelfTests;
   RunBoundedRequestSelfTests;
+  RunBoundedRequestStressTest;
   RunWatchdogSelfTest;
   RunNetworkSelfTests;
   RunNetworkHardeningSelfTests;

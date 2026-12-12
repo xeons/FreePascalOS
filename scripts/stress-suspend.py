@@ -26,6 +26,10 @@ tablet still deliver input events. With LOAD=1, background shell loops
 start and end programs all the time, also across each suspend: every
 program that ends frees kernel memory, so processors that wake shoot
 down translations at once, while the others are still being woken.
+With DISKLOAD=1, background shell loops write files on the system disk
+(AHCI) and sync them, also across each suspend: writes are in flight
+as block I/O stops for the suspend, and the next ones wait for the
+resume; a panic or a write that fails ends the test.
 A background "timetest --watch" reads the uptime all the time across
 every suspend; at the end it must report that no read went back (the
 uptime pauses while asleep, and must continue from no earlier than
@@ -231,6 +235,18 @@ if os.environ.get('LOAD') == '1':
         type_on_serial(b'sh -c "while true; do /bin/true; done" &\r')
         collect(0.5)
 
+disk_load = os.environ.get('DISKLOAD') == '1'
+if disk_load:
+    for loop in range(2):
+        type_on_serial(('sh -c "while dd if=/dev/zero of=/disk-load-%d bs=4096 count=64 2>/dev/null && sync; '
+                        'do :; done; echo DISK-LOAD\\"-FAILED\\"" &\r' % loop).encode())
+        collect(0.5)
+    start = len(received)
+    type_on_serial(b'sleep 3; test -s /disk-load-0 && test -s /disk-load-1 && echo DISK-LOAD" RUNNING"\r')
+    if not wait_for('DISK-LOAD RUNNING', 60, start):
+        print('SUSPEND STRESS FAILED: the disk write loops did not start (serial log in ' + serial_log + ')')
+        finish(1)
+
 type_on_serial(b'rm -f /tmp/watch-stop; timetest --watch /tmp/watch-stop &\r')
 collect(0.5)
 
@@ -262,6 +278,8 @@ for round_number in range(rounds):
     ask_monitor('system_wakeup')
     if wait_for(marker + ' 0', 60, start):
         woken += 1
+        if b'KERNEL PANIC' in received or b'DISK-LOAD-FAILED' in received:
+            break
         if check_pointers and not pointers_work(round_number):
             pointer_failures += 1
             print('round %d (wake after %.1f s): woke, but the mouse or tablet did not work' %
@@ -283,6 +301,14 @@ for round_number in range(rounds):
     print('serial log in ' + serial_log)
     print('SUSPEND STRESS FAILED: %d of %d rounds woke' % (woken, round_number + 1))
     finish(1)
+
+if b'KERNEL PANIC' in received:
+    print('SUSPEND STRESS FAILED: the kernel panicked (serial log in ' + serial_log + ')')
+    finish(1)
+if disk_load:
+    if b'DISK-LOAD-FAILED' in received:
+        print('SUSPEND STRESS FAILED: a disk write or sync failed (serial log in ' + serial_log + ')')
+        finish(1)
 
 start = len(received)
 type_on_serial(b'touch /tmp/watch-stop\r')
