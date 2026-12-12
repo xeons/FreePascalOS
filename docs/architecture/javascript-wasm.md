@@ -310,7 +310,11 @@ Float16Array (integer-indexed exotic objects: canonical numeric keys are
 elements or nothing; fixed or length-tracking windows, out of bounds
 after a shrink or detach), %TypedArray% with all its methods working on
 the bytes (moves between same kinds, numeric sort without a comparator),
-Atomics (single agent: wait throws as on a main thread), Math.f16round,
+Atomics (single agent: wait throws as on a main thread; waitAsync's
+promises wait in the runtime's waiter list, keyed by the element's
+address, until a notify of the same element settles them with "ok" -
+the engine has no timers, so a finite timeout other than 0 waits like
+an infinite one), Math.f16round,
 and Uint8Array base64/hex. A buffer's block counts towards the heap and
 may be the host's memory (freed through the host's procedure).
 
@@ -364,14 +368,38 @@ Uncaught exceptions reach the host as `EJsError` with the stack text.
 fills them on FreePascalOS from the kernel's clock and the time zone
 database (the host tests keep the runtime's).
 
+Self-hosted built-ins (`Js.Builtins.SelfHosted.RunSelfHosted`) are
+compiled once per runtime (`Js.SharedScripts`, keyed by the source
+string's identity) and run in each realm with that realm's intrinsics
+and native helpers. Symbol.for's registry is the runtime's
+(`TJsRuntime.SymbolRegistry`), shared by its realms.
+
 **Built-ins**: Object, Function (and the generator/async function
 constructors), Array, String, Number, Boolean, Symbol, BigInt, Math,
 JSON, Error and its kinds (with causes and V8-style stack traces),
-Map/Set (ordered hash tables whose iterators survive deletions; the Set
-methods), WeakMap/WeakSet/WeakRef/FinalizationRegistry, Promise (all,
-allSettled, any, race, withResolvers, try), Array.fromAsync (written in
-JavaScript, `Js.Builtins.SelfHosted`), iterator helpers
-(Iterator.prototype.map and the others, Iterator.from), Reflect, Proxy,
+Map/Set (ordered hash tables whose iterators survive deletions;
+getOrInsert and getOrInsertComputed; the Set methods walk this set or
+the other's keys by the sizes, as specified), WeakMap/WeakSet/WeakRef/
+FinalizationRegistry, Promise (all, allSettled, any, race,
+withResolvers, try), Array.fromAsync (written in JavaScript,
+`Js.Builtins.SelfHosted`), iterator helpers (`Js.Builtins.Iterators`
+has Iterator, Iterator.from with %WrapForValidIteratorPrototype%, and
+the methods that consume: reduce, toArray, forEach, some, every, find,
+includes; `Js.Builtins.IteratorHelpers` the lazy ones - map, filter,
+take, drop, flatMap, chunks, windows, Iterator.concat, zip and
+zipKeyed - each a self-hosted generator run to a first `yield` and then
+branded with %IteratorHelperPrototype%, whose native next and return
+resume it; a return before the first next closes the underlying
+iterators, and the helper counts as completed while it does), explicit
+resource management (`Js.Disposal` keeps a scope's resources and runs
+DisposeResources for the six opDispose* instructions the compiler emits
+for `using` and `await using` in blocks, function and module bodies and
+for heads; `Js.Builtins.Disposal` has DisposableStack,
+AsyncDisposableStack, SuppressedError's use and the iterator
+prototypes' Symbol.dispose and Symbol.asyncDispose), Math.sumPrecise
+(`Js.Builtins.SumPrecise`: an exact fixed-point sum in units of 2^-1074,
+rounded once), JSON.rawJSON and isRawJSON, Reflect, Proxy (every trap's
+invariants checked against the target),
 Date (proleptic Gregorian arithmetic, ISO and toString/toUTCString
 parsing, en-US locale strings), RegExp (`Js.RegExpCompiler` and
 `Js.RegExpMatcher`: a backtracking matcher with an undo stack, a

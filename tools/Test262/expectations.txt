@@ -413,9 +413,6 @@ annexB/language/global-code/switch-dflt-global-skip-early-err-try.js  # [non-str
 annexB/language/statements/for-in/bare-initializer.js  # [non-strict] expected SyntaxError at parse, got runtime Test262: This statement should not be evaluated.
 annexB/language/statements/for-in/nonstrict-initializer.js  # [non-strict] runtime Test262Error: Expected SameValue(«0», «1») to be true
 
-# built-ins/AggregateError
-built-ins/AggregateError/proto-from-ctor-realm.js  # [non-strict] runtime Test262Error: newTarget.prototype is undefined Expected SameValue(«AggregateError», «AggregateEr...
-
 # built-ins/Array
 built-ins/Array/fromAsync/async-iterable-input-does-not-await-input.js  # [non-strict] async Test262Error: Test262Error: Actual [[object Object]] and expected [[object Promise]] should have the ...
 built-ins/Array/fromAsync/asyncitems-asynciterator-exists.js  # [non-strict] async Test262Error: Test262Error: Actual [get items[Symbol.asyncIterator], get items[Symbol.asyncIterator]]...
@@ -425,144 +422,16 @@ built-ins/Array/fromAsync/asyncitems-iterator-promise.js  # [non-strict] async T
 built-ins/Array/fromAsync/builtin.js  # [non-strict] runtime Test262Error: Prototype of Array.fromAsync is Function.prototype Expected SameValue(«[object Async...
 built-ins/Array/fromAsync/sync-iterable-with-rejecting-thenable-closes.js  # [non-strict] async Test262Error: Test262Error: Expected SameValue(«0», «1») to be true
 built-ins/Array/length/S15.4.5.2_A3_T4.js  # [non-strict] runtime Test262Error: The value of x[4294967294] is expected to equal undefined Expected SameValue(«429496...
-built-ins/Array/proto-from-ctor-realm-one.js  # [non-strict] runtime Test262Error: Object.getPrototypeOf(Reflect.construct(Array, [1], newTarget)) returns other.Array.p...
-built-ins/Array/proto-from-ctor-realm-two.js  # [non-strict] runtime Test262Error: Object.getPrototypeOf(Reflect.construct(Array, ["a", "b"], newTarget)) returns other....
-built-ins/Array/proto-from-ctor-realm-zero.js  # [non-strict] runtime Test262Error: Object.getPrototypeOf(Reflect.construct(Array, [], newTarget)) returns other.Array.pr...
 built-ins/Array/prototype/indexOf/15.4.4.14-9-9.js  # [non-strict] runtime Test262Error: a.indexOf(2,4294967290 ) Expected SameValue(«-1», «4294967294») to be true
 built-ins/Array/prototype/join/number-elements.js  # [non-strict] runtime Test262Error: single element: 5e-324 Expected SameValue(«"4.9e-324"», «"5e-324"») to be true
 built-ins/Array/prototype/lastIndexOf/15.4.4.15-5-12.js  # [non-strict] runtime Test262Error: arr.lastIndexOf(null, Infinity) Expected SameValue(«-1», «4294967294») to be true
 built-ins/Array/prototype/lastIndexOf/15.4.4.15-5-16.js  # [non-strict] runtime Test262Error: arr.lastIndexOf(true, "Infinity") Expected SameValue(«-1», «4294967294») to be tr...
 built-ins/Array/prototype/lastIndexOf/15.4.4.15-8-9.js  # [non-strict] runtime Test262Error: a.lastIndexOf(2) Expected SameValue(«-1», «4294967294») to be true
-built-ins/Array/prototype/map/15.4.4.19-8-3.js  # [non-strict] runtime Test262Error: resArr.length Expected SameValue(«4», «5») to be true
-built-ins/Array/prototype/map/15.4.4.19-8-4.js  # [non-strict] runtime Test262Error: resArr.length Expected SameValue(«2», «5») to be true
-built-ins/Array/prototype/map/15.4.4.19-8-5.js  # [non-strict] runtime Test262Error: resArr.length Expected SameValue(«3», «10») to be true
-built-ins/Array/prototype/map/15.4.4.19-8-9.js  # [non-strict] runtime Test262Error: testResult.length Expected SameValue(«2», «3») to be true
-built-ins/Array/prototype/map/15.4.4.19-8-b-1.js  # [non-strict] runtime Test262Error: resArr.length Expected SameValue(«2», «10») to be true
-built-ins/Array/prototype/map/15.4.4.19-8-b-10.js  # [non-strict] runtime Test262Error: testResult.length Expected SameValue(«3», «20») to be true
-built-ins/Array/prototype/map/callbackfn-resize-arraybuffer.js  # [non-strict] runtime Test262Error: Actual [0, 1] and expected [0, 1, undefined] should have the same contents. result (s...
-built-ins/Array/prototype/push/set-length-array-is-frozen.js  # [non-strict] runtime Test262Error: Expected a TypeError to be thrown but no exception was thrown at all
-built-ins/Array/prototype/push/set-length-array-length-is-non-writable.js  # [non-strict] runtime Test262Error: Expected a TypeError to be thrown but no exception was thrown at all
 built-ins/Array/prototype/reverse/length-exceeding-integer-limit-with-proxy.js  # [non-strict] runtime Test262Error: Actual [Get:length, Has:0, Get:0, Has:9007199254740990, Get:9007199254740990, Set:0, ...
-built-ins/Array/prototype/Symbol.unscopables/array-find-from-last.js  # [non-strict] runtime Test262Error: `findLast` property value Expected SameValue(«undefined», «true») to be true
-built-ins/Array/prototype/Symbol.unscopables/change-array-by-copy.js  # [non-strict] runtime Test262Error: toReversed should be an own property
-built-ins/Array/prototype/Symbol.unscopables/value.js  # [non-strict] runtime Test262Error: `copyWithin` property value Expected SameValue(«undefined», «true») to be true
 built-ins/Array/prototype/toSpliced/length-clamped-to-2pow53minus1.js  # [non-strict] runtime Test262Error: Expected SameValue(«0», «2») to be true
 built-ins/Array/prototype/toSpliced/length-exceeding-array-length-limit.js  # [non-strict] runtime Test262Error: Expected a RangeError but got a Test262Error
-built-ins/Array/prototype/toString/call-with-boolean.js  # [non-strict] runtime Test262Error: Array.prototype.toString.call(true) must return "[object Boolean]" Expected SameValue...
-built-ins/Array/prototype/toString/non-callable-join-string-tag.js  # [non-strict] runtime Test262Error: Expected SameValue(«"[object Array]"», «"[object Object]"») to be true
-built-ins/Array/prototype/unshift/set-length-array-is-frozen.js  # [non-strict] runtime Test262Error: Expected a TypeError to be thrown but no exception was thrown at all
-built-ins/Array/prototype/unshift/set-length-array-length-is-non-writable.js  # [non-strict] runtime Test262Error: Expected a TypeError to be thrown but no exception was thrown at all
 built-ins/Array/prototype/with/length-exceeding-array-length-limit.js  # host exception EOutOfMemory: Out of memory
 built-ins/Array/S15.4.5.2_A1_T1.js  # [non-strict] runtime Test262Error: The value of x.length is expected to be 2147483649 Expected SameValue(«2», «214748...
-
-# built-ins/ArrayBuffer
-built-ins/ArrayBuffer/proto-from-ctor-realm.js  # [non-strict] runtime Test262Error: Expected SameValue(«[object ArrayBuffer]», «[object ArrayBuffer]») to be true
-
-# built-ins/AsyncDisposableStack
-built-ins/AsyncDisposableStack/constructor.js  # [non-strict] runtime Test262Error: typeof AsyncDisposableStack is function Expected SameValue(«"undefined"», «"functi...
-built-ins/AsyncDisposableStack/instance-extensible.js  # [non-strict] runtime ReferenceError: AsyncDisposableStack is not defined
-built-ins/AsyncDisposableStack/is-a-constructor.js  # [non-strict] runtime ReferenceError: AsyncDisposableStack is not defined
-built-ins/AsyncDisposableStack/length.js  # [non-strict] runtime ReferenceError: AsyncDisposableStack is not defined
-built-ins/AsyncDisposableStack/name.js  # [non-strict] runtime ReferenceError: AsyncDisposableStack is not defined
-built-ins/AsyncDisposableStack/newtarget-prototype-is-not-object.js  # [non-strict] runtime ReferenceError: AsyncDisposableStack is not defined
-built-ins/AsyncDisposableStack/prop-desc.js  # [non-strict] runtime Test262Error: AsyncDisposableStack should be an own property
-built-ins/AsyncDisposableStack/proto-from-ctor-realm.js  # [non-strict] runtime ReferenceError: AsyncDisposableStack is not defined
-built-ins/AsyncDisposableStack/proto.js  # [non-strict] runtime ReferenceError: AsyncDisposableStack is not defined
-built-ins/AsyncDisposableStack/prototype-from-newtarget-abrupt.js  # [non-strict] runtime Test262Error: Expected a Test262Error but got a ReferenceError
-built-ins/AsyncDisposableStack/prototype-from-newtarget-custom.js  # [non-strict] runtime ReferenceError: AsyncDisposableStack is not defined
-built-ins/AsyncDisposableStack/prototype-from-newtarget.js  # [non-strict] runtime ReferenceError: AsyncDisposableStack is not defined
-built-ins/AsyncDisposableStack/prototype/adopt/adds-value-onDisposeAsync.js  # [non-strict] async ReferenceError: AsyncDisposableStack is not defined
-built-ins/AsyncDisposableStack/prototype/adopt/allows-any-value.js  # [non-strict] runtime ReferenceError: AsyncDisposableStack is not defined
-built-ins/AsyncDisposableStack/prototype/adopt/length.js  # [non-strict] runtime ReferenceError: AsyncDisposableStack is not defined
-built-ins/AsyncDisposableStack/prototype/adopt/name.js  # [non-strict] runtime ReferenceError: AsyncDisposableStack is not defined
-built-ins/AsyncDisposableStack/prototype/adopt/not-a-constructor.js  # [non-strict] runtime ReferenceError: AsyncDisposableStack is not defined
-built-ins/AsyncDisposableStack/prototype/adopt/prop-desc.js  # [non-strict] runtime ReferenceError: AsyncDisposableStack is not defined
-built-ins/AsyncDisposableStack/prototype/adopt/puts-value-onDisposeAsync-on-top-of-stack.js  # [non-strict] async ReferenceError: AsyncDisposableStack is not defined
-built-ins/AsyncDisposableStack/prototype/adopt/returns-value.js  # [non-strict] runtime ReferenceError: AsyncDisposableStack is not defined
-built-ins/AsyncDisposableStack/prototype/adopt/this-does-not-have-internal-asyncdisposablestate-throws.js  # [non-strict] runtime ReferenceError: AsyncDisposableStack is not defined
-built-ins/AsyncDisposableStack/prototype/adopt/this-not-object-throws.js  # [non-strict] runtime ReferenceError: AsyncDisposableStack is not defined
-built-ins/AsyncDisposableStack/prototype/adopt/throws-if-disposed.js  # [non-strict] runtime ReferenceError: AsyncDisposableStack is not defined
-built-ins/AsyncDisposableStack/prototype/adopt/throws-if-onDisposeAsync-not-callable.js  # [non-strict] runtime ReferenceError: AsyncDisposableStack is not defined
-built-ins/AsyncDisposableStack/prototype/constructor.js  # [non-strict] runtime ReferenceError: AsyncDisposableStack is not defined
-built-ins/AsyncDisposableStack/prototype/defer/adds-onDisposeAsync.js  # [non-strict] async ReferenceError: AsyncDisposableStack is not defined
-built-ins/AsyncDisposableStack/prototype/defer/length.js  # [non-strict] runtime ReferenceError: AsyncDisposableStack is not defined
-built-ins/AsyncDisposableStack/prototype/defer/name.js  # [non-strict] runtime ReferenceError: AsyncDisposableStack is not defined
-built-ins/AsyncDisposableStack/prototype/defer/not-a-constructor.js  # [non-strict] runtime ReferenceError: AsyncDisposableStack is not defined
-built-ins/AsyncDisposableStack/prototype/defer/prop-desc.js  # [non-strict] runtime ReferenceError: AsyncDisposableStack is not defined
-built-ins/AsyncDisposableStack/prototype/defer/puts-onDisposeAsync-on-top-of-stack.js  # [non-strict] async ReferenceError: AsyncDisposableStack is not defined
-built-ins/AsyncDisposableStack/prototype/defer/returns-undefined.js  # [non-strict] runtime ReferenceError: AsyncDisposableStack is not defined
-built-ins/AsyncDisposableStack/prototype/defer/this-does-not-have-internal-asyncdisposablestate-throws.js  # [non-strict] runtime ReferenceError: AsyncDisposableStack is not defined
-built-ins/AsyncDisposableStack/prototype/defer/this-not-object-throws.js  # [non-strict] runtime ReferenceError: AsyncDisposableStack is not defined
-built-ins/AsyncDisposableStack/prototype/defer/throws-if-disposed.js  # [non-strict] runtime ReferenceError: AsyncDisposableStack is not defined
-built-ins/AsyncDisposableStack/prototype/defer/throws-if-onDisposeAsync-not-callable.js  # [non-strict] runtime ReferenceError: AsyncDisposableStack is not defined
-built-ins/AsyncDisposableStack/prototype/disposeAsync/disposes-resources-in-reverse-order.js  # [non-strict] async ReferenceError: AsyncDisposableStack is not defined
-built-ins/AsyncDisposableStack/prototype/disposeAsync/does-not-reinvoke-disposers-if-already-disposed.js  # [non-strict] async ReferenceError: AsyncDisposableStack is not defined
-built-ins/AsyncDisposableStack/prototype/disposeAsync/does-not-reinvoke-disposers-if-dispose-already-started.js  # [non-strict] async ReferenceError: AsyncDisposableStack is not defined
-built-ins/AsyncDisposableStack/prototype/disposeAsync/does-not-reject-if-already-disposed.js  # [non-strict] async ReferenceError: AsyncDisposableStack is not defined
-built-ins/AsyncDisposableStack/prototype/disposeAsync/explicit-await-for-null.js  # [non-strict] async ReferenceError: AsyncDisposableStack is not defined
-built-ins/AsyncDisposableStack/prototype/disposeAsync/explicit-await-for-undefined.js  # [non-strict] async ReferenceError: AsyncDisposableStack is not defined
-built-ins/AsyncDisposableStack/prototype/disposeAsync/explicit-await-skipped-when-empty.js  # [non-strict] async ReferenceError: AsyncDisposableStack is not defined
-built-ins/AsyncDisposableStack/prototype/disposeAsync/length.js  # [non-strict] runtime ReferenceError: AsyncDisposableStack is not defined
-built-ins/AsyncDisposableStack/prototype/disposeAsync/name.js  # [non-strict] runtime ReferenceError: AsyncDisposableStack is not defined
-built-ins/AsyncDisposableStack/prototype/disposeAsync/not-a-constructor.js  # [non-strict] runtime ReferenceError: AsyncDisposableStack is not defined
-built-ins/AsyncDisposableStack/prototype/disposeAsync/prop-desc.js  # [non-strict] runtime ReferenceError: AsyncDisposableStack is not defined
-built-ins/AsyncDisposableStack/prototype/disposeAsync/rejects-with-error-as-is-if-only-one-error-during-disposal.js  # [non-strict] async ReferenceError: AsyncDisposableStack is not defined
-built-ins/AsyncDisposableStack/prototype/disposeAsync/rejects-with-suppressederror-if-multiple-errors-during-disposal.js  # [non-strict] async ReferenceError: AsyncDisposableStack is not defined
-built-ins/AsyncDisposableStack/prototype/disposeAsync/resolves-to-undefined.js  # [non-strict] async ReferenceError: AsyncDisposableStack is not defined
-built-ins/AsyncDisposableStack/prototype/disposeAsync/returns-promise.js  # [non-strict] runtime ReferenceError: AsyncDisposableStack is not defined
-built-ins/AsyncDisposableStack/prototype/disposeAsync/sets-state-to-disposed.js  # [non-strict] async ReferenceError: AsyncDisposableStack is not defined
-built-ins/AsyncDisposableStack/prototype/disposeAsync/Symbol.asyncDispose-method-not-async.js  # [non-strict] async ReferenceError: AsyncDisposableStack is not defined
-built-ins/AsyncDisposableStack/prototype/disposeAsync/this-does-not-have-internal-asyncdisposablestate-rejects.js  # [non-strict] async ReferenceError: AsyncDisposableStack is not defined
-built-ins/AsyncDisposableStack/prototype/disposeAsync/this-not-object-rejects.js  # [non-strict] runtime ReferenceError: AsyncDisposableStack is not defined
-built-ins/AsyncDisposableStack/prototype/disposed/does-not-have-asyncdisposablestate-internal-slot.js  # [non-strict] runtime ReferenceError: AsyncDisposableStack is not defined
-built-ins/AsyncDisposableStack/prototype/disposed/getter.js  # [non-strict] runtime ReferenceError: AsyncDisposableStack is not defined
-built-ins/AsyncDisposableStack/prototype/disposed/length.js  # [non-strict] runtime ReferenceError: AsyncDisposableStack is not defined
-built-ins/AsyncDisposableStack/prototype/disposed/name.js  # [non-strict] runtime ReferenceError: AsyncDisposableStack is not defined
-built-ins/AsyncDisposableStack/prototype/disposed/returns-false-when-not-disposed.js  # [non-strict] runtime ReferenceError: AsyncDisposableStack is not defined
-built-ins/AsyncDisposableStack/prototype/disposed/returns-true-when-disposed.js  # [non-strict] runtime ReferenceError: AsyncDisposableStack is not defined
-built-ins/AsyncDisposableStack/prototype/disposed/this-not-object-throw.js  # [non-strict] runtime ReferenceError: AsyncDisposableStack is not defined
-built-ins/AsyncDisposableStack/prototype/move/does-not-dispose-resources.js  # [non-strict] runtime ReferenceError: AsyncDisposableStack is not defined
-built-ins/AsyncDisposableStack/prototype/move/length.js  # [non-strict] runtime ReferenceError: AsyncDisposableStack is not defined
-built-ins/AsyncDisposableStack/prototype/move/name.js  # [non-strict] runtime ReferenceError: AsyncDisposableStack is not defined
-built-ins/AsyncDisposableStack/prototype/move/not-a-constructor.js  # [non-strict] runtime ReferenceError: AsyncDisposableStack is not defined
-built-ins/AsyncDisposableStack/prototype/move/prop-desc.js  # [non-strict] runtime ReferenceError: AsyncDisposableStack is not defined
-built-ins/AsyncDisposableStack/prototype/move/returns-new-asyncdisposablestack-that-contains-moved-resources.js  # [non-strict] async ReferenceError: AsyncDisposableStack is not defined
-built-ins/AsyncDisposableStack/prototype/move/returns-new-asyncdisposablestack-that-is-still-pending.js  # [non-strict] runtime ReferenceError: AsyncDisposableStack is not defined
-built-ins/AsyncDisposableStack/prototype/move/returns-new-asyncdisposablestack.js  # [non-strict] runtime ReferenceError: AsyncDisposableStack is not defined
-built-ins/AsyncDisposableStack/prototype/move/sets-state-to-disposed.js  # [non-strict] runtime ReferenceError: AsyncDisposableStack is not defined
-built-ins/AsyncDisposableStack/prototype/move/still-returns-new-asyncdisposablestack-when-subclassed.js  # [non-strict] runtime ReferenceError: AsyncDisposableStack is not defined
-built-ins/AsyncDisposableStack/prototype/move/this-does-not-have-internal-asyncdisposablestate-throws.js  # [non-strict] runtime ReferenceError: AsyncDisposableStack is not defined
-built-ins/AsyncDisposableStack/prototype/move/this-not-object-throws.js  # [non-strict] runtime ReferenceError: AsyncDisposableStack is not defined
-built-ins/AsyncDisposableStack/prototype/move/throws-if-disposed.js  # [non-strict] runtime ReferenceError: AsyncDisposableStack is not defined
-built-ins/AsyncDisposableStack/prototype/prop-desc.js  # [non-strict] runtime ReferenceError: AsyncDisposableStack is not defined
-built-ins/AsyncDisposableStack/prototype/proto.js  # [non-strict] runtime ReferenceError: AsyncDisposableStack is not defined
-built-ins/AsyncDisposableStack/prototype/Symbol.asyncDispose.js  # [non-strict] runtime ReferenceError: AsyncDisposableStack is not defined
-built-ins/AsyncDisposableStack/prototype/Symbol.toStringTag.js  # [non-strict] runtime ReferenceError: AsyncDisposableStack is not defined
-built-ins/AsyncDisposableStack/prototype/use/adds-async-disposable-value.js  # [non-strict] async ReferenceError: AsyncDisposableStack is not defined
-built-ins/AsyncDisposableStack/prototype/use/adds-sync-disposable-value.js  # [non-strict] async ReferenceError: AsyncDisposableStack is not defined
-built-ins/AsyncDisposableStack/prototype/use/allows-null-value.js  # [non-strict] async ReferenceError: AsyncDisposableStack is not defined
-built-ins/AsyncDisposableStack/prototype/use/allows-undefined-value.js  # [non-strict] async ReferenceError: AsyncDisposableStack is not defined
-built-ins/AsyncDisposableStack/prototype/use/gets-value-Symbol.asyncDispose-property-once.js  # [non-strict] async ReferenceError: AsyncDisposableStack is not defined
-built-ins/AsyncDisposableStack/prototype/use/gets-value-Symbol.dispose-property-after-trying-Symbol.asyncDispose.js  # [non-strict] async ReferenceError: AsyncDisposableStack is not defined
-built-ins/AsyncDisposableStack/prototype/use/gets-value-Symbol.dispose-property-once.js  # [non-strict] async ReferenceError: AsyncDisposableStack is not defined
-built-ins/AsyncDisposableStack/prototype/use/length.js  # [non-strict] runtime ReferenceError: AsyncDisposableStack is not defined
-built-ins/AsyncDisposableStack/prototype/use/name.js  # [non-strict] runtime ReferenceError: AsyncDisposableStack is not defined
-built-ins/AsyncDisposableStack/prototype/use/not-a-constructor.js  # [non-strict] runtime ReferenceError: AsyncDisposableStack is not defined
-built-ins/AsyncDisposableStack/prototype/use/prop-desc.js  # [non-strict] runtime ReferenceError: AsyncDisposableStack is not defined
-built-ins/AsyncDisposableStack/prototype/use/puts-value-on-top-of-stack.js  # [non-strict] async ReferenceError: AsyncDisposableStack is not defined
-built-ins/AsyncDisposableStack/prototype/use/returns-value.js  # [non-strict] runtime ReferenceError: AsyncDisposableStack is not defined
-built-ins/AsyncDisposableStack/prototype/use/Symbol.asyncDispose-getter.js  # [non-strict] async ReferenceError: AsyncDisposableStack is not defined
-built-ins/AsyncDisposableStack/prototype/use/Symbol.dispose-getter.js  # [non-strict] async ReferenceError: AsyncDisposableStack is not defined
-built-ins/AsyncDisposableStack/prototype/use/this-does-not-have-internal-asyncdisposablestate-throws.js  # [non-strict] runtime ReferenceError: AsyncDisposableStack is not defined
-built-ins/AsyncDisposableStack/prototype/use/this-not-object-throws.js  # [non-strict] runtime ReferenceError: AsyncDisposableStack is not defined
-built-ins/AsyncDisposableStack/prototype/use/throws-if-disposed.js  # [non-strict] runtime ReferenceError: AsyncDisposableStack is not defined
-built-ins/AsyncDisposableStack/prototype/use/throws-if-value-missing-Symbol.asyncDispose-and-Symbol.dispose.js  # [non-strict] runtime ReferenceError: AsyncDisposableStack is not defined
-built-ins/AsyncDisposableStack/prototype/use/throws-if-value-not-object.js  # [non-strict] runtime ReferenceError: AsyncDisposableStack is not defined
-built-ins/AsyncDisposableStack/prototype/use/throws-if-value-Symbol.asyncDispose-property-is-null-or-undefined.js  # [non-strict] runtime ReferenceError: AsyncDisposableStack is not defined
-built-ins/AsyncDisposableStack/prototype/use/throws-if-value-Symbol.asyncDispose-property-not-callable.js  # [non-strict] runtime ReferenceError: AsyncDisposableStack is not defined
-built-ins/AsyncDisposableStack/prototype/use/throws-if-value-Symbol.dispose-property-is-null-or-undefined.js  # [non-strict] runtime ReferenceError: AsyncDisposableStack is not defined
-built-ins/AsyncDisposableStack/prototype/use/throws-if-value-Symbol.dispose-property-not-callable.js  # [non-strict] runtime ReferenceError: AsyncDisposableStack is not defined
-built-ins/AsyncDisposableStack/undefined-newtarget-throws.js  # [non-strict] runtime Test262Error: Expected a TypeError but got a ReferenceError
 
 # built-ins/AsyncFromSyncIteratorPrototype
 built-ins/AsyncFromSyncIteratorPrototype/next/for-await-iterator-next-rejected-promise-close.js  # [non-strict] async Test262Error: Test262Error: Expected SameValue(«0», «1») to be true
@@ -601,119 +470,8 @@ built-ins/AsyncGeneratorPrototype/return/return-suspendedYield-broken-promise-tr
 built-ins/AsyncGeneratorPrototype/return/return-suspendedYield-promise.js  # [non-strict] async Test262Error: Test262Error: AsyncGeneratorResolve(generator, resultValue, true) Expected SameValue(«...
 built-ins/AsyncGeneratorPrototype/throw/request-queue-order-state-executing.js  # [non-strict] async Test262Error: Test262Error: Expected SameValue(«2», «1») to be true
 
-# built-ins/AsyncIteratorPrototype
-built-ins/AsyncIteratorPrototype/Symbol.asyncDispose/invokes-return.js  # [non-strict] async TypeError: iter[Symbol.asyncDispose] is not a function
-built-ins/AsyncIteratorPrototype/Symbol.asyncDispose/is-function.js  # [non-strict] runtime Test262Error: Expected SameValue(«"undefined"», «"function"») to be true
-built-ins/AsyncIteratorPrototype/Symbol.asyncDispose/length.js  # [non-strict] runtime TypeError: Cannot convert undefined or null to object
-built-ins/AsyncIteratorPrototype/Symbol.asyncDispose/name.js  # [non-strict] runtime TypeError: Cannot convert undefined or null to object
-built-ins/AsyncIteratorPrototype/Symbol.asyncDispose/prop-desc.js  # [non-strict] runtime Test262Error: undefined should be an own property
-built-ins/AsyncIteratorPrototype/Symbol.asyncDispose/return-val.js  # [non-strict] runtime TypeError: AsyncIteratorPrototype[Symbol.asyncDispose] is not a function
-built-ins/AsyncIteratorPrototype/Symbol.asyncDispose/throw-rejected-return.js  # [non-strict] async Test262Error: Test262Error: Promise should be rejected Expected a CatchError to be thrown asynchronou...
-built-ins/AsyncIteratorPrototype/Symbol.asyncDispose/throw-return-getter.js  # [non-strict] async Test262Error: Test262Error: Promise should be rejected Expected a CatchError to be thrown asynchronou...
-built-ins/AsyncIteratorPrototype/Symbol.asyncDispose/throw-return.js  # [non-strict] async Test262Error: Test262Error: Promise should be rejected Expected a CatchError to be thrown asynchronou...
-
-# built-ins/Atomics
-built-ins/Atomics/notify/retrieve-length-before-index-coercion-non-shared-detached.js  # [non-strict] runtime RangeError: Invalid atomic access index
-built-ins/Atomics/notify/retrieve-length-before-index-coercion-non-shared-resize-to-zero.js  # [non-strict] runtime RangeError: Invalid atomic access index
-built-ins/Atomics/notify/retrieve-length-before-index-coercion-non-shared.js  # [non-strict] runtime Test262Error: Expected a RangeError but got a Test262Error
-built-ins/Atomics/notify/retrieve-length-before-index-coercion.js  # [non-strict] runtime Test262Error: Expected a RangeError but got a Test262Error
-built-ins/Atomics/wait/bigint/non-shared-bufferdata-throws.js  # [non-strict] runtime Test262Error: Expected a TypeError but got a Test262Error
-built-ins/Atomics/wait/non-shared-bufferdata-throws.js  # [non-strict] runtime Test262Error: Expected a TypeError but got a Test262Error
-built-ins/Atomics/wait/retrieve-length-before-index-coercion.js  # [non-strict] runtime Test262Error: Expected a RangeError but got a Test262Error
-built-ins/Atomics/waitAsync/bad-range.js  # [non-strict] runtime Test262Error: The value of `typeof Atomics.waitAsync` is "function" Expected SameValue(«"undefined...
-built-ins/Atomics/waitAsync/bigint/bad-range.js  # [non-strict] runtime Test262Error: The value of `typeof Atomics.waitAsync` is "function" Expected SameValue(«"undefined...
-built-ins/Atomics/waitAsync/bigint/false-for-timeout.js  # [non-strict] runtime Test262Error: The value of `typeof Atomics.waitAsync` is "function" Expected SameValue(«"undefined...
-built-ins/Atomics/waitAsync/bigint/negative-index-throws.js  # [non-strict] runtime Test262Error: The value of `typeof Atomics.waitAsync` is "function" Expected SameValue(«"undefined...
-built-ins/Atomics/waitAsync/bigint/negative-timeout.js  # [non-strict] runtime Test262Error: The value of `typeof Atomics.waitAsync` is "function" Expected SameValue(«"undefined...
-built-ins/Atomics/waitAsync/bigint/non-bigint64-typedarray-throws.js  # [non-strict] runtime Test262Error: The value of `typeof Atomics.waitAsync` is "function" Expected SameValue(«"undefined...
-built-ins/Atomics/waitAsync/bigint/non-shared-bufferdata-throws.js  # [non-strict] runtime Test262Error: The value of `typeof Atomics.waitAsync` is "function" Expected SameValue(«"undefined...
-built-ins/Atomics/waitAsync/bigint/not-a-typedarray-throws.js  # [non-strict] runtime Test262Error: The value of `typeof Atomics.waitAsync` is "function" Expected SameValue(«"undefined...
-built-ins/Atomics/waitAsync/bigint/not-an-object-throws.js  # [non-strict] runtime Test262Error: The value of `typeof Atomics.waitAsync` is "function" Expected SameValue(«"undefined...
-built-ins/Atomics/waitAsync/bigint/null-bufferdata-throws.js  # [non-strict] runtime Test262Error: The value of `typeof Atomics.waitAsync` is "function" Expected SameValue(«"undefined...
-built-ins/Atomics/waitAsync/bigint/null-for-timeout.js  # [non-strict] runtime Test262Error: The value of `typeof Atomics.waitAsync` is "function" Expected SameValue(«"undefined...
-built-ins/Atomics/waitAsync/bigint/object-for-timeout.js  # [non-strict] runtime Test262Error: The value of `typeof Atomics.waitAsync` is "function" Expected SameValue(«"undefined...
-built-ins/Atomics/waitAsync/bigint/out-of-range-index-throws.js  # [non-strict] runtime Test262Error: The value of `typeof Atomics.waitAsync` is "function" Expected SameValue(«"undefined...
-built-ins/Atomics/waitAsync/bigint/poisoned-object-for-timeout-throws.js  # [non-strict] runtime Test262Error: The value of `typeof Atomics.waitAsync` is "function" Expected SameValue(«"undefined...
-built-ins/Atomics/waitAsync/bigint/symbol-for-index-throws.js  # [non-strict] runtime Test262Error: The value of `typeof Atomics.waitAsync` is "function" Expected SameValue(«"undefined...
-built-ins/Atomics/waitAsync/bigint/symbol-for-timeout-throws.js  # [non-strict] runtime Test262Error: The value of `typeof Atomics.waitAsync` is "function" Expected SameValue(«"undefined...
-built-ins/Atomics/waitAsync/bigint/symbol-for-value-throws.js  # [non-strict] runtime Test262Error: The value of `typeof Atomics.waitAsync` is "function" Expected SameValue(«"undefined...
-built-ins/Atomics/waitAsync/bigint/undefined-for-timeout.js  # [non-strict] runtime Test262Error: The value of `typeof Atomics.waitAsync` is "function" Expected SameValue(«"undefined...
-built-ins/Atomics/waitAsync/bigint/value-not-equal.js  # [non-strict] runtime Test262Error: The value of `typeof Atomics.waitAsync` is "function" Expected SameValue(«"undefined...
-built-ins/Atomics/waitAsync/descriptor.js  # [non-strict] runtime Test262Error: waitAsync should be an own property
-built-ins/Atomics/waitAsync/false-for-timeout.js  # [non-strict] runtime Test262Error: The value of `typeof Atomics.waitAsync` is "function" Expected SameValue(«"undefined...
-built-ins/Atomics/waitAsync/implicit-infinity-for-timeout.js  # [non-strict] runtime Test262Error: The value of `typeof Atomics.waitAsync` is "function" Expected SameValue(«"undefined...
-built-ins/Atomics/waitAsync/is-function.js  # [non-strict] runtime Test262Error: The value of `typeof Atomics.waitAsync` is "function" Expected SameValue(«"undefined...
-built-ins/Atomics/waitAsync/length.js  # [non-strict] runtime TypeError: Cannot convert undefined or null to object
-built-ins/Atomics/waitAsync/name.js  # [non-strict] runtime TypeError: Cannot convert undefined or null to object
-built-ins/Atomics/waitAsync/negative-index-throws.js  # [non-strict] runtime Test262Error: The value of `typeof Atomics.waitAsync` is "function" Expected SameValue(«"undefined...
-built-ins/Atomics/waitAsync/negative-timeout.js  # [non-strict] runtime Test262Error: The value of `typeof Atomics.waitAsync` is "function" Expected SameValue(«"undefined...
-built-ins/Atomics/waitAsync/non-int32-typedarray-throws.js  # [non-strict] runtime Test262Error: The value of `typeof Atomics.waitAsync` is "function" Expected SameValue(«"undefined...
-built-ins/Atomics/waitAsync/non-shared-bufferdata-throws.js  # [non-strict] runtime Test262Error: The value of `typeof Atomics.waitAsync` is "function" Expected SameValue(«"undefined...
-built-ins/Atomics/waitAsync/not-a-typedarray-throws.js  # [non-strict] runtime Test262Error: The value of `typeof Atomics.waitAsync` is "function" Expected SameValue(«"undefined...
-built-ins/Atomics/waitAsync/not-an-object-throws.js  # [non-strict] runtime Test262Error: The value of `typeof Atomics.waitAsync` is "function" Expected SameValue(«"undefined...
-built-ins/Atomics/waitAsync/null-bufferdata-throws.js  # [non-strict] runtime Test262Error: The value of `typeof Atomics.waitAsync` is "function" Expected SameValue(«"undefined...
-built-ins/Atomics/waitAsync/null-for-timeout.js  # [non-strict] runtime Test262Error: The value of `typeof Atomics.waitAsync` is "function" Expected SameValue(«"undefined...
-built-ins/Atomics/waitAsync/object-for-timeout.js  # [non-strict] runtime Test262Error: The value of `typeof Atomics.waitAsync` is "function" Expected SameValue(«"undefined...
-built-ins/Atomics/waitAsync/out-of-range-index-throws.js  # [non-strict] runtime Test262Error: The value of `typeof Atomics.waitAsync` is "function" Expected SameValue(«"undefined...
-built-ins/Atomics/waitAsync/poisoned-object-for-timeout-throws.js  # [non-strict] runtime Test262Error: The value of `typeof Atomics.waitAsync` is "function" Expected SameValue(«"undefined...
-built-ins/Atomics/waitAsync/retrieve-length-before-index-coercion.js  # [non-strict] runtime Test262Error: Expected a RangeError but got a TypeError
-built-ins/Atomics/waitAsync/returns-result-object-value-is-promise-resolves-to-ok.js  # [non-strict] runtime Test262Error: The value of `typeof Atomics.waitAsync` is "function" Expected SameValue(«"undefined...
-built-ins/Atomics/waitAsync/returns-result-object-value-is-string-not-equal.js  # [non-strict] runtime Test262Error: The value of `typeof Atomics.waitAsync` is "function" Expected SameValue(«"undefined...
-built-ins/Atomics/waitAsync/returns-result-object-value-is-string-timed-out.js  # [non-strict] runtime Test262Error: The value of `typeof Atomics.waitAsync` is "function" Expected SameValue(«"undefined...
-built-ins/Atomics/waitAsync/symbol-for-index-throws.js  # [non-strict] runtime Test262Error: The value of `typeof Atomics.waitAsync` is "function" Expected SameValue(«"undefined...
-built-ins/Atomics/waitAsync/symbol-for-timeout-throws.js  # [non-strict] runtime Test262Error: The value of `typeof Atomics.waitAsync` is "function" Expected SameValue(«"undefined...
-built-ins/Atomics/waitAsync/symbol-for-value-throws.js  # [non-strict] runtime Test262Error: The value of `typeof Atomics.waitAsync` is "function" Expected SameValue(«"undefined...
-built-ins/Atomics/waitAsync/undefined-for-timeout.js  # [non-strict] runtime Test262Error: The value of `typeof Atomics.waitAsync` is "function" Expected SameValue(«"undefined...
-built-ins/Atomics/waitAsync/validate-arraytype-before-index-coercion.js  # [non-strict] runtime Test262Error: The value of `typeof Atomics.waitAsync` is "function" Expected SameValue(«"undefined...
-built-ins/Atomics/waitAsync/validate-arraytype-before-timeout-coercion.js  # [non-strict] runtime Test262Error: The value of `typeof Atomics.waitAsync` is "function" Expected SameValue(«"undefined...
-built-ins/Atomics/waitAsync/validate-arraytype-before-value-coercion.js  # [non-strict] runtime Test262Error: The value of `typeof Atomics.waitAsync` is "function" Expected SameValue(«"undefined...
-built-ins/Atomics/waitAsync/value-not-equal.js  # [non-strict] runtime Test262Error: The value of `typeof Atomics.waitAsync` is "function" Expected SameValue(«"undefined...
-
-# built-ins/Boolean
-built-ins/Boolean/proto-from-ctor-realm.js  # [non-strict] runtime Test262Error: Expected SameValue(«false», «false») to be true
-
-# built-ins/DataView
-built-ins/DataView/proto-from-ctor-realm-sab.js  # [non-strict] runtime Test262Error: Expected SameValue(«[object DataView]», «[object DataView]») to be true
-built-ins/DataView/proto-from-ctor-realm.js  # [non-strict] runtime Test262Error: Expected SameValue(«[object DataView]», «[object DataView]») to be true
-built-ins/DataView/prototype/byteLength/detached-buffer.js  # [non-strict] runtime TypeError: DataView is out of bounds
-built-ins/DataView/prototype/byteLength/resizable-array-buffer-auto.js  # [non-strict] runtime TypeError: DataView is out of bounds
-built-ins/DataView/prototype/byteLength/resizable-array-buffer-fixed.js  # [non-strict] runtime TypeError: DataView is out of bounds
-built-ins/DataView/prototype/byteOffset/detached-buffer.js  # [non-strict] runtime TypeError: DataView is out of bounds
-built-ins/DataView/prototype/byteOffset/resizable-array-buffer-auto.js  # [non-strict] runtime TypeError: DataView is out of bounds
-built-ins/DataView/prototype/byteOffset/resizable-array-buffer-fixed.js  # [non-strict] runtime TypeError: DataView is out of bounds
-
 # built-ins/Date
 built-ins/Date/parse/year-zero.js  # [non-strict] runtime Test262Error: reject minus zero as extended year Expected SameValue(«-62159440500000», «NaN») t...
-built-ins/Date/proto-from-ctor-realm-one.js  # [non-strict] runtime Test262Error: Expected SameValue(«[object Object]», «[object Object]») to be true
-built-ins/Date/proto-from-ctor-realm-two.js  # [non-strict] runtime Test262Error: Expected SameValue(«[object Object]», «[object Object]») to be true
-built-ins/Date/proto-from-ctor-realm-zero.js  # [non-strict] runtime Test262Error: Expected SameValue(«[object Object]», «[object Object]») to be true
-built-ins/Date/prototype/setDate/date-value-read-before-tonumber-when-date-is-invalid.js  # [non-strict] runtime Test262Error: result is NaN Expected SameValue(«-2592000000», «NaN») to be true
-built-ins/Date/prototype/setDate/date-value-read-before-tonumber-when-date-is-valid.js  # [non-strict] runtime Test262Error: result is not NaN Expected SameValue(«NaN», «NaN») to be false
-built-ins/Date/prototype/setHours/date-value-read-before-tonumber-when-date-is-invalid.js  # [non-strict] runtime Test262Error: result is NaN Expected SameValue(«-61200000», «NaN») to be true
-built-ins/Date/prototype/setHours/date-value-read-before-tonumber-when-date-is-valid.js  # [non-strict] runtime Test262Error: result is not NaN Expected SameValue(«NaN», «NaN») to be false
-built-ins/Date/prototype/setMilliseconds/date-value-read-before-tonumber-when-date-is-invalid.js  # [non-strict] runtime Test262Error: result is NaN Expected SameValue(«1», «NaN») to be true
-built-ins/Date/prototype/setMilliseconds/date-value-read-before-tonumber-when-date-is-valid.js  # [non-strict] runtime Test262Error: result is not NaN Expected SameValue(«NaN», «NaN») to be false
-built-ins/Date/prototype/setMinutes/date-value-read-before-tonumber-when-date-is-invalid.js  # [non-strict] runtime Test262Error: result is NaN Expected SameValue(«60000», «NaN») to be true
-built-ins/Date/prototype/setMinutes/date-value-read-before-tonumber-when-date-is-valid.js  # [non-strict] runtime Test262Error: result is not NaN Expected SameValue(«NaN», «NaN») to be false
-built-ins/Date/prototype/setMonth/date-value-read-before-tonumber-when-date-is-invalid.js  # [non-strict] runtime Test262Error: result is NaN Expected SameValue(«-26179200000», «NaN») to be true
-built-ins/Date/prototype/setMonth/date-value-read-before-tonumber-when-date-is-valid.js  # [non-strict] runtime Test262Error: result is not NaN Expected SameValue(«NaN», «NaN») to be false
-built-ins/Date/prototype/setSeconds/date-value-read-before-tonumber-when-date-is-invalid.js  # [non-strict] runtime Test262Error: result is NaN Expected SameValue(«1000», «NaN») to be true
-built-ins/Date/prototype/setSeconds/date-value-read-before-tonumber-when-date-is-valid.js  # [non-strict] runtime Test262Error: result is not NaN Expected SameValue(«NaN», «NaN») to be false
-built-ins/Date/prototype/setUTCDate/date-value-read-before-tonumber-when-date-is-invalid.js  # [non-strict] runtime Test262Error: result is NaN Expected SameValue(«0», «NaN») to be true
-built-ins/Date/prototype/setUTCDate/date-value-read-before-tonumber-when-date-is-valid.js  # [non-strict] runtime Test262Error: result is not NaN Expected SameValue(«NaN», «NaN») to be false
-built-ins/Date/prototype/setUTCHours/date-value-read-before-tonumber-when-date-is-invalid.js  # [non-strict] runtime Test262Error: result is NaN Expected SameValue(«3600000», «NaN») to be true
-built-ins/Date/prototype/setUTCHours/date-value-read-before-tonumber-when-date-is-valid.js  # [non-strict] runtime Test262Error: result is not NaN Expected SameValue(«NaN», «NaN») to be false
-built-ins/Date/prototype/setUTCMilliseconds/date-value-read-before-tonumber-when-date-is-invalid.js  # [non-strict] runtime Test262Error: result is NaN Expected SameValue(«1», «NaN») to be true
-built-ins/Date/prototype/setUTCMilliseconds/date-value-read-before-tonumber-when-date-is-valid.js  # [non-strict] runtime Test262Error: result is not NaN Expected SameValue(«NaN», «NaN») to be false
-built-ins/Date/prototype/setUTCMinutes/date-value-read-before-tonumber-when-date-is-invalid.js  # [non-strict] runtime Test262Error: result is NaN Expected SameValue(«60000», «NaN») to be true
-built-ins/Date/prototype/setUTCMinutes/date-value-read-before-tonumber-when-date-is-valid.js  # [non-strict] runtime Test262Error: result is not NaN Expected SameValue(«NaN», «NaN») to be false
-built-ins/Date/prototype/setUTCMonth/date-value-read-before-tonumber-when-date-is-invalid.js  # [non-strict] runtime Test262Error: result is NaN Expected SameValue(«2678400000», «NaN») to be true
-built-ins/Date/prototype/setUTCMonth/date-value-read-before-tonumber-when-date-is-valid.js  # [non-strict] runtime Test262Error: result is not NaN Expected SameValue(«NaN», «NaN») to be false
-built-ins/Date/prototype/setUTCSeconds/date-value-read-before-tonumber-when-date-is-invalid.js  # [non-strict] runtime Test262Error: result is NaN Expected SameValue(«1000», «NaN») to be true
-built-ins/Date/prototype/setUTCSeconds/date-value-read-before-tonumber-when-date-is-valid.js  # [non-strict] runtime Test262Error: result is not NaN Expected SameValue(«NaN», «NaN») to be false
-built-ins/Date/prototype/toDateString/negative-year.js  # [non-strict] runtime Test262Error: Date.prototype.toDateString serializes year -1 to "-0001" Expected SameValue(«"-0000...
-built-ins/Date/prototype/toJSON/invoke-abrupt.js  # [non-strict] runtime Test262Error: Expected a Test262Error but got a TypeError
-built-ins/Date/prototype/toString/negative-year.js  # [non-strict] runtime Test262Error: Date.prototype.toString serializes year -1 to "-0001" Expected SameValue(«"-000001"...
 built-ins/Date/prototype/toTemporalInstant/length.js  # [non-strict] runtime TypeError: Cannot convert undefined or null to object
 built-ins/Date/prototype/toTemporalInstant/name.js  # [non-strict] runtime TypeError: Cannot convert undefined or null to object
 built-ins/Date/prototype/toTemporalInstant/not-a-constructor.js  # [non-strict] runtime Test262Error: isConstructor invoked with a non-function value
@@ -722,113 +480,11 @@ built-ins/Date/prototype/toTemporalInstant/this-value-invalid-date.js  # [non-st
 built-ins/Date/prototype/toTemporalInstant/this-value-non-date.js  # [non-strict] runtime Test262Error: Expected SameValue(«"undefined"», «"function"») to be true
 built-ins/Date/prototype/toTemporalInstant/this-value-non-object.js  # [non-strict] runtime Test262Error: Expected SameValue(«"undefined"», «"function"») to be true
 built-ins/Date/prototype/toTemporalInstant/this-value-valid-date.js  # [non-strict] runtime TypeError: undefined is not a function
-built-ins/Date/prototype/toUTCString/negative-year.js  # [non-strict] runtime Test262Error: Date.prototype.toUTCString serializes year -1 to "-0001" Expected SameValue(«"-00000...
 built-ins/Date/UTC/fp-evaluation-order.js  # [non-strict] runtime Test262Error: order of operations / precision in MakeTime Expected SameValue(«29256», «29312») ...
 built-ins/Date/year-zero.js  # [non-strict] runtime Test262Error: reject minus zero as extended year Expected SameValue(«-62159440500000», «NaN») t...
 
 # built-ins/decodeURIComponent
 built-ins/decodeURIComponent/throw-URIError.js  # [non-strict] runtime Test262Error: 2: %C0%AF (overlong encoding) should throw URIError Expected a URIError to be thrown ...
-
-# built-ins/DisposableStack
-built-ins/DisposableStack/constructor.js  # [non-strict] runtime Test262Error: typeof DisposableStack is function Expected SameValue(«"undefined"», «"function"»...
-built-ins/DisposableStack/instance-extensible.js  # [non-strict] runtime ReferenceError: DisposableStack is not defined
-built-ins/DisposableStack/is-a-constructor.js  # [non-strict] runtime ReferenceError: DisposableStack is not defined
-built-ins/DisposableStack/length.js  # [non-strict] runtime ReferenceError: DisposableStack is not defined
-built-ins/DisposableStack/name.js  # [non-strict] runtime ReferenceError: DisposableStack is not defined
-built-ins/DisposableStack/newtarget-prototype-is-not-object.js  # [non-strict] runtime ReferenceError: DisposableStack is not defined
-built-ins/DisposableStack/prop-desc.js  # [non-strict] runtime Test262Error: DisposableStack should be an own property
-built-ins/DisposableStack/proto-from-ctor-realm.js  # [non-strict] runtime ReferenceError: DisposableStack is not defined
-built-ins/DisposableStack/proto.js  # [non-strict] runtime ReferenceError: DisposableStack is not defined
-built-ins/DisposableStack/prototype-from-newtarget-abrupt.js  # [non-strict] runtime Test262Error: Expected a Test262Error but got a ReferenceError
-built-ins/DisposableStack/prototype-from-newtarget-custom.js  # [non-strict] runtime ReferenceError: DisposableStack is not defined
-built-ins/DisposableStack/prototype-from-newtarget.js  # [non-strict] runtime ReferenceError: DisposableStack is not defined
-built-ins/DisposableStack/prototype/adopt/adds-value-onDispose.js  # [non-strict] runtime ReferenceError: DisposableStack is not defined
-built-ins/DisposableStack/prototype/adopt/allows-any-value.js  # [non-strict] runtime ReferenceError: DisposableStack is not defined
-built-ins/DisposableStack/prototype/adopt/length.js  # [non-strict] runtime ReferenceError: DisposableStack is not defined
-built-ins/DisposableStack/prototype/adopt/name.js  # [non-strict] runtime ReferenceError: DisposableStack is not defined
-built-ins/DisposableStack/prototype/adopt/not-a-constructor.js  # [non-strict] runtime ReferenceError: DisposableStack is not defined
-built-ins/DisposableStack/prototype/adopt/prop-desc.js  # [non-strict] runtime ReferenceError: DisposableStack is not defined
-built-ins/DisposableStack/prototype/adopt/puts-value-onDispose-on-top-of-stack.js  # [non-strict] runtime ReferenceError: DisposableStack is not defined
-built-ins/DisposableStack/prototype/adopt/returns-value.js  # [non-strict] runtime ReferenceError: DisposableStack is not defined
-built-ins/DisposableStack/prototype/adopt/this-does-not-have-internal-disposablestate-throws.js  # [non-strict] runtime ReferenceError: DisposableStack is not defined
-built-ins/DisposableStack/prototype/adopt/this-not-object-throws.js  # [non-strict] runtime ReferenceError: DisposableStack is not defined
-built-ins/DisposableStack/prototype/adopt/throws-if-disposed.js  # [non-strict] runtime ReferenceError: DisposableStack is not defined
-built-ins/DisposableStack/prototype/adopt/throws-if-onDispose-not-callable.js  # [non-strict] runtime ReferenceError: DisposableStack is not defined
-built-ins/DisposableStack/prototype/constructor.js  # [non-strict] runtime ReferenceError: DisposableStack is not defined
-built-ins/DisposableStack/prototype/defer/adds-onDispose.js  # [non-strict] runtime ReferenceError: DisposableStack is not defined
-built-ins/DisposableStack/prototype/defer/length.js  # [non-strict] runtime ReferenceError: DisposableStack is not defined
-built-ins/DisposableStack/prototype/defer/name.js  # [non-strict] runtime ReferenceError: DisposableStack is not defined
-built-ins/DisposableStack/prototype/defer/not-a-constructor.js  # [non-strict] runtime ReferenceError: DisposableStack is not defined
-built-ins/DisposableStack/prototype/defer/prop-desc.js  # [non-strict] runtime ReferenceError: DisposableStack is not defined
-built-ins/DisposableStack/prototype/defer/puts-onDispose-on-top-of-stack.js  # [non-strict] runtime ReferenceError: DisposableStack is not defined
-built-ins/DisposableStack/prototype/defer/returns-undefined.js  # [non-strict] runtime ReferenceError: DisposableStack is not defined
-built-ins/DisposableStack/prototype/defer/this-does-not-have-internal-disposablestate-throws.js  # [non-strict] runtime ReferenceError: DisposableStack is not defined
-built-ins/DisposableStack/prototype/defer/this-not-object-throws.js  # [non-strict] runtime ReferenceError: DisposableStack is not defined
-built-ins/DisposableStack/prototype/defer/throws-if-disposed.js  # [non-strict] runtime ReferenceError: DisposableStack is not defined
-built-ins/DisposableStack/prototype/defer/throws-if-onDispose-not-callable.js  # [non-strict] runtime ReferenceError: DisposableStack is not defined
-built-ins/DisposableStack/prototype/dispose/disposes-resources-in-reverse-order.js  # [non-strict] runtime ReferenceError: DisposableStack is not defined
-built-ins/DisposableStack/prototype/dispose/does-not-reinvoke-disposers-if-already-disposed.js  # [non-strict] runtime ReferenceError: DisposableStack is not defined
-built-ins/DisposableStack/prototype/dispose/does-not-throw-if-already-disposed.js  # [non-strict] runtime ReferenceError: DisposableStack is not defined
-built-ins/DisposableStack/prototype/dispose/length.js  # [non-strict] runtime ReferenceError: DisposableStack is not defined
-built-ins/DisposableStack/prototype/dispose/name.js  # [non-strict] runtime ReferenceError: DisposableStack is not defined
-built-ins/DisposableStack/prototype/dispose/not-a-constructor.js  # [non-strict] runtime ReferenceError: DisposableStack is not defined
-built-ins/DisposableStack/prototype/dispose/prop-desc.js  # [non-strict] runtime ReferenceError: DisposableStack is not defined
-built-ins/DisposableStack/prototype/dispose/returns-undefined.js  # [non-strict] runtime ReferenceError: DisposableStack is not defined
-built-ins/DisposableStack/prototype/dispose/sets-state-to-disposed.js  # [non-strict] runtime ReferenceError: DisposableStack is not defined
-built-ins/DisposableStack/prototype/dispose/this-does-not-have-internal-disposablestate-throws.js  # [non-strict] runtime ReferenceError: DisposableStack is not defined
-built-ins/DisposableStack/prototype/dispose/this-not-object-throws.js  # [non-strict] runtime ReferenceError: DisposableStack is not defined
-built-ins/DisposableStack/prototype/dispose/throws-error-as-is-if-only-one-error-during-disposal.js  # [non-strict] runtime ReferenceError: DisposableStack is not defined
-built-ins/DisposableStack/prototype/dispose/throws-suppressederror-if-multiple-errors-during-disposal.js  # [non-strict] runtime ReferenceError: DisposableStack is not defined
-built-ins/DisposableStack/prototype/disposed/does-not-have-disposablestate-internal-slot.js  # [non-strict] runtime ReferenceError: DisposableStack is not defined
-built-ins/DisposableStack/prototype/disposed/getter.js  # [non-strict] runtime ReferenceError: DisposableStack is not defined
-built-ins/DisposableStack/prototype/disposed/length.js  # [non-strict] runtime ReferenceError: DisposableStack is not defined
-built-ins/DisposableStack/prototype/disposed/name.js  # [non-strict] runtime ReferenceError: DisposableStack is not defined
-built-ins/DisposableStack/prototype/disposed/returns-false-when-not-disposed.js  # [non-strict] runtime ReferenceError: DisposableStack is not defined
-built-ins/DisposableStack/prototype/disposed/returns-true-when-disposed.js  # [non-strict] runtime ReferenceError: DisposableStack is not defined
-built-ins/DisposableStack/prototype/disposed/this-not-object-throw.js  # [non-strict] runtime ReferenceError: DisposableStack is not defined
-built-ins/DisposableStack/prototype/move/does-not-dispose-resources.js  # [non-strict] runtime ReferenceError: DisposableStack is not defined
-built-ins/DisposableStack/prototype/move/length.js  # [non-strict] runtime ReferenceError: DisposableStack is not defined
-built-ins/DisposableStack/prototype/move/name.js  # [non-strict] runtime ReferenceError: DisposableStack is not defined
-built-ins/DisposableStack/prototype/move/not-a-constructor.js  # [non-strict] runtime ReferenceError: DisposableStack is not defined
-built-ins/DisposableStack/prototype/move/prop-desc.js  # [non-strict] runtime ReferenceError: DisposableStack is not defined
-built-ins/DisposableStack/prototype/move/returns-new-disposablestack-that-contains-moved-resources.js  # [non-strict] runtime ReferenceError: DisposableStack is not defined
-built-ins/DisposableStack/prototype/move/returns-new-disposablestack-that-is-still-pending.js  # [non-strict] runtime ReferenceError: DisposableStack is not defined
-built-ins/DisposableStack/prototype/move/returns-new-disposablestack.js  # [non-strict] runtime ReferenceError: DisposableStack is not defined
-built-ins/DisposableStack/prototype/move/sets-state-to-disposed.js  # [non-strict] runtime ReferenceError: DisposableStack is not defined
-built-ins/DisposableStack/prototype/move/still-returns-new-disposablestack-when-subclassed.js  # [non-strict] runtime ReferenceError: DisposableStack is not defined
-built-ins/DisposableStack/prototype/move/this-does-not-have-internal-disposablestate-throws.js  # [non-strict] runtime ReferenceError: DisposableStack is not defined
-built-ins/DisposableStack/prototype/move/this-not-object-throws.js  # [non-strict] runtime ReferenceError: DisposableStack is not defined
-built-ins/DisposableStack/prototype/move/throws-if-disposed.js  # [non-strict] runtime ReferenceError: DisposableStack is not defined
-built-ins/DisposableStack/prototype/prop-desc.js  # [non-strict] runtime ReferenceError: DisposableStack is not defined
-built-ins/DisposableStack/prototype/proto.js  # [non-strict] runtime ReferenceError: DisposableStack is not defined
-built-ins/DisposableStack/prototype/Symbol.dispose.js  # [non-strict] runtime ReferenceError: DisposableStack is not defined
-built-ins/DisposableStack/prototype/Symbol.toStringTag.js  # [non-strict] runtime ReferenceError: DisposableStack is not defined
-built-ins/DisposableStack/prototype/use/adds-value.js  # [non-strict] runtime ReferenceError: DisposableStack is not defined
-built-ins/DisposableStack/prototype/use/allows-null-value.js  # [non-strict] runtime ReferenceError: DisposableStack is not defined
-built-ins/DisposableStack/prototype/use/allows-undefined-value.js  # [non-strict] runtime ReferenceError: DisposableStack is not defined
-built-ins/DisposableStack/prototype/use/gets-value-Symbol.dispose-property-once.js  # [non-strict] runtime ReferenceError: DisposableStack is not defined
-built-ins/DisposableStack/prototype/use/length.js  # [non-strict] runtime ReferenceError: DisposableStack is not defined
-built-ins/DisposableStack/prototype/use/name.js  # [non-strict] runtime ReferenceError: DisposableStack is not defined
-built-ins/DisposableStack/prototype/use/not-a-constructor.js  # [non-strict] runtime ReferenceError: DisposableStack is not defined
-built-ins/DisposableStack/prototype/use/prop-desc.js  # [non-strict] runtime ReferenceError: DisposableStack is not defined
-built-ins/DisposableStack/prototype/use/puts-value-on-top-of-stack.js  # [non-strict] runtime ReferenceError: DisposableStack is not defined
-built-ins/DisposableStack/prototype/use/returns-value.js  # [non-strict] runtime ReferenceError: DisposableStack is not defined
-built-ins/DisposableStack/prototype/use/Symbol.dispose-getter.js  # [non-strict] runtime ReferenceError: DisposableStack is not defined
-built-ins/DisposableStack/prototype/use/this-does-not-have-internal-disposablestate-throws.js  # [non-strict] runtime ReferenceError: DisposableStack is not defined
-built-ins/DisposableStack/prototype/use/this-not-object-throws.js  # [non-strict] runtime ReferenceError: DisposableStack is not defined
-built-ins/DisposableStack/prototype/use/throws-if-disposed.js  # [non-strict] runtime ReferenceError: DisposableStack is not defined
-built-ins/DisposableStack/prototype/use/throws-if-value-missing-Symbol.dispose.js  # [non-strict] runtime ReferenceError: DisposableStack is not defined
-built-ins/DisposableStack/prototype/use/throws-if-value-not-object.js  # [non-strict] runtime ReferenceError: DisposableStack is not defined
-built-ins/DisposableStack/prototype/use/throws-if-value-Symbol.dispose-property-is-null.js  # [non-strict] runtime ReferenceError: DisposableStack is not defined
-built-ins/DisposableStack/prototype/use/throws-if-value-Symbol.dispose-property-is-undefined.js  # [non-strict] runtime ReferenceError: DisposableStack is not defined
-built-ins/DisposableStack/prototype/use/throws-if-value-Symbol.dispose-property-not-callable.js  # [non-strict] runtime ReferenceError: DisposableStack is not defined
-built-ins/DisposableStack/undefined-newtarget-throws.js  # [non-strict] runtime Test262Error: Expected a TypeError but got a ReferenceError
-
-# built-ins/Error
-built-ins/Error/proto-from-ctor-realm.js  # [non-strict] runtime Test262Error: Expected SameValue(«Error», «Error») to be true
-
-# built-ins/FinalizationRegistry
-built-ins/FinalizationRegistry/proto-from-ctor-realm.js  # [non-strict] runtime Test262Error: newTarget.prototype is undefined Expected SameValue(«[object FinalizationRegistry]»...
 
 # built-ins/Function
 built-ins/Function/15.3.2.1-10-6gs.js  # [non-strict] runtime Test262Error: Expected a SyntaxError to be thrown but no exception was thrown at all
@@ -856,24 +512,15 @@ built-ins/Function/15.3.5.4_2-90gs.js  # [non-strict] runtime TypeError: 'caller
 built-ins/Function/15.3.5.4_2-91gs.js  # [non-strict] runtime TypeError: 'caller', 'callee', and 'arguments' properties may not be accessed on strict mode functi...
 built-ins/Function/15.3.5.4_2-92gs.js  # [non-strict] runtime TypeError: 'caller', 'callee', and 'arguments' properties may not be accessed on strict mode functi...
 built-ins/Function/15.3.5.4_2-93gs.js  # [non-strict] runtime TypeError: 'caller', 'callee', and 'arguments' properties may not be accessed on strict mode functi...
-built-ins/Function/internals/Construct/base-ctor-revoked-proxy-realm.js  # [non-strict] runtime Test262Error: Expected a TypeError to be thrown but no exception was thrown at all
-built-ins/Function/internals/Construct/base-ctor-revoked-proxy.js  # [non-strict] runtime Test262Error: Expected a TypeError to be thrown but no exception was thrown at all
 built-ins/Function/internals/Construct/derived-return-val-realm.js  # [non-strict] runtime Test262Error: Expected a TypeError but got a different error constructor with the same name
 built-ins/Function/internals/Construct/derived-this-uninitialized-realm.js  # [non-strict] runtime Test262Error: Expected a ReferenceError but got a different error constructor with the same name
-built-ins/Function/proto-from-ctor-realm-prototype.js  # [non-strict] runtime Test262Error: Expected SameValue(«function () { [native code] }», «function () { [native code] }...
-built-ins/Function/proto-from-ctor-realm.js  # [non-strict] runtime Test262Error: Expected SameValue(«function () { [native code] }», «function () { [native code] }...
-built-ins/Function/prototype/bind/get-fn-realm-recursive.js  # [non-strict] runtime Test262Error: Expected true but got false
-built-ins/Function/prototype/bind/get-fn-realm.js  # [non-strict] runtime Test262Error: Expected true but got false
-built-ins/Function/prototype/bind/instance-length-exceeds-int32.js  # [non-strict] runtime Test262Error: Expected SameValue(«2147483649», «2147483648») to be true
-built-ins/Function/prototype/bind/instance-length-tointeger.js  # [non-strict] runtime Test262Error: Expected SameValue(«NaN», «0») to be true
-built-ins/Function/prototype/bind/proto-from-ctor-realm.js  # [non-strict] runtime Test262Error: Expected SameValue(«[object Object]», «[object Object]») to be true
+built-ins/Function/proto-from-ctor-realm-prototype.js  # [non-strict] runtime Test262Error: Expected SameValue(«[object Object]», «[object Object]») to be true
 built-ins/Function/prototype/toString/async-function-declaration.js  # [non-strict] runtime Test262Error: Conforms to NativeFunction Syntax: "function /* a */ f /* b */ ( /* c */ x /* d */ , ...
 built-ins/Function/prototype/toString/async-generator-declaration.js  # [non-strict] runtime Test262Error: Conforms to NativeFunction Syntax: "function /* b */ * /* c */ f /* d */ ( /* e */ x ...
 built-ins/Function/prototype/toString/async-generator-method-class-expression-static.js  # [non-strict] runtime Test262Error: Conforms to NativeFunction Syntax: "static /* before */async /* a */ * /* b */ f /* c...
 built-ins/Function/prototype/toString/async-generator-method-class-statement-static.js  # [non-strict] runtime Test262Error: Conforms to NativeFunction Syntax: "static /* before */async /* a */ * /* b */ f /* c...
 built-ins/Function/prototype/toString/async-method-class-expression-static.js  # [non-strict] runtime Test262Error: Conforms to NativeFunction Syntax: "static /* before */async f /* a */ ( /* b */ ) /*...
 built-ins/Function/prototype/toString/async-method-class-statement-static.js  # [non-strict] runtime Test262Error: Conforms to NativeFunction Syntax: "static /* before */async f /* a */ ( /* b */ ) /*...
-built-ins/Function/prototype/toString/built-in-function-object.js  # [non-strict] runtime Test262Error: Conforms to NativeFunction Syntax: "function fromAsync(asyncItems, mapfn = undefined,...
 built-ins/Function/prototype/toString/getter-class-expression-static.js  # [non-strict] runtime Test262Error: Conforms to NativeFunction Syntax: "static /* before */get /* a */ f /* b */ ( /* c *...
 built-ins/Function/prototype/toString/getter-class-statement-static.js  # [non-strict] runtime Test262Error: Conforms to NativeFunction Syntax: "static /* before */get /* a */ f /* b */ ( /* c *...
 built-ins/Function/prototype/toString/method-class-expression-static.js  # [non-strict] runtime Test262Error: Conforms to NativeFunction Syntax: "static /* before */f /* a */ ( /* b */ ) /* c */ ...
@@ -889,282 +536,7 @@ built-ins/GeneratorFunction/proto-from-ctor-realm-prototype.js  # [non-strict] r
 built-ins/GeneratorFunction/proto-from-ctor-realm.js  # [non-strict] runtime Test262Error: Expected SameValue(«function () { [native code] }», «[object GeneratorFunction]»)...
 built-ins/GeneratorFunction/prototype/constructor.js  # [non-strict] runtime Test262Error: constructor descriptor should not be writable
 
-# built-ins/Iterator
-built-ins/Iterator/concat/arguments-checked-in-order.js  # [non-strict] runtime Test262Error: Expected SameValue(«0», «1») to be true
-built-ins/Iterator/concat/completed-after-abrupt-completion.js  # [non-strict] runtime TypeError: Iterator.concat is not a function
-built-ins/Iterator/concat/fresh-iterator-result.js  # [non-strict] runtime TypeError: Iterator.concat is not a function
-built-ins/Iterator/concat/get-iterator-method-only-once.js  # [non-strict] runtime TypeError: Iterator.concat is not a function
-built-ins/Iterator/concat/get-iterator-method-throws.js  # [non-strict] runtime Test262Error: Expected a Test262Error but got a TypeError
-built-ins/Iterator/concat/get-value-after-done.js  # [non-strict] runtime TypeError: Iterator.concat is not a function
-built-ins/Iterator/concat/inner-iterator-created-in-order.js  # [non-strict] runtime TypeError: Iterator.concat is not a function
-built-ins/Iterator/concat/is-function.js  # [non-strict] runtime Test262Error: The value of `typeof Iterator.concat` is 'function' Expected SameValue(«"undefined"...
-built-ins/Iterator/concat/iterable-primitive-wrapper-objects.js  # [non-strict] runtime TypeError: Iterator.concat is not a function
-built-ins/Iterator/concat/iterator-has-no-return.js  # [non-strict] runtime TypeError: Iterator.concat is not a function
-built-ins/Iterator/concat/length.js  # [non-strict] runtime TypeError: Cannot convert undefined or null to object
-built-ins/Iterator/concat/many-arguments.js  # [non-strict] runtime TypeError: Iterator.concat is not a function
-built-ins/Iterator/concat/name.js  # [non-strict] runtime TypeError: Cannot convert undefined or null to object
-built-ins/Iterator/concat/next-method-called-with-zero-arguments.js  # [non-strict] runtime TypeError: Iterator.concat is not a function
-built-ins/Iterator/concat/next-method-returns-non-object.js  # [non-strict] runtime TypeError: Iterator.concat is not a function
-built-ins/Iterator/concat/next-method-returns-throwing-done.js  # [non-strict] runtime TypeError: Iterator.concat is not a function
-built-ins/Iterator/concat/next-method-returns-throwing-value-done.js  # [non-strict] runtime TypeError: Iterator.concat is not a function
-built-ins/Iterator/concat/next-method-returns-throwing-value.js  # [non-strict] runtime TypeError: Iterator.concat is not a function
-built-ins/Iterator/concat/next-method-throws.js  # [non-strict] runtime TypeError: Iterator.concat is not a function
-built-ins/Iterator/concat/prop-desc.js  # [non-strict] runtime Test262Error: concat should be an own property
-built-ins/Iterator/concat/proto.js  # [non-strict] runtime TypeError: Cannot convert undefined or null to object
-built-ins/Iterator/concat/result-is-iterator-helper.js  # [non-strict] runtime TypeError: Iterator.concat is not a function
-built-ins/Iterator/concat/result-is-iterator.js  # [non-strict] runtime TypeError: Iterator.concat is not a function
-built-ins/Iterator/concat/return-is-forwarded.js  # [non-strict] runtime TypeError: Iterator.concat is not a function
-built-ins/Iterator/concat/return-is-not-forwarded-after-exhaustion.js  # [non-strict] runtime TypeError: Iterator.concat is not a function
-built-ins/Iterator/concat/return-is-not-forwarded-before-initial-start.js  # [non-strict] runtime TypeError: Iterator.concat is not a function
-built-ins/Iterator/concat/return-method-called-with-zero-arguments.js  # [non-strict] runtime TypeError: Iterator.concat is not a function
-built-ins/Iterator/concat/return-method-not-callable.js  # [non-strict] runtime TypeError: Iterator.concat is not a function
-built-ins/Iterator/concat/return-method-returns-non-object.js  # [non-strict] runtime TypeError: Iterator.concat is not a function
-built-ins/Iterator/concat/return-method-throws.js  # [non-strict] runtime TypeError: Iterator.concat is not a function
-built-ins/Iterator/concat/return-result-is-fresh-iterator-result.js  # [non-strict] runtime TypeError: Iterator.concat is not a function
-built-ins/Iterator/concat/single-argument.js  # [non-strict] runtime TypeError: Iterator.concat is not a function
-built-ins/Iterator/concat/throws-typeerror-when-generator-is-running-next.js  # [non-strict] runtime TypeError: Iterator.concat is not a function
-built-ins/Iterator/concat/throws-typeerror-when-generator-is-running-return.js  # [non-strict] runtime TypeError: Iterator.concat is not a function
-built-ins/Iterator/concat/throws-typeerror-when-iterator-not-an-object.js  # [non-strict] runtime TypeError: Iterator.concat is not a function
-built-ins/Iterator/concat/underlying-iterator-not-closed-when-step-throws.js  # [non-strict] runtime TypeError: Iterator.concat is not a function
-built-ins/Iterator/concat/zero-arguments.js  # [non-strict] runtime TypeError: Iterator.concat is not a function
-built-ins/Iterator/from/iterable-primitives.js  # [non-strict] runtime Test262Error: Expected a TypeError to be thrown but no exception was thrown at all
-built-ins/Iterator/from/return-method-calls-base-return-method.js  # [non-strict] runtime Test262Error: Expected SameValue(«[object Object]», «[object Object]») to be true
-built-ins/Iterator/proto-from-ctor-realm.js  # [non-strict] runtime Test262Error: Expected SameValue(«[object Object]», «[object Object]») to be true
-built-ins/Iterator/prototype/chunks/argument-effect-order.js  # [non-strict] runtime Test262Error: Expected a RangeError but got a TypeError
-built-ins/Iterator/prototype/chunks/argument-validation-failure-close-throws.js  # [non-strict] runtime Test262Error: Expected a RangeError but got a TypeError
-built-ins/Iterator/prototype/chunks/argument-validation-failure-closes-underlying.js  # [non-strict] runtime Test262Error: iterator closed when chunkSize is undefined Expected SameValue(«false», «true») t...
-built-ins/Iterator/prototype/chunks/callable.js  # [non-strict] runtime TypeError: Cannot read properties of undefined (reading 'call')
-built-ins/Iterator/prototype/chunks/chunks-evenly-divisible.js  # [non-strict] runtime TypeError: g is not a function
-built-ins/Iterator/prototype/chunks/chunks-last-chunk-partial.js  # [non-strict] runtime TypeError: g is not a function
-built-ins/Iterator/prototype/chunks/chunks-size-1.js  # [non-strict] runtime TypeError: g is not a function
-built-ins/Iterator/prototype/chunks/chunks-size-larger-than-iterator.js  # [non-strict] runtime TypeError: g is not a function
-built-ins/Iterator/prototype/chunks/chunkSize-out-of-range.js  # [non-strict] runtime Test262Error: Expected a RangeError but got a TypeError
-built-ins/Iterator/prototype/chunks/completed-after-abrupt-completion.js  # [non-strict] runtime TypeError: undefined is not a function
-built-ins/Iterator/prototype/chunks/exhaustion-does-not-call-return.js  # [non-strict] runtime TypeError: undefined is not a function
-built-ins/Iterator/prototype/chunks/get-next-method-only-once.js  # [non-strict] runtime TypeError: iterator.chunks is not a function
-built-ins/Iterator/prototype/chunks/get-next-method-throws.js  # [non-strict] runtime Test262Error: Expected a Test262Error but got a TypeError
-built-ins/Iterator/prototype/chunks/get-return-method-throws.js  # [non-strict] runtime TypeError: undefined is not a function
-built-ins/Iterator/prototype/chunks/is-function.js  # [non-strict] runtime Test262Error: Expected SameValue(«"undefined"», «"function"») to be true
-built-ins/Iterator/prototype/chunks/iterator-already-exhausted.js  # [non-strict] runtime TypeError: g is not a function
-built-ins/Iterator/prototype/chunks/iterator-return-method-throws.js  # [non-strict] runtime TypeError: undefined is not a function
-built-ins/Iterator/prototype/chunks/length.js  # [non-strict] runtime TypeError: Cannot convert undefined or null to object
-built-ins/Iterator/prototype/chunks/name.js  # [non-strict] runtime TypeError: Cannot convert undefined or null to object
-built-ins/Iterator/prototype/chunks/next-method-returns-non-object.js  # [non-strict] runtime TypeError: undefined is not a function
-built-ins/Iterator/prototype/chunks/next-method-returns-throwing-done.js  # [non-strict] runtime TypeError: undefined is not a function
-built-ins/Iterator/prototype/chunks/next-method-returns-throwing-value-done.js  # [non-strict] runtime TypeError: undefined is not a function
-built-ins/Iterator/prototype/chunks/next-method-returns-throwing-value.js  # [non-strict] runtime TypeError: undefined is not a function
-built-ins/Iterator/prototype/chunks/next-method-throws.js  # [non-strict] runtime TypeError: undefined is not a function
-built-ins/Iterator/prototype/chunks/prop-desc.js  # [non-strict] runtime Test262Error: chunks should be an own property
-built-ins/Iterator/prototype/chunks/proto.js  # [non-strict] runtime TypeError: Cannot convert undefined or null to object
-built-ins/Iterator/prototype/chunks/result-is-iterator.js  # [non-strict] runtime TypeError: undefined is not a function
-built-ins/Iterator/prototype/chunks/return-is-forwarded-to-underlying-iterator.js  # [non-strict] runtime TypeError: undefined is not a function
-built-ins/Iterator/prototype/chunks/return-is-not-forwarded-after-exhaustion.js  # [non-strict] runtime TypeError: undefined is not a function
-built-ins/Iterator/prototype/chunks/this-non-callable-next.js  # [non-strict] runtime TypeError: Cannot read properties of undefined (reading 'call')
-built-ins/Iterator/prototype/chunks/this-plain-iterator.js  # [non-strict] runtime TypeError: Cannot read properties of undefined (reading 'call')
-built-ins/Iterator/prototype/chunks/throws-typeerror-when-generator-is-running.js  # [non-strict] runtime TypeError: Cannot read properties of undefined (reading 'call')
-built-ins/Iterator/prototype/chunks/underlying-iterator-advanced-in-parallel.js  # [non-strict] runtime TypeError: iterator.chunks is not a function
-built-ins/Iterator/prototype/chunks/underlying-iterator-closed-in-parallel.js  # [non-strict] runtime TypeError: iterator.chunks is not a function
-built-ins/Iterator/prototype/chunks/underlying-iterator-not-closed-when-step-throws.js  # [non-strict] runtime TypeError: undefined is not a function
-built-ins/Iterator/prototype/chunks/yields-distinct-arrays.js  # [non-strict] runtime TypeError: g is not a function
-built-ins/Iterator/prototype/constructor/prop-desc.js  # [non-strict] runtime Test262Error: Expected SameValue(«"undefined"», «"function"») to be true
-built-ins/Iterator/prototype/constructor/weird-setter.js  # [non-strict] runtime TypeError: Cannot read properties of undefined (reading 'call')
-built-ins/Iterator/prototype/drop/argument-effect-order.js  # [non-strict] runtime Test262Error: Expected a RangeError to be thrown but no exception was thrown at all
-built-ins/Iterator/prototype/drop/argument-validation-failure-closes-underlying.js  # [non-strict] runtime Test262Error: Expected SameValue(«false», «true») to be true
-built-ins/Iterator/prototype/drop/limit-rangeerror.js  # [non-strict] runtime Test262Error: Expected a RangeError to be thrown but no exception was thrown at all
-built-ins/Iterator/prototype/drop/throws-typeerror-when-generator-is-running.js  # [non-strict] runtime Test262Error: Expected a TypeError but got a RangeError
-built-ins/Iterator/prototype/every/argument-validation-failure-closes-underlying.js  # [non-strict] runtime Test262Error: Expected SameValue(«false», «true») to be true
-built-ins/Iterator/prototype/filter/argument-validation-failure-closes-underlying.js  # [non-strict] runtime Test262Error: Expected SameValue(«false», «true») to be true
-built-ins/Iterator/prototype/filter/completed-after-abrupt-completion.js  # [non-strict] runtime Test262Error:
-built-ins/Iterator/prototype/filter/throws-typeerror-when-generator-is-running.js  # [non-strict] runtime Test262Error: Expected a TypeError but got a RangeError
-built-ins/Iterator/prototype/find/argument-validation-failure-closes-underlying.js  # [non-strict] runtime Test262Error: Expected SameValue(«false», «true») to be true
-built-ins/Iterator/prototype/flatMap/argument-validation-failure-closes-underlying.js  # [non-strict] runtime Test262Error: Expected SameValue(«false», «true») to be true
-built-ins/Iterator/prototype/flatMap/completed-after-abrupt-completion.js  # [non-strict] runtime Test262Error:
-built-ins/Iterator/prototype/flatMap/flattens-iterator.js  # [non-strict] runtime TypeError: object is not iterable
-built-ins/Iterator/prototype/flatMap/iterable-primitives-are-not-flattened.js  # [non-strict] runtime Test262Error: Expected a TypeError to be thrown but no exception was thrown at all
-built-ins/Iterator/prototype/flatMap/iterable-to-iterator-fallback.js  # [non-strict] runtime TypeError: object is not iterable
-built-ins/Iterator/prototype/flatMap/return-is-forwarded-to-mapper-result.js  # [non-strict] runtime TypeError: object is not iterable
-built-ins/Iterator/prototype/flatMap/strings-are-not-flattened.js  # [non-strict] runtime Test262Error: Expected a TypeError to be thrown but no exception was thrown at all
-built-ins/Iterator/prototype/flatMap/throws-typeerror-when-generator-is-running.js  # [non-strict] runtime Test262Error: Expected a TypeError but got a RangeError
-built-ins/Iterator/prototype/forEach/argument-validation-failure-closes-underlying.js  # [non-strict] runtime Test262Error: Expected SameValue(«false», «true») to be true
-built-ins/Iterator/prototype/includes/argument-effect-order.js  # [non-strict] runtime Test262Error: Actual [] and expected [return] should have the same contents.
-built-ins/Iterator/prototype/includes/argument-validation-failure-closes-underlying.js  # [non-strict] runtime Test262Error: Expected a RangeError but got a TypeError
-built-ins/Iterator/prototype/includes/basic-match-and-miss.js  # [non-strict] runtime TypeError: arr.values is not a function
-built-ins/Iterator/prototype/includes/callable.js  # [non-strict] runtime TypeError: Cannot read properties of undefined (reading 'call')
-built-ins/Iterator/prototype/includes/closes-on-match.js  # [non-strict] runtime TypeError: iter.includes is not a function
-built-ins/Iterator/prototype/includes/exhaustion-does-not-call-return.js  # [non-strict] runtime TypeError: iterator.includes is not a function
-built-ins/Iterator/prototype/includes/get-next-method-only-once.js  # [non-strict] runtime TypeError: iterator.includes is not a function
-built-ins/Iterator/prototype/includes/get-next-method-throws.js  # [non-strict] runtime Test262Error: Expected a Test262Error but got a TypeError
-built-ins/Iterator/prototype/includes/get-return-method-throws.js  # [non-strict] runtime TypeError: iterator.includes is not a function
-built-ins/Iterator/prototype/includes/infinite-iterator.js  # [non-strict] runtime TypeError: gen is not a function
-built-ins/Iterator/prototype/includes/is-function.js  # [non-strict] runtime Test262Error: Expected SameValue(«"undefined"», «"function"») to be true
-built-ins/Iterator/prototype/includes/iterator-already-exhausted.js  # [non-strict] runtime TypeError: iterator.includes is not a function
-built-ins/Iterator/prototype/includes/iterator-has-no-return.js  # [non-strict] runtime TypeError: iterator.includes is not a function
-built-ins/Iterator/prototype/includes/iterator-return-method-throws.js  # [non-strict] runtime TypeError: iterator.includes is not a function
-built-ins/Iterator/prototype/includes/length.js  # [non-strict] runtime TypeError: Cannot convert undefined or null to object
-built-ins/Iterator/prototype/includes/name.js  # [non-strict] runtime TypeError: Cannot convert undefined or null to object
-built-ins/Iterator/prototype/includes/next-method-returns-throwing-done.js  # [non-strict] runtime Test262Error: Expected a Test262Error but got a TypeError
-built-ins/Iterator/prototype/includes/next-method-returns-throwing-value-done.js  # [non-strict] runtime TypeError: iterator.includes is not a function
-built-ins/Iterator/prototype/includes/next-method-returns-throwing-value.js  # [non-strict] runtime Test262Error: Expected a Test262Error but got a TypeError
-built-ins/Iterator/prototype/includes/next-method-throws.js  # [non-strict] runtime Test262Error: Expected a Test262Error but got a TypeError
-built-ins/Iterator/prototype/includes/object-identity.js  # [non-strict] runtime TypeError: arr.values is not a function
-built-ins/Iterator/prototype/includes/prop-desc.js  # [non-strict] runtime Test262Error: includes should be an own property
-built-ins/Iterator/prototype/includes/proto.js  # [non-strict] runtime TypeError: Cannot convert undefined or null to object
-built-ins/Iterator/prototype/includes/result-is-boolean.js  # [non-strict] runtime TypeError: iter.includes is not a function
-built-ins/Iterator/prototype/includes/samevaluezero-nan.js  # [non-strict] runtime TypeError: arr.values is not a function
-built-ins/Iterator/prototype/includes/samevaluezero-zeroes.js  # [non-strict] runtime TypeError: positive.values is not a function
-built-ins/Iterator/prototype/includes/skipped-elements-default.js  # [non-strict] runtime TypeError: [4, 5, 6, 7].values is not a function
-built-ins/Iterator/prototype/includes/skipped-elements-max-safe-integer.js  # [non-strict] runtime TypeError: iter.includes is not a function
-built-ins/Iterator/prototype/includes/skipped-elements-nan-typeerror.js  # [non-strict] runtime Test262Error: Expected SameValue(«false», «true») to be true
-built-ins/Iterator/prototype/includes/skipped-elements-negative-infinity-rangeerror.js  # [non-strict] runtime Test262Error: Expected a RangeError but got a TypeError
-built-ins/Iterator/prototype/includes/skipped-elements-negative-integral-rangeerror.js  # [non-strict] runtime Test262Error: Expected a RangeError but got a TypeError
-built-ins/Iterator/prototype/includes/skipped-elements-no-coercion.js  # [non-strict] runtime Test262Error: iterator closed when skippedElements validation fails Expected SameValue(«false», ...
-built-ins/Iterator/prototype/includes/skipped-elements-non-integral-typeerror.js  # [non-strict] runtime Test262Error: closed on -0.1 Expected SameValue(«false», «true») to be true
-built-ins/Iterator/prototype/includes/skipped-elements-not-a-number.js  # [non-strict] runtime Test262Error: boolean: iterator closed Expected SameValue(«false», «true») to be true
-built-ins/Iterator/prototype/includes/skipped-elements-positive-infinity.js  # [non-strict] runtime TypeError: iter.includes is not a function
-built-ins/Iterator/prototype/includes/skipped-elements-positive-integral.js  # [non-strict] runtime TypeError: [4, 5, 6, 7].values is not a function
-built-ins/Iterator/prototype/includes/skipped-elements-too-large-rangeerror.js  # [non-strict] runtime Test262Error: Number.MAX_SAFE_INTEGER + 1: throws RangeError Expected a RangeError but got a TypeEr...
-built-ins/Iterator/prototype/includes/skipped-elements-zero-and-negative-zero.js  # [non-strict] runtime TypeError: [4, 5, 6, 7].values is not a function
-built-ins/Iterator/prototype/includes/symbol-identity.js  # [non-strict] runtime TypeError: arr.values is not a function
-built-ins/Iterator/prototype/includes/this-plain-iterator.js  # [non-strict] runtime TypeError: Cannot read properties of undefined (reading 'call')
-built-ins/Iterator/prototype/map/argument-validation-failure-closes-underlying.js  # [non-strict] runtime Test262Error: Expected SameValue(«false», «true») to be true
-built-ins/Iterator/prototype/map/completed-after-abrupt-completion.js  # [non-strict] runtime Test262Error:
-built-ins/Iterator/prototype/map/throws-typeerror-when-generator-is-running.js  # [non-strict] runtime Test262Error: Expected a TypeError but got a RangeError
-built-ins/Iterator/prototype/reduce/argument-validation-failure-closes-underlying.js  # [non-strict] runtime Test262Error: Expected SameValue(«false», «true») to be true
-built-ins/Iterator/prototype/some/argument-validation-failure-closes-underlying.js  # [non-strict] runtime Test262Error: Expected SameValue(«false», «true») to be true
-built-ins/Iterator/prototype/Symbol.dispose/invokes-return.js  # [non-strict] runtime TypeError: iter[Symbol.dispose] is not a function
-built-ins/Iterator/prototype/Symbol.dispose/is-function.js  # [non-strict] runtime Test262Error: Expected SameValue(«"undefined"», «"function"») to be true
-built-ins/Iterator/prototype/Symbol.dispose/length.js  # [non-strict] runtime TypeError: Cannot convert undefined or null to object
-built-ins/Iterator/prototype/Symbol.dispose/name.js  # [non-strict] runtime TypeError: Cannot convert undefined or null to object
-built-ins/Iterator/prototype/Symbol.dispose/prop-desc.js  # [non-strict] runtime Test262Error: undefined should be an own property
-built-ins/Iterator/prototype/Symbol.dispose/return-val.js  # [non-strict] runtime TypeError: IteratorPrototype[Symbol.dispose] is not a function
-built-ins/Iterator/prototype/Symbol.toStringTag/prop-desc.js  # [non-strict] runtime TypeError: Cannot read properties of undefined (reading 'get')
-built-ins/Iterator/prototype/Symbol.toStringTag/weird-setter.js  # [non-strict] runtime TypeError: Cannot destructure 'undefined' as it is undefined.
-built-ins/Iterator/prototype/take/argument-effect-order.js  # [non-strict] runtime Test262Error: Expected a RangeError to be thrown but no exception was thrown at all
-built-ins/Iterator/prototype/take/argument-validation-failure-closes-underlying.js  # [non-strict] runtime Test262Error: Expected SameValue(«false», «true») to be true
-built-ins/Iterator/prototype/take/limit-rangeerror.js  # [non-strict] runtime Test262Error: Expected a RangeError to be thrown but no exception was thrown at all
-built-ins/Iterator/prototype/take/throws-typeerror-when-generator-is-running.js  # [non-strict] runtime Test262Error: Expected a TypeError but got a RangeError
-built-ins/Iterator/prototype/windows/argument-effect-order.js  # [non-strict] runtime Test262Error: Expected a RangeError but got a TypeError
-built-ins/Iterator/prototype/windows/argument-validation-failure-close-throws.js  # [non-strict] runtime Test262Error: return getter is still consulted Expected SameValue(«0», «1») to be true
-built-ins/Iterator/prototype/windows/argument-validation-failure-closes-underlying.js  # [non-strict] runtime Test262Error: iterator closed when windowSize is undefined Expected SameValue(«false», «true») ...
-built-ins/Iterator/prototype/windows/callable.js  # [non-strict] runtime TypeError: Cannot read properties of undefined (reading 'call')
-built-ins/Iterator/prototype/windows/completed-after-abrupt-completion.js  # [non-strict] runtime TypeError: undefined is not a function
-built-ins/Iterator/prototype/windows/exhaustion-does-not-call-return.js  # [non-strict] runtime TypeError: undefined is not a function
-built-ins/Iterator/prototype/windows/get-next-method-only-once.js  # [non-strict] runtime TypeError: iterator.windows is not a function
-built-ins/Iterator/prototype/windows/get-next-method-throws.js  # [non-strict] runtime Test262Error: Expected a Test262Error but got a TypeError
-built-ins/Iterator/prototype/windows/get-return-method-throws.js  # [non-strict] runtime TypeError: undefined is not a function
-built-ins/Iterator/prototype/windows/is-function.js  # [non-strict] runtime Test262Error: Expected SameValue(«"undefined"», «"function"») to be true
-built-ins/Iterator/prototype/windows/iterator-already-exhausted.js  # [non-strict] runtime TypeError: g is not a function
-built-ins/Iterator/prototype/windows/iterator-return-method-throws.js  # [non-strict] runtime TypeError: undefined is not a function
-built-ins/Iterator/prototype/windows/length.js  # [non-strict] runtime TypeError: Cannot convert undefined or null to object
-built-ins/Iterator/prototype/windows/name.js  # [non-strict] runtime TypeError: Cannot convert undefined or null to object
-built-ins/Iterator/prototype/windows/next-method-returns-non-object.js  # [non-strict] runtime TypeError: undefined is not a function
-built-ins/Iterator/prototype/windows/next-method-returns-throwing-done.js  # [non-strict] runtime TypeError: undefined is not a function
-built-ins/Iterator/prototype/windows/next-method-returns-throwing-value-done.js  # [non-strict] runtime TypeError: undefined is not a function
-built-ins/Iterator/prototype/windows/next-method-returns-throwing-value.js  # [non-strict] runtime TypeError: undefined is not a function
-built-ins/Iterator/prototype/windows/next-method-throws.js  # [non-strict] runtime TypeError: undefined is not a function
-built-ins/Iterator/prototype/windows/prop-desc.js  # [non-strict] runtime Test262Error: windows should be an own property
-built-ins/Iterator/prototype/windows/proto.js  # [non-strict] runtime TypeError: Cannot convert undefined or null to object
-built-ins/Iterator/prototype/windows/result-is-iterator.js  # [non-strict] runtime TypeError: undefined is not a function
-built-ins/Iterator/prototype/windows/return-is-forwarded-to-underlying-iterator.js  # [non-strict] runtime TypeError: undefined is not a function
-built-ins/Iterator/prototype/windows/return-is-not-forwarded-after-exhaustion.js  # [non-strict] runtime TypeError: undefined is not a function
-built-ins/Iterator/prototype/windows/this-non-callable-next.js  # [non-strict] runtime TypeError: Cannot read properties of undefined (reading 'call')
-built-ins/Iterator/prototype/windows/this-plain-iterator.js  # [non-strict] runtime TypeError: Cannot read properties of undefined (reading 'call')
-built-ins/Iterator/prototype/windows/throws-typeerror-when-generator-is-running.js  # [non-strict] runtime TypeError: Cannot read properties of undefined (reading 'call')
-built-ins/Iterator/prototype/windows/underlying-iterator-advanced-in-parallel.js  # [non-strict] runtime TypeError: iterator.windows is not a function
-built-ins/Iterator/prototype/windows/underlying-iterator-closed-in-parallel.js  # [non-strict] runtime TypeError: iterator.windows is not a function
-built-ins/Iterator/prototype/windows/underlying-iterator-not-closed-when-step-throws.js  # [non-strict] runtime TypeError: undefined is not a function
-built-ins/Iterator/prototype/windows/undersized-default.js  # [non-strict] runtime TypeError: g is not a function
-built-ins/Iterator/prototype/windows/windows-allow-partial.js  # [non-strict] runtime TypeError: g is not a function
-built-ins/Iterator/prototype/windows/windows-basic.js  # [non-strict] runtime TypeError: g is not a function
-built-ins/Iterator/prototype/windows/windows-size-1.js  # [non-strict] runtime TypeError: g is not a function
-built-ins/Iterator/prototype/windows/windows-size-3.js  # [non-strict] runtime TypeError: g is not a function
-built-ins/Iterator/prototype/windows/windowSize-out-of-range.js  # [non-strict] runtime Test262Error: Expected a RangeError but got a TypeError
-built-ins/Iterator/prototype/windows/yields-distinct-arrays.js  # [non-strict] runtime TypeError: g is not a function
-built-ins/Iterator/zip/basic-longest.js  # [non-strict] runtime TypeError: Iterator.zip is not a function
-built-ins/Iterator/zip/basic-shortest.js  # [non-strict] runtime TypeError: Iterator.zip is not a function
-built-ins/Iterator/zip/basic-strict.js  # [non-strict] runtime TypeError: Iterator.zip is not a function
-built-ins/Iterator/zip/is-function.js  # [non-strict] runtime Test262Error: The value of `typeof Iterator.zip` is 'function' Expected SameValue(«"undefined"», ...
-built-ins/Iterator/zip/iterables-containing-string-objects.js  # [non-strict] runtime TypeError: Iterator.zip is not a function
-built-ins/Iterator/zip/iterables-iteration-after-reading-options.js  # [non-strict] runtime TypeError: Iterator.zip is not a function
-built-ins/Iterator/zip/iterables-iteration-get-iterator-flattenable-abrupt-completion.js  # [non-strict] runtime Test262Error: Actual [] and expected [call next, call next, call next, close second iterator, close...
-built-ins/Iterator/zip/iterables-iteration-iterator-step-value-abrupt-completion.js  # [non-strict] runtime Test262Error: Expected a ExpectedError but got a TypeError
-built-ins/Iterator/zip/iterables-iteration.js  # [non-strict] runtime TypeError: Iterator.zip is not a function
-built-ins/Iterator/zip/iterator-zip-iteration-iterator-close-abrupt-completion.js  # [non-strict] runtime TypeError: Iterator.zip is not a function
-built-ins/Iterator/zip/iterator-zip-iteration-iterator-step-value-abrupt-completion.js  # [non-strict] runtime TypeError: Iterator.zip is not a function
-built-ins/Iterator/zip/iterator-zip-iteration-longest-iterator-close-abrupt-completion.js  # [non-strict] runtime TypeError: Iterator.zip is not a function
-built-ins/Iterator/zip/iterator-zip-iteration-shortest-iterator-close-abrupt-completion.js  # [non-strict] runtime TypeError: Iterator.zip is not a function
-built-ins/Iterator/zip/iterator-zip-iteration-strict-checks-remaining-done.js  # [non-strict] runtime TypeError: Iterator.zip is not a function
-built-ins/Iterator/zip/iterator-zip-iteration-strict-iterator-close-i-is-not-zero-abrupt-completion.js  # [non-strict] runtime TypeError: Iterator.zip is not a function
-built-ins/Iterator/zip/iterator-zip-iteration-strict-iterator-close-i-is-zero-abrupt-completion.js  # [non-strict] runtime TypeError: Iterator.zip is not a function
-built-ins/Iterator/zip/iterator-zip-iteration-strict-iterator-step-abrupt-completion.js  # [non-strict] runtime TypeError: Iterator.zip is not a function
-built-ins/Iterator/zip/iterator-zip-iteration.js  # [non-strict] runtime TypeError: Iterator.zip is not a function
-built-ins/Iterator/zip/length.js  # [non-strict] runtime TypeError: Cannot convert undefined or null to object
-built-ins/Iterator/zip/name.js  # [non-strict] runtime TypeError: Cannot convert undefined or null to object
-built-ins/Iterator/zip/options-mode.js  # [non-strict] runtime TypeError: Iterator.zip is not a function
-built-ins/Iterator/zip/options-padding.js  # [non-strict] runtime TypeError: Iterator.zip is not a function
-built-ins/Iterator/zip/options.js  # [non-strict] runtime TypeError: Iterator.zip is not a function
-built-ins/Iterator/zip/padding-iteration-get-iterator-abrupt-completion.js  # [non-strict] runtime Test262Error: Expected a ExpectedError but got a TypeError
-built-ins/Iterator/zip/padding-iteration-iterator-close-abrupt-completion.js  # [non-strict] runtime Test262Error: Expected a ExpectedError but got a TypeError
-built-ins/Iterator/zip/padding-iteration-iterator-step-value-abrupt-completion.js  # [non-strict] runtime Test262Error: Expected a ExpectedError but got a TypeError
-built-ins/Iterator/zip/padding-iteration.js  # [non-strict] runtime TypeError: Iterator.zip is not a function
-built-ins/Iterator/zip/prop-desc.js  # [non-strict] runtime Test262Error: zip should be an own property
-built-ins/Iterator/zip/proto.js  # [non-strict] runtime TypeError: Cannot convert undefined or null to object
-built-ins/Iterator/zip/result-arrays-are-fresh.js  # [non-strict] runtime TypeError: Iterator.zip is not a function
-built-ins/Iterator/zip/result-is-iterator.js  # [non-strict] runtime TypeError: Iterator.zip is not a function
-built-ins/Iterator/zip/suspended-start-iterator-close-calls-next.js  # [non-strict] runtime TypeError: Iterator.zip is not a function
-built-ins/Iterator/zip/suspended-start-iterator-close-calls-return.js  # [non-strict] runtime TypeError: Iterator.zip is not a function
-built-ins/Iterator/zip/suspended-yield-iterator-close-calls-next.js  # [non-strict] runtime TypeError: Iterator.zip is not a function
-built-ins/Iterator/zip/suspended-yield-iterator-close-calls-return.js  # [non-strict] runtime TypeError: Iterator.zip is not a function
-built-ins/Iterator/zipKeyed/basic-longest.js  # [non-strict] runtime TypeError: Iterator.zipKeyed is not a function
-built-ins/Iterator/zipKeyed/basic-shortest.js  # [non-strict] runtime TypeError: Iterator.zipKeyed is not a function
-built-ins/Iterator/zipKeyed/basic-strict.js  # [non-strict] runtime TypeError: Iterator.zipKeyed is not a function
-built-ins/Iterator/zipKeyed/is-function.js  # [non-strict] runtime Test262Error: The value of `typeof Iterator.zipKeyed` is 'function' Expected SameValue(«"undefined...
-built-ins/Iterator/zipKeyed/iterables-containing-string-objects.js  # [non-strict] runtime TypeError: Iterator.zipKeyed is not a function
-built-ins/Iterator/zipKeyed/iterables-iteration-after-reading-options.js  # [non-strict] runtime TypeError: Iterator.zipKeyed is not a function
-built-ins/Iterator/zipKeyed/iterables-iteration-deleted.js  # [non-strict] runtime TypeError: Iterator.zipKeyed is not a function
-built-ins/Iterator/zipKeyed/iterables-iteration-enumerable.js  # [non-strict] runtime TypeError: Iterator.zipKeyed is not a function
-built-ins/Iterator/zipKeyed/iterables-iteration-get-abrupt-completion.js  # [non-strict] runtime Test262Error: Expected a ExpectedError but got a TypeError
-built-ins/Iterator/zipKeyed/iterables-iteration-get-iterator-flattenable-abrupt-completion.js  # [non-strict] runtime Test262Error: Actual [] and expected [close second iterator, close first iterator] should have the ...
-built-ins/Iterator/zipKeyed/iterables-iteration-get-own-property-abrupt-completion.js  # [non-strict] runtime Test262Error: Expected a ExpectedError but got a TypeError
-built-ins/Iterator/zipKeyed/iterables-iteration-inherited.js  # [non-strict] runtime TypeError: Iterator.zipKeyed is not a function
-built-ins/Iterator/zipKeyed/iterables-iteration-symbol-key.js  # [non-strict] runtime TypeError: Iterator.zipKeyed is not a function
-built-ins/Iterator/zipKeyed/iterables-iteration-undefined.js  # [non-strict] runtime TypeError: Iterator.zipKeyed is not a function
-built-ins/Iterator/zipKeyed/iterables-iteration.js  # [non-strict] runtime TypeError: Iterator.zipKeyed is not a function
-built-ins/Iterator/zipKeyed/iterator-zip-iteration-iterator-close-abrupt-completion.js  # [non-strict] runtime TypeError: Iterator.zipKeyed is not a function
-built-ins/Iterator/zipKeyed/iterator-zip-iteration-iterator-step-value-abrupt-completion.js  # [non-strict] runtime TypeError: Iterator.zipKeyed is not a function
-built-ins/Iterator/zipKeyed/iterator-zip-iteration-longest-iterator-close-abrupt-completion.js  # [non-strict] runtime TypeError: Iterator.zipKeyed is not a function
-built-ins/Iterator/zipKeyed/iterator-zip-iteration-shortest-iterator-close-abrupt-completion.js  # [non-strict] runtime TypeError: Iterator.zipKeyed is not a function
-built-ins/Iterator/zipKeyed/iterator-zip-iteration-strict-checks-remaining-done.js  # [non-strict] runtime TypeError: Iterator.zipKeyed is not a function
-built-ins/Iterator/zipKeyed/iterator-zip-iteration-strict-iterator-close-i-is-not-zero-abrupt-completion.js  # [non-strict] runtime TypeError: Iterator.zipKeyed is not a function
-built-ins/Iterator/zipKeyed/iterator-zip-iteration-strict-iterator-close-i-is-zero-abrupt-completion.js  # [non-strict] runtime TypeError: Iterator.zipKeyed is not a function
-built-ins/Iterator/zipKeyed/iterator-zip-iteration-strict-iterator-step-abrupt-completion.js  # [non-strict] runtime TypeError: Iterator.zipKeyed is not a function
-built-ins/Iterator/zipKeyed/iterator-zip-iteration.js  # [non-strict] runtime TypeError: Iterator.zipKeyed is not a function
-built-ins/Iterator/zipKeyed/length.js  # [non-strict] runtime TypeError: Cannot convert undefined or null to object
-built-ins/Iterator/zipKeyed/name.js  # [non-strict] runtime TypeError: Cannot convert undefined or null to object
-built-ins/Iterator/zipKeyed/options-mode.js  # [non-strict] runtime TypeError: Iterator.zipKeyed is not a function
-built-ins/Iterator/zipKeyed/options-padding.js  # [non-strict] runtime TypeError: Iterator.zipKeyed is not a function
-built-ins/Iterator/zipKeyed/options.js  # [non-strict] runtime TypeError: Iterator.zipKeyed is not a function
-built-ins/Iterator/zipKeyed/padding-iteration-get-abrupt-completion.js  # [non-strict] runtime Test262Error: Expected a ExpectedError but got a TypeError
-built-ins/Iterator/zipKeyed/padding-iteration.js  # [non-strict] runtime TypeError: Iterator.zipKeyed is not a function
-built-ins/Iterator/zipKeyed/prop-desc.js  # [non-strict] runtime Test262Error: zipKeyed should be an own property
-built-ins/Iterator/zipKeyed/proto.js  # [non-strict] runtime TypeError: Cannot convert undefined or null to object
-built-ins/Iterator/zipKeyed/result-is-iterator.js  # [non-strict] runtime TypeError: Iterator.zipKeyed is not a function
-built-ins/Iterator/zipKeyed/result-objects-are-fresh.js  # [non-strict] runtime TypeError: Iterator.zipKeyed is not a function
-built-ins/Iterator/zipKeyed/results-object-from-array.js  # [non-strict] runtime TypeError: Iterator.zipKeyed is not a function
-built-ins/Iterator/zipKeyed/results-object-has-default-attributes.js  # [non-strict] runtime TypeError: Iterator.zipKeyed is not a function
-built-ins/Iterator/zipKeyed/results-object-has-no-undefined-iterables-properties.js  # [non-strict] runtime TypeError: Iterator.zipKeyed is not a function
-built-ins/Iterator/zipKeyed/suspended-start-iterator-close-calls-next.js  # [non-strict] runtime TypeError: Iterator.zipKeyed is not a function
-built-ins/Iterator/zipKeyed/suspended-start-iterator-close-calls-return.js  # [non-strict] runtime TypeError: Iterator.zipKeyed is not a function
-built-ins/Iterator/zipKeyed/suspended-yield-iterator-close-calls-next.js  # [non-strict] runtime TypeError: Iterator.zipKeyed is not a function
-built-ins/Iterator/zipKeyed/suspended-yield-iterator-close-calls-return.js  # [non-strict] runtime TypeError: Iterator.zipKeyed is not a function
-
 # built-ins/JSON
-built-ins/JSON/isRawJSON/basic.js  # [non-strict] runtime TypeError: JSON.isRawJSON is not a function
-built-ins/JSON/isRawJSON/builtin.js  # [non-strict] runtime Test262Error: JSON.isRawJSON is extensible
-built-ins/JSON/isRawJSON/length.js  # [non-strict] runtime TypeError: Cannot convert undefined or null to object
-built-ins/JSON/isRawJSON/name.js  # [non-strict] runtime TypeError: Cannot convert undefined or null to object
-built-ins/JSON/isRawJSON/not-a-constructor.js  # [non-strict] runtime Test262Error: isConstructor invoked with a non-function value
-built-ins/JSON/isRawJSON/prop-desc.js  # [non-strict] runtime Test262Error: isRawJSON should be an own property
 built-ins/JSON/parse/reviver-array-define-prop-err.js  # [non-strict] runtime Test262Error: Expected a Test262Error to be thrown but no exception was thrown at all
 built-ins/JSON/parse/reviver-array-delete-err.js  # [non-strict] runtime Test262Error: Expected a Test262Error to be thrown but no exception was thrown at all
 built-ins/JSON/parse/reviver-call-args-after-forward-modification.js  # [non-strict] runtime TypeError: Cannot destructure 'undefined' as it is undefined.
@@ -1175,75 +547,10 @@ built-ins/JSON/parse/reviver-forward-modifies-object.js  # [non-strict] runtime 
 built-ins/JSON/parse/reviver-object-define-prop-err.js  # [non-strict] runtime Test262Error: Expected a Test262Error to be thrown but no exception was thrown at all
 built-ins/JSON/parse/reviver-object-delete-err.js  # [non-strict] runtime Test262Error: Expected a Test262Error to be thrown but no exception was thrown at all
 built-ins/JSON/parse/reviver-object-get-prop-from-prototype.js  # [non-strict] runtime Test262Error: Expected true but got false
-built-ins/JSON/rawJSON/basic.js  # [non-strict] runtime TypeError: JSON.rawJSON is not a function
 built-ins/JSON/rawJSON/bigint-raw-json-can-be-stringified.js  # [non-strict] runtime TypeError: Cannot destructure 'undefined' as it is undefined.
-built-ins/JSON/rawJSON/builtin.js  # [non-strict] runtime Test262Error: JSON.rawJSON is extensible
-built-ins/JSON/rawJSON/illegal-empty-and-start-end-chars.js  # [non-strict] runtime Test262Error: Expected a SyntaxError but got a TypeError
-built-ins/JSON/rawJSON/invalid-JSON-text.js  # [non-strict] runtime Test262Error: Expected a SyntaxError but got a TypeError
-built-ins/JSON/rawJSON/length.js  # [non-strict] runtime TypeError: Cannot convert undefined or null to object
-built-ins/JSON/rawJSON/name.js  # [non-strict] runtime TypeError: Cannot convert undefined or null to object
-built-ins/JSON/rawJSON/not-a-constructor.js  # [non-strict] runtime Test262Error: isConstructor invoked with a non-function value
-built-ins/JSON/rawJSON/prop-desc.js  # [non-strict] runtime Test262Error: rawJSON should be an own property
-built-ins/JSON/rawJSON/returns-expected-object.js  # [non-strict] runtime TypeError: JSON.rawJSON is not a function
 built-ins/JSON/stringify/value-number.js  # [non-strict] runtime Test262Error: top level: 5e-324 Expected SameValue(«"4.9e-324"», «"5e-324"») to be true
 
-# built-ins/Map
-built-ins/Map/proto-from-ctor-realm.js  # [non-strict] runtime Test262Error: Expected SameValue(«[object Map]», «[object Map]») to be true
-built-ins/Map/prototype/getOrInsert/append-new-values-normalizes-zero-key.js  # [non-strict] runtime TypeError: map.getOrInsert is not a function
-built-ins/Map/prototype/getOrInsert/append-new-values.js  # [non-strict] runtime TypeError: map.getOrInsert is not a function
-built-ins/Map/prototype/getOrInsert/append-value-if-key-is-not-present-different-key-types.js  # [non-strict] runtime TypeError: map.getOrInsert is not a function
-built-ins/Map/prototype/getOrInsert/getOrInsert.js  # [non-strict] runtime Test262Error: `typeof Map.prototype.getOrInsert` is `function` Expected SameValue(«"undefined"», ...
-built-ins/Map/prototype/getOrInsert/length.js  # [non-strict] runtime TypeError: Cannot convert undefined or null to object
-built-ins/Map/prototype/getOrInsert/name.js  # [non-strict] runtime TypeError: Cannot convert undefined or null to object
-built-ins/Map/prototype/getOrInsert/not-a-constructor.js  # [non-strict] runtime Test262Error: isConstructor invoked with a non-function value
-built-ins/Map/prototype/getOrInsert/returns-value-if-key-is-not-present-different-key-types.js  # [non-strict] runtime TypeError: map.getOrInsert is not a function
-built-ins/Map/prototype/getOrInsert/returns-value-if-key-is-present-different-key-types.js  # [non-strict] runtime TypeError: map.getOrInsert is not a function
-built-ins/Map/prototype/getOrInsert/returns-value-normalized-zero-key.js  # [non-strict] runtime TypeError: map.getOrInsert is not a function
-built-ins/Map/prototype/getOrInsertComputed/append-new-values-normalizes-zero-key.js  # [non-strict] runtime TypeError: map.getOrInsertComputed is not a function
-built-ins/Map/prototype/getOrInsertComputed/append-new-values.js  # [non-strict] runtime TypeError: map.getOrInsertComputed is not a function
-built-ins/Map/prototype/getOrInsertComputed/append-value-if-key-is-not-present-different-key-types.js  # [non-strict] runtime TypeError: map.getOrInsertComputed is not a function
-built-ins/Map/prototype/getOrInsertComputed/callbackfn-throws.js  # [non-strict] runtime Test262Error: Expected a Error but got a TypeError
-built-ins/Map/prototype/getOrInsertComputed/canonical-key-passed-to-callback.js  # [non-strict] runtime TypeError: map.getOrInsertComputed is not a function
-built-ins/Map/prototype/getOrInsertComputed/check-callback-fn-args.js  # [strict] runtime TypeError: map.getOrInsertComputed is not a function
-built-ins/Map/prototype/getOrInsertComputed/check-state-after-callback-fn-throws.js  # [non-strict] runtime Test262Error: Expected a Error but got a TypeError
-built-ins/Map/prototype/getOrInsertComputed/different-types-function-callbackfn-does-not-throw.js  # [non-strict] runtime TypeError: m.getOrInsertComputed is not a function
-built-ins/Map/prototype/getOrInsertComputed/does-not-evaluate-callbackfn-if-key-present.js  # [non-strict] runtime TypeError: map.getOrInsertComputed is not a function
-built-ins/Map/prototype/getOrInsertComputed/getOrInsertComputed.js  # [non-strict] runtime Test262Error: getOrInsertComputed should be a function Expected SameValue(«"undefined"», «"funct...
-built-ins/Map/prototype/getOrInsertComputed/not-a-constructor.js  # [non-strict] runtime Test262Error: isConstructor invoked with a non-function value
-built-ins/Map/prototype/getOrInsertComputed/overwrites-mutation-from-callbackfn.js  # [non-strict] runtime TypeError: map.getOrInsertComputed is not a function
-built-ins/Map/prototype/getOrInsertComputed/returns-value-if-key-is-not-present-different-key-types.js  # [non-strict] runtime TypeError: map.getOrInsertComputed is not a function
-built-ins/Map/prototype/getOrInsertComputed/returns-value-if-key-is-present-different-key-types.js  # [non-strict] runtime TypeError: map.getOrInsertComputed is not a function
-built-ins/Map/prototype/getOrInsertComputed/returns-value-normalized-zero-key.js  # [non-strict] runtime TypeError: map.getOrInsertComputed is not a function
-
-# built-ins/Math
-built-ins/Math/pow/applying-the-exp-operator_A10.js  # [non-strict] runtime Test262Error: 1: Math.pow(-0.5, -Infinity) !== +Infinity
-built-ins/Math/pow/applying-the-exp-operator_A14.js  # [non-strict] runtime Test262Error: 1: Math.pow(-Infinity, 1e-15) !== +Infinity
-built-ins/Math/pow/applying-the-exp-operator_A16.js  # [non-strict] runtime Test262Error: -Infinity Expected SameValue(«NaN», «0») to be true
-built-ins/Math/pow/applying-the-exp-operator_A19.js  # [non-strict] runtime Test262Error: 1 Expected SameValue(«0», «-0») to be true
-built-ins/Math/pow/applying-the-exp-operator_A5.js  # [non-strict] runtime Test262Error: 1: Math.pow(-Infinity, Infinity) !== +Infinity
-built-ins/Math/pow/applying-the-exp-operator_A6.js  # [non-strict] runtime Test262Error: -Infinity Expected SameValue(«NaN», «0») to be true
-built-ins/Math/pow/applying-the-exp-operator_A9.js  # [non-strict] runtime Test262Error: Infinity Expected SameValue(«NaN», «0») to be true
-built-ins/Math/sumPrecise/length.js  # [non-strict] runtime TypeError: Cannot convert undefined or null to object
-built-ins/Math/sumPrecise/name.js  # [non-strict] runtime TypeError: Cannot convert undefined or null to object
-built-ins/Math/sumPrecise/not-a-constructor.js  # [non-strict] runtime Test262Error: isConstructor invoked with a non-function value
-built-ins/Math/sumPrecise/prop-desc.js  # [non-strict] runtime Test262Error: sumPrecise should be an own property
-built-ins/Math/sumPrecise/sum-is-infinite.js  # [non-strict] runtime TypeError: Math.sumPrecise is not a function
-built-ins/Math/sumPrecise/sum-is-minus-zero.js  # [non-strict] runtime TypeError: Math.sumPrecise is not a function
-built-ins/Math/sumPrecise/sum-is-NaN.js  # [non-strict] runtime TypeError: Math.sumPrecise is not a function
-built-ins/Math/sumPrecise/sum.js  # [non-strict] runtime TypeError: Math.sumPrecise is not a function
-built-ins/Math/sumPrecise/takes-iterable.js  # [non-strict] runtime TypeError: Math.sumPrecise is not a function
-built-ins/Math/sumPrecise/throws-on-non-number.js  # [non-strict] runtime Test262Error: Expected SameValue(«0», «1») to be true
-
-# built-ins/NativeErrors
-built-ins/NativeErrors/EvalError/proto-from-ctor-realm.js  # [non-strict] runtime Test262Error: newTarget.prototype is undefined Expected SameValue(«EvalError», «EvalError») to ...
-built-ins/NativeErrors/RangeError/proto-from-ctor-realm.js  # [non-strict] runtime Test262Error: newTarget.prototype is undefined Expected SameValue(«RangeError», «RangeError») t...
-built-ins/NativeErrors/ReferenceError/proto-from-ctor-realm.js  # [non-strict] runtime Test262Error: newTarget.prototype is undefined Expected SameValue(«ReferenceError», «ReferenceEr...
-built-ins/NativeErrors/SyntaxError/proto-from-ctor-realm.js  # [non-strict] runtime Test262Error: newTarget.prototype is undefined Expected SameValue(«SyntaxError», «SyntaxError»)...
-built-ins/NativeErrors/TypeError/proto-from-ctor-realm.js  # [non-strict] runtime Test262Error: newTarget.prototype is undefined Expected SameValue(«TypeError», «TypeError») to ...
-built-ins/NativeErrors/URIError/proto-from-ctor-realm.js  # [non-strict] runtime Test262Error: newTarget.prototype is undefined Expected SameValue(«URIError», «URIError») to be...
-
 # built-ins/Number
-built-ins/Number/proto-from-ctor-realm.js  # [non-strict] runtime Test262Error: Expected SameValue(«0», «0») to be true
 built-ins/Number/prototype/toPrecision/exponential.js  # [non-strict] runtime Test262Error: Expected SameValue(«"2e+27"», «"1e+27"») to be true
 
 # built-ins/Object
@@ -1251,93 +558,11 @@ built-ins/Object/defineProperties/15.2.3.7-6-a-164.js  # [non-strict] runtime Te
 built-ins/Object/defineProperties/15.2.3.7-6-a-176.js  # [non-strict] runtime Test262Error: length descriptor should not be writable
 built-ins/Object/defineProperties/15.2.3.7-6-a-179.js  # [non-strict] runtime Test262Error: arr.length Expected SameValue(«0», «4294967295») to be true
 built-ins/Object/defineProperty/15.2.3.6-4-183.js  # [non-strict] runtime Test262Error: arrObj.length Expected SameValue(«0», «4294967295») to be true
-built-ins/Object/freeze/proxy-with-defineProperty-handler.js  # [non-strict] runtime Test262Error: enumerable Expected SameValue(«false», «undefined») to be true
 built-ins/Object/freeze/typedarray-backed-by-resizable-buffer.js  # [non-strict] runtime Test262Error: Expected a TypeError to be thrown but no exception was thrown at all
-built-ins/Object/fromEntries/evaluation-order.js  # [non-strict] runtime Test262Error: Actual [get Symbol.iterator, next 0, next 1, next 2, access property "0" of first ent...
-built-ins/Object/fromEntries/iterator-closed-for-null-entry.js  # [non-strict] runtime Test262Error: Expected a TypeError but got a Test262Error
-built-ins/Object/fromEntries/iterator-closed-for-string-entry.js  # [non-strict] runtime Test262Error: Expected a TypeError but got a Test262Error
-built-ins/Object/fromEntries/iterator-closed-for-throwing-entry-key-accessor.js  # [non-strict] runtime Test262Error: Expected a DummyError but got a Test262Error
-built-ins/Object/fromEntries/iterator-closed-for-throwing-entry-key-tostring.js  # [non-strict] runtime Test262Error: Expected a DummyError but got a Test262Error
-built-ins/Object/fromEntries/iterator-closed-for-throwing-entry-value-accessor.js  # [non-strict] runtime Test262Error: Expected a DummyError but got a Test262Error
-built-ins/Object/getOwnPropertyNames/proxy-invariant-absent-not-configurable-symbol-key.js  # [non-strict] runtime Test262Error: Expected a TypeError to be thrown but no exception was thrown at all
-built-ins/Object/getOwnPropertyNames/proxy-invariant-duplicate-symbol-entry.js  # [non-strict] runtime Test262Error: Expected a TypeError to be thrown but no exception was thrown at all
-built-ins/Object/getOwnPropertyNames/proxy-invariant-not-extensible-absent-symbol-key.js  # [non-strict] runtime Test262Error: Expected a TypeError to be thrown but no exception was thrown at all
-built-ins/Object/getOwnPropertyNames/proxy-invariant-not-extensible-extra-symbol-key.js  # [non-strict] runtime Test262Error: Expected a TypeError to be thrown but no exception was thrown at all
-built-ins/Object/getOwnPropertySymbols/proxy-invariant-absent-not-configurable-string-key.js  # [non-strict] runtime Test262Error: Expected a TypeError to be thrown but no exception was thrown at all
-built-ins/Object/getOwnPropertySymbols/proxy-invariant-duplicate-string-entry.js  # [non-strict] runtime Test262Error: Expected a TypeError to be thrown but no exception was thrown at all
-built-ins/Object/getOwnPropertySymbols/proxy-invariant-not-extensible-absent-string-key.js  # [non-strict] runtime Test262Error: Expected a TypeError to be thrown but no exception was thrown at all
-built-ins/Object/getOwnPropertySymbols/proxy-invariant-not-extensible-extra-string-key.js  # [non-strict] runtime Test262Error: Expected a TypeError to be thrown but no exception was thrown at all
-built-ins/Object/keys/proxy-non-enumerable-prop-invariant-1.js  # [non-strict] runtime Test262Error: Expected a TypeError to be thrown but no exception was thrown at all
-built-ins/Object/keys/proxy-non-enumerable-prop-invariant-2.js  # [non-strict] runtime Test262Error: Expected a TypeError to be thrown but no exception was thrown at all
-built-ins/Object/proto-from-ctor-realm.js  # [non-strict] runtime Test262Error: Expected SameValue(«[object Object]», «[object Object]») to be true
 built-ins/Object/prototype/setPrototypeOf-with-non-circular-values-__proto__.js  # [non-strict] runtime Test262Error: Object.setPrototypeOf(ObjProto, { __proto__: null }) throws a TypeError Expected a Ty...
 built-ins/Object/prototype/setPrototypeOf-with-non-circular-values.js  # [non-strict] runtime Test262Error: Object.setPrototypeOf(ObjProto, Object.create(null)) throws a TypeError Expected a Ty...
-built-ins/Object/prototype/toString/symbol-tag-array-builtin.js  # [non-strict] runtime Test262Error: Expected SameValue(«"[object Object]"», «"[object Iterator]"») to be true
-built-ins/Object/prototype/toString/symbol-tag-map-builtin.js  # [non-strict] runtime Test262Error: Expected SameValue(«"[object Object]"», «"[object Iterator]"») to be true
-built-ins/Object/prototype/toString/symbol-tag-set-builtin.js  # [non-strict] runtime Test262Error: Expected SameValue(«"[object Object]"», «"[object Iterator]"») to be true
-built-ins/Object/prototype/toString/symbol-tag-string-builtin.js  # [non-strict] runtime Test262Error: Expected SameValue(«"[object Object]"», «"[object Iterator]"») to be true
-built-ins/Object/seal/proxy-with-defineProperty-handler.js  # [non-strict] runtime Test262Error: writable Expected SameValue(«false», «undefined») to be true
-
-# built-ins/Promise
-built-ins/Promise/all/capability-resolve-throws-no-close.js  # [non-strict] runtime Test262Error:
-built-ins/Promise/all/capability-resolve-throws-reject.js  # [non-strict] runtime Test262Error:
-built-ins/Promise/allSettled/capability-resolve-throws-no-close.js  # [non-strict] runtime Test262Error:
-built-ins/Promise/allSettled/capability-resolve-throws-reject.js  # [non-strict] runtime Test262Error:
-built-ins/Promise/allSettled/reject-element-function-multiple-calls.js  # [non-strict] runtime Test262Error:
-built-ins/Promise/proto-from-ctor-realm.js  # [non-strict] runtime Test262Error: Expected SameValue(«[object Promise]», «[object Promise]») to be true
-built-ins/Promise/prototype/finally/rejected-observable-then-calls-PromiseResolve.js  # [non-strict] async Test262Error: Test262Error: Expected SameValue(«6», «5») to be true
-built-ins/Promise/prototype/finally/resolved-observable-then-calls-PromiseResolve.js  # [non-strict] async Test262Error: Test262Error: Expected SameValue(«6», «5») to be true
-built-ins/Promise/prototype/finally/species-constructor.js  # [non-strict] async Test262Error: Test262Error: 7 new promises were created Expected SameValue(«4», «7») to be true
-built-ins/Promise/prototype/finally/subclass-reject-count.js  # [non-strict] async Test262Error: Test262Error: Expected SameValue(«4», «7») to be true
-built-ins/Promise/prototype/finally/subclass-resolve-count.js  # [non-strict] async Test262Error: Test262Error: Expected SameValue(«4», «7») to be true
-built-ins/Promise/try/avoids-wrap-for-subclass.js  # [non-strict] runtime Test262Error: Expected SameValue(«[object Promise]», «[object Promise]») to be true
-built-ins/Promise/try/avoids-wrap.js  # [non-strict] runtime Test262Error: Expected SameValue(«[object Promise]», «[object Promise]») to be true
-
-# built-ins/Proxy
-built-ins/Proxy/construct/trap-is-undefined-proto-from-newtarget-realm.js  # [non-strict] runtime Test262Error: Expected SameValue(«[object Object]», «[object Object]») to be true
-built-ins/Proxy/defineProperty/targetdesc-configurable-desc-not-configurable-realm.js  # [non-strict] runtime Test262Error: Expected a TypeError to be thrown but no exception was thrown at all
-built-ins/Proxy/defineProperty/targetdesc-configurable-desc-not-configurable.js  # [non-strict] runtime Test262Error: Expected a TypeError to be thrown but no exception was thrown at all
-built-ins/Proxy/defineProperty/targetdesc-not-compatible-descriptor-not-configurable-target-realm.js  # [non-strict] runtime Test262Error: Expected a TypeError to be thrown but no exception was thrown at all
-built-ins/Proxy/defineProperty/targetdesc-not-compatible-descriptor-not-configurable-target.js  # [non-strict] runtime Test262Error: Expected a TypeError to be thrown but no exception was thrown at all
-built-ins/Proxy/defineProperty/targetdesc-not-compatible-descriptor-realm.js  # [non-strict] runtime Test262Error: Expected a TypeError to be thrown but no exception was thrown at all
-built-ins/Proxy/defineProperty/targetdesc-not-compatible-descriptor.js  # [non-strict] runtime Test262Error: Expected a TypeError to be thrown but no exception was thrown at all
-built-ins/Proxy/defineProperty/targetdesc-not-configurable-writable-desc-not-writable.js  # [non-strict] runtime Test262Error: Expected a TypeError to be thrown but no exception was thrown at all
-built-ins/Proxy/defineProperty/targetdesc-undefined-not-configurable-descriptor-realm.js  # [non-strict] runtime Test262Error: Expected a TypeError to be thrown but no exception was thrown at all
-built-ins/Proxy/defineProperty/targetdesc-undefined-not-configurable-descriptor.js  # [non-strict] runtime Test262Error: Expected a TypeError to be thrown but no exception was thrown at all
-built-ins/Proxy/defineProperty/targetdesc-undefined-target-is-not-extensible-realm.js  # [non-strict] runtime Test262Error: Expected a TypeError to be thrown but no exception was thrown at all
-built-ins/Proxy/defineProperty/targetdesc-undefined-target-is-not-extensible.js  # [non-strict] runtime Test262Error: Expected a TypeError to be thrown but no exception was thrown at all
-built-ins/Proxy/deleteProperty/targetdesc-is-configurable-target-is-not-extensible.js  # [non-strict] runtime Test262Error: Expected a TypeError to be thrown but no exception was thrown at all
-built-ins/Proxy/get-fn-realm-recursive.js  # [non-strict] runtime Test262Error: Expected true but got false
-built-ins/Proxy/get-fn-realm.js  # [non-strict] runtime Test262Error: Expected true but got false
-built-ins/Proxy/get/accessor-get-is-undefined-throws.js  # [non-strict] runtime Test262Error: Expected a TypeError to be thrown but no exception was thrown at all
-built-ins/Proxy/getOwnPropertyDescriptor/result-is-undefined-target-is-not-extensible.js  # [non-strict] runtime Test262Error: Expected a TypeError to be thrown but no exception was thrown at all
-built-ins/Proxy/getOwnPropertyDescriptor/resultdesc-is-invalid-descriptor.js  # [non-strict] runtime Test262Error: Expected a TypeError to be thrown but no exception was thrown at all
-built-ins/Proxy/getOwnPropertyDescriptor/resultdesc-is-not-configurable-not-writable-targetdesc-is-writable.js  # [non-strict] runtime Test262Error: Expected a TypeError to be thrown but no exception was thrown at all
-built-ins/Proxy/getOwnPropertyDescriptor/resultdesc-is-not-configurable-targetdesc-is-configurable.js  # [non-strict] runtime Test262Error: Expected a TypeError to be thrown but no exception was thrown at all
-built-ins/Proxy/getOwnPropertyDescriptor/resultdesc-is-not-configurable-targetdesc-is-undefined.js  # [non-strict] runtime Test262Error: Expected a TypeError to be thrown but no exception was thrown at all
-built-ins/Proxy/getPrototypeOf/instanceof-target-not-extensible-not-same-proto-throws.js  # [non-strict] runtime Test262Error: Expected a TypeError to be thrown but no exception was thrown at all
-built-ins/Proxy/getPrototypeOf/not-extensible-not-same-proto-throws.js  # [non-strict] runtime Test262Error: Expected a TypeError to be thrown but no exception was thrown at all
-built-ins/Proxy/has/return-false-target-not-extensible-using-with.js  # [non-strict] runtime Test262Error: Expected a TypeError but got a ReferenceError
-built-ins/Proxy/has/return-false-target-not-extensible.js  # [non-strict] runtime Test262Error: Expected a TypeError to be thrown but no exception was thrown at all
-built-ins/Proxy/isExtensible/return-is-different-from-target.js  # [non-strict] runtime Test262Error: Expected a TypeError to be thrown but no exception was thrown at all
-built-ins/Proxy/ownKeys/not-extensible-missing-keys-throws.js  # [non-strict] runtime Test262Error: Expected a TypeError to be thrown but no exception was thrown at all
-built-ins/Proxy/ownKeys/not-extensible-new-keys-throws.js  # [non-strict] runtime Test262Error: Expected a TypeError to be thrown but no exception was thrown at all
-built-ins/Proxy/ownKeys/return-all-non-configurable-keys.js  # [non-strict] runtime Test262Error: Expected a TypeError to be thrown but no exception was thrown at all
-built-ins/Proxy/ownKeys/return-duplicate-entries-throws.js  # [non-strict] runtime Test262Error: Expected a TypeError to be thrown but no exception was thrown at all
-built-ins/Proxy/ownKeys/return-duplicate-symbol-entries-throws.js  # [non-strict] runtime Test262Error: Expected a TypeError to be thrown but no exception was thrown at all
-built-ins/Proxy/ownKeys/return-not-list-object-throws-realm.js  # [non-strict] runtime Test262Error: Expected a TypeError to be thrown but no exception was thrown at all
-built-ins/Proxy/ownKeys/return-not-list-object-throws.js  # [non-strict] runtime Test262Error: Expected a TypeError to be thrown but no exception was thrown at all
-built-ins/Proxy/preventExtensions/return-true-target-is-extensible.js  # [non-strict] runtime Test262Error: Expected a TypeError to be thrown but no exception was thrown at all
-built-ins/Proxy/set/target-property-is-accessor-not-configurable-set-is-undefined.js  # [non-strict] runtime Test262Error: Expected a TypeError to be thrown but no exception was thrown at all
-built-ins/Proxy/set/target-property-is-not-configurable-not-writable-not-equal-to-v.js  # [non-strict] runtime Test262Error: Expected a TypeError to be thrown but no exception was thrown at all
-built-ins/Proxy/setPrototypeOf/internals-call-order.js  # [non-strict] runtime Test262Error: Expected SameValue(«1», «3») to be true
-built-ins/Proxy/setPrototypeOf/not-extensible-target-not-same-target-prototype.js  # [non-strict] runtime Test262Error: target prototype is different Expected a TypeError to be thrown but no exception was ...
-built-ins/Proxy/setPrototypeOf/return-abrupt-from-isextensible-target.js  # [non-strict] runtime Test262Error: Expected a Test262Error to be thrown but no exception was thrown at all
-built-ins/Proxy/setPrototypeOf/return-abrupt-from-target-getprototypeof.js  # [non-strict] runtime Test262Error: Expected a Test262Error to be thrown but no exception was thrown at all
-built-ins/Proxy/setPrototypeOf/toboolean-trap-result-true-target-is-extensible.js  # [non-strict] runtime Test262Error: true - isExtensible is called Expected SameValue(«0», «1») to be true
 
 # built-ins/Reflect
-built-ins/Reflect/apply/arguments-list-is-not-array-like.js  # [non-strict] runtime Test262Error: `Reflect.apply(fn, null /* empty */)` throws a TypeError exception Expected a TypeErr...
 built-ins/Reflect/ownKeys/return-on-corresponding-order-large-index.js  # [non-strict] runtime Test262Error: Expected SameValue(«"12345678900"», «"4294967294"») to be true
 
 # built-ins/RegExp
@@ -1812,7 +1037,6 @@ built-ins/RegExp/property-escapes/generated/White_Space.js  # [non-strict] runti
 built-ins/RegExp/property-escapes/generated/XID_Continue.js  # [non-strict] runtime Test262Error: `\p{XID_Continue}` should match U+0007FD (`߽`)
 built-ins/RegExp/property-escapes/generated/XID_Start.js  # [non-strict] runtime Test262Error: `\p{XID_Start}` should match U+0009FC (`ৼ`)
 built-ins/RegExp/property-escapes/special-property-value-Script_Extensions-Unknown.js  # [non-strict] runtime SyntaxError: Invalid regular expression: /\p{Script_Extensions=Unknown}/: Invalid property name
-built-ins/RegExp/proto-from-ctor-realm.js  # [non-strict] runtime Test262Error: Expected SameValue(«/(?:)/», «/(?:)/») to be true
 built-ins/RegExp/prototype/exec/duplicate-named-indices-groups-properties.js  # [non-strict] runtime Test262Error: Actual argument [undefined] shouldn't be primitive. group z matches c
 built-ins/RegExp/prototype/Symbol.replace/result-coerce-groups-prop-err.js  # [non-strict] runtime Test262Error: Expected a Test262Error to be thrown but no exception was thrown at all
 built-ins/RegExp/prototype/Symbol.replace/result-get-groups-prop-err.js  # [non-strict] runtime Test262Error: Expected a Test262Error to be thrown but no exception was thrown at all
@@ -2045,28 +1269,7 @@ built-ins/RegExp/unicodeSets/generated/string-literal-union-character.js  # [non
 built-ins/RegExp/unicodeSets/generated/string-literal-union-property-of-strings-escape.js  # [non-strict] runtime SyntaxError: Invalid regular expression: /^[\q{0|2|4|9\uFE0F\u20E3}\p{Emoji_Keycap_Sequence}]+$/: I...
 built-ins/RegExp/unicodeSets/generated/string-literal-union-string-literal.js  # [non-strict] runtime SyntaxError: Invalid regular expression: /^[\q{0|2|4|9\uFE0F\u20E3}\q{0|2|4|9\uFE0F\u20E3}]+$/: Inv...
 
-# built-ins/Set
-built-ins/Set/proto-from-ctor-realm.js  # [non-strict] runtime Test262Error: Expected SameValue(«[object Set]», «[object Set]») to be true
-built-ins/Set/prototype/difference/allows-set-like-class.js  # [non-strict] runtime Test262Error: Set.prototype.difference should not call its argument's keys iterator when this.size ...
-built-ins/Set/prototype/difference/allows-set-like-object.js  # [non-strict] runtime Test262Error: Set.prototype.difference should not call its argument's keys iterator when this.size ...
-built-ins/Set/prototype/difference/set-like-array.js  # [non-strict] runtime Test262Error: Set.prototype.difference should not call its argument's keys iterator when this.size ...
-built-ins/Set/prototype/difference/set-like-class-order.js  # [non-strict] runtime Test262Error: Actual [getting size, ToNumber(size), getting has, getting keys, calling keys, gettin...
-built-ins/Set/prototype/intersection/converts-negative-zero.js  # [non-strict] runtime Test262Error: Set.prototype.intersection should not invoke .has on its argument when this.size > ar...
-built-ins/Set/prototype/intersection/result-order.js  # [non-strict] runtime Test262Error: Actual [3, 1] and expected [1, 3] should have the same contents.
-built-ins/Set/prototype/intersection/set-like-class-mutation.js  # [non-strict] runtime Test262Error: Set.prototype.intersection should not invoke .has on its argument when this.size > ot...
-built-ins/Set/prototype/intersection/set-like-class-order.js  # [non-strict] runtime Test262Error: Actual [getting size, ToNumber(size), getting has, getting keys, calling has, calling...
-built-ins/Set/prototype/isDisjointFrom/converts-negative-zero.js  # [non-strict] runtime Test262Error: Set.prototype.isDisjointFrom should not call its argument's has method when this.size...
-built-ins/Set/prototype/isDisjointFrom/set-like-class-order.js  # [non-strict] runtime Test262Error: Actual [getting size, ToNumber(size), getting has, getting keys, calling has, calling...
-built-ins/Set/prototype/isDisjointFrom/set-like-iter-return.js  # [non-strict] runtime Test262Error: Expected SameValue(«0», «1») to be true
-built-ins/Set/prototype/isSubsetOf/set-like-class-order.js  # [non-strict] runtime Test262Error: Actual [getting size, ToNumber(size), getting has, getting keys, calling has, calling...
-built-ins/Set/prototype/isSupersetOf/set-like-array.js  # [non-strict] runtime Test262Error: Set.prototype.isSupersetOf should not call its argument's keys iterator when this.siz...
-built-ins/Set/prototype/isSupersetOf/set-like-class-order.js  # [non-strict] runtime Test262Error: Actual [getting size, ToNumber(size), getting has, getting keys, calling keys, gettin...
-
-# built-ins/SharedArrayBuffer
-built-ins/SharedArrayBuffer/proto-from-ctor-realm.js  # [non-strict] runtime Test262Error: Expected SameValue(«[object SharedArrayBuffer]», «[object SharedArrayBuffer]») to...
-
 # built-ins/String
-built-ins/String/proto-from-ctor-realm.js  # [non-strict] runtime Test262Error: Expected SameValue(«», «») to be true
 built-ins/String/prototype/localeCompare/15.5.4.9_CE.js  # [non-strict] runtime Test262Error: String.prototype.localeCompare considers ö (\u006f\u0308) ≠ ö (\u00f6).
 built-ins/String/prototype/match/duplicate-named-indices-groups-properties.js  # [non-strict] runtime Test262Error: Actual argument [undefined] shouldn't be primitive. group z matches c
 built-ins/String/prototype/normalize/return-normalized-string-from-coerced-form.js  # [non-strict] runtime Test262Error: coerced array - NFC Expected SameValue(«"Å⫝̸क़Ω̈́"», «"Å⫝̸क़Ω̈́"...
@@ -2079,16 +1282,6 @@ built-ins/String/prototype/toLowerCase/Final_Sigma_U180E.js  # [non-strict] runt
 built-ins/String/prototype/toLowerCase/special_casing.js  # [non-strict] runtime Test262Error: LATIN CAPITAL LETTER I WITH DOT ABOVE Expected SameValue(«"i"», «"i̇"») to be tr...
 built-ins/String/prototype/toLowerCase/special_casing_conditional.js  # [non-strict] runtime Test262Error: Sigma preceded by LATIN CAPITAL LETTER A Expected SameValue(«"aσ"», «"aς"») to ...
 built-ins/String/prototype/toUpperCase/special_casing.js  # [non-strict] runtime Test262Error: LATIN SMALL LIGATURE FF Expected SameValue(«"ﬀ"», «"FF"») to be true
-
-# built-ins/SuppressedError
-built-ins/SuppressedError/proto-from-ctor-realm.js  # [non-strict] runtime Test262Error: newTarget.prototype is undefined Expected SameValue(«SuppressedError», «Suppressed...
-
-# built-ins/Symbol
-built-ins/Symbol/asyncDispose/no-key.js  # [non-strict] runtime TypeError: undefined is not a symbol
-built-ins/Symbol/asyncDispose/prop-desc.js  # [non-strict] runtime Test262Error: Expected SameValue(«"undefined"», «"symbol"») to be true
-built-ins/Symbol/dispose/no-key.js  # [non-strict] runtime TypeError: undefined is not a symbol
-built-ins/Symbol/dispose/prop-desc.js  # [non-strict] runtime Test262Error: Expected SameValue(«"undefined"», «"symbol"») to be true
-built-ins/Symbol/for/cross-realm.js  # [non-strict] runtime Test262Error: Expected SameValue(«Symbol(parent)», «Symbol(parent)») to be true
 
 # built-ins/Temporal
 built-ins/Temporal/Duration/basic.js  # [non-strict] runtime ReferenceError: Temporal is not defined
@@ -6704,61 +5897,6 @@ built-ins/ThrowTypeError/length.js  # [non-strict] runtime Test262Error: length 
 built-ins/ThrowTypeError/name.js  # [non-strict] runtime Test262Error: name descriptor should not be configurable
 built-ins/ThrowTypeError/unique-per-realm-non-simple.js  # [non-strict] runtime Test262Error: callee.get Expected SameValue(«function () { [native code] }», «undefined») to be...
 
-# built-ins/TypedArray
-built-ins/TypedArray/prototype/slice/speciesctor-return-same-buffer-with-offset.js  # [non-strict] runtime Test262Error: Actual [20, 30, 40, 60] and expected [20, 20, 20, 60] should have the same contents. ...
-built-ins/TypedArray/prototype/with/BigInt/index-coercion-shrinks.js  # [non-strict] runtime Test262Error: Expected a TypeError to be thrown but no exception was thrown at all (Testing with Bi...
-built-ins/TypedArray/prototype/with/BigInt/value-coercion-shrinks.js  # [non-strict] runtime Test262Error: Expected a TypeError to be thrown but no exception was thrown at all (Testing with Bi...
-built-ins/TypedArray/prototype/with/index-coercion-shrinks.js  # [non-strict] runtime Test262Error: Actual [9, 0, 0] and expected [9, NaN, NaN] should have the same contents.  (Testing ...
-built-ins/TypedArray/prototype/with/valid-typedarray-index-checked-after-coercions.js  # [non-strict] runtime InternalError: EAccessViolation: Access violation (Testing with Float64Array and makePassthrough.)
-built-ins/TypedArray/prototype/with/value-coercion-shrinks.js  # [non-strict] runtime Test262Error: Actual [9, 0, 0] and expected [9, NaN, NaN] should have the same contents.  (Testing ...
-
-# built-ins/TypedArrayConstructors
-built-ins/TypedArrayConstructors/ctors-bigint/buffer-arg/proto-from-ctor-realm-sab.js  # [non-strict] runtime Test262Error: Expected SameValue(«[object Object]», «[object Object]») to be true (Testing with...
-built-ins/TypedArrayConstructors/ctors-bigint/buffer-arg/proto-from-ctor-realm.js  # [non-strict] runtime Test262Error: Expected SameValue(«[object Object]», «[object Object]») to be true (Testing with...
-built-ins/TypedArrayConstructors/ctors-bigint/length-arg/proto-from-ctor-realm.js  # [non-strict] runtime Test262Error: Expected SameValue(«[object Object]», «[object Object]») to be true (Testing with...
-built-ins/TypedArrayConstructors/ctors-bigint/no-args/proto-from-ctor-realm.js  # [non-strict] runtime Test262Error: Expected SameValue(«[object Object]», «[object Object]») to be true (Testing with...
-built-ins/TypedArrayConstructors/ctors-bigint/object-arg/proto-from-ctor-realm.js  # [non-strict] runtime Test262Error: Expected SameValue(«[object Object]», «[object Object]») to be true (Testing with...
-built-ins/TypedArrayConstructors/ctors-bigint/typedarray-arg/proto-from-ctor-realm.js  # [non-strict] runtime Test262Error: Expected SameValue(«[object Object]», «[object Object]») to be true (Testing with...
-built-ins/TypedArrayConstructors/ctors/buffer-arg/proto-from-ctor-realm-sab.js  # [non-strict] runtime Test262Error: Expected SameValue(«[object Object]», «[object Object]») to be true (Testing with...
-built-ins/TypedArrayConstructors/ctors/buffer-arg/proto-from-ctor-realm.js  # [non-strict] runtime Test262Error: Expected SameValue(«[object Object]», «[object Object]») to be true (Testing with...
-built-ins/TypedArrayConstructors/ctors/length-arg/proto-from-ctor-realm.js  # [non-strict] runtime Test262Error: Expected SameValue(«[object Object]», «[object Object]») to be true (Testing with...
-built-ins/TypedArrayConstructors/ctors/no-args/proto-from-ctor-realm.js  # [non-strict] runtime Test262Error: Expected SameValue(«[object Object]», «[object Object]») to be true (Testing with...
-built-ins/TypedArrayConstructors/ctors/object-arg/proto-from-ctor-realm.js  # [non-strict] runtime Test262Error: Expected SameValue(«[object Object]», «[object Object]») to be true (Testing with...
-built-ins/TypedArrayConstructors/ctors/typedarray-arg/proto-from-ctor-realm.js  # [non-strict] runtime Test262Error: Expected SameValue(«[object Object]», «[object Object]») to be true (Testing with...
-
-# built-ins/WeakMap
-built-ins/WeakMap/proto-from-ctor-realm.js  # [non-strict] runtime Test262Error: Expected SameValue(«[object WeakMap]», «[object WeakMap]») to be true
-built-ins/WeakMap/prototype/getOrInsert/adds-object-element.js  # [non-strict] runtime TypeError: map.getOrInsert is not a function
-built-ins/WeakMap/prototype/getOrInsert/adds-symbol-element.js  # [non-strict] runtime TypeError: map.getOrInsert is not a function
-built-ins/WeakMap/prototype/getOrInsert/getOrInsert.js  # [non-strict] runtime Test262Error: typeof WeakMap.prototype.getOrInsert is "function" Expected SameValue(«"undefined"»...
-built-ins/WeakMap/prototype/getOrInsert/length.js  # [non-strict] runtime TypeError: Cannot convert undefined or null to object
-built-ins/WeakMap/prototype/getOrInsert/name.js  # [non-strict] runtime TypeError: Cannot convert undefined or null to object
-built-ins/WeakMap/prototype/getOrInsert/not-a-constructor.js  # [non-strict] runtime Test262Error: isConstructor invoked with a non-function value
-built-ins/WeakMap/prototype/getOrInsert/returns-value-if-key-is-not-present-object-key.js  # [non-strict] runtime TypeError: map.getOrInsert is not a function
-built-ins/WeakMap/prototype/getOrInsert/returns-value-if-key-is-not-present-symbol-key.js  # [non-strict] runtime TypeError: map.getOrInsert is not a function
-built-ins/WeakMap/prototype/getOrInsert/returns-value-if-key-is-present-object-key.js  # [non-strict] runtime TypeError: map.getOrInsert is not a function
-built-ins/WeakMap/prototype/getOrInsert/returns-value-if-key-is-present-symbol-key.js  # [non-strict] runtime TypeError: map.getOrInsert is not a function
-built-ins/WeakMap/prototype/getOrInsertComputed/adds-object-element.js  # [non-strict] runtime TypeError: map.getOrInsertComputed is not a function
-built-ins/WeakMap/prototype/getOrInsertComputed/adds-symbol-element.js  # [non-strict] runtime TypeError: map.getOrInsertComputed is not a function
-built-ins/WeakMap/prototype/getOrInsertComputed/adds-value-different-callbackfn.js  # [non-strict] runtime TypeError: m.getOrInsertComputed is not a function
-built-ins/WeakMap/prototype/getOrInsertComputed/callbackfn-throws.js  # [non-strict] runtime Test262Error: function Error() { [native code] } Expected a Error but got a TypeError
-built-ins/WeakMap/prototype/getOrInsertComputed/check-callback-fn-args.js  # [strict] runtime TypeError: map.getOrInsertComputed is not a function
-built-ins/WeakMap/prototype/getOrInsertComputed/check-state-after-callback-fn-throws.js  # [non-strict] runtime Test262Error: Expected a Error but got a TypeError
-built-ins/WeakMap/prototype/getOrInsertComputed/does-not-evaluate-callbackfn-if-key-present.js  # [non-strict] runtime TypeError: map.getOrInsertComputed is not a function
-built-ins/WeakMap/prototype/getOrInsertComputed/getOrInsertComputed.js  # [non-strict] runtime Test262Error: getOrInsertComputed should be a function Expected SameValue(«"undefined"», «"funct...
-built-ins/WeakMap/prototype/getOrInsertComputed/not-a-constructor.js  # [non-strict] runtime Test262Error: isConstructor invoked with a non-function value
-built-ins/WeakMap/prototype/getOrInsertComputed/overwrites-mutation-from-callbackfn.js  # [non-strict] runtime TypeError: map.getOrInsertComputed is not a function
-built-ins/WeakMap/prototype/getOrInsertComputed/returns-value-if-key-is-not-present-object-key.js  # [non-strict] runtime TypeError: map.getOrInsertComputed is not a function
-built-ins/WeakMap/prototype/getOrInsertComputed/returns-value-if-key-is-not-present-symbol-key.js  # [non-strict] runtime TypeError: map.getOrInsertComputed is not a function
-built-ins/WeakMap/prototype/getOrInsertComputed/returns-value-if-key-is-present-object-key.js  # [non-strict] runtime TypeError: map.getOrInsertComputed is not a function
-built-ins/WeakMap/prototype/getOrInsertComputed/returns-value-if-key-is-present-symbol-key.js  # [non-strict] runtime TypeError: map.getOrInsertComputed is not a function
-
-# built-ins/WeakRef
-built-ins/WeakRef/proto-from-ctor-realm.js  # [non-strict] runtime Test262Error: newTarget.prototype is undefined Expected SameValue(«[object WeakRef]», «[object W...
-
-# built-ins/WeakSet
-built-ins/WeakSet/proto-from-ctor-realm.js  # [non-strict] runtime Test262Error: Expected SameValue(«[object WeakSet]», «[object WeakSet]») to be true
-
 # intl402/Array
 intl402/Array/prototype/toLocaleString/calls-toLocaleString-number-elements.js  # [non-strict] runtime Test262Error: Expected SameValue(«"0"», «"0.000"») to be true
 intl402/Array/prototype/toLocaleString/invoke-element-tolocalestring.js  # [non-strict] runtime Test262Error: Actual [] and expected [undefined, undefined] should have the same contents. must inv...
@@ -8704,13 +7842,6 @@ language/expressions/dynamic-import/catch/nested-while-import-catch-eval-script-
 language/expressions/dynamic-import/catch/top-level-import-catch-eval-script-code-target.js  # [module] async test did not complete
 language/expressions/dynamic-import/for-await-resolution-and-error-agen-yield.js  # [non-strict] async Test262Error: Test262Error: a Expected SameValue(«undefined», «42») to be true
 language/expressions/equals/bigint-and-number-extremes.js  # [non-strict] runtime Test262Error: The result of (0xfffffffffffff7ffffffffffffffffffffffffffffffffffffffffffffffffffffff...
-language/expressions/exponentiation/applying-the-exp-operator_A10.js  # [non-strict] runtime Test262Error: (-0.5 ** -Infinity) !== +Infinity
-language/expressions/exponentiation/applying-the-exp-operator_A14.js  # [non-strict] runtime Test262Error: (-Infinity **  1e-15) !== +Infinity
-language/expressions/exponentiation/applying-the-exp-operator_A16.js  # [non-strict] runtime Test262Error: (-Infinity **  -Infinity) !== +0
-language/expressions/exponentiation/applying-the-exp-operator_A19.js  # [non-strict] runtime Test262Error: 0 **  1 Expected SameValue(«0», «-0») to be true
-language/expressions/exponentiation/applying-the-exp-operator_A5.js  # [non-strict] runtime Test262Error: (-Infinity **  Infinity) !== +Infinity
-language/expressions/exponentiation/applying-the-exp-operator_A6.js  # [non-strict] runtime Test262Error: (-Infinity **  -Infinity) !== +0
-language/expressions/exponentiation/applying-the-exp-operator_A9.js  # [non-strict] runtime Test262Error: (-0.5 **  Infinity) !== +0
 language/expressions/function/arguments-with-arguments-fn.js  # [non-strict] runtime Test262Error: Expected SameValue(«"undefined"», «"object"») to be true
 language/expressions/function/arguments-with-arguments-lex.js  # [non-strict] runtime ReferenceError: Cannot access 'arguments' before initialization
 language/expressions/function/dflt-params-duplicates.js  # [non-strict] expected SyntaxError at parse, got runtime Test262: This statement should not be evaluated.
@@ -8838,7 +7969,6 @@ language/expressions/super/prop-expr-uninitialized-this-getvalue.js  # [non-stri
 language/expressions/super/prop-expr-uninitialized-this-putvalue-compound-assign.js  # [non-strict] runtime Test262Error: Expected a ReferenceError but got a Test262Error
 language/expressions/super/prop-expr-uninitialized-this-putvalue-increment.js  # [non-strict] runtime Test262Error: Expected a ReferenceError but got a Test262Error
 language/expressions/super/prop-expr-uninitialized-this-putvalue.js  # [non-strict] runtime Test262Error: Expected a ReferenceError but got a Test262Error
-language/expressions/super/realm.js  # [non-strict] runtime Test262Error: Expected SameValue(«[object Object]», «[object Object]») to be true
 language/expressions/tagged-template/tco-call.js  # [strict] runtime RangeError: Maximum call stack size exceeded
 language/expressions/tagged-template/tco-member.js  # [strict] runtime RangeError: Maximum call stack size exceeded
 language/expressions/tco-pos.js  # [strict] runtime RangeError: Maximum call stack size exceeded
@@ -9029,75 +8159,6 @@ language/statements/async-generator/yield-star-next-then-get-abrupt.js  # [non-s
 language/statements/async-generator/yield-star-next-then-returns-abrupt.js  # [non-strict] async Test262Error: Test262Error: Promise incorrectly fulfilled.
 language/statements/async-generator/yield-star-return-missing-value-is-awaited.js  # [non-strict] async Test262Error: Test262Error: Expected SameValue(«[object Promise]», «3») to be true
 language/statements/async-generator/yield-star-return-then-getter-ticks.js  # [non-strict] async Test262Error: Test262Error: Actual [start, get return, tick 1, tick 2, tick 3] and expected [start, t...
-language/statements/await-using/await-using-allows-null-initializer.js  # [non-strict] parse SyntaxError: Unexpected identifier 'x' (line 45)
-language/statements/await-using/await-using-allows-undefined-initializer.js  # [non-strict] parse SyntaxError: Unexpected identifier 'x' (line 45)
-language/statements/await-using/await-using-does-not-imply-await-if-not-evaluated.js  # [non-strict] parse SyntaxError: Unexpected identifier '_' (line 90)
-language/statements/await-using/await-using-implies-await-if-evaluated.js  # [non-strict] parse SyntaxError: Unexpected identifier '_' (line 89)
-language/statements/await-using/await-using-Symbol.asyncDispose-allows-non-promise-return-value.js  # [non-strict] parse SyntaxError: Unexpected identifier '_' (line 45)
-language/statements/await-using/await-using-Symbol.asyncDispose-allows-promiselike-return-value.js  # [non-strict] parse SyntaxError: Unexpected identifier '_' (line 50)
-language/statements/await-using/block-local-closure-get-before-initialization.js  # [non-strict] parse SyntaxError: Unexpected identifier 'x' (line 21)
-language/statements/await-using/block-local-use-before-initialization-in-declaration-statement.js  # [non-strict] parse SyntaxError: Unexpected identifier 'x' (line 16)
-language/statements/await-using/block-local-use-before-initialization-in-prior-statement.js  # [non-strict] parse SyntaxError: Unexpected identifier 'x' (line 16)
-language/statements/await-using/fn-name-arrow.js  # [non-strict] parse SyntaxError: Unexpected identifier 'arrow' (line 22)
-language/statements/await-using/fn-name-class.js  # [non-strict] parse SyntaxError: Unexpected identifier 'xCls' (line 20)
-language/statements/await-using/fn-name-cover.js  # [non-strict] parse SyntaxError: Unexpected identifier 'xCover' (line 23)
-language/statements/await-using/fn-name-fn.js  # [non-strict] parse SyntaxError: Unexpected identifier 'xFn' (line 22)
-language/statements/await-using/fn-name-gen.js  # [non-strict] parse SyntaxError: Unexpected identifier 'xGen' (line 22)
-language/statements/await-using/function-local-closure-get-before-initialization.js  # [non-strict] parse SyntaxError: Unexpected identifier 'x' (line 22)
-language/statements/await-using/function-local-use-before-initialization-in-declaration-statement.js  # [non-strict] parse SyntaxError: Unexpected identifier 'x' (line 15)
-language/statements/await-using/function-local-use-before-initialization-in-prior-statement.js  # [non-strict] parse SyntaxError: Unexpected identifier 'x' (line 16)
-language/statements/await-using/gets-initializer-does-not-read-Symbol.dispose-if-Symbol.asyncDispose-exists.js  # [non-strict] parse SyntaxError: Unexpected identifier '_' (line 88)
-language/statements/await-using/gets-initializer-Symbol.asyncDispose-property-once.js  # [non-strict] parse SyntaxError: Unexpected identifier '_' (line 84)
-language/statements/await-using/gets-initializer-Symbol.dispose-after-Symbol.asyncDispose-is-null.js  # [non-strict] parse SyntaxError: Unexpected identifier '_' (line 88)
-language/statements/await-using/gets-initializer-Symbol.dispose-after-Symbol.asyncDispose-is-undefined.js  # [non-strict] parse SyntaxError: Unexpected identifier '_' (line 88)
-language/statements/await-using/gets-initializer-Symbol.dispose-property-once.js  # [non-strict] parse SyntaxError: Unexpected identifier '_' (line 84)
-language/statements/await-using/global-closure-get-before-initialization.js  # [non-strict] parse SyntaxError: Unexpected identifier 'x' (line 21)
-language/statements/await-using/global-use-before-initialization-in-declaration-statement.js  # [non-strict] parse SyntaxError: Unexpected identifier 'x' (line 17)
-language/statements/await-using/global-use-before-initialization-in-prior-statement.js  # [non-strict] parse SyntaxError: Unexpected identifier 'x' (line 17)
-language/statements/await-using/initializer-Symbol.asyncDispose-called-at-end-of-asyncfunctionbody.js  # [non-strict] parse SyntaxError: Unexpected identifier '_' (line 82)
-language/statements/await-using/initializer-Symbol.asyncDispose-called-at-end-of-asyncgeneratorbody.js  # [non-strict] parse SyntaxError: Unexpected identifier '_' (line 81)
-language/statements/await-using/initializer-Symbol.asyncDispose-called-at-end-of-block.js  # [non-strict] parse SyntaxError: Unexpected identifier '_' (line 54)
-language/statements/await-using/initializer-Symbol.asyncDispose-called-at-end-of-each-iteration-of-forofstatement.js  # [non-strict] parse SyntaxError: Unexpected identifier '_' (line 77)
-language/statements/await-using/initializer-Symbol.asyncDispose-called-at-end-of-forstatement.js  # [non-strict] parse SyntaxError: Unexpected identifier '_' (line 56)
-language/statements/await-using/initializer-Symbol.asyncDispose-called-if-subsequent-initializer-throws-in-forstatement-head.js  # [non-strict] parse SyntaxError: Unexpected identifier '_1' (line 63)
-language/statements/await-using/initializer-Symbol.asyncDispose-called-if-subsequent-initializer-throws.js  # [non-strict] parse SyntaxError: Unexpected identifier '_1' (line 58)
-language/statements/await-using/initializer-Symbol.asyncDispose-disposed-at-end-of-imported-module.js  # [module] resolution SyntaxError: Unexpected identifier 'resource' (/home/xeon/Downloads/sources/test262/test/language/st...
-language/statements/await-using/initializer-Symbol.asyncDispose-disposed-at-end-of-module.js  # [module] parse SyntaxError: Unexpected identifier '_' (/home/xeon/Downloads/sources/test262/test/language/statements/awa...
-language/statements/await-using/initializer-Symbol.dispose-called-at-end-of-asyncfunctionbody.js  # [non-strict] parse SyntaxError: Unexpected identifier '_' (line 82)
-language/statements/await-using/initializer-Symbol.dispose-called-at-end-of-asyncgeneratorbody.js  # [non-strict] parse SyntaxError: Unexpected identifier '_' (line 81)
-language/statements/await-using/initializer-Symbol.dispose-called-at-end-of-block.js  # [non-strict] parse SyntaxError: Unexpected identifier '_' (line 54)
-language/statements/await-using/initializer-Symbol.dispose-called-at-end-of-each-iteration-of-forofstatement.js  # [non-strict] parse SyntaxError: Unexpected identifier '_' (line 77)
-language/statements/await-using/initializer-Symbol.dispose-called-at-end-of-forstatement.js  # [non-strict] parse SyntaxError: Unexpected identifier '_' (line 56)
-language/statements/await-using/initializer-Symbol.dispose-called-if-subsequent-initializer-throws-in-forstatement-head.js  # [non-strict] parse SyntaxError: Unexpected identifier '_1' (line 63)
-language/statements/await-using/initializer-Symbol.dispose-called-if-subsequent-initializer-throws.js  # [non-strict] parse SyntaxError: Unexpected identifier '_1' (line 58)
-language/statements/await-using/initializer-Symbol.dispose-disposed-at-end-of-imported-module.js  # [module] resolution SyntaxError: Unexpected identifier 'resource' (/home/xeon/Downloads/sources/test262/test/language/st...
-language/statements/await-using/initializer-Symbol.dispose-disposed-at-end-of-module.js  # [module] parse SyntaxError: Unexpected identifier '_' (/home/xeon/Downloads/sources/test262/test/language/statements/awa...
-language/statements/await-using/multiple-resources-disposed-in-reverse-order.js  # [non-strict] parse SyntaxError: Unexpected identifier '_1' (line 52)
-language/statements/await-using/puts-initializer-on-top-of-disposableresourcestack-multiple-bindings.js  # [non-strict] parse SyntaxError: Unexpected identifier 'r1' (line 68)
-language/statements/await-using/puts-initializer-on-top-of-disposableresourcestack-subsequent-usings.js  # [non-strict] parse SyntaxError: Unexpected identifier 'r1' (line 62)
-language/statements/await-using/Symbol.asyncDispose-getter.js  # [non-strict] parse SyntaxError: Unexpected identifier '_' (line 85)
-language/statements/await-using/Symbol.asyncDispose-method-called-with-correct-this.js  # [non-strict] parse SyntaxError: Unexpected identifier '_' (line 52)
-language/statements/await-using/Symbol.asyncDispose-method-not-async.js  # [non-strict] parse SyntaxError: Unexpected identifier '_' (line 54)
-language/statements/await-using/Symbol.dispose-getter.js  # [non-strict] parse SyntaxError: Unexpected identifier '_' (line 85)
-language/statements/await-using/Symbol.dispose-method-called-with-correct-this.js  # [non-strict] parse SyntaxError: Unexpected identifier '_' (line 52)
-language/statements/await-using/syntax/await-using-allowed-at-top-level-of-module.js  # [module] parse SyntaxError: Unexpected identifier 'x' (/home/xeon/Downloads/sources/test262/test/language/statements/awa...
-language/statements/await-using/syntax/await-using-allows-bindingidentifier.js  # [non-strict] parse SyntaxError: Unexpected identifier 'x' (line 13)
-language/statements/await-using/syntax/await-using-allows-multiple-bindings.js  # [non-strict] parse SyntaxError: Unexpected identifier 'x' (line 12)
-language/statements/await-using/syntax/await-using-invalid-assignment-next-expression-for.js  # [non-strict] parse SyntaxError: Unexpected identifier 'i' (line 16)
-language/statements/await-using/syntax/await-using-invalid-assignment-statement-body-for-of.js  # [non-strict] parse SyntaxError: Unexpected identifier 'x' (line 16)
-language/statements/await-using/syntax/await-using-outer-inner-using-bindings.js  # [non-strict] parse SyntaxError: Unexpected identifier 'x' (line 20)
-language/statements/await-using/syntax/await-using-valid-for-await-using-of-of.js  # [non-strict] parse SyntaxError: Invalid destructuring assignment target (line 11)
-language/statements/await-using/syntax/await-using.js  # [module] parse SyntaxError: Unexpected identifier 'z' (/home/xeon/Downloads/sources/test262/test/language/statements/awa...
-language/statements/await-using/throws-error-as-is-if-only-one-error-during-disposal.js  # [non-strict] parse SyntaxError: Unexpected identifier '_1' (line 42)
-language/statements/await-using/throws-if-initializer-missing-both-Symbol.asyncDispose-and-Symbol.dispose.js  # [non-strict] parse SyntaxError: Unexpected identifier 'x' (line 77)
-language/statements/await-using/throws-if-initializer-not-object.js  # [non-strict] parse SyntaxError: Unexpected identifier 'x' (line 56)
-language/statements/await-using/throws-if-initializer-Symbol.asyncDispose-property-is-null.js  # [non-strict] parse SyntaxError: Unexpected identifier 'x' (line 76)
-language/statements/await-using/throws-if-initializer-Symbol.asyncDispose-property-is-undefined.js  # [non-strict] parse SyntaxError: Unexpected identifier 'x' (line 76)
-language/statements/await-using/throws-if-initializer-Symbol.asyncDispose-property-not-callable.js  # [non-strict] parse SyntaxError: Unexpected identifier 'x' (line 80)
-language/statements/await-using/throws-if-initializer-Symbol.dispose-property-is-null.js  # [non-strict] parse SyntaxError: Unexpected identifier 'x' (line 76)
-language/statements/await-using/throws-if-initializer-Symbol.dispose-property-is-undefined.js  # [non-strict] parse SyntaxError: Unexpected identifier 'x' (line 76)
-language/statements/await-using/throws-if-initializer-Symbol.dispose-property-not-callable.js  # [non-strict] parse SyntaxError: Unexpected identifier 'x' (line 80)
-language/statements/await-using/throws-suppressederror-if-multiple-errors-during-disposal.js  # [non-strict] parse SyntaxError: Unexpected identifier '_1' (line 46)
 language/statements/block/tco-stmt-list.js  # [strict] runtime RangeError: Maximum call stack size exceeded
 language/statements/block/tco-stmt.js  # [strict] runtime RangeError: Maximum call stack size exceeded
 language/statements/class/async-gen-method-static/dflt-params-duplicates.js  # [non-strict] expected SyntaxError at parse, got runtime Test262: This statement should not be evaluated.
@@ -9284,12 +8345,10 @@ language/statements/for-of/dstr/array-rest-iter-thrw-close.js  # [non-strict] ru
 language/statements/for-of/dstr/array-rest-lref-err.js  # [non-strict] runtime Test262Error: Expected SameValue(«1», «0») to be true
 language/statements/for-of/dstr/obj-rest-before-comma-invalid.js  # [non-strict] expected SyntaxError at parse, got runtime Test262: This statement should not be evaluated.
 language/statements/for-of/dstr/obj-rest-not-last-element-invalid.js  # [non-strict] expected SyntaxError at parse, got runtime Test262: This statement should not be evaluated.
-language/statements/for-of/head-await-using-bound-names-fordecl-tdz.js  # [non-strict] parse SyntaxError: Unexpected identifier 'x' (line 15)
-language/statements/for-of/head-await-using-fresh-binding-per-iteration.js  # [module] parse SyntaxError: Unexpected identifier 'x' (/home/xeon/Downloads/sources/test262/test/language/statements/for...
+language/statements/for-of/head-await-using-bound-names-fordecl-tdz.js  # [non-strict] async Test262Error: Test262Error: Expected a ReferenceError to be thrown asynchronously but no exception wa...
 language/statements/for-of/head-const-bound-names-fordecl-tdz.js  # [non-strict] runtime Test262Error: Expected a ReferenceError to be thrown but no exception was thrown at all
 language/statements/for-of/head-let-bound-names-fordecl-tdz.js  # [non-strict] runtime Test262Error: Expected a ReferenceError to be thrown but no exception was thrown at all
-language/statements/for-of/head-using-bound-names-fordecl-tdz.js  # [non-strict] parse SyntaxError: Unexpected identifier 'x' (line 12)
-language/statements/for-of/head-using-fresh-binding-per-iteration.js  # [non-strict] parse SyntaxError: Unexpected identifier 'x' (line 17)
+language/statements/for-of/head-using-bound-names-fordecl-tdz.js  # [non-strict] runtime Test262Error: Expected a ReferenceError to be thrown but no exception was thrown at all
 language/statements/for-of/labelled-fn-stmt-const.js  # [non-strict] expected SyntaxError at parse, got runtime Test262: This statement should not be evaluated.
 language/statements/for-of/labelled-fn-stmt-let.js  # [non-strict] expected SyntaxError at parse, got runtime Test262: This statement should not be evaluated.
 language/statements/for-of/labelled-fn-stmt-lhs.js  # [non-strict] expected SyntaxError at parse, got runtime Test262: This statement should not be evaluated.
@@ -9423,55 +8482,6 @@ language/statements/try/static-init-await-binding-invalid.js  # [non-strict] exp
 language/statements/try/tco-catch-finally.js  # [strict] runtime RangeError: Maximum call stack size exceeded
 language/statements/try/tco-catch.js  # [strict] runtime RangeError: Maximum call stack size exceeded
 language/statements/try/tco-finally.js  # [strict] runtime RangeError: Maximum call stack size exceeded
-language/statements/using/block-local-closure-get-before-initialization.js  # [non-strict] parse SyntaxError: Unexpected identifier 'x' (line 18)
-language/statements/using/block-local-use-before-initialization-in-declaration-statement.js  # [non-strict] parse SyntaxError: Unexpected identifier 'x' (line 14)
-language/statements/using/block-local-use-before-initialization-in-prior-statement.js  # [non-strict] parse SyntaxError: Unexpected identifier 'x' (line 14)
-language/statements/using/cptn-value.js  # [non-strict] runtime SyntaxError: Unexpected identifier 'test262id1'
-language/statements/using/fn-name-arrow.js  # [non-strict] parse SyntaxError: Unexpected identifier 'arrow' (line 20)
-language/statements/using/fn-name-class.js  # [non-strict] parse SyntaxError: Unexpected identifier 'xCls' (line 17)
-language/statements/using/fn-name-cover.js  # [non-strict] parse SyntaxError: Unexpected identifier 'xCover' (line 21)
-language/statements/using/fn-name-fn.js  # [non-strict] parse SyntaxError: Unexpected identifier 'xFn' (line 20)
-language/statements/using/fn-name-gen.js  # [non-strict] parse SyntaxError: Unexpected identifier 'xGen' (line 20)
-language/statements/using/function-local-closure-get-before-initialization.js  # [non-strict] parse SyntaxError: Unexpected identifier 'x' (line 19)
-language/statements/using/function-local-use-before-initialization-in-declaration-statement.js  # [non-strict] parse SyntaxError: Unexpected identifier 'x' (line 14)
-language/statements/using/function-local-use-before-initialization-in-prior-statement.js  # [non-strict] parse SyntaxError: Unexpected identifier 'x' (line 14)
-language/statements/using/gets-initializer-Symbol.dispose-property-once.js  # [non-strict] parse SyntaxError: Unexpected identifier '_' (line 81)
-language/statements/using/global-closure-get-before-initialization.js  # [non-strict] parse SyntaxError: Unexpected identifier 'x' (line 19)
-language/statements/using/global-use-before-initialization-in-declaration-statement.js  # [non-strict] expected ReferenceError at runtime, got parse SyntaxError: Unexpected identifier 'x' (line 16)
-language/statements/using/global-use-before-initialization-in-prior-statement.js  # [non-strict] expected ReferenceError at runtime, got parse SyntaxError: Unexpected identifier 'x' (line 16)
-language/statements/using/initializer-disposed-at-end-of-asyncfunctionbody.js  # [non-strict] parse SyntaxError: Unexpected identifier '_' (line 82)
-language/statements/using/initializer-disposed-at-end-of-asyncgeneratorbody.js  # [non-strict] parse SyntaxError: Unexpected identifier '_' (line 81)
-language/statements/using/initializer-disposed-at-end-of-block.js  # [non-strict] parse SyntaxError: Unexpected identifier '_' (line 51)
-language/statements/using/initializer-disposed-at-end-of-forstatement.js  # [non-strict] parse SyntaxError: Unexpected identifier '_' (line 53)
-language/statements/using/initializer-disposed-at-end-of-functionbody.js  # [non-strict] parse SyntaxError: Unexpected identifier '_' (line 50)
-language/statements/using/initializer-disposed-at-end-of-generatorbody.js  # [non-strict] parse SyntaxError: Unexpected identifier '_' (line 77)
-language/statements/using/initializer-disposed-at-end-of-imported-module.js  # [module] resolution SyntaxError: Unexpected identifier 'resource' (/home/xeon/Downloads/sources/test262/test/language/st...
-language/statements/using/initializer-disposed-at-end-of-module.js  # [module] parse SyntaxError: Unexpected identifier '_' (/home/xeon/Downloads/sources/test262/test/language/statements/usi...
-language/statements/using/initializer-disposed-if-subsequent-initializer-throws-in-forstatement-head.js  # [non-strict] parse SyntaxError: Unexpected identifier '_1' (line 60)
-language/statements/using/initializer-disposed-if-subsequent-initializer-throws.js  # [non-strict] parse SyntaxError: Unexpected identifier '_1' (line 55)
-language/statements/using/multiple-resources-disposed-in-reverse-order.js  # [non-strict] parse SyntaxError: Unexpected identifier '_1' (line 49)
-language/statements/using/puts-initializer-on-top-of-disposableresourcestack-multiple-bindings.js  # [non-strict] parse SyntaxError: Unexpected identifier 'r1' (line 65)
-language/statements/using/puts-initializer-on-top-of-disposableresourcestack-subsequent-usings.js  # [non-strict] parse SyntaxError: Unexpected identifier 'r1' (line 59)
-language/statements/using/static-init-await-binding-valid.js  # [non-strict] parse SyntaxError: Unexpected identifier 'await' (line 17)
-language/statements/using/Symbol.dispose-getter.js  # [non-strict] parse SyntaxError: Unexpected identifier '_' (line 84)
-language/statements/using/Symbol.dispose-method-called-with-correct-this.js  # [non-strict] parse SyntaxError: Unexpected identifier '_' (line 49)
-language/statements/using/syntax/using-allowed-at-top-level-of-module.js  # [module] parse SyntaxError: Unexpected identifier 'x' (/home/xeon/Downloads/sources/test262/test/language/statements/usi...
-language/statements/using/syntax/using-allows-bindingidentifier.js  # [non-strict] parse SyntaxError: Unexpected identifier 'x' (line 11)
-language/statements/using/syntax/using-allows-multiple-bindings.js  # [non-strict] parse SyntaxError: Unexpected identifier 'x' (line 12)
-language/statements/using/syntax/using-for-statement.js  # [non-strict] parse SyntaxError: Unexpected identifier 'x' (line 10)
-language/statements/using/syntax/using-invalid-assignment-next-expression-for.js  # [non-strict] parse SyntaxError: Unexpected identifier 'i' (line 13)
-language/statements/using/syntax/using-invalid-assignment-statement-body-for-of.js  # [non-strict] parse SyntaxError: Unexpected identifier 'x' (line 13)
-language/statements/using/syntax/using-outer-inner-using-bindings.js  # [non-strict] parse SyntaxError: Unexpected identifier 'x' (line 17)
-language/statements/using/syntax/using.js  # [module] parse SyntaxError: Unexpected identifier 'z' (/home/xeon/Downloads/sources/test262/test/language/statements/usi...
-language/statements/using/throws-error-as-is-if-only-one-error-during-disposal.js  # [non-strict] parse SyntaxError: Unexpected identifier '_1' (line 39)
-language/statements/using/throws-if-initializer-missing-Symbol.dispose.js  # [non-strict] parse SyntaxError: Unexpected identifier 'x' (line 64)
-language/statements/using/throws-if-initializer-not-object.js  # [non-strict] parse SyntaxError: Unexpected identifier 'x' (line 53)
-language/statements/using/throws-if-initializer-Symbol.dispose-property-is-null.js  # [non-strict] parse SyntaxError: Unexpected identifier 'x' (line 71)
-language/statements/using/throws-if-initializer-Symbol.dispose-property-is-undefined.js  # [non-strict] parse SyntaxError: Unexpected identifier 'x' (line 71)
-language/statements/using/throws-if-initializer-Symbol.dispose-property-not-callable.js  # [non-strict] parse SyntaxError: Unexpected identifier 'x' (line 75)
-language/statements/using/throws-suppressederror-if-multiple-errors-during-disposal.js  # [non-strict] parse SyntaxError: Unexpected identifier '_1' (line 43)
-language/statements/using/using-allows-null-initializer.js  # [non-strict] parse SyntaxError: Unexpected identifier 'x' (line 43)
-language/statements/using/using-allows-undefined-initializer.js  # [non-strict] parse SyntaxError: Unexpected identifier 'x' (line 43)
 language/statements/variable/binding-resolution.js  # [non-strict] runtime Test262Error: Expected SameValue(«undefined», «true») to be true
 language/statements/variable/dstr/ary-ptrn-elem-id-static-init-await-invalid.js  # [non-strict] expected SyntaxError at parse, got runtime Test262: This statement should not be evaluated.
 language/statements/variable/dstr/obj-ptrn-elem-id-static-init-await-invalid.js  # [non-strict] expected SyntaxError at parse, got runtime Test262: This statement should not be evaluated.
@@ -9507,55 +8517,6 @@ staging/built-ins/Object/seal/seal-variable-length-typed-arrays.js  # [non-stric
 staging/built-ins/Reflect/preventExtensions/preventExtensions-variable-length-typed-arrays.js  # [non-strict] runtime Test262Error: Expected SameValue(«true», «false») to be true
 staging/built-ins/RegExp/escape/surrogate-pair.js  # [non-strict] runtime TypeError: RegExp.escape is not a function
 
-# staging/explicit-resource-management
-staging/explicit-resource-management/async-disposable-stack-adopt-and-defer-not-callable.js  # [non-strict] runtime Test262Error: onDispose is not callable Expected a TypeError but got a ReferenceError
-staging/explicit-resource-management/async-disposable-stack-adopt.js  # [non-strict] async ReferenceError: AsyncDisposableStack is not defined
-staging/explicit-resource-management/async-disposable-stack-async-dispose-symbol-throws.js  # [non-strict] async Test262Error: Test262Error: Symbol.asyncDisposeispose is throwing! Expected a Test262Error to be thro...
-staging/explicit-resource-management/async-disposable-stack-constructor-and-prototype.js  # [non-strict] runtime Test262Error: The value of `typeof AsyncDisposableStack` is "function" Expected SameValue(«"undefi...
-staging/explicit-resource-management/async-disposable-stack-defer.js  # [non-strict] async ReferenceError: AsyncDisposableStack is not defined
-staging/explicit-resource-management/async-disposable-stack-dispose-async-resolved-by-undefined.js  # [non-strict] async ReferenceError: AsyncDisposableStack is not defined
-staging/explicit-resource-management/async-disposable-stack-dispose-on-disposed-stack.js  # [non-strict] async ReferenceError: AsyncDisposableStack is not defined
-staging/explicit-resource-management/async-disposable-stack-dispose-sync-calls.js  # [non-strict] async ReferenceError: AsyncDisposableStack is not defined
-staging/explicit-resource-management/async-disposable-stack-dispose-throws-suppressed-error.js  # [non-strict] async Test262Error: Test262Error: An error was suppressed during disposal Expected a SuppressedError to be ...
-staging/explicit-resource-management/async-disposable-stack-dispose.js  # [non-strict] async ReferenceError: AsyncDisposableStack is not defined
-staging/explicit-resource-management/async-disposable-stack-move.js  # [non-strict] runtime ReferenceError: AsyncDisposableStack is not defined
-staging/explicit-resource-management/async-disposable-stack-use.js  # [non-strict] runtime Test262Error: use() is called on non-object Expected a TypeError but got a ReferenceError
-staging/explicit-resource-management/async-disposal-from-sync-method-returning-a-promise.js  # [non-strict] parse SyntaxError: Unexpected identifier 'x' (line 25)
-staging/explicit-resource-management/await-using-dispose-method-throws-after-await.js  # [non-strict] parse SyntaxError: Unexpected identifier 'x' (line 14)
-staging/explicit-resource-management/await-using-dispose-method-throws.js  # [non-strict] parse SyntaxError: Unexpected identifier 'x' (line 14)
-staging/explicit-resource-management/await-using-in-async-function-call-with-await.js  # [non-strict] parse SyntaxError: Unexpected identifier 'x' (line 16)
-staging/explicit-resource-management/await-using-in-async-function-call-without-await.js  # [non-strict] parse SyntaxError: Unexpected identifier 'x' (line 16)
-staging/explicit-resource-management/await-using-in-async-generator-body.js  # [non-strict] parse SyntaxError: Unexpected identifier 'x' (line 15)
-staging/explicit-resource-management/await-using-in-block.js  # [non-strict] parse SyntaxError: Unexpected identifier 'x' (line 16)
-staging/explicit-resource-management/await-using-in-for-in-statement.js  # [non-strict] parse SyntaxError: Unexpected identifier 'x' (line 16)
-staging/explicit-resource-management/await-using-in-for-of-statement.js  # [non-strict] parse SyntaxError: Unexpected identifier 'x' (line 17)
-staging/explicit-resource-management/await-using-in-for-statement.js  # [non-strict] parse SyntaxError: Unexpected identifier 'x' (line 16)
-staging/explicit-resource-management/await-using-in-top-level-module.js  # [module] parse SyntaxError: Unexpected identifier 'x' (/home/xeon/Downloads/sources/test262/test/staging/explicit-resour...
-staging/explicit-resource-management/await-using-mixed-async-throws.js  # [non-strict] parse SyntaxError: Unexpected identifier 'x' (line 14)
-staging/explicit-resource-management/await-using-mixed-sync-throws.js  # [non-strict] parse SyntaxError: Unexpected identifier 'x' (line 14)
-staging/explicit-resource-management/await-using-mixed-throws-suppressed-error-from-sync-and-async-disposals.js  # [non-strict] parse SyntaxError: Unexpected identifier 'x' (line 17)
-staging/explicit-resource-management/await-using-mixed-throws-suppressed-error.js  # [non-strict] parse SyntaxError: Unexpected identifier 'x' (line 18)
-staging/explicit-resource-management/await-using-throws-from-symbol-dispose.js  # [non-strict] parse SyntaxError: Unexpected identifier 'x' (line 14)
-staging/explicit-resource-management/await-using-throws-suppressed-error-from-disposals.js  # [non-strict] parse SyntaxError: Unexpected identifier 'x' (line 19)
-staging/explicit-resource-management/await-using-throws-suppressed-error-from-try-and-disposal.js  # [non-strict] parse SyntaxError: Unexpected identifier 'x' (line 16)
-staging/explicit-resource-management/await-using-throws-suppressed-error-of-undefined.js  # [non-strict] parse SyntaxError: Unexpected identifier 'x' (line 16)
-staging/explicit-resource-management/await-using-user-code-throws-after.js  # [non-strict] parse SyntaxError: Unexpected identifier 'x' (line 14)
-staging/explicit-resource-management/await-using-user-code-throws-before.js  # [non-strict] parse SyntaxError: Unexpected identifier 'x' (line 15)
-staging/explicit-resource-management/await-using-with-no-async-dispose-method.js  # [non-strict] parse SyntaxError: Unexpected identifier 'x' (line 16)
-staging/explicit-resource-management/await-using-with-sync-dispose-method.js  # [non-strict] parse SyntaxError: Unexpected identifier 'x' (line 16)
-staging/explicit-resource-management/call-dispose-methods.js  # [non-strict] parse SyntaxError: Unexpected identifier 'x' (line 15)
-staging/explicit-resource-management/disposable-stack-adopt-and-defer.js  # [non-strict] runtime Test262Error: onDispose is not callable Expected a TypeError but got a ReferenceError
-staging/explicit-resource-management/disposable-stack-constructor-and-prototype.js  # [non-strict] runtime Test262Error: The value of `typeof DisposableStack` is "function" Expected SameValue(«"undefined"...
-staging/explicit-resource-management/disposable-stack-dispose-return-undefined.js  # [non-strict] runtime ReferenceError: DisposableStack is not defined
-staging/explicit-resource-management/disposable-stack-disposed-getter.js  # [non-strict] runtime ReferenceError: DisposableStack is not defined
-staging/explicit-resource-management/disposable-stack-move.js  # [non-strict] runtime ReferenceError: DisposableStack is not defined
-staging/explicit-resource-management/disposable-stack-re-entry.js  # [non-strict] runtime ReferenceError: DisposableStack is not defined
-staging/explicit-resource-management/disposable-stack-use-and-dispose.js  # [non-strict] runtime ReferenceError: DisposableStack is not defined
-staging/explicit-resource-management/exception-handling.js  # [non-strict] parse SyntaxError: Unexpected identifier 'x' (line 13)
-staging/explicit-resource-management/mixed-call-dispose-methods.js  # [non-strict] parse SyntaxError: Unexpected identifier 'x' (line 16)
-staging/explicit-resource-management/Symbol/dispose/prop-desc.js  # [non-strict] runtime Test262Error: Expected SameValue(«"undefined"», «"symbol"») to be true
-staging/explicit-resource-management/using-with-null-or-undefined.js  # [non-strict] parse SyntaxError: Unexpected identifier 'x' (line 14)
-
 # staging/sm
 staging/sm/Array/change-array-by-copy-errors-from-correct-realm.js  # [non-strict] runtime Test262Error: toSpliced - array too long Expected a TypeError but got a Error
 staging/sm/Array/from_errors.js  # [non-strict] runtime Test262Error: Expected SameValue(«"lCl0"», «"lC0"») to be true
@@ -9564,15 +8525,11 @@ staging/sm/Array/length-truncate-nonconfigurable-sparse.js  # [non-strict] runti
 staging/sm/Array/length-truncate-nonconfigurable.js  # [non-strict] runtime Test262Error: Expected SameValue(«true», «false») to be true
 staging/sm/Array/set-with-indexed-property-on-prototype-chain.js  # [non-strict] runtime Test262Error: Expected SameValue(«false», «true») to be true
 staging/sm/Array/to-length.js  # host exception EOutOfMemory: Out of memory
-staging/sm/Array/toString-01.js  # [non-strict] runtime Test262Error: Expected SameValue(«"[object Array]"», «"[object Object]"») to be true
-staging/sm/Array/unscopables.js  # [non-strict] runtime Test262Error: values should be an own property
-staging/sm/Array/values.js  # [non-strict] runtime Test262Error: Expected SameValue(«function values() { [native code] }», «"foo"») to be true
 staging/sm/async-functions/async-contains-unicode-escape.js  # [non-strict] runtime Test262Error: Expected a SyntaxError to be thrown but no exception was thrown at all
 staging/sm/async-functions/await-in-arrow-parameters.js  # [non-strict] runtime Test262Error: AsyncFunction:(a = await/r/g) => {} Expected a SyntaxError to be thrown but no except...
 staging/sm/async-functions/await-in-parameters-of-async-func.js  # [non-strict] runtime Test262Error: await expression can't be used in parameter Expected a SyntaxError to be thrown but n...
 staging/sm/async-functions/toString.js  # [non-strict] runtime Test262Error: Expected SameValue(«"function f1(a, b, c) { await a; }"», «"async function f1(a, b...
 staging/sm/AsyncGenerators/for-await-bad-syntax.js  # [non-strict] runtime Test262Error: AsyncGenerator:for await ( a in null) ; Expected a SyntaxError to be thrown but no ex...
-staging/sm/Atomics/detached-buffers.js  # [non-strict] runtime Test262Error: Expected a TypeError but got a RangeError
 staging/sm/BigInt/Number-conversion-rounding.js  # [non-strict] runtime Test262Error: Expected SameValue(«9293855677986144142487890613436878500820376260371215369098574120...
 staging/sm/BigInt/property-name.js  # [non-strict] runtime Test262Error: Expected SameValue(«undefined», «"2^31-1"») to be true
 staging/sm/class/derivedConstructorTDZExplicitThis.js  # [non-strict] runtime Test262Error: Expected a ReferenceError but got a Test262Error
@@ -9584,7 +8541,6 @@ staging/sm/class/superPropOrdering.js  # [non-strict] runtime TypeError: Cannot 
 staging/sm/class/superPropStrictAssign.js  # [non-strict] runtime TypeError: Cannot assign to read only property 'prop'
 staging/sm/Date/non-iso.js  # [non-strict] runtime Test262Error: Expected SameValue(«857804461000», «857804461010») to be true
 staging/sm/Date/to-temporal-instant.js  # [non-strict] runtime TypeError: undefined is not a function
-staging/sm/Date/toJSON-01.js  # [non-strict] runtime Test262Error: bad exception: TypeError: dateToJSON.call is not a function Expected SameValue(«Type...
 staging/sm/Date/two-digit-years.js  # [non-strict] runtime Test262Error: Expected SameValue(«-62167197600000», «946706400000») to be true
 staging/sm/destructuring/array-iterator-close.js  # host exception EOutOfMemory: Out of memory
 staging/sm/destructuring/bug1396261.js  # [non-strict] runtime Test262Error: Expected a SyntaxError to be thrown but no exception was thrown at all
@@ -9615,9 +8571,8 @@ staging/sm/fields/init-order.js  # [non-strict] runtime Test262Error: Expected S
 staging/sm/fields/numeric-fields.js  # [non-strict] runtime Test262Error: Expected SameValue(«""», «"128"») to be true
 staging/sm/Function/arguments-parameter-shadowing.js  # [non-strict] runtime Test262Error: Expected SameValue(«true», «false») to be true
 staging/sm/Function/arrow-has-duplicated.js  # [non-strict] runtime Test262Error: Expected a SyntaxError to be thrown but no exception was thrown at all
-staging/sm/Function/bound-length-and-name.js  # [non-strict] runtime Test262Error: Expected SameValue(«4», «3») to be true
 staging/sm/Function/constructor-binding.js  # [non-strict] runtime Test262Error: Expected SameValue(«"function"», «"undefined"») to be true
-staging/sm/Function/function-bind.js  # [non-strict] runtime Test262Error: Expected SameValue(«1», «0») to be true
+staging/sm/Function/function-bind.js  # [non-strict] runtime Test262Error: Conforms to NativeFunction Syntax: "function bound unbound() { [native code] }"
 staging/sm/Function/function-caller-restrictions.js  # [non-strict] runtime TypeError: 'caller', 'callee', and 'arguments' properties may not be accessed on strict mode functi...
 staging/sm/Function/function-name-assignment.js  # [non-strict] runtime Test262Error: Expected SameValue(«"inParen"», «""») to be true
 staging/sm/Function/function-name-for.js  # [non-strict] runtime TypeError: Cannot read properties of undefined (reading 'name')
@@ -9631,18 +8586,6 @@ staging/sm/Function/throw-type-error.js  # [non-strict] runtime Test262Error: le
 staging/sm/generators/syntax.js  # [non-strict] parse SyntaxError: Unexpected identifier 'yield' (line 126)
 staging/sm/generators/yield-iterator-close.js  # [non-strict] runtime Test262Error: Assertion failed: expected exception, no exception thrown
 staging/sm/global/adding-global-var-nonextensible-error.js  # [non-strict] runtime Test262Error: expected TypeError, got: Error: no error thrown Expected SameValue(«false», «true...
-staging/sm/Iterator/from/modify-return.js  # [non-strict] runtime Test262Error: Expected SameValue(«undefined», «"old return"») to be true
-staging/sm/Iterator/from/proxy-not-wrapped.js  # [non-strict] runtime Test262Error: Expected SameValue(«"get: Symbol(Symbol.iterator)\nget: Symbol(Symbol.iterator)\nget...
-staging/sm/Iterator/from/proxy-wrap-next.js  # [non-strict] runtime Test262Error: Actual [get: Symbol(Symbol.iterator), get: next] and expected [get: Symbol(Symbol.ite...
-staging/sm/Iterator/from/proxy-wrap-return.js  # [non-strict] runtime Test262Error: Actual [get: Symbol(Symbol.iterator), get: next, get: return] and expected [get: Symb...
-staging/sm/Iterator/from/wrap-return-closes-iterator.js  # [non-strict] runtime Test262Error: Expected SameValue(«undefined», «42») to be true
-staging/sm/Iterator/prototype/every/check-fn-after-getting-iterator.js  # [non-strict] runtime Test262Error: Actual [get: every] and expected [get: every, get: return] should have the same conte...
-staging/sm/Iterator/prototype/find/check-fn-after-getting-iterator.js  # [non-strict] runtime Test262Error: Actual [get: find] and expected [get: find, get: return] should have the same content...
-staging/sm/Iterator/prototype/forEach/check-fn-after-getting-iterator.js  # [non-strict] runtime Test262Error: Actual [get: forEach] and expected [get: forEach, get: return] should have the same c...
-staging/sm/Iterator/prototype/lazy-methods-reentry-not-close-iterator.js  # [non-strict] runtime Test262Error: Expected a TypeError to be thrown but no exception was thrown at all
-staging/sm/Iterator/prototype/lazy-methods-throw-on-reentry.js  # [non-strict] runtime Test262Error: Expected a TypeError to be thrown but no exception was thrown at all
-staging/sm/Iterator/prototype/reduce/check-fn-after-getting-iterator.js  # [non-strict] runtime Test262Error: Actual [get: reduce] and expected [get: reduce, get: return] should have the same con...
-staging/sm/Iterator/prototype/some/check-fn-after-getting-iterator.js  # [non-strict] runtime Test262Error: Actual [get: some] and expected [get: some, get: return] should have the same content...
 staging/sm/JSON/parse-with-source.js  # [non-strict] runtime Test262Error: Expected SameValue(«2», «3») to be true
 staging/sm/lexical-environment/block-scoped-functions-annex-b-arguments.js  # [non-strict] runtime Test262Error: Expected SameValue(«"undefined"», «"object"») to be true
 staging/sm/lexical-environment/block-scoped-functions-annex-b-eval.js  # [non-strict] runtime ReferenceError: q is not defined
@@ -9652,13 +8595,6 @@ staging/sm/lexical-environment/block-scoped-functions-annex-b-notapplicable.js  
 staging/sm/lexical-environment/block-scoped-functions-annex-b-parameter.js  # [non-strict] runtime Test262Error: Expected SameValue(«function f() {  }», «123») to be true
 staging/sm/lexical-environment/eval-has-lexical-environment.js  # [non-strict] runtime Test262Error: Expected SameValue(«"number"», «"undefined"») to be true
 staging/sm/lexical-environment/for-loop.js  # [non-strict] runtime Test262Error: Expected a SyntaxError to be thrown but no exception was thrown at all
-staging/sm/Math/acosh-approx.js  # [non-strict] runtime Error: got 0.00001414213620867583, expected a number near 0.000014142136208675862 (relative error: ...
-staging/sm/Math/asinh-approx.js  # [non-strict] runtime Error: got 1.6504814008541903e-12, expected a number near 1.6504814008555524e-12 (relative error: 6...
-staging/sm/Math/cbrt-approx.js  # [non-strict] runtime Error: got 1.0000000000000128e-100, expected a number near 1e-100 (relative error: 101)
-staging/sm/Math/expm1-approx.js  # [non-strict] runtime Error: got -0.000015114552667500622, expected a number near -0.0000151145526675006 (relative error:...
-staging/sm/Math/expm1-monotonicity.js  # [non-strict] runtime Test262Error: Expected SameValue(«false», «true») to be true
-staging/sm/Math/sinh-approx.js  # [non-strict] runtime Error: got 0, expected a number near 1e-30 (relative error: 4158027847206421000)
-staging/sm/Math/tanh-approx.js  # [non-strict] runtime Error: got 1.6504814008582765e-12, expected a number near 1.6504814008555524e-12 (relative error: 1...
 staging/sm/misc/function-definition-eval.js  # [non-strict] runtime Test262Error: Expected SameValue(«false», «true») to be true
 staging/sm/misc/future-reserved-words.js  # [non-strict] runtime Test262Error: implements: strict destructuring shorthand Expected a SyntaxError to be thrown but no...
 staging/sm/module/await-restricted-nested.js  # [module] expected SyntaxError at parse, got runtime Test262: This statement should not be evaluated.
@@ -9666,26 +8602,11 @@ staging/sm/Number/toExponential-values.js  # [non-strict] runtime Test262Error: 
 staging/sm/Number/toPrecision-values.js  # [non-strict] runtime Test262Error: Expected SameValue(«"1.7976931349146354643555411963534009041647072842599e+308"», «...
 staging/sm/object/accessor-arguments-rest.js  # [non-strict] runtime Test262Error: Expected a SyntaxError to be thrown but no exception was thrown at all
 staging/sm/object/accessor-name.js  # [non-strict] runtime Test262Error: Expected SameValue(«"get "», «"get 123"») to be true
-staging/sm/object/defineGetter-defineSetter.js  # [non-strict] runtime Test262Error: Expected SameValue(«undefined», «function __defineSetter__() { [native code] }») ...
-staging/sm/object/property-descriptor-order.js  # [non-strict] runtime Test262Error: Actual [get, set, enumerable, configurable] and expected [set, configurable] should h...
 staging/sm/PrivateName/constructor-args.js  # [non-strict] runtime TypeError: Cannot read private member x from an object whose class did not declare it
 staging/sm/PrivateName/illegal-in-class-context.js  # [non-strict] runtime Test262Error: invalid use of private name due to operator precedence Expected a SyntaxError to be t...
 staging/sm/PrivateName/parse-utf8-non-ascii-identifier.js  # [non-strict] parse SyntaxError: Invalid or unexpected token (line 15)
 staging/sm/PrivateName/proxy-init-set.js  # [non-strict] runtime TypeError: Cannot read private member field from an object whose class did not declare it
-staging/sm/Proxy/define-writable-as-non-writable.js  # [non-strict] runtime Test262Error: Expected a TypeError to be thrown but no exception was thrown at all
-staging/sm/Proxy/delete-non-extensible.js  # [non-strict] runtime Test262Error: Expected a TypeError to be thrown but no exception was thrown at all
-staging/sm/Proxy/getPrototypeOf.js  # [non-strict] runtime Test262Error: Assertion failed: expected exception, no exception thrown
-staging/sm/Proxy/ownkeys-trap-duplicates.js  # [non-strict] runtime Test262Error: Expected a TypeError to be thrown but no exception was thrown at all
-staging/sm/Proxy/report-writable-as-non-writable.js  # [non-strict] runtime Test262Error: Expected a TypeError to be thrown but no exception was thrown at all
-staging/sm/Proxy/revoked-get-function-realm-typeerror.js  # [non-strict] runtime Test262Error: Expected a TypeError to be thrown but no exception was thrown at all
-staging/sm/Proxy/setPrototypeOf.js  # [non-strict] runtime Test262Error: Assertion failed: expected exception, no exception thrown
-staging/sm/Reflect/apply.js  # [non-strict] runtime Test262Error: Expected SameValue(«Symbol(moon)», «Symbol(moon)») to be true
-staging/sm/Reflect/argumentsList.js  # [non-strict] runtime Test262Error: Expected a TypeError to be thrown but no exception was thrown at all
-staging/sm/Reflect/defineProperty.js  # [non-strict] runtime Test262Error: Expected SameValue(«true», «false») to be true
-staging/sm/Reflect/isExtensible.js  # [non-strict] runtime Test262Error: Expected a TypeError to be thrown but no exception was thrown at all
-staging/sm/Reflect/ownKeys.js  # [non-strict] runtime Test262Error: Expected a TypeError to be thrown but no exception was thrown at all
-staging/sm/Reflect/preventExtensions.js  # [non-strict] runtime Test262Error: Expected a TypeError to be thrown but no exception was thrown at all
-staging/sm/Reflect/set.js  # [non-strict] runtime Test262Error: Expected a TypeError to be thrown but no exception was thrown at all
+staging/sm/Proxy/revoked-get-function-realm-typeerror.js  # [non-strict] runtime Test262Error: Expected SameValue(«0», «1») to be true
 staging/sm/RegExp/compile-lastIndex.js  # [non-strict] runtime Test262Error: Expected a TypeError to be thrown but no exception was thrown at all
 staging/sm/RegExp/constructor-ordering-2.js  # [non-strict] runtime Test262Error: Expected SameValue(«false», «true») to be true
 staging/sm/RegExp/constructor-regexp-unicode.js  # [non-strict] runtime Test262Error: Expected a SyntaxError to be thrown but no exception was thrown at all
@@ -9709,7 +8630,6 @@ staging/sm/RegExp/unicode-disallow-extended.js  # [non-strict] runtime Test262Er
 staging/sm/RegExp/unicode-ignoreCase-ascii.js  # [non-strict] runtime Test262Error: Actual argument [null] shouldn't be primitive.
 staging/sm/RegExp/unicode-ignoreCase-word-boundary.js  # [non-strict] runtime Test262Error: Expected SameValue(«false», «true») to be true
 staging/sm/RegExp/unicode-ignoreCase.js  # [non-strict] runtime Test262Error: Actual [Kk] and expected [KkK] should have the same contents.
-staging/sm/regress/regress-1383630.js  # [non-strict] runtime Test262Error: Expected a TypeError to be thrown but no exception was thrown at all
 staging/sm/regress/regress-1507322-deep-weakmap.js  # timed out after 10 s
 staging/sm/regress/regress-499524.js  # [non-strict] runtime Test262Error: Expected a SyntaxError to be thrown but no exception was thrown at all
 staging/sm/regress/regress-577648-1.js  # [non-strict] runtime TypeError: 'caller', 'callee', and 'arguments' properties may not be accessed on strict mode functi...
@@ -9722,13 +8642,6 @@ staging/sm/regress/regress-586482-4.js  # [non-strict] runtime TypeError: 'calle
 staging/sm/regress/regress-586482-5.js  # [non-strict] runtime TypeError: 'caller', 'callee', and 'arguments' properties may not be accessed on strict mode functi...
 staging/sm/regress/regress-610026.js  # host exception EOutOfMemory: Out of memory
 staging/sm/regress/regress-619003-1.js  # [non-strict] runtime Test262Error: duplicate argument names not allowed in this context Expected a SyntaxError to be thr...
-staging/sm/Set/difference.js  # [non-strict] runtime Test262Error: Actual [[[get]], size, valueOf(), [[get]], has, [[get]], keys, keys(), [[get]], next,...
-staging/sm/Set/intersection.js  # [non-strict] runtime Error: Unexpected call to |has| method
-staging/sm/Set/is-disjoint-from.js  # [non-strict] runtime Error: Unexpected call to |has| method
-staging/sm/Set/is-subset-of.js  # [non-strict] runtime Error: Unexpected call to |has| method
-staging/sm/Set/is-superset-of.js  # [non-strict] runtime Error: Unexpected call to |return| method
-staging/sm/Set/symmetric-difference.js  # [non-strict] runtime Test262Error: Expected SameValue(«3», «1») to be true
-staging/sm/Set/union.js  # [non-strict] runtime Test262Error: Expected SameValue(«3», «1») to be true
 staging/sm/statements/arrow-function-in-for-statement-head.js  # [non-strict] runtime Test262Error: Expected a SyntaxError to be thrown but no exception was thrown at all
 staging/sm/statements/try-completion.js  # [non-strict] runtime Test262Error: Expected SameValue(«"finally"», «"try"») to be true
 staging/sm/strict/13.1.js  # [non-strict] runtime Test262Error: Expected SameValue(«false», «true») to be true
@@ -9741,10 +8654,8 @@ staging/sm/String/matchAll.js  # [non-strict] runtime Test262Error: Expected Sam
 staging/sm/String/replace-math.js  # host exception EOutOfMemory: Out of memory
 staging/sm/String/string-code-point-upper-lower-mapping.js  # [non-strict] runtime Test262Error: Expected SameValue(«66967», «66928») to be true
 staging/sm/String/string-upper-lower-mapping.js  # [non-strict] runtime Test262Error: Expected SameValue(«"i"», «"i̇"») to be true
-staging/sm/Symbol/realms.js  # [non-strict] runtime Test262Error: Expected SameValue(«Symbol(ponies)», «Symbol(ponies)») to be true
 staging/sm/syntax/declaration-forbidden-in-label.js  # [non-strict] runtime Test262Error: Expected a SyntaxError to be thrown but no exception was thrown at all
 staging/sm/syntax/let-as-label.js  # [non-strict] runtime Test262Error: Expected a SyntaxError to be thrown but no exception was thrown at all
-staging/sm/TypedArray/slice-memcpy.js  # [non-strict] runtime Test262Error: Actual [1, 2, 1, 2, 3, 4] and expected [1, 2, 1, 2, 1, 2] should have the same conten...
 
 # staging/Temporal
 staging/Temporal/removed-methods.js  # [non-strict] runtime ReferenceError: Temporal is not defined
