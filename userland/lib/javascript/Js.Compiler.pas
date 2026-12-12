@@ -766,6 +766,24 @@ begin
   ReleaseTo(Mark);
 end;
 
+{ What opCheckGlobalDeclaration checks for a script's (eval's) global. }
+function GlobalDeclarationKind(Variable: TJsVariable): Integer;
+begin
+  case Variable.Kind of
+    dkVar: Result := GlobalDeclarationVar;
+    dkFunction: Result := GlobalDeclarationFunction;
+  else
+    Result := GlobalDeclarationLexical;
+  end;
+end;
+
+function GlobalVarFlags(Variable: TJsVariable; Flags: Integer): Integer;
+begin
+  Result := Flags;
+  if Variable.IsAnnexB then
+    Result := Result or GlobalVarLegacyFunction;
+end;
+
 function TJsFunctionCompiler.CompileScriptBody(Program_: TJsNode): TJsCode;
 var
   Index, Value: Integer;
@@ -780,6 +798,13 @@ begin
   Emit(opLoadUndefined, FCompletionRegister);
   if FInfo.ThisVariable <> nil then
     StoreVariable(FInfo.ThisVariable, '%this', -1, True);
+  { Every name checked before any binding is made. }
+  for Index := 0 to Scope.VariableCount - 1 do
+  begin
+    Variable := Scope.Variables[Index];
+    if Variable.IsGlobal and not Variable.IsAnnexB then
+      Emit(opCheckGlobalDeclaration, AtomConstant(Variable.Name), GlobalDeclarationKind(Variable));
+  end;
   for Index := 0 to Scope.VariableCount - 1 do
   begin
     Variable := Scope.Variables[Index];
@@ -787,7 +812,7 @@ begin
       Continue;
     case Variable.Kind of
       dkVar:
-        Emit(opDeclareGlobalVar, AtomConstant(Variable.Name), -1);
+        Emit(opDeclareGlobalVar, AtomConstant(Variable.Name), -1, GlobalVarFlags(Variable, 0));
       dkLet, dkClass:
         Emit(opDeclareGlobalLexical, AtomConstant(Variable.Name), 0);
       dkConst:
@@ -852,8 +877,14 @@ begin
   for Index := 0 to Scope.VariableCount - 1 do
   begin
     Variable := Scope.Variables[Index];
+    if Variable.IsGlobal and not Variable.IsAnnexB and (Variable.Kind in [dkVar, dkFunction]) then
+      Emit(opCheckGlobalDeclaration, AtomConstant(Variable.Name), GlobalDeclarationKind(Variable));
+  end;
+  for Index := 0 to Scope.VariableCount - 1 do
+  begin
+    Variable := Scope.Variables[Index];
     if Variable.IsGlobal and (Variable.Kind = dkVar) then
-      Emit(opDeclareGlobalVar, AtomConstant(Variable.Name), -1);
+      Emit(opDeclareGlobalVar, AtomConstant(Variable.Name), -1, GlobalVarFlags(Variable, GlobalVarDeletable));
   end;
   if Holder <> nil then
     for Index := 0 to High(EvalVarNames) do
@@ -871,7 +902,7 @@ begin
     if (Holder <> nil) and GoesToEvalVars(Node.A.Text) then
       Emit(opDeclareEvalVar, EnvironmentHops(Holder.Scope), Holder.Index, AtomConstant(Node.A.Text), Value)
     else if (Node.A.Variable <> nil) and Node.A.Variable.IsGlobal then
-      Emit(opDeclareGlobalVar, AtomConstant(Node.A.Text), Value)
+      Emit(opDeclareGlobalVar, AtomConstant(Node.A.Text), Value, GlobalVarDeletable)
     else
       StoreVariable(Node.A.Variable, Node.A.Text, Value, True, Node.A);
     ReleaseTo(Mark);

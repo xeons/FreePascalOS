@@ -59,8 +59,9 @@ type
     opGetGlobal,          { dst, name constant, cache }
     opTypeofGlobal,       { dst, name constant }
     opSetGlobal,          { src, name constant, cache, strict }
-    opDeclareGlobalVar,   { name constant, function value register or -1 }
+    opDeclareGlobalVar,   { name constant, function value register or -1, flags (GlobalVarDeletable...) }
     opDeclareGlobalLexical, { name constant, is const }
+    opCheckGlobalDeclaration, { name constant, kind (GlobalDeclarationLexical...) }
     opInitializeGlobalLexical, { name constant, src }
     opDeleteGlobal,       { dst, name constant }
     opPushScope,          { size }
@@ -184,6 +185,17 @@ type
     opMapArguments,       { arguments register: links a sloppy function's arguments to its parameters }
     opLast);
 
+const
+  { opCheckGlobalDeclaration's kinds. }
+  GlobalDeclarationLexical = 0;
+  GlobalDeclarationVar = 1;
+  GlobalDeclarationFunction = 2;
+  { opDeclareGlobalVar's flags: an eval's binding (configurable); a
+    sloppy block function's var (Annex B), left out when the name is a
+    global lexical or cannot be declared. }
+  GlobalVarDeletable = 1;
+  GlobalVarLegacyFunction = 2;
+
 var
   { Operand words after each opcode. }
   OperandCounts: array[TJsOpcode] of Byte;
@@ -213,7 +225,7 @@ begin
     opReturn, opThrow, opIteratorClose, opIteratorCloseQuiet, opResumeKind, opRethrowCompletion,
     opReturnCompletion, opGetArgumentsObject, opThrowIfNotHole, opImportMeta, opMapArguments:
       Result := 1;
-    opLoadInteger, opLoadConstant, opMove, opCheckInitialized, opTypeofGlobal, opDeclareGlobalVar,
+    opLoadInteger, opLoadConstant, opMove, opCheckInitialized, opTypeofGlobal, opCheckGlobalDeclaration,
     opDeclareGlobalLexical, opInitializeGlobalLexical, opDeleteGlobal, opClosure, opNewArray,
     opSetPrototypeLiteral, opArrayPush, opArraySpread, opNewPrivateName,
     opSetClassFields, opSetHome, opNegate, opPlus, opBitNot, opNot, opIncrement, opDecrement,
@@ -231,7 +243,8 @@ begin
     opGreater, opGreaterEqual, opInstanceof, opIn, opJumpIfLessFalse, opJumpIfLessEqualFalse,
     opJumpIfGreaterFalse, opJumpIfGreaterEqualFalse, opJumpIfStrictEqualFalse,
     opJumpIfStrictNotEqualFalse, opCall, opCallMethod, opCallSpread, opNew, opNewSpread,
-    opGetIterator, opIteratorNext, opForInNext, opRegExp, opSetClassSlot, opGetImport, opImportCall:
+    opGetIterator, opIteratorNext, opForInNext, opRegExp, opSetClassSlot, opGetImport, opImportCall,
+    opDeclareGlobalVar:
       Result := 3;
     opGetEnvironmentChecked, opSetEnvironmentChecked, opSetGlobal, opGetNamed, opSetNamed,
     opDefineField, opDefineMethod, opDefineGetter, opDefineSetter, opDefinePrivateAccessor,

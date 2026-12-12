@@ -80,6 +80,7 @@ uses
   Js.ArrayBuffers,
   Js.ModuleRecords,
   Js.Arguments,
+  Js.GlobalDeclarations,
   Js.Bytecode;
 
 const
@@ -192,7 +193,7 @@ type
     function DefineFieldSlow(Target: TJsObject; Key, Value: TJsValue; Cache: PJsPropertyCache): Boolean;
     function GetGlobal(Key: TJsValue; Cache: PJsPropertyCache; ForTypeof: Boolean): TJsValue;
     function SetGlobal(Key, Value: TJsValue; Cache: PJsPropertyCache; Strict: Boolean): Boolean;
-    function DeclareGlobalVar(Key, Value: TJsValue; HasValue: Boolean): Boolean;
+    function DeclareGlobalVar(Key, Value: TJsValue; HasValue: Boolean; Flags: Integer): Boolean;
     function DeclareGlobalLexical(Key: TJsValue; IsConst: Boolean): Boolean;
     function DeleteGlobal(Key: TJsValue): TJsValue;
     { Classes and private names. }
@@ -1718,36 +1719,9 @@ begin
   Result := SetPropertyByKey(Self, JsObjectValue(GlobalObject), Key, Value, Strict);
 end;
 
-function TJsInterpreterRealm.DeclareGlobalVar(Key, Value: TJsValue; HasValue: Boolean): Boolean;
-var
-  Flags: Byte;
-  Desc: TJsPropertyDescriptor;
-  Found: Integer;
+function TJsInterpreterRealm.DeclareGlobalVar(Key, Value: TJsValue; HasValue: Boolean; Flags: Integer): Boolean;
 begin
-  if GlobalLexicals.Shape.Find(Key, Flags) >= 0 then
-  begin
-    ThrowNamingKey(Self, ekSyntax, 'Identifier ''', Key, ''' has already been declared');
-    Exit(False);
-  end;
-  Found := GlobalObject.GetOwnProperty(Self, Key, Desc);
-  if Found < 0 then
-    Exit(False);
-  if Found = 0 then
-  begin
-    if HasValue then
-      GlobalObject.DefineData(Self, Key, Value, PropertyWritable or PropertyEnumerable)
-    else
-      GlobalObject.DefineData(Self, Key, JsUndefined, PropertyWritable or PropertyEnumerable);
-    Exit(True);
-  end;
-  if HasValue then
-  begin
-    if (Desc.Flags and PropertyConfigurable) <> 0 then
-      GlobalObject.DefineOwnProperty(Self, Key, DataDescriptor(Value, PropertyWritable or PropertyEnumerable), False)
-    else
-      GlobalObject.Put(Self, Key, Value);
-  end;
-  Result := True;
+  Result := DeclareGlobalVarBinding(Self, GlobalLexicals, Key, Value, HasValue, Flags);
 end;
 
 function TJsInterpreterRealm.DeclareGlobalLexical(Key: TJsValue; IsConst: Boolean): Boolean;
@@ -2342,10 +2316,16 @@ DispatchLoop:
       opDeclareGlobalVar:
         begin
           if Code[PC + 2] >= 0 then
-            Equal := DeclareGlobalVar(Constants[Code[PC + 1]], Regs[Code[PC + 2]], True)
+            Equal := DeclareGlobalVar(Constants[Code[PC + 1]], Regs[Code[PC + 2]], True, Code[PC + 3])
           else
-            Equal := DeclareGlobalVar(Constants[Code[PC + 1]], JsUndefined, False);
+            Equal := DeclareGlobalVar(Constants[Code[PC + 1]], JsUndefined, False, Code[PC + 3]);
           if not Equal then
+            goto Unwind;
+          Inc(PC, 4);
+        end;
+      opCheckGlobalDeclaration:
+        begin
+          if not CheckGlobalDeclaration(Self, GlobalLexicals, Constants[Code[PC + 1]], Code[PC + 2]) then
             goto Unwind;
           Inc(PC, 3);
         end;

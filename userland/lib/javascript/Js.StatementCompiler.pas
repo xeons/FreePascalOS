@@ -117,7 +117,7 @@ begin
     Mark := FNextRegister;
     Value := CompileFunctionNode(Node, -1, Node.Func.Name, True);
     if (Node.A.Variable <> nil) and Node.A.Variable.IsGlobal then
-      Emit(opDeclareGlobalVar, AtomConstant(Node.Func.Name), Value)
+      Emit(opDeclareGlobalVar, AtomConstant(Node.Func.Name), Value, 0)
     else
       StoreVariable(Node.A.Variable, Node.Func.Name, Value, True);
     ReleaseTo(Mark);
