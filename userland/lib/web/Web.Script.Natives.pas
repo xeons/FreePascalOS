@@ -89,6 +89,8 @@ uses
   Web.Script.NativeScreenModes,
   Web.Script.NativeUserActivation,
   Web.Script.NativeDevice,
+  Web.Script.NativeTrustedTypes,
+  Web.Script.NativeClipboard,
   Web.Script.NativeInputFiles,
   Web.Script.NativeXPath,
   Web.Script.NativeStorage,
@@ -799,6 +801,8 @@ begin
   DefineScreenModeNatives(Context, Natives);
   DefineUserActivationNatives(Context, Natives);
   DefineDeviceNatives(Context, Natives);
+  DefineTrustedTypesNatives(Context, Natives);
+  DefineClipboardNatives(Context, Natives);
   DefineInputFileNatives(Context, Natives);
   DefineXPathNatives(Context, Natives);
   DefineStorageNatives(Context, Natives);

@@ -148,6 +148,8 @@ begin
     TPageScriptExecutor(FExecutor).OnPrompt := @ScriptPrompt;
     TPageScriptExecutor(FExecutor).OnConsoleMessage := @ScriptConsole;
     TPageScriptExecutor(FExecutor).OnOpenWindow := @ScriptOpenWindow;
+    TPageScriptExecutor(FExecutor).OnReadClipboard := @ScriptReadClipboard;
+    TPageScriptExecutor(FExecutor).OnWriteClipboard := @ScriptWriteClipboard;
     TPageScriptExecutor(FExecutor).OnScreenMode := @ScriptScreenMode;
   end;
   ApplyLoadingSettings;

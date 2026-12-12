@@ -78,6 +78,8 @@ type
     function RequestFullscreen(Context: TObject; Enter: Boolean): TScriptPermission; override;
     function RequestPointerLock(Context: TObject; Lock: Boolean): TScriptPermission; override;
     function AudibleAutoplayAllowed(Context: TObject): Boolean; override;
+    function ReadClipboard(Context: TObject; out Text: string): Boolean; override;
+    function WriteClipboard(Context: TObject; const Text: string): Boolean; override;
     function Confirm(Context: TObject; const Message: string): Boolean; override;
     function Prompt(Context: TObject; const Message, Default: string; out Answer: string): Boolean; override;
     function ViewportWidth: Integer; override;
@@ -222,6 +224,16 @@ end;
 function TFrameEnvironment.AudibleAutoplayAllowed(Context: TObject): Boolean;
 begin
   Result := FParent.AudibleAutoplayAllowed(Context);
+end;
+
+function TFrameEnvironment.ReadClipboard(Context: TObject; out Text: string): Boolean;
+begin
+  Result := FParent.ReadClipboard(Context, Text);
+end;
+
+function TFrameEnvironment.WriteClipboard(Context: TObject; const Text: string): Boolean;
+begin
+  Result := FParent.WriteClipboard(Context, Text);
 end;
 
 function TFrameEnvironment.OpenWindow(Context: TObject; const Url, Target, Features: string;

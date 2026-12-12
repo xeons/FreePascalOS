@@ -73,6 +73,10 @@ type
 function CspEffectiveDirective(Destination: TFetchDestination): string;
 { The directives a directive falls back to, itself first. }
 function CspFallbackList(const Directive: string): TStringArray;
+{ Reports a violation of Policy to the client's reporter (Effective:
+  the effective directive; Element: the target, or nil). }
+procedure ReportCspViolation(Client: TFetchClient; Policy: TCspPolicy; const Effective, BlockedUri, Sample: string;
+  Element: TObject; const SourceFile: string; Line, Column: Integer);
 { Should the request be blocked (CSP 4.1.2, before it goes and after
   each redirect)? Nonce: the request's cryptographic nonce; Integrity:
   its integrity metadata. }
@@ -174,7 +178,7 @@ begin
     Result := '';
 end;
 
-procedure Report(Client: TFetchClient; Policy: TCspPolicy; const Effective, BlockedUri, Sample: string;
+procedure ReportCspViolation(Client: TFetchClient; Policy: TCspPolicy; const Effective, BlockedUri, Sample: string;
   Element: TObject; const SourceFile: string; Line, Column: Integer);
 var
   Violation: TCspViolation;
@@ -256,7 +260,7 @@ begin
       Allowed := UrlMatchesSourceList(Url, Values, Client.Origin, RedirectCount);
     if Allowed then
       Continue;
-    Report(Client, Policy, Effective, BlockedUriText(Client, Url, RedirectCount), '', nil, '', 0, 0);
+    ReportCspViolation(Client, Policy, Effective, BlockedUriText(Client, Url, RedirectCount), '', nil, '', 0, 0);
     if Policy.Disposition = CspEnforce then
       Result := True;
   end;
@@ -300,7 +304,8 @@ begin
       Continue;
     if InlineMatches(Values, Kind, Source, Nonce) then
       Continue;
-    Report(Client, Policy, Directives[Kind], 'inline', SampleOf(Values, Source), Element, SourceFile, Line, Column);
+    ReportCspViolation(Client, Policy, Directives[Kind], 'inline', SampleOf(Values, Source), Element, SourceFile,
+      Line, Column);
     if Policy.Disposition = CspEnforce then
       Result := True;
   end;
@@ -322,7 +327,7 @@ begin
       Continue;
     if SourceListHasKeyword(Values, '''unsafe-eval''') then
       Continue;
-    Report(Client, Policy, 'script-src', 'eval', SampleOf(Values, Source), nil, '', 0, 0);
+    ReportCspViolation(Client, Policy, 'script-src', 'eval', SampleOf(Values, Source), nil, '', 0, 0);
     if Policy.Disposition = CspEnforce then
       Result := True;
   end;
@@ -344,7 +349,7 @@ begin
       Continue;
     if SourceListHasKeyword(Values, '''unsafe-eval''') or SourceListHasKeyword(Values, '''wasm-unsafe-eval''') then
       Continue;
-    Report(Client, Policy, 'script-src', 'wasm-eval', '', nil, '', 0, 0);
+    ReportCspViolation(Client, Policy, 'script-src', 'wasm-eval', '', nil, '', 0, 0);
     if Policy.Disposition = CspEnforce then
       Result := True;
   end;
@@ -368,7 +373,7 @@ begin
       Continue;
     if UrlMatchesSourceList(Url, Values, Client.Origin, 0) then
       Continue;
-    Report(Client, Policy, Directive, SerializeUrl(Url, True), '', Element, '', 0, 0);
+    ReportCspViolation(Client, Policy, Directive, SerializeUrl(Url, True), '', Element, '', 0, 0);
     if Policy.Disposition = CspEnforce then
       Result := True;
   end;

@@ -104,6 +104,19 @@ begin
     Result := ClipboardText;
 end;
 
+{ navigator.clipboard (the engine asked for the user's activation). }
+function TWebEngineView.ScriptReadClipboard(out Text: string): Boolean;
+begin
+  Text := ReadClipboard;
+  Result := True;
+end;
+
+function TWebEngineView.ScriptWriteClipboard(const Text: string): Boolean;
+begin
+  WriteClipboard(Text);
+  Result := True;
+end;
+
 procedure TWebEngineView.WriteClipboard(const Value: string);
 begin
   if Assigned(FOnWriteClipboard) then

@@ -35,6 +35,13 @@
                              denied or unsupported
     endScreenMode(kind)      the host leaves fullscreen or the pointer
                              lock by itself (kind: fullscreen, pointerlock)
+    userEvent(target, event) dispatches event as trusted (user input)
+    transientActivationDuration(ms)
+                             how long user activation stays transient
+    autoplayPolicy(allowed)  whether media with sound may play before
+                             the user activated the window
+    contentSecurityPolicy(text)
+                             the document is under the CSP (enforced)
 
   A script file may define after(): it is called once the script, its
   microtasks and the timers it left (each a task of its own) have run.
@@ -62,7 +69,9 @@ uses
   Web.ScriptEnvironment,
   Web.Storage,
   Web.IndexedDb.Service,
-  Web.Script.Context;
+  Web.Script.Context,
+  Web.Fetch.Requests,
+  Web.Fetch.ContentSecurityPolicy;
 
 type
   TTestTimer = record
@@ -110,6 +119,11 @@ type
     { The autoplay policy (autoplayPolicy()): media with sound may play
       before the user activated the window. }
     AudibleAutoplay: Boolean;
+    { The clipboard navigator.clipboard reads and writes. }
+    ClipboardText: string;
+    { The cookie jar: name=value per cookie, in the order set (paths and
+      domains are not kept; an Expires in the past deletes). }
+    Cookies: TStringList;
     { Files served for https://example.test/<path> ('': none). }
     FileRoot: string;
     constructor Create;
@@ -124,6 +138,10 @@ type
     function RequestFullscreen(Context: TObject; Enter: Boolean): TScriptPermission; override;
     function RequestPointerLock(Context: TObject; Lock: Boolean): TScriptPermission; override;
     function AudibleAutoplayAllowed(Context: TObject): Boolean; override;
+    function ReadClipboard(Context: TObject; out Text: string): Boolean; override;
+    function GetCookies(Context: TObject; const Url: string): string; override;
+    procedure SetCookie(Context: TObject; const Url, Cookie: string); override;
+    function WriteClipboard(Context: TObject; const Text: string): Boolean; override;
     function ViewportWidth: Integer; override;
     function ViewportHeight: Integer; override;
     function StorageArea(Context: TObject; Session: Boolean): TWebStorageArea; override;
@@ -145,6 +163,8 @@ type
     Environment: TTestEnvironment;
     Context: TScriptContext;
     Name: string;
+    { The document's CSP list, once contentSecurityPolicy() set one. }
+    Client: TFetchClient;
     constructor Create(const AName: string; const Html: string = ''; const Url: string = 'https://example.test/dir/page.html');
     destructor Destroy; override;
     { Runs Source as a classic script, then after() if it was defined. }
@@ -210,6 +230,7 @@ begin
   for Index := 0 to FDeliveries.Count - 1 do
     TTestDelivery(FDeliveries[Index]).Free;
   FDeliveries.Free;
+  Cookies.Free;
   FIndexedDb.ClientClosed(FStorageClient);
   FIndexedDb.Free;
   FStorageClient.Free;
@@ -517,6 +538,71 @@ begin
   Result := AudibleAutoplay;
 end;
 
+function TTestEnvironment.GetCookies(Context: TObject; const Url: string): string;
+var
+  Index: Integer;
+begin
+  Result := '';
+  if Cookies = nil then
+    Exit;
+  for Index := 0 to Cookies.Count - 1 do
+  begin
+    if Result <> '' then
+      Result := Result + '; ';
+    if Cookies.Names[Index] = '' then
+      Result := Result + Cookies.ValueFromIndex[Index]
+    else
+      Result := Result + Cookies[Index];
+  end;
+end;
+
+procedure TTestEnvironment.SetCookie(Context: TObject; const Url, Cookie: string);
+var
+  Pair, Name, Value: string;
+  Index: Integer;
+  Expired: Boolean;
+begin
+  if Cookies = nil then
+    Cookies := TStringList.Create;
+  Pair := Cookie;
+  if Pos(';', Pair) > 0 then
+    Pair := Copy(Pair, 1, Pos(';', Pair) - 1);
+  Pair := Trim(Pair);
+  if Pos('=', Pair) > 0 then
+  begin
+    Name := Copy(Pair, 1, Pos('=', Pair) - 1);
+    Value := Copy(Pair, Pos('=', Pair) + 1, MaxInt);
+  end
+  else
+  begin
+    Name := '';
+    Value := Pair;
+  end;
+  Expired := Pos('1970', Cookie) > 0;
+  Index := Cookies.IndexOfName(Name);
+  if Expired then
+  begin
+    if Index >= 0 then
+      Cookies.Delete(Index);
+  end
+  else if Index >= 0 then
+    Cookies.ValueFromIndex[Index] := Value
+  else
+    Cookies.Add(Name + '=' + Value);
+end;
+
+function TTestEnvironment.ReadClipboard(Context: TObject; out Text: string): Boolean;
+begin
+  Text := ClipboardText;
+  Result := True;
+end;
+
+function TTestEnvironment.WriteClipboard(Context: TObject; const Text: string): Boolean;
+begin
+  ClipboardText := Text;
+  Result := True;
+end;
+
 { userEvent(target, event): Event dispatched at Target as the user's
   input would be (trusted: a keydown or mousedown activates the window).
   Either may be another realm's (a frame's); returns dispatchEvent's
@@ -554,6 +640,20 @@ function NativeTransientActivationDuration(R: TJsRealm; const This: TJsValue; Ar
   ArgCount: Integer; Callee: TJsNativeFunction; const NewTarget: TJsValue): TJsValue;
 begin
   TransientActivationMilliseconds := StrToInt64Def(TextArgument(R, Args, ArgCount, 0), 5000);
+  Result := JsUndefined;
+end;
+
+{ contentSecurityPolicy(text): the document is under the policy (as
+  from a header, enforced). }
+function NativeContentSecurityPolicy(R: TJsRealm; const This: TJsValue; Args: PJsValueArray; ArgCount: Integer;
+  Callee: TJsNativeFunction; const NewTarget: TJsValue): TJsValue;
+begin
+  if CurrentBed.Client = nil then
+  begin
+    CurrentBed.Client := TFetchClient.Create;
+    CurrentBed.Document.SecurityPolicy := CurrentBed.Client;
+  end;
+  CurrentBed.Client.Csp.AddFromField(TextArgument(R, Args, ArgCount, 0), CspEnforce);
   Result := JsUndefined;
 end;
 
@@ -648,6 +748,7 @@ begin
   Engine.DefineFunction(Global, 'userEvent', @NativeUserEvent, 2);
   Engine.DefineFunction(Global, 'transientActivationDuration', @NativeTransientActivationDuration, 1);
   Engine.DefineFunction(Global, 'autoplayPolicy', @NativeAutoplayPolicy, 1);
+  Engine.DefineFunction(Global, 'contentSecurityPolicy', @NativeContentSecurityPolicy, 1);
   if Html = '' then
     Context.ParseDocument(DefaultHtml)
   else
@@ -657,6 +758,9 @@ end;
 destructor TTestBed.Destroy;
 begin
   Context.Free;
+  if Client <> nil then
+    Document.SecurityPolicy := nil;
+  Client.Free;
   Document.Release;
   Web.Dom.CollectGarbage;
   Environment.Free;

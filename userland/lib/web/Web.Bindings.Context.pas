@@ -256,7 +256,10 @@ type
     procedure RegisterWrapper(var List: TBindingWrapperArray; var Count: Integer; Wrapper: TBindingWrapper);
     procedure UnregisterWrapper(var List: TBindingWrapperArray; var Count: Integer; Wrapper: TBindingWrapper);
     procedure WriteConsole(const Text: string; IsError: Boolean);
-    function CompileStringsAllowed(Realm: TJsRealm; const Source: UnicodeString): Boolean;
+    function CompileStringsAllowed(Realm: TJsRealm; const Source: UnicodeString; Kind: TJsCompileKind;
+      Trusted: Boolean): Boolean;
+    function CodeForEval(Realm: TJsRealm; Value: TJsValue): TJsValue;
+    function PlatformCallback(const Name: string): TJsValue;
     function NewWrapper(WrapperClass: TBindingWrapperClass; Native: TObject; InterfaceId: Integer;
       Owned: Boolean; Prototype: TJsObject): TJsValue;
   protected
@@ -528,7 +531,8 @@ uses
   Css.Stylesheets,
   Web.Encoding.Utf8,
   Web.Fetch.Requests,
-  Web.Fetch.CspChecks;
+  Web.Fetch.CspChecks,
+  Web.Fetch.CspTrustedTypes;
 
 var
   Contexts: array of TBindingContext;
@@ -779,9 +783,74 @@ end;
 { TBindingContext }
 
 { CSP's 'unsafe-eval' for eval() and Function() in this window. }
-function TBindingContext.CompileStringsAllowed(Realm: TJsRealm; const Source: UnicodeString): Boolean;
+function TBindingContext.PlatformCallback(const Name: string): TJsValue;
+var
+  Natives: TJsValue;
 begin
-  Result := not CspBlocksEval(TFetchClient(FDocument.SecurityPolicy), Utf16ToUtf8(Source));
+  Result := JsUndefined;
+  Natives := FSingletons[SingletonPlatformNatives];
+  if JsIsObject(Natives) then
+    Result := FEngine.GetProperty(Natives, Name);
+  if not JsIsCallable(Result) then
+    Result := JsUndefined;
+end;
+
+{ HostEnsureCanCompileStrings: Trusted Types first (code not from a
+  TrustedScript goes through the default policy, which must give the
+  code back unchanged), then CSP's 'unsafe-eval'. }
+function TBindingContext.CompileStringsAllowed(Realm: TJsRealm; const Source: UnicodeString; Kind: TJsCompileKind;
+  Trusted: Boolean): Boolean;
+var
+  Client: TFetchClient;
+  Callback, Outcome: TJsValue;
+  Args: array[0..1] of TJsValue;
+  Mark: Integer;
+begin
+  Client := TFetchClient(FDocument.SecurityPolicy);
+  if not Trusted and CspRequiresTrustedTypes(Client) then
+  begin
+    Callback := PlatformCallback('onCompileStrings');
+    if Callback <> JsUndefined then
+    begin
+      Args[0] := JsStringValue(NewUtf16String(Realm.Heap, PWord(PUnicodeChar(Source)), Length(Source)));
+      Args[1] := JsInteger(Ord(Kind));
+      Mark := Realm.Runtime.PushRoot(Args[0]);
+      try
+        Outcome := Realm.Call(Callback, JsUndefined, @Args[0], 2);
+      finally
+        Realm.Runtime.PopRoots(Mark);
+      end;
+      if Outcome = JsException then
+      begin
+        Realm.Runtime.TakeException;
+        Realm.CompileRefusal := 'This document requires ''TrustedScript'' assignment.';
+        Exit(False);
+      end;
+      if not JsIsString(Outcome) or (StringToUnicode(Realm.Heap, JsAsString(Outcome)) <> Source) then
+      begin
+        Realm.CompileRefusal := 'The default policy changed the code given to ' +
+          BoolToStr(Kind = ckFunction, 'Function', 'eval') + '.';
+        Exit(False);
+      end;
+    end;
+  end;
+  Result := not CspBlocksEval(Client, Utf16ToUtf8(Source));
+end;
+
+{ HostGetCodeForEval: a TrustedScript's code (natives.onCodeForEval). }
+function TBindingContext.CodeForEval(Realm: TJsRealm; Value: TJsValue): TJsValue;
+var
+  Callback: TJsValue;
+begin
+  Callback := PlatformCallback('onCodeForEval');
+  if Callback = JsUndefined then
+    Exit(JsUndefined);
+  Result := Realm.Call(Callback, JsUndefined, @Value, 1);
+  if Result = JsException then
+  begin
+    Realm.Runtime.TakeException;
+    Result := JsUndefined;
+  end;
 end;
 
 constructor TBindingContext.Create(ADocument: TDocument; AEnvironment: TScriptEnvironment; AWindow: TEventTarget);
@@ -861,6 +930,7 @@ begin
   FEngine.Runtime.Heap.AddWeakProcessor(@MarkLiveGroups);
   FEngine.Realm.ConsoleWriter := @WriteConsole;
   FEngine.Realm.CompileStringsCheck := @CompileStringsAllowed;
+  FEngine.Realm.CodeForEval := @CodeForEval;
   IndexedWrapperClass := TBindingWrapper;
   SetLength(Contexts, Length(Contexts) + 1);
   Contexts[High(Contexts)] := Self;

@@ -86,6 +86,9 @@ type
   { window.open (Url absolute): True when the host opened something. }
   TScriptOpenWindowEvent = function(const Url, Target, Features: string; UserActivated: Boolean): Boolean of object;
   TScriptConfirmEvent = function(const Message: string): Boolean of object;
+  { The system clipboard's text: False when there is none. }
+  TScriptClipboardReadEvent = function(out Text: string): Boolean of object;
+  TScriptClipboardWriteEvent = function(const Text: string): Boolean of object;
   TScriptPromptEvent = function(const Message, Default: string; out Answer: string): Boolean of object;
   TScriptConsoleEvent = procedure(const Level, Text: string) of object;
   { Fullscreen or a pointer lock asked of the host (Web.ScriptEnvironment). }
@@ -147,6 +150,8 @@ type
     function RequestFullscreen(Context: TObject; Enter: Boolean): TScriptPermission; override;
     function RequestPointerLock(Context: TObject; Lock: Boolean): TScriptPermission; override;
     function AudibleAutoplayAllowed(Context: TObject): Boolean; override;
+    function ReadClipboard(Context: TObject; out Text: string): Boolean; override;
+    function WriteClipboard(Context: TObject; const Text: string): Boolean; override;
     function Confirm(Context: TObject; const Message: string): Boolean; override;
     function Prompt(Context: TObject; const Message, Default: string; out Answer: string): Boolean; override;
     function ViewportWidth: Integer; override;
@@ -261,6 +266,8 @@ type
     FOnAlert: TScriptAlertEvent;
     FOnPrint: TScriptPrintEvent;
     FOnOpenWindow: TScriptOpenWindowEvent;
+    FOnReadClipboard: TScriptClipboardReadEvent;
+    FOnWriteClipboard: TScriptClipboardWriteEvent;
     FOnConfirm: TScriptConfirmEvent;
     FOnPrompt: TScriptPromptEvent;
     FOnConsoleMessage: TScriptConsoleEvent;
@@ -300,6 +307,8 @@ type
     property OnPrint: TScriptPrintEvent read FOnPrint write FOnPrint;
     property OnOpenWindow: TScriptOpenWindowEvent read FOnOpenWindow write FOnOpenWindow;
     property OnConfirm: TScriptConfirmEvent read FOnConfirm write FOnConfirm;
+    property OnReadClipboard: TScriptClipboardReadEvent read FOnReadClipboard write FOnReadClipboard;
+    property OnWriteClipboard: TScriptClipboardWriteEvent read FOnWriteClipboard write FOnWriteClipboard;
     property OnPrompt: TScriptPromptEvent read FOnPrompt write FOnPrompt;
     property OnConsoleMessage: TScriptConsoleEvent read FOnConsoleMessage write FOnConsoleMessage;
     { Fullscreen and pointer lock requests (nil: the host has neither). }
@@ -626,6 +635,17 @@ end;
 function TPageScriptEnvironment.AudibleAutoplayAllowed(Context: TObject): Boolean;
 begin
   Result := not FExecutor.FAudibleAutoplayBlocked;
+end;
+
+function TPageScriptEnvironment.ReadClipboard(Context: TObject; out Text: string): Boolean;
+begin
+  Text := '';
+  Result := Assigned(FExecutor.FOnReadClipboard) and FExecutor.FOnReadClipboard(Text);
+end;
+
+function TPageScriptEnvironment.WriteClipboard(Context: TObject; const Text: string): Boolean;
+begin
+  Result := Assigned(FExecutor.FOnWriteClipboard) and FExecutor.FOnWriteClipboard(Text);
 end;
 
 function TPageScriptExecutor.RequestScreenMode(Context: TObject; Kind: TScreenModeKind;

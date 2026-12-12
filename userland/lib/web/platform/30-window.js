@@ -362,6 +362,9 @@
   }
   const permissionData = new WeakMap();
   internal.finishInterface(PermissionStatus, "PermissionStatus");
+  // What query answers for a permission the platform settles itself
+  // (the other scripts set theirs); "prompt" for the rest.
+  internal.permissionStates = {};
   const knownPermissions = ["geolocation", "notifications", "push", "midi", "camera", "microphone",
     "background-fetch", "background-sync", "persistent-storage", "screen-wake-lock", "storage-access",
     "clipboard-read", "clipboard-write", "local-fonts", "accelerometer", "gyroscope", "magnetometer"];
@@ -377,7 +380,7 @@
       if (knownPermissions.indexOf(name) < 0)
         return Promise.reject(new TypeError("Failed to execute 'query' on 'Permissions': The provided value '" +
           name + "' is not a valid enum value of type PermissionName."));
-      return Promise.resolve(new PermissionStatus(token, name, "prompt"));
+      return Promise.resolve(new PermissionStatus(token, name, internal.permissionStates[name] || "prompt"));
     }
   }
   internal.finishInterface(Permissions, "Permissions");

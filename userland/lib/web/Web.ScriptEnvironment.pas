@@ -271,6 +271,11 @@ type
       sound may play in Context's window before the user activated it
       (muted media always may). By default it may. }
     function AudibleAutoplayAllowed(Context: TObject): Boolean; virtual;
+    { The system clipboard's text (Clipboard API: navigator.clipboard,
+      asked only with the user's activation): False when the host has
+      no clipboard (the default). }
+    function ReadClipboard(Context: TObject; out Text: string): Boolean; virtual;
+    function WriteClipboard(Context: TObject; const Text: string): Boolean; virtual;
 
     { The viewport, in CSS pixels, and the device pixel ratio. }
     function ViewportWidth: Integer; virtual;
@@ -483,6 +488,17 @@ end;
 function TScriptEnvironment.AudibleAutoplayAllowed(Context: TObject): Boolean;
 begin
   Result := True;
+end;
+
+function TScriptEnvironment.ReadClipboard(Context: TObject; out Text: string): Boolean;
+begin
+  Text := '';
+  Result := False;
+end;
+
+function TScriptEnvironment.WriteClipboard(Context: TObject; const Text: string): Boolean;
+begin
+  Result := False;
 end;
 
 function TScriptEnvironment.Confirm(Context: TObject; const Message: string): Boolean;
