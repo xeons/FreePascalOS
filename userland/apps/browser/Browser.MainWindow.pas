@@ -48,6 +48,7 @@ uses
   Classes,
   SysUtils,
   Windowing.Messages,
+  Windowing.Windows,
   Controls.Base,
   Controls.Window,
   Controls.Panels,
@@ -105,6 +106,8 @@ type
     { The view whose page is fullscreen (the Fullscreen API: the window
       fills the screen with the page alone), nil if none. }
     FPageFullscreenView: TWebView;
+    { The taskbar button has the media session's buttons. }
+    FMediaButtonsShown: Boolean;
     FClosing: Boolean;
     FLastFindText: string;
     { Building. }
@@ -203,6 +206,11 @@ type
     { What the views tell (Browser.MainWindow.Views.inc). }
     procedure HookView(View: TWebView);
     procedure ViewTitleChanged(Sender: TWebView; const Text: string);
+    { The pages' media sessions (Browser.MainWindow.Media.inc). }
+    function MediaControlView: TWebView;
+    procedure RefreshMediaControls;
+    procedure ViewMediaSession(Sender: TWebView; const Text: string);
+    procedure MediaButtonPressed(Sender: TWindow; Number: LongWord);
     procedure ViewLocationChanged(Sender: TWebView; const Text: string);
     procedure ViewLoadingStateChanged(Sender: TWebView; State: TLoadingState);
     procedure ViewFaviconChanged(Sender: TWebView);
@@ -285,7 +293,6 @@ uses
   DateUtils,
   Abi.SystemCalls,
   Image.Model,
-  Windowing.Windows,
   Windowing.Connection,
   Controls.Dialogs,
   Controls.EditBox,
@@ -348,6 +355,7 @@ begin
   AddKeys;
   ApplySettings;
   BlockerService.AddListener(@BlockerChanged);
+  OnThumbnailButton := @MediaButtonPressed;
 end;
 
 destructor TBrowserWindow.Destroy;
@@ -1065,5 +1073,6 @@ end;
 {$I Browser.MainWindow.Tabs.inc}
 {$I Browser.MainWindow.Commands.inc}
 {$I Browser.MainWindow.Views.inc}
+{$I Browser.MainWindow.Media.inc}
 
 end.

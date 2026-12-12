@@ -21,6 +21,7 @@
 procedure TBrowserWindow.HookView(View: TWebView);
 begin
   View.OnTitleChanged := @ViewTitleChanged;
+  View.OnMediaSession := @ViewMediaSession;
   View.OnLocationChanged := @ViewLocationChanged;
   View.OnLoadingStateChanged := @ViewLoadingStateChanged;
   View.OnFaviconChanged := @ViewFaviconChanged;
