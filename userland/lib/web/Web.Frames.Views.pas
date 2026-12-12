@@ -102,7 +102,7 @@ type
     function ContentDocument: TDocument; override;
     function AnimationsRunning: Boolean; override;
     procedure AdvanceAnimations; override;
-    procedure QueueAnimationEvents(Loop: TEventLoop); override;
+    procedure QueueRenderingEvents(Loop: TEventLoop); override;
     procedure AdvanceImageAnimations(Now: QWord; ReducedMotion: Boolean; var NextDue: Int64); override;
     { Whether the element lets its document scroll (scrolling="no"
       does not). }
@@ -169,7 +169,6 @@ uses
   Web.Layout.Boxes,
   Web.Layout.Resources,
   Web.Layout.ImageMemory,
-  Web.Layout.AnimationEvents,
   Web.Layout.ViewportOverflow,
   Css.PropertyIds,
   Web.Loading.LayoutSink;
@@ -406,12 +405,10 @@ begin
     FLayout.AdvanceImageAnimations(Now, ReducedMotion, NextDue);
 end;
 
-procedure TFrameView.QueueAnimationEvents(Loop: TEventLoop);
+procedure TFrameView.QueueRenderingEvents(Loop: TEventLoop);
 begin
-  if FLayout = nil then
-    Exit;
-  Web.Layout.AnimationEvents.QueueAnimationEvents(Loop, FLayout.Document, FLayout.TakeAnimationEvents);
-  FLayout.FramesQueueAnimationEvents(Loop);
+  if FLayout <> nil then
+    FLayout.QueueRenderingEvents(Loop);
 end;
 
 function TFrameView.Scrollable: Boolean;

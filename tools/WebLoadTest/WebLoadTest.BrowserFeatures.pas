@@ -152,7 +152,19 @@ const
     '<a href="/a">one</a> <a href="/b">two</a> <a name=anchor>no link</a>' +
     '<p id=fruit>Apple pie, apple tart and an apple.</p>' +
     '<div id=styled>s</div><div id=attr style="width:70px">a</div>' +
-    '<p id=zoomed>big <span id=inner>small</span></p><div id=fixed>f</div></body></html>';
+    '<p id=zoomed>big <span id=inner>small</span></p><div id=fixed>f</div>' +
+    '<p><span id=first>first </span> second</p></body></html>';
+
+{ Every run of the index lies within its box's text. }
+function RunsWithinTheirText(Index: TPageTextIndex): Boolean;
+var
+  RunIndex: Integer;
+begin
+  for RunIndex := 0 to Index.Count - 1 do
+    if Index.Run(RunIndex)^.TextStart + Index.Run(RunIndex)^.TextLength - 1 > Length(Index.Run(RunIndex)^.Box.Text) then
+      Exit(False);
+  Result := True;
+end;
 
 procedure CheckPageInfoAndLayout(Run: TFeatureRun);
 var
@@ -237,6 +249,17 @@ begin
       'find: backwards before the first match, wrapped to the last');
     Check(Selection.Index.FindWrapping('apple', Matches[0].Finish, True, False, MatchStart, MatchEnd, Wrapped) and
       not Wrapped and (TPageTextIndex.Compare(MatchStart, Matches[1].Start) = 0), 'find: the next match');
+
+    { A text box whose own text stayed but whose processed text changed
+      (its leading space no longer collapses after the text before it)
+      has its display items made again, not copied from the last build
+      with offsets into its old text: the index reads the new runs. }
+    Document.GetElementById('first').TextContent := 'first';
+    Layout.Update;
+    Selection.Refresh;
+    Check(RunsWithinTheirText(Selection.Index) and (Pos('first second', Selection.Index.AllText) > 0),
+      'text index: the runs after a neighbour''s text changed are the new ones (' +
+      Copy(Selection.Index.AllText, Pos('first', Selection.Index.AllText), 20) + ')');
 
     { Zooming the text only: absolute font sizes double, relative ones
       follow, lengths stay. }
@@ -358,6 +381,69 @@ begin
   end;
 end;
 
+{ Scroll events: whatever scrolls - the wheel, the keys (both scroll the
+  viewport through TDocumentLayout.SetScrollOffset, as the web view's
+  ScrollBy does), a scroll bar or a script - fires "scroll" with the
+  frame's rendering events: at the document (bubbling to the window)
+  for the viewport, at the element (not bubbling) for an element, each
+  once however often it moved. }
+procedure CheckScrollEvents(Run: TFeatureRun);
+var
+  Executor: TPageScriptExecutor;
+  Sink: TLayoutResourceSink;
+  Kept: TNavigable;
+  Document: TDocument;
+  Layout: TDocumentLayout;
+  Output: string;
+begin
+  Kept := Run.Navigable;
+  Sink := TLayoutResourceSink.Create;
+  Run.Navigable := TNavigable.Create(Run.Environment.Fetcher, Sink, DefaultLoadingSettings);
+  Sink.AttachNavigable(Run.Navigable);
+  Executor := TPageScriptExecutor.Create(Run.Navigable);
+  Run.Navigable.Executor := Executor;
+  Layout := nil;
+  try
+    Run.Environment.Site.AddRoute('s.test/scroll.html', 200, 'Content-Type: text/html',
+      '<!DOCTYPE html><body style="margin:0;height:3000px"><div id=box style="height:100px;overflow:auto">' +
+      '<div style="height:1000px"></div></div><p id=out></p><script>var log = [];' +
+      'function note(text) { log.push(text); document.getElementById("out").textContent = log.join(" "); }' +
+      'addEventListener("scroll", function (e) { note("window:" + (e.target === document) + ":" + e.bubbles); });' +
+      'document.addEventListener("scroll", function (e) { note("document:" + e.isTrusted); });' +
+      'document.getElementById("box").addEventListener("scroll", function (e) { note("box:" + e.bubbles); });' +
+      '</script>');
+    Check(LoadPage(Run, 'https://s.test/scroll.html'), 'scroll events: the page loads');
+    Document := Run.Navigable.ActiveDocument;
+    Sink.PrepareDocument(Document);
+    Layout := TDocumentLayout.Create(Document);
+    Layout.SetViewport(800, 600, 1);
+    Layout.Update;
+    Layout.SetScrollOffset(nil, 0, 40);
+    Layout.SetScrollOffset(Document.GetElementById('box'), 0, 50);
+    Layout.SetScrollOffset(nil, 0, 400);
+    Check(Layout.ScrollEventsPending, 'scroll events: pending after the viewport and an element scrolled');
+    Layout.QueueRenderingEvents(Run.Environment.Loop);
+    Check(not Layout.ScrollEventsPending, 'scroll events: taken with the rendering events');
+    Run.Environment.Loop.RunPendingTasks;
+    Output := Document.GetElementById('out').TextContent;
+    Check(Output = 'document:true window:true:true box:false',
+      'scroll events: the document''s bubbles to the window, the element''s does not, once each (' + Output + ')');
+    Layout.SetScrollOffset(nil, 0, 400);
+    Check(not Layout.ScrollEventsPending, 'scroll events: none when the offset stays');
+  finally
+    Layout.Free;
+    if Run.Navigable.ActiveDocument <> nil then
+    begin
+      Sink.DocumentGoing(Run.Navigable.ActiveDocument);
+      FreeDocumentResources(Run.Navigable.ActiveDocument);
+    end;
+    Run.Navigable.Free;
+    Executor.Free;
+    Sink.Free;
+    Run.Navigable := Kept;
+  end;
+end;
+
 procedure RunBrowserFeatureTests;
 var
   Run: TFeatureRun;
@@ -375,6 +461,7 @@ begin
     CheckEncodingOverride(Run);
     CheckSessionRestore(Run);
     CheckWindowOpen(Run);
+    CheckScrollEvents(Run);
   finally
     if Run.Navigable.ActiveDocument <> nil then
     begin

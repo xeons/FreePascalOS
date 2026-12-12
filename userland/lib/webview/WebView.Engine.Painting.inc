@@ -124,7 +124,9 @@ begin
     RequestFrame;
     Exit;
   end;
-  if FLayout.NeedsUpdate then
+  { A layout due, or scroll events to queue (what the wheel, the keys
+    or a script scrolled: TDocumentLayout.QueueRenderingEvents). }
+  if FLayout.NeedsUpdate or FLayout.ScrollEventsPending then
     RequestFrame;
   { What it finds out of date now is painted now, and shown again (the
     parts outside what is being shown come with the next frame). }

@@ -92,6 +92,7 @@ uses
   Web.Layout.Resources,
   Web.Layout.TextOffsets,
   Web.Layout.AnimationEvents,
+  Web.Layout.ScrollEvents,
   Web.Layout.Boxes,
   Web.Layout.Values,
   Web.Layout.Context,
