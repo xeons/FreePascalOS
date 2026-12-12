@@ -195,6 +195,15 @@ type
     function EmitDynamicLoads(Reference: TJsNode; const Name: UnicodeString; Target,
       ThisRegister: Integer): TJsIntegerList;
     function HasDynamicScopes(Reference: TJsNode): Boolean; inline;
+    { An identifier reference that is read and written (an assignment,
+      an update) is resolved once, first: the register returned holds
+      the dynamic object that has the name, or undefined for the static
+      binding. LoadResolved and StoreResolved go through it. }
+    function ResolveReference(Reference: TJsNode; const Name: UnicodeString): Integer;
+    function LoadResolved(Holder: Integer; Variable: TJsVariable; const Name: UnicodeString; Target: Integer;
+      Reference: TJsNode): Integer;
+    procedure StoreResolved(Holder: Integer; Variable: TJsVariable; const Name: UnicodeString; Source: Integer;
+      Reference: TJsNode);
     { One more operand word after an instruction. }
     procedure EmitRaw(Value: LongInt);
     procedure PatchListHere(const Patches: TJsIntegerList);
@@ -746,6 +755,65 @@ begin
     EmitRaw(0);
     Result[Index] := LastOperand;
   end;
+end;
+
+function TJsCodeBuilder.ResolveReference(Reference: TJsNode; const Name: UnicodeString): Integer;
+var
+  Index: Integer;
+  Patches: TJsIntegerList;
+  Dynamic: TJsVariable;
+begin
+  Result := AllocateRegister;
+  Emit(opLoadUndefined, Result);
+  Patches := nil;
+  SetLength(Patches, Length(Reference.DynamicScopes));
+  for Index := 0 to High(Reference.DynamicScopes) do
+  begin
+    Dynamic := Reference.DynamicScopes[Index];
+    Emit(opResolveDynamic, Result, EnvironmentHops(Dynamic.Scope), Dynamic.Index, AtomConstant(Name));
+    EmitRaw(DynamicKind(Dynamic));
+    EmitRaw(0);
+    Patches[Index] := LastOperand;
+  end;
+  PatchListHere(Patches);
+end;
+
+function TJsCodeBuilder.LoadResolved(Holder: Integer; Variable: TJsVariable; const Name: UnicodeString;
+  Target: Integer; Reference: TJsNode): Integer;
+var
+  Static, Done, Value: Integer;
+begin
+  if Holder < 0 then
+    Exit(LoadVariable(Variable, Name, Target, Reference));
+  if Target < 0 then
+    Target := AllocateRegister;
+  Static := EmitJumpIf(opJumpIfUndefined, Holder);
+  Emit(opGetBindingValue, Target, Holder, AtomConstant(Name));
+  Done := EmitJump;
+  PatchHere(Static);
+  Value := LoadVariableStatic(Variable, Name, Target, Reference);
+  if Value <> Target then
+    Emit(opMove, Target, Value);
+  PatchHere(Done);
+  Result := Target;
+end;
+
+procedure TJsCodeBuilder.StoreResolved(Holder: Integer; Variable: TJsVariable; const Name: UnicodeString;
+  Source: Integer; Reference: TJsNode);
+var
+  Static, Done: Integer;
+begin
+  if Holder < 0 then
+  begin
+    StoreVariable(Variable, Name, Source, False, Reference);
+    Exit;
+  end;
+  Static := EmitJumpIf(opJumpIfUndefined, Holder);
+  Emit(opSetBindingValue, Holder, AtomConstant(Name), Source);
+  Done := EmitJump;
+  PatchHere(Static);
+  StoreVariableStatic(Variable, Name, Source, False, Reference);
+  PatchHere(Done);
 end;
 
 function TJsCodeBuilder.AddEvalChain(InParameters: Boolean): Integer;

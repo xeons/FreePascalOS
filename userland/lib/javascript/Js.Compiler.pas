@@ -558,7 +558,7 @@ begin
       else if (Flags and PropertyFlagSetter) <> 0 then
         Emit(opDefinePrivateAccessor, -1, Name_, -1, Value)
       else
-        Emit(opDefinePrivate, -1, Name_, Value);
+        Emit(opDefinePrivateMethod, -1, Name_, Value);
       ReleaseTo(Mark);
     end;
   for Index := 0 to ClassNode.Count - 1 do
@@ -751,7 +751,7 @@ begin
         else if (Flags and PropertyFlagSetter) <> 0 then
           Emit(opDefinePrivateAccessor, Pair, Name_, -1, Value)
         else
-          Emit(opDefinePrivate, Pair, Name_, Value);
+          Emit(opDefinePrivateMethod, Pair, Name_, Value);
       end
       else
       begin

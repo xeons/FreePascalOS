@@ -1108,7 +1108,7 @@ end;
 
 function TJsExpressionCompiler.CompileUpdate(Node: TJsNode; Target: Integer; Discard: Boolean): Integer;
 var
-  Mark, Old, NewValue, ObjectRegister, Key: Integer;
+  Mark, Old, NewValue, ObjectRegister, Key, Holder: Integer;
   Operand: TJsNode;
   Opcode: TJsOpcode;
   Prefix: Boolean;
@@ -1120,7 +1120,8 @@ begin
   else
     Opcode := opDecrement;
   Prefix := (Node.Flags and UpdateFlagPrefix) <> 0;
-  if (Operand.Kind = nkIdentifier) and (Operand.Variable <> nil) and not Operand.Variable.Captured and not Operand.Variable.IsGlobal and
+  if (Operand.Kind = nkIdentifier) and (Operand.Variable <> nil) and not HasDynamicScopes(Operand) and
+    not Operand.Variable.Captured and not Operand.Variable.IsGlobal and
     not DeclarationIsConstant(Operand.Variable) and not NeedsTdzCheck(Operand.Variable, Operand) and
     (Operand.Variable.Kind <> dkImplicit) then
   begin
@@ -1151,9 +1152,14 @@ begin
   NewValue := AllocateRegister;
   ObjectRegister := -1;
   Key := -1;
+  Holder := -1;
   case Operand.Kind of
     nkIdentifier:
-      Old := LoadVariable(Operand.Variable, Operand.Text, -1, Operand);
+      begin
+        if HasDynamicScopes(Operand) then
+          Holder := ResolveReference(Operand, Operand.Text);
+        Old := LoadResolved(Holder, Operand.Variable, Operand.Text, -1, Operand);
+      end;
     nkMember:
       begin
         ObjectRegister := Expression(Operand.A, -1);
@@ -1175,6 +1181,7 @@ begin
         begin
           Key := AllocateRegister;
           ExpressionInto(Operand.B, Key);
+          Emit(opThrowIfNullish, ObjectRegister, NullishPropertyBase);
           Emit(opToPropertyKey, Key, Key);
           Old := AllocateRegister;
           Emit(opGetIndex, Old, ObjectRegister, Key);
@@ -1198,7 +1205,7 @@ begin
   Emit(opToNumeric, Target, Old);
   Emit(Opcode, NewValue, Target);
   if Operand.Kind = nkIdentifier then
-    StoreVariable(Operand.Variable, Operand.Text, NewValue, False, Operand)
+    StoreResolved(Holder, Operand.Variable, Operand.Text, NewValue, Operand)
   else
     StoreToMember(Operand, ObjectRegister, Key, NewValue);
   if Prefix then
@@ -1393,7 +1400,7 @@ end;
 
 function TJsExpressionCompiler.CompileAssign(Node: TJsNode; Target: Integer; Discard: Boolean): Integer;
 var
-  Mark, Value, ObjectRegister, Key, Current, Skip: Integer;
+  Mark, Value, ObjectRegister, Key, Current, Skip, Holder: Integer;
   Left: TJsNode;
   Variable: TJsVariable;
   Name: UnicodeString;
@@ -1406,8 +1413,8 @@ begin
   if (Node.Op = tkAssign) and (Left.Kind = nkIdentifier) then
   begin
     Variable := Left.Variable;
-    if (Variable <> nil) and not Variable.Captured and not Variable.IsGlobal and not DeclarationIsConstant(Variable) and
-      not NeedsTdzCheck(Variable, Left) and (Variable.Kind <> dkImplicit) and WritesTargetLast(Node.B) then
+    if (Variable <> nil) and not HasDynamicScopes(Left) and not Variable.Captured and not Variable.IsGlobal and
+      not DeclarationIsConstant(Variable) and not NeedsTdzCheck(Variable, Left) and (Variable.Kind <> dkImplicit) and WritesTargetLast(Node.B) then
     begin
       Value := NamedExpression(Node.B, Variable.Index, Left.Text);
       if Value <> Variable.Index then
@@ -1423,10 +1430,13 @@ begin
     if Target < 0 then
       Target := AllocateRegister;
     Mark := FNextRegister;
+    Holder := -1;
+    if HasDynamicScopes(Left) then
+      Holder := ResolveReference(Left, Left.Text);
     Value := NamedExpression(Node.B, Target, Left.Text);
     if Value <> Target then
       Emit(opMove, Target, Value);
-    StoreVariable(Variable, Left.Text, Target, False, Left);
+    StoreResolved(Holder, Variable, Left.Text, Target, Left);
     ReleaseTo(Mark);
     Exit(Target);
   end;
@@ -1445,11 +1455,16 @@ begin
   ObjectRegister := -1;
   Key := -1;
   Current := -1;
+  Holder := -1;
   { The reference: object and key first. }
   case Left.Kind of
     nkIdentifier:
-      if Node.Op <> tkAssign then
-        Current := LoadVariable(Left.Variable, Left.Text, -1, Left);
+      begin
+        if HasDynamicScopes(Left) then
+          Holder := ResolveReference(Left, Left.Text);
+        if Node.Op <> tkAssign then
+          Current := LoadResolved(Holder, Left.Variable, Left.Text, -1, Left);
+      end;
     nkMember:
       begin
         ObjectRegister := Expression(Left.A, -1);
@@ -1467,7 +1482,11 @@ begin
           Key := AllocateRegister;
           ExpressionInto(Left.B, Key);
           if Node.Op <> tkAssign then
+          begin
+            { The base is checked before the key is converted. }
+            Emit(opThrowIfNullish, ObjectRegister, NullishPropertyBase);
             Emit(opToPropertyKey, Key, Key);
+          end;
         end;
         if Node.Op <> tkAssign then
         begin
@@ -1546,7 +1565,7 @@ begin
     Emit(BinaryOpcode(Node.Op), Target, Current, Value);
   end;
   if Left.Kind = nkIdentifier then
-    StoreVariable(Left.Variable, Left.Text, Target, False, Left)
+    StoreResolved(Holder, Left.Variable, Left.Text, Target, Left)
   else
     StoreToMember(Left, ObjectRegister, Key, Target);
   if Skip >= 0 then

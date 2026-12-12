@@ -99,6 +99,7 @@ type
     opGetPrivate,         { dst, object, private name }
     opSetPrivate,         { object, private name, src }
     opDefinePrivate,      { object, private name, src }
+    opDefinePrivateMethod, { object, private name, src: not writable }
     opDefinePrivateAccessor, { object, private name, getter, setter }
     opPrivateIn,          { dst, private name, object }
     opNewPrivateName,     { dst, description constant }
@@ -179,6 +180,12 @@ type
     opLookupDynamic,      { dst, hops, slot, name constant, kind, this register or -1, found target }
     opStoreDynamic,       { hops, slot, name constant, src, kind, done target }
     opDeleteDynamic,      { dst, hops, slot, name constant, kind, done target }
+    { A reference resolved once, before its value is read and written
+      (assignments, updates): the dynamic object that has the name, left
+      in dst; else dst is kept. }
+    opResolveDynamic,     { dst, hops, slot, name constant, kind, found target }
+    opGetBindingValue,    { dst, object, name constant: an object binding's value }
+    opSetBindingValue,    { object, name constant, src }
     opToObject,           { dst, src }
     opDeclareEvalVar,     { hops, slot, name constant, value register or -1 }
     opDirectEval,         { dst, f, argument count, eval chain index }
@@ -186,6 +193,8 @@ type
     opLast);
 
 const
+  { opThrowIfNullish's message: the base of a property reference. }
+  NullishPropertyBase = 2;
   { opCheckGlobalDeclaration's kinds. }
   GlobalDeclarationLexical = 0;
   GlobalDeclarationVar = 1;
@@ -237,14 +246,14 @@ begin
       Result := 2;
     opGetEnvironment, opSetEnvironment, opGetGlobal, opGetIndex, opSetIndex, opGetLength,
     opDeleteNamed, opDeleteIndex, opDefineIndex, opCopyDataProperties, opGetPrivate, opSetPrivate,
-    opDefinePrivate, opPrivateIn, opMakeClass, opSetFunctionName, opAdd, opSubtract, opMultiply,
+    opDefinePrivate, opDefinePrivateMethod, opPrivateIn, opMakeClass, opSetFunctionName, opAdd, opSubtract, opMultiply,
     opDivide, opModulo, opExponent, opBitAnd, opBitOr, opBitXor, opShiftLeft, opShiftRight,
     opShiftRightUnsigned, opEqual, opNotEqual, opStrictEqual, opStrictNotEqual, opLess, opLessEqual,
     opGreater, opGreaterEqual, opInstanceof, opIn, opJumpIfLessFalse, opJumpIfLessEqualFalse,
     opJumpIfGreaterFalse, opJumpIfGreaterEqualFalse, opJumpIfStrictEqualFalse,
     opJumpIfStrictNotEqualFalse, opCall, opCallMethod, opCallSpread, opNew, opNewSpread,
     opGetIterator, opIteratorNext, opForInNext, opRegExp, opSetClassSlot, opGetImport, opImportCall,
-    opDeclareGlobalVar:
+    opDeclareGlobalVar, opGetBindingValue, opSetBindingValue:
       Result := 3;
     opGetEnvironmentChecked, opSetEnvironmentChecked, opSetGlobal, opGetNamed, opSetNamed,
     opDefineField, opDefineMethod, opDefineGetter, opDefineSetter, opDefinePrivateAccessor,
@@ -254,7 +263,7 @@ begin
       Result := 5;
     opDeclareEvalVar, opDirectEval:
       Result := 4;
-    opStoreDynamic, opDeleteDynamic:
+    opStoreDynamic, opDeleteDynamic, opResolveDynamic:
       Result := 6;
     opLookupDynamic:
       Result := 7;

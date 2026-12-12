@@ -223,7 +223,8 @@ type
       out Flags: Byte): Boolean;
     function GetPrivate(Target, Name: TJsValue): TJsValue;
     function SetPrivate(Target, Name, Value: TJsValue): Boolean;
-    function DefinePrivate(Target, Name, Value, Getter, Setter: TJsValue; IsAccessor: Boolean): Boolean;
+    function DefinePrivate(Target, Name, Value, Getter, Setter: TJsValue; IsAccessor: Boolean;
+      Writable: Boolean = True): Boolean;
     function ForInStart(Value: TJsValue): TJsValue;
     function ForInNext(Iterator: TJsForInIterator; out Key: TJsValue): Integer;
     function SuperCall(Function_, NewTarget: TJsValue; Args: PJsValue; Count: Integer): TJsValue;
@@ -2071,7 +2072,7 @@ begin
 end;
 
 function TJsInterpreterRealm.DefinePrivate(Target, Name, Value, Getter, Setter: TJsValue;
-  IsAccessor: Boolean): Boolean;
+  IsAccessor: Boolean; Writable: Boolean): Boolean;
 var
   Holder: TJsObject;
   Slot: Integer;
@@ -2101,8 +2102,10 @@ begin
   Holder := JsAsObject(Target);
   if IsAccessor then
     Holder.DefineAccessor(Self, Name, Getter, Setter, 0)
+  else if Writable then
+    Holder.DefineData(Self, Name, Value, PropertyWritable)
   else
-    Holder.DefineData(Self, Name, Value, PropertyWritable);
+    Holder.DefineData(Self, Name, Value, 0);
   Result := True;
 end;
 
@@ -3055,10 +3058,10 @@ DispatchLoop:
             goto Unwind;
           Inc(PC, 4);
         end;
-      opDefinePrivate:
+      opDefinePrivate, opDefinePrivateMethod:
         begin
           if not DefinePrivate(Regs[Code[PC + 1]], Regs[Code[PC + 2]], Regs[Code[PC + 3]], JsUndefined,
-            JsUndefined, False) then
+            JsUndefined, False, Op = opDefinePrivate) then
             goto Unwind;
           Inc(PC, 4);
         end;
@@ -3713,8 +3716,11 @@ DispatchLoop:
           Value := Regs[Code[PC + 1]];
           if JsIsNullish(Value) then
           begin
-            ThrowTypeError('Cannot destructure ''' + ValueToPascal(Self, Value) + ''' as it is ' +
-              ValueToPascal(Self, Value) + '.');
+            if Code[PC + 2] = NullishPropertyBase then
+              ThrowTypeError('Cannot read properties of ' + ValueToPascal(Self, Value))
+            else
+              ThrowTypeError('Cannot destructure ''' + ValueToPascal(Self, Value) + ''' as it is ' +
+                ValueToPascal(Self, Value) + '.');
             goto Unwind;
           end;
           Inc(PC, 3);
@@ -4119,6 +4125,69 @@ DispatchLoop:
             end;
           end;
           Inc(PC, 7);
+        end;
+      opResolveDynamic:
+        begin
+          Environment := Frame^.Environment;
+          for Index := 1 to Code[PC + 2] do
+            Environment := Environment.Parent;
+          A := Environment.Slots^[Code[PC + 3]];
+          if JsIsObject(A) then
+          begin
+            FStackTop := Frame^.Base + CodeObject.RegisterCount;
+            Comparison := DynamicHas(JsAsObject(A), Constants[Code[PC + 4]], Code[PC + 5]);
+            Frame := @FFrames^[FrameIndex];
+            if Comparison < 0 then
+              goto Unwind;
+            if Comparison > 0 then
+            begin
+              Regs[Code[PC + 1]] := A;
+              PC := Code[PC + 6];
+              Continue;
+            end;
+          end;
+          Inc(PC, 7);
+        end;
+      opGetBindingValue, opSetBindingValue:
+        begin
+          { GetBindingValue and SetMutableBinding of an object
+            environment: the property may have gone since. }
+          A := Regs[Code[PC + 1 + Ord(Op = opGetBindingValue)]];
+          Key := Constants[Code[PC + 2 + Ord(Op = opGetBindingValue)]];
+          FStackTop := Frame^.Base + CodeObject.RegisterCount;
+          Comparison := JsAsObject(A).HasProperty(Self, Key);
+          Frame := @FFrames^[FrameIndex];
+          if Comparison < 0 then
+            goto Unwind;
+          if (Comparison = 0) and ((CodeObject.Flags and CodeStrict) <> 0) then
+          begin
+            ThrowNamingKey(Self, ekReference, '', Key, ' is not defined');
+            goto Unwind;
+          end;
+          if Op = opGetBindingValue then
+          begin
+            if Comparison = 0 then
+              Value := JsUndefined
+            else
+              Value := JsAsObject(A).Get(Self, Key, A);
+            Frame := @FFrames^[FrameIndex];
+            if Value = JsException then
+              goto Unwind;
+            Regs[Code[PC + 1]] := Value;
+          end
+          else
+          begin
+            Comparison := JsAsObject(A).SetValue(Self, Key, Regs[Code[PC + 3]], A);
+            Frame := @FFrames^[FrameIndex];
+            if Comparison < 0 then
+              goto Unwind;
+            if (Comparison = 0) and ((CodeObject.Flags and CodeStrict) <> 0) then
+            begin
+              ThrowTypeError('Cannot assign to read only property ''' + KeyToPascal(Self, Key) + '''');
+              goto Unwind;
+            end;
+          end;
+          Inc(PC, 4);
         end;
       opDeleteDynamic:
         begin
