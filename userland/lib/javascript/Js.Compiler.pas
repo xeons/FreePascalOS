@@ -456,7 +456,7 @@ begin
   end
   else
   begin
-    CompileStatements(FInfo.Body, FInfo.BodyCount);
+    CompileStatementsDisposing(FInfo.Body, FInfo.BodyCount, FInfo.Scope);
     if FInfo.Kind = fkDerivedConstructor then
     begin
       Value := AllocateRegister;
@@ -815,7 +815,7 @@ begin
   EnterScope(Scope);
   if FInfo.ThisVariable <> nil then
     StoreVariable(FInfo.ThisVariable, '%this', -1, True);
-  CompileStatements(Program_.List, Program_.Count);
+  CompileStatementsDisposing(Program_.List, Program_.Count, Scope);
   Emit(opReturnUndefined);
   SetCodeFlags('');
   Result := FinishCode;

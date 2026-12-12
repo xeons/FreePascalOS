@@ -58,6 +58,7 @@ uses
   Js.Builtins.Symbol,
   Js.Builtins.Arrays,
   Js.Builtins.Iterators,
+  Js.Builtins.Disposal,
   Js.Builtins.Strings,
   Js.Builtins.Number,
   Js.Builtins.Math,
@@ -143,6 +144,10 @@ begin
       inArrayBufferPrototype, inDataViewPrototype] then
       R.Intrinsics[Intrinsic] := Plain(ObjectPrototype);
   R.Intrinsics[inTypedArrayPrototype] := Plain(ObjectPrototype);
+  R.Intrinsics[inDisposableStackPrototype] := Plain(ObjectPrototype);
+  R.Intrinsics[inAsyncDisposableStackPrototype] := Plain(ObjectPrototype);
+  R.Intrinsics[inIteratorHelperPrototype] := Plain(IteratorPrototype);
+  R.Intrinsics[inWrapForValidIteratorPrototype] := Plain(IteratorPrototype);
   { An embedder may give it members made on first use. }
   R.GlobalObject := NewLazyMembersObject(R, ObjectPrototype);
 
@@ -153,6 +158,7 @@ begin
   InstallConsole(R);
   InstallSymbol(R);
   InstallIterators(R);
+  InstallDisposal(R);
   InstallArray(R);
   InstallString(R);
   InstallNumber(R);

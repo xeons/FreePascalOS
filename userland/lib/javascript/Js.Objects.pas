@@ -147,7 +147,9 @@ type
     inUint16ArrayPrototype, inInt32ArrayPrototype, inUint32ArrayPrototype, inFloat16ArrayPrototype,
     inFloat32ArrayPrototype, inFloat64ArrayPrototype, inBigInt64ArrayPrototype, inBigUint64ArrayPrototype,
     inInt8Array, inUint8Array, inUint8ClampedArray, inInt16Array, inUint16Array, inInt32Array, inUint32Array,
-    inFloat16Array, inFloat32Array, inFloat64Array, inBigInt64Array, inBigUint64Array);
+    inFloat16Array, inFloat32Array, inFloat64Array, inBigInt64Array, inBigUint64Array,
+    inDisposableStackPrototype, inAsyncDisposableStackPrototype, inIteratorHelperPrototype,
+    inWrapForValidIteratorPrototype);
 
   TJsRealm = class;
   TJsObject = class;

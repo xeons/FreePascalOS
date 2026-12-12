@@ -54,13 +54,13 @@ type
   TJsWellKnownSymbol = (
     wsAsyncIterator, wsHasInstance, wsIsConcatSpreadable, wsIterator, wsMatch,
     wsMatchAll, wsReplace, wsSearch, wsSpecies, wsSplit, wsToPrimitive,
-    wsToStringTag, wsUnscopables);
+    wsToStringTag, wsUnscopables, wsDispose, wsAsyncDispose);
 
 const
   WellKnownSymbolNames: array[TJsWellKnownSymbol] of string = (
     'asyncIterator', 'hasInstance', 'isConcatSpreadable', 'iterator', 'match',
     'matchAll', 'replace', 'search', 'species', 'split', 'toPrimitive',
-    'toStringTag', 'unscopables');
+    'toStringTag', 'unscopables', 'dispose', 'asyncDispose');
 
 function NewSymbol(Heap: TJsHeap; Description: TJsString): TJsSymbol;
 function JsSymbolValue(Symbol: TJsSymbol): TJsValue; inline;

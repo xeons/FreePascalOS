@@ -640,11 +640,24 @@ begin
   end;
 end;
 
+function ProxyTarget(F: TJsObject; out Target: TJsObject): Boolean;
+begin
+  Result := F is TJsProxy;
+  if Result then
+    if TJsProxy(F).Handler = nil then
+      Target := nil
+    else
+      Target := TJsProxy(F).Target
+  else
+    Target := nil;
+end;
+
 procedure InstallReflect(R: TJsInterpreterRealm);
 var
   Reflect: TJsObject;
   Constructor_: TJsNativeFunction;
 begin
+  JsProxyTarget := @ProxyTarget;
   Reflect := R.NewPlainObject;
   DefineValue(R, R.GlobalObject, 'Reflect', JsObjectValue(Reflect));
   Reflect.DefineData(R, R.Runtime.SymbolValue(wsToStringTag), R.NewString('Reflect'), PropertyConfigurable);
