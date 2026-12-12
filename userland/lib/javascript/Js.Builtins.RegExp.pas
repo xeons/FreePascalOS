@@ -66,7 +66,8 @@ procedure InstallRegExp(R: TJsInterpreterRealm);
 implementation
 
 uses
-  Js.Builtins.AnnexB;
+  Js.Builtins.AnnexB,
+  Js.Builtins.RegExpEscape;
 
 const
   FlagHasIndices = 1;
@@ -625,56 +626,9 @@ begin
   Result := JsBoolean(Outcome <> JsNull);
 end;
 
-function EscapedSource(R: TJsRealm; Source: TJsString): string;
-var
-  Index: Integer;
-  Text: UnicodeString;
-  InClass: Boolean;
-  Output: UnicodeString;
+function EscapedSource(R: TJsRealm; Source: TJsString): TJsString;
 begin
-  Text := StringToUnicode(R.Heap, Source);
-  if Text = '' then
-    Exit('(?:)');
-  Output := '';
-  InClass := False;
-  Index := 1;
-  while Index <= Length(Text) do
-  begin
-    case Text[Index] of
-      '\':
-        begin
-          Output := Output + Text[Index];
-          if Index < Length(Text) then
-          begin
-            Inc(Index);
-            Output := Output + Text[Index];
-          end;
-        end;
-      '/':
-        if InClass then
-          Output := Output + '/'
-        else
-          Output := Output + '\/';
-      '[':
-        begin
-          InClass := True;
-          Output := Output + '[';
-        end;
-      ']':
-        begin
-          InClass := False;
-          Output := Output + ']';
-        end;
-      #10: Output := Output + '\n';
-      #13: Output := Output + '\r';
-      #$2028: Output := Output + ' ';
-      #$2029: Output := Output + ' ';
-    else
-      Output := Output + Text[Index];
-    end;
-    Inc(Index);
-  end;
-  Result := UTF8Encode(Output);
+  Result := NewStringFromUnicode(R.Heap, EscapedPatternSource(StringToUnicode(R.Heap, Source)));
 end;
 
 function RegExpPrototypeSource(R: TJsRealm; const This: TJsValue; Args: PJsValueArray; ArgCount: Integer;
@@ -684,7 +638,7 @@ begin
     Exit(R.NewString('(?:)'));
   if not IsRegExpObject(This) then
     Exit(R.ThrowTypeError('RegExp.prototype.source getter called on non-RegExp object'));
-  Result := R.NewString(EscapedSource(R, TJsRegExp(JsAsObject(This)).Source));
+  Result := JsStringValue(EscapedSource(R, TJsRegExp(JsAsObject(This)).Source));
 end;
 
 { The flag getters: Magic is the flag bit. }
@@ -741,7 +695,8 @@ begin
   FlagText := ToJsString(R, Flags);
   if FlagText = nil then
     Exit(JsException);
-  Result := R.NewString('/' + StringToUtf8(R.Heap, SourceText) + '/' + StringToUtf8(R.Heap, FlagText));
+  Result := JsStringValue(NewStringFromUnicode(R.Heap, '/' + StringToUnicode(R.Heap, SourceText) + '/' +
+    StringToUnicode(R.Heap, FlagText)));
 end;
 
 function RegExpPrototypeCompile(R: TJsRealm; const This: TJsValue; Args: PJsValueArray; ArgCount: Integer;
@@ -1369,7 +1324,8 @@ function InspectRegExp(R: TJsRealm; Target: TJsObject; out Text: string): Boolea
 begin
   Result := Target is TJsRegExp;
   if Result then
-    Text := '/' + EscapedSource(R, TJsRegExp(Target).Source) + '/' + FlagsText(TJsRegExp(Target).FlagBits);
+    Text := '/' + UTF8Encode(EscapedPatternSource(StringToUnicode(R.Heap, TJsRegExp(Target).Source))) + '/' +
+      FlagsText(TJsRegExp(Target).FlagBits);
 end;
 
 procedure InstallRegExp(R: TJsInterpreterRealm);
@@ -1388,6 +1344,7 @@ begin
   R.Intrinsics[inRegExp] := Constructor_;
   Constructor_.DefineAccessor(R, R.Runtime.SymbolValue(wsSpecies),
     JsObjectValue(NewNativeFunction(R, 'get [Symbol.species]', @RegExpSpecies, 0)), JsUndefined, PropertyConfigurable);
+  DefineMethod(R, Constructor_, 'escape', @RegExpEscape, 1);
   DefineMethod(R, Prototype, 'exec', @RegExpPrototypeExec, 1, $E8EC);
   DefineMethod(R, Prototype, 'test', @RegExpPrototypeTest, 1);
   DefineMethod(R, Prototype, 'toString', @RegExpPrototypeToString, 0);
