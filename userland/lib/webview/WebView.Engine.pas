@@ -328,9 +328,6 @@ type
     FHiddenSelectors: array of string;
     FOnElementPicked: TWebEngineViewPickedEvent;
     FEncodingOverride: string;
-    { When the user last clicked or typed (GetTickCount64): window.open
-      within a second of it is not a pop-up nobody asked for. }
-    FLastUserGesture: QWord;
     { Fullscreen and the pointer lock (WebView.Engine.ScreenModes.inc). }
     FOnFullscreenRequest: TWebEngineViewFullscreenEvent;
     FPointerLockWanted: Boolean;
@@ -440,9 +437,7 @@ type
     procedure SetAuthorStylesEnabled(Value: Boolean);
     procedure SetReducedMotion(Value: Boolean);
     procedure SetEncodingOverride(const Value: string);
-    procedure NoteUserGesture;
-    function HasUserGesture: Boolean;
-    function ScriptOpenWindow(const Url, Target, Features: string): Boolean;
+    function ScriptOpenWindow(const Url, Target, Features: string; UserActivated: Boolean): Boolean;
     function PopupBlockedByFilters(const Url: string): Boolean;
     procedure ApplyHiddenSelectors;
     function ScriptScreenMode(Kind: TScreenModeKind; Enter: Boolean): TScriptPermission;
@@ -773,8 +768,10 @@ type
     { An encoding label documents are decoded with ('': detect); setting
       another reloads the document. }
     property EncodingOverride: string read FEncodingOverride write SetEncodingOverride;
-    { window.open without a user gesture (a click or key in the last
-      second) is refused, and told to OnPopupBlocked with its URL. }
+    { window.open without the window's transient activation (a click or
+      key press in the page in the last five seconds, not used by another
+      pop-up yet) is refused while True, and its URL told to
+      OnPopupBlocked. }
     property PopupsBlocked: Boolean read FPopupsBlocked write FPopupsBlocked;
     property OnPopupBlocked: TWebEngineViewTextEvent read FOnPopupBlocked write FOnPopupBlocked;
     { The content blocker's element picker: while True the pointer picks

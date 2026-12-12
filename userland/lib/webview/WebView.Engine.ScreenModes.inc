@@ -45,10 +45,6 @@ begin
       FOnFullscreenRequest(Self, False);
       Exit(ScriptPermissionGranted);
     end;
-    if not HasUserGesture then
-      Exit(ScriptPermissionDenied);
-    { One gesture, one fullscreen. }
-    FLastUserGesture := 0;
     if FOnFullscreenRequest(Self, True) then
       Result := ScriptPermissionGranted
     else
@@ -61,8 +57,6 @@ begin
     RequestPointerLock(False);
     Exit(ScriptPermissionGranted);
   end;
-  if not HasUserGesture then
-    Exit(ScriptPermissionDenied);
   { Granted now; the window's answer comes as PointerLockChanged (a
     refusal ends the lock the page was told of). }
   FPointerLockWanted := True;

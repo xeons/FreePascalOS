@@ -84,7 +84,7 @@ type
   { window.print(): the host's print dialog. }
   TScriptPrintEvent = procedure of object;
   { window.open (Url absolute): True when the host opened something. }
-  TScriptOpenWindowEvent = function(const Url, Target, Features: string): Boolean of object;
+  TScriptOpenWindowEvent = function(const Url, Target, Features: string; UserActivated: Boolean): Boolean of object;
   TScriptConfirmEvent = function(const Message: string): Boolean of object;
   TScriptPromptEvent = function(const Message, Default: string; out Answer: string): Boolean of object;
   TScriptConsoleEvent = procedure(const Level, Text: string) of object;
@@ -142,9 +142,11 @@ type
     procedure HistoryChangeUrl(Context: TObject; const Url: string; ReplaceEntry: Boolean); override;
     procedure Alert(Context: TObject; const Message: string); override;
     procedure PrintRequested(Context: TObject); override;
-    function OpenWindow(Context: TObject; const Url, Target, Features: string): Boolean; override;
+    function OpenWindow(Context: TObject; const Url, Target, Features: string;
+      UserActivated: Boolean): Boolean; override;
     function RequestFullscreen(Context: TObject; Enter: Boolean): TScriptPermission; override;
     function RequestPointerLock(Context: TObject; Lock: Boolean): TScriptPermission; override;
+    function AudibleAutoplayAllowed(Context: TObject): Boolean; override;
     function Confirm(Context: TObject; const Message: string): Boolean; override;
     function Prompt(Context: TObject; const Message, Default: string; out Answer: string): Boolean; override;
     function ViewportWidth: Integer; override;
@@ -263,6 +265,7 @@ type
     FOnPrompt: TScriptPromptEvent;
     FOnConsoleMessage: TScriptConsoleEvent;
     FOnScreenMode: TScriptScreenModeEvent;
+    FAudibleAutoplayBlocked: Boolean;
     { The window that asked for each screen mode it has now. }
     FScreenModeContexts: array[TScreenModeKind] of TObject;
     function RequestScreenMode(Context: TObject; Kind: TScreenModeKind; Enter: Boolean): TScriptPermission;
@@ -301,6 +304,11 @@ type
     property OnConsoleMessage: TScriptConsoleEvent read FOnConsoleMessage write FOnConsoleMessage;
     { Fullscreen and pointer lock requests (nil: the host has neither). }
     property OnScreenMode: TScriptScreenModeEvent read FOnScreenMode write FOnScreenMode;
+    { Media with sound waits for the user's activation of its window
+      (muted media plays; play() is refused with NotAllowedError, and
+      the autoplay attribute does nothing, until a click or key press),
+      as Firefox's default "block audio" does. False: it plays at once. }
+    property AudibleAutoplayBlocked: Boolean read FAudibleAutoplayBlocked write FAudibleAutoplayBlocked;
     { The host left a screen mode by itself: the window that had it hears
       (fullscreenchange, pointerlockchange). }
     procedure ScreenModeEnded(Kind: TScreenModeKind);
@@ -599,9 +607,10 @@ begin
     FExecutor.FNavigable.ChangeUrlFromScript(Target, ReplaceEntry);
 end;
 
-function TPageScriptEnvironment.OpenWindow(Context: TObject; const Url, Target, Features: string): Boolean;
+function TPageScriptEnvironment.OpenWindow(Context: TObject; const Url, Target, Features: string;
+  UserActivated: Boolean): Boolean;
 begin
-  Result := Assigned(FExecutor.FOnOpenWindow) and FExecutor.FOnOpenWindow(Url, Target, Features);
+  Result := Assigned(FExecutor.FOnOpenWindow) and FExecutor.FOnOpenWindow(Url, Target, Features, UserActivated);
 end;
 
 function TPageScriptEnvironment.RequestFullscreen(Context: TObject; Enter: Boolean): TScriptPermission;
@@ -612,6 +621,11 @@ end;
 function TPageScriptEnvironment.RequestPointerLock(Context: TObject; Lock: Boolean): TScriptPermission;
 begin
   Result := FExecutor.RequestScreenMode(Context, ScreenModePointerLock, Lock);
+end;
+
+function TPageScriptEnvironment.AudibleAutoplayAllowed(Context: TObject): Boolean;
+begin
+  Result := not FExecutor.FAudibleAutoplayBlocked;
 end;
 
 function TPageScriptExecutor.RequestScreenMode(Context: TObject; Kind: TScreenModeKind;

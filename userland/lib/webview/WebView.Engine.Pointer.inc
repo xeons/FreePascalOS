@@ -456,7 +456,6 @@ begin
   inherited PointerDown(X, Y, Button);
   if PickerPointer(X, Y, Button = ButtonLeft) then
     Exit;
-  NoteUserGesture;
   SetFocus;
   if (Button = ButtonLeft) and (FPainter <> nil) and InnerBarPress(X, Y) then
     Exit;
@@ -676,7 +675,6 @@ begin
     inherited PointerUp(X, Y, Button);
     Exit;
   end;
-  NoteUserGesture;
   inherited PointerUp(X, Y, Button);
   FLastPointerX := X;
   FLastPointerY := Y;

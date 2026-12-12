@@ -172,7 +172,6 @@ begin
     Exit;
   Control.Retain;
   try
-    NoteUserGesture;
     ChooseControlFiles(Control, Files);
   finally
     Control.Release;

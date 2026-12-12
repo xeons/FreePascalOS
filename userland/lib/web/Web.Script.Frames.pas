@@ -72,10 +72,12 @@ type
     procedure HistoryChangeUrl(Context: TObject; const Url: string; ReplaceEntry: Boolean); override;
     procedure Alert(Context: TObject; const Message: string); override;
     procedure PrintRequested(Context: TObject); override;
-    function OpenWindow(Context: TObject; const Url, Target, Features: string): Boolean; override;
+    function OpenWindow(Context: TObject; const Url, Target, Features: string;
+      UserActivated: Boolean): Boolean; override;
     { The frame's own window asks (it hears when the mode ends). }
     function RequestFullscreen(Context: TObject; Enter: Boolean): TScriptPermission; override;
     function RequestPointerLock(Context: TObject; Lock: Boolean): TScriptPermission; override;
+    function AudibleAutoplayAllowed(Context: TObject): Boolean; override;
     function Confirm(Context: TObject; const Message: string): Boolean; override;
     function Prompt(Context: TObject; const Message, Default: string; out Answer: string): Boolean; override;
     function ViewportWidth: Integer; override;
@@ -217,9 +219,15 @@ begin
   Result := FParent.RequestPointerLock(Context, Lock);
 end;
 
-function TFrameEnvironment.OpenWindow(Context: TObject; const Url, Target, Features: string): Boolean;
+function TFrameEnvironment.AudibleAutoplayAllowed(Context: TObject): Boolean;
 begin
-  Result := FParent.OpenWindow(FParentContext, Url, Target, Features);
+  Result := FParent.AudibleAutoplayAllowed(Context);
+end;
+
+function TFrameEnvironment.OpenWindow(Context: TObject; const Url, Target, Features: string;
+  UserActivated: Boolean): Boolean;
+begin
+  Result := FParent.OpenWindow(FParentContext, Url, Target, Features, UserActivated);
 end;
 
 procedure TFrameEnvironment.Alert(Context: TObject; const Message: string);

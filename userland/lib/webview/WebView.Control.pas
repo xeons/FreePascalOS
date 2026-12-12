@@ -535,8 +535,10 @@ type
     { An encoding label ('': detect); setting another reloads the
       document decoded with it. SupportedEncodings lists the choices. }
     property EncodingOverride: string read FEncodingOverride write SetEncodingOverride;
-    { window.open without a user gesture (a click or key in the last
-      second) is refused while True, and its URL told to OnPopupBlocked. }
+    { window.open without the window's transient activation (a click or
+      key press in the page in the last five seconds, not used by another
+      pop-up yet) is refused while True, and its URL told to
+      OnPopupBlocked. }
     property PopupsBlocked: Boolean read FPopupsBlocked write SetPopupsBlocked;
     property OnPopupBlocked: TWebViewTextEvent read FOnPopupBlocked write FOnPopupBlocked;
     { What the content blocker did on the page (ContentBlocking.Events'

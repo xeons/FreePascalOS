@@ -64,7 +64,8 @@ uses
   Web.Bindings.UrlResolution,
   Web.Bindings.CrossOrigin,
   Web.Origins,
-  Web.Script.Timers;
+  Web.Script.Timers,
+  Web.Script.UserActivation;
 
 type
   { Location, History and Navigator keep no state of their own here. }
@@ -228,7 +229,8 @@ end;
 
 { window.open: _self navigates this window (and gives it back); any
   other target is the host's (a new tab, a named frame or tab), which
-  may refuse a pop-up; null then, and when the window is another
+  may refuse a pop-up without the window's transient activation (a new
+  window uses it up); null then, and when the window is another
   process's anyway. }
 function Window_open(var Call: TBindingCall): TJsValue;
 var
@@ -255,7 +257,8 @@ begin
     Chosen.Environment.Navigate(Chosen, Resolved, False);
     Exit(JsObjectValue(Chosen.Engine.GlobalObject));
   end;
-  Context(Call).Environment.OpenWindow(Context(Call), Resolved, Target, Call.Text(2));
+  Context(Call).Environment.OpenWindow(Context(Call), Resolved, Target, Call.Text(2),
+    ConsumeTransientActivation(Context(Call)));
   Result := JsNull;
 end;
 

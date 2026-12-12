@@ -66,6 +66,7 @@ type
     Buttons: Word;
     { Pointer Lock: the motion since the last mousemove (CSS px). }
     MovementX, MovementY: Double;
+    function TriggersUserActivation: Boolean; override;
   end;
 
   { Pointer Events 3: a mouse event with the pointer's identity and
@@ -80,6 +81,7 @@ type
     AltitudeAngle, AzimuthAngle: Double;
     PointerType: string;
     IsPrimary: Boolean;
+    function TriggersUserActivation: Boolean; override;
   end;
 
   { UI Events: the wheel's motion along each axis, in DeltaMode units. }
@@ -98,6 +100,7 @@ type
     IsComposing: Boolean;
     CharCode: LongWord;
     KeyCode: LongWord;
+    function TriggersUserActivation: Boolean; override;
   end;
 
   TFocusEvent = class(TUiEvent);
@@ -135,6 +138,30 @@ type
   end;
 
 implementation
+
+{ HTML "activation triggering input event": mousedown; pointerdown of a
+  mouse and pointerup of other pointers (a pen or a finger activates
+  when it is lifted); keydown except Escape (the user's way out, not a
+  request). }
+function TMouseEvent.TriggersUserActivation: Boolean;
+begin
+  Result := TypeName = 'mousedown';
+end;
+
+function TPointerEvent.TriggersUserActivation: Boolean;
+begin
+  if TypeName = 'pointerdown' then
+    Result := PointerType = 'mouse'
+  else if TypeName = 'pointerup' then
+    Result := PointerType <> 'mouse'
+  else
+    Result := inherited TriggersUserActivation;
+end;
+
+function TKeyboardEvent.TriggersUserActivation: Boolean;
+begin
+  Result := (TypeName = 'keydown') and (Key <> 'Escape');
+end;
 
 function TUiEvent.ModifierState(const KeyName: string): Boolean;
 begin

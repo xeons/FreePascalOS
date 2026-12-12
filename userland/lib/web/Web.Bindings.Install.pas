@@ -66,6 +66,7 @@ uses
   Web.Bindings.Tables,
   Web.Bindings.Dispatch,
   Web.Bindings.Exotic,
+  Web.Bindings.CssProperties,
   Web.Bindings.WindowNames;
 
 function NewFunction(Context: TBindingContext; const Name: string; Callback: TJsNativeCallback; Length: Integer;
@@ -389,6 +390,9 @@ begin
     TJsLazyMembersObject(Global).AddMemberTable(InterfaceMemberTables[InterfaceId])
   else
     TJsLazyMembersObject(Prototype).AddMemberTable(InterfaceMemberTables[InterfaceId]);
+  { CSSOM: the CSS properties are attributes of CSSStyleProperties. }
+  if InterfaceId = InterfaceCSSStyleProperties then
+    AddCssPropertyMembers(Context, Prototype);
   InstallIterable(Context, Info, InterfaceId, Prototype);
   if Info^.Alias <> nil then
     Global.DefineData(R, R.Intern(string(Info^.Alias)), JsObjectValue(Binding.HostClass.Constructor_),

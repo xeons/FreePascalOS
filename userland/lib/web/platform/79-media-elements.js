@@ -449,8 +449,18 @@
     }
   }
 
+  // HTML "allowed to play" under the user agent's autoplay policy: muted
+  // or silent media always; media with sound when the environment
+  // allows it at once, else once the user activated the window or the
+  // page above it (sticky activation).
+  function allowedToPlay(element, data) {
+    if (effectiveMuted(element, data) || data.volume === 0) return true;
+    if (natives.audibleAutoplayAllowed()) return true;
+    return internal.hasStickyActivation();
+  }
+
   function autoplayAllowed(element, data) {
-    return true;
+    return allowedToPlay(element, data);
   }
 
   function notifyAboutPlaying(element, data) {
@@ -744,6 +754,9 @@
       const data = state(this);
       if (data.error !== null && data.error.code === MEDIA_ERR_SRC_NOT_SUPPORTED)
         return Promise.reject(notSupported());
+      if (!allowedToPlay(this, data))
+        return Promise.reject(internal.domException("play() with sound needs the user to interact with the " +
+          "page first.", "NotAllowedError"));
       const element = this;
       return new Promise(function (resolve, reject) {
         data.pendingPlays.push({ resolve: resolve, reject: reject });

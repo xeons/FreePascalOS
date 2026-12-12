@@ -48,6 +48,11 @@ function PropertyName(Id: TCssPropertyId): string;
 { The property a (case-insensitive) name stands for; cpCustom for
   "--name", cpInvalid for unknown names. }
 function PropertyByName(const Name: string): TCssPropertyId;
+{ The supported property names (CSSOM's "supported CSS properties"):
+  every property's name, then the legacy and vendor-prefixed aliases,
+  all lower case; not custom properties. }
+function SupportedPropertyNameCount: Integer;
+function SupportedPropertyName(Index: Integer): string;
 function PropertyInfo(Id: TCssPropertyId): TCssPropertyInfo;
 function PropertyGroup(Id: TCssPropertyId): TCssPropertyGroup;
 function IsInheritedProperty(Id: TCssPropertyId): Boolean;
@@ -219,6 +224,22 @@ const
     (Alias: 'grid-gap'; Target: 'gap'),
     (Alias: 'grid-row-gap'; Target: 'row-gap'),
     (Alias: 'word-wrap'; Target: 'overflow-wrap'));
+
+function SupportedPropertyNameCount: Integer;
+begin
+  Result := Ord(cpCustom) - Ord(cpInvalid) - 1 + Length(PropertyAliases);
+end;
+
+function SupportedPropertyName(Index: Integer): string;
+var
+  PropertyCount: Integer;
+begin
+  PropertyCount := Ord(cpCustom) - Ord(cpInvalid) - 1;
+  if Index < PropertyCount then
+    Result := Names[TCssPropertyId(Ord(cpInvalid) + 1 + Index)]
+  else
+    Result := PropertyAliases[Index - PropertyCount].Alias;
+end;
 
 function Alias(const Lower: string): TCssPropertyId;
 var

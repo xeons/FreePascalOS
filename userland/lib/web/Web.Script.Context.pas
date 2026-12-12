@@ -180,6 +180,7 @@ uses
   Web.Bindings.UrlResolution,
   Web.Script.Timers,
   Web.Script.Natives,
+  Web.Script.UserActivation,
   Web.Script.Frames,
   Js.Operations,
   Web.Canvas.Elements;
@@ -203,9 +204,18 @@ type
     procedure SelectionChanged(Document: TDocument); override;
     procedure SlotChangeSignaled(Slot: TElement); override;
     procedure ScreenModeElementRemoved(Element: TElement; Fullscreen: Boolean); override;
+    procedure UserActivationTriggered(Document: TDocument); override;
   end;
 
 { TScriptDocumentObserver }
+
+{ A trusted key or button press in the window's document activates the
+  window (and the frames around it) before its listeners run. }
+procedure TScriptDocumentObserver.UserActivationTriggered(Document: TDocument);
+begin
+  if (Document = FContext.Document) and not FContext.Closed and not FContext.IsolatedWorld then
+    NotifyUserActivation(FContext);
+end;
 
 { A fullscreen or pointer lock element taken out of the document: the
   mode ends (platform/78-screen-modes.js asks the host and fires the

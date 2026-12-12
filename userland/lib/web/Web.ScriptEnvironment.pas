@@ -254,16 +254,23 @@ type
     procedure PrintRequested(Context: TObject); virtual;
     { window.open of Url (absolute) for Target (a name, _blank, _top,
       _parent) with Features: True when the host opened or navigated
-      something (a host may refuse a pop-up nobody asked for). }
-    function OpenWindow(Context: TObject; const Url, Target, Features: string): Boolean; virtual;
+      something. UserActivated: the window had transient activation
+      (the open used it up); a host blocking pop-ups refuses one
+      without. }
+    function OpenWindow(Context: TObject; const Url, Target, Features: string;
+      UserActivated: Boolean): Boolean; virtual;
     { The Fullscreen API's and the Pointer Lock API's requests to the
       host: Enter True to go fullscreen (or lock the pointer), False to
-      leave (the answer then does not matter). The host refuses without
-      a user gesture; by default neither exists. When the host leaves a
+      leave (the answer then does not matter). The script asks only with
+      the window's transient activation; by default neither exists. When the host leaves a
       mode by itself (Escape, the window losing focus) the embedder calls
       the platform callback onFullscreenEnded or onPointerLockEnded. }
     function RequestFullscreen(Context: TObject; Enter: Boolean): TScriptPermission; virtual;
     function RequestPointerLock(Context: TObject; Lock: Boolean): TScriptPermission; virtual;
+    { The autoplay policy (HTML "allowed to play"): whether media with
+      sound may play in Context's window before the user activated it
+      (muted media always may). By default it may. }
+    function AudibleAutoplayAllowed(Context: TObject): Boolean; virtual;
 
     { The viewport, in CSS pixels, and the device pixel ratio. }
     function ViewportWidth: Integer; virtual;
@@ -457,7 +464,8 @@ procedure TScriptEnvironment.Alert(Context: TObject; const Message: string);
 begin
 end;
 
-function TScriptEnvironment.OpenWindow(Context: TObject; const Url, Target, Features: string): Boolean;
+function TScriptEnvironment.OpenWindow(Context: TObject; const Url, Target, Features: string;
+  UserActivated: Boolean): Boolean;
 begin
   Result := False;
 end;
@@ -470,6 +478,11 @@ end;
 function TScriptEnvironment.RequestPointerLock(Context: TObject; Lock: Boolean): TScriptPermission;
 begin
   Result := ScriptPermissionUnsupported;
+end;
+
+function TScriptEnvironment.AudibleAutoplayAllowed(Context: TObject): Boolean;
+begin
+  Result := True;
 end;
 
 function TScriptEnvironment.Confirm(Context: TObject; const Message: string): Boolean;

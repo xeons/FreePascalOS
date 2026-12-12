@@ -85,6 +85,7 @@ uses
   Web.Bindings.CrossOrigin,
   Web.Bindings.CustomElementRegistry,
   Web.Bindings.CustomElements,
+  Web.Script.UserActivation,
   Web.ScriptEnvironment;
 
 type
@@ -1649,7 +1650,8 @@ begin
   if (Target <> nil) and (Method = 'post') then
     Target.Environment.NavigateWithBody(Target, SerializeUrl(Action), Body.Bytes, Body.ContentType)
   else if Target = nil then
-    Context(Call).Environment.OpenWindow(Context(Call), SerializeUrl(Action), TargetName, '')
+    Context(Call).Environment.OpenWindow(Context(Call), SerializeUrl(Action), TargetName, '',
+      ConsumeTransientActivation(Context(Call)))
   else
     Target.Environment.Navigate(Target, SerializeUrl(Action), False);
 end;

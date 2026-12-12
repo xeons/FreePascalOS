@@ -107,6 +107,9 @@ type
     Scripts: TStringList;
     Navigations: TStringList;
     ScreenModeAnswer: TScriptPermission;
+    { The autoplay policy (autoplayPolicy()): media with sound may play
+      before the user activated the window. }
+    AudibleAutoplay: Boolean;
     { Files served for https://example.test/<path> ('': none). }
     FileRoot: string;
     constructor Create;
@@ -120,6 +123,7 @@ type
     procedure HistoryChangeUrl(Context: TObject; const Url: string; ReplaceEntry: Boolean); override;
     function RequestFullscreen(Context: TObject; Enter: Boolean): TScriptPermission; override;
     function RequestPointerLock(Context: TObject; Lock: Boolean): TScriptPermission; override;
+    function AudibleAutoplayAllowed(Context: TObject): Boolean; override;
     function ViewportWidth: Integer; override;
     function ViewportHeight: Integer; override;
     function StorageArea(Context: TObject; Session: Boolean): TWebStorageArea; override;
@@ -162,7 +166,11 @@ implementation
 
 uses
   TestChecks,
+  Web.Dom.Events,
+  Web.Bindings.Types,
+  Web.Bindings.Context,
   Web.Bindings.Strings,
+  Web.UserActivation,
   Web.Script.Natives;
 
 function ReadTextFile(const Path: string): string;
@@ -192,6 +200,7 @@ begin
   FIndexedDb := TIndexedDbService.Create('');
   FStorageClient := TTestStorageClient.Create;
   FStorageClient.Environment := Self;
+  AudibleAutoplay := True;
 end;
 
 destructor TTestEnvironment.Destroy;
@@ -503,6 +512,60 @@ begin
   Result := ScreenModeAnswer;
 end;
 
+function TTestEnvironment.AudibleAutoplayAllowed(Context: TObject): Boolean;
+begin
+  Result := AudibleAutoplay;
+end;
+
+{ userEvent(target, event): Event dispatched at Target as the user's
+  input would be (trusted: a keydown or mousedown activates the window).
+  Either may be another realm's (a frame's); returns dispatchEvent's
+  answer, undefined when they are not wrappers. }
+function NativeUserEvent(R: TJsRealm; const This: TJsValue; Args: PJsValueArray; ArgCount: Integer;
+  Callee: TJsNativeFunction; const NewTarget: TJsValue): TJsValue;
+var
+  TargetWrapper, EventWrapper: TBindingWrapper;
+  Target: TEventTarget;
+  Event: TEvent;
+begin
+  Result := JsUndefined;
+  if ArgCount < 2 then
+    Exit;
+  TargetWrapper := CurrentBed.Context.WrapperOf(Args^[0]);
+  EventWrapper := CurrentBed.Context.WrapperOf(Args^[1]);
+  if (TargetWrapper = nil) or (EventWrapper = nil) then
+    Exit;
+  Target := TEventTarget(TargetWrapper.Binding.Context.Unwrap(Args^[0], InterfaceEventTarget));
+  Event := TEvent(EventWrapper.Binding.Context.Unwrap(Args^[1], InterfaceEvent));
+  if (Target = nil) or (Event = nil) then
+    Exit;
+  Event.Retain;
+  try
+    Event.IsTrusted := True;
+    Result := JsBoolean(Target.DispatchEvent(Event));
+  finally
+    Event.Release;
+  end;
+end;
+
+{ transientActivationDuration(milliseconds): how long an activation
+  stays transient (5000 by default). }
+function NativeTransientActivationDuration(R: TJsRealm; const This: TJsValue; Args: PJsValueArray;
+  ArgCount: Integer; Callee: TJsNativeFunction; const NewTarget: TJsValue): TJsValue;
+begin
+  TransientActivationMilliseconds := StrToInt64Def(TextArgument(R, Args, ArgCount, 0), 5000);
+  Result := JsUndefined;
+end;
+
+{ autoplayPolicy(allowed): whether media with sound may play before the
+  user activated the window. }
+function NativeAutoplayPolicy(R: TJsRealm; const This: TJsValue; Args: PJsValueArray; ArgCount: Integer;
+  Callee: TJsNativeFunction; const NewTarget: TJsValue): TJsValue;
+begin
+  CurrentBed.Environment.AudibleAutoplay := (ArgCount > 0) and (Args^[0] = JsTrue);
+  Result := JsUndefined;
+end;
+
 function NativeScreenModeAnswer(R: TJsRealm; const This: TJsValue; Args: PJsValueArray; ArgCount: Integer;
   Callee: TJsNativeFunction; const NewTarget: TJsValue): TJsValue;
 var
@@ -582,6 +645,9 @@ begin
   Engine.DefineFunction(Global, 'screenModeAnswer', @NativeScreenModeAnswer, 1);
   Engine.DefineFunction(Global, 'endScreenMode', @NativeEndScreenMode, 1);
   Engine.DefineFunction(Global, 'lastNavigation', @NativeLastNavigation, 0);
+  Engine.DefineFunction(Global, 'userEvent', @NativeUserEvent, 2);
+  Engine.DefineFunction(Global, 'transientActivationDuration', @NativeTransientActivationDuration, 1);
+  Engine.DefineFunction(Global, 'autoplayPolicy', @NativeAutoplayPolicy, 1);
   if Html = '' then
     Context.ParseDocument(DefaultHtml)
   else

@@ -110,6 +110,7 @@ uses
   Web.Bindings.Types,
   Web.Bindings.Strings,
   Web.Bindings.Listeners,
+  Web.UserActivation,
   Web.ScriptEnvironment;
 
 const
@@ -286,6 +287,9 @@ type
       script (Web.Bindings.CrossOrigin), alive while it is open. }
     CrossOriginTargets: array of TBindingContext;
     CrossOriginViews: array of TJsValue;
+    { The window's user activation (Web.Script.UserActivation; an
+      isolated world's is its page's). }
+    UserActivation: TUserActivationState;
     { How many index properties (window[0] ...) the global object has
       for its frames. }
     FrameIndexCount: Integer;
@@ -849,6 +853,7 @@ begin
     FWindow := TWindowTarget.Create;
   FDocument.DefaultView := FWindow;
   FWindowHandlers := JsUndefined;
+  ResetUserActivation(UserActivation);
   SetTimeOrigin(GetTickCount64);
   for Singleton_ := Low(TWindowSingleton) to High(TWindowSingleton) do
     FSingletons[Singleton_] := JsUndefined;

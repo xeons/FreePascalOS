@@ -284,7 +284,8 @@
   });
 
   // getComputedStyle: a read-only CSSStyleProperties of the computed
-  // values (a proxy that answers by property name, camel-cased or not).
+  // values (a proxy that answers the CSS property attributes of
+  // CSSStyleProperties.prototype, camel-cased or not, by their values).
   let names = null;
   function propertyNames() {
     if (names === null) names = natives.computedNames();
@@ -297,6 +298,13 @@
     return result;
   }
   const CSSStylePropertiesPrototype = global.CSSStyleProperties.prototype;
+  const hasOwn = Object.prototype.hasOwnProperty;
+  const declarationMembers = ["cssText", "length", "item", "getPropertyValue", "getPropertyPriority",
+    "setProperty", "removeProperty", "parentRule", "cssFloat", "constructor"];
+  // Whether Key is one of the CSS property attributes.
+  function isPropertyAttribute(key) {
+    return hasOwn.call(CSSStylePropertiesPrototype, key) && declarationMembers.indexOf(key) < 0;
+  }
   const readOnly = function () {
     throw internal.domException("Failed to execute 'setProperty' on 'CSSStyleDeclaration': These styles are " +
       "computed, and therefore the property is read-only.", "NoModificationAllowedError");
@@ -330,11 +338,14 @@
         if (key === "parentRule") return null;
         if (key === "cssFloat") return value("float");
         if (/^\d+$/.test(key)) return members.item(Number(key));
-        if (key in object) return Reflect.get(object, key);
-        return value(dashed(key));
+        if (isPropertyAttribute(key)) return value(dashed(key));
+        return Reflect.get(object, key);
       },
       set: function () { readOnly(); },
-      has: function (object, key) { return typeof key === "string" ? true : Reflect.has(object, key); }
+      has: function (object, key) {
+        if (typeof key === "string" && /^\d+$/.test(key)) return Number(key) < propertyNames().length;
+        return Reflect.has(object, key);
+      }
     });
   });
 })

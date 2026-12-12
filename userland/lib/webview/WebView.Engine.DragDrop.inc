@@ -270,7 +270,6 @@ begin
   Target := DropTargetAt(X, Y);
   if Target = nil then
     Exit;
-  NoteUserGesture;
   Scale := DeviceScale;
   Target.Retain;
   try

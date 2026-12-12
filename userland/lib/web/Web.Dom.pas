@@ -215,6 +215,10 @@ type
     { The fullscreen element or the pointer lock element left the
       document (it is no longer either): script exits the mode. }
     procedure ScreenModeElementRemoved(Element: TElement; Fullscreen: Boolean); virtual;
+    { A trusted activation triggering input event (a key or button
+      press) is about to be dispatched in Document: the user activated
+      its window (HTML "user activation"). }
+    procedure UserActivationTriggered(Document: TDocument); virtual;
   end;
 
   { What the DOM asks of the custom element machinery (the script
@@ -280,6 +284,7 @@ type
     procedure SetTextContent(const Value: string); virtual;
     function GetListenerList(CreateIfMissing: Boolean): TEventListenerList; override;
     function GetTheParent(Event: TEvent): TEventTarget; override;
+    procedure UserActivationTriggered; override;
     { A copy of this node alone (the "clone a node" steps). }
     function CloneSelf(Document: TDocument): TNode; virtual; abstract;
     function IsEqualSelf(Other: TNode): Boolean; virtual;
@@ -801,6 +806,8 @@ type
   public
     { Tells the observers the selection changed. }
     procedure NotifySelectionChanged;
+    { Tells the observers the user activated the document's window. }
+    procedure NotifyUserActivation;
     { The document's selection (made when first asked for). }
     property Selection: TDocumentSelection read GetSelection;
     { The document's style sheet objects (Web.Style.DocumentSheets makes
@@ -1270,6 +1277,7 @@ uses
 {$I Web.Dom.Collections.inc}
 {$I Web.Dom.Ranges.inc}
 {$I Web.Dom.Selection.inc}
+{$I Web.Dom.UserActivation.inc}
 {$I Web.Dom.Shadow.inc}
 {$I Web.Dom.Slots.inc}
 {$I Web.Dom.CustomElements.inc}

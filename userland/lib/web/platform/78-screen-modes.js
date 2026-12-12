@@ -4,7 +4,11 @@
 // exitPointerLock, pointerLockElement, pointerlockchange and
 // pointerlockerror; movementX and movementY are MouseEvent's). The host
 // (the browser window, through the script environment) is asked for the
-// mode and refuses without a user gesture; the document's fullscreen
+// mode once the window's transient activation allows it (a request
+// without one is refused; fullscreen uses the activation up, the
+// pointer lock keeps it, as the specifications say; a pointer lock
+// released by exitPointerLock may be taken again without one); the
+// document's fullscreen
 // element (:fullscreen) and pointer lock element are the DOM's. The
 // change events fire at the next animation frame, as the specifications
 // say for fullscreen. An element in a frame needs allowfullscreen on
@@ -72,10 +76,15 @@
       let refused = !element.isConnected || document !== global.document || !isFullscreenable(element) ||
         !fullscreenEnabled(document);
       let permission = "unsupported";
+      if (!refused && !internal.hasTransientActivation()) {
+        permission = "denied";
+        refused = true;
+      }
       if (!refused && element !== fullscreenElement) {
         permission = natives.fullscreenRequest(true);
         refused = permission !== "granted";
       }
+      if (!refused) internal.consumeUserActivation();
       if (refused) {
         atNextFrame(function () {
           fire(element.isConnected ? element : document, "fullscreenerror");
@@ -147,6 +156,9 @@
   // ---- Pointer Lock ----
 
   let pointerLockElement = null;
+  // Pointer Lock 2: a lock the page released itself (exitPointerLock)
+  // may be taken again without an engagement gesture.
+  let releasedByPage = false;
 
   internal.define(Element.prototype, "requestPointerLock", function requestPointerLock(options) {
     const element = this;
@@ -160,7 +172,12 @@
         return;
       }
       let permission = "granted";
-      if (element !== pointerLockElement && pointerLockElement === null) permission = natives.pointerLockRequest(true);
+      if (element !== pointerLockElement && pointerLockElement === null) {
+        if (!internal.hasTransientActivation() && !releasedByPage)
+          permission = "denied";
+        else
+          permission = natives.pointerLockRequest(true);
+      }
       if (permission !== "granted") {
         internal.queueTask(function () {
           fire(document, "pointerlockerror");
@@ -189,6 +206,7 @@
   internal.define(Document.prototype, "exitPointerLock", function exitPointerLock() {
     if (pointerLockElement === null || this !== global.document) return;
     unlock(true);
+    releasedByPage = true;
     const document = this;
     internal.queueTask(function () { fire(document, "pointerlockchange"); });
   });

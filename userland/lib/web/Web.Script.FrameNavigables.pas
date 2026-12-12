@@ -76,7 +76,8 @@ type
     procedure HistoryChangeUrl(Context: TObject; const Url: string; ReplaceEntry: Boolean); override;
     procedure Alert(Context: TObject; const Message: string); override;
     procedure PrintRequested(Context: TObject); override;
-    function OpenWindow(Context: TObject; const Url, Target, Features: string): Boolean; override;
+    function OpenWindow(Context: TObject; const Url, Target, Features: string;
+      UserActivated: Boolean): Boolean; override;
     function RequestPointerLock(Context: TObject; Lock: Boolean): TScriptPermission; override;
     function Confirm(Context: TObject; const Message: string): Boolean; override;
     function Prompt(Context: TObject; const Message, Default: string; out Answer: string): Boolean; override;
@@ -198,10 +199,11 @@ begin
 end;
 
 { A sandboxed frame opens windows only with allow-popups. }
-function TNavigableFrameEnvironment.OpenWindow(Context: TObject; const Url, Target, Features: string): Boolean;
+function TNavigableFrameEnvironment.OpenWindow(Context: TObject; const Url, Target, Features: string;
+  UserActivated: Boolean): Boolean;
 begin
   Result := (FNavigable <> nil) and (not FNavigable.Sandboxed or (AllowPopups in FNavigable.Allowances)) and
-    inherited OpenWindow(Context, Url, Target, Features);
+    inherited OpenWindow(Context, Url, Target, Features, UserActivated);
 end;
 
 { A sandboxed frame locks the pointer only with allow-pointer-lock. }

@@ -176,6 +176,10 @@ type
     { The invocation target of the path's first struct while the event
       is dispatched (a shadow root's "get the parent"), else nil. }
     function FirstPathTarget: TEventTarget;
+    { HTML "activation triggering input event": whether this event, when
+      the user agent fires it (trusted), activates the window. Of the
+      base class: touchend; the UI event classes add theirs. }
+    function TriggersUserActivation: Boolean; virtual;
     property EventType: TAtom read FEventType;
     property TypeName: string read GetEventTypeName;
     property Target: TEventTarget read FTarget;
@@ -204,6 +208,11 @@ type
     function GetTheParent(Event: TEvent): TEventTarget; virtual;
     { An exception a listener raised (the bindings report it). }
     procedure ReportListenerException(Error: Exception); virtual;
+    { A trusted activation triggering input event is about to be
+      dispatched at this target (HTML "user activation": the window is
+      activated before the event's listeners run). Nodes tell their
+      document's observers. }
+    procedure UserActivationTriggered; virtual;
   public
     { What dispatch needs to know of nodes (Web.Dom overrides these):
       whether the target is a node; its root; if it is a shadow root,
@@ -492,6 +501,11 @@ begin
   FEventType := Atomize(TypeName);
   FBubbles := CanBubble;
   FCancelable := IsCancelable;
+end;
+
+function TEvent.TriggersUserActivation: Boolean;
+begin
+  Result := TypeName = 'touchend';
 end;
 
 function TEvent.FirstPathTarget: TEventTarget;
@@ -844,6 +858,10 @@ begin
   end;
 end;
 
+procedure TEventTarget.UserActivationTriggered;
+begin
+end;
+
 function TEventTarget.DispatchEvent(Event: TEvent): Boolean;
 var
   OriginalRelatedTarget, FinalTarget, FinalRelatedTarget: TEventTarget;
@@ -852,6 +870,8 @@ var
 begin
   if Event.FDispatching or not Event.FInitialized then
     RaiseDomError(InvalidStateError, 'the event is being dispatched or was not initialized');
+  if Event.FIsTrusted and Event.TriggersUserActivation then
+    UserActivationTriggered;
   Event.FDispatching := True;
   Event.FPath := nil;
   Event.FPathCount := 0;

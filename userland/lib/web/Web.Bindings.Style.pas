@@ -28,11 +28,11 @@
   blocks. The block is parsed again when the attribute's text changed;
   every change serializes the block back into the attribute.
 
-  The CSS properties are reached by name on the wrapper (camel-cased
-  "backgroundColor", "cssFloat", "webkitTransform", or as written,
-  "background-color"): TStyleDeclarationWrapper answers [[Get]], [[Set]]
-  and [[HasProperty]] for them instead of a prototype accessor pair per
-  property and spelling (some 1800 functions per context).
+  The CSS properties are attributes of CSSStyleProperties.prototype
+  (camel-cased "backgroundColor", "WebkitTransform" and "webkitTransform",
+  dashed "background-color"), made when first looked up
+  (Web.Bindings.CssProperties); they read and write through
+  StyleDeclarationValue and SetStyleDeclarationValue.
 
   getComputedStyle answers with the inline declarations, read only,
   until the style system (Web.Style*) can compute styles.
@@ -65,6 +65,14 @@ type
   wraps (CSSStyleRule.style): the rule's own block, changed in place;
   Changed is called after each change. }
 function RuleStyleObject(Context: TBindingContext; RuleWrapper: TBindingWrapper; Changed: TRuleStyleChanged): TJsValue;
+
+{ Whether Native (a wrapper's native object) is a CSSStyleProperties'
+  declaration block. }
+function IsStyleDeclaration(Native: TObject): Boolean;
+{ getPropertyValue(PropertyName) of the declaration Native. }
+function StyleDeclarationValue(Native: TObject; const PropertyName: string): string;
+{ setProperty(PropertyName, Value) of the declaration Native. }
+procedure SetStyleDeclarationValue(Native: TObject; const PropertyName, Value: string);
 
 implementation
 
@@ -136,15 +144,6 @@ type
     constructor Create(RuleWrapper: TBindingWrapper; Changed: TRuleStyleChanged);
     destructor Destroy; override;
     function Block: TCssDeclarationBlock; override;
-  end;
-
-  TStyleDeclarationWrapper = class(TIndexedWrapper)
-  private
-    function StyleProperty(R: TJsRealm; Key: TJsValue; out Name: string): Boolean;
-  public
-    function Get(R: TJsRealm; Key, Receiver: TJsValue): TJsValue; override;
-    function SetValue(R: TJsRealm; Key, Value, Receiver: TJsValue): Integer; override;
-    function HasProperty(R: TJsRealm; Key: TJsValue): Integer; override;
   end;
 
 { TInlineStyle }
@@ -379,118 +378,36 @@ begin
   ReplaceBlock(BlockWithout(Block, Name));
 end;
 
-{ Property names from script: "backgroundColor" is background-color,
-  "webkitTransform" and "WebkitTransform" are -webkit-transform. }
-function DashedName(const Name: string): string;
-var
-  Index: Integer;
+function IsStyleDeclaration(Native: TObject): Boolean;
 begin
-  Result := '';
-  for Index := 1 to Length(Name) do
-    if Name[Index] in ['A'..'Z'] then
-      Result := Result + '-' + Chr(Ord(Name[Index]) + 32)
-    else
-      Result := Result + Name[Index];
-  if Copy(Result, 1, 7) = 'webkit-' then
-    Result := '-' + Result;
+  Result := Native is TStyleDeclarationData;
 end;
 
-function CssPropertyName(const Name: string): string;
+function StyleDeclarationValue(Native: TObject; const PropertyName: string): string;
 begin
-  Result := '';
-  if (Name = '') or (Name[1] = '-') and (Copy(Name, 1, 2) = '--') then
-    Exit;
-  if Name = 'cssFloat' then
-    Exit('float');
-  if Pos('-', Name) > 0 then
-  begin
-    if (PropertyByName(Name) <> cpInvalid) and (AsciiLowercase(Name) = Name) then
-      Result := Name;
-    Exit;
-  end;
-  Result := DashedName(Name);
-  if PropertyByName(Result) = cpInvalid then
-    Result := '';
+  Result := TStyleDeclarationData(Native).PropertyValue(PropertyName);
 end;
 
-{ TStyleDeclarationWrapper }
-
-function TStyleDeclarationWrapper.StyleProperty(R: TJsRealm; Key: TJsValue; out Name: string): Boolean;
+procedure SetStyleDeclarationValue(Native: TObject; const PropertyName, Value: string);
 begin
-  Name := '';
-  if not JsIsString(Key) or (NativeData = nil) then
-    Exit(False);
-  Name := CssPropertyName(JsStringToText(R.Heap, JsAsString(Key)));
-  Result := Name <> '';
-end;
-
-function TStyleDeclarationWrapper.Get(R: TJsRealm; Key, Receiver: TJsValue): TJsValue;
-var
-  Name: string;
-begin
-  if StyleProperty(R, Key, Name) and (Proto.HasProperty(R, Key) = 0) then
-    Exit(Binding.Context.TextValue(TStyleDeclarationData(NativeData).PropertyValue(Name)));
-  Result := inherited Get(R, Key, Receiver);
-end;
-
-function TStyleDeclarationWrapper.SetValue(R: TJsRealm; Key, Value, Receiver: TJsValue): Integer;
-var
-  Name: string;
-  Text: TJsString;
-begin
-  if (Receiver = JsObjectValue(Self)) and StyleProperty(R, Key, Name) and (Proto.HasProperty(R, Key) = 0) then
-  begin
-    if Value = JsNull then
-      Text := JsAsString(Binding.Context.TextValue(''))
-    else
-      Text := ToJsString(R, Value);
-    if Text = nil then
-      Exit(-1);
-    { A CSS property's attribute is [CEReactions]: the style attribute's
-      attributeChangedCallback runs before the assignment returns. }
-    EnterReactionsScope;
-    try
-      try
-        TStyleDeclarationData(NativeData).SetProperty(Name, JsStringToText(R.Heap, Text), '');
-      except
-        on Error: Exception do
-        begin
-          Binding.Context.ThrowFromException(Error);
-          Exit(-1);
-        end;
-      end;
-    finally
-      LeaveReactionsScope(Binding.Context);
-    end;
-    Exit(1);
-  end;
-  Result := inherited SetValue(R, Key, Value, Receiver);
-end;
-
-function TStyleDeclarationWrapper.HasProperty(R: TJsRealm; Key: TJsValue): Integer;
-var
-  Name: string;
-begin
-  if StyleProperty(R, Key, Name) then
-    Exit(1);
-  Result := inherited HasProperty(R, Key);
+  TStyleDeclarationData(Native).SetProperty(PropertyName, Value, '');
 end;
 
 function InlineStyleObject(Context: TBindingContext; Element: TElement; OwnerWrapper: TJsValue): TJsValue;
 begin
-  Result := Context.WrapObjectAs(TStyleDeclarationWrapper, TInlineStyle.Create(Element, False),
+  Result := Context.WrapObjectAs(TIndexedWrapper, TInlineStyle.Create(Element, False),
     InterfaceCSSStyleProperties, True, OwnerWrapper);
 end;
 
 function ComputedStyleObject(Context: TBindingContext; Element: TElement; OwnerWrapper: TJsValue): TJsValue;
 begin
-  Result := Context.WrapObjectAs(TStyleDeclarationWrapper, TInlineStyle.Create(Element, True),
+  Result := Context.WrapObjectAs(TIndexedWrapper, TInlineStyle.Create(Element, True),
     InterfaceCSSStyleProperties, True, OwnerWrapper);
 end;
 
 function RuleStyleObject(Context: TBindingContext; RuleWrapper: TBindingWrapper; Changed: TRuleStyleChanged): TJsValue;
 begin
-  Result := Context.WrapObjectAs(TStyleDeclarationWrapper, TRuleStyle.Create(RuleWrapper, Changed),
+  Result := Context.WrapObjectAs(TIndexedWrapper, TRuleStyle.Create(RuleWrapper, Changed),
     InterfaceCSSStyleProperties, True, JsObjectValue(RuleWrapper));
 end;
 

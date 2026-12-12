@@ -87,6 +87,7 @@ uses
   Web.Script.NativeServiceWorkers,
   Web.Script.NativeAnimations,
   Web.Script.NativeScreenModes,
+  Web.Script.NativeUserActivation,
   Web.Script.NativeInputFiles,
   Web.Script.NativeXPath,
   Web.Script.NativeStorage,
@@ -795,6 +796,7 @@ begin
   DefineServiceWorkerNatives(Context, Natives);
   DefineAnimationNatives(Context, Natives);
   DefineScreenModeNatives(Context, Natives);
+  DefineUserActivationNatives(Context, Natives);
   DefineInputFileNatives(Context, Natives);
   DefineXPathNatives(Context, Natives);
   DefineStorageNatives(Context, Natives);

@@ -69,7 +69,7 @@ type
     WantedCharset: string;
     Opened: string;
     function Loaded: Boolean;
-    function OpenWindow(const Url, Target, Features: string): Boolean;
+    function OpenWindow(const Url, Target, Features: string; UserActivated: Boolean): Boolean;
   end;
 
 function TFeatureRun.Loaded: Boolean;
@@ -79,7 +79,7 @@ begin
     ((WantedCharset = '') or (Navigable.ActiveDocument.CharacterSet = WantedCharset));
 end;
 
-function TFeatureRun.OpenWindow(const Url, Target, Features: string): Boolean;
+function TFeatureRun.OpenWindow(const Url, Target, Features: string; UserActivated: Boolean): Boolean;
 begin
   Opened := Opened + Url + ' ' + Target + ' ' + Features + ';';
   Result := True;

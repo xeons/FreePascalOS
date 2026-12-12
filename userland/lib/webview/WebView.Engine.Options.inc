@@ -26,10 +26,6 @@
   text only, the page's own styles, the character encoding - and
   window.open with its pop-up blocking. }
 
-const
-  { A click or key this recent lets window.open through. }
-  UserGestureMilliseconds = 1000;
-
 { The layout's share of the options: text zoom and author styles. }
 procedure TWebEngineView.ApplyDocumentOptions;
 begin
@@ -121,16 +117,6 @@ begin
     Reload(False);
 end;
 
-procedure TWebEngineView.NoteUserGesture;
-begin
-  FLastUserGesture := GetTickCount64;
-end;
-
-function TWebEngineView.HasUserGesture: Boolean;
-begin
-  Result := (FLastUserGesture <> 0) and (GetTickCount64 - FLastUserGesture <= UserGestureMilliseconds);
-end;
-
 { The content blocker's "no-popups" switch, "$popup" and "$popunder"
   filters. }
 function TWebEngineView.PopupBlockedByFilters(const Url: string): Boolean;
@@ -141,8 +127,10 @@ end;
 { window.open for anything but _self: a frame of the page or an open
   name navigates there; anything else is a new tab (or a new window
   when features were given), which the host opens (OnLinkClicked) -
-  unless pop-ups are blocked and nobody clicked or typed just now. }
-function TWebEngineView.ScriptOpenWindow(const Url, Target, Features: string): Boolean;
+  unless pop-ups are blocked and the window had no transient activation
+  (the engine's user activation: a click or key press in the page in
+  the last five seconds, not yet used by another pop-up). }
+function TWebEngineView.ScriptOpenWindow(const Url, Target, Features: string; UserActivated: Boolean): Boolean;
 var
   TargetNavigable: TNavigable;
   Parsed: TUrlRecord;
@@ -166,14 +154,12 @@ begin
     PostWake;
     Exit(True);
   end;
-  if (FPopupsBlocked and not HasUserGesture) or PopupBlockedByFilters(Url) then
+  if (FPopupsBlocked and not UserActivated) or PopupBlockedByFilters(Url) then
   begin
     if Assigned(FOnPopupBlocked) then
       FOnPopupBlocked(Self, Url);
     Exit;
   end;
-  { One window per gesture. }
-  FLastUserGesture := 0;
   if Trim(Features) <> '' then
     Disposition := LinkInNewWindow
   else
