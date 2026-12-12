@@ -190,6 +190,14 @@ var
 
 function OpcodeName(Opcode: TJsOpcode): string;
 
+{ The units whose work makes or reads compiled code (lexer, parser,
+  scopes, compilers, interpreter) note when they were built, in their
+  initialization: compiled code kept from another build is never used
+  (the code cache's identity, Js.CodeSerialization). }
+procedure NoteCodeShapingUnit(const UnitName, BuiltAt: string);
+{ Every noted unit with its build time, sorted by unit. }
+function CodeShapingUnits: string;
+
 implementation
 
 uses
@@ -257,6 +265,35 @@ begin
     Delete(Result, 1, 2);
 end;
 
+var
+  NotedUnits: array of string;
+
+procedure NoteCodeShapingUnit(const UnitName, BuiltAt: string);
+var
+  Index: Integer;
+  Entry: string;
+begin
+  Entry := UnitName + '@' + BuiltAt;
+  SetLength(NotedUnits, Length(NotedUnits) + 1);
+  Index := High(NotedUnits);
+  while (Index > 0) and (NotedUnits[Index - 1] > Entry) do
+  begin
+    NotedUnits[Index] := NotedUnits[Index - 1];
+    Dec(Index);
+  end;
+  NotedUnits[Index] := Entry;
+end;
+
+function CodeShapingUnits: string;
+var
+  Index: Integer;
+begin
+  Result := '';
+  for Index := 0 to High(NotedUnits) do
+    Result := Result + NotedUnits[Index] + ';';
+end;
+
 initialization
   FillOperandCounts;
+  NoteCodeShapingUnit('Js.Bytecode', {$I %DATE%} + ' ' + {$I %TIME%});
 end.

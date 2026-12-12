@@ -178,6 +178,8 @@ uses
 
 const
   SessionSaveDelay = 2000;
+  { What the code cache may keep in the profile (compiled scripts). }
+  ScriptCodeFolderBudget = 256 * 1024 * 1024;
 
 { The connection settings as libhttp's: "system" is the environment of
   the browser's session (http_proxy, https_proxy, no_proxy), "manual"
@@ -216,6 +218,7 @@ begin
   SetNetworkProxySettings(NetworkProxiesOf(FSettings));
   Folder := BrowserProfileFolder;
   SetWebStorageFolder(Folder + '/storage');
+  SetScriptCodeFolder(Folder + '/script-code', ScriptCodeFolderBudget);
   FHistory := THistoryStore.Create(Folder + '/history.txt');
   FHistory.Load;
   FHistory.Enabled := KeepsHistory(FSettings);

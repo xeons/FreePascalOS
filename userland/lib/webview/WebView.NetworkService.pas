@@ -79,6 +79,8 @@ type
     procedure ChangeStorage(Message: TIpcMessage);
     procedure LoadOriginData(Message: TIpcMessage);
     procedure SaveOriginData(Message: TIpcMessage);
+    procedure LoadScriptCode(Message: TIpcMessage);
+    procedure SaveScriptCode(Message: TIpcMessage);
     procedure ExecuteIndexedDb(Message: TIpcMessage);
     procedure CloseIndexedDbClient(Message: TIpcMessage);
     procedure Reply(Message: TIpcMessage; const Payload: TBytes);
@@ -119,6 +121,8 @@ uses
   Web.Storage.OriginData,
   Web.IndexedDb.Wire,
   Web.IndexedDb.Service,
+  Web.Script.CodeCache,
+  WebIpc.Wire,
   WebIpc.ViewMessages,
   WebIpc.NetworkMessages,
   WebView.Sites,
@@ -299,6 +303,8 @@ begin
     IpcStorageSet, IpcStorageRemove, IpcStorageClear: ChangeStorage(Message);
     IpcOriginDataLoad: LoadOriginData(Message);
     IpcOriginDataSave: SaveOriginData(Message);
+    IpcScriptCodeLoad: LoadScriptCode(Message);
+    IpcScriptCodeSave: SaveScriptCode(Message);
     IpcWebSocketOpen, IpcWebSocketSend, IpcWebSocketClose, IpcWebSocketAbort: FSockets.Handle(Message);
     IpcIndexedDbRequest: ExecuteIndexedDb(Message);
     IpcIndexedDbClientClosed: CloseIndexedDbClient(Message);
@@ -627,6 +633,55 @@ begin
   end;
   if Store <> nil then
     Store.Save(Kind, Origin, Data);
+end;
+
+{ The code cache: entries are kept per site of the process that gave
+  them, so a renderer is only ever handed code its own site's processes
+  made (the code is not checked as code: a compromised renderer could
+  give anything, and only to itself). }
+function ScriptCodeKey(const Site, Url: string): string;
+begin
+  Result := Site + #10 + Url;
+end;
+
+procedure TContentNetwork.LoadScriptCode(Message: TIpcMessage);
+var
+  Number: QWord;
+  Url: string;
+  Entry: TBytes;
+  Store: TFolderScriptCodeStore;
+begin
+  try
+    DecodeScriptCodeRequest(Message.Payload, Number, Url);
+  except
+    on EIpcMalformed do
+      Exit;
+  end;
+  Entry := nil;
+  Store := SharedScriptCode;
+  if (Store <> nil) and UrlOfOwnSite(Url) then
+    Entry := Store.ReadEntry(ScriptCodeKey(FProcess.Site, Url));
+  { Always answered: the renderer's preparation waits for it. }
+  FProcess.Send(IpcScriptCodeEntry, 0, 0, EncodeScriptCodeEntry(Number, Entry));
+end;
+
+procedure TContentNetwork.SaveScriptCode(Message: TIpcMessage);
+var
+  Url, Digest: string;
+  Bytes: TBytes;
+  Store: TFolderScriptCodeStore;
+begin
+  try
+    DecodeScriptCodeSave(Message.Payload, Url, Digest, Bytes);
+  except
+    on EIpcMalformed do
+      Exit;
+  end;
+  Store := SharedScriptCode;
+  if (Store = nil) or not UrlOfOwnSite(Url) or (Length(Bytes) = 0) or (Length(Bytes) > MaximumScriptCodeBytes) or
+    (Length(Digest) <> 64) then
+    Exit;
+  Store.WriteEntry(ScriptCodeKey(FProcess.Site, Url), EncodeCodeEntry(Url, Digest, Bytes));
 end;
 
 procedure TContentNetwork.ChangeStorage(Message: TIpcMessage);

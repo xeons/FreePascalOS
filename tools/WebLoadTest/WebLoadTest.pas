@@ -44,6 +44,7 @@ uses
   WebLoadTest.LazyFrames,
   WebLoadTest.FileSubmission,
   WebLoadTest.Feeds,
+  WebLoadTest.CodeCache,
   WebLoadTest.IsolatedWorlds,
   WebLoadTest.Printing,
   WebLoadTest.BrowserFeatures,
@@ -100,6 +101,13 @@ begin
     FinishChecks('web load test (isolated worlds)');
     Exit;
   end;
+  { "codecache": only the code cache tests. }
+  if ParamStr(1) = 'codecache' then
+  begin
+    RunCodeCacheTests;
+    FinishChecks('web load test (code cache)');
+    Exit;
+  end;
   RunEventLoopTests;
   RunFetchRuleTests;
   RunFetchingTests;
@@ -111,6 +119,7 @@ begin
   RunLazyFrameTests;
   RunFileSubmissionTests;
   RunFeedTests;
+  RunCodeCacheTests;
   RunIsolatedWorldTests;
   RunPrintingTests;
   RunEditingTests;

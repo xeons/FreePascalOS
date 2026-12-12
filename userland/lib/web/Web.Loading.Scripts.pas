@@ -90,8 +90,13 @@ type
     ParsingBlocking: Boolean;
     Fetch: TBufferedFetch;
     Delaying: Boolean;
+    { The executor's work on a classic script's source before it runs
+      (TScriptExecutor.PrepareClassicScript), owned; nil: none. }
+    Preparation: TObject;
     destructor Destroy; override;
   end;
+
+  TScriptPreparedEvent = procedure(Script: TPendingScript) of object;
 
   { The JavaScript engine's side. }
   TScriptExecutor = class
@@ -104,6 +109,12 @@ type
       for an inline script). document.currentScript is Script.Element
       for classic scripts. }
     procedure ExecuteScript(Script: TPendingScript); virtual; abstract;
+    { A classic script's source has come: the executor may start work on
+      it elsewhere (parsing on another thread), keep it in
+      Script.Preparation and return True; then the script waits until
+      the executor calls Prepared(Script) in a later task. False (the
+      default): it is ready now. }
+    function PrepareClassicScript(Script: TPendingScript; Prepared: TScriptPreparedEvent): Boolean; virtual;
     { A document loader (Web.Loading.Documents' TDocumentLoader) made
       its document, before any byte is parsed: the engine makes the
       document's global (event handler attributes need it even without
@@ -148,6 +159,7 @@ type
     function DetermineKind(Element: TElement; out Kind: TScriptKind): Boolean;
     procedure StartFetch(Script: TPendingScript; Element: TElement);
     procedure FetchComplete(Fetch: TBufferedFetch; Success: Boolean);
+    procedure ScriptPrepared(Script: TPendingScript);
     procedure TextFetchComplete(Fetch: TBufferedFetch; Success: Boolean);
     procedure Execute(Script: TPendingScript);
     procedure Forget(Script: TPendingScript);
@@ -279,6 +291,7 @@ end;
 
 destructor TPendingScript.Destroy;
 begin
+  Preparation.Free;
   if Fetch <> nil then
   begin
     Fetch.Cancel;
@@ -291,6 +304,11 @@ end;
 function TScriptExecutor.ModuleIntegrity(Element: TElement; constref Url: TUrlRecord): string;
 begin
   Result := '';
+end;
+
+function TScriptExecutor.PrepareClassicScript(Script: TPendingScript; Prepared: TScriptPreparedEvent): Boolean;
+begin
+  Result := False;
 end;
 
 function TScriptExecutor.SupportsModules: Boolean;
@@ -608,8 +626,17 @@ begin
   end
   else
     Script.Failed := True;
-  Script.Ready := True;
   Fetch.Free;
+  if Success and (Script.Kind = ScriptClassic) and (FExecutor <> nil) and
+    FExecutor.PrepareClassicScript(Script, @ScriptPrepared) then
+    Exit;
+  Script.Ready := True;
+  ProcessReady;
+end;
+
+procedure TScriptScheduler.ScriptPrepared(Script: TPendingScript);
+begin
+  Script.Ready := True;
   ProcessReady;
 end;
 

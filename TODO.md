@@ -1932,6 +1932,18 @@ cortex-a72` (see "The AArch64 port" in docs/Architecture.md).
       parentheses compiled at once, identifier names kept once, a lighter lexer and parser
       (19 s of script and 1 GB down to 3 s and 570 MB on the host)
 - [x] [[IsHTMLDDA]] (document.all; test262's $262.IsHTMLDDA)
+- [x] Big external scripts parsed off the page thread (Js.PreparedScripts, Web.Script.Preparations):
+      YouTube playback about 1.4 s earlier
+- [x] Code cache (Js.CodeSerialization, Web.Script.CodeCache): compiled code with lazy stubs kept by
+      URL and text digest, refused for another build; a memory store in the content process,
+      `webbrowse --script-cache DIR`: YouTube's script time 4.0 to 3.3 s warm
+- [x] Code cache across browser runs: the content process asks the browser process, which keeps
+      entries per site in the profile (none while private browsing, cleared with the HTTP cache)
+- [ ] Code cache for inline and small scripts
+- [x] Property caches for keys absent from the whole chain, getters on the direct prototype, `length`
+      of objects that are not arrays, and methods of primitive strings
+- [ ] Fewer chain cache refills: the prototype shape epoch is global and moves whenever any
+      prototype changes (300 000 refills on YouTube); per-prototype validity cells as V8 has
 - [ ] Smaller syntax tree nodes (144 bytes each; the eager part of a bundle is a million of them)
 - [x] Source text kept in one byte per unit when mostly Latin-1 (the rare wider units apart; a lazy
       function lexed from a window of its own text): the shop page's sources 38.2 to 19.5 MB

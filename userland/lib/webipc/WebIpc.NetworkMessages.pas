@@ -193,6 +193,15 @@ function EncodeWebSocketOpened(constref Value: TIpcWebSocketOpened): TBytes;
 function DecodeWebSocketOpened(const Payload: TBytes): TIpcWebSocketOpened;
 function EncodeWebSocketClosed(constref Value: TIpcWebSocketClosed): TBytes;
 function DecodeWebSocketClosed(const Payload: TBytes): TIpcWebSocketClosed;
+{ IpcScriptCodeLoad and IpcScriptCodeEntry: a number, then a text (the
+  URL) or bytes (the entry). }
+function EncodeScriptCodeRequest(Number: QWord; const Url: string): TBytes;
+procedure DecodeScriptCodeRequest(const Payload: TBytes; out Number: QWord; out Url: string);
+function EncodeScriptCodeEntry(Number: QWord; const Entry: TBytes): TBytes;
+procedure DecodeScriptCodeEntry(const Payload: TBytes; out Number: QWord; out Entry: TBytes);
+{ IpcScriptCodeSave. }
+function EncodeScriptCodeSave(const Url, Digest: string; const Bytes: TBytes): TBytes;
+procedure DecodeScriptCodeSave(const Payload: TBytes; out Url, Digest: string; out Bytes: TBytes);
 { Bytes sent: the id and the count. }
 function EncodeWebSocketSent(SocketId, Count: QWord): TBytes;
 procedure DecodeWebSocketSent(const Payload: TBytes; out SocketId, Count: QWord);
@@ -824,6 +833,89 @@ begin
   Reader := TIpcReader.Create(Payload);
   try
     Result := Reader.ReadBytes;
+  finally
+    Reader.Free;
+  end;
+end;
+
+function EncodeScriptCodeRequest(Number: QWord; const Url: string): TBytes;
+var
+  Writer: TIpcWriter;
+begin
+  Writer := TIpcWriter.Create;
+  try
+    Writer.WriteQWord(Number);
+    Writer.WriteString(Url);
+    Result := Writer.Data;
+  finally
+    Writer.Free;
+  end;
+end;
+
+procedure DecodeScriptCodeRequest(const Payload: TBytes; out Number: QWord; out Url: string);
+var
+  Reader: TIpcReader;
+begin
+  Reader := TIpcReader.Create(Payload);
+  try
+    Number := Reader.ReadQWord;
+    Url := Reader.ReadString;
+  finally
+    Reader.Free;
+  end;
+end;
+
+function EncodeScriptCodeEntry(Number: QWord; const Entry: TBytes): TBytes;
+var
+  Writer: TIpcWriter;
+begin
+  Writer := TIpcWriter.Create;
+  try
+    Writer.WriteQWord(Number);
+    Writer.WriteBytes(Entry);
+    Result := Writer.Data;
+  finally
+    Writer.Free;
+  end;
+end;
+
+procedure DecodeScriptCodeEntry(const Payload: TBytes; out Number: QWord; out Entry: TBytes);
+var
+  Reader: TIpcReader;
+begin
+  Reader := TIpcReader.Create(Payload);
+  try
+    Number := Reader.ReadQWord;
+    Entry := Reader.ReadBytes;
+  finally
+    Reader.Free;
+  end;
+end;
+
+function EncodeScriptCodeSave(const Url, Digest: string; const Bytes: TBytes): TBytes;
+var
+  Writer: TIpcWriter;
+begin
+  Writer := TIpcWriter.Create;
+  try
+    Writer.WriteString(Url);
+    Writer.WriteString(Digest);
+    Writer.WriteBytes(Bytes);
+    Result := Writer.Data;
+  finally
+    Writer.Free;
+  end;
+end;
+
+procedure DecodeScriptCodeSave(const Payload: TBytes; out Url, Digest: string; out Bytes: TBytes);
+var
+  Reader: TIpcReader;
+begin
+  Reader := TIpcReader.Create(Payload);
+  try
+    Url := Reader.ReadString;
+    Digest := Reader.ReadString;
+    Bytes := Reader.ReadBytes;
   finally
     Reader.Free;
   end;

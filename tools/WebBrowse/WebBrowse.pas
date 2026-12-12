@@ -79,6 +79,10 @@
                    (:hover on the chain under it) and time each move
     --profile      sample the page thread every millisecond; print the
                    functions it spent its time in
+    --profile-stacks FILE  with --profile: every sample's time and
+                   functions, one line each (for windows and call trees)
+    --script-cache DIR  keep big scripts' compiled code in DIR and use
+                   it on later runs (the code cache; Web.Script.CodeCache)
     --heap-profile where the page thread's memory still in use at the
                    end was allocated (sampled)
     -v             progress on standard error
@@ -101,11 +105,13 @@ uses
   Web.Bindings.Context,
   Web.MemoryPressure,
   Web.Script.Watchdog,
+  Web.Script.CodeCache,
   WebView.ContentBlocking,
   WebView.ContentBlocking.Pages,
   WebBrowse.HostNetwork,
   WebBrowse.Preload,
   WebBrowse.MissingProperties,
+  WebBrowse.Sampler,
   WebBrowse.Session;
 
 var
@@ -255,6 +261,13 @@ begin
       Options.HoverMoves := StrToIntDef(NextArgument, 0)
     else if Argument = '--profile' then
       Options.Profile := True
+    else if Argument = '--profile-stacks' then
+    begin
+      Options.Profile := True;
+      ProfileStacksFile := NextArgument;
+    end
+    else if Argument = '--script-cache' then
+      ScriptCodeStore := TFolderScriptCodeStore.Create(NextArgument)
     else if Argument = '--heap-profile' then
       Options.HeapProfile := True
     else if Argument = '-v' then
@@ -275,5 +288,6 @@ begin
     ContextHeapThreshold := 16 * 1024;
   BrowseResult := RunBrowse(Options);
   WriteMissingPropertyLog;
+  FreeAndNil(ScriptCodeStore);
   Halt(BrowseResult);
 end.

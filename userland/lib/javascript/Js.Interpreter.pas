@@ -1386,33 +1386,49 @@ begin
     if Walk = nil then
       Exit(nil);
   end;
-  if Walk <> Result^.Holder then
+  if (Walk <> Result^.Holder) or (Result^.Slot < 0) and (Walk.Proto <> nil) then
     Result := nil;
 end;
 
 procedure TJsInterpreterRealm.FillChainEntry(Target: TJsObject; Key: TJsValue; Cache: PJsPropertyCache);
 var
-  Holder: TJsObject;
+  Holder, Last: TJsObject;
   Depth, Slot: Integer;
   Flags: Byte;
 begin
   Holder := Target.Proto;
-  if (Holder = nil) or not IsCacheablePrototype(Holder) then
+  if (Holder = nil) or not IsCacheablePrototype(Holder) or (Key = LengthKey) and (Holder.ObjectClass = ocArray) then
     Exit;
   Holder.PrepareKey(Self, Key);
-  if Holder.Shape.Find(Key, Flags) >= 0 then
+  Slot := Holder.Shape.Find(Key, Flags);
+  { A data property of the prototype has the interpreter's own entry. }
+  if (Slot >= 0) and ((Flags and PropertyAccessor) = 0) then
     Exit;
   Depth := 1;
-  repeat
+  Last := Holder;
+  while Slot < 0 do
+  begin
     Holder := Holder.Proto;
+    if Holder = nil then
+      Break;
     Inc(Depth);
-    if (Holder = nil) or (Depth > High(Byte)) or not IsCacheablePrototype(Holder) then
+    if (Depth > High(Byte)) or not IsCacheablePrototype(Holder) or (Key = LengthKey) and
+      (Holder.ObjectClass = ocArray) then
       Exit;
     { Every object a cached lookup passes has made Key's lazy member, so
       making one later never hides an entry (Js.LazyMembers). }
     Holder.PrepareKey(Self, Key);
     Slot := Holder.Shape.Find(Key, Flags);
-  until Slot >= 0;
+    Last := Holder;
+  end;
+  if Slot < 0 then
+  begin
+    { Nowhere on the chain: an absent entry, held by the chain's last
+      object (whose prototype must stay null). Any property added to an
+      object of the chain moves the prototype shape epoch. }
+    Holder := Last;
+    Flags := 0;
+  end;
   Cache := CacheEntryFor(Cache, Target.Shape);
   Cache^.Shape := Target.Shape;
   Cache^.Generation := Target.Shape.Generation;
@@ -1440,13 +1456,19 @@ begin
   if JsIsObject(Base) then
   begin
     Target := JsAsObject(Base);
-    if ((Target.ObjectFlags and (ObjectExotic or ObjectLazyPrototype)) = 0) and (Key <> LengthKey) then
+    { An array's length is no property of its shape (nor its
+      prototype's, Array.prototype being an array). }
+    if ((Target.ObjectFlags and (ObjectExotic or ObjectLazyPrototype)) = 0) and
+      ((Key <> LengthKey) or (Target.ObjectClass <> ocArray)) then
     begin
       { Found further up the chain before (the interpreter's own check
         covers the receiver and its prototype). }
       Entry := ChainEntryFor(Target, Cache);
       if Entry <> nil then
       begin
+        { Absent from the whole chain. }
+        if Entry^.Slot < 0 then
+          Exit(JsUndefined);
         Result := Entry^.Holder.GetSlot(Entry^.Slot);
         if not Entry^.HolderAccessor then
           Exit;
@@ -1474,7 +1496,8 @@ begin
       begin
         Holder := Target.Proto;
         if (Holder <> nil) and ((Holder.ObjectFlags and (ObjectExotic or ObjectLazyPrototype)) = 0) and
-          not Holder.Shape.IsDictionary and (Target.ObjectClass <> ocArray) or
+          not Holder.Shape.IsDictionary and (Target.ObjectClass <> ocArray) and
+          ((Key <> LengthKey) or (Holder.ObjectClass <> ocArray)) or
           ((Holder <> nil) and (Target.ObjectClass = ocArray) and not JsIsInteger(Key) and
           ((Holder.ObjectFlags and (ObjectExotic or ObjectLazyPrototype)) = 0) and not Holder.Shape.IsDictionary) then
         begin
@@ -1491,12 +1514,39 @@ begin
             Cache^.Prototype := nil;
             Exit(Holder.GetSlot(Slot));
           end;
-          if (Slot < 0) and not JsIsInteger(Key) then
+          if not JsIsInteger(Key) and ((Slot < 0) or ((Flags and PropertyAccessor) <> 0)) then
             FillChainEntry(Target, Key, Cache);
         end;
       end;
     end;
     Exit(Target.Get(Self, Key, Base));
+  end;
+  { A method of a primitive string: String.prototype's own data
+    property, cached as for that object (a site reading it of
+    String.prototype itself reads the same slot). }
+  if JsIsString(Base) and not JsIsInteger(Key) and (Key <> LengthKey) then
+  begin
+    Target := Intrinsics[inStringPrototype];
+    if Cache^.Shape = Target.Shape then
+      Entry := Cache
+    else if Cache^.Extra <> nil then
+      Entry := FindCacheEntry(Cache, Target.Shape)
+    else
+      Entry := nil;
+    if (Entry <> nil) and (Entry^.Holder = nil) and (Entry^.Generation = Target.Shape.Generation) then
+      Exit(Target.GetSlot(Entry^.Slot));
+    Target.PrepareKey(Self, Key);
+    Slot := Target.Shape.Find(Key, Flags);
+    if (Slot >= 0) and ((Flags and PropertyAccessor) = 0) then
+    begin
+      Cache := CacheEntryFor(Cache, Target.Shape);
+      Cache^.Shape := Target.Shape;
+      Cache^.Generation := Target.Shape.Generation;
+      Cache^.Slot := Slot;
+      Cache^.Holder := nil;
+      Cache^.Prototype := nil;
+      Exit(Target.GetSlot(Slot));
+    end;
   end;
   Result := GetPropertyByKey(Self, Base, Key);
 end;
@@ -2447,7 +2497,18 @@ DispatchLoop:
             Regs[Code[PC + 1]] := JsInteger(JsAsString(A).Length)
           else
           begin
-            Value := GetPropertyByKey(Self, A, LengthKey);
+            { Any other object's length: through the site's cache, as a
+              named get (a function's, an array-like's, a getter's). }
+            Cache := @CodeObject.Caches[Code[PC + 3]];
+            if JsIsObject(A) and (JsAsObject(A).Shape = Cache^.Shape) and
+              (JsAsObject(A).Shape.Generation = Cache^.Generation) and (Cache^.Holder = nil) then
+              Value := JsAsObject(A).GetSlot(Cache^.Slot)
+            else if JsIsObject(A) and (JsAsObject(A).Shape = Cache^.Shape) and
+              (JsAsObject(A).Shape.Generation = Cache^.Generation) and (JsAsObject(A).Proto = Cache^.Holder) and
+              (Cache^.Holder.Shape = Cache^.HolderShape) then
+              Value := Cache^.Holder.GetSlot(Cache^.Slot)
+            else
+              Value := GetNamedSlow(A, LengthKey, Cache);
             if Value = JsException then
               goto Unwind;
             Regs[Code[PC + 1]] := Value;
@@ -4122,4 +4183,6 @@ Finished:
   Dec(FRunDepth);
 end;
 
+initialization
+  NoteCodeShapingUnit('Js.Interpreter', {$I %DATE%} + ' ' + {$I %TIME%});
 end.

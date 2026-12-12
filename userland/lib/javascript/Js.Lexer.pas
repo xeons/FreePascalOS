@@ -215,6 +215,7 @@ function NameHash(Text: PWideChar; Count: Integer): LongWord;
 implementation
 
 uses
+  Js.Bytecode,
   Character;
 
 const
@@ -1596,6 +1597,7 @@ begin
 end;
 
 initialization
+  NoteCodeShapingUnit('Js.Lexer', {$I %DATE%} + ' ' + {$I %TIME%});
   FillCharacterClasses;
   WordsLexer := TJsLexer.Create('');
 finalization

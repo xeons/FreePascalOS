@@ -110,6 +110,43 @@ Only the function's own text is lexed then: the parser and lexer take
 a window of the source (`TJsParser.CreateWindow`), with positions still
 those of the whole source.
 
+**Scripts parsed off the page thread** (`Js.PreparedScripts`): the
+parser and the tree are independent of a realm, so an embedder can make
+a `TJsPreparedScript` from a script's text and call `Parse` (decode,
+parse, resolve scopes) on any thread; `TJsEngine.EvaluatePrepared`
+then only compiles the tree (`CompileResolvedProgram`) and runs it. A
+script that does not parse keeps no tree and is compiled again from its
+text when it runs, so the error is reported as usual. libweb parses
+external classic scripts of 48 KiB or more this way
+(`Web.Script.Preparations`, below in the web engine notes): on YouTube's
+watch page playback started about 1.4 s earlier and the first paint
+0.3 s earlier.
+
+**Code cache** (`Js.CodeSerialization`): a script's compiled code is
+written out and made again in another realm, page or run, as Firefox
+keeps a script's bytecode with its cache entry. The bytes hold the
+TJsCode tree as it is when written: the top level, every function
+compiled so far and the stubs of those still lazy (TJsLazyFunction:
+source position, flags, name, and the chain of scopes it compiles
+against, TJsEvalChain cells shared as in memory), so lazy compilation
+goes on from them. Strings are written once (atoms are interned again),
+constants are numbers, strings, BigInts (as text) and tagged templates'
+strings arrays (made again in the realm, `NewTemplateObject`); a module's
+code or shared built-ins are not written. The source text is not in
+the bytes: the caller has the same text (it found the bytes by the
+text's digest) and the code is made for it. The bytes start with an
+identity: the format, the opcode count and the build time of every unit
+that shapes code (`NoteCodeShapingUnit` in their initialization:
+lexer, parser, scopes, compilers, interpreter, TJsCode), so bytes of
+another build are refused. The reader checks every count and index
+against the bytes it has and returns nil instead of failing; the bytes'
+checksum is the store's (`Web.Script.CodeCache`). In the engine,
+`TJsPreparedScript.CachedCode` is used instead of parsing, `KeepCode`
+keeps the code the script ran as (a root of the engine) and
+`SerializeKeptScript` writes it out later with the functions compiled
+meanwhile. `make javascript-test` runs every script test a second time
+from its cached code, and checks cut and foreign bytes are refused.
+
 **Script sources** (`TJsSource`) keep text that is mostly Latin-1 in
 one byte per unit, the few units beyond Latin-1 apart by position
 (`PlaceholderUnit` in their place, found by binary search); text with
@@ -174,6 +211,27 @@ sees several shapes keeps up to three more cache entries (polymorphic,
 the oldest replaced after four). Indexed reads and writes of typed
 arrays and their length (while %TypedArray%.prototype's length getter
 is the original) and for-of over them take direct paths.
+
+Chain entries cover what the receiver's own and prototype checks do
+not (`FillChainEntry`, `ChainEntryFor`): a data property or getter
+further up the chain, a getter on the direct prototype, and a key that
+is nowhere on the chain (an absent entry: undefined, held by the
+chain's last object, whose prototype must still be null). They are
+checked against the receiver's shape, its prototype, the links walked
+again and the prototype shape epoch, which moves whenever an object
+that is a prototype gains, loses or changes a property or its
+prototype; every object passed has made the key's lazy member first.
+An array's length is no shape property, so a chain with an array on it
+is never cached for length; other objects' `length` (functions,
+array-likes, getters) goes through the site's cache (opGetLength used
+to look it up each time). A name read of a primitive string is cached
+as String.prototype's own data property (a method), so it no longer
+goes through ToObject's path. On YouTube's watch page, of 3.2 million
+slow named reads in 10 s, about 960 000 are now chain hits and 914 000
+string reads hit; String.prototype's misses are about a thousand. The
+page thread's time in those paths hardly moved (about 4 %): the
+prototype shape epoch moves often while a page defines its classes, so
+some 300 000 chain entries are filled again.
 
 **Collector** (`Js.Heap`): precise, tracing mark-and-sweep with an
 explicit mark stack; the marking stops the world, the sweeping is

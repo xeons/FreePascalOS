@@ -975,4 +975,6 @@ begin
   Heap.Account(Result.MemorySize - Result.InstanceSize);
 end;
 
+initialization
+  NoteCodeShapingUnit('Js.CodeBuilder', {$I %DATE%} + ' ' + {$I %TIME%});
 end.
