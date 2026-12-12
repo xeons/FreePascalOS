@@ -92,6 +92,7 @@ type
     function CompileObject(Node: TJsNode; Target: Integer): Integer;
     function CompileMember(Node: TJsNode; Target: Integer): Integer;
     function CompileSuperMember(Node: TJsNode; Target: Integer): Integer;
+    procedure LoadMethodCallee(Callee: TJsNode; Base: Integer);
     function CompileCall(Node: TJsNode; Target: Integer): Integer;
     function CompileNew(Node: TJsNode; Target: Integer): Integer;
     function CompileSuperCall(Node: TJsNode; Target: Integer): Integer;
@@ -850,12 +851,36 @@ begin
   end;
 end;
 
+{ The function of a call to Callee (a member) into Base, its object
+  (this) into Base + 1. }
+procedure TJsExpressionCompiler.LoadMethodCallee(Callee: TJsNode; Base: Integer);
+var
+  Key: Integer;
+  Name: UnicodeString;
+begin
+  ExpressionInto(Callee.A, Base + 1);
+  if (Callee.Flags and MemberFlagOptional) <> 0 then
+    OptionalExit(Base + 1);
+  NoteLine(Callee);
+  if (Callee.Flags and MemberFlagPrivate) <> 0 then
+    Emit(opGetPrivate, Base, Base + 1, CompilePrivateName(Callee.B, -1))
+  else if (Callee.Flags and MemberFlagComputed) = 0 then
+    Emit(opGetNamed, Base, Base + 1, AtomConstant(Callee.Text), NewCache)
+  else if KeyIsName(Callee.B, Name) and (Callee.B.Kind = nkString) then
+    Emit(opGetNamed, Base, Base + 1, AtomConstant(Name), NewCache)
+  else
+  begin
+    Key := Expression(Callee.B, -1);
+    Emit(opGetIndex, Base, Base + 1, Key);
+  end;
+  ReleaseTo(Base + 2);
+end;
+
 function TJsExpressionCompiler.CompileCall(Node: TJsNode; Target: Integer): Integer;
 var
   Patches: TJsIntegerList;
   Mark, Base, Count, SpreadArray, Key: Integer;
   Callee: TJsNode;
-  Name: UnicodeString;
   IsMethod: Boolean;
 begin
   if Target < 0 then
@@ -866,23 +891,20 @@ begin
   Callee := Node.A;
   IsMethod := True;
   if Callee.Kind = nkMember then
+    LoadMethodCallee(Callee, Base)
+  else if (Callee.Kind = nkOptionalChain) and (Callee.A.Kind = nkMember) then
   begin
-    ExpressionInto(Callee.A, Base + 1);
-    if (Callee.Flags and MemberFlagOptional) <> 0 then
-      OptionalExit(Base + 1);
-    NoteLine(Callee);
-    if (Callee.Flags and MemberFlagPrivate) <> 0 then
-      Emit(opGetPrivate, Base, Base + 1, CompilePrivateName(Callee.B, -1))
-    else if (Callee.Flags and MemberFlagComputed) = 0 then
-      Emit(opGetNamed, Base, Base + 1, AtomConstant(Callee.Text), NewCache)
-    else if KeyIsName(Callee.B, Name) and (Callee.B.Kind = nkString) then
-      Emit(opGetNamed, Base, Base + 1, AtomConstant(Name), NewCache)
-    else
-    begin
-      Key := Expression(Callee.B, -1);
-      Emit(opGetIndex, Base, Base + 1, Key);
-    end;
-    ReleaseTo(Base + 2);
+    { (a?.b)(): the reference is kept through the parentheses, this is a. }
+    if FOptionalDepth >= Length(FOptionalExits) then
+      SetLength(FOptionalExits, FOptionalDepth + 4);
+    FOptionalExits[FOptionalDepth] := nil;
+    Inc(FOptionalDepth);
+    LoadMethodCallee(Callee.A, Base);
+    Dec(FOptionalDepth);
+    Key := EmitJump;
+    PatchAll(FOptionalExits[FOptionalDepth], Here);
+    Emit(opLoadUndefined, Base);
+    PatchHere(Key);
   end
   else if Callee.Kind = nkSuperMember then
   begin
