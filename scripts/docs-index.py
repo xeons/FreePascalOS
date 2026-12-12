@@ -38,7 +38,7 @@ ORDER = [
     'applications', 'sound', 'media', 'networking', 'network-drivers',
     'wireless', 'tls-quic-http', 'ssh', 'compression-archives',
     'ports-packages', '../Lazarus', 'javascript-wasm', 'document-formats', 'pdf',
-    'web-engine', 'web-memory', 'web-workers-storage', 'web-layout', 'web-painting',
+    'web-engine', 'web-script-bindings', 'web-memory', 'web-workers-storage', 'web-layout', 'web-painting',
     'web-layout-testing', 'browser', 'aarch64',
     'diagnostics', 'real-hardware',
 ]

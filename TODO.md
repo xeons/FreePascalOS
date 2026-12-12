@@ -2475,6 +2475,17 @@ Script bindings (`Web.Bindings*`, `Web.Script*`):
 - [x] The user's wheel and keys do not scroll a viewport whose overflow is
       hidden (body { position: fixed; overflow: hidden } under a consent
       dialog)
+- [x] Scroll events: arrows, Page Up/Down, Space and Home/End fire
+      `scroll` as the wheel does (done: nothing fired it before, wheel and
+      scripts included; every offset change notes its scroller and the
+      frame's rendering steps fire one event per scroller,
+      Web.Layout.ScrollEvents; WebLoadTest.BrowserFeatures)
+- [x] The page's text index never read with a stale display list (done:
+      it is current only for the painter's display list version and the
+      layout's tree generation, and EnsurePlaces lost its guard against
+      a box text shorter than its runs; WebLoadTest.BrowserFeatures)
+- [x] docs/architecture/web-engine.md under 1500 lines (done: the script
+      bindings are in web-script-bindings.md)
 - [ ] CNN's consent dialog: its dim overlay stopped partway down the
       viewport (not reproduced with a page of its own; check on cnn.com in
       QEMU now that the page underneath no longer scrolls). Not checkable
@@ -2842,12 +2853,15 @@ Script bindings (`Web.Bindings*`, `Web.Script*`):
   - [x] Selects as wide as their widest option with Firefox's 18 px
         arrow at the right edge (done: Web.Layout.FormControls)
   - [x] List box selects (multiple, size): rows, size rows high, a
-        click selects (done; the selected row is not highlighted yet: a
-        user agent option:checked rule set off a paint race that drew
-        text twice)
-  - [ ] Paint damage race: with an option:checked rule in the user
+        click selects (done; selected rows highlighted with SelectedItem)
+  - [x] Paint damage race: with an option:checked rule in the user
         agent sheet, a page's text is at times painted twice when an
         image arrives (line-height-006, margin-collapse-013 reftests)
+        (done: the painter kept its list when an update laid boxes out
+        again without moving the display list version - an image's or
+        control's attribute, a text zoom - and now builds again when the
+        tree generation moved; a text box whose processed text changed
+        is stamped so its old items are not copied; the rule is back)
         showing their rows; file and date inputs as Firefox lays them
         out (done: list boxes, file inputs, date/time widths, control
         baselines); textareas in a monospace font below 16px

@@ -4,8 +4,8 @@
 
 A content process has a commit limit (510 MiB in a 2 GiB machine), and
 a shop or news page loads dozens of frames into it. The section on
-memory pressure in web-engine.md ("Memory pressure" under "Script
-bindings") says how frames are refused near the limit; this file says
+memory pressure in web-script-bindings.md ("Memory pressure" under
+"Script bindings") says how frames are refused near the limit; this file says
 what each document costs and how those costs are kept down.
 
 ## Per-document costs
