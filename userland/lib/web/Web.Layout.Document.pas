@@ -763,7 +763,11 @@ begin
       it gives (told apart as a style change), the elements above, and
       the controls painting reads (AttributesDrawn). Inline SVG draws
       its elements' attributes. }
-    Exit;
+    Exit
+  else if (Box = nil) and TElement(Node).IsSvg then
+    { An attribute no style shows (a filter primitive's): the outermost
+      svg makes its image again. }
+    MarkBoxesOf(Node);
   { What painting reads changes the display list (a control's item
     never compares equal; an image's pointer is in its item), so the
     lists compared find it; inline SVG draws attributes into an image

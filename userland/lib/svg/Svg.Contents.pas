@@ -51,6 +51,9 @@ uses
   Svg.Geometry,
   Svg.StyleValues,
   Svg.Text,
+  Svg.FilterGraphs,
+  Svg.FilterBuilder,
+  Svg.FilterSources,
   Svg.Renderer,
   Svg.Images;
 

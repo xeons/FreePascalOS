@@ -105,7 +105,8 @@ uses
   Css.ComputedStyle, Css.ComputedValues, Css.Colors, Css.Values, Css.Keywords, Css.PropertyIds,
   Web.Layout.Values, Web.Layout.TreeBuilder, Web.Text.FontInstances, Web.Paint.Sticky, Image.Model,
   Web.Dom.FormControls, Web.Dom.InputValues, Css.TransformMatrices, Web.Layout.Transforms,
-  Web.Layout.TableBorders, Web.Text.Emphasis, Web.Encoding.Utf8;
+  Web.Layout.TableBorders, Web.Text.Emphasis, Web.Encoding.Utf8, Svg.FilterGraphs,
+  Web.Paint.FilterReferences;
 
 type
   TClipEntry = record
@@ -1299,6 +1300,40 @@ begin
   AddDecorationLines(Builder, Text, Fragment, X, Y, Run.Font);
 end;
 
+function HasCurrentColorShadow(const Filters: TFilterOperations; Before: Integer): Boolean;
+var
+  Index: Integer;
+begin
+  Result := False;
+  for Index := 0 to Before - 1 do
+    if (Filters[Index].Kind = foDropShadow) and Filters[Index].CurrentColor then
+      Exit(True);
+end;
+
+{ The url() filters' graphs for the box; a reference to no filter
+  element drops the whole list (Filter Effects 1, 13.1). }
+procedure ResolveFilterReferences(Box: TLayoutBox; var Filters: TFilterOperations);
+var
+  Index: Integer;
+  Graph: TFilterGraph;
+begin
+  for Index := 0 to High(Filters) do
+  begin
+    if Filters[Index].Kind <> foReference then
+      Continue;
+    if ContainsForeignFrame(Box) or not FilterGraphFor(Box, Filters[Index].Reference, Graph) then
+    begin
+      Filters := nil;
+      Exit;
+    end;
+    { An earlier currentcolor drop-shadow taints the source graphic. }
+    Graph.SourceTainted := HasCurrentColorShadow(Filters, Index);
+    Filters[Index].Graph := Graph;
+    Filters[Index].Amount := Max(0, Max(Max(-Graph.X, -Graph.Y),
+      Max(Graph.X + Graph.Width - Box.Width, Graph.Y + Graph.Height - Box.Height)));
+  end;
+end;
+
 procedure ResolveBoxEdgesForPaint(Box: TLayoutBox);
 begin
   ResolveBoxEdges(Box, 0);
@@ -2338,6 +2373,7 @@ begin
   Filters := nil;
   if (Box.Kind <> bkViewport) and (Box.Style <> nil) then
     Filters := FilterOperationsOf(Box.Style);
+  ResolveFilterReferences(Box, Filters);
   if Filters <> nil then
   begin
     Entry := Builder.List.Add(diPushFilter, X, Y, Box.Width, Box.Height, Box);

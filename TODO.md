@@ -1859,8 +1859,16 @@ cortex-a72` (see "The AArch64 port" in docs/Architecture.md).
 - [x] Host test (make svg-test) and a webrender reference page
 - [ ] Markers; textPath along its path; text decorations, vertical and
       bidirectional text
-- [ ] Filters (feGaussianBlur, feColorMatrix, feOffset, feMerge, ... and CSS
-      filter: url())
+- [x] Filters (Svg.FilterBuilder/Svg.FilterGraphs: flood, offset, blur,
+      colour matrix, component transfer, composite, blend, merge,
+      morphology, tile, drop shadow, displacement map, convolve matrix;
+      tainting) on SVG elements and as CSS filter: url()
+- [ ] Filters: feImage, feTurbulence, the lighting primitives,
+      kernelUnitLength; the bounding box of a CSS box's url() filter is its
+      border box, not its pre-effects ink overflow (transformed children);
+      filter lists of several url()s on SVG elements; a frame's content in a
+      url() filter group is drawn about 3 px up and left; frames inside
+      same-origin frames are not checked for other origins
 - [ ] SMIL animation; CSS transforms and animations on SVG elements
 - [ ] External references (use and image of other URLs, through the loader),
       foreignObject's HTML, .svgz without Content-Encoding
@@ -3115,7 +3123,7 @@ Script bindings (`Web.Bindings*`, `Web.Script*`):
 - [ ] getComputedStyle: top/left/right/bottom of positioned boxes are not
       resolved to px
 - [x] filter: drop-shadow()
-- [ ] filter: url() references are not drawn
+- [x] filter: url() references (SVG filter elements of the document)
 - [ ] text-overflow: the start side value, and ellipses in right-to-left
       lines; line clamping over block children (only a clamped box's own
       lines are counted)

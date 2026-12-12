@@ -911,6 +911,7 @@ libjson, libcss, libsvg, libxml
 - [SVG (libsvg)](architecture/document-formats.md#svg-libsvg)
   - Documents ([in SVG (libsvg)](architecture/document-formats.md#svg-libsvg))
   - Rendering ([in SVG (libsvg)](architecture/document-formats.md#svg-libsvg))
+  - Filters ([in SVG (libsvg)](architecture/document-formats.md#svg-libsvg))
   - As an image ([in SVG (libsvg)](architecture/document-formats.md#svg-libsvg))
   - Not done yet ([in SVG (libsvg)](architecture/document-formats.md#svg-libsvg))
   - Tests ([in SVG (libsvg)](architecture/document-formats.md#svg-libsvg))

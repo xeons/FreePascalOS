@@ -106,7 +106,7 @@ type
     procedure RenderContent(Node: TSvgNode; Style: TCssComputedStyle; const State: TSvgRenderState;
       Opacity: Double);
     procedure RenderInLayer(Node: TSvgNode; Style: TCssComputedStyle; const State: TSvgRenderState;
-      Opacity: Double; ClipNode, MaskNode: TSvgNode);
+      Opacity: Double; ClipNode, MaskNode, FilterNode: TSvgNode);
     procedure RenderShape(Node: TSvgNode; Style: TCssComputedStyle; const State: TSvgRenderState; Opacity: Double);
     procedure RenderText(Node: TSvgNode; Style: TCssComputedStyle; const State: TSvgRenderState; Opacity: Double);
     procedure RenderImage(Node: TSvgNode; Style: TCssComputedStyle; const State: TSvgRenderState; Opacity: Double);
@@ -161,7 +161,10 @@ uses
   Css.PropertyIds,
   Svg.Geometry,
   Svg.StyleValues,
-  Svg.Text;
+  Svg.Text,
+  Svg.FilterGraphs,
+  Svg.FilterBuilder,
+  Svg.FilterSources;
 
 const
   MaximumDepth = 256;
@@ -306,7 +309,7 @@ var
   Style: TCssComputedStyle;
   NodeState: TSvgRenderState;
   Opacity: Double;
-  ClipNode, MaskNode: TSvgNode;
+  ClipNode, MaskNode, FilterNode: TSvgNode;
 begin
   if not Node.IsElement or not IsRenderedKind(Node.ElementKind) or (FDepth >= MaximumDepth) then
     Exit;
@@ -327,10 +330,16 @@ begin
       Exit;
     ClipNode := ReferencedNode(FDocument, ReferenceOfUrl(Style, cpClipPath), SvgClipPath);
     MaskNode := ReferencedNode(FDocument, MaskReference(Node), SvgMask);
-    if (ClipNode = nil) and (MaskNode = nil) and ((Opacity >= 1) or CanFoldOpacity(Node, Style)) then
+    { The host draws the root's filter with its opacity. }
+    if (Node = FDocument.Root) and FDocument.HostDrawsRootOpacity then
+      FilterNode := nil
+    else
+      FilterNode := ReferencedNode(FDocument, FilterReferenceOf(Style), SvgFilter);
+    if (ClipNode = nil) and (MaskNode = nil) and (FilterNode = nil) and
+       ((Opacity >= 1) or CanFoldOpacity(Node, Style)) then
       RenderContent(Node, Style, NodeState, Opacity)
     else
-      RenderInLayer(Node, Style, NodeState, Opacity, ClipNode, MaskNode);
+      RenderInLayer(Node, Style, NodeState, Opacity, ClipNode, MaskNode, FilterNode);
   finally
     Dec(FDepth);
     Style.Release;
@@ -526,19 +535,49 @@ end;
 
 { ---- layers, clips and masks ---- }
 
+{ Filter Effects 1: the element is drawn into a layer covering its
+  filter region, then filtered there (before clipping, masking and
+  opacity). }
 procedure TSvgRenderer.RenderInLayer(Node: TSvgNode; Style: TCssComputedStyle; const State: TSvgRenderState;
-  Opacity: Double; ClipNode, MaskNode: TSvgNode);
+  Opacity: Double; ClipNode, MaskNode, FilterNode: TSvgNode);
 var
   Area, Wanted: TRectangle;
-  Bounds: TPathBounds;
+  Bounds, BoundingBox: TPathBounds;
   Layer: TSurface;
   Saved: TCanvas;
   LayerState: TSvgRenderState;
   Mask, Other: TCoverageMask;
   HasMask: Boolean;
+  Source: TSvgFilterSource;
+  Graph: TFilterGraph;
+  Origin: TPrecisePoint;
 begin
   Area := RegionBounds(FCanvas.Clip);
-  Bounds := ElementBounds(Node, Style, State.Transform, State, True);
+  if FilterNode <> nil then
+  begin
+    BoundingBox := ElementBounds(Node, Style, IdentityTransform, State, False);
+    { A shape with no geometry is not rendered, filter or not. }
+    if (Node.ElementKind in [SvgPath, SvgPolygon, SvgPolyline]) and BoundingBox.Empty then
+      Exit;
+    if (Node.ElementKind in [SvgRect, SvgCircle, SvgEllipse, SvgImage]) and
+       (BoundingBox.Empty or (BoundingBox.Right <= BoundingBox.Left) or (BoundingBox.Bottom <= BoundingBox.Top)) then
+      Exit;
+    if BoundingBox.Empty then
+      BoundingBox := RectangleBounds(0, 0, 0, 0, IdentityTransform);
+    Source := TSvgFilterSource.Create;
+    try
+      BuildFilterGraph(Source, FilterNode, BoundingBox.Left, BoundingBox.Top, BoundingBox.Right - BoundingBox.Left,
+        BoundingBox.Bottom - BoundingBox.Top, State.Viewport.Width, State.Viewport.Height, Graph);
+    finally
+      Source.Free;
+    end;
+    if (Graph.Width <= 0) or (Graph.Height <= 0) then
+      Exit;
+    Bounds := RectangleBounds(BoundingBox.Left + Graph.X, BoundingBox.Top + Graph.Y, Graph.Width, Graph.Height,
+      State.Transform);
+  end
+  else
+    Bounds := ElementBounds(Node, Style, State.Transform, State, True);
   if Bounds.Empty then
     Exit;
   Wanted.Left := Floor(Bounds.Left) - 1;
@@ -558,6 +597,12 @@ begin
       RenderContent(Node, Style, LayerState, 1);
     finally
       FCanvas := Saved;
+    end;
+    if FilterNode <> nil then
+    begin
+      Origin := TransformPoint(LayerState.Transform, BoundingBox.Left, BoundingBox.Top);
+      ApplyFilterGraph(Layer, Graph, Origin.X, Origin.Y,
+        Sqrt(Abs(State.Transform.A * State.Transform.D - State.Transform.B * State.Transform.C)));
     end;
     HasMask := False;
     if ClipNode <> nil then

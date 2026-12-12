@@ -603,6 +603,28 @@ own clip path) and the mask's luminance (maskUnits,
 maskContentUnits, its region; mask-type alpha). Symbols, defs, paint
 servers, clip paths and masks draw nothing themselves.
 
+**Filters** (Filter Effects 1): an element whose filter is one url()
+naming a filter element draws into a layer over the filter region
+before its clip, mask and opacity, and the layer is filtered there.
+`Svg.FilterBuilder` turns the filter element into a graph
+(`Svg.FilterGraphs`) for a bounding box: filterUnits place the region
+(objectBoundingBox -10%/120% by default), primitiveUnits the
+subregions and lengths (user space percentages are of the viewport), a
+subregion defaults to the union of its inputs' (else the region), and
+in/in2/result become indices. It reads the elements through a
+`TFilterElementSource` (`Svg.FilterSources` for libsvg's nodes,
+`Web.Paint.FilterReferences` for libweb's DOM), so the same builder
+serves CSS filter: url(). Evaluation works on premultiplied float
+images over the region at the device scale, in linearRGB or sRGB per
+color-interpolation-filters: feFlood, feOffset, feGaussianBlur (three
+box blurs), feColorMatrix, feComponentTransfer, feComposite, feBlend,
+feMerge, feMorphology, feTile, feDropShadow, feDisplacementMap and
+feConvolveMatrix; feImage, feTurbulence and the lighting primitives
+give transparent black. Tainting: a flood, shadow or lighting colour
+that uses currentcolor (and a CSS drop-shadow() in currentcolor before
+the url()) taints what it makes, and a tainted map displaces nothing.
+A shape with no geometry is not drawn even through a filter.
+
 **As an image** (`Svg.Images`): `TSvgImage` is a scalable image over a
 document; its natural size is the root's width and height, a missing
 one following the viewBox's ratio, and without either CSS's default
@@ -615,7 +637,9 @@ doctype). Inline SVG makes its images deferred: drawn only when
 painted, at the size shown.
 
 **Not done yet.** Markers; text along a textPath's path, text
-decorations, vertical text and bidirectional reordering; filters;
+decorations, vertical text and bidirectional reordering; feImage,
+feTurbulence and the lighting filter primitives, kernelUnitLength and
+filter lists of more than one url() on SVG elements;
 SVG animation (SMIL) and CSS transforms or animations on SVG elements;
 external references (other files' elements, `<image>` of other URLs);
 foreignObject's HTML; gzip-compressed files (.svgz served without
@@ -623,7 +647,7 @@ Content-Encoding); `context-fill`/`context-stroke`; miter-clip and
 arcs joins are miters.
 
 **Tests.** `make svg-test` draws small documents and probes the pixels
-each feature decides (172 checks: shapes, path data with arcs and
+each feature decides (179 checks: shapes, path data with arcs and
 implicit commands, fill rules, caps, joins, miter limits, dashes,
 paint order, transforms, viewBox and preserveAspectRatio, nested
 viewports, group and paint opacity, currentColor, the cascade with

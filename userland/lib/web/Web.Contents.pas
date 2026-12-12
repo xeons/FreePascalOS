@@ -115,6 +115,7 @@ uses
   Web.Layout.PositionedPlacement,
   Web.Layout.Ruby,
   Web.Text.Emphasis,
+  Web.Paint.FilterReferences,
   Web.Layout.Anchors,
   Web.Layout.AnchorStyles,
   Web.Layout.AnchoredBoxes,
