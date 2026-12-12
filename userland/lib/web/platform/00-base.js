@@ -79,12 +79,30 @@
     return new TextDecoder().decode(bytes);
   };
 
+  // By the internal slots, so a dedicated worker's buffers (another
+  // realm's) count too.
+  const arrayBufferByteLength = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, "byteLength").get;
+  const typedArrayName = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(Uint8Array.prototype),
+    Symbol.toStringTag).get;
+  internal.isArrayBuffer = function (value) {
+    if (value === null || typeof value !== "object") return false;
+    try {
+      arrayBufferByteLength.call(value);
+      return true;
+    } catch (error) {
+      return false;
+    }
+  };
+  // The TypedArray's kind ("Uint8Array"...), or undefined for anything else.
+  internal.typedArrayName = function (value) {
+    return typedArrayName.call(value);
+  };
   internal.isBufferSource = function (value) {
-    return value instanceof ArrayBuffer || ArrayBuffer.isView(value);
+    return internal.isArrayBuffer(value) || ArrayBuffer.isView(value);
   };
   // A copy of a BufferSource's bytes.
   internal.bufferBytes = function (value) {
-    if (value instanceof ArrayBuffer) return new Uint8Array(value.slice(0));
+    if (internal.isArrayBuffer(value)) return new Uint8Array(ArrayBuffer.prototype.slice.call(value, 0));
     return new Uint8Array(value.buffer.slice(value.byteOffset, value.byteOffset + value.byteLength));
   };
 

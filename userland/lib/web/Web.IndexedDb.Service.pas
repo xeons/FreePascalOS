@@ -67,7 +67,8 @@ uses
   SysUtils,
   Classes,
   Web.IndexedDb.Wire,
-  Web.IndexedDb.Database;
+  Web.IndexedDb.Database,
+  Web.Locks;
 
 const
   { Requests (the first byte). }
@@ -96,6 +97,17 @@ const
   IdbOpEstimate = 23;
   IdbOpPersist = 24;
   IdbOpPersisted = 25;
+  { Web Locks (Web.Locks): a request (token, name, mode, ifAvailable,
+    steal, the client's id; the reply an IdbLock outcome), a release and
+    an abort (token; the abort's reply whether it was still queued), and
+    a query (the origin's held locks and requests). }
+  IdbOpLockRequest = 26;
+  IdbOpLockRelease = 27;
+  IdbOpLockAbort = 28;
+  IdbOpLockQuery = 29;
+
+  IdbLockQueued = 1;
+  IdbLockNotAvailable = 2;
 
   { What an open, a delete or a begin led to (after IdbStatusOk). A
     wait of an open or delete says how many other connections are still
@@ -112,6 +124,10 @@ const
     notices of the others (in that order): its request token. It asks
     again then, and fires blocked if the others are still open. }
   IdbNoticeBlocked = 3;
+  { A lock request of the client was granted, or a lock it held was
+    stolen: its token. }
+  IdbNoticeLockGranted = 4;
+  IdbNoticeLockStolen = 5;
 
   TransactionReadOnly = 0;
   TransactionReadWrite = 1;
@@ -196,6 +212,7 @@ type
     FConnections: TFPList;
     FTransactions: TFPList;
     FPendings: TFPList;
+    FLocks: TLockManager;
     FNextId: LongWord;
     FQuotaBytes: Int64;
     function NewId: LongWord;
@@ -228,6 +245,11 @@ type
     procedure RecordOperation(Operation: Byte; Transaction: TIdbTransaction; Reader: TIdbReader;
       Writer: TIdbWriter);
     procedure DispatchRequest(Client: TIndexedDbClient; Origin: TIdbOriginData; Reader: TIdbReader; Writer: TIdbWriter);
+    procedure LockNotice(Entry: TLockEntry; Kind: Byte);
+    procedure LockGranted(Entry: TLockEntry);
+    procedure LockStolen(Entry: TLockEntry);
+    procedure RequestLock(Client: TIndexedDbClient; Origin: TIdbOriginData; Reader: TIdbReader; Writer: TIdbWriter);
+    procedure QueryLocks(Origin: TIdbOriginData; Writer: TIdbWriter);
   public
     { Folder: where origins' files go ('' keeps everything in memory). }
     constructor Create(const AFolder: string);
@@ -342,6 +364,9 @@ begin
   FConnections := TFPList.Create;
   FTransactions := TFPList.Create;
   FPendings := TFPList.Create;
+  FLocks := TLockManager.Create;
+  FLocks.OnGranted := @LockGranted;
+  FLocks.OnStolen := @LockStolen;
   FQuotaBytes := DefaultQuotaBytes;
 end;
 
@@ -364,6 +389,7 @@ begin
   FConnections.Free;
   FTransactions.Free;
   FPendings.Free;
+  FLocks.Free;
   FOrigins.Free;
   DoneCriticalSection(FLock);
   inherited Destroy;
@@ -1064,8 +1090,98 @@ begin
         Writer.WriteBoolean(True);
       end;
     IdbOpPersisted: Writer.WriteBoolean(Origin.Persisted);
+    IdbOpLockRequest: RequestLock(Client, Origin, Reader, Writer);
+    IdbOpLockRelease: FLocks.Release(Client, Reader.ReadLongWord);
+    IdbOpLockAbort: Writer.WriteBoolean(FLocks.Abort(Client, Reader.ReadLongWord));
+    IdbOpLockQuery: QueryLocks(Origin, Writer);
   else
     raise EIdbMalformed.Create('unknown IndexedDB request');
+  end;
+end;
+
+procedure TIndexedDbService.LockNotice(Entry: TLockEntry; Kind: Byte);
+var
+  Notice: TIdbWriter;
+begin
+  Notice := TIdbWriter.Create;
+  try
+    Notice.WriteByte(Kind);
+    Notice.WriteLongWord(Entry.Token);
+    TIndexedDbClient(Entry.Client).Notice(Notice.Data);
+  finally
+    Notice.Free;
+  end;
+end;
+
+procedure TIndexedDbService.LockGranted(Entry: TLockEntry);
+begin
+  LockNotice(Entry, IdbNoticeLockGranted);
+end;
+
+procedure TIndexedDbService.LockStolen(Entry: TLockEntry);
+begin
+  LockNotice(Entry, IdbNoticeLockStolen);
+end;
+
+procedure TIndexedDbService.RequestLock(Client: TIndexedDbClient; Origin: TIdbOriginData; Reader: TIdbReader;
+  Writer: TIdbWriter);
+var
+  Entry: TLockEntry;
+  IfAvailable, Steal: Boolean;
+  Mode: Byte;
+begin
+  Entry := TLockEntry.Create;
+  try
+    Entry.Client := Client;
+    Entry.Origin := Origin.Origin;
+    Entry.Token := Reader.ReadLongWord;
+    Entry.Name := Reader.ReadRaw;
+    Mode := Reader.ReadByte;
+    if Mode > Ord(High(TLockMode)) then
+      raise EIdbMalformed.Create('unknown lock mode');
+    Entry.Mode := TLockMode(Mode);
+    IfAvailable := Reader.ReadBoolean;
+    Steal := Reader.ReadBoolean;
+    Entry.ClientId := Reader.ReadRaw;
+  except
+    Entry.Free;
+    raise;
+  end;
+  if FLocks.Request(Entry, IfAvailable, Steal) = lroNotAvailable then
+    Writer.WriteByte(IdbLockNotAvailable)
+  else
+    Writer.WriteByte(IdbLockQueued);
+end;
+
+procedure TIndexedDbService.QueryLocks(Origin: TIdbOriginData; Writer: TIdbWriter);
+var
+  Held, Pending: TFPList;
+
+  procedure WriteList(List: TFPList);
+  var
+    Index: Integer;
+    Entry: TLockEntry;
+  begin
+    Writer.WriteLongWord(List.Count);
+    for Index := 0 to List.Count - 1 do
+    begin
+      Entry := TLockEntry(List[Index]);
+      Writer.WriteRaw(Entry.Name);
+      Writer.WriteByte(Ord(Entry.Mode));
+      Writer.WriteRaw(Entry.ClientId);
+    end;
+  end;
+
+begin
+  Held := TFPList.Create;
+  Pending := TFPList.Create;
+  try
+    FLocks.Snapshot(Origin.Origin, Held, Pending);
+    WriteList(Held);
+    WriteList(Pending);
+  finally
+    Held.Free;
+    Pending.Free;
   end;
 end;
 
@@ -1132,6 +1248,7 @@ var
 begin
   EnterCriticalSection(FLock);
   try
+    FLocks.ClientClosed(Client);
     Position := FTransactions.Count - 1;
     while Position >= 0 do
     begin

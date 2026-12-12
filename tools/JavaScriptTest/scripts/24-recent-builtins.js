@@ -22,6 +22,7 @@ console.log(Object.groupBy([1, 2, 3, 4], x => x % 2 ? "odd" : "even"), Map.group
 Promise.try(() => 7).then(v => console.log("try", v));
 console.log(/\p{Script=Greek}+/u.exec("abc αβγ def")[0], /\p{sc=Cyrillic}/u.test("ж"), /\p{Script=Devanagari}+/u.exec("x नमस्ते y")[0].length, /\p{scx=Hangul}/u.test("한"));
 console.log(/\p{Script=Thai}/u.test("ก"), /\p{Script=Armenian}/u.test("Ա"), /\p{Script=Georgian}/u.test("ა"), /\p{Script=Ethiopic}/u.test("ሀ"), /^\p{Script=Latin}+$/u.test("Ærøskøbing"));
+console.log("idents", /^\p{ID_Start}\p{ID_Continue}*$/u.test("\u00e9t\u00e91"), /\p{IDS}/u.test("\u2118"), /\p{ID_Start}/u.test("1"), /\p{ID_Continue}/u.test("1"), /[\p{XID_Continue}]/u.test("\u00b7"), /\P{ID_Continue}/u.test("_"), /^[$\u200c\p{ID_Continue}]+$/u.test("a\u200c$"));
 /* expected
 1 fromAsync function
 3 true
@@ -31,6 +32,7 @@ console.log(/\p{Script=Thai}/u.test("ก"), /\p{Script=Armenian}/u.test("Ա"), /
 [Object: null prototype] { odd: [ 1, 3 ], even: [ 2, 4 ] } [ 2, 3 ] function
 αβγ true 6 true
 true true true true true
+idents true true false true true false true
 null TypeError
 bad mapper TypeError
 try 7

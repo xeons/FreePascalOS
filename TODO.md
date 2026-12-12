@@ -3205,13 +3205,22 @@ Script bindings (`Web.Bindings*`, `Web.Script*`):
       navigator.clipboard over the system clipboard,
       navigator.mediaCapabilities from the media backend's decoders,
       cookieStore, SuppressedError, AbortSignal.any as dependent signals
+- [x] navigator.locks (Web Locks, kept by the storage service for all
+      of an origin's processes; released when a context or its process
+      goes), URLPattern (with \p{ID_Start}/\p{ID_Continue} in
+      libjavascript), navigator.mediaSession on the browser window's
+      taskbar thumbnail buttons, CryptoKey and all of SubtleCrypto (RSA
+      signing, OAEP and key generation added to libcryptography)
 - [ ] More of what those scripts look up, standard and missing, by how
-      often: navigator.locks (Web Locks, shared by the origin's processes
-      through the browser process), URLPattern,
-      navigator.mediaSession wired to the browser's media controls,
-      document.hasStorageAccess, Notification, CryptoKey; scheduler.yield
+      often: document.hasStorageAccess, Notification; scheduler.yield
       inheriting across frames and through timers and
       requestIdleCallback
+- [ ] Web Cryptography: Ed448 and X448, the modern algorithms draft
+      (ML-KEM, ML-DSA, ChaCha20-Poly1305, SHA-3), CryptoKey in
+      structured clone (postMessage, IndexedDB), compressed EC points
+- [ ] Media Session: a tab audio indicator and media keys for the
+      browser (neither exists yet); artwork on the taskbar thumbnail;
+      seek actions from the thumbnail's progress
 - [ ] The browser's setting for audible autoplay: plumb it to
       TPageScriptExecutor.AudibleAutoplayBlocked through the web view
       and the content process (allowed until then)

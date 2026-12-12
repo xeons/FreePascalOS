@@ -576,12 +576,17 @@ error) over `TScriptEnvironment`:
 | 33-clipboard | the Async Clipboard API: navigator.clipboard (Clipboard: readText, writeText, read, write) and ClipboardItem (getType, supports) over the system clipboard (`ReadClipboard`/`WriteClipboard` environment hooks, natives in `Web.Script.NativeClipboard`); every call needs transient activation, read and write carry text/plain; clipboard-write is granted in Permissions; secure contexts only |
 | 34-cookie-store | the Cookie Store API: window.cookieStore (CookieStore: get, getAll, set, delete; CookieChangeEvent, onchange) over the document's cookie getter and setter, with the specification's checks of names, values, domains, paths and expiry; changes the page makes are noticed and fired in a task; secure contexts only |
 | 35-fonts | FontFace, FontFaceSet, document.fonts (settled at once: style sheets' fonts are the loader's) |
+| 36-crypto-encoding | Web Cryptography's key formats: base64url for JSON Web Keys, the DER of SubjectPublicKeyInfo, PKCS #8, RSAPublicKey, RSAPrivateKey, ECPrivateKey and RFC 8410's curve keys (see "Web Cryptography") |
 | 37-readable-streams | the Streams Standard's readable side, by its abstract operations: ReadableStream (default and byte streams, getReader with BYOB mode, tee of both kinds, async iteration, ReadableStream.from), ReadableStreamDefaultReader, ReadableStreamBYOBReader (read with min), ReadableStreamDefaultController, ReadableByteStreamController (autoAllocateChunkSize, pending pull-intos), ReadableStreamBYOBRequest (respond, respondWithNewView; buffers move by ArrayBuffer transfer), ByteLengthQueuingStrategy, CountQueuingStrategy; the operations other scripts use are in `internal.streams` |
 | 38-writable-streams | WritableStream, WritableStreamDefaultWriter, WritableStreamDefaultController (signal, error) with the erroring/abort states and backpressure; ReadableStream's pipeTo and pipeThrough (preventClose/Abort/Cancel, an abort signal) |
 | 39-transform-streams | TransformStream (writable and readable strategies, cancel) and TransformStreamDefaultController (enqueue, error, terminate) |
 | 40-streams-blobs | TextDecoderStream and TextEncoderStream; the stream helpers fetch uses (streamOfBytes, readAllBytes); Blob, File, FileReader, blob: URLs; FormData |
+| 42-crypto-keys | CryptoKey (its algorithm and usages cached objects), the algorithms registered for each operation and the normalization of an AlgorithmIdentifier into its dictionary |
+| 43-crypto-secret-keys, 44-crypto-key-pairs | the algorithms: AES-CTR, AES-CBC, AES-GCM, AES-KW, HMAC, HKDF, PBKDF2; RSASSA-PKCS1-v1_5, RSA-PSS, RSA-OAEP, ECDSA, ECDH (P-256, P-384, P-521), Ed25519, X25519 |
+| 45-subtle-crypto | SubtleCrypto (crypto.subtle): every method, each failure a rejected promise |
 | 50-fetch | AbortController and AbortSignal (abort, timeout, any as a dependent signal over flattened sources), Headers (guards, forbidden names), Request, Response (the body mixin, clone with tee), fetch(), XMLHttpRequest (all response types; synchronous requests too) |
 | 51-scheduling | Prioritized Task Scheduling (see "Task scheduling"): window.scheduler (postTask, yield), TaskController, TaskSignal (priority, any), TaskPriorityChangeEvent |
+| 53-url-pattern | URLPattern (the URL Pattern Standard): the tokenizer, the pattern parser and its regular expressions, canonicalization of each component through the URL parser, the constructor string parser, test and exec, hasRegExpGroups, ignoreCase |
 | 54-structured-clone | structuredClone and the clone postMessage makes within a heap (HTML StructuredSerializeWithTransfer): primitives, arrays, objects, wrapper objects, Date, RegExp, Map, Set, errors by name, DOMException, ArrayBuffer (resizable too; transferred ones copied, then detached), typed arrays and DataView over the cloned buffers, Blob, File, the hooks of other files (`internal.cloneHooks`); a MessagePort is transferred only when it is in the transfer list, and one the message refers to that is not is a DataCloneError (`internal.cloneTransferring`) |
 | 55-serialization | StructuredSerialize to text and back, for values going to another heap (worker agents, BroadcastChannel, message links): primitives, arrays, objects, the wrapper objects, Date, RegExp, Map, Set, errors, ArrayBuffer, typed arrays and DataView, Blob, File, transferred ports |
 | 57-webassembly | the WebAssembly namespace (see "The JavaScript WebAssembly object") |
@@ -602,6 +607,7 @@ error) over `TScriptEnvironment`:
 | 79-media-controls | The native controls of a media element with `controls`: pointer state per element, hover, dragging the seek and volume tracks, clicks (play, mute, fullscreen, the picture), double click to fullscreen, keys when focused (Space/k, arrows, Home/End, m, f), the bar hiding while playing; the painter draws them from `TMediaSession.Controls` (`Web.Media.Controls` geometry, `Web.Paint.MediaControls`), `natives.mediaControlsHit` answers what is under a point |
 | 79-media-source | Media Source Extensions (media.md, "Media Source Extensions"): MediaSource, SourceBuffer, SourceBufferList, ManagedMediaSource, ManagedSourceBuffer, BufferedChangeEvent; createObjectURL of a MediaSource; the element's buffered, seekable and duration from the source |
 | 79-media-capabilities | navigator.mediaCapabilities (MediaCapabilities: decodingInfo, encodingInfo): configurations checked as the specification asks, answered from the media backend's decoders (canPlayType for files, MediaSource.isTypeSupported for media sources); WebRTC and encoding unsupported; software decoding is smooth up to 1080p60 and never power efficient |
+| 79-media-session | the Media Session API: navigator.mediaSession (MediaSession: metadata, playbackState, setActionHandler, setPositionState, setMicrophoneActive, setCameraActive, setScreenshareActive), MediaMetadata, ChapterInformation (see "Media Session") |
 | 80-structured-serialize | StructuredSerializeForStorage and StructuredDeserialize to and from bytes (see "IndexedDB, the Cache API and navigator.storage") |
 | 81-indexeddb-keys | IndexedDB keys as byte strings that sort as keys, key paths, IDBKeyRange |
 | 82-indexeddb-backend | the requests to the storage service and their replies, its notices, tasks that are never clamped |
@@ -609,6 +615,7 @@ error) over `TScriptEnvironment`:
 | 84-indexeddb-stores | IDBObjectStore, IDBIndex, IDBCursor, IDBCursorWithValue |
 | 85-storage-manager | StorageManager (navigator.storage: estimate, persist, persisted) |
 | 86-cache-storage | CacheStorage (window.caches) and Cache |
+| 88-web-locks | Web Locks: navigator.locks (LockManager: request, query) and Lock, over the storage service (web-workers-storage.md, "Web Locks") |
 | 87-trusted-types | Trusted Types (see "Trusted Types"): TrustedHTML, TrustedScript, TrustedScriptURL, TrustedTypePolicy, TrustedTypePolicyFactory and window.trustedTypes; the injection sinks wrapped to take trusted values when CSP requires them |
 
 The environment hooks they use (`Web.ScriptEnvironment`):
@@ -985,6 +992,40 @@ Function) and whether the code came from such objects; untrusted code
 goes through the default policy (`natives.onCompileStrings`) and is
 refused unless the policy returns it unchanged, then CSP's
 'unsafe-eval' check runs.
+
+**Web Cryptography** (`platform/36-` and `42-` to `45-`,
+`Web.Script.NativeCryptoCiphers`, `Web.Script.NativeCryptoKeys`). The
+scripts do what the standard's methods say (argument conversion,
+normalizing the algorithm into its operation's dictionary in WebIDL's
+member order, the key's algorithm and usages, the operation, a
+rejected promise for every failure) and the natives do the
+cryptography over libcryptography, on bytes: AES (any GCM nonce
+length, tags of 32 to 128 bits; CTR with a counter of 1 to 128 bits),
+HMAC, HKDF, PBKDF2, ECDSA and ECDH on P-256, P-384 and P-521, Ed25519,
+X25519, and RSA (`Crypto.RsaPrivate`: PKCS #1 v1.5 and PSS signing,
+OAEP; `Crypto.RsaKeyGeneration`: new keys of 256 to 8192 bits, public
+exponent 3 or 65537). A key's material stays in the script heap with
+the CryptoKey (a WeakMap); formats raw (raw-public, raw-secret), spki,
+pkcs8 and jwk. wrapKey and unwrapKey use AES-KW or any cipher's
+encrypt/decrypt, a JWK as its JSON text. Not there: Ed448, X448,
+ML-KEM and ML-DSA (the "modern algorithms" draft), CryptoKey in
+structured clone, compressed elliptic curve points.
+
+**Media Session** (`platform/79-media-session.js`,
+`Web.Script.NativeMediaSession`). Each change of the session (metadata,
+playback state, the actions with a handler, the position state) goes
+to `TScriptEnvironment.MediaSessionChanged` as lines; only the
+top-level window's reaches the host (`TPageScriptExecutor.
+OnMediaSessionChanged`, then `TWebEngineView.OnMediaSession`, and from
+a content process IpcMediaSessionState 236). The browser shows the
+active tab's session, or else a tab whose session plays, as previous,
+play or pause and next buttons on its taskbar button's thumbnail (as
+the Media Player does); a press goes back as an action
+(`TWebView.MediaSessionAction`, IpcMediaSessionAction 154, then
+`TPageScriptExecutor.MediaSessionAction`: `natives.onMediaSessionAction`
+runs the page's handler). A new document starts without a session.
+There is no tab audio indicator or media key handling yet for it to
+use; artwork is resolved but not fetched.
 
 **Not done yet**: TreeWalker, `<object>` and `<embed>`
 documents, frameset layout (`<frame>` loads but is laid out as an

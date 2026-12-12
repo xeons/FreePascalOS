@@ -229,6 +229,8 @@ type
     FZoom: Double;
     { Events. }
     FOnTitleChanged: TWebViewTextEvent;
+    FOnMediaSession: TWebViewTextEvent;
+    FMediaSession: string;
     FOnLocationChanged: TWebViewTextEvent;
     FOnLoadingStateChanged: TWebViewLoadingEvent;
     FOnFaviconChanged: TWebViewEvent;
@@ -272,6 +274,7 @@ type
     { Told to the host. }
     procedure TellLocation(const Url: string);
     procedure TellTitle(const Title: string);
+    procedure TellMediaSession(const State: string);
     procedure TellLoadingState(State: TLoadingState);
     procedure TellFavicon(Image: TImage);
     procedure TellStatus(const Value: string);
@@ -317,6 +320,7 @@ type
     { In the program (WebView.Control.Local.inc). }
     procedure EnsureEngine;
     procedure EngineTitleChanged(Sender: TWebEngineView; const Value: string);
+    procedure EngineMediaSession(Sender: TWebEngineView; const Value: string);
     procedure EngineLocationChanged(Sender: TWebEngineView; const Value: string);
     procedure EngineLoadingStateChanged(Sender: TWebEngineView; State: TLoadingState);
     procedure EngineFaviconChanged(Sender: TWebEngineView);
@@ -500,6 +504,11 @@ type
     property OnScriptDialog: TWebViewDialogEvent read FOnScriptDialog write FOnScriptDialog;
     property OnConsoleMessage: TWebViewConsoleEvent read FOnConsoleMessage write FOnConsoleMessage;
     property OnTitleChanged: TWebViewTextEvent read FOnTitleChanged write FOnTitleChanged;
+    { The page's media session changed: its lines (playback state, title,
+      artist, album, the actions it handles, duration, position, rate). }
+    property OnMediaSession: TWebViewTextEvent read FOnMediaSession write FOnMediaSession;
+    { The page's media session as last told ('' for none). }
+    property MediaSession: string read FMediaSession;
     property OnLocationChanged: TWebViewTextEvent read FOnLocationChanged write FOnLocationChanged;
     property OnLoadingStateChanged: TWebViewLoadingEvent read FOnLoadingStateChanged write FOnLoadingStateChanged;
     property OnFaviconChanged: TWebViewEvent read FOnFaviconChanged write FOnFaviconChanged;
@@ -560,6 +569,9 @@ type
     { The host left fullscreen by itself (F11, Escape): the page hears
       fullscreenchange. }
     procedure FullscreenEnded;
+    { The browser's media controls ask the page's media session for an
+      action (play, pause, previoustrack, nexttrack, stop). }
+    procedure MediaSessionAction(const Action: string);
     property OnProcessEvent: TWebViewProcessEvent read FOnProcessEvent write FOnProcessEvent;
   end;
 
@@ -809,8 +821,26 @@ begin
     FOnTitleChanged(Self, Title);
 end;
 
+procedure TWebView.TellMediaSession(const State: string);
+begin
+  FMediaSession := State;
+  if Assigned(FOnMediaSession) then
+    FOnMediaSession(Self, State);
+end;
+
+procedure TWebView.MediaSessionAction(const Action: string);
+begin
+  if FEngine <> nil then
+    FEngine.MediaSessionAction(Action)
+  else if FProcess <> nil then
+    SendToProcess(IpcMediaSessionAction, EncodeText(Action));
+end;
+
 procedure TWebView.TellLoadingState(State: TLoadingState);
 begin
+  { A new document has no media session until its scripts make one. }
+  if (State = LoadingReceiving) and (FState <> LoadingReceiving) and (FMediaSession <> '') then
+    TellMediaSession('');
   FState := State;
   if Assigned(FOnLoadingStateChanged) then
     FOnLoadingStateChanged(Self, State);

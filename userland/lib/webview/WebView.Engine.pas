@@ -361,6 +361,7 @@ type
     FOnPopupMenu: TWebEngineViewMenuEvent;
     FOnReadClipboard: TWebEngineViewClipboardReadEvent;
     FOnWriteClipboard: TWebEngineViewTextEvent;
+    FOnMediaSession: TWebEngineViewTextEvent;
     FOnSelectionChanged: TWebEngineViewEvent;
     FOnNavigationRequest: TWebEngineViewNavigationEvent;
     FNetworkContext: TNetworkContext;
@@ -440,6 +441,7 @@ type
     function ScriptOpenWindow(const Url, Target, Features: string; UserActivated: Boolean): Boolean;
     function ScriptReadClipboard(out Contents: string): Boolean;
     function ScriptWriteClipboard(const Contents: string): Boolean;
+    procedure ScriptMediaSessionChanged(const State: string);
     function PopupBlockedByFilters(const Url: string): Boolean;
     procedure ApplyHiddenSelectors;
     function ScriptScreenMode(Kind: TScreenModeKind; Enter: Boolean): TScriptPermission;
@@ -746,6 +748,9 @@ type
     property OnFormPicker: TWebEngineViewPickerEvent read FOnFormPicker write FOnFormPicker;
     property OnReadClipboard: TWebEngineViewClipboardReadEvent read FOnReadClipboard write FOnReadClipboard;
     property OnWriteClipboard: TWebEngineViewTextEvent read FOnWriteClipboard write FOnWriteClipboard;
+    { The page's media session changed (TScriptEnvironment.MediaSessionChanged's
+      lines): the host's media controls show it. }
+    property OnMediaSession: TWebEngineViewTextEvent read FOnMediaSession write FOnMediaSession;
     property OnSelectionChanged: TWebEngineViewEvent read FOnSelectionChanged write FOnSelectionChanged;
     property OnNavigationRequest: TWebEngineViewNavigationEvent read FOnNavigationRequest write FOnNavigationRequest;
     { The network and local storage of the page (set before the first
@@ -794,6 +799,9 @@ type
     { The host left fullscreen by itself (F11, Escape in its window): the
       page hears fullscreenchange. }
     procedure FullscreenEnded;
+    { The host's media controls ask the page's media session for an
+      action (play, pause, previoustrack, nexttrack, stop...). }
+    procedure MediaSessionAction(const Action: string);
     { For a host that locks the pointer elsewhere (the content process's
       browser): the lock's motion, and its end or refusal. }
     procedure MoveLockedPointer(DeltaX, DeltaY: LongInt; Buttons: LongWord);

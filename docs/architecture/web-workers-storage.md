@@ -461,6 +461,26 @@ context, closed when the context goes; notices posted to the page's
 event loop from any thread) over its `IndexedDb` backend
 (`TWebEngineView.IndexedDb`, else `SharedIndexedDb`).
 
+**Web Locks** (`platform/88-web-locks.js`, `Web.Locks`). navigator.locks
+(LockManager: request, query; Lock) rides on the same service, so an
+origin's locks are shared by all its processes: the requests are ops
+26 to 29 (request, release, abort, query) and the grants and steals are
+notices 4 and 5 (`IdbNoticeLockGranted`, `IdbNoticeLockStolen`).
+`TLockManager` keeps the held locks and a queue per origin and name:
+a request is granted when it is first in its name's queue and nothing
+held conflicts (exclusive: nothing held; shared: no exclusive held);
+ifAvailable that cannot be granted at once answers "not available"
+(the callback gets null); steal releases the name's held locks (their
+requests reject with AbortError) and goes first. A lock belongs to
+the script context's client: `ClientClosed` (the context went, or its
+process died: the network service closes a dead connection's clients)
+releases its locks and drops its waiting requests, which may grant
+others. The page's side makes the callback's promise settle the
+request's and releases the lock when it does; a signal aborts a
+waiting request (AbortError, or the signal's reason). A dedicated
+worker shares its window's navigator, so its locks are the window's;
+shared and service workers have their own clients.
+
 **Tests.** `make web-script-test`: `indexeddb.js` (upgrades, stores,
 indexes, cursors, events and their order, abort, versionchange and
 blocked, deleteDatabase, databases), `indexeddb-values.js` (every
@@ -471,7 +491,9 @@ iterating), `indexeddb-lifetime.js` (promise chains in a transaction,
 commit(), a throwing handler, scheduling of overlapping transactions,
 an upgrade aborted by a unique index over duplicates, two connections),
 `cache-storage.js` (put, match, matchAll, keys, delete, Vary,
-ignoreSearch, caches.keys order, estimate, persist); these follow
+ignoreSearch, caches.keys order, estimate, persist), `web-locks.js`
+(grant order, shared and exclusive, ifAvailable, abort, steal, query,
+the option checks); these follow
 web-platform-tests' IndexedDB and cache-storage cases. `make web-test`
 (`WebTest.IndexedDb`: key order, entry lists, an origin's file read back
 by a new service with committed changes only, abort, an aborted upgrade,

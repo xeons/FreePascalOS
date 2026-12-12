@@ -32,6 +32,9 @@ interface
 
 procedure TestBigNumbers;
 procedure TestRsa;
+{ New keys (Crypto.RsaKeyGeneration), their signatures checked by the
+  public key side, OAEP both ways (Crypto.RsaPrivate). }
+procedure TestRsaPrivate;
 procedure TestEcdsa;
 
 implementation
@@ -41,6 +44,8 @@ uses
   Crypto.BigNumbers,
   Crypto.Digests,
   Crypto.Rsa,
+  Crypto.RsaPrivate,
+  Crypto.RsaKeyGeneration,
   Crypto.EllipticCurves,
   Crypto.Ecdsa;
 
@@ -97,6 +102,55 @@ begin
   SetBigNumberSmall(Value, 10);
   Check(not PrepareMontgomeryModulus(Modulus, Value), 'big numbers: even modulus refused');
   Check(not BigNumberFromHex(Value, '12g4'), 'big numbers: bad hexadecimal refused');
+end;
+
+procedure TestRsaPrivate;
+var
+  Parts: TRsaKeyParts;
+  ModulusBytes, PrivateBytes, ExponentBytes: array[0..BigNumberMaximumBytes - 1] of Byte;
+  Signature, Ciphertext, Plain: array[0..BigNumberMaximumBytes - 1] of Byte;
+  PublicKey: TRsaPublicKey;
+  PrivateKey: TRsaPrivateKey;
+  Digest: TDigestOutput;
+  Message: string;
+  Length_, ByteCount: Integer;
+  Product: TBigNumber;
+begin
+  Check(GenerateRsaKey(1024, 65537, Parts), 'rsa private: a 1024-bit key is made');
+  Check(BigNumberBitLength(Parts.Modulus) = 1024, 'rsa private: the modulus has 1024 bits');
+  Check(IsProbablePrime(Parts.Prime1, 8) and IsProbablePrime(Parts.Prime2, 8), 'rsa private: p and q are prime');
+  BigNumberFromHex(Product, '1fffffffffffffff');
+  Check(IsProbablePrime(Product, 8), 'rsa private: 2^61 - 1 is prime');
+  BigNumberFromHex(Product, '0fffffffdfffffff80000001');
+  Check(not IsProbablePrime(Product, 8), 'rsa private: (2^31 - 1)(2^61 - 1) is not');
+  ByteCount := 128;
+  BigNumberToBytes(Parts.Modulus, @ModulusBytes[0], ByteCount);
+  BigNumberToBytes(Parts.PrivateExponent, @PrivateBytes[0], ByteCount);
+  BigNumberToBytes(Parts.PublicExponent, @ExponentBytes[0], 3);
+  Check(PrepareRsaPublicKey(PublicKey, @ModulusBytes[0], ByteCount, @ExponentBytes[0], 3), 'rsa private: public key');
+  Check(PrepareRsaPrivateKey(PrivateKey, @ModulusBytes[0], ByteCount, @PrivateBytes[0], ByteCount),
+    'rsa private: private key');
+  Message := 'sign me';
+  ComputeDigest(DigestSha256, @Message[1], Length(Message), Digest);
+  Check(SignRsaPkcs1(PrivateKey, DigestSha256, @Digest[0], @Signature[0]) and
+    VerifyRsaPkcs1Signature(PublicKey, DigestSha256, @Digest[0], @Signature[0], ByteCount),
+    'rsa private: a PKCS #1 v1.5 signature verifies');
+  Check(SignRsaPss(PrivateKey, DigestSha256, @Digest[0], 32, @Signature[0]) and
+    VerifyRsaPssSignature(PublicKey, DigestSha256, @Digest[0], 32, @Signature[0], ByteCount),
+    'rsa private: a PSS signature verifies');
+  Signature[5] := Signature[5] xor 1;
+  Check(not VerifyRsaPssSignature(PublicKey, DigestSha256, @Digest[0], 32, @Signature[0], ByteCount),
+    'rsa private: a changed PSS signature does not');
+  Check(EncryptRsaOaep(PublicKey, DigestSha1, nil, 0, @Message[1], Length(Message), @Ciphertext[0]),
+    'rsa private: OAEP encrypts');
+  Check(DecryptRsaOaep(PrivateKey, DigestSha1, nil, 0, @Ciphertext[0], ByteCount, @Plain[0], Length_) and
+    (Length_ = Length(Message)) and (CompareByte(Plain[0], Message[1], Length_) = 0), 'rsa private: OAEP decrypts');
+  Check(not DecryptRsaOaep(PrivateKey, DigestSha1, PByte(PChar('label')), 5, @Ciphertext[0], ByteCount, @Plain[0],
+    Length_), 'rsa private: OAEP with another label fails');
+  Check(not EncryptRsaOaep(PublicKey, DigestSha256, nil, 0, @Plain[0], ByteCount - 65, @Ciphertext[0]),
+    'rsa private: OAEP refuses a message too long');
+  WipeRsaKeyParts(Parts);
+  WipeRsaPrivateKey(PrivateKey);
 end;
 
 procedure TestRsa;

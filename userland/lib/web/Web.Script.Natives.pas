@@ -91,6 +91,9 @@ uses
   Web.Script.NativeDevice,
   Web.Script.NativeTrustedTypes,
   Web.Script.NativeClipboard,
+  Web.Script.NativeMediaSession,
+  Web.Script.NativeCryptoCiphers,
+  Web.Script.NativeCryptoKeys,
   Web.Script.NativeInputFiles,
   Web.Script.NativeXPath,
   Web.Script.NativeStorage,
@@ -803,6 +806,9 @@ begin
   DefineDeviceNatives(Context, Natives);
   DefineTrustedTypesNatives(Context, Natives);
   DefineClipboardNatives(Context, Natives);
+  DefineMediaSessionNatives(Context, Natives);
+  DefineCryptoCipherNatives(Context, Natives);
+  DefineCryptoKeyNatives(Context, Natives);
   DefineInputFileNatives(Context, Natives);
   DefineXPathNatives(Context, Natives);
   DefineStorageNatives(Context, Natives);

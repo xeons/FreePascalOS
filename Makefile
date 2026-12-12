@@ -1683,10 +1683,11 @@ shell-test: $(SHELL_TEST)
 	@echo "SHELL TEST PASSED: $$(tail -n 1 build/tools/shell-test.out | cut -d ' ' -f 3-)"
 
 # libcryptography's algorithms for TLS (all but Crypto.Random, which needs
-# the kernel) build for the host too, and are checked there against
-# published known answers.
+# the kernel: the host's comes from tools/TlsTest) build for the host too,
+# and are checked there against published known answers.
 CRYPTO_TEST := build/tools/CryptoTest
 CRYPTO_TEST_SOURCES := $(wildcard tools/CryptoTest/*.pas) tools/CryptoTest/CryptoTest.RsaVectors.inc \
+	tools/TlsTest/Crypto.Random.pas \
 	$(filter-out %/Crypto.Random.pas %/Crypto.Contents.pas %/Crypto.MlKemRandom.pas,$(wildcard userland/lib/cryptography/*.pas))
 # ECDH and P-521 answers from Python's cryptography (OpenSSL).
 CRYPTO_CURVE_VECTORS := build/tools/crypto-test-units/CryptoTest.CurveVectors.inc
@@ -1707,7 +1708,7 @@ $(CRYPTO_POST_QUANTUM_VECTORS): tools/CryptoTest/make-post-quantum-vectors.py
 
 $(CRYPTO_TEST): $(CRYPTO_TEST_SOURCES) $(CRYPTO_POST_QUANTUM_VECTORS) $(CRYPTO_CURVE_VECTORS)
 	@mkdir -p build/tools/crypto-test-units
-	fpc -Mobjfpc -O2 -vew -Futools/CryptoTest -Fuuserland/lib/cryptography -Fushared -Fishared \
+	fpc -Mobjfpc -O2 -vew -Futools/CryptoTest -Futools/TlsTest -Fuuserland/lib/cryptography -Fushared -Fishared \
 		-Fibuild/tools/crypto-test-units -FUbuild/tools/crypto-test-units -o$@ tools/CryptoTest/CryptoTest.pas
 
 crypto-test: $(CRYPTO_TEST)

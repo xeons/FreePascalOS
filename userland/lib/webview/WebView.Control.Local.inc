@@ -48,6 +48,7 @@ begin
   if Assigned(FScriptExecutorFactory) or Assigned(DefaultScriptExecutorFactory) then
     FEngine.ScriptExecutorFactory := @InProcessFactory;
   FEngine.OnTitleChanged := @EngineTitleChanged;
+  FEngine.OnMediaSession := @EngineMediaSession;
   FEngine.OnLocationChanged := @EngineLocationChanged;
   FEngine.OnLoadingStateChanged := @EngineLoadingStateChanged;
   FEngine.OnFaviconChanged := @EngineFaviconChanged;
@@ -73,6 +74,11 @@ begin
   FEngine.Navigable.Fetcher.AboutPageProvider := FAboutPageProvider;
   if Focused then
     FEngine.SetFocus;
+end;
+
+procedure TWebView.EngineMediaSession(Sender: TWebEngineView; const Value: string);
+begin
+  TellMediaSession(Value);
 end;
 
 procedure TWebView.EngineTitleChanged(Sender: TWebEngineView; const Value: string);

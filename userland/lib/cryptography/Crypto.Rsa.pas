@@ -25,7 +25,8 @@
 {
   Checking RSA signatures (RFC 8017): PKCS #1 v1.5 (RSASSA-PKCS1-v1_5)
   and PSS (RSASSA-PSS with MGF1), over SHA-1, SHA-256, SHA-384 and
-  SHA-512. Only the public key operation is here; nothing signs.
+  SHA-512. Only the public key operation is here; Crypto.RsaPrivate
+  signs and decrypts.
 
   Callers hash the message themselves and pass the digest. Keys from
   1024 to 8192 bits are taken; a signature must be exactly as long as
@@ -66,6 +67,13 @@ function VerifyRsaPkcs1Signature(constref Key: TRsaPublicKey; Algorithm: TDigest
   uses the same digest as the message. }
 function VerifyRsaPssSignature(constref Key: TRsaPublicKey; Algorithm: TDigestAlgorithm; Digest: PByte;
   SaltLength: Integer; Signature: PByte; SignatureLength: PtrUInt): Boolean;
+
+{ For the private key's side (Crypto.RsaPrivate): the DigestInfo prefix
+  of a PKCS #1 v1.5 signature (False for a digest without one), and the
+  MGF1 mask (RFC 8017 appendix B.2.1) XORed into Data. }
+function DigestInfoPrefix(Algorithm: TDigestAlgorithm; out Prefix: PByte; out PrefixLength: Integer): Boolean;
+procedure ApplyMgf1Mask(Algorithm: TDigestAlgorithm; Seed: PByte; SeedLength: Integer; Data: PByte;
+  DataLength: Integer);
 
 implementation
 

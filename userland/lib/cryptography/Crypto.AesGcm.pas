@@ -69,6 +69,15 @@ procedure SealAesGcm(const Key: TAesGcmKey; Nonce: PByte; AdditionalData: PByte;
 function OpenAesGcm(const Key: TAesGcmKey; Nonce: PByte; AdditionalData: PByte; AdditionalLength: QWord;
   Ciphertext: PByte; Length: QWord; Tag: PByte; Plaintext: PByte): Boolean;
 
+{ The same with a nonce of any length (not 0: one of 12 bytes is used as
+  it is, any other is hashed, as SP 800-38D says) and a tag of TagLength
+  bytes (4 to 16; the full tag's first bytes). }
+procedure SealAesGcmWith(const Key: TAesGcmKey; Nonce: PByte; NonceLength: QWord; AdditionalData: PByte;
+  AdditionalLength: QWord; Plaintext: PByte; Length: QWord; Ciphertext: PByte; Tag: PByte; TagLength: Integer);
+function OpenAesGcmWith(const Key: TAesGcmKey; Nonce: PByte; NonceLength: QWord; AdditionalData: PByte;
+  AdditionalLength: QWord; Ciphertext: PByte; Length: QWord; Tag: PByte; TagLength: Integer;
+  Plaintext: PByte): Boolean;
+
 implementation
 
 uses
@@ -96,6 +105,27 @@ procedure MakeInitialCounter(Nonce: PByte; out Counter: TAesBlock);
 begin
   Move(Nonce^, Counter[0], AesGcmNonceSize);
   StoreBigEndian32(@Counter[12], 1);
+end;
+
+{ J0 for any nonce length: GHASH(nonce || padding || 0^64 || [len]64),
+  or nonce || 0^31 || 1 for 12 bytes. }
+procedure MakeAnyInitialCounter(const Key: TAesGcmKey; Nonce: PByte; NonceLength: QWord; out Counter: TAesBlock);
+var
+  Hash: TGhashContext;
+  Lengths: array[0..15] of Byte;
+begin
+  if NonceLength = AesGcmNonceSize then
+  begin
+    MakeInitialCounter(Nonce, Counter);
+    Exit;
+  end;
+  BeginGhash(Hash, @Key.HashKey[0]);
+  UpdateGhash(Hash, Nonce, NonceLength);
+  PadGhash(Hash);
+  StoreBigEndian64(@Lengths[0], 0);
+  StoreBigEndian64(@Lengths[8], NonceLength * 8);
+  UpdateGhash(Hash, @Lengths[0], 16);
+  FinishGhash(Hash, @Counter[0]);
 end;
 
 { Adds one to the low 32 bits of the counter block (inc32). }
@@ -179,6 +209,35 @@ begin
   MakeInitialCounter(Nonce, InitialCounter);
   ComputeTag(Key, InitialCounter, AdditionalData, AdditionalLength, Ciphertext, Length, @ExpectedTag[0]);
   Result := ConstantTimeEqual(@ExpectedTag[0], Tag, AesGcmTagSize);
+  WipeMemory(@ExpectedTag[0], SizeOf(ExpectedTag));
+  if Result then
+    ApplyCounterMode(Key, InitialCounter, Ciphertext, Length, Plaintext);
+end;
+
+procedure SealAesGcmWith(const Key: TAesGcmKey; Nonce: PByte; NonceLength: QWord; AdditionalData: PByte;
+  AdditionalLength: QWord; Plaintext: PByte; Length: QWord; Ciphertext: PByte; Tag: PByte; TagLength: Integer);
+var
+  InitialCounter: TAesBlock;
+  FullTag: array[0..AesGcmTagSize - 1] of Byte;
+begin
+  MakeAnyInitialCounter(Key, Nonce, NonceLength, InitialCounter);
+  ApplyCounterMode(Key, InitialCounter, Plaintext, Length, Ciphertext);
+  ComputeTag(Key, InitialCounter, AdditionalData, AdditionalLength, Ciphertext, Length, @FullTag[0]);
+  Move(FullTag[0], Tag^, TagLength);
+end;
+
+function OpenAesGcmWith(const Key: TAesGcmKey; Nonce: PByte; NonceLength: QWord; AdditionalData: PByte;
+  AdditionalLength: QWord; Ciphertext: PByte; Length: QWord; Tag: PByte; TagLength: Integer;
+  Plaintext: PByte): Boolean;
+var
+  InitialCounter: TAesBlock;
+  ExpectedTag: array[0..AesGcmTagSize - 1] of Byte;
+begin
+  if (TagLength < 4) or (TagLength > AesGcmTagSize) then
+    Exit(False);
+  MakeAnyInitialCounter(Key, Nonce, NonceLength, InitialCounter);
+  ComputeTag(Key, InitialCounter, AdditionalData, AdditionalLength, Ciphertext, Length, @ExpectedTag[0]);
+  Result := ConstantTimeEqual(@ExpectedTag[0], Tag, TagLength);
   WipeMemory(@ExpectedTag[0], SizeOf(ExpectedTag));
   if Result then
     ApplyCounterMode(Key, InitialCounter, Ciphertext, Length, Plaintext);

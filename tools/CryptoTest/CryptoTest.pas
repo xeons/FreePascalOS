@@ -47,6 +47,7 @@ begin
   TestX25519;
   TestBigNumbers;
   TestRsa;
+  TestRsaPrivate;
   TestEcdsa;
   TestEd25519;
   TestEcdsaSigning;

@@ -1025,6 +1025,8 @@ the DOM and window in front of libjavascript: WebIDL tables, wrappers, script co
   - Environment tasks ([in Script bindings](architecture/web-script-bindings.md#script-bindings))
   - Task scheduling ([in Script bindings](architecture/web-script-bindings.md#script-bindings))
   - Trusted Types ([in Script bindings](architecture/web-script-bindings.md#script-bindings))
+  - Web Cryptography ([in Script bindings](architecture/web-script-bindings.md#script-bindings))
+  - Media Session ([in Script bindings](architecture/web-script-bindings.md#script-bindings))
   - Not done yet ([in Script bindings](architecture/web-script-bindings.md#script-bindings))
   - Added for html5test.co ([in Script bindings](architecture/web-script-bindings.md#script-bindings))
 
@@ -1061,6 +1063,7 @@ Workers, caches, service workers, web-platform-tests, IndexedDB, Cache API
   - The service ([in IndexedDB, the Cache API and navigator.storage](architecture/web-workers-storage.md#indexeddb-the-cache-api-and-navigatorstorage))
   - The page's side ([in IndexedDB, the Cache API and navigator.storage](architecture/web-workers-storage.md#indexeddb-the-cache-api-and-navigatorstorage))
   - Natives and hooks ([in IndexedDB, the Cache API and navigator.storage](architecture/web-workers-storage.md#indexeddb-the-cache-api-and-navigatorstorage))
+  - Web Locks ([in IndexedDB, the Cache API and navigator.storage](architecture/web-workers-storage.md#indexeddb-the-cache-api-and-navigatorstorage))
   - Tests ([in IndexedDB, the Cache API and navigator.storage](architecture/web-workers-storage.md#indexeddb-the-cache-api-and-navigatorstorage))
   - Not yet ([in IndexedDB, the Cache API and navigator.storage](architecture/web-workers-storage.md#indexeddb-the-cache-api-and-navigatorstorage))
 

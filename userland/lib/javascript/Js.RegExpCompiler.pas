@@ -1435,6 +1435,15 @@ begin
   end;
 end;
 
+{ Unicode's Other_ID_Start: in ID_Start though not letters. }
+procedure AddOtherIdentifierStart(Target: TRxClass);
+begin
+  Target.AddRange($1885, $1886);
+  Target.AddRange($2118, $2118);
+  Target.AddRange($212E, $212E);
+  Target.AddRange($309B, $309C);
+end;
+
 function TRxCompiler.PropertyEscape(Negated: Boolean; Target: TRxClass): Boolean;
 var
   Name, Value: UnicodeString;
@@ -1515,6 +1524,32 @@ begin
     Target.AddRange(0, $10FFFF);
     if Negated then
       Target.Negated := not Target.Negated;
+  end
+  else if (Name = 'ID_Start') or (Name = 'IDS') or (Name = 'XID_Start') or (Name = 'XIDS') then
+  begin
+    { Letters and letter numbers, with Other_ID_Start (which a negated
+      escape leaves out). }
+    Target.AddProperty(GeneralCategoryMask('L') or GeneralCategoryMask('Nl'), Negated);
+    if not Negated then
+      AddOtherIdentifierStart(Target);
+  end
+  else if (Name = 'ID_Continue') or (Name = 'IDC') or (Name = 'XID_Continue') or (Name = 'XIDC') then
+  begin
+    { ID_Start with marks, decimal digits and connector punctuation, and
+      Other_ID_Continue. }
+    Target.AddProperty(GeneralCategoryMask('L') or GeneralCategoryMask('Nl') or GeneralCategoryMask('Mn') or
+      GeneralCategoryMask('Mc') or GeneralCategoryMask('Nd') or GeneralCategoryMask('Pc'), Negated);
+    if not Negated then
+    begin
+      AddOtherIdentifierStart(Target);
+      Target.AddRange($00B7, $00B7);
+      Target.AddRange($0387, $0387);
+      Target.AddRange($1369, $1371);
+      Target.AddRange($19DA, $19DA);
+      Target.AddRange($200C, $200D);
+      Target.AddRange($30FB, $30FB);
+      Target.AddRange($FF65, $FF65);
+    end;
   end
   else if FValidating and IsBinaryPropertyName(Name) then
     Exit

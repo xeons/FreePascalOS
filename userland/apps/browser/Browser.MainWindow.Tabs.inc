@@ -160,6 +160,7 @@ begin
   FTabStrip.ActiveIndex := Index;
   Tab := TabAt(Index);
   RefreshChrome;
+  RefreshMediaControls;
   if (FToolbars.LocationBar <> nil) and ((Tab.View.Url = '') or (ShownAddress(Tab.View.Url) = '')) then
     FToolbars.LocationBar.FocusAndSelect
   else
