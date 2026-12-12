@@ -718,7 +718,7 @@ function TJsParser.ParseProgram(Strict: Boolean; Goal: TJsParseGoal): TJsNode;
 var
   Info: TJsFunctionInfo;
   Statement: TJsNode;
-  Directives: Boolean;
+  Directives, OctalDirective: Boolean;
 begin
   Info := TJsFunctionInfo.Create;
   FArena.Own(Info);
@@ -747,20 +747,30 @@ begin
   Info.Scope := Result.Scope;
   Result.Func := Info;
   Directives := True;
+  OctalDirective := False;
   while FToken.Kind <> tkEnd do
   begin
     if Directives then
     begin
       if FLexer.IsUseStrict(FToken) then
       begin
-        if PeekToken.Kind in [tkSemicolon, tkRightBrace, tkEnd] then
+        { The directive is the whole statement: a semicolon, the end, or
+          a line break before what cannot continue the expression. }
+        if (PeekToken.Kind in [tkSemicolon, tkRightBrace, tkEnd]) or (PeekToken.NewlineBefore and
+          ((PeekToken.Kind in [tkIdentifier, tkString, tkNumber, tkBigInt, tkLeftBrace, tkBang, tkTilde,
+          tkPlusPlus, tkMinusMinus]) or ((PeekToken.Kind >= tkBreak) and
+          not (PeekToken.Kind in [tkIn, tkInstanceof])))) then
         begin
+          if OctalDirective then
+            Fail('Octal escape sequences are not allowed in strict mode');
           FStrict := True;
           Info.IsStrict := True;
         end;
       end
       else if FToken.Kind <> tkString then
-        Directives := False;
+        Directives := False
+      else if FToken.LegacyOctal then
+        OctalDirective := True;
     end;
     if Goal = pgModule then
       Statement := ParseModuleItem
@@ -1994,7 +2004,7 @@ end;
 
 procedure TJsParser.ParseFunctionBody(Info: TJsFunctionInfo);
 var
-  Directives: Boolean;
+  Directives, OctalDirective: Boolean;
   Statement: TJsNode;
 begin
   Expect(tkLeftBrace);
@@ -2004,6 +2014,7 @@ begin
     Info.BodyScope.IsFunctionBody := True;
   end;
   Directives := True;
+  OctalDirective := False;
   while FToken.Kind <> tkRightBrace do
   begin
     if FToken.Kind = tkEnd then
@@ -2014,11 +2025,16 @@ begin
       begin
         if not Info.HasSimpleParameters then
           Fail('Illegal ''use strict'' directive in function with non-simple parameter list');
+        { An earlier directive of the prologue is strict code too. }
+        if OctalDirective then
+          Fail('Octal escape sequences are not allowed in strict mode');
         FStrict := True;
         Info.IsStrict := True;
       end
       else if FToken.Kind <> tkString then
-        Directives := False;
+        Directives := False
+      else if FToken.LegacyOctal then
+        OctalDirective := True;
     end;
     Statement := ParseStatementListItem;
     if Directives and ((Statement.Kind <> nkExpressionStatement) or (Statement.A.Kind <> nkString)) then

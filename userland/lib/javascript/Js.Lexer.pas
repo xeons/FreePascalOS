@@ -142,6 +142,9 @@ type
     FLine: Integer;
     FLineStart: Integer;
     FNewline: Boolean;
+    { A token has been read: --> no longer starts a comment at the
+      beginning of the input (after only spaces and comments). }
+    FTokenSeen: Boolean;
     { The names met so far, each kept once: a name written a thousand
       times is one string and one index. Dense arrays by index, and an
       open addressing table by hash. }
@@ -415,6 +418,7 @@ begin
     FText := PWideChar(FSource) - 1 - Base;
   FLength := Base + Length(Window);
   FPosition := Base + 1;
+  FTokenSeen := Base <> 0;
   FLine := 1;
   FLineStart := 1;
   if WordsLexer <> nil then
@@ -658,7 +662,7 @@ begin
     end;
   end
   else if ((Character = '<') and (Peek(1) = '!') and (Peek(2) = '-') and (Peek(3) = '-')) or
-    ((Character = '-') and (Peek(1) = '-') and (Peek(2) = '>') and (FNewline or (FPosition = 1))) then
+    ((Character = '-') and (Peek(1) = '-') and (Peek(2) = '>') and (FNewline or not FTokenSeen)) then
   begin
     { An HTML-like comment (Annex B). }
     while (FPosition <= FLength) and not IsLineTerminator(FText[FPosition]) do
@@ -1023,6 +1027,9 @@ begin
     if Digits = '' then
       Fail('Invalid number');
   end
+  else if (Peek = '0') and (Peek(1) = '_') then
+    { A separator does not follow a leading 0 (0_1 is no literal). }
+    Fail('Numeric separators are not allowed after a leading 0')
   else if (Peek = '0') and (Peek(1) >= '0') and (Peek(1) <= '9') then
   begin
     { 0777 (legacy octal) or 089 (decimal with a leading zero). }
@@ -1546,6 +1553,7 @@ begin
   Token.FlagsStart := 0;
   FNewline := False;
   SkipSpace;
+  FTokenSeen := True;
   Token.NewlineBefore := FNewline;
   Token.Start := FPosition;
   Token.Line := FLine;
