@@ -22,7 +22,9 @@
   TLB shootdown: a processor caches page translations, and changing a page
   table on one processor does not reach the caches of the others. After
   removing mappings, the processor that removed them invalidates its own
-  cache entries and calls InvalidateRemoteTranslations, which interrupts
+  cache entries and calls InvalidateRemoteTranslations, which invalidates
+  them on the calling processor once more (the thread may have moved to
+  another processor since the unmap) and interrupts
   every other processor that may hold stale entries (all of them for a
   kernel address; for a user address only those that have that address
   space loaded) and waits until each has invalidated them. One request
@@ -118,15 +120,23 @@ var
   ShootdownAddress: QWord;
   ShootdownPageCount: LongWord;
 
-procedure HandleRequestInterrupt(Frame: PTrapFrame; Context: Pointer);
+{ Invalidates the current request's translations on this processor, if
+  it may hold them. }
+procedure InvalidateRequestedTranslations(Processor: PProcessor);
 var
-  Processor: PProcessor;
   PageIndex: LongWord;
 begin
-  Processor := CurrentProcessor;
   if (ShootdownRoot = 0) or (Processor^.ActiveAddressSpace = ShootdownRoot) then
     for PageIndex := 1 to ShootdownPageCount do
       InvalidateTlbEntry(ShootdownAddress + QWord(PageIndex - 1) * PageSize);
+end;
+
+procedure HandleRequestInterrupt(Frame: PTrapFrame; Context: Pointer);
+var
+  Processor: PProcessor;
+begin
+  Processor := CurrentProcessor;
+  InvalidateRequestedTranslations(Processor);
   AtomicStore(Processor^.ShootdownPending, 0);
 end;
 
@@ -221,6 +231,11 @@ begin
     loaded address spaces are read: one switching to Root either shows
     up here or already sees the changed table. }
   FullMemoryBarrier;
+  { The caller invalidated where it unmapped, under the page table lock;
+    since that lock was released it may have been moved to this
+    processor, which the loop below skips: it would keep translations to
+    pages already handed to someone else. }
+  InvalidateRequestedTranslations(Self);
   for Index := 0 to ProcessorTotal - 1 do
   begin
     Other := ProcessorByIndex(Index);
