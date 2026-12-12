@@ -91,6 +91,10 @@ type
       TestRendered event (bubbling) at the root element; while the root's
       class has reftest-wait, the page is not done. }
     ReftestWait: Boolean;
+    { What the page is told the browser is (HTTP's User-Agent and
+      navigator.userAgent): EngineUserAgent unless --user-agent picks
+      another of the engine's spellings. }
+    UserAgent: string;
   end;
 
 function DefaultBrowseOptions: TBrowseOptions;
@@ -170,8 +174,6 @@ const
   FrameMilliseconds = 16;
   { Between typed characters, and the longest wait for quiet before a step. }
   KeyMilliseconds = 60;
-  { The browser's. }
-  UserAgentText = EngineUserAgent;
 
 type
   TBrowseSession = class
@@ -295,6 +297,7 @@ begin
   Result.StallSeconds := 5;
   Result.StepPatienceMilliseconds := 10000;
   Result.FontDirectory := 'userland/data/fonts';
+  Result.UserAgent := EngineUserAgent;
 end;
 
 { Before the old document goes (as the web view does). }
@@ -321,7 +324,7 @@ begin
   FBacking := TViewportBacking.Create;
   FSchedule := TFrameSchedule.Create;
   Settings := DefaultClientSettings;
-  Settings.UserAgent := UserAgentText;
+  Settings.UserAgent := Options.UserAgent;
   Settings.AllowHttp3 := False;
   { As the browser waits (WebView.Network keeps libhttp's default). }
   Settings.TimeoutMilliseconds := DefaultTimeoutMilliseconds;
@@ -339,7 +342,7 @@ begin
   FSelectionObserver := TSelectionObserver.Create;
   TSelectionObserver(FSelectionObserver).Selection := FSelection;
   FExecutor := TPageScriptExecutor.Create(FPage.Navigable);
-  FExecutor.Environment.UserAgentText := UserAgentText;
+  FExecutor.Environment.UserAgentText := Options.UserAgent;
   FScriptLayout := TDocumentScriptLayout.Create;
   FExecutor.Environment.Layout := FScriptLayout;
   FExecutor.OnConsoleMessage := @ConsoleMessage;
