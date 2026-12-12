@@ -40,6 +40,9 @@ uses
   WebIpc.Wire;
 
 const
+  { Sticky layers a frame may have (TIpcFrameInfo.StickyLayers). }
+  StickyLayerLimit = 8;
+
   { TIpcInputEvent.Kind. }
   InputPointerDown = 1;
   InputPointerMove = 2;
@@ -94,6 +97,22 @@ type
     StrideBytes: LongInt;
   end;
 
+  { A sticky box drawn apart (WebView.ViewportBacking): the browser puts
+    it where its offset for the scroll it shows puts it. Device pixels;
+    along the page only (the browser scrolls up and down). }
+  TIpcStickyLayer = record
+    { Its pixels: Width x Height from row SourceTop, column 0, of the
+      surface. }
+    SourceTop, Width, Height: LongInt;
+    { Where its pixel (0, 0) is in the viewport at the frame's scroll. }
+    Left, Top: LongInt;
+    { Its border box at offset 0, the limits its margin box keeps within
+      and its insets (document pixels), as Web.Paint.StickyAxis takes
+      them. }
+    BoxTop, BoxHeight, LimitTop, LimitBottom, InsetTop, InsetBottom: Double;
+    HasTop, HasBottom: Boolean;
+  end;
+
   TIpcFrameInfo = record
     FrameNumber: LongWord;
     SurfaceId: LongWord;
@@ -125,6 +144,11 @@ type
     PortDamageTop, PortDamageBottom: LongInt;
     FixedTop: LongInt;
     FixedChanged: Boolean;
+    { With the port: the sticky layers, below the fixed layer (their
+      rows painted again when StickyChanged), drawn over the port in
+      order, under the fixed layer. }
+    StickyLayers: array of TIpcStickyLayer;
+    StickyChanged: Boolean;
   end;
 
   TIpcContextInfo = record
@@ -507,6 +531,7 @@ end;
 function EncodeFrameInfo(constref Value: TIpcFrameInfo): TBytes;
 var
   Writer: TIpcWriter;
+  Index: Integer;
 begin
   Writer := TIpcWriter.Create;
   try
@@ -534,6 +559,25 @@ begin
     Writer.WriteLongInt(Value.PortDamageBottom);
     Writer.WriteLongInt(Value.FixedTop);
     Writer.WriteBoolean(Value.FixedChanged);
+    Writer.WriteLongInt(Length(Value.StickyLayers));
+    for Index := 0 to High(Value.StickyLayers) do
+      with Value.StickyLayers[Index] do
+      begin
+        Writer.WriteLongInt(SourceTop);
+        Writer.WriteLongInt(Width);
+        Writer.WriteLongInt(Height);
+        Writer.WriteLongInt(Left);
+        Writer.WriteLongInt(Top);
+        Writer.WriteDouble(BoxTop);
+        Writer.WriteDouble(BoxHeight);
+        Writer.WriteDouble(LimitTop);
+        Writer.WriteDouble(LimitBottom);
+        Writer.WriteDouble(InsetTop);
+        Writer.WriteDouble(InsetBottom);
+        Writer.WriteBoolean(HasTop);
+        Writer.WriteBoolean(HasBottom);
+      end;
+    Writer.WriteBoolean(Value.StickyChanged);
     Result := Writer.Data;
   finally
     Writer.Free;
@@ -543,6 +587,7 @@ end;
 function DecodeFrameInfo(const Payload: TBytes): TIpcFrameInfo;
 var
   Reader: TIpcReader;
+  Count, Index: LongInt;
 begin
   Reader := TIpcReader.Create(Payload);
   try
@@ -570,6 +615,29 @@ begin
     Result.PortDamageBottom := Reader.ReadLongInt;
     Result.FixedTop := Reader.ReadLongInt;
     Result.FixedChanged := Reader.ReadBoolean;
+    Count := Reader.ReadLongInt;
+    if (Count < 0) or (Count > StickyLayerLimit) then
+      raise EIpcMalformed.Create('too many sticky layers');
+    Result.StickyLayers := nil;
+    SetLength(Result.StickyLayers, Count);
+    for Index := 0 to Count - 1 do
+      with Result.StickyLayers[Index] do
+      begin
+        SourceTop := Reader.ReadLongInt;
+        Width := Reader.ReadLongInt;
+        Height := Reader.ReadLongInt;
+        Left := Reader.ReadLongInt;
+        Top := Reader.ReadLongInt;
+        BoxTop := Reader.ReadDouble;
+        BoxHeight := Reader.ReadDouble;
+        LimitTop := Reader.ReadDouble;
+        LimitBottom := Reader.ReadDouble;
+        InsetTop := Reader.ReadDouble;
+        InsetBottom := Reader.ReadDouble;
+        HasTop := Reader.ReadBoolean;
+        HasBottom := Reader.ReadBoolean;
+      end;
+    Result.StickyChanged := Reader.ReadBoolean;
   finally
     Reader.Free;
   end;

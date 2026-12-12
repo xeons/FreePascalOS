@@ -162,6 +162,9 @@ type
     HasLeft, HasTop, HasRight, HasBottom: Boolean;
   end;
 
+  { Indices of items of a list. }
+  TItemIndexArray = array of Integer;
+
   { What a push item's group draws, in the document coordinates of the
     push (Web.Paint.GroupExtents). }
   TGroupExtent = record

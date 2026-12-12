@@ -57,8 +57,10 @@ uses
 type
   { What of the list is drawn: everything; what scrolls with the page
     (no fixed groups: a display port the browser moves itself); or only
-    the fixed groups, over transparent pixels (the layer that stays). }
-  TRasterLayers = (rlAll, rlScrolled, rlFixed);
+    the fixed groups, over transparent pixels (the layer that stays); or
+    one sticky group drawn apart (Web.Paint.StickyLayers) at offset 0,
+    over transparent pixels. }
+  TRasterLayers = (rlAll, rlScrolled, rlFixed, rlSticky);
 
   TRasterView = record
     { CSS px of the viewport's top left in the document. }
@@ -77,6 +79,12 @@ type
       box); 0 for a whole viewport. }
     ShiftX, ShiftY: LongInt;
     Layers: TRasterLayers;
+    { rlScrolled: the sticky groups drawn apart, left out (their push
+      items, in list order). }
+    LeftOut: TItemIndexArray;
+    { rlSticky: the push item of the group drawn (ScrollX, ScrollY: the
+      document point at the surface's top left). }
+    StickyPush: Integer;
   end;
 
 procedure RasterizeDisplayList(List: TDisplayList; const Surface: TSurface; const View: TRasterView);
@@ -1671,7 +1679,7 @@ end;
 
 procedure RasterizeDisplayList(List: TDisplayList; const Surface: TSurface; const View: TRasterView);
 var
-  FixedDepth: Integer;
+  FixedDepth, LeftOut, Last: Integer;
   Raster: TRaster;
   Index: Integer;
   Item: PDisplayItem;
@@ -1703,15 +1711,46 @@ begin
       AddRectangleToRegion(Region, View.Areas[Index]);
   end;
   SetCanvasClip(Raster.Canvas, Region);
-  if View.Layers = rlFixed then
+  if View.Layers in [rlFixed, rlSticky] then
     ClearRectangle(Raster.Canvas, View.Damage)
   else
     FillRectangle(Raster.Canvas, View.Damage, List.CanvasColor);
   FixedDepth := 0;
   Index := 0;
-  while Index < List.Count do
+  LeftOut := 0;
+  Last := List.Count - 1;
+  if View.Layers = rlSticky then
+  begin
+    { A group drawn apart is held by no other: it alone, unmoved. }
+    if (View.StickyPush < 0) or (View.StickyPush >= List.Count) or
+      (List.Items[View.StickyPush].Kind <> diPushSticky) then
+      Last := -1
+    else
+    begin
+      Index := View.StickyPush + 1;
+      Last := List.GroupExtents[View.StickyPush].PopIndex - 1;
+      if Last < 0 then
+        Last := List.Count - 1;
+    end;
+  end;
+  while Index <= Last do
   begin
     Item := @List.Items[Index];
+    { The picture of what scrolls leaves out the sticky groups drawn
+      apart. }
+    if (View.Layers = rlScrolled) and (Item^.Kind = diPushSticky) then
+      while (LeftOut < Length(View.LeftOut)) and (View.LeftOut[LeftOut] < Index) do
+        Inc(LeftOut);
+    if (View.Layers = rlScrolled) and (Item^.Kind = diPushSticky) and (LeftOut < Length(View.LeftOut)) and
+      (View.LeftOut[LeftOut] = Index) then
+    begin
+      Inc(LeftOut);
+      Index := List.GroupExtents[Index].PopIndex;
+      if Index < 0 then
+        Break;
+      Inc(Index);
+      Continue;
+    end;
     { The scrolled layer leaves out fixed groups whole (their pushes and
       pops pair up inside); the fixed layer keeps every push and pop
       (what holds a fixed box clips or groups it) but draws only inside

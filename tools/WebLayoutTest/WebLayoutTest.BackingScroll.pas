@@ -25,7 +25,10 @@
   sticky bar. After every paint the picture must be the page painted
   whole; and what a layout changed out of view is not painted at all.
   The same with a display port: the port must be what scrolls painted
-  whole around the viewport, and the fixed layer the fixed boxes.
+  whole around the viewport (less the sticky bar, drawn apart), the
+  fixed layer the fixed boxes, and the picture put together as the web
+  view does (the port and the sticky layer where its offset puts it)
+  what scrolls painted whole.
 }
 unit WebLayoutTest.BackingScroll;
 
@@ -39,7 +42,7 @@ procedure CheckBackingWhileLoading;
 implementation
 
 uses
-  SysUtils, Math, TestChecks, Drawing.Colors, Drawing.Surfaces, Drawing.Rectangles, Web.Dom, Web.Layout.Document,
+  SysUtils, Math, TestChecks, Drawing.Colors, Drawing.Surfaces, Drawing.Rectangles, Drawing.Canvas, Web.Dom, Web.Layout.Document,
   Web.Paint.Painter, Web.Paint.DisplayList, Web.Paint.Raster, Web.Paint.Builder, Web.Paint.ListSignatures, WebView.ViewportBacking,
   WebLayoutTest.Pages;
 
@@ -61,7 +64,7 @@ begin
   Result := '<!doctype html><body style="margin:0;background:#fafaf0;font:14px sans-serif">' +
     '<div style="position:fixed;top:0;left:0;right:0;height:24px;background:#202080;color:#ffffff">header</div>' +
     '<div style="height:30px"></div>' +
-    '<div style="position:sticky;top:24px;height:16px;background:#20a020;color:#ffffff">sticky</div>' +
+    '<div style="position:sticky;top:24px;z-index:1;height:16px;background:#20a020;color:#ffffff">sticky</div>' +
     '<div id=inner style="height:60px;overflow:auto;border:1px solid #000000">' +
     '<div style="height:300px;background:linear-gradient(#ff0000,#0000ff)">inner</div></div>' +
     '<div id=list>';
@@ -100,8 +103,8 @@ var
   Backing: TViewportBacking;
   Fresh: TSurface;
   Step, Wheel, Wheels, Column, Row, Serial, Mismatches, Paints, ListMismatches: Integer;
-  Pass, Margin, FixedMismatches, FixedPaints: Integer;
-  FreshFixed: TSurface;
+  Pass, Margin, FixedMismatches, FixedPaints, ComposedMismatches, StickyLayerPaints: Integer;
+  FreshFixed, Composed, Whole: TSurface;
   CopiedTotal: Int64;
   ScrollX, ScrollY: Single;
   Element, Block: TElement;
@@ -144,6 +147,27 @@ var
     end;
   end;
 
+  { The port with the sticky layers where their offsets put them is
+    what scrolls painted whole with the sticky boxes in it (the fixed
+    layer goes over both). }
+  procedure CheckComposed;
+  var
+    Canvas: TCanvas;
+  begin
+    if Length(Backing.StickyLayers) > 0 then
+      Inc(StickyLayerPaints);
+    BeginCanvas(Canvas, Composed);
+    DrawSurface(Canvas, Backing.Surface, Backing.ViewportArea, 0, 0, False, 255);
+    Backing.DrawStickyLayers(Canvas, 0);
+    Painter.PaintLayerAreasAsBuilt(Whole, [MakeRectangle(0, 0, ViewWidth, ViewHeight)], 0, rlScrolled);
+    if not SameSurfaces(Composed, Whole, Column, Row) then
+    begin
+      Inc(ComposedMismatches);
+      if ComposedMismatches <= 3 then
+        Check(False, Format('backing: step %d: the picture put together differs at %d, %d', [Step, Column, Row]));
+    end;
+  end;
+
   procedure Paint;
   begin
     Backing.Sync(Layout, Painter, 1, not Layout.NeedsUpdate);
@@ -156,7 +180,7 @@ var
       Painter.PaintAsBuilt(Fresh, MakeRectangle(0, 0, ViewWidth, ViewHeight))
     else
       Painter.PaintLayerAreasAsBuilt(Fresh, [MakeRectangle(0, 0, ViewWidth, ViewHeight + 2 * Margin)], -Margin,
-        rlScrolled);
+        rlScrolled, Backing.LeftOut);
     if not SameSurfaces(Backing.Surface, Fresh, Column, Row) then
     begin
       Inc(Mismatches);
@@ -175,6 +199,8 @@ var
           Check(False, Format('backing: step %d: the fixed layer differs at %d, %d', [Step, Column, Row]));
       end;
     end;
+    if Margin > 0 then
+      CheckComposed;
   end;
 
   function RandomBlock: TElement;
@@ -185,7 +211,11 @@ var
 begin
   FixedMismatches := 0;
   FixedPaints := 0;
+  ComposedMismatches := 0;
+  StickyLayerPaints := 0;
   CreateSurface(FreshFixed, ViewWidth, ViewHeight, 0);
+  CreateSurface(Composed, ViewWidth, ViewHeight, ColorBlack);
+  CreateSurface(Whole, ViewWidth, ViewHeight, ColorBlack);
   { First with a display port (its page and backing then go), then
     without, going on to the checks after. }
   for Pass := 0 to 1 do
@@ -282,6 +312,9 @@ begin
         Check((FixedPaints > 0) and (FixedMismatches = 0), Format(
           'backing: with a display port, every fixed layer is the fixed boxes painted whole (%d of %d differ)',
           [FixedMismatches, FixedPaints]));
+        Check((StickyLayerPaints > 0) and (ComposedMismatches = 0), Format(
+          'backing: the sticky bar drawn apart, the port with its layer is what scrolls painted whole ' +
+          '(%d of %d differ)', [ComposedMismatches, StickyLayerPaints]));
         Continue;
       end;
       { A block appended far below the viewport draws nothing in view: the
@@ -342,6 +375,8 @@ begin
     end;
   end;
   FreeSurface(FreshFixed);
+  FreeSurface(Composed);
+  FreeSurface(Whole);
 end;
 
 end.

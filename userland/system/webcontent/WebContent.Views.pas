@@ -40,6 +40,7 @@ uses
   SysUtils,
   Classes,
   Drawing.Rectangles,
+  Drawing.Canvas,
   Controls.Base,
   Controls.Menus,
   Url.Records,
@@ -91,6 +92,10 @@ type
     { The display port's rows above and below the viewport, and where it
       and the fixed layer sit in the surface below the view's picture. }
     FPortMargin, FPortTop, FFixedTop: LongInt;
+    { Below the fixed layer: the sticky layers, one under another, and
+      what the next frame tells of them. }
+    FStickyTop: LongInt;
+    FStickyLayers: array of TIpcStickyLayer;
     FInputHandled: LongWord;
     { The input handled when the last frame was presented. }
     FInputPresented: LongWord;
@@ -167,7 +172,8 @@ type
     { After each turn of the loop: a frame if something changed and the
       browser took the last one; the selection and the pointer's shape
       if they changed. }
-    function CopyDisplayPort(out Damage: TRectangle; out FixedChanged: Boolean): Boolean;
+    function CopyDisplayPort(out Damage: TRectangle; out FixedChanged, StickyChanged: Boolean): Boolean;
+    procedure CopyStickyLayers(var Canvas: TCanvas; out Changed: Boolean);
     procedure FinishTurn;
     procedure ScriptInterrupted;
     property ViewId: LongWord read FViewId;
@@ -182,7 +188,7 @@ implementation
 
 uses
   Math,
-  Drawing.Canvas,
+  Drawing.Surfaces,
   Image.Model,
   WebView.ViewportBacking,
   Windowing.Connection,
@@ -292,13 +298,15 @@ begin
     FPortMargin := Min(FHeight div 2, DisplayPortMarginLimit);
     FPortTop := FHeight;
     FFixedTop := FPortTop + FHeight + 2 * FPortMargin;
-    FSurface := TSharedSurface.CreateNew(FWidth, FFixedTop + FHeight);
+    FStickyTop := FFixedTop + FHeight;
+    FSurface := TSharedSurface.CreateNew(FWidth, FStickyTop + FHeight);
     if FSurface = nil then
     begin
       { No memory for the port: the picture alone. }
       FPortMargin := 0;
       FPortTop := 0;
       FFixedTop := 0;
+      FStickyTop := 0;
       FSurface := TSharedSurface.CreateNew(FWidth, FHeight);
     end;
     FEngine.DisplayPortMargin := FPortMargin;
@@ -665,7 +673,7 @@ end;
 { The backing's display port rows painted since the last frame, and its
   fixed layer, copied below the view's picture (row PortTop: the port's
   first row, the backing's row 0). }
-function TContentView.CopyDisplayPort(out Damage: TRectangle; out FixedChanged: Boolean): Boolean;
+function TContentView.CopyDisplayPort(out Damage: TRectangle; out FixedChanged, StickyChanged: Boolean): Boolean;
 var
   Canvas: TCanvas;
   Backing: TViewportBacking;
@@ -674,6 +682,8 @@ begin
   Result := False;
   Damage := MakeRectangle(0, 0, 0, 0);
   FixedChanged := False;
+  StickyChanged := False;
+  FStickyLayers := nil;
   Backing := FEngine.Backing;
   if (FPortTop = 0) or (Backing.Margin <> FPortMargin) or (Backing.Surface.Pixels = nil) then
     Exit;
@@ -692,12 +702,57 @@ begin
       Backing.FixedLayer.Height), 0, FFixedTop, False, 255);
     FixedChanged := True;
   end;
+  CopyStickyLayers(Canvas, StickyChanged);
+end;
+
+{ The backing's sticky layers, one under another from row StickyTop
+  (their pixels copied when they were painted again), and where each
+  goes at the scroll of the moment with its constraints, for the frame. }
+procedure TContentView.CopyStickyLayers(var Canvas: TCanvas; out Changed: Boolean);
+var
+  Backing: TViewportBacking;
+  Index, Count: Integer;
+  Row, X, Y: LongInt;
+  Layer: TIpcStickyLayer;
+  Pixels: TSurface;
+begin
+  Backing := FEngine.Backing;
+  Changed := Backing.TakeStickyLayersChange;
+  FStickyLayers := nil;
+  if FStickyTop = 0 then
+    Exit;
+  Row := FStickyTop;
+  Count := 0;
+  for Index := 0 to High(Backing.StickyLayers) do
+  begin
+    if Count >= StickyLayerLimit then
+      Break;
+    Pixels := Backing.StickyLayers[Index].Surface;
+    if (Pixels.Pixels = nil) or (Pixels.Width > FWidth) or (Row + Pixels.Height > FStickyTop + FHeight) then
+      Continue;
+    Layer := Default(TIpcStickyLayer);
+    if not Backing.StickyLayerConstraints(Index, Layer.BoxTop, Layer.BoxHeight, Layer.LimitTop, Layer.LimitBottom,
+      Layer.InsetTop, Layer.InsetBottom, Layer.HasTop, Layer.HasBottom) then
+      Continue;
+    Backing.StickyLayerPlace(Index, X, Y);
+    Layer.SourceTop := Row;
+    Layer.Width := Pixels.Width;
+    Layer.Height := Pixels.Height;
+    Layer.Left := X;
+    Layer.Top := Y;
+    if Changed then
+      DrawSurface(Canvas, Pixels, MakeRectangle(0, 0, Pixels.Width, Pixels.Height), 0, Row, False, 255);
+    Inc(Row, Pixels.Height);
+    SetLength(FStickyLayers, Count + 1);
+    FStickyLayers[Count] := Layer;
+    Inc(Count);
+  end;
 end;
 
 procedure TContentView.FinishTurn;
 var
   PortDamage: TRectangle;
-  PortChanged, FixedChanged: Boolean;
+  PortChanged, FixedChanged, StickyChanged: Boolean;
   Area, Damage: TRectangle;
   Canvas: TCanvas;
   Info: TIpcFrameInfo;
@@ -718,14 +773,14 @@ begin
     damage) and copied below the picture. }
   if FPortMargin > 0 then
     FEngine.PaintDisplayPort;
-  PortChanged := CopyDisplayPort(PortDamage, FixedChanged);
+  PortChanged := CopyDisplayPort(PortDamage, FixedChanged, StickyChanged);
   { A frame also when input was handled that changed nothing drawn (a
     wheel step at the end of the page): the browser, moving the last
     frame meanwhile, learns where the renderer's scrolling stands. }
   if not FHost.TakeDamage(Damage) or
      not IntersectRectangles(Damage, MakeRectangle(0, 0, FWidth, FHeight), Area) then
   begin
-    if (FInputHandled = FInputPresented) and not PortChanged and not FixedChanged then
+    if (FInputHandled = FInputPresented) and not PortChanged and not FixedChanged and not StickyChanged then
       Exit;
     Area := MakeRectangle(0, 0, 0, 0);
   end
@@ -761,6 +816,8 @@ begin
     if FEngine.Backing.HasFixedLayer then
       Info.FixedTop := FFixedTop;
     Info.FixedChanged := FixedChanged;
+    Info.StickyLayers := FStickyLayers;
+    Info.StickyChanged := StickyChanged;
   end;
   Info.InputHandled := FInputHandled;
   FInputPresented := FInputHandled;

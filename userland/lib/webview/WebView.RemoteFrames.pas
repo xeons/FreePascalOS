@@ -29,7 +29,9 @@
   the view's own copy of the last frame, and the async scrolling that
   moves that copy while the renderer is busy (showing the display port
   the renderer painted around the viewport where the picture moved, and
-  the fixed boxes' layer over it in place). Nothing the renderer says
+  the sticky boxes' layers over it where their offsets for the scroll
+  shown put them, and the fixed boxes' layer over it in place). Nothing
+  the renderer says
   is trusted: a frame of a surface that was replaced, a frame larger
   than its surface, damage outside it, a viewport or document of any
   size are refused or clipped, so a hostile or confused renderer can
@@ -68,6 +70,10 @@ type
     { Whether the last frame came with a display port (and fixed layer)
       that fit the surface. }
     FHasPort, FHasFixedLayer: Boolean;
+    { Which of the last frame's sticky layers fit the surface. }
+    FStickyValid: array of Boolean;
+    procedure CheckStickyLayers(constref Info: TIpcFrameInfo);
+    procedure PaintStickyLayers(var Canvas: TCanvas; Moved: LongInt);
     function GetScrollShift: Double;
     function ShiftPixels: LongInt;
     function FillColor: TColor;
@@ -112,7 +118,7 @@ type
 implementation
 
 uses
-  Math;
+  Math, Drawing.Regions, Web.Paint.StickyAxis;
 
 const
   { Farther than any document goes (device pixels): a renderer's sizes
@@ -167,6 +173,7 @@ procedure TRemoteFrames.TakePortRows(constref Info: TIpcFrameInfo; Resized: Bool
 var
   Canvas: TCanvas;
   Top, Bottom, ViewportHeight: LongInt;
+  Index: Integer;
 begin
   CheckPort(Info);
   if not FHasPort then
@@ -189,6 +196,27 @@ begin
   if FHasFixedLayer and (Resized or Info.FixedChanged) then
     DrawSurface(Canvas, FSource, MakeRectangle(0, Info.FixedTop, FFrame.Width, ViewportHeight), 0, Info.FixedTop,
       False, 255);
+  CheckStickyLayers(Info);
+  if Resized or Info.StickyChanged then
+    for Index := 0 to High(Info.StickyLayers) do
+      if FStickyValid[Index] then
+        with Info.StickyLayers[Index] do
+          DrawSurface(Canvas, FSource, MakeRectangle(0, SourceTop, Width, Height), 0, SourceTop, False, 255);
+end;
+
+{ A sticky layer is shown only when its pixels are within the surface,
+  below the port. }
+procedure TRemoteFrames.CheckStickyLayers(constref Info: TIpcFrameInfo);
+var
+  Index: Integer;
+begin
+  FStickyValid := nil;
+  SetLength(FStickyValid, Length(Info.StickyLayers));
+  for Index := 0 to High(Info.StickyLayers) do
+    with Info.StickyLayers[Index] do
+      FStickyValid[Index] := FHasPort and (Width > 0) and (Height > 0) and (Width <= FFrame.Width) and
+        (Int64(SourceTop) >= Int64(Info.PortTop) + Info.PortRows) and
+        (Int64(SourceTop) + Height <= FFrame.Height);
 end;
 
 function TRemoteFrames.TakeFrame(constref Info: TIpcFrameInfo; out Damage: TRectangle): Boolean;
@@ -350,6 +378,31 @@ begin
     FillRectangle(Canvas, MakeRectangle(0, FInfo.Height, Width, Height - FInfo.Height), ColorWhite);
 end;
 
+{ The sticky layers where their offsets for the scroll shown (the
+  frame's moved by Moved rows) put them. }
+procedure TRemoteFrames.PaintStickyLayers(var Canvas: TCanvas; Moved: LongInt);
+var
+  Index: Integer;
+  Before, After, Row: Double;
+  Clipped: TCanvas;
+begin
+  Clipped := Canvas;
+  CopyRegion(Canvas.Clip, Clipped.Clip);
+  NarrowCanvasClip(Clipped, MakeRectangle(0, 0, Min(FInfo.ViewportWidth, FFrame.Width), FInfo.ViewportHeight));
+  for Index := 0 to Min(High(FInfo.StickyLayers), High(FStickyValid)) do
+    if FStickyValid[Index] then
+      with FInfo.StickyLayers[Index] do
+      begin
+        Before := StickyAxisOffset(Bounded(BoxTop), Bounded(BoxHeight), Bounded(LimitTop), Bounded(LimitBottom),
+          HasTop, HasBottom, Bounded(InsetTop), Bounded(InsetBottom), FInfo.ScrollY, FInfo.ViewportHeight);
+        After := StickyAxisOffset(Bounded(BoxTop), Bounded(BoxHeight), Bounded(LimitTop), Bounded(LimitBottom),
+          HasTop, HasBottom, Bounded(InsetTop), Bounded(InsetBottom), FInfo.ScrollY + Moved, FInfo.ViewportHeight);
+        Row := Bounded(Top - Moved + Round(Bounded(After - Before)));
+        DrawSurface(Clipped, FFrame, MakeRectangle(0, SourceTop, Width, Height), EnsureRange(Left, -Width,
+          FFrame.Width), Round(EnsureRange(Row, -Height - 1.0, FInfo.ViewportHeight + 1.0)), True, 255);
+      end;
+end;
+
 { The viewport moved by Moved rows from the display port (the page's
   background past it), the fixed layer over it where it was, and the
   rest of the picture (the scroll bars) as it is. }
@@ -371,6 +424,7 @@ begin
   end;
   if Last < ViewportHeight then
     FillRectangle(Canvas, MakeRectangle(0, Last, Shown, ViewportHeight - Last), FillColor);
+  PaintStickyLayers(Canvas, Moved);
   if FHasFixedLayer then
     DrawSurface(Canvas, FFrame, MakeRectangle(0, FInfo.FixedTop, Shown, ViewportHeight), 0, 0, True, 255);
   if FFrame.Width > Shown then

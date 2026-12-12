@@ -512,7 +512,20 @@ read, so each must cost what the change touched, not the page:
   baseline: items sharing a row's first baseline, the shift counted in
   the row's size), justify/align-content, gaps. A grid's min-content
   and max-content widths are its columns sized under those
-  constraints (`GridIntrinsicWidths`).
+  constraints (`GridIntrinsicWidths`). Track sizing lives in
+  `Web.Layout.GridTracks`.
+  Subgrids (CSS Grid 2 section 9, `Web.Layout.Subgrid`): an item whose
+  grid-template-columns or -rows is `subgrid` (line names after it
+  name its lines; an automatic span is one track, as in Firefox) has no
+  tracks of its own in that axis. Its items are placed in the tracks it
+  spans (clamped to them, no implicit tracks) and size its parent's
+  tracks as if they were the parent's, with the subgrid's margin,
+  border and padding added at the edge tracks and half the difference
+  of its own gap (`normal` takes the parent's) at inner lines, nested
+  subgrids recursively (depth 16). The parent then gives the subgrid
+  its tracks relative to its content box (`GiveTracks`), the subgrid
+  is stretched in that axis, and lays out with them. Vertical writing
+  modes make no subgrid (they are laid out horizontally).
 - Tables (`Web.Layout.Table`): grid with colspan/rowspan, header
   groups first and footers last, row heights, cells stretched to their
   rows with vertical-align, border-spacing, captions above or below the
@@ -600,7 +613,7 @@ view only calls Update (and repaints when PaintVersion moved).
 ## Not done yet (layout and painting)
 
 A legend in a fieldset that is a flex or grid container, fit-content() and the content keywords for min-width, max-width and
-heights, Grid's subgrid, last-baseline alignment and the
+heights, Grid's last-baseline alignment and the
 full intrinsic track sizing algorithm, multi-column layout, writing modes and bidirectional text
 (rtl only flips text-align), shaping beyond kerning (ligatures, complex
 scripts: Arabic draws unjoined), emoji ZWJ sequences and flags (their
@@ -767,7 +780,7 @@ headers, `print-color-adjust`, shrink-to-fit.
 ## Not done yet (layout and painting)
 
 A legend in a fieldset that is a flex or grid container, fit-content() and the content keywords for min-width, max-width and
-heights, Grid's subgrid, dense packing, baseline alignment, named lines and the
+heights, Grid's last-baseline alignment and the
 full intrinsic track sizing algorithm, collapsed borders in styles
 other than solid and double (drawn solid), multi-column layout, writing modes and bidirectional text
 (rtl only flips text-align), shaping beyond kerning (ligatures, complex
