@@ -307,11 +307,8 @@ begin
   end;
   if (Pos('u', Flags) > 0) and (Pos('v', Flags) > 0) then
     Fail('Invalid regular expression flags');
-  { The v flag's set notation is checked when the literal runs. }
-  if Pos('v', Flags) > 0 then
-    Exit;
   try
-    ValidateRegExp(Pattern, Pos('i', Flags) > 0, Pos('u', Flags) > 0);
+    ValidateRegExp(Pattern, Pos('i', Flags) > 0, Pos('u', Flags) > 0, Pos('v', Flags) > 0);
   except
     on Error: ERegExpSyntax do
       Fail(Error.Message);

@@ -199,7 +199,7 @@ begin
   Text := StringToUnicode(R.Heap, Pattern);
   try
     Result := CompileRegExp(Text, (Bits and FlagIgnoreCase) <> 0, (Bits and FlagMultiline) <> 0,
-      (Bits and FlagDotAll) <> 0, (Bits and (FlagUnicode or FlagUnicodeSets)) <> 0);
+      (Bits and FlagDotAll) <> 0, (Bits and FlagUnicode) <> 0, (Bits and FlagUnicodeSets) <> 0);
   except
     on Error: ERegExpSyntax do
     begin

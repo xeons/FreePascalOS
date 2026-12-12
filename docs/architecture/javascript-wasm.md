@@ -42,7 +42,7 @@ byte per unit when Latin-1 and two otherwise; concatenations longer than
 read. Property keys are atoms (`Js.Atoms`: interned strings, compared by
 pointer; the table is weak) or symbols, or int32 values for array indices
 below 2^31. Case mapping (`Js.CaseMapping`: toLowerCase, toUpperCase,
-localeCompare's folding, case-insensitive regular expression classes)
+localeCompare's folding)
 maps runs of well-formed text and leaves lone surrogates as they are
 (the run-time library raises on them).
 
@@ -373,17 +373,8 @@ allSettled, any, race, withResolvers, try), Array.fromAsync (written in
 JavaScript, `Js.Builtins.SelfHosted`), iterator helpers
 (Iterator.prototype.map and the others, Iterator.from), Reflect, Proxy,
 Date (proleptic Gregorian arithmetic, ISO and toString/toUTCString
-parsing, en-US locale strings), RegExp (`Js.RegExpCompiler` and
-`Js.RegExpMatcher`: a backtracking matcher with an undo stack, a
-quantified single character run as a loop, ?, * and + of a body that
-cannot match empty compiled to splits without a counter, a search that
-skips the positions where no match can begin (`Js.RegExpStartFilter`:
-first characters, ^ anchor, literal prefix), compiled programs shared
-by pattern and flags (`Js.RegExpCache`); named groups, back references,
-lookahead and lookbehind, the u, v, y, s, d, i, m, g flags, \p general
-categories, 38 scripts by their blocks, and ID_Start and ID_Continue
-(with XID_ and short names) from the general categories and the
-Other_ID_Start and Other_ID_Continue code points),
+parsing, en-US locale strings), RegExp (see "Regular expressions"
+below), RegExp.escape (`Js.Builtins.RegExpEscape`),
 globalThis, the URI functions, parseInt/parseFloat, eval,
 queueMicrotask, console, Error.captureStackTrace and stackTraceLimit.
 Annex B: escape/unescape, the String HTML methods, __defineGetter__ and
@@ -434,7 +425,7 @@ register first (`b = {x: b}`).
 
 Not there yet: structuredClone (a host matter), private names inside
 direct eval code, locales other than en-US, the full Unicode tables for
-normalization and RegExp scripts; there is no JIT, and the collector's
+normalization; there is no JIT, and the collector's
 marking is neither incremental nor generational.
 
 `make javascript-test` (tools/JavaScriptTest) runs each
@@ -446,6 +437,51 @@ buffers without copies, modules fetched later) and runs
 `benchmarks/*.js`, reporting time, the heap's peak, the process's peak
 bytes, the collections and the longest pause; `JS_GC_STRESS=1` collects
 every 16 KiB to find missed roots.
+
+### Regular expressions
+
+A pattern is read into a syntax tree (`Js.RegExpParser`, over
+`Js.RegExpPatternReader`: position, escapes, group names, and the flags
+in force), its classes resolved to code point sets as they are read
+(`Js.RegExpClassParser`), and the tree compiled
+(`Js.RegExpCodeGenerator`) to a program of words (`Js.RegExpProgram`)
+for the backtracking matcher (`Js.RegExpMatcher`: an undo stack, a
+quantified single character run as a loop, ?, * and + of a body that
+cannot match empty compiled to splits without a counter).
+`Js.RegExpCompiler` ties them together; a search skips the positions
+where no match can begin (`Js.RegExpStartFilter`: first characters, ^
+anchor, a prefix of exactly compared characters), and compiled
+programs are shared by pattern and flags (`Js.RegExpCache`).
+
+The whole ECMAScript 2025 pattern grammar with Annex B's leniency
+without u or v: named groups (names with escapes, duplicates in other
+alternatives), back references, lookahead and lookbehind, the d, g, i,
+m, s, u, v and y flags, and the modifier groups `(?ims-ims:...)`: the
+i, m and s flags in force are operands of the instructions they affect
+(a character under i that has another case is compared by its
+canonical case, any other exactly; ^ and $ carry m, the dot s, \b and
+back references i), so the matcher reads only the u flag from the
+program. Back references with u or v compare code points.
+
+Unicode 17 (the version test262 is generated from) comes from
+`Js.UnicodePropertyData`, written by `scripts/unicode-properties.py`
+from the Unicode Character Database (downloaded into
+`~/Downloads/sources/unicode-17.0.0`, never committed; the unit is
+about 95 KB: code point ranges as compact text). `Js.UnicodeProperties`
+reads it: every General_Category value and alias, Script and
+Script_Extensions by any value name (Unknown is what no script has),
+the binary properties ECMA-262 lists (names matched exactly), the
+properties of strings for v (Basic_Emoji, the emoji sequences,
+RGI_Emoji), simple case folding (the canonical case with u or v) and
+the single-character uppercase (without). Sets are sorted ranges
+(`Js.UnicodeRanges`: union, intersection, difference, complement).
+Under i a class is closed under case (every code point sharing a
+member's canonical case added, from the case tables' groups), before
+its complement without v and operand by operand with v, as the
+standard's MaybeSimpleCaseFolding has it. A v class is a set
+expression: nested classes, &&, --, `\q{...}` strings; one that may
+contain strings compiles to an alternation of its strings, longest
+first, then its single characters.
 
 ## WebAssembly engine
 
