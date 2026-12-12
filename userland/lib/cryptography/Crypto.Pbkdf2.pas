@@ -47,19 +47,27 @@ implementation
 uses
   Crypto.Hmac;
 
+{ The password's HMAC keyed once: the digest states after the inner and
+  the outer key blocks, copied for every iteration (two compressions an
+  iteration instead of four, and a long password hashed once). }
 procedure DerivePbkdf2(Algorithm: TDigestAlgorithm; Password: PByte; PasswordLength: QWord; Salt: PByte;
   SaltLength: QWord; Iterations: LongWord; Output: PByte; OutputLength: QWord);
 var
   Size: Integer;
   BlockNumber: LongWord;
   Counter: array[0..3] of Byte;
-  Context: THmacContext;
-  Previous, Sum: TDigestOutput;
+  Keyed: THmacContext;
+  InnerStart, OuterStart, Working: TDigestContext;
+  InnerHash, Previous, Sum: TDigestOutput;
   Round: LongWord;
   Index: Integer;
   Count: QWord;
 begin
   Size := DigestSize(Algorithm);
+  BeginHmac(Keyed, Algorithm, Password, PasswordLength);
+  InnerStart := Keyed.Inner;
+  BeginDigest(OuterStart, Algorithm);
+  UpdateDigest(OuterStart, @Keyed.OuterKeyBlock[0], QWord(DigestBlockSize(Algorithm)));
   BlockNumber := 1;
   while OutputLength > 0 do
   begin
@@ -67,14 +75,22 @@ begin
     Counter[1] := (BlockNumber shr 16) and $FF;
     Counter[2] := (BlockNumber shr 8) and $FF;
     Counter[3] := BlockNumber and $FF;
-    BeginHmac(Context, Algorithm, Password, PasswordLength);
-    UpdateHmac(Context, Salt, SaltLength);
-    UpdateHmac(Context, @Counter[0], 4);
-    FinishHmac(Context, Previous);
+    Working := InnerStart;
+    UpdateDigest(Working, Salt, SaltLength);
+    UpdateDigest(Working, @Counter[0], 4);
+    FinishDigest(Working, InnerHash);
+    Working := OuterStart;
+    UpdateDigest(Working, @InnerHash[0], QWord(Size));
+    FinishDigest(Working, Previous);
     Sum := Previous;
     for Round := 2 to Iterations do
     begin
-      ComputeHmac(Algorithm, Password, PasswordLength, @Previous[0], Size, Previous);
+      Working := InnerStart;
+      UpdateDigest(Working, @Previous[0], QWord(Size));
+      FinishDigest(Working, InnerHash);
+      Working := OuterStart;
+      UpdateDigest(Working, @InnerHash[0], QWord(Size));
+      FinishDigest(Working, Previous);
       for Index := 0 to Size - 1 do
         Sum[Index] := Sum[Index] xor Previous[Index];
     end;
@@ -88,6 +104,11 @@ begin
   end;
   FillChar(Previous, SizeOf(Previous), 0);
   FillChar(Sum, SizeOf(Sum), 0);
+  FillChar(InnerHash, SizeOf(InnerHash), 0);
+  FillChar(Keyed, SizeOf(Keyed), 0);
+  FillChar(InnerStart, SizeOf(InnerStart), 0);
+  FillChar(OuterStart, SizeOf(OuterStart), 0);
+  FillChar(Working, SizeOf(Working), 0);
 end;
 
 end.
