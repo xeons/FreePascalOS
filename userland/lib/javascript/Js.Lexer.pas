@@ -222,6 +222,7 @@ implementation
 
 uses
   Js.Bytecode,
+  Js.DecimalNumbers,
   Character;
 
 const
@@ -1086,13 +1087,7 @@ begin
   begin
     if Radix = 10 then
     begin
-      if Digits[1] = '.' then
-        Digits := '0' + Digits;
-      if Digits[Length(Digits)] = '.' then
-        Digits := Digits + '0';
-      Val(Digits, Value, Code);
-      if Code <> 0 then
-        Fail('Invalid number');
+      Value := DecimalTextToDouble(Digits);
     end
     else
     begin

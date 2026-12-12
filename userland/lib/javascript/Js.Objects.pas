@@ -153,7 +153,10 @@ type
     inIntlPluralRulesPrototype, inIntlRelativeTimeFormatPrototype, inIntlSegmenterPrototype,
     inIntlSegmentsPrototype, inIntlSegmentIteratorPrototype,
     inDisposableStackPrototype, inAsyncDisposableStackPrototype, inIteratorHelperPrototype,
-    inWrapForValidIteratorPrototype);
+    inWrapForValidIteratorPrototype,
+    inTemporalInstantPrototype, inTemporalPlainDatePrototype, inTemporalPlainTimePrototype,
+    inTemporalPlainDateTimePrototype, inTemporalPlainYearMonthPrototype, inTemporalPlainMonthDayPrototype,
+    inTemporalZonedDateTimePrototype, inTemporalDurationPrototype);
 
   TJsRealm = class;
   TJsObject = class;

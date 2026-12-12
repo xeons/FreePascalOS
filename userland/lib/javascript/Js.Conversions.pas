@@ -117,6 +117,9 @@ function StringFromValue(R: TJsRealm; Value: TJsValue): TJsString; inline;
 
 implementation
 
+uses
+  Js.DecimalNumbers;
+
 function StringFromValue(R: TJsRealm; Value: TJsValue): TJsString;
 begin
   Result := JsAsString(Value);
@@ -765,9 +768,7 @@ begin
   Position := Pos('.', Body);
   if (Position > 0) and ((Position = Length(Body)) or (Body[Position + 1] in ['e', 'E'])) then
     Insert('0', Body, Position + 1);
-  Val(Body, Value, Code);
-  if Code <> 0 then
-    Exit(BitsDouble(JsNaN));
+  Value := DecimalTextToDouble(Body);
   if Negative then
     Value := -Value;
   Result := Value;

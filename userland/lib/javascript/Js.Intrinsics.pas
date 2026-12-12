@@ -79,6 +79,7 @@ uses
   Js.DirectEval,
   Js.Builtins.AnnexB,
   Js.Builtins.Intl,
+  Js.Builtins.Temporal,
   Js.Builtins.SelfHosted,
   Js.Builtins.IteratorHelpers;
 
@@ -183,6 +184,7 @@ begin
   InstallDirectEval(R);
   InstallAnnexB(R);
   InstallIntl(R);
+  InstallTemporal(R);
   InstallSelfHosted(R);
   InstallIteratorHelpers(R);
 end;

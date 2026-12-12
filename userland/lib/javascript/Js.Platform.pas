@@ -31,6 +31,13 @@
   on FreePascalOS with the kernel's clock and the time zone database
   (Sys.LocalTime), so that historical dates get their own daylight
   saving rules.
+
+  Temporal reads the IANA time zone database in its compiled TZif form
+  (with tzdata.zi for the names and links, zone.tab for the primary
+  identifiers) through JsReadTimeZoneFile, and asks JsLocalTimeZone for
+  the system's zone name. The defaults read the host's zoneinfo
+  directory ($TZDIR or /usr/share/zoneinfo) and take $TZ or the target
+  of /etc/localtime.
 }
 unit Js.Platform;
 
@@ -53,6 +60,9 @@ type
   { The offset (local time minus UTC, in milliseconds) of the IANA zone
     Zone at the UTC moment given; False when the zone is not known. }
   TJsNamedZoneOffsetFunction = function(const Zone: string; UtcMilliseconds: Double; out Offset: Double): Boolean;
+  { The contents of a file of the time zone database, by its path
+    relative to the database ("tzdata.zi", "Europe/Berlin"). }
+  TJsReadTimeZoneFileFunction = function(const RelativePath: string; out Contents: RawByteString): Boolean;
 
 var
   JsCurrentTime: TJsClockFunction;
@@ -61,6 +71,7 @@ var
   JsMonotonicTime: TJsMonotonicFunction;
   JsZoneIdentifier: TJsZoneIdentifierFunction;
   JsNamedZoneOffset: TJsNamedZoneOffsetFunction;
+  JsReadTimeZoneFile: TJsReadTimeZoneFileFunction;
 
 implementation
 
@@ -94,6 +105,37 @@ end;
 function HostMonotonicTime: Double;
 begin
   Result := GetTickCount64;
+end;
+
+function HostTimeZoneDirectory: string;
+begin
+  Result := GetEnvironmentVariable('TZDIR');
+  if Result = '' then
+    Result := '/usr/share/zoneinfo';
+end;
+
+function HostReadTimeZoneFile(const RelativePath: string; out Contents: RawByteString): Boolean;
+var
+  Handle: THandle;
+  Size, Done: Int64;
+begin
+  Contents := '';
+  if (RelativePath = '') or (Pos('..', RelativePath) > 0) or (RelativePath[1] = '/') then
+    Exit(False);
+  Handle := FileOpen(HostTimeZoneDirectory + '/' + RelativePath, fmOpenRead or fmShareDenyNone);
+  if Handle = THandle(-1) then
+    Exit(False);
+  try
+    Size := FileSeek(Handle, Int64(0), fsFromEnd);
+    if (Size <= 0) or (Size > 16 * 1024 * 1024) then
+      Exit(False);
+    FileSeek(Handle, Int64(0), fsFromBeginning);
+    SetLength(Contents, Size);
+    Done := FileRead(Handle, Contents[1], Size);
+    Result := Done = Size;
+  finally
+    FileClose(Handle);
+  end;
 end;
 
 { TZ, else the zone /etc/localtime links to. }
@@ -133,4 +175,5 @@ initialization
   JsMonotonicTime := @HostMonotonicTime;
   JsZoneIdentifier := @HostZoneIdentifier;
   JsNamedZoneOffset := @HostNamedZoneOffset;
+  JsReadTimeZoneFile := @HostReadTimeZoneFile;
 end.

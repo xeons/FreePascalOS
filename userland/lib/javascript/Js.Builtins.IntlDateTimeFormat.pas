@@ -40,6 +40,7 @@ uses
   Js.Values,
   Js.Objects,
   Js.Intl.DateFormatting,
+  Js.Intl.DatePatterns,
   Js.Intl.Objects;
 
 type
@@ -47,6 +48,14 @@ type
   public
     Settings: TDateFormatSettings;
     DateStyle, TimeStyle: string;
+    { The component options as given and the hour cycle asked for (the
+      patterns of Temporal objects are made from them). }
+    Components: TDateComponents;
+    RequestedHourCycle: string;
+    { Set before InitializeDateTimeFormat by a ZonedDateTime's
+      toLocaleString: the zone it is written in, which no timeZone
+      option may change. }
+    OwnTimeZone: string;
   end;
 
   { The fields a toLocaleString variant needs: any, date or time; and the
@@ -75,11 +84,12 @@ uses
   Js.Operations,
   Js.Platform,
   Js.Intl.Calendars,
-  Js.Intl.DatePatterns,
   Js.Intl.TimeZones,
   Js.Intl.NumberFormatting,
   Js.Intl.Locales,
-  Js.Intl.Options;
+  Js.Intl.Options,
+  Js.Builtins.Temporal.LocaleValues,
+  Js.Builtins.Temporal.LocaleFormat;
 
 const
   ComponentNames: array[0..10] of string = ('weekday', 'era', 'year', 'month', 'day', 'dayPeriod', 'hour', 'minute',
@@ -198,7 +208,14 @@ begin
     ZoneValue := Options.GetValue(R, R.Intern('timeZone'));
   if ZoneValue = JsException then
     Exit;
-  if ZoneValue = JsUndefined then
+  if (ZoneValue <> JsUndefined) and (Format.OwnTimeZone <> '') then
+  begin
+    R.ThrowTypeError('A ZonedDateTime is written in its own time zone; the timeZone option is not allowed');
+    Exit;
+  end;
+  if Format.OwnTimeZone <> '' then
+    Settings.TimeZone := Format.OwnTimeZone
+  else if ZoneValue = JsUndefined then
     Settings.TimeZone := DefaultTimeZone
   else
   begin
@@ -214,6 +231,7 @@ begin
   end;
   if not ReadComponents(R, Options, Components) then
     Exit;
+  Format.Components := Components;
   if not GetStringOption(R, Options, 'formatMatcher', ['basic', 'best fit'], 'best fit', FormatMatcher) then
     Exit;
   if not GetStringOption(R, Options, 'dateStyle', ['full', 'long', 'medium', 'short'], '', Format.DateStyle) then
@@ -234,6 +252,7 @@ begin
     if Settings.HourCycle = '' then
       Settings.HourCycle := LocaleHourCycle(Format.Locale, True, False);
   end;
+  Format.RequestedHourCycle := Settings.HourCycle;
   if (Format.DateStyle <> '') or (Format.TimeStyle <> '') then
   begin
     if HasExplicitComponents(Components) then
@@ -336,14 +355,43 @@ begin
   Result := True;
 end;
 
+{ The parts of a format() or formatToParts() argument: a Temporal
+  object by the pattern of its kind, anything else as a time value
+  (undefined: now). }
+function ValueParts(R: TJsRealm; Format: TIntlDateTimeFormat; Value: TJsValue; out Parts: TIntlParts): Boolean;
+var
+  Info: TTemporalLocaleValue;
+  Settings: TDateFormatSettings;
+  Time: Double;
+begin
+  Result := False;
+  Parts := nil;
+  if TemporalLocaleValueOf(Value, Info) then
+  begin
+    if Info.Kind = tvZonedDateTime then
+    begin
+      R.ThrowTypeError('Format a ZonedDateTime with its toLocaleString(), or format its Instant');
+      Exit;
+    end;
+    if not TemporalFormatSettings(R, Format, Info, Settings) then
+      Exit;
+    Parts := FormatDateParts(Settings, Info.Milliseconds);
+    Exit(True);
+  end;
+  if not DateArgument(R, Value, True, Time) then
+    Exit;
+  Parts := FormatDateParts(Format.Settings, Time);
+  Result := True;
+end;
+
 function BoundFormat(R: TJsRealm; const This: TJsValue; Args: PJsValueArray; ArgCount: Integer;
   Callee: TJsNativeFunction; const NewTarget: TJsValue): TJsValue;
 var
-  Time: Double;
+  Parts: TIntlParts;
 begin
-  if not DateArgument(R, Arg(Args, ArgCount, 0), True, Time) then
+  if not ValueParts(R, TIntlDateTimeFormat(JsAsObject(Callee.Data)), Arg(Args, ArgCount, 0), Parts) then
     Exit(JsException);
-  Result := R.NewString(PartsText(FormatDateParts(TIntlDateTimeFormat(JsAsObject(Callee.Data)).Settings, Time)));
+  Result := R.NewString(PartsText(Parts));
 end;
 
 function DateTimeFormatFormatGetter(R: TJsRealm; const This: TJsValue; Args: PJsValueArray; ArgCount: Integer;
@@ -368,13 +416,43 @@ function DateTimeFormatToParts(R: TJsRealm; const This: TJsValue; Args: PJsValue
   Callee: TJsNativeFunction; const NewTarget: TJsValue): TJsValue;
 var
   Service: TIntlService;
-  Time: Double;
+  Parts: TIntlParts;
 begin
   if not ThisService(R, This, TIntlDateTimeFormat, 'Intl.DateTimeFormat.prototype.formatToParts', Service) then
     Exit(JsException);
-  if not DateArgument(R, Arg(Args, ArgCount, 0), True, Time) then
+  if not ValueParts(R, TIntlDateTimeFormat(Service), Arg(Args, ArgCount, 0), Parts) then
     Exit(JsException);
-  Result := PartsArray(R, FormatDateParts(TIntlDateTimeFormat(Service).Settings, Time));
+  Result := PartsArray(R, Parts);
+end;
+
+{ ToDateTimeFormattable: a Temporal object as it is, else ToNumber. }
+function ToFormattable(R: TJsRealm; Value: TJsValue; out IsTemporal: Boolean; out Info: TTemporalLocaleValue;
+  out Time: Double): Boolean;
+begin
+  Time := 0;
+  IsTemporal := TemporalLocaleValueOf(Value, Info);
+  Result := IsTemporal or ToDouble(R, Value, Time);
+end;
+
+{ The settings and time value of one end of a range. }
+function RangeEnd(R: TJsRealm; Format: TIntlDateTimeFormat; IsTemporal: Boolean; const Info: TTemporalLocaleValue;
+  var Time: Double; out Settings: TDateFormatSettings): Boolean;
+begin
+  Result := False;
+  if not IsTemporal then
+  begin
+    Settings := Format.Settings;
+    Exit(DateArgument(R, JsNumber(Time), False, Time));
+  end;
+  if Info.Kind = tvZonedDateTime then
+  begin
+    R.ThrowTypeError('Format a ZonedDateTime with its toLocaleString(), or format its Instant');
+    Exit;
+  end;
+  if not TemporalFormatSettings(R, Format, Info, Settings) then
+    Exit;
+  Time := Info.Milliseconds;
+  Result := True;
 end;
 
 { formatRange (Magic 0) and formatRangeToParts (1). }
@@ -382,20 +460,28 @@ function DateTimeFormatRange(R: TJsRealm; const This: TJsValue; Args: PJsValueAr
   Callee: TJsNativeFunction; const NewTarget: TJsValue): TJsValue;
 var
   Service: TIntlService;
+  Format: TIntlDateTimeFormat;
   Start, Finish: Double;
+  StartTemporal, FinishTemporal: Boolean;
+  StartInfo, FinishInfo: TTemporalLocaleValue;
+  Settings, FinishSettings: TDateFormatSettings;
   Parts: TIntlParts;
 begin
   if not ThisService(R, This, TIntlDateTimeFormat, 'Intl.DateTimeFormat.prototype.formatRange', Service) then
     Exit(JsException);
+  Format := TIntlDateTimeFormat(Service);
   if (Arg(Args, ArgCount, 0) = JsUndefined) or (Arg(Args, ArgCount, 1) = JsUndefined) then
     Exit(R.ThrowTypeError('startDate and endDate are required'));
-  if not ToDouble(R, Arg(Args, ArgCount, 0), Start) then
+  if not ToFormattable(R, Arg(Args, ArgCount, 0), StartTemporal, StartInfo, Start) then
     Exit(JsException);
-  if not ToDouble(R, Arg(Args, ArgCount, 1), Finish) then
+  if not ToFormattable(R, Arg(Args, ArgCount, 1), FinishTemporal, FinishInfo, Finish) then
     Exit(JsException);
-  if not DateArgument(R, JsNumber(Start), False, Start) or not DateArgument(R, JsNumber(Finish), False, Finish) then
+  if (StartTemporal <> FinishTemporal) or (StartTemporal and (StartInfo.Kind <> FinishInfo.Kind)) then
+    Exit(R.ThrowTypeError('formatRange needs two values of the same kind'));
+  if not RangeEnd(R, Format, StartTemporal, StartInfo, Start, Settings) or
+    not RangeEnd(R, Format, FinishTemporal, FinishInfo, Finish, FinishSettings) then
     Exit(JsException);
-  Parts := FormatDateRangeParts(TIntlDateTimeFormat(Service).Settings, Start, Finish);
+  Parts := FormatDateRangeParts(Settings, Start, Finish);
   if Callee.Magic = 0 then
     Result := R.NewString(PartsText(Parts))
   else

@@ -27,7 +27,8 @@
   knows (case-insensitive, given back in their own case), UTC offsets
   ("+05:30"), the default zone (the platform's, Js.Platform), the offset
   of a zone at a moment (offset zones and the Etc/GMT zones are fixed;
-  named zones come from the platform when it knows them, else UTC), and
+  named zones come from the time zone database files Temporal reads,
+  else from the platform when it knows them, else UTC), and
   the names shown for timeZoneName.
 }
 unit Js.Intl.TimeZones;
@@ -54,10 +55,12 @@ implementation
 
 uses
   SysUtils,
+  Math,
   Js.Platform,
   Js.Intl.Tables,
   Js.Intl.LocaleData,
-  Js.IntlData.Values;
+  Js.IntlData.Values,
+  Js.Builtins.Temporal.ZoneInfo;
 
 function IsDigits(const Text: string): Boolean;
 var
@@ -137,7 +140,8 @@ end;
 
 function TimeZoneOffsetMinutes(const Identifier: string; UtcMilliseconds: Double): Integer;
 var
-  Primary: string;
+  Primary, Spelled: string;
+  Zone: TZoneInfo;
   Offset: Double;
   Sign: Integer;
 begin
@@ -158,6 +162,13 @@ begin
     if Primary[8] = '-' then
       Sign := 1;
     Exit(Sign * 60 * StrToIntDef(Copy(Primary, 9, MaxInt), 0));
+  end;
+  { The time zone database, when the platform has its files. }
+  if FindTimeZoneName(Identifier, Spelled) then
+  begin
+    Zone := GetZoneInfo(Spelled);
+    if Zone <> nil then
+      Exit(Round(Zone.OffsetAt(Floor(UtcMilliseconds / 1000)) / 60));
   end;
   if Assigned(JsNamedZoneOffset) and JsNamedZoneOffset(Identifier, UtcMilliseconds, Offset) then
     Exit(Round(Offset / 60000));

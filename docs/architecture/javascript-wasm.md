@@ -553,6 +553,62 @@ buffers without copies, modules fetched later) and runs
 bytes, the collections and the longest pause; `JS_GC_STRESS=1` collects
 every 16 KiB to find missed roots.
 
+### Temporal
+
+Temporal (Instant, ZonedDateTime, PlainDateTime, PlainDate, PlainTime,
+PlainYearMonth, PlainMonthDay, Duration, Now; the current proposal as
+Firefox ships it) is `Js.Builtins.Temporal` and its
+`Js.Builtins.Temporal.<Part>` units: one per type, plus Records
+(ISO dates and times, epoch nanoseconds as 128-bit integers), Parser
+(the ISO 8601 and RFC 9557 grammar), Options, Durations (balancing,
+rounding, relative-to arithmetic), TimeZones and ZoneInfo, Calendars,
+Formatting and Conversions. Handlers raise `ETemporalError` (a
+RangeError or TypeError) or `ETemporalPending` (a script exception is
+already set); `TemporalEntry` turns them into thrown values, so the
+spec's steps read straight through without checking every call.
+
+**Time zones** come from the system's IANA database: ZoneInfo reads
+`tzdata.zi` (names and links), `zone.tab` (which links stay their own
+primary identifiers) and each zone's TZif file (transitions and the
+POSIX footer rule for later years) through Js.Platform's
+`JsReadTimeZoneFile`, by default `$TZDIR` or `/usr/share/zoneinfo`.
+`Js.Intl.TimeZones` asks the same data for named zone offsets before it
+falls back to `JsNamedZoneOffset`, so DateTimeFormat knows every zone
+the database has.
+
+**Calendars** other than ISO 8601 are arithmetic, on
+`TArithmeticCalendar` (`Js.Builtins.Temporal.CalendarArithmetic`):
+dates are (arithmetic year, ordinal month, day) counted in days from
+1970-01-01; the base resolves fields with eras and month codes, adds by
+month code (constraining a leap month that the target year lacks), takes
+differences by a doubling-then-bisection search over years and months
+with the "surpasses" comparison of Intl.Era-monthcode, and finds a month
+day's reference year (latest in 1900-1972, else earliest in
+1973-2035). Subclasses give the start of a year, month lengths and
+month codes: Gregorian-year calendars (gregory, buddhist, roc,
+japanese with its eras starting mid-year), Coptic-family (coptic,
+ethiopic, ethioaa), Persian (33-year rule), Indian, the tabular Islamic
+calendars (islamic-civil, islamic-tbla) and Hebrew (molad arithmetic,
+M05L as Adar I). chinese, dangi and islamic-umalqura are not
+supported yet by Temporal (Intl formats them).
+
+**Locale formatting** (`Js.Builtins.Temporal.LocaleFormat`,
+`LocaleValues`): a Temporal object in DateTimeFormat's format,
+formatToParts and formatRange, or in its own toLocaleString, keeps only
+the fields its kind has, takes the kind's defaults when none is left
+(a TypeError when the options named only other fields), must share the
+formatter's calendar (ISO dates take the formatter's) and is read in UTC
+(plain kinds, their wall-clock time), the formatter's zone (Instant) or
+its own zone (ZonedDateTime, where a timeZone option is a TypeError;
+`TIntlDateTimeFormat.OwnTimeZone`); year-months and month-days take a
+dateStyle as its month width. Duration's toLocaleString is
+Intl.DurationFormat's (`FormatDurationLocaleString`, from the internal
+fields), and the unit installs DurationFormat's `DurationStringParser`.
+
+`Js.DecimalNumbers` converts decimal text and BigInts to correctly
+rounded doubles (used by Number parsing and Temporal's fractional
+fields).
+
 ### Regular expressions
 
 A pattern is read into a syntax tree (`Js.RegExpParser`, over
