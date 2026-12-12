@@ -1,6 +1,7 @@
 // Streams (the default reader parts of ReadableStream the Fetch Standard
-// and pages use), File API (Blob, File, FileReader, blob: URLs) and
-// FormData.
+// and pages use, with the queuing strategies: a strategy's size measures
+// each chunk against its high water mark), File API (Blob, File,
+// FileReader, blob: URLs) and FormData.
 (function (natives, global, internal) {
   "use strict";
   const token = internal.token;
@@ -23,13 +24,31 @@
       const state = stream(this);
       if (state.state === "errored") return null;
       if (state.state === "closed") return 0;
-      return state.highWaterMark - state.queue.length;
+      return state.highWaterMark - state.queueTotalSize;
     }
     enqueue(chunk) {
       const state = stream(this);
       if (state.closeRequested || state.state !== "readable") throw new TypeError("The stream is not readable.");
       if (state.readRequests.length > 0) state.readRequests.shift().resolve({ value: chunk, done: false });
-      else state.queue.push(chunk);
+      else {
+        let chunkSize = 1;
+        if (state.size !== undefined) {
+          try {
+            chunkSize = Number(state.size.call(undefined, chunk));
+          } catch (error) {
+            errorStream(state, error);
+            throw error;
+          }
+        }
+        if (!(chunkSize >= 0) || chunkSize === Infinity) {
+          const error = new RangeError("The chunk's size is not a finite, non-negative number.");
+          errorStream(state, error);
+          throw error;
+        }
+        state.queue.push(chunk);
+        state.chunkSizes.push(chunkSize);
+        state.queueTotalSize += chunkSize;
+      }
       pullIfNeeded(state);
     }
     close() {
@@ -55,6 +74,8 @@
     state.state = "errored";
     state.storedError = reason;
     state.queue = [];
+    state.chunkSizes = [];
+    state.queueTotalSize = 0;
     for (const request of state.readRequests.splice(0)) request.reject(reason);
     if (state.reader) state.reader.closedReject(reason);
   }
@@ -62,13 +83,13 @@
   function pullIfNeeded(state) {
     if (!state.started || state.pulling || state.closeRequested || state.state !== "readable") return;
     if (state.source.pull === undefined) return;
-    if (state.queue.length >= state.highWaterMark && state.readRequests.length === 0) return;
+    if (state.queueTotalSize >= state.highWaterMark && state.readRequests.length === 0) return;
     state.pulling = true;
     Promise.resolve().then(function () {
       return state.source.pull.call(state.source, state.controller);
     }).then(function () {
       state.pulling = false;
-      if (state.queue.length < state.highWaterMark || state.readRequests.length > 0) pullIfNeeded(state);
+      if (state.queueTotalSize < state.highWaterMark || state.readRequests.length > 0) pullIfNeeded(state);
     }, function (error) {
       errorStream(state, error);
     });
@@ -81,7 +102,12 @@
         // Byte streams are read as default streams of Uint8Array chunks.
       }
       const highWaterMark = strategy && strategy.highWaterMark !== undefined ? Number(strategy.highWaterMark) : 1;
-      const state = { source: source, queue: [], readRequests: [], state: "readable", closeRequested: false,
+      if (Number.isNaN(highWaterMark) || highWaterMark < 0)
+        throw new RangeError("The high water mark is not a non-negative number.");
+      const size = strategy ? strategy.size : undefined;
+      if (size !== undefined && typeof size !== "function") throw new TypeError("The strategy's size is not a function.");
+      const state = { source: source, queue: [], chunkSizes: [], queueTotalSize: 0, size: size, readRequests: [],
+        state: "readable", closeRequested: false,
         started: false, pulling: false, highWaterMark: highWaterMark, reader: null, storedError: undefined,
         disturbed: false };
       streamData.set(this, state);
@@ -170,6 +196,37 @@
   }
   internal.finishInterface(ReadableStream, "ReadableStream");
 
+  // ---- Queuing strategies ----
+
+  // Each strategy class has one size function for the realm.
+  function makeQueuingStrategy(name, measure) {
+    const highWaterMarks = new WeakMap();
+    const sizeFunction = { size: function (chunk) { return measure(chunk); } }.size;
+    Object.defineProperty(sizeFunction, "length", { value: 1 });
+    const strategyClass = class {
+      constructor(init) {
+        if (init === null || (init !== undefined && typeof init !== "object" && typeof init !== "function"))
+          throw new TypeError("Failed to construct '" + name + "': The argument is not a dictionary.");
+        const highWaterMark = init === undefined ? undefined : init.highWaterMark;
+        if (highWaterMark === undefined)
+          throw new TypeError("Failed to construct '" + name + "': highWaterMark is required.");
+        highWaterMarks.set(this, Number(highWaterMark));
+      }
+      get highWaterMark() {
+        if (!highWaterMarks.has(this)) throw new TypeError("Illegal invocation");
+        return highWaterMarks.get(this);
+      }
+      get size() {
+        if (!highWaterMarks.has(this)) throw new TypeError("Illegal invocation");
+        return sizeFunction;
+      }
+    };
+    Object.defineProperty(strategyClass, "name", { value: name, configurable: true });
+    internal.finishInterface(strategyClass, name);
+  }
+  makeQueuingStrategy("ByteLengthQueuingStrategy", function (chunk) { return chunk.byteLength; });
+  makeQueuingStrategy("CountQueuingStrategy", function () { return 1; });
+
   function cancelStream(state, reason) {
     state.disturbed = true;
     if (state.state === "closed") return Promise.resolve();
@@ -206,6 +263,7 @@
       state.disturbed = true;
       if (state.queue.length > 0) {
         const chunk = state.queue.shift();
+        state.queueTotalSize = Math.max(0, state.queueTotalSize - state.chunkSizes.shift());
         if (state.closeRequested && state.queue.length === 0) finishClose(state);
         else pullIfNeeded(state);
         return Promise.resolve({ value: chunk, done: false });
