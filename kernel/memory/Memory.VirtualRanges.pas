@@ -154,6 +154,19 @@ begin
   while (InsertIndex < RangeCount) and (FreeRanges[InsertIndex].StartAddress < StartAddress) do
     Inc(InsertIndex);
 
+  { Freed twice (or by someone who never had it): the second free would
+    hand the range out twice, and two owners would map and unmap each
+    other's pages. }
+  if (StartAddress < DynamicRegionBase) or (EndAddress > DynamicRegionBase + DynamicRegionSize) or
+     ((InsertIndex > 0) and
+      (FreeRanges[InsertIndex - 1].StartAddress + FreeRanges[InsertIndex - 1].PageCount * PageSize > StartAddress)) or
+     ((InsertIndex < RangeCount) and (FreeRanges[InsertIndex].StartAddress < EndAddress)) then
+  begin
+    ReleaseSpinLock(RangeLock, PreviousLevel);
+    KernelPanicWithCode(PanicHeapCorruption, 'a kernel address range was freed that is not in use',
+      StartAddress, PageCount, 0, 0);
+  end;
+
   MergesWithPrevious := (InsertIndex > 0) and
     (FreeRanges[InsertIndex - 1].StartAddress +
      FreeRanges[InsertIndex - 1].PageCount * PageSize = StartAddress);

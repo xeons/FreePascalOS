@@ -422,6 +422,15 @@ how the existing pieces fit together.
       request), so a driver that never completes cannot keep a process
       from ending (Io.BoundedRequests: given up 5 s after a cancel or
       once the thread must end; audio drain stops on a stalled device)
+- [x] A stale kernel translation after a TLB shootdown: the unmapping
+      thread could move to another processor between its local
+      invalidation and InvalidateRemoteTranslations, which skipped that
+      processor (a freed heap block with a zeroed header in the TCG clock
+      test). The sender invalidates on its own processor too; a request
+      completed twice, a bounded request released once too often and a
+      kernel address range freed while free now panic where they happen;
+      Kernel.BoundedRequestStressTest (boundedstress for 30 s) and
+      stress-suspend.py's DISKLOAD=1 exercise the paths
 - [x] Ctrl-C on the console: process groups, a foreground group, programs may ignore it
 - [x] Stopping and continuing programs (job control: kill -STOP/-CONT, Ctrl-Z)
 - [x] Asynchronous notifications a program can handle: a notification queue

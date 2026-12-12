@@ -87,8 +87,15 @@ function FinishBoundedRequest(Bounded: PBoundedRequest; var Request: TIoRequest;
 
 { How many requests were given up so far. }
 function AbandonedRequestCount: QWord;
+{ For the self tests: how many bounded requests are not freed yet (the
+  records the last reference went from at dispatch level are freed
+  first). PassiveLevel. }
+function LiveBoundedRequestCount: QWord;
 { For the self tests only: another grace (0 puts the usual one back). }
 procedure SetRequestGraceForTest(Milliseconds: QWord);
+{ For the stress test only: whether a request given up is written to
+  the log (it gives up many). }
+procedure SetGiveUpReportsForTest(Report: Boolean);
 
 implementation
 
@@ -105,6 +112,7 @@ uses
   Kernel.SpinLock,
   Kernel.PriorityLevel,
   Kernel.PriorityBoosts,
+  Kernel.Panic,
   Debug.Output;
 
 type
@@ -127,10 +135,12 @@ type
 
 var
   GraceMilliseconds: QWord = RequestGraceMilliseconds;
+  ReportGiveUps: Boolean = True;
   ThreadMustEnd: TThreadMustEndQuery = nil;
   FreeListLock: TSpinLock;
   FreeList: PBoundedRecord = nil;
   AbandonedCount: Int64 = 0;
+  LiveCount: Int64 = 0;
 
 procedure InitializeBoundedRequests;
 begin
@@ -149,6 +159,11 @@ begin
   GraceMilliseconds := Milliseconds;
 end;
 
+procedure SetGiveUpReportsForTest(Report: Boolean);
+begin
+  ReportGiveUps := Report;
+end;
+
 function ThreadMustEndQueryInUse: TThreadMustEndQuery;
 begin
   Result := ThreadMustEnd;
@@ -159,6 +174,14 @@ begin
   Result := QWord(AbandonedCount);
 end;
 
+procedure DrainFreeList; forward;
+
+function LiveBoundedRequestCount: QWord;
+begin
+  DrainFreeList;
+  Result := QWord(AtomicFetchAndAdd(LiveCount, 0));
+end;
+
 procedure DestroyRecord(Bounded: PBoundedRecord);
 begin
   if Bounded^.Bounce <> nil then
@@ -166,6 +189,7 @@ begin
   if Bounded^.HeldFile <> nil then
     DereferenceObject(Bounded^.HeldFile);
   FreeKernelMemory(Bounded);
+  AtomicDecrement(LiveCount);
 end;
 
 { Frees the records whose last reference went at dispatch level. }
@@ -192,8 +216,13 @@ end;
 procedure ReleaseRecord(Bounded: PBoundedRecord);
 var
   PreviousLevel: TPriorityLevel;
+  Remaining: Int64;
 begin
-  if AtomicDecrement(Bounded^.References) <> 0 then
+  Remaining := AtomicDecrement(Bounded^.References);
+  if Remaining < 0 then
+    KernelPanicWithCode(PanicHeapCorruption, 'a bounded request was released once too often',
+      QWord(Bounded), QWord(Remaining), Ord(Bounded^.Request.Operation), 0);
+  if Remaining <> 0 then
     Exit;
   if (Bounded^.HeldFile = nil) or (CurrentPriorityLevel = PassiveLevel) then
   begin
@@ -253,6 +282,7 @@ begin
   end;
   InitializeEvent(Bounded^.Completed, EventKindNotification, False);
   Bounded^.References := 2;
+  AtomicIncrement(LiveCount);
   Bounded^.Request.CompletionRoutine := @CompleteBoundedRequest;
   Bounded^.Request.CompletionContext := Bounded;
   Bounded^.Request.CompletionEvent := nil;
@@ -371,7 +401,8 @@ begin
   else
   begin
     AtomicIncrement(AbandonedCount);
-    WriteAbandonedLine(Record_);
+    if ReportGiveUps then
+      WriteAbandonedLine(Record_);
     if Record_^.Cancelled then
       Result := ErrorInterrupted
     else

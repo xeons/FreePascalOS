@@ -470,6 +470,13 @@ end;
 
 procedure CompleteRequestWithBoost(var Request: TIoRequest; Status: LongInt; Boost: LongWord);
 begin
+  { Once per sending (CallDriver makes it pending): a second completion
+    would run the sender's completion again, on memory the sender may
+    have freed or sent again by then - a bounded request's record and
+    buffer freed twice, found much later and far from here. }
+  if Request.Status <> StatusPending then
+    KernelPanicWithCode(PanicAssertionFailed, 'a request was completed twice',
+      QWord(@Request), QWord(Int64(Request.Status)), Ord(Request.Operation), QWord(Int64(Status)));
   Request.Status := Status;
   while Request.LayerCount > 0 do
   begin
