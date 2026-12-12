@@ -438,8 +438,8 @@ type
     procedure SetReducedMotion(Value: Boolean);
     procedure SetEncodingOverride(const Value: string);
     function ScriptOpenWindow(const Url, Target, Features: string; UserActivated: Boolean): Boolean;
-    function ScriptReadClipboard(out Text: string): Boolean;
-    function ScriptWriteClipboard(const Text: string): Boolean;
+    function ScriptReadClipboard(out Contents: string): Boolean;
+    function ScriptWriteClipboard(const Contents: string): Boolean;
     function PopupBlockedByFilters(const Url: string): Boolean;
     procedure ApplyHiddenSelectors;
     function ScriptScreenMode(Kind: TScreenModeKind; Enter: Boolean): TScriptPermission;

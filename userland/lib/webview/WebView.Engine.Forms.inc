@@ -105,15 +105,15 @@ begin
 end;
 
 { navigator.clipboard (the engine asked for the user's activation). }
-function TWebEngineView.ScriptReadClipboard(out Text: string): Boolean;
+function TWebEngineView.ScriptReadClipboard(out Contents: string): Boolean;
 begin
-  Text := ReadClipboard;
+  Contents := ReadClipboard;
   Result := True;
 end;
 
-function TWebEngineView.ScriptWriteClipboard(const Text: string): Boolean;
+function TWebEngineView.ScriptWriteClipboard(const Contents: string): Boolean;
 begin
-  WriteClipboard(Text);
+  WriteClipboard(Contents);
   Result := True;
 end;
 
