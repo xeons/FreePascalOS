@@ -213,6 +213,9 @@ type
     procedure MakeLazyMember(R: TJsRealm; Key: TJsValue); virtual;
     { Before Key is looked up in the shape: makes its lazy member. }
     procedure PrepareKey(R: TJsRealm; Key: TJsValue); inline;
+    { A key MaterializeLazy defines: prototype, and a sloppy function's
+      caller and arguments. }
+    class function IsLazyMemberKey(R: TJsRealm; Key: TJsValue): Boolean; static; inline;
     function IsCallable: Boolean; inline;
     function IsExtensibleFlag: Boolean; inline;
 
@@ -653,6 +656,11 @@ procedure TJsObject.MakeLazyMember(R: TJsRealm; Key: TJsValue);
 begin
 end;
 
+class function TJsObject.IsLazyMemberKey(R: TJsRealm; Key: TJsValue): Boolean;
+begin
+  Result := (Key = R.PrototypeKey) or (Key = R.Atom(anCaller)) or (Key = R.Atom(anArguments));
+end;
+
 procedure TJsObject.PrepareKey(R: TJsRealm; Key: TJsValue);
 begin
   if (ObjectFlags and ObjectLazyMembers) <> 0 then
@@ -776,7 +784,7 @@ begin
     Desc := DataDescriptor(JsNumber(TJsArray(Self).ArrayLength), PropertyFlags);
     Exit(1);
   end
-  else if ((ObjectFlags and ObjectLazyPrototype) <> 0) and (Key = R.PrototypeKey) then
+  else if ((ObjectFlags and ObjectLazyPrototype) <> 0) and IsLazyMemberKey(R, Key) then
     MaterializeLazy(R);
   PrepareKey(R, Key);
   Slot := Shape.Find(Key, PropertyFlags);
@@ -1155,7 +1163,7 @@ begin
     end
     else if (Current.ObjectClass = ocArray) and (Key = R.LengthKey) then
       Exit(JsNumber(TJsArray(Current).ArrayLength))
-    else if ((Current.ObjectFlags and ObjectLazyPrototype) <> 0) and (Key = R.PrototypeKey) then
+    else if ((Current.ObjectFlags and ObjectLazyPrototype) <> 0) and IsLazyMemberKey(R, Key) then
       Current.MaterializeLazy(R);
     Current.PrepareKey(R, Key);
     Slot := Current.Shape.Find(Key, PropertyFlags);
@@ -1261,7 +1269,7 @@ begin
   end
   else if (ObjectClass = ocArray) and (Key = R.LengthKey) then
     Exit(SetSlow(R, Key, Value, Receiver))
-  else if ((ObjectFlags and ObjectLazyPrototype) <> 0) and (Key = R.PrototypeKey) then
+  else if ((ObjectFlags and ObjectLazyPrototype) <> 0) and IsLazyMemberKey(R, Key) then
     MaterializeLazy(R);
   if not JsIsInteger(Key) or ((ObjectFlags and ObjectIndexedByName) <> 0) then
   begin
@@ -1309,7 +1317,7 @@ begin
     end;
     if not JsIsInteger(Key) or ((Current.ObjectFlags and ObjectIndexedByName) <> 0) then
     begin
-      if ((Current.ObjectFlags and ObjectLazyPrototype) <> 0) and (Key = R.PrototypeKey) then
+      if ((Current.ObjectFlags and ObjectLazyPrototype) <> 0) and IsLazyMemberKey(R, Key) then
         Current.MaterializeLazy(R);
       Current.PrepareKey(R, Key);
       Slot := Current.Shape.Find(Key, PropertyFlags);
@@ -1384,7 +1392,7 @@ begin
   end
   else if (ObjectClass = ocArray) and (Key = R.LengthKey) then
     Exit(0)
-  else if ((ObjectFlags and ObjectLazyPrototype) <> 0) and (Key = R.PrototypeKey) then
+  else if ((ObjectFlags and ObjectLazyPrototype) <> 0) and IsLazyMemberKey(R, Key) then
     MaterializeLazy(R);
   PrepareKey(R, Key);
   Slot := Shape.Find(Key, PropertyFlags);

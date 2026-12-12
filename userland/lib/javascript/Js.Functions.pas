@@ -335,6 +335,7 @@ function CodeCensus(Heap: TJsHeap): string;
 implementation
 
 uses
+  Js.Atoms,
   Js.Bytecode,
   SysUtils;
 
@@ -713,6 +714,13 @@ begin
       Prototype := R.NewObject(R.Intrinsics[inGeneratorPrototype]);
     DefineData(R, R.PrototypeKey, JsObjectValue(Prototype), PropertyWritable);
     Exit;
+  end;
+  { A sloppy function's caller and arguments (the legacy extension):
+    never revealing anything, its caller least of all a strict one. }
+  if (Code.Flags and (CodeStrict or CodeMethod or CodeArrow or CodeClassConstructor)) = 0 then
+  begin
+    DefineData(R, R.Atom(anArguments), JsNull, 0);
+    DefineData(R, R.Atom(anCaller), JsUndefined, 0);
   end;
   Prototype := R.NewPlainObject;
   Prototype.DefineData(R, R.ConstructorKey, JsObjectValue(Self), PropertyHidden);
