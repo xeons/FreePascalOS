@@ -136,28 +136,32 @@ begin
   Result := NewBigInt(Heap, Value < 0, Digits);
 end;
 
-function BigIntFromDouble(Heap: TJsHeap; Value: Double): TJsBigInt;
+{ The digits of an integral double's magnitude (exact: scaling by 2^32
+  loses nothing). }
+function WholeDoubleDigits(Value: Double): TJsDigits;
 var
-  Digits: TJsDigits;
   Magnitude: Double;
-  Count, Index: Integer;
+  Count: Integer;
+begin
+  Magnitude := Abs(Value);
+  Count := 0;
+  Result := nil;
+  SetLength(Result, 34);
+  while Magnitude >= 1 do
+  begin
+    Result[Count] := LongWord(Trunc(Magnitude - Int(Magnitude / 4294967296.0) * 4294967296.0));
+    Magnitude := Int(Magnitude / 4294967296.0);
+    Inc(Count);
+  end;
+  SetLength(Result, Count);
+end;
+
+function BigIntFromDouble(Heap: TJsHeap; Value: Double): TJsBigInt;
 begin
   Result := nil;
   if IsNaNDouble(Value) or not IsFiniteDouble(Value) or (Int(Value) <> Value) then
     Exit;
-  Magnitude := Abs(Value);
-  Count := 0;
-  Digits := nil;
-  SetLength(Digits, 34);
-  while Magnitude >= 1 do
-  begin
-    Digits[Count] := LongWord(Trunc(Magnitude - Int(Magnitude / 4294967296.0) * 4294967296.0));
-    Magnitude := Int(Magnitude / 4294967296.0);
-    Inc(Count);
-  end;
-  SetLength(Digits, Count);
-
-  Result := NewBigInt(Heap, Value < 0, Digits);
+  Result := NewBigInt(Heap, Value < 0, WholeDoubleDigits(Value));
 end;
 
 function CompareMagnitudes(const First, Second: TJsDigits): Integer;
@@ -724,10 +728,12 @@ begin
     Result := -Result;
 end;
 
+{ Exactly: the BigInt against the double's integral part, then its
+  fraction decides a tie. }
 function BigIntCompareDouble(First: TJsBigInt; Second: Double): Integer;
 var
-  Value: Double;
   Whole: Double;
+  FirstNegative, SecondNegative: Boolean;
 begin
   if not IsFiniteDouble(Second) then
   begin
@@ -735,19 +741,30 @@ begin
       Exit(-1);
     Exit(1);
   end;
-  Value := BigIntToDouble(First);
-  if Value < Second then
-    Exit(-1);
-  if Value > Second then
-    Exit(1);
-  { Equal as doubles: the BigInt may have lost low digits. }
   Whole := Int(Second);
-  if Whole <> Second then
+  FirstNegative := First.Negative and (Length(First.Digits) > 0);
+  SecondNegative := Whole < 0;
+  if FirstNegative <> SecondNegative then
   begin
-    if Second > Whole then
+    if FirstNegative then
       Exit(-1);
     Exit(1);
   end;
+  Result := CompareMagnitudes(First.Digits, WholeDoubleDigits(Whole));
+  if Result <> 0 then
+  begin
+    if Result > 0 then
+      Result := 1
+    else
+      Result := -1;
+    if FirstNegative then
+      Result := -Result;
+    Exit;
+  end;
+  if Second > Whole then
+    Exit(-1);
+  if Second < Whole then
+    Exit(1);
   Result := 0;
 end;
 
