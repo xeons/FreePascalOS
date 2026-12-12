@@ -75,6 +75,7 @@ uses
   Web.Storage,
   Web.Script.Watchdog,
   Web.Script.CodeCache,
+  WebContent.ScriptCode,
   Web.LongWork,
   WebIpc.Messages,
   WebIpc.ViewMessages,
@@ -194,6 +195,8 @@ type
     FViews: TList;
     FShutdown: Boolean;
     FInterruptions: Integer;
+    FReportedCodeUses: LongInt;
+    FReportedCodeWrites: LongInt;
     function FindView(ViewId: LongWord): TContentView;
     procedure Dispatch(Message: TIpcMessage);
     procedure ServeChannel;
@@ -273,6 +276,9 @@ begin
   case Message.Kind of
     IpcShutdown: FShutdown := True;
     IpcIndexedDbNotice: FIndexedDbBackend.DeliverNotice(Message);
+    IpcScriptCodeEntry:
+      if ScriptCodeStore is TContentScriptCodeStore then
+        TContentScriptCodeStore(ScriptCodeStore).Deliver(Message);
     IpcCreateView:
       if FindView(Message.ViewId) = nil then
         FViews.Add(TContentView.Create(FContext, Message.ViewId, DecodeViewSetup(Message.Payload)));
@@ -331,6 +337,14 @@ var
   AnyShown: Boolean;
   Hostnames, Reports: TStringArray;
 begin
+  { The code cache's work, on standard error (the browser's log). }
+  if (ScriptCodeUses <> FReportedCodeUses) or (ScriptCodeWrites <> FReportedCodeWrites) then
+  begin
+    FReportedCodeUses := ScriptCodeUses;
+    FReportedCodeWrites := ScriptCodeWrites;
+    WriteLn(StdErr, 'webcontent: code cache: ', FReportedCodeUses, ' scripts ran from it, ', FReportedCodeWrites,
+      ' written');
+  end;
   { What the content blocker did, to the views of each page. }
   if FViews.Count > 0 then
   begin
@@ -449,15 +463,15 @@ begin
     RegistrableDomainOf('example.com');
   { The sandbox opens no device: the media players' sound streams first. }
   PrepareMediaAudio(MediaAudioStreams);
-  { The code cache: big scripts' compiled code, kept for the process's
-    next loads of them (the sandbox writes no files, so in memory). }
+  { The code cache: big scripts' compiled code, kept in memory for the
+    process's next loads of them and by the browser across runs. }
   CodeBudget := DefaultScriptCodeMemoryBudget;
   if (Options.MemoryLimitMegabytes > 0) and (Int64(Options.MemoryLimitMegabytes) * 1024 * 1024 div 8 < CodeBudget) then
     CodeBudget := Int64(Options.MemoryLimitMegabytes) * 1024 * 1024 div 8;
-  ScriptCodeStore := TMemoryScriptCodeStore.Create(CodeBudget);
   Hello := EnterSandbox(Options.Sandbox, Options.MemoryLimitMegabytes);
   WriteLn(StdErr, 'webcontent: ', CurrentProcessId, ' for ', Options.Site, ': ', Hello);
   Runner := TContentProcessRunner.Create(Options);
+  ScriptCodeStore := TContentScriptCodeStore.Create(Runner.FContext.Connection, CodeBudget);
   try
     Runner.FContext.Connection.Send(IpcHello, 0,
       EncodeNumbers(WebIpcProtocolVersion, LongInt(CurrentProcessId)));

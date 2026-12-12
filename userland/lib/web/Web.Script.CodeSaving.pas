@@ -48,9 +48,9 @@ uses
   Web.EventLoop.Tasks,
   Web.Script.CodeCache;
 
-const
-  { From a script's run to its code being written. }
-  ScriptCodeSaveDelay = 5000;
+var
+  { From a script's run to its code being written (milliseconds). }
+  ScriptCodeSaveDelay: Double = 5000;
 
 type
   TScriptCodeSaver = class
@@ -182,7 +182,10 @@ begin
   try
     if Entry.Engine.SerializeKeptScript(Entry.Handle, Bytes, Count) and
       not (Entry.UsedCache and (Count <= Entry.CompiledCount)) then
+    begin
       Entry.Store.Store(Entry.Url, Entry.Digest, Bytes);
+      InterLockedIncrement(ScriptCodeWrites);
+    end;
   finally
     Entry.Engine.ReleaseKeptScript(Entry.Handle);
     Entry.Free;

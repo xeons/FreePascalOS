@@ -188,6 +188,7 @@ begin
   begin
     FUrl := SerializeUrl(Script.Url, True);
     FPrepared.KeepCode := True;
+    FStore.Prefetch(FUrl);
   end;
   EnterCriticalSection(PreparationsLock);
   try

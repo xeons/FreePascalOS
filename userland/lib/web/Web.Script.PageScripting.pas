@@ -355,6 +355,7 @@ uses
   Web.Loading.Contexts,
   Web.EventLoop.Tasks,
   Js.PreparedScripts,
+  Web.Script.CodeCache,
   Web.Script.Preparations,
   Web.Origins,
   Web.Html.Parser,
@@ -1362,6 +1363,8 @@ begin
       Parser.EndPendingScript;
     Context.AttachParser(nil);
   end;
+  if (Prepared <> nil) and Prepared.UsedCache then
+    InterLockedIncrement(ScriptCodeUses);
   if (Prepared <> nil) and (Prepared.KeptCode >= 0) then
   begin
     FCodeSaver.Add(Context, Context.Engine, Prepared.KeptCode, Preparation.Store, Preparation.Url,

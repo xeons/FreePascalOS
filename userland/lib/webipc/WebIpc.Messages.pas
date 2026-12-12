@@ -57,7 +57,7 @@ uses
 const
   { Changed whenever a message's payload changes: the content process
     refuses a browser of another version (they come from one build). }
-  WebIpcProtocolVersion = 8;
+  WebIpcProtocolVersion = 9;
 
   { ---- either side ---- }
   { Content process to browser, first: protocol version, process id. }
@@ -284,6 +284,17 @@ const
     Then TIpcOriginData with the whole new record (empty: removed). }
   IpcOriginDataLoad = 343;
   IpcOriginDataSave = 344;
+  { The code cache (Web.Script.CodeCache): a renderer asks for the entry
+    of a script URL of its own site (EncodeScriptCodeRequest: a number of
+    its own and the URL) and the browser answers, not as a reply but in
+    IpcScriptCodeEntry (the number and the entry, empty when it has
+    none), which the renderer checks (DecodeCodeEntry). A renderer gives
+    a script's code to keep with IpcScriptCodeSave (the URL, the text's
+    digest and the bytes). The browser keeps entries per site in the
+    profile (none while private browsing). }
+  IpcScriptCodeLoad = 345;
+  IpcScriptCodeEntry = 346;
+  IpcScriptCodeSave = 347;
 
   { The most of the selected text IpcSelectionChanged carries. }
   SelectionTextLimit = 256 * 1024;
