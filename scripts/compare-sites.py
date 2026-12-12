@@ -36,7 +36,11 @@ page, results.json and report.html / report.txt sorted by score.
     scripts/compare-sites.py [--out DIR] [--only NAME,...] [--jobs N]
         [--sizes 1280x800,400x800] [--no-smoke] [--no-render]
         [--refresh-reference] [--baseline OLD/results.json] [--webbrowse BINARY]
-        [--blocking FILTER-IMAGE]
+        [--blocking FILTER-IMAGE] [--user-agent NAME]
+
+--user-agent NAME runs webbrowse with another of the engine's user agent
+spellings (webbrowse --user-agent: standard, no-safari, engine,
+gecko-compatible), to see whether sites serve it something else.
 
 The reference pictures are kept between runs (--refresh-reference makes
 them again) so runs before and after a change compare against the same
@@ -414,6 +418,7 @@ def main():
     parser.add_argument('--baseline', default='')
     parser.add_argument('--webbrowse', default=WEBBROWSE, help='the webbrowse binary (a copy keeps runs apart from builds)')
     parser.add_argument('--blocking', default='', help='a filter image: webbrowse runs the content blocker (-b)')
+    parser.add_argument('--user-agent', default='', help="another of the engine's user agents (webbrowse --user-agent)")
     options = parser.parse_args()
     options.out = os.path.abspath(options.out)
     # build/ is ignored, so pictures of sites kept there are never committed
@@ -424,6 +429,8 @@ def main():
     WEBBROWSE = os.path.abspath(options.webbrowse)
     if options.blocking:
         WEBBROWSE_OPTIONS.extend(['-b', os.path.abspath(options.blocking)])
+    if options.user_agent:
+        WEBBROWSE_OPTIONS.extend(['--user-agent', options.user_agent])
     if not os.path.exists(WEBBROWSE):
         sys.exit('compare-sites: build webbrowse first (make webbrowse)')
     if shutil.which('firefox') is None and not options.no_render:
