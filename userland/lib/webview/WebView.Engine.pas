@@ -840,7 +840,6 @@ uses
   Web.Layout.Resources,
   Web.Paint.DisplayList,
   Web.Text.FontInstances,
-  Web.Layout.AnimationEvents,
   Web.Dom.Focus,
   Web.Dom.InputValues,
   WebView.PickerWindows,

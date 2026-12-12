@@ -1225,6 +1225,9 @@ function LiveNodeCount: Int64;
 { Each document object that exists: its URL, subtree references and
   nodes, a line each (a debugging aid: webbrowse -m -v). }
 function LiveDocumentReport: string;
+{ How many document objects with this URL exist (tests: a document a
+  page navigated away from is freed). }
+function LiveDocumentCount(const Url: string): Integer;
 
 { HTML's valid custom element name, and the same for an atom. }
 function IsValidCustomElementName(const Name: string): Boolean;

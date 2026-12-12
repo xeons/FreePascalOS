@@ -468,10 +468,8 @@ read, so each must cost what the change touched, not the page:
   A text field's column is the zero's advance in whole pixels. Baselines
   (`ControlBaseline`): a text field on its text, a textarea on its
   content box's bottom, a themed checkbox or radio 2px above its bottom
-  edge. Selected options are not highlighted: a user agent
-  option:checked rule made a page's text paint twice at times when an
-  image arrived (a paint damage race, seen in line-height-006 and
-  margin-collapse-013), so it was left out.
+  edge. A list box's selected options are highlighted (SelectedItem,
+  SelectedItemText; a user agent option:checked rule).
 - Buttons (`<button>`, `<select>` and the button-like inputs) centre
   their content in a taller box (HTML's button layout), with
   `ShiftLayoutContents` (`Web.Layout.Boxes`), which table cells'

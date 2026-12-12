@@ -309,6 +309,12 @@ begin
   Collapsible := not KeywordIn(WhiteSpace, [kwPre, kwPreWrap, kwBreakSpaces]);
   Processed := ProcessWhiteSpace(State, SourceTextOf(Box), WhiteSpace);
   Processed := TransformText(Processed, Style.Keyword(cpTextTransform), State.AtWordStart);
+  { The processed text can change though the box's own text did not (a
+    space collapsed after a neighbour's text changed, a word start that
+    moved): the display list items kept from an earlier build drew runs
+    by offsets into the old text, so they are made again. }
+  if Processed <> Box.Text then
+    MarkPaintChanged(Box);
   Box.Text := Processed;
   Box.SourceText := SourceTextOf(Box);
   Font := TextFontOf(Style);

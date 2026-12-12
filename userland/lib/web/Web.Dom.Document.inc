@@ -260,6 +260,17 @@ begin
   end;
 end;
 
+function LiveDocumentCount(const Url: string): Integer;
+var
+  Index: Integer;
+begin
+  Result := 0;
+  if LiveDocuments <> nil then
+    for Index := 0 to LiveDocuments.Count - 1 do
+      if TDocument(LiveDocuments[Index]).FUrl = Url then
+        Inc(Result);
+end;
+
 procedure FreeChildren(Parent: TContainerNode);
 var
   Child: TNode;

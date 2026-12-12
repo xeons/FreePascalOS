@@ -73,7 +73,10 @@ type
   public
     constructor Create(Layout: TDocumentLayout);
     destructor Destroy; override;
-    { Builds the display list if the layout changed (after Layout.Update). }
+    { Builds the display list if the layout changed (after Layout.Update):
+      its display list version moved, or an update built or laid out
+      the boxes again since (the list reads them: their texts, offsets
+      into those texts and the boxes themselves may be new). }
     procedure Refresh;
     { Draws Damage (device pixels of Surface, which shows the viewport). }
     procedure Paint(const Surface: TSurface; const Damage: TRectangle);
@@ -103,6 +106,8 @@ type
     property DisplayList: TDisplayList read FList;
     { The layout's display list version the list was built at. }
     property BuiltVersion: LongWord read FBuiltVersion;
+    { The layout's tree generation the list was built at. }
+    property BuiltGeneration: LongWord read FBuiltGeneration;
     { Whether the list was built at all. }
     property Built: Boolean read FBuilt;
     { Whether the list as built may be painted: no update built or laid
@@ -143,7 +148,12 @@ procedure TDocumentPainter.Refresh;
 var
   Swap: TDisplayList;
 begin
-  if FBuilt and (FBuiltVersion = FLayout.DisplayListVersion) then
+  { Not only the version: an update may build or lay out boxes again
+    without moving it (TDocumentLayout.AttributeChanged: an image's or
+    a control's attribute marks its boxes, a text zoom), and a list kept
+    then was painted over boxes laid out anew - its text runs' offsets
+    into the boxes' old texts drew parts of a line twice. }
+  if FBuilt and (FBuiltVersion = FLayout.DisplayListVersion) and (FBuiltGeneration = FLayout.TreeGeneration) then
     Exit;
   EnterPhase(PhasePaint);
   try

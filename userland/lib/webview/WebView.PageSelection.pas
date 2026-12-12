@@ -29,11 +29,14 @@
   anchor and focus in it, kept as the document's Selection
   (WebView.SelectionMapping) both ways.
 
-  The index points at the layout's text boxes. Those are freed when the
-  layout is brought up to date (a page's handler that reads a size, a
-  frame, an animation), so the index is only ever read while it was
-  built from the display list of the layout as it is now: every entry
-  point checks that (IndexCurrent) and builds it again otherwise, and a
+  The index points at the layout's text boxes and reads their texts.
+  Those are freed or processed again when the layout is brought up to
+  date (a page's handler that reads a size, a frame, an animation), so
+  the index is only ever read while it was built from the display list
+  of the layout as it is now - the same display list version and the
+  same tree generation (an update may lay boxes out again without
+  moving the version): every entry point checks that (IndexCurrent) and
+  builds it again otherwise, and a
   place in the text (TTextPosition) from an older index is not used -
   the selection is found again from the document's, which the DOM kept
   up to date (its live range).
@@ -59,7 +62,10 @@ type
     FDocument: TDocument;
     FLayout: TDocumentLayout;
     FPainter: TDocumentPainter;
+    { The painter's display list version and the layout's tree
+      generation the index was built at. }
     FIndexVersion: LongWord;
+    FIndexTreeGeneration: LongWord;
     FIndexValid: Boolean;
     { The index the anchor and focus were taken from. }
     FIndexGeneration: LongWord;
@@ -171,7 +177,8 @@ end;
 function TPageSelection.IndexCurrent: Boolean;
 begin
   Result := FIndexValid and (FPainter <> nil) and (FLayout <> nil) and (FPainter.BuiltVersion = FIndexVersion) and
-    (FLayout.DisplayListVersion = FIndexVersion);
+    (FLayout.DisplayListVersion = FIndexVersion) and (FPainter.BuiltGeneration = FIndexTreeGeneration) and
+    (FLayout.TreeGeneration = FIndexTreeGeneration);
 end;
 
 procedure TPageSelection.Refresh;
@@ -188,6 +195,7 @@ begin
   begin
     FIndex.Build(FPainter.DisplayList);
     FIndexVersion := FPainter.BuiltVersion;
+    FIndexTreeGeneration := FPainter.BuiltGeneration;
     FIndexValid := True;
     Inc(FIndexGeneration);
     { The runs changed: the places in the old ones mean nothing now; the

@@ -334,7 +334,7 @@ their snapshots, input streams, and Media Source handles) and
 libwebmedia registers one when a program uses `WebMedia.Contents`
 (webcontent and the browser do). The element model itself (the load
 algorithm, resource selection, events, the IDL) is in libweb; see
-web-engine.md.
+web-script-bindings.md (the 79-media-elements platform script).
 
 **What plays.** `WebMedia.MimeTypes` answers canPlayType from what the
 decoders read: WebM/Matroska, MP4, Ogg, MP3, FLAC and WAV containers;

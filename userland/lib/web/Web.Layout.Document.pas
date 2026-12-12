@@ -49,7 +49,8 @@ interface
 uses
   Web.Dom, Css.ElementAdapter, Css.ComputedStyle, Web.Style.Resolver, Web.Layout.Resources, Web.Layout.Boxes,
   Web.Layout.EmbeddedContent,
-  Web.Layout.TreeBuilder, Web.Layout.Context, Web.Layout.Damage, Web.Style.Animations, Web.EventLoop;
+  Web.Layout.TreeBuilder, Web.Layout.Context, Web.Layout.Damage, Web.Style.Animations, Web.EventLoop,
+  Web.Layout.ScrollEvents;
 
 type
   TScrollContainerInfo = record
@@ -82,6 +83,8 @@ type
     { How many of the paint version's steps were the viewport scrolling
       (which leaves the display list as it was). }
     FViewportScrolls: LongWord;
+    { What scrolled since the scroll events were last queued. }
+    FScrollTargets: TPendingScrollTargets;
     { What changed since the owner last painted (AcknowledgePaint): the
       rectangles paint-only style changes touched, boxes built or laid
       out again (the owner compares the display lists), or anything. }
@@ -212,10 +215,17 @@ type
       (milliseconds); NextDue is lowered to when the next one is due
       (Web.Paint.AnimatedImages). }
     procedure AdvanceImageAnimations(Now: QWord; ReducedMotion: Boolean; var NextDue: Int64);
-    { The document's own animation events; FramesQueueAnimationEvents
-      queues those of its frames' documents. }
+    { The document's own animation events. }
     function TakeAnimationEvents: TPendingAnimationEventArray;
-    procedure FramesQueueAnimationEvents(Loop: TEventLoop);
+    { The events a frame fires after its layout, queued on Loop as tasks:
+      the animation and transition events, then the scroll events of
+      what scrolled since (Web.Layout.ScrollEvents), here and in the
+      frames' documents. }
+    procedure QueueRenderingEvents(Loop: TEventLoop);
+    procedure FramesQueueRenderingEvents(Loop: TEventLoop);
+    { Something scrolled whose scroll event is not queued yet (the owner
+      wants a frame). }
+    function ScrollEventsPending: Boolean;
     procedure SetAnimationClock(Clock: TAnimationClock);
     property Document: TDocument read FDocument;
     property Styler: TDocumentStyler read FStyler;
@@ -260,7 +270,7 @@ implementation
 uses
   Web.Profiling,
   Math, SysUtils, Web.Atoms, Web.Namespaces, Css.MediaQueries, Css.Keywords, Css.PropertyIds, Css.ComputedValues,
-  Web.Style.NodeData, Web.Layout.ImageMemory,
+  Web.Style.NodeData, Web.Layout.ImageMemory, Web.Layout.AnimationEvents,
   Web.Layout.Counters, Web.Layout.Dispatch,
   Web.Layout.Positioned, Web.Layout.BoxGeometry, Web.Text.FontInstances, Web.Svg.InlineImages,
   Web.Layout.ViewportOverflow, Web.Layout.Overflow, Web.Layout.Transforms;
@@ -269,6 +279,7 @@ constructor TDocumentLayout.Create(Document: TDocument; Resources: TDocumentReso
 begin
   inherited Create;
   FDocument := Document;
+  FScrollTargets := TPendingScrollTargets.Create;
   if Resources = nil then
     Resources := DocumentResourcesOf(Document);
   FResources := Resources;
@@ -300,6 +311,7 @@ begin
   FBuilder.Free;
   FStyler.Free;
   FFixedBoxes.Free;
+  FScrollTargets.Free;
   inherited Destroy;
 end;
 
@@ -1044,12 +1056,24 @@ begin
     FResources.FrameContentAt(Index).AdvanceImageAnimations(Now, ReducedMotion, NextDue);
 end;
 
-procedure TDocumentLayout.FramesQueueAnimationEvents(Loop: TEventLoop);
+procedure TDocumentLayout.QueueRenderingEvents(Loop: TEventLoop);
+begin
+  QueueAnimationEvents(Loop, FDocument, TakeAnimationEvents);
+  FScrollTargets.Queue(Loop, FDocument);
+  FramesQueueRenderingEvents(Loop);
+end;
+
+procedure TDocumentLayout.FramesQueueRenderingEvents(Loop: TEventLoop);
 var
   Index: Integer;
 begin
   for Index := 0 to FResources.FrameCount - 1 do
-    FResources.FrameContentAt(Index).QueueAnimationEvents(Loop);
+    FResources.FrameContentAt(Index).QueueRenderingEvents(Loop);
+end;
+
+function TDocumentLayout.ScrollEventsPending: Boolean;
+begin
+  Result := FScrollTargets.Pending;
 end;
 
 function TDocumentLayout.TakeAnimationEvents: TPendingAnimationEventArray;
@@ -1410,6 +1434,7 @@ begin
   begin
     Box.ScrollX := X;
     Box.ScrollY := Y;
+    FScrollTargets.Add(Node);
     if Node = nil then
     begin
       Inc(FPaintVersion);

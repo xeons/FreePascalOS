@@ -195,6 +195,16 @@ step while a layout waits for the next frame) never lays out: layout
 happens only at the frame tick (`RenderFrameSteps`), once per frame, as
 at Firefox's refresh driver. Scrolling only sets the offset; the
 backing catches up at the next paint, however many steps came between.
+
+**Scroll events** (`Web.Layout.ScrollEvents`). Whatever moves a scroll
+offset - the wheel, the keys, a scroll bar, a script, scrolling into
+view - goes through `TDocumentLayout.SetScrollOffset`, which notes the
+scroller (as CSSOM View's "pending scroll event targets"). The frame's
+rendering steps (`QueueRenderingEvents`, with the animation events,
+then each frame's) queue one task that fires `scroll` at the document
+(bubbling to the window) for the viewport and at each element (not
+bubbling) still in the document, once per frame however often it
+moved. The web view asks for a frame while scroll events wait.
 `tools/WebLayoutTest` (`WebLayoutTest.BackingScroll`) scrolls fast
 among appended, inserted, removed and restyled boxes, deferred layouts,
 lists built by hit tests, an inner scroller, fixed and sticky boxes,
@@ -261,7 +271,16 @@ same place and size, and neither it nor anything below or a decorating
 box above was stamped since; the ranges of the boxes inside it are
 moved along through a log of ranges ordered by when they ended. A new
 tree, a changed viewport, fonts, url() images, frames and `DamageAll`
-start again (`PaintReuseGeneration`). On Amazon's product page 77% of
+start again (`PaintReuseGeneration`). A text box whose processed
+text changes though its own text did not (a collapsible space after a
+neighbour's text changed, a word start for text-transform) is stamped
+too (`Web.Layout.InlineItems`): copied items would draw runs by offsets
+into its old text. The painter builds again when the layout's tree
+generation moved, not only its display list version (`Refresh`): an
+attribute an image or control draws, or a text zoom, lays boxes out
+again without moving the version, and a list kept then drew parts of a
+line twice. The page's text index (`WebView.PageSelection`) is current
+only for the same version and tree generation. On Amazon's product page 77% of
 the items of a build are copied, and the paint time per frame painted
 went from 5.9 to 4.6 ms. The signature is still made over the whole
 list.
