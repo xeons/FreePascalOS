@@ -132,12 +132,25 @@ begin
     Statement(List[Index]);
 end;
 
+{ A finally block's own values are the completion only when it exits
+  abruptly (break, continue): ending normally, it leaves the try
+  statement's. }
 procedure TJsStatementCompiler.CompileFinallyBlock(Block: TJsNode);
 var
-  Mark: Integer;
+  Mark, Saved: Integer;
 begin
   Mark := FNextRegister;
+  if FCompletionRegister < 0 then
+  begin
+    CompileBlock(Block);
+    ReleaseTo(Mark);
+    Exit;
+  end;
+  Saved := AllocateRegister;
+  Emit(opMove, Saved, FCompletionRegister);
+  Emit(opLoadUndefined, FCompletionRegister);
   CompileBlock(Block);
+  Emit(opMove, FCompletionRegister, Saved);
   ReleaseTo(Mark);
 end;
 
@@ -147,6 +160,11 @@ var
 begin
   Mark := FNextRegister;
   NoteLine(Node);
+  { These statements' completion starts as undefined (UpdateEmpty of
+    their result with undefined): what came before is not theirs. }
+  if (FCompletionRegister >= 0) and (Node.Kind in [nkIf, nkWhile, nkDoWhile, nkFor, nkForIn, nkForOf, nkTry,
+    nkSwitch, nkWith]) then
+    Emit(opLoadUndefined, FCompletionRegister);
   case Node.Kind of
     nkExpressionStatement:
       if FCompletionRegister >= 0 then
@@ -632,6 +650,8 @@ begin
       EnterScope(Node.Scope);
     if Node.B <> nil then
       BindPattern(Node.B, Caught, bmInitialize);
+    if FCompletionRegister >= 0 then
+      Emit(opLoadUndefined, FCompletionRegister);
     CompileBlock(Node.C);
     if Node.Scope <> nil then
       LeaveScope(Node.Scope);
