@@ -427,7 +427,13 @@ SourceBuffer, SourceBufferList, ManagedMediaSource, ManagedSourceBuffer,
 BufferedChangeEvent) over `Web.Script.NativeMediaSource`; appends are
 parsed when appendBuffer is called and the events follow in order. A
 seek lands on the last frame there is when the reader waits for appends
-(the presenter does not wait for a next frame that cannot come). Not
+(the presenter does not wait for a next frame that cannot come). A
+seek into a gap before the end of what is buffered waits for appends
+also after endOfStream() (`TTrackBuffer.SeekAwaitsData`): YouTube's
+player seeks back into a gap of a source it ended and appends there
+(appending reopens the source); ending the reading there instead had
+the seek land at the end or stall until the player gave up. `make
+web-media-test` (`WebMediaTest FIXTURES mse` alone) checks it. Not
 yet: changeType switching parsers, audioTracks/videoTracks, MediaSource
 in workers, a MediaSource attached again within the same task (media
 element src changes are seen a task later).

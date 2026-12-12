@@ -21,7 +21,9 @@
 
 {
   The content blocker's pop-up under its toolbar button: the big power
-  switch (off trusts the site: nothing on it is blocked), what was
+  switch (off trusts the site: nothing on it is blocked) and, once the
+  page's filtering changed, the reload button beside it (uBO's
+  "needReload"), what was
   blocked on the page and since the browser has had the blocker, the
   domains the page connected to, the per-site switches (no pop-ups, no
   large media, no cosmetic filtering, no remote fonts, no JavaScript),
@@ -90,7 +92,9 @@ const
     'Element picker: make a filter that hides an element', 'Open the logger', 'Open the dashboard');
 
 type
-  TPowerButton = class(TControl)
+  { A button (it clicks with the pointer, Space and Enter), drawn as the
+    round power switch. }
+  TPowerButton = class(TButton)
   public
     Blocking: Boolean;
   protected
@@ -105,6 +109,10 @@ type
     Hostname, Url: string;
     Face: TControl;
     Power: TPowerButton;
+    ReloadButton: TButton;
+    { How the page was filtered when the pop-up opened (the power switch
+      and the site switches), to offer the reload once that changes. }
+    OpenedState: string;
     SiteLabel, PageLabel, TotalLabel, DomainsLabel, GridHeading: TLabel;
     Images: TImageList;
     Switches: TToolBar;
@@ -120,7 +128,9 @@ type
     procedure Build(Owner: TControlWindow);
     procedure Refresh;
     procedure Arrange;
+    function FilteringState: string;
     procedure PowerClicked(Sender: TControl);
+    procedure ReloadClicked(Sender: TControl);
     procedure SwitchClicked(Sender: TControl);
     procedure ToolClicked(Sender: TControl);
     procedure MoreClicked(Sender: TControl);
@@ -195,10 +205,19 @@ begin
   Power.SetBounds((CompactWidth - 72) div 2, 34, 72, 72);
   Power.Hint := 'Turn the content blocker off or on for this site';
   Power.OnClick := @PowerClicked;
+  ReloadButton := TButton.Create(Face);
+  ReloadButton.Flat := True;
+  ReloadButton.SetBounds((CompactWidth + 72) div 2 + 12, 54, 32, 32);
+  ReloadButton.Hint := 'Reload the page with the new filtering';
+  ReloadButton.OnClick := @ReloadClicked;
+  ReloadButton.Visible := False;
   PageLabel := MakeLabel(Face, 12, 116, CompactWidth - 24);
   TotalLabel := MakeLabel(Face, 12, 136, CompactWidth - 24);
   DomainsLabel := MakeLabel(Face, 12, 156, CompactWidth - 24);
   Images := TImageList.Create(24, 24);
+  ReloadButton.Images := Images;
+  ReloadButton.ImageIndex := AddThemeIcon(Images, 'action-refresh');
+  ReloadButton.PictureSize := 24;
   Switches := TToolBar.Create(Face);
   Switches.Align := AlignNone;
   Switches.Images := Images;
@@ -307,16 +326,43 @@ begin
   Temporary := (Hostname <> '') and BlockerService.SiteHasTemporaryRules(Hostname, Destinations);
   CommitButton.Enabled := Temporary;
   RevertButton.Enabled := Temporary;
+  if OpenedState = '' then
+    OpenedState := FilteringState;
+  ReloadButton.Visible := FilteringState <> OpenedState;
   Arrange;
 end;
 
+function TBlockerPopup.FilteringState: string;
+var
+  Index: Integer;
+begin
+  Result := BoolToStr(Power.Blocking, '1', '0');
+  for Index := 0 to High(SwitchButtons) do
+    Result := Result + BoolToStr(SwitchButtons[Index].Down, '1', '0');
+end;
+
 procedure TBlockerPopup.PowerClicked(Sender: TControl);
+var
+  Blocking: Boolean;
 begin
   if Hostname = '' then
     Exit;
-  BlockerService.SetSiteTrusted(Url, Power.Blocking);
-  Say('blocker-power ' + Hostname + ' ' + BoolToStr(not Power.Blocking, 'on', 'off'));
+  Blocking := Power.Blocking;
+  { Blocking now: trust the site (turn the blocker off for it). }
+  BlockerService.SetSiteTrusted(Url, Blocking);
+  Say('blocker-power ' + Hostname + ' ' + BoolToStr(not Blocking, 'on', 'off'));
   Refresh;
+end;
+
+procedure TBlockerPopup.ReloadClicked(Sender: TControl);
+var
+  Shown: TWebView;
+begin
+  Shown := View;
+  Say('blocker-reload ' + Hostname);
+  { Dismissing frees this object. }
+  Popup.Dismiss;
+  Shown.Reload;
 end;
 
 procedure TBlockerPopup.SwitchClicked(Sender: TControl);

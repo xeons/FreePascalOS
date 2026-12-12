@@ -44,6 +44,13 @@ begin
   Av1DecoderThreadCount := 2;
   if ParamStr(1) <> '' then
     FixtureDirectory := ParamStr(1);
+  { "mse" second: only the Media Source Extensions tests. }
+  if ParamStr(2) = 'mse' then
+  begin
+    RunMediaSourceTests;
+    FinishChecks('web media test (media source)');
+    Exit;
+  end;
   RunMimeTypeTests;
   RunPlaybackTests;
   RunMediaSourceTests;

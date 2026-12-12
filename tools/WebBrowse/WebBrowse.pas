@@ -78,6 +78,9 @@
                    end was allocated (sampled)
     -v             progress on standard error
 
+  A Pascal exception the script engine turns into an InternalError (an
+  engine bug) prints its back trace on standard error (the first five).
+
   Exit status: 0 loaded, 1 navigation failed, 2 timed out, 3 hung
   (the watchdog gave up).
 }
@@ -89,6 +92,7 @@ program WebBrowse;
 uses
   cthreads,
   SysUtils,
+  Js.Runtime,
   Web.Bindings.Context,
   Web.MemoryPressure,
   Web.Script.Watchdog,
@@ -102,6 +106,24 @@ var
   Options: TBrowseOptions;
   Index: Integer;
   Argument: string;
+  ScriptFaultsReported: Integer = 0;
+
+{ A Pascal exception the script engine turned into an InternalError is
+  an engine bug: its back trace on standard error (the first few). }
+procedure ReportScriptFault(Fault: Exception);
+var
+  Frame: Integer;
+  Frames: PCodePointer;
+begin
+  Inc(ScriptFaultsReported);
+  if ScriptFaultsReported > 5 then
+    Exit;
+  WriteLn(StdErr, 'webbrowse: a Pascal exception under a script: ', Fault.ClassName, ': ', Fault.Message);
+  WriteLn(StdErr, BackTraceStrFunc(ExceptAddr));
+  Frames := ExceptFrames;
+  for Frame := 0 to ExceptFrameCount - 1 do
+    WriteLn(StdErr, BackTraceStrFunc(Frames[Frame]));
+end;
 
 procedure Usage(const Problem: string = '');
 begin
@@ -124,6 +146,7 @@ begin
 end;
 
 begin
+  PascalExceptionReporter := @ReportScriptFault;
   Options := DefaultBrowseOptions;
   Index := 1;
   while Index <= ParamCount do

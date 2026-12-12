@@ -311,7 +311,14 @@ hostname and inherited by its subdomains ("*" holds the defaults).
 
 **Trusted sites.** `ContentBlocking.TrustedSites`: hostnames, URLs with
 `*` (unanchored, as uBO matches them) and `/regex/` lines; the pop-up's
-power switch adds or removes the site's hostname.
+power switch adds or removes the site's hostname (saved in
+`trusted-sites.txt` at once). The switch is a `TButton` drawn round (a
+bare `TControl` never clicks: it once was one, and did nothing). As in
+uBO, a change does not reload the page: a reload button appears beside
+the switch once the power or a site switch differs from when the pop-up
+opened. Trust goes by the tab's page, as uBO's page store does: a
+trusted page's frames get no scriptlets (the topmost http(s) page in the
+process, `TopPageUrlOf`) and no response filters (the request's tab URL).
 
 **The policy.** `ContentBlocking.Firewall` puts rules, switches, trusted
 sites and the large media limit (default 50 KB) into one text

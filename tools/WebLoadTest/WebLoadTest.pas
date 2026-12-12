@@ -93,6 +93,13 @@ begin
     FinishChecks('web load test (canvas)');
     Exit;
   end;
+  { "isolated": only the isolated world tests. }
+  if ParamStr(1) = 'isolated' then
+  begin
+    RunIsolatedWorldTests;
+    FinishChecks('web load test (isolated worlds)');
+    Exit;
+  end;
   RunEventLoopTests;
   RunFetchRuleTests;
   RunFetchingTests;
