@@ -115,6 +115,15 @@ type
     { Parsing a function's formal parameters (not crossing a nested
       function): no yield or await expressions. }
     FInFormalParameters: Boolean;
+    { Where an object literal's cover-only form was met (a shorthand
+      with an initializer, a second __proto__), plus one; 0: none. An
+      error unless the literal turns out to be a pattern (Cover
+      grammars: ParseAssignmentAtDepth). }
+    FCoverError: Integer;
+    { The next assignment expression may become part of a pattern (an
+      element of a literal, parentheses that may be arrow parameters, a
+      for-in/of head): its cover error goes on to the enclosing one. }
+    FDeferCoverError: Boolean;
     procedure Fail(const Text: string);
     { The early errors of a regular expression literal: its flags and
       its pattern. }
@@ -1474,6 +1483,7 @@ var
   IsAwait: Boolean;
   Kind: TJsDeclarationKind;
   Scope: TJsScope;
+  SavedCover: Integer;
 begin
   StartToken := FToken;
   Next;
@@ -1500,7 +1510,15 @@ begin
     Init := ParseVariableStatement(Kind, True);
   end
   else
+  begin
+    FDeferCoverError := True;
+    SavedCover := FCoverError;
+    FCoverError := 0;
     Init := ParseExpression(True);
+    if (FCoverError <> 0) and not IsContextual(jwOf) and (FToken.Kind <> tkIn) then
+      FailAt(FToken, 'Invalid shorthand property initializer');
+    FCoverError := SavedCover;
+  end;
   if (Init <> nil) and (IsContextual(jwOf) or (FToken.Kind = tkIn)) then
   begin
     if FToken.Kind = tkIn then
@@ -1518,7 +1536,12 @@ begin
         Fail('for-in loop variable declaration may not have an initializer');
     end
     else
+    begin
+      { A left-hand side expression, not an assignment. }
+      if (Init.Kind in [nkAssign, nkSequence]) and ((Init.Flags and NodeFlagParenthesized) = 0) then
+        Fail('Invalid left-hand side in for-in loop');
       Init := ToPattern(Init, False);
+    end;
     Next;
     Result.A := Init;
     if Result.Kind = nkForOf then
@@ -2753,7 +2776,8 @@ end;
 function TJsParser.ParseAssignmentAtDepth(NoIn: Boolean): TJsNode;
 var
   Start: TJsSourceMark;
-  StartIsIdentifier, StartIsAsync: Boolean;
+  StartIsIdentifier, StartIsAsync, Defer: Boolean;
+  SavedCover: Integer;
   ReferenceMark, ChildMark, NodeMark: Integer;
   OuterScope: TJsScope;
   Left, Arguments: TJsNode;
@@ -2771,7 +2795,18 @@ begin
   ChildMark := FScope.ChildCount;
   NodeMark := FArena.NodeCount;
   OuterScope := FScope;
+  Defer := FDeferCoverError;
+  FDeferCoverError := False;
+  SavedCover := FCoverError;
+  FCoverError := 0;
   Left := ParseConditional(NoIn);
+  if (FToken.Kind = tkArrow) or ((FToken.Kind = tkAssign) and (Left.Kind in [nkArray, nkObject])) then
+    { Parameters or a pattern: the cover forms are what they are for. }
+    FCoverError := 0
+  else if (FCoverError <> 0) and not Defer then
+    FailAt(FToken, 'Invalid shorthand property initializer');
+  if FCoverError = 0 then
+    FCoverError := SavedCover;
   if FToken.Kind = tkArrow then
   begin
     if (Left.Kind = nkIdentifier) and StartIsIdentifier and (Left.Flags and NodeFlagParenthesized = 0) then
@@ -3291,11 +3326,15 @@ begin
     begin
       Spread := NewNode(nkSpread);
       Next;
+      FDeferCoverError := True;
       Spread.A := ParseAssignment;
       Result.Add(Spread);
     end
     else
+    begin
+      FDeferCoverError := True;
       Result.Add(ParseAssignment);
+    end;
     if FToken.Kind <> tkRightBracket then
       Expect(tkComma);
   end;
@@ -3380,11 +3419,13 @@ begin
       Unexpected
     else if Accept(tkColon) then
     begin
+      FDeferCoverError := True;
       Property_.B := ParseAssignment;
       if (not Computed) and (KeyName = '__proto__') then
       begin
-        if HasProto then
-          Fail('Duplicate __proto__ fields are not allowed in object literals');
+        { Allowed in a pattern. }
+        if HasProto and (FCoverError = 0) then
+          FCoverError := StartToken.Start + 1;
         HasProto := True;
         Property_.Flags := Property_.Flags or PropertyFlagProto;
       end;
@@ -3396,10 +3437,18 @@ begin
         Unexpected;
       if ((KeyName = 'yield') and (FInGenerator or FStrict)) or ((KeyName = 'await') and FInAsync) then
         Unexpected;
+      { An identifier reference: no reserved word, escaped or not. }
+      if (StartToken.Escaped and FLexer.IsReservedName(StartToken.Name)) or
+        (FStrict and (StartToken.Word in [jwImplements, jwInterface, jwPackage, jwPrivate, jwProtected, jwPublic,
+        jwStatic, jwLet])) then
+        FailAt(StartToken, 'Unexpected reserved word');
       Value := NewIdentifierAt(StartToken.Name, StartToken);
       Property_.Flags := Property_.Flags or PropertyFlagShorthand;
       if FToken.Kind = tkAssign then
       begin
+        { Only in a pattern. }
+        if FCoverError = 0 then
+          FCoverError := StartToken.Start + 1;
         Next;
         Property_.B := NewNodeAt(nkAssign, StartToken);
         Property_.B.Op := tkAssign;
@@ -3452,6 +3501,7 @@ begin
       Sequence.Flags := ArrowParametersFlag;
       Exit(Sequence);
     end;
+    FDeferCoverError := True;
     if Sequence.Count = 0 then
     begin
       SavedStart := FParenthesizedStart;
