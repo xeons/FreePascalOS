@@ -9,7 +9,7 @@
   const newPromise = streams.newPromise, resolved = streams.resolved, rejected = streams.rejected;
   const markHandled = streams.markHandled, deferred = streams.deferred, deferredRejected = streams.deferredRejected;
   const deferredResolved = streams.deferredResolved, promiseCall = streams.promiseCall;
-  const uponPromise = streams.uponPromise;
+  const uponPromise = streams.uponPromise, thenOf = streams.thenOf, reflectApply = streams.reflectApply;
   const closeSentinel = {};
 
   // ---- WritableStream ----
@@ -27,7 +27,7 @@
     constructor(underlyingSink, strategy) {
       const context = "Failed to construct 'WritableStream'";
       const sink = underlyingSink === undefined ? null : underlyingSink;
-      if (sink !== null && typeof sink !== "object" && typeof sink !== "function")
+      if (underlyingSink === null || (sink !== null && typeof sink !== "object" && typeof sink !== "function"))
         throw new TypeError(context + ": the underlying sink is not an object.");
       const strategyRecord = streams.strategyOf(strategy, context);
       const dictionary = sink === null ? {} : sink;
@@ -42,7 +42,7 @@
       const highWaterMark = streams.extractHighWaterMark(strategyRecord, 1);
       const controller = Object.create(WritableStreamDefaultController.prototype);
       setUpWritableStreamDefaultController(this, controller,
-        function () { return start === undefined ? undefined : start.call(sink, controller); },
+        function () { return start === undefined ? undefined : reflectApply(start, sink, [controller]); },
         function (chunk) { return promiseCall(write, sink, [chunk, controller]); },
         function () { return promiseCall(close, sink, []); },
         function (reason) { return promiseCall(abort, sink, [reason]); },
@@ -498,8 +498,15 @@
     const preventCancel = Boolean(dictionary.preventCancel);
     const preventClose = Boolean(dictionary.preventClose);
     const signal = dictionary.signal;
-    if (signal !== undefined && !(signal instanceof global.AbortSignal))
-      throw new TypeError(context + ": member signal is not of type AbortSignal.");
+    if (signal !== undefined) {
+      let branded = signal instanceof global.AbortSignal;
+      try {
+        if (branded) void signal.aborted;
+      } catch (error) {
+        branded = false;
+      }
+      if (!branded) throw new TypeError(context + ": member signal is not of type AbortSignal.");
+    }
     return { preventAbort: preventAbort, preventCancel: preventCancel, preventClose: preventClose, signal: signal };
   }
 
@@ -516,7 +523,7 @@
 
     function waitForWritesToFinish() {
       const oldCurrentWrite = currentWrite;
-      return currentWrite.then(function () {
+      return thenOf(currentWrite, function () {
         return oldCurrentWrite !== currentWrite ? waitForWritesToFinish() : undefined;
       });
     }
@@ -574,12 +581,20 @@
 
     function pipeStep() {
       if (shuttingDown) return resolved(true);
-      return slots.get(writer).readyPromise.promise.then(function () {
+      return thenOf(slots.get(writer).readyPromise.promise, function () {
         return new Promise(function (resolveRead, rejectRead) {
           streams.readableStreamDefaultReaderRead(reader, {
+            // The write waits for a microtask: a chunk enqueued is not
+            // written while enqueue runs.
             chunkSteps: function (chunk) {
-              currentWrite = writableStreamDefaultWriterWrite(writer, chunk).then(undefined, function () {});
-              resolveRead(false);
+              queueMicrotask(function () {
+                if (slots.get(writer).stream === undefined) {
+                  resolveRead(true);
+                  return;
+                }
+                currentWrite = thenOf(writableStreamDefaultWriterWrite(writer, chunk), undefined, function () {});
+                resolveRead(false);
+              });
             },
             closeSteps: function () { resolveRead(true); },
             errorSteps: rejectRead
@@ -591,7 +606,7 @@
       return new Promise(function (resolveLoop, rejectLoop) {
         function next(done) {
           if (done) resolveLoop();
-          else pipeStep().then(next, rejectLoop);
+          else thenOf(pipeStep(), next, rejectLoop);
         }
         next(false);
       });

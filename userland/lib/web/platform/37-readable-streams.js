@@ -35,7 +35,14 @@
   }
   function resolved(value) { return Promise.resolve(value); }
   function rejected(reason) { return Promise.reject(reason); }
-  function markHandled(promise) { promise.then(undefined, function () {}); }
+  // Promise.prototype.then and Function.prototype.call as they were: a
+  // page patching them does not change what the streams do.
+  const promiseThen = Promise.prototype.then;
+  const reflectApply = Reflect.apply;
+  function thenOf(promise, onFulfilled, onRejected) {
+    return reflectApply(promiseThen, promise, [onFulfilled, onRejected]);
+  }
+  function markHandled(promise) { thenOf(promise, undefined, function () {}); }
   // A deferred promise with its state readable (the writers' ready and
   // closed promises are replaced and inspected).
   function deferred() {
@@ -61,15 +68,15 @@
   function promiseCall(method, receiver, args) {
     if (method === undefined) return resolved(undefined);
     try {
-      return resolved(method.apply(receiver, args));
+      return resolved(reflectApply(method, receiver, args));
     } catch (error) {
       return rejected(error);
     }
   }
   function uponPromise(promise, onFulfilled, onRejected) {
-    promise.then(onFulfilled, onRejected).then(undefined, function () {});
+    thenOf(thenOf(promise, onFulfilled, onRejected), undefined, function () {});
   }
-  Object.assign(streams, { newPromise: newPromise, resolved: resolved, rejected: rejected, markHandled: markHandled,
+  Object.assign(streams, { thenOf: thenOf, reflectApply: reflectApply, newPromise: newPromise, resolved: resolved, rejected: rejected, markHandled: markHandled,
     deferred: deferred, deferredRejected: deferredRejected, deferredResolved: deferredResolved,
     promiseCall: promiseCall, uponPromise: uponPromise });
 
@@ -160,7 +167,7 @@
     constructor(underlyingSource, strategy) {
       const context = "Failed to construct 'ReadableStream'";
       const source = underlyingSource === undefined ? null : underlyingSource;
-      if (source !== null && typeof source !== "object" && typeof source !== "function")
+      if (underlyingSource === null || (source !== null && typeof source !== "object" && typeof source !== "function"))
         throw new TypeError(context + ": the underlying source is not an object.");
       // The strategy is converted first (it is an IDL dictionary argument),
       // then the source's members in the IDL dictionary's order.
@@ -191,7 +198,7 @@
         const sizeAlgorithm = extractSizeAlgorithm(strategyRecord);
         const highWaterMark = extractHighWaterMark(strategyRecord, 1);
         setUpReadableStreamDefaultController(this,
-          function (controller) { return start === undefined ? undefined : start.call(source, controller); },
+          function (controller) { return start === undefined ? undefined : reflectApply(start, source, [controller]); },
           function (controller) { return promiseCall(pull, source, [controller]); },
           function (reason) { return promiseCall(cancel, source, [reason]); },
           highWaterMark, sizeAlgorithm);
@@ -249,7 +256,7 @@
       for (const request of requests) request.closeSteps(undefined);
     }
     const sourceCancelPromise = slots.get(record.controller).cancelSteps(reason);
-    return sourceCancelPromise.then(function () { return undefined; });
+    return thenOf(sourceCancelPromise, function () { return undefined; });
   }
 
   function readableStreamClose(stream) {
@@ -713,7 +720,7 @@
   function setUpReadableByteStreamController(stream, source, start, pull, cancel, highWaterMark,
     autoAllocateChunkSize) {
     setUpByteController(stream,
-      function (controller) { return start === undefined ? undefined : start.call(source, controller); },
+      function (controller) { return start === undefined ? undefined : reflectApply(start, source, [controller]); },
       function (controller) { return promiseCall(pull, source, [controller]); },
       function (reason) { return promiseCall(cancel, source, [reason]); },
       highWaterMark, autoAllocateChunkSize);
@@ -1397,8 +1404,9 @@
     iteratorData.set(iterator, { reader: reader, preventCancel: preventCancel, ongoing: null, finished: false });
     return iterator;
   }
-  function iteratorNext(data) {
-    if (data.finished) return resolved({ value: undefined, done: true });
+  // The asynchronous iterator steps of Web IDL: next and return wait for
+  // the one before them (the ongoing promise).
+  function iteratorNextStep(data) {
     const reader = data.reader;
     if (slots.get(reader).stream === undefined) return rejected(new TypeError("The iterator's reader was released."));
     const promise = newPromise();
@@ -1406,52 +1414,68 @@
       chunkSteps: function (chunk) { promise.resolve({ value: chunk, done: false }); },
       closeSteps: function () {
         readableStreamDefaultReaderRelease(reader);
-        data.finished = true;
         promise.resolve({ value: undefined, done: true });
       },
       errorSteps: function (error) {
         readableStreamDefaultReaderRelease(reader);
-        data.finished = true;
         promise.reject(error);
       }
     });
     return promise.promise;
   }
-  function iteratorReturn(data, value) {
-    if (data.finished) return resolved({ value: value, done: true });
-    data.finished = true;
+  function iteratorReturnStep(data, value) {
     const reader = data.reader;
-    if (slots.get(reader).stream === undefined) return resolved({ value: value, done: true });
+    if (slots.get(reader).stream === undefined) return resolved(undefined);
     if (!data.preventCancel) {
       const result = readableStreamReaderGenericCancel(reader, value);
       readableStreamDefaultReaderRelease(reader);
-      return result.then(function () { return { value: value, done: true }; });
+      return result;
     }
     readableStreamDefaultReaderRelease(reader);
-    return resolved({ value: value, done: true });
+    return resolved(undefined);
   }
+  const iteratorMethods = {
+    next() {
+      const data = iteratorData.get(this);
+      if (data === undefined) return rejected(new TypeError("Illegal invocation"));
+      const nextSteps = function () {
+        if (data.finished) return resolved({ value: undefined, done: true });
+        return thenOf(iteratorNextStep(data), function (result) {
+          data.ongoing = null;
+          if (result.done) {
+            data.finished = true;
+            return { value: undefined, done: true };
+          }
+          return result;
+        }, function (reason) {
+          data.ongoing = null;
+          data.finished = true;
+          throw reason;
+        });
+      };
+      data.ongoing = data.ongoing === null ? nextSteps() : thenOf(data.ongoing, nextSteps, nextSteps);
+      return data.ongoing;
+    },
+    return(value) {
+      const data = iteratorData.get(this);
+      if (data === undefined) return rejected(new TypeError("Illegal invocation"));
+      const returnSteps = function () {
+        if (data.finished) return resolved(undefined);
+        data.finished = true;
+        return iteratorReturnStep(data, value);
+      };
+      data.ongoing = data.ongoing === null ? returnSteps() : thenOf(data.ongoing, returnSteps, returnSteps);
+      return thenOf(data.ongoing, function () { return { value: value, done: true }; });
+    }
+  };
   Object.defineProperties(iteratorPrototype, {
-    next: { value: function next() {
-      const data = iteratorData.get(this);
-      if (data === undefined) return rejected(new TypeError("Illegal invocation"));
-      const step = function () { return iteratorNext(data); };
-      data.ongoing = data.ongoing === null ? step() : data.ongoing.then(step, step);
-      const current = data.ongoing;
-      current.then(function () { if (data.ongoing === current) data.ongoing = null; },
-        function () { if (data.ongoing === current) data.ongoing = null; });
-      return current;
-    }, writable: true, configurable: true, enumerable: true },
-    return: { value: function (value) {
-      const data = iteratorData.get(this);
-      if (data === undefined) return rejected(new TypeError("Illegal invocation"));
-      const step = function () { return iteratorReturn(data, value); };
-      return data.ongoing === null ? step() : data.ongoing.then(step, step);
-    }, writable: true, configurable: true, enumerable: true },
+    next: { value: iteratorMethods.next, writable: true, configurable: true, enumerable: true },
+    return: { value: iteratorMethods.return, writable: true, configurable: true, enumerable: true },
     [Symbol.toStringTag]: { value: "ReadableStream AsyncIterator", configurable: true }
   });
 
   function readableStreamFromIterable(asyncIterable) {
-    if (asyncIterable === null || asyncIterable === undefined)
+    if (asyncIterable === null || (typeof asyncIterable !== "object" && typeof asyncIterable !== "function"))
       throw new TypeError("Failed to execute 'from' on 'ReadableStream': the argument is not iterable.");
     let method = asyncIterable[Symbol.asyncIterator];
     let iteratorRecord;
@@ -1459,34 +1483,34 @@
       const syncMethod = asyncIterable[Symbol.iterator];
       if (typeof syncMethod !== "function")
         throw new TypeError("Failed to execute 'from' on 'ReadableStream': the argument is not iterable.");
-      const syncIterator = syncMethod.call(asyncIterable);
-      if (syncIterator === null || typeof syncIterator !== "object")
+      const syncIterator = reflectApply(syncMethod, asyncIterable, []);
+      if (syncIterator === null || (typeof syncIterator !== "object" && typeof syncIterator !== "function"))
         throw new TypeError("The iterator is not an object.");
       const syncNext = syncIterator.next;
       iteratorRecord = {
         next: function () {
-          const result = syncNext.call(syncIterator);
+          const result = reflectApply(syncNext, syncIterator, []);
           if (result === null || typeof result !== "object") throw new TypeError("The iterator result is not an object.");
-          return resolved(result.value).then(function (value) { return { value: value, done: Boolean(result.done) }; });
+          return thenOf(resolved(result.value), function (value) { return { value: value, done: Boolean(result.done) }; });
         },
         return: function (value) {
           const returnMethod = syncIterator.return;
           if (returnMethod === undefined || returnMethod === null) return undefined;
-          return returnMethod.call(syncIterator, value);
+          return reflectApply(returnMethod, syncIterator, [value]);
         }
       };
     } else {
       if (typeof method !== "function")
         throw new TypeError("Failed to execute 'from' on 'ReadableStream': Symbol.asyncIterator is not a function.");
-      const iterator = method.call(asyncIterable);
-      if (iterator === null || typeof iterator !== "object") throw new TypeError("The iterator is not an object.");
+      const iterator = reflectApply(method, asyncIterable, []);
+      if (iterator === null || (typeof iterator !== "object" && typeof iterator !== "function")) throw new TypeError("The iterator is not an object.");
       const next = iterator.next;
       iteratorRecord = {
-        next: function () { return next.call(iterator); },
+        next: function () { return reflectApply(next, iterator, []); },
         return: function (value) {
           const returnMethod = iterator.return;
           if (returnMethod === undefined || returnMethod === null) return undefined;
-          return returnMethod.call(iterator, value);
+          return reflectApply(returnMethod, iterator, [value]);
         },
         async: true
       };
@@ -1499,7 +1523,7 @@
       } catch (error) {
         return rejected(error);
       }
-      return resolved(nextResult).then(function (result) {
+      return thenOf(resolved(nextResult), function (result) {
         if (result === null || typeof result !== "object") throw new TypeError("The iterator result is not an object.");
         if (result.done) readableStreamDefaultControllerClose(slots.get(stream).controller);
         else readableStreamDefaultControllerEnqueue(slots.get(stream).controller, result.value);
@@ -1513,7 +1537,7 @@
         return rejected(error);
       }
       if (returnResult === undefined) return resolved(undefined);
-      return resolved(returnResult).then(function (result) {
+      return thenOf(resolved(returnResult), function (result) {
         if (result === null || typeof result !== "object") throw new TypeError("The iterator result is not an object.");
         return undefined;
       });
@@ -1526,8 +1550,7 @@
 
   function makeQueuingStrategy(name, measure) {
     const highWaterMarks = new WeakMap();
-    const sizeFunction = { size: function (chunk) { return measure(chunk); } }.size;
-    Object.defineProperty(sizeFunction, "length", { value: 1 });
+    const sizeFunction = measure;
     const strategyClass = class {
       constructor(init) {
         if (arguments.length < 1)
@@ -1550,8 +1573,8 @@
     Object.defineProperty(strategyClass, "name", { value: name, configurable: true });
     internal.finishInterface(strategyClass, name);
   }
-  makeQueuingStrategy("ByteLengthQueuingStrategy", function (chunk) { return chunk.byteLength; });
-  makeQueuingStrategy("CountQueuingStrategy", function () { return 1; });
+  makeQueuingStrategy("ByteLengthQueuingStrategy", { size(chunk) { return chunk.byteLength; } }.size);
+  makeQueuingStrategy("CountQueuingStrategy", { size() { return 1; } }.size);
 
   // ---- For the other platform scripts ----
 

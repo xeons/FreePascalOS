@@ -6,13 +6,13 @@
   const streams = internal.streams;
   const slots = streams.slots, has = streams.has, slotsOf = streams.slotsOf;
   const newPromise = streams.newPromise, resolved = streams.resolved, rejected = streams.rejected;
-  const promiseCall = streams.promiseCall, uponPromise = streams.uponPromise;
+  const promiseCall = streams.promiseCall, uponPromise = streams.uponPromise, thenOf = streams.thenOf;
 
   class TransformStream {
     constructor(transformer, writableStrategy, readableStrategy) {
       const context = "Failed to construct 'TransformStream'";
       const source = transformer === undefined ? null : transformer;
-      if (source !== null && typeof source !== "object" && typeof source !== "function")
+      if (transformer === null || (source !== null && typeof source !== "object" && typeof source !== "function"))
         throw new TypeError(context + ": the transformer is not an object.");
       const writableRecord = streams.strategyOf(writableStrategy, context);
       const readableRecord = streams.strategyOf(readableStrategy, context);
@@ -46,7 +46,7 @@
       setUpTransformStreamDefaultController(this, controller, transformAlgorithm,
         function () { return promiseCall(flush, source, [controller]); },
         function (reason) { return promiseCall(cancel, source, [reason]); });
-      if (start !== undefined) startPromise.resolve(start.call(source, controller));
+      if (start !== undefined) startPromise.resolve(streams.reflectApply(start, source, [controller]));
       else startPromise.resolve(undefined);
     }
     get readable() { return slotsOf(this, "TransformStream").readable; }
@@ -143,7 +143,7 @@
   }
   function transformStreamDefaultControllerPerformTransform(controller, chunk) {
     const record = slots.get(controller);
-    return record.transformAlgorithm(chunk).then(undefined, function (reason) {
+    return thenOf(record.transformAlgorithm(chunk), undefined, function (reason) {
       transformStreamError(record.stream, reason);
       throw reason;
     });
@@ -158,7 +158,7 @@
     const record = slots.get(stream);
     const controller = record.controller;
     if (record.backpressure) {
-      return record.backpressureChangePromise.promise.then(function () {
+      return thenOf(record.backpressureChangePromise.promise, function () {
         const writableRecord = slots.get(record.writable);
         if (writableRecord.state === "erroring") throw writableRecord.storedError;
         return transformStreamDefaultControllerPerformTransform(controller, chunk);
