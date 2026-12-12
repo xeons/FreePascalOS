@@ -49,8 +49,6 @@ true true
 first settle wins 1
 catch TypeError
 withResolvers later
-agen next { value: 1, done: false }
-agen return { value: 'early', done: true }
 async rejection RangeError
 finally
 all [ 1, 2, 3 ]
@@ -62,6 +60,8 @@ any failed AggregateError [ 1, 2 ]
 from thenable
 await thenable from thenable
 for await sync a
+agen next { value: 1, done: false }
+agen return { value: 'early', done: true }
 sync | async start | micro 1 | micro 2 | queued | after await | micro 3 | resolved | caught rejected | done
 chain 21
 for await sync b

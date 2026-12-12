@@ -492,8 +492,6 @@ begin
   Emit(opGetNamed, Flag, Value, AtomConstant('done'), NewCache);
   Done := EmitJumpIf(opJumpIfTrue, Flag);
   Emit(opGetNamed, Value, Value, AtomConstant('value'), NewCache);
-  { A sync iterator's values may be promises (async-from-sync). }
-  Emit(opAwait, Value, Value);
   ReleaseTo(Value + 1);
   BodyStart := Here;
   EnterScope(Scope);
@@ -596,8 +594,9 @@ begin
     ExpressionInto(Node.A, Value)
   else
     Emit(opLoadUndefined, Value);
-  if FInfo.IsAsync and not FInfo.IsGenerator and (Node.A <> nil) then
-    ;
+  { An async generator returns what the value settles to. }
+  if FInfo.IsAsync and FInfo.IsGenerator and (Node.A <> nil) then
+    Emit(opAwait, Value, Value);
   EmitExitTo(-1, FEnvironmentDepth);
   NoteLine(Node);
   EmitReturnValue(Value);

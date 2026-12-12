@@ -91,11 +91,26 @@ const
   ResumeThrow = 1;
   ResumeReturn = 2;
 
+  { What an async generator's yield* is suspended in await for. }
+  DelegateAwaitNone = 0;
+  { The inner iterator's result (of the call DelegateKind names). }
+  DelegateAwaitResult = 1;
+  { The value the generator was resumed with to return. }
+  DelegateAwaitReturnValue = 2;
+  { The value it returns with (the inner iterator's last value, or the
+    one it was resumed with when the iterator has no return method). }
+  DelegateAwaitReturn = 3;
+  { The result of closing an iterator that has no throw method. }
+  DelegateAwaitClose = 4;
+
   DefaultStackCapacity = 256 * 1024;
   DefaultMaximumFrames = 5000;
   DefaultMaximumRunDepth = 300;
 
 type
+  { What one step of an async generator's yield* did. }
+  TJsDelegateStep = (dsException, dsDone, dsYield, dsAwait);
+
   TJsFrame = record
     Code: TJsCode;
     Callee: TJsObject;
@@ -177,6 +192,11 @@ type
     procedure TakeStack;
     procedure ReleaseIdleStack;
     procedure SaveFrame(Suspension: TJsSuspension; Frame: PJsFrame; NextPC, SuspendPC, ResumeRegister: Integer);
+    { Suspension waits for Value to settle (await). }
+    function StartAwait(Suspension: TJsSuspension; const Value: TJsValue): Boolean;
+    { yield* in an async generator: the instruction at PC (dst, iterator
+      register pair), entered anew at each resumption. }
+    function StepAsyncDelegate(FrameIndex, PC: Integer; out Yielded: TJsValue): TJsDelegateStep;
     function CreateArguments(Closure: TJsClosure; Args: PJsValue; Count: Integer): TJsObject;
     function Safepoint: Boolean;
     function Terminate(const Message: string): TJsValue;
@@ -1123,6 +1143,175 @@ begin
   Suspension.Environment := Frame^.Environment;
   Suspension.EnvironmentDepth := Frame^.EnvironmentDepth;
   Suspension.ArgumentCount := Frame^.ArgumentCount;
+end;
+
+function TJsInterpreterRealm.StartAwait(Suspension: TJsSuspension; const Value: TJsValue): Boolean;
+var
+  Promise: TJsPromise;
+  OnFulfilled, OnRejected: TJsNativeFunction;
+begin
+  Promise := PromiseResolveIntrinsic(Self, Value);
+  if Promise = nil then
+    Exit(False);
+  OnFulfilled := NewNativeFunctionWithKey(Self, Atom(anEmpty), @AsyncResume, 1, ResumeNext);
+  OnFulfilled.Data := JsObjectValue(Suspension);
+  OnRejected := NewNativeFunctionWithKey(Self, Atom(anEmpty), @AsyncResume, 1, ResumeThrow);
+  OnRejected.Data := JsObjectValue(Suspension);
+  if Suspension.IsAsyncGenerator then
+  begin
+    OnFulfilled.Data2 := Suspension.ResolveFunction;
+    OnRejected.Data2 := Suspension.RejectFunction;
+  end;
+  PerformPromiseThen(Self, Promise, JsObjectValue(OnFulfilled), JsObjectValue(OnRejected), JsUndefined,
+    JsUndefined, JsUndefined);
+  Result := True;
+end;
+
+{ YieldExpression : yield * AssignmentExpression, for an async
+  generator (ECMA-262 15.5.5): each call of the inner iterator is
+  awaited, so is a value the generator returns with. The instruction
+  runs again at each resumption (a yield or an await of its own); the
+  suspension remembers what it waits for. }
+function TJsInterpreterRealm.StepAsyncDelegate(FrameIndex, PC: Integer; out Yielded: TJsValue): TJsDelegateStep;
+var
+  Frame: PJsFrame;
+  Suspension: TJsSuspension;
+  Regs: PJsValue;
+  Target, Index, Kind, Waited: Integer;
+  Received, Outcome, Method, Value: TJsValue;
+  Completion: TJsReturnCompletion;
+
+  function Await(const Awaited: TJsValue; What: Integer): TJsDelegateStep;
+  begin
+    if not StartAwait(Suspension, Awaited) then
+      Exit(dsException);
+    Frame := @FFrames^[FrameIndex];
+    Suspension.DelegateAwait := What;
+    SaveFrame(Suspension, Frame, PC, PC, Target);
+    Suspension.Delegating := True;
+    Suspension.Awaiting := True;
+    Result := dsAwait;
+  end;
+
+  function ReturnWith(const Returned: TJsValue): TJsDelegateStep;
+  begin
+    Completion := TJsReturnCompletion.Create;
+    Heap.Register(Completion, ckOther);
+    Completion.Value := Returned;
+    Throw(JsCellValue(JsObjectBase, Completion));
+    Result := dsException;
+  end;
+
+begin
+  Yielded := JsUndefined;
+  Frame := @FFrames^[FrameIndex];
+  Suspension := Frame^.Suspension;
+  Regs := @FStack[Frame^.Base];
+  Target := Frame^.Code.Instructions[PC + 1];
+  Index := Frame^.Code.Instructions[PC + 2];
+  Received := Regs[Target];
+  Kind := Suspension.ResumeKind;
+  Suspension.ResumeKind := ResumeNext;
+  Waited := Suspension.DelegateAwait;
+  Suspension.DelegateAwait := DelegateAwaitNone;
+  { A rejected await throws here, but for the received value (it is
+    thrown into the inner iterator). }
+  if (Kind = ResumeThrow) and (Waited in [DelegateAwaitResult, DelegateAwaitReturn, DelegateAwaitClose]) then
+  begin
+    Throw(Received);
+    Exit(dsException);
+  end;
+  case Waited of
+    DelegateAwaitResult:
+      begin
+        Kind := Suspension.DelegateKind;
+        Outcome := Received;
+      end;
+    DelegateAwaitReturnValue:
+      if Kind <> ResumeThrow then
+        Kind := ResumeReturn;
+    DelegateAwaitReturn:
+      Exit(ReturnWith(Received));
+    DelegateAwaitClose:
+      begin
+        if not JsIsObject(Received) then
+          ThrowTypeError('Iterator result ' + ValueToPascal(Self, Received) + ' is not an object')
+        else
+          ThrowTypeError('The iterator does not provide a ''throw'' method');
+        Exit(dsException);
+      end;
+  else
+    { A return resumption: its value is awaited first. }
+    if Kind = ResumeReturn then
+      Exit(Await(Received, DelegateAwaitReturnValue));
+  end;
+  if Waited <> DelegateAwaitResult then
+  begin
+    case Kind of
+      ResumeNext:
+        Outcome := Call(Regs[Index + 1], Regs[Index], @Received, 1);
+      ResumeThrow:
+        begin
+          Method := GetMethod(Self, Regs[Index], Atom(anThrow));
+          if Method = JsException then
+            Exit(dsException);
+          if Method = JsUndefined then
+          begin
+            { Close the iterator, then complain. }
+            Method := GetMethod(Self, Regs[Index], Atom(anReturn));
+            if Method = JsException then
+              Exit(dsException);
+            if Method = JsUndefined then
+            begin
+              ThrowTypeError('The iterator does not provide a ''throw'' method');
+              Exit(dsException);
+            end;
+            Outcome := Call(Method, Regs[Index], nil, 0);
+            if Outcome = JsException then
+              Exit(dsException);
+            Exit(Await(Outcome, DelegateAwaitClose));
+          end;
+          Outcome := Call(Method, Regs[Index], @Received, 1);
+        end;
+    else
+      Method := GetMethod(Self, Regs[Index], Atom(anReturn));
+      if Method = JsException then
+        Exit(dsException);
+      if Method = JsUndefined then
+        Exit(Await(Received, DelegateAwaitReturn));
+      Outcome := Call(Method, Regs[Index], @Received, 1);
+    end;
+    if Outcome = JsException then
+      Exit(dsException);
+    Suspension.DelegateKind := Kind;
+    Exit(Await(Outcome, DelegateAwaitResult));
+  end;
+  if not JsIsObject(Outcome) then
+  begin
+    ThrowTypeError('Iterator result ' + ValueToPascal(Self, Outcome) + ' is not an object');
+    Exit(dsException);
+  end;
+  Value := JsAsObject(Outcome).GetValue(Self, Atom(anDone));
+  if Value = JsException then
+    Exit(dsException);
+  if ToBoolean(Value) then
+  begin
+    Value := JsAsObject(Outcome).GetValue(Self, Atom(anValue));
+    if Value = JsException then
+      Exit(dsException);
+    if Kind = ResumeReturn then
+      Exit(Await(Value, DelegateAwaitReturn));
+    Frame := @FFrames^[FrameIndex];
+    FStack[Frame^.Base + Target] := Value;
+    Exit(dsDone);
+  end;
+  Yielded := JsAsObject(Outcome).GetValue(Self, Atom(anValue));
+  if Yielded = JsException then
+    Exit(dsException);
+  Frame := @FFrames^[FrameIndex];
+  SaveFrame(Suspension, Frame, PC, PC, Target);
+  Suspension.Delegating := True;
+  Result := dsYield;
 end;
 
 function TJsInterpreterRealm.ResumeSuspensionOnStack(Suspension: TJsSuspension; Kind: Integer;
@@ -3726,6 +3915,27 @@ DispatchLoop:
       opYieldDelegate:
         begin
           Suspension := Frame^.Suspension;
+          if Suspension.IsAsyncGenerator then
+          begin
+            FStackTop := Frame^.Base + CodeObject.RegisterCount;
+            case StepAsyncDelegate(FrameIndex, PC, Value) of
+              dsException:
+                goto Unwind;
+              dsDone:
+                begin
+                  Frame := @FFrames^[FrameIndex];
+                  Inc(PC, 3);
+                  Continue;
+                end;
+            end;
+            Frame := @FFrames^[FrameIndex];
+            Suspension.State := ssSuspendedYield;
+            FStackTop := Frame^.SavedTop;
+            Dec(FFrameCount);
+            FExit := exSuspend;
+            Result := Value;
+            goto Finished;
+          end;
           Index := Code[PC + 2];
           Value := Regs[Code[PC + 1]];
           Comparison := Suspension.ResumeKind;
@@ -3827,21 +4037,9 @@ DispatchLoop:
             goto Unwind;
           end;
           FStackTop := Frame^.Base + CodeObject.RegisterCount;
-          Promise := PromiseResolveIntrinsic(Self, Regs[Code[PC + 2]]);
-          if Promise = nil then
+          if not StartAwait(Suspension, Regs[Code[PC + 2]]) then
             goto Unwind;
           Frame := @FFrames^[FrameIndex];
-          OnFulfilled := NewNativeFunctionWithKey(Self, Atom(anEmpty), @AsyncResume, 1, ResumeNext);
-          OnFulfilled.Data := JsObjectValue(Suspension);
-          OnRejected := NewNativeFunctionWithKey(Self, Atom(anEmpty), @AsyncResume, 1, ResumeThrow);
-          OnRejected.Data := JsObjectValue(Suspension);
-          if Suspension.IsAsyncGenerator then
-          begin
-            OnFulfilled.Data2 := Suspension.ResolveFunction;
-            OnRejected.Data2 := Suspension.RejectFunction;
-          end;
-          PerformPromiseThen(Self, Promise, JsObjectValue(OnFulfilled), JsObjectValue(OnRejected), JsUndefined,
-            JsUndefined, JsUndefined);
           SaveFrame(Suspension, Frame, PC + 3, PC, Code[PC + 1]);
           Suspension.State := ssSuspendedYield;
           Suspension.Awaiting := True;

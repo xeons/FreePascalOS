@@ -289,6 +289,11 @@ type
     Delegating: Boolean;
     { Suspended in await (an async generator's driver waits for it). }
     Awaiting: Boolean;
+    { An async generator's yield*: what the await it is suspended in
+      waits for (a DelegateAwait constant of Js.Interpreter), and the
+      kind of the resumption the inner iterator was called for. }
+    DelegateAwait: Integer;
+    DelegateKind: Integer;
     { Async functions: the promise and its resolving functions. }
     Promise: TJsValue;
     ResolveFunction: TJsValue;

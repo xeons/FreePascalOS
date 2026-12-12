@@ -1367,7 +1367,11 @@ begin
     Emit(opLoadUndefined, Value);
   end;
   if FInfo.IsAsync then
-    Emit(opAsyncGeneratorYield, Target, Value)
+  begin
+    { An async generator yields what the value settles to. }
+    Emit(opAwait, Value, Value);
+    Emit(opAsyncGeneratorYield, Target, Value);
+  end
   else
     Emit(opYield, Target, Value);
   ReleaseTo(Mark);

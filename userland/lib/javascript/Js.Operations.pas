@@ -131,6 +131,9 @@ function Arg(Args: PJsValueArray; Count, Index: Integer): TJsValue; inline;
 
 implementation
 
+uses
+  Js.Builtins.AsyncFromSync;
+
 function Arg(Args: PJsValueArray; Count, Index: Integer): TJsValue;
 begin
   if Index < Count then
@@ -593,6 +596,7 @@ end;
 function GetIterator(R: TJsRealm; Value: TJsValue; Async: Boolean; out Iterator: TJsIteratorRecord): Boolean;
 var
   Method, Made: TJsValue;
+  Sync: TJsIteratorRecord;
 begin
   Iterator.Iterator := JsUndefined;
   Iterator.NextMethod := JsUndefined;
@@ -604,11 +608,11 @@ begin
       Exit(False);
     if Method = JsUndefined then
     begin
-      { CreateAsyncFromSyncIterator: the sync iterator, its values
-        awaited by the caller. }
-      Method := GetMethod(R, Value, R.Runtime.SymbolValue(wsIterator));
-      if Method = JsException then
+      { A sync iterator, seen as an async one. }
+      if not GetIterator(R, Value, False, Sync) then
         Exit(False);
+      CreateAsyncFromSyncIterator(R, Sync, Iterator);
+      Exit(True);
     end;
   end
   else

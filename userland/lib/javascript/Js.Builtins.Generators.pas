@@ -192,6 +192,60 @@ begin
   DrainNext(R, Generator);
 end;
 
+{ The value of a return request settled (Magic: next or throw): a
+  completed generator answers the request with it; one suspended at a
+  yield returns there with it, or has the rejection thrown there. }
+function ReturnValueSettled(R: TJsRealm; const This: TJsValue; Args: PJsValueArray; ArgCount: Integer;
+  Callee: TJsNativeFunction; const NewTarget: TJsValue): TJsValue;
+var
+  Generator: TJsSuspension;
+  Request: TJsObject;
+  Value, Outcome: TJsValue;
+  Kind: Integer;
+begin
+  Result := JsUndefined;
+  Generator := TJsSuspension(JsAsObject(Callee.Data));
+  Generator.Awaiting := False;
+  Value := Arg(Args, ArgCount, 0);
+  if Generator.State = ssCompleted then
+  begin
+    Request := Dequeue(Generator);
+    if Callee.Magic = ResumeNext then
+      ResolveRequest(R, Request, Value, True)
+    else
+      RejectRequest(R, Request, Value);
+    DrainNext(R, Generator);
+    Exit;
+  end;
+  if Callee.Magic = ResumeNext then
+    Kind := ResumeReturn
+  else
+    Kind := ResumeThrow;
+  Outcome := TJsInterpreterRealm(R).ResumeSuspension(Generator, Kind, Value);
+  HandleOutcome(R, Generator, Outcome);
+end;
+
+{ A return request's value is awaited first (AsyncGeneratorAwaitReturn,
+  AsyncGeneratorUnwrapYieldResumption); False when it cannot be (the
+  exception is pending). }
+function AwaitReturnValue(R: TJsRealm; Generator: TJsSuspension; const Value: TJsValue): Boolean;
+var
+  Promise: TJsPromise;
+  OnFulfilled, OnRejected: TJsNativeFunction;
+begin
+  Promise := PromiseResolveIntrinsic(R, Value);
+  if Promise = nil then
+    Exit(False);
+  OnFulfilled := NewNativeFunctionWithKey(R, R.Atom(anEmpty), @ReturnValueSettled, 1, ResumeNext);
+  OnFulfilled.Data := JsObjectValue(Generator);
+  OnRejected := NewNativeFunctionWithKey(R, R.Atom(anEmpty), @ReturnValueSettled, 1, ResumeThrow);
+  OnRejected.Data := JsObjectValue(Generator);
+  PerformPromiseThen(R, Promise, JsObjectValue(OnFulfilled), JsObjectValue(OnRejected), JsUndefined, JsUndefined,
+    JsUndefined);
+  Generator.Awaiting := True;
+  Result := True;
+end;
+
 { Serves queued requests while the generator is not running. }
 procedure DrainNext(R: TJsRealm; Generator: TJsSuspension);
 var
@@ -211,14 +265,31 @@ begin
       Generator.State := ssCompleted;
     if Generator.State = ssCompleted then
     begin
-      Dequeue(Generator);
-      case Kind of
-        ResumeNext: ResolveRequest(R, Request, JsUndefined, True);
-        ResumeThrow: RejectRequest(R, Request, Value);
-      else
-        ResolveRequest(R, Request, Value, True);
+      if Kind = ResumeReturn then
+      begin
+        if AwaitReturnValue(R, Generator, Value) then
+          Exit;
+        if R.Runtime.Terminating then
+          Exit;
+        Value := R.Runtime.TakeException;
+        Kind := ResumeThrow;
       end;
+      Dequeue(Generator);
+      if Kind = ResumeNext then
+        ResolveRequest(R, Request, JsUndefined, True)
+      else
+        RejectRequest(R, Request, Value);
       Continue;
+    end;
+    { At a yield (not yield*, which awaits it itself). }
+    if (Kind = ResumeReturn) and not Generator.Delegating then
+    begin
+      if AwaitReturnValue(R, Generator, Value) then
+        Exit;
+      if R.Runtime.Terminating then
+        Exit;
+      Value := R.Runtime.TakeException;
+      Kind := ResumeThrow;
     end;
     Mark := R.Runtime.PushRoot(JsObjectValue(Request));
     Outcome := TJsInterpreterRealm(R).ResumeSuspension(Generator, Kind, Value);

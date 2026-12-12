@@ -58,6 +58,7 @@ uses
   Js.Builtins.Symbol,
   Js.Builtins.Arrays,
   Js.Builtins.Iterators,
+  Js.Builtins.AsyncFromSync,
   Js.Builtins.Strings,
   Js.Builtins.Number,
   Js.Builtins.Math,
@@ -153,6 +154,7 @@ begin
   InstallConsole(R);
   InstallSymbol(R);
   InstallIterators(R);
+  InstallAsyncFromSync(R);
   InstallArray(R);
   InstallString(R);
   InstallNumber(R);
