@@ -423,13 +423,7 @@ built-ins/Array/fromAsync/asyncitems-asynciterator-sync.js  # [non-strict] async
 built-ins/Array/fromAsync/asyncitems-iterator-exists.js  # [non-strict] async Test262Error: Test262Error: Actual [get items[Symbol.asyncIterator], get items[Symbol.iterator], get ...
 built-ins/Array/fromAsync/asyncitems-iterator-promise.js  # [non-strict] async Test262Error: Test262Error: Actual [get items[Symbol.asyncIterator], get items[Symbol.iterator], get ...
 built-ins/Array/fromAsync/builtin.js  # [non-strict] runtime Test262Error: Prototype of Array.fromAsync is Function.prototype Expected SameValue(«[object Async...
-built-ins/Array/fromAsync/mapfn-async-throws-close-async-iterator.js  # [non-strict] async Test262Error: Test262Error: async mapfn rejecting should close iterator
-built-ins/Array/fromAsync/mapfn-async-throws-close-sync-iterator.js  # [non-strict] async Test262Error: Test262Error: async mapfn rejecting should close iterator
-built-ins/Array/fromAsync/mapfn-sync-throws-close-async-iterator.js  # [non-strict] async Test262Error: Test262Error: sync mapfn throwing should close iterator
-built-ins/Array/fromAsync/mapfn-sync-throws-close-sync-iterator.js  # [non-strict] async Test262Error: Test262Error: sync mapfn throwing should close iterator
 built-ins/Array/fromAsync/sync-iterable-with-rejecting-thenable-closes.js  # [non-strict] async Test262Error: Test262Error: Expected SameValue(«0», «1») to be true
-built-ins/Array/fromAsync/this-constructor-with-unsettable-element-closes-async-iterator.js  # [non-strict] async Test262Error: Test262Error: element define failure should close iterator
-built-ins/Array/fromAsync/this-constructor-with-unsettable-element-closes-sync-iterator.js  # [non-strict] async Test262Error: Test262Error: element define failure should close iterator
 built-ins/Array/length/S15.4.5.2_A3_T4.js  # [non-strict] runtime Test262Error: The value of x[4294967294] is expected to equal undefined Expected SameValue(«429496...
 built-ins/Array/proto-from-ctor-realm-one.js  # [non-strict] runtime Test262Error: Object.getPrototypeOf(Reflect.construct(Array, [1], newTarget)) returns other.Array.p...
 built-ins/Array/proto-from-ctor-realm-two.js  # [non-strict] runtime Test262Error: Object.getPrototypeOf(Reflect.construct(Array, ["a", "b"], newTarget)) returns other....
@@ -1430,8 +1424,8 @@ built-ins/RegExp/property-escapes/generated/General_Category_-_Uppercase_Letter.
 built-ins/RegExp/property-escapes/generated/Grapheme_Base.js  # [non-strict] runtime SyntaxError: Invalid regular expression: /^\p{Grapheme_Base}+$/: Invalid property name
 built-ins/RegExp/property-escapes/generated/Grapheme_Extend.js  # [non-strict] runtime SyntaxError: Invalid regular expression: /^\p{Grapheme_Extend}+$/: Invalid property name
 built-ins/RegExp/property-escapes/generated/Hex_Digit.js  # [non-strict] runtime SyntaxError: Invalid regular expression: /^\p{Hex_Digit}+$/: Invalid property name
-built-ins/RegExp/property-escapes/generated/ID_Continue.js  # [non-strict] runtime SyntaxError: Invalid regular expression: /^\p{ID_Continue}+$/: Invalid property name
-built-ins/RegExp/property-escapes/generated/ID_Start.js  # [non-strict] runtime SyntaxError: Invalid regular expression: /^\p{ID_Start}+$/: Invalid property name
+built-ins/RegExp/property-escapes/generated/ID_Continue.js  # [non-strict] runtime Test262Error: `\p{ID_Continue}` should match U+0007FD (`߽`)
+built-ins/RegExp/property-escapes/generated/ID_Start.js  # [non-strict] runtime Test262Error: `\p{ID_Start}` should match U+0009FC (`ৼ`)
 built-ins/RegExp/property-escapes/generated/Ideographic.js  # [non-strict] runtime SyntaxError: Invalid regular expression: /^\p{Ideographic}+$/: Invalid property name
 built-ins/RegExp/property-escapes/generated/IDS_Binary_Operator.js  # [non-strict] runtime SyntaxError: Invalid regular expression: /^\p{IDS_Binary_Operator}+$/: Invalid property name
 built-ins/RegExp/property-escapes/generated/IDS_Trinary_Operator.js  # [non-strict] runtime SyntaxError: Invalid regular expression: /^\p{IDS_Trinary_Operator}+$/: Invalid property name
@@ -1815,8 +1809,8 @@ built-ins/RegExp/property-escapes/generated/Unified_Ideograph.js  # [non-strict]
 built-ins/RegExp/property-escapes/generated/Uppercase.js  # [non-strict] runtime SyntaxError: Invalid regular expression: /^\p{Uppercase}+$/: Invalid property name
 built-ins/RegExp/property-escapes/generated/Variation_Selector.js  # [non-strict] runtime SyntaxError: Invalid regular expression: /^\p{Variation_Selector}+$/: Invalid property name
 built-ins/RegExp/property-escapes/generated/White_Space.js  # [non-strict] runtime Test262Error: `\p{White_Space}` should match U+000085 (``)
-built-ins/RegExp/property-escapes/generated/XID_Continue.js  # [non-strict] runtime SyntaxError: Invalid regular expression: /^\p{XID_Continue}+$/: Invalid property name
-built-ins/RegExp/property-escapes/generated/XID_Start.js  # [non-strict] runtime SyntaxError: Invalid regular expression: /^\p{XID_Start}+$/: Invalid property name
+built-ins/RegExp/property-escapes/generated/XID_Continue.js  # [non-strict] runtime Test262Error: `\p{XID_Continue}` should match U+0007FD (`߽`)
+built-ins/RegExp/property-escapes/generated/XID_Start.js  # [non-strict] runtime Test262Error: `\p{XID_Start}` should match U+0009FC (`ৼ`)
 built-ins/RegExp/property-escapes/special-property-value-Script_Extensions-Unknown.js  # [non-strict] runtime SyntaxError: Invalid regular expression: /\p{Script_Extensions=Unknown}/: Invalid property name
 built-ins/RegExp/proto-from-ctor-realm.js  # [non-strict] runtime Test262Error: Expected SameValue(«/(?:)/», «/(?:)/») to be true
 built-ins/RegExp/prototype/exec/duplicate-named-indices-groups-properties.js  # [non-strict] runtime Test262Error: Actual argument [undefined] shouldn't be primitive. group z matches c
@@ -2087,28 +2081,7 @@ built-ins/String/prototype/toLowerCase/special_casing_conditional.js  # [non-str
 built-ins/String/prototype/toUpperCase/special_casing.js  # [non-strict] runtime Test262Error: LATIN SMALL LIGATURE FF Expected SameValue(«"ﬀ"», «"FF"») to be true
 
 # built-ins/SuppressedError
-built-ins/SuppressedError/is-a-constructor.js  # [non-strict] runtime ReferenceError: SuppressedError is not defined
-built-ins/SuppressedError/length.js  # [non-strict] runtime ReferenceError: SuppressedError is not defined
-built-ins/SuppressedError/message-method-prop-cast.js  # [non-strict] runtime ReferenceError: SuppressedError is not defined
-built-ins/SuppressedError/message-method-prop.js  # [non-strict] runtime ReferenceError: SuppressedError is not defined
-built-ins/SuppressedError/message-tostring-abrupt-symbol.js  # [non-strict] runtime Test262Error: toPrimitive Expected a TypeError but got a ReferenceError
-built-ins/SuppressedError/message-tostring-abrupt.js  # [non-strict] runtime Test262Error: toPrimitive Expected a Test262Error but got a ReferenceError
-built-ins/SuppressedError/message-undefined-no-prop.js  # [non-strict] runtime ReferenceError: SuppressedError is not defined
-built-ins/SuppressedError/name.js  # [non-strict] runtime ReferenceError: SuppressedError is not defined
-built-ins/SuppressedError/newtarget-is-undefined.js  # [non-strict] runtime ReferenceError: SuppressedError is not defined
-built-ins/SuppressedError/newtarget-proto-custom.js  # [non-strict] runtime ReferenceError: SuppressedError is not defined
-built-ins/SuppressedError/newtarget-proto-fallback.js  # [non-strict] runtime ReferenceError: SuppressedError is not defined
-built-ins/SuppressedError/newtarget-proto.js  # [non-strict] runtime ReferenceError: SuppressedError is not defined
-built-ins/SuppressedError/order-of-args-evaluation.js  # [non-strict] runtime ReferenceError: SuppressedError is not defined
-built-ins/SuppressedError/prop-desc.js  # [non-strict] runtime Test262Error: Expected SameValue(«"undefined"», «"function"») to be true
-built-ins/SuppressedError/proto-from-ctor-realm.js  # [non-strict] runtime ReferenceError: SuppressedError is not defined
-built-ins/SuppressedError/proto.js  # [non-strict] runtime ReferenceError: SuppressedError is not defined
-built-ins/SuppressedError/prototype/constructor.js  # [non-strict] runtime ReferenceError: SuppressedError is not defined
-built-ins/SuppressedError/prototype/errors-absent-on-prototype.js  # [non-strict] runtime ReferenceError: SuppressedError is not defined
-built-ins/SuppressedError/prototype/message.js  # [non-strict] runtime ReferenceError: SuppressedError is not defined
-built-ins/SuppressedError/prototype/name.js  # [non-strict] runtime ReferenceError: SuppressedError is not defined
-built-ins/SuppressedError/prototype/prop-desc.js  # [non-strict] runtime ReferenceError: SuppressedError is not defined
-built-ins/SuppressedError/prototype/proto.js  # [non-strict] runtime ReferenceError: SuppressedError is not defined
+built-ins/SuppressedError/proto-from-ctor-realm.js  # [non-strict] runtime Test262Error: newTarget.prototype is undefined Expected SameValue(«SuppressedError», «Suppressed...
 
 # built-ins/Symbol
 built-ins/Symbol/asyncDispose/no-key.js  # [non-strict] runtime TypeError: undefined is not a symbol
@@ -6736,7 +6709,7 @@ built-ins/TypedArray/prototype/slice/speciesctor-return-same-buffer-with-offset.
 built-ins/TypedArray/prototype/with/BigInt/index-coercion-shrinks.js  # [non-strict] runtime Test262Error: Expected a TypeError to be thrown but no exception was thrown at all (Testing with Bi...
 built-ins/TypedArray/prototype/with/BigInt/value-coercion-shrinks.js  # [non-strict] runtime Test262Error: Expected a TypeError to be thrown but no exception was thrown at all (Testing with Bi...
 built-ins/TypedArray/prototype/with/index-coercion-shrinks.js  # [non-strict] runtime Test262Error: Actual [9, 0, 0] and expected [9, NaN, NaN] should have the same contents.  (Testing ...
-built-ins/TypedArray/prototype/with/valid-typedarray-index-checked-after-coercions.js  # host exception EAccessViolation: Access violation
+built-ins/TypedArray/prototype/with/valid-typedarray-index-checked-after-coercions.js  # [non-strict] runtime InternalError: EAccessViolation: Access violation (Testing with Float64Array and makePassthrough.)
 built-ins/TypedArray/prototype/with/value-coercion-shrinks.js  # [non-strict] runtime Test262Error: Actual [9, 0, 0] and expected [9, NaN, NaN] should have the same contents.  (Testing ...
 
 # built-ins/TypedArrayConstructors
@@ -9543,7 +9516,7 @@ staging/explicit-resource-management/async-disposable-stack-defer.js  # [non-str
 staging/explicit-resource-management/async-disposable-stack-dispose-async-resolved-by-undefined.js  # [non-strict] async ReferenceError: AsyncDisposableStack is not defined
 staging/explicit-resource-management/async-disposable-stack-dispose-on-disposed-stack.js  # [non-strict] async ReferenceError: AsyncDisposableStack is not defined
 staging/explicit-resource-management/async-disposable-stack-dispose-sync-calls.js  # [non-strict] async ReferenceError: AsyncDisposableStack is not defined
-staging/explicit-resource-management/async-disposable-stack-dispose-throws-suppressed-error.js  # [non-strict] async ReferenceError: SuppressedError is not defined
+staging/explicit-resource-management/async-disposable-stack-dispose-throws-suppressed-error.js  # [non-strict] async Test262Error: Test262Error: An error was suppressed during disposal Expected a SuppressedError to be ...
 staging/explicit-resource-management/async-disposable-stack-dispose.js  # [non-strict] async ReferenceError: AsyncDisposableStack is not defined
 staging/explicit-resource-management/async-disposable-stack-move.js  # [non-strict] runtime ReferenceError: AsyncDisposableStack is not defined
 staging/explicit-resource-management/async-disposable-stack-use.js  # [non-strict] runtime Test262Error: use() is called on non-object Expected a TypeError but got a ReferenceError
@@ -9603,7 +9576,6 @@ staging/sm/Atomics/detached-buffers.js  # [non-strict] runtime Test262Error: Exp
 staging/sm/BigInt/Number-conversion-rounding.js  # [non-strict] runtime Test262Error: Expected SameValue(«9293855677986144142487890613436878500820376260371215369098574120...
 staging/sm/BigInt/property-name.js  # [non-strict] runtime Test262Error: Expected SameValue(«undefined», «"2^31-1"») to be true
 staging/sm/class/derivedConstructorTDZExplicitThis.js  # [non-strict] runtime Test262Error: Expected a ReferenceError but got a Test262Error
-staging/sm/class/parenExprToString.js  # [non-strict] runtime Test262Error: Expected SameValue(«"function () { [native code] }"», «"class {}"») to be true
 staging/sm/class/strictExecution.js  # [non-strict] runtime Test262Error: Expected a TypeError to be thrown but no exception was thrown at all
 staging/sm/class/superCallOrder.js  # [non-strict] runtime TypeError: Super constructor is not a constructor
 staging/sm/class/superPropBasicNew.js  # [non-strict] parse SyntaxError: Unexpected token 'super' (line 14)
