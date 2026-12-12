@@ -834,6 +834,7 @@ libjavascript, the WebAssembly engine, test262
   - Strings ([in JavaScript engine](architecture/javascript-wasm.md#javascript-engine))
   - Objects ([in JavaScript engine](architecture/javascript-wasm.md#javascript-engine))
   - Compiler ([in JavaScript engine](architecture/javascript-wasm.md#javascript-engine))
+  - Language semantics, as test262 checks them ([in JavaScript engine](architecture/javascript-wasm.md#javascript-engine))
   - Lexer and syntax tree ([in JavaScript engine](architecture/javascript-wasm.md#javascript-engine))
   - Lazy compilation ([in JavaScript engine](architecture/javascript-wasm.md#javascript-engine))
   - Scripts parsed off the page thread ([in JavaScript engine](architecture/javascript-wasm.md#javascript-engine))

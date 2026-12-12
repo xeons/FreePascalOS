@@ -75,6 +75,64 @@ can precede initialisation. A script's own declarations are global
 bindings found by name (var/function on the global object, let/const/
 class in the global lexical environment).
 
+**Language semantics, as test262 checks them.**
+- *Declarations.* Annex B.3.2-3.5 block functions are a var of their
+  function only when that var would not clash, decided at the end of
+  the var scope (`DeclareBlockFunctionVars`). GlobalDeclarationInstantiation
+  checks every name before binding any (`opCheckGlobalDeclaration`),
+  and indirect eval does the same. Parameters have a dead zone.
+- *Var scopes.* When the parameters have expressions, the body gets a
+  var scope of its own (`TJsScope.IsFunctionBody`,
+  `TJsFunctionInfo.BodyScope`, chain flag bit 16 in `Js.EvalScopes`);
+  same-named parameters' values are copied into it. A class static block
+  is a var scope too. A direct eval's var may not repeat a parameter
+  name, and `eval(...args)` is still a direct eval (opDirectEval with
+  count -1-array).
+- *Cover grammar.* Shorthand `a = 1` initializers and duplicate
+  `__proto__` are recorded (`FCoverError`) and deferred
+  (`FDeferCoverError`) only while the literal may still become a
+  pattern; a member access or parentheses around it makes them errors.
+  Parenthesized literals and assignments are no nested targets. An
+  arrow head records the last `await`/`yield` (`FLastAwait`,
+  `FLastAwaitExpression`, `FLastYield`); the parameters are checked
+  against them, and an arrow body's own do not count.
+- *References are resolved once.* An identifier that is read and
+  written (assignment, update) is resolved before the right-hand side,
+  through with objects and eval vars: `opResolveDynamic` leaves the
+  object that has the name, then `opGetBindingValue`/`opSetBindingValue`
+  use it. A with object's binding is checked again when its value is
+  read. A super reference checks this, evaluates its key, then takes
+  its base (`opGetSuperBase`); `opGetSuper`/`opSetSuper` take that base
+  and convert the key once. `super()` takes the super constructor before
+  its arguments. A nullish base fails before its key is converted.
+- *Destructuring* evaluates each member target before taking its value
+  (`TJsElementFetch`, `BindElement`); `opIteratorCloseQuiet` has the
+  completion as a second operand and closes non-quietly on a generator
+  return.
+- *Completion values.* if, loops, switch, try and with start from
+  undefined, and so does a catch block. A finally block that ends
+  normally leaves the try statement's value.
+- *Async generators.* `yield*` runs a state machine (`StepAsyncDelegate`)
+  that awaits each step. Sync iterators are wrapped in a real
+  %AsyncFromSyncIteratorPrototype% (`Js.Builtins.AsyncFromSync`). A
+  return is awaited, and so are the return value and yield.
+- *Private elements* are added to the object itself, whatever it is
+  (`AddPrivateElement`: a proxy's traps are not asked). Private methods
+  are not writable (`opDefinePrivateMethod`), and initialising a private
+  accessor twice fails. Base class fields are defined before the
+  parameters are bound.
+- *Realms.* A generator object reads its function's prototype after the
+  parameters are bound. The defaults, and a closure's prototype object,
+  come from the function's realm (`FunctionRealm`).
+- *Module code.* `await` is reserved at any depth, there are no
+  HTML-like comments, and top-level functions are lexical.
+- *Sloppy functions* get own `caller` (undefined) and `arguments` (null)
+  properties. They are made with the prototype (`IsLazyMemberKey`), so
+  the legacy reads never throw.
+- *The Function constructor* checks that its parameters and body each
+  end where they were put (`BodyOpen`/`BodyClose`). Its function is
+  named anonymous without binding that name.
+
 **Lexer and syntax tree.** A token is a record without strings (kind,
 offsets, line, column, number, an index into the lexer's name table):
 the parser copies tokens freely. Identifier names and reserved words
