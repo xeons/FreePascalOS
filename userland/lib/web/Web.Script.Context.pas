@@ -58,6 +58,7 @@ interface
 uses
   SysUtils,
   Js.Values,
+  Js.PreparedScripts,
   Web.Atoms,
   Web.Namespaces,
   Web.Dom.Events,
@@ -113,7 +114,9 @@ type
       file and line, then the microtasks run. Element (may be nil) is
       document.currentScript meanwhile; an external script's element
       gets its load event. }
-    procedure ExecuteClassicScript(const Source, Url: string; Element: TElement; FireLoad: Boolean = True);
+    { Prepared: the script parsed beforehand (Web.Script.Preparations), or nil. }
+    procedure ExecuteClassicScript(const Source, Url: string; Element: TElement; FireLoad: Boolean = True;
+      Prepared: TJsPreparedScript = nil);
     { An external script that could not be fetched: its error event. }
     procedure ScriptFetchFailed(Element: TElement);
     { An environment that fetches in the background: the external
@@ -429,7 +432,8 @@ begin
     Context.Console('error', 'Uncaught ' + Error.StackText);
 end;
 
-procedure TScriptContext.ExecuteClassicScript(const Source, Url: string; Element: TElement; FireLoad: Boolean);
+procedure TScriptContext.ExecuteClassicScript(const Source, Url: string; Element: TElement; FireLoad: Boolean;
+  Prepared: TJsPreparedScript);
 var
   SavedScript: TElement;
   Name: string;
@@ -453,7 +457,10 @@ begin
   SetPhaseDetail(Name);
   try
     try
-      Engine.Evaluate(Source, Name);
+      if Prepared <> nil then
+        Engine.EvaluatePrepared(Prepared, Name)
+      else
+        Engine.Evaluate(Source, Name);
     except
       on Error: EJsError do
         ReportScriptError(Self, Error);

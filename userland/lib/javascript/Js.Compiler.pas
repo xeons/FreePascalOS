@@ -108,6 +108,13 @@ procedure CompileModule(Realm: TJsRealm; const Source: UnicodeString; const File
 { Compiles a lazy function's code in place (its first call); raises
   EJsSyntaxError. }
 procedure CompileLazyFunction(Realm: TJsRealm; Code: TJsCode);
+{ A script's syntax tree made ready for CompileResolvedProgram: its
+  identifiers resolved and its own declarations made global. Touches
+  nothing but the tree, so it may run on any thread (Js.PreparedScripts). }
+procedure ResolveScriptProgram(Program_: TJsNode);
+{ Compiles a script whose tree ResolveScriptProgram prepared. }
+function CompileResolvedProgram(Realm: TJsRealm; Program_: TJsNode; const Source: UnicodeString;
+  const FileName: string; SharedText: Boolean = False): TJsCode;
 { The code of a function made by the Function constructor. }
 function CompileFunctionSource(Realm: TJsRealm; const Parameters, Body: UnicodeString; IsAsync,
   IsGenerator: Boolean): TJsCode;
@@ -898,14 +905,18 @@ begin
   end;
 end;
 
-function CompileProgramNode(Realm: TJsRealm; Program_: TJsNode; const Source: UnicodeString;
-  const FileName: string; SharedText: Boolean = False): TJsCode;
+procedure ResolveScriptProgram(Program_: TJsNode);
+begin
+  ResolveProgram(Program_);
+  MarkGlobals(Program_.Scope);
+end;
+
+function CompileResolvedProgram(Realm: TJsRealm; Program_: TJsNode; const Source: UnicodeString;
+  const FileName: string; SharedText: Boolean): TJsCode;
 var
   Context: TJsCompileContext;
   Compiler: TJsFunctionCompiler;
 begin
-  ResolveProgram(Program_);
-  MarkGlobals(Program_.Scope);
   Context := TJsCompileContext.Create;
   try
     Context.Realm := Realm;
@@ -925,6 +936,13 @@ begin
   finally
     Context.Free;
   end;
+end;
+
+function CompileProgramNode(Realm: TJsRealm; Program_: TJsNode; const Source: UnicodeString;
+  const FileName: string; SharedText: Boolean = False): TJsCode;
+begin
+  ResolveScriptProgram(Program_);
+  Result := CompileResolvedProgram(Realm, Program_, Source, FileName, SharedText);
 end;
 
 function CompileScript(Realm: TJsRealm; const Source: UnicodeString; const FileName: string;

@@ -78,7 +78,9 @@ uses
   Js.Conversions,
   Js.Operations,
   Js.Lexer,
+  Js.Ast,
   Js.Compiler,
+  Js.PreparedScripts,
   Js.SharedScripts,
   Js.Inspect,
   Js.Interpreter,
@@ -220,6 +222,10 @@ type
       not a copy, and no heap counts the text). The code is compiled once
       per runtime and run in every realm of it (Js.SharedScripts). }
     function EvaluateSharedBuiltin(const Source: UnicodeString; const FileName: string): TJsValue;
+    { Runs a script parsed beforehand (on another thread: Js.PreparedScripts),
+      compiling its tree; one that did not parse is compiled from its text,
+      which raises its SyntaxError as Evaluate does. }
+    function EvaluatePrepared(Prepared: TJsPreparedScript; const FileName: string): TJsValue;
     { False and the error's text when it throws or does not parse. }
     function TryEvaluate(const Source, FileName: string; out Value: TJsValue; out ErrorText: string): Boolean;
     function Call(F, This: TJsValue; const Args: array of TJsValue): TJsValue;
@@ -635,6 +641,25 @@ begin
   Code := CompileReporting(UTF8Decode(Source), FileName, False);
   if Builtin and (Code.Source <> nil) then
     Code.Source.Builtin := True;
+  Result := RunCompiled(Code);
+end;
+
+function TJsEngine.EvaluatePrepared(Prepared: TJsPreparedScript; const FileName: string): TJsValue;
+var
+  Program_: TJsNode;
+  Code: TJsCode;
+begin
+  CheckEnterable;
+  if not Prepared.Parsed then
+    Exit(EvaluateCode(Prepared.Utf8Source, FileName, False));
+  Prepared.TakeProgram(Program_);
+  try
+    Code := CompileResolvedProgram(FRealm, Program_, Prepared.Source, FileName);
+  except
+    on Syntax: EJsSyntaxError do
+      { An error only the compiler finds: reported as Evaluate does. }
+      Exit(EvaluateCode(Prepared.Utf8Source, FileName, False));
+  end;
   Result := RunCompiled(Code);
 end;
 

@@ -96,6 +96,7 @@ uses
   Js.Builtins.Intl,
   Js.Builtins.SelfHosted,
   Js.Intrinsics,
+  Js.PreparedScripts,
   Js.Engine;
 
 implementation

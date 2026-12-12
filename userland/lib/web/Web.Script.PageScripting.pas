@@ -283,6 +283,8 @@ type
     function SupportsModules: Boolean; override;
     function ModuleIntegrity(Element: TElement; constref Url: TUrlRecord): string; override;
     procedure ExecuteScript(Script: TPendingScript); override;
+    { Big external scripts are parsed on another thread (Web.Script.Preparations). }
+    function PrepareClassicScript(Script: TPendingScript; Prepared: TScriptPreparedEvent): Boolean; override;
     procedure DocumentStarted(Loader: TObject); override;
     procedure DocumentTimed(Loader: TObject); override;
     procedure DocumentStopped(Loader: TObject); override;
@@ -349,6 +351,7 @@ uses
   Web.Fetch.Fetcher,
   Web.Loading.Contexts,
   Web.EventLoop.Tasks,
+  Web.Script.Preparations,
   Web.Origins,
   Web.Html.Parser,
   Web.Loading.Documents;
@@ -1338,12 +1341,17 @@ begin
   if Parser <> nil then
     Parser.BeginPendingScript;
   try
-    Context.ExecuteClassicScript(Script.Source, Url, Script.Element, False);
+    Context.ExecuteClassicScript(Script.Source, Url, Script.Element, False, PreparedScriptOf(Script));
   finally
     if Parser <> nil then
       Parser.EndPendingScript;
     Context.AttachParser(nil);
   end;
+end;
+
+function TPageScriptExecutor.PrepareClassicScript(Script: TPendingScript; Prepared: TScriptPreparedEvent): Boolean;
+begin
+  Result := Script.External and StartScriptPreparation(FLoop, Script, Prepared);
 end;
 
 procedure TPageScriptExecutor.MicrotaskCheckpoint(Sender: TObject);

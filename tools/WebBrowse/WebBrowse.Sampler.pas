@@ -33,11 +33,13 @@ unit WebBrowse.Sampler;
 interface
 
 const
-  MaximumSampleDepth = 48;
+  MaximumSampleDepth = 192;
 
 type
   TStackSample = record
     Count: LongInt;
+    { Milliseconds since the profiler started (profiles only). }
+    Milliseconds: LongInt;
     Addresses: array[0..MaximumSampleDepth - 1] of CodePointer;
   end;
 
@@ -49,6 +51,11 @@ function TakeSample(out Sample: TStackSample): Boolean;
 function DescribeSample(constref Sample: TStackSample): string;
 
 procedure StartProfiler(IntervalMicroseconds: Integer);
+{ Also write every sample to this file when the profiler stops: one
+  line each, its time in milliseconds and then its functions from the
+  innermost out, separated by ';' (webbrowse --profile-stacks). }
+var
+  ProfileStacksFile: string = '';
 { The function at Address ("File.pas: NAME"; symbols loaded at first). }
 function FunctionNameAt(Address: CodePointer): string;
 { Stops it and prints the report (Top functions each way). }
@@ -85,6 +92,7 @@ var
   ProfileSamples: array of TStackSample;
   ProfileCount: Integer = 0;
   IdleSamples: Integer = 0;
+  ProfileStart: QWord;
   { The program's symbols (nm), for code without line information (the
     run-time library). }
   SymbolAddresses: array of PtrUInt;
@@ -181,6 +189,7 @@ begin
       Inc(IdleSamples)
     else if TakeSample(Sample) then
     begin
+      Sample.Milliseconds := LongInt(GetTickCount64 - ProfileStart);
       if ProfileCount >= Length(ProfileSamples) then
         SetLength(ProfileSamples, ProfileCount * 2 + 4096);
       ProfileSamples[ProfileCount] := Sample;
@@ -192,6 +201,7 @@ end;
 
 procedure StartProfiler(IntervalMicroseconds: Integer);
 begin
+  ProfileStart := GetTickCount64;
   Profiler := TProfilerThread.Create(True);
   Profiler.Interval := IntervalMicroseconds;
   if Profiler.Interval < 1000 then
@@ -333,6 +343,26 @@ begin
     List.Objects[Index] := TObject(PtrInt(List.Objects[Index]) + 1);
 end;
 
+procedure WriteProfileStacks(Names: TFPStringHashTable);
+var
+  Output: TextFile;
+  Index, Frame: Integer;
+begin
+  AssignFile(Output, ProfileStacksFile);
+  Rewrite(Output);
+  try
+    for Index := 0 to ProfileCount - 1 do
+    begin
+      Write(Output, ProfileSamples[Index].Milliseconds);
+      for Frame := 0 to ProfileSamples[Index].Count - 1 do
+        Write(Output, ';', FunctionOf(ProfileSamples[Index].Addresses[Frame], Names));
+      WriteLn(Output);
+    end;
+  finally
+    CloseFile(Output);
+  end;
+end;
+
 procedure StopProfiler(Top: Integer);
 var
   Names: TFPStringHashTable;
@@ -392,6 +422,8 @@ begin
     PrintTop('self:', SelfCounts, ProfileCount, Top);
     PrintTop('total:', TotalCounts, ProfileCount, Top);
     PrintTop('self, with the runtime it calls:', OwnerCounts, ProfileCount, Top);
+    if ProfileStacksFile <> '' then
+      WriteProfileStacks(Names);
   finally
     Names.Free;
     SelfCounts.Free;
