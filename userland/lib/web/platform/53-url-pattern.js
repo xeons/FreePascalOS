@@ -388,8 +388,11 @@
     // What the host parser stops at ends the hostname, as the hostname
     // state does; forbidden code points before it fail.
     const end = value.search(/[/?#\\]/);
-    const host = end < 0 ? value : value.slice(0, end);
+    const host = (end < 0 ? value : value.slice(0, end)).replace(/[\t\n\r]/g, "");
     if (host === "") return "";
+    // Forbidden host code points (and %) fail here, where a whole URL
+    // would take them as user info or a port.
+    if (/[\u0000 #%/:<>?@[\\\]^|]/.test(host)) fail("Invalid hostname '" + value + "'.");
     let url;
     try {
       url = new URLClass("https://" + host + "/");
@@ -406,10 +409,13 @@
     }
     return result;
   }
+  // The port state with an override: tabs and newlines go, the leading
+  // digits are the port (none is a failure), whatever follows ends it.
   function canonicalizePort(value, protocol) {
     if (value === "") return value;
-    if (!/^[0-9]+$/.test(value)) fail("Invalid port '" + value + "'.");
-    const number = Number(value);
+    const digits = /^[0-9]*/.exec(value.replace(/[\t\n\r]/g, ""))[0];
+    if (digits === "") fail("Invalid port '" + value + "'.");
+    const number = Number(digits);
     if (number > 65535) fail("Invalid port '" + value + "'.");
     if (protocol !== undefined && Object.prototype.hasOwnProperty.call(specialSchemes, protocol) &&
       specialSchemes[protocol] === String(number))

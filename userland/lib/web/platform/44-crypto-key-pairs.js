@@ -274,7 +274,7 @@
         if (format === "pkcs8") {
           if (data.type !== "private") throw invalidAccess("Only a private key exports as pkcs8.");
           return encoding.encodePkcs8(encoding.oids.ecPublicKey, encoding.oid(encoding.oids[curve]),
-            encoding.encodeEcPrivateKey(material.d, encoding.oids[curve], material.point));
+            encoding.encodeEcPrivateKey(material.d, material.point));
         }
         if (format === "jwk") {
           const size = curveSizes[curve];

@@ -13,7 +13,10 @@
 
   // ---- CryptoKey ----
   const keyRecords = new WeakMap();
-  const keyUsages = ["encrypt", "decrypt", "sign", "verify", "deriveKey", "deriveBits", "wrapKey", "unwrapKey"];
+  // KeyUsage, with the modern algorithms draft's (no algorithm here
+  // allows those).
+  const keyUsages = ["encrypt", "decrypt", "sign", "verify", "deriveKey", "deriveBits", "wrapKey", "unwrapKey",
+    "encapsulateKey", "encapsulateBits", "decapsulateKey", "decapsulateBits"];
 
   // The algorithm as a script sees it: a fresh copy of each nested
   // object and buffer (a script changing it changes nothing).
@@ -21,7 +24,7 @@
     const result = {};
     for (const key of Object.keys(algorithm)) {
       const value = algorithm[key];
-      if (value instanceof Uint8Array) result[key] = new Uint8Array(value);
+      if (internal.typedArrayName(value) === "Uint8Array") result[key] = new Uint8Array(value);
       else if (value !== null && typeof value === "object") result[key] = exposeAlgorithm(value);
       else result[key] = value;
     }
@@ -152,7 +155,7 @@
       case "unsigned long":
         return enforceRange(value, type, member);
       case "BigInteger":
-        if (!(value instanceof Uint8Array)) throw new TypeError("The member " + member + " is not a Uint8Array.");
+        if (internal.typedArrayName(value) !== "Uint8Array") throw new TypeError("The member " + member + " is not a Uint8Array.");
         return new Uint8Array(value);
       case "string":
         return String(value);
@@ -217,7 +220,6 @@
       } else if (name === "oth") jwk.oth = member;
       else jwk[name] = String(member);
     }
-    if (jwk.kty === undefined) throw new TypeError("The JsonWebKey has no kty.");
     return jwk;
   }
   // The checks every JWK import makes: its kty, use, key_ops and ext.

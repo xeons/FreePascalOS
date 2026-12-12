@@ -28,7 +28,19 @@
     if (!internal.isBufferSource(value))
       throw new TypeError("Failed to execute '" + name + "' on 'SubtleCrypto': parameter " + position +
         " is not of type '(ArrayBuffer or ArrayBufferView)'.");
-    return internal.bufferBytes(value);
+    return value;
+  }
+  // The bytes now (the standard copies them after normalizing the
+  // algorithm, whose getters may change or detach them): none when the
+  // buffer is detached.
+  function copyBytes(value) {
+    const buffer = internal.isArrayBuffer(value) ? value : value.buffer;
+    if (buffer.detached === true) return new Uint8Array(0);
+    try {
+      return internal.bufferBytes(value);
+    } catch (error) {
+      return new Uint8Array(0);
+    }
   }
   function keyArgument(value, position, name) {
     if (!keys.isKey(value))
@@ -89,14 +101,15 @@
       const record = keyArgument(key, 2, direction);
       const bytes = bufferArgument(data, 3, direction);
       const normalized = keys.normalize(identifier, direction);
+      const copy = copyBytes(bytes);
       checkKey(record, normalized, direction);
-      return arrayBuffer(operation(normalized.name, direction)(normalized, key, bytes));
+      return arrayBuffer(operation(normalized.name, direction)(normalized, key, copy));
     });
   }
 
   class SubtleCrypto {
-    constructor(key) {
-      if (key !== token) internal.illegal();
+    constructor() {
+      if (arguments[0] !== token) internal.illegal();
     }
   }
   const prototype = SubtleCrypto.prototype;
@@ -108,8 +121,9 @@
       const record = keyArgument(key, 2, "sign");
       const bytes = bufferArgument(data, 3, "sign");
       const normalized = keys.normalize(identifier, "sign");
+      const copy = copyBytes(bytes);
       checkKey(record, normalized, "sign");
-      return arrayBuffer(operation(normalized.name, "sign")(normalized, key, bytes));
+      return arrayBuffer(operation(normalized.name, "sign")(normalized, key, copy));
     }),
     verify: method("verify", 4, function (algorithm, key, signature, data) {
       const identifier = algorithmArgument(algorithm);
@@ -117,14 +131,16 @@
       const signatureBytes = bufferArgument(signature, 3, "verify");
       const bytes = bufferArgument(data, 4, "verify");
       const normalized = keys.normalize(identifier, "verify");
+      const signatureCopy = copyBytes(signatureBytes);
+      const copy = copyBytes(bytes);
       checkKey(record, normalized, "verify");
-      return operation(normalized.name, "verify")(normalized, key, signatureBytes, bytes);
+      return operation(normalized.name, "verify")(normalized, key, signatureCopy, copy);
     }),
     digest: method("digest", 2, function (algorithm, data) {
       const identifier = algorithmArgument(algorithm);
       const bytes = bufferArgument(data, 2, "digest");
       const normalized = keys.normalize(identifier, "digest");
-      return arrayBuffer(natives.digest(normalized.name, bytes));
+      return arrayBuffer(natives.digest(normalized.name, copyBytes(bytes)));
     }),
     generateKey: method("generateKey", 3, function (algorithm, extractable, keyUsages) {
       const identifier = algorithmArgument(algorithm);
@@ -149,7 +165,14 @@
     deriveBits: method("deriveBits", 2, function (algorithm, baseKey, length) {
       const identifier = algorithmArgument(algorithm);
       const record = keyArgument(baseKey, 2, "deriveBits");
-      const bits = length === undefined || length === null ? null : Number(length) >>> 0;
+      // [EnforceRange] unsigned long? length = null.
+      let bits = null;
+      if (length !== undefined && length !== null) {
+        bits = Number(length);
+        if (!Number.isFinite(bits)) throw new TypeError("The length is not a finite number.");
+        bits = Math.trunc(bits);
+        if (bits < 0 || bits > 4294967295) throw new TypeError("The length is outside the range of unsigned long.");
+      }
       const normalized = keys.normalize(identifier, "deriveBits");
       checkKey(record, normalized, "deriveBits");
       return arrayBuffer(operation(normalized.name, "deriveBits")(normalized, baseKey, bits));
@@ -208,7 +231,7 @@
       }
       const keyAlgorithm = keys.normalize(keyIdentifier, "importKey");
       checkKey(record, normalized, "unwrapKey");
-      const bytes = operation(normalized.name, op)(normalized, unwrappingKey, wrapped);
+      const bytes = operation(normalized.name, op)(normalized, unwrappingKey, copyBytes(wrapped));
       let data = bytes;
       if (keyFormat === "jwk") {
         let parsed;

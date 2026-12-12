@@ -91,6 +91,11 @@ type
     function UserAgent: string; override;
     function Language: string; override;
     function StorageArea(Context: TObject; Session: Boolean): TWebStorageArea; override;
+    { The page's storage service, for the frame's own origin (IndexedDB,
+      the Cache API, navigator.storage, Web Locks). }
+    function IndexedDbAccess(Context: TObject): Integer; override;
+    function IndexedDbExecute(Context: TObject; const Request: TBytes; out Reply: TBytes): Boolean; override;
+    function QueueScriptTask(Context: TObject; TaskId: Integer): Boolean; override;
     procedure StorageChanged(Context: TObject; Area: TWebStorageArea); override;
     function MediaEnvironment: TCssMediaEnvironment; override;
     function ScreenWidth: Integer; override;
@@ -314,6 +319,21 @@ end;
 function TFrameEnvironment.StorageArea(Context: TObject; Session: Boolean): TWebStorageArea;
 begin
   Result := FParent.StorageArea(Context, Session);
+end;
+
+function TFrameEnvironment.IndexedDbAccess(Context: TObject): Integer;
+begin
+  Result := FParent.IndexedDbAccess(Context);
+end;
+
+function TFrameEnvironment.IndexedDbExecute(Context: TObject; const Request: TBytes; out Reply: TBytes): Boolean;
+begin
+  Result := FParent.IndexedDbExecute(Context, Request, Reply);
+end;
+
+function TFrameEnvironment.QueueScriptTask(Context: TObject; TaskId: Integer): Boolean;
+begin
+  Result := FParent.QueueScriptTask(Context, TaskId);
 end;
 
 procedure TFrameEnvironment.StorageChanged(Context: TObject; Area: TWebStorageArea);

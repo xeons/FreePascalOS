@@ -258,8 +258,9 @@
     }
     return result;
   }
-  function encodeEcPrivateKey(d, curveOid, point) {
-    return sequence([smallInteger(1), octetString(d), element(0xa0, oid(curveOid)), element(0xa1, bitString(point))]);
+  function encodeEcPrivateKey(d, point) {
+    // The curve is the PrivateKeyInfo's, not repeated here.
+    return sequence([smallInteger(1), octetString(d), element(0xa1, bitString(point))]);
   }
   function curveOfOid(dotted) {
     for (const name of ["P-256", "P-384", "P-521"]) if (oids[name] === dotted) return name;

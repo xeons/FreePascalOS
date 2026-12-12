@@ -30,9 +30,8 @@
 
   const lockData = new WeakMap();
   class Lock {
-    constructor(key, name, mode) {
-      if (key !== token) internal.illegal();
-      lockData.set(this, { name: name, mode: mode });
+    constructor() {
+      internal.illegal();
     }
     get name() { return data(this).name; }
     get mode() { return data(this).mode; }
@@ -43,6 +42,11 @@
     return record;
   }
   internal.finishInterface(Lock, "Lock");
+  function makeLock(name, mode) {
+    const lock = Object.create(Lock.prototype);
+    lockData.set(lock, { name: name, mode: mode });
+    return lock;
+  }
 
   function send(operation, write) {
     const writer = new backend.RequestWriter(operation);
@@ -84,7 +88,7 @@
     const record = requests.get(reader.u32());
     if (record === undefined || record.state !== "queued") return;
     record.state = "held";
-    runCallback(record, new Lock(token, record.name, record.mode));
+    runCallback(record, makeLock(record.name, record.mode));
   });
   backend.onNotice(Notice.Stolen, function (reader) {
     const record = requests.get(reader.u32());
@@ -95,10 +99,11 @@
   });
 
   class LockManager {
-    constructor(key) {
-      if (key !== token) internal.illegal();
+    constructor() {
+      if (arguments[0] !== token) internal.illegal();
     }
-    request(name, options, callback) {
+    request(name, options) {
+      const callback = arguments[2];
       if (!(this instanceof LockManager)) return Promise.reject(new TypeError("Illegal invocation"));
       if (arguments.length < 2)
         return Promise.reject(new TypeError("Failed to execute 'request' on 'LockManager': 2 arguments required."));
@@ -166,14 +171,15 @@
         requests.delete(record.token);
         runCallback(record, null);
       } else if (signal !== undefined) {
+        // Until the grant reaches this context the request is still
+        // waiting here: a lock the service granted meanwhile is given back.
         internal.onAbort(signal, function () {
           if (record.state !== "queued") return;
-          let removed = false;
           try {
-            removed = send(LockOp.Abort, function (writer) { writer.u32(record.token); }).boolean();
+            const removed = send(LockOp.Abort, function (writer) { writer.u32(record.token); }).boolean();
+            if (!removed) send(LockOp.Release, function (writer) { writer.u32(record.token); });
           } catch (ignored) {
           }
-          if (!removed) return;
           record.state = "aborted";
           requests.delete(record.token);
           record.reject(signal.reason);
@@ -211,6 +217,8 @@
   if (NavigatorPrototype !== null)
     Object.defineProperty(NavigatorPrototype, "locks", {
       get: function () {
+        if (this === null || typeof this !== "object" || this === NavigatorPrototype)
+          throw new TypeError("Illegal invocation");
         if (manager === null) manager = new LockManager(token);
         return manager;
       },

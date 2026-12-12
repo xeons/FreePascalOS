@@ -43,6 +43,17 @@ record("pbkdf2", subtle.importKey("raw", encoder.encode("password"), "PBKDF2", f
     return subtle.deriveBits({ name: "PBKDF2", hash: "SHA-1", salt: encoder.encode("salt"), iterations: 1 }, key, 160);
   }).then(hex));
 
+record("pbkdf2Many", subtle.importKey("raw", encoder.encode("password"), "PBKDF2", false, ["deriveBits"])
+  .then(function (key) {
+    var started = performance.now();
+    return subtle.deriveBits({ name: "PBKDF2", hash: "SHA-1", salt: encoder.encode("salt"), iterations: 100000 },
+      key, 160).then(function (bits) {
+      results.pbkdf2Time = performance.now() - started;
+      return subtle.deriveBits({ name: "PBKDF2", hash: "SHA-1", salt: encoder.encode("salt"), iterations: 4096 },
+        key, 160);
+    });
+  }).then(hex));
+
 record("hkdf", subtle.importKey("raw", bytes("0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b"), "HKDF", false,
   ["deriveBits"]).then(function (key) {
   return subtle.deriveBits({ name: "HKDF", hash: "SHA-256", salt: bytes("000102030405060708090a0b0c"),
@@ -169,6 +180,7 @@ function after() {
     results.hmacAlgorithm.hash.name === "SHA-256" && results.hmacAlgorithm.length === 32);
   check("algorithm and usages cached", results.hmacCached === true);
   check("PBKDF2 known answer", results.pbkdf2 === "0c60c80f961f0e71f3a9b524af6012062fe037a6");
+  check("PBKDF2 4096 iterations", results.pbkdf2Many === "4b007901b765489abead49d926f721d065a429c1");
   check("HKDF known answer", results.hkdf ===
     "3cb25f25faacd57a90434f64d0362f2a2d2d0a90cf1a5a4c5db02d56ecc4c5bf34007208d5b887185865");
   check("AES-GCM round trip", results.aesGcm === "attack at dawn 30");

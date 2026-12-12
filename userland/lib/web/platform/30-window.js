@@ -295,15 +295,23 @@
   // 45-subtle-crypto.js's.
   const integerArrays = [Int8Array, Uint8Array, Uint8ClampedArray, Int16Array, Uint16Array, Int32Array, Uint32Array,
     BigInt64Array, BigUint64Array];
+  function checkCrypto(object) {
+    if (object === null || object !== cryptoObject) throw new TypeError("Illegal invocation");
+  }
   class Crypto {
-    constructor(key) {
-      if (key !== token) internal.illegal();
+    constructor() {
+      if (arguments[0] !== token) internal.illegal();
     }
     get subtle() {
+      checkCrypto(this);
       return internal.subtleCrypto();
     }
     getRandomValues(array) {
-      if (!integerArrays.some(function (Type) { return array instanceof Type; }))
+      checkCrypto(this);
+      if (arguments.length < 1)
+        throw new TypeError("Failed to execute 'getRandomValues' on 'Crypto': 1 argument required.");
+      const kind = internal.typedArrayName(array);
+      if (!integerArrays.some(function (Type) { return Type.name === kind; }))
         throw internal.domException("Failed to execute 'getRandomValues' on 'Crypto': The provided ArrayBufferView " +
           "is of type '" + Object.prototype.toString.call(array).slice(8, -1) + "', which is not an integer array " +
           "type.", "TypeMismatchError");
@@ -315,6 +323,7 @@
       return array;
     }
     randomUUID() {
+      checkCrypto(this);
       const bytes = new Uint8Array(16);
       natives.randomFill(bytes);
       bytes[6] = (bytes[6] & 0x0f) | 0x40;

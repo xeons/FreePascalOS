@@ -68,7 +68,8 @@
 
   const metadataData = new WeakMap();
   class MediaMetadata {
-    constructor(init) {
+    constructor() {
+      const init = arguments[0];
       if (init !== undefined && init !== null && typeof init !== "object" && typeof init !== "function")
         throw new TypeError("Failed to construct 'MediaMetadata': The provided value is not of type " +
           "'MediaMetadataInit'.");
@@ -83,7 +84,7 @@
         if (!Number.isFinite(startTime)) throw new TypeError("startTime is not a finite number.");
         chapterData.set(information, { title: value.title === undefined ? "" : String(value.title),
           startTime: startTime, artwork: convertImages(value.artwork) });
-        return information;
+        return Object.freeze(information);
       });
       const title = settings.title === undefined ? "" : String(settings.title);
       metadataData.set(this, { title: title, artist: artist, album: album, artwork: artwork,
@@ -121,8 +122,8 @@
   }
 
   class MediaSession {
-    constructor(key) {
-      if (key !== token) internal.illegal();
+    constructor() {
+      if (arguments[0] !== token) internal.illegal();
     }
     get metadata() { check(this); return state.metadata; }
     set metadata(value) {
@@ -153,9 +154,9 @@
       else state.handlers.set(name, handler);
       changed();
     }
-    setPositionState(positionState) {
+    setPositionState() {
       check(this);
-      const value = dictionary(positionState, "The position state");
+      const value = dictionary(arguments[0], "The position state");
       const duration = value.duration === undefined ? undefined : Number(value.duration);
       const playbackRate = value.playbackRate === undefined ? undefined : Number(value.playbackRate);
       const position = value.position === undefined ? undefined : Number(value.position);
@@ -180,19 +181,25 @@
       changed();
     }
     setMicrophoneActive(active) {
-      check(this);
-      void Boolean(active);
-      return Promise.resolve(undefined);
+      return deviceActive(this, arguments.length, "setMicrophoneActive");
     }
     setCameraActive(active) {
-      check(this);
-      void Boolean(active);
-      return Promise.resolve(undefined);
+      return deviceActive(this, arguments.length, "setCameraActive");
     }
     setScreenshareActive(active) {
-      check(this);
-      void Boolean(active);
+      return deviceActive(this, arguments.length, "setScreenshareActive");
+    }
+  }
+  // Nothing here captures the camera, microphone or screen: the promise
+  // just settles (failures reject, as for any promise operation).
+  function deviceActive(object, count, method) {
+    try {
+      check(object);
+      if (count < 1)
+        throw new TypeError("Failed to execute '" + method + "' on 'MediaSession': 1 argument required.");
       return Promise.resolve(undefined);
+    } catch (error) {
+      return Promise.reject(error);
     }
   }
   let session = null;
@@ -216,6 +223,8 @@
   if (NavigatorPrototype !== null)
     Object.defineProperty(NavigatorPrototype, "mediaSession", {
       get: function () {
+        if (this === null || typeof this !== "object" || this === NavigatorPrototype)
+          throw new TypeError("Illegal invocation");
         if (session === null) session = new MediaSession(token);
         return session;
       },
