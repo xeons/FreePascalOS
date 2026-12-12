@@ -3071,6 +3071,10 @@ Script bindings (`Web.Bindings*`, `Web.Script*`):
       the player) a few seconds in. The world now follows the frame's
       window and closes with it; its WebAssembly agent is its page's.
       webbrowse prints the back trace of such faults
+- [x] MSE: a seek into a gap of an ended source (YouTube's player seeks
+      back after it called endOfStream(), then appends there) waits for
+      the appends instead of ending the reading (the seek landed at the
+      end, or stalled ~9 s until the player seeked again)
 - [ ] YouTube: video playback. Media Source Extensions are in and the
       watch page plays (AV1 or VP9 in MP4/WebM, Opus) on the host and in
       the system, picture and sound, but after about 40 s the player

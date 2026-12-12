@@ -34,7 +34,10 @@
   time first), as microseconds; with no frame after the reading
   position the source waits (PacketWait) unless endOfStream() was
   called (PacketEnd). A seek moves every track to its random access
-  point for the target, waiting while the target is not buffered.
+  point for the target, waiting while the target is not buffered; a
+  target in a gap before the end of what is buffered waits also after
+  endOfStream() (YouTube's player seeks back into a gap of an ended
+  source, then appends there: ending the reading stalled it).
 }
 unit WebMedia.SourceReader;
 
@@ -58,6 +61,7 @@ type
     FSource: TNativeMediaSource;
     FBuffers: array of TTrackBuffer;
     function Ready: Boolean;
+    function SeekAwaitsData: Boolean;
     procedure TakeTracks;
   public
     { Source is not owned. }
@@ -155,6 +159,18 @@ begin
   Result := FBuffers[Index].Track;
 end;
 
+{ Under the shared lock: a track's seek target is in a gap of what is
+  buffered (the page appends there next). }
+function TSourcePacketSource.SeekAwaitsData: Boolean;
+var
+  Index: Integer;
+begin
+  for Index := 0 to High(FBuffers) do
+    if FBuffers[Index].SeekAwaitsData then
+      Exit(True);
+  Result := False;
+end;
+
 function TSourcePacketSource.ReadPacket(out Packet: TMediaPacket): TPacketReadResult;
 var
   Index, FrameIndex, Best, BestFrame: Integer;
@@ -180,7 +196,7 @@ begin
       end;
     if Best < 0 then
     begin
-      if FSource.Shared.Ended then
+      if FSource.Shared.Ended and not SeekAwaitsData then
         Exit(PacketEnd);
       Exit(PacketWait);
     end;
