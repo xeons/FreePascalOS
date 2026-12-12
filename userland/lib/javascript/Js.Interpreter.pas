@@ -4006,8 +4006,9 @@ DispatchLoop:
                   goto Unwind;
                 if Callee = JsUndefined then
                 begin
-                  IteratorClose(Self, Regs[Index], False);
-                  ThrowTypeError('The iterator does not provide a ''throw'' method');
+                  { Closing it first: its own error wins. }
+                  if IteratorClose(Self, Regs[Index], False) then
+                    ThrowTypeError('The iterator does not provide a ''throw'' method');
                   goto Unwind;
                 end;
                 Outcome := Call(Callee, Regs[Index], @Value, 1);

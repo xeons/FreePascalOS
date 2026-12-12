@@ -393,13 +393,61 @@ begin
     Result := -0.0;
 end;
 
+function IsOddInteger(Value: Double): Boolean;
+begin
+  Result := IsFiniteDouble(Value) and (Abs(Value) < 9007199254740992.0) and (Frac(Value) = 0) and
+    (FMod(Value, 2) <> 0);
+end;
+
+{ Number::exponentiate: the infinities and zeros by the table, the rest
+  by Power. }
 function NumberPower(Base, Exponent: Double): Double;
 begin
   if IsNaNDouble(Exponent) then
     Exit(BitsDouble(JsNaN));
   if Exponent = 0 then
     Exit(1);
-  if ((Base = 1) or (Base = -1)) and not IsFiniteDouble(Exponent) then
+  if IsNaNDouble(Base) then
+    Exit(BitsDouble(JsNaN));
+  if not IsFiniteDouble(Exponent) then
+  begin
+    if Abs(Base) = 1 then
+      Exit(BitsDouble(JsNaN));
+    if (Abs(Base) > 1) = (Exponent > 0) then
+      Exit(Infinity);
+    Exit(0);
+  end;
+  if not IsFiniteDouble(Base) then
+  begin
+    if Base > 0 then
+    begin
+      if Exponent > 0 then
+        Exit(Infinity);
+      Exit(0);
+    end;
+    if Exponent > 0 then
+    begin
+      if IsOddInteger(Exponent) then
+        Exit(-Infinity);
+      Exit(Infinity);
+    end;
+    if IsOddInteger(Exponent) then
+      Exit(-0.0);
+    Exit(0);
+  end;
+  if Base = 0 then
+  begin
+    if Exponent > 0 then
+    begin
+      if IsOddInteger(Exponent) then
+        Exit(Base);
+      Exit(0);
+    end;
+    if IsOddInteger(Exponent) and (DoubleBits(Base) = JsNegativeZeroBits) then
+      Exit(-Infinity);
+    Exit(Infinity);
+  end;
+  if (Base < 0) and (Frac(Exponent) <> 0) then
     Exit(BitsDouble(JsNaN));
   Result := Power(Base, Exponent);
 end;

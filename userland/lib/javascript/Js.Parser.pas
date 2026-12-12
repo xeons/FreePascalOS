@@ -3039,7 +3039,8 @@ begin
     Precedence := BinaryPrecedence(Op, NoIn);
     if (Precedence = 0) or (Precedence <= MinimumPrecedence) then
       Break;
-    if (Op = tkStarStar) and (Result.Kind = nkUnary) and ((Result.Flags and NodeFlagParenthesized) = 0) then
+    if (Op = tkStarStar) and (Result.Kind in [nkUnary, nkAwait]) and
+      ((Result.Flags and NodeFlagParenthesized) = 0) then
       Fail('Unary operator used immediately before exponentiation expression');
     Next;
     if Op = tkStarStar then
