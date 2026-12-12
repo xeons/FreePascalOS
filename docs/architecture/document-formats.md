@@ -469,14 +469,13 @@ gradients. The monospace family's medium size is 13px: sizes from
 font-size keywords, and em and percentages of them, follow the family.
 Many longhands are parsed and computed for scripts and @supports but
 not used by layout or painting yet: break-*, zoom, offset-*, shape-*,
-text-emphasis*, ruby-*, math-*, the SVG geometry and filter properties,
-the anchor positioning and timeline names.
+ruby-align, math-*, the SVG geometry and filter properties and the
+timeline names.
 
 **Not done yet.** :visited is matched from the adapter's flag, with no
-privacy split of styles; @position-try and anchor positioning's
-functions (anchor(), anchor-size(), position-area) are not supported;
-emphasis marks, ruby, zoom, motion paths and fragmentation breaks are
-not laid out or drawn; gamut mapping is clipping; computed colors are
+privacy split of styles; zoom, motion paths and fragmentation breaks
+are not laid out or drawn (anchor positioning, ruby and emphasis marks:
+docs/architecture/web-layout.md); gamut mapping is clipping; computed colors are
 16 bit sRGB; the cascade's sort is an insertion sort (fine for the
 dozens of rules that match one element). The Firefox comparison below
 lists the gaps by category.

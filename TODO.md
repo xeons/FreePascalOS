@@ -1823,7 +1823,10 @@ cortex-a72` (see "The AArch64 port" in docs/Architecture.md).
   - [x] 10. Keyframe timeline offsets, @page size and margin boxes, @property
         initial-value rule
   - [x] 11. The remaining longhands, parsed and computed
-  - [ ] 12. Use what is only parsed: emphasis marks, ruby, zoom, break-*
+  - [x] 12a. Ruby layout and emphasis marks (docs/architecture/web-layout.md;
+        left: ruby-align, line breaks inside ruby, annotation spans,
+        inlinized blocks, vertical writing modes)
+  - [ ] 12. Use what is only parsed: zoom, break-*
         in printing and columns, shape-outside around floats, offset-* motion
         paths, SVG geometry properties (cx, r, d...) and markers from CSS
   - [ ] 13. Remaining Firefox gaps (docs/architecture/document-formats.md):

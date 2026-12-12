@@ -1,0 +1,96 @@
+viewport (anonymous) at (0,0) size 800x600
+  block <html> at (0,0) size 800x281
+    block <body> at (8,8) size 784x265
+      block <div> at (8,8) size 784x33.5
+        line 0 at y 8 height 33.5 baseline 33.5
+          text "ab " at (8,14.5) size 31.31x24
+          atomic <ruby> at (39.31,8) size 89.15x33.5
+          text " cd" at (128.46,14.5) size 30.05x24
+        inline-block <ruby> at (39.31,14.5) size 89.15x24
+          block (anonymous) at (77.03,14.5) size 13.7x24
+            line 0 at y 11.5 height 30 baseline 33.5
+              text "X" at (77.03,14.5) size 13.7x24
+          block <rt> at (39.31,5) size 89.15x13
+            line 0 at y 6.5 height 10 baseline 15
+              text "longer annotation" at (39.31,5) size 89.15x13
+      block <div> at (8,41.5) size 784x33.5
+        line 0 at y 41.5 height 33.5 baseline 67
+          text "ab " at (8,48) size 31.31x24
+          atomic <ruby> at (39.31,41.5) size 27.4x33.5
+          text " cd" at (66.71,48) size 30.05x24
+        inline-block <ruby> at (39.31,48) size 27.4x24
+          block (anonymous) at (39.31,48) size 13.68x24
+            line 0 at y 45 height 30 baseline 67
+              text "A" at (39.31,48) size 13.68x24
+          block <rt> at (43.09,38.5) size 6.13x13
+            line 0 at y 40 height 10 baseline 48.5
+              text "a" at (43.09,38.5) size 6.13x13
+          block (anonymous) at (52.99,48) size 13.72x24
+            line 0 at y 45 height 30 baseline 67
+              text "B" at (52.99,48) size 13.72x24
+          block <rt> at (56.68,38.5) size 6.35x13
+            line 0 at y 40 height 10 baseline 48.5
+              text "b" at (56.68,38.5) size 6.35x13
+      block <div> at (8,75) size 784x33.5
+        line 0 at y 75 height 33.5 baseline 100.5
+          text "ab " at (8,81.5) size 31.31x24
+          atomic <ruby> at (39.31,75) size 27.4x33.5
+          text " cd" at (66.71,81.5) size 30.05x24
+        inline-block <ruby> at (39.31,81.5) size 27.4x24
+          block <rb> at (39.31,81.5) size 13.68x24
+            line 0 at y 78.5 height 30 baseline 100.5
+              text "A" at (39.31,81.5) size 13.68x24
+          block <rb> at (52.99,81.5) size 13.72x24
+            line 0 at y 78.5 height 30 baseline 100.5
+              text "B" at (52.99,81.5) size 13.72x24
+          block <rt> at (40.02,72) size 12.26x13
+            line 0 at y 73.5 height 10 baseline 82
+              text "aa" at (40.02,72) size 12.26x13
+          block <rt> at (53.5,72) size 12.7x13
+            line 0 at y 73.5 height 10 baseline 82
+              text "bb" at (53.5,72) size 12.7x13
+      block <div> at (8,108.5) size 784x33.5
+        line 0 at y 108.5 height 33.5 baseline 130.5
+          text "ab " at (8,111.5) size 31.31x24
+          atomic <ruby> at (39.31,108.5) size 13.68x33.5
+          text " cd" at (52.99,111.5) size 30.05x24
+        inline-block <ruby> at (39.31,111.5) size 13.68x24
+          block (anonymous) at (39.31,111.5) size 13.68x24
+            line 0 at y 108.5 height 30 baseline 130.5
+              text "A" at (39.31,111.5) size 13.68x24
+          block <rt> at (43.09,132) size 6.13x13
+            line 0 at y 133.5 height 10 baseline 142
+              text "a" at (43.09,132) size 6.13x13
+      block <div> at (8,142) size 784x33.5
+        line 0 at y 142 height 33.5 baseline 170.5
+          text "ab " at (8,151.5) size 31.31x24
+          atomic <ruby> at (39.31,142) size 13.68x33.5
+          text " cd" at (52.99,151.5) size 30.05x24
+        inline-block <ruby> at (39.31,151.5) size 13.68x24
+          block (anonymous) at (39.31,151.5) size 13.68x24
+            line 0 at y 153.5 height 20 baseline 170.5
+              text "A" at (39.31,151.5) size 13.68x24
+          block <rt> at (43.09,142) size 6.13x13
+            line 0 at y 143.5 height 10 baseline 152
+              text "a" at (43.09,142) size 6.13x13
+      block <div> at (8,175.5) size 784x33.5
+        line 0 at y 175.5 height 33.5 baseline 201
+          text "ab " at (8,182) size 31.31x24
+          atomic (anonymous) at (39.31,175.5) size 25.29x33.5
+          text " cd" at (64.6,182) size 30.05x24
+        inline-block (anonymous) at (39.31,182) size 25.29x24
+          block <rt> at (39.31,172.5) size 25.29x13
+            line 0 at y 174 height 10 baseline 182.5
+              text "stray" at (39.31,172.5) size 25.29x13
+      block <div> at (8,209) size 784x32
+        line 0 at y 209 height 32 baseline 233
+          text "ab " at (8,214) size 31.31x24
+          inline-box <span> at (39.31,214) size 34.17x24
+          text "xyz" at (39.31,214) size 34.17x24
+          text " cd" at (73.48,214) size 30.05x24
+      block <div> at (8,241) size 784x32
+        line 0 at y 241 height 32 baseline 263
+          text "ab " at (8,244) size 31.31x24
+          inline-box <span> at (39.31,244) size 34.17x24
+          text "xyz" at (39.31,244) size 34.17x24
+          text " cd" at (73.48,244) size 30.05x24

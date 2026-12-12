@@ -1,0 +1,18 @@
+<!-- width=800 -->
+<!doctype html>
+<!-- Ruby (CSS Ruby 1) and emphasis marks (CSS Text Decoration 3): one
+     base with a wider annotation (r1), bases paired in order with their
+     annotations (r2), rb elements and their rt run (r3), ruby-position:
+     under (r4), a tight line height (r5), an annotation outside a ruby
+     (r6), and emphasis marks over and under (e1, e2) with the leading
+     they add to their lines. Line heights as Firefox gives them. -->
+<html><body style="font-family:'Liberation Sans';font-size:20px;line-height:30px;margin:8px">
+<div id=d1>ab <ruby id=r1>X<rt>longer annotation</rt></ruby> cd</div>
+<div id=d2>ab <ruby id=r2>A<rt>a</rt>B<rt>b</rt></ruby> cd</div>
+<div id=d3>ab <ruby id=r3><rb>A</rb><rb>B</rb><rt>aa</rt><rt>bb</rt></ruby> cd</div>
+<div id=d4>ab <ruby id=r4 style="ruby-position: under">A<rt>a</rt></ruby> cd</div>
+<div id=d5 style="line-height: 20px">ab <ruby id=r5>A<rt>a</rt></ruby> cd</div>
+<div id=d6>ab <rt>stray</rt> cd</div>
+<div id=d7>ab <span id=e1 style="text-emphasis: dot">xyz</span> cd</div>
+<div id=d8>ab <span id=e2 style="text-emphasis: open circle; text-emphasis-position: under">xyz</span> cd</div>
+</body></html>

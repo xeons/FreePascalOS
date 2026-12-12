@@ -120,6 +120,9 @@ type
 
 { The font of a computed style. }
 function TextFontOf(Style: TCssComputedStyle): TTextFont;
+{ The style's font at Scale times its size (emphasis marks are half
+  size). }
+function ScaledTextFontOf(Style: TCssComputedStyle; Scale: Single): TTextFont;
 { The font for a family list's text (tests and tools). }
 function MakeTextFont(const Families: array of string; Size: Double; Weight: Integer; Italic: Boolean): TTextFont;
 { The sans-serif font of the controls the engine draws itself (media
@@ -153,6 +156,8 @@ type
     Families: TCssValue;
     Weight: Integer;
     Italic: Boolean;
+    { The style's font size times this (1 for the style's own font). }
+    Scale: Single;
   end;
 
   TMeasureEntry = record
@@ -608,6 +613,11 @@ begin
 end;
 
 function TextFontOf(Style: TCssComputedStyle): TTextFont;
+begin
+  Result := ScaledTextFontOf(Style, 1);
+end;
+
+function ScaledTextFontOf(Style: TCssComputedStyle; Scale: Single): TTextFont;
 var
   Struct: PCssStyleStruct;
   Index: Integer;
@@ -618,7 +628,7 @@ var
 begin
   Struct := Style.Structs[pgFont];
   for Index := 0 to High(FontCache) do
-    if FontCache[Index].Struct = Struct then
+    if (FontCache[Index].Struct = Struct) and (FontCache[Index].Scale = Scale) then
       Exit(FontCache[Index].Font);
   FamilyValue := Style.Value(cpFontFamily);
   Families := nil;
@@ -628,7 +638,7 @@ begin
   if Weight <= 0 then
     Weight := 400;
   Italic := KeywordIn(Style.Keyword(cpFontStyle), [kwItalic, kwOblique]);
-  Result := TTextFont.Create(ChooseFace(Families, Weight, Italic), Style.FontSize, Weight, Italic);
+  Result := TTextFont.Create(ChooseFace(Families, Weight, Italic), Style.FontSize * Scale, Weight, Italic);
   AddRefStruct(Struct);
   SetLength(FontCache, Length(FontCache) + 1);
   FontCache[High(FontCache)].Struct := Struct;
@@ -638,6 +648,7 @@ begin
   FontCache[High(FontCache)].Families := Families;
   FontCache[High(FontCache)].Weight := Weight;
   FontCache[High(FontCache)].Italic := Italic;
+  FontCache[High(FontCache)].Scale := Scale;
 end;
 
 function RefreshTextFonts: Boolean;

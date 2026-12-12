@@ -481,6 +481,28 @@ read, so each must cost what the change touched, not the page:
     (popovers, pseudo-elements), anchor-scope, vertical writing modes
     for position-area and the logical sides, and the CSSOM
     CSSPositionTryRule.
+- Ruby (`Web.Layout.Ruby`, CSS Ruby 1): a ruby container is an atomic
+  inline (`bfRuby`) whose children the tree builder makes blocks: its
+  rb and rt (rtc) children, and each run of other content in an
+  anonymous base (white space between them goes; an annotation outside
+  a ruby gets an anonymous one; an empty ruby stays an empty inline).
+  Bases pair with annotations by segment and make columns as wide as
+  the wider, both centred. A base or annotation of one line is trimmed
+  to its content area, as the ruby container itself is: the annotation's
+  line box sits on the bases' em box (over, or under by the container's
+  ruby-position), and what reaches beyond the bases' half-leading is
+  added to the container as margins, so the line grows only by that
+  (Firefox's line heights). Transforms do not apply to ruby parts. Not
+  done: ruby-align (always centred), line breaks inside a ruby, spans
+  of one annotation over several bases, inlinizing blocks in ruby.
+- Emphasis marks (`Web.Text.Emphasis`, CSS Text Decoration 3): the
+  mark of text-emphasis-style (shapes filled or open, or a string's
+  first character) in half the font size, its em box on the text's em
+  box, over or under (auto is under for Chinese); none on spaces,
+  controls, unassigned code points and punctuation. An inline box with
+  marks gets the leading they need on their side (`AddEmphasisLeading`
+  in `Web.Layout.Inline`); `Web.Paint.Builder` draws them centred over
+  each character. Vertical writing modes are not done.
 - Replaced elements (`Web.Layout.Replaced`): intrinsic sizes from the
   image (or 300x150, or the controls' font-based sizes), the ratio kept
   when one side or a min/max applies; object-fit and object-position

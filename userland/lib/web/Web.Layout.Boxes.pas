@@ -151,7 +151,12 @@ type
     bfCounterFree,
     { position-visibility hides it (CSS Anchor Positioning 1, 4.5): it
       and its subtree are neither painted nor hit. }
-    bfAnchorHidden);
+    bfAnchorHidden,
+    { A ruby container (CSS Ruby 1): an atomic inline whose children are
+      its bases and annotations (Web.Layout.Ruby). }
+    bfRuby,
+    { A ruby annotation (rt, rtc) inside a ruby container. }
+    bfRubyText);
   TBoxFlags = set of TBoxFlag;
 
   TLayoutBox = class;
@@ -327,6 +332,9 @@ type
     function IsPositioned: Boolean; inline;
     function IsBlockContainer: Boolean; inline;
     function IsAtomicInline: Boolean; inline;
+    { A ruby container or one of its bases and annotations: inline boxes
+      to CSS, so transforms do not apply. }
+    function IsRubyPart: Boolean;
     { Content box geometry. }
     function ContentLeft: Single; inline;
     function ContentTop: Single; inline;
@@ -693,6 +701,11 @@ end;
 function TLayoutBox.IsAtomicInline: Boolean;
 begin
   Result := (bfInlineLevel in Flags) and not (Kind in [bkInline, bkText, bkLineBreak]);
+end;
+
+function TLayoutBox.IsRubyPart: Boolean;
+begin
+  Result := ([bfRuby, bfRubyText] * Flags <> []) or ((Parent <> nil) and (bfRuby in Parent.Flags));
 end;
 
 function TLayoutBox.ContentLeft: Single;

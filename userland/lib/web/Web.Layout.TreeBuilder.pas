@@ -83,6 +83,8 @@ type
     procedure AddFileSelectorButton(Box: TLayoutBox; Element: TElement);
     procedure AddDefaultSummary(Parent: TLayoutBox; Details: TElement);
     procedure FixUpBlockContainer(Box: TLayoutBox);
+    procedure FixUpRubyContainer(Box: TLayoutBox);
+    procedure WrapStrayAnnotations(Box: TLayoutBox);
     procedure FixUpFlexContainer(Box: TLayoutBox);
     procedure FixUpTable(Box: TLayoutBox);
     procedure FixUpTableRowGroup(Box: TLayoutBox);
@@ -365,7 +367,12 @@ begin
   end
   else
     case Display of
-      kwInline, kwRuby, kwRubyBase, kwRubyText, kwRubyBaseContainer, kwRubyTextContainer, kwMath:
+      kwRuby:
+        begin
+          Result := TLayoutBox.Create(bkBlock, Element, Style);
+          Result.Flags := Result.Flags + [bfInlineLevel, bfNewFormattingContext, bfRuby];
+        end;
+      kwInline, kwRubyBase, kwRubyText, kwRubyBaseContainer, kwRubyTextContainer, kwMath:
         if Element.IsHtmlElement(AtomBr) then
         begin
           Result := TLayoutBox.Create(bkLineBreak, Element, Style);
@@ -653,6 +660,11 @@ begin
      not ((Parent.Kind in [bkFlex, bkGrid]) and (OldIndex >= 0) and (FOldParents[OldIndex] = Parent)) then
     Exit(nil);
   if (OldParent <> nil) and (OldParent.Kind in FixedUpParentKinds) then
+    Exit(nil);
+  { A ruby container's parts were made bases and annotations for it. }
+  if (bfRuby in Parent.Flags) or ((OldParent <> nil) and (bfRuby in OldParent.Flags)) or
+    (bfRubyText in Result.Flags) or ((Result.Kind = bkBlock) and (Result.Node <> nil) and
+    KeywordIn(DisplayKeyword(Result.Style), [kwRubyBase, kwRubyBaseContainer])) then
     Exit(nil);
   { Not one of the boxes being rebuilt's ancestors. }
   if (Result = Parent) then
@@ -1203,8 +1215,128 @@ begin
   end;
 end;
 
+{ Whether Box is a ruby annotation: an rt or rtc (or anything given
+  their displays). }
+function IsRubyAnnotation(Box: TLayoutBox): Boolean;
+begin
+  Result := (Box.Node <> nil) and (Box.Kind = bkInline) and
+    KeywordIn(DisplayKeyword(Box.Style), [kwRubyText, kwRubyTextContainer]);
+end;
+
+function IsRubyBase(Box: TLayoutBox): Boolean;
+begin
+  Result := (Box.Node <> nil) and (Box.Kind = bkInline) and
+    KeywordIn(DisplayKeyword(Box.Style), [kwRubyBase, kwRubyBaseContainer]);
+end;
+
+{ A ruby container's children become blocks laid out side by side
+  (Web.Layout.Ruby): its rb and rt (rtc) children, and each run of other
+  content in an anonymous base. White space between them goes. }
+procedure TBoxTreeBuilder.FixUpRubyContainer(Box: TLayoutBox);
+var
+  Child, Next, Run, Wrapper: TLayoutBox;
+  HasContent: Boolean;
+begin
+  { Its content is inline: table parts in it make an inline table. }
+  Box.Kind := bkInline;
+  WrapMisparentedTableParts(Box);
+  Box.Kind := bkBlock;
+  Box.Flags := Box.Flags + [bfRuby, bfNewFormattingContext];
+  Child := Box.FirstChild;
+  while Child <> nil do
+  begin
+    if IsRubyAnnotation(Child) or IsRubyBase(Child) then
+    begin
+      if IsRubyAnnotation(Child) then
+        Include(Child.Flags, bfRubyText);
+      Child.Kind := bkBlock;
+      Child.Flags := Child.Flags - [bfInlineLevel] + [bfNewFormattingContext];
+      FixUpBlockContainer(Child);
+      Child := Child.NextSibling;
+      Continue;
+    end;
+    Run := Child;
+    Next := Run;
+    HasContent := False;
+    while (Next <> nil) and not IsRubyAnnotation(Next) and not IsRubyBase(Next) do
+    begin
+      if not IsCollapsibleWhiteSpaceBox(Next) then
+        HasContent := True;
+      Next := Next.NextSibling;
+    end;
+    if not HasContent then
+    begin
+      while Run <> Next do
+      begin
+        Child := Run.NextSibling;
+        Box.RemoveChild(Run);
+        FreeBoxTree(Run);
+        Run := Child;
+      end;
+      Child := Next;
+      Continue;
+    end;
+    Wrapper := NewAnonymousBlock(Box);
+    Include(Wrapper.Flags, bfNewFormattingContext);
+    Box.InsertBefore(Wrapper, Run);
+    while Run <> Next do
+    begin
+      Child := Run.NextSibling;
+      Box.RemoveChild(Run);
+      Wrapper.AppendChild(Run);
+      Run := Child;
+    end;
+    FixUpBlockContainer(Wrapper);
+    Child := Next;
+  end;
+  Exclude(Box.Flags, bfChildrenInline);
+  { An empty ruby is an empty inline box (it makes no line). }
+  if Box.FirstChild = nil then
+  begin
+    Box.Kind := bkInline;
+    Box.Flags := Box.Flags - [bfRuby, bfNewFormattingContext];
+  end;
+end;
+
+{ Annotations outside a ruby container (CSS Ruby 1, 2.2): each run of
+  them is wrapped in an anonymous ruby, with no base. }
+procedure TBoxTreeBuilder.WrapStrayAnnotations(Box: TLayoutBox);
+var
+  Child, Next, Wrapper: TLayoutBox;
+begin
+  Child := Box.FirstChild;
+  while Child <> nil do
+  begin
+    if not IsRubyAnnotation(Child) then
+    begin
+      Child := Child.NextSibling;
+      Continue;
+    end;
+    Wrapper := TLayoutBox.Create(bkBlock, nil, AnonymousStyleFor(Box.Style));
+    Wrapper.Flags := Wrapper.Flags + [bfAnonymous, bfInlineLevel, bfNewFormattingContext, bfRuby];
+    Box.InsertBefore(Wrapper, Child);
+    while (Child <> nil) and IsRubyAnnotation(Child) do
+    begin
+      Next := Child.NextSibling;
+      Box.RemoveChild(Child);
+      Wrapper.AppendChild(Child);
+      Child := Next;
+    end;
+    FixUpRubyContainer(Wrapper);
+  end;
+end;
+
 procedure TBoxTreeBuilder.FixUp(Box: TLayoutBox);
 begin
+  if (bfRuby in Box.Flags) or ((Box.Kind = bkInline) and (Box.Node <> nil) and
+    (DisplayKeyword(Box.Style) = kwRuby)) then
+  begin
+    FixUpRubyContainer(Box);
+    Exit;
+  end;
+  if (Box.Kind in [bkBlock, bkInline, bkTableCell, bkTableCaption]) and not IsRubyAnnotation(Box) and
+    not (bfRubyText in Box.Flags) then
+    WrapStrayAnnotations(Box);
   if Box.Kind in [bkBlock, bkInline, bkTableCell, bkTableCaption, bkFlex, bkGrid] then
     WrapMisparentedTableParts(Box);
   case Box.Kind of

@@ -63,7 +63,7 @@ implementation
 
 uses
   Math, Css.ComputedValues, Css.PropertyIds, Css.Keywords, Web.Layout.Values, Web.Layout.InlineItems,
-  Web.Layout.Inline, Web.Layout.Replaced, Web.Layout.Table, Web.Layout.Grid, Web.Layout.FormControls;
+  Web.Layout.Inline, Web.Layout.Replaced, Web.Layout.Table, Web.Layout.Grid, Web.Layout.FormControls, Web.Layout.Ruby;
 
 function FixedLength(Box: TLayoutBox; Id: TCssPropertyId): Single;
 var
@@ -294,7 +294,9 @@ begin
         MaxWidth := 0;
       end;
   else
-    if bfChildrenInline in Box.Flags then
+    if bfRuby in Box.Flags then
+      RubyContentWidths(Box, MinWidth, MaxWidth)
+    else if bfChildrenInline in Box.Flags then
       InlineContentWidths(Box, MinWidth, MaxWidth)
     else
       BlockChildrenWidths(Box, MinWidth, MaxWidth);

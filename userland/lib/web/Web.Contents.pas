@@ -113,6 +113,8 @@ uses
   Web.Layout.TableBorders,
   Web.Layout.Positioned,
   Web.Layout.PositionedPlacement,
+  Web.Layout.Ruby,
+  Web.Text.Emphasis,
   Web.Layout.Anchors,
   Web.Layout.AnchorStyles,
   Web.Layout.AnchoredBoxes,
