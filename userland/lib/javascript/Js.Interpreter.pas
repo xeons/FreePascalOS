@@ -4084,7 +4084,26 @@ DispatchLoop:
               goto Unwind;
             if Comparison > 0 then
             begin
-              Value := JsAsObject(A).Get(Self, Constants[Code[PC + 4]], A);
+              { A with object's GetBindingValue: the property may have
+                gone while its unscopables were looked at. }
+              if Code[PC + 5] = 0 then
+              begin
+                Comparison := JsAsObject(A).HasProperty(Self, Constants[Code[PC + 4]]);
+                Frame := @FFrames^[FrameIndex];
+                if Comparison < 0 then
+                  goto Unwind;
+              end;
+              if Comparison = 0 then
+              begin
+                if (CodeObject.Flags and CodeStrict) <> 0 then
+                begin
+                  ThrowNamingKey(Self, ekReference, '', Constants[Code[PC + 4]], ' is not defined');
+                  goto Unwind;
+                end;
+                Value := JsUndefined;
+              end
+              else
+                Value := JsAsObject(A).Get(Self, Constants[Code[PC + 4]], A);
               Frame := @FFrames^[FrameIndex];
               if Value = JsException then
                 goto Unwind;
@@ -4384,7 +4403,10 @@ DoReturn:
     begin
       if ReturnValue <> JsUndefined then
       begin
+        { [[Construct]]'s error, after the body: none of the body's
+          handlers take it. }
         ThrowTypeError('Derived constructors may only return object or undefined');
+        Frame^.PC := -1;
         goto Unwind;
       end;
     end
