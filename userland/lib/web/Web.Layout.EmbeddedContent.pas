@@ -75,10 +75,11 @@ type
     { CSS animations and transitions of the content's documents (its
       own frames' too) run on the top-level document's frames: whether
       any is running, moving them on to the frame's time, and the
-      events they fired queued on Loop at their own documents. }
+      events they fired queued on Loop at their own documents, with
+      their scroll events (TDocumentLayout.QueueRenderingEvents). }
     function AnimationsRunning: Boolean; virtual;
     procedure AdvanceAnimations; virtual;
-    procedure QueueAnimationEvents(Loop: TEventLoop); virtual;
+    procedure QueueRenderingEvents(Loop: TEventLoop); virtual;
     { Animated images of the content's documents show the frame due at
       Now; NextDue lowered to when the next is (Web.Paint.AnimatedImages). }
     procedure AdvanceImageAnimations(Now: QWord; ReducedMotion: Boolean; var NextDue: Int64); virtual;
@@ -110,7 +111,7 @@ procedure TEmbeddedContent.AdvanceImageAnimations(Now: QWord; ReducedMotion: Boo
 begin
 end;
 
-procedure TEmbeddedContent.QueueAnimationEvents(Loop: TEventLoop);
+procedure TEmbeddedContent.QueueRenderingEvents(Loop: TEventLoop);
 begin
 end;
 

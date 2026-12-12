@@ -126,7 +126,6 @@ uses
   Js.Functions,
   WebBrowse.HeapProfiler,
   Web.Script.Layout,
-  Web.Layout.AnimationEvents,
   Web.Dom,
   Web.Html.Serializer,
   Web.Fetch.NetworkContexts,
@@ -539,8 +538,7 @@ begin
   end;
   if FLayout <> nil then
   begin
-    QueueAnimationEvents(FPage.Loop, FLayout.Document, FLayout.TakeAnimationEvents);
-    FLayout.FramesQueueAnimationEvents(FPage.Loop);
+    FLayout.QueueRenderingEvents(FPage.Loop);
   end;
   if (FLayout <> nil) and (FSchedule.HasLaidOut or FOptions.EveryFrame or
     not FSchedule.RenderBlocked(FLayout.Document, Clock)) then

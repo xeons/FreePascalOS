@@ -69,6 +69,7 @@ type
     function FrameAtPosted: Boolean;
     function FrameBack: Boolean;
     function FrameDone: Boolean;
+    function SecondShown: Boolean;
   end;
 
 procedure TFrameConditions.ConsoleMessage(const Level, Text: string);
@@ -127,6 +128,11 @@ end;
 function TFrameConditions.FrameDone: Boolean;
 begin
   Result := Pos('done', ChildText(Navigable, 0)) > 0;
+end;
+
+function TFrameConditions.SecondShown: Boolean;
+begin
+  Result := (Pos('second.html', Navigable.CurrentUrlText) > 0) and (Navigable.State = LoadingComplete);
 end;
 
 procedure AddRoutes(Site: TTestSite);
@@ -315,6 +321,53 @@ begin
   Check(True, 'memory pressure: a page whose frame''s frames outlived their document is freed');
 end;
 
+{ A document the page navigated away from is freed. Here script keeps a
+  removed subtree whose loaded image let go of its element while the
+  subtree was being removed: that reference must leave the old ancestors
+  with the rest (it once stayed on them for good and kept the whole
+  document alive, as cnn.com's home page after a click). }
+procedure CheckNavigatedAwayDocumentFreed;
+var
+  Environment: TTestEnvironment;
+  Conditions: TFrameConditions;
+  Sink: TNullResourceSink;
+  Navigable: TNavigable;
+  Executor: TPageScriptExecutor;
+begin
+  Environment := TTestEnvironment.Create;
+  Conditions := TFrameConditions.Create;
+  Sink := TNullResourceSink.Create;
+  Navigable := TNavigable.Create(Environment.Fetcher, Sink, DefaultLoadingSettings);
+  Executor := TPageScriptExecutor.Create(Navigable);
+  Executor.OnConsoleMessage := @Conditions.ConsoleMessage;
+  Navigable.Executor := Executor;
+  Conditions.Navigable := Navigable;
+  try
+    Environment.Site.AddRoute('n.test/first.html', 200, 'Content-Type: text/html',
+      '<!DOCTYPE html><p id="out">x</p><section><div id="w"><div><img src="data:image/png;base64,' +
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="></div></div>' +
+      '</section><script>onload = function () { window.kept = document.getElementById("w"); kept.remove();' +
+      ' document.getElementById("out").textContent = "done"; };</script>');
+    Environment.Site.AddRoute('n.test/second.html', 200, 'Content-Type: text/html',
+      '<!DOCTYPE html><p id="out">done</p>');
+    Navigable.NavigateTo('https://n.test/first.html');
+    Check(Environment.RunUntil(@Conditions.OutputDone), 'navigated away: the first page finished (' +
+      Trim(Conditions.Console) + ')');
+    Check(LiveDocumentCount('https://n.test/first.html') = 1, 'navigated away: the first document is alive');
+    Navigable.NavigateTo('https://n.test/second.html');
+    Check(Environment.RunUntil(@Conditions.SecondShown), 'navigated away: the second page loaded');
+    Environment.RunFor(200);
+    Check(LiveDocumentCount('https://n.test/first.html') = 0, 'navigated away: the first document is freed (' +
+      IntToStr(LiveDocumentCount('https://n.test/first.html')) + ' left)');
+  finally
+    Navigable.Free;
+    Executor.Free;
+    Sink.Free;
+    Conditions.Free;
+    Environment.Free;
+  end;
+end;
+
 function UrlOf(const Text: string): TUrlRecord;
 begin
   if not ParseUrl(Text, Result) then
@@ -424,6 +477,7 @@ begin
   CheckFramePolicy;
   CheckFramedPage;
   CheckFramesUnderMemoryPressure;
+  CheckNavigatedAwayDocumentFreed;
   CheckPartitionedFrameCookies;
 end;
 

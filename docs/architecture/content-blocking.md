@@ -201,7 +201,7 @@ globals, built-ins and DOM wrappers, so a page that patches
 scriptlet, and the scriptlet's helpers are not visible to the page.
 Both worlds see the same DOM, and listeners of both are called for the
 same events, each with its own event object. See "Isolated worlds" in
-web-engine.md.
+web-script-bindings.md.
 
 **Blocked elements.** A refused image, frame, embed or object
 (`Web.Loading.BlockedElements`: the loader passes the element and the

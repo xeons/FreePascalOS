@@ -441,7 +441,7 @@ begin
     Check(Pixel and $FFFFFF = $FFFFFF, 'frame transition: at the new value after it (' + IntToHex(Pixel, 8) + ')');
     Check(not Layout.AnimationsRunning, 'frame transition: nothing runs after it');
     Check(not Environment.Loop.HasReadyTask, 'frame transition: no task before the events are queued');
-    Layout.FramesQueueAnimationEvents(Environment.Loop);
+    Layout.FramesQueueRenderingEvents(Environment.Loop);
     Check(Environment.Loop.HasReadyTask, 'frame transition: transitionend queued for the frame''s document');
     Environment.Loop.RunPendingTasks;
   finally
