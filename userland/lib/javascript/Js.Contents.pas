@@ -98,6 +98,7 @@ uses
   Js.Builtins.Intl,
   Js.Builtins.SelfHosted,
   Js.Builtins.IteratorHelpers,
+  Js.Builtins.SumPrecise,
   Js.Intrinsics,
   Js.PreparedScripts,
   Js.CodeSerialization,

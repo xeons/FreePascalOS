@@ -275,10 +275,12 @@ begin
     Result := '-' + Result;
 end;
 
+{ The year of toString, toDateString and toUTCString: at least four
+  digits, a minus sign before a negative one. }
 function YearText(Year: Double): string;
 begin
   if Year < 0 then
-    Result := '-' + Pad(Trunc(-Year), 6)
+    Result := '-' + Pad(Trunc(-Year), 4)
   else
     Result := Pad(Trunc(Year), 4);
 end;
@@ -841,6 +843,20 @@ begin
   end;
 end;
 
+{ How many arguments a setter of each field takes (and converts). }
+function SetterArity(Field: Integer): Integer;
+begin
+  case Field of
+    FieldFullYear, FieldMinutes: Result := 3;
+    FieldMonth, FieldSeconds: Result := 2;
+    FieldHours: Result := 4;
+  else
+    Result := 1;
+  end;
+end;
+
+{ The time value is read before the arguments are converted (which may
+  change it). }
 function DateSetter(R: TJsRealm; const This: TJsValue; Args: PJsValueArray; ArgCount: Integer;
   Callee: TJsNativeFunction; const NewTarget: TJsValue): TJsValue;
 var
@@ -862,12 +878,12 @@ begin
     Date.Time := TimeClip(NewTime);
     Exit(JsNumber(Date.Time));
   end;
+  T := Date.Time;
   for Index := 0 to 3 do
     Values[Index] := NaN_;
-  for Index := 0 to Min(ArgCount, 4) - 1 do
+  for Index := 0 to Min(ArgCount, SetterArity(Field)) - 1 do
     if not ToDouble(R, Args^[Index], Values[Index]) then
       Exit(JsException);
-  T := Date.Time;
   if IsNaNDouble(T) then
   begin
     if not (Field in [FieldFullYear, FieldYear]) then
@@ -990,7 +1006,12 @@ begin
     Exit(JsException);
   if JsIsNumber(Primitive) and not IsFiniteDouble(JsNumberValue(Primitive)) then
     Exit(JsNull);
-  Result := R.Call(GetPropertyByKey(R, Target, R.Intern('toISOString')), Target, nil, 0);
+  Primitive := GetPropertyByKey(R, Target, R.Intern('toISOString'));
+  if Primitive = JsException then
+    Exit(JsException);
+  if not JsIsCallable(Primitive) then
+    Exit(R.ThrowTypeError('toISOString is not a function'));
+  Result := R.Call(Primitive, Target, nil, 0);
 end;
 
 function DateToPrimitive(R: TJsRealm; const This: TJsValue; Args: PJsValueArray; ArgCount: Integer;

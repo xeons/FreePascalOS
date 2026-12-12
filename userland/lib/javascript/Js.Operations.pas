@@ -395,13 +395,66 @@ begin
     Result := -0.0;
 end;
 
+{ Number::exponentiate, its special cases first. }
 function NumberPower(Base, Exponent: Double): Double;
+var
+  OddIntegral: Boolean;
+  Magnitude: Double;
 begin
   if IsNaNDouble(Exponent) then
     Exit(BitsDouble(JsNaN));
   if Exponent = 0 then
     Exit(1);
-  if ((Base = 1) or (Base = -1)) and not IsFiniteDouble(Exponent) then
+  if IsNaNDouble(Base) then
+    Exit(BitsDouble(JsNaN));
+  OddIntegral := IsFiniteDouble(Exponent) and (Int(Exponent) = Exponent) and (Abs(Exponent) < 9007199254740992.0) and
+    Odd(Trunc(Abs(Exponent)));
+  if not IsFiniteDouble(Base) then
+  begin
+    if Base > 0 then
+    begin
+      if Exponent > 0 then
+        Exit(BitsDouble(JsPositiveInfinityBits));
+      Exit(0);
+    end;
+    if Exponent > 0 then
+    begin
+      if OddIntegral then
+        Exit(BitsDouble(JsNegativeInfinityBits));
+      Exit(BitsDouble(JsPositiveInfinityBits));
+    end;
+    if OddIntegral then
+      Exit(-0.0);
+    Exit(0);
+  end;
+  if Base = 0 then
+  begin
+    if DoubleBits(Base) = 0 then
+    begin
+      if Exponent > 0 then
+        Exit(0);
+      Exit(BitsDouble(JsPositiveInfinityBits));
+    end;
+    if Exponent > 0 then
+    begin
+      if OddIntegral then
+        Exit(-0.0);
+      Exit(0);
+    end;
+    if OddIntegral then
+      Exit(BitsDouble(JsNegativeInfinityBits));
+    Exit(BitsDouble(JsPositiveInfinityBits));
+  end;
+  if not IsFiniteDouble(Exponent) then
+  begin
+    Magnitude := Abs(Base);
+    if Magnitude = 1 then
+      Exit(BitsDouble(JsNaN));
+    if (Magnitude > 1) = (Exponent > 0) then
+      Exit(BitsDouble(JsPositiveInfinityBits));
+    Exit(0);
+  end;
+  if (Base < 0) and (Int(Exponent) <> Exponent) then
     Exit(BitsDouble(JsNaN));
   Result := Power(Base, Exponent);
 end;
