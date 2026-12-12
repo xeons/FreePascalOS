@@ -117,6 +117,21 @@ begin
   Result := True;
 end;
 
+{ navigator.mediaSession, for the host's media controls. }
+procedure TWebEngineView.ScriptMediaSessionChanged(const State: string);
+begin
+  if Assigned(FOnMediaSession) then
+    FOnMediaSession(Self, State);
+end;
+
+procedure TWebEngineView.MediaSessionAction(const Action: string);
+begin
+  if (FExecutor = nil) or (FDocument = nil) then
+    Exit;
+  TPageScriptExecutor(FExecutor).MediaSessionAction(FDocument, Action);
+  PostWake;
+end;
+
 procedure TWebEngineView.WriteClipboard(const Value: string);
 begin
   if Assigned(FOnWriteClipboard) then

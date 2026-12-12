@@ -276,6 +276,12 @@ type
       no clipboard (the default). }
     function ReadClipboard(Context: TObject; out Text: string): Boolean; virtual;
     function WriteClipboard(Context: TObject; const Text: string): Boolean; virtual;
+    { The page's media session changed (Media Session API: metadata,
+      playback state, the actions it handles, its position): State is
+      lines - playback state, title, artist, album, the actions (comma
+      separated), duration, position, playback rate. The host's media
+      controls show it and send actions back. Nothing by default. }
+    procedure MediaSessionChanged(Context: TObject; const State: string); virtual;
 
     { The viewport, in CSS pixels, and the device pixel ratio. }
     function ViewportWidth: Integer; virtual;
@@ -499,6 +505,10 @@ end;
 function TScriptEnvironment.WriteClipboard(Context: TObject; const Text: string): Boolean;
 begin
   Result := False;
+end;
+
+procedure TScriptEnvironment.MediaSessionChanged(Context: TObject; const State: string);
+begin
 end;
 
 function TScriptEnvironment.Confirm(Context: TObject; const Message: string): Boolean;

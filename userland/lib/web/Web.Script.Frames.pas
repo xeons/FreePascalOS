@@ -80,6 +80,7 @@ type
     function AudibleAutoplayAllowed(Context: TObject): Boolean; override;
     function ReadClipboard(Context: TObject; out Text: string): Boolean; override;
     function WriteClipboard(Context: TObject; const Text: string): Boolean; override;
+    procedure MediaSessionChanged(Context: TObject; const State: string); override;
     function Confirm(Context: TObject; const Message: string): Boolean; override;
     function Prompt(Context: TObject; const Message, Default: string; out Answer: string): Boolean; override;
     function ViewportWidth: Integer; override;
@@ -234,6 +235,11 @@ end;
 function TFrameEnvironment.WriteClipboard(Context: TObject; const Text: string): Boolean;
 begin
   Result := FParent.WriteClipboard(Context, Text);
+end;
+
+procedure TFrameEnvironment.MediaSessionChanged(Context: TObject; const State: string);
+begin
+  FParent.MediaSessionChanged(Context, State);
 end;
 
 function TFrameEnvironment.OpenWindow(Context: TObject; const Url, Target, Features: string;

@@ -35,6 +35,9 @@
                              denied or unsupported
     endScreenMode(kind)      the host leaves fullscreen or the pointer
                              lock by itself (kind: fullscreen, pointerlock)
+    mediaSessionState()      the media session's state as the host was
+                             last told it (its lines), or ''
+    mediaSessionAction(name) the host's media controls ask for an action
     userEvent(target, event) dispatches event as trusted (user input)
     transientActivationDuration(ms)
                              how long user activation stays transient
@@ -121,6 +124,8 @@ type
     AudibleAutoplay: Boolean;
     { The clipboard navigator.clipboard reads and writes. }
     ClipboardText: string;
+    { The media session as last told (MediaSessionChanged). }
+    MediaSession: string;
     { The cookie jar: name=value per cookie, in the order set (paths and
       domains are not kept; an Expires in the past deletes). }
     Cookies: TStringList;
@@ -142,6 +147,7 @@ type
     function GetCookies(Context: TObject; const Url: string): string; override;
     procedure SetCookie(Context: TObject; const Url, Cookie: string); override;
     function WriteClipboard(Context: TObject; const Text: string): Boolean; override;
+    procedure MediaSessionChanged(Context: TObject; const State: string); override;
     function ViewportWidth: Integer; override;
     function ViewportHeight: Integer; override;
     function StorageArea(Context: TObject; Session: Boolean): TWebStorageArea; override;
@@ -603,6 +609,11 @@ begin
   Result := True;
 end;
 
+procedure TTestEnvironment.MediaSessionChanged(Context: TObject; const State: string);
+begin
+  MediaSession := State;
+end;
+
 { userEvent(target, event): Event dispatched at Target as the user's
   input would be (trusted: a keydown or mousedown activates the window).
   Either may be another realm's (a frame's); returns dispatchEvent's
@@ -691,6 +702,20 @@ begin
   Result := JsUndefined;
 end;
 
+function NativeMediaSessionState(R: TJsRealm; const This: TJsValue; Args: PJsValueArray; ArgCount: Integer;
+  Callee: TJsNativeFunction; const NewTarget: TJsValue): TJsValue;
+begin
+  Result := CurrentBed.Context.TextValue(CurrentBed.Environment.MediaSession);
+end;
+
+function NativeMediaSessionAction(R: TJsRealm; const This: TJsValue; Args: PJsValueArray; ArgCount: Integer;
+  Callee: TJsNativeFunction; const NewTarget: TJsValue): TJsValue;
+begin
+  CallPlatformCallback(CurrentBed.Context, 'onMediaSessionAction',
+    [CurrentBed.Context.TextValue(TextArgument(R, Args, ArgCount, 0))]);
+  Result := JsUndefined;
+end;
+
 function NativeRunTimers(R: TJsRealm; const This: TJsValue; Args: PJsValueArray; ArgCount: Integer;
   Callee: TJsNativeFunction; const NewTarget: TJsValue): TJsValue;
 var
@@ -744,6 +769,8 @@ begin
   Engine.DefineFunction(Global, 'runTimers', @NativeRunTimers, 0);
   Engine.DefineFunction(Global, 'screenModeAnswer', @NativeScreenModeAnswer, 1);
   Engine.DefineFunction(Global, 'endScreenMode', @NativeEndScreenMode, 1);
+  Engine.DefineFunction(Global, 'mediaSessionState', @NativeMediaSessionState, 0);
+  Engine.DefineFunction(Global, 'mediaSessionAction', @NativeMediaSessionAction, 1);
   Engine.DefineFunction(Global, 'lastNavigation', @NativeLastNavigation, 0);
   Engine.DefineFunction(Global, 'userEvent', @NativeUserEvent, 2);
   Engine.DefineFunction(Global, 'transientActivationDuration', @NativeTransientActivationDuration, 1);

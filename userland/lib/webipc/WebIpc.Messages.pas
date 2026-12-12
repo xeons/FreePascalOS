@@ -153,6 +153,9 @@ const
   IpcDragEvent = 152;
   { Text an input method composes in the focused field: TIpcComposition. }
   IpcComposition = 153;
+  { Text: the browser's media controls ask the page's media session for
+    an action (play, pause, previoustrack, nexttrack, stop). }
+  IpcMediaSessionAction = 154;
 
   { ---- content process to browser ---- }
   { A new surface (a section handle comes with it): TIpcSurfaceInfo. }
@@ -224,6 +227,9 @@ const
   { The page started a drag (dragstart let it go): its text and address
     (EncodeTexts); the browser starts the system's drag. }
   IpcStartDrag = 235;
+  { Text: the page's media session (TScriptEnvironment.MediaSessionChanged's
+    lines), for the browser's media controls. }
+  IpcMediaSessionState = 236;
   { A form control asks for its picker (WebView.FormPickers'
     TFormPickerRequest: a date, a time, a colour, files). }
   IpcFormPicker = 250;
@@ -358,6 +364,8 @@ begin
     IpcDragEvent: Result := 'drag-event';
     IpcComposition: Result := 'composition';
     IpcStartDrag: Result := 'start-drag';
+    IpcMediaSessionAction: Result := 'media-session-action';
+    IpcMediaSessionState: Result := 'media-session-state';
     IpcOriginDataLoad: Result := 'origin-data-load';
     IpcOriginDataSave: Result := 'origin-data-save';
     IpcHopStart: Result := 'hop-start';

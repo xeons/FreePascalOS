@@ -132,6 +132,7 @@ type
     procedure CheckCursor;
     { What the engine tells. }
     procedure EngineTitleChanged(Sender: TWebEngineView; const Value: string);
+    procedure EngineMediaSession(Sender: TWebEngineView; const Value: string);
     procedure EngineLocationChanged(Sender: TWebEngineView; const Value: string);
     procedure EngineLoadingStateChanged(Sender: TWebEngineView; State: TLoadingState);
     procedure EngineFaviconChanged(Sender: TWebEngineView);
@@ -225,6 +226,7 @@ begin
   FEngine.ScriptingEnabled := Setup.ScriptingEnabled;
   FEngine.OnElementPicked := @EngineElementPicked;
   FEngine.OnTitleChanged := @EngineTitleChanged;
+  FEngine.OnMediaSession := @EngineMediaSession;
   FEngine.OnLocationChanged := @EngineLocationChanged;
   FEngine.OnLoadingStateChanged := @EngineLoadingStateChanged;
   FEngine.OnFaviconChanged := @EngineFaviconChanged;
@@ -403,6 +405,7 @@ begin
     IpcDropFiles: DropFiles(Message.Payload);
     IpcDragEvent: TakeDragEvent(Message.Payload);
     IpcComposition: TakeComposition(Message.Payload);
+    IpcMediaSessionAction: FEngine.MediaSessionAction(DecodeText(Message.Payload));
     IpcViewCommand: HandleCommand(DecodeNumber(Message.Payload));
     IpcGoToHistoryOffset: FEngine.GoToHistoryOffset(DecodeNumber(Message.Payload));
     IpcRestoreHistory: RestoreHistory(Message.Payload);
@@ -855,6 +858,11 @@ begin
   else
     State.Index := FEngine.HistoryIndex;
   Send(IpcHistoryState, EncodeHistoryState(State));
+end;
+
+procedure TContentView.EngineMediaSession(Sender: TWebEngineView; const Value: string);
+begin
+  Send(IpcMediaSessionState, EncodeText(Value));
 end;
 
 procedure TContentView.EngineTitleChanged(Sender: TWebEngineView; const Value: string);

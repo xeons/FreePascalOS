@@ -150,6 +150,7 @@ begin
     TPageScriptExecutor(FExecutor).OnOpenWindow := @ScriptOpenWindow;
     TPageScriptExecutor(FExecutor).OnReadClipboard := @ScriptReadClipboard;
     TPageScriptExecutor(FExecutor).OnWriteClipboard := @ScriptWriteClipboard;
+    TPageScriptExecutor(FExecutor).OnMediaSessionChanged := @ScriptMediaSessionChanged;
     TPageScriptExecutor(FExecutor).OnScreenMode := @ScriptScreenMode;
   end;
   ApplyLoadingSettings;

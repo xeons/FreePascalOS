@@ -193,6 +193,7 @@ begin
     IpcSurfaceCreated: TakeSurface(Message);
     IpcFramePresented: TakeFrame(Message);
     IpcTitleChanged: TellTitle(DecodeText(Message.Payload));
+    IpcMediaSessionState: TellMediaSession(DecodeText(Message.Payload));
     IpcLocationChanged:
       begin
         TellLocation(DecodeText(Message.Payload));

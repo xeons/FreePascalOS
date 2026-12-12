@@ -90,6 +90,8 @@ type
   { The system clipboard's text: False when there is none. }
   TScriptClipboardReadEvent = function(out Text: string): Boolean of object;
   TScriptClipboardWriteEvent = function(const Text: string): Boolean of object;
+  { The top-level page's media session (TScriptEnvironment.MediaSessionChanged). }
+  TScriptMediaSessionEvent = procedure(const State: string) of object;
   TScriptPromptEvent = function(const Message, Default: string; out Answer: string): Boolean of object;
   TScriptConsoleEvent = procedure(const Level, Text: string) of object;
   { Fullscreen or a pointer lock asked of the host (Web.ScriptEnvironment). }
@@ -153,6 +155,7 @@ type
     function AudibleAutoplayAllowed(Context: TObject): Boolean; override;
     function ReadClipboard(Context: TObject; out Text: string): Boolean; override;
     function WriteClipboard(Context: TObject; const Text: string): Boolean; override;
+    procedure MediaSessionChanged(Context: TObject; const State: string); override;
     function Confirm(Context: TObject; const Message: string): Boolean; override;
     function Prompt(Context: TObject; const Message, Default: string; out Answer: string): Boolean; override;
     function ViewportWidth: Integer; override;
@@ -271,6 +274,7 @@ type
     FOnOpenWindow: TScriptOpenWindowEvent;
     FOnReadClipboard: TScriptClipboardReadEvent;
     FOnWriteClipboard: TScriptClipboardWriteEvent;
+    FOnMediaSessionChanged: TScriptMediaSessionEvent;
     FOnConfirm: TScriptConfirmEvent;
     FOnPrompt: TScriptPromptEvent;
     FOnConsoleMessage: TScriptConsoleEvent;
@@ -314,6 +318,7 @@ type
     property OnConfirm: TScriptConfirmEvent read FOnConfirm write FOnConfirm;
     property OnReadClipboard: TScriptClipboardReadEvent read FOnReadClipboard write FOnReadClipboard;
     property OnWriteClipboard: TScriptClipboardWriteEvent read FOnWriteClipboard write FOnWriteClipboard;
+    property OnMediaSessionChanged: TScriptMediaSessionEvent read FOnMediaSessionChanged write FOnMediaSessionChanged;
     property OnPrompt: TScriptPromptEvent read FOnPrompt write FOnPrompt;
     property OnConsoleMessage: TScriptConsoleEvent read FOnConsoleMessage write FOnConsoleMessage;
     { Fullscreen and pointer lock requests (nil: the host has neither). }
@@ -326,6 +331,10 @@ type
     { The host left a screen mode by itself: the window that had it hears
       (fullscreenchange, pointerlockchange). }
     procedure ScreenModeEnded(Kind: TScreenModeKind);
+    { The host's media controls asked for a media session action (play,
+      pause, previoustrack, nexttrack, stop...): Document's window runs
+      its handler. }
+    procedure MediaSessionAction(Document: TDocument; const Action: string);
     { A trusted, simple event at Document's window (beforeprint,
       afterprint), then a microtask checkpoint. }
     procedure FireWindowEvent(Document: TDocument; const EventType: string);
@@ -656,6 +665,15 @@ begin
   Result := Assigned(FExecutor.FOnWriteClipboard) and FExecutor.FOnWriteClipboard(Text);
 end;
 
+{ Only the top-level window's session reaches the host. }
+procedure TPageScriptEnvironment.MediaSessionChanged(Context: TObject; const State: string);
+begin
+  { A frame's window has its frame's environment. }
+  if Assigned(FExecutor.FOnMediaSessionChanged) and (Context is TBindingContext) and
+    (TBindingContext(Context).Environment = Self) then
+    FExecutor.FOnMediaSessionChanged(State);
+end;
+
 function TPageScriptExecutor.RequestScreenMode(Context: TObject; Kind: TScreenModeKind;
   Enter: Boolean): TScriptPermission;
 begin
@@ -678,6 +696,15 @@ begin
   FScreenModeContexts[Kind] := nil;
   if (Context <> nil) and IsLiveContext(Context) then
     CallPlatformCallback(TBindingContext(Context), Callbacks[Kind], []);
+end;
+
+procedure TPageScriptExecutor.MediaSessionAction(Document: TDocument; const Action: string);
+var
+  Context: TScriptContext;
+begin
+  Context := ContextOf(Document);
+  if (Context <> nil) and IsLiveContext(Context) then
+    CallPlatformCallback(TBindingContext(Context), 'onMediaSessionAction', [TBindingContext(Context).TextValue(Action)]);
 end;
 
 procedure TPageScriptExecutor.FireWindowEvent(Document: TDocument; const EventType: string);
