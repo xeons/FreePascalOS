@@ -208,7 +208,14 @@ the first reference) or while anything of it is. Detached unreferenced
 subtrees (removed nodes, nodes created and never inserted) are listed
 and freed by `CollectGarbage`, which the owner calls between tasks,
 never in the middle of an algorithm, so a removed node stays valid
-until then; a document frees its listed nodes when it goes. Trees are
+until then; a document frees its listed nodes when it goes. A removed
+subtree takes its references off its old ancestors as soon as it is
+unlinked, before the removing steps run: those steps may release
+references inside it (the image loader forgets a loaded image), and a
+release made after the unlink stops at the subtree's root, so counts
+moved later stayed on the old ancestors for good and kept the whole
+document alive (cnn.com's home page after a click; the web load test's
+"navigated away" checks that the old document is freed). Trees are
 freed, cloned, compared and serialized without recursion, so a parsed
 tree may be any depth.
 

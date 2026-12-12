@@ -2488,11 +2488,17 @@ Script bindings (`Web.Bindings*`, `Web.Script*`):
       click/Back cycles in a 3 GB guest the browser stayed at 135-157 MB
       resident (by the kernel's policy a browser holding most of memory is
       the right victim, so the growth itself is the bug if it comes back)
-- [ ] Navigating cnn.com's home to /world and back leaks the first home
+- [x] Navigating cnn.com's home to /world and back leaks the first home
       document (3 subtree references, 14 871 nodes; 25-57 MB of heap a
       navigation on the host, webbrowse -m -v lists the live documents);
       not frame views, ranges or the selection. In a 3 GB guest the content
       process grew 490 to 701 MB over click/Back cycles before ending (217)
+      (done: a removed subtree moved its references off the old ancestors
+      only after the removing steps, and the image loader releasing a
+      loaded image in them left a count behind on the page for good; seen
+      after a scroll, when the page's script removes cards with loaded images; on
+      the host the old home documents are now freed after scroll, click
+      and Back cycles; web load test "navigated away")
 - [x] Typed arrays: TextEncoder.encode gives a Uint8Array (checked in the
       browser)
 - [x] Platform scripts (built-in JavaScript over natives): Performance,

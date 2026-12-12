@@ -341,11 +341,17 @@ begin
   Node.FParent := nil;
   Node.FPreviousSibling := nil;
   Node.FNextSibling := nil;
+  { The subtree's references leave the old ancestors at once: the
+    removing steps below (the image loader forgetting a loaded image,
+    for one) may release references inside the subtree, and with Node
+    already unlinked those releases stop at Node, so references still
+    counted on the old ancestors would stay there for good and keep the
+    old tree and its document alive. }
+  BecameRoot(Node, Parent);
   if Document.FHasShadowRoots then
     SlotsNodeRemoved(Node, Parent, OldSlot);
   if WasConnected then
     Document.SubtreeDisconnected(Node);
-  BecameRoot(Node, Parent);
   if DocumentHasObservers(Document) then
   begin
     if not SuppressObservers then
