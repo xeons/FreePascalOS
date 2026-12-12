@@ -54,9 +54,11 @@ interface
 
 const
   { The calendars DateTimeFormat computes. }
-  SupportedCalendars: array[0..12] of PChar = (
+  SupportedCalendars: array[0..14] of PChar = (
     'buddhist',
+    'chinese',
     'coptic',
+    'dangi',
     'ethioaa',
     'ethiopic',
     'gregory',

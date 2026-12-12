@@ -102,6 +102,10 @@ const
 
 function DatePatternPrefix(const DataLocale, Calendar: string): string;
 begin
+  { The lunisolar calendars' own patterns (with the related year). }
+  if ((Calendar = 'chinese') or (Calendar = 'dangi')) and (Length(LocaleKeys(DataLocale, 'k' + Calendar + '.af.')) > 0)
+  then
+    Exit('k' + Calendar);
   Result := 'g';
   if (Calendar <> 'gregory') and (Calendar <> 'iso8601') and (Length(LocaleKeys(DataLocale, 'x.af.')) > 0) then
     Result := 'x';
@@ -311,6 +315,52 @@ begin
     Result := CalendarName(Settings, 'B.f.a.' + Period);
 end;
 
+{ The related Gregorian year: the lunisolar calendars' own, else the
+  year. }
+function RelatedYearOf(const Date: TCalendarDate): Int64;
+begin
+  if Date.RelatedYear <> 0 then
+    Result := Date.RelatedYear
+  else
+    Result := Date.Year;
+end;
+
+{ The cyclic name of a lunisolar year (its number without one). }
+function YearName(const Settings: TDateFormatSettings; const Date: TCalendarDate; Count: Integer): string;
+var
+  Width: string;
+begin
+  case Count of
+    4: Width := 'w';
+    5: Width := 'n';
+  else
+    Width := 'a';
+  end;
+  Result := CalendarName(Settings, 'U.' + Width + '.' + IntToStr(Date.Year));
+  if Result = '' then
+    Result := CalendarName(Settings, 'U.a.' + IntToStr(Date.Year));
+  if Result = '' then
+    Result := IntToStr(Date.Year);
+end;
+
+{ A leap month's name or number by the calendar's leap month pattern. }
+function LeapMonthText(const Settings: TDateFormatSettings; const Text: string; Letter: Char; Count: Integer): string;
+var
+  Pattern, Context: string;
+begin
+  if Letter = 'L' then
+    Context := 's'
+  else
+    Context := 'f';
+  if Count <= 2 then
+    Pattern := CalendarName(Settings, 'MP.n')
+  else
+    Pattern := CalendarName(Settings, 'MP.' + Context + '.' + WidthKey(Count));
+  if Pattern = '' then
+    Exit(Text);
+  Result := StringReplace(Pattern, '{0}', Text, []);
+end;
+
 function Digits(const Settings: TDateFormatSettings; const Text: string): string;
 begin
   Result := TransliterateDigits(Text, Settings.NumberingSystem);
@@ -331,7 +381,7 @@ begin
     case Item.Letter of
       #0: AddPart(Parts, 'literal', Item.Text);
       'G': AddPart(Parts, 'era', EraName(Settings, Fields.Date, Count));
-      'y', 'Y', 'u', 'U', 'r':
+      'y', 'Y', 'u':
         begin
           if Count = 2 then
             Text := Padded(Abs(Fields.Date.Year) mod 100, 2)
@@ -339,10 +389,12 @@ begin
             Text := Padded(Fields.Date.Year, Count);
           AddPart(Parts, 'year', Digits(Settings, Text));
         end;
+      'r': AddPart(Parts, 'relatedYear', Digits(Settings, Padded(RelatedYearOf(Fields.Date), Count)));
+      'U': AddPart(Parts, 'yearName', YearName(Settings, Fields.Date, Count));
       'M', 'L':
         begin
           if Count <= 2 then
-            AddPart(Parts, 'month', Digits(Settings, Padded(Fields.Date.Month, Count)))
+            Text := Digits(Settings, Padded(Fields.Date.Month, Count))
           else
           begin
             if Item.Letter = 'L' then
@@ -351,8 +403,10 @@ begin
               Text := ContextName(Settings, 'M', 'f', WidthKey(Count), Fields.Date.MonthKey);
             if Text = '' then
               Text := Digits(Settings, IntToStr(Fields.Date.Month));
-            AddPart(Parts, 'month', Text);
           end;
+          if Fields.Date.LeapMonth then
+            Text := LeapMonthText(Settings, Text, Item.Letter, Count);
+          AddPart(Parts, 'month', Text);
         end;
       'E', 'c', 'e':
         begin
@@ -440,9 +494,9 @@ begin
   ShowsDate := Shows('GyMEd');
   if (First.Date.Era <> Second.Date.Era) and ShowsDate then
     Exit('G');
-  if (First.Date.Year <> Second.Date.Year) and ShowsDate then
+  if ((First.Date.Year <> Second.Date.Year) or (First.Date.RelatedYear <> Second.Date.RelatedYear)) and ShowsDate then
     Exit('y');
-  if (First.Date.Month <> Second.Date.Month) and ShowsDate then
+  if ((First.Date.Month <> Second.Date.Month) or (First.Date.LeapMonth <> Second.Date.LeapMonth)) and ShowsDate then
     Exit('M');
   if (First.Date.Day <> Second.Date.Day) and ShowsDate then
     Exit('d');
@@ -466,7 +520,8 @@ begin
 end;
 
 { The interval pattern split where its second date starts (the first
-  field seen twice); the literal between them is shared. }
+  field letter seen twice: r and U are both years); the literal between
+  them is shared. }
 procedure SplitIntervalPattern(const Items: TPatternItems; out First, Middle, Second: TPatternItems);
 var
   Index, Split, Other, LastField: Integer;
@@ -481,12 +536,12 @@ begin
   begin
     if Items[Index].Kind = #0 then
       Continue;
-    if Pos(Items[Index].Kind, Seen) > 0 then
+    if Pos(Items[Index].Letter, Seen) > 0 then
     begin
       Split := Index;
       Break;
     end;
-    Seen := Seen + Items[Index].Kind;
+    Seen := Seen + Items[Index].Letter;
   end;
   LastField := Split - 1;
   while (LastField >= 0) and (Items[LastField].Kind = #0) do
@@ -527,7 +582,7 @@ begin
       Continue;
     Repeated := False;
     for Other_ := 0 to High(Other) do
-      if Other[Other_].Kind = Half[Index].Kind then
+      if Other[Other_].Letter = Half[Index].Letter then
         Repeated := True;
     if Repeated then
     begin
@@ -549,9 +604,20 @@ begin
   end;
 end;
 
+function ShowsLetter(const Items: TPatternItems; Letter: Char): Boolean;
+var
+  Index: Integer;
+begin
+  for Index := 0 to High(Items) do
+    if Items[Index].Letter = Letter then
+      Exit(True);
+  Result := False;
+end;
+
 function FormatDateRangeParts(const Settings: TDateFormatSettings; Start, Finish: Double): TIntlParts;
 var
-  Items, First, Middle, Second: TPatternItems;
+  Items, IntervalItems, First, Middle, Second: TPatternItems;
+  Index: Integer;
   StartFields, FinishFields: TDateFields;
   Field: Char;
   Interval, Fallback: string;
@@ -587,7 +653,13 @@ begin
   if Interval <> '' then
   begin
     Interval := AdjustIntervalPattern(Interval, Settings.Pattern, Settings.HourCycle);
-    SplitIntervalPattern(ParsePattern(Interval), First, Middle, Second);
+    IntervalItems := ParsePattern(Interval);
+    { A pattern with the related Gregorian year shows it in ranges too. }
+    if ShowsLetter(Items, 'r') then
+      for Index := 0 to High(IntervalItems) do
+        if IntervalItems[Index].Letter = 'y' then
+          IntervalItems[Index].Letter := 'r';
+    SplitIntervalPattern(IntervalItems, First, Middle, Second);
     HalfParts(Settings, First, Second, StartFields, 'startRange', Result);
     Shared := nil;
     ItemParts(Settings, Middle, StartFields, Shared);

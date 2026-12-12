@@ -407,7 +407,9 @@ formatting (patterns, compact, scientific, currencies, units, signs,
 ranges with the approximately sign), plural rules, collation (NFD,
 multi-level comparison, numeric, case first, punctuation), calendars
 (gregory, buddhist, roc, japanese eras, islamic civil/tabular, persian,
-hebrew, coptic, ethiopic, indian), time zones (offsets, the IANA names
+hebrew, coptic, ethiopic, indian; chinese and dangi from the sun and
+moon, `Js.Intl.ChineseCalendar`, with related years and cyclic year
+names), time zones (offsets, the IANA names
 with their primaries, the host's zone through `JsZoneIdentifier` and
 `JsNamedZoneOffset` in Js.Platform), date patterns (skeleton matching
 over CLDR's available formats, hour cycles, interval formats) and date
@@ -458,7 +460,7 @@ literal that reads the variable no longer builds it in that variable's
 register first (`b = {x: b}`).
 
 Not there yet: structuredClone (a host matter), private names inside
-direct eval code, the chinese and dangi calendars, the islamic-umalqura
+direct eval code, the islamic-umalqura
 calendar's own tables (it is computed as the civil one), named time
 zones other than the host's own on the host, CLDR's full collation
 tables, the full Unicode tables for normalization and RegExp scripts; there is no JIT, and the collector's

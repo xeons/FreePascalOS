@@ -33,7 +33,8 @@
   computed as the civil one), Persian (the 33-year arithmetic rule),
   Hebrew (the fixed calendar of Hillel II), Coptic and Ethiopic (four-year
   cycles of thirteen months, Amete Mihret and Amete Alem eras) and the
-  Indian national calendar. The formulas are the well-known arithmetic of
+  Indian national calendar; the Chinese and Korean lunisolar calendars
+  are Js.Intl.ChineseCalendar's. The formulas are the well-known arithmetic of
   these calendars (as in Reingold and Dershowitz).
 }
 unit Js.Intl.Calendars;
@@ -55,6 +56,11 @@ type
     Month: Integer;
     MonthKey: string;
     Day: Integer;
+    { The lunisolar calendars: the Gregorian year the year starts in (the
+      year is its place in the sixty-year cycle) and whether the month
+      is a leap month. }
+    RelatedYear: Int64;
+    LeapMonth: Boolean;
   end;
 
 { Whether DateTimeFormat knows the calendar. }
@@ -68,7 +74,8 @@ function CalendarDataKey(const Calendar: string): string;
 implementation
 
 uses
-  SysUtils;
+  SysUtils,
+  Js.Intl.ChineseCalendar;
 
 const
   { The Julian day number of 1970-01-01. }
@@ -92,7 +99,7 @@ function IsSupportedCalendar(const Calendar: string): Boolean;
 begin
   case Calendar of
     'gregory', 'iso8601', 'buddhist', 'roc', 'japanese', 'islamic-civil', 'islamic-tbla', 'islamic-umalqura',
-    'persian', 'hebrew', 'coptic', 'ethiopic', 'ethioaa', 'indian':
+    'persian', 'hebrew', 'coptic', 'ethiopic', 'ethioaa', 'indian', 'chinese', 'dangi':
       Result := True;
   else
     Result := False;
@@ -427,6 +434,7 @@ var
   Fixed, JulianDay, Year: Int64;
   Month, Day, Index, Ordinal: Integer;
   Key: string;
+  Lunisolar: TLunisolarDate;
 begin
   Result := Default(TCalendarDate);
   Result.Era := -1;
@@ -553,6 +561,15 @@ begin
         Result.Year := Year;
         Result.Month := Month;
         Result.Day := Day;
+      end;
+    'chinese', 'dangi':
+      begin
+        Lunisolar := LunisolarDateOf(EpochDay, Calendar = 'dangi');
+        Result.Year := Lunisolar.YearInCycle;
+        Result.RelatedYear := Lunisolar.RelatedYear;
+        Result.Month := Lunisolar.Month;
+        Result.LeapMonth := Lunisolar.LeapMonth;
+        Result.Day := Lunisolar.Day;
       end;
   else
     SetGregorianEra(Result, Year);

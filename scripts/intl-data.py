@@ -109,7 +109,8 @@ SIMPLE_UNITS = ['acre', 'bit', 'byte', 'celsius', 'centimeter', 'day', 'degree',
                 'petabyte', 'pound', 'second', 'stone', 'terabit', 'terabyte', 'week', 'yard', 'year']
 
 # The calendars DateTimeFormat computes.
-CALENDARS = ['buddhist', 'coptic', 'ethioaa', 'ethiopic', 'gregory', 'hebrew', 'indian', 'islamic-civil',
+CALENDARS = ['buddhist', 'chinese', 'coptic', 'dangi', 'ethioaa', 'ethiopic', 'gregory', 'hebrew', 'indian',
+             'islamic-civil',
              'islamic-tbla', 'iso8601', 'japanese', 'persian', 'roc']
 
 
@@ -539,6 +540,56 @@ def calendar_data(table, prefix, data, full, intervals):
             data['%s.if.%s.%s' % (prefix, skeleton, field)] = web_pattern(pattern)
 
 
+# The lunisolar calendars and the languages that get their patterns.
+LUNISOLAR_CALENDARS = ['chinese', 'dangi']
+LUNISOLAR_LANGUAGES = ['en', 'ko', 'zh']
+
+
+def lunisolar_data(cldr, locale, data):
+    """The month names, leap month patterns, cyclic year names and patterns
+    of the Chinese and Korean calendars under "kchinese." and "kdangi."
+    (MP.<context>.<width> the leap month patterns, U.<width>.<year> the
+    year names). Skeletons with the cyclic year (U) or era are left out:
+    DateTimeFormat asks for the related Gregorian year."""
+    for name in LUNISOLAR_CALENDARS:
+        path = os.path.join('cldr-cal-%s-full' % name, 'main', locale, 'ca-%s.json' % name)
+        if not os.path.exists(os.path.join(cldr.directory, path)):
+            continue
+        table = cldr.load(path)['main'][locale]['dates']['calendars'][name]
+        prefix = 'k' + name
+        for width, width_letter in WIDTHS.items():
+            for context, context_letter in CONTEXTS.items():
+                for item, value in table['months'].get(context, {}).get(width, {}).items():
+                    data['%s.M.%s.%s.%s' % (prefix, context_letter, width_letter, item)] = value
+                leap = table.get('monthPatterns', {}).get(context, {}).get(width, {}).get('leap')
+                if leap:
+                    data['%s.MP.%s.%s' % (prefix, context_letter, width_letter)] = leap
+            for item, value in table.get('cyclicNameSets', {}).get('years', {}).get('format', {}).get(
+                    width, {}).items():
+                data['%s.U.%s.%s' % (prefix, width_letter, item)] = value
+        numeric = table.get('monthPatterns', {}).get('numeric', {}).get('all', {}).get('leap')
+        if numeric:
+            data['%s.MP.n' % prefix] = numeric
+        for style in ('full', 'long', 'medium', 'short'):
+            value = table['dateFormats'][style]
+            if isinstance(value, dict):
+                value = value['_value']
+            data['%s.df.%s' % (prefix, style)] = web_pattern(value)
+        for skeleton, pattern in table['dateTimeFormats']['availableFormats'].items():
+            if '-alt-' in skeleton or '-count-' in skeleton or 'U' in skeleton or 'G' in skeleton:
+                continue
+            data['%s.af.%s' % (prefix, skeleton)] = web_pattern(pattern)
+        formats = table['dateTimeFormats']['intervalFormats']
+        data['%s.iff' % prefix] = formats['intervalFormatFallback']
+        for skeleton, fields in formats.items():
+            if skeleton.startswith('interval') or '-alt-' in skeleton:
+                continue
+            for field, pattern in fields.items():
+                if '-alt-' in field:
+                    continue
+                data['%s.if.%s.%s' % (prefix, skeleton, field)] = web_pattern(pattern)
+
+
 def dates_data(cldr, locale, data, english):
     gregorian = cldr.load('cldr-dates-full', 'main', locale, 'ca-gregorian.json')['main'][locale]['dates'][
         'calendars']['gregorian']
@@ -554,6 +605,8 @@ def dates_data(cldr, locale, data, english):
                 continue
             table = cldr.load(path)['main'][locale]['dates']['calendars'][name]
             calendar_data(table, 'k' + calendar, data, False, False)
+    if locale.split('-')[0] in LUNISOLAR_LANGUAGES:
+        lunisolar_data(cldr, locale, data)
     zones = cldr.load('cldr-dates-full', 'main', locale, 'timeZoneNames.json')['main'][locale]['dates'][
         'timeZoneNames']
     data['tz.gmt'] = zones['gmtFormat']

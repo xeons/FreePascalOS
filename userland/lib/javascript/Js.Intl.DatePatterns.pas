@@ -446,7 +446,10 @@ begin
     end;
   end;
   if Skeleton <> '' then
-    Result := LocaleText(DataLocale, Prefix + '.af.' + Skeleton);
+    Result := LocaleText(DataLocale, Prefix + '.af.' + Skeleton)
+  else if (Prefix <> 'g') and (Prefix <> 'x') then
+    { A calendar's own formats without the fields: the Gregorian ones. }
+    Result := MatchAvailable(DataLocale, 'g', Request, Skeleton);
 end;
 
 { A field shown alone. }
