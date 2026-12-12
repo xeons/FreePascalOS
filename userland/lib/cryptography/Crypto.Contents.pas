@@ -57,6 +57,8 @@ uses
   Crypto.Ed25519,
   Crypto.BigNumbers,
   Crypto.Rsa,
+  Crypto.RsaPrivate,
+  Crypto.RsaKeyGeneration,
   Crypto.EllipticCurves,
   Crypto.Ecdsa,
   Crypto.KeyGeneration,
