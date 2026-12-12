@@ -79,8 +79,13 @@ opacity(), saturate() and sepia() (the spec's matrices and transfer
 functions on unpremultiplied sRGB) and drop-shadow() (the group's alpha
 in the shadow's colour, currentcolor by default, blurred by half the
 radius as standard deviation, moved and drawn under the group; the group
-reaches as far as the offset and blur do); url() references are not
-drawn. backdrop-filter (Filter Effects 2) is a `diBackdropFilter` item
+reaches as far as the offset and blur do) and url(#id), an SVG filter
+element of the same document (`Web.Paint.FilterReferences` builds its
+graph when the list is built, with the border box as the bounding box;
+the group reaches over the filter region whatever the content, and the
+raster passes the box's origin in the group's surface; a reference to
+no filter element turns the whole list off; see document-formats.md
+for the filter engine). backdrop-filter (Filter Effects 2) is a `diBackdropFilter` item
 before the background: the pixels below the border box so far (and a
 blur's reach around it) are copied, filtered with the same functions
 and put back within the box and its clips (rounded corners do not clip
@@ -476,8 +481,9 @@ that settle later in `platform/76-canvas.js`:
   pixel opaque.
 - **Filters** (`Web.Canvas.Filters`): "none" or blur, brightness,
   contrast, drop-shadow, grayscale, hue-rotate, invert, opacity,
-  saturate and sepia, on sRGB values; url() is not accepted (the
-  attribute keeps its value), as there is no SVG filter engine.
+  saturate and sepia, on sRGB values; url() is not accepted yet (the
+  attribute keeps its value; the SVG filter engine is not wired to
+  canvases).
 - **Encoding** (`Web.Canvas.Encoding`): PNG, image/jpeg (quality 0 to 1,
   0.92 otherwise; composited onto black first) and image/webp (lossless)
   with libimage's encoders; other types give PNG, no pixels "data:,".

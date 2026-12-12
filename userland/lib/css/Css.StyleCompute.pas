@@ -122,7 +122,7 @@ implementation
 
 uses
   SysUtils, Math, Css.Keywords, Css.Calc, Css.Tokens, Css.Properties, Css.PropertyTable,
-  Css.InitialValues, Css.Grammar, Css.Shorthands, Css.ColorParser, Css.Declarations, Css.ValueParser;
+  Css.InitialValues, Css.Grammar, Css.Shorthands, Css.AnchorParsers, Css.ColorParser, Css.Declarations, Css.ValueParser;
 
 type
   PComputeContext = ^TCssComputeContext;
@@ -442,6 +442,8 @@ end;
 
 function ComputeValue(Id: TCssPropertyId; Value: TCssValue; var Context: TCssComputeContext): TCssComputedValue;
 begin
+  if (Id = cpPositionArea) and (Value.Kind = vkList) then
+    Exit(ComputedTree(ComputedPositionArea(Value)));
   case PropertyTable[Id].Compute of
     cmpColor, cmpForegroundColor: Result := ComputeColorValue(Value, Context);
     cmpLineWidth: Result := ComputeLineWidth(Value, Context);

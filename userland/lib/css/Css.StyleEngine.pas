@@ -112,6 +112,9 @@ type
     { Resolving a starting style (@starting-style rules count), and
       whether one of those rules matched. }
     FIncludeStarting, FStartingMatched: Boolean;
+    { Declarations cascaded above the author's while resolving a
+      position-try style (ResolvePositionTryStyle). }
+    FPositionTryBlock: TCssDeclarationBlock;
     { The element (and whether a pseudo-element of it) being computed,
       for the container query units, and whether they were used. }
     FComputing: TCssElement;
@@ -184,6 +187,12 @@ type
     procedure ResetAncestors;
     function MemoryReport(Elements: Int64; const Styles: array of TCssComputedStyle): TCssMemoryReport;
     function FindKeyframes(const Name: string): TCssKeyframesRule;
+    function FindPositionTry(const Name: string): TCssPositionTryRule;
+    { Element's style with Block's declarations above all the author's
+      (CSS Anchor Positioning 1, 4.2: a @position-try rule's), a new
+      reference. }
+    function ResolvePositionTryStyle(Element: TCssElement; ParentStyle: TCssComputedStyle;
+      Block: TCssDeclarationBlock): TCssComputedStyle;
     { Element's starting style (CSS Transitions 2: its style with the
       @starting-style rules, where transitions start from when it has no
       style before), nil when no such rule matches it. A new reference. }
@@ -751,6 +760,12 @@ begin
     AddCascadeBlock(FItems, ItemCount, Inline, coAuthor, True, High(Word), 0, High(LongInt));
     Shareable := False;
   end;
+  if FPositionTryBlock <> nil then
+  begin
+    AddCascadeBlock(FItems, ItemCount, FPositionTryBlock, coAuthor, True, High(Word), $0FFFFFFF,
+      High(LongInt));
+    Shareable := False;
+  end;
   SortIntegers(FSignature, SignatureCount);
   Flags := LongWord(Ord(PseudoElement)) shl FlagPseudoShift;
   if IsRoot then
@@ -785,7 +800,7 @@ begin
     Shareable := False;
   Result.PseudoElement := PseudoElement;
   Inc(FStatistics.StylesComputed);
-  if IsRoot and not FIncludeStarting then
+  if IsRoot and not FIncludeStarting and (FPositionTryBlock = nil) then
   begin
     FRootStyle.Release;
     FRootStyle := Result.AddRef;
@@ -988,6 +1003,24 @@ function TCssStyleEngine.FindKeyframes(const Name: string): TCssKeyframesRule;
 begin
   EnsureIndex;
   Result := FIndex.FindKeyframes(Name);
+end;
+
+function TCssStyleEngine.FindPositionTry(const Name: string): TCssPositionTryRule;
+begin
+  EnsureIndex;
+  Result := FIndex.FindPositionTry(Name);
+end;
+
+function TCssStyleEngine.ResolvePositionTryStyle(Element: TCssElement; ParentStyle: TCssComputedStyle;
+  Block: TCssDeclarationBlock): TCssComputedStyle;
+begin
+  FPositionTryBlock := Block;
+  try
+    Result := Resolve(Element, ParentStyle, peNone, False, False);
+  finally
+    FPositionTryBlock := nil;
+    FPseudoOwner := nil;
+  end;
 end;
 
 function TCssStyleEngine.MemoryReport(Elements: Int64; const Styles: array of TCssComputedStyle): TCssMemoryReport;

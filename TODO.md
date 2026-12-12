@@ -1807,8 +1807,13 @@ cortex-a72` (see "The AArch64 port" in docs/Architecture.md).
   - [x] 5. @starting-style, @scope, @counter-style (list markers use it),
         @font-palette-values, @font-feature-values
   - [x] 6. attr() in any property
-  - [ ] 6b. Anchor positioning: anchor(), anchor-size(), position-area,
-        position-try-fallbacks and @position-try (the names are parsed)
+  - [x] 6b. Anchor positioning: anchor(), anchor-size(), position-area,
+        position-try-fallbacks, @position-try, position-try-order and
+        position-visibility (docs/architecture/web-layout.md)
+  - [ ] 6c. Anchor positioning left: anchors inside scrollers following
+        the scroll, implicit anchors (popover, ::before/::after), anchor-scope,
+        vertical writing modes, the CSSPositionTryRule CSSOM, a stricter
+        position-try-fallbacks grammar
   - [x] 7. Legacy -webkit- gradients
   - [x] 8. Relative colors from currentcolor or a relative color
   - [x] 9. Missing pseudo-elements and classes (parsed; ::highlight(),
@@ -1818,7 +1823,10 @@ cortex-a72` (see "The AArch64 port" in docs/Architecture.md).
   - [x] 10. Keyframe timeline offsets, @page size and margin boxes, @property
         initial-value rule
   - [x] 11. The remaining longhands, parsed and computed
-  - [ ] 12. Use what is only parsed: emphasis marks, ruby, zoom, break-*
+  - [x] 12a. Ruby layout and emphasis marks (docs/architecture/web-layout.md;
+        left: ruby-align, line breaks inside ruby, annotation spans,
+        inlinized blocks, vertical writing modes)
+  - [ ] 12. Use what is only parsed: zoom, break-*
         in printing and columns, shape-outside around floats, offset-* motion
         paths, SVG geometry properties (cx, r, d...) and markers from CSS
   - [ ] 13. Remaining Firefox gaps (docs/architecture/document-formats.md):
@@ -1851,8 +1859,16 @@ cortex-a72` (see "The AArch64 port" in docs/Architecture.md).
 - [x] Host test (make svg-test) and a webrender reference page
 - [ ] Markers; textPath along its path; text decorations, vertical and
       bidirectional text
-- [ ] Filters (feGaussianBlur, feColorMatrix, feOffset, feMerge, ... and CSS
-      filter: url())
+- [x] Filters (Svg.FilterBuilder/Svg.FilterGraphs: flood, offset, blur,
+      colour matrix, component transfer, composite, blend, merge,
+      morphology, tile, drop shadow, displacement map, convolve matrix;
+      tainting) on SVG elements and as CSS filter: url()
+- [ ] Filters: feImage, feTurbulence, the lighting primitives,
+      kernelUnitLength; the bounding box of a CSS box's url() filter is its
+      border box, not its pre-effects ink overflow (transformed children);
+      filter lists of several url()s on SVG elements; a frame's content in a
+      url() filter group is drawn about 3 px up and left; frames inside
+      same-origin frames are not checked for other origins
 - [ ] SMIL animation; CSS transforms and animations on SVG elements
 - [ ] External references (use and image of other URLs, through the loader),
       foreignObject's HTML, .svgz without Content-Encoding
@@ -3138,7 +3154,7 @@ Script bindings (`Web.Bindings*`, `Web.Script*`):
 - [ ] getComputedStyle: top/left/right/bottom of positioned boxes are not
       resolved to px
 - [x] filter: drop-shadow()
-- [ ] filter: url() references are not drawn
+- [x] filter: url() references (SVG filter elements of the document)
 - [ ] text-overflow: the start side value, and ellipses in right-to-left
       lines; line clamping over block children (only a clamped box's own
       lines are counted)

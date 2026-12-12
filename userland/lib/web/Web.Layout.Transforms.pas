@@ -244,7 +244,8 @@ begin
   Current := Box;
   while Current <> nil do
   begin
-    if not (Current.Kind in [bkInline, bkText, bkLineBreak]) and HasPaintTransform(Current.Style) then
+    if not (Current.Kind in [bkInline, bkText, bkLineBreak]) and not Current.IsRubyPart and
+      HasPaintTransform(Current.Style) then
     begin
       Current.AbsolutePosition(X, Y);
       Matrix := MultiplyMatrices(BoxTransformMatrix(Current.Style, X, Y, Current.Width, Current.Height), Matrix);

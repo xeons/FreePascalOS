@@ -1,0 +1,50 @@
+<!-- width=800 -->
+<!doctype html>
+<!-- Anchor positioning (CSS Anchor Positioning 1; the boxes as Firefox
+     lays them out, checked with getBoundingClientRect): anchor() on all
+     four insets and in calc() (c1), anchor-size() and a missing anchor's
+     fallback (c2), position-area with the area's default alignment (c3),
+     anchor-center (c4), a position-try fallback by flip-block when the
+     box overflows its containing block below the anchor (c5), a
+     @position-try rule (c6) and position-visibility: no-overflow (c7). -->
+<html><body style="font-family:'Liberation Sans';font-size:16px;line-height:20px;margin:8px">
+<style>
+  .c { position: relative; width: 400px; height: 120px; margin-bottom: 10px; background: #eee }
+  .a { position: absolute; width: 60px; height: 30px; background: #fa0 }
+  .t { position: absolute; background: #6c6; min-width: 10px; min-height: 10px }
+  @position-try --to-left { right: anchor(--c6 left); left: auto; top: anchor(--c6 top) }
+</style>
+<div id=c1 class=c>
+  <div id=c1a class=a style="left:40px;top:20px;anchor-name:--c1a"></div>
+  <div id=c1b class=a style="left:250px;top:70px;anchor-name:--c1b"></div>
+  <div id=c1t class=t style="left:anchor(--c1a right);top:anchor(--c1a bottom);right:anchor(--c1b left);bottom:anchor(--c1b top)"></div>
+  <div id=c1u class=t style="left:calc(anchor(--c1b right) + 10px);top:anchor(--c1b 50%);width:20px;height:20px"></div>
+</div>
+<div id=c2 class=c>
+  <div id=c2a class=a style="left:100px;top:30px;anchor-name:--c2"></div>
+  <div id=c2t class=t style="position-anchor:--c2;left:anchor(left);top:anchor(bottom);width:anchor-size(width);height:calc(anchor-size(height) / 2)"></div>
+  <div id=c2u class=t style="left:anchor(--none right, 300px);top:anchor(--none top, 10%);width:30px;height:30px"></div>
+</div>
+<div id=c3 class=c>
+  <div id=c3a class=a style="left:150px;top:40px;anchor-name:--c3"></div>
+  <div id=c3t class=t style="position-anchor:--c3;position-area:bottom right;width:30px;height:20px"></div>
+  <div id=c3u class=t style="position-anchor:--c3;position-area:top;width:20px;height:20px"></div>
+  <div id=c3v class=t style="position-anchor:--c3;position-area:left span-all;width:20px;height:20px"></div>
+</div>
+<div id=c4 class=c>
+  <div id=c4a class=a style="left:300px;top:10px;anchor-name:--c4"></div>
+  <div id=c4t class=t style="position-anchor:--c4;justify-self:anchor-center;top:anchor(bottom);width:100px;height:20px"></div>
+</div>
+<div id=c5 class=c>
+  <div id=c5a class=a style="left:50px;top:70px;anchor-name:--c5"></div>
+  <div id=c5t class=t style="position-anchor:--c5;left:anchor(left);top:anchor(bottom);width:40px;height:40px;position-try-fallbacks:flip-block"></div>
+</div>
+<div id=c6 class=c>
+  <div id=c6a class=a style="left:330px;top:40px;anchor-name:--c6"></div>
+  <div id=c6t class=t style="left:anchor(--c6 right);top:anchor(--c6 top);width:50px;height:20px;position-try-fallbacks:--to-left"></div>
+</div>
+<div id=c7 class=c>
+  <div id=c7a class=a style="left:10px;top:80px;anchor-name:--c7"></div>
+  <div id=c7t class=t style="position-anchor:--c7;top:anchor(bottom);left:anchor(left);width:20px;height:50px;position-visibility:no-overflow"></div>
+</div>
+</body></html>

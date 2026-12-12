@@ -22,7 +22,7 @@
   path data with arcs, fill rules, strokes with caps, joins and dashes,
   transforms, viewBox and preserveAspectRatio, opacity, currentColor,
   <style> sheets and the cascade, use and symbol, gradients, patterns,
-  clip paths, masks, text, images from data: URLs, nested viewports,
+  clip paths, masks, filters, text, images from data: URLs, nested viewports,
   entities and namespaces), the natural sizes of SVG images and their
   renderings at other sizes.
 
@@ -428,6 +428,32 @@ begin
   Probe(50, 50, $800000FF, 'mask luminance', 12);
 end;
 
+procedure TestFilters;
+begin
+  { A flood over the default region (-10%, 120% of the bounding box). }
+  Draw(SvgDocumentText('<filter id="f" color-interpolation-filters="sRGB"><feFlood flood-color="green"/></filter>' +
+    '<rect x="20" y="20" width="50" height="50" fill="red" filter="url(#f)"/>'), 100, 100);
+  Probe(45, 45, Green, 'flood inside');
+  Probe(17, 17, Green, 'flood region margin');
+  Probe(10, 10, Transparent, 'flood outside region');
+  { An offset in user space, clipped to the region given. }
+  Draw(SvgDocumentText('<filter id="f" filterUnits="userSpaceOnUse" x="0" y="0" width="100" height="100">' +
+    '<feOffset dx="40"/></filter><rect width="40" height="40" fill="blue" filter="url(#f)"/>'), 100, 100);
+  Probe(60, 20, Blue, 'offset moved');
+  Probe(20, 20, Transparent, 'offset left behind');
+  { A colour matrix taking the red to green, through a named result. }
+  Draw(SvgDocumentText('<filter id="f" color-interpolation-filters="sRGB"><feOffset result="o"/>' +
+    '<feColorMatrix in="o" values="0 0 0 0 0  1 0 0 0 0  0 0 0 0 0  0 0 0 1 0"/></filter>' +
+    '<rect width="100" height="100" fill="red" filter="url(#f)"/>'), 100, 100);
+  Probe(50, 50, Lime, 'colour matrix');
+  { A tainted map displaces nothing. }
+  Draw(SvgDocumentText('<filter id="f" color-interpolation-filters="sRGB"><feFlood flood-color="currentcolor" ' +
+    'style="color: rgb(0%, 100%, 50%)"/><feDisplacementMap in="SourceGraphic" xChannelSelector="G" ' +
+    'yChannelSelector="B" scale="100"/></filter><rect width="100" height="100" fill="lime" ' +
+    'filter="url(#f)"/>'), 100, 100);
+  Probe(50, 50, Lime, 'tainted displacement');
+end;
+
 procedure TestText;
 var
   Left, Right: Integer;
@@ -624,6 +650,7 @@ begin
   TestGradients;
   TestPatterns;
   TestClipsAndMasks;
+  TestFilters;
   TestText;
   TestImages;
   TestParsing;

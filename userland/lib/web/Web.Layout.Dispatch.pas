@@ -98,7 +98,7 @@ implementation
 uses
   Math, Css.ComputedStyle, Css.ComputedValues, Css.PropertyIds, Css.Keywords, Web.Layout.Values, Web.Layout.Sizing, Web.Layout.Block,
   Web.Layout.Replaced, Web.Layout.Flex, Web.Layout.Grid, Web.Layout.Table, Web.Layout.Positioned,
-  Web.Layout.Transforms;
+  Web.Layout.Transforms, Web.Layout.Ruby;
 
 function MakeChildInput(const Parent: TLayoutInput; ContentWidth, ContentHeight: Single;
   Mode: TWidthMode): TLayoutInput;
@@ -281,7 +281,7 @@ begin
   end;
   { A transform's translation moves the box the same way (transforms do
     not apply to non-atomic inline boxes). }
-  if not (Box.Kind in [bkInline, bkText, bkLineBreak]) and
+  if not (Box.Kind in [bkInline, bkText, bkLineBreak]) and not Box.IsRubyPart and
     TransformTranslation(Box.Style, Box.Width, Box.Height, TranslateX, TranslateY) then
   begin
     Box.RelativeX := Box.RelativeX + TranslateX;
@@ -450,7 +450,7 @@ begin
     one (CSS 2.2 10.1): the viewport's size at the canvas origin, not the
     root element's box (its margins and borders do not move it). }
   IsContainingBlock := Box.IsPositioned or (Box.Kind = bkViewport) or
-    (Box.Style.Value(cpTransform)^.Kind <> cvKeyword);
+    ((Box.Style.Value(cpTransform)^.Kind <> cvKeyword) and not Box.IsRubyPart);
   ContentInput := Input;
   OwnList := nil;
   if IsContainingBlock then
@@ -480,7 +480,10 @@ begin
           Box.Height := 0;
         end;
     else
-      LayoutBlockFlow(Box, ContentInput);
+      if bfRuby in Box.Flags then
+        LayoutRubyContainer(Box, ContentInput)
+      else
+        LayoutBlockFlow(Box, ContentInput);
     end;
     if Box.Kind = bkReplaced then
       SetOwnCollapsingMargins(Box);

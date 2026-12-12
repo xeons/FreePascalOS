@@ -57,7 +57,7 @@ function ParseLonghandPart(Id: TCssPropertyId; var Cursor: TCssTokenCursor): TCs
 implementation
 
 uses
-  SysUtils, Css.Atoms, Css.Keywords, Css.Units, Css.ValueParser, Css.ColorParser, Css.Images,
+  SysUtils, Css.Atoms, Css.Keywords, Css.Units, Css.Calc, Css.ValueParser, Css.ColorParser, Css.Images,
   Css.PropertyTable;
 
 type
@@ -367,31 +367,57 @@ begin
   end;
 end;
 
+{ Where anchor() and anchor-size() are allowed (CSS Anchor Positioning
+  1, 5.1 and 6.1): anchor() in the insets, anchor-size() there and in
+  the margins and sizes. }
+function AnchorFunctionsOf(Id: TCssPropertyId): TCssAnchorFunctions;
+begin
+  case Id of
+    cpTop, cpRight, cpBottom, cpLeft, cpInsetBlockStart, cpInsetBlockEnd, cpInsetInlineStart,
+    cpInsetInlineEnd:
+      Result := [afAnchor, afAnchorSize];
+    cpWidth, cpHeight, cpMinWidth, cpMinHeight, cpMaxWidth, cpMaxHeight, cpInlineSize, cpBlockSize,
+    cpMinInlineSize, cpMinBlockSize, cpMaxInlineSize, cpMaxBlockSize, cpMarginTop, cpMarginRight,
+    cpMarginBottom, cpMarginLeft, cpMarginBlockStart, cpMarginBlockEnd, cpMarginInlineStart,
+    cpMarginInlineEnd:
+      Result := [afAnchorSize];
+  else
+    Result := [];
+  end;
+end;
+
 function ParseLonghandPart(Id: TCssPropertyId; var Cursor: TCssTokenCursor): TCssValue;
 var
   Grammar: PCompiledGrammar;
   Item: TCssValue;
   Saved: Integer;
+  SavedAnchorFunctions: TCssAnchorFunctions;
 begin
   Grammar := GrammarOf(Id);
   Saved := Cursor.Position;
-  if Assigned(Grammar^.Routine) then
-    Result := Grammar^.Routine(Cursor)
-  else if Grammar^.IsList then
-  begin
-    Result := NewList(lsComma);
-    repeat
-      Item := ParseAlternatives(Cursor, Grammar);
-      if Item = nil then
-      begin
-        ReleaseValue(Result);
-        Break;
-      end;
-      Result.Add(Item);
-    until not SkipComma(Cursor);
-  end
-  else
-    Result := ParseAlternatives(Cursor, Grammar);
+  SavedAnchorFunctions := AllowedAnchorFunctions;
+  AllowedAnchorFunctions := AnchorFunctionsOf(Id);
+  try
+    if Assigned(Grammar^.Routine) then
+      Result := Grammar^.Routine(Cursor)
+    else if Grammar^.IsList then
+    begin
+      Result := NewList(lsComma);
+      repeat
+        Item := ParseAlternatives(Cursor, Grammar);
+        if Item = nil then
+        begin
+          ReleaseValue(Result);
+          Break;
+        end;
+        Result.Add(Item);
+      until not SkipComma(Cursor);
+    end
+    else
+      Result := ParseAlternatives(Cursor, Grammar);
+  finally
+    AllowedAnchorFunctions := SavedAnchorFunctions;
+  end;
   if Result = nil then
     Cursor.Position := Saved;
 end;

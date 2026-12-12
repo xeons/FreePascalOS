@@ -37,7 +37,7 @@ implementation
 
 uses
   Css.Grammar, Css.BoxParsers, Css.GridParsers, Css.TextParsers, Css.SvgParsers, Css.MotionPathParsers,
-  Css.EmphasisParsers;
+  Css.EmphasisParsers, Css.AnchorParsers;
 
 procedure RegisterRoutines;
 begin
@@ -101,6 +101,8 @@ begin
   RegisterValueRoutine('animation-name', @ParseAnimationName);
   RegisterValueRoutine('text-emphasis-style', @ParseTextEmphasisStyle);
   RegisterValueRoutine('text-emphasis-position', @ParseTextEmphasisPosition);
+  RegisterValueRoutine('position-area', @ParsePositionArea);
+  RegisterValueRoutine('position-try-fallbacks', @ParsePositionTryFallbacks);
   RegisterValueRoutine('contain-intrinsic-size', @ParseContainIntrinsicSize);
   RegisterValueRoutine('offset-path', @ParseOffsetPath);
   RegisterValueRoutine('offset-position', @ParseOffsetPosition);

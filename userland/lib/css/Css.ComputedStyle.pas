@@ -65,6 +65,13 @@ type
     destructor Destroy; override;
     function AddRef: TCssComputedStyle;
     procedure Release;
+    { A copy sharing its value groups with this style (a new reference):
+      for a style the layout derives from an element's (an anchored
+      box's resolved insets), changed with SetValue. }
+    function Derive: TCssComputedStyle;
+    { Replaces a longhand's computed value (its group is copied first);
+      takes a reference to the value's data. }
+    procedure SetValue(Id: TCssPropertyId; const NewValue: TCssComputedValue);
     { The computed value of a physical longhand. }
     function Value(Id: TCssPropertyId): PCssComputedValue;
     function Keyword(Id: TCssPropertyId): TCssKeyword;
@@ -130,6 +137,39 @@ begin
     Exit;
   if InterlockedDecrement(FReferences) = 0 then
     Free;
+end;
+
+function TCssComputedStyle.Derive: TCssComputedStyle;
+var
+  Group: TCssStructGroup;
+begin
+  Result := TCssComputedStyle.Create;
+  for Group := Low(TCssStructGroup) to High(TCssStructGroup) do
+  begin
+    Result.Structs[Group] := Structs[Group];
+    AddRefStruct(Structs[Group]);
+  end;
+  Result.Custom := Custom.AddRef;
+  Result.PseudoElement := PseudoElement;
+  Result.FontSizeKeywordFactor := FontSizeKeywordFactor;
+  Result.BlockifiesChildren := BlockifiesChildren;
+end;
+
+procedure TCssComputedStyle.SetValue(Id: TCssPropertyId; const NewValue: TCssComputedValue);
+var
+  Group: TCssStructGroup;
+  Copy: PCssStyleStruct;
+  Slot: PCssComputedValue;
+begin
+  { Always a copy: a group may be shared through the struct cache. }
+  Group := PropertyGroup(Id);
+  Copy := CopyStruct(Structs[Group]);
+  ReleaseStruct(Structs[Group]);
+  Structs[Group] := Copy;
+  Slot := StructValue(Structs[Group], PropertySlot(Id));
+  AddRefComputed(NewValue);
+  ReleaseComputed(Slot^);
+  Slot^ := NewValue;
 end;
 
 function TCssComputedStyle.Value(Id: TCssPropertyId): PCssComputedValue;

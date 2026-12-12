@@ -171,7 +171,9 @@ begin
       Result := Result + 3 * Operations[Index].Amount + 2
     else if Operations[Index].Kind = foDropShadow then
       Result := Result + Max(Abs(Operations[Index].OffsetX), Abs(Operations[Index].OffsetY)) +
-        3 * Operations[Index].Amount + 2;
+        3 * Operations[Index].Amount + 2
+    else if Operations[Index].Kind = foReference then
+      Result := Result + Operations[Index].Amount + 2;
 end;
 
 function SpreadExtent(const Content: TGroupExtent; Spread: Single): TGroupExtent;

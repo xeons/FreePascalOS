@@ -465,7 +465,7 @@ begin
     Exit(True);
   if Style.Value(cpOpacity)^.Number < 1 then
     Exit(True);
-  if Style.Value(cpTransform)^.Kind <> cvKeyword then
+  if (Style.Value(cpTransform)^.Kind <> cvKeyword) and not Box.IsRubyPart then
     Exit(True);
   if Style.Keyword(cpIsolation) = kwIsolate then
     Exit(True);

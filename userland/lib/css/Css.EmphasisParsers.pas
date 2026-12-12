@@ -24,8 +24,8 @@
 
 {
   Values of the emphasis mark properties (CSS Text Decoration 4) and of
-  contain-intrinsic-width and -height (CSS Box Sizing 4). Parsed and
-  computed; emphasis marks are not drawn yet.
+  contain-intrinsic-width and -height (CSS Box Sizing 4). The marks are
+  drawn by Web.Text.Emphasis.
 }
 unit Css.EmphasisParsers;
 
