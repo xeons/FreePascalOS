@@ -949,8 +949,6 @@ var
   Element: TJsValue;
 begin
   Values := nil;
-  if JsIsNullish(Value) then
-    Exit(True);
   if not JsIsObject(Value) then
   begin
     R.ThrowTypeError('CreateListFromArrayLike called on non-object');
