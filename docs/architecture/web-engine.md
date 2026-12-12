@@ -515,6 +515,11 @@ URL, settings and the load event delay count that every loader shares):
   and picture sources, scripts, base (the base URL is the first base
   href, kept current), meta (Content-Security-Policy, referrer,
   refresh), title (title changes are reported once per task).
+- Scripts resolve URLs against the first base element with an href
+  (`Web.Bindings.UrlResolution`), which a document keeps found until a
+  base element is connected, disconnected or has its href changed
+  (`TDocument.BaseGeneration`): a page resolving many URLs walked its
+  whole tree each time (about 1 % of YouTube's page thread).
 
 Subresources, each delaying the load event while it loads:
 
@@ -595,23 +600,38 @@ Subresources, each delaying the load event while it loads:
 - The code cache (`Web.Script.CodeCache`, `Web.Script.CodeSaving`,
   `Js.CodeSerialization`): with a store (`ScriptCodeStore`, set by the
   embedder) the preparation thread first digests the script's text
-  (SHA-256) and looks it up by URL and digest; on a hit it only decodes
-  the text and the engine makes the code from the kept bytes. The code
-  a prepared script ran as is kept, and the page's saver writes it to
-  the store 5 s after it ran (when the start of the page has compiled
-  the functions it calls; written again only when more were compiled),
-  or when its document stops. The content process keeps a memory store
-  (64 MiB, an eighth of its memory limit at most; the sandbox writes no
-  files), so later loads in that process use it; `webbrowse
-  --script-cache DIR` keeps files (a header with magic, the engine's
-  identity, URL, digest, length and SHA-256 of the bytes, written to a
-  temporary file and renamed; any mismatch is a miss). Measured with
-  webbrowse (3 runs each): YouTube's script time 4.0 to 3.3 s warm,
-  the load event about 250 ms earlier, playback about 0.4 s earlier;
-  YouTube serves a different module set on some loads (its experiments),
-  which misses. Not done: a store across browser runs (the content
-  process would hand the bytes to the browser process to keep with the
-  HTTP cache entry), and scripts under 48 KiB and inline scripts.
+  (SHA-256) and looks the script up by URL; an entry is used only when
+  it is whole, of this engine build and of this very text
+  (`DecodeCodeEntry`: magic, the engine's identity, URL, digest, length
+  and SHA-256 of the bytes). On a hit the thread only decodes the text
+  and the engine makes the code from the bytes. The code a prepared
+  script ran as is kept, and the page's saver writes it to the store 5 s
+  after it ran (when the start of the page has compiled the functions
+  it calls; written again only when more were compiled), or when its
+  document stops. Stores: in memory (`TMemoryScriptCodeStore`, one entry
+  per URL, least recently used out past its budget); in a folder
+  (`TFolderScriptCodeStore`, a file per key written to a temporary file
+  and renamed, the oldest files out past its budget; `webbrowse
+  --script-cache DIR`); and the content process's
+  (`WebContent.ScriptCode`): memory (64 MiB, an eighth of its memory
+  limit at most) and the browser process. A preparation asks the
+  browser when it starts (`Prefetch`, IpcScriptCodeLoad from the page's
+  thread); the answer (IpcScriptCodeEntry) comes as a message, and the
+  preparation thread waits for it at most 2 s after digesting the text.
+  Code to keep goes to the browser too (IpcScriptCodeSave). The browser
+  (`WebView.NetworkService`) keeps entries in the profile's
+  `script-code` folder (256 MiB) keyed by the site the process is
+  locked to and the URL, so a renderer is only handed code its own
+  site's processes made (code is not checked as code: a compromised
+  renderer could hand over anything, but only to itself); a URL of
+  another site is refused. While private browsing nothing is kept or
+  handed out (`SharedScriptCode` is nil), and clearing the HTTP cache
+  clears the folder. The content process notes on standard error how
+  many scripts ran from the cache. Measured with webbrowse (3 runs
+  each): YouTube's script time 4.0 to 3.3 s warm, the load event about
+  250 ms earlier, playback about 0.4 s earlier; YouTube serves a
+  different module set on some loads (its experiments), which misses.
+  Not cached: scripts under 48 KiB and inline scripts.
 - `Web.Loading.Preloads`: `<link rel=preload>` and the preload scanner,
   which reads, each time the parser pauses for a script, the parser's
   unparsed input from where it stopped (`THtmlParser.UnparsedText`,

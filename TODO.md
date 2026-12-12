@@ -1921,11 +1921,13 @@ cortex-a72` (see "The AArch64 port" in docs/Architecture.md).
 - [x] Code cache (Js.CodeSerialization, Web.Script.CodeCache): compiled code with lazy stubs kept by
       URL and text digest, refused for another build; a memory store in the content process,
       `webbrowse --script-cache DIR`: YouTube's script time 4.0 to 3.3 s warm
-- [ ] Code cache across browser runs: the content process hands the bytes to the browser process to
-      keep with the HTTP cache entry (its sandbox writes no files); inline and small scripts
-- [ ] Interpreter: cache absent properties (848 000 of YouTube's 3.5 million slow named gets walk a
-      whole prototype chain and find nothing), `length` of non-arrays, accessors on the direct
-      prototype; property reads on primitive strings (a million)
+- [x] Code cache across browser runs: the content process asks the browser process, which keeps
+      entries per site in the profile (none while private browsing, cleared with the HTTP cache)
+- [ ] Code cache for inline and small scripts
+- [x] Property caches for keys absent from the whole chain, getters on the direct prototype, `length`
+      of objects that are not arrays, and methods of primitive strings
+- [ ] Fewer chain cache refills: the prototype shape epoch is global and moves whenever any
+      prototype changes (300 000 refills on YouTube); per-prototype validity cells as V8 has
 - [ ] Smaller syntax tree nodes (144 bytes each; the eager part of a bundle is a million of them)
 - [x] Source text kept in one byte per unit when mostly Latin-1 (the rare wider units apart; a lazy
       function lexed from a window of its own text): the shop page's sources 38.2 to 19.5 MB

@@ -616,6 +616,8 @@ begin
     else if (Element.ElementState and ElementStateStyleFromCssom) <> 0 then
       Element.ElementState := Element.ElementState and not ElementStateStyleFromCssom;
   end;
+  if (LocalAtom = AtomHref) and (Namespace = NamespaceNone) and Element.IsHtmlElement(AtomBase) then
+    Inc(FBaseGeneration);
   { Adding an async attribute to a script clears its force async flag. }
   if (LocalAtom = AtomAsync) and (Namespace = NamespaceNone) and Element.IsHtmlElement(AtomScript) and
     Element.HasAttributeAtom(AtomAsync) and
@@ -674,6 +676,8 @@ begin
       RegisterId(TElement(Node), TElement(Node).AttributeValueOf(AtomId));
     if (Node.FNodeType = NodeTypeElement) and IsDocumentNamedKind(TElement(Node)) and not IsInShadowTreeNode(Node) then
       RegisterDocumentNames(TElement(Node));
+    if (Node.FNodeType = NodeTypeElement) and TElement(Node).IsHtmlElement(AtomBase) then
+      Inc(FBaseGeneration);
     Node := Node.NextInShadowIncludingTree(Root);
   end;
 end;
@@ -706,6 +710,8 @@ begin
       UnregisterId(TElement(Node), TElement(Node).AttributeValueOf(AtomId));
     if (Node.FNodeType = NodeTypeElement) and IsDocumentNamedKind(TElement(Node)) and not IsInShadowTreeNode(Node) then
       UnregisterDocumentNames(TElement(Node));
+    if (Node.FNodeType = NodeTypeElement) and TElement(Node).IsHtmlElement(AtomBase) then
+      Inc(FBaseGeneration);
     if Node = FTargetElement then
       FTargetElement := nil;
     if Node = FFocusedElement then

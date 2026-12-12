@@ -744,6 +744,9 @@ type
     FDefaultView: TEventTarget;
     FTargetElement: TElement;
     FFocusedElement: TElement;
+    { Moved whenever an HTML base element is connected, disconnected or
+      has its href changed (the base URL's cache, Web.Bindings.UrlResolution). }
+    FBaseGeneration: LongWord;
     FPendingPointerCapture: TElement;
     FPointerCapture: TElement;
     FBrowsingContext: TObject;
@@ -913,6 +916,13 @@ type
       Web.Dom.Focus runs the focusing steps. A focused element that
       leaves the document is unfocused (the focus fixup). }
     property FocusedElement: TElement read FFocusedElement;
+    property BaseGeneration: LongWord read FBaseGeneration;
+  public
+    { The first base element with an href, as found at CachedBaseGeneration
+      (Web.Bindings.UrlResolution's; 0: none found yet). }
+    CachedBaseElement: TElement;
+    CachedBaseGeneration: LongWord;
+  public
     procedure SetFocusedElementOnly(Element: TElement);
     { The mouse pointer's capture (Pointer Events 3: the pending pointer
       capture target override and the pointer capture target override;
