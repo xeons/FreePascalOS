@@ -3093,15 +3093,35 @@ Script bindings (`Web.Bindings*`, `Web.Script*`):
       end, or stalled ~9 s until the player seeked again)
 - [ ] YouTube: video playback. Media Source Extensions are in and the
       watch page plays (AV1 or VP9 in MP4/WebM, Opus) on the host and in
-      the system, picture and sound, but after about 40 s the player
-      tears down ("Something went wrong"): from about 30 s on,
-      googlevideo's videoplayback answers with 123-byte bodies and no
-      more media arrives. Find out why (likely the player's integrity
-      check not completing in the engine; compare with Firefox's
-      requests). In the system (2 GB guest) the rest of the watch page
+      the system, picture and sound. Some videos (dQw4w9WgXcQ,
+      jNQXAC9IVRw) play to the end; popular ones (9bZkp7q19f0,
+      kJQP7kiw5Fk, dMH0bHeiRNg) stop after about 30-50 s ("Something
+      went wrong"): googlevideo's SABR answers carry stream protection
+      status 2 (attestation pending) from the first request and status 3
+      (refused) from about 25 s on, then no media. BotGuard (google.com/
+      js/th) runs to the end: its program loads in ~250 ms, the snapshot
+      is made, /youtubei/v1/att/log returns an integrity token and every
+      request from ~7 s carries a 96-byte minted PO token; cold and warm
+      loads alike (not a timing race). The same video in a cold headless
+      Firefox profile plays 70 s with no stream protection events, so the
+      server trusts that client and not this one. Probes BotGuard makes
+      that the engine still lacks (webbrowse --missing): CSS properties
+      as CSSStyleProperties.prototype accessors (they are answered on the
+      wrapper), navigator.userActivation (no user activation tracking),
+      deviceMemory, gpu, keyboard, performance.memory. Implement them as
+      the specs say (not to pass the check); the decision itself is the
+      server's. In the system (2 GB guest) the rest of the watch page
       also stays skeletons while the video plays. Google Fonts serves
       TTF instead of WOFF2 to the engine's user agent (20 MB of YouTube
       Sans per visit)
+- [x] YouTube's uBO scriptlets ran in no page: the page's scriptlet script
+      did not compile, as jsonpath.fn's `JSONPath` class (no constructor
+      of its own) read `function JSONPath() { [native code] }` from
+      Function.prototype.toString when the image was built. A class's
+      default constructor now has the class's source text; a scriptlet
+      script that does not compile is reported
+- [x] window.opener, the bar props (BarProp), screen.availLeft/availTop/
+      left/top; webbrowse --missing and --reads (what a site probes)
 - [x] Media elements play: libwebmedia players (WebM, MP4, Ogg, MP3, FLAC,
       WAV; VP8, VP9, AV1, Opus, Vorbis, FLAC, MP3, PCM) off the page thread,
       frames to the video's box, sound through libaudio with A/V sync on the

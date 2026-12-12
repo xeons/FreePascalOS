@@ -348,7 +348,14 @@ reads its freed globals or shapes. A sharing engine is freed after the
 runtime's owner, or its realm and host classes are kept until then.
 `EvaluateBuiltin` compiles an embedder's built-ins written in
 JavaScript (their sources are marked `Builtin`: Function.prototype.
-toString gives native code). A not-a-function error names the callee
+toString gives native code; a class gives its whole source text, also
+one without a constructor of its own, whose default constructor takes
+the class's range from its scope). Three realm observers serve debugging
+tools (nil and free otherwise): `MissingPropertyObserver` (a [[Get]]
+answering undefined or a [[HasProperty]] answering false),
+`PropertyReadObserver` (each [[Get]] reaching TJsObject.Get) and
+`EngineErrorObserver` (each error `ThrowError` makes, not a script's
+throw). A not-a-function error names the callee
 as V8 does ("a.b.c is not a function"), from the source text at the
 call. Math.floor, ceil and round work on the whole double range (the
 runtime's Floor gives 32 bits), and assigning an object or array

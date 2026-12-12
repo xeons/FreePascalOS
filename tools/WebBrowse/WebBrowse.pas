@@ -49,6 +49,11 @@
     --every-frame  lay out at every frame as soon as anything is due (no
                    render-blocking style sheets, no parser batches)
     -e JS          evaluate JS once the page is quiet; print the result
+    --missing FILE what page scripts looked for on platform objects (the
+                   window, wrappers, interface prototypes) and did not
+                   find, with counts (features a site probes and lacks),
+                   and the errors the engine threw
+    --reads FILE   every property page scripts read on platform objects
     --preload FILE run this script in every document (frames too) before
                    the page's own scripts (watching a site from inside)
     --do STEP      then what a user does, each step once the page is quiet
@@ -100,6 +105,7 @@ uses
   WebView.ContentBlocking.Pages,
   WebBrowse.HostNetwork,
   WebBrowse.Preload,
+  WebBrowse.MissingProperties,
   WebBrowse.Session;
 
 var
@@ -107,6 +113,7 @@ var
   Index: Integer;
   Argument: string;
   ScriptFaultsReported: Integer = 0;
+  BrowseResult: Integer;
 
 { A Pascal exception the script engine turned into an InternalError is
   an engine bug: its back trace on standard error (the first few). }
@@ -227,6 +234,10 @@ begin
     end
     else if Argument = '--trust-ca' then
       TrustCertificateFile(NextArgument)
+    else if Argument = '--missing' then
+      InstallMissingPropertyLog(NextArgument)
+    else if Argument = '--reads' then
+      InstallPropertyReadLog(NextArgument)
     else if Argument = '--preload' then
       InstallPreloadScript(NextArgument)
     else if Argument = '--do' then
@@ -262,5 +273,7 @@ begin
     the collector does not see). }
   if GetEnvironmentVariable('JS_GC_STRESS') <> '' then
     ContextHeapThreshold := 16 * 1024;
-  Halt(RunBrowse(Options));
+  BrowseResult := RunBrowse(Options);
+  WriteMissingPropertyLog;
+  Halt(BrowseResult);
 end.

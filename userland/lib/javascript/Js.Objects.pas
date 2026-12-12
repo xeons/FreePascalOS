@@ -282,6 +282,12 @@ type
     'unsafe-eval'): False refuses to compile Source (eval or Function),
     and an EvalError is thrown. }
   TJsCompileStringsCheck = function(Realm: TJsRealm; const Source: UnicodeString): Boolean of object;
+  { Told of a property lookup (debugging: one that found nothing, or
+    each [[Get]]): Holder is the object the lookup started at. }
+  TJsPropertyLookupObserver = procedure(Realm: TJsRealm; Holder: TJsObject; Key: TJsValue) of object;
+  { Told of an error the engine itself throws (a TypeError for a call of
+    undefined, a RangeError ...), not of a script's throw statement. }
+  TJsEngineErrorObserver = procedure(Realm: TJsRealm; Kind: TJsErrorKind; const Message: string) of object;
 
   TJsRealm = class
   private
@@ -312,6 +318,16 @@ type
     CallerRealm: TJsRealm;
     { Asked before eval and Function compile a string (nil: always). }
     CompileStringsCheck: TJsCompileStringsCheck;
+    { Debugging: told of every property lookup that finds nothing (a
+      [[Get]] answering undefined or a [[HasProperty]] answering false, so
+      also an undeclared global; nil: nobody): a page's missing platform
+      features. }
+    MissingPropertyObserver: TJsPropertyLookupObserver;
+    { Debugging: told of property lookups by [[Get]] before they are
+      answered (lookups an inline cache answers are not seen). }
+    PropertyReadObserver: TJsPropertyLookupObserver;
+    { Debugging: told of every error the engine throws (nil: nobody). }
+    EngineErrorObserver: TJsEngineErrorObserver;
     constructor Create(ARuntime: TJsRuntime);
     { HostEnsureCanCompileStrings: False with an EvalError thrown. }
     function MayCompileStrings(const Source: UnicodeString): Boolean;
@@ -1048,6 +1064,8 @@ begin
       Exit(Found);
     Current := Current.Proto;
   end;
+  if Assigned(R.MissingPropertyObserver) then
+    R.MissingPropertyObserver(R, Self, Key);
   Result := 0;
 end;
 
@@ -1061,6 +1079,8 @@ var
   Desc: TJsPropertyDescriptor;
   Found: Integer;
 begin
+  if Assigned(R.PropertyReadObserver) then
+    R.PropertyReadObserver(R, Self, Key);
   Current := Self;
   while Current <> nil do
   begin
@@ -1110,6 +1130,8 @@ begin
     end;
     Current := Current.Proto;
   end;
+  if Assigned(R.MissingPropertyObserver) then
+    R.MissingPropertyObserver(R, Self, Key);
   Result := JsUndefined;
 end;
 
@@ -1772,6 +1794,8 @@ end;
 
 function TJsRealm.ThrowError(Kind: TJsErrorKind; const Message: string): TJsValue;
 begin
+  if Assigned(EngineErrorObserver) then
+    EngineErrorObserver(Self, Kind, Message);
   Result := Throw(JsObjectValue(NewError(Kind, Message)));
 end;
 

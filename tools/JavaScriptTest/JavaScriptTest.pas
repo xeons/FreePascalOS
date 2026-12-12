@@ -45,6 +45,7 @@ uses
   Js.Runtime,
   Js.Objects,
   Js.Functions,
+  Js.Strings,
   Js.Operations,
   Js.Interpreter,
   Js.ArrayBuffers,
@@ -393,6 +394,68 @@ type
     Seen: string;
     function Allowed(Realm: TJsRealm; const Source: UnicodeString): Boolean;
   end;
+
+  { The realm's debugging observers: what they were told, as text. }
+  TLookupWatcher = class
+  public
+    Missing, Read, Errors: string;
+    procedure PropertyMissing(Realm: TJsRealm; Holder: TJsObject; Key: TJsValue);
+    procedure PropertyRead(Realm: TJsRealm; Holder: TJsObject; Key: TJsValue);
+    procedure EngineErrorThrown(Realm: TJsRealm; Kind: TJsErrorKind; const Message: string);
+  end;
+
+function KeyText(Realm: TJsRealm; Key: TJsValue): string;
+begin
+  if JsIsString(Key) then
+    Result := StringToUtf8(Realm.Heap, JsAsString(Key))
+  else
+    Result := '?';
+end;
+
+procedure TLookupWatcher.PropertyMissing(Realm: TJsRealm; Holder: TJsObject; Key: TJsValue);
+begin
+  Missing := Missing + KeyText(Realm, Key) + ';';
+end;
+
+procedure TLookupWatcher.PropertyRead(Realm: TJsRealm; Holder: TJsObject; Key: TJsValue);
+begin
+  Read := Read + KeyText(Realm, Key) + ';';
+end;
+
+procedure TLookupWatcher.EngineErrorThrown(Realm: TJsRealm; Kind: TJsErrorKind; const Message: string);
+begin
+  if Kind = ekType then
+    Errors := Errors + 'TypeError;';
+end;
+
+{ Missing lookups ([[Get]] and `in`), reads and the engine's own errors
+  reach the realm's observers; a script's throw is not the engine's. }
+procedure TestLookupObservers;
+var
+  Engine: TJsEngine;
+  Watcher: TLookupWatcher;
+begin
+  Engine := TJsEngine.Create;
+  Watcher := TLookupWatcher.Create;
+  try
+    Engine.Evaluate('var probe = { here: 1 };');
+    Engine.Realm.MissingPropertyObserver := @Watcher.PropertyMissing;
+    Engine.Realm.PropertyReadObserver := @Watcher.PropertyRead;
+    Engine.Realm.EngineErrorObserver := @Watcher.EngineErrorThrown;
+    Engine.Evaluate('probe["not" + "Here"]; "alsoNot" in probe; probe["he" + "re"];' +
+      'try { null.x; } catch (e) {} try { throw new TypeError("own"); } catch (e) {}');
+    Engine.Realm.MissingPropertyObserver := nil;
+    Engine.Realm.PropertyReadObserver := nil;
+    Engine.Realm.EngineErrorObserver := nil;
+    Check((Pos('notHere;', Watcher.Missing) > 0) and (Pos('alsoNot;', Watcher.Missing) > 0) and
+      (Pos('here;', Watcher.Missing) = 0), 'api: missing property observer');
+    Check(Pos('here;', Watcher.Read) > 0, 'api: property read observer');
+    Check(Watcher.Errors = 'TypeError;', 'api: engine error observer (not a script''s throw)');
+  finally
+    Watcher.Free;
+    Engine.Free;
+  end;
+end;
 
 function TCompileGate.Allowed(Realm: TJsRealm; const Source: UnicodeString): Boolean;
 begin
@@ -933,6 +996,7 @@ begin
     for Index := 0 to Files.Count - 1 do
       RunScript(Files[Index]);
     TestEmbedding;
+    TestLookupObservers;
     TestPascalExceptions;
     TestBinaryData;
     TestModuleLoading;
