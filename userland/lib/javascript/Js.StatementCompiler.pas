@@ -356,6 +356,10 @@ begin
     else
       ExpressionDiscard(Node.A);
   end;
+  { The first iteration has its own copy too: closures in the head's
+    initializers keep the bindings as they were. }
+  if Scope.HasEnvironment then
+    Emit(opCopyScope);
   Control := NewLoopControl(Self);
   Start := Here;
   ExitPatches := nil;
@@ -404,6 +408,13 @@ begin
   FPendingLabels := nil;
   Iterator := AllocateRegister;
   Value := AllocateRegister;
+  { var a = initializer in object (Annex B, sloppy code): assigned
+    first. }
+  if (Node.A.Kind = nkVariables) and (Node.A.List[0].B <> nil) then
+  begin
+    NamedExpression(Node.A.List[0].B, Value, Node.A.List[0].A.Text);
+    BindPattern(Node.A.List[0].A, Value, bmVar);
+  end;
   { The object is evaluated with the loop's names in their dead zone. }
   EnterScope(Scope);
   Emit(opForInStart, Iterator, Expression(Node.B, -1));

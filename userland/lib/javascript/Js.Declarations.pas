@@ -99,6 +99,9 @@ procedure DeclareBlockFunctionVars(FunctionScope: TJsScope; Arena: TJsAstArena);
 { The parameters bound by Pattern count as initialized from Position
   on: with parameter expressions, a parameter read before (in its own
   default or an earlier one) is in its dead zone. }
+{ The lexical names of a for-in/of head: declared after its
+  expression, which sees them in their dead zone. }
+procedure MarkLexicalsDeclaredAt(Scope: TJsScope; Position: Integer);
 procedure MarkParametersInitialized(Scope: TJsScope; Pattern: TJsNode; Position: Integer);
 
 { Where an arrow's parameter (parsed as an expression) ends: after the
@@ -315,6 +318,15 @@ begin
   Names[High(Names)].Name := Name;
   Names[High(Names)].Flags := Flags;
   Result := True;
+end;
+
+procedure MarkLexicalsDeclaredAt(Scope: TJsScope; Position: Integer);
+var
+  Index: Integer;
+begin
+  for Index := 0 to Scope.VariableCount - 1 do
+    if Scope.Variables[Index].IsLexical then
+      Scope.Variables[Index].DeclarationStart := Position;
 end;
 
 procedure MarkParametersInitialized(Scope: TJsScope; Pattern: TJsNode; Position: Integer);

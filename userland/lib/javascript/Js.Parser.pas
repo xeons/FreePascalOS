@@ -1511,6 +1511,9 @@ begin
       Kind := dkLet;
     Init := ParseVariableStatement(Kind, True);
   end
+  else if IsAwait and IsContextual(jwAsync) and (PeekToken.Kind = tkIdentifier) and (PeekToken.Word = jwOf) then
+    { for await (async of ...): async is the target, not an arrow. }
+    Init := ParseIdentifierReference
   else
   begin
     FDeferCoverError := True;
@@ -1553,6 +1556,10 @@ begin
       Result.B := ParseAssignment
     else
       Result.B := ParseExpression;
+    { The head's lexical names are in their dead zone in the expression
+      (bound only per iteration). }
+    if Init.Kind = nkVariables then
+      MarkLexicalsDeclaredAt(Scope, FPreviousFinish);
     Expect(tkRightParen);
   end
   else
@@ -2246,7 +2253,20 @@ begin
       FLabelBase := FLabelCount;
       FLoopDepth := 0;
       FSwitchDepth := 0;
-      Block := ParseBlock;
+      { Its own var scope, like a function body. }
+      Block := NewNode(nkBlock);
+      Expect(tkLeftBrace);
+      Block.Scope := PushScope(skBlock);
+      Block.Scope.IsFunctionBody := True;
+      while FToken.Kind <> tkRightBrace do
+      begin
+        if FToken.Kind = tkEnd then
+          Unexpected;
+        Block.Add(ParseStatementListItem);
+      end;
+      Next;
+      DeclareBlockFunctionVars(FScope, FArena);
+      PopScope;
       FScope := SavedScope;
       FFunction := SavedFunction;
       FInClassField := SavedClassField;
@@ -2572,7 +2592,7 @@ begin
     begin
       if (Key.Kind <> nkString) or (StartToken.Kind <> tkIdentifier) then
         Unexpected;
-      if (KeyName = 'yield') and (FInGenerator or FStrict) or (KeyName = 'await') and FInAsync then
+      if (KeyName = 'yield') and (FInGenerator or FStrict) or (KeyName = 'await') and (FInAsync or FInStaticBlock) then
         Unexpected;
       DeclareName(KeyName, Kind, StartToken);
       Element := NewIdentifier(KeyName, StartToken);
@@ -3468,7 +3488,7 @@ begin
       { Shorthand (name) or the cover form (name = value). }
       if (StartToken.Kind <> tkIdentifier) or Computed then
         Unexpected;
-      if ((KeyName = 'yield') and (FInGenerator or FStrict)) or ((KeyName = 'await') and FInAsync) then
+      if ((KeyName = 'yield') and (FInGenerator or FStrict)) or ((KeyName = 'await') and (FInAsync or FInStaticBlock)) then
         Unexpected;
       { An identifier reference: no reserved word, escaped or not. }
       if (StartToken.Escaped and FLexer.IsReservedName(StartToken.Name)) or
