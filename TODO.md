@@ -2898,8 +2898,9 @@ Script bindings (`Web.Bindings*`, `Web.Script*`):
       window's interfaces, so errors the window's natives and platform
       scripts throw are the window's TypeErrors (instanceof fails in
       .worker, .sharedworker and .serviceworker variants); streams per
-      the Streams Standard (BYOB readers, tee, pipeTo options, queuing
-      strategies, byte streams); in XHTML documents innerHTML and
+      the Streams Standard (BYOB readers, tee, pipeTo options, byte
+      streams, ReadableByteStreamController, WritableStreamDefaultWriter
+      and the controllers as interfaces); in XHTML documents innerHTML and
       insertAdjacentHTML still serialize and parse as HTML (not XML),
       the XML parser does not put template contents in their fragment,
       and :link/:target differ (dom/nodes, domparsing xhtml tests);
@@ -3118,6 +3119,24 @@ Script bindings (`Web.Bindings*`, `Web.Script*`):
       display: none and for pseudo-elements
 - [ ] Web Audio (window.AudioContext): YouTube shows its voice search button
       only with it
+- [x] Platform features YouTube's scripts look up (webbrowse --missing):
+      user activation (navigator.userActivation; window.open, form
+      targets, fullscreen and pointer lock gated by it, audible autoplay
+      when the host blocks it), the CSS properties as accessors of
+      CSSStyleProperties.prototype, navigator.deviceMemory,
+      navigator.keyboard (Keyboard Map, Keyboard Lock),
+      ByteLengthQueuingStrategy and CountQueuingStrategy.
+      performance.memory is Chrome's alone and stays out
+- [ ] More of what those scripts look up, standard and missing, by how
+      often: trustedTypes (needs eval of a TrustedScript in
+      libjavascript), scheduler.postTask with TaskController and
+      TaskSignal, the Streams classes above, navigator.locks (Web Locks,
+      shared by the origin's processes), navigator.mediaCapabilities,
+      navigator.mediaSession, cookieStore, document.hasStorageAccess,
+      URLPattern, Notification, CryptoKey, SuppressedError
+- [ ] The browser's setting for audible autoplay: plumb it to
+      TPageScriptExecutor.AudibleAutoplayBlocked through the web view
+      and the content process (allowed until then)
 - [x] @font-face in `<style>` sheets is loaded (DocumentSheets asks for a
       sheet with @import or @font-face; the loader hears when an inline
       sheet or rule is retired: OnSheetObjectRetiring); WebLoadTest's

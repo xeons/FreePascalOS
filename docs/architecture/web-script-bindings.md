@@ -134,8 +134,10 @@ selectors are cached); HTMLElement and about seventy element interfaces,
 mostly reflection, with click() and its checkbox activation, focus
 events, dataset, style (`Web.Bindings.Style`: CSSStyleDeclaration over
 the style attribute with libcss's declaration parser and serializer;
-the properties by camel-cased, dashed and -webkit- names are answered by
-the wrapper rather than an accessor pair each), the hyperlink URL parts,
+the CSS properties are accessor pairs on CSSStyleProperties.prototype
+under their camel-cased, dashed and webkit-cased names, as CSSOM has
+them, made on first lookup from one member table for the process,
+`Web.Bindings.CssProperties`), the hyperlink URL parts,
 form controls' value and checkedness with their dirty flags, radio
 groups, select and option selectedness, constraint validation basics,
 form.elements and GET submission (`Web.Bindings.FormControls`); NodeList,
@@ -559,8 +561,10 @@ error) over `TScriptEnvironment`:
 | 10-performance | Performance (now, timeOrigin, timing, navigation, entries, marks, measures), PerformanceObserver, PerformanceNavigationTiming from the loader's moments |
 | 20-storage | Storage, localStorage and sessionStorage: a proxy over the environment's `TWebStorageArea` (named properties, `in`, Object.keys, the 5 MiB quota) |
 | 30-window | Image, Option and Audio factories; requestAnimationFrame at the window's rendering opportunities (a 16 ms beat without them); requestIdleCallback; Screen; matchMedia with change events; the CSS namespace (supports through libcss, escape); Crypto (getRandomValues, randomUUID, subtle.digest with libcryptography); navigator plugins, mime types, permissions, sendBeacon |
+| 31-user-activation | UserActivation and navigator.userActivation; `internal.hasTransientActivation`, `hasStickyActivation` and `consumeUserActivation` for the gated APIs (see "User activation") |
+| 32-device | navigator.deviceMemory (Device Memory) and navigator.keyboard (Keyboard, KeyboardLayoutMap: Keyboard Map and Keyboard Lock), secure contexts only, from `Web.DeviceInfo` (natives in `Web.Script.NativeDevice`) |
 | 35-fonts | FontFace, FontFaceSet, document.fonts (settled at once: style sheets' fonts are the loader's) |
-| 40-streams-blobs | ReadableStream (default readers, tee, pipes, async iteration), WritableStream, TransformStream, TextDecoderStream and TextEncoderStream; Blob, File, FileReader, blob: URLs; FormData |
+| 40-streams-blobs | ReadableStream (default readers, tee, pipes, async iteration; a strategy's size measures the queue), ByteLengthQueuingStrategy, CountQueuingStrategy, WritableStream, TransformStream, TextDecoderStream and TextEncoderStream; Blob, File, FileReader, blob: URLs; FormData |
 | 50-fetch | AbortController and AbortSignal (abort, timeout, any), Headers (guards, forbidden names), Request, Response (the body mixin, clone with tee), fetch(), XMLHttpRequest (all response types; synchronous requests too) |
 | 54-structured-clone | structuredClone and the clone postMessage makes within a heap (HTML StructuredSerializeWithTransfer): primitives, arrays, objects, wrapper objects, Date, RegExp, Map, Set, errors by name, DOMException, ArrayBuffer (resizable too; transferred ones copied, then detached), typed arrays and DataView over the cloned buffers, Blob, File, the hooks of other files (`internal.cloneHooks`); a MessagePort is transferred only when it is in the transfer list, and one the message refers to that is not is a DataCloneError (`internal.cloneTransferring`) |
 | 55-serialization | StructuredSerialize to text and back, for values going to another heap (worker agents, BroadcastChannel, message links): primitives, arrays, objects, the wrapper objects, Date, RegExp, Map, Set, errors, ArrayBuffer, typed arrays and DataView, Blob, File, transferred ports |
@@ -578,7 +582,7 @@ error) over `TScriptEnvironment`:
 | 72-selection | Range.getClientRects and getBoundingClientRect (the layout's line fragments of the text in the range, the boxes of the elements in it: `TScriptLayout.TextRects`); selectionchange, once a task for any number of changes |
 | 74-cssom | CSSStyleSheet.replace (replaceSync, then a settled promise) |
 | 75-observers | IntersectionObserver and ResizeObserver (checked after observe() and every 200 ms while something is observed) |
-| 79-media-elements | HTMLMediaElement per the HTML spec over the native media backend (media.md, "Web media"): the load algorithm (abort, emptied, pending play promises rejected), resource selection (src attribute, `<source>` children with type and media, waiting for a source, a stable state first), networkState and readyState with their events (loadstart, durationchange, resize, loadedmetadata, loadeddata, canplay, canplaythrough, playing, waiting, timeupdate every 250 ms, seeking, seeked, ended, progress, suspend, error), play()/pause() promises, autoplay (muted only), loop, preload=none deferral, currentTime and fastSeek clamped to seekable, buffered/seekable/played TimeRanges, volume, muted, playbackRate, the poster flag, MediaError, getVideoPlaybackQuality. Without a backend (no libwebmedia) every source fails as unsupported. Natives: `Web.Script.NativeMedia`; the player's notices come through `Web.Media.Elements` (a session per element, its image provider, the element kept alive while playing); `Web.Media.Mutations` watches src changes and inserted sources; `Web.Media.Resources` is the ranged, bounded resource stream |
+| 79-media-elements | HTMLMediaElement per the HTML spec over the native media backend (media.md, "Web media"): the load algorithm (abort, emptied, pending play promises rejected), resource selection (src attribute, `<source>` children with type and media, waiting for a source, a stable state first), networkState and readyState with their events (loadstart, durationchange, resize, loadedmetadata, loadeddata, canplay, canplaythrough, playing, waiting, timeupdate every 250 ms, seeking, seeked, ended, progress, suspend, error), play()/pause() promises, autoplay and play() under the autoplay policy (sound waits for sticky activation when the host blocks audible autoplay; see "User activation"), loop, preload=none deferral, currentTime and fastSeek clamped to seekable, buffered/seekable/played TimeRanges, volume, muted, playbackRate, the poster flag, MediaError, getVideoPlaybackQuality. Without a backend (no libwebmedia) every source fails as unsupported. Natives: `Web.Script.NativeMedia`; the player's notices come through `Web.Media.Elements` (a session per element, its image provider, the element kept alive while playing); `Web.Media.Mutations` watches src changes and inserted sources; `Web.Media.Resources` is the ranged, bounded resource stream |
 | 79-media-controls | The native controls of a media element with `controls`: pointer state per element, hover, dragging the seek and volume tracks, clicks (play, mute, fullscreen, the picture), double click to fullscreen, keys when focused (Space/k, arrows, Home/End, m, f), the bar hiding while playing; the painter draws them from `TMediaSession.Controls` (`Web.Media.Controls` geometry, `Web.Paint.MediaControls`), `natives.mediaControlsHit` answers what is under a point |
 | 79-media-source | Media Source Extensions (media.md, "Media Source Extensions"): MediaSource, SourceBuffer, SourceBufferList, ManagedMediaSource, ManagedSourceBuffer, BufferedChangeEvent; createObjectURL of a MediaSource; the element's buffered, seekable and duration from the source |
 | 80-structured-serialize | StructuredSerializeForStorage and StructuredDeserialize to and from bytes (see "IndexedDB, the Cache API and navigator.storage") |
@@ -873,14 +877,35 @@ viewport above everything. requestPointerLock (a promise),
 exitPointerLock, pointerLockElement, pointerlockchange and
 pointerlockerror, MouseEvent's movementX and movementY (also in the
 dictionary). Both ask the host through the script environment
-(`RequestFullscreen`, `RequestPointerLock`: granted, denied without a
-user gesture, or unsupported); removing the element, or the host
+(`RequestFullscreen`, `RequestPointerLock`: granted, denied, or
+unsupported); requestFullscreen first needs transient user activation
+and consumes it, requestPointerLock needs it unless the page itself
+released its last lock; removing the element, or the host
 leaving the mode by itself (the platform callbacks onFullscreenEnded and
 onPointerLockEnded) ends it. A sandboxed frame locks the pointer only
 with allow-pointer-lock. The web view asks the browser (which then
 fills the screen with the page alone) and locks the pointer through the
 display server (see the web view and the display server's pointer
 lock); Escape leaves the lock, else fullscreen.
+
+**User activation** (HTML "User activation"; `Web.UserActivation`,
+`Web.Script.UserActivation`, `platform/31-user-activation.js`). Each
+window (`TBindingContext.UserActivation`) keeps the time of its last
+activation and of its last history-action activation: it has sticky
+activation once activated, transient activation for 5 seconds after
+(`TransientActivationMilliseconds`), unless consumed. A trusted event
+whose `TEvent.TriggersUserActivation` says so - keydown but not
+Escape, mousedown, pointerdown of a mouse, pointerup of other pointers,
+touchend - tells its document's observers (`TDocument.
+NotifyUserActivation`) before it is dispatched; the window's observer
+activates the window, its ancestors' windows and its descendants of
+the same origin. Consuming (window.open, a form opening a new window,
+requestFullscreen) clears the transient activation of every window of
+the top-level window's tree. The pop-up blocking of the web view
+judges `OpenWindow`'s UserActivated; media with sound plays without
+sticky activation only when the environment's `AudibleAutoplayAllowed`
+says so (`TPageScriptExecutor.AudibleAutoplayBlocked`, off by
+default); play() then rejects with NotAllowedError.
 
 **Rejected promises** (HTML 8.1.4.7): a promise left rejected at a
 checkpoint gets a task (`natives.onUnhandledRejection`) that fires
