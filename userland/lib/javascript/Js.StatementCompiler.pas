@@ -457,12 +457,12 @@ begin
   ReleaseTo(Mark);
 end;
 
-{ for await: next() is awaited each time; leaving early calls return()
-  (not awaited). }
+{ for await: next() is awaited each time; leaving early (break, return
+  or an exception in the body) calls return() (not awaited). }
 procedure TJsStatementCompiler.CompileForAwait(Node: TJsNode);
 var
   Control, Closer: TJsControl;
-  Mark, Iterator, Value, Start, Done, Base, Flag: Integer;
+  Mark, Iterator, Value, Start, Done, Base, Flag, BodyStart, BodyEnd, Skip, HandlerPC, Caught: Integer;
   Scope: TJsScope;
   Labels: array of UnicodeString;
 begin
@@ -495,13 +495,25 @@ begin
   { A sync iterator's values may be promises (async-from-sync). }
   Emit(opAwait, Value, Value);
   ReleaseTo(Value + 1);
+  BodyStart := Here;
   EnterScope(Scope);
   BindLoopTarget(Node.A, Value);
   Statement(Node.D);
   LeaveScope(Scope);
   EmitJumpTo(Start);
+  BodyEnd := Here;
+  { An exception in the body: return() is called (its errors ignored,
+    its result not awaited) and the exception carries on. }
+  Skip := EmitJump;
+  HandlerPC := Here;
+  Caught := AllocateRegister;
+  Emit(opIteratorCloseQuiet, Iterator);
+  Emit(opRethrowCompletion, Caught);
+  ReleaseTo(Value + 1);
+  AddHandler(BodyStart, BodyEnd, HandlerPC, Caught, Control.EnvironmentDepth, True, Closer.Gaps);
   Dec(FControlCount);
   Closer.Free;
+  PatchHere(Skip);
   PatchHere(Done);
   PopControl(Control, Here, Start);
   ReleaseTo(Mark);
