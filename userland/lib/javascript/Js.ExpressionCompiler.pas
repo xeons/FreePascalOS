@@ -626,7 +626,7 @@ var
   Property_: TJsNode;
   Name: UnicodeString;
   Flags: Integer;
-  Computed: Boolean;
+  Computed, NamedAtRunTime: Boolean;
 begin
   if Target < 0 then
     Target := AllocateRegister;
@@ -646,11 +646,13 @@ begin
     else if (Flags and (PropertyFlagMethod or PropertyFlagGetter or PropertyFlagSetter)) <> 0 then
     begin
       Key := CompileKey(Property_.A, Computed, -1);
-      if Computed or not KeyIsName(Property_.A, Name) then
+      { A numeric key names the function at run time, like a computed one. }
+      NamedAtRunTime := Computed or not KeyIsName(Property_.A, Name);
+      if NamedAtRunTime then
         Name := '';
-      Value := CompileFunctionNode(Property_.B, -1, Name, not Computed);
+      Value := CompileFunctionNode(Property_.B, -1, Name, not NamedAtRunTime);
       Emit(opSetHome, Value, Target);
-      if Computed then
+      if NamedAtRunTime then
         Emit(opSetFunctionName, Value, Key, Ord((Flags and PropertyFlagGetter) <> 0) +
           2 * Ord((Flags and PropertyFlagSetter) <> 0));
       if (Flags and PropertyFlagGetter) <> 0 then

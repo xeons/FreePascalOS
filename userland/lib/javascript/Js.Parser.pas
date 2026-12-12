@@ -1513,7 +1513,7 @@ var
   IsAwait: Boolean;
   Kind: TJsDeclarationKind;
   Scope: TJsScope;
-  SavedCover: Integer;
+  SavedCover, Index: Integer;
 begin
   StartToken := FToken;
   Next;
@@ -1554,6 +1554,8 @@ begin
   end;
   if (Init <> nil) and (IsContextual(jwOf) or (FToken.Kind = tkIn)) then
   begin
+    if IsAwait and (FToken.Kind = tkIn) then
+      Unexpected;
     if FToken.Kind = tkIn then
       Result := NewNodeAt(nkForIn, StartToken)
     else
@@ -1594,6 +1596,12 @@ begin
   begin
     if IsAwait then
       Unexpected;
+    { A const, or a pattern, of a for(;;) head is initialised. }
+    if (Init <> nil) and (Init.Kind = nkVariables) then
+      for Index := 0 to Init.Count - 1 do
+        if (Init.List[Index].B = nil) and ((Init.Flags = Ord(dkConst)) or
+          (Init.List[Index].A.Kind <> nkIdentifier)) then
+          Fail('Missing initializer in destructuring or const declaration');
     Result := NewNodeAt(nkFor, StartToken);
     Result.A := Init;
     Expect(tkSemicolon);
@@ -1998,7 +2006,7 @@ begin
       Fail('Getter must not have any formal parameters');
   end
   else if Info.Kind = fkSetter then
-    if Info.ParameterCount <> 1 then
+    if (Info.ParameterCount <> 1) or (Info.Parameters[0].Kind = nkRest) then
       Fail('Setter must have exactly one formal parameter');
 end;
 

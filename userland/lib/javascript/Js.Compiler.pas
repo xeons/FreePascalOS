@@ -608,7 +608,13 @@ begin
     else if KeyIsName(Member.A, Name) then
       Emit(opDefineField, -1, AtomConstant(Name), Value, NewCache)
     else
-      Emit(opDefineIndex, -1, CompileKey(Member.A, False, -1), Value);
+    begin
+      { A numeric key: the field's function is named by its string. }
+      Key := CompileKey(Member.A, False, -1);
+      if (Member.B <> nil) and IsAnonymousDefinition(Member.B) then
+        Emit(opSetFunctionName, Value, Key, 0);
+      Emit(opDefineIndex, -1, Key, Value);
+    end;
     ReleaseTo(Mark);
   end;
 end;
@@ -622,7 +628,7 @@ var
   DefaultConstructor: TJsCode;
   Variable: TJsVariable;
   Flags: Word;
-  IsStatic, Computed: Boolean;
+  IsStatic, Computed, NamedAtRunTime: Boolean;
   Scope: TJsScope;
 begin
   if Target < 0 then
@@ -763,14 +769,14 @@ begin
       Continue;
     end;
     Key := CompileKey(Member.A, Computed, -1);
+    { A numeric key names the method at run time, like a computed one. }
     MemberName := '';
-    if not Computed then
-      KeyIsName(Member.A, MemberName);
-    if (not Computed) and (Member.A.Kind = nkNumber) then
-      MemberName := UnicodeString(FloatToStr(Member.A.Number));
-    Value := CompileFunctionNode(Member.B, -1, MemberName, not Computed);
+    NamedAtRunTime := Computed or not KeyIsName(Member.A, MemberName);
+    if NamedAtRunTime then
+      MemberName := '';
+    Value := CompileFunctionNode(Member.B, -1, MemberName, not NamedAtRunTime);
     Emit(opSetHome, Value, TargetObject);
-    if Computed then
+    if NamedAtRunTime then
       Emit(opSetFunctionName, Value, Key, Ord((Flags and PropertyFlagGetter) <> 0) +
         2 * Ord((Flags and PropertyFlagSetter) <> 0));
     if (Flags and PropertyFlagGetter) <> 0 then
