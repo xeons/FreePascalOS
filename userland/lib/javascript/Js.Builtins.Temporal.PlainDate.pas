@@ -51,7 +51,8 @@ uses
   Js.Builtins.Temporal.Objects,
   Js.Builtins.Temporal.Options,
   Js.Builtins.Temporal.Conversions,
-  Js.Builtins.Temporal.DateProperties;
+  Js.Builtins.Temporal.DateProperties,
+  Js.Builtins.Intl;
 
 function DateArgument(R: TJsRealm; Args: PJsValueArray; ArgCount, Index: Integer; const Name: string): Int64;
 begin
@@ -246,7 +247,9 @@ end;
 function PlainDateToLocaleString(R: TJsRealm; const This: TJsValue; Args: PJsValueArray; ArgCount: Integer;
   const NewTarget: TJsValue): TJsValue;
 begin
-  Result := TextValue(R, TemporalDateToString(ThisPlainDate(This, 'toLocaleString'), scAuto));
+  ThisPlainDate(This, 'toLocaleString');
+  Result := TemporalToLocaleString(R, This, Arg(Args, ArgCount, 0), Arg(Args, ArgCount, 1));
+  CheckPending(Result);
 end;
 
 function PlainDateToPlainDateTime(R: TJsRealm; const This: TJsValue; Args: PJsValueArray; ArgCount: Integer;

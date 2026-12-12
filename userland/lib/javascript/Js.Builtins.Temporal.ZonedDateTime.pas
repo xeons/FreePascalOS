@@ -54,7 +54,8 @@ uses
   Js.Builtins.Temporal.Objects,
   Js.Builtins.Temporal.Options,
   Js.Builtins.Temporal.Conversions,
-  Js.Builtins.Temporal.DateProperties;
+  Js.Builtins.Temporal.DateProperties,
+  Js.Builtins.Intl;
 
 function WallDateTime(const Zoned: TTemporalZonedDateTime): TIsoDateTime;
 begin
@@ -444,8 +445,9 @@ end;
 function ZonedDateTimeToLocaleString(R: TJsRealm; const This: TJsValue; Args: PJsValueArray; ArgCount: Integer;
   const NewTarget: TJsValue): TJsValue;
 begin
-  Result := TextValue(R, TemporalZonedDateTimeToString(ThisZonedDateTime(This, 'toLocaleString'), PrecisionAuto,
-    scAuto, stAuto, soAuto, 1, tuNanosecond, rmTrunc));
+  ThisZonedDateTime(This, 'toLocaleString');
+  Result := TemporalToLocaleString(R, This, Arg(Args, ArgCount, 0), Arg(Args, ArgCount, 1));
+  CheckPending(Result);
 end;
 
 function ZonedDateTimeStartOfDay(R: TJsRealm; const This: TJsValue; Args: PJsValueArray; ArgCount: Integer;

@@ -49,7 +49,8 @@ uses
   Js.Builtins.Temporal.Durations,
   Js.Builtins.Temporal.Objects,
   Js.Builtins.Temporal.Options,
-  Js.Builtins.Temporal.Conversions;
+  Js.Builtins.Temporal.Conversions,
+  Js.Builtins.Intl;
 
 function TimeArgument(R: TJsRealm; Args: PJsValueArray; ArgCount, Index: Integer; const Name: string): Int64;
 var
@@ -298,7 +299,9 @@ end;
 function PlainTimeToLocaleString(R: TJsRealm; const This: TJsValue; Args: PJsValueArray; ArgCount: Integer;
   const NewTarget: TJsValue): TJsValue;
 begin
-  Result := TextValue(R, TimeRecordToString(ThisPlainTime(This, 'toLocaleString').Time, PrecisionAuto));
+  ThisPlainTime(This, 'toLocaleString');
+  Result := TemporalToLocaleString(R, This, Arg(Args, ArgCount, 0), Arg(Args, ArgCount, 1));
+  CheckPending(Result);
 end;
 
 procedure InstallTemporalPlainTime(R: TJsRealm; Temporal: TJsObject);

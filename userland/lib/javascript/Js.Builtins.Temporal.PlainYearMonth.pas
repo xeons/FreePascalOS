@@ -50,7 +50,8 @@ uses
   Js.Builtins.Temporal.Objects,
   Js.Builtins.Temporal.Options,
   Js.Builtins.Temporal.Conversions,
-  Js.Builtins.Temporal.DateProperties;
+  Js.Builtins.Temporal.DateProperties,
+  Js.Builtins.Intl;
 
 function PlainYearMonthConstructor(R: TJsRealm; const This: TJsValue; Args: PJsValueArray; ArgCount: Integer;
   const NewTarget: TJsValue): TJsValue;
@@ -264,7 +265,9 @@ end;
 function PlainYearMonthToLocaleString(R: TJsRealm; const This: TJsValue; Args: PJsValueArray; ArgCount: Integer;
   const NewTarget: TJsValue): TJsValue;
 begin
-  Result := TextValue(R, TemporalYearMonthToString(ThisPlainYearMonth(This, 'toLocaleString'), scAuto));
+  ThisPlainYearMonth(This, 'toLocaleString');
+  Result := TemporalToLocaleString(R, This, Arg(Args, ArgCount, 0), Arg(Args, ArgCount, 1));
+  CheckPending(Result);
 end;
 
 function PlainYearMonthToPlainDate(R: TJsRealm; const This: TJsValue; Args: PJsValueArray; ArgCount: Integer;

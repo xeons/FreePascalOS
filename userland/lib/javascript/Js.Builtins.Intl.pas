@@ -49,9 +49,14 @@ unit Js.Builtins.Intl;
 interface
 
 uses
+  Js.Values,
+  Js.Objects,
   Js.Interpreter;
 
 procedure InstallIntl(R: TJsInterpreterRealm);
+{ Temporal's toLocaleString: Value formatted by a DateTimeFormat made
+  from Locales and Options. }
+function TemporalToLocaleString(R: TJsRealm; Value: TJsValue; Locales, Options: TJsValue): TJsValue;
 
 implementation
 
@@ -59,14 +64,12 @@ uses
   SysUtils,
   Math,
   Character,
-  Js.Values,
   Js.Heap,
   Js.Strings,
   Js.Symbols,
   Js.Atoms,
   Js.Shapes,
   Js.Runtime,
-  Js.Objects,
   Js.Functions,
   Js.Conversions,
   Js.Operations,
@@ -75,7 +78,10 @@ uses
   Js.Normalization,
   Js.Builtins.Number,
   Js.Builtins.Date,
-  Js.Builtins.Iterators;
+  Js.Builtins.Iterators,
+  Js.Builtins.Temporal.LocaleValues,
+  Js.Builtins.Temporal.Calendars,
+  Js.Builtins.Temporal.ZoneInfo;
 
 type
   TIntlKind = (ikNumberFormat, ikDateTimeFormat, ikCollator, ikPluralRules, ikSegmenter, ikListFormat);
@@ -403,6 +409,68 @@ begin
     if UnitNames[Index] = Name then
       Exit(Index);
   Result := -1;
+end;
+
+{ Intl.supportedValuesOf: what each kind of option accepts here, sorted
+  (calendars and time zones as Temporal knows them). }
+function IntlSupportedValuesOf(R: TJsRealm; const This: TJsValue; Args: PJsValueArray; ArgCount: Integer;
+  Callee: TJsNativeFunction; const NewTarget: TJsValue): TJsValue;
+var
+  KeyValue: TJsValue;
+  Key: string;
+  List: TStringArray;
+  Output: TJsArray;
+  Index, Slot: Integer;
+  Name: string;
+begin
+  KeyValue := ToStringValue(R, Arg(Args, ArgCount, 0));
+  if KeyValue = JsException then
+    Exit(JsException);
+  Key := StringToUtf8(R.Heap, JsAsString(KeyValue));
+  List := nil;
+  if Key = 'calendar' then
+    List := AvailableCalendars
+  else if Key = 'collation' then
+    List := nil
+  else if Key = 'currency' then
+  begin
+    SetLength(List, Length(CurrencyCodes));
+    for Index := 0 to High(CurrencyCodes) do
+      List[Index] := CurrencyCodes[Index];
+  end
+  else if Key = 'numberingSystem' then
+  begin
+    SetLength(List, 1);
+    List[0] := 'latn';
+  end
+  else if Key = 'timeZone' then
+    List := AvailablePrimaryTimeZones
+  else if Key = 'unit' then
+  begin
+    SetLength(List, Length(UnitNames));
+    for Index := 0 to High(UnitNames) do
+      List[Index] := UnitNames[Index];
+  end
+  else
+  begin
+    R.ThrowRangeError('Invalid key : ' + Key);
+    Exit(JsException);
+  end;
+  for Index := 1 to High(List) do
+  begin
+    Name := List[Index];
+    Slot := Index;
+    while (Slot > 0) and (CompareStr(List[Slot - 1], Name) > 0) do
+    begin
+      List[Slot] := List[Slot - 1];
+      Dec(Slot);
+    end;
+    List[Slot] := Name;
+  end;
+  Output := R.NewArray(0);
+  for Index := 0 to High(List) do
+    Output.CreateDataProperty(R, JsInteger(Index), R.NewString(List[Index]));
+  Result := JsObjectValue(Output);
 end;
 
 function UnitText(const Name: string; Long: Boolean; Plural: Boolean): string;
@@ -976,6 +1044,29 @@ begin
       Exit(Target.Values[Index]);
 end;
 
+{ The calendar dates are written in: gregory, or ISO 8601 when the
+  locale's -u-ca- extension or the calendar option asks for it (other
+  calendars are written as gregory). }
+function DateTimeFormatCalendar(R: TJsRealm; Target: TIntlObject; const List: TStringArray;
+  Options: TJsObject): Boolean;
+var
+  Requested, Tag: string;
+begin
+  Result := StringOption(R, Options, 'calendar', [], Requested);
+  if not Result then
+    Exit;
+  if Length(List) > 0 then
+    Tag := LowerCase(List[0])
+  else
+    Tag := '';
+  if (Requested = '') and (Pos('-u-', Tag) > 0) and (Pos('-ca-iso8601', Tag) > Pos('-u-', Tag)) then
+    Requested := 'iso8601';
+  if LowerCase(Requested) = 'iso8601' then
+    Target.Put('calendar', 'iso8601')
+  else
+    Target.Put('calendar', 'gregory');
+end;
+
 function InitializeDateTimeFormat(R: TJsRealm; Target: TIntlObject; Locales, OptionsValue: TJsValue;
   const Required, Defaults: string): Boolean;
 var
@@ -983,6 +1074,7 @@ var
   Options: TJsObject;
 begin
   Result := LocaleList(R, Locales, List) and OptionsObject(R, OptionsValue, Options) and
+    DateTimeFormatCalendar(R, Target, List, Options) and
     DateTimeFormatSetup(R, Target, Options, Required, Defaults);
 end;
 
@@ -1023,11 +1115,66 @@ begin
     Result := '0' + Result;
 end;
 
-function ZoneText(Format: TIntlObject; Time: Double; Long: Boolean): string;
+type
+  { The fields one formatting writes, with the styles worked out: how
+    each is written ('' for not at all), and how the time value is read
+    (Zone 'UTC' or 'local'; ZoneLabel, when set, names the zone for
+    timeZoneName instead). }
+  TDateFieldChoice = record
+    Weekday, Year, Month, Day, Hour, Minute, Second, ZoneName: string;
+    DateStyle, TimeStyle, HourCycle, Zone: string;
+    ZoneLabel, ZoneLabelLong: string;
+    FractionDigits: Integer;
+  end;
+
+procedure ExpandStyles(var Choice: TDateFieldChoice);
+begin
+  case Choice.DateStyle of
+    'full': begin Choice.Weekday := 'long'; Choice.Month := 'long'; Choice.Day := 'numeric'; Choice.Year := 'numeric'; end;
+    'long': begin Choice.Month := 'long'; Choice.Day := 'numeric'; Choice.Year := 'numeric'; end;
+    'medium': begin Choice.Month := 'short'; Choice.Day := 'numeric'; Choice.Year := 'numeric'; end;
+    'short': begin Choice.Month := 'numeric'; Choice.Day := 'numeric'; Choice.Year := '2-digit'; end;
+  end;
+  case Choice.TimeStyle of
+    'full': begin Choice.Hour := 'numeric'; Choice.Minute := '2-digit'; Choice.Second := '2-digit'; Choice.ZoneName := 'long'; end;
+    'long': begin Choice.Hour := 'numeric'; Choice.Minute := '2-digit'; Choice.Second := '2-digit'; Choice.ZoneName := 'short'; end;
+    'medium': begin Choice.Hour := 'numeric'; Choice.Minute := '2-digit'; Choice.Second := '2-digit'; end;
+    'short': begin Choice.Hour := 'numeric'; Choice.Minute := '2-digit'; end;
+  end;
+end;
+
+{ The fields of a format: the options given, else its defaults. }
+function ChoiceOfFormat(Format: TIntlObject): TDateFieldChoice;
+begin
+  Result.Weekday := LastSetting(Format, 'weekday');
+  Result.Year := LastSetting(Format, 'year');
+  Result.Month := LastSetting(Format, 'month');
+  Result.Day := LastSetting(Format, 'day');
+  Result.Hour := LastSetting(Format, 'hour');
+  Result.Minute := LastSetting(Format, 'minute');
+  Result.Second := LastSetting(Format, 'second');
+  Result.ZoneName := LastSetting(Format, 'timeZoneName');
+  Result.DateStyle := Format.Setting('dateStyle');
+  Result.TimeStyle := Format.Setting('timeStyle');
+  Result.HourCycle := Format.Setting('hourCycle');
+  Result.Zone := Format.Setting('timeZone');
+  Result.ZoneLabel := '';
+  Result.ZoneLabelLong := '';
+  Result.FractionDigits := Format.MinimumFractionDigits;
+  ExpandStyles(Result);
+end;
+
+function ZoneText(const Choice: TDateFieldChoice; Time: Double; Long: Boolean): string;
 var
   Offset: Integer;
 begin
-  if Format.Setting('timeZone') = 'UTC' then
+  if Choice.ZoneLabel <> '' then
+  begin
+    if Long then
+      Exit(Choice.ZoneLabelLong);
+    Exit(Choice.ZoneLabel);
+  end;
+  if Choice.Zone = 'UTC' then
   begin
     if Long then
       Exit('Coordinated Universal Time');
@@ -1047,7 +1194,7 @@ begin
     Result := Result + ':' + TwoDigits(Abs(Offset) mod 60);
 end;
 
-procedure DateParts(Format: TIntlObject; Time: Double; var Parts: TNumberParts);
+procedure DateParts(const Choice: TDateFieldChoice; Time: Double; var Parts: TNumberParts);
 var
   T: Double;
   WeekdayStyle, Year, Month, Day, Hour, Minute, Second, DateStyle, TimeStyle, Cycle, ZoneName: string;
@@ -1060,32 +1207,20 @@ var
   end;
 
 begin
-  if Format.Setting('timeZone') = 'UTC' then
-    T := Time
+  if Choice.Zone = 'local' then
+    T := LocalTime(Time)
   else
-    T := LocalTime(Time);
-  DateStyle := Format.Setting('dateStyle');
-  TimeStyle := Format.Setting('timeStyle');
-  WeekdayStyle := LastSetting(Format, 'weekday');
-  Year := LastSetting(Format, 'year');
-  Month := LastSetting(Format, 'month');
-  Day := LastSetting(Format, 'day');
-  Hour := LastSetting(Format, 'hour');
-  Minute := LastSetting(Format, 'minute');
-  Second := LastSetting(Format, 'second');
-  ZoneName := LastSetting(Format, 'timeZoneName');
-  case DateStyle of
-    'full': begin WeekdayStyle := 'long'; Month := 'long'; Day := 'numeric'; Year := 'numeric'; end;
-    'long': begin Month := 'long'; Day := 'numeric'; Year := 'numeric'; end;
-    'medium': begin Month := 'short'; Day := 'numeric'; Year := 'numeric'; end;
-    'short': begin Month := 'numeric'; Day := 'numeric'; Year := '2-digit'; end;
-  end;
-  case TimeStyle of
-    'full': begin Hour := 'numeric'; Minute := '2-digit'; Second := '2-digit'; ZoneName := 'long'; end;
-    'long': begin Hour := 'numeric'; Minute := '2-digit'; Second := '2-digit'; ZoneName := 'short'; end;
-    'medium': begin Hour := 'numeric'; Minute := '2-digit'; Second := '2-digit'; end;
-    'short': begin Hour := 'numeric'; Minute := '2-digit'; end;
-  end;
+    T := Time;
+  DateStyle := Choice.DateStyle;
+  TimeStyle := Choice.TimeStyle;
+  WeekdayStyle := Choice.Weekday;
+  Year := Choice.Year;
+  Month := Choice.Month;
+  Day := Choice.Day;
+  Hour := Choice.Hour;
+  Minute := Choice.Minute;
+  Second := Choice.Second;
+  ZoneName := Choice.ZoneName;
   HasDate := (WeekdayStyle <> '') or (Year <> '') or (Month <> '') or (Day <> '');
   HasTime := (Hour <> '') or (Minute <> '') or (Second <> '');
   TextMonth := (Month = 'long') or (Month = 'short') or (Month = 'narrow');
@@ -1164,7 +1299,7 @@ begin
       else
         Literal(', ');
     end;
-    Cycle := Format.Setting('hourCycle');
+    Cycle := Choice.HourCycle;
     HourValue := HourFromTime(T);
     if Hour <> '' then
     begin
@@ -1173,7 +1308,9 @@ begin
         HourValue := HourValue mod 12;
         if (HourValue = 0) and (Cycle = 'h12') then
           HourValue := 12;
-      end;
+      end
+      else if (Cycle = 'h24') and (HourValue = 0) then
+        HourValue := 24;
       if (Hour = '2-digit') or (((Cycle = 'h23') or (Cycle = 'h24')) and (Minute <> '')) then
         AddPart(Parts, 'hour', TwoDigits(HourValue))
       else
@@ -1190,10 +1327,10 @@ begin
       if (Hour <> '') or (Minute <> '') then
         Literal(':');
       AddPart(Parts, 'second', TwoDigits(SecFromTime(T)));
-      if Format.MinimumFractionDigits > 0 then
+      if Choice.FractionDigits > 0 then
       begin
         Literal('.');
-        AddPart(Parts, 'fractionalSecond', Copy(Format3(MsFromTime(T)), 1, Format.MinimumFractionDigits));
+        AddPart(Parts, 'fractionalSecond', Copy(Format3(MsFromTime(T)), 1, Choice.FractionDigits));
       end;
     end;
     if (Hour <> '') and ((Cycle = 'h12') or (Cycle = 'h11')) then
@@ -1208,62 +1345,325 @@ begin
   if ZoneName <> '' then
   begin
     Literal(' ');
-    AddPart(Parts, 'timeZoneName', ZoneText(Format, Time, (ZoneName = 'long') or (ZoneName = 'longGeneric')));
+    AddPart(Parts, 'timeZoneName', ZoneText(Choice, Time, (ZoneName = 'long') or (ZoneName = 'longGeneric')));
   end;
 end;
 
-function DateTimeValue(R: TJsRealm; Value: TJsValue; out Time: Double): Boolean;
-begin
-  if Value = JsUndefined then
-    Time := JsCurrentTime()
-  else if not DateTimeOf(Value, Time) then
-  begin
-    if not ToDouble(R, Value, Time) then
-      Exit(False);
-  end;
-  if IsNaNDouble(Time) or not IsFiniteDouble(Time) or (Abs(Time) > 8.64e15) then
-  begin
-    R.ThrowRangeError('Invalid time value');
-    Exit(False);
-  end;
-  Result := True;
-end;
-
-function FormatDateText(Format: TIntlObject; Time: Double): string;
+function PartsText(const Parts: TNumberParts): string;
 var
-  Parts: TNumberParts;
   Index: Integer;
 begin
-  Parts := nil;
-  DateParts(Format, Time, Parts);
   Result := '';
   for Index := 0 to High(Parts) do
     Result := Result + Parts[Index].Value;
 end;
 
+function FormatDateText(Format: TIntlObject; Time: Double): string;
+var
+  Parts: TNumberParts;
+begin
+  Parts := nil;
+  DateParts(ChoiceOfFormat(Format), Time, Parts);
+  Result := PartsText(Parts);
+end;
+
+{ Temporal objects (the Temporal proposal's changes to Intl): each kind
+  is written with the fields that mean something for it. Options that
+  name none of them give no format (a TypeError), no options give the
+  kind's defaults; dateStyle and timeStyle must fit the kind. Plain
+  year-months and month-days need the format's calendar; plain dates
+  and date-times may also be ISO 8601. }
+function TemporalChoice(R: TJsRealm; Format: TIntlObject; const Info: TTemporalLocaleValue;
+  out Choice: TDateFieldChoice): Boolean;
+const
+  DateKinds = [tvPlainDate, tvPlainYearMonth, tvPlainMonthDay];
+var
+  AnyPresent, HasRequired: Boolean;
+begin
+  Result := False;
+  if ((Info.Kind in [tvPlainDate, tvPlainDateTime]) and (Info.Calendar <> 'iso8601') and
+    (Info.Calendar <> Format.Setting('calendar'))) or ((Info.Kind in [tvPlainYearMonth, tvPlainMonthDay]) and
+    (Info.Calendar <> Format.Setting('calendar'))) then
+  begin
+    R.ThrowRangeError('The calendar ' + Info.Calendar + ' is not the formatter''s calendar (' +
+      Format.Setting('calendar') + ')');
+    Exit;
+  end;
+  Choice.Weekday := Format.Setting('weekday');
+  Choice.Year := Format.Setting('year');
+  Choice.Month := Format.Setting('month');
+  Choice.Day := Format.Setting('day');
+  Choice.Hour := Format.Setting('hour');
+  Choice.Minute := Format.Setting('minute');
+  Choice.Second := Format.Setting('second');
+  Choice.ZoneName := Format.Setting('timeZoneName');
+  Choice.DateStyle := Format.Setting('dateStyle');
+  Choice.TimeStyle := Format.Setting('timeStyle');
+  Choice.HourCycle := Format.Setting('hourCycle');
+  Choice.FractionDigits := Format.MinimumFractionDigits;
+  Choice.Zone := 'UTC';
+  Choice.ZoneLabel := '';
+  Choice.ZoneLabelLong := '';
+  if Info.Kind = tvInstant then
+    Choice.Zone := Format.Setting('timeZone')
+  else if Info.Kind = tvZonedDateTime then
+  begin
+    if Info.ZoneIdentifier = 'UTC' then
+    begin
+      Choice.ZoneLabel := 'UTC';
+      Choice.ZoneLabelLong := 'Coordinated Universal Time';
+    end
+    else
+    begin
+      Choice.ZoneLabel := Info.ZoneOffsetText;
+      Choice.ZoneLabelLong := Info.ZoneOffsetText;
+    end;
+  end;
+  if (Choice.DateStyle <> '') or (Choice.TimeStyle <> '') then
+  begin
+    if ((Info.Kind in DateKinds) and (Choice.TimeStyle <> '')) or ((Info.Kind = tvPlainTime) and
+      (Choice.DateStyle <> '')) then
+    begin
+      R.ThrowTypeError('The style options do not fit this Temporal object');
+      Exit;
+    end;
+    ExpandStyles(Choice);
+  end
+  else
+  begin
+    AnyPresent := (Choice.Weekday <> '') or (Choice.Year <> '') or (Choice.Month <> '') or (Choice.Day <> '') or
+      (Choice.Hour <> '') or (Choice.Minute <> '') or (Choice.Second <> '') or (Choice.FractionDigits > 0);
+    case Info.Kind of
+      tvPlainDate: HasRequired := (Choice.Weekday <> '') or (Choice.Year <> '') or (Choice.Month <> '') or
+        (Choice.Day <> '');
+      tvPlainYearMonth: HasRequired := (Choice.Year <> '') or (Choice.Month <> '');
+      tvPlainMonthDay: HasRequired := (Choice.Month <> '') or (Choice.Day <> '');
+      tvPlainTime: HasRequired := (Choice.Hour <> '') or (Choice.Minute <> '') or (Choice.Second <> '') or
+        (Choice.FractionDigits > 0);
+    else
+      HasRequired := AnyPresent;
+    end;
+    if not HasRequired then
+    begin
+      if AnyPresent then
+      begin
+        R.ThrowTypeError('The options name no field this Temporal object has');
+        Exit;
+      end;
+      if Info.Kind in [tvPlainDate, tvPlainDateTime, tvInstant, tvZonedDateTime, tvPlainYearMonth] then
+      begin
+        Choice.Year := 'numeric';
+        Choice.Month := 'numeric';
+      end;
+      if Info.Kind in [tvPlainDate, tvPlainDateTime, tvInstant, tvZonedDateTime, tvPlainMonthDay] then
+      begin
+        Choice.Month := 'numeric';
+        Choice.Day := 'numeric';
+      end;
+      if Info.Kind in [tvPlainTime, tvPlainDateTime, tvInstant, tvZonedDateTime] then
+      begin
+        Choice.Hour := 'numeric';
+        Choice.Minute := '2-digit';
+        Choice.Second := '2-digit';
+      end;
+      if (Info.Kind = tvZonedDateTime) and (Choice.ZoneName = '') then
+        Choice.ZoneName := 'short';
+    end;
+  end;
+  { Drop what the kind does not have. }
+  if Info.Kind in [tvPlainYearMonth, tvPlainMonthDay] then
+    Choice.Weekday := '';
+  if Info.Kind = tvPlainYearMonth then
+    Choice.Day := '';
+  if Info.Kind = tvPlainMonthDay then
+    Choice.Year := '';
+  if Info.Kind in DateKinds then
+  begin
+    Choice.Hour := '';
+    Choice.Minute := '';
+    Choice.Second := '';
+    Choice.FractionDigits := 0;
+  end;
+  if Info.Kind = tvPlainTime then
+  begin
+    Choice.Weekday := '';
+    Choice.Year := '';
+    Choice.Month := '';
+    Choice.Day := '';
+  end;
+  if not (Info.Kind in [tvInstant, tvZonedDateTime]) then
+    Choice.ZoneName := '';
+  Result := True;
+end;
+
+{ ToDateTimeFormattable: a Temporal object as it is, anything else as
+  a Number (not yet checked to be a valid time). }
+function ToFormattable(R: TJsRealm; Value: TJsValue; out IsTemporal: Boolean; out Info: TTemporalLocaleValue;
+  out Time: Double): Boolean;
+begin
+  Time := 0;
+  IsTemporal := TemporalLocaleValueOf(Value, Info);
+  if IsTemporal then
+    Exit(True);
+  if DateTimeOf(Value, Time) then
+    Exit(True);
+  Result := ToDouble(R, Value, Time);
+end;
+
+{ The parts of one formattable value (HandleDateTimeValue, then the
+  pattern). }
+function FormattableParts(R: TJsRealm; Format: TIntlObject; IsTemporal: Boolean; const Info: TTemporalLocaleValue;
+  Time: Double; out Parts: TNumberParts): Boolean;
+var
+  Choice: TDateFieldChoice;
+begin
+  Result := False;
+  Parts := nil;
+  if IsTemporal then
+  begin
+    if Info.Kind = tvZonedDateTime then
+    begin
+      R.ThrowTypeError('Format a ZonedDateTime with its toLocaleString(), or format its Instant');
+      Exit;
+    end;
+    if not TemporalChoice(R, Format, Info, Choice) then
+      Exit;
+    DateParts(Choice, Info.Milliseconds, Parts);
+    Exit(True);
+  end;
+  if IsNaNDouble(Time) or not IsFiniteDouble(Time) or (Abs(Time) > 8.64e15) then
+  begin
+    R.ThrowRangeError('Invalid time value');
+    Exit;
+  end;
+  DateParts(ChoiceOfFormat(Format), Time, Parts);
+  Result := True;
+end;
+
+{ Format's parts for a format() or formatToParts() argument. }
+function FormatValueParts(R: TJsRealm; Format: TIntlObject; Value: TJsValue; out Parts: TNumberParts): Boolean;
+var
+  Info: TTemporalLocaleValue;
+  IsTemporal: Boolean;
+  Time: Double;
+begin
+  Parts := nil;
+  if Value = JsUndefined then
+  begin
+    IsTemporal := False;
+    TemporalLocaleValueOf(Value, Info);
+    Time := JsCurrentTime();
+  end
+  else if not ToFormattable(R, Value, IsTemporal, Info, Time) then
+    Exit(False);
+  Result := FormattableParts(R, Format, IsTemporal, Info, Time, Parts);
+end;
+
+{ formatRange and formatRangeToParts: the two dates joined by an en
+  dash, or one date when both are written the same. Each part is
+  marked as belonging to the start, the end, or both. }
+function FormatRangeParts(R: TJsRealm; Format: TIntlObject; StartValue, EndValue: TJsValue;
+  out Parts: TNumberParts; out Sources: TStringArray): Boolean;
+var
+  StartInfo, EndInfo: TTemporalLocaleValue;
+  StartTemporal, EndTemporal: Boolean;
+  StartTime, EndTime: Double;
+  StartParts, EndParts: TNumberParts;
+  Index: Integer;
+begin
+  Result := False;
+  Parts := nil;
+  Sources := nil;
+  if (StartValue = JsUndefined) or (EndValue = JsUndefined) then
+  begin
+    R.ThrowTypeError('formatRange needs a start and an end date');
+    Exit;
+  end;
+  if not ToFormattable(R, StartValue, StartTemporal, StartInfo, StartTime) or
+    not ToFormattable(R, EndValue, EndTemporal, EndInfo, EndTime) then
+    Exit;
+  if (StartTemporal <> EndTemporal) or (StartTemporal and (StartInfo.Kind <> EndInfo.Kind)) then
+  begin
+    R.ThrowTypeError('formatRange needs two values of the same kind');
+    Exit;
+  end;
+  if not FormattableParts(R, Format, StartTemporal, StartInfo, StartTime, StartParts) or
+    not FormattableParts(R, Format, EndTemporal, EndInfo, EndTime, EndParts) then
+    Exit;
+  if PartsText(StartParts) = PartsText(EndParts) then
+  begin
+    Parts := StartParts;
+    SetLength(Sources, Length(Parts));
+    for Index := 0 to High(Sources) do
+      Sources[Index] := 'shared';
+    Exit(True);
+  end;
+  for Index := 0 to High(StartParts) do
+  begin
+    AddPart(Parts, StartParts[Index].PartType, StartParts[Index].Value);
+    SetLength(Sources, Length(Parts));
+    Sources[High(Sources)] := 'startRange';
+  end;
+  AddPart(Parts, 'literal', ' '#$E2#$80#$93' ');
+  SetLength(Sources, Length(Parts));
+  Sources[High(Sources)] := 'shared';
+  for Index := 0 to High(EndParts) do
+  begin
+    AddPart(Parts, EndParts[Index].PartType, EndParts[Index].Value);
+    SetLength(Sources, Length(Parts));
+    Sources[High(Sources)] := 'endRange';
+  end;
+  Result := True;
+end;
+
+function DateTimeFormatRange(R: TJsRealm; const This: TJsValue; Args: PJsValueArray; ArgCount: Integer;
+  Callee: TJsNativeFunction; const NewTarget: TJsValue): TJsValue;
+var
+  Target: TIntlObject;
+  Parts: TNumberParts;
+  Sources: TStringArray;
+  Output: TJsArray;
+  Item: TJsObject;
+  Index: Integer;
+begin
+  if not ThisIntl(R, This, ikDateTimeFormat, Target) then
+    Exit(JsException);
+  if not FormatRangeParts(R, Target, Arg(Args, ArgCount, 0), Arg(Args, ArgCount, 1), Parts, Sources) then
+    Exit(JsException);
+  if Callee.Magic = 0 then
+    Exit(R.NewString(PartsText(Parts)));
+  Output := R.NewArray(0);
+  for Index := 0 to High(Parts) do
+  begin
+    Item := R.NewPlainObject;
+    Item.CreateDataProperty(R, R.Intern('type'), R.NewString(Parts[Index].PartType));
+    Item.CreateDataProperty(R, R.Intern('value'), R.NewString(Parts[Index].Value));
+    Item.CreateDataProperty(R, R.Intern('source'), R.NewString(Sources[Index]));
+    Output.CreateDataProperty(R, JsInteger(Index), JsObjectValue(Item));
+  end;
+  Result := JsObjectValue(Output);
+end;
+
 function DateTimeFormatFormat(R: TJsRealm; const This: TJsValue; Args: PJsValueArray; ArgCount: Integer;
   Callee: TJsNativeFunction; const NewTarget: TJsValue): TJsValue;
 var
-  Time: Double;
+  Parts: TNumberParts;
 begin
-  if not DateTimeValue(R, Arg(Args, ArgCount, 0), Time) then
+  if not FormatValueParts(R, TIntlObject(JsAsObject(Callee.Data)), Arg(Args, ArgCount, 0), Parts) then
     Exit(JsException);
-  Result := R.NewString(FormatDateText(TIntlObject(JsAsObject(Callee.Data)), Time));
+  Result := R.NewString(PartsText(Parts));
 end;
 
 function DateTimeFormatToParts(R: TJsRealm; const This: TJsValue; Args: PJsValueArray; ArgCount: Integer;
   Callee: TJsNativeFunction; const NewTarget: TJsValue): TJsValue;
 var
   Target: TIntlObject;
-  Time: Double;
   Parts: TNumberParts;
 begin
   if not ThisIntl(R, This, ikDateTimeFormat, Target) then
     Exit(JsException);
-  if not DateTimeValue(R, Arg(Args, ArgCount, 0), Time) then
+  if not FormatValueParts(R, Target, Arg(Args, ArgCount, 0), Parts) then
     Exit(JsException);
-  Parts := nil;
-  DateParts(Target, Time, Parts);
   Result := PartsArray(R, Parts);
 end;
 
@@ -1279,7 +1679,7 @@ begin
     Exit(JsException);
   Output := R.NewPlainObject;
   PutString(R, Output, 'locale', 'en-US');
-  PutString(R, Output, 'calendar', 'gregory');
+  PutString(R, Output, 'calendar', Target.Setting('calendar'));
   PutString(R, Output, 'numberingSystem', 'latn');
   Zone := Target.Setting('timeZone');
   if Zone = 'local' then
@@ -2034,6 +2434,39 @@ begin
   end;
 end;
 
+function TemporalToLocaleString(R: TJsRealm; Value: TJsValue; Locales, Options: TJsValue): TJsValue;
+var
+  Format: TIntlObject;
+  Info: TTemporalLocaleValue;
+  Choice: TDateFieldChoice;
+  Parts: TNumberParts;
+  Mark: Integer;
+begin
+  if not TemporalLocaleValueOf(Value, Info) then
+  begin
+    R.ThrowTypeError('Not a Temporal date or time');
+    Exit(JsException);
+  end;
+  Format := NewIntl(R, JsUndefined, ikDateTimeFormat, R.Intrinsics[inObjectPrototype]);
+  Mark := R.Runtime.PushRoot(JsObjectValue(Format));
+  try
+    if not InitializeDateTimeFormat(R, Format, Locales, Options, 'any', 'all') then
+      Exit(JsException);
+    if (Info.Kind = tvZonedDateTime) and (Format.Setting('timeZone') <> 'local') then
+    begin
+      R.ThrowTypeError('A ZonedDateTime is written in its own time zone; the timeZone option is not allowed');
+      Exit(JsException);
+    end;
+    if not TemporalChoice(R, Format, Info, Choice) then
+      Exit(JsException);
+    Parts := nil;
+    DateParts(Choice, Info.Milliseconds, Parts);
+    Result := R.NewString(PartsText(Parts));
+  finally
+    R.Runtime.PopRoots(Mark);
+  end;
+end;
+
 function BigIntToLocaleString(R: TJsRealm; const This: TJsValue; Args: PJsValueArray; ArgCount: Integer;
   Callee: TJsNativeFunction; const NewTarget: TJsValue): TJsValue;
 var
@@ -2088,6 +2521,7 @@ begin
   R.GlobalObject.DefineData(R, R.Intern('Intl'), JsObjectValue(Intl), PropertyHidden);
   Intl.DefineData(R, R.Runtime.SymbolValue(wsToStringTag), R.NewString('Intl'), PropertyConfigurable);
   DefineMethod(R, Intl, 'getCanonicalLocales', @IntlGetCanonicalLocales, 1);
+  DefineMethod(R, Intl, 'supportedValuesOf', @IntlSupportedValuesOf, 1);
 
   Prototype := AddConstructor('NumberFormat', @NumberFormatConstructor, 0);
   AddBound(Prototype, 'format', 0);
@@ -2097,6 +2531,8 @@ begin
   Prototype := AddConstructor('DateTimeFormat', @DateTimeFormatConstructor, 0);
   AddBound(Prototype, 'format', 1);
   DefineMethod(R, Prototype, 'formatToParts', @DateTimeFormatToParts, 1);
+  DefineMethod(R, Prototype, 'formatRange', @DateTimeFormatRange, 2, 0);
+  DefineMethod(R, Prototype, 'formatRangeToParts', @DateTimeFormatRange, 2, 1);
   DefineMethod(R, Prototype, 'resolvedOptions', @DateResolvedOptions, 0);
 
   Prototype := AddConstructor('Collator', @CollatorConstructor, 0);

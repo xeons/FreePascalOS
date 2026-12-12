@@ -52,7 +52,8 @@ uses
   Js.Builtins.Temporal.Objects,
   Js.Builtins.Temporal.Options,
   Js.Builtins.Temporal.Conversions,
-  Js.Builtins.Temporal.DateProperties;
+  Js.Builtins.Temporal.DateProperties,
+  Js.Builtins.Intl;
 
 function IntegerArgument(R: TJsRealm; Args: PJsValueArray; ArgCount, Index: Integer; const Name: string;
   Optional: Boolean): Int64;
@@ -337,12 +338,10 @@ end;
 
 function PlainDateTimeToLocaleString(R: TJsRealm; const This: TJsValue; Args: PJsValueArray; ArgCount: Integer;
   const NewTarget: TJsValue): TJsValue;
-var
-  PlainDateTime: TTemporalPlainDateTime;
 begin
-  PlainDateTime := ThisPlainDateTime(This, 'toLocaleString');
-  Result := TextValue(R, ISODateTimeToString(PlainDateTime.DateTime, PlainDateTime.Calendar, PrecisionAuto,
-    scAuto));
+  ThisPlainDateTime(This, 'toLocaleString');
+  Result := TemporalToLocaleString(R, This, Arg(Args, ArgCount, 0), Arg(Args, ArgCount, 1));
+  CheckPending(Result);
 end;
 
 function PlainDateTimeToZonedDateTime(R: TJsRealm; const This: TJsValue; Args: PJsValueArray; ArgCount: Integer;

@@ -58,7 +58,8 @@ uses
   Js.Builtins.Temporal.Durations,
   Js.Builtins.Temporal.Objects,
   Js.Builtins.Temporal.Options,
-  Js.Builtins.Temporal.Conversions;
+  Js.Builtins.Temporal.Conversions,
+  Js.Builtins.Intl;
 
 function TemporalInstantToString(const EpochNanoseconds: TTemporalInteger; HasTimeZone: Boolean;
   const TimeZone: TTimeZone; Precision: Integer): string;
@@ -280,17 +281,16 @@ var
   TimeZone: TTimeZone;
 begin
   Instant := ThisInstant(This, 'toJSON');
+  TimeZone := UTCTimeZone;
   Result := TextValue(R, TemporalInstantToString(Instant.EpochNanoseconds, False, TimeZone, PrecisionAuto));
 end;
 
 function InstantToLocaleString(R: TJsRealm; const This: TJsValue; Args: PJsValueArray; ArgCount: Integer;
   const NewTarget: TJsValue): TJsValue;
-var
-  Instant: TTemporalInstant;
-  TimeZone: TTimeZone;
 begin
-  Instant := ThisInstant(This, 'toLocaleString');
-  Result := TextValue(R, TemporalInstantToString(Instant.EpochNanoseconds, False, TimeZone, PrecisionAuto));
+  ThisInstant(This, 'toLocaleString');
+  Result := TemporalToLocaleString(R, This, Arg(Args, ArgCount, 0), Arg(Args, ArgCount, 1));
+  CheckPending(Result);
 end;
 
 function InstantToZonedDateTimeISO(R: TJsRealm; const This: TJsValue; Args: PJsValueArray; ArgCount: Integer;

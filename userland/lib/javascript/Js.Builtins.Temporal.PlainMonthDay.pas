@@ -49,7 +49,8 @@ uses
   Js.Builtins.Temporal.Objects,
   Js.Builtins.Temporal.Options,
   Js.Builtins.Temporal.Conversions,
-  Js.Builtins.Temporal.DateProperties;
+  Js.Builtins.Temporal.DateProperties,
+  Js.Builtins.Intl;
 
 function PlainMonthDayConstructor(R: TJsRealm; const This: TJsValue; Args: PJsValueArray; ArgCount: Integer;
   const NewTarget: TJsValue): TJsValue;
@@ -145,7 +146,9 @@ end;
 function PlainMonthDayToLocaleString(R: TJsRealm; const This: TJsValue; Args: PJsValueArray; ArgCount: Integer;
   const NewTarget: TJsValue): TJsValue;
 begin
-  Result := TextValue(R, TemporalMonthDayToString(ThisPlainMonthDay(This, 'toLocaleString'), scAuto));
+  ThisPlainMonthDay(This, 'toLocaleString');
+  Result := TemporalToLocaleString(R, This, Arg(Args, ArgCount, 0), Arg(Args, ArgCount, 1));
+  CheckPending(Result);
 end;
 
 function PlainMonthDayToPlainDate(R: TJsRealm; const This: TJsValue; Args: PJsValueArray; ArgCount: Integer;

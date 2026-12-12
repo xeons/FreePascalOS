@@ -67,7 +67,13 @@ uses
   Js.Builtins.Temporal.PlainMonthDay,
   Js.Builtins.Temporal.ZonedDateTime,
   Js.Builtins.Temporal.Duration,
-  Js.Builtins.Temporal.Now;
+  Js.Builtins.Temporal.Now,
+  { The non-ISO calendars register themselves. }
+  Js.Builtins.Temporal.CalendarGregorian,
+  Js.Builtins.Temporal.CalendarCoptic,
+  Js.Builtins.Temporal.CalendarSolar,
+  Js.Builtins.Temporal.CalendarIslamic,
+  Js.Builtins.Temporal.CalendarHebrew;
 
 procedure InstallTemporal(R: TJsInterpreterRealm);
 var

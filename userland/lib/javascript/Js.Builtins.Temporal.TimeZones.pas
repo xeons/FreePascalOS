@@ -199,7 +199,7 @@ var
   EarlierOffset, LaterOffset: Int64;
   Index: Integer;
 begin
-  SetLength(Result, 0);
+  Result := nil;
   if TimeZone.IsOffset or (TimeZone.Zone = nil) then
   begin
     with DateTime do
@@ -210,7 +210,11 @@ begin
   end
   else
   begin
-    CheckISODaysRange(DateTime.Date);
+    { A named zone's wall-clock time may lie up to a day outside the
+      range of dates (at the limits); only the instants found must be
+      valid. }
+    if Abs(ISODateToEpochDays(DateTime.Date.Year, DateTime.Date.Month, DateTime.Date.Day)) > 100000001 then
+      ThrowRangeError('The date is outside the range Temporal supports');
     Utc := GetUTCEpochNanoseconds(DateTime);
     Earlier := Utc - WideInteger(NanosecondsPerDay);
     if Earlier < MinimumEpochNanoseconds then

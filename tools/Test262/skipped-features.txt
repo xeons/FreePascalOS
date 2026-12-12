@@ -3,7 +3,6 @@
 # implement yet. Standard features the engine lacks are not listed here;
 # their failures are in expectations.txt. One feature per line, then why.
 
-Intl.Era-monthcode                    # Temporal calendar eras and month codes; needs Temporal
 Intl.Locale-info                      # Intl.Locale week, hour cycle and text info getters
 ShadowRealm                           # isolated realms with a callable boundary
 decorators                            # class and member decorators
